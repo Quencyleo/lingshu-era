@@ -215,7 +215,8 @@ function isValidLingShuSave(obj) {
     typeof obj.worlds === 'object' &&
     !Array.isArray(obj.worlds) &&
     obj.worlds.surface &&
-    typeof obj.worlds.surface === 'object'
+    typeof obj.worlds.surface === 'object' &&
+    !Array.isArray(obj.worlds.surface)
   );
 }
 
