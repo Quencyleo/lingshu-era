@@ -318,13 +318,21 @@ export function updateWorldTimeAndEconomy(game, dt) {
     onNewDay(game);
   }
 
+  // 誓约【同心合剑】共鸣倒计时衰减
+  if ((game._oathResonanceTimer || 0) > 0) {
+    game._oathResonanceTimer = Math.max(0, game._oathResonanceTimer - dt);
+    if (game._oathResonanceTimer <= 0) {
+      game._oathResonanceReady = false;
+    }
+  }
+
   // 实体行商车队 22:00 离场检测
   updateVisitingCaravan(game);
 
   // 四季仙侠佳节状态同步与孔明灯漂浮动画更新
   syncFestivalState(game, dt);
 
-  // 灵田作物生长 (节气 + 浇水 + 聚灵电网滋养 + 九色灵鹿灵泉光环 + 纪元 + 国策 + 佳节吉运)
+  // 灵田作物生长：优先利用 world._cropCoords 增量 O(crops) 迭代，彻底消灭每帧全图扫描
   const world = game.worlds.surface;
   if (world) {
     const season = SEASONS[game.seasonIdx];
@@ -344,34 +352,31 @@ export function updateWorldTimeAndEconomy(game, dt) {
     // 驯服的九色灵鹿散发 140px 灵泉滋养光环，加速周围灵田生长 +50%
     const tamedStags = (game.beasts || []).filter(b => b.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
 
-    for (let y = 0; y < world.height; y++) {
-      const row = world.tiles[y];
-      for (let x = 0; x < world.width; x++) {
-        const t = row[x];
-        if (!t.crop) continue;
-        if (isRain) t.watered = true;
-        const cdef = CROPS[t.crop.id];
-        if (!cdef) continue;
-        const inSeason = cdef.seasons.includes(season.id) ? 1.0 : 0.45;
-        const waterBoost = t.watered ? 1.4 : 0.45;
-        const infusedBoost = t.spiritInfused ? 1.35 : 1.0;
-        let stagBoost = 1.0;
-        if (tamedStags.length > 0) {
-          const cx = x * TILE_SIZE + 16;
-          const cy = y * TILE_SIZE + 16;
-          for (const st of tamedStags) {
-            if (Math.hypot(st.x - cx, st.y - cy) <= 140) {
-              stagBoost = 1.5;
-              break;
-            }
+    forEachSurfaceCrop(game, (t, tx, ty) => {
+      // 无限世界的外域作物由 factory.js 推进，此处仅推进核心区避免重复加速
+      if (world.isInfinite && (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height)) return;
+      if (isRain) t.watered = true;
+      const cdef = CROPS[t.crop.id];
+      if (!cdef) return;
+      const inSeason = cdef.seasons.includes(season.id) ? 1.0 : 0.45;
+      const waterBoost = t.watered ? 1.4 : 0.45;
+      const infusedBoost = t.spiritInfused ? 1.35 : 1.0;
+      let stagBoost = 1.0;
+      if (tamedStags.length > 0) {
+        const cx = tx * TILE_SIZE + 16;
+        const cy = ty * TILE_SIZE + 16;
+        for (const st of tamedStags) {
+          if (Math.hypot(st.x - cx, st.y - cy) <= 140) {
+            stagBoost = 1.5;
+            break;
           }
         }
-        t.crop.growth = Math.min(
-          t.crop.maxGrowth,
-          t.crop.growth + dt * growMult * inSeason * waterBoost * infusedBoost * stagBoost
-        );
       }
-    }
+      t.crop.growth = Math.min(
+        t.crop.maxGrowth,
+        t.crop.growth + dt * growMult * inSeason * waterBoost * infusedBoost * stagBoost
+      );
+    });
   }
 
   // 天道叙事奇遇计时器
@@ -787,7 +792,162 @@ function spawnSingleBloodMoonWave(game, bm) {
   const note = purged ? '（白骨尸煞坛已拔除，规模减半）' : '';
   game.toast?.(`🩸 【血月第 ${bm.wave}/${bm.totalWaves} 波】${waveCount} 只魔物自【${bm.dirName}】来袭！`, 'warn');
   game.addLog?.(`🩸 血月魔尸潮第 ${bm.wave}/${bm.totalWaves} 波爆发！${waveCount} 只魔物正从【${bm.dirName}】围攻宗门！${note}`, 'warn');
+
+  // 第三波总攻：检测已完成羁绊终章誓约的伙伴，触发专属高光战场救场演出与【同心合剑】支援！
+  if (bm.wave >= bm.totalWaves && !bm._oathRescueTriggered) {
+    try { triggerBloodMoonOathRescue(game, bm); } catch (_) {}
+  }
   return waveCount;
+}
+
+const OATH_COMPANION_META = {
+  su_qingqiu:   { name: '苏清秋', icon: '⚔️' },
+  lin_shuang:   { name: '林霜',   icon: '⚡' },
+  taixu_fairy:  { name: '云渺',   icon: '🌸' },
+  shen_wanshan: { name: '沈万山', icon: '🪙' },
+};
+
+/** 查询已完成羁绊终章誓约的伙伴列表（兼容 game.stats.bonds[npcKey] = { completed: true, oath }） */
+export function getCompletedBondOaths(game) {
+  const bonds = game?.stats?.bonds;
+  if (!bonds || typeof bonds !== 'object') return [];
+  const list = [];
+  for (const [key, meta] of Object.entries(OATH_COMPANION_META)) {
+    const rec = bonds[key];
+    if (rec && rec.completed) {
+      list.push({
+        key,
+        name: meta.name,
+        icon: meta.icon,
+        oath: rec.oath || 'sworn',
+        day: rec.day || 1,
+        year: rec.year || 1,
+      });
+    }
+  }
+  return list;
+}
+
+/**
+ * 血月第三波总攻 · 誓约伙伴高光战场救场演出：
+ * 设置 game._oathResonanceReady = true（18s 同心合剑共鸣），全军振奋回血，
+ * 苏清秋独守缺口释放全屏剑意支援，林霜/云渺/沈万山各自施展专属救场绝技！
+ */
+export function triggerBloodMoonOathRescue(game, bm = null) {
+  if (!game) return { triggered: false, oaths: [] };
+  const activeBm = bm || game.bloodMoonWave;
+  if (activeBm?._oathRescueTriggered) return { triggered: false, oaths: [] };
+  const oaths = getCompletedBondOaths(game);
+  if (oaths.length === 0) return { triggered: false, oaths: [] };
+
+  if (activeBm) activeBm._oathRescueTriggered = true;
+  game._oathResonanceReady = true;
+  game._oathResonanceTimer = 18;
+  game._oathResonanceNames = oaths.map(o => o.name);
+
+  // 1. 全军振奋回血 + 掌门气血灵气道心大振
+  const p = game.player;
+  if (p) {
+    p.hp = Math.min(p.maxHp || 100, (p.hp || 0) + Math.round((p.maxHp || 100) * 0.35));
+    p.qi = Math.min(p.maxQi || 100, (p.qi || 0) + Math.round((p.maxQi || 100) * 0.45));
+    p.sanity = 100;
+    p.bleeding = 0;
+  }
+  for (const d of game.disciples || []) {
+    if (d && d.hp > 0) {
+      d.hp = Math.min(d.maxHp || 100, d.hp + Math.round((d.maxHp || 100) * 0.40));
+      d.mood = 100;
+    }
+  }
+  addSectMemory(game, '月下誓约共赴血月·全宗死战', 10, 2, 'oath_blood_rescue');
+
+  const w = game.worlds?.surface;
+  const cx = (w?.spawnX ?? 44) * TILE_SIZE + 16;
+  const cy = (w?.spawnY ?? 44) * TILE_SIZE + 16;
+  const dirName = activeBm?.dirName || '东方';
+  const dirAngle = activeBm?.dirAngle ?? 0;
+  const waveTag = activeBm?.waveTag || '';
+  const waveEnemies = (game.enemies?.surface || []).filter(
+    e => e && e.hp > 0 && (!waveTag || e._bloodMoonWaveTag === waveTag || e._bloodWaveTag === waveTag)
+  );
+
+  const acts = [];
+  const byKey = Object.fromEntries(oaths.map(o => [o.key, o]));
+
+  // 2a. 苏清秋：【同心合剑 · 独守缺口】全屏桃花剑意重创血月总攻
+  if (byKey.su_qingqiu) {
+    const isRomance = byKey.su_qingqiu.oath === 'romance';
+    const su = (game.disciples || []).find(d => d && d.hp > 0 && d.name === '苏清秋');
+    const callout = isRomance
+      ? `掌门守好身后，${dirName}缺口——清秋替你一剑斩断！⚔️同心合剑！`
+      : `生死之约岂敢忘怀！${dirName}缺口我来独守——⚔️同心合剑！`;
+    if (su) {
+      su.hp = su.maxHp;
+      const guardPt = findSafeBloodMoonSpawn(w, cx, cy, dirAngle, 165);
+      su.x = guardPt.x;
+      su.y = guardPt.y;
+      su.bubble = { text: callout.slice(0, 28), timer: 6.5 };
+    }
+    const rawDmg = Math.round(55 + (p?.realm || 1) * 28);
+    let hitCount = 0;
+    for (const en of waveEnemies) {
+      // 削减至多 55% 最大血量，让玩家与苏清秋联手收割最后决战
+      const dmg = Math.min(rawDmg, Math.max(12, Math.floor((en.maxHp || en.hp || 80) * 0.55)));
+      en.hp = Math.max(1, en.hp - dmg);
+      en.hitFlash = 0.25;
+      hitCount++;
+      game.effects?.push({
+        type: 'combo_slash',
+        x: en.x, y: en.y,
+        angle: Math.atan2(en.y - cy, en.x - cx),
+        radius: 44, color: '#f472b6', life: 0.45, maxLife: 0.45,
+      });
+    }
+    game.effects?.push({ type: 'shockwave', x: cx, y: cy, radius: 180, color: '#f472b6', life: 0.85, maxLife: 0.85 });
+    try { game.spawnParticles?.(cx, cy, '#fbcfe8', 24, { gravity: 30, vyBias: -40, size: 3, flutter: true }); } catch (_) {}
+    acts.push(`⚔️苏清秋发动【同心合剑】独守${dirName}缺口，桃花剑意重创 ${hitCount} 只血月魔物`);
+  }
+
+  // 2b. 林霜：【天工防线超载】修复炮塔城墙 + 补电池 + 雷弧轰击
+  if (byKey.lin_shuang) {
+    const lin = (game.disciples || []).find(d => d && d.hp > 0 && d.name === '林霜');
+    if (lin) lin.bubble = { text: '防线电网我来超频！别想碰咱山门一根梁柱！', timer: 6.0 };
+    forEachSurfaceBuilding(game, (t) => {
+      const b = t.building;
+      if (!b || b.blueprint || b.hostile) return;
+      if (b.hp < b.maxHp) b.hp = Math.min(b.maxHp, b.hp + Math.round(b.maxHp * 0.35));
+    });
+    game.addItem?.('battery', 2);
+    for (const en of waveEnemies.slice(0, 4)) {
+      en.hp = Math.max(1, en.hp - Math.round(35 + (game.era || 1) * 14));
+      game.effects?.push({ type: 'lightning', x1: cx, y1: cy, x2: en.x, y2: en.y, color: '#38f9d7', life: 0.4 });
+    }
+    acts.push('⚡林霜超频修复全宗防线并补给电池×2');
+  }
+
+  // 2c. 云渺：【千年桃华阵】全员净毒 + 全体魔物迟缓
+  if (byKey.taixu_fairy) {
+    if (p) { p.infected = 0; p.qi = Math.min(p.maxQi || 100, (p.qi || 0) + 35); }
+    for (const d of game.disciples || []) if (d && d.hp > 0) d.infected = 0;
+    for (const en of waveEnemies) en.slowTimer = Math.max(en.slowTimer || 0, 5.0);
+    game.effects?.push({ type: 'heal_ring', x: cx, y: cy, radius: 190, color: '#f472b6', life: 1.0, maxLife: 1.0 });
+    acts.push('🌸太虚仙子·云渺降下桃华灵阵净化尸毒并迟缓魔军');
+  }
+
+  // 2d. 沈万山：【青云镖队驰援】空投战地弹药与药膳
+  if (byKey.shen_wanshan) {
+    game.addItem?.('ammo', 40);
+    game.addItem?.('bandage', 2);
+    game.addItem?.('spirit_meal', 1);
+    acts.push('🪙沈万山率青云镖队驰援送达弹药×40与急救补给');
+  }
+
+  try { game.audio?.play?.('gong'); } catch (_) {}
+  const lead = byKey.su_qingqiu ? '⚔️【同心合剑】苏清秋踏月驰援！' : `💞【誓约驰援】${oaths.map(o => o.name).join('、')}共赴血月决战！`;
+  game.toast?.(`${lead}全军气血大振，同心共鸣激活 18 秒！`, 'good');
+  game.addLog?.(`💞 血月终波誓约救场：${acts.join('；')}！全军振奋回血，掌门【同心合剑】剑意就绪！`, 'gold');
+  addSectChronicle(game, `血月第三波总攻之际，${oaths.map(o => o.name).join('、')}践诺驰援山门，力挽狂澜！`, 'bond');
+  return { triggered: true, oaths, acts };
 }
 
 /** 启动三波预警血月守城（默认第 1 波 10s 来袭方位倒计时 + wave_horn；immediateFirstWave=true 则立即刷出第 1 波） */
@@ -842,6 +1002,10 @@ export function updateBloodMoonWave(game, dt) {
   }
 
   if (bm.phase === 'fighting') {
+    // 兜底：若第 3 波从存档恢复且尚未触发誓约救场，此处补触发一次
+    if (bm.wave >= bm.totalWaves && !bm._oathRescueTriggered) {
+      try { triggerBloodMoonOathRescue(game, bm); } catch (_) {}
+    }
     const aliveList = (game.enemies?.surface || []).filter(
       e => e && (e._bloodMoonWaveTag === bm.waveTag || e._bloodWaveTag === bm.waveTag) && e.hp > 0
     );
@@ -1072,13 +1236,68 @@ function clampNum(v, lo, hi) {
 function forEachSurfaceTile(game, fn) {
   const w = game?.worlds?.surface;
   if (!w) return;
-  if (typeof WorldMod.forEachLoadedTile === 'function') {
-    WorldMod.forEachLoadedTile(w, (t) => { if (t) fn(t); });
+  if (w.isInfinite && typeof WorldMod.forEachLoadedTile === 'function') {
+    WorldMod.forEachLoadedTile(w, (t) => { if (t) fn(t, t.x, t.y); });
     return;
   }
   if (Array.isArray(w.tiles)) {
-    for (const row of w.tiles) for (const t of row) if (t) fn(t);
+    for (let y = 0; y < w.tiles.length; y++) {
+      const row = w.tiles[y];
+      if (!row) continue;
+      for (let x = 0; x < row.length; x++) {
+        const t = row[x];
+        if (t) fn(t, typeof t.x === 'number' ? t.x : x, typeof t.y === 'number' ? t.y : y);
+      }
+    }
   }
+}
+
+// 增量 O(buildings) 地表建筑遍历：优先使用 world._buildingCoords，杜绝周期性全图网格扫描
+function forEachSurfaceBuilding(game, fn) {
+  const w = game?.worlds?.surface;
+  if (!w) return;
+  if (w._buildingCoords instanceof Set) {
+    for (const key of w._buildingCoords) {
+      const comma = key.indexOf(',');
+      const tx = Number(key.slice(0, comma));
+      const ty = Number(key.slice(comma + 1));
+      const t = getSurfaceTileSafe(w, tx, ty);
+      if (!t?.building) continue;
+      fn(t, tx, ty);
+    }
+    return;
+  }
+  if (w.isInfinite && typeof WorldMod.forEachBuildingTile === 'function') {
+    WorldMod.forEachBuildingTile(w, (t) => { if (t?.building) fn(t, t.x, t.y); });
+    return;
+  }
+  forEachSurfaceTile(game, (t, fx, fy) => {
+    if (t?.building) fn(t, typeof t.x === 'number' ? t.x : fx, typeof t.y === 'number' ? t.y : fy);
+  });
+}
+
+// 增量 O(crops) 地表农田遍历：优先使用 world._cropCoords，杜绝周期性全图网格扫描
+function forEachSurfaceCrop(game, fn) {
+  const w = game?.worlds?.surface;
+  if (!w) return;
+  if (w._cropCoords instanceof Set) {
+    for (const key of w._cropCoords) {
+      const comma = key.indexOf(',');
+      const tx = Number(key.slice(0, comma));
+      const ty = Number(key.slice(comma + 1));
+      const t = getSurfaceTileSafe(w, tx, ty);
+      if (!t?.crop) continue;
+      fn(t, tx, ty);
+    }
+    return;
+  }
+  if (w.isInfinite && typeof WorldMod.forEachCropTile === 'function') {
+    WorldMod.forEachCropTile(w, (t) => { if (t?.crop) fn(t, t.x, t.y); });
+    return;
+  }
+  forEachSurfaceTile(game, (t, fx, fy) => {
+    if (t?.crop) fn(t, typeof t.x === 'number' ? t.x : fx, typeof t.y === 'number' ? t.y : fy);
+  });
 }
 
 // 以「第几日 + 当日时辰」表示的绝对游戏时间（单位：日）
@@ -1136,7 +1355,7 @@ function getMoodEnvironment(game) {
     houses: 0, palace: false, lights: 0, stoves: 0, academies: 0,
     turrets: 0, walls: 0, stargate: false, taiji: !!game?.hasWonderTaiji,
   };
-  forEachSurfaceTile(game, (t) => {
+  forEachSurfaceBuilding(game, (t) => {
     const b = t.building;
     if (!b || b.blueprint || b.hostile) return;
     switch (b.id) {
@@ -1294,8 +1513,13 @@ export function getDiscipleMoodThoughts(game, disciple) {
     push('power_out', '电网过载，产线频频停摆', -3);
   }
 
-  // 7. 掌门亲自关怀（2 分钟内交谈过）
+  // 7. 掌门亲自关怀（2 分钟内交谈过）与羁绊终章誓约
   if (d._lastChatAt && Date.now() - d._lastChatAt < 120000) push('chat', '掌门亲切交谈', 6);
+  const compKey = resolveCompanionKey(d);
+  if (compKey && game.stats?.bonds?.[compKey]?.completed) {
+    const isRom = game.stats.bonds[compKey].oath === 'romance';
+    push('bond_oath', isRom ? '月下同契·道侣相托' : '生死至交·共守山河', 12);
+  }
 
   // 8. 宗门集体记忆与个人记忆（奇遇抉择、血月、同门陨落等）
   const nowAbs = gameAbsTime(game);
@@ -1437,14 +1661,14 @@ export function calculateSectFengshui(game, force = false) {
   let cx = w?.spawnX ?? 44;
   let cy = w?.spawnY ?? 44;
 
-  // 若已建【太初宗门大殿】，以大殿为宗门风水龙脉中心
+  // 若已建【太初宗门大殿】，以大殿为宗门风水龙脉中心（O(buildings) 增量查找）
   if (w) {
     let foundPalace = false;
-    forEachSurfaceTile(game, (t) => {
+    forEachSurfaceBuilding(game, (t, tx, ty) => {
       if (foundPalace || !t?.building || t.building.blueprint || t.building.hostile) return;
-      if (t.building.id === 'sect_palace' && typeof t.x === 'number' && typeof t.y === 'number') {
-        cx = t.x;
-        cy = t.y;
+      if (t.building.id === 'sect_palace' && typeof tx === 'number' && typeof ty === 'number') {
+        cx = tx;
+        cy = ty;
         foundPalace = true;
       }
     });
@@ -2471,7 +2695,7 @@ function bondState(game) {
 
 function countSurfaceBuildings(game, pred) {
   let n = 0;
-  forEachSurfaceTile(game, (t) => {
+  forEachSurfaceBuilding(game, (t) => {
     const b = t.building;
     if (b && !b.blueprint && !b.hostile && pred(b)) n++;
   });
@@ -2480,7 +2704,7 @@ function countSurfaceBuildings(game, pred) {
 
 function countPlantedCrops(game) {
   let n = 0;
-  forEachSurfaceTile(game, (t) => { if (t.crop) n++; });
+  forEachSurfaceCrop(game, () => { n++; });
   return n;
 }
 
@@ -4229,7 +4453,7 @@ export function getIndustryTutorialStatus(game) {
   let hasPalace = !!stats.palaceSeated || !!game?.player?.seatedAtPalace || (stats.blueprintsCompleted || 0) >= 1;
   let drillCount = 0;
   let beltCount = 0;
-  forEachSurfaceTile(game, (t) => {
+  forEachSurfaceBuilding(game, (t) => {
     const b = t?.building;
     if (!b || b.hostile) return;
     if (b.id === 'sect_palace' && !b.blueprint) hasPalace = true;
@@ -4437,13 +4661,13 @@ export function evaluateTutorial(game) {
   return { completed: true, chapter: ch, newlyUnlocked, completedAll };
 }
 
-// 自动检测宗门纪元长期目标进度
+// 自动检测宗门纪元长期目标进度（O(crops) + O(buildings) 增量统计，杜绝每帧全图扫描）
 export function evaluateQuests(game) {
   const world = game.worlds.surface;
   if (!world) return;
   let planted = 0, lights = 0, factoryCount = 0;
-  forEachSurfaceTile(game, (t) => {
-    if (t.crop) planted++;
+  forEachSurfaceCrop(game, () => { planted++; });
+  forEachSurfaceBuilding(game, (t) => {
     if (t.building && !t.building.blueprint && !t.building.hostile) {
       if (t.building.id === 'campfire' || t.building.id === 'spirit_lamp') lights++;
       const def = BUILDINGS[t.building.id];

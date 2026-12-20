@@ -1,8 +1,8 @@
 // 诸天星域无限升维引擎 (九州大陆 → 沧澜灵星 → 太初星系 → 紫微星河 → 鸿蒙星海 → 大千宇宙 → 第N重多元宇宙 ∞)
 // 100% 离线确定性生成 + JSON 可存档 + 7种像素风动态星图渲染器
 
-import { FACTIONS, ITEMS, COSMIC_LAYER_LAWS, COSMIC_RELICS } from './config.js';
-export { COSMIC_LAYER_LAWS, COSMIC_RELICS };
+import { FACTIONS, ITEMS, INITIAL_SETTLEMENTS, COSMIC_LAYER_LAWS, COSMIC_RELICS, APEX_TRIAL_CONFIG, NG_PLUS_LAWS } from './config.js';
+export { COSMIC_LAYER_LAWS, COSMIC_RELICS, APEX_TRIAL_CONFIG, NG_PLUS_LAWS };
 
 // 诸天宇宙巨构建筑（可在任意我方已统御的外域星域 scale >= 1 上建造）
 export const COSMIC_MEGASTRUCTURES = {
@@ -337,10 +337,131 @@ export function getCosmicLayerLaws(game, scaleIndex = 0) {
   if (!Array.isArray(cosmos.layerLaws[key]) || cosmos.layerLaws[key].length === 0) {
     cosmos.layerLaws[key] = _generateLayerLaws(s);
   }
-  return cosmos.layerLaws[key].map(entry => {
-    const def = COSMIC_LAYER_LAWS[entry?.id || entry];
-    return def ? { ...def, effects: { ...def.effects } } : entry;
+  const laws = cosmos.layerLaws[key].map(entry => {
+    const id = typeof entry === 'string' ? entry : entry?.id;
+    const def = (typeof id === 'string' && Object.hasOwn(COSMIC_LAYER_LAWS, id)) ? COSMIC_LAYER_LAWS[id] : null;
+    return def ? { ...def, effects: { ...def.effects } } : null;
   }).filter(Boolean);
+
+  // 若处于轮回飞升 (NG+)，其携带的宇宙法则恒定铭刻于高维星域（去重）
+  const carriedId = game?.ngPlus?.active ? game.ngPlus.carriedLawId : null;
+  if (typeof carriedId === 'string' && Object.hasOwn(COSMIC_LAYER_LAWS, carriedId)) {
+    if (!laws.some(l => l.id === carriedId)) {
+      const cDef = COSMIC_LAYER_LAWS[carriedId];
+      laws.push({ ...cDef, fromNgPlus: true, effects: { ...cDef.effects } });
+    }
+  }
+  return laws;
+}
+
+export function getNgPlusState(game) {
+  const raw = game?.ngPlus;
+  if (!raw || typeof raw !== 'object' || !raw.active) {
+    return {
+      active: false,
+      cycle: Math.max(0, Number(raw?.cycle || 0)),
+      carriedLawId: null,
+      carriedLawName: '',
+      carriedRelicId: null,
+      title: '',
+      enemyHpMult: 1,
+      enemyDmgMult: 1,
+      history: Array.isArray(raw?.history) ? raw.history : [],
+      pastBonds: raw?.pastBonds && typeof raw.pastBonds === 'object' ? raw.pastBonds : {},
+    };
+  }
+  const lawId = (typeof raw.carriedLawId === 'string' && Object.hasOwn(NG_PLUS_LAWS, raw.carriedLawId))
+    ? raw.carriedLawId : null;
+  const relicId = (typeof raw.carriedRelicId === 'string' && Object.hasOwn(COSMIC_RELICS, raw.carriedRelicId))
+    ? raw.carriedRelicId : null;
+  const lawDef = lawId ? NG_PLUS_LAWS[lawId] : null;
+  const cycle = Math.max(1, Math.floor(Number(raw.cycle || 1)));
+  return {
+    active: true,
+    cycle,
+    carriedLawId: lawId,
+    carriedLawName: lawDef?.name || raw.carriedLawName || '',
+    carriedRelicId: relicId,
+    title: raw.title || (lawDef ? `${lawDef.title} · 第${cycle}世` : `轮回飞升 · 第${cycle}世`),
+    enemyHpMult: Number.isFinite(raw.enemyHpMult) && raw.enemyHpMult > 0 ? raw.enemyHpMult : Number(((lawDef?.effects?.enemyHpMult || 1.25) * (1 + (cycle - 1) * 0.18)).toFixed(2)),
+    enemyDmgMult: Number.isFinite(raw.enemyDmgMult) && raw.enemyDmgMult > 0 ? raw.enemyDmgMult : Number(((lawDef?.effects?.enemyDmgMult || 1.15) * (1 + (cycle - 1) * 0.14)).toFixed(2)),
+    history: Array.isArray(raw.history) ? raw.history : [],
+    pastBonds: raw.pastBonds && typeof raw.pastBonds === 'object' ? raw.pastBonds : {},
+  };
+}
+
+export function getNgPlusModifiers(game) {
+  const st = getNgPlusState(game);
+  const base = {
+    active: false,
+    cycle: 0,
+    lawId: null,
+    lawDef: null,
+    playerSpeedMult: 1,
+    hullMult: 1,
+    hpMult: 1,
+    dmgMult: 1,
+    heavyDmgMult: 1,
+    shieldMult: 1,
+    cdMult: 1,
+    dashCdMult: 1,
+    cultMult: 1,
+    sciMult: 1,
+    factoryMult: 1,
+    powerMult: 1,
+    cropMult: 1,
+    tributeMult: 1,
+    lootMult: 1,
+    reforgeLuck: 1,
+    critBonus: 0,
+    reinforceDiscount: 0,
+    wormholeRateMult: 1,
+    sanityDrainMult: 1,
+    incomingDmgMult: 1,
+    bossHpMult: 1,
+    enemyHpMult: 1,
+    enemyDmgMult: 1,
+    enemySpeedMult: 1,
+    warPowerMult: 0,
+    twinTitans: false,
+  };
+  if (!st.active || !st.carriedLawId) return base;
+  const lawDef = NG_PLUS_LAWS[st.carriedLawId];
+  const ef = lawDef?.effects || {};
+  return {
+    ...base,
+    active: true,
+    cycle: st.cycle,
+    lawId: st.carriedLawId,
+    lawDef,
+    playerSpeedMult: ef.playerSpeedMult || ef.speedMult || 1,
+    hullMult: ef.hullMult || 1,
+    hpMult: ef.hpMult || 1,
+    dmgMult: ef.dmgMult || 1,
+    heavyDmgMult: ef.heavyDmgMult || 1,
+    shieldMult: ef.shieldMult || 1,
+    cdMult: ef.cdMult || 1,
+    dashCdMult: ef.dashCdMult || 1,
+    cultMult: ef.cultMult || 1,
+    sciMult: ef.sciMult || 1,
+    factoryMult: ef.factoryMult || 1,
+    powerMult: ef.powerMult || 1,
+    cropMult: ef.cropMult || 1,
+    tributeMult: ef.tributeMult || 1,
+    lootMult: ef.lootMult || 1,
+    reforgeLuck: ef.reforgeLuck || 1,
+    critBonus: ef.critBonus || 0,
+    reinforceDiscount: ef.reinforceDiscount || 0,
+    wormholeRateMult: ef.wormholeRateMult || 1,
+    sanityDrainMult: ef.sanityDrainMult || 1,
+    incomingDmgMult: ef.incomingDmgMult || 1,
+    bossHpMult: ef.bossHpMult || st.enemyHpMult,
+    enemyHpMult: st.enemyHpMult,
+    enemyDmgMult: st.enemyDmgMult,
+    enemySpeedMult: ef.enemySpeedMult || 1,
+    warPowerMult: ef.warPowerMult || 0,
+    twinTitans: !!ef.twinTitans,
+  };
 }
 
 export function hasCosmicRelic(game, relicId) {
@@ -644,9 +765,10 @@ export function calculateCosmicPower(game) {
     }
   }
 
+  const ngMods = getNgPlusModifiers(game);
   const megaCounts = getCosmicMegastructureCounts(game);
   const megaPowerMult = 1 + megaCounts.dyson_ring * 0.30 + megaCounts.dim_cannon * 0.50;
-  const relicPowerMult = 1 + relicMods.warPowerMult + upgradeBonusMult;
+  const relicPowerMult = 1 + relicMods.warPowerMult + upgradeBonusMult + (ngMods.warPowerMult || 0);
   const baseBeforeMults = realCorePower + territory;
   const megastructures = Math.round(baseBeforeMults * (megaPowerMult - 1));
   const relicsPower = Math.round((baseBeforeMults + megastructures) * (relicPowerMult - 1));
@@ -816,6 +938,10 @@ export function getCosmicGiftCost(scaleIndex = 0) {
 
 export function diplomacyGiftCosmic(game, node, scaleIndex = null) {
   if (!node || node.faction === 'player') return false;
+  if (node.isApexTrial || node.id === 'apex_trial') {
+    game.toast?.('🌌 【万界归源 · 三阶终极试炼】不可外交贿赂，唯掌门亲征破阵！', 'warn');
+    return false;
+  }
   const s = scaleIndex !== null ? scaleIndex : (node.cosmicScale ?? node.scaleIndex ?? 0);
   const cost = getCosmicGiftCost(s);
   if ((game.inv?.credits || 0) < cost) {
@@ -836,6 +962,10 @@ export function diplomacyGiftCosmic(game, node, scaleIndex = null) {
 
 export function peacefulAnnexCosmic(game, node, scaleIndex = null) {
   if (!node || node.faction === 'player') return false;
+  if (node.isApexTrial || node.id === 'apex_trial') {
+    game.toast?.('🌌 【万界归源 · 三阶终极试炼】不可和平招降，请亲率舰队迎战太初归源星主！', 'warn');
+    return false;
+  }
   const s = scaleIndex !== null ? scaleIndex : (node.cosmicScale ?? node.scaleIndex ?? 0);
   if ((node.relation || 0) < 85) {
     game.toast?.(`需将与【${node.name}】的外交关系提升至 85 以上方可和平归附（当前 ${node.relation || 0}）！`, 'warn');
@@ -868,6 +998,10 @@ export function autoConquerCosmicNode(game, arg2, arg3) {
     node = arg3;
   }
   if (!node || node.faction === 'player') return false;
+  if (node.isApexTrial || node.id === 'apex_trial') {
+    game.toast?.('🌌 【万界归源 · 三阶终极试炼】严禁自动代打，请由掌门亲自率舰出征！', 'warn');
+    return false;
+  }
 
   const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
   const power = calculateCosmicPower(game);
@@ -1018,10 +1152,12 @@ export function collectCosmicTribute(game) {
   if (count === 0) return { count: 0, credits: 0, science: 0, spirit: 0, mechCore: 0 };
 
   const relicMods = getCosmicRelicModifiers(game);
-  if (relicMods.tributeMult > 1) {
-    credits = Math.round(credits * relicMods.tributeMult);
-    science = Math.round(science * relicMods.tributeMult);
-    spirit = Math.round(spirit * relicMods.tributeMult);
+  const ngMods = getNgPlusModifiers(game);
+  const totalTributeMult = (relicMods.tributeMult || 1) * (ngMods.tributeMult || 1);
+  if (totalTributeMult > 1) {
+    credits = Math.round(credits * totalTributeMult);
+    science = Math.round(science * totalTributeMult);
+    spirit = Math.round(spirit * totalTributeMult);
   }
   if (starHubCount > 0) {
     // 任意星域建成【星海商贸枢纽】后，全局跨维商路额外增益 +50%
@@ -1045,6 +1181,214 @@ export function collectCosmicTribute(game) {
     'gold'
   );
   return { count, credits, science, spirit, mechCore };
+}
+
+// ============================================================================
+// 终极试炼 · 万界归源之战准入判定 & 携带法则轮回飞升 (NG+)
+// ============================================================================
+
+const BOND_DISPLAY_NAMES = {
+  su_qingqiu: '苏清秋',
+  lin_shuang: '林霜',
+  taixu_fairy: '太虚仙子·云渺',
+  yunmiao: '太虚仙子·云渺',
+  shen_wanshan: '沈万山',
+};
+
+export function canStartApexTrial(game) {
+  const cosmos = ensureCosmicState(game);
+  const cfg = APEX_TRIAL_CONFIG;
+  const maxScale = cosmos.maxScale || 0;
+  let ownedHigh = 0;
+  for (let s = cfg.reqScale; s <= maxScale; s++) {
+    const nodes = cosmos.layers[String(s)] || [];
+    ownedHigh += nodes.filter(n => n && n.faction === 'player' && !n.isHome).length;
+  }
+  const powerCur = calculateCosmicPower(game).total;
+  const devBypass = !!(game?._devUnlocked || game?._devGodMode);
+  const hasScale = devBypass || maxScale >= cfg.reqScale;
+  const hasHighNodes = devBypass || ownedHigh >= cfg.reqOwnedHighNodes || maxScale >= cfg.reqScale + 1;
+  const hasPower = devBypass || powerCur >= cfg.reqPower;
+  const canStart = hasScale && hasHighNodes && hasPower;
+
+  const bondsObj = game?.stats?.bonds && typeof game.stats.bonds === 'object' ? game.stats.bonds : {};
+  const bondedKeys = Object.entries(bondsObj)
+    .filter(([, v]) => v && v.completed)
+    .map(([k]) => k);
+  const bondedNames = bondedKeys.map(k => BOND_DISPLAY_NAMES[k] || k);
+
+  // 检验九州和平统御状态（和平加冕路线完全独立保留，不被终极试炼取代）
+  const settlements = Array.isArray(game?.settlements) ? game.settlements : [];
+  const allOwnedSurface = settlements.length > 0 && settlements.every(s => s.faction === 'player');
+
+  let reason = '';
+  if (!hasScale) {
+    reason = `需先破界升维至高维星域（scale ≥ ${cfg.reqScale}，当前 ${maxScale}）`;
+  } else if (!hasHighNodes) {
+    reason = `需在高维星域（scale ≥ ${cfg.reqScale}）统御至少 ${cfg.reqOwnedHighNodes} 处外域星域（当前 ${ownedHigh}/${cfg.reqOwnedHighNodes}）`;
+  } else if (!hasPower) {
+    reason = `宇宙综合战力需达 ${cfg.reqPower}（当前 ${powerCur}）`;
+  }
+
+  return {
+    canStart,
+    cleared: !!game?.stats?.apexTrialCleared,
+    noAutoResolve: true,
+    maxScale,
+    reqScale: cfg.reqScale,
+    ownedHigh,
+    reqOwnedHigh: cfg.reqOwnedHighNodes,
+    powerCur,
+    reqPower: cfg.reqPower,
+    bondCount: bondedKeys.length,
+    bondedKeys,
+    bondedNames,
+    peacefulCoronationAvailable: allOwnedSurface,
+    reason,
+  };
+}
+
+export function canStartNgPlus(game) {
+  const clearedApex = !!game?.stats?.apexTrialCleared;
+  const devBypass = !!(game?._devUnlocked || game?._devGodMode);
+  const st = getNgPlusState(game);
+  const cosmos = ensureCosmicState(game);
+  const ownedRelics = (cosmos.relics || []).filter(id => typeof id === 'string' && Object.hasOwn(COSMIC_RELICS, id));
+  return {
+    canAscend: clearedApex || devBypass,
+    clearedApex,
+    cycle: st.cycle,
+    nextCycle: st.cycle + 1,
+    availableLaws: Object.values(NG_PLUS_LAWS),
+    availableRelics: ownedRelics.length > 0
+      ? ownedRelics.map(id => COSMIC_RELICS[id])
+      : [COSMIC_RELICS.taichu_star_core],
+    reason: (clearedApex || devBypass)
+      ? ''
+      : '请先亲率舰队通关三阶段【万界归源 · 终极试炼】方可开启携带法则轮回飞升 (NG+)！',
+  };
+}
+
+export function startNgPlusAscension(game, carriedLawId = 'golden_ether', carriedRelicId = null) {
+  if (!game) return { ok: false, reason: 'invalid_game' };
+  const check = canStartNgPlus(game);
+  if (!check.canAscend) {
+    game.toast?.(check.reason, 'warn');
+    return { ok: false, reason: 'not_unlocked', check };
+  }
+  const lawKey = typeof carriedLawId === 'string' ? carriedLawId : 'golden_ether';
+  if (!Object.hasOwn(NG_PLUS_LAWS, lawKey)) {
+    game.toast?.('无效的轮回宇宙法则！', 'warn');
+    return { ok: false, reason: 'invalid_law' };
+  }
+  const lawDef = NG_PLUS_LAWS[lawKey];
+  const cosmos = ensureCosmicState(game);
+
+  let relicKey = null;
+  if (typeof carriedRelicId === 'string' && Object.hasOwn(COSMIC_RELICS, carriedRelicId) && cosmos.relics.includes(carriedRelicId)) {
+    relicKey = carriedRelicId;
+  } else {
+    relicKey = (cosmos.relics || []).find(id => typeof id === 'string' && Object.hasOwn(COSMIC_RELICS, id)) || 'taichu_star_core';
+  }
+  const relicDef = COSMIC_RELICS[relicKey];
+
+  const prevNg = getNgPlusState(game);
+  const nextCycle = prevNg.cycle + 1;
+  const title = `${lawDef.title} · 第${nextCycle}世`;
+  const enemyHpMult = Number(((lawDef.effects.enemyHpMult || 1.25) * (1 + (nextCycle - 1) * 0.18)).toFixed(2));
+  const enemyDmgMult = Number(((lawDef.effects.enemyDmgMult || 1.15) * (1 + (nextCycle - 1) * 0.14)).toFixed(2));
+
+  const pastBonds = {
+    ...(prevNg.pastBonds || {}),
+    ...(game.stats?.bonds && typeof game.stats.bonds === 'object' ? game.stats.bonds : {}),
+  };
+
+  const ngPlus = {
+    active: true,
+    cycle: nextCycle,
+    carriedLawId: lawKey,
+    carriedLawName: lawDef.name,
+    carriedRelicId: relicKey,
+    title,
+    enemyHpMult,
+    enemyDmgMult,
+    pastBonds,
+    history: [
+      ...(prevNg.history || []),
+      {
+        cycle: nextCycle,
+        lawId: lawKey,
+        lawName: lawDef.name,
+        relicId: relicKey,
+        title,
+        fromDay: game.day || 1,
+        fromYear: game.year || 1,
+      },
+    ].slice(-12),
+  };
+
+  // 若主引擎提供了完整世界重建钩子，优先委托重建并写入 ngPlus
+  if (typeof game.applyNgPlusRebirth === 'function') {
+    game.applyNgPlusRebirth(ngPlus);
+  } else {
+    // 独立兜底安全重生：保留图鉴/配装/无障碍/永久传承与 1 件核心遗物，重置纪元与星图重踏征程
+    game.ngPlus = ngPlus;
+    game.day = 1;
+    game.year = 1;
+    game.seasonIdx = 0;
+    game.timeOfDay = 8.0;
+    game.era = 0;
+    game.tutorialDone = true;
+    game.cosmos = {
+      maxScale: 0,
+      viewingScale: 0,
+      layers: {},
+      layerLaws: {},
+      relics: [relicKey],
+      pendingRelicChoices: [],
+      scaleProofs: {},
+      spaceWinsByScale: {},
+    };
+    if (Array.isArray(INITIAL_SETTLEMENTS)) {
+      game.settlements = INITIAL_SETTLEMENTS.map(s => ({ ...s }));
+    }
+    if (game.stats && typeof game.stats === 'object') {
+      game.stats.apexTrialsTotal = (game.stats.apexTrialsTotal || 0) + (game.stats.apexTrialCleared ? 1 : 0);
+      game.stats.apexTrialCleared = false;
+      game.stats.ngPlusCycles = nextCycle;
+    }
+    if (game.player) {
+      game.player.realm = Math.max(1, Math.min(2, game.player.realm || 1));
+      game.player.hp = game.player.maxHp;
+      game.player.qi = game.player.maxQi;
+      game.player.hunger = 100;
+      game.player.sanity = 100;
+      game.player.bleeding = 0;
+      game.player.infected = 0;
+    }
+    game.inv = game.inv || {};
+    game.inv.credits = Math.max(game.inv.credits || 0, 280);
+    game.inv.spirit_stone = Math.max(game.inv.spirit_stone || 0, 12);
+    game.inv.seed_rice = Math.max(game.inv.seed_rice || 0, 8);
+    game.inv.sky_lantern = Math.max(game.inv.sky_lantern || 0, 2);
+    const starterCores = 1 + (lawDef.effects.starterRealmCores || 0);
+    game.inv.realm_core = (game.inv.realm_core || 0) + starterCores;
+  }
+
+  game.audio?.play?.('gong');
+  game.toast?.(
+    `✦ 轮回飞升启幕！【${title}】已携法则【${lawDef.icon} ${lawDef.name}】与遗物【${relicDef.icon} ${relicDef.name}】踏入第 ${nextCycle} 世！`,
+    'good'
+  );
+  game.addLog?.(
+    `🌌 轮回史诗：宗门获封【${title}】，携法则【${lawDef.icon} ${lawDef.name}】（${lawDef.boon}｜代价：${lawDef.curse}）与遗物【${relicDef.name}】重燃残火，开启第 ${nextCycle} 世新征程！`,
+    'gold'
+  );
+  if (typeof game.saveGame === 'function') {
+    try { game.saveGame(); } catch (_) {}
+  }
+
+  return { ok: true, ngPlus, lawDef, relicDef };
 }
 
 // ============================================================================

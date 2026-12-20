@@ -351,12 +351,24 @@ export function ensureChunk(world, cx, cy) {
     chunk.entitiesSpawned = true;
   }
   world.chunks.set(key, chunk);
-  // 若新生成的区块含外域神龛金箱等建筑，自动纳入 60FPS 建筑空间索引
-  if (world._buildingCoords instanceof Set) {
+  // 若新生成的区块含外域神龛金箱等建筑或耕地作物，自动纳入 60FPS 空间索引
+  const hasBldIdx = world._buildingCoords instanceof Set;
+  const hasCropIdx = world._cropCoords instanceof Set;
+  const hasTilledIdx = world._tilledCoords instanceof Set;
+  if (hasBldIdx || hasCropIdx || hasTilledIdx) {
     for (let i = 0; i < tiles.length; i++) {
-      if (tiles[i]?.building) {
-        world._buildingCoords.add(`${tiles[i].x},${tiles[i].y}`);
+      const t = tiles[i];
+      if (!t) continue;
+      const k = `${t.x},${t.y}`;
+      if (hasBldIdx && t.building) {
+        world._buildingCoords.add(k);
         world._powerGridDirty = true;
+      }
+      if (hasCropIdx && t.crop) {
+        world._cropCoords.add(k);
+      }
+      if (hasTilledIdx && (t.tilled || t.crop)) {
+        world._tilledCoords.add(k);
       }
     }
   }
@@ -427,6 +439,78 @@ export function forEachBuildingTile(world, fn) {
   }
 }
 
+// 60FPS 农田/灵植增量空间索引（O(crops) 与 O(tilled) 遍历，彻底消灭每帧 9,216 格全图扫描！）
+export function syncCropIndexForTile(world, tile) {
+  if (!world || !tile) return;
+  if (!(world._cropCoords instanceof Set)) {
+    world._cropCoords = new Set();
+  }
+  if (!(world._tilledCoords instanceof Set)) {
+    world._tilledCoords = new Set();
+  }
+  const k = `${tile.x},${tile.y}`;
+  if (tile.crop) {
+    world._cropCoords.add(k);
+  } else {
+    world._cropCoords.delete(k);
+  }
+  if (tile.tilled || tile.crop) {
+    world._tilledCoords.add(k);
+  } else {
+    world._tilledCoords.delete(k);
+  }
+}
+
+export function rebuildCropIndex(world) {
+  if (!world) return;
+  const cropSet = new Set();
+  const tilledSet = new Set();
+  forEachLoadedTile(world, (t) => {
+    if (!t) return;
+    const k = `${t.x},${t.y}`;
+    if (t.crop) cropSet.add(k);
+    if (t.tilled || t.crop) tilledSet.add(k);
+  });
+  world._cropCoords = cropSet;
+  world._tilledCoords = tilledSet;
+}
+
+export function forEachCropTile(world, fn) {
+  if (!world || typeof fn !== 'function') return;
+  if (!(world._cropCoords instanceof Set)) {
+    rebuildCropIndex(world);
+  }
+  for (const key of world._cropCoords) {
+    const comma = key.indexOf(',');
+    const tx = Number(key.slice(0, comma));
+    const ty = Number(key.slice(comma + 1));
+    const tile = getTile(world, tx, ty, false);
+    if (!tile?.crop) {
+      world._cropCoords.delete(key);
+      continue;
+    }
+    fn(tile);
+  }
+}
+
+export function forEachTilledTile(world, fn) {
+  if (!world || typeof fn !== 'function') return;
+  if (!(world._tilledCoords instanceof Set)) {
+    rebuildCropIndex(world);
+  }
+  for (const key of world._tilledCoords) {
+    const comma = key.indexOf(',');
+    const tx = Number(key.slice(0, comma));
+    const ty = Number(key.slice(comma + 1));
+    const tile = getTile(world, tx, ty, false);
+    if (!tile || (!tile.tilled && !tile.crop)) {
+      world._tilledCoords.delete(key);
+      continue;
+    }
+    fn(tile);
+  }
+}
+
 export function markTileDirty(world, tileOrTx, maybeTy) {
   if (!world) return;
   let tx, ty, tileObj = null;
@@ -443,6 +527,7 @@ export function markTileDirty(world, tileOrTx, maybeTy) {
   }
   if (tileObj) {
     syncBuildingIndexForTile(world, tileObj);
+    syncCropIndexForTile(world, tileObj);
   } else {
     world._powerGridDirty = true;
   }
@@ -664,6 +749,7 @@ export function hydrateWorld(data) {
       try { generateWorldLandmarks(world); } catch (_) { world.landmarks = []; }
     }
     rebuildBuildingIndex(world);
+    rebuildCropIndex(world);
     return world;
   }
 
@@ -698,6 +784,7 @@ export function hydrateWorld(data) {
     }
   }
   rebuildBuildingIndex(world);
+  rebuildCropIndex(world);
   return world;
 }
 
@@ -954,6 +1041,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     }
   }
   rebuildBuildingIndex(world);
+  rebuildCropIndex(world);
   return world;
 }
 
@@ -1071,7 +1159,7 @@ export function updateLivingNature(world, game, dt) {
   // 夏季晴日蒸发略快，冬季温和，约 120~240 秒自然变干，凸显浇水、八卦灵泉与九色灵鹿润田价值！
   const dryRate = seasonIdx === 1 ? 0.0085 : (seasonIdx === 3 ? 0.0038 : 0.0055);
 
-  forEachActiveChunkTile(world, (tile) => {
+  forEachTilledTile(world, (tile) => {
     if (!tile || !tile.tilled) return;
     if (isRain || tile.spiritInfused) {
       tile.watered = true;
@@ -1249,6 +1337,7 @@ export function createCavernWorld(seed = 8088) {
   };
   world.tombChambers = tombChambers;
   rebuildBuildingIndex(world);
+  rebuildCropIndex(world);
   return world;
 }
 
@@ -1458,6 +1547,7 @@ export function createSiegeWorld(settlement) {
     bossType: (isSpaceSiege || siegeTheme === 'tianting') ? 'boss_cosmic_deity' : 'boss_lord',
   };
   rebuildBuildingIndex(siegeWorld);
+  rebuildCropIndex(siegeWorld);
   return siegeWorld;
 }
 

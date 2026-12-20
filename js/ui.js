@@ -34,6 +34,9 @@ import { getUltimateQuestStatus } from './landmarks.js';
 import { renderAchievementsPanel } from './achievements.js';
 import * as World from './world.js';
 import * as Realm from './realm.js';
+import * as Bonds from './bonds.js';
+import * as SpaceBattle from './spacebattle.js';
+import { playOpeningPrologue } from './intro.js';
 
 const MODAL_LABELS = {
   inventory: '随身背包与宗门仓库 [E]',
@@ -80,6 +83,30 @@ export class UIManager {
 
   _bindStaticElements() {
     const g = this.game;
+
+    const syncOriginVisibility = () => {
+      const guided = document.getElementById('checkGuidedTutorial')?.checked ?? true;
+      document.getElementById('originFieldRow')?.classList.toggle('hidden', guided);
+    };
+    syncOriginVisibility();
+    document.getElementById('checkGuidedTutorial')?.addEventListener('change', syncOriginVisibility);
+
+    document.getElementById('btnRevealSetup')?.addEventListener('click', () => {
+      document.getElementById('titleMainMenu')?.classList.add('hidden');
+      document.getElementById('titleSetupDrawer')?.classList.remove('hidden');
+      syncOriginVisibility();
+      g.audio?.play?.('click');
+    });
+
+    document.getElementById('btnCancelSetup')?.addEventListener('click', () => {
+      document.getElementById('titleSetupDrawer')?.classList.add('hidden');
+      document.getElementById('titleMainMenu')?.classList.remove('hidden');
+      g.audio?.play?.('click');
+    });
+
+    document.getElementById('btnWatchIntro')?.addEventListener('click', () => {
+      playOpeningPrologue(g, null);
+    });
 
     document.getElementById('btnStartNew')?.addEventListener('click', () => {
       const sect = document.getElementById('inputSectName').value.trim() || '太初天工宗';
@@ -582,6 +609,7 @@ export class UIManager {
     }
 
     const tags = [];
+    if (g.ngPlus?.active) tags.push(`<span class="effect-tag buff">✦ ${this._esc(g.ngPlus.title || `第${g.ngPlus.cycle}世`)}</span>`);
     if (p.seatedAtPalace) tags.push('<span class="effect-tag buff">🏛️ 宗主宝座</span>');
     if ((g.overclockTimer || 0) > 0) tags.push(`<span class="effect-tag buff">⚡ 天工超频 ${Math.ceil(g.overclockTimer)}s</span>`);
     if (p.stealth) tags.push('<span class="effect-tag stealth">🥷 潜行</span>');
@@ -2357,6 +2385,52 @@ export class UIManager {
       const fsCard = this._createFengshuiCard();
       if (fsCard) bodyEl.appendChild(fsCard);
 
+      // v2.7 四大核心伙伴羁绊终章与誓约总览条（苏清秋/林霜/云渺/沈万山）
+      const climaxList = Object.values(Bonds?.BOND_CLIMAXES || {});
+      if (climaxList.length > 0) {
+        const bBar = document.createElement('div');
+        bBar.className = 'bond-companions-bar';
+        const bHead = document.createElement('span');
+        bHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#fbcfe8;margin-right:4px;';
+        bHead.textContent = '💗 羁绊终章誓约：';
+        bBar.appendChild(bHead);
+        for (const def of climaxList) {
+          const st = typeof Bonds.getBondClimaxStatus === 'function' ? Bonds.getBondClimaxStatus(g, def.key) : null;
+          const btn = document.createElement('button');
+          if (st?.completed) {
+            const oathLbl = st.oath === 'romance' ? '💍道侣' : '⚔️挚友';
+            btn.className = 'btn-secondary btn-sm';
+            btn.style.cssText = 'border-color:#f9a8d4;color:#fce7f3;font-size:11px;padding:3px 8px;';
+            btn.textContent = `${oathLbl} · ${def.name}`;
+            btn.title = `已完成【${def.ceremonyName}】(${def.oathBuffSummary}) · 点击可重温终章演出`;
+            btn.addEventListener('click', () => {
+              this.closeModal();
+              Bonds.openBondClimax?.(g, def.key, { allowReplay: true });
+            });
+          } else if (st?.eligible || g._devGodMode) {
+            btn.className = 'btn-bond-climax btn-sm';
+            btn.style.cssText = 'font-size:11px;padding:3px 9px;';
+            btn.textContent = `💃 ${def.name} · 开启终章`;
+            btn.title = `【${def.ceremonyName}】已就绪！点击开启多幕羁绊终章并缔结誓约`;
+            btn.addEventListener('click', () => {
+              this.closeModal();
+              Bonds.openBondClimax?.(g, def.key);
+            });
+          } else {
+            btn.className = 'btn-secondary btn-sm';
+            btn.style.cssText = 'opacity:0.72;font-size:11px;padding:3px 8px;';
+            btn.textContent = `💗 ${def.name}`;
+            btn.title = `${def.ceremonyName}：${st?.reason || def.requirementText}`;
+            btn.addEventListener('click', () => {
+              this.closeModal();
+              Bonds.openBondClimax?.(g, def.key);
+            });
+          }
+          bBar.appendChild(btn);
+        }
+        bodyEl.appendChild(bBar);
+      }
+
       const bar = document.createElement('div');
       bar.style.cssText = 'display:flex;gap:10px;margin-bottom:10px;align-items:center;flex-wrap:wrap;';
       bar.innerHTML = `<span>宗门现役门人：<b>${g.disciples.filter(d => d.hp > 0).length}</b> 名</span>`;
@@ -2408,6 +2482,11 @@ export class UIManager {
         const filledHearts = Math.floor(aff / 20);
         const heartsStr = '♥'.repeat(filledHearts) + '♡'.repeat(5 - filledHearts);
         const elderDef = d.elderTitle ? ELDER_TITLES?.[d.elderTitle] : null;
+        const bondKey = typeof Bonds?.resolveBondKey === 'function' ? Bonds.resolveBondKey(d.portraitKey || d.name) : null;
+        const bondSt = bondKey && typeof Bonds?.getBondClimaxStatus === 'function' ? Bonds.getBondClimaxStatus(g, bondKey) : null;
+        const oathBadgeHtml = bondSt?.completed
+          ? `<span class="bond-oath-badge" title="${this._esc(Bonds.BOND_CLIMAXES?.[bondKey]?.oathBuffSummary || '')}">${bondSt.oath === 'romance' ? '💍 道侣同契' : '⚔️ 生死至交'}</span>`
+          : '';
         const deepTraits = typeof Strategy.ensureDiscipleTraits === 'function'
           ? Strategy.ensureDiscipleTraits(d)
           : [];
@@ -2425,7 +2504,7 @@ export class UIManager {
             <img class="portrait-thumb" src="${pUrl}" alt="" draggable="false" />
             <div style="flex:1;min-width:0;">
               <div class="item-card-head">
-                <span class="item-card-title">${this._esc(d.name)}</span>
+                <span class="item-card-title">${this._esc(d.name)} ${oathBadgeHtml}</span>
                 ${elderDef ? `<span class="elder-badge" title="${this._esc(elderDef.desc)}">${elderDef.icon} ${this._esc(elderDef.name)}</span>` : `<span class="badge-tag">${this._esc(titleBadge)}</span>`}
               </div>
               <div class="item-card-desc">状态：${this._esc(d.state)} | ❤️ ${Math.ceil(d.hp)}/${d.maxHp} | 🍚 ${Math.ceil(d.hunger)}% | 😊 ${Math.ceil(d.mood)}</div>
@@ -2589,7 +2668,21 @@ export class UIManager {
         });
         elderRow.appendChild(elderSel);
 
-        card.append(jobsRow, actRow, elderRow);
+        if (bondKey && (bondSt?.completed || bondSt?.eligible || aff >= 90 || g._devGodMode)) {
+          const climaxBtn = document.createElement('button');
+          climaxBtn.className = bondSt?.completed ? 'btn-secondary btn-sm' : 'btn-bond-climax btn-sm';
+          climaxBtn.style.cssText = 'width:100%;margin-top:2px;';
+          climaxBtn.textContent = bondSt?.completed
+            ? `💃 重温【${Bonds.BOND_CLIMAXES?.[bondKey]?.ceremonyName || '羁绊终章'}】`
+            : `💃 开启羁绊终章 · 缔结誓约 (${Bonds.BOND_CLIMAXES?.[bondKey]?.ceremonyName || '终章仪式'})`;
+          climaxBtn.addEventListener('click', () => {
+            this.closeModal();
+            Bonds.openBondClimax?.(g, bondKey, { allowReplay: !!bondSt?.completed });
+          });
+          card.append(jobsRow, actRow, climaxBtn, elderRow);
+        } else {
+          card.append(jobsRow, actRow, elderRow);
+        }
 
         if (this.discipleReplies[d.id]) {
           const bubble = document.createElement('div');
@@ -2697,6 +2790,47 @@ export class UIManager {
         this.openModal('realm', null, { bypassLock: true });
       });
       bodyEl.appendChild(rStrip);
+    }
+
+    // v2.7 万界归源 · 三阶终极试炼 + 携带法则轮回转生 (NG+) 入口横条（严禁自动代打！）
+    if (typeof Cosmos.canStartApexTrial === 'function') {
+      const apex = Cosmos.canStartApexTrial(g);
+      const ngInfo = typeof Cosmos.canStartNgPlus === 'function' ? Cosmos.canStartNgPlus(g) : null;
+      const aStrip = document.createElement('div');
+      aStrip.className = 'apex-trial-strip';
+      const bondNote = apex.bondedNames?.length > 0
+        ? `誓约伙伴已就位（第三阶段切入救场）：<b style="color:#fbcfe8">${this._esc(apex.bondedNames.join('、'))}</b>`
+        : '提示：与伙伴完成羁绊终章誓约后，将在第三阶段·归宗亲率星舰切入战场救场！';
+      aStrip.innerHTML = `
+        <div style="flex:1;min-width:220px;">
+          <div style="font-size:12.5px;font-weight:700;color:#fde68a;">
+            🌌 万界归源 · 三阶终极试炼（天工 → 道法 → 归宗）
+            ${apex.cleared ? '<span class="badge-tag" style="margin-left:6px;color:#38f9d7;">👑 已通关</span>' : ''}
+            ${g.ngPlus?.active ? `<span class="badge-tag" style="margin-left:4px;color:#fbbf24;">✦ ${this._esc(g.ngPlus.title)}</span>` : ''}
+          </div>
+          <div style="font-size:11px;color:#d6c8b2;margin-top:2px;">
+            ${apex.canStart ? bondNote : `${this._esc(apex.reason || '需统御高维星域与强盛战力方可亲征')}（亲征史诗战，禁止自动代打）`}
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button type="button" id="btnStartApexTrial" class="${apex.canStart ? 'btn-danger' : 'btn-secondary'} btn-sm" ${apex.canStart ? '' : 'disabled'} title="${this._esc(apex.reason || '亲率舰队直面三阶段太初归源星主')}">
+            ${apex.canStart ? '🌌 亲征万界归源终极试炼' : '🔒 未达试炼门槛'}
+          </button>
+          ${ngInfo?.canAscend ? `<button type="button" id="btnOpenNgPlus" class="btn-primary btn-sm" style="border-color:#fde047;">✦ 携带法则轮回转生 (NG+ 第${ngInfo.nextCycle}世)</button>` : ''}
+        </div>
+      `;
+      aStrip.querySelector('#btnStartApexTrial')?.addEventListener('click', () => {
+        if (typeof SpaceBattle?.startApexTrial === 'function') {
+          this.closeModal();
+          SpaceBattle.startApexTrial(g);
+        } else {
+          g.toast('🌌 终极试炼战场引擎准备中，请稍候！', 'warn');
+        }
+      });
+      aStrip.querySelector('#btnOpenNgPlus')?.addEventListener('click', () => {
+        this.showNgPlusModal();
+      });
+      bodyEl.appendChild(aStrip);
     }
 
     const lawsBar = document.createElement('div');
@@ -4064,6 +4198,58 @@ export class UIManager {
       grid.appendChild(card);
     }
     box.appendChild(grid);
+    document.getElementById('eventModalBackdrop')?.classList.remove('hidden');
+  }
+
+  // ===== v2.7 携带法则轮回飞升 (NG+) 择法大典弹窗 =====
+  showNgPlusModal() {
+    const g = this.game;
+    const info = typeof Cosmos.canStartNgPlus === 'function' ? Cosmos.canStartNgPlus(g) : null;
+    if (!info || !info.canAscend) {
+      g.toast(info?.reason || '请先通关三阶段【万界归源终极试炼】解锁轮回飞升！', 'warn');
+      return;
+    }
+    if (this.currentModal) this.closeModal();
+    document.getElementById('evBadge').textContent = `✦ 诸天轮回飞升 · 迈入第 ${info.nextCycle} 世 (NG+)`;
+    document.getElementById('evTitle').textContent = '🌌 择一宇宙法则 · 携法重开灵枢纪元';
+    document.getElementById('evDesc').textContent = `你将保留全部妖魔图鉴、配装预设、配方收藏与 1 件核心永久遗物重回元年！请从下方 6 条宇宙法则中择一铭刻——既得通天神威与轮回称号，也背负更严苛的诸天试炼！`;
+    const box = document.getElementById('evChoices');
+    box.innerHTML = '';
+
+    const grid = document.createElement('div');
+    grid.className = 'ngplus-law-grid';
+    for (const law of (info.availableLaws || [])) {
+      const card = document.createElement('div');
+      card.className = 'ngplus-law-card';
+      card.style.borderColor = law.color || 'var(--gold)';
+      card.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <b style="color:${law.color || '#fde68a'};font-size:13px;">${law.icon || '✦'} ${this._esc(law.name)}</b>
+          <span class="badge-tag">${this._esc(law.title)}</span>
+        </div>
+        <div style="font-size:11px;color:#86efac;line-height:1.4;">✦ 神威：${this._esc(law.boon)}</div>
+        <div style="font-size:11px;color:#fda4af;line-height:1.4;">⚠ 代价：${this._esc(law.curse)}</div>
+        <button type="button" class="btn-primary btn-sm" style="margin-top:auto;">✦ 携此法则轮回转生</button>
+      `;
+      card.addEventListener('click', () => {
+        document.getElementById('eventModalBackdrop')?.classList.add('hidden');
+        if (typeof Cosmos.startNgPlusAscension === 'function') {
+          Cosmos.startNgPlusAscension(g, law.id);
+        }
+      });
+      grid.appendChild(card);
+    }
+    box.appendChild(grid);
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn-secondary btn-sm';
+    cancelBtn.style.cssText = 'margin-top:10px;width:100%;';
+    cancelBtn.textContent = '暂不轮回，继续留在当前纪元探索';
+    cancelBtn.addEventListener('click', () => {
+      document.getElementById('eventModalBackdrop')?.classList.add('hidden');
+    });
+    box.appendChild(cancelBtn);
     document.getElementById('eventModalBackdrop')?.classList.remove('hidden');
   }
 

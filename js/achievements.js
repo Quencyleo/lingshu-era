@@ -1,5 +1,5 @@
 // =====================================================================
-// 《灵枢纪元》灵枢功业录 —— 22 项成就 + 万象图鉴收集引擎（独立模块）
+// 《灵枢纪元》灵枢功业录 —— 24 项成就 + 万象图鉴收集引擎（独立模块）
 // - 纯状态轮询（每 1 秒节流），零侵入：仅对 game 实例做幂等轻量钩子
 // - 解锁记录同时挂在 game.unlockedAchievements 与 game.stats.ach（随存档持久化）
 // - 自带国风金朱成就弹窗 + 奖杯墙面板 + [J] 快捷浮窗 + 桌面版 Steam 成就同步
@@ -63,6 +63,10 @@ const GLYPHS = {
     '.b.......b..', '.bb.....bb..', '..bbaaaab...', '...aaaaaaa..', '..aacaaaaaa.', '..aaaaaaaaaa',
     '...aaaaa.ccc', '...aaaa.....', '..aaaaa.....', '.aaaaaa.....', 'aaaaaaa.....', '............',
   ],
+  moon_oath: [
+    '..aa........', '.aaa......c.', '.aa....a....', '.aa...aaa...', '..aa.bbbbb..', '.....bbabb.c',
+    '.c...baaab..', '.....bbabb..', '......bbb...', '...c..aaa...', '.......a....', '.......b....',
+  ],
   gear: [
     '.....aa.....', '..a.aaaa.a..', '.aaaaaaaaaa.', '..aaabbaaa..', '.aaab..baaa.', 'aaaab..baaaa',
     'aaaab..baaaa', '.aaab..baaa.', '..aaabbaaa..', '.aaaaaaaaaa.', '..a.aaaa.a..', '.....aa.....',
@@ -99,6 +103,10 @@ const GLYPHS = {
     '............', '.c...cc...c.', '.a...aa...a.', '.aa.aaaa.aa.', '.aaaaaaaaaa.', '.abaabbaaba.',
     '.aaaaaaaaaa.', '.bbbbbbbbbb.', '.cccccccccc.', '............', '............', '............',
   ],
+  apex_origin: [
+    '.....cc.....', '.....aa.....', '..b..aa..b..', '.b..aaaa..b.', '...aaccaa...', 'ccaaaccaaacc',
+    'ccaaaccaaacc', '...aaccaa...', '.b..aaaa..b.', '..b..aa..b..', '.....aa.....', '.....cc.....',
+  ],
 };
 
 const TIERS = {
@@ -109,14 +117,14 @@ const TIERS = {
 };
 
 // ---------------------------------------------------------------------
-// 二、22 项成就定义（id 即 Steamworks API 名称）
+// 二、24 项成就定义（id 即 Steamworks API 名称）
 // ---------------------------------------------------------------------
 const CHAPTERS = [
   { id: 1, name: '壹 · 残火求生', sub: '孤身于荒原残火旁醒来，垦田、点火、垂钓' },
   { id: 2, name: '贰 · 拾遗斩妖', sub: '深入旧世废都，以剑与法诀斩开生路' },
-  { id: 3, name: '叁 · 开宗御兽', sub: '广收门人，登临大殿，契约山海灵兽' },
+  { id: 3, name: '叁 · 开宗御兽', sub: '广收门人，登临大殿，月下同契，契约山海灵兽' },
   { id: 4, name: '肆 · 天工文明', sub: '产线自转，电网通明，纪元跃迁，金丹大道' },
-  { id: 5, name: '伍 · 星海万界', sub: '破界升维，跨出母陆，问鼎多元宇宙' },
+  { id: 5, name: '伍 · 星海万界', sub: '破界升维，决战深空，终至万界归源' },
 ];
 
 const _n = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
@@ -233,6 +241,17 @@ export const ACHIEVEMENTS = [
       return { cur: sp.includes('mecha_qilin') ? 3 : Math.min(3, sp.length), target: 3 };
     },
   },
+  {
+    id: 'ACH_BOND_OATH', name: '月下同契', chapter: 3, tier: 'gold', glyph: 'moon_oath',
+    pal: { a: '#ffe9a8', b: '#e04838', c: '#ff9ebb' },
+    desc: '与核心伙伴完成羁绊终章，缔结道侣或生死之誓。', title: '同心誓约',
+    lore: '旧世残火终成万家灯火，而这一盏，只为你我而燃。',
+    reward: { credits: 500, science: 100, daoPoints: 2 },
+    check: (g) => ({
+      cur: Object.values(g.stats?.bonds || {}).some((b) => b?.completed) ? 1 : 0,
+      target: 1,
+    }),
+  },
   // ===== 肆 · 天工文明 =====
   {
     id: 'ACH_AUTOMATION', name: '天工自转', chapter: 4, tier: 'silver', glyph: 'gear',
@@ -311,6 +330,14 @@ export const ACHIEVEMENTS = [
       const done = !!g.ultimateVictory || (ms >= 6 && conq >= 1);
       return { cur: done ? 7 : Math.min(6, ms) + Math.min(1, conq), target: 7, label: `维度 ${Math.min(ms, 6)}/6 · 位面 ${Math.min(conq, 1)}/1` };
     },
+  },
+  {
+    id: 'ACH_APEX_TRIAL', name: '万界归源', chapter: 5, tier: 'legend', glyph: 'apex_origin',
+    pal: { a: '#ffd27a', b: '#c084fc', c: '#38f9d7' },
+    desc: '亲率舰队通关三阶段【万界归源终极试炼】，证道星海归宗。', title: '归源圣尊',
+    lore: '天工为骨，道法为魂，残火为心——万界星河终归于此。',
+    reward: { credits: 20000, science: 5000, daoPoints: 5 },
+    check: (g) => ({ cur: g.stats?.apexTrialCleared ? 1 : 0, target: 1 }),
   },
 ];
 
@@ -528,6 +555,30 @@ function _evalOne(g, ach, c) {
   return { ...res, cur: Math.min(cur, target), target, done: res.done ?? cur >= target, pct: Math.min(1, cur / target) };
 }
 
+const _steamSynced = new Set();
+const _steamInFlight = new Set();
+function _syncSteamAchievement(id, force = false) {
+  if (typeof window === 'undefined' || !id) return;
+  if (!force && _steamSynced.has(id)) return;
+  if (_steamInFlight.has(id)) return;
+  try {
+    const fn = window.lingshuDesktop?.steam?.unlockAchievement;
+    if (typeof fn !== 'function') return;
+    _steamInFlight.add(id);
+    const ret = fn(id);
+    Promise.resolve(ret)
+      .then((ok) => {
+        if (ok === true) _steamSynced.add(id);
+      })
+      .catch(() => {})
+      .finally(() => {
+        _steamInFlight.delete(id);
+      });
+  } catch (_) {
+    _steamInFlight.delete(id);
+  }
+}
+
 // ---------------------------------------------------------------------
 // 四、核心导出：评估 / 进度 / 图鉴 / 称号
 // ---------------------------------------------------------------------
@@ -551,6 +602,12 @@ export function evaluateAchievements(game, opts = {}) {
   }
   const catchUp = r.firstEval;
   r.firstEval = false;
+  if (typeof window !== 'undefined' && typeof window.lingshuDesktop?.steam?.unlockAchievement === 'function') {
+    // 桌面端补齐尚未真实同步成功的已解锁成就（返回 false 或异常时自动重试；纯网页零副作用）
+    for (const id of a.unlocked) {
+      if (!_steamSynced.has(id)) _syncSteamAchievement(id);
+    }
+  }
   if (!newly.length) return [];
 
   for (const ach of newly) {
@@ -558,7 +615,7 @@ export function evaluateAchievements(game, opts = {}) {
     a.meta[ach.id] = { year: g.year || 1, day: g.day || 1, at: Date.now() };
     _grantReward(g, ach.reward);
     try { g.addLog?.(`🏅 成就达成【${ach.name}】——获封称号「${ach.title}」${_rewardText(ach.reward) ? `，${_rewardText(ach.reward)}` : ''}`, 'gold'); } catch (_) {}
-    try { window.lingshuDesktop?.steam?.unlockAchievement?.(ach.id); } catch (_) {}
+    _syncSteamAchievement(ach.id, true);
   }
   // 未手动佩戴时，称号自动跟随最高品阶的最新功业
   if (!a.titleManual) {

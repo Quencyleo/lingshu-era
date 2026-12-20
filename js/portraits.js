@@ -1557,7 +1557,9 @@ const DLG_CSS = `
 .lsxd-btn.primary{background:linear-gradient(#5cc09a,#2f8a6a);color:#f4fff8;border-color:#0f3a2c;box-shadow:0 3px 0 #0f3a2c,inset 0 0 0 1px #a8f0d0;}
 .lsxd-btn.danger{background:linear-gradient(#e0584e,#a82028);color:#fff0e8;border-color:#4a0a0e;box-shadow:0 3px 0 #4a0a0e,inset 0 0 0 1px #ff9a8a;}
 .lsxd-btn.gold{background:linear-gradient(#ffe08a,#d0962e);color:#3a1a04;border-color:#5a3008;box-shadow:0 3px 0 #5a3008,inset 0 0 0 1px #fff4c0;}
+.lsxd-btn.rose{background:linear-gradient(#f78fb3,#c44569);color:#fff5f8;border-color:#5a1228;box-shadow:0 3px 0 #5a1228,inset 0 0 0 1px #ffd6e6;}
 .lsxd-btn.ghost{background:rgba(90,56,24,.12);box-shadow:0 2px 0 rgba(90,56,24,.5);}
+.lsxd-act{margin-left:auto;font-size:11px;color:#ffe9b0;background:linear-gradient(90deg,#5a2248,#2c1e4a);border:1px solid #e6b85c;padding:2px 9px;letter-spacing:2px;box-shadow:0 1px 0 rgba(0,0,0,.35);}
 .lsxd-hint{position:absolute;right:12px;bottom:4px;font-size:11px;color:rgba(90,56,24,.65);letter-spacing:1px;z-index:1;}
 .lsxd-close{position:absolute;right:-12px;top:-12px;width:30px;height:30px;border-radius:50%;cursor:pointer;font:900 15px/1 sans-serif;color:#fff1de;background:radial-gradient(circle at 35% 30%,#e65a4e,#a01a20);border:2px solid #4a0a0e;box-shadow:0 3px 0 rgba(0,0,0,.45),inset 0 0 0 2px rgba(255,160,140,.4);z-index:2;}
 .lsxd-close:hover{filter:brightness(1.15);}
@@ -1565,6 +1567,15 @@ const DLG_CSS = `
  box-shadow:inset 0 0 0 2px #f2be54,inset 0 0 0 4px #3b120e,inset 0 0 0 6px #a83c28,0 0 32px rgba(255,176,72,.35),0 18px 44px rgba(0,0,0,.68);}
 .lsxd-box.lsxd-festival .lsxd-frame{box-shadow:inset 0 0 0 2px #3a230c,0 0 0 2px #1a0d06,0 4px 0 #120804,0 0 26px rgba(255,204,96,.42);}
 .lsxd-box.lsxd-festival .lsxd-title{background:#8a1f24;border-color:#f2be54;color:#fff3d0;}
+.lsxd-box.lsxd-bond{background:repeating-linear-gradient(90deg,rgba(255,255,255,.03) 0 2px,transparent 2px 10px),linear-gradient(180deg,#251d42 0%,#1a1533 55%,#120e24 100%);
+ box-shadow:inset 0 0 0 2px #f2c97d,inset 0 0 0 4px #1d1536,inset 0 0 0 6px #8f63b8,0 0 40px rgba(244,168,210,.32),0 18px 48px rgba(0,0,0,.74);}
+.lsxd-box.lsxd-bond::before,.lsxd-box.lsxd-bond::after{border-color:#ffdba0;filter:drop-shadow(0 0 4px rgba(255,190,220,.55));}
+.lsxd-box.lsxd-bond .lsxd-frame{background:linear-gradient(135deg,#fff0c8 0%,#e5a95c 28%,#8d5284 52%,#f4c686 76%,#6d4482 100%);
+ box-shadow:inset 0 0 0 2px #261638,0 0 0 2px #10091c,0 4px 0 #090510,0 0 30px rgba(248,184,220,.48);}
+.lsxd-box.lsxd-bond .lsxd-main{background:radial-gradient(ellipse at 25% 15%,#fff7e8 0%,#f7e7ce 58%,#ebd2b2 100%);border-color:#9e6b48;
+ box-shadow:inset 0 0 0 2px #fff4dc,inset 0 0 26px rgba(145,78,108,.22),0 3px 0 #10091c;}
+.lsxd-box.lsxd-bond .lsxd-title{background:#52224a;border-color:#f2c97d;color:#fff3dc;}
+.lsxd-box.lsxd-bond .lsxd-seal{background:#b82c4e;border-color:#681028;box-shadow:inset 0 0 0 2px #f27a98,0 3px 0 rgba(0,0,0,.45);}
 @media (max-width:680px){.lsxd-box{grid-template-columns:1fr;gap:10px;}.lsxd-left{flex-direction:row;}.lsxd-frame{width:108px;height:108px;}.lsxd-frame img{width:96px;height:96px;}.lsxd-seal{position:static;transform:none;}.lsxd-text{font-size:15px;}}
 `;
 
@@ -1594,7 +1605,7 @@ function ensureDom() {
         <div class="lsxd-plate"></div>
       </div>
       <div class="lsxd-main">
-        <div class="lsxd-head"><span class="lsxd-name"></span><span class="lsxd-title"></span></div>
+        <div class="lsxd-head"><span class="lsxd-name"></span><span class="lsxd-title"></span><span class="lsxd-act" style="display:none"></span></div>
         <div class="lsxd-text"></div>
         <div class="lsxd-choices"></div>
         <div class="lsxd-hint">点击 / 空格 继续 · ESC 关闭</div>
@@ -1604,6 +1615,7 @@ function ensureDom() {
   dlg = {
     root, box: root.querySelector('.lsxd-box'), img: root.querySelector('.lsxd-portrait'), seal: root.querySelector('.lsxd-seal'),
     plate: root.querySelector('.lsxd-plate'), name: root.querySelector('.lsxd-name'), title: root.querySelector('.lsxd-title'),
+    act: root.querySelector('.lsxd-act'),
     text: root.querySelector('.lsxd-text'), choices: root.querySelector('.lsxd-choices'), close: root.querySelector('.lsxd-close'),
   };
   dlg.close.addEventListener('click', e => { e.stopPropagation(); dismiss(); });
@@ -1733,12 +1745,18 @@ export function openNpcDialogue(game, opts = {}) {
   dlg.name.textContent = name;
   dlg.title.textContent = title;
   dlg.title.style.display = title ? '' : 'none';
+  if (dlg.act) {
+    const actText = opts.actBadge ? String(opts.actBadge) : '';
+    dlg.act.textContent = actText;
+    dlg.act.style.display = actText ? '' : 'none';
+  }
   dlg.seal.textContent = seal;
   dlg.plate.textContent = name;
   const pages = (Array.isArray(opts.text) ? opts.text : [opts.text ?? '……']).map(t => String(t ?? ''));
   state = { game, opts, pages: pages.length ? pages : ['……'], idx: 0, typing: false, timer: null, shown: 0, speed: Math.max(8, opts.speed || 26) };
   dlg.root.classList.add('open');
   dlg.box.classList.toggle('lsxd-festival', !!opts.festivalTheme);
+  dlg.box.classList.toggle('lsxd-bond', !!opts.bondTheme);
   dlg.box.style.animation = 'none';
   void dlg.box.offsetWidth;
   dlg.box.style.animation = '';
@@ -1755,6 +1773,8 @@ export function closeNpcDialogue() {
   state = null;
   dlg.root.classList.remove('open');
   dlg.box.classList.remove('lsxd-festival');
+  dlg.box.classList.remove('lsxd-bond');
+  if (dlg.act) { dlg.act.textContent = ''; dlg.act.style.display = 'none'; }
   dlg.choices.innerHTML = '';
   if (game) game.npcDialogueOpen = false;
 }

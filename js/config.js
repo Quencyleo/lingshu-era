@@ -761,6 +761,127 @@ export const COSMIC_RELICS = {
   },
 };
 
+// 终极试炼 · 万界归源之战（三阶段史诗最终战，严禁自动结算；独立于和平加冕）
+export const APEX_TRIAL_CONFIG = {
+  id: 'apex_trial',
+  title: '万界归源 · 三阶终极试炼',
+  subtitle: '以天工铸舰、以道法破律、以宗门残火归宗——此战不可自动代打，唯掌门亲征！',
+  bossName: '【太初归源星主】',
+  reqScale: 2,
+  reqOwnedHighNodes: 3,
+  reqPower: 420,
+  noAutoResolve: true,
+  phases: [
+    {
+      id: 'tiangong',
+      name: '第一阶段 · 天工',
+      hpRange: '100% → 66%',
+      desc: '自由调配战略装载限额：聚灵电池护盾模组 vs 天工机甲核主炮增援，以全盘工业底蕴破敌初阵。',
+    },
+    {
+      id: 'daofa',
+      name: '第二阶段 · 道法',
+      hpRange: '66% → 33%',
+      desc: '归源星主逆转宇宙法则开启虚空汲能回充，御使流派绝技 [Q]/[E]/[F] 击碎 3 枚逆转法则晶核破阵！',
+    },
+    {
+      id: 'guizong',
+      name: '第三阶段 · 归宗',
+      hpRange: '33% → 0%',
+      desc: '深空星幕映现最初的宗门残火与草庐，已缔结誓约的同心伙伴乘星舰驰援合击，共斩星主！',
+    },
+  ],
+  rewards: { credits: 3000, science: 800, spirit_stone: 160, realm_core: 4, void_crystal: 4 },
+};
+
+// ✦ 携带法则轮回飞升 (NG+)：通关终极试炼后择一宇宙法则开启新轮回，兼具逆天神威与高难代价
+export const NG_PLUS_LAWS = {
+  shield_null: {
+    id: 'shield_null',
+    name: '破盾极道 · 逆鳞轮回',
+    title: '无盾剑尊',
+    icon: '🛡️',
+    color: '#f97316',
+    boon: '掌门移速 +22%，舰体与气血上限 +25%，攻击破甲增伤 +20%。',
+    curse: '敌我护盾上限 -45%，野外妖魔与敌军移速 +15%、气血 +25%。',
+    effects: {
+      playerSpeedMult: 1.22, hullMult: 1.25, hpMult: 1.25, dmgMult: 1.20,
+      shieldMult: 0.55, enemySpeedMult: 1.15, enemyHpMult: 1.25, enemyDmgMult: 1.12,
+      warPowerMult: 0.16,
+    },
+  },
+  twin_titans: {
+    id: 'twin_titans',
+    name: '双王镇界 · 宿敌轮回',
+    title: '双尊屠神者',
+    icon: '👾',
+    color: '#ef4444',
+    boon: '全战场战利品 ×1.75，科研产出 +40%，轮回伊始额外获赐 1 枚秘境阵芯。',
+    curse: '全部 Boss 气血 +45%，常规敌怪气血 +30%，深空战场常驻双子泰坦压境！',
+    effects: {
+      lootMult: 1.75, sciMult: 1.40, twinTitans: true, starterRealmCores: 1,
+      bossHpMult: 1.45, enemyHpMult: 1.30, enemyDmgMult: 1.15,
+      warPowerMult: 0.22,
+    },
+  },
+  wormhole_ambush: {
+    id: 'wormhole_ambush',
+    name: '裂隙狂潮 · 孤星轮回',
+    title: '虫洞守望者',
+    icon: '🌀',
+    color: '#c084fc',
+    boon: '[G] 曲率紧急增援消耗减半，修为获取 +35%，全局暴击率 +12%。',
+    curse: '血月尸潮与敌方增援速度 +40%，敌军攻击力 +20%、气血 +20%。',
+    effects: {
+      reinforceDiscount: 0.5, cultMult: 1.35, critBonus: 0.12,
+      wormholeRateMult: 1.40, enemyDmgMult: 1.20, enemyHpMult: 1.20,
+      warPowerMult: 0.18,
+    },
+  },
+  nebula_overcharge: {
+    id: 'nebula_overcharge',
+    name: '超频星云 · 狂雷轮回',
+    title: '九霄雷帝',
+    icon: '⚡',
+    color: '#38f9d7',
+    boon: '全技能与深空主炮冷却 -25%，武器与元素连招伤害 +30%，产线效率 +25%。',
+    curse: '敌方攻击伤害 +30%，自身所受伤害 +18%（高风险极速爆发流！）。',
+    effects: {
+      cdMult: 0.75, dmgMult: 1.30, factoryMult: 1.25,
+      enemyDmgMult: 1.30, incomingDmgMult: 1.18, enemyHpMult: 1.25,
+      warPowerMult: 0.20,
+    },
+  },
+  gravity_well: {
+    id: 'gravity_well',
+    name: '引力奇点 · 巨构轮回',
+    title: '星渊铸世主',
+    icon: '🕳️',
+    color: '#60a5fa',
+    boon: '重炮与攻城破阵伤害 +40%，地面产线与灵能电网发电量 +35%。',
+    curse: '掌门移速 -12%，冲刺冷却 +20%，所有敌军护甲增厚（气血 +35%）。',
+    effects: {
+      heavyDmgMult: 1.40, factoryMult: 1.35, powerMult: 1.35,
+      speedMult: 0.88, dashCdMult: 1.20, enemyHpMult: 1.35, enemyDmgMult: 1.15,
+      warPowerMult: 0.22,
+    },
+  },
+  golden_ether: {
+    id: 'golden_ether',
+    name: '鸿蒙金潮 · 永夜轮回',
+    title: '太初燃灯人',
+    icon: '✨',
+    color: '#fde047',
+    boon: '灵田生长 +45%，诸天朝贡与商贸收益 +50%，神兵灵火淬炼高品福运 +40%。',
+    curse: '黑夜与血月心魔压迫加剧（道心消耗 +35%），魔尸与影魔气血 +30%、伤害 +15%。',
+    effects: {
+      cropMult: 1.45, tributeMult: 1.50, reforgeLuck: 1.40,
+      sanityDrainMult: 1.35, enemyHpMult: 1.30, enemyDmgMult: 1.15,
+      warPowerMult: 0.16,
+    },
+  },
+};
+
 // 法宝/神兵灵火淬炼品质（4 阶：凡品 → 灵品 → 仙品 → 洪荒）
 export const REFORGE_RARITIES = {
   common:     { id: 'common',     tier: 0, name: '凡品', badge: '凡', color: '#cbd5e1', bg: 'rgba(203,213,225,0.12)', mult: 1.00, bonusMult: 1.00, weight: 42 },
@@ -911,8 +1032,11 @@ export function rollEquipmentAffix(game, equipId, forceTier = null, options = nu
   } else {
     const rawFestLuck = Number(game.festivalBuff?.reforgeLuck || 0);
     const festLuckMult = rawFestLuck > 1 ? rawFestLuck : (rawFestLuck > 0 ? 1 + rawFestLuck : 1.0);
+    const ngLawId = game.ngPlus?.carriedLawId;
+    const ngReforgeLuck = (typeof ngLawId === 'string' && Object.hasOwn(NG_PLUS_LAWS, ngLawId) && NG_PLUS_LAWS[ngLawId].effects?.reforgeLuck)
+      ? NG_PLUS_LAWS[ngLawId].effects.reforgeLuck : 1.0;
     const luckyFestival = !!(game.festivalActive || game.festivalWish === 'reforge' || (game.reforgeLuckBonus || 0) > 0 || rawFestLuck > 0);
-    const festMult = Math.max(luckyFestival ? 1.55 : 1.0, festLuckMult);
+    const festMult = Math.max(luckyFestival ? 1.55 : 1.0, festLuckMult) * ngReforgeLuck;
     const luckBoost = festMult * (useRealmCore ? 3.0 : useVoidPearl ? 2.4 : 1.0);
     const pityBonus = Math.min(18, prevRolls * 2.5);
     const tiers = [

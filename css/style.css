@@ -1445,6 +1445,8 @@ button:active {
 /* 序章与天道叙事抉择弹窗 */
 .event-modal {
   width: min(520px, 92vw);
+  max-height: 90vh;
+  overflow-y: auto;
   background: linear-gradient(168deg, #241c15, #15100c);
   border: 2px solid var(--gold);
   border-radius: 3px;
@@ -1452,6 +1454,22 @@ button:active {
   box-shadow:
     inset 0 1px 0 rgba(255, 240, 200, 0.2),
     0 20px 60px rgba(0, 0, 0, 0.88);
+}
+
+.event-modal:has(.ngplus-law-grid) {
+  width: min(920px, 94vw);
+  padding: 15px 18px;
+}
+
+.event-modal:has(.ngplus-law-grid) h2 {
+  font-size: 20px;
+  margin-bottom: 6px;
+}
+
+.event-modal:has(.ngplus-law-grid) p {
+  font-size: 12px;
+  line-height: 1.45;
+  margin-bottom: 10px;
 }
 
 .event-modal-badge {
@@ -4241,7 +4259,20 @@ button:active {
 }
 
 :where(body.space-battle-active, body:has(.sb-boss-wrap:not(.hidden))) .lsach-stack {
-  top: 146px !important;
+  top: auto !important;
+  left: auto !important;
+  right: 18px !important;
+  bottom: 162px !important;
+  transform: none !important;
+}
+
+body.space-battle-active #toastContainer,
+body:has(.sb-boss-wrap:not(.hidden)) #toastContainer {
+  top: auto !important;
+  left: 16px !important;
+  bottom: 94px !important;
+  transform: none !important;
+  align-items: flex-start !important;
 }
 
 :where(body:has(#modalBackdrop:not(.hidden)), body:has(#eventModalBackdrop:not(.hidden)), body:has(#hotkeyOverlay:not(.hidden))) .lsach-stack {
@@ -4828,6 +4859,15 @@ body.secret-realm-active .lsach-stack {
   transform: none !important;
 }
 
+body.space-battle-active .lsach-stack,
+body:has(.sb-boss-wrap:not(.hidden)) .lsach-stack {
+  top: auto !important;
+  left: auto !important;
+  right: 18px !important;
+  bottom: 162px !important;
+  transform: none !important;
+}
+
 /* ----- [I] 配装预设条 + 批量制作按钮 + 配方星标收藏 + 红绿材料高亮 ----- */
 .loadout-bar {
   display: flex;
@@ -5294,4 +5334,360 @@ body.a11y-reduced-flash .just-unlocked {
   .a11y-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ==========================================================================
+   v2.7 Steam GOTY 终极打磨：偏左透明标题画卷 · 12秒电影序章 · 羁绊誓约 · 万界归源与 NG+
+   ========================================================================== */
+
+/* ----- Steam 级偏左极简透明标题菜单（右侧 68%+ 完整透出实时像素宗门昼夜画卷） ----- */
+.overlay-screen.overlay-title-left {
+  justify-content: flex-start;
+  align-items: center;
+  padding: 0 0 0 clamp(22px, 3.6vw, 56px);
+  background: linear-gradient(
+    90deg,
+    rgba(10, 8, 6, 0.88) 0%,
+    rgba(10, 8, 6, 0.72) 25%,
+    rgba(10, 8, 6, 0.22) 44%,
+    rgba(10, 8, 6, 0.0) 64%
+  );
+  backdrop-filter: none;
+}
+
+.title-card.title-sidebar {
+  width: min(370px, 34vw);
+  min-width: 310px;
+  max-height: 90vh;
+  padding: 24px 24px 18px;
+  text-align: left;
+  background: linear-gradient(170deg, rgba(24, 18, 13, 0.84), rgba(14, 10, 8, 0.88));
+  backdrop-filter: blur(6px);
+  border: 2px solid rgba(216, 174, 94, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 180, 0.24),
+    0 18px 46px rgba(0, 0, 0, 0.72);
+}
+
+.title-sidebar .title-main {
+  font-size: 40px;
+  letter-spacing: 5px;
+  line-height: 1.12;
+  margin-bottom: 2px;
+}
+
+.title-main-sub {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  letter-spacing: 8px;
+  color: #82e3d0;
+  margin-bottom: 10px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.title-sidebar .title-sub {
+  font-size: 12.5px;
+  margin-bottom: 18px;
+  color: #cbbba0;
+  letter-spacing: 1px;
+}
+
+.title-menu-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.title-menu-btn {
+  width: 100%;
+  justify-content: center;
+  text-align: center;
+}
+
+.btn-ghost-title {
+  padding: 9px 14px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1.5px solid rgba(216, 174, 94, 0.35);
+  color: #e6d5b8;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+}
+
+.btn-ghost-title:hover {
+  background: rgba(230, 188, 102, 0.14);
+  border-color: var(--gold);
+  color: #fff6dc;
+}
+
+.title-setup-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(216, 174, 94, 0.28);
+  margin-bottom: 12px;
+  animation: fadeSlideUp 0.22s ease;
+}
+
+.title-form-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.title-form-compact label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: #d6c5a9;
+}
+
+.title-form-compact input,
+.title-form-compact select {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 2px;
+  background: rgba(12, 9, 7, 0.88);
+  border: 1.5px solid var(--border-bronze);
+  color: #fff5de;
+  font-size: 12.5px;
+}
+
+.title-setup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.title-sidebar .title-controls-hint {
+  font-size: 11px;
+  text-align: left;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: #b5a387;
+}
+
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ----- 12 秒水墨像素电影感开场序章 (#lsIntroOverlay) ----- */
+.ls-intro-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: #05070c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: opacity 0.25s linear;
+  cursor: pointer;
+}
+
+.ls-intro-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.ls-intro-stage {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 20px 28px;
+  margin-bottom: 12vh;
+  text-align: center;
+  pointer-events: none;
+}
+
+.ls-intro-portrait-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transform: translateY(10px) scale(0.95);
+  transition: opacity 0.9s ease, transform 0.9s ease;
+}
+
+.ls-intro-portrait-wrap.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.ls-intro-portrait-frame {
+  width: 82px;
+  height: 82px;
+  border-radius: 4px;
+  border: 2px solid var(--gold);
+  background: radial-gradient(circle, rgba(38, 56, 62, 0.92), rgba(12, 16, 22, 0.96));
+  box-shadow: 0 0 28px rgba(230, 188, 102, 0.42), inset 0 0 12px rgba(87, 196, 173, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.ls-intro-portrait-frame img {
+  width: 74px;
+  height: 74px;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+
+.ls-intro-speaker {
+  font-family: var(--font-serif);
+  font-size: 13px;
+  letter-spacing: 3px;
+  color: #7de8d2;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+}
+
+.ls-intro-caption {
+  font-family: var(--font-serif);
+  font-size: clamp(20px, 2.5vw, 30px);
+  font-weight: 700;
+  letter-spacing: 3px;
+  color: #fff6de;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.95), 0 0 24px rgba(230, 188, 102, 0.32);
+  max-width: 760px;
+  line-height: 1.5;
+  min-height: 44px;
+}
+
+.ls-intro-subcaption {
+  font-size: 13px;
+  letter-spacing: 2.5px;
+  color: #b7c6cf;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
+  min-height: 20px;
+}
+
+.ls-intro-progress {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  z-index: 3;
+}
+
+.ls-intro-progress-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #57c4ad, #e6bc66);
+}
+
+.ls-intro-skip {
+  position: fixed;
+  right: 22px;
+  bottom: 18px;
+  z-index: 4;
+  padding: 5px 12px;
+  border-radius: 3px;
+  background: rgba(18, 14, 11, 0.78);
+  border: 1px solid rgba(230, 188, 102, 0.55);
+  color: #e6d5b8;
+  font-size: 11.5px;
+  letter-spacing: 0.6px;
+}
+
+.ls-intro-skip:hover {
+  background: rgba(230, 188, 102, 0.22);
+  color: #fff;
+}
+
+/* ----- 伙伴羁绊终章誓约钮 & 誓约徽章 ----- */
+.btn-bond-climax {
+  background: linear-gradient(180deg, #b83b5e, #7c1f3c);
+  border: 1.5px solid #fde047;
+  color: #fff6dc;
+  font-weight: 800;
+  box-shadow: 0 0 12px rgba(244, 114, 182, 0.45);
+}
+
+.btn-bond-climax:hover {
+  filter: brightness(1.14);
+  border-color: #fff;
+}
+
+.bond-oath-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, rgba(184, 59, 94, 0.35), rgba(120, 32, 58, 0.45));
+  border: 1px solid #f9a8d4;
+  color: #fce7f3;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.bond-companions-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 8px 11px;
+  margin-bottom: 10px;
+  background: linear-gradient(90deg, rgba(46, 20, 36, 0.88), rgba(24, 18, 28, 0.92));
+  border: 1.5px solid rgba(244, 114, 182, 0.55);
+  border-radius: 3px;
+}
+
+/* ----- [M] 万界归源三阶终极试炼 + NG+ 轮回飞升横条 ----- */
+.apex-trial-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  background: linear-gradient(90deg, rgba(64, 24, 18, 0.92), rgba(30, 18, 44, 0.94));
+  border: 1.5px solid var(--gold);
+  border-radius: 3px;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.22);
+}
+
+.ngplus-law-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ngplus-law-card {
+  background: linear-gradient(160deg, rgba(32, 22, 44, 0.94), rgba(14, 11, 20, 0.96));
+  border: 1.5px solid var(--border-gold);
+  border-radius: 3px;
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+@media (max-width: 780px) {
+  .ngplus-law-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ngplus-law-card:hover {
+  border-color: #fde047;
+  box-shadow: 0 0 12px rgba(253, 224, 71, 0.35);
 }

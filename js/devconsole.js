@@ -12,8 +12,9 @@ import {
 } from './strategy.js';
 import {
   ensureCosmicState, getScaleMeta, getCosmicNodes, ascendToNextScale,
-  rollCosmicRelicChoices
+  rollCosmicRelicChoices, getNgPlusState
 } from './cosmos.js';
+import * as SpaceMod from './spacebattle.js';
 import {
   startSpaceBattle, smiteSpaceBattle, isSpaceBattleActive
 } from './spacebattle.js';
@@ -702,11 +703,14 @@ function updatePanelStatus() {
     ? `${REFORGE_RARITIES[wAffix.rarity]?.name || wAffix.rarity}·${EQUIP_AFFIXES[wAffix.affixId]?.name || wAffix.affixId}`
     : '未淬炼';
 
+  const ng = getNgPlusState(g);
+  const ngStr = ng.active ? ` · <b>${ng.title}</b>` : (g.stats?.apexTrialCleared ? ' · <b>已破万界归源</b>' : '');
+
   if (statusEl) {
     statusEl.innerHTML = [
       `掌门：<b>${g.player.name}</b>（${realmName}） · 纪元：<b>${eraName.split('·')[1] || eraName}</b>`,
       `最高星域：<b>${scaleMeta.icon} ${scaleMeta.name}</b> · 门人：<b>${aliveArmy}</b> · 灵兽：<b>${tamedBeasts}</b>`,
-      `神兵淬炼：<b>${wTag}</b> · 第 <b>${g.day || 1}</b> 日${g.festivalActive ? ' 🏮佳节中' : ''}`,
+      `神兵淬炼：<b>${wTag}</b> · 第 <b>${g.day || 1}</b> 日${g.festivalActive ? ' 🏮佳节中' : ''}${ngStr}`,
       `模式：<b>${g.tutorialDone ? '自由沙盒' : `引导第${(g.tutorialStep || 0) + 1}章`}</b> · 无敌：<b>${g._devGodMode ? '开启中' : '关闭'}</b>`,
     ].join('<br/>');
   }
@@ -954,6 +958,98 @@ function actSpawnVisitingCaravan() {
   syncGameUi(g);
 }
 
+async function actTriggerBondClimax() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  g.npcAffection = g.npcAffection || {};
+  g.npcAffection.su_qingqiu = 100;
+  for (const d of (g.disciples || [])) {
+    if (d && (d.name === '苏清秋' || d.npcKey === 'su_qingqiu' || d.portraitKey === 'su_qingqiu')) {
+      d.affection = 100;
+    }
+  }
+  g.activeLayer = 'surface';
+  g.timeOfDay = 21.0;
+
+  try {
+    const BondsMod = await import('./bonds.js');
+    if (typeof BondsMod.openBondClimax === 'function') {
+      if (g.ui?.currentModal) g.ui.closeModal?.();
+      closeDevConsole();
+      BondsMod.openBondClimax(g, 'su_qingqiu', { force: true, dev: true });
+      syncGameUi(g);
+      return;
+    }
+  } catch (err) {
+    console.warn('[DevConsole] openBondClimax failed:', err);
+  }
+  g.toast?.('💃 羁绊终章演出模块尚未就绪，请稍后重试！', 'warn');
+}
+
+function actLaunchApexTrial() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+
+  const cosmos = ensureCosmicState(g);
+  if (cosmos.maxScale < 2) {
+    cosmos.maxScale = 2;
+    cosmos.viewingScale = 2;
+  }
+  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), 'worldmap']));
+  if ((g.inv?.battery || 0) < 20) g.addItem?.('battery', 20);
+  if ((g.inv?.mech_core || 0) < 8) g.addItem?.('mech_core', 8);
+
+  if (g.ui?.currentModal) g.ui.closeModal?.();
+  closeDevConsole();
+
+  if (typeof SpaceMod.startApexTrial === 'function') {
+    SpaceMod.startApexTrial(g);
+    syncGameUi(g);
+    return;
+  }
+  const apexNode = {
+    id: 'apex_trial',
+    name: '万界归源 · 太初归源星主',
+    faction: 'apex_origin',
+    factionName: '太初归源星主',
+    cosmicScale: Math.max(3, cosmos.maxScale),
+    scaleIndex: Math.max(3, cosmos.maxScale),
+    garrison: 1800,
+    tax: 1200,
+    sciTax: 500,
+    spiritTax: 160,
+    relation: -100,
+    color: '#fde047',
+    isApexTrial: true,
+    megastructures: [],
+  };
+  startSpaceBattle(g, apexNode, apexNode.scaleIndex, { apexTrial: true });
+  syncGameUi(g);
+}
+
+async function actReplayOpeningPrologue() {
+  const g = getGame() || ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  if (g.ui?.currentModal) g.ui.closeModal?.();
+  closeDevConsole();
+
+  try {
+    const IntroMod = await import('./intro.js');
+    if (typeof IntroMod.playOpeningPrologue === 'function') {
+      IntroMod.playOpeningPrologue(g, () => {
+        syncGameUi(g);
+      });
+      return;
+    }
+  } catch (err) {
+    console.warn('[DevConsole] playOpeningPrologue failed:', err);
+  }
+  g.toast?.('🎬 电影感开场序章模块尚未就绪，请稍后重试！', 'warn');
+}
+
 function actLaunchSpaceBattle() {
   const g = ensureRunningGame();
   if (!g) return;
@@ -1126,6 +1222,15 @@ function openPanel() {
       </div>
 
       <div>
+        <div class="ls-dev-group-title">终章叙事・归源试炼・开场序章</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn gold full" id="lsDevBtnBondClimax">💃 触发苏清秋城头剑舞终章</button>
+          <button class="ls-dev-btn danger full" id="lsDevBtnApexTrial">🌌 直启三阶万界归源终极试炼</button>
+          <button class="ls-dev-btn jade full" id="lsDevBtnReplayIntro">🎬 重播 12 秒电影感开场序章</button>
+        </div>
+      </div>
+
+      <div>
         <div class="ls-dev-group-title">秘境肉鸽・天工超频・活宗门</div>
         <div class="ls-dev-grid">
           <button class="ls-dev-btn gold full" id="lsDevBtnSecretRealm">🌀 直入程序化肉鸽秘境</button>
@@ -1189,6 +1294,9 @@ function openPanel() {
   el.querySelector('#lsDevBtnUnlock').addEventListener('click', actUnlockAll);
   el.querySelector('#lsDevBtnRes').addEventListener('click', actInjectResources);
   el.querySelector('#lsDevBtnPalace').addEventListener('click', actBuildPalaceAndPlan);
+  el.querySelector('#lsDevBtnBondClimax').addEventListener('click', actTriggerBondClimax);
+  el.querySelector('#lsDevBtnApexTrial').addEventListener('click', actLaunchApexTrial);
+  el.querySelector('#lsDevBtnReplayIntro').addEventListener('click', actReplayOpeningPrologue);
   el.querySelector('#lsDevBtnSecretRealm').addEventListener('click', actEnterSecretRealm);
   el.querySelector('#lsDevBtnOverclockBlood').addEventListener('click', actOverclockAndBloodMoon);
   el.querySelector('#lsDevBtnCaravan').addEventListener('click', actSpawnVisitingCaravan);

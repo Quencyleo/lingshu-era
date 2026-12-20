@@ -6,11 +6,13 @@ import {
 } from './config.js';
 import {
   CHUNK_SIZE, isTileBlocked, regrowWildNature,
-  getTile, markTileDirty, syncBuildingIndexForTile, forEachLoadedTile, forEachBuildingTile, ensureChunk
+  getTile, markTileDirty, syncBuildingIndexForTile, syncCropIndexForTile,
+  forEachLoadedTile, forEachBuildingTile, ensureChunk
 } from './world.js';
 import { openNpcDialogue } from './portraits.js';
 import { getCosmicRelicModifiers } from './cosmos.js';
 import { getArmyUpgradeModifiers } from './factions.js';
+import { getActiveBondOaths, getCompanionOathBuff } from './bonds.js';
 
 const FALLBACK_SKILL_SCROLLS = {
   scroll_fireball:    { id: 'scroll_fireball',    name: '烈焰火球诀',   reqRealm: 0, qiCost: 28,  cd: 1.4, dmg: 58 },
@@ -472,15 +474,22 @@ export function getPlayerStats(game) {
   if ((weapon.type === 'ranged' || weapon.type === 'magic') && hasDaoSkillFlag(p, 'spirit_aim')) dmg *= 1.22;
   // 九州六大势力永久征服加成：玄天剑城【玄天剑意】近战/飞剑+20%，赤炎重工堡【赤炎重工补给】枪械/重炮+25%！
   const armyBonus = getArmyUpgradeBonus(game);
+  const oathBuff = typeof getCompanionOathBuff === 'function' ? getCompanionOathBuff(game) : null;
   if ((weapon.type === 'melee' || weapon.type === 'magic') && ownsSettlement(game, 'xuantian')) dmg *= 1.20;
   if ((weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) && ownsSettlement(game, 'chiyan')) dmg *= 1.25;
-  if (weapon.type === 'melee' || weapon.type === 'magic') dmg *= armyBonus.meleeMult;
-  if (weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) dmg *= armyBonus.rangedMult;
+  if (weapon.type === 'melee' || weapon.type === 'magic') {
+    dmg *= armyBonus.meleeMult;
+    if (oathBuff?.meleeDmgMult > 1) dmg *= oathBuff.meleeDmgMult;
+  }
+  if (weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) {
+    dmg *= armyBonus.rangedMult;
+    if (oathBuff?.rangedDmgMult > 1) dmg *= oathBuff.rangedDmgMult;
+  }
   if (game.hasPolicy('martial_dao')) dmg *= 1.25;
   if (hasSectElder(game, 'war_elder')) dmg *= 1.2;
   if (game.activeLayer === 'siege' && game.hasTech('war_logistics')) dmg *= 1.3;
 
-  let maxHp = realm.maxHp + Math.round(armor.hpBonus * affixState.armorMult);
+  let maxHp = realm.maxHp + Math.round(armor.hpBonus * affixState.armorMult) + (oathBuff?.maxHpBonus || 0);
   if (hasDaoSkillFlag(p, 'longevity_body')) maxHp = Math.round(maxHp * 1.25);
   if (armyBonus.hpMult > 1) maxHp = Math.round(maxHp * armyBonus.hpMult);
   const maxQi = realm.maxQi;
@@ -508,14 +517,14 @@ export function getPlayerStats(game) {
     speed *= 0.6;
   }
   const ocActive = (game.overclockTimer || 0) > 0;
-  const critChance = Math.min(0.90, 0.08 + (armyBonus.critBonus || 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0));
+  const critChance = Math.min(0.90, 0.08 + (armyBonus.critBonus || 0) + (oathBuff?.critBonus || 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0));
   const critMult = affixState.activeAffixes.has('crit_fury') ? 2.2 : 1.55;
   const atkSpeedMult = (armyBonus.atkSpeedMult || 1.0) * (affixState.activeAffixes.has('swift_wind') ? 1.28 : 1.0) * (ocActive ? 1.35 : 1.0);
   const flying = !!(mountSp && mountSp.flying);
   return {
     realm, weapon, armor, relic, mount, mountSp,
     dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying,
-    critChance, critMult, atkSpeedMult, affixState,
+    critChance, critMult, atkSpeedMult, affixState, oathBuff,
   };
 }
 
@@ -669,11 +678,33 @@ export function updatePlayer(game, dt) {
   if (p.hp > p.maxHp) p.hp = p.maxHp;
   if (p.qi > p.maxQi) p.qi = p.maxQi;
 
+  // 统一模拟时钟（仅在未暂停 simDt > 0 时推进，彻底杜绝暂停/开菜单吞掉法术连招窗口！）
+  game.simElapsed = (game.simElapsed || 0) + dt;
+  if ((game.swordRainWindow || 0) > 0) {
+    game.swordRainWindow = Math.max(0, game.swordRainWindow - dt);
+  }
+  if ((game.healArrayWindow || 0) > 0) {
+    game.healArrayWindow = Math.max(0, game.healArrayWindow - dt);
+  }
+
   p.atkCd = Math.max(0, p.atkCd - dt);
   p.dashCd = Math.max(0, p.dashCd - dt);
   p.invuln = Math.max(0, p.invuln - dt);
   p.beastSkillCd = Math.max(0, (p.beastSkillCd || 0) - dt);
   p.scrollCd = Math.max(0, (p.scrollCd || 0) - dt);
+  p._oathSwordCd = Math.max(0, (p._oathSwordCd || 0) - dt);
+  p._oathResonancePulseCd = Math.max(0, (p._oathResonancePulseCd || 0) - dt);
+
+  // 100ms 攻击输入缓冲：冷却结束瞬间无缝接出下一剑，挥剑连击手感丝滑！
+  if ((p.attackBuffer || 0) > 0) {
+    p.attackBuffer = Math.max(0, p.attackBuffer - dt);
+    if (p.atkCd <= 0 && !p.seatedAtPalace && !game.fishing?.active && !game.fishingMini?.active) {
+      const bx = Number.isFinite(p.attackBufferX) ? p.attackBufferX : (p.x + Math.cos(p.facing || 0) * 80);
+      const by = Number.isFinite(p.attackBufferY) ? p.attackBufferY : (p.y + Math.sin(p.facing || 0) * 80);
+      p.attackBuffer = 0;
+      playerAttack(game, bx, by);
+    }
+  }
   // ⚡ 天工超频状态与散热冷却倒计时
   if ((game.overclockTimer || 0) > 0) {
     game.overclockTimer = Math.max(0, game.overclockTimer - dt);
@@ -764,8 +795,63 @@ export function updatePlayer(game, dt) {
   }
   p._ruinWakeCd = Math.max(0, (p._ruinWakeCd || 0) - dt);
 
-  // RPG模式移动 (WASD；端坐宗主宝座或正在技巧垂钓时不自由走动)
-  if (game.controlMode === 'rpg' && !game.fishing?.active && !game.fishingMini?.active && !p.seatedAtPalace) {
+  // 120ms 顺滑连续位移冲刺（细腻 ≤6px 步进碰撞检测绝不穿墙 + 缓出惯性 + 青金残影与扬尘拖尾）
+  let isDashingNow = false;
+  if ((p.dashTimer || 0) > 0 && !p.seatedAtPalace) {
+    isDashingNow = true;
+    const stepDt = Math.min(dt, p.dashTimer);
+    const totalDur = p.dashDuration || 0.12;
+    const progress = 1 - Math.max(0, p.dashTimer / totalDur);
+    // 缓出爆发曲线：起手 1.25× 瞬发推背感，末段 0.75× 稳步收势，全段积分恰等于 1.00×
+    const easeMult = 1.25 - 0.50 * progress;
+    const dxTotal = (p.dashVx || 0) * easeMult * stepDt;
+    const dyTotal = (p.dashVy || 0) * easeMult * stepDt;
+    const stepDist = Math.hypot(dxTotal, dyTotal);
+    const subSteps = Math.max(1, Math.ceil(stepDist / 6));
+    const sdx = dxTotal / subSteps;
+    const sdy = dyTotal / subSteps;
+    const curWorld = game.getCurrentWorld();
+    let hitWall = false;
+    for (let s = 0; s < subSteps; s++) {
+      const bx = p.x, by = p.y;
+      moveEntity(curWorld, p, sdx, sdy, stats.flying);
+      if (Math.hypot(p.x - bx, p.y - by) < 0.25 && stepDist > 0.5) {
+        hitWall = true;
+        break;
+      }
+    }
+    p.walkAnim += stepDt * 18;
+
+    // 冲刺中每隔 ~28ms 留下青金渐变灵影残像与微尘流光
+    if (!Array.isArray(game.afterimages)) game.afterimages = [];
+    p._dashTrailAccum = (p._dashTrailAccum || 0) + stepDt;
+    while (p._dashTrailAccum >= 0.028) {
+      p._dashTrailAccum -= 0.028;
+      p._dashTrailIdx = (p._dashTrailIdx || 0) + 1;
+      const idx = p._dashTrailIdx;
+      game.afterimages.push({
+        x: p.x,
+        y: p.y,
+        facing: p.facing,
+        mountId: p.mountId || null,
+        life: 0.22 + Math.min(3, idx) * 0.05,
+        maxLife: 0.38,
+        color: idx % 2 === 0 ? '#e9c46a' : '#38f9d7',
+      });
+      game.spawnParticles?.(p.x, p.y + 8, idx % 2 === 0 ? '#a5f3fc' : '#cbd5e1', 1, { gravity: 110, vyBias: -30, size: 2 });
+    }
+
+    p.dashTimer = hitWall ? 0 : Math.max(0, p.dashTimer - dt);
+    if (p.dashTimer <= 0) {
+      p.dashVx = 0;
+      p.dashVy = 0;
+      p._dashTrailAccum = 0;
+      game.spawnParticles?.(p.x, p.y + 10, hitWall ? '#e2e8f0' : '#a5f3fc', hitWall ? 5 : 4, { gravity: 140, vyBias: -45, size: 2 });
+    }
+  }
+
+  // RPG模式移动 (WASD；端坐宗主宝座、正在技巧垂钓或 120ms 冲刺中不叠加常规步行)
+  if (!isDashingNow && game.controlMode === 'rpg' && !game.fishing?.active && !game.fishingMini?.active && !p.seatedAtPalace) {
     let mx = 0, my = 0;
     if (game.keys['KeyW'] || game.keys['ArrowUp']) my -= 1;
     if (game.keys['KeyS'] || game.keys['ArrowDown']) my += 1;
@@ -864,9 +950,10 @@ export function updatePlayer(game, dt) {
     }
   }
 
-  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%)
+  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成
   let qiRegen = 4.2 + (stats.relic?.qiRegen || 0);
   if (hasDaoSkillFlag(p, 'qi_breath')) qiRegen *= 1.4;
+  if (stats.oathBuff?.qiRegenMult > 1) qiRegen *= stats.oathBuff.qiRegenMult;
   p.qi = Math.min(p.maxQi, p.qi + dt * qiRegen);
 
   // 黑夜黑暗心魔恐惧检查（天人合一【unity_heaven】或端坐宗主大殿时道心常稳！）
@@ -934,6 +1021,10 @@ export function updatePlayer(game, dt) {
     p.infected = 0;
     p.shield = 0;
     p.shieldTimer = 0;
+    p.dashTimer = 0;
+    p.dashVx = 0;
+    p.dashVy = 0;
+    p.attackBuffer = 0;
     const lost = Math.min(game.inv.credits || 0, 35);
     game.inv.credits = (game.inv.credits || 0) - lost;
     game.toast(`重伤昏迷！门人将你救回宗门疗伤（耗费 ${lost} 灵石币）`, 'warn');
@@ -941,9 +1032,120 @@ export function updatePlayer(game, dt) {
   }
 }
 
+function getCompletedBondOathList(game) {
+  if (typeof getActiveBondOaths === 'function') {
+    const list = getActiveBondOaths(game);
+    if (Array.isArray(list) && list.length > 0) return list;
+  }
+  const bonds = game?.stats?.bonds;
+  if (!bonds || typeof bonds !== 'object') return [];
+  const names = { su_qingqiu: '苏清秋', lin_shuang: '林霜', taixu_fairy: '太虚仙子·云渺', shen_wanshan: '沈万山' };
+  const out = [];
+  for (const [k, rec] of Object.entries(bonds)) {
+    if (rec && typeof rec === 'object' && rec.completed) {
+      out.push({ key: k, name: names[k] || k, oath: rec.oath || 'sworn' });
+    }
+  }
+  return out;
+}
+
+// ⚔️ 同心合剑实战技：拥有誓约伙伴时，掌门三连斩或血月决战共鸣触发双剑合璧金红剑气纵横斩！
+function triggerOathSynchronizedSlash(game, angle, stats, opts = {}) {
+  const p = game?.player;
+  if (!p) return false;
+  const oaths = getCompletedBondOathList(game);
+  const isBloodResonance = !!opts.isBloodResonance;
+  if (oaths.length === 0 && !isBloodResonance) return false;
+
+  const lead = oaths.find(o => o.key === 'su_qingqiu') || oaths[0] || { key: 'su_qingqiu', name: (game._oathResonanceNames?.[0] || '苏清秋'), oath: 'sworn' };
+  const ocMult = (game.overclockTimer || 0) > 0 ? 1.35 : 1.0;
+  const slashDmg = Math.max(36, Math.round((stats?.dmg || 45) * (isBloodResonance ? 2.15 : 1.75) * ocMult));
+  const affixSnap = Array.from(stats?.affixState?.activeAffixes || []);
+
+  game.audio?.play?.('combo_detonate');
+  game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.045);
+  game.addScreenShake?.(isBloodResonance ? 7.0 : 5.2);
+
+  // 金红交织双剑纵横新月斩波 + 桃花金光星雨（无缝对接 renderer.js oath_slash 特效）
+  game.effects.push({ type: 'oath_slash', x: p.x, y: p.y, angle, range: isBloodResonance ? 124 : 104, life: 0.36, maxLife: 0.36, color: '#fb7185' });
+  game.effects.push({ type: 'combo_slash', x: p.x, y: p.y, angle: angle + 0.14, range: 96, life: 0.28, maxLife: 0.28, color: '#fbbf24' });
+  game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: isBloodResonance ? 175 : 135, life: 0.44, maxLife: 0.44, color: '#fb7185' });
+  game.spawnParticles?.(p.x + Math.cos(angle) * 28, p.y + Math.sin(angle) * 28, '#fb7185', 16, { gravity: 130, vyBias: -75, flutter: true });
+  game.spawnParticles?.(p.x + Math.cos(angle) * 22, p.y + Math.sin(angle) * 22, '#fbbf24', 14, { gravity: 170, vyBias: -85 });
+
+  // 4 道金红交叉纵横剑气穿透斩击前方战场
+  const crossAngles = [-0.30, -0.10, 0.10, 0.30];
+  for (let i = 0; i < crossAngles.length; i++) {
+    const a = angle + crossAngles[i];
+    const isCrimson = i % 2 === 0;
+    const perp = a + (isCrimson ? Math.PI * 0.5 : -Math.PI * 0.5);
+    game.projectiles.push({
+      from: 'player',
+      x: p.x + Math.cos(perp) * 10,
+      y: p.y + Math.sin(perp) * 10,
+      vx: Math.cos(a) * 580,
+      vy: Math.sin(a) * 580,
+      dmg: Math.round(slashDmg * 0.72),
+      affixSnap,
+      pierce: 6,
+      siegeMult: 1.75,
+      isCrit: true,
+      life: 0.62,
+      color: isCrimson ? '#fb7185' : '#fbbf24',
+      kind: 'sword',
+    });
+  }
+
+  // 前方 210px 宽幅扇形瞬间斩击判定
+  const enemies = game.getCurrentEnemies?.() || [];
+  const coneRadius = isBloodResonance ? 240 : 200;
+  for (const en of enemies) {
+    if (!en || en.hp <= 0) continue;
+    const d = Math.hypot(en.x - p.x, en.y - p.y);
+    if (d <= coneRadius) {
+      const ea = Math.atan2(en.y - p.y, en.x - p.x);
+      let diff = Math.abs(ea - angle);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff <= 1.35 || d < 52) {
+        damageEnemy(game, en, slashDmg, '#fb7185', p.x, p.y, { fromPlayer: true, isCrit: true, isHeavy: true, isCombo: true, affixSnap });
+        const kbAng = Math.atan2(en.y - p.y, en.x - p.x);
+        en.kbVx = (en.kbVx || 0) + Math.cos(kbAng) * (en.isBoss ? 55 : 150);
+        en.kbVy = (en.kbVy || 0) + Math.sin(kbAng) * (en.isBoss ? 55 : 150);
+      }
+    }
+  }
+  if (game.activeLayer === 'siege') {
+    damageHostileBuildingsInRadius(game, p.x + Math.cos(angle) * 70, p.y + Math.sin(angle) * 70, 96, Math.round(slashDmg * 1.45));
+  }
+
+  // 若誓约伙伴本人就在场，同步喊出双剑合璧共鸣气泡与剑气光环
+  const partner = (game.disciples || []).find(d => d && d.hp > 0 && d.name && (d.name === lead.name || lead.name.includes(d.name)));
+  if (partner) {
+    partner.bubble = {
+      text: isBloodResonance ? '「⚔️ 双剑合璧，血月斩破！」' : (lead.oath === 'romance' ? '「剑随君意，同心破敌！」' : '「背靠背，斩！」'),
+      timer: 3.4,
+    };
+    game.effects.push({ type: 'shockwave', x: partner.x, y: partner.y, radius: 72, life: 0.35, maxLife: 0.35, color: '#fb7185' });
+    game.spawnParticles?.(partner.x, partner.y - 8, '#fbbf24', 8);
+  }
+
+  const label = isBloodResonance
+    ? `⚔️ 同心合剑·${lead.name}破军！`
+    : `⚔️ 同心合剑·${lead.name}！`;
+  game.spawnFloat?.(p.x, p.y - 38, label, '#fb7185');
+  return true;
+}
+
 export function playerAttack(game, worldX, worldY) {
   const p = game.player;
-  if (p.atkCd > 0) return;
+  if (p.atkCd > 0) {
+    // 100ms 攻击输入缓冲：冷却结束前按下攻击自动缓存，冷却归零瞬间无缝接下一剑！
+    p.attackBuffer = 0.10;
+    p.attackBufferX = Number.isFinite(worldX) ? worldX : (p.x + Math.cos(p.facing || 0) * 80);
+    p.attackBufferY = Number.isFinite(worldY) ? worldY : (p.y + Math.sin(p.facing || 0) * 80);
+    return false;
+  }
+  p.attackBuffer = 0;
   const stats = getPlayerStats(game);
   const w = stats.weapon;
   const angle = Math.atan2(worldY - p.y, worldX - p.x);
@@ -951,15 +1153,15 @@ export function playerAttack(game, worldX, worldY) {
 
   if (w.qiCost && p.qi < w.qiCost) {
     game.toast('灵气不足！服用聚气丹或稍候片刻', 'warn');
-    return;
+    return false;
   }
   if (w.ammo && (game.inv.ammo || 0) < w.ammo) {
     game.toast(`灵能弹药不足（需 ${w.ammo} 发）！请在工坊或装配机生产弹药`, 'warn');
-    return;
+    return false;
   }
   if (w.batteryCost && (game.inv.battery || 0) < w.batteryCost) {
     game.toast(`聚灵电池不足（需 ${w.batteryCost} 块）！请在天工产线或工坊制造电池`, 'warn');
-    return;
+    return false;
   }
 
   const affixes = stats.affixState?.activeAffixes || new Set();
@@ -998,6 +1200,12 @@ export function playerAttack(game, worldX, worldY) {
     const hitRange = w.range + (isFinisher ? 34 : 16);
     const arcHalf = isFinisher ? 1.65 : 1.25;
     const comboMult = isFinisher ? 1.65 : (p.comboCount === 1 ? 1.12 : 1.0);
+
+    // 挥剑重心微步前压：让每一剑都带有踏步发力的厚重实体打击感（端坐/冲刺中不叠加）
+    if (!p.seatedAtPalace && (p.dashTimer || 0) <= 0) {
+      const stepLunge = isFinisher ? 9 : 4;
+      moveEntity(game.getCurrentWorld(), p, Math.cos(angle) * stepLunge, Math.sin(angle) * stepLunge, stats.flying);
+    }
 
     game.audio.play(isFinisher ? 'dash' : 'sword');
     if (isFinisher) {
@@ -1043,6 +1251,11 @@ export function playerAttack(game, worldX, worldY) {
       for (const [hx, hy] of hitPts) {
         if (damageHostileBuildingNear(game, hx, hy, Math.round(stats.dmg * 1.25 * comboMult * pierceSiegeMult))) break;
       }
+    }
+    // ⚔️ 同心合剑：拥有誓约伙伴时，掌门连续挥剑至第 3 段斩自动触发双剑合璧金红剑气纵横斩！
+    if (isFinisher && !game._oathResonanceReady && (p._oathSwordCd || 0) <= 0 && getCompletedBondOathList(game).length > 0) {
+      p._oathSwordCd = 3.2;
+      triggerOathSynchronizedSlash(game, angle, stats, { isBloodResonance: false });
     }
   } else if (w.orbital || w.id === 'orbital_beacon') {
     // 天基轨道离子信标：召唤从天而降的巨型离子光柱，范围毁灭并 3.5× 破城！
@@ -1151,6 +1364,13 @@ export function playerAttack(game, worldX, worldY) {
       });
     }
   }
+
+  // ⚔️ 血月誓约共鸣态 (game._oathResonanceReady)：掌门挥剑/出招即刻引动双剑合璧金红破军剑气！
+  if (game._oathResonanceReady && (p._oathResonancePulseCd || 0) <= 0) {
+    p._oathResonancePulseCd = 1.8;
+    triggerOathSynchronizedSlash(game, angle, stats, { isBloodResonance: true });
+  }
+  return true;
 }
 
 // 修仙功法卷轴主动施法（可重复使用，消耗高额灵气，境界越高灵气上限与威力越惊人！）
@@ -1208,7 +1428,9 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     game.spawnFloat(p.x, p.y - 24, '🔥 烈焰火球诀', '#fb923c');
   } else if (scrollId === 'scroll_sword_rain') {
     game.audio.play('dash');
-    game.lastSwordRainAt = game.elapsed || 0;
+    if (typeof game.simElapsed !== 'number') game.simElapsed = 0;
+    game.lastSwordRainAt = game.simElapsed;
+    game.swordRainWindow = 4.5;
     game._swordRecallUsedForCast = false;
     for (let i = 0; i < 8; i++) {
       const spread = (i - 3.5) * 0.15;
@@ -1225,7 +1447,9 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     game.spawnFloat(p.x, p.y - 24, '🪽 青冥剑雨诀', '#38f9d7');
   } else if (scrollId === 'scroll_heal_array') {
     game.audio.play('harvest');
-    game.activeHealArrayUntil = (game.elapsed || 0) + 12.0;
+    if (typeof game.simElapsed !== 'number') game.simElapsed = 0;
+    game.activeHealArrayUntil = game.simElapsed + 12.0;
+    game.healArrayWindow = 12.0;
     const healP = Math.round(p.maxHp * 0.45);
     p.hp = Math.min(p.maxHp, p.hp + healP);
     p.sanity = Math.min(100, p.sanity + 45);
@@ -1355,8 +1579,9 @@ function triggerFireLightningCombo(game, centerEn, baseDmg) {
 }
 
 function triggerThunderShieldCombo(game) {
-  const now = game?.elapsed || 0;
-  if (!game?.player || (game.activeHealArrayUntil || 0) <= now) return false;
+  const simNow = (typeof game?.simElapsed === 'number') ? game.simElapsed : (game?.elapsed || 0);
+  const healActive = (game?.healArrayWindow || 0) > 0 || (game?.activeHealArrayUntil || 0) > simNow;
+  if (!game?.player || !healActive) return false;
   if ((game._thunderShieldComboCd || 0) > 0) return false;
   game._thunderShieldComboCd = 3.5;
 
@@ -1413,32 +1638,43 @@ export function triggerTechOverclock(game) {
 
 export function playerQiDash(game, worldX, worldY) {
   const p = game.player;
-  if (p.dashCd > 0 || p.qi < 18) return;
+  if (p.dashCd > 0 || p.qi < 18 || (p.dashTimer || 0) > 0) return false;
+  p.seatedAtPalace = false;
   p.dashCd = 1.6;
   p.qi -= 18;
   const stats = getPlayerStats(game);
   const angle = Math.atan2(worldY - p.y, worldX - p.x);
   p.facing = angle;
-  p.invuln = 0.35;
+  p.invuln = Math.max(p.invuln || 0, 0.35);
   const dashAffixSnap = Array.from(stats.affixState?.activeAffixes || []);
   const startDashX = p.x, startDashY = p.y;
+
+  // 120ms 顺滑连续惯性冲刺（950 px/s × 0.12s ≈ 114px，在 updatePlayer 中微步碰撞推进，告别单帧瞬移！）
+  const DASH_DURATION = 0.12;
+  const DASH_SPEED = 950;
+  p.dashTimer = DASH_DURATION;
+  p.dashDuration = DASH_DURATION;
+  p.dashVx = Math.cos(angle) * DASH_SPEED;
+  p.dashVy = Math.sin(angle) * DASH_SPEED;
+  p.dashStartX = startDashX;
+  p.dashStartY = startDashY;
+  p._dashTrailAccum = 0;
+  p._dashTrailIdx = 0;
+
   if (!Array.isArray(game.afterimages)) game.afterimages = [];
-  // 冲刺沿途留下 4 道渐变青金灵影残像！
-  for (let i = 0; i < 6; i++) {
-    if (i === 0 || i === 1 || i === 3 || i === 5) {
-      const idx = i === 0 ? 0 : i === 1 ? 1 : i === 3 ? 2 : 3;
-      game.afterimages.push({
-        x: p.x, y: p.y,
-        facing: p.facing,
-        mountId: p.mountId || null,
-        life: 0.22 + idx * 0.06,
-        maxLife: 0.4,
-        color: idx % 2 === 0 ? '#38f9d7' : '#e9c46a',
-      });
-    }
-    moveEntity(game.getCurrentWorld(), p, Math.cos(angle) * 18, Math.sin(angle) * 18, stats.flying);
-  }
+  // 起手瞬间即留第一道青金灵影 + 踏步扬尘，冲刺途中持续补齐流畅拖尾！
+  game.afterimages.push({
+    x: p.x,
+    y: p.y,
+    facing: p.facing,
+    mountId: p.mountId || null,
+    life: 0.26,
+    maxLife: 0.38,
+    color: '#38f9d7',
+  });
+  game.spawnParticles?.(p.x - Math.cos(angle) * 8, p.y + 9, '#cbd5e1', 7, { gravity: 160, vyBias: -48, size: 2 });
   game.audio.play('dash');
+
   // 释放三道环形剑气（万剑归宗【myriad_swords】额外释放 2 道剑气，共 5 道！）
   const hasMyriad = hasDaoSkillFlag(p, 'myriad_swords');
   const kSpan = hasMyriad ? 2 : 1;
@@ -1459,16 +1695,21 @@ export function playerQiDash(game, worldX, worldY) {
     });
   }
 
-  // ⚔️+💨 元素连招【剑雨回斩】：释放青冥剑雨诀后 4.5 秒内冲刺，自动召回 6 道青冥剑影沿冲刺轨迹二次穿透斩击！
-  const nowSec = game.elapsed || 0;
-  if (typeof game.lastSwordRainAt === 'number' && (nowSec - game.lastSwordRainAt) <= 4.5 && !game._swordRecallUsedForCast) {
+  // ⚔️+💨 元素连招【剑雨回斩】：释放青冥剑雨诀后 4.5 秒（模拟时钟，暂停绝不吞连招！）内冲刺，自动召回 6 道青冥剑影二次穿透斩击！
+  const simNow = (typeof game.simElapsed === 'number') ? game.simElapsed : (game.elapsed || 0);
+  const rainWindowOk = (game.swordRainWindow || 0) > 0
+    || (typeof game.lastSwordRainAt === 'number' && (simNow - game.lastSwordRainAt) >= 0 && (simNow - game.lastSwordRainAt) <= 4.5);
+  if (rainWindowOk && !game._swordRecallUsedForCast) {
     game._swordRecallUsedForCast = true;
+    game.swordRainWindow = 0;
     const ocComboMult = (game.overclockTimer || 0) > 0 ? 1.50 : 1.0;
     const recallDmg = Math.round((56 + (p.realm || 0) * 18) * ocComboMult);
+    const destX = startDashX + Math.cos(angle) * 110;
+    const destY = startDashY + Math.sin(angle) * 110;
     for (let s = 0; s < 6; s++) {
       const ringA = angle + ((s - 2.5) * 0.52);
-      const sx = p.x + Math.cos(ringA) * 135;
-      const sy = p.y + Math.sin(ringA) * 135;
+      const sx = destX + Math.cos(ringA) * 135;
+      const sy = destY + Math.sin(ringA) * 135;
       const aimBack = Math.atan2(startDashY - sy, startDashX - sx);
       game.projectiles.push({
         from: 'player',
@@ -1488,7 +1729,8 @@ export function playerQiDash(game, worldX, worldY) {
     game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 120, life: 0.42, maxLife: 0.42, color: '#38f9d7' });
     game.spawnFloat?.(p.x, p.y - 34, '✨ 剑雨回斩！', '#38f9d7');
   }
-  game.spawnParticles(p.x, p.y, '#38f9d7', 12);
+  game.spawnParticles(p.x, p.y, '#38f9d7', 10);
+  return true;
 }
 
 // 山海灵兽专属主动绝技 (Q 键触发！)
@@ -2074,8 +2316,16 @@ export function updateDisciples(game, dt) {
     d.inspirationCd = Math.max(0, (d.inspirationCd || 0) - dt);
     d.aidFloatCd = Math.max(0, (d.aidFloatCd || 0) - dt);
     if (d.bubble) {
-      d.bubble.timer -= dt;
-      if (d.bubble.timer <= 0) d.bubble = null;
+      if (typeof d.bubble === 'string') {
+        d.bubble = { text: d.bubble, timer: Math.max(0.5, Number(d.bubbleTimer) || 4.0) };
+        d.bubbleTimer = 0;
+      } else if (typeof d.bubble === 'object') {
+        if (!Number.isFinite(d.bubble.timer)) d.bubble.timer = 3.5;
+        d.bubble.timer -= dt;
+        if (d.bubble.timer <= 0) d.bubble = null;
+      } else {
+        d.bubble = null;
+      }
     }
     d.bubbleCd = Math.max(0, (d.bubbleCd ?? 8) - dt);
     if (d.bubbleCd <= 0 && game.activeLayer === 'surface') {
@@ -2387,6 +2637,7 @@ export function updateDisciples(game, dt) {
         (allowAutoSow && t.tilled && !t.crop && (game.inv.seed_rice || 0) > 0)
       );
       if (farmTile) {
+        syncCropIndexForTile(world, farmTile);
         const tx = farmTile.x * TILE_SIZE + 16, ty = farmTile.y * TILE_SIZE + 16;
         d.state = '打理灵田';
         if (Math.hypot(tx - d.x, ty - d.y) > 28) {
@@ -2395,15 +2646,23 @@ export function updateDisciples(game, dt) {
           d.workTimer = 0.8 / (workMult * (d.trait.farmMult || 1));
           if (farmTile.crop && farmTile.crop.growth >= farmTile.crop.maxGrowth) {
             harvestCropTile(game, farmTile);
+            syncCropIndexForTile(world, farmTile);
             gainDiscipleXp(game, d, 8);
           } else if (farmTile.tilled && !farmTile.crop && (game.inv.seed_rice || 0) > 0) {
-            game.inv.seed_rice -= 1;
+            game.inv.seed_rice = Math.max(0, (game.inv.seed_rice || 0) - 1);
             const cdef = CROPS.rice;
+            farmTile.tilled = true;
             farmTile.crop = { id: 'rice', growth: 0, maxGrowth: cdef.growTime };
             farmTile.watered = true;
+            farmTile.moisture = 1.0;
+            markTileDirty(world, farmTile);
+            syncCropIndexForTile(world, farmTile);
             gainDiscipleXp(game, d, 5);
           } else {
             farmTile.watered = true;
+            farmTile.moisture = 1.0;
+            markTileDirty(world, farmTile);
+            syncCropIndexForTile(world, farmTile);
             gainDiscipleXp(game, d, 3);
           }
         }
@@ -2547,6 +2806,7 @@ export function updateBeasts(game, dt) {
             if (dist <= 140) {
               nt.watered = true;
               nt.moisture = 1.0;
+              syncCropIndexForTile(world, nt);
             }
           }
         }
@@ -2626,6 +2886,7 @@ export function updateBeasts(game, dt) {
                   nt.watered = true;
                   nt.moisture = 1.0;
                   markTileDirty(world, nt);
+                  syncCropIndexForTile(world, nt);
                 }
               }
             }
@@ -3014,8 +3275,8 @@ export function updateTelegraphs(game, dt) {
     game._telegraphLayer = game.activeLayer;
   }
   if (dt <= 0) return;
-  const stamp = game.elapsed || 0;
-  if (game._lastTelegraphStamp === stamp) return;
+  const stamp = (typeof game.simElapsed === 'number') ? game.simElapsed : (game.elapsed || 0);
+  if (stamp > 0 && game._lastTelegraphStamp === stamp) return;
   game._lastTelegraphStamp = stamp;
 
   for (let i = game.telegraphs.length - 1; i >= 0; i--) {
@@ -3478,8 +3739,15 @@ export function updateCombatAndEnemies(game, dt) {
     en.shieldReflectTimer = Math.max(0, (en.shieldReflectTimer || 0) - dt);
     en._fireLightCd = Math.max(0, (en._fireLightCd || 0) - dt);
     if (en.bubble) {
-      en.bubble.timer -= dt;
-      if (en.bubble.timer <= 0) en.bubble = null;
+      if (typeof en.bubble === 'string') {
+        en.bubble = { text: en.bubble, timer: 3.5 };
+      } else if (typeof en.bubble === 'object') {
+        if (!Number.isFinite(en.bubble.timer)) en.bubble.timer = 3.5;
+        en.bubble.timer -= dt;
+        if (en.bubble.timer <= 0) en.bubble = null;
+      } else {
+        en.bubble = null;
+      }
     }
 
     // 战术新敌人 ①：赤煞爆傀 (volatile_golem) 自爆倒计时引爆（同步维护 explodeTimer/fuseTimer 对齐渲染器）
@@ -4032,7 +4300,8 @@ function hitFriendlyTarget(game, target, attacker, pStats) {
     if (game.player.invuln > 0) return;
     const armyDr = getArmyUpgradeBonus(game).dmgReduction || 0;
     const starDr = getPlayerAffixState(game).activeAffixes.has('star_blessing') ? 0.18 : 0;
-    let realDmg = Math.max(2, Math.round((attacker.dmg - pStats.def * 0.45) * (1 - armyDr) * (1 - starDr)));
+    const oathDr = pStats?.oathBuff?.dmgReduction || 0;
+    let realDmg = Math.max(2, Math.round((attacker.dmg - pStats.def * 0.45) * (1 - armyDr) * (1 - starDr) * (1 - oathDr)));
     // 玄武护盾优先吸收伤害
     if ((game.player.shield || 0) > 0) {
       const absorbed = Math.min(game.player.shield, realDmg);
@@ -4314,7 +4583,11 @@ export function harvestCropTile(game, tile) {
   game.audio.play('harvest');
   tile.crop = null;
   tile.watered = false;
-  markTileDirty(game.worlds.surface, tile);
+  const surfW = game.worlds?.surface || game.getCurrentWorld?.();
+  if (surfW) {
+    markTileDirty(surfW, tile);
+    syncCropIndexForTile(surfW, tile);
+  }
   return true;
 }
 

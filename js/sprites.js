@@ -144,6 +144,7 @@ export class PixelSpriteBank {
     this.crops = {};
     this.units = {};
     this.items = {};
+    this.fx = {};
     this._itemDataUrls = {};
     this._unitDataUrls = {};
     this._buildAll();
@@ -156,6 +157,7 @@ export class PixelSpriteBank {
     this._buildBuildings();
     this._buildUnits();
     this._buildItems();
+    this._buildFx();
   }
 
   // 返回 16×16 道具/工具/武器像素离屏 Canvas 精灵（供传送带、无人机与 UI 高清渲染）
@@ -4108,6 +4110,98 @@ export class PixelSpriteBank {
       px(ctx, 7, 5, 2, 6, '#38f9d7');
       px(ctx, 5, 7, 6, 2, '#38f9d7');
       px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+  }
+
+  // ===== v2.7 城头剑舞・月华花雨・金色长明灯专属 HD 像素特效精灵 =====
+  _buildFx() {
+    // 1) 金色长明灯 (16×22, 2 帧火苗摇曳 + 飞檐金顶 + 垂坠朱红流苏)
+    for (let f = 0; f < 2; f++) {
+      this.fx[`eternal_lantern_${f}`] = makeOutlinedSprite(16, 22, '#1c1008', (ctx) => {
+        px(ctx, 7, 1, 2, 2, '#facc15');              // 顶金环
+        px(ctx, 4, 3, 8, 2, '#b45309');              // 飞檐铜顶
+        px(ctx, 3, 4, 10, 1, '#e9c46a');             // 翘檐金边
+        px(ctx, 4, 5, 8, 9, '#d97706');              // 灯笼主罩
+        px(ctx, 3, 6, 10, 7, '#f59e0b');             // 鼓腹暖金纸面
+        px(ctx, 5, 6, 6, 7, '#facc15');              // 中层炽金透光
+        px(ctx, 6, 7 + f, 4, 4, '#fef08a');          // 摇曳灯芯光核
+        px(ctx, 7, 8 + f, 2, 2, '#ffffff');          // 炽白焰心
+        px(ctx, 5, 5, 1, 9, '#92400e');              // 左细木棱
+        px(ctx, 10, 5, 1, 9, '#92400e');             // 右细木棱
+        px(ctx, 4, 14, 8, 2, '#b45309');             // 莲花铜底座
+        px(ctx, 5, 14, 6, 1, '#fde047');
+        // 底部摇曳朱红流苏
+        const sw = f === 0 ? 0 : 1;
+        px(ctx, 7, 16, 2, 2, '#e9c46a');
+        px(ctx, 7 + sw, 18, 2, 3, '#e11d48');
+        px(ctx, 6 + sw, 19, 1, 2, '#fb7185');
+      });
+
+      // 青玉莲灯变体（供云渺/林霜羁绊终章复用）
+      this.fx[`eternal_lantern_jade_${f}`] = makeOutlinedSprite(16, 22, '#091820', (ctx) => {
+        px(ctx, 7, 1, 2, 2, '#facc15');
+        px(ctx, 4, 3, 8, 2, '#0f766e');
+        px(ctx, 3, 4, 10, 1, '#e9c46a');
+        px(ctx, 4, 5, 8, 9, '#0d9488');
+        px(ctx, 3, 6, 10, 7, '#14b8a6');
+        px(ctx, 5, 6, 6, 7, '#5eead4');
+        px(ctx, 6, 7 + f, 4, 4, '#ccfbf1');
+        px(ctx, 7, 8 + f, 2, 2, '#ffffff');
+        px(ctx, 5, 5, 1, 9, '#115e59');
+        px(ctx, 10, 5, 1, 9, '#115e59');
+        px(ctx, 4, 14, 8, 2, '#b45309');
+        const sw = f === 0 ? 0 : 1;
+        px(ctx, 7, 16, 2, 2, '#facc15');
+        px(ctx, 7 + sw, 18, 2, 3, '#38f9d7');
+      });
+    }
+
+    // 2) 像素桃花瓣（3 种翻飞姿态，8×8 精致柔粉层次）
+    this.fx.peach_petal_0 = makeSprite(8, 8, (ctx) => {
+      px(ctx, 2, 2, 4, 3, '#fda4af');
+      px(ctx, 1, 3, 5, 2, '#fbcfe8');
+      px(ctx, 3, 2, 2, 1, '#fff1f2');
+      px(ctx, 4, 4, 2, 1, '#fb7185');
+    });
+    this.fx.peach_petal_1 = makeSprite(8, 8, (ctx) => {
+      px(ctx, 3, 1, 2, 5, '#fda4af');
+      px(ctx, 2, 2, 3, 3, '#fbcfe8');
+      px(ctx, 3, 1, 1, 2, '#fff1f2');
+      px(ctx, 3, 5, 2, 1, '#f43f5e');
+    });
+    this.fx.peach_petal_2 = makeSprite(8, 8, (ctx) => {
+      px(ctx, 1, 3, 6, 2, '#fbcfe8');
+      px(ctx, 2, 2, 4, 3, '#fda4af');
+      px(ctx, 2, 2, 2, 1, '#ffffff');
+      px(ctx, 5, 4, 1, 1, '#fb7185');
+    });
+
+    // 3) 月华剑影飞剑轮廓 (24×8 像素化虚灵仙剑，城头剑舞漫天剑影专用)
+    this.fx.sword_phantom = makeOutlinedSprite(24, 8, '#0c1628', (ctx) => {
+      px(ctx, 1, 3, 3, 2, '#fb7185');   // 剑穗绯红流光
+      px(ctx, 4, 3, 3, 2, '#e9c46a');   // 鎏金剑柄
+      px(ctx, 7, 1, 2, 6, '#facc15');   // 剑格护手
+      px(ctx, 9, 2, 11, 4, '#67e8f9');  // 青银月华剑身
+      px(ctx, 9, 3, 13, 2, '#e0f2fe');  // 剑脊银辉
+      px(ctx, 12, 3, 10, 1, '#ffffff'); // 炽白锋芒
+      px(ctx, 20, 3, 3, 2, '#ffffff');  // 剑尖
+    });
+
+    // 4) 城头满月像素银轮 (48×48 严格像素级圆月 + 月海淡影)
+    this.fx.moon_disc = makeSprite(48, 48, (ctx) => {
+      pxEllipse(ctx, 24, 24, 21, 21, '#cbd5e1');
+      pxEllipse(ctx, 24, 24, 20, 20, '#e2e8f0');
+      pxEllipse(ctx, 23, 23, 18.5, 18.5, '#f1f5f9');
+      pxEllipse(ctx, 22, 21, 15, 15, '#f8fafc');
+      // 柔和像素桂影月海
+      pxEllipse(ctx, 17, 18, 5, 3.5, '#dce6f2');
+      pxEllipse(ctx, 29, 26, 6.5, 4.5, '#d5e0ee');
+      pxEllipse(ctx, 22, 32, 4, 2.5, '#dce6f2');
+      pxEllipse(ctx, 30, 15, 3, 2.5, '#e2e8f0');
+      // 右下微青玉反光边与左上银白高光
+      px(ctx, 15, 11, 5, 2, '#ffffff');
+      px(ctx, 13, 13, 3, 2, '#ffffff');
+      px(ctx, 34, 34, 3, 2, '#bae6fd');
     });
   }
 }

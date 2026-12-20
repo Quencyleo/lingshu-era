@@ -29,7 +29,9 @@ import {
   startSpaceBattle, updateSpaceBattle, renderSpaceBattle,
   handleSpaceBattleKeyDown, handleSpaceBattleMouse, endSpaceBattle, isSpaceBattleActive
 } from './spacebattle.js';
+import * as SpaceBattle from './spacebattle.js';
 import * as Realm from './realm.js';
+import { playOpeningPrologue, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
 import { LocalLLMOracle } from './llm.js';
@@ -79,8 +81,17 @@ class LingShuGame {
     this.overclockCooldown = 0;
     this.overclockHeatTimer = 0;
     this.visitingCaravan = null;
+    this._cosmicTradeTreaty = null;
+    this.tradeTreaties = {};
+    this._nextCaravanDay = 0;
+    this._lastCaravanDay = 0;
+    this._oathResonanceReady = false;
+    this._oathResonanceTimer = 0;
+    this._oathResonanceNames = [];
+    this.sectMemories = [];
     this.bloodMoonWave = null;
     this.sectFengshui = null;
+    this.ngPlus = null;
     this._wasInSecretRealm = false;
     this.a11y = this._loadA11yFromStorage();
     this._gpState = { connected: false, name: '', prevButtons: [], stickKeys: new Set() };
@@ -88,6 +99,7 @@ class LingShuGame {
     this._lastAudioMood = null;
     this._lastAutoSaveDay = 1;
     this._saving = false;
+    this._pendingSave = null;
     this.merchants = [];
     this.powerLinks = [];
     this.afterimages = [];
@@ -641,11 +653,13 @@ class LingShuGame {
     }
   }
 
-  startNewGame({ sectName, playerName, origin, guided = true }) {
+  startNewGame({ sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null }) {
     if (isSpaceBattleActive(this)) endSpaceBattle(this, false);
     if (Realm?.isSecretRealmActive?.(this)) Realm.extractSecretRealm?.(this, false);
+    if (isPrologueActive()) skipOpeningPrologue();
     document.body.classList.remove('secret-realm-active');
     this.previewGame = null;
+    this.ngPlus = ngPlus || null;
     this.sectName = sectName;
     this.year = 1;
     this.day = 1;
@@ -689,6 +703,14 @@ class LingShuGame {
     this.overclockCooldown = 0;
     this.overclockHeatTimer = 0;
     this.visitingCaravan = null;
+    this._cosmicTradeTreaty = null;
+    this.tradeTreaties = {};
+    this._nextCaravanDay = 0;
+    this._lastCaravanDay = 0;
+    this._oathResonanceReady = false;
+    this._oathResonanceTimer = 0;
+    this._oathResonanceNames = [];
+    this.sectMemories = [];
     this.bloodMoonWave = null;
     this.sectFengshui = null;
     this._wasInSecretRealm = false;
@@ -722,7 +744,7 @@ class LingShuGame {
     this.stats = {
       kills: 0, ruinsLooted: 0, breakthroughs: 0, tamedCount: 0,
       cropsPlanted: 0, cropsHarvested: 0, marketTrades: 0, craftsDone: 0, buildingsPlaced: 0,
-      landmarksDiscovered: 0,
+      landmarksDiscovered: 0, bonds: {}, apexTrialCleared: false,
     };
     this.ultimateVictory = false;
     this.eternalFreeEra = false;
@@ -880,38 +902,96 @@ class LingShuGame {
       'gold'
     );
     if (!this.tutorialDone) {
-      // 序章短片：太虚仙子·云渺 高清像素立绘对话开场！
-      openNpcDialogue(this, {
-        portraitKey: 'taixu_fairy',
-        name: '太虚仙子·云渺',
-        title: '灵枢历元年 · 序章启示',
-        sealText: '序章',
-        text: [
-          `旧纪元的芯片文明已在灵气复苏与魔尸灾变中倾覆，唯有灵竹青原间一簇残火未灭。`,
-          `作为【${sectName}】最后的传人，${playerName}怀揣几粒灵稻种与一柄桃木剑初醒于此——从垦出南侧三畦灵田起步，终有一天你将重铸天工灵网、御剑破界，加冕多元宇宙之主！`,
-        ],
-        choices: [
-          {
-            label: '✦ 拾起桃木剑与灵稻种，踏出第一步',
-            style: 'primary',
-            onClick: (g) => {
-              g.audio.play('gong');
-              const k = g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice');
-              g.toast(`🌱 已为你手持 ${k} 灵稻种，左键点击东南侧发光湿润耕地直接播种！`, 'good');
+      const openOpeningDialogue = () => {
+        if (!this.running || this.tutorialDone || this.npcDialogueOpen) return;
+        openNpcDialogue(this, {
+          portraitKey: 'taixu_fairy',
+          name: '太虚仙子·云渺',
+          title: '灵枢历元年 · 序章启示',
+          sealText: '序章',
+          text: [
+            `旧纪元的芯片文明已在灵气复苏与魔尸灾变中倾覆，唯有灵竹青原间一簇残火未灭。`,
+            `作为【${sectName}】最后的传人，${playerName}怀揣几粒灵稻种与一柄桃木剑初醒于此——从垦出南侧三畦灵田起步，终有一天你将重铸天工灵网、御剑破界，加冕多元宇宙之主！`,
+          ],
+          choices: [
+            {
+              label: '✦ 拾起桃木剑与灵稻种，踏出第一步',
+              style: 'primary',
+              onClick: (g) => {
+                g.audio.play('gong');
+                const k = g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice');
+                g.toast(`🌱 已为你手持 ${k} 灵稻种，左键点击东南侧发光湿润耕地直接播种！`, 'good');
+              },
             },
-          },
-          {
-            label: '🌌 直接开启【自由沙盒模式】（全系统与宗门大殿立即可用）',
-            style: 'gold',
-            onClick: (g) => {
-              g.skipTutorial();
+            {
+              label: '🌌 直接开启【自由沙盒模式】（全系统与宗门大殿立即可用）',
+              style: 'gold',
+              onClick: (g) => {
+                g.skipTutorial();
+              },
             },
-          },
-        ],
-      });
+          ],
+        });
+      };
+      if (!skipPrologue && !ngPlus) {
+        // 12 秒水墨像素电影感开场序章（可随时 Esc/空格/点击跳过，无缝淡入实机首帧）
+        playOpeningPrologue(this, openOpeningDialogue);
+      } else {
+        openOpeningDialogue();
+      }
+    } else if (ngPlus) {
+      this.toast(`✦ 轮回飞升【${ngPlus.title || `第${ngPlus.cycle}世`}】已启程！携带法则【${ngPlus.carriedLawName || ''}】再战诸天！`, 'good');
+      this.addLog(`✦ 轮回新纪元：${playerName}携宇宙法则【${ngPlus.carriedLawName || ''}】开启【${ngPlus.title || `第${ngPlus.cycle}世`}】！`, 'gold');
     } else {
       this.toast(`🌌 自由沙盒模式已开启！天地万象任掌门挥洒！`, 'good');
     }
+  }
+
+  applyNgPlusRebirth(ngPlus) {
+    if (!ngPlus || typeof ngPlus !== 'object') return false;
+    const savedMeta = {
+      sectName: this.sectName || '太初天工宗',
+      playerName: this.player?.name || '林玄机',
+      origin: this.chosenOrigin || 'cultivator',
+      bestiaryKills: { ...(this.bestiaryKills || {}) },
+      loadoutPresets: Array.isArray(this.loadoutPresets) ? this.loadoutPresets.slice(0, 3) : [null, null, null],
+      favoriteRecipes: Array.isArray(this.favoriteRecipes) ? [...this.favoriteRecipes] : [],
+      realmBestDepth: Number(this.realmBestDepth || 0),
+    };
+    this.startNewGame({
+      sectName: savedMeta.sectName,
+      playerName: savedMeta.playerName,
+      origin: savedMeta.origin,
+      guided: false,
+      skipPrologue: true,
+      ngPlus,
+    });
+    this.bestiaryKills = savedMeta.bestiaryKills;
+    this.loadoutPresets = savedMeta.loadoutPresets;
+    this.favoriteRecipes = savedMeta.favoriteRecipes;
+    this.realmBestDepth = savedMeta.realmBestDepth;
+    this._cosmicTradeTreaty = null;
+    this.tradeTreaties = {};
+    this.visitingCaravan = null;
+    this._nextCaravanDay = 0;
+    this._lastCaravanDay = 0;
+    this._oathResonanceReady = false;
+    this._oathResonanceTimer = 0;
+    this._oathResonanceNames = [];
+    this.sectMemories = [];
+    if (ngPlus.carriedRelicId && this.cosmos) {
+      if (!Array.isArray(this.cosmos.relics)) this.cosmos.relics = [];
+      if (!this.cosmos.relics.includes(ngPlus.carriedRelicId)) {
+        this.cosmos.relics.push(ngPlus.carriedRelicId);
+      }
+    }
+    if (ngPlus.carriedLawId === 'twin_titans') {
+      this.addItem('realm_core', 1);
+    }
+    this.audio.play('gong');
+    this.ui?.updateHud?.();
+    this.saveGame('autosave', { auto: true });
+    return true;
   }
 
   getCurrentWorld() {
@@ -1598,6 +1678,7 @@ class LingShuGame {
       if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
       this.keys[e.code] = true;
       if (!this.running) return;
+      if (isPrologueActive()) return;
 
       // ? (Shift+/) 随时开关情境快捷键与手柄速查浮层
       if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)) {
@@ -2049,7 +2130,11 @@ class LingShuGame {
         }
         return;
       }
-      if (!tile.tilled && tile.ground === 'grass') tile.tilled = true;
+      if (!tile.tilled && tile.ground === 'grass') {
+        tile.tilled = true;
+        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
+        this._markDirty(world, tile);
+      }
       if (tile.tilled && !tile.crop) {
         if ((this.inv[slot.id] || 0) < 1) {
           this.toast(`没有【${seedDef?.name || slot.id}】了，按 [E] 更换种子或前往青云灵市采购！`, 'warn');
@@ -2061,6 +2146,7 @@ class LingShuGame {
         const cdef = CROPS[seedDef.crop] || CROPS.rice;
         tile.crop = { id: seedDef.crop, growth: 0, maxGrowth: cdef.growTime };
         tile.watered = true;
+        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
         this._markDirty(world, tile);
         this.triggerPlayerAction('plant', tileCx, tileCy);
         this.effects.push({ type: 'seed_arc', x1: this.player.x, y1: this.player.y - 6, x2: tileCx, y2: tileCy, life: 0.28, maxLife: 0.28 });
@@ -2217,6 +2303,7 @@ class LingShuGame {
       if (!tile || distTile > 118) { this.toast('距离太远，请走近些！', 'warn'); return; }
       if (tile.tilled) {
         tile.watered = true;
+        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
         this._markDirty(world, tile);
         this.audio.play('water');
         this.triggerPlayerAction('water', tileCx, tileCy);
@@ -2225,6 +2312,7 @@ class LingShuGame {
       } else if (tile.ground === 'grass' && !tile.resource && !tile.building && !tile.ruin) {
         tile.tilled = true;
         tile.watered = true;
+        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
         this._markDirty(world, tile);
         this.audio.play('mine');
         this.triggerPlayerAction('hoe', tileCx, tileCy);
@@ -2623,17 +2711,34 @@ class LingShuGame {
   }
 
   buildSavePayload() {
+    const safeLayer = this.activeLayer === 'cavern' ? 'cavern' : 'surface';
+    const savePlayer = this.activeLayer === 'siege' && this.preSiegePos
+      ? { ...this.player, x: this.preSiegePos.x, y: this.preSiegePos.y }
+      : this.player;
     return {
+      schemaVersion: 3,
       meta: {
+        schemaVersion: 3,
         sectName: this.sectName, day: this.day, era: this.era,
+        activeLayer: safeLayer,
         playerId: this.getPlayerId(), savedAt: new Date().toISOString(),
       },
       sectName: this.sectName, year: this.year, day: this.day, seasonIdx: this.seasonIdx,
       timeOfDay: this.timeOfDay, era: this.era,
+      activeLayer: safeLayer,
+      surfacePos: (this.surfacePos && Number.isFinite(this.surfacePos.x) && Number.isFinite(this.surfacePos.y))
+        ? { x: Math.round(this.surfacePos.x), y: Math.round(this.surfacePos.y) }
+        : null,
       inv: this.inv, ownedEquip: this.ownedEquip, backpackSlots: this.backpackSlots,
       unlockedTechs: this.unlockedTechs,
       activePolicies: this.activePolicies, completedQuests: this.completedQuests,
-      stats: this.stats, marketMults: this.marketMults, settlements: this.settlements,
+      stats: {
+        ...(this.stats || {}),
+        bonds: (this.stats?.bonds && typeof this.stats.bonds === 'object') ? { ...this.stats.bonds } : {},
+        apexTrialCleared: !!this.stats?.apexTrialCleared,
+      },
+      ngPlus: this.ngPlus ? { ...this.ngPlus } : null,
+      marketMults: this.marketMults, settlements: this.settlements,
       cosmos: this.cosmos || null,
       bossesDefeated: this.bossesDefeated || {},
       factionUpgrades: this.factionUpgrades || {},
@@ -2653,6 +2758,11 @@ class LingShuGame {
       realmBestDepth: Number(this.realmBestDepth || 0),
       realmSnap: typeof Realm?.getSecretRealmSnapshot === 'function' ? Realm.getSecretRealmSnapshot(this) : null,
       visitingCaravan: this.visitingCaravan || null,
+      _cosmicTradeTreaty: this._cosmicTradeTreaty || null,
+      _nextCaravanDay: Number(this._nextCaravanDay || 0),
+      _oathResonanceReady: !!this._oathResonanceReady,
+      _oathResonanceTimer: Number.isFinite(Number(this._oathResonanceTimer)) ? Number(this._oathResonanceTimer) : 0,
+      _oathResonanceNames: Array.isArray(this._oathResonanceNames) ? [...this._oathResonanceNames] : [],
       bloodMoonWave: this.bloodMoonWave ? { ...this.bloodMoonWave } : null,
       isBloodMoon: !!this.isBloodMoon,
       bloodMoonWarning: Number.isFinite(Number(this.bloodMoonWarning)) ? Number(this.bloodMoonWarning) : 0,
@@ -2662,7 +2772,7 @@ class LingShuGame {
       ultimateVictory: !!this.ultimateVictory, eternalFreeEra: !!this.eternalFreeEra,
       ultimateQuest: this.ultimateQuest || null,
       tutorialDone: this.tutorialDone, tutorialStep: this.tutorialStep, unlockedSystems: this.unlockedSystems,
-      player: this.player, disciples: this.disciples, beasts: this.beasts,
+      player: savePlayer, disciples: this.disciples, beasts: this.beasts,
       merchants: this.merchants || [],
       enemies: {
         surface: this._compactEnemies(this.enemies?.surface),
@@ -2719,15 +2829,38 @@ class LingShuGame {
   }
 
   async saveGame(slot = 'autosave', opts = {}) {
-    if (!this.running || this._saving) return;
+    if (!this.running) return;
+    if (this._saving) {
+      // 严禁静默丢弃：排入待写队列，当前写入完成后立即补写最新进度（保障 NG+ 轮回与秘境暂存 100% 必达）
+      this._pendingSave = { slot, opts: { ...(opts || {}) } };
+      return;
+    }
     this._saving = true;
     try {
       const payload = this.buildSavePayload();
+      const serialized = JSON.stringify(payload);
       let savedLocal = false;
       let savedCloud = false;
       try {
-        localStorage.setItem(`lingshu_save_${slot}`, JSON.stringify(payload));
+        // 自动滚动备份上一份有效存档，防意外断电/损坏丢档
+        const primaryKey = `lingshu_save_${slot}`;
+        const prevRaw = localStorage.getItem(primaryKey);
+        if (prevRaw) {
+          try {
+            const prevParsed = JSON.parse(prevRaw);
+            if (prevParsed && prevParsed.player && prevParsed.worlds?.surface) {
+              localStorage.setItem(`${primaryKey}_backup`, prevRaw);
+            }
+          } catch (_) {}
+        }
+        localStorage.setItem(primaryKey, serialized);
         savedLocal = true;
+      } catch (_) {}
+      try {
+        if (typeof window.lingshuDesktop?.cloud?.write === 'function') {
+          const okDesk = await window.lingshuDesktop.cloud.write(`lingshu_${slot}.json`, serialized);
+          if (okDesk) savedCloud = true;
+        }
       } catch (_) {}
       try {
         const res = await fetch('/api/save', {
@@ -2749,6 +2882,11 @@ class LingShuGame {
       this.toast(opts.auto ? `💾 自动存档完成（第 ${this.day} 日）${suffix}` : `💾 宗门进度已保存！${suffix}`, 'good');
     } finally {
       this._saving = false;
+      if (this._pendingSave && this.running) {
+        const next = this._pendingSave;
+        this._pendingSave = null;
+        this.saveGame(next.slot, next.opts);
+      }
     }
   }
 
@@ -2760,6 +2898,7 @@ class LingShuGame {
     };
     let cloudData = null;
     let localData = null;
+    let recoveredFromBackup = false;
     try {
       const res = await fetch(`/api/load/${slot}`, {
         headers: { 'X-Player-Id': this.getPlayerId() },
@@ -2769,6 +2908,17 @@ class LingShuGame {
         if (isValid(parsed)) cloudData = parsed;
       }
     } catch (_) {}
+    if (!cloudData) {
+      try {
+        if (typeof window.lingshuDesktop?.cloud?.read === 'function') {
+          const deskRaw = await window.lingshuDesktop.cloud.read(`lingshu_${slot}.json`);
+          if (deskRaw) {
+            const parsed = typeof deskRaw === 'string' ? JSON.parse(deskRaw) : deskRaw;
+            if (isValid(parsed)) cloudData = parsed;
+          }
+        }
+      } catch (_) {}
+    }
     try {
       const raw = localStorage.getItem(`lingshu_save_${slot}`);
       if (raw) {
@@ -2776,6 +2926,19 @@ class LingShuGame {
         if (isValid(parsed)) localData = parsed;
       }
     } catch (_) {}
+    // 主存档损坏或解析失败时，自动回滚至滚动备份槽
+    if (!localData) {
+      try {
+        const bakRaw = localStorage.getItem(`lingshu_save_${slot}_backup`);
+        if (bakRaw) {
+          const parsed = JSON.parse(bakRaw);
+          if (isValid(parsed)) {
+            localData = parsed;
+            recoveredFromBackup = true;
+          }
+        }
+      } catch (_) {}
+    }
 
     let data = null;
     let localNewer = false;
@@ -2805,7 +2968,7 @@ class LingShuGame {
         }).catch(() => {});
       } catch (_) {}
     }
-    this._applySaveData(data, '读取存档');
+    this._applySaveData(data, recoveredFromBackup ? '从自动备份恢复' : '读取存档');
   }
 
   _applySaveData(data, actionLabel = '读取存档') {
@@ -2833,9 +2996,12 @@ class LingShuGame {
     this.stats = {
       kills: 0, ruinsLooted: 0, breakthroughs: 0, tamedCount: 0,
       cropsPlanted: 0, cropsHarvested: 0, marketTrades: 0, craftsDone: 0, buildingsPlaced: 0,
-      landmarksDiscovered: 0,
+      landmarksDiscovered: 0, bonds: {}, apexTrialCleared: false,
       ...(data.stats || {}),
+      bonds: (data.stats?.bonds && typeof data.stats.bonds === 'object') ? { ...data.stats.bonds } : {},
+      apexTrialCleared: !!data.stats?.apexTrialCleared,
     };
+    this.ngPlus = (data.ngPlus && typeof data.ngPlus === 'object') ? { ...data.ngPlus } : null;
     this.ultimateVictory = !!data.ultimateVictory;
     this.eternalFreeEra = !!data.eternalFreeEra;
     this.ultimateQuest = data.ultimateQuest || null;
@@ -2892,6 +3058,11 @@ class LingShuGame {
     this.overclockCooldown = Math.max(0, Number.isFinite(Number(data.overclockCooldown)) ? Number(data.overclockCooldown) : 0);
     this.overclockHeatTimer = Math.max(0, Number.isFinite(Number(data.overclockHeatTimer)) ? Number(data.overclockHeatTimer) : 0);
     this.visitingCaravan = data.visitingCaravan || null;
+    this._cosmicTradeTreaty = data._cosmicTradeTreaty || null;
+    this._nextCaravanDay = Number.isFinite(Number(data._nextCaravanDay)) ? Number(data._nextCaravanDay) : 0;
+    this._oathResonanceReady = !!data._oathResonanceReady;
+    this._oathResonanceTimer = Math.max(0, Number.isFinite(Number(data._oathResonanceTimer)) ? Number(data._oathResonanceTimer) : 0);
+    this._oathResonanceNames = Array.isArray(data._oathResonanceNames) ? [...data._oathResonanceNames] : [];
     this.bloodMoonWave = (data.bloodMoonWave && typeof data.bloodMoonWave === 'object') ? { ...data.bloodMoonWave } : null;
     if (this.bloodMoonWave?.active || data.isBloodMoon) {
       this.isBloodMoon = true;
@@ -2941,7 +3112,12 @@ class LingShuGame {
       try { Entities.syncUidCounter(this); } catch (_) {}
     }
     this.projectiles = []; this.effects = []; this.particles = []; this.floats = [];
-    this.activeLayer = 'surface';
+    this.surfacePos = (data.surfacePos && Number.isFinite(data.surfacePos.x) && Number.isFinite(data.surfacePos.y))
+      ? { x: data.surfacePos.x, y: data.surfacePos.y }
+      : null;
+    const restoredLayer = (data.activeLayer === 'cavern' && this.worlds?.cavern) ? 'cavern' : 'surface';
+    this.activeLayer = restoredLayer;
+    this._lastSimLayer = restoredLayer;
     this.camera.x = this.player.x; this.camera.y = this.player.y;
     if (!this.backpackSlots) this._initBackpack(!this.tutorialDone);
     else this.syncBackpack();
@@ -2997,6 +3173,17 @@ class LingShuGame {
     const justPressed = (idx) => pressed(idx) && !st.prevButtons[idx];
     const justReleased = (idx) => !pressed(idx) && !!st.prevButtons[idx];
 
+    // 12 秒开场序章期间彻底屏蔽手柄穿透至游戏世界：仅允许 B / Start 跳过序章！
+    if (isPrologueActive()) {
+      for (const oldKey of st.stickKeys) this.keys[oldKey] = false;
+      st.stickKeys.clear();
+      if (justPressed(1) || justPressed(9)) {
+        skipOpeningPrologue();
+      }
+      st.prevButtons = btns.map(b => !!b?.pressed);
+      return;
+    }
+
     if (!this.activeEvent && !this.npcDialogueOpen) {
       if (Realm?.isSecretRealmActive?.(this)) {
         const aimX = this.canvas.width * 0.65;
@@ -3048,11 +3235,12 @@ class LingShuGame {
     this.lastTime = now;
 
     if (!this.running && this.previewGame) {
-      // 标题界面实时像素世界缓缓巡航预览
+      // 标题界面实时像素宗门昼夜微缩画卷（镜头轻偏右，把右侧 68%+ 完整留给宗门灯火与灵兽流萤！）
       const pg = this.previewGame;
       pg.elapsed += rawDt;
-      pg.camera.x = pg.centerX + Math.cos(pg.elapsed * 0.22) * 140;
-      pg.camera.y = pg.centerY + Math.sin(pg.elapsed * 0.16) * 85;
+      pg.timeOfDay = 17.6 + Math.sin(pg.elapsed * 0.14) * 2.2;
+      pg.camera.x = pg.centerX - 68 + Math.cos(pg.elapsed * 0.20) * 125;
+      pg.camera.y = pg.centerY + Math.sin(pg.elapsed * 0.15) * 72;
       pg.player.walkAnim = pg.elapsed * 4;
       for (let i = 0; i < pg.beasts.length; i++) {
         const b = pg.beasts[i];
@@ -3143,7 +3331,7 @@ class LingShuGame {
       }
       this._lastSimLayer = this.activeLayer;
 
-      const simDt = (this.ui.currentModal || this.activeEvent || this.npcDialogueOpen || inHitstop) ? 0 : rawDt * this.speed;
+      const simDt = (this.ui.currentModal || this.activeEvent || this.npcDialogueOpen || inHitstop || isPrologueActive()) ? 0 : rawDt * this.speed;
       this.elapsed += rawDt;
 
       // 相机控制（RPG 跟随主角 / 上帝模式 WASD 自由漫游）

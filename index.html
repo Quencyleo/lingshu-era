@@ -5,56 +5,66 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=260" />
+  <link rel="stylesheet" href="css/style.css?v=270" />
 </head>
 <body>
   <!-- 主游戏画布 -->
   <canvas id="gameCanvas"></canvas>
 
-  <!-- 启动开场覆盖层 -->
-  <div id="titleOverlay" class="overlay-screen">
-    <div class="title-card">
-      <div class="title-badge">灵气复苏 · 旧世遗珍 · 天工灵网 · 诸天飞升</div>
-      <h1 class="title-main">灵枢纪元：万象宗门</h1>
-      <p class="title-sub">残火初醒 · 灵田立宗 · 天工炼器 · 诸天飞升</p>
-      <div class="title-form">
-        <label>
-          <span>宗门名号</span>
-          <input id="inputSectName" type="text" value="太初天工宗" maxlength="14" />
-        </label>
-        <label>
-          <span>掌门道号</span>
-          <input id="inputPlayerName" type="text" value="林玄机" maxlength="10" />
-        </label>
-        <label>
-          <span>自由模式出身</span>
-          <select id="selectOrigin">
-            <option value="cultivator">隐世剑修（高武艺，开局青钢剑+筑基丹）</option>
-            <option value="engineer">前芯片架构师（开局传送带+钻机+光伏阵）</option>
-            <option value="farmer">灵植大户（开局灵稻种子+灵泉井+300灵币）</option>
-            <option value="commander">末世军团长（开局符篆步枪+精锐护卫）</option>
-          </select>
-        </label>
+  <!-- 启动开场覆盖层（Steam 级偏左极简透明国风菜单，右侧 68%+ 完整展示实时宗门微缩画卷） -->
+  <div id="titleOverlay" class="overlay-screen overlay-title-left">
+    <div class="title-card title-sidebar">
+      <div class="title-badge">灵枢历元年 · 残火重燃</div>
+      <h1 class="title-main">灵枢纪元</h1>
+      <div class="title-main-sub">万象宗门</div>
+      <p class="title-sub">一粒灵稻 · 残火立宗 · 万界归源</p>
+
+      <div id="titleMainMenu" class="title-menu-stack">
+        <button id="btnRevealSetup" class="btn-primary btn-lg title-menu-btn">✦ 踏入灵域 · 启程</button>
+        <button id="btnContinueSave" class="btn-secondary btn-lg title-menu-btn hidden">↺ 继续宗门征程</button>
+        <button id="btnWatchIntro" class="btn-ghost-title title-menu-btn">🎬 观赏开场序章</button>
       </div>
-      <div class="title-mode-row">
-        <label class="mode-toggle-label">
-          <input id="checkGuidedTutorial" type="checkbox" checked />
-          <span class="mode-toggle-text">
-            <b>🎓 启蒙漫游模式（推荐）</b>
-            <small>从荒原残火独行出发，各项玩法与卷轴分页随修为自然显现；取消勾选则直接进入【自由沙盒模式】</small>
-          </span>
-        </label>
+
+      <div id="titleSetupDrawer" class="title-setup-drawer hidden">
+        <div class="title-form-compact">
+          <label>
+            <span>宗门名号</span>
+            <input id="inputSectName" type="text" value="太初天工宗" maxlength="14" />
+          </label>
+          <label>
+            <span>掌门道号</span>
+            <input id="inputPlayerName" type="text" value="林玄机" maxlength="10" />
+          </label>
+          <label id="originFieldRow" class="hidden">
+            <span>自由模式出身</span>
+            <select id="selectOrigin">
+              <option value="cultivator">隐世剑修（高武艺，开局青钢剑+筑基丹）</option>
+              <option value="engineer">前芯片架构师（开局传送带+钻机+光伏阵）</option>
+              <option value="farmer">灵植大户（开局灵稻种子+灵泉井+300灵币）</option>
+              <option value="commander">末世军团长（开局符篆步枪+精锐护卫）</option>
+            </select>
+          </label>
+        </div>
+        <div class="title-mode-row">
+          <label class="mode-toggle-label">
+            <input id="checkGuidedTutorial" type="checkbox" checked />
+            <span class="mode-toggle-text">
+              <b>🎓 启蒙漫游模式（推荐）</b>
+              <small>从荒原残火独行起步，取消勾选切换自由沙盒</small>
+            </span>
+          </label>
+        </div>
+        <div class="title-setup-actions">
+          <button id="btnStartNew" class="btn-primary btn-lg" style="flex:1;">✦ 正式启程</button>
+          <button id="btnCancelSetup" class="btn-secondary btn-sm">返回</button>
+        </div>
       </div>
-      <div class="title-actions">
-        <button id="btnStartNew" class="btn-primary btn-lg">✦ 踏入灵域 · 启程</button>
-        <button id="btnContinueSave" class="btn-secondary btn-lg hidden">↺ 读取上次存档</button>
-      </div>
+
       <div class="title-controls-hint">
-        <b>极简上手：</b>
-        <code>WASD</code> 移动 · <code>鼠标左键</code> 智能采伐/种田/交互/战斗 · <code>1-0 / 滚轮</code> 切换行囊 · <code>E</code> 打开宗门卷轴
+        <code>WASD</code> 移动 · <code>左键</code> 万象交互 · <code>E</code> 卷轴 · <code>?</code> 快捷键
       </div>
     </div>
-    <div class="live-preview-badge">✦ 实时灵域画卷</div>
+    <div class="live-preview-badge">✦ 实时宗门灵域画卷 · 昼夜流转</div>
   </div>
 
   <!-- 左上角：极简可折叠目标羊皮条 + 攻城/矿洞/血月微条 -->
@@ -299,8 +309,8 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=260"></script>
-  <script type="module" src="js/devconsole.js?v=260"></script>
-  <script type="module" src="js/feedback.js?v=260"></script>
+  <script type="module" src="js/game.js?v=270"></script>
+  <script type="module" src="js/devconsole.js?v=270"></script>
+  <script type="module" src="js/feedback.js?v=270"></script>
 </body>
 </html>

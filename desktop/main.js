@@ -1,12 +1,15 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect)
- * Electron Main Process + Embedded Zero-Dependency Local HTTP/Save/LLM Server
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v2.7.0
+ * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
- * 100% 兼容原有 HTML5/Canvas/ES-Module 游戏前端，无需 Python 运行时。
- * 存档写入 Electron 标准用户目录: app.getPath('userData')/saves
- * (Windows: %APPDATA%\LingShuEra\saves，可直接配置 Steam Auto-Cloud 云存档)
+ * 核心特性：
+ * - 100% 兼容全部 22 个前端 ES Module，无需 Python 运行时。
+ * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
+ *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
+ * - 发售级存档可靠性：fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏自动恢复。
+ * - 标准存档目录: app.getPath('userData')/saves (Windows: %APPDATA%\LingShuEra\saves)
  */
 
 const fs = require('fs');
@@ -16,33 +19,13 @@ const https = require('https');
 const { URL } = require('url');
 const { app, BrowserWindow, Menu, ipcMain, screen, shell } = require('electron');
 
-// ============================================================================
-// 可选 Steamworks SDK 集成钩子 (steamworks.js)
-// ----------------------------------------------------------------------------
-// 启用步骤:
-//   1. 在 desktop/ 目录运行: npm install steamworks.js
-//   2. 在 desktop/ 目录放置 steam_appid.txt (开发测试可填 480，上线改为正式 AppID)
-//   3. 取消下方注释块，将 STEAM_APP_ID 替换为你的 Steam AppID
-//   4. 打包前注意：desktop/package.json 已配置 "asarUnpack": ["**/*.node"]
-// ============================================================================
-let steamClient = null;
-/*
-const STEAM_APP_ID = 480; // TODO: 上架前替换为正式 Steam AppID
-try {
-  const steamworks = require('steamworks.js');
-  steamClient = steamworks.init(STEAM_APP_ID);
-  // 关键：启用 Electron 内的 Steam Overlay (Shift+Tab) 图形钩子
-  steamworks.electronEnableSteamOverlay();
-  console.log('[Steamworks] 初始化成功，当前玩家:', steamClient.localplayer.getName());
-} catch (err) {
-  console.warn('[Steamworks] 未初始化（Steam 未运行或本地无 steam_appid.txt）:', err.message);
-}
-*/
-
 const PREFERRED_PORT = Number(process.env.LINGSHU_PORT) || 18765;
-const MAX_BODY_BYTES = 32 * 1024 * 1024; // 32 MB，支持大世界后期存档
+const MAX_BODY_BYTES = 32 * 1024 * 1024; // 32 MB，支持多周目与大世界存档
 const LLM_TIMEOUT_MS = 20000;
 const DEVTOOLS_REQUESTED = process.argv.includes('--devtools');
+
+const ALLOWED_ROOT_FILES = new Set(['index.html', 'favicon.ico']);
+const ALLOWED_STATIC_DIRS = new Set(['css', 'js', 'assets']);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -68,6 +51,112 @@ const MIME_TYPES = {
 let mainWindow = null;
 let localServer = null;
 let activePort = 0;
+
+// ============================================================================
+// 动态安全加载 Steamworks SDK (steamworks.js)
+// - 优先级: 环境变量 STEAM_APP_ID -> Steam 启动器注入 SteamAppId -> steam_appid.txt
+// - 若未安装 steamworks.js 或 Steam 客户端离线，绝不抛错崩溃，平滑降级至本地存档
+// ============================================================================
+let steamClient = null;
+const steamStatus = {
+  enabled: false,
+  sdkInstalled: false,
+  overlayEnabled: false,
+  cloudEnabled: false,
+  appId: null,
+  playerName: null,
+  reason: 'not-initialized',
+};
+
+function parsePositiveInt(raw) {
+  if (raw === undefined || raw === null) return null;
+  const trimmed = String(raw).trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+function resolveSteamAppId() {
+  const fromEnv =
+    parsePositiveInt(process.env.STEAM_APP_ID) ||
+    parsePositiveInt(process.env.SteamAppId) ||
+    parsePositiveInt(process.env.SteamGameId);
+  if (fromEnv) return { appId: fromEnv, source: 'env' };
+
+  const searchDirs = [
+    path.dirname(process.execPath),
+    process.resourcesPath || '',
+    __dirname,
+    process.cwd(),
+  ].filter(Boolean);
+
+  for (const dir of searchDirs) {
+    const candidate = path.join(dir, 'steam_appid.txt');
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        const text = fs.readFileSync(candidate, 'utf8');
+        const parsed = parsePositiveInt(text);
+        if (parsed) return { appId: parsed, source: candidate };
+      }
+    } catch (_) {
+      // 忽略单个路径读取失败，继续检查下一个候选目录
+    }
+  }
+  return { appId: null, source: 'none' };
+}
+
+function initSteamworksSafe() {
+  let steamworks = null;
+  try {
+    steamworks = require('steamworks.js');
+    steamStatus.sdkInstalled = true;
+  } catch (err) {
+    steamStatus.sdkInstalled = false;
+    steamStatus.enabled = false;
+    steamStatus.reason = 'steamworks.js 未安装（已自动启用纯本地桌面模式）';
+    return;
+  }
+
+  const { appId, source } = resolveSteamAppId();
+  steamStatus.appId = appId;
+
+  try {
+    // 若存在明确 AppID（环境变量或 steam_appid.txt）则显式传入；否则尝试由 Steam 启动器上下文初始化
+    steamClient = appId ? steamworks.init(appId) : steamworks.init();
+    steamStatus.enabled = Boolean(steamClient);
+    steamStatus.playerName = steamClient?.localplayer?.getName?.() || null;
+    steamStatus.cloudEnabled = Boolean(steamClient?.cloud);
+
+    if (typeof steamworks.electronEnableSteamOverlay === 'function') {
+      try {
+        steamworks.electronEnableSteamOverlay();
+        steamStatus.overlayEnabled = true;
+      } catch (overlayErr) {
+        steamStatus.overlayEnabled = false;
+        console.warn('[Steamworks] 叠加层启用失败（不影响游戏本体）:', overlayErr.message);
+      }
+    }
+
+    steamStatus.reason = `connected (${source})`;
+    console.log(
+      `[Steamworks] 初始化成功 | AppID=${appId || 'launcher'} | 玩家=${steamStatus.playerName || 'Unknown'} | Overlay=${steamStatus.overlayEnabled}`
+    );
+  } catch (err) {
+    steamClient = null;
+    steamStatus.enabled = false;
+    steamStatus.cloudEnabled = false;
+    steamStatus.playerName = null;
+    steamStatus.reason = `Steam 未在线或初始化失败，已降级本地模式: ${err.message}`;
+    console.warn('[Steamworks]', steamStatus.reason);
+  }
+}
+
+// 在 app.whenReady 前尽早安全初始化（确保 electronEnableSteamOverlay 在窗口创建前挂载）
+initSteamworksSafe();
+
+// ============================================================================
+// 游戏资源目录与存档可靠性（原子刷盘 + .bak 自动滚动备份 + 损坏自动恢复）
+// ============================================================================
 
 /**
  * 解析游戏前端静态资源目录：
@@ -104,18 +193,87 @@ function ensureSavesDir() {
 }
 
 /**
- * 清洗存档槽位名称，防止路径穿越（与 server.py 保持一致）
+ * 清洗存档槽位名称，防止路径穿越
  */
 function sanitizeSlot(rawSlot) {
-  const cleaned = String(rawSlot || 'autosave').replace(/[^a-zA-Z0-9_-]/g, '');
+  const cleaned = String(rawSlot || 'autosave').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
   return cleaned || 'autosave';
+}
+
+/**
+ * 严格校验《灵枢纪元》存档对象完整性（拒绝空对象 {} 或缺少 player / worlds.surface 的残缺档）
+ */
+function isValidLingShuSave(obj) {
+  return Boolean(
+    obj &&
+    typeof obj === 'object' &&
+    !Array.isArray(obj) &&
+    obj.player &&
+    typeof obj.player === 'object' &&
+    !Array.isArray(obj.player) &&
+    obj.worlds &&
+    typeof obj.worlds === 'object' &&
+    !Array.isArray(obj.worlds) &&
+    obj.worlds.surface &&
+    typeof obj.worlds.surface === 'object'
+  );
+}
+
+/**
+ * 校验存档 JSON 文本结构合法性（必须解析为通过 isValidLingShuSave 的完整存档）
+ */
+function parseValidSaveText(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  try {
+    const parsed = JSON.parse(rawText);
+    return isValidLingShuSave(parsed) ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * 同步刷盘 + 原子替换写入（最大程度防止蓝屏/断电导致半截坏档）
+ */
+function atomicWriteTextFile(targetPath, textContent) {
+  const dir = path.dirname(targetPath);
+  const base = path.basename(targetPath);
+  const tmpPath = path.join(dir, `.${base}.${process.pid}.${Date.now()}.tmp`);
+  const buf = Buffer.from(textContent, 'utf8');
+
+  let fd = null;
+  try {
+    fd = fs.openSync(tmpPath, 'w', 0o644);
+    fs.writeSync(fd, buf, 0, buf.length, 0);
+    try {
+      fs.fsyncSync(fd);
+    } catch (_) {
+      // 某些虚拟文件系统不支持 fsync，忽略即可
+    }
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch (_) {}
+    }
+  }
+
+  try {
+    fs.renameSync(tmpPath, targetPath);
+  } catch (renameErr) {
+    // Windows 杀毒软件短暂锁文件导致 EPERM/EBUSY 时安全回退覆盖写入并清理临时文件
+    fs.writeFileSync(targetPath, buf);
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch (_) {}
+  }
 }
 
 /**
  * 可选：同步写入 Steam Cloud（当启用 steamworks.js 时自动生效）
  */
 function syncSaveToSteamCloud(slot, jsonText) {
-  if (!steamClient || !steamClient.cloud) return false;
+  if (!steamClient?.cloud) return false;
   try {
     return Boolean(steamClient.cloud.writeFile(`${slot}.json`, jsonText));
   } catch (err) {
@@ -125,10 +283,10 @@ function syncSaveToSteamCloud(slot, jsonText) {
 }
 
 /**
- * 可选：当本地存档不存在时尝试从 Steam Cloud 拉取
+ * 可选：尝试从 Steam Cloud 拉取存档
  */
 function readSaveFromSteamCloud(slot) {
-  if (!steamClient || !steamClient.cloud) return null;
+  if (!steamClient?.cloud) return null;
   try {
     const filename = `${slot}.json`;
     if (steamClient.cloud.fileExists(filename)) {
@@ -141,20 +299,192 @@ function readSaveFromSteamCloud(slot) {
   return null;
 }
 
+/**
+ * 原子写入存档并在覆盖前把上一份有效主存档滚动备份为 <slot>.json.bak
+ */
+function writeSaveWithBackup(savesDir, slot, dataObj) {
+  if (!isValidLingShuSave(dataObj)) {
+    const err = new Error('Invalid LingShu save payload: missing required player or worlds.surface');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  fs.mkdirSync(savesDir, { recursive: true });
+  const jsonText = JSON.stringify(dataObj);
+  if (Buffer.byteLength(jsonText, 'utf8') > MAX_BODY_BYTES) {
+    const err = new Error('Save payload exceeds maximum allowed size');
+    err.statusCode = 413;
+    throw err;
+  }
+
+  const savePath = path.join(savesDir, `${slot}.json`);
+  const bakPath = path.join(savesDir, `${slot}.json.bak`);
+  let backedUp = false;
+
+  // 仅当现有主存档严格通过 isValidLingShuSave 时才覆盖 .bak，绝不用 {} 或坏档污染有效备份
+  if (fs.existsSync(savePath)) {
+    try {
+      const existingRaw = fs.readFileSync(savePath, 'utf8');
+      if (parseValidSaveText(existingRaw)) {
+        atomicWriteTextFile(bakPath, existingRaw);
+        backedUp = true;
+      }
+    } catch (err) {
+      console.warn('[SaveBackup] 生成 .bak 备份跳过:', err.message);
+    }
+  }
+
+  atomicWriteTextFile(savePath, jsonText);
+  const steamSynced = syncSaveToSteamCloud(slot, jsonText);
+  return { slot, backedUp, steamSynced };
+}
+
+/**
+ * 读取存档（主存档损坏时自动隔离现场并按 .bak -> Steam Cloud 顺序无损恢复）
+ */
+function loadSaveWithRecovery(savesDir, slot) {
+  fs.mkdirSync(savesDir, { recursive: true });
+  const savePath = path.join(savesDir, `${slot}.json`);
+  const bakPath = path.join(savesDir, `${slot}.json.bak`);
+
+  // 1. 优先读取主存档
+  let primaryCorrupted = false;
+  if (fs.existsSync(savePath)) {
+    try {
+      const raw = fs.readFileSync(savePath, 'utf8');
+      const parsed = parseValidSaveText(raw);
+      if (parsed) {
+        return { ok: true, data: parsed, recoveredFrom: null };
+      }
+      primaryCorrupted = true;
+    } catch (_) {
+      primaryCorrupted = true;
+    }
+
+    if (primaryCorrupted) {
+      // 保留损坏现场供排查，防止二次覆盖
+      const corruptPath = path.join(savesDir, `${slot}.json.corrupt.${Date.now()}`);
+      try {
+        fs.renameSync(savePath, corruptPath);
+      } catch (_) {}
+      console.warn(`[SaveRecovery] 主存档 ${slot}.json 损坏，已隔离至 ${path.basename(corruptPath)}，尝试从 .bak 恢复...`);
+    }
+  }
+
+  // 2. 尝试从 .bak 滚动备份自动恢复
+  if (fs.existsSync(bakPath)) {
+    try {
+      const bakRaw = fs.readFileSync(bakPath, 'utf8');
+      const bakParsed = parseValidSaveText(bakRaw);
+      if (bakParsed) {
+        atomicWriteTextFile(savePath, bakRaw);
+        console.log(`[SaveRecovery] 已成功从 ${slot}.json.bak 自动恢复存档！`);
+        return { ok: true, data: bakParsed, recoveredFrom: 'backup' };
+      }
+    } catch (err) {
+      console.warn('[SaveRecovery] .bak 恢复失败:', err.message);
+    }
+  }
+
+  // 3. 尝试从 Steam Cloud 恢复
+  const cloudRaw = readSaveFromSteamCloud(slot);
+  if (cloudRaw) {
+    const cloudParsed = parseValidSaveText(cloudRaw);
+    if (cloudParsed) {
+      atomicWriteTextFile(savePath, cloudRaw);
+      console.log(`[SaveRecovery] 已成功从 Steam Cloud 恢复存档 ${slot}.json！`);
+      return { ok: true, data: cloudParsed, recoveredFrom: 'steam-cloud' };
+    }
+  }
+
+  if (primaryCorrupted) {
+    return { ok: false, status: 500, error: 'Save file corrupted and no valid .bak or cloud backup found' };
+  }
+  return { ok: false, status: 404, error: 'Save slot not found' };
+}
+
+/**
+ * 扫描所有可用存档槽（主存档损坏/缺失时回退 .bak；换机本地无档时自动探测 Steam Cloud autosave.json）
+ */
+function listSavesWithBackupFallback(savesDir) {
+  fs.mkdirSync(savesDir, { recursive: true });
+  const entries = fs.readdirSync(savesDir, { withFileTypes: true });
+  const slotNames = new Set();
+
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (entry.name.startsWith('.')) continue;
+    if (entry.name.endsWith('.json')) {
+      slotNames.add(entry.name.slice(0, -5));
+    } else if (entry.name.endsWith('.json.bak')) {
+      slotNames.add(entry.name.slice(0, -9));
+    }
+  }
+
+  const slots = [];
+  const foundSlots = new Set();
+  for (const slot of Array.from(slotNames).sort()) {
+    const mainPath = path.join(savesDir, `${slot}.json`);
+    const bakPath = path.join(savesDir, `${slot}.json.bak`);
+    let parsed = null;
+    let source = 'main';
+
+    if (fs.existsSync(mainPath)) {
+      try {
+        parsed = parseValidSaveText(fs.readFileSync(mainPath, 'utf8'));
+      } catch (_) {}
+    }
+    if (!parsed && fs.existsSync(bakPath)) {
+      try {
+        parsed = parseValidSaveText(fs.readFileSync(bakPath, 'utf8'));
+        source = 'backup';
+      } catch (_) {}
+    }
+    if (parsed) {
+      foundSlots.add(slot);
+      slots.push({
+        slot,
+        meta: parsed.meta || {},
+        hasBackup: fs.existsSync(bakPath),
+        source,
+      });
+    }
+  }
+
+  // 换机首次启动 / 本地无有效 autosave 时，探测 Steam Cloud 中的 autosave.json 以便首页正常展示「继续游戏」
+  if (!foundSlots.has('autosave')) {
+    const cloudRaw = readSaveFromSteamCloud('autosave');
+    const cloudParsed = cloudRaw ? parseValidSaveText(cloudRaw) : null;
+    if (cloudParsed) {
+      slots.unshift({
+        slot: 'autosave',
+        meta: cloudParsed.meta || {},
+        hasBackup: false,
+        source: 'steam-cloud',
+      });
+    }
+  }
+
+  return slots;
+}
+
 function setCommonHeaders(res) {
   res.setHeader('Cache-Control', 'no-store, must-revalidate');
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Player-Id');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
 }
 
-function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, payload, extraHeaders = null) {
   const buf = Buffer.from(JSON.stringify(payload), 'utf8');
   setCommonHeaders(res);
-  res.writeHead(statusCode, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': buf.length,
-  });
+    ...(extraHeaders || {}),
+  };
+  res.writeHead(statusCode, headers);
   res.end(buf);
 }
 
@@ -181,6 +511,41 @@ function readJsonBody(req) {
     });
     req.on('error', reject);
   });
+}
+
+/**
+ * 静态资源严格白名单校验（仅放行 index.html, favicon.ico, css/*, js/*, assets/*）
+ */
+function resolveAllowedStaticFile(normalizedRoot, pathname) {
+  if (pathname.includes('\0') || pathname.includes('\\')) {
+    return { status: 403, file: null };
+  }
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const parts = rel.split('/').filter(Boolean);
+  if (parts.length === 0) parts.push('index.html');
+
+  for (const seg of parts) {
+    if (seg === '.' || seg === '..' || seg.startsWith('.')) {
+      return { status: 403, file: null };
+    }
+  }
+
+  if (parts.length === 1) {
+    if (!ALLOWED_ROOT_FILES.has(parts[0])) {
+      return { status: 403, file: null };
+    }
+  } else if (!ALLOWED_STATIC_DIRS.has(parts[0])) {
+    return { status: 403, file: null };
+  }
+
+  const fullPath = path.resolve(normalizedRoot, ...parts);
+  if (fullPath !== normalizedRoot && !fullPath.startsWith(normalizedRoot + path.sep)) {
+    return { status: 403, file: null };
+  }
+  if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+    return { status: 404, file: null };
+  }
+  return { status: 200, file: fullPath };
 }
 
 /**
@@ -257,7 +622,7 @@ function proxyLlmRequest(endpoint, bodyObj, apiKey) {
 }
 
 /**
- * 启动内置本地 HTTP 服务器（静态游戏资源 + 存档读写 + 本地 GPT 代理）
+ * 启动内置本地 HTTP 服务器（静态游戏资源白名单 + 原子容灾存档 + 本地 GPT 代理）
  */
 function startEmbeddedServer(gameRoot, savesDir) {
   const normalizedRoot = path.resolve(gameRoot);
@@ -288,91 +653,46 @@ function startEmbeddedServer(gameRoot, savesDir) {
           game: 'LingShu Era',
           version: app.getVersion(),
           runtime: 'electron',
-          steam: Boolean(steamClient),
+          steam: { ...steamStatus },
+          saveRecovery: true,
         });
         return;
       }
 
       // ---- API: 列出存档槽位 ----
       if (method === 'GET' && pathname === '/api/saves') {
-        fs.mkdirSync(savesDir, { recursive: true });
-        const slots = [];
-        const entries = fs.readdirSync(savesDir, { withFileTypes: true });
-        entries
-          .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
-          .sort((a, b) => a.name.localeCompare(b.name))
-          .forEach((entry) => {
-            try {
-              const raw = fs.readFileSync(path.join(savesDir, entry.name), 'utf8');
-              const parsed = JSON.parse(raw);
-              slots.push({
-                slot: entry.name.slice(0, -5),
-                meta: parsed.meta || {},
-              });
-            } catch (_) {
-              // 忽略损坏的单个存档，避免阻塞列表
-            }
-          });
+        const slots = listSavesWithBackupFallback(savesDir);
         sendJson(res, 200, { slots });
         return;
       }
 
-      // ---- API: 读取存档 (/api/load/:slot) ----
+      // ---- API: 读取存档 (/api/load/:slot) — 损坏自动从 .bak / Steam Cloud 恢复 ----
       if (method === 'GET' && pathname.startsWith('/api/load/')) {
         const rawSlot = pathname.slice('/api/load/'.length);
         const slot = sanitizeSlot(rawSlot);
-        const savePath = path.join(savesDir, `${slot}.json`);
+        const result = loadSaveWithRecovery(savesDir, slot);
 
-        let rawContent = null;
-        if (fs.existsSync(savePath)) {
-          rawContent = fs.readFileSync(savePath, 'utf8');
-        } else {
-          // 若本地没有则尝试从 Steam Cloud 恢复
-          rawContent = readSaveFromSteamCloud(slot);
-          if (rawContent) {
-            fs.writeFileSync(savePath, rawContent, 'utf8');
-          }
-        }
-
-        if (!rawContent) {
-          sendJson(res, 404, { error: 'Save slot not found' });
+        if (!result.ok) {
+          sendJson(res, result.status || 404, { error: result.error });
           return;
         }
 
-        try {
-          const data = JSON.parse(rawContent);
-          sendJson(res, 200, data);
-        } catch (err) {
-          sendJson(res, 500, { error: `Failed to parse save: ${err.message}` });
-        }
+        const extraHdrs = result.recoveredFrom
+          ? { 'X-LingShu-Save-Recovered': result.recoveredFrom }
+          : null;
+        sendJson(res, 200, result.data, extraHdrs);
         return;
       }
 
-      // ---- API: 写入存档 (/api/save) ----
+      // ---- API: 写入存档 (/api/save) — 严格校验 + fsync 原子写 + 自动滚动 .bak 备份 ----
       if (method === 'POST' && pathname === '/api/save') {
         try {
-          fs.mkdirSync(savesDir, { recursive: true });
           const body = await readJsonBody(req);
           const slot = sanitizeSlot(body.slot);
-          const jsonText = JSON.stringify(body.data || {});
-          const savePath = path.join(savesDir, `${slot}.json`);
-          const tmpPath = path.join(savesDir, `${slot}.${process.pid}.${Date.now()}.tmp`);
-
-          // 原子写入：先写临时文件再 rename，避免异常断电损坏存档；若 Windows 杀毒软件短暂锁文件则安全回退
-          fs.writeFileSync(tmpPath, jsonText, 'utf8');
-          try {
-            fs.renameSync(tmpPath, savePath);
-          } catch (renameErr) {
-            fs.writeFileSync(savePath, jsonText, 'utf8');
-            try {
-              fs.unlinkSync(tmpPath);
-            } catch (_) {}
-          }
-          syncSaveToSteamCloud(slot, jsonText);
-
-          sendJson(res, 200, { ok: true, slot });
+          const outcome = writeSaveWithBackup(savesDir, slot, body.data);
+          sendJson(res, 200, { ok: true, ...outcome });
         } catch (err) {
-          sendJson(res, 500, { error: err.message });
+          sendJson(res, err.statusCode || 500, { ok: false, error: err.message });
         }
         return;
       }
@@ -446,34 +766,21 @@ function startEmbeddedServer(gameRoot, savesDir) {
         return;
       }
 
-      // ---- 静态资源服务 (index.html, css/*, js/*) ----
+      // ---- 静态资源服务（严格白名单） ----
       if (method !== 'GET' && method !== 'HEAD') {
         res.writeHead(405);
         res.end('Method Not Allowed');
         return;
       }
 
-      const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-      const fullPath = path.resolve(normalizedRoot, relPath);
-
-      // 安全校验：禁止跳出游戏资源根目录
-      if (fullPath !== normalizedRoot && !fullPath.startsWith(normalizedRoot + path.sep)) {
-        res.writeHead(403);
-        res.end('Forbidden');
+      const resolved = resolveAllowedStaticFile(normalizedRoot, pathname);
+      if (!resolved.file) {
+        res.writeHead(resolved.status);
+        res.end(resolved.status === 403 ? 'Forbidden' : 'Not Found');
         return;
       }
 
-      let targetFile = fullPath;
-      if (fs.existsSync(targetFile) && fs.statSync(targetFile).isDirectory()) {
-        targetFile = path.join(targetFile, 'index.html');
-      }
-
-      if (!fs.existsSync(targetFile) || !fs.statSync(targetFile).isFile()) {
-        res.writeHead(404);
-        res.end('Not Found');
-        return;
-      }
-
+      const targetFile = resolved.file;
       const ext = path.extname(targetFile).toLowerCase();
       const mimeType = MIME_TYPES[ext] || 'application/octet-stream';
       const stat = fs.statSync(targetFile);
@@ -504,7 +811,7 @@ function startEmbeddedServer(gameRoot, savesDir) {
     }
   });
 
-  // 优先绑定固定本地端口以保持 localStorage（如本地 GPT 配置）跨启动持久化；冲突时自动降级为随机端口
+  // 优先绑定固定本地端口以保持 localStorage 跨启动持久化；冲突时自动降级为随机端口
   return new Promise((resolve, reject) => {
     const onError = (err) => {
       if (err.code === 'EADDRINUSE' && PREFERRED_PORT !== 0) {
@@ -539,7 +846,7 @@ function createMainWindow(port) {
     minWidth: 1024,
     minHeight: 640,
     title: '灵枢纪元：万象宗门 — LingShu Era',
-    backgroundColor: '#0b1017',
+    backgroundColor: '#120e0b',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -615,9 +922,21 @@ function registerIpcHandlers(savesDir) {
     savesDir,
     port: activePort,
     isFullscreen: mainWindow ? mainWindow.isFullScreen() : false,
-    steamEnabled: Boolean(steamClient),
-    steamName: steamClient?.localplayer?.getName?.() || null,
+    steamEnabled: steamStatus.enabled,
+    steamName: steamStatus.playerName,
+    steam: { ...steamStatus },
   }));
+
+  ipcMain.handle('desktop:get-save-health', () => {
+    const slots = listSavesWithBackupFallback(savesDir);
+    return {
+      savesDir,
+      slotCount: slots.length,
+      backupCount: slots.filter((s) => s.hasBackup).length,
+      steamCloudActive: Boolean(steamClient?.cloud),
+      slots,
+    };
+  });
 
   ipcMain.handle('desktop:toggle-fullscreen', () => {
     if (!mainWindow) return false;
@@ -641,7 +960,9 @@ function registerIpcHandlers(savesDir) {
     app.quit();
   });
 
-  // ---- Steamworks IPC 桥接（未接入 SDK 时安全降级为无操作） ----
+  // ---- Steamworks IPC 桥接（未安装 SDK 或 Steam 离线时零报错降级） ----
+  ipcMain.handle('steam:get-status', () => ({ ...steamStatus }));
+
   ipcMain.handle('steam:get-player-name', () => {
     return steamClient?.localplayer?.getName?.() || null;
   });
@@ -652,6 +973,15 @@ function registerIpcHandlers(savesDir) {
       return Boolean(steamClient.achievement.activate(String(achievementId)));
     } catch (err) {
       console.warn('[Steamworks] 解锁成就失败:', achievementId, err.message);
+      return false;
+    }
+  });
+
+  ipcMain.handle('steam:is-achievement-unlocked', (_event, achievementId) => {
+    if (!steamClient?.achievement || !achievementId) return false;
+    try {
+      return Boolean(steamClient.achievement.isActivated(String(achievementId)));
+    } catch (_) {
       return false;
     }
   });

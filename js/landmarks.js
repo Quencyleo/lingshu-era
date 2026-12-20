@@ -2122,10 +2122,16 @@ export function interactLandmark(game, lm) {
 export const ULTIMATE_TITLE = '终极大道：多元宇宙之主';
 
 function _countTilled(game) {
-  const w = game.worlds?.surface;
-  if (!w?.tiles) return 0;
+  const w = game?.worlds?.surface;
+  if (!w) return 0;
+  // 优先使用 world.js 维护的 O(1) 增量索引，彻底杜绝首播前每帧扫描 9,216 格！
+  if (w._tilledCoords instanceof Set) return w._tilledCoords.size;
+  if (w._cropCoords instanceof Set) return 4 + w._cropCoords.size;
+  if (typeof w._cachedTilledCount === 'number') return w._cachedTilledCount;
+  if (!Array.isArray(w.tiles)) return 0;
   let n = 0;
   for (const row of w.tiles) for (const t of row) if (t && t.tilled) n++;
+  w._cachedTilledCount = n;
   return n;
 }
 
@@ -2146,7 +2152,9 @@ export const ULTIMATE_STAGES = [
     desc: '开垦灵田或度过初夜',
     reward: { credits: 60, seed_rice: 4, rice: 4 },
     check(game) {
-      const planted = game.stats?.cropsPlanted || 0;
+      const w = game?.worlds?.surface;
+      const cropsIndexed = w?._cropCoords instanceof Set ? w._cropCoords.size : 0;
+      const planted = Math.max(game.stats?.cropsPlanted || 0, cropsIndexed);
       const day = game.day || 1;
       const year = game.year || 1;
       const extraTilled = planted > 0 || day > 1 || year > 1 ? 0 : Math.max(0, _countTilled(game) - 4);
@@ -2509,8 +2517,21 @@ export function evaluateUltimateQuest(game, opts = {}) {
   if (!game || !game.player || !game.worlds) return { ...getUltimateQuestStatus(null), newlyCompleted: [] };
   const st = ensureUltimateState(game);
   const now = Number(game.elapsed) || 0;
+  const tutStep = Number(game.tutorialStep) || 0;
+
+  // 实时记录引导第 1 章活跃时间戳（用于首章完成后 1.5s 连播保护期，防止 0.5s 节流跨越首章边界误弹窗）
+  if (!game.tutorialDone && tutStep <= 0) {
+    st.ch1ActiveSeen = true;
+    st.ch1LastActiveAt = now;
+  } else if (!game.tutorialDone && tutStep === 1 && !st.ch1ActiveSeen && st.ch1GraceStartAt === undefined) {
+    st.ch1GraceStartAt = now;
+  }
+
+  // 0.5s 节流期内直接复用缓存快照，避免每帧重复计算或扫描！
   if (!opts.force && !st.fresh && now - (st.lastEval || 0) < 0.5 && now >= (st.lastEval || 0)) {
-    return { ...getUltimateQuestStatus(game), newlyCompleted: [] };
+    const snap = st._cachedStatus || getUltimateQuestStatus(game);
+    st._cachedStatus = snap;
+    return { ...snap, newlyCompleted: [] };
   }
   st.lastEval = now;
 
@@ -2520,7 +2541,24 @@ export function evaluateUltimateQuest(game, opts = {}) {
   st.lastCredits = credits;
 
   const newly = [];
-  if (game.ultimateVictory) { st.fresh = false; return { ...getUltimateQuestStatus(game), newlyCompleted: newly }; }
+  if (game.ultimateVictory) {
+    st.fresh = false;
+    const snap = getUltimateQuestStatus(game);
+    st._cachedStatus = snap;
+    return { ...snap, newlyCompleted: newly };
+  }
+
+  // 引导首章期间及刚跨过首章后的 1.5s 保护期内，保持静默不打断连续播种心流
+  const inGuidedCh1 = !game.tutorialDone && tutStep <= 0;
+  const graceAnchor = st.ch1ActiveSeen ? (st.ch1LastActiveAt || 0) : (st.ch1GraceStartAt ?? -999);
+  const inCh1Grace = !game.tutorialDone && tutStep === 1 && now - graceAnchor < 1.5;
+  if (!inGuidedCh1 && !inCh1Grace && st.emberDeferredNotice) {
+    st.emberDeferredNotice = false;
+    const next = ULTIMATE_STAGES[st.stage];
+    const nextHint = next ? `，下一重【${next.icon} ${next.name}】已悄然开启` : '';
+    game.toast?.(`🔥 终极大道第 1 重【残火初醒】已圆满${nextHint}！`, 'good');
+    game.addLog?.(`🔥 「${ULTIMATE_TITLE}」第 1 重天【残火初醒】随启蒙首章自然显化${nextHint}。`, 'gold');
+  }
 
   // 仅在"旧存档首次接入"时静默补记（新开局第 1 日不补记，保证首阶段正常发奖）
   const catchUp = !!st.fresh && ((Number(game.day) || 1) > 1 || (Number(game.year) || 1) > 1);
@@ -2538,6 +2576,13 @@ export function evaluateUltimateQuest(game, opts = {}) {
     _applyStageReward(game, stage);
     st.lastCredits = Number(game.inv?.credits) || 0; // 奖励不计入"赚取"
     if (stage.id === 'multiverse') { _crownVictory(game); break; }
+    // 引导首章期间或刚完成首章的 1.5s 保护期内，第 1 重「残火初醒」静默推进，绝不弹出大型对话窗打断连续播种
+    if (stage.id === 'ember' && (inGuidedCh1 || inCh1Grace)) {
+      st.emberDeferredNotice = true;
+      const rw = rewardText(stage.reward);
+      game.addLog?.(`🔥 「${ULTIMATE_TITLE}」第 1 重【残火初醒】悄然点亮（${rw}），待首章完成后自然衔接。`, 'gold');
+      break;
+    }
     const next = ULTIMATE_STAGES[st.stage];
     _announceStage(game, stage, next);
     break; // 每次评估最多宣告一个阶段，下一阶段在下次评估时再宣告
@@ -2546,5 +2591,7 @@ export function evaluateUltimateQuest(game, opts = {}) {
     game.ultimateVictory = true; // 旧档已满足全部条件：静默加冕
     st.victory = true;
   }
-  return { ...getUltimateQuestStatus(game), newlyCompleted: newly };
+  const snap = getUltimateQuestStatus(game);
+  st._cachedStatus = snap;
+  return { ...snap, newlyCompleted: newly };
 }

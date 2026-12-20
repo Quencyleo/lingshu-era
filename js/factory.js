@@ -1,10 +1,12 @@
 // 天工灵枢自动化产线引擎 (无限世界流式区块支持 + 传送带 + 双向分流器 + 飞空物流无人机 + 钻机 + 熔炉 + 装配机 + 储物枢纽 + 灵能电网 + 戴森环共鸣)
 import { BUILDINGS, CROPS, ITEMS, SEASONS, ERAS, TILE_SIZE } from './config.js';
 import {
-  getTile as getWorldTile, markTileDirty, forEachActiveChunkTile,
-  forEachBuildingTile, rebuildBuildingIndex, updateLivingNature
+  getTile as getWorldTile, markTileDirty, syncCropIndexForTile,
+  forEachBuildingTile, rebuildBuildingIndex,
+  forEachCropTile, rebuildCropIndex, updateLivingNature
 } from './world.js';
 import { getCosmicRelicModifiers } from './cosmos.js';
+import { getCompanionOathBuff } from './bonds.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
 export const DIR_DY = [-1, 0, 1, 0];
@@ -107,10 +109,10 @@ function computePowerLinks(generators, consumers, powered) {
   return links;
 }
 
-// 真正入库成品计数（供真实工业教学与 deliveredPerMin 精确统计）
+// 真正入库成品计数（供真实工业教学与 deliveredPerMin 精确统计，统一使用模拟时钟防暂停吞统计）
 function recordDelivered(game, count = 1) {
   if (!Array.isArray(game._factoryDeliveries)) game._factoryDeliveries = [];
-  const now = game.elapsed || 0;
+  const now = (typeof game.simElapsed === 'number') ? game.simElapsed : (game.elapsed || 0);
   const qty = Math.max(1, Math.round(count));
   for (let i = 0; i < qty; i++) game._factoryDeliveries.push(now);
   if (!game.stats || typeof game.stats !== 'object') game.stats = {};
@@ -120,7 +122,7 @@ function recordDelivered(game, count = 1) {
 // 传送带/分流器逐格搬运计数（与真正入库分离，避免虚高吞吐率）
 function recordBeltMove(game, count = 1) {
   if (!Array.isArray(game._factoryBeltMoves)) game._factoryBeltMoves = [];
-  const now = game.elapsed || 0;
+  const now = (typeof game.simElapsed === 'number') ? game.simElapsed : (game.elapsed || 0);
   for (let i = 0; i < count; i++) game._factoryBeltMoves.push(now);
 }
 
@@ -237,11 +239,12 @@ export function updateFactory(game, dt) {
   const hasAlchemyElder = hasSectElder(game, 'alchemy_elder');
   const outerCrops = [];
 
-  // 60FPS 空间索引优化：每 3.0s 自愈同步一次建筑索引（兼容外部脚本直接修改 tile.building），其余每帧 O(建筑数) 零全图扫描！
-  world._bldIndexSyncCd = (world._bldIndexSyncCd || 0) - dt;
-  if (!(world._buildingCoords instanceof Set) || world._bldIndexSyncCd <= 0) {
+  // 60FPS O(buildings) + O(crops) 增量空间索引：仅在索引尚未建立时懒初始化一次，每帧零全图 9,216 格扫描！
+  if (!(world._buildingCoords instanceof Set)) {
     rebuildBuildingIndex(world);
-    world._bldIndexSyncCd = 3.0;
+  }
+  if (!(world._cropCoords instanceof Set)) {
+    rebuildCropIndex(world);
   }
 
   // 仅清除上帧被八卦灵泉滋养过的格子标记（免全图清零）
@@ -252,8 +255,8 @@ export function updateFactory(game, dt) {
     world._prevInfusedTiles.length = 0;
   }
 
-  // 仅遍历活跃区块收集核心 0..87 之外的外域灵田（零扫描未激活远域）
-  forEachActiveChunkTile(world, (tile) => {
+  // O(crops) 增量收集核心 0..87 之外的外域灵田（彻底消灭每帧 9,216 格全图扫描！）
+  forEachCropTile(world, (tile) => {
     if (tile?.crop && (tile.x < 0 || tile.y < 0 || tile.x >= world.width || tile.y >= world.height)) {
       outerCrops.push(tile);
     }
@@ -370,6 +373,7 @@ export function updateFactory(game, dt) {
         if (nt && nt.tilled) {
           nt.watered = true;
           nt.moisture = 1.0;
+          syncCropIndexForTile(world, nt);
           if (sprinklerPowered) {
             nt.spiritInfused = true;
             world._prevInfusedTiles.push(nt);
@@ -382,7 +386,9 @@ export function updateFactory(game, dt) {
   // 2a. 推进大世界活态自然生态（晴日土壤蒸发 + 雨后野生灵菇萌发）
   updateLivingNature(world, game, dt);
 
-  // 2b. 无限外域区块农作物生长推进（让玩家在任意负坐标或遥远外域开辟的灵田同样茁壮生长！）
+  const oathBuff = typeof getCompanionOathBuff === 'function' ? getCompanionOathBuff(game) : null;
+
+  // 2b. 无限外域区块农作物生长推进（O(crops) 增量，任意负坐标或遥远外域开辟的灵田同样茁壮生长！）
   if (outerCrops.length > 0) {
     const season = SEASONS[game.seasonIdx] || SEASONS[0];
     const eraDef = ERAS[game.era];
@@ -392,6 +398,7 @@ export function updateFactory(game, dt) {
     if (game.hasTech('agriculture')) growMult *= 1.15;
     if (game.hasPolicy('farming_first')) growMult *= 1.35;
     if (relicMods.cropMult) growMult *= relicMods.cropMult;
+    if (oathBuff?.cropMult > 1) growMult *= oathBuff.cropMult;
     const tamedStags = (game.beasts || []).filter(b => b.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
     for (const t of outerCrops) {
       if (isRain) t.watered = true;
@@ -418,6 +425,7 @@ export function updateFactory(game, dt) {
     * (hasSectElder(game, 'tiangong_elder') ? 1.25 : 1.0)
     * (ownsSettlement(game, 'mojia') ? 1.30 : 1.0)
     * (relicMods.factoryMult || 1.0)
+    * (oathBuff?.factorySpeedMult || 1.0)
     * festivalFactoryMult;
   const tamedOxen = Array.isArray(game.beasts)
     ? game.beasts.filter(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox')
@@ -735,8 +743,8 @@ export function updateFactory(game, dt) {
     hub.building.opStatus = (powerGen <= 0 || powerRatio < 0.25) ? 'no_power' : (busy ? 'running' : 'idle');
   }
 
-  // 6. 精确统计实时产线入库吞吐率 (deliveredPerMin) 与传送带搬运率 (beltMovesPerMin)
-  const nowSec = game.elapsed || 0;
+  // 6. 精确统计实时产线入库吞吐率 (deliveredPerMin) 与传送带搬运率 (beltMovesPerMin)（统一使用模拟时钟）
+  const nowSec = (typeof game.simElapsed === 'number') ? game.simElapsed : (game.elapsed || 0);
   if (!Array.isArray(game._factoryDeliveries)) game._factoryDeliveries = [];
   if (!Array.isArray(game._factoryBeltMoves)) game._factoryBeltMoves = [];
   const cutoff = nowSec - 60;
@@ -807,22 +815,25 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
     let bestCrop = null, bestCropD = Infinity;
     let bestBelt = null, bestBeltD = Infinity;
     let bestMachine = null, bestMachD = Infinity;
-    for (let dy = -radius; dy <= radius; dy++) {
-      for (let dx = -radius; dx <= radius; dx++) {
-        const tx = drone.hubTx + dx, ty = drone.hubTy + dy;
-        const t = getTile(world, tx, ty);
-        if (!t) continue;
-        const d2 = dx * dx + dy * dy;
-        if (t.crop && t.crop.growth >= t.crop.maxGrowth && d2 < bestCropD) {
-          bestCropD = d2; bestCrop = t;
-        } else if (t.building?.id === 'belt' && t.beltItem && t.beltItem.progress >= 0.85 && d2 < bestBeltD) {
-          bestBeltD = d2; bestBelt = t;
-        } else if (t.building && !t.building.blueprint && (t.building.id === 'drill' || t.building.id === 'furnace' || t.building.id === 'assembler') && (t.building.workProgress || 0) >= 0.72 && d2 < bestMachD) {
-          bestMachD = d2; bestMachine = t;
-        }
+    forEachCropTile(world, (t) => {
+      const dx = t.x - drone.hubTx, dy = t.y - drone.hubTy;
+      if (Math.abs(dx) > radius || Math.abs(dy) > radius) return;
+      const d2 = dx * dx + dy * dy;
+      if (t.crop && t.crop.growth >= t.crop.maxGrowth && d2 < bestCropD) {
+        bestCropD = d2; bestCrop = t;
       }
-    }
+    });
     if (bestCrop) return { tile: bestCrop, kind: 'crop' };
+    forEachBuildingTile(world, (t) => {
+      const dx = t.x - drone.hubTx, dy = t.y - drone.hubTy;
+      if (Math.abs(dx) > radius || Math.abs(dy) > radius) return;
+      const d2 = dx * dx + dy * dy;
+      if (t.building?.id === 'belt' && t.beltItem && t.beltItem.progress >= 0.85 && d2 < bestBeltD) {
+        bestBeltD = d2; bestBelt = t;
+      } else if (t.building && !t.building.blueprint && (t.building.id === 'drill' || t.building.id === 'furnace' || t.building.id === 'assembler') && (t.building.workProgress || 0) >= 0.72 && d2 < bestMachD) {
+        bestMachD = d2; bestMachine = t;
+      }
+    });
     if (bestBelt) return { tile: bestBelt, kind: 'belt' };
     if (bestMachine) return { tile: bestMachine, kind: 'machine' };
     return null;
@@ -877,6 +888,7 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
             t.crop = null;
             t.watered = false;
             markTileDirty(world, t);
+            syncCropIndexForTile(world, t);
           }
         } else if (t && drone.targetTile?.kind === 'belt' && t.beltItem) {
           picked = t.beltItem.item;

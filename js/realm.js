@@ -1031,7 +1031,43 @@ function _buildRoomPortals(run, room) {
   return portals;
 }
 
-function _setupRoom(game, run, room, fromRestore = false) {
+function _hydrateSavedEnemy(run, stats, se) {
+  if (!se || typeof se !== 'object') return null;
+  const hasNum = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  const rawHp = hasNum(se.hp) ? Number(se.hp) : 1;
+  if (rawHp <= 0) return null;
+
+  const kind = se.kind || se.typeId || 'skirmisher';
+  const isBoss = !!(se.isBoss || kind === 'boss');
+  const en = isBoss
+    ? _makeBoss(run, stats)
+    : _makeEnemy(run, stats, kind, Number(se.x) || ARENA_W / 2, Number(se.y) || 180);
+
+  if (se.id) en.id = String(se.id);
+  if (hasNum(se.x)) en.x = Math.max(WALL_T + en.r, Math.min(ARENA_W - WALL_T - en.r, Number(se.x)));
+  if (hasNum(se.y)) en.y = Math.max(WALL_T + en.r, Math.min(ARENA_H - WALL_T - en.r, Number(se.y)));
+  if (hasNum(se.maxHp) && Number(se.maxHp) > 0) en.maxHp = Math.round(Number(se.maxHp));
+  en.hp = Math.max(1, Math.min(en.maxHp, Math.round(rawHp)));
+
+  const shRaw = hasNum(se.shieldHp) ? Number(se.shieldHp) : (hasNum(se.shield) ? Number(se.shield) : 0);
+  en.shield = Math.max(0, Math.round(shRaw));
+  if (isBoss) {
+    en.phase = hasNum(se.phase) ? Math.max(1, Math.round(Number(se.phase))) : 1;
+    en.enraged = !!(se.enraged || en.phase >= 2);
+    if (en.enraged) en.speed = Math.round(en.speed * 1.18);
+    if (hasNum(se.patternIdx)) en.patternIdx = Math.max(0, Math.round(Number(se.patternIdx)));
+  }
+  if (se.isChild) { en.isChild = true; en.canSplit = false; }
+  if (hasNum(se.burnTimer)) en.burnTimer = Math.max(0, Number(se.burnTimer));
+  if (hasNum(se.slowTimer)) en.slowTimer = Math.max(0, Number(se.slowTimer));
+  if (hasNum(se.shredTimer)) en.shredTimer = Math.max(0, Number(se.shredTimer));
+  if (typeof se.shieldUp === 'boolean') en.shieldUp = se.shieldUp;
+  if (hasNum(se.shieldCycle)) en.shieldCycle = Math.max(0, Number(se.shieldCycle));
+  if (hasNum(se.fusing)) en.fusing = Math.max(0, Number(se.fusing));
+  return en;
+}
+
+function _setupRoom(game, run, room, fromRestore = false, savedSnap = null) {
   run.currentRoomId = room.id;
   run.currentRoom = room;
   room.visited = true;
@@ -1076,6 +1112,15 @@ function _setupRoom(game, run, room, fromRestore = false) {
 
   run.pillars = _makePillars(room);
   const rand = createRng(room.roomSeed);
+  const hasNum = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+
+  // 读档恢复玩家房内精确站位（避免被拉回门边或卡进石柱）
+  if (fromRestore && savedSnap && hasNum(savedSnap.px) && hasNum(savedSnap.py)) {
+    const [rx, ry] = _resolvePillarPush(Number(savedSnap.px), Number(savedSnap.py), 14, run.pillars);
+    run.px = rx;
+    run.py = ry;
+    if (hasNum(savedSnap.facing)) run.facing = Number(savedSnap.facing);
+  }
 
   if (room.cleared) {
     // 读档恢复已清空房间：保留祭坛/灵泉/宝箱的真实已使用状态，并直接开启传送门
@@ -1087,6 +1132,26 @@ function _setupRoom(game, run, room, fromRestore = false) {
     }
     run.portals = _buildRoomPortals(run, room);
     _syncHud(game, run, true);
+    return;
+  }
+
+  // 读档精准还原当前战斗/精英/Boss 房间内残余敌军（含精确血量/护盾/坐标/Boss阶段，杜绝满血重生与 ID 冲突！）
+  if (fromRestore && savedSnap && Array.isArray(savedSnap.enemies) && ['combat', 'elite', 'boss'].includes(room.type)) {
+    let maxRestoredId = 0;
+    for (const se of savedSnap.enemies) {
+      const en = _hydrateSavedEnemy(run, stats, se);
+      if (en) {
+        run.enemies.push(en);
+        const m = /(\d+)$/.exec(String(en.id || ''));
+        if (m) maxRestoredId = Math.max(maxRestoredId, Number(m[1]) || 0);
+      }
+    }
+    if (maxRestoredId >= run._uid) run._uid = maxRestoredId + 1;
+    if (run.enemies.length === 0) {
+      _onRoomCleared(game, run, false, { skipAutoSave: true });
+    } else {
+      _syncHud(game, run, true);
+    }
     return;
   }
 
@@ -1135,6 +1200,12 @@ function _setupRoom(game, run, room, fromRestore = false) {
       };
     });
     run.chest = { x: cx, y: cy, opened: false, locked: true };
+    if (fromRestore && savedSnap && hasNum(savedSnap.puzzleStep)) {
+      run.puzzleStep = Math.max(0, Math.min(5, Math.round(Number(savedSnap.puzzleStep))));
+      for (const pl of run.puzzlePillars) {
+        pl.lit = pl.order < run.puzzleStep;
+      }
+    }
     _spawnFloat(run, cx, 78, '☯️ 五行相生：金 → 水 → 木 → 火 → 土', '#38f9d7', true);
   } else if (room.type === 'rest') {
     run.spring = { x: ARENA_W / 2, y: ARENA_H / 2 - 8, used: false };
@@ -1151,7 +1222,7 @@ function _setupRoom(game, run, room, fromRestore = false) {
   _syncHud(game, run, true);
 }
 
-function _onRoomCleared(game, run, grantLoot = true) {
+function _onRoomCleared(game, run, grantLoot = true, opts = {}) {
   const room = run.currentRoom;
   if (!room || room.cleared) return;
   room.cleared = true;
@@ -1177,6 +1248,10 @@ function _onRoomCleared(game, run, grantLoot = true) {
   if (room.type === 'boss') {
     run.bossDefeated = true;
     game.toast?.(`👑 已斩灭秘境镇守者【${run.theme.bossName}】！请步入金色凯旋阵满载撤离！`, 'good');
+  }
+  // 每次清完一个秘境房间自动触发 autosave，确保秘境中途存读档 100% 可达
+  if (!opts.skipAutoSave && typeof game?.saveGame === 'function') {
+    try { Promise.resolve(game.saveGame('autosave', { auto: true })).catch(() => {}); } catch (_) {}
   }
   _syncHud(game, run, true);
 }
@@ -2570,7 +2645,7 @@ body.${BODY_CLASS} #interactionPrompt { display:none !important; }
 #${HUD_DOM_ID} .rm-boss-bar{height:10px;border-radius:5px;background:rgba(0,0,0,.78);border:1px solid #f43f5e;overflow:hidden}
 #${HUD_DOM_ID} .rm-boss-bar>i{display:block;height:100%;background:linear-gradient(90deg,#be123c,#f43f5e,#fb7185)}
 
-#${HUD_DOM_ID} .rm-tr{position:absolute;top:12px;right:12px;width:222px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+#${HUD_DOM_ID} .rm-tr{position:absolute;top:12px;right:12px;width:252px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
 #${HUD_DOM_ID} .rm-dag{width:100%;height:78px;display:block;background:rgba(8,6,10,.55);border:1px solid rgba(150,114,59,.35);border-radius:4px}
 #${HUD_DOM_ID} .rm-loot-line{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#fde68a}
 #${HUD_DOM_ID} .rm-tr-btns{display:flex;gap:6px}
@@ -2805,6 +2880,7 @@ function _syncHud(game, run, full = false) {
       </div>
       <div class="rm-tr-btns">
         <button class="rm-btn ${run.sealCharges > 0 ? 'gold' : ''}" data-open-vault>🔒 保险囊${run.sealCharges > 0 ? `(${run.sealCharges})` : ''}</button>
+        <button class="rm-btn" data-save-realm title="立即将当前秘境进度与残余敌况写入自动存档">💾 暂存</button>
         <button class="rm-btn ${room?.cleared ? 'jade' : 'danger'}" data-req-exit>${room?.cleared ? '🚪 撤离' : '脱离'}</button>
       </div>
     </div>
@@ -2818,6 +2894,16 @@ function _syncHud(game, run, full = false) {
     e.stopPropagation();
     run.modalMode = run.modalMode === 'vault' ? null : 'vault';
     _syncHud(game, run, true);
+  });
+  el.querySelector('[data-save-realm]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    _playSfx(game, 'click');
+    if (typeof game?.saveGame === 'function') {
+      try { Promise.resolve(game.saveGame('autosave')).catch(() => {}); } catch (_) {}
+      game.toast?.('💾 已暂存当前秘境进度（含房内残余敌况与行囊），随时可安全读档续战！', 'good');
+    } else {
+      game.toast?.('当前环境未启用存盘接口。', 'warn');
+    }
   });
   el.querySelector('[data-req-exit]')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -3251,13 +3337,44 @@ export function smiteSecretRealmRoom(game) {
 export function getSecretRealmSnapshot(game) {
   if (!isSecretRealmActive(game)) return null;
   const run = game.secretRealm;
+  const liveEnemies = (run.enemies || [])
+    .filter((en) => en && en.hp > 0 && !en._dead)
+    .map((en) => ({
+      id: en.id,
+      kind: en.kind,
+      typeId: en.kind,
+      isBoss: !!en.isBoss,
+      isChild: !!en.isChild,
+      x: Math.round(en.x),
+      y: Math.round(en.y),
+      hp: Math.round(en.hp),
+      maxHp: Math.round(en.maxHp),
+      shieldHp: Math.round(en.shield || 0),
+      shield: Math.round(en.shield || 0),
+      phase: en.phase || 1,
+      enraged: !!en.enraged,
+      burnTimer: Math.round((en.burnTimer || 0) * 100) / 100,
+      slowTimer: Math.round((en.slowTimer || 0) * 100) / 100,
+      shredTimer: Math.round((en.shredTimer || 0) * 100) / 100,
+      shieldUp: !!en.shieldUp,
+      shieldCycle: Math.round((en.shieldCycle || 0) * 100) / 100,
+      fusing: Math.round((en.fusing || 0) * 100) / 100,
+      patternIdx: en.patternIdx || 0,
+    }));
+
   return {
-    v: 1,
+    v: 2,
     runId: run.runId,
+    uid: run._uid,
     seed: run.seed,
     themeId: run.themeId,
     hardMode: !!run.hardMode,
     currentRoomId: run.currentRoomId,
+    px: Math.round(run.px),
+    py: Math.round(run.py),
+    facing: Math.round((run.facing || 0) * 100) / 100,
+    puzzleStep: run.puzzleStep || 0,
+    enemies: liveEnemies,
     rooms: run.rooms.map((r) => ({
       id: r.id,
       cleared: !!r.cleared,
@@ -3273,6 +3390,10 @@ export function getSecretRealmSnapshot(game) {
     maxQi: Math.round(run.maxQi),
     shield: Math.round(run.shield),
     maxShield: Math.round(run.maxShield),
+    atkCd: Math.round((run.atkCd || 0) * 100) / 100,
+    dashCd: Math.round((run.dashCd || 0) * 100) / 100,
+    qCd: Math.round((run.qCd || 0) * 100) / 100,
+    starShieldTimer: Math.round((run.starShieldTimer || 0) * 100) / 100,
     blessings: [...run.blessings],
     lootBag: { ...run.lootBag },
     sealedItems: { ...run.sealedItems },
@@ -3320,6 +3441,10 @@ export function restoreSecretRealm(game, snap) {
   run.hp = Math.max(1, Math.min(run.maxHp, hasNum(snap.hp) ? Number(snap.hp) : run.maxHp));
   run.qi = Math.max(0, Math.min(run.maxQi, hasNum(snap.qi) ? Number(snap.qi) : run.maxQi));
   run.shield = Math.max(0, Math.min(run.maxShield, hasNum(snap.shield) ? Number(snap.shield) : 0));
+  if (hasNum(snap.atkCd)) run.atkCd = Math.max(0, Number(snap.atkCd));
+  if (hasNum(snap.dashCd)) run.dashCd = Math.max(0, Number(snap.dashCd));
+  if (hasNum(snap.qCd)) run.qCd = Math.max(0, Number(snap.qCd));
+  if (hasNum(snap.starShieldTimer)) run.starShieldTimer = Math.max(0, Number(snap.starShieldTimer));
   run.blessings = Array.isArray(snap.blessings) ? snap.blessings.filter((id) => !!BLESSING_BY_ID[id]) : [];
   run.lootBag = snap.lootBag && typeof snap.lootBag === 'object' ? { ...snap.lootBag } : {};
   run.sealedItems = snap.sealedItems && typeof snap.sealedItems === 'object' ? { ...snap.sealedItems } : {};
@@ -3332,8 +3457,14 @@ export function restoreSecretRealm(game, snap) {
   run.bossDefeated = !!snap.bossDefeated;
   run.elapsed = Math.max(0, Number(snap.elapsed) || 0);
   run.claimed = !!snap.claimed;
+  if (hasNum(snap.uid)) run._uid = Math.max(run._uid, Math.round(Number(snap.uid)));
 
   const curRoom = run.rooms.find((r) => r.id === snap.currentRoomId) || run.rooms[0];
-  _setupRoom(game, run, curRoom, true);
+  _setupRoom(game, run, curRoom, true, snap);
+  // 兜底确保自增 ID 严格大于全部已还原敌人 ID，绝不冲突
+  for (const en of run.enemies) {
+    const m = /(\d+)$/.exec(String(en?.id || ''));
+    if (m && Number(m[1]) >= run._uid) run._uid = Number(m[1]) + 1;
+  }
   return run;
 }
