@@ -21,7 +21,7 @@ import {
   ALL_UNLOCK_KEYS, isSystemUnlocked, getUnlockChapterForKey, evaluateTutorial,
   getCompanionBondDialogue, openCompanionBondDialogue
 } from './strategy.js';
-import { ensureCosmicState } from './cosmos.js';
+import { ensureCosmicState, recordCosmicManualVictory } from './cosmos.js';
 import {
   startSpaceBattle, updateSpaceBattle, renderSpaceBattle,
   handleSpaceBattleKeyDown, handleSpaceBattleMouse, endSpaceBattle, isSpaceBattleActive
@@ -47,8 +47,13 @@ class LingShuGame {
     this.hudTick = 0;
     this.screenShake = 0;
     this.damageVignette = 0;
+    this.hitstopTimer = 0;
     this._footstepTimer = 0;
     this._prevPlayerPos = null;
+    this.bossesDefeated = {};
+    this.factionUpgrades = {};
+    this.dailyCommissions = null;
+    this._escortContract = null;
     this._lastAutoSaveDay = 1;
     this._saving = false;
     this.merchants = [];
@@ -196,6 +201,34 @@ class LingShuGame {
     } catch (_) {
       this.previewGame = null;
     }
+  }
+
+  getHotbarKeyLabelFor(predicate) {
+    if (!Array.isArray(this.backpackSlots)) return '[E]';
+    for (let i = 0; i < 10; i++) {
+      const s = this.backpackSlots[i];
+      if (s && predicate(s)) return `[${i === 9 ? 0 : i + 1}]`;
+    }
+    return '[E背包]';
+  }
+
+  _celebrateFirstHarvest() {
+    if (this.stats._firstHarvestCelebrated) return;
+    this.stats._firstHarvestCelebrated = true;
+    const p = this.player;
+    this.audio.play('harvest');
+    setTimeout(() => this.audio?.play?.('coin'), 110);
+    setTimeout(() => this.audio?.play?.('achievement'), 230);
+    if (p) {
+      this.spawnFloat(p.x, p.y - 26, '✨ 初获灵稻 · 丰收大吉！', '#fde047');
+      this.spawnParticles(p.x, p.y, '#e6bc66', 16, { gravity: 150, vyBias: -105, size: 3 });
+    }
+    const merchant = this.merchants?.[0];
+    if (merchant) {
+      merchant.bubble = { text: '好香的新米！快来青云灵市交高价悬赏！', timer: 6.5 };
+    }
+    this.toast('🌾 初次丰收！青云游商·沈万山正在高价收购新米，按 [V] 或走近交谈即可赚取第一桶金！', 'good');
+    this.addLog('🌾 灵田初获丰收！青云游商·沈万山闻香而来，邀掌门前往青云灵市交付高价悬赏。', 'gold');
   }
 
   _initBackpack(guided = true) {
@@ -589,7 +622,12 @@ class LingShuGame {
     this.hasWonderTaiji = false;
     this.screenShake = 0;
     this.damageVignette = 0;
+    this.hitstopTimer = 0;
     this._footstepTimer = 0;
+    this.bossesDefeated = {};
+    this.factionUpgrades = {};
+    this.dailyCommissions = null;
+    this._escortContract = null;
 
     // 渐进式新手引导 vs 自由沙盒全解锁模式
     this.tutorialDone = !guided;
@@ -751,6 +789,11 @@ class LingShuGame {
 
     spawnInitialEcosystem(this);
     this._initBackpack(guided);
+    // 黄金前 30 秒：启蒙引导档开局自动手持【灵稻种】，一键左键点亮耕地即可播种！
+    if (guided) {
+      const seedIdx = this.backpackSlots.findIndex((s, i) => i < 10 && s?.type === 'item' && s.id === 'seed_rice');
+      if (seedIdx >= 0) this.activeHotbar = seedIdx;
+    }
 
     this.camera.x = cx;
     this.camera.y = cy;
@@ -782,7 +825,8 @@ class LingShuGame {
             style: 'primary',
             onClick: (g) => {
               g.audio.play('gong');
-              g.toast('🌱 按 [4] 灵稻种，左键点击南侧湿润耕地种下 3 块灵稻！', 'good');
+              const k = g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice');
+              g.toast(`🌱 已为你手持 ${k} 灵稻种，左键点击东南侧发光湿润耕地直接播种！`, 'good');
             },
           },
           {
@@ -1200,6 +1244,8 @@ class LingShuGame {
       this.addItem('credits', Math.max(120, Math.round((st.tax || 60) * 4)));
       this.addItem('spirit_stone', Math.max(18, st.spiritTax || 18));
       this.addItem('science', Math.max(45, st.sciTax || 45));
+      this.stats.siegeWins = (this.stats.siegeWins || 0) + 1;
+      try { recordCosmicManualVictory?.(this, Number(st.cosmicScale || 0)); } catch (_) {}
       this.audio.play('gong');
       this.toast(`🏆 大捷！亲征攻克【${st.name}】，斩获战利品与永久星域贡税！`, 'good');
       this.addLog(`征伐史诗：掌门亲率大军攻破【${st.name}】，高悬【${this.sectName}】战旗！`, 'gold');
@@ -1641,6 +1687,7 @@ class LingShuGame {
       if (tile.crop && tile.crop.growth >= tile.crop.maxGrowth) {
         if (harvestCropTile(this, tile)) {
           this.stats.cropsHarvested = (this.stats.cropsHarvested || 0) + 1;
+          if (this.stats.cropsHarvested === 1) this._celebrateFirstHarvest();
           evaluateTutorial(this);
         }
         return;
@@ -1682,6 +1729,7 @@ class LingShuGame {
     if (tile?.crop && tile.crop.growth >= tile.crop.maxGrowth && distTile <= 118) {
       if (harvestCropTile(this, tile)) {
         this.stats.cropsHarvested = (this.stats.cropsHarvested || 0) + 1;
+        if (this.stats.cropsHarvested === 1) this._celebrateFirstHarvest();
         evaluateTutorial(this);
       }
       return;
@@ -2078,6 +2126,7 @@ class LingShuGame {
     if (primary.kind === 'crop') {
       if (harvestCropTile(this, primary.target)) {
         this.stats.cropsHarvested = (this.stats.cropsHarvested || 0) + 1;
+        if (this.stats.cropsHarvested === 1) this._celebrateFirstHarvest();
         evaluateTutorial(this);
       }
       return;
@@ -2134,6 +2183,70 @@ class LingShuGame {
   }
 
   // ===== 存档与读档 (独立玩家 ID 云端隔离 + LocalStorage 双备份 + JSON 导入导出) =====
+  _compactEnemies(list) {
+    if (!Array.isArray(list)) return [];
+    const num = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
+    return list
+      .filter(e => e && e.hp > 0)
+      .map(e => ({
+        id: e.id, typeId: e.typeId, name: e.name,
+        x: Math.round(num(e.x, 0)), y: Math.round(num(e.y, 0)),
+        hp: Math.ceil(num(e.hp, 1)), maxHp: Math.ceil(num(e.maxHp, num(e.hp, 1))),
+        dmg: num(e.dmg, 12), speed: num(e.speed, 65),
+        range: num(e.range, 36), ranged: !!e.ranged,
+        isBoss: !!e.isBoss, aggro: !!e.aggro,
+        atkCd: num(e.atkCd, 0), specialCd: num(e.specialCd, 0),
+        slowTimer: num(e.slowTimer, 0), burnTimer: num(e.burnTimer, 0),
+        burnDmg: num(e.burnDmg, 0), hitFlash: num(e.hitFlash, 0),
+        facing: num(e.facing, 1),
+        homeX: Number.isFinite(e.homeX) ? Math.round(e.homeX) : Math.round(num(e.x, 0)),
+        homeY: Number.isFinite(e.homeY) ? Math.round(e.homeY) : Math.round(num(e.y, 0)),
+        kbVx: num(e.kbVx, 0), kbVy: num(e.kbVy, 0),
+        moraleTimer: num(e.moraleTimer, 0),
+        phase: num(e.phase, 1), enraged: !!e.enraged,
+        scale: num(e.scale, 1),
+        drops: e.drops, exp: e.exp, cult: e.cult,
+        aiType: e.aiType, bossKey: e.bossKey,
+        faction: e.faction, rewardCredits: e.rewardCredits,
+        tombChamber: e.tombChamber,
+        ...(e._escortTag ? { _escortTag: e._escortTag } : {}),
+      }));
+  }
+
+  _hydrateEnemies(list) {
+    if (!Array.isArray(list)) return [];
+    const num = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
+    return list
+      .filter(e => e && num(e.hp, 0) > 0)
+      .map(e => ({
+        ...e,
+        x: num(e.x, 0),
+        y: num(e.y, 0),
+        hp: num(e.hp, 1),
+        maxHp: Math.max(1, num(e.maxHp, num(e.hp, 1))),
+        dmg: num(e.dmg, 12),
+        speed: num(e.speed, 65),
+        range: num(e.range, 36),
+        ranged: !!e.ranged,
+        isBoss: !!e.isBoss,
+        aggro: !!e.aggro,
+        atkCd: num(e.atkCd, 0),
+        specialCd: num(e.specialCd, 0),
+        slowTimer: num(e.slowTimer, 0),
+        burnTimer: num(e.burnTimer, 0),
+        burnDmg: num(e.burnDmg, 0),
+        hitFlash: num(e.hitFlash, 0),
+        facing: num(e.facing, 1),
+        homeX: num(e.homeX, num(e.x, 0)),
+        homeY: num(e.homeY, num(e.y, 0)),
+        kbVx: num(e.kbVx, 0),
+        kbVy: num(e.kbVy, 0),
+        moraleTimer: num(e.moraleTimer, 0),
+        phase: num(e.phase, 1),
+        enraged: !!e.enraged,
+      }));
+  }
+
   buildSavePayload() {
     return {
       meta: {
@@ -2147,11 +2260,19 @@ class LingShuGame {
       activePolicies: this.activePolicies, completedQuests: this.completedQuests,
       stats: this.stats, marketMults: this.marketMults, settlements: this.settlements,
       cosmos: this.cosmos || null,
+      bossesDefeated: this.bossesDefeated || {},
+      factionUpgrades: this.factionUpgrades || {},
+      dailyCommissions: this.dailyCommissions || null,
+      escortContract: this._escortContract || null,
       ultimateVictory: !!this.ultimateVictory, eternalFreeEra: !!this.eternalFreeEra,
       ultimateQuest: this.ultimateQuest || null,
       tutorialDone: this.tutorialDone, tutorialStep: this.tutorialStep, unlockedSystems: this.unlockedSystems,
       player: this.player, disciples: this.disciples, beasts: this.beasts,
       merchants: this.merchants || [],
+      enemies: {
+        surface: this._compactEnemies(this.enemies?.surface),
+        cavern: this._compactEnemies(this.enemies?.cavern),
+      },
       worlds: {
         surface: typeof World.serializeWorld === 'function' ? World.serializeWorld(this.worlds.surface) : this.worlds.surface,
         cavern: typeof World.serializeWorld === 'function' ? World.serializeWorld(this.worlds.cavern) : this.worlds.cavern,
@@ -2342,6 +2463,11 @@ class LingShuGame {
     this.player = { beastSkillCd: 0, daoPoints: 1, daoSkills: [], ...data.player, stealth: false, seatedAtPalace: false, hitFlash: 0, actionAnim: null };
     this.screenShake = 0;
     this.damageVignette = 0;
+    this.hitstopTimer = 0;
+    this.bossesDefeated = { ...(data.bossesDefeated || {}) };
+    this.factionUpgrades = { ...(data.factionUpgrades || {}) };
+    this.dailyCommissions = data.dailyCommissions || null;
+    this._escortContract = data.escortContract || data._escortContract || null;
     this.disciples = data.disciples || [];
     this.beasts = data.beasts || [];
     const hydrate = (w, fallback) => (w ? (typeof World.hydrateWorld === 'function' ? World.hydrateWorld(w) : w) : fallback);
@@ -2356,7 +2482,17 @@ class LingShuGame {
     this.merchants = (Array.isArray(data.merchants) && data.merchants.length > 0)
       ? data.merchants
       : (typeof Entities.createMerchant === 'function' ? [Entities.createMerchant(sx + 108, sy + 12, '青云游商·沈万山')] : []);
-    this.enemies = { surface: [], cavern: [], siege: [] };
+    this.enemies = {
+      surface: this._hydrateEnemies(data.enemies?.surface),
+      cavern: this._hydrateEnemies(data.enemies?.cavern),
+      siege: [],
+    };
+    if (typeof Entities.ensureUniqueBosses === 'function') {
+      try { Entities.ensureUniqueBosses(this); } catch (_) {}
+    }
+    if (typeof Entities.syncUidCounter === 'function') {
+      try { Entities.syncUidCounter(this); } catch (_) {}
+    }
     this.projectiles = []; this.effects = []; this.particles = []; this.floats = [];
     this.activeLayer = 'surface';
     this.camera.x = this.player.x; this.camera.y = this.player.y;
@@ -2413,7 +2549,13 @@ class LingShuGame {
         this.player.stealth = !!(this.keys['ShiftLeft'] || this.keys['ShiftRight']);
       }
 
-      const simDt = (this.ui.currentModal || this.activeEvent || this.npcDialogueOpen) ? 0 : rawDt * this.speed;
+      // 重击微顿帧（hitstop）：仅衰减顿帧计时与保留渲染，爆发极致打击感！
+      const inHitstop = (this.hitstopTimer || 0) > 0;
+      if (inHitstop) {
+        this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
+      }
+
+      const simDt = (this.ui.currentModal || this.activeEvent || this.npcDialogueOpen || inHitstop) ? 0 : rawDt * this.speed;
       this.elapsed += rawDt;
 
       // 相机控制（RPG 跟随主角 / 上帝模式 WASD 自由漫游）

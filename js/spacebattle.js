@@ -10,14 +10,316 @@
 //   endSpaceBattle(game, victory)
 //   smiteSpaceBattle(game)
 //   isSpaceBattleActive(game)
+//   FLEET_DOCTRINES / setSpaceBattleDoctrine(game, doctrineId) / triggerSpaceReinforcement(game)
 
-import {
+import * as CosmosMod from './cosmos.js';
+import * as FactionsMod from './factions.js';
+
+const {
   getScaleMeta,
   getCosmicMegastructureCounts,
   calculateCosmicPower,
   ensureCosmicState,
   canAscendScale,
-} from './cosmos.js';
+} = CosmosMod;
+
+// ============================================================================
+//  v2.4 舰队三大战术流派 & 宇宙法则 / 遗物 / 军械改造联动定义
+// ============================================================================
+export const FLEET_DOCTRINES = {
+  carrier_swarm: {
+    id: 'carrier_swarm',
+    key: '1',
+    name: '航母蜂群',
+    icon: '🐝',
+    shortDesc: '截击机 +45% · 弹幕密度拉满',
+    color: '#38f9d7',
+  },
+  siege_artillery: {
+    id: 'siege_artillery',
+    key: '2',
+    name: '重炮破盾',
+    icon: '☄️',
+    shortDesc: '歼星炮CD -25% · 破盾/炮塔伤 +40%',
+    color: '#fbbf24',
+  },
+  sword_vanguard: {
+    id: 'sword_vanguard',
+    key: '3',
+    name: '御剑突袭',
+    icon: '⚔️',
+    shortDesc: '机动 +30% · 降维星剑 +12 · 瞬移增伤',
+    color: '#c084fc',
+  },
+};
+
+// 安全兜底法则定义（优先以 cosmos.js/config.js getCosmicLayerLaws 返回的 law.effects 为唯一权威）
+const KNOWN_COSMIC_LAWS = {
+  shield_null: {
+    id: 'shield_null', icon: '🛡️', name: '灵盾衰弱',
+    desc: '本维时空排斥护盾：敌我护盾上限 -45%，但双方舰体装甲与机动速度 +25%！',
+    effects: { shieldMult: 0.55, hullMult: 1.25, speedMult: 1.25 },
+  },
+  twin_titans: {
+    id: 'twin_titans', icon: '👾', name: '双子泰坦',
+    desc: '敌方深空母舰旁额外跃迁 1 艘护卫副泰坦；击破后额外获得 1.8 倍虚空结晶与科研！',
+    effects: { twinTitans: true, rewardMult: 1.8 },
+  },
+  wormhole_ambush: {
+    id: 'wormhole_ambush', icon: '🌀', name: '虫洞伏击',
+    desc: '亚空间裂缝极度活跃：敌方虫洞增援提速 +45%，但我方 [G] 曲率紧急增援消耗减半！',
+    effects: { wormholeRateMult: 1.45, reinforceDiscount: 0.5 },
+  },
+  nebula_overcharge: {
+    id: 'nebula_overcharge', icon: '⚡', name: '高能星云',
+    desc: '高能灵子星云充盈战场：深空主炮与降维剑域冷却 -25%，舰队全武器伤害 +30%！',
+    effects: { cdMult: 0.75, dmgMult: 1.30 },
+  },
+  gravity_well: {
+    id: 'gravity_well', icon: '🕳️', name: '黑洞引力井',
+    desc: '强引力畸变降低战机机动 -15%，但重炮、鱼雷与歼星主炮对泰坦伤害 +35%！',
+    effects: { speedMult: 0.85, heavyDmgMult: 1.35 },
+  },
+  golden_ether: {
+    id: 'golden_ether', icon: '✨', name: '鸿蒙灵潮',
+    desc: '星海灵气充沛：本维度每日朝贡与战利品 +60%，旗舰护盾回复速度 +40%！',
+    effects: { tributeMult: 1.6, shieldRegenMult: 1.4 },
+  },
+};
+
+function resolveCosmicLayerLaws(game, scaleIndex) {
+  let raw = null;
+  try {
+    if (typeof CosmosMod.getCosmicLayerLaws === 'function') {
+      raw = CosmosMod.getCosmicLayerLaws(game, scaleIndex);
+    }
+  } catch (_) {}
+  if (!Array.isArray(raw) || raw.length === 0) {
+    const ll = game?.cosmos?.layerLaws;
+    if (ll) raw = ll[scaleIndex] || ll[String(scaleIndex)] || null;
+  }
+  if (!Array.isArray(raw) || raw.length === 0) {
+    const lm = game?.cosmos?.layerMeta?.[scaleIndex] || game?.cosmos?.layerMeta?.[String(scaleIndex)];
+    if (Array.isArray(lm?.laws)) raw = lm.laws;
+  }
+
+  const catalog = CosmosMod.COSMIC_LAYER_LAWS || KNOWN_COSMIC_LAWS;
+  const list = [];
+  const flags = {
+    twin_titans: false,
+    shield_null: false,
+    wormhole_ambush: false,
+    nebula_overcharge: false,
+    gravity_well: false,
+    golden_ether: false,
+  };
+  // 直接从每条 law.effects 严格聚合生效倍率（确保星图描述与太空实战 100% 一致）
+  const effects = {
+    shieldMult: 1.0,
+    hullMult: 1.0,
+    speedMult: 1.0,
+    dmgMult: 1.0,
+    heavyDmgMult: 1.0,
+    cdMult: 1.0,
+    shieldRegenMult: 1.0,
+    wormholeRateMult: 1.0,
+    reinforceDiscount: 1.0,
+    tributeMult: 1.0,
+    rewardMult: 1.0,
+    twinTitans: false,
+  };
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const id = typeof item === 'string' ? item : (item?.id || item?.key || '');
+      if (!id) continue;
+      const preset = catalog[id] || KNOWN_COSMIC_LAWS[id];
+      const ef = (typeof item === 'object' && item?.effects) ? item.effects : (preset?.effects || {});
+      list.push({
+        id,
+        icon: (typeof item === 'object' && item?.icon) || preset?.icon || '🌌',
+        name: (typeof item === 'object' && item?.name) || preset?.name || id,
+        desc: (typeof item === 'object' && item?.desc) || preset?.desc || '高维宇宙法则生效中',
+        effects: { ...ef },
+      });
+      if (id in flags) flags[id] = true;
+
+      if (Number.isFinite(ef.shieldMult) && ef.shieldMult > 0) effects.shieldMult *= ef.shieldMult;
+      if (Number.isFinite(ef.hullMult) && ef.hullMult > 0) effects.hullMult *= ef.hullMult;
+      if (Number.isFinite(ef.speedMult) && ef.speedMult > 0) effects.speedMult *= ef.speedMult;
+      if (Number.isFinite(ef.dmgMult) && ef.dmgMult > 0) effects.dmgMult *= ef.dmgMult;
+      if (Number.isFinite(ef.heavyDmgMult) && ef.heavyDmgMult > 0) effects.heavyDmgMult *= ef.heavyDmgMult;
+      if (Number.isFinite(ef.cdMult) && ef.cdMult > 0) effects.cdMult *= ef.cdMult;
+      if (Number.isFinite(ef.shieldRegenMult) && ef.shieldRegenMult > 0) effects.shieldRegenMult *= ef.shieldRegenMult;
+      if (Number.isFinite(ef.wormholeRateMult) && ef.wormholeRateMult > 0) effects.wormholeRateMult *= ef.wormholeRateMult;
+      if (Number.isFinite(ef.reinforceDiscount) && ef.reinforceDiscount > 0) {
+        effects.reinforceDiscount = Math.min(effects.reinforceDiscount, ef.reinforceDiscount);
+      }
+      if (Number.isFinite(ef.tributeMult) && ef.tributeMult > 0) effects.tributeMult *= ef.tributeMult;
+      if (Number.isFinite(ef.rewardMult) && ef.rewardMult > 0) effects.rewardMult *= ef.rewardMult;
+      if (ef.twinTitans) effects.twinTitans = true;
+    }
+  }
+  return { list, flags, effects };
+}
+
+function resolveCosmicRelics(game) {
+  const mods = {
+    count: 0,
+    names: [],
+    flagHpMult: 1,
+    flagShieldMult: 1,
+    beamDmgMult: 1,
+    spaceDmgMult: 1,
+    cdSpeedMult: 1,
+    allyFireRateMult: 1,
+    extraSwords: 0,
+    swordDmgMult: 1,
+    hullRegenRate: 0,
+    shieldRegenMult: 1,
+    lootMult: 1,
+    dashCdMult: 1,
+    extraReinforce: 0,
+    extraFleetCap: 0,
+    allyStatMult: 1,
+  };
+
+  // 优先读取 cosmos.js 权威聚合倍率 getCosmicRelicModifiers(game)
+  try {
+    if (typeof CosmosMod.getCosmicRelicModifiers === 'function') {
+      const cm = CosmosMod.getCosmicRelicModifiers(game);
+      if (cm) {
+        if (Number.isFinite(cm.spaceDmgMult) && cm.spaceDmgMult > 0) mods.spaceDmgMult = cm.spaceDmgMult;
+        if (Number.isFinite(cm.spaceShieldMult) && cm.spaceShieldMult > 0) mods.flagShieldMult = cm.spaceShieldMult;
+        if (Number.isFinite(cm.spaceCdMult) && cm.spaceCdMult > 0 && cm.spaceCdMult < 1) {
+          mods.cdSpeedMult = 1 / cm.spaceCdMult;
+        }
+        if (Number.isFinite(cm.bonusStarSwords)) mods.extraSwords = Math.max(0, Math.floor(cm.bonusStarSwords));
+        if (Number.isFinite(cm.bonusFleet)) mods.extraFleetCap = Math.max(0, Math.floor(cm.bonusFleet));
+        if (Number.isFinite(cm.lootMult) && cm.lootMult > 0) mods.lootMult = cm.lootMult;
+      }
+    }
+  } catch (_) {}
+
+  const raw = game?.cosmos?.relics;
+  if (!raw) return mods;
+
+  const catalog = CosmosMod.COSMIC_RELICS || {};
+  const entries = [];
+  if (Array.isArray(raw)) {
+    for (const r of raw) {
+      const id = typeof r === 'string' ? r : (r?.id || r?.key || '');
+      if (id) entries.push({ id, obj: typeof r === 'object' ? r : catalog[id] });
+    }
+  } else if (typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw)) {
+      if (v) entries.push({ id: k, obj: typeof v === 'object' ? v : catalog[k] });
+    }
+  }
+
+  for (const { id, obj } of entries) {
+    mods.count++;
+    const label = obj?.name || id;
+    mods.names.push(label);
+    const sig = `${id} ${label}`.toLowerCase();
+
+    if (/taichu|primordial|star_core|太初星核/.test(sig)) {
+      mods.flagHpMult += 0.20;
+      mods.beamDmgMult += 0.25;
+    }
+    if (/overclock|matrix|tiangong|超频矩阵/.test(sig)) {
+      mods.allyFireRateMult += 0.20;
+    }
+    if (/sword|jianxia|青冥剑匣/.test(sig)) {
+      if (mods.extraSwords === 0) mods.extraSwords += 8;
+      mods.swordDmgMult += 0.30;
+    }
+    if (/leyline|bounty|spirit|abundance|vein|seal|丰饶印|灵脉/.test(sig)) {
+      mods.hullRegenRate += 0.015;
+      mods.shieldRegenMult += 0.40;
+    }
+    if (/warp|stargate|gate|token|edict|星门令|跃迁/.test(sig)) {
+      mods.dashCdMult *= 0.78;
+      mods.extraReinforce += 2;
+    }
+    if (/crown|sovereign|dominion|myriad|multiverse|统御冠|万界/.test(sig)) {
+      mods.allyStatMult += 0.20;
+    }
+  }
+  return mods;
+}
+
+function resolveFactionUpgrades(game) {
+  const out = {
+    siegeMult: 1.0,
+    rangedMult: 1.0,
+    meleeMult: 1.0,
+    shieldMult: 1.0,
+    shieldRegenBonus: 0,
+    hpMult: 1.0,
+    atkSpeedMult: 1.0,
+    dmgReduction: 0,
+    lifesteal: 0,
+    lootBonus: 0,
+    spaceBeamCdReduce: 0,
+    spaceKillShield: 0,
+    totalTiers: 0,
+  };
+
+  // 直接对接 js/factions.js 权威接口 getArmyUpgradeModifiers(game)
+  try {
+    const ext = typeof FactionsMod.getArmyUpgradeModifiers === 'function'
+      ? FactionsMod.getArmyUpgradeModifiers(game)
+      : (typeof game?.getArmyUpgradeModifiers === 'function' ? game.getArmyUpgradeModifiers() : null);
+    if (ext && typeof ext === 'object') {
+      out.siegeMult = 1 + (Number(ext.siegeMultBonus) || 0);
+      out.rangedMult = 1 + (Number(ext.rangedDmgBonus) || 0);
+      out.meleeMult = 1 + (Number(ext.meleeDmgBonus) || 0);
+      out.shieldMult = 1 + (Number(ext.shieldBonus) || 0);
+      out.shieldRegenBonus = Number(ext.shieldRegenBonus) || 0;
+      out.hpMult = 1 + (Number(ext.hpBonus) || 0);
+      out.atkSpeedMult = 1 + (Number(ext.atkSpeedBonus) || 0);
+      out.dmgReduction = clamp(Number(ext.dmgReduction) || 0, 0, 0.45);
+      out.lifesteal = clamp(Number(ext.lifesteal) || 0, 0, 0.45);
+      out.lootBonus = Number(ext.lootBonus) || 0;
+      out.spaceBeamCdReduce = clamp(Number(ext.spaceBeamCdReduce) || 0, 0, 0.45);
+      out.spaceKillShield = Math.max(0, Number(ext.spaceKillShield) || 0);
+      out.totalTiers = Number(ext.totalTierCount) || (Array.isArray(ext.summaryTags) ? ext.summaryTags.length : 0);
+      return out;
+    }
+  } catch (_) {}
+
+  const fu = game?.factionUpgrades;
+  if (!fu || typeof fu !== 'object') return out;
+  const tiersObj = fu.tiers && typeof fu.tiers === 'object' ? fu.tiers : fu;
+  for (const [k, v] of Object.entries(tiersObj)) {
+    const tier = typeof v === 'number' ? v : Number(v?.tier ?? v?.level ?? 0);
+    if (!Number.isFinite(tier) || tier <= 0) continue;
+    out.totalTiers += tier;
+    const branch = String(v?.branch || k).toLowerCase();
+    if (/siege|mojia/.test(branch)) out.siegeMult += 0.15 * tier;
+    else if (/ranged|corp/.test(branch)) out.rangedMult += 0.12 * tier;
+    else if (/undead|blood/.test(branch)) out.lifesteal = Math.min(0.24, out.lifesteal + 0.06 * tier);
+    else if (/tianting|shield/.test(branch)) out.shieldMult += 0.14 * tier;
+    else if (/sword/.test(branch)) out.meleeMult += 0.13 * tier;
+  }
+  return out;
+}
+
+function resolveFactorySupply(game) {
+  const inv = game?.inv || {};
+  const battery = Math.max(0, Math.floor(Number(inv.battery || 0)));
+  const mechCore = Math.max(0, Math.floor(Number(inv.mech_core || 0)));
+  const voidCrystal = Math.max(0, Math.floor(Number(inv.void_crystal || 0)));
+  return {
+    battery,
+    mechCore,
+    voidCrystal,
+    shieldBonus: clamp(Math.floor(battery / 2) * 0.025, 0, 0.35),
+    fireBonus: clamp(mechCore * 0.035, 0, 0.40),
+    penBonus: clamp(voidCrystal * 0.04, 0, 0.36),
+  };
+}
 
 // ============================================================================
 //  常量与星域主题配色（太阳系 / 银河 / 星海 / 多元宇宙）
@@ -955,6 +1257,116 @@ body.space-battle-active #fishingWidget {
   color: #fde68a;
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.sb-supply-row {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.22);
+  font-size: 10.5px;
+  color: #93c5fd;
+  line-height: 1.35;
+}
+.sb-doctrine-mini {
+  pointer-events: auto;
+  cursor: pointer;
+  margin-top: 5px;
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(56, 249, 215, 0.42);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  transition: border-color 0.14s, filter 0.14s;
+}
+.sb-doctrine-mini:hover { border-color: #fde047; filter: brightness(1.14); }
+/* 顶部中央：宇宙法则词条胶囊 */
+.sb-laws-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin-top: 5px;
+}
+.sb-law-chip {
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(124, 58, 237, 0.26);
+  border: 1px solid rgba(192, 132, 252, 0.55);
+  color: #f3e8ff;
+}
+/* 出征舰队三大流派选择浮条（开战4.5秒展开，可随时按1/2/3或点击切换） */
+.sb-doctrine-bar {
+  position: absolute;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-color: rgba(250, 204, 21, 0.52);
+  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.65), 0 0 18px rgba(250, 204, 21, 0.16);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+.sb-doctrine-bar.collapsed {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(10px);
+}
+.sb-doc-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fde047;
+  white-space: nowrap;
+  padding-right: 4px;
+}
+.sb-doc-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  color: #e2e8f0;
+  font-size: 11px;
+  line-height: 1.25;
+  transition: transform 0.1s, border-color 0.15s, box-shadow 0.15s;
+}
+.sb-doc-btn:hover { transform: translateY(-2px); border-color: #fde047; }
+.sb-doc-btn.active {
+  border-color: #38f9d7;
+  background: linear-gradient(150deg, rgba(14, 116, 144, 0.42), rgba(15, 23, 42, 0.92));
+  box-shadow: 0 0 12px rgba(56, 249, 215, 0.32);
+}
+.sb-doc-btn strong { color: #fef08a; font-size: 11.5px; }
+.sb-doc-btn span { font-size: 9.5px; color: #cbd5e1; white-space: nowrap; }
+.sb-doc-fold {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(30, 41, 59, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 6px;
+  color: #94a3b8;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+.sb-doc-fold:hover { color: #fff; border-color: #fde047; }
+.sb-skill-cost {
+  font-size: 9px;
+  color: #7dd3fc;
+  line-height: 1.1;
 }
 /* 底部中央：旗舰星际技能条 */
 .sb-skills-wrap {
@@ -1060,6 +1472,7 @@ function mountSpaceBattleHud(game, sb) {
         <div class="sb-bar-fill sb-bar-boss-sh" id="sbBossShFill" style="width:100%"></div>
         <div class="sb-bar-text" id="sbBossShText"></div>
       </div>
+      <div class="sb-laws-row" id="sbLawsRow" style="display:none"></div>
       <div class="sb-boss-warn" id="sbBossWarn"></div>
     </div>
 
@@ -1084,6 +1497,28 @@ function mountSpaceBattleHud(game, sb) {
         <span id="sbOrderLabel">阵型：全舰突击 [X]</span>
         <span id="sbGodTag"></span>
       </div>
+      <button class="sb-doctrine-mini" id="sbDoctrineMini" type="button" title="点击展开/切换三大出征舰队战术流派 [1/2/3]">
+        <span id="sbDoctrineMiniText">🐝 航母蜂群</span>
+        <span style="color:#fde047;font-size:10px">[1/2/3]</span>
+      </button>
+      <div class="sb-supply-row" id="sbSupplyRow" style="display:none"></div>
+    </div>
+
+    <div class="sb-panel sb-doctrine-bar" id="sbDoctrineBar">
+      <span class="sb-doc-label" id="sbDocHeader">⚔️ 出征流派</span>
+      <button class="sb-doc-btn" id="sbDocCarrier" type="button" data-doc="carrier_swarm">
+        <strong>[1] 🐝 航母蜂群</strong>
+        <span>截击机 +45% · 弹幕密度拉满</span>
+      </button>
+      <button class="sb-doc-btn" id="sbDocSiege" type="button" data-doc="siege_artillery">
+        <strong>[2] ☄️ 重炮破盾</strong>
+        <span>歼星炮CD -25% · 破盾/塔伤 +40%</span>
+      </button>
+      <button class="sb-doc-btn" id="sbDocSword" type="button" data-doc="sword_vanguard">
+        <strong>[3] ⚔️ 御剑突袭</strong>
+        <span>机动 +30% · 降维星剑 +12 · 瞬移增伤</span>
+      </button>
+      <button class="sb-doc-fold" id="sbDocFold" type="button" title="收起流派浮条">▾</button>
     </div>
 
     <div class="sb-panel sb-skills-wrap">
@@ -1104,7 +1539,7 @@ function mountSpaceBattleHud(game, sb) {
         <div class="sb-skill-cd" id="sbCdBarQ" style="width:100%"></div>
         <div class="sb-skill-timer" id="sbCdTxtQ" style="display:none"></div>
       </button>
-      <button class="sb-skill-btn ult-ready" id="sbSkillE" type="button" title="紫金降维波动清空全屏敌弹并唤出36柄巨型星辰飞剑齐袭">
+      <button class="sb-skill-btn ult-ready" id="sbSkillE" type="button" title="紫金降维波动清空全屏敌弹并唤出巨型星辰飞剑齐袭">
         <span class="sb-skill-key">[E]</span>
         <span class="sb-skill-name">降维剑域</span>
         <div class="sb-skill-cd" id="sbCdBarE" style="width:100%"></div>
@@ -1121,6 +1556,13 @@ function mountSpaceBattleHud(game, sb) {
         <span class="sb-skill-name">护盾过载</span>
         <div class="sb-skill-cd" id="sbCdBarR" style="width:100%"></div>
         <div class="sb-skill-timer" id="sbCdTxtR" style="display:none"></div>
+      </button>
+      <button class="sb-skill-btn ready" id="sbSkillG" type="button" title="消耗地面工厂库存（1机甲核+2电池 或 1虚空结晶）虫洞跃迁增援4艘精英星舰并回复25%护盾">
+        <span class="sb-skill-key">[G]</span>
+        <span class="sb-skill-name">曲率增援</span>
+        <span class="sb-skill-cost" id="sbCostG">⚛️1🔋2 / 🔮1</span>
+        <div class="sb-skill-cd" id="sbCdBarG" style="width:100%"></div>
+        <div class="sb-skill-timer" id="sbCdTxtG" style="display:none"></div>
       </button>
       <button class="sb-skill-btn ready" id="sbSkillZX" type="button" title="按 Z 切换护航阵型，按 X 切换全舰突击">
         <span class="sb-skill-key">[Z/X]</span>
@@ -1162,9 +1604,32 @@ function mountSpaceBattleHud(game, sb) {
     e.stopPropagation();
     triggerShieldOvercharge(game, sb);
   });
+  root.querySelector('#sbSkillG')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    triggerWarpReinforcement(game, sb);
+  });
   root.querySelector('#sbSkillZX')?.addEventListener('click', (e) => {
     e.stopPropagation();
     setFleetOrder(game, sb, sb.fleetOrder === 'escort' ? 'assault' : 'escort');
+  });
+  root.querySelector('#sbDoctrineMini')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    sb.doctrineBarOpen = !sb.doctrineBarOpen;
+    sb.doctrineAutoFoldTimer = sb.doctrineBarOpen ? 8.0 : 0;
+    syncHud(game, sb, true);
+  });
+  root.querySelector('#sbDocFold')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    sb.doctrineBarOpen = false;
+    sb.doctrineAutoFoldTimer = 0;
+    syncHud(game, sb, true);
+  });
+  root.querySelectorAll('.sb-doc-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const docId = btn.getAttribute('data-doc');
+      if (docId) setSpaceBattleDoctrine(game, docId);
+    });
   });
 
   sb.hudRefs = {
@@ -1176,6 +1641,7 @@ function mountSpaceBattleHud(game, sb) {
     bossHpText: root.querySelector('#sbBossHpText'),
     bossShFill: root.querySelector('#sbBossShFill'),
     bossShText: root.querySelector('#sbBossShText'),
+    lawsRow: root.querySelector('#sbLawsRow'),
     bossWarn: root.querySelector('#sbBossWarn'),
     flagHpFill: root.querySelector('#sbFlagHpFill'),
     flagHpText: root.querySelector('#sbFlagHpText'),
@@ -1185,6 +1651,15 @@ function mountSpaceBattleHud(game, sb) {
     enemyCnt: root.querySelector('#sbEnemyCnt'),
     orderLabel: root.querySelector('#sbOrderLabel'),
     godTag: root.querySelector('#sbGodTag'),
+    doctrineMiniText: root.querySelector('#sbDoctrineMiniText'),
+    supplyRow: root.querySelector('#sbSupplyRow'),
+    doctrineBar: root.querySelector('#sbDoctrineBar'),
+    docHeader: root.querySelector('#sbDocHeader'),
+    docBtns: {
+      carrier_swarm: root.querySelector('#sbDocCarrier'),
+      siege_artillery: root.querySelector('#sbDocSiege'),
+      sword_vanguard: root.querySelector('#sbDocSword'),
+    },
     skillRmb: root.querySelector('#sbSkillRmb'),
     cdBarRmb: root.querySelector('#sbCdBarRmb'),
     cdTxtRmb: root.querySelector('#sbCdTxtRmb'),
@@ -1200,8 +1675,20 @@ function mountSpaceBattleHud(game, sb) {
     skillR: root.querySelector('#sbSkillR'),
     cdBarR: root.querySelector('#sbCdBarR'),
     cdTxtR: root.querySelector('#sbCdTxtR'),
+    skillG: root.querySelector('#sbSkillG'),
+    costG: root.querySelector('#sbCostG'),
+    cdBarG: root.querySelector('#sbCdBarG'),
+    cdTxtG: root.querySelector('#sbCdTxtG'),
     zxLabel: root.querySelector('#sbSkillZXLabel'),
   };
+
+  // 渲染一次宇宙法则词条徽章
+  if (sb.hudRefs.lawsRow && sb.cosmicLaws?.list?.length > 0) {
+    sb.hudRefs.lawsRow.style.display = 'flex';
+    sb.hudRefs.lawsRow.innerHTML = sb.cosmicLaws.list
+      .map((l) => `<span class="sb-law-chip" title="${l.desc}">${l.icon} 法则·${l.name}</span>`)
+      .join('');
+  }
 
   syncHud(game, sb, true);
 }
@@ -1262,7 +1749,9 @@ function syncHud(game, sb, force = false) {
     h.bossWarn.textContent = '⚠️ 警告！绯红歼灭死光正在充能 — 右键曲率瞬移闪避！';
   } else if (boss.deathRay.state === 'firing') {
     h.bossWarn.textContent = '🔥 绯红死光横扫星域！保持机动绕行！';
-  } else if (sb.wormholes.length > 0) {
+  } else if (sb.wormholes.some((w) => w.team === 'ally')) {
+    h.bossWarn.textContent = '🌀 蓝金曲率虫洞开启！地面工厂精英增援星舰跃迁抵达！';
+  } else if (sb.wormholes.some((w) => w.team !== 'ally')) {
     h.bossWarn.textContent = '🌀 空间跃迁虫洞开启！敌方星际增援编队正在跃出！';
   } else if (sb.dimCannonBeam && sb.dimCannonBeam.timer > 0) {
     h.bossWarn.textContent = '☄️ 【降维律令炮】跨星域主炮打击命中！敌方护盾瓦解！';
@@ -1280,18 +1769,81 @@ function syncHud(game, sb, force = false) {
   h.flagShText.textContent = `护盾 ${Math.ceil(Math.max(0, f.shield))} / ${Math.ceil(f.maxShield)}`;
 
   const alliesAlive = sb.allies.length;
-  const enemiesAlive = sb.enemies.length + (boss.hp > 0 ? 1 : 0);
+  const subAlive = sb.subTitan && sb.subTitan.hp > 0 ? 1 : 0;
+  const enemiesAlive = sb.enemies.length + (boss.hp > 0 ? 1 : 0) + subAlive;
   h.allyCnt.textContent = `友军星舰 ${alliesAlive + 1}`;
   h.enemyCnt.textContent = `敌方星舰 ${enemiesAlive}`;
   h.orderLabel.textContent = sb.fleetOrder === 'escort' ? '阵型：护航阵型 [Z]' : '阵型：全舰突击 [X]';
   h.godTag.textContent = game?._devGodMode ? '🛡️ 无敌锁满' : '';
   h.zxLabel.textContent = sb.fleetOrder === 'escort' ? '当前：护航' : '当前：突击';
 
+  // 更新三大战术流派浮条与迷你入口
+  const docDef = FLEET_DOCTRINES[sb.doctrine] || FLEET_DOCTRINES.carrier_swarm;
+  if (h.doctrineMiniText) {
+    h.doctrineMiniText.textContent = `${docDef.icon} 流派：${docDef.name}`;
+  }
+  if (h.doctrineBar) {
+    h.doctrineBar.classList.toggle('collapsed', !sb.doctrineBarOpen);
+    if (h.docHeader) {
+      h.docHeader.textContent = sb.elapsed < 4.5
+        ? `⚔️ 开战流派 (${Math.ceil(4.5 - sb.elapsed)}s)`
+        : '⚔️ 切换流派';
+    }
+    for (const [id, btn] of Object.entries(h.docBtns || {})) {
+      if (btn) btn.classList.toggle('active', sb.doctrine === id);
+    }
+  }
+
+  // 更新地面工厂直供 / 宇宙遗物 / 军械改造摘要
+  if (h.supplyRow) {
+    const parts = [];
+    const fs = sb.factorySupply;
+    if (fs && (fs.shieldBonus > 0 || fs.fireBonus > 0 || fs.penBonus > 0)) {
+      const segs = [];
+      if (fs.shieldBonus > 0) segs.push(`盾+${Math.round(fs.shieldBonus * 100)}%`);
+      if (fs.fireBonus > 0) segs.push(`火+${Math.round(fs.fireBonus * 100)}%`);
+      if (fs.penBonus > 0) segs.push(`破+${Math.round(fs.penBonus * 100)}%`);
+      parts.push(`🏭 工厂直供：${segs.join(' ')}`);
+    }
+    if (sb.relicMods?.count > 0) {
+      parts.push(`✦ 遗物 ×${sb.relicMods.count}`);
+    }
+    if (sb.factionMods?.totalTiers > 0) {
+      parts.push(`⚔️ 军械改造 Lv.${sb.factionMods.totalTiers}`);
+    }
+    if (parts.length > 0) {
+      h.supplyRow.style.display = 'block';
+      h.supplyRow.textContent = parts.join(' · ');
+    } else {
+      h.supplyRow.style.display = 'none';
+    }
+  }
+
   updateSkillButton(h.skillRmb, h.cdBarRmb, h.cdTxtRmb, f.dashCd, f.dashMaxCd, false);
   updateSkillButton(h.skillQ, h.cdBarQ, h.cdTxtQ, f.qCd, f.qMaxCd, true);
   updateSkillButton(h.skillE, h.cdBarE, h.cdTxtE, f.eCd, f.eMaxCd, true);
   updateSkillButton(h.skillF, h.cdBarF, h.cdTxtF, f.fCd, f.fMaxCd, true);
   updateSkillButton(h.skillR, h.cdBarR, h.cdTxtR, f.rCd, f.rMaxCd, false);
+  updateSkillButton(h.skillG, h.cdBarG, h.cdTxtG, f.gCd, f.gMaxCd, false);
+  if (h.costG) {
+    const inv = game?.inv || {};
+    const mc = Math.floor(inv.mech_core || 0);
+    const bt = Math.floor(inv.battery || 0);
+    const vc = Math.floor(inv.void_crystal || 0);
+    const discounted = (sb.cosmicLaws?.effects?.reinforceDiscount || 1) < 1;
+    const reqBt = Math.max(1, Math.round(2 * (sb.cosmicLaws?.effects?.reinforceDiscount || 1)));
+    if (game?._devGodMode) {
+      h.costG.textContent = '无敌免费';
+    } else if (discounted && bt >= reqBt) {
+      h.costG.textContent = `折半 🔋${bt}/${reqBt}`;
+    } else if (mc >= 1 && bt >= reqBt) {
+      h.costG.textContent = `⚛️${mc} 🔋${bt}`;
+    } else if (vc >= 1) {
+      h.costG.textContent = `🔮${vc} 虚空晶`;
+    } else {
+      h.costG.textContent = discounted ? `缺🔋${reqBt}/🔮1` : '缺核/电池';
+    }
+  }
 }
 
 // ============================================================================
@@ -1340,23 +1892,55 @@ export function startSpaceBattle(game, targetNode, scaleIndex) {
   const realm = Number(game.player?.realm || 0);
   const era = Number(game.era || 0);
 
-  // 火力缩放倍率（兼顾爽快打击与星域层级压迫感）
+  // v2.4 读取宇宙法则、永久宇宙遗物、六大势力三级军械改造、地面工厂直供补给
+  const cosmicLaws = resolveCosmicLayerLaws(game, resolvedScale);
+  const relicMods = resolveCosmicRelics(game);
+  const factionMods = resolveFactionUpgrades(game);
+  const factorySupply = resolveFactorySupply(game);
+  const activeDoctrine = FLEET_DOCTRINES[game._spaceDoctrine] ? game._spaceDoctrine : 'carrier_swarm';
+  game._spaceDoctrine = activeDoctrine;
+
+  // 火力缩放倍率（严格读取 law.effects.dmgMult + 宇宙战力 + 巨构 + 地面工厂直供 + 军械改造 + 遗物）
   const scaleDiff = Math.pow(1.42, Math.min(8, resolvedScale - 2));
+  const lawEf = cosmicLaws.effects;
+  const lawEnergyMult = lawEf.dmgMult || 1.0;
   const powerMult = clamp(0.9 + Math.log10(1 + cosmicPowerTotal / 140) * 0.65 + realm * 0.04, 0.9, 4.2)
-    * (1 + (megaCounts.dyson_ring || 0) * 0.16 + (megaCounts.dim_cannon || 0) * 0.24);
-  const dmgScale = scaleDiff * clamp(powerMult * 0.72, 0.85, 3.4);
+    * (1 + (megaCounts.dyson_ring || 0) * 0.16 + (megaCounts.dim_cannon || 0) * 0.24)
+    * (1 + factorySupply.fireBonus)
+    * factionMods.rangedMult
+    * (relicMods.spaceDmgMult || 1)
+    * lawEnergyMult;
+  const dmgScale = scaleDiff * clamp(powerMult * 0.72, 0.85, 5.2);
 
   const nodeName = targetNode?.name || '深空未知星域';
   const garrison = Math.max(40, Number(targetNode?.garrison || 140));
 
-  // 旗舰属性
-  const flagMaxHp = Math.round((1350 + realm * 75 + era * 120) * (1 + (resolvedScale - 2) * 0.24));
-  const flagMaxShield = Math.round((950 + realm * 55 + (megaCounts.dyson_ring || 0) * 160) * (1 + (resolvedScale - 2) * 0.24));
+  // 旗舰属性（严格读取 law.effects.shieldMult / hullMult + 工厂供盾 + 遗物 + 军械改造）
+  const shieldLawMult = lawEf.shieldMult || 1.0;
+  const hullLawMult = lawEf.hullMult || 1.0;
+  const flagMaxHp = Math.round(
+    (1350 + realm * 75 + era * 120)
+      * (1 + (resolvedScale - 2) * 0.24)
+      * relicMods.flagHpMult
+      * (factionMods.hpMult || 1)
+      * hullLawMult
+  );
+  const flagMaxShield = Math.round(
+    (950 + realm * 55 + (megaCounts.dyson_ring || 0) * 160)
+      * (1 + (resolvedScale - 2) * 0.24)
+      * (1 + factorySupply.shieldBonus)
+      * relicMods.flagShieldMult
+      * factionMods.shieldMult
+      * shieldLawMult
+  );
 
   const startX = ARENA_W * 0.34;
   const startY = ARENA_H * 0.5;
   const bossX = ARENA_W * 0.66;
   const bossY = ARENA_H * 0.5;
+
+  const baseDashCd = (activeDoctrine === 'sword_vanguard' ? 1.54 : 2.2) * relicMods.dashCdMult;
+  const baseQCd = (activeDoctrine === 'siege_artillery' ? 9.0 : 12.0) * (1 - (factionMods.spaceBeamCdReduce || 0));
 
   const flagship = {
     x: startX,
@@ -1374,19 +1958,22 @@ export function startSpaceBattle(game, targetNode, scaleIndex) {
     shieldFlash: 0,
     invuln: 0.8,
     overchargeTimer: 0,
+    vanguardBuff: 0,
     fireCd: 0,
     shotCounter: 0,
     // 技能冷却
     dashCd: 0,
-    dashMaxCd: 2.2,
+    dashMaxCd: baseDashCd,
     qCd: 0,
-    qMaxCd: 12.0,
+    qMaxCd: baseQCd,
     eCd: 0,
     eMaxCd: 15.0,
     fCd: 0,
     fMaxCd: 10.0,
     rCd: 0,
     rMaxCd: 11.0,
+    gCd: 0,
+    gMaxCd: 14.0,
     // 太初歼星主炮状态机
     starBeam: {
       state: 'idle', // 'idle' | 'charge' | 'firing'
@@ -1396,9 +1983,9 @@ export function startSpaceBattle(game, targetNode, scaleIndex) {
     },
   };
 
-  // 巨型 140×140 轨道戴森泰坦 / 多元星穹母舰 Boss
-  const bossHp = Math.round((9200 + Math.min(8000, garrison * 6.5)) * scaleDiff);
-  const bossShield = Math.round(bossHp * 0.44);
+  // 巨型 140×140 轨道戴森泰坦 / 多元星穹母舰 Boss（同步应用敌我双向护盾/舰体法则倍率）
+  const bossHp = Math.round((9200 + Math.min(8000, garrison * 6.5)) * scaleDiff * hullLawMult);
+  const bossShield = Math.round(bossHp * 0.44 * shieldLawMult);
   const spireMaxHp = Math.round(bossHp * 0.085);
 
   const spires = [];
@@ -1474,19 +2061,62 @@ export function startSpaceBattle(game, targetNode, scaleIndex) {
     });
   }
 
-  // 生成初始友军星际舰队（16–36 艘可见编队战舰！）
+  // 生成初始友军星际舰队（16–36 艘基础编队，叠合宇宙遗物与航母蜂群 +45% 截击机群！）
   const fleetBudget = clamp(
-    16 + Math.floor(soldiers * 1.1 + workers * 0.25 + tamedBeasts.length * 1.8 + era * 2 + (resolvedScale - 2) * 2.2),
+    16 + Math.floor(soldiers * 1.1 + workers * 0.25 + tamedBeasts.length * 1.8 + era * 2 + (resolvedScale - 2) * 2.2) + relicMods.extraFleetCap,
     16,
-    36
+    42
   );
   const qilinCount = tamedBeasts.length > 0
     ? clamp(Math.max(2, tamedBeasts.length + (hasMechaQilin ? 2 : 0)), 2, 5)
     : (era >= 3 || game.hasWonderTaiji ? 2 : 0);
   const remainBudget = Math.max(14, fleetBudget - qilinCount);
-  const cruiserCount = clamp(Math.round(remainBudget * 0.21), 3, 7);
-  const frigateCount = clamp(Math.round(remainBudget * 0.33), 5, 11);
-  const interceptorCount = clamp(remainBudget - cruiserCount - frigateCount, 6, 17);
+  const cruiserCount = clamp(Math.round(remainBudget * 0.21), 3, 8);
+  const frigateCount = clamp(Math.round(remainBudget * 0.33), 5, 12);
+  const baseInterceptors = clamp(remainBudget - cruiserCount - frigateCount, 6, 18);
+  const carrierBonusInterceptors = Math.max(4, Math.round(baseInterceptors * 0.45));
+  const interceptorCount = activeDoctrine === 'carrier_swarm'
+    ? baseInterceptors + carrierBonusInterceptors
+    : baseInterceptors;
+
+  // 若激活【双子泰坦】宇宙法则（law.effects.twinTitans），在主泰坦身侧生成护卫副泰坦！
+  let subTitan = null;
+  if (lawEf.twinTitans || cosmicLaws.flags.twin_titans) {
+    const subHp = Math.round(bossHp * 0.42);
+    const subShield = Math.round(subHp * 0.38 * shieldLawMult);
+    const subSpires = [];
+    for (let i = 0; i < 3; i++) {
+      const ba = (i * TWO_PI) / 3;
+      subSpires.push({
+        index: i,
+        baseAngle: ba,
+        hp: Math.round(spireMaxHp * 0.7),
+        maxHp: Math.round(spireMaxHp * 0.7),
+        x: bossX - 180 + Math.cos(ba) * 38,
+        y: bossY - 210 + Math.sin(ba) * 38,
+        aimAngle: Math.PI,
+        fireCd: 1.8 + i * 0.6,
+        hitFlash: 0,
+      });
+    }
+    subTitan = {
+      name: `${nodeName} · 护卫副泰坦`,
+      x: bossX - 170,
+      y: bossY - 210,
+      orbitAngle: -1.9,
+      rot: 0,
+      radius: 44,
+      shieldRadius: 56,
+      hp: subHp,
+      maxHp: subHp,
+      shield: subShield,
+      maxShield: subShield,
+      shieldFlash: 0,
+      hitFlash: 0,
+      ringCd: 5.0,
+      spires: subSpires,
+    };
+  }
 
   const sb = {
     active: true,
@@ -1504,13 +2134,25 @@ export function startSpaceBattle(game, targetNode, scaleIndex) {
     vignetteFlash: 0,
     dmgScale,
     scaleDiff,
+    doctrine: activeDoctrine,
+    doctrineBarOpen: true,
+    doctrineAutoFoldTimer: 4.5,
+    doctrineSwitchCd: 0,
+    carrierBonusSpawned: activeDoctrine === 'carrier_swarm',
+    carrierBonusCount: carrierBonusInterceptors,
+    cosmicLaws,
+    relicMods,
+    factionMods,
+    factorySupply,
     fleetOrder: 'assault', // 'escort' | 'assault'
     alphaStrikeBuff: 0,
     alphaLockTimer: 0,
-    reinforceCd: 11,
-    desiredAllies: fleetBudget,
+    reinforceCd: activeDoctrine === 'carrier_swarm' ? 7.5 : 10.5,
+    desiredAllies: activeDoctrine === 'carrier_swarm' ? (fleetBudget + carrierBonusInterceptors) : fleetBudget,
+    baseFleetBudget: fleetBudget,
     flagship,
     boss,
+    subTitan,
     allies: [],
     enemies: [],
     projectiles: [],
@@ -1522,7 +2164,7 @@ export function startSpaceBattle(game, targetNode, scaleIndex) {
     floats: [],
     wormholes: [],
     rifts: [],
-    riftCd: 2.2,
+    riftCd: cosmicLaws.flags.nebula_overcharge ? 1.2 : 2.2,
     dimCannonPending: (megaCounts.dim_cannon || 0) > 0 ? 0.95 : -1,
     dimCannonBeam: null,
     stars,
@@ -1595,15 +2237,25 @@ export function startSpaceBattle(game, targetNode, scaleIndex) {
 
   mountSpaceBattleHud(game, sb);
 
+  const docInfo = FLEET_DOCTRINES[sb.doctrine];
+  const lawTxt = sb.cosmicLaws.list.length > 0 ? ` · 宇宙法则【${sb.cosmicLaws.list.map((l) => l.name).join('/')}】` : '';
   game.toast?.(
-    `🌌 仙舟舰队跃迁就位！【${sb.theme.badge}】迎战【${boss.name}】！（左键齐射 · 右键瞬移 · Q歼星炮 · E降维剑域 · F全舰总攻）`,
+    `🌌 仙舟舰队跃迁就位！【${sb.theme.badge} · ${docInfo.name}】迎战【${boss.name}】${lawTxt}（[1/2/3]换流派 · [G]工厂曲率增援）`,
     'warn'
   );
   return sb;
 }
 
-function createAlliedShip(sb, kind, x, y, slotIdx = 0) {
-  const s = sb.dmgScale;
+function createAlliedShip(sb, kind, x, y, slotIdx = 0, elite = false) {
+  const lawEf = sb.cosmicLaws?.effects || {};
+  const s = sb.dmgScale * (sb.relicMods?.allyStatMult || 1) * (elite ? 1.42 : 1.0);
+  const hullLaw = lawEf.hullMult || 1.0;
+  const shLaw = (lawEf.shieldMult || 1.0)
+    * (1 + (sb.factorySupply?.shieldBonus || 0))
+    * (sb.factionMods?.shieldMult || 1);
+  const spdLaw = lawEf.speedMult || 1.0;
+  const hpMult = (1 + (sb.scaleIndex - 2) * 0.22) * (sb.relicMods?.allyStatMult || 1) * hullLaw * (elite ? 1.45 : 1.0);
+  const shMult = (1 + (sb.scaleIndex - 2) * 0.22) * shLaw * (elite ? 1.45 : 1.0);
   const presets = {
     interceptor: { hp: 165, shield: 70, spd: 325, turn: 6.2, r: 9, fireCd: 0.46, dmg: 20, range: 430 },
     frigate:     { hp: 320, shield: 150, spd: 235, turn: 4.2, r: 13, fireCd: 0.72, dmg: 38, range: 540 },
@@ -1613,17 +2265,18 @@ function createAlliedShip(sb, kind, x, y, slotIdx = 0) {
   const p = presets[kind] || presets.interceptor;
   return {
     kind,
+    elite: !!elite,
     x: clamp(x, 120, ARENA_W - 120),
     y: clamp(y, 120, ARENA_H - 120),
     vx: 0,
     vy: 0,
     angle: 0,
     radius: p.r,
-    hp: Math.round(p.hp * (1 + (sb.scaleIndex - 2) * 0.22)),
-    maxHp: Math.round(p.hp * (1 + (sb.scaleIndex - 2) * 0.22)),
-    shield: Math.round(p.shield * (1 + (sb.scaleIndex - 2) * 0.22)),
-    maxShield: Math.round(p.shield * (1 + (sb.scaleIndex - 2) * 0.22)),
-    spd: p.spd,
+    hp: Math.round(p.hp * hpMult),
+    maxHp: Math.round(p.hp * hpMult),
+    shield: Math.round(p.shield * shMult),
+    maxShield: Math.round(p.shield * shMult),
+    spd: p.spd * spdLaw,
     turn: p.turn,
     fireCd: Math.random() * p.fireCd,
     baseFireCd: p.fireCd,
@@ -1632,12 +2285,14 @@ function createAlliedShip(sb, kind, x, y, slotIdx = 0) {
     orbitDir: (slotIdx % 2 === 0 ? 1 : -1),
     orbitPhase: slotIdx * 1.17 + Math.random() * 2,
     hitFlash: 0,
-    alphaFlash: 0,
+    alphaFlash: elite ? 1.4 : 0,
   };
 }
 
 function createEnemyShip(sb, kind, x, y) {
-  const sc = sb.scaleDiff;
+  const lawEf = sb.cosmicLaws?.effects || {};
+  const sc = sb.scaleDiff * (lawEf.hullMult || 1.0);
+  const spdLaw = lawEf.speedMult || 1.0;
   const presets = {
     fighter:  { hp: 145, spd: 285, turn: 5.2, r: 9, fireCd: 1.15, dmg: 16, range: 430 },
     corvette: { hp: 340, spd: 205, turn: 3.6, r: 12, fireCd: 1.75, dmg: 30, range: 540 },
@@ -1654,7 +2309,7 @@ function createEnemyShip(sb, kind, x, y) {
     radius: p.r,
     hp: Math.round(p.hp * sc),
     maxHp: Math.round(p.hp * sc),
-    spd: p.spd,
+    spd: p.spd * spdLaw,
     turn: p.turn,
     fireCd: 0.6 + Math.random() * p.fireCd,
     baseFireCd: p.fireCd,
@@ -1683,6 +2338,150 @@ function playSpaceSfx(game, sb, preferred, fallback, minInterval = 0.08, opts = 
 }
 
 // ============================================================================
+//  v2.4 三大战术流派切换 & [G] 地面工厂曲率紧急增援
+// ============================================================================
+export function setSpaceBattleDoctrine(game, doctrineId) {
+  if (!isSpaceBattleActive(game)) return false;
+  const sb = game.spaceBattle;
+  const def = FLEET_DOCTRINES[doctrineId];
+  if (!def) return false;
+  if (sb.doctrine === doctrineId) {
+    sb.doctrineBarOpen = false;
+    syncHud(game, sb, true);
+    return true;
+  }
+  if (sb.elapsed >= 4.5 && sb.doctrineSwitchCd > 0) {
+    spawnFloatText(sb, sb.flagship.x, sb.flagship.y - 36, `⏳ 阵型重组冷却 ${sb.doctrineSwitchCd.toFixed(1)}s`, '#fbbf24', 0.9);
+    return false;
+  }
+
+  sb.doctrine = doctrineId;
+  game._spaceDoctrine = doctrineId;
+  if (sb.elapsed >= 4.5) sb.doctrineSwitchCd = 5.0;
+
+  const f = sb.flagship;
+  const relicDash = sb.relicMods?.dashCdMult || 1;
+  f.dashMaxCd = (doctrineId === 'sword_vanguard' ? 1.54 : 2.2) * relicDash;
+  f.dashCd = Math.min(f.dashCd, f.dashMaxCd);
+  f.qMaxCd = (doctrineId === 'siege_artillery' ? 9.0 : 12.0) * (1 - (sb.factionMods?.spaceBeamCdReduce || 0));
+  f.qCd = Math.min(f.qCd, f.qMaxCd);
+
+  if (doctrineId === 'carrier_swarm') {
+    sb.desiredAllies = sb.baseFleetBudget + sb.carrierBonusCount;
+    sb.reinforceCd = Math.min(sb.reinforceCd, 7.5);
+    if (!sb.carrierBonusSpawned) {
+      sb.carrierBonusSpawned = true;
+      for (let i = 0; i < sb.carrierBonusCount; i++) {
+        const a = (i / Math.max(1, sb.carrierBonusCount)) * TWO_PI;
+        const sx = clamp(f.x - 90 + Math.cos(a) * 145, 90, ARENA_W - 90);
+        const sy = clamp(f.y + Math.sin(a) * 145, 90, ARENA_H - 90);
+        sb.allies.push(createAlliedShip(sb, 'interceptor', sx, sy, sb.allies.length + i, false));
+      }
+      spawnShockwave(sb, f.x, f.y, 24, 240, '#38f9d7', 0.48, 4);
+    }
+  } else {
+    sb.desiredAllies = sb.baseFleetBudget;
+  }
+
+  spawnShockwave(sb, f.x, f.y, 18, 170, def.color, 0.42, 4);
+  spawnFloatText(sb, f.x, f.y - 42, `${def.icon} 切换战术流派：【${def.name}】(${def.shortDesc})`, def.color, 1.5);
+  playSpaceSfx(game, sb, 'warp_jump', 'gong', 0.05);
+  syncHud(game, sb, true);
+  return true;
+}
+
+export function triggerSpaceReinforcement(game) {
+  if (!isSpaceBattleActive(game)) return false;
+  return triggerWarpReinforcement(game, game.spaceBattle);
+}
+
+function triggerWarpReinforcement(game, sb) {
+  const f = sb.flagship;
+  if (!f || sb.victorySeq || sb.defeatSeq) return false;
+  if (f.gCd > 0) return false;
+
+  // 消耗地面工厂库存（受 law.effects.reinforceDiscount 折扣：虫洞伏击下消耗减半，仅需 1 电池！）
+  let usedLabel = '无敌免费';
+  if (!game?._devGodMode) {
+    const inv = game?.inv || {};
+    const mc = Math.floor(inv.mech_core || 0);
+    const bt = Math.floor(inv.battery || 0);
+    const vc = Math.floor(inv.void_crystal || 0);
+    const disc = sb.cosmicLaws?.effects?.reinforceDiscount || 1.0;
+    const reqBt = Math.max(1, Math.round(2 * disc));
+    const reqMc = disc <= 0.5 ? 0 : 1;
+    if (mc >= reqMc && bt >= reqBt) {
+      const costObj = reqMc > 0 ? { mech_core: reqMc, battery: reqBt } : { battery: reqBt };
+      if (typeof game.consumeCost === 'function') {
+        game.consumeCost(costObj);
+      } else {
+        if (reqMc > 0) game.addItem?.('mech_core', -reqMc);
+        game.addItem?.('battery', -reqBt);
+      }
+      usedLabel = reqMc > 0 ? `耗 ⚛️${reqMc} 🔋${reqBt}` : `虫洞折半 耗 🔋${reqBt}`;
+    } else if (vc >= 1) {
+      if (typeof game.consumeCost === 'function') {
+        game.consumeCost({ void_crystal: 1 });
+      } else {
+        game.addItem?.('void_crystal', -1);
+      }
+      usedLabel = '耗 🔮1';
+    } else {
+      const needTxt = reqMc > 0 ? `【${reqMc}机甲核+${reqBt}电池】或【1虚空结晶】` : `【${reqBt}电池】或【1虚空结晶】`;
+      spawnFloatText(sb, f.x, f.y - 40, `⚠️ 曲率增援需${needTxt}`, '#fda4af', 1.5);
+      game.toast?.(`⚠️ 库存不足！地面工厂生产${needTxt}即可按 [G] 曲率增援！`, 'warn');
+      playSfxThrottled(game, sb, 'warn', 0.25);
+      return false;
+    }
+  }
+
+  f.gCd = f.gMaxCd;
+
+  // 立即回复旗舰 25% 护盾与 12% 舰体，并在旗舰旁开启蓝金跃迁虫洞直投精英星舰！
+  const shHeal = Math.round(f.maxShield * 0.25);
+  const hpHeal = Math.round(f.maxHp * 0.12);
+  f.shield = Math.min(f.maxShield, f.shield + shHeal);
+  f.hp = Math.min(f.maxHp, f.hp + hpHeal);
+  f.shieldFlash = 1.0;
+
+  const back = f.angle + Math.PI;
+  const wx = clamp(f.x + Math.cos(back) * 115, 130, ARENA_W - 130);
+  const wy = clamp(f.y + Math.sin(back) * 115, 130, ARENA_H - 130);
+
+  const shipKinds = ['cruiser', 'frigate', 'qilin_wing', 'interceptor'];
+  const extraCount = sb.relicMods?.extraReinforce || 0;
+  for (let i = 0; i < extraCount; i++) {
+    shipKinds.push(i % 2 === 0 ? 'frigate' : 'interceptor');
+  }
+
+  // 生成蓝金耀眼友军虫洞（0.25s 即刻跃出精英星舰，视觉残影维持 1.1s）
+  sb.wormholes.push({
+    team: 'ally',
+    x: wx,
+    y: wy,
+    timer: 0.22,
+    maxTimer: 0.95,
+    rot: 0,
+    spawned: false,
+    elite: true,
+    wave: shipKinds,
+  });
+
+  sb.screenShake = Math.max(sb.screenShake, 7.5);
+  sb.screenFlash = Math.max(sb.screenFlash, 0.22);
+  sb.screenFlashCol = '#38bdf8';
+  spawnShockwave(sb, wx, wy, 18, 220, '#38bdf8', 0.55, 6);
+  spawnShockwave(sb, wx, wy, 12, 165, '#fde047', 0.45, 4);
+  spawnShockwave(sb, f.x, f.y, 14, 150, '#38f9d7', 0.4, 3);
+  spawnBurstParticles(sb, wx, wy, ['#38bdf8', '#fde047', '#38f9d7', '#ffffff'], 42, 260);
+  spawnFloatText(sb, f.x, f.y - 44, `🌀 曲率紧急增援(${usedLabel}) · ${shipKinds.length}艘精英星舰 +25%护盾！`, '#7dd3fc', 1.65);
+  playSpaceSfx(game, sb, 'warp_jump', 'dash', 0.05);
+  playSfxThrottled(game, sb, 'gong', 0.05);
+  syncHud(game, sb, true);
+  return true;
+}
+
+// ============================================================================
 //  旗舰三大毁天灭地大招 + 护盾过载 + 曲率瞬移 + 舰队指令
 // ============================================================================
 function triggerWarpDash(game, sb) {
@@ -1691,6 +2490,9 @@ function triggerWarpDash(game, sb) {
 
   f.dashCd = f.dashMaxCd;
   f.invuln = Math.max(f.invuln, 0.48);
+  if (sb.doctrine === 'sword_vanguard') {
+    f.vanguardBuff = 3.6;
+  }
 
   // 优先按当前移动键方向瞬移，否则朝向光标方向瞬移
   let dx = 0, dy = 0;
@@ -1707,8 +2509,8 @@ function triggerWarpDash(game, sb) {
     dirAngle = Math.atan2(sb.mouseWorldY - f.y, sb.mouseWorldX - f.x);
   }
 
-  // 生成 7 个星尘残影轨迹
-  const jumpDist = 175;
+  // 生成 7 个星尘残影轨迹（御剑突袭瞬移距离 +25%）
+  const jumpDist = sb.doctrine === 'sword_vanguard' ? 220 : 175;
   const ox = f.x, oy = f.y;
   const nx = clamp(f.x + Math.cos(dirAngle) * jumpDist, 90, ARENA_W - 90);
   const ny = clamp(f.y + Math.sin(dirAngle) * jumpDist, 90, ARENA_H - 90);
@@ -1782,10 +2584,17 @@ function triggerDimensionalSwordDomain(game, sb) {
     }
   }
 
-  // 唤出 36 柄巨型星辰飞剑环绕仙舟并齐射歼敌！
-  const swordDmg = Math.round(145 * sb.dmgScale);
-  for (let i = 0; i < 36; i++) {
-    const a = (i / 36) * TWO_PI;
+  // 唤出巨型星辰飞剑环绕仙舟并齐射歼敌（基础 36 柄 + 御剑突袭 +12 + 青冥剑匣遗物 +8！）
+  const swordCount = 36 + (sb.doctrine === 'sword_vanguard' ? 12 : 0) + (sb.relicMods?.extraSwords || 0);
+  const swordDmg = Math.round(
+    145 * sb.dmgScale
+      * (1 + (sb.factorySupply?.penBonus || 0))
+      * (sb.relicMods?.swordDmgMult || 1)
+      * (sb.factionMods?.meleeMult || 1)
+      * (f.vanguardBuff > 0 ? 1.35 : 1.0)
+  );
+  for (let i = 0; i < swordCount; i++) {
+    const a = (i / swordCount) * TWO_PI;
     const rad = 72 + (i % 3) * 28;
     const sx = f.x + Math.cos(a) * rad;
     const sy = f.y + Math.sin(a) * rad;
@@ -1795,15 +2604,15 @@ function triggerDimensionalSwordDomain(game, sb) {
       vx: Math.cos(a) * 120,
       vy: Math.sin(a) * 120,
       angle: a,
-      delay: 0.14 + (i % 9) * 0.032,
-      life: 3.0,
+      delay: 0.14 + (i % 9) * 0.028,
+      life: 3.1,
       dmg: swordDmg,
       pierce: 2,
       hitIds: new Set(),
     });
   }
 
-  spawnFloatText(sb, f.x, f.y - 40, `⚔️ 降维剑域 · 三十六天罡星剑！(清弹${clearedBullets})`, '#e879f9', 1.45);
+  spawnFloatText(sb, f.x, f.y - 40, `⚔️ 降维剑域 · ${swordCount}柄天罡星剑！(清弹${clearedBullets})`, '#e879f9', 1.45);
   playSpaceSfx(game, sb, 'star_slash', 'meteor', 0.05);
   playSfxThrottled(game, sb, 'gong', 0.05);
   return true;
@@ -1959,6 +2768,10 @@ export function handleSpaceBattleKeyDown(game, code) {
   if (code === 'KeyE') { triggerDimensionalSwordDomain(game, sb); return true; }
   if (code === 'KeyF') { triggerArmadaAlphaStrike(game, sb); return true; }
   if (code === 'KeyR') { triggerShieldOvercharge(game, sb); return true; }
+  if (code === 'KeyG') { triggerWarpReinforcement(game, sb); return true; }
+  if (code === 'Digit1') { setSpaceBattleDoctrine(game, 'carrier_swarm'); return true; }
+  if (code === 'Digit2') { setSpaceBattleDoctrine(game, 'siege_artillery'); return true; }
+  if (code === 'Digit3') { setSpaceBattleDoctrine(game, 'sword_vanguard'); return true; }
   if (code === 'KeyZ') { setFleetOrder(game, sb, 'escort'); return true; }
   if (code === 'KeyX') { setFleetOrder(game, sb, 'assault'); return true; }
   if (code === 'ShiftLeft' || code === 'ShiftRight') { triggerWarpDash(game, sb); return true; }
@@ -2033,6 +2846,13 @@ export function smiteSpaceBattle(game) {
       spawnBurstParticles(sb, sp.x, sp.y, ['#fde047', '#f97316', '#ffffff'], 20, 260);
     }
   }
+  if (sb.subTitan && sb.subTitan.hp > 0) {
+    sb.subTitan.shield = 0;
+    sb.subTitan.hp = 0;
+    for (const sp of sb.subTitan.spires) sp.hp = 0;
+    spawnShockwave(sb, sb.subTitan.x, sb.subTitan.y, 16, 260, '#fde047', 0.65, 6);
+    spawnBurstParticles(sb, sb.subTitan.x, sb.subTitan.y, ['#fde047', '#c084fc', '#ffffff'], 34, 280);
+  }
   sb.boss.shield = 0;
   sb.boss.hp = 0;
   sb.boss.deathRay.state = 'idle';
@@ -2067,11 +2887,16 @@ export function endSpaceBattle(game, victory = false) {
     node.relation = 100;
     node.color = '#38f9d7';
 
-    const creditReward = Math.max(480, Math.round((node.tax || 120) * 5));
-    const spiritReward = Math.max(36, Math.round((node.spiritTax || 20) * 2.6 + s * 20));
-    const sciReward = Math.max(95, Math.round((node.sciTax || 45) * 3.6 + s * 58));
+    const lawEf = sb.cosmicLaws?.effects || {};
+    const lootMult = (sb.relicMods?.lootMult || 1)
+      * (1 + (sb.factionMods?.lootBonus || 0))
+      * (lawEf.tributeMult || 1.0);
+    const twinRewardMult = lawEf.rewardMult || 1.0;
+    const creditReward = Math.round(Math.max(480, Math.round((node.tax || 120) * 5)) * lootMult);
+    const spiritReward = Math.round(Math.max(36, Math.round((node.spiritTax || 20) * 2.6 + s * 20)) * lootMult);
+    const sciReward = Math.round(Math.max(95, Math.round((node.sciTax || 45) * 3.6 + s * 58)) * lootMult * twinRewardMult);
     const mechReward = Math.max(2, Math.min(12, s * 2));
-    const voidReward = Math.max(1, Math.min(8, s - 1));
+    const voidReward = Math.max(1, Math.round(Math.min(8, s - 1) * twinRewardMult));
     const alloyReward = Math.max(4, s * 3);
 
     game.addItem?.('credits', creditReward);
@@ -2081,9 +2906,11 @@ export function endSpaceBattle(game, victory = false) {
     game.addItem?.('void_crystal', voidReward);
     game.addItem?.('alloy_plate', alloyReward);
 
-    // 记录星海大捷战绩（对接星海舰队司令成就统计）
+    // 记录星海大捷战绩（对接星海舰队司令成就与高维破界亲征胜绩检测）
     game.stats = game.stats || {};
     game.stats.spaceWins = (game.stats.spaceWins || 0) + 1;
+    game.stats.spaceWinsByScale = game.stats.spaceWinsByScale || {};
+    game.stats.spaceWinsByScale[s] = (game.stats.spaceWinsByScale[s] || 0) + 1;
     game.stats.ach = game.stats.ach || {};
     game.stats.ach.spaceWins = (game.stats.ach.spaceWins || 0) + 1;
 
@@ -2102,6 +2929,27 @@ export function endSpaceBattle(game, victory = false) {
 
     try {
       const cosmos = ensureCosmicState(game);
+      if (typeof CosmosMod.recordCosmicManualVictory === 'function') {
+        CosmosMod.recordCosmicManualVictory(game, s);
+      }
+      if (typeof CosmosMod.rollCosmicRelicChoices === 'function' && (!Array.isArray(cosmos.pendingRelicChoices) || cosmos.pendingRelicChoices.length === 0)) {
+        CosmosMod.rollCosmicRelicChoices(game, `击破【${node.name}】轨道泰坦母舰`);
+      }
+      if (Array.isArray(cosmos.pendingRelicChoices) && cosmos.pendingRelicChoices.length > 0) {
+        game.toast?.('✦ 诸天星核共鸣！已触发【宇宙遗物 · 三选一】赐福仪式！', 'good');
+        if (typeof game.ui?.openCosmicRelicModal === 'function') {
+          game.ui.openCosmicRelicModal();
+        } else if (typeof game.ui?.showCosmicRelicModal === 'function') {
+          game.ui.showCosmicRelicModal();
+        } else if (typeof game.ui?.checkPendingRelicChoices === 'function') {
+          game.ui.checkPendingRelicChoices();
+        }
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('lingshu:cosmic-relic-choices', {
+            detail: { choices: cosmos.pendingRelicChoices, scaleIndex: s, node },
+          }));
+        }
+      }
       if (s === cosmos.maxScale && canAscendScale(game, s).canAscend) {
         game.toast?.('🚀 已满足破界升维条件！打开【诸天星图】点击「🚀 破界升维」迈向更高宇宙！', 'good');
       }
@@ -2198,8 +3046,9 @@ export function updateSpaceBattle(game, rawDt = 0.016) {
   updateWormholes(game, sb, dt);
   updateEnemyFleet(game, sb, dt);
 
-  // 7. 更新巨型轨道戴森泰坦 Boss（6座可破坏炮塔、行星护盾、螺旋弹幕、绯红横扫死光）
+  // 7. 更新巨型轨道戴森泰坦 Boss（6座可破坏炮塔、行星护盾、螺旋弹幕、绯红横扫死光）及双子副泰坦
   updateBoss(game, sb, dt);
+  updateSubTitan(game, sb, dt);
 
   // 8. 更新炮弹、归航鱼雷、36柄巨型星辰飞剑
   updateProjectiles(game, sb, dt);
@@ -2297,28 +3146,59 @@ function updateFlagship(game, sb, dt) {
     f.shield = f.maxShield;
   }
 
-  // 技能冷却递减
+  // 技能冷却递减（严格读取 law.effects.cdMult 与天工超频矩阵遗物倍率）
+  const lawEf = sb.cosmicLaws?.effects || {};
+  const lawCdSpeed = (lawEf.cdMult && lawEf.cdMult > 0) ? (1 / lawEf.cdMult) : 1.0;
+  const cdRate = lawCdSpeed * (sb.relicMods?.cdSpeedMult || 1.0);
+  if (sb.doctrineSwitchCd > 0) sb.doctrineSwitchCd = Math.max(0, sb.doctrineSwitchCd - dt);
+  if (sb.doctrineBarOpen && sb.doctrineAutoFoldTimer > 0) {
+    sb.doctrineAutoFoldTimer -= dt;
+    if (sb.doctrineAutoFoldTimer <= 0) sb.doctrineBarOpen = false;
+  }
   if (f.fireCd > 0) f.fireCd -= dt;
-  if (f.dashCd > 0) f.dashCd = Math.max(0, f.dashCd - dt);
-  if (f.qCd > 0) f.qCd = Math.max(0, f.qCd - dt);
-  if (f.eCd > 0) f.eCd = Math.max(0, f.eCd - dt);
-  if (f.fCd > 0) f.fCd = Math.max(0, f.fCd - dt);
-  if (f.rCd > 0) f.rCd = Math.max(0, f.rCd - dt);
+  if (f.dashCd > 0) f.dashCd = Math.max(0, f.dashCd - dt * cdRate);
+  if (f.qCd > 0) f.qCd = Math.max(0, f.qCd - dt * cdRate);
+  if (f.eCd > 0) f.eCd = Math.max(0, f.eCd - dt * cdRate);
+  if (f.fCd > 0) f.fCd = Math.max(0, f.fCd - dt * cdRate);
+  if (f.rCd > 0) f.rCd = Math.max(0, f.rCd - dt * cdRate);
+  if (f.gCd > 0) f.gCd = Math.max(0, f.gCd - dt * cdRate);
   if (f.invuln > 0) f.invuln = Math.max(0, f.invuln - dt);
   if (f.overchargeTimer > 0) f.overchargeTimer = Math.max(0, f.overchargeTimer - dt);
+  if (f.vanguardBuff > 0) f.vanguardBuff = Math.max(0, f.vanguardBuff - dt);
   if (f.hitFlash > 0) f.hitFlash = Math.max(0, f.hitFlash - dt);
   if (f.shieldFlash > 0) f.shieldFlash = Math.max(0, f.shieldFlash - dt);
   if (sb.alphaStrikeBuff > 0) sb.alphaStrikeBuff = Math.max(0, sb.alphaStrikeBuff - dt);
   if (sb.alphaLockTimer > 0) sb.alphaLockTimer = Math.max(0, sb.alphaLockTimer - dt);
 
-  // 脱战 3.2 秒后护盾高速自动再生
+  // 灵脉丰饶印遗物：持续旗舰舰体纳米再生
+  if (sb.relicMods?.hullRegenRate > 0 && f.hp > 0 && f.hp < f.maxHp) {
+    f.hp = Math.min(f.maxHp, f.hp + f.maxHp * sb.relicMods.hullRegenRate * dt);
+  }
+
+  // 脱战 3.2 秒后护盾高速自动再生（融合遗物、军械改造与 law.effects.shieldRegenMult）
   if (f.shieldRegenDelay > 0) {
     f.shieldRegenDelay -= dt;
   } else if (f.shield < f.maxShield) {
-    f.shield = Math.min(f.maxShield, f.shield + f.maxShield * 0.14 * dt);
+    const shRegenMult = (sb.relicMods?.shieldRegenMult || 1)
+      * (1 + (sb.factionMods?.shieldRegenBonus || 0))
+      * (lawEf.shieldRegenMult || 1.0);
+    f.shield = Math.min(f.maxShield, f.shield + f.maxShield * 0.14 * shRegenMult * dt);
   }
 
-  // 360° 零重力牛顿惯性推进
+  // 【黑洞引力井】宇宙法则：泰坦产生温和引力牵引
+  if (sb.cosmicLaws?.flags?.gravity_well && sb.boss && sb.boss.hp > 0) {
+    const gdx = sb.boss.x - f.x;
+    const gdy = sb.boss.y - f.y;
+    const gd = Math.hypot(gdx, gdy);
+    if (gd > 150 && gd < 1400) {
+      f.vx += (gdx / gd) * 145 * dt;
+      f.vy += (gdy / gd) * 145 * dt;
+    }
+  }
+
+  // 360° 零重力牛顿惯性推进（御剑突袭机动 +30%，并严格叠加 law.effects.speedMult）
+  const mobMult = (sb.doctrine === 'sword_vanguard' ? 1.30 : 1.0)
+    * (lawEf.speedMult || 1.0);
   const k = game?.keys || {};
   let ax = 0, ay = 0;
   if (k['KeyW'] || k['ArrowUp']) ay -= 1;
@@ -2328,7 +3208,7 @@ function updateFlagship(game, sb, dt) {
   const thrusting = ax !== 0 || ay !== 0;
   if (thrusting) {
     const inv = 1 / Math.hypot(ax, ay);
-    const accel = f.starBeam.state === 'firing' ? 560 : 940;
+    const accel = (f.starBeam.state === 'firing' ? 560 : 940) * mobMult;
     f.vx += ax * inv * accel * dt;
     f.vy += ay * inv * accel * dt;
   }
@@ -2337,7 +3217,7 @@ function updateFlagship(game, sb, dt) {
   const damp = Math.exp(-2.65 * dt);
   f.vx *= damp;
   f.vy *= damp;
-  const maxSpd = f.starBeam.state === 'firing' ? 240 : 380;
+  const maxSpd = (f.starBeam.state === 'firing' ? 240 : 380) * mobMult;
   const curSpd = Math.hypot(f.vx, f.vy);
   if (curSpd > maxSpd) {
     f.vx = (f.vx / curSpd) * maxSpd;
@@ -2397,7 +3277,13 @@ function fireFlagshipSalvo(game, sb) {
 
   const cos = Math.cos(f.angle), sin = Math.sin(f.angle);
   const pxSide = -sin, pySide = cos;
-  const boltDmg = Math.round(44 * sb.dmgScale);
+  const bossDist = Math.hypot((sb.boss?.x || f.x) - f.x, (sb.boss?.y || f.y) - f.y);
+  const vanguardMult = sb.doctrine === 'sword_vanguard'
+    ? (1 + (f.vanguardBuff > 0 ? 0.42 : 0) + (bossDist < 460 ? 0.22 : 0))
+    : 1.0;
+  const siegeRailMult = sb.doctrine === 'siege_artillery' ? 1.20 : 1.0;
+  const boltDmg = Math.round(44 * sb.dmgScale * vanguardMult * siegeRailMult);
+  const boltCol = sb.doctrine === 'siege_artillery' ? '#fde047' : (f.vanguardBuff > 0 ? '#e879f9' : '#38f9d7');
 
   // 左右舷双联磁轨青冥炮弹
   for (const sgn of [-1, 1]) {
@@ -2408,6 +3294,7 @@ function fireFlagshipSalvo(game, sb) {
     sb.projectiles.push({
       team: 'ally',
       kind: 'railgun',
+      fromFlagship: true,
       x: mx,
       y: my,
       vx: Math.cos(a) * 980,
@@ -2415,25 +3302,30 @@ function fireFlagshipSalvo(game, sb) {
       angle: a,
       dmg: boltDmg,
       life: 1.45,
-      col: '#38f9d7',
+      col: boltCol,
       r: 4,
     });
   }
 
-  // 每 4 轮额外放出一对青冥归航飞剑
-  if (f.shotCounter % 4 === 0) {
+  // 每 4 轮（御剑突袭每 3 轮）额外放出一对青冥归航飞剑
+  const swordEvery = sb.doctrine === 'sword_vanguard' ? 3 : 4;
+  if (f.shotCounter % swordEvery === 0) {
+    const swBoltDmg = Math.round(
+      58 * sb.dmgScale * vanguardMult * (sb.relicMods?.swordDmgMult || 1) * (sb.factionMods?.meleeMult || 1)
+    );
     for (const sgn of [-1, 1]) {
       const a = f.angle + 0.38 * sgn;
       sb.projectiles.push({
         team: 'ally',
         kind: 'sword_bolt',
+        fromFlagship: true,
         x: f.x + cos * 12 + pxSide * 14 * sgn,
         y: f.y + sin * 12 + pySide * 14 * sgn,
         vx: Math.cos(a) * 520,
         vy: Math.sin(a) * 520,
         angle: a,
         spd: 680,
-        dmg: Math.round(58 * sb.dmgScale),
+        dmg: swBoltDmg,
         life: 2.3,
         homing: true,
         col: '#fde047',
@@ -2501,7 +3393,13 @@ function updateStarBeam(game, sb, dt) {
     beam.tickAcc += dt;
     if (beam.tickAcc >= 0.065) {
       beam.tickAcc = 0;
-      const tickDmg = Math.round(138 * sb.dmgScale);
+      const tickDmg = Math.round(
+        138 * sb.dmgScale
+          * (1 + (sb.factorySupply?.penBonus || 0))
+          * (sb.relicMods?.beamDmgMult || 1)
+          * (sb.factionMods?.siegeMult || 1)
+          * (sb.cosmicLaws?.effects?.heavyDmgMult || 1)
+      );
 
       // 瞬间蒸发沿途敌方截击机/护卫舰/巡洋舰
       for (let i = sb.enemies.length - 1; i >= 0; i--) {
@@ -2510,6 +3408,15 @@ function updateStarBeam(game, sb, dt) {
         if (pointToSegmentDistSq(en.x, en.y, muzzleX, muzzleY, x2, y2) <= hitR * hitR) {
           damageEnemyShip(game, sb, en, Math.round(tickDmg * 1.4), '#fde047');
           spawnBurstParticles(sb, en.x, en.y, ['#fde047', '#38f9d7', '#ffffff'], 5, 160);
+        }
+      }
+
+      // 轰击双子护卫副泰坦
+      if (sb.subTitan && sb.subTitan.hp > 0) {
+        const st = sb.subTitan;
+        const stHitR = halfWidth + (st.shield > 1 ? st.shieldRadius : st.radius);
+        if (pointToSegmentDistSq(st.x, st.y, muzzleX, muzzleY, x2, y2) <= stHitR * stHitR) {
+          damageSubTitan(game, sb, tickDmg, '#fde047');
         }
       }
 
@@ -2545,15 +3452,16 @@ function updateAlliedFleet(game, sb, dt) {
   const f = sb.flagship;
   const boss = sb.boss;
 
-  // 若战损过半，每 11 秒从我方母港曲率跃迁增援 3 艘战舰，维持史诗舰队规模
+  // 若战损过半，周期从我方母港曲率跃迁增援战舰（航母蜂群更快且增派截击机群！）
   sb.reinforceCd -= dt;
-  if (sb.reinforceCd <= 0 && sb.allies.length < Math.max(12, Math.floor(sb.desiredAllies * 0.65))) {
-    sb.reinforceCd = 10.5;
-    const kinds = ['interceptor', 'frigate', 'cruiser'];
-    for (let i = 0; i < 3; i++) {
+  const isSwarm = sb.doctrine === 'carrier_swarm';
+  if (sb.reinforceCd <= 0 && sb.allies.length < Math.max(12, Math.floor(sb.desiredAllies * 0.68))) {
+    sb.reinforceCd = isSwarm ? 7.5 : 10.5;
+    const kinds = isSwarm ? ['interceptor', 'interceptor', 'interceptor', 'frigate'] : ['interceptor', 'frigate', 'cruiser'];
+    for (let i = 0; i < kinds.length; i++) {
       const rx = clamp(f.x - 190 + (Math.random() - 0.5) * 140, 100, ARENA_W - 100);
       const ry = clamp(f.y + (Math.random() - 0.5) * 260, 100, ARENA_H - 100);
-      sb.allies.push(createAlliedShip(sb, kinds[i % kinds.length], rx, ry, sb.allies.length + i));
+      sb.allies.push(createAlliedShip(sb, kinds[i], rx, ry, sb.allies.length + i));
       spawnShockwave(sb, rx, ry, 8, 52, '#38f9d7', 0.35, 2);
     }
   }
@@ -2581,8 +3489,10 @@ function updateAlliedFleet(game, sb, dt) {
       }
     }
 
-    // 突击阵型下，战列舰与驱逐舰优先锁定敌方炮塔或泰坦主体
-    if (boss.hp > 0 && (!target || (sb.fleetOrder === 'assault' && (ship.kind === 'cruiser' || ship.kind === 'frigate' || bestScore > 460)))) {
+    // 突击阵型下，战列舰与驱逐舰优先锁定副泰坦/敌方炮塔/泰坦主体
+    if (sb.subTitan && sb.subTitan.hp > 0 && (!target || (sb.fleetOrder === 'assault' && bestScore > 340))) {
+      target = sb.subTitan;
+    } else if (boss.hp > 0 && (!target || (sb.fleetOrder === 'assault' && (ship.kind === 'cruiser' || ship.kind === 'frigate' || bestScore > 460)))) {
       const liveSpire = boss.spires.find((sp) => sp.hp > 0);
       target = liveSpire || boss;
     }
@@ -2629,8 +3539,9 @@ function updateAlliedFleet(game, sb, dt) {
       });
     }
 
-    // 友舰自动开火
-    const rateMult = sb.alphaStrikeBuff > 0 ? 1.5 : 1.0;
+    // 友舰自动开火（融合航母蜂群双发连射、重炮破盾三联鱼雷与天工超频遗物）
+    const swarmBonus = (sb.doctrine === 'carrier_swarm' && (ship.kind === 'interceptor' || ship.kind === 'qilin_wing')) ? 1.25 : 1.0;
+    const rateMult = (sb.alphaStrikeBuff > 0 ? 1.5 : 1.0) * swarmBonus * (sb.relicMods?.allyFireRateMult || 1.0);
     ship.fireCd -= dt * rateMult;
     if (ship.fireCd <= 0 && target) {
       const dist = Math.hypot(target.x - ship.x, target.y - ship.y);
@@ -2639,12 +3550,24 @@ function updateAlliedFleet(game, sb, dt) {
         const aim = Math.atan2(target.y - ship.y, target.x - ship.x);
 
         if (ship.kind === 'interceptor') {
-          sb.projectiles.push({
-            team: 'ally', kind: 'sword_laser',
-            x: ship.x + Math.cos(aim) * 10, y: ship.y + Math.sin(aim) * 10,
-            vx: Math.cos(aim) * 760, vy: Math.sin(aim) * 760,
-            angle: aim, dmg: ship.dmg, life: 1.2, col: '#5eead4', r: 3,
-          });
+          if (sb.doctrine === 'carrier_swarm') {
+            for (const spread of [-0.07, 0.07]) {
+              const a = aim + spread;
+              sb.projectiles.push({
+                team: 'ally', kind: 'sword_laser',
+                x: ship.x + Math.cos(a) * 10, y: ship.y + Math.sin(a) * 10,
+                vx: Math.cos(a) * 780, vy: Math.sin(a) * 780,
+                angle: a, dmg: Math.round(ship.dmg * 0.72), life: 1.2, col: '#5eead4', r: 3,
+              });
+            }
+          } else {
+            sb.projectiles.push({
+              team: 'ally', kind: 'sword_laser',
+              x: ship.x + Math.cos(aim) * 10, y: ship.y + Math.sin(aim) * 10,
+              vx: Math.cos(aim) * 760, vy: Math.sin(aim) * 760,
+              angle: aim, dmg: ship.dmg, life: 1.2, col: '#5eead4', r: 3,
+            });
+          }
         } else if (ship.kind === 'frigate') {
           const sx = -Math.sin(aim) * 6, sy = Math.cos(aim) * 6;
           for (const sgn of [-1, 1]) {
@@ -2657,13 +3580,15 @@ function updateAlliedFleet(game, sb, dt) {
             });
           }
         } else if (ship.kind === 'cruiser') {
-          for (const sgn of [-1, 1]) {
-            const a = aim + 0.24 * sgn;
+          const spreads = sb.doctrine === 'siege_artillery' ? [-0.28, 0, 0.28] : [-0.24, 0.24];
+          const heavyMult = sb.cosmicLaws?.effects?.heavyDmgMult || 1;
+          for (const spA of spreads) {
+            const a = aim + spA;
             sb.projectiles.push({
               team: 'ally', kind: 'torpedo',
               x: ship.x + Math.cos(a) * 14, y: ship.y + Math.sin(a) * 14,
               vx: Math.cos(a) * 320, vy: Math.sin(a) * 320,
-              angle: a, spd: 460, dmg: ship.dmg, life: 3.4, homing: true, col: '#f59e0b', r: 4.5,
+              angle: a, spd: 460, dmg: Math.round(ship.dmg * heavyMult), life: 3.4, homing: true, col: '#f59e0b', r: 4.5,
             });
           }
         } else if (ship.kind === 'qilin_wing') {
@@ -2686,19 +3611,33 @@ function updateWormholes(game, sb, dt) {
   for (let i = sb.wormholes.length - 1; i >= 0; i--) {
     const wh = sb.wormholes[i];
     wh.timer -= dt;
-    wh.rot += dt * 4.2;
+    wh.rot += dt * (wh.team === 'ally' ? -5.4 : 4.2);
     if (wh.timer <= 0 && !wh.spawned) {
       wh.spawned = true;
-      const cap = 24;
-      for (let k = 0; k < wh.wave.length && sb.enemies.length < cap; k++) {
-        const a = (k / wh.wave.length) * TWO_PI;
-        sb.enemies.push(createEnemyShip(sb, wh.wave[k], wh.x + Math.cos(a) * 36, wh.y + Math.sin(a) * 36));
+      if (wh.team === 'ally') {
+        const cap = 56;
+        for (let k = 0; k < wh.wave.length && sb.allies.length < cap; k++) {
+          const a = (k / Math.max(1, wh.wave.length)) * TWO_PI;
+          sb.allies.push(createAlliedShip(sb, wh.wave[k], wh.x + Math.cos(a) * 44, wh.y + Math.sin(a) * 44, sb.allies.length + k, !!wh.elite));
+        }
+        spawnShockwave(sb, wh.x, wh.y, 16, 150, '#38bdf8', 0.45, 5);
+        spawnShockwave(sb, wh.x, wh.y, 12, 115, '#fde047', 0.38, 3);
+        spawnBurstParticles(sb, wh.x, wh.y, ['#38bdf8', '#fde047', '#38f9d7', '#ffffff'], 28, 220);
+      } else {
+        const cap = sb.cosmicLaws?.flags?.wormhole_ambush ? 28 : 24;
+        for (let k = 0; k < wh.wave.length && sb.enemies.length < cap; k++) {
+          const a = (k / wh.wave.length) * TWO_PI;
+          const en = createEnemyShip(sb, wh.wave[k], wh.x + Math.cos(a) * 36, wh.y + Math.sin(a) * 36);
+          en.fromWormhole = true;
+          sb.enemies.push(en);
+        }
+        spawnShockwave(sb, wh.x, wh.y, 14, 110, '#c084fc', 0.45, 4);
+        spawnBurstParticles(sb, wh.x, wh.y, ['#c084fc', '#f43f5e', '#ffffff'], 18, 180);
+        playSfxThrottled(game, sb, 'magic', 0.1);
       }
-      spawnShockwave(sb, wh.x, wh.y, 14, 110, '#c084fc', 0.45, 4);
-      spawnBurstParticles(sb, wh.x, wh.y, ['#c084fc', '#f43f5e', '#ffffff'], 18, 180);
-      playSfxThrottled(game, sb, 'magic', 0.1);
     }
-    if (wh.timer <= -0.45) {
+    const linger = wh.team === 'ally' ? -0.9 : -0.45;
+    if (wh.timer <= linger) {
       sb.wormholes.splice(i, 1);
     }
   }
@@ -2889,25 +3828,31 @@ function updateBoss(game, sb, dt) {
     playSfxThrottled(game, sb, 'magic', 0.25, { volume: 0.55 });
   }
 
-  // 周期性开启空间跃迁虫洞召唤敌方护航编队
-  boss.wormholeCd -= dt;
-  if (boss.wormholeCd <= 0 && sb.enemies.length < 18 && sb.wormholes.length < 2) {
+  // 周期性开启空间跃迁虫洞召唤敌方护航编队（严格读取 law.effects.wormholeRateMult）
+  const whRateMult = sb.cosmicLaws?.effects?.wormholeRateMult || 1.0;
+  const ambushLaw = whRateMult > 1.01 || !!sb.cosmicLaws?.flags?.wormhole_ambush;
+  boss.wormholeCd -= dt * whRateMult;
+  const maxEnemyWh = ambushLaw ? 3 : 2;
+  const activeEnemyWh = sb.wormholes.filter((w) => w.team !== 'ally').length;
+  if (boss.wormholeCd <= 0 && sb.enemies.length < (ambushLaw ? 24 : 18) && activeEnemyWh < maxEnemyWh) {
     boss.wormholeCd = boss.phase >= 2 ? 13.5 : 17.5;
     const side = Math.random() > 0.5 ? 1 : -1;
-    const wx = clamp(boss.x + (Math.random() - 0.5) * 420, 260, ARENA_W - 260);
-    const wy = clamp(boss.y + side * (260 + Math.random() * 140), 220, ARENA_H - 220);
+    const anchorX = ambushLaw ? lerp(boss.x, f.x, 0.48) : boss.x;
+    const wx = clamp(anchorX + (Math.random() - 0.5) * 420, 260, ARENA_W - 260);
+    const wy = clamp(boss.y + side * (250 + Math.random() * 140), 220, ARENA_H - 220);
     sb.wormholes.push({
+      team: 'enemy',
       x: wx,
       y: wy,
-      timer: 1.8,
-      maxTimer: 1.8,
+      timer: ambushLaw ? 1.35 : 1.8,
+      maxTimer: ambushLaw ? 1.35 : 1.8,
       rot: 0,
       spawned: false,
       wave: boss.phase >= 2
         ? ['fighter', 'fighter', 'corvette', 'cruiser']
         : ['fighter', 'fighter', 'fighter', 'corvette'],
     });
-    spawnFloatText(sb, wx, wy - 44, '🌀 空间跃迁虫洞开启！', '#c084fc', 1.4);
+    spawnFloatText(sb, wx, wy - 44, ambushLaw ? '🌀 虫洞伏击！敌方侧翼奇袭！' : '🌀 空间跃迁虫洞开启！', '#c084fc', 1.4);
     playSfxThrottled(game, sb, 'warn', 0.25);
   }
 
@@ -2979,6 +3924,118 @@ function updateBoss(game, sb, dt) {
   }
 }
 
+// 【双子泰坦】法则护卫副泰坦逻辑
+function updateSubTitan(game, sb, dt) {
+  const st = sb.subTitan;
+  const boss = sb.boss;
+  const f = sb.flagship;
+  if (!st || st.hp <= 0 || !boss || boss.hp <= 0) return;
+
+  if (st.hitFlash > 0) st.hitFlash = Math.max(0, st.hitFlash - dt);
+  if (st.shieldFlash > 0) st.shieldFlash = Math.max(0, st.shieldFlash - dt);
+
+  st.orbitAngle += dt * 0.42;
+  st.rot -= dt * 0.28;
+  const tx = boss.x + Math.cos(st.orbitAngle) * 235;
+  const ty = boss.y + Math.sin(st.orbitAngle) * 215;
+  st.x = lerp(st.x, clamp(tx, 180, ARENA_W - 180), dt * 1.8);
+  st.y = lerp(st.y, clamp(ty, 180, ARENA_H - 180), dt * 1.8);
+
+  if (st.shield > 0 && st.shield < st.maxShield) {
+    st.shield = Math.min(st.maxShield, st.shield + st.maxShield * 0.015 * dt);
+  }
+
+  for (const sp of st.spires) {
+    const wa = sp.baseAngle + st.rot;
+    sp.x = st.x + Math.cos(wa) * 36;
+    sp.y = st.y + Math.sin(wa) * 36;
+    if (sp.hp <= 0) continue;
+    sp.aimAngle = Math.atan2(f.y - sp.y, f.x - sp.x);
+    sp.fireCd -= dt;
+    if (sp.fireCd <= 0) {
+      sp.fireCd = 2.6 + Math.random() * 0.8;
+      if (Math.hypot(f.x - sp.x, f.y - sp.y) < 1250) {
+        const dmg = Math.round(24 * (1 + (sb.scaleIndex - 2) * 0.22));
+        for (const spread of [-0.11, 0.11]) {
+          const a = sp.aimAngle + spread;
+          sb.projectiles.push({
+            team: 'enemy', kind: 'e_orb',
+            x: sp.x + Math.cos(a) * 10, y: sp.y + Math.sin(a) * 10,
+            vx: Math.cos(a) * 320, vy: Math.sin(a) * 320,
+            angle: a, dmg, life: 3.1, col: '#e879f9', r: 4.5,
+          });
+        }
+      }
+    }
+  }
+
+  st.ringCd -= dt;
+  if (st.ringCd <= 0) {
+    st.ringCd = 5.4;
+    const count = 10;
+    const dmg = Math.round(22 * (1 + (sb.scaleIndex - 2) * 0.2));
+    for (let i = 0; i < count; i++) {
+      const a = st.rot + (i / count) * TWO_PI;
+      sb.projectiles.push({
+        team: 'enemy', kind: 'e_ring',
+        x: st.x + Math.cos(a) * 42, y: st.y + Math.sin(a) * 42,
+        vx: Math.cos(a) * 235, vy: Math.sin(a) * 235,
+        angle: a, dmg, life: 3.8, col: '#fbbf24', r: 4.5,
+      });
+    }
+  }
+}
+
+function damageSubTitan(game, sb, rawDmg, col = '#fde047') {
+  const st = sb.subTitan;
+  if (!st || st.hp <= 0) return;
+  const siegeMult = (sb.doctrine === 'siege_artillery' ? 1.40 : 1.0) * (sb.factionMods?.siegeMult || 1.0);
+  if (st.shield > 1) {
+    const shDmg = Math.round(rawDmg * siegeMult);
+    st.shield = Math.max(0, st.shield - shDmg);
+    st.shieldFlash = 0.45;
+    if (st.shield <= 0) {
+      spawnShockwave(sb, st.x, st.y, 44, 150, '#38bdf8', 0.42, 4);
+      spawnFloatText(sb, st.x, st.y - 54, '💠 副泰坦护盾击碎！', '#67e8f9', 1.2);
+    }
+    return;
+  }
+  const dmg = Math.round(rawDmg * (sb.factionMods?.siegeMult || 1.0));
+  st.hp -= dmg;
+  st.hitFlash = 0.16;
+  applyFactionLifesteal(sb, dmg);
+  if (st.hp <= 0) {
+    st.hp = 0;
+    for (const sp of st.spires) sp.hp = 0;
+    sb.screenShake = Math.max(sb.screenShake, 11);
+    spawnShockwave(sb, st.x, st.y, 20, 320, '#fde047', 0.72, 7);
+    spawnShockwave(sb, st.x, st.y, 14, 240, '#c084fc', 0.58, 5);
+    spawnBurstParticles(sb, st.x, st.y, ['#fde047', '#c084fc', '#f43f5e', '#ffffff'], 46, 310);
+    spawnShipDebris(sb, st.x, st.y, 26, '#fde047');
+    // 副泰坦陨落引发连锁震荡：直接崩解主泰坦护盾并重创 12% 舰体！
+    if (sb.boss && sb.boss.hp > 0) {
+      const chainDmg = Math.round(sb.boss.maxHp * 0.12);
+      sb.boss.shield = 0;
+      sb.boss.shieldBrokenTimer = Math.max(sb.boss.shieldBrokenTimer, 12.0);
+      sb.boss.hp = Math.max(1, sb.boss.hp - chainDmg);
+      sb.boss.hitFlash = 0.35;
+      spawnFloatText(sb, st.x, st.y - 60, `💥 护卫副泰坦击毁！连锁重创主泰坦 -${chainDmg}`, '#fde047', 1.8);
+    }
+    playSpaceSfx(game, sb, 'supernova', 'orbital', 0.05);
+  } else if (Math.random() < 0.25) {
+    spawnFloatText(sb, st.x, st.y - 34, `-${dmg}`, col, 0.7);
+  }
+}
+
+function applyFactionLifesteal(sb, dmgDealt) {
+  const ls = sb.factionMods?.lifesteal || 0;
+  const f = sb.flagship;
+  if (ls <= 0 || !f || f.hp <= 0) return;
+  const heal = Math.min(Math.round(f.maxHp * 0.025), Math.max(1, Math.round(dmgDealt * ls * 0.22)));
+  f.hp = Math.min(f.maxHp, f.hp + heal);
+  f.shield = Math.min(f.maxShield, f.shield + Math.round(heal * 0.6));
+}
+
 // ============================================================================
 //  弹幕、归航鱼雷与 36 柄星辰飞剑碰撞结算
 // ============================================================================
@@ -3046,6 +4103,15 @@ function updateProjectiles(game, sb, dt) {
           damageEnemyShip(game, sb, en, p.dmg, p.col);
           hit = true;
           break;
+        }
+      }
+      // 命中双子护卫副泰坦
+      if (!hit && sb.subTitan && sb.subTitan.hp > 0) {
+        const st = sb.subTitan;
+        const stR = p.r + (st.shield > 1 ? st.shieldRadius : st.radius);
+        if (distSq(p.x, p.y, st.x, st.y) <= stR * stR) {
+          damageSubTitan(game, sb, p.dmg, p.col);
+          hit = true;
         }
       }
       // 命中泰坦轨道炮塔（仅在炮塔存活时优先命中）
@@ -3156,6 +4222,17 @@ function updateCelestialSwords(game, sb, dt) {
       }
     }
 
+    if (sw.pierce > 0 && sb.subTitan && sb.subTitan.hp > 0 && !sw.hitIds.has(sb.subTitan)) {
+      const st = sb.subTitan;
+      const stR = st.shield > 1 ? st.shieldRadius : st.radius;
+      if (distSq(sw.x, sw.y, st.x, st.y) <= (stR + 14) ** 2) {
+        sw.hitIds.add(st);
+        damageSubTitan(game, sb, sw.dmg, '#e879f9');
+        spawnShockwave(sb, sw.x, sw.y, 6, 42, '#c084fc', 0.25, 2);
+        sw.pierce--;
+      }
+    }
+
     if (sw.pierce > 0 && boss.hp > 0) {
       for (const sp of boss.spires) {
         if (sp.hp <= 0 || sw.hitIds.has(sp)) continue;
@@ -3198,6 +4275,7 @@ function damageFlagship(game, sb, rawDmg) {
   }
 
   let dmg = rawDmg;
+  if (sb.factionMods?.dmgReduction > 0) dmg = Math.round(dmg * (1 - sb.factionMods.dmgReduction));
   if (f.overchargeTimer > 0) dmg = Math.round(dmg * 0.45);
   f.shieldRegenDelay = 3.2;
 
@@ -3260,6 +4338,17 @@ function damageEnemyShip(game, sb, en, dmg, col = '#fde047') {
     spawnShipDebris(sb, en.x, en.y, big ? 9 : 4, sb.theme.enemyAccent);
     spawnShockwave(sb, en.x, en.y, 8, big ? 86 : 46, sb.theme.enemyAccent, 0.34, big ? 4 : 2);
     if (big) sb.screenShake = Math.max(sb.screenShake, 5);
+    // 【虫洞伏击】法则：击杀虫洞增援敌舰返还 4% 旗舰护盾；军械改造击杀回盾
+    if (sb.flagship) {
+      let killSh = 0;
+      if (sb.cosmicLaws?.flags?.wormhole_ambush && en.fromWormhole) killSh += Math.round(sb.flagship.maxShield * 0.04);
+      if (sb.factionMods?.spaceKillShield > 0) killSh += Math.round(sb.flagship.maxShield * sb.factionMods.spaceKillShield);
+      if (killSh > 0) {
+        sb.flagship.shield = Math.min(sb.flagship.maxShield, sb.flagship.shield + killSh);
+        sb.flagship.shieldFlash = Math.max(sb.flagship.shieldFlash, 0.35);
+      }
+    }
+    applyFactionLifesteal(sb, en.maxHp * 0.15);
     playSfxThrottled(game, sb, 'hit', 0.08, { volume: big ? 0.8 : 0.45 });
   } else if (Math.random() < 0.25) {
     spawnFloatText(sb, en.x, en.y - 14, `-${dmg}`, col, 0.65);
@@ -3269,13 +4358,18 @@ function damageEnemyShip(game, sb, en, dmg, col = '#fde047') {
 function damageBossSpire(game, sb, sp, dmg, col = '#fde047') {
   if (sp.hp <= 0) return;
   const boss = sb.boss;
-  // 若泰坦行星护盾仍在，炮塔只承受 65% 穿透伤害，同时分流削弱行星护盾
-  let actual = dmg;
+  // 重炮破盾流派（塔尖伤害 +40%）+ 势力破城军械改造 + 工厂虚空结晶破甲
+  const spireBonus = (sb.doctrine === 'siege_artillery' ? 1.40 : 1.0)
+    * (sb.factionMods?.siegeMult || 1.0)
+    * (1 + (sb.factorySupply?.penBonus || 0) * 0.5);
+  const boosted = Math.round(dmg * spireBonus);
+  // 若泰坦行星护盾仍在，炮塔只承受 68% 穿透伤害，同时分流削弱行星护盾
+  let actual = boosted;
   if (boss.shield > 1) {
-    const shHit = Math.round(dmg * 0.45);
+    const shHit = Math.round(boosted * 0.45);
     boss.shield = Math.max(0, boss.shield - shHit);
     boss.shieldFlash = 0.35;
-    actual = Math.round(dmg * 0.68);
+    actual = Math.round(boosted * 0.68);
   }
   sp.hp -= actual;
   sp.hitFlash = 0.16;
@@ -3303,12 +4397,17 @@ function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false
   if (!boss || boss.hp <= 0 || sb.victorySeq) return;
 
   if (boss.shield > 1) {
-    boss.shield -= dmg;
+    // 重炮破盾流派破盾伤害 +40% + 势力破城改造 + 工厂虚空结晶破甲
+    const shMult = (sb.doctrine === 'siege_artillery' ? 1.40 : 1.0)
+      * (sb.factionMods?.siegeMult || 1.0)
+      * (1 + (sb.factorySupply?.penBonus || 0) * 0.5);
+    const shDmg = Math.round(dmg * shMult);
+    boss.shield -= shDmg;
     boss.shieldFlash = Math.min(1.0, boss.shieldFlash + 0.38);
     boss.shieldHitAngle = impactAngle;
     if (isHeavy) playSpaceSfx(game, sb, 'shield_hit', 'hit', 0.12, { volume: 0.55 });
     if (isHeavy || Math.random() < 0.24) {
-      spawnFloatText(sb, boss.x + Math.cos(impactAngle) * 76, boss.y + Math.sin(impactAngle) * 76, `🛡️-${dmg}`, '#67e8f9', 0.72);
+      spawnFloatText(sb, boss.x + Math.cos(impactAngle) * 76, boss.y + Math.sin(impactAngle) * 76, `🛡️-${shDmg}`, '#67e8f9', 0.72);
     }
     if (boss.shield <= 0) {
       boss.shield = 0;
@@ -3336,10 +4435,12 @@ function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false
     return;
   }
 
-  boss.hp -= dmg;
+  const coreDmg = Math.round(dmg * (sb.factionMods?.siegeMult || 1.0) * (1 + (sb.factorySupply?.penBonus || 0) * 0.35));
+  boss.hp -= coreDmg;
   boss.hitFlash = 0.14;
+  if (isHeavy) applyFactionLifesteal(sb, coreDmg);
   if (isHeavy || Math.random() < 0.28) {
-    spawnFloatText(sb, boss.x + (Math.random() - 0.5) * 60, boss.y - 40 + (Math.random() - 0.5) * 35, `-${dmg}`, col, 0.8);
+    spawnFloatText(sb, boss.x + (Math.random() - 0.5) * 60, boss.y - 40 + (Math.random() - 0.5) * 35, `-${coreDmg}`, col, 0.8);
   }
   if (isHeavy) playSfxThrottled(game, sb, 'hit', 0.09, { volume: 0.75 });
 
@@ -3575,7 +4676,8 @@ export function renderSpaceBattle(ctx, canvas, game) {
   // 9. 敌方护航星舰
   renderEnemyFleet(ctx, sb);
 
-  // 10. 巨型 140×140 轨道戴森泰坦 Boss + 6座轨道炮塔 + 双层行星能量护盾 + 绯红死光
+  // 10. 巨型 140×140 轨道戴森泰坦 Boss + 双子护卫副泰坦 + 6座轨道炮塔 + 双层行星能量护盾 + 绯红死光
+  renderSubTitan(ctx, sb);
   renderBoss(ctx, sb);
 
   // 11. 玩家旗舰「太初仙舟战列旗舰」 + 旋转轨道护盾 + Q键太初歼星主炮
@@ -3715,30 +4817,37 @@ function renderArenaBoundary(ctx, sb) {
 
 function renderWormholes(ctx, sb) {
   for (const wh of sb.wormholes) {
-    const prog = 1 - clamp(wh.timer / wh.maxTimer, -0.3, 1);
-    const r = 18 + Math.sin(clamp(prog, 0, 1) * Math.PI * 0.85) * 44;
+    const isAlly = wh.team === 'ally';
+    const prog = 1 - clamp(wh.timer / Math.max(0.1, wh.maxTimer), -0.8, 1);
+    const r = isAlly
+      ? (22 + Math.sin(clamp(prog, 0, 1) * Math.PI * 0.85) * 52)
+      : (18 + Math.sin(clamp(prog, 0, 1) * Math.PI * 0.85) * 44);
     ctx.save();
     ctx.translate(Math.round(wh.x), Math.round(wh.y));
     ctx.rotate(wh.rot);
-    // 漩涡外环
-    ctx.strokeStyle = '#c084fc';
-    ctx.lineWidth = 4;
+    // 漩涡外环（友军蓝金跃迁门 vs 敌军紫红虚空虫洞）
+    ctx.strokeStyle = isAlly ? '#38bdf8' : '#c084fc';
+    ctx.lineWidth = isAlly ? 5 : 4;
     ctx.beginPath();
     ctx.arc(0, 0, Math.max(4, r), 0, TWO_PI);
     ctx.stroke();
 
-    ctx.strokeStyle = '#f43f5e';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = isAlly ? '#fde047' : '#f43f5e';
+    ctx.lineWidth = isAlly ? 3 : 2;
     for (let k = 0; k < 4; k++) {
       const a0 = k * Math.PI * 0.5;
       ctx.beginPath();
-      ctx.arc(0, 0, Math.max(2, r * 0.68), a0, a0 + 0.9);
+      ctx.arc(0, 0, Math.max(2, r * 0.68), a0, a0 + 0.95);
       ctx.stroke();
     }
-    ctx.fillStyle = '#090314';
+    ctx.fillStyle = isAlly ? 'rgba(56, 189, 248, 0.35)' : '#090314';
     ctx.beginPath();
     ctx.arc(0, 0, Math.max(2, r * 0.45), 0, TWO_PI);
     ctx.fill();
+    if (isAlly) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-3, -3, 6, 6);
+    }
     ctx.restore();
   }
 }
@@ -3813,12 +4922,18 @@ function renderAlliedFleet(ctx, sb) {
     ctx.fillStyle = ship.kind === 'qilin_wing' ? '#fde047' : '#38f9d7';
     ctx.fillRect(-spr.width * 0.55 - flame, -2, flame + 2, 4);
 
-    // 全舰齐射金色过载光环
+    // 全舰齐射金色过载光环 或 工厂增援精英舰蓝金光环
     if (ship.alphaFlash > 0) {
       ctx.strokeStyle = `rgba(253, 224, 71, ${clamp(ship.alphaFlash, 0, 1).toFixed(2)})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(0, 0, ship.radius + 7, 0, TWO_PI);
+      ctx.stroke();
+    } else if (ship.elite) {
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, ship.radius + 5, 0, TWO_PI);
       ctx.stroke();
     }
 
@@ -3872,6 +4987,61 @@ function renderEnemyFleet(ctx, sb) {
       ctx.fillRect(Math.round(en.x - bw * 0.5), Math.round(en.y - en.radius - 8), Math.round(bw * clamp(en.hp / en.maxHp, 0, 1)), 3);
     }
   }
+}
+
+function renderSubTitan(ctx, sb) {
+  const st = sb.subTitan;
+  if (!st || st.hp <= 0) return;
+  const hull = SPRITE_CACHE.bosses[sb.theme.idx];
+  const spireSpr = SPRITE_CACHE.spires[sb.theme.idx];
+
+  ctx.save();
+  ctx.translate(Math.round(st.x), Math.round(st.y));
+  ctx.save();
+  ctx.rotate(st.rot);
+  if (hull) ctx.drawImage(hull, -46, -46, 92, 92);
+  ctx.fillStyle = st.hitFlash > 0 ? '#ffffff' : '#c084fc';
+  ctx.globalAlpha = 0.48;
+  ctx.beginPath();
+  ctx.arc(0, 0, 13, 0, TWO_PI);
+  ctx.fill();
+  ctx.restore();
+
+  if (st.shield > 1) {
+    ctx.strokeStyle = st.shieldFlash > 0.1 ? '#ffffff' : '#c084fc';
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, st.shieldRadius, 0, TWO_PI);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  for (const sp of st.spires) {
+    if (sp.hp <= 0 || !spireSpr) continue;
+    ctx.save();
+    ctx.translate(Math.round(sp.x), Math.round(sp.y));
+    ctx.rotate(sp.aimAngle);
+    ctx.drawImage(spireSpr, -9, -9, 18, 18);
+    ctx.restore();
+  }
+
+  // 副泰坦头顶专属血盾条与名牌
+  const bw = 76;
+  const bx = Math.round(st.x - bw * 0.5);
+  const by = Math.round(st.y - 66);
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
+  ctx.fillRect(bx, by, bw, 5);
+  ctx.fillStyle = '#f43f5e';
+  ctx.fillRect(bx, by, Math.round(bw * clamp(st.hp / st.maxHp, 0, 1)), 5);
+  if (st.maxShield > 0 && st.shield > 0) {
+    ctx.fillStyle = '#c084fc';
+    ctx.fillRect(bx, by + 6, Math.round(bw * clamp(st.shield / st.maxShield, 0, 1)), 3);
+  }
+  ctx.font = 'bold 10px "Microsoft YaHei", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f3e8ff';
+  ctx.fillText('♊ 护卫副泰坦', Math.round(st.x), by - 4);
 }
 
 function renderBoss(ctx, sb) {
@@ -4130,10 +5300,10 @@ function renderFlagship(ctx, sb) {
   ctx.save();
   ctx.translate(Math.round(f.x), Math.round(f.y));
 
-  // 旋转轨道护盾环（碧玉流光）
-  if (f.shield > 1 || f.overchargeTimer > 0) {
-    const shCol = f.overchargeTimer > 0 ? '#fde047' : '#38f9d7';
-    const shAlpha = f.overchargeTimer > 0 ? 0.88 : (0.38 + f.shieldFlash * 0.55);
+  // 旋转轨道护盾环（碧玉流光 / 御剑突袭紫金剑意环）
+  if (f.shield > 1 || f.overchargeTimer > 0 || f.vanguardBuff > 0) {
+    const shCol = f.overchargeTimer > 0 ? '#fde047' : (f.vanguardBuff > 0 ? '#e879f9' : '#38f9d7');
+    const shAlpha = (f.overchargeTimer > 0 || f.vanguardBuff > 0) ? 0.88 : (0.38 + f.shieldFlash * 0.55);
     ctx.save();
     ctx.rotate(sb.elapsed * 1.9);
     ctx.strokeStyle = shCol;
@@ -4324,10 +5494,19 @@ function renderTacticalRadar(ctx, W, H, sb) {
   const sx = (x) => rx + clamp(x / ARENA_W, 0, 1) * (rw - 6) + 3;
   const sy = (y) => ry + clamp(y / ARENA_H, 0, 1) * (rh - 6) + 3;
 
-  // 空间虫洞紫点
-  ctx.fillStyle = '#c084fc';
+  // 空间虫洞（友军蓝金 / 敌军紫点）
   for (const wh of sb.wormholes) {
+    ctx.fillStyle = wh.team === 'ally' ? '#38bdf8' : '#c084fc';
     ctx.fillRect(Math.round(sx(wh.x)) - 2, Math.round(sy(wh.y)) - 2, 4, 4);
+  }
+  // 双子护卫副泰坦紫金点
+  if (sb.subTitan && sb.subTitan.hp > 0) {
+    const stx = Math.round(sx(sb.subTitan.x));
+    const sty = Math.round(sy(sb.subTitan.y));
+    ctx.fillStyle = '#c084fc';
+    ctx.fillRect(stx - 2, sty - 2, 5, 5);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(stx - 1, sty - 1, 2, 2);
   }
   // 友军星舰碧点
   ctx.fillStyle = '#34d399';

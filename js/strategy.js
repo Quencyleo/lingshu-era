@@ -5,17 +5,20 @@ import {
 } from './config.js';
 import { createDisciple, createEnemy, createBeast } from './entities.js';
 import * as WorldMod from './world.js';
-import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic } from './cosmos.js';
+import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic, getCosmicRelicModifiers } from './cosmos.js';
 import { openNpcDialogue } from './portraits.js';
 import {
   getOwnedFactionBonuses, collectFactionSpecialtyTribute, getFactionRaidPlan, getFactionProfile,
 } from './factions.js';
 
-// 九州六大势力档案：一并由 strategy.js 转出，便于 UI 直接引用
+// 九州六大势力档案、循环委托与三级军械改造：一并由 strategy.js 转出，便于 UI 直接引用
 export {
   FACTION_PROFILES, getFactionProfile, getOwnedFactionBonuses, triggerFactionTalk,
   executeFactionSpecialAction, canExecuteFactionSpecialAction, collectFactionSpecialtyTribute,
   getOriginalFaction, getFactionRaidPlan,
+  UPGRADE_TIER_NAMES, FACTION_CONTRACTS, FACTION_UPGRADE_TREES, ARMY_DOCTRINES,
+  ensureFactionUpgrades, getFactionContract, completeFactionContract,
+  getFactionUpgradeInfo, upgradeFactionOrdnance, selectArmyDoctrine, getArmyUpgradeModifiers,
 } from './factions.js';
 
 function clampWorldCoord(world, x, y) {
@@ -52,26 +55,227 @@ export function refreshMarketPrices(game) {
   }
 }
 
+export const MARKET_BUYABLE_ITEMS = [
+  'seed_rice', 'seed_lingzhi', 'wood', 'stone', 'bandage', 'spirit_meal',
+  'seed_cyberwheat', 'seed_icelotus', 'seed_bloodginseng',
+  'iron', 'copper', 'spirit_stone', 'ammo', 'antibiotic', 'tranq_dart', 'pill_qi',
+];
+
 export function getSellPrice(game, itemId) {
   const def = ITEMS[itemId];
   if (!def || !def.price) return 0;
-  let p = def.price * (game.marketMults[itemId] || 1);
-  const eraDef = ERAS[game.era];
+  let p = def.price * (game?.marketMults?.[itemId] || 1);
+  const eraDef = ERAS[game?.era];
   if (eraDef?.sellBonus) p *= (1 + eraDef.sellBonus);
-  if (def.cat === 'crop' && game.hasPolicy('farming_first')) p *= 1.2;
-  if (game.hasPolicy('mercantile')) p *= 1.3;
+  if (def.cat === 'crop' && game?.hasPolicy?.('farming_first')) p *= 1.2;
+  if (game?.hasPolicy?.('mercantile')) p *= 1.3;
   // 征服青云商会【万宝金脉】：灵市售价永久加成
   try {
     const fb = getOwnedFactionBonuses(game);
     if (fb.sellMult) p *= (1 + fb.sellMult);
   } catch (_) {}
-  return Math.max(1, Math.round(p));
+  let finalPrice = Math.max(1, Math.round(p));
+  // 修复 P0-3：凡是在灵市有有效买价的商品，卖出价严格封顶为买价的 95%，彻底杜绝同市场原地买进卖出刷钱套利
+  if (def.price > 0 && def.cat !== 'currency') {
+    const buyPrice = getBuyPrice(game, itemId);
+    if (Number.isFinite(buyPrice) && buyPrice > 0) {
+      finalPrice = Math.min(finalPrice, Math.floor(buyPrice * 0.95));
+    }
+  }
+  return Math.max(1, finalPrice);
 }
 
 export function getBuyPrice(game, itemId) {
   const def = ITEMS[itemId];
   if (!def || !def.price) return 999;
-  return Math.max(2, Math.round(def.price * (game.marketMults[itemId] || 1) * 1.25));
+  return Math.max(2, Math.round(def.price * (game?.marketMults?.[itemId] || 1) * 1.25));
+}
+
+// ======================================================================
+// 每日青云灵市高价悬赏订单（3 笔限量 1.65×~2.20× 加工溢价单，替代原地刷价套利）
+// ======================================================================
+const COMMISSION_CLIENTS = [
+  { name: '青云商会·沈万山', settlementId: 'qingyun', prefix: '商行急购' },
+  { name: '青云百味楼', settlementId: 'qingyun', prefix: '酒楼特采' },
+  { name: '玄天剑宗后勤司', settlementId: 'xuantian', prefix: '剑宗军需' },
+  { name: '墨家天工物料库', settlementId: 'mojia', prefix: '机关特采' },
+  { name: '赤炎前线补给营', settlementId: 'chiyan', prefix: '重工急单' },
+  { name: '丹鼎灵药阁', settlementId: 'qingyun', prefix: '丹阁悬赏' },
+];
+
+const COMMISSION_POOLS = [
+  // 槽位 1：农桑与灵膳加工（前期即可完成，鼓励种田+烹饪增值）
+  [
+    { itemId: 'rice', qtyMin: 5, qtyMax: 9, minEra: 0 },
+    { itemId: 'lingzhi', qtyMin: 3, qtyMax: 5, minEra: 0 },
+    { itemId: 'fish', qtyMin: 3, qtyMax: 5, minEra: 0 },
+    { itemId: 'spirit_meal', qtyMin: 2, qtyMax: 4, minEra: 0 },
+    { itemId: 'spirit_jerky', qtyMin: 2, qtyMax: 4, minEra: 0 },
+    { itemId: 'pill_sanity', qtyMin: 2, qtyMax: 4, minEra: 0 },
+    { itemId: 'cyberwheat', qtyMin: 3, qtyMax: 6, minEra: 1 },
+    { itemId: 'icelotus', qtyMin: 2, qtyMax: 4, minEra: 1 },
+    { itemId: 'peach_fruit', qtyMin: 2, qtyMax: 3, minEra: 1 },
+    { itemId: 'star_cake', qtyMin: 2, qtyMax: 3, minEra: 2 },
+    { itemId: 'quantum_stew', qtyMin: 1, qtyMax: 2, minEra: 3 },
+  ],
+  // 槽位 2：冶炼、建材与军工产线（鼓励钻机+熔炉+装配机加工增值）
+  [
+    { itemId: 'wood', qtyMin: 10, qtyMax: 18, minEra: 0, maxEra: 1 },
+    { itemId: 'stone', qtyMin: 10, qtyMax: 16, minEra: 0, maxEra: 1 },
+    { itemId: 'iron', qtyMin: 4, qtyMax: 8, minEra: 0 },
+    { itemId: 'copper', qtyMin: 4, qtyMax: 8, minEra: 0 },
+    { itemId: 'spirit_stone', qtyMin: 3, qtyMax: 6, minEra: 0 },
+    { itemId: 'war_gear', qtyMin: 2, qtyMax: 3, minEra: 1 },
+    { itemId: 'chip', qtyMin: 2, qtyMax: 4, minEra: 2 },
+    { itemId: 'battery', qtyMin: 2, qtyMax: 4, minEra: 2 },
+    { itemId: 'alloy_plate', qtyMin: 2, qtyMax: 3, minEra: 2 },
+    { itemId: 'siege_kit', qtyMin: 1, qtyMax: 2, minEra: 2 },
+  ],
+  // 槽位 3：高溢价珍品特单（1.85×~2.20× 灵币 + 丰厚科研与声望）
+  [
+    { itemId: 'spirit_wine', qtyMin: 2, qtyMax: 3, minEra: 0 },
+    { itemId: 'cyber_noodles', qtyMin: 2, qtyMax: 4, minEra: 0 },
+    { itemId: 'iced_americano_qi', qtyMin: 2, qtyMax: 4, minEra: 0 },
+    { itemId: 'jade_incense', qtyMin: 2, qtyMax: 3, minEra: 0 },
+    { itemId: 'pill_qi', qtyMin: 2, qtyMax: 3, minEra: 0 },
+    { itemId: 'antibiotic', qtyMin: 2, qtyMax: 3, minEra: 1 },
+    { itemId: 'bloodginseng', qtyMin: 2, qtyMax: 3, minEra: 1 },
+    { itemId: 'pill_foundation', qtyMin: 1, qtyMax: 2, minEra: 2 },
+    { itemId: 'star_flower', qtyMin: 2, qtyMax: 3, minEra: 2 },
+    { itemId: 'star_tea', qtyMin: 1, qtyMax: 2, minEra: 3 },
+    { itemId: 'peach_elixir', qtyMin: 1, qtyMax: 2, minEra: 3 },
+    { itemId: 'shield_core', qtyMin: 1, qtyMax: 2, minEra: 3 },
+  ],
+];
+
+function buildDailyCommissionsForDay(game, day) {
+  const era = game?.era || 0;
+  const usedItems = new Set();
+  const orders = [];
+  let bonusMult = 1.0;
+  if (game?.hasPolicy?.('mercantile')) bonusMult *= 1.15;
+  try {
+    const fb = getOwnedFactionBonuses(game);
+    if (fb.sellMult) bonusMult *= (1 + fb.sellMult * 0.75);
+  } catch (_) {}
+
+  for (let slot = 0; slot < 3; slot++) {
+    const rawPool = COMMISSION_POOLS[slot] || COMMISSION_POOLS[0];
+    let pool = rawPool.filter(spec => {
+      const def = ITEMS[spec.itemId];
+      if (!def || !def.price || usedItems.has(spec.itemId)) return false;
+      if (era < (spec.minEra || 0)) return false;
+      if (typeof spec.maxEra === 'number' && era > spec.maxEra) return false;
+      if (def.minUnlock && !isSystemUnlocked(game, def.minUnlock)) return false;
+      return true;
+    });
+    if (pool.length === 0) {
+      pool = rawPool.filter(spec => ITEMS[spec.itemId]?.price > 0 && !usedItems.has(spec.itemId));
+    }
+    if (pool.length === 0) continue;
+
+    const spec = pool[Math.floor(Math.random() * pool.length)];
+    usedItems.add(spec.itemId);
+    const def = ITEMS[spec.itemId];
+    const qty = spec.qtyMin + Math.floor(Math.random() * (spec.qtyMax - spec.qtyMin + 1));
+    const minPrem = slot === 2 ? 1.85 : 1.65;
+    const maxPrem = slot === 2 ? 2.20 : 1.98;
+    const premiumMult = +(minPrem + Math.random() * (maxPrem - minPrem)).toFixed(2);
+    const baseUnit = Math.max(def.price, getBuyPrice(game, spec.itemId));
+    const rewardCredits = Math.max(25, Math.round(def.price * qty * premiumMult * bonusMult));
+    // 确保高溢价订单单价至少高于基础参考价 1.65×
+    const finalCredits = Math.max(rewardCredits, Math.round(baseUnit * qty * (slot === 2 ? 1.55 : 1.4)));
+    const rewardScience = 12 + era * 8 + slot * 6;
+    const rewardReputation = 6 + slot * 3;
+    const client = COMMISSION_CLIENTS[(day * 3 + slot * 2 + Math.floor(Math.random() * 2)) % COMMISSION_CLIENTS.length];
+
+    orders.push({
+      id: `comm_d${day}_${slot}`,
+      day,
+      slot,
+      client: client.name,
+      settlementId: client.settlementId,
+      title: `${client.prefix}·${def.name}`,
+      itemId: spec.itemId,
+      itemName: def.name,
+      icon: def.icon || '📦',
+      qty,
+      premiumMult,
+      rewardCredits: finalCredits,
+      rewardScience,
+      rewardReputation,
+      relationGain: 3 + slot,
+      completed: false,
+      desc: `${client.name} 以 ${premiumMult.toFixed(2)}× 高溢价限量收购 ${def.name} ×${qty}。`,
+    });
+  }
+  return { day, orders };
+}
+
+/** 刷新每日灵市高价悬赏订单（默认仅跨日刷新，传 force=true 强制重随） */
+export function refreshDailyCommissions(game, force = false) {
+  if (!game) return [];
+  const day = game.day || 1;
+  // 兼容若旧档误存为数组
+  if (Array.isArray(game.dailyCommissions)) {
+    game.dailyCommissions = { day, orders: game.dailyCommissions };
+  }
+  if (!force && game.dailyCommissions && game.dailyCommissions.day === day && Array.isArray(game.dailyCommissions.orders) && game.dailyCommissions.orders.length > 0) {
+    return game.dailyCommissions.orders;
+  }
+  game.dailyCommissions = buildDailyCommissionsForDay(game, day);
+  return game.dailyCommissions.orders;
+}
+
+/** 获取当日 3 笔灵市高价悬赏订单数组 */
+export function getDailyCommissions(game) {
+  if (!game) return [];
+  return refreshDailyCommissions(game, false);
+}
+
+/** 交付并完成指定悬赏订单 */
+export function completeCommission(game, id) {
+  if (!game || !id) return { ok: false, msg: '无效的悬赏订单。' };
+  const orders = getDailyCommissions(game);
+  const order = orders.find(o => o.id === id);
+  if (!order) return { ok: false, msg: '该悬赏订单已过期或不存在。' };
+  if (order.completed) {
+    const msg = `订单【${order.title}】今日已完成！`;
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
+  const have = Math.floor(game.inv?.[order.itemId] || 0);
+  if (have < order.qty) {
+    const msg = `物资不足：需要 ${order.itemName} ×${order.qty}（当前 ${have}）`;
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
+
+  game.inv[order.itemId] -= order.qty;
+  game.addItem('credits', order.rewardCredits);
+  game.addItem('science', order.rewardScience);
+  order.completed = true;
+  if (!game.stats) game.stats = {};
+  game.stats.marketTrades = (game.stats.marketTrades || 0) + 1;
+  game.stats.commissionsDone = (game.stats.commissionsDone || 0) + 1;
+  game.stats.sectReputation = (game.stats.sectReputation || 0) + order.rewardReputation;
+  if (order.settlementId && order.relationGain) {
+    adjustSettlementRelation(game, order.settlementId, order.relationGain);
+  }
+
+  game.audio?.play('coin');
+  const msg = `📜 完成商行悬赏【${order.title}】：+${order.rewardCredits} 灵币 · +${order.rewardScience} 科研 · 声望 +${order.rewardReputation}！`;
+  game.toast?.(msg, 'good');
+  game.addLog?.(msg, 'gold');
+  evaluateTutorial(game);
+  return {
+    ok: true,
+    order,
+    rewardCredits: order.rewardCredits,
+    rewardScience: order.rewardScience,
+    rewardReputation: order.rewardReputation,
+    msg,
+  };
 }
 
 export function updateWorldTimeAndEconomy(game, dt) {
@@ -122,6 +326,10 @@ export function updateWorldTimeAndEconomy(game, dt) {
     if (eraDef?.cropBonus) growMult *= (1 + eraDef.cropBonus);
     if (game.hasTech('agriculture')) growMult *= 1.15;
     if (game.hasPolicy('farming_first')) growMult *= 1.35;
+    try {
+      const rm = getCosmicRelicModifiers(game);
+      if (rm?.cropMult && rm.cropMult > 1) growMult *= rm.cropMult;
+    } catch (_) {}
 
     // 驯服的九色灵鹿散发 140px 灵泉滋养光环，加速周围灵田生长 +50%
     const tamedStags = (game.beasts || []).filter(b => b.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
@@ -337,8 +545,9 @@ function onNewDay(game) {
     else game.weather = WEATHERS[0];
   }
 
-  // 刷新灵市物价
+  // 刷新灵市物价与每日 3 笔高价商行悬赏订单
   refreshMarketPrices(game);
+  try { refreshDailyCommissions(game, true); } catch (_) {}
 
   // 每5天刷新被搜刮过的现代废墟物资点
   if (game.day > 1 && game.day % 5 === 0) {
@@ -725,6 +934,10 @@ export function getDiscipleMoodThoughts(game, disciple) {
   // 6. 宗门荣耀与产业
   if (env.conquered >= 1) push('glory', '宗门威震九州', Math.min(8, 2 + env.conquered * 2));
   if (env.cosmicScale >= 1) push('cosmic_glory', '诸天征伐，与有荣焉', Math.min(10, 4 + env.cosmicScale * 2));
+  try {
+    const rm = getCosmicRelicModifiers(game);
+    if (rm?.moodBonus > 0) push('cosmic_relic', '诸天宇宙遗物庇佑', rm.moodBonus);
+  } catch (_) {}
   if (d.role !== 'soldier' && game.power && (game.power.gen || 0) > 0 && (game.power.use || 0) > game.power.gen) {
     push('power_out', '电网过载，产线频频停摆', -3);
   }
@@ -1005,7 +1218,7 @@ export const COMPANION_BONDS = {
           reward: {}, rewardText: '+1 道果点、珍稀灵种、全宗「仙子祝福·春满山门」+6',
           apply: (g) => {
             g.player.daoPoints = (g.player.daoPoints || 0) + 1;
-            g.addItem(firstExistingItem(['seed_peach_fruit', 'seed_peach', 'seed_star_flower', 'seed_bloodginseng'], 'seed_icelotus'), 3);
+            g.addItem(firstExistingItem(['seed_peach', 'seed_starflower', 'seed_quantumshroom', 'seed_bloodginseng'], 'seed_icelotus'), 3);
             addSectMemory(g, '仙子祝福·春满山门', 6, 3, 'yun_bond_spring');
           },
         },
@@ -2573,10 +2786,124 @@ export function isSystemUnlocked(game, key) {
   return Array.isArray(game.unlockedSystems) && game.unlockedSystems.includes(key);
 }
 
+// 防卡关教学工业材料兜底（按需补齐缺口，杜绝软锁，亦不可无限刷资源）
+const RELIEF_TARGET_MATS = { wood: 24, stone: 18, iron: 18, copper: 10 };
+const RELIEF_MAX_CLAIMS = 3;
+
+function isIndustryChapterDef(ch) {
+  if (!ch || !ch.id) return false;
+  return ch.id === 'ch5_industry' || ch.id === 'ch4_industry' || String(ch.id).includes('industry');
+}
+
+/** 扫描工业革命闭环教学 4 步进度（太初宗门大殿/统筹 + 灵脉钻机 + 符能传送带 + 首件工业成品入库） */
+export function getIndustryTutorialStatus(game) {
+  const stats = game?.stats || {};
+  let hasPalace = !!stats.palaceSeated || !!game?.player?.seatedAtPalace || (stats.blueprintsCompleted || 0) >= 1;
+  let drillCount = 0;
+  let beltCount = 0;
+  forEachSurfaceTile(game, (t) => {
+    const b = t?.building;
+    if (!b || b.hostile) return;
+    if (b.id === 'sect_palace' && !b.blueprint) hasPalace = true;
+    if (!b.blueprint) {
+      if (b.id === 'drill') drillCount++;
+      if (b.id === 'belt' || b.id === 'splitter' || b.id === 'drone_hub') beltCount++;
+    }
+  });
+  const hasDrill = drillCount >= 1;
+  const hasBelt = beltCount >= 1;
+  const deliveredCount = stats.factoryDelivered || 0;
+  const hasDelivered = deliveredCount >= 1
+    || (game?.factoryThroughput?.deliveredPerMin || 0) > 0
+    || ((game?.factoryThroughput?.itemsPerMin || 0) > 0 && hasDrill && hasBelt);
+
+  const substeps = [
+    { id: 'palace', label: '建成太初宗门大殿或门人统筹施工', done: hasPalace },
+    { id: 'drill', label: '在矿脉架设自动灵脉钻机', done: hasDrill },
+    { id: 'belt', label: '铺设符能传送带', done: hasBelt },
+    { id: 'delivered', label: '实际工业产出/入库 ≥ 1 件成品', done: hasDelivered },
+  ];
+  const stepsDone = substeps.filter(s => s.done).length;
+  const ch = TUTORIAL_CHAPTERS[game?.tutorialStep ?? -1];
+  return {
+    isIndustryStep: !game?.tutorialDone && isIndustryChapterDef(ch),
+    hasPalace,
+    hasDrill,
+    hasBelt,
+    hasDelivered,
+    drillCount,
+    beltCount,
+    deliveredCount,
+    stepsDone,
+    total: 4,
+    completed: hasPalace && hasDrill && hasBelt && hasDelivered,
+    substeps,
+  };
+}
+
+/** 检测玩家在工业教学阶段是否缺料、能否领取防卡关教学补给包 */
+export function canClaimTutorialReliefKit(game) {
+  if (!game || game.tutorialDone) return { canClaim: false, reason: '启蒙引导已全部完成。', missing: {} };
+  const ch = TUTORIAL_CHAPTERS[game.tutorialStep];
+  if (!isIndustryChapterDef(ch)) {
+    return { canClaim: false, reason: '仅在天工工业教学章节开放防卡关器材补给。', missing: {} };
+  }
+  const claims = game.stats?.tutorialReliefClaims || 0;
+  if (claims >= RELIEF_MAX_CLAIMS) {
+    return { canClaim: false, reason: '教学器材补给包已达领取上限（3 次）。', missing: {} };
+  }
+  const missing = {};
+  for (const [id, minQty] of Object.entries(RELIEF_TARGET_MATS)) {
+    const have = Math.floor(game.inv?.[id] || 0);
+    if (have < minQty) missing[id] = minQty - have;
+  }
+  const unlocked = game.unlockedTechs || [];
+  if (!unlocked.includes('steam_runes')) {
+    const needSci = (unlocked.includes('metallurgy') ? 0 : 35) + 90;
+    const haveSci = Math.floor(game.inv?.science || 0);
+    if (haveSci < needSci) missing.science = needSci - haveSci;
+  }
+  const hasShortfall = Object.keys(missing).length > 0;
+  if (!hasShortfall) {
+    return { canClaim: false, reason: '当前工业材料与科研已充足，可直接建造钻机与传送带！', missing: {} };
+  }
+  return { canClaim: true, reason: '', missing, claimsLeft: RELIEF_MAX_CLAIMS - claims };
+}
+
+/** 防卡关兜底：在工业教学缺料时免费补齐 1 台教学钻机 + 3 段传送带 + 电桩与木石缺口 */
+export function claimTutorialReliefKit(game) {
+  const check = canClaimTutorialReliefKit(game);
+  if (!check.canClaim) {
+    game?.toast?.(`🧰 ${check.reason}`, 'warn');
+    return { ok: false, reason: check.reason, granted: {} };
+  }
+  if (!game.stats) game.stats = {};
+  game.stats.tutorialReliefClaims = (game.stats.tutorialReliefClaims || 0) + 1;
+
+  const granted = {};
+  const parts = [];
+  for (const [id, amt] of Object.entries(check.missing)) {
+    if (amt <= 0) continue;
+    game.addItem?.(id, amt);
+    granted[id] = amt;
+    const name = id === 'science' ? '悟道科研' : (ITEMS[id]?.name || id);
+    parts.push(`+${amt} ${name}`);
+  }
+  game.audio?.play('coin');
+  const msg = `🧰 已领取天工教学器材补给（1 台钻机 + 3 段传送带 + 启动木石缺口）：${parts.join('、')}！`;
+  game.toast?.(msg, 'good');
+  game.addLog?.(msg, 'gold');
+  return { ok: true, granted, msg, claimsLeft: RELIEF_MAX_CLAIMS - game.stats.tutorialReliefClaims };
+}
+
 export function evaluateTutorial(game) {
   if (!game) return null;
   if (!Array.isArray(game.unlockedSystems)) game.unlockedSystems = [];
   if (typeof game.tutorialStep !== 'number' || game.tutorialStep < 0) game.tutorialStep = 0;
+  if (game.player?.seatedAtPalace) {
+    if (!game.stats) game.stats = {};
+    game.stats.palaceSeated = true;
+  }
 
   if (game.tutorialDone || game.tutorialStep >= TUTORIAL_CHAPTERS.length) {
     game.tutorialDone = true;
@@ -2591,19 +2918,13 @@ export function evaluateTutorial(game) {
   if (!ch) return null;
 
   let cur = 0;
+  let target = ch.target;
   let completed = false;
+  let substeps = null;
   const stats = game.stats || {};
 
   if (ch.id === 'ch1_farm') {
-    let plantedOnMap = 0;
-    const world = game.worlds?.surface;
-    if (world?.tiles) {
-      for (const row of world.tiles) {
-        for (const t of row) {
-          if (t.crop) plantedOnMap++;
-        }
-      }
-    }
+    const plantedOnMap = countPlantedCrops(game);
     const bestCount = Math.max(plantedOnMap, stats.cropsPlanted || 0, stats.cropsHarvested || 0);
     cur = Math.min(ch.target, bestCount);
     completed = bestCount >= ch.target;
@@ -2621,19 +2942,22 @@ export function evaluateTutorial(game) {
     const breaks = stats.breakthroughs || 0;
     cur = Math.min(ch.target, tamed + breaks);
     completed = tamed >= 1 || breaks >= 1;
-  } else if (ch.id === 'ch5_industry') {
-    const techDone = (game.unlockedTechs?.length || 0) >= 1 ? 1 : 0;
-    const built = Math.min(2, stats.buildingsPlaced || 0);
-    cur = Math.min(ch.target, techDone + built);
-    completed = techDone >= 1 && (stats.buildingsPlaced || 0) >= 2;
+  } else if (isIndustryChapterDef(ch)) {
+    // 真实工业革命闭环检测：太初大殿/统筹 + 自动灵脉钻机 + 符能传送带 + 实际工业产出入库 ≥ 1 件
+    const ind = getIndustryTutorialStatus(game);
+    cur = ind.stepsDone;
+    target = ind.total;
+    completed = ind.completed;
+    substeps = ind.substeps;
   }
 
   game.tutorialProgress = {
     step: game.tutorialStep,
     id: ch.id,
     cur,
-    target: ch.target,
+    target,
     done: false,
+    ...(substeps ? { substeps } : {}),
   };
 
   if (!completed) return null;
@@ -2690,16 +3014,14 @@ export function evaluateQuests(game) {
   const world = game.worlds.surface;
   if (!world) return;
   let planted = 0, lights = 0, factoryCount = 0;
-  for (const row of world.tiles) {
-    for (const t of row) {
-      if (t.crop) planted++;
-      if (t.building) {
-        if (t.building.id === 'campfire' || t.building.id === 'spirit_lamp') lights++;
-        const def = BUILDINGS[t.building.id];
-        if (def && def.cat === 'factory') factoryCount++;
-      }
+  forEachSurfaceTile(game, (t) => {
+    if (t.crop) planted++;
+    if (t.building && !t.building.blueprint && !t.building.hostile) {
+      if (t.building.id === 'campfire' || t.building.id === 'spirit_lamp') lights++;
+      const def = BUILDINGS[t.building.id];
+      if (def && def.cat === 'factory') factoryCount++;
     }
-  }
+  });
   const progress = {
     q_farm: planted,
     q_light: lights,

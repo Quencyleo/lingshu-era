@@ -1,6 +1,7 @@
 // 天工灵枢自动化产线引擎 (无限世界流式区块支持 + 传送带 + 双向分流器 + 飞空物流无人机 + 钻机 + 熔炉 + 装配机 + 储物枢纽 + 灵能电网 + 戴森环共鸣)
 import { BUILDINGS, CROPS, ITEMS, SEASONS, ERAS, TILE_SIZE } from './config.js';
-import { getTile as getWorldTile, markTileDirty, forEachLoadedTile } from './world.js';
+import { getTile as getWorldTile, markTileDirty, forEachLoadedTile, updateLivingNature } from './world.js';
+import { getCosmicRelicModifiers } from './cosmos.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
 export const DIR_DY = [-1, 0, 1, 0];
@@ -103,10 +104,30 @@ function computePowerLinks(generators, consumers, powered) {
   return links;
 }
 
-function recordThroughput(game, count = 1) {
+// 真正入库成品计数（供真实工业教学与 deliveredPerMin 精确统计）
+function recordDelivered(game, count = 1) {
   if (!Array.isArray(game._factoryDeliveries)) game._factoryDeliveries = [];
   const now = game.elapsed || 0;
-  for (let i = 0; i < count; i++) game._factoryDeliveries.push(now);
+  const qty = Math.max(1, Math.round(count));
+  for (let i = 0; i < qty; i++) game._factoryDeliveries.push(now);
+  if (!game.stats || typeof game.stats !== 'object') game.stats = {};
+  game.stats.factoryDelivered = (game.stats.factoryDelivered || 0) + qty;
+}
+
+// 传送带/分流器逐格搬运计数（与真正入库分离，避免虚高吞吐率）
+function recordBeltMove(game, count = 1) {
+  if (!Array.isArray(game._factoryBeltMoves)) game._factoryBeltMoves = [];
+  const now = game.elapsed || 0;
+  for (let i = 0; i < count; i++) game._factoryBeltMoves.push(now);
+}
+
+function isOutputTileJammed(outTile) {
+  if (!outTile?.building || outTile.building.blueprint) return false;
+  const tb = outTile.building;
+  if ((tb.id === 'belt' || tb.id === 'splitter') && outTile.beltItem) return true;
+  if (tb.id === 'furnace' && tb.inputItem) return true;
+  if (tb.id === 'assembler' && tb.hasMat) return true;
+  return false;
 }
 
 function countCosmicMegastructure(game, megaId) {
@@ -144,12 +165,14 @@ function tryDeliverToTarget(game, targetTile, item, excessProgress = 0, fromDir 
       progress: tb.id === 'splitter' ? 0.52 : Math.min(0.28, Math.max(0, excessProgress)),
       fromDir,
     };
+    recordBeltMove(game, 1);
     return true;
   }
   if (tb.id === 'collector') {
     game.addItem(item, 1);
-    recordThroughput(game, 1);
+    recordDelivered(game, 1);
     tb.workProgress = 1;
+    tb.activeGlow = 4.0;
     if (game.activeLayer === 'surface') {
       game.spawnFloat(targetTile.x * TILE_SIZE + 16, targetTile.y * TILE_SIZE, '+1', '#38f9d7');
     }
@@ -160,6 +183,7 @@ function tryDeliverToTarget(game, targetTile, item, excessProgress = 0, fromDir 
     tb.timer = 0;
     tb.idleTimer = 0;
     tb.workProgress = 0.02;
+    recordBeltMove(game, 1);
     return true;
   }
   if (tb.id === 'assembler' && !tb.hasMat) {
@@ -169,6 +193,7 @@ function tryDeliverToTarget(game, targetTile, item, excessProgress = 0, fromDir 
       tb.customOut = null;
       tb.timer = 0;
       tb.workProgress = 0.02;
+      recordBeltMove(game, 1);
       return true;
     }
     // 农耕×炼丹×天工融合：传送带送入光伏灵麦自动提炼聚灵电池，送入九叶灵芝自动炼制聚气丹！
@@ -177,6 +202,7 @@ function tryDeliverToTarget(game, targetTile, item, excessProgress = 0, fromDir 
       tb.customOut = BELT_AGRI_FUSION[item];
       tb.timer = 0;
       tb.workProgress = 0.02;
+      recordBeltMove(game, 1);
       return true;
     }
   }
@@ -244,11 +270,12 @@ export function updateFactory(game, dt) {
       const alcSpeed = hasAlchemyElder ? 1.25 : 1.0;
       b.timer = (b.timer || 0) + dt * alcSpeed;
       b.workProgress = Math.min(1, b.timer / 28);
+      b.opStatus = 'running';
       if (b.timer >= 28) {
         b.timer = 0;
         b.workProgress = 0;
         game.addItem('pill_qi', 1);
-        recordThroughput(game, 1);
+        recordDelivered(game, 1);
         if (game.activeLayer === 'surface') {
           game.spawnFloat(x * TILE_SIZE + 16, y * TILE_SIZE, '+1 聚气丹', '#d8b4fe');
         }
@@ -262,9 +289,10 @@ export function updateFactory(game, dt) {
   powerGen += dysonPower;
   game.power.dysonBonus = dysonPower;
 
-  // 征服【赛博南天门】（【南天星轨接入】）：地面灵能电网永久 +80kW！
+  // 征服【赛博南天门】（【南天星轨接入】）：地面灵能电网永久 +80kW！+ 宇宙遗物电网加成
+  const relicMods = getCosmicRelicModifiers(game);
   const factionPowerBonus = ownsSettlement(game, 'cybertianting') ? 80 : 0;
-  powerGen += factionPowerBonus;
+  powerGen += factionPowerBonus + (relicMods.powerBonus || 0);
   game.power.factionBonus = factionPowerBonus;
 
   // 天工赛博大道节点【cyber_root】：电网发电效率 +15%，科研产出 +25%
@@ -286,6 +314,7 @@ export function updateFactory(game, dt) {
     if (game.hasPolicy('dao_resonance')) mult *= 1.35;
     if (hasCyberRoot) mult *= 1.25;
     if (hasSectElder(game, 'grand_elder')) mult *= 1.15;
+    if (relicMods.sciMult) mult *= relicMods.sciMult;
     game.addItem('science', scienceGain * mult * dt * (0.4 + 0.6 * powerRatio));
   }
 
@@ -303,6 +332,7 @@ export function updateFactory(game, dt) {
         const nt = getTile(world, st.x + dx, st.y + dy);
         if (nt && nt.tilled) {
           nt.watered = true;
+          nt.moisture = 1.0;
           if (sprinklerPowered) {
             nt.spiritInfused = true;
           }
@@ -310,6 +340,9 @@ export function updateFactory(game, dt) {
       }
     }
   }
+
+  // 2a. 推进大世界活态自然生态（晴日土壤蒸发 + 雨后野生灵菇萌发）
+  updateLivingNature(world, game, dt);
 
   // 2b. 无限外域区块农作物生长推进（让玩家在任意负坐标或遥远外域开辟的灵田同样茁壮生长！）
   if (outerCrops.length > 0) {
@@ -320,6 +353,7 @@ export function updateFactory(game, dt) {
     if (eraDef?.cropBonus) growMult *= (1 + eraDef.cropBonus);
     if (game.hasTech('agriculture')) growMult *= 1.15;
     if (game.hasPolicy('farming_first')) growMult *= 1.35;
+    if (relicMods.cropMult) growMult *= relicMods.cropMult;
     const tamedStags = (game.beasts || []).filter(b => b.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
     for (const t of outerCrops) {
       if (isRain) t.watered = true;
@@ -339,39 +373,48 @@ export function updateFactory(game, dt) {
     }
   }
 
-  // 工业加速倍率（含天工堂主 +25%、征服墨家天工城【墨家非攻天工】+30%） + 驯服玄铁蛮牛对附近钻机的共鸣加持
+  // 工业加速倍率（含天工堂主 +25%、征服墨家天工城【墨家非攻天工】+30%、宇宙遗物超频） + 驯服玄铁蛮牛对附近钻机的共鸣加持
   const speedMult = (0.25 + 0.75 * powerRatio)
     * (game.hasPolicy('industrial_rush') ? 1.45 : 1.0)
     * (hasSectElder(game, 'tiangong_elder') ? 1.25 : 1.0)
-    * (ownsSettlement(game, 'mojia') ? 1.30 : 1.0);
+    * (ownsSettlement(game, 'mojia') ? 1.30 : 1.0)
+    * (relicMods.factoryMult || 1.0);
   const tamedOxen = Array.isArray(game.beasts)
     ? game.beasts.filter(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox')
     : [];
 
-  // 3. 自动化机器逻辑 (钻机 / 熔炉 / 装配机 / 储物枢纽) + 实时 workProgress (0..1)
+  // 3. 自动化机器逻辑 (钻机 / 熔炉 / 装配机 / 储物枢纽) + 实时 workProgress (0..1) + 诊断状态 opStatus
   for (const tile of machines) {
     const b = tile.building;
+    const def = BUILDINGS[b.id];
     const dir = b.dir ?? 1;
     const outX = tile.x + DIR_DX[dir];
     const outY = tile.y + DIR_DY[dir];
     const outTile = getTile(world, outX, outY);
+    const lowPower = (def?.powerUse || 0) > 0 && (powerGen <= 0 || powerRatio < 0.25);
 
     if (b.id === 'drill') {
       const cycle = 3.0;
+      // 实时探测脚下或周围 1 格矿脉（用于精准标注 no_ore 诊断气泡与开采）
+      let veinTile = tile.resource?.vein ? tile : null;
+      if (!veinTile) {
+        for (let d = 0; d < 4; d++) {
+          const adj = getTile(world, tile.x + DIR_DX[d], tile.y + DIR_DY[d]);
+          if (adj?.resource?.vein) { veinTile = adj; break; }
+        }
+      }
       const dxPx = tile.x * TILE_SIZE + 16, dyPx = tile.y * TILE_SIZE + 16;
       const nearOx = tamedOxen.some(ox => Math.hypot(ox.x - dxPx, ox.y - dyPx) <= 180);
       b.timer = (b.timer || 0) + dt * speedMult * (nearOx ? 1.4 : 1.0);
       b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
 
+      const outJammed = b.timer >= cycle * 0.92 && isOutputTileJammed(outTile);
+      if (lowPower) b.opStatus = 'no_power';
+      else if (!veinTile) b.opStatus = 'no_ore';
+      else if (outJammed) b.opStatus = 'jammed';
+      else b.opStatus = 'running';
+
       if (b.timer >= cycle) {
-        // 检查脚下或周围 1 格矿脉并追踪有限矿脉储量 (reserves)
-        let veinTile = tile.resource?.vein ? tile : null;
-        if (!veinTile) {
-          for (let d = 0; d < 4; d++) {
-            const adj = getTile(world, tile.x + DIR_DX[d], tile.y + DIR_DY[d]);
-            if (adj?.resource?.vein) { veinTile = adj; break; }
-          }
-        }
         const oreType = veinTile?.resource?.type || 'stone';
 
         const consumeVeinReserve = () => {
@@ -390,14 +433,13 @@ export function updateFactory(game, dt) {
 
         if (tryDeliverToTarget(game, outTile, oreType, 0, dir)) {
           consumeVeinReserve();
-          recordThroughput(game, 1);
           b.timer = 0;
           b.workProgress = 0;
         } else if (b.timer >= 6.5) {
           // 即使没接传送带也缓慢缓存入库，防止新手困惑卡死
           game.addItem(oreType, 1);
           consumeVeinReserve();
-          recordThroughput(game, 1);
+          recordDelivered(game, 1);
           b.timer = 0;
           b.workProgress = 0;
         }
@@ -438,16 +480,17 @@ export function updateFactory(game, dt) {
       if (b.inputItem) {
         b.timer = (b.timer || 0) + dt * speedMult;
         b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
+        const outJammed = b.timer >= cycle * 0.92 && isOutputTileJammed(outTile);
+        b.opStatus = lowPower ? 'no_power' : (outJammed ? 'jammed' : 'running');
         if (b.timer >= cycle) {
           const produced = SMELT_MAP[b.inputItem];
           if (tryDeliverToTarget(game, outTile, produced, 0, dir)) {
-            recordThroughput(game, 1);
             b.inputItem = null;
             b.timer = 0;
             b.workProgress = 0;
           } else if (b.timer >= 5.0) {
             game.addItem(produced, 1);
-            recordThroughput(game, 1);
+            recordDelivered(game, 1);
             b.inputItem = null;
             b.timer = 0;
             b.workProgress = 0;
@@ -455,6 +498,7 @@ export function updateFactory(game, dt) {
         }
       } else {
         b.workProgress = 0;
+        b.opStatus = lowPower ? 'no_power' : 'idle';
       }
     } else if (b.id === 'assembler') {
       const cycle = 4.0;
@@ -495,21 +539,29 @@ export function updateFactory(game, dt) {
       if (b.hasMat) {
         b.timer = (b.timer || 0) + dt * speedMult;
         b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
+        const outJammed = b.timer >= cycle * 0.92 && isOutputTileJammed(outTile);
+        b.opStatus = lowPower ? 'no_power' : (outJammed ? 'jammed' : 'running');
         if (b.timer >= cycle) {
           const outSpec = b.customOut || rec;
           if (outTile?.building && (outTile.building.id === 'belt' || outTile.building.id === 'splitter') && !outTile.building.blueprint && !outTile.beltItem) {
             outTile.beltItem = { item: outSpec.outItem, progress: 0, fromDir: dir };
-            if (outSpec.outCount > 1) game.addItem(outSpec.outItem, outSpec.outCount - 1);
-            recordThroughput(game, outSpec.outCount);
+            recordBeltMove(game, 1);
+            if (outSpec.outCount > 1) {
+              game.addItem(outSpec.outItem, outSpec.outCount - 1);
+              recordDelivered(game, outSpec.outCount - 1);
+            }
             b.hasMat = false;
             b.customOut = null;
             b.timer = 0;
             b.workProgress = 0;
+          } else if (outJammed && b.timer < 6.0) {
+            // 出口传送带堵塞时短暂等待，以便玩家通过 jammed 诊断图标发现拥堵
           } else {
             game.addItem(outSpec.outItem, outSpec.outCount);
-            recordThroughput(game, outSpec.outCount);
+            recordDelivered(game, outSpec.outCount);
             if (outTile?.building?.id === 'collector') {
               outTile.building.workProgress = 1;
+              outTile.building.activeGlow = 4.0;
             }
             b.hasMat = false;
             b.customOut = null;
@@ -519,9 +571,11 @@ export function updateFactory(game, dt) {
         }
       } else {
         b.workProgress = 0;
+        b.opStatus = lowPower ? 'no_power' : 'idle';
       }
     } else if (b.id === 'collector') {
       b.workProgress = Math.max(0, (b.workProgress || 0) - dt * 2.2);
+      b.activeGlow = Math.max(0, (b.activeGlow || 0) - dt);
       // 支持从全部 4 个相邻方向的传送带自动吸入物品！
       for (let d = 0; d < 4; d++) {
         const ix = tile.x + DIR_DX[d], iy = tile.y + DIR_DY[d];
@@ -532,8 +586,9 @@ export function updateFactory(game, dt) {
           const threshold = pointsAtMe ? 0.45 : 0.6;
           if (inTile.beltItem.progress >= threshold) {
             game.addItem(inTile.beltItem.item, 1);
-            recordThroughput(game, 1);
+            recordDelivered(game, 1);
             b.workProgress = 1;
+            b.activeGlow = 4.0;
             if (game.activeLayer === 'surface') {
               game.spawnFloat(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE, '+1', '#38f9d7');
             }
@@ -541,6 +596,7 @@ export function updateFactory(game, dt) {
           }
         }
       }
+      b.opStatus = lowPower ? 'no_power' : ((b.activeGlow || 0) > 0 ? 'running' : 'idle');
     }
   }
 
@@ -632,21 +688,36 @@ export function updateFactory(game, dt) {
 
   // 5. 灵能物流无人机港 (drone_hub) — 每座满电港派遣 2 架飞空翡翠无人机自动收取作物、钻机矿石与堵塞传送带！
   updateLogisticsDrones(game, world, droneHubs, powerRatio, dt);
+  for (const hub of droneHubs) {
+    if (!hub?.building) continue;
+    const hKey = `${hub.x},${hub.y}`;
+    const busy = (game.logisticsDrones || []).some(d => d.hubKey === hKey && d.state !== 'idle');
+    hub.building.opStatus = (powerGen <= 0 || powerRatio < 0.25) ? 'no_power' : (busy ? 'running' : 'idle');
+  }
 
-  // 6. 统计实时产线吞吐率 (game.factoryThroughput) 供建造面板展示
+  // 6. 精确统计实时产线入库吞吐率 (deliveredPerMin) 与传送带搬运率 (beltMovesPerMin)
   const nowSec = game.elapsed || 0;
   if (!Array.isArray(game._factoryDeliveries)) game._factoryDeliveries = [];
+  if (!Array.isArray(game._factoryBeltMoves)) game._factoryBeltMoves = [];
   const cutoff = nowSec - 60;
   while (game._factoryDeliveries.length > 0 && game._factoryDeliveries[0] < cutoff) {
     game._factoryDeliveries.shift();
   }
-  const activeMachines = machines.filter(t => t.building && (t.building.workProgress || 0) > 0.01).length + droneHubs.length;
+  while (game._factoryBeltMoves.length > 0 && game._factoryBeltMoves[0] < cutoff) {
+    game._factoryBeltMoves.shift();
+  }
+  const activeMachines = machines.filter(t => t.building && t.building.opStatus === 'running').length
+    + droneHubs.filter(h => h.building?.opStatus === 'running').length;
   const elapsedWindow = Math.max(8, Math.min(60, nowSec || 8));
-  const ratePerMin = Math.round((game._factoryDeliveries.length / elapsedWindow) * 60);
+  const deliveredPerMin = Math.round((game._factoryDeliveries.length / elapsedWindow) * 60);
+  const beltMovesPerMin = Math.round((game._factoryBeltMoves.length / elapsedWindow) * 60);
   game.factoryThroughput = {
-    itemsPerMin: ratePerMin,
+    itemsPerMin: deliveredPerMin,
+    deliveredPerMin,
+    beltMovesPerMin,
     activeMachines,
     droneCount: (game.logisticsDrones || []).length,
+    totalDelivered: game.stats?.factoryDelivered || 0,
   };
 }
 
@@ -819,7 +890,7 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
       } else {
         if (drone.carryItem) {
           game.addItem(drone.carryItem, drone.carryCount || 1);
-          recordThroughput(game, drone.carryCount || 1);
+          recordDelivered(game, drone.carryCount || 1);
           if (game.activeLayer === 'surface') {
             game.spawnFloat(drone.hubX, drone.hubY - 12, `🛸 +${drone.carryCount || 1}`, '#38f9d7');
           }

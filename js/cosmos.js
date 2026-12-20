@@ -1,7 +1,8 @@
 // 诸天星域无限升维引擎 (九州大陆 → 沧澜灵星 → 太初星系 → 紫微星河 → 鸿蒙星海 → 大千宇宙 → 第N重多元宇宙 ∞)
 // 100% 离线确定性生成 + JSON 可存档 + 7种像素风动态星图渲染器
 
-import { FACTIONS } from './config.js';
+import { FACTIONS, ITEMS, COSMIC_LAYER_LAWS, COSMIC_RELICS } from './config.js';
+export { COSMIC_LAYER_LAWS, COSMIC_RELICS };
 
 // 诸天宇宙巨构建筑（可在任意我方已统御的外域星域 scale >= 1 上建造）
 export const COSMIC_MEGASTRUCTURES = {
@@ -160,10 +161,27 @@ function _homeNameForScale(game, scaleIndex) {
   return `第${scaleIndex - 5}重母宇宙`;
 }
 
+function _generateLayerLaws(scaleIndex) {
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  if (s < 2) return [];
+  const allLaws = Object.values(COSMIC_LAYER_LAWS);
+  const rand = seededRand(s * 5417 + 773);
+  const count = s === 2 ? 1 : 2;
+  const pool = [...allLaws];
+  const picked = [];
+  for (let i = 0; i < count && pool.length > 0; i++) {
+    const idx = Math.floor(rand() * pool.length);
+    const law = pool.splice(idx, 1)[0];
+    picked.push({ id: law.id, name: law.name, icon: law.icon, color: law.color, tag: law.tag, desc: law.desc, effects: { ...law.effects } });
+  }
+  return picked;
+}
+
 function _generateCosmicLayer(game, scaleIndex) {
   const meta = getScaleMeta(scaleIndex);
   const rand = seededRand(scaleIndex * 9187 + 2026);
-  const baseGarrison = Math.round(80 * Math.pow(3.2, Math.min(10, scaleIndex - 1)));
+  // 真实成长曲线守军（与无领地雪球的真实实力、巨构、遗物平滑匹配）
+  const baseGarrison = Math.round(135 * Math.pow(1.65, Math.min(12, scaleIndex - 1)));
   const taxScale = Math.pow(3.0, Math.min(9, scaleIndex - 1));
   const cx = 310;
   const cy = 280;
@@ -293,15 +311,147 @@ function _generateCosmicLayer(game, scaleIndex) {
 }
 
 export function ensureCosmicState(game) {
-  if (!game) return { maxScale: 0, viewingScale: 0, layers: {} };
+  if (!game) {
+    return { maxScale: 0, viewingScale: 0, layers: {}, layerLaws: {}, relics: [], pendingRelicChoices: [], scaleProofs: {}, spaceWinsByScale: {} };
+  }
   if (!game.cosmos || typeof game.cosmos !== 'object') {
-    game.cosmos = { maxScale: 0, viewingScale: 0, layers: {} };
+    game.cosmos = { maxScale: 0, viewingScale: 0, layers: {}, layerLaws: {}, relics: [], pendingRelicChoices: [], scaleProofs: {}, spaceWinsByScale: {} };
   }
   if (typeof game.cosmos.maxScale !== 'number' || game.cosmos.maxScale < 0) game.cosmos.maxScale = 0;
   if (typeof game.cosmos.viewingScale !== 'number' || game.cosmos.viewingScale < 0) game.cosmos.viewingScale = 0;
   if (game.cosmos.viewingScale > game.cosmos.maxScale) game.cosmos.viewingScale = game.cosmos.maxScale;
   if (!game.cosmos.layers || typeof game.cosmos.layers !== 'object') game.cosmos.layers = {};
+  if (!game.cosmos.layerLaws || typeof game.cosmos.layerLaws !== 'object') game.cosmos.layerLaws = {};
+  if (!Array.isArray(game.cosmos.relics)) game.cosmos.relics = [];
+  if (!Array.isArray(game.cosmos.pendingRelicChoices)) game.cosmos.pendingRelicChoices = [];
+  if (!game.cosmos.scaleProofs || typeof game.cosmos.scaleProofs !== 'object') game.cosmos.scaleProofs = {};
+  if (!game.cosmos.spaceWinsByScale || typeof game.cosmos.spaceWinsByScale !== 'object') game.cosmos.spaceWinsByScale = {};
   return game.cosmos;
+}
+
+export function getCosmicLayerLaws(game, scaleIndex = 0) {
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  if (s < 2) return [];
+  const cosmos = ensureCosmicState(game);
+  const key = String(s);
+  if (!Array.isArray(cosmos.layerLaws[key]) || cosmos.layerLaws[key].length === 0) {
+    cosmos.layerLaws[key] = _generateLayerLaws(s);
+  }
+  return cosmos.layerLaws[key].map(entry => {
+    const def = COSMIC_LAYER_LAWS[entry?.id || entry];
+    return def ? { ...def, effects: { ...def.effects } } : entry;
+  }).filter(Boolean);
+}
+
+export function hasCosmicRelic(game, relicId) {
+  const cosmos = ensureCosmicState(game);
+  return cosmos.relics.includes(relicId);
+}
+
+export function getCosmicRelicModifiers(game) {
+  const cosmos = ensureCosmicState(game);
+  const mods = {
+    powerBonus: 0,
+    factoryMult: 1,
+    sciMult: 1,
+    cultMult: 1,
+    playerDmgMult: 1,
+    cropMult: 1,
+    cropExtraYield: 0,
+    tributeMult: 1,
+    spaceDmgMult: 1,
+    spaceCdMult: 1,
+    spaceShieldMult: 1,
+    bonusStarSwords: 0,
+    bonusFleet: 0,
+    supplyDiscount: 0,
+    warPowerMult: 0,
+    moodBonus: 0,
+    lootMult: 1,
+  };
+  for (const rid of cosmos.relics) {
+    const ef = COSMIC_RELICS[rid]?.effects;
+    if (!ef) continue;
+    if (ef.powerBonus) mods.powerBonus += ef.powerBonus;
+    if (ef.factoryMult) mods.factoryMult *= ef.factoryMult;
+    if (ef.sciMult) mods.sciMult *= ef.sciMult;
+    if (ef.cultMult) mods.cultMult *= ef.cultMult;
+    if (ef.playerDmgMult) mods.playerDmgMult *= ef.playerDmgMult;
+    if (ef.cropMult) mods.cropMult *= ef.cropMult;
+    if (ef.cropExtraYield) mods.cropExtraYield += ef.cropExtraYield;
+    if (ef.tributeMult) mods.tributeMult *= ef.tributeMult;
+    if (ef.spaceDmgMult) mods.spaceDmgMult *= ef.spaceDmgMult;
+    if (ef.spaceCdMult) mods.spaceCdMult *= ef.spaceCdMult;
+    if (ef.spaceShieldMult) mods.spaceShieldMult *= ef.spaceShieldMult;
+    if (ef.bonusStarSwords) mods.bonusStarSwords += ef.bonusStarSwords;
+    if (ef.bonusFleet) mods.bonusFleet += ef.bonusFleet;
+    if (ef.supplyDiscount) mods.supplyDiscount = Math.min(0.6, mods.supplyDiscount + ef.supplyDiscount);
+    if (ef.warPowerMult) mods.warPowerMult += ef.warPowerMult;
+    if (ef.moodBonus) mods.moodBonus += ef.moodBonus;
+    if (ef.lootMult) mods.lootMult *= ef.lootMult;
+  }
+  return mods;
+}
+
+export function rollCosmicRelicChoices(game, reason = '') {
+  const cosmos = ensureCosmicState(game);
+  const unowned = Object.values(COSMIC_RELICS).filter(r => !cosmos.relics.includes(r.id));
+  if (unowned.length === 0) {
+    // 6 件永久宇宙遗物已全收集：改赐高维余晖厚礼
+    game.addItem?.('spirit_stone', 300);
+    game.addItem?.('science', 200);
+    game.addItem?.('mech_core', 2);
+    game.toast?.('✦ 六大诸天宇宙遗物已圆满集齐！获赐【鸿蒙余晖】：+300灵石 +200科研 +2机甲核！', 'good');
+    return [];
+  }
+  if (cosmos.pendingRelicChoices.length > 0) {
+    return cosmos.pendingRelicChoices.map(id => COSMIC_RELICS[id]).filter(Boolean);
+  }
+  const pool = [...unowned];
+  const picked = [];
+  for (let i = 0; i < 3 && pool.length > 0; i++) {
+    const idx = Math.floor(Math.random() * pool.length);
+    picked.push(pool.splice(idx, 1)[0]);
+  }
+  cosmos.pendingRelicChoices = picked.map(r => r.id);
+  const reasonTxt = reason ? `（${reason}）` : '';
+  game.addLog?.(`✦ 诸天机缘降临${reasonTxt}：获得【宇宙遗物 · 三选一】抉择机会！`, 'gold');
+  game.toast?.(`✦ 诸天遗物觉醒${reasonTxt}！快选取 1 件永久宇宙遗物！`, 'good');
+  return picked;
+}
+
+export function pickCosmicRelic(game, relicId) {
+  const cosmos = ensureCosmicState(game);
+  const relic = COSMIC_RELICS[relicId];
+  if (!relic) return null;
+  if (!cosmos.relics.includes(relicId)) {
+    cosmos.relics.push(relicId);
+  }
+  cosmos.pendingRelicChoices = [];
+  game.audio?.play('gong');
+  game.toast?.(`✦ 永久获得诸天遗物【${relic.icon} ${relic.name}】！${relic.desc}`, 'good');
+  game.addLog?.(`✦ 诸天遗物铭刻宗门气运：【${relic.icon} ${relic.name}】——${relic.desc}`, 'gold');
+  return relic;
+}
+
+export function recordCosmicManualVictory(game, scaleIndex = 0) {
+  const cosmos = ensureCosmicState(game);
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  const key = String(s);
+  if (!cosmos.scaleProofs[key]) cosmos.scaleProofs[key] = { manualWins: 0, allies: 0 };
+  cosmos.scaleProofs[key].manualWins += 1;
+  if (s >= 2) {
+    cosmos.spaceWinsByScale[key] = (cosmos.spaceWinsByScale[key] || 0) + 1;
+  }
+  return cosmos.scaleProofs[key];
+}
+
+export function recordCosmicAlliance(game, scaleIndex = 0) {
+  const cosmos = ensureCosmicState(game);
+  const key = String(Math.max(0, Math.floor(Number(scaleIndex) || 0)));
+  if (!cosmos.scaleProofs[key]) cosmos.scaleProofs[key] = { manualWins: 0, allies: 0 };
+  cosmos.scaleProofs[key].allies += 1;
+  return cosmos.scaleProofs[key];
 }
 
 export function getCosmicNodes(game, scaleIndex = 0) {
@@ -313,6 +463,9 @@ export function getCosmicNodes(game, scaleIndex = 0) {
   const key = String(s);
   if (!Array.isArray(cosmos.layers[key]) || cosmos.layers[key].length === 0) {
     cosmos.layers[key] = _generateCosmicLayer(game, s);
+  }
+  if (s >= 2 && (!Array.isArray(cosmos.layerLaws[key]) || cosmos.layerLaws[key].length === 0)) {
+    cosmos.layerLaws[key] = _generateLayerLaws(s);
   }
   for (const node of cosmos.layers[key]) {
     if (node.cosmicScale !== s) node.cosmicScale = s;
@@ -411,17 +564,24 @@ export function findCosmicNodeAt(game, scaleIndex, mx, my, elapsed = 0, hitRadiu
 export function calculateCosmicPower(game) {
   const cosmos = ensureCosmicState(game);
   const p = game?.player || {};
-  const realm = (p.realm || 0) * 14;
-  const daoSkills = (p.daoSkills?.length || 0) * 12;
+  const realm = (p.realm || 0) * 16;
+  const daoSkills = (p.daoSkills?.length || 0) * 14;
   const equipment = (game?.ownedEquip?.length || 0) * 8;
 
   const disciples = Array.isArray(game?.disciples) ? game.disciples : [];
-  const soldiers = disciples.filter(d => d.hp > 0 && (d.role === 'soldier' || d.drafted)).length;
-  const workers = disciples.filter(d => d.hp > 0 && d.role !== 'soldier' && !d.drafted).length;
-  const army = soldiers * 8 + workers * 2;
+  const soldiers = disciples.filter(d => d.hp > 0 && (d.role === 'soldier' || d.drafted));
+  const workers = disciples.filter(d => d.hp > 0 && d.role !== 'soldier' && !d.drafted);
+  // 精锐兵种按实力加权：机甲卫 > 破城冲车 > 火枪/先锋 > 普通战兵
+  const soldierPower = soldiers.reduce((acc, d) => {
+    if (d.unitClass === 'mecha_guard') return acc + 26;
+    if (d.unitClass === 'siege_ram') return acc + 18;
+    if (d.unitClass === 'rifleman' || d.unitClass === 'vanguard') return acc + 13;
+    return acc + 9;
+  }, 0);
+  const army = soldierPower + workers.length * 2;
 
   const tamedBeasts = (game?.beasts || []).filter(b => b.tamed && b.hp > 0);
-  const beasts = tamedBeasts.reduce((acc, b) => acc + (b.speciesId === 'mecha_qilin' ? 35 : 12), 0);
+  const beasts = tamedBeasts.reduce((acc, b) => acc + (b.speciesId === 'mecha_qilin' ? 42 : 14), 0);
 
   // 灵田灵脉基业：地上每一块灵田与聚灵滋养作物皆为诸天远征提供灵气后勤
   let planted = 0;
@@ -439,42 +599,105 @@ export function calculateCosmicPower(game) {
   }
   const farming = Math.min(180, planted * 2 + infused * 3);
 
-  const factory = Math.round((game?.power?.gen || 0) * 0.35) + (game?.hasWonderTaiji ? 40 : 0);
-  const tech = (game?.unlockedTechs?.length || 0) * 10;
+  const relicMods = getCosmicRelicModifiers(game);
+  // game.power.gen 已在 factory.js 计入宇宙遗物电网加成，此处直接读取避免重复叠加
+  const factory = Math.round((game?.power?.gen || 0) * 0.4) + (game?.hasWonderTaiji ? 55 : 0);
+  const tech = (game?.unlockedTechs?.length || 0) * 12;
 
-  let territory = cosmos.maxScale * 60;
+  // P0-1 修复：真实战力核心必须来自掌门境界、军团、灵兽、工厂电网与科技；
+  // 已统御领地主要提供税收与科研，直接战力占比严格封顶 ≤ 基础真实战力的 25%！
+  const realCorePower = 12 + realm + daoSkills + equipment + army + beasts + farming + factory + tech;
+
+  let territoryRaw = cosmos.maxScale * 18;
   for (let s = 0; s <= cosmos.maxScale; s++) {
     const nodes = s === 0 ? (game?.settlements || []) : (cosmos.layers[String(s)] || []);
     const conquered = nodes.filter(n => n.faction === 'player' && n.id !== 'capital' && !n.isHome).length;
     if (conquered > 0) {
-      territory += conquered * Math.round(45 * Math.pow(3.2, Math.min(10, s)));
+      territoryRaw += conquered * (10 + s * 8);
     }
   }
+  const territoryCap = Math.floor(realCorePower * 0.25);
+  const territory = Math.min(territoryRaw, territoryCap);
 
   let policyMult = 1.0;
   if (game?.hasPolicy?.('martial_dao')) policyMult *= 1.2;
   if (game?.hasTech?.('war_logistics')) policyMult *= 1.2;
   if (disciples.some(d => d.hp > 0 && d.elderTitle === 'war_elder')) policyMult *= 1.2;
 
+  // 读取六势力三级军械改造（若有）
+  let upgradeBonusMult = 0;
+  if (game?.factionUpgrades && typeof game.factionUpgrades === 'object') {
+    for (const val of Object.values(game.factionUpgrades)) {
+      const tier = typeof val === 'number' ? val : (val?.tier || 0);
+      if (tier > 0) upgradeBonusMult += tier * 0.06;
+    }
+  }
+
   const megaCounts = getCosmicMegastructureCounts(game);
   const megaPowerMult = 1 + megaCounts.dyson_ring * 0.30 + megaCounts.dim_cannon * 0.50;
-  const baseBeforeMega = 18 + realm + daoSkills + equipment + army + beasts + farming + factory + tech + territory;
-  const megastructures = Math.round(baseBeforeMega * (megaPowerMult - 1));
-  const total = Math.round((baseBeforeMega + megastructures) * policyMult);
+  const relicPowerMult = 1 + relicMods.warPowerMult + upgradeBonusMult;
+  const baseBeforeMults = realCorePower + territory;
+  const megastructures = Math.round(baseBeforeMults * (megaPowerMult - 1));
+  const relicsPower = Math.round((baseBeforeMults + megastructures) * (relicPowerMult - 1));
+  const total = Math.round((baseBeforeMults + megastructures + relicsPower) * policyMult);
+
   const pillars = [
     { key: 'cultivation',    label: '掌门境界与道果', value: realm + daoSkills + equipment },
-    { key: 'army',           label: '宗门战团门人',   value: army },
+    { key: 'army',           label: '宗门战团兵力',   value: army },
     { key: 'beasts',         label: '驯服山海灵兽',   value: beasts },
     { key: 'farming',        label: '灵田灵脉基业',   value: farming },
     { key: 'factory',        label: '天工电网产能',   value: factory },
     { key: 'tech',           label: '宗门纪元科技',   value: tech },
-    { key: 'territory',      label: '已统御诸天星域', value: territory },
-    ...(megastructures > 0 ? [{ key: 'megastructures', label: '宇宙巨构加成', value: megastructures }] : []),
+    { key: 'territory',      label: `领地协同(封顶25%)`, value: territory },
+    ...(megastructures > 0 ? [{ key: 'megastructures', label: '宇宙巨构增幅', value: megastructures }] : []),
+    ...(relicsPower > 0 ? [{ key: 'relics', label: '诸天遗物与军械', value: relicsPower }] : []),
   ];
   return {
     total,
-    breakdown: { realm, daoSkills, equipment, army, beasts, farming, factory, tech, territory, megastructures, policyMult, megaPowerMult },
+    realCorePower,
+    territoryCap,
+    territoryCapped: territoryRaw > territoryCap,
+    breakdown: {
+      realm, daoSkills, equipment, army, beasts, farming, factory, tech,
+      territory, territoryRaw, territoryCap, megastructures, relicsPower,
+      policyMult, megaPowerMult, relicPowerMult,
+    },
     pillars,
+  };
+}
+
+export function getNodeEnemyPower(scaleIndex = 0, node = null) {
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  const garrison = node?.garrison || 10;
+  return s === 0 ? Math.round(garrison * 5.8) : Math.round(garrison * 1.45);
+}
+
+export function getAutoConquerSupplyCost(game, scaleIndex = 0, node = null) {
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  const g = node?.garrison || 15;
+  const disc = 1 - (getCosmicRelicModifiers(game).supplyDiscount || 0);
+  const scaleAmt = (n) => Math.max(1, Math.round(n * disc));
+
+  if (s === 0) {
+    return {
+      credits: scaleAmt(Math.max(60, g * 4)),
+      war_gear: scaleAmt(Math.max(1, Math.ceil(g / 14))),
+      rice: scaleAmt(Math.max(4, Math.ceil(g / 4))),
+    };
+  }
+  if (s === 1) {
+    return {
+      credits: scaleAmt(180 + Math.round(g * 0.5)),
+      war_gear: scaleAmt(3),
+      spirit_meal: scaleAmt(3),
+      battery: scaleAmt(2),
+    };
+  }
+  return {
+    credits: scaleAmt(Math.round(280 * Math.pow(1.4, Math.min(8, s - 2)))),
+    war_gear: scaleAmt(Math.min(16, 2 + s)),
+    battery: scaleAmt(Math.min(20, 3 + s * 2)),
+    mech_core: scaleAmt(Math.min(8, Math.max(1, s - 1))),
   };
 }
 
@@ -485,11 +708,42 @@ export function canAscendScale(game, scaleIndex = null) {
   const total = nodes.length;
   const owned = nodes.filter(n => n.faction === 'player').length;
   const needed = Math.min(total, Math.max(5, Math.ceil(total * 0.6)));
+  const powerCur = calculateCosmicPower(game).total;
+  const powerNeeded = s === 0 ? 115 : Math.round(180 * Math.pow(1.6, Math.min(10, s - 1)));
+
+  // 升维至 scale >= 2（及更高重宇宙）时，须严格在本层级完成至少 1 次真实亲征胜绩或外交结盟
+  const nextScale = s + 1;
+  const needsProof = nextScale >= 2;
+  const key = String(s);
+  const proof = cosmos.scaleProofs[key] || { manualWins: 0, allies: 0 };
+  const spaceWinsAtScale = Number(cosmos.spaceWinsByScale?.[key] || game?.stats?.spaceWinsByScale?.[key] || 0);
+  const liveManualWins = Math.max(Number(proof.manualWins || 0), spaceWinsAtScale);
+  const nodeAllies = nodes.filter(n => !n.isHome && (n.annexedByDiplomacy || (n.faction !== 'player' && (n.relation || 0) >= 80))).length;
+  const liveAllies = Math.max(Number(proof.allies || 0), nodeAllies);
+  const devBypass = !!(game?._devUnlocked || game?._devGodMode);
+  const hasProof = !needsProof || devBypass || liveManualWins >= 1 || liveAllies >= 1;
+
+  const hasTerritory = total > 0 && owned >= needed;
+  const hasPower = devBypass || powerCur >= powerNeeded;
+  const canAscend = hasTerritory && hasPower && hasProof;
+
+  let reason = '';
+  if (!hasTerritory) reason = `需统御至少 ${needed} 处领地（当前 ${owned}/${total}）`;
+  else if (!hasPower) reason = `宇宙综合战力需达 ${powerNeeded}（当前 ${powerCur}）`;
+  else if (!hasProof) reason = `需在本层级完成至少 1 次「真实亲征胜绩」或「外交结盟（好感≥80/和平归附）」方可破界升维！`;
+
   return {
-    canAscend: total > 0 && owned >= needed,
+    canAscend,
     owned,
     total,
     needed,
+    powerCur,
+    powerNeeded,
+    needsProof,
+    hasProof,
+    manualWins: liveManualWins,
+    allies: liveAllies,
+    reason,
   };
 }
 
@@ -499,9 +753,9 @@ export function ascendToNextScale(game, force = false) {
   const curMeta = getScaleMeta(curScale);
   const check = canAscendScale(game, curScale);
 
-  if (!check.canAscend && !force) {
+  if (!check.canAscend && !force && !game?._devUnlocked) {
     game.toast?.(
-      `需先统御【${curMeta.name}】至少 ${check.needed} 处${curMeta.unitLabel}（当前 ${check.owned}/${check.total}）方可破界升维！`,
+      `尚未满足【${curMeta.name}】破界条件：${check.reason || `需统御 ${check.needed} 处${curMeta.unitLabel}`}`,
       'warn'
     );
     return { ok: false, ...check };
@@ -512,8 +766,9 @@ export function ascendToNextScale(game, force = false) {
   const nextScale = cosmos.maxScale;
   const nextMeta = getScaleMeta(nextScale);
 
-  // 立即生成新尺度星图
+  // 立即生成新尺度星图与宇宙法则
   getCosmicNodes(game, nextScale);
+  const laws = getCosmicLayerLaws(game, nextScale);
 
   const creditBonus = 350 * nextScale;
   const sciBonus = 80 * nextScale;
@@ -525,14 +780,21 @@ export function ascendToNextScale(game, force = false) {
   game.addItem?.('spirit_stone', spiritBonus);
   game.addItem?.('mech_core', mechBonus);
 
+  // 首次突破高维星域（scale >= 2）触发永久【宇宙遗物 · 三选一】
+  let relicChoices = [];
+  if (nextScale >= 2) {
+    relicChoices = rollCosmicRelicChoices(game, `首破【${nextMeta.name}】`);
+  }
+
+  const lawHint = laws.length > 0 ? ` · 本维法则：${laws.map(l => `${l.icon}${l.name}`).join(' / ')}` : '';
   game.audio?.play('gong');
-  game.toast?.(`🚀 破界升维！宗门正式踏入【${nextMeta.icon} ${nextMeta.name}】！（+${creditBonus}灵币 +${sciBonus}科研 +${mechBonus}机甲核）`, 'good');
+  game.toast?.(`🚀 破界升维！宗门踏入【${nextMeta.icon} ${nextMeta.name}】！（+${creditBonus}灵币 +${sciBonus}科研 +${mechBonus}机甲核）`, 'good');
   game.addLog?.(
-    `🌌 宇宙史诗：${game.sectName || '本宗'} 冲破【${curMeta.name}】界限，升维迈入【${nextMeta.icon} ${nextMeta.name}】——${nextMeta.subtitle}！`,
+    `🌌 宇宙史诗：${game.sectName || '本宗'} 冲破【${curMeta.name}】界限，升维迈入【${nextMeta.icon} ${nextMeta.name}】——${nextMeta.subtitle}${lawHint}！`,
     'gold'
   );
 
-  return { ok: true, newScale: nextScale, meta: nextMeta };
+  return { ok: true, newScale: nextScale, meta: nextMeta, laws, relicChoices };
 }
 
 export function getCosmicGiftCost(scaleIndex = 0) {
@@ -543,14 +805,18 @@ export function getCosmicGiftCost(scaleIndex = 0) {
 
 export function diplomacyGiftCosmic(game, node, scaleIndex = null) {
   if (!node || node.faction === 'player') return false;
-  const s = scaleIndex !== null ? scaleIndex : (node.scaleIndex || 0);
+  const s = scaleIndex !== null ? scaleIndex : (node.cosmicScale ?? node.scaleIndex ?? 0);
   const cost = getCosmicGiftCost(s);
   if ((game.inv?.credits || 0) < cost) {
     game.toast?.(`外交赠礼需要 ${cost} 灵石币！`, 'warn');
     return false;
   }
   game.inv.credits -= cost;
-  node.relation = Math.min(100, (node.relation || 0) + 25);
+  const prevRel = node.relation || 0;
+  node.relation = Math.min(100, prevRel + 25);
+  if (prevRel < 80 && node.relation >= 80) {
+    recordCosmicAlliance(game, s);
+  }
   game.audio?.play('coin');
   game.toast?.(`🎁 已向【${node.name}】派遣使节赠礼，关系提升至 ${node.relation}！`, 'good');
   game.addLog?.(`外交使节：向【${node.name}】赠送 ${cost} 灵石币厚礼，双边关系升至 ${node.relation}。`, 'good');
@@ -559,7 +825,7 @@ export function diplomacyGiftCosmic(game, node, scaleIndex = null) {
 
 export function peacefulAnnexCosmic(game, node, scaleIndex = null) {
   if (!node || node.faction === 'player') return false;
-  const s = scaleIndex !== null ? scaleIndex : (node.scaleIndex || 0);
+  const s = scaleIndex !== null ? scaleIndex : (node.cosmicScale ?? node.scaleIndex ?? 0);
   if ((node.relation || 0) < 85) {
     game.toast?.(`需将与【${node.name}】的外交关系提升至 85 以上方可和平归附（当前 ${node.relation || 0}）！`, 'warn');
     return false;
@@ -567,6 +833,8 @@ export function peacefulAnnexCosmic(game, node, scaleIndex = null) {
   node.faction = 'player';
   node.relation = 100;
   node.color = '#38f9d7';
+  node.annexedByDiplomacy = true;
+  recordCosmicAlliance(game, s);
   game.audio?.play('gong');
   game.toast?.(`🕊️ 兵不血刃！【${node.name}】倾心归附，并入我宗星域版图！`, 'good');
   game.addLog?.(`宇宙和平统御：【${node.name}】举域归附，每日自动上缴星际贡税！`, 'gold');
@@ -578,27 +846,110 @@ export function peacefulAnnexCosmic(game, node, scaleIndex = null) {
   return true;
 }
 
-export function autoConquerCosmicNode(game, scaleIndex, node) {
+export function autoConquerCosmicNode(game, arg2, arg3) {
+  // 兼容两种传参：(game, scaleIndex, node) 与 (game, node, scaleIndex)
+  let scaleIndex, node;
+  if (arg2 && typeof arg2 === 'object') {
+    node = arg2;
+    scaleIndex = Number.isFinite(Number(arg3)) ? Number(arg3) : (node.cosmicScale ?? node.scaleIndex ?? 0);
+  } else {
+    scaleIndex = Number.isFinite(Number(arg2)) ? Number(arg2) : 0;
+    node = arg3;
+  }
   if (!node || node.faction === 'player') return false;
+
   const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
   const power = calculateCosmicPower(game);
-  const enemyPower = Math.round((node.garrison || 10) * (s === 0 ? 3.4 : 1.35));
+  const enemyPower = getNodeEnemyPower(s, node);
 
   if (power.total < enemyPower) {
     game.toast?.(
-      `战力不足（我方宇宙总战力 ${power.total} vs 敌方守军 ${enemyPower}）！提升修为/科技/电网/军团或先从较弱目标突破！`,
+      `战力不足（我方综合战力 ${power.total} vs 敌方守军 ${enemyPower}）！请先提升修为、扩编军团、建设电网与科技，或亲自率军破阵！`,
       'warn'
     );
     return false;
+  }
+
+  // P0-1 修复：自动征伐必须消耗真实的战争补给（军备/粮草/灵币；高维需电池/机甲核）
+  const supplyCost = getAutoConquerSupplyCost(game, s, node);
+  const inv = game.inv || {};
+  const missing = [];
+  // 灵米不足时允许用灵米仙膳 1:2 抵扣粮草
+  let useMealsForRice = 0;
+  for (const [k, need] of Object.entries(supplyCost)) {
+    const have = Math.floor(inv[k] || 0);
+    if (k === 'rice' && have < need) {
+      const mealNeed = Math.ceil((need - have) / 2);
+      if (Math.floor(inv.spirit_meal || 0) >= mealNeed) {
+        useMealsForRice = mealNeed;
+        continue;
+      }
+    }
+    if (have < need) {
+      missing.push(`${ITEMS[k]?.name || k} ${have}/${need}`);
+    }
+  }
+  if (missing.length > 0 && !game._devGodMode) {
+    game.toast?.(`📦 远征军需不足：${missing.join(' · ')}！请先靠灵田与天工产线备齐补给，或亲自下场攻城！`, 'warn');
+    return false;
+  }
+
+  // 扣除真实远征补给
+  if (!game._devGodMode) {
+    for (const [k, need] of Object.entries(supplyCost)) {
+      if (k === 'rice' && useMealsForRice > 0) {
+        const takeRice = Math.min(Math.floor(inv.rice || 0), need);
+        inv.rice = Math.max(0, (inv.rice || 0) - takeRice);
+        inv.spirit_meal = Math.max(0, (inv.spirit_meal || 0) - useMealsForRice);
+      } else {
+        inv[k] = Math.max(0, (inv[k] || 0) - need);
+      }
+    }
+  }
+
+  // 战力优势不足 1.45× 时的真实战损与胶着判定
+  const ratio = power.total / Math.max(1, enemyPower);
+  const soldiers = (game.disciples || []).filter(d => d.hp > 0 && (d.role === 'soldier' || d.drafted));
+
+  if (ratio < 1.15 && soldiers.length === 0 && !game._devGodMode) {
+    // 缺乏成建制战兵且战力几乎持平：强攻受挫但削弱敌方守军 20%
+    node.garrison = Math.max(5, Math.round((node.garrison || 10) * 0.8));
+    game.audio?.play('warn');
+    game.toast?.(`⚔️ 苦战受挫！战力优势仅 ${ratio.toFixed(2)}× 且无战兵协同，强攻失利（敌方守军已削弱至 ${node.garrison}）！`, 'warn');
+    game.addLog?.(`军报：远征【${node.name}】因兵力单薄未能一鼓作气，耗去一批军需但重创敌军 20% 守备。`, 'warn');
+    return false;
+  }
+
+  let casualtyNote = '';
+  if (ratio < 1.45 && !game._devGodMode) {
+    const dmgFrac = Math.max(0.22, Math.min(0.55, 0.58 - (ratio - 1.0) * 0.8));
+    let woundedCount = 0;
+    for (const d of soldiers) {
+      const dmg = Math.round(d.maxHp * dmgFrac);
+      d.hp = Math.max(1, d.hp - dmg);
+      d.mood = Math.max(15, (d.mood || 80) - 10);
+      woundedCount++;
+    }
+    if (woundedCount === 0 && game.player) {
+      game.player.hp = Math.max(15, game.player.hp - Math.round(game.player.maxHp * 0.28));
+    }
+    casualtyNote = woundedCount > 0
+      ? `（战力优势 ${ratio.toFixed(2)}× < 1.45×，${woundedCount} 名战兵负伤休整）`
+      : `（战力优势 ${ratio.toFixed(2)}× < 1.45×，掌门负轻伤）`;
   }
 
   node.faction = 'player';
   node.relation = 100;
   node.color = '#38f9d7';
 
-  const creditSpoils = Math.round((node.tax || 50) * 3);
-  const spiritSpoils = Math.round(12 + s * 10);
-  const sciSpoils = Math.round(20 + s * 35);
+  const relicMods = getCosmicRelicModifiers(game);
+  const laws = getCosmicLayerLaws(game, s);
+  const lawLootMult = laws.reduce((m, l) => m * (l.effects?.rewardMult || 1), 1);
+  const lootMult = (relicMods.lootMult || 1) * lawLootMult;
+
+  const creditSpoils = Math.round((node.tax || 50) * 2.5 * lootMult);
+  const spiritSpoils = Math.round((12 + s * 10) * lootMult);
+  const sciSpoils = Math.round((20 + s * 30) * lootMult);
   game.addItem?.('credits', creditSpoils);
   game.addItem?.('spirit_stone', spiritSpoils);
   game.addItem?.('science', sciSpoils);
@@ -606,9 +957,9 @@ export function autoConquerCosmicNode(game, scaleIndex, node) {
 
   const meta = getScaleMeta(s);
   game.audio?.play('gong');
-  game.toast?.(`🚩 征伐大捷！已攻克【${meta.shortName}·${node.name}】（+${creditSpoils}灵币 +${spiritSpoils}灵石）！`, 'good');
+  game.toast?.(`🚩 征伐大捷！已攻克【${meta.shortName}·${node.name}】${casualtyNote}`, 'good');
   game.addLog?.(
-    `🌌 诸天战报：我宗远征军一举攻克【${meta.name}·${node.name}】，缴获 ${creditSpoils} 灵石币与 ${sciSpoils} 科研点！`,
+    `🌌 诸天战报：我宗消耗远征军需攻克【${meta.name}·${node.name}】${casualtyNote}，缴获 ${creditSpoils} 灵石币与 ${sciSpoils} 科研点！`,
     'gold'
   );
 
@@ -631,6 +982,8 @@ export function collectCosmicTribute(game) {
   for (const [key, nodes] of Object.entries(cosmos.layers || {})) {
     const s = Number(key);
     if (!Number.isFinite(s) || s < 1 || !Array.isArray(nodes)) continue;
+    const laws = getCosmicLayerLaws(game, s);
+    const lawTributeMult = laws.reduce((m, l) => m * (l.effects?.tributeMult || 1), 1);
     let highOwned = 0;
     for (const n of nodes) {
       if (n.faction === 'player') {
@@ -638,7 +991,7 @@ export function collectCosmicTribute(game) {
         if (hasHub) starHubCount++;
         if (!n.isHome) {
           count++;
-          const hubMult = hasHub ? 2.0 : 1.0;
+          const hubMult = (hasHub ? 2.0 : 1.0) * lawTributeMult;
           credits += Math.round((n.tax || 0) * hubMult);
           science += Math.round((n.sciTax || 0) * hubMult);
           spirit += Math.round((n.spiritTax || 0) * hubMult);
@@ -653,6 +1006,12 @@ export function collectCosmicTribute(game) {
 
   if (count === 0) return { count: 0, credits: 0, science: 0, spirit: 0, mechCore: 0 };
 
+  const relicMods = getCosmicRelicModifiers(game);
+  if (relicMods.tributeMult > 1) {
+    credits = Math.round(credits * relicMods.tributeMult);
+    science = Math.round(science * relicMods.tributeMult);
+    spirit = Math.round(spirit * relicMods.tributeMult);
+  }
   if (starHubCount > 0) {
     // 任意星域建成【星海商贸枢纽】后，全局跨维商路额外增益 +50%
     credits = Math.round(credits * 1.5);
@@ -1784,6 +2143,28 @@ export function renderCosmicCanvas(canvas, game, scaleIndex = 0, selectedNodeId 
   }
 
   drawAntiqueFrameAndSeal(ctx, W, H, meta);
+
+  // 高维星域（scale >= 2）右上角展示当前维度【宇宙法则】微型词条徽章
+  if (scaleIndex >= 2) {
+    const laws = getCosmicLayerLaws(game, scaleIndex);
+    if (laws.length > 0) {
+      let curY = 16;
+      ctx.font = 'bold 11px Microsoft YaHei';
+      for (const law of laws) {
+        const txt = `${law.icon} 法则·${law.name}`;
+        const bw = Math.min(200, ctx.measureText(txt).width + 18);
+        const bx = W - bw - 16;
+        pRect(ctx, bx, curY, bw, 20, 'rgba(20, 14, 18, 0.88)');
+        ctx.strokeStyle = law.color || '#c084fc';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx, curY, bw, 20);
+        ctx.fillStyle = law.color || '#f3e8d2';
+        ctx.textAlign = 'center';
+        ctx.fillText(txt, bx + bw / 2, curY + 14);
+        curY += 24;
+      }
+    }
+  }
 }
 
 export function getCosmicFactionLabel(node) {

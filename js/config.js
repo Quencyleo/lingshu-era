@@ -591,6 +591,74 @@ export const FACTIONS = {
   tianting: { name: '赛博天庭残部', color: '#f43f5e' },
 };
 
+// 诸天高维宇宙法则词条（scale >= 2 每重宇宙随机生成 1~2 条，显著改变深空与星域玩法）
+export const COSMIC_LAYER_LAWS = {
+  shield_null: {
+    id: 'shield_null', name: '灵盾衰弱', icon: '🛡️', color: '#f97316', tag: '破盾极速',
+    desc: '本维时空排斥护盾：敌我护盾上限 -45%，但双方舰体装甲与机动速度 +25%！',
+    effects: { shieldMult: 0.55, hullMult: 1.25, speedMult: 1.25 },
+  },
+  twin_titans: {
+    id: 'twin_titans', name: '双子泰坦', icon: '👾', color: '#ef4444', tag: '双王压境',
+    desc: '敌方深空母舰旁额外跃迁 1 艘护卫副泰坦；击破后额外获得 1.8 倍虚空结晶与科研！',
+    effects: { twinTitans: true, rewardMult: 1.8 },
+  },
+  wormhole_ambush: {
+    id: 'wormhole_ambush', name: '虫洞伏击', icon: '🌀', color: '#c084fc', tag: '高频增援',
+    desc: '亚空间裂缝极度活跃：敌方虫洞增援提速 +45%，但我方 [G] 曲率紧急增援消耗减半！',
+    effects: { wormholeRateMult: 1.45, reinforceDiscount: 0.5 },
+  },
+  nebula_overcharge: {
+    id: 'nebula_overcharge', name: '高能星云', icon: '⚡', color: '#38f9d7', tag: '火力狂飙',
+    desc: '高能灵子星云充盈战场：深空主炮与降维剑域冷却 -25%，舰队全武器伤害 +30%！',
+    effects: { cdMult: 0.75, dmgMult: 1.30 },
+  },
+  gravity_well: {
+    id: 'gravity_well', name: '黑洞引力井', icon: '🕳️', color: '#60a5fa', tag: '重炮增威',
+    desc: '强引力畸变降低战机机动 -15%，但重炮、鱼雷与歼星主炮对泰坦伤害 +35%！',
+    effects: { speedMult: 0.85, heavyDmgMult: 1.35 },
+  },
+  golden_ether: {
+    id: 'golden_ether', name: '鸿蒙灵潮', icon: '✨', color: '#fde047', tag: '天降厚赐',
+    desc: '星海灵气充沛：本维度每日朝贡与战利品 +60%，旗舰护盾回复速度 +40%！',
+    effects: { tributeMult: 1.6, shieldRegenMult: 1.4 },
+  },
+};
+
+// 6 种永久诸天宇宙遗物（突破新宇宙维度或击破高维母舰触发 3 选 1，联动地面与深空永久生效）
+export const COSMIC_RELICS = {
+  taichu_star_core: {
+    id: 'taichu_star_core', name: '太初星核', icon: '🌟', color: '#fde047',
+    desc: '凝聚宇宙初开星火：地面电网永久 +150kW，深空旗舰与战舰全武器伤害 +25%，综合战力 +18%！',
+    effects: { powerBonus: 150, spaceDmgMult: 1.25, warPowerMult: 0.18 },
+  },
+  tiangong_overclock: {
+    id: 'tiangong_overclock', name: '天工超频矩阵', icon: '⚙️', color: '#38bdf8',
+    desc: '高维微电子律令：地面产线运转速度 +35%，书院科研产出 +30%，深空主炮冷却 -15%！',
+    effects: { factoryMult: 1.35, sciMult: 1.30, spaceCdMult: 0.85, warPowerMult: 0.15 },
+  },
+  qingming_sword_box: {
+    id: 'qingming_sword_box', name: '青冥剑匣', icon: '🗡️', color: '#38f9d7',
+    desc: '九霄剑尊遗宝：掌门修为获取 +35%、近战与飞剑伤害 +25%，太空降维剑域额外 +8 剑！',
+    effects: { cultMult: 1.35, playerDmgMult: 1.25, bonusStarSwords: 8, warPowerMult: 0.20 },
+  },
+  leyline_bounty_seal: {
+    id: 'leyline_bounty_seal', name: '灵脉丰饶印', icon: '🌾', color: '#69db7c',
+    desc: '山海造化神印：全宗灵田生长 +45%、每次收获产量 +1，诸天每日朝贡收益 +35%！',
+    effects: { cropMult: 1.45, cropExtraYield: 1, tributeMult: 1.35, warPowerMult: 0.12 },
+  },
+  warp_stargate_edict: {
+    id: 'warp_stargate_edict', name: '跃迁星门令', icon: '🌀', color: '#c084fc',
+    desc: '诸天曲率通行诏：太空出征额外 +4 艘护航舰、旗舰护盾上限 +35%，自动征伐补给消耗 -25%！',
+    effects: { bonusFleet: 4, spaceShieldMult: 1.35, supplyDiscount: 0.25, warPowerMult: 0.18 },
+  },
+  myriad_sovereign_crown: {
+    id: 'myriad_sovereign_crown', name: '万界统御冠', icon: '👑', color: '#f43f5e',
+    desc: '多元宇宙至尊权冕：全宇宙综合战力 +35%，全宗门人心情恒 +12，攻城与太空战利品 +40%！',
+    effects: { warPowerMult: 0.35, moodBonus: 12, lootMult: 1.40 },
+  },
+};
+
 // 渐进式新手引导章节（把教程融入宗门主线，逐章解锁核心系统，全完成后进入完全自由沙盒模式）
 export const TUTORIAL_CHAPTERS = [
   {
@@ -598,8 +666,8 @@ export const TUTORIAL_CHAPTERS = [
     step: 1,
     title: '第一章 · 初入灵域：开垦灵田',
     shortTitle: '开垦灵田',
-    goalText: '在灵田种下 3 块灵稻或灵植',
-    hint: '按 [3]灵锄 或 [4]灵稻种，在广场南侧耕地种下 3 块灵稻！',
+    goalText: '在发光湿润灵田种下 3 块灵稻或灵植',
+    hint: '已自动手持【灵稻种子】，直接点击东南侧发光湿润灵田即可播种 3 块灵稻！',
     target: 3,
     unlocks: ['market', 'craft'],
     unlockNames: ['青云灵市 [V]', '装备炼丹 [I]'],
@@ -610,48 +678,48 @@ export const TUTORIAL_CHAPTERS = [
     step: 2,
     title: '第二章 · 星火商道：初试买卖与炼丹',
     shortTitle: '商道炼丹',
-    goalText: '在青云灵市交易 1 次，或合成 1 件道具',
-    hint: '打开【青云灵市 V】卖出任意物资，或在【装备炼丹 I】合成 1 件道具！',
+    goalText: '在青云灵市完成交易/悬赏，或合成 1 件道具',
+    hint: '收获灵稻后打开【青云灵市 V】出售或交付悬赏订单，或在【装备炼丹 I】合成 1 件道具！',
     target: 1,
     unlocks: ['build', 'tool_fish'],
-    unlockNames: ['建造产线 [B]', '灵钓竿 [6]'],
+    unlockNames: ['营造天工 [B]', '灵泉垂钓（灵钓竿）'],
     reward: { wood: 24, stone: 18, iron: 10 },
   },
   {
     id: 'ch3_ruins',
     step: 3,
-    title: '第三章 · 末世余烬：搜刮现代废墟',
+    title: '第三章 · 末世余烬：搜刮旧世废墟',
     shortTitle: '搜刮废墟',
-    goalText: '前往东侧现代废墟搜刮 1 处建筑物资',
-    hint: '沿东侧大路前往便利店/药房废墟，按 F 搜刮物资（按 Shift 潜行降噪防丧尸）；完成后首位逃难散修【苏清秋】将拜入山门，建成【太初宗门大殿】登座即可开启统筹规划模式！',
+    goalText: '沿金色指引前往东侧废墟搜刮 1 处室内货架',
+    hint: '沿东侧大路进入便利店/药房室内，按 Shift 潜行并按 F 静默搜刮零件；完成后首位散修【苏清秋】将拜入山门，助力建成【太初宗门大殿】！',
     target: 1,
     unlocks: ['colony', 'tool_tranq'],
-    unlockNames: ['首位门人·苏清秋拜师', '门人灵兽 [P]', '镇魂麻醉镖 [7]', '可造【太初宗门大殿】登座统筹'],
+    unlockNames: ['首位门人·苏清秋拜师', '门人灵兽 [P]', '镇魂麻醉镖', '可造【太初宗门大殿】登座统筹'],
     reward: { antibiotic: 2, bandage: 2, ammo: 20, tranq_dart: 4 },
   },
   {
     id: 'ch4_beast_realm',
     step: 4,
-    title: '第四章 · 驭兽修仙：驯服灵兽或突破境界',
+    title: '第四章 · 驭兽破境：驯服灵兽或渡劫突破',
     shortTitle: '驭兽突破',
     goalText: '驯服 1 只山海灵兽，或完成 1 次渡劫突破',
-    hint: '靠近野外灵兽按 F 喂食/用 [7]麻醉镖 驯服（按 R 骑乘），或点击左侧「渡劫突破」！',
+    hint: '靠近野外灵兽按 F 喂食或使用快捷栏【镇魂麻醉镖】驯服（按 R 骑乘），或攒足修为点击右下角「渡劫突破」！',
     target: 1,
     unlocks: ['tech', 'cavern', 'tool_belt'],
-    unlockNames: ['文明科技 [K]', '地脉矿洞探索', '符能传送带 [8]'],
-    reward: { science: 50, iron: 12, copper: 10 },
+    unlockNames: ['演化三大树 [K]', '地脉矿洞地宫', '符能传送带'],
+    reward: { science: 50, iron: 14, copper: 12 },
   },
   {
     id: 'ch5_industry',
     step: 5,
-    title: '第五章 · 天工演进：科技与自动产线',
+    title: '第五章 · 天工兴邦：大殿统筹与自动产线',
     shortTitle: '天工产线',
-    goalText: '研究 1 项文明科技，并建造 2 座建筑或传送带',
-    hint: '打开【文明科技 K】研究 1 项科技，并在【建造产线 B】建造 2 座建筑或传送带！',
-    target: 3,
+    goalText: '建宗门大殿/钻机与传送带，实现首件成品入库',
+    hint: '建造【太初宗门大殿】登座让门人自动施工蓝图，在西侧矿脉放【自动灵脉钻机】接【符能传送带】与【吸灵储物枢纽】，成功自动入库至少 1 件工业成品！（缺料可在营造栏领防卡关教学器材）',
+    target: 4,
     unlocks: ['worldmap', 'oracle', 'sandbox'],
-    unlockNames: ['九州大地图 [M]', '天道灵智/本地GPT [G]', '完全自由沙盒模式'],
-    reward: { credits: 220, spirit_stone: 16, science: 40 },
+    unlockNames: ['诸天星图 [M]', '天道智脑 [G]', '完全自由沙盒模式'],
+    reward: { credits: 220, spirit_stone: 16, science: 40, war_gear: 2 },
   },
 ];
 

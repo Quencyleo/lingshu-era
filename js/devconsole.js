@@ -9,7 +9,8 @@ import {
   ALL_UNLOCK_KEYS, spawnBloodMoonHorde, triggerStorytellerEvent
 } from './strategy.js';
 import {
-  ensureCosmicState, getScaleMeta, getCosmicNodes, ascendToNextScale
+  ensureCosmicState, getScaleMeta, getCosmicNodes, ascendToNextScale,
+  rollCosmicRelicChoices
 } from './cosmos.js';
 import {
   startSpaceBattle, smiteSpaceBattle, isSpaceBattleActive
@@ -348,6 +349,7 @@ function ensureSectPalaceBuilt(g) {
 function actUnlockAll() {
   const g = ensureRunningGame();
   if (!g) return;
+  g._devUnlocked = true;
 
   if (typeof g.skipTutorial === 'function' && !g.tutorialDone) {
     g.skipTutorial();
@@ -740,6 +742,19 @@ function makeDraggable(el, handle) {
   });
 }
 
+function actRollCosmicRelics() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  ensureCosmicState(g);
+  g.cosmos.pendingRelicChoices = [];
+  const picked = rollCosmicRelicChoices(g, '开发者天机试炼');
+  if (picked.length > 0 && typeof g.ui?.showCosmicRelicModal === 'function') {
+    g.ui.showCosmicRelicModal();
+  }
+  syncGameUi(g);
+}
+
 function actLaunchSpaceBattle() {
   const g = ensureRunningGame();
   if (!g) return;
@@ -853,8 +868,10 @@ function openAuthModal() {
     const val = (inp.value || '').trim();
     if (val === DEV_PASS) {
       setUnlocked(true);
+      const g = getGame();
+      if (g) g._devUnlocked = true;
       closeAuth();
-      getGame()?.audio?.play('gong');
+      g?.audio?.play('gong');
       openPanel();
     } else {
       err.textContent = '密钥校验失败，请重新输入！';
@@ -915,6 +932,7 @@ function openPanel() {
           <button class="ls-dev-btn" id="lsDevBtnRealm">⚡ 突破下一境界</button>
           <button class="ls-dev-btn gold" id="lsDevBtnMax">🌟 赛博飞升 + 全大道功法</button>
           <button class="ls-dev-btn jade full" id="lsDevBtnAscend">🌌 一键破界升维</button>
+          <button class="ls-dev-btn gold full" id="lsDevBtnRelics">✦ 触发【诸天宇宙遗物 · 三选一】</button>
           <button class="ls-dev-btn gold full" id="lsDevBtnScrolls">📜 注入全部修仙卷轴 + 工业重炮 + 瞬移奇观</button>
           <button class="ls-dev-btn danger full" id="lsDevBtnDragonV2">🐉 瞬移地宫玄晶古龙王 / 注入v2新神器</button>
         </div>
@@ -957,6 +975,7 @@ function openPanel() {
   el.querySelector('#lsDevBtnRealm').addEventListener('click', actNextRealm);
   el.querySelector('#lsDevBtnMax').addEventListener('click', actMaxAscension);
   el.querySelector('#lsDevBtnAscend').addEventListener('click', actAscendCosmos);
+  el.querySelector('#lsDevBtnRelics').addEventListener('click', actRollCosmicRelics);
   el.querySelector('#lsDevBtnScrolls').addEventListener('click', actGiveScrollsCannonsAndTeleport);
   el.querySelector('#lsDevBtnDragonV2').addEventListener('click', actTeleportCrystalDragonAndV2);
   el.querySelector('#lsDevBtnArmy').addEventListener('click', actSpawnArmyAndQilin);

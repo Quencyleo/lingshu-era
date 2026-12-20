@@ -20,11 +20,13 @@ import {
   getCosmicFactionLabel, renderCosmicCanvas,
   COSMIC_MEGASTRUCTURES, buildCosmicMegastructure
 } from './cosmos.js';
+import * as Cosmos from './cosmos.js';
 import { getPortraitDataUrl, getPortraitKeyForDisciple, openNpcDialogue } from './portraits.js';
 import {
   getFactionProfile, getOwnedFactionBonuses, triggerFactionTalk,
   canExecuteFactionSpecialAction, executeFactionSpecialAction
 } from './factions.js';
+import * as Factions from './factions.js';
 import { getUltimateQuestStatus } from './landmarks.js';
 import { renderAchievementsPanel } from './achievements.js';
 import * as World from './world.js';
@@ -502,6 +504,15 @@ export class UIManager {
     const hasBoss = g.getCurrentEnemies().some(e => e && e.isBoss && e.hp > 0);
     document.getElementById('toastContainer')?.classList.toggle('boss-active', hasBoss);
 
+    // 诸天遗物三选一仪式自动触发（非弹窗/非对话/非太空战时优雅弹出）
+    if (
+      g.cosmos?.pendingRelicChoices?.length > 0
+      && !this.currentModal && !g.activeEvent && !g.npcDialogueOpen
+      && !g.spaceBattle?.active && !this._relicModalOpen
+    ) {
+      this.showCosmicRelicModal();
+    }
+
     // 卷轴入口脉冲提醒（当新分页刚解锁时闪烁金边）
     const hasNewTab = this._justUnlocked.size > 0;
     document.getElementById('btnOpenScroll')?.classList.toggle('just-unlocked', hasNewTab);
@@ -530,6 +541,23 @@ export class UIManager {
     this.renderHotbar();
   }
 
+  _resolveDynamicHint(raw) {
+    const g = this.game;
+    if (!raw || typeof g.getHotbarKeyLabelFor !== 'function') return raw || '';
+    const map = [
+      [/\[\d\]\s*灵剑/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'weapon')}灵剑`],
+      [/\[\d\]\s*矿镐斧?/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'tool' && s.id === 'tool_pick')}矿镐`],
+      [/\[\d\]\s*灵锄/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'tool' && s.id === 'tool_hoe')}灵锄`],
+      [/\[\d\]\s*灵稻种/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice')}灵稻种`],
+      [/\[\d\]\s*灵钓竿/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'tool' && s.id === 'tool_fish')}灵钓竿`],
+      [/\[\d\]\s*麻醉镖/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'tranq_dart')}麻醉镖`],
+      [/\[\d\]\s*传送带/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'build' && s.id === 'belt')}传送带`],
+    ];
+    let out = String(raw);
+    for (const [re, fn] of map) out = out.replace(re, fn);
+    return out;
+  }
+
   _renderQuestBox() {
     const g = this.game;
     const titleEl = document.getElementById('hudQuestTitle');
@@ -544,14 +572,35 @@ export class UIManager {
       const pct = Math.max(0, Math.min(100, (prog.cur / Math.max(1, prog.target)) * 100));
       if (titleEl) titleEl.textContent = `🎓 启蒙 ${chIdx + 1}/${TUTORIAL_CHAPTERS.length}`;
       skipBtn?.classList.remove('hidden');
+
+      let hintText = this._resolveDynamicHint(ch?.hint || '');
+      if (chIdx === 0 && prog.cur < 3) {
+        const seedK = typeof g.getHotbarKeyLabelFor === 'function'
+          ? g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice')
+          : '[4]';
+        hintText = `点击东南侧发光湿润灵田直接播种（已手持 ${seedK} 灵稻种）`;
+      }
+
+      const reliefChk = typeof Strategy.canClaimTutorialReliefKit === 'function'
+        ? Strategy.canClaimTutorialReliefKit(g)
+        : { canClaim: false };
+      const showRelief = !!reliefChk?.canClaim;
+
       boxEl.innerHTML = `
-        <div class="qr-line" title="${this._esc(ch?.hint || '')}">
+        <div class="qr-line" title="${this._esc(hintText)}">
           <span class="qr-text">${this._esc(ch?.shortTitle || '宗门启蒙')}</span>
           <span class="qr-count mono">${prog.cur}/${prog.target}</span>
         </div>
-        <div class="qr-hint">${this._esc(ch?.hint || '')}</div>
+        <div class="qr-hint">${this._esc(hintText)}</div>
         <div class="qr-track"><div class="qr-fill" style="width:${pct}%"></div></div>
+        ${showRelief ? `<button id="btnQuestReliefKit" class="btn-relief-kit">🧰 缺料？领取教学工业器材包</button>` : ''}
       `;
+      if (showRelief) {
+        boxEl.querySelector('#btnQuestReliefKit')?.addEventListener('click', () => {
+          Strategy.claimTutorialReliefKit(g);
+          this.updateHud();
+        });
+      }
     } else {
       skipBtn?.classList.add('hidden');
       const ult = getUltimateQuestStatus(g);
@@ -1169,19 +1218,36 @@ export class UIManager {
 
   _renderBuildBody(bodyEl, tab) {
     const g = this.game;
-    const tp = g.factoryThroughput || { itemsPerMin: 0, activeMachines: 0, droneCount: 0 };
+    const tp = g.factoryThroughput || { itemsPerMin: 0, deliveredPerMin: 0, beltMovesPerMin: 0, activeMachines: 0, droneCount: 0 };
+    const delivered = Math.round(tp.deliveredPerMin ?? tp.itemsPerMin ?? 0);
+    const beltMoves = Math.round(tp.beltMovesPerMin ?? tp.itemsPerMin ?? 0);
     if (tab === 'factory' || tp.activeMachines > 0 || tp.droneCount > 0) {
       const tpBar = document.createElement('div');
       tpBar.className = 'factory-throughput-bar';
       tpBar.innerHTML = `
         <span>⚙️ <b>天工灵网实时产线监测</b></span>
         <div class="throughput-metrics">
-          <span class="throughput-pill">📦 吞吐 ${Math.round(tp.itemsPerMin || 0)} 件/分</span>
-          <span class="throughput-pill">🏭 运行机器 ${tp.activeMachines || 0} 台</span>
-          <span class="throughput-pill">🛸 物流无人机 ${tp.droneCount || 0} 架</span>
+          <span class="throughput-pill" title="真正完成冶炼/装配并入库的成品速率">📦 真实入库 ${delivered} 件/分</span>
+          <span class="throughput-pill" title="传送带与无人机搬运节拍">➡️ 搬运 ${beltMoves} 次/分</span>
+          <span class="throughput-pill">🏭 机器 ${tp.activeMachines || 0} 台</span>
+          <span class="throughput-pill">🛸 无人机 ${tp.droneCount || 0} 架</span>
           <span class="throughput-pill ${g.power.use > g.power.gen ? 'warn' : ''}">⚡ 电网 ${g.power.gen}/${g.power.use}kW</span>
         </div>
       `;
+      const reliefInfo = typeof Strategy.canClaimTutorialReliefKit === 'function'
+        ? Strategy.canClaimTutorialReliefKit(g)
+        : { canClaim: false };
+      if (reliefInfo?.canClaim) {
+        const reliefBtn = document.createElement('button');
+        reliefBtn.className = 'btn-secondary btn-sm';
+        reliefBtn.textContent = '🧰 领教学器材';
+        reliefBtn.title = '工业引导缺料时免费补发教学钻机、传送带与基础木石';
+        reliefBtn.addEventListener('click', () => {
+          Strategy.claimTutorialReliefKit(g);
+          this.renderModal();
+        });
+        tpBar.appendChild(reliefBtn);
+      }
       bodyEl.appendChild(tpBar);
     }
     const list = Object.values(BUILDINGS).filter(b =>
@@ -2098,6 +2164,10 @@ export class UIManager {
     scaleBar.className = 'cosmos-scale-bar';
     bodyEl.appendChild(scaleBar);
 
+    const lawsBar = document.createElement('div');
+    lawsBar.className = 'cosmic-laws-bar hidden';
+    bodyEl.appendChild(lawsBar);
+
     const layout = document.createElement('div');
     layout.className = 'worldmap-layout';
 
@@ -2162,8 +2232,48 @@ export class UIManager {
       } else {
         const hint = document.createElement('span');
         hint.style.cssText = 'font-size:11px;color:var(--text-muted);white-space:nowrap;';
-        hint.innerHTML = `统御 <b style="color:var(--gold)">${asc.owned}/${asc.needed}</b> 处疆域解锁 <b>${nextMeta.icon}${nextMeta.shortName}</b>`;
+        hint.title = asc.reason || '';
+        hint.innerHTML = asc.reason
+          ? `${this._esc(asc.reason)}`
+          : `统御 <b style="color:var(--gold)">${asc.owned}/${asc.needed}</b> 处疆域解锁 <b>${nextMeta.icon}${nextMeta.shortName}</b>`;
         scaleBar.appendChild(hint);
+      }
+
+      if (g.cosmos?.pendingRelicChoices?.length > 0) {
+        const relBtn = document.createElement('button');
+        relBtn.className = 'cosmos-ascend-btn';
+        relBtn.textContent = '✦ 启封诸天遗物 (3选1)';
+        relBtn.addEventListener('click', () => {
+          this.closeModal();
+          this.showCosmicRelicModal();
+        });
+        scaleBar.appendChild(relBtn);
+      }
+
+      // 渲染当前高维宇宙法则词条 + 已铭刻永久宇宙遗物
+      const curScale = g.cosmos.viewingScale;
+      const laws = (curScale >= 2 && typeof Cosmos.getCosmicLayerLaws === 'function')
+        ? (Cosmos.getCosmicLayerLaws(g, curScale) || [])
+        : [];
+      const relics = Array.isArray(g.cosmos?.relics) ? g.cosmos.relics : [];
+      if (laws.length > 0 || relics.length > 0) {
+        lawsBar.classList.remove('hidden');
+        const relicCatalog = Cosmos.COSMIC_RELICS || {};
+        const lawHtml = laws.map(lw =>
+          `<span class="cosmic-law-pill" title="${this._esc(lw.desc || '')}">${lw.icon || '🌌'} ${this._esc(lw.name || lw.id)}</span>`
+        ).join('');
+        const relicHtml = relics.map(r => {
+          const rId = typeof r === 'string' ? r : r?.id;
+          const def = relicCatalog[rId] || (typeof r === 'object' ? r : null);
+          if (!def) return '';
+          return `<span class="cosmic-relic-pill" title="${this._esc(def.desc || '')}">${def.icon || '✦'} ${this._esc(def.name || rId)}</span>`;
+        }).join('');
+        lawsBar.innerHTML = `
+          ${laws.length ? `<span style="color:#d6c0ff;font-weight:700;">本重宇宙法则：</span>${lawHtml}` : ''}
+          ${relics.length ? `<span style="color:var(--gold);font-weight:700;margin-left:${laws.length ? '8px' : '0'};">诸天遗物：</span>${relicHtml}` : ''}
+        `;
+      } else {
+        lawsBar.classList.add('hidden');
       }
     };
 
@@ -2279,6 +2389,102 @@ export class UIManager {
 
         diploRow.append(talkBtn, spBtn);
         actBox.appendChild(diploRow);
+
+        // 势力每日循环委托 + 三级军械改造（普通 → 精制 → 传说）
+        if (typeof Factions.getFactionContract === 'function') {
+          const fc = Factions.getFactionContract(g, st);
+          if (fc) {
+            const fcBtn = document.createElement('button');
+            fcBtn.className = fc.canComplete ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+            fcBtn.disabled = !fc.canComplete;
+            fcBtn.textContent = fc.completedToday
+              ? `✓ 今日委托已交付 · ${fc.title}`
+              : `📋 势力委托：${fc.title}（${fc.costText}）`;
+            fcBtn.title = fc.completedToday ? '明日刷新' : (fc.canComplete ? (fc.desc || '点击交付领取奖励与关系') : `缺少：${fc.missingText}`);
+            fcBtn.addEventListener('click', () => {
+              Factions.completeFactionContract?.(g, st);
+              renderScaleBar();
+              renderSidebar();
+            });
+            actBox.appendChild(fcBtn);
+          }
+        }
+
+        if (typeof Factions.getFactionUpgradeInfo === 'function') {
+          const upInfo = Factions.getFactionUpgradeInfo(g, st);
+          if (upInfo) {
+            const upBox = document.createElement('div');
+            upBox.className = 'faction-upgrade-box';
+            const tierNames = Factions.UPGRADE_TIER_NAMES || ['未改造', '普通', '精制', '传说'];
+            const curName = upInfo.gradeName || tierNames[upInfo.currentTier] || `T${upInfo.currentTier}`;
+            const branchTitle = upInfo.branchName || upInfo.tree?.branchName || upInfo.tree?.name || '军械改造';
+            const levelsList = Array.isArray(upInfo.levels) ? upInfo.levels : (upInfo.tree?.levels || []);
+            upBox.innerHTML = `
+              <div class="faction-upgrade-head">
+                <span>${upInfo.icon || '🔧'} ${this._esc(branchTitle)}</span>
+                <span class="badge-tag">${this._esc(curName)} (${upInfo.currentTier}/${upInfo.maxTier || 3})</span>
+              </div>
+              <div class="faction-upgrade-tiers">
+                ${levelsList.map((lv, idx) => `
+                  <div class="faction-tier-row ${(lv.unlocked || idx < upInfo.currentTier) ? 'owned' : ''}">
+                    <span>${(lv.unlocked || idx < upInfo.currentTier) ? '✓' : '○'} <b>${this._esc(lv.grade || tierNames[idx + 1] || '')}·${this._esc(lv.name)}</b></span>
+                    <span style="color:var(--text-muted);font-size:10px;">${this._esc(lv.desc || lv.short || '')}</span>
+                  </div>
+                `).join('')}
+              </div>
+            `;
+            if (upInfo.nextDef) {
+              const upBtn = document.createElement('button');
+              upBtn.className = upInfo.canUpgrade ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+              upBtn.disabled = !upInfo.canUpgrade;
+              upBtn.textContent = upInfo.canUpgrade
+                ? `⚒️ 改造至【${tierNames[upInfo.currentTier + 1]}】(${upInfo.costText})`
+                : `🔒 ${upInfo.reason || '条件不足'}`;
+              upBtn.title = upInfo.costText ? `消耗：${upInfo.costText}` : '';
+              upBtn.addEventListener('click', () => {
+                Factions.upgradeFactionOrdnance?.(g, st);
+                renderScaleBar();
+                renderSidebar();
+              });
+              upBox.appendChild(upBtn);
+            }
+            actBox.appendChild(upBox);
+          }
+        }
+      } else if (scaleIdx === 0 && st.id === 'capital' && Factions.ARMY_DOCTRINES) {
+        // 本宗主页：四大互斥军团流派抉择
+        const fu = Factions.ensureFactionUpgrades?.(g) || {};
+        const curDoc = fu.doctrine || null;
+        const docBox = document.createElement('div');
+        docBox.className = 'faction-upgrade-box';
+        docBox.innerHTML = `
+          <div class="faction-upgrade-head">
+            <span>⚔️ 宗门军团专属流派（四选一 · 可切换）</span>
+            <span class="badge-tag">${curDoc ? this._esc(Factions.ARMY_DOCTRINES[curDoc]?.name || curDoc) : '未选定'}</span>
+          </div>
+        `;
+        const list = document.createElement('div');
+        list.className = 'faction-upgrade-tiers';
+        for (const doc of Object.values(Factions.ARMY_DOCTRINES)) {
+          const isSel = curDoc === doc.id;
+          const row = document.createElement('div');
+          row.className = `faction-tier-row ${isSel ? 'owned' : ''}`;
+          row.innerHTML = `<span title="${this._esc(doc.desc)}">${doc.icon} <b>${this._esc(doc.name)}</b> · <small style="color:var(--text-muted)">${this._esc(doc.short)}</small></span>`;
+          const sb = document.createElement('button');
+          sb.className = isSel ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
+          sb.disabled = isSel;
+          sb.style.cssText = 'padding:2px 7px;font-size:10px;';
+          sb.textContent = isSel ? '✓ 当前' : '启用';
+          sb.addEventListener('click', () => {
+            Factions.selectArmyDoctrine?.(g, doc.id);
+            renderScaleBar();
+            renderSidebar();
+          });
+          row.appendChild(sb);
+          list.appendChild(row);
+        }
+        docBox.appendChild(list);
+        actBox.appendChild(docBox);
       }
 
       if (st.faction === 'player') {
@@ -2333,7 +2539,14 @@ export class UIManager {
 
         const btnAuto = document.createElement('button');
         btnAuto.className = 'btn-secondary btn-sm';
+        const supCost = typeof Cosmos.getAutoConquerSupplyCost === 'function'
+          ? Cosmos.getAutoConquerSupplyCost(g, scaleIdx, st)
+          : null;
+        const supTxt = supCost
+          ? Object.entries(supCost).map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`).join('+')
+          : '';
         btnAuto.textContent = '📋 派遣军团自动推演征伐';
+        btnAuto.title = supTxt ? `需消耗真实远征军需：${supTxt}（战力优势不足 1.45× 将产生战损）` : '自动推演征伐';
         btnAuto.addEventListener('click', () => {
           autoConquerCosmicNode(g, scaleIdx, st);
           renderScaleBar();
@@ -2393,9 +2606,59 @@ export class UIManager {
     this._worldMapRaf = requestAnimationFrame(tickMap);
   }
 
-  // ===== [V] 青云灵市（带全物品说明 + 16×16像素图标 + 单行按钮 + 启蒙期渐进上架） =====
+  // ===== [V] 青云灵市（每日高价商行悬赏 + 全物品说明 + 16×16像素图标 + 单行按钮 + 防原地刷价） =====
   _renderMarketBody(bodyEl, tab) {
     const g = this.game;
+
+    // 每日高价商行悬赏（3 笔 1.65×~2.2× 溢价收购订单）
+    const commissions = typeof Strategy.getDailyCommissions === 'function' ? Strategy.getDailyCommissions(g) : [];
+    if (Array.isArray(commissions) && commissions.length > 0) {
+      const strip = document.createElement('div');
+      strip.className = 'commission-strip';
+      strip.innerHTML = `
+        <div class="commission-strip-head">
+          <span>📜 每日商行高价悬赏（加工成品溢价收购 · 每日刷新）</span>
+          <span style="font-size:11px;color:var(--text-muted);font-family:var(--font-sans);">💡 同市回收封顶 95%，加工与交悬赏最赚钱！</span>
+        </div>
+      `;
+      const cGrid = document.createElement('div');
+      cGrid.className = 'commission-grid';
+      for (const c of commissions) {
+        const def = ITEMS[c.itemId] || {};
+        const have = Math.floor(g.inv[c.itemId] || 0);
+        const need = c.qty || c.amount || 1;
+        const isDone = !!(c.completed || c.done);
+        const canTurnIn = !isDone && have >= need;
+        const card = document.createElement('div');
+        card.className = `commission-card ${isDone ? 'done' : ''}`;
+        const rewardParts = [];
+        if (c.rewardCredits || c.credits) rewardParts.push(`🪙${c.rewardCredits || c.credits}`);
+        if (c.rewardScience || c.science) rewardParts.push(`📘${c.rewardScience || c.science}`);
+        if (c.rewardReputation || c.rewardRep) rewardParts.push(`⭐声望+${c.rewardReputation || c.rewardRep}`);
+        card.innerHTML = `
+          <div class="commission-card-top">
+            <span style="display:inline-flex;align-items:center;gap:4px;">${this._pxIconHtml(c.itemId, def.icon || '📦', 'px-icon-sm')} ${this._esc(c.itemName || def.name || c.itemId)} ×${need}</span>
+            <span class="badge-tag">${isDone ? '✓ 已交付' : `${Math.min(have, need)}/${need}`}</span>
+          </div>
+          <div class="commission-reward">赏格：${rewardParts.join(' · ') || '丰厚赏金'}${c.premiumMult || c.mult ? ` (${(c.premiumMult || c.mult).toFixed ? (c.premiumMult || c.mult).toFixed(2) : (c.premiumMult || c.mult)}×溢价)` : ''}</div>
+        `;
+        const btn = document.createElement('button');
+        btn.className = isDone ? 'btn-secondary btn-sm' : canTurnIn ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+        btn.disabled = isDone || !canTurnIn;
+        btn.textContent = isDone ? '✓ 今日已结清' : canTurnIn ? '📦 立即交货领赏' : `还缺 ${Math.max(0, need - have)} 件`;
+        btn.addEventListener('click', () => {
+          if (typeof Strategy.completeCommission === 'function') {
+            Strategy.completeCommission(g, c.id);
+            this.renderModal();
+          }
+        });
+        card.appendChild(btn);
+        cGrid.appendChild(card);
+      }
+      strip.appendChild(cGrid);
+      bodyEl.appendChild(strip);
+    }
+
     const grid = document.createElement('div');
     grid.className = 'card-grid';
 
@@ -2825,6 +3088,50 @@ export class UIManager {
       }
       bodyEl.appendChild(hGrid);
     }
+  }
+
+  showCosmicRelicModal() {
+    const g = this.game;
+    const pending = g.cosmos?.pendingRelicChoices;
+    if (!Array.isArray(pending) || pending.length === 0) return;
+    if (this.currentModal) this.closeModal();
+    this._relicModalOpen = true;
+    const catalog = Cosmos.COSMIC_RELICS || {};
+    document.getElementById('evBadge').textContent = '🌌 诸天破界 · 永久遗物仪式';
+    document.getElementById('evTitle').textContent = '✦ 择一铭刻 · 诸天大道遗物';
+    document.getElementById('evDesc').textContent = '宇宙星轨为掌门洞开！从下方三枚永恒诸天遗物中择一铭刻，其伟力将永久贯通地面产线、宗门修为与深空星舰舰队！';
+    const box = document.getElementById('evChoices');
+    box.innerHTML = '';
+    const grid = document.createElement('div');
+    grid.className = 'relic-ceremony-grid';
+    for (const entry of pending.slice(0, 3)) {
+      const rId = typeof entry === 'string' ? entry : entry?.id;
+      const def = catalog[rId] || (typeof entry === 'object' ? entry : { id: rId, name: rId, icon: '✦', desc: '永久增强宗门综合实力。' });
+      const card = document.createElement('div');
+      card.className = 'relic-choice-card';
+      card.innerHTML = `
+        <div class="relic-choice-icon">${def.icon || '✦'}</div>
+        <div class="relic-choice-name">${this._esc(def.name || rId)}</div>
+        <div class="relic-choice-desc">${this._esc(def.desc || '')}</div>
+        <button type="button" class="btn-primary btn-sm" style="width:100%;">✦ 铭刻此遗物</button>
+      `;
+      card.addEventListener('click', () => {
+        if (typeof Cosmos.pickCosmicRelic === 'function') {
+          Cosmos.pickCosmicRelic(g, rId);
+        } else {
+          if (!Array.isArray(g.cosmos.relics)) g.cosmos.relics = [];
+          if (!g.cosmos.relics.includes(rId)) g.cosmos.relics.push(rId);
+          g.cosmos.pendingRelicChoices = [];
+        }
+        this._relicModalOpen = false;
+        document.getElementById('eventModalBackdrop')?.classList.add('hidden');
+        g.audio.play('gong');
+        this.updateHud();
+      });
+      grid.appendChild(card);
+    }
+    box.appendChild(grid);
+    document.getElementById('eventModalBackdrop')?.classList.remove('hidden');
   }
 
   showStoryEvent(ev) {

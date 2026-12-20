@@ -347,6 +347,9 @@ export function ensureChunk(world, cx, cy) {
     }
   }
 
+  if (world._persistedSpawnedChunks?.has(key)) {
+    chunk.entitiesSpawned = true;
+  }
   world.chunks.set(key, chunk);
   return chunk;
 }
@@ -509,6 +512,7 @@ export function serializeWorld(world) {
     if (t.ruinBuilding) patch.ruinBuilding = t.ruinBuilding;
     if (t.spiritInfused) patch.spiritInfused = true;
     if (t.landmark) patch.landmark = t.landmark;
+    if (typeof t.moisture === 'number') patch.moisture = Math.round(t.moisture * 100) / 100;
     modifiedTiles.push([t.x, t.y, patch]);
   };
 
@@ -527,6 +531,15 @@ export function serializeWorld(world) {
     }
   });
 
+  // 3. 持久化所有已刷怪区块键（合并之前存档未重访的已刷怪区块，彻底杜绝读档重复刷怪！）
+  const spawnedSet = new Set(world._persistedSpawnedChunks || []);
+  if (world.chunks) {
+    for (const ch of world.chunks.values()) {
+      if (ch?.entitiesSpawned && ch.key) spawnedSet.add(ch.key);
+    }
+  }
+  const spawnedChunks = Array.from(spawnedSet);
+
   return {
     isInfinite: true,
     layerType: world.layerType || 'surface',
@@ -540,6 +553,7 @@ export function serializeWorld(world) {
     ultimateQuest: world.ultimateQuest || null,
     tombChambers: world.tombChambers || null,
     dragonSpawn: world.dragonSpawn || null,
+    spawnedChunks,
     modifiedTiles,
   };
 }
@@ -601,6 +615,15 @@ export function hydrateWorld(data) {
   if (data.ultimateQuest) world.ultimateQuest = data.ultimateQuest;
   if (data.tombChambers) world.tombChambers = data.tombChambers;
   if (data.dragonSpawn) world.dragonSpawn = data.dragonSpawn;
+
+  // 还原已刷怪区块集合（已加载的立即打标，未加载的存入 _persistedSpawnedChunks，重访 ensureChunk 时自动标记！）
+  if (Array.isArray(data.spawnedChunks) && data.spawnedChunks.length > 0) {
+    world._persistedSpawnedChunks = new Set(data.spawnedChunks.filter(k => typeof k === 'string'));
+    for (const k of world._persistedSpawnedChunks) {
+      const ch = world.chunks.get(k);
+      if (ch) ch.entitiesSpawned = true;
+    }
+  }
 
   if (Array.isArray(data.modifiedTiles)) {
     for (const entry of data.modifiedTiles) {
@@ -927,6 +950,104 @@ export function regrowWildNature(world, count = null) {
     sprouted += 1;
   }
   return sprouted;
+}
+
+// 雨后野生灵菇萌发：在草地林缘或河畔自然长出可采集的野生灵菇（wild_mushroom）
+export function spawnAfterRainMushrooms(world, count = null) {
+  if (!world || world.layerType === 'cavern' || world.layerType === 'siege') return 0;
+  let existing = 0;
+  forEachLoadedTile(world, (t) => {
+    if (t?.resource?.type === 'wild_mushroom') existing += 1;
+  });
+  const maxAllowed = 18;
+  if (existing >= maxAllowed) return 0;
+
+  const target = Math.min(maxAllowed - existing, count ?? (6 + Math.floor(Math.random() * 4)));
+  const cx = world.spawnX ?? Math.floor(MAP_W / 2);
+  const cy = world.spawnY ?? Math.floor(MAP_H / 2);
+  let sprouted = 0;
+
+  for (let tries = 0; tries < target * 30 && sprouted < target; tries++) {
+    const ang = Math.random() * Math.PI * 2;
+    const rad = 6 + Math.random() * 26;
+    const tx = Math.round(cx + Math.cos(ang) * rad);
+    const ty = Math.round(cy + Math.sin(ang) * rad);
+    const t = getTile(world, tx, ty, false);
+    if (!t || t.ground !== 'grass' || t.resource || t.building || t.ruin || t.tilled || t.isCourtyard || t.isBridge || t.landmark) continue;
+
+    // 偏好林木、水畔或庭院外缘草地，视觉自然错落
+    let nearEdge = false;
+    for (let dy = -1; dy <= 1 && !nearEdge; dy++) {
+      for (let dx = -1; dx <= 1 && !nearEdge; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nt = getTile(world, tx + dx, ty + dy, false);
+        if (nt && (nt.ground === 'water' || nt.isCourtyard || nt.resource?.type === 'bamboo' || nt.resource?.type === 'pine')) {
+          nearEdge = true;
+        }
+      }
+    }
+    if (!nearEdge && tries < target * 18) continue;
+
+    t.resource = { type: 'wild_mushroom', hp: 12, maxHp: 12, forage: true, postRain: true };
+    markTileDirty(world, t);
+    sprouted += 1;
+  }
+  return sprouted;
+}
+
+// 活态自然生态推进：晴天农田土壤湿度自然缓慢蒸发 + 灵雨过后草地边缘自然萌发野生灵菇！
+export function updateLivingNature(world, game, dt) {
+  if (!world || world.layerType === 'cavern' || world.layerType === 'siege') return;
+  world._natureStepAccum = (world._natureStepAccum || 0) + dt;
+  if (world._natureStepAccum < 0.5) return;
+  const step = world._natureStepAccum;
+  world._natureStepAccum = 0;
+
+  const isRain = (game?.weather?.rain || 0) > 0;
+  const seasonIdx = game?.seasonIdx || 0;
+  // 夏季晴日蒸发略快，冬季温和，约 120~240 秒自然变干，凸显浇水、八卦灵泉与九色灵鹿润田价值！
+  const dryRate = seasonIdx === 1 ? 0.0085 : (seasonIdx === 3 ? 0.0038 : 0.0055);
+
+  forEachActiveChunkTile(world, (tile) => {
+    if (!tile || !tile.tilled) return;
+    if (isRain || tile.spiritInfused) {
+      tile.watered = true;
+      tile.moisture = 1.0;
+    } else if (tile.watered) {
+      if (typeof tile.moisture !== 'number') tile.moisture = 1.0;
+      tile.moisture -= step * dryRate;
+      if (tile.moisture <= 0) {
+        tile.moisture = 0;
+        tile.watered = false;
+        markTileDirty(world, tile);
+      }
+    }
+  });
+
+  // 监测灵雨→放晴转换，或在持续灵雨中自然在草地边缘长出雨后灵菇
+  if (isRain) {
+    world._wasRaining = true;
+    world._rainDuration = (world._rainDuration || 0) + step;
+    if (world._rainDuration >= 22 && !world._rainSproutDone) {
+      world._rainSproutDone = true;
+      const n = spawnAfterRainMushrooms(world, 4);
+      if (n > 0 && game?.activeLayer === 'surface') {
+        game.addLog?.(`🍄 灵雨润泽草木，林缘冒出了 ${n} 株晶莹的野生灵菇！`, 'good');
+      }
+    }
+  } else if (world._wasRaining) {
+    const dur = world._rainDuration || 0;
+    world._wasRaining = false;
+    world._rainDuration = 0;
+    world._rainSproutDone = false;
+    if (dur >= 5) {
+      const n = spawnAfterRainMushrooms(world, 6 + Math.floor(Math.random() * 4));
+      if (n > 0 && game?.activeLayer === 'surface') {
+        game.toast?.(`🍄 雨过天晴！草地边缘萌发了 ${n} 株野生灵菇，快去采集！`, 'good');
+        game.addLog?.(`🍄 灵雨初歇，草地边缘新长出 ${n} 株可采集的雨后野生灵菇！`, 'good');
+      }
+    }
+  }
 }
 
 export function createCavernWorld(seed = 8088) {

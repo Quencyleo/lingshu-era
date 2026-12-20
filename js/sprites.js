@@ -1112,6 +1112,37 @@ export class PixelSpriteBank {
       pxLine(ctx, 6, 21, 25, 19, '#475569', 2); // 歪斜层板
       px(ctx, 9, 23, 4, 2, '#475569');
     }, (ctx) => { px(ctx, 4, 28, 24, 2, 'rgba(0,0,0,0.32)'); });
+
+    // === 雨后草地野生小灵菇 (32×32 HD — 润泽青苔 + 琥珀翠玉三连菌簇 + 晨露闪光) ===
+    const wildShroom = makeOutlinedSprite(32, 32, '#0d1914', (ctx) => {
+      // 湿润青苔草墩底座
+      pxEllipse(ctx, 16, 26, 9.5, 3.5, '#166534');
+      pxEllipse(ctx, 16, 25, 7.5, 2.5, '#22c55e');
+      // 左侧小型翠青灵菇
+      px(ctx, 8, 20, 3, 6, '#e2e8f0');
+      pxEllipse(ctx, 9, 19, 4.5, 2.8, '#0d9488');
+      pxEllipse(ctx, 9, 18, 3, 1.8, '#38f9d7');
+      px(ctx, 8, 17, 2, 1, '#ffffff');
+      // 中央主灵菇（琥珀金红圆伞 + 玉白斑点）
+      px(ctx, 14, 15, 4, 11, '#f8fafc');
+      px(ctx, 16, 16, 2, 10, '#cbd5e1');
+      pxEllipse(ctx, 16, 14, 6.5, 4.2, '#b45309');
+      pxEllipse(ctx, 16, 13, 5.5, 3.2, '#f59e0b');
+      pxEllipse(ctx, 15, 11, 3.5, 2, '#fde047');
+      px(ctx, 12, 12, 2, 2, '#fef9c3');
+      px(ctx, 18, 13, 2, 1, '#fef9c3');
+      // 右侧迷你莹白小菇
+      px(ctx, 21, 21, 3, 5, '#e2e8f0');
+      pxEllipse(ctx, 22, 20, 3.8, 2.5, '#d97706');
+      px(ctx, 21, 19, 2, 1, '#fef08a');
+      // 雨后晶莹露珠光点
+      px(ctx, 11, 8, 1, 1, '#bae6fd');
+      px(ctx, 23, 15, 1, 1, '#a5f3fc');
+    }, (ctx) => { pxEllipse(ctx, 16, 28, 9, 2, 'rgba(0,0,0,0.30)'); });
+    this.props.wild_shroom = wildShroom;
+    this.props.rain_shroom = wildShroom;
+    this.props.mushroom = wildShroom;
+    this.props.spirit_shroom = wildShroom;
   }
 
   // =========================================================================
@@ -3885,5 +3916,15 @@ export class PixelSpriteBank {
       px(ctx, 6, 3, 2, 2, '#ccfbf1');
       px(ctx, 9, 2, 2, 2, '#ffffff');
     });
+    // 雨后野生小灵菇 (16×16 采集图标)
+    this.items.wild_shroom = mk('#14100a', (ctx) => {
+      px(ctx, 6, 9, 4, 5, '#f8fafc');
+      pxEllipse(ctx, 8, 7, 5.5, 4, '#d97706');
+      pxEllipse(ctx, 8, 6, 4.2, 2.6, '#f59e0b');
+      px(ctx, 5, 5, 2, 2, '#fef08a');
+      px(ctx, 10, 6, 2, 1, '#fef9c3');
+      px(ctx, 3, 11, 3, 3, '#38f9d7');
+    });
+    this.items.mushroom = this.items.wild_shroom;
   }
 }

@@ -94,6 +94,9 @@ export class PixelRenderer {
       sz: Math.random() > 0.55 ? 3 : 2,
       init: false,
     }));
+    // v2.4 引导废墟目标缓存（低开销复用）
+    this._cachedTutorialRuin = null;
+    this._lastRuinScan = -10;
   }
 
   resize() {
@@ -242,6 +245,33 @@ export class PixelRenderer {
           }
         }
 
+        // 黄金 180 秒第 1 步视觉引导：未播种时对出生点东南侧湿润灵田绘制柔和脉动金色虚线框
+        if (
+          tile.tilled && !tile.crop && game.activeLayer === 'surface' && !game.tutorialDone &&
+          (game.tutorialProgress?.id === 'ch1_farm' || game.tutorialStep === 0)
+        ) {
+          const sx0 = world.spawnX ?? 44;
+          const sy0 = world.spawnY ?? 44;
+          if (tx >= sx0 - 1 && tx <= sx0 + 5 && ty >= sy0 && ty <= sy0 + 6) {
+            const gPulse = 0.5 + 0.5 * Math.sin(elapsed * 4.5 + tx * 0.7 + ty * 0.9);
+            ctx.save();
+            ctx.fillStyle = `rgba(250, 204, 21, ${(0.10 + gPulse * 0.14).toFixed(3)})`;
+            ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+            ctx.strokeStyle = `rgba(254, 240, 138, ${(0.58 + gPulse * 0.38).toFixed(3)})`;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 3]);
+            ctx.lineDashOffset = -elapsed * 11;
+            ctx.strokeRect(px + 1.5, py + 1.5, TILE_SIZE - 3, TILE_SIZE - 3);
+            // 柔和跳动小金种提示点
+            const syDot = Math.floor(Math.sin(elapsed * 5 + tx) * 2);
+            ctx.fillStyle = '#fef08a';
+            ctx.fillRect(px + 14, py + 13 + syDot, 4, 4);
+            ctx.fillStyle = '#22c55e';
+            ctx.fillRect(px + 15, py + 11 + syDot, 2, 2);
+            ctx.restore();
+          }
+        }
+
         // 农作物（4阶段精细像素图 + 成熟灵植微光光环）
         if (tile.crop) {
           const ratio = tile.crop.growth / Math.max(1, tile.crop.maxGrowth || 1);
@@ -292,9 +322,10 @@ export class PixelRenderer {
           if (res.hitFlash > 0) res.hitFlash = Math.max(0, res.hitFlash - dt);
 
           const rType = res.type;
+          const isShroom = typeof rType === 'string' && /shroom|mush/i.test(rType);
           const rSpr = rType === 'spirit_ore'
             ? (this.sprites.props[`spirit_ore_${animFrame4}`] || this.sprites.props.spirit_ore)
-            : this.sprites.props[rType];
+            : (this.sprites.props[rType] || (isShroom ? this.sprites.props.wild_shroom : null));
 
           if (rType === 'spirit_ore') {
             const spPulse = 0.45 + 0.55 * Math.sin(elapsed * 3.5 + tx + ty);
@@ -341,8 +372,8 @@ export class PixelRenderer {
           if (tile.resource.vein && posMod(animFrame4 + tx + ty, 4) === 0) {
             ctx.fillStyle = rType === 'spirit_ore' ? '#a5f3fc' : '#fde047';
             ctx.fillRect(px + 11, py + 9, 3, 3);
-          } else if (tile.resource.forage && posMod(animFrame4 + tx + ty, 3) === 0) {
-            ctx.fillStyle = rType === 'wild_herb' ? '#38f9d7' : '#fda4af';
+          } else if ((tile.resource.forage || isShroom) && posMod(animFrame4 + tx + ty, 3) === 0) {
+            ctx.fillStyle = isShroom ? '#fef08a' : (rType === 'wild_herb' ? '#38f9d7' : '#fda4af');
             ctx.fillRect(px + 13, py + 5, 2, 2);
           }
           if (tile.resource.hp < tile.resource.maxHp) {
@@ -669,8 +700,11 @@ export class PixelRenderer {
                 ctx.fillRect(ax, ay, 4, 4);
               }
 
-              // 右上角供电指示灯（缺电时红灯闪烁）
-              if (bDef.powerUse) {
+              // 右上角工厂诊断徽标（b.opStatus: no_power / no_ore / jammed）优先显示，正常态保留精巧绿灯
+              const opSt = b.opStatus || (bDef.powerUse && !poweredOn ? 'no_power' : null);
+              if (opSt === 'no_power' || opSt === 'no_ore' || opSt === 'jammed') {
+                this._drawMachineDiagBadge(ctx, px + TILE_SIZE - 11, py + 1, opSt, animFrame2, elapsed);
+              } else if (bDef.powerUse) {
                 const ledCol = poweredOn ? '#4ade80' : (animFrame2 === 0 ? '#ef4444' : '#7f1d1d');
                 ctx.fillStyle = '#090e16';
                 ctx.fillRect(px + TILE_SIZE - 7, py + 2, 5, 5);
@@ -893,9 +927,59 @@ export class PixelRenderer {
           ctx.strokeStyle = 'rgba(233,196,106,0.58)';
           ctx.lineWidth = 1;
           ctx.strokeRect(hx + 1, hy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
-          // 鼠标悬停矿脉时展示清晰剩余储量标签
+          // 鼠标悬停矿脉 / 已播种灵田 / 故障产线机器时展示极简清透胶囊提示
           const hTile = fetchTile(world, tx, ty, false);
-          if (hTile?.resource?.vein && typeof hTile.resource.reserves === 'number') {
+          if (hTile?.crop) {
+            const crop = hTile.crop;
+            const cdef = CROPS[crop.id];
+            const cName = cdef?.name || '灵植';
+            const maxG = Math.max(1, crop.maxGrowth || 1);
+            const ratio = crop.growth / maxG;
+            let cLabel, borderCol, textCol;
+            if (ratio >= 1) {
+              cLabel = `✨ ${cName} · 已成熟`;
+              borderCol = '#4ade80';
+              textCol = '#dcfce7';
+            } else {
+              const season = SEASONS[game.seasonIdx || 0];
+              const inSeason = !cdef?.seasons || cdef.seasons.includes(season?.id) ? 1.0 : 0.45;
+              const waterBoost = hTile.watered ? 1.4 : 0.45;
+              const infusedBoost = hTile.spiritInfused ? 1.35 : 1.0;
+              const rate = Math.max(0.12, (season?.cropMult || 1) * inSeason * waterBoost * infusedBoost);
+              const secs = Math.max(1, Math.ceil((maxG - crop.growth) / rate));
+              cLabel = hTile.watered ? `${cName} · ${secs}s` : `${cName} · 缺水 ${secs}s`;
+              borderCol = hTile.watered ? '#38f9d7' : '#f59e0b';
+              textCol = hTile.watered ? '#e0f2fe' : '#fde68a';
+            }
+            ctx.font = 'bold 9px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            const cw = Math.ceil(ctx.measureText(cLabel).width) + 10;
+            const cx0 = Math.floor(hx + 16 - cw / 2);
+            const cy0 = hy - 17;
+            ctx.fillStyle = 'rgba(18, 22, 24, 0.88)';
+            ctx.fillRect(cx0, cy0, cw, 13);
+            ctx.strokeStyle = borderCol;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(cx0 + 0.5, cy0 + 0.5, cw - 1, 12);
+            ctx.fillStyle = textCol;
+            ctx.fillText(cLabel, hx + 16, cy0 + 10);
+          } else if (hTile?.building && !hTile.building.blueprint && (hTile.building.opStatus === 'no_power' || hTile.building.opStatus === 'no_ore' || hTile.building.opStatus === 'jammed')) {
+            const st = hTile.building.opStatus;
+            const dLabel = st === 'no_power' ? '⚡ 缺电停机' : st === 'no_ore' ? '⛏ 矿脉枯竭' : '⚠ 输出堵塞';
+            const dBorder = st === 'no_power' ? '#ef4444' : st === 'no_ore' ? '#f59e0b' : '#f97316';
+            ctx.font = 'bold 9px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            const dw0 = Math.ceil(ctx.measureText(dLabel).width) + 10;
+            const dx0 = Math.floor(hx + 16 - dw0 / 2);
+            const dy0 = hy - 17;
+            ctx.fillStyle = 'rgba(24, 14, 14, 0.92)';
+            ctx.fillRect(dx0, dy0, dw0, 13);
+            ctx.strokeStyle = dBorder;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(dx0 + 0.5, dy0 + 0.5, dw0 - 1, 12);
+            ctx.fillStyle = '#fef3c7';
+            ctx.fillText(dLabel, hx + 16, dy0 + 10);
+          } else if (hTile?.resource?.vein && typeof hTile.resource.reserves === 'number') {
             const rem = Math.max(0, Math.ceil(hTile.resource.reserves));
             const rLabel = `储量: ${rem}`;
             ctx.font = 'bold 9px Microsoft YaHei';
@@ -941,6 +1025,14 @@ export class PixelRenderer {
     // 5.5 玩家受击红边血晕暗角 (game.damageVignette)
     if ((game.damageVignette || 0) > 0.01) {
       this._renderDamageVignette(ctx, W, H, game.damageVignette);
+    }
+
+    // 5.8 黄金 180 秒搜刮废墟步骤：当未搜刮废墟在视野外时，在画布边缘绘制极简国风金色菱形方向指针
+    if (
+      game.activeLayer === 'surface' && !game.tutorialDone &&
+      (game.tutorialProgress?.id === 'ch3_ruins' || game.tutorialStep === 2)
+    ) {
+      this._renderTutorialRuinPointer(ctx, game, world, cam, W, H, elapsed);
     }
 
     // 6. 屏幕顶部中央 Boss 史诗血条（绘制在光照之上，黑夜矿洞依然极度清晰！）
@@ -1661,6 +1753,27 @@ export class PixelRenderer {
       ctx.restore();
     } else {
       ctx.drawImage(spr, Math.floor(d.x - dw / 2), drawY, dw, dh);
+    }
+
+    // 雨天门人竹编像素斗笠 (d.rainHat — 活态避雨细节，攻城冲车/机甲除外)
+    if (d.rainHat && !isRam && !isMecha) {
+      const hx = Math.floor(d.x);
+      const hy = drawY + 2;
+      ctx.fillStyle = '#0c111a';
+      ctx.fillRect(hx - 10, hy + 2, 20, 4);
+      ctx.fillRect(hx - 7, hy, 14, 3);
+      ctx.fillRect(hx - 3, hy - 2, 6, 3);
+      ctx.fillStyle = '#a67c52';
+      ctx.fillRect(hx - 9, hy + 3, 18, 2);
+      ctx.fillStyle = '#d4a373';
+      ctx.fillRect(hx - 6, hy + 1, 12, 2);
+      ctx.fillStyle = '#f3d5a5';
+      ctx.fillRect(hx - 2, hy - 1, 4, 2);
+      ctx.fillStyle = '#926c40';
+      ctx.fillRect(hx - 4, hy + 2, 1, 3);
+      ctx.fillRect(hx + 3, hy + 2, 1, 3);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(hx - 1, hy - 1, 2, 1); // 斗笠顶雨水反光
     }
 
     if (d.hp < d.maxHp) {
@@ -2531,6 +2644,30 @@ export class PixelRenderer {
         ctx.fillStyle = '#38f9d7';
         ctx.fillRect(Math.floor(ef.x + 8 - p * 4), Math.floor(ef.y - bounceY + 4), 2, 2);
         ctx.restore();
+      } else if (ef.type === 'gate_collapse' || ef.type === 'debris_burst') {
+        // 攻城城门/兵营崩塌冲击尘环与飞溅大块砖木残骸！
+        const maxLife = ef.maxLife || 0.65;
+        const p = 1 - Math.max(0, Math.min(1, ef.life / maxLife));
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - p);
+        ctx.strokeStyle = '#d4a373';
+        ctx.lineWidth = Math.max(2, 6 * (1 - p));
+        ctx.beginPath();
+        ctx.arc(ef.x, ef.y, 12 + p * 48, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4 + 0.25;
+          const dist = 6 + p * 44;
+          const bx = Math.floor(ef.x + Math.cos(a) * dist);
+          const by = Math.floor(ef.y + Math.sin(a) * dist * 0.72 - Math.sin(p * Math.PI) * 18);
+          ctx.fillStyle = '#0c0f16';
+          ctx.fillRect(bx - 3, by - 3, 7, 6);
+          ctx.fillStyle = k % 2 === 0 ? '#991b1b' : '#78716c';
+          ctx.fillRect(bx - 2, by - 2, 5, 4);
+          ctx.fillStyle = k % 2 === 0 ? '#d97706' : '#cbd5e1';
+          ctx.fillRect(bx - 2, by - 2, 5, 1);
+        }
+        ctx.restore();
       }
     }
 
@@ -2538,17 +2675,30 @@ export class PixelRenderer {
       const alpha = Math.max(0, pt.life / Math.max(0.05, pt.maxLife || 0.5));
       const px = Math.floor(pt.x), py = Math.floor(pt.y);
       const sz = pt.size || 3;
+      const isDebris = pt.kind === 'debris' || pt.chunky || sz >= 5;
       if (pt.gravity && !pt.flutter && pt.groundY !== undefined && pt.groundY > py + 1) {
-        ctx.globalAlpha = alpha * 0.28;
+        ctx.globalAlpha = alpha * (isDebris ? 0.42 : 0.28);
         ctx.fillStyle = '#090e16';
-        ctx.fillRect(px, Math.floor(pt.groundY) + 1, sz, 1);
+        ctx.fillRect(px, Math.floor(pt.groundY) + 1, isDebris ? sz + 1 : sz, isDebris ? 2 : 1);
       }
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = pt.color;
-      if (pt.flutter) {
+      if (isDebris) {
+        // 大块砖木碎屑粒子：带 1px 暗描边 + 翻滚长宽态 + 顶沿立体高光
+        const horiz = Math.sin(elapsed * 12 + (pt.phase || 0)) >= 0;
+        const bw = horiz ? sz + 2 : Math.max(3, sz);
+        const bh = horiz ? Math.max(3, sz - 1) : sz + 1;
+        ctx.fillStyle = '#0c0f16';
+        ctx.fillRect(px - 1, py - 1, bw + 2, bh + 2);
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(px, py, bw, bh);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.fillRect(px, py, bw, 1);
+      } else if (pt.flutter) {
+        ctx.fillStyle = pt.color;
         const horiz = Math.sin(elapsed * 10 + (pt.phase || 0)) >= 0;
         ctx.fillRect(px, py, horiz ? sz + 1 : Math.max(2, sz - 1), horiz ? Math.max(2, sz - 1) : sz + 1);
       } else {
+        ctx.fillStyle = pt.color;
         ctx.fillRect(px, py, sz, sz);
       }
     }
@@ -3488,7 +3638,7 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // ===== 雪地与雨后泥泞渐隐足迹 (game.footprints) =====
+  // ===== 雪地淡蓝渐隐脚印与雨后泥泞足迹 (game.footprints) =====
   _renderFootprints(ctx, footprints) {
     ctx.save();
     for (const fp of footprints) {
@@ -3497,12 +3647,17 @@ export class PixelRenderer {
       const fx = Math.floor(fp.x);
       const fy = Math.floor(fp.y + 8);
       if (fp.kind === 'snow') {
-        ctx.globalAlpha = ratio * 0.55;
-        ctx.fillStyle = '#64748b';
+        // 冬季雪地淡蓝凹陷渐隐双足印 + 霜白微边
+        ctx.globalAlpha = ratio * 0.62;
+        ctx.fillStyle = '#60a5fa';
         ctx.fillRect(fx - 4, fy - 1, 3, 2);
         ctx.fillRect(fx + 1, fy + 1, 3, 2);
-        ctx.globalAlpha = ratio * 0.35;
-        ctx.fillStyle = '#f8fafc';
+        ctx.globalAlpha = ratio * 0.45;
+        ctx.fillStyle = '#93c5fd';
+        ctx.fillRect(fx - 3, fy, 2, 1);
+        ctx.fillRect(fx + 2, fy + 2, 2, 1);
+        ctx.globalAlpha = ratio * 0.42;
+        ctx.fillStyle = '#e0f2fe';
         ctx.fillRect(fx - 4, fy - 2, 3, 1);
         ctx.fillRect(fx + 1, fy, 3, 1);
       } else {
@@ -3512,6 +3667,133 @@ export class PixelRenderer {
         ctx.fillRect(fx + 1, fy + 1, 3, 2);
       }
     }
+    ctx.restore();
+  }
+
+  // ===== 工厂机器右上角极简 10×10 诊断徽标 (no_power / no_ore / jammed) =====
+  _drawMachineDiagBadge(ctx, bx, by, status, animFrame2, elapsed) {
+    const x = Math.floor(bx);
+    const y = Math.floor(by);
+    const blink = animFrame2 === 0;
+    ctx.save();
+    // 深色像素外框 (10×10)
+    ctx.fillStyle = '#090d14';
+    ctx.fillRect(x, y, 10, 10);
+    if (status === 'no_power') {
+      // 红闪闪电像素图标
+      ctx.fillStyle = blink ? '#dc2626' : '#7f1d1d';
+      ctx.fillRect(x + 1, y + 1, 8, 8);
+      ctx.fillStyle = blink ? '#fef08a' : '#facc15';
+      ctx.fillRect(x + 5, y + 2, 2, 2);
+      ctx.fillRect(x + 3, y + 4, 4, 2);
+      ctx.fillRect(x + 4, y + 6, 2, 2);
+    } else if (status === 'no_ore') {
+      // 琥珀矿镐叹号徽标
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(x + 1, y + 1, 8, 8);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(x + 2, y + 2, 4, 1); // 迷你矿镐头
+      ctx.fillRect(x + 3, y + 3, 2, 4); // 镐柄
+      ctx.fillStyle = blink ? '#ffffff' : '#fde047';
+      ctx.fillRect(x + 7, y + 2, 1, 4); // 叹号
+      ctx.fillRect(x + 7, y + 7, 1, 1);
+    } else if (status === 'jammed') {
+      // 橙色堵塞三角徽标
+      ctx.fillStyle = '#ea580c';
+      ctx.fillRect(x + 4, y + 1, 2, 2);
+      ctx.fillRect(x + 3, y + 3, 4, 2);
+      ctx.fillRect(x + 2, y + 5, 6, 2);
+      ctx.fillRect(x + 1, y + 7, 8, 2);
+      ctx.fillStyle = blink ? '#ffffff' : '#fef08a';
+      ctx.fillRect(x + 4, y + 3, 2, 3);
+      ctx.fillRect(x + 4, y + 7, 2, 1);
+    }
+    ctx.restore();
+  }
+
+  // ===== 黄金 180 秒引导：废墟在视野外时在画布边缘绘制极简国风金色菱形方向指针 =====
+  _renderTutorialRuinPointer(ctx, game, world, cam, W, H, elapsed) {
+    const p = game.player;
+    if (!p) return;
+    // 每 0.85s 刷新一次最近未搜刮废墟坐标（零卡顿）
+    if (elapsed - this._lastRuinScan > 0.85 || !this._cachedTutorialRuin) {
+      this._lastRuinScan = elapsed;
+      let best = null;
+      let bestD = Infinity;
+      const sx0 = world.spawnX ?? 44;
+      const sy0 = world.spawnY ?? 44;
+      const pTx = Math.floor(p.x / TILE_SIZE);
+      const pTy = Math.floor(p.y / TILE_SIZE);
+      // 优先扫出生点东侧与玩家周围已加载区域
+      const scanMinX = Math.min(pTx - 28, sx0 - 8);
+      const scanMaxX = Math.max(pTx + 28, sx0 + 36);
+      const scanMinY = Math.min(pTy - 24, sy0 - 18);
+      const scanMaxY = Math.max(pTy + 24, sy0 + 18);
+      for (let ty = scanMinY; ty <= scanMaxY; ty++) {
+        for (let tx = scanMinX; tx <= scanMaxX; tx++) {
+          const t = fetchTile(world, tx, ty, false);
+          if (!t?.ruin || t.ruin.looted) continue;
+          const d = Math.hypot(tx - pTx, ty - pTy);
+          if (d < bestD) { bestD = d; best = { tx, ty }; }
+        }
+      }
+      this._cachedTutorialRuin = best || { tx: sx0 + 16, ty: sy0 };
+    }
+
+    const target = this._cachedTutorialRuin;
+    if (!target) return;
+    const zoom = cam.zoom || 1.25;
+    const wx = target.tx * TILE_SIZE + 16;
+    const wy = target.ty * TILE_SIZE + 16;
+    const sx = (wx - Math.floor(cam.x)) * zoom + Math.floor(W / 2);
+    const sy = (wy - Math.floor(cam.y)) * zoom + Math.floor(H / 2);
+
+    // 若废墟已在视野内，自动隐藏边缘指针，绝不杂乱！
+    if (sx >= 48 && sx <= W - 48 && sy >= 56 && sy <= H - 88) return;
+
+    const distTiles = Math.max(1, Math.round(Math.hypot(wx - p.x, wy - p.y) / TILE_SIZE));
+    const ang = Math.atan2(sy - H / 2, sx - W / 2);
+    const padX = 72, padTop = 64, padBot = 96;
+    const halfBoxW = Math.max(60, W / 2 - padX);
+    const halfBoxH = Math.max(60, (H - padTop - padBot) / 2);
+    const cosA = Math.cos(ang), sinA = Math.sin(ang);
+    const scale = Math.min(
+      Math.abs(cosA) > 0.001 ? halfBoxW / Math.abs(cosA) : 9999,
+      Math.abs(sinA) > 0.001 ? halfBoxH / Math.abs(sinA) : 9999
+    );
+    const cx = Math.floor(W / 2 + cosA * scale);
+    const cy = Math.floor(padTop + halfBoxH + sinA * scale);
+
+    const arrows = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
+    const aIdx = posMod(Math.round(ang / (Math.PI / 4)), 8);
+    const label = `废墟 ${distTiles}格 ${arrows[aIdx]}`;
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.2);
+
+    ctx.save();
+    ctx.font = 'bold 11px Microsoft YaHei';
+    ctx.textAlign = 'center';
+    const pillW = Math.ceil(ctx.measureText(label).width) + 22;
+    const pillH = 20;
+    const px0 = Math.max(12, Math.min(W - pillW - 12, Math.floor(cx - pillW / 2)));
+    const py0 = Math.max(54, Math.min(H - pillH - 86, Math.floor(cy - pillH / 2)));
+
+    // 极简国风深木金边胶囊 + 左侧脉动金色菱形星印
+    ctx.fillStyle = 'rgba(22, 16, 12, 0.90)';
+    ctx.fillRect(px0, py0, pillW, pillH);
+    ctx.strokeStyle = `rgba(233, 196, 106, ${(0.72 + pulse * 0.28).toFixed(2)})`;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(px0 + 0.5, py0 + 0.5, pillW - 1, pillH - 1);
+
+    // 左侧国风金色像素菱形指针饰
+    const dx = px0 + 9, dy = py0 + 10;
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(dx - 3, dy - 1, 7, 3);
+    ctx.fillRect(dx - 1, dy - 3, 3, 7);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(dx, dy, 1, 1);
+
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(label, px0 + Math.floor((pillW + 10) / 2), py0 + 14);
     ctx.restore();
   }
 
