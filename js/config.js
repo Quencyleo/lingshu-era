@@ -93,8 +93,12 @@ export const ITEMS = {
   void_tonic:      { name: '星海虚空灵液', icon: '🧪', cat: 'pill', price: 440, hp: 240, qi: 650, sanity: 100, cult: 520, minUnlock: 'tech', desc: '虚空结晶与量子灵菌萃取的高能灵液，一口狂回 650 灵气并暴增 +520 修为！' },
   jade_incense:    { name: '凝神檀香', icon: '🕯️', cat: 'pill', price: 62, sanity: 85, qi: 65, cult: 45, desc: '灵木配灵芝精制的宗门熏香，大幅稳固道心并增进修为，亦适合赠予门人！' },
   pill_sanity:     { name: '安神清心茶', icon: '🍵', cat: 'pill', price: 30, sanity: 60, hunger: 10, desc: '清香灵茶，瞬间回复 +60 道心，黑夜与矿洞抗影魔心魔必备。' },
-  tranq_dart:      { name: '镇魂麻醉镖', icon: '🎯', cat: 'tool', price: 24, minUnlock: 'colony', desc: '手持 [7] 远射野生山海灵兽可安全积累驯服度，轻松收服猛兽坐骑！' },
+  tranq_dart:      { name: '镇魂麻醉镖', icon: '🎯', cat: 'tool', price: 24, minUnlock: 'colony', desc: '放入快捷栏远射野生山海灵兽可安全积累驯服度，轻松收服猛兽坐骑！' },
   boss_talisman:   { name: '血煞召魔符', icon: '🧧', cat: 'boss', price: 120, minUnlock: 'tech', desc: '在背包中使用可立即在附近召唤上古强敌【青铜古煞王】，击杀爆稀有灵石与道果点！' },
+  dragon_koi:      { name: '锦鲤灵龙', icon: '🐉', cat: 'food', price: 240, hunger: 65, hp: 90, sanity: 55, qi: 80, cult: 110, desc: '钓鱼罕见灵珍，通体流金跃龙纹！可高价出售、直接食用暴涨修为，或炼制顶级极品仙膳！' },
+  void_pearl:      { name: '沧海灵珠', icon: '🦪', cat: 'mat', price: 195, desc: '深水垂钓偶获的秘宝灵珠，蕴含沧海灵韵，可用于法宝淬炼祈运、高价出售或参悟兑换海量科研！' },
+  sky_lantern:     { name: '祈福孔明灯', icon: '🏮', cat: 'pill', price: 36, sanity: 35, qi: 25, moodAll: 12, desc: '仙侠佳节祈福灵灯！使用即可向夜空放飞孔明灯祈福，提升全宗门心情与当日气运！' },
+  festival_cake:   { name: '灵桂月饼', icon: '🥮', cat: 'food', price: 88, hunger: 78, hp: 65, sanity: 80, qi: 100, cult: 65, desc: '佳节珍馐灵桂金饼，食用大幅回复饱食、道心与灵气，亦是与门人共庆佳节的上好雅礼！' },
   scroll_fireball:   { name: '烈焰火球诀', icon: '🔥', cat: 'scroll', price: 95,  qiCost: 28,  reqRealm: 0, cd: 1.4, minUnlock: 'craft', desc: '可重复施放的修仙功法卷轴：耗 28 灵气轰出爆燃范围火球（58伤+灼烧），放入快捷栏左键施法！' },
   scroll_sword_rain: { name: '青冥剑雨诀', icon: '🗡️', cat: 'scroll', price: 165, qiCost: 60,  reqRealm: 1, cd: 2.2, minUnlock: 'build', desc: '炼气初期可御：耗 60 灵气挥洒 8 道穿透青冥剑雨（42×8伤），清潮神技！' },
   scroll_heal_array: { name: '回春太极阵', icon: '💚', cat: 'scroll', price: 210, qiCost: 75,  reqRealm: 2, cd: 4.5, minUnlock: 'colony', desc: '炼气圆满可御：耗 75 灵气展开回春太极阵，群体回复全员气血道心并止血！' },
@@ -222,6 +226,8 @@ export const RECIPES = [
   { id: 'craft_seed_peach',        name: '育种·蟠桃仙种',   cat: 'seed',  out: { seed_peach: 3 },        in: { peach_fruit: 1, spirit_stone: 1 }, desc: '从仙桃果中提取灵核培育 3 颗蟠桃仙种。' },
   { id: 'craft_seed_starflower',   name: '育种·星辰花种',   cat: 'seed',  out: { seed_starflower: 3 },   in: { star_flower: 1, spirit_stone: 2 }, desc: '留取星辰灵花灵籽，培育 3 份星辰花种。' },
   { id: 'craft_seed_quantumshroom',name: '育种·量子菌孢',   cat: 'seed',  out: { seed_quantumshroom: 3 },in: { quantum_shroom: 1, battery: 1 }, desc: '灵能催发 3 份高能量子菌孢，实现无限扩种！' },
+  { id: 'cook_dragon_koi_feast',   name: '御膳·锦鲤跃龙羹', cat: 'food',  out: { quantum_stew: 2 },      in: { dragon_koi: 1, rice: 2 }, desc: '以钓鱼罕见灵珍【锦鲤灵龙】文火秘烹，直接成菜 2 份顶级国宴【量子灵菌仙羹】！' },
+  { id: 'study_void_pearl',        name: '参悟沧海灵珠',     cat: 'tech',  out: { science: 120, spirit_stone: 6 }, in: { void_pearl: 1 }, desc: '灵识解析深水秘宝【沧海灵珠】，顿悟 +120 悟道科研并凝出 6 块纯化灵石！' },
 ];
 
 // 建造与天工自动化设施目录
@@ -658,6 +664,232 @@ export const COSMIC_RELICS = {
     effects: { warPowerMult: 0.35, moodBonus: 12, lootMult: 1.40 },
   },
 };
+
+// 法宝/神兵灵火淬炼品质（4 阶：凡品 → 灵品 → 仙品 → 洪荒）
+export const REFORGE_RARITIES = {
+  common:     { id: 'common',     tier: 0, name: '凡品', badge: '凡', color: '#cbd5e1', bg: 'rgba(203,213,225,0.12)', mult: 1.00, bonusMult: 1.00, weight: 42 },
+  spirit:     { id: 'spirit',     tier: 1, name: '灵品', badge: '灵', color: '#38bdf8', bg: 'rgba(56,189,248,0.16)',  mult: 1.18, bonusMult: 1.18, weight: 34 },
+  immortal:   { id: 'immortal',   tier: 2, name: '仙品', badge: '仙', color: '#c084fc', bg: 'rgba(192,132,252,0.18)', mult: 1.38, bonusMult: 1.38, weight: 17 },
+  primordial: { id: 'primordial', tier: 3, name: '洪荒', badge: '荒', color: '#f59e0b', bg: 'rgba(245,158,11,0.22)',  mult: 1.65, bonusMult: 1.65, weight: 7  },
+};
+
+// 8 种真实机制神兵/法宝词条（地面实战与攻城全面生效）
+export const EQUIP_AFFIXES = {
+  thunder_chain: {
+    id: 'thunder_chain', name: '雷霆连锁', icon: '⚡', color: '#38bdf8', slot: 'weapon',
+    desc: '攻击 35% 概率引雷链弹射 2 名附近敌人，造成 45% 雷伤！',
+    effects: { procChance: 0.35, chainTargets: 2, chainDmgMult: 0.45 },
+  },
+  vampiric: {
+    id: 'vampiric', name: '嗜血汲魂', icon: '🩸', color: '#f43f5e', slot: 'weapon',
+    desc: '每次命中回复造成伤害 14% 气血，血战续航无双！',
+    effects: { lifesteal: 0.14 },
+  },
+  frost_nova: {
+    id: 'frost_nova', name: '寒霜领域', icon: '❄️', color: '#7dd3fc', slot: 'both',
+    desc: '命中触发冰环减速周围敌人 45% 持续 2.2 秒！',
+    effects: { slowFrac: 0.45, slowDuration: 2.2, novaRadius: 86 },
+  },
+  armor_pierce: {
+    id: 'armor_pierce', name: '破甲穿云', icon: '🗡️', color: '#fb923c', slot: 'weapon',
+    desc: '攻击无视防御，并对 Boss 与封闭城门伤害额外 +35%！',
+    effects: { ignoreDef: true, bossSiegeMult: 1.35 },
+  },
+  qi_siphon: {
+    id: 'qi_siphon', name: '灵泉回流', icon: '💧', color: '#38f9d7', slot: 'both',
+    desc: '每次攻击额外回复 12 点天地灵气，御剑施法连绵不绝！',
+    effects: { qiOnHit: 12 },
+  },
+  crit_fury: {
+    id: 'crit_fury', name: '绝命暴击', icon: '💥', color: '#facc15', slot: 'weapon',
+    desc: '暴击率 +22%，暴击倍率跃升至 2.2 倍！',
+    effects: { critChance: 0.22, critMult: 2.2 },
+  },
+  swift_wind: {
+    id: 'swift_wind', name: '疾风连斩', icon: '🌪️', color: '#69db7c', slot: 'both',
+    desc: '攻速 +28%，击杀后移速爆发 +35% 持续 2 秒！',
+    effects: { atkSpeedBonus: 0.28, killSpeedMult: 1.35, killSpeedDur: 2.0 },
+  },
+  star_blessing: {
+    id: 'star_blessing', name: '星辰庇佑', icon: '✨', color: '#c084fc', slot: 'armor',
+    desc: '受击减伤 18%，并周期自动凝结护体星盾抵御重击！',
+    effects: { dmgReduction: 0.18, shieldInterval: 10, shieldAmount: 45 },
+  },
+};
+
+function _findEquipmentMeta(equipId) {
+  if (typeof equipId !== 'string' || !equipId) return null;
+  if (EQUIPMENT.weapons && Object.hasOwn(EQUIPMENT.weapons, equipId)) return { slot: 'weapon', def: EQUIPMENT.weapons[equipId] };
+  if (EQUIPMENT.armors && Object.hasOwn(EQUIPMENT.armors, equipId)) return { slot: 'armor', def: EQUIPMENT.armors[equipId] };
+  if (EQUIPMENT.relics && Object.hasOwn(EQUIPMENT.relics, equipId)) return { slot: 'relic', def: EQUIPMENT.relics[equipId] };
+  return null;
+}
+
+export function getReforgeCost(game, equipId) {
+  const entry = (typeof equipId === 'string' && game?.equipAffixes && Object.hasOwn(game.equipAffixes, equipId))
+    ? game.equipAffixes[equipId]
+    : null;
+  const prevRolls = Math.max(0, Number(entry?.rolls || 0));
+  return {
+    iron: Math.min(8, 3 + Math.floor(prevRolls / 3)),
+    credits: Math.min(140, 45 + Math.min(6, prevRolls) * 12),
+  };
+}
+
+export function getEquipAffixInfo(game, equipId) {
+  if (typeof equipId !== 'string' || !game?.equipAffixes || !Object.hasOwn(game.equipAffixes, equipId)) {
+    return null;
+  }
+  const entry = game.equipAffixes[equipId];
+  if (!entry || typeof entry !== 'object') return null;
+  const rarityDef = (typeof entry.rarity === 'string' && Object.hasOwn(REFORGE_RARITIES, entry.rarity))
+    ? REFORGE_RARITIES[entry.rarity]
+    : REFORGE_RARITIES.common;
+  const affixDef = (typeof entry.affixId === 'string' && Object.hasOwn(EQUIP_AFFIXES, entry.affixId))
+    ? EQUIP_AFFIXES[entry.affixId]
+    : null;
+  const bonusMult = (Number.isFinite(entry.bonusMult) && entry.bonusMult > 0) ? entry.bonusMult : rarityDef.mult;
+  return {
+    ...entry,
+    rarity: rarityDef.id,
+    affixId: affixDef ? affixDef.id : null,
+    bonusMult,
+    rolls: Math.max(0, Number(entry.rolls || 0)),
+    rarityDef,
+    affixDef,
+  };
+}
+
+export function rollEquipmentAffix(game, equipId, forceTier = null, options = null) {
+  if (!game || typeof equipId !== 'string' || !equipId) return { ok: false, reason: 'invalid_args' };
+  const meta = _findEquipmentMeta(equipId);
+  if (!meta) return { ok: false, reason: 'unknown_equip' };
+
+  const canDevBypass = !!(game._devUnlocked || game._devGodMode);
+  const isOwned = (Array.isArray(game.ownedEquip) && game.ownedEquip.includes(equipId))
+    || game.player?.weapon === equipId
+    || game.player?.armor === equipId
+    || game.player?.relic === equipId;
+  if (!isOwned && !canDevBypass) {
+    game.toast?.(`尚未持有【${meta.def.name}】，请先炼制后再行灵火淬炼！`, 'warn');
+    return { ok: false, reason: 'not_owned' };
+  }
+
+  if (!game.equipAffixes || typeof game.equipAffixes !== 'object') {
+    game.equipAffixes = {};
+  }
+  const prev = Object.hasOwn(game.equipAffixes, equipId) ? game.equipAffixes[equipId] : null;
+  const prevRolls = Math.max(0, Number(prev?.rolls || 0));
+  const cost = getReforgeCost(game, equipId);
+  const useVoidPearl = !!(options && typeof options === 'object' && options.useVoidPearl);
+  const allowForceTier = canDevBypass && typeof forceTier === 'string' && Object.hasOwn(REFORGE_RARITIES, forceTier);
+  const bypassCost = allowForceTier || !!game._devGodMode;
+
+  if (!bypassCost) {
+    const inv = game.inv || {};
+    const lack = [];
+    if ((inv.iron || 0) < cost.iron) lack.push(`精铁锭 ${Math.floor(inv.iron || 0)}/${cost.iron}`);
+    if ((inv.credits || 0) < cost.credits) lack.push(`灵石币 ${Math.floor(inv.credits || 0)}/${cost.credits}`);
+    if (useVoidPearl && (inv.void_pearl || 0) < 1) lack.push('沧海灵珠 0/1');
+    if (lack.length > 0) {
+      game.toast?.(`🔥 灵火淬炼【${meta.def.name}】材料不足：${lack.join(' · ')}！`, 'warn');
+      return { ok: false, reason: 'insufficient_resources', cost };
+    }
+    inv.iron = Math.max(0, (inv.iron || 0) - cost.iron);
+    inv.credits = Math.max(0, (inv.credits || 0) - cost.credits);
+    if (useVoidPearl) {
+      inv.void_pearl = Math.max(0, (inv.void_pearl || 0) - 1);
+    }
+  }
+
+  // 品质抽取：佳节福运 / 沧海灵珠 / 连续淬炼保底平滑提升高品概率
+  let rarityDef;
+  if (allowForceTier) {
+    rarityDef = REFORGE_RARITIES[forceTier];
+  } else {
+    const rawFestLuck = Number(game.festivalBuff?.reforgeLuck || 0);
+    const festLuckMult = rawFestLuck > 1 ? rawFestLuck : (rawFestLuck > 0 ? 1 + rawFestLuck : 1.0);
+    const luckyFestival = !!(game.festivalActive || game.festivalWish === 'reforge' || (game.reforgeLuckBonus || 0) > 0 || rawFestLuck > 0);
+    const festMult = Math.max(luckyFestival ? 1.55 : 1.0, festLuckMult);
+    const luckBoost = festMult * (useVoidPearl ? 2.4 : 1.0);
+    const pityBonus = Math.min(18, prevRolls * 2.5);
+    const tiers = [
+      { def: REFORGE_RARITIES.common,     w: useVoidPearl ? 0 : Math.max(12, REFORGE_RARITIES.common.weight - pityBonus) },
+      { def: REFORGE_RARITIES.spirit,     w: useVoidPearl ? 0 : REFORGE_RARITIES.spirit.weight },
+      { def: REFORGE_RARITIES.immortal,   w: (REFORGE_RARITIES.immortal.weight + pityBonus * 0.65) * luckBoost },
+      { def: REFORGE_RARITIES.primordial, w: (REFORGE_RARITIES.primordial.weight + pityBonus * 0.35) * luckBoost },
+    ];
+    const totalW = tiers.reduce((s, t) => s + t.w, 0);
+    let r = Math.random() * totalW;
+    rarityDef = REFORGE_RARITIES.spirit;
+    for (const t of tiers) {
+      r -= t.w;
+      if (r <= 0) { rarityDef = t.def; break; }
+    }
+  }
+
+  // 词条抽取：按装备部位自然加权，且优先避开与上次完全重复的词条
+  const forceAffixId = options && typeof options === 'object' ? options.forceAffixId : null;
+  const allowForceAffix = canDevBypass && typeof forceAffixId === 'string' && Object.hasOwn(EQUIP_AFFIXES, forceAffixId);
+  let affixDef;
+  if (allowForceAffix) {
+    affixDef = EQUIP_AFFIXES[forceAffixId];
+  } else {
+    const allAffixes = Object.values(EQUIP_AFFIXES);
+    const candidates = allAffixes.filter(a => a.id !== prev?.affixId);
+    const pool = candidates.length > 0 ? candidates : allAffixes;
+    const weighted = pool.map(a => {
+      let w = 10;
+      if (meta.slot === 'armor') {
+        if (a.id === 'star_blessing') w = 32;
+        else if (a.slot === 'both') w = 14;
+        else w = 6;
+      } else {
+        if (a.slot === 'weapon') w = 16;
+        else if (a.slot === 'both') w = 13;
+        else w = 5;
+      }
+      return { def: a, w };
+    });
+    const sumW = weighted.reduce((s, x) => s + x.w, 0);
+    let r = Math.random() * sumW;
+    affixDef = weighted[0].def;
+    for (const item of weighted) {
+      r -= item.w;
+      if (r <= 0) { affixDef = item.def; break; }
+    }
+  }
+
+  const entry = {
+    rarity: rarityDef.id,
+    affixId: affixDef.id,
+    bonusMult: rarityDef.mult,
+    rolls: prevRolls + 1,
+  };
+  game.equipAffixes[equipId] = entry;
+
+  const isLegend = rarityDef.id === 'primordial' || rarityDef.id === 'immortal';
+  if (typeof game.audio?.play === 'function') {
+    game.audio.play(isLegend ? 'reforge_legend' : 'reforge_anvil');
+  }
+  game.toast?.(
+    `🔥 灵火淬炼！【${meta.def.name}】化为〔${rarityDef.name} ${rarityDef.mult.toFixed(2)}×〕·【${affixDef.icon} ${affixDef.name}】！`,
+    isLegend ? 'good' : 'info'
+  );
+  game.addLog?.(
+    `🔥 神兵淬炼：【${meta.def.name}】第 ${entry.rolls} 次淬火，晋阶〔${rarityDef.name}〕并铭刻词条【${affixDef.icon} ${affixDef.name}】——${affixDef.desc}`,
+    isLegend ? 'gold' : 'good'
+  );
+
+  return {
+    ok: true,
+    equipId,
+    ...entry,
+    rarityDef,
+    affixDef,
+    cost: bypassCost ? { iron: 0, credits: 0 } : cost,
+  };
+}
 
 // 渐进式新手引导章节（把教程融入宗门主线，逐章解锁核心系统，全完成后进入完全自由沙盒模式）
 export const TUTORIAL_CHAPTERS = [

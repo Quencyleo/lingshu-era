@@ -386,7 +386,18 @@ export function triggerFactionTalk(game, settlement) {
   const p = getFactionProfile(settlement);
   if (!game || !p || !settlement) return null;
   const band = relationBand(settlement);
-  const greet = pick(p.greetings[band] || p.greetings.neutral);
+  const FEST_GREET = {
+    merchant: '今日恰逢仙侠佳节，沈某先祝掌门财源广进、万灯长明！',
+    sword: '佳节虽好，剑不可一日不拭。不过……今晚许你多饮一杯。',
+    mojia: '愿天下人皆能安享今宵灯火，兼爱非攻，佳节安康。',
+    corp: '哈哈！今夜赤炎停炉半日，全堡开坛喝酒——掌门来凑个热闹？',
+    undead: '哼，活人就爱搞这些花里胡哨的孔明灯……算了，今夜本座不开杀戒。',
+    tianting: '检测到周期性文化欢庆节律：节日快乐，太初掌门。已下调防卫警戒 10%。',
+  };
+  const baseGreet = pick(p.greetings[band] || p.greetings.neutral);
+  const greet = (game.festivalActive && FEST_GREET[p.id])
+    ? `${game.festivalActive.icon} 【${game.festivalActive.name}】${FEST_GREET[p.id]}`
+    : baseGreet;
   const owned = band === 'owned';
   const relTxt = owned ? '已归附我宗' : `关系 ${settlement.relation || 0}（${BAND_LABEL[band]}）`;
   const can = canExecuteFactionSpecialAction(game, settlement);

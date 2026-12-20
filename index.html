@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=240" />
+  <link rel="stylesheet" href="css/style.css?v=250" />
 </head>
 <body>
   <!-- 主游戏画布 -->
@@ -234,7 +234,13 @@
     </div>
   </div>
 
-  <!-- 钓鱼小游戏弹窗 -->
+  <!-- 四季佳节顶部精巧庆典条（仅佳节当日显现，绝不遮挡视野） -->
+  <button id="festivalBanner" class="festival-banner hidden" title="点击共赴本季仙侠佳节 · 立绘祈福放飞孔明灯！">
+    <span class="fest-lantern">🏮</span>
+    <span id="festivalBannerText">灵桃祈福节 · 点击赴宴祈福</span>
+  </button>
+
+  <!-- 钓鱼小游戏弹窗（旧版兜底） -->
   <div id="fishingWidget" class="fishing-widget hidden">
     <div class="fishing-title">🎣 灵泉垂钓 — 当浮标进入金色区时按 空格 / 点击收杆！</div>
     <div class="fishing-bar">
@@ -244,6 +250,24 @@
     <button id="btnReelFish" class="btn-primary btn-sm">收杆！[Space]</button>
   </div>
 
+  <!-- v2.5 交互式国风碧玉竖向技巧垂钓浮条（贴靠右侧，不占主视野） -->
+  <div id="fishingMiniWidget" class="fishing-mini-widget hidden">
+    <div class="fm-head">
+      <span id="fmFishName" class="fm-fish-name">🎣 灵鱼</span>
+      <span id="fmPerfectTag" class="fm-perfect-tag">✨完美</span>
+    </div>
+    <div class="fm-columns">
+      <div class="fm-water-track" id="fmWaterTrack">
+        <div id="fmBobberBar" class="fm-bobber-bar"></div>
+        <div id="fmFishIcon" class="fm-fish-icon">🐟</div>
+      </div>
+      <div class="fm-prog-track">
+        <div id="fmProgFill" class="fm-prog-fill"></div>
+      </div>
+    </div>
+    <div class="fm-tip">按住 <b>左键/空格</b> 上浮</div>
+  </div>
+
   <!-- 章节解锁 / 自由沙盒庆贺横幅 -->
   <div id="unlockBanner" class="unlock-banner hidden"></div>
 
@@ -251,8 +275,8 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=240"></script>
-  <script type="module" src="js/devconsole.js?v=240"></script>
-  <script type="module" src="js/feedback.js?v=240"></script>
+  <script type="module" src="js/game.js?v=250"></script>
+  <script type="module" src="js/devconsole.js?v=250"></script>
+  <script type="module" src="js/feedback.js?v=250"></script>
 </body>
 </html>

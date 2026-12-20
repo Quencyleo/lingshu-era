@@ -373,12 +373,14 @@ export function updateFactory(game, dt) {
     }
   }
 
-  // 工业加速倍率（含天工堂主 +25%、征服墨家天工城【墨家非攻天工】+30%、宇宙遗物超频） + 驯服玄铁蛮牛对附近钻机的共鸣加持
+  // 工业加速倍率（含天工堂主 +25%、征服墨家天工城【墨家非攻天工】+30%、宇宙遗物超频、佳节吉运 1.5×） + 驯服玄铁蛮牛对附近钻机的共鸣加持
+  const festivalFactoryMult = game.festivalBuff?.factoryMult || game.festivalBuffs?.factoryMult || (game.festivalActive ? 1.5 : 1.0);
   const speedMult = (0.25 + 0.75 * powerRatio)
     * (game.hasPolicy('industrial_rush') ? 1.45 : 1.0)
     * (hasSectElder(game, 'tiangong_elder') ? 1.25 : 1.0)
     * (ownsSettlement(game, 'mojia') ? 1.30 : 1.0)
-    * (relicMods.factoryMult || 1.0);
+    * (relicMods.factoryMult || 1.0)
+    * festivalFactoryMult;
   const tamedOxen = Array.isArray(game.beasts)
     ? game.beasts.filter(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox')
     : [];
@@ -903,4 +905,173 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
       }
     }
   }
+}
+
+// =========================================================================
+// 工厂一键产线蓝图模组 (FACTORY_STAMPS & placeFactoryStamp)
+// 5 秒一键铺设预连工业流水线（统筹规划模式自动铺蓝图交由门人施工，RPG模式材料充足直接落地！）
+// =========================================================================
+function buildStampCost(items) {
+  const total = {};
+  for (const it of items) {
+    const cost = BUILDINGS[it.id]?.cost;
+    if (!cost) continue;
+    for (const [k, v] of Object.entries(cost)) {
+      total[k] = (total[k] || 0) + v;
+    }
+  }
+  return total;
+}
+
+const RAW_FACTORY_STAMPS = [
+  {
+    id: 'stamp_iron_line',
+    name: '精铁自动冶炼线',
+    icon: '⚙️',
+    desc: '风雷电桩 + 钻机 + 2段传送带 + 符篆熔炉 + 传送带 + 储物枢纽（对准矿脉一键成线！）',
+    reqTech: 'steam_runes',
+    width: 6,
+    height: 2,
+    items: [
+      { dx: 0, dy: -1, id: 'wind_gen',  dir: 1 },
+      { dx: 0, dy: 0,  id: 'drill',     dir: 1 },
+      { dx: 1, dy: 0,  id: 'belt',      dir: 1 },
+      { dx: 2, dy: 0,  id: 'belt',      dir: 1 },
+      { dx: 3, dy: 0,  id: 'furnace',   dir: 1 },
+      { dx: 4, dy: 0,  id: 'belt',      dir: 1 },
+      { dx: 5, dy: 0,  id: 'collector', dir: 1 },
+    ],
+  },
+  {
+    id: 'stamp_ammo_line',
+    name: '灵能军备产线',
+    icon: '🔫',
+    desc: '风雷电桩 + 熔炉 + 传送带 + 灵能弹药/军备装配机 + 传送带 + 储物枢纽',
+    reqTech: 'electric_qi',
+    width: 5,
+    height: 2,
+    items: [
+      { dx: 1, dy: -1, id: 'wind_gen',  dir: 1 },
+      { dx: 0, dy: 0,  id: 'furnace',   dir: 1 },
+      { dx: 1, dy: 0,  id: 'belt',      dir: 1 },
+      { dx: 2, dy: 0,  id: 'assembler', dir: 1, recipeIdx: 0 },
+      { dx: 3, dy: 0,  id: 'belt',      dir: 1 },
+      { dx: 4, dy: 0,  id: 'collector', dir: 1 },
+    ],
+  },
+  {
+    id: 'stamp_battery_line',
+    name: '芯片电池高压产线',
+    icon: '🔋',
+    desc: '光伏八卦灵阵 + 熔炉 + 传送带 + 聚灵电池装配机 + 传送带 + 储物枢纽',
+    reqTech: 'electric_qi',
+    width: 5,
+    height: 2,
+    items: [
+      { dx: 1, dy: -1, id: 'solar_bagua', dir: 1 },
+      { dx: 0, dy: 0,  id: 'furnace',     dir: 1 },
+      { dx: 1, dy: 0,  id: 'belt',        dir: 1 },
+      { dx: 2, dy: 0,  id: 'assembler',   dir: 1, recipeIdx: 2 },
+      { dx: 3, dy: 0,  id: 'belt',        dir: 1 },
+      { dx: 4, dy: 0,  id: 'collector',   dir: 1 },
+    ],
+  },
+];
+
+export const FACTORY_STAMPS = Object.fromEntries(
+  RAW_FACTORY_STAMPS.map(st => [st.id, { ...st, totalCost: buildStampCost(st.items) }])
+);
+
+export function placeFactoryStamp(game, stampId, tx, ty) {
+  const stamp = FACTORY_STAMPS[stampId];
+  if (!game || !stamp) return { ok: false, reason: '未知的产线蓝图模组！' };
+  if (game.activeLayer !== 'surface') {
+    game.toast?.('工业产线仅可在表世界宗门领地架设！', 'warn');
+    return { ok: false, reason: '工业产线仅可在表世界宗门领地架设' };
+  }
+  const world = game.worlds?.surface;
+  if (!world) return { ok: false, reason: '当前世界未就绪' };
+
+  const ptx = game.player ? Math.floor(game.player.x / TILE_SIZE) : null;
+  const pty = game.player ? Math.floor(game.player.y / TILE_SIZE) : null;
+
+  // 1. 校验整组模组占地是否通畅（钻机可直接架设在矿脉上；禁止将实体机器直接盖在掌门脚下！）
+  const resolvedTiles = [];
+  for (const it of stamp.items) {
+    const gx = tx + it.dx;
+    const gy = ty + it.dy;
+    if (!world.isInfinite && (gx < 0 || gy < 0 || gx >= world.width || gy >= world.height)) {
+      game.toast?.('产线模组超出地图边界，请换一处空地铺设！', 'warn');
+      return { ok: false, reason: '超出边界' };
+    }
+    if (BUILDINGS[it.id]?.solid && ptx !== null && gx === ptx && gy === pty) {
+      game.toast?.('产线实体机器不可直接盖在掌门脚下，请稍移脚步再铺设！', 'warn');
+      return { ok: false, reason: '掌门位于实体机器占地内' };
+    }
+    const tile = getTile(world, gx, gy, true);
+    if (!tile) return { ok: false, reason: '地块无效' };
+    if (
+      tile.ground === 'water' || tile.ground === 'lava_moat' || tile.ground === 'poison_moat' ||
+      tile.ground === 'void_space' || tile.ground === 'ruin_wall' || tile.ruin || tile.building
+    ) {
+      game.toast?.(`【${stamp.name}】占地受阻（遇到水域、墙体或已有建筑），请寻空旷平地！`, 'warn');
+      return { ok: false, reason: '地块被占用' };
+    }
+    if (tile.resource && it.id !== 'drill') {
+      game.toast?.(`【${stamp.name}】路径上有树木或石块阻挡，请先清理空地（钻机位可直放矿脉上）！`, 'warn');
+      return { ok: false, reason: '存在资源障碍' };
+    }
+    resolvedTiles.push({ it, tile, gx, gy });
+  }
+
+  // 2. 校验与扣除总建材（无敌/调试模式免耗；不足时给出明确缺料提示，杜绝零成本刷拆除材料）
+  const missing = [];
+  if (!game._devGodMode) {
+    for (const [resId, req] of Object.entries(stamp.totalCost)) {
+      const have = game.inv?.[resId] || 0;
+      if (have < req) {
+        missing.push(`${ITEMS[resId]?.name || resId}×${req - have}`);
+      }
+    }
+    if (missing.length > 0) {
+      const msg = `铺设【${stamp.name}】材料不足，还差：${missing.slice(0, 4).join('、')}`;
+      game.toast?.(msg, 'warn');
+      return { ok: false, reason: msg, missing };
+    }
+    for (const [resId, req] of Object.entries(stamp.totalCost)) {
+      game.inv[resId] = Math.max(0, (game.inv[resId] || 0) - req);
+    }
+  }
+
+  // 3. 落地建造或大殿统筹蓝图施工
+  const hasWorkers = Array.isArray(game.disciples) && game.disciples.some(d => d.hp > 0 && d.role === 'worker');
+  const isColonyPlan = game.controlMode === 'colony' && hasWorkers;
+  let placed = 0;
+  let blueprints = 0;
+  for (const { it, tile, gx, gy } of resolvedTiles) {
+    const def = BUILDINGS[it.id];
+    if (!def) continue;
+    const asBlueprint = isColonyPlan && it.id !== 'belt';
+    tile.building = {
+      id: it.id,
+      dir: it.dir ?? 1,
+      hp: def.hp || 160,
+      maxHp: def.hp || 160,
+      recipeIdx: it.recipeIdx ?? 0,
+      ...(asBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
+    };
+    markTileDirty(world, tile);
+    placed += 1;
+    if (asBlueprint) blueprints += 1;
+    game.spawnParticles?.(gx * TILE_SIZE + 16, gy * TILE_SIZE + 16, asBlueprint ? '#e6bc66' : '#38f9d7', 6);
+  }
+
+  if (!game.stats || typeof game.stats !== 'object') game.stats = {};
+  game.stats.buildingsPlaced = (game.stats.buildingsPlaced || 0) + placed;
+  game.audio?.play?.('build');
+  const modeHint = blueprints > 0 ? `（含 ${blueprints} 座施工蓝图，门人正赶来营造！）` : '（已全线通电待产！）';
+  game.spawnFloat?.(tx * TILE_SIZE + 16, ty * TILE_SIZE - 12, `📐 ${stamp.name}`, '#38f9d7');
+  game.toast?.(`📐 一键铺设【${stamp.name}】成功！${modeHint}`, 'good');
+  game.addLog?.(`天工速建：一键铺设【${stamp.name}】(${placed} 座设施)${modeHint}`, 'good');
+  return { ok: true, placed, blueprints, stamp };
 }

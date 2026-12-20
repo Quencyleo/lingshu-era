@@ -157,16 +157,22 @@ export class PixelSpriteBank {
     this._buildItems();
   }
 
-  // 返回 16×16 道具/工具/武器像素 PNG DataURL（自动缓存，供 HUD 快捷栏与资源栏替换 Emoji！）
-  getItemDataUrl(key) {
+  // 返回 16×16 道具/工具/武器像素离屏 Canvas 精灵（供传送带、无人机与 UI 高清渲染）
+  getItemSprite(key) {
     if (!key) return null;
-    if (this._itemDataUrls[key]) return this._itemDataUrls[key];
     const alias = key === 'weapon' ? 'wood_sword'
       : key === 'pick' ? 'tool_pick'
       : key === 'hoe' ? 'tool_hoe'
       : key === 'fish' ? 'tool_fish'
       : key;
-    const spr = this.items[alias] || this.items[key] || this.buildings[key] || this.props[key] || null;
+    return this.items[alias] || this.items[key] || this.buildings[key] || this.props[key] || null;
+  }
+
+  // 返回 16×16 道具/工具/武器像素 PNG DataURL（自动缓存，供 HUD 快捷栏与资源栏替换 Emoji！）
+  getItemDataUrl(key) {
+    if (!key) return null;
+    if (this._itemDataUrls[key]) return this._itemDataUrls[key];
+    const spr = this.getItemSprite(key);
     if (!spr) return null;
     const url = spr.toDataURL('image/png');
     this._itemDataUrls[key] = url;
@@ -3926,5 +3932,48 @@ export class PixelSpriteBank {
       px(ctx, 3, 11, 3, 3, '#38f9d7');
     });
     this.items.mushroom = this.items.wild_shroom;
+
+    // === v2.5 垂钓奇珍与四季佳节专属 16×16 HD 像素图标 ===
+    // 1) 锦鲤灵龙 (dragon_koi — 朱红流金锦鲤龙身 + 金须翠鳍)
+    this.items.dragon_koi = mk('#1e0808', (ctx) => {
+      px(ctx, 2, 7, 4, 4, '#f59e0b');      // 飘逸金尾鳍
+      px(ctx, 1, 6, 2, 2, '#fef08a');
+      pxEllipse(ctx, 9, 8, 5.2, 3.6, '#dc2626'); // 朱红龙鲤躯干
+      pxEllipse(ctx, 9, 7, 4.0, 2.4, '#f97316');
+      px(ctx, 6, 6, 4, 2, '#fef08a');      // 鎏金龙鳞斑
+      px(ctx, 8, 4, 3, 2, '#38f9d7');      // 青玉背鳍
+      px(ctx, 12, 7, 2, 2, '#0f172a');     // 炯炯灵目
+      px(ctx, 12, 7, 1, 1, '#ffffff');
+      px(ctx, 13, 10, 2, 2, '#facc15');    // 金龙须
+    });
+    // 2) 沧海灵珠 (void_pearl — 蔚蓝幽紫沧海秘珠 + 青金星环)
+    this.items.void_pearl = mk('#070c1e', (ctx) => {
+      pxRing(ctx, 8, 8, 6, 6, 4.5, 4.5, '#38f9d7');
+      pxEllipse(ctx, 8, 8, 4.8, 4.8, '#1d4ed8');
+      pxEllipse(ctx, 7, 7, 3.6, 3.6, '#6366f1');
+      pxEllipse(ctx, 6, 6, 2.2, 2.2, '#a5f3fc');
+      px(ctx, 5, 5, 2, 2, '#ffffff');
+      px(ctx, 11, 11, 2, 1, '#facc15');
+    });
+    // 3) 祈福孔明灯 (sky_lantern — 朱金灯笼纸罩 + 暖炽心火 + 竹框底座)
+    this.items.sky_lantern = mk('#1e0c06', (ctx) => {
+      px(ctx, 4, 2, 8, 9, '#dc2626');
+      px(ctx, 5, 3, 6, 7, '#f97316');
+      px(ctx, 6, 4, 4, 5, '#facc15');
+      px(ctx, 7, 6, 2, 3, '#fef9c3');      // 炽亮灯芯
+      px(ctx, 4, 2, 8, 1, '#e9c46a');      // 顶金沿
+      px(ctx, 5, 11, 6, 2, '#78350f');     // 竹木底框
+      px(ctx, 7, 12, 2, 2, '#f97316');     // 垂落火舌
+    });
+    // 4) 灵桂月饼 (festival_cake — 宫廷花边金饼 + 朱砂印纹 + 翠桂嫩叶)
+    this.items.festival_cake = mk('#1c1006', (ctx) => {
+      pxEllipse(ctx, 8, 8, 6, 5.5, '#b45309');
+      pxEllipse(ctx, 8, 8, 5, 4.5, '#d97706');
+      pxEllipse(ctx, 8, 7, 4, 3.5, '#f59e0b');
+      px(ctx, 6, 6, 4, 4, '#991b1b');      // 朱印团花
+      px(ctx, 7, 7, 2, 2, '#fef08a');
+      px(ctx, 11, 3, 3, 2, '#22c55e');     // 桂花青叶
+      px(ctx, 12, 4, 1, 1, '#fde047');     // 金桂花蕊
+    });
   }
 }

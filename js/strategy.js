@@ -316,7 +316,10 @@ export function updateWorldTimeAndEconomy(game, dt) {
     onNewDay(game);
   }
 
-  // 灵田作物生长 (节气 + 浇水 + 聚灵电网滋养 + 九色灵鹿灵泉光环 + 纪元 + 国策)
+  // 四季仙侠佳节状态同步与孔明灯漂浮动画更新
+  syncFestivalState(game, dt);
+
+  // 灵田作物生长 (节气 + 浇水 + 聚灵电网滋养 + 九色灵鹿灵泉光环 + 纪元 + 国策 + 佳节吉运)
   const world = game.worlds.surface;
   if (world) {
     const season = SEASONS[game.seasonIdx];
@@ -326,6 +329,8 @@ export function updateWorldTimeAndEconomy(game, dt) {
     if (eraDef?.cropBonus) growMult *= (1 + eraDef.cropBonus);
     if (game.hasTech('agriculture')) growMult *= 1.15;
     if (game.hasPolicy('farming_first')) growMult *= 1.35;
+    const festMult = getFestivalMultipliers(game);
+    if (festMult.cropMult > 1) growMult *= festMult.cropMult;
     try {
       const rm = getCosmicRelicModifiers(game);
       if (rm?.cropMult && rm.cropMult > 1) growMult *= rm.cropMult;
@@ -585,6 +590,19 @@ function onNewDay(game) {
 
   // 四大伙伴羁绊每日自然增长
   try { tickCompanionAffinityDaily(game); } catch (_) {}
+
+  // 深度门人性格词条每日宗门福利（灵膳神厨加餐 / 寻宝福星捡宝 / 丹道圣手炼丹 / 聚财童子创收 / 天工巧匠省料）
+  try { tickDiscipleTraitDaily(game); } catch (_) {}
+
+  // 佳节跨日清理：若非第 7 的倍数日且强制佳节来自前一日，则自然结束昨日佳节
+  if (game._forcedFestival && game._forcedFestivalDay && game._forcedFestivalDay !== game.day) {
+    game._forcedFestival = null;
+    game._forcedFestivalDay = null;
+  }
+  if (game.festivalBuff && game.festivalBuff.day !== game.day) {
+    game.festivalBuff = null;
+  }
+  syncFestivalState(game, 0);
 
   // 诸天星盟贸易条约：条约期内每日跨维贸易分红
   const treaty = game._cosmicTradeTreaty;
@@ -852,8 +870,12 @@ export function getDiscipleMoodThoughts(game, disciple) {
     if (v) out.push({ id, label, delta: v });
   };
   const trait = d.trait?.id || '';
-  const fearMult = typeof d.trait?.sanityMult === 'number' ? d.trait.sanityMult : 1;
-  const fear = (v) => Math.min(-1, Math.round(v * fearMult)); // 道心如铁 / 修仙夜猫 不易惊惧
+  const deepTraits = ensureDiscipleTraits(d);
+  const deepIds = new Set(deepTraits.map(t => t.id));
+  const baseSanityMult = typeof d.trait?.sanityMult === 'number' ? d.trait.sanityMult : 1;
+  const deepSanityMult = deepTraits.reduce((m, t) => Math.min(m, t.effects?.sanityMult ?? 1), 1);
+  const fearMult = Math.min(baseSanityMult, deepSanityMult);
+  const fear = (v) => Math.min(-1, Math.round(v * fearMult)); // 道心如铁 / 铁血战魂 / 夜行灵猫 不易惊惧
   const state = String(d.state || '');
 
   // 1. 饮食
@@ -895,14 +917,21 @@ export function getDiscipleMoodThoughts(game, disciple) {
   }
 
   // 3. 天象与威胁
-  if (game.isBloodMoon) push('blood_moon', '血月妖气侵扰', fear(-8));
-  else if ((game.bloodMoonWarning || 0) > 0) push('blood_warn', '血月将至，心神不宁', fear(-4));
+  if (game.isBloodMoon) {
+    if (deepIds.has('iron_veteran')) push('trait_iron_veteran', '铁血战魂：临阵不惧血月', 4);
+    else push('blood_moon', '血月妖气侵扰', fear(-8));
+  } else if ((game.bloodMoonWarning || 0) > 0) {
+    push('blood_warn', '血月将至，心神不宁', fear(-4));
+  }
   const hour = typeof game.timeOfDay === 'number' ? game.timeOfDay : 12;
   const isNight = hour >= 20 || hour < 5;
   if (isNight) {
-    if (trait === 'night_owl') push('night_owl', '夜深人静，灵感如泉涌', 5);
+    if (deepIds.has('night_owl')) push('trait_night_owl', '夜行灵猫：星夜精神焕发', 8);
+    else if (trait === 'night_owl') push('night_owl', '夜深人静，灵感如泉涌', 5);
     else if (env.lights === 0) push('dark', '长夜无灯，黑暗中似有低语', fear(-5));
   }
+  const activeFest = getActiveFestival(game);
+  if (activeFest) push('festival_joy', `${activeFest.name}：张灯结彩喜气洋洋`, 10);
   const wid = game.weather?.id;
   if (wid === 'rain') push('rain', '灵雨润田，心旷神怡', 2);
   else if (wid === 'snow' && env.lights === 0 && env.stoves === 0) push('cold', '大雪封山，寒气侵骨', fear(-3));
@@ -917,8 +946,20 @@ export function getDiscipleMoodThoughts(game, disciple) {
 
   // 5. 职司、性格与修为
   if (d.drafted) {
-    if (trait === 'sword_nut') push('draft_joy', '剑痴武疯：终于能上阵杀敌', 6);
+    if (deepIds.has('sword_prodigy')) push('trait_sword_prodigy', '剑道奇才：拔剑出阵意气风发', 6);
+    else if (trait === 'sword_nut') push('draft_joy', '剑痴武疯：终于能上阵杀敌', 6);
     else push('drafted', '奉命征召，枕戈待旦', -3);
+  }
+  if (deepIds.has('spirit_chef') && hunger >= 70) push('trait_spirit_chef', '灵膳神厨：炊烟袅袅心甚欢喜', 6);
+  if (deepIds.has('artisan_master') && (state.includes('修') || state.includes('建') || state.includes('采伐'))) {
+    push('trait_artisan_master', '天工巧匠：沉醉营造之乐', 4);
+  }
+  if (deepIds.has('alchemy_sage') && (env.stoves > 0 || state.includes('科研') || state.includes('悟道'))) {
+    push('trait_alchemy_sage', '丹道圣手：潜心炼丹悟道', 4);
+  }
+  if (deepIds.has('lucky_seeker')) push('trait_lucky_seeker', '寻宝福星：吉星高照好运连连', 4);
+  if (deepIds.has('fortune_keeper') && (game.inv?.credits || 0) >= 300) {
+    push('trait_fortune_keeper', '聚财童子：库房充盈喜上眉梢', 5);
   }
   if (trait === 'green_thumb' && state.includes('灵田')) push('green_thumb', '灵植圣手：亲手侍弄灵田', 4);
   if ((trait === 'genius' || trait === 'craftsman') && (state.includes('科研') || state.includes('悟道') || state.includes('书院'))) {
@@ -1015,12 +1056,669 @@ export function updateDiscipleMoodThoughts(game, dt) {
   const hasBedBonus = game.disciples.length <= env.houseCap;
   for (const d of game.disciples) {
     if (!(d.hp > 0)) continue;
+    ensureDiscipleTraits(d);
     if (refresh || typeof d._moodDesired !== 'number') {
       const sum = getDiscipleMoodThoughts(game, d).reduce((acc, t) => acc + t.delta, 0);
       d._moodDesired = clampNum(MOOD_BASELINE + sum, 5, 100);
     }
     const correction = d._moodDesired - nativeMoodTarget(game, d, hasBedBonus);
     d.mood = clampNum((d.mood ?? 80) + correction * dt * 0.12, 0, 100);
+    // 门人性格金句活态气泡（无其他气泡时每隔 22~38 秒偶发一句）
+    tickDiscipleTraitBubble(game, d, dt);
+  }
+}
+
+// ======================================================================
+// 宗门活态编年史（记录佳节庆典、福星奇缘、羁绊突破与纪元大事，上限 40 条）
+// ======================================================================
+export function addSectChronicle(game, text, tag = 'event') {
+  if (!game || !text) return null;
+  if (!Array.isArray(game.sectChronicle)) game.sectChronicle = [];
+  const seasonName = SEASONS[game.seasonIdx || 0]?.name || '春·清明';
+  const entry = {
+    year: game.year || 1,
+    day: game.day || 1,
+    season: seasonName,
+    tag,
+    text,
+    ts: Date.now(),
+  };
+  game.sectChronicle.unshift(entry);
+  if (game.sectChronicle.length > 40) game.sectChronicle.length = 40;
+  return entry;
+}
+
+export function getSectChronicle(game) {
+  if (!game) return [];
+  if (!Array.isArray(game.sectChronicle)) game.sectChronicle = [];
+  return game.sectChronicle;
+}
+
+// ======================================================================
+// 中国传统 × 修仙四季佳节体系（春·灵桃祈福节 / 夏·丹火炼器会 / 秋·中秋星灯夜 / 冬·岁末守岁宴）
+// 每季第 7 日（及 7 的倍数日，或调试强制开启 game._forcedFestival）自动激活 game.festivalActive
+// ======================================================================
+export const FESTIVALS = {
+  spring: {
+    id: 'spring',
+    season: 'spring',
+    name: '灵桃祈福节',
+    icon: '🌸',
+    color: '#f472b6',
+    accent: '#fde047',
+    hostKey: 'taixu_fairy',
+    hostName: '太虚仙子·云渺',
+    tagline: '一树桃花醒地脉，万灯凌空祈丰年',
+    desc: '阳春灵桃初绽，全宗放飞祈福孔明灯，当日灵田生长、修为吐纳与天工产线皆享 1.5× 佳节吉运！',
+    themeColors: ['#f472b6', '#fbbf24', '#38f9d7'],
+    bonusSummary: '孔明灯 ×3 · 灵桂月饼 ×2 · 全宗心情 +25 · 耕作/修为/产线 1.5×',
+  },
+  summer: {
+    id: 'summer',
+    season: 'summer',
+    name: '丹火炼器会',
+    icon: '🔥',
+    color: '#fb923c',
+    accent: '#fde047',
+    hostKey: 'su_qingqiu',
+    hostName: '首席剑修·苏清秋',
+    tagline: '炎夏丹炉映星斗，千锤百炼出神锋',
+    desc: '芒种阳气最盛，宗门大开丹火炉与淬炼砧，神兵淬炼与工坊冶炼皆得 1.5× 佳节火候加持！',
+    themeColors: ['#fb923c', '#facc15', '#f43f5e'],
+    bonusSummary: '孔明灯 ×3 · 灵桂月饼 ×2 · 全宗心情 +25 · 耕作/修为/产线 1.5×',
+  },
+  autumn: {
+    id: 'autumn',
+    season: 'autumn',
+    name: '中秋星灯夜',
+    icon: '🏮',
+    color: '#f59e0b',
+    accent: '#fef08a',
+    hostKey: 'lin_shuang',
+    hostName: '旧世机甲匠师·林霜',
+    tagline: '星河倒映青瓦檐，千盏孔明寄长思',
+    desc: '白露金风玉露，天工与修仙同庆中秋，灵桂月饼飘香，千盏孔明灯随晚风升入星河！',
+    themeColors: ['#f59e0b', '#fef08a', '#38bdf8'],
+    bonusSummary: '孔明灯 ×3 · 灵桂月饼 ×2 · 全宗心情 +25 · 耕作/修为/产线 1.5×',
+  },
+  winter: {
+    id: 'winter',
+    season: 'winter',
+    name: '岁末守岁宴',
+    icon: '🎆',
+    color: '#ef4444',
+    accent: '#fde047',
+    hostKey: 'shen_wanshan',
+    hostName: '青云大掌柜·沈万山',
+    tagline: '瑞雪围炉烹仙膳，烟火辞旧迎新元',
+    desc: '大雪封山岁末围炉，全宗门人同享流水守岁宴，烟花冲霄驱散妖邪，共迎新岁气运！',
+    themeColors: ['#ef4444', '#fbbf24', '#a855f7'],
+    bonusSummary: '孔明灯 ×3 · 灵桂月饼 ×2 · 全宗心情 +25 · 耕作/修为/产线 1.5×',
+  },
+};
+
+function ensureFestivalClaimedMap(game) {
+  if (!game) return {};
+  if (Array.isArray(game.festivalClaimed)) {
+    const map = {};
+    for (const k of game.festivalClaimed) if (k) map[k] = true;
+    game.festivalClaimed = map;
+  } else if (!game.festivalClaimed || typeof game.festivalClaimed !== 'object') {
+    game.festivalClaimed = {};
+  }
+  return game.festivalClaimed;
+}
+
+function getFestivalClaimKey(game, fest) {
+  return `y${game?.year || 1}_${fest?.id || 'spring'}_d${game?.day || 1}`;
+}
+
+/** 查询当前激活的四季仙侠佳节（第 7/14/21… 日或调试强制开启 game._forcedFestival）；非佳节返回 null */
+export function getActiveFestival(game) {
+  if (!game) return null;
+  let fest = null;
+  const seasonId = SEASONS[game.seasonIdx || 0]?.id || 'spring';
+  if (game._forcedFestival) {
+    if (typeof game._forcedFestival === 'string' && FESTIVALS[game._forcedFestival]) {
+      fest = FESTIVALS[game._forcedFestival];
+    } else if (typeof game._forcedFestival === 'object' && FESTIVALS[game._forcedFestival.id]) {
+      fest = FESTIVALS[game._forcedFestival.id];
+    } else {
+      fest = FESTIVALS[seasonId] || FESTIVALS.spring;
+    }
+    if (!game._forcedFestivalDay) game._forcedFestivalDay = game.day || 1;
+  } else {
+    const day = Math.floor(game.day || 1);
+    if (day >= 7 && day % 7 === 0) {
+      fest = FESTIVALS[seasonId] || FESTIVALS.spring;
+    }
+  }
+  if (!fest) return null;
+  const claimKey = getFestivalClaimKey(game, fest);
+  const claimed = !!ensureFestivalClaimedMap(game)[claimKey];
+  return {
+    ...fest,
+    day: game.day || 1,
+    year: game.year || 1,
+    claimKey,
+    claimed,
+  };
+}
+
+/** 放飞像素孔明灯与烟花（写入 game.skyLanterns 与 game.effects，供 renderer.js 渲染） */
+export function launchSkyLanterns(game, lanternCount = 12, fireworkCount = 4) {
+  if (!game) return 0;
+  if (!Array.isArray(game.skyLanterns)) game.skyLanterns = [];
+  const w = game.worlds?.surface;
+  const cx = game.player?.x ?? ((w?.spawnX || 44) * TILE_SIZE);
+  const cy = game.player?.y ?? ((w?.spawnY || 44) * TILE_SIZE);
+  const fest = getActiveFestival(game);
+  const palette = fest?.themeColors || ['#fb923c', '#fde047', '#f472b6', '#38f9d7'];
+
+  for (let i = 0; i < lanternCount; i++) {
+    const maxLife = 10 + Math.random() * 8;
+    game.skyLanterns.push({
+      x: cx + (Math.random() - 0.5) * 460,
+      y: cy + (Math.random() - 0.3) * 240,
+      vx: (Math.random() - 0.5) * 14,
+      vy: -(20 + Math.random() * 18),
+      life: maxLife,
+      maxLife,
+      color: palette[i % palette.length],
+      size: 6 + Math.floor(Math.random() * 4),
+      wobble: Math.random() * Math.PI * 2,
+    });
+  }
+  if (game.skyLanterns.length > 48) {
+    game.skyLanterns.splice(0, game.skyLanterns.length - 48);
+  }
+
+  for (let i = 0; i < fireworkCount; i++) {
+    const fx = cx + (Math.random() - 0.5) * 380;
+    const fy = cy - 70 - Math.random() * 140;
+    const col = palette[i % palette.length];
+    game.effects?.push({
+      type: 'firework',
+      x: fx,
+      y: fy,
+      color: col,
+      radius: 48 + Math.random() * 24,
+      life: 1.05,
+      maxLife: 1.05,
+    });
+    try {
+      game.spawnParticles?.(fx, fy, col, 14, { gravity: 48, vyBias: -52, size: 3, speed: 1.05 });
+    } catch (_) {}
+  }
+
+  if (fireworkCount > 0) {
+    try { game.audio?.play?.('firework'); } catch (_) { game.audio?.play?.('gong'); }
+  }
+  return lanternCount;
+}
+
+/** 同步 game.festivalActive 状态并更新漂浮孔明灯物理 */
+export function syncFestivalState(game, dt = 0) {
+  if (!game) return null;
+  const active = getActiveFestival(game);
+  game.festivalActive = active;
+
+  if (active && game._announcedFestivalKey !== active.claimKey) {
+    game._announcedFestivalKey = active.claimKey;
+    addSectMemory(game, `共庆${active.name}`, 10, 1, `fest_day_${active.id}`);
+    addSectChronicle(game, `第 ${active.year} 年宗门迎来【${active.name}】——${active.tagline}`, 'festival');
+    launchSkyLanterns(game, 6, 2);
+    game.toast?.(`${active.icon} 今日恰逢【${active.name}】！点击顶部佳节横幅参与庆典领赐福、放飞孔明灯！`, 'good');
+    game.addLog?.(`${active.icon} 仙侠佳节：【${active.name}】启幕！${active.desc}`, 'gold');
+  }
+
+  if (Array.isArray(game.skyLanterns) && game.skyLanterns.length > 0 && dt > 0) {
+    for (let i = game.skyLanterns.length - 1; i >= 0; i--) {
+      const l = game.skyLanterns[i];
+      l.life -= dt;
+      if (l.life <= 0) {
+        game.skyLanterns.splice(i, 1);
+        continue;
+      }
+      l.wobble = (l.wobble || 0) + dt * 1.8;
+      l.x += (l.vx + Math.sin(l.wobble) * 12) * dt;
+      l.y += l.vy * dt;
+    }
+  }
+  return active;
+}
+
+/** 读取当日佳节吉运倍率（已领赐福享 1.5×，佳节当日基础享 1.15×） */
+export function getFestivalMultipliers(game) {
+  const active = getActiveFestival(game);
+  if (game?.festivalBuff && game.festivalBuff.day === (game.day || 1)) {
+    return {
+      active: true,
+      festival: active || FESTIVALS[game.festivalBuff.festivalId] || null,
+      cropMult: game.festivalBuff.cropMult || 1.5,
+      cultMult: game.festivalBuff.cultMult || 1.5,
+      factoryMult: game.festivalBuff.factoryMult || 1.5,
+      reforgeLuck: game.festivalBuff.reforgeLuck || 0.25,
+    };
+  }
+  if (active) {
+    return {
+      active: true,
+      festival: active,
+      cropMult: 1.15,
+      cultMult: 1.15,
+      factoryMult: 1.15,
+      reforgeLuck: 0.1,
+    };
+  }
+  return { active: false, festival: null, cropMult: 1, cultMult: 1, factoryMult: 1, reforgeLuck: 0 };
+}
+
+/** 领取本季佳节赐福（每季佳节限领 1 次：孔明灯×3 + 灵桂月饼×2 + 全宗心情+25 + 1.5×佳节吉运 + 放飞12盏孔明灯与烟花） */
+export function claimFestivalBlessing(game) {
+  const fest = getActiveFestival(game);
+  if (!game || !fest) {
+    const reason = '今日并非四季仙侠佳节（每逢第 7 / 14 / 21… 日自动启幕）。';
+    game?.toast?.(`🏮 ${reason}`, 'warn');
+    return { ok: false, reason };
+  }
+  const claimedMap = ensureFestivalClaimedMap(game);
+  if (claimedMap[fest.claimKey]) {
+    const reason = `本季【${fest.name}】佳节赐福已领取，请尽享当日 1.5× 吉运！`;
+    game.toast?.(`🏮 ${reason}`, 'warn');
+    return { ok: false, alreadyClaimed: true, festival: fest, reason };
+  }
+
+  claimedMap[fest.claimKey] = true;
+  if (game.festivalActive) game.festivalActive.claimed = true;
+
+  const lanternKey = ITEMS.sky_lantern ? 'sky_lantern' : 'spirit_stone';
+  const cakeKey = ITEMS.festival_cake ? 'festival_cake' : 'spirit_meal';
+  game.addItem?.(lanternKey, 3);
+  game.addItem?.(cakeKey, 2);
+
+  // 全宗门心情 +25、掌门修为 +60、道心与灵气回充
+  for (const d of game.disciples || []) {
+    if (d && d.hp > 0) {
+      d.mood = Math.min(100, (d.mood ?? 80) + 25);
+      d.hunger = Math.min(100, (d.hunger ?? 80) + 20);
+    }
+  }
+  if (game.player) {
+    game.player.sanity = Math.min(100, (game.player.sanity ?? 100) + 35);
+    game.player.qi = Math.min(game.player.maxQi || 100, (game.player.qi || 0) + 40);
+    game.player.cult = (game.player.cult || 0) + 60;
+  }
+
+  // 当日 1.5× 耕作 / 修为 / 产线佳节吉运
+  game.festivalBuff = {
+    festivalId: fest.id,
+    name: fest.name,
+    day: game.day || 1,
+    cropMult: 1.5,
+    cultMult: 1.5,
+    factoryMult: 1.5,
+    reforgeLuck: 0.25,
+  };
+  addSectMemory(game, `${fest.name}赐福·阖宗欢庆`, 14, 1.5, `fest_bless_${fest.id}`);
+  addSectChronicle(game, `全宗共领【${fest.name}】赐福，十二盏祈福孔明灯凌空映照山门！`, 'festival');
+
+  // 放飞 12 盏孔明灯与 5 束烟花
+  launchSkyLanterns(game, 12, 5);
+  try { game.audio?.play?.('achievement'); } catch (_) { game.audio?.play?.('gong'); }
+
+  const msg = `${fest.icon} 领取【${fest.name}】佳节赐福！获得 祈福孔明灯×3、灵桂月饼×2，全宗心情 +25，当日耕作/修为/产线 1.5×！`;
+  game.toast?.(msg, 'good');
+  game.addLog?.(msg, 'gold');
+  return {
+    ok: true,
+    festival: fest,
+    rewards: { [lanternKey]: 3, [cakeKey]: 2 },
+    buff: game.festivalBuff,
+    lanternsLaunched: 12,
+    msg,
+  };
+}
+
+/** 放飞 1 盏背包中的祈福孔明灯（提振全宗心情、稳固道心并增进修为） */
+export function useSkyLantern(game) {
+  if (!game) return { ok: false, reason: '无效状态。' };
+  launchSkyLanterns(game, 5, 2);
+  for (const d of game.disciples || []) {
+    if (d && d.hp > 0) d.mood = Math.min(100, (d.mood ?? 80) + 8);
+  }
+  if (game.player) {
+    game.player.sanity = Math.min(100, (game.player.sanity ?? 100) + 25);
+    game.player.cult = (game.player.cult || 0) + 35;
+  }
+  addSectMemory(game, '祈福孔明灯映苍穹', 6, 1, 'sky_lantern_wish');
+  game.toast?.('🏮 祈福孔明灯缓缓升空！全宗门心情 +8，掌门道心 +25、修为 +35！', 'good');
+  game.addLog?.('🏮 掌门亲手放飞祈福孔明灯，暖橘灯影随晚风升入星海，全宗气运渐涨！', 'gold');
+  return { ok: true };
+}
+
+// ======================================================================
+// 深度门人性格词条（8 种高辨识度特质，自动分配 1~2 项并持久化于 disciple.traits）
+// ======================================================================
+export const DISCIPLE_TRAITS = {
+  sword_prodigy: {
+    id: 'sword_prodigy',
+    name: '剑道奇才',
+    icon: '⚔️',
+    color: '#60a5fa',
+    desc: '天生剑骨：战斗伤害 +28%（基础攻 +6）、移速 +8%，出阵作战时心情 +6！',
+    effects: { combatMult: 1.28, dmgBonus: 6, speedMult: 1.08, draftMood: 6 },
+    quotes: [
+      '一剑破万法，来多少妖魔我都接得住！',
+      '刚才巡山顺手悟了半式剑诀，掌门要不要切磋？',
+      '剑锋不冷，道心不灭！',
+    ],
+  },
+  artisan_master: {
+    id: 'artisan_master',
+    name: '天工巧匠',
+    icon: '🔧',
+    color: '#f59e0b',
+    desc: '巧夺天工：干活/建造效率 +35%、科研 +20%，每日精工省料为宗门多产精铁与赤铜！',
+    effects: { workMult: 1.35, buildMult: 1.40, sciMult: 1.20, dailyArtisan: true },
+    quotes: [
+      '这处齿轮间隙我拿灵锉修过，顺滑得很！',
+      '蓝图画得再复杂，三锤两铆就能立起来！',
+      '器以载道，每条传送带都是宗门的血脉。',
+    ],
+  },
+  spirit_chef: {
+    id: 'spirit_chef',
+    name: '灵膳神厨',
+    icon: '🍜',
+    color: '#fb923c',
+    desc: '炊烟暖宗：耕作收割 +30%、饥饿减缓 25%，每日暗中加餐为仓库添灵米仙膳！',
+    effects: { farmMult: 1.30, hungerMult: 0.75, moodBonus: 6, dailyFood: true },
+    quotes: [
+      '先喝碗热灵米粥，吃饱才有力气修仙！',
+      '刚拿灵芝吊了锅高汤，香得灵鹿都探头呢！',
+      '民以食为天，今日大伙儿加餐！',
+    ],
+  },
+  lucky_seeker: {
+    id: 'lucky_seeker',
+    name: '寻宝福星',
+    icon: '🍀',
+    color: '#34d399',
+    desc: '气运逆天：耕作 +25%、寻宝爆率 +25%，每日巡山常白捡纯化灵石、芯片或灵药！',
+    effects: { farmMult: 1.25, workMult: 1.15, lootBonus: 0.25, dailyFind: true },
+    quotes: [
+      '拔棵杂草都能刨出纯化灵石，这手气没谁了！',
+      '右眼皮跳了一早，今日宗门必有大喜事！',
+      '逢凶化吉、天降横财，跟着我走准没错！',
+    ],
+  },
+  iron_veteran: {
+    id: 'iron_veteran',
+    name: '铁血战魂',
+    icon: '🛡️',
+    color: '#ef4444',
+    desc: '百战不屈：气血上限 +35、战斗伤害 +18%、无惧血月与黑夜压迫！',
+    effects: { maxHpBonus: 35, combatMult: 1.18, sanityMult: 0.35, dmgReduction: 0.12 },
+    quotes: [
+      '这点伤连皮都没擦破！血月来多少我顶在最前头！',
+      '老兵不死，防线一步不退！',
+      '山门在，我在！',
+    ],
+  },
+  alchemy_sage: {
+    id: 'alchemy_sage',
+    name: '丹道圣手',
+    icon: '⚗️',
+    color: '#c084fc',
+    desc: '妙手丹心：悟道科研 +40%、自愈速度大幅提升，每日炼成聚气丹并反哺掌门修为！',
+    effects: { sciMult: 1.40, healMult: 1.80, dailyAlchemy: true },
+    quotes: [
+      '文武火候恰到好处，这一炉聚气丹快成丹了！',
+      '丹道与分子炼金本就同源，妙哉！',
+      '掌门若觉灵气亏空，随时来我丹房讨丹。',
+    ],
+  },
+  night_owl: {
+    id: 'night_owl',
+    name: '夜行灵猫',
+    icon: '🦉',
+    color: '#818cf8',
+    desc: '暗夜精灵：黑夜无视阴暗焦虑且心情 +8，夜间作业与科研爆发 +35%！',
+    effects: { workMult: 1.20, sciMult: 1.25, sanityMult: 0.40, nightBonus: 1.35, nightMood: 8 },
+    quotes: [
+      '夜深人静才是灵感爆棚的黄金时段！',
+      '大伙儿先歇，守夜和调产线交给我！',
+      '星月当空，我比白天还精神三分！',
+    ],
+  },
+  fortune_keeper: {
+    id: 'fortune_keeper',
+    name: '聚财童子',
+    icon: '🪙',
+    color: '#facc15',
+    desc: '招财进宝：精于筹算持家，每日为宗门额外创收灵石币，库房充盈时心情 +5！',
+    effects: { workMult: 1.12, dailyCredits: true, moodBonus: 5 },
+    quotes: [
+      '算盘一响，黄金万两！今日账面又盈余啦！',
+      '掌门记得去灵市接高价悬赏，那可是暴利！',
+      '省一块精铁就是赚十六灵币，精打细算！',
+    ],
+  },
+};
+
+export const DISCIPLE_TRAIT_LIST = Object.values(DISCIPLE_TRAITS);
+const DISCIPLE_TRAIT_IDS = Object.keys(DISCIPLE_TRAITS);
+
+const SIGNATURE_DISCIPLE_TRAITS = {
+  '苏清秋': ['sword_prodigy', 'iron_veteran'],
+  '林霜': ['artisan_master', 'night_owl'],
+};
+
+function hashSeed(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * 确保门人拥有 1~2 个深度性格特质（持久化为 disciple.traits = ['sword_prodigy', ...]），
+ * 幂等应用基础属性加成，并返回完整特质对象数组 [{ id, name, icon, color, desc, effects, quotes }]。
+ */
+export function ensureDiscipleTraits(disciple) {
+  if (!disciple || typeof disciple !== 'object') return [];
+
+  // 清洗或迁移既有 traits（兼容字符串 ID 或对象）
+  let ids = [];
+  if (Array.isArray(disciple.traits) && disciple.traits.length > 0) {
+    for (const entry of disciple.traits) {
+      const tid = typeof entry === 'string' ? entry : entry?.id;
+      if (tid && DISCIPLE_TRAITS[tid] && !ids.includes(tid)) ids.push(tid);
+      if (ids.length >= 2) break;
+    }
+  }
+
+  // 若尚未分配，自动分配 1~2 个贴合出身/定位的鲜明特质
+  if (ids.length === 0) {
+    const sig = SIGNATURE_DISCIPLE_TRAITS[disciple.name];
+    if (sig) {
+      ids = [...sig];
+    } else {
+      const seed = hashSeed(`${disciple.id || ''}_${disciple.name || ''}_${disciple.bg || ''}`);
+      const bg = String(disciple.bg || '');
+      let preferred = null;
+      if (disciple.role === 'soldier' || /剑修|特种兵|战/.test(bg)) preferred = (seed % 2 === 0) ? 'sword_prodigy' : 'iron_veteran';
+      else if (/芯片|钳工|电工|木雕|地勤|架构|机甲/.test(bg)) preferred = 'artisan_master';
+      else if (/烧烤|酿酒|农学|厨/.test(bg)) preferred = 'spirit_chef';
+      else if (/丹|护士|教授/.test(bg)) preferred = 'alchemy_sage';
+      else if (/古玩|商/.test(bg)) preferred = 'fortune_keeper';
+      else if (/程序|道士/.test(bg)) preferred = 'night_owl';
+      else if (/拾荒|风水|御兽/.test(bg)) preferred = 'lucky_seeker';
+
+      const first = preferred || DISCIPLE_TRAIT_IDS[seed % DISCIPLE_TRAIT_IDS.length];
+      ids.push(first);
+      // 72% 门人拥有 2 个特质，28% 拥有 1 个特质
+      if ((seed % 100) < 72) {
+        const rest = DISCIPLE_TRAIT_IDS.filter(k => k !== first);
+        ids.push(rest[(seed >>> 3) % rest.length]);
+      }
+    }
+  }
+
+  disciple.traits = ids;
+
+  // 幂等应用基础战斗/生命词条加成（不重复叠加，兼容读档）
+  if (!disciple._deepTraitsApplied) {
+    disciple._deepTraitsApplied = true;
+    const mods = getDiscipleTraitModifiers(disciple);
+    if (mods.dmgBonus > 0 && typeof disciple.dmg === 'number') {
+      disciple.dmg += mods.dmgBonus;
+    }
+    if (mods.maxHpBonus > 0 && typeof disciple.maxHp === 'number') {
+      disciple.maxHp += mods.maxHpBonus;
+      disciple.hp = Math.min(disciple.maxHp, (disciple.hp || 0) + mods.maxHpBonus);
+    }
+    if (mods.speedMult > 1 && typeof disciple.speed === 'number') {
+      disciple.speed = Math.round(disciple.speed * mods.speedMult);
+    }
+  }
+
+  return ids.map(id => DISCIPLE_TRAITS[id]).filter(Boolean);
+}
+
+/** 汇总某门人全部深度性格特质的战斗/施工/耕作/科研/防压倍率 */
+export function getDiscipleTraitModifiers(disciple) {
+  const mods = {
+    combatMult: 1,
+    workMult: 1,
+    buildMult: 1,
+    farmMult: 1,
+    sciMult: 1,
+    hungerMult: 1,
+    sanityMult: 1,
+    speedMult: 1,
+    healMult: 1,
+    nightBonus: 1,
+    dmgBonus: 0,
+    maxHpBonus: 0,
+    lootBonus: 0,
+    dmgReduction: 0,
+  };
+  if (!disciple || !Array.isArray(disciple.traits)) return mods;
+  for (const tid of disciple.traits) {
+    const def = DISCIPLE_TRAITS[typeof tid === 'string' ? tid : tid?.id];
+    const ef = def?.effects;
+    if (!ef) continue;
+    if (ef.combatMult) mods.combatMult *= ef.combatMult;
+    if (ef.workMult) mods.workMult *= ef.workMult;
+    if (ef.buildMult) mods.buildMult *= ef.buildMult;
+    if (ef.farmMult) mods.farmMult *= ef.farmMult;
+    if (ef.sciMult) mods.sciMult *= ef.sciMult;
+    if (ef.hungerMult) mods.hungerMult *= ef.hungerMult;
+    if (ef.sanityMult) mods.sanityMult = Math.min(mods.sanityMult, ef.sanityMult);
+    if (ef.speedMult) mods.speedMult *= ef.speedMult;
+    if (ef.healMult) mods.healMult *= ef.healMult;
+    if (ef.nightBonus) mods.nightBonus = Math.max(mods.nightBonus, ef.nightBonus);
+    if (ef.dmgBonus) mods.dmgBonus += ef.dmgBonus;
+    if (ef.maxHpBonus) mods.maxHpBonus += ef.maxHpBonus;
+    if (ef.lootBonus) mods.lootBonus += ef.lootBonus;
+    if (ef.dmgReduction) mods.dmgReduction = Math.min(0.4, mods.dmgReduction + ef.dmgReduction);
+  }
+  return mods;
+}
+
+/** 随机抽取一句贴合门人性格特质的活态金句 */
+export function getDiscipleTraitQuote(disciple) {
+  const defs = ensureDiscipleTraits(disciple);
+  if (!defs.length) return '';
+  const picked = defs[Math.floor(Math.random() * defs.length)];
+  const list = picked.quotes || [];
+  return list.length ? list[Math.floor(Math.random() * list.length)] : '';
+}
+
+function tickDiscipleTraitBubble(game, d, dt) {
+  if (d.bubble && d.bubble.timer > 0) return;
+  if (typeof d._traitBubbleCd !== 'number') {
+    d._traitBubbleCd = 14 + Math.random() * 24;
+    return;
+  }
+  d._traitBubbleCd -= dt;
+  if (d._traitBubbleCd > 0) return;
+  d._traitBubbleCd = 24 + Math.random() * 26;
+  if (game.activeLayer !== 'surface') return;
+  const fest = getActiveFestival(game);
+  let text = '';
+  if (fest && Math.random() < 0.45) {
+    const festLines = [
+      `${fest.icon} ${fest.name}快乐！放孔明灯咯！`,
+      '这灵桂月饼真香，咱宗门越来越热闹啦！',
+      '愿宗门灯火长明、诸天无敌！',
+    ];
+    text = festLines[Math.floor(Math.random() * festLines.length)];
+  } else {
+    text = getDiscipleTraitQuote(d);
+  }
+  if (text) {
+    d.bubble = { text: text.slice(0, 26), timer: 4.2 };
+  }
+}
+
+// 每日门人深度特质福利结算（汇总为 1 条清爽金字日志，不刷屏）
+function tickDiscipleTraitDaily(game) {
+  if (!game || !Array.isArray(game.disciples)) return;
+  const reports = [];
+  const capPerTrait = { food: 0, find: 0, alchemy: 0, credits: 0, artisan: 0 };
+  const era = game.era || 0;
+
+  for (const d of game.disciples) {
+    if (!d || d.hp <= 0) continue;
+    const defs = ensureDiscipleTraits(d);
+    for (const t of defs) {
+      const ef = t.effects || {};
+      if (ef.dailyFood && capPerTrait.food < 2) {
+        capPerTrait.food++;
+        game.addItem?.('spirit_meal', 1);
+        reports.push(`🍜 ${d.name}(灵膳神厨) 加餐 +1 灵米仙膳`);
+      }
+      if (ef.dailyFind && capPerTrait.find < 2 && Math.random() < 0.7) {
+        capPerTrait.find++;
+        const finds = [
+          ['spirit_stone', 2, '纯化灵石×2'],
+          ['lingzhi', 2, '九叶灵芝×2'],
+          ['credits', 45 + era * 15, `${45 + era * 15} 灵币`],
+          ...(era >= 2 ? [['chip', 1, '符篆芯片×1']] : []),
+        ];
+        const [itemId, amt, label] = finds[Math.floor(Math.random() * finds.length)];
+        game.addItem?.(itemId, amt);
+        reports.push(`🍀 ${d.name}(寻宝福星) 巡山捡到 ${label}`);
+      }
+      if (ef.dailyAlchemy && capPerTrait.alchemy < 2) {
+        capPerTrait.alchemy++;
+        game.addItem?.('pill_qi', 1);
+        if (game.player) game.player.cult = (game.player.cult || 0) + 25;
+        reports.push(`⚗️ ${d.name}(丹道圣手) 成丹 +1 聚气丹、掌门修为 +25`);
+      }
+      if (ef.dailyCredits && capPerTrait.credits < 2) {
+        capPerTrait.credits++;
+        const gain = 35 + era * 15;
+        game.addItem?.('credits', gain);
+        reports.push(`🪙 ${d.name}(聚财童子) 持家创收 +${gain} 灵币`);
+      }
+      if (ef.dailyArtisan && capPerTrait.artisan < 2) {
+        capPerTrait.artisan++;
+        game.addItem?.('iron', 3);
+        game.addItem?.('copper', 2);
+        reports.push(`🔧 ${d.name}(天工巧匠) 精工省料 +3 精铁 +2 赤铜`);
+      }
+    }
+  }
+  if (reports.length > 0) {
+    const line = `🌟 门人奇才佳话：${reports.join('；')}！`;
+    game.addLog?.(line, 'gold');
+    addSectChronicle(game, reports[0], 'trait');
   }
 }
 

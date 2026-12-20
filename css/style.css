@@ -4254,6 +4254,340 @@ body:has(#toastContainer .toast):not(:has(#modalBackdrop:not(.hidden))):not(:has
   top: 64px !important;
 }
 
+/* ==========================================================================
+   v2.5 GOTY：技巧垂钓碧玉竖槽 · 神兵淬炼工坊 · 一键产线模组 · 四季佳节 · 门人特质
+   ========================================================================== */
+
+/* ----- 四季佳节顶部朱红金边精巧条 ----- */
+.festival-banner {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 14px;
+  background: linear-gradient(180deg, rgba(138, 34, 24, 0.94), rgba(84, 20, 14, 0.95));
+  border: 2px solid var(--gold);
+  border-radius: 3px;
+  color: #fff5d6;
+  font-family: var(--font-serif);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 190, 0.35),
+    0 4px 16px rgba(184, 59, 42, 0.55);
+  white-space: nowrap;
+  cursor: pointer;
+  animation: festPulse 2.4s ease-in-out infinite;
+}
+
+.festival-banner:hover {
+  filter: brightness(1.14);
+  border-color: #fff2b2;
+}
+
+.fest-lantern {
+  font-size: 14px;
+  animation: promptFloat 1.6s ease-in-out infinite;
+}
+
+@keyframes festPulse {
+  0%, 100% { box-shadow: inset 0 1px 0 rgba(255, 240, 190, 0.35), 0 4px 14px rgba(230, 188, 102, 0.35); }
+  50% { box-shadow: inset 0 1px 0 rgba(255, 240, 190, 0.45), 0 4px 22px rgba(245, 158, 11, 0.72); }
+}
+
+body.space-battle-active .festival-banner,
+body:has(#modalBackdrop:not(.hidden)) .festival-banner,
+body:has(#eventModalBackdrop:not(.hidden)) .festival-banner,
+body:has(.lsxd-root.open) .festival-banner {
+  display: none !important;
+}
+
+body:has(#festivalBanner:not(.hidden)) #toastContainer:not(.boss-active):not(.modal-active) {
+  top: 50px;
+}
+
+body:has(#festivalBanner:not(.hidden)) .lsach-stack:not(.boss-avoid):not(.boss-avoid-deep) {
+  top: 56px !important;
+}
+
+body:has(#festivalBanner:not(.hidden)):has(#toastContainer .toast) .lsach-stack {
+  top: auto !important;
+  left: auto !important;
+  right: 18px !important;
+  bottom: 168px !important;
+  transform: none !important;
+}
+
+/* ----- 交互式国风碧玉竖向技巧垂钓浮条 ----- */
+.fishing-mini-widget {
+  position: fixed;
+  right: 92px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 36;
+  width: 96px;
+  padding: 8px 8px 7px;
+  background: linear-gradient(175deg, rgba(31, 24, 18, 0.96), rgba(16, 12, 9, 0.97));
+  border: 2px solid var(--gold);
+  border-radius: 3px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 190, 0.22),
+    0 10px 28px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.fm-head {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.fm-fish-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff4d2;
+  white-space: nowrap;
+  max-width: 82px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fm-perfect-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fde047;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(253, 224, 71, 0.65);
+  border-radius: 2px;
+  padding: 0 5px;
+  text-shadow: 0 0 6px rgba(253, 224, 71, 0.6);
+}
+
+.fm-perfect-tag.lost {
+  opacity: 0.3;
+  filter: grayscale(1);
+}
+
+.fm-columns {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  height: 196px;
+}
+
+.fm-water-track {
+  position: relative;
+  width: 34px;
+  height: 100%;
+  background: linear-gradient(180deg, #103242, #0b2230 55%, #071620);
+  border: 2px solid var(--border-bronze);
+  border-radius: 2px;
+  overflow: hidden;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.65);
+}
+
+.fm-bobber-bar {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 40%;
+  height: 26%;
+  background: linear-gradient(180deg, rgba(87, 228, 196, 0.62), rgba(38, 166, 138, 0.72));
+  border: 2px solid #7de8d2;
+  border-radius: 2px;
+  box-shadow: 0 0 10px rgba(87, 196, 173, 0.55);
+}
+
+.fm-bobber-bar.catching {
+  background: linear-gradient(180deg, rgba(110, 245, 176, 0.76), rgba(46, 196, 130, 0.85));
+  border-color: #fde047;
+  box-shadow: 0 0 14px rgba(253, 224, 71, 0.75);
+}
+
+.fm-fish-icon {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 17px;
+  line-height: 1;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.9));
+  pointer-events: none;
+}
+
+.fm-prog-track {
+  width: 12px;
+  height: 100%;
+  background: #120d09;
+  border: 2px solid var(--border-bronze-dark);
+  border-radius: 2px;
+  display: flex;
+  align-items: flex-end;
+  padding: 1px;
+}
+
+.fm-prog-fill {
+  width: 100%;
+  height: 25%;
+  background: linear-gradient(0deg, #3a9c87, #6ee7b7);
+  transition: background 0.15s ease;
+}
+
+.fm-prog-fill.perfect {
+  background: linear-gradient(0deg, #d97706, #fde047);
+  box-shadow: 0 0 8px rgba(253, 224, 71, 0.65);
+}
+
+.fm-tip {
+  font-size: 9.5px;
+  color: #d6c5a9;
+  text-align: center;
+  line-height: 1.3;
+}
+
+/* ----- 神兵淬炼品质框与词条徽章 ----- */
+.item-card.rarity-spirit {
+  border-color: #38bdf8;
+  box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.14);
+}
+
+.item-card.rarity-immortal {
+  border-color: #c084fc;
+  box-shadow: inset 0 0 14px rgba(192, 132, 252, 0.18), 0 0 10px rgba(192, 132, 252, 0.22);
+}
+
+.item-card.rarity-primordial {
+  border-color: #f59e0b;
+  background: linear-gradient(155deg, rgba(64, 42, 14, 0.88), rgba(26, 18, 12, 0.94));
+  box-shadow: inset 0 0 16px rgba(245, 158, 11, 0.25), 0 0 14px rgba(245, 158, 11, 0.35);
+}
+
+.reforge-affix-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 6px;
+  background: rgba(14, 10, 8, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  font-size: 10.5px;
+}
+
+.rarity-pill {
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid currentColor;
+  font-size: 10px;
+}
+
+.affix-pill {
+  color: #fde68a;
+  font-weight: 600;
+}
+
+.equip-btn-pair {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+
+.equip-btn-pair button {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 5px 7px;
+  line-height: 1.2;
+}
+
+.btn-reforge {
+  background: linear-gradient(180deg, #9a3412, #6c200a);
+  border: 1px solid #f59e0b;
+  color: #fff3d1;
+  font-weight: 700;
+}
+
+.btn-reforge:hover {
+  background: linear-gradient(180deg, #c2410c, #88290d);
+  border-color: #fde047;
+  color: #fff;
+}
+
+/* ----- 一键产线蓝图模组条 ----- */
+.stamps-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  background: rgba(28, 22, 16, 0.88);
+  border: 1.5px solid var(--border-gold);
+  border-radius: 2px;
+}
+
+.stamp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #273732, #18231f);
+  border: 1px solid var(--border-jade);
+  color: #d6fff5;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.stamp-btn:hover:not(:disabled) {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, #354c45, #1f2f2a);
+  color: #fff6dc;
+}
+
+.stamp-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  border-color: rgba(168, 134, 84, 0.35);
+}
+
+/* ----- 门人性格特质胶囊 ----- */
+.trait-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.trait-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: rgba(230, 188, 102, 0.14);
+  border: 1px solid rgba(230, 188, 102, 0.5);
+  color: #fae6b8;
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .portrait-thumb {
   width: 46px;
   height: 46px;

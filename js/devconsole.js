@@ -3,8 +3,10 @@
 
 import {
   ITEMS, EQUIPMENT, TECHS, ERAS, REALMS, DAO_SKILLS,
-  ARMY_UNITS, SKILL_SCROLLS, TUTORIAL_CHAPTERS, WEATHERS, TILE_SIZE
+  ARMY_UNITS, SKILL_SCROLLS, TUTORIAL_CHAPTERS, WEATHERS, TILE_SIZE,
+  REFORGE_RARITIES, EQUIP_AFFIXES, rollEquipmentAffix
 } from './config.js';
+import * as StrategyMod from './strategy.js';
 import {
   ALL_UNLOCK_KEYS, spawnBloodMoonHorde, triggerStorytellerEvent
 } from './strategy.js';
@@ -694,10 +696,17 @@ function updatePanelStatus() {
   const aliveArmy = (g.disciples || []).filter(d => d.hp > 0).length;
   const tamedBeasts = (g.beasts || []).filter(b => b.tamed && b.hp > 0).length;
 
+  const wId = g.player.weapon || 'wood_sword';
+  const wAffix = g.equipAffixes?.[wId];
+  const wTag = wAffix
+    ? `${REFORGE_RARITIES[wAffix.rarity]?.name || wAffix.rarity}·${EQUIP_AFFIXES[wAffix.affixId]?.name || wAffix.affixId}`
+    : '未淬炼';
+
   if (statusEl) {
     statusEl.innerHTML = [
       `掌门：<b>${g.player.name}</b>（${realmName}） · 纪元：<b>${eraName.split('·')[1] || eraName}</b>`,
       `最高星域：<b>${scaleMeta.icon} ${scaleMeta.name}</b> · 门人：<b>${aliveArmy}</b> · 灵兽：<b>${tamedBeasts}</b>`,
+      `神兵淬炼：<b>${wTag}</b> · 第 <b>${g.day || 1}</b> 日${g.festivalActive ? ' 🏮佳节中' : ''}`,
       `模式：<b>${g.tutorialDone ? '自由沙盒' : `引导第${(g.tutorialStep || 0) + 1}章`}</b> · 无敌：<b>${g._devGodMode ? '开启中' : '关闭'}</b>`,
     ].join('<br/>');
   }
@@ -752,6 +761,116 @@ function actRollCosmicRelics() {
   if (picked.length > 0 && typeof g.ui?.showCosmicRelicModal === 'function') {
     g.ui.showCosmicRelicModal();
   }
+  syncGameUi(g);
+}
+
+function actTriggerFestival() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  g.day = 7;
+  g._forcedFestival = true;
+  if (typeof StrategyMod.syncFestivalState === 'function') {
+    StrategyMod.syncFestivalState(g, 0);
+  }
+  const fest = typeof StrategyMod.getActiveFestival === 'function' ? StrategyMod.getActiveFestival(g) : null;
+  if (!g.festivalActive) g.festivalActive = fest || true;
+
+  if (ITEMS.sky_lantern) g.addItem?.('sky_lantern', 5);
+  if (ITEMS.festival_cake) g.addItem?.('festival_cake', 3);
+
+  // 放飞 12 盏祈福孔明灯与烟花粒
+  if (typeof StrategyMod.launchSkyLanterns === 'function') {
+    StrategyMod.launchSkyLanterns(g, 12, 5);
+  } else if (typeof g.launchSkyLanterns === 'function') {
+    g.launchSkyLanterns(12);
+  } else {
+    if (!Array.isArray(g.skyLanterns)) g.skyLanterns = [];
+    const px = g.player?.x || 1400;
+    const py = g.player?.y || 1400;
+    for (let i = 0; i < 12; i++) {
+      g.skyLanterns.push({
+        x: px + (Math.random() - 0.5) * 420,
+        y: py + (Math.random() - 0.3) * 180,
+        vx: (Math.random() - 0.5) * 14,
+        vy: -(18 + Math.random() * 16),
+        life: 16 + Math.random() * 8,
+        maxLife: 24,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+  if (g.player) {
+    g.spawnParticles?.(g.player.x, g.player.y - 36, '#fb923c', 18);
+    g.spawnParticles?.(g.player.x + 60, g.player.y - 72, '#fde047', 16);
+  }
+  g.audio?.setBgmMode?.('festival');
+  g.audio?.play?.('firework');
+  const festName = fest?.name || '本季仙侠佳节';
+  g.toast?.(`🏮 [DEV] 已置第 7 日并盛启【${festName}】！已放飞 12 盏祈福孔明灯，点击顶部佳节横幅可入席许愿！`, 'good');
+  g.addLog?.(`🏮 【开发者调试】时序拨至第 7 日，盛启【${festName}】并向天际放飞 12 盏孔明灯！`, 'gold');
+  syncGameUi(g);
+}
+
+function actReforgePrimordial() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  const wid = g.player?.weapon || 'wood_sword';
+  if (!Array.isArray(g.ownedEquip)) g.ownedEquip = [];
+  if (!g.ownedEquip.includes(wid)) g.ownedEquip.push(wid);
+  if ((g.inv?.iron || 0) < 12) g.addItem?.('iron', 12);
+  if ((g.inv?.credits || 0) < 200) g.addItem?.('credits', 200);
+  if (ITEMS.void_pearl && (g.inv?.void_pearl || 0) < 2) g.addItem?.('void_pearl', 2);
+
+  const res = rollEquipmentAffix(g, wid, 'primordial');
+  if (res?.ok && g.player) {
+    g.spawnParticles?.(g.player.x, g.player.y, REFORGE_RARITIES.primordial.color, 20);
+  }
+  syncGameUi(g);
+}
+
+function actTeleportCrystalDragonDirect() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), 'cavern']));
+
+  const cw = g.worlds?.cavern;
+  if (cw) {
+    if (g.activeLayer === 'surface') {
+      g.surfacePos = { x: g.player.x, y: g.player.y };
+    }
+    g.activeLayer = 'cavern';
+    if (!Array.isArray(g.enemies.cavern)) g.enemies.cavern = [];
+    let dragon = g.enemies.cavern.find(e => e.typeId === 'boss_crystal_dragon' && e.hp > 0);
+    if (!dragon) {
+      if (g.bossesDefeated && typeof g.bossesDefeated === 'object') {
+        g.bossesDefeated.crystal_dragon = false;
+      }
+      const ds = cw.dragonSpawn || { tx: cw.spawnX, ty: Math.max(8, cw.spawnY - 16) };
+      const dx = (Number.isFinite(ds.x) ? ds.x : (ds.tx ?? cw.spawnX) * TILE_SIZE + 16);
+      const dy = (Number.isFinite(ds.y) ? ds.y : (ds.ty ?? Math.max(8, cw.spawnY - 16)) * TILE_SIZE + 16);
+      dragon = EntitiesMod.createEnemy('boss_crystal_dragon', dx, dy);
+      g.enemies.cavern.push(dragon);
+    }
+    dragon.aggro = true;
+    g.player.x = Math.max(64, Math.min((cw.width - 2) * TILE_SIZE, dragon.x));
+    g.player.y = Math.max(64, Math.min((cw.height - 2) * TILE_SIZE, dragon.y + 132));
+    g.camera.x = g.player.x;
+    g.camera.y = g.player.y;
+    const ptx = Math.floor(g.player.x / TILE_SIZE);
+    const pty = Math.floor(g.player.y / TILE_SIZE);
+    const campTile = cw.tiles?.[pty]?.[ptx + 1];
+    if (campTile && !campTile.building && !campTile.resource) {
+      campTile.building = { id: 'campfire', dir: 1, hp: 140, maxHp: 140 };
+    }
+  }
+
+  g.audio?.play?.('boss');
+  g.toast?.('🐉 [DEV] 已直抵地宫【地脉玄晶古龙王】龙巢正面，注意躲避红圈与寒晶吐息预警！', 'warn');
+  g.addLog?.('【开发者调试】瞬移直面地宫终极 Boss【地脉玄晶古龙王】，开启多阶段预警演武！', 'gold');
+  closeDevConsole();
   syncGameUi(g);
 }
 
@@ -927,6 +1046,15 @@ function openPanel() {
       </div>
 
       <div>
+        <div class="ls-dev-group-title">佳节庆典・神兵淬炼・Boss 演武</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn gold full" id="lsDevBtnFestival">🏮 开启本季仙侠佳节</button>
+          <button class="ls-dev-btn jade full" id="lsDevBtnReforgePrimordial">🔥 淬炼当前神兵为洪荒词条</button>
+          <button class="ls-dev-btn danger full" id="lsDevBtnDragonBoss">🐉 传送直面地宫古龙王</button>
+        </div>
+      </div>
+
+      <div>
         <div class="ls-dev-group-title">修仙境界与诸天升维</div>
         <div class="ls-dev-grid">
           <button class="ls-dev-btn" id="lsDevBtnRealm">⚡ 突破下一境界</button>
@@ -972,6 +1100,9 @@ function openPanel() {
   el.querySelector('#lsDevBtnUnlock').addEventListener('click', actUnlockAll);
   el.querySelector('#lsDevBtnRes').addEventListener('click', actInjectResources);
   el.querySelector('#lsDevBtnPalace').addEventListener('click', actBuildPalaceAndPlan);
+  el.querySelector('#lsDevBtnFestival').addEventListener('click', actTriggerFestival);
+  el.querySelector('#lsDevBtnReforgePrimordial').addEventListener('click', actReforgePrimordial);
+  el.querySelector('#lsDevBtnDragonBoss').addEventListener('click', actTeleportCrystalDragonDirect);
   el.querySelector('#lsDevBtnRealm').addEventListener('click', actNextRealm);
   el.querySelector('#lsDevBtnMax').addEventListener('click', actMaxAscension);
   el.querySelector('#lsDevBtnAscend').addEventListener('click', actAscendCosmos);

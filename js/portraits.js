@@ -1,6 +1,8 @@
 // 《灵枢纪元》· 灵枢绘卷 —— NPC 64×64 高清像素半身立绘 + 国风古木羊皮纸对话框
 // 全程序化逐像素手绘：多阶色相偏移明暗、动漫像素星眸高光、发丝光环、交领汉服、发簪步摇、水墨祥云背景。
-// 零外部依赖，零 index.html / style.css 改动：对话框自带作用域样式，首次调用时挂载到 document.body。
+// 零外部美术依赖，零 index.html / style.css 改动：对话框自带作用域样式，首次调用时挂载到 document.body。
+
+import { CROPS } from './config.js';
 
 const S = 64;          // 立绘逻辑分辨率
 const AX = 31.5;       // 左右对称轴
@@ -1537,7 +1539,7 @@ const DLG_CSS = `
 @keyframes lsxdBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1px)}}
 .lsxd-seal{position:absolute;right:-10px;top:96px;writing-mode:vertical-rl;background:#b3262a;color:#fff1de;font-weight:900;font-size:15px;letter-spacing:3px;padding:7px 4px;border:2px solid #6e1014;box-shadow:inset 0 0 0 2px #e65a4e,0 3px 0 rgba(0,0,0,.45);transform:rotate(-4deg);text-shadow:0 1px 0 #6e1014;line-height:1;}
 .lsxd-plate{font-size:12px;color:#f6dca0;background:linear-gradient(#2a170b,#1a0d06);border:1px solid #c08c3e;padding:2px 10px;letter-spacing:2px;max-width:150px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.lsxd-main{position:relative;display:flex;flex-direction:column;min-height:176px;padding:12px 18px 12px;
+.lsxd-main{position:relative;display:flex;flex-direction:column;min-height:184px;padding:12px 18px 26px;
  background:radial-gradient(ellipse at 30% 20%,#fbefd2 0%,#f0dcae 55%,#e2c48c 100%);border:2px solid #8a5a2a;box-shadow:inset 0 0 0 2px #f8e8c0,inset 0 0 22px rgba(120,70,20,.35),0 3px 0 #1a0d06;}
 .lsxd-main::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(120,80,30,.05) 0 1px,transparent 1px 4px);}
 .lsxd-head{display:flex;align-items:baseline;gap:10px;padding-bottom:6px;margin-bottom:8px;border-bottom:2px solid transparent;border-image:linear-gradient(90deg,#8a5a2a,#d8a848 40%,transparent) 1;}
@@ -1559,6 +1561,10 @@ const DLG_CSS = `
 .lsxd-hint{position:absolute;right:12px;bottom:4px;font-size:11px;color:rgba(90,56,24,.65);letter-spacing:1px;z-index:1;}
 .lsxd-close{position:absolute;right:-12px;top:-12px;width:30px;height:30px;border-radius:50%;cursor:pointer;font:900 15px/1 sans-serif;color:#fff1de;background:radial-gradient(circle at 35% 30%,#e65a4e,#a01a20);border:2px solid #4a0a0e;box-shadow:0 3px 0 rgba(0,0,0,.45),inset 0 0 0 2px rgba(255,160,140,.4);z-index:2;}
 .lsxd-close:hover{filter:brightness(1.15);}
+.lsxd-box.lsxd-festival{background:repeating-linear-gradient(90deg,rgba(0,0,0,.08) 0 2px,transparent 2px 9px),linear-gradient(180deg,#6e241c 0%,#4a1812 58%,#2f0f0c 100%);
+ box-shadow:inset 0 0 0 2px #f2be54,inset 0 0 0 4px #3b120e,inset 0 0 0 6px #a83c28,0 0 32px rgba(255,176,72,.35),0 18px 44px rgba(0,0,0,.68);}
+.lsxd-box.lsxd-festival .lsxd-frame{box-shadow:inset 0 0 0 2px #3a230c,0 0 0 2px #1a0d06,0 4px 0 #120804,0 0 26px rgba(255,204,96,.42);}
+.lsxd-box.lsxd-festival .lsxd-title{background:#8a1f24;border-color:#f2be54;color:#fff3d0;}
 @media (max-width:680px){.lsxd-box{grid-template-columns:1fr;gap:10px;}.lsxd-left{flex-direction:row;}.lsxd-frame{width:108px;height:108px;}.lsxd-frame img{width:96px;height:96px;}.lsxd-seal{position:static;transform:none;}.lsxd-text{font-size:15px;}}
 `;
 
@@ -1732,6 +1738,7 @@ export function openNpcDialogue(game, opts = {}) {
   const pages = (Array.isArray(opts.text) ? opts.text : [opts.text ?? '……']).map(t => String(t ?? ''));
   state = { game, opts, pages: pages.length ? pages : ['……'], idx: 0, typing: false, timer: null, shown: 0, speed: Math.max(8, opts.speed || 26) };
   dlg.root.classList.add('open');
+  dlg.box.classList.toggle('lsxd-festival', !!opts.festivalTheme);
   dlg.box.style.animation = 'none';
   void dlg.box.offsetWidth;
   dlg.box.style.animation = '';
@@ -1747,8 +1754,565 @@ export function closeNpcDialogue() {
   clearTimer();
   state = null;
   dlg.root.classList.remove('open');
+  dlg.box.classList.remove('lsxd-festival');
   dlg.choices.innerHTML = '';
   if (game) game.npcDialogueOpen = false;
 }
 
 export function isNpcDialogueOpen() { return !!state; }
+
+// ───────────────────────── 四季仙侠佳节 · 专属立绘剧情与许愿 ─────────────────────────
+const SEASON_ORDER = ['spring', 'summer', 'autumn', 'winter'];
+
+function resolveFestivalId(game, festivalId) {
+  let raw = festivalId;
+  if (raw && typeof raw === 'object') raw = raw.id || raw.season || raw.festivalId;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return SEASON_ORDER[((Math.floor(raw) % 4) + 4) % 4];
+  if (typeof raw === 'string') {
+    const s = raw.trim().toLowerCase();
+    if (SEASON_ORDER.includes(s)) return s;
+    if (s.includes('春') || s.includes('peach') || s.includes('tao')) return 'spring';
+    if (s.includes('夏') || s.includes('fire') || s.includes('dan') || s.includes('forge')) return 'summer';
+    if (s.includes('秋') || s.includes('moon') || s.includes('lantern') || s.includes('star')) return 'autumn';
+    if (s.includes('冬') || s.includes('snow') || s.includes('year') || s.includes('eve')) return 'winter';
+  }
+  const active = game?.festivalActive;
+  if (active && typeof active === 'object') {
+    const aid = String(active.id || active.season || '').toLowerCase();
+    if (SEASON_ORDER.includes(aid)) return aid;
+  }
+  return SEASON_ORDER[((Number(game?.seasonIdx || 0) % 4) + 4) % 4];
+}
+
+function safeAddItem(game, id, qty) {
+  if (!game || !qty) return;
+  if (typeof game.addItem === 'function') {
+    try { game.addItem(id, qty); return; } catch (e) { /* 回退直写 */ }
+  }
+  if (!game.inv) game.inv = {};
+  game.inv[id] = (game.inv[id] || 0) + qty;
+}
+
+function boostLoadedCrops(game, ratio = 0.65) {
+  let count = 0;
+  try {
+    const world = game?.worlds?.surface;
+    if (!world) return 0;
+    const visit = (t) => {
+      if (!t || !t.crop) return;
+      const cid = t.crop.id;
+      const cropDef = (cid && Object.hasOwn(CROPS, cid)) ? CROPS[cid] : null;
+      const growTime = Math.max(1, Number(cropDef?.growTime) || 40);
+      const cur = Number(t.crop.growth) || 0;
+      if (cur < growTime) {
+        t.crop.growth = Math.min(growTime, cur + growTime * ratio);
+        if (t.ground === 'tilled') t.ground = 'tilled_wet';
+        count++;
+      }
+    };
+    if (world.chunks instanceof Map) {
+      for (const ch of world.chunks.values()) {
+        const tiles = ch?.tiles;
+        if (!tiles) continue;
+        for (let i = 0; i < tiles.length; i++) {
+          const row = tiles[i];
+          if (Array.isArray(row)) { for (let j = 0; j < row.length; j++) visit(row[j]); }
+          else visit(row);
+        }
+      }
+    } else if (Array.isArray(world.tiles)) {
+      for (let i = 0; i < world.tiles.length; i++) visit(world.tiles[i]);
+    }
+  } catch (e) { /* 忽略世界遍历异常 */ }
+  return count;
+}
+
+/** 放飞佳节孔明灯与庆祝烟花粒子，物理字段与 strategy.js syncFestivalState 1:1 对齐。 */
+export function launchFestivalLanterns(game, count = 14, colors = ['#ffb84d', '#ff7b54', '#ffd97d', '#ff9ecd']) {
+  if (!game) return;
+  const px = game.player?.x ?? 704;
+  const py = game.player?.y ?? 704;
+  if (typeof game.spawnFestivalLanterns === 'function') {
+    try { game.spawnFestivalLanterns(count); } catch (e) { /* 继续补齐基础粒子 */ }
+  }
+  // 激活 renderer.js 的佳节像素孔明灯与彩色菊花烟花爆发层
+  game._festivalLanternBurst = Math.max(game._festivalLanternBurst || 0, 14);
+  if (!Array.isArray(game.skyLanterns)) game.skyLanterns = [];
+  const cap = 48;
+  for (let i = 0; i < count; i++) {
+    if (game.skyLanterns.length >= cap) game.skyLanterns.shift();
+    const col = colors[i % colors.length];
+    const maxLife = 10 + Math.random() * 6;
+    game.skyLanterns.push({
+      x: px + (Math.random() - 0.5) * 440,
+      y: py + (Math.random() - 0.25) * 220,
+      vx: (Math.random() - 0.5) * 14,
+      vy: -(20 + Math.random() * 18), // 世界坐标 + 负 vy，与 strategy.js syncFestivalState 与 renderer.js 投影 100% 统一
+      wobble: Math.random() * Math.PI * 2,
+      phase: Math.random() * Math.PI * 2,
+      color: col,
+      size: 6 + Math.floor(Math.random() * 4),
+      life: maxLife,
+      maxLife,
+    });
+  }
+  for (let b = 0; b < Math.min(4, Math.max(2, Math.round(count / 4))); b++) {
+    const fx = px + (Math.random() - 0.5) * 260;
+    const fy = py - 50 - Math.random() * 100;
+    const col = colors[(b * 2) % colors.length];
+    game.effects?.push({ type: 'firework', x: fx, y: fy, color: col, radius: 46 + Math.random() * 22, life: 1.05, maxLife: 1.05 });
+    try {
+      game.spawnParticles?.(fx, fy, col, 10, { flutter: true, vyBias: -48, speed: 1.35, size: 3 });
+    } catch (e) { /* 静默 */ }
+  }
+  try {
+    game.spawnParticles?.(px, py - 18, '#ffd97d', 12, { flutter: true, vyBias: -60, speed: 1.15, size: 3 });
+    game.audio?.play?.('firework');
+    game.audio?.play?.('gong');
+  } catch (e) { /* 静默 */ }
+}
+
+export const FESTIVAL_DIALOGUES = {
+  spring: {
+    id: 'spring',
+    festivalName: '灵桃祈福节',
+    portraitKey: 'taixu_fairy',
+    hostName: '云渺',
+    hostTitle: '太虚仙子 · 灵桃祈福节',
+    sealText: '祈春',
+    colors: ['#ff9ec7', '#ffd97d', '#c8a6ff', '#8ef5c8'],
+    intro: (sect) => [
+      `「${sect}十里灵桃一夜尽开，东风携紫气漫过山门石阶。掌门，今岁『灵桃祈福节』已至——云渺特采太虚星露一盏，随漫山桃瓣来赴此约。」`,
+      `「古仙遗礼，春祈一念则岁丰年顺。漫天祈福孔明灯已随青丝备齐，请掌门择一桩开春大愿，与云渺一同放飞九霄吧。」`,
+    ],
+    revisit: (sect, wishLabel) =>
+      `「春风尚暖，桃林间仍有余香绕梁。方才掌门已为${sect}许下【${wishLabel}】，今岁灵脉自当顺遂。可要再与云渺同放几盏孔明灯，赏这春夜灯河？」`,
+    wishes: [
+      {
+        id: 'harvest',
+        label: '🌸 祈愿灵田大丰收',
+        shortName: '灵桃丰穰大愿',
+        style: 'primary',
+        hint: '灵种+仙膳+催熟灵田+全宗门耕作吉运 1.5×',
+        items: { seed_lingzhi: 4, seed_rice: 6, spirit_meal: 2, festival_cake: 2, sky_lantern: 3 },
+        cropBoost: 0.65,
+        cult: 40,
+        buff: { name: '灵桃丰穰吉运', farmMult: 1.5, cultMult: 1.25, factoryMult: 1.25 },
+        lanterns: 14,
+        reply: (sect) => `「太虚星露已洒满阡陌，灵禾闻风抽穗！愿今岁${sect}仓廪丰实、十里灵稻飘香。这几盏孔明灯与灵桂月饼，掌门且收好。」`,
+        toast: '🌸 灵桃祈福生效：灵田即刻汲露催熟，全宗门耕作吉运 1.5×！',
+      },
+      {
+        id: 'forge',
+        label: '⚒️ 祈愿神兵淬炼福运',
+        shortName: '太虚淬兵大愿',
+        style: 'gold',
+        hint: '精铁+灵石+灵石币+淬炼福运+65修为',
+        items: { iron: 8, spirit_stone: 4, credits: 60, festival_cake: 2, sky_lantern: 3 },
+        cult: 65,
+        reforgeLuck: 1,
+        restorePlayer: true,
+        buff: { name: '太虚淬兵吉运', reforgeLuck: 1, farmMult: 1.2, cultMult: 1.5, factoryMult: 1.35 },
+        lanterns: 14,
+        reply: () => `「太虚星辉已附炉火！掌门今日若往【装备炼丹】以灵火淬炼神兵，必有星辰福运相助，早得仙品洪荒之器。」`,
+        toast: '⚒️ 太虚淬兵福运降临：获赠精铁×8、纯化灵石×4，神兵淬炼吉运大涨！',
+      },
+      {
+        id: 'harmony',
+        label: '🏮 祈愿全宗门道心大涨',
+        shortName: '春山道心大愿',
+        style: 'primary',
+        hint: '全体门人心情+30回满血饱+90修为+25科研',
+        items: { science: 25, festival_cake: 2, sky_lantern: 4 },
+        cult: 90,
+        discipleMood: 30,
+        discipleXp: 55,
+        restorePlayer: true,
+        buff: { name: '春山道心长明', farmMult: 1.3, cultMult: 1.5, factoryMult: 1.3, moodBonus: 25 },
+        lanterns: 16,
+        reply: () => `「看那十六盏春灯映亮星海——山门内外笑语盈庭。道心既明，纵前路万重风霜，亦无所惧。」`,
+        toast: '🏮 春山道心大涨：全宗门人心情 +30、掌门修为 +90，祈福孔明灯腾空而起！',
+      },
+    ],
+  },
+
+  summer: {
+    id: 'summer',
+    festivalName: '丹火炼器会',
+    portraitKey: 'su_qingqiu',
+    hostName: '苏清秋',
+    hostTitle: '首席剑修 · 丹火炼器会',
+    sealText: '丹火',
+    colors: ['#ff7847', '#ffd166', '#56f0b8', '#ff9f43'],
+    intro: (sect) => [
+      `「掌门快看！山前丹炉与天工熔炉火势正旺，晚霞把半个演武场都映成赤金色了！我刚温好一壶冰镇灵桃露，就等您来主持今岁${sect}的『丹火炼器会』呢！」`,
+      `「盛夏阳气最烈，正是淬剑炼丹、锤炼筋骨的绝佳时节。同门都把竹骨孔明灯叠好了，掌门想先为宗门许下哪一道盛夏宏愿？」`,
+    ],
+    revisit: (sect, wishLabel) =>
+      `「丹炉余焰犹温，晚风吹在剑穗上可凉快啦！方才掌门已经许下【${wishLabel}】，大伙儿干劲十足呢。要不要再放几盏丹火孔明灯助兴？」`,
+    wishes: [
+      {
+        id: 'forge',
+        label: '⚔️ 祈愿神兵淬炼福运',
+        shortName: '赤焰淬剑大愿',
+        style: 'gold',
+        hint: '精铁×10+精铜×6+灵石×5+聚气丹×2+淬炼福运',
+        items: { iron: 10, copper: 6, spirit_stone: 5, pill_qi: 2, festival_cake: 2, sky_lantern: 3 },
+        cult: 80,
+        reforgeLuck: 1,
+        restorePlayer: true,
+        buff: { name: '丹火淬兵吉运', reforgeLuck: 1, farmMult: 1.25, cultMult: 1.5, factoryMult: 1.5 },
+        lanterns: 15,
+        reply: () => `「好气魄！我这就把丹火再催旺三分——这批精铁灵石掌门拿去淬炼神兵，定叫诸天强敌见剑胆寒！」`,
+        toast: '⚔️ 丹火炼器吉运加持：获精铁×10、精铜×6、灵石×5，淬兵福运暴涨！',
+      },
+      {
+        id: 'harvest',
+        label: '🌾 祈愿灵田盛夏丰收',
+        shortName: '芒种灵田大愿',
+        style: 'primary',
+        hint: '灵芝种×5+赛博灵麦种×3+仙膳×3+催熟灵田',
+        items: { seed_lingzhi: 5, seed_cyberwheat: 3, spirit_meal: 3, festival_cake: 2, sky_lantern: 3 },
+        cropBoost: 0.65,
+        cult: 45,
+        buff: { name: '盛夏灵穰吉运', farmMult: 1.6, cultMult: 1.25, factoryMult: 1.25 },
+        lanterns: 14,
+        reply: () => `「夏雨润灵禾，穗浪正饱！等这一季灵谷收完，清秋亲自下厨给全宗门炖一大锅热气腾腾的灵米仙膳！」`,
+        toast: '🌾 盛夏丰收祈愿达成：灵田催熟抽穗，赐稀有灵种与仙膳！',
+      },
+      {
+        id: 'harmony',
+        label: '🏮 祈愿全宗门道心大涨',
+        shortName: '剑火同心大愿',
+        style: 'primary',
+        hint: '全宗门心情+32回满血饱+经验+70+掌门修为+95',
+        items: { credits: 80, festival_cake: 2, sky_lantern: 4 },
+        cult: 95,
+        discipleMood: 32,
+        discipleXp: 70,
+        restorePlayer: true,
+        buff: { name: '剑火同心吉运', farmMult: 1.3, cultMult: 1.5, factoryMult: 1.35, moodBonus: 28 },
+        lanterns: 16,
+        reply: (sect) => `「灯火映剑影，同门皆欢颜——有掌门在前领路，${sect}的每一个夏天都滚烫炽热！」`,
+        toast: '🏮 剑火同心生效：全宗门人心情 +32、实战经验 +70，丹火烟花照亮夜空！',
+      },
+    ],
+  },
+
+  autumn: {
+    id: 'autumn',
+    festivalName: '中秋星灯夜',
+    portraitKey: 'lin_shuang',
+    hostName: '林霜',
+    hostTitle: '旧世机甲匠师 · 中秋星灯夜',
+    sealText: '星灯',
+    colors: ['#5ff4ff', '#ffd166', '#ffb347', '#c084fc'],
+    intro: (sect) => [
+      `「掌门别盯产线啦，快抬头看今晚这轮满月！我偷偷把旧世全息灵阵嵌进了古法竹骨灯里，再配一笼刚出屉的灵桂月饼——这才是咱们${sect}『中秋星灯夜』的排面！」`,
+      `「桂香混着松脂味飘满整个山谷，连最板正的巡逻弟兄都笑开了花。快把您的中秋祈愿刻进头号星灯吧，我倒数三声一起放飞！」`,
+    ],
+    revisit: (sect, wishLabel) =>
+      `「月色正好，全息星灯还在云层里划光轨呢！掌门方才许下的【${wishLabel}】我已经记进宗门星历啦。要不要再点一轮天工花灯？」`,
+    wishes: [
+      {
+        id: 'harmony',
+        label: '🌕 祈愿全宗门道心大涨',
+        shortName: '月圆同心大愿',
+        style: 'primary',
+        hint: '全宗门心情+35回满血饱+100修为+35科研+月饼×3',
+        items: { science: 35, festival_cake: 3, sky_lantern: 4 },
+        cult: 100,
+        discipleMood: 35,
+        discipleXp: 75,
+        restorePlayer: true,
+        buff: { name: '中秋月圆吉运', farmMult: 1.35, cultMult: 1.5, factoryMult: 1.5, moodBonus: 30 },
+        lanterns: 18,
+        reply: () => `「三、二、一——发射！哇，全息星灯把云海都染成琉璃色了！今晚全宗门都会记住这份团圆暖意呢！」`,
+        toast: '🌕 中秋星灯升空：全宗门心情 +35、掌门修为 +100、悟道科研 +35！',
+      },
+      {
+        id: 'forge',
+        label: '⚒️ 祈愿神兵淬炼与天工福运',
+        shortName: '天工星辉大愿',
+        style: 'gold',
+        hint: '科研×45+精铁×8+精铜×8+灵石×4+淬炼与产线福运',
+        items: { science: 45, iron: 8, copper: 8, spirit_stone: 4, festival_cake: 2, sky_lantern: 3 },
+        cult: 75,
+        reforgeLuck: 1,
+        restorePlayer: true,
+        buff: { name: '天工星辉吉运', reforgeLuck: 1, farmMult: 1.25, cultMult: 1.35, factoryMult: 1.6 },
+        lanterns: 15,
+        reply: () => `「天工算力与月华同频！今晚无论是去淬炼洪荒词条神兵，还是拉满自动产线，保证一路绿灯顺风顺水！」`,
+        toast: '⚒️ 天工星辉吉运达成：科研 +45、冶炼军材入库，淬兵与产线吉运双增！',
+      },
+      {
+        id: 'harvest',
+        label: '🌾 祈愿秋收万斛·灵田丰收',
+        shortName: '金秋万斛大愿',
+        style: 'primary',
+        hint: '灵石币×120+稀有灵种+仙膳×3+催熟灵田',
+        items: { credits: 120, seed_lingzhi: 4, seed_cyberwheat: 3, spirit_meal: 3, festival_cake: 2, sky_lantern: 3 },
+        cropBoost: 0.65,
+        cult: 50,
+        buff: { name: '金秋丰收吉运', farmMult: 1.6, cultMult: 1.25, factoryMult: 1.3 },
+        lanterns: 14,
+        reply: () => `「秋风过处稻浪如金！我顺手把灵泉灌溉阵列调到最优频率，明早保准满仓大丰收！」`,
+        toast: '🌾 金秋丰收生效：灵田大幅催熟，获灵石币×120 与稀有灵种仙膳！',
+      },
+    ],
+  },
+
+  winter: {
+    id: 'winter',
+    festivalName: '岁末守岁宴',
+    portraitKey: 'shen_wanshan',
+    hostName: '沈万山',
+    hostTitle: '青云商会大掌柜 · 岁末守岁宴',
+    sealText: '守岁',
+    colors: ['#ff4d4d', '#ffd166', '#ff9f43', '#ffeaa7'],
+    intro: (sect) => [
+      `「哈哈哈哈！瑞雪兆丰年，老沈给掌门拜早年啦！瞧外面大雪纷飞，大殿里头炭火通红、灵桂佳酿飘香——今晚『岁末守岁宴』，咱们收起算盘，只话情谊！」`,
+      `「这一年来，${sect}从荒原一点残火一路兴盛到如今气象，老沈看在眼里、佩服在心里。乘着守岁钟声，掌门请择一桩开年大吉愿，老沈亲手为您点响头一挂天工焰火！」`,
+    ],
+    revisit: (sect, wishLabel) =>
+      `「外头瑞雪飘得正密，屋里热酒刚温好！方才掌门已为${sect}求得【${wishLabel}】，来年定是红红火火！来，要不要再放一轮迎春孔明灯？」`,
+    wishes: [
+      {
+        id: 'harvest',
+        label: '🪙 祈愿瑞雪兆丰·财源灵田齐盛',
+        shortName: '瑞雪兆丰大愿',
+        style: 'gold',
+        hint: '灵石币×180+灵芝种×5+仙膳×4+催熟灵田',
+        items: { credits: 180, seed_lingzhi: 5, spirit_meal: 4, festival_cake: 2, sky_lantern: 3 },
+        cropBoost: 0.65,
+        cult: 55,
+        buff: { name: '瑞雪兆丰吉运', farmMult: 1.6, cultMult: 1.3, factoryMult: 1.35 },
+        lanterns: 16,
+        reply: (sect) => `「好彩头！瑞雪盖灵田，来岁粮满仓、金满库，青云商路必随${sect}红火万年！」`,
+        toast: '🪙 瑞雪兆丰大吉：贺岁灵石币 +180、灵田催熟、全宗门丰收吉运 1.6×！',
+      },
+      {
+        id: 'forge',
+        label: '🔥 祈愿岁火铸兵·神兵淬炼福运',
+        shortName: '岁火铸兵大愿',
+        style: 'gold',
+        hint: '精铁×12+纯化灵石×6+聚气丹×2+淬炼福运+90修为',
+        items: { iron: 12, spirit_stone: 6, pill_qi: 2, festival_cake: 2, sky_lantern: 3 },
+        cult: 90,
+        reforgeLuck: 1,
+        restorePlayer: true,
+        buff: { name: '岁火铸兵吉运', reforgeLuck: 1, farmMult: 1.3, cultMult: 1.5, factoryMult: 1.5 },
+        lanterns: 16,
+        reply: () => `「岁末红炉最旺兵魂！这批上等精铁与纯化灵石权作老沈的贺岁礼，祝掌门开年便淬出震古烁今的洪荒神兵！」`,
+        toast: '🔥 岁火铸兵吉运生效：获精铁×12、灵石×6，神兵淬炼福运加持！',
+      },
+      {
+        id: 'harmony',
+        label: '🏮 祈愿阖宗安泰·道心万古长青',
+        shortName: '阖宗安泰大愿',
+        style: 'primary',
+        hint: '全宗门心情拉满+经验+85+掌门全满修为+120+90币',
+        items: { credits: 90, festival_cake: 3, sky_lantern: 4 },
+        cult: 120,
+        discipleMood: 40,
+        discipleXp: 85,
+        restorePlayer: true,
+        buff: { name: '守岁道心长青', farmMult: 1.4, cultMult: 1.6, factoryMult: 1.4, moodBonus: 35 },
+        lanterns: 20,
+        reply: (sect) => `「爆竹声声辞旧岁，孔明灯暖照人心！愿${sect}岁岁常欢愉，万载道统长青不灭！」`,
+        toast: '🏮 守岁阖宗安泰：全体门人心情拉满、掌门修为 +120，漫天红金烟花齐放！',
+      },
+    ],
+  },
+};
+
+function getFestivalClaimKey(game, id) {
+  return `y${game?.year || 1}_${id || 'spring'}_d${game?.day || 1}`;
+}
+
+function getFestivalClaimedWish(game, script, claimKey) {
+  if (!game || !claimKey) return null;
+  let raw = null;
+  if (game.festivalClaimed) {
+    if (Array.isArray(game.festivalClaimed)) {
+      if (game.festivalClaimed.includes(claimKey)) raw = true;
+    } else if (typeof game.festivalClaimed === 'object' && Object.hasOwn(game.festivalClaimed, claimKey) && game.festivalClaimed[claimKey]) {
+      raw = game.festivalClaimed[claimKey];
+    }
+  }
+  if (!raw && game.festivalWishClaimed && typeof game.festivalWishClaimed === 'object' && Object.hasOwn(game.festivalWishClaimed, claimKey)) {
+    raw = game.festivalWishClaimed[claimKey];
+  }
+  if (!raw) return null;
+  return script.wishes.find(w => w.id === raw)?.shortName
+    || (typeof raw === 'string' ? raw : `${script.festivalName}吉愿`);
+}
+
+function openFestivalRevisitDialogue(game, script, prevWish) {
+  const sect = game?.sectName || '太初本宗';
+  return openNpcDialogue(game, {
+    portraitKey: script.portraitKey,
+    name: script.hostName,
+    title: script.hostTitle,
+    sealText: script.sealText,
+    festivalTheme: true,
+    text: script.revisit(sect, prevWish),
+    choices: [
+      {
+        label: '🏮 放飞祈福孔明灯',
+        style: 'gold',
+        onClick: (g) => {
+          launchFestivalLanterns(g, 10, script.colors);
+          try {
+            g?.toast?.(`🏮 十盏祈福孔明灯升空，${script.festivalName}灯火璀璨！`, 'good');
+          } catch (e) { /* 静默 */ }
+        },
+      },
+      { label: '🌙 共赏佳节，稍后再叙', style: 'ghost' },
+    ],
+  });
+}
+
+function applyFestivalWish(game, script, wish, claimKey) {
+  const liveKey = getFestivalClaimKey(game, script.id);
+  const already = getFestivalClaimedWish(game, script, claimKey) || getFestivalClaimedWish(game, script, liveKey);
+  if (already) {
+    try {
+      game?.toast?.(`🏮 本季【${script.festivalName}】赐福已领取（${already}），不可重复领取！`, 'warn');
+    } catch (e) { /* 静默 */ }
+    openFestivalRevisitDialogue(game, script, already);
+    return;
+  }
+  const sect = game?.sectName || '太初本宗';
+  // 1. 发放物品
+  for (const [itemId, qty] of Object.entries(wish.items || {})) safeAddItem(game, itemId, qty);
+  // 2. 掌门修为与状态
+  if (game?.player) {
+    if (wish.cult) game.player.cult = (game.player.cult || 0) + wish.cult;
+    if (wish.restorePlayer) {
+      game.player.hp = game.player.maxHp || game.player.hp || 130;
+      game.player.qi = game.player.maxQi || game.player.qi || 100;
+      game.player.sanity = 100;
+      game.player.hunger = 100;
+    }
+  }
+  // 3. 门人心情、补给与历练
+  const dMood = wish.discipleMood || 25;
+  if (Array.isArray(game?.disciples)) {
+    for (const d of game.disciples) {
+      if (!d) continue;
+      d.mood = Math.min(100, (d.mood ?? 80) + dMood);
+      if (wish.discipleMood) {
+        d.hunger = 100;
+        d.hp = d.maxHp || d.hp || 100;
+      }
+      if (wish.discipleXp) d.xp = (d.xp || 0) + wish.discipleXp;
+    }
+  }
+  // 4. 灵田即时催熟（按 CROPS[id].growTime 真实推进 65%）
+  const grown = wish.cropBoost ? boostLoadedCrops(game, wish.cropBoost) : 0;
+  // 5. 佳节增益与淬炼福运标记（100% 对齐 strategy.js getFestivalMultipliers 与 festivalClaimed 存档格式）
+  if (game) {
+    const day = game.day || 1;
+    const b = wish.buff || {};
+    const cropMult = b.cropMult || b.farmMult || 1.5;
+    const reforgeLuck = b.reforgeLuck ? 0.45 : 0.25;
+    game.festivalBuff = {
+      id: script.id,
+      festivalId: script.id,
+      festivalName: script.festivalName,
+      name: b.name || script.festivalName,
+      wishId: wish.id,
+      wishLabel: wish.shortName,
+      day,
+      expiresDay: day + 2,
+      cropMult,
+      farmMult: cropMult,
+      cultMult: b.cultMult || 1.5,
+      factoryMult: b.factoryMult || 1.5,
+      reforgeLuck,
+      ...(b.moodBonus ? { moodBonus: b.moodBonus } : {}),
+    };
+    if (wish.reforgeLuck) game.festivalReforgeLuck = (game.festivalReforgeLuck || 0) + 1;
+    if (!game.festivalWishClaimed || typeof game.festivalWishClaimed !== 'object') game.festivalWishClaimed = {};
+    game.festivalWishClaimed[claimKey] = wish.shortName;
+    if (liveKey !== claimKey) game.festivalWishClaimed[liveKey] = wish.shortName;
+    if (Array.isArray(game.festivalClaimed)) {
+      const m = {};
+      for (const k of game.festivalClaimed) if (typeof k === 'string') m[k] = true;
+      game.festivalClaimed = m;
+    } else if (!game.festivalClaimed || typeof game.festivalClaimed !== 'object') {
+      game.festivalClaimed = {};
+    }
+    game.festivalClaimed[claimKey] = wish.id;
+    if (liveKey !== claimKey) game.festivalClaimed[liveKey] = wish.id;
+    if (game.festivalActive && typeof game.festivalActive === 'object') {
+      game.festivalActive.claimed = true;
+      game.festivalActive.wished = true;
+      game.festivalActive.wishId = wish.id;
+      game.festivalActive.wishLabel = wish.shortName;
+    }
+  }
+  // 6. 放飞孔明灯、烟花、漂浮字与纪事日志
+  launchFestivalLanterns(game, wish.lanterns || 14, script.colors);
+  try {
+    const px = game?.player?.x ?? 704, py = game?.player?.y ?? 704;
+    game?.spawnFloat?.(px, py - 28, `🏮 ${wish.shortName}达成！`, '#ffd97d');
+    const extraGrow = grown > 0 ? `（${grown} 株灵田即刻抽穗！）` : '';
+    game?.toast?.(`${wish.toast}${extraGrow}`, 'good');
+    game?.addLog?.(`🏮 【${script.festivalName}】${script.hostName}与掌门共放孔明灯，许下【${wish.shortName}】，全宗门喜气洋洋！`, 'gold');
+    game?.ui?.refreshAll?.();
+  } catch (e) { /* 静默 */ }
+
+  // 7. 弹出佳节主持人温馨回礼结语
+  openNpcDialogue(game, {
+    portraitKey: script.portraitKey,
+    name: script.hostName,
+    title: script.hostTitle,
+    sealText: script.sealText,
+    festivalTheme: true,
+    text: wish.reply(sect),
+    choices: [
+      {
+        label: '🏮 再放飞一盏孔明灯',
+        style: 'gold',
+        keepOpen: true,
+        onClick: (g) => {
+          launchFestivalLanterns(g, 8, script.colors);
+          try { g?.toast?.(`🏮 祈福孔明灯冉冉升入夜空，映亮${sect}山门！`, 'good'); } catch (e) { /* 静默 */ }
+        },
+      },
+      { label: '✨ 同庆佳节，告辞', style: 'primary' },
+    ],
+  });
+}
+
+/**
+ * 打开四季仙侠佳节专属立绘剧情与许愿对话。
+ * @param {object} game 游戏实例
+ * @param {'spring'|'summer'|'autumn'|'winter'|number|object} [festivalId] 佳节标识，缺省自动按当前季节/佳节判定
+ */
+export function openFestivalDialogue(game, festivalId) {
+  const id = resolveFestivalId(game, festivalId);
+  const script = FESTIVAL_DIALOGUES[id] || FESTIVAL_DIALOGUES.spring;
+  const sect = game?.sectName || '太初本宗';
+  const claimKey = getFestivalClaimKey(game, id);
+  const prevWish = getFestivalClaimedWish(game, script, claimKey);
+
+  if (prevWish) return openFestivalRevisitDialogue(game, script, prevWish);
+
+  return openNpcDialogue(game, {
+    portraitKey: script.portraitKey,
+    name: script.hostName,
+    title: script.hostTitle,
+    sealText: script.sealText,
+    festivalTheme: true,
+    text: script.intro(sect),
+    choices: script.wishes.map((w) => ({
+      label: w.label,
+      style: w.style,
+      hint: w.hint,
+      onClick: (g) => applyFestivalWish(g, script, w, claimKey),
+    })),
+  });
+}

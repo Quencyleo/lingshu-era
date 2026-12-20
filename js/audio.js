@@ -6,15 +6,18 @@
 //   .play(type, opts?)      type: click sword gun magic mine harvest hit gong warn build dash boss tame coin
 //                                 chop plant water cannon lightning meteor orbital achievement hurt
 //                                 yamato_beam star_slash supernova plasma_laser shield_hit warp_jump
+//                                 fish_bite fish_perfect reforge_anvil reforge_legend boss_telegraph boss_phase2 firework
 //                           opts: { volume?: 0..2, pan?: -1..1 }（可选）；亦提供 .playSfx(type, opts?) 别名
 //   .startBgm() / .stopBgm()
 //   .toggleMute() -> boolean muted
-//   .setMood(mood)          mood: 'day' | 'night' | 'combat' | 'siege' | 'cavern' | 'space'（默认 'day'）
-//   .getMood() / .setMuted(b) / .isMuted() / .setVolume(v) / .setMusicVolume(v) / .setSfxVolume(v)
+//   .setMood(mood)          mood: 'day' | 'night' | 'combat' | 'siege' | 'cavern' | 'space' | 'festival'（默认 'day'）
+//   .setWeatherAmbience(w)  weatherId: 'clear' | 'rain' | 'fog' | 'snow' | 'blood'（灵雨柔和雨丝 + 远处低沉春雷）
+//   .getMood() / .getWeatherAmbience() / .setMuted(b) / .isMuted() / .setVolume(v) / .setMusicVolume(v) / .setSfxVolume(v) / .setAmbienceVolume(v)
 //
 // 信号链：
 //   乐器音符 → musicBus → musicDuck → musicLP ─┐
-//   音效声部 → sfxBus ──────────────────────────┼→ 压缩器 → 软削波 → masterGain(静音淡入淡出) → 输出
+//   环境雨景 → ambienceBus ────────────────────┼→ 压缩器 → 软削波 → masterGain(静音淡入淡出) → 输出
+//   音效声部 → sfxBus ──────────────────────────┤
 //   混响(程序化脉冲响应) / 回声(带反馈滤波延迟) ─┘
 
 const D3 = 146.83;
@@ -24,12 +27,13 @@ const LOOKAHEAD = 0.32;        // 调度前瞻（秒）
 const TICK_MS = 50;
 
 const MOODS = {
-  day:    { bpm: 78,  steps: 8,  sub: 2, level: 0.85, lp: 9500,  rev: 0.22, echo: 1.5 },
-  night:  { bpm: 54,  steps: 8,  sub: 2, level: 0.9,  lp: 5200,  rev: 0.42, echo: 1.5 },
-  cavern: { bpm: 50,  steps: 8,  sub: 2, level: 0.85, lp: 4200,  rev: 0.62, echo: 1.0 },
-  combat: { bpm: 126, steps: 16, sub: 4, level: 0.45, lp: 14000, rev: 0.14, echo: 3.0 },
-  siege:  { bpm: 102, steps: 16, sub: 4, level: 0.48, lp: 14000, rev: 0.2,  echo: 3.0 },
-  space:  { bpm: 112, steps: 16, sub: 4, level: 0.46, lp: 15500, rev: 0.36, echo: 3.0 },
+  day:      { bpm: 78,  steps: 8,  sub: 2, level: 0.85, lp: 9500,  rev: 0.22, echo: 1.5 },
+  night:    { bpm: 54,  steps: 8,  sub: 2, level: 0.9,  lp: 5200,  rev: 0.42, echo: 1.5 },
+  cavern:   { bpm: 50,  steps: 8,  sub: 2, level: 0.85, lp: 4200,  rev: 0.62, echo: 1.0 },
+  combat:   { bpm: 126, steps: 16, sub: 4, level: 0.45, lp: 14000, rev: 0.14, echo: 3.0 },
+  siege:    { bpm: 102, steps: 16, sub: 4, level: 0.48, lp: 14000, rev: 0.2,  echo: 3.0 },
+  space:    { bpm: 112, steps: 16, sub: 4, level: 0.46, lp: 15500, rev: 0.36, echo: 3.0 },
+  festival: { bpm: 108, steps: 16, sub: 4, level: 0.78, lp: 13500, rev: 0.28, echo: 2.0 },
 };
 const SFX_GAIN = 1.8; // 音效总线内部增益：保证打击反馈永远压过配乐
 // 单项音效响度微调（离线渲染测得后平衡）
@@ -37,6 +41,8 @@ const TRIM = {
   click: 1.3, sword: 1.8, gun: 1.2, magic: 1.3, mine: 1.5, hit: 1.3, gong: 0.8, build: 1.5, dash: 1.5,
   boss: 0.8, chop: 1.3, plant: 1.8, water: 1.4, meteor: 0.8, orbital: 0.85, achievement: 0.9, hurt: 1.4,
   yamato_beam: 0.92, star_slash: 1.05, supernova: 0.82, plasma_laser: 1.25, shield_hit: 1.35, warp_jump: 1.15,
+  fish_bite: 1.35, fish_perfect: 1.05, reforge_anvil: 1.15, reforge_legend: 0.9,
+  boss_telegraph: 1.15, boss_phase2: 0.85, firework: 1.0,
 };
 
 // 白昼：古筝和弦进行（五声度数，0 = D3）
@@ -86,6 +92,33 @@ const SPACE_LEAD = [
   [[0, 6, 6], [6, 7, 2], [8, 8, 8]],
   [[0, 7, 4], [4, 6, 4], [8, 5, 8]],
 ];
+// 佳节欢庆：8小节明亮宫调式进行（D→A→E→F#→D→B→A→D，D大五声度数）
+const FEST_CHORDS = [
+  [0, 2, 3], [3, 4, 5], [1, 3, 4], [2, 3, 5],
+  [0, 2, 3], [4, 5, 6], [3, 4, 6], [0, 2, 3],
+];
+const FEST_ARPS = [
+  [0, null, 2, 3, 5, null, 3, 2, 0, null, 3, 5, 4, null, 2, null],
+  [0, null, 3, 2, 4, null, 5, 3, 0, null, 2, 4, 5, null, 3, null],
+];
+// 清脆竹笛欢快主旋律（[步, D大五声度数, 时值步]，0 = D3 → 10 = D5）
+const FEST_FLUTE = [
+  [[0, 10, 3], [3, 11, 1], [4, 12, 4], [8, 13, 3], [11, 12, 1], [12, 10, 4]],
+  [[0, 13, 4], [4, 14, 2], [6, 13, 2], [8, 12, 4], [12, 11, 4]],
+  [[0, 12, 3], [3, 13, 1], [4, 15, 4], [8, 14, 2], [10, 13, 2], [12, 12, 4]],
+  [[0, 13, 4], [4, 12, 2], [6, 11, 2], [8, 10, 6]],
+  [[0, 15, 3], [3, 14, 1], [4, 13, 4], [8, 12, 2], [10, 13, 2], [12, 15, 4]],
+  [[0, 14, 4], [4, 13, 2], [6, 12, 2], [8, 13, 4], [12, 11, 4]],
+  [[0, 12, 2], [2, 13, 2], [4, 14, 4], [8, 15, 4], [12, 13, 4]],
+  [[0, 12, 3], [3, 11, 1], [4, 10, 8]],
+];
+const FEST_BELLS = [
+  [[0, 10], [8, 13]],
+  [[0, 13], [8, 12]],
+  [[0, 12], [8, 15]],
+  [[0, 13], [8, 10], [12, 13]],
+];
+const FEST_PERC = ['M..r.rM.M..r.rc.', 'M..r.rM.M.rM.rM.'];
 
 // 新旧键名别名（方便其他模块调用直觉名称）
 const ALIAS = {
@@ -102,6 +135,13 @@ const ALIAS = {
   plasma: 'plasma_laser', space_laser: 'plasma_laser',
   shield: 'shield_hit', deflect: 'shield_hit',
   warp: 'warp_jump', blink: 'warp_jump', teleport: 'warp_jump',
+  bite: 'fish_bite', fishing_bite: 'fish_bite',
+  catch_perfect: 'fish_perfect',
+  anvil: 'reforge_anvil', forge: 'reforge_anvil', reforge: 'reforge_anvil',
+  legend_forge: 'reforge_legend',
+  telegraph: 'boss_telegraph',
+  phase2: 'boss_phase2', roar: 'boss_phase2',
+  fireworks: 'firework',
 };
 // 每种音效最小触发间隔（毫秒），防止机枪式叠音爆音
 const THROTTLE = {
@@ -109,8 +149,14 @@ const THROTTLE = {
   build: 50, dash: 80, boss: 400, tame: 200, coin: 40, chop: 40, plant: 60, water: 90, cannon: 70,
   lightning: 70, meteor: 90, orbital: 160, achievement: 300, hurt: 110,
   yamato_beam: 180, star_slash: 160, supernova: 320, plasma_laser: 50, shield_hit: 55, warp_jump: 100,
+  fish_bite: 120, fish_perfect: 200, reforge_anvil: 90, reforge_legend: 300,
+  boss_telegraph: 160, boss_phase2: 450, firework: 110,
 };
-const CRITICAL = new Set(['achievement', 'boss', 'gong', 'warn', 'hurt', 'click', 'yamato_beam', 'star_slash', 'supernova', 'warp_jump']);
+const CRITICAL = new Set([
+  'achievement', 'boss', 'gong', 'warn', 'hurt', 'click',
+  'yamato_beam', 'star_slash', 'supernova', 'warp_jump',
+  'fish_bite', 'fish_perfect', 'reforge_legend', 'boss_telegraph', 'boss_phase2',
+]);
 
 const R = (amt = 0.08) => 1 + (Math.random() - 0.5) * amt;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -127,10 +173,12 @@ export class SoundEngine {
     this.masterGain = null;
     this.noiseBuffer = null;
     this.brownBuffer = null;
+    this.pinkBuffer = null;
     this.muted = false;
     this.volume = 0.9;
     this.musicVolume = 1.0;
     this.sfxVolume = 1.0;
+    this.ambienceVolume = 1.0;
 
     this.bgmTimer = null;
     this.bgmStep = 0;      // 兼容旧字段
@@ -139,6 +187,9 @@ export class SoundEngine {
     this._mood = 'day';
     this._wantMood = 'day';
     this._wantSince = 0;
+    this._weather = 'clear';
+    this._rainNodes = null;
+    this._nextThunderAt = 0;
     this._nextT = 0;
     this._barStep = 0;
     this._bar = 0;
@@ -253,6 +304,15 @@ export class SoundEngine {
     this.sfxBus.gain.value = this.sfxVolume * SFX_GAIN;
     this.sfxBus.connect(this.comp);
     this._send(this.sfxBus, 0.08, this.reverbIn);
+
+    // 环境声景总线（灵雨细丝与远处春雷：极低音量柔滑滤波，随静音自动启停）
+    this.ambienceBus = ctx.createGain();
+    this.ambienceBus.gain.value = 0;
+    this.ambienceBus.connect(this.comp);
+    this._send(this.ambienceBus, 0.14, this.reverbIn);
+    if (this._weather === 'rain') {
+      this._updateWeatherAmbience(0.6);
+    }
   }
 
   _initNoiseBuffer() {
@@ -272,6 +332,36 @@ export class SoundEngine {
     }
     this.noiseBuffer = white;
     this.brownBuffer = brown;
+
+    // 4 秒无缝循环立体声粉红噪声（温润自然雨丝基底，无高频刺耳杂音）
+    const pLen = Math.floor(rate * 4);
+    const fade = Math.min(Math.floor(rate * 0.25), Math.floor(pLen / 8));
+    const pink = this.ctx.createBuffer(2, pLen, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const out = pink.getChannelData(ch);
+      const tmp = new Float32Array(pLen + fade);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < pLen + fade; i++) {
+        const x = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + x * 0.0555179;
+        b1 = 0.99332 * b1 + x * 0.0750759;
+        b2 = 0.96900 * b2 + x * 0.1538520;
+        b3 = 0.86650 * b3 + x * 0.3104856;
+        b4 = 0.55000 * b4 + x * 0.5329522;
+        b5 = -0.7616 * b5 - x * 0.0168980;
+        tmp[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + x * 0.5362) * 0.11;
+        b6 = x * 0.115926;
+      }
+      for (let i = 0; i < pLen; i++) {
+        if (i < fade) {
+          const k = 0.5 - 0.5 * Math.cos((Math.PI * i) / fade);
+          out[i] = tmp[i] * k + tmp[pLen + i] * (1 - k);
+        } else {
+          out[i] = tmp[i];
+        }
+      }
+    }
+    this.pinkBuffer = pink;
   }
 
   _makeIR(sec, decay) {
@@ -910,6 +1000,187 @@ export class SoundEngine {
     this._pluck(freq, vol, dur, t, out, pan, false);
   }
 
+  // 清脆欢快竹笛（梆笛）：快起吐音 + 明亮偶次泛音 + 轻快颤音 + 灵动气息
+  _dizi(freq, vol, dur, t, pan = 0.2) {
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 1;
+    out.connect(this._pan(this.musicBus, pan));
+    this._send(out, 0.18, this.echoIn);
+
+    const fl = ctx.createBiquadFilter();
+    fl.type = 'lowpass';
+    fl.frequency.value = 4600;
+    fl.connect(out);
+
+    const atk = Math.min(0.038, dur * 0.22);
+    const env = ctx.createGain();
+    env.gain.value = 0;
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(vol, t + atk);
+    env.gain.linearRampToValueAtTime(vol * 0.85, t + Math.max(atk + 0.02, dur * 0.72));
+    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    env.connect(fl);
+
+    const lfo = ctx.createOscillator();
+    const lg = ctx.createGain();
+    lfo.frequency.value = 6.2;
+    lg.gain.value = 0;
+    lg.gain.setValueAtTime(0, t);
+    lg.gain.setValueAtTime(0, t + Math.min(0.14, dur * 0.35));
+    lg.gain.linearRampToValueAtTime(freq * 0.0065, t + Math.min(0.32, dur * 0.65));
+    lfo.connect(lg);
+
+    [[1, 1.0], [2, 0.28], [3, 0.09]].forEach(([m, a]) => {
+      const o = ctx.createOscillator();
+      const og = ctx.createGain();
+      o.type = m === 2 ? 'triangle' : 'sine';
+      o.frequency.value = freq * m * 0.96;
+      o.frequency.setValueAtTime(freq * m * 0.96, t);
+      o.frequency.linearRampToValueAtTime(freq * m, t + 0.036);
+      og.gain.value = a;
+      lg.connect(o.frequency);
+      o.connect(og);
+      og.connect(env);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+      this._track(o);
+    });
+    lfo.start(t);
+    lfo.stop(t + dur + 0.05);
+    this._track(lfo);
+
+    this._nz(out, { t, dur: Math.min(0.12, dur * 0.6), vol: vol * 0.34, ftype: 'bandpass', f0: Math.min(5800, freq * 2.5), q: 4.2, atk: 0.006 });
+  }
+
+  // ───────────────────────── 环境天气声景（灵雨细丝 + 远处春雷） ─────────────────────────
+
+  setWeatherAmbience(weatherId) {
+    const id = typeof weatherId === 'string'
+      ? weatherId
+      : (weatherId && typeof weatherId.id === 'string' ? weatherId.id : 'clear');
+    const prev = this._weather;
+    this._weather = id || 'clear';
+    if (this._weather !== prev || (this._weather === 'rain' && this.ctx && !this._rainNodes)) {
+      this._updateWeatherAmbience();
+    }
+    return this._weather;
+  }
+
+  getWeatherAmbience() {
+    return this._weather;
+  }
+
+  setAmbienceVolume(v) {
+    this.ambienceVolume = clamp(Number(v) || 0, 0, 1.5);
+    this._updateWeatherAmbience(0.12);
+  }
+
+  _isRainAudible() {
+    return !this.muted
+      && this._weather === 'rain'
+      && this._mood !== 'cavern'
+      && this._mood !== 'space';
+  }
+
+  _ensureRainLoop() {
+    if (!this.ctx || !this.ambienceBus || !this.pinkBuffer || this._rainNodes) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // 层次1：屋檐竹林细雨暖底（160Hz~1350Hz 温和带通，零刺耳白噪）
+    const bodySrc = ctx.createBufferSource();
+    bodySrc.buffer = this.pinkBuffer;
+    bodySrc.loop = true;
+    const bodyHP = ctx.createBiquadFilter();
+    bodyHP.type = 'highpass';
+    bodyHP.frequency.value = 165;
+    bodyHP.Q.value = 0.5;
+    const bodyLP = ctx.createBiquadFilter();
+    bodyLP.type = 'lowpass';
+    bodyLP.frequency.value = 1350;
+    bodyLP.Q.value = 0.5;
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.value = 0.044;
+    bodySrc.connect(bodyHP);
+    bodyHP.connect(bodyLP);
+    bodyLP.connect(bodyGain);
+    bodyGain.connect(this.ambienceBus);
+
+    // 层次2：微风轻拂灵雨丝（慢速呼吸调制 1850~2450Hz，自然流动感）
+    const silkSrc = ctx.createBufferSource();
+    silkSrc.buffer = this.pinkBuffer;
+    silkSrc.loop = true;
+    const silkBP = ctx.createBiquadFilter();
+    silkBP.type = 'bandpass';
+    silkBP.frequency.value = 2100;
+    silkBP.Q.value = 0.75;
+    const silkLfo = ctx.createOscillator();
+    const silkLfoGain = ctx.createGain();
+    silkLfo.frequency.value = 0.085;
+    silkLfoGain.gain.value = 340;
+    silkLfo.connect(silkLfoGain);
+    silkLfoGain.connect(silkBP.frequency);
+    const silkGain = ctx.createGain();
+    silkGain.gain.value = 0.015;
+    silkSrc.connect(silkBP);
+    silkBP.connect(silkGain);
+    silkGain.connect(this.ambienceBus);
+
+    bodySrc.start(now);
+    silkSrc.start(now, 1.37);
+    silkLfo.start(now);
+    this._rainNodes = { bodySrc, silkSrc, silkLfo };
+  }
+
+  _updateWeatherAmbience(tc) {
+    if (!this.ctx || !this.ambienceBus) return;
+    const active = this._isRainAudible();
+    if (active) this._ensureRainLoop();
+    const now = this.ctx.currentTime;
+    const g = this.ambienceBus.gain;
+    const target = active ? this.ambienceVolume : 0.0;
+    const smooth = tc != null ? tc : (active ? 0.55 : 0.45);
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.setTargetAtTime(target, now, smooth);
+    if (active && (!this._nextThunderAt || this._nextThunderAt < now)) {
+      this._nextThunderAt = now + 9 + Math.random() * 14;
+    } else if (!active) {
+      this._nextThunderAt = 0;
+    }
+  }
+
+  // 远处低沉春雷：温润遥远滚雷，绝不突兀吓人
+  _distantThunder(t) {
+    if (!this.ctx || !this.ambienceBus || !this.brownBuffer) return;
+    const out = this.ctx.createGain();
+    out.gain.value = 1;
+    out.connect(this._pan(this.ambienceBus, (Math.random() - 0.5) * 1.1));
+    this._send(out, 0.48, this.reverbIn);
+
+    const dur = 3.6 + Math.random() * 1.4;
+    this._nz(out, {
+      t, dur, ftype: 'lowpass', f0: 170, fm: 120, f1: 55, q: 0.7, brown: true,
+      env: (p, t0, d) => {
+        p.setValueAtTime(0.0001, t0);
+        p.linearRampToValueAtTime(0.046, t0 + 0.55);
+        p.linearRampToValueAtTime(0.028, t0 + 1.15);
+        p.linearRampToValueAtTime(0.042, t0 + 1.65);
+        p.exponentialRampToValueAtTime(0.0001, t0 + d);
+      },
+    });
+    this._osc(out, {
+      type: 'sine',
+      f0: 46 + Math.random() * 8,
+      f1: 28,
+      t: t + 0.12,
+      dur: dur * 0.78,
+      vol: 0.022,
+      atk: 0.48,
+    });
+  }
+
   // ───────────────────────── 自适应配乐调度 ─────────────────────────
 
   setMood(mood) {
@@ -972,6 +1243,11 @@ export class SoundEngine {
         this.bgmPhraseIdx = this._bar;
       }
     }
+    // 灵雨环境偶发远处低沉春雷
+    if (this._isRainAudible() && this._nextThunderAt > 0 && now >= this._nextThunderAt && this._voices < 190) {
+      this._distantThunder(now + 0.08);
+      this._nextThunderAt = now + 16 + Math.random() * 16;
+    }
   }
 
   _maybeSwitchMood() {
@@ -1022,11 +1298,19 @@ export class SoundEngine {
       for (let i = 0; i < 8; i++) {
         this._starPluck(pf(MIN, 5 + i), 0.015 + i * 0.0022, 1.0, t + 0.05 + i * 0.042, -0.55 + i * 0.15);
       }
+    } else if (m === 'festival') {
+      // 佳节欢庆入场：喜庆编钟清韵 + 轻快古筝滚拂上行
+      this._bianzhong(587.33, 0.036, 1.8, t, -0.3);
+      this._bianzhong(880.0, 0.03, 1.6, t + 0.09, 0.3);
+      for (let i = 0; i < 6; i++) {
+        this._pluck(pf(MAJ, 10 + i), 0.02 + i * 0.0025, 0.85, t + 0.03 + i * 0.032, null, -0.45 + i * 0.18);
+      }
     } else if (!wasCalm) {
       // 战斗结束：一声余韵锣 + 古筝下行
       this._gongHit(146.83, 0.035, 3, t);
       for (let i = 0; i < 6; i++) this._pluck(pf(MAJ, 12 - i), 0.022, 1.2, t + 0.1 + i * 0.06, null, 0.4 - i * 0.12);
     }
+    this._updateWeatherAmbience(0.6);
   }
 
   _scheduleStep(s, bar, t, sd) {
@@ -1036,6 +1320,7 @@ export class SoundEngine {
       case 'combat': return this._mBattle(s, bar, t, sd, false);
       case 'siege': return this._mBattle(s, bar, t, sd, true);
       case 'space': return this._mSpace(s, bar, t, sd);
+      case 'festival': return this._mFestival(s, bar, t, sd);
       default: return this._mDay(s, bar, t, sd);
     }
   }
@@ -1251,6 +1536,66 @@ export class SoundEngine {
     }
   }
 
+  // 佳节欢庆：清脆竹笛主旋律 + 轻快古筝滚拂 + 喜庆编钟 + 轻盈堂鼓节拍
+  _mFestival(s, bar, t, sd) {
+    const cyc = bar % 8;
+    const ch = FEST_CHORDS[cyc];
+
+    // 1. 轻快古筝主干分解和弦与低音拨弦
+    const arpPat = FEST_ARPS[bar % FEST_ARPS.length];
+    const ak = arpPat[s];
+    if (ak != null) {
+      const deg = ch[ak % 3] + 5 * Math.floor(ak / 3) + 5;
+      const f = pf(MAJ, deg, D3);
+      const vel = s === 0 ? 0.044 : s % 4 === 0 ? 0.036 : 0.026 + Math.random() * 0.007;
+      const pan = clamp(((s % 8) - 3.5) * 0.15, -0.58, 0.58);
+      this._pluck(f, vel, s % 4 === 0 ? 1.05 : 0.65, t, null, pan, false);
+    }
+    if (s === 0) this._pluck(pf(MAJ, ch[0], D3), 0.046, 1.9, t, null, -0.25);
+    else if (s === 8) this._pluck(pf(MAJ, ch[2], D3), 0.034, 1.4, t, null, -0.18);
+
+    // 2. 喜庆古筝滚拂花指（每逢双数小节句尾或乐段衔接轻盈刮奏）
+    if ((cyc === 3 || cyc === 7) && s === 12) {
+      const dir = cyc === 7 ? 1 : -1;
+      for (let i = 0; i < 6; i++) {
+        const d = dir > 0 ? (8 + i) : (14 - i);
+        this._pluck(pf(MAJ, d, D3), 0.018 + i * 0.0025, 0.72, t + i * 0.03, null, (-0.45 + i * 0.18) * dir);
+      }
+    } else if (cyc % 2 === 1 && s === 14) {
+      for (let i = 0; i < 3; i++) {
+        this._pluck(pf(MAJ, ch[0] + 10 + i, D3), 0.02, 0.55, t + i * 0.028, null, 0.25 + i * 0.12);
+      }
+    }
+
+    // 3. 清脆竹笛主旋律（8小节欢腾句式）
+    FEST_FLUTE[cyc].forEach(([st, deg, len]) => {
+      if (st === s) {
+        const ff = pf(MAJ, deg, D3);
+        const pan = cyc % 2 === 0 ? 0.22 : -0.15;
+        this._dizi(ff, 0.025, len * sd * 0.92, t, pan);
+      }
+    });
+
+    // 4. 喜庆编钟（清亮节庆和鸣）
+    FEST_BELLS[bar % 4].forEach(([st, deg]) => {
+      if (st === s) {
+        const pan = st === 0 ? -0.35 : 0.35;
+        this._bianzhong(pf(MAJ, deg, D3), st === 0 ? 0.032 : 0.024, sd * 10, t, pan);
+      }
+    });
+
+    // 5. 轻盈堂鼓、檀板与小铙节拍
+    const pc = FEST_PERC[bar % 2][s];
+    if (pc === 'M') this._taiko(t, s === 0 ? 0.048 : 0.036, 'mid');
+    else if (pc === 'r') this._taiko(t, 0.02, 'rim');
+    else if (pc === 'c') this._cymbal(t, 0.014, 0.22);
+
+    // 6. 暖笙和声垫底（每2小节铺一层暖意）
+    if (s === 0 && bar % 2 === 0) {
+      this._pad([pf(MAJ, ch[0] + 5, D3), pf(MAJ, ch[2] + 5, D3)], 0.0065, sd * 16, t);
+    }
+  }
+
   // ───────────────────────── 静音 / 音量 ─────────────────────────
 
   toggleMute() {
@@ -1270,6 +1615,7 @@ export class SoundEngine {
       this._nextT = 0;
       this._ensure();
     }
+    this._updateWeatherAmbience(0.08);
     return this.muted;
   }
 
@@ -1750,5 +2096,167 @@ export class SoundEngine {
     [880.0, 1318.51, 1760.0].forEach((f, i) => {
       this._chime(f, 0.018 - i * 0.002, tx + 0.02 + i * 0.045, o, 0, clamp(p + (i - 1) * 0.35, -0.9, 0.9), 0.95);
     });
+  }
+
+  // 灵鱼咬钩：浮标下沉水花咚声 + 清脆双音玉铃提示
+  _s_fish_bite(t, v, p) {
+    const o = this._voice(v, p, 0.14, 0.08);
+    const r = R(0.08);
+    this._osc(o, { type: 'sine', f0: 260 * r, f1: 740 * r, glide: 0.065, t, dur: 0.095, vol: 0.065, atk: 0.002 });
+    this._osc(o, { type: 'sine', f0: 160, f1: 68, t, dur: 0.075, vol: 0.055, atk: 0.002 });
+    this._nz(o, { t, dur: 0.15, vol: 0.055, ftype: 'bandpass', f0: 2600 * r, f1: 880, q: 1.1, atk: 0.004 });
+    // 高辨识度清亮叮咚提醒
+    this._osc(o, { type: 'sine', f0: 1318.51, t: t + 0.018, dur: 0.14, vol: 0.045, atk: 0.002 });
+    this._osc(o, { type: 'triangle', f0: 2637.02, t: t + 0.018, dur: 0.08, vol: 0.014, atk: 0.002 });
+    this._osc(o, { type: 'sine', f0: 1975.53, t: t + 0.075, dur: 0.24, vol: 0.055, atk: 0.002 });
+    this._osc(o, { type: 'triangle', f0: 3951.07, t: t + 0.075, dur: 0.12, vol: 0.016, atk: 0.002 });
+  }
+
+  // 完美垂钓：跃水大浪花 + 欢快五声古筝上行 + 仙灵玉磬和弦
+  _s_fish_perfect(t, v, p) {
+    const o = this._voice(v, p, 0.34, 0.22);
+    this._nz(o, { t, dur: 0.26, vol: 0.068, ftype: 'bandpass', f0: 1200, fm: 3600, f1: 900, q: 1.0, atk: 0.012 });
+    [520, 680, 880].forEach((f, i) => {
+      this._osc(o, { type: 'sine', f0: f, f1: f * 1.9, t: t + 0.02 + i * 0.045, dur: 0.065, vol: 0.028, atk: 0.002 });
+    });
+    const notes = [587.33, 659.25, 739.99, 880.0, 1174.66];
+    notes.forEach((f, i) => {
+      this._pluck(f, 0.048 + i * 0.004, 0.72, t + 0.05 + i * 0.045, o, clamp(-0.45 + i * 0.22, -0.8, 0.8));
+    });
+    const tc = t + 0.27;
+    [880.0, 1174.66, 1479.98].forEach((f, i) => {
+      this._chime(f, 0.032 - i * 0.004, tc + i * 0.04, o, 0, (i - 1) * 0.35, 1.45);
+    });
+  }
+
+  // 灵火打铁淬炼：重锤落砧沉响 + 精钢泛音震颤 + 炉火淬水滋滋声
+  _s_reforge_anvil(t, v, p) {
+    const o = this._voice(v, p, 0.24, 0.08);
+    const r = R(0.08);
+    // 重锤钝击
+    this._osc(o, { type: 'triangle', f0: 195 * r, f1: 68, t, dur: 0.11, vol: 0.09, atk: 0.001 });
+    this._osc(o, { type: 'sine', f0: 112 * r, f1: 46, t, dur: 0.13, vol: 0.085, atk: 0.001 });
+    this._nz(o, { t, dur: 0.028, vol: 0.095, ftype: 'highpass', f0: 3200, q: 0.7, atk: 0.001 });
+    // 铁砧清越金属泛音簇
+    [
+      [940, 0.046, 0.56],
+      [1580, 0.034, 0.44],
+      [2410, 0.024, 0.34],
+      [3620, 0.015, 0.24],
+      [4980, 0.009, 0.16],
+    ].forEach(([f, a, d]) => {
+      this._osc(o, { type: 'sine', f0: f * r, f1: f * 0.996 * r, t: t + 0.002, dur: d, vol: a, atk: 0.001 });
+    });
+    // 灵火淬炼尾气嘶鸣
+    this._nz(o, { t: t + 0.045, dur: 0.28, vol: 0.038, ftype: 'bandpass', f0: 3800, f1: 1550, q: 1.0, atk: 0.02 });
+  }
+
+  // 仙品/洪荒神兵出世：神锤震天 + 灵火呼啸 + 古筝金光滚拂 + 编钟古锣礼赞
+  _s_reforge_legend(t, v, p) {
+    const o = this._voice(v, p, 0.48, 0.28);
+    this._duck(0.45, 1.5);
+    // 阶段1：神锤落砧巨响
+    this._osc(o, { type: 'sine', f0: 110, f1: 38, t, dur: 0.45, vol: 0.15, atk: 0.002 });
+    this._nz(o, { t, dur: 0.04, vol: 0.11, ftype: 'highpass', f0: 2600, q: 0.6, atk: 0.001 });
+    [[987.77, 0.045, 0.75], [1661.22, 0.03, 0.58], [2637.02, 0.02, 0.42]].forEach(([f, a, d]) => {
+      this._osc(o, { type: 'sine', f0: f, t: t + 0.002, dur: d, vol: a, atk: 0.001 });
+    });
+    // 阶段2：灵火腾空 + 7音古筝金光滚拂
+    this._nz(o, { t: t + 0.04, dur: 0.36, vol: 0.055, ftype: 'bandpass', f0: 600, fm: 4200, f1: 1200, q: 1.4, atk: 0.08 });
+    for (let i = 0; i < 7; i++) {
+      this._pluck(pf(MAJ, 10 + i, D3), 0.024 + i * 0.0035, 0.85, t + 0.06 + i * 0.034, o, -0.55 + i * 0.18);
+    }
+    // 阶段3：洪荒编钟天音和弦 + 青铜古锣 + 星辰结晶余韵
+    const tc = t + 0.28;
+    this._gongHit(146.83, 0.058, 2.6, tc, o);
+    [587.33, 880.0, 1174.66].forEach((f, i) => {
+      this._bianzhong(f, 0.042 - i * 0.004, 2.2, tc + i * 0.055, (i - 1) * 0.35, o);
+    });
+    [1479.98, 1760.0, 2349.32].forEach((f, i) => {
+      this._chime(f, 0.02 - i * 0.003, tc + 0.26 + i * 0.09, o, 0, (i - 1) * 0.45, 1.5);
+    });
+  }
+
+  // Boss 地面预警：紧张上扬蓄力鸣响 + 双重锁定锐音（高清晰度提示玩家走位）
+  _s_boss_telegraph(t, v, p) {
+    const o = this._voice(v, p, 0.22, 0.12);
+    // 紧张上升拍频蓄力
+    this._osc(o, { type: 'sawtooth', f0: 175, f1: 440, t, dur: 0.46, vol: 0.042, atk: 0.08, filter: { type: 'bandpass', f0: 520, f1: 1850, q: 2.4 } });
+    this._osc(o, { type: 'sawtooth', f0: 182, f1: 454, t, dur: 0.46, vol: 0.034, atk: 0.08, filter: { type: 'bandpass', f0: 560, f1: 1920, q: 2.4 } });
+    this._nz(o, { t, dur: 0.42, vol: 0.042, ftype: 'bandpass', f0: 680, f1: 2600, q: 2.0, atk: 0.14 });
+    // 双重锐利警示锁音
+    this._osc(o, { type: 'triangle', f0: 880, f1: 860, t: t + 0.01, dur: 0.11, vol: 0.048, atk: 0.003 });
+    this._osc(o, { type: 'triangle', f0: 1174.66, f1: 1150, t: t + 0.14, dur: 0.16, vol: 0.058, atk: 0.003 });
+    this._osc(o, { type: 'sine', f0: 2349.32, t: t + 0.14, dur: 0.12, vol: 0.02, atk: 0.002 });
+  }
+
+  // Boss 二阶段狂暴觉醒：古龙/魔皇共振怒啸 + 撼地冲击波 + 暗铜战号
+  _s_boss_phase2(t, v, p) {
+    const o = this._voice(v, p, 0.46, 0.18);
+    this._duck(0.32, 1.65);
+    // 1. 撼地冲击波 + 巨型战鼓
+    this._taiko(t, 0.14, 'big', o);
+    this._osc(o, { type: 'sine', f0: 88, f1: 24, t, dur: 1.38, vol: 0.19, atk: 0.003 });
+    // 2. 共振峰咆哮（双失谐低锯齿穿过咆哮共鸣滤波）
+    const ctx = this.ctx;
+    const roarFl = ctx.createBiquadFilter();
+    roarFl.type = 'bandpass';
+    roarFl.Q.value = 2.8;
+    roarFl.frequency.value = 380;
+    roarFl.frequency.setValueAtTime(380, t);
+    roarFl.frequency.exponentialRampToValueAtTime(1180, t + 0.24);
+    roarFl.frequency.exponentialRampToValueAtTime(240, t + 1.35);
+    const roarEnv = ctx.createGain();
+    roarEnv.gain.value = 0;
+    roarEnv.gain.setValueAtTime(0.0001, t);
+    roarEnv.gain.linearRampToValueAtTime(0.088, t + 0.12);
+    roarEnv.gain.linearRampToValueAtTime(0.072, t + 0.72);
+    roarEnv.gain.exponentialRampToValueAtTime(0.0001, t + 1.42);
+    roarFl.connect(roarEnv);
+    roarEnv.connect(o);
+    [92, 95.5, 138].forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.value = f;
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.linearRampToValueAtTime(f * 1.55, t + 0.22);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.56, t + 1.38);
+      g.gain.value = i === 2 ? 0.45 : 0.85;
+      osc.connect(g);
+      g.connect(roarFl);
+      osc.start(t);
+      osc.stop(t + 1.46);
+      this._track(osc);
+    });
+    // 3. 暗黑战号与嘶吼沙砾电弧
+    [73.42, 103.83, 110.0].forEach((f, i) => {
+      this._brass(f, i === 0 ? 0.06 : 0.036, 1.15, t + 0.05, o, { atk: 0.08, rel: 0.45, fall: 0.85, sub: i === 0 });
+    });
+    this._nz(o, { t, dur: 1.5, vol: 0.085, ftype: 'lowpass', f0: 460, f1: 90, q: 0.7, atk: 0.08, brown: true });
+    this._crackle(o, t + 0.04, 0.52, 0.07);
+  }
+
+  // 佳节烟花：升空哨音 → 高空礼花砰然绽放 → 立体声璀璨星火噼啪散落
+  _s_firework(t, v, p) {
+    const o = this._voice(v, p, 0.4, 0.22);
+    const r = R(0.12);
+    // 阶段1：升空咻鸣
+    this._osc(o, { type: 'sine', f0: 940 * r, f1: 2520 * r, t, dur: 0.24, vol: 0.024, atk: 0.025 });
+    this._nz(o, { t, dur: 0.24, vol: 0.028, ftype: 'bandpass', f0: 2400, f1: 4600, q: 2.2, atk: 0.03 });
+    // 阶段2：高空轰然绽放
+    const tb = t + 0.26;
+    this._osc(o, { type: 'sine', f0: 148 * r, f1: 42, t: tb, dur: 0.36, vol: 0.14, atk: 0.002 });
+    this._nz(o, { t: tb, dur: 0.42, vol: 0.105, ftype: 'lowpass', f0: 2600, f1: 220, q: 0.6, atk: 0.002 });
+    // 阶段3：漫天星火噼啪 + 璀璨光点微响
+    this._crackle(o, tb + 0.04, 0.72, 0.068);
+    const sparkNotes = [1760, 2093, 2349.3, 2637, 2960, 3520, 3951];
+    for (let i = 0; i < 7; i++) {
+      const ts = tb + 0.08 + i * 0.095 + Math.random() * 0.05;
+      const sp = clamp(p + (Math.random() - 0.5) * 1.4, -0.95, 0.95);
+      const po = this._pan(o, sp);
+      this._nz(po, { t: ts, dur: 0.024, vol: 0.026, ftype: 'highpass', f0: 3800 + Math.random() * 2400, q: 0.8, atk: 0.001 });
+      this._osc(po, { type: 'sine', f0: sparkNotes[i] * R(0.05), t: ts, dur: 0.16, vol: 0.011, atk: 0.002 });
+    }
   }
 }

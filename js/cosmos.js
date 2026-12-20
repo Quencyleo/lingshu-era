@@ -566,7 +566,18 @@ export function calculateCosmicPower(game) {
   const p = game?.player || {};
   const realm = (p.realm || 0) * 16;
   const daoSkills = (p.daoSkills?.length || 0) * 14;
-  const equipment = (game?.ownedEquip?.length || 0) * 8;
+  let affixPower = 0;
+  if (game?.equipAffixes && typeof game.equipAffixes === 'object') {
+    const equippedIds = [p.weapon, p.armor, p.relic].filter(Boolean);
+    for (const eid of equippedIds) {
+      const af = game.equipAffixes[eid];
+      if (!af) continue;
+      if (af.rarity === 'primordial') affixPower += 32;
+      else if (af.rarity === 'immortal') affixPower += 18;
+      else if (af.rarity === 'spirit') affixPower += 8;
+    }
+  }
+  const equipment = (game?.ownedEquip?.length || 0) * 8 + affixPower;
 
   const disciples = Array.isArray(game?.disciples) ? game.disciples : [];
   const soldiers = disciples.filter(d => d.hp > 0 && (d.role === 'soldier' || d.drafted));

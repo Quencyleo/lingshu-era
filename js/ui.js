@@ -4,6 +4,7 @@ import {
   REALMS, BEAST_SPECIES, QUESTS, FACTIONS, SEASONS, WEATHERS, TILE_SIZE,
   TUTORIAL_CHAPTERS, DAO_BRANCHES, DAO_SKILLS, ARMY_UNITS, ELDER_TITLES
 } from './config.js';
+import * as Config from './config.js';
 import {
   getSellPrice, getBuyPrice, researchTech, togglePolicy,
   triggerStorytellerEvent, ALL_UNLOCK_KEYS, isSystemUnlocked,
@@ -11,6 +12,7 @@ import {
   getDiscipleMoodThoughts
 } from './strategy.js';
 import * as Strategy from './strategy.js';
+import * as Factory from './factory.js';
 import { triggerBreakthrough, createDisciple, createBeast, createSiegeUnit } from './entities.js';
 import * as Entities from './entities.js';
 import {
@@ -22,6 +24,7 @@ import {
 } from './cosmos.js';
 import * as Cosmos from './cosmos.js';
 import { getPortraitDataUrl, getPortraitKeyForDisciple, openNpcDialogue } from './portraits.js';
+import * as Portraits from './portraits.js';
 import {
   getFactionProfile, getOwnedFactionBonuses, triggerFactionTalk,
   canExecuteFactionSpecialAction, executeFactionSpecialAction
@@ -63,6 +66,8 @@ export class UIManager {
     this._worldMapRaf = null;
     this._unlockBannerTimer = null;
     this._justUnlocked = new Set();
+    this._fishingMiniVisible = false;
+    this._lastFishingIconKey = null;
     this._bindStaticElements();
   }
 
@@ -168,6 +173,40 @@ export class UIManager {
     });
 
     document.getElementById('btnReelFish')?.addEventListener('click', () => g.attemptReelFish());
+
+    // 四季仙侠佳节顶部朱红横幅点击 -> 打开佳节立绘祈愿/赐福剧情
+    document.getElementById('festivalBanner')?.addEventListener('click', () => {
+      if (!g.running || g.activeEvent || g.npcDialogueOpen || this.currentModal) return;
+      const fest = (typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(g) : null) || g.festivalActive;
+      if (!fest) return;
+      g.audio.play('click');
+      if (typeof Portraits.openFestivalDialogue === 'function') {
+        document.getElementById('festivalBanner')?.classList.add('hidden');
+        Portraits.openFestivalDialogue(g, fest.id);
+      } else if (typeof Strategy.claimFestivalBlessing === 'function') {
+        Strategy.claimFestivalBlessing(g);
+        this.updateHud();
+      }
+    });
+
+    // v2.5 交互式技巧垂钓碧玉竖槽：直接按住竖条本身也可上浮收杆
+    const fmEl = document.getElementById('fishingMiniWidget');
+    if (fmEl) {
+      const holdStart = (e) => {
+        if (!g.fishingMini?.active) return;
+        e.preventDefault();
+        Entities.setFishingHolding?.(g, true);
+      };
+      const holdEnd = () => {
+        if (!g.fishingMini?.active) return;
+        Entities.setFishingHolding?.(g, false);
+      };
+      fmEl.addEventListener('mousedown', holdStart);
+      fmEl.addEventListener('mouseup', holdEnd);
+      fmEl.addEventListener('mouseleave', holdEnd);
+      fmEl.addEventListener('touchstart', holdStart, { passive: false });
+      fmEl.addEventListener('touchend', holdEnd);
+    }
 
     // 小地图点击平移相机（支持无限雷达窗口相对坐标与有限战场绝对坐标）
     document.getElementById('minimapCanvas')?.addEventListener('click', (e) => {
@@ -497,12 +536,33 @@ export class UIManager {
     if (p.infected > 0) tags.push('<span class="effect-tag">☣️ 尸毒</span>');
     if (p.inDarkness) tags.push('<span class="effect-tag">🌑 暗影</span>');
     if (g.hasWonderTaiji) tags.push('<span class="effect-tag buff">🏯 太极聚灵</span>');
-    const effRow = document.getElementById('statusEffectsRow');
-    if (effRow) effRow.innerHTML = tags.join('');
 
-    // Boss血条避让
+    // Boss血条避让 + 四季仙侠佳节顶部精巧朱红条
     const hasBoss = g.getCurrentEnemies().some(e => e && e.isBoss && e.hp > 0);
     document.getElementById('toastContainer')?.classList.toggle('boss-active', hasBoss);
+
+    const activeFest = (typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(g) : null) || g.festivalActive;
+    const showFestBanner = !!(activeFest && g.activeLayer === 'surface' && !hasBoss && !this.currentModal && !g.activeEvent && !g.npcDialogueOpen && !g.spaceBattle?.active);
+    const festEl = document.getElementById('festivalBanner');
+    if (festEl) {
+      festEl.classList.toggle('hidden', !showFestBanner);
+      if (showFestBanner) {
+        const festIconEl = festEl.querySelector('.fest-lantern');
+        if (festIconEl) festIconEl.textContent = activeFest.icon || '🏮';
+        const festTxt = document.getElementById('festivalBannerText');
+        if (festTxt) {
+          festTxt.textContent = activeFest.claimed
+            ? `${activeFest.name}庆典中 · 1.5×吉运（点击放灯祈福）`
+            : `今日佳节 · ${activeFest.name}（点击许愿赐福 · 1.5×吉运）`;
+        }
+      }
+    }
+    if (activeFest || g.festivalBuff) {
+      const fIcon = activeFest?.icon || '🏮';
+      tags.push(`<span class="effect-tag buff">${fIcon} 佳节1.5×</span>`);
+    }
+    const effRow = document.getElementById('statusEffectsRow');
+    if (effRow) effRow.innerHTML = tags.join('');
 
     // 诸天遗物三选一仪式自动触发（非弹窗/非对话/非太空战时优雅弹出）
     if (
@@ -521,7 +581,12 @@ export class UIManager {
     this._updateInteractionPrompt();
     const hint = document.getElementById('contextHintBar');
     if (hint) {
-      if (g.buildSelection) {
+      if (typeof g.buildSelection === 'string' && g.buildSelection.startsWith('__stamp__:')) {
+        const stId = g.buildSelection.slice('__stamp__:'.length);
+        const st = Factory.FACTORY_STAMPS?.[stId];
+        hint.textContent = `📐 一键产线模组：${st?.name || '产线模组'}（占地 ${st?.width || 5}×${st?.height || 2}） · 左键空地一键落地 · 右键取消`;
+        hint.classList.remove('hidden');
+      } else if (g.buildSelection) {
         const bDef = BUILDINGS[g.buildSelection];
         const dirs = ['↑北', '→东', '↓南', '←西'];
         const willBp = g.controlMode === 'colony' && g.disciples.some(d => d.hp > 0 && d.role === 'worker') && g.buildSelection !== 'belt' && g.buildSelection !== '__demolish__';
@@ -635,6 +700,62 @@ export class UIManager {
     const t = document.getElementById(tubeId);
     if (b) b.style.height = `${pct}%`;
     if (t && tooltip) t.title = tooltip;
+  }
+
+  // v2.5 交互式技巧垂钓碧玉竖槽 60FPS 驱动（entities.js 坐标系：0 = 底部，1 = 顶部）
+  updateFishingMini() {
+    const g = this.game;
+    const fm = g.fishingMini;
+    const widget = document.getElementById('fishingMiniWidget');
+    if (!widget) return;
+    if (!fm || !fm.active) {
+      if (this._fishingMiniVisible || !widget.classList.contains('hidden')) {
+        widget.classList.add('hidden');
+        this._fishingMiniVisible = false;
+        this._lastFishingIconKey = null;
+      }
+      return;
+    }
+    if (!this._fishingMiniVisible || widget.classList.contains('hidden')) {
+      widget.classList.remove('hidden');
+      this._fishingMiniVisible = true;
+    }
+
+    const nameEl = document.getElementById('fmFishName');
+    const fishTitle = fm.fishName || fm.fishDef?.name || '灵泉锦鲤';
+    if (nameEl && nameEl.textContent !== fishTitle) nameEl.textContent = fishTitle;
+
+    const perfEl = document.getElementById('fmPerfectTag');
+    if (perfEl) perfEl.classList.toggle('lost', !fm.perfect);
+
+    const barEl = document.getElementById('fmBobberBar');
+    if (barEl) {
+      const barH = Math.max(0.10, Math.min(0.75, Number.isFinite(fm.barH) ? fm.barH : 0.28));
+      const barY = Math.max(0, Math.min(1 - barH, Number.isFinite(fm.barY) ? fm.barY : 0.36));
+      barEl.style.top = `${((1 - barY - barH) * 100).toFixed(2)}%`;
+      barEl.style.height = `${(barH * 100).toFixed(2)}%`;
+      barEl.classList.toggle('catching', !!fm.inZone);
+    }
+
+    const fishEl = document.getElementById('fmFishIcon');
+    if (fishEl) {
+      const fishY = Math.max(0, Math.min(1, Number.isFinite(fm.fishY) ? fm.fishY : 0.5));
+      const visTop = Math.max(6, Math.min(94, (1 - fishY) * 100));
+      fishEl.style.top = `${visTop.toFixed(2)}%`;
+      const iconKey = fm.fishId || 'fish';
+      if (this._lastFishingIconKey !== iconKey) {
+        this._lastFishingIconKey = iconKey;
+        const fallback = iconKey === 'void_pearl' ? '🦪' : iconKey === 'dragon_koi' ? '🐉' : '🐟';
+        fishEl.innerHTML = this._pxIconHtml(iconKey, fallback, 'px-icon-sm');
+      }
+    }
+
+    const progEl = document.getElementById('fmProgFill');
+    if (progEl) {
+      const prog = Math.max(0, Math.min(1, Number.isFinite(fm.progress) ? fm.progress : 0));
+      progEl.style.height = `${(prog * 100).toFixed(2)}%`;
+      progEl.classList.toggle('perfect', !!fm.perfect);
+    }
   }
 
   _updateInteractionPrompt() {
@@ -1250,6 +1371,44 @@ export class UIManager {
       }
       bodyEl.appendChild(tpBar);
     }
+
+    // v2.5 一键产线蓝图模组（天工灵枢产线页签顶部紧凑 3 键快捷条）
+    const stampsList = Object.values(Factory.FACTORY_STAMPS || {});
+    if (tab === 'factory' && stampsList.length > 0) {
+      const strip = document.createElement('div');
+      strip.className = 'stamps-strip';
+      const label = document.createElement('span');
+      label.style.cssText = 'font-size:11.5px;font-weight:700;color:var(--gold);margin-right:4px;';
+      label.textContent = '📐 一键产线模组：';
+      strip.appendChild(label);
+
+      for (const st of stampsList) {
+        const locked = !g._devGodMode && st.reqTech && !g.hasTech(st.reqTech);
+        const reqName = st.reqTech ? (TECHS.find(t => t.id === st.reqTech)?.name || st.reqTech) : '';
+        const costTxt = Object.entries(st.totalCost || {})
+          .map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`)
+          .join(' ');
+        const btn = document.createElement('button');
+        btn.className = 'stamp-btn';
+        if (locked) btn.style.opacity = '0.68';
+        btn.title = `${st.desc}\n总耗材：${costTxt}${locked ? `\n（需先研究科技：${reqName}）` : ''}`;
+        btn.textContent = `${locked ? '🔒' : (st.icon || '📐')} ${st.name}`;
+        btn.addEventListener('click', () => {
+          if (locked) {
+            g.audio.play('click');
+            g.toast(`🔒 请先在【演化三大树 K】研究科技【${reqName}】，即可一键铺设【${st.name}】！`, 'warn');
+            return;
+          }
+          g.buildSelection = `__stamp__:${st.id}`;
+          this.closeModal();
+          g.audio.play('click');
+          g.toast(`📐 已选定一键模组【${st.name}】，左键点击空旷平地（钻机位可直对矿脉）即可整线落地！`, 'good');
+        });
+        strip.appendChild(btn);
+      }
+      bodyEl.appendChild(strip);
+    }
+
     const list = Object.values(BUILDINGS).filter(b =>
       !b.hostileOnly && (tab === 'survival' ? (b.cat === 'survival' || b.cat === 'farming') : b.cat === tab)
     );
@@ -1344,18 +1503,40 @@ export class UIManager {
         const owned = g.ownedEquip.includes(w.id);
         const equipped = g.player.weapon === w.id;
         const locked = w.reqTech && !g.hasTech(w.reqTech);
+        const affInfo = owned && typeof Config.getEquipAffixInfo === 'function'
+          ? Config.getEquipAffixInfo(g, w.id)
+          : null;
+        const safeMult = Number.isFinite(Number(affInfo?.bonusMult))
+          ? Number(affInfo.bonusMult)
+          : (Number.isFinite(Number(affInfo?.rarityDef?.mult)) ? Number(affInfo.rarityDef.mult) : 1);
+        const rarColor = affInfo?.rarityDef?.color || '#cbd5e1';
+        const rarBg = affInfo?.rarityDef?.bg || 'rgba(203,213,225,0.12)';
+        const rarName = affInfo?.rarityDef?.name || '凡品';
+        const validRarity = ['spirit', 'immortal', 'primordial'].includes(affInfo?.rarity) ? affInfo.rarity : '';
+        const rarityCls = validRarity ? `rarity-${validRarity}` : '';
+        const effDmg = affInfo ? Math.round(w.dmg * safeMult) : w.dmg;
         const card = document.createElement('div');
-        card.className = `item-card ${equipped ? 'active-card' : owned ? 'unlocked' : ''}`;
+        card.className = `item-card ${equipped ? 'active-card' : owned ? 'unlocked' : ''} ${rarityCls}`;
         card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">${this._pxIconHtml(w.id, w.icon, 'px-icon')} ${w.name}</span><span class="badge-tag">攻 ${w.dmg}</span></div>
+          <div class="item-card-head">
+            <span class="item-card-title">${this._pxIconHtml(w.id, w.icon, 'px-icon')} ${w.name}</span>
+            <span class="badge-tag">攻 ${effDmg}${affInfo && safeMult > 1 ? ` (${safeMult.toFixed(2)}×)` : ''}</span>
+          </div>
           <div class="item-card-desc">${w.desc}</div>
+          ${affInfo ? `
+            <div class="reforge-affix-row">
+              <span class="rarity-pill" style="color:${rarColor};background:${rarBg}">${this._esc(rarName)} ${safeMult.toFixed(2)}×</span>
+              <span class="affix-pill" title="${this._esc(affInfo.affixDef?.desc || '')}">${affInfo.affixDef?.icon || '✨'} ${this._esc(affInfo.affixDef?.name || '灵纹')}</span>
+              <div style="width:100%;font-size:10px;color:var(--text-muted);line-height:1.35;">${this._esc(affInfo.affixDef?.desc || '')}</div>
+            </div>
+          ` : ''}
           ${!owned ? `<div class="cost-row">${this._costHtml(w.cost)}</div>` : ''}
         `;
         const btn = document.createElement('button');
         if (equipped) {
           btn.className = 'btn-secondary btn-sm'; btn.disabled = true; btn.textContent = '✓ 已装备';
         } else if (owned) {
-          btn.className = 'btn-primary btn-sm'; btn.textContent = '装备此神兵';
+          btn.className = 'btn-primary btn-sm'; btn.textContent = '⚔️ 装备';
           btn.addEventListener('click', () => { g.player.weapon = w.id; g.audio.play('click'); this.renderModal(); });
         } else if (locked) {
           btn.className = 'btn-secondary btn-sm'; btn.disabled = true;
@@ -1374,7 +1555,41 @@ export class UIManager {
             this.renderModal();
           });
         }
-        card.appendChild(btn);
+        if (owned && typeof Config.rollEquipmentAffix === 'function') {
+          const pair = document.createElement('div');
+          pair.className = 'equip-btn-pair';
+          const cost = Config.getReforgeCost?.(g, w.id) || { iron: 3, credits: 45 };
+          const rfBtn = document.createElement('button');
+          rfBtn.className = 'btn-reforge btn-sm';
+          rfBtn.textContent = '🔥 淬炼';
+          rfBtn.title = `灵火淬炼：消耗 精铁锭×${cost.iron} + 灵石币×${cost.credits} 随机重铸品质（凡/灵/仙/洪荒）与实战词条`;
+          rfBtn.addEventListener('click', () => {
+            const res = Config.rollEquipmentAffix(g, w.id);
+            if (res?.ok) {
+              g.syncBackpack?.();
+              this.renderModal();
+            }
+          });
+          pair.append(btn, rfBtn);
+          if ((g.inv?.void_pearl || 0) >= 1) {
+            const pearlBtn = document.createElement('button');
+            pearlBtn.className = 'btn-reforge btn-sm';
+            pearlBtn.style.cssText = 'flex:0 0 auto;border-color:#c084fc;';
+            pearlBtn.textContent = '🦪 保仙';
+            pearlBtn.title = `额外消耗 1 枚【沧海灵珠】+ ${cost.iron}铁/${cost.credits}币，必出仙品或洪荒品质！`;
+            pearlBtn.addEventListener('click', () => {
+              const res = Config.rollEquipmentAffix(g, w.id, null, { useVoidPearl: true });
+              if (res?.ok) {
+                g.syncBackpack?.();
+                this.renderModal();
+              }
+            });
+            pair.appendChild(pearlBtn);
+          }
+          card.appendChild(pair);
+        } else {
+          card.appendChild(btn);
+        }
         grid.appendChild(card);
       }
     } else if (tab === 'armors') {
@@ -1386,18 +1601,36 @@ export class UIManager {
         const owned = g.ownedEquip.includes(a.id);
         const equipped = (a.slot === 'armor' ? g.player.armor : g.player.relic) === a.id;
         const locked = a.reqTech && !g.hasTech(a.reqTech);
+        const affInfo = owned && typeof Config.getEquipAffixInfo === 'function'
+          ? Config.getEquipAffixInfo(g, a.id)
+          : null;
+        const safeMult = Number.isFinite(Number(affInfo?.bonusMult))
+          ? Number(affInfo.bonusMult)
+          : (Number.isFinite(Number(affInfo?.rarityDef?.mult)) ? Number(affInfo.rarityDef.mult) : 1);
+        const rarColor = affInfo?.rarityDef?.color || '#cbd5e1';
+        const rarBg = affInfo?.rarityDef?.bg || 'rgba(203,213,225,0.12)';
+        const rarName = affInfo?.rarityDef?.name || '凡品';
+        const validRarity = ['spirit', 'immortal', 'primordial'].includes(affInfo?.rarity) ? affInfo.rarity : '';
+        const rarityCls = validRarity ? `rarity-${validRarity}` : '';
         const card = document.createElement('div');
-        card.className = `item-card ${equipped ? 'active-card' : owned ? 'unlocked' : ''}`;
+        card.className = `item-card ${equipped ? 'active-card' : owned ? 'unlocked' : ''} ${rarityCls}`;
         card.innerHTML = `
           <div class="item-card-head"><span class="item-card-title">${this._pxIconHtml(a.id, a.icon, 'px-icon')} ${a.name}</span><span class="badge-tag">${a.slot === 'armor' ? `防${a.def} +${a.hpBonus}血` : '法宝饰品'}</span></div>
           <div class="item-card-desc">${a.desc}</div>
+          ${affInfo ? `
+            <div class="reforge-affix-row">
+              <span class="rarity-pill" style="color:${rarColor};background:${rarBg}">${this._esc(rarName)} ${safeMult.toFixed(2)}×</span>
+              <span class="affix-pill" title="${this._esc(affInfo.affixDef?.desc || '')}">${affInfo.affixDef?.icon || '✨'} ${this._esc(affInfo.affixDef?.name || '灵纹')}</span>
+              <div style="width:100%;font-size:10px;color:var(--text-muted);line-height:1.35;">${this._esc(affInfo.affixDef?.desc || '')}</div>
+            </div>
+          ` : ''}
           ${!owned ? `<div class="cost-row">${this._costHtml(a.cost)}</div>` : ''}
         `;
         const btn = document.createElement('button');
         if (equipped) {
           btn.className = 'btn-secondary btn-sm'; btn.disabled = true; btn.textContent = '✓ 已穿戴';
         } else if (owned) {
-          btn.className = 'btn-primary btn-sm'; btn.textContent = '穿戴';
+          btn.className = 'btn-primary btn-sm'; btn.textContent = '🛡️ 穿戴';
           btn.addEventListener('click', () => {
             if (a.slot === 'armor') g.player.armor = a.id; else g.player.relic = a.id;
             g.audio.play('click'); this.renderModal();
@@ -1418,12 +1651,46 @@ export class UIManager {
             this.renderModal();
           });
         }
-        card.appendChild(btn);
+        if (owned && typeof Config.rollEquipmentAffix === 'function') {
+          const pair = document.createElement('div');
+          pair.className = 'equip-btn-pair';
+          const cost = Config.getReforgeCost?.(g, a.id) || { iron: 3, credits: 45 };
+          const rfBtn = document.createElement('button');
+          rfBtn.className = 'btn-reforge btn-sm';
+          rfBtn.textContent = '🔥 淬炼';
+          rfBtn.title = `灵火淬炼：消耗 精铁锭×${cost.iron} + 灵石币×${cost.credits} 随机重铸品质（凡/灵/仙/洪荒）与护体词条`;
+          rfBtn.addEventListener('click', () => {
+            const res = Config.rollEquipmentAffix(g, a.id);
+            if (res?.ok) {
+              g.syncBackpack?.();
+              this.renderModal();
+            }
+          });
+          pair.append(btn, rfBtn);
+          if ((g.inv?.void_pearl || 0) >= 1) {
+            const pearlBtn = document.createElement('button');
+            pearlBtn.className = 'btn-reforge btn-sm';
+            pearlBtn.style.cssText = 'flex:0 0 auto;border-color:#c084fc;';
+            pearlBtn.textContent = '🦪 保仙';
+            pearlBtn.title = `额外消耗 1 枚【沧海灵珠】+ ${cost.iron}铁/${cost.credits}币，必出仙品或洪荒品质！`;
+            pearlBtn.addEventListener('click', () => {
+              const res = Config.rollEquipmentAffix(g, a.id, null, { useVoidPearl: true });
+              if (res?.ok) {
+                g.syncBackpack?.();
+                this.renderModal();
+              }
+            });
+            pair.appendChild(pearlBtn);
+          }
+          card.appendChild(pair);
+        } else {
+          card.appendChild(btn);
+        }
         grid.appendChild(card);
       }
     } else if (tab === 'bag') {
       const usable = Object.entries(ITEMS).filter(([id, def]) =>
-        (g.inv[id] || 0) >= 1 && (def.hunger || def.hp || def.qi || def.sanity || def.cult || def.cureBleed || def.cureInfect || def.cat === 'boss')
+        (g.inv[id] || 0) >= 1 && (def.hunger || def.hp || def.qi || def.sanity || def.cult || def.moodAll || def.cureBleed || def.cureInfect || def.cat === 'boss')
       );
       if (usable.length === 0) {
         bodyEl.innerHTML = '<p style="color:var(--text-muted)">暂无可直接服用的食物、丹药或召魔符。</p>';
@@ -1438,6 +1705,7 @@ export class UIManager {
         if (def.sanity) effs.push(`道心+${def.sanity}`);
         if (def.qi) effs.push(`灵气+${def.qi}`);
         if (def.cult) effs.push(`修为+${def.cult}`);
+        if (def.moodAll) effs.push(`全宗心情+${def.moodAll}`);
         if (def.cureBleed) effs.push('止血');
         if (def.cureInfect) effs.push('根治尸毒');
         if (def.cat === 'boss') effs.push('在附近召唤【青铜古煞王】');
@@ -1447,10 +1715,10 @@ export class UIManager {
         `;
         const btn = document.createElement('button');
         btn.className = def.cat === 'boss' ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
-        btn.textContent = def.cat === 'boss' ? '👹 祭出召唤魔主！' : '🍽️ 服用 / 使用';
+        btn.textContent = def.cat === 'boss' ? '👹 祭出召唤魔主！' : id === 'sky_lantern' ? '🏮 放飞祈福孔明灯' : '🍽️ 服用 / 使用';
         btn.addEventListener('click', () => {
           g.useConsumable(id);
-          if (def.cat === 'boss') this.closeModal(); else this.renderModal();
+          if (def.cat === 'boss' || id === 'sky_lantern') this.closeModal(); else this.renderModal();
         });
         card.appendChild(btn);
         grid.appendChild(card);
@@ -1916,6 +2184,17 @@ export class UIManager {
         const filledHearts = Math.floor(aff / 20);
         const heartsStr = '♥'.repeat(filledHearts) + '♡'.repeat(5 - filledHearts);
         const elderDef = d.elderTitle ? ELDER_TITLES?.[d.elderTitle] : null;
+        const deepTraits = typeof Strategy.ensureDiscipleTraits === 'function'
+          ? Strategy.ensureDiscipleTraits(d)
+          : [];
+        const traitHtml = Array.isArray(deepTraits) && deepTraits.length > 0
+          ? deepTraits.map((tr) => {
+              const obj = typeof tr === 'string' ? Strategy.DISCIPLE_TRAITS?.[tr] : tr;
+              if (!obj) return '';
+              const col = obj.color || '#fae6b8';
+              return `<span class="trait-chip" style="border-color:${col};color:${col}" title="${this._esc(obj.desc || '')}">${obj.icon || '✦'} ${this._esc(obj.name)}</span>`;
+            }).join('')
+          : '';
 
         card.innerHTML = `
           <div class="disciple-card-top">
@@ -1926,6 +2205,7 @@ export class UIManager {
                 ${elderDef ? `<span class="elder-badge" title="${this._esc(elderDef.desc)}">${elderDef.icon} ${this._esc(elderDef.name)}</span>` : `<span class="badge-tag">${this._esc(titleBadge)}</span>`}
               </div>
               <div class="item-card-desc">状态：${this._esc(d.state)} | ❤️ ${Math.ceil(d.hp)}/${d.maxHp} | 🍚 ${Math.ceil(d.hunger)}% | 😊 ${Math.ceil(d.mood)}</div>
+              ${traitHtml ? `<div class="trait-chips-row">${traitHtml}</div>` : ''}
             </div>
           </div>
           <div class="affinity-row">

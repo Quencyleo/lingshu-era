@@ -97,6 +97,33 @@ export class PixelRenderer {
     // v2.4 引导废墟目标缓存（低开销复用）
     this._cachedTutorialRuin = null;
     this._lastRuinScan = -10;
+
+    // v2.5 GOTY HD-2D 活态天象与庆典粒子池（白鹤 / 漂浮云影 / 水下锦鲤 / 孔明灯 / 烟花，零每帧分配）
+    this._clouds = Array.from({ length: 4 }, (_, i) => ({
+      wx: 0, wy: 0, rx: 72 + i * 18, ry: 34 + i * 8,
+      vx: 10 + i * 2.5, vy: 3.5 + i * 0.8, init: false,
+    }));
+    this._cranes = Array.from({ length: 2 }, (_, i) => ({
+      wx: 0, wy: 0, vx: i === 0 ? 44 : 38, vy: i === 0 ? -12 : 10,
+      count: i === 0 ? 4 : 3, phase: i * 2.7, cooldown: i * 9, active: false,
+    }));
+    this._waterKoi = Array.from({ length: 10 }, (_, i) => ({
+      wx: 0, wy: 0, ang: Math.random() * Math.PI * 2,
+      spd: 9 + (i % 4) * 3, turnT: 1 + Math.random() * 2,
+      phase: Math.random() * Math.PI * 2, gold: i % 3 === 0, init: false,
+    }));
+    this._koiAnchors = [];
+    this._lastKoiScan = -10;
+    this._festivalLanterns = Array.from({ length: 18 }, (_, i) => ({
+      x: Math.random() * 1600, y: 120 + Math.random() * 900,
+      vy: 14 + (i % 5) * 4, sway: Math.random() * Math.PI * 2,
+      sz: i % 3 === 0 ? 2 : 1, warm: i % 4 !== 0,
+    }));
+    this._fireworks = Array.from({ length: 4 }, () => ({
+      active: false, x: 0, y: 0, targetY: 0, vy: 0,
+      stage: 0, life: 0, maxLife: 1.1, col1: '#facc15', col2: '#fb7185', seed: 0,
+    }));
+    this._fireworkTimer = 1.2;
   }
 
   resize() {
@@ -225,6 +252,19 @@ export class PixelRenderer {
                 ctx.fillRect(px + 6 + posMod(tx * 11, 18), py + 18 - pyOff, 2, 2);
               }
             } else if (tile.ground === 'water' && !tile.isBridge) {
+              // 0) 水面稀疏青绿浮萍与微光波纹点
+              if (posMod(tx * 13 + ty * 7, 6) === 0) {
+                const lx = px + 6 + posMod(tx * 5 + ty * 11, 16);
+                const ly = py + 7 + posMod(tx * 9 + ty * 3, 15) + Math.round(Math.sin(elapsed * 2.2 + tx) * 0.8);
+                ctx.fillStyle = '#1f5e3b';
+                ctx.fillRect(lx, ly, 5, 3);
+                ctx.fillStyle = '#4ade80';
+                ctx.fillRect(lx + 1, ly, 3, 2);
+                if (posMod(tx + ty, 3) === 0) {
+                  ctx.fillStyle = '#fbcfe8'; // 偶尔点缀一星小荷花苞
+                  ctx.fillRect(lx + 2, ly - 1, 2, 1);
+                }
+              }
               // 1) 河岸灯火 / 篝火 / 弟子居 / 灵泉仙亭 水面粼粼倒影
               this._renderWaterReflection(ctx, game, world, tx, ty, px, py, elapsed, poweredOn);
               // 2) 雨天水面雨滴涟漪波纹
@@ -520,18 +560,39 @@ export class PixelRenderer {
               ctx.fillRect(px + 14, py + 6, 3, 3);
             }
           } else if (b.id === 'belt') {
-            const bSpr = this.sprites.buildings[`belt_${b.dir ?? 1}_${beltFrame4}`]
-              || this.sprites.buildings[`belt_${b.dir ?? 1}_${animFrame2}`];
+            const d = b.dir ?? 1;
+            const bSpr = this.sprites.buildings[`belt_${d}_${beltFrame4}`]
+              || this.sprites.buildings[`belt_${d}_${animFrame2}`];
             if (bSpr) ctx.drawImage(bSpr, px, py, TILE_SIZE, TILE_SIZE);
-            // 实时流动的 16×16 像素物品块 + 阴影
+            // 传送带边缘动态发光流动方向箭头（青玉微光，一眼辨识物流走向！）
+            const dxD = DIR_DX[d] || 0;
+            const dyD = DIR_DY[d] || 0;
+            const shift = posMod(Math.floor(elapsed * 18), 10);
+            ctx.fillStyle = poweredOn ? 'rgba(56, 249, 215, 0.72)' : 'rgba(250, 204, 21, 0.45)';
+            if (dxD !== 0) {
+              const ax = px + (dxD > 0 ? (4 + shift * 2) : (26 - shift * 2));
+              ctx.fillRect(ax, py + 4, 3, 2);
+              ctx.fillRect(ax, py + 26, 3, 2);
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(ax + (dxD > 0 ? 2 : 0), py + 4, 1, 2);
+              ctx.fillRect(ax + (dxD > 0 ? 2 : 0), py + 26, 1, 2);
+            } else {
+              const ay = py + (dyD > 0 ? (4 + shift * 2) : (26 - shift * 2));
+              ctx.fillRect(px + 4, ay, 2, 3);
+              ctx.fillRect(px + 26, ay, 2, 3);
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(px + 4, ay + (dyD > 0 ? 2 : 0), 2, 1);
+              ctx.fillRect(px + 26, ay + (dyD > 0 ? 2 : 0), 2, 1);
+            }
+            // 实时流动的真实 16×16 像素物品图标 + 阴影
             if (tile.beltItem) {
-              const d = b.dir ?? 1;
               const prog = tile.beltItem.progress - 0.5;
-              const ix = Math.floor(px + 16 + DIR_DX[d] * prog * TILE_SIZE - 8);
-              const iy = Math.floor(py + 16 + DIR_DY[d] * prog * TILE_SIZE - 8);
-              ctx.fillStyle = 'rgba(0,0,0,0.4)';
+              const ix = Math.floor(px + 16 + dxD * prog * TILE_SIZE - 8);
+              const iy = Math.floor(py + 16 + dyD * prog * TILE_SIZE - 8);
+              ctx.fillStyle = 'rgba(0,0,0,0.42)';
               ctx.fillRect(ix + 2, iy + 13, 12, 3);
-              const iSpr = this.sprites.items[tile.beltItem.item] || this.sprites.items.iron_ore;
+              const iSpr = (this.sprites.getItemSprite ? this.sprites.getItemSprite(tile.beltItem.item) : this.sprites.items[tile.beltItem.item])
+                || this.sprites.items.iron_ore;
               if (iSpr) ctx.drawImage(iSpr, ix, iy, 16, 16);
             }
           } else {
@@ -746,7 +807,7 @@ export class PixelRenderer {
               this._drawHpBar(ctx, px + 2, py - 6, 28, b.hp / b.maxHp, b.hostile ? '#ef4444' : '#38f9d7');
             }
 
-            // 收集光源
+            // 收集光源（含太初大殿与弟子居的暖色宫灯池光晕）
             if (bDef?.light) {
               const isLit = !bDef.powerUse || poweredOn;
               if (isLit) {
@@ -754,13 +815,27 @@ export class PixelRenderer {
                   x: px + 16,
                   y: py + 16,
                   r: bDef.light + (b.id === 'campfire' ? Math.sin(elapsed * 9) * 8 : 0),
-                  color: (b.id === 'campfire' || b.id === 'furnace') ? 'rgba(255,170,70,0.22)' : 'rgba(56,249,215,0.16)',
+                  color: (b.id === 'campfire' || b.id === 'furnace') ? 'rgba(255,170,70,0.24)'
+                    : (b.id === 'sect_palace' || b.id === 'bed_house') ? 'rgba(255,204,102,0.22)'
+                    : 'rgba(56,249,215,0.18)',
                 });
               }
+            } else if (b.id === 'sect_palace' || b.id === 'bed_house') {
+              lightSources.push({
+                x: px + 16,
+                y: py + 14,
+                r: b.id === 'sect_palace' ? 148 : 84,
+                color: 'rgba(255,200,96,0.22)',
+              });
             }
           }
         }
       }
+    }
+
+    // 1.35 水下红金锦鲤剪影（在桥梁与单位之下缓缓游曳，呼应垂钓灵泉！）
+    if (game.activeLayer === 'surface') {
+      this._renderUnderwaterKoi(ctx, world, minTx, maxTx, minTy, maxTy, elapsed, dt);
     }
 
     // 1.4 扫描已流式加载区域收集多格可走入现代废墟顶部跨屋霓虹招牌横幅（支持任意负坐标/无限外域！）
@@ -796,6 +871,11 @@ export class PixelRenderer {
       this._renderFootprints(ctx, game.footprints);
     }
 
+    // 1.68 Boss 地面攻击预警红圈 / 扇形吐息 / 雷光警戒线 (game.telegraphs，绘制在角色脚下清晰走位躲避！)
+    if (Array.isArray(game.telegraphs) && game.telegraphs.length > 0) {
+      this._renderTelegraphs(ctx, game.telegraphs, elapsed);
+    }
+
     // 1.7 主角疾风身法青金残影 (game.afterimages)
     if (Array.isArray(game.afterimages) && game.afterimages.length > 0) {
       this._renderAfterimages(ctx, game);
@@ -821,6 +901,11 @@ export class PixelRenderer {
         if (hd < bestHoverDist) { bestHoverDist = hd; hoveredDisciple = d; }
       }
       drawables.push({ y: d.y, kind: 'disciple', obj: d });
+      // 黄昏/黑夜门人手持微弱提灯火光，让夜色宗门生动温暖
+      const todNow = game.timeOfDay ?? 10;
+      if (game.activeLayer === 'surface' && (todNow >= 17.5 || todNow < 6.2)) {
+        lightSources.push({ x: d.x, y: d.y - 4, r: 52, color: 'rgba(255,196,105,0.16)' });
+      }
     }
     const discipleUiCtx = { livingDisciples, selectedCount: selectedDiscipleCount, hoveredDisciple };
     // 友方青云游商 NPC（若 game.merchants 存在）
@@ -879,9 +964,10 @@ export class PixelRenderer {
       this._renderLogisticsDrones(ctx, game, elapsed, lightSources);
     }
 
-    // 3.5 生机自然生态活景（春夏白日彩蝶翩跹 / 秋日漫天飘枫）与六大势力攻城主题氛围粒子
+    // 3.5 生机自然生态活景（春夏白日彩蝶翩跹 / 秋日漫天飘枫 / 晴日白鹤与漂浮云影）与六大势力攻城主题氛围粒子
     if (game.activeLayer === 'surface') {
       this._renderLivingNatureWorld(ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, dt);
+      this._renderSkyCranesAndClouds(ctx, game, minTx, maxTx, minTy, maxTy, elapsed, dt);
     } else if (game.activeLayer === 'siege' && world.siegeTheme) {
       this._renderSiegeThemeAmbient(ctx, world, minTx, maxTx, minTy, maxTy, elapsed, dt);
     }
@@ -1019,6 +1105,10 @@ export class PixelRenderer {
       const tod = game.timeOfDay ?? 10;
       if (tod >= 17.5 || tod < 6.0) {
         this._renderNightFireflies(ctx, game, world, minTx, maxTx, minTy, maxTy, cam, W, H, shakeX, shakeY, elapsed, dt);
+      }
+      // 5.3 四季佳节孔明灯与偶发彩色像素烟花（穿越夜色与霞光缓缓升空！）
+      if (game.festivalActive || (Array.isArray(game.skyLanterns) && game.skyLanterns.length > 0) || (game._festivalLanternBurst || 0) > 0) {
+        this._renderFestivalCelebration(ctx, game, cam, W, H, elapsed, dt);
       }
     }
 
@@ -2668,6 +2758,26 @@ export class PixelRenderer {
           ctx.fillRect(bx - 2, by - 2, 5, 1);
         }
         ctx.restore();
+      } else if (ef.type === 'firework') {
+        // 佳节世界空间绚丽像素烟花绽放 (strategy.js launchSkyLanterns)
+        const maxLife = ef.maxLife || 1.1;
+        const p = 1 - Math.max(0, Math.min(1, ef.life / maxLife));
+        const rad = 6 + p * 46;
+        const droop = p * p * 16;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - Math.pow(p, 1.5));
+        for (let k = 0; k < 12; k++) {
+          const a = (k * Math.PI * 2) / 12 + 0.2;
+          const fx = Math.floor(ef.x + Math.cos(a) * rad);
+          const fy = Math.floor(ef.y + Math.sin(a) * rad + droop);
+          ctx.fillStyle = k % 2 === 0 ? (ef.color || '#facc15') : '#fef08a';
+          ctx.fillRect(fx - 1, fy - 1, 3, 3);
+        }
+        if (p < 0.25) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(Math.floor(ef.x - 3), Math.floor(ef.y - 3), 6, 6);
+        }
+        ctx.restore();
       }
     }
 
@@ -2973,6 +3083,34 @@ export class PixelRenderer {
       ctx.save();
       ctx.imageSmoothingEnabled = true; // 仅光照遮罩平滑过渡，主体世界永远像素锐利
       ctx.drawImage(this.lightCanvas, 0, 0, W, H);
+
+      // HD-2D 暖色/青蓝灯火柔和光晕池（lighter 混合叠在黑夜暗幕之上，通透梦幻不发灰！）
+      if (darkness > 0.08 && lightSources.length > 0) {
+        ctx.globalCompositeOperation = 'lighter';
+        const poolBoost = Math.min(1, darkness / 0.65);
+        for (const ls of lightSources) {
+          const sx = (ls.x - cam.x) * cam.zoom + W / 2;
+          const sy = (ls.y - cam.y) * cam.zoom + H / 2;
+          const breath = 0.92 + 0.08 * Math.sin(elapsed * 3.8 + ls.x * 0.03 + ls.y * 0.02);
+          const sr = ls.r * cam.zoom * 0.82 * breath;
+          if (sx + sr < 0 || sx - sr > W || sy + sr < 0 || sy - sr > H) continue;
+          const cStr = ls.color || 'rgba(255,190,95,0.18)';
+          const m = cStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+          const rC = m ? m[1] : '255';
+          const gC = m ? m[2] : '192';
+          const bC = m ? m[3] : '96';
+          const baseA = m && m[4] ? Math.min(0.28, parseFloat(m[4]) * 1.05) : 0.16;
+          const a = baseA * poolBoost * breath;
+          const g = ctx.createRadialGradient(sx, sy, sr * 0.06, sx, sy, sr);
+          g.addColorStop(0, `rgba(${rC},${gC},${bC},${a.toFixed(3)})`);
+          g.addColorStop(0.5, `rgba(${rC},${gC},${bC},${(a * 0.42).toFixed(3)})`);
+          g.addColorStop(1, `rgba(${rC},${gC},${bC},0)`);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
       ctx.restore();
       ctx.imageSmoothingEnabled = false;
     }
@@ -3857,6 +3995,403 @@ export class PixelRenderer {
         ctx.globalAlpha = 0.45 + 0.4 * Math.sin(elapsed * 4 + pt.phase);
         ctx.fillStyle = i % 3 === 0 ? '#fb7185' : '#fde047';
         ctx.fillRect(Math.floor(pt.wx), Math.floor(pt.wy), pt.sz, pt.sz);
+      }
+    }
+    ctx.restore();
+  }
+
+  // ===== v2.5 水下缓慢游动的红金锦鲤剪影（呼应垂钓灵泉，严格限定在水域中游曳！）=====
+  _renderUnderwaterKoi(ctx, world, minTx, maxTx, minTy, maxTy, elapsed, dt) {
+    if (elapsed - this._lastKoiScan > 1.8 || this._koiAnchors.length === 0) {
+      this._lastKoiScan = elapsed;
+      this._koiAnchors.length = 0;
+      for (let ty = minTy; ty <= maxTy; ty += 2) {
+        for (let tx = minTx; tx <= maxTx; tx += 2) {
+          const t = fetchTile(world, tx, ty, false);
+          if (t && t.ground === 'water' && !t.isBridge) {
+            this._koiAnchors.push({ x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 });
+            if (this._koiAnchors.length >= 28) break;
+          }
+        }
+        if (this._koiAnchors.length >= 28) break;
+      }
+    }
+    if (this._koiAnchors.length === 0) return;
+
+    const viewMinX = minTx * TILE_SIZE - 48;
+    const viewMaxX = (maxTx + 1) * TILE_SIZE + 48;
+    const viewMinY = minTy * TILE_SIZE - 48;
+    const viewMaxY = (maxTy + 1) * TILE_SIZE + 48;
+
+    ctx.save();
+    for (let i = 0; i < this._waterKoi.length; i++) {
+      const k = this._waterKoi[i];
+      const curTile = k.init ? fetchTile(world, Math.floor(k.wx / TILE_SIZE), Math.floor(k.wy / TILE_SIZE), false) : null;
+      if (!k.init || !curTile || curTile.ground !== 'water' || k.wx < viewMinX || k.wx > viewMaxX || k.wy < viewMinY || k.wy > viewMaxY) {
+        const anc = this._koiAnchors[i % this._koiAnchors.length];
+        k.wx = anc.x + (Math.random() - 0.5) * 14;
+        k.wy = anc.y + (Math.random() - 0.5) * 14;
+        k.ang = Math.random() * Math.PI * 2;
+        k.init = true;
+      }
+
+      k.turnT -= dt;
+      if (k.turnT <= 0) {
+        k.turnT = 1.4 + Math.random() * 2.2;
+        k.ang += (Math.random() - 0.5) * 1.4;
+      }
+      const nx = k.wx + Math.cos(k.ang) * k.spd * dt;
+      const ny = k.wy + Math.sin(k.ang) * k.spd * dt;
+      const nextTile = fetchTile(world, Math.floor(nx / TILE_SIZE), Math.floor(ny / TILE_SIZE), false);
+      if (nextTile && nextTile.ground === 'water' && !nextTile.isBridge) {
+        k.wx = nx;
+        k.wy = ny;
+      } else {
+        k.ang += Math.PI * 0.8 + (Math.random() - 0.5) * 0.6;
+      }
+
+      ctx.save();
+      ctx.translate(Math.floor(k.wx), Math.floor(k.wy));
+      ctx.rotate(k.ang);
+      const wag = Math.round(Math.sin(elapsed * 7 + k.phase) * 1.2);
+      // 半透水下锦鲤暗影 + 红金身段 + 摆动尾鳍
+      ctx.globalAlpha = 0.58;
+      ctx.fillStyle = k.gold ? '#f59e0b' : '#dc2626';
+      ctx.fillRect(-3, -1, 6, 3);
+      ctx.fillStyle = k.gold ? '#fef08a' : '#fb923c';
+      ctx.fillRect(0, -1, 3, 2);
+      ctx.fillStyle = k.gold ? '#fde047' : '#f87171';
+      ctx.fillRect(-6, wag - 1, 3, 2);
+      // 偶尔激起一星浅青水面微光点
+      if (Math.sin(elapsed * 3.5 + k.phase) > 0.88) {
+        ctx.globalAlpha = 0.55;
+        ctx.fillStyle = '#bae6fd';
+        ctx.fillRect(3, -2, 2, 1);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // ===== v2.5 晴日飞翔白鹤（带地面斜影）与极淡半透明漂浮云影 =====
+  _renderSkyCranesAndClouds(ctx, game, minTx, maxTx, minTy, maxTy, elapsed, dt) {
+    const tod = game.timeOfDay ?? 10;
+    if (tod < 6.2 || tod > 18.2 || game.weather?.rain || game.weather?.snow) return;
+
+    const viewMinX = minTx * TILE_SIZE;
+    const viewMaxX = (maxTx + 1) * TILE_SIZE;
+    const viewMinY = minTy * TILE_SIZE;
+    const viewMaxY = (maxTy + 1) * TILE_SIZE;
+    const spanX = Math.max(256, viewMaxX - viewMinX);
+    const spanY = Math.max(256, viewMaxY - viewMinY);
+
+    ctx.save();
+    // 1) 极淡半透明漂浮云影（拉开俯视角大世界纵深感！）
+    ctx.fillStyle = 'rgba(10, 20, 32, 0.085)';
+    for (const cl of this._clouds) {
+      if (!cl.init || cl.wx < viewMinX - 240 || cl.wx > viewMaxX + 240 || cl.wy < viewMinY - 180 || cl.wy > viewMaxY + 180) {
+        cl.wx = viewMinX - 120 + Math.random() * (spanX + 160);
+        cl.wy = viewMinY + Math.random() * spanY;
+        cl.init = true;
+      }
+      cl.wx += cl.vx * dt;
+      cl.wy += cl.vy * dt;
+      const cx = Math.floor(cl.wx), cy = Math.floor(cl.wy);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, cl.rx, cl.ry, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + cl.rx * 0.45, cy - cl.ry * 0.25, cl.rx * 0.62, cl.ry * 0.72, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx - cl.rx * 0.42, cy + cl.ry * 0.18, cl.rx * 0.55, cl.ry * 0.65, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2) 偶尔掠过天际的振翅像素白鹤群（人字阵 + 地面淡淡斜影！）
+    for (const fl of this._cranes) {
+      if (!fl.active) {
+        fl.cooldown -= dt;
+        if (fl.cooldown <= 0) {
+          fl.active = true;
+          fl.wx = viewMinX - 70;
+          fl.wy = viewMinY + spanY * (0.2 + Math.random() * 0.55);
+          fl.vy = (Math.random() - 0.5) * 18;
+        }
+        continue;
+      }
+      fl.wx += fl.vx * dt;
+      fl.wy += fl.vy * dt;
+      if (fl.wx > viewMaxX + 140 || fl.wy < viewMinY - 120 || fl.wy > viewMaxY + 120) {
+        fl.active = false;
+        fl.cooldown = 10 + Math.random() * 14;
+        continue;
+      }
+
+      for (let j = 0; j < fl.count; j++) {
+        const bx = Math.floor(fl.wx - j * 18);
+        const by = Math.floor(fl.wy + (j === 0 ? 0 : (j % 2 === 1 ? -1 : 1) * Math.ceil(j / 2) * 13));
+        const flap = Math.sin(elapsed * 7.5 + fl.phase + j * 1.1);
+        const wingUp = flap > 0.15;
+        const wingDn = flap < -0.25;
+
+        // 地面淡斜影（偏移 +34, +46，极具高空飞行纵深感！）
+        ctx.fillStyle = 'rgba(8, 16, 24, 0.20)';
+        ctx.fillRect(bx + 32, by + 46, 7, 2);
+        ctx.fillRect(bx + 34, by + 44, 3, 6);
+
+        // 优雅白鹤像素本体（白羽 + 墨黑翼尖 + 朱红丹顶）
+        ctx.fillStyle = '#0c111a';
+        ctx.fillRect(bx - 5, by - 1, 12, 3);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(bx - 4, by, 10, 2);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(bx + 5, by, 1, 1); // 丹顶朱冠
+        // 振翅双翼
+        ctx.fillStyle = '#f8fafc';
+        if (wingUp) {
+          ctx.fillRect(bx - 2, by - 5, 4, 5);
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(bx - 3, by - 6, 3, 2); // 黑翼尖
+        } else if (wingDn) {
+          ctx.fillRect(bx - 2, by + 2, 4, 5);
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(bx - 3, by + 6, 3, 2);
+        } else {
+          ctx.fillRect(bx - 3, by - 2, 5, 6);
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(bx - 4, by - 3, 2, 2);
+          ctx.fillRect(bx - 4, by + 3, 2, 2);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  // ===== v2.5 Boss 攻击地面预警红圈 / 寒冰烈焰扇形 / 激光天雷警戒线 (game.telegraphs) =====
+  _renderTelegraphs(ctx, telegraphs, elapsed) {
+    ctx.save();
+    for (const tg of telegraphs) {
+      if (!tg) continue;
+      const total = Math.max(0.1, tg.maxTimer || tg.duration || tg.maxLife || 1.2);
+      const rem = Math.max(0, tg.timer ?? tg.life ?? 0);
+      const prog = Math.max(0, Math.min(1, 1 - rem / total));
+      const urgent = rem < 0.24;
+      const flash = urgent && (Math.floor(elapsed * 22) % 2 === 0);
+      const shape = tg.shape || tg.type || 'circle';
+      const isIce = tg.element === 'ice' || tg.color === '#38bdf8' || tg.color === '#7dd3fc';
+      const baseRgb = isIce ? '56, 189, 248' : '239, 68, 68';
+      const rimCol = flash ? '#ffffff' : (isIce ? '#7dd3fc' : '#facc15');
+      const outerCol = isIce ? '#0ea5e9' : '#ef4444';
+
+      if (shape === 'circle') {
+        const r = tg.radius || tg.range || 54;
+        ctx.fillStyle = `rgba(${baseRgb}, ${(0.14 + prog * 0.16).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        // 内部实时充能扩散环（涨满外圈瞬间引爆！）
+        ctx.fillStyle = `rgba(${baseRgb}, ${(0.18 + prog * 0.28).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, Math.max(4, r * prog), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = outerCol;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.lineDashOffset = -elapsed * 24;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = rimCol;
+        ctx.lineWidth = urgent ? 2.5 : 1.5;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, Math.max(4, r * prog), 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (shape === 'cone') {
+        const r = tg.range || tg.radius || 155;
+        const ang = tg.angle || 0;
+        const half = (tg.spread || tg.arc || 0.78) * 0.5;
+        ctx.fillStyle = `rgba(${baseRgb}, ${(0.14 + prog * 0.14).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(tg.x, tg.y);
+        ctx.arc(tg.x, tg.y, r, ang - half, ang + half);
+        ctx.closePath();
+        ctx.fill();
+        // 内部推进充能扇面
+        ctx.fillStyle = `rgba(${baseRgb}, ${(0.20 + prog * 0.28).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(tg.x, tg.y);
+        ctx.arc(tg.x, tg.y, Math.max(8, r * prog), ang - half, ang + half);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = rimCol;
+        ctx.lineWidth = urgent ? 2.5 : 1.8;
+        ctx.beginPath();
+        ctx.moveTo(tg.x, tg.y);
+        ctx.arc(tg.x, tg.y, r, ang - half, ang + half);
+        ctx.closePath();
+        ctx.stroke();
+      } else if (shape === 'line') {
+        const x1 = tg.x1 ?? tg.x ?? 0;
+        const y1 = tg.y1 ?? tg.y ?? 0;
+        const len = tg.length || tg.range || 240;
+        const ang = tg.angle !== undefined ? tg.angle : Math.atan2((tg.y2 ?? y1) - y1, (tg.x2 ?? x1 + len) - x1);
+        const x2 = tg.x2 ?? (x1 + Math.cos(ang) * len);
+        const y2 = tg.y2 ?? (y1 + Math.sin(ang) * len);
+        // 严格对齐 entities.js 判定半宽 (tg.width || 34) * 0.5，做到像素级所见即所得！
+        const halfW = (tg.width || 34) * 0.5;
+        const w = halfW * 2;
+        ctx.lineCap = 'butt';
+        ctx.strokeStyle = `rgba(${baseRgb}, ${(0.18 + prog * 0.18).toFixed(3)})`;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        // 左右精准边界线（标记精确半宽 halfW）
+        const nx = -Math.sin(ang) * halfW;
+        const ny = Math.cos(ang) * halfW;
+        ctx.strokeStyle = outerCol;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x1 + nx, y1 + ny);
+        ctx.lineTo(x2 + nx, y2 + ny);
+        ctx.moveTo(x1 - nx, y1 - ny);
+        ctx.lineTo(x2 - nx, y2 - ny);
+        ctx.stroke();
+        // 中心充能扩张警戒束（满载时恰等于完整判定宽 w）
+        ctx.strokeStyle = rimCol;
+        ctx.lineWidth = Math.max(2, w * prog);
+        ctx.globalAlpha = 0.55 + prog * 0.4;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.restore();
+  }
+
+  // ===== v2.5 四季佳节孔明灯与彩色像素烟花庆典（绘制在夜幕之上，暖橘璀璨！）=====
+  _renderFestivalCelebration(ctx, game, cam, W, H, elapsed, dt) {
+    if (game._festivalLanternBurst > 0) {
+      game._festivalLanternBurst = Math.max(0, game._festivalLanternBurst - dt);
+    }
+    ctx.save();
+    // 1) 缓缓升空的暖橘发光像素孔明灯
+    const drawLantern = (lx, ly, sz, warm, phase) => {
+      const ix = Math.floor(lx), iy = Math.floor(ly);
+      const glow = 0.72 + 0.28 * Math.sin(elapsed * 5.2 + phase);
+      const scale = sz || 1;
+      // 外层暖金柔光晕
+      ctx.globalAlpha = glow * 0.24;
+      ctx.fillStyle = warm ? '#f97316' : '#facc15';
+      ctx.fillRect(ix - 5 * scale, iy - 5 * scale, 16 * scale, 18 * scale);
+      // 孔明灯像素主体
+      ctx.globalAlpha = 0.94;
+      ctx.fillStyle = '#1c0c06';
+      ctx.fillRect(ix - 1, iy - 1, 6 * scale + 2, 8 * scale + 2);
+      ctx.fillStyle = warm ? '#dc2626' : '#ea580c';
+      ctx.fillRect(ix, iy, 6 * scale, 7 * scale);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(ix + 1, iy + 1, Math.max(2, 6 * scale - 2), Math.max(2, 7 * scale - 2));
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(ix + 2 * scale, iy + 3 * scale, 2 * scale, 3 * scale);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(ix + 2 * scale, iy + 4 * scale, Math.max(1, scale), Math.max(1, scale));
+      // 暖橘曳尾火星
+      ctx.globalAlpha = glow * 0.75;
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(ix + 2 * scale, iy + 8 * scale + (Math.floor(elapsed * 8 + phase) % 3), 2, 2);
+    };
+
+    for (const ln of this._festivalLanterns) {
+      ln.y -= ln.vy * dt;
+      ln.x += Math.sin(elapsed * 1.1 + ln.sway) * 14 * dt;
+      if (ln.y < -30) {
+        ln.y = H + 20 + Math.random() * 80;
+        ln.x = Math.random() * W;
+      }
+      if (ln.x < -20) ln.x = W + 15;
+      if (ln.x > W + 20) ln.x = -15;
+      drawLantern(ln.x, ln.y, ln.sz, ln.warm, ln.sway);
+    }
+
+    // 纯渲染外部 game.skyLanterns（物理位移与寿命由 strategy.js syncFestivalState 唯一负责，零双扣！）
+    if (Array.isArray(game.skyLanterns) && game.skyLanterns.length > 0) {
+      const zoom = cam?.zoom || 1.25;
+      for (let i = 0; i < game.skyLanterns.length; i++) {
+        const sl = game.skyLanterns[i];
+        if (!sl || (sl.life !== undefined && sl.life <= 0)) continue;
+        // 兼容世界坐标（strategy.js vy < 0）与屏幕坐标（portraits.js vy >= 0）
+        const isWorld = (sl.vy ?? 0) < 0;
+        const lx = isWorld ? ((sl.x - Math.floor(cam.x)) * zoom + Math.floor(W / 2)) : (sl.x ?? W * 0.5);
+        const ly = isWorld ? ((sl.y - Math.floor(cam.y)) * zoom + Math.floor(H / 2)) : (sl.y ?? H * 0.5);
+        if (lx < -32 || lx > W + 32 || ly < -32 || ly > H + 32) continue;
+        const sc = sl.size ? Math.max(1, Math.min(2, sl.size / 6)) : 1.4;
+        drawLantern(lx, ly, sc, true, i * 1.3);
+      }
+    }
+
+    // 2) 佳节夜空偶发绽放的彩色像素烟花（菊花星芒 + 重力垂落）
+    const fwCols = [
+      ['#facc15', '#f97316'], ['#fb7185', '#fef08a'],
+      ['#38f9d7', '#bae6fd'], ['#c084fc', '#fde047'],
+    ];
+    this._fireworkTimer -= dt;
+    if (this._fireworkTimer <= 0) {
+      this._fireworkTimer = 2.1 + Math.random() * 2.2;
+      const slot = this._fireworks.find(f => !f.active);
+      if (slot) {
+        const pal = fwCols[Math.floor(Math.random() * fwCols.length)];
+        slot.active = true;
+        slot.stage = 0;
+        slot.x = W * (0.16 + Math.random() * 0.68);
+        slot.y = H * 0.72;
+        slot.targetY = H * (0.14 + Math.random() * 0.24);
+        slot.vy = -260 - Math.random() * 80;
+        slot.life = 1.15;
+        slot.maxLife = 1.15;
+        slot.col1 = pal[0];
+        slot.col2 = pal[1];
+        slot.seed = Math.random() * 6.28;
+      }
+    }
+
+    for (const fw of this._fireworks) {
+      if (!fw.active) continue;
+      if (fw.stage === 0) {
+        fw.y += fw.vy * dt;
+        ctx.globalAlpha = 0.9;
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(Math.floor(fw.x - 1), Math.floor(fw.y), 3, 6);
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(Math.floor(fw.x), Math.floor(fw.y + 6), 2, 5);
+        if (fw.y <= fw.targetY) {
+          fw.stage = 1;
+          fw.life = fw.maxLife;
+        }
+      } else {
+        fw.life -= dt;
+        if (fw.life <= 0) { fw.active = false; continue; }
+        const p = 1 - fw.life / fw.maxLife;
+        const alpha = Math.max(0, 1 - Math.pow(p, 1.5));
+        const rad = 14 + p * 68;
+        const droop = p * p * 26;
+        ctx.globalAlpha = alpha;
+        for (let r = 0; r < 14; r++) {
+          const a = fw.seed + (r * Math.PI * 2) / 14;
+          const rx = Math.floor(fw.x + Math.cos(a) * rad);
+          const ry = Math.floor(fw.y + Math.sin(a) * rad + droop);
+          ctx.fillStyle = r % 2 === 0 ? fw.col1 : fw.col2;
+          ctx.fillRect(rx - 1, ry - 1, 3, 3);
+          // 拖尾星点
+          ctx.globalAlpha = alpha * 0.55;
+          ctx.fillRect(Math.floor(fw.x + Math.cos(a) * rad * 0.72), Math.floor(fw.y + Math.sin(a) * rad * 0.72 + droop * 0.7), 2, 2);
+          ctx.globalAlpha = alpha;
+        }
+        if (p < 0.25) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(Math.floor(fw.x - 4), Math.floor(fw.y - 4), 8, 8);
+        }
       }
     }
     ctx.restore();

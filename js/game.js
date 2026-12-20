@@ -3,12 +3,14 @@ import {
   TILE_SIZE, ITEMS, CROPS, BUILDINGS, EQUIPMENT, WEATHERS,
   INITIAL_SETTLEMENTS, BEAST_SPECIES, TUTORIAL_CHAPTERS
 } from './config.js';
+import * as Config from './config.js';
 import { PixelSpriteBank } from './sprites.js';
 import { SoundEngine } from './audio.js';
 import { PixelRenderer } from './renderer.js';
 import { createSurfaceWorld, createCavernWorld, createSiegeWorld, getBiomeName } from './world.js';
 import * as World from './world.js';
 import { updateFactory, getAssemblerRecipe, ASSEMBLER_RECIPES } from './factory.js';
+import * as Factory from './factory.js';
 import {
   createDisciple, createEnemy, spawnInitialEcosystem, updatePlayer,
   updateDisciples, updateBeasts, updateCombatAndEnemies, playerAttack,
@@ -21,6 +23,7 @@ import {
   ALL_UNLOCK_KEYS, isSystemUnlocked, getUnlockChapterForKey, evaluateTutorial,
   getCompanionBondDialogue, openCompanionBondDialogue
 } from './strategy.js';
+import * as Strategy from './strategy.js';
 import { ensureCosmicState, recordCosmicManualVictory } from './cosmos.js';
 import {
   startSpaceBattle, updateSpaceBattle, renderSpaceBattle,
@@ -54,6 +57,21 @@ class LingShuGame {
     this.factionUpgrades = {};
     this.dailyCommissions = null;
     this._escortContract = null;
+    this.equipAffixes = {};
+    this.festivalClaimed = {};
+    this.festivalWishClaimed = {};
+    this.festivalActive = null;
+    this.festivalBuff = null;
+    this.festivalBlessingDay = 0;
+    this.festivalReforgeLuck = 0;
+    this.sectChronicle = [];
+    this.skyLanterns = [];
+    this.telegraphs = [];
+    this.fishingMini = null;
+    this._fishingSpaceGuardUntil = 0;
+    this._lastSimLayer = 'surface';
+    this._lastWeatherAmbience = null;
+    this._lastAudioMood = null;
     this._lastAutoSaveDay = 1;
     this._saving = false;
     this.merchants = [];
@@ -265,13 +283,18 @@ class LingShuGame {
     if (!slot) return null;
     if (slot.type === 'weapon') {
       const w = EQUIPMENT.weapons[slot.id] || EQUIPMENT.weapons.wood_sword;
+      const affInfo = typeof Config.getEquipAffixInfo === 'function' ? Config.getEquipAffixInfo(this, slot.id) : null;
+      const safeMult = Number.isFinite(Number(affInfo?.bonusMult)) ? Number(affInfo.bonusMult) : (Number.isFinite(Number(affInfo?.rarityDef?.mult)) ? Number(affInfo.rarityDef.mult) : 1);
+      const effDmg = affInfo ? Math.round((w?.dmg || 10) * safeMult) : (w?.dmg || 10);
+      const rarName = affInfo?.rarityDef?.name || '凡品';
+      const affTag = affInfo ? ` · 〔${rarName}〕${affInfo.affixDef?.icon || ''}${affInfo.affixDef?.name || ''}` : '';
       return {
         iconKey: slot.id,
         icon: w?.icon || '⚔️',
         name: w?.name || '灵剑',
         shortName: (w?.name || '灵剑').slice(0, 4),
         count: null,
-        desc: w ? `主武器 · 攻击 ${w.dmg} · 射程 ${w.range}${w.ranged ? '（远程）' : '（近战）'}` : '随身武器',
+        desc: w ? `主武器 · 攻击 ${effDmg} · 射程 ${w.range}${w.ranged ? '（远程）' : '（近战）'}${affTag}` : '随身武器',
         kind: 'weapon',
       };
     }
@@ -628,6 +651,25 @@ class LingShuGame {
     this.factionUpgrades = {};
     this.dailyCommissions = null;
     this._escortContract = null;
+    this.equipAffixes = {};
+    this.festivalClaimed = {};
+    this.festivalWishClaimed = {};
+    this.festivalActive = null;
+    this.festivalBuff = null;
+    this.festivalBlessingDay = 0;
+    this.festivalReforgeLuck = 0;
+    this.sectChronicle = [];
+    this.skyLanterns = [];
+    this.telegraphs = [];
+    this.fishingMini = null;
+    this._fishingSpaceGuardUntil = 0;
+    this._lastSimLayer = 'surface';
+    this._forcedFestival = null;
+    this._announcedFestivalKey = null;
+    this._lastWeatherAmbience = null;
+    this._lastAudioMood = null;
+    document.getElementById('fishingMiniWidget')?.classList.add('hidden');
+    document.getElementById('festivalBanner')?.classList.add('hidden');
 
     // 渐进式新手引导 vs 自由沙盒全解锁模式
     this.tutorialDone = !guided;
@@ -867,8 +909,11 @@ class LingShuGame {
     }
     this._cancelTransientActions();
     this.afterimages = [];
+    this.telegraphs = [];
+    this.projectiles = [];
     this.player.seatedAtPalace = false;
     this.activeLayer = 'surface';
+    this._lastSimLayer = 'surface';
     const w = this.worlds.surface;
     const homeX = (w.spawnX ?? 44) * TILE_SIZE + 16;
     const homeY = (w.spawnY ?? 44) * TILE_SIZE + 16;
@@ -1099,10 +1144,13 @@ class LingShuGame {
     }
     this._cancelTransientActions();
     this.afterimages = [];
+    this.telegraphs = [];
+    this.projectiles = [];
     if (this.player) this.player.seatedAtPalace = false;
     if (this.activeLayer === 'surface') {
       this.surfacePos = { x: this.player.x, y: this.player.y };
       this.activeLayer = 'cavern';
+      this._lastSimLayer = 'cavern';
       const cw = this.worlds.cavern;
       this.player.x = cw.spawnX * TILE_SIZE + 16;
       this.player.y = cw.spawnY * TILE_SIZE + 16;
@@ -1111,6 +1159,7 @@ class LingShuGame {
       this.toast('⛏️ 已潜入【地脉幽邃矿洞】！这里遍布稀有灵矿与地脉傀儡，注意随身火光！', 'good');
     } else {
       this.activeLayer = 'surface';
+      this._lastSimLayer = 'surface';
       if (this.surfacePos) {
         this.player.x = this.surfacePos.x;
         this.player.y = this.surfacePos.y;
@@ -1129,6 +1178,18 @@ class LingShuGame {
       this.fishing.active = false;
       document.getElementById('fishingWidget')?.classList.add('hidden');
     }
+    if (this.fishingMini) {
+      if (this.fishingMini.active) {
+        this._fishingSpaceGuardUntil = performance.now() + 380;
+      }
+      this.fishingMini.active = false;
+      this.fishingMini.holding = false;
+      if (typeof Entities.setFishingHolding === 'function') {
+        Entities.setFishingHolding(this, false);
+      }
+      this.fishingMini = null;
+      document.getElementById('fishingMiniWidget')?.classList.add('hidden');
+    }
   }
 
   startSiege(settlement, scaleIndex) {
@@ -1137,6 +1198,8 @@ class LingShuGame {
     if (cosmicScale >= 2) {
       if (this.ui?.currentModal) this.ui.closeModal();
       this._cancelTransientActions();
+      this.telegraphs = [];
+      this.projectiles = [];
       startSpaceBattle(this, settlement, cosmicScale);
       return;
     }
@@ -1144,9 +1207,11 @@ class LingShuGame {
     this.preSiegePos = { x: this.player.x, y: this.player.y, layer: this.activeLayer };
     this.worlds.siege = createSiegeWorld(settlement);
     this.activeLayer = 'siege';
+    this._lastSimLayer = 'siege';
     this.controlMode = 'rpg';
     if (this.player) this.player.seatedAtPalace = false;
     this.buildSelection = null;
+    this.telegraphs = [];
     this.projectiles = [];
     this.afterimages = [];
 
@@ -1219,12 +1284,14 @@ class LingShuGame {
     this._cancelTransientActions();
     const st = this.worlds.siege?.settlement;
     this.activeLayer = this.preSiegePos?.layer || 'surface';
+    this._lastSimLayer = this.activeLayer;
     this.controlMode = 'rpg';
     const w = this.worlds.surface;
     this.player.x = this.preSiegePos?.x ?? (w.spawnX * TILE_SIZE);
     this.player.y = this.preSiegePos?.y ?? (w.spawnY * TILE_SIZE);
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
+    this.telegraphs = [];
     this.projectiles = [];
 
     for (const d of this.disciples) {
@@ -1273,12 +1340,32 @@ class LingShuGame {
       this.addLog('掌门祭出血煞召魔符，成功召唤上古Boss【青铜古煞王】！', 'warn');
       return;
     }
+    if (id === 'sky_lantern') {
+      if (typeof Strategy.useSkyLantern === 'function') {
+        Strategy.useSkyLantern(this);
+      } else {
+        if (def?.sanity) p.sanity = Math.min(100, p.sanity + def.sanity);
+        if (def?.qi) p.qi = Math.min(p.maxQi, p.qi + def.qi);
+        for (const d of this.disciples || []) {
+          if (d && d.hp > 0) d.mood = Math.min(100, (d.mood ?? 80) + (def?.moodAll || 10));
+        }
+        this.audio.play('firework');
+        this.spawnParticles(p.x, p.y - 16, '#fb923c', 16, { gravity: -35, vyBias: -60, size: 3 });
+        this.toast('🏮 放飞祈福孔明灯！全宗门心情与气运提升！', 'good');
+      }
+      return;
+    }
     const herbMult = p.daoSkills?.includes('herb_master') ? 1.35 : 1.0;
     if (def.hp) p.hp = Math.min(p.maxHp, p.hp + Math.round(def.hp * herbMult));
     if (def.hunger) p.hunger = Math.min(100, p.hunger + Math.round(def.hunger * herbMult));
     if (def.sanity) p.sanity = Math.min(100, p.sanity + Math.round(def.sanity * herbMult));
     if (def.qi) p.qi = Math.min(p.maxQi, p.qi + Math.round(def.qi * herbMult));
     if (def.cult) p.cult += Math.round(def.cult * herbMult);
+    if (def.moodAll) {
+      for (const d of this.disciples || []) {
+        if (d && d.hp > 0) d.mood = Math.min(100, (d.mood ?? 80) + def.moodAll);
+      }
+    }
     if (def.cureBleed) p.bleeding = 0;
     if (def.cureInfect) p.infected = 0;
     this.audio.play('harvest');
@@ -1286,8 +1373,14 @@ class LingShuGame {
     this.toast(`已使用【${def.name}】！`, 'good');
   }
 
-  // ===== 钓鱼小游戏 =====
+  // ===== 钓鱼小游戏（v2.5 竖排灵玉浮标收杆优先，向下兼容旧版横条） =====
   startFishing() {
+    if (typeof Entities.startFishingMinigame === 'function') {
+      if (this.fishingMini?.active) return;
+      Entities.startFishingMinigame(this);
+      this.ui?.updateFishingMini?.();
+      return;
+    }
     this.fishing = {
       active: true,
       pos: 0,
@@ -1338,6 +1431,21 @@ class LingShuGame {
         return;
       }
 
+      // v2.5 互动垂钓竖排收杆优先接管 Space / Esc
+      if (this.fishingMini?.active) {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          Entities.setFishingHolding?.(this, true);
+          return;
+        }
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          this._cancelTransientActions();
+          this.toast('🎣 已收回灵泉钓竿。');
+          return;
+        }
+      }
+
       if (this.fishing.active && e.code === 'Space') {
         e.preventDefault();
         this.attemptReelFish();
@@ -1375,7 +1483,11 @@ class LingShuGame {
       else if (e.code === 'KeyZ') this.setSquadOrder('follow');
       else if (e.code === 'KeyX') this.setSquadOrder('charge');
       else if (e.code === 'KeyC') this.setSquadOrder('hold');
-      else if (e.code === 'Space') { e.preventDefault(); this.setSpeed(this.speed === 0 ? 1 : 0); }
+      else if (e.code === 'Space') {
+        e.preventDefault();
+        if (e.repeat || performance.now() < (this._fishingSpaceGuardUntil || 0)) return;
+        this.setSpeed(this.speed === 0 ? 1 : 0);
+      }
       else if (e.code.startsWith('Digit')) {
         const raw = Number(e.code.replace('Digit', ''));
         if (raw >= 1 && raw <= 9) this.selectHotbar(raw - 1);
@@ -1383,11 +1495,17 @@ class LingShuGame {
       }
     });
 
-    window.addEventListener('keyup', (e) => { this.keys[e.code] = false; });
+    window.addEventListener('keyup', (e) => {
+      this.keys[e.code] = false;
+      if (this.fishingMini?.active && e.code === 'Space') {
+        Entities.setFishingHolding?.(this, false);
+      }
+    });
     window.addEventListener('blur', () => {
       this.keys = {};
       this.mouse.down = false;
       this.boxSelect = null;
+      if (this.fishingMini?.active) Entities.setFishingHolding?.(this, false);
       if (this.player) this.player.stealth = false;
     });
 
@@ -1478,6 +1596,11 @@ class LingShuGame {
       }
 
       if (e.button === 0) {
+        if (this.fishingMini?.active) {
+          this.mouse.down = true;
+          Entities.setFishingHolding?.(this, true);
+          return;
+        }
         this.mouse.down = true;
         if (this.buildSelection) {
           this._placeBuildingAtHover();
@@ -1491,6 +1614,9 @@ class LingShuGame {
 
     window.addEventListener('mouseup', (e) => {
       this.mouse.down = false;
+      if (this.fishingMini?.active) {
+        Entities.setFishingHolding?.(this, false);
+      }
       if (isSpaceBattleActive(this)) {
         const rect = this.canvas.getBoundingClientRect();
         handleSpaceBattleMouse(this, 'up', e.clientX - rect.left, e.clientY - rect.top, e.button);
@@ -1552,6 +1678,22 @@ class LingShuGame {
         this._markDirty(world, tile);
         this.audio.play('mine');
         this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#94a3b8', 6);
+      }
+      return;
+    }
+
+    if (typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__stamp__:')) {
+      const stampId = this.buildSelection.slice('__stamp__:'.length);
+      if (typeof Factory.placeFactoryStamp === 'function') {
+        const res = Factory.placeFactoryStamp(this, stampId, tx, ty);
+        if (res?.ok) {
+          this.syncBackpack?.();
+          evaluateTutorial(this);
+          this.buildSelection = null;
+          this.ui?.updateHud?.();
+        }
+      } else {
+        this.toast('产线模组蓝图系统正在就绪，请稍候！', 'warn');
       }
       return;
     }
@@ -1653,6 +1795,7 @@ class LingShuGame {
     }
     if (slot?.type === 'tool' && slot.id === 'tool_fish') {
       if (!this.requireUnlocked('tool_fish', '灵泉垂钓')) return;
+      if (this.fishingMini?.active) return;
       if (tile?.ground === 'water' && distTile < 130) {
         this.startFishing();
       } else {
@@ -2264,6 +2407,13 @@ class LingShuGame {
       factionUpgrades: this.factionUpgrades || {},
       dailyCommissions: this.dailyCommissions || null,
       escortContract: this._escortContract || null,
+      equipAffixes: this.equipAffixes || {},
+      festivalClaimed: this.festivalClaimed || {},
+      festivalWishClaimed: this.festivalWishClaimed || {},
+      festivalBuff: this.festivalBuff || null,
+      festivalBlessingDay: this.festivalBlessingDay || 0,
+      festivalReforgeLuck: this.festivalReforgeLuck || 0,
+      sectChronicle: Array.isArray(this.sectChronicle) ? this.sectChronicle.slice(-40) : [],
       ultimateVictory: !!this.ultimateVictory, eternalFreeEra: !!this.eternalFreeEra,
       ultimateQuest: this.ultimateQuest || null,
       tutorialDone: this.tutorialDone, tutorialStep: this.tutorialStep, unlockedSystems: this.unlockedSystems,
@@ -2468,6 +2618,25 @@ class LingShuGame {
     this.factionUpgrades = { ...(data.factionUpgrades || {}) };
     this.dailyCommissions = data.dailyCommissions || null;
     this._escortContract = data.escortContract || data._escortContract || null;
+    this.equipAffixes = { ...(data.equipAffixes || {}) };
+    this.festivalClaimed = (data.festivalClaimed && typeof data.festivalClaimed === 'object' && !Array.isArray(data.festivalClaimed))
+      ? { ...data.festivalClaimed } : {};
+    this.festivalWishClaimed = { ...(data.festivalWishClaimed || {}) };
+    this.festivalBuff = data.festivalBuff || null;
+    this.festivalBlessingDay = data.festivalBlessingDay || 0;
+    this.festivalReforgeLuck = data.festivalReforgeLuck || 0;
+    this.sectChronicle = Array.isArray(data.sectChronicle) ? [...data.sectChronicle] : [];
+    this.telegraphs = [];
+    this.fishingMini = null;
+    this._fishingSpaceGuardUntil = 0;
+    this._lastSimLayer = 'surface';
+    this.skyLanterns = [];
+    this._forcedFestival = null;
+    this._announcedFestivalKey = null;
+    this._lastWeatherAmbience = null;
+    this._lastAudioMood = null;
+    document.getElementById('fishingMiniWidget')?.classList.add('hidden');
+    this.festivalActive = typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(this) : null;
     this.disciples = data.disciples || [];
     this.beasts = data.beasts || [];
     const hydrate = (w, fallback) => (w ? (typeof World.hydrateWorld === 'function' ? World.hydrateWorld(w) : w) : fallback);
@@ -2533,6 +2702,10 @@ class LingShuGame {
     if (this.running) {
       // 360° 深空仙舟星舰大战全屏独占循环（跳过地面逻辑与地面渲染，保留成就与音频系统）
       if (isSpaceBattleActive(this)) {
+        if (this._lastWeatherAmbience && this._lastWeatherAmbience !== 'clear') {
+          this._lastWeatherAmbience = 'clear';
+          this.audio?.setWeatherAmbience?.('clear');
+        }
         this.elapsed += rawDt;
         if (this.canvas.width !== window.innerWidth || this.canvas.height !== window.innerHeight) {
           this.canvas.width = window.innerWidth;
@@ -2555,6 +2728,17 @@ class LingShuGame {
         this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
       }
 
+      // 跨层防御不变量：即使在暂停或调试瞬移切层时，也彻底清零预警/弹幕/垂钓残留
+      if (this._lastSimLayer && this._lastSimLayer !== this.activeLayer) {
+        this.telegraphs = [];
+        this.projectiles = [];
+        if (this.fishingMini) {
+          this.fishingMini = null;
+          document.getElementById('fishingMiniWidget')?.classList.add('hidden');
+        }
+      }
+      this._lastSimLayer = this.activeLayer;
+
       const simDt = (this.ui.currentModal || this.activeEvent || this.npcDialogueOpen || inHitstop) ? 0 : rawDt * this.speed;
       this.elapsed += rawDt;
 
@@ -2570,7 +2754,21 @@ class LingShuGame {
         if (this.keys['KeyD'] || this.keys['ArrowRight']) this.camera.x += panSpd;
       }
 
-      // 钓鱼游标更新
+      // 钓鱼小游戏更新（优先 v2.5 竖排浮标，兼容旧版横条；对话/弹窗/暂停期间暂停推进，收杆后 380ms 防 Space 误暂停）
+      const fishWasActive = !!this.fishingMini?.active;
+      if (fishWasActive) {
+        if (!this.ui.currentModal && !this.activeEvent && !this.npcDialogueOpen && this.speed > 0) {
+          if (typeof Entities.updateFishingMinigame === 'function') {
+            Entities.updateFishingMinigame(this, rawDt);
+          }
+        }
+        if (!this.fishingMini?.active) {
+          this._fishingSpaceGuardUntil = performance.now() + 380;
+        }
+        this.ui?.updateFishingMini?.();
+      } else if (this.ui?._fishingMiniVisible) {
+        this.ui.updateFishingMini();
+      }
       if (this.fishing.active) {
         this.fishing.pos += this.fishing.dir * rawDt * 125;
         if (this.fishing.pos >= 98) { this.fishing.pos = 98; this.fishing.dir = -1; }
@@ -2580,7 +2778,7 @@ class LingShuGame {
       }
 
       // 连续左键攻击或连铺传送带/神行青石砖
-      if (this.mouse.down && simDt > 0 && !this.ui.currentModal) {
+      if (this.mouse.down && simDt > 0 && !this.ui.currentModal && !this.fishingMini?.active) {
         if (this.buildSelection === 'belt' || this.buildSelection === 'stone_floor') this._placeBuildingAtHover();
         else if (!this.buildSelection && this.controlMode === 'rpg' && this.getActiveSlot()?.type === 'weapon') {
           playerAttack(this, this.mouse.worldX, this.mouse.worldY);
@@ -2684,7 +2882,15 @@ class LingShuGame {
       if (this.hudTick >= 0.16) {
         this.hudTick = 0;
         this.ui.updateHud();
-        // 动态语境自适应古风配乐切换（昼/夜/矿洞/战斗/攻城）
+        // 环境天气雨声/春雷分层音频同步（仅地表生效，入洞/攻城静音雨景）
+        if (typeof this.audio?.setWeatherAmbience === 'function') {
+          const ambId = this.activeLayer === 'surface' ? (this.weather?.id || 'clear') : 'clear';
+          if (this._lastWeatherAmbience !== ambId) {
+            this._lastWeatherAmbience = ambId;
+            this.audio.setWeatherAmbience(ambId);
+          }
+        }
+        // 动态语境自适应古风配乐切换（昼/夜/佳节/矿洞/战斗/攻城）
         if (typeof this.audio?.setMood === 'function') {
           let mood = 'day';
           if (this.activeLayer === 'siege') {
@@ -2696,6 +2902,7 @@ class LingShuGame {
             const hasCombat = curEn.some(e => e && e.hp > 0 && (e.isBoss || (e.aggro && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 340)));
             if (hasCombat) mood = 'combat';
             else if (this.activeLayer === 'cavern') mood = 'cavern';
+            else if (this.activeLayer === 'surface' && (Strategy.getActiveFestival?.(this) || this.festivalActive)) mood = 'festival';
             else if (this.timeOfDay < 6 || this.timeOfDay >= 19.5) mood = 'night';
           }
           if (this._lastAudioMood !== mood) {
