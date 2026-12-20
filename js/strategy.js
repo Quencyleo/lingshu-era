@@ -3,7 +3,7 @@ import {
   SEASONS, WEATHERS, CROPS, ITEMS, TECHS, ERAS, POLICIES,
   QUESTS, TUTORIAL_CHAPTERS, DAO_SKILLS, TILE_SIZE, BUILDINGS, BEAST_SPECIES, FACTIONS, ENEMY_TYPES
 } from './config.js';
-import { createDisciple, createEnemy, createBeast } from './entities.js';
+import { createDisciple, createEnemy, createBeast, createMerchant } from './entities.js';
 import * as WorldMod from './world.js';
 import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic, getCosmicRelicModifiers } from './cosmos.js';
 import { openNpcDialogue } from './portraits.js';
@@ -286,23 +286,25 @@ export function updateWorldTimeAndEconomy(game, dt) {
   const prevHour = game.timeOfDay;
   game.timeOfDay += dt * 0.25;
 
-  // 日落血月检测 (每4日夜间爆发一次血月魔尸潮)
+  // 日落血月检测 (每4日夜间爆发三波递进血月魔尸潮)
   const isBloodNightDay = game.day > 1 && game.day % 4 === 0;
-  if (isBloodNightDay && prevHour < 18 && game.timeOfDay >= 18) {
-    game.bloodMoonWarning = 30;
-    game.addLog('🩸 血月异象浮现！30秒后【白骨魔尸潮】将冲击宗门防线！', 'warn');
+  if (isBloodNightDay && prevHour < 18 && game.timeOfDay >= 18 && !game.bloodMoonWave?.active) {
+    game.bloodMoonWarning = 20;
+    game.addLog('🩸 血月异象浮现！20秒后【三波血月魔尸潮】将从四方轮番冲击宗门防线！', 'warn');
     game.toast('🩸 血月将至！快加固防线、启动炮塔或备好弹药！', 'warn');
   }
   if (game.bloodMoonWarning > 0) {
     game.bloodMoonWarning -= dt;
     if (game.bloodMoonWarning <= 0) {
       game.bloodMoonWarning = 0;
-      game.isBloodMoon = true;
-      game.weather = WEATHERS.find(w => w.id === 'blood');
-      spawnBloodMoonHorde(game);
+      startBloodMoonSiege(game);
     }
   }
-  if (game.isBloodMoon && game.timeOfDay >= 6 && game.timeOfDay < 18) {
+  // 三波预警血月守城主更新循环（10s 来袭方位倒计时 → 刷波 → 计数清场 → 三波凯旋战报）
+  updateBloodMoonWave(game, dt);
+
+  // 黎明退散（若三波守城仍在进行中则不强行打断，避免白天调试或加时激战被误清）
+  if (game.isBloodMoon && prevHour < 6 && game.timeOfDay >= 6 && !game.bloodMoonWave?.active) {
     game.isBloodMoon = false;
     game.weather = WEATHERS[0];
     game.addLog('☀️ 黎明破晓，血月退散，宗门成功熬过尸潮！', 'good');
@@ -315,6 +317,9 @@ export function updateWorldTimeAndEconomy(game, dt) {
     game.day += 1;
     onNewDay(game);
   }
+
+  // 实体行商车队 22:00 离场检测
+  updateVisitingCaravan(game);
 
   // 四季仙侠佳节状态同步与孔明灯漂浮动画更新
   syncFestivalState(game, dt);
@@ -604,6 +609,15 @@ function onNewDay(game) {
   }
   syncFestivalState(game, 0);
 
+  // 每 3~5 日造访宗门广场的实体行商车队
+  if (typeof game._nextCaravanDay !== 'number') {
+    game._nextCaravanDay = Math.max(3, (game.day || 1) + 2);
+  }
+  if (game.day >= game._nextCaravanDay && !game.isBloodMoon) {
+    try { spawnVisitingCaravan(game, false); } catch (_) {}
+    game._nextCaravanDay = game.day + 3 + Math.floor(Math.random() * 3);
+  }
+
   // 诸天星盟贸易条约：条约期内每日跨维贸易分红
   const treaty = game._cosmicTradeTreaty;
   if (treaty && treaty.daysLeft > 0) {
@@ -630,31 +644,324 @@ function onNewDay(game) {
   }
 }
 
-export function spawnBloodMoonHorde(game) {
-  const w = game.worlds.surface;
+// ======================================================================
+// 三波预警血月守城系统（每波 10s 来袭方位倒计时 + wave_horn + 递增战术魔军 + 凯旋战报）
+// ======================================================================
+const BLOOD_MOON_DIRS = [
+  { key: 'east',  name: '东方', angle: 0 },
+  { key: 'south', name: '南方', angle: Math.PI * 0.5 },
+  { key: 'west',  name: '西方', angle: Math.PI },
+  { key: 'north', name: '北方', angle: Math.PI * 1.5 },
+];
+
+function pickBloodMoonDir(prevKey = null) {
+  const pool = BLOOD_MOON_DIRS.filter(d => d.key !== prevKey);
+  return pool[Math.floor(Math.random() * pool.length)] || BLOOD_MOON_DIRS[0];
+}
+
+function getBloodMoonWaveUnitPool(wave, era) {
+  const has = (k) => !!ENEMY_TYPES[k];
+  if (wave <= 1) {
+    return ['zombie', 'zombie', 'runner_zombie'];
+  }
+  if (wave === 2) {
+    const p = ['runner_zombie', 'zombie', 'runner_zombie'];
+    if (has('shield_sentinel')) p.push('shield_sentinel');
+    if (has('qi_leech_priest')) p.push('qi_leech_priest');
+    if (has('shadow_splitter')) p.push('shadow_splitter');
+    else p.push('raider');
+    return p;
+  }
+  // 第 3 波：全战术精英总攻
+  const p = ['runner_zombie', 'runner_zombie'];
+  if (has('shield_sentinel')) p.push('shield_sentinel');
+  if (has('qi_leech_priest')) p.push('qi_leech_priest');
+  if (has('volatile_golem')) p.push('volatile_golem');
+  if (has('shadow_splitter')) p.push('shadow_splitter');
+  if (era >= 2 && has('cave_golem')) p.push('cave_golem');
+  if (p.length <= 2) p.push('raider', 'zombie');
+  return p;
+}
+
+const INVALID_SPAWN_GROUNDS = new Set(['water', 'lava_moat', 'poison_moat', 'void_space', 'ruin_wall']);
+
+function isValidLandSpawnTile(world, tx, ty) {
+  if (!world) return false;
+  const tile = typeof WorldMod.getTile === 'function'
+    ? WorldMod.getTile(world, tx, ty, true)
+    : ((tx >= 0 && ty >= 0 && tx < world.width && ty < world.height) ? world.tiles?.[ty]?.[tx] : null);
+  if (!tile) return false;
+  if (INVALID_SPAWN_GROUNDS.has(tile.ground)) return false;
+  if (tile.building) {
+    const def = BUILDINGS[tile.building.id];
+    if (def?.solid || def?.blocksHostileOnly || tile.building.id === 'brick_wall' || tile.building.id === 'fortress_gate') {
+      return false;
+    }
+  }
+  if (typeof WorldMod.isTileBlocked === 'function') {
+    try {
+      if (WorldMod.isTileBlocked(world, tx, ty, false, true)) return false;
+    } catch (_) {}
+  }
+  return true;
+}
+
+/** 血月刷怪与迷路回收通用陆地落点校验：最多尝试 12 次偏移，兜底出生点外围合法陆地 */
+function findSafeBloodMoonSpawn(world, cx, cy, baseAngle, baseDist = 420) {
+  const angleOffsets = [0, 0.14, -0.14, 0.28, -0.28, 0.44, -0.44, 0.65, -0.65, 0.95, -0.95, Math.PI];
+  const distSteps = [0, -48, 48, -96, 80, -140, 110, -180, -64, 64, -120, -160];
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const ang = baseAngle + angleOffsets[attempt];
+    const dist = Math.max(190, baseDist + distSteps[attempt]);
+    const rawX = cx + Math.cos(ang) * dist;
+    const rawY = cy + Math.sin(ang) * dist;
+    const pt = world?.isInfinite ? { x: rawX, y: rawY } : clampWorldCoord(world, rawX, rawY);
+    const tx = Math.floor(pt.x / TILE_SIZE);
+    const ty = Math.floor(pt.y / TILE_SIZE);
+    if (isValidLandSpawnTile(world, tx, ty)) {
+      return { x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 };
+    }
+  }
+  // 兜底：在出生点外围 6~18 格再到 1~5 格螺旋扫描首块合法陆地，绝不落水或卡墙
+  const sx = world?.spawnX ?? Math.floor(cx / TILE_SIZE);
+  const sy = world?.spawnY ?? Math.floor(cy / TILE_SIZE);
+  const radii = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 5, 4, 3, 2, 1];
+  for (const r of radii) {
+    for (let k = 0; k < 16; k++) {
+      const a = baseAngle + (k / 16) * Math.PI * 2;
+      const tx = sx + Math.round(Math.cos(a) * r);
+      const ty = sy + Math.round(Math.sin(a) * r);
+      if (isValidLandSpawnTile(world, tx, ty)) {
+        return { x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 };
+      }
+    }
+  }
+  return { x: sx * TILE_SIZE + 16, y: sy * TILE_SIZE + 16 };
+}
+
+function spawnSingleBloodMoonWave(game, bm) {
+  const w = game.worlds?.surface;
+  if (!w || !game.enemies?.surface) return 0;
   const cx = w.spawnX * TILE_SIZE + 16;
   const cy = w.spawnY * TILE_SIZE + 16;
-  let waveCount = Math.min(18, 5 + Math.floor(game.day * 0.9));
+  const baseCount = Math.min(18, 5 + Math.floor((game.day || 4) * 0.9));
+  const waveFactor = bm.wave === 1 ? 0.75 : (bm.wave === 2 ? 0.95 : 1.15);
+  let waveCount = Math.max(3, Math.round(baseCount * waveFactor));
+
   // 攻陷白骨尸煞坛【拔除血月灾源】：尸潮规模永久减半
   let purged = false;
   try {
     const fb = getOwnedFactionBonuses(game);
     if (fb.bloodMoonMult < 1) {
-      waveCount = Math.max(3, Math.round(waveCount * fb.bloodMoonMult));
+      waveCount = Math.max(2, Math.round(waveCount * fb.bloodMoonMult));
       purged = true;
     }
   } catch (_) {}
+
+  const pool = getBloodMoonWaveUnitPool(bm.wave, game.era || 0);
+  const scale = 1 + (game.era || 0) * 0.14 + (bm.wave - 1) * 0.12;
+  const tag = `bm_d${game.day || 1}_w${bm.wave}_${Math.floor(Math.random() * 1e5)}`;
+  bm.waveTag = tag;
+
   for (let i = 0; i < waveCount; i++) {
-    const ang = (i / waveCount) * Math.PI * 2 + Math.random() * 0.3;
-    const dist = 420 + Math.random() * 160;
-    const pt = clampWorldCoord(w, cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist);
-    const type = i % 3 === 0 ? 'runner_zombie' : 'zombie';
-    const en = createEnemy(type, pt.x, pt.y, 1 + game.era * 0.15);
+    const spread = ((i / Math.max(1, waveCount - 1)) - 0.5) * 0.72;
+    const ang = bm.dirAngle + spread + (Math.random() - 0.5) * 0.12;
+    const dist = 410 + Math.random() * 140;
+    const pt = findSafeBloodMoonSpawn(w, cx, cy, ang, dist);
+    const type = pool[i % pool.length];
+    const en = createEnemy(type, pt.x, pt.y, scale);
     en.aggro = true;
+    en._bloodMoonWaveTag = tag;
+    en._bloodWaveTag = tag;
     game.enemies.surface.push(en);
   }
-  game.audio?.play('warn');
-  game.addLog(`🩸 血月魔尸潮爆发！${waveCount} 只变异魔尸正从四面八方围攻宗门！${purged ? '（白骨尸煞坛已被拔除，尸潮规模减半）' : ''}`, 'warn');
+
+  bm.phase = 'fighting';
+  bm.prepTimer = 0;
+  bm.stragglerTimer = 0;
+  bm.spawnedCount = waveCount;
+  bm.remaining = waveCount;
+  bm.totalSpawned = (bm.totalSpawned || 0) + waveCount;
+
+  game.audio?.play?.('warn');
+  const note = purged ? '（白骨尸煞坛已拔除，规模减半）' : '';
+  game.toast?.(`🩸 【血月第 ${bm.wave}/${bm.totalWaves} 波】${waveCount} 只魔物自【${bm.dirName}】来袭！`, 'warn');
+  game.addLog?.(`🩸 血月魔尸潮第 ${bm.wave}/${bm.totalWaves} 波爆发！${waveCount} 只魔物正从【${bm.dirName}】围攻宗门！${note}`, 'warn');
+  return waveCount;
+}
+
+/** 启动三波预警血月守城（默认第 1 波 10s 来袭方位倒计时 + wave_horn；immediateFirstWave=true 则立即刷出第 1 波） */
+export function startBloodMoonSiege(game, { immediateFirstWave = false } = {}) {
+  if (!game) return null;
+  game.isBloodMoon = true;
+  game.bloodMoonWarning = 0;
+  const bloodWeather = WEATHERS.find(w => w.id === 'blood');
+  if (bloodWeather) game.weather = bloodWeather;
+
+  const dir = pickBloodMoonDir(null);
+  const bm = {
+    active: true,
+    wave: 1,
+    totalWaves: 3,
+    phase: 'prep',
+    dirKey: dir.key,
+    dirName: dir.name,
+    dirAngle: dir.angle,
+    prepTimer: immediateFirstWave ? 0 : 10,
+    waveTag: '',
+    spawnedCount: 0,
+    remaining: 0,
+    kills: 0,
+    totalSpawned: 0,
+    rewardsClaimed: false,
+    day: game.day || 4,
+  };
+  game.bloodMoonWave = bm;
+
+  try { game.audio?.play?.('wave_horn'); } catch (_) { game.audio?.play?.('warn'); }
+  if (immediateFirstWave) {
+    spawnSingleBloodMoonWave(game, bm);
+  } else {
+    game.toast?.(`📯 【血月第 1/3 波】${dir.name}尸潮来袭 · 10 秒倒计时！`, 'warn');
+    game.addLog?.(`📯 血月战号吹响！【第 1/3 波】${dir.name}尸潮将于 10 秒后抵近山门，快布防迎敌！`, 'warn');
+  }
+  return bm;
+}
+
+/** 每帧推进三波血月守城状态（倒计时 → 刷波 → 清场晋级 → 3/3 全歼凯旋战报） */
+export function updateBloodMoonWave(game, dt) {
+  const bm = game?.bloodMoonWave;
+  if (!bm || !bm.active || !(dt > 0)) return;
+
+  if (bm.phase === 'prep') {
+    bm.prepTimer = Math.max(0, (bm.prepTimer || 0) - dt);
+    if (bm.prepTimer <= 0) {
+      spawnSingleBloodMoonWave(game, bm);
+    }
+    return;
+  }
+
+  if (bm.phase === 'fighting') {
+    const aliveList = (game.enemies?.surface || []).filter(
+      e => e && (e._bloodMoonWaveTag === bm.waveTag || e._bloodWaveTag === bm.waveTag) && e.hp > 0
+    );
+    const alive = aliveList.length;
+    if (alive < bm.remaining) {
+      bm.kills += (bm.remaining - alive);
+      bm.remaining = alive;
+      bm.stragglerTimer = 0;
+    } else if (alive > bm.remaining) {
+      // 裂影魔魅分裂出继承 _bloodWaveTag 的子体时同步修正剩余计数，绝不漏算
+      bm.remaining = alive;
+    }
+
+    // 防迷路卡波回收：仅剩 ≤2 只怪且超过 35 秒未接近宗门外圈时，强制拉近至宗门外圈合法陆地并高亮方位
+    if (alive > 0 && alive <= 2) {
+      const w = game.worlds?.surface;
+      const cx = (w?.spawnX ?? 44) * TILE_SIZE + 16;
+      const cy = (w?.spawnY ?? 44) * TILE_SIZE + 16;
+      const farStragglers = aliveList.filter(e => Math.hypot((e.x || 0) - cx, (e.y || 0) - cy) > 280);
+      if (farStragglers.length > 0) {
+        bm.stragglerTimer = (bm.stragglerTimer || 0) + dt;
+        if (bm.stragglerTimer >= 35) {
+          bm.stragglerTimer = 0;
+          farStragglers.forEach((en, idx) => {
+            const pt = findSafeBloodMoonSpawn(w, cx, cy, bm.dirAngle + idx * 0.25, 255);
+            en.x = pt.x;
+            en.y = pt.y;
+            en.aggro = true;
+            game.effects?.push({ type: 'shockwave', x: pt.x, y: pt.y, radius: 56, color: '#ef4444', life: 0.75, maxLife: 0.75 });
+          });
+          game.toast?.(`🔦 迷途血月残敌已引力拉近至宗门【${bm.dirName}】外圈！`, 'warn');
+          game.addLog?.(`🔦 血月波次校验：${farStragglers.length} 只迷途残敌已被拉近至宗门【${bm.dirName}】外圈，速去清剿！`, 'warn');
+        }
+      } else {
+        bm.stragglerTimer = 0;
+      }
+    } else {
+      bm.stragglerTimer = 0;
+    }
+
+    if (alive === 0) {
+      if (bm.wave < bm.totalWaves) {
+        const prevWave = bm.wave;
+        bm.wave += 1;
+        const nextDir = pickBloodMoonDir(bm.dirKey);
+        bm.dirKey = nextDir.key;
+        bm.dirName = nextDir.name;
+        bm.dirAngle = nextDir.angle;
+        bm.phase = 'prep';
+        bm.prepTimer = 10;
+        try { game.audio?.play?.('wave_horn'); } catch (_) { game.audio?.play?.('warn'); }
+        game.toast?.(`📯 第 ${prevWave} 波全歼！【第 ${bm.wave}/${bm.totalWaves} 波】${nextDir.name}尸潮来袭 · 10 秒！`, 'warn');
+        game.addLog?.(`📯 血月第 ${prevWave} 波击退！战号再鸣，【第 ${bm.wave}/${bm.totalWaves} 波】将于 10 秒后自【${nextDir.name}】强攻！`, 'warn');
+      } else if (!bm.rewardsClaimed) {
+        // 3/3 全歼：血月守城凯旋战报！
+        bm.active = false;
+        bm.phase = 'victory';
+        bm.rewardsClaimed = true;
+        game.isBloodMoon = false;
+        game.weather = WEATHERS[0];
+
+        const era = game.era || 0;
+        const coreKey = ITEMS.realm_core ? 'realm_core' : (ITEMS.mech_core ? 'mech_core' : 'spirit_stone');
+        const coreAmt = coreKey === 'spirit_stone' ? 12 : 1;
+        const spiritAmt = 10 + era * 4;
+        const sciAmt = 55 + era * 20;
+        const credAmt = 120 + era * 45;
+        const repAmt = 25;
+
+        game.addItem?.(coreKey, coreAmt);
+        game.addItem?.('spirit_stone', spiritAmt);
+        game.addItem?.('science', sciAmt);
+        game.addItem?.('credits', credAmt);
+        if (!game.stats) game.stats = {};
+        game.stats.sectReputation = (game.stats.sectReputation || 0) + repAmt;
+        game.stats.bloodMoonClears = (game.stats.bloodMoonClears || 0) + 1;
+
+        addSectMemory(game, '血月三波守城大捷', 10, 2, 'blood_moon_triumph');
+        addSectChronicle(game, `全宗浴血击退三波血月魔尸潮（斩妖 ${bm.kills} 只），缴获秘境阵芯与海量灵石！`, 'battle');
+
+        try { game.audio?.play?.('achievement'); } catch (_) { game.audio?.play?.('gong'); }
+        const coreName = ITEMS[coreKey]?.name || '秘境阵芯';
+        const rewardSummary = `${coreName}×${coreAmt} · 纯化灵石×${spiritAmt} · 悟道科研 +${sciAmt} · 灵石币 +${credAmt} · 宗门声望 +${repAmt}`;
+        game.toast?.(`🏆 血月三波守城大捷！获 ${coreName}×${coreAmt}、+${spiritAmt}灵石、+${sciAmt}科研！`, 'good');
+        game.addLog?.(`🏆 【血月守城凯旋战报】全歼三波血月魔尸（共斩 ${bm.kills} 只）！已颁发战利品：${rewardSummary}！`, 'gold');
+
+        // 若无其他事件弹窗，弹出大气【血月守城凯旋战报】
+        if (!game.activeEvent && typeof game.ui?.showStoryEvent === 'function') {
+          const reportEv = {
+            id: `blood_moon_report_${game.day || 1}`,
+            badge: '血月凯旋战报',
+            title: '🩸 血月三波守城大捷！',
+            desc: `全宗众志成城，成功击退来自四方的全部 3 波血月魔尸潮，累计斩妖 ${bm.kills} 只！\n\n战利品已入库：${rewardSummary}。全宗门人心境大振（+10 心情 2 日）！`,
+            choices: [
+              {
+                label: '🏆 收兵庆功，归宗休整！（全员气血 +25%）',
+                run: (g) => {
+                  for (const d of g.disciples || []) {
+                    if (d && d.hp > 0) d.hp = Math.min(d.maxHp, d.hp + Math.round(d.maxHp * 0.25));
+                  }
+                },
+              },
+            ],
+          };
+          game.activeEvent = reportEv;
+          game.ui.showStoryEvent(reportEv);
+        }
+      }
+    }
+  }
+}
+
+// 兼容调用别名：devconsole 与外部模块可直接调用 startBloodMoonWaves(game) 触发 10s 方位倒计时首波
+export function startBloodMoonWaves(game, opts) {
+  return startBloodMoonSiege(game, opts);
+}
+
+// 兼容旧版调用入口：立即拉起三波血月守城并刷出第 1 波（第 2、3 波自动按 10s 方位预警推进）
+export function spawnBloodMoonHorde(game) {
+  return startBloodMoonSiege(game, { immediateFirstWave: true });
 }
 
 // 宗门科技演进与纪元晋升
@@ -972,9 +1279,13 @@ export function getDiscipleMoodThoughts(game, disciple) {
   if (lvl >= 10) push('level_high', '修为大成，道心通明', 6);
   else if (lvl >= 5) push('level_mid', '修为精进，道心渐稳', 3);
 
-  // 6. 宗门荣耀与产业
+  // 6. 宗门荣耀、风水气运与产业
   if (env.conquered >= 1) push('glory', '宗门威震九州', Math.min(8, 2 + env.conquered * 2));
   if (env.cosmicScale >= 1) push('cosmic_glory', '诸天征伐，与有荣焉', Math.min(10, 4 + env.cosmicScale * 2));
+  try {
+    const fs = calculateSectFengshui(game);
+    if (fs?.moodBonus) push('fengshui', `宗门风水·${fs.grade}(${fs.score}分)`, fs.moodBonus);
+  } catch (_) {}
   try {
     const rm = getCosmicRelicModifiers(game);
     if (rm?.moodBonus > 0) push('cosmic_relic', '诸天宇宙遗物庇佑', rm.moodBonus);
@@ -1092,6 +1403,425 @@ export function getSectChronicle(game) {
   if (!game) return [];
   if (!Array.isArray(game.sectChronicle)) game.sectChronicle = [];
   return game.sectChronicle;
+}
+
+// ======================================================================
+// 宗门风水美观度系统（扫描宗门大殿/出生点周边 14 格：自然灵气 + 建筑雅致 vs 工业噪音递减扣分）
+// ======================================================================
+function diminishingScore(count, unit, maxCap, linearCap = 4) {
+  if (!(count > 0)) return 0;
+  const eff = Math.min(count, linearCap) + Math.sqrt(Math.max(0, count - linearCap)) * 1.45;
+  return Math.min(maxCap, Math.round(eff * unit));
+}
+
+function getSurfaceTileSafe(world, tx, ty) {
+  if (!world) return null;
+  if (typeof WorldMod.getTile === 'function') {
+    return WorldMod.getTile(world, tx, ty, false);
+  }
+  if (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height) return null;
+  return world.tiles?.[ty]?.[tx] || null;
+}
+
+/**
+ * 计算宗门风水评分（1.5 秒缓存，支持无限区块世界）：
+ * 返回 { score (0..100), grade ('凶'|'平'|'吉'|'上吉'|'洞天福地'), color, moodBonus, caravanBonus, breakdown, tips, center }
+ */
+export function calculateSectFengshui(game, force = false) {
+  const now = Date.now();
+  if (!force && game?._fengshuiCache && now - game._fengshuiCache.at < 1500) {
+    return game._fengshuiCache.value;
+  }
+
+  const w = game?.worlds?.surface;
+  let cx = w?.spawnX ?? 44;
+  let cy = w?.spawnY ?? 44;
+
+  // 若已建【太初宗门大殿】，以大殿为宗门风水龙脉中心
+  if (w) {
+    let foundPalace = false;
+    forEachSurfaceTile(game, (t) => {
+      if (foundPalace || !t?.building || t.building.blueprint || t.building.hostile) return;
+      if (t.building.id === 'sect_palace' && typeof t.x === 'number' && typeof t.y === 'number') {
+        cx = t.x;
+        cy = t.y;
+        foundPalace = true;
+      }
+    });
+  }
+
+  const R = 14;
+  let waterTiles = 0;
+  let sprinklers = 0;
+  let greenery = 0;
+  let crops = 0;
+  let lights = 0;
+  let palace = 0;
+  let courtyard = 0;
+  let wonders = 0;
+  let heavyNoise = 0;
+  let blight = 0;
+
+  if (w) {
+    for (let dy = -R; dy <= R; dy++) {
+      for (let dx = -R; dx <= R; dx++) {
+        const t = getSurfaceTileSafe(w, cx + dx, cy + dy);
+        if (!t) continue;
+        const dist = Math.hypot(dx, dy);
+        if (t.ground === 'water') waterTiles++;
+        if (t.ground === 'cursed' || t.ground === 'ruin_wall') blight++;
+        if (t.crop) crops++;
+        const rKind = t.resource?.kind || t.resource?.type || t.resource?.id || '';
+        if (rKind && /bamboo|pine|tree|herb|berry|flower|shroom|peach|lotus/i.test(String(rKind))) {
+          greenery++;
+        }
+        const b = t.building;
+        if (!b || b.blueprint || b.hostile) continue;
+        switch (b.id) {
+          case 'sect_palace': palace++; break;
+          case 'wonder_taiji': wonders += 1.6; break;
+          case 'wonder_stargate': wonders += 1.2; break;
+          case 'campfire':
+          case 'spirit_lamp': lights++; break;
+          case 'sprinkler': sprinklers++; break;
+          case 'bed_house':
+          case 'academy':
+          case 'med_bed': courtyard += 1.4; break;
+          case 'stone_floor': courtyard += 0.25; break;
+          case 'drill':
+          case 'furnace':
+          case 'assembler':
+            // 仅紧邻生活核心 10 格内的重工业才产生明显噪音扣分（远置西侧矿区不受罚）
+            if (dist <= 10) heavyNoise += (b.id === 'assembler' ? 1.4 : 1.0);
+            break;
+          default: break;
+        }
+      }
+    }
+  }
+
+  const breakdown = [];
+  const addFactor = (id, label, delta) => {
+    const v = Math.round(delta);
+    if (v) breakdown.push({ id, label, delta: v });
+  };
+
+  const waterScore = diminishingScore(waterTiles, 1.4, 10, 4) + diminishingScore(sprinklers, 3.0, 6, 2);
+  const floraScore = diminishingScore(greenery + crops * 0.65, 1.8, 14, 5);
+  const lightScore = diminishingScore(lights, 2.6, 10, 3);
+  const palaceScore = palace > 0 ? 14 : 0;
+  const buildScore = diminishingScore(courtyard, 2.2, 14, 4);
+  const wonderScore = Math.min(22, Math.round(wonders * 10));
+  const noisePenalty = -diminishingScore(heavyNoise, 3.4, 22, 3);
+  const blightPenalty = -diminishingScore(blight, 1.0, 6, 2);
+
+  addFactor('water', '灵水环抱·灵泉润脉', waterScore);
+  addFactor('flora', '翠竹灵田·草木葱茏', floraScore);
+  addFactor('lights', '薪火灵灯·灯火长明', lightScore);
+  addFactor('palace', '太初宗门大殿镇脉', palaceScore);
+  addFactor('courtyard', '青瓦画檐·神行雅舍', buildScore);
+  addFactor('wonder', '镇宗奇观·天地道韵', wonderScore);
+  addFactor('noise', '重工噪音·烟尘紧邻', noisePenalty);
+  addFactor('blight', '荒煞残垣·未净煞气', blightPenalty);
+
+  const rawScore = 38 + waterScore + floraScore + lightScore + palaceScore + buildScore + wonderScore + noisePenalty + blightPenalty;
+  const score = clampNum(Math.round(rawScore), 0, 100);
+
+  let grade, color, moodBonus, caravanBonus;
+  if (score >= 85) {
+    grade = '洞天福地'; color = '#38f9d7'; moodBonus = 10; caravanBonus = 0.25;
+  } else if (score >= 70) {
+    grade = '上吉'; color = '#fbbf24'; moodBonus = 6; caravanBonus = 0.15;
+  } else if (score >= 52) {
+    grade = '吉'; color = '#86efac'; moodBonus = 3; caravanBonus = 0.08;
+  } else if (score >= 34) {
+    grade = '平'; color = '#cbd5e1'; moodBonus = 0; caravanBonus = 0;
+  } else {
+    grade = '凶'; color = '#f87171'; moodBonus = -5; caravanBonus = -0.05;
+  }
+
+  const tips = [];
+  if (palace === 0) tips.push('建造【太初宗门大殿】镇守龙脉（+14 风水）');
+  if (noisePenalty <= -6) tips.push('将钻机/熔炉/装配机移至距大殿 10 格外的工业区，可消除重工噪音扣分');
+  if (lightScore < 6) tips.push('在宗门广场添置【聚灵篝火】或【霓虹聚灵灯】提升夜色祥瑞');
+  if (floraScore < 8) tips.push('在广场旁保留翠竹林木或开辟灵田可聚自然灵气');
+  if (wonderScore === 0 && score < 85) tips.push('建造【奇观·太极聚灵塔】可大幅冲刺「洞天福地」评级');
+  if (tips.length === 0) tips.push('宗门山水相宜、气运鼎盛，门人心境与行商车队品质均获大幅加持！');
+
+  breakdown.sort((a, b) => b.delta - a.delta);
+  const value = {
+    score,
+    grade,
+    color,
+    moodBonus,
+    caravanBonus,
+    breakdown,
+    tips: tips.slice(0, 3),
+    center: { tx: cx, ty: cy },
+  };
+  if (game) {
+    game._fengshuiCache = { at: now, value };
+    game.sectFengshui = value;
+  }
+  return value;
+}
+
+// ======================================================================
+// 实体行商车队系统（每 3~5 日造访宗门广场，持续至当日 22:00；3 件限定稀珍 + 1 笔高价收购单）
+// ======================================================================
+const CARAVAN_THEMES = [
+  { name: '青云星海珍宝车队', leaderName: '青云特使·沈金宝', greeting: '贵宗风水气派不凡！这趟车队带来三件压箱底的稀罕宝贝，掌门速来挑挑！' },
+  { name: '墨家百工行商驼队', leaderName: '天工行商·鲁千机', greeting: '听说贵宗天工产线红火，我特意绕道送来秘境阵芯与稀缺功法卷轴！' },
+  { name: '昆仑丹药异珍车队', leaderName: '昆仑女商·苏璃', greeting: '刚从昆仑寒潭和秘境边缘收来一批奇珍，只在贵宗广场停驻到戌亥之交（22:00）！' },
+  { name: '诸天云游奇珍商队', leaderName: '星海游商·白玉堂', greeting: '千金易得、奇珍难求！顺道高价收购贵宗一批特产，绝不让您吃亏！' },
+];
+
+function removeCaravanEntity(game) {
+  if (!Array.isArray(game?.merchants)) return;
+  game.merchants = game.merchants.filter(m => !m?._isVisitingCaravan);
+}
+
+/** 召唤一支实体行商车队停驻宗门广场（force=true 可随时调试召唤） */
+export function spawnVisitingCaravan(game, force = false) {
+  if (!game) return null;
+  if (!force && game.visitingCaravan?.active && game.visitingCaravan.day === (game.day || 1)) {
+    return game.visitingCaravan;
+  }
+
+  const w = game.worlds?.surface;
+  const fs = calculateSectFengshui(game, true);
+  // 真实体现全档位风水奖惩：洞天福地 (+25%) 享 75 折 / 收购 +25%；凶级 (-5%) 商队加价 +5% / 收购折价 -5%
+  const rawBonus = typeof fs.caravanBonus === 'number' ? fs.caravanBonus : 0;
+  const discountFactor = clampNum(+(1 - rawBonus).toFixed(4), 0.72, 1.15);
+  const buybackBoost = clampNum(+(1 + rawBonus).toFixed(4), 0.85, 1.30);
+  const era = game.era || 0;
+  const day = game.day || 1;
+  const theme = CARAVAN_THEMES[(day + Math.floor(Math.random() * CARAVAN_THEMES.length)) % CARAVAN_THEMES.length];
+
+  const px = ((w?.spawnX ?? 44) + 3) * TILE_SIZE + 16;
+  const py = ((w?.spawnY ?? 44) + 2) * TILE_SIZE + 16;
+
+  // 槽位 0：稀缺修仙技能卷轴
+  const scrollPool = [
+    'scroll_fireball',
+    'scroll_sword_rain',
+    'scroll_heal_array',
+    ...(era >= 2 ? ['scroll_lightning'] : []),
+    ...(era >= 3 || fs.score >= 70 ? ['scroll_meteor'] : []),
+  ].filter(id => ITEMS[id]);
+  const sId = scrollPool[Math.floor(Math.random() * scrollPool.length)] || 'scroll_fireball';
+
+  // 槽位 1：秘境阵芯 / 沧海灵珠 / 机甲核 / 锦鲤灵龙
+  const rareCorePool = [
+    ...(ITEMS.realm_core ? ['realm_core', 'realm_core'] : []),
+    ...(ITEMS.void_pearl ? ['void_pearl'] : []),
+    ...(ITEMS.dragon_koi ? ['dragon_koi'] : []),
+    ...(era >= 2 && ITEMS.mech_core ? ['mech_core'] : []),
+    'spirit_stone',
+  ].filter(id => ITEMS[id]);
+  const cId = rareCorePool[Math.floor(Math.random() * rareCorePool.length)] || 'spirit_stone';
+
+  // 槽位 2：罕见高阶灵种或极品仙丹
+  const seedElixirPool = [
+    'seed_peach', 'seed_starflower', 'seed_quantumshroom', 'seed_bloodginseng',
+    'seed_icelotus', 'pill_foundation', 'peach_elixir', 'star_tea', 'festival_cake',
+  ].filter(id => ITEMS[id]);
+  const eId = seedElixirPool[Math.floor(Math.random() * seedElixirPool.length)] || 'seed_icelotus';
+
+  const makeOffer = (slotIdx, itemId, qty, tag, baseMult = 0.85) => {
+    const def = ITEMS[itemId] || { name: itemId, icon: '📦', price: 80, desc: '' };
+    const origPrice = Math.max(30, Math.round((def.price || 80) * qty * baseMult));
+    const price = Math.max(20, Math.round(origPrice * discountFactor));
+    return {
+      id: `caravan_offer_${slotIdx}`,
+      kind: 'buy',
+      itemId,
+      itemName: def.name,
+      icon: def.icon || '📦',
+      qty,
+      price,
+      origPrice,
+      stock: 1,
+      bought: false,
+      tag,
+      desc: def.desc || '行商车队限量稀珍。',
+    };
+  };
+
+  const coreQty = cId === 'spirit_stone' ? 8 : 1;
+  const thirdQty = eId.startsWith('seed_') ? 3 : 1;
+  const offers = [
+    makeOffer(0, sId, 1, '秘传功法', 0.82),
+    makeOffer(1, cId, coreQty, '镇队奇珍', 0.88),
+    makeOffer(2, eId, thirdQty, '稀世灵珍', 0.85),
+  ];
+
+  // 1 笔高价收购单（1.95× ~ 2.35× + 风水加成）
+  const buybackPool = [
+    { itemId: 'spirit_meal', qty: 3 },
+    { itemId: 'spirit_wine', qty: 2 },
+    { itemId: 'cyber_noodles', qty: 3 },
+    { itemId: 'iron', qty: 10 },
+    { itemId: 'copper', qty: 10 },
+    { itemId: 'war_gear', qty: 2 },
+    ...(era >= 2 ? [{ itemId: 'chip', qty: 3 }, { itemId: 'battery', qty: 3 }] : []),
+    ...(ITEMS.star_cake ? [{ itemId: 'star_cake', qty: 2 }] : []),
+  ].filter(x => ITEMS[x.itemId]);
+  const bbSpec = buybackPool[Math.floor(Math.random() * buybackPool.length)] || { itemId: 'rice', qty: 6 };
+  const bbDef = ITEMS[bbSpec.itemId];
+  const bbMult = +(1.95 + Math.random() * 0.40).toFixed(2);
+  const rewardCredits = Math.max(80, Math.round((bbDef.price || 25) * bbSpec.qty * bbMult * buybackBoost));
+  const buybackModPct = Math.round((buybackBoost - 1) * 100);
+  const buybackModLabel = buybackModPct > 0
+    ? `含风水【${fs.grade}】溢价 +${buybackModPct}%`
+    : (buybackModPct < 0 ? `受风水【${fs.grade}】折价 ${buybackModPct}%` : `风水【${fs.grade}】平价`);
+  const buyback = {
+    id: 'caravan_buyback',
+    kind: 'sell',
+    itemId: bbSpec.itemId,
+    itemName: bbDef.name,
+    icon: bbDef.icon || '📦',
+    qty: bbSpec.qty,
+    premiumMult: bbMult,
+    rewardCredits,
+    rewardScience: 18 + era * 8,
+    completed: false,
+    desc: `行商车队以 ${bbMult.toFixed(2)}× 高价收购 ${bbDef.name} ×${bbSpec.qty}（${buybackModLabel}）。`,
+  };
+
+  // 若强制召唤时已晚于 21:30，顺延停留至当日 24:00 方便玩家交易
+  const departHour = (force && (game.timeOfDay || 12) >= 21.5) ? 24 : 22;
+
+  game.visitingCaravan = {
+    id: `caravan_d${day}_${Math.floor(Math.random() * 1e5)}`,
+    active: true,
+    day,
+    departHour,
+    name: theme.name,
+    leaderName: theme.leaderName,
+    greeting: theme.greeting,
+    x: px,
+    y: py,
+    fengshuiScore: fs.score,
+    fengshuiGrade: fs.grade,
+    caravanBonus: rawBonus,
+    discountPct: Math.round((1 - discountFactor) * 100),
+    priceModPct: Math.round((discountFactor - 1) * 100),
+    buybackModPct,
+    offers,
+    buyback,
+  };
+
+  // 在宗门广场同步投放实体车队商旅 NPC
+  if (Array.isArray(game.merchants) && typeof createMerchant === 'function') {
+    removeCaravanEntity(game);
+    const m = createMerchant(px, py, `🐪 ${theme.leaderName}`);
+    m._isVisitingCaravan = true;
+    m.homeX = px;
+    m.homeY = py;
+    game.merchants.push(m);
+  }
+
+  game.audio?.play?.('coin');
+  addSectChronicle(game, `【${theme.name}】携 3 件稀珍与高价收购单造访宗门广场（风水评级：${fs.grade}）。`, 'trade');
+  game.toast?.(`🐪 【${theme.name}】造访宗门广场（停驻至 ${departHour}:00），携 3 件限定奇珍与高价收购单！`, 'good');
+  game.addLog?.(`🐪 实体行商车队：【${theme.name}】(${theme.leaderName}) 已抵达宗门广场，带来 ${offers.map(o => o.itemName).join('、')} 并高价收购 ${bbDef.name}！`, 'gold');
+  return game.visitingCaravan;
+}
+
+/** 获取当前在访行商车队（无则返回 null） */
+export function getVisitingCaravan(game) {
+  return game?.visitingCaravan?.active ? game.visitingCaravan : null;
+}
+
+/** 检测行商车队是否到点（22:00）启程离去 */
+export function updateVisitingCaravan(game) {
+  const c = game?.visitingCaravan;
+  if (!c || !c.active) return;
+  const departHour = c.departHour || 22;
+  const expired = (game.day > c.day) || (game.day === c.day && (game.timeOfDay || 0) >= departHour);
+  if (expired) {
+    c.active = false;
+    game.visitingCaravan = null;
+    removeCaravanEntity(game);
+    game.addLog?.(`🐪 【${c.name}】收起灯笼启程离去，数日后再携新奇珍造访！`, 'good');
+  }
+}
+
+/** 交付行商车队的高价收购单 */
+export function fulfillCaravanBuyback(game) {
+  const c = getVisitingCaravan(game);
+  if (!c || !c.buyback) {
+    const msg = '当前暂无在访行商车队。';
+    game?.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
+  const bb = c.buyback;
+  if (bb.completed) {
+    const msg = '本趟车队的高价收购单已交付完成！';
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
+  const have = Math.floor(game.inv?.[bb.itemId] || 0);
+  if (have < bb.qty) {
+    const msg = `交货不足：需要 ${bb.itemName} ×${bb.qty}（当前 ${have}）`;
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
+  game.inv[bb.itemId] -= bb.qty;
+  game.addItem?.('credits', bb.rewardCredits);
+  game.addItem?.('science', bb.rewardScience);
+  bb.completed = true;
+  if (!game.stats) game.stats = {};
+  game.stats.marketTrades = (game.stats.marketTrades || 0) + 1;
+  game.stats.sectReputation = (game.stats.sectReputation || 0) + 12;
+  game.audio?.play?.('coin');
+  const msg = `🐪 交付车队高价收购单【${bb.itemName}×${bb.qty}】：+${bb.rewardCredits} 灵币 · +${bb.rewardScience} 科研！`;
+  game.toast?.(msg, 'good');
+  game.addLog?.(msg, 'gold');
+  evaluateTutorial(game);
+  return { ok: true, buyback: bb, msg };
+}
+
+/** 购买在访行商车队的限定稀珍（若传入 buyback id 亦自动路由至交付收购单） */
+export function buyCaravanOffer(game, offerId) {
+  const c = getVisitingCaravan(game);
+  if (!c) {
+    const msg = '行商车队已启程离去，请待数日后再次造访！';
+    game?.toast?.(`🐪 ${msg}`, 'warn');
+    return { ok: false, msg };
+  }
+  if (c.buyback && offerId === c.buyback.id) {
+    return fulfillCaravanBuyback(game);
+  }
+  const offer = (c.offers || []).find(o => o.id === offerId);
+  if (!offer) {
+    const msg = '未找到该车队货品。';
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
+  if (offer.bought || offer.stock <= 0) {
+    const msg = `【${offer.itemName}】已售罄！`;
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
+  if ((game.inv?.credits || 0) < offer.price) {
+    const msg = `灵石币不足：需要 ${offer.price} 灵币（当前 ${Math.floor(game.inv?.credits || 0)}）`;
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
+  game.inv.credits -= offer.price;
+  game.addItem?.(offer.itemId, offer.qty);
+  offer.bought = true;
+  offer.stock = 0;
+  if (!game.stats) game.stats = {};
+  game.stats.marketTrades = (game.stats.marketTrades || 0) + 1;
+  game.audio?.play?.('coin');
+  const msg = `🐪 自【${c.name}】购得限定稀珍：${offer.icon} ${offer.itemName} ×${offer.qty}（花费 ${offer.price} 灵币）！`;
+  game.toast?.(msg, 'good');
+  game.addLog?.(msg, 'gold');
+  evaluateTutorial(game);
+  return { ok: true, offer, msg };
 }
 
 // ======================================================================

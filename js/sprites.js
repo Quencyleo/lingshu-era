@@ -145,6 +145,7 @@ export class PixelSpriteBank {
     this.units = {};
     this.items = {};
     this._itemDataUrls = {};
+    this._unitDataUrls = {};
     this._buildAll();
   }
 
@@ -166,6 +167,17 @@ export class PixelSpriteBank {
       : key === 'fish' ? 'tool_fish'
       : key;
     return this.items[alias] || this.items[key] || this.buildings[key] || this.props[key] || null;
+  }
+
+  // 返回角色/敌人/灵兽/Boss 像素 PNG DataURL（自动缓存，供万象录妖魔图鉴直接展示！）
+  getUnitDataUrl(key) {
+    if (!key) return null;
+    if (this._unitDataUrls[key]) return this._unitDataUrls[key];
+    const spr = this.units[key] || null;
+    if (!spr) return null;
+    const url = spr.toDataURL('image/png');
+    this._unitDataUrls[key] = url;
+    return url;
   }
 
   // 返回 16×16 道具/工具/武器像素 PNG DataURL（自动缓存，供 HUD 快捷栏与资源栏替换 Emoji！）
@@ -3364,6 +3376,118 @@ export class PixelSpriteBank {
       px(ctx, 14, 38, 8, 8, '#78350f');
       px(ctx, 26, 38, 8, 8, '#78350f');
     });
+
+    // 23) v2.6 四大行为型战术新敌人 (32×32 HD — 战场与妖魔图鉴高辨识度立绘！)
+    // 23a) 玄铜盾卫 (shield_sentinel — 重甲青铜角盔 + 弧面八卦金边玄铜巨盾 + 战矛)
+    this.units.shield_sentinel = makeOutlinedSprite(32, 32, '#120d07', (ctx) => {
+      // 右手斜举长柄青铜战矛
+      pxLine(ctx, 26, 3, 24, 28, '#92400e', 2);
+      px(ctx, 25, 1, 3, 5, '#cbd5e1');
+      px(ctx, 26, 1, 1, 4, '#ffffff');
+      // 威严青铜角盔与猩红缨饰
+      px(ctx, 15, 2, 4, 3, '#dc2626');
+      px(ctx, 12, 5, 10, 7, '#92400e');
+      px(ctx, 13, 6, 8, 4, '#d97706');
+      px(ctx, 11, 4, 2, 4, '#facc15'); // 左盔角
+      px(ctx, 21, 4, 2, 4, '#facc15'); // 右盔角
+      px(ctx, 14, 8, 6, 2, '#0f172a');
+      px(ctx, 15, 8, 2, 1, '#fef08a');
+      px(ctx, 18, 8, 2, 1, '#fef08a');
+      // 厚重玄铜甲躯与双靴
+      px(ctx, 12, 12, 12, 12, '#78350f');
+      px(ctx, 14, 13, 8, 9, '#b45309');
+      px(ctx, 14, 24, 4, 5, '#475569');
+      px(ctx, 19, 24, 4, 5, '#475569');
+      // 左侧巨型弧面鎏金青铜塔盾（标志性反弹盾！）
+      px(ctx, 3, 9, 13, 18, '#b45309');
+      px(ctx, 4, 10, 11, 16, '#d97706');
+      px(ctx, 3, 9, 13, 2, '#fef08a');
+      px(ctx, 3, 25, 13, 2, '#e9c46a');
+      px(ctx, 5, 12, 9, 12, '#78350f');
+      pxRing(ctx, 9, 18, 3.5, 4, 1.8, 2.2, '#38f9d7'); // 盾面反射青玉八卦阵
+      px(ctx, 9, 17, 2, 2, '#ffffff');
+    });
+
+    // 23b) 噬灵妖祭 (qi_leech_priest — 暗紫法袍鬼面祭司 + 浮空幽紫噬灵香炉)
+    this.units.qi_leech_priest = makeOutlinedSprite(32, 32, '#0c0518', (ctx) => {
+      // 暗紫道冠与苍白鬼面
+      px(ctx, 12, 3, 8, 4, '#581c87');
+      px(ctx, 15, 1, 2, 4, '#c084fc');
+      pxEllipse(ctx, 16, 10, 5, 4.5, '#e2e8f0');
+      px(ctx, 13, 9, 2, 2, '#a855f7'); // 幽紫灵目
+      px(ctx, 17, 9, 2, 2, '#a855f7');
+      px(ctx, 15, 7, 2, 2, '#38f9d7'); // 眉心噬灵符
+      // 凌空暗紫符箓广袖长袍（残破浮摆）
+      px(ctx, 7, 14, 18, 13, '#3b0764');
+      px(ctx, 10, 14, 12, 14, '#581c87');
+      px(ctx, 14, 15, 4, 12, '#7e22ce');
+      px(ctx, 15, 16, 2, 9, '#facc15'); // 中央倒悬金符带
+      px(ctx, 9, 27, 4, 3, '#4c1d95');
+      px(ctx, 15, 28, 3, 2, '#581c87');
+      px(ctx, 20, 27, 4, 3, '#4c1d95');
+      // 左侧浮空青铜噬灵香炉 + 幽紫吸灵烟缕
+      pxEllipse(ctx, 5, 17, 4, 3, '#b45309');
+      px(ctx, 3, 15, 5, 2, '#e9c46a');
+      px(ctx, 4, 13, 3, 2, '#a855f7');
+      px(ctx, 5, 9, 2, 4, '#c084fc');
+      px(ctx, 4, 7, 2, 2, '#38f9d7');
+    });
+
+    // 23c) 赤煞爆傀 (volatile_golem — 裂纹焦黑火山石傀儡 + 胸口炽烈不稳定熔核)
+    this.units.volatile_golem = makeOutlinedSprite(32, 32, '#180606', (ctx) => {
+      // 粗犷焦黑玄武岩首与灼红双眼
+      px(ctx, 11, 3, 10, 7, '#292524');
+      px(ctx, 12, 4, 8, 5, '#44403c');
+      px(ctx, 13, 6, 2, 2, '#facc15');
+      px(ctx, 17, 6, 2, 2, '#facc15');
+      px(ctx, 14, 2, 4, 2, '#ea580c'); // 头顶裂缝火苗
+      // 宽厚岩浆裂缝肩臂与炽热双拳
+      px(ctx, 3, 10, 7, 12, '#292524');
+      px(ctx, 4, 11, 5, 9, '#44403c');
+      px(ctx, 22, 10, 7, 12, '#292524');
+      px(ctx, 23, 11, 5, 9, '#44403c');
+      px(ctx, 4, 19, 5, 4, '#ea580c'); // 熔渣左拳
+      px(ctx, 23, 19, 5, 4, '#ea580c'); // 熔渣右拳
+      px(ctx, 5, 20, 3, 2, '#fde047');
+      px(ctx, 24, 20, 3, 2, '#fde047');
+      // 躯干玄武岩壳 + 巨型炽热熔岩不稳定核心
+      px(ctx, 9, 10, 14, 14, '#1c1917');
+      px(ctx, 10, 11, 12, 12, '#44403c');
+      px(ctx, 11, 12, 10, 2, '#dc2626'); // 岩浆裂纹
+      pxEllipse(ctx, 16, 17, 5, 4.5, '#dc2626');
+      pxEllipse(ctx, 16, 17, 3.8, 3.2, '#f97316');
+      pxEllipse(ctx, 16, 17, 2.2, 2, '#fef08a');
+      px(ctx, 15, 16, 2, 2, '#ffffff');
+      // 粗壮岩柱腿
+      px(ctx, 10, 24, 5, 6, '#292524');
+      px(ctx, 17, 24, 5, 6, '#292524');
+      px(ctx, 11, 26, 2, 2, '#f97316');
+      px(ctx, 19, 26, 2, 2, '#f97316');
+    });
+
+    // 23d) 裂影魔魅 (shadow_splitter — 双重幽影暗体 + 霓虹紫青双影刃)
+    this.units.shadow_splitter = makeOutlinedSprite(32, 32, '#070210', (ctx) => {
+      // 后侧重影残像（凸显分裂特质！）
+      pxEllipse(ctx, 21, 13, 5, 6, '#3b0764');
+      px(ctx, 20, 9, 3, 2, '#c084fc');
+      // 主体幽影刺客魔躯
+      pxEllipse(ctx, 14, 11, 6, 5.5, '#1e1035');
+      px(ctx, 11, 9, 3, 2, '#f43f5e'); // 猩红狭目
+      px(ctx, 15, 9, 3, 2, '#f43f5e');
+      px(ctx, 12, 9, 1, 1, '#ffffff');
+      px(ctx, 16, 9, 1, 1, '#ffffff');
+      // 飘逸暗紫虚空烟雾披风
+      px(ctx, 9, 15, 11, 11, '#0f0820');
+      px(ctx, 11, 16, 8, 9, '#4c1d95');
+      px(ctx, 13, 17, 4, 6, '#7e22ce');
+      px(ctx, 8, 25, 4, 4, '#3b0764');
+      px(ctx, 15, 26, 5, 4, '#581c87');
+      // 左手 / 右手 弯月霓虹双幽影刃
+      pxLine(ctx, 3, 10, 10, 22, '#a855f7', 2);
+      pxLine(ctx, 3, 10, 9, 20, '#38f9d7', 1);
+      pxLine(ctx, 28, 12, 21, 24, '#a855f7', 2);
+      pxLine(ctx, 28, 12, 22, 22, '#f0abfc', 1);
+    });
   }
 
   // =========================================================================
@@ -3974,6 +4098,16 @@ export class PixelSpriteBank {
       px(ctx, 7, 7, 2, 2, '#fef08a');
       px(ctx, 11, 3, 3, 2, '#22c55e');     // 桂花青叶
       px(ctx, 12, 4, 1, 1, '#fde047');     // 金桂花蕊
+    });
+    // 5) 秘境阵芯 (realm_core — 八角鎏金天枢外框 + 紫青星渊秘境晶核)
+    this.items.realm_core = mk('#12061e', (ctx) => {
+      pxRing(ctx, 8, 8, 6.2, 6.2, 4.2, 4.2, '#d97706');
+      pxRing(ctx, 8, 8, 5.5, 5.5, 4.5, 4.5, '#facc15');
+      pxEllipse(ctx, 8, 8, 4.4, 4.4, '#6d28d9');
+      pxEllipse(ctx, 8, 8, 3.0, 3.0, '#c084fc');
+      px(ctx, 7, 5, 2, 6, '#38f9d7');
+      px(ctx, 5, 7, 6, 2, '#38f9d7');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
     });
   }
 }

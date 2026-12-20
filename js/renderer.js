@@ -158,6 +158,10 @@ export class PixelRenderer {
     const windFrame4 = Math.floor(elapsed * 7) % 4;
     const powerRatio = game.power?.ratio ?? 1;
     const poweredOn = powerRatio >= 0.25;
+    const a11y = game.a11y || {};
+    this._a11y = a11y;
+    const lowFx = !!a11y.lowFx;
+    const reducedFlash = !!a11y.reducedFlash;
 
     ctx.fillStyle = world.isSpaceSiege ? '#060412' : '#090e16';
     ctx.fillRect(0, 0, W, H);
@@ -166,7 +170,7 @@ export class PixelRenderer {
     }
 
     ctx.save();
-    const shake = Math.max(0, game.screenShake || 0);
+    const shake = a11y.noScreenShake ? 0 : Math.max(0, game.screenShake || 0);
     const shakeX = shake > 0.05 ? Math.round((Math.random() - 0.5) * 2 * shake) : 0;
     const shakeY = shake > 0.05 ? Math.round((Math.random() - 0.5) * 2 * shake) : 0;
     ctx.translate(Math.floor(W / 2) + shakeX, Math.floor(H / 2) + shakeY);
@@ -252,8 +256,8 @@ export class PixelRenderer {
                 ctx.fillRect(px + 6 + posMod(tx * 11, 18), py + 18 - pyOff, 2, 2);
               }
             } else if (tile.ground === 'water' && !tile.isBridge) {
-              // 0) 水面稀疏青绿浮萍与微光波纹点
-              if (posMod(tx * 13 + ty * 7, 6) === 0) {
+              // 0) 水面稀疏青绿浮萍与微光波纹点（低特效模式跳过）
+              if (!lowFx && posMod(tx * 13 + ty * 7, 6) === 0) {
                 const lx = px + 6 + posMod(tx * 5 + ty * 11, 16);
                 const ly = py + 7 + posMod(tx * 9 + ty * 3, 15) + Math.round(Math.sin(elapsed * 2.2 + tx) * 0.8);
                 ctx.fillStyle = '#1f5e3b';
@@ -833,8 +837,8 @@ export class PixelRenderer {
       }
     }
 
-    // 1.35 水下红金锦鲤剪影（在桥梁与单位之下缓缓游曳，呼应垂钓灵泉！）
-    if (game.activeLayer === 'surface') {
+    // 1.35 水下红金锦鲤剪影（在桥梁与单位之下缓缓游曳，低特效模式关闭保极致帧率）
+    if (game.activeLayer === 'surface' && !lowFx) {
       this._renderUnderwaterKoi(ctx, world, minTx, maxTx, minTy, maxTy, elapsed, dt);
     }
 
@@ -908,7 +912,7 @@ export class PixelRenderer {
       }
     }
     const discipleUiCtx = { livingDisciples, selectedCount: selectedDiscipleCount, hoveredDisciple };
-    // 友方青云游商 NPC（若 game.merchants 存在）
+    // 友方青云游商 NPC 与到访实体行商车队（若 game.merchants / game.visitingCaravan 存在）
     if (Array.isArray(game.merchants)) {
       for (const m of game.merchants) {
         if (!m || (m.hp !== undefined && m.hp <= 0)) continue;
@@ -916,6 +920,14 @@ export class PixelRenderer {
         if (!m.layer && game.activeLayer !== 'surface') continue;
         drawables.push({ y: m.y, kind: 'merchant', obj: m });
         lightSources.push({ x: m.x, y: m.y - 6, r: 78, color: 'rgba(233,196,106,0.18)' });
+      }
+    }
+    if (game.activeLayer === 'surface' && game.visitingCaravan?.active && typeof game.visitingCaravan.x === 'number') {
+      const cv = game.visitingCaravan;
+      const dupM = Array.isArray(game.merchants) && game.merchants.some(m => m && Math.hypot(m.x - cv.x, m.y - cv.y) < 12);
+      if (!dupM) {
+        drawables.push({ y: cv.y, kind: 'merchant', obj: { x: cv.x, y: cv.y, name: cv.name || '🐪 行商车队' } });
+        lightSources.push({ x: cv.x, y: cv.y - 6, r: 92, color: 'rgba(250,204,21,0.22)' });
       }
     }
     // 山海灵兽
@@ -964,8 +976,8 @@ export class PixelRenderer {
       this._renderLogisticsDrones(ctx, game, elapsed, lightSources);
     }
 
-    // 3.5 生机自然生态活景（春夏白日彩蝶翩跹 / 秋日漫天飘枫 / 晴日白鹤与漂浮云影）与六大势力攻城主题氛围粒子
-    if (game.activeLayer === 'surface') {
+    // 3.5 生机自然生态活景（低特效模式跳过高密度氛围装饰，攻城主题粒子按 lowFx 减半）
+    if (game.activeLayer === 'surface' && !lowFx) {
       this._renderLivingNatureWorld(ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, dt);
       this._renderSkyCranesAndClouds(ctx, game, minTx, maxTx, minTy, maxTy, elapsed, dt);
     } else if (game.activeLayer === 'siege' && world.siegeTheme) {
@@ -1112,9 +1124,9 @@ export class PixelRenderer {
       }
     }
 
-    // 5.5 玩家受击红边血晕暗角 (game.damageVignette)
+    // 5.5 玩家受击红边血晕暗角 (game.damageVignette，尊重 reducedFlash 减弱闪光)
     if ((game.damageVignette || 0) > 0.01) {
-      this._renderDamageVignette(ctx, W, H, game.damageVignette);
+      this._renderDamageVignette(ctx, W, H, game.damageVignette * (reducedFlash ? 0.48 : 1));
     }
 
     // 5.8 黄金 180 秒搜刮废墟步骤：当未搜刮废墟在视野外时，在画布边缘绘制极简国风金色菱形方向指针
@@ -1406,9 +1418,12 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // ===== 精确剪影受击闪光叠加（复用 64×64 离屏缓存，零垃圾回收开销）=====
+  // ===== 精确剪影受击闪光叠加（复用 64×64 离屏缓存，尊重 game.a11y.reducedFlash 无障碍弱闪）=====
   _drawHitFlashSprite(ctx, spr, dx, dy, dw, dh, color = '#ffffff', alpha = 0.78) {
-    if (!spr || alpha <= 0.02) return;
+    const reduced = !!this._a11y?.reducedFlash;
+    const effAlpha = reduced ? alpha * 0.35 : alpha;
+    if (!spr || effAlpha <= 0.02) return;
+    const effColor = (reduced && (color === '#ffffff' || color === '#fff')) ? '#cbd5e1' : color;
     const sw = Math.min(64, spr.width);
     const sh = Math.min(64, spr.height);
     const fctx = this._fctx;
@@ -1417,12 +1432,12 @@ export class PixelRenderer {
     fctx.imageSmoothingEnabled = false;
     fctx.drawImage(spr, 0, 0, spr.width, spr.height, 0, 0, sw, sh);
     fctx.globalCompositeOperation = 'source-atop';
-    fctx.fillStyle = color;
+    fctx.fillStyle = effColor;
     fctx.fillRect(0, 0, sw, sh);
     fctx.globalCompositeOperation = 'source-over';
 
     ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.globalAlpha = Math.max(0, Math.min(1, effAlpha));
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this._flashCanvas, 0, 0, sw, sh, Math.floor(dx), Math.floor(dy), Math.floor(dw), Math.floor(dh));
     ctx.restore();
@@ -1505,6 +1520,49 @@ export class PixelRenderer {
       ctx.beginPath();
       ctx.arc(p.x, p.y + 8, 14 + rPulse * 1.5, 0, Math.PI * 2);
       ctx.stroke();
+    }
+
+    // v2.6 天工超频 (game.overclockTimer > 0) 跳动青金电弧光环！
+    if ((game.overclockTimer || 0) > 0) {
+      const rf = !!this._a11y?.reducedFlash;
+      const ocPulse = 0.5 + 0.5 * Math.sin(elapsed * (rf ? 4 : 12));
+      ctx.save();
+      ctx.strokeStyle = `rgba(56, 249, 215, ${(rf ? 0.45 : (0.58 + ocPulse * 0.38)).toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 2, 19 + ocPulse * 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(250, 204, 21, ${(rf ? 0.35 : (0.45 + ocPulse * 0.35)).toFixed(2)})`;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.lineDashOffset = -elapsed * 28;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y - 2, 23, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // 4 道环身跳动的青金天工电弧像素折线
+      const step = rf ? Math.floor(elapsed * 4) : Math.floor(elapsed * 16);
+      for (let k = 0; k < 4; k++) {
+        const a1 = (k * Math.PI) / 2 + step * 0.7;
+        const a2 = a1 + 0.65;
+        const r0 = 18;
+        const x1 = Math.floor(p.x + Math.cos(a1) * r0);
+        const y1 = Math.floor(p.y - 2 + Math.sin(a1) * r0 * 0.85);
+        const x2 = Math.floor(p.x + Math.cos(a2) * r0);
+        const y2 = Math.floor(p.y - 2 + Math.sin(a2) * r0 * 0.85);
+        const mx = Math.floor((x1 + x2) / 2 + ((k + step) % 2 === 0 ? 3 : -3));
+        const my = Math.floor((y1 + y2) / 2 + ((k + step) % 3 === 0 ? -3 : 3));
+        ctx.strokeStyle = k % 2 === 0 ? '#38f9d7' : '#facc15';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(mx, my);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(mx - 1, my - 1, 2, 2);
+      }
+      ctx.restore();
     }
 
     // 御剑术 / 量子诛仙剑：身周悬浮旋转飞剑阵（绘制在角色后侧半圈）
@@ -2056,9 +2114,11 @@ export class PixelRenderer {
     if (siegeTheme && en.typeId === 'boss_lord' && this.sprites.units[`boss_siege_${siegeTheme}`]) {
       spr = this.sprites.units[`boss_siege_${siegeTheme}`];
     }
-    const dw = isBoss ? 56 : 26;
-    const dh = isBoss ? 56 : 34;
-    const drawY = Math.floor(en.y - (isBoss ? 34 : 24));
+    const isTactical32 = !isBoss && spr && spr.width >= 32;
+    const isSplitMini = !!(en.isSplitChild || en.isMini || en.splitChild);
+    const dw = isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 26;
+    const dh = isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 34;
+    const drawY = Math.floor(en.y - (isBoss ? 34 : isSplitMini ? 16 : 24));
     const isPhase2 = isBoss && (en.enraged || en.phase >= 2 || en.hp <= en.maxHp * 0.5);
     const bob = Math.sin(elapsed * (isBoss ? 4.5 : 7) + en.x * 0.05) * (isBoss ? 2 : 1.2);
 
@@ -2137,22 +2197,120 @@ export class PixelRenderer {
       this._drawSiegeBossFrontFx(ctx, en, siegeTheme, drawY + bob, elapsed, isPhase2);
     }
 
-    // 灼烧火焰像素提示 / 减速冰霜提示
-    if (en.burnTimer > 0) {
+    // v2.6 战斗元素与战术状态视觉反馈（灼烧火苗 / 冰缓晶花 / 破甲裂纹 / 反射金盾光壁 / 妖祭护盾 / 爆傀红闪）
+    const isBurning = (en.burnTimer || 0) > 0;
+    const isSlowed = (en.slowTimer || 0) > 0;
+    const isShredded = (en.shredTimer || 0) > 0;
+    const isReflect = !!(en.shieldUp || (en.shieldReflectTimer || 0) > 0);
+    const hasShieldHp = (en.shieldHp || 0) > 0;
+
+    if (isBurning) {
       const f = Math.floor(elapsed * 10) % 2;
       ctx.fillStyle = '#f97316';
       ctx.fillRect(Math.floor(en.x - 6 + f * 3), Math.floor(drawY + 4), 4, 5);
       ctx.fillStyle = '#fde047';
       ctx.fillRect(Math.floor(en.x + 2 - f * 3), Math.floor(drawY + 6), 3, 4);
     }
-    if (en.slowTimer > 0) {
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.7)';
+    if (isSlowed) {
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.78)';
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(Math.floor(en.x - 10), Math.floor(en.y + 6), 20, 6);
+      ctx.strokeRect(Math.floor(en.x - 11), Math.floor(en.y + 5), 22, 6);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(Math.floor(en.x - 8), Math.floor(drawY + 10), 2, 2);
+      ctx.fillRect(Math.floor(en.x + 6), Math.floor(drawY + 14), 2, 2);
+    }
+    if (isShredded) {
+      // 破甲易伤：身侧脉动猩红鎏金裂纹线
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.floor(en.x - 6), Math.floor(drawY + dh * 0.45));
+      ctx.lineTo(Math.floor(en.x), Math.floor(drawY + dh * 0.56));
+      ctx.lineTo(Math.floor(en.x + 6), Math.floor(drawY + dh * 0.42));
+      ctx.stroke();
+    }
+    if (isReflect) {
+      // 玄铜盾卫举盾反射：沿 en.facing 真实 360° 朝向（兼容 en.vx 兜底）绘制青金弧形反射光壁，与碰撞弹反锥 1:1 对齐！
+      const rPulse = 0.5 + 0.5 * Math.sin(elapsed * 9);
+      const shieldAng = Number.isFinite(en.facing)
+        ? en.facing
+        : ((en.vx || 0) < -2 ? Math.PI : 0);
+      const sy = Math.floor(drawY + dh * 0.5);
+      const sx = Math.floor(en.x + Math.cos(shieldAng) * (dw * 0.54));
+      const syTip = Math.floor(sy + Math.sin(shieldAng) * (dw * 0.54));
+      ctx.save();
+      ctx.strokeStyle = `rgba(250, 204, 21, ${(0.72 + rPulse * 0.25).toFixed(2)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(en.x, sy, dw * 0.56, shieldAng - 0.95, shieldAng + 0.95);
+      ctx.stroke();
+      ctx.strokeStyle = '#38f9d7';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(en.x, sy, dw * 0.62, shieldAng - 0.82, shieldAng + 0.82);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(sx - 1, syTip - 1, 3, 3);
+      ctx.restore();
+    }
+    if (hasShieldHp) {
+      // 噬灵妖祭施加的幽紫青护盾光球
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.78)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(en.x, drawY + dh * 0.52, Math.max(dw, dh) * 0.54, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const golemFuse = en.explodeTimer ?? en.fuseTimer ?? en.detonateTimer ?? 0;
+    if (en.typeId === 'volatile_golem' && (golemFuse > 0 || en.primed || en.hp < en.maxHp * 0.3)) {
+      const vf = !this._a11y?.reducedFlash && (Math.floor(elapsed * 16) % 2 === 0);
+      ctx.strokeStyle = vf ? '#ffffff' : '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(en.x, drawY + dh * 0.5, 17, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
     const barW = isBoss ? 56 : 26;
     this._drawHpBar(ctx, en.x - barW / 2, drawY - 7, barW, en.hp / en.maxHp, isPhase2 ? '#facc15' : isBoss ? '#ff4d6d' : '#ef4444');
+    if (hasShieldHp) {
+      const sMax = Math.max(1, en.maxShieldHp || en.maxHp * 0.4);
+      ctx.fillStyle = '#38f9d7';
+      ctx.fillRect(Math.floor(en.x - barW / 2), Math.floor(drawY - 9), Math.max(2, Math.round(barW * Math.min(1, en.shieldHp / sMax))), 2);
+    }
+
+    // 头顶极简元素/战术状态小图标排（灼烧 / 冰缓 / 破甲 / 反射金盾）
+    if (isBurning || isSlowed || isShredded || isReflect) {
+      const icons = [];
+      if (isBurning) icons.push('burn');
+      if (isSlowed) icons.push('slow');
+      if (isShredded) icons.push('shred');
+      if (isReflect) icons.push('reflect');
+      const totalW = icons.length * 9 - 1;
+      let ix = Math.floor(en.x - totalW / 2);
+      const iy = Math.floor(drawY - (isBoss ? 25 : 17));
+      for (const ic of icons) {
+        ctx.fillStyle = '#090d14';
+        ctx.fillRect(ix, iy, 8, 8);
+        if (ic === 'burn') {
+          ctx.fillStyle = '#ea580c'; ctx.fillRect(ix + 1, iy + 2, 6, 5);
+          ctx.fillStyle = '#facc15'; ctx.fillRect(ix + 2, iy + 3, 4, 3);
+          ctx.fillStyle = '#ffffff'; ctx.fillRect(ix + 3, iy + 1, 2, 2);
+        } else if (ic === 'slow') {
+          ctx.fillStyle = '#0ea5e9'; ctx.fillRect(ix + 1, iy + 1, 6, 6);
+          ctx.fillStyle = '#e0f2fe'; ctx.fillRect(ix + 3, iy + 1, 2, 6); ctx.fillRect(ix + 1, iy + 3, 6, 2);
+        } else if (ic === 'shred') {
+          ctx.fillStyle = '#991b1b'; ctx.fillRect(ix + 1, iy + 1, 6, 6);
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(ix + 2, iy + 1, 2, 2); ctx.fillRect(ix + 3, iy + 3, 2, 2); ctx.fillRect(ix + 4, iy + 5, 2, 2);
+        } else if (ic === 'reflect') {
+          ctx.fillStyle = '#d97706'; ctx.fillRect(ix + 1, iy + 1, 6, 6);
+          ctx.fillStyle = '#fef08a'; ctx.fillRect(ix + 2, iy + 2, 4, 4);
+          ctx.fillStyle = '#38f9d7'; ctx.fillRect(ix + 3, iy + 3, 2, 2);
+        }
+        ix += 9;
+      }
+    }
     if (isBoss) {
       ctx.font = 'bold 11px Microsoft YaHei';
       ctx.textAlign = 'center';
@@ -3084,8 +3242,8 @@ export class PixelRenderer {
       ctx.imageSmoothingEnabled = true; // 仅光照遮罩平滑过渡，主体世界永远像素锐利
       ctx.drawImage(this.lightCanvas, 0, 0, W, H);
 
-      // HD-2D 暖色/青蓝灯火柔和光晕池（lighter 混合叠在黑夜暗幕之上，通透梦幻不发灰！）
-      if (darkness > 0.08 && lightSources.length > 0) {
+      // HD-2D 暖色/青蓝灯火柔和光晕池（lighter 混合叠在黑夜暗幕之上；低特效模式跳过保极致流畅！）
+      if (!this._a11y?.lowFx && darkness > 0.08 && lightSources.length > 0) {
         ctx.globalCompositeOperation = 'lighter';
         const poolBoost = Math.min(1, darkness / 0.65);
         for (const ls of lightSources) {
@@ -3115,11 +3273,13 @@ export class PixelRenderer {
       ctx.imageSmoothingEnabled = false;
     }
 
-    // 像素雨雪天气粒子
+    // 像素雨雪天气粒子（低特效模式步进减半，减弱闪光模式抑制雷暴强白闪）
     if (layer === 'surface' && game.weather && (game.weather.rain || game.weather.snow)) {
       const isSnow = !!game.weather.snow;
+      const dropStep = this._a11y?.lowFx ? 2 : 1;
       ctx.fillStyle = isSnow ? 'rgba(235,248,255,0.85)' : 'rgba(125,211,252,0.55)';
-      for (const d of this.weatherDrops) {
+      for (let i = 0; i < this.weatherDrops.length; i += dropStep) {
+        const d = this.weatherDrops[i];
         d.y += d.spd * dt * (isSnow ? 0.35 : 1.4);
         d.x += (isSnow ? Math.sin(elapsed + d.y * 0.02) * 28 : -75) * dt;
         if (d.y > H) { d.y = -8; d.x = Math.random() * W; }
@@ -3128,8 +3288,8 @@ export class PixelRenderer {
         ctx.fillRect(Math.floor(d.x), Math.floor(d.y), isSnow ? 3 : 2, isSnow ? 3 : 9);
       }
 
-      // 雨夜雷暴远空闪电脉冲（每 14–22 秒自然偶发双闪天雷 + 远天锯齿雷影）
-      if (!isSnow) {
+      // 雨夜雷暴远空闪电脉冲（reducedFlash 模式下关闭突兀白闪）
+      if (!isSnow && !this._a11y?.reducedFlash) {
         this._thunderTimer -= dt;
         if (this._thunderTimer <= 0) {
           this._thunderTimer = 14 + Math.random() * 8;
@@ -3677,7 +3837,8 @@ export class PixelRenderer {
     const viewMaxY = (maxTy + 1) * TILE_SIZE;
 
     ctx.save();
-    for (let i = 0; i < this._fireflies.length; i++) {
+    const ffStep = this._a11y?.lowFx ? 2 : 1;
+    for (let i = 0; i < this._fireflies.length; i += ffStep) {
       const ff = this._fireflies[i];
       if (!ff.init || ff.wx < viewMinX - 96 || ff.wx > viewMaxX + 96 || ff.wy < viewMinY - 96 || ff.wy > viewMaxY + 96) {
         if (this._fireflyAnchors.length > 0) {
@@ -3946,7 +4107,8 @@ export class PixelRenderer {
     const spanY = Math.max(128, viewMaxY - viewMinY);
 
     ctx.save();
-    for (let i = 0; i < this._siegeAmbient.length; i++) {
+    const ambStep = this._a11y?.lowFx ? 2 : 1;
+    for (let i = 0; i < this._siegeAmbient.length; i += ambStep) {
       const pt = this._siegeAmbient[i];
       if (!pt.init || pt.wx < viewMinX - 50 || pt.wx > viewMaxX + 50 || pt.wy < viewMinY - 50 || pt.wy > viewMaxY + 50) {
         pt.wx = viewMinX + Math.random() * spanX;
@@ -4173,7 +4335,7 @@ export class PixelRenderer {
       const rem = Math.max(0, tg.timer ?? tg.life ?? 0);
       const prog = Math.max(0, Math.min(1, 1 - rem / total));
       const urgent = rem < 0.24;
-      const flash = urgent && (Math.floor(elapsed * 22) % 2 === 0);
+      const flash = urgent && !this._a11y?.reducedFlash && (Math.floor(elapsed * 22) % 2 === 0);
       const shape = tg.shape || tg.type || 'circle';
       const isIce = tg.element === 'ice' || tg.color === '#38bdf8' || tg.color === '#7dd3fc';
       const baseRgb = isIce ? '56, 189, 248' : '239, 68, 68';
@@ -4303,7 +4465,9 @@ export class PixelRenderer {
       ctx.fillRect(ix + 2 * scale, iy + 8 * scale + (Math.floor(elapsed * 8 + phase) % 3), 2, 2);
     };
 
-    for (const ln of this._festivalLanterns) {
+    const lnStep = this._a11y?.lowFx ? 2 : 1;
+    for (let i = 0; i < this._festivalLanterns.length; i += lnStep) {
+      const ln = this._festivalLanterns[i];
       ln.y -= ln.vy * dt;
       ln.x += Math.sin(elapsed * 1.1 + ln.sway) * 14 * dt;
       if (ln.y < -30) {
@@ -4331,7 +4495,11 @@ export class PixelRenderer {
       }
     }
 
-    // 2) 佳节夜空偶发绽放的彩色像素烟花（菊花星芒 + 重力垂落）
+    // 2) 佳节夜空偶发绽放的彩色像素烟花（低特效/弱闪光模式下跳过频闪烟花）
+    if (this._a11y?.lowFx || this._a11y?.reducedFlash) {
+      ctx.restore();
+      return;
+    }
     const fwCols = [
       ['#facc15', '#f97316'], ['#fb7185', '#fef08a'],
       ['#38f9d7', '#bae6fd'], ['#c084fc', '#fde047'],

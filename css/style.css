@@ -4235,23 +4235,21 @@ button:active {
   }
 }
 
-/* ----- 成就弹窗 (.lsach-stack) 零遮挡避让规则 ----- */
-body.space-battle-active .lsach-stack,
-body:has(.sb-boss-wrap:not(.hidden)) .lsach-stack {
+/* ----- 成就弹窗 (.lsach-stack) 零遮挡避让规则（全部等权 (0,1,0)，按书写先后无冲突层叠） ----- */
+:where(body:has(#toastContainer .toast):not(:has(#modalBackdrop:not(.hidden))):not(:has(#eventModalBackdrop:not(.hidden))):not(:has(#hotkeyOverlay:not(.hidden))):not(:has(#festivalBanner:not(.hidden))):not(:has(#caravanBanner:not(.hidden))):not(.space-battle-active):not(.secret-realm-active)) .lsach-stack:where(:not(.boss-avoid):not(.boss-avoid-deep)) {
+  top: 64px !important;
+}
+
+:where(body.space-battle-active, body:has(.sb-boss-wrap:not(.hidden))) .lsach-stack {
   top: 146px !important;
 }
 
-body:has(#modalBackdrop:not(.hidden)) .lsach-stack,
-body:has(#eventModalBackdrop:not(.hidden)) .lsach-stack {
+:where(body:has(#modalBackdrop:not(.hidden)), body:has(#eventModalBackdrop:not(.hidden)), body:has(#hotkeyOverlay:not(.hidden))) .lsach-stack {
   top: auto !important;
   left: auto !important;
   right: 18px !important;
   bottom: 18px !important;
   transform: none !important;
-}
-
-body:has(#toastContainer .toast):not(:has(#modalBackdrop:not(.hidden))):not(:has(#eventModalBackdrop:not(.hidden))):not(.space-battle-active) .lsach-stack:not(.boss-avoid):not(.boss-avoid-deep) {
-  top: 64px !important;
 }
 
 /* ==========================================================================
@@ -4311,11 +4309,11 @@ body:has(#festivalBanner:not(.hidden)) #toastContainer:not(.boss-active):not(.mo
   top: 50px;
 }
 
-body:has(#festivalBanner:not(.hidden)) .lsach-stack:not(.boss-avoid):not(.boss-avoid-deep) {
+:where(body:has(#festivalBanner:not(.hidden))) .lsach-stack:where(:not(.boss-avoid):not(.boss-avoid-deep)) {
   top: 56px !important;
 }
 
-body:has(#festivalBanner:not(.hidden)):has(#toastContainer .toast) .lsach-stack {
+:where(body:has(#festivalBanner:not(.hidden)):has(#toastContainer .toast)) .lsach-stack {
   top: auto !important;
   left: auto !important;
   right: 18px !important;
@@ -4687,5 +4685,613 @@ body:has(#festivalBanner:not(.hidden)):has(#toastContainer .toast) .lsach-stack 
   }
   .ultimate-stage-row {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ==========================================================================
+   v2.6 Steam GOTY：程序化肉鸽秘境 · 批量制作与配装预设 · 妖魔图鉴 · 风水商队 · 无障碍与快捷键速查
+   ========================================================================== */
+
+/* ----- 程序化秘境独占模式：隐藏地表 HUD，把 100% 视野交还秘境引擎 ----- */
+body.secret-realm-active #topLeftHud,
+body.secret-realm-active #topRightHud,
+body.secret-realm-active #vitalBars,
+body.secret-realm-active #bottomHud,
+body.secret-realm-active #festivalBanner,
+body.secret-realm-active #caravanBanner,
+body.secret-realm-active #fishingMiniWidget,
+body.secret-realm-active #fishingWidget {
+  display: none !important;
+}
+
+/* ----- 右上角超轻量快捷入口条（天工超频 / 秘境） ----- */
+.quick-action-strip {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.quick-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  height: 24px;
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1.5px solid var(--border-bronze);
+  background: linear-gradient(180deg, rgba(35, 27, 20, 0.92), rgba(18, 13, 10, 0.95));
+  color: #f6e7c8;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.quick-pill-btn.overclock {
+  border-color: rgba(56, 249, 215, 0.7);
+  color: #b7fff0;
+}
+
+.quick-pill-btn.overclock.active {
+  background: linear-gradient(180deg, rgba(14, 116, 144, 0.95), rgba(17, 68, 74, 0.96));
+  border-color: #fde047;
+  color: #fef08a;
+  box-shadow: 0 0 12px rgba(56, 249, 215, 0.6);
+}
+
+.quick-pill-btn.overclock.on-cd {
+  opacity: 0.6;
+  border-color: rgba(148, 163, 184, 0.45);
+  color: #cbd5e1;
+}
+
+.quick-pill-btn.realm {
+  border-color: rgba(192, 132, 252, 0.72);
+  color: #e9d5ff;
+}
+
+.quick-pill-btn:hover {
+  filter: brightness(1.14);
+  border-color: var(--gold);
+}
+
+/* ----- 实体行商车队顶部精巧提示条 + 零叠压避让 ----- */
+.caravan-banner {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 14px;
+  background: linear-gradient(180deg, rgba(22, 76, 68, 0.94), rgba(12, 44, 40, 0.96));
+  border: 2px solid var(--gold);
+  border-radius: 3px;
+  color: #e8fff8;
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.3),
+    0 4px 14px rgba(15, 76, 68, 0.55);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.caravan-banner:hover {
+  filter: brightness(1.14);
+  border-color: #fff2b2;
+}
+
+body:has(#festivalBanner:not(.hidden)) .caravan-banner {
+  top: 48px;
+}
+
+body.space-battle-active .caravan-banner,
+body:has(#modalBackdrop:not(.hidden)) .caravan-banner,
+body:has(#eventModalBackdrop:not(.hidden)) .caravan-banner,
+body:has(.lsxd-root.open) .caravan-banner,
+body:has(#hotkeyOverlay:not(.hidden)) .caravan-banner {
+  display: none !important;
+}
+
+body:has(#caravanBanner:not(.hidden)) #toastContainer:not(.boss-active):not(.modal-active) {
+  top: 50px;
+}
+
+body:has(#festivalBanner:not(.hidden)):has(#caravanBanner:not(.hidden)) #toastContainer:not(.boss-active):not(.modal-active) {
+  top: 88px;
+}
+
+:where(body:has(#caravanBanner:not(.hidden))) .lsach-stack:where(:not(.boss-avoid):not(.boss-avoid-deep)) {
+  top: 56px !important;
+}
+
+:where(body:has(#caravanBanner:not(.hidden)):has(#toastContainer .toast), body:has(#festivalBanner:not(.hidden)):has(#caravanBanner:not(.hidden))) .lsach-stack {
+  top: auto !important;
+  left: auto !important;
+  right: 18px !important;
+  bottom: 168px !important;
+  transform: none !important;
+}
+
+body.secret-realm-active .lsach-stack {
+  top: auto !important;
+  left: auto !important;
+  right: 18px !important;
+  bottom: 88px !important;
+  transform: none !important;
+}
+
+/* ----- [I] 配装预设条 + 批量制作按钮 + 配方星标收藏 + 红绿材料高亮 ----- */
+.loadout-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  background: rgba(24, 18, 13, 0.9);
+  border: 1.5px solid var(--border-bronze);
+  border-radius: 2px;
+}
+
+.loadout-bar-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold);
+  margin-right: 4px;
+}
+
+.loadout-slot-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(184, 140, 74, 0.55);
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(16, 12, 9, 0.85);
+}
+
+.loadout-apply-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f3e4c3;
+  background: transparent;
+  border: none;
+  white-space: nowrap;
+}
+
+.loadout-apply-btn:hover:not(:disabled) {
+  background: rgba(230, 188, 102, 0.2);
+  color: #fff;
+}
+
+.loadout-apply-btn:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.loadout-save-btn {
+  padding: 4px 6px;
+  font-size: 10.5px;
+  color: #7de8d2;
+  background: rgba(46, 196, 182, 0.14);
+  border: none;
+  border-left: 1px solid rgba(184, 140, 74, 0.4);
+  white-space: nowrap;
+}
+
+.loadout-save-btn:hover {
+  background: rgba(46, 196, 182, 0.3);
+  color: #fff;
+}
+
+.recipe-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.recipe-fav-btn {
+  background: transparent;
+  border: none;
+  color: rgba(230, 188, 102, 0.45);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 3px;
+  cursor: pointer;
+}
+
+.recipe-fav-btn.fav {
+  color: #facc15;
+  text-shadow: 0 0 6px rgba(250, 204, 21, 0.65);
+}
+
+.craft-batch-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.craft-batch-row button {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 5px 6px;
+  line-height: 1.2;
+}
+
+.cost-chip-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+  font-size: 10.5px;
+}
+
+.cost-chip-lack {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(244, 63, 94, 0.55);
+  color: #fda4af;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+/* ----- 宗门风水评级卡片 ----- */
+.fengshui-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  background: linear-gradient(155deg, rgba(24, 38, 34, 0.9), rgba(16, 18, 16, 0.94));
+  border: 1.5px solid var(--border-jade);
+  border-radius: 3px;
+}
+
+.fengshui-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fengshui-grade {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 2px;
+  background: rgba(230, 188, 102, 0.2);
+  border: 1px solid var(--gold);
+  color: #fde68a;
+  font-weight: 800;
+  font-size: 12px;
+}
+
+.fengshui-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+}
+
+.fengshui-tip {
+  font-size: 11px;
+  color: #a8d8cc;
+  line-height: 1.4;
+}
+
+/* ----- 妖魔图鉴网格 ----- */
+.bestiary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
+  gap: 9px;
+}
+
+.bestiary-card {
+  background: linear-gradient(160deg, rgba(28, 22, 17, 0.94), rgba(16, 12, 10, 0.96));
+  border: 1.5px solid var(--border-bronze);
+  border-radius: 3px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bestiary-card.undiscovered {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.bestiary-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.bestiary-sprite-box {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #120d09;
+  border: 1.5px solid var(--border-bronze-dark);
+  border-radius: 2px;
+}
+
+.bestiary-sprite-box img {
+  width: 36px;
+  height: 36px;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+
+.bestiary-sprite-box.sil img {
+  filter: brightness(0) opacity(0.55);
+}
+
+.bestiary-stars {
+  font-size: 10.5px;
+  color: #f59e0b;
+  letter-spacing: 1px;
+}
+
+.bestiary-lore {
+  font-size: 11px;
+  color: #d6c8b2;
+  line-height: 1.45;
+}
+
+.bestiary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 10.5px;
+}
+
+.bestiary-weak {
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+/* ----- 程序化肉鸽秘境三主题入口卡片 ----- */
+.realm-portal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.realm-portal-card {
+  background: linear-gradient(160deg, rgba(24, 22, 32, 0.94), rgba(12, 11, 18, 0.96));
+  border: 2px solid var(--border-bronze);
+  border-radius: 3px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.realm-portal-card.theme-sword_ruin {
+  border-color: #38bdf8;
+  box-shadow: inset 0 0 18px rgba(56, 189, 248, 0.14);
+}
+
+.realm-portal-card.theme-cyber_vault {
+  border-color: #f59e0b;
+  box-shadow: inset 0 0 18px rgba(245, 158, 11, 0.14);
+}
+
+.realm-portal-card.theme-void_rift {
+  border-color: #c084fc;
+  box-shadow: inset 0 0 18px rgba(192, 132, 252, 0.16);
+}
+
+.realm-portal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff6dc;
+}
+
+.realm-strip-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 11px;
+  margin-bottom: 8px;
+  background: linear-gradient(90deg, rgba(26, 20, 42, 0.92), rgba(18, 30, 36, 0.92));
+  border: 1.5px solid rgba(192, 132, 252, 0.65);
+  border-radius: 3px;
+}
+
+/* ----- 情境快捷键速查浮层 (#hotkeyOverlay) ----- */
+.hotkey-sheet {
+  width: min(760px, 92vw);
+  max-height: 82vh;
+  background: linear-gradient(175deg, #251c14, #140f0b);
+  border: 2.5px solid var(--gold);
+  border-radius: 4px;
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.85);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.hotkey-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1.5px solid var(--border-bronze);
+  background: rgba(38, 28, 19, 0.92);
+}
+
+.hotkey-sheet-head h3 {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  color: var(--gold);
+  margin: 0;
+}
+
+.hotkey-sheet-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hotkey-group {
+  background: rgba(16, 12, 9, 0.78);
+  border: 1px solid rgba(168, 134, 84, 0.35);
+  border-radius: 3px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hotkey-group-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--neon-cyan);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 4px;
+  margin-bottom: 2px;
+}
+
+.hotkey-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #e6dac4;
+}
+
+.hotkey-item kbd {
+  background: #2b2118;
+  border: 1px solid var(--border-gold);
+  border-radius: 2px;
+  padding: 1px 6px;
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+/* ----- 无障碍设置区与字体缩放 ----- */
+.a11y-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.a11y-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  background: rgba(16, 12, 9, 0.72);
+  border: 1px solid rgba(168, 134, 84, 0.35);
+  border-radius: 2px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.a11y-scale-group {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.a11y-scale-btn {
+  padding: 3px 9px;
+  font-size: 11.5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-bronze);
+  color: #e2d4bc;
+}
+
+.a11y-scale-btn.active {
+  background: rgba(230, 188, 102, 0.24);
+  border-color: var(--gold);
+  color: #fff6dc;
+  font-weight: 700;
+}
+
+body.a11y-scale-110 .modal-window,
+body.a11y-scale-110 .hotkey-sheet,
+body.a11y-scale-110 .quest-ribbon-body {
+  font-size: 110%;
+}
+
+body.a11y-scale-110 .item-card-desc,
+body.a11y-scale-110 .codex-card-body,
+body.a11y-scale-110 .bestiary-lore {
+  font-size: 12.5px;
+}
+
+body.a11y-scale-120 .modal-window,
+body.a11y-scale-120 .hotkey-sheet,
+body.a11y-scale-120 .quest-ribbon-body {
+  font-size: 120%;
+}
+
+body.a11y-scale-120 .item-card-desc,
+body.a11y-scale-120 .codex-card-body,
+body.a11y-scale-120 .bestiary-lore {
+  font-size: 13.5px;
+}
+
+body.a11y-reduced-flash .festival-banner,
+body.a11y-reduced-flash .fest-lantern,
+body.a11y-reduced-flash .alert-ribbon,
+body.a11y-reduced-flash .just-unlocked {
+  animation: none !important;
+}
+
+@media (max-width: 960px) {
+  .realm-portal-grid {
+    grid-template-columns: 1fr;
+  }
+  .hotkey-sheet-body,
+  .a11y-grid {
+    grid-template-columns: 1fr;
   }
 }

@@ -29,6 +29,7 @@ import {
   startSpaceBattle, updateSpaceBattle, renderSpaceBattle,
   handleSpaceBattleKeyDown, handleSpaceBattleMouse, endSpaceBattle, isSpaceBattleActive
 } from './spacebattle.js';
+import * as Realm from './realm.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
 import { LocalLLMOracle } from './llm.js';
@@ -70,6 +71,19 @@ class LingShuGame {
     this.fishingMini = null;
     this._fishingSpaceGuardUntil = 0;
     this._lastSimLayer = 'surface';
+    this.bestiaryKills = {};
+    this.loadoutPresets = [null, null, null];
+    this.favoriteRecipes = [];
+    this.realmBestDepth = 0;
+    this.overclockTimer = 0;
+    this.overclockCooldown = 0;
+    this.overclockHeatTimer = 0;
+    this.visitingCaravan = null;
+    this.bloodMoonWave = null;
+    this.sectFengshui = null;
+    this._wasInSecretRealm = false;
+    this.a11y = this._loadA11yFromStorage();
+    this._gpState = { connected: false, name: '', prevButtons: [], stickKeys: new Set() };
     this._lastWeatherAmbience = null;
     this._lastAudioMood = null;
     this._lastAutoSaveDay = 1;
@@ -105,6 +119,7 @@ class LingShuGame {
 
     this._initBackpack(false);
     this._bindInputs();
+    this.applyA11ySettings();
     this._checkExistingSave();
     this._initTitlePreview();
 
@@ -628,6 +643,8 @@ class LingShuGame {
 
   startNewGame({ sectName, playerName, origin, guided = true }) {
     if (isSpaceBattleActive(this)) endSpaceBattle(this, false);
+    if (Realm?.isSecretRealmActive?.(this)) Realm.extractSecretRealm?.(this, false);
+    document.body.classList.remove('secret-realm-active');
     this.previewGame = null;
     this.sectName = sectName;
     this.year = 1;
@@ -664,12 +681,24 @@ class LingShuGame {
     this.fishingMini = null;
     this._fishingSpaceGuardUntil = 0;
     this._lastSimLayer = 'surface';
+    this.bestiaryKills = {};
+    this.loadoutPresets = [null, null, null];
+    this.favoriteRecipes = [];
+    this.realmBestDepth = 0;
+    this.overclockTimer = 0;
+    this.overclockCooldown = 0;
+    this.overclockHeatTimer = 0;
+    this.visitingCaravan = null;
+    this.bloodMoonWave = null;
+    this.sectFengshui = null;
+    this._wasInSecretRealm = false;
     this._forcedFestival = null;
     this._announcedFestivalKey = null;
     this._lastWeatherAmbience = null;
     this._lastAudioMood = null;
     document.getElementById('fishingMiniWidget')?.classList.add('hidden');
     document.getElementById('festivalBanner')?.classList.add('hidden');
+    document.getElementById('caravanBanner')?.classList.add('hidden');
 
     // 渐进式新手引导 vs 自由沙盒全解锁模式
     this.tutorialDone = !guided;
@@ -996,8 +1025,149 @@ class LingShuGame {
   }
 
   addScreenShake(amt) {
+    if (this.a11y?.noScreenShake) return;
     if (!Number.isFinite(amt) || amt <= 0) return;
     this.screenShake = Math.min(14, Math.max(this.screenShake || 0, amt));
+  }
+
+  _loadA11yFromStorage() {
+    const def = { reducedFlash: false, noScreenShake: false, lowFx: false, fontScale: 100 };
+    try {
+      const raw = localStorage.getItem('lingshu_a11y');
+      if (!raw) return def;
+      const parsed = JSON.parse(raw);
+      return {
+        reducedFlash: !!parsed?.reducedFlash,
+        noScreenShake: !!parsed?.noScreenShake,
+        lowFx: !!parsed?.lowFx,
+        fontScale: [100, 110, 120].includes(Number(parsed?.fontScale)) ? Number(parsed.fontScale) : 100,
+      };
+    } catch (_) {
+      return def;
+    }
+  }
+
+  setA11yOption(key, value) {
+    if (!this.a11y || typeof this.a11y !== 'object') this.a11y = this._loadA11yFromStorage();
+    if (key === 'fontScale') {
+      this.a11y.fontScale = [100, 110, 120].includes(Number(value)) ? Number(value) : 100;
+    } else if (['reducedFlash', 'noScreenShake', 'lowFx'].includes(key)) {
+      this.a11y[key] = !!value;
+    }
+    try { localStorage.setItem('lingshu_a11y', JSON.stringify(this.a11y)); } catch (_) {}
+    this.applyA11ySettings();
+  }
+
+  applyA11ySettings() {
+    const a = this.a11y || { reducedFlash: false, noScreenShake: false, lowFx: false, fontScale: 100 };
+    if (a.noScreenShake) this.screenShake = 0;
+    if (a.reducedFlash && this.damageVignette > 0.28) this.damageVignette = 0.28;
+    document.body.classList.toggle('a11y-reduced-flash', !!a.reducedFlash);
+    document.body.classList.toggle('a11y-low-fx', !!a.lowFx);
+    document.body.classList.toggle('a11y-scale-110', a.fontScale === 110);
+    document.body.classList.toggle('a11y-scale-120', a.fontScale === 120);
+  }
+
+  triggerOverclock() {
+    if (!this.running || !this.player) return false;
+    if (typeof Entities.triggerTechOverclock === 'function') {
+      const res = Entities.triggerTechOverclock(this);
+      this.ui?.updateHud?.();
+      return !!(res && typeof res === 'object' ? res.ok : res);
+    }
+    this.toast('⚡ 天工超频模块准备中，请稍候片刻！', 'warn');
+    return false;
+  }
+
+  enterSecretRealm(themeId = 'sword_ruin', opts = {}) {
+    if (!this.running || !this.player) return null;
+    this._cancelTransientActions();
+    this.telegraphs = [];
+    this.projectiles = [];
+    this.fishingMini = null;
+    document.getElementById('fishingMiniWidget')?.classList.add('hidden');
+    if (typeof Realm?.enterSecretRealm !== 'function') {
+      this.toast('🌀 秘境古阵引擎尚未就绪，请稍候片刻！', 'warn');
+      return null;
+    }
+    const res = Realm.enterSecretRealm(this, themeId, opts);
+    if (res) this._wasInSecretRealm = true;
+    return res;
+  }
+
+  saveLoadoutPreset(idx) {
+    if (!this.player || idx < 0 || idx > 2) return false;
+    if (!Array.isArray(this.loadoutPresets) || this.loadoutPresets.length < 3) {
+      this.loadoutPresets = [null, null, null];
+    }
+    const scrolls = (this.backpackSlots || [])
+      .slice(0, 10)
+      .filter(s => s?.type === 'item' && ITEMS[s.id]?.cat === 'scroll')
+      .map(s => s.id);
+    const names = ['配装一', '配装二', '配装三'];
+    this.loadoutPresets[idx] = {
+      name: names[idx],
+      weapon: this.player.weapon || 'wood_sword',
+      armor: this.player.armor || 'cloth_robe',
+      relic: this.player.relic || null,
+      scrolls,
+    };
+    this.audio.play('click');
+    const wName = EQUIPMENT.weapons[this.player.weapon]?.name || '灵剑';
+    this.toast(`💾 已保存【${names[idx]}】：${wName}${scrolls.length ? ` + ${scrolls.length}道卷轴` : ''}！`, 'good');
+    return true;
+  }
+
+  applyLoadoutPreset(idx) {
+    if (!this.player || idx < 0 || idx > 2) return false;
+    const preset = this.loadoutPresets?.[idx];
+    if (!preset) {
+      this.toast(`请先保存【配装${['一', '二', '三'][idx]}】！`, 'warn');
+      return false;
+    }
+    if (preset.weapon && this.ownedEquip?.includes(preset.weapon) && EQUIPMENT.weapons[preset.weapon]) {
+      this.player.weapon = preset.weapon;
+    }
+    if (preset.armor && this.ownedEquip?.includes(preset.armor) && EQUIPMENT.armors[preset.armor]) {
+      this.player.armor = preset.armor;
+    }
+    if (preset.relic && this.ownedEquip?.includes(preset.relic) && EQUIPMENT.relics[preset.relic]) {
+      this.player.relic = preset.relic;
+    } else if (preset.relic === null) {
+      this.player.relic = null;
+    }
+    // 将预设中仍持有库存的修仙卷轴自动调入快捷栏空位/后段槽位
+    if (Array.isArray(preset.scrolls) && preset.scrolls.length > 0) {
+      let targetSlot = 9;
+      for (const scId of preset.scrolls) {
+        if ((this.inv?.[scId] || 0) < 1) continue;
+        const inHotbar = this.backpackSlots.slice(0, 10).some(s => s?.type === 'item' && s.id === scId);
+        if (inHotbar) continue;
+        while (targetSlot >= 5 && this.backpackSlots[targetSlot]?.type === 'item' && ITEMS[this.backpackSlots[targetSlot].id]?.cat === 'scroll') {
+          targetSlot--;
+        }
+        if (targetSlot >= 4) {
+          this.bindItemToHotbar(scId, targetSlot);
+          targetSlot--;
+        }
+      }
+    }
+    this.syncBackpack();
+    this.audio.play('gong');
+    this.ui?.renderHotbar?.();
+    const wName = EQUIPMENT.weapons[this.player.weapon]?.name || '神兵';
+    this.toast(`⚔️ 已一键切换【${preset.name || `配装${['一', '二', '三'][idx]}`}】(${wName})！`, 'good');
+    return true;
+  }
+
+  toggleFavoriteRecipe(recipeId) {
+    if (!recipeId) return false;
+    if (!Array.isArray(this.favoriteRecipes)) this.favoriteRecipes = [];
+    const idx = this.favoriteRecipes.indexOf(recipeId);
+    if (idx >= 0) this.favoriteRecipes.splice(idx, 1);
+    else this.favoriteRecipes.push(recipeId);
+    this.audio.play('click');
+    return idx < 0;
   }
 
   triggerPlayerAction(kind, tx, ty) {
@@ -1009,6 +1179,10 @@ class LingShuGame {
   }
 
   spawnParticles(x, y, color, count = 6, opts = {}) {
+    if (this.a11y?.lowFx) {
+      if (this.particles.length > 70) return;
+      count = Math.max(1, Math.ceil(count * 0.45));
+    }
     const gravity = opts.gravity || 0;
     const vyBias = opts.vyBias || 0;
     const baseSize = opts.size || 3;
@@ -1425,9 +1599,29 @@ class LingShuGame {
       this.keys[e.code] = true;
       if (!this.running) return;
 
+      // ? (Shift+/) 随时开关情境快捷键与手柄速查浮层
+      if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)) {
+        e.preventDefault();
+        this.ui.toggleHotkeyOverlay();
+        return;
+      }
+      if (this.ui.hotkeyOverlayOpen) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          this.ui.toggleHotkeyOverlay(false);
+        }
+        return;
+      }
+
       // 360° 深空仙舟舰队战键位优先接管
       if (isSpaceBattleActive(this)) {
         if (handleSpaceBattleKeyDown(this, e.code)) e.preventDefault();
+        return;
+      }
+
+      // v2.6 程序化肉鸽秘境独立键位路由
+      if (Realm?.isSecretRealmActive?.(this)) {
+        if (Realm.handleSecretRealmKeyDown?.(this, e.code)) e.preventDefault();
         return;
       }
 
@@ -1482,7 +1676,13 @@ class LingShuGame {
       else if (e.code === 'KeyG') this.ui.toggleModal('oracle');
       else if (e.code === 'KeyZ') this.setSquadOrder('follow');
       else if (e.code === 'KeyX') this.setSquadOrder('charge');
-      else if (e.code === 'KeyC') this.setSquadOrder('hold');
+      else if (e.code === 'KeyC') {
+        if (this.activeLayer !== 'siege' && this.controlMode !== 'colony') {
+          this.triggerOverclock();
+        } else {
+          this.setSquadOrder('hold');
+        }
+      }
       else if (e.code === 'Space') {
         e.preventDefault();
         if (e.repeat || performance.now() < (this._fishingSpaceGuardUntil || 0)) return;
@@ -1517,6 +1717,10 @@ class LingShuGame {
         handleSpaceBattleMouse(this, 'move', this.mouse.x, this.mouse.y, e.button);
         return;
       }
+      if (Realm?.isSecretRealmActive?.(this)) {
+        Realm.handleSecretRealmMouse?.(this, 'move', this.mouse.x, this.mouse.y, e.button);
+        return;
+      }
       this._updateMouseWorld();
       if (this.boxSelect) {
         this.boxSelect.x2 = this.mouse.worldX;
@@ -1529,6 +1733,11 @@ class LingShuGame {
       if (isSpaceBattleActive(this)) {
         const rect = this.canvas.getBoundingClientRect();
         handleSpaceBattleMouse(this, 'down', e.clientX - rect.left, e.clientY - rect.top, e.button);
+        return;
+      }
+      if (Realm?.isSecretRealmActive?.(this)) {
+        const rect = this.canvas.getBoundingClientRect();
+        Realm.handleSecretRealmMouse?.(this, 'down', e.clientX - rect.left, e.clientY - rect.top, e.button);
         return;
       }
       this._updateMouseWorld();
@@ -1620,6 +1829,11 @@ class LingShuGame {
       if (isSpaceBattleActive(this)) {
         const rect = this.canvas.getBoundingClientRect();
         handleSpaceBattleMouse(this, 'up', e.clientX - rect.left, e.clientY - rect.top, e.button);
+        return;
+      }
+      if (Realm?.isSecretRealmActive?.(this)) {
+        const rect = this.canvas.getBoundingClientRect();
+        Realm.handleSecretRealmMouse?.(this, 'up', e.clientX - rect.left, e.clientY - rect.top, e.button);
         return;
       }
       if (this.boxSelect) {
@@ -1901,6 +2115,11 @@ class LingShuGame {
         m && Math.hypot(m.x - wx, m.y - wy) < 40 && Math.hypot(m.x - this.player.x, m.y - this.player.y) < 135
       );
       if (clickedMerchant) {
+        if (clickedMerchant._isVisitingCaravan) {
+          this.audio.play('coin');
+          this.ui.openModal('caravan');
+          return;
+        }
         if (!this.isUnlocked('market')) {
           const ch = getUnlockChapterForKey('market');
           this.audio.play('click');
@@ -2053,7 +2272,9 @@ class LingShuGame {
         result.primary = {
           kind: 'merchant',
           key: 'F',
-          label: `与${bestM.name || '青云游商'}交易`,
+          label: bestM._isVisitingCaravan
+            ? `拜访 ${bestM.name || '行商车队'}（限定稀珍）`
+            : `与${bestM.name || '青云游商'}交易`,
           target: bestM,
           variant: 'merchant',
         };
@@ -2225,6 +2446,11 @@ class LingShuGame {
     }
 
     if (primary.kind === 'merchant') {
+      if (primary.target?._isVisitingCaravan) {
+        this.audio.play('coin');
+        this.ui.openModal('caravan');
+        return;
+      }
       if (!this.isUnlocked('market')) {
         const ch = getUnlockChapterForKey('market');
         this.audio.play('click');
@@ -2352,6 +2578,9 @@ class LingShuGame {
         aiType: e.aiType, bossKey: e.bossKey,
         faction: e.faction, rewardCredits: e.rewardCredits,
         tombChamber: e.tombChamber,
+        ...(e.isSplitChild ? { isSplitChild: true } : {}),
+        ...(e._bloodWaveTag ? { _bloodWaveTag: e._bloodWaveTag } : {}),
+        ...(e.shieldHp > 0 ? { shieldHp: Math.ceil(num(e.shieldHp, 0)) } : {}),
         ...(e._escortTag ? { _escortTag: e._escortTag } : {}),
       }));
   }
@@ -2387,6 +2616,9 @@ class LingShuGame {
         moraleTimer: num(e.moraleTimer, 0),
         phase: num(e.phase, 1),
         enraged: !!e.enraged,
+        ...(e.isSplitChild ? { isSplitChild: true } : {}),
+        ...(e._bloodWaveTag ? { _bloodWaveTag: e._bloodWaveTag } : {}),
+        ...(num(e.shieldHp, 0) > 0 ? { shieldHp: num(e.shieldHp, 0) } : {}),
       }));
   }
 
@@ -2414,6 +2646,19 @@ class LingShuGame {
       festivalBlessingDay: this.festivalBlessingDay || 0,
       festivalReforgeLuck: this.festivalReforgeLuck || 0,
       sectChronicle: Array.isArray(this.sectChronicle) ? this.sectChronicle.slice(-40) : [],
+      bestiaryKills: this.bestiaryKills || {},
+      loadoutPresets: Array.isArray(this.loadoutPresets) ? this.loadoutPresets.slice(0, 3) : [null, null, null],
+      favoriteRecipes: Array.isArray(this.favoriteRecipes) ? [...this.favoriteRecipes] : [],
+      a11y: this.a11y || this._loadA11yFromStorage(),
+      realmBestDepth: Number(this.realmBestDepth || 0),
+      realmSnap: typeof Realm?.getSecretRealmSnapshot === 'function' ? Realm.getSecretRealmSnapshot(this) : null,
+      visitingCaravan: this.visitingCaravan || null,
+      bloodMoonWave: this.bloodMoonWave ? { ...this.bloodMoonWave } : null,
+      isBloodMoon: !!this.isBloodMoon,
+      bloodMoonWarning: Number.isFinite(Number(this.bloodMoonWarning)) ? Number(this.bloodMoonWarning) : 0,
+      overclockTimer: Number.isFinite(Number(this.overclockTimer)) ? Number(this.overclockTimer) : 0,
+      overclockCooldown: Number.isFinite(Number(this.overclockCooldown)) ? Number(this.overclockCooldown) : 0,
+      overclockHeatTimer: Number.isFinite(Number(this.overclockHeatTimer)) ? Number(this.overclockHeatTimer) : 0,
       ultimateVictory: !!this.ultimateVictory, eternalFreeEra: !!this.eternalFreeEra,
       ultimateQuest: this.ultimateQuest || null,
       tutorialDone: this.tutorialDone, tutorialStep: this.tutorialStep, unlockedSystems: this.unlockedSystems,
@@ -2565,6 +2810,8 @@ class LingShuGame {
 
   _applySaveData(data, actionLabel = '读取存档') {
     if (isSpaceBattleActive(this)) endSpaceBattle(this, false);
+    if (Realm?.isSecretRealmActive?.(this)) Realm.extractSecretRealm?.(this, false);
+    document.body.classList.remove('secret-realm-active');
     this.previewGame = null;
     this.sectName = data.sectName || '太初天工宗';
     this.year = data.year || 1; this.day = data.day || 1; this.seasonIdx = data.seasonIdx || 0;
@@ -2626,6 +2873,36 @@ class LingShuGame {
     this.festivalBlessingDay = data.festivalBlessingDay || 0;
     this.festivalReforgeLuck = data.festivalReforgeLuck || 0;
     this.sectChronicle = Array.isArray(data.sectChronicle) ? [...data.sectChronicle] : [];
+    this.bestiaryKills = (data.bestiaryKills && typeof data.bestiaryKills === 'object') ? { ...data.bestiaryKills } : {};
+    this.loadoutPresets = Array.isArray(data.loadoutPresets) && data.loadoutPresets.length >= 3
+      ? data.loadoutPresets.slice(0, 3) : [null, null, null];
+    this.favoriteRecipes = Array.isArray(data.favoriteRecipes) ? [...data.favoriteRecipes] : [];
+    this.realmBestDepth = Number.isFinite(Number(data.realmBestDepth)) ? Number(data.realmBestDepth) : 0;
+    if (data.a11y && typeof data.a11y === 'object') {
+      this.a11y = {
+        reducedFlash: !!data.a11y.reducedFlash,
+        noScreenShake: !!data.a11y.noScreenShake,
+        lowFx: !!data.a11y.lowFx,
+        fontScale: [100, 110, 120].includes(Number(data.a11y.fontScale)) ? Number(data.a11y.fontScale) : 100,
+      };
+      try { localStorage.setItem('lingshu_a11y', JSON.stringify(this.a11y)); } catch (_) {}
+    }
+    this.applyA11ySettings();
+    this.overclockTimer = Math.max(0, Number.isFinite(Number(data.overclockTimer)) ? Number(data.overclockTimer) : 0);
+    this.overclockCooldown = Math.max(0, Number.isFinite(Number(data.overclockCooldown)) ? Number(data.overclockCooldown) : 0);
+    this.overclockHeatTimer = Math.max(0, Number.isFinite(Number(data.overclockHeatTimer)) ? Number(data.overclockHeatTimer) : 0);
+    this.visitingCaravan = data.visitingCaravan || null;
+    this.bloodMoonWave = (data.bloodMoonWave && typeof data.bloodMoonWave === 'object') ? { ...data.bloodMoonWave } : null;
+    if (this.bloodMoonWave?.active || data.isBloodMoon) {
+      this.isBloodMoon = true;
+      const bw = WEATHERS.find(w => w.id === 'blood');
+      if (bw) this.weather = bw;
+    }
+    if (Number.isFinite(Number(data.bloodMoonWarning)) && Number(data.bloodMoonWarning) > 0) {
+      this.bloodMoonWarning = Number(data.bloodMoonWarning);
+    }
+    this.sectFengshui = null;
+    this._wasInSecretRealm = false;
     this.telegraphs = [];
     this.fishingMini = null;
     this._fishingSpaceGuardUntil = 0;
@@ -2636,6 +2913,7 @@ class LingShuGame {
     this._lastWeatherAmbience = null;
     this._lastAudioMood = null;
     document.getElementById('fishingMiniWidget')?.classList.add('hidden');
+    document.getElementById('caravanBanner')?.classList.add('hidden');
     this.festivalActive = typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(this) : null;
     this.disciples = data.disciples || [];
     this.beasts = data.beasts || [];
@@ -2670,7 +2948,98 @@ class LingShuGame {
     this.running = true;
     this.audio.startBgm();
     this.ui.showGameHud();
+    if (data.realmSnap && typeof Realm?.restoreSecretRealm === 'function') {
+      try { Realm.restoreSecretRealm(this, data.realmSnap); } catch (_) {}
+    }
     this.toast(`↺ 已成功${actionLabel}：【${this.sectName}】第 ${this.day} 日！`, 'good');
+  }
+
+  // ===== 基础手柄轮询支持（左摇杆移动 + A交互/攻击 + B冲刺 + X菜单 + Y绝技/超频 + LB/RB切格 + Start暂停） =====
+  _pollGamepad() {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+    let pads;
+    try { pads = navigator.getGamepads(); } catch (_) { return; }
+    const pad = pads ? Array.from(pads).find(p => p && p.connected) : null;
+    const st = this._gpState;
+    if (!pad) {
+      if (st.connected) {
+        if (Realm?.isSecretRealmActive?.(this)) {
+          if (st.prevButtons[0]) Realm.handleSecretRealmMouse?.(this, 'up', this.canvas.width * 0.65, this.canvas.height * 0.5, 0);
+          if (st.prevButtons[1]) Realm.handleSecretRealmMouse?.(this, 'up', this.canvas.width * 0.65, this.canvas.height * 0.5, 2);
+        }
+        for (const k of st.stickKeys) this.keys[k] = false;
+        st.stickKeys.clear();
+        st.connected = false;
+        st.name = '';
+        st.prevButtons = [];
+      }
+      return;
+    }
+    st.connected = true;
+    st.name = pad.id || '手柄';
+
+    const ax = Number(pad.axes?.[0] || 0);
+    const ay = Number(pad.axes?.[1] || 0);
+    const dead = 0.24;
+    const want = new Set();
+    if (ax < -dead) want.add('KeyA');
+    if (ax > dead) want.add('KeyD');
+    if (ay < -dead) want.add('KeyW');
+    if (ay > dead) want.add('KeyS');
+    for (const oldKey of st.stickKeys) {
+      if (!want.has(oldKey)) this.keys[oldKey] = false;
+    }
+    for (const k of want) this.keys[k] = true;
+    st.stickKeys = want;
+
+    const btns = pad.buttons || [];
+    const pressed = (idx) => !!(btns[idx]?.pressed);
+    const justPressed = (idx) => pressed(idx) && !st.prevButtons[idx];
+    const justReleased = (idx) => !pressed(idx) && !!st.prevButtons[idx];
+
+    if (!this.activeEvent && !this.npcDialogueOpen) {
+      if (Realm?.isSecretRealmActive?.(this)) {
+        const aimX = this.canvas.width * 0.65;
+        const aimY = this.canvas.height * 0.5;
+        if (justPressed(0)) Realm.handleSecretRealmMouse?.(this, 'down', aimX, aimY, 0);
+        if (justReleased(0)) Realm.handleSecretRealmMouse?.(this, 'up', aimX, aimY, 0);
+        if (justPressed(1)) Realm.handleSecretRealmMouse?.(this, 'down', aimX, aimY, 2);
+        if (justReleased(1)) Realm.handleSecretRealmMouse?.(this, 'up', aimX, aimY, 2);
+        if (justPressed(2)) {
+          Realm.handleSecretRealmKeyDown?.(this, 'KeyF')
+            || Realm.handleSecretRealmKeyDown?.(this, 'KeyE')
+            || Realm.handleSecretRealmKeyDown?.(this, 'Enter');
+        }
+        if (justPressed(3)) Realm.handleSecretRealmKeyDown?.(this, 'KeyQ');
+        if (justPressed(4)) Realm.handleSecretRealmKeyDown?.(this, 'KeyV');
+        if (justPressed(9)) Realm.handleSecretRealmKeyDown?.(this, 'Escape');
+      } else {
+        if (justPressed(2)) {
+          this.ui.toggleModal('inventory');
+        } else if (justPressed(1)) {
+          if (this.ui.hotkeyOverlayOpen) this.ui.toggleHotkeyOverlay(false);
+          else if (this.ui.currentModal) this.ui.closeModal();
+          else if (this.player) {
+            const ang = this.player.facing || 0;
+            playerQiDash(this, this.player.x + Math.cos(ang) * 140, this.player.y + Math.sin(ang) * 140);
+          }
+        } else if (!this.ui.currentModal) {
+          if (justPressed(0)) {
+            const near = this.getNearbyInteractables();
+            if (near.primary) this._handleInteractKey();
+            else if (this.player) {
+              const ang = this.player.facing || 0;
+              playerAttack(this, this.player.x + Math.cos(ang) * 90, this.player.y + Math.sin(ang) * 90);
+            }
+          }
+          if (justPressed(3)) this._handleBeastSkillKey();
+          if (justPressed(4)) this.selectHotbar((this.activeHotbar + 9) % 10);
+          if (justPressed(5)) this.selectHotbar((this.activeHotbar + 1) % 10);
+          if (justPressed(9)) this.setSpeed(this.speed === 0 ? 1 : 0);
+        }
+      }
+    }
+    st.prevButtons = btns.map(b => !!b?.pressed);
   }
 
   // ===== 主循环 (60FPS) =====
@@ -2702,6 +3071,7 @@ class LingShuGame {
     if (this.running) {
       // 360° 深空仙舟星舰大战全屏独占循环（跳过地面逻辑与地面渲染，保留成就与音频系统）
       if (isSpaceBattleActive(this)) {
+        document.body.classList.remove('secret-realm-active');
         if (this._lastWeatherAmbience && this._lastWeatherAmbience !== 'clear') {
           this._lastWeatherAmbience = 'clear';
           this.audio?.setWeatherAmbience?.('clear');
@@ -2716,6 +3086,40 @@ class LingShuGame {
         requestAnimationFrame((t) => this.loop(t));
         return;
       }
+
+      // v2.6 程序化肉鸽秘境独立独占循环（入场强清地表预警/弹幕/垂钓、冻结地表 elapsed 与连招计时器、切 realm 配乐）
+      const inSecretRealm = !!Realm?.isSecretRealmActive?.(this);
+      document.body.classList.toggle('secret-realm-active', inSecretRealm);
+      if (inSecretRealm) {
+        if (!this._wasInSecretRealm) {
+          this._wasInSecretRealm = true;
+          this._cancelTransientActions();
+          this.telegraphs = [];
+          this.projectiles = [];
+          this.fishingMini = null;
+          document.getElementById('fishingMiniWidget')?.classList.add('hidden');
+        }
+        if (this._lastWeatherAmbience && this._lastWeatherAmbience !== 'clear') {
+          this._lastWeatherAmbience = 'clear';
+          this.audio?.setWeatherAmbience?.('clear');
+        }
+        if (typeof this.audio?.setMood === 'function' && this._lastAudioMood !== 'realm') {
+          this._lastAudioMood = 'realm';
+          this.audio.setMood('realm');
+        }
+        if (this.canvas.width !== window.innerWidth || this.canvas.height !== window.innerHeight) {
+          this.canvas.width = window.innerWidth;
+          this.canvas.height = window.innerHeight;
+        }
+        this._pollGamepad();
+        Realm.updateSecretRealm?.(this, rawDt);
+        Realm.renderSecretRealm?.(this.renderer.ctx, this.canvas, this);
+        requestAnimationFrame((t) => this.loop(t));
+        return;
+      }
+      this._wasInSecretRealm = false;
+
+      this._pollGamepad();
 
       // Shift 潜行/蹲伏状态实时同步
       if (this.player) {
@@ -2787,7 +3191,10 @@ class LingShuGame {
 
       // 衰减镜头震动、受击红晕与主角动作动画
       if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - rawDt * 24);
-      if (this.damageVignette > 0) this.damageVignette = Math.max(0, this.damageVignette - rawDt * 1.45);
+      if (this.damageVignette > 0) {
+        if (this.a11y?.reducedFlash && this.damageVignette > 0.28) this.damageVignette = 0.28;
+        this.damageVignette = Math.max(0, this.damageVignette - rawDt * 1.45);
+      }
       if (this.player) {
         if (this.player.hitFlash > 0) this.player.hitFlash = Math.max(0, this.player.hitFlash - rawDt);
         if (this.player.actionAnim) {

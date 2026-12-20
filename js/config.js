@@ -70,6 +70,7 @@ export const ITEMS = {
   dragon_scale:    { name: '玄晶龙鳞', icon: '🐉', cat: 'mat', price: 240, minUnlock: 'tech', desc: '地脉玄晶古龙王掉落的稀世护鳞，可炼制逆天【玄晶化龙丹】与星际巨构！' },
   void_crystal:    { name: '虚空结晶', icon: '🔮', cat: 'tech', price: 280, minUnlock: 'tech', desc: '上古地宫金箱与诸天战场凝聚的高维晶石，建造【降维律令炮】与萃取虚空灵液核心！' },
   shield_core:     { name: '离子护盾核', icon: '🛡️', cat: 'tech', price: 195, hp: 180, qi: 180, sanity: 40, cureBleed: true, cureInfect: true, minUnlock: 'tech', desc: '高能灵能护盾核心，急用可瞬间大幅回血回蓝并清除异常状态，亦为高端天工组件！' },
+  realm_core:      { name: '秘境阵芯', icon: '💠', cat: 'tech', price: 320, minUnlock: 'tech', desc: '程序化秘境与三波血月守城产出的高维阵法奇珍！可用于量产超频聚灵电池、凝炼九霄神雷诀或高阶法宝淬炼！' },
 
   ration:          { name: '末世罐头', icon: '🥫', cat: 'food', price: 15, hunger: 36, hp: 6, desc: '旧世便利店封存口粮，即开即食大幅回饱食，也可与光伏灵麦冲泡赛博泡面。' },
   meat:            { name: '异兽鲜肉', icon: '🥩', cat: 'food', price: 18, hunger: 30, hp: 8, desc: '鲜美兽肉，可与灵稻烹制【灵米仙膳】，也是驯服【雷霆白虎】的偏好食物。' },
@@ -226,8 +227,10 @@ export const RECIPES = [
   { id: 'craft_seed_peach',        name: '育种·蟠桃仙种',   cat: 'seed',  out: { seed_peach: 3 },        in: { peach_fruit: 1, spirit_stone: 1 }, desc: '从仙桃果中提取灵核培育 3 颗蟠桃仙种。' },
   { id: 'craft_seed_starflower',   name: '育种·星辰花种',   cat: 'seed',  out: { seed_starflower: 3 },   in: { star_flower: 1, spirit_stone: 2 }, desc: '留取星辰灵花灵籽，培育 3 份星辰花种。' },
   { id: 'craft_seed_quantumshroom',name: '育种·量子菌孢',   cat: 'seed',  out: { seed_quantumshroom: 3 },in: { quantum_shroom: 1, battery: 1 }, desc: '灵能催发 3 份高能量子菌孢，实现无限扩种！' },
-  { id: 'cook_dragon_koi_feast',   name: '御膳·锦鲤跃龙羹', cat: 'food',  out: { quantum_stew: 2 },      in: { dragon_koi: 1, rice: 2 }, desc: '以钓鱼罕见灵珍【锦鲤灵龙】文火秘烹，直接成菜 2 份顶级国宴【量子灵菌仙羹】！' },
-  { id: 'study_void_pearl',        name: '参悟沧海灵珠',     cat: 'tech',  out: { science: 120, spirit_stone: 6 }, in: { void_pearl: 1 }, desc: '灵识解析深水秘宝【沧海灵珠】，顿悟 +120 悟道科研并凝出 6 块纯化灵石！' },
+  { id: 'cook_dragon_koi_feast',   name: '御膳·锦鲤跃龙羹',   cat: 'food',   out: { quantum_stew: 2 },             in: { dragon_koi: 1, rice: 2 }, desc: '以钓鱼罕见灵珍【锦鲤灵龙】文火秘烹，直接成菜 2 份顶级国宴【量子灵菌仙羹】！' },
+  { id: 'study_void_pearl',        name: '参悟沧海灵珠',       cat: 'tech',   out: { science: 120, spirit_stone: 6 }, in: { void_pearl: 1 }, desc: '灵识解析深水秘宝【沧海灵珠】，顿悟 +120 悟道科研并凝出 6 块纯化灵石！' },
+  { id: 'craft_overclock_battery', name: '阵芯量产·超频电池组', cat: 'tech',   out: { battery: 8, chip: 2 },         in: { realm_core: 1, copper: 4, spirit_stone: 2 }, desc: '拆解 1 枚【秘境阵芯】瞬产 8 颗聚灵电池与 2 枚符篆芯片，为【⚡ 天工超频】与雷电塔源源供能！' },
+  { id: 'craft_realm_scroll',      name: '阵芯凝炼·九霄神雷诀', cat: 'scroll', out: { scroll_lightning: 1, spirit_stone: 6 }, in: { realm_core: 1, iron: 4, copper: 4 }, desc: '以【秘境阵芯】凝炼高阶卷轴【九霄神雷诀】并溢散灵石，搭配灼烧极易触发🔥+⚡雷火爆燃连招！' },
 ];
 
 // 建造与天工自动化设施目录
@@ -487,13 +490,106 @@ export const ENEMY_TYPES = {
   runner_zombie:{ id: 'runner_zombie',name: '血月疾行尸', hp: 85,   dmg: 16, speed: 112, cult: 24, infectChance: 0.30, loot: [['scrap', 2], ['credits', 12], ['spirit_ore', 1]], color: '#a83c3c' },
   shadow_fiend: { id: 'shadow_fiend', name: '虚空影魔',   hp: 90,   dmg: 22, speed: 122, cult: 30, infectChance: 0,    loot: [['spirit_stone', 2]], color: '#1b102c' },
   raider:       { id: 'raider',       name: '魔宗劫修',   hp: 120,  dmg: 20, speed: 95,  cult: 32, ranged: true,       loot: [['credits', 22], ['iron', 2], ['ammo', 6]], color: '#c44536' },
-  cave_golem:   { id: 'cave_golem',   name: '地脉玄晶傀儡',hp: 210, dmg: 28, speed: 72,  cult: 48,                     loot: [['spirit_stone', 4], ['iron_ore', 4]], color: '#5390d9' },
+  cave_golem:      { id: 'cave_golem',      name: '地脉玄晶傀儡', hp: 210, dmg: 28, speed: 72,  cult: 48, loot: [['spirit_stone', 4], ['iron_ore', 4]], color: '#5390d9' },
+  // v2.6 四大行为型战术新敌人
+  shield_sentinel: { id: 'shield_sentinel', name: '玄铜盾卫',     hp: 230, dmg: 22, speed: 70,  def: 12, cult: 44, behavior: 'shield_reflect', loot: [['iron', 3], ['spirit_stone', 2], ['credits', 28]], color: '#c89b3c' },
+  qi_leech_priest: { id: 'qi_leech_priest', name: '噬灵妖祭',     hp: 145, dmg: 18, speed: 84,  cult: 46, ranged: true, behavior: 'qi_leech', loot: [['spirit_stone', 3], ['lingzhi', 1], ['credits', 32]], color: '#8b5cf6' },
+  volatile_golem:  { id: 'volatile_golem',  name: '赤煞爆傀',     hp: 155, dmg: 30, speed: 96,  cult: 42, behavior: 'volatile_explode', explodeDmg: 68, explodeRadius: 96, loot: [['coal', 3], ['iron_ore', 3], ['credits', 26]], color: '#f97316' },
+  shadow_splitter: { id: 'shadow_splitter', name: '裂影魔魅',     hp: 135, dmg: 24, speed: 118, cult: 48, behavior: 'shadow_split', splitCount: 2, loot: [['spirit_stone', 3], ['credits', 34], ['scrap', 2]], color: '#a855f7' },
   // 季节/召唤 Boss
   boss_bronze:  { id: 'boss_bronze',  name: '【Boss】青铜古煞王', hp: 1100, dmg: 38, speed: 84, cult: 260, isBoss: true, ranged: true, loot: [['spirit_stone', 24], ['credits', 320], ['chip', 4], ['pill_foundation', 1]], color: '#2ec4b6' },
   boss_deerclops:{id: 'boss_deerclops',name:'【Boss】昆仑独眼妖王',hp: 1500, dmg: 46, speed: 90, cult: 360, isBoss: true, ranged: true, loot: [['spirit_stone', 32], ['credits', 450], ['icelotus', 6], ['mech_core', 1]], color: '#90e0ef' },
   boss_lord:           { id: 'boss_lord',           name: '【城主】宗门镇守大将',   hp: 680,  dmg: 34, speed: 96, cult: 200, isBoss: true, ranged: true, loot: [['credits', 260], ['spirit_stone', 15], ['iron', 12]], color: '#e9c46a' },
   boss_crystal_dragon: { id: 'boss_crystal_dragon', name: '【地宫古主】地脉玄晶古龙王', hp: 2200, dmg: 52, speed: 88, cult: 520, isBoss: true, ranged: true, loot: [['dragon_scale', 3], ['scroll_meteor', 1], ['spirit_stone', 45], ['credits', 680], ['void_crystal', 1]], color: '#38bdf8' },
   boss_cosmic_deity:   { id: 'boss_cosmic_deity',   name: '【诸天主宰】虚空星穹帝君',   hp: 2800, dmg: 64, speed: 94, cult: 750, isBoss: true, ranged: true, loot: [['void_crystal', 3], ['dragon_scale', 2], ['mech_core', 2], ['spirit_stone', 65], ['credits', 950]], color: '#c084fc' },
+};
+
+// 万象录 · 全 14 种妖魔敌寇图鉴（背景志异・弱点攻略・掉落清单・危险评级 1~5 星）
+export const BESTIARY_LORE = {
+  zombie: {
+    id: 'zombie', name: '腐化魔尸', title: '旧世遗祸', habitat: '现代废墟・黑夜荒野', danger: 1,
+    lore: '灵气复苏与旧世生化灾变交织产生的行尸，常游荡于便利店与医院废墟，对声响极为敏感。',
+    weakness: '移速较慢且惧怕烈焰灼烧；搜刮废墟时按 Shift 潜行可完全避免惊动，不慎被抓需速服清毒抗生素。',
+    loot: ['scrap', 'credits'], lootDesc: '现代废料、灵石币',
+  },
+  runner_zombie: {
+    id: 'runner_zombie', name: '血月疾行尸', title: '赤月狂煞', habitat: '血月尸潮・幽冥荒原', danger: 2,
+    lore: '沐浴赤月煞气变异的狂化魔尸，四肢筋骨扭曲暴走，常作为血月三波攻城的急先锋扑向阵墙。',
+    weakness: '高移速低韧性，易被寒霜领域减速与八卦铁刺阵迟滞；连弩塔与青冥剑雨诀清场极佳。',
+    loot: ['scrap', 'credits', 'spirit_ore'], lootDesc: '现代废料、灵石币、原灵矿',
+  },
+  shadow_fiend: {
+    id: 'shadow_fiend', name: '虚空影魔', title: '夜幕心魇', habitat: '极暗深夜・地脉深处', danger: 2,
+    lore: '在无光之地与修士道心低谷时从虚空裂隙渗出的漆黑影魅，无视常规铁甲直噬心神。',
+    weakness: '极度畏惧光明：靠近聚灵篝火或霓虹聚灵灯可令其气焰大减，饮用安神清心茶稳住道心即可化解。',
+    loot: ['spirit_stone'], lootDesc: '纯化灵石',
+  },
+  raider: {
+    id: 'raider', name: '魔宗劫修', title: '黑道散煞', habitat: '赤炎山麓・敌对势力袭扰', danger: 2,
+    lore: '流窜九州的魔门散修与佣兵，既御符枪又懂阵术，常在敌对势力关系恶化后成群犯境掠夺。',
+    weakness: '远程火力猛但近身薄弱，利用冲刺切入或依托箭塔反制可迅速瓦解其阵线。',
+    loot: ['credits', 'iron', 'ammo'], lootDesc: '灵石币、精铁锭、灵能弹药',
+  },
+  cave_golem: {
+    id: 'cave_golem', name: '地脉玄晶傀儡', title: '矿脉石灵', habitat: '地脉幽邃矿洞・古墓密室', danger: 3,
+    lore: '千年灵矿吸收地脉煞气自然成精的石晶巨人，常镇守地宫富矿与上古金箱，一拳可裂磐石。',
+    weakness: '转身与步伐迟缓，极怕破甲穿云词条及🔥+⚡雷火爆燃破甲连招；拉扯风筝即可无伤击破。',
+    loot: ['spirit_stone', 'iron_ore'], lootDesc: '纯化灵石、玄铁原矿',
+  },
+  shield_sentinel: {
+    id: 'shield_sentinel', name: '玄铜盾卫', title: '重甲反震', habitat: '血月尸潮・攻城要塞・秘境试炼', danger: 3,
+    lore: '古代机关军团遗留的玄铜重甲卫士，周身铭刻反震阵纹，每隔数息便举起金光重盾弹反一切正面箭矢弹幕。',
+    weakness: '举盾发金光时切忌正面射击（子弹会被弹反伤己！），应抓举盾间隙输出、贴身绕背或用雷火爆燃强行破甲！',
+    loot: ['iron', 'spirit_stone', 'credits'], lootDesc: '精铁锭、纯化灵石、灵石币',
+  },
+  qi_leech_priest: {
+    id: 'qi_leech_priest', name: '噬灵妖祭', title: '汲灵布盾', habitat: '血月高波・秘境试炼・妖城阵列', danger: 3,
+    lore: '手持暗紫浮空香炉的邪修祭司，能远距抽取修士灵气化为己用，并为周围妖魔源源施加护体邪盾。',
+    weakness: '本体脆如纸片，务必开战第一时间冲刺集火秒杀，切断其群体套盾与吸灵压制！',
+    loot: ['spirit_stone', 'lingzhi', 'credits'], lootDesc: '纯化灵石、九叶灵芝、灵石币',
+  },
+  volatile_golem: {
+    id: 'volatile_golem', name: '赤煞爆傀', title: '熔核自爆', habitat: '地脉矿洞・血月高波・天工地库', danger: 3,
+    lore: '胸口镶嵌不稳定赤煞熔核的失控炼金傀儡，一旦贴近目标或濒死便红闪过载，轰然引爆焚毁周遭。',
+    weakness: '发现其周身红闪与地面红圈预警时立刻右键冲刺拉开距离！巧用其自爆余波甚至可反炸敌群。',
+    loot: ['coal', 'iron_ore', 'credits'], lootDesc: '灵炭、玄铁原矿、灵石币',
+  },
+  shadow_splitter: {
+    id: 'shadow_splitter', name: '裂影魔魅', title: '一化双影', habitat: '血月深夜・虚空裂隙秘境', danger: 3,
+    lore: '挥舞双幽影利刃的高速魔魅，陨落刹那会将残留魔气一分为二，裂变出两只迅捷影魅子体继续扑杀。',
+    weakness: '预留范围技能（烈焰火球诀 / 青冥剑雨诀 / 雷霆连锁）在其分裂瞬间一网打尽，避免被双子体围殴！',
+    loot: ['spirit_stone', 'credits', 'scrap'], lootDesc: '纯化灵石、灵石币、现代废料',
+  },
+  boss_bronze: {
+    id: 'boss_bronze', name: '【Boss】青铜古煞王', title: '上古祭鼎凶灵', habitat: '血煞召魔符・高阶袭击', danger: 4,
+    lore: '沉睡于殷商青铜巨鼎中的上古煞王，重掌青铜戟与符文雷阵，所过之处煞气冲霄。',
+    weakness: '半血后进入狂暴阶段并释放大范围预警技；建议开启⚡天工超频配合破甲武器快速斩杀。',
+    loot: ['spirit_stone', 'credits', 'chip', 'pill_foundation'], lootDesc: '纯化灵石、灵石币、符篆芯片、筑基灵丹、珍稀淬炼素材',
+  },
+  boss_deerclops: {
+    id: 'boss_deerclops', name: '【Boss】昆仑独眼妖王', title: '凛冬极寒巨兽', habitat: '昆仑雪原・寒冬兽潮', danger: 4,
+    lore: '盘踞昆仑绝巅的独眼霜巨兽，怒吼即可冰封百丈大地，令无数北境宗门闻风丧胆。',
+    weakness: '弱烈焰与🔥+⚡雷火爆燃连招！备足热膳稳道心，走位躲开地面寒冰预警圆环。',
+    loot: ['spirit_stone', 'credits', 'icelotus', 'mech_core'], lootDesc: '纯化灵石、灵石币、寒冰莲、天工机甲核',
+  },
+  boss_lord: {
+    id: 'boss_lord', name: '【城主】宗门镇守大将', title: '九州雄主', habitat: '六大势力封闭要塞攻城战', danger: 4,
+    lore: '九州各方雄主麾下的镇城大将，依势力流派各怀绝技（剑雨、雷柱、熔岩重炮或尸毒法阵）。',
+    weakness: '先遣破城冲车摧毁敌方城门与兵营切断增援，触发敌军士气崩塌后再率战团围歼城主！',
+    loot: ['credits', 'spirit_stone', 'iron'], lootDesc: '大量灵石币、纯化灵石、精铁锭与城池永久归属权',
+  },
+  boss_crystal_dragon: {
+    id: 'boss_crystal_dragon', name: '【地宫古主】地脉玄晶古龙王', title: '万载晶渊真龙', habitat: '地脉矿洞最深处龙巢', danger: 5,
+    lore: '沉眠于九州灵脉之心的太古玄晶真龙，鳞甲坚逾星辰合金，一息可吐碎星寒晶吐息。',
+    weakness: '严格躲避寒晶扇形吐息与三连落晶红圈；50%血量触发二阶段「古龙怒啸」双层冰晶弹幕，击杀解锁秘境困难模式！',
+    loot: ['dragon_scale', 'scroll_meteor', 'spirit_stone', 'credits', 'void_crystal'], lootDesc: '玄晶龙鳞、天外陨星大阵卷轴、虚空结晶、纯化灵石与海量灵币',
+  },
+  boss_cosmic_deity: {
+    id: 'boss_cosmic_deity', name: '【诸天主宰】虚空星穹帝君', title: '高维降临神王', habitat: '星域高维征伐・虚空裂隙终局', danger: 5,
+    lore: '凌驾于多重宇宙法则之上的赛博神明投影，手握星穹射线与高维律令，审判一切企图飞升的文明。',
+    weakness: '需集满洪荒词条神兵、元素连招与⚡天工超频方有一战之力；善用冲刺无敌帧穿过星穹射线！',
+    loot: ['void_crystal', 'dragon_scale', 'mech_core', 'spirit_stone', 'credits'], lootDesc: '虚空结晶、玄晶龙鳞、天工机甲核、海量灵石与灵币',
+  },
 };
 
 // 宗门长老册封官职（每职位可册封 1 名门人，赋予全宗帝国级增益）
@@ -782,6 +878,8 @@ export function rollEquipmentAffix(game, equipId, forceTier = null, options = nu
   const prevRolls = Math.max(0, Number(prev?.rolls || 0));
   const cost = getReforgeCost(game, equipId);
   const useVoidPearl = !!(options && typeof options === 'object' && options.useVoidPearl);
+  const useRealmCore = !!(options && typeof options === 'object' && options.useRealmCore);
+  const guaranteedHigh = useVoidPearl || useRealmCore;
   const allowForceTier = canDevBypass && typeof forceTier === 'string' && Object.hasOwn(REFORGE_RARITIES, forceTier);
   const bypassCost = allowForceTier || !!game._devGodMode;
 
@@ -791,6 +889,7 @@ export function rollEquipmentAffix(game, equipId, forceTier = null, options = nu
     if ((inv.iron || 0) < cost.iron) lack.push(`精铁锭 ${Math.floor(inv.iron || 0)}/${cost.iron}`);
     if ((inv.credits || 0) < cost.credits) lack.push(`灵石币 ${Math.floor(inv.credits || 0)}/${cost.credits}`);
     if (useVoidPearl && (inv.void_pearl || 0) < 1) lack.push('沧海灵珠 0/1');
+    if (useRealmCore && (inv.realm_core || 0) < 1) lack.push('秘境阵芯 0/1');
     if (lack.length > 0) {
       game.toast?.(`🔥 灵火淬炼【${meta.def.name}】材料不足：${lack.join(' · ')}！`, 'warn');
       return { ok: false, reason: 'insufficient_resources', cost };
@@ -800,9 +899,12 @@ export function rollEquipmentAffix(game, equipId, forceTier = null, options = nu
     if (useVoidPearl) {
       inv.void_pearl = Math.max(0, (inv.void_pearl || 0) - 1);
     }
+    if (useRealmCore) {
+      inv.realm_core = Math.max(0, (inv.realm_core || 0) - 1);
+    }
   }
 
-  // 品质抽取：佳节福运 / 沧海灵珠 / 连续淬炼保底平滑提升高品概率
+  // 品质抽取：佳节福运 / 沧海灵珠 / 秘境阵芯 / 连续淬炼保底平滑提升高品概率
   let rarityDef;
   if (allowForceTier) {
     rarityDef = REFORGE_RARITIES[forceTier];
@@ -811,13 +913,13 @@ export function rollEquipmentAffix(game, equipId, forceTier = null, options = nu
     const festLuckMult = rawFestLuck > 1 ? rawFestLuck : (rawFestLuck > 0 ? 1 + rawFestLuck : 1.0);
     const luckyFestival = !!(game.festivalActive || game.festivalWish === 'reforge' || (game.reforgeLuckBonus || 0) > 0 || rawFestLuck > 0);
     const festMult = Math.max(luckyFestival ? 1.55 : 1.0, festLuckMult);
-    const luckBoost = festMult * (useVoidPearl ? 2.4 : 1.0);
+    const luckBoost = festMult * (useRealmCore ? 3.0 : useVoidPearl ? 2.4 : 1.0);
     const pityBonus = Math.min(18, prevRolls * 2.5);
     const tiers = [
-      { def: REFORGE_RARITIES.common,     w: useVoidPearl ? 0 : Math.max(12, REFORGE_RARITIES.common.weight - pityBonus) },
-      { def: REFORGE_RARITIES.spirit,     w: useVoidPearl ? 0 : REFORGE_RARITIES.spirit.weight },
+      { def: REFORGE_RARITIES.common,     w: guaranteedHigh ? 0 : Math.max(12, REFORGE_RARITIES.common.weight - pityBonus) },
+      { def: REFORGE_RARITIES.spirit,     w: guaranteedHigh ? 0 : REFORGE_RARITIES.spirit.weight },
       { def: REFORGE_RARITIES.immortal,   w: (REFORGE_RARITIES.immortal.weight + pityBonus * 0.65) * luckBoost },
-      { def: REFORGE_RARITIES.primordial, w: (REFORGE_RARITIES.primordial.weight + pityBonus * 0.35) * luckBoost },
+      { def: REFORGE_RARITIES.primordial, w: (REFORGE_RARITIES.primordial.weight + pityBonus * 0.35) * luckBoost * (useRealmCore ? 1.4 : 1.0) },
     ];
     const totalW = tiers.reduce((s, t) => s + t.w, 0);
     let r = Math.random() * totalW;

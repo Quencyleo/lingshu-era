@@ -2983,10 +2983,18 @@ export function updateSpaceBattle(game, rawDt = 0.016) {
   }
   const dt = realDt * sb.timeScale;
 
-  // 屏幕震动、闪白、受击红晕衰减
-  if (sb.screenShake > 0) sb.screenShake = Math.max(0, sb.screenShake - realDt * 22);
+  // 屏幕震动、闪白、受击红晕衰减（尊重无障碍开关 noScreenShake / reducedFlash）
+  if (game.a11y?.noScreenShake) {
+    sb.screenShake = 0;
+  } else if (sb.screenShake > 0) {
+    sb.screenShake = Math.max(0, sb.screenShake - realDt * 22);
+  }
   if (sb.screenFlash > 0) sb.screenFlash = Math.max(0, sb.screenFlash - realDt * 1.45);
   if (sb.vignetteFlash > 0) sb.vignetteFlash = Math.max(0, sb.vignetteFlash - realDt * 2.1);
+  if (game.a11y?.reducedFlash) {
+    if (sb.screenFlash > 0.22) sb.screenFlash = 0.22;
+    if (sb.vignetteFlash > 0.28) sb.vignetteFlash = 0.28;
+  }
 
   // 同步鼠标屏幕坐标与世界坐标（兼容 game.mouse 自动同步）
   const W = game.canvas?.width || window.innerWidth || 1280;
@@ -3058,6 +3066,8 @@ export function updateSpaceBattle(game, rawDt = 0.016) {
   updateVisualEffects(sb, dt);
 
   // 10. 相机平滑追踪
+  if (game.a11y?.noScreenShake) sb.screenShake = 0;
+  if (game.a11y?.reducedFlash && sb.screenFlash > 0.22) sb.screenFlash = 0.22;
   updateCamera(sb, W, H, realDt);
 
   // 11. 同步太空战轻量 HUD
@@ -4457,11 +4467,11 @@ function triggerBossSupernova(game, sb) {
   boss.deathRay.state = 'idle';
   sb.victorySeq = { timer: 0 };
 
-  // 0.25 秒电影级慢动作顿帧 + 耀眼白金全屏闪爆
+  // 0.25 秒电影级慢动作顿帧 + 耀眼白金全屏闪爆（尊重无障碍护眼弱闪与关闭震屏）
   sb.hitstopTimer = 0.25;
   sb.timeScale = 0.14;
-  sb.screenShake = 14;
-  sb.screenFlash = 0.96;
+  sb.screenShake = game?.a11y?.noScreenShake ? 0 : 14;
+  sb.screenFlash = game?.a11y?.reducedFlash ? 0.22 : 0.96;
   sb.screenFlashCol = '#fef9c3';
 
   // 3 重巨型超新星扩散冲击波环（白金 / 苍青 / 绯紫）
@@ -4645,15 +4655,16 @@ export function renderSpaceBattle(ctx, canvas, game) {
   // 1. 深空底色渐变 + 像素抖动宇宙星云 + 巨型宇宙天体（气态光环行星 / 黑洞 / 奇点神瞳）
   renderCosmicBackdrop(ctx, W, H, sb);
 
-  // 2. 屏幕空间裂缝闪电（维度撕裂特效）
-  renderDimensionalRifts(ctx, W, H, sb);
+  // 2. 屏幕空间裂缝闪电（维度撕裂特效，尊重无障碍护眼弱闪）
+  renderDimensionalRifts(ctx, W, H, sb, game);
 
   // 3. 3 层视差闪烁像素星空
   renderParallaxStarfield(ctx, W, H, sb);
 
-  // 4. 进入世界坐标（含屏幕震动偏移）
-  const shakeX = sb.screenShake > 0.1 ? (Math.random() - 0.5) * sb.screenShake * 2 : 0;
-  const shakeY = sb.screenShake > 0.1 ? (Math.random() - 0.5) * sb.screenShake * 2 : 0;
+  // 4. 进入世界坐标（含屏幕震动偏移，尊重 game.a11y.noScreenShake 无障碍开关）
+  const shakeAmt = game?.a11y?.noScreenShake ? 0 : sb.screenShake;
+  const shakeX = shakeAmt > 0.1 ? (Math.random() - 0.5) * shakeAmt * 2 : 0;
+  const shakeY = shakeAmt > 0.1 ? (Math.random() - 0.5) * shakeAmt * 2 : 0;
   const camLeft = sb.camera.x - W * 0.5 + shakeX;
   const camTop = sb.camera.y - H * 0.5 + shakeY;
 
@@ -4702,7 +4713,7 @@ export function renderSpaceBattle(ctx, canvas, game) {
   renderOffscreenBossIndicator(ctx, W, H, sb, camLeft, camTop);
   renderTacticalRadar(ctx, W, H, sb);
   renderCrosshair(ctx, sb);
-  renderScreenPostFX(ctx, W, H, sb);
+  renderScreenPostFX(ctx, W, H, sb, game);
 
   ctx.restore();
 }
@@ -4745,11 +4756,12 @@ function renderCosmicBackdrop(ctx, W, H, sb) {
   }
 }
 
-function renderDimensionalRifts(ctx, W, H, sb) {
+function renderDimensionalRifts(ctx, W, H, sb, game) {
   if (sb.rifts.length === 0) return;
+  const flashScale = game?.a11y?.reducedFlash ? 0.42 : 1.0;
   ctx.save();
   for (const r of sb.rifts) {
-    const alpha = Math.sin((r.life / r.maxLife) * Math.PI) * 0.85;
+    const alpha = Math.sin((r.life / r.maxLife) * Math.PI) * 0.85 * flashScale;
     if (alpha <= 0.02) continue;
 
     // 外层紫金空间撕裂辉光
@@ -5561,20 +5573,25 @@ function renderCrosshair(ctx, sb) {
   ctx.restore();
 }
 
-function renderScreenPostFX(ctx, W, H, sb) {
-  // 受击红晕边缘警示
+function renderScreenPostFX(ctx, W, H, sb, game) {
+  const reducedFlash = !!game?.a11y?.reducedFlash;
+
+  // 受击红晕边缘警示（尊重 reducedFlash 护眼弱闪）
   if (sb.vignetteFlash > 0.01) {
+    const vigAlpha = sb.vignetteFlash * (reducedFlash ? 0.25 : 0.55);
     const g = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.25, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
     g.addColorStop(0, 'rgba(225, 29, 72, 0)');
-    g.addColorStop(1, `rgba(225, 29, 72, ${(sb.vignetteFlash * 0.55).toFixed(2)})`);
+    g.addColorStop(1, `rgba(225, 29, 72, ${vigAlpha.toFixed(2)})`);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
   }
 
-  // 全屏超新星白金 / 降维紫金闪屏
+  // 全屏超新星白金 / 降维紫金闪屏（开启 reducedFlash 后大幅柔和化避免刺目白闪）
   if (sb.screenFlash > 0.01) {
     ctx.save();
-    ctx.globalAlpha = clamp(sb.screenFlash, 0, 0.92);
+    ctx.globalAlpha = reducedFlash
+      ? clamp(sb.screenFlash * 0.22, 0, 0.18)
+      : clamp(sb.screenFlash, 0, 0.92);
     ctx.fillStyle = sb.screenFlashCol || '#ffffff';
     ctx.fillRect(0, 0, W, H);
     ctx.restore();

@@ -351,6 +351,15 @@ export function ensureChunk(world, cx, cy) {
     chunk.entitiesSpawned = true;
   }
   world.chunks.set(key, chunk);
+  // 若新生成的区块含外域神龛金箱等建筑，自动纳入 60FPS 建筑空间索引
+  if (world._buildingCoords instanceof Set) {
+    for (let i = 0; i < tiles.length; i++) {
+      if (tiles[i]?.building) {
+        world._buildingCoords.add(`${tiles[i].x},${tiles[i].y}`);
+        world._powerGridDirty = true;
+      }
+    }
+  }
   return chunk;
 }
 
@@ -375,18 +384,69 @@ export function getTile(world, tx, ty, create = true) {
   return chunk.tiles[ly * CHUNK_SIZE + lx] || null;
 }
 
+// 60FPS 建筑空间索引同步助手（支持无限/有限地图增量增删与电网脏标记）
+export function syncBuildingIndexForTile(world, tile) {
+  if (!world || !tile) return;
+  if (!(world._buildingCoords instanceof Set)) {
+    world._buildingCoords = new Set();
+  }
+  const k = `${tile.x},${tile.y}`;
+  if (tile.building) {
+    world._buildingCoords.add(k);
+  } else {
+    world._buildingCoords.delete(k);
+  }
+  world._powerGridDirty = true;
+}
+
+export function rebuildBuildingIndex(world) {
+  if (!world) return;
+  const set = new Set();
+  forEachLoadedTile(world, (t) => {
+    if (t?.building) set.add(`${t.x},${t.y}`);
+  });
+  world._buildingCoords = set;
+  world._powerGridDirty = true;
+}
+
+export function forEachBuildingTile(world, fn) {
+  if (!world || typeof fn !== 'function') return;
+  if (!(world._buildingCoords instanceof Set)) {
+    rebuildBuildingIndex(world);
+  }
+  for (const key of world._buildingCoords) {
+    const comma = key.indexOf(',');
+    const tx = Number(key.slice(0, comma));
+    const ty = Number(key.slice(comma + 1));
+    const tile = getTile(world, tx, ty, false);
+    if (!tile?.building) {
+      world._buildingCoords.delete(key);
+      continue;
+    }
+    fn(tile);
+  }
+}
+
 export function markTileDirty(world, tileOrTx, maybeTy) {
-  if (!world?.isInfinite) return;
-  let tx, ty;
+  if (!world) return;
+  let tx, ty, tileObj = null;
   if (tileOrTx && typeof tileOrTx === 'object') {
+    tileObj = tileOrTx;
     tx = tileOrTx.x;
     ty = tileOrTx.y;
   } else if (Number.isInteger(tileOrTx) && Number.isInteger(maybeTy)) {
     tx = tileOrTx;
     ty = maybeTy;
+    tileObj = getTile(world, tx, ty, false);
   } else {
     return;
   }
+  if (tileObj) {
+    syncBuildingIndexForTile(world, tileObj);
+  } else {
+    world._powerGridDirty = true;
+  }
+  if (!world.isInfinite) return;
   world.modifiedKeys.add(`${tx},${ty}`);
   const cx = Math.floor(tx / CHUNK_SIZE);
   const cy = Math.floor(ty / CHUNK_SIZE);
@@ -603,6 +663,7 @@ export function hydrateWorld(data) {
     if (!isCavern && (!world.landmarks || world.landmarks.length === 0)) {
       try { generateWorldLandmarks(world); } catch (_) { world.landmarks = []; }
     }
+    rebuildBuildingIndex(world);
     return world;
   }
 
@@ -636,6 +697,7 @@ export function hydrateWorld(data) {
       }
     }
   }
+  rebuildBuildingIndex(world);
   return world;
 }
 
@@ -883,7 +945,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     pal.resource = null; pal.ruin = null;
   }
 
-  // 7. 生成 7 大山海奇观与驻地剧情 NPC
+  // 7. 生成 7 大山海奇观与驻地剧情 NPC，并初始化 60FPS 建筑空间索引
   if (!options?.skipLandmarks) {
     try {
       generateWorldLandmarks(world);
@@ -891,6 +953,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
       world.landmarks = world.landmarks || [];
     }
   }
+  rebuildBuildingIndex(world);
   return world;
 }
 
@@ -1185,6 +1248,7 @@ export function createCavernWorld(seed = 8088) {
     y: lairY * TILE_SIZE + 16,
   };
   world.tombChambers = tombChambers;
+  rebuildBuildingIndex(world);
   return world;
 }
 
@@ -1382,7 +1446,7 @@ export function createSiegeWorld(settlement) {
   tiles[7][26].building  = { id: 'enemy_barracks', dir: 3, hp: barrackHp, maxHp: barrackHp, hostile: true, spawnCd: fastUndead ? 7 : 12, fastUndead, siegeTheme };
   tiles[22][26].building = { id: 'enemy_barracks', dir: 3, hp: barrackHp, maxHp: barrackHp, hostile: true, spawnCd: fastUndead ? 9 : 15, fastUndead, siegeTheme };
 
-  return {
+  const siegeWorld = {
     isInfinite: false,
     layerType: 'siege',
     width: W, height: H, tiles,
@@ -1393,6 +1457,8 @@ export function createSiegeWorld(settlement) {
     siegeTheme,
     bossType: (isSpaceSiege || siegeTheme === 'tianting') ? 'boss_cosmic_deity' : 'boss_lord',
   };
+  rebuildBuildingIndex(siegeWorld);
+  return siegeWorld;
 }
 
 export function isTileBlocked(world, tx, ty, flying = false, isHostile = false) {

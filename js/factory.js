@@ -1,6 +1,9 @@
 // 天工灵枢自动化产线引擎 (无限世界流式区块支持 + 传送带 + 双向分流器 + 飞空物流无人机 + 钻机 + 熔炉 + 装配机 + 储物枢纽 + 灵能电网 + 戴森环共鸣)
 import { BUILDINGS, CROPS, ITEMS, SEASONS, ERAS, TILE_SIZE } from './config.js';
-import { getTile as getWorldTile, markTileDirty, forEachLoadedTile, updateLivingNature } from './world.js';
+import {
+  getTile as getWorldTile, markTileDirty, forEachActiveChunkTile,
+  forEachBuildingTile, rebuildBuildingIndex, updateLivingNature
+} from './world.js';
 import { getCosmicRelicModifiers } from './cosmos.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
@@ -234,13 +237,29 @@ export function updateFactory(game, dt) {
   const hasAlchemyElder = hasSectElder(game, 'alchemy_elder');
   const outerCrops = [];
 
-  forEachLoadedTile(world, (tile) => {
-    if (!tile) return;
-    if (tile.spiritInfused) tile.spiritInfused = false;
-    // 记录核心 0..87 之外的无限外域灵田，补充生长推进（兼容 strategy.js 核心循环）
-    if (tile.crop && (tile.x < 0 || tile.y < 0 || tile.x >= world.width || tile.y >= world.height)) {
+  // 60FPS 空间索引优化：每 3.0s 自愈同步一次建筑索引（兼容外部脚本直接修改 tile.building），其余每帧 O(建筑数) 零全图扫描！
+  world._bldIndexSyncCd = (world._bldIndexSyncCd || 0) - dt;
+  if (!(world._buildingCoords instanceof Set) || world._bldIndexSyncCd <= 0) {
+    rebuildBuildingIndex(world);
+    world._bldIndexSyncCd = 3.0;
+  }
+
+  // 仅清除上帧被八卦灵泉滋养过的格子标记（免全图清零）
+  if (Array.isArray(world._prevInfusedTiles) && world._prevInfusedTiles.length > 0) {
+    for (let i = 0; i < world._prevInfusedTiles.length; i++) {
+      world._prevInfusedTiles[i].spiritInfused = false;
+    }
+    world._prevInfusedTiles.length = 0;
+  }
+
+  // 仅遍历活跃区块收集核心 0..87 之外的外域灵田（零扫描未激活远域）
+  forEachActiveChunkTile(world, (tile) => {
+    if (tile?.crop && (tile.x < 0 || tile.y < 0 || tile.x >= world.width || tile.y >= world.height)) {
       outerCrops.push(tile);
     }
+  });
+
+  forEachBuildingTile(world, (tile) => {
     const b = tile.building;
     if (!b || b.blueprint) return;
     const def = BUILDINGS[b.id];
@@ -306,7 +325,24 @@ export function updateFactory(game, dt) {
   const powerRatio = powerUse <= 0 ? 1 : Math.min(1, powerGen / powerUse);
   game.power.ratio = powerRatio;
   game.hasWonderTaiji = wonderTaiji;
-  game.powerLinks = computePowerLinks(generators, consumers, powerRatio >= 0.25);
+  // 增量电网拓扑缓存：仅在建筑增删 (_powerGridDirty) / 供电通断变化 / 每 1.5s 重建电线连线，200+ 机器稳 60FPS！
+  const gridPowered = powerRatio >= 0.25;
+  world._powerLinksAge = (world._powerLinksAge || 0) + dt;
+  const sigCount = generators.length * 10000 + consumers.length;
+  if (
+    world._powerGridDirty ||
+    !Array.isArray(world._cachedPowerLinks) ||
+    world._cachedPowerPowered !== gridPowered ||
+    world._cachedPowerSig !== sigCount ||
+    world._powerLinksAge >= 1.5
+  ) {
+    world._cachedPowerLinks = computePowerLinks(generators, consumers, gridPowered);
+    world._powerGridDirty = false;
+    world._powerLinksAge = 0;
+    world._cachedPowerPowered = gridPowered;
+    world._cachedPowerSig = sigCount;
+  }
+  game.powerLinks = world._cachedPowerLinks;
 
   // 书院持续产出悟道科研点（大长老 +15%、灵脉共鸣 +35%、cyber_root +25%）
   if (scienceGain > 0) {
@@ -326,6 +362,7 @@ export function updateFactory(game, dt) {
 
   // 2. 八卦自动灵泉 × 灵能电网 × 修仙联动：浇灌周围 5x5 农田；电网供电 >= 50% 时赋予 spiritInfused（增速 +35% 且收获直灌修为与灵气！）
   const sprinklerPowered = powerGen > 0 && powerRatio >= 0.5;
+  if (!Array.isArray(world._prevInfusedTiles)) world._prevInfusedTiles = [];
   for (const st of sprinklers) {
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
@@ -335,6 +372,7 @@ export function updateFactory(game, dt) {
           nt.moisture = 1.0;
           if (sprinklerPowered) {
             nt.spiritInfused = true;
+            world._prevInfusedTiles.push(nt);
           }
         }
       }

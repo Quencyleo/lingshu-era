@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=250" />
+  <link rel="stylesheet" href="css/style.css?v=260" />
 </head>
 <body>
   <!-- 主游戏画布 -->
@@ -93,9 +93,9 @@
       <button id="btnExitCavern" class="btn-mini btn-gold">☀️ 返回地表</button>
     </div>
 
-    <!-- 血月警报微条（平时隐藏） -->
+    <!-- 血月警报与三波守城倒计时微条（平时隐藏） -->
     <div id="bloodMoonAlert" class="alert-ribbon hidden">
-      🩸 <b>血月将至</b> · <span id="bloodMoonCountdown">00:30</span>
+      <span id="bloodMoonLabel">🩸 <b>血月将至</b></span> · <span id="bloodMoonCountdown">00:30</span>
     </div>
 
     <!-- 状态效果浮标（仅激活时显示） -->
@@ -132,8 +132,15 @@
           <button id="btnOpenScrollTop" class="clock-icon-btn" title="打开宗门百宝卷轴 [E]">☰</button>
           <button id="btnAudioToggle" class="clock-icon-btn" title="开关音效与古筝配乐">🔊</button>
           <button id="btnSaveQuick" class="clock-icon-btn" title="快速存档">💾</button>
+          <button id="btnHotkeyHelp" class="clock-icon-btn" title="快捷键与手柄速查 [?]">?</button>
         </div>
       </div>
+    </div>
+
+    <!-- 右上角超轻量快捷入口（仅解锁对应阶段后显现，绝不遮挡视野） -->
+    <div id="quickActionStrip" class="quick-action-strip hidden">
+      <button id="btnQuickOverclock" class="quick-pill-btn overclock hidden" title="消耗 1 聚灵电池开启 8 秒天工超频（攻速+35%·技能/炮塔+40%·连招+50%）[C]">⚡ 超频</button>
+      <button id="btnQuickRealm" class="quick-pill-btn realm hidden" title="踏入程序化肉鸽秘境（撤离/深入博弈，斩获秘境阵芯）">🌀 秘境</button>
     </div>
 
     <!-- 可折叠小地图抽屉（默认收起 hidden！） -->
@@ -240,6 +247,23 @@
     <span id="festivalBannerText">灵桃祈福节 · 点击赴宴祈福</span>
   </button>
 
+  <!-- v2.6 实体行商车队造访提示条（仅车队驻留期间显现） -->
+  <button id="caravanBanner" class="caravan-banner hidden" title="点击拜访来访行商车队 · 抢购限定稀珍或交付高价收购单">
+    <span class="caravan-icon">🐪</span>
+    <span id="caravanBannerText">行商车队造访宗门！点击交易限定稀珍</span>
+  </button>
+
+  <!-- v2.6 情境快捷键与手柄速查浮层（按 ? 随时开关） -->
+  <div id="hotkeyOverlay" class="modal-backdrop hidden">
+    <div class="hotkey-sheet">
+      <div class="hotkey-sheet-head">
+        <h3>⌨️ 灵枢纪元 · 情境快捷键与手柄速查</h3>
+        <button id="btnCloseHotkeyOverlay" class="modal-close" title="关闭 [Esc / ?]">✕</button>
+      </div>
+      <div id="hotkeySheetBody" class="hotkey-sheet-body"></div>
+    </div>
+  </div>
+
   <!-- 钓鱼小游戏弹窗（旧版兜底） -->
   <div id="fishingWidget" class="fishing-widget hidden">
     <div class="fishing-title">🎣 灵泉垂钓 — 当浮标进入金色区时按 空格 / 点击收杆！</div>
@@ -275,8 +299,8 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=250"></script>
-  <script type="module" src="js/devconsole.js?v=250"></script>
-  <script type="module" src="js/feedback.js?v=250"></script>
+  <script type="module" src="js/game.js?v=260"></script>
+  <script type="module" src="js/devconsole.js?v=260"></script>
+  <script type="module" src="js/feedback.js?v=260"></script>
 </body>
 </html>

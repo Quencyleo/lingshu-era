@@ -874,6 +874,86 @@ function actTeleportCrystalDragonDirect() {
   syncGameUi(g);
 }
 
+async function actEnterSecretRealm() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  if ((g.player?.realm || 0) < 1) {
+    g.player.realm = 1;
+  }
+  if (ITEMS.realm_core && (g.inv?.realm_core || 0) < 2) {
+    g.addItem?.('realm_core', 2);
+  }
+  const themes = ['sword_ruin', 'cyber_vault', 'void_rift'];
+  g._devRealmIdx = ((g._devRealmIdx ?? -1) + 1) % themes.length;
+  const themeId = themes[g._devRealmIdx];
+
+  try {
+    const RealmMod = await import('./realm.js');
+    if (typeof RealmMod.enterSecretRealm === 'function') {
+      if (g.ui?.currentModal) g.ui.closeModal?.();
+      closeDevConsole();
+      RealmMod.enterSecretRealm(g, themeId, { force: true, dev: true });
+      syncGameUi(g);
+      return;
+    }
+  } catch (err) {
+    console.warn('[DevConsole] enterSecretRealm failed:', err);
+  }
+  g.toast?.('🌀 秘境模块尚未就绪，请稍后重试！', 'warn');
+}
+
+function actOverclockAndBloodMoon() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  if ((g.inv?.battery || 0) < 6) g.addItem?.('battery', 6);
+  g.overclockCooldown = 0;
+
+  if (typeof EntitiesMod.triggerTechOverclock === 'function') {
+    EntitiesMod.triggerTechOverclock(g);
+  } else {
+    g.overclockTimer = 8;
+    g.overclockCooldown = 14;
+    g.audio?.play?.('overclock_on');
+  }
+
+  g.activeLayer = 'surface';
+  g.timeOfDay = 21.2;
+  g.weather = WEATHERS.find(w => w.id === 'blood') || g.weather;
+  g.isBloodMoon = true;
+  if (typeof StrategyMod.startBloodMoonWaves === 'function') {
+    StrategyMod.startBloodMoonWaves(g);
+  } else if (typeof StrategyMod.spawnBloodMoonHorde === 'function') {
+    StrategyMod.spawnBloodMoonHorde(g);
+  } else {
+    spawnBloodMoonHorde(g);
+  }
+  g.toast?.('⚡🩸 [DEV] 已激活【天工超频】并触发【三波血月守城】，准备迎战！', 'warn');
+  g.addLog?.('【开发者调试】天工超频全开，三波血月尸潮预警已拉响！', 'gold');
+  closeDevConsole();
+  syncGameUi(g);
+}
+
+function actSpawnVisitingCaravan() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  if ((g.inv?.credits || 0) < 800) g.addItem?.('credits', 800);
+  g.activeLayer = 'surface';
+  if (g.timeOfDay >= 21.5 || g.timeOfDay < 6) g.timeOfDay = 10.5;
+
+  const car = typeof StrategyMod.spawnVisitingCaravan === 'function'
+    ? StrategyMod.spawnVisitingCaravan(g, true)
+    : null;
+  if (car) {
+    g.toast?.(`🐪 [DEV] 【${car.name || '九州行商车队'}】已抵达宗门广场，快点击顶部商队提示或前往交易！`, 'good');
+  } else {
+    g.toast?.('🐪 [DEV] 行商车队模块尚未就绪！', 'warn');
+  }
+  syncGameUi(g);
+}
+
 function actLaunchSpaceBattle() {
   const g = ensureRunningGame();
   if (!g) return;
@@ -1046,6 +1126,15 @@ function openPanel() {
       </div>
 
       <div>
+        <div class="ls-dev-group-title">秘境肉鸽・天工超频・活宗门</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn gold full" id="lsDevBtnSecretRealm">🌀 直入程序化肉鸽秘境</button>
+          <button class="ls-dev-btn danger full" id="lsDevBtnOverclockBlood">⚡ 激活天工超频 & 触发三波血月</button>
+          <button class="ls-dev-btn jade full" id="lsDevBtnCaravan">🐪 召来实体行商车队</button>
+        </div>
+      </div>
+
+      <div>
         <div class="ls-dev-group-title">佳节庆典・神兵淬炼・Boss 演武</div>
         <div class="ls-dev-grid">
           <button class="ls-dev-btn gold full" id="lsDevBtnFestival">🏮 开启本季仙侠佳节</button>
@@ -1100,6 +1189,9 @@ function openPanel() {
   el.querySelector('#lsDevBtnUnlock').addEventListener('click', actUnlockAll);
   el.querySelector('#lsDevBtnRes').addEventListener('click', actInjectResources);
   el.querySelector('#lsDevBtnPalace').addEventListener('click', actBuildPalaceAndPlan);
+  el.querySelector('#lsDevBtnSecretRealm').addEventListener('click', actEnterSecretRealm);
+  el.querySelector('#lsDevBtnOverclockBlood').addEventListener('click', actOverclockAndBloodMoon);
+  el.querySelector('#lsDevBtnCaravan').addEventListener('click', actSpawnVisitingCaravan);
   el.querySelector('#lsDevBtnFestival').addEventListener('click', actTriggerFestival);
   el.querySelector('#lsDevBtnReforgePrimordial').addEventListener('click', actReforgePrimordial);
   el.querySelector('#lsDevBtnDragonBoss').addEventListener('click', actTeleportCrystalDragonDirect);
