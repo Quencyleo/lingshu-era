@@ -1,0 +1,1311 @@
+// 无限 16×16 区块流式世界引擎：表世界无限生态 + 多格可入室旧世建筑 + 山海奇观 + 地下古墓地宫 + 深空/封闭要塞攻城地图
+import { MAP_W, MAP_H, TILE_SIZE, BIOMES } from './config.js';
+import { generateWorldLandmarks } from './landmarks.js';
+
+export const CHUNK_SIZE = 16;
+
+function hash2d(x, y, seed) {
+  let n = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed | 0, 1442695041);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function valueNoise(x, y, scale, seed) {
+  const sx = x / scale;
+  const sy = y / scale;
+  const x0 = Math.floor(sx), y0 = Math.floor(sy);
+  const fx = sx - x0, fy = sy - y0;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fy * fy * (3 - 2 * fy);
+  const a = hash2d(x0, y0, seed);
+  const b = hash2d(x0 + 1, y0, seed);
+  const c = hash2d(x0, y0 + 1, seed);
+  const d = hash2d(x0 + 1, y0 + 1, seed);
+  return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+}
+
+const RUIN_SHELVES = {
+  ruin_mart:     ['冷柜货架', '零食货架', '收银台物资'],
+  ruin_pharm:    ['处方药柜', '急救医疗箱', '灵草标本柜'],
+  ruin_hardware: ['工具零件架', '合金建材箱', '弹药储物柜'],
+  ruin_lab:      ['晶圆服务器', '灵能电池柜', '科研终端机'],
+};
+
+const RUIN_KINDS = [
+  { kind: 'ruin_mart',     name: '24h灵能便利店' },
+  { kind: 'ruin_pharm',    name: '同仁赛博药房' },
+  { kind: 'ruin_hardware', name: '天工五金机电铺' },
+  { kind: 'ruin_lab',      name: '灵脉芯片研究所' },
+];
+
+function makeChunkObj(cx, cy, tiles) {
+  const rows = [];
+  for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+    rows.push(tiles.slice(ly * CHUNK_SIZE, (ly + 1) * CHUNK_SIZE));
+  }
+  return {
+    cx,
+    cy,
+    key: `${cx},${cy}`,
+    tiles,
+    rows,
+    entitiesSpawned: false,
+  };
+}
+
+function generateSurfaceTile(world, tx, ty) {
+  const seed = world.seed;
+  const cx = world.spawnX;
+  const cy = world.spawnY;
+  const dx = tx - cx;
+  const dy = ty - cy;
+  const dist = Math.hypot(dx, dy);
+  const n1 = valueNoise(tx, ty, 12, seed);
+  const n2 = valueNoise(tx, ty, 6, seed + 99);
+  const r = hash2d(tx, ty, seed + 333);
+
+  let biome = 'bamboo';
+  let ground = 'grass';
+
+  if (dist > 14 && dist <= 44) {
+    // 核心初始四方生态圈
+    if (dx > 10 && dy < 8) {
+      biome = 'ruins';
+      const bx = ((tx - cx) % 9 + 9) % 9;
+      const by = ((ty - cy) % 8 + 8) % 8;
+      ground = (bx === 0 || by === 0) ? 'ruins' : 'ruins_plain';
+    } else if (dy < -13 && dx <= 10) {
+      biome = 'tundra';
+      ground = 'tundra';
+    } else if (dx < -13 && dy > -10) {
+      biome = 'mountain';
+      ground = 'mountain';
+    } else if (dy > 14 && dx > -10) {
+      biome = 'cursed';
+      ground = 'cursed';
+    }
+  } else if (dist > 44) {
+    // 无尽外域连续多生态噪声（支持任意负坐标与无穷正坐标！）
+    const bmTemp = valueNoise(tx, ty, 42, seed + 1234);
+    const bmCorrupt = valueNoise(tx, ty, 46, seed + 4321);
+    if (bmCorrupt > 0.67) {
+      biome = 'ruins';
+      const lx = ((tx % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+      const ly = ((ty % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+      ground = (lx === 0 || ly === 0) ? 'ruins' : 'ruins_plain';
+    } else if (bmCorrupt < 0.24) {
+      biome = 'cursed';
+      ground = 'cursed';
+    } else if (bmTemp < 0.30) {
+      biome = 'tundra';
+      ground = 'tundra';
+    } else if (bmTemp > 0.65) {
+      biome = 'mountain';
+      ground = 'mountain';
+    } else {
+      biome = 'bamboo';
+      ground = 'grass';
+    }
+  }
+
+  // 蜿蜒灵泉河（核心段带青石大桥；外域由连续噪声自然生成江河！）
+  let isBridge = false;
+  if (Math.abs(dx) < 30 && Math.abs(dy) < 22) {
+    const riverY = cy + 6.5 + Math.sin(dx * 0.14) * 2.6;
+    if (Math.abs(ty - riverY) < 1.4) {
+      if (Math.abs(dx) <= 1) {
+        ground = 'siege_stone';
+        isBridge = true;
+      } else {
+        ground = 'water';
+      }
+    }
+  } else if (dist > 46 && biome !== 'ruins') {
+    const rNoise = valueNoise(tx, ty, 28, seed + 9001);
+    if (Math.abs(rNoise - 0.5) < 0.028) {
+      // 每隔 24 格自然留出浅滩石桥方便横渡
+      if (((tx % 24) + 24) % 24 <= 1 || ((ty % 24) + 24) % 24 <= 1) {
+        ground = 'siege_stone';
+        isBridge = true;
+      } else {
+        ground = 'water';
+      }
+    }
+  }
+
+  const tile = {
+    x: tx,
+    y: ty,
+    biome,
+    ground,
+    variant: Math.floor(r * 3),
+    isBridge,
+    isCourtyard: false,
+    tilled: false,
+    watered: false,
+    crop: null,
+    resource: null,
+    ruin: null,
+    building: null,
+    beltItem: null,
+  };
+
+  // 随探索距离递增的丰富巨型矿脉储量（近郊 70..130，远方外域高达 300..1600+！）
+  const calcReserves = () => {
+    const base = dist <= 45
+      ? 70 + Math.floor(hash2d(tx, ty, seed + 555) * 61)
+      : 100 + Math.floor(dist * 2.5 + hash2d(tx, ty, seed + 555) * (80 + dist * 0.6));
+    return Math.min(1800, base);
+  };
+
+  if (dist > 5.2 && ground !== 'water' && !isBridge) {
+    const spiritExtra = dist > 55 ? 0.014 : 0;
+    if (biome === 'bamboo') {
+      if (n2 > 0.72 && r > 0.45) tile.resource = { type: 'bamboo', hp: 30, maxHp: 30 };
+      else if (n1 > 0.78 && r > 0.7) tile.resource = { type: 'pine', hp: 40, maxHp: 40 };
+      else if (r > 0.965 - spiritExtra) tile.resource = { type: 'spirit_ore', hp: 90, maxHp: 90, vein: true, reserves: calcReserves() };
+      else if (r > 0.945 && r <= 0.965) tile.resource = { type: 'stone', hp: 50, maxHp: 50 };
+      else if (r < 0.022) tile.resource = { type: 'iron_ore', hp: 80, maxHp: 80, vein: true, reserves: calcReserves() };
+      else if (r > 0.022 && r < 0.036) tile.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
+      else if (r > 0.036 && r < 0.049) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+    } else if (biome === 'mountain') {
+      if (r < 0.085) tile.resource = { type: 'iron_ore', hp: 100, maxHp: 100, vein: true, reserves: calcReserves() };
+      else if (r < 0.145) tile.resource = { type: 'copper_ore', hp: 100, maxHp: 100, vein: true, reserves: calcReserves() };
+      else if (r < 0.195) tile.resource = { type: 'coal', hp: 80, maxHp: 80, vein: true, reserves: calcReserves() };
+      else if (r < 0.25) tile.resource = { type: 'stone', hp: 70, maxHp: 70 };
+      else if (r < 0.29 + spiritExtra) tile.resource = { type: 'spirit_ore', hp: 120, maxHp: 120, vein: true, reserves: calcReserves() };
+      else if (r > 0.982) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+    } else if (biome === 'tundra') {
+      if (r < 0.09) tile.resource = { type: 'pine', hp: 45, maxHp: 45 };
+      else if (r < 0.145 + spiritExtra) tile.resource = { type: 'spirit_ore', hp: 110, maxHp: 110, vein: true, reserves: calcReserves() };
+      else if (r < 0.185) tile.resource = { type: 'stone', hp: 60, maxHp: 60 };
+      else if (r > 0.978) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+    } else if (biome === 'cursed') {
+      if (r < 0.055) tile.resource = { type: 'coal', hp: 80, maxHp: 80, vein: true, reserves: calcReserves() };
+      else if (r < 0.09 + spiritExtra) tile.resource = { type: 'spirit_ore', hp: 110, maxHp: 110, vein: true, reserves: calcReserves() };
+    }
+  }
+
+  return tile;
+}
+
+function generateCavernTile(world, tx, ty) {
+  const seed = world.seed;
+  const cx = world.spawnX;
+  const cy = world.spawnY;
+  const dist = Math.hypot(tx - cx, ty - cy);
+  const r = hash2d(tx, ty, seed);
+  const n = valueNoise(tx, ty, 7, seed + 55);
+  const tunnel = valueNoise(tx, ty, 13, seed + 2027);
+
+  const tile = {
+    x: tx,
+    y: ty,
+    biome: 'cavern',
+    ground: 'cavern',
+    variant: 0,
+    tilled: false,
+    watered: false,
+    crop: null,
+    resource: null,
+    ruin: null,
+    building: null,
+    beltItem: null,
+  };
+
+  if (dist > 4.2) {
+    const cavReserves = () => Math.min(1800, 220 + Math.floor(dist * 2.8 + hash2d(tx, ty, seed + 666) * 160));
+    // 外域自动穿插平滑溶洞通道 (tunnel 接近 0.5 处为畅通暗道)
+    const isTunnel = dist > 38 && Math.abs(tunnel - 0.5) < 0.09;
+    if (!isTunnel) {
+      if (n < 0.34) tile.resource = { type: 'stone', hp: 70, maxHp: 70 };
+      else if (r < 0.09) tile.resource = { type: 'spirit_ore', hp: 100, maxHp: 100, vein: true, reserves: cavReserves() };
+      else if (r < 0.15) tile.resource = { type: 'iron_ore', hp: 90, maxHp: 90, vein: true, reserves: cavReserves() };
+      else if (r < 0.20) tile.resource = { type: 'copper_ore', hp: 90, maxHp: 90, vein: true, reserves: cavReserves() };
+      else if (r < 0.24) tile.resource = { type: 'coal', hp: 70, maxHp: 70, vein: true, reserves: cavReserves() };
+    } else if (r < 0.025) {
+      tile.resource = { type: 'spirit_ore', hp: 100, maxHp: 100, vein: true, reserves: cavReserves() };
+    }
+  }
+  return tile;
+}
+
+// 在单个外域区块内安全雕筑一座 5×4 可入室现代废墟建筑（绝不跨区块裁剪！）
+function stampOuterChunkRuin(chunk, world) {
+  const bx = 5, by = 5, bw = 5, bh = 4;
+  // 确保区块内部该区域没有水域
+  for (let dy = -1; dy <= bh; dy++) {
+    for (let dx = -1; dx <= bw; dx++) {
+      const t = chunk.tiles[(by + dy) * CHUNK_SIZE + (bx + dx)];
+      if (!t || t.ground === 'water' || t.building) return;
+    }
+  }
+  const h = hash2d(chunk.cx, chunk.cy, world.seed + 7777);
+  const pick = RUIN_KINDS[Math.floor(h * RUIN_KINDS.length)];
+  const shelves = RUIN_SHELVES[pick.kind] || ['旧世货架', '零件柜', '储物箱'];
+  const doorLx = bx + 2;
+
+  for (let dy = -1; dy <= bh; dy++) {
+    for (let dx = -1; dx <= bw; dx++) {
+      const lx = bx + dx, ly = by + dy;
+      const t = chunk.tiles[ly * CHUNK_SIZE + lx];
+      if (dx < 0 || dx >= bw || dy < 0 || dy >= bh) {
+        t.ground = 'ruins_plain';
+        t.biome = 'ruins';
+        t.resource = null;
+        continue;
+      }
+      const isSouthDoor = (dy === bh - 1) && lx === doorLx;
+      const isWall = !isSouthDoor && (dx === 0 || dx === bw - 1 || dy === 0 || dy === bh - 1);
+      t.biome = 'ruins';
+      t.ground = isWall ? 'ruin_wall' : 'ruin_floor';
+      t.resource = null;
+      t.ruin = null;
+      t.ruinBuilding = null;
+    }
+  }
+  chunk.tiles[by * CHUNK_SIZE + bx].ruinBuilding = { kind: pick.kind, name: pick.name, w: bw, h: bh };
+  const shelfLocal = [[bx + 1, by + 1], [bx + 3, by + 1], [bx + 3, by + 2]];
+  for (let i = 0; i < shelfLocal.length; i++) {
+    const [sx, sy] = shelfLocal[i];
+    chunk.tiles[sy * CHUNK_SIZE + sx].ruin = {
+      kind: pick.kind,
+      name: shelves[i % shelves.length],
+      parentName: pick.name,
+      looted: false,
+      interior: true,
+    };
+  }
+}
+
+// 在外域荒野/深层地宫区块内点缀隐藏秘宝祭坛 (tomb_chest)
+function stampOuterTreasureShrine(chunk, world, dist) {
+  const cxL = 8, cyL = 8;
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const t = chunk.tiles[(cyL + dy) * CHUNK_SIZE + (cxL + dx)];
+      if (!t || t.ground === 'water' || t.building) return;
+    }
+  }
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const t = chunk.tiles[(cyL + dy) * CHUNK_SIZE + (cxL + dx)];
+      t.ground = 'siege_stone';
+      t.resource = null;
+      t.ruin = null;
+    }
+  }
+  const tier = dist > 150 ? 3 : 2;
+  const centerTile = chunk.tiles[cyL * CHUNK_SIZE + cxL];
+  centerTile.building = {
+    id: 'tomb_chest',
+    dir: 2,
+    hp: 240,
+    maxHp: 240,
+    looted: false,
+    tier,
+    chamberName: world.layerType === 'cavern' ? '深脉秘窟' : '荒野古宝坛',
+  };
+  if (world.layerType === 'cavern') {
+    chunk.tiles[(cyL - 1) * CHUNK_SIZE + (cxL - 1)].building = { id: 'campfire', dir: 1, hp: 140, maxHp: 140 };
+  }
+}
+
+export function ensureChunk(world, cx, cy) {
+  const key = `${cx},${cy}`;
+  let chunk = world.chunks.get(key);
+  if (chunk) return chunk;
+
+  const tiles = new Array(CHUNK_SIZE * CHUNK_SIZE);
+  const isSurface = world.layerType === 'surface';
+  for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+    const ty = cy * CHUNK_SIZE + ly;
+    for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+      const tx = cx * CHUNK_SIZE + lx;
+      tiles[ly * CHUNK_SIZE + lx] = isSurface
+        ? generateSurfaceTile(world, tx, ty)
+        : generateCavernTile(world, tx, ty);
+    }
+  }
+  chunk = makeChunkObj(cx, cy, tiles);
+
+  // 仅对核心区之外的无限外域区块生成外域废墟城镇与隐藏宝坛
+  const isCoreChunk = cx >= 0 && cy >= 0 && cx < Math.ceil(MAP_W / CHUNK_SIZE) && cy < Math.ceil(MAP_H / CHUNK_SIZE);
+  if (!isCoreChunk) {
+    const midTx = cx * CHUNK_SIZE + 8;
+    const midTy = cy * CHUNK_SIZE + 8;
+    const dist = Math.hypot(midTx - world.spawnX, midTy - world.spawnY);
+    const midTile = tiles[8 * CHUNK_SIZE + 8];
+    if (isSurface) {
+      if (midTile.biome === 'ruins' && hash2d(cx, cy, world.seed + 8888) < 0.62) {
+        stampOuterChunkRuin(chunk, world);
+      } else if (dist > 48 && midTile.ground !== 'water' && hash2d(cx, cy, world.seed + 9999) < 0.14) {
+        stampOuterTreasureShrine(chunk, world, dist);
+      }
+    } else if (dist > 45 && hash2d(cx, cy, world.seed + 7171) < 0.16) {
+      stampOuterTreasureShrine(chunk, world, dist);
+    }
+  }
+
+  world.chunks.set(key, chunk);
+  return chunk;
+}
+
+export function getTile(world, tx, ty, create = true) {
+  if (!world) return null;
+  if (!world.isInfinite) {
+    if (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height) return null;
+    return world.tiles[ty]?.[tx] || null;
+  }
+  const ix = Math.floor(tx);
+  const iy = Math.floor(ty);
+  const cx = Math.floor(ix / CHUNK_SIZE);
+  const cy = Math.floor(iy / CHUNK_SIZE);
+  const key = `${cx},${cy}`;
+  let chunk = world.chunks.get(key);
+  if (!chunk) {
+    if (!create) return null;
+    chunk = ensureChunk(world, cx, cy);
+  }
+  const lx = ix - cx * CHUNK_SIZE;
+  const ly = iy - cy * CHUNK_SIZE;
+  return chunk.tiles[ly * CHUNK_SIZE + lx] || null;
+}
+
+export function markTileDirty(world, tileOrTx, maybeTy) {
+  if (!world?.isInfinite) return;
+  let tx, ty;
+  if (tileOrTx && typeof tileOrTx === 'object') {
+    tx = tileOrTx.x;
+    ty = tileOrTx.y;
+  } else if (Number.isInteger(tileOrTx) && Number.isInteger(maybeTy)) {
+    tx = tileOrTx;
+    ty = maybeTy;
+  } else {
+    return;
+  }
+  world.modifiedKeys.add(`${tx},${ty}`);
+  const cx = Math.floor(tx / CHUNK_SIZE);
+  const cy = Math.floor(ty / CHUNK_SIZE);
+  world.activeChunks.add(`${cx},${cy}`);
+}
+
+export function forEachLoadedTile(world, fn) {
+  if (!world || typeof fn !== 'function') return;
+  if (world.isInfinite && world.chunks) {
+    for (const chunk of world.chunks.values()) {
+      const arr = chunk.tiles;
+      for (let i = 0; i < arr.length; i++) fn(arr[i]);
+    }
+    return;
+  }
+  for (let y = 0; y < world.height; y++) {
+    const row = world.tiles[y];
+    if (!row) continue;
+    for (let x = 0; x < world.width; x++) fn(row[x]);
+  }
+}
+
+export function forEachActiveChunkTile(world, fn) {
+  if (!world || typeof fn !== 'function') return;
+  if (world.isInfinite && world.chunks) {
+    if (world.activeChunks && world.activeChunks.size > 0) {
+      for (const key of world.activeChunks) {
+        const chunk = world.chunks.get(key);
+        if (!chunk) continue;
+        const arr = chunk.tiles;
+        for (let i = 0; i < arr.length; i++) fn(arr[i]);
+      }
+      return;
+    }
+    forEachLoadedTile(world, fn);
+    return;
+  }
+  forEachLoadedTile(world, fn);
+}
+
+// 透明兼容 Proxy：支持 world.tiles[ty]?.[tx]（含任意负坐标！）及 for (const row of world.tiles) 全区块遍历！
+function attachTilesProxy(world) {
+  const rowProxyCache = new Map();
+  const getRowProxy = (ty) => {
+    let rp = rowProxyCache.get(ty);
+    if (rp) return rp;
+    rp = new Proxy({}, {
+      get(_t, prop) {
+        if (typeof prop === 'string') {
+          const tx = Number(prop);
+          if (Number.isInteger(tx)) return getTile(world, tx, ty, false);
+        }
+        if (prop === 'length') return world.width;
+        if (prop === Symbol.iterator) {
+          return function* () {
+            for (const ch of world.chunks.values()) {
+              const ly = ty - ch.cy * CHUNK_SIZE;
+              if (ly >= 0 && ly < CHUNK_SIZE) {
+                const base = ly * CHUNK_SIZE;
+                for (let lx = 0; lx < CHUNK_SIZE; lx++) yield ch.tiles[base + lx];
+              }
+            }
+          };
+        }
+        return undefined;
+      },
+    });
+    if (rowProxyCache.size > 512) rowProxyCache.clear();
+    rowProxyCache.set(ty, rp);
+    return rp;
+  };
+
+  world.tiles = new Proxy([], {
+    get(_t, prop) {
+      if (prop === Symbol.iterator) {
+        return function* () {
+          for (const ch of world.chunks.values()) {
+            for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+              yield ch.rows[ly];
+            }
+          }
+        };
+      }
+      if (prop === 'length') return world.height;
+      if (typeof prop === 'string') {
+        const ty = Number(prop);
+        if (Number.isInteger(ty)) return getRowProxy(ty);
+      }
+      return undefined;
+    },
+  });
+
+  // 即使外部代码直接 JSON.stringify(world)，也自动产出极速轻量增量存档！
+  world.toJSON = () => serializeWorld(world);
+  return world;
+}
+
+export function serializeWorld(world) {
+  if (!world) return null;
+  if (!world.isInfinite) return world;
+
+  const seen = new Set();
+  const modifiedTiles = [];
+
+  const packTile = (t) => {
+    if (!t) return;
+    const k = `${t.x},${t.y}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    const patch = {
+      ground: t.ground,
+      biome: t.biome,
+      tilled: !!t.tilled,
+      watered: !!t.watered,
+      crop: t.crop || null,
+      resource: t.resource || null,
+      ruin: t.ruin || null,
+      building: t.building || null,
+      beltItem: t.beltItem || null,
+      isCourtyard: !!t.isCourtyard,
+      isBridge: !!t.isBridge,
+    };
+    if (t.ruinBuilding) patch.ruinBuilding = t.ruinBuilding;
+    if (t.spiritInfused) patch.spiritInfused = true;
+    if (t.landmark) patch.landmark = t.landmark;
+    modifiedTiles.push([t.x, t.y, patch]);
+  };
+
+  // 1. 所有显式标记脏格
+  if (world.modifiedKeys) {
+    for (const k of world.modifiedKeys) {
+      const [sx, sy] = k.split(',');
+      const t = getTile(world, Number(sx), Number(sy), false);
+      if (t) packTile(t);
+    }
+  }
+  // 2. 兜底扫描所有已加载区块中带建筑、作物、耕地、传送带物品、已搜刮废墟的格子
+  forEachLoadedTile(world, (t) => {
+    if (t.building || t.crop || t.tilled || t.beltItem || t.ruin?.looted) {
+      packTile(t);
+    }
+  });
+
+  return {
+    isInfinite: true,
+    layerType: world.layerType || 'surface',
+    seed: world.seed || 2026,
+    humbleStart: !!world.humbleStart,
+    width: world.width,
+    height: world.height,
+    spawnX: world.spawnX,
+    spawnY: world.spawnY,
+    landmarks: world.landmarks || null,
+    ultimateQuest: world.ultimateQuest || null,
+    tombChambers: world.tombChambers || null,
+    dragonSpawn: world.dragonSpawn || null,
+    modifiedTiles,
+  };
+}
+
+export function hydrateWorld(data) {
+  if (!data) return null;
+
+  // 兼容旧版非无限 88×88 存档：自动无缝升级为无限流式世界并 100% 保留旧地图全部格子！
+  if (!data.isInfinite && Array.isArray(data.tiles)) {
+    const isCavern = data.tiles[0]?.[0]?.biome === 'cavern' || !!data.dragonSpawn;
+    const world = {
+      isInfinite: true,
+      layerType: isCavern ? 'cavern' : 'surface',
+      seed: data.seed || (isCavern ? 8088 : 2026),
+      humbleStart: !!data.humbleStart,
+      width: data.width || MAP_W,
+      height: data.height || MAP_H,
+      spawnX: data.spawnX ?? Math.floor(MAP_W / 2),
+      spawnY: data.spawnY ?? Math.floor(MAP_H / 2),
+      chunks: new Map(),
+      activeChunks: new Set(),
+      modifiedKeys: new Set(),
+      landmarks: data.landmarks || null,
+      ultimateQuest: data.ultimateQuest || null,
+      tombChambers: data.tombChambers || null,
+      dragonSpawn: data.dragonSpawn || null,
+    };
+    const coreChunksX = Math.ceil(world.width / CHUNK_SIZE);
+    const coreChunksY = Math.ceil(world.height / CHUNK_SIZE);
+    for (let cy = 0; cy < coreChunksY; cy++) {
+      for (let cx = 0; cx < coreChunksX; cx++) {
+        ensureChunk(world, cx, cy);
+        world.activeChunks.add(`${cx},${cy}`);
+      }
+    }
+    for (let y = 0; y < data.tiles.length; y++) {
+      const row = data.tiles[y];
+      if (!row) continue;
+      for (let x = 0; x < row.length; x++) {
+        const saved = row[x];
+        if (!saved) continue;
+        const target = getTile(world, x, y, true);
+        if (target) Object.assign(target, saved);
+      }
+    }
+    attachTilesProxy(world);
+    if (!isCavern && (!world.landmarks || world.landmarks.length === 0)) {
+      try { generateWorldLandmarks(world); } catch (_) { world.landmarks = []; }
+    }
+    return world;
+  }
+
+  // 新版增量无限世界恢复：瞬间重建确定性基底，再回放所有增量变更格！
+  const world = data.layerType === 'cavern'
+    ? createCavernWorld(data.seed || 8088)
+    : createSurfaceWorld(data.seed || 2026, { humbleStart: !!data.humbleStart, skipLandmarks: !!data.landmarks });
+
+  if (data.landmarks) world.landmarks = data.landmarks;
+  if (data.ultimateQuest) world.ultimateQuest = data.ultimateQuest;
+  if (data.tombChambers) world.tombChambers = data.tombChambers;
+  if (data.dragonSpawn) world.dragonSpawn = data.dragonSpawn;
+
+  if (Array.isArray(data.modifiedTiles)) {
+    for (const entry of data.modifiedTiles) {
+      if (!Array.isArray(entry) || entry.length < 3) continue;
+      const [tx, ty, patch] = entry;
+      const t = getTile(world, tx, ty, true);
+      if (t && patch) {
+        Object.assign(t, patch);
+        markTileDirty(world, t);
+      }
+    }
+  }
+  return world;
+}
+
+export function createSurfaceWorld(seed = 2026, options = {}) {
+  const humbleStart = !!options?.humbleStart;
+  const cx = Math.floor(MAP_W / 2);
+  const cy = Math.floor(MAP_H / 2);
+
+  const world = {
+    isInfinite: true,
+    layerType: 'surface',
+    seed,
+    humbleStart,
+    width: MAP_W,
+    height: MAP_H,
+    spawnX: cx,
+    spawnY: cy,
+    chunks: new Map(),
+    activeChunks: new Set(),
+    modifiedKeys: new Set(),
+    landmarks: [],
+  };
+
+  // 预生成核心初始区域 (0..87 × 0..87，即 6×6 区块)
+  const coreChunksX = Math.ceil(MAP_W / CHUNK_SIZE);
+  const coreChunksY = Math.ceil(MAP_H / CHUNK_SIZE);
+  for (let chY = 0; chY < coreChunksY; chY++) {
+    for (let chX = 0; chX < coreChunksX; chX++) {
+      ensureChunk(world, chX, chY);
+      world.activeChunks.add(`${chX},${chY}`);
+    }
+  }
+  attachTilesProxy(world);
+
+  const getRiverY = (x) => cy + 6.5 + Math.sin((x - cx) * 0.14) * 2.6;
+
+  // 清空宗门核心活动与示范产线走廊
+  for (let y = cy - 5; y <= cy + 4; y++) {
+    for (let x = cx - 7; x <= cx + 8; x++) {
+      const t = getTile(world, x, y, true);
+      if (!t || t.ground === 'water') continue;
+      t.resource = null;
+      t.ruin = null;
+    }
+  }
+
+  // 1. 宗门中心青石广场与十字青石道
+  const setCourtyard = (tx, ty, bridge = false) => {
+    const t = getTile(world, tx, ty, true);
+    if (!t) return;
+    t.ground = 'siege_stone';
+    t.isCourtyard = true;
+    if (bridge) t.isBridge = true;
+    t.resource = null;
+    t.ruin = null;
+  };
+  if (humbleStart) {
+    setCourtyard(cx, cy);
+  } else {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        setCourtyard(cx + dx, cy + dy);
+      }
+    }
+  }
+  for (let y = cy - 4; y <= cy - 1; y++) setCourtyard(cx, y);
+  if (!humbleStart) setCourtyard(cx - 1, cy - 4);
+  setCourtyard(cx + 1, cy - 4);
+  for (let y = cy + 1; y <= cy + 10; y++) {
+    const onRiver = Math.abs(y - getRiverY(cx)) < 2.2;
+    setCourtyard(cx, y, onRiver);
+    if (onRiver) {
+      setCourtyard(cx - 1, y, true);
+      setCourtyard(cx + 1, y, true);
+    }
+  }
+  for (let x = cx - 6; x <= cx - 1; x++) setCourtyard(x, cy);
+  for (let x = cx + 1; x <= cx + 13; x++) setCourtyard(x, cy);
+
+  // 2. 广场东南侧预开垦 4 块空置湿润灵田
+  for (const [fx, fy] of [[cx + 1, cy + 2], [cx + 2, cy + 2], [cx + 1, cy + 3], [cx + 2, cy + 3]]) {
+    const ft = getTile(world, fx, fy, true);
+    ft.ground = 'grass';
+    ft.isCourtyard = false;
+    ft.tilled = true;
+    ft.watered = true;
+    ft.crop = null;
+    ft.resource = null;
+    ft.ruin = null;
+  }
+
+  // 3. 四类核心开局矿脉 + 青石
+  const starterVeins = [
+    [cx - 6, cy - 3, 'iron_ore'],
+    [cx - 7, cy - 3, 'iron_ore'],
+    [cx - 7, cy - 2, 'iron_ore'],
+    [cx - 6, cy + 2, 'copper_ore'],
+    [cx - 7, cy + 2, 'copper_ore'],
+    [cx - 5, cy + 2, 'coal'],
+    [cx - 5, cy + 3, 'coal'],
+    [cx + 6, cy - 4, 'spirit_ore'],
+    [cx + 7, cy - 4, 'spirit_ore'],
+    [cx + 6, cy - 3, 'spirit_ore'],
+    [cx + 5, cy + 3, 'stone'],
+    [cx + 6, cy + 3, 'stone'],
+  ];
+  for (const [vx, vy, type] of starterVeins) {
+    const t = getTile(world, vx, vy, true);
+    t.ground = 'grass';
+    t.isCourtyard = false;
+    t.ruin = null;
+    t.resource = { type, hp: 120, maxHp: 120, vein: true, reserves: 105 };
+  }
+
+  // 4. 近郊灵竹 + 5 处浆果/野生灵草采集点
+  const starterProps = [
+    [cx - 4, cy - 5, 'bamboo', 30, false],
+    [cx + 4, cy - 5, 'bamboo', 30, false],
+    [cx - 3, cy + 4, 'bamboo', 30, false],
+    [cx + 3, cy - 2, 'berry_bush', 15, true],
+    [cx - 3, cy + 2, 'berry_bush', 15, true],
+    [cx + 2, cy + 4, 'berry_bush', 15, true],
+    [cx + 5, cy - 2, 'wild_herb', 15, true],
+    [cx - 4, cy - 1, 'wild_herb', 15, true],
+  ];
+  for (const [px, py, type, hp, forage] of starterProps) {
+    const t = getTile(world, px, py, true);
+    if (!t || t.ground === 'water' || t.isCourtyard) continue;
+    t.resource = { type, hp, maxHp: hp, forage };
+  }
+
+  // 清理东北九色灵鹿草坪与东路废墟走廊
+  for (let y = cy - 6; y <= cy - 4; y++) {
+    for (let x = cx + 4; x <= cx + 6; x++) {
+      const gt = getTile(world, x, y, true);
+      if (gt && gt.ground !== 'water' && !gt.resource?.vein) gt.resource = null;
+    }
+  }
+  for (let y = cy - 4; y <= cy + 2; y++) {
+    for (let x = cx + 10; x <= cx + 15; x++) {
+      const rt = getTile(world, x, y, true);
+      if (rt && rt.ground !== 'water' && !rt.ruin && rt.resource && (rt.resource.type === 'pine' || rt.resource.type === 'stone')) {
+        rt.resource = null;
+      }
+    }
+  }
+
+  // 5. 多格可入室旧世现代建筑（5×4 / 6×5 实体外墙 + 南向敞开大门 + 室内地砖 + 多处独立可搜刮货架！）
+  const placeWalkInRuin = (x0, y0, w, h, kind, name, forceClear = false) => {
+    for (let y = y0 - 1; y <= y0 + h; y++) {
+      for (let x = x0 - 1; x <= x0 + w; x++) {
+        const t = getTile(world, x, y, true);
+        if (!t) return false;
+        if (t.ground === 'water' || t.isBridge || t.building) return false;
+        if (t.ground === 'ruin_wall' || t.ground === 'ruin_floor') return false;
+        if (!forceClear && t.isCourtyard) return false;
+      }
+    }
+
+    for (let y = y0 - 1; y <= y0 + h; y++) {
+      for (let x = x0 - 1; x <= x0 + w; x++) {
+        const pt = getTile(world, x, y, true);
+        if (!pt || pt.ground === 'water' || pt.isCourtyard || pt.isBridge) continue;
+        if (x < x0 || x >= x0 + w || y < y0 || y >= y0 + h) {
+          pt.ground = 'ruins_plain';
+          pt.biome = 'ruins';
+          if (pt.resource && !pt.resource.vein) pt.resource = null;
+        }
+      }
+    }
+
+    const doorXs = w >= 6
+      ? [x0 + Math.floor(w / 2) - 1, x0 + Math.floor(w / 2)]
+      : [x0 + Math.floor(w / 2)];
+
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const tx = x0 + dx, ty = y0 + dy;
+        const t = getTile(world, tx, ty, true);
+        const isSouthDoor = (dy === h - 1) && doorXs.includes(tx);
+        const isWall = !isSouthDoor && (dx === 0 || dx === w - 1 || dy === 0 || dy === h - 1);
+        t.biome = 'ruins';
+        t.ground = isWall ? 'ruin_wall' : 'ruin_floor';
+        t.isCourtyard = false;
+        t.tilled = false;
+        t.crop = null;
+        t.resource = null;
+        t.ruin = null;
+        t.ruinBuilding = null;
+      }
+    }
+
+    getTile(world, x0, y0, true).ruinBuilding = { kind, name, w, h };
+
+    const shelves = RUIN_SHELVES[kind] || ['旧世储物柜', '残破货架'];
+    const shelfCoords = w >= 6
+      ? [[x0 + 1, y0 + 1], [x0 + w - 2, y0 + 1], [x0 + 1, y0 + h - 2]]
+      : [[x0 + 1, y0 + 1], [x0 + w - 2, y0 + 1], [x0 + w - 2, y0 + h - 2]];
+    for (let i = 0; i < Math.min(shelves.length, shelfCoords.length); i++) {
+      const [sx, sy] = shelfCoords[i];
+      getTile(world, sx, sy, true).ruin = {
+        kind,
+        name: shelves[i],
+        parentName: name,
+        looted: false,
+        interior: true,
+      };
+    }
+    return true;
+  };
+
+  placeWalkInRuin(cx + 11, cy - 4, 5, 4, 'ruin_mart',     '24h灵能便利店', true);
+  placeWalkInRuin(cx + 17, cy - 4, 5, 4, 'ruin_pharm',    '同仁赛博药房',  true);
+  placeWalkInRuin(cx + 12, cy + 2, 5, 4, 'ruin_hardware', '天工五金机电铺', true);
+
+  const outerSpecs = [
+    [cx + 28, cy - 15, 6, 5, 'ruin_lab',      '灵脉芯片研究所'],
+    [cx + 28, cy - 7,  5, 4, 'ruin_mart',     '24h灵能便利店'],
+    [cx + 19, cy - 23, 5, 4, 'ruin_pharm',    '同仁赛博药房'],
+    [cx + 28, cy - 23, 6, 5, 'ruin_hardware', '天工五金机电铺'],
+    [cx + 19, cy - 31, 6, 5, 'ruin_lab',      '灵脉芯片研究所'],
+    [cx + 28, cy + 1,  6, 5, 'ruin_lab',      '灵脉芯片研究所'],
+    [cx + 37, cy - 15, 5, 4, 'ruin_mart',     '24h灵能便利店'],
+    [cx + 37, cy - 7,  5, 4, 'ruin_pharm',    '同仁赛博药房'],
+  ];
+  for (const [bx, by, bw, bh, kind, name] of outerSpecs) {
+    placeWalkInRuin(bx, by, bw, bh, kind, name, false);
+  }
+
+  // 6. 开局预置建筑
+  getTile(world, cx + 1, cy - 4, true).building = { id: 'campfire', dir: 1, hp: 100, maxHp: 100 };
+  if (!humbleStart) {
+    const pal = getTile(world, cx, cy - 5, true);
+    pal.resource = null; pal.ruin = null;
+    pal.building = { id: 'sect_palace', dir: 2, hp: 900, maxHp: 900 };
+    getTile(world, cx - 2, cy - 4, true).building = { id: 'mine_shaft', dir: 1, hp: 320, maxHp: 320 };
+    const bh = getTile(world, cx + 3, cy - 4, true);
+    bh.resource = null;
+    bh.building = { id: 'bed_house', dir: 2, hp: 260, maxHp: 260 };
+    const sl = getTile(world, cx - 2, cy - 2, true);
+    sl.resource = null;
+    sl.building = { id: 'spirit_lamp', dir: 1, hp: 120, maxHp: 120 };
+  } else {
+    const pal = getTile(world, cx, cy - 5, true);
+    pal.resource = null; pal.ruin = null;
+  }
+
+  // 7. 生成 7 大山海奇观与驻地剧情 NPC
+  if (!options?.skipLandmarks) {
+    try {
+      generateWorldLandmarks(world);
+    } catch (_) {
+      world.landmarks = world.landmarks || [];
+    }
+  }
+  return world;
+}
+
+export function respawnRuins(world, chance = 1.0) {
+  if (!world) return 0;
+  let refreshed = 0;
+  forEachLoadedTile(world, (t) => {
+    if (t?.ruin && t.ruin.looted && Math.random() <= chance) {
+      t.ruin.looted = false;
+      markTileDirty(world, t);
+      refreshed += 1;
+    }
+  });
+  return refreshed;
+}
+
+// 自然林木与灵草每日再生：在远离宗门建筑的野外草地/雪原萌发 3~5 株新灵竹、古松、浆果丛或野生灵草
+export function regrowWildNature(world, count = null) {
+  if (!world) return 0;
+  const target = count ?? (3 + Math.floor(Math.random() * 3));
+  const cx = world.spawnX ?? Math.floor(MAP_W / 2);
+  const cy = world.spawnY ?? Math.floor(MAP_H / 2);
+  let sprouted = 0;
+
+  const hasNearbyBuilding = (tx, ty) => {
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const nt = getTile(world, tx + dx, ty + dy, false);
+        if (nt?.building || nt?.tilled || nt?.ruinBuilding) return true;
+      }
+    }
+    return false;
+  };
+
+  for (let attempt = 0; attempt < 90 && sprouted < target; attempt++) {
+    const tx = 3 + Math.floor(Math.random() * (MAP_W - 6));
+    const ty = 3 + Math.floor(Math.random() * (MAP_H - 6));
+    if (Math.hypot(tx - cx, ty - cy) < 7) continue;
+    const t = getTile(world, tx, ty, false);
+    if (!t || (t.ground !== 'grass' && t.ground !== 'tundra')) continue;
+    if (t.tilled || t.crop || t.resource || t.ruin || t.building || t.isCourtyard || t.isBridge || t.landmark) continue;
+    if (hasNearbyBuilding(tx, ty)) continue;
+
+    if (t.biome === 'tundra') {
+      const isPine = Math.random() < 0.55;
+      t.resource = isPine
+        ? { type: 'pine', hp: 45, maxHp: 45 }
+        : { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+    } else {
+      const r = Math.random();
+      if (r < 0.36) t.resource = { type: 'bamboo', hp: 30, maxHp: 30 };
+      else if (r < 0.56) t.resource = { type: 'pine', hp: 40, maxHp: 40 };
+      else if (r < 0.78) t.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
+      else t.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+    }
+    markTileDirty(world, t);
+    sprouted += 1;
+  }
+  return sprouted;
+}
+
+export function createCavernWorld(seed = 8088) {
+  const cx = Math.floor(MAP_W / 2);
+  const cy = Math.floor(MAP_H / 2);
+
+  const world = {
+    isInfinite: true,
+    layerType: 'cavern',
+    seed,
+    width: MAP_W,
+    height: MAP_H,
+    spawnX: cx,
+    spawnY: cy,
+    chunks: new Map(),
+    activeChunks: new Set(),
+    modifiedKeys: new Set(),
+  };
+
+  const coreChunksX = Math.ceil(MAP_W / CHUNK_SIZE);
+  const coreChunksY = Math.ceil(MAP_H / CHUNK_SIZE);
+  for (let chY = 0; chY < coreChunksY; chY++) {
+    for (let chX = 0; chX < coreChunksX; chX++) {
+      ensureChunk(world, chX, chY);
+      world.activeChunks.add(`${chX},${chY}`);
+    }
+  }
+  attachTilesProxy(world);
+
+  // 矿洞入口附近保底高储量矿脉
+  const cavernStarter = [
+    [cx - 5, cy - 1, 'spirit_ore'],
+    [cx + 5, cy - 1, 'spirit_ore'],
+    [cx - 4, cy + 3, 'iron_ore'],
+    [cx + 4, cy + 3, 'copper_ore'],
+    [cx, cy + 5, 'coal'],
+  ];
+  for (const [vx, vy, type] of cavernStarter) {
+    getTile(world, vx, vy, true).resource = { type, hp: 100, maxHp: 100, vein: true, reserves: 280 };
+  }
+
+  const carveCorridor = (x1, y1, x2, y2) => {
+    const sx = Math.min(x1, x2), ex = Math.max(x1, x2);
+    const sy = Math.min(y1, y2), ey = Math.max(y1, y2);
+    for (let y = sy; y <= ey; y++) {
+      for (let x = sx; x <= ex; x++) {
+        const t = getTile(world, x, y, true);
+        if (!t) continue;
+        t.ground = 'siege_stone';
+        t.resource = null;
+        if (t.building?.ancient) t.building = null;
+      }
+    }
+  };
+
+  // 雕凿 4 座有墙古墓秘室
+  const tombChambers = [];
+  const buildTombChamber = (tx, ty, doorSide, chamberName, tier) => {
+    const half = 3;
+    for (let dy = -half; dy <= half; dy++) {
+      for (let dx = -half; dx <= half; dx++) {
+        const x = tx + dx, y = ty + dy;
+        const t = getTile(world, x, y, true);
+        if (!t) continue;
+        t.resource = null;
+        t.building = null;
+        t.ground = 'siege_stone';
+        const isEdge = Math.abs(dx) === half || Math.abs(dy) === half;
+        const isDoor =
+          (doorSide === 'E' && dx === half && Math.abs(dy) <= 1) ||
+          (doorSide === 'W' && dx === -half && Math.abs(dy) <= 1) ||
+          (doorSide === 'N' && dy === -half && Math.abs(dx) <= 1) ||
+          (doorSide === 'S' && dy === half && Math.abs(dx) <= 1);
+        if (isEdge && !isDoor) {
+          t.building = { id: 'brick_wall', dir: 1, hp: 600, maxHp: 600, ancient: true };
+        }
+      }
+    }
+    const poolDx = doorSide === 'E' ? -2 : (doorSide === 'W' ? 2 : -2);
+    getTile(world, tx + poolDx, ty - 2, true).ground = 'water';
+    getTile(world, tx + poolDx, ty + 2, true).resource = { type: 'spirit_ore', hp: 100, maxHp: 100, vein: true, reserves: 300 };
+    getTile(world, tx, ty, true).building = {
+      id: 'tomb_chest', dir: 2, hp: 220, maxHp: 220,
+      looted: false, tier, chamberName,
+    };
+    getTile(world, tx + (doorSide === 'E' ? 2 : -2), ty - 1, true).building = { id: 'campfire', dir: 1, hp: 140, maxHp: 140 };
+    tombChambers.push({ name: chamberName, tx, ty, x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16, tier });
+  };
+
+  carveCorridor(cx - 15, cy - 1, cx - 3, cy + 1);
+  carveCorridor(cx + 3, cy - 1, cx + 15, cy + 1);
+  carveCorridor(cx - 14, cy + 2, cx - 13, cy + 13);
+  carveCorridor(cx + 13, cy + 2, cx + 14, cy + 13);
+  carveCorridor(cx - 1, cy - 15, cx + 1, cy - 3);
+
+  buildTombChamber(cx - 18, cy,      'E', '西陵玄墓',     1);
+  buildTombChamber(cx + 18, cy,      'W', '东岳藏珍殿',   1);
+  buildTombChamber(cx - 14, cy + 16, 'N', '幽泉古冢',     2);
+  buildTombChamber(cx + 14, cy + 16, 'N', '太初丹室遗迹', 2);
+
+  // 北侧宏伟古龙王Boss巢穴
+  const lairX = cx, lairY = cy - 20;
+  for (let dy = -5; dy <= 5; dy++) {
+    for (let dx = -6; dx <= 6; dx++) {
+      const x = lairX + dx, y = lairY + dy;
+      const t = getTile(world, x, y, true);
+      if (!t) continue;
+      t.resource = null;
+      t.building = null;
+      t.ground = 'siege_stone';
+      const isEdge = Math.abs(dx) === 6 || Math.abs(dy) === 5;
+      const isSouthEntrance = dy === 5 && Math.abs(dx) <= 1;
+      if (isEdge && !isSouthEntrance) {
+        t.building = { id: 'brick_wall', dir: 1, hp: 900, maxHp: 900, ancient: true };
+      }
+    }
+  }
+  for (const [px, py] of [[-4, -3], [4, -3], [-4, 3], [4, 3]]) {
+    getTile(world, lairX + px, lairY + py, true).resource = { type: 'spirit_ore', hp: 120, maxHp: 120, vein: true, reserves: 340 };
+  }
+  getTile(world, lairX - 3, lairY + 4, true).building = { id: 'campfire', dir: 1, hp: 160, maxHp: 160 };
+  getTile(world, lairX + 3, lairY + 4, true).building = { id: 'campfire', dir: 1, hp: 160, maxHp: 160 };
+  getTile(world, lairX, lairY - 3, true).building = {
+    id: 'tomb_chest', dir: 2, hp: 260, maxHp: 260,
+    looted: false, tier: 3, chamberName: '龙王秘宝坛',
+  };
+
+  getTile(world, cx, cy, true).building = { id: 'mine_shaft', dir: 1, hp: 999, maxHp: 999 };
+  getTile(world, cx, cy - 2, true).building = { id: 'campfire', dir: 1, hp: 120, maxHp: 120 };
+
+  world.dragonSpawn = {
+    tx: lairX,
+    ty: lairY,
+    x: lairX * TILE_SIZE + 16,
+    y: lairY * TILE_SIZE + 16,
+  };
+  world.tombChambers = tombChambers;
+  return world;
+}
+
+// 攻城战地图保持固定 44×30 封闭要塞/六大势力专属地形/深空虚空要塞 (isInfinite: false)
+const SIEGE_THEME_BY_SETTLEMENT_ID = {
+  qingyun: 'merchant',
+  xuantian: 'sword',
+  mojia: 'mojia',
+  chiyan: 'corp',
+  baigu: 'undead',
+  cybertianting: 'tianting',
+};
+
+function resolveSiegeTheme(settlement, isSpaceSiege) {
+  if (isSpaceSiege) return 'space';
+  const raw = settlement?.originalFaction || settlement?.faction;
+  if (raw && ['merchant', 'sword', 'mojia', 'corp', 'undead', 'tianting'].includes(raw)) return raw;
+  return SIEGE_THEME_BY_SETTLEMENT_ID[settlement?.id] || 'merchant';
+}
+
+export function createSiegeWorld(settlement) {
+  const W = 44, H = 30;
+  const tiles = [];
+  const garrison = settlement?.garrison || 12;
+  const cosmicScale = settlement?.cosmicScale || 0;
+  const isSpaceSiege = cosmicScale >= 2;
+  const siegeTheme = resolveSiegeTheme(settlement, isSpaceSiege);
+  const isFloatingDeck = isSpaceSiege || siegeTheme === 'tianting';
+  const scaleHpMult = isSpaceSiege ? (1 + (cosmicScale - 1) * 0.35) : 1.0;
+
+  // 六大势力专属地面攻城地形配色与生态：商镇金砖水渠 / 剑城雪崖玉阶 / 墨家青铜机关 / 赤炎焦土熔岩壕 / 白骨毒瘴腐潭 / 南天浮空霓虹甲板
+  const themeApproachGround = {
+    merchant: 'grass',
+    sword: 'tundra',
+    mojia: 'ruins_plain',
+    corp: 'mountain',
+    undead: 'cursed',
+  }[siegeTheme] || 'grass';
+
+  const themeMoatGround = siegeTheme === 'corp'
+    ? 'lava_moat'
+    : siegeTheme === 'undead'
+      ? 'poison_moat'
+      : 'water';
+
+  const themeBiome = {
+    space: 'cavern',
+    tianting: 'cavern',
+    merchant: 'bamboo',
+    sword: 'tundra',
+    mojia: 'ruins',
+    corp: 'mountain',
+    undead: 'cursed',
+  }[siegeTheme] || 'ruins';
+
+  for (let y = 0; y < H; y++) {
+    const row = [];
+    for (let x = 0; x < W; x++) {
+      let ground = isFloatingDeck ? 'void_space' : themeApproachGround;
+      let isBridge = false;
+      let isCourtyard = false;
+      let isEnergyBridge = false;
+
+      if (isFloatingDeck) {
+        if ((x === 16 || x === 17 || x === 18) && y >= 13 && y <= 15) {
+          ground = 'space_deck';
+          isBridge = true;
+          isEnergyBridge = true;
+        } else if (x >= 2 && x <= 15 && y >= (siegeTheme === 'tianting' ? 5 : 7) && y <= (siegeTheme === 'tianting' ? 24 : 22)) {
+          ground = 'space_deck';
+          if (y >= 13 && y <= 15 && x >= 5) isCourtyard = true;
+        } else if (x >= 19 && x <= 38 && y >= 3 && y <= 26) {
+          ground = 'space_deck';
+        }
+      } else {
+        if ((x === 16 || x === 17) && y >= 2 && y <= 27) {
+          if (y >= 13 && y <= 15) {
+            ground = 'siege_stone';
+            isBridge = true;
+          } else {
+            ground = themeMoatGround;
+          }
+        } else if (x >= 19 && x <= 38 && y >= 3 && y <= 26) {
+          if (siegeTheme === 'merchant') {
+            ground = 'stone_floor';
+            if (y >= 13 && y <= 15 && x >= 20 && x <= 36) isCourtyard = true;
+          } else if (siegeTheme === 'sword') {
+            const isSnowCorner = (y <= 5 || y >= 24) && x >= 33;
+            ground = isSnowCorner ? 'tundra' : 'siege_stone';
+            if (!isSnowCorner) isCourtyard = true;
+          } else if (siegeTheme === 'mojia') {
+            ground = ((x + y) % 4 === 0) ? 'ruins_plain' : 'siege_stone';
+          } else if (siegeTheme === 'corp') {
+            ground = (x === 20 || x === 37 || y === 4 || y === 25) ? 'mountain' : 'siege_stone';
+          } else if (siegeTheme === 'undead') {
+            ground = (y >= 12 && y <= 16 && x >= 20 && x <= 36) ? 'siege_stone' : 'cursed';
+          } else {
+            ground = 'siege_stone';
+          }
+        } else if (y >= 13 && y <= 15 && ((x >= 5 && x <= 15) || x === 18)) {
+          if (siegeTheme === 'merchant') {
+            ground = 'stone_floor';
+          } else if (siegeTheme === 'sword') {
+            ground = 'siege_stone';
+            isCourtyard = true;
+          } else if (siegeTheme === 'undead') {
+            ground = 'ruins_plain';
+          } else {
+            ground = 'siege_stone';
+          }
+        }
+      }
+
+      const tile = {
+        x, y,
+        biome: themeBiome,
+        ground,
+        variant: (x + y) % 3,
+        isBridge,
+        isEnergyBridge,
+        isCourtyard,
+        tilled: false, watered: false, crop: null, resource: null, ruin: null, building: null, beltItem: null,
+      };
+      row.push(tile);
+    }
+    tiles.push(row);
+  }
+
+  // 外围景观与特色地形点缀（不影响冲锋与桥头通道）
+  if (siegeTheme === 'merchant') {
+    for (const [rx, ry] of [[3, 4], [4, 5], [3, 24], [4, 25], [11, 4], [12, 25]]) {
+      tiles[ry][rx].resource = { type: (rx + ry) % 2 === 0 ? 'bamboo' : 'berry_bush', hp: 30, maxHp: 30 };
+    }
+  } else if (siegeTheme === 'sword') {
+    for (const [rx, ry] of [[3, 3], [6, 2], [10, 3], [13, 2], [3, 26], [7, 27], [11, 26], [13, 27]]) {
+      tiles[ry][rx].resource = { type: 'pine', hp: 40, maxHp: 40 };
+    }
+  } else if (siegeTheme === 'corp') {
+    // 城内四角熔炉岩浆池（避开主战道，增添钢铁重工熔铸氛围！）
+    tiles[5][36].ground = 'lava_moat';
+    tiles[24][36].ground = 'lava_moat';
+  }
+
+  const themeWallMult = {
+    merchant: 1.0,
+    sword: 1.1,
+    mojia: 1.15,
+    corp: 1.2,
+    undead: 0.95,
+    tianting: 1.25,
+    space: 1.25,
+  }[siegeTheme] || 1.0;
+
+  const wallHp = Math.round((isFloatingDeck ? 320 : 260) * scaleHpMult * themeWallMult);
+  const gateHp = Math.round((isFloatingDeck ? 660 : 520) * scaleHpMult * themeWallMult);
+  const setWall = (wx, wy) => {
+    tiles[wy][wx].building = { id: 'brick_wall', dir: 1, hp: wallHp, maxHp: wallHp, hostile: true };
+  };
+  for (let y = 3; y <= 26; y++) {
+    if (y >= 13 && y <= 15) {
+      tiles[y][19].building = { id: 'fortress_gate', dir: 3, hp: gateHp, maxHp: gateHp, hostile: true };
+    } else {
+      setWall(19, y);
+    }
+    setWall(38, y);
+  }
+  for (let x = 20; x <= 37; x++) {
+    setWall(x, 3);
+    setWall(x, 26);
+  }
+
+  // 炮塔与警戒塔配置按势力差异化：墨家/南天门全雷电离子塔、赤炎外箭内电、白骨/剑城/商镇各具特色！
+  const allTesla = isFloatingDeck || siegeTheme === 'mojia' || siegeTheme === 'tianting';
+  const outerId = allTesla ? 'tesla_turret' : 'arrow_turret';
+  const outerHp = Math.round((outerId === 'tesla_turret' ? 300 : 200) * scaleHpMult);
+  tiles[11][20].building = { id: outerId, dir: 3, hp: outerHp, maxHp: outerHp, hostile: true, cd: 0.4, siegeTheme };
+  tiles[17][20].building = { id: outerId, dir: 3, hp: outerHp, maxHp: outerHp, hostile: true, cd: 0.4, siegeTheme };
+
+  const innerId = (allTesla || siegeTheme === 'corp' || garrison >= 24) ? 'tesla_turret' : 'arrow_turret';
+  const innerHp = Math.round((innerId === 'tesla_turret' ? 340 : 200) * scaleHpMult);
+  tiles[10][28].building = { id: innerId, dir: 3, hp: innerHp, maxHp: innerHp, hostile: true, cd: 0.6, siegeTheme };
+  tiles[18][28].building = { id: innerId, dir: 3, hp: innerHp, maxHp: innerHp, hostile: true, cd: 0.6, siegeTheme };
+
+  // 城内照明与势力标志物（非阻挡建筑，不卡行军路线）
+  if (siegeTheme === 'corp') {
+    tiles[12][22].building = { id: 'campfire', dir: 1, hp: 160, maxHp: 160 };
+    tiles[16][22].building = { id: 'campfire', dir: 1, hp: 160, maxHp: 160 };
+  } else if (siegeTheme === 'merchant' || siegeTheme === 'sword' || siegeTheme === 'mojia' || siegeTheme === 'tianting') {
+    tiles[12][23].building = { id: 'spirit_lamp', dir: 1, hp: 160, maxHp: 160 };
+    tiles[16][23].building = { id: 'spirit_lamp', dir: 1, hp: 160, maxHp: 160 };
+  }
+
+  const barrackHp = Math.round((isFloatingDeck ? 460 : 380) * scaleHpMult);
+  const fastUndead = siegeTheme === 'undead';
+  tiles[7][26].building  = { id: 'enemy_barracks', dir: 3, hp: barrackHp, maxHp: barrackHp, hostile: true, spawnCd: fastUndead ? 7 : 12, fastUndead, siegeTheme };
+  tiles[22][26].building = { id: 'enemy_barracks', dir: 3, hp: barrackHp, maxHp: barrackHp, hostile: true, spawnCd: fastUndead ? 9 : 15, fastUndead, siegeTheme };
+
+  return {
+    isInfinite: false,
+    layerType: 'siege',
+    width: W, height: H, tiles,
+    spawnX: 6, spawnY: 14,
+    settlement,
+    cosmicScale,
+    isSpaceSiege,
+    siegeTheme,
+    bossType: (isSpaceSiege || siegeTheme === 'tianting') ? 'boss_cosmic_deity' : 'boss_lord',
+  };
+}
+
+export function isTileBlocked(world, tx, ty, flying = false, isHostile = false) {
+  if (!world) return true;
+  if (!world.isInfinite && (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height)) return true;
+  // 无限世界中：友方单位走近边界时自动流式生成新区块；敌对单位不无限向外生成新区块以锁稳 60FPS
+  const tile = getTile(world, tx, ty, world.isInfinite ? !isHostile : false);
+  if (!tile) return true;
+  if (!flying && (
+    tile.ground === 'water' ||
+    tile.ground === 'lava_moat' ||
+    tile.ground === 'poison_moat' ||
+    tile.ground === 'ruin_wall' ||
+    tile.ground === 'void_space'
+  )) return true;
+  if (!flying && tile.resource && (tile.resource.type === 'stone' || tile.resource.type === 'pine')) return true;
+  if (!flying && tile.building && !tile.building.blueprint) {
+    if (tile.building.id === 'auto_door') {
+      return !!isHostile && !tile.building.hostile;
+    }
+    const solidIds = [
+      'sect_palace', 'bed_house', 'alchemy_stove', 'academy', 'brick_wall', 'fortress_gate', 'enemy_barracks',
+      'arrow_turret', 'tesla_turret', 'drill', 'furnace', 'assembler', 'collector',
+      'wind_gen', 'spirit_reactor', 'wonder_taiji', 'wonder_stargate',
+      'drone_hub', 'training_dummy', 'tomb_chest',
+    ];
+    if (solidIds.includes(tile.building.id)) return true;
+  }
+  return false;
+}
+
+export function getBiomeName(world, tx, ty) {
+  const tile = getTile(world, tx, ty, false);
+  if (!tile) return '无尽灵域';
+  const b = tile.biome;
+  return (BIOMES[b] && BIOMES[b].name) || '灵域';
+}

@@ -1,0 +1,1794 @@
+// 诸天星域无限升维引擎 (九州大陆 → 沧澜灵星 → 太初星系 → 紫微星河 → 鸿蒙星海 → 大千宇宙 → 第N重多元宇宙 ∞)
+// 100% 离线确定性生成 + JSON 可存档 + 7种像素风动态星图渲染器
+
+import { FACTIONS } from './config.js';
+
+// 诸天宇宙巨构建筑（可在任意我方已统御的外域星域 scale >= 1 上建造）
+export const COSMIC_MEGASTRUCTURES = {
+  dyson_ring: {
+    id: 'dyson_ring',
+    name: '戴森聚灵环',
+    icon: '☀️',
+    color: '#fde047',
+    powerBonus: 120,
+    warPowerMult: 0.30,
+    cost: { alloy_plate: 6, spirit_stone: 35, chip: 6, credits: 450 },
+    desc: '环绕星域的聚灵戴森巨环：跨维直供地面宗门电网 +120kW，且全星域远征战力 +30%！',
+  },
+  dim_cannon: {
+    id: 'dim_cannon',
+    name: '降维律令炮',
+    icon: '☄️',
+    color: '#f43f5e',
+    siegeGateHalve: true,
+    warPowerMult: 0.50,
+    cost: { void_crystal: 2, mech_core: 2, siege_kit: 4, credits: 650 },
+    desc: '星际法则级重炮：攻城与深空要塞战开局敌方城防与城门耐久直接削半，且全星域战力 +50%！',
+  },
+  star_hub: {
+    id: 'star_hub',
+    name: '星海商贸枢纽',
+    icon: '💫',
+    color: '#38f9d7',
+    tributeMult: 2.0,
+    cost: { alloy_plate: 5, chip: 6, credits: 520 },
+    desc: '跨维自由贸易港：每日跨维朝贡灵币、科研与灵石翻倍，铸就诸天商贸霸业！',
+  },
+};
+
+function seededRand(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const SCALE_PRESETS = [
+  {
+    index: 0, name: '九州大陆', shortName: '九州', icon: '🗺️',
+    visualMode: 'continent', subtitle: '山海九域 · 诸侯逐鹿',
+    unitLabel: '城池', taxMult: 1, sealText: '九州灵域图',
+  },
+  {
+    index: 1, name: '沧澜灵星', shortName: '星球', icon: '🌍',
+    visualMode: 'planet', subtitle: '环宇八洲 · 灵脉航路',
+    unitLabel: '大洲', taxMult: 4, sealText: '沧澜星舆图',
+  },
+  {
+    index: 2, name: '太初星系', shortName: '星系', icon: '🪐',
+    visualMode: 'system', subtitle: '九耀凌日 · 戴森天工',
+    unitLabel: '行星', taxMult: 16, sealText: '太初星系图',
+  },
+  {
+    index: 3, name: '紫微星河', shortName: '银河', icon: '🌀',
+    visualMode: 'galaxy', subtitle: '四臂旋云 · 跃迁星道',
+    unitLabel: '星区', taxMult: 64, sealText: '紫微星河图',
+  },
+  {
+    index: 4, name: '鸿蒙星海', shortName: '星海', icon: '✨',
+    visualMode: 'starsea', subtitle: '万河互联 · 虫洞仙桥',
+    unitLabel: '星系团', taxMult: 256, sealText: '鸿蒙星海图',
+  },
+  {
+    index: 5, name: '大千宇宙', shortName: '宇宙', icon: '🌌',
+    visualMode: 'universe', subtitle: '大道织网 · 星辰王座',
+    unitLabel: '天域', taxMult: 1024, sealText: '大千宇宙图',
+  },
+];
+
+export function getScaleMeta(scaleIndex = 0) {
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  if (s < SCALE_PRESETS.length) return { ...SCALE_PRESETS[s] };
+  const tier = s - 5;
+  return {
+    index: s,
+    name: `第 ${tier} 重多元宇宙`,
+    shortName: `多元#${tier}`,
+    icon: '♾️',
+    visualMode: 'multiverse',
+    subtitle: `无限叠盒 · 第 ${tier} 重维度鸿蒙战争`,
+    unitLabel: '泡宇宙',
+    taxMult: Math.round(1024 * Math.pow(4, Math.min(8, tier))),
+    sealText: `多元${tier}重图`,
+  };
+}
+
+const COSMIC_ROSTER = {
+  1: [
+    { name: '蓬莱浮空洲',   factionName: '东海仙盟',     specialty: '浮空灵晶与商路',   color: '#60a5fa', rel: 35 },
+    { name: '昆仑冰晶陆',   factionName: '太阴剑阁',     specialty: '寒冰玄铁与剑阵',   color: '#7dd3fc', rel: 15 },
+    { name: '西漠机械佛土', factionName: '赛博禅院',     specialty: '量子舍利与芯片',   color: '#facc15', rel: 25 },
+    { name: '南溟玄武海国', factionName: '山海驭兽邦',   specialty: '沧溟巨兽与灵药',   color: '#34d399', rel: 20 },
+    { name: '赤道熔核工带', factionName: '赤炎重工联邦', specialty: '聚变核心与火炮',   color: '#f97316', rel: -20 },
+    { name: '北极量子神殿', factionName: '硅基先知会',   specialty: '超导算力矩阵',     color: '#a78bfa', rel: -35 },
+    { name: '幽冥尸潮暗陆', factionName: '白骨冥渊教',   specialty: '亡灵血煞魔源',     color: '#ef4444', rel: -80 },
+  ],
+  2: [
+    { name: '太白玄铁星',   factionName: '天工矿业星邦', specialty: '高纯星际玄铁',     color: '#e2e8f0', rel: 25 },
+    { name: '荧惑赤炎星',   factionName: '火星机甲军团', specialty: '轨道重炮与机甲核', color: '#f97316', rel: -15 },
+    { name: '岁星灵木巨环', factionName: '万木仙宗星港', specialty: '星际灵田生态环',   color: '#69db7c', rel: 30 },
+    { name: '镇星八卦环星', factionName: '墨家戴森同盟', specialty: '行星环灵能电网',   color: '#e9c46a', rel: 20 },
+    { name: '辰星硅基水星', factionName: '太乙量子神朝', specialty: '太阳熔炉芯片厂',   color: '#38bdf8', rel: -10 },
+    { name: '紫微天宫星港', factionName: '硅基南天庭',   specialty: '天兵跃迁母舰',     color: '#c084fc', rel: -45 },
+    { name: '计都暗影死星', factionName: '熵寂死星帝国', specialty: '反物质尸煞星核',   color: '#ef4444', rel: -85 },
+  ],
+  3: [
+    { name: '天狼剑修星区', factionName: '北斗御剑圣域', specialty: '光年剑阵与星铁',   color: '#60a5fa', rel: 20 },
+    { name: '须弥机械佛国', factionName: '机械佛国净土', specialty: '万佛算力莲座',     color: '#facc15', rel: 30 },
+    { name: '太乙量子星朝', factionName: '太乙量子神朝', specialty: '银河级曲率引擎',   color: '#38bdf8', rel: 0 },
+    { name: '万象星商枢纽', factionName: '青云星河商会', specialty: '跨旋臂灵石期货',   color: '#e9c46a', rel: 45 },
+    { name: '硅基凌霄星域', factionName: '硅基南天庭',   specialty: '南天门星舰舰队',   color: '#c084fc', rel: -35 },
+    { name: '母巢深渊悬臂', factionName: '虚空虫族魔宗', specialty: '虫潮噬星生物核',   color: '#f43f5e', rel: -70 },
+    { name: '归墟黑洞死域', factionName: '熵寂死星帝国', specialty: '奇点坍缩湮灭炮',   color: '#ef4444', rel: -90 },
+  ],
+  4: [
+    { name: '仙女座剑海团', factionName: '九霄剑海星盟', specialty: '跨星系剑道长河',   color: '#60a5fa', rel: 15 },
+    { name: '鸿蒙算力巨网', factionName: '墨家超维议会', specialty: '星系级量子天网',   color: '#a78bfa', rel: 25 },
+    { name: '净土莲华星团', factionName: '机械佛国星海', specialty: '恒星舍利供能塔',   color: '#facc15', rel: 20 },
+    { name: '阿修罗战神团', factionName: '修罗赛博帝国', specialty: '星海无畏泰坦舰',   color: '#f97316', rel: -30 },
+    { name: '轮回虫海星渊', factionName: '虚空虫族魔宗', specialty: '吞噬星河菌毯网',   color: '#ec4899', rel: -65 },
+    { name: '拉莱耶迷雾海', factionName: '克苏鲁星海教', specialty: '不可名状星海古符', color: '#8b5cf6', rel: -75 },
+    { name: '暗物质帝庭团', factionName: '混沌古神议会', specialty: '暗能法则结晶',     color: '#ef4444', rel: -85 },
+  ],
+  5: [
+    { name: '太上维度神国', factionName: '太上量子道庭', specialty: '法则重写灵枢核',   color: '#38bdf8', rel: 10 },
+    { name: '永恒戴森莲域', factionName: '机械佛国大千', specialty: '宇宙级灵能莲海',   color: '#facc15', rel: 20 },
+    { name: '光速御剑天穹', factionName: '太初剑尊宇宙', specialty: '斩断因果诛仙阵',   color: '#60a5fa', rel: 15 },
+    { name: '逆熵天工仙界', factionName: '墨家逆熵神盟', specialty: '永动宇宙装配矩阵', color: '#a78bfa', rel: 25 },
+    { name: '深空梦魇神域', factionName: '克苏鲁星海教', specialty: '群星旧日支配核',   color: '#c084fc', rel: -60 },
+    { name: '混沌古神议会', factionName: '混沌古神议会', specialty: '鸿蒙初开古神血',   color: '#f97316', rel: -75 },
+    { name: '终焉熵寂魔庭', factionName: '熵寂死星帝国', specialty: '热寂终结神兵',     color: '#ef4444', rel: -90 },
+  ],
+};
+
+const MULTI_PREFIX = ['太虚', '鸿蒙', '量子', '混沌', '九霄', '赛博', '无量', '紫霄', '玄黄', '星穹', '归墟', '太乙', '青冥', '万象'];
+const MULTI_CORE = ['仙朝', '机械佛国', '硅基天庭', '虚空虫宗', '古神议会', '星海剑域', '天工矩阵', '克苏鲁教', '熵寂帝国', '灵枢商盟'];
+const MULTI_SUFFIX = ['泡宇宙', '超弦域', '维度海', '奇点境', '星渊界', '法则庭'];
+const MULTI_SPECS = ['超维因果律芯片', '多元灵脉共振炉', '无限折叠剑阵', '高维机甲星核', '混沌太极本源', '逆熵星海算力', '鸿蒙不灭金丹'];
+const MULTI_COLORS = ['#60a5fa', '#facc15', '#a78bfa', '#f97316', '#f43f5e', '#34d399', '#e879f9', '#fb7185'];
+
+function _homeNameForScale(game, scaleIndex) {
+  const sect = game?.sectName || '太初宗';
+  if (scaleIndex === 1) return `${sect}·母陆`;
+  if (scaleIndex === 2) return '沧澜母星';
+  if (scaleIndex === 3) return '太初主星系';
+  if (scaleIndex === 4) return '紫微母银河';
+  if (scaleIndex === 5) return '鸿蒙母星海';
+  return `第${scaleIndex - 5}重母宇宙`;
+}
+
+function _generateCosmicLayer(game, scaleIndex) {
+  const meta = getScaleMeta(scaleIndex);
+  const rand = seededRand(scaleIndex * 9187 + 2026);
+  const baseGarrison = Math.round(80 * Math.pow(3.2, Math.min(10, scaleIndex - 1)));
+  const taxScale = Math.pow(3.0, Math.min(9, scaleIndex - 1));
+  const cx = 310;
+  const cy = 280;
+
+  // 预设各视觉模式的清晰布局坐标，避免重叠
+  const planetSlots = [
+    [220, 260], [385, 200], [280, 155], [185, 345],
+    [355, 365], [435, 295], [290, 415], [415, 130],
+  ];
+  const starSeaSlots = [
+    [135, 280], [235, 135], [415, 125], [515, 240],
+    [475, 405], [320, 445], [165, 425], [315, 265],
+  ];
+  const universeSlots = [
+    [310, 280], [160, 140], [460, 140], [525, 285],
+    [455, 435], [310, 465], [160, 430], [100, 275],
+  ];
+
+  const nodes = [];
+  const roster = COSMIC_ROSTER[scaleIndex];
+
+  for (let i = 0; i < 8; i++) {
+    const isHome = i === 0;
+    let x = cx;
+    let y = cy;
+    let orbitR = 0;
+    let orbitAngle = 0;
+    let orbitSpeed = 0;
+
+    if (meta.visualMode === 'planet') {
+      [x, y] = planetSlots[i];
+    } else if (meta.visualMode === 'system') {
+      orbitR = 54 + i * 27;
+      orbitAngle = i * 0.92 + rand() * 0.4;
+      orbitSpeed = (i % 2 === 0 ? 1 : -1) * (0.28 / (1 + i * 0.28));
+      x = Math.round(cx + Math.cos(orbitAngle) * orbitR);
+      y = Math.round(cy + Math.sin(orbitAngle) * orbitR * 0.86);
+    } else if (meta.visualMode === 'galaxy') {
+      const arm = i % 4;
+      const dist = isHome ? 64 : 88 + i * 20;
+      const ang = arm * (Math.PI / 2) + dist * 0.0115 + 0.35;
+      x = Math.round(cx + Math.cos(ang) * dist);
+      y = Math.round(cy + Math.sin(ang) * dist * 0.86);
+    } else if (meta.visualMode === 'starsea') {
+      [x, y] = starSeaSlots[i];
+    } else if (meta.visualMode === 'universe') {
+      [x, y] = universeSlots[i];
+    } else {
+      // multiverse: 中心母宇宙 + 外环七重八卦泡宇宙
+      if (isHome) {
+        x = cx; y = cy;
+      } else {
+        const ang = ((i - 1) / 7) * Math.PI * 2 - Math.PI / 2;
+        orbitR = 178 + (i % 2) * 18;
+        orbitAngle = ang;
+        orbitSpeed = 0.08;
+        x = Math.round(cx + Math.cos(ang) * orbitR);
+        y = Math.round(cy + Math.sin(ang) * orbitR * 0.9);
+      }
+    }
+
+    if (isHome) {
+      nodes.push({
+        id: `s${scaleIndex}_home`,
+        name: _homeNameForScale(game, scaleIndex),
+        faction: 'player',
+        factionName: game?.sectName || '我方宗门',
+        isHome: true,
+        scaleIndex,
+        cosmicScale: scaleIndex,
+        megastructures: [],
+        x, y, orbitR, orbitAngle, orbitSpeed,
+        pop: Math.round(1200 * Math.pow(5, Math.min(7, scaleIndex))),
+        garrison: Math.round(baseGarrison * 0.6),
+        tax: 0,
+        sciTax: 0,
+        spiritTax: 0,
+        specialty: '升维母巢 · 万界枢纽',
+        relation: 100,
+        color: '#38f9d7',
+      });
+      continue;
+    }
+
+    let name, factionName, specialty, color, rel;
+    if (roster && roster[i - 1]) {
+      const r = roster[i - 1];
+      name = r.name;
+      factionName = r.factionName;
+      specialty = r.specialty;
+      color = r.color;
+      rel = r.rel;
+    } else {
+      const pfx = MULTI_PREFIX[(scaleIndex * 3 + i * 5) % MULTI_PREFIX.length];
+      const core = MULTI_CORE[(scaleIndex * 2 + i * 3) % MULTI_CORE.length];
+      const sfx = MULTI_SUFFIX[(scaleIndex + i) % MULTI_SUFFIX.length];
+      name = `${pfx}${core.slice(0, 2)}${sfx}`;
+      factionName = `${pfx}${core}`;
+      specialty = MULTI_SPECS[(scaleIndex + i * 2) % MULTI_SPECS.length];
+      color = MULTI_COLORS[(scaleIndex + i) % MULTI_COLORS.length];
+      rel = Math.round(30 - i * 16 + (rand() - 0.5) * 18);
+    }
+
+    const tierFactor = 0.65 + i * 0.24;
+    nodes.push({
+      id: `s${scaleIndex}_n${i}`,
+      name,
+      faction: `cosmic_${scaleIndex}_${i}`,
+      factionName,
+      isHome: false,
+      scaleIndex,
+      cosmicScale: scaleIndex,
+      megastructures: [],
+      x, y, orbitR, orbitAngle, orbitSpeed,
+      pop: Math.round((800 + i * 450) * Math.pow(4.5, Math.min(7, scaleIndex))),
+      garrison: Math.round(baseGarrison * tierFactor),
+      tax: Math.round((95 + i * 32) * taxScale),
+      sciTax: Math.round((16 + i * 6) * Math.pow(1.9, Math.min(8, scaleIndex - 1))),
+      spiritTax: Math.round((6 + i * 3) * Math.pow(1.75, Math.min(8, scaleIndex - 1))),
+      specialty,
+      relation: Math.max(-95, Math.min(60, rel)),
+      color,
+    });
+  }
+
+  return nodes;
+}
+
+export function ensureCosmicState(game) {
+  if (!game) return { maxScale: 0, viewingScale: 0, layers: {} };
+  if (!game.cosmos || typeof game.cosmos !== 'object') {
+    game.cosmos = { maxScale: 0, viewingScale: 0, layers: {} };
+  }
+  if (typeof game.cosmos.maxScale !== 'number' || game.cosmos.maxScale < 0) game.cosmos.maxScale = 0;
+  if (typeof game.cosmos.viewingScale !== 'number' || game.cosmos.viewingScale < 0) game.cosmos.viewingScale = 0;
+  if (game.cosmos.viewingScale > game.cosmos.maxScale) game.cosmos.viewingScale = game.cosmos.maxScale;
+  if (!game.cosmos.layers || typeof game.cosmos.layers !== 'object') game.cosmos.layers = {};
+  return game.cosmos;
+}
+
+export function getCosmicNodes(game, scaleIndex = 0) {
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  const cosmos = ensureCosmicState(game);
+  if (s === 0) {
+    return Array.isArray(game?.settlements) ? game.settlements : [];
+  }
+  const key = String(s);
+  if (!Array.isArray(cosmos.layers[key]) || cosmos.layers[key].length === 0) {
+    cosmos.layers[key] = _generateCosmicLayer(game, s);
+  }
+  for (const node of cosmos.layers[key]) {
+    if (node.cosmicScale !== s) node.cosmicScale = s;
+    if (!Array.isArray(node.megastructures)) node.megastructures = [];
+  }
+  return cosmos.layers[key];
+}
+
+export function getCosmicMegastructureCounts(game) {
+  const cosmos = ensureCosmicState(game);
+  const counts = { dyson_ring: 0, dim_cannon: 0, star_hub: 0, total: 0 };
+  for (const [key, nodes] of Object.entries(cosmos.layers || {})) {
+    const s = Number(key);
+    if (!Number.isFinite(s) || s < 1 || !Array.isArray(nodes)) continue;
+    for (const n of nodes) {
+      if (n.faction !== 'player' || !Array.isArray(n.megastructures)) continue;
+      for (const mid of n.megastructures) {
+        if (counts[mid] !== undefined) counts[mid] += 1;
+        counts.total += 1;
+      }
+    }
+  }
+  return counts;
+}
+
+export function buildCosmicMegastructure(game, scaleIndex, node, megaId) {
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  const mega = COSMIC_MEGASTRUCTURES[megaId];
+  if (!mega || !node) return false;
+  if (s < 1) {
+    game.toast?.('宇宙巨构需在星球及以上星域（scale ≥ 1）的已统御领地上建造！', 'warn');
+    return false;
+  }
+  if (node.faction !== 'player') {
+    game.toast?.(`需先统御【${node.name}】方可建造宇宙巨构！`, 'warn');
+    return false;
+  }
+  if (!Array.isArray(node.megastructures)) node.megastructures = [];
+  if (node.megastructures.includes(megaId)) {
+    game.toast?.(`【${node.name}】已建成【${mega.name}】，无需重复建造！`, 'warn');
+    return false;
+  }
+
+  const canPay = typeof game.consumeCost === 'function'
+    ? game.consumeCost(mega.cost)
+    : (() => {
+        for (const [k, v] of Object.entries(mega.cost || {})) {
+          if ((game.inv?.[k] || 0) < v) return false;
+        }
+        for (const [k, v] of Object.entries(mega.cost || {})) {
+          game.inv[k] -= v;
+        }
+        return true;
+      })();
+
+  if (!canPay) {
+    game.toast?.(`建造【${mega.name}】材料不足！`, 'warn');
+    return false;
+  }
+
+  node.megastructures.push(megaId);
+  game.audio?.play('gong');
+  game.toast?.(`🏗️ 宇宙巨构落成！在【${node.name}】建成【${mega.icon} ${mega.name}】！`, 'good');
+  game.addLog?.(`🌌 宇宙巨构：我宗于【${node.name}】竣工【${mega.icon} ${mega.name}】——${mega.desc}`, 'gold');
+  return true;
+}
+
+export function getNodeDisplayPos(node, visualMode, elapsed = 0) {
+  if (!node) return { x: 310, y: 280 };
+  if (visualMode === 'system' && node.orbitR > 0) {
+    const ang = (node.orbitAngle || 0) + elapsed * (node.orbitSpeed || 0.08);
+    return {
+      x: 310 + Math.cos(ang) * node.orbitR,
+      y: 280 + Math.sin(ang) * node.orbitR * 0.86,
+    };
+  }
+  if (visualMode === 'multiverse' && !node.isHome && node.orbitR > 0) {
+    const bob = Math.sin(elapsed * 1.4 + (node.orbitAngle || 0) * 3) * 5;
+    return { x: node.x, y: node.y + bob };
+  }
+  return { x: node.x, y: node.y };
+}
+
+export function findCosmicNodeAt(game, scaleIndex, mx, my, elapsed = 0, hitRadius = 32) {
+  const meta = getScaleMeta(scaleIndex);
+  const nodes = getCosmicNodes(game, scaleIndex);
+  for (const node of nodes) {
+    const pos = getNodeDisplayPos(node, meta.visualMode, elapsed);
+    if (Math.hypot(pos.x - mx, pos.y - my) <= hitRadius) {
+      return node;
+    }
+  }
+  return null;
+}
+
+export function calculateCosmicPower(game) {
+  const cosmos = ensureCosmicState(game);
+  const p = game?.player || {};
+  const realm = (p.realm || 0) * 14;
+  const daoSkills = (p.daoSkills?.length || 0) * 12;
+  const equipment = (game?.ownedEquip?.length || 0) * 8;
+
+  const disciples = Array.isArray(game?.disciples) ? game.disciples : [];
+  const soldiers = disciples.filter(d => d.hp > 0 && (d.role === 'soldier' || d.drafted)).length;
+  const workers = disciples.filter(d => d.hp > 0 && d.role !== 'soldier' && !d.drafted).length;
+  const army = soldiers * 8 + workers * 2;
+
+  const tamedBeasts = (game?.beasts || []).filter(b => b.tamed && b.hp > 0);
+  const beasts = tamedBeasts.reduce((acc, b) => acc + (b.speciesId === 'mecha_qilin' ? 35 : 12), 0);
+
+  // 灵田灵脉基业：地上每一块灵田与聚灵滋养作物皆为诸天远征提供灵气后勤
+  let planted = 0;
+  let infused = 0;
+  const surfaceTiles = game?.worlds?.surface?.tiles;
+  if (surfaceTiles && typeof surfaceTiles[Symbol.iterator] === 'function') {
+    for (const row of surfaceTiles) {
+      if (!row || typeof row[Symbol.iterator] !== 'function') continue;
+      for (const t of row) {
+        if (!t) continue;
+        if (t.crop) planted++;
+        if (t.spiritInfused) infused++;
+      }
+    }
+  }
+  const farming = Math.min(180, planted * 2 + infused * 3);
+
+  const factory = Math.round((game?.power?.gen || 0) * 0.35) + (game?.hasWonderTaiji ? 40 : 0);
+  const tech = (game?.unlockedTechs?.length || 0) * 10;
+
+  let territory = cosmos.maxScale * 60;
+  for (let s = 0; s <= cosmos.maxScale; s++) {
+    const nodes = s === 0 ? (game?.settlements || []) : (cosmos.layers[String(s)] || []);
+    const conquered = nodes.filter(n => n.faction === 'player' && n.id !== 'capital' && !n.isHome).length;
+    if (conquered > 0) {
+      territory += conquered * Math.round(45 * Math.pow(3.2, Math.min(10, s)));
+    }
+  }
+
+  let policyMult = 1.0;
+  if (game?.hasPolicy?.('martial_dao')) policyMult *= 1.2;
+  if (game?.hasTech?.('war_logistics')) policyMult *= 1.2;
+  if (disciples.some(d => d.hp > 0 && d.elderTitle === 'war_elder')) policyMult *= 1.2;
+
+  const megaCounts = getCosmicMegastructureCounts(game);
+  const megaPowerMult = 1 + megaCounts.dyson_ring * 0.30 + megaCounts.dim_cannon * 0.50;
+  const baseBeforeMega = 18 + realm + daoSkills + equipment + army + beasts + farming + factory + tech + territory;
+  const megastructures = Math.round(baseBeforeMega * (megaPowerMult - 1));
+  const total = Math.round((baseBeforeMega + megastructures) * policyMult);
+  const pillars = [
+    { key: 'cultivation',    label: '掌门境界与道果', value: realm + daoSkills + equipment },
+    { key: 'army',           label: '宗门战团门人',   value: army },
+    { key: 'beasts',         label: '驯服山海灵兽',   value: beasts },
+    { key: 'farming',        label: '灵田灵脉基业',   value: farming },
+    { key: 'factory',        label: '天工电网产能',   value: factory },
+    { key: 'tech',           label: '宗门纪元科技',   value: tech },
+    { key: 'territory',      label: '已统御诸天星域', value: territory },
+    ...(megastructures > 0 ? [{ key: 'megastructures', label: '宇宙巨构加成', value: megastructures }] : []),
+  ];
+  return {
+    total,
+    breakdown: { realm, daoSkills, equipment, army, beasts, farming, factory, tech, territory, megastructures, policyMult, megaPowerMult },
+    pillars,
+  };
+}
+
+export function canAscendScale(game, scaleIndex = null) {
+  const cosmos = ensureCosmicState(game);
+  const s = scaleIndex === null ? cosmos.maxScale : Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  const nodes = getCosmicNodes(game, s);
+  const total = nodes.length;
+  const owned = nodes.filter(n => n.faction === 'player').length;
+  const needed = Math.min(total, Math.max(5, Math.ceil(total * 0.6)));
+  return {
+    canAscend: total > 0 && owned >= needed,
+    owned,
+    total,
+    needed,
+  };
+}
+
+export function ascendToNextScale(game, force = false) {
+  const cosmos = ensureCosmicState(game);
+  const curScale = cosmos.maxScale;
+  const curMeta = getScaleMeta(curScale);
+  const check = canAscendScale(game, curScale);
+
+  if (!check.canAscend && !force) {
+    game.toast?.(
+      `需先统御【${curMeta.name}】至少 ${check.needed} 处${curMeta.unitLabel}（当前 ${check.owned}/${check.total}）方可破界升维！`,
+      'warn'
+    );
+    return { ok: false, ...check };
+  }
+
+  cosmos.maxScale = curScale + 1;
+  cosmos.viewingScale = cosmos.maxScale;
+  const nextScale = cosmos.maxScale;
+  const nextMeta = getScaleMeta(nextScale);
+
+  // 立即生成新尺度星图
+  getCosmicNodes(game, nextScale);
+
+  const creditBonus = 350 * nextScale;
+  const sciBonus = 80 * nextScale;
+  const spiritBonus = 24 * nextScale;
+  const mechBonus = nextScale >= 2 ? Math.min(8, nextScale) : 1;
+
+  game.addItem?.('credits', creditBonus);
+  game.addItem?.('science', sciBonus);
+  game.addItem?.('spirit_stone', spiritBonus);
+  game.addItem?.('mech_core', mechBonus);
+
+  game.audio?.play('gong');
+  game.toast?.(`🚀 破界升维！宗门正式踏入【${nextMeta.icon} ${nextMeta.name}】！（+${creditBonus}灵币 +${sciBonus}科研 +${mechBonus}机甲核）`, 'good');
+  game.addLog?.(
+    `🌌 宇宙史诗：${game.sectName || '本宗'} 冲破【${curMeta.name}】界限，升维迈入【${nextMeta.icon} ${nextMeta.name}】——${nextMeta.subtitle}！`,
+    'gold'
+  );
+
+  return { ok: true, newScale: nextScale, meta: nextMeta };
+}
+
+export function getCosmicGiftCost(scaleIndex = 0) {
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  if (s === 0) return 50;
+  return Math.round(80 * Math.pow(1.85, Math.min(8, s - 1)));
+}
+
+export function diplomacyGiftCosmic(game, node, scaleIndex = null) {
+  if (!node || node.faction === 'player') return false;
+  const s = scaleIndex !== null ? scaleIndex : (node.scaleIndex || 0);
+  const cost = getCosmicGiftCost(s);
+  if ((game.inv?.credits || 0) < cost) {
+    game.toast?.(`外交赠礼需要 ${cost} 灵石币！`, 'warn');
+    return false;
+  }
+  game.inv.credits -= cost;
+  node.relation = Math.min(100, (node.relation || 0) + 25);
+  game.audio?.play('coin');
+  game.toast?.(`🎁 已向【${node.name}】派遣使节赠礼，关系提升至 ${node.relation}！`, 'good');
+  game.addLog?.(`外交使节：向【${node.name}】赠送 ${cost} 灵石币厚礼，双边关系升至 ${node.relation}。`, 'good');
+  return true;
+}
+
+export function peacefulAnnexCosmic(game, node, scaleIndex = null) {
+  if (!node || node.faction === 'player') return false;
+  const s = scaleIndex !== null ? scaleIndex : (node.scaleIndex || 0);
+  if ((node.relation || 0) < 85) {
+    game.toast?.(`需将与【${node.name}】的外交关系提升至 85 以上方可和平归附（当前 ${node.relation || 0}）！`, 'warn');
+    return false;
+  }
+  node.faction = 'player';
+  node.relation = 100;
+  node.color = '#38f9d7';
+  game.audio?.play('gong');
+  game.toast?.(`🕊️ 兵不血刃！【${node.name}】倾心归附，并入我宗星域版图！`, 'good');
+  game.addLog?.(`宇宙和平统御：【${node.name}】举域归附，每日自动上缴星际贡税！`, 'gold');
+
+  const cosmos = ensureCosmicState(game);
+  if (s === cosmos.maxScale && canAscendScale(game, s).canAscend) {
+    game.toast?.('✨ 已满足破界升维条件！快点击「🚀 破界升维」开启更高维度星图！', 'good');
+  }
+  return true;
+}
+
+export function autoConquerCosmicNode(game, scaleIndex, node) {
+  if (!node || node.faction === 'player') return false;
+  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  const power = calculateCosmicPower(game);
+  const enemyPower = Math.round((node.garrison || 10) * (s === 0 ? 3.4 : 1.35));
+
+  if (power.total < enemyPower) {
+    game.toast?.(
+      `战力不足（我方宇宙总战力 ${power.total} vs 敌方守军 ${enemyPower}）！提升修为/科技/电网/军团或先从较弱目标突破！`,
+      'warn'
+    );
+    return false;
+  }
+
+  node.faction = 'player';
+  node.relation = 100;
+  node.color = '#38f9d7';
+
+  const creditSpoils = Math.round((node.tax || 50) * 3);
+  const spiritSpoils = Math.round(12 + s * 10);
+  const sciSpoils = Math.round(20 + s * 35);
+  game.addItem?.('credits', creditSpoils);
+  game.addItem?.('spirit_stone', spiritSpoils);
+  game.addItem?.('science', sciSpoils);
+  if (s >= 2) game.addItem?.('mech_core', Math.min(5, s - 1));
+
+  const meta = getScaleMeta(s);
+  game.audio?.play('gong');
+  game.toast?.(`🚩 征伐大捷！已攻克【${meta.shortName}·${node.name}】（+${creditSpoils}灵币 +${spiritSpoils}灵石）！`, 'good');
+  game.addLog?.(
+    `🌌 诸天战报：我宗远征军一举攻克【${meta.name}·${node.name}】，缴获 ${creditSpoils} 灵石币与 ${sciSpoils} 科研点！`,
+    'gold'
+  );
+
+  const cosmos = ensureCosmicState(game);
+  if (s === cosmos.maxScale && canAscendScale(game, s).canAscend) {
+    game.toast?.('🚀 已满足破界升维条件！快点击「🚀 破界升维」向更高宇宙进发！', 'good');
+  }
+  return true;
+}
+
+export function collectCosmicTribute(game) {
+  const cosmos = ensureCosmicState(game);
+  let count = 0;
+  let credits = 0;
+  let science = 0;
+  let spirit = 0;
+  let mechCore = 0;
+
+  let starHubCount = 0;
+  for (const [key, nodes] of Object.entries(cosmos.layers || {})) {
+    const s = Number(key);
+    if (!Number.isFinite(s) || s < 1 || !Array.isArray(nodes)) continue;
+    let highOwned = 0;
+    for (const n of nodes) {
+      if (n.faction === 'player') {
+        const hasHub = Array.isArray(n.megastructures) && n.megastructures.includes('star_hub');
+        if (hasHub) starHubCount++;
+        if (!n.isHome) {
+          count++;
+          const hubMult = hasHub ? 2.0 : 1.0;
+          credits += Math.round((n.tax || 0) * hubMult);
+          science += Math.round((n.sciTax || 0) * hubMult);
+          spirit += Math.round((n.spiritTax || 0) * hubMult);
+          if (s >= 3) highOwned++;
+        }
+      }
+    }
+    if (s >= 3 && highOwned > 0) {
+      mechCore += Math.ceil(highOwned / 2);
+    }
+  }
+
+  if (count === 0) return { count: 0, credits: 0, science: 0, spirit: 0, mechCore: 0 };
+
+  if (starHubCount > 0) {
+    // 任意星域建成【星海商贸枢纽】后，全局跨维商路额外增益 +50%
+    credits = Math.round(credits * 1.5);
+    science = Math.round(science * 1.5);
+    spirit = Math.round(spirit * 1.5);
+  }
+  if (game.hasTech?.('war_logistics')) credits = Math.round(credits * 1.3);
+  if (game.hasPolicy?.('mercantile')) credits = Math.round(credits * 1.4);
+  mechCore = Math.min(12, mechCore);
+
+  game.addItem?.('credits', credits);
+  game.addItem?.('science', science);
+  game.addItem?.('spirit_stone', spirit);
+  if (mechCore > 0) game.addItem?.('mech_core', mechCore);
+
+  game.audio?.play('coin');
+  const mechStr = mechCore > 0 ? `、+${mechCore} 机甲核` : '';
+  game.addLog?.(
+    `🌌 诸天星域每日朝贡（${count} 处外域领地）：+${credits} 灵币、+${science} 科研、+${spirit} 纯化灵石${mechStr}！`,
+    'gold'
+  );
+  return { count, credits, science, spirit, mechCore };
+}
+
+// ============================================================================
+// 诸天七重尺度动态像素星图绘制引擎 (620×560 像素艺术)
+// ============================================================================
+
+function pRect(ctx, x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
+}
+
+function drawStarfield(ctx, W, H, seed, elapsed, tint = '#070a14') {
+  pRect(ctx, 0, 0, W, H, tint);
+  const rand = seededRand(seed);
+  for (let i = 0; i < 120; i++) {
+    const sx = Math.floor(rand() * (W / 2)) * 2;
+    const sy = Math.floor(rand() * (H / 2)) * 2;
+    const phase = rand() * Math.PI * 2;
+    const bright = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(elapsed * (1.2 + rand() * 2) + phase));
+    const sz = rand() > 0.86 ? 4 : 2;
+    const col = rand() > 0.8 ? `rgba(233,196,106,${bright.toFixed(2)})`
+      : rand() > 0.65 ? `rgba(87,196,173,${bright.toFixed(2)})`
+      : `rgba(235,244,255,${(bright * 0.85).toFixed(2)})`;
+    pRect(ctx, sx, sy, sz, sz, col);
+  }
+}
+
+function drawAntiqueFrameAndSeal(ctx, W, H, meta) {
+  // 古铜像素外框与四角云纹
+  ctx.strokeStyle = '#7d5d36';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, W - 8, H - 8);
+  ctx.strokeStyle = '#d8ae5e';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(9, 9, W - 18, H - 18);
+
+  // 四角青铜铆钉角饰
+  const corners = [[6, 6], [W - 14, 6], [6, H - 14], [W - 14, H - 14]];
+  for (const [cx, cy] of corners) {
+    pRect(ctx, cx, cy, 8, 8, '#d8ae5e');
+    pRect(ctx, cx + 2, cy + 2, 4, 4, '#241810');
+  }
+
+  // 左上角古风尺度题匾
+  const titleText = `${meta.icon} ${meta.name} · ${meta.subtitle}`;
+  ctx.font = 'bold 12px Microsoft YaHei';
+  const tw = Math.min(360, ctx.measureText(titleText).width + 24);
+  pRect(ctx, 16, 16, tw, 24, 'rgba(24, 18, 14, 0.88)');
+  ctx.strokeStyle = '#b88b4a';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(16, 16, tw, 24);
+  ctx.fillStyle = '#f3e8d2';
+  ctx.textAlign = 'left';
+  ctx.fillText(titleText, 26, 32);
+
+  // 右下角朱砂篆印
+  const sealW = 54;
+  const sealH = 54;
+  const sx = W - sealW - 18;
+  const sy = H - sealH - 18;
+  pRect(ctx, sx, sy, sealW, sealH, '#9f2a1f');
+  ctx.strokeStyle = '#e86858';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(sx + 2, sy + 2, sealW - 4, sealH - 4);
+  const chars = (meta.sealText || '灵枢星图').slice(0, 6);
+  ctx.fillStyle = '#fdf3e1';
+  ctx.font = 'bold 13px "KaiTi", "STKaiti", Microsoft YaHei';
+  ctx.textAlign = 'center';
+  ctx.fillText(chars.slice(0, 2), sx + sealW / 2, sy + 22);
+  ctx.fillText(chars.slice(2, 5), sx + sealW / 2, sy + 42);
+
+  // 左下角像素罗盘
+  const rx = 42, ry = H - 42;
+  pRect(ctx, rx - 18, ry - 18, 36, 36, 'rgba(20, 15, 12, 0.8)');
+  ctx.strokeStyle = '#8b683b';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(rx - 18, ry - 18, 36, 36);
+  pRect(ctx, rx - 1, ry - 12, 2, 24, '#d8ae5e');
+  pRect(ctx, rx - 12, ry - 1, 24, 2, '#d8ae5e');
+  pRect(ctx, rx - 2, ry - 13, 4, 5, '#d64536');
+  ctx.fillStyle = '#f3e8d2';
+  ctx.font = 'bold 9px Microsoft YaHei';
+  ctx.textAlign = 'center';
+  ctx.fillText('北', rx, ry - 19);
+}
+
+function drawPixelMountain(ctx, mx, my, scale = 1, style = 'jade') {
+  const w = Math.round(30 * scale);
+  const h = Math.round(20 * scale);
+  for (let row = 0; row < h; row += 2) {
+    const span = Math.max(2, Math.floor((row / h) * w));
+    let leftCol, rightCol;
+    if (style === 'snow') {
+      leftCol = row < h * 0.42 ? '#e6f3fa' : row < h * 0.68 ? '#7ca2b5' : '#4a6b7a';
+      rightCol = row < h * 0.42 ? '#b3d1e2' : row < h * 0.68 ? '#55788a' : '#324b58';
+    } else if (style === 'volcano') {
+      leftCol = row < h * 0.28 ? '#ea580c' : row < h * 0.55 ? '#6b3a2e' : '#492a24';
+      rightCol = row < h * 0.28 ? '#9a3412' : row < h * 0.55 ? '#4c261f' : '#321b18';
+    } else if (style === 'sword') {
+      leftCol = row < h * 0.35 ? '#7ea6a8' : row < h * 0.65 ? '#3f6a6c' : '#264548';
+      rightCol = row < h * 0.35 ? '#557d80' : row < h * 0.65 ? '#2b4d50' : '#193033';
+    } else {
+      leftCol = row < h * 0.38 ? '#659072' : row < h * 0.7 ? '#416b52' : '#2a4a39';
+      rightCol = row < h * 0.38 ? '#497057' : row < h * 0.7 ? '#2e503d' : '#1e362a';
+    }
+    const half = Math.ceil(span / 2);
+    pRect(ctx, mx - half, my - h + row, half, 2, leftCol);
+    pRect(ctx, mx, my - h + row, Math.max(2, span - half), 2, rightCol);
+  }
+}
+
+function drawPixelPagoda(ctx, x, y, fill, isOwned, selected) {
+  if (selected) {
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(Math.floor(x - 16), Math.floor(y - 16), 32, 32);
+  }
+  pRect(ctx, x - 11, y + 7, 22, 4, 'rgba(0,0,0,0.45)');
+  pRect(ctx, x - 10, y + 2, 20, 7, '#2d251e');
+  pRect(ctx, x - 9, y + 3, 18, 5, '#594a3d');
+  pRect(ctx, x - 7, y - 4, 14, 7, '#f3e8d2');
+  pRect(ctx, x - 2, y - 1, 4, 4, isOwned ? '#38f9d7' : '#8b2b20');
+  pRect(ctx, x - 12, y - 6, 24, 3, fill);
+  pRect(ctx, x - 9, y - 10, 18, 4, fill);
+  pRect(ctx, x - 5, y - 13, 10, 3, '#e9c46a');
+  pRect(ctx, x - 1, y - 16, 2, 3, isOwned ? '#38f9d7' : '#e9c46a');
+}
+
+// ============================================================================
+// 九州大陆有机水墨青绿像素舆图（一次性离屏缓存地形 + 7 座专属动态像素名城）
+// ============================================================================
+let _continentBgCache = null;
+
+function _hash2(ix, iy) {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + 1442695041;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function _noise2(x, y, scale) {
+  const sx = x / scale;
+  const sy = y / scale;
+  const x0 = Math.floor(sx), y0 = Math.floor(sy);
+  const fx = sx - x0, fy = sy - y0;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fy * fy * (3 - 2 * fy);
+  const a = _hash2(x0, y0);
+  const b = _hash2(x0 + 1, y0);
+  const c = _hash2(x0, y0 + 1);
+  const d = _hash2(x0 + 1, y0 + 1);
+  return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+}
+
+function _fbm(x, y) {
+  return _noise2(x, y, 78) * 0.56 + _noise2(x, y, 36) * 0.29 + _noise2(x, y, 16) * 0.15;
+}
+
+function _buildContinentBg(W, H) {
+  if (typeof document === 'undefined') return null;
+  const off = document.createElement('canvas');
+  off.width = W;
+  off.height = H;
+  const ctx = off.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  // 有机九州大陆多半岛高度场（确保 7 座名城稳坐各具特色的真实地形上）
+  const landLobes = [
+    [295, 285, 215, 175, 1.05], // 中原太初主陆
+    [155, 180, 108, 92,  0.86], // 西北青云水乡半岛
+    [420, 155, 118, 95,  0.88], // 东北玄天剑峰崖陆
+    [468, 305, 105, 98,  0.88], // 东墨家青铜高原
+    [140, 405, 112, 90,  0.88], // 西南赤炎熔岩盆地
+    [345, 442, 118, 80,  0.85], // 正南幽冥骨沼泽
+    [506, 444, 86,  72,  0.84], // 东南赛博南天门孤崖
+    [555, 112, 30,  22,  0.54], // 东海蓬莱小屿
+    [66,  270, 26,  24,  0.52], // 西海灵礁岛
+  ];
+
+  const step = 2;
+  for (let py = 0; py < H; py += step) {
+    for (let px = 0; px < W; px += step) {
+      let field = 0;
+      for (const [lx, ly, rx, ry, wt] of landLobes) {
+        const dx = (px - lx) / rx;
+        const dy = (py - ly) / ry;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 1.8) {
+          const v = Math.max(0, 1 - d2 * 0.62) * wt;
+          if (v > field) field = v;
+        }
+      }
+
+      const n = _fbm(px, py);
+      const elev = field + (n - 0.5) * 0.42;
+      const dither = ((px >> 1) + (py >> 1)) & 1;
+
+      if (elev < 0.34) {
+        // 深海墨碧水波
+        const deep = elev < 0.16 ? '#0b1b27' : elev < 0.26 ? '#0f2534' : '#163547';
+        pRect(ctx, px, py, step, step, deep);
+      } else if (elev < 0.43) {
+        // 浅海翡翠浅滩 + 海水岸纹
+        const shoal = elev > 0.395 && dither ? '#327684' : '#1f5263';
+        pRect(ctx, px, py, step, step, shoal);
+      } else if (elev < 0.465) {
+        // 细金沙滩海岸线
+        pRect(ctx, px, py, step, step, dither ? '#b99f6b' : '#9c8353');
+      } else {
+        // 有机混合六大风貌地貌（由空间权重 + 噪声软过渡，绝无硬矩形！）
+        const distKunlun = Math.hypot((px - 235) / 170, (py - 92) / 90);
+        const distVolcano = Math.hypot((px - 125) / 135, (py - 418) / 112);
+        const distCursed = Math.hypot((px - 348) / 128, (py - 455) / 96);
+        const distCyber = Math.hypot((px - 512) / 95, (py - 452) / 90);
+        const distSword = Math.hypot((px - 425) / 122, (py - 148) / 108);
+        const distMojia = Math.hypot((px - 470) / 102, (py - 310) / 96);
+
+        const jitter = (n - 0.5) * 0.32;
+        let col = '#325f47';
+
+        if (distCyber + jitter < 0.88) {
+          // 赛博南天门：玄紫黑曜石高台 + 微妙青金电路地纹
+          const circuit = ((px % 16 === 0 && py % 4 === 0) || (py % 16 === 0 && px % 4 === 0));
+          col = circuit && n > 0.52 ? '#3b5878' : (elev > 0.72 ? '#2f2d52' : '#242240');
+        } else if (distCursed + jitter < 0.92) {
+          // 白骨幽冥荒原：紫黑阴沼 + 幽暗骨雾斑
+          col = n > 0.64 ? '#4a355e' : n < 0.36 ? '#261b33' : '#362647';
+        } else if (distVolcano + jitter < 0.95) {
+          // 赤炎火山焦土：玄武岩灰红 + 熔岩裂隙
+          const crack = Math.abs(_noise2(px, py, 14) - 0.5) < 0.022 && distVolcano < 0.65;
+          col = crack ? '#e85d1a' : (n > 0.62 ? '#6d4033' : n < 0.38 ? '#422823' : '#57332a');
+        } else if (distKunlun + jitter < 0.98) {
+          // 北境昆仑雪域：冰青冻土 + 皑皑雪原
+          col = n > 0.56 ? '#bed6e3' : n > 0.42 ? '#87abc0' : '#5f8498';
+        } else if (distSword + jitter < 0.95) {
+          // 东境玄天青崖：苍青雾石峻岭
+          col = n > 0.6 ? '#467473' : n < 0.38 ? '#254a4d' : '#336062';
+        } else if (distMojia + jitter < 0.88) {
+          // 墨家青铜矿原：赭石青铜坡地
+          col = n > 0.58 ? '#6e5c45' : n < 0.38 ? '#4b4135' : '#5c4e3d';
+        } else {
+          // 中原太初 & 青云灵竹青原：多层青绿翠野
+          col = elev > 0.82 ? '#4d825d' : n > 0.58 ? '#3e7251' : n < 0.38 ? '#28503c' : '#326046';
+        }
+        pRect(ctx, px, py, step, step, col);
+      }
+    }
+  }
+
+  // 蜿蜒苍澜灵江（主干 + 双支流 + 东海三角洲入海口）
+  const drawPixelRiver = (pts, baseW) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[i + 1];
+      const segs = Math.max(8, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 3));
+      for (let k = 0; k <= segs; k++) {
+        const t = k / segs;
+        const rx = x1 + (x2 - x1) * t + Math.sin((i + t) * 3.1) * 3;
+        const ry = y1 + (y2 - y1) * t + Math.cos((i + t) * 2.4) * 2;
+        const w = Math.max(4, Math.round(baseW + t * 1.2));
+        pRect(ctx, rx - w / 2 - 2, ry - w / 2 - 1, w + 4, w + 2, '#224a52');
+        pRect(ctx, rx - w / 2, ry - w / 2, w, w, '#2f8ea3');
+        pRect(ctx, rx - w / 4, ry - w / 4, Math.max(2, w / 2), 2, '#6ae0e6');
+      }
+    }
+  };
+  // 主河道：昆仑发源 → 绕青云商镇南侧 → 太初本宗灵泉 → 东海入海口
+  drawPixelRiver([[105, 118], [132, 165], [168, 206], [228, 232], [295, 250], [362, 238], [430, 246], [505, 236], [568, 226]], 7);
+  // 东海入海三角洲分汊
+  drawPixelRiver([[485, 238], [526, 258], [564, 266]], 5);
+  // 北部剑峰山涧支流
+  drawPixelRiver([[348, 114], [326, 165], [304, 244]], 4);
+  // 南境灵潭支流
+  drawPixelRiver([[258, 252], [244, 326], [272, 378]], 4);
+
+  // 手绘层叠像素山脉群
+  const mountains = [
+    [176, 110, 1.15, 'snow'], [208, 102, 1.3, 'snow'], [246, 108, 1.1, 'snow'], [286, 116, 1.0, 'snow'],
+    [364, 128, 1.1, 'sword'], [392, 116, 1.2, 'sword'], [458, 134, 1.0, 'sword'], [478, 162, 0.9, 'sword'],
+    [94,  344, 1.15, 'volcano'], [128, 356, 1.0, 'volcano'], [172, 370, 1.1, 'volcano'], [196, 442, 0.9, 'volcano'],
+    [216, 174, 0.85, 'jade'], [324, 198, 0.9, 'jade'], [404, 294, 0.95, 'jade'], [396, 366, 0.9, 'jade'],
+  ];
+  for (const [mx, my, sc, st] of mountains) {
+    drawPixelMountain(ctx, mx, my, sc, st);
+  }
+
+  // 翠竹微林与幽冥碎骨细节装饰
+  const rand = seededRand(8801);
+  for (let i = 0; i < 42; i++) {
+    const bx = 175 + rand() * 195;
+    const by = 185 + rand() * 155;
+    if (Math.hypot(bx - 260, by - 280) < 34) continue;
+    pRect(ctx, bx, by, 2, 6, '#1f4230');
+    pRect(ctx, bx - 2, by - 2, 6, 3, '#4da368');
+  }
+  for (let i = 0; i < 16; i++) {
+    const sx = 285 + rand() * 130;
+    const sy = 408 + rand() * 72;
+    pRect(ctx, sx, sy, 4, 2, 'rgba(226, 232, 240, 0.45)');
+    pRect(ctx, sx + 1, sy - 1, 2, 4, 'rgba(226, 232, 240, 0.35)');
+  }
+
+  // 淡淡的古舆图经纬罗盘暗线
+  ctx.strokeStyle = 'rgba(216, 174, 94, 0.08)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(20, 280); ctx.lineTo(W - 20, 280);
+  ctx.moveTo(310, 20); ctx.lineTo(310, H - 20);
+  ctx.stroke();
+
+  return off;
+}
+
+// 飘扬像素势力旌旗（已归附我宗则化为青玉金顶宗门大旗！）
+function drawFactionBanner(ctx, bx, by, color, isOwned, elapsed) {
+  const wave = Math.round(Math.sin(elapsed * 5.2 + bx * 0.1) * 1.5);
+  pRect(ctx, bx, by - 16, 2, 18, '#d8ae5e');
+  pRect(ctx, bx - 1, by - 18, 4, 2, isOwned ? '#38f9d7' : '#fde047');
+  const flagCol = isOwned ? '#24c8b0' : color;
+  pRect(ctx, bx + 2, by - 15, 6, 7, flagCol);
+  pRect(ctx, bx + 8, by - 15 + wave, 5, 6, flagCol);
+  pRect(ctx, bx + 4, by - 13, 3, 3, isOwned ? '#fef08a' : '#f8fafc');
+}
+
+// 7 座绝无雷同的手工像素名城地标
+function drawUniqueCityLandmark(ctx, st, selected, elapsed) {
+  const x = st.x;
+  const y = st.y;
+  const isOwned = st.faction === 'player';
+
+  // 领地微光圈与选中金框
+  const auraCol = isOwned ? 'rgba(56, 249, 215, 0.22)' : 'rgba(233, 196, 106, 0.14)';
+  ctx.fillStyle = auraCol;
+  ctx.beginPath();
+  ctx.arc(x, y, selected ? 30 : 22, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (selected) {
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(Math.floor(x - 21), Math.floor(y - 21), 42, 42);
+  }
+
+  // 统一地面投影
+  pRect(ctx, x - 14, y + 8, 28, 5, 'rgba(0, 0, 0, 0.45)');
+
+  if (st.id === 'capital') {
+    // 1. 太初本宗：鎏金双檐太初大殿 + 青玉护宗灵环
+    const pulse = 18 + Math.sin(elapsed * 3.2) * 2;
+    ctx.strokeStyle = 'rgba(56, 249, 215, 0.58)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y - 1, pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    // 白玉高台台阶
+    pRect(ctx, x - 14, y + 4, 28, 6, '#94a3b8');
+    pRect(ctx, x - 12, y + 2, 24, 4, '#e2e8f0');
+    pRect(ctx, x - 4, y + 4, 8, 6, '#f8fafc');
+    // 朱红廊柱大殿
+    pRect(ctx, x - 10, y - 6, 20, 9, '#991b1b');
+    pRect(ctx, x - 8, y - 5, 16, 7, '#f3e8d2');
+    pRect(ctx, x - 3, y - 3, 6, 6, '#38f9d7');
+    pRect(ctx, x - 1, y - 2, 2, 4, '#ffffff');
+    // 双层鎏金飞檐屋顶
+    pRect(ctx, x - 15, y - 8, 30, 3, '#b45309');
+    pRect(ctx, x - 13, y - 10, 26, 3, '#eab308');
+    pRect(ctx, x - 10, y - 14, 20, 4, '#facc15');
+    pRect(ctx, x - 5, y - 17, 10, 3, '#fef08a');
+    pRect(ctx, x - 1, y - 20, 2, 4, '#38f9d7');
+  } else if (st.id === 'qingyun') {
+    // 2. 青云商镇：临水聚宝阁 + 红灯笼 + 摇曳商船
+    const sway = Math.round(Math.sin(elapsed * 3.5) * 1.2);
+    // 木质临河码头与小商船
+    pRect(ctx, x - 17, y + 5, 10, 3, '#78350f');
+    pRect(ctx, x - 22, y + 7 + sway, 12, 4, '#92400e');
+    pRect(ctx, x - 19, y + 5 + sway, 6, 3, '#facc15'); // 金货箱
+    pRect(ctx, x - 16, y + 1 + sway, 1, 5, '#e2e8f0');
+    pRect(ctx, x - 15, y + 1 + sway, 4, 3, '#fef3c7'); // 小帆
+    // 聚宝阁楼体
+    pRect(ctx, x - 9, y - 5, 20, 12, '#7c2d12');
+    pRect(ctx, x - 7, y - 4, 16, 9, '#fef3c7');
+    pRect(ctx, x - 1, y + 1, 4, 5, '#b45309');
+    // 飞檐青金商阁顶
+    pRect(ctx, x - 12, y - 7, 26, 3, '#b45309');
+    pRect(ctx, x - 9, y - 11, 20, 4, '#e9c46a');
+    pRect(ctx, x - 5, y - 15, 12, 4, '#d97706');
+    pRect(ctx, x - 1, y - 18, 4, 3, '#fde047');
+    // 两侧发光红灯笼
+    pRect(ctx, x - 11, y - 4 + sway, 3, 4, '#ef4444');
+    pRect(ctx, x + 10, y - 4 - sway, 3, 4, '#ef4444');
+    pRect(ctx, x - 10, y - 3 + sway, 1, 2, '#fef08a');
+    pRect(ctx, x + 11, y - 3 - sway, 1, 2, '#fef08a');
+  } else if (st.id === 'xuantian') {
+    // 3. 玄天剑城：险峻万剑峰 + 三柄悬空青冥巨剑
+    // 绝壁山体
+    pRect(ctx, x - 13, y + 2, 26, 8, '#334155');
+    pRect(ctx, x - 10, y - 5, 20, 8, '#475569');
+    pRect(ctx, x - 6, y - 11, 12, 7, '#64748b');
+    pRect(ctx, x - 5, y - 4, 10, 5, '#e2e8f0'); // 峰腰剑阁
+    pRect(ctx, x - 7, y - 6, 14, 2, '#60a5fa');
+    // 三柄悬浮青冥巨剑（上下呼吸律动！）
+    const swords = [[-13, -10, 0], [0, -18, 2.1], [13, -9, 4.2]];
+    for (const [ox, oy, ph] of swords) {
+      const bob = Math.round(Math.sin(elapsed * 3.4 + ph) * 2.5);
+      const sx = x + ox;
+      const sy = y + oy + bob;
+      pRect(ctx, sx - 1, sy - 8, 2, 13, '#bae6fd'); // 剑刃
+      pRect(ctx, sx, sy - 7, 1, 10, '#ffffff');
+      pRect(ctx, sx - 4, sy + 4, 8, 2, '#38bdf8');  // 剑格
+      pRect(ctx, sx - 1, sy + 6, 2, 3, '#e9c46a');  // 剑柄
+    }
+  } else if (st.id === 'mojia') {
+    // 4. 墨家天工城：青铜巨齿轮机关塔（真实旋转齿轮！）
+    // 旋转青铜巨齿轮背景
+    ctx.save();
+    ctx.translate(x, y - 4);
+    ctx.rotate(elapsed * 1.15);
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(-11, -11, 22, 22);
+    for (let t = 0; t < 8; t++) {
+      const a = (t / 8) * Math.PI * 2;
+      ctx.fillStyle = '#e9c46a';
+      ctx.fillRect(Math.round(Math.cos(a) * 12) - 2, Math.round(Math.sin(a) * 12) - 2, 4, 4);
+    }
+    ctx.fillStyle = '#292524';
+    ctx.fillRect(-6, -6, 12, 12);
+    ctx.restore();
+    // 机关塔主身与紫青灵枢核
+    pRect(ctx, x - 9, y + 2, 18, 8, '#57534e');
+    pRect(ctx, x - 7, y - 6, 14, 9, '#78716c');
+    pRect(ctx, x - 3, y - 4, 6, 6, '#a78bfa');
+    pRect(ctx, x - 1, y - 2, 2, 2, '#ffffff');
+    pRect(ctx, x - 10, y - 9, 20, 3, '#d97706');
+    pRect(ctx, x - 5, y - 14, 10, 5, '#92400e');
+    pRect(ctx, x - 1, y - 18, 2, 4, '#38f9d7');
+  } else if (st.id === 'chiyan') {
+    // 5. 赤炎重工堡：喷火钢铁高炉要塞 + 浓烟双烟囱
+    // 双高炉烟囱
+    pRect(ctx, x - 11, y - 16, 5, 16, '#3f3f46');
+    pRect(ctx, x + 6, y - 18, 5, 18, '#3f3f46');
+    pRect(ctx, x - 11, y - 14, 5, 2, '#f97316');
+    pRect(ctx, x + 6, y - 16, 5, 2, '#f97316');
+    // 跳动火焰与升腾烟雾
+    const fl = Math.floor(elapsed * 10) % 2;
+    pRect(ctx, x - 10, y - 20 - fl, 3, 4 + fl, '#f97316');
+    pRect(ctx, x - 9, y - 19, 2, 2, '#fde047');
+    pRect(ctx, x + 7, y - 22 + fl, 3, 4, '#ef4444');
+    pRect(ctx, x + 8, y - 21 + fl, 2, 2, '#fde047');
+    const smY = (elapsed * 12) % 10;
+    pRect(ctx, x + 9, y - 24 - smY, 4, 3, 'rgba(148, 163, 184, 0.55)');
+    // 钢铁重堡主墙 + 熔炉炉口
+    pRect(ctx, x - 14, y - 5, 28, 15, '#27272a');
+    pRect(ctx, x - 12, y - 3, 24, 11, '#52525b');
+    pRect(ctx, x - 5, y + 1, 10, 7, '#18181b');
+    pRect(ctx, x - 4, y + 2, 8, 5, fl ? '#f97316' : '#ea580c');
+    pRect(ctx, x - 2, y + 4, 4, 3, '#fde047');
+    // 堡顶城垛
+    for (let cx = -13; cx <= 9; cx += 6) pRect(ctx, x + cx, y - 8, 4, 3, '#71717a');
+  } else if (st.id === 'baigu') {
+    // 6. 白骨尸煞坛：森白骨刺祭坛 + 脉动血月魔珠
+    const pulse = Math.sin(elapsed * 4.2) * 2;
+    // 紫黑阶梯祭坛底座
+    pRect(ctx, x - 14, y + 4, 28, 6, '#2e1065');
+    pRect(ctx, x - 10, y - 1, 20, 6, '#4c1d95');
+    // 两侧弯曲森白骨刺
+    pRect(ctx, x - 14, y - 8, 3, 12, '#e2e8f0');
+    pRect(ctx, x - 12, y - 12, 3, 5, '#f8fafc');
+    pRect(ctx, x + 11, y - 8, 3, 12, '#e2e8f0');
+    pRect(ctx, x + 9, y - 12, 3, 5, '#f8fafc');
+    pRect(ctx, x - 7, y - 6, 2, 7, '#cbd5e1');
+    pRect(ctx, x + 5, y - 6, 2, 7, '#cbd5e1');
+    // 脉动血月煞球 + 幽绿鬼火
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+    ctx.beginPath();
+    ctx.arc(x, y - 11, 8 + pulse * 0.6, 0, Math.PI * 2);
+    ctx.fill();
+    pRect(ctx, x - 4, y - 15, 8, 8, '#dc2626');
+    pRect(ctx, x - 2, y - 13, 4, 4, '#fca5a5');
+    const wispX = Math.round(Math.cos(elapsed * 3) * 11);
+    pRect(ctx, x + wispX, y - 14 + Math.round(Math.sin(elapsed * 4) * 3), 3, 3, '#a855f7');
+  } else if (st.id === 'cybertianting') {
+    // 7. 赛博南天门：浮空金霓南天门 + 全息八卦星环
+    const hover = Math.round(Math.sin(elapsed * 2.8) * 2);
+    const ty = y + hover;
+    // 底部青蓝反重力推进光柱
+    pRect(ctx, x - 9, y + 7, 4, 4, 'rgba(56, 249, 215, 0.7)');
+    pRect(ctx, x + 5, y + 7, 4, 4, 'rgba(56, 249, 215, 0.7)');
+    // 背后旋转全息金环
+    ctx.save();
+    ctx.translate(x, ty - 7);
+    ctx.rotate(elapsed * 0.9);
+    ctx.strokeStyle = 'rgba(56, 249, 215, 0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 17, 7, 0.25, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    // 浮空玄黑底座 + 发光双立柱
+    pRect(ctx, x - 13, ty + 3, 26, 4, '#1e1b4b');
+    pRect(ctx, x - 11, ty - 10, 4, 14, '#e9c46a');
+    pRect(ctx, x + 7, ty - 10, 4, 14, '#e9c46a');
+    pRect(ctx, x - 10, ty - 9, 2, 12, '#38f9d7');
+    pRect(ctx, x + 8, ty - 9, 2, 12, '#38f9d7');
+    // 霓虹天门门楣与中心全息星门
+    pRect(ctx, x - 6, ty - 8, 12, 11, 'rgba(244, 63, 94, 0.35)');
+    pRect(ctx, x - 3, ty - 5, 6, 6, '#38f9d7');
+    pRect(ctx, x - 15, ty - 13, 30, 4, '#f59e0b');
+    pRect(ctx, x - 11, ty - 17, 22, 4, '#fde047');
+    pRect(ctx, x - 4, ty - 20, 8, 3, '#f43f5e');
+  } else {
+    drawPixelPagoda(ctx, x, y, isOwned ? '#38f9d7' : st.color, isOwned, selected);
+  }
+
+  // 右侧飘扬势力旌旗
+  drawFactionBanner(ctx, x + 14, y + 6, st.color || '#e9c46a', isOwned, elapsed);
+}
+
+function drawContinentMap(ctx, W, H, nodes, selectedNodeId, elapsed) {
+  if (!_continentBgCache || _continentBgCache.width !== W || _continentBgCache.height !== H) {
+    _continentBgCache = _buildContinentBg(W, H);
+  }
+  if (_continentBgCache) {
+    ctx.drawImage(_continentBgCache, 0, 0);
+  } else {
+    pRect(ctx, 0, 0, W, H, '#122633');
+  }
+
+  // 轻微动态海面波光与灵江水闪
+  for (let i = 0; i < 16; i++) {
+    const wx = ((i * 79 + Math.floor(elapsed * 9)) % (W - 60)) + 30;
+    const wy = i % 2 === 0 ? 28 + (i * 19) % 45 : H - 48 - (i * 13) % 32;
+    pRect(ctx, wx, wy, 10, 2, 'rgba(125, 220, 232, 0.28)');
+  }
+
+  // 九州商道与战线（柔和曲线古道 + 动态金商队/红劫掠点）
+  const cap = nodes[0];
+  const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+  const extraLinks = [
+    ['qingyun', 'chiyan'],
+    ['xuantian', 'mojia'],
+    ['mojia', 'cybertianting'],
+  ];
+
+  // 次级城际暗路
+  ctx.strokeStyle = 'rgba(216, 174, 94, 0.22)';
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([4, 6]);
+  for (const [aId, bId] of extraLinks) {
+    const a = byId[aId], b = byId[bId];
+    if (!a || !b) continue;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  if (cap) {
+    for (const st of nodes.slice(1)) {
+      const isOwned = st.faction === 'player';
+      const isFriendly = !isOwned && (st.relation || 0) >= 70;
+      const isHostile = !isOwned && (st.relation || 0) < -50;
+      const midX = (cap.x + st.x) / 2 + (st.y - cap.y) * 0.1;
+      const midY = (cap.y + st.y) / 2 - (st.x - cap.x) * 0.08;
+
+      ctx.strokeStyle = isOwned
+        ? 'rgba(56, 249, 215, 0.72)'
+        : isFriendly
+          ? 'rgba(250, 204, 21, 0.75)'
+          : isHostile
+            ? 'rgba(239, 68, 68, 0.45)'
+            : 'rgba(216, 182, 128, 0.34)';
+      ctx.lineWidth = (isOwned || isFriendly) ? 2 : 1.4;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(cap.x, cap.y);
+      ctx.quadraticCurveTo(midX, midY, st.x, st.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 友好/已占城池：金色像素商队沿曲线古道往返
+      if (isOwned || isFriendly) {
+        const t = (elapsed * 0.26 + st.x * 0.013) % 1;
+        const inv = 1 - t;
+        const cx = inv * inv * cap.x + 2 * inv * t * midX + t * t * st.x;
+        const cy = inv * inv * cap.y + 2 * inv * t * midY + t * t * st.y;
+        pRect(ctx, cx - 3, cy - 3, 6, 6, '#facc15');
+        pRect(ctx, cx - 1, cy - 1, 2, 2, '#ffffff');
+      } else if (isHostile) {
+        // 敌对死敌：暗红警戒哨点缓慢逼近
+        const t = (elapsed * 0.18 + st.y * 0.01) % 1;
+        const inv = 1 - t;
+        const rx = inv * inv * st.x + 2 * inv * t * midX + t * t * cap.x;
+        const ry = inv * inv * st.y + 2 * inv * t * midY + t * t * cap.y;
+        pRect(ctx, rx - 2, ry - 2, 5, 5, '#ef4444');
+      }
+    }
+  }
+
+  // 7 座各具特色的像素地标名城与标签
+  for (const st of nodes) {
+    const selected = st.id === selectedNodeId;
+    const isOwned = st.faction === 'player';
+    drawUniqueCityLandmark(ctx, st, selected, elapsed);
+    drawNodeLabels(ctx, st.x, st.y - 4, st, '城池', isOwned);
+  }
+}
+
+function drawPlanetMap(ctx, W, H, nodes, selectedNodeId, elapsed) {
+  drawStarfield(ctx, W, H, 101, elapsed, '#060c18');
+  const cx = 310, cy = 280, R = 216;
+
+  // 外层大气青光晕
+  const halo = ctx.createRadialGradient(cx, cy, R - 10, cx, cy, R + 28);
+  halo.addColorStop(0, 'rgba(56, 249, 215, 0.24)');
+  halo.addColorStop(1, 'rgba(56, 249, 215, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R + 28, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 像素化星球球体 (4px 步长栅格绘制)
+  const step = 4;
+  for (let py = cy - R; py <= cy + R; py += step) {
+    for (let px = cx - R; px <= cx + R; px += step) {
+      const dx = px - cx;
+      const dy = py - cy;
+      const d = Math.hypot(dx, dy);
+      if (d > R) continue;
+      // 简单像素经纬海洋/大陆噪声
+      const nx = dx / R;
+      const ny = dy / R;
+      const continentWave = Math.sin(nx * 5.2 + 0.6) * Math.cos(ny * 4.4 - 0.3) + Math.sin((nx + ny) * 3.1) * 0.5;
+      const shade = (dx * 0.45 + dy * 0.55) / R;
+      let col = '#144263';
+      if (Math.abs(ny) > 0.84) col = '#cce5f5';
+      else if (continentWave > 0.24) col = shade > 0.35 ? '#264d3b' : '#3d7857';
+      else if (continentWave > 0.14) col = '#6d7854';
+      else col = shade > 0.35 ? '#0e2d47' : '#185078';
+
+      // 飘浮像素云层
+      const cloud = Math.sin(nx * 7 + elapsed * 0.25) * Math.cos(ny * 9 - 0.5);
+      if (cloud > 0.78 && d < R - 10) col = 'rgba(235, 248, 255, 0.72)';
+
+      pRect(ctx, px, py, step, step, col);
+    }
+  }
+
+  // 赤道灵脉经纬环
+  ctx.strokeStyle = 'rgba(233, 196, 106, 0.28)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, R - 4, 52, -0.14, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 全球航线与节点
+  const home = nodes[0];
+  for (const n of nodes.slice(1)) {
+    const owned = n.faction === 'player';
+    ctx.strokeStyle = owned ? 'rgba(56,249,215,0.62)' : 'rgba(233,196,106,0.22)';
+    ctx.lineWidth = owned ? 2 : 1;
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath();
+    ctx.moveTo(home.x, home.y);
+    ctx.quadraticCurveTo(cx, cy - 35, n.x, n.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  for (const n of nodes) {
+    const selected = n.id === selectedNodeId;
+    const isOwned = n.faction === 'player';
+    drawPixelPagoda(ctx, n.x, n.y, isOwned ? '#38f9d7' : n.color, isOwned, selected);
+    drawNodeLabels(ctx, n.x, n.y, n, '大洲', isOwned);
+  }
+}
+
+function drawSystemMap(ctx, W, H, nodes, selectedNodeId, elapsed) {
+  drawStarfield(ctx, W, H, 202, elapsed, '#060812');
+  const cx = 310, cy = 280;
+
+  // 轨道虚线
+  for (const n of nodes) {
+    if (!n.orbitR) continue;
+    ctx.strokeStyle = n.faction === 'player' ? 'rgba(56, 249, 215, 0.26)' : 'rgba(233, 196, 106, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, n.orbitR, n.orbitR * 0.86, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 中心炽阳像素恒星
+  const sunPulse = Math.sin(elapsed * 4) * 3;
+  const sunGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 46 + sunPulse);
+  sunGrad.addColorStop(0, 'rgba(255, 238, 150, 0.95)');
+  sunGrad.addColorStop(0.5, 'rgba(249, 115, 22, 0.45)');
+  sunGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+  ctx.fillStyle = sunGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 46 + sunPulse, 0, Math.PI * 2);
+  ctx.fill();
+  pRect(ctx, cx - 16, cy - 16, 32, 32, '#f59e0b');
+  pRect(ctx, cx - 12, cy - 12, 24, 24, '#facc15');
+  pRect(ctx, cx - 6, cy - 6, 12, 12, '#fffbeb');
+
+  // 运动中的像素行星 + 戴森环
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const pos = getNodeDisplayPos(n, 'system', elapsed);
+    const selected = n.id === selectedNodeId;
+    const isOwned = n.faction === 'player';
+    const r = n.isHome ? 13 : 10 + (i % 3) * 2;
+
+    if (isOwned) {
+      // 已占领行星的戴森灵能供能光束
+      ctx.strokeStyle = 'rgba(56, 249, 215, 0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+    }
+
+    if (selected) {
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(Math.floor(pos.x - r - 5), Math.floor(pos.y - r - 5), (r + 5) * 2, (r + 5) * 2);
+    }
+
+    // 像素行星球体
+    pRect(ctx, pos.x - r, pos.y - r + 2, r * 2, r * 2 - 4, isOwned ? '#38f9d7' : n.color);
+    pRect(ctx, pos.x - r + 2, pos.y - r, r * 2 - 4, r * 2, isOwned ? '#38f9d7' : n.color);
+    pRect(ctx, pos.x - r + 3, pos.y - r + 3, r - 2, r - 3, 'rgba(255,255,255,0.35)');
+    pRect(ctx, pos.x, pos.y, r - 1, r - 1, 'rgba(0,0,0,0.28)');
+
+    // 戴森星环 / 土星八卦环
+    if (isOwned || i === 4) {
+      ctx.strokeStyle = isOwned ? '#fde047' : '#e9c46a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.y, r + 7, Math.max(4, r * 0.42), -0.3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    drawNodeLabels(ctx, pos.x, pos.y - 2, n, '行星', isOwned);
+  }
+}
+
+function drawGalaxyMap(ctx, W, H, nodes, selectedNodeId, elapsed) {
+  drawStarfield(ctx, W, H, 303, elapsed, '#070614');
+  const cx = 310, cy = 280;
+
+  // 四臂发光像素螺旋银河
+  const rand = seededRand(3333);
+  const spin = elapsed * 0.04;
+  for (let arm = 0; arm < 4; arm++) {
+    for (let i = 0; i < 90; i++) {
+      const dist = 16 + i * 2.55;
+      const spread = (rand() - 0.5) * (0.28 + dist * 0.0014);
+      const ang = arm * (Math.PI / 2) + dist * 0.0145 + spin + spread;
+      const gx = cx + Math.cos(ang) * dist;
+      const gy = cy + Math.sin(ang) * dist * 0.84;
+      const col = dist < 60 ? '#fde68a'
+        : arm % 2 === 0 ? 'rgba(96, 165, 250, 0.55)'
+        : 'rgba(192, 132, 252, 0.5)';
+      pRect(ctx, gx, gy, dist < 80 ? 4 : 2, dist < 80 ? 4 : 2, col);
+    }
+  }
+
+  // 银心炽亮核心
+  const core = ctx.createRadialGradient(cx, cy, 4, cx, cy, 52);
+  core.addColorStop(0, 'rgba(255, 250, 210, 0.95)');
+  core.addColorStop(0.5, 'rgba(233, 196, 106, 0.35)');
+  core.addColorStop(1, 'rgba(124, 58, 237, 0)');
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 52, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 星区跃迁超空间航道
+  const home = nodes[0];
+  for (const n of nodes.slice(1)) {
+    const owned = n.faction === 'player';
+    ctx.strokeStyle = owned ? 'rgba(56, 249, 215, 0.72)' : 'rgba(167, 139, 250, 0.22)';
+    ctx.lineWidth = owned ? 2 : 1;
+    ctx.beginPath();
+    ctx.moveTo(home.x, home.y);
+    ctx.lineTo(n.x, n.y);
+    ctx.stroke();
+
+    if (owned) {
+      const t = (elapsed * 0.45 + n.x * 0.01) % 1;
+      pRect(ctx, home.x + (n.x - home.x) * t - 2, home.y + (n.y - home.y) * t - 2, 4, 4, '#ffffff');
+    }
+  }
+
+  for (const n of nodes) {
+    const selected = n.id === selectedNodeId;
+    const isOwned = n.faction === 'player';
+    drawCosmicBeacon(ctx, n.x, n.y, isOwned ? '#38f9d7' : n.color, isOwned, selected, elapsed);
+    drawNodeLabels(ctx, n.x, n.y, n, '星区', isOwned);
+  }
+}
+
+function drawStarSeaMap(ctx, W, H, nodes, selectedNodeId, elapsed) {
+  drawStarfield(ctx, W, H, 404, elapsed, '#050914');
+
+  // 星海虫洞连网
+  for (let i = 0; i < nodes.length; i++) {
+    const a = nodes[i];
+    const b = nodes[(i + 1) % nodes.length];
+    const bothOwned = a.faction === 'player' && b.faction === 'player';
+    ctx.strokeStyle = bothOwned ? 'rgba(56, 249, 215, 0.7)' : 'rgba(56, 189, 248, 0.22)';
+    ctx.lineWidth = bothOwned ? 2.5 : 1.2;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+
+    if (i > 0) {
+      const home = nodes[0];
+      ctx.strokeStyle = a.faction === 'player' ? 'rgba(233, 196, 106, 0.5)' : 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(home.x, home.y);
+      ctx.lineTo(a.x, a.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // 每个节点都是一座微型旋转像素星系团！
+  for (const n of nodes) {
+    const selected = n.id === selectedNodeId;
+    const isOwned = n.faction === 'player';
+    const col = isOwned ? '#38f9d7' : n.color;
+
+    if (selected) {
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(Math.floor(n.x - 20), Math.floor(n.y - 20), 40, 40);
+    }
+
+    for (let arm = 0; arm < 3; arm++) {
+      for (let k = 1; k <= 7; k++) {
+        const ang = arm * ((Math.PI * 2) / 3) + k * 0.42 + elapsed * 0.65;
+        const r = k * 2.4;
+        pRect(ctx, n.x + Math.cos(ang) * r - 1, n.y + Math.sin(ang) * r * 0.72 - 1, 3, 3, col);
+      }
+    }
+    pRect(ctx, n.x - 4, n.y - 4, 8, 8, '#fffbeb');
+    drawNodeLabels(ctx, n.x, n.y - 4, n, '星团', isOwned);
+  }
+}
+
+function drawUniverseMap(ctx, W, H, nodes, selectedNodeId, elapsed) {
+  drawStarfield(ctx, W, H, 505, elapsed, '#090514');
+  const cx = 310, cy = 280;
+
+  // 鸿蒙紫金星云气团
+  const nebulae = [
+    [180, 170, 150, 'rgba(124, 58, 237, 0.18)'],
+    [450, 210, 160, 'rgba(56, 189, 248, 0.15)'],
+    [320, 410, 170, 'rgba(233, 196, 106, 0.14)'],
+  ];
+  for (const [nx, ny, nr, col] of nebulae) {
+    const g = ctx.createRadialGradient(nx, ny, 10, nx, ny, nr);
+    g.addColorStop(0, col);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(nx, ny, nr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 大道法则金线网
+  const home = nodes[0];
+  for (let i = 1; i < nodes.length; i++) {
+    const n = nodes[i];
+    const next = nodes[i === nodes.length - 1 ? 1 : i + 1];
+    ctx.strokeStyle = n.faction === 'player' ? 'rgba(233, 196, 106, 0.75)' : 'rgba(192, 132, 252, 0.24)';
+    ctx.lineWidth = n.faction === 'player' ? 2 : 1;
+    ctx.beginPath();
+    ctx.moveTo(home.x, home.y);
+    ctx.lineTo(n.x, n.y);
+    ctx.lineTo(next.x, next.y);
+    ctx.stroke();
+  }
+
+  // 旋转太极法则大圆阵
+  ctx.strokeStyle = 'rgba(233, 196, 106, 0.25)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 195, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (const n of nodes) {
+    const selected = n.id === selectedNodeId;
+    const isOwned = n.faction === 'player';
+    drawCosmicBeacon(ctx, n.x, n.y, isOwned ? '#38f9d7' : n.color, isOwned, selected, elapsed);
+    drawNodeLabels(ctx, n.x, n.y, n, '天域', isOwned);
+  }
+}
+
+function drawMultiverseMap(ctx, W, H, nodes, selectedNodeId, elapsed, meta) {
+  drawStarfield(ctx, W, H, 606 + meta.index * 37, elapsed, '#070412');
+  const cx = 310, cy = 280;
+
+  // 中心旋转八卦维度金环
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(elapsed * 0.14);
+  ctx.strokeStyle = 'rgba(233, 196, 106, 0.36)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    const px = Math.cos(a) * 195;
+    const py = Math.sin(a) * 195;
+    if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+
+  // 跨维度彩虹裂隙桥
+  const home = nodes[0];
+  for (const n of nodes.slice(1)) {
+    const pos = getNodeDisplayPos(n, 'multiverse', elapsed);
+    const owned = n.faction === 'player';
+    ctx.strokeStyle = owned ? 'rgba(56, 249, 215, 0.78)' : 'rgba(232, 121, 249, 0.28)';
+    ctx.lineWidth = owned ? 2.5 : 1.2;
+    ctx.setLineDash(owned ? [] : [5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(home.x, home.y);
+    ctx.lineTo(pos.x, pos.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 霓虹虹彩泡宇宙节点
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const pos = getNodeDisplayPos(n, 'multiverse', elapsed);
+    const selected = n.id === selectedNodeId;
+    const isOwned = n.faction === 'player';
+    const r = n.isHome ? 28 : 22;
+    const col = isOwned ? '#38f9d7' : n.color;
+
+    // 气泡渐变内部星云
+    const bg = ctx.createRadialGradient(pos.x - 5, pos.y - 5, 3, pos.x, pos.y, r);
+    bg.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+    bg.addColorStop(0.55, isOwned ? 'rgba(56, 249, 215, 0.34)' : 'rgba(192, 132, 252, 0.28)');
+    bg.addColorStop(1, 'rgba(15, 23, 42, 0.1)');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 双层维度虹环
+    ctx.strokeStyle = selected ? '#fde68a' : col;
+    ctx.lineWidth = selected ? 3 : 2;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 泡内微型旋转星点
+    for (let s = 0; s < 5; s++) {
+      const a = elapsed * (0.9 + s * 0.2) + s * 1.25 + i;
+      const sr = 5 + (s % 3) * 4;
+      pRect(ctx, pos.x + Math.cos(a) * sr - 1, pos.y + Math.sin(a) * sr - 1, 2, 2, s === 0 ? '#fde68a' : '#ffffff');
+    }
+    pRect(ctx, pos.x - 3, pos.y - 3, 6, 6, col);
+
+    drawNodeLabels(ctx, pos.x, pos.y - 6, n, '泡宇宙', isOwned);
+  }
+}
+
+function drawCosmicBeacon(ctx, x, y, col, isOwned, selected, elapsed) {
+  const pulse = Math.sin(elapsed * 3.5 + x) * 2;
+  if (selected) {
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(Math.floor(x - 18), Math.floor(y - 18), 36, 36);
+  }
+  ctx.fillStyle = isOwned ? 'rgba(56, 249, 215, 0.22)' : 'rgba(233, 196, 106, 0.14)';
+  ctx.beginPath();
+  ctx.arc(x, y, 16 + pulse, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 菱形像素星枢
+  pRect(ctx, x - 8, y - 8, 16, 16, '#140f0c');
+  pRect(ctx, x - 6, y - 6, 12, 12, col);
+  pRect(ctx, x - 2, y - 2, 4, 4, '#ffffff');
+  if (isOwned) {
+    pRect(ctx, x - 11, y - 1, 3, 2, '#fde68a');
+    pRect(ctx, x + 8, y - 1, 3, 2, '#fde68a');
+    pRect(ctx, x - 1, y - 11, 2, 3, '#fde68a');
+    pRect(ctx, x - 1, y + 8, 2, 3, '#fde68a');
+  }
+}
+
+function drawMegastructureRings(ctx, x, y, node, elapsed) {
+  const megas = node?.megastructures;
+  if (!Array.isArray(megas) || megas.length === 0) return;
+
+  if (megas.includes('dyson_ring')) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(elapsed * 0.7);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 26, 11, 0.35, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2;
+      pRect(ctx, Math.cos(a) * 26 - 2, Math.sin(a) * 11 - 2, 4, 4, '#fffbeb');
+    }
+    ctx.restore();
+  }
+
+  if (megas.includes('dim_cannon')) {
+    const pulse = 28 + Math.sin(elapsed * 4.5) * 2;
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.arc(x, y, pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const a = elapsed * 1.6;
+    pRect(ctx, x + Math.cos(a) * pulse - 2, y + Math.sin(a) * pulse - 2, 5, 5, '#fb7185');
+    pRect(ctx, x - Math.cos(a) * pulse - 2, y - Math.sin(a) * pulse - 2, 5, 5, '#fb7185');
+  }
+
+  if (megas.includes('star_hub')) {
+    ctx.strokeStyle = 'rgba(56, 249, 215, 0.88)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, 22, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let k = 0; k < 3; k++) {
+      const a = -elapsed * 1.2 + (k * Math.PI * 2) / 3;
+      pRect(ctx, x + Math.cos(a) * 22 - 2, y + Math.sin(a) * 22 - 2, 4, 4, '#38f9d7');
+    }
+  }
+}
+
+function drawNodeLabels(ctx, x, y, node, unitLabel, isOwned) {
+  ctx.font = 'bold 11px Microsoft YaHei';
+  ctx.textAlign = 'center';
+  const megaIcons = Array.isArray(node.megastructures) && node.megastructures.length > 0
+    ? ' ' + node.megastructures.map(id => COSMIC_MEGASTRUCTURES[id]?.icon || '').join('')
+    : '';
+  const name = (node.name || unitLabel) + megaIcons;
+  const nw = ctx.measureText(name).width + 10;
+  pRect(ctx, x - nw / 2, y - 31, nw, 15, 'rgba(18, 13, 10, 0.84)');
+  ctx.fillStyle = isOwned ? '#6ee7d8' : '#f3e8d2';
+  ctx.fillText(name, x, y - 20);
+
+  ctx.font = '10px Consolas, Microsoft YaHei';
+  const sub = isOwned ? '【我方统御】' : `军:${node.garrison} 税:${node.tax}`;
+  const sw = ctx.measureText(sub).width + 8;
+  pRect(ctx, x - sw / 2, y + 14, sw, 13, 'rgba(18, 13, 10, 0.78)');
+  ctx.fillStyle = isOwned ? '#38f9d7' : '#fca5a5';
+  ctx.fillText(sub, x, y + 24);
+}
+
+export function renderCosmicCanvas(canvas, game, scaleIndex = 0, selectedNodeId = null, elapsed = 0) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const W = canvas.width || 620;
+  const H = canvas.height || 560;
+  ctx.imageSmoothingEnabled = false;
+
+  const meta = getScaleMeta(scaleIndex);
+  const nodes = getCosmicNodes(game, scaleIndex);
+
+  if (meta.visualMode === 'continent') {
+    drawContinentMap(ctx, W, H, nodes, selectedNodeId, elapsed);
+  } else if (meta.visualMode === 'planet') {
+    drawPlanetMap(ctx, W, H, nodes, selectedNodeId, elapsed);
+  } else if (meta.visualMode === 'system') {
+    drawSystemMap(ctx, W, H, nodes, selectedNodeId, elapsed);
+  } else if (meta.visualMode === 'galaxy') {
+    drawGalaxyMap(ctx, W, H, nodes, selectedNodeId, elapsed);
+  } else if (meta.visualMode === 'starsea') {
+    drawStarSeaMap(ctx, W, H, nodes, selectedNodeId, elapsed);
+  } else if (meta.visualMode === 'universe') {
+    drawUniverseMap(ctx, W, H, nodes, selectedNodeId, elapsed);
+  } else {
+    drawMultiverseMap(ctx, W, H, nodes, selectedNodeId, elapsed, meta);
+  }
+
+  // 在所有已建造宇宙巨构的星域节点周围叠加动态戴森/律令/星海发光巨环
+  if (scaleIndex >= 1) {
+    for (const n of nodes) {
+      if (Array.isArray(n.megastructures) && n.megastructures.length > 0) {
+        const pos = getNodeDisplayPos(n, meta.visualMode, elapsed);
+        drawMegastructureRings(ctx, pos.x, pos.y, n, elapsed);
+      }
+    }
+  }
+
+  drawAntiqueFrameAndSeal(ctx, W, H, meta);
+}
+
+export function getCosmicFactionLabel(node) {
+  if (!node) return '';
+  if (node.faction === 'player') return FACTIONS.player?.name || '我方宗门';
+  if (node.factionName) return node.factionName;
+  return FACTIONS[node.faction]?.name || node.faction;
+}

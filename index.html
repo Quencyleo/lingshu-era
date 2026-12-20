@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>灵枢纪元：万象宗门</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/style.css?v=230" />
+</head>
+<body>
+  <!-- 主游戏画布 -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- 启动开场覆盖层 -->
+  <div id="titleOverlay" class="overlay-screen">
+    <div class="title-card">
+      <div class="title-badge">灵气复苏 · 旧世遗珍 · 天工灵网 · 诸天飞升</div>
+      <h1 class="title-main">灵枢纪元：万象宗门</h1>
+      <p class="title-sub">残火初醒 · 灵田立宗 · 天工炼器 · 诸天飞升</p>
+      <div class="title-form">
+        <label>
+          <span>宗门名号</span>
+          <input id="inputSectName" type="text" value="太初天工宗" maxlength="14" />
+        </label>
+        <label>
+          <span>掌门道号</span>
+          <input id="inputPlayerName" type="text" value="林玄机" maxlength="10" />
+        </label>
+        <label>
+          <span>自由模式出身</span>
+          <select id="selectOrigin">
+            <option value="cultivator">隐世剑修（高武艺，开局青钢剑+筑基丹）</option>
+            <option value="engineer">前芯片架构师（开局传送带+钻机+光伏阵）</option>
+            <option value="farmer">灵植大户（开局灵稻种子+灵泉井+300灵币）</option>
+            <option value="commander">末世军团长（开局符篆步枪+精锐护卫）</option>
+          </select>
+        </label>
+      </div>
+      <div class="title-mode-row">
+        <label class="mode-toggle-label">
+          <input id="checkGuidedTutorial" type="checkbox" checked />
+          <span class="mode-toggle-text">
+            <b>🎓 启蒙漫游模式（推荐）</b>
+            <small>从荒原残火独行出发，各项玩法与卷轴分页随修为自然显现；取消勾选则直接进入【自由沙盒模式】</small>
+          </span>
+        </label>
+      </div>
+      <div class="title-actions">
+        <button id="btnStartNew" class="btn-primary btn-lg">✦ 踏入灵域 · 启程</button>
+        <button id="btnContinueSave" class="btn-secondary btn-lg hidden">↺ 读取上次存档</button>
+      </div>
+      <div class="title-controls-hint">
+        <b>极简上手：</b>
+        <code>WASD</code> 移动 · <code>鼠标左键</code> 智能采伐/种田/交互/战斗 · <code>1-0 / 滚轮</code> 切换行囊 · <code>E</code> 打开宗门卷轴
+      </div>
+    </div>
+    <div class="live-preview-badge">✦ 实时灵域画卷</div>
+  </div>
+
+  <!-- 左上角：极简可折叠目标羊皮条 + 攻城/矿洞/血月微条 -->
+  <div id="topLeftHud" class="hidden">
+    <div id="questRibbon" class="quest-ribbon">
+      <button id="questRibbonCollapsed" class="quest-seal-btn hidden" title="展开当前目标">📜</button>
+      <div id="questRibbonExpanded" class="quest-ribbon-body">
+        <div class="quest-ribbon-head">
+          <span id="hudQuestTitle" class="quest-ribbon-title">🎓 启蒙 1/5</span>
+          <div class="quest-ribbon-actions">
+            <button id="btnSkipTutorial" class="btn-ribbon-skip hidden" title="跳过启蒙直接开启自由沙盒模式">自由模式</button>
+            <button id="btnCollapseQuest" class="btn-ribbon-fold" title="折叠为印章">▾</button>
+          </div>
+        </div>
+        <div id="hudQuestCompact" class="quest-ribbon-content"></div>
+      </div>
+    </div>
+
+    <!-- 攻城战专用战术微条（平时隐藏） -->
+    <div id="siegeRibbon" class="siege-ribbon hidden">
+      <div class="siege-ribbon-top">
+        <span id="siegeStatusText">⚔️ 破城战 · 守军 0</span>
+        <button id="btnRetreatSiege" class="btn-mini btn-danger">🚩 鸣金收兵</button>
+      </div>
+      <div class="siege-ribbon-cmds">
+        <button id="btnSiegeTactics" class="order-btn" title="Tab 切换战术框选与亲身冲阵">[Tab] 战术框选</button>
+        <button class="order-btn" data-order="follow" title="快捷键 Z：随从跟随">[Z]跟随</button>
+        <button class="order-btn active" data-order="charge" title="快捷键 X：全军冲锋破门">[X]冲锋</button>
+        <button class="order-btn" data-order="hold" title="快捷键 C：固守阵线">[C]固守</button>
+      </div>
+    </div>
+
+    <!-- 地脉矿洞返回微条（平时隐藏） -->
+    <div id="cavernRibbon" class="cavern-ribbon hidden">
+      <span>⛏️ 地脉幽邃矿洞</span>
+      <button id="btnExitCavern" class="btn-mini btn-gold">☀️ 返回地表</button>
+    </div>
+
+    <!-- 血月警报微条（平时隐藏） -->
+    <div id="bloodMoonAlert" class="alert-ribbon hidden">
+      🩸 <b>血月将至</b> · <span id="bloodMoonCountdown">00:30</span>
+    </div>
+
+    <!-- 状态效果浮标（仅激活时显示） -->
+    <div id="statusEffectsRow" class="status-effects-row"></div>
+  </div>
+
+  <!-- 右上角：经典木质时辰灵币牌 + 默认折叠的小地图与纪事抽屉 -->
+  <div id="topRightHud" class="hidden">
+    <div id="clockPlaque" class="clock-plaque">
+      <div class="clock-row-date">
+        <span id="hudSeasonIcon">🌱</span>
+        <span id="hudDateText">1年 春 第1日</span>
+        <span id="hudWeatherText" class="clock-weather">晴 20°C</span>
+      </div>
+      <div class="clock-row-time">
+        <span id="hudClockText" class="clock-digital mono">08:00</span>
+        <span id="hudEraBadge" class="clock-era hidden">蛮荒</span>
+        <button id="btnToggleMode" class="clock-mode-btn hidden" title="Tab 切换亲身行动 / 宗门战术视图">⚔️ 亲身</button>
+      </div>
+      <div class="clock-row-gold">
+        <span id="hudGoldIcon" class="clock-gold-icon">🪙</span>
+        <span id="hudGoldVal" class="clock-gold-val mono">20</span>
+        <span id="hudPowerPill" class="clock-power-pill hidden" title="灵能电网：发电/耗电">⚡0/0</span>
+      </div>
+      <div class="clock-row-tools">
+        <div class="clock-speed-group">
+          <button class="speed-btn" data-speed="0" title="暂停 (Space)">⏸</button>
+          <button class="speed-btn active" data-speed="1" title="1倍速">1×</button>
+          <button class="speed-btn" data-speed="2" title="2倍速">2×</button>
+        </div>
+        <div class="clock-util-group">
+          <button id="btnToggleMinimap" class="clock-icon-btn" title="展开/收起迷你舆图">🗺</button>
+          <button id="btnToggleLog" class="clock-icon-btn" title="展开/收起宗门纪事">📜</button>
+          <button id="btnOpenScrollTop" class="clock-icon-btn" title="打开宗门百宝卷轴 [E]">☰</button>
+          <button id="btnAudioToggle" class="clock-icon-btn" title="开关音效与古筝配乐">🔊</button>
+          <button id="btnSaveQuick" class="clock-icon-btn" title="快速存档">💾</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 可折叠小地图抽屉（默认收起 hidden！） -->
+    <div id="minimapDrawer" class="clock-drawer hidden">
+      <canvas id="minimapCanvas" width="168" height="168"></canvas>
+      <div class="minimap-footer">
+        <span id="hudCoords" class="mono">X:50 Y:50</span>
+        <div class="minimap-footer-btns">
+          <button id="btnRecallHome" class="btn-mini btn-gold" title="缩地成寸：瞬间返回宗门广场">🏠 回宗</button>
+          <button id="btnSwitchLayer" class="btn-mini hidden">⛏️ 矿洞</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 可折叠宗门纪事抽屉（默认收起 hidden！） -->
+    <div id="logDrawer" class="clock-drawer log-drawer hidden">
+      <div class="drawer-head">
+        <span>📰 宗门纪事</span>
+        <button id="btnAskOracleQuick" class="btn-mini btn-cyan hidden" title="咨询天道灵智">✨ 天机</button>
+      </div>
+      <div id="eventLogList" class="event-log-list"></div>
+    </div>
+  </div>
+
+  <!-- 右下角：纤细竖排像素状态管（占屏 < 2%） -->
+  <div id="vitalBars" class="vbars-dock hidden">
+    <button id="btnBreakthrough" class="vbars-break-pill hidden" title="修为圆满，点击渡劫突破！">⚡ 突破</button>
+    <button id="hudRealmBadge" class="vbars-realm-pill hidden" title="点击打开【修为大道树】查看境界与道果">炼气一层</button>
+    <div class="vbars-frame">
+      <div id="tubeHp" class="vtube" title="气血">
+        <div class="vtube-track"><div id="barHp" class="vtube-fill fill-hp"></div></div>
+        <span class="vtube-icon">❤️</span>
+      </div>
+      <div id="tubeHunger" class="vtube" title="饱食">
+        <div class="vtube-track"><div id="barHunger" class="vtube-fill fill-hunger"></div></div>
+        <span class="vtube-icon">🍚</span>
+      </div>
+      <div id="tubeSanity" class="vtube" title="道心">
+        <div class="vtube-track"><div id="barSanity" class="vtube-fill fill-sanity"></div></div>
+        <span class="vtube-icon">☯</span>
+      </div>
+      <div id="tubeQi" class="vtube hidden" title="灵气">
+        <div class="vtube-track"><div id="barQi" class="vtube-fill fill-qi"></div></div>
+        <span class="vtube-icon">✨</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部居中：10格行囊同步快捷工具栏 + 1枚卷轴入口钮 -->
+  <footer id="bottomHud" class="hidden">
+    <div id="interactionPrompt" class="interaction-prompt hidden"></div>
+    <div id="contextHintBar" class="context-hint hidden"></div>
+    <div class="bottom-toolbar-wrap">
+      <div class="hotbar" id="hotbarSlots">
+        <!-- 1-0 槽位与背包第一行实时同步 -->
+      </div>
+      <button id="btnOpenScroll" class="scroll-entry-btn" title="打开宗门百宝卷轴（背包 / 制作 / 营造 / 灵市 / 军团 / 演化树 / 星图）[E]">
+        <span class="scroll-entry-icon">☰</span>
+        <kbd>E</kbd>
+      </button>
+    </div>
+  </footer>
+
+  <!-- 统一宗门百宝卷轴弹窗（顶部木质文件夹标签 + 内容区） -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="scroll-shell">
+      <nav id="scrollFolderTabs" class="scroll-folder-tabs">
+        <button class="folder-tab" data-modal="inventory" title="随身背包与宗门仓库 [E]">🎒 背包</button>
+        <button class="folder-tab" data-modal="craft" title="炼丹锻造与装备 [I]">⚒️ 制作</button>
+        <button class="folder-tab" data-modal="build" title="营造天工与灵枢产线 [B]">🏗️ 营造</button>
+        <button class="folder-tab" data-modal="market" title="青云灵市与节气商路 [V]">💰 灵市</button>
+        <button class="folder-tab" data-modal="colony" title="宗门军团、门人与山海灵兽 [P]">👥 军团与门人</button>
+        <button class="folder-tab" data-modal="tech" title="科技、文明与修为三大演化树 [K]">🏛️ 演化三大树</button>
+        <button class="folder-tab" data-modal="worldmap" title="九州舆图与诸天星海征伐 [M]">🌌 诸天星图</button>
+        <button class="folder-tab" data-modal="oracle" title="天道灵智与本地GPT设置 [G]">🧠 天道与设置</button>
+      </nav>
+      <div id="modalWindow" class="modal-window">
+        <div class="modal-header">
+          <h2 id="modalTitle">宗门百宝卷轴</h2>
+          <div id="modalTabs" class="modal-tabs"></div>
+          <div class="modal-header-right">
+            <button id="btnModalCodex" class="modal-codex-btn" title="查阅《万象录》玩法与快捷键 [H]">📖 万象录</button>
+            <button id="btnCloseModal" class="modal-close" title="关闭 [Esc]">✕</button>
+          </div>
+        </div>
+        <div id="modalBody" class="modal-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 天道奇遇叙事抉择弹窗 -->
+  <div id="eventModalBackdrop" class="modal-backdrop hidden">
+    <div class="event-modal">
+      <div class="event-modal-badge" id="evBadge">天道事件</div>
+      <h2 id="evTitle">事件标题</h2>
+      <p id="evDesc">事件描述</p>
+      <div id="evChoices" class="event-choices"></div>
+    </div>
+  </div>
+
+  <!-- 钓鱼小游戏弹窗 -->
+  <div id="fishingWidget" class="fishing-widget hidden">
+    <div class="fishing-title">🎣 灵泉垂钓 — 当浮标进入金色区时按 空格 / 点击收杆！</div>
+    <div class="fishing-bar">
+      <div id="fishZone" class="fishing-zone"></div>
+      <div id="fishCursor" class="fishing-cursor"></div>
+    </div>
+    <button id="btnReelFish" class="btn-primary btn-sm">收杆！[Space]</button>
+  </div>
+
+  <!-- 章节解锁 / 自由沙盒庆贺横幅 -->
+  <div id="unlockBanner" class="unlock-banner hidden"></div>
+
+  <!-- 浮动提示 Toast -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- ES Module 入口 -->
+  <script type="module" src="js/game.js?v=230"></script>
+  <script type="module" src="js/devconsole.js?v=230"></script>
+  <script type="module" src="js/achievements.js?v=230"></script>
+  <script type="module" src="js/feedback.js?v=230"></script>
+</body>
+</html>

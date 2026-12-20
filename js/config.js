@@ -1,0 +1,668 @@
+// 灵枢纪元：万象宗门 — 核心配置数据表 (灵脉耕植 · 旧世遗珍 · 天工灵网 · 山海契约 · 诸天飞升)
+
+export const TILE_SIZE = 32; // 像素渲染放大倍率为 2x (16x16 逻辑像素绘制为 32x32 屏幕像素)
+export const MAP_W = 88;
+export const MAP_H = 88;
+
+export const SEASONS = [
+  { id: 'spring', name: '春·清明', icon: '🌱', tempBase: 19, cropMult: 1.25, tint: 'rgba(120,220,160,0.04)' },
+  { id: 'summer', name: '夏·芒种', icon: '☀️', tempBase: 32, cropMult: 1.35, tint: 'rgba(255,180,70,0.06)' },
+  { id: 'autumn', name: '秋·白露', icon: '🍁', tempBase: 15, cropMult: 1.0,  tint: 'rgba(220,130,60,0.06)' },
+  { id: 'winter', name: '冬·大雪', icon: '❄️', tempBase: -4, cropMult: 0.45, tint: 'rgba(130,190,255,0.10)' },
+];
+
+export const WEATHERS = [
+  { id: 'clear', name: '晴朗', rain: 0, snow: 0, tempDelta: 2, solarMult: 1.0 },
+  { id: 'rain',  name: '灵雨', rain: 1, snow: 0, tempDelta: -3, solarMult: 0.65 },
+  { id: 'fog',   name: '幽雾', rain: 0, snow: 0, tempDelta: -2, solarMult: 0.75 },
+  { id: 'snow',  name: '瑞雪', rain: 0, snow: 1, tempDelta: -8, solarMult: 0.55 },
+  { id: 'blood', name: '血月魔雾', rain: 0, snow: 0, tempDelta: -5, solarMult: 0.5 },
+];
+
+export const BIOMES = {
+  bamboo:   { id: 'bamboo',   name: '灵竹青原', color: '#4d7c55' },
+  ruins:    { id: 'ruins',    name: '现代废墟街区', color: '#5f6772' },
+  mountain: { id: 'mountain', name: '赤炎玄铁山', color: '#7a5d4f' },
+  cursed:   { id: 'cursed',   name: '幽冥尸骨荒原', color: '#473e57' },
+  tundra:   { id: 'tundra',   name: '昆仑寒晶雪原', color: '#8ca9bd' },
+  cavern:   { id: 'cavern',   name: '地脉幽邃矿洞', color: '#2b2a3c' },
+};
+
+export const ITEMS = {
+  credits:         { name: '灵石币', icon: '🪙', cat: 'currency', price: 1, desc: '九州通用商贸货币，用于青云灵市采购、招募门人与外交赠礼。' },
+  science:         { name: '悟道科研', icon: '📘', cat: 'currency', price: 0, desc: '天工书院与废墟解析所得道悟，用于解锁科技树与晋升纪元。' },
+  wood:            { name: '灵木', icon: '🪵', cat: 'mat', price: 4, desc: '伐灵竹与古松所得，用于建造篝火、弟子居、城防箭塔与基础工具。' },
+  stone:           { name: '青石', icon: '🪨', cat: 'mat', price: 5, desc: '采掘山石所得，用于修筑青砖阵法墙、熔炉、书院与矿井入口。' },
+  coal:            { name: '灵炭', icon: '⚫', cat: 'mat', price: 7, minUnlock: 'build', desc: '高能燃料，用于冶炼玄铁/赤铜矿与压制灵能弹药。' },
+  iron_ore:        { name: '玄铁原矿', icon: '⛏️', cat: 'ore', price: 8, minUnlock: 'build', desc: '未冶炼的粗铁矿，可送入熔炉或合成台锻打为【精铁锭】。' },
+  iron:            { name: '精铁锭', icon: '🔩', cat: 'mat', price: 16, minUnlock: 'build', desc: '核心工业建材，用于建造传送带、钻机、炮塔与锻造玄铁武器。' },
+  copper_ore:      { name: '赤铜原矿', icon: '🟠', cat: 'ore', price: 8, minUnlock: 'build', desc: '蕴含导电灵性的原矿，冶炼后可得【赤铜线】。' },
+  copper:          { name: '赤铜线', icon: '🧵', cat: 'mat', price: 16, minUnlock: 'build', desc: '导电灵线，用于建造发电桩、光伏八卦阵、刻蚀芯片与制弹。' },
+  spirit_ore:      { name: '原灵矿', icon: '💠', cat: 'ore', price: 14, minUnlock: 'build', desc: '富含天地灵气的矿晶，提纯后可得【纯化灵石】。' },
+  spirit_stone:    { name: '纯化灵石', icon: '💎', cat: 'mat', price: 28, minUnlock: 'build', desc: '修仙与天工通用能源，用于炼丹、建奇观、造灵灯与锻造神兵。' },
+  scrap:           { name: '现代废料', icon: '⚙️', cat: 'mat', price: 12, minUnlock: 'colony', desc: '搜刮旧世废墟所得精密零件，用于刻蚀符篆芯片、造枪械与装配机。' },
+  chip:            { name: '符篆芯片', icon: '🖥️', cat: 'tech', price: 48, minUnlock: 'tech', desc: '微电子与阵法融合核心，用于九霄雷电塔、光伏阵、灵能步枪与奇观。' },
+  battery:         { name: '聚灵电池', icon: '🔋', cat: 'tech', price: 36, minUnlock: 'tech', desc: '高密度储能单元，用于组装天工机甲核、修理包与八卦无人机。' },
+  ammo:            { name: '灵能弹药', icon: '🔫', cat: 'combat', price: 6, minUnlock: 'colony', desc: '符篆左轮枪与灵能突击步枪的通用弹药，可用装配机量产。' },
+  war_gear:        { name: '制式玄铁军备', icon: '🛡️', cat: 'combat', price: 32, minUnlock: 'build', desc: '工坊与装配机量产的制式甲胄兵器，用于武装剑修先锋与火枪营。' },
+  siege_kit:       { name: '破城火炮套件', icon: '💣', cat: 'combat', price: 65, minUnlock: 'tech', desc: '天工产线制造的破城撞锤与火药模块，用于组装专拆城门兵营的破城冲车。' },
+  mech_core:       { name: '天工机甲核', icon: '⚛️', cat: 'tech', price: 160, minUnlock: 'tech', desc: '巅峰动力核心，用于锻造机甲麒麟、赛博仙尊机甲、核聚变炉与飞升星门。' },
+
+  seed_rice:       { name: '灵稻种子', icon: '🌾', cat: 'seed', crop: 'rice', price: 8, desc: '宜春夏秋播种（约34秒熟），收获2~4份灵稻，用于果腹、烹膳与喂九色灵鹿。' },
+  seed_lingzhi:    { name: '九叶芝种', icon: '🍄', cat: 'seed', crop: 'lingzhi', price: 16, desc: '宜春秋播种（约48秒熟），收获九叶灵芝，用于炼聚气丹、绷带与喂青鸾。' },
+  seed_cyberwheat: { name: '光伏灵麦种', icon: '⚡', cat: 'seed', crop: 'cyberwheat', price: 24, minUnlock: 'tech', desc: '四季皆宜（约42秒熟），收获光伏灵麦，可冲泡赛博泡面或经产线炼电池。' },
+  seed_icelotus:   { name: '寒冰莲种', icon: '🪷', cat: 'seed', crop: 'icelotus', price: 32, minUnlock: 'tech', desc: '宜秋冬春播种（约52秒熟），收获高价寒冰莲，用于筑基灵丹、抗生素与灵酿。' },
+  seed_bloodginseng:{ name: '血参种子', icon: '🩸', cat: 'seed', crop: 'bloodginseng', price: 40, minUnlock: 'tech', desc: '宜夏秋播种（约64秒熟），收获极品赤血灵参，炼筑基丹/九转金丹与召魔符必备。' },
+  seed_peach:      { name: '蟠桃仙种', icon: '🍑', cat: 'seed', crop: 'peach_fruit', price: 56, minUnlock: 'build', desc: '宜春夏播种（约68秒熟），收获珍稀【仙桃果】，大补气血道心并可酿蟠桃延寿露！' },
+  seed_starflower: { name: '星辰花种', icon: '🌸', cat: 'seed', crop: 'star_flower', price: 72, minUnlock: 'tech', desc: '宜夏秋冬播种（约74秒熟），收获【星辰灵花】，可泡星辉悟道茶大幅增进修为！' },
+  seed_quantumshroom:{ name: '量子菌孢', icon: '🍄', cat: 'seed', crop: 'quantum_shroom', price: 88, minUnlock: 'tech', desc: '四季皆宜（约62秒熟），收获高能【量子灵菌】，用于烹量子灵菌羹、造离子护盾核与虚空结晶！' },
+
+  rice:            { name: '灵稻', icon: '🍚', cat: 'crop', price: 22, hunger: 22, sanity: 4, desc: '基础灵粮，可直接食用回饱食，也是烹制仙膳、清心茶与驯服灵鹿/蛮牛的口粮。' },
+  lingzhi:         { name: '九叶灵芝', icon: '🍄', cat: 'crop', price: 44, hp: 18, cult: 24, desc: '灵山珍药，服用回血增修为；可炼聚气丹、绷带、抗生素，或喂食青鸾灵鹤。' },
+  cyberwheat:      { name: '光伏灵麦', icon: '✨', cat: 'crop', price: 58, hunger: 32, qi: 30, desc: '高产灵能作物，食用回饱食与灵气，高价出售或用于制泡面、冰美式与聚灵电池。' },
+  icelotus:        { name: '寒冰莲', icon: '🪷', cat: 'crop', price: 78, sanity: 35, cult: 40, desc: '太阴灵植，大幅稳固道心并增进修为，高阶炼丹与调配抗生素的核心药引。' },
+  bloodginseng:    { name: '赤血灵参', icon: '🌺', cat: 'crop', price: 110, hp: 50, cult: 75, desc: '稀世血药，直接服用暴涨气血与修为，亦是炼制筑基灵丹与九转金丹的主药。' },
+  peach_fruit:     { name: '仙桃果', icon: '🍑', cat: 'crop', price: 135, hp: 65, hunger: 36, sanity: 30, cult: 80, desc: '千年灵桃灵根所育仙果，直接食用大幅回血增修为，更是酿制【蟠桃延寿露】与仙桃糕主材！' },
+  star_flower:     { name: '星辰灵花', icon: '🌸', cat: 'crop', price: 175, qi: 110, sanity: 48, cult: 120, desc: '汲取星辉绽放的高阶灵花，可烹制【星辉悟道茶】暴涨修为，也是极佳门人赠礼！' },
+  quantum_shroom:  { name: '量子灵菌', icon: '🍄', cat: 'crop', price: 210, qi: 145, hp: 45, cult: 150, desc: '微电子与灵脉交汇处繁衍的荧光奇菌，用于炖量子仙羹、炼离子护盾核与虚空结晶！' },
+
+  alloy_plate:     { name: '星辰合金板', icon: '🪙', cat: 'tech', price: 82, minUnlock: 'tech', desc: '玄铁与赤铜经灵脉锻压的航天装甲板，建造无人机港、自动灵阵门与戴森聚灵环必备！' },
+  dragon_scale:    { name: '玄晶龙鳞', icon: '🐉', cat: 'mat', price: 240, minUnlock: 'tech', desc: '地脉玄晶古龙王掉落的稀世护鳞，可炼制逆天【玄晶化龙丹】与星际巨构！' },
+  void_crystal:    { name: '虚空结晶', icon: '🔮', cat: 'tech', price: 280, minUnlock: 'tech', desc: '上古地宫金箱与诸天战场凝聚的高维晶石，建造【降维律令炮】与萃取虚空灵液核心！' },
+  shield_core:     { name: '离子护盾核', icon: '🛡️', cat: 'tech', price: 195, hp: 180, qi: 180, sanity: 40, cureBleed: true, cureInfect: true, minUnlock: 'tech', desc: '高能灵能护盾核心，急用可瞬间大幅回血回蓝并清除异常状态，亦为高端天工组件！' },
+
+  ration:          { name: '末世罐头', icon: '🥫', cat: 'food', price: 15, hunger: 36, hp: 6, desc: '旧世便利店封存口粮，即开即食大幅回饱食，也可与光伏灵麦冲泡赛博泡面。' },
+  meat:            { name: '异兽鲜肉', icon: '🥩', cat: 'food', price: 18, hunger: 30, hp: 8, desc: '鲜美兽肉，可与灵稻烹制【灵米仙膳】，也是驯服【雷霆白虎】的偏好食物。' },
+  fish:            { name: '灵泉锦鲤', icon: '🐟', cat: 'food', price: 32, hunger: 28, sanity: 15, cult: 15, desc: '灵泉河垂钓所得，食之稳道心增修为；可蒸锦鲤宴或喂食驯服【玄武岩龟】。' },
+  spirit_meal:     { name: '灵米仙膳', icon: '🍜', cat: 'food', price: 42, hunger: 65, hp: 25, sanity: 22, qi: 30, desc: '宗门招牌大餐！一次大幅回复饱食、气血、道心与灵气，门人也爱吃。' },
+  spirit_jerky:    { name: '秘制灵炭肉干', icon: '🥓', cat: 'food', price: 46, hunger: 55, hp: 35, qi: 25, desc: '异兽鲜肉经灵炭低温秘熏而成，行军攻城与地宫探险最耐放的高能干粮！' },
+  star_cake:       { name: '仙桃桂花糕', icon: '🥮', cat: 'food', price: 96, hunger: 68, hp: 55, sanity: 60, cult: 75, desc: '仙桃果配灵稻精制的国风宫廷点心，饱腹护心，亦是赠予门人快速升好感的雅礼！' },
+  quantum_stew:    { name: '量子灵菌仙羹', icon: '🍲', cat: 'food', price: 165, hunger: 95, hp: 120, qi: 160, sanity: 65, cult: 140, minUnlock: 'tech', desc: '量子灵菌与灵泉锦鲤慢火炖制的宗门国宴，全属性巨幅回复，门人最爱的顶级佳肴！' },
+  cyber_noodles:   { name: '赛博灵能泡面', icon: '🥡', cat: 'food', price: 48, hunger: 58, hp: 18, sanity: 32, qi: 45, desc: '通宵修炼与巡夜必备快餐，高额恢复饱食、道心与灵气。' },
+  spirit_wine:     { name: '青云百花灵酿', icon: '🍶', cat: 'food', price: 72, hunger: 24, sanity: 75, qi: 80, cult: 55, desc: '古法灵酿，饮后瞬间安抚心魔、暴涨灵气并精进修为，市价不菲。' },
+  iced_americano_qi:{ name: '续命灵能冰美式', icon: '🧋', cat: 'food', price: 36, hunger: 18, sanity: 48, qi: 60, desc: '灵植萃取提神饮品，瞬间回蓝稳道心，夜战与赶工神器。' },
+  bandage:         { name: '战术绷带', icon: '🩹', cat: 'med', price: 18, hp: 35, cureBleed: true, desc: '战地止血急救包，立即回复 35 气血并清除【流血】负面状态。' },
+  antibiotic:      { name: '清毒抗生素', icon: '💊', cat: 'med', price: 45, hp: 25, cureInfect: true, minUnlock: 'colony', desc: '古今融合解毒剂，立即根治魔尸抓咬造成的【尸毒感染】并回血。' },
+  mech_repair_kit: { name: '机甲修理包', icon: '🧰', cat: 'med', price: 115, hp: 165, qi: 65, cureBleed: true, cureInfect: true, minUnlock: 'tech', desc: '纳米急救+灵能修复，瞬间大额回血回蓝并同步清除流血与尸毒！' },
+  pill_qi:         { name: '聚气丹', icon: '🟣', cat: 'pill', price: 55, qi: 70, cult: 65, minUnlock: 'build', desc: '入门修仙丹药，服用立刻 +65 修为与 +70 灵气，助你快速渡劫突破。' },
+  pill_foundation: { name: '筑基灵丹', icon: '🟡', cat: 'pill', price: 150, hp: 80, qi: 100, cult: 180, minUnlock: 'tech', desc: '高阶破境神丹，服用暴涨 +180 修为并大幅回复气血与灵气。' },
+  pill_nine_turn:  { name: '九转金丹', icon: '🌟', cat: 'pill', price: 380, hp: 220, qi: 260, sanity: 85, cult: 440, cureBleed: true, cureInfect: true, minUnlock: 'tech', desc: '传说级无上仙丹！暴增 +440 修为并全状态极速回满、百毒不侵。' },
+  peach_elixir:    { name: '蟠桃延寿露', icon: '🍶', cat: 'pill', price: 290, hp: 260, hunger: 60, sanity: 90, qi: 220, cult: 320, cureBleed: true, cureInfect: true, minUnlock: 'tech', desc: '千年仙桃精粹配九叶灵芝酿就的仙露，饮后修为暴涨 +320 并根治百伤！' },
+  star_tea:        { name: '星辉悟道茶', icon: '🍵', cat: 'pill', price: 220, qi: 240, sanity: 100, cult: 260, hunger: 20, minUnlock: 'tech', desc: '星辰灵花与寒冰莲烹制的悟道仙茶，瞬回 240 灵气、道心全满并增 +260 修为！' },
+  dragon_pill:     { name: '玄晶化龙丹', icon: '🟠', cat: 'pill', price: 520, hp: 380, qi: 420, sanity: 100, cult: 680, cureBleed: true, cureInfect: true, minUnlock: 'tech', desc: '以玄晶龙鳞炼就的逆天古丹！服用狂增 +680 修为并瞬间重塑巅峰体魄！' },
+  void_tonic:      { name: '星海虚空灵液', icon: '🧪', cat: 'pill', price: 440, hp: 240, qi: 650, sanity: 100, cult: 520, minUnlock: 'tech', desc: '虚空结晶与量子灵菌萃取的高能灵液，一口狂回 650 灵气并暴增 +520 修为！' },
+  jade_incense:    { name: '凝神檀香', icon: '🕯️', cat: 'pill', price: 62, sanity: 85, qi: 65, cult: 45, desc: '灵木配灵芝精制的宗门熏香，大幅稳固道心并增进修为，亦适合赠予门人！' },
+  pill_sanity:     { name: '安神清心茶', icon: '🍵', cat: 'pill', price: 30, sanity: 60, hunger: 10, desc: '清香灵茶，瞬间回复 +60 道心，黑夜与矿洞抗影魔心魔必备。' },
+  tranq_dart:      { name: '镇魂麻醉镖', icon: '🎯', cat: 'tool', price: 24, minUnlock: 'colony', desc: '手持 [7] 远射野生山海灵兽可安全积累驯服度，轻松收服猛兽坐骑！' },
+  boss_talisman:   { name: '血煞召魔符', icon: '🧧', cat: 'boss', price: 120, minUnlock: 'tech', desc: '在背包中使用可立即在附近召唤上古强敌【青铜古煞王】，击杀爆稀有灵石与道果点！' },
+  scroll_fireball:   { name: '烈焰火球诀', icon: '🔥', cat: 'scroll', price: 95,  qiCost: 28,  reqRealm: 0, cd: 1.4, minUnlock: 'craft', desc: '可重复施放的修仙功法卷轴：耗 28 灵气轰出爆燃范围火球（58伤+灼烧），放入快捷栏左键施法！' },
+  scroll_sword_rain: { name: '青冥剑雨诀', icon: '🗡️', cat: 'scroll', price: 165, qiCost: 60,  reqRealm: 1, cd: 2.2, minUnlock: 'build', desc: '炼气初期可御：耗 60 灵气挥洒 8 道穿透青冥剑雨（42×8伤），清潮神技！' },
+  scroll_heal_array: { name: '回春太极阵', icon: '💚', cat: 'scroll', price: 210, qiCost: 75,  reqRealm: 2, cd: 4.5, minUnlock: 'colony', desc: '炼气圆满可御：耗 75 灵气展开回春太极阵，群体回复全员气血道心并止血！' },
+  scroll_lightning:  { name: '九霄神雷诀', icon: '⚡', cat: 'scroll', price: 320, qiCost: 115, reqRealm: 3, cd: 3.0, minUnlock: 'tech', desc: '筑基期可御：耗 115 灵气召 5 道九霄连锁神雷（110×5伤），轰杀强敌与敌方箭塔！' },
+  scroll_meteor:     { name: '天外陨星大阵', icon: '☄️', cat: 'scroll', price: 480, qiCost: 220, reqRealm: 4, cd: 5.5, minUnlock: 'tech', desc: '金丹期可御：耗 220 灵气召唤天外巨型陨星（240大范围伤），专砸封闭城门与镇界妖王！' },
+  scroll_star_domain:{ name: '诛仙破界剑域', icon: '🌌', cat: 'scroll', price: 720, qiCost: 380, reqRealm: 5, cd: 7.5, minUnlock: 'tech', desc: '元婴期可御：耗 380 灵气展开 16 道全屏破界剑阵（180×16伤），横扫诸天战场！' },
+};
+
+// 修仙功法卷轴表（装备至快捷栏后可消耗灵气重复施放，绝不消耗卷轴本体）
+export const SKILL_SCROLLS = {
+  scroll_fireball: {
+    id: 'scroll_fireball', name: '烈焰火球诀', icon: '🔥', reqRealm: 0, qiCost: 28, cd: 1.4,
+    dmg: 58, splash: 64, color: '#f97316',
+    desc: '消耗 28 灵气轰出爆燃火球，造成 58 点范围烈焰伤害并灼烧敌人。',
+  },
+  scroll_sword_rain: {
+    id: 'scroll_sword_rain', name: '青冥剑雨诀', icon: '🗡️', reqRealm: 1, qiCost: 60, cd: 2.2,
+    dmg: 42, count: 8, color: '#38f9d7',
+    desc: '消耗 60 灵气释放 8 道穿透青冥剑雨，每道造成 42 点剑气伤害。',
+  },
+  scroll_heal_array: {
+    id: 'scroll_heal_array', name: '回春太极阵', icon: '💚', reqRealm: 2, qiCost: 75, cd: 4.5,
+    heal: 85, sanity: 35, radius: 180, color: '#69db7c',
+    desc: '消耗 75 灵气展开太极回春大阵，群体回复气血道心并立即止血。',
+  },
+  scroll_lightning: {
+    id: 'scroll_lightning', name: '九霄神雷诀', icon: '⚡', reqRealm: 3, qiCost: 115, cd: 3.0,
+    dmg: 110, count: 5, siegeMult: 2.0, color: '#38bdf8',
+    desc: '消耗 115 灵气引落 5 道连锁天雷轰击敌寇与城防箭塔（110×5伤）。',
+  },
+  scroll_meteor: {
+    id: 'scroll_meteor', name: '天外陨星大阵', icon: '☄️', reqRealm: 4, qiCost: 220, cd: 5.5,
+    dmg: 240, splash: 110, siegeMult: 3.0, color: '#fb7185',
+    desc: '消耗 220 灵气坠落巨型天外陨星，240 大范围伤害并对城门与Boss具毁灭打击！',
+  },
+  scroll_star_domain: {
+    id: 'scroll_star_domain', name: '诛仙破界剑域', icon: '🌌', reqRealm: 5, qiCost: 380, cd: 7.5,
+    dmg: 180, count: 16, siegeMult: 2.5, color: '#c084fc',
+    desc: '消耗 380 灵气开启 16 道全屏破界剑域（180×16伤），一念破万阵！',
+  },
+};
+
+export const CROPS = {
+  rice:         { id: 'rice',         name: '灵稻',     growTime: 34, yieldItem: 'rice',         yieldMin: 2, yieldMax: 4, seasons: ['spring','summer','autumn'], color: '#d8c254' },
+  lingzhi:      { id: 'lingzhi',      name: '九叶灵芝', growTime: 48, yieldItem: 'lingzhi',      yieldMin: 2, yieldMax: 3, seasons: ['spring','autumn'], color: '#d9534f' },
+  cyberwheat:   { id: 'cyberwheat',   name: '光伏灵麦', growTime: 42, yieldItem: 'cyberwheat',   yieldMin: 2, yieldMax: 4, seasons: ['spring','summer','autumn','winter'], color: '#38f9d7' },
+  icelotus:      { id: 'icelotus',      name: '寒冰莲',   growTime: 52, yieldItem: 'icelotus',       yieldMin: 1, yieldMax: 3, seasons: ['autumn','winter','spring'], color: '#7ad7f0' },
+  bloodginseng:  { id: 'bloodginseng',  name: '赤血灵参', growTime: 64, yieldItem: 'bloodginseng',   yieldMin: 1, yieldMax: 3, seasons: ['summer','autumn'], color: '#ff4d6d' },
+  peach_fruit:   { id: 'peach_fruit',   name: '仙桃果',   growTime: 68, yieldItem: 'peach_fruit',    yieldMin: 2, yieldMax: 3, seasons: ['spring','summer'], color: '#fb7185' },
+  star_flower:   { id: 'star_flower',   name: '星辰灵花', growTime: 74, yieldItem: 'star_flower',    yieldMin: 1, yieldMax: 3, seasons: ['summer','autumn','winter'], color: '#c084fc' },
+  quantum_shroom:{ id: 'quantum_shroom',name: '量子灵菌', growTime: 62, yieldItem: 'quantum_shroom', yieldMin: 2, yieldMax: 3, seasons: ['spring','summer','autumn','winter'], color: '#38f9d7' },
+};
+
+// 装备阶梯 (玄铁锻造 · 现代军工 · 仙侠神兵)
+export const EQUIPMENT = {
+  weapons: {
+    wood_sword:    { id: 'wood_sword',    name: '桃木灵剑',     icon: '🗡️', type: 'melee',  dmg: 18, range: 64,  cd: 0.36, qiCost: 0,  cost: { wood: 10 }, desc: '入门桃木剑，斩妖除魔之始。' },
+    steel_sword:   { id: 'steel_sword',   name: '青钢玄铁剑',   icon: '⚔️', type: 'melee',  dmg: 34, range: 74,  cd: 0.32, qiCost: 0,  cost: { iron: 10, wood: 6 }, reqTech: 'metallurgy', desc: '玄铁锻造，附带剑气波。' },
+    flame_blade:   { id: 'flame_blade',   name: '赤炎斩煞剑',   icon: '🔥', type: 'melee',  dmg: 56, range: 86,  cd: 0.30, qiCost: 4,  cost: { iron: 18, spirit_stone: 10 }, reqTech: 'alchemy_array', desc: '烈焰附魔，对魔尸造成额外灼烧。' },
+    rune_pistol:   { id: 'rune_pistol',   name: '符篆左轮枪',   icon: '🔫', type: 'ranged', dmg: 28, range: 300, cd: 0.30, ammo: 1,   noise: 28, cost: { iron: 8, scrap: 6 }, reqTech: 'steam_runes', desc: '现代枪械铭刻符文，但枪声会吸引尸潮。' },
+    spirit_rifle:  { id: 'spirit_rifle',  name: '灵能突击步枪', icon: '⚡', type: 'ranged', dmg: 48, range: 380, cd: 0.16, ammo: 1,   noise: 38, cost: { iron: 16, copper: 10, chip: 4 }, reqTech: 'electric_qi', desc: '全自动脉冲步枪，火力压制魔尸与敌军。' },
+    flying_sword:  { id: 'flying_sword',  name: '青冥御剑阵',   icon: '🪽', type: 'magic',  dmg: 72, range: 360, cd: 0.28, qiCost: 7, noise: 6,  cost: { spirit_stone: 24, iron: 20, chip: 6 }, reqTech: 'cyber_xianxia', desc: '御剑破空，无声穿透多名敌人。' },
+    quantum_saber: { id: 'quantum_saber', name: '量子诛仙剑',   icon: '🌌', type: 'magic',  dmg: 125,range: 420, cd: 0.22, qiCost: 10,noise: 12, cost: { mech_core: 2, spirit_stone: 40, chip: 12 }, reqTech: 'star_ascension', desc: '赛博修仙终极神兵，一剑破星穹！' },
+    heavy_cannon:  { id: 'heavy_cannon',  name: '天工单兵破城炮', icon: '💣', type: 'ranged', dmg: 95,  range: 380, cd: 0.9,  ammo: 4,        noise: 55, splash: 68,  siegeMult: 3.0, reqTech: 'steam_runes',   cost: { siege_kit: 1, iron: 14, copper: 8 }, desc: '纯工业重火力单兵火炮（零灵气消耗），耗 4 弹药轰出范围爆破，破城 3 倍伤！' },
+    railgun:       { id: 'railgun',       name: '电磁轨道贯穿炮', icon: '⚡', type: 'ranged', dmg: 148, range: 480, cd: 0.75, batteryCost: 1, noise: 32, pierce: 6,   beam: true,     reqTech: 'electric_qi',   cost: { chip: 6, battery: 4, iron: 18 }, desc: '天工电磁轨道炮（零灵气消耗），耗 1 聚灵电池瞬发贯穿高能电磁束，连穿 6 敌！' },
+    orbital_beacon:{ id: 'orbital_beacon',name: '天基轨道离子信标',icon:'🛰️',type: 'ranged', dmg: 280, range: 500, cd: 2.6,  batteryCost: 2, noise: 48, splash: 110, siegeMult: 3.5, orbital: true, reqTech: 'cyber_xianxia', cost: { mech_core: 2, chip: 10, spirit_stone: 20 }, desc: '终极工业天基武器（零灵气消耗），耗 2 聚灵电池召唤苍穹离子光柱，3.5 倍毁城！' },
+  },
+  armors: {
+    cloth_robe:     { id: 'cloth_robe',     name: '粗布道袍',     icon: '👘', def: 4,  hpBonus: 20,  cost: { wood: 8 }, desc: '朴素宗门布袍，略有保暖。' },
+    tac_robe:       { id: 'tac_robe',       name: '战术防弹道服', icon: '🦺', def: 14, hpBonus: 65,  cost: { iron: 12, scrap: 10 }, reqTech: 'steam_runes', desc: '凯夫拉内衬搭配护身符篆，抗咬抗弹。' },
+    xuan_armor:     { id: 'xuan_armor',     name: '玄铁镇魔战甲', icon: '🛡️', def: 26, hpBonus: 130, cost: { iron: 24, spirit_stone: 14 }, reqTech: 'electric_qi', desc: '重装玄铁甲，气血浑厚。' },
+    cyber_immortal: { id: 'cyber_immortal', name: '赛博仙尊机甲', icon: '🤖', def: 48, hpBonus: 260, cost: { mech_core: 2, chip: 10, spirit_stone: 30 }, reqTech: 'cyber_xianxia', desc: '外骨骼与金丹护盾一体，刀枪不入。' },
+  },
+  relics: {
+    jade_pendant: { id: 'jade_pendant', name: '聚灵玉佩',     icon: '🟢', qiRegen: 3.5, cultMult: 1.35, cost: { spirit_stone: 8 }, desc: '灵气回复加快，修为获取+35%。' },
+    wind_wheels:  { id: 'wind_wheels',  name: '风火加速轮',   icon: '🔥', speedMult: 1.35, cost: { copper: 10, spirit_stone: 10 }, reqTech: 'steam_runes', desc: '移速大幅提升，踏风而行。' },
+    gas_mask:     { id: 'gas_mask',     name: '防尸毒面罩',   icon: '😷', infectResist: 0.9, sanityRegen: 1.5, cost: { scrap: 12, coal: 6 }, desc: '免疫90%尸毒感染，稳定道心。' },
+    drone_shield: { id: 'drone_shield', name: '八卦护盾机',   icon: '🛸', defBonus: 15, autoZap: true, cost: { chip: 8, battery: 6, spirit_stone: 16 }, reqTech: 'cyber_xianxia', desc: '浮空八卦无人机自动雷击近身敌寇！' },
+  }
+};
+
+// 合成配方 (古法冶炼 · 灵膳烹饪 · 丹鼎炼药 · 天工军工)
+export const RECIPES = [
+  { id: 'smelt_iron',    name: '锻打精铁锭',   cat: 'mat',    out: { iron: 2 },          in: { iron_ore: 2, coal: 1 }, desc: '将玄铁原矿冶炼为精铁锭。' },
+  { id: 'smelt_copper',  name: '拉制赤铜线',   cat: 'mat',    out: { copper: 2 },        in: { copper_ore: 2, coal: 1 }, desc: '将赤铜矿炼成导电赤铜线。' },
+  { id: 'refine_spirit', name: '提纯灵石',     cat: 'mat',    out: { spirit_stone: 2 },  in: { spirit_ore: 2 }, desc: '去除杂质，凝练高纯度灵石。' },
+  { id: 'craft_ammo',        name: '压制灵能弹药',     cat: 'combat', out: { ammo: 20 },             in: { iron: 2, copper: 2, coal: 1 }, desc: '一次制造20发符篆弹药。' },
+  { id: 'craft_war_gear',    name: '锻造制式玄铁军备', cat: 'combat', out: { war_gear: 1 },          in: { iron: 3, wood: 2 }, desc: '成批锻造制式甲胄与兵器，武装剑修先锋与火枪营必备。' },
+  { id: 'craft_siege_kit',   name: '组装破城火炮套件', cat: 'combat', out: { siege_kit: 1 },         in: { iron: 4, copper: 3, coal: 2 }, desc: '将精铁撞角与符篆火药封装成套，用于组装天工破城冲车。' },
+  { id: 'craft_tranq',       name: '制作镇魂麻醉镖',   cat: 'combat', out: { tranq_dart: 4 },        in: { wood: 3, lingzhi: 1, iron: 1 }, desc: '用于安全击晕并驯服山海灵兽。' },
+  { id: 'craft_chip',    name: '刻蚀符篆芯片', cat: 'tech',   out: { chip: 2 },          in: { copper: 4, spirit_stone: 2, scrap: 2 }, reqTech: 'electric_qi', desc: '现代微电子与古老阵法结合。' },
+  { id: 'craft_battery', name: '封装聚灵电池', cat: 'tech',   out: { battery: 2 },       in: { copper: 2, spirit_stone: 3, iron: 2 }, reqTech: 'electric_qi', desc: '高密度灵能储能单元。' },
+  { id: 'craft_mechcore',name: '组装天工机甲核',cat:'tech',   out: { mech_core: 1 },     in: { chip: 6, battery: 4, spirit_stone: 12, iron: 10 }, reqTech: 'cyber_xianxia', desc: '驱动赛博仙甲与机甲麒麟的核心。' },
+  { id: 'cook_meal',         name: '烹制灵米仙膳',     cat: 'food',   out: { spirit_meal: 2 },       in: { rice: 2, meat: 1 }, desc: '大幅恢复饱食、气血、道心与灵气。' },
+  { id: 'cook_fish_feast',   name: '清蒸灵泉锦鲤宴',   cat: 'food',   out: { spirit_meal: 3 },       in: { fish: 2, rice: 1 }, desc: '以灵泉鲜鱼入膳，一次烹出3份灵米仙膳。' },
+  { id: 'cook_cyber_noodles',name: '冲泡赛博灵能泡面', cat: 'food',   out: { cyber_noodles: 2 },     in: { cyberwheat: 1, ration: 1, spirit_stone: 1 }, desc: '末世加班与通宵渡劫神物！饱腹又回灵气与道心。' },
+  { id: 'brew_qi_coffee',    name: '萃取续命灵能冰美式',cat:'food',   out: { iced_americano_qi: 2 }, in: { cyberwheat: 1, lingzhi: 1 }, desc: '现代打工魂与灵植融合，瞬间提神回蓝稳道心！' },
+  { id: 'brew_spirit_wine',  name: '酿造青云百花灵酿', cat: 'food',   out: { spirit_wine: 2 },       in: { rice: 2, lingzhi: 1, icelotus: 1 }, desc: '古法灵酿，饮之大幅恢复道心、灵气并精进修为。' },
+  { id: 'cook_tea',          name: '冲泡安神清心茶',   cat: 'food',   out: { pill_sanity: 2 },       in: { rice: 1, lingzhi: 1 }, desc: '黑夜抗心魔神器，恢复大量道心。' },
+  { id: 'craft_bandage',     name: '裁制战术绷带',     cat: 'med',    out: { bandage: 2 },           in: { wood: 2, lingzhi: 1 }, desc: '立刻止血并回复气血。' },
+  { id: 'craft_anti',        name: '调配清毒抗生素',   cat: 'med',    out: { antibiotic: 2 },        in: { lingzhi: 2, icelotus: 1, scrap: 1 }, desc: '根治尸毒感染的现代炼丹神药。' },
+  { id: 'craft_mech_repair', name: '组装机甲修理包',   cat: 'med',    out: { mech_repair_kit: 2 },   in: { iron: 3, scrap: 3, battery: 1, bandage: 1 }, reqTech: 'electric_qi', desc: '纳米焊封+灵能急救，巨额回血并清除流血与尸毒！' },
+  { id: 'brew_qi',           name: '炼制聚气丹',       cat: 'pill',   out: { pill_qi: 2 },           in: { lingzhi: 2, spirit_stone: 2 }, desc: '快速增进修为，回复灵气。' },
+  { id: 'brew_found',        name: '炼制筑基灵丹',     cat: 'pill',   out: { pill_foundation: 1 },   in: { bloodginseng: 1, icelotus: 1, spirit_stone: 6 }, reqTech: 'alchemy_array', desc: '突破高阶境界必备灵丹。' },
+  { id: 'brew_nine_turn',    name: '炼制九转金丹',     cat: 'pill',   out: { pill_nine_turn: 1 },    in: { bloodginseng: 2, icelotus: 2, spirit_stone: 10, pill_foundation: 1 }, reqTech: 'cyber_xianxia', desc: '传说级无上仙丹！暴增440修为并瞬间回满气血灵气！' },
+  { id: 'craft_boss_tal',        name: '绘制血煞召魔符',   cat: 'boss',   out: { boss_talisman: 1 },     in: { spirit_stone: 10, bloodginseng: 1, coal: 4 }, desc: '使用后在当前位置召唤【青铜古煞王】Boss！' },
+  { id: 'craft_scroll_fireball', name: '拓印·烈焰火球诀', cat: 'scroll', out: { scroll_fireball: 1 },   in: { wood: 4, coal: 3, spirit_stone: 2 }, desc: '拓印可重复施放的火系法诀卷轴，放入快捷栏消耗灵气施法。' },
+  { id: 'craft_scroll_sword_rain',name:'拓印·青冥剑雨诀', cat: 'scroll', out: { scroll_sword_rain: 1 }, in: { iron: 4, spirit_stone: 5, lingzhi: 2 }, desc: '拓印 8 道穿透剑雨卷轴（需炼气初期），群战清场极爽。' },
+  { id: 'craft_scroll_heal_array',name:'拓印·回春太极阵', cat: 'scroll', out: { scroll_heal_array: 1 }, in: { lingzhi: 4, icelotus: 2, spirit_stone: 6 }, reqTech: 'alchemy_array', desc: '拓印群体回血止血太极阵卷轴（需炼气圆满）。' },
+  { id: 'craft_scroll_lightning',name: '拓印·九霄神雷诀', cat: 'scroll', out: { scroll_lightning: 1 },  in: { copper: 8, spirit_stone: 10, chip: 2 }, reqTech: 'electric_qi', desc: '拓印 5 道连锁天雷卷轴（需筑基期），兼可轰毁敌方炮塔。' },
+  { id: 'craft_scroll_meteor',   name: '拓印·天外陨星大阵',cat:'scroll', out: { scroll_meteor: 1 },     in: { spirit_stone: 18, bloodginseng: 2, iron: 10 }, reqTech: 'electric_qi', desc: '拓印金丹期天外陨星卷轴，专砸封闭要塞城门与妖王！' },
+  { id: 'craft_scroll_star_domain',name:'拓印·诛仙破界剑域',cat:'scroll',out: { scroll_star_domain: 1 },in: { spirit_stone: 28, mech_core: 1, icelotus: 3 }, reqTech: 'cyber_xianxia', desc: '拓印元婴期终极全屏 16 道剑域卷轴，一念横扫诸天！' },
+  { id: 'craft_alloy_plate',       name: '压铸星辰合金板',   cat: 'tech',  out: { alloy_plate: 2 },       in: { iron: 4, copper: 3, spirit_stone: 2 }, reqTech: 'electric_qi', desc: '高温锻压航天级灵能装甲板，建无人机港与戴森环必备。' },
+  { id: 'craft_shield_core',       name: '组装离子护盾核',   cat: 'tech',  out: { shield_core: 1 },       in: { alloy_plate: 2, battery: 2, chip: 2, quantum_shroom: 1 }, reqTech: 'cyber_xianxia', desc: '打造高能护盾核心，既可急救全状态回满，亦为巅峰天工组件。' },
+  { id: 'craft_void_crystal',      name: '凝练虚空结晶',     cat: 'tech',  out: { void_crystal: 1 },      in: { spirit_stone: 8, quantum_shroom: 2, chip: 2 }, reqTech: 'cyber_xianxia', desc: '将灵石与量子灵菌压缩为高维晶石，构建降维律令炮必备。' },
+  { id: 'craft_war_gear_batch',    name: '合金批量军备线',   cat: 'combat',out: { war_gear: 3 },          in: { alloy_plate: 2, iron: 2 }, reqTech: 'electric_qi', desc: '以星辰合金批量压制 3 套精良制式军备，快速扩军！' },
+  { id: 'cook_spirit_jerky',       name: '熏制秘制灵炭肉干', cat: 'food',  out: { spirit_jerky: 3 },      in: { meat: 2, coal: 1 }, desc: '耐放高能行军干粮，一次产出 3 份，远征地宫必备。' },
+  { id: 'cook_star_cake',          name: '烘焙仙桃桂花糕',   cat: 'food',  out: { star_cake: 2 },         in: { peach_fruit: 1, rice: 2 }, desc: '香甜宫廷灵点，赠予门人可大幅提升亲密度！' },
+  { id: 'cook_quantum_stew',       name: '慢炖量子灵菌仙羹', cat: 'food',  out: { quantum_stew: 2 },      in: { quantum_shroom: 2, fish: 1, rice: 2 }, reqTech: 'electric_qi', desc: '宗门顶级国宴，回复极高饱食、气血、灵气与修为！' },
+  { id: 'craft_jade_incense',      name: '揉制凝神檀香',     cat: 'pill',  out: { jade_incense: 2 },      in: { wood: 4, lingzhi: 1, coal: 1 }, desc: '幽香稳心，大幅恢复道心并适合作为门人雅礼。' },
+  { id: 'brew_peach_elixir',       name: '酿制蟠桃延寿露',   cat: 'pill',  out: { peach_elixir: 1 },      in: { peach_fruit: 2, lingzhi: 2, spirit_stone: 4 }, reqTech: 'alchemy_array', desc: '仙桃灵芝精酿延寿灵露，+320 修为并根治百伤！' },
+  { id: 'brew_star_tea',           name: '烹制星辉悟道茶',   cat: 'pill',  out: { star_tea: 2 },          in: { star_flower: 2, icelotus: 1, spirit_stone: 3 }, reqTech: 'alchemy_array', desc: '星辉灵花烹茶，瞬回 240 灵气、道心全满并 +260 修为！' },
+  { id: 'brew_dragon_pill',        name: '炼制玄晶化龙丹',   cat: 'pill',  out: { dragon_pill: 1 },       in: { dragon_scale: 1, bloodginseng: 2, peach_fruit: 1, spirit_stone: 8 }, reqTech: 'cyber_xianxia', desc: '以地宫玄晶龙鳞炼就逆天古丹，狂增 +680 修为！' },
+  { id: 'brew_void_tonic',         name: '萃取星海虚空灵液', cat: 'pill',  out: { void_tonic: 1 },        in: { void_crystal: 1, quantum_shroom: 2, star_flower: 1 }, reqTech: 'cyber_xianxia', desc: '高维灵能灵液，一口暴回 650 灵气并 +520 修为！' },
+  { id: 'craft_seed_peach',        name: '育种·蟠桃仙种',   cat: 'seed',  out: { seed_peach: 3 },        in: { peach_fruit: 1, spirit_stone: 1 }, desc: '从仙桃果中提取灵核培育 3 颗蟠桃仙种。' },
+  { id: 'craft_seed_starflower',   name: '育种·星辰花种',   cat: 'seed',  out: { seed_starflower: 3 },   in: { star_flower: 1, spirit_stone: 2 }, desc: '留取星辰灵花灵籽，培育 3 份星辰花种。' },
+  { id: 'craft_seed_quantumshroom',name: '育种·量子菌孢',   cat: 'seed',  out: { seed_quantumshroom: 3 },in: { quantum_shroom: 1, battery: 1 }, desc: '灵能催发 3 份高能量子菌孢，实现无限扩种！' },
+];
+
+// 建造与天工自动化设施目录
+export const BUILDINGS = {
+  // === 生存与宗门建筑 ===
+  campfire: {
+    id: 'campfire', name: '聚灵篝火', cat: 'survival', icon: '🔥', solid: false, light: 230,
+    hp: 100, cost: { wood: 8, stone: 4 }, desc: '黑夜驱散影魔与心魔、提供温暖并缓慢回复气血。',
+  },
+  spirit_lamp: {
+    id: 'spirit_lamp', name: '霓虹聚灵灯', cat: 'survival', icon: '🏮', solid: false, light: 320, powerUse: 4,
+    hp: 120, cost: { iron: 4, spirit_stone: 2 }, reqTech: 'steam_runes', desc: '大范围明亮照明，接入电网后永不熄灭。',
+  },
+  bed_house: {
+    id: 'bed_house', name: '青瓦弟子居', cat: 'colony', icon: '🏠', solid: true, light: 90,
+    hp: 260, cost: { wood: 16, stone: 12 }, popCap: 3, desc: '提供3名门人居所，大幅提升殖民地心情与恢复。',
+  },
+  sect_palace: {
+    id: 'sect_palace', name: '太初宗门大殿', cat: 'colony', icon: '🏛️', solid: true, unique: true, light: 240,
+    hp: 900, popCap: 4, cost: { wood: 28, stone: 24, iron: 8 },
+    desc: '宗门核心主殿！亲手建成后靠近殿前宝座按 F 登座，即可开启【宗门统筹规划模式】，划定蓝图令门人自动施工！',
+  },
+  alchemy_stove: {
+    id: 'alchemy_stove', name: '太极炼丹灶', cat: 'colony', icon: '⚗️', solid: true, light: 110,
+    hp: 220, cost: { stone: 14, iron: 6, spirit_stone: 2 }, desc: '解锁高阶丹药加成，门人空闲时自动产出聚气丹。',
+  },
+  academy: {
+    id: 'academy', name: '天工悟道书院', cat: 'colony', icon: '📚', solid: true, light: 120, powerUse: 5,
+    hp: 280, cost: { wood: 20, stone: 16, spirit_stone: 4 }, scienceRate: 2.2, desc: '持续产出【悟道科研点】，门人入驻效率翻倍！',
+  },
+  sprinkler: {
+    id: 'sprinkler', name: '八卦自动灵泉', cat: 'farming', icon: '💧', solid: false,
+    hp: 140, cost: { iron: 6, copper: 4, spirit_stone: 2 }, reqTech: 'agriculture', desc: '自动浇灌周围 5×5 范围灵田；接入灵能电网后更可注入聚灵滋养，收获时反哺修为与灵气！',
+  },
+  mine_shaft: {
+    id: 'mine_shaft', name: '地脉矿井入口', cat: 'survival', icon: '🕳️', solid: false,
+    hp: 320, cost: { wood: 18, stone: 18, iron: 6 }, desc: '按 F 可潜入地下矿洞层开采稀有灵矿与探索古墓地宫！',
+  },
+  stone_floor: {
+    id: 'stone_floor', name: '青石神行砖', cat: 'survival', icon: '🟫', solid: false, speedMult: 1.22,
+    hp: 120, cost: { stone: 2 }, desc: '平整古风神行地砖，铺设于宗门通道后行走其上移动速度 +22%！',
+  },
+  tomb_chest: {
+    id: 'tomb_chest', name: '上古地宫金箱', cat: 'survival', icon: '🎁', solid: false, hostileOnly: true,
+    hp: 400, cost: {}, desc: '封印于地下古墓密室中的稀世宝箱，开启可获功法卷轴、玄晶龙鳞与虚空结晶！',
+  },
+  med_bed: {
+    id: 'med_bed', name: '灵疗玉床', cat: 'colony', icon: '🛏️', solid: false, light: 70,
+    hp: 200, cost: { wood: 10, stone: 8, lingzhi: 2, spirit_stone: 2 }, desc: '受伤或中尸毒的门人会自动卧床调息，气血回复速度提升 5 倍并清除尸毒！',
+  },
+  training_dummy: {
+    id: 'training_dummy', name: '玄铁演武桩', cat: 'colony', icon: '🥋', solid: true,
+    hp: 260, cost: { wood: 12, iron: 6 }, desc: '空闲战兵会自动前来演武切磋，持续积累经验提升实战等级与攻防！',
+  },
+  // === 城防与抗尸工事 ===
+  brick_wall: {
+    id: 'brick_wall', name: '青砖阵法墙', cat: 'defense', icon: '🧱', solid: true,
+    hp: 340, cost: { stone: 5 }, desc: '坚固城墙，阻挡魔尸与敌军冲锋。',
+  },
+  auto_door: {
+    id: 'auto_door', name: '自动灵阵门', cat: 'defense', icon: '🚪', solid: false, blocksHostileOnly: true,
+    hp: 360, cost: { iron: 6, spirit_stone: 2, stone: 4 }, desc: '认主灵阵城门：掌门、门人与灵兽自由穿行，魔尸与敌军将被牢牢阻挡！',
+  },
+  spike_trap: {
+    id: 'spike_trap', name: '八卦铁刺阵', cat: 'defense', icon: '✴️', solid: false,
+    hp: 160, cost: { wood: 4, iron: 3 }, desc: '踩踏的魔尸与敌军会持续受创并减速。',
+  },
+  arrow_turret: {
+    id: 'arrow_turret', name: '连弩符篆塔', cat: 'defense', icon: '🏹', solid: true, light: 90,
+    hp: 260, range: 240, dmg: 22, fireRate: 0.9, cost: { wood: 14, iron: 8, spirit_stone: 2 }, desc: '自动锁定并射杀来犯魔尸与妖兽。',
+  },
+  tesla_turret: {
+    id: 'tesla_turret', name: '九霄雷电炮塔', cat: 'defense', icon: '⚡', solid: true, light: 160, powerUse: 18,
+    hp: 380, range: 320, dmg: 52, fireRate: 0.75, cost: { iron: 16, copper: 12, chip: 4, spirit_stone: 6 }, reqTech: 'electric_qi', desc: '消耗电力释放连锁落雷，血月尸潮终结者！',
+  },
+  fortress_gate: {
+    id: 'fortress_gate', name: '朱漆包铁城门', cat: 'defense', icon: '🚪', solid: true,
+    hp: 520, hostileOnly: true, desc: '封闭要塞重门，必须击破方可入城。',
+  },
+  enemy_barracks: {
+    id: 'enemy_barracks', name: '敌方军营', cat: 'defense', icon: '⛺', solid: true,
+    hp: 380, hostileOnly: true, desc: '持续向战场派遣敌军增援，须优先摧毁！',
+  },
+  // === 天工自动化产线 ===
+  belt: {
+    id: 'belt', name: '符能传送带', cat: 'factory', icon: '➡️', solid: false, isBelt: true,
+    hp: 80, cost: { iron: 1, wood: 1 }, desc: '按 T 旋转方向！实体物品会在传送带上实时流动运输。',
+  },
+  splitter: {
+    id: 'splitter', name: '双向灵能分流器', cat: 'factory', icon: '🔀', solid: false, isMachine: true,
+    hp: 140, cost: { iron: 4, copper: 2, wood: 2 }, reqTech: 'steam_runes', desc: '按 T 调主方向！自动将送入的物资交替分流至左右与前方多条传送带产线！',
+  },
+  drone_hub: {
+    id: 'drone_hub', name: '灵能物流无人机港', cat: 'factory', icon: '🚁', solid: true, isMachine: true, powerUse: 22, light: 120,
+    hp: 320, cost: { alloy_plate: 3, chip: 4, battery: 3 }, reqTech: 'electric_qi', desc: '派出 2 架自主飞行翡翠物流无人机，自动将钻机、灵田、熔炉与装配机成品直送仓库！',
+  },
+  drill: {
+    id: 'drill', name: '自动灵脉钻机', cat: 'factory', icon: '⚙️', solid: true, isMachine: true, powerUse: 10, noise: 12,
+    hp: 220, cost: { iron: 8, copper: 4, stone: 6 }, reqTech: 'steam_runes', desc: '建造在矿脉上！自动采矿并输出到前方传送带（按T调出口）。',
+  },
+  furnace: {
+    id: 'furnace', name: '自动符篆熔炉', cat: 'factory', icon: '🔥', solid: true, isMachine: true, powerUse: 12, light: 120, noise: 8,
+    hp: 240, cost: { stone: 12, iron: 8 }, reqTech: 'steam_runes', desc: '自动接收传送带原矿，冶炼为精铁/赤铜/纯灵石并输出！',
+  },
+  assembler: {
+    id: 'assembler', name: '天工自动装配机', cat: 'factory', icon: '🏭', solid: true, isMachine: true, powerUse: 20, noise: 14,
+    hp: 280, cost: { iron: 14, copper: 10, scrap: 6 }, reqTech: 'electric_qi', desc: '自动将原料/精炼材料加工为【弹药/符篆芯片/聚灵电池】！',
+  },
+  collector: {
+    id: 'collector', name: '吸灵储物枢纽', cat: 'factory', icon: '📦', solid: true, isMachine: true,
+    hp: 220, cost: { wood: 10, iron: 6 }, desc: '将传送带送达的任意物资自动收入宗门仓库！',
+  },
+  wind_gen: {
+    id: 'wind_gen', name: '风雷符车电桩', cat: 'factory', icon: '🌀', solid: true, powerGen: 28,
+    hp: 180, cost: { wood: 12, iron: 6, copper: 6 }, reqTech: 'steam_runes', desc: '利用山风与符篆发电 (+28kW)，零燃料消耗。',
+  },
+  solar_bagua: {
+    id: 'solar_bagua', name: '光伏八卦灵阵', cat: 'factory', icon: '☀️', solid: false, powerGen: 55,
+    hp: 200, cost: { iron: 10, copper: 10, spirit_stone: 6, chip: 2 }, reqTech: 'electric_qi', desc: '白天产出充沛灵能电力 (+55kW)，无噪音不引尸潮！',
+  },
+  spirit_reactor: {
+    id: 'spirit_reactor', name: '聚灵核聚变炉', cat: 'factory', icon: '⚛️', solid: true, powerGen: 180, light: 220,
+    hp: 450, cost: { iron: 30, chip: 10, spirit_stone: 20, mech_core: 1 }, reqTech: 'cyber_xianxia', desc: '终极灵能反应堆 (+180kW)，全天候支撑工业帝国。',
+  },
+  // === 宗门传世奇观 ===
+  wonder_taiji: {
+    id: 'wonder_taiji', name: '奇观·太极聚灵塔', cat: 'wonder', icon: '🏯', solid: true, light: 340, powerGen: 80, scienceRate: 6,
+    hp: 1200, cost: { stone: 80, iron: 50, spirit_stone: 40, chip: 8 }, reqTech: 'electric_qi', unique: true,
+    desc: '【世界奇观】全宗门修为+50%、电力+80kW、科研+6/s，全员道心永固！',
+  },
+  wonder_stargate: {
+    id: 'wonder_stargate', name: '奇观·飞升星门', cat: 'wonder', icon: '🌌', solid: true, light: 420, powerUse: 60,
+    hp: 2000, cost: { iron: 100, spirit_stone: 80, chip: 25, mech_core: 4 }, reqTech: 'star_ascension', unique: true,
+    desc: '【终极奇观】建成后开启赛博修仙星海纪元，达成文明飞升胜利！',
+  },
+};
+
+// 宗门演进：六大纪元（附时代专属加成与里程碑赠礼）
+export const ERAS = [
+  {
+    id: 0, name: '第一纪 · 太初蛮荒', reqTechs: 0, color: '#9eb0c2',
+    bonus: '太初薪火：开荒庇护，灵田耕作与废墟拾荒稳步奠基',
+    desc: '灵气复苏与现代废墟交织的黎明年代。执锄垦田、点燃篝火、搜刮便利店，于末世立下第一块宗门山碑。',
+    cropBonus: 0, sellBonus: 0, taxBonus: 0,
+    eraReward: {},
+  },
+  {
+    id: 1, name: '第二纪 · 宗门农耕', reqTechs: 2, color: '#69db7c',
+    bonus: '五谷丰登：全宗灵植生长 +8%，跨入时代获赠灵币与灵麦种',
+    desc: '灵田连陌、丹灶生烟、山海异兽初通人性。宗门摆脱温饱之忧，开始在青云商路崭露头角。',
+    cropBonus: 0.08, sellBonus: 0, taxBonus: 0,
+    eraReward: { credits: 120, seed_cyberwheat: 3, spirit_stone: 4 },
+  },
+  {
+    id: 2, name: '第三纪 · 天工蒸汽', reqTechs: 4, color: '#e9c46a',
+    bonus: '机关初兴：九州税收 +10%，跨入时代获赠精铁、赤铜与弹药',
+    desc: '蒸汽符文与玄铁冶炼碰撞出第一条自动化传送带。符篆火枪鸣响，墨家城防耸立，工业革命席卷仙途！',
+    cropBonus: 0.08, sellBonus: 0.04, taxBonus: 0.10,
+    eraReward: { credits: 240, iron: 12, copper: 10, ammo: 30 },
+  },
+  {
+    id: 3, name: '第四纪 · 灵能电气', reqTechs: 7, color: '#38bdf8',
+    bonus: '万灯通明：灵市售价 +8%、九州税收 +15%，获赠符篆芯片与电池',
+    desc: '八卦光伏接引日光，九霄雷塔撕裂血月，微电子芯片刻录上古道纹。赛博灵能电网照亮九州长夜。',
+    cropBonus: 0.10, sellBonus: 0.08, taxBonus: 0.15,
+    eraReward: { credits: 360, chip: 6, battery: 6, spirit_stone: 10 },
+  },
+  {
+    id: 4, name: '第五纪 · 赛博修仙', reqTechs: 10, color: '#c084fc',
+    bonus: '天人合一：灵植 +12%、售价 +12%、税收 +25%，获赠天工机甲核',
+    desc: '聚灵核聚变炉轰鸣不息，金丹护盾与外骨骼机甲融为一体，机械麒麟踏云而行。九州诸侯莫敢不从！',
+    cropBonus: 0.12, sellBonus: 0.12, taxBonus: 0.25,
+    eraReward: { credits: 480, mech_core: 1, spirit_stone: 16, pill_foundation: 1 },
+  },
+  {
+    id: 5, name: '第六纪 · 飞升星海', reqTechs: 12, color: '#38f9d7',
+    bonus: '星海大道：全宗终极繁荣（农耕+18%·商贸+18%·税收+40%），获赠九转金丹',
+    desc: '量子诛仙剑破开虚空，飞升星门贯通星海。古华夏道统与未来星际文明在此刻合而为一，万古永存！',
+    cropBonus: 0.18, sellBonus: 0.18, taxBonus: 0.40,
+    eraReward: { credits: 600, mech_core: 2, pill_nine_turn: 1, spirit_stone: 30 },
+  },
+];
+
+// 宗门天工科技树 (含 row 0..2 供可视化 SVG 节点图无交叉排布)
+export const TECHS = [
+  { id: 'agriculture',   name: '灵田水利术',   icon: '💧', era: 0, row: 0, cost: 25,  reqs: [], desc: '解锁【八卦自动灵泉】与光伏灵麦，作物生长+15%。' },
+  { id: 'metallurgy',    name: '玄铁锻造术',   icon: '⚒️', era: 0, row: 2, cost: 35,  reqs: [], desc: '解锁【青钢玄铁剑】与高效率采矿，门人挖矿+25%。' },
+  { id: 'beast_taming',  name: '山海驭兽经',   icon: '🐉', era: 1, row: 0, cost: 55,  reqs: ['agriculture'], desc: '驯服成功率+40%，灵兽战斗力与骑乘速度+25%。' },
+  { id: 'alchemy_array', name: '丹鼎筑基法',   icon: '⚗️', era: 1, row: 1, cost: 60,  reqs: ['agriculture'], desc: '解锁【筑基灵丹】与【赤炎斩煞剑】，修为获取+20%。' },
+  { id: 'steam_runes',   name: '天工蒸汽符学', icon: '⚙️', era: 2, row: 1, cost: 90,  reqs: ['metallurgy'], desc: '解锁【自动灵脉钻机、熔炉、风雷电桩、霓虹灯、符篆枪、战术道服】。' },
+  { id: 'fortification', name: '墨家守城术',   icon: '🧱', era: 2, row: 2, cost: 85,  reqs: ['metallurgy'], desc: '全体城墙与炮塔耐久+50%，解锁精锐城防兵种。' },
+  { id: 'modern_med',    name: '赛博本草医学', icon: '💊', era: 3, row: 0, cost: 130, reqs: ['alchemy_array'], desc: '尸毒抗性大幅提高，门人与主角自然回血翻倍。' },
+  { id: 'electric_qi',   name: '灵能微电子学', icon: '⚡', era: 3, row: 1, cost: 150, reqs: ['steam_runes', 'alchemy_array'], desc: '解锁【天工装配机、光伏八卦阵、九霄雷电塔、符篆芯片、灵能步枪、太极奇观】。' },
+  { id: 'war_logistics', name: '九州征伐兵法', icon: '🚩', era: 3, row: 2, cost: 140, reqs: ['fortification'], desc: '大地图行军速度+35%，攻城战全军伤害+30%，领地税收+30%。' },
+  { id: 'mecha_beasts',  name: '机械山海工程', icon: '🤖', era: 4, row: 0, cost: 220, reqs: ['electric_qi', 'beast_taming'], desc: '允许锻造并召唤传说坐骑【机甲麒麟】！' },
+  { id: 'cyber_xianxia', name: '赛博修仙飞升论',icon:'🌌', era: 4, row: 2, cost: 240, reqs: ['electric_qi', 'war_logistics'], desc: '解锁【天工机甲核、聚灵核聚变炉、赛博仙尊机甲、御剑阵、八卦无人机】。' },
+  { id: 'star_ascension',name: '星海量子大道', icon: '✨', era: 5, row: 1, cost: 360, reqs: ['cyber_xianxia', 'mecha_beasts'], desc: '解锁【量子诛仙剑】与终极奇观【飞升星门】！' },
+];
+
+// 修仙大道技能树（三大修为分支 × 三阶共 9 个核心悟道节点，每节点消耗 1 点道果）
+export const DAO_BRANCHES = [
+  { id: 'sword',   name: '剑道体修', icon: '⚔️', color: '#f97316', desc: '近战爆发 · 极速身法 · 万剑归宗' },
+  { id: 'alchemy', name: '丹道长生', icon: '⚗️', color: '#69db7c', desc: '灵气绵长 · 丹膳增效 · 长生仙体' },
+  { id: 'cyber',   name: '天工赛博', icon: '⚡', color: '#38f9d7', desc: '远程锁敌 · 科研电网 · 天人合一' },
+];
+
+export const DAO_SKILLS = [
+  // ⚔️ 剑道体修分支
+  { id: 'sword_intent',   branch: 'sword',   branchName: '剑道体修', branchIcon: '⚔️', tier: 0, req: null,          cost: 1, icon: '🗡️', name: '剑意初成', desc: '近战武器与剑气伤害 +18%。' },
+  { id: 'wind_step',      branch: 'sword',   branchName: '剑道体修', branchIcon: '⚔️', tier: 1, req: 'sword_intent',cost: 1, icon: '💨', name: '踏风御影', desc: '主角移动速度 +18%，游走追击更加灵动。' },
+  { id: 'myriad_swords',  branch: 'sword',   branchName: '剑道体修', branchIcon: '⚔️', tier: 2, req: 'wind_step',   cost: 1, icon: '🌌', name: '万剑归宗', desc: '右键灵气冲刺额外释放 2 道穿透剑气（共 5 道）！' },
+  // ⚗️ 丹道长生分支
+  { id: 'qi_breath',      branch: 'alchemy', branchName: '丹道长生', branchIcon: '⚗️', tier: 0, req: null,          cost: 1, icon: '🌀', name: '吐纳聚灵', desc: '灵气自然回复速度 +40%。' },
+  { id: 'herb_master',    branch: 'alchemy', branchName: '丹道长生', branchIcon: '⚗️', tier: 1, req: 'qi_breath',   cost: 1, icon: '🌿', name: '百草丹心', desc: '服用食物、灵茶与丹药的回复效果 +35%。' },
+  { id: 'longevity_body', branch: 'alchemy', branchName: '丹道长生', branchIcon: '⚗️', tier: 2, req: 'herb_master', cost: 1, icon: '💚', name: '长生仙体', desc: '气血上限 +25%，且永久免疫流血状态！' },
+  // ⚡ 天工赛博分支
+  { id: 'spirit_aim',     branch: 'cyber',   branchName: '天工赛博', branchIcon: '⚡', tier: 0, req: null,          cost: 1, icon: '🎯', name: '灵瞳锁敌', desc: '远程枪械与法术飞剑伤害 +22%。' },
+  { id: 'cyber_root',     branch: 'cyber',   branchName: '天工赛博', branchIcon: '⚡', tier: 1, req: 'spirit_aim',  cost: 1, icon: '🖥️', name: '赛博灵根', desc: '宗门科研产出 +25%，灵能电网总发电效率 +15%。' },
+  { id: 'unity_heaven',   branch: 'cyber',   branchName: '天工赛博', branchIcon: '⚡', tier: 2, req: 'cyber_root',  cost: 1, icon: '☯️', name: '天人合一', desc: '修为获取 +40%，且黑夜与激战中道心常稳！' },
+];
+
+// 宗门国策槽 (最多装备3张)
+export const POLICIES = [
+  { id: 'farming_first',  name: '农本灵耕',   icon: '🌾', desc: '全宗门作物生长速度 +35%，灵市农产品售价 +20%。' },
+  { id: 'industrial_rush',name: '天工狂潮',   icon: '⚙️', desc: '所有自动化钻机/熔炉/装配机生产速度 +45%。' },
+  { id: 'martial_dao',    name: '全民尚武',   icon: '⚔️', desc: '主角、门人与灵兽攻击力 +25%，攻城战气血 +20%。' },
+  { id: 'dao_resonance',  name: '灵脉共鸣',   icon: '🔮', desc: '修为获取 +45%，书院科研速度 +35%。' },
+  { id: 'mercantile',     name: '万商云集',   icon: '💰', desc: '青云灵市卖出溢价 +30%，附属城池税收 +40%。' },
+  { id: 'iron_bastion',   name: '坚壁清野',   icon: '🛡️', desc: '所有炮塔伤害 +35%，机器与武器噪音减少 40%。' },
+];
+
+// 修仙境界阶梯 (破境渡劫成长线，高阶境界灵气总量跃升以驾驭高阶功法卷轴)
+export const REALMS = [
+  { name: '凡胎初醒', reqCult: 80,   maxHp: 110, maxQi: 100,  dmgBonus: 0,   speedBonus: 0 },
+  { name: '炼气初期', reqCult: 180,  maxHp: 145, maxQi: 180,  dmgBonus: 8,   speedBonus: 10 },
+  { name: '炼气圆满', reqCult: 340,  maxHp: 185, maxQi: 300,  dmgBonus: 16,  speedBonus: 18 },
+  { name: '筑基真修', reqCult: 600,  maxHp: 250, maxQi: 500,  dmgBonus: 28,  speedBonus: 28 },
+  { name: '金丹大道', reqCult: 1050, maxHp: 350, maxQi: 800,  dmgBonus: 46,  speedBonus: 38 },
+  { name: '元婴化灵', reqCult: 1750, maxHp: 500, maxQi: 1200, dmgBonus: 72,  speedBonus: 50 },
+  { name: '化神天尊', reqCult: 2800, maxHp: 720, maxQi: 1800, dmgBonus: 110, speedBonus: 62 },
+  { name: '赛博飞升', reqCult: 9999, maxHp: 1100,maxQi: 2800, dmgBonus: 175, speedBonus: 80 },
+];
+
+// 山海灵兽图鉴
+export const BEAST_SPECIES = {
+  spirit_stag:   { id: 'spirit_stag',   name: '九色灵鹿',   icon: '🦌', hp: 110, dmg: 12, speed: 145, rideSpeed: 235, food: 'rice',         tameReq: 100, role: '采集与高速坐骑', color: '#7ee8fa' },
+  armored_ox:    { id: 'armored_ox',    name: '玄铁蛮牛',   icon: '🐃', hp: 220, dmg: 24, speed: 95,  rideSpeed: 185, food: 'rice',         tameReq: 140, role: '自动采矿与重装坦克', color: '#9ea7b8' },
+  thunder_tiger: { id: 'thunder_tiger', name: '雷霆白虎',   icon: '🐅', hp: 260, dmg: 42, speed: 138, rideSpeed: 245, food: 'meat',         tameReq: 180, role: '迅猛战宠与护卫', color: '#f8e5b0' },
+  azure_phoenix: { id: 'azure_phoenix', name: '青鸾灵鹤',   icon: '🦚', hp: 180, dmg: 30, speed: 155, rideSpeed: 285, food: 'lingzhi',      tameReq: 200, role: '御空飞行(无视水域)', color: '#38f9d7', flying: true },
+  xuanwu:        { id: 'xuanwu',        name: '玄武岩龟',   icon: '🐢', hp: 460, dmg: 32, speed: 75,  rideSpeed: 155, food: 'fish',         tameReq: 220, role: '移动堡垒与攻城撞锤', color: '#5fa886' },
+  mecha_qilin:   { id: 'mecha_qilin',   name: '机甲麒麟',   icon: '🐉', hp: 650, dmg: 78, speed: 155, rideSpeed: 310, food: 'spirit_stone', tameReq: 100, role: '赛博传说神兽', color: '#e9c46a', flying: true },
+};
+
+// 妖魔敌寇与镇守大将
+export const ENEMY_TYPES = {
+  zombie:       { id: 'zombie',       name: '腐化魔尸',   hp: 65,   dmg: 11, speed: 62,  cult: 14, infectChance: 0.22, loot: [['scrap', 1], ['credits', 6]], color: '#6b8e5e' },
+  runner_zombie:{ id: 'runner_zombie',name: '血月疾行尸', hp: 85,   dmg: 16, speed: 112, cult: 24, infectChance: 0.30, loot: [['scrap', 2], ['credits', 12], ['spirit_ore', 1]], color: '#a83c3c' },
+  shadow_fiend: { id: 'shadow_fiend', name: '虚空影魔',   hp: 90,   dmg: 22, speed: 122, cult: 30, infectChance: 0,    loot: [['spirit_stone', 2]], color: '#1b102c' },
+  raider:       { id: 'raider',       name: '魔宗劫修',   hp: 120,  dmg: 20, speed: 95,  cult: 32, ranged: true,       loot: [['credits', 22], ['iron', 2], ['ammo', 6]], color: '#c44536' },
+  cave_golem:   { id: 'cave_golem',   name: '地脉玄晶傀儡',hp: 210, dmg: 28, speed: 72,  cult: 48,                     loot: [['spirit_stone', 4], ['iron_ore', 4]], color: '#5390d9' },
+  // 季节/召唤 Boss
+  boss_bronze:  { id: 'boss_bronze',  name: '【Boss】青铜古煞王', hp: 1100, dmg: 38, speed: 84, cult: 260, isBoss: true, ranged: true, loot: [['spirit_stone', 24], ['credits', 320], ['chip', 4], ['pill_foundation', 1]], color: '#2ec4b6' },
+  boss_deerclops:{id: 'boss_deerclops',name:'【Boss】昆仑独眼妖王',hp: 1500, dmg: 46, speed: 90, cult: 360, isBoss: true, ranged: true, loot: [['spirit_stone', 32], ['credits', 450], ['icelotus', 6], ['mech_core', 1]], color: '#90e0ef' },
+  boss_lord:           { id: 'boss_lord',           name: '【城主】宗门镇守大将',   hp: 680,  dmg: 34, speed: 96, cult: 200, isBoss: true, ranged: true, loot: [['credits', 260], ['spirit_stone', 15], ['iron', 12]], color: '#e9c46a' },
+  boss_crystal_dragon: { id: 'boss_crystal_dragon', name: '【地宫古主】地脉玄晶古龙王', hp: 2200, dmg: 52, speed: 88, cult: 520, isBoss: true, ranged: true, loot: [['dragon_scale', 3], ['scroll_meteor', 1], ['spirit_stone', 45], ['credits', 680], ['void_crystal', 1]], color: '#38bdf8' },
+  boss_cosmic_deity:   { id: 'boss_cosmic_deity',   name: '【诸天主宰】虚空星穹帝君',   hp: 2800, dmg: 64, speed: 94, cult: 750, isBoss: true, ranged: true, loot: [['void_crystal', 3], ['dragon_scale', 2], ['mech_core', 2], ['spirit_stone', 65], ['credits', 950]], color: '#c084fc' },
+};
+
+// 宗门长老册封官职（每职位可册封 1 名门人，赋予全宗帝国级增益）
+export const ELDER_TITLES = {
+  grand_elder: {
+    id: 'grand_elder', name: '宗门大长老', icon: '👑', color: '#e9c46a',
+    moodBonus: 15, sciMult: 1.15,
+    desc: '总揽宗门内政：全宗门人心情 +15%，天工书院悟道科研产出 +15%。',
+  },
+  alchemy_elder: {
+    id: 'alchemy_elder', name: '丹堂长老', icon: '⚗️', color: '#69db7c',
+    farmMult: 1.25, alchemyMult: 1.25,
+    desc: '掌管灵田与丹灶：全宗灵植生长速度与丹药产出 +25%。',
+  },
+  tiangong_elder: {
+    id: 'tiangong_elder', name: '天工堂主', icon: '⚙️', color: '#38bdf8',
+    machineMult: 1.25,
+    desc: '统筹天工产线：钻机、熔炉、装配机与物流无人机运转效率 +25%。',
+  },
+  war_elder: {
+    id: 'war_elder', name: '护法神将', icon: '⚔️', color: '#f97316',
+    combatMult: 1.2, defBonus: 20,
+    desc: '统帅宗门战团：全军战兵、灵兽与诸天远征攻防战力 +20%。',
+  },
+};
+
+// 宗门天工武装战团兵种（需由自家工坊/产线量产军备武装）
+export const ARMY_UNITS = {
+  vanguard: {
+    id: 'vanguard', name: '玄铁剑修先锋', icon: '⚔️', role: 'soldier',
+    hp: 220, dmg: 28, speed: 118, range: 44, siegeMult: 1.6,
+    cost: { war_gear: 1, spirit_meal: 1, credits: 30 },
+    desc: '重甲近战先锋，顶盾冲锋、破门抗线。',
+  },
+  rifleman: {
+    id: 'rifleman', name: '灵能火枪营', icon: '🔫', role: 'soldier',
+    hp: 145, dmg: 34, speed: 108, range: 225, ranged: true, siegeMult: 1.2,
+    cost: { war_gear: 1, ammo: 15, credits: 40 },
+    desc: '中远程灵能齐射阵列，压制箭楼与敌方守将。',
+  },
+  siege_ram: {
+    id: 'siege_ram', name: '天工破城冲车', icon: '🛞', role: 'soldier',
+    hp: 380, dmg: 46, speed: 86, range: 52, siegeMult: 3.5,
+    cost: { siege_kit: 1, iron: 6, credits: 60 },
+    desc: '重装攻城器械，对城门、城墙、箭楼与敌方兵营造成 3.5 倍破城伤害！',
+  },
+  mecha_guard: {
+    id: 'mecha_guard', name: '赛博机甲卫', icon: '🤖', role: 'soldier',
+    hp: 520, dmg: 62, speed: 122, range: 210, ranged: true, siegeMult: 2.2,
+    reqTech: 'cyber_xianxia',
+    cost: { mech_core: 1, battery: 2, chip: 2 },
+    desc: '穿甲激光重装仙甲，横扫要塞与诸天位面守军。',
+  },
+};
+
+// 宗门门人随机名字、出身、特质
+export const DISCIPLE_NAMES = [
+  '苏清秋','陈墨白','林七夜','顾长风','沈星河','白芷柔','陆沉舟','叶轻眉',
+  '秦九霄','唐小棠','魏无忌','花满楼','周元初','程灵素','韩立言','谢云流',
+  '江晚吟','萧明月','楚辞安','慕容雪','宁缺一','温如玉','裴青衣','洛云裳',
+  '方寒渊','宋知微','段誉风','姜太虚','贺兰舟','柳如烟','徐凤年','燕赤霞',
+  '纪宁川','孟星魂','云澈溪','黎九歌','司徒南','夏侯霜','南宫瑾','独孤羽'
+];
+export const DISCIPLE_BACKGROUNDS = [
+  '外卖剑修','退役特种兵','前芯片工程师','丹房小药童','山野散修',
+  '生态农学硕士','老牌钳工','急救科护士','古玩鉴赏师',
+  '赛博道士','熬夜程序员','非遗木雕传人','国企电工班长','古法酿酒师',
+  '高校炼丹系教授','退役舰载机地勤','夜市烧烤宗师','前大厂架构师',
+  '御兽园饲养员','风水测绘员','国风独立乐手','废土拾荒老手'
+];
+export const DISCIPLE_TRAITS = [
+  { id: 'diligent',    name: '勤劳务实', workMult: 1.35, desc: '干活速度 +35%' },
+  { id: 'sword_nut',   name: '剑痴武疯', combatMult: 1.4, desc: '战斗伤害 +40%' },
+  { id: 'genius',      name: '天工奇才', sciMult: 1.5, desc: '科研与制造 +50%' },
+  { id: 'iron_will',   name: '道心如铁', sanityMult: 0.4, desc: '几乎不受黑暗与压力影响' },
+  { id: 'green_thumb', name: '灵植圣手', farmMult: 1.5, desc: '种田收割 +50%' },
+  { id: 'glutton',     name: '干饭先锋', hungerMult: 1.3, workMult: 1.15, desc: '吃得多干得也快' },
+  { id: 'night_owl',   name: '修仙夜猫', sanityMult: 0.5, sciMult: 1.25, workMult: 1.15, desc: '越晚越精神，科研+25%、抗压极强' },
+  { id: 'craftsman',   name: '鲁班传人', workMult: 1.25, sciMult: 1.25, desc: '天工巧匠，干活与科研各+25%' },
+  { id: 'lucky_star',  name: '气运锦鲤', farmMult: 1.3, combatMult: 1.2, workMult: 1.15, desc: '逢凶化吉，农耕+30%、战斗+20%' },
+];
+
+// 九州大地图势力与城池
+export const INITIAL_SETTLEMENTS = [
+  { id: 'capital',   name: '太初本宗',   faction: 'player',   x: 260, y: 280, pop: 120, garrison: 12, tax: 0,   specialty: '龙脉核心', relation: 100, color: '#38f9d7' },
+  { id: 'qingyun',   name: '青云商镇',   faction: 'merchant', x: 145, y: 170, pop: 240, garrison: 10, tax: 45,  specialty: '灵稻与商路', relation: 45,  color: '#e9c46a' },
+  { id: 'xuantian',  name: '玄天剑城',   faction: 'sword',    x: 420, y: 140, pop: 360, garrison: 22, tax: 75,  specialty: '剑修精锐', relation: 10,  color: '#60a5fa' },
+  { id: 'mojia',     name: '墨家天工城', faction: 'mojia',    x: 465, y: 310, pop: 420, garrison: 26, tax: 95,  specialty: '芯片与机关', relation: 25,  color: '#a78bfa' },
+  { id: 'chiyan',    name: '赤炎重工堡', faction: 'corp',     x: 130, y: 410, pop: 310, garrison: 18, tax: 70,  specialty: '玄铁与枪械', relation: -15, color: '#f97316' },
+  { id: 'baigu',     name: '白骨尸煞坛', faction: 'undead',   x: 350, y: 455, pop: 280, garrison: 24, tax: 85,  specialty: '魔尸源头', relation: -85, color: '#ef4444' },
+  { id: 'cybertianting',name:'赛博南天门',faction:'tianting', x: 510, y: 455, pop: 600, garrison: 38, tax: 160, specialty: '飞升星核', relation: -40, color: '#f43f5e' },
+];
+
+export const FACTIONS = {
+  player:   { name: '我方宗门', color: '#38f9d7' },
+  merchant: { name: '青云商会', color: '#e9c46a' },
+  sword:    { name: '玄天剑宗', color: '#60a5fa' },
+  mojia:    { name: '墨家机关盟', color: '#a78bfa' },
+  corp:     { name: '赤炎能源财团', color: '#f97316' },
+  undead:   { name: '白骨魔尸教', color: '#ef4444' },
+  tianting: { name: '赛博天庭残部', color: '#f43f5e' },
+};
+
+// 渐进式新手引导章节（把教程融入宗门主线，逐章解锁核心系统，全完成后进入完全自由沙盒模式）
+export const TUTORIAL_CHAPTERS = [
+  {
+    id: 'ch1_farm',
+    step: 1,
+    title: '第一章 · 初入灵域：开垦灵田',
+    shortTitle: '开垦灵田',
+    goalText: '在灵田种下 3 块灵稻或灵植',
+    hint: '按 [3]灵锄 或 [4]灵稻种，在广场南侧耕地种下 3 块灵稻！',
+    target: 3,
+    unlocks: ['market', 'craft'],
+    unlockNames: ['青云灵市 [V]', '装备炼丹 [I]'],
+    reward: { credits: 80, seed_rice: 4, spirit_meal: 2 },
+  },
+  {
+    id: 'ch2_survive',
+    step: 2,
+    title: '第二章 · 星火商道：初试买卖与炼丹',
+    shortTitle: '商道炼丹',
+    goalText: '在青云灵市交易 1 次，或合成 1 件道具',
+    hint: '打开【青云灵市 V】卖出任意物资，或在【装备炼丹 I】合成 1 件道具！',
+    target: 1,
+    unlocks: ['build', 'tool_fish'],
+    unlockNames: ['建造产线 [B]', '灵钓竿 [6]'],
+    reward: { wood: 24, stone: 18, iron: 10 },
+  },
+  {
+    id: 'ch3_ruins',
+    step: 3,
+    title: '第三章 · 末世余烬：搜刮现代废墟',
+    shortTitle: '搜刮废墟',
+    goalText: '前往东侧现代废墟搜刮 1 处建筑物资',
+    hint: '沿东侧大路前往便利店/药房废墟，按 F 搜刮物资（按 Shift 潜行降噪防丧尸）；完成后首位逃难散修【苏清秋】将拜入山门，建成【太初宗门大殿】登座即可开启统筹规划模式！',
+    target: 1,
+    unlocks: ['colony', 'tool_tranq'],
+    unlockNames: ['首位门人·苏清秋拜师', '门人灵兽 [P]', '镇魂麻醉镖 [7]', '可造【太初宗门大殿】登座统筹'],
+    reward: { antibiotic: 2, bandage: 2, ammo: 20, tranq_dart: 4 },
+  },
+  {
+    id: 'ch4_beast_realm',
+    step: 4,
+    title: '第四章 · 驭兽修仙：驯服灵兽或突破境界',
+    shortTitle: '驭兽突破',
+    goalText: '驯服 1 只山海灵兽，或完成 1 次渡劫突破',
+    hint: '靠近野外灵兽按 F 喂食/用 [7]麻醉镖 驯服（按 R 骑乘），或点击左侧「渡劫突破」！',
+    target: 1,
+    unlocks: ['tech', 'cavern', 'tool_belt'],
+    unlockNames: ['文明科技 [K]', '地脉矿洞探索', '符能传送带 [8]'],
+    reward: { science: 50, iron: 12, copper: 10 },
+  },
+  {
+    id: 'ch5_industry',
+    step: 5,
+    title: '第五章 · 天工演进：科技与自动产线',
+    shortTitle: '天工产线',
+    goalText: '研究 1 项文明科技，并建造 2 座建筑或传送带',
+    hint: '打开【文明科技 K】研究 1 项科技，并在【建造产线 B】建造 2 座建筑或传送带！',
+    target: 3,
+    unlocks: ['worldmap', 'oracle', 'sandbox'],
+    unlockNames: ['九州大地图 [M]', '天道灵智/本地GPT [G]', '完全自由沙盒模式'],
+    reward: { credits: 220, spirit_stone: 16, science: 40 },
+  },
+];
+
+// 宗门纪元长期目标链
+export const QUESTS = [
+  { id: 'q_farm',     title: '初辟灵田', desc: '用灵锄垦地并种下至少 4 块灵稻或灵植', target: 4,  reward: { credits: 80, seed_lingzhi: 4 } },
+  { id: 'q_light',    title: '薪火驱暗', desc: '在天黑前建造 1 座【聚灵篝火】或【霓虹聚灵灯】', target: 1, reward: { wood: 15, spirit_meal: 2 } },
+  { id: 'q_scavenge', title: '探秘废都', desc: '前往东侧旧世废墟按 F 搜刮 2 处建筑遗珍', target: 2, reward: { bandage: 3, antibiotic: 2, ammo: 20 } },
+  { id: 'q_realm',    title: '破境渡劫', desc: '积攒修为并成功渡劫突破 1 次修仙境界', target: 1, reward: { spirit_stone: 10, pill_qi: 2 } },
+  { id: 'q_tame',     title: '契约山海', desc: '使用麻醉镖或靠近野生灵兽按 F 喂食并驯服 1 只', target: 1, reward: { meat: 4, credits: 120 } },
+  { id: 'q_factory',  title: '天工自转', desc: '铺设传送带或建造至少 3 台天工机器/发电桩', target: 3, reward: { iron: 16, copper: 12, science: 40 } },
+  { id: 'q_tech',     title: '纪元演进', desc: '在天工科技树中研究至少 3 项核心科技', target: 3, reward: { credits: 200, chip: 4 } },
+  { id: 'q_conquer',  title: '统御九州', desc: '打开九州星图 [M] 攻克或招降至少 1 座外部城池', target: 1, reward: { spirit_stone: 30, mech_core: 1, credits: 400 } },
+];

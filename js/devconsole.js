@@ -1,0 +1,1026 @@
+// 隐藏开发者全权限调试台（仅通过 F9 / Ctrl+Shift+D 或 openDevConsole() 唤出，密钥：070710）
+// 100% 独立自包含模块：自带古风样式与密码校验，对普通玩家完全不可见
+
+import {
+  ITEMS, EQUIPMENT, TECHS, ERAS, REALMS, DAO_SKILLS,
+  ARMY_UNITS, SKILL_SCROLLS, TUTORIAL_CHAPTERS, WEATHERS, TILE_SIZE
+} from './config.js';
+import {
+  ALL_UNLOCK_KEYS, spawnBloodMoonHorde, triggerStorytellerEvent
+} from './strategy.js';
+import {
+  ensureCosmicState, getScaleMeta, getCosmicNodes, ascendToNextScale
+} from './cosmos.js';
+import {
+  startSpaceBattle, smiteSpaceBattle, isSpaceBattleActive
+} from './spacebattle.js';
+import * as EntitiesMod from './entities.js';
+
+const DEV_PASS = '070710';
+const SESSION_KEY = 'lingshu_dev_unlocked';
+
+let styleInjected = false;
+let authModalEl = null;
+let panelEl = null;
+let godTimer = null;
+
+function getGame() {
+  return window.game || window.__game || null;
+}
+
+function isUnlocked() {
+  try {
+    return sessionStorage.getItem(SESSION_KEY) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+function setUnlocked(flag) {
+  try {
+    if (flag) sessionStorage.setItem(SESSION_KEY, '1');
+    else sessionStorage.removeItem(SESSION_KEY);
+  } catch (_) {}
+}
+
+function injectStyles() {
+  if (styleInjected || typeof document === 'undefined') return;
+  styleInjected = true;
+  const style = document.createElement('style');
+  style.id = 'lingshu-devconsole-styles';
+  style.textContent = `
+    .ls-dev-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 99995;
+      background: rgba(10, 7, 5, 0.72);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    }
+    .ls-dev-auth-card {
+      width: 340px;
+      background: #1c1612;
+      border: 2px solid #8b683b;
+      box-shadow: 0 0 0 1px #d8ae5e inset, 0 16px 40px rgba(0,0,0,0.72);
+      border-radius: 3px;
+      padding: 18px 20px;
+      color: #f3e8d2;
+    }
+    .ls-dev-auth-card.shake {
+      animation: lsDevShake 0.28s linear;
+    }
+    @keyframes lsDevShake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-7px); }
+      50% { transform: translateX(7px); }
+      75% { transform: translateX(-5px); }
+    }
+    .ls-dev-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(216, 174, 94, 0.28);
+      margin-bottom: 12px;
+    }
+    .ls-dev-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #e6bc66;
+      letter-spacing: 0.5px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .ls-dev-seal {
+      font-size: 10px;
+      background: #9f2a1f;
+      color: #fdf3e1;
+      border: 1px solid #d96452;
+      padding: 1px 5px;
+      border-radius: 2px;
+      font-weight: 700;
+    }
+    .ls-dev-input {
+      width: 100%;
+      box-sizing: border-box;
+      background: #120d0a;
+      border: 1.5px solid #7d5d36;
+      border-radius: 2px;
+      color: #f3e8d2;
+      padding: 8px 10px;
+      font-size: 15px;
+      letter-spacing: 3px;
+      text-align: center;
+      outline: none;
+    }
+    .ls-dev-input:focus {
+      border-color: #e6bc66;
+    }
+    .ls-dev-err {
+      min-height: 16px;
+      font-size: 11px;
+      color: #f87171;
+      margin: 6px 0 10px;
+      text-align: center;
+    }
+    .ls-dev-panel {
+      position: fixed;
+      top: 52px;
+      right: 22px;
+      width: 452px;
+      max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 76px);
+      overflow-y: auto;
+      z-index: 99990;
+      background: rgba(25, 19, 15, 0.96);
+      border: 2px solid #8b683b;
+      box-shadow: 0 0 0 1px rgba(216,174,94,0.45) inset, 0 18px 46px rgba(0,0,0,0.78);
+      border-radius: 3px;
+      color: #f3e8d2;
+      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    }
+    .ls-dev-panel-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      background: linear-gradient(180deg, #2a2018 0%, #1d1611 100%);
+      border-bottom: 1px solid rgba(216, 174, 94, 0.35);
+      cursor: move;
+      user-select: none;
+    }
+    .ls-dev-panel-body {
+      padding: 10px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .ls-dev-status {
+      background: #130e0b;
+      border: 1px solid #594126;
+      border-radius: 2px;
+      padding: 7px 9px;
+      font-size: 11px;
+      line-height: 1.55;
+      color: #d7c5a5;
+    }
+    .ls-dev-status b {
+      color: #57c4ad;
+    }
+    .ls-dev-group-title {
+      font-size: 11px;
+      color: #b8a68a;
+      margin-bottom: 4px;
+      letter-spacing: 0.4px;
+    }
+    .ls-dev-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .ls-dev-grid.cols-3 {
+      grid-template-columns: 1fr 1fr 1fr;
+    }
+    .ls-dev-btn {
+      background: linear-gradient(180deg, #33261c 0%, #241a13 100%);
+      color: #f3e8d2;
+      border: 1.5px solid #7d5d36;
+      border-radius: 2px;
+      padding: 7px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      transition: border-color 0.12s, background 0.12s, transform 0.08s;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ls-dev-btn:hover {
+      border-color: #e6bc66;
+      background: linear-gradient(180deg, #423123 0%, #2d2017 100%);
+    }
+    .ls-dev-btn:active {
+      transform: translateY(1px);
+    }
+    .ls-dev-btn.full {
+      grid-column: 1 / -1;
+    }
+    .ls-dev-btn.gold {
+      border-color: #d8ae5e;
+      color: #fde68a;
+      background: linear-gradient(180deg, #4a3519 0%, #2f210f 100%);
+    }
+    .ls-dev-btn.jade {
+      border-color: #46a893;
+      color: #a7f3d0;
+      background: linear-gradient(180deg, #163b36 0%, #0f2925 100%);
+    }
+    .ls-dev-btn.danger {
+      border-color: #b83b2a;
+      color: #fecaca;
+      background: linear-gradient(180deg, #4b1d17 0%, #30120e 100%);
+    }
+    .ls-dev-btn.active-on {
+      border-color: #38f9d7;
+      box-shadow: 0 0 8px rgba(56, 249, 215, 0.35);
+      color: #38f9d7;
+    }
+    .ls-dev-close {
+      background: #2a1e16;
+      color: #d7c5a5;
+      border: 1px solid #7d5d36;
+      border-radius: 2px;
+      padding: 2px 7px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .ls-dev-close:hover {
+      border-color: #e6bc66;
+      color: #fff;
+    }
+    .ls-dev-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 6px;
+      border-top: 1px solid rgba(216, 174, 94, 0.22);
+      font-size: 11px;
+      color: #9e8d74;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function ensureRunningGame() {
+  const g = getGame();
+  if (!g || !g.running || !g.player) {
+    alert('请先进入游戏世界（点击「开始新旅程」或读取存档）后再执行调试指令！');
+    return null;
+  }
+  return g;
+}
+
+function syncGameUi(g) {
+  try {
+    g.ui?.renderHotbar?.();
+    g.ui?.updateHud?.();
+    if (g.ui?.currentModal) g.ui.renderModal?.();
+  } catch (_) {}
+  updatePanelStatus();
+}
+
+function startGodLoop() {
+  if (godTimer) return;
+  godTimer = setInterval(() => {
+    const g = getGame();
+    if (!g || !g._devGodMode) {
+      clearInterval(godTimer);
+      godTimer = null;
+      return;
+    }
+    if (g.running && g.player) {
+      g.player.hp = g.player.maxHp;
+      g.player.hunger = 100;
+      g.player.sanity = 100;
+      g.player.qi = g.player.maxQi;
+      g.player.bleeding = 0;
+      g.player.infected = 0;
+    }
+  }, 200);
+}
+
+function spawnUnitSafe(x, y, unitClass) {
+  if (typeof EntitiesMod.createSiegeUnit === 'function') {
+    return EntitiesMod.createSiegeUnit(x, y, unitClass);
+  }
+  const def = ARMY_UNITS[unitClass] || ARMY_UNITS.vanguard;
+  const d = EntitiesMod.createDisciple(x, y, 'soldier');
+  d.unitClass = def.id;
+  d.bg = def.name;
+  d.hp = def.hp;
+  d.maxHp = def.hp;
+  d.dmg = def.dmg;
+  d.speed = def.speed;
+  d.range = def.range;
+  d.ranged = !!def.ranged;
+  d.siegeMult = def.siegeMult || 1.2;
+  d.focusBuilding = null;
+  d.drafted = true;
+  return d;
+}
+
+function ensureSectPalaceBuilt(g) {
+  const world = g.worlds?.surface;
+  if (!world?.tiles) return null;
+  for (const row of world.tiles) {
+    for (const t of row) {
+      if (t.building?.id === 'sect_palace') {
+        delete t.building.blueprint;
+        t.building.buildProgress = 100;
+        t.building.hp = t.building.maxHp || 900;
+        return t;
+      }
+    }
+  }
+  const candidates = [
+    [world.spawnX, world.spawnY - 5],
+    [world.spawnX, world.spawnY - 4],
+    [world.spawnX - 3, world.spawnY - 4],
+    [world.spawnX + 3, world.spawnY - 5],
+  ];
+  for (const [tx, ty] of candidates) {
+    const t = world.tiles[ty]?.[tx];
+    if (t && t.ground !== 'water' && !t.building && !t.ruin) {
+      t.resource = null;
+      t.building = { id: 'sect_palace', dir: 2, hp: 900, maxHp: 900 };
+      return t;
+    }
+  }
+  return null;
+}
+
+// ===== 7 大全权限调试动作 =====
+function actUnlockAll() {
+  const g = ensureRunningGame();
+  if (!g) return;
+
+  if (typeof g.skipTutorial === 'function' && !g.tutorialDone) {
+    g.skipTutorial();
+  }
+  g.tutorialDone = true;
+  g.tutorialStep = TUTORIAL_CHAPTERS.length;
+  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), ...ALL_UNLOCK_KEYS, 'god_mode']));
+
+  // 同步建成太初宗门大殿，确保统筹规划模式可即刻登座体验
+  ensureSectPalaceBuilt(g);
+
+  for (const t of TECHS) {
+    if (!g.unlockedTechs.includes(t.id)) g.unlockedTechs.push(t.id);
+  }
+  g.era = ERAS.length - 1;
+
+  const allEquipIds = [
+    ...Object.keys(EQUIPMENT.weapons),
+    ...Object.keys(EQUIPMENT.armors),
+    ...Object.keys(EQUIPMENT.relics),
+  ];
+  g.ownedEquip = Array.from(new Set([...(g.ownedEquip || []), ...allEquipIds]));
+  g.player.weapon = 'quantum_saber';
+  g.player.armor = 'cyber_immortal';
+  g.player.relic = 'drone_shield';
+
+  // 确保基础物品与工具库存充足以便快捷栏/背包立即可用
+  const quickEnsure = ['seed_rice', 'seed_lingzhi', 'seed_cyberwheat', 'seed_icelotus', 'seed_bloodginseng', 'spirit_meal', 'tranq_dart', 'ammo', 'war_gear', 'siege_kit'];
+  for (const k of quickEnsure) {
+    if ((g.inv[k] || 0) < 20) g.inv[k] = 20;
+  }
+
+  g.audio?.play('gong');
+  g.toast?.('🔓 [DEV] 已解锁全部系统、太初宗门大殿、全科技、全装备并切入自由沙盒！', 'good');
+  g.addLog?.('【开发者调试】已开启全权限：全系统 + 太初宗门大殿 + 全纪元科技 + 全神兵法宝！', 'gold');
+  syncGameUi(g);
+}
+
+function actBuildPalaceAndPlan() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), 'build', 'colony', 'god_mode']));
+  const palaceTile = ensureSectPalaceBuilt(g);
+  const workers = (g.disciples || []).filter(d => d.hp > 0 && d.role === 'worker');
+  if (workers.length < 2) {
+    const w = g.worlds?.surface;
+    const cx = (w?.spawnX || 44) * TILE_SIZE + 16;
+    const cy = (w?.spawnY || 44) * TILE_SIZE + 16;
+    for (let i = workers.length; i < 2; i++) {
+      g.disciples.push(EntitiesMod.createDisciple(cx + (i === 0 ? -36 : 36), cy + 16, 'worker'));
+    }
+  }
+  if (palaceTile && typeof g.togglePalaceThrone === 'function') {
+    if (!g.player.seatedAtPalace) g.togglePalaceThrone(palaceTile);
+  } else {
+    if (palaceTile) {
+      g.player.x = palaceTile.x * TILE_SIZE + 16;
+      g.player.y = palaceTile.y * TILE_SIZE + 22;
+    }
+    g.player.seatedAtPalace = true;
+    g.controlMode = 'colony';
+    g.audio?.play('gong');
+    g.toast?.('🏛️ [DEV] 已建成【太初宗门大殿】并登座开启统筹规划模式！', 'good');
+  }
+  syncGameUi(g);
+}
+
+function actInjectResources() {
+  const g = ensureRunningGame();
+  if (!g) return;
+
+  g.addItem('credits', 9999);
+  g.addItem('science', 5000);
+  g.player.daoPoints = (g.player.daoPoints || 0) + 10;
+
+  for (const [id, def] of Object.entries(ITEMS)) {
+    if (def.cat === 'currency') continue;
+    g.addItem(id, 200);
+  }
+
+  g.audio?.play('coin');
+  g.toast?.('💰 [DEV] 已注入 +9999灵币、+5000科研、+10道果点及全物资各 +200！', 'good');
+  syncGameUi(g);
+}
+
+function actNextRealm() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  const p = g.player;
+  if (p.realm >= REALMS.length - 1) {
+    g.toast?.('已达最高境界【赛博飞升】！', 'good');
+    return;
+  }
+  const cur = REALMS[p.realm];
+  if (p.cult < cur.reqCult) p.cult = cur.reqCult;
+  if (typeof EntitiesMod.triggerBreakthrough === 'function') {
+    EntitiesMod.triggerBreakthrough(g);
+  } else {
+    p.realm += 1;
+    p.daoPoints = (p.daoPoints || 0) + 1;
+  }
+  syncGameUi(g);
+}
+
+function actMaxAscension() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  const p = g.player;
+  p.realm = REALMS.length - 1;
+  p.daoPoints = (p.daoPoints || 0) + 10;
+  p.daoSkills = DAO_SKILLS.map(s => s.id);
+  const topRealm = REALMS[p.realm];
+  p.maxHp = Math.max(p.maxHp, topRealm.maxHp + 260);
+  p.hp = p.maxHp;
+  p.maxQi = topRealm.maxQi;
+  p.qi = p.maxQi;
+  p.hunger = 100;
+  p.sanity = 100;
+  p.bleeding = 0;
+  p.infected = 0;
+  g.stats.breakthroughs = Math.max(g.stats.breakthroughs || 0, REALMS.length - 1);
+  g.audio?.play('gong');
+  g.toast?.('🌟 [DEV] 已一键赛博飞升并点亮全部 9 项大道功法！', 'good');
+  g.addLog?.('【开发者调试】掌门瞬间步入【赛博飞升】圆满境，九脉大道全通！', 'gold');
+  syncGameUi(g);
+}
+
+function actAscendCosmos() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  ensureCosmicState(g);
+  const res = ascendToNextScale(g, true);
+  if (res.ok) {
+    syncGameUi(g);
+  }
+}
+
+function actGiveScrollsCannonsAndTeleport() {
+  const g = ensureRunningGame();
+  if (!g) return;
+
+  // 1. 注入全部 6 卷修仙功法卷轴，并自动塞入空闲背包格便于直接拖放施法
+  const scrollIds = Object.keys(SKILL_SCROLLS);
+  for (const sid of scrollIds) {
+    if ((g.inv[sid] || 0) < 1) g.addItem(sid, 1);
+    if (Array.isArray(g.backpackSlots)) {
+      const already = g.backpackSlots.some(s => s && (s.itemId === sid || s.id === sid));
+      if (!already) {
+        const emptyIdx = g.backpackSlots.findIndex(s => !s);
+        if (emptyIdx >= 0) {
+          g.backpackSlots[emptyIdx] = { kind: 'scroll', itemId: sid };
+        }
+      }
+    }
+  }
+
+  // 2. 解锁全部 3 款工业重火力枪炮并配齐弹药与电池
+  const heavyWeapons = ['heavy_cannon', 'railgun', 'orbital_beacon'];
+  g.ownedEquip = Array.from(new Set([...(g.ownedEquip || []), ...heavyWeapons]));
+  g.player.weapon = 'orbital_beacon';
+  g.addItem('ammo', 120);
+  g.addItem('battery', 80);
+
+  // 3. 若表世界存在风景奇观，按顺序循环瞬移打卡参观（方便测试全部 7 处奇观与 NPC 立绘对话！）
+  let tpNote = '';
+  const lms = g.worlds?.surface?.landmarks;
+  if (Array.isArray(lms) && lms.length > 0) {
+    g.activeLayer = 'surface';
+    g._devLmIdx = ((g._devLmIdx ?? -1) + 1) % lms.length;
+    const lm = lms[g._devLmIdx];
+    const targetX = Number.isFinite(lm.tx) ? lm.tx * TILE_SIZE + 16 : (Number.isFinite(lm.x) ? lm.x : g.worlds.surface.spawnX * TILE_SIZE + 16);
+    const targetY = Number.isFinite(lm.ty) ? (lm.ty + 1) * TILE_SIZE + 20 : (Number.isFinite(lm.y) ? lm.y + 40 : g.worlds.surface.spawnY * TILE_SIZE + 16);
+    g.player.x = Math.max(64, Math.min((g.worlds.surface.width - 2) * TILE_SIZE, targetX));
+    g.player.y = Math.max(64, Math.min((g.worlds.surface.height - 2) * TILE_SIZE, targetY));
+    g.camera.x = g.player.x;
+    g.camera.y = g.player.y;
+    tpNote = ` · 已瞬移至【${lm.name || lm.id}】(${g._devLmIdx + 1}/${lms.length})`;
+  }
+
+  g.audio?.play('gong');
+  g.toast?.(`📜 [DEV] 已注入 6 卷修仙功法 + 3 款工业重炮${tpNote}！`, 'good');
+  g.addLog?.(`【开发者调试】获得全套修仙卷轴与工业重炮（天工破城炮/电磁轨道炮/天基信标）${tpNote}！`, 'gold');
+  syncGameUi(g);
+}
+
+function actTeleportCrystalDragonAndV2() {
+  const g = ensureRunningGame();
+  if (!g) return;
+
+  // 1. 注入全部 v2.0 高阶材料、仙膳仙丹与新品种灵植种子
+  const v2Bundle = {
+    alloy_plate: 30, dragon_scale: 12, void_crystal: 12, shield_core: 8,
+    peach_elixir: 6, star_tea: 6, quantum_stew: 6, dragon_pill: 4,
+    void_tonic: 4, star_cake: 8, jade_incense: 8,
+    seed_peach: 12, seed_starflower: 12, seed_quantumshroom: 12,
+    peach_fruit: 10, star_flower: 10, quantum_shroom: 10,
+  };
+  for (const [k, v] of Object.entries(v2Bundle)) {
+    if (ITEMS[k]) g.addItem(k, v);
+  }
+  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), 'cavern', 'build', 'tech', 'worldmap']));
+
+  // 2. 切换至地脉地宫层并瞬移至【地脉玄晶古龙王】龙巢前
+  const cw = g.worlds?.cavern;
+  if (cw) {
+    if (g.activeLayer === 'surface') {
+      g.surfacePos = { x: g.player.x, y: g.player.y };
+    }
+    g.activeLayer = 'cavern';
+    if (!Array.isArray(g.enemies.cavern)) g.enemies.cavern = [];
+    let dragon = g.enemies.cavern.find(e => e.typeId === 'boss_crystal_dragon' && e.hp > 0);
+    if (!dragon) {
+      const ds = cw.dragonSpawn || { tx: cw.spawnX, ty: Math.max(8, cw.spawnY - 16) };
+      const dx = (Number.isFinite(ds.x) ? ds.x : (ds.tx ?? cw.spawnX) * TILE_SIZE + 16);
+      const dy = (Number.isFinite(ds.y) ? ds.y : (ds.ty ?? Math.max(8, cw.spawnY - 16)) * TILE_SIZE + 16);
+      dragon = EntitiesMod.createEnemy('boss_crystal_dragon', dx, dy);
+      dragon.aggro = true;
+      g.enemies.cavern.push(dragon);
+    }
+    g.player.x = Math.max(64, Math.min((cw.width - 2) * TILE_SIZE, dragon.x));
+    g.player.y = Math.max(64, Math.min((cw.height - 2) * TILE_SIZE, dragon.y + 148));
+    g.camera.x = g.player.x;
+    g.camera.y = g.player.y;
+    const ptx = Math.floor(g.player.x / TILE_SIZE);
+    const pty = Math.floor(g.player.y / TILE_SIZE);
+    const campTile = cw.tiles?.[pty]?.[ptx + 1];
+    if (campTile && !campTile.building && !campTile.resource) {
+      campTile.building = { id: 'campfire', dir: 1, hp: 140, maxHp: 140 };
+    }
+  }
+
+  g.audio?.play('boss');
+  g.toast?.('🐉 [DEV] 已注入全套 v2.0 灵材仙丹，并瞬移至地宫【地脉玄晶古龙王】巢穴前！', 'good');
+  g.addLog?.('【开发者调试】已获取星辰合金/玄晶龙鳞/虚空结晶/离子护盾核，现身地宫古龙王前！', 'gold');
+  syncGameUi(g);
+}
+
+function actSpawnArmyAndQilin() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  const p = g.player;
+  const classes = ['vanguard', 'vanguard', 'rifleman', 'rifleman', 'siege_ram', 'siege_ram', 'mecha_guard', 'mecha_guard'];
+  classes.forEach((cls, idx) => {
+    const ang = (idx / classes.length) * Math.PI * 2;
+    const ux = p.x + Math.cos(ang) * 56;
+    const uy = p.y + Math.sin(ang) * 56;
+    const unit = spawnUnitSafe(ux, uy, cls);
+    g.disciples.push(unit);
+  });
+
+  const qilin = EntitiesMod.createBeast('mecha_qilin', p.x + 36, p.y - 28, true);
+  g.beasts.push(qilin);
+  g.stats.tamedCount = (g.stats.tamedCount || 0) + 1;
+
+  g.audio?.play('tame');
+  g.toast?.('⚔️ [DEV] 已召唤满编 8 人天工军团（先锋/火枪/冲车/机甲卫）+ 传说机甲麒麟！', 'good');
+  g.addLog?.('【开发者调试】满编天工军团与传说坐骑【机甲麒麟】已集结至掌门身侧！', 'gold');
+  syncGameUi(g);
+}
+
+function actSpawnBoss() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  const en = EntitiesMod.createEnemy('boss_bronze', g.player.x + 210, g.player.y);
+  en.aggro = true;
+  g.getCurrentEnemies().push(en);
+  g.audio?.play('boss');
+  g.toast?.('👹 [DEV] 已在附近召唤【青铜古煞王】Boss！', 'warn');
+  syncGameUi(g);
+}
+
+function actTriggerBloodMoon() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g.bloodMoonWarning = 0;
+  g.isBloodMoon = true;
+  g.timeOfDay = 21.0;
+  g.weather = WEATHERS.find(w => w.id === 'blood') || g.weather;
+  spawnBloodMoonHorde(g);
+  syncGameUi(g);
+}
+
+function actTriggerEvent() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  if (g.ui?.currentModal) g.ui.closeModal?.();
+  triggerStorytellerEvent(g);
+  syncGameUi(g);
+}
+
+function actSetTime(hour) {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g.timeOfDay = hour;
+  if (hour >= 6 && hour < 18) {
+    g.isBloodMoon = false;
+    g.bloodMoonWarning = 0;
+    g.weather = WEATHERS[0];
+  }
+  g.audio?.play('click');
+  g.toast?.(hour < 12 ? '☀️ [DEV] 时间已切换至清晨 08:00' : '🌙 [DEV] 时间已切换至深夜 22:00', 'good');
+  syncGameUi(g);
+}
+
+function actToggleGodMode() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devGodMode = !g._devGodMode;
+  if (g._devGodMode) {
+    startGodLoop();
+    g.player.hp = g.player.maxHp;
+    g.player.hunger = 100;
+    g.player.sanity = 100;
+    g.player.qi = g.player.maxQi;
+    g.player.bleeding = 0;
+    g.player.infected = 0;
+    g.toast?.('🛡️ [DEV] 无敌模式已开启（气血/饱食/道心/灵气恒满）', 'good');
+  } else {
+    g.toast?.('🛡️ [DEV] 无敌模式已关闭', 'warn');
+  }
+  syncGameUi(g);
+}
+
+// ===== 面板渲染与交互 =====
+function updatePanelStatus() {
+  if (!panelEl) return;
+  const statusEl = panelEl.querySelector('#lsDevStatus');
+  const godBtn = panelEl.querySelector('#lsDevBtnGod');
+  const ascendBtn = panelEl.querySelector('#lsDevBtnAscend');
+  const g = getGame();
+
+  if (!g || !g.running || !g.player) {
+    if (statusEl) statusEl.innerHTML = '状态：<b>尚未进入世界</b>（请先点击「开始新旅程」或读档）';
+    return;
+  }
+
+  const realmName = REALMS[g.player.realm]?.name || '凡胎';
+  const eraName = ERAS[g.era]?.name || '第一纪';
+  const cosmos = ensureCosmicState(g);
+  const scaleMeta = getScaleMeta(cosmos.maxScale);
+  const nextMeta = getScaleMeta(cosmos.maxScale + 1);
+  const aliveArmy = (g.disciples || []).filter(d => d.hp > 0).length;
+  const tamedBeasts = (g.beasts || []).filter(b => b.tamed && b.hp > 0).length;
+
+  if (statusEl) {
+    statusEl.innerHTML = [
+      `掌门：<b>${g.player.name}</b>（${realmName}） · 纪元：<b>${eraName.split('·')[1] || eraName}</b>`,
+      `最高星域：<b>${scaleMeta.icon} ${scaleMeta.name}</b> · 门人：<b>${aliveArmy}</b> · 灵兽：<b>${tamedBeasts}</b>`,
+      `模式：<b>${g.tutorialDone ? '自由沙盒' : `引导第${(g.tutorialStep || 0) + 1}章`}</b> · 无敌：<b>${g._devGodMode ? '开启中' : '关闭'}</b>`,
+    ].join('<br/>');
+  }
+  if (godBtn) {
+    godBtn.classList.toggle('active-on', !!g._devGodMode);
+    godBtn.textContent = g._devGodMode ? '🛡️ 无敌：开启中' : '🛡️ 无敌模式开关';
+  }
+  if (ascendBtn) {
+    ascendBtn.textContent = `🌌 一键破界升维 → ${nextMeta.shortName}`;
+  }
+}
+
+function makeDraggable(el, handle) {
+  let dragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  handle.addEventListener('mousedown', (e) => {
+    if (e.target.closest('button')) return;
+    dragging = true;
+    const rect = el.getBoundingClientRect();
+    offsetX = e.clientX - rect.left;
+    offsetY = e.clientY - rect.top;
+    el.style.right = 'auto';
+    el.style.left = `${rect.left}px`;
+    el.style.top = `${rect.top}px`;
+    e.preventDefault();
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const maxL = Math.max(8, window.innerWidth - el.offsetWidth - 8);
+    const maxT = Math.max(8, window.innerHeight - el.offsetHeight - 8);
+    const nx = Math.max(8, Math.min(maxL, e.clientX - offsetX));
+    const ny = Math.max(8, Math.min(maxT, e.clientY - offsetY));
+    el.style.left = `${nx}px`;
+    el.style.top = `${ny}px`;
+  });
+
+  window.addEventListener('mouseup', () => {
+    dragging = false;
+  });
+}
+
+function actLaunchSpaceBattle() {
+  const g = ensureRunningGame();
+  if (!g) return;
+
+  const cosmos = ensureCosmicState(g);
+  if (cosmos.maxScale < 2) {
+    cosmos.maxScale = 2;
+    cosmos.viewingScale = 2;
+  }
+  const scale = Math.max(2, cosmos.maxScale);
+  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), 'worldmap']));
+
+  const nodes = getCosmicNodes(g, scale);
+  let target = nodes.find(n => n && n.faction !== 'player' && !n.isHome);
+  if (!target) {
+    const meta = getScaleMeta(scale);
+    target = {
+      id: `dev_titan_s${scale}`,
+      name: `${meta.shortName}·太乙量子死星`,
+      faction: `cosmic_dev_${scale}`,
+      factionName: '太乙量子神朝',
+      cosmicScale: scale,
+      scaleIndex: scale,
+      garrison: Math.round(240 * Math.pow(2.5, Math.min(6, scale - 2))),
+      tax: Math.round(400 * Math.pow(2.5, Math.min(6, scale - 2))),
+      sciTax: 120 * scale,
+      spiritTax: 40 * scale,
+      relation: -80,
+      color: '#c084fc',
+      megastructures: [],
+    };
+  }
+
+  if (g.ui?.currentModal) g.ui.closeModal?.();
+  closeDevConsole();
+  startSpaceBattle(g, target, scale);
+}
+
+function actSmiteAllEnemies() {
+  const g = getGame();
+  if (!g || !g.running) return;
+  if (isSpaceBattleActive(g) && smiteSpaceBattle(g)) {
+    updatePanelStatus();
+    return;
+  }
+  const enemies = g.getCurrentEnemies?.() || [];
+  let killed = 0;
+  for (const en of enemies) {
+    if (en.hp > 0) {
+      if (typeof EntitiesMod.damageEnemy === 'function') {
+        EntitiesMod.damageEnemy(g, en, en.hp + 9999, '#e6bc66');
+      } else {
+        en.hp = 0;
+      }
+      killed++;
+    }
+  }
+  const w = g.getCurrentWorld?.();
+  let demolished = 0;
+  if (w?.tiles && g.activeLayer === 'siege') {
+    for (const row of w.tiles) {
+      for (const t of row) {
+        if (t.building?.hostile) {
+          t.building = null;
+          demolished++;
+        }
+      }
+    }
+  }
+  g.audio?.play('gong');
+  g.toast?.(`💥 天威清场！秒杀 ${killed} 名敌寇${demolished ? `并摧毁 ${demolished} 座敌方城防` : ''}！`, 'good');
+  updatePanelStatus();
+}
+
+function openAuthModal() {
+  injectStyles();
+  if (authModalEl) {
+    authModalEl.querySelector('input')?.focus();
+    return;
+  }
+
+  const wrap = document.createElement('div');
+  wrap.className = 'ls-dev-backdrop';
+  wrap.innerHTML = `
+    <div class="ls-dev-auth-card" id="lsDevAuthCard">
+      <div class="ls-dev-head">
+        <div class="ls-dev-title">🔐 灵枢天机调试密钥 <span class="ls-dev-seal">DEV</span></div>
+        <button class="ls-dev-close" id="lsDevAuthClose" title="关闭">✕</button>
+      </div>
+      <div style="font-size:12px;color:#b8a68a;margin-bottom:10px;line-height:1.5;">
+        请输入开发者权限口令以解锁全权限调试控制台：
+      </div>
+      <input id="lsDevPassInput" class="ls-dev-input" type="password" inputmode="numeric" maxlength="16" placeholder="请输入密钥..." autocomplete="off" />
+      <div id="lsDevAuthErr" class="ls-dev-err"></div>
+      <div class="ls-dev-grid">
+        <button class="ls-dev-btn gold" id="lsDevAuthSubmit">🔓 验证解锁</button>
+        <button class="ls-dev-btn" id="lsDevAuthCancel">取消</button>
+      </div>
+    </div>
+  `;
+
+  const closeAuth = () => {
+    wrap.remove();
+    authModalEl = null;
+  };
+
+  const trySubmit = () => {
+    const inp = wrap.querySelector('#lsDevPassInput');
+    const err = wrap.querySelector('#lsDevAuthErr');
+    const card = wrap.querySelector('#lsDevAuthCard');
+    const val = (inp.value || '').trim();
+    if (val === DEV_PASS) {
+      setUnlocked(true);
+      closeAuth();
+      getGame()?.audio?.play('gong');
+      openPanel();
+    } else {
+      err.textContent = '密钥校验失败，请重新输入！';
+      card.classList.remove('shake');
+      void card.offsetWidth;
+      card.classList.add('shake');
+      inp.value = '';
+      inp.focus();
+    }
+  };
+
+  wrap.querySelector('#lsDevAuthClose').addEventListener('click', closeAuth);
+  wrap.querySelector('#lsDevAuthCancel').addEventListener('click', closeAuth);
+  wrap.querySelector('#lsDevAuthSubmit').addEventListener('click', trySubmit);
+  wrap.querySelector('#lsDevPassInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); trySubmit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAuth(); }
+  });
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap) closeAuth();
+  });
+
+  document.body.appendChild(wrap);
+  authModalEl = wrap;
+  setTimeout(() => wrap.querySelector('#lsDevPassInput')?.focus(), 20);
+}
+
+function openPanel() {
+  injectStyles();
+  if (panelEl) {
+    updatePanelStatus();
+    return;
+  }
+
+  const el = document.createElement('div');
+  el.className = 'ls-dev-panel';
+  el.id = 'lingshuDevPanel';
+  el.innerHTML = `
+    <div class="ls-dev-panel-bar" id="lsDevDragHandle">
+      <div class="ls-dev-title">🛠️ 开发者全权限调试台 <span class="ls-dev-seal">全权</span></div>
+      <button class="ls-dev-close" id="lsDevCloseBtn" title="关闭 [F9]">✕</button>
+    </div>
+    <div class="ls-dev-panel-body">
+      <div class="ls-dev-status" id="lsDevStatus">加载中...</div>
+
+      <div>
+        <div class="ls-dev-group-title">核心一键解锁与物资</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn gold full" id="lsDevBtnUnlock">🔓 解锁全部系统 + 全部科技 + 全装备 + 自由模式</button>
+          <button class="ls-dev-btn jade full" id="lsDevBtnRes">💰 注入全物资（+9999币 / +5000科研 / +10道果 / 全道具+200）</button>
+          <button class="ls-dev-btn full" id="lsDevBtnPalace">🏛️ 速建【太初宗门大殿】并登座开启统筹规划</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="ls-dev-group-title">修仙境界与诸天升维</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn" id="lsDevBtnRealm">⚡ 突破下一境界</button>
+          <button class="ls-dev-btn gold" id="lsDevBtnMax">🌟 赛博飞升 + 全大道功法</button>
+          <button class="ls-dev-btn jade full" id="lsDevBtnAscend">🌌 一键破界升维</button>
+          <button class="ls-dev-btn gold full" id="lsDevBtnScrolls">📜 注入全部修仙卷轴 + 工业重炮 + 瞬移奇观</button>
+          <button class="ls-dev-btn danger full" id="lsDevBtnDragonV2">🐉 瞬移地宫玄晶古龙王 / 注入v2新神器</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="ls-dev-group-title">战团武装与事件演武</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn gold full" id="lsDevBtnArmy">⚔️ 召唤满编军团（8战兵冲车机甲）+ 机甲麒麟</button>
+          <button class="ls-dev-btn jade full" id="lsDevBtnSpaceWar">🚀 直启星系太空舰队战（360°仙舟舰队深空决战）</button>
+          <button class="ls-dev-btn danger full" id="lsDevBtnSmite">💥 天威清场（秒杀全部地面敌军或太空轨道泰坦）</button>
+        </div>
+        <div class="ls-dev-grid cols-3" style="margin-top:6px;">
+          <button class="ls-dev-btn danger" id="lsDevBtnBoss">👹 召唤Boss</button>
+          <button class="ls-dev-btn danger" id="lsDevBtnBlood">🩸 血月尸潮</button>
+          <button class="ls-dev-btn" id="lsDevBtnEvent">🎲 天道奇遇</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="ls-dev-group-title">昼夜与生存护体</div>
+        <div class="ls-dev-grid cols-3">
+          <button class="ls-dev-btn" id="lsDevBtnDay">☀️ 清晨 08:00</button>
+          <button class="ls-dev-btn" id="lsDevBtnNight">🌙 深夜 22:00</button>
+          <button class="ls-dev-btn" id="lsDevBtnGod">🛡️ 无敌模式开关</button>
+        </div>
+      </div>
+
+      <div class="ls-dev-foot">
+        <span>快捷键：F9 或 Ctrl+Shift+D 开关</span>
+        <button class="ls-dev-close" id="lsDevRelockBtn" title="清除本次会话授权">🔒 锁定</button>
+      </div>
+    </div>
+  `;
+
+  el.querySelector('#lsDevCloseBtn').addEventListener('click', closeDevConsole);
+  el.querySelector('#lsDevBtnUnlock').addEventListener('click', actUnlockAll);
+  el.querySelector('#lsDevBtnRes').addEventListener('click', actInjectResources);
+  el.querySelector('#lsDevBtnPalace').addEventListener('click', actBuildPalaceAndPlan);
+  el.querySelector('#lsDevBtnRealm').addEventListener('click', actNextRealm);
+  el.querySelector('#lsDevBtnMax').addEventListener('click', actMaxAscension);
+  el.querySelector('#lsDevBtnAscend').addEventListener('click', actAscendCosmos);
+  el.querySelector('#lsDevBtnScrolls').addEventListener('click', actGiveScrollsCannonsAndTeleport);
+  el.querySelector('#lsDevBtnDragonV2').addEventListener('click', actTeleportCrystalDragonAndV2);
+  el.querySelector('#lsDevBtnArmy').addEventListener('click', actSpawnArmyAndQilin);
+  el.querySelector('#lsDevBtnSpaceWar').addEventListener('click', actLaunchSpaceBattle);
+  el.querySelector('#lsDevBtnSmite').addEventListener('click', actSmiteAllEnemies);
+  el.querySelector('#lsDevBtnBoss').addEventListener('click', actSpawnBoss);
+  el.querySelector('#lsDevBtnBlood').addEventListener('click', actTriggerBloodMoon);
+  el.querySelector('#lsDevBtnEvent').addEventListener('click', actTriggerEvent);
+  el.querySelector('#lsDevBtnDay').addEventListener('click', () => actSetTime(8.0));
+  el.querySelector('#lsDevBtnNight').addEventListener('click', () => actSetTime(22.0));
+  el.querySelector('#lsDevBtnGod').addEventListener('click', actToggleGodMode);
+  el.querySelector('#lsDevRelockBtn').addEventListener('click', () => {
+    setUnlocked(false);
+    closeDevConsole();
+  });
+
+  makeDraggable(el, el.querySelector('#lsDevDragHandle'));
+  document.body.appendChild(el);
+  panelEl = el;
+  updatePanelStatus();
+}
+
+export function openDevConsole() {
+  if (panelEl) {
+    updatePanelStatus();
+    return;
+  }
+  if (isUnlocked()) openPanel();
+  else openAuthModal();
+}
+
+export function closeDevConsole() {
+  if (authModalEl) {
+    authModalEl.remove();
+    authModalEl = null;
+  }
+  if (panelEl) {
+    panelEl.remove();
+    panelEl = null;
+  }
+}
+
+export function toggleDevConsole() {
+  if (panelEl || authModalEl) closeDevConsole();
+  else openDevConsole();
+}
+
+// 全局热键监听（F9 / Ctrl+Shift+D）+ 暴露便捷全局入口
+if (typeof window !== 'undefined') {
+  window.openDevConsole = openDevConsole;
+  window.closeDevConsole = closeDevConsole;
+  window.toggleDevConsole = toggleDevConsole;
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'F9' || (e.ctrlKey && e.shiftKey && e.code === 'KeyD')) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleDevConsole();
+      return;
+    }
+    if (e.code === 'Escape' && (authModalEl || panelEl)) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDevConsole();
+    }
+  }, true);
+}

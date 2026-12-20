@@ -1,0 +1,15 @@
+# 运行时存档与好友反馈数据（不入库）
+saves/
+feedback/
+*.zip
+
+# Python / 系统缓存
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# Electron 桌面打包产物
+desktop/node_modules/
+desktop/dist/
+desktop/build/

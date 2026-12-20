@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>灵枢纪元：万象宗门 — 开发者试玩反馈看板</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #110d0a;
+      --card: #1c1510;
+      --card-2: #241b14;
+      --border: #6f512d;
+      --gold: #e6bc66;
+      --jade: #57c4ad;
+      --red: #d95b49;
+      --text: #f3e8d2;
+      --muted: #b19f82;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 12% 10%, rgba(230, 188, 102, 0.08), transparent 40%),
+        radial-gradient(circle at 88% 90%, rgba(87, 196, 173, 0.07), transparent 42%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      padding: 20px 16px 48px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    .hidden { display: none !important; }
+    .mono { font-family: "Consolas", "Cascadia Mono", monospace; }
+
+    /* 顶部标题栏 */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid rgba(230, 188, 102, 0.25);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 { font-size: 20px; color: var(--gold); letter-spacing: 0.6px; }
+    .brand-tag {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 3px;
+      background: rgba(87, 196, 173, 0.16);
+      border: 1px solid rgba(87, 196, 173, 0.45);
+      color: #8cebd5;
+    }
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .btn {
+      padding: 7px 13px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { border-color: var(--gold); color: #fff; }
+    .btn-gold {
+      background: linear-gradient(180deg, #c69644, #8f6321);
+      border-color: #f0ca78;
+      color: #1a1107;
+    }
+    .btn-gold:hover { color: #110a02; background: linear-gradient(180deg, #d8a956, #a4742a); }
+    .btn-danger { border-color: rgba(217, 91, 73, 0.55); color: #f6b2a7; }
+    .btn-danger:hover { background: rgba(217, 91, 73, 0.24); border-color: var(--red); }
+
+    /* 登录框 */
+    .login-box {
+      max-width: 400px;
+      margin: 72px auto 0;
+      background: linear-gradient(175deg, #211913, #15100c);
+      border: 2px solid var(--border);
+      border-radius: 4px;
+      padding: 24px 22px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+    }
+    .login-box h2 { font-size: 17px; color: var(--gold); margin-bottom: 6px; }
+    .login-box p { font-size: 12px; color: var(--muted); margin-bottom: 16px; }
+    .input {
+      width: 100%;
+      padding: 9px 11px;
+      background: #100c09;
+      border: 1px solid #5c4327;
+      border-radius: 3px;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+    .input:focus { border-color: var(--gold); }
+    .login-err {
+      margin-top: 10px;
+      padding: 7px 10px;
+      border-radius: 3px;
+      background: rgba(217, 91, 73, 0.2);
+      border: 1px solid rgba(217, 91, 73, 0.5);
+      color: #ffd0c8;
+      font-size: 12px;
+    }
+
+    /* KPI 卡片 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid rgba(111, 81, 45, 0.6);
+      border-radius: 4px;
+      padding: 12px 14px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .kpi-val { font-size: 24px; font-weight: 700; color: var(--gold); }
+    .kpi-val.jade { color: var(--jade); }
+    .kpi-val.red { color: #f08070; }
+
+    /* 筛选栏 */
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 12px;
+      background: var(--card);
+      border: 1px solid rgba(111, 81, 45, 0.55);
+      border-radius: 4px;
+      margin-bottom: 14px;
+    }
+    .pill {
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 3px;
+      border: 1px solid #594126;
+      background: #140f0b;
+      color: #d6c3a4;
+      cursor: pointer;
+    }
+    .pill.active {
+      border-color: var(--gold);
+      background: rgba(230, 188, 102, 0.2);
+      color: #ffebbd;
+      font-weight: 700;
+    }
+    .filters select, .filters input {
+      background: #120d09;
+      border: 1px solid #5c4327;
+      border-radius: 3px;
+      color: var(--text);
+      padding: 5px 9px;
+      font-size: 12px;
+      outline: none;
+    }
+    .filters input { flex: 1; min-width: 170px; }
+
+    /* 反馈列表 */
+    .list { display: flex; flex-direction: column; gap: 12px; }
+    .empty {
+      text-align: center;
+      padding: 46px 16px;
+      color: var(--muted);
+      background: var(--card);
+      border: 1px dashed rgba(111, 81, 45, 0.55);
+      border-radius: 4px;
+    }
+    .fb-card {
+      background: linear-gradient(180deg, rgba(33, 25, 19, 0.96), rgba(22, 16, 12, 0.96));
+      border: 1px solid rgba(125, 93, 54, 0.65);
+      border-radius: 4px;
+      padding: 14px 16px;
+    }
+    .fb-card.has-err { border-left: 3px solid var(--red); }
+    .fb-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 9px;
+    }
+    .fb-meta-left { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .cat-tag {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 3px;
+      border: 1px solid transparent;
+    }
+    .cat-bug      { background: rgba(217, 91, 73, 0.2);  border-color: rgba(217, 91, 73, 0.55);  color: #ffb8ad; }
+    .cat-gameplay { background: rgba(87, 196, 173, 0.16); border-color: rgba(87, 196, 173, 0.45); color: #8ef0da; }
+    .cat-balance  { background: rgba(230, 188, 102, 0.18); border-color: rgba(230, 188, 102, 0.5); color: #ffe5a6; }
+    .cat-art_ui   { background: rgba(184, 148, 232, 0.18); border-color: rgba(184, 148, 232, 0.5); color: #dec9fa; }
+    .cat-praise   { background: rgba(123, 196, 127, 0.18); border-color: rgba(123, 196, 127, 0.5); color: #b7f0ba; }
+
+    .stars { color: #f0c251; letter-spacing: 1px; font-size: 14px; }
+    .nick { font-weight: 700; color: #fff0d1; }
+    .sub-meta { font-size: 12px; color: var(--muted); }
+    .fb-content {
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: rgba(13, 9, 7, 0.68);
+      border: 1px solid rgba(111, 81, 45, 0.35);
+      border-radius: 3px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      color: #f8efdd;
+    }
+    .snap-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .chip {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(160, 130, 90, 0.25);
+      color: #cdb998;
+    }
+    .err-box {
+      background: rgba(184, 59, 42, 0.16);
+      border: 1px solid rgba(217, 91, 73, 0.45);
+      border-radius: 3px;
+      padding: 8px 10px;
+      font-size: 12px;
+      color: #ffc5bc;
+      margin-top: 6px;
+    }
+    .err-item {
+      margin-top: 4px;
+      font-family: "Consolas", "Cascadia Mono", monospace;
+      font-size: 11px;
+      word-break: break-all;
+    }
+    .fb-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 11px;
+      color: #8f7e65;
+    }
+    .copy-mini {
+      padding: 3px 8px;
+      font-size: 11px;
+      border-radius: 2px;
+      border: 1px solid rgba(216, 174, 94, 0.4);
+      background: rgba(255, 255, 255, 0.04);
+      color: #e6cfa2;
+      cursor: pointer;
+    }
+    .copy-mini:hover { border-color: var(--gold); color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <h1>📜 灵枢纪元 · 试玩意见看板</h1>
+        <span class="brand-tag">开发者后台</span>
+      </div>
+      <div class="top-actions">
+        <a class="btn" href="/">🎮 返回游戏</a>
+        <button id="btnRefresh" class="btn hidden" type="button">🔄 刷新</button>
+        <button id="btnExportCsv" class="btn hidden" type="button">📥 导出 CSV</button>
+        <button id="btnExportJson" class="btn hidden" type="button">📋 导出 JSON</button>
+        <button id="btnLogout" class="btn btn-danger hidden" type="button">🔒 退出</button>
+      </div>
+    </header>
+
+    <!-- 登录认证区 -->
+    <section id="loginSection" class="login-box">
+      <h2>🔐 输入开发者口令</h2>
+      <p>默认口令为 <code class="mono">070710</code>（可通过环境变量 <code class="mono">LINGSHU_ADMIN_KEY</code> 自定义）</p>
+      <form id="loginForm">
+        <input id="keyInput" class="input mono" type="password" placeholder="请输入管理口令..." autocomplete="current-password" />
+        <button class="btn btn-gold" type="submit" style="width:100%;justify-content:center;margin-top:12px;">✦ 进入反馈看板</button>
+      </form>
+      <div id="loginErr" class="login-err hidden"></div>
+    </section>
+
+    <!-- 主看板 -->
+    <main id="dashSection" class="hidden">
+      <section class="kpi-grid">
+        <div class="kpi"><div class="kpi-label">累计收到反馈</div><div id="kpiTotal" class="kpi-val">0</div></div>
+        <div class="kpi"><div class="kpi-label">好友平均评分</div><div id="kpiAvg" class="kpi-val jade">-</div></div>
+        <div class="kpi"><div class="kpi-label">🐛 BUG 反馈数</div><div id="kpiBug" class="kpi-val red">0</div></div>
+        <div class="kpi"><div class="kpi-label">⚠️ 含报错日志</div><div id="kpiErr" class="kpi-val red">0</div></div>
+        <div class="kpi"><div class="kpi-label">今日新增</div><div id="kpiToday" class="kpi-val">0</div></div>
+      </section>
+
+      <section class="filters">
+        <div id="catPills" style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="pill active" data-cat="all" type="button">全部</button>
+          <button class="pill" data-cat="bug" type="button">🐛 BUG反馈</button>
+          <button class="pill" data-cat="gameplay" type="button">🎮 玩法建议</button>
+          <button class="pill" data-cat="balance" type="button">⚖️ 数值平衡</button>
+          <button class="pill" data-cat="art_ui" type="button">🎨 美术UI</button>
+          <button class="pill" data-cat="praise" type="button">👍 夸夸体验</button>
+        </div>
+        <select id="ratingFilter">
+          <option value="all">全部评分</option>
+          <option value="low">仅低分 (1~2★)</option>
+          <option value="mid">中等 (3★)</option>
+          <option value="high">好评 (4~5★)</option>
+          <option value="has_err">仅含 JS 报错</option>
+        </select>
+        <input id="searchInput" type="search" placeholder="搜索昵称 / 意见内容 / 报错关键词..." />
+      </section>
+
+      <section id="listEl" class="list"></section>
+    </main>
+  </div>
+
+  <script>
+    const KEY_STORAGE = 'lingshu_admin_key_session';
+    const CAT_MAP = {
+      bug:      { label: '🐛 BUG反馈', cls: 'cat-bug' },
+      gameplay: { label: '🎮 玩法建议', cls: 'cat-gameplay' },
+      balance:  { label: '⚖️ 数值平衡', cls: 'cat-balance' },
+      art_ui:   { label: '🎨 美术UI',   cls: 'cat-art_ui' },
+      praise:   { label: '👍 夸夸体验', cls: 'cat-praise' },
+    };
+
+    let adminKey = '';
+    let allItems = [];
+    let activeCat = 'all';
+
+    const loginSection = document.getElementById('loginSection');
+    const dashSection = document.getElementById('dashSection');
+    const loginErr = document.getElementById('loginErr');
+    const keyInput = document.getElementById('keyInput');
+    const listEl = document.getElementById('listEl');
+    const ratingFilter = document.getElementById('ratingFilter');
+    const searchInput = document.getElementById('searchInput');
+    const dashButtons = ['btnRefresh', 'btnExportCsv', 'btnExportJson', 'btnLogout'].map(id => document.getElementById(id));
+
+    function escHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showLogin(errMsg = '') {
+      loginSection.classList.remove('hidden');
+      dashSection.classList.add('hidden');
+      dashButtons.forEach(b => b.classList.add('hidden'));
+      if (errMsg) {
+        loginErr.textContent = errMsg;
+        loginErr.classList.remove('hidden');
+      } else {
+        loginErr.classList.add('hidden');
+      }
+    }
+
+    function showDashboard() {
+      loginSection.classList.add('hidden');
+      dashSection.classList.remove('hidden');
+      dashButtons.forEach(b => b.classList.remove('hidden'));
+    }
+
+    async function fetchFeedback(key) {
+      const res = await fetch(`/api/feedback?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `请求失败 (${res.status})`);
+      }
+      return data;
+    }
+
+    function renderKpis(items, stats) {
+      document.getElementById('kpiTotal').textContent = String(items.length);
+      document.getElementById('kpiAvg').textContent = items.length ? `${stats.avgRating} ★` : '-';
+      document.getElementById('kpiBug').textContent = String(stats.byCategory?.bug || 0);
+      document.getElementById('kpiErr').textContent = String(stats.withErrors || 0);
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayCount = items.filter(it => String(it.createdAt || '').startsWith(todayStr) || String(it.createdAtLocal || '').startsWith(todayStr)).length;
+      document.getElementById('kpiToday').textContent = String(todayCount);
+    }
+
+    function renderList() {
+      const rf = ratingFilter.value;
+      const kw = searchInput.value.trim().toLowerCase();
+
+      const filtered = allItems.filter(it => {
+        if (activeCat !== 'all' && it.category !== activeCat) return false;
+        const r = Number(it.rating || 5);
+        const errs = it.snapshot?.recentErrors || [];
+        if (rf === 'low' && r > 2) return false;
+        if (rf === 'mid' && r !== 3) return false;
+        if (rf === 'high' && r < 4) return false;
+        if (rf === 'has_err' && errs.length === 0) return false;
+        if (kw) {
+          const hay = [
+            it.nickname, it.content, it.contact, it.ipMasked,
+            it.snapshot?.eraName, it.snapshot?.realmName,
+            ...errs.map(e => e.message)
+          ].join(' ').toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="empty">暂无符合条件的试玩反馈。把游戏链接发给好友，右上角点击「📝 提意见」即可实时出现在这里！</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map((it, idx) => {
+        const cat = CAT_MAP[it.category] || { label: escHtml(it.category), cls: 'cat-gameplay' };
+        const rating = Math.max(1, Math.min(5, Number(it.rating || 5)));
+        const stars = '★'.repeat(rating) + '☆'.repeat(5 - rating);
+        const snap = it.snapshot || {};
+        const errs = Array.isArray(snap.recentErrors) ? snap.recentErrors : [];
+
+        const chips = [];
+        if (snap.eraName) chips.push(`纪元: ${snap.eraName}`);
+        if (snap.realmName) chips.push(`境界: ${snap.realmName}`);
+        if (snap.cosmosName) chips.push(`尺度: ${snap.cosmosName}`);
+        if (snap.layer) chips.push(`位面: ${snap.layer}`);
+        if (snap.playerPos && snap.playerPos !== '-') chips.push(`坐标: ${snap.playerPos}`);
+        if (snap.fps) chips.push(`FPS: ${snap.fps}`);
+        if (snap.viewport) chips.push(`画面: ${snap.viewport}`);
+        if (it.playerId) chips.push(`玩家ID: ${it.playerId}`);
+
+        const errHtml = errs.length ? `
+          <div class="err-box">
+            <b>⚠️ 自动捕获 ${errs.length} 条运行报错：</b>
+            ${errs.map(e => `<div class="err-item">[${escHtml(e.time)}] (${escHtml(e.type)}) ${escHtml(e.message)} ${e.source ? `@ ${escHtml(e.source)}:${escHtml(e.line)}` : ''}</div>`).join('')}
+          </div>
+        ` : '';
+
+        return `
+          <article class="fb-card ${errs.length ? 'has-err' : ''}">
+            <div class="fb-head">
+              <div class="fb-meta-left">
+                <span class="cat-tag ${cat.cls}">${cat.label}</span>
+                <span class="stars" title="${rating}星">${stars}</span>
+                <span class="nick">${escHtml(it.nickname || '匿名道友')}</span>
+                ${it.contact ? `<span class="sub-meta">· 联系: ${escHtml(it.contact)}</span>` : ''}
+              </div>
+              <div class="sub-meta mono">${escHtml(it.createdAtLocal || it.createdAt || '')}</div>
+            </div>
+            <div class="fb-content">${escHtml(it.content)}</div>
+            ${chips.length ? `<div class="snap-chips">${chips.map(c => `<span class="chip mono">${escHtml(c)}</span>`).join('')}</div>` : ''}
+            ${errHtml}
+            <div class="fb-foot">
+              <span class="mono">ID: ${escHtml(it.id)} · IP: ${escHtml(it.ipMasked || '-')} · UA: ${escHtml((it.userAgent || '').slice(0, 72))}</span>
+              <button class="copy-mini" type="button" data-copy-idx="${idx}">📋 复制该条用于排查</button>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('.copy-mini').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const item = filtered[Number(btn.dataset.copyIdx)];
+          if (!item) return;
+          const text = JSON.stringify(item, null, 2);
+          try {
+            await navigator.clipboard.writeText(text);
+            btn.textContent = '✅ 已复制';
+            setTimeout(() => { btn.textContent = '📋 复制该条用于排查'; }, 1500);
+          } catch (_) {
+            alert('复制失败，请使用顶部「导出 JSON」按钮');
+          }
+        });
+      });
+    }
+
+    async function loadAndRender(key) {
+      const data = await fetchFeedback(key);
+      adminKey = key;
+      try { sessionStorage.setItem(KEY_STORAGE, key); } catch (_) {}
+      allItems = data.items || [];
+      renderKpis(allItems, data.stats || {});
+      renderList();
+      showDashboard();
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const k = keyInput.value.trim();
+      if (!k) return;
+      try {
+        await loadAndRender(k);
+      } catch (err) {
+        showLogin(err.message);
+      }
+    });
+
+    document.getElementById('catPills').addEventListener('click', (e) => {
+      const btn = e.target.closest('.pill');
+      if (!btn) return;
+      activeCat = btn.dataset.cat || 'all';
+      document.querySelectorAll('#catPills .pill').forEach(p => p.classList.toggle('active', p.dataset.cat === activeCat));
+      renderList();
+    });
+    ratingFilter.addEventListener('change', renderList);
+    searchInput.addEventListener('input', renderList);
+
+    document.getElementById('btnRefresh').addEventListener('click', async () => {
+      try { await loadAndRender(adminKey); } catch (err) { showLogin(err.message); }
+    });
+    document.getElementById('btnExportCsv').addEventListener('click', () => {
+      window.location.href = `/api/feedback?key=${encodeURIComponent(adminKey)}&format=csv`;
+    });
+    document.getElementById('btnExportJson').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(allItems, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `lingshu-feedback-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+    document.getElementById('btnLogout').addEventListener('click', () => {
+      adminKey = '';
+      try { sessionStorage.removeItem(KEY_STORAGE); } catch (_) {}
+      keyInput.value = '';
+      showLogin();
+    });
+
+    // 支持 URL ?key=xxx 或 sessionStorage 自动登录
+    (async () => {
+      const params = new URLSearchParams(window.location.search);
+      const urlKey = params.get('key');
+      const savedKey = (() => { try { return sessionStorage.getItem(KEY_STORAGE) || ''; } catch (_) { return ''; } })();
+      const initKey = urlKey || savedKey;
+      if (initKey) {
+        try {
+          await loadAndRender(initKey);
+          return;
+        } catch (err) {
+          showLogin(err.message);
+          return;
+        }
+      }
+      showLogin();
+    })();
+  </script>
+</body>
+</html>

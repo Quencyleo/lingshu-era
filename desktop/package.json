@@ -1,0 +1,112 @@
+{
+  "name": "lingshu-era",
+  "productName": "LingShuEra",
+  "version": "1.0.0",
+  "private": true,
+  "description": "灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) — Desktop & Steam Electron Build",
+  "main": "main.js",
+  "author": "LingShu Era Studio",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "start:dev": "electron . --devtools",
+    "build:steam": "electron-builder --win dir --x64",
+    "build:win": "electron-builder --win nsis portable --x64",
+    "build:win-all": "electron-builder --win dir nsis portable --x64",
+    "build:mac": "electron-builder --mac dmg zip",
+    "build:linux": "electron-builder --linux dir AppImage"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.lingshuera.myriadsect",
+    "productName": "LingShuEra",
+    "copyright": "Copyright © 2026 LingShu Era Studio",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../index.html",
+        "to": "game/index.html"
+      },
+      {
+        "from": "../css",
+        "to": "game/css",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../js",
+        "to": "game/js",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "executableName": "LingShuEra",
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "灵枢纪元：万象宗门",
+      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.strategy-games",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "linux": {
+      "category": "Game",
+      "executableName": "LingShuEra",
+      "target": [
+        "dir",
+        "AppImage"
+      ]
+    }
+  }
+}

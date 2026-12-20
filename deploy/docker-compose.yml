@@ -1,0 +1,17 @@
+services:
+  lingshu-era:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: lingshu-era-server
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      - LINGSHU_HOST=0.0.0.0
+      - LINGSHU_PORT=8765
+      - LINGSHU_ADMIN_KEY=070710
+      - LINGSHU_ALLOW_PUBLIC_LLM=0
+    volumes:
+      - ../saves:/app/saves
+      - ../feedback:/app/feedback

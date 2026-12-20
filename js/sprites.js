@@ -1,0 +1,3889 @@
+// 程序化 HD 像素风艺术精灵库 (32×32 地形/建筑/作物/灵兽 · 24×32 精致角色 · 40×40 现代废墟 · 48×48 Boss/奇观 · 16×16 道具图标)
+// 全纯代码离屏 Canvas 生成，imageSmoothingEnabled = false，启动缓存 60FPS 零开销！
+
+function makeSprite(w, h, drawFn) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  drawFn(ctx, w, h);
+  return c;
+}
+
+function px(ctx, x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
+}
+
+// 严格像素级 Bresenham 直线（绝无抗锯齿糊边）
+function pxLine(ctx, x0, y0, x1, y1, color, thick = 1) {
+  x0 = Math.floor(x0); y0 = Math.floor(y0);
+  x1 = Math.floor(x1); y1 = Math.floor(y1);
+  ctx.fillStyle = color;
+  const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  while (true) {
+    ctx.fillRect(x0, y0, thick, thick);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+
+// 严格像素级填充椭圆（零模糊边缘，适合屋顶穹顶、龟甲、头盔、灵珠、树冠）
+function pxEllipse(ctx, cx, cy, rx, ry, color) {
+  ctx.fillStyle = color;
+  const x0 = Math.floor(cx - rx), x1 = Math.ceil(cx + rx);
+  const y0 = Math.floor(cy - ry), y1 = Math.ceil(cy + ry);
+  const rx2 = Math.max(0.5, rx * rx);
+  const ry2 = Math.max(0.5, ry * ry);
+  for (let y = y0; y <= y1; y++) {
+    const dy = (y + 0.5) - cy;
+    const termY = (dy * dy) / ry2;
+    if (termY > 1) continue;
+    for (let x = x0; x <= x1; x++) {
+      const dx = (x + 0.5) - cx;
+      if ((dx * dx) / rx2 + termY <= 1.0) {
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+}
+
+// 严格像素级空心椭圆环
+function pxRing(ctx, cx, cy, rxOut, ryOut, rxIn, ryIn, color) {
+  ctx.fillStyle = color;
+  const x0 = Math.floor(cx - rxOut), x1 = Math.ceil(cx + rxOut);
+  const y0 = Math.floor(cy - ryOut), y1 = Math.ceil(cy + ryOut);
+  for (let y = y0; y <= y1; y++) {
+    const dy = (y + 0.5) - cy;
+    for (let x = x0; x <= x1; x++) {
+      const dx = (x + 0.5) - cx;
+      const dOut = (dx * dx) / (rxOut * rxOut) + (dy * dy) / (ryOut * ryOut);
+      const dIn = (dx * dx) / (rxIn * rxIn) + (dy * dy) / (ryIn * ryIn);
+      if (dOut <= 1.0 && dIn >= 1.0) ctx.fillRect(x, y, 1, 1);
+    }
+  }
+}
+
+function drawGrid(ctx, rows, palette, ox = 0, oy = 0) {
+  for (let y = 0; y < rows.length; y++) {
+    const row = rows[y];
+    for (let x = 0; x < row.length; x++) {
+      const ch = row[x];
+      if (ch !== '.' && ch !== ' ' && palette[ch]) {
+        ctx.fillStyle = palette[ch];
+        ctx.fillRect(ox + x, oy + y, 1, 1);
+      }
+    }
+  }
+}
+
+function parseHex(hex) {
+  const h = hex.replace('#', '');
+  const n = parseInt(h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// 1px 精准暗色外描边，让所有前景角色、灵兽、建筑、植物在地形上立体跳脱
+function applyOutline(canvas, outlineHex = '#0c111a') {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.getImageData(0, 0, w, h);
+  const src = new Uint8ClampedArray(img.data);
+  const dst = img.data;
+  const [or, og, ob] = parseHex(outlineHex);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (src[idx + 3] > 20) continue;
+      const hasNeighbor =
+        (x > 0 && src[(y * w + (x - 1)) * 4 + 3] >= 180) ||
+        (x < w - 1 && src[(y * w + (x + 1)) * 4 + 3] >= 180) ||
+        (y > 0 && src[((y - 1) * w + x) * 4 + 3] >= 180) ||
+        (y < h - 1 && src[((y + 1) * w + x) * 4 + 3] >= 180);
+      if (hasNeighbor) {
+        dst[idx] = or;
+        dst[idx + 1] = og;
+        dst[idx + 2] = ob;
+        dst[idx + 3] = 255;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+function makeOutlinedSprite(w, h, outlineHex, drawFn, postFn = null) {
+  const c = makeSprite(w, h, drawFn);
+  applyOutline(c, outlineHex);
+  if (postFn) {
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    postFn(ctx, w, h);
+  }
+  return c;
+}
+
+function hashPx(x, y, s = 1) {
+  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1442695041);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+export class PixelSpriteBank {
+  constructor() {
+    this.tiles = {};
+    this.props = {};
+    this.buildings = {};
+    this.crops = {};
+    this.units = {};
+    this.items = {};
+    this._itemDataUrls = {};
+    this._buildAll();
+  }
+
+  _buildAll() {
+    this._buildTiles();
+    this._buildProps();
+    this._buildCrops();
+    this._buildBuildings();
+    this._buildUnits();
+    this._buildItems();
+  }
+
+  // 返回 16×16 道具/工具/武器像素 PNG DataURL（自动缓存，供 HUD 快捷栏与资源栏替换 Emoji！）
+  getItemDataUrl(key) {
+    if (!key) return null;
+    if (this._itemDataUrls[key]) return this._itemDataUrls[key];
+    const alias = key === 'weapon' ? 'wood_sword'
+      : key === 'pick' ? 'tool_pick'
+      : key === 'hoe' ? 'tool_hoe'
+      : key === 'fish' ? 'tool_fish'
+      : key;
+    const spr = this.items[alias] || this.items[key] || this.buildings[key] || this.props[key] || null;
+    if (!spr) return null;
+    const url = spr.toDataURL('image/png');
+    this._itemDataUrls[key] = url;
+    return url;
+  }
+
+  // =========================================================================
+  // 1. HD 32×32 精细地形瓦片 (高清像素密度 + 丰富草簇/青石/木桥/4帧灵泉)
+  // =========================================================================
+  _buildTiles() {
+    // 灵竹青原草地 (3种 32×32 自然层次变体)
+    const gBase = ['#45734d', '#497a52', '#406b48'];
+    const gSub  = ['#3c6744', '#406f49', '#386040'];
+    const gMid  = ['#548a5b', '#5a9160', '#4f8355'];
+    const gHi   = ['#6ca86e', '#74b275', '#659e68'];
+    const gTip  = ['#8ad182', '#94db8b', '#82c77b'];
+
+    for (let v = 0; v < 3; v++) {
+      this.tiles[`grass_${v}`] = makeSprite(32, 32, (ctx) => {
+        px(ctx, 0, 0, 32, 32, gBase[v]);
+        // 细腻柔和像素草坡纹理
+        for (let y = 0; y < 32; y += 2) {
+          for (let x = 0; x < 32; x += 2) {
+            const h = hashPx(x, y, 10 + v * 31);
+            if (h < 0.22) px(ctx, x, y, 2, 2, gSub[v]);
+            else if (h > 0.84) px(ctx, x, y, 2, 1, gMid[v]);
+          }
+        }
+        // 多簇精细弯曲草叶
+        const tufts = v === 0
+          ? [[4, 7], [18, 5], [25, 16], [9, 22], [21, 27], [14, 13]]
+          : v === 1
+          ? [[7, 4], [23, 8], [4, 19], [16, 17], [27, 25], [12, 28]]
+          : [[5, 11], [15, 6], [26, 12], [8, 25], [20, 21], [28, 28]];
+        for (const [tx, ty] of tufts) {
+          px(ctx, tx - 1, ty + 2, 5, 1, '#2f5235'); // 草根影
+          px(ctx, tx - 1, ty, 1, 2, gHi[v]);
+          px(ctx, tx, ty + 1, 3, 1, gMid[v]);
+          px(ctx, tx + 1, ty - 2, 1, 3, gHi[v]);
+          px(ctx, tx + 1, ty - 2, 1, 1, gTip[v]);
+          px(ctx, tx + 3, ty - 1, 1, 3, gHi[v]);
+          px(ctx, tx + 4, ty - 1, 1, 1, gTip[v]);
+        }
+        // 精致小灵花与三叶草
+        if (v === 1) {
+          px(ctx, 25, 18, 2, 2, '#2f5235');
+          px(ctx, 24, 17, 1, 1, '#6ee787');
+          px(ctx, 26, 17, 1, 1, '#6ee787');
+          px(ctx, 25, 16, 1, 1, '#a7f3d0');
+          px(ctx, 6, 26, 1, 1, '#fef08a');
+        } else if (v === 2) {
+          // 5像素小野花（白瓣金心）
+          px(ctx, 19, 10, 1, 3, '#315437');
+          px(ctx, 18, 9, 3, 1, '#f8fafc');
+          px(ctx, 19, 8, 1, 3, '#f8fafc');
+          px(ctx, 19, 9, 1, 1, '#facc15');
+          // 粉梅花瓣
+          px(ctx, 7, 18, 2, 1, '#fda4af');
+          px(ctx, 8, 17, 1, 1, '#fff1f2');
+        }
+      });
+    }
+
+    // 32×32 精耕农田（干 / 湿 — 立体圆角田埂 + 6条精致土垄 + 水渍反光）
+    const makeTilled = (wet) => makeSprite(32, 32, (ctx) => {
+      const border = wet ? '#28180e' : '#4a321f';
+      const base   = wet ? '#3e2819' : '#6c4b32';
+      const trough = wet ? '#24150c' : '#4d331f';
+      const crest  = wet ? '#583b27' : '#876042';
+      const speck  = wet ? '#6a4830' : '#9c7353';
+      px(ctx, 0, 0, 32, 32, border);
+      px(ctx, 1, 1, 30, 30, base);
+      // 细碎泥土颗粒
+      for (let y = 2; y < 30; y += 5) {
+        px(ctx, 2, y, 28, 1, trough);
+        px(ctx, 2, y + 1, 28, 2, crest);
+        px(ctx, 3, y + 1, 26, 1, speck);
+        px(ctx, 2, y + 3, 28, 1, base);
+        for (let x = 4; x < 28; x += 6) {
+          px(ctx, x + (y % 3), y + 2, 2, 1, trough);
+        }
+      }
+      if (wet) {
+        // 湿润水泽晶亮反光
+        for (const [wx, wy] of [[6, 4], [20, 9], [11, 14], [24, 19], [7, 24], [19, 28]]) {
+          px(ctx, wx, wy, 3, 1, '#38bdf8');
+          px(ctx, wx + 1, wy, 1, 1, '#bae6fd');
+        }
+      }
+    });
+    this.tiles.tilled_dry = makeTilled(false);
+    this.tiles.tilled_wet = makeTilled(true);
+
+    // 32×32 灵泉水域 (4帧柔顺流动波纹 + 晶亮浪花)
+    for (let f = 0; f < 4; f++) {
+      this.tiles[`water_${f}`] = makeSprite(32, 32, (ctx) => {
+        px(ctx, 0, 0, 32, 32, '#154e69');
+        // 深浅水层渐变带
+        px(ctx, 0, 3, 32, 5, '#195a78');
+        px(ctx, 0, 14, 32, 6, '#185673');
+        px(ctx, 0, 25, 32, 5, '#1a5d7b');
+        const shift = f * 8;
+        const drawRipple = (rx, ry, len, col, hi) => {
+          for (let i = 0; i < len; i++) {
+            const x = (rx + i + shift) % 32;
+            const yOff = (i === 0 || i === len - 1) ? 1 : 0;
+            px(ctx, x, ry + yOff, 1, 1, (i >= 2 && i <= 4 && hi) ? hi : col);
+          }
+        };
+        drawRipple(2, 5, 9, '#2ec4b6', '#80ffdb');
+        drawRipple(18, 9, 7, '#38bdf8', '#bae6fd');
+        drawRipple(9, 16, 10, '#2ec4b6', '#a8f9ff');
+        drawRipple(23, 21, 8, '#48bfe3', '#e0f2fe');
+        drawRipple(5, 27, 9, '#2ec4b6', '#80ffdb');
+        // 闪烁阳光水星
+        const spX1 = (5 + f * 7) % 30;
+        const spX2 = (21 + f * 5) % 30;
+        px(ctx, spX1, 5, 2, 1, '#ffffff');
+        px(ctx, spX2, 16, 2, 1, '#e0f2fe');
+        if (f % 2 === 0) px(ctx, (13 + f * 6) % 30, 27, 1, 1, '#ffffff');
+      });
+    }
+
+    // 32×32 国风青石庭院方砖（斜角立体切割 + 苔痕砖缝）
+    const courtyard = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#4d5558'); // 暗灰灰浆缝
+      const slabs = [
+        [1, 1, 14, 14, '#7d888c', '#98a4a8', '#687275'],
+        [17, 1, 14, 14, '#758084', '#909ca0', '#606a6e'],
+        [1, 17, 14, 14, '#747f83', '#8f9b9f', '#60696d'],
+        [17, 17, 14, 14, '#7f8a8e', '#9aa6aa', '#6a7478'],
+      ];
+      for (const [sx, sy, sw, sh, base, hi, shd] of slabs) {
+        px(ctx, sx, sy, sw, sh, base);
+        px(ctx, sx, sy, sw, 1, hi);
+        px(ctx, sx, sy, 1, sh, hi);
+        px(ctx, sx, sy + sh - 1, sw, 1, shd);
+        px(ctx, sx + sw - 1, sy, 1, sh, shd);
+        // 细腻石纹点
+        px(ctx, sx + 4, sy + 5, 2, 1, hi);
+        px(ctx, sx + 9, sy + 10, 3, 1, shd);
+      }
+      // 十字交缝青苔与风化微裂
+      px(ctx, 15, 15, 2, 2, '#4b7353');
+      px(ctx, 16, 14, 1, 1, '#63996b');
+      px(ctx, 6, 20, 3, 1, '#586266');
+      px(ctx, 8, 21, 1, 2, '#586266');
+    });
+    this.tiles.courtyard = courtyard;
+    this.tiles.stone_path = courtyard;
+    this.tiles.path = courtyard;
+
+    // 32×32 国风朱栏木桥（横木甲板 + 铁钉 + 朱红漆栏杆 + 鎏金望柱头）
+    this.tiles.bridge = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#59361b');
+      for (let x = 0; x < 32; x += 6) {
+        px(ctx, x, 4, 5, 24, '#8f5b32');
+        px(ctx, x, 4, 2, 24, '#a66d3f');
+        px(ctx, x + 4, 4, 1, 24, '#6e4423');
+        // 铁钉铆点
+        px(ctx, x + 2, 6, 1, 1, '#334155');
+        px(ctx, x + 2, 25, 1, 1, '#334155');
+      }
+      // 上下朱红木栏杆
+      px(ctx, 0, 0, 32, 4, '#7f1d1d');
+      px(ctx, 0, 1, 32, 2, '#b91c1c');
+      px(ctx, 0, 1, 32, 1, '#dc2626');
+      px(ctx, 0, 28, 32, 4, '#6b1515');
+      px(ctx, 0, 28, 32, 2, '#991b1b');
+      px(ctx, 0, 28, 32, 1, '#dc2626');
+      // 鎏金桥柱头
+      for (const bx of [3, 15, 27]) {
+        px(ctx, bx, 0, 3, 4, '#e9c46a');
+        px(ctx, bx + 1, 0, 1, 2, '#fef08a');
+        px(ctx, bx, 28, 3, 4, '#e9c46a');
+        px(ctx, bx + 1, 28, 1, 2, '#fef08a');
+      }
+    });
+
+    // 32×32 现代废墟柏油马路（颗粒沥青 + 褪色双黄标线 + 裂缝青草）
+    this.tiles.ruins = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#434a54');
+      for (let y = 0; y < 32; y += 2) {
+        for (let x = 0; x < 32; x += 2) {
+          const h = hashPx(x, y, 77);
+          if (h < 0.2) px(ctx, x, y, 2, 1, '#363c45');
+          else if (h > 0.85) px(ctx, x, y, 1, 1, '#58616e');
+        }
+      }
+      px(ctx, 0, 0, 32, 1, '#58616e');
+      px(ctx, 0, 31, 32, 1, '#2f353d');
+      // 褪色双黄实虚线
+      px(ctx, 14, 2, 4, 10, '#bfa447');
+      px(ctx, 15, 3, 2, 8, '#dfc667');
+      px(ctx, 14, 18, 4, 10, '#ad933c');
+      px(ctx, 15, 19, 2, 8, '#cfb557');
+      // 路面龟裂与顽强杂草
+      pxLine(ctx, 4, 8, 9, 15, '#252a30');
+      pxLine(ctx, 9, 15, 7, 22, '#252a30');
+      pxLine(ctx, 23, 12, 28, 18, '#252a30');
+      px(ctx, 8, 15, 2, 2, '#4b7c54');
+      px(ctx, 9, 14, 1, 1, '#6ec274');
+    });
+
+    // 32×32 现代废墟水泥广场板
+    this.tiles.ruins_plain = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#545d69');
+      px(ctx, 0, 0, 32, 1, '#6b7685');
+      px(ctx, 0, 0, 1, 32, '#65707e');
+      px(ctx, 0, 15, 32, 1, '#3d444d');
+      px(ctx, 0, 16, 32, 1, '#687382');
+      px(ctx, 0, 31, 32, 1, '#394049');
+      px(ctx, 15, 0, 1, 16, '#3d444d');
+      px(ctx, 31, 0, 1, 32, '#394049');
+      px(ctx, 7, 16, 1, 16, '#3d444d');
+      px(ctx, 23, 16, 1, 16, '#3d444d');
+      // 风化沙砾与缝隙杂草
+      px(ctx, 5, 6, 3, 2, '#646e7d');
+      px(ctx, 20, 8, 4, 2, '#48505c');
+      px(ctx, 22, 22, 2, 3, '#45754e');
+      px(ctx, 23, 21, 1, 2, '#6cc474');
+    });
+
+    // 32×32 可走入现代建筑外墙 (混凝土立面 + 顶冠女儿墙 + 破损玻璃窗框)
+    this.tiles.ruin_wall = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#2d3540');
+      // 屋顶女儿墙檐口与高光
+      px(ctx, 0, 0, 32, 8, '#3f4957');
+      px(ctx, 0, 0, 32, 2, '#64748b');
+      px(ctx, 0, 7, 32, 2, '#1e242c');
+      // 混凝土外墙肌理与钢筋裂痕
+      px(ctx, 1, 9, 30, 21, '#475261');
+      px(ctx, 2, 10, 28, 19, '#525e6e');
+      px(ctx, 0, 30, 32, 2, '#1e242c');
+      // 镶嵌现代钢化玻璃窗格（局部破损反光）
+      px(ctx, 5, 13, 22, 11, '#0f172a');
+      px(ctx, 6, 14, 9, 9, '#1e3a5f');
+      px(ctx, 17, 14, 9, 9, '#162c47');
+      px(ctx, 7, 15, 4, 2, '#38bdf8');
+      px(ctx, 18, 15, 3, 2, '#64748b');
+      pxLine(ctx, 20, 16, 25, 22, '#090d14', 1); // 裂纹
+      // 边缝立柱阴影
+      px(ctx, 0, 8, 2, 24, '#333c48');
+      px(ctx, 30, 8, 2, 24, '#242b34');
+    });
+
+    // 32×32 现代建筑室内棋盘格地砖（柔和灰蓝/米白拼接 + 尘痕，一眼区分室内外）
+    this.tiles.ruin_floor = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#363d47');
+      for (let gy = 0; gy < 4; gy++) {
+        for (let gx = 0; gx < 4; gx++) {
+          const light = (gx + gy) % 2 === 0;
+          const x = gx * 8, y = gy * 8;
+          px(ctx, x, y, 7, 7, light ? '#7b8594' : '#586270');
+          px(ctx, x, y, 7, 1, light ? '#8d98a8' : '#667180');
+        }
+      }
+      // 细微室内灰尘与地砖裂纹
+      px(ctx, 10, 12, 3, 2, '#47505c');
+      px(ctx, 22, 25, 2, 2, '#47505c');
+      pxLine(ctx, 4, 20, 9, 24, '#3a424d', 1);
+    });
+
+    // 32×32 赤炎玄铁山岩
+    this.tiles.mountain = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#684c3f');
+      px(ctx, 2, 2, 12, 8, '#7d5c4d');
+      px(ctx, 3, 2, 10, 2, '#94705e');
+      px(ctx, 16, 13, 14, 10, '#573e33');
+      px(ctx, 17, 13, 12, 2, '#735446');
+      px(ctx, 4, 20, 10, 8, '#7a5a4b');
+      px(ctx, 5, 27, 9, 2, '#4a342a');
+      px(ctx, 20, 4, 9, 6, '#846251');
+      px(ctx, 24, 24, 3, 2, '#b45309'); // 赤铁锈点
+      px(ctx, 8, 12, 2, 2, '#9a3412');
+    });
+
+    // 32×32 幽冥荒原
+    this.tiles.cursed = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#30283d');
+      px(ctx, 3, 4, 11, 7, '#3d334d');
+      px(ctx, 17, 18, 12, 9, '#241e2e');
+      px(ctx, 6, 21, 8, 6, '#382f47');
+      // 幽紫符裂纹
+      pxLine(ctx, 22, 5, 27, 11, '#5b21b6');
+      px(ctx, 24, 7, 2, 2, '#8b5cf6');
+      px(ctx, 25, 8, 1, 1, '#c4b5fd');
+      px(ctx, 6, 15, 2, 1, '#6d28d9');
+    });
+
+    // 32×32 昆仑寒晶雪原
+    this.tiles.tundra = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#bad5e6');
+      px(ctx, 2, 3, 14, 7, '#d9ebf5');
+      px(ctx, 4, 3, 10, 2, '#f0f9ff');
+      px(ctx, 15, 17, 14, 8, '#9abbd1');
+      px(ctx, 17, 18, 10, 2, '#abc9de');
+      px(ctx, 4, 23, 10, 5, '#d2e7f5');
+      px(ctx, 24, 6, 3, 2, '#ffffff');
+      px(ctx, 9, 14, 2, 2, '#ffffff');
+      px(ctx, 26, 27, 2, 1, '#e0f2fe');
+    });
+
+    // 32×32 地下矿洞玄石地
+    this.tiles.cavern = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#1d1c2b');
+      px(ctx, 1, 1, 30, 30, '#252438');
+      px(ctx, 3, 3, 11, 9, '#2f2e47');
+      px(ctx, 4, 3, 8, 2, '#3d3c5c');
+      px(ctx, 18, 17, 11, 9, '#191826');
+      px(ctx, 19, 6, 8, 6, '#302f48');
+      px(ctx, 7, 22, 2, 2, '#2ec4b6');
+      px(ctx, 8, 22, 1, 1, '#a5f3fc');
+    });
+
+    // 32×32 攻城战石砖广场
+    this.tiles.siege_stone = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#686560');
+      for (const y of [0, 16]) {
+        px(ctx, 0, y, 32, 1, '#827e78');
+        px(ctx, 0, y + 15, 32, 1, '#474541');
+      }
+      px(ctx, 15, 0, 1, 16, '#474541');
+      px(ctx, 16, 1, 1, 14, '#7d7973');
+      px(ctx, 7, 16, 1, 16, '#474541');
+      px(ctx, 23, 16, 1, 16, '#474541');
+      px(ctx, 20, 5, 5, 2, '#78746e');
+      px(ctx, 11, 22, 4, 2, '#57544f');
+    });
+
+    // 32×32 青石神行砖（华贵中式庭院雕花青石板，脚下生风 +22% 移速）
+    this.tiles.stone_floor = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#3a4652'); // 砖缝深青
+      // 四块错缝精雕青石板
+      const slabs = [[1, 1, 14, 14], [17, 1, 14, 14], [1, 17, 14, 14], [17, 17, 14, 14]];
+      for (const [sx, sy, sw, sh] of slabs) {
+        px(ctx, sx, sy, sw, sh, '#677785');
+        px(ctx, sx, sy, sw, 2, '#8b9eab');       // 上沿冷光倒角
+        px(ctx, sx, sy, 2, sh, '#7e909e');       // 左沿高光
+        px(ctx, sx, sy + sh - 2, sw, 2, '#4c5a68'); // 下沿暗边
+        px(ctx, sx + sw - 1, sy, 1, sh, '#4c5a68');
+        // 细腻石纹点缀
+        px(ctx, sx + 4, sy + 5, 4, 1, '#7a8c99');
+        px(ctx, sx + 7, sy + 9, 3, 1, '#586775');
+      }
+      // 中央鎏金青玉云纹小菱印（神行灵阵微光）
+      px(ctx, 14, 14, 4, 4, '#b88c38');
+      px(ctx, 15, 13, 2, 6, '#e9c46a');
+      px(ctx, 13, 15, 6, 2, '#e9c46a');
+      px(ctx, 15, 15, 2, 2, '#38f9d7');
+      // 四角隐约灵气青线
+      px(ctx, 15, 3, 2, 3, '#48767d');
+      px(ctx, 15, 26, 2, 3, '#48767d');
+      px(ctx, 3, 15, 3, 2, '#48767d');
+      px(ctx, 26, 15, 3, 2, '#48767d');
+    });
+
+    // 32×32 深空虚空星渊（紫绀星云 + 闪烁繁星微尘）
+    this.tiles.void_space = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#070514');
+      // 柔和紫青星云微缕
+      for (let y = 0; y < 32; y += 2) {
+        for (let x = 0; x < 32; x += 2) {
+          const h = hashPx(x, y, 707);
+          if (h > 0.84) px(ctx, x, y, 2, 2, '#140c2e');
+          else if (h < 0.14) px(ctx, x, y, 2, 2, '#0c132b');
+        }
+      }
+      pxEllipse(ctx, 10, 12, 7, 4, '#1b1138');
+      pxEllipse(ctx, 23, 23, 6, 3.5, '#10203a');
+      // 多层次星点（青星、金星、淡紫星、十字亮星）
+      px(ctx, 5, 6, 1, 1, '#93c5fd');
+      px(ctx, 25, 4, 1, 1, '#fde68a');
+      px(ctx, 14, 25, 1, 1, '#c4b5fd');
+      px(ctx, 28, 17, 1, 1, '#38f9d7');
+      px(ctx, 4, 24, 1, 1, '#e2e8f0');
+      px(ctx, 19, 10, 3, 1, '#7dd3fc');
+      px(ctx, 20, 9, 1, 3, '#7dd3fc');
+      px(ctx, 20, 10, 1, 1, '#ffffff');
+    });
+
+    // 32×32 玄金仙舰甲板（深空浮空要塞主甲板，黑金铆钉 + 青玉导能纹）
+    this.tiles.space_deck = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#0c101d');
+      px(ctx, 1, 1, 30, 30, '#182034');
+      px(ctx, 2, 2, 28, 28, '#1f2942');
+      // 上左高光与下右阴面
+      px(ctx, 2, 2, 28, 1, '#334369');
+      px(ctx, 2, 2, 1, 28, '#2b3859');
+      px(ctx, 2, 29, 28, 1, '#0e1424');
+      px(ctx, 29, 2, 1, 28, '#0e1424');
+      // 中缝装甲线与鎏金铆钉
+      px(ctx, 2, 15, 28, 2, '#111726');
+      px(ctx, 15, 2, 2, 28, '#111726');
+      for (const [rx, ry] of [[4, 4], [26, 4], [4, 26], [26, 26]]) {
+        px(ctx, rx, ry, 2, 2, '#d9a441');
+        px(ctx, rx, ry, 1, 1, '#fef08a');
+      }
+      // 仙工青玉电路刻线
+      px(ctx, 8, 8, 5, 1, '#206b73');
+      px(ctx, 19, 23, 5, 1, '#206b73');
+      px(ctx, 15, 15, 2, 2, '#38f9d7');
+    });
+
+    // 32×32 虚空星光能量桥（深空攻城跨星渊光桥）
+    this.tiles.energy_bridge = makeSprite(32, 32, (ctx) => {
+      px(ctx, 0, 0, 32, 32, '#091526');
+      px(ctx, 0, 2, 32, 28, '#0f2942');
+      px(ctx, 0, 4, 32, 24, '#154463');
+      // 上下发光鎏金护栏导轨
+      px(ctx, 0, 1, 32, 2, '#d9a441');
+      px(ctx, 0, 1, 32, 1, '#fef08a');
+      px(ctx, 0, 29, 32, 2, '#d9a441');
+      px(ctx, 0, 30, 32, 1, '#92400e');
+      // 发光青玉能量横栅
+      for (let x = 2; x < 32; x += 6) {
+        px(ctx, x, 5, 3, 22, '#22d3ee');
+        px(ctx, x + 1, 6, 1, 20, '#a5f3fc');
+      }
+      px(ctx, 0, 15, 32, 2, '#38f9d7');
+    });
+
+    // 32×32 × 4帧 赤炎熔岩护城河 (lava_moat_0..3 — 翻涌炽焰岩浆 + 暗玄武岩裂壳 + 沸腾金泡)
+    for (let f = 0; f < 4; f++) {
+      this.tiles[`lava_moat_${f}`] = makeSprite(32, 32, (ctx) => {
+        px(ctx, 0, 0, 32, 32, '#7c1d12'); // 暗红炙热熔基底
+        // 流动暗红/亮橙岩浆带
+        for (let y = 0; y < 32; y += 2) {
+          for (let x = 0; x < 32; x += 2) {
+            const sx = (x + f * 4) % 32;
+            const h = hashPx(sx, y, 911);
+            if (h > 0.72) px(ctx, x, y, 2, 2, '#ea580c');
+            else if (h > 0.48) px(ctx, x, y, 2, 2, '#b91c1c');
+            else if (h < 0.16) px(ctx, x, y, 2, 2, '#3b1512'); // 浮动的冷却玄武岩黑壳
+          }
+        }
+        // 炽亮橙金熔流脉络（逐帧平滑横移）
+        const ox = f * 8;
+        for (let i = 0; i < 3; i++) {
+          const ly = 5 + i * 10;
+          const lx = (ox + i * 11) % 32;
+          px(ctx, lx, ly, 10, 3, '#f97316');
+          px(ctx, (lx + 2) % 32, ly + 1, 6, 1, '#facc15');
+          if (lx + 10 > 32) {
+            px(ctx, 0, ly, lx + 10 - 32, 3, '#f97316');
+          }
+        }
+        // 冷却黑岩浮块（衬托炙热对比度）
+        pxEllipse(ctx, (8 + f * 2) % 28 + 2, 24, 5, 2.5, '#2b100e');
+        pxEllipse(ctx, (22 - f * 2 + 28) % 28 + 2, 9, 4, 2, '#2b100e');
+        // 4帧沸腾爆裂的白金岩浆气泡
+        const b1x = 12, b1y = 14;
+        const b2x = 24, b2y = 25;
+        if (f === 0) {
+          pxEllipse(ctx, b1x, b1y, 2, 2, '#facc15');
+          px(ctx, b2x, b2y, 2, 2, '#fb923c');
+        } else if (f === 1) {
+          pxEllipse(ctx, b1x, b1y, 3.5, 3, '#f97316');
+          pxEllipse(ctx, b1x, b1y, 2, 1.5, '#fef08a');
+          px(ctx, b1x - 1, b1y - 1, 1, 1, '#ffffff');
+        } else if (f === 2) {
+          pxRing(ctx, b1x, b1y, 4, 3.5, 2.2, 1.8, '#facc15');
+          pxEllipse(ctx, b2x, b2y, 2.5, 2, '#fde047');
+        } else {
+          px(ctx, b1x - 3, b1y - 2, 2, 2, '#fef08a');
+          px(ctx, b1x + 2, b1y + 1, 2, 1, '#f97316');
+          pxEllipse(ctx, b2x, b2y, 3.5, 3, '#facc15');
+          px(ctx, b2x, b2y - 1, 2, 2, '#ffffff');
+        }
+      });
+    }
+    this.tiles.lava_moat = this.tiles.lava_moat_0;
+
+    // 32×32 × 4帧 白骨毒煞护城河 (poison_moat_0..3 — 幽紫碧绿瘴毒泥潭 + 荧光沸泡)
+    for (let f = 0; f < 4; f++) {
+      this.tiles[`poison_moat_${f}`] = makeSprite(32, 32, (ctx) => {
+        px(ctx, 0, 0, 32, 32, '#13241c'); // 阴森深碧毒渊底
+        for (let y = 0; y < 32; y += 2) {
+          for (let x = 0; x < 32; x += 2) {
+            const sx = (x + f * 3) % 32;
+            const h = hashPx(sx, y, 613);
+            if (h > 0.74) px(ctx, x, y, 2, 2, '#1e4d2b');
+            else if (h > 0.56) px(ctx, x, y, 2, 2, '#28173d'); // 幽紫魔瘴暗流
+            else if (h < 0.14) px(ctx, x, y, 2, 2, '#3f6212');
+          }
+        }
+        // 游走的荧光毒绿/魔紫漩涡纹
+        const ox = f * 8;
+        for (let i = 0; i < 3; i++) {
+          const py0 = 6 + i * 9;
+          const px0 = (ox + i * 10) % 32;
+          px(ctx, px0, py0, 9, 2, i === 1 ? '#7e22ce' : '#22c55e');
+          px(ctx, (px0 + 2) % 32, py0, 5, 1, i === 1 ? '#c084fc' : '#a3e635');
+        }
+        // 4帧毒气泡鼓起与碎裂
+        const p1x = 10, p1y = 11;
+        const p2x = 22, p2y = 22;
+        if (f === 0) {
+          pxEllipse(ctx, p1x, p1y, 2, 2, '#84cc16');
+          px(ctx, p2x, p2y, 2, 2, '#a855f7');
+        } else if (f === 1) {
+          pxEllipse(ctx, p1x, p1y, 3.5, 3, '#4ade80');
+          px(ctx, p1x - 1, p1y - 1, 2, 1, '#ecfccb');
+          pxEllipse(ctx, p2x, p2y, 2.5, 2, '#c084fc');
+        } else if (f === 2) {
+          pxRing(ctx, p1x, p1y, 4, 3, 2.2, 1.5, '#a3e635');
+          pxEllipse(ctx, p2x, p2y, 3.5, 3, '#a855f7');
+          px(ctx, p2x - 1, p2y - 1, 2, 1, '#f3e8ff');
+        } else {
+          px(ctx, p1x - 2, p1y, 2, 2, '#bef264');
+          pxRing(ctx, p2x, p2y, 4, 3, 2, 1.5, '#c084fc');
+        }
+      });
+    }
+    this.tiles.poison_moat = this.tiles.poison_moat_0;
+  }
+
+  // =========================================================================
+  // 2. HD 环境资源 (32×44 参天灵竹/古松 · 32×32 立体矿脉/浆果/灵草 · 40×40 精细现代废墟)
+  // =========================================================================
+  _buildProps() {
+    // 32×44 挺拔国风灵竹林丛
+    this.props.bamboo = makeOutlinedSprite(32, 44, '#091a10', (ctx) => {
+      // 四根错落有致的翡翠竹竿（带高光棱与竹节）
+      const stalks = [
+        [7, 12, 28, 3], [13, 6, 34, 3], [19, 10, 30, 3], [24, 16, 24, 2],
+      ];
+      for (const [bx, by, bh, bw] of stalks) {
+        px(ctx, bx, by, bw, bh, '#277040');
+        px(ctx, bx, by, 1, bh, '#52c472');
+        if (bw >= 3) px(ctx, bx + 1, by, 1, bh, '#399957');
+        for (let ny = by + 6; ny < by + bh - 2; ny += 7) {
+          px(ctx, bx, ny, bw, 1, '#184727');
+          px(ctx, bx, ny - 1, bw - 1, 1, '#86efac');
+        }
+      }
+      // 丰茂多层次尖形竹叶簇
+      const leafClusters = [
+        [14, 5, 9, 4, '#246b3b', '#4ade80'],
+        [6, 10, 7, 3, '#1f5e34', '#38a159'],
+        [23, 9, 7, 3, '#246b3b', '#52c472'],
+        [10, 15, 8, 3, '#2d7d47', '#6ee787'],
+        [22, 16, 7, 3, '#236638', '#4ade80'],
+        [16, 22, 6, 2, '#2d7d47', '#86efac'],
+      ];
+      for (const [cx, cy, rx, ry, dark, hi] of leafClusters) {
+        pxEllipse(ctx, cx, cy, rx, ry, dark);
+        pxEllipse(ctx, cx - 1, cy - 1, rx - 2, Math.max(1, ry - 1), hi);
+        px(ctx, cx - rx, cy + 1, 2, 1, hi);
+        px(ctx, cx + rx - 1, cy + 1, 2, 1, dark);
+      }
+    }, (ctx) => {
+      pxEllipse(ctx, 16, 41, 12, 2.5, 'rgba(0,0,0,0.34)');
+    });
+
+    // 32×44 苍劲国风迎客古松
+    this.props.pine = makeOutlinedSprite(32, 44, '#0b1714', (ctx) => {
+      // 粗壮树干与抓地老根
+      px(ctx, 13, 25, 6, 15, '#59371f');
+      px(ctx, 14, 25, 2, 15, '#825433');
+      px(ctx, 18, 26, 1, 14, '#3b2211');
+      px(ctx, 10, 38, 4, 2, '#59371f');
+      px(ctx, 18, 38, 4, 2, '#472a16');
+      // 树皮纹理
+      px(ctx, 15, 29, 1, 3, '#472a16');
+      px(ctx, 16, 34, 1, 3, '#3b2211');
+      // 四层苍翠叠伞针叶冠
+      const tiers = [
+        [16, 24, 13, 5, '#133b2c', '#1e5742', '#348265'],
+        [16, 17, 11, 5, '#184735', '#276e53', '#439c7a'],
+        [16, 11, 9, 4, '#1e5742', '#348566', '#57b590'],
+        [16, 5, 6, 3.5, '#276e53', '#449e7b', '#7ce0b7'],
+      ];
+      for (const [cx, cy, rx, ry, dark, mid, hi] of tiers) {
+        pxEllipse(ctx, cx, cy + 1, rx, ry, dark);
+        pxEllipse(ctx, cx, cy, rx - 1, ry - 1, mid);
+        pxEllipse(ctx, cx - 2, cy - 1, Math.max(2, rx - 4), Math.max(1.5, ry - 2), hi);
+      }
+      // 松针细碎明暗点缀
+      for (const [nx, ny] of [[7, 23], [22, 22], [9, 16], [21, 15], [13, 9], [16, 4]]) {
+        px(ctx, nx, ny, 2, 1, '#98f5ce');
+      }
+    }, (ctx) => {
+      pxEllipse(ctx, 16, 41, 12, 2.5, 'rgba(0,0,0,0.38)');
+    });
+
+    // 32×32 鲜红浆果灌木丛
+    const berryBush = makeOutlinedSprite(32, 32, '#0c1c12', (ctx) => {
+      pxEllipse(ctx, 16, 19, 12, 8, '#1d5233');
+      pxEllipse(ctx, 11, 16, 7, 6, '#276e44');
+      pxEllipse(ctx, 21, 17, 7, 6, '#22613b');
+      pxEllipse(ctx, 16, 13, 8, 6, '#368f58');
+      pxEllipse(ctx, 14, 11, 5, 3, '#52b874');
+      // 饱满闪亮红灵果
+      const berries = [[8, 16], [13, 11], [19, 12], [23, 17], [15, 19], [10, 22], [20, 22], [17, 15]];
+      for (const [bx, by] of berries) {
+        px(ctx, bx, by, 3, 3, '#be123c');
+        px(ctx, bx, by, 2, 2, '#f43f5e');
+        px(ctx, bx, by, 1, 1, '#ffe4e6');
+      }
+    }, (ctx) => {
+      pxEllipse(ctx, 16, 28, 11, 2.5, 'rgba(0,0,0,0.32)');
+    });
+    this.props.berry = berryBush;
+    this.props.berry_bush = berryBush;
+
+    // 32×32 发光野生灵草丛
+    const wildHerb = makeOutlinedSprite(32, 32, '#091c1a', (ctx) => {
+      // 扇形展开的灵草叶片
+      pxLine(ctx, 16, 26, 6, 14, '#1b6b59', 3);
+      pxLine(ctx, 16, 26, 24, 14, '#1b6b59', 3);
+      pxLine(ctx, 16, 26, 10, 9, '#2ec4b6', 3);
+      pxLine(ctx, 16, 26, 21, 9, '#2ec4b6', 3);
+      pxLine(ctx, 16, 26, 15, 7, '#38f9d7', 3);
+      // 金色灵草花苞
+      for (const [fx, fy] of [[9, 7], [15, 5], [21, 8]]) {
+        px(ctx, fx, fy, 3, 3, '#f59e0b');
+        px(ctx, fx, fy, 2, 2, '#fde047');
+        px(ctx, fx, fy, 1, 1, '#ffffff');
+      }
+    }, (ctx) => {
+      pxEllipse(ctx, 16, 28, 9, 2, 'rgba(0,0,0,0.28)');
+    });
+    this.props.herb = wildHerb;
+    this.props.wild_herb = wildHerb;
+
+    // 32×32 立体多面矿脉（石、玄铁、赤铜、灵炭）
+    const makeOre = (dark, base, mid, hi, cDark, cMain, cHi) =>
+      makeOutlinedSprite(32, 32, '#0e111a', (ctx) => {
+        pxEllipse(ctx, 16, 19, 12, 8.5, dark);
+        pxEllipse(ctx, 15, 17, 11, 7.5, base);
+        pxEllipse(ctx, 13, 14, 8, 5, mid);
+        px(ctx, 9, 10, 8, 3, hi);
+        // 岩石切割棱阴影
+        px(ctx, 21, 15, 6, 9, dark);
+        px(ctx, 7, 23, 18, 3, dark);
+        // 多簇闪耀矿石晶核
+        const clusters = [[7, 15, 5, 4], [15, 11, 6, 5], [20, 18, 5, 4], [11, 20, 5, 4]];
+        for (const [cx, cy, cw, ch] of clusters) {
+          px(ctx, cx, cy, cw, ch, cDark);
+          px(ctx, cx, cy, cw - 1, ch - 1, cMain);
+          px(ctx, cx + 1, cy, 2, 1, cHi);
+        }
+      }, (ctx) => {
+        pxEllipse(ctx, 16, 28, 12, 2.5, 'rgba(0,0,0,0.34)');
+      });
+
+    this.props.stone      = makeOre('#334155', '#475569', '#64748b', '#94a3b8', '#64748b', '#cbd5e1', '#f8fafc');
+    this.props.iron_ore   = makeOre('#2d2b36', '#464352', '#625e70', '#837e94', '#9a3412', '#ea7736', '#fed7aa');
+    this.props.copper_ore = makeOre('#302b27', '#4a433d', '#665d54', '#85796e', '#b45309', '#f59e0b', '#fef08a');
+    this.props.coal       = makeOre('#11131a', '#242733', '#363b4d', '#4c536b', '#050608', '#14161f', '#94a3b8');
+
+    // 32×32 原灵矿（4帧璀璨发光晶柱丛！）
+    for (let f = 0; f < 4; f++) {
+      const glow = f === 0 ? '#22d3ee' : f === 1 ? '#38f9d7' : f === 2 ? '#a5f3fc' : '#2dd4bf';
+      const core = f === 2 ? '#ffffff' : '#ccfbf1';
+      this.props[`spirit_ore_${f}`] = makeOutlinedSprite(32, 32, '#081521', (ctx) => {
+        // 玄青灵石基座
+        pxEllipse(ctx, 16, 22, 12, 6, '#1e293b');
+        pxEllipse(ctx, 15, 20, 10, 5, '#33415c');
+        pxEllipse(ctx, 14, 18, 7, 3, '#475c82');
+        // 四根锐利多面发光灵晶柱
+        const spires = [
+          [7, 11, 4, 11], [13, 5, 6, 16], [20, 9, 5, 13], [11, 14, 4, 9],
+        ];
+        for (const [sx, sy, sw, sh] of spires) {
+          px(ctx, sx, sy + 2, sw, sh - 2, '#0284c7');
+          px(ctx, sx + 1, sy, sw - 2, 2, glow);
+          px(ctx, sx, sy + 2, Math.ceil(sw / 2), sh - 3, glow);
+          px(ctx, sx + 1, sy + 2, 1, Math.floor(sh * 0.6), core);
+        }
+        // 飘升灵能星点
+        const my = (f * 2) % 6;
+        px(ctx, 10, 4 + my, 2, 2, '#a5f3fc');
+        px(ctx, 22, 7 - (my % 4), 2, 2, '#38f9d7');
+      }, (ctx) => {
+        pxEllipse(ctx, 16, 28, 12, 2.5, 'rgba(0,0,0,0.36)');
+      });
+    }
+    this.props.spirit_ore = this.props.spirit_ore_0;
+
+    // =========================================================================
+    // 40×40 HD 现代废墟建筑 POI (清晰像素招牌 24H / 红十字 / 卷帘门 / 闪烁服务器)
+    // =========================================================================
+
+    // 1) 24H 灵能便利店 (40×40)
+    this.props.ruin_mart = makeOutlinedSprite(40, 40, '#0a0e16', (ctx) => {
+      // 主体混凝土外墙与立体屋顶
+      px(ctx, 3, 8, 34, 28, '#475569');
+      px(ctx, 5, 10, 30, 24, '#64748b');
+      px(ctx, 2, 4, 36, 6, '#334155');
+      px(ctx, 4, 5, 32, 2, '#94a3b8');
+      // 屋顶空调外机与通风管
+      px(ctx, 26, 2, 8, 4, '#cbd5e1');
+      px(ctx, 27, 3, 3, 2, '#1e293b');
+      px(ctx, 31, 3, 2, 2, '#475569');
+      px(ctx, 6, 3, 5, 2, '#64748b');
+      // 宽幅发光霓虹招牌带（含清晰 "24H" 像素字！）
+      px(ctx, 3, 10, 34, 8, '#0f172a');
+      px(ctx, 3, 10, 34, 1, '#22c55e');
+      px(ctx, 3, 17, 34, 1, '#38f9d7');
+      // 像素 "2"
+      px(ctx, 7, 12, 4, 1, '#4ade80'); px(ctx, 10, 13, 1, 1, '#4ade80');
+      px(ctx, 7, 14, 4, 1, '#4ade80'); px(ctx, 7, 15, 1, 1, '#4ade80'); px(ctx, 7, 16, 4, 1, '#4ade80');
+      // 像素 "4"
+      px(ctx, 13, 12, 1, 3, '#38f9d7'); px(ctx, 16, 12, 1, 5, '#38f9d7'); px(ctx, 13, 14, 4, 1, '#38f9d7');
+      // 像素 "H"
+      px(ctx, 19, 12, 1, 5, '#38f9d7'); px(ctx, 22, 12, 1, 5, '#38f9d7'); px(ctx, 19, 14, 4, 1, '#38f9d7');
+      // 霓虹品牌三色条
+      px(ctx, 26, 12, 8, 2, '#f97316');
+      px(ctx, 26, 14, 8, 2, '#facc15');
+      // 绿白条纹遮雨棚
+      for (let x = 3; x < 37; x += 4) {
+        px(ctx, x, 18, 2, 4, '#16a34a');
+        px(ctx, x + 2, 18, 2, 4, '#f1f5f9');
+      }
+      px(ctx, 3, 21, 34, 1, 'rgba(0,0,0,0.28)');
+      // 自动玻璃滑门
+      px(ctx, 5, 22, 11, 14, '#0f172a');
+      px(ctx, 6, 23, 4, 12, '#38bdf8');
+      px(ctx, 11, 23, 4, 12, '#0284c7');
+      px(ctx, 7, 24, 2, 3, '#bae6fd'); // 玻璃反光
+      // 货架落地橱窗
+      px(ctx, 18, 22, 13, 10, '#0f172a');
+      px(ctx, 19, 23, 11, 8, '#1e3a5f');
+      px(ctx, 20, 24, 9, 2, '#7dd3fc');
+      px(ctx, 20, 26, 2, 2, '#ef4444'); px(ctx, 23, 26, 2, 2, '#22c55e'); px(ctx, 26, 26, 3, 2, '#facc15');
+      px(ctx, 20, 29, 3, 2, '#fb923c'); px(ctx, 24, 29, 2, 2, '#38f9d7'); px(ctx, 27, 29, 2, 2, '#f472b6');
+      // 门旁红色自动贩卖机
+      px(ctx, 32, 23, 5, 12, '#b91c1c');
+      px(ctx, 33, 24, 3, 5, '#e0f2fe');
+      px(ctx, 33, 30, 3, 2, '#0f172a');
+      // 门前台阶
+      px(ctx, 3, 35, 34, 2, '#334155');
+    }, (ctx) => {
+      px(ctx, 3, 37, 34, 2, 'rgba(0,0,0,0.38)');
+    });
+
+    // 2) 同仁赛博药房 (40×40 — 发光屋顶大红十字 + 蓝白诊所瓷砖 + 药柜窗)
+    this.props.ruin_pharm = makeOutlinedSprite(40, 40, '#0a0e16', (ctx) => {
+      px(ctx, 3, 9, 34, 27, '#cbd5e1');
+      px(ctx, 5, 11, 30, 23, '#e2e8f0');
+      // 细瓷砖横纹
+      for (let y = 15; y < 34; y += 4) px(ctx, 5, y, 30, 1, '#cbd5e1');
+      px(ctx, 2, 6, 36, 4, '#334155');
+      // 屋顶大型发光红十字医疗灯箱
+      px(ctx, 14, 1, 12, 11, '#0f172a');
+      px(ctx, 15, 2, 10, 9, '#ffffff');
+      px(ctx, 18, 3, 4, 7, '#ef4444');
+      px(ctx, 16, 5, 8, 3, '#ef4444');
+      px(ctx, 19, 4, 1, 2, '#fecaca');
+      // 蓝青霓虹药房灯带
+      px(ctx, 3, 13, 34, 4, '#0369a1');
+      px(ctx, 4, 14, 32, 2, '#38bdf8');
+      px(ctx, 6, 14, 8, 1, '#e0f2fe');
+      px(ctx, 26, 14, 8, 1, '#38f9d7');
+      // 玻璃门
+      px(ctx, 5, 19, 10, 16, '#1e293b');
+      px(ctx, 6, 20, 8, 14, '#93c5fd');
+      px(ctx, 9, 20, 2, 14, '#1e293b');
+      // 药房透明橱窗与药瓶
+      px(ctx, 17, 19, 18, 11, '#0f172a');
+      px(ctx, 18, 20, 16, 9, '#fef2f2');
+      px(ctx, 18, 24, 16, 1, '#94a3b8');
+      for (const [bx, col] of [[20, '#ef4444'], [23, '#22c55e'], [26, '#3b82f6'], [29, '#a855f7'], [32, '#f59e0b']]) {
+        px(ctx, bx, 21, 2, 3, col);
+        px(ctx, bx, 26, 2, 3, col);
+      }
+      px(ctx, 3, 35, 34, 2, '#64748b');
+    }, (ctx) => {
+      px(ctx, 3, 37, 34, 2, 'rgba(0,0,0,0.38)');
+    });
+
+    // 3) 天工五金机电铺 (40×40 — 波纹锈铁皮 + 黄黑工程警示带 + 半拉卷帘门 + 工具箱)
+    this.props.ruin_hardware = makeOutlinedSprite(40, 40, '#120d0a', (ctx) => {
+      // 波纹铁皮主体
+      px(ctx, 3, 8, 34, 28, '#52525b');
+      for (let x = 5; x < 35; x += 3) {
+        px(ctx, x, 9, 1, 26, '#6b6b78');
+        px(ctx, x + 1, 9, 1, 26, '#3f3f46');
+      }
+      // 锈蚀斑块
+      px(ctx, 4, 24, 5, 8, '#92400e');
+      px(ctx, 29, 13, 6, 6, '#b45309');
+      // 斜坡锈铁屋顶
+      px(ctx, 2, 4, 36, 5, '#78350f');
+      px(ctx, 3, 4, 34, 2, '#b45309');
+      // 黄黑工程警示招牌带
+      px(ctx, 3, 10, 34, 6, '#18181b');
+      for (let x = 4; x < 35; x += 4) {
+        px(ctx, x, 10, 2, 2, '#f59e0b');
+      }
+      px(ctx, 7, 13, 20, 2, '#fde047'); // 招牌灯管
+      px(ctx, 30, 12, 4, 3, '#f97316'); // 工程警示灯
+      px(ctx, 31, 12, 2, 1, '#fef08a');
+      // 工业半拉卷帘门
+      px(ctx, 7, 18, 20, 18, '#18181b');
+      for (let y = 19; y < 27; y += 2) {
+        px(ctx, 8, y, 18, 1, '#94a3b8');
+        px(ctx, 8, y + 1, 18, 1, '#64748b');
+      }
+      // 门内工作台与红工具箱
+      px(ctx, 10, 29, 7, 6, '#b45309');
+      px(ctx, 11, 29, 5, 2, '#f59e0b');
+      px(ctx, 19, 30, 5, 5, '#dc2626');
+      // 门外金属油桶
+      px(ctx, 29, 25, 6, 10, '#1d4ed8');
+      px(ctx, 29, 27, 6, 2, '#93c5fd');
+      px(ctx, 29, 32, 6, 1, '#1e3a8a');
+      px(ctx, 3, 35, 34, 2, '#27272a');
+    }, (ctx) => {
+      px(ctx, 3, 37, 34, 2, 'rgba(0,0,0,0.38)');
+    });
+
+    // 4) 灵脉芯片研究所 (40×40 — 钛金赛博穹顶 + 卫星天线 + 闪烁服务器机柜落地窗！)
+    this.props.ruin_lab = makeOutlinedSprite(40, 40, '#060b14', (ctx) => {
+      // 屋顶通讯塔与灵能卫星锅
+      px(ctx, 9, 1, 2, 7, '#94a3b8');
+      px(ctx, 7, 2, 6, 2, '#38f9d7');
+      pxEllipse(ctx, 29, 4, 4, 2.5, '#64748b');
+      px(ctx, 28, 3, 2, 1, '#a78bfa');
+      px(ctx, 29, 5, 2, 3, '#475569');
+      // 暗钛合金科技主体
+      px(ctx, 3, 8, 34, 28, '#1e293b');
+      px(ctx, 5, 10, 30, 24, '#334155');
+      px(ctx, 2, 7, 36, 3, '#0f172a');
+      px(ctx, 4, 8, 32, 1, '#38bdf8');
+      // 全息招牌灯带
+      px(ctx, 5, 12, 30, 4, '#090e1a');
+      px(ctx, 7, 13, 26, 2, '#0284c7');
+      px(ctx, 9, 13, 14, 1, '#38f9d7');
+      px(ctx, 25, 13, 6, 1, '#c084fc');
+      // 气密钛金大门与刷卡机
+      px(ctx, 6, 19, 8, 16, '#0f172a');
+      px(ctx, 7, 20, 6, 14, '#475569');
+      px(ctx, 9, 20, 2, 14, '#1e293b');
+      px(ctx, 14, 25, 2, 3, '#0f172a');
+      px(ctx, 14, 26, 1, 1, '#38f9d7');
+      // 宽幅发光服务器机柜观察窗
+      px(ctx, 17, 18, 18, 14, '#070b14');
+      for (const rx of [19, 24, 29]) {
+        px(ctx, rx, 19, 4, 12, '#1e293b');
+        px(ctx, rx + 1, 20, 2, 1, '#38f9d7');
+        px(ctx, rx + 1, 22, 2, 1, '#22c55e');
+        px(ctx, rx + 1, 24, 2, 1, '#38bdf8');
+        px(ctx, rx + 1, 26, 2, 1, rx === 24 ? '#c084fc' : '#38f9d7');
+        px(ctx, rx + 1, 29, 2, 1, '#22c55e');
+      }
+      px(ctx, 3, 35, 34, 2, '#0f172a');
+    }, (ctx) => {
+      px(ctx, 3, 37, 34, 2, 'rgba(0,0,0,0.40)');
+    });
+
+    // 5) 已搜刮废墟 (40×40 — 断电封板、破窗与绿藤)
+    this.props.ruin_looted = makeOutlinedSprite(40, 40, '#0a0d12', (ctx) => {
+      px(ctx, 3, 8, 34, 28, '#363d47');
+      px(ctx, 5, 10, 30, 24, '#434b57');
+      px(ctx, 2, 5, 36, 4, '#272d36');
+      px(ctx, 4, 11, 32, 6, '#1c2026'); // 熄灭的招牌
+      // 钉死木板的门
+      px(ctx, 6, 20, 10, 15, '#14171c');
+      pxLine(ctx, 5, 23, 16, 25, '#785130', 2);
+      pxLine(ctx, 5, 30, 16, 28, '#634125', 2);
+      // 破碎黑窗
+      px(ctx, 19, 20, 14, 10, '#12151a');
+      px(ctx, 20, 21, 3, 3, '#2d3540');
+      px(ctx, 29, 26, 3, 3, '#2d3540');
+      // 攀爬绿藤
+      pxLine(ctx, 31, 9, 34, 21, '#2f663d', 2);
+      px(ctx, 29, 13, 3, 2, '#448c55');
+      px(ctx, 33, 18, 3, 2, '#3b7a4b');
+    }, (ctx) => {
+      px(ctx, 3, 37, 34, 2, 'rgba(0,0,0,0.34)');
+    });
+
+    // === 32×32 可进入废墟室内搜刮家具货架 ===
+    // 1) 便利店冷柜货架
+    this.props.shelf_mart = makeOutlinedSprite(32, 32, '#0b1018', (ctx) => {
+      px(ctx, 4, 4, 24, 24, '#334155');
+      px(ctx, 6, 6, 20, 20, '#0f172a');
+      px(ctx, 5, 4, 22, 3, '#22c55e'); // 霓虹绿顶灯条
+      px(ctx, 7, 5, 18, 1, '#86efac');
+      // 三层满载罐头饮料货架
+      for (const sy of [11, 17, 23]) px(ctx, 6, sy, 20, 2, '#94a3b8');
+      for (const [cx, col] of [[7, '#ef4444'], [11, '#38bdf8'], [15, '#facc15'], [19, '#22c55e'], [23, '#f97316']]) {
+        px(ctx, cx, 8, 3, 3, col);
+        px(ctx, cx, 14, 3, 3, col === '#ef4444' ? '#38f9d7' : col);
+        px(ctx, cx, 20, 3, 3, col === '#22c55e' ? '#fb7185' : col);
+      }
+    }, (ctx) => { px(ctx, 4, 28, 24, 2, 'rgba(0,0,0,0.35)'); });
+
+    // 2) 药房处方药柜
+    this.props.shelf_pharm = makeOutlinedSprite(32, 32, '#0c111a', (ctx) => {
+      px(ctx, 4, 4, 24, 24, '#cbd5e1');
+      px(ctx, 6, 6, 20, 20, '#f8fafc');
+      // 顶部红十字药标
+      px(ctx, 13, 3, 6, 5, '#ffffff');
+      px(ctx, 15, 4, 2, 3, '#ef4444');
+      px(ctx, 14, 5, 4, 1, '#ef4444');
+      // 药柜隔层与药盒药瓶
+      px(ctx, 6, 13, 20, 2, '#94a3b8');
+      px(ctx, 6, 20, 20, 2, '#94a3b8');
+      for (const [cx, col] of [[8, '#ef4444'], [12, '#38bdf8'], [16, '#22c55e'], [20, '#a855f7']]) {
+        px(ctx, cx, 9, 3, 4, col); px(ctx, cx, 9, 3, 1, '#ffffff');
+        px(ctx, cx, 16, 3, 4, col);
+      }
+      px(ctx, 7, 23, 8, 3, '#64748b'); px(ctx, 17, 23, 8, 3, '#64748b');
+    }, (ctx) => { px(ctx, 4, 28, 24, 2, 'rgba(0,0,0,0.35)'); });
+
+    // 3) 五金工具零件架
+    this.props.shelf_hardware = makeOutlinedSprite(32, 32, '#140e09', (ctx) => {
+      px(ctx, 4, 4, 24, 24, '#78350f');
+      px(ctx, 6, 6, 20, 20, '#1e293b');
+      px(ctx, 4, 4, 24, 2, '#f59e0b');
+      for (const sy of [12, 19, 25]) px(ctx, 5, sy, 22, 2, '#b45309');
+      // 零件箱、赤铜线圈、弹药箱与扳手
+      px(ctx, 7, 8, 6, 4, '#f59e0b'); px(ctx, 15, 7, 4, 5, '#cbd5e1'); px(ctx, 21, 8, 4, 4, '#ea580c');
+      px(ctx, 7, 14, 7, 5, '#dc2626'); px(ctx, 16, 14, 8, 5, '#475569'); px(ctx, 18, 15, 4, 2, '#facc15');
+      px(ctx, 7, 21, 8, 4, '#64748b'); px(ctx, 17, 21, 7, 4, '#d97706');
+    }, (ctx) => { px(ctx, 4, 28, 24, 2, 'rgba(0,0,0,0.35)'); });
+
+    // 4) 研究所晶圆服务器机柜
+    this.props.shelf_lab = makeOutlinedSprite(32, 32, '#070b14', (ctx) => {
+      px(ctx, 5, 3, 22, 26, '#1e293b');
+      px(ctx, 7, 5, 18, 22, '#090e1a');
+      px(ctx, 6, 3, 20, 2, '#38f9d7');
+      // 4 层发光服务器刀片与全息晶圆屏
+      for (let i = 0; i < 4; i++) {
+        const sy = 7 + i * 5;
+        px(ctx, 8, sy, 16, 4, '#1e293b');
+        px(ctx, 9, sy + 1, 2, 2, i % 2 === 0 ? '#38f9d7' : '#22c55e');
+        px(ctx, 13, sy + 1, 2, 2, i === 2 ? '#c084fc' : '#38bdf8');
+        px(ctx, 17, sy + 1, 6, 1, '#38bdf8');
+        px(ctx, 17, sy + 2, 4, 1, '#0ea5e9');
+      }
+    }, (ctx) => { px(ctx, 5, 29, 22, 2, 'rgba(0,0,0,0.38)'); });
+
+    // 5) 已搜空的凌乱空货架
+    this.props.shelf_empty = makeOutlinedSprite(32, 32, '#0c0f14', (ctx) => {
+      px(ctx, 4, 5, 24, 23, '#334155');
+      px(ctx, 6, 7, 20, 19, '#171b22');
+      px(ctx, 6, 13, 20, 2, '#475569');
+      pxLine(ctx, 6, 21, 25, 19, '#475569', 2); // 歪斜层板
+      px(ctx, 9, 23, 4, 2, '#475569');
+    }, (ctx) => { px(ctx, 4, 28, 24, 2, 'rgba(0,0,0,0.32)'); });
+  }
+
+  // =========================================================================
+  // 3. HD 32×32 四阶段精细农作物 (每种作物独特植物生长动画质感！)
+  // =========================================================================
+  _buildCrops() {
+    // 1) 灵稻 (32×32)
+    for (let s = 0; s < 4; s++) {
+      this.crops[`rice_${s}`] = makeOutlinedSprite(32, 32, '#11210f', (ctx) => {
+        if (s === 0) {
+          for (const [x, y] of [[8, 22], [16, 18], [22, 23], [11, 13]]) {
+            px(ctx, x, y + 1, 3, 2, '#caa86a');
+            px(ctx, x + 1, y - 2, 2, 3, '#84cc16');
+            px(ctx, x + 2, y - 3, 1, 1, '#bef264');
+          }
+        } else if (s === 1) {
+          for (const [x, y] of [[7, 25], [15, 24], [23, 26]]) {
+            pxLine(ctx, x, y, x - 3, y - 9, '#4d9c3f', 2);
+            pxLine(ctx, x + 1, y, x + 1, y - 12, '#65c454', 2);
+            pxLine(ctx, x + 2, y, x + 5, y - 8, '#3b7d30', 2);
+          }
+        } else if (s === 2) {
+          for (const x of [7, 15, 23]) {
+            px(ctx, x, 11, 3, 16, '#3d8a33');
+            px(ctx, x, 10, 2, 15, '#65c454');
+            pxLine(ctx, x, 18, x - 4, 12, '#52ad44', 2);
+            pxLine(ctx, x + 2, 16, x + 5, 10, '#84cc16', 2);
+          }
+        } else {
+          for (const x of [6, 15, 24]) {
+            px(ctx, x, 13, 3, 15, '#4c8c38');
+            px(ctx, x, 13, 1, 14, '#6cc454');
+            pxLine(ctx, x, 20, x - 4, 14, '#52ad44', 2);
+            // 丰硕下垂金黄稻穗
+            pxEllipse(ctx, x + 1, 9, 4, 5, '#ca8a04');
+            pxEllipse(ctx, x + 1, 8, 3.5, 4, '#facc15');
+            px(ctx, x, 5, 2, 3, '#fef08a');
+            px(ctx, x, 5, 1, 1, '#ffffff');
+            px(ctx, x + 4, 11, 2, 3, '#eab308');
+          }
+        }
+      });
+    }
+
+    // 2) 九叶灵芝 (32×32)
+    for (let s = 0; s < 4; s++) {
+      this.crops[`lingzhi_${s}`] = makeOutlinedSprite(32, 32, '#24090d', (ctx) => {
+        if (s === 0) {
+          for (const [x, y] of [[9, 23], [16, 20], [22, 24]]) {
+            pxEllipse(ctx, x, y, 2.5, 2, '#be123c');
+            px(ctx, x - 1, y - 1, 2, 1, '#fda4af');
+          }
+        } else if (s === 1) {
+          for (const [x, y] of [[10, 23], [21, 21]]) {
+            px(ctx, x - 1, y - 2, 3, 5, '#7f1d1d');
+            pxEllipse(ctx, x, y - 4, 4.5, 2.5, '#dc2626');
+            px(ctx, x - 2, y - 5, 4, 1, '#facc15');
+          }
+        } else if (s === 2) {
+          px(ctx, 14, 16, 4, 11, '#7f1d1d');
+          pxEllipse(ctx, 16, 15, 10, 4, '#991b1b');
+          pxEllipse(ctx, 16, 13, 9, 3, '#ef4444');
+          px(ctx, 9, 12, 14, 1, '#fbbf24');
+        } else {
+          px(ctx, 14, 18, 4, 10, '#7f1d1d');
+          // 下层祥云芝扇
+          pxEllipse(ctx, 16, 18, 12, 4.5, '#991b1b');
+          pxEllipse(ctx, 16, 17, 11, 3.5, '#dc2626');
+          px(ctx, 6, 16, 20, 1, '#f59e0b');
+          // 中层
+          pxEllipse(ctx, 16, 12, 9.5, 4, '#b91c1c');
+          pxEllipse(ctx, 16, 11, 8.5, 3, '#ef4444');
+          px(ctx, 9, 10, 14, 1, '#facc15');
+          // 顶冠金边灵芝皇
+          pxEllipse(ctx, 16, 7, 6, 3, '#f59e0b');
+          pxEllipse(ctx, 16, 6, 4.5, 2, '#fef08a');
+          px(ctx, 14, 5, 4, 1, '#ffffff');
+        }
+      });
+    }
+
+    // 3) 光伏灵麦 (32×32)
+    for (let s = 0; s < 4; s++) {
+      this.crops[`cyberwheat_${s}`] = makeOutlinedSprite(32, 32, '#071d22', (ctx) => {
+        if (s === 0) {
+          for (const [x, y] of [[10, 23], [16, 20], [22, 23]]) {
+            px(ctx, x, y - 1, 3, 4, '#0d9488');
+            px(ctx, x + 1, y - 2, 1, 2, '#38f9d7');
+          }
+        } else if (s === 1) {
+          for (const x of [9, 16, 22]) {
+            px(ctx, x, 14, 3, 13, '#0f766e');
+            px(ctx, x + 1, 13, 1, 12, '#2dd4bf');
+            px(ctx, x, 17, 3, 1, '#38f9d7');
+          }
+        } else if (s === 2) {
+          for (const x of [7, 15, 23]) {
+            px(ctx, x, 10, 3, 17, '#0d9488');
+            px(ctx, x + 1, 10, 1, 16, '#2ec4b6');
+            px(ctx, x - 1, 13, 5, 2, '#38f9d7');
+            px(ctx, x - 1, 19, 5, 2, '#38bdf8');
+          }
+        } else {
+          for (const x of [6, 15, 24]) {
+            px(ctx, x, 13, 3, 15, '#0f766e');
+            px(ctx, x - 2, 5, 7, 10, '#14b8a6');
+            px(ctx, x - 1, 4, 5, 9, '#38f9d7');
+            px(ctx, x, 5, 2, 6, '#e0f2fe');
+            px(ctx, x, 4, 2, 2, '#ffffff');
+            px(ctx, x - 1, 17, 5, 2, '#38bdf8');
+          }
+        }
+      });
+    }
+
+    // 4) 寒冰莲 (32×32)
+    for (let s = 0; s < 4; s++) {
+      this.crops[`icelotus_${s}`] = makeOutlinedSprite(32, 32, '#09182b', (ctx) => {
+        if (s === 0) {
+          pxEllipse(ctx, 16, 22, 5, 3, '#0284c7');
+          pxEllipse(ctx, 16, 21, 3, 2, '#bae6fd');
+        } else if (s === 1) {
+          pxEllipse(ctx, 16, 21, 10, 5, '#0369a1');
+          pxEllipse(ctx, 16, 20, 8, 4, '#38bdf8');
+          px(ctx, 14, 19, 4, 2, '#e0f2fe');
+        } else if (s === 2) {
+          pxEllipse(ctx, 16, 22, 12, 5, '#0369a1');
+          pxEllipse(ctx, 16, 21, 10, 4, '#0ea5e9');
+          pxEllipse(ctx, 16, 14, 5, 7, '#60a5fa');
+          pxEllipse(ctx, 16, 13, 3.5, 5, '#e0f2fe');
+        } else {
+          pxEllipse(ctx, 16, 22, 13, 5.5, '#0369a1');
+          pxEllipse(ctx, 16, 21, 11, 4, '#0ea5e9');
+          // 盛开多层冰晶莲瓣
+          pxEllipse(ctx, 10, 15, 5, 4, '#60a5fa');
+          pxEllipse(ctx, 22, 15, 5, 4, '#60a5fa');
+          pxEllipse(ctx, 16, 14, 8, 6, '#bae6fd');
+          pxEllipse(ctx, 16, 12, 6, 5, '#f0f9ff');
+          px(ctx, 14, 6, 4, 3, '#ffffff');
+          // 鎏金花蕊
+          pxEllipse(ctx, 16, 13, 2.5, 2, '#facc15');
+          px(ctx, 15, 12, 2, 1, '#fef9c3');
+        }
+      });
+    }
+
+    // 5) 赤血灵参 (32×32)
+    for (let s = 0; s < 4; s++) {
+      this.crops[`bloodginseng_${s}`] = makeOutlinedSprite(32, 32, '#240712', (ctx) => {
+        if (s === 0) {
+          pxEllipse(ctx, 12, 22, 2.5, 2.5, '#9d174d');
+          pxEllipse(ctx, 20, 21, 2.5, 2.5, '#be185d');
+        } else if (s === 1) {
+          px(ctx, 14, 18, 4, 9, '#881337');
+          pxEllipse(ctx, 11, 16, 5, 3, '#15803d');
+          pxEllipse(ctx, 21, 16, 5, 3, '#15803d');
+          pxEllipse(ctx, 16, 14, 4, 3, '#4ade80');
+        } else if (s === 2) {
+          px(ctx, 13, 19, 6, 8, '#9f1239');
+          pxEllipse(ctx, 16, 16, 11, 5, '#166534');
+          pxEllipse(ctx, 16, 15, 9, 3, '#22c55e');
+          pxEllipse(ctx, 16, 10, 5, 4, '#e11d48');
+        } else {
+          // 破土赤血灵参根
+          pxEllipse(ctx, 16, 23, 5, 4.5, '#9f1239');
+          pxEllipse(ctx, 15, 22, 3.5, 3, '#fb7185');
+          // 繁茂翠绿参叶
+          pxEllipse(ctx, 9, 16, 6, 3.5, '#15803d');
+          pxEllipse(ctx, 23, 16, 6, 3.5, '#15803d');
+          pxEllipse(ctx, 16, 15, 10, 3.5, '#22c55e');
+          px(ctx, 10, 14, 12, 1, '#86efac');
+          // 璀璨血参朱果皇冠
+          pxEllipse(ctx, 16, 9, 6.5, 5, '#be123c');
+          pxEllipse(ctx, 16, 8, 5, 4, '#ff4d6d');
+          px(ctx, 14, 6, 4, 2, '#ffe4e6');
+          px(ctx, 15, 5, 2, 1, '#ffffff');
+        }
+      });
+    }
+
+    // 6) 仙桃果 (peach_fruit_0..3 — 瑶池蟠桃灵枝，四阶从嫩芽至灼灼仙桃)
+    for (let s = 0; s < 4; s++) {
+      this.crops[`peach_fruit_${s}`] = makeOutlinedSprite(32, 32, '#1a0e14', (ctx) => {
+        if (s === 0) {
+          pxEllipse(ctx, 16, 25, 4, 2.5, '#92400e');
+          px(ctx, 15, 20, 2, 5, '#4ade80');
+          px(ctx, 13, 19, 3, 2, '#fda4af');
+          px(ctx, 16, 18, 3, 2, '#fef08a');
+        } else if (s === 1) {
+          px(ctx, 15, 16, 3, 12, '#78350f');
+          px(ctx, 15, 16, 1, 11, '#a16207');
+          pxEllipse(ctx, 12, 15, 5, 3, '#16a34a');
+          pxEllipse(ctx, 20, 16, 5, 3, '#22c55e');
+          px(ctx, 15, 12, 3, 3, '#f472b6');
+        } else if (s === 2) {
+          px(ctx, 14, 15, 4, 13, '#78350f');
+          px(ctx, 15, 15, 1, 12, '#b45309');
+          pxEllipse(ctx, 16, 13, 10, 6.5, '#15803d');
+          pxEllipse(ctx, 15, 11, 8, 5, '#22c55e');
+          // 粉霞桃花初绽
+          for (const [bx, by] of [[10, 10], [17, 7], [22, 12], [13, 15]]) {
+            px(ctx, bx, by, 3, 3, '#f472b6');
+            px(ctx, bx + 1, by + 1, 1, 1, '#fef08a');
+          }
+        } else {
+          // 硕果满枝：翠叶托举三枚流光金霞仙桃
+          px(ctx, 14, 16, 4, 12, '#78350f');
+          px(ctx, 15, 16, 1, 11, '#b45309');
+          pxEllipse(ctx, 16, 13, 11.5, 7, '#166534');
+          pxEllipse(ctx, 16, 11, 10, 5.5, '#22c55e');
+          px(ctx, 9, 8, 12, 2, '#86efac');
+          const peaches = [[10, 12], [22, 12], [16, 7]];
+          for (const [fx, fy] of peaches) {
+            pxEllipse(ctx, fx, fy, 4, 4, '#f43f5e');
+            pxEllipse(ctx, fx, fy + 1, 3.2, 3, '#fb7185');
+            pxEllipse(ctx, fx - 1, fy - 1, 2.2, 2, '#fde047');
+            px(ctx, fx - 2, fy - 2, 1, 1, '#ffffff');
+          }
+          px(ctx, 6, 6, 2, 2, '#fef08a');
+          px(ctx, 25, 5, 2, 2, '#fbcfe8');
+        }
+      });
+    }
+
+    // 7) 星辰灵花 (star_flower_0..3 — 蔚蓝星芒五瓣天界灵卉)
+    for (let s = 0; s < 4; s++) {
+      this.crops[`star_flower_${s}`] = makeOutlinedSprite(32, 32, '#081026', (ctx) => {
+        if (s === 0) {
+          px(ctx, 11, 22, 3, 4, '#38bdf8');
+          px(ctx, 18, 21, 3, 5, '#818cf8');
+          px(ctx, 12, 21, 1, 1, '#ffffff');
+          px(ctx, 19, 20, 1, 1, '#fef08a');
+        } else if (s === 1) {
+          px(ctx, 11, 16, 2, 12, '#0284c7');
+          px(ctx, 19, 15, 2, 13, '#0284c7');
+          px(ctx, 9, 18, 3, 2, '#38f9d7');
+          px(ctx, 20, 17, 3, 2, '#38f9d7');
+          px(ctx, 11, 14, 3, 3, '#93c5fd');
+          px(ctx, 18, 13, 3, 3, '#c4b5fd');
+        } else if (s === 2) {
+          for (const [sx, sy] of [[10, 13], [16, 10], [22, 14]]) {
+            px(ctx, sx, sy + 2, 2, 13, '#0369a1');
+            pxEllipse(ctx, sx + 1, sy, 3.5, 4, '#3b82f6');
+            px(ctx, sx, sy - 2, 2, 2, '#fde047');
+          }
+        } else {
+          // 盛放璀璨星辰灵花丛（宝蓝金芯星芒花瓣 + 浮空星尘）
+          px(ctx, 15, 14, 2, 14, '#0369a1');
+          px(ctx, 9, 17, 2, 11, '#0284c7');
+          px(ctx, 21, 17, 2, 11, '#0284c7');
+          pxEllipse(ctx, 16, 23, 8, 3, '#0d9488');
+          // 主星花（五芒辐射花瓣）
+          px(ctx, 14, 4, 4, 14, '#38bdf8');
+          px(ctx, 9, 9, 14, 4, '#38bdf8');
+          px(ctx, 11, 6, 10, 10, '#6366f1');
+          px(ctx, 13, 8, 6, 6, '#93c5fd');
+          px(ctx, 14, 9, 4, 4, '#facc15');
+          px(ctx, 15, 10, 2, 2, '#ffffff');
+          // 两侧副星花
+          for (const [fx, fy] of [[8, 15], [23, 15]]) {
+            px(ctx, fx - 2, fy, 5, 2, '#38f9d7');
+            px(ctx, fx, fy - 2, 2, 5, '#38f9d7');
+            px(ctx, fx, fy, 2, 2, '#fef08a');
+          }
+          px(ctx, 6, 6, 2, 2, '#fef08a');
+          px(ctx, 25, 7, 2, 2, '#e0f2fe');
+        }
+      });
+    }
+
+    // 8) 量子灵菌 (quantum_shroom_0..3 — 霓虹紫青全息灵菇群落)
+    for (let s = 0; s < 4; s++) {
+      this.crops[`quantum_shroom_${s}`] = makeOutlinedSprite(32, 32, '#120722', (ctx) => {
+        if (s === 0) {
+          px(ctx, 10, 22, 3, 5, '#c4b5fd');
+          px(ctx, 9, 21, 5, 2, '#a855f7');
+          px(ctx, 19, 23, 3, 4, '#a5f3fc');
+          px(ctx, 18, 22, 5, 2, '#38f9d7');
+        } else if (s === 1) {
+          px(ctx, 10, 17, 4, 10, '#ddd6fe');
+          pxEllipse(ctx, 12, 16, 5, 3, '#9333ea');
+          px(ctx, 19, 19, 3, 8, '#cffafe');
+          pxEllipse(ctx, 20, 18, 4, 2.5, '#06b6d4');
+        } else if (s === 2) {
+          px(ctx, 14, 14, 4, 14, '#e0e7ff');
+          pxEllipse(ctx, 16, 13, 8, 4.5, '#7c3aed');
+          pxEllipse(ctx, 16, 12, 6, 3, '#c084fc');
+          px(ctx, 8, 19, 3, 8, '#cffafe');
+          pxEllipse(ctx, 9, 18, 4.5, 2.5, '#0891b2');
+          px(ctx, 21, 20, 3, 7, '#ddd6fe');
+          pxEllipse(ctx, 22, 19, 4, 2.5, '#a855f7');
+        } else {
+          // 发光量子灵菌华盖（紫电霓虹菌伞 + 青光菌褶 + 悬浮量子菌星）
+          px(ctx, 13, 14, 6, 14, '#e0e7ff');
+          px(ctx, 14, 14, 2, 13, '#ffffff');
+          px(ctx, 13, 15, 6, 2, '#38f9d7'); // 发光菌褶
+          pxEllipse(ctx, 16, 11, 10.5, 5.5, '#6d28d9');
+          pxEllipse(ctx, 16, 9, 8.5, 4, '#a855f7');
+          px(ctx, 10, 8, 4, 2, '#38f9d7');
+          px(ctx, 18, 7, 4, 2, '#f0abfc');
+          px(ctx, 14, 6, 3, 1, '#ffffff');
+          // 左右共生荧光小灵菇
+          px(ctx, 6, 20, 3, 8, '#cffafe');
+          pxEllipse(ctx, 7, 19, 4.5, 2.5, '#06b6d4');
+          px(ctx, 6, 18, 2, 1, '#a5f3fc');
+          px(ctx, 23, 19, 3, 9, '#ede9fe');
+          pxEllipse(ctx, 24, 18, 4.5, 2.5, '#c084fc');
+          px(ctx, 23, 17, 2, 1, '#ffffff');
+          // 浮空量子菌星光点
+          px(ctx, 5, 9, 2, 2, '#38f9d7');
+          px(ctx, 26, 8, 2, 2, '#e879f9');
+          px(ctx, 15, 2, 2, 2, '#a5f3fc');
+        }
+      });
+    }
+  }
+
+  // 动态兼容扩展作物 ID 的 32×32 回退精灵生成器
+  getCropSprite(id, stage, accentColor = '#38f9d7') {
+    const key = `${id}_${stage}`;
+    if (this.crops[key]) return this.crops[key];
+    for (let s = 0; s < 4; s++) {
+      this.crops[`${id}_${s}`] = makeOutlinedSprite(32, 32, '#0e1a14', (ctx) => {
+        if (s === 0) {
+          px(ctx, 10, 22, 4, 4, '#d4b483');
+          px(ctx, 18, 21, 4, 4, accentColor);
+        } else if (s === 1) {
+          px(ctx, 10, 16, 4, 11, '#3b9c56');
+          px(ctx, 18, 17, 4, 10, '#4ade80');
+        } else if (s === 2) {
+          for (const x of [7, 15, 23]) {
+            px(ctx, x, 12, 4, 15, '#2f8548');
+            px(ctx, x - 1, 10, 6, 4, accentColor);
+          }
+        } else {
+          for (const x of [6, 15, 24]) {
+            px(ctx, x, 12, 4, 15, '#2f8548');
+            pxEllipse(ctx, x + 2, 8, 4.5, 4.5, accentColor);
+            px(ctx, x + 1, 6, 2, 2, '#ffffff');
+          }
+        }
+      });
+    }
+    return this.crops[key];
+  }
+
+  // =========================================================================
+  // 4. HD 建筑 (32×32 · 高耸32×40飞檐楼阁/风电/雷塔 · 48×48 奇观)
+  // =========================================================================
+  _buildBuildings() {
+    // 1) 聚灵篝火 (32×32 × 4帧)
+    for (let f = 0; f < 4; f++) {
+      this.buildings[`campfire_${f}`] = makeOutlinedSprite(32, 32, '#1a1009', (ctx) => {
+        // 环形河石炉圈
+        for (const [sx, sy] of [[6, 23], [11, 25], [17, 25], [22, 23], [24, 19], [5, 19]]) {
+          pxEllipse(ctx, sx, sy, 3.5, 2.5, '#475569');
+          px(ctx, sx - 2, sy - 1, 3, 2, '#94a3b8');
+        }
+        // 交叉柴火与红热炭床
+        pxLine(ctx, 8, 23, 23, 18, '#78350f', 3);
+        pxLine(ctx, 23, 23, 8, 18, '#92400e', 3);
+        pxEllipse(ctx, 16, 21, 7, 3, '#dc2626');
+        pxEllipse(ctx, 16, 20, 5, 2, '#f97316');
+        // 4帧动态跃动烈焰
+        const sway = f === 1 ? -2 : f === 3 ? 2 : 0;
+        const tall = (f % 2 === 0) ? 2 : 0;
+        pxEllipse(ctx, 16, 15, 7, 6 + tall * 0.5, '#ea580c');
+        pxEllipse(ctx, 16 + sway * 0.5, 12 - tall * 0.5, 5.5, 6 + tall * 0.5, '#f97316');
+        pxEllipse(ctx, 16 + sway, 14, 4, 5, '#facc15');
+        pxEllipse(ctx, 16, 16, 2.5, 3, '#fffbeb');
+        // 飘升火花
+        px(ctx, 15 + sway * 2, 4 - (f % 2), 2, 2, '#fde047');
+        px(ctx, 18 - sway, 6 + (f % 2), 1, 1, '#fb923c');
+      });
+    }
+    this.buildings.campfire = this.buildings.campfire_0;
+
+    // 2) 霓虹聚灵灯 (32×40 高耸国风赛博六角宫灯柱 × 2帧)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`spirit_lamp_${f}`] = makeOutlinedSprite(32, 40, '#09121a', (ctx) => {
+        // 石雕基座与玄铁灯杆
+        px(ctx, 9, 34, 14, 4, '#334155');
+        px(ctx, 10, 34, 12, 1, '#94a3b8');
+        px(ctx, 11, 31, 10, 3, '#475569');
+        px(ctx, 14, 17, 4, 15, '#475569');
+        px(ctx, 14, 17, 2, 15, '#94a3b8');
+        px(ctx, 13, 23, 6, 2, '#e9c46a'); // 金箍
+        // 飞檐六角宝顶灯帽
+        px(ctx, 6, 6, 20, 3, '#b45309');
+        px(ctx, 8, 4, 16, 3, '#e9c46a');
+        px(ctx, 12, 2, 8, 2, '#fef08a');
+        px(ctx, 15, 0, 2, 2, '#38f9d7');
+        px(ctx, 4, 5, 3, 2, '#e9c46a');
+        px(ctx, 25, 5, 3, 2, '#e9c46a');
+        // 六角发光青霓虹灯笼体
+        px(ctx, 8, 9, 16, 9, '#0f766e');
+        px(ctx, 10, 9, 12, 8, f === 0 ? '#38f9d7' : '#5eead4');
+        px(ctx, 12, 10, 8, 5, f === 0 ? '#ffffff' : '#ccfbf1');
+        // 灯笼金棱框
+        px(ctx, 8, 17, 16, 2, '#e9c46a');
+        px(ctx, 10, 9, 1, 8, '#0f172a');
+        px(ctx, 21, 9, 1, 8, '#0f172a');
+        // 朱红双穗流苏
+        px(ctx, 9, 19, 2, 5, '#dc2626');
+        px(ctx, 21, 19, 2, 5, '#dc2626');
+        px(ctx, 9, 23, 2, 1, '#facc15');
+        px(ctx, 21, 23, 2, 1, '#facc15');
+      }, (ctx) => {
+        pxEllipse(ctx, 16, 38, 8, 2, 'rgba(0,0,0,0.34)');
+      });
+    }
+    this.buildings.spirit_lamp = this.buildings.spirit_lamp_0;
+
+    // 3) 青瓦弟子居 (32×40 标志性国风建筑：飞檐青瓦、金边、朱红立柱、粉墙暖窗、红灯笼！)
+    this.buildings.bed_house = makeOutlinedSprite(32, 40, '#120e16', (ctx) => {
+      // 青石台基与台阶
+      px(ctx, 3, 34, 26, 4, '#64748b');
+      px(ctx, 4, 34, 24, 1, '#cbd5e1');
+      px(ctx, 12, 35, 8, 3, '#94a3b8');
+      // 粉白泥墙
+      px(ctx, 4, 17, 24, 17, '#dcd5c7');
+      px(ctx, 5, 18, 22, 15, '#eee8dc');
+      // 朱红立柱 (左、右、门侧四柱)
+      px(ctx, 4, 17, 3, 17, '#b91c1c');
+      px(ctx, 4, 17, 1, 17, '#dc2626');
+      px(ctx, 25, 17, 3, 17, '#b91c1c');
+      px(ctx, 25, 17, 1, 17, '#dc2626');
+      // 正中朱漆双开门 + 金钉门环
+      px(ctx, 12, 22, 8, 12, '#7f1d1d');
+      px(ctx, 13, 23, 6, 11, '#991b1b');
+      px(ctx, 15, 23, 2, 11, '#591212');
+      px(ctx, 14, 28, 1, 2, '#e9c46a');
+      px(ctx, 17, 28, 1, 2, '#e9c46a');
+      // 雕花暖光窗格 (左/右)
+      for (const wx of [7, 21]) {
+        px(ctx, wx, 22, 4, 6, '#78350f');
+        px(ctx, wx + 1, 23, 2, 4, '#fde047');
+        px(ctx, wx + 1, 25, 2, 1, '#78350f');
+      }
+      // 门檐双小红灯笼
+      px(ctx, 10, 19, 2, 3, '#ef4444'); px(ctx, 10, 20, 1, 1, '#fde047');
+      px(ctx, 20, 19, 2, 3, '#ef4444'); px(ctx, 20, 20, 1, 1, '#fde047');
+      // 华丽飞檐青瓦屋顶（瓦垄 + 翘角 + 金边 + 正脊吻兽）
+      px(ctx, 2, 13, 28, 4, '#1b344a');
+      px(ctx, 4, 9, 24, 5, '#274a68');
+      px(ctx, 7, 6, 18, 4, '#366287');
+      px(ctx, 10, 4, 12, 3, '#467aa6');
+      // 飞檐双翅翘角
+      px(ctx, 0, 11, 3, 4, '#2c5475');
+      px(ctx, 0, 10, 2, 2, '#e9c46a');
+      px(ctx, 29, 11, 3, 4, '#2c5475');
+      px(ctx, 30, 10, 2, 2, '#e9c46a');
+      // 清晰青瓦竖楞
+      for (let x = 5; x <= 26; x += 3) {
+        px(ctx, x, 9, 1, 6, '#16293b');
+        px(ctx, x + 1, 9, 1, 5, '#4b82b0');
+      }
+      // 鎏金屋檐边与金脊吻兽
+      px(ctx, 2, 16, 28, 1, '#e9c46a');
+      px(ctx, 8, 3, 16, 2, '#e9c46a');
+      px(ctx, 8, 2, 2, 2, '#fef08a');
+      px(ctx, 22, 2, 2, 2, '#fef08a');
+    }, (ctx) => {
+      px(ctx, 3, 38, 26, 2, 'rgba(0,0,0,0.38)');
+    });
+
+    // 4) 太极炼丹灶 (32×32 青铜三足八卦丹鼎 × 2帧)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`alchemy_stove_${f}`] = makeOutlinedSprite(32, 32, '#1a1008', (ctx) => {
+        // 三足鼎腿
+        px(ctx, 6, 24, 4, 6, '#78350f');
+        px(ctx, 22, 24, 4, 6, '#78350f');
+        px(ctx, 14, 25, 4, 5, '#92400e');
+        // 圆润青铜丹炉腹
+        pxEllipse(ctx, 16, 18, 11, 8, '#92400e');
+        pxEllipse(ctx, 16, 17, 10, 7, '#b45309');
+        px(ctx, 7, 15, 18, 2, '#e9c46a'); // 鎏金腰带
+        // 双龙耳金环
+        px(ctx, 2, 12, 4, 6, '#e9c46a'); px(ctx, 3, 14, 2, 2, '#1a1008');
+        px(ctx, 26, 12, 4, 6, '#e9c46a'); px(ctx, 27, 14, 2, 2, '#1a1008');
+        // 宝盖炉顶与仙气
+        pxEllipse(ctx, 16, 9, 8, 3, '#d97706');
+        px(ctx, 12, 5, 8, 3, '#e9c46a');
+        px(ctx, 15, 3, 2, 2, '#fef08a');
+        px(ctx, 14 + f * 3, 1, 2, 2, '#38f9d7');
+        // 炉膛太极阴阳丹火
+        pxEllipse(ctx, 16, 19, 5.5, 4, '#0f172a');
+        px(ctx, 12, 17, 4, 4, f === 0 ? '#38f9d7' : '#22d3ee');
+        px(ctx, 16, 17, 4, 4, f === 0 ? '#f43f5e' : '#fb923c');
+        px(ctx, 13 + f * 4, 18, 2, 2, '#ffffff');
+      });
+    }
+    this.buildings.alchemy_stove = this.buildings.alchemy_stove_0;
+
+    // 5) 天工悟道书院 (32×40 重檐赛博楼阁 + 全息灵屏 × 2帧)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`academy_${f}`] = makeOutlinedSprite(32, 40, '#0a1120', (ctx) => {
+        px(ctx, 3, 35, 26, 3, '#475569');
+        px(ctx, 4, 17, 24, 18, '#1e293b');
+        px(ctx, 6, 18, 20, 16, '#273549');
+        // 朱红檐柱
+        px(ctx, 4, 17, 2, 18, '#b91c1c');
+        px(ctx, 26, 17, 2, 18, '#b91c1c');
+        // 下层蓝青飞檐
+        px(ctx, 1, 13, 30, 4, '#1e3a5f');
+        px(ctx, 3, 10, 26, 4, '#2563eb');
+        px(ctx, 1, 16, 30, 1, '#e9c46a');
+        // 上层阁楼飞檐与青晶宝顶
+        px(ctx, 6, 6, 20, 4, '#1d4ed8');
+        px(ctx, 9, 3, 14, 3, '#38bdf8');
+        px(ctx, 14, 1, 4, 2, '#e9c46a');
+        px(ctx, 6, 9, 20, 1, '#e9c46a');
+        // 大型全息天工符幕
+        px(ctx, 7, 19, 18, 9, '#070b14');
+        px(ctx, 8, 20, 16, 7, '#0c4a6e');
+        px(ctx, 9 + f, 21, 12, 2, '#38f9d7');
+        px(ctx, 9, 24, 9 + f * 3, 2, '#38bdf8');
+        px(ctx, 10, 21, 4, 1, '#ffffff');
+        // 金框书院大门
+        px(ctx, 12, 29, 8, 6, '#b45309');
+        px(ctx, 13, 30, 6, 5, '#fde047');
+        px(ctx, 15, 30, 2, 5, '#78350f');
+      }, (ctx) => {
+        px(ctx, 3, 38, 26, 2, 'rgba(0,0,0,0.38)');
+      });
+    }
+    this.buildings.academy = this.buildings.academy_0;
+
+    // 6) 八卦自动灵泉 (32×32 × 2帧喷水动画)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`sprinkler_${f}`] = makeOutlinedSprite(32, 32, '#0a1726', (ctx) => {
+        pxEllipse(ctx, 16, 16, 10, 10, '#334155');
+        pxEllipse(ctx, 16, 16, 8.5, 8.5, '#64748b');
+        pxEllipse(ctx, 16, 16, 7, 7, '#0284c7');
+        pxEllipse(ctx, 16, 16, 4.5, 4.5, '#38bdf8');
+        px(ctx, 14, 14, 4, 4, '#ffffff');
+        // 八卦金点
+        for (const [gx, gy] of [[15, 7], [15, 23], [7, 15], [23, 15]]) px(ctx, gx, gy, 2, 2, '#e9c46a');
+        if (f === 0) {
+          px(ctx, 15, 2, 2, 5, '#7dd3fc'); px(ctx, 15, 25, 2, 5, '#7dd3fc');
+          px(ctx, 2, 15, 5, 2, '#7dd3fc'); px(ctx, 25, 15, 5, 2, '#7dd3fc');
+        } else {
+          pxLine(ctx, 4, 4, 9, 9, '#bae6fd', 2);
+          pxLine(ctx, 27, 4, 22, 9, '#bae6fd', 2);
+          pxLine(ctx, 4, 27, 9, 22, '#bae6fd', 2);
+          pxLine(ctx, 27, 27, 22, 22, '#bae6fd', 2);
+        }
+      });
+    }
+    this.buildings.sprinkler = this.buildings.sprinkler_0;
+
+    // 7) 地脉矿井入口 (32×32 木牌楼矿架 + 幽深石井 + 矿梯 + 矿灯)
+    this.buildings.mine_shaft = makeOutlinedSprite(32, 32, '#090c12', (ctx) => {
+      px(ctx, 3, 6, 26, 23, '#475569');
+      px(ctx, 6, 9, 20, 18, '#06080e');
+      // 粗木牌楼井架
+      px(ctx, 4, 4, 4, 24, '#78350f');
+      px(ctx, 24, 4, 4, 24, '#78350f');
+      px(ctx, 2, 2, 28, 5, '#92400e');
+      px(ctx, 3, 2, 26, 2, '#b45309');
+      px(ctx, 5, 4, 1, 23, '#b45309');
+      // 深入矿洞木梯
+      px(ctx, 11, 9, 2, 18, '#d4a373');
+      px(ctx, 19, 9, 2, 18, '#d4a373');
+      for (let y = 11; y <= 25; y += 4) {
+        px(ctx, 13, y, 6, 2, '#e9c46a');
+      }
+      // 悬挂暖光矿灯
+      px(ctx, 21, 7, 4, 5, '#f59e0b');
+      px(ctx, 22, 8, 2, 3, '#fef08a');
+      px(ctx, 22, 8, 1, 1, '#ffffff');
+    });
+
+    // 8) 青砖阵法墙 (32×32 城垛 + 发光青玉护阵符)
+    this.buildings.brick_wall = makeOutlinedSprite(32, 32, '#0d1424', (ctx) => {
+      px(ctx, 2, 5, 28, 25, '#64748b');
+      // 顶部城垛
+      for (const cx of [2, 12, 22]) {
+        px(ctx, cx, 2, 8, 4, '#94a3b8');
+        px(ctx, cx, 2, 8, 1, '#cbd5e1');
+      }
+      px(ctx, 2, 6, 28, 2, '#94a3b8');
+      // 交错砖缝
+      for (const y of [12, 19, 26]) px(ctx, 2, y, 28, 1, '#334155');
+      px(ctx, 15, 6, 1, 6, '#334155');
+      px(ctx, 8, 13, 1, 6, '#334155');
+      px(ctx, 22, 13, 1, 6, '#334155');
+      px(ctx, 15, 20, 1, 6, '#334155');
+      // 中心八卦发光青玉阵印
+      px(ctx, 12, 14, 8, 8, '#0f172a');
+      px(ctx, 13, 15, 6, 6, '#14b8a6');
+      px(ctx, 14, 16, 4, 4, '#38f9d7');
+      px(ctx, 15, 17, 2, 2, '#ffffff');
+    });
+
+    // 9) 八卦铁刺阵 (32×32)
+    this.buildings.spike_trap = makeOutlinedSprite(32, 32, '#0d1320', (ctx) => {
+      px(ctx, 4, 4, 24, 24, '#1e293b');
+      px(ctx, 6, 6, 20, 20, '#334155');
+      for (const [sx, sy] of [[7, 7], [20, 7], [7, 20], [20, 20], [13, 13]]) {
+        px(ctx, sx, sy + 2, 5, 4, '#64748b');
+        px(ctx, sx + 1, sy, 3, 5, '#e2e8f0');
+        px(ctx, sx + 2, sy - 1, 1, 3, '#ef4444');
+      }
+    });
+
+    // 10) 连弩符篆塔 (32×32 诸葛连弩炮台)
+    this.buildings.arrow_turret = makeOutlinedSprite(32, 32, '#1a1109', (ctx) => {
+      px(ctx, 6, 16, 20, 14, '#64748b');
+      px(ctx, 8, 18, 16, 10, '#78350f');
+      px(ctx, 6, 16, 20, 2, '#94a3b8');
+      // 旋转弩架与金色强弓
+      px(ctx, 11, 8, 10, 10, '#b45309');
+      px(ctx, 3, 10, 26, 3, '#e9c46a');
+      px(ctx, 2, 12, 4, 4, '#b45309');
+      px(ctx, 26, 12, 4, 4, '#b45309');
+      pxLine(ctx, 5, 14, 16, 18, '#cbd5e1');
+      pxLine(ctx, 27, 14, 16, 18, '#cbd5e1');
+      // 上膛青玉连弩箭
+      px(ctx, 15, 2, 2, 14, '#e2e8f0');
+      px(ctx, 14, 2, 4, 4, '#38f9d7');
+      px(ctx, 15, 1, 2, 2, '#ffffff');
+    });
+
+    // 11) 九霄雷电炮塔 (32×40 4帧特斯拉雷电高塔！)
+    for (let f = 0; f < 4; f++) {
+      this.buildings[`tesla_turret_${f}`] = makeOutlinedSprite(32, 40, '#09101f', (ctx) => {
+        // 重钢基座与鎏金符环
+        px(ctx, 5, 27, 22, 10, '#334155');
+        px(ctx, 7, 29, 18, 6, '#475569');
+        px(ctx, 6, 31, 20, 2, '#e9c46a');
+        // 塔柱与三层赤铜感应线圈
+        px(ctx, 12, 12, 8, 16, '#64748b');
+        px(ctx, 13, 12, 3, 16, '#94a3b8');
+        for (const cy of [15, 19, 23]) {
+          px(ctx, 7, cy, 18, 2, '#f59e0b');
+          px(ctx, 8, cy, 16, 1, '#fde047');
+        }
+        // 顶冠等离子雷球
+        pxEllipse(ctx, 16, 7, 6, 5.5, '#0284c7');
+        pxEllipse(ctx, 16, 7, 4.5, 4, f % 2 === 0 ? '#38f9d7' : '#38bdf8');
+        pxEllipse(ctx, 15, 6, 2.5, 2, '#ffffff');
+        // 4帧环绕电弧
+        if (f === 0) { pxLine(ctx, 4, 6, 9, 9, '#38f9d7', 2); pxLine(ctx, 23, 10, 28, 7, '#a5f3fc', 2); }
+        else if (f === 1) { pxLine(ctx, 22, 4, 28, 8, '#38f9d7', 2); pxLine(ctx, 4, 13, 9, 11, '#38bdf8', 2); }
+        else if (f === 2) { pxLine(ctx, 5, 4, 10, 8, '#ffffff', 2); pxLine(ctx, 22, 13, 27, 11, '#38f9d7', 2); }
+        else { pxLine(ctx, 3, 9, 9, 8, '#7dd3fc', 2); pxLine(ctx, 23, 5, 28, 9, '#ffffff', 2); }
+      }, (ctx) => {
+        pxEllipse(ctx, 16, 38, 11, 2, 'rgba(0,0,0,0.36)');
+      });
+    }
+    this.buildings.tesla_turret = this.buildings.tesla_turret_0;
+
+    // 12) 符能传送带 (32×32 × 4方向 × 4帧丝滑滚轮 + 发光青玉箭纹)
+    for (let d = 0; d < 4; d++) {
+      for (let f = 0; f < 4; f++) {
+        this.buildings[`belt_${d}_${f}`] = makeSprite(32, 32, (ctx) => {
+          px(ctx, 0, 0, 32, 32, '#141c28');
+          const horiz = (d === 1 || d === 3);
+          const off = f * 4;
+          if (horiz) {
+            px(ctx, 0, 0, 32, 4, '#0f172a');
+            px(ctx, 0, 28, 32, 4, '#0f172a');
+            px(ctx, 0, 1, 32, 2, '#e9c46a');
+            px(ctx, 0, 29, 32, 2, '#ca8a04');
+            // 护栏铆钉
+            for (let rx = 3; rx < 32; rx += 8) {
+              px(ctx, rx, 1, 2, 2, '#78350f');
+              px(ctx, rx, 29, 2, 2, '#78350f');
+            }
+            px(ctx, 0, 4, 32, 24, '#1e293b');
+            for (let x = 0; x < 32; x += 6) {
+              const rx = d === 1 ? (x + off) % 32 : (31 - ((x + off) % 32));
+              px(ctx, rx, 4, 2, 24, '#29374c');
+            }
+            // 双列发光青玉滚动箭纹
+            for (let k = 0; k < 2; k++) {
+              const base = (k * 16 + off) % 32;
+              const cx = d === 1 ? base : (31 - base);
+              const bk = d === 1 ? -1 : 1;
+              for (let step = 0; step < 6; step++) {
+                const pxX = (cx + bk * step + 32) % 32;
+                const col = step < 2 ? '#38f9d7' : step < 4 ? '#14b8a6' : '#0f766e';
+                px(ctx, pxX, 15 - step, 2, 2, col);
+                px(ctx, pxX, 15 + step, 2, 2, col);
+              }
+            }
+          } else {
+            px(ctx, 0, 0, 4, 32, '#0f172a');
+            px(ctx, 28, 0, 4, 32, '#0f172a');
+            px(ctx, 1, 0, 2, 32, '#e9c46a');
+            px(ctx, 29, 0, 2, 32, '#ca8a04');
+            for (let ry = 3; ry < 32; ry += 8) {
+              px(ctx, 1, ry, 2, 2, '#78350f');
+              px(ctx, 29, ry, 2, 2, '#78350f');
+            }
+            px(ctx, 4, 0, 24, 32, '#1e293b');
+            for (let y = 0; y < 32; y += 6) {
+              const ry = d === 2 ? (y + off) % 32 : (31 - ((y + off) % 32));
+              px(ctx, 4, ry, 24, 2, '#29374c');
+            }
+            for (let k = 0; k < 2; k++) {
+              const base = (k * 16 + off) % 32;
+              const cy = d === 2 ? base : (31 - base);
+              const bk = d === 2 ? -1 : 1;
+              for (let step = 0; step < 6; step++) {
+                const pxY = (cy + bk * step + 32) % 32;
+                const col = step < 2 ? '#38f9d7' : step < 4 ? '#14b8a6' : '#0f766e';
+                px(ctx, 15 - step, pxY, 2, 2, col);
+                px(ctx, 15 + step, pxY, 2, 2, col);
+              }
+            }
+          }
+        });
+      }
+    }
+
+    // 13) 自动灵脉钻机 (32×32 × 4帧旋转钻盘)
+    for (let f = 0; f < 4; f++) {
+      this.buildings[`drill_${f}`] = makeOutlinedSprite(32, 32, '#0d131c', (ctx) => {
+        px(ctx, 3, 3, 26, 26, '#334155');
+        px(ctx, 5, 5, 22, 22, '#1e293b');
+        // 四角工程金防撞块
+        for (const [bx, by] of [[2, 2], [24, 2], [2, 24], [24, 24]]) {
+          px(ctx, bx, by, 6, 6, '#eab308');
+          px(ctx, bx + 1, by + 1, 4, 4, '#ca8a04');
+          px(ctx, bx + 1, by + 1, 2, 2, '#fef08a');
+        }
+        // 中央旋转钻头盘
+        pxEllipse(ctx, 16, 16, 9, 9, '#64748b');
+        pxEllipse(ctx, 16, 16, 7, 7, '#e9c46a');
+        if (f % 2 === 0) {
+          px(ctx, 14, 7, 4, 18, '#1e293b');
+          px(ctx, 7, 14, 18, 4, '#1e293b');
+        } else {
+          pxLine(ctx, 10, 10, 22, 22, '#1e293b', 3);
+          pxLine(ctx, 22, 10, 10, 22, '#1e293b', 3);
+        }
+        pxEllipse(ctx, 16, 16, 3.5, 3.5, f % 2 === 0 ? '#38f9d7' : '#ffffff');
+      });
+    }
+    this.buildings.drill = this.buildings.drill_0;
+
+    // 14) 自动符篆熔炉 (32×32 × 2帧炽热炉口 + 烟囱)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`furnace_${f}`] = makeOutlinedSprite(32, 32, '#14100e', (ctx) => {
+        px(ctx, 4, 6, 24, 24, '#57534e');
+        px(ctx, 6, 8, 20, 20, '#78716c');
+        // 烟囱与铜导气管
+        px(ctx, 7, 2, 7, 6, '#44403c');
+        px(ctx, 8, 2, 5, 2, f === 0 ? '#a8a29e' : '#d6d3d1');
+        px(ctx, 20, 3, 5, 5, '#d97706');
+        px(ctx, 21, 3, 3, 2, '#facc15');
+        // 符文金箍
+        px(ctx, 5, 10, 22, 2, '#e9c46a');
+        // 铸铁拱形炽热炉口
+        px(ctx, 7, 14, 18, 13, '#1c1917');
+        px(ctx, 9, 16, 14, 9, '#ea580c');
+        px(ctx, 10 + f, 18, 12 - f * 2, 7, '#f97316');
+        px(ctx, 11, 19, 10, 5, '#fde047');
+        px(ctx, 13, 21, 6, 3, '#ffffff');
+      });
+    }
+    this.buildings.furnace = this.buildings.furnace_0;
+
+    // 15) 天工自动装配机 (32×32 × 4帧机械臂与蓝金齿轮)
+    for (let f = 0; f < 4; f++) {
+      this.buildings[`assembler_${f}`] = makeOutlinedSprite(32, 32, '#091124', (ctx) => {
+        px(ctx, 2, 4, 28, 26, '#1d4ed8');
+        px(ctx, 4, 6, 24, 22, '#1e3a8a');
+        px(ctx, 4, 4, 24, 2, '#60a5fa');
+        // 玻璃制造舱
+        px(ctx, 7, 8, 18, 16, '#0f172a');
+        px(ctx, 9, 10, 14, 12, '#0369a1');
+        // 精密旋转金齿轮
+        pxEllipse(ctx, 16, 16, 5.5, 5.5, '#e9c46a');
+        pxEllipse(ctx, 16, 16, 2.5, 2.5, '#0f172a');
+        // 活动机械焊臂 + 激光火花
+        const armX = f === 0 ? 9 : f === 1 ? 14 : f === 2 ? 19 : 13;
+        px(ctx, armX, 5, 4, 9, '#cbd5e1');
+        px(ctx, armX + 1, 13, 2, 2, '#38f9d7');
+        px(ctx, armX, 14, 4, 1, '#ffffff');
+        // 四角金铆钉
+        for (const [rx, ry] of [[4, 6], [25, 6], [4, 25], [25, 25]]) px(ctx, rx, ry, 3, 3, '#e9c46a');
+      });
+    }
+    this.buildings.assembler = this.buildings.assembler_0;
+
+    // 16) 吸灵储物枢纽 (32×32 强化金边灵木宝库)
+    this.buildings.collector = makeOutlinedSprite(32, 32, '#1a1008', (ctx) => {
+      px(ctx, 4, 6, 24, 22, '#78350f');
+      px(ctx, 6, 8, 20, 18, '#b45309');
+      px(ctx, 6, 8, 20, 4, '#d97706');
+      // 金属加固条与角包金
+      px(ctx, 4, 14, 24, 4, '#e9c46a');
+      for (const [cx, cy] of [[4, 6], [24, 6], [4, 24], [24, 24]]) px(ctx, cx, cy, 4, 4, '#e9c46a');
+      // 吸灵青玉涡心
+      pxEllipse(ctx, 16, 16, 5, 5, '#0f172a');
+      pxEllipse(ctx, 16, 16, 3.5, 3.5, '#38f9d7');
+      px(ctx, 15, 15, 2, 2, '#ffffff');
+    });
+
+    // 17) 风雷符车电桩 (32×40 × 4帧大叶片流畅旋转风车！)
+    for (let f = 0; f < 4; f++) {
+      this.buildings[`wind_gen_${f}`] = makeOutlinedSprite(32, 40, '#0a1220', (ctx) => {
+        // 底座变压器与网格铁塔
+        px(ctx, 8, 34, 16, 4, '#475569');
+        px(ctx, 10, 30, 12, 4, '#b45309');
+        px(ctx, 11, 31, 10, 1, '#facc15');
+        px(ctx, 14, 13, 4, 18, '#cbd5e1');
+        px(ctx, 16, 13, 2, 18, '#94a3b8');
+        // 4帧大尺寸旋转风轮叶片 (中心 16, 13)
+        const ang0 = (f * Math.PI) / 8;
+        for (let b = 0; b < 4; b++) {
+          const a = ang0 + (b * Math.PI) / 2;
+          const x2 = Math.round(16 + Math.cos(a) * 12);
+          const y2 = Math.round(13 + Math.sin(a) * 12);
+          pxLine(ctx, 16, 13, x2, y2, b % 2 === 0 ? '#f0f9ff' : '#bae6fd', 3);
+          pxLine(ctx, 16, 13, x2, y2, '#38bdf8', 1);
+        }
+        // 中央青光发电核
+        pxEllipse(ctx, 16, 13, 4, 4, '#0f172a');
+        pxEllipse(ctx, 16, 13, 2.5, 2.5, '#38f9d7');
+        px(ctx, 15, 12, 2, 1, '#ffffff');
+      }, (ctx) => {
+        pxEllipse(ctx, 16, 38, 10, 2, 'rgba(0,0,0,0.34)');
+      });
+    }
+    this.buildings.wind_gen = this.buildings.wind_gen_0;
+
+    // 18) 光伏八卦灵阵 (32×32 × 2帧)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`solar_bagua_${f}`] = makeOutlinedSprite(32, 32, '#081224', (ctx) => {
+        pxEllipse(ctx, 16, 16, 14, 12, '#b45309');
+        pxEllipse(ctx, 16, 16, 13, 11, '#e9c46a');
+        // 蓝晶光伏阵列板
+        px(ctx, 5, 7, 22, 18, '#1e3a8a');
+        px(ctx, 6, 8, 20, 16, '#2563eb');
+        px(ctx, 15, 7, 2, 18, '#60a5fa');
+        px(ctx, 5, 15, 22, 2, '#60a5fa');
+        px(ctx, 10, 7, 1, 18, '#1d4ed8');
+        px(ctx, 21, 7, 1, 18, '#1d4ed8');
+        // 斜向高光反光带
+        pxLine(ctx, 7 + f * 2, 9, 12 + f * 2, 14, '#bae6fd', 2);
+        pxLine(ctx, 20 - f * 2, 18, 24 - f * 2, 22, '#bae6fd', 2);
+        // 中央太极金核
+        pxEllipse(ctx, 16, 16, 4.5, 4.5, '#e9c46a');
+        pxEllipse(ctx, 16, 16, 2.5, 2.5, f === 0 ? '#38f9d7' : '#ffffff');
+      });
+    }
+    this.buildings.solar_bagua = this.buildings.solar_bagua_0;
+
+    // 19) 聚灵核聚变炉 (32×32 × 4帧)
+    for (let f = 0; f < 4; f++) {
+      this.buildings[`spirit_reactor_${f}`] = makeOutlinedSprite(32, 32, '#0a071c', (ctx) => {
+        px(ctx, 3, 3, 26, 26, '#312e81');
+        px(ctx, 5, 5, 22, 22, '#4338ca');
+        for (const [cx, cy] of [[2, 2], [24, 2], [2, 24], [24, 24]]) {
+          px(ctx, cx, cy, 6, 6, '#e9c46a');
+          px(ctx, cx + 1, cy + 1, 4, 4, '#b45309');
+        }
+        pxEllipse(ctx, 16, 16, 9, 9, '#0f172a');
+        const col = f === 0 ? '#06b6d4' : f === 1 ? '#38f9d7' : f === 2 ? '#a5f3fc' : '#38bdf8';
+        pxEllipse(ctx, 16, 16, 7, 7, col);
+        pxEllipse(ctx, 16, 16, 4.5, 4.5, f === 2 ? '#ffffff' : '#ccfbf1');
+        if (f % 2 === 0) {
+          px(ctx, 15, 4, 2, 3, '#38f9d7'); px(ctx, 15, 25, 2, 3, '#38f9d7');
+        } else {
+          px(ctx, 4, 15, 3, 2, '#38f9d7'); px(ctx, 25, 15, 3, 2, '#38f9d7');
+        }
+      });
+    }
+    this.buildings.spirit_reactor = this.buildings.spirit_reactor_0;
+
+    // 20) 奇观·太极聚灵塔 (48×48 史诗三层飞檐青瓦金边宝塔 + 悬浮青玉太极球！)
+    this.buildings.wonder_taiji = makeOutlinedSprite(48, 48, '#0a0e18', (ctx) => {
+      // 白玉三重台基与阶梯
+      px(ctx, 4, 39, 40, 7, '#64748b');
+      px(ctx, 6, 38, 36, 4, '#cbd5e1');
+      px(ctx, 18, 40, 12, 6, '#94a3b8');
+      px(ctx, 19, 41, 10, 1, '#f8fafc');
+      px(ctx, 19, 43, 10, 1, '#e2e8f0');
+      // 第一层塔身 (粉墙 + 朱柱 + 巨型发光太极核门)
+      px(ctx, 9, 28, 30, 10, '#e2e8f0');
+      for (const cx of [9, 15, 31, 37]) px(ctx, cx, 28, 2, 10, '#b91c1c');
+      px(ctx, 18, 29, 12, 9, '#0f172a');
+      pxEllipse(ctx, 24, 33, 4.5, 4, '#38f9d7');
+      px(ctx, 22, 31, 3, 2, '#ffffff');
+      // 第一层宽阔飞檐青瓦
+      px(ctx, 3, 24, 42, 4, '#1e3a5f');
+      px(ctx, 5, 22, 38, 4, '#2c5282');
+      px(ctx, 1, 22, 4, 3, '#e9c46a');
+      px(ctx, 43, 22, 4, 3, '#e9c46a');
+      px(ctx, 3, 27, 42, 1, '#e9c46a');
+      // 第二层楼阁
+      px(ctx, 13, 15, 22, 7, '#d97706');
+      px(ctx, 14, 15, 3, 7, '#dc2626');
+      px(ctx, 31, 15, 3, 7, '#dc2626');
+      px(ctx, 20, 16, 8, 6, '#0f172a');
+      px(ctx, 21, 17, 6, 4, '#38bdf8');
+      px(ctx, 22, 17, 4, 2, '#e0f2fe');
+      // 第二层飞檐
+      px(ctx, 7, 12, 34, 3, '#1e3a5f');
+      px(ctx, 9, 10, 30, 3, '#2c5282');
+      px(ctx, 5, 10, 3, 3, '#e9c46a');
+      px(ctx, 40, 10, 3, 3, '#e9c46a');
+      px(ctx, 7, 14, 34, 1, '#e9c46a');
+      // 第三层攒尖金顶 + 聚灵仙珠
+      px(ctx, 14, 6, 20, 4, '#2c5282');
+      px(ctx, 18, 4, 12, 3, '#e9c46a');
+      px(ctx, 22, 1, 4, 4, '#38f9d7');
+      px(ctx, 23, 1, 2, 2, '#ffffff');
+    });
+
+    // 21) 奇观·飞升星门 (48×48 鎏金八卦星环 + 璀璨星海虫洞)
+    this.buildings.wonder_stargate = makeOutlinedSprite(48, 48, '#080818', (ctx) => {
+      // 仪式祭坛底座
+      px(ctx, 6, 39, 36, 7, '#334155');
+      px(ctx, 10, 37, 28, 4, '#94a3b8');
+      px(ctx, 14, 37, 20, 2, '#cbd5e1');
+      // 巨型鎏金八卦外环
+      pxRing(ctx, 24, 22, 19, 18, 12, 11, '#b45309');
+      pxRing(ctx, 24, 22, 18, 17, 13, 12, '#e9c46a');
+      // 8 方位青玉星门符标
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4;
+        const nx = Math.round(24 + Math.cos(a) * 15.5);
+        const ny = Math.round(22 + Math.sin(a) * 14.5);
+        px(ctx, nx - 2, ny - 2, 4, 4, '#0f172a');
+        px(ctx, nx - 1, ny - 1, 2, 2, '#38f9d7');
+      }
+      // 内部漩涡星海虫洞
+      pxEllipse(ctx, 24, 22, 12.5, 11.5, '#1e1b4b');
+      pxEllipse(ctx, 24, 22, 10, 9.5, '#4c1d95');
+      pxEllipse(ctx, 24, 22, 7.5, 7, '#7c3aed');
+      pxEllipse(ctx, 24, 22, 5, 4.5, '#06b6d4');
+      pxEllipse(ctx, 24, 22, 3, 2.5, '#38f9d7');
+      px(ctx, 23, 21, 2, 2, '#ffffff');
+      // 璀璨星点
+      for (const [sx, sy] of [[16, 17], [31, 18], [19, 28], [29, 26]]) px(ctx, sx, sy, 2, 2, '#f0abfc');
+    });
+
+    // 22) 朱漆包铁城门 (32×32 — 封闭要塞重门 + 铁铆带 + 鎏金铺首门环 + 铁闸齿)
+    this.buildings.fortress_gate = makeOutlinedSprite(32, 32, '#140808', (ctx) => {
+      // 厚重城砖门洞外框
+      px(ctx, 1, 2, 30, 28, '#475569');
+      px(ctx, 1, 2, 30, 4, '#64748b');
+      px(ctx, 2, 2, 28, 1, '#94a3b8');
+      px(ctx, 1, 5, 4, 25, '#334155');
+      px(ctx, 27, 5, 4, 25, '#334155');
+      // 城门顶铁闸刺齿
+      for (let x = 6; x <= 24; x += 4) {
+        px(ctx, x, 5, 2, 3, '#cbd5e1');
+      }
+      // 双扇朱漆厚重木门
+      px(ctx, 5, 7, 22, 23, '#7f1d1d');
+      px(ctx, 6, 8, 9, 21, '#991b1b');
+      px(ctx, 17, 8, 9, 21, '#991b1b');
+      px(ctx, 15, 7, 2, 23, '#1e1010'); // 中缝
+      // 三道包铁铆钉加固横带
+      for (const by of [10, 18, 25]) {
+        px(ctx, 5, by, 22, 3, '#334155');
+        px(ctx, 5, by, 22, 1, '#64748b');
+        for (let rx = 7; rx <= 23; rx += 4) {
+          px(ctx, rx, by + 1, 2, 1, '#e9c46a');
+        }
+      }
+      // 鎏金兽首衔环门扣
+      px(ctx, 10, 14, 4, 4, '#e9c46a'); px(ctx, 11, 15, 2, 2, '#78350f');
+      px(ctx, 18, 14, 4, 4, '#e9c46a'); px(ctx, 19, 15, 2, 2, '#78350f');
+    });
+
+    // 23) 敌方军营 (32×36 — 绯红玄黑战帐 + 猎猎黑红帅旗 + 兵戈火盆)
+    this.buildings.enemy_barracks = makeOutlinedSprite(32, 36, '#140709', (ctx) => {
+      // 顶部旗杆与飘扬黑红战旗
+      px(ctx, 15, 1, 2, 10, '#e9c46a');
+      px(ctx, 17, 2, 10, 5, '#991b1b');
+      px(ctx, 17, 2, 10, 1, '#ef4444');
+      px(ctx, 20, 3, 4, 3, '#18181b');
+      px(ctx, 21, 4, 2, 1, '#facc15');
+      // 宽阔军帐篷顶（层叠暗绯红帷幕 + 金绳）
+      px(ctx, 6, 10, 20, 4, '#7f1d1d');
+      px(ctx, 3, 14, 26, 6, '#991b1b');
+      px(ctx, 2, 18, 28, 3, '#b91c1c');
+      px(ctx, 2, 20, 28, 1, '#e9c46a');
+      // 帐顶纵棱纹理
+      for (const tx of [9, 15, 21]) px(ctx, tx, 11, 2, 9, '#591212');
+      // 营帐下墙与拱形黑门洞
+      px(ctx, 4, 21, 24, 13, '#3f1d1d');
+      px(ctx, 6, 22, 20, 12, '#5c1919');
+      px(ctx, 11, 23, 10, 11, '#0c080a');
+      px(ctx, 12, 24, 8, 10, '#181014');
+      // 门侧战枪与炽燃火盆
+      px(ctx, 6, 20, 1, 13, '#cbd5e1'); px(ctx, 6, 19, 2, 2, '#e9c46a');
+      px(ctx, 25, 20, 1, 13, '#cbd5e1'); px(ctx, 24, 19, 2, 2, '#e9c46a');
+      px(ctx, 7, 30, 3, 3, '#f97316'); px(ctx, 8, 29, 1, 2, '#fde047');
+      px(ctx, 22, 30, 3, 3, '#f97316'); px(ctx, 23, 29, 1, 2, '#fde047');
+    }, (ctx) => {
+      pxEllipse(ctx, 16, 34, 13, 2, 'rgba(0,0,0,0.38)');
+    });
+
+    // 24) 太初宗门大殿 (48×48 — 重檐鎏金飞檐主殿 + 朱红立柱 + 玉阶丹陛 + 殿内黄金宗主宝座！)
+    this.buildings.sect_palace = makeOutlinedSprite(48, 48, '#140c08', (ctx) => {
+      // 白玉须弥座台基与丹陛台阶
+      px(ctx, 3, 39, 42, 7, '#64748b');
+      px(ctx, 4, 38, 40, 4, '#cbd5e1');
+      px(ctx, 5, 38, 38, 1, '#f8fafc');
+      // 玉栏柱头
+      for (const bx of [5, 11, 16, 31, 36, 42]) px(ctx, bx, 36, 2, 3, '#e2e8f0');
+      // 正中白玉御阶与金龙丹陛
+      px(ctx, 18, 38, 12, 8, '#94a3b8');
+      px(ctx, 19, 39, 10, 1, '#f8fafc');
+      px(ctx, 19, 41, 10, 1, '#f1f5f9');
+      px(ctx, 19, 43, 10, 1, '#e2e8f0');
+      px(ctx, 22, 39, 4, 6, '#e9c46a');
+      px(ctx, 23, 40, 2, 4, '#fef08a');
+
+      // 底层正殿墙体 + 六根朱红大柱 + 暖光雕窗
+      px(ctx, 6, 25, 36, 13, '#e8e0d2');
+      px(ctx, 7, 26, 34, 11, '#f5efe2');
+      for (const cx of [6, 14, 32, 40]) {
+        px(ctx, cx, 25, 2, 13, '#b91c1c');
+        px(ctx, cx, 25, 1, 13, '#dc2626');
+      }
+      // 左右雕花亮窗与红灯笼
+      for (const wx of [9, 35]) {
+        px(ctx, wx, 29, 4, 6, '#78350f');
+        px(ctx, wx + 1, 30, 2, 4, '#fde047');
+        px(ctx, wx + 1, 32, 2, 1, '#92400e');
+      }
+      px(ctx, 15, 27, 2, 3, '#ef4444'); px(ctx, 15, 28, 1, 1, '#fef08a');
+      px(ctx, 31, 27, 2, 3, '#ef4444'); px(ctx, 31, 28, 1, 1, '#fef08a');
+
+      // 敞开大殿正门 + 殿内熠熠生辉的黄金宗主宝座！
+      px(ctx, 17, 26, 14, 12, '#1a0e0c');
+      px(ctx, 18, 27, 12, 11, '#2b1612');
+      // 宝座金屏靠背 + 朱红锦垫 + 两侧龙首扶手 + 灵玉微辉
+      px(ctx, 20, 28, 8, 9, '#b45309');
+      px(ctx, 21, 28, 6, 7, '#e9c46a');
+      px(ctx, 22, 29, 4, 4, '#fef08a');
+      px(ctx, 23, 30, 2, 2, '#38f9d7'); // 宝座背心灵玉印
+      px(ctx, 21, 34, 6, 3, '#b91c1c'); // 猩红龙纹座垫
+      px(ctx, 22, 34, 4, 1, '#ef4444');
+      px(ctx, 19, 32, 2, 5, '#e9c46a'); // 左金扶手
+      px(ctx, 27, 32, 2, 5, '#e9c46a'); // 右金扶手
+
+      // 第一层宽阔重檐琉璃金瓦飞檐 + 斗拱
+      px(ctx, 3, 21, 42, 4, '#92400e');
+      px(ctx, 5, 19, 38, 4, '#ca8a04');
+      px(ctx, 2, 20, 4, 3, '#e9c46a'); // 左飞檐翘角
+      px(ctx, 42, 20, 4, 3, '#e9c46a'); // 右飞檐翘角
+      px(ctx, 1, 19, 2, 2, '#fef08a');
+      px(ctx, 45, 19, 2, 2, '#fef08a');
+      for (let x = 7; x <= 40; x += 3) {
+        px(ctx, x, 19, 1, 4, '#78350f');
+        px(ctx, x + 1, 19, 1, 3, '#facc15');
+      }
+      px(ctx, 3, 24, 42, 1, '#fef08a'); // 金边屋檐
+      // 悬匾「太初」金字蓝底御匾
+      px(ctx, 19, 22, 10, 4, '#0f172a');
+      px(ctx, 20, 23, 8, 2, '#1e3a8a');
+      px(ctx, 21, 23, 2, 2, '#facc15');
+      px(ctx, 25, 23, 2, 2, '#facc15');
+
+      // 第二层殿阁与琉璃青金大殿顶
+      px(ctx, 11, 13, 26, 6, '#991b1b');
+      px(ctx, 13, 14, 22, 5, '#b91c1c');
+      for (const px2 of [16, 22, 26, 30]) px(ctx, px2, 14, 2, 5, '#e9c46a');
+      px(ctx, 7, 10, 34, 4, '#1e3a5f');
+      px(ctx, 10, 7, 28, 4, '#2c5282');
+      px(ctx, 13, 5, 22, 3, '#d97706');
+      px(ctx, 5, 9, 4, 3, '#e9c46a');  // 上层左翘角
+      px(ctx, 39, 9, 4, 3, '#e9c46a'); // 上层右翘角
+      px(ctx, 7, 13, 34, 1, '#e9c46a');
+      // 鎏金正脊 + 东西龙首吻兽 + 中央仙珠宝顶
+      px(ctx, 12, 4, 24, 2, '#facc15');
+      px(ctx, 11, 2, 3, 3, '#fef08a');
+      px(ctx, 34, 2, 3, 3, '#fef08a');
+      px(ctx, 22, 1, 4, 3, '#38f9d7');
+      px(ctx, 23, 1, 2, 2, '#ffffff');
+    });
+
+    // 22) 双向灵能分流器 (splitter_0..1 — 天工黑铁黄铜三通分流匣 + 交替青玉流光箭)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`splitter_${f}`] = makeOutlinedSprite(32, 32, '#0a0f18', (ctx) => {
+        px(ctx, 2, 6, 28, 20, '#334155');
+        px(ctx, 3, 7, 26, 18, '#475569');
+        px(ctx, 3, 7, 26, 2, '#94a3b8');
+        // 黄铜进出物料导口
+        px(ctx, 12, 2, 8, 5, '#b45309'); px(ctx, 13, 3, 6, 3, '#facc15');
+        px(ctx, 1, 12, 5, 8, '#b45309'); px(ctx, 2, 13, 3, 6, '#e9c46a');
+        px(ctx, 26, 12, 5, 8, '#b45309'); px(ctx, 27, 13, 3, 6, '#e9c46a');
+        px(ctx, 12, 25, 8, 5, '#b45309'); px(ctx, 13, 26, 6, 3, '#e9c46a');
+        // 中央分流棱镜核心与左右交替发光青玉箭头
+        px(ctx, 11, 11, 10, 10, '#0f172a');
+        px(ctx, 12, 12, 8, 8, '#1e3a5f');
+        px(ctx, 14, 14, 4, 4, '#38f9d7');
+        px(ctx, 15, 15, 2, 2, '#ffffff');
+        const leftCol = f === 0 ? '#38f9d7' : '#264653';
+        const rightCol = f === 1 ? '#38f9d7' : '#264653';
+        // 左分流箭
+        px(ctx, 6, 15, 5, 2, leftCol);
+        px(ctx, 7, 13, 2, 6, leftCol);
+        // 右分流箭
+        px(ctx, 21, 15, 5, 2, rightCol);
+        px(ctx, 23, 13, 2, 6, rightCol);
+        // 顶下能量脉冲点
+        px(ctx, 15, 8, 2, 3, '#facc15');
+        px(ctx, 15, 21, 2, 3, f === 0 ? '#facc15' : '#38f9d7');
+      });
+    }
+    this.buildings.splitter = this.buildings.splitter_0;
+
+    // 23) 灵能物流无人机港 (drone_hub_0..1 — 八角玄铜青玉起降停机坪 + 四角航标灯)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`drone_hub_${f}`] = makeOutlinedSprite(32, 32, '#08101c', (ctx) => {
+        px(ctx, 3, 3, 26, 26, '#1e293b');
+        px(ctx, 4, 4, 24, 24, '#334155');
+        px(ctx, 5, 5, 22, 22, '#172536');
+        // 金边停机圆阵
+        pxRing(ctx, 16, 16, 9.5, 9.5, 7.5, 7.5, '#d9a441');
+        pxRing(ctx, 16, 16, 7.5, 7.5, 6.2, 6.2, f === 0 ? '#38f9d7' : '#0ea5e9');
+        // 停机坪 H/工 符印
+        px(ctx, 12, 11, 2, 10, '#e9c46a');
+        px(ctx, 18, 11, 2, 10, '#e9c46a');
+        px(ctx, 12, 15, 8, 2, '#38f9d7');
+        px(ctx, 15, 15, 2, 2, '#ffffff');
+        // 四角充能航标桩（交替闪烁青金）
+        const beacon = f === 0 ? '#38f9d7' : '#facc15';
+        for (const [bx, by] of [[3, 3], [26, 3], [3, 26], [26, 26]]) {
+          px(ctx, bx, by, 3, 3, '#b45309');
+          px(ctx, bx + 1, by + 1, 2, 2, beacon);
+        }
+        // 北侧小型仙工通讯天线
+        px(ctx, 14, 1, 4, 4, '#64748b');
+        px(ctx, 15, 0, 2, 2, f === 0 ? '#ffffff' : '#38f9d7');
+      });
+    }
+    this.buildings.drone_hub = this.buildings.drone_hub_0;
+
+    // 24) 灵疗玉床 (med_bed_0..1 — 雕花紫檀四柱华盖 + 发光寒玉疗伤床榻)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`med_bed_${f}`] = makeOutlinedSprite(32, 32, '#160b0c', (ctx) => {
+        // 紫檀雕花底座与四柱
+        px(ctx, 3, 7, 26, 22, '#5c241b');
+        px(ctx, 4, 8, 24, 20, '#7f3325');
+        // 温润发光翡翠玉床面
+        px(ctx, 6, 10, 20, 16, '#14b8a6');
+        px(ctx, 7, 11, 18, 14, '#5eead4');
+        px(ctx, 8, 12, 16, 3, '#ccfbf1'); // 玉面冷光
+        // 素白丝绸软枕与朱红金边锦被
+        px(ctx, 8, 11, 16, 4, '#f8fafc');
+        px(ctx, 9, 12, 14, 2, '#e2e8f0');
+        px(ctx, 6, 17, 20, 9, '#b91c1c');
+        px(ctx, 7, 18, 18, 7, '#dc2626');
+        px(ctx, 6, 17, 20, 2, '#e9c46a');
+        // 顶部朱金帷幔横梁与四角床柱
+        px(ctx, 2, 3, 28, 5, '#991b1b');
+        px(ctx, 3, 4, 26, 3, '#e9c46a');
+        px(ctx, 2, 3, 3, 26, '#6b271c');
+        px(ctx, 27, 3, 3, 26, '#6b271c');
+        px(ctx, 14, 4, 4, 3, '#4ade80'); // 碧玉医道灵珠
+        // 浮起翠绿疗伤微粒
+        px(ctx, f === 0 ? 11 : 19, f === 0 ? 14 : 13, 2, 2, '#ffffff');
+        px(ctx, f === 0 ? 20 : 10, 21, 2, 2, '#86efac');
+      });
+    }
+    this.buildings.med_bed = this.buildings.med_bed_0;
+
+    // 25) 玄铁演武桩 (training_dummy — 青石八角座 + 缠麻木人玄铁武桩 + 朱红武穗)
+    this.buildings.training_dummy = makeOutlinedSprite(32, 32, '#140e09', (ctx) => {
+      // 八角青石稳重底座
+      px(ctx, 7, 24, 18, 6, '#475569');
+      px(ctx, 9, 23, 14, 5, '#64748b');
+      px(ctx, 10, 23, 12, 2, '#94a3b8');
+      // 主玄铁包木桩身
+      px(ctx, 13, 6, 6, 18, '#7c4a21');
+      px(ctx, 14, 6, 3, 18, '#a86932');
+      // 桩顶玄铁箍与圆头
+      pxEllipse(ctx, 16, 6, 4, 3.5, '#334155');
+      px(ctx, 14, 4, 4, 2, '#94a3b8');
+      px(ctx, 13, 8, 6, 2, '#e9c46a');
+      // 缠绕麻绳防震护带与鎏金靶心
+      px(ctx, 12, 13, 8, 5, '#d4b483');
+      px(ctx, 12, 14, 8, 1, '#926c40');
+      px(ctx, 12, 16, 8, 1, '#926c40');
+      px(ctx, 14, 14, 4, 3, '#b91c1c');
+      px(ctx, 15, 15, 2, 1, '#fde047');
+      // 左右伸出咏春/演武木铁横臂
+      px(ctx, 5, 11, 8, 3, '#6b3e1b'); px(ctx, 5, 11, 8, 1, '#b87a3d');
+      px(ctx, 19, 13, 8, 3, '#6b3e1b'); px(ctx, 19, 13, 8, 1, '#b87a3d');
+      px(ctx, 6, 19, 7, 2, '#475569'); // 下踢玄铁横杠
+      // 飘逸朱红长武穗
+      px(ctx, 20, 9, 3, 5, '#dc2626');
+      px(ctx, 21, 10, 1, 4, '#fbbf24');
+    });
+
+    // 26) 自动灵阵门 (auto_door 闭合阻敌 / auto_door_open 自动放行友军)
+    this.buildings.auto_door = makeOutlinedSprite(32, 32, '#08121e', (ctx) => {
+      // 左右玄铁朱金灵阵门柱
+      for (const px0 of [1, 24]) {
+        px(ctx, px0, 2, 7, 28, '#1e293b');
+        px(ctx, px0 + 1, 3, 5, 26, '#334155');
+        px(ctx, px0, 3, 7, 3, '#b91c1c');
+        px(ctx, px0, 5, 7, 2, '#e9c46a');
+        px(ctx, px0 + 2, 9, 3, 14, '#38f9d7');
+        px(ctx, px0, 26, 7, 3, '#e9c46a');
+      }
+      // 中间紧闭青玉八卦护盾门障
+      px(ctx, 8, 5, 16, 22, '#0d5e6b');
+      px(ctx, 8, 7, 16, 18, '#14b8a6');
+      for (const gy of [8, 14, 20]) px(ctx, 8, gy, 16, 2, '#5eead4');
+      pxRing(ctx, 16, 16, 5, 5, 3, 3, '#facc15');
+      px(ctx, 15, 15, 2, 2, '#ffffff');
+    });
+    this.buildings.auto_door_open = makeOutlinedSprite(32, 32, '#08121e', (ctx) => {
+      for (const px0 of [1, 24]) {
+        px(ctx, px0, 2, 7, 28, '#1e293b');
+        px(ctx, px0 + 1, 3, 5, 26, '#334155');
+        px(ctx, px0, 3, 7, 3, '#15803d');
+        px(ctx, px0, 5, 7, 2, '#4ade80');
+        px(ctx, px0 + 2, 9, 3, 14, '#86efac');
+        px(ctx, px0, 26, 7, 3, '#e9c46a');
+      }
+      // 敞开地面感应绿光门槛
+      px(ctx, 8, 25, 16, 3, '#22c55e');
+      px(ctx, 10, 26, 12, 1, '#bbf7d0');
+    });
+
+    // 27) 青石神行砖（建筑键直连高清铺地瓦片）
+    this.buildings.stone_floor = this.tiles.stone_floor;
+
+    // 28) 上古地宫金箱 (tomb_chest 闭合珍宝闪耀 / tomb_chest_open 已启封)
+    this.buildings.tomb_chest = makeOutlinedSprite(32, 32, '#1a0f06', (ctx) => {
+      // 朱漆鎏金御制地宫宝箱
+      px(ctx, 4, 13, 24, 15, '#7f1d1d');
+      px(ctx, 5, 14, 22, 13, '#991b1b');
+      // 弧形鎏金拱盖
+      px(ctx, 4, 7, 24, 7, '#b45309');
+      px(ctx, 5, 6, 22, 6, '#d97706');
+      px(ctx, 7, 6, 18, 2, '#fef08a');
+      // 垂直鎏金包边铁箍
+      for (const bx of [5, 11, 19, 25]) {
+        px(ctx, bx, 6, 2, 22, '#e9c46a');
+        px(ctx, bx, 7, 1, 20, '#fef08a');
+      }
+      // 中缝溢出的青金仙宝光芒与龙头金锁
+      px(ctx, 5, 13, 22, 2, '#38f9d7');
+      px(ctx, 13, 11, 6, 7, '#e9c46a');
+      px(ctx, 14, 12, 4, 5, '#facc15');
+      px(ctx, 15, 13, 2, 2, '#38f9d7');
+      px(ctx, 15, 15, 2, 1, '#1a0f06');
+      // 箱顶宝光星闪
+      px(ctx, 8, 3, 2, 2, '#fef08a');
+      px(ctx, 22, 2, 2, 2, '#38f9d7');
+    });
+    this.buildings.tomb_chest_open = makeOutlinedSprite(32, 32, '#1a0f06', (ctx) => {
+      // 掀开的空箱盖与深邃箱膛
+      px(ctx, 4, 4, 24, 8, '#92400e');
+      px(ctx, 6, 5, 20, 5, '#451a03');
+      px(ctx, 4, 14, 24, 14, '#6b1c1c');
+      px(ctx, 6, 14, 20, 6, '#1c100a');
+      for (const bx of [5, 25]) px(ctx, bx, 5, 2, 23, '#b45309');
+      px(ctx, 13, 19, 6, 4, '#ca8a04');
+    });
+  }
+
+  // 动态回退建筑精灵（兼容新增奇观或扩展建筑）
+  getBuildingSprite(id, frame4 = 0, isWonder = false) {
+    const f2 = frame4 % 2;
+    if (this.buildings[`${id}_${frame4}`]) return this.buildings[`${id}_${frame4}`];
+    if (this.buildings[`${id}_${f2}`]) return this.buildings[`${id}_${f2}`];
+    if (this.buildings[id]) return this.buildings[id];
+
+    const sz = (isWonder || String(id).startsWith('wonder_')) ? 48 : 32;
+    this.buildings[id] = makeOutlinedSprite(sz, sz, '#0b101c', (ctx) => {
+      if (sz === 48) {
+        px(ctx, 6, 38, 36, 8, '#475569');
+        px(ctx, 10, 22, 28, 16, '#b91c1c');
+        px(ctx, 14, 24, 20, 12, '#e2e8f0');
+        px(ctx, 4, 16, 40, 6, '#1e3a5f');
+        px(ctx, 4, 21, 40, 2, '#e9c46a');
+        px(ctx, 12, 8, 24, 8, '#2c5282');
+        px(ctx, 20, 2, 8, 6, '#e9c46a');
+        px(ctx, 20, 26, 8, 10, '#38f9d7');
+      } else {
+        px(ctx, 4, 10, 24, 18, '#334155');
+        px(ctx, 2, 6, 28, 6, '#1e3a5f');
+        px(ctx, 2, 11, 28, 2, '#e9c46a');
+        px(ctx, 11, 16, 10, 10, '#38f9d7');
+      }
+    });
+    return this.buildings[id];
+  }
+
+  // =========================================================================
+  // 5. HD 角色 (24×32 高挑精致) · 山海六大灵兽 (32×32) · 史诗 Boss (48×48)
+  // =========================================================================
+  _buildUnits() {
+    // 24×32 精致修仙人形基础绘制器（带高光发冠/面部双眸/叠领道袍/宽袖/玉带/战靴）
+    const makeHDHumanoid = (cfg) => makeOutlinedSprite(24, 32, cfg.outline || '#0a0e18', (ctx) => {
+      // 1) 发冠 / 帽子 / 头盔
+      if (cfg.hat === 'crown') {
+        px(ctx, 10, 1, 4, 2, '#e9c46a');
+        px(ctx, 11, 1, 2, 1, '#fef08a');
+        px(ctx, 9, 3, 6, 2, cfg.hair);
+        px(ctx, 7, 4, 10, 4, cfg.hair);
+        px(ctx, 6, 6, 2, 6, cfg.hair); // 鬓发
+        px(ctx, 16, 6, 2, 6, cfg.hair);
+      } else if (cfg.hat === 'bun') {
+        px(ctx, 10, 2, 4, 2, cfg.hair);
+        px(ctx, 9, 3, 6, 1, '#d4a373'); // 木簪
+        px(ctx, 7, 4, 10, 4, cfg.hair);
+      } else if (cfg.hat === 'helm') {
+        px(ctx, 11, 1, 2, 3, '#ef4444'); // 红缨
+        px(ctx, 8, 3, 8, 2, '#e9c46a');
+        px(ctx, 6, 4, 12, 4, '#94a3b8');
+        px(ctx, 7, 5, 10, 1, '#cbd5e1');
+      } else if (cfg.hat === 'merchant') {
+        px(ctx, 11, 1, 2, 2, '#38f9d7'); // 翡翠帽珠
+        px(ctx, 7, 2, 10, 4, '#b91c1c');
+        px(ctx, 5, 5, 14, 2, '#e9c46a'); // 员外金帽沿
+      } else if (cfg.hat === 'ponytail') {
+        // 绝美青衣女剑修高马尾 + 翡翠玉簪 + 飘逸鬓发
+        px(ctx, 10, 1, 4, 3, cfg.hair);
+        px(ctx, 7, 2, 10, 2, '#38f9d7'); // 翡翠玉簪
+        px(ctx, 15, 2, 2, 2, '#e9c46a'); // 金步摇珠
+        px(ctx, 7, 4, 10, 4, cfg.hair);
+        px(ctx, 5, 6, 3, 9, cfg.hair);   // 左侧垂发
+        px(ctx, 16, 6, 3, 9, cfg.hair);  // 右侧垂发
+        px(ctx, 17, 2, 3, 8, cfg.hair);  // 高马尾飘落
+      } else if (cfg.hat === 'fairy') {
+        // 太虚仙子银白长发 + 金步摇 + 额间朱砂莲印
+        px(ctx, 8, 1, 8, 3, '#e2e8f0');
+        px(ctx, 10, 1, 4, 2, '#e9c46a');
+        px(ctx, 6, 3, 12, 5, '#f8fafc');
+        px(ctx, 4, 6, 3, 14, '#e2e8f0'); // 飘逸银白长发
+        px(ctx, 17, 6, 3, 14, '#e2e8f0');
+      } else if (cfg.hat === 'goggles') {
+        // 旧世机甲女工匠短发 + 额挂青铜护目镜
+        px(ctx, 7, 3, 10, 5, cfg.hair);
+        px(ctx, 6, 6, 2, 6, cfg.hair);
+        px(ctx, 16, 6, 2, 6, cfg.hair);
+        px(ctx, 6, 5, 12, 2, '#b45309'); // 护目镜带
+        px(ctx, 7, 4, 4, 3, '#38bdf8'); px(ctx, 8, 4, 2, 1, '#e0f2fe');
+        px(ctx, 13, 4, 4, 3, '#38bdf8'); px(ctx, 14, 4, 2, 1, '#e0f2fe');
+      } else if (cfg.hat === 'hood') {
+        px(ctx, 7, 2, 10, 6, '#27272a');
+        px(ctx, 6, 4, 12, 5, '#18181b');
+        px(ctx, 7, 4, 10, 1, '#dc2626');
+      } else {
+        px(ctx, 7, 4, 10, 4, cfg.hair);
+        px(ctx, 8, 3, 8, 2, cfg.hair);
+      }
+
+      // 2) 面部与清晰五官（眼白+深瞳+柔和腮影）
+      px(ctx, 7, 7, 10, 7, cfg.skin);
+      px(ctx, 8, 13, 8, 1, cfg.skinShade || '#d9ae84');
+      // 双眼
+      px(ctx, 8, 9, 2, 2, cfg.eyeCol || '#111827');
+      px(ctx, 14, 9, 2, 2, cfg.eyeCol || '#111827');
+      if (cfg.eyeGlint) {
+        px(ctx, 8, 9, 1, 1, cfg.eyeGlint);
+        px(ctx, 14, 9, 1, 1, cfg.eyeGlint);
+      }
+      if (cfg.blush) {
+        px(ctx, 7, 11, 2, 1, '#fda4af');
+        px(ctx, 15, 11, 2, 1, '#fda4af');
+      }
+      if (cfg.lotusMark) {
+        px(ctx, 11, 7, 2, 2, '#f43f5e'); // 额间朱砂莲花印
+      }
+      if (cfg.ribbon) {
+        // 仙子飘逸月白霓裳披帛
+        pxLine(ctx, 2, 13, 5, 22, cfg.ribbon, 2);
+        pxLine(ctx, 21, 13, 18, 22, cfg.ribbon, 2);
+      }
+      if (cfg.beard) {
+        px(ctx, 9, 12, 6, 3, '#475569');
+        px(ctx, 10, 13, 4, 2, '#94a3b8');
+      }
+      if (cfg.scarf) {
+        px(ctx, 7, 13, 10, 2, cfg.scarf);
+      }
+
+      // 3) 游商背后发光行囊
+      if (cfg.backpack) {
+        px(ctx, 2, 12, 5, 10, '#d97706');
+        px(ctx, 3, 13, 3, 8, '#facc15');
+        px(ctx, 3, 14, 2, 2, '#38f9d7'); // 露出的灵石光
+        px(ctx, 18, 16, 4, 5, '#f59e0b'); // 提着的小暖金灯笼
+        px(ctx, 19, 17, 2, 3, '#fef08a');
+      }
+
+      // 4) 层次分明的长袍/战甲与护肩
+      px(ctx, 6, 14, 12, 12, cfg.robe);
+      px(ctx, 7, 15, 10, 10, cfg.robeMid || cfg.robe);
+      // 交领中襟与下摆
+      px(ctx, 10, 14, 4, 12, cfg.trim);
+      px(ctx, 11, 15, 2, 10, cfg.trimHi || cfg.trim);
+      // 护肩与宽袖
+      px(ctx, 4, 14, 3, 8, cfg.sleeve || cfg.robe);
+      px(ctx, 17, 14, 3, 8, cfg.sleeve || cfg.robe);
+      if (cfg.pauldron) {
+        px(ctx, 3, 14, 4, 3, cfg.pauldron);
+        px(ctx, 17, 14, 4, 3, cfg.pauldron);
+      }
+      // 手掌
+      px(ctx, 4, 21, 2, 2, cfg.skin);
+      px(ctx, 18, 21, 2, 2, cfg.skin);
+      // 腰带与玉佩
+      px(ctx, 6, 21, 12, 2, cfg.belt || '#e9c46a');
+      if (cfg.jadeBelt) px(ctx, 11, 21, 2, 3, '#38f9d7');
+      // 袍摆阴影
+      px(ctx, 7, 25, 10, 2, cfg.robeDark || '#0f172a');
+
+      // 5) 双腿与战靴
+      px(ctx, 7, 26, 4, 4, '#1e293b');
+      px(ctx, 13, 26, 4, 4, '#1e293b');
+      px(ctx, 6, 28, 5, 2, cfg.boot || '#0f172a');
+      px(ctx, 13, 28, 5, 2, cfg.boot || '#0f172a');
+    });
+
+    // 1) 主角：国风赛博修仙掌门 (24×32)
+    this.units.player = makeHDHumanoid({
+      outline: '#090d16', hat: 'crown', hair: '#111827',
+      skin: '#f6d5b0', skinShade: '#ddb188', eyeCol: '#0f172a', eyeGlint: '#38f9d7',
+      robe: '#152e4f', robeMid: '#1e4270', robeDark: '#0f2138',
+      trim: '#e2e8f0', trimHi: '#f8fafc', sleeve: '#1a385e',
+      pauldron: '#38f9d7', belt: '#e9c46a', jadeBelt: true, boot: '#1f2937',
+    });
+
+    // 2) 宗门门人 (男/女弟子 24×32 + 仙子 + 旧世机甲女工匠)
+    this.units.disciple = makeHDHumanoid({
+      outline: '#0a1617', hat: 'bun', hair: '#1f2937',
+      skin: '#f3cfa8', skinShade: '#d4ab81', eyeCol: '#111827', eyeGlint: '#ffffff',
+      robe: '#19665c', robeMid: '#248276', robeDark: '#124a43',
+      trim: '#e2e8f0', trimHi: '#f8fafc', sleeve: '#1d7368',
+      belt: '#e9c46a', boot: '#27272a',
+    });
+
+    // 2b) 青衣女剑修门人（苏清秋/白芷柔/叶轻眉等清丽女弟子）
+    this.units.disciple_female = makeHDHumanoid({
+      outline: '#0b181b', hat: 'ponytail', hair: '#18181b',
+      skin: '#fde6d2', skinShade: '#ecc2a0', eyeCol: '#1e293b', eyeGlint: '#a5f3fc', blush: true,
+      robe: '#1d7a74', robeMid: '#2ec4b6', robeDark: '#135753',
+      trim: '#f8fafc', trimHi: '#ffffff', sleeve: '#5eead4',
+      belt: '#e9c46a', jadeBelt: true, boot: '#1e293b',
+    });
+
+    // 2c) 太虚仙子·云渺 (银发月白霓裳仙子)
+    this.units.fairy = makeHDHumanoid({
+      outline: '#161128', hat: 'fairy', hair: '#f1f5f9',
+      skin: '#fff1e6', skinShade: '#f2ccb3', eyeCol: '#7c3aed', eyeGlint: '#f5d0fe',
+      blush: true, lotusMark: true, ribbon: '#a78bfa',
+      robe: '#cbd5e1', robeMid: '#f1f5f9', robeDark: '#94a3b8',
+      trim: '#c084fc', trimHi: '#f5d0fe', sleeve: '#e2e8f0',
+      belt: '#e9c46a', jadeBelt: true, boot: '#4c1d95',
+    });
+
+    // 2d) 旧世机甲女工匠·林霜 (青铜护目镜 + 赛博青金工装)
+    this.units.engineer_girl = makeHDHumanoid({
+      outline: '#0d1522', hat: 'goggles', hair: '#292524',
+      skin: '#fbe0c8', skinShade: '#e0b795', eyeCol: '#0f172a', eyeGlint: '#38f9d7', blush: true,
+      robe: '#1e3a5f', robeMid: '#2563eb', robeDark: '#172554',
+      trim: '#e9c46a', trimHi: '#fef08a', sleeve: '#334155',
+      pauldron: '#e9c46a', belt: '#b45309', jadeBelt: true, boot: '#1c1917',
+    });
+
+    // 3) 宗门精锐战兵 (24×32)
+    this.units.soldier = makeHDHumanoid({
+      outline: '#1a0a0a', hat: 'helm', hair: '#111827',
+      skin: '#f0caa2', skinShade: '#d4a67d', eyeCol: '#111827',
+      robe: '#991b1b', robeMid: '#b91c1c', robeDark: '#7f1d1d',
+      trim: '#e9c46a', trimHi: '#fef08a', sleeve: '#64748b',
+      pauldron: '#e9c46a', belt: '#d97706', boot: '#1e293b',
+    });
+
+    // 3a) 玄铁剑修先锋 (24×32 — 重甲盾剑先锋，左手玄铁巨盾 + 右手青钢利剑)
+    this.units.vanguard = makeOutlinedSprite(24, 32, '#100c14', (ctx) => {
+      // 重铁战盔与朱红盔缨
+      px(ctx, 11, 1, 3, 3, '#dc2626');
+      px(ctx, 7, 3, 10, 5, '#475569');
+      px(ctx, 8, 3, 8, 2, '#94a3b8');
+      px(ctx, 7, 6, 10, 1, '#e9c46a');
+      // 面甲与双眸
+      px(ctx, 8, 7, 8, 6, '#f0caa2');
+      px(ctx, 9, 9, 2, 2, '#111827');
+      px(ctx, 14, 9, 2, 2, '#111827');
+      // 玄铁鳞甲胸膛与金带
+      px(ctx, 6, 13, 12, 13, '#334155');
+      px(ctx, 7, 14, 10, 10, '#475569');
+      px(ctx, 9, 14, 6, 8, '#991b1b');
+      px(ctx, 6, 20, 12, 2, '#e9c46a');
+      // 左侧厚重玄铁塔盾（包金边+青玉符）
+      px(ctx, 1, 13, 7, 14, '#1e293b');
+      px(ctx, 2, 14, 5, 12, '#64748b');
+      px(ctx, 2, 14, 5, 2, '#e9c46a');
+      px(ctx, 3, 18, 3, 4, '#b91c1c');
+      px(ctx, 4, 19, 1, 2, '#38f9d7');
+      // 右手扬起玄铁长剑
+      px(ctx, 18, 15, 3, 6, '#475569');
+      px(ctx, 19, 6, 2, 13, '#cbd5e1');
+      px(ctx, 20, 6, 1, 12, '#ffffff');
+      px(ctx, 18, 17, 4, 2, '#e9c46a');
+      // 重甲铁靴
+      px(ctx, 7, 26, 4, 4, '#1e293b');
+      px(ctx, 13, 26, 4, 4, '#1e293b');
+    });
+
+    // 3b) 灵能火枪营 (24×32 — 铁边斗笠帽 + 弹药斜挎带 + 发光灵能长枪)
+    this.units.rifleman = makeOutlinedSprite(24, 32, '#0a101a', (ctx) => {
+      // 宽檐铜边战笠帽
+      px(ctx, 10, 2, 4, 2, '#e9c46a');
+      px(ctx, 6, 4, 12, 2, '#334155');
+      px(ctx, 3, 6, 18, 2, '#475569');
+      px(ctx, 3, 7, 18, 1, '#e9c46a');
+      // 面部
+      px(ctx, 8, 8, 8, 6, '#f3cfa8');
+      px(ctx, 9, 10, 2, 2, '#111827');
+      px(ctx, 14, 10, 2, 2, '#111827');
+      // 藏青朱边火枪战袍 + 金弹带
+      px(ctx, 6, 14, 12, 12, '#1e3a5f');
+      px(ctx, 7, 15, 10, 10, '#274c7a');
+      pxLine(ctx, 7, 15, 16, 22, '#e9c46a', 2); // 斜挎灵弹带
+      px(ctx, 6, 21, 12, 2, '#b91c1c');
+      // 横端灵能长火枪（指向右侧）
+      px(ctx, 5, 18, 6, 3, '#78350f');  // 木枪托
+      px(ctx, 10, 17, 13, 3, '#334155'); // 长枪管
+      px(ctx, 11, 17, 11, 1, '#cbd5e1');
+      px(ctx, 14, 18, 7, 1, '#38f9d7');  // 灵能蓄电槽
+      px(ctx, 22, 17, 1, 2, '#fde047');  // 准星
+      // 战靴
+      px(ctx, 7, 26, 4, 4, '#1e293b');
+      px(ctx, 13, 26, 4, 4, '#1e293b');
+    });
+
+    // 3c) 天工破城冲车 (32×32 — 重装覆铁顶攻城车 + 青铜龙首撞锤 + 四铁轮)
+    this.units.siege_ram = makeOutlinedSprite(32, 32, '#140d08', (ctx) => {
+      // 车棚斜顶防箭铁木装甲
+      px(ctx, 4, 5, 19, 4, '#475569');
+      px(ctx, 6, 3, 15, 3, '#64748b');
+      px(ctx, 7, 3, 13, 1, '#94a3b8');
+      px(ctx, 3, 9, 21, 14, '#78350f');
+      px(ctx, 5, 10, 17, 12, '#92400e');
+      // 车体加固铁条与金铆钉
+      px(ctx, 3, 9, 21, 2, '#334155');
+      px(ctx, 3, 21, 21, 2, '#334155');
+      for (const rx of [6, 12, 18]) {
+        px(ctx, rx, 9, 2, 14, '#475569');
+        px(ctx, rx, 11, 2, 2, '#e9c46a');
+        px(ctx, rx, 18, 2, 2, '#e9c46a');
+      }
+      // 破城青铜龙首重型撞锤（从右前伸出！）
+      px(ctx, 16, 13, 11, 6, '#b45309');
+      px(ctx, 16, 14, 10, 2, '#d97706');
+      px(ctx, 24, 11, 6, 10, '#e9c46a'); // 鎏金青铜撞头
+      px(ctx, 26, 12, 4, 8, '#fef08a');
+      px(ctx, 29, 13, 2, 6, '#f97316');  // 破城火药撞尖
+      px(ctx, 25, 14, 2, 2, '#ef4444');  // 龙目红光
+      // 厚重铁包木战车轮
+      for (const wx of [7, 19]) {
+        pxEllipse(ctx, wx, 25, 4.5, 4.5, '#1e293b');
+        pxEllipse(ctx, wx, 25, 3, 3, '#78350f');
+        px(ctx, wx - 1, 24, 2, 2, '#e9c46a');
+      }
+    });
+
+    // 3d) 赛博机甲卫 (28×32 — 鎏金青光重装仙甲 + 双肩等离子炮 + 蓝焰推进靴)
+    this.units.mecha_guard = makeOutlinedSprite(28, 32, '#080e1a', (ctx) => {
+      // 双肩等离子炮荚
+      px(ctx, 3, 5, 5, 6, '#334155'); px(ctx, 4, 4, 3, 2, '#38f9d7');
+      px(ctx, 20, 5, 5, 6, '#334155'); px(ctx, 21, 4, 3, 2, '#38f9d7');
+      // 机甲金冠战盔 + 青光电子目镜
+      px(ctx, 10, 2, 8, 2, '#e9c46a');
+      px(ctx, 9, 4, 10, 7, '#1e3a8a');
+      px(ctx, 10, 5, 8, 2, '#38bdf8');
+      px(ctx, 10, 7, 8, 2, '#0f172a');
+      px(ctx, 11, 7, 6, 2, '#38f9d7'); px(ctx, 12, 7, 4, 1, '#ffffff');
+      // 宽肩重装甲身躯 + 胸口聚能核
+      px(ctx, 4, 11, 20, 13, '#1d4ed8');
+      px(ctx, 6, 12, 16, 11, '#2563eb');
+      px(ctx, 2, 11, 5, 6, '#e9c46a');  // 左金肩甲
+      px(ctx, 21, 11, 5, 6, '#e9c46a'); // 右金肩甲
+      px(ctx, 11, 14, 6, 5, '#0f172a');
+      px(ctx, 12, 15, 4, 3, '#38f9d7'); px(ctx, 13, 15, 2, 1, '#ffffff');
+      px(ctx, 7, 21, 14, 2, '#e9c46a');
+      // 双臂灵能重炮手甲
+      px(ctx, 2, 17, 4, 7, '#475569'); px(ctx, 2, 22, 4, 2, '#38f9d7');
+      px(ctx, 22, 17, 4, 7, '#475569'); px(ctx, 22, 22, 4, 2, '#38f9d7');
+      // 推进器战靴
+      px(ctx, 8, 24, 5, 6, '#1e293b'); px(ctx, 8, 28, 5, 2, '#38bdf8');
+      px(ctx, 15, 24, 5, 6, '#1e293b'); px(ctx, 15, 28, 5, 2, '#38bdf8');
+    });
+
+    // 4) 青云游商 NPC (24×32)
+    this.units.merchant = makeHDHumanoid({
+      outline: '#1c0f08', hat: 'merchant', hair: '#334155',
+      skin: '#f6d5b0', skinShade: '#dba97b', eyeCol: '#111827', beard: true,
+      robe: '#b4350c', robeMid: '#d9480f', robeDark: '#7c2d12',
+      trim: '#e9c46a', trimHi: '#fef08a', sleeve: '#c2410c',
+      belt: '#facc15', jadeBelt: true, backpack: true, boot: '#292524',
+    });
+
+    // 5) 魔宗劫修 (24×32)
+    this.units.raider = makeHDHumanoid({
+      outline: '#140707', hat: 'hood', hair: '#18181b',
+      skin: '#d6b496', skinShade: '#b58d6b', eyeCol: '#f97316', eyeGlint: '#fef08a',
+      scarf: '#dc2626', robe: '#27272a', robeMid: '#3f3f46', robeDark: '#18181b',
+      trim: '#b91c1c', trimHi: '#ef4444', sleeve: '#27272a',
+      pauldron: '#ea580c', belt: '#991b1b', boot: '#18181b',
+    });
+
+    // 6) 腐化魔尸 (24×32 — 腐绿皮肤 + 血迹破袍 + 前伸魔爪)
+    this.units.zombie = makeOutlinedSprite(24, 32, '#0c140b', (ctx) => {
+      px(ctx, 7, 5, 10, 3, '#1f2920');
+      px(ctx, 7, 7, 10, 7, '#7ca365');
+      px(ctx, 8, 12, 8, 2, '#5e804b');
+      px(ctx, 8, 9, 2, 2, '#fde047'); // 诡异黄眼
+      px(ctx, 14, 9, 2, 2, '#fde047');
+      px(ctx, 10, 12, 4, 1, '#991b1b'); // 血口
+      // 破烂官袍/废土服
+      px(ctx, 6, 14, 12, 12, '#3d4f3a');
+      px(ctx, 7, 15, 10, 10, '#4b5563');
+      px(ctx, 10, 16, 4, 5, '#991b1b'); // 胸口血污
+      // 前伸枯爪双臂
+      px(ctx, 2, 15, 5, 3, '#4b5563'); px(ctx, 1, 16, 3, 2, '#7ca365');
+      px(ctx, 17, 15, 5, 3, '#4b5563'); px(ctx, 20, 16, 3, 2, '#7ca365');
+      px(ctx, 7, 26, 4, 4, '#2d3748');
+      px(ctx, 13, 26, 4, 4, '#2d3748');
+    });
+
+    // 7) 血月疾行尸 (24×32 — 血红狂暴奔袭体态)
+    this.units.runner_zombie = makeOutlinedSprite(24, 32, '#1c0606', (ctx) => {
+      px(ctx, 8, 4, 10, 3, '#2a1010');
+      px(ctx, 8, 6, 10, 7, '#8da878');
+      px(ctx, 9, 8, 2, 2, '#ff1e1e');
+      px(ctx, 15, 8, 2, 2, '#ff1e1e');
+      px(ctx, 11, 11, 4, 2, '#991b1b');
+      px(ctx, 6, 13, 12, 11, '#881337');
+      px(ctx, 8, 14, 8, 9, '#be123c');
+      // 狂暴飞抓
+      pxLine(ctx, 7, 15, 2, 19, '#dc2626', 3);
+      pxLine(ctx, 17, 15, 21, 19, '#dc2626', 3);
+      pxLine(ctx, 9, 24, 5, 29, '#3f1d1d', 3);
+      pxLine(ctx, 15, 24, 19, 29, '#3f1d1d', 3);
+    });
+
+    // 8) 虚空影魔 (24×32 — 飘逸幽影烟雾斗篷 + 绯红鬼眼)
+    this.units.shadow_fiend = makeOutlinedSprite(24, 32, '#06020d', (ctx) => {
+      pxEllipse(ctx, 12, 9, 7, 7, '#3b1c6b');
+      pxEllipse(ctx, 12, 10, 5.5, 5.5, '#170b2b');
+      // 霓虹猩红狭眼
+      px(ctx, 8, 9, 3, 2, '#ff2e63'); px(ctx, 9, 9, 1, 1, '#ffe4e6');
+      px(ctx, 13, 9, 3, 2, '#ff2e63'); px(ctx, 14, 9, 1, 1, '#ffe4e6');
+      // 飘荡幽冥披风与触须
+      px(ctx, 5, 13, 14, 10, '#231042');
+      px(ctx, 7, 14, 10, 9, '#140826');
+      px(ctx, 5, 23, 3, 5, '#3b1c6b');
+      px(ctx, 10, 23, 4, 7, '#2e1065');
+      px(ctx, 16, 23, 3, 5, '#3b1c6b');
+      px(ctx, 11, 29, 2, 2, '#a855f7');
+    });
+
+    // 9) 地脉玄晶傀儡 (24×32 — 魁梧石甲 + 发光青晶双肩与胸核)
+    this.units.cave_golem = makeOutlinedSprite(24, 32, '#090e18', (ctx) => {
+      // 头部石盔与双青眸
+      px(ctx, 7, 3, 10, 7, '#64748b');
+      px(ctx, 8, 4, 8, 5, '#94a3b8');
+      px(ctx, 9, 6, 2, 2, '#38f9d7');
+      px(ctx, 13, 6, 2, 2, '#38f9d7');
+      // 巨型石肩与突出晶簇
+      px(ctx, 2, 9, 20, 13, '#475569');
+      px(ctx, 4, 10, 16, 11, '#64748b');
+      px(ctx, 2, 6, 4, 5, '#38f9d7'); px(ctx, 3, 6, 2, 2, '#ffffff');
+      px(ctx, 18, 6, 4, 5, '#38f9d7'); px(ctx, 19, 6, 2, 2, '#ffffff');
+      // 胸口灵晶核
+      px(ctx, 9, 13, 6, 5, '#0f172a');
+      px(ctx, 10, 14, 4, 3, '#38f9d7');
+      px(ctx, 11, 14, 2, 1, '#ffffff');
+      // 重石双拳与双腿
+      px(ctx, 1, 15, 4, 8, '#334155');
+      px(ctx, 19, 15, 4, 8, '#334155');
+      px(ctx, 6, 22, 5, 8, '#334155');
+      px(ctx, 13, 22, 5, 8, '#334155');
+    });
+
+    // =========================================================================
+    // HD 32×32 山海六大灵兽 (每只均具高分辨率辨识度与光影！)
+    // =========================================================================
+
+    // 10) 九色灵鹿 (32×32 — 枝繁鎏金鹿角 + 仙气青白灵躯 + 九色飘尾)
+    this.units.spirit_stag = makeOutlinedSprite(32, 32, '#0a1822', (ctx) => {
+      // 鎏金分叉鹿角
+      pxLine(ctx, 21, 9, 17, 2, '#e9c46a', 2);
+      pxLine(ctx, 23, 9, 27, 2, '#e9c46a', 2);
+      pxLine(ctx, 19, 5, 14, 4, '#fef08a', 1);
+      pxLine(ctx, 25, 5, 29, 4, '#fef08a', 1);
+      // 优雅脖颈与鹿首
+      px(ctx, 19, 10, 6, 9, '#67e8f9');
+      px(ctx, 21, 9, 7, 5, '#a5f3fc');
+      px(ctx, 24, 10, 2, 2, '#0f172a'); // 灵眸
+      px(ctx, 27, 11, 2, 2, '#e0f2fe');
+      // 灵鹿修长身躯与珍珠斑纹
+      pxEllipse(ctx, 15, 18, 9, 4.5, '#22d3ee');
+      pxEllipse(ctx, 15, 17, 8, 3.5, '#67e8f9');
+      px(ctx, 12, 16, 2, 2, '#ffffff');
+      px(ctx, 16, 17, 2, 2, '#f0f9ff');
+      // 九色飘逸灵尾
+      px(ctx, 3, 14, 5, 3, '#f472b6');
+      px(ctx, 2, 16, 4, 2, '#facc15');
+      px(ctx, 4, 18, 4, 2, '#38f9d7');
+      // 四条纤细灵腿与金蹄
+      for (const lx of [8, 12, 18, 22]) {
+        px(ctx, lx, 21, 2, 7, '#67e8f9');
+        px(ctx, lx, 27, 2, 2, '#e9c46a');
+      }
+    });
+
+    // 11) 玄铁蛮牛 (32×32 — 巨型弯月银钢角 + 铁甲背脊 + 烈焰怒目)
+    this.units.armored_ox = makeOutlinedSprite(32, 32, '#0c1016', (ctx) => {
+      // 弯月银钢双角
+      pxLine(ctx, 23, 10, 19, 4, '#e2e8f0', 2);
+      pxLine(ctx, 27, 10, 30, 4, '#e2e8f0', 2);
+      // 魁梧玄铁战躯
+      pxEllipse(ctx, 14, 17, 10, 7, '#475569');
+      pxEllipse(ctx, 14, 15, 9, 5.5, '#64748b');
+      // 背部玄铁护甲与金铆钉
+      px(ctx, 8, 10, 12, 5, '#334155');
+      px(ctx, 9, 10, 10, 2, '#94a3b8');
+      px(ctx, 10, 11, 2, 2, '#e9c46a');
+      px(ctx, 16, 11, 2, 2, '#e9c46a');
+      // 霸气牛头 + 烈焰眼 + 金鼻环
+      px(ctx, 20, 10, 9, 9, '#475569');
+      px(ctx, 21, 11, 7, 6, '#64748b');
+      px(ctx, 25, 13, 2, 2, '#f97316');
+      px(ctx, 26, 13, 1, 1, '#fef08a');
+      px(ctx, 26, 18, 3, 2, '#e9c46a'); // 金鼻环
+      // 粗壮四肢
+      for (const lx of [7, 11, 17, 21]) {
+        px(ctx, lx, 22, 3, 6, '#334155');
+        px(ctx, lx, 27, 3, 2, '#1e293b');
+      }
+    });
+
+    // 12) 雷霆白虎 (32×32 — 清晰墨黑虎纹 + 雷电金鬃 + 蓝电双眸)
+    this.units.thunder_tiger = makeOutlinedSprite(32, 32, '#120f17', (ctx) => {
+      // 翘起电尾
+      pxLine(ctx, 6, 16, 2, 10, '#fef3c7', 2);
+      px(ctx, 1, 8, 3, 3, '#38bdf8');
+      px(ctx, 2, 9, 1, 1, '#ffffff');
+      // 矫健白虎身躯
+      pxEllipse(ctx, 15, 18, 9.5, 5, '#fde68a');
+      pxEllipse(ctx, 15, 17, 9, 4.5, '#fef9c3');
+      // 鲜明墨黑虎纹
+      for (const sx of [9, 13, 17]) {
+        px(ctx, sx, 13, 2, 6, '#1e293b');
+        px(ctx, sx + 1, 18, 2, 3, '#334155');
+      }
+      // 雷电金鬃与猛虎头
+      pxEllipse(ctx, 22, 13, 5.5, 5, '#facc15');
+      px(ctx, 21, 9, 7, 7, '#fef3c7');
+      px(ctx, 21, 7, 2, 2, '#1e293b'); // 虎耳
+      px(ctx, 26, 7, 2, 2, '#1e293b');
+      px(ctx, 23, 10, 3, 1, '#1e293b'); // 王字额纹
+      px(ctx, 25, 12, 2, 2, '#38bdf8'); // 雷电蓝眸
+      px(ctx, 26, 12, 1, 1, '#ffffff');
+      // 强健虎爪四足
+      for (const lx of [8, 12, 19, 23]) {
+        px(ctx, lx, 21, 3, 7, '#fef3c7');
+        px(ctx, lx, 26, 3, 2, '#1e293b');
+      }
+    });
+
+    // 13) 青鸾灵鹤 (32×32 — 凌空展开青碧羽翼 + 朱冠金喙 + 飘逸金尾)
+    this.units.azure_phoenix = makeOutlinedSprite(32, 32, '#07181c', (ctx) => {
+      // 宽阔展开的双层青翠仙翼
+      pxEllipse(ctx, 7, 13, 6.5, 4, '#0d9488');
+      pxEllipse(ctx, 7, 12, 5.5, 3, '#2ec4b6');
+      px(ctx, 2, 10, 7, 2, '#38f9d7');
+      px(ctx, 3, 9, 4, 1, '#a5f3fc');
+      pxEllipse(ctx, 25, 13, 6.5, 4, '#0d9488');
+      pxEllipse(ctx, 25, 12, 5.5, 3, '#2ec4b6');
+      px(ctx, 23, 10, 7, 2, '#38f9d7');
+      px(ctx, 25, 9, 4, 1, '#a5f3fc');
+      // 优雅凤躯与头部
+      pxEllipse(ctx, 16, 15, 5, 6, '#14b8a6');
+      pxEllipse(ctx, 16, 14, 3.5, 4.5, '#38f9d7');
+      pxEllipse(ctx, 16, 7, 4, 3.5, '#2ec4b6');
+      px(ctx, 14, 3, 4, 2, '#f43f5e'); // 朱红凤冠
+      px(ctx, 19, 7, 4, 2, '#facc15'); // 金喙
+      px(ctx, 17, 6, 2, 2, '#0f172a');
+      // 三道飘逸金红尾羽
+      pxLine(ctx, 16, 20, 10, 29, '#facc15', 2);
+      pxLine(ctx, 16, 20, 16, 30, '#f43f5e', 2);
+      pxLine(ctx, 16, 20, 22, 29, '#facc15', 2);
+      px(ctx, 15, 29, 2, 2, '#fef08a');
+    });
+
+    // 14) 玄武岩龟 (32×32 — 穹顶六角符文龟甲 + 绕尾灵蛇)
+    this.units.xuanwu = makeOutlinedSprite(32, 32, '#081410', (ctx) => {
+      // 盘踞龟尾的青银灵蛇
+      pxLine(ctx, 6, 20, 3, 13, '#94a3b8', 2);
+      px(ctx, 2, 10, 4, 3, '#cbd5e1');
+      px(ctx, 3, 11, 1, 1, '#ef4444');
+      // 厚重穹顶青玉龟甲
+      pxEllipse(ctx, 15, 16, 10, 8, '#1b4332');
+      pxEllipse(ctx, 15, 15, 9, 7, '#2d6a4f');
+      // 六角青铜甲纹与发光八卦符
+      px(ctx, 10, 11, 10, 2, '#e9c46a');
+      px(ctx, 8, 17, 14, 2, '#143326');
+      pxEllipse(ctx, 15, 15, 4, 3, '#0f172a');
+      pxEllipse(ctx, 15, 15, 2.5, 2, '#38f9d7');
+      px(ctx, 14, 14, 2, 1, '#ffffff');
+      // 龙首龟头
+      px(ctx, 23, 16, 7, 6, '#52b788');
+      px(ctx, 24, 17, 5, 4, '#74c69d');
+      px(ctx, 27, 17, 2, 2, '#facc15');
+      // 稳健四柱腿
+      for (const lx of [7, 12, 18, 22]) {
+        px(ctx, lx, 22, 4, 6, '#475569');
+        px(ctx, lx, 26, 4, 2, '#94a3b8');
+      }
+    });
+
+    // 15) 机甲麒麟 (32×32 — 鎏金赛博战甲 + 青光能量鬃鳍 + 蓝焰喷射蹄)
+    this.units.mecha_qilin = makeOutlinedSprite(32, 32, '#120e06', (ctx) => {
+      // 赛博能量双角与青光鬃鳍
+      pxLine(ctx, 22, 8, 19, 2, '#38f9d7', 2);
+      pxLine(ctx, 25, 8, 28, 2, '#38f9d7', 2);
+      px(ctx, 3, 12, 6, 3, '#38f9d7');
+      px(ctx, 2, 14, 4, 2, '#a5f3fc');
+      // 鎏金机甲躯干与能量导槽
+      pxEllipse(ctx, 15, 17, 9.5, 5.5, '#b45309');
+      pxEllipse(ctx, 15, 16, 8.5, 4.5, '#e9c46a');
+      px(ctx, 9, 15, 12, 2, '#38f9d7');
+      px(ctx, 13, 12, 5, 3, '#fef08a');
+      // 威武机甲麒麟首 + 猩红电子目镜
+      px(ctx, 20, 8, 9, 8, '#e9c46a');
+      px(ctx, 21, 9, 7, 5, '#fef08a');
+      px(ctx, 24, 10, 4, 2, '#ef4444');
+      px(ctx, 25, 10, 2, 1, '#ffffff');
+      // 机械四足与喷射等离子蓝焰
+      for (const lx of [8, 12, 18, 22]) {
+        px(ctx, lx, 21, 3, 6, '#e9c46a');
+        px(ctx, lx, 25, 3, 2, '#38f9d7');
+        px(ctx, lx + 1, 27, 2, 2, '#38bdf8');
+      }
+    });
+
+    // =========================================================================
+    // HD 48×48 史诗 Boss 像素精灵
+    // =========================================================================
+
+    // 16) 【Boss】青铜古煞王 (48×48)
+    this.units.boss_bronze = makeOutlinedSprite(48, 48, '#060f12', (ctx) => {
+      // 巨型鎏金青铜双角
+      pxLine(ctx, 11, 12, 5, 2, '#e9c46a', 4);
+      pxLine(ctx, 36, 12, 41, 2, '#e9c46a', 4);
+      pxLine(ctx, 10, 10, 6, 3, '#fef08a', 2);
+      pxLine(ctx, 36, 10, 40, 3, '#fef08a', 2);
+      // 饕餮兽面巨首
+      px(ctx, 12, 7, 24, 14, '#134e4a');
+      px(ctx, 14, 9, 20, 10, '#1f6f68');
+      px(ctx, 16, 4, 16, 4, '#e9c46a');
+      px(ctx, 21, 2, 6, 3, '#fef08a');
+      // 猩红魔眼与白玉獠牙
+      px(ctx, 16, 11, 6, 4, '#ff2e63'); px(ctx, 18, 12, 2, 2, '#ffffff');
+      px(ctx, 26, 11, 6, 4, '#ff2e63'); px(ctx, 28, 12, 2, 2, '#ffffff');
+      px(ctx, 18, 17, 3, 4, '#f8fafc');
+      px(ctx, 27, 17, 3, 4, '#f8fafc');
+      // 魁梧青铜战甲躯干与悬浮双臂
+      px(ctx, 10, 21, 28, 19, '#11423e');
+      px(ctx, 12, 23, 24, 15, '#1f6f68');
+      px(ctx, 2, 19, 8, 18, '#2ec4b6');
+      px(ctx, 38, 19, 8, 18, '#2ec4b6');
+      px(ctx, 2, 19, 8, 4, '#e9c46a');
+      px(ctx, 38, 19, 8, 4, '#e9c46a');
+      // 胸口血煞聚能核心
+      pxEllipse(ctx, 24, 29, 6.5, 5.5, '#0f172a');
+      pxEllipse(ctx, 24, 29, 4.5, 4, '#ff4d6d');
+      pxEllipse(ctx, 24, 28, 2.5, 2, '#fff0f3');
+      // 战裙与双足
+      px(ctx, 12, 40, 8, 6, '#134e4a');
+      px(ctx, 28, 40, 8, 6, '#134e4a');
+      px(ctx, 12, 43, 8, 2, '#e9c46a');
+      px(ctx, 28, 43, 8, 2, '#e9c46a');
+    });
+
+    // 17) 【Boss】昆仑独眼妖王 (48×48)
+    this.units.boss_deerclops = makeOutlinedSprite(48, 48, '#0a1220', (ctx) => {
+      // 巨型分叉寒冰鹿角
+      pxLine(ctx, 14, 10, 4, 2, '#7dd3fc', 3);
+      pxLine(ctx, 9, 6, 12, 1, '#e0f2fe', 2);
+      pxLine(ctx, 34, 10, 43, 2, '#7dd3fc', 3);
+      pxLine(ctx, 38, 6, 35, 1, '#e0f2fe', 2);
+      // 狰狞雪兽巨首与独眼寒芒
+      pxEllipse(ctx, 24, 13, 10, 7.5, '#94a3b8');
+      pxEllipse(ctx, 24, 12, 8.5, 6, '#e2e8f0');
+      pxEllipse(ctx, 24, 13, 5.5, 4, '#0f172a');
+      pxEllipse(ctx, 24, 13, 4, 3, '#38bdf8');
+      px(ctx, 22, 12, 4, 2, '#ffffff');
+      // 魁梧雪怪毛躯与寒冰肋骨
+      pxEllipse(ctx, 24, 29, 15, 11, '#94a3b8');
+      pxEllipse(ctx, 24, 28, 12.5, 9.5, '#cbd5e1');
+      for (const ry of [24, 28, 32]) {
+        px(ctx, 16, ry, 16, 2, '#38bdf8');
+        px(ctx, 18, ry, 12, 1, '#bae6fd');
+      }
+      // 冰晶巨臂与利爪
+      px(ctx, 2, 20, 8, 19, '#64748b');
+      px(ctx, 38, 20, 8, 19, '#64748b');
+      px(ctx, 2, 37, 8, 5, '#38bdf8');
+      px(ctx, 38, 37, 8, 5, '#38bdf8');
+      px(ctx, 12, 39, 8, 7, '#64748b');
+      px(ctx, 28, 39, 8, 7, '#64748b');
+    });
+
+    // 18) 【城主】宗门镇守大将 (48×48)
+    this.units.boss_lord = makeOutlinedSprite(48, 48, '#140606', (ctx) => {
+      // 凤翅金冠双长翎与朱红战缨
+      pxLine(ctx, 16, 9, 7, 1, '#facc15', 3);
+      pxLine(ctx, 32, 9, 40, 1, '#facc15', 3);
+      px(ctx, 20, 1, 8, 5, '#ef4444');
+      // 玄铁战盔与金目镜
+      px(ctx, 14, 6, 20, 12, '#334155');
+      px(ctx, 16, 6, 16, 4, '#e9c46a');
+      px(ctx, 16, 12, 16, 4, '#0f172a');
+      px(ctx, 18, 13, 4, 2, '#facc15');
+      px(ctx, 26, 13, 4, 2, '#facc15');
+      // 宽幅烈红大将披风
+      px(ctx, 4, 18, 40, 23, '#7f1d1d');
+      px(ctx, 6, 19, 36, 20, '#991b1b');
+      // 鎏金胸甲 + 护心镜 + 虎头肩甲
+      px(ctx, 12, 18, 24, 20, '#1e293b');
+      px(ctx, 14, 20, 20, 16, '#b45309');
+      px(ctx, 16, 21, 16, 11, '#e9c46a');
+      pxEllipse(ctx, 24, 26, 4.5, 4, '#dc2626');
+      px(ctx, 22, 25, 4, 2, '#fde047');
+      px(ctx, 6, 18, 8, 8, '#e9c46a');
+      px(ctx, 34, 18, 8, 8, '#e9c46a');
+      px(ctx, 14, 38, 8, 8, '#1e293b');
+      px(ctx, 26, 38, 8, 8, '#1e293b');
+    });
+
+    // 19) 【地宫古主】地脉玄晶古龙王 (48×48 盘踞寒晶东方苍龙 + 霜青晶脊 + 龙珠!)
+    this.units.boss_crystal_dragon = makeOutlinedSprite(48, 48, '#060d1a', (ctx) => {
+      // 后段盘踞沧青寒晶龙躯（优雅 S 形盘绕）
+      pxEllipse(ctx, 26, 36, 16, 8, '#0c4a6e');
+      pxEllipse(ctx, 26, 34, 14, 6, '#0284c7');
+      pxEllipse(ctx, 25, 33, 11, 3.5, '#38bdf8');
+      // 龙尾扫向右侧 + 冰晶尾鳍
+      pxLine(ctx, 36, 35, 44, 26, '#0284c7', 4);
+      pxLine(ctx, 41, 26, 45, 19, '#7dd3fc', 3);
+      px(ctx, 43, 17, 3, 4, '#e0f2fe');
+      // 中段昂起龙颈与龙腹金鳞
+      pxEllipse(ctx, 14, 26, 7, 10, '#0369a1');
+      pxEllipse(ctx, 15, 25, 5, 8, '#0ea5e9');
+      for (let y = 21; y <= 33; y += 3) {
+        px(ctx, 14, y, 5, 2, '#bae6fd'); // 晶莹腹甲横纹
+      }
+      // 锯齿状冰晶背棘（璀璨青白水晶棱）
+      for (const [sx, sy] of [[6, 20], [5, 26], [8, 32], [20, 27], [30, 28], [39, 30]]) {
+        px(ctx, sx, sy, 4, 4, '#38f9d7');
+        px(ctx, sx + 1, sy, 2, 2, '#ffffff');
+      }
+      // 威严东方神龙首（宽吻、晶鳞、金色鹿角、飘逸龙须）
+      pxEllipse(ctx, 23, 13, 10, 7, '#0284c7');
+      pxEllipse(ctx, 24, 11, 8, 5, '#38bdf8');
+      px(ctx, 28, 12, 9, 6, '#0ea5e9'); // 龙吻前探
+      px(ctx, 30, 13, 6, 2, '#7dd3fc');
+      px(ctx, 30, 17, 6, 2, '#ffffff'); // 獠牙晶齿
+      // 分叉玄金寒玉龙角
+      pxLine(ctx, 17, 8, 10, 2, '#e9c46a', 3);
+      pxLine(ctx, 13, 5, 15, 1, '#fef08a', 2);
+      pxLine(ctx, 24, 7, 21, 1, '#e9c46a', 3);
+      pxLine(ctx, 22, 4, 26, 1, '#fef08a', 2);
+      // 炽金龙目与青玉飘须
+      px(ctx, 24, 11, 4, 3, '#090e16');
+      px(ctx, 25, 11, 3, 2, '#facc15');
+      px(ctx, 26, 11, 1, 1, '#ffffff');
+      pxLine(ctx, 35, 16, 42, 14, '#a5f3fc', 1);
+      pxLine(ctx, 34, 18, 40, 22, '#38f9d7', 1);
+      // 双前爪合抱璀璨地脉龙珠
+      px(ctx, 19, 25, 5, 5, '#7dd3fc');
+      px(ctx, 29, 25, 5, 5, '#7dd3fc');
+      pxEllipse(ctx, 26, 25, 4.5, 4.5, '#facc15');
+      pxEllipse(ctx, 26, 25, 3, 3, '#38f9d7');
+      px(ctx, 25, 23, 2, 2, '#ffffff');
+    });
+
+    // 20) 【诸天主宰】虚空星穹帝君 (48×48 紫金多重星环天道法身 + 星辰权杖 + 虚空奇点!)
+    this.units.boss_cosmic_deity = makeOutlinedSprite(48, 48, '#090516', (ctx) => {
+      // 外层神圣多重鎏金浑天星环
+      pxRing(ctx, 24, 21, 21, 19, 18.5, 16.5, '#d97706');
+      pxRing(ctx, 24, 21, 20, 18, 18.8, 16.8, '#fde047');
+      pxRing(ctx, 24, 21, 15, 13.5, 13.2, 11.8, '#a855f7');
+      // 星环四象亮星节点
+      for (const [nx, ny] of [[24, 2], [4, 21], [44, 21], [24, 40]]) {
+        px(ctx, nx - 1, ny - 1, 3, 3, '#38f9d7');
+        px(ctx, nx, ny, 1, 1, '#ffffff');
+      }
+      // 凌空虚空紫金帝袍（星海长摆 + 金丝星纹）
+      px(ctx, 14, 19, 20, 22, '#1e1b4b');
+      px(ctx, 16, 20, 16, 20, '#3b0764');
+      px(ctx, 19, 20, 10, 18, '#6d28d9');
+      px(ctx, 22, 19, 4, 22, '#facc15'); // 帝袍鎏金中带
+      px(ctx, 12, 37, 24, 5, '#312e81'); // 漂浮星云下摆
+      px(ctx, 15, 39, 18, 2, '#38f9d7');
+      // 广袖翻飞
+      px(ctx, 7, 21, 9, 9, '#4c1d95');
+      px(ctx, 32, 21, 9, 9, '#4c1d95');
+      px(ctx, 7, 28, 9, 2, '#e9c46a');
+      px(ctx, 32, 28, 9, 2, '#e9c46a');
+      // 帝君星冠神面（三目星瞳 + 天道光冕）
+      pxEllipse(ctx, 24, 13, 6, 6, '#e0e7ff');
+      px(ctx, 19, 5, 10, 5, '#facc15');
+      px(ctx, 21, 3, 6, 3, '#fef08a');
+      px(ctx, 23, 2, 2, 3, '#38f9d7');
+      px(ctx, 20, 13, 3, 2, '#38f9d7'); // 左星目
+      px(ctx, 25, 13, 3, 2, '#38f9d7'); // 右星目
+      px(ctx, 23, 10, 2, 2, '#facc15'); // 眉心天眼
+      // 左手虚空紫炎奇点球 / 右手鎏金降维权杖
+      pxEllipse(ctx, 8, 20, 4, 4, '#a855f7');
+      px(ctx, 7, 19, 2, 2, '#ffffff');
+      pxLine(ctx, 40, 10, 40, 34, '#facc15', 2);
+      pxEllipse(ctx, 40, 10, 3.5, 3.5, '#38f9d7');
+      px(ctx, 39, 9, 2, 2, '#ffffff');
+    });
+
+    // 21) 天工灵能物流无人机 (16×16 × 2帧旋转青光旋翼)
+    for (let f = 0; f < 2; f++) {
+      this.units[`drone_${f}`] = makeOutlinedSprite(16, 16, '#07131c', (ctx) => {
+        // 四向青玉能量旋翼（两帧交替旋转残影）
+        const rotW = f === 0 ? 5 : 3;
+        const rotOff = f === 0 ? 0 : 1;
+        px(ctx, 1 + rotOff, 3, rotW, 2, '#38f9d7');
+        px(ctx, 10 + rotOff, 3, rotW, 2, '#38f9d7');
+        px(ctx, 2, 4, 12, 2, '#475569'); // 机臂横梁
+        // 鎏金青铜八角无人机身
+        px(ctx, 4, 5, 8, 6, '#b45309');
+        px(ctx, 5, 6, 6, 4, '#e9c46a');
+        // 中央青白灵枢导航眼
+        px(ctx, 6, 7, 4, 2, '#0ea5e9');
+        px(ctx, 7, 7, 2, 2, '#ffffff');
+        // 底部货物抓取双爪与微光喷口
+        px(ctx, 5, 11, 2, 3, '#334155');
+        px(ctx, 9, 11, 2, 3, '#334155');
+        px(ctx, 7, 11, 2, 2, f === 0 ? '#38f9d7' : '#facc15');
+      });
+    }
+    this.units.drone = this.units.drone_0;
+
+    // 22) 六大势力地面攻城专属 48×48 Boss 精灵（彻底告别外观雷同！）
+    // 22a) 玄天剑宗·剑尊独孤凌霄 (boss_siege_sword — 银白霜青剑仙道袍 + 背负寒霜重剑)
+    this.units.boss_siege_sword = makeOutlinedSprite(48, 48, '#071320', (ctx) => {
+      // 背负斜跨巨型寒霜灵剑
+      pxLine(ctx, 38, 4, 10, 38, '#0ea5e9', 4);
+      pxLine(ctx, 38, 4, 11, 37, '#bae6fd', 2);
+      pxLine(ctx, 38, 4, 12, 36, '#ffffff', 1);
+      px(ctx, 34, 4, 7, 3, '#e9c46a'); // 剑格金饰
+      // 银白高冠与飘逸剑仙长发
+      px(ctx, 20, 2, 8, 5, '#cbd5e1');
+      px(ctx, 22, 1, 4, 3, '#38f9d7');
+      px(ctx, 15, 6, 18, 12, '#e2e8f0');
+      px(ctx, 18, 9, 12, 8, '#fde8d7'); // 冷峻剑眉面容
+      px(ctx, 19, 12, 3, 2, '#0284c7'); // 寒霜双眸
+      px(ctx, 26, 12, 3, 2, '#0284c7');
+      px(ctx, 23, 9, 2, 2, '#38f9d7');  // 额间剑印
+      // 广袖银白青边道袍 + 冰蓝内襟
+      px(ctx, 6, 18, 36, 22, '#0c4a6e');
+      px(ctx, 9, 19, 30, 20, '#e2e8f0');
+      px(ctx, 11, 20, 26, 18, '#f8fafc');
+      px(ctx, 19, 19, 10, 20, '#0284c7');
+      px(ctx, 22, 19, 4, 20, '#38f9d7'); // 青玉仙带
+      px(ctx, 14, 28, 20, 3, '#e9c46a'); // 鎏金束腰
+      px(ctx, 6, 28, 9, 3, '#38bdf8');
+      px(ctx, 33, 28, 9, 3, '#38bdf8');
+      px(ctx, 14, 39, 7, 7, '#1e3a5f');
+      px(ctx, 27, 39, 7, 7, '#1e3a5f');
+    });
+
+    // 22b) 墨家机关盟·天工巨像王 (boss_siege_mojia — 青铜鎏金蒸汽机甲巨人 + 灵枢独眼)
+    this.units.boss_siege_mojia = makeOutlinedSprite(48, 48, '#140d06', (ctx) => {
+      // 青铜拱顶机甲巨盔 + 避雷天线
+      px(ctx, 23, 1, 2, 6, '#38bdf8');
+      px(ctx, 22, 1, 4, 2, '#e0f2fe');
+      pxEllipse(ctx, 24, 12, 10, 8, '#92400e');
+      pxEllipse(ctx, 24, 11, 8, 6, '#b45309');
+      px(ctx, 17, 10, 14, 5, '#0f172a');
+      pxEllipse(ctx, 24, 12, 4, 2.5, '#38f9d7'); // 独眼机关光学核心
+      px(ctx, 23, 11, 2, 2, '#ffffff');
+      // 巨型黄铜铆钉肩甲与活塞重臂
+      px(ctx, 3, 16, 11, 14, '#b45309');
+      px(ctx, 4, 17, 9, 10, '#d97706');
+      px(ctx, 34, 16, 11, 14, '#b45309');
+      px(ctx, 35, 17, 9, 10, '#d97706');
+      px(ctx, 4, 30, 8, 9, '#475569'); // 左机械巨拳
+      px(ctx, 36, 30, 8, 9, '#475569'); // 右机械巨拳
+      px(ctx, 5, 36, 6, 3, '#38bdf8');
+      px(ctx, 37, 36, 6, 3, '#38bdf8');
+      // 厚重青铜熔炉胸甲 + 鎏金齿轮胸徽
+      px(ctx, 12, 18, 24, 20, '#78350f');
+      px(ctx, 14, 19, 20, 17, '#b45309');
+      pxRing(ctx, 24, 27, 6.5, 6.5, 4, 4, '#facc15');
+      pxEllipse(ctx, 24, 27, 3.5, 3.5, '#38bdf8');
+      px(ctx, 23, 26, 2, 2, '#ffffff');
+      // 粗壮青铜液压双腿
+      px(ctx, 13, 38, 9, 8, '#78350f');
+      px(ctx, 26, 38, 9, 8, '#78350f');
+      px(ctx, 14, 42, 7, 3, '#e9c46a');
+      px(ctx, 27, 42, 7, 3, '#e9c46a');
+    });
+
+    // 22c) 赤炎财团·重炮督军霍铁山 (boss_siege_corp — 熔岩暗钢外骨骼 + 双肩暗金重炮 + 橘红反应炉核心)
+    this.units.boss_siege_corp = makeOutlinedSprite(48, 48, '#160706', (ctx) => {
+      // 炽焰熔岩披风底层
+      px(ctx, 4, 18, 40, 24, '#7f1d1d');
+      px(ctx, 6, 22, 36, 19, '#b91c1c');
+      px(ctx, 7, 35, 34, 6, '#ea580c');
+      px(ctx, 10, 38, 28, 3, '#facc15');
+      // 双肩暗金重型破城炮管（醒目直指前方）
+      for (const sx of [2, 36]) {
+        px(ctx, sx, 8, 10, 14, '#1e293b');
+        px(ctx, sx + 1, 9, 8, 11, '#475569');
+        px(ctx, sx, 11, 10, 3, '#d97706'); // 暗金炮箍
+        px(ctx, sx + 2, 7, 6, 3, '#f97316'); // 炮口炽热余温
+        px(ctx, sx + 3, 7, 4, 2, '#fef08a');
+      }
+      // 赛博督军战盔与炽红电子目镜
+      px(ctx, 15, 7, 18, 11, '#1e293b');
+      px(ctx, 17, 7, 14, 3, '#b91c1c');
+      px(ctx, 17, 12, 14, 4, '#090e16');
+      px(ctx, 18, 13, 12, 2, '#f97316');
+      px(ctx, 21, 13, 6, 1, '#fef08a');
+      // 黑钢重甲 + 胸口橘红反应炉脉动核心
+      px(ctx, 12, 18, 24, 20, '#0f172a');
+      px(ctx, 14, 19, 20, 17, '#334155');
+      px(ctx, 14, 19, 20, 2, '#d97706');
+      pxRing(ctx, 24, 27, 6, 5.5, 4, 3.5, '#e9c46a');
+      pxEllipse(ctx, 24, 27, 4, 3.5, '#ea580c');
+      pxEllipse(ctx, 24, 27, 2.5, 2, '#fde047');
+      px(ctx, 23, 26, 2, 1, '#ffffff');
+      // 暗钢动力战靴
+      px(ctx, 13, 38, 8, 8, '#1e293b');
+      px(ctx, 27, 38, 8, 8, '#1e293b');
+      px(ctx, 14, 43, 6, 2, '#f97316');
+      px(ctx, 28, 43, 6, 2, '#f97316');
+    });
+
+    // 22d) 白骨魔尸教·尸皇冥骨老祖 (boss_siege_undead — 暗紫白骨皇冠 + 幽绿鬼火骷髅面 + 残破紫黑尸袍)
+    this.units.boss_siege_undead = makeOutlinedSprite(48, 48, '#0c0416', (ctx) => {
+      // 暗紫白骨尖刺王冠
+      px(ctx, 15, 4, 3, 7, '#e2e8f0');
+      px(ctx, 22, 1, 4, 9, '#f8fafc');
+      px(ctx, 30, 4, 3, 7, '#e2e8f0');
+      px(ctx, 14, 8, 20, 3, '#581c87');
+      px(ctx, 23, 3, 2, 3, '#a855f7');
+      // 惨白骷髅帝面 + 幽绿鬼火眼瞳
+      pxEllipse(ctx, 24, 14, 7, 6, '#e2e8f0');
+      px(ctx, 19, 13, 4, 3, '#090e16');
+      px(ctx, 25, 13, 4, 3, '#090e16');
+      px(ctx, 20, 14, 2, 2, '#4ade80');
+      px(ctx, 26, 14, 2, 2, '#4ade80');
+      px(ctx, 21, 18, 6, 2, '#94a3b8');
+      // 残破紫黑冥袍 + 白骨肋甲
+      px(ctx, 6, 20, 36, 23, '#1e1030');
+      px(ctx, 9, 21, 30, 21, '#3b0764');
+      px(ctx, 12, 22, 24, 17, '#240a3d');
+      // 惨白肋骨胸甲
+      for (const ry of [23, 27, 31]) {
+        px(ctx, 15, ry, 18, 2, '#cbd5e1');
+        px(ctx, 22, ry, 4, 2, '#4c1d95');
+      }
+      px(ctx, 22, 21, 4, 14, '#e2e8f0');
+      px(ctx, 23, 25, 2, 3, '#84cc16'); // 幽毒魂核
+      // 右手白骨幽冥法杖
+      pxLine(ctx, 41, 10, 41, 43, '#cbd5e1', 2);
+      pxEllipse(ctx, 41, 10, 4, 4, '#22c55e');
+      px(ctx, 40, 9, 2, 2, '#ecfccb');
+      // 破败漂浮袍摆
+      px(ctx, 8, 41, 6, 5, '#581c87');
+      px(ctx, 19, 41, 10, 5, '#3b0764');
+      px(ctx, 34, 41, 6, 5, '#581c87');
+    });
+
+    // 22e) 青云商会·金库总管 (boss_siege_merchant — 鎏金翡翠重甲 + 聚宝金冠 + 玉柄金戟)
+    this.units.boss_siege_merchant = makeOutlinedSprite(48, 48, '#161006', (ctx) => {
+      // 聚宝鎏金翼冠 + 翡翠宝石
+      px(ctx, 11, 5, 26, 4, '#ca8a04');
+      px(ctx, 15, 2, 18, 6, '#facc15');
+      px(ctx, 22, 3, 4, 4, '#10b981');
+      px(ctx, 23, 4, 2, 2, '#a7f3d0');
+      // 威严阔面金须
+      px(ctx, 17, 9, 14, 9, '#f5d0b5');
+      px(ctx, 19, 12, 3, 2, '#0f172a');
+      px(ctx, 26, 12, 3, 2, '#0f172a');
+      px(ctx, 18, 16, 12, 3, '#475569');
+      // 朱红金边锦袍披风
+      px(ctx, 5, 18, 38, 23, '#991b1b');
+      px(ctx, 7, 19, 34, 20, '#047857'); // 翡翠玉锦底
+      // 鎏金宝甲 + 胸前巨型玉钱徽章
+      px(ctx, 12, 18, 24, 20, '#b45309');
+      px(ctx, 14, 19, 20, 17, '#eab308');
+      px(ctx, 15, 20, 18, 3, '#fef08a');
+      pxRing(ctx, 24, 27, 5.5, 5.5, 2.5, 2.5, '#10b981');
+      px(ctx, 23, 26, 2, 2, '#fef08a');
+      // 右手鎏金方天画戟
+      pxLine(ctx, 41, 6, 41, 43, '#b45309', 2);
+      px(ctx, 38, 5, 7, 7, '#facc15');
+      px(ctx, 40, 3, 3, 4, '#fef08a');
+      px(ctx, 39, 12, 5, 3, '#dc2626');
+      px(ctx, 14, 38, 8, 8, '#78350f');
+      px(ctx, 26, 38, 8, 8, '#78350f');
+    });
+  }
+
+  // =========================================================================
+  // 6. HD 16×16 精致道具/武器/工具像素图标 (用于传送带实体流动 & HUD 替换 Emoji!)
+  // =========================================================================
+  _buildItems() {
+    const mk = (outline, fn) => makeOutlinedSprite(16, 16, outline, fn);
+
+    // === 武器 (7把) ===
+    const makeSwordIcon = (edge, core, guard, hilt, aura = null) => mk('#0a0e16', (ctx) => {
+      if (aura) pxLine(ctx, 5, 11, 13, 3, aura, 3);
+      pxLine(ctx, 5, 10, 13, 2, edge, 2);
+      pxLine(ctx, 6, 9, 13, 2, core, 1);
+      pxLine(ctx, 3, 8, 8, 13, guard, 2); // 护手
+      pxLine(ctx, 2, 13, 5, 10, hilt, 2); // 剑柄
+      px(ctx, 1, 13, 2, 2, '#e9c46a');    // 剑首
+    });
+    this.items.wood_sword    = makeSwordIcon('#a16207', '#e9c46a', '#78350f', '#5c3c24');
+    this.items.steel_sword   = makeSwordIcon('#64748b', '#f8fafc', '#e9c46a', '#334155');
+    this.items.flame_blade   = makeSwordIcon('#ea580c', '#fef08a', '#dc2626', '#78350f', '#f97316');
+    this.items.flying_sword  = makeSwordIcon('#0d9488', '#ffffff', '#e9c46a', '#1e3a5f', '#38f9d7');
+    this.items.quantum_saber = makeSwordIcon('#9333ea', '#ffffff', '#38f9d7', '#1e1b4b', '#c084fc');
+
+    this.items.rune_pistol = mk('#0b0f18', (ctx) => {
+      px(ctx, 3, 5, 11, 3, '#64748b');
+      px(ctx, 4, 5, 9, 1, '#cbd5e1');
+      px(ctx, 6, 6, 3, 3, '#e9c46a'); // 符文弹巢
+      px(ctx, 3, 8, 4, 5, '#78350f');
+      px(ctx, 2, 11, 3, 2, '#92400e');
+      px(ctx, 11, 5, 2, 1, '#38f9d7');
+    });
+    this.items.spirit_rifle = mk('#090e18', (ctx) => {
+      px(ctx, 1, 6, 14, 3, '#334155');
+      px(ctx, 2, 6, 12, 1, '#94a3b8');
+      px(ctx, 5, 7, 7, 2, '#38f9d7'); // 灵能导轨
+      px(ctx, 7, 9, 3, 4, '#1e293b'); // 弹匣
+      px(ctx, 1, 8, 3, 4, '#475569'); // 枪托
+      px(ctx, 6, 4, 4, 2, '#e9c46a'); // 瞄具
+    });
+
+    // === 快捷栏工具 ===
+    this.items.tool_pick = mk('#14100b', (ctx) => {
+      pxLine(ctx, 3, 13, 11, 5, '#92400e', 2);
+      px(ctx, 5, 2, 7, 2, '#94a3b8');
+      px(ctx, 6, 2, 5, 1, '#f1f5f9');
+      px(ctx, 11, 3, 3, 6, '#64748b');
+      px(ctx, 12, 4, 1, 4, '#cbd5e1');
+      px(ctx, 12, 8, 2, 2, '#38f9d7');
+    });
+    this.items.tool_hoe = mk('#14100b', (ctx) => {
+      pxLine(ctx, 3, 13, 11, 5, '#92400e', 2);
+      px(ctx, 7, 2, 6, 3, '#cbd5e1');
+      px(ctx, 8, 2, 4, 1, '#ffffff');
+      px(ctx, 12, 4, 2, 4, '#94a3b8');
+    });
+    this.items.tool_fish = mk('#0c1522', (ctx) => {
+      pxLine(ctx, 2, 13, 11, 3, '#b45309', 2);
+      pxLine(ctx, 12, 4, 12, 11, '#bae6fd', 1);
+      px(ctx, 10, 11, 3, 2, '#ef4444');
+      px(ctx, 11, 12, 2, 2, '#ffffff');
+    });
+    this.items.tranq_dart = mk('#120a1f', (ctx) => {
+      pxLine(ctx, 3, 12, 12, 3, '#a855f7', 2);
+      px(ctx, 11, 2, 3, 3, '#e2e8f0');
+      px(ctx, 2, 11, 3, 3, '#f472b6');
+      px(ctx, 7, 7, 2, 2, '#38f9d7');
+    });
+    this.items.belt = mk('#0c1320', (ctx) => {
+      px(ctx, 2, 3, 12, 10, '#1e293b');
+      px(ctx, 2, 3, 12, 2, '#e9c46a');
+      px(ctx, 2, 11, 12, 2, '#ca8a04');
+      pxLine(ctx, 6, 6, 9, 8, '#38f9d7', 2);
+      pxLine(ctx, 6, 9, 9, 7, '#38f9d7', 2);
+    });
+    this.items.power = mk('#0b1624', (ctx) => {
+      pxLine(ctx, 9, 2, 5, 8, '#facc15', 2);
+      px(ctx, 5, 7, 6, 2, '#fef08a');
+      pxLine(ctx, 10, 8, 6, 13, '#38f9d7', 2);
+    });
+
+    // === 货币与核心基础材料 ===
+    // 灵石币（方孔金玉古钱）
+    this.items.credits = mk('#1a1206', (ctx) => {
+      pxEllipse(ctx, 8, 8, 6, 6, '#d97706');
+      pxEllipse(ctx, 8, 8, 5, 5, '#facc15');
+      px(ctx, 5, 4, 3, 2, '#fef9c3');
+      px(ctx, 6, 6, 4, 4, '#1a1206');
+      px(ctx, 7, 7, 2, 2, '#38f9d7');
+    });
+    // 悟道科研（蓝金玉简卷轴）
+    this.items.science = mk('#091326', (ctx) => {
+      px(ctx, 3, 2, 10, 12, '#1d4ed8');
+      px(ctx, 4, 3, 8, 10, '#38bdf8');
+      px(ctx, 3, 2, 10, 2, '#e9c46a');
+      px(ctx, 3, 12, 10, 2, '#e9c46a');
+      px(ctx, 5, 6, 6, 1, '#ffffff');
+      px(ctx, 5, 8, 5, 1, '#a5f3fc');
+      px(ctx, 5, 10, 4, 1, '#38f9d7');
+    });
+    this.items.wood = mk('#1a1008', (ctx) => {
+      px(ctx, 2, 5, 12, 6, '#78350f');
+      px(ctx, 3, 6, 10, 4, '#a16207');
+      px(ctx, 3, 6, 10, 1, '#ca8a04');
+      px(ctx, 11, 6, 3, 4, '#e9c46a');
+      px(ctx, 12, 7, 1, 2, '#78350f');
+    });
+    this.items.stone = mk('#0f172a', (ctx) => {
+      pxEllipse(ctx, 8, 9, 6, 4.5, '#64748b');
+      pxEllipse(ctx, 7, 8, 4.5, 3.5, '#94a3b8');
+      px(ctx, 5, 6, 4, 2, '#e2e8f0');
+    });
+    this.items.coal = mk('#05060a', (ctx) => {
+      pxEllipse(ctx, 8, 8, 5.5, 5, '#1f2937');
+      pxEllipse(ctx, 7, 7, 4, 3.5, '#374151');
+      px(ctx, 5, 5, 2, 2, '#9ca3af');
+    });
+    this.items.iron_ore = mk('#11141c', (ctx) => {
+      pxEllipse(ctx, 8, 8, 6, 5, '#64748b');
+      px(ctx, 4, 6, 3, 3, '#ea580c'); px(ctx, 9, 5, 3, 3, '#f97316');
+      px(ctx, 6, 9, 3, 2, '#fdba74');
+    });
+    this.items.iron = mk('#0f172a', (ctx) => {
+      px(ctx, 2, 6, 12, 5, '#94a3b8');
+      px(ctx, 3, 5, 10, 4, '#e2e8f0');
+      px(ctx, 4, 5, 8, 2, '#ffffff');
+    });
+    this.items.copper_ore = mk('#1c120b', (ctx) => {
+      pxEllipse(ctx, 8, 8, 6, 5, '#78716c');
+      px(ctx, 4, 6, 3, 3, '#f59e0b'); px(ctx, 9, 5, 3, 3, '#fb923c');
+      px(ctx, 7, 9, 3, 2, '#fef08a');
+    });
+    this.items.copper = mk('#1c1008', (ctx) => {
+      pxRing(ctx, 8, 8, 5.5, 5.5, 2.5, 2.5, '#ea580c');
+      pxRing(ctx, 8, 8, 4.5, 4.5, 3, 3, '#fb923c');
+      px(ctx, 5, 4, 3, 1, '#fef08a');
+    });
+    this.items.spirit_ore = mk('#081521', (ctx) => {
+      pxEllipse(ctx, 8, 10, 5.5, 3.5, '#334155');
+      px(ctx, 6, 3, 4, 8, '#06b6d4');
+      px(ctx, 7, 2, 2, 7, '#38f9d7');
+      px(ctx, 7, 3, 1, 3, '#ffffff');
+    });
+    this.items.spirit_stone = mk('#062024', (ctx) => {
+      pxEllipse(ctx, 8, 8, 5, 6, '#0d9488');
+      pxEllipse(ctx, 8, 7, 4, 4.5, '#38f9d7');
+      px(ctx, 6, 4, 3, 3, '#ffffff');
+    });
+    this.items.scrap = mk('#0f172a', (ctx) => {
+      pxRing(ctx, 8, 8, 5.5, 5.5, 2.2, 2.2, '#64748b');
+      px(ctx, 7, 2, 2, 12, '#94a3b8');
+      px(ctx, 2, 7, 12, 2, '#94a3b8');
+      px(ctx, 6, 6, 4, 4, '#334155');
+    });
+    this.items.chip = mk('#080d18', (ctx) => {
+      for (const p of [4, 7, 10]) {
+        px(ctx, p, 2, 2, 12, '#facc15');
+        px(ctx, 2, p, 12, 2, '#facc15');
+      }
+      px(ctx, 4, 4, 8, 8, '#1e3a8a');
+      px(ctx, 5, 5, 6, 6, '#2563eb');
+      px(ctx, 6, 6, 4, 4, '#38f9d7');
+    });
+    this.items.battery = mk('#081812', (ctx) => {
+      px(ctx, 6, 2, 4, 2, '#e9c46a');
+      px(ctx, 4, 4, 8, 10, '#15803d');
+      px(ctx, 5, 5, 6, 8, '#22c55e');
+      px(ctx, 6, 6, 4, 6, '#38f9d7');
+      px(ctx, 7, 7, 2, 3, '#ffffff');
+    });
+    this.items.ammo = mk('#1a1208', (ctx) => {
+      for (const ax of [4, 9]) {
+        px(ctx, ax, 3, 3, 3, '#f97316');
+        px(ctx, ax, 6, 3, 7, '#eab308');
+        px(ctx, ax, 6, 1, 7, '#fef08a');
+      }
+    });
+    this.items.mech_core = mk('#120824', (ctx) => {
+      pxRing(ctx, 8, 8, 6, 6, 3.5, 3.5, '#e9c46a');
+      pxEllipse(ctx, 8, 8, 4, 4, '#7c3aed');
+      pxEllipse(ctx, 8, 8, 2.5, 2.5, '#38f9d7');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+
+    // === 种子袋 (5种) ===
+    const makeSeedIcon = (col) => mk('#1a140c', (ctx) => {
+      px(ctx, 4, 4, 8, 10, '#b48a5a');
+      px(ctx, 5, 5, 6, 8, '#d4b483');
+      px(ctx, 5, 3, 6, 2, '#926c40');
+      pxEllipse(ctx, 8, 9, 2.5, 2.5, col);
+      px(ctx, 7, 8, 1, 1, '#ffffff');
+    });
+    this.items.seed_rice         = makeSeedIcon('#facc15');
+    this.items.seed_lingzhi      = makeSeedIcon('#ef4444');
+    this.items.seed_cyberwheat   = makeSeedIcon('#38f9d7');
+    this.items.seed_icelotus     = makeSeedIcon('#60a5fa');
+    this.items.seed_bloodginseng = makeSeedIcon('#ff4d6d');
+
+    // === 农作物收获物 (5种) ===
+    this.items.rice = mk('#1a1808', (ctx) => {
+      pxLine(ctx, 4, 13, 11, 4, '#4ade80', 2);
+      pxEllipse(ctx, 10, 5, 3.5, 3, '#facc15');
+      pxEllipse(ctx, 7, 8, 3, 2.5, '#eab308');
+      px(ctx, 10, 4, 2, 1, '#fef9c3');
+    });
+    this.items.lingzhi = mk('#24090c', (ctx) => {
+      px(ctx, 7, 9, 2, 5, '#7f1d1d');
+      pxEllipse(ctx, 8, 7, 6, 3.5, '#dc2626');
+      px(ctx, 4, 5, 8, 2, '#facc15');
+      px(ctx, 6, 5, 4, 1, '#ffffff');
+    });
+    this.items.cyberwheat = mk('#071d22', (ctx) => {
+      pxLine(ctx, 4, 13, 11, 4, '#0d9488', 2);
+      pxEllipse(ctx, 10, 5, 3.5, 3, '#38f9d7');
+      px(ctx, 9, 4, 2, 2, '#ffffff');
+    });
+    this.items.icelotus = mk('#09182b', (ctx) => {
+      pxEllipse(ctx, 8, 11, 6, 2.5, '#0ea5e9');
+      pxEllipse(ctx, 8, 8, 5, 4, '#bae6fd');
+      px(ctx, 6, 5, 4, 3, '#ffffff');
+      px(ctx, 7, 8, 2, 2, '#facc15');
+    });
+    this.items.bloodginseng = mk('#240712', (ctx) => {
+      px(ctx, 6, 9, 4, 5, '#be123c');
+      px(ctx, 4, 7, 8, 3, '#22c55e');
+      pxEllipse(ctx, 8, 5, 3.5, 2.5, '#ff4d6d');
+    });
+
+    // === 食物、医疗、丹药与新扩展消耗品 ===
+    this.items.spirit_meal = mk('#1a120a', (ctx) => {
+      pxEllipse(ctx, 8, 10, 6, 3.5, '#1e3a5f');
+      px(ctx, 3, 8, 10, 2, '#e9c46a');
+      pxEllipse(ctx, 8, 7, 5, 2.5, '#fef3c7');
+      px(ctx, 6, 6, 4, 2, '#4ade80');
+      px(ctx, 6, 3, 1, 2, '#e0f2fe'); px(ctx, 9, 2, 1, 3, '#e0f2fe');
+    });
+    this.items.ration = mk('#141418', (ctx) => {
+      px(ctx, 4, 3, 8, 10, '#94a3b8');
+      px(ctx, 4, 5, 8, 6, '#ea580c');
+      px(ctx, 6, 7, 4, 2, '#fde047');
+    });
+    this.items.meat = mk('#240a0a', (ctx) => {
+      pxEllipse(ctx, 8, 8, 6, 4.5, '#b91c1c');
+      pxEllipse(ctx, 7, 7, 4.5, 3, '#ef4444');
+      px(ctx, 10, 8, 3, 3, '#fef3c7');
+    });
+    this.items.fish = mk('#0a1a2b', (ctx) => {
+      pxEllipse(ctx, 9, 8, 5, 3.5, '#38bdf8');
+      px(ctx, 2, 6, 3, 4, '#0284c7');
+      px(ctx, 11, 7, 2, 2, '#0f172a');
+      px(ctx, 6, 7, 3, 2, '#e0f2fe');
+    });
+    this.items.bandage = mk('#121824', (ctx) => {
+      px(ctx, 3, 4, 10, 8, '#f1f5f9');
+      px(ctx, 7, 5, 2, 6, '#ef4444');
+      px(ctx, 5, 7, 6, 2, '#ef4444');
+    });
+    this.items.antibiotic = mk('#0a1a24', (ctx) => {
+      px(ctx, 3, 5, 5, 6, '#38bdf8');
+      px(ctx, 8, 5, 5, 6, '#f8fafc');
+      px(ctx, 4, 6, 3, 2, '#bae6fd');
+    });
+    this.items.pill_qi = mk('#180a26', (ctx) => {
+      pxEllipse(ctx, 8, 8, 5, 5, '#9333ea');
+      pxEllipse(ctx, 7, 7, 3.5, 3.5, '#c084fc');
+      px(ctx, 6, 5, 2, 2, '#ffffff');
+    });
+    this.items.pill_foundation = mk('#241806', (ctx) => {
+      pxEllipse(ctx, 8, 8, 5.5, 5.5, '#d97706');
+      pxEllipse(ctx, 7, 7, 4, 4, '#facc15');
+      px(ctx, 6, 5, 2, 2, '#ffffff');
+    });
+    this.items.pill_sanity = mk('#0a1f16', (ctx) => {
+      px(ctx, 4, 6, 8, 7, '#15803d');
+      px(ctx, 5, 6, 6, 2, '#86efac');
+      px(ctx, 7, 3, 1, 2, '#e0f2fe');
+      px(ctx, 9, 2, 1, 3, '#e0f2fe');
+    });
+    this.items.boss_talisman = mk('#240808', (ctx) => {
+      px(ctx, 4, 2, 8, 12, '#dc2626');
+      px(ctx, 5, 3, 6, 10, '#facc15');
+      px(ctx, 6, 5, 4, 2, '#dc2626');
+      px(ctx, 7, 7, 2, 5, '#dc2626');
+    });
+    this.items.cyber_noodles = mk('#121224', (ctx) => {
+      px(ctx, 4, 6, 8, 8, '#1e293b');
+      px(ctx, 4, 6, 8, 2, '#38f9d7');
+      px(ctx, 5, 4, 6, 2, '#facc15');
+      pxLine(ctx, 9, 2, 13, 5, '#e9c46a', 1);
+    });
+    this.items.spirit_wine = mk('#240c10', (ctx) => {
+      pxEllipse(ctx, 8, 11, 4.5, 3.5, '#b45309');
+      pxEllipse(ctx, 8, 6, 3, 2.5, '#d97706');
+      px(ctx, 7, 3, 2, 2, '#ef4444');
+      px(ctx, 6, 10, 4, 2, '#facc15');
+    });
+    this.items.iced_americano_qi = mk('#0e1520', (ctx) => {
+      px(ctx, 4, 5, 8, 9, '#78350f');
+      px(ctx, 4, 5, 8, 2, '#bae6fd');
+      px(ctx, 9, 2, 2, 5, '#38f9d7');
+    });
+    this.items.mech_repair_kit = mk('#0b1626', (ctx) => {
+      px(ctx, 2, 5, 12, 9, '#1d4ed8');
+      px(ctx, 5, 3, 6, 2, '#e9c46a');
+      px(ctx, 6, 8, 4, 3, '#38f9d7');
+    });
+    this.items.pill_nine_turn = mk('#241806', (ctx) => {
+      pxRing(ctx, 8, 8, 6, 6, 4, 4, '#38f9d7');
+      pxEllipse(ctx, 8, 8, 4, 4, '#facc15');
+      px(ctx, 7, 6, 2, 2, '#ffffff');
+    });
+
+    // === 护甲与法宝 16×16 HD 像素图标（供背包仓库装备槽展示！）===
+    const makeArmorIcon = (main, hi, trim, core = null) => mk('#0c1018', (ctx) => {
+      px(ctx, 3, 3, 10, 10, main);
+      px(ctx, 1, 4, 3, 5, main);
+      px(ctx, 12, 4, 3, 5, main);
+      px(ctx, 4, 4, 8, 8, hi);
+      px(ctx, 6, 3, 4, 2, '#0c1018'); // 领口
+      px(ctx, 6, 5, 4, 8, trim);
+      px(ctx, 3, 10, 10, 2, trim);
+      if (core) px(ctx, 7, 6, 2, 2, core);
+    });
+    this.items.cloth_robe     = makeArmorIcon('#1f5e56', '#2a7f74', '#e9c46a');
+    this.items.tac_robe       = makeArmorIcon('#334155', '#475569', '#e9c46a', '#38bdf8');
+    this.items.xuan_armor     = makeArmorIcon('#475569', '#94a3b8', '#e9c46a', '#f97316');
+    this.items.cyber_immortal = makeArmorIcon('#1e3a8a', '#38bdf8', '#e9c46a', '#38f9d7');
+
+    this.items.jade_pendant = mk('#071d18', (ctx) => {
+      px(ctx, 7, 2, 2, 2, '#ef4444');
+      pxRing(ctx, 8, 8, 5, 5, 2, 2, '#14b8a6');
+      pxRing(ctx, 8, 8, 4, 4, 2.2, 2.2, '#38f9d7');
+      px(ctx, 6, 5, 2, 1, '#ffffff');
+      px(ctx, 7, 13, 2, 2, '#ef4444');
+    });
+    this.items.wind_wheels = mk('#1c0d06', (ctx) => {
+      pxRing(ctx, 8, 8, 5.5, 5.5, 3, 3, '#ea580c');
+      pxRing(ctx, 8, 8, 4.5, 4.5, 3, 3, '#facc15');
+      px(ctx, 7, 3, 2, 10, '#fef08a');
+      px(ctx, 3, 7, 10, 2, '#fef08a');
+      px(ctx, 7, 7, 2, 2, '#38f9d7');
+    });
+    this.items.gas_mask = mk('#0d1218', (ctx) => {
+      pxEllipse(ctx, 8, 7, 5, 5, '#475569');
+      px(ctx, 4, 5, 3, 3, '#38bdf8');
+      px(ctx, 9, 5, 3, 3, '#38bdf8');
+      px(ctx, 6, 9, 4, 4, '#334155');
+      px(ctx, 7, 10, 2, 2, '#38f9d7');
+    });
+    this.items.drone_shield = mk('#091322', (ctx) => {
+      pxEllipse(ctx, 8, 8, 6, 4.5, '#e9c46a');
+      pxEllipse(ctx, 8, 8, 4.5, 3, '#1e3a8a');
+      pxEllipse(ctx, 8, 8, 2.5, 2, '#38f9d7');
+      px(ctx, 7, 7, 2, 1, '#ffffff');
+    });
+
+    // === 军工量产兵装 16×16 HD 像素图标 (制式玄铁军备 & 破城火炮套件) ===
+    this.items.war_gear = mk('#100c14', (ctx) => {
+      // 斜插玄铁剑刃
+      pxLine(ctx, 12, 2, 4, 12, '#cbd5e1', 2);
+      pxLine(ctx, 12, 2, 5, 11, '#ffffff', 1);
+      // 居中玄铁包金战盾
+      px(ctx, 4, 4, 8, 8, '#334155');
+      px(ctx, 5, 5, 6, 6, '#64748b');
+      px(ctx, 4, 4, 8, 2, '#e9c46a');
+      px(ctx, 6, 7, 4, 4, '#b91c1c');
+      px(ctx, 7, 8, 2, 2, '#fde047');
+    });
+    this.items.siege_kit = mk('#180e08', (ctx) => {
+      // 重型破城黑火药铁球弹 + 铜箍 + 点燃引信
+      pxEllipse(ctx, 7, 9, 5, 5, '#1e293b');
+      pxEllipse(ctx, 6, 8, 3.5, 3.5, '#475569');
+      px(ctx, 4, 8, 7, 2, '#e9c46a');
+      px(ctx, 5, 6, 2, 2, '#94a3b8');
+      pxLine(ctx, 10, 5, 13, 2, '#d4a373', 2);
+      px(ctx, 12, 1, 3, 3, '#f97316');
+      px(ctx, 13, 1, 2, 2, '#fef08a');
+    });
+
+    // === 6 种可复用修仙术法卷轴 16×16 HD 像素图标 (绫罗金轴 + 元素灵印) ===
+    const makeScrollIcon = (silk, silkHi, seal, glint) => mk('#16100a', (ctx) => {
+      // 上下鎏金玉卷轴杆
+      px(ctx, 2, 2, 12, 2, '#b45309'); px(ctx, 3, 2, 10, 1, '#fef08a');
+      px(ctx, 2, 12, 12, 2, '#b45309'); px(ctx, 3, 12, 10, 1, '#e9c46a');
+      px(ctx, 1, 2, 2, 2, '#38f9d7'); px(ctx, 13, 2, 2, 2, '#38f9d7');
+      px(ctx, 1, 12, 2, 2, '#38f9d7'); px(ctx, 13, 12, 2, 2, '#38f9d7');
+      // 展开丝绸卷面
+      px(ctx, 3, 4, 10, 8, silk);
+      px(ctx, 4, 4, 8, 7, silkHi);
+      // 中央发光元素灵印
+      px(ctx, 6, 5, 4, 6, seal);
+      px(ctx, 5, 6, 6, 4, seal);
+      px(ctx, 7, 6, 2, 3, glint);
+    });
+    this.items.scroll_fireball    = makeScrollIcon('#9a3412', '#f97316', '#facc15', '#ffffff');
+    this.items.scroll_sword_rain  = makeScrollIcon('#0f766e', '#2dd4bf', '#e0f2fe', '#ffffff');
+    this.items.scroll_heal_array  = makeScrollIcon('#166534', '#4ade80', '#fef08a', '#ffffff');
+    this.items.scroll_lightning   = makeScrollIcon('#1e3a8a', '#3b82f6', '#fde047', '#ffffff');
+    this.items.scroll_meteor      = makeScrollIcon('#7f1d1d', '#dc2626', '#fb923c', '#fef08a');
+    this.items.scroll_star_domain = makeScrollIcon('#4c1d95', '#a855f7', '#38f9d7', '#ffffff');
+
+    // === 3 种重型科技/军工武器 16×16 HD 像素图标 ===
+    // 1) 天工单兵破城炮
+    this.items.heavy_cannon = mk('#0c0f16', (ctx) => {
+      px(ctx, 2, 5, 12, 6, '#334155');
+      px(ctx, 3, 6, 10, 4, '#64748b');
+      px(ctx, 3, 6, 10, 1, '#cbd5e1');
+      px(ctx, 4, 5, 2, 6, '#e9c46a');
+      px(ctx, 10, 5, 2, 6, '#e9c46a');
+      px(ctx, 13, 5, 2, 6, '#f97316'); // 炮口炽光
+      px(ctx, 14, 6, 1, 4, '#fef08a');
+      px(ctx, 4, 11, 4, 3, '#78350f'); // 握把支架
+    });
+    // 2) 电磁轨道贯穿炮
+    this.items.railgun = mk('#070d1a', (ctx) => {
+      px(ctx, 1, 4, 14, 3, '#1e3a8a');
+      px(ctx, 1, 9, 14, 3, '#1e3a8a');
+      px(ctx, 2, 5, 13, 1, '#93c5fd');
+      px(ctx, 2, 7, 13, 2, '#38f9d7'); // 中央高亮电磁加速轨
+      px(ctx, 5, 7, 8, 1, '#ffffff');
+      px(ctx, 1, 6, 4, 5, '#334155');
+      px(ctx, 3, 11, 3, 3, '#475569');
+    });
+    // 3) 天基轨道离子信标
+    this.items.orbital_beacon = mk('#081020', (ctx) => {
+      px(ctx, 7, 1, 2, 7, '#38f9d7'); // 冲天激光束
+      px(ctx, 7, 1, 1, 6, '#ffffff');
+      pxEllipse(ctx, 8, 9, 5, 3, '#e9c46a');
+      pxEllipse(ctx, 8, 8, 3.5, 2, '#1d4ed8');
+      px(ctx, 7, 7, 2, 2, '#38f9d7');
+      px(ctx, 5, 11, 6, 3, '#334155');
+      px(ctx, 4, 13, 8, 2, '#64748b');
+    });
+
+    // === v2.0 扩展种子、高阶仙植、星辰材料与极品丹茶 (16×16 HD 像素图标) ===
+    this.items.seed_peach          = makeSeedIcon('#fb7185');
+    this.items.seed_starflower     = makeSeedIcon('#60a5fa');
+    this.items.seed_quantumshroom  = makeSeedIcon('#c084fc');
+    this.items.seed_peach_fruit    = this.items.seed_peach;
+    this.items.seed_star_flower    = this.items.seed_starflower;
+    this.items.seed_quantum_shroom = this.items.seed_quantumshroom;
+
+    this.items.peach_fruit = mk('#240a10', (ctx) => {
+      px(ctx, 6, 2, 5, 2, '#22c55e');
+      pxEllipse(ctx, 8, 9, 5.5, 5, '#f43f5e');
+      pxEllipse(ctx, 7, 8, 4, 3.5, '#fb7185');
+      pxEllipse(ctx, 6, 6, 2.5, 2, '#fde047');
+      px(ctx, 5, 5, 1, 1, '#ffffff');
+    });
+    this.items.star_flower = mk('#081228', (ctx) => {
+      px(ctx, 7, 2, 2, 12, '#38bdf8');
+      px(ctx, 2, 7, 12, 2, '#38bdf8');
+      px(ctx, 4, 4, 8, 8, '#6366f1');
+      px(ctx, 6, 6, 4, 4, '#facc15');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.items.quantum_shroom = mk('#140826', (ctx) => {
+      px(ctx, 6, 9, 4, 5, '#e0e7ff');
+      pxEllipse(ctx, 8, 7, 6, 4, '#7c3aed');
+      pxEllipse(ctx, 8, 6, 4.5, 2.5, '#c084fc');
+      px(ctx, 5, 5, 2, 2, '#38f9d7');
+      px(ctx, 10, 5, 2, 2, '#ffffff');
+    });
+    this.items.alloy_plate = mk('#0a1020', (ctx) => {
+      px(ctx, 2, 3, 12, 10, '#334155');
+      px(ctx, 3, 4, 10, 8, '#64748b');
+      px(ctx, 3, 4, 10, 2, '#cbd5e1');
+      px(ctx, 5, 6, 6, 4, '#1e3a8a');
+      px(ctx, 6, 7, 4, 2, '#38f9d7');
+      px(ctx, 3, 4, 2, 2, '#facc15');
+      px(ctx, 11, 10, 2, 2, '#facc15');
+    });
+    this.items.dragon_scale = mk('#071824', (ctx) => {
+      pxEllipse(ctx, 8, 8, 5.5, 6, '#0284c7');
+      pxEllipse(ctx, 8, 7, 4, 4.5, '#38bdf8');
+      px(ctx, 6, 4, 4, 3, '#a5f3fc');
+      px(ctx, 7, 5, 2, 2, '#ffffff');
+      px(ctx, 6, 11, 4, 2, '#e9c46a');
+    });
+    this.items.peach_elixir = mk('#240914', (ctx) => {
+      px(ctx, 6, 2, 4, 2, '#e9c46a');
+      px(ctx, 7, 4, 2, 2, '#fde047');
+      pxEllipse(ctx, 8, 10, 5, 4.5, '#db2777');
+      pxEllipse(ctx, 8, 9, 3.5, 3, '#fb7185');
+      px(ctx, 6, 7, 2, 2, '#fef08a');
+    });
+    this.items.star_tea = mk('#0a1526', (ctx) => {
+      pxEllipse(ctx, 8, 11, 5.5, 3, '#1e3a8a');
+      px(ctx, 3, 7, 10, 4, '#2563eb');
+      px(ctx, 4, 7, 8, 2, '#38f9d7');
+      px(ctx, 6, 3, 1, 3, '#fef08a');
+      px(ctx, 9, 2, 1, 4, '#bae6fd');
+      px(ctx, 7, 8, 2, 1, '#ffffff');
+    });
+    this.items.void_crystal = mk('#120624', (ctx) => {
+      px(ctx, 6, 2, 4, 12, '#7c3aed');
+      px(ctx, 4, 5, 8, 6, '#9333ea');
+      px(ctx, 6, 4, 4, 7, '#c084fc');
+      px(ctx, 7, 3, 2, 4, '#38f9d7');
+      px(ctx, 7, 4, 1, 2, '#ffffff');
+    });
+    this.items.shield_core = mk('#081424', (ctx) => {
+      pxRing(ctx, 8, 8, 6, 6, 4, 4, '#38bdf8');
+      pxRing(ctx, 8, 8, 4.5, 4.5, 3, 3, '#e9c46a');
+      pxEllipse(ctx, 8, 8, 3, 3, '#38f9d7');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    // 灵肉干（琥珀酱香绑绳肉脯）
+    this.items.spirit_jerky = mk('#240d08', (ctx) => {
+      px(ctx, 3, 4, 10, 8, '#991b1b');
+      px(ctx, 4, 5, 8, 6, '#dc2626');
+      px(ctx, 5, 6, 6, 2, '#fb923c');
+      px(ctx, 7, 3, 2, 10, '#e9c46a'); // 扎绳
+      px(ctx, 5, 5, 2, 1, '#fef08a');
+    });
+    // 星辰灵糕（宫廷蓝金星纹仙糕）
+    this.items.star_cake = mk('#0c1226', (ctx) => {
+      px(ctx, 3, 4, 10, 9, '#1e3a8a');
+      px(ctx, 4, 5, 8, 7, '#3b82f6');
+      px(ctx, 3, 4, 10, 2, '#e9c46a');
+      px(ctx, 7, 6, 2, 5, '#fef08a');
+      px(ctx, 5, 8, 6, 1, '#fef08a');
+      px(ctx, 7, 8, 2, 1, '#ffffff');
+    });
+    // 量子灵菇煲（紫青灵菌温补陶煲）
+    this.items.quantum_stew = mk('#140a24', (ctx) => {
+      pxEllipse(ctx, 8, 10, 6, 4, '#334155');
+      px(ctx, 3, 8, 10, 3, '#475569');
+      pxEllipse(ctx, 8, 8, 5, 2.5, '#7c3aed');
+      px(ctx, 5, 7, 3, 2, '#38f9d7');
+      px(ctx, 9, 6, 3, 2, '#f0abfc');
+      px(ctx, 6, 3, 1, 2, '#a5f3fc');
+      px(ctx, 10, 2, 1, 3, '#ddd6fe');
+    });
+    // 玄晶龙魄丹（寒晶鎏金龙魂仙丹）
+    this.items.dragon_pill = mk('#061524', (ctx) => {
+      pxRing(ctx, 8, 8, 6, 6, 4.2, 4.2, '#e9c46a');
+      pxEllipse(ctx, 8, 8, 4.5, 4.5, '#0284c7');
+      pxEllipse(ctx, 7, 7, 3, 3, '#38f9d7');
+      px(ctx, 6, 5, 2, 2, '#ffffff');
+    });
+    // 虚空凝神液（星穹紫晶药剂瓶）
+    this.items.void_tonic = mk('#120724', (ctx) => {
+      px(ctx, 6, 2, 4, 2, '#e9c46a');
+      px(ctx, 7, 4, 2, 2, '#cbd5e1');
+      pxEllipse(ctx, 8, 10, 5, 4.5, '#581c87');
+      pxEllipse(ctx, 8, 10, 3.8, 3.2, '#a855f7');
+      px(ctx, 6, 8, 4, 1, '#38f9d7');
+      px(ctx, 6, 9, 2, 2, '#ffffff');
+    });
+    // 清心翠玉香（青玉盘香 + 袅袅青烟）
+    this.items.jade_incense = mk('#081a18', (ctx) => {
+      pxEllipse(ctx, 8, 11, 5.5, 3, '#b45309');
+      px(ctx, 4, 10, 8, 2, '#e9c46a');
+      px(ctx, 6, 6, 1, 5, '#14b8a6');
+      px(ctx, 9, 5, 1, 6, '#38f9d7');
+      px(ctx, 6, 3, 2, 2, '#ccfbf1');
+      px(ctx, 9, 2, 2, 2, '#ffffff');
+    });
+  }
+}
