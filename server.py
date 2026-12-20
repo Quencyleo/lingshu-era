@@ -665,9 +665,15 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                         return
                     codex_bin = shutil.which("codex") or shutil.which("codex.cmd")
                     if not codex_bin:
+                        local_app = os.environ.get("LOCALAPPDATA", "")
+                        if local_app:
+                            matches = sorted(Path(local_app, "OpenAI", "Codex", "bin").glob("*/codex.exe"), reverse=True)
+                            if matches:
+                                codex_bin = str(matches[0])
+                    if not codex_bin:
                         self._send_json(502, {
                             "ok": False,
-                            "error": "未检测到官方 codex CLI：请先双击运行项目目录中的 setup_chatgpt_codex.ps1 安装并用 ChatGPT Pro 登录！"
+                            "error": "未检测到官方 codex CLI：请先安装 OpenAI Codex 或运行 setup_chatgpt_codex.ps1 并用 ChatGPT Pro 登录！"
                         })
                         return
                     prompt_parts = []
@@ -677,11 +683,11 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                         if txt:
                             prompt_parts.append(f"[{role}] {txt}")
                     full_prompt = "\n".join(prompt_parts)
-                    cmd = [codex_bin, "exec", "--skip-git-repo-check"]
+                    cmd = [codex_bin, "exec", "--skip-git-repo-check", "--sandbox", "read-only"]
                     if model and model.lower() not in ("auto", "default"):
                         cmd += ["-m", model]
                     cmd.append(full_prompt)
-                    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45)
+                    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45)
                     out = (proc.stdout or "").strip()
                     if proc.returncode != 0 and not out:
                         err_msg = (proc.stderr or f"codex 退出码 {proc.returncode}").strip()[:240]

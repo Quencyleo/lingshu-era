@@ -2207,11 +2207,14 @@ class LingShuGame {
     this._saving = true;
     try {
       const payload = this.buildSavePayload();
+      let savedLocal = false;
+      let savedCloud = false;
       try {
         localStorage.setItem(`lingshu_save_${slot}`, JSON.stringify(payload));
+        savedLocal = true;
       } catch (_) {}
       try {
-        await fetch('/api/save', {
+        const res = await fetch('/api/save', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -2219,31 +2222,72 @@ class LingShuGame {
           },
           body: JSON.stringify({ slot, data: payload }),
         });
+        if (res.ok) savedCloud = true;
       } catch (_) {}
+      if (!savedLocal && !savedCloud) {
+        this.toast('⚠️ 存档写入失败（本地与云端均未成功），请尽快在设置页导出存档 JSON！', 'warn');
+        return;
+      }
       if (!opts.auto) this.audio.play('click');
-      this.toast(opts.auto ? `💾 自动存档完成（第 ${this.day} 日）` : '💾 宗门进度已保存！', 'good');
+      const suffix = (!savedCloud && savedLocal) ? '（仅本机缓存，联网后自动同步）' : '';
+      this.toast(opts.auto ? `💾 自动存档完成（第 ${this.day} 日）${suffix}` : `💾 宗门进度已保存！${suffix}`, 'good');
     } finally {
       this._saving = false;
     }
   }
 
   async loadGame(slot = 'autosave') {
-    let data = null;
+    const isValid = (d) => !!(d && d.player && d.worlds?.surface);
+    const getTs = (d) => {
+      const t = Date.parse(d?.meta?.savedAt || '');
+      return Number.isFinite(t) ? t : 0;
+    };
+    let cloudData = null;
+    let localData = null;
     try {
       const res = await fetch(`/api/load/${slot}`, {
         headers: { 'X-Player-Id': this.getPlayerId() },
       });
-      if (res.ok) data = await res.json();
+      if (res.ok) {
+        const parsed = await res.json();
+        if (isValid(parsed)) cloudData = parsed;
+      }
     } catch (_) {}
-    if (!data) {
-      try {
-        const raw = localStorage.getItem(`lingshu_save_${slot}`);
-        if (raw) data = JSON.parse(raw);
-      } catch (_) {}
+    try {
+      const raw = localStorage.getItem(`lingshu_save_${slot}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (isValid(parsed)) localData = parsed;
+      }
+    } catch (_) {}
+
+    let data = null;
+    let localNewer = false;
+    if (cloudData && localData) {
+      if (getTs(localData) > getTs(cloudData)) {
+        data = localData;
+        localNewer = true;
+      } else {
+        data = cloudData;
+      }
+    } else {
+      data = localData || cloudData;
+      localNewer = !!localData && !cloudData;
     }
-    if (!data || !data.player || !data.worlds?.surface) {
+
+    if (!data) {
       this.toast('未找到有效存档文件！', 'warn');
       return;
+    }
+    if (localNewer) {
+      // 断线期间本地产生的新进度优先载入，并静默补传回云端
+      try {
+        fetch('/api/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Player-Id': this.getPlayerId() },
+          body: JSON.stringify({ slot, data }),
+        }).catch(() => {});
+      } catch (_) {}
     }
     this._applySaveData(data, '读取存档');
   }
