@@ -92,6 +92,37 @@ EXTRA_MIME_TYPES = {
     ".wav": "audio/wav",
 }
 
+def _unlink_with_retry(target: Path, retries: int = 5, delay: float = 0.03) -> bool:
+    """Windows 友好删档：应对杀软/系统索引瞬时占用触发的 WinError 32 (PermissionError)，不存在时返回 False"""
+    for attempt in range(retries):
+        try:
+            target.unlink()
+            return True
+        except FileNotFoundError:
+            return False
+        except PermissionError:
+            if attempt + 1 >= retries:
+                raise
+            time.sleep(delay)
+    return False
+
+
+def _replace_with_retry(src: Path, dst: Path, retries: int = 5, delay: float = 0.03) -> None:
+    """Windows 友好原子替换：应对瞬时文件占用触发的 WinError 32/5，失败时清理临时文件"""
+    for attempt in range(retries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt + 1 >= retries:
+                try:
+                    src.unlink()
+                except OSError:
+                    pass
+                raise
+            time.sleep(delay)
+
+
 _SAVE_LOCK = threading.Lock()
 _FEEDBACK_LOCK = threading.Lock()
 _RATE_LOCK = threading.Lock()
@@ -1816,12 +1847,9 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                 if save_dir.exists():
                     for fname in (f"{slot}.json", f"{slot}.json.bak", f"{slot}.conflict.json"):
                         target = save_dir / fname
-                        try:
-                            if target.exists() and target.is_file():
-                                target.unlink()
+                        if target.exists() and target.is_file():
+                            if _unlink_with_retry(target):
                                 removed.append(fname)
-                        except FileNotFoundError:
-                            pass
             self._send_json(200, {
                 "ok": True,
                 "slot": slot,
@@ -1862,16 +1890,26 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/saves":
             save_dir, _ = self._resolve_player_save_dir(create=False)
-            if save_dir is None or not save_dir.exists():
+            if save_dir is None:
                 self._send_json(200, {"slots": []})
                 return
+            raw_entries = []
+            with _SAVE_LOCK:
+                if save_dir.exists():
+                    for f in sorted(save_dir.glob("*.json")):
+                        if f.name.endswith(".conflict.json"):
+                            continue
+                        try:
+                            if not f.is_file():
+                                continue
+                            raw_entries.append((f.stem, f.read_text(encoding="utf-8")))
+                        except Exception:
+                            pass
             slots = []
-            for f in sorted(save_dir.glob("*.json")):
-                if not f.is_file() or f.name.endswith(".conflict.json"):
-                    continue
+            for stem, raw_text in raw_entries:
                 try:
-                    meta = json.loads(f.read_text(encoding="utf-8")).get("meta", {})
-                    slots.append({"slot": f.stem, "meta": meta})
+                    meta = json.loads(raw_text).get("meta", {})
+                    slots.append({"slot": stem, "meta": meta})
                 except Exception:
                     pass
             self._send_json(200, {"slots": slots})
@@ -1888,11 +1926,21 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Invalid save slot"})
                 return
             save_path = save_dir / f"{slot}.json"
-            if not save_path.exists() or not save_path.is_file():
+            raw_text = None
+            try:
+                with _SAVE_LOCK:
+                    if save_path.exists() and save_path.is_file():
+                        raw_text = save_path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                raw_text = None
+            except Exception as exc:
+                self._send_json(500, {"error": str(exc)})
+                return
+            if raw_text is None:
                 self._send_json(404, {"error": "Save slot not found"})
                 return
             try:
-                data = json.loads(save_path.read_text(encoding="utf-8"))
+                data = json.loads(raw_text)
                 self._send_json(200, data)
             except Exception as exc:
                 self._send_json(500, {"error": str(exc)})
@@ -2056,7 +2104,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                                                     conflict_name = f"{slot}.conflict.json"
                                                     conflict_tmp = save_dir / f".{slot}.conflict.{os.getpid()}.{threading.get_ident()}.tmp"
                                                     conflict_tmp.write_text(conflict_text, encoding="utf-8")
-                                                    os.replace(conflict_tmp, save_dir / conflict_name)
+                                                    _replace_with_retry(conflict_tmp, save_dir / conflict_name)
                                                     resp_payload["conflictSaved"] = True
                                                     resp_payload["conflictFile"] = conflict_name
                                             except Exception:
@@ -2087,7 +2135,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                         else:
                             tmp_path = save_dir / f".{slot}.{os.getpid()}.{threading.get_ident()}.tmp"
                             tmp_path.write_text(payload_text, encoding="utf-8")
-                            os.replace(tmp_path, save_path)
+                            _replace_with_retry(tmp_path, save_path)
                             resp_code = 200
                             resp_payload = {
                                 "ok": True,
