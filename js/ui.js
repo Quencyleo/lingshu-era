@@ -5056,6 +5056,7 @@ export class UIManager {
     // 高空 3D 星球左上角经纬/地貌浮卡 + 右下角缩放/本宗/返回地面快捷钮
     const globeInfoCard = document.createElement('div');
     globeInfoCard.className = 'globe-info-card hidden';
+    globeInfoCard.style.top = '44px';
     canvasWrap.appendChild(globeInfoCard);
 
     const globeControls = document.createElement('div');
@@ -5179,22 +5180,42 @@ export class UIManager {
       }
       const lonTxt = `${Math.abs(hit.lon ?? 0).toFixed(1)}°${(hit.lon ?? 0) >= 0 ? 'E' : 'W'}`;
       const latTxt = `${Math.abs(hit.lat ?? 0).toFixed(1)}°${(hit.lat ?? 0) >= 0 ? 'N' : 'S'}`;
+      const biomeName = hit.biome?.biomeName || hit.biome?.name || hit.biomeName || '';
+      const tempVal = Number.isFinite(hit.tempC) ? hit.tempC : (Number.isFinite(hit.biome?.tempC) ? hit.biome.tempC : null);
+      const distTxt = hit.distanceLi ? ` · 距本宗 ${Math.round(hit.distanceLi)} 里` : (hit.distanceKm ? ` · 距本宗 ${Math.round(hit.distanceKm)} km` : '');
       if (hit.kind === 'marker') {
-        const relTxt = hit.markerKind === 'capital'
-          ? '本宗圣地 · 点击返回地面方格'
-          : (hit.node ? `势力关系 ${hit.node.relation ?? 0} · 守军 ${hit.node.garrison ?? 16}` : (hit.subtitle || '星域地标'));
+        const m = hit.marker || {};
+        const title = m.name || hit.node?.name || hit.name || hit.id || '九州地标';
+        let relTxt = '';
+        if (hit.markerKind === 'capital') {
+          relTxt = '本宗圣地 · 点击返回地面方格';
+        } else if (hit.markerKind === 'settlement') {
+          const facPrefix = m.factionName ? `${m.factionName} · ` : '';
+          const relNum = hit.node?.relation ?? m.relation ?? 0;
+          const garNum = hit.node?.garrison ?? 16;
+          relTxt = `${facPrefix}势力关系 ${relNum} · 守军 ${garNum}`;
+        } else {
+          relTxt = [m.factionName, m.specialty, hit.subtitle].filter(Boolean).join(' · ') || '九州要塞地标';
+        }
+        const specLine = (hit.markerKind === 'settlement' && m.specialty)
+          ? `<div style="color:#cbd5e1;margin-top:2px;">特产：${this._esc(m.specialty)}</div>`
+          : '';
         globeInfoCard.innerHTML = `
-          <div class="globe-info-title">${this._esc(hit.name || hit.id)}</div>
-          <div class="globe-info-coords">${lonTxt} · ${latTxt}${hit.distanceKm ? ` · 距本宗 ${Math.round(hit.distanceKm)} km` : ''}</div>
+          <div class="globe-info-title">${this._esc(title)}</div>
+          <div class="globe-info-coords">${lonTxt} · ${latTxt}${distTxt}</div>
           <div>${this._esc(relTxt)}</div>
-          ${hit.biomeName ? `<div style="color:#94a3b8;margin-top:2px;">地貌：${this._esc(hit.biomeName)}${Number.isFinite(hit.tempC) ? ` · ${Math.round(hit.tempC)}°C` : ''}</div>` : ''}
+          ${specLine}
+          ${biomeName ? `<div style="color:#94a3b8;margin-top:2px;">地貌：${this._esc(biomeName)}${tempVal !== null ? ` · ${Math.round(tempVal)}°C` : ''}</div>` : ''}
         `;
         globeInfoCard.classList.remove('hidden');
       } else if (hit.kind === 'surface') {
+        const spec = hit.biome?.specialty;
+        const elev = Number.isFinite(hit.elevation) ? hit.elevation : (Number.isFinite(hit.biome?.elevation) ? hit.biome.elevation : null);
         globeInfoCard.innerHTML = `
-          <div class="globe-info-title">${this._esc(hit.biomeName || '九州地表')}</div>
-          <div class="globe-info-coords">${lonTxt} · ${latTxt}${hit.distanceKm ? ` · 距本宗 ${Math.round(hit.distanceKm)} km` : ''}</div>
-          <div>气温：${Number.isFinite(hit.tempC) ? `${Math.round(hit.tempC)}°C` : '适宜'} · 左键拖拽 360° 旋转，滚轮缩放</div>
+          <div class="globe-info-title">${this._esc(biomeName || '九州地表')}</div>
+          <div class="globe-info-coords">${lonTxt} · ${latTxt}${distTxt}</div>
+          <div>气温：${tempVal !== null ? `${Math.round(tempVal)}°C` : '适宜'}${elev !== null ? ` · 海拔 ${Math.round(elev)}m` : ''}</div>
+          ${spec ? `<div style="color:#cbd5e1;margin-top:2px;">物产：${this._esc(spec)}</div>` : ''}
         `;
         globeInfoCard.classList.remove('hidden');
       } else {
@@ -6419,9 +6440,15 @@ export class UIManager {
         const qBadge = offer.minQuality === 'gold'
           ? '<span class="quality-star gold">限金星</span>'
           : (offer.minQuality === 'silver' ? '<span class="quality-star silver">限银星+</span>' : '');
-        const dlTxt = offer.deadline == null
-          ? '启蒙宽限中'
-          : `第${offer.deadlineDay}日 ${String(offer.deadlineHour).padStart(2, '0')}:00（余约 ${Math.ceil(quote.secondsLeft || 0)}s）`;
+        let dlTxt = '启蒙宽限中';
+        if (offer.deadline != null) {
+          const rawH = Number(offer.deadlineHour);
+          const safeH = Number.isFinite(rawH) ? Math.max(0, rawH) : 0;
+          const hh = Math.floor(safeH) % 24;
+          const mm = Math.min(59, Math.max(0, Math.floor((safeH - Math.floor(safeH)) * 60)));
+          const timeStr = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+          dlTxt = `第${Math.max(1, Math.floor(Number(offer.deadlineDay) || 1))}日 ${timeStr}（余约 ${Math.max(0, Math.ceil(quote.secondsLeft || 0))}s）`;
+        }
         const card = document.createElement('div');
         card.className = 'contract-card';
         card.innerHTML = `
