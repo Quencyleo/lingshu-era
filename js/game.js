@@ -9,7 +9,7 @@ import { SoundEngine } from './audio.js';
 import { PixelRenderer } from './renderer.js';
 import { createSurfaceWorld, createCavernWorld, createSiegeWorld, getBiomeName } from './world.js';
 import * as World from './world.js';
-import { updateFactory, getAssemblerRecipe, ASSEMBLER_RECIPES } from './factory.js';
+import { getAssemblerRecipe, ASSEMBLER_RECIPES } from './factory.js';
 import * as Factory from './factory.js';
 import {
   createDisciple, createEnemy, spawnInitialEcosystem, updatePlayer,
@@ -59,6 +59,11 @@ import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
 import * as Portraits from './portraits.js';
 import { LocalLLMOracle } from './llm.js';
 import { UIManager } from './ui.js';
+import { ColonyHudController } from './colonyHud.js';
+import { getUiIconHtml } from './uiIcons.js';
+import { TacticalBar, setTacticalIconProvider } from './tacticalBar.js';
+import * as SiegeOrders from './siegeOrders.js';
+import * as Armory from './armory.js';
 
 const MAX_SCHEMA_VERSION = 5;
 const MAX_VALID_SAVE_TS_MS = Date.UTC(9999, 0, 1);
@@ -73,6 +78,49 @@ const CHARGE_SWORD_WAVE_WEAPONS = new Set([
   'quantum_saber',
 ]);
 
+function clearBattleOrders(unit) {
+  SiegeOrders.clearUnitOrders(unit);
+  unit.tacticalOrder = null;
+  unit._draftTargetRef = null;
+  unit.draftTargetRef = null;
+  unit.target = null;
+}
+
+// 入场快照只保存返程信息。存档在副本上复用同一恢复逻辑，不回滚伤亡、领装或耗弹。
+function restoreSiegeUnit(unit, home) {
+  unit.x = home.x;
+  unit.y = home.y;
+  unit.layer = home.layer;
+  unit.selected = false;
+  unit.state = home.state;
+  clearBattleOrders(unit);
+  unit.drafted = !!home.drafted && unit.hp > 0 && !unit.dead;
+  if (unit.drafted && home.draftOrder) unit.draftOrder = { ...home.draftOrder };
+  delete unit.preX;
+  delete unit.preY;
+  delete unit._siegeDeployed;
+  return unit;
+}
+
+function siegeSpawnSlots(world) {
+  // 西岸按每列九格展开，先填中间九行，再使用上下翼。跳过掌门、障碍和浮空图的虚空。
+  const slots = [];
+  const rows = Array.from({ length: world.height }, (_, y) => y)
+    .sort((a, b) => Math.abs(a - world.spawnY) - Math.abs(b - world.spawnY));
+  const columns = Array.from({ length: 14 }, (_, i) => i + 2)
+    .sort((a, b) => Math.abs(a - world.spawnX + 1) - Math.abs(b - world.spawnX + 1));
+  for (let start = 0; start < rows.length; start += 9) {
+    for (const tx of columns) {
+      for (const ty of rows.slice(start, start + 9)) {
+        if (tx === world.spawnX && ty === world.spawnY) continue;
+        if (World.isTileBlocked(world, tx, ty, false, false, false)) continue;
+        slots.push({ x: (tx + 0.5) * TILE_SIZE, y: (ty + 0.5) * TILE_SIZE });
+      }
+    }
+  }
+  return slots;
+}
+
 class LingShuGame {
   constructor() {
     this.canvas = document.getElementById('gameCanvas');
@@ -82,7 +130,20 @@ class LingShuGame {
     this.audio = new SoundEngine();
     this.renderer = new PixelRenderer(this.canvas, this.minimapCanvas, this.sprites);
     this.oracle = new LocalLLMOracle();
+    this.logisticsOverlay = false;
+    this.colonyHud = new ColonyHudController(this, {
+      resolveIcon: getUiIconHtml,
+      bindKeys: false,
+      issueOrder: (game, payload) => {
+        const unitIds = payload.unitIds || this._commandUnits().map(d => d.id);
+        if (!unitIds.length) return { ok: false, reason: 'no_eligible_units' };
+        return SiegeOrders.issueOrder(game, { ...payload, unitIds });
+      },
+    });
     this.ui = new UIManager(this);
+    this.ui.colonyHud = this.colonyHud;
+    setTacticalIconProvider(getUiIconHtml);
+    this.tacticalBar = new TacticalBar(this);
 
     this.running = false;
     this.speed = 1;
@@ -317,6 +378,12 @@ class LingShuGame {
     this.fishing = { active: false, pos: 0, dir: 1, zoneStart: 35, zoneWidth: 26 };
 
     this._initBackpack(false);
+    this.colonyHud.mount();
+    this.tacticalBar.mount();
+    // 在按钮自身的点击处理之前取最新框选，避免向未选中的后方部队下令。
+    this.tacticalBar.barEl?.addEventListener('click', e => {
+      if (!this._syncTacticalSelection()) e.stopPropagation();
+    }, true);
     this._bindInputs();
     this.applyA11ySettings();
     this._initGpuRenderer();
@@ -329,8 +396,12 @@ class LingShuGame {
     requestAnimationFrame((t) => this.loop(t));
   }
 
+  get hasBlockingModal() {
+    return !!this.ui?.currentModal && (this.ui.currentModal !== 'build' || this.ui.currentTab === 'mega');
+  }
+
   get paused() {
-    return !this.running || this.speed === 0 || !!this.ui?.currentModal || !!this.ui?.isRiftBlessingPickerOpen?.() || !!this.activeEvent || !!this.npcDialogueOpen;
+    return !this.running || this.speed === 0 || this.hasBlockingModal || !!this.ui?.isRiftBlessingPickerOpen?.() || !!this.activeEvent || !!this.npcDialogueOpen;
   }
 
   get _inTitleScreen() {
@@ -640,7 +711,7 @@ class LingShuGame {
         iconKey: slot.id,
         icon: w?.icon || '⚔️',
         name: w?.name || '灵剑',
-        shortName: (w?.name || '灵剑').slice(0, 4),
+        shortName: w?.name || '灵剑',
         count: null,
         desc: w ? `主武器 · 攻击 ${effDmg} · 射程 ${w.range}（${wTypeLbl}）${traitTag}${affTag}` : '随身武器',
         kind: 'weapon',
@@ -657,7 +728,7 @@ class LingShuGame {
       const meta = cfgTool ? {
         icon: cfgTool.icon || fallbackMeta.icon,
         name: cfgTool.name || fallbackMeta.name,
-        shortName: cfgTool.shortName || (cfgTool.name || fallbackMeta.shortName).slice(0, 4),
+        shortName: cfgTool.shortName || cfgTool.name || fallbackMeta.shortName,
         desc: cfgTool.desc || fallbackMeta.desc,
       } : fallbackMeta;
       return {
@@ -676,7 +747,7 @@ class LingShuGame {
         iconKey: slot.id,
         icon: b?.icon || '➡️',
         name: b?.name || '传送带',
-        shortName: (b?.name || '传送带').slice(0, 4),
+        shortName: b?.name || '传送带',
         count: null,
         desc: b?.desc || '手持后左键直接在地图铺设，按 T 旋转方向。',
         kind: 'build',
@@ -690,7 +761,7 @@ class LingShuGame {
         iconKey: slot.id,
         icon: def.icon || '📦',
         name: def.name,
-        shortName: def.name.slice(0, 4),
+        shortName: def.name,
         count: qty,
         desc: def.desc || '宗门物资。',
         kind: def.cat === 'seed' ? 'seed' : slot.id === 'tranq_dart' ? 'tranq' : 'item',
@@ -1396,6 +1467,11 @@ class LingShuGame {
       createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'),
     ];
     this.beasts = [];
+    this.squadOrder = 'follow';
+    this.preSiegePos = this.siegeBattleId = this.lastTacticalOrder = null;
+    this.tacticalBar?.setPendingTargetMode(null);
+    this._syncSquadOrderUi();
+    if (this.tacticalBar) this.tacticalBar.selectedUnitIds = null;
     this.enemies = { surface: [], cavern: [], siege: [] };
     this.projectiles = [];
     this.effects = [];
@@ -2223,11 +2299,22 @@ class LingShuGame {
     });
   }
 
+  _syncSquadOrderUi() {
+    document.querySelectorAll('.order-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.order === this.squadOrder);
+    });
+    this.tacticalBar?.setActiveOrder(this.squadOrder === 'hold' ? 'rally' : this.squadOrder === 'charge' ? 'charge' : null);
+  }
+
   setSquadOrder(order) {
     this.squadOrder = order;
-    document.querySelectorAll('.order-btn').forEach(b => {
-      b.classList.toggle('active', b.dataset.order === order);
-    });
+    for (const d of this.disciples || []) {
+      if (!Entities.isDiscipleActiveOnLayer(this, d) || (!d.drafted && d.role !== 'soldier' && !d.isSiegeEngine)) continue;
+      clearBattleOrders(d);
+    }
+    this.lastTacticalOrder = null;
+    this.tacticalBar?.setPendingTargetMode(null);
+    this._syncSquadOrderUi();
     const labels = { follow: '全军跟随掌门！', charge: '全军冲锋杀敌！', hold: '全军固守防线！' };
     this.toast(`🚩 军令：${labels[order]}`);
   }
@@ -2304,6 +2391,8 @@ class LingShuGame {
   selectHotbar(idx) {
     if (idx < 0 || idx >= 10) return;
     this.activeHotbar = idx;
+    this.activeZoneTool = this.zoneDrag = null;
+    this.tacticalBar?.setPendingTargetMode(null);
     this.activeBlueprint = null;
     this.blueprintCaptureBox = null;
     const slot = this.backpackSlots?.[idx] || null;
@@ -2340,6 +2429,9 @@ class LingShuGame {
     this.boxSelect = null;
     this.zoneDrag = null;
     this.activeZoneTool = next;
+    if (next === 'stockpile' && Array.isArray(opts.allowedCategories)) {
+      this.activeStockpileCategories = [...opts.allowedCategories];
+    }
     if (opts && typeof opts.cropId === 'string' && Object.hasOwn(CROPS, opts.cropId)) {
       this.activeZoneCropId = opts.cropId;
     }
@@ -2626,8 +2718,33 @@ class LingShuGame {
     }
   }
 
+  _prepareSiegeArmy() {
+    const army = this.disciples.filter(d => Kinship.isPermanentDisciple(d) && d.hp > 0 && !d.dead &&
+      !d.away && !d.onExpedition && (!d.layer || d.layer === 'surface') &&
+      (d.role === 'soldier' || d.drafted || d.isSiegeEngine));
+    // 缺少某类器械时各开一箱。先在地表确定合法返程位置，幸存器械保留耐久与余弹。
+    const stock = Armory.getArmoryStock(this);
+    const pos = this.activeLayer === 'cavern' ? this.surfacePos || this.player : this.player;
+    for (const [index, kind] of ['siege_ram', 'siege_cannon'].entries()) {
+      if (!stock[kind + '_crate'] || army.some(d => d.unitClass === kind) || this.disciples.length >= 120) continue;
+      const res = Armory.deployEngine(this, kind, pos.x + (index ? -1 : 1) * TILE_SIZE, pos.y, { layer: 'surface' });
+      if (res.ok) army.push(res.unit);
+    }
+    // 共享库存，仅将参战名单交给军械库，避免给临时援军或外派单位发放物资。
+    const muster = Object.assign(Object.create(this), { disciples: army });
+    Armory.autoEquipArmyFromArmory(muster);
+    for (const d of army) {
+      if (d.unitClass !== 'rifleman' || d.loadout?.rifle) continue;
+      const need = Armory.ARMORY_SPEC.defaultInfantryAmmo - (d.loadout?.ammo || 0);
+      if (need > 0 && this.inv.ammo > 0) Armory.issueLoadout(this, d, { ammo: need }, { partial: true });
+    }
+    this.syncBackpack?.();
+    return army;
+  }
+
   startSiege(settlement, scaleIndex) {
-    if (!this.running || !settlement || this.activeLayer === 'siege' || isSpaceBattleActive(this)) return;
+    if (!this.running || !settlement || settlement.faction === 'player' || settlement._capturedByPlayer ||
+        this.activeLayer === 'siege' || isSpaceBattleActive(this)) return;
     const cosmicScale = Number(settlement?.cosmicScale ?? scaleIndex ?? this.cosmos?.activeScale ?? 0);
     if (cosmicScale >= 2) {
       if (this.ui?.currentModal) this.ui.closeModal();
@@ -2637,8 +2754,15 @@ class LingShuGame {
       startSpaceBattle(this, settlement, cosmicScale);
       return;
     }
+    if (this.ui?.currentModal) this.ui.closeModal();
     this._cancelTransientActions();
-    this.preSiegePos = { x: this.player.x, y: this.player.y, layer: this.activeLayer };
+    this.clearBuildSelection();
+    this.colonyHud?.closeArchitect(false);
+    this.colonyHud?.clearSelection();
+    const army = this._prepareSiegeArmy();
+    const pos = this.activeLayer === 'cavern' ? this.surfacePos || this.player : this.player;
+    this.preSiegePos = { x: pos.x, y: pos.y, layer: 'surface', squadOrder: this.squadOrder };
+    this.siegeBattleId = `siege_${settlement.id}_${Date.now()}`;
     this.worlds.siege = createSiegeWorld(settlement);
     this.activeLayer = 'siege';
     this._lastSimLayer = 'siege';
@@ -2650,33 +2774,21 @@ class LingShuGame {
     this.afterimages = [];
 
     const sw = this.worlds.siege;
-    this.player.x = sw.spawnX * TILE_SIZE;
-    this.player.y = sw.spawnY * TILE_SIZE;
+    this.player.x = (sw.spawnX + 0.5) * TILE_SIZE;
+    this.player.y = (sw.spawnY + 0.5) * TILE_SIZE;
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
 
-    // 调集我方常驻战兵与驯服灵兽入场（严禁带入血月临时同盟援军 _isAllyReinforcement！）
-    let frontIdx = 0;
-    let backIdx = 0;
-    for (const d of this.disciples) {
-      if (d && d.hp > 0 && !d._isAllyReinforcement && (d.role === 'soldier' || d.drafted)) {
-        d.preX = d.x; d.preY = d.y;
-        d.focusBuilding = null;
-        d.moveTarget = null;
-        d.selected = false;
-        const isRanged = !!d.ranged;
-        const colX = isRanged ? (sw.spawnX - 3.2) : (sw.spawnX - 1.4);
-        const rowI = isRanged ? backIdx++ : frontIdx++;
-        d.x = colX * TILE_SIZE;
-        d.y = (sw.spawnY - 4 + (rowI % 9) * 1.1) * TILE_SIZE;
-      }
-    }
-    for (const b of this.beasts) {
-      if (b.tamed && b.hp > 0) {
-        b.preX = b.x; b.preY = b.y;
-        b.x = (sw.spawnX - 1) * TILE_SIZE;
-        b.y = (sw.spawnY + 2) * TILE_SIZE;
-      }
+    const slots = siegeSpawnSlots(sw);
+    sw.returnUnits = new Map();
+    const beasts = this.beasts.filter(b => b?.tamed && b.hp > 0 && !b.dead && !b.away && !b.onExpedition);
+    for (const unit of [...army, ...beasts]) {
+      const slot = slots[sw.returnUnits.size];
+      if (!slot) break;
+      const { x, y, layer, state, drafted, draftOrder } = unit;
+      sw.returnUnits.set(unit, { x, y, layer, state, drafted, draftOrder: draftOrder && { ...draftOrder } });
+      Object.assign(unit, slot, { layer: 'siege', _siegeDeployed: true, selected: false });
+      clearBattleOrders(unit);
     }
 
     // 生成敌方守军与城主 / 深空帝君 Boss（避开城内建筑格；garrison 统一归一化为有限非负数，缺省默认 16）
@@ -2704,8 +2816,10 @@ class LingShuGame {
     boss.name = isSpace ? `【${settlement.name}·虚空星穹帝君】` : `【${settlement.name}城主】`;
     boss.aggro = true;
     this.enemies.siege.push(boss);
+    Entities.initializeSiegeGarrison(this, sw, this.enemies.siege);
 
     this.setSquadOrder('charge');
+    this.tacticalBar?.update(this);
     this.audio.play('gong');
     this.toast(
       isSpace
@@ -2715,10 +2829,14 @@ class LingShuGame {
     );
   }
 
-  exitSiege(victory) {
+  exitSiege(victory, capture = null) {
     if (this.activeLayer !== 'siege') return;
+    if (victory && !capture) capture = Entities.tryCaptureSiege(this);
+    if (victory && !capture) return;
     this._cancelTransientActions();
-    const st = this.worlds.siege?.settlement;
+    this.colonyHud?.clearSelection();
+    const sw = this.worlds.siege;
+    const st = sw?.settlement;
     this.activeLayer = this.preSiegePos?.layer || 'surface';
     this._lastSimLayer = this.activeLayer;
     this.controlMode = 'rpg';
@@ -2732,23 +2850,25 @@ class LingShuGame {
     this._lastBossPhase = 1;
     try { this.audio?.setBossPhase?.(1); } catch (_) {}
 
-    for (const d of this.disciples) {
-      d.focusBuilding = null;
-      d.moveTarget = null;
-      d.selected = false;
-      if (d.preX !== undefined) { d.x = d.preX; d.y = d.preY; delete d.preX; delete d.preY; }
+    for (const [unit, home] of sw.returnUnits) {
+      const survived = unit.hp > 0 && !unit.dead;
+      if (this.disciples.includes(unit) && !unit._armoryCasualtyHandled) {
+        Armory.handleUnitCasualtyAndRetreat(this, unit, { survived });
+      }
+      restoreSiegeUnit(unit, home);
     }
-    for (const b of this.beasts) {
-      if (b.preX !== undefined) { b.x = b.preX; b.y = b.preY; delete b.preX; delete b.preY; }
-    }
+    this.squadOrder = this.preSiegePos?.squadOrder || 'follow';
+    this.preSiegePos = null;
+    this.siegeBattleId = null;
+    if (this.tacticalBar) this.tacticalBar.selectedUnitIds = null;
+    this.lastTacticalOrder = null;
+    this.worlds.siege = null;
+    this.enemies.siege = [];
+    this.tacticalBar?.setPendingTargetMode(null);
+    this._syncSquadOrderUi();
+    this.tacticalBar?.update(this);
 
-    if (victory && st) {
-      st.faction = 'player';
-      st.relation = 100;
-      st.color = '#38f9d7';
-      this.addItem('credits', Math.max(120, Math.round((st.tax || 60) * 4)));
-      this.addItem('spirit_stone', Math.max(18, st.spiritTax || 18));
-      this.addItem('science', Math.max(45, st.sciTax || 45));
+    if (victory && capture.ok && st) {
       this.stats.siegeWins = (this.stats.siegeWins || 0) + 1;
       try { recordCosmicManualVictory?.(this, Number(st.cosmicScale || 0)); } catch (_) {}
       this.audio.play('gong');
@@ -2967,6 +3087,87 @@ class LingShuGame {
     }
   }
 
+  // TacticalBar 以游戏实例为回调宿主。只有集结和集火需要下一次地图点击。
+  onTargetModeChange(kind) {
+    if (!kind) return;
+    this.clearBuildSelection();
+    this.mouse.down = false;
+    this.boxSelect = null;
+    this.toast(kind === 'rally' ? '点击地图指定集结点' : '点击要集火的敌军或工事');
+  }
+
+  _commandUnits() {
+    const active = (this.disciples || []).filter(d => Entities.isDiscipleActiveOnLayer(this, d));
+    const siege = this.activeLayer === 'siege';
+    const selected = active.filter(d => d.selected && (siege || d.drafted || this.controlMode === 'colony'));
+    if (selected.length) return selected;
+    return active.filter(d => siege || d.drafted || (this.passSiege?.active && d.role === 'soldier'));
+  }
+
+  _syncTacticalSelection() {
+    const units = this._commandUnits();
+    this.tacticalBar.selectedUnitIds = units.map(d => d.id);
+    return units.length > 0;
+  }
+
+  _enemyAtPointer() {
+    let nearest = null, distance = 32;
+    for (const enemy of this.getCurrentEnemies()) {
+      if (!enemy || enemy.hp <= 0) continue;
+      const dist = Math.hypot(enemy.x - this.mouse.worldX, enemy.y - this.mouse.worldY);
+      if (dist < distance) { distance = dist; nearest = enemy; }
+    }
+    return nearest;
+  }
+
+  _orderAtPointer() {
+    const world = this.getCurrentWorld();
+    const { tx, ty } = this.hoverTile;
+    const { worldX: wx, worldY: wy } = this.mouse;
+    const units = this._commandUnits();
+    if (!units.length) {
+      if (this.controlMode !== 'colony') playerQiDash(this, wx, wy);
+      return;
+    }
+
+    // 精确点中工事优先于附近敌人，不向实心建筑中心发出移动命令。
+    const anchor = World.getBuildingAnchorTile(world, tx, ty);
+    if (anchor?.building?.hostile && anchor.building.hp > 0) {
+      const seq = this._orderSeq = (this._orderSeq || 0) + 1;
+      const result = SiegeOrders.issueOrder(this, {
+        battleId: this.siegeBattleId || `${this.activeLayer}_battle`,
+        unitIds: units.map(d => d.id),
+        kind: 'attackBuilding',
+        target: { layer: this.activeLayer, tx: anchor.x, ty: anchor.y },
+        seq,
+      });
+      if (!result.ok) return;
+      this.tacticalBar?.setActiveOrder('focus');
+      this.audio.play('click');
+      this.spawnParticles((anchor.x + 0.5) * TILE_SIZE, (anchor.y + 0.5) * TILE_SIZE, '#e05844', 10);
+      this.toast(`🎯 集火指令：${result.affectedCount} 名将士猛攻【${BUILDINGS[anchor.building.id]?.name || '敌方工事'}】！`, 'warn');
+      return;
+    }
+
+    // 亲身模式没有框选或征召时，空地右键仍是掌门的闪避。
+    if (this.controlMode !== 'colony' && !units.some(d => d.selected || d.drafted)) {
+      playerQiDash(this, wx, wy);
+      return;
+    }
+    const enemy = this._enemyAtPointer();
+    for (const d of units) {
+      clearBattleOrders(d);
+      if (enemy) ColonyZones.issueDraftAttackOrder(d, enemy, { autoDraft: true });
+      else ColonyZones.issueDraftMoveOrder(d, wx, wy, { autoDraft: true });
+    }
+    this.lastTacticalOrder = null;
+    this.tacticalBar?.setActiveOrder(enemy ? 'focus' : 'rally');
+    this.audio.play('click');
+    this.spawnParticles(enemy?.x ?? wx, enemy?.y ?? wy, enemy ? '#ef4444' : '#57c4ad', 8);
+    this.toast(enemy ? `🎯 征召集火：${units.length} 名门人锁定【${enemy.name || '敌寇'}】！`
+      : `🚩 征召走位：已派遣 ${units.length} 名门人前往指定阵位！`);
+  }
+
   // ===== 主键鼠交互 =====
   _bindInputs() {
     window.addEventListener('keydown', (e) => {
@@ -3041,6 +3242,34 @@ class LingShuGame {
       // 叙事抉择弹窗或立绘对话激活时屏蔽游戏快捷键
       if (this.activeEvent || this.npcDialogueOpen) return;
 
+      if (!this.hasBlockingModal && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.code === 'F3') {
+          e.preventDefault();
+          if (!e.repeat) this.colonyHud?.toggleLogisticsOverlay();
+          return;
+        }
+        if (e.code === 'Escape' && this.tacticalBar?.pendingTargetKind) {
+          e.preventDefault();
+          this.tacticalBar.setPendingTargetMode(null);
+          return;
+        }
+        if (this.activeLayer === 'siege' && this.tacticalBar && (e.code === 'KeyB' || e.code === 'KeyF')) {
+          e.preventDefault();
+          if (e.repeat || !this._syncTacticalSelection()) return;
+          if (e.code === 'KeyB') this.tacticalBar.handleKeyDown(this, e.code);
+          else {
+            const kind = this.tacticalBar.pendingTargetKind === 'focus' ? null : 'focus';
+            this.tacticalBar.setPendingTargetMode(kind);
+            this.onTargetModeChange(kind);
+          }
+          return;
+        }
+        if (e.code === 'KeyB' || (e.code === 'KeyR' && this.buildSelection) || e.code === 'Escape') {
+          this.colonyHud?.onKey(e);
+          if (e.defaultPrevented) return;
+        }
+      }
+
       if (e.code === 'F5') {
         e.preventDefault();
         if (!e.repeat) this.quickSaveF5();
@@ -3091,7 +3320,6 @@ class LingShuGame {
       }
       else if (e.code === 'KeyE') this.ui.toggleModal('inventory');
       else if (e.code === 'KeyH') this.ui.toggleModal('codex');
-      else if (e.code === 'KeyB') this.ui.toggleModal('build');
       else if (e.code === 'KeyI') this.ui.toggleModal('craft');
       else if (e.code === 'KeyK') {
         if (!this.isUnlocked('tech') && (this.tutorialStep >= 1 || (this.player?.cult || 0) >= 25 || (this.player?.realm || 0) >= 1)) {
@@ -3213,7 +3441,8 @@ class LingShuGame {
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
-      if (!this.running || this.ui.currentModal || this.npcDialogueOpen) return;
+      if (!this.running || this.hasBlockingModal || this.npcDialogueOpen || this.activeEvent ||
+          this.ui?.radialWheelOpen || this.ui?.isRiftBlessingPickerOpen?.()) return;
       if (isSpaceBattleActive(this)) {
         const rect = this.canvas.getBoundingClientRect();
         handleSpaceBattleMouse(this, 'down', e.clientX - rect.left, e.clientY - rect.top, e.button);
@@ -3224,7 +3453,17 @@ class LingShuGame {
         Realm.handleSecretRealmMouse?.(this, 'down', e.clientX - rect.left, e.clientY - rect.top, e.button);
         return;
       }
+      const rect = this.canvas.getBoundingClientRect();
+      this.mouse.x = e.clientX - rect.left;
+      this.mouse.y = e.clientY - rect.top;
       this._updateMouseWorld();
+      if (this.tacticalBar?.pendingTargetKind && (e.button === 0 || e.button === 2)) {
+        if (e.button === 2 || !this._syncTacticalSelection()) this.tacticalBar.setPendingTargetMode(null);
+        else this.tacticalBar.handleMapClick(this, this.mouse.worldX, this.mouse.worldY, {
+          ...this.hoverTile, enemy: this._enemyAtPointer(),
+        });
+        return;
+      }
       if (e.button === 2) {
         if (this.buildSelection || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag) {
           this.clearBuildSelection();
@@ -3232,92 +3471,7 @@ class LingShuGame {
           this.ui?.updateHud?.();
           return;
         }
-        const livingDrafted = (this.disciples || []).filter(d => d && d.hp > 0 && d.drafted);
-        if (this.controlMode === 'colony' || livingDrafted.length > 0) {
-          const world = this.getCurrentWorld();
-          let targetList = this.controlMode === 'colony'
-            ? this.disciples.filter(d => d && d.hp > 0 && d.selected)
-            : livingDrafted;
-          if (targetList.length === 0 && livingDrafted.length > 0) {
-            targetList = livingDrafted;
-          }
-          if (targetList.length === 0 && this.activeLayer === 'siege') {
-            targetList = this.disciples.filter(d => d && d.hp > 0 && (d.role === 'soldier' || d.drafted));
-          }
-          if (targetList.length === 0) {
-            if (this.controlMode !== 'colony') playerQiDash(this, this.mouse.worldX, this.mouse.worldY);
-            return;
-          }
-
-          // 1) 右键敌怪精准集火（征召门人立即锁定攻击）
-          const curEnemies = this.getCurrentEnemies?.() || [];
-          let hitEnemy = null;
-          let hitEnemyDist = 48;
-          for (const en of curEnemies) {
-            if (!en || en.hp <= 0) continue;
-            const dEn = Math.hypot((en.x ?? 0) - this.mouse.worldX, (en.y ?? 0) - this.mouse.worldY);
-            if (dEn < hitEnemyDist) { hitEnemyDist = dEn; hitEnemy = en; }
-          }
-          if (hitEnemy) {
-            for (const d of targetList) {
-              d.focusBuilding = null;
-              ColonyZones.issueDraftAttackOrder(d, hitEnemy, { autoDraft: true });
-              d.moveTarget = { x: hitEnemy.x, y: hitEnemy.y };
-            }
-            this.audio.play('click');
-            this.spawnParticles(hitEnemy.x, hitEnemy.y, '#ef4444', 10);
-            this.toast(`🎯 征召集火：${targetList.length} 名门人锁定【${hitEnemy.name || '敌寇'}】！`, 'warn');
-            return;
-          }
-
-          // 2) 攻城态集火敌方要塞建筑
-          let hostileTarget = null;
-          if (this.activeLayer === 'siege' && world?.tiles && this.hoverTile) {
-            const { tx, ty } = this.hoverTile;
-            const exact = world.tiles[ty]?.[tx];
-            if (exact?.building?.hostile) {
-              hostileTarget = { tx, ty, id: exact.building.id };
-            } else {
-              let bestD = Infinity;
-              for (let dy = -1; dy <= 1; dy++) {
-                for (let dx = -1; dx <= 1; dx++) {
-                  const cand = world.tiles[ty + dy]?.[tx + dx];
-                  if (cand?.building?.hostile) {
-                    const dist = Math.hypot((tx + dx) * TILE_SIZE + 16 - this.mouse.worldX, (ty + dy) * TILE_SIZE + 16 - this.mouse.worldY);
-                    if (dist < bestD && dist < 44) {
-                      bestD = dist;
-                      hostileTarget = { tx: tx + dx, ty: ty + dy, id: cand.building.id };
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-          if (hostileTarget) {
-            const bx = hostileTarget.tx * TILE_SIZE + 16;
-            const by = hostileTarget.ty * TILE_SIZE + 16;
-            for (const d of targetList) {
-              d.focusBuilding = { ...hostileTarget };
-              ColonyZones.issueDraftMoveOrder(d, bx, by, { autoDraft: true });
-              d.moveTarget = { x: bx, y: by };
-            }
-            this.audio.play('click');
-            this.spawnParticles(bx, by, '#e05844', 10);
-            this.toast(`🎯 集火指令：${targetList.length} 名将士猛攻【${BUILDINGS[hostileTarget.id]?.name || '敌方工事'}】！`, 'warn');
-          } else {
-            for (const d of targetList) {
-              d.focusBuilding = null;
-              ColonyZones.issueDraftMoveOrder(d, this.mouse.worldX, this.mouse.worldY, { autoDraft: true });
-              d.moveTarget = { x: this.mouse.worldX, y: this.mouse.worldY };
-            }
-            this.audio.play('click');
-            this.spawnParticles(this.mouse.worldX, this.mouse.worldY, '#57c4ad', 8);
-            this.toast(`🚩 征召走位：已派遣 ${targetList.length} 名门人前往指定阵位！`);
-          }
-        } else {
-          playerQiDash(this, this.mouse.worldX, this.mouse.worldY);
-        }
+        this._orderAtPointer();
         return;
       }
 
@@ -3328,9 +3482,9 @@ class LingShuGame {
           Entities.setFishingHolding?.(this, true);
           return;
         }
-        this.mouse.down = true;
         // v3.2/v3.3 #27/#28 联机副驾炮塔 360° 鼠标输入（严格仅在 gunner_seat_ack 确认落座后生效）
         if (this._getConfirmedGunnerSeat?.()) {
+          this.mouse.down = true;
           this._fireCoopGunnerTurret(this.mouse.worldX, this.mouse.worldY);
           return;
         }
@@ -3372,10 +3526,22 @@ class LingShuGame {
             isTileCoord: true,
           };
         } else if (this.buildSelection) {
+          this.mouse.down = this.buildSelection === 'belt' || this.buildSelection === 'stone_floor';
           this._placeBuildingAtHover();
         } else if (this.controlMode === 'colony') {
           this.boxSelect = { x1: this.mouse.worldX, y1: this.mouse.worldY, x2: this.mouse.worldX, y2: this.mouse.worldY };
         } else {
+          const sel = this.colonyHud?.selectAtWorld(this.mouse.worldX, this.mouse.worldY);
+          if (sel?.kind === 'disciple' || sel?.kind === 'siegeUnit') return;
+          if (sel?.kind === 'building' && !sel.ref.hostile) {
+            // 检视机器不能误切配方。保留手工敲蓝图、开闸和开宝箱等直接交互。
+            const slot = this.getActiveSlot();
+            if ((sel.ref.blueprint && (slot?.type === 'tool' || !slot)) ||
+                ['spirit_sluice', 'tomb_chest'].includes(sel.ref.id)) this._useActiveHotbar();
+            return;
+          }
+          if (sel?.kind === 'crop' && this.getActiveSlot()?.type === 'weapon') return;
+          this.mouse.down = true;
           if (this._canChargeSwordWave()) {
             this._leftChargeArmed = true;
             this.player.chargeTime = 0;
@@ -3418,7 +3584,8 @@ class LingShuGame {
               this.toast(`🧹 已清除 ${res.removedCount} 格宗门区域规划`, 'good');
             }
           } else {
-            const opts = drag.kind === 'growing' ? { cropId: this.activeZoneCropId || 'rice' } : {};
+            const opts = this.colonyHud?.getZoneOptions?.(drag.kind)
+              ?? (drag.kind === 'growing' ? { cropId: this.activeZoneCropId || 'rice' } : {});
             const res = ColonyZones.addZoneRect(this, drag.kind, drag.x1, drag.y1, drag.x2, drag.y2, opts);
             if (res?.ok) {
               const zName = ColonyZones.ZONE_DEFS?.[drag.kind]?.name || drag.kind;
@@ -3446,12 +3613,20 @@ class LingShuGame {
         }
       }
       if (this.boxSelect) {
+        const { x1, y1, x2, y2 } = this.boxSelect;
+        if (Math.hypot(x2 - x1, y2 - y1) * this.camera.zoom < 5) {
+          this.boxSelect = null;
+          for (const d of this.disciples) d.selected = false;
+          this.colonyHud?.selectAtWorld(x1, y1);
+          return;
+        }
+        this.colonyHud?.clearSelection();
         const minX = Math.min(this.boxSelect.x1, this.boxSelect.x2);
         const maxX = Math.max(this.boxSelect.x1, this.boxSelect.x2);
         const minY = Math.min(this.boxSelect.y1, this.boxSelect.y2);
         const maxY = Math.max(this.boxSelect.y1, this.boxSelect.y2);
         for (const d of this.disciples) {
-          d.selected = d.x >= minX && d.x <= maxX && d.y >= minY && d.y <= maxY;
+          d.selected = Entities.isDiscipleActiveOnLayer(this, d) && d.x >= minX && d.x <= maxX && d.y >= minY && d.y <= maxY;
         }
         this.boxSelect = null;
       }
@@ -3460,7 +3635,7 @@ class LingShuGame {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('resize', () => this._syncCanvasSizes());
     this.canvas.addEventListener('wheel', (e) => {
-      if (!this.running || this.ui.currentModal) return;
+      if (!this.running || this.hasBlockingModal) return;
       if (e.ctrlKey || this.controlMode === 'colony') {
         const factor = e.deltaY > 0 ? 0.9 : 1.1;
         this.camera.zoom = Math.max(0.7, Math.min(2.2, this.camera.zoom * factor));
@@ -3499,6 +3674,7 @@ class LingShuGame {
       const anchorX = resolved?.tx ?? tx;
       const anchorY = resolved?.ty ?? ty;
       if (anchorTile?.building && !anchorTile.building.hostile) {
+        Factory.salvageFactoryBuilding(this, anchorTile, world);
         const removedId = anchorTile.building.id;
         const def = BUILDINGS[removedId];
         const bW = Math.max(1, Math.floor(Number(anchorTile.bWidth || anchorTile.building.bWidth || def?.sizeW || 1)));
@@ -3554,6 +3730,11 @@ class LingShuGame {
       return;
     }
 
+    if (this.activeLayer !== 'surface' && (World.isSurfaceOnlyIndustry(this.buildSelection) ||
+        this.buildSelection?.startsWith('__stamp__:') || this.buildSelection?.startsWith('__custom_bp__:'))) {
+      this.toast('工业设施与产线蓝图只能在地表建造。', 'warn');
+      return;
+    }
     if (typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__custom_bp__:')) {
       const bpId = this.buildSelection.slice('__custom_bp__:'.length);
       const bp = this.activeBlueprint || (this.customBlueprints || []).find(b => b && b.id === bpId);
@@ -5550,9 +5731,23 @@ class LingShuGame {
       }
     } catch (_) {}
     const safeLayer = this.activeLayer === 'cavern' ? 'cavern' : 'surface';
-    const savePlayer = this.activeLayer === 'siege' && this.preSiegePos
+    const inSiege = this.activeLayer === 'siege';
+    const savePlayer = inSiege && this.preSiegePos
       ? { ...this.player, x: this.preSiegePos.x, y: this.preSiegePos.y }
       : this.player;
+    const project = unit => {
+      const home = this.worlds.siege?.returnUnits?.get(unit);
+      if (!home) return unit;
+      const copy = restoreSiegeUnit({ ...unit }, home);
+      if (unit.loadout) copy.loadout = { ...unit.loadout };
+      if ((unit.dead || unit.hp <= 0) && copy.loadout && !copy._armoryCasualtyHandled) {
+        Armory.handleUnitCasualtyAndRetreat(this, copy, { survived: false });
+      }
+      return copy;
+    };
+    const disciples = inSiege ? this.disciples.map(project) : this.disciples;
+    const beasts = inSiege ? this.beasts.map(project) : this.beasts;
+    const colonyView = inSiege ? Object.assign(Object.create(this), { disciples, activeLayer: safeLayer }) : this;
     const stamp = this._nextSaveMetaStamp();
     return {
       schemaVersion: 5,
@@ -5634,7 +5829,7 @@ class LingShuGame {
       expeditions: typeof Expeditions.serializeExpedition === 'function' ? Expeditions.serializeExpedition(this) : null,
       farming: typeof Farming.serializeFarmState === 'function' ? Farming.serializeFarmState(this) : null,
       farmEconomy: typeof FarmEconomy.serializeEconomyState === 'function' ? FarmEconomy.serializeEconomyState(this) : null,
-      colony: typeof ColonyZones.serializeColonyState === 'function' ? ColonyZones.serializeColonyState(this) : null,
+      colony: ColonyZones.serializeColonyState(colonyView),
       realmPowers: typeof RealmPowers.serializeState === 'function' ? RealmPowers.serializeState(this) : null,
       pendingLetters: typeof Strategy.serializePendingLetters === 'function' ? Strategy.serializePendingLetters(this) : [],
       customBlueprints: typeof Blueprints.serializeCustomBlueprints === 'function'
@@ -5665,7 +5860,8 @@ class LingShuGame {
       ultimateVictory: !!this.ultimateVictory, eternalFreeEra: !!this.eternalFreeEra,
       ultimateQuest: this.ultimateQuest || null,
       tutorialDone: this.tutorialDone, tutorialStep: this.tutorialStep, unlockedSystems: this.unlockedSystems,
-      player: savePlayer, disciples: this.disciples, beasts: this.beasts,
+      player: savePlayer, disciples, beasts,
+      squadOrder: inSiege ? this.preSiegePos?.squadOrder : this.squadOrder,
       merchants: this.merchants || [],
       starterCrates: typeof Entities.serializeStarterCrates === 'function'
         ? Entities.serializeStarterCrates(this)
@@ -6788,7 +6984,7 @@ class LingShuGame {
 
   _captureRuntimeRollbackSnapshot() {
     const SKIP_KEYS = new Set([
-      'canvas', 'gpuCanvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui',
+      'canvas', 'gpuCanvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui', 'colonyHud', 'tacticalBar',
       'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
       '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'notifyTileMutation', 'multiplayer', 'openPrologueReplay',
@@ -6882,7 +7078,7 @@ class LingShuGame {
   _restoreRuntimeRollbackSnapshot(snap) {
     if (!snap || !snap.props) return;
     const SKIP_KEYS = new Set([
-      'canvas', 'gpuCanvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui',
+      'canvas', 'gpuCanvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui', 'colonyHud', 'tacticalBar',
       'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
       '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'notifyTileMutation', 'multiplayer', 'openPrologueReplay',
@@ -7869,6 +8065,11 @@ class LingShuGame {
     this.festivalActive = typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(this) : null;
     this.disciples = data.disciples || [];
     this.beasts = data.beasts || [];
+    this.squadOrder = ['follow', 'hold', 'charge'].includes(data.squadOrder) ? data.squadOrder : 'follow';
+    this.preSiegePos = this.siegeBattleId = this.lastTacticalOrder = null;
+    this.tacticalBar?.setPendingTargetMode(null);
+    this._syncSquadOrderUi();
+    if (this.tacticalBar) this.tacticalBar.selectedUnitIds = null;
     const hydrate = (w, fallback) => (w ? (typeof World.hydrateWorld === 'function' ? World.hydrateWorld(w) : w) : fallback);
     this.worlds = {
       surface: hydrate(data.worlds.surface, createSurfaceWorld(2026)),
@@ -7986,6 +8187,12 @@ class LingShuGame {
     }
     if (typeof ColonyZones.hydrateColonyState === 'function') {
       ColonyZones.hydrateColonyState(this, data.colony ?? null);
+    }
+    // 旧档的殖民地数据也会恢复征召指令，待其加载后再清除残留战场目标。
+    for (const unit of [...this.disciples, ...this.beasts]) {
+      if (Number.isFinite(unit.preX) && Number.isFinite(unit.preY)) {
+        restoreSiegeUnit(unit, { x: unit.preX, y: unit.preY, layer: 'surface', drafted: unit.drafted });
+      }
     }
     if (typeof RealmPowers.restoreState === 'function') {
       if (data.realmPowers !== undefined && data.realmPowers !== null) {
@@ -8486,8 +8693,13 @@ class LingShuGame {
     this.activeEvent = null;
     this.pendingLetters = [];
     try { RealmPowers.resetState?.(this); } catch (_) { this.realmPowers = null; }
+    if (this.activeLayer === 'siege') this.exitSiege(false);
     this.running = false;
     this.speed = 1;
+    this.colonyHud?.closeArchitect(true);
+    this.colonyHud?.clearSelection();
+    this.tacticalBar?.barEl?.classList.add('hidden');
+    this.tacticalBar?.summaryEl?.classList.add('hidden');
     document.body.classList.remove('secret-realm-active');
     for (const id of [
       'topLeftHud', 'topRightHud', 'vitalBars', 'bottomHud', 'siegeRibbon', 'cavernRibbon',
@@ -8850,7 +9062,7 @@ class LingShuGame {
       }
       try {
         this._syncGpuCanvasVisibility(false);
-        updateFactory(pg, rawDt);
+        Factory.updateFactory(pg, rawDt);
         const _r0 = performance.now();
         this.renderer.render(pg, rawDt);
         this._recordFrameMetrics(now, performance.now() - _r0);
@@ -8947,7 +9159,7 @@ class LingShuGame {
       this._lastSimLayer = this.activeLayer;
 
       const radialSlowMo = this.ui?.radialWheelOpen ? 0.25 : 1.0;
-      const simDt = (this.ui.currentModal || this.ui.isRiftBlessingPickerOpen?.() || this.activeEvent || this.npcDialogueOpen || inHitstop || isPrologueActive())
+      const simDt = (this.hasBlockingModal || this.ui.isRiftBlessingPickerOpen?.() || this.activeEvent || this.npcDialogueOpen || inHitstop || isPrologueActive())
         ? 0
         : rawDt * this.speed * radialSlowMo;
       this.elapsed += rawDt;
@@ -8967,7 +9179,7 @@ class LingShuGame {
       // 钓鱼小游戏更新（优先 v2.5 竖排浮标，兼容旧版横条；对话/弹窗/暂停期间暂停推进，收杆后 380ms 防 Space 误暂停）
       const fishWasActive = !!this.fishingMini?.active;
       if (fishWasActive) {
-        if (!this.ui.currentModal && !this.activeEvent && !this.npcDialogueOpen && this.speed > 0) {
+        if (!this.hasBlockingModal && !this.activeEvent && !this.npcDialogueOpen && this.speed > 0) {
           if (typeof Entities.updateFishingMinigame === 'function') {
             Entities.updateFishingMinigame(this, rawDt);
           }
@@ -8996,7 +9208,7 @@ class LingShuGame {
       }
 
       // 连续左键攻击、副驾炮塔连射或连铺传送带/神行青石砖
-      if (this.mouse.down && simDt > 0 && !this.ui.currentModal && !this.ui.radialWheelOpen && !this.ui.isRiftBlessingPickerOpen?.() && !this.fishingMini?.active) {
+      if (this.mouse.down && simDt > 0 && !this.hasBlockingModal && !this.activeZoneTool && !this.zoneDrag && !this.boxSelect && !this.tacticalBar?.pendingTargetKind && !this.ui.radialWheelOpen && !this.ui.isRiftBlessingPickerOpen?.() && !this.fishingMini?.active) {
         if (this._getConfirmedGunnerSeat?.()) {
           this._fireCoopGunnerTurret(this.mouse.worldX, this.mouse.worldY);
         } else if (this.buildSelection === 'belt' || this.buildSelection === 'stone_floor') this._placeBuildingAtHover();
@@ -9061,9 +9273,11 @@ class LingShuGame {
           this._leaveCoopVehicleGunner(true);
         }
         try { Expeditions.updateExpedition?.(this, simDt); } catch (_) {}
+        const power = Factory.computePowerSnapshot(this, simDt);
         updateCombatAndEnemies(this, simDt);
-        updateFactory(this, simDt);
-        try { Formation.updateSectFormation?.(this, simDt); } catch (_) {}
+        Factory.updateFactory(this, simDt, power);
+        // updateSectFormation 读取 game.power；战损使电网重算时使用最新快照。
+        Formation.updateSectFormation(this, simDt, this.power);
         try { Ecology.updateBasinEcology?.(this, simDt); } catch (_) {}
         try { PassSiege.updatePassSieges?.(this, simDt); } catch (_) {}
         try { Megastructures.updateMegastructures?.(this, simDt); } catch (_) {}
@@ -9072,9 +9286,9 @@ class LingShuGame {
         updateWorldTimeAndEconomy(this, simDt);
         evaluateUltimateQuest(this);
 
-        // 每 2 个游戏日自动存档一次（非攻城态、未处于主循环异常熔断挂起、且客机隔离联机世界绝不覆盖单人自动存档！）
+        // 每 2 个游戏日自动存档一次（围城使用返程投影，客机隔离世界和异常熔断期间禁止写入）
         const isGuestCoop = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
-        if (this.activeLayer !== 'siege' && !isGuestCoop && !this._autosaveSuspended && this.day >= (this._lastAutoSaveDay || 1) + 2) {
+        if (!isGuestCoop && !this._autosaveSuspended && this.day >= (this._lastAutoSaveDay || 1) + 2) {
           this._lastAutoSaveDay = this.day;
           this.saveGame('autosave', { auto: true });
         }
@@ -9136,7 +9350,12 @@ class LingShuGame {
       this.hudTick += rawDt;
       if (this.hudTick >= 0.16) {
         this.hudTick = 0;
-        this.ui.updateHud();
+        // UIManager.updateHud 已刷新两个控制器，独立运行时才直接驱动。
+        if (this.ui?.updateHud) this.ui.updateHud();
+        else {
+          this.colonyHud?.update(now);
+          this.tacticalBar?.update(this);
+        }
         // 环境天气雨声/春雷分层音频同步（仅地表生效，入洞/攻城静音雨景）
         if (typeof this.audio?.setWeatherAmbience === 'function') {
           const ambId = this.activeLayer === 'surface' ? (this.weather?.id || 'clear') : 'clear';

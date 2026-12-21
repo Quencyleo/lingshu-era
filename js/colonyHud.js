@@ -1,0 +1,1125 @@
+// Non-modal map controls. Keep the map and simulation owned by the game loop.
+import { BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGORY_ORDER, TECHS, TILE_SIZE, getItemCategory } from './config.js';
+import { getBuildingAnchorTile, getTile, markTileDirty } from './world.js';
+import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
+import { forecastHarvest } from './farming.js';
+import { canUseFactory as factoryAvailable, cycleMachineRecipe, FACTORY_STAMPS, getAssemblerRecipe,
+  getMachineDiagnostics, salvageFactoryBuilding, setMachineFeedMode } from './factory.js';
+import { computeBlueprintCost, rotateBlueprint } from './blueprints.js';
+import { setDiscipleDrafted, setGrowingZoneCrop, toggleStockpileCategory, ZONE_DEFS } from './colonyZones.js';
+import { hasOperationalArmory, issueLoadout } from './armory.js';
+import { issueOrder } from './siegeOrders.js';
+
+export function canUseFactory(game) {
+  return factoryAvailable(game);
+}
+
+const CATEGORIES = { basic: '基础营造', farming: '农田灵植', factory: '天工产线', defense: '防御军工', zones: '划区统筹', blueprints: '蓝图' };
+const CATEGORY_ALIAS = { survival: 'basic', colony: 'basic', wonder: 'basic', zone: 'zones', blueprint: 'blueprints', industry: 'factory' };
+const GROUPS = { materials: '建材', food: '灵粮', ore: '矿材', wargear: '军械' };
+const FEED_LABELS = { hybrid: '混合', belt: '传送带', warehouse: '仓库' };
+const FUNCTIONS = [
+  ['build', '营造', 'B'], ['zones', '划区', ''], ['colony', '门人', 'P'], ['craft', '制作', 'I'],
+  ['market', '灵市', 'V'], ['tech', '演化', 'K'], ['worldmap', '星图', 'M'], ['logistics', '物流', 'F3'],
+];
+const MOOD = ['#be3648', '#d8932c', '#788aa3', '#24b78a'];
+const NEEDS = { hunger: '饱食', rest: '精力', recreation: '雅趣', comfort: '舒适' };
+const DIR = ['北', '东', '南', '西'];
+const number = value => Math.max(0, Math.floor(Number(value) || 0));
+const percent = n => Math.round(Math.max(0, Math.min(1, n || 0)) * 100);
+const fmt = n => String(Number((Number(n) || 0).toFixed(2)));
+const clean = s => String(s ?? '').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '');
+const itemName = id => ITEMS[id]?.name || id;
+const isEngine = d => d?.isSiegeEngine || d?.unitClass === 'siege_ram' || d?.unitClass === 'siege_cannon';
+const living = d => d && d.hp > 0 && !d.dead && !d._isAllyReinforcement && !d.isAllyReinforcement;
+const resident = d => living(d) && !isEngine(d) && !d.temporary && !d.isTemporary && !d.away && !d.onExpedition && d.isResident !== false;
+const dev = g => !!(g._devGodMode || g._devUnlocked || g.devMode === true);
+const unlocked = (g, key) => dev(g) || !!(g.isUnlocked?.(key) ?? (g.tutorialDone || g.sandbox || g.gameMode === 'sandbox'));
+const layer = g => g.activeLayer || 'surface';
+const currentWorld = g => g.getCurrentWorld?.() || g.worlds?.[layer(g)];
+const worldTile = (w, x, y) => (w?.tiles || w?.chunks) ? getTile(w, x, y, false) : null;
+const isIndustrial = b => b?.cat === 'factory' || b?.id === 'armory' || b?.id === 'warehouse_grand';
+const groupOf = id => {
+  const cat = getItemCategory(id);
+  if (cat === 'seed_crop' || cat === 'consumable') return 'food';
+  if (['coal', 'iron', 'copper', 'spirit_stone', 'scrap'].includes(id) || ITEMS[id]?.cat === 'ore') return 'ore';
+  if (cat === 'industry_war' || cat === 'weapon_tool' || ITEMS[id]?.isArmoryItem) return 'wargear';
+  return 'materials';
+};
+
+function element(parent, cls, text, tag = 'div') {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = clean(text);
+  parent?.appendChild(el);
+  return el;
+}
+function label(el, value) {
+  const text = clean(value);
+  if (el.textContent !== text) el.textContent = text;
+}
+function button(parent, cls, text, fn) {
+  const el = element(parent, cls, text, 'button');
+  el.type = 'button';
+  el.addEventListener('click', fn);
+  return el;
+}
+function show(el, visible) {
+  if (el.hidden === !visible && el.classList.contains('hidden') === !visible) return;
+  el.hidden = !visible;
+  el.classList.toggle('hidden', !visible);
+}
+function picture(parent, url, size) {
+  const img = element(parent, '', null, 'img');
+  img.alt = '';
+  img.draggable = false;
+  img.width = img.height = size;
+  img.style.imageRendering = 'pixelated';
+  img.src = url;
+  return img;
+}
+
+const ICON_KEYS = {
+  zones: 'zone_home', worldmap: 'map', drone_hub: 'drone', collector: 'backpack',
+  grand_warehouse: 'backpack', warehouse_grand: 'backpack', drill: 'job_mine',
+  furnace: 'craft', resonance_furnace: 'formation', assembler: 'factory', splitter: 'overlay_logistics',
+  wind_gen: 'power', solar_bagua: 'sun', spirit_reactor: 'energy',
+};
+
+const GLYPHS = {
+  close: 'M4 4l8 8M12 4L4 12', down: 'M3 6l5 5 5-5', right: 'M6 3l5 5-5 5',
+  draft: 'M3 14V2l10 2-3 3 3 3-10-2', rifle: 'M2 6h12M4 5h6v3H6l-3 3H2l2-4M8 8l1 3',
+  build: 'M3 13l8-8M7 3l3-1 4 4-2 2z', zones: 'M2 2h12v12H2zM8 2v12M2 8h12',
+  colony: 'M5 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 14q6-9 12 0',
+  logistics: 'M2 4h11l-3-2M14 12H3l3 2M2 7h12v2H2z',
+  inventory: 'M2 5l6-3 6 3v7l-6 2-6-2zM2 5l6 3 6-3M8 8v6',
+  craft: 'M3 2l11 11M13 2L2 13M4 9l3 3M9 12l3-3', market: 'M2 6l2-4h8l2 4zM3 6v8h10V6M6 14V9h4v5',
+  tech: 'M2 8h12M8 2v12M3 3l10 10M13 3L3 13', worldmap: 'M2 8a6 6 0 1 0 12 0 6 6 0 1 0-12 0M2 8h12M8 2q-5 6 0 12 5-6 0-12',
+};
+
+export class ColonyHudController {
+  constructor(game, options = {}) {
+    this.game = game;
+    this.options = typeof options === 'function' ? { resolveIcon: options } : options;
+    this.resolveIcon = this.options.resolveIcon || game.resolveIcon?.bind(game);
+    this.hudState = this.state = {
+      selectedEntity: null, architectOpen: false, architectCategory: 'basic', architectSearch: '',
+      hoveredBuildId: null, zoneSubMode: false, resourceTreeExpanded: false,
+      resourceGroupOpen: { materials: true, food: true, ore: true, wargear: true },
+      logisticsOverlay: !!game.logisticsOverlay, lastSig: Object.create(null),
+    };
+    this.lastSig = this.hudState.lastSig;
+    this.cards = new Map();
+    this.spriteUrls = new Map();
+    this.widgets = [];
+    this.onKey = this.onKey.bind(this);
+  }
+
+  changed(key, sig) {
+    if (this.lastSig[key] === sig) return false;
+    this.lastSig[key] = sig;
+    return true;
+  }
+
+  icon(parent, key, size = 14) {
+    const slot = element(parent, 'ui-ico', null, 'span');
+    slot.style.width = slot.style.height = size + 'px';
+    const resolved = this.resolveIcon?.(ICON_KEYS[key] || key, size);
+    if (resolved?.nodeType) slot.appendChild(resolved.cloneNode(true));
+    else if (typeof resolved === 'string' && /<svg[\s>]/i.test(resolved)) slot.innerHTML = resolved;
+    else {
+      const path = GLYPHS[key] || GLYPHS.inventory;
+      slot.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="' + path + '"/></svg>';
+    }
+    return slot;
+  }
+
+  sprite(parent, id, size = 24) {
+    if (!this.spriteUrls.has(id)) {
+      const sprites = this.game.sprites;
+      const url = (BUILDINGS[id] && sprites?.getBuildingSprite?.(id)?.toDataURL?.('image/png')) || sprites?.getItemDataUrl?.(id);
+      if (url) this.spriteUrls.set(id, url);
+    }
+    const url = this.spriteUrls.get(id);
+    if (url) picture(parent, url, size);
+    else this.icon(parent, BUILDINGS[id]?.uiIcon || ITEMS[id]?.uiIcon || id, size);
+  }
+
+  portrait(parent, d, size) {
+    const key = getPortraitKeyForDisciple(d);
+    let url;
+    try { url = getPortraitDataUrl(key); } catch { /* Canvas may be unavailable during startup. */ }
+    if (url) picture(parent, url, size);
+    else this.icon(parent, 'colony', size);
+  }
+
+  mount() {
+    if (this.root || typeof document === 'undefined' || !document.body) return this;
+    let root = document.getElementById('colonyHudRoot');
+    this.ownsRoot = !root;
+    if (!root) {
+      root = element(document.body, 'ch-root');
+      root.id = 'colonyHudRoot';
+    }
+    this.root = root;
+    root.classList.add('ch-root');
+    root.style.pointerEvents = 'none';
+    const widget = (id, cls, title) => {
+      const el = element(root, cls, null, 'section');
+      el.id = id;
+      el.style.pointerEvents = 'auto';
+      el.style.boxSizing = 'border-box';
+      el.setAttribute('aria-label', title);
+      for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu', 'wheel', 'keydown']) {
+        el.addEventListener(type, e => {
+          e.stopPropagation();
+          if (type === 'contextmenu') e.preventDefault();
+        });
+      }
+      this.widgets.push(el);
+      show(el, false);
+      return el;
+    };
+    this.bar = widget('chColonistBar', 'ch-colonist-bar', '常驻门人');
+    this.bar.style.justifyContent = 'safe center';
+    this.tree = widget('chResourceTree', 'ch-resource-tree ch-panel collapsed', '宗门物资');
+    this.inspector = widget('chInspectorCard', 'ch-inspector-card ch-panel', '检视');
+    this.inspector.style.height = '200px';
+    this.drawer = widget('chArchitectDrawer', 'ch-architect-drawer ch-panel', '营造与划区');
+    this.functions = widget('chFunctionBar', 'ch-function-bar ch-panel', '宗门功能');
+    this.mountResources();
+    this.mountDrawer();
+    this.mountFunctions();
+    if (this.options.bindKeys !== false) window.addEventListener('keydown', this.onKey, true);
+    this.update();
+    return this;
+  }
+
+  destroy() {
+    if (!this.root) return;
+    window.removeEventListener('keydown', this.onKey, true);
+    for (const el of this.widgets) el.remove();
+    if (this.ownsRoot && !this.root.childElementCount) this.root.remove();
+    this.widgets = [];
+    this.cards.clear();
+    this.spriteUrls.clear();
+    this.lastSig = this.state.lastSig = Object.create(null);
+    this.root = this.inspected = null;
+    this.game.logisticsOverlay = this.state.logisticsOverlay = false;
+  }
+
+  onKey(e) {
+    const g = this.game;
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || g.running === false ||
+        g.ui?.currentModal || g.activeEvent || g.npcDialogueOpen) return;
+    const edit = e.target?.closest?.('input,textarea,select,[contenteditable=true]');
+    const key = e.code || e.key;
+    if (edit && (key !== 'Escape' || !this.root.contains(edit))) return;
+    let handler;
+    if (key === 'F3' && canUseFactory(g)) handler = () => this.toggleLogisticsOverlay();
+    if (key === 'KeyB' && unlocked(g, 'build') && layer(g) !== 'siege') handler = () => this.toggleArchitect();
+    if (key === 'KeyR' && g.buildSelection) handler = () => {
+      if (g.activeBlueprint) g.activeBlueprint = rotateBlueprint(g.activeBlueprint) || g.activeBlueprint;
+      else g.buildDir = ((g.buildDir ?? 1) + 1) % 4;
+    };
+    if (key === 'Escape') {
+      if (this.state.architectOpen) handler = () => this.closeArchitect(true);
+      else if (this.state.selectedEntity && !g.buildSelection && !g.activeZoneTool) handler = () => this.clearSelection();
+    }
+    if (!handler) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) handler();
+  }
+
+  dispatch(action) {
+    if (typeof action === 'string') action = { type: action };
+    switch (action?.type) {
+      case 'OPEN_ARCHITECT': return this.openArchitect(action.category);
+      case 'TOGGLE_ARCHITECT': return this.toggleArchitect(action.category);
+      case 'CLOSE_ARCHITECT': return this.closeArchitect(true);
+      case 'TOGGLE_LOGISTICS_OVERLAY':
+      case 'TOGGLE_LOGISTICS': return this.toggleLogisticsOverlay();
+      case 'SELECT_ENTITY': return this.selectEntity(action.selection || action.entity || action.sel);
+      case 'SELECT_AT_WORLD': return this.selectAtWorld(action.wx, action.wy);
+      case 'CLEAR_SELECTION': return this.clearSelection();
+      case 'TOGGLE_RESOURCES':
+        this.state.resourceTreeExpanded = !this.state.resourceTreeExpanded;
+        break;
+      case 'TOGGLE_RESOURCE_GROUP':
+        if (Object.hasOwn(GROUPS, action.group)) this.state.resourceGroupOpen[action.group] = !this.state.resourceGroupOpen[action.group];
+        break;
+      case 'SET_ARCHITECT_SEARCH':
+        this.state.architectSearch = String(action.value ?? '');
+        this.state.hoveredBuildId = null;
+        break;
+      default: return false;
+    }
+    this.update();
+    return true;
+  }
+
+  selectAtWorld(wx, wy) {
+    const g = this.game, world = currentWorld(g);
+    if (!Number.isFinite(wx) || !Number.isFinite(wy)) return this.clearSelection();
+    const tx = Math.floor(wx / TILE_SIZE), ty = Math.floor(wy / TILE_SIZE);
+    let nearest, dist = Infinity;
+    const test = (unit, kind) => {
+      if (!unit || unit.dead || unit.hp <= 0 || (unit.layer && unit.layer !== layer(g))) return;
+      const d = Math.hypot(unit.x - wx, unit.y - wy);
+      if (d <= Math.max(16, unit.radius || 0) && d < dist) {
+        nearest = { kind, ref: unit, id: unit.id, tx, ty };
+        dist = d;
+      }
+    };
+    for (const d of g.disciples || []) if (this.onMap(d)) test(d, isEngine(d) ? 'siegeUnit' : 'disciple');
+    for (const unit of g.siegeUnits || []) test(unit, 'siegeUnit');
+    const enemies = g.getCurrentEnemies?.() || (Array.isArray(g.enemies) ? g.enemies : g.enemies?.[layer(g)]);
+    for (const enemy of enemies || []) test(enemy, 'enemy');
+    if (nearest) return this.selectEntity(nearest);
+    const tile = worldTile(world, tx, ty);
+    if (!tile) return this.clearSelection();
+    const anchor = getBuildingAnchorTile(world, tile);
+    if (anchor?.building) return this.selectEntity({ kind: 'building', ref: anchor.building, tx: anchor.x, ty: anchor.y });
+    return this.selectEntity({ kind: tile.crop ? 'crop' : 'tile', ref: tile.crop || tile, tx, ty });
+  }
+
+  onMap(d) {
+    const g = this.game;
+    if (!living(d) || d.away || d.onExpedition || (d.layer && d.layer !== layer(g))) return false;
+    if (layer(g) === 'siege') return d.siegeDeployed ?? d._siegeDeployed ?? (d.role === 'soldier' || d.drafted || isEngine(d));
+    return layer(g) === 'surface' || d.layer === layer(g);
+  }
+
+  selectEntity(sel) {
+    if (!sel?.ref) return this.clearSelection();
+    const { kind } = sel;
+    const ref = kind === 'building' ? sel.ref.building || sel.ref : kind === 'crop' ? sel.ref.crop || sel.ref : sel.ref;
+    const unit = ['disciple', 'enemy', 'siegeUnit'].includes(kind);
+    const tx = sel.tx ?? (unit ? Math.floor(ref.x / TILE_SIZE) : sel.ref.x);
+    const ty = sel.ty ?? (unit ? Math.floor(ref.y / TILE_SIZE) : sel.ref.y);
+    this.selectionLayer = layer(this.game);
+    this.state.selectedEntity = { kind, ref, tx, ty, id: sel.id ?? ref.id ?? (tx + ',' + ty) };
+    if (kind === 'disciple' || kind === 'siegeUnit') {
+      for (const d of this.game.disciples || []) if (d) d.selected = d === ref;
+      ref.selected = true;
+    }
+    if (this.state.architectOpen) this.closeArchitect(true);
+    this.update();
+    return this.state.selectedEntity;
+  }
+
+  clearSelection() {
+    const sel = this.state.selectedEntity;
+    if (sel?.kind === 'disciple' || sel?.kind === 'siegeUnit') sel.ref.selected = false;
+    this.state.selectedEntity = null;
+    this.update();
+    return null;
+  }
+
+  center(sel) {
+    const g = this.game;
+    if (!sel || !g.camera) return;
+    const unit = ['disciple', 'enemy', 'siegeUnit'].includes(sel.kind);
+    const x = unit ? sel.ref.x : (sel.tx + 0.5) * TILE_SIZE;
+    const y = unit ? sel.ref.y : (sel.ty + 0.5) * TILE_SIZE;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (g.controlMode === 'rpg') {
+      g.controlMode = 'colony';
+      if (g.player) g.player.seatedAtPalace = false;
+    }
+    Object.assign(g.camera, { x, y });
+  }
+
+  draft(d) {
+    if (!resident(d)) return;
+    setDiscipleDrafted(d, !d.drafted);
+    this.update();
+  }
+
+  renderPortraits() {
+    const g = this.game;
+    const list = (g.disciples || []).filter(d => resident(d) && (layer(g) !== 'siege' || this.onMap(d)));
+    show(this.bar, list.length > 0);
+    const alive = new Set(list);
+    for (const [d, card] of this.cards) if (!alive.has(d)) {
+      card.el.remove();
+      this.cards.delete(d);
+    }
+    for (const d of list) {
+      let card = this.cards.get(d);
+      if (!card) {
+        const sel = { kind: 'disciple', ref: d };
+        const el = button(this.bar, 'ch-colonist-card ch-pawn-card', '', () => this.selectEntity(sel));
+        el.dataset.discipleId = d.id ?? '';
+        el.addEventListener('dblclick', () => this.center(sel));
+        el.addEventListener('contextmenu', e => { e.preventDefault(); this.draft(d); });
+        const mood = element(el, 'ch-pawn-mood-bg');
+        this.portrait(element(el, 'ch-pawn-portrait'), d, 32);
+        const weapon = element(el, 'ch-pawn-weapon');
+        const draft = element(el, 'ch-pawn-draft-badge');
+        this.icon(draft, 'draft', 12);
+        const hp = element(element(el, 'ch-pawn-hp-track'), 'ch-pawn-hp-fill');
+        const name = element(el, 'ch-pawn-name');
+        card = { el, mood, hp, name, weapon, draft };
+        this.cards.set(d, card);
+      }
+      const ratio = percent(d.hp / (d.maxHp || 100)), mood = number(d.mood ?? 75);
+      const selected = this.state.selectedEntity?.ref === d || !!d.selected;
+      const weapon = d.loadout?.rifle || d.weaponId || d.weapon?.id || (d.role === 'soldier' ? 'sword' : '');
+      const sig = [ratio, mood, d.drafted, weapon, d.name, selected, d.hp, d.maxHp].join('|');
+      if (sig === card.sig) continue;
+      card.sig = sig;
+      card.el.title = clean(d.name + ' · 心情 ' + mood + ' · 气血 ' + number(d.hp) + '/' + (d.maxHp || 100) + '\n单击检视 · 双击定位 · 右键征召');
+      card.el.classList.toggle('selected', selected);
+      card.el.classList.toggle('drafted', !!d.drafted);
+      card.el.setAttribute('aria-pressed', String(selected));
+      card.mood.style.background = MOOD[mood >= 75 ? 3 : mood >= 40 ? 2 : mood >= 20 ? 1 : 0];
+      card.hp.style.width = ratio + '%';
+      card.hp.className = 'ch-pawn-hp-fill' + (ratio < 25 ? ' low' : ratio < 60 ? ' warn' : '');
+      if (card.weaponId !== weapon) {
+        card.weapon.replaceChildren();
+        if (weapon) this.icon(card.weapon, weapon === 'army_rifle' ? 'rifle' : weapon, 12);
+        card.weaponId = weapon;
+      }
+      show(card.weapon, !!weapon);
+      show(card.draft, !!d.drafted);
+      label(card.name, d.name || '门人');
+    }
+  }
+
+  mountResources() {
+    this.resourceHead = button(this.tree, 'ch-res-header', '', () => this.dispatch('TOGGLE_RESOURCES'));
+    const title = element(this.resourceHead, 'ch-res-title');
+    this.icon(title, 'inventory');
+    element(title, '', '物资', 'span');
+    this.resourceTotal = element(this.resourceHead, 'ch-res-toggle ch-num');
+    const body = element(this.tree, 'ch-res-body');
+    this.groups = {};
+    for (const [key, name] of Object.entries(GROUPS)) {
+      const el = element(body, 'ch-res-group');
+      const head = button(el, 'ch-res-group-head', '', () => this.dispatch({ type: 'TOGGLE_RESOURCE_GROUP', group: key }));
+      head.style.width = '100%';
+      const title = element(head, 'ch-res-group-name', name);
+      const total = element(head, 'ch-res-group-total');
+      const rows = element(el, 'ch-res-group-items');
+      this.groups[key] = { el, head, title, total, rows, items: new Map() };
+    }
+  }
+
+  renderResources() {
+    const g = this.game, expanded = this.state.resourceTreeExpanded;
+    const inv = g.inv || {};
+    const reserved = { ...(g.reservedItems || g.reservedStock || g.reserved || {}) };
+    for (const line of g.farmEconomy?.shippingBin || []) reserved[line.itemId] = number(reserved[line.itemId]) + number(line.quantity);
+    const ids = new Set([...Object.keys(inv), ...Object.keys(reserved)]);
+    const groups = { materials: [], food: [], ore: [], wargear: [] };
+    let total = 0;
+    for (const id of ids) {
+      const qty = number(inv[id]), held = number(reserved[id]);
+      if (ITEMS[id]?.cat === 'currency' || !qty && !held) continue;
+      total += qty;
+      if (expanded) groups[groupOf(id)].push([id, qty, held]);
+    }
+    const visible = !((g.day ?? 1) === 1 && !g.tutorialDone && (g.tutorialStep ?? 0) === 0 && total < 5);
+    show(this.tree, visible);
+    if (!visible) return;
+    if (this.changed('resources', total + '/' + expanded)) {
+      this.tree.classList.toggle('collapsed', !expanded);
+      this.resourceHead.setAttribute('aria-expanded', String(expanded));
+      label(this.resourceTotal, total + ' 件  ' + (expanded ? '收起' : '展开'));
+    }
+    if (!expanded) return;
+    for (const [key, rows] of Object.entries(groups)) {
+      const group = this.groups[key], open = this.state.resourceGroupOpen[key];
+      if (!this.changed(key, open + JSON.stringify(rows))) continue;
+      group.head.setAttribute('aria-expanded', String(open));
+      group.el.classList.toggle('collapsed', !open);
+      label(group.total, rows.reduce((sum, row) => sum + row[1], 0) + (open ? '  −' : '  +'));
+      if (!open) continue;
+      const present = new Set();
+      for (const [id, qty, held] of rows) {
+        present.add(id);
+        let view = group.items.get(id);
+        if (!view) {
+          const el = element(group.rows, 'ch-res-row');
+          const name = element(el, 'ch-res-item-label');
+          this.sprite(name, id, 14);
+          element(name, '', itemName(id), 'span');
+          const counts = element(el, 'ch-num');
+          view = { el, qty: element(counts, 'ch-res-qty', '', 'span'), held: element(counts, 'ch-res-resv', '', 'span') };
+          group.items.set(id, view);
+        }
+        label(view.qty, qty);
+        label(view.held, '预留 ' + held);
+      }
+      for (const [id, row] of group.items) if (!present.has(id)) {
+        row.el.remove();
+        group.items.delete(id);
+      }
+    }
+  }
+
+  mountInspector(sel) {
+    const g = this.game, b = sel.ref, kind = sel.kind;
+    this.inspected = sel;
+    this.inspector.replaceChildren();
+    const head = element(this.inspector, 'ch-insp-head');
+    const left = element(head, 'ch-insp-head-left');
+    const icon = element(left, 'ch-insp-icon');
+    if (kind === 'disciple') this.portrait(icon, b, 28);
+    else this.sprite(icon, kind === 'crop' ? CROPS[b.id]?.yieldItem : b.id || kind, 28);
+    const titles = element(left, 'ch-insp-title-wrap');
+    const right = element(head, 'ch-insp-head-right');
+    const title = element(titles, 'ch-insp-title'), sub = element(titles, 'ch-insp-sub');
+    const status = element(right, 'ch-status-pill');
+    const close = button(right, 'ch-close-btn', '', () => this.clearSelection());
+    close.setAttribute('aria-label', '关闭检视');
+    this.icon(close, 'close');
+    const body = element(this.inspector, 'ch-insp-body');
+    body.style.cssText = 'gap:3px;padding:4px 8px';
+    const foot = element(this.inspector, 'ch-insp-actions');
+    const ui = this.inspectorUI = { title, sub, status, body, bars: {}, rows: {} };
+    const action = (text, fn, cls = '') => {
+      const btn = button(foot, 'ch-btn sm ' + cls, text, fn);
+      btn.style.cssText = 'min-width:0;padding:0 4px;font-size:11px';
+      return btn;
+    };
+    const locate = () => this.center(sel);
+    const order = (type, target, ids) => {
+      const payload = { kind: type, target: { layer: layer(g), ...target }, unitIds: ids, battleId: g.siegeBattleId };
+      const result = this.options.issueOrder ? this.options.issueOrder(g, payload) : issueOrder(g, payload);
+      if (!result?.ok) g.toast?.('当前没有可执行此军令的部队。', 'warn');
+      this.update();
+    };
+    if (kind === 'disciple') {
+      const grid = element(body, 'ch-need-grid');
+      for (const [key, name] of Object.entries({ hp: '气血', mood: '心情', ...NEEDS })) {
+        const item = element(grid, 'ch-need-item');
+        const meta = element(item, 'ch-need-meta');
+        element(meta, '', name, 'span');
+        const text = element(meta, 'ch-num', '', 'span');
+        const fill = element(element(item, 'ch-need-bar'), 'ch-need-fill ' + key);
+        ui.bars[key] = { text, fill };
+      }
+      ui.draft = action('征召', () => this.draft(b), 'draft-toggle-btn');
+      ui.draft.dataset.discipleId = b.id ?? '';
+      action('装备军械', () => this.equip(b));
+      action('定位', locate);
+      action('详情', () => {
+        if (typeof g.ui?.openDiscipleDetails === 'function') g.ui.openDiscipleDetails(b);
+        else g.ui?.openModal?.('colony', 'disciples');
+      });
+    } else if (kind === 'building' && !b.hostile && layer(g) !== 'siege') {
+      if (b.id === 'assembler') {
+        action('切换配方', () => this.editMachine(sel, () => cycleMachineRecipe(b, 1)));
+      }
+      if (['assembler', 'furnace', 'resonance_furnace'].includes(b.id)) {
+        ui.feed = action('供料模式', () => this.editMachine(sel, () => {
+          const modes = Object.keys(FEED_LABELS);
+          setMachineFeedMode(b, modes[(modes.indexOf(b.production?.feedMode || 'hybrid') + 1) % modes.length]);
+        }));
+      }
+      if (isIndustrial(BUILDINGS[b.id] || b)) {
+        action('旋转', () => this.editMachine(sel, () => { b.dir = ((b.dir ?? 1) + 1) % 4; }));
+        ui.overlay = action('物流视图 F3', () => this.toggleLogisticsOverlay());
+      } else action('定位', locate);
+      action('拆除', () => this.demolish(sel), 'danger');
+    } else {
+      action('定位', locate);
+      if (kind === 'enemy') action('集火', () => order('focus', { enemyId: b.id, enemy: b }));
+      if (kind === 'building' && b.hostile) action('破门', () => order('attackBuilding', { tx: sel.tx, ty: sel.ty }));
+      if (kind === 'siegeUnit') {
+        if (b.unitClass === 'siege_cannon') action('装填', () => this.equip(b));
+        if (layer(g) === 'siege') action('破门', () => order('breach', {}, [b.id]));
+        action('撤退', () => order('retreat', {}, [b.id]));
+      }
+      if ((kind === 'tile' || kind === 'crop') && layer(g) === 'surface' && unlocked(g, 'build')) {
+        if (kind === 'tile') action('营造', () => this.openArchitect('basic'));
+        action(kind === 'crop' ? '规划种植区' : '划区', () => {
+          if (kind === 'crop') g.activeZoneCropId = b.id;
+          this.openArchitect('zones');
+          if (kind === 'crop') this.chooseZone('growing');
+        });
+      }
+    }
+    delete this.lastSig.inspector;
+  }
+
+  editMachine(sel, change) {
+    const g = this.game, world = currentWorld(g);
+    const tile = worldTile(world, sel.tx, sel.ty);
+    if (tile?.building !== sel.ref || sel.ref.hostile || layer(g) !== 'surface') return;
+    change();
+    markTileDirty(world, tile);
+    g.notifyTileMutation?.(sel.tx, sel.ty, tile, { layer: layer(g) });
+    this.update();
+  }
+
+  demolish(sel) {
+    const g = this.game, world = currentWorld(g), tile = worldTile(world, sel.tx, sel.ty);
+    if (tile?.building !== sel.ref || sel.ref.hostile || layer(g) === 'siege') return;
+    if (!g._placeBuildingAtHover || !world.tiles) {
+      g.clearBuildSelection?.();
+      g.buildSelection = '__demolish__';
+      this.clearSelection();
+      return;
+    }
+    const previous = g.hoverTile, selection = g.buildSelection;
+    try {
+      g.hoverTile = { tx: sel.tx, ty: sel.ty };
+      g.buildSelection = '__demolish__';
+      salvageFactoryBuilding(g, tile, world);
+      g._placeBuildingAtHover();
+    } finally {
+      g.hoverTile = previous;
+      g.buildSelection = selection;
+    }
+    if (!tile.building) this.clearSelection();
+  }
+
+  equip(d) {
+    const g = this.game;
+    if (!hasOperationalArmory(g).hasArmory) return g.toast?.('请先建造军械库。', 'warn');
+    const rifle = d.loadout?.rifle || g.inv?.army_rifle > 0;
+    const spec = isEngine(d) ? { ammo: 16 } : { armor: true, rifle: !!rifle, ammo: rifle ? 24 : 0 };
+    const result = (this.options.issueLoadout || issueLoadout)(g, d, spec, { partial: true });
+    if (!result?.ok) g.toast?.('军械库暂缺可领用的装备或弹药。', 'warn');
+    this.update();
+  }
+
+  row(name, value, progress) {
+    const ui = this.inspectorUI;
+    let row = ui.rows[name];
+    if (!row) {
+      const el = element(ui.body, 'ch-insp-row');
+      el.style.cssText = 'min-height:18px;padding:1px 5px;flex-shrink:0';
+      element(el, 'ch-insp-label', name);
+      const fill = progress == null ? null : element(element(el, 'ch-prog-track'), 'ch-prog-fill');
+      row = ui.rows[name] = { fill, text: element(el, 'ch-insp-val') };
+    }
+    label(row.text, value);
+    if (row.fill) row.fill.style.width = percent(progress) + '%';
+  }
+
+  renderInspector() {
+    const g = this.game, sel = this.state.selectedEntity;
+    show(this.inspector, !!sel && !this.state.architectOpen);
+    if (!sel || this.state.architectOpen) return;
+    const { kind, ref: d, tx, ty } = sel;
+    const world = currentWorld(g), tile = worldTile(world, tx, ty);
+    const stale = layer(g) !== this.selectionLayer ||
+      (kind === 'building' && tile && tile.building !== d) || (kind === 'crop' && tile && tile.crop !== d) ||
+      (kind === 'tile' && tile && tile !== d) || (kind === 'disciple' && (!resident(d) || !g.disciples?.includes(d))) ||
+      d.dead || d.hp <= 0;
+    if (stale) {
+      this.state.selectedEntity = null;
+      show(this.inspector, false);
+      return;
+    }
+    if (this.inspected !== sel) this.mountInspector(sel);
+    const ui = this.inspectorUI;
+    const header = (name, sub, text, state = 'ok') => {
+      label(ui.title, name);
+      label(ui.sub, sub);
+      label(ui.status, text);
+      ui.status.className = 'ch-status-pill ' + state.replaceAll('_', '-');
+    };
+    const hp = number(d.hp) + '/' + number(d.maxHp || BUILDINGS[d.id]?.hp || 100);
+    const location = '地块 ' + tx + ', ' + ty;
+    if (kind === 'disciple') {
+      const mood = number(d.mood ?? 75);
+      const values = { hp: number(d.hp), mood, hunger: number(d.needs?.hunger ?? d.hunger ?? 88),
+        rest: number(d.needs?.rest ?? 88), recreation: number(d.needs?.recreation ?? 82), comfort: number(d.needs?.comfort ?? 70) };
+      const gear = [d.loadout?.armor, d.loadout?.rifle].filter(Boolean).map(itemName).join(' · ') || '未装备';
+      const task = d.currentTask?.name || d.activeZoneTask?.name || d.state || (d.drafted ? '征召待命' : '待命');
+      const title = d.title?.name || d.title || d.bg || (d.role === 'soldier' ? '战斗门人' : '门人');
+      if (!this.changed('inspector', [d.name, title, task, gear, d.drafted, hp, ...Object.values(values)].join('|'))) return;
+      header(d.name || '门人', title + ' · ' + task, d.drafted ? '已征召' : '心情 ' + mood, d.drafted ? 'drafted' : mood < 20 ? 'critical' : mood < 40 ? 'warn' : 'ok');
+      for (const [key, value] of Object.entries(values)) {
+        const bar = ui.bars[key];
+        label(bar.text, key === 'hp' ? hp : value);
+        bar.fill.style.width = percent(value / (key === 'hp' ? d.maxHp || 100 : 100)) + '%';
+      }
+      this.row('军械', gear);
+      label(ui.draft, d.drafted ? '解召' : '征召');
+      ui.draft.classList.toggle('drafted', !!d.drafted);
+    } else if (kind === 'building') {
+      const def = BUILDINGS[d.id] || d;
+      const diag = getMachineDiagnostics(g, world, tile);
+      const { status, statusLabel, recipe, progress, powerActual, powerNeed, readyOutput, inputBins, outputDir, targetName, throughputPerMin } = diag;
+      const p = d.production;
+      const mode = FEED_LABELS[p?.feedMode || 'hybrid'];
+      const next = d.id === 'assembler' ? getAssemblerRecipe(d.recipeIdx) : null;
+      const percentDone = percent(progress);
+      const active = p?.activeJob?.inputs || {};
+      const needs = recipe?.inputs || {};
+      const keys = new Set([...Object.keys(active), ...Object.keys(inputBins), ...Object.keys(needs)]);
+      const inputs = [...keys].map(id => {
+        const held = (active[id] || 0) + (inputBins[id] || 0);
+        return itemName(id) + ' ' + held + (needs[id] ? '/' + needs[id] : '');
+      }).join('、') || (d.inputItem ? itemName(d.inputItem) : '空');
+      const outputs = readyOutput ? itemName(readyOutput.item) + '×' + readyOutput.count : '空';
+      const name = def.name || (d.id === 'warehouse_grand' ? '宗门巨仓' : d.id);
+      const nextLabel = next && recipe && recipe.id !== next.id ? ' · 已选 ' + next.label : '';
+      if (!this.changed('inspector', [hp, status, mode, recipe?.label, nextLabel, percentDone, powerActual, inputs, outputs,
+        outputDir, targetName, throughputPerMin, this.state.logisticsOverlay, d.blueprint, d.buildProgress].join('|'))) return;
+      header(name, location + ' · 耐久 ' + hp, d.blueprint ? '施工中' : d.hostile ? '敌方' : statusLabel, d.hostile ? 'critical' : status);
+      if (isIndustrial(def)) {
+        this.row('配方', (recipe?.label || (d.blueprint ? '施工' : '待命')) + nextLabel + '  ' + percentDone + '%', progress);
+        this.row('供电', fmt(powerActual) + ' / ' + fmt(powerNeed) + ' kW' + (def.powerGen ? ' · 发电 +' + def.powerGen + ' kW' : '') + (ui.feed ? ' · ' + mode + '供料' : ''));
+        this.row('原料 / 成品', inputs + ' / ' + outputs);
+        this.row('输出', DIR[outputDir] + ' → ' + targetName + ' · ' + throughputPerMin + '/分');
+        ui.overlay?.classList.toggle('active', this.state.logisticsOverlay);
+      } else {
+        this.row('耐久', hp, d.hp / (d.maxHp || def.hp || 100));
+        if (powerNeed) this.row('供电', fmt(powerActual) + ' / ' + powerNeed + ' kW');
+        if (def.dmg) this.row('伤害 / 射程', def.dmg + ' / ' + def.range);
+        this.row('用途', def.desc || '宗门设施');
+      }
+    } else if (kind === 'crop' || kind === 'tile') {
+      const crop = kind === 'crop' ? d : tile?.crop;
+      const def = CROPS[crop?.id];
+      const moist = percent(tile?.moisture ?? (tile?.watered ? 1 : 0));
+      const growth = percent(crop?.growth / (crop?.maxGrowth || def?.growTime || 1));
+      if (!this.changed('inspector', [moist, growth, crop?.quality, crop?.stage, tile?.tilled, tile?.ground, tile?.resource?.reserves].join('|'))) return;
+      const stage = { seed: '种子', seedling: '幼苗', sprout: '萌芽', growing: '生长', establishing: '扎根', drying: '排干', mature: '成熟', ripe: '可收获' }[crop?.stage] || (growth >= 100 ? '可收获' : '生长中');
+      header(def?.name || (tile?.tilled ? '灵田' : '地块'), location, def ? stage : tile?.watered ? '湿润' : '地貌', 'idle');
+      this.row('土壤水分', moist + '%', moist / 100);
+      if (def) {
+        const forecast = forecastHarvest(tile);
+        this.row('生长进度', growth + '%', growth / 100);
+        this.row('预计产量', itemName(def.yieldItem) + ' × ' + (forecast?.quantity ?? (def.yieldMin + '–' + def.yieldMax)));
+        this.row('田间管理', forecast?.nextAction || (growth >= 100 ? '收获' : '等待生长'));
+      } else {
+        this.row('地表', { grass: '草地', sand: '沙地', water: '水面', cave_stone: '山腹岩地', dirt: '泥土' }[tile?.ground] || tile?.ground || '未知');
+        this.row('资源', tile?.resource?.name || itemName(tile?.resource?.item) || '无');
+        this.row('储量', tile?.resource?.reserves ?? '无');
+      }
+    } else {
+      const target = d.activeOrder?.target || d.focusBuilding || d.target || d.draftOrder;
+      const goal = target?.name || target?.enemy?.name || (target?.tx != null ? '地块 ' + target.tx + ', ' + target.ty : '无');
+      const ammo = d.loadout?.ammo ?? d.ammo ?? '无', damage = d.dmg ?? d.damage ?? d.atk ?? 0;
+      if (!this.changed('inspector', [hp, damage, ammo, goal, d.name, d.state, d.range].join('|'))) return;
+      header(d.name || (kind === 'enemy' ? '敌军' : '攻城器械'), d.state || '战斗中', kind === 'enemy' ? '敌方' : '我方', kind === 'enemy' ? 'critical' : 'ok');
+      this.row('气血', hp, d.hp / (d.maxHp || 100));
+      this.row('伤害 / 射程', damage + ' / ' + (d.range ?? '近战'));
+      this.row('弹药', ammo);
+      this.row('目标', goal);
+    }
+  }
+
+  toggleArchitect(cat) {
+    if (this.state.architectOpen && (!cat || (CATEGORY_ALIAS[cat] || cat) === this.state.architectCategory)) {
+      return this.closeArchitect(false);
+    }
+    return this.openArchitect(cat);
+  }
+
+  openArchitect(cat) {
+    const g = this.game, s = this.state;
+    if (layer(g) === 'siege' || !unlocked(g, 'build')) return false;
+    cat = CATEGORY_ALIAS[cat] || cat || s.architectCategory;
+    if (!Object.hasOwn(CATEGORIES, cat) || !this.categoryAllowed(cat)) cat = 'basic';
+    if (s.architectCategory !== cat) {
+      s.architectSearch = '';
+      s.hoveredBuildId = null;
+      if (g.activeZoneTool) g.clearBuildSelection?.();
+    }
+    s.architectOpen = true;
+    s.architectCategory = cat;
+    s.zoneSubMode = cat === 'zones';
+    if (s.zoneSubMode && g.buildSelection) g.clearBuildSelection?.();
+    this.update();
+    return true;
+  }
+
+  closeArchitect(cancel) {
+    this.state.architectOpen = this.state.zoneSubMode = false;
+    if (cancel) {
+      if (this.game.clearBuildSelection) this.game.clearBuildSelection();
+      else this.game.buildSelection = this.game.activeZoneTool = null;
+    }
+    this.update();
+    return false;
+  }
+
+  categoryAllowed(cat) {
+    const g = this.game;
+    if ((cat === 'factory' || cat === 'blueprints') && (layer(g) !== 'surface' || !canUseFactory(g))) return false;
+    return cat !== 'zones' || layer(g) === 'surface';
+  }
+
+  mountDrawer() {
+    const rail = element(this.drawer, 'ch-arch-cats');
+    this.categories = {};
+    for (const [cat, name] of Object.entries(CATEGORIES)) {
+      const btn = button(rail, 'ch-arch-cat-btn', name, () => this.openArchitect(cat));
+      btn.dataset.category = cat;
+      this.categories[cat] = btn;
+    }
+    const demolish = button(rail, 'ch-btn danger sm', '拆除工具', () => {
+      this.game.clearBuildSelection?.();
+      this.game.buildSelection = '__demolish__';
+      this.update();
+    });
+    demolish.style.margin = 'auto 5px 5px';
+    const center = element(this.drawer, 'ch-arch-center');
+    const top = element(center, 'ch-arch-top');
+    this.search = element(top, 'ch-arch-search', null, 'input');
+    this.search.type = 'search';
+    this.search.placeholder = '搜索建筑或蓝图';
+    this.search.setAttribute('aria-label', '搜索建筑或蓝图');
+    this.search.addEventListener('input', e => this.dispatch({ type: 'SET_ARCHITECT_SEARCH', value: e.target.value }));
+    this.zoneTitle = element(top, 'ch-res-title', '拖动地图划定范围');
+    const wrap = element(center, 'ch-arch-grid-wrap');
+    this.grid = element(wrap, 'ch-arch-grid');
+    this.buildButtons = new Map();
+    this.mountZones(wrap);
+    const detail = element(this.drawer, 'ch-arch-detail');
+    const head = element(detail, 'ch-arch-detail-head');
+    this.detailName = element(head, 'ch-arch-detail-name');
+    const close = button(head, 'ch-close-btn', '', () => this.closeArchitect(true));
+    close.setAttribute('aria-label', '关闭营造');
+    this.icon(close, 'close');
+    this.detailBody = element(detail, 'ch-arch-detail-body');
+    this.detailFoot = element(detail, 'ch-arch-detail-foot');
+    this.detailFoot.style.fontSize = '11px';
+  }
+
+  mountZones(parent) {
+    this.zones = element(parent, 'ch-zone-tools');
+    const toolbar = element(this.zones, 'zone-toolbar');
+    toolbar.dataset.lsZoneToolbar = '1';
+    toolbar.style.cssText = 'display:flex;gap:3px;flex-wrap:wrap;position:static;transform:none;padding:3px';
+    this.zoneButtons = {};
+    for (const kind of [...Object.keys(ZONE_DEFS), 'clear']) {
+      const b = button(toolbar, 'ch-btn sm zone-btn', ZONE_DEFS[kind]?.name || '清除', () => this.chooseZone(kind));
+      b.dataset.zone = kind;
+      this.zoneButtons[kind] = b;
+    }
+    const select = (name, fn) => {
+      const row = element(this.zones, 'ch-insp-row', name, 'label');
+      const input = element(row, 'ch-arch-search', null, 'select');
+      input.setAttribute('aria-label', name);
+      input.addEventListener('change', fn);
+      return input;
+    };
+    this.zoneSelect = select('编辑区域', e => {
+      this.zoneId = e.target.value;
+      this.update();
+    });
+    this.cropSelect = select('种植作物', e => {
+      const g = this.game;
+      g.activeZoneCropId = e.target.value;
+      const zone = this.currentZone();
+      if (zone?.kind === 'growing') setGrowingZoneCrop(g, zone.id, e.target.value);
+      this.update();
+    });
+    for (const [id, crop] of Object.entries(CROPS)) element(this.cropSelect, '', crop.name, 'option').value = id;
+    element(this.zones, 'ch-arch-desc', '储存区允许收纳');
+    const filters = element(this.zones, 'ch-stockpile-filters');
+    filters.style.cssText = 'display:grid;gap:3px;grid-template-columns:repeat(3,minmax(0,1fr))';
+    this.filters = {};
+    for (const cat of ITEM_CATEGORY_ORDER) {
+      const b = button(filters, 'ch-btn sm', ITEM_CATEGORY_META[cat].label, () => {
+        const zone = this.currentZone();
+        if (zone?.kind === 'stockpile') toggleStockpileCategory(this.game, zone.id, cat);
+        else {
+          const allowed = new Set(this.game.activeStockpileCategories || ITEM_CATEGORY_ORDER);
+          if (!allowed.delete(cat)) allowed.add(cat);
+          this.game.activeStockpileCategories = [...allowed];
+        }
+        this.update();
+      });
+      b.dataset.category = cat;
+      this.filters[cat] = b;
+    }
+  }
+
+  currentZone() {
+    return (this.game.colony?.zones || []).find(z => String(z.id) === this.zoneId);
+  }
+
+  getZoneOptions(kind = this.game.activeZoneTool) {
+    if (kind === 'stockpile') return { allowedCategories: [...(this.game.activeStockpileCategories || ITEM_CATEGORY_ORDER)] };
+    if (kind === 'growing') return { cropId: this.game.activeZoneCropId || 'rice' };
+    return {};
+  }
+
+  chooseZone(kind) {
+    const g = this.game;
+    if (layer(g) !== 'surface' || (!Object.hasOwn(ZONE_DEFS, kind) && kind !== 'clear')) return;
+    this.zoneId = '';
+    const opts = this.getZoneOptions(kind);
+    if (g.setZoneTool) g.setZoneTool(kind, opts);
+    else { g.buildSelection = null; g.activeZoneTool = kind; }
+    this.update();
+  }
+
+  renderZones() {
+    const g = this.game, kinds = this.zoneButtons;
+    const zones = (g.colony?.zones || []).filter(z => z.kind === 'growing' || z.kind === 'stockpile');
+    if (this.changed('zoneList', JSON.stringify(zones.map(z => [z.id, z.kind, z.tiles?.length])))) {
+      this.zoneSelect.replaceChildren();
+      element(this.zoneSelect, '', '新划区域', 'option').value = '';
+      for (const z of zones) {
+        const text = ZONE_DEFS[z.kind].name + ' ' + z.id + ' · ' + (z.tiles?.length || 0) + '格';
+        element(this.zoneSelect, '', text, 'option').value = z.id;
+      }
+      if (!this.currentZone()) this.zoneId = '';
+    }
+    const z = this.currentZone();
+    const allowed = z?.kind === 'stockpile' ? z.allowedCategories : g.activeStockpileCategories;
+    const crop = z?.kind === 'growing' ? z.cropId : g.activeZoneCropId;
+    const key = z?.kind || g.activeZoneTool;
+    if (!this.changed('zones', [this.zoneId, key, crop, (allowed || ITEM_CATEGORY_ORDER).join('/')].join('|'))) return;
+    this.zoneSelect.value = this.zoneId || '';
+    this.cropSelect.value = crop || 'rice';
+    for (const [kind, b] of Object.entries(kinds)) b.classList.toggle('active', key === kind);
+    for (const [cat, b] of Object.entries(this.filters)) {
+      const on = (allowed || ITEM_CATEGORY_ORDER).includes(cat);
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+    label(this.detailName, ZONE_DEFS[key]?.name || (key === 'clear' ? '清除区域' : '划区统筹'));
+    label(this.detailBody, ZONE_DEFS[key]?.desc || (key === 'clear' ? '在地图上拖选范围以清除区域规划。' : '选择区域工具，在地图上拖动框选。也可以编辑已划定的种植区和储存区。'));
+    label(this.detailFoot, '[右键/Esc] 取消');
+  }
+
+  catalog() {
+    const g = this.game, cat = this.state.architectCategory;
+    if (cat === 'blueprints') {
+      const entries = [{ id: '__capture_bp__', name: '框选蓝图', desc: '在地图上框选现有产线，保存为可旋转的蓝图。' }];
+      for (const st of Object.values(FACTORY_STAMPS)) entries.push({ ...st, id: '__stamp__:' + st.id, cost: st.totalCost });
+      for (const bp of g.customBlueprints || []) entries.push({ ...bp, id: '__custom_bp__:' + bp.id,
+        desc: '自定义产线蓝图，共 ' + bp.items.length + ' 座设施。', cost: computeBlueprintCost(bp.items) });
+      return entries;
+    }
+    const industry = layer(g) === 'surface' && canUseFactory(g);
+    return Object.values(BUILDINGS).filter(b => {
+      if (b.hostileOnly || (b.minUnlock && !unlocked(g, b.minUnlock)) || (isIndustrial(b) && !industry)) return false;
+      return cat === 'basic' ? ['survival', 'colony', 'wonder'].includes(b.cat) : b.cat === cat;
+    });
+  }
+
+  techNeeded(def) {
+    if (dev(this.game)) return '';
+    const defs = def.items ? [def, ...def.items.map(it => BUILDINGS[it.id])] : [def];
+    if (defs.some(b => b?.minUnlock && !unlocked(this.game, b.minUnlock))) return '前置营造权限';
+    const id = defs.find(b => b?.reqTech && !this.game.hasTech?.(b.reqTech))?.reqTech;
+    return id ? TECHS.find(t => t.id === id)?.name || id : '';
+  }
+
+  chooseBuild(id) {
+    const g = this.game, def = this.catalog().find(d => d.id === id);
+    if (!def || !this.categoryAllowed(this.state.architectCategory) || !unlocked(g, 'build') || layer(g) === 'siege') return;
+    this.state.hoveredBuildId = id;
+    const needed = this.techNeeded(def);
+    if (needed) {
+      g.toast?.('需先研究' + needed, 'warn');
+      this.update();
+      return;
+    }
+    g.clearBuildSelection?.();
+    g.activeZoneTool = null;
+    if (id === '__capture_bp__') g.startBlueprintCaptureMode?.();
+    else if (id.startsWith('__custom_bp__:')) g.selectCustomBlueprint?.(id.slice('__custom_bp__:'.length));
+    else g.buildSelection = id;
+    this.update();
+  }
+
+  renderDrawer() {
+    const s = this.state, g = this.game;
+    show(this.drawer, s.architectOpen);
+    if (!s.architectOpen) return;
+    if (!this.categoryAllowed(s.architectCategory)) {
+      s.architectCategory = 'basic';
+      s.zoneSubMode = false;
+    }
+    const cat = s.architectCategory;
+    for (const [key, btn] of Object.entries(this.categories)) {
+      show(btn, this.categoryAllowed(key));
+      btn.classList.toggle('active', cat === key);
+    }
+    show(this.grid, !s.zoneSubMode);
+    show(this.search, !s.zoneSubMode);
+    show(this.zoneTitle, s.zoneSubMode);
+    show(this.zones, s.zoneSubMode);
+    if (this.search.value !== s.architectSearch) this.search.value = s.architectSearch;
+    if (s.zoneSubMode) {
+      delete this.lastSig.detail;
+      this.renderZones();
+      return;
+    }
+    delete this.lastSig.zones;
+    const search = s.architectSearch.trim().toLowerCase();
+    const list = this.catalog().filter(d => !search || (d.name + ' ' + d.id).toLowerCase().includes(search));
+    const key = cat + '|' + list.map(b => b.id + '/' + b.name).join('|');
+    if (this.changed('grid', key)) {
+      this.grid.replaceChildren();
+      this.buildButtons.clear();
+      for (const def of list) {
+        const btn = button(this.grid, 'ch-arch-tile', '', () => this.chooseBuild(def.id));
+        btn.dataset.buildId = def.id;
+        btn.title = clean(def.name);
+        btn.style.cssText = 'min-height:58px;height:auto;min-width:0';
+        this.sprite(element(btn, 'ch-arch-tile-ico'), def.id);
+        const tag = element(btn, 'ch-arch-tile-tag', def.name);
+        tag.style.cssText = 'white-space:normal;overflow:visible;overflow-wrap:anywhere;line-height:1.2;font-size:10px;color:inherit';
+        const hover = () => {
+          if (s.hoveredBuildId === def.id) return;
+          s.hoveredBuildId = def.id;
+          this.renderDetail(def);
+        };
+        btn.addEventListener('mouseenter', hover);
+        btn.addEventListener('focus', hover);
+        this.buildButtons.set(def.id, btn);
+      }
+    }
+    for (const def of list) {
+      const btn = this.buildButtons.get(def.id);
+      const locked = !!this.techNeeded(def);
+      const short = Object.entries(def.cost || {}).some(([id, n]) => number(g.inv?.[id]) < n);
+      const active = g.buildSelection === def.id;
+      const sig = [locked, short, active].join('/');
+      if (btn.dataset.state === sig) continue;
+      btn.dataset.state = sig;
+      btn.classList.toggle('locked', locked);
+      btn.classList.toggle('unaffordable', short);
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-disabled', String(locked));
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    this.renderDetail(list.find(d => d.id === s.hoveredBuildId) || list.find(d => d.id === g.buildSelection) || list[0]);
+  }
+
+  renderDetail(def) {
+    const g = this.game;
+    const cost = Object.entries(def?.cost || {}).map(([id, n]) => [id, n, number(g.inv?.[id])]);
+    const needed = def && this.techNeeded(def);
+    if (!this.changed('detail', JSON.stringify([def?.id, def?.name, cost, needed]))) return;
+    label(this.detailName, def?.name || '没有匹配项');
+    label(this.detailFoot, '[R]旋转  [右键/Esc]取消');
+    if (!def) {
+      label(this.detailBody, '更换搜索词或选择其他分类。');
+      return;
+    }
+    const layout = JSON.stringify([def.id, def.name, cost.map(([id]) => id)]);
+    if (this.detailId !== layout || !this.costRows?.isConnected) {
+      this.detailId = layout;
+      this.detailBody.replaceChildren();
+      const meta = element(this.detailBody, 'ch-arch-meta-row');
+      element(meta, 'ch-arch-meta-tag', (def.sizeW || def.width || 1) + '×' + (def.sizeH || def.height || 1));
+      let gen = def.powerGen || 0, use = def.powerUse || 0;
+      for (const part of def.items || []) {
+        gen += BUILDINGS[part.id]?.powerGen || 0;
+        use += BUILDINGS[part.id]?.powerUse || 0;
+      }
+      if (gen) element(meta, 'ch-arch-meta-tag power-gen', '发电 +' + gen + ' kW');
+      if (use) element(meta, 'ch-arch-meta-tag power-use', '耗电 ' + use + ' kW');
+      this.techLabel = element(this.detailBody, 'ch-arch-desc');
+      element(this.detailBody, 'ch-arch-desc', (def.desc || '').replace(/按\s*T/g, '按 R'));
+      this.costRows = element(this.detailBody, 'ch-cost-list');
+      this.costViews = new Map();
+      if (cost.length) element(this.costRows, 'ch-arch-desc', '材料 · 拥有 / 需要');
+      for (const [id] of cost) {
+        const row = element(this.costRows, 'ch-cost-row');
+        element(row, 'ch-cost-name', itemName(id));
+        this.costViews.set(id, { row, qty: element(row, 'ch-cost-qty ch-num') });
+      }
+    }
+    label(this.techLabel, needed ? '需先研究' + needed : '');
+    show(this.techLabel, !!needed);
+    for (const [id, need, have] of cost) {
+      const view = this.costViews.get(id);
+      view.row.className = 'ch-cost-row ' + (have >= need ? 'ok' : 'short');
+      label(view.qty, have + ' / ' + need);
+    }
+  }
+
+  mountFunctions() {
+    this.functionButtons = {};
+    for (const [key, name, shortcut] of FUNCTIONS) {
+      const btn = button(this.functions, 'ch-fn-btn', '', () => {
+        if (key === 'build') this.toggleArchitect();
+        else if (key === 'zones') this.toggleArchitect('zones');
+        else if (key === 'logistics') this.toggleLogisticsOverlay();
+        else if (this.game.ui?.toggleModal) this.game.ui.toggleModal(key);
+        else this.game.ui?.openModal?.(key);
+      });
+      btn.dataset.action = key;
+      this.icon(btn, key, 13);
+      element(btn, '', name, 'span');
+      if (shortcut) element(btn, '', '[' + shortcut + ']', 'kbd');
+      this.functionButtons[key] = btn;
+    }
+  }
+
+  toggleLogisticsOverlay() {
+    if (!this.state.logisticsOverlay && !canUseFactory(this.game)) return false;
+    this.game.logisticsOverlay = this.state.logisticsOverlay = !this.state.logisticsOverlay;
+    this.update();
+    return this.state.logisticsOverlay;
+  }
+
+  renderFunctions() {
+    const g = this.game, s = this.state;
+    const access = FUNCTIONS.map(([key]) => {
+      if (key === 'logistics') return layer(g) === 'surface' && canUseFactory(g);
+      if (key === 'zones') return layer(g) === 'surface' && unlocked(g, 'build');
+      if (key === 'build' && layer(g) === 'siege') return false;
+      return unlocked(g, key);
+    });
+    if (!this.changed('functions', [s.architectOpen, s.zoneSubMode, s.logisticsOverlay, ...access].join('/'))) return;
+    show(this.functions, access.some(Boolean));
+    FUNCTIONS.forEach(([key], i) => {
+      const btn = this.functionButtons[key];
+      show(btn, access[i]);
+      const active = key === 'logistics' ? s.logisticsOverlay : key === 'zones' ? s.zoneSubMode : key === 'build' && s.architectOpen && !s.zoneSubMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  // Timestamped calls come from the render loop (milliseconds). Actions
+  // invalidate immediately. No layout reads or DOM resets on steady frames.
+  update(now) {
+    if (!this.root) return;
+    if (Number.isFinite(now) && now >= this.lastUpdate && now - this.lastUpdate < 80) return;
+    this.lastUpdate = now;
+    if (this.game.running === false) {
+      for (const el of this.widgets) show(el, false);
+      delete this.lastSig.functions;
+      return;
+    }
+    if (layer(this.game) === 'siege' || !unlocked(this.game, 'build')) {
+      this.state.architectOpen = this.state.zoneSubMode = false;
+    }
+    this.renderPortraits();
+    this.renderResources();
+    this.renderInspector();
+    this.renderDrawer();
+    this.renderFunctions();
+  }
+
+  // Union of clipped widget rectangles, in CSS pixels. Only requested by QA.
+  getOcclusionArea() {
+    if (!this.root) return 0;
+    const rects = this.widgets.filter(el => !el.hidden).map(el => el.getBoundingClientRect()).map(r => ({
+      l: Math.max(0, r.left), t: Math.max(0, r.top),
+      r: Math.min(window.innerWidth, r.right), b: Math.min(window.innerHeight, r.bottom),
+    })).filter(r => r.r > r.l && r.b > r.t);
+    const xs = [...new Set(rects.flatMap(r => [r.l, r.r]))].sort((a, b) => a - b);
+    let area = 0;
+    for (let i = 1; i < xs.length; i++) {
+      const strip = rects.filter(r => r.l < xs[i] && r.r > xs[i - 1]).sort((a, b) => a.t - b.t);
+      let bottom = 0;
+      for (const r of strip) {
+        area += Math.max(0, r.b - Math.max(bottom, r.t)) * (xs[i] - xs[i - 1]);
+        bottom = Math.max(bottom, r.b);
+      }
+    }
+    return Math.round(area);
+  }
+}

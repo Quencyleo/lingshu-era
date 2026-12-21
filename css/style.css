@@ -9282,3 +9282,702 @@ body.a11y-reduced-flash .just-unlocked {
     padding: 9px 11px;
   }
 }
+
+/* ============================================================================
+   v3.5.0 硬朗殖民模拟 & 自动化实感游戏主题重构
+   彻底移除网页毛玻璃、大圆角卡片、霓虹外发光与实心大黄条，统一 0-2px 1px 金属硬框
+   ============================================================================ */
+
+/* 1. 清除全站毛玻璃背景模糊与重装饰光晕 */
+.overlay-screen,
+.title-card,
+.title-card.title-sidebar,
+.modal-backdrop,
+.event-modal,
+.hotkey-sheet,
+.npc-dlg-backdrop,
+.npc-dlg-card,
+.rift-blessing-overlay,
+.downed-banner {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.modal-backdrop {
+  background: rgba(8, 10, 14, 0.72);
+}
+
+/* 2. 统一硬边金属框体（0-2px 圆角 / 1px #475163 外框 + #0c0f14 内凹线） */
+.modal-window,
+.scroll-shell .modal-window,
+.event-modal,
+.hotkey-sheet,
+.npc-dlg-card,
+.title-card,
+.title-card.title-sidebar {
+  background: #171b22;
+  border: 1px solid #475163;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px #0c0f14, 0 4px 16px rgba(0, 0, 0, 0.65);
+}
+
+.modal-header {
+  padding: 8px 14px;
+  background: #1e232c;
+  border-bottom: 1px solid #353e4e;
+}
+
+.modal-header h2 {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #e6ebf2;
+}
+
+.modal-body {
+  padding: 10px 14px;
+  background: #14181f;
+}
+
+.scroll-folder-tabs {
+  gap: 2px;
+  padding: 0 2px;
+}
+
+.folder-tab {
+  padding: 5px 13px 6px;
+  border-radius: 2px 2px 0 0;
+  background: #14181f;
+  border: 1px solid #353e4e;
+  border-bottom: none;
+  color: #98a4b7;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.folder-tab:hover {
+  background: #1e232c;
+  color: #e6ebf2;
+}
+
+.folder-tab.active {
+  background: #1e232c;
+  border-color: #475163;
+  border-top: 2px solid #d4a652;
+  color: #f3d796;
+  padding-bottom: 7px;
+}
+
+.tab-btn,
+.modal-codex-btn,
+.modal-close,
+.inv2-cat-btn,
+.inv2-search,
+.inv2-drawer-toggle,
+.chr-filter-btn,
+.cosmos-scale-btn,
+.globe-action-btn,
+.zone-btn,
+.draft-toggle-btn {
+  border-radius: 1px;
+  background: #1e232c;
+  border: 1px solid #3c4556;
+  box-shadow: inset 0 0 0 1px #0c0f14;
+  color: #d0d8e4;
+}
+
+.tab-btn:hover,
+.modal-codex-btn:hover,
+.inv2-cat-btn:hover,
+.chr-filter-btn:hover,
+.cosmos-scale-btn:hover,
+.globe-action-btn:hover,
+.zone-btn:hover {
+  background: #272f3d;
+  border-color: #6b7891;
+  color: #ffffff;
+}
+
+.tab-btn.active,
+.inv2-cat-btn.active,
+.chr-filter-btn.active,
+.cosmos-scale-btn.active {
+  background: #2b2518;
+  border-color: #d4a652;
+  color: #f3d796;
+}
+
+.modal-close:hover {
+  background: #3d1f21;
+  border-color: #d9534f;
+  color: #ffffff;
+}
+
+/* 3. 所有内容区容器、表单卡片、信函与浮层统一 0-2px 硬边金属质感 */
+.panel-box,
+.v30-section,
+.v30-section.orbital,
+.v30-section.vehicle,
+.v29-section-box,
+.item-card,
+.equip-slot-card,
+.save-slot-card,
+.v30-body-part-card,
+.cosmos-scale-bar,
+.wh-portrait-card,
+.commission-strip,
+.commission-card,
+.shipping-panel,
+.contract-card,
+.work-prio-wrap,
+.zone-toolbar,
+.mood-meter,
+.globe-canvas-wrap,
+.globe-info-card,
+.inv2-inspector,
+.inv2-insp-icon,
+.inv2-empty-state,
+.inv2-stat-chip,
+.cost-chip,
+.badge-tag,
+.pending-letter-pill,
+.toast,
+.quest-ribbon-body,
+.siege-ribbon,
+.cavern-ribbon,
+.alert-ribbon,
+.rift-wave-ribbon,
+.clock-plaque,
+.clock-drawer,
+.vbars-frame,
+.scroll-entry-btn,
+.interaction-prompt,
+.context-hint,
+.live-preview-badge {
+  background: #171b22;
+  border: 1px solid #475163;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px #0c0f14, 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.item-card,
+.equip-slot-card,
+.save-slot-card,
+.commission-card,
+.contract-card,
+.mood-meter,
+.inv2-inspector {
+  background: #1b2029;
+  border-color: #384152;
+  box-shadow: inset 0 0 0 1px #0c0f14;
+}
+
+.item-card:hover,
+.save-slot-card:hover,
+.commission-card:hover {
+  background: #232a36;
+  border-color: #5b6880;
+}
+
+.item-card.active-card,
+.save-slot-card.active-slot {
+  background: #272219;
+  border-color: #d4a652;
+}
+
+.item-card.unlocked {
+  background: #162623;
+  border-color: #3eb89a;
+}
+
+.contract-card {
+  border-left: 2px solid #d4a652;
+}
+
+.globe-info-card {
+  border-left: 2px solid #d4a652;
+}
+
+.toast {
+  border-left: 2px solid #d4a652;
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+.rift-wave-ribbon {
+  border-color: #3eb89a;
+  color: #dff7f0;
+}
+
+/* 4. 消灭实心大黄条与霓虹光晕按钮，改为金属哑光硬边按键 */
+.btn-primary,
+.btn-gold {
+  background: #2d2618;
+  border: 1px solid #d4a652;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px #141008;
+  color: #f4d998;
+  font-weight: 700;
+  animation: none;
+}
+
+.btn-primary:hover:not(:disabled),
+.btn-gold:hover:not(:disabled) {
+  background: #3d3320;
+  border-color: #e5be70;
+  color: #fff3cf;
+}
+
+.btn-secondary,
+.btn-mini {
+  background: #1e232c;
+  border: 1px solid #475163;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px #0c0f14;
+  color: #e2e8f0;
+}
+
+.btn-secondary:hover:not(:disabled),
+.btn-mini:hover:not(:disabled) {
+  background: #2a3240;
+  border-color: #d4a652;
+  color: #ffffff;
+}
+
+.btn-cyan {
+  background: #152925;
+  border: 1px solid #3eb89a;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px #0b1614;
+  color: #8ce5cf;
+}
+
+.btn-cyan:hover:not(:disabled) {
+  background: #1d3833;
+  border-color: #54cfb1;
+  color: #d7fbf1;
+}
+
+.btn-danger {
+  background: #31191a;
+  border: 1px solid #d9534f;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px #180b0b;
+  color: #f6b0ae;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #422022;
+  border-color: #eb6b67;
+  color: #ffffff;
+}
+
+.title-form input,
+.title-form select,
+.form-input {
+  background: #111419;
+  border: 1px solid #475163;
+  border-radius: 1px;
+}
+
+/* 5. 紧凑游戏表单/表格风格：灵市卡片、工作优先级表、背包格（行高 28-32px、tabular-nums、禁止误裁字） */
+.card-grid {
+  gap: 7px;
+}
+
+.item-card-compact {
+  padding: 7px 9px;
+  gap: 5px;
+}
+
+.item-card-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e6ebf2;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.compact-one-line {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #98a4b7;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.qr-text {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.3;
+}
+
+.market-btn-row {
+  gap: 4px;
+}
+
+.market-btn-row button {
+  height: 26px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-tag,
+.cost-chip,
+.inv2-qty,
+.clock-gold-val,
+.clock-digital,
+.clock-power-pill,
+.qr-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 门人 1-4 级工作优先级表：严格紧凑表格行高 28-30px */
+.work-prio-wrap {
+  padding: 4px;
+}
+
+.work-prio-table {
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-prio-table th {
+  height: 28px;
+  padding: 0 6px;
+  background: #1e232c;
+  border: 1px solid #2e3645;
+  color: #d4a652;
+}
+
+.work-prio-table td {
+  height: 30px;
+  padding: 2px 4px;
+  background: #171b22;
+  border: 1px solid #282f3c;
+  border-radius: 0;
+}
+
+.work-prio-table tr:nth-child(even) td {
+  background: #1b2029;
+}
+
+.work-prio-table td.work-prio-name {
+  padding: 0 8px;
+  color: #e6ebf2;
+}
+
+.work-prio-btn {
+  width: 26px;
+  height: 24px;
+  border-radius: 1px;
+  font-size: 12px;
+  box-shadow: inset 0 0 0 1px #0c0f14;
+}
+
+.work-prio-btn:hover {
+  transform: none;
+  border-color: #d4a652;
+}
+
+.work-prio-btn.prio-1 { background: #183d2c; border-color: #3eb89a; color: #cbf7ea; box-shadow: inset 0 0 0 1px #0c0f14; }
+.work-prio-btn.prio-2 { background: #3b2d14; border-color: #d4a652; color: #f9e6b3; box-shadow: inset 0 0 0 1px #0c0f14; }
+.work-prio-btn.prio-3 { background: #1d2d4a; border-color: #5d8fd6; color: #d6e6fb; box-shadow: inset 0 0 0 1px #0c0f14; }
+.work-prio-btn.prio-4 { background: #262e3b; border-color: #7c899e; color: #dce3ee; box-shadow: inset 0 0 0 1px #0c0f14; }
+.work-prio-btn.prio-0 { background: #111419; border-color: #2b3340; color: #546073; box-shadow: none; }
+
+.draft-toggle-btn.drafted {
+  background: #162e2a;
+  border-color: #3eb89a;
+  color: #8ee5cf;
+}
+
+/* 背包格硬边化 */
+.inv2-slot {
+  border-radius: 1px;
+  background: #1b2029;
+  border: 1px solid #353e4e;
+  box-shadow: inset 0 0 0 1px #0c0f14;
+}
+
+.inv2-slot:hover {
+  background: #252b36;
+  border-color: #6b7891;
+}
+
+.inv2-slot.held {
+  background: #152824;
+  border-color: #3eb89a;
+  box-shadow: inset 0 2px 0 #3eb89a;
+}
+
+.inv2-slot.held::after {
+  border-radius: 0;
+  background: #122924;
+  border-color: #3eb89a;
+  color: #8ee5cf;
+}
+
+.inv2-slot.selected {
+  background: #2b2518;
+  border: 1px solid #d4a652;
+  box-shadow: inset 0 0 0 1px #d4a652;
+}
+
+.inv2-slot.held.selected {
+  background: #262519;
+  border: 1px solid #d4a652;
+  box-shadow: inset 0 2px 0 #3eb89a, inset 0 0 0 1px #d4a652;
+}
+
+.inv2-name {
+  font-size: 10.5px;
+  white-space: normal;
+  overflow: hidden;
+  text-overflow: clip;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.15;
+}
+
+/* 6. 右上角 #clockPlaque 紧凑硬朗顶条 + 左上角目标条收紧 */
+#topLeftHud {
+  top: 8px;
+  left: 10px;
+  max-width: 248px;
+  gap: 5px;
+}
+
+.quest-ribbon-body {
+  padding: 5px 8px;
+}
+
+#topRightHud {
+  top: 8px;
+  right: 10px;
+  width: 202px;
+  gap: 5px;
+}
+
+.clock-plaque {
+  padding: 5px 7px;
+  gap: 3px;
+}
+
+.clock-row-date {
+  font-size: 10.5px;
+  color: #dce3ee;
+}
+
+.clock-weather {
+  color: #98a4b7;
+}
+
+.clock-digital {
+  font-size: 14px;
+  font-weight: 800;
+  color: #f3d796;
+  letter-spacing: 0.5px;
+}
+
+.clock-era {
+  background: #2b221a;
+  border: 1px solid #8a643d;
+  color: #ebcfa0;
+  border-radius: 1px;
+}
+
+.clock-row-gold {
+  padding: 2px 6px;
+  background: #111419;
+  border: 1px solid #353e4e;
+  border-radius: 1px;
+  box-shadow: none;
+}
+
+.clock-gold-val {
+  font-size: 12.5px;
+  color: #d4a652;
+}
+
+.clock-power-pill {
+  border-radius: 1px;
+  background: #152925;
+  border: 1px solid #3eb89a;
+  color: #8ee5cf;
+}
+
+.clock-power-pill.warn {
+  background: #31191a;
+  border-color: #d9534f;
+  color: #f6a09d;
+}
+
+.clock-speed-group,
+.clock-icon-btn,
+.clock-save-btn,
+.clock-menu-btn,
+.clock-coop-btn,
+.btn-ribbon-fold {
+  background: #1e232c;
+  border: 1px solid #3c4556;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px #0c0f14;
+}
+
+.clock-icon-btn {
+  width: 21px;
+  height: 21px;
+}
+
+.clock-save-btn,
+.clock-menu-btn,
+.clock-coop-btn {
+  height: 22px;
+  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.clock-icon-btn:hover,
+.clock-icon-btn.active,
+.clock-save-btn:hover,
+.clock-menu-btn:hover,
+.clock-coop-btn:hover {
+  background: #2b2518;
+  border-color: #d4a652;
+  color: #f3d796;
+}
+
+/* 7. 右下角 #vitalBars 避让 #chFunctionBar（bottom: 56px 与 36px 底栏零重叠） */
+#vitalBars,
+.vbars-dock {
+  right: 10px;
+  bottom: 56px;
+  gap: 4px;
+}
+
+.vbars-frame {
+  padding: 5px 5px 4px;
+  gap: 4px;
+}
+
+.vtube-track {
+  width: 10px;
+  height: 66px;
+  background: #0f1217;
+  border: 1px solid #3c4556;
+  border-radius: 1px;
+  box-shadow: none;
+}
+
+.vtube-fill.fill-hp     { background: #d9534f; }
+.vtube-fill.fill-hunger { background: #e0a038; }
+.vtube-fill.fill-sanity { background: #3eb89a; }
+.vtube-fill.fill-qi     { background: #5a9bd6; }
+
+.vbars-break-pill {
+  background: #2d2618;
+  border: 1px solid #d4a652;
+  border-radius: 1px;
+  color: #f3d796;
+  box-shadow: inset 0 0 0 1px #0c0f14;
+  animation: none;
+}
+
+.vbars-realm-pill {
+  background: #171b22;
+  border: 1px solid #475163;
+  border-radius: 1px;
+  color: #dce3ee;
+}
+
+/* 8. 底中快捷栏收紧至蓝图 42×46px 硬边金属槽位 */
+#bottomHud {
+  bottom: 10px;
+}
+
+.bottom-toolbar-wrap {
+  background: #171b22;
+  border: 1px solid #475163;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px #0c0f14, 0 2px 8px rgba(0, 0, 0, 0.55);
+  padding: 3px 5px;
+  gap: 4px;
+}
+
+.hotbar {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  gap: 3px;
+}
+
+.hotbar-slot,
+.bottom-toolbar-wrap .hotbar-slot {
+  width: 42px;
+  height: 46px;
+  background: #1e232c;
+  border: 1px solid #3c4556;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px #0c0f14;
+}
+
+.hotbar-slot:hover {
+  background: #293140;
+  border-color: #7d8ba3;
+}
+
+.hotbar-slot.active {
+  background: #2b2518;
+  border: 1px solid #d4a652;
+  box-shadow: inset 0 2px 0 #d4a652, inset 0 0 0 1px rgba(212, 166, 82, 0.35);
+}
+
+.hotbar-slot .slot-name {
+  font-size: 8.5px;
+  max-width: 39px;
+}
+
+.scroll-entry-btn {
+  width: 42px;
+  height: 46px;
+  border-radius: 1px;
+  background: #1e232c;
+  border: 1px solid #475163;
+  box-shadow: inset 0 0 0 1px #0c0f14;
+}
+
+.scroll-entry-btn:hover {
+  background: #2b2518;
+  border-color: #d4a652;
+}
+
+/* 兼容既有悬浮划区条位置（位于底栏 + 战术栏上方，零遮挡） */
+.zone-toolbar[data-ls-zone-toolbar="1"] {
+  bottom: 124px !important;
+  border-radius: 2px;
+  border-color: #475163;
+}
+
+@media (max-width: 1380px), (max-height: 760px) {
+  #vitalBars,
+  .vbars-dock {
+    bottom: 50px;
+  }
+
+  .vtube-track {
+    height: 56px;
+  }
+
+  .zone-toolbar[data-ls-zone-toolbar="1"] {
+    bottom: 116px !important;
+  }
+}

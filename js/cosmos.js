@@ -1403,10 +1403,121 @@ export function diplomacyGiftCosmic(game, node, scaleIndex = null) {
   return true;
 }
 
+/**
+ * v3.5.0 权威统一据点占领入口（主动攻城 / 自动征伐 / 诸天征伐 / 和平归附唯一合龙口）：
+ * - 严格幂等：已属 player 或已标 _capturedByPlayer 的据点再次调用直接返回 { ok:false, alreadyCaptured:true }，绝不重复发奖！
+ * - 自动清理原附庸关系 (subjugatedBy) 与失效列国战争状态 (factionMatrix)。
+ */
+export function commitCapture(game, settlement, mode = 'siege', opts = {}) {
+  if (!game || !settlement || typeof settlement !== 'object') {
+    return { ok: false, reason: 'invalid_target', alreadyCaptured: false, rewards: null };
+  }
+  if (settlement.faction === 'player' || settlement._capturedByPlayer === true) {
+    return { ok: false, reason: 'already_captured', alreadyCaptured: true, rewards: null };
+  }
+
+  const captureMode = typeof mode === 'string' && mode ? mode : 'siege';
+  const prevFaction = settlement.faction || null;
+  const prevSubjugator = settlement.subjugatedBy || null;
+
+  // 1. 原子切换归属与防重入标志（任何发奖/日志之前先落锁！）
+  settlement.faction = 'player';
+  settlement._capturedByPlayer = true;
+  settlement.capturedMode = captureMode;
+  settlement.capturedDay = Math.max(1, Math.floor(Number(game.day) || 1));
+  settlement.subjugatedBy = null;
+  settlement.relation = 100;
+  settlement.color = '#38f9d7';
+  if (captureMode === 'diplomacy') {
+    settlement.annexedByDiplomacy = true;
+  }
+
+  // 2. 清理原附庸关系（释放曾附庸于该据点/原势力的其他城池）
+  let releasedVassals = 0;
+  const targetKeys = new Set([settlement.id, prevFaction].filter((k) => typeof k === 'string' && k && k !== 'player'));
+  if (Array.isArray(game.settlements)) {
+    for (const st of game.settlements) {
+      if (!st || st === settlement) continue;
+      if (st.subjugatedBy && targetKeys.has(st.subjugatedBy)) {
+        st.subjugatedBy = null;
+        releasedVassals++;
+      }
+    }
+  }
+
+  // 3. 清理失效或过期列国战争状态
+  let cleanedWars = 0;
+  if (game.factionMatrix && typeof game.factionMatrix === 'object') {
+    for (const rec of Object.values(game.factionMatrix)) {
+      if (!rec || typeof rec !== 'object') continue;
+      if (targetKeys.has(rec.a) || targetKeys.has(rec.b)) {
+        if (rec.status !== 'peace' || (rec.siegePressure || 0) > 0) {
+          rec.status = 'peace';
+          rec.siegePressure = 0;
+          cleanedWars++;
+        }
+      }
+    }
+  }
+  if (typeof opts?.cleanupWars === 'function') {
+    try {
+      const extraCleaned = Number(opts.cleanupWars(game)) || 0;
+      if (extraCleaned > 0) cleanedWars += extraCleaned;
+    } catch (_) {}
+  }
+
+  // 4. 按模式结算一次性占领战利品（仅首次成功占领发放）
+  const grantedRewards = {};
+  if (opts?.grantRewards !== false) {
+    let rewardSpec = opts?.rewards && typeof opts.rewards === 'object' ? opts.rewards : null;
+    if (!rewardSpec) {
+      if (captureMode === 'diplomacy') {
+        rewardSpec = {};
+      } else if (captureMode === 'auto_cosmic') {
+        const s = Math.max(0, Math.floor(Number(opts?.scaleIndex ?? settlement.cosmicScale ?? settlement.scaleIndex ?? 0) || 0));
+        const relicMods = getCosmicRelicModifiers(game);
+        const laws = getCosmicLayerLaws(game, s);
+        const lawLootMult = laws.reduce((m, l) => m * (l.effects?.rewardMult || 1), 1);
+        const lootMult = (relicMods.lootMult || 1) * lawLootMult;
+        rewardSpec = {
+          credits: Math.round((settlement.tax || 50) * 2.5 * lootMult),
+          spirit_stone: Math.round((12 + s * 10) * lootMult),
+          science: Math.round((20 + s * 30) * lootMult),
+        };
+        if (s >= 2) rewardSpec.mech_core = Math.min(5, s - 1);
+      } else {
+        rewardSpec = {
+          credits: (settlement.tax || 20) * 3,
+          spirit_stone: 12,
+        };
+      }
+    }
+    for (const [itemId, rawQty] of Object.entries(rewardSpec)) {
+      const qty = Math.floor(Number(rawQty) || 0);
+      if (qty > 0) {
+        game.addItem?.(itemId, qty);
+        grantedRewards[itemId] = qty;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    alreadyCaptured: false,
+    settlement,
+    mode: captureMode,
+    prevFaction,
+    prevSubjugator,
+    releasedVassals,
+    cleanedWars,
+    rewards: grantedRewards,
+  };
+}
+
 export function peacefulAnnexCosmic(game, node, scaleIndex = null) {
-  if (!node || node.faction === 'player') return false;
+  if (!node || node.faction === 'player' || node._capturedByPlayer === true) return false;
   if (node.isApexTrial || node.id === 'apex_trial') {
-    game.toast?.('🌌 【万界归源 · 三阶终极试炼】不可和平招降，请亲率舰队迎战太初归源星主！', 'warn');
+    game.toast?.('【万界归源 · 三阶终极试炼】不可和平招降，请亲率舰队迎战太初归源星主！', 'warn');
     return false;
   }
   const s = scaleIndex !== null ? scaleIndex : (node.cosmicScale ?? node.scaleIndex ?? 0);
@@ -1414,18 +1525,16 @@ export function peacefulAnnexCosmic(game, node, scaleIndex = null) {
     game.toast?.(`需将与【${node.name}】的外交关系提升至 85 以上方可和平归附（当前 ${node.relation || 0}）！`, 'warn');
     return false;
   }
-  node.faction = 'player';
-  node.relation = 100;
-  node.color = '#38f9d7';
-  node.annexedByDiplomacy = true;
+  const capRes = commitCapture(game, node, 'diplomacy', { scaleIndex: s, grantRewards: false });
+  if (!capRes.ok) return false;
   recordCosmicAlliance(game, s);
   game.audio?.play('gong');
-  game.toast?.(`🕊️ 兵不血刃！【${node.name}】倾心归附，并入我宗星域版图！`, 'good');
+  game.toast?.(`兵不血刃！【${node.name}】倾心归附，并入我宗星域版图！`, 'good');
   game.addLog?.(`宇宙和平统御：【${node.name}】举域归附，每日自动上缴星际贡税！`, 'gold');
 
   const cosmos = ensureCosmicState(game);
   if (s === cosmos.maxScale && canAscendScale(game, s).canAscend) {
-    game.toast?.('✨ 已满足破界升维条件！快点击「🚀 破界升维」开启更高维度星图！', 'good');
+    game.toast?.('已满足破界升维条件！快点击「破界升维」开启更高维度星图！', 'good');
   }
   return true;
 }
@@ -1526,34 +1635,22 @@ export function autoConquerCosmicNode(game, arg2, arg3) {
       : `（战力优势 ${ratio.toFixed(2)}× < 1.45×，掌门负轻伤）`;
   }
 
-  node.faction = 'player';
-  node.relation = 100;
-  node.color = '#38f9d7';
-
-  const relicMods = getCosmicRelicModifiers(game);
-  const laws = getCosmicLayerLaws(game, s);
-  const lawLootMult = laws.reduce((m, l) => m * (l.effects?.rewardMult || 1), 1);
-  const lootMult = (relicMods.lootMult || 1) * lawLootMult;
-
-  const creditSpoils = Math.round((node.tax || 50) * 2.5 * lootMult);
-  const spiritSpoils = Math.round((12 + s * 10) * lootMult);
-  const sciSpoils = Math.round((20 + s * 30) * lootMult);
-  game.addItem?.('credits', creditSpoils);
-  game.addItem?.('spirit_stone', spiritSpoils);
-  game.addItem?.('science', sciSpoils);
-  if (s >= 2) game.addItem?.('mech_core', Math.min(5, s - 1));
+  const capRes = commitCapture(game, node, 'auto_cosmic', { scaleIndex: s });
+  if (!capRes.ok) return false;
+  const creditSpoils = capRes.rewards?.credits || 0;
+  const sciSpoils = capRes.rewards?.science || 0;
 
   const meta = getScaleMeta(s);
   game.audio?.play('gong');
-  game.toast?.(`🚩 征伐大捷！已攻克【${meta.shortName}·${node.name}】${casualtyNote}`, 'good');
+  game.toast?.(`征伐大捷！已攻克【${meta.shortName}·${node.name}】${casualtyNote}`, 'good');
   game.addLog?.(
-    `🌌 诸天战报：我宗消耗远征军需攻克【${meta.name}·${node.name}】${casualtyNote}，缴获 ${creditSpoils} 灵石币与 ${sciSpoils} 科研点！`,
+    `诸天战报：我宗消耗远征军需攻克【${meta.name}·${node.name}】${casualtyNote}，缴获 ${creditSpoils} 灵石币与 ${sciSpoils} 科研点！`,
     'gold'
   );
 
   const cosmos = ensureCosmicState(game);
   if (s === cosmos.maxScale && canAscendScale(game, s).canAscend) {
-    game.toast?.('🚀 已满足破界升维条件！快点击「🚀 破界升维」向更高宇宙进发！', 'good');
+    game.toast?.('已满足破界升维条件！快点击「破界升维」向更高宇宙进发！', 'good');
   }
   return true;
 }

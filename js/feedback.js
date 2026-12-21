@@ -9,12 +9,15 @@ const PLAYER_ID_KEY = 'lingshu_player_id';
 const MAX_ERRORS = 5;
 
 const CATEGORIES = [
-  { id: 'bug',      label: '🐛 BUG反馈',   hint: '卡顿、报错、界面错位或异常逻辑' },
-  { id: 'gameplay', label: '🎮 玩法建议',   hint: '新玩法想法、引导流畅度、操作手感' },
-  { id: 'balance',  label: '⚖️ 数值平衡',   hint: '资源产出、物价、战斗/攻城难度' },
-  { id: 'art_ui',   label: '🎨 美术UI',     hint: '像素画、立绘、排版清晰度、音效' },
-  { id: 'praise',   label: '👍 夸夸体验',   hint: '让你眼前一亮或玩得很爽的地方' },
+  { id: 'bug',      label: 'BUG反馈',   hint: '卡顿、报错、界面错位或异常逻辑' },
+  { id: 'gameplay', label: '玩法建议',   hint: '新玩法想法、引导流畅度、操作手感' },
+  { id: 'balance',  label: '数值平衡',   hint: '资源产出、物价、战斗/攻城难度' },
+  { id: 'art_ui',   label: '美术UI',     hint: '像素画、立绘、排版清晰度、音效' },
+  { id: 'praise',   label: '夸夸体验',   hint: '让你眼前一亮或玩得很爽的地方' },
 ];
+
+const FB_NOTE_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true" style="display:inline-block;vertical-align:-2px;margin-right:4px;"><rect x="2" y="2" width="12" height="12" fill="none" stroke="#d4a652" stroke-width="1.5"/><path d="M5 5 H11 M5 8 H11 M5 11 H9" stroke="#d4a652" stroke-width="1.4"/></svg>';
+const FB_STAR_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true" style="display:block;"><path d="M8 2 L10 6 H14 L11 9 L12 14 L8 11 L4 14 L5 9 L2 6 H6 Z" fill="currentColor"/></svg>';
 
 const COSMOS_LABELS = ['九州灵域', '星河近地轨', '太阳灵系', '银河星域', '万界诸天'];
 
@@ -540,7 +543,7 @@ function buildPlainTextReport(payload) {
   const s = payload.snapshot || {};
   const lines = [
     '【灵枢纪元：万象宗门 — 试玩反馈报告】',
-    `昵称：${payload.nickname} | 分类：${catLabel} | 评分：${'★'.repeat(payload.rating)}`,
+    `昵称：${payload.nickname} | 分类：${catLabel} | 评分：${payload.rating}/5星`,
     payload.contact ? `联系：${payload.contact}` : null,
     `内容：\n${payload.content}`,
     payload.snapshot
@@ -604,10 +607,10 @@ function ensureModal() {
     <div class="ls-fb-card" role="dialog" aria-modal="true" aria-label="试玩反馈">
       <div class="ls-fb-head">
         <div class="ls-fb-title">
-          <span>📝 仙途谏言 · 试玩反馈</span>
+          <span>${FB_NOTE_SVG}仙途谏言 · 试玩反馈</span>
           <span class="ls-fb-badge">直达开发者</span>
         </div>
-        <button type="button" class="ls-fb-close" id="lsFbClose" title="关闭 (Esc)">✕</button>
+        <button type="button" class="ls-fb-close" id="lsFbClose" title="关闭 (Esc)">×</button>
       </div>
 
       <div class="ls-fb-row-2col">
@@ -629,7 +632,7 @@ function ensureModal() {
       <div class="ls-fb-row">
         <span class="ls-fb-label">当前试玩评分</span>
         <div class="ls-fb-stars" id="lsFbStars">
-          ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="ls-fb-star lit" data-star="${n}" aria-label="${n}星">★</button>`).join('')}
+          ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="ls-fb-star lit" data-star="${n}" aria-label="${n}星">${FB_STAR_SVG}</button>`).join('')}
           <span class="ls-fb-rating-text" id="lsFbRatingText">5 星 · 很上头！</span>
         </div>
       </div>
@@ -649,12 +652,12 @@ function ensureModal() {
 
       <div class="ls-fb-status" id="lsFbStatus"></div>
       <div class="ls-fb-fallback-row" id="lsFbFallbackRow">
-        <button type="button" class="ls-fb-btn" id="lsFbCopyBtn">📋 一键复制完整反馈文本</button>
+        <button type="button" class="ls-fb-btn" id="lsFbCopyBtn">一键复制完整反馈文本</button>
       </div>
 
       <div class="ls-fb-actions">
         <button type="button" class="ls-fb-btn" id="lsFbCancel">取消</button>
-        <button type="button" class="ls-fb-btn ls-fb-btn-primary" id="lsFbSubmit">✦ 提交反馈</button>
+        <button type="button" class="ls-fb-btn ls-fb-btn-primary" id="lsFbSubmit">提交反馈</button>
       </div>
     </div>
   `;
@@ -730,7 +733,7 @@ function ensureModal() {
     const text = buildPlainTextReport(lastPayload);
     const ok = await copyTextSafe(text);
     if (ok) {
-      showFeedbackToast('📋 已复制完整反馈报告，直接粘贴发给开发者即可！');
+      showFeedbackToast('已复制完整反馈报告，直接粘贴发给开发者即可！');
       closeFeedbackModal();
     } else {
       statusEl.className = 'ls-fb-status show warn';
@@ -789,7 +792,7 @@ function ensureModal() {
       if (res.ok && data.ok) {
         contentInput.value = '';
         closeFeedbackModal();
-        showFeedbackToast('✨ 感谢道友谏言，已送达开发者后台！');
+        showFeedbackToast('感谢道友谏言，已送达开发者后台！');
         return;
       }
 
@@ -808,7 +811,7 @@ function ensureModal() {
       fallbackRow.classList.add('show');
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = '✦ 提交反馈';
+      submitBtn.textContent = '提交反馈';
     }
   });
 
@@ -868,7 +871,7 @@ function mountFloatingPill() {
   pillEl.type = 'button';
   pillEl.className = 'ls-fb-pill on-title';
   pillEl.title = '向开发者提交试玩建议或 BUG 反馈';
-  pillEl.innerHTML = '<span>📝 提意见</span><span class="ls-fb-err-dot" title="已捕获运行报错"></span>';
+  pillEl.innerHTML = `<span style="display:inline-flex;align-items:center;">${FB_NOTE_SVG}提意见</span><span class="ls-fb-err-dot" title="已捕获运行报错"></span>`;
   pillEl.addEventListener('click', () => openFeedbackModal());
   document.body.appendChild(pillEl);
 

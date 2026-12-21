@@ -8,7 +8,8 @@ import {
   CHUNK_SIZE, isTileBlocked, hasMountainRock, clearMountainRock, findReachableSpawn,
   regrowWildNature, getTile, markTileDirty, syncBuildingIndexForTile, syncCropIndexForTile,
   forEachLoadedTile, forEachBuildingTile, forEachTilledTile, ensureChunk,
-  getBuildingAnchorTile, removeMultiTileBuilding, recomputeMultiBlockStructures
+  getBuildingAnchorTile, removeMultiTileBuilding, recomputeMultiBlockStructures,
+  SAFE_ZONE_RADIUS_TILES, getSafeZoneCenter, isInSafeZone
 } from './world.js';
 import { openNpcDialogue } from './portraits.js';
 import { getCosmicRelicModifiers, getNgPlusModifiers } from './cosmos.js';
@@ -20,6 +21,9 @@ import {
   cleanupKinshipTemporaryRefs
 } from './kinship.js';
 import * as Formation from './formation.js';
+import * as SiegeOrders from './siegeOrders.js';
+import * as Armory from './armory.js';
+import * as Cosmos from './cosmos.js';
 import * as Traditions from './traditions.js';
 import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
@@ -1343,6 +1347,7 @@ export function createDisciple(x, y, role = 'worker', name = null) {
 
 let _siegeEngineCounter = 1;
 export function createSiegeUnit(x, y, unitClass = 'vanguard', name = null) {
+  if (unitClass === 'siege_cannon') return Armory.createSiegeCannonUnit(x, y, name);
   const def = ARMY_UNITS?.[unitClass] || ARMY_UNITS?.vanguard || {
     id: 'vanguard', name: '玄铁剑修先锋', role: 'soldier',
     hp: 220, dmg: 28, speed: 118, range: 44, ranged: false, siegeMult: 1.6,
@@ -1364,6 +1369,16 @@ export function createSiegeUnit(x, y, unitClass = 'vanguard', name = null) {
   d.ranged = !!def.ranged;
   d.range = def.range || (def.ranged ? 200 : 46);
   d.siegeMult = def.siegeMult || 1.2;
+  if (def.isSiegeEngine) {
+    d.isSiegeEngine = true;
+    d.engineKind = def.engineKind;
+  }
+  if (def.id === 'rifleman') {
+    // 新兵的首批弹药已在招募费用中扣除。旧档空弹匣只能从库存补给。
+    Armory.ensureUnitLoadout(d).ammo = def.cost.ammo;
+    d.usesArmoryAmmo = true;
+    d.ammoPerShot = 1;
+  }
   d.focusBuilding = null;
   return d;
 }
@@ -2296,6 +2311,167 @@ function createDeterministicEcoRng(seed) {
   };
 }
 
+const SAFE_ZONE_WILD_PUSH_MARGIN_TILES = 4;
+
+/**
+ * 判断敌怪是否属于“日常随机/野外游荡怪”（受宗门安全区结界约束：不在安全区内刷新、触及边界自动脱战折返）。
+ * 血月、四关攻关、主动袭击/天机突袭、护镖、秘境、Boss、攻城图等事件敌怪均豁免，保持原有攻防体验。
+ */
+export function isDailyWildEnemy(en, game = null) {
+  if (!en || typeof en !== 'object') return false;
+  if (game?.isBloodMoon) return false;
+  if (
+    en.isRaid ||
+    en.waveTag ||
+    en.passSiegeId ||
+    en._passSiegeTag ||
+    en.breachRaider ||
+    en.formerPassSiegeTag ||
+    en.isBoss ||
+    en.isGuardian ||
+    en.isRiftBoss ||
+    en.isRiftEnemy ||
+    en.fromEvent ||
+    en._bloodMoonWaveTag ||
+    en._bloodWaveTag ||
+    en.isBloodMoon ||
+    en.raidId ||
+    en._raidTag ||
+    en._escortTag ||
+    en.isOffworldSentinel ||
+    en.aiRole ||
+    en.isSapper ||
+    en.isArtillery ||
+    en.siegeTheme
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 将地表日常野怪的候选格坐标严格校正至宗门安全区外（SAFE_ZONE_RADIUS_TILES + 4 格之外）。
+ * 非地表图层（矿洞/攻城）原样找可达落点；地表候选点若落入安全区内，默认沿宗门核心向外径向推出至野区。
+ */
+export function resolveWildernessEnemySpot(world, tx, ty, opts = {}) {
+  if (!world) return null;
+  const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+  const isSurface = !world.isSiege && !world.isSpaceSiege && !world.isCavern
+    && (world.layerType || world.layer || 'surface') === 'surface';
+  let candTx = Math.round(Number(tx));
+  let candTy = Math.round(Number(ty));
+  if (!Number.isFinite(candTx) || !Number.isFinite(candTy)) return null;
+
+  const ctr = getSafeZoneCenter(world);
+  const margin = Math.max(SAFE_ZONE_WILD_PUSH_MARGIN_TILES, Number(opts.marginTiles) || SAFE_ZONE_WILD_PUSH_MARGIN_TILES);
+  const minWildTiles = SAFE_ZONE_RADIUS_TILES + margin;
+
+  if (isSurface && isInSafeZone(world, candTx, candTy, true)) {
+    if (opts.skipIfInSafeZone) return null;
+    let dx = candTx - ctr.tx;
+    let dy = candTy - ctr.ty;
+    let d = Math.hypot(dx, dy);
+    if (d < 0.001) {
+      const ang = rng() * Math.PI * 2;
+      dx = Math.cos(ang);
+      dy = Math.sin(ang);
+      d = 1;
+    }
+    const pushDist = minWildTiles + rng() * 6;
+    candTx = Math.round(ctr.tx + (dx / d) * pushDist);
+    candTy = Math.round(ctr.ty + (dy / d) * pushDist);
+  }
+
+  const tryFindAt = (targetTx, targetTy) => {
+    const spot = findReachableSpawn(world, {
+      origin: { tx: targetTx, ty: targetTy },
+      target: { tx: targetTx, ty: targetTy },
+      reachTarget: { tx: targetTx, ty: targetTy },
+      minTiles: 0,
+      maxTiles: 10,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: true,
+      jitter: opts.jitter ?? 0,
+    });
+    if (spot && (!isSurface || !isInSafeZone(world, spot.tx, spot.ty, true))) {
+      return spot;
+    }
+    for (let r = 0; r <= 6; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const gx = targetTx + dx;
+          const gy = targetTy + dy;
+          if (isSurface && isInSafeZone(world, gx, gy, true)) continue;
+          const t = getTile(world, gx, gy, !!world.isInfinite);
+          if (t && !hasMountainRock(t) && !isTileBlocked(world, gx, gy, false, true)) {
+            return { tx: gx, ty: gy, x: gx * TILE_SIZE + 16, y: gy * TILE_SIZE + 16, tile: t };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  let spot = tryFindAt(candTx, candTy);
+  if (!spot && isSurface) {
+    const baseAng = Math.atan2(candTy - ctr.ty, candTx - ctr.tx);
+    for (let k = 1; k <= 6 && !spot; k++) {
+      const ang = baseAng + (k % 2 === 1 ? 1 : -1) * Math.ceil(k / 2) * 0.55;
+      const rx = Math.round(ctr.tx + Math.cos(ang) * (minWildTiles + 2));
+      const ry = Math.round(ctr.ty + Math.sin(ang) * (minWildTiles + 2));
+      spot = tryFindAt(rx, ry);
+    }
+  }
+  if (!spot) return null;
+  if (isSurface && isInSafeZone(world, spot.tx, spot.ty, true)) return null;
+  return spot;
+}
+
+/**
+ * 统一地表/地下日常随机野怪刷新入口：地表自动保证零安全区刷怪（落入安全区则推至安全区半径 + 4 格之外）。
+ */
+export function spawnRandomWildEnemy(game, opts = {}) {
+  const world = opts.world || game?.getCurrentWorld?.() || game?.worlds?.surface;
+  if (!world) return null;
+  const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+  const ctr = getSafeZoneCenter(world);
+  let candTx = Number.isFinite(Number(opts.tx)) ? Number(opts.tx) : null;
+  let candTy = Number.isFinite(Number(opts.ty)) ? Number(opts.ty) : null;
+  if (candTx === null || candTy === null) {
+    const originTx = Number.isFinite(Number(opts.originTx))
+      ? Number(opts.originTx)
+      : (Number.isFinite(Number(game?.player?.x)) ? Math.floor(game.player.x / TILE_SIZE) : ctr.tx);
+    const originTy = Number.isFinite(Number(opts.originTy))
+      ? Number(opts.originTy)
+      : (Number.isFinite(Number(game?.player?.y)) ? Math.floor(game.player.y / TILE_SIZE) : ctr.ty);
+    const ang = rng() * Math.PI * 2;
+    const rad = (Number(opts.minTiles) || 6) + rng() * (Number(opts.spanTiles) || 34);
+    candTx = Math.round(originTx + Math.cos(ang) * rad);
+    candTy = Math.round(originTy + Math.sin(ang) * rad);
+  }
+  const spot = resolveWildernessEnemySpot(world, candTx, candTy, {
+    rng,
+    marginTiles: opts.marginTiles ?? SAFE_ZONE_WILD_PUSH_MARGIN_TILES,
+    skipIfInSafeZone: !!opts.skipIfInSafeZone,
+    jitter: opts.jitter ?? 0,
+  });
+  if (!spot) return null;
+  const kind = opts.kind || (rng() < 0.25 ? 'runner_zombie' : rng() < 0.55 ? 'raider' : 'zombie');
+  const scale = Number.isFinite(Number(opts.scale)) ? Number(opts.scale) : 1.0;
+  const en = createEnemy(kind, spot.x, spot.y, scale);
+  if (opts.push !== false && game) {
+    const layer = world.layerType || world.layer || game.activeLayer || 'surface';
+    if (game.enemies && Array.isArray(game.enemies[layer])) {
+      game.enemies[layer].push(en);
+    } else if (typeof game.getCurrentEnemies === 'function') {
+      game.getCurrentEnemies().push(en);
+    }
+  }
+  return en;
+}
+
 export function spawnInitialEcosystem(game) {
   const w = game.worlds.surface;
   const cx = w.spawnX * TILE_SIZE + 16;
@@ -2349,35 +2525,30 @@ export function spawnInitialEcosystem(game) {
     }
   }
 
-  // 在旧世街区和荒原刷出初始游荡魔尸与劫修（统一经权威 findReachableSpawn 避开山岩并保证可达，jitter:0 确保同种双端 100% 确定性！）
+  // 在宗门安全区之外的旧世街区和荒原刷出初始游荡魔尸与劫修（严格避开安全区半径 24 格内，确保开局 100% 安心种田，且保持同种确定性！）
   const spawnOpenEnemy = (kind, tx, ty, useReachable = true) => {
-    if (!useReachable) {
+    if (!useReachable && !isInSafeZone(w, tx, ty, true)) {
       for (let k = 0; k < 9; k++) {
         const gx = tx + (k % 3) - 1;
         const gy = ty + Math.floor(k / 3) - 1;
+        if (isInSafeZone(w, gx, gy, true)) continue;
         const t = getTile(w, gx, gy, false);
         if (t && !hasMountainRock(t) && !isTileBlocked(w, gx, gy, false, true)) {
           pushSurfaceInitEnemy(createEnemy(kind, gx * TILE_SIZE + 16, gy * TILE_SIZE + 16));
           return;
         }
       }
-      return;
     }
-    const spot = findReachableSpawn(w, {
-      origin: { x: cx, y: cy },
-      target: { tx, ty },
-      minDistance: 320,
-      maxDistance: 1050,
-      clearanceRadius: 0,
-      avoidRock: true,
-      isHostile: true,
+    const spot = resolveWildernessEnemySpot(w, tx, ty, {
+      rng: surfaceRng,
+      marginTiles: SAFE_ZONE_WILD_PUSH_MARGIN_TILES,
       jitter: 0,
     });
     if (spot) {
       pushSurfaceInitEnemy(createEnemy(kind, spot.x, spot.y));
     }
   };
-  // 开局 60 秒即爽布局：在出生点东偏南安全距离外（7~11 格）生成 1 个发光【旧世军火补给箱】与 4 只低血【游荡尸傀】，并在北侧放置发光【上古秘境传送阵】！
+  // 开局 60 秒即爽布局：在出生点东偏南安全距离外（7~11 格）生成 1 个发光【旧世军火补给箱】，并在安全区外侧东缘野区放置 4 只低血【游荡尸傀】！
   game.lootDrops = [];
   game.starterCrates = [];
   game.dashMines = [];
@@ -2413,19 +2584,17 @@ export function spawnInitialEcosystem(game) {
       ct.supplyCrate = crate;
       markTileDirty(w, ct);
     }
-    // 补给箱周边游荡 4 只低血尸傀（2 剑即秒、带强击退与爆装磁吸，绝不出生点贴脸！）
-    const fodderOffsets = [[2, -1], [3, 1], [1, 3], [-1, 3]];
+    // 4 只低血练手尸傀置于安全区东缘之外（SAFE_ZONE_RADIUS_TILES + 5 格野区入口），绝不打扰宗门山谷种田！
+    const fodderOffsets = [[0, -2], [2, 0], [1, 2], [-1, 3]];
+    const wildEdgeTx = w.spawnX + SAFE_ZONE_RADIUS_TILES + 5;
+    const wildEdgeTy = w.spawnY + 1;
     for (const [fdx, fdy] of fodderOffsets) {
-      const fSpot = findReachableSpawn(w, {
-        origin: { x: crateSpot.x, y: crateSpot.y },
-        target: { tx: crateSpot.tx + fdx, ty: crateSpot.ty + fdy },
-        minDistance: 48,
-        maxDistance: 170,
-        clearanceRadius: 0,
-        avoidRock: true,
-        isHostile: true,
+      const fSpot = resolveWildernessEnemySpot(w, wildEdgeTx + fdx, wildEdgeTy + fdy, {
+        rng: surfaceRng,
+        marginTiles: SAFE_ZONE_WILD_PUSH_MARGIN_TILES,
+        jitter: 0,
       });
-      if (fSpot && Math.hypot(fSpot.x - cx, fSpot.y - cy) >= 220) {
+      if (fSpot && !isInSafeZone(w, fSpot.tx, fSpot.ty, true)) {
         const z = createEnemy('zombie', fSpot.x, fSpot.y, 1.0);
         z.name = '游荡尸傀';
         z.hp = 34;
@@ -2912,14 +3081,19 @@ function populateOuterChunksNearPlayer(game) {
         if (enemies.length < 45) {
           const cnt = Math.random() < 0.55 ? 2 : 1;
           for (let k = 0; k < cnt && enemies.length < 45; k++) {
-            const spot = findOpenInChunk();
+            let spot = findOpenInChunk();
             if (!spot) break;
+            if (isInSafeZone(world, spot.tx, spot.ty, true)) {
+              spot = resolveWildernessEnemySpot(world, spot.tx, spot.ty, { marginTiles: SAFE_ZONE_WILD_PUSH_MARGIN_TILES });
+              if (!spot || isInSafeZone(world, spot.tx, spot.ty, true)) continue;
+            }
             const roll = Math.random();
-            const kind = spot.tile.biome === 'cursed'
+            const biome = spot.tile?.biome || 'bamboo';
+            const kind = biome === 'cursed'
               ? (roll < 0.22 ? 'qi_leech_priest' : roll < 0.42 ? 'shadow_splitter' : roll < 0.70 ? 'runner_zombie' : 'raider')
-              : spot.tile.biome === 'ruins'
+              : biome === 'ruins'
                 ? (roll < 0.18 ? 'shield_sentinel' : roll < 0.34 ? 'volatile_golem' : roll < 0.62 ? 'runner_zombie' : 'zombie')
-                : spot.tile.biome === 'mountain'
+                : biome === 'mountain'
                   ? (roll < 0.28 ? 'volatile_golem' : roll < 0.50 ? 'shield_sentinel' : 'raider')
                   : (roll < 0.15 ? 'shadow_splitter' : roll < 0.40 ? 'raider' : 'zombie');
             enemies.push(createEnemy(kind, spot.tx * TILE_SIZE + 16, spot.ty * TILE_SIZE + 16, scale));
@@ -3433,19 +3607,23 @@ export function updatePlayer(game, dt) {
     p.darkTimer = (p.darkTimer || 0) + dt;
     if (p.darkTimer > 11 && p.sanity < 45) {
       p.darkTimer = 0;
-      const ang = Math.random() * Math.PI * 2;
-      const fiendSpot = findReachableSpawn(game.getCurrentWorld(), {
-        origin: { x: p.x, y: p.y },
-        target: { x: p.x + Math.cos(ang) * 210, y: p.y + Math.sin(ang) * 210 },
-        minDistance: 120,
-        maxDistance: 290,
-        clearanceRadius: 0,
-        avoidRock: true,
-        isHostile: true,
-      });
-      if (fiendSpot) {
-        game.getCurrentEnemies().push(createEnemy('shadow_fiend', fiendSpot.x, fiendSpot.y));
-        game.addLog('黑暗中浮现了【虚空影魔】！快靠近聚灵篝火或霓虹灯！', 'warn');
+      const curW = game.getCurrentWorld();
+      // 宗门安全区灵脉护佑：地表安全区内夜晚绝不随机刷出虚空影魔
+      if (!isInSafeZone(curW, p.x, p.y, false)) {
+        const ang = Math.random() * Math.PI * 2;
+        const fiendSpot = findReachableSpawn(curW, {
+          origin: { x: p.x, y: p.y },
+          target: { x: p.x + Math.cos(ang) * 210, y: p.y + Math.sin(ang) * 210 },
+          minDistance: 120,
+          maxDistance: 290,
+          clearanceRadius: 0,
+          avoidRock: true,
+          isHostile: true,
+        });
+        if (fiendSpot && !isInSafeZone(curW, fiendSpot.tx, fiendSpot.ty, true)) {
+          game.getCurrentEnemies().push(createEnemy('shadow_fiend', fiendSpot.x, fiendSpot.y));
+          game.addLog('黑暗中浮现了【虚空影魔】！快靠近聚灵篝火或霓虹灯！', 'warn');
+        }
       }
     }
   } else {
@@ -4065,13 +4243,14 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     p.bleeding = 0;
     if (p.infected > 0) p.infected = Math.max(0, p.infected * 0.4);
     for (const d of game.disciples) {
-      if (d.hp > 0 && Math.hypot(d.x - p.x, d.y - p.y) <= 280) {
+      if (isDiscipleActiveOnLayer(game, d) && Math.hypot(d.x - p.x, d.y - p.y) <= 280) {
         d.hp = Math.min(d.maxHp, d.hp + Math.round(d.maxHp * 0.6));
         d.mood = Math.min(100, d.mood + 15);
       }
     }
     for (const b of game.beasts) {
-      if (b.tamed && b.hp > 0 && Math.hypot(b.x - p.x, b.y - p.y) <= 280) {
+      if (b.tamed && b.hp > 0 && (game.activeLayer !== 'siege' || isSiegeParticipant(game, b)) &&
+          Math.hypot(b.x - p.x, b.y - p.y) <= 280) {
         b.hp = Math.min(b.maxHp, b.hp + Math.round(b.maxHp * 0.6));
       }
     }
@@ -4210,7 +4389,7 @@ function triggerThunderShieldCombo(game) {
   p.shield = Math.min(Math.round(200 * Math.max(0.4, ngShMult)), (p.shield || 0) + shieldAmt);
   p.shieldTimer = Math.max(p.shieldTimer || 0, 14.0);
   for (const d of (game.disciples || [])) {
-    if (d.hp > 0 && Math.hypot(d.x - p.x, d.y - p.y) <= 260) {
+    if (isDiscipleActiveOnLayer(game, d) && Math.hypot(d.x - p.x, d.y - p.y) <= 260) {
       d.hp = Math.min(d.maxHp, d.hp + Math.round(25 * ocComboMult));
       d.shield = Math.min(90, (d.shield || 0) + Math.round(45 * ocComboMult));
     }
@@ -4658,7 +4837,7 @@ export function triggerBeastSkill(game) {
       }
     }
     for (const d of game.disciples) {
-      if (d.hp > 0 && Math.hypot(d.x - ox, d.y - oy) <= 180) {
+      if (isDiscipleActiveOnLayer(game, d) && Math.hypot(d.x - ox, d.y - oy) <= 180) {
         d.hp = Math.min(d.maxHp, d.hp + 25);
       }
     }
@@ -4677,13 +4856,14 @@ export function triggerBeastSkill(game) {
     p.speedBuffTimer = 7.0;
     p.speedBuffMult = 1.4;
     for (const d of game.disciples) {
-      if (d.hp > 0 && Math.hypot(d.x - ox, d.y - oy) <= 280) {
+      if (isDiscipleActiveOnLayer(game, d) && Math.hypot(d.x - ox, d.y - oy) <= 280) {
         d.hp = Math.min(d.maxHp, d.hp + 45);
         d.mood = Math.min(100, d.mood + 12);
       }
     }
     for (const b of game.beasts) {
-      if (b.tamed && b.hp > 0 && Math.hypot(b.x - ox, b.y - oy) <= 280) {
+      if (b.tamed && b.hp > 0 && (game.activeLayer !== 'siege' || isSiegeParticipant(game, b)) &&
+          Math.hypot(b.x - ox, b.y - oy) <= 280) {
         b.hp = Math.min(b.maxHp, b.hp + 55);
       }
     }
@@ -4818,14 +4998,28 @@ function isAllyReinforcement(d) {
   return !!(d && !isPermanentDisciple(d));
 }
 
-function isDiscipleActiveOnLayer(game, d) {
-  if (!d || d.hp <= 0) return false;
-  if (isAllyReinforcement(d)) {
-    const activeLayer = game?.activeLayer || 'surface';
-    const unitLayer = d.layer || 'surface';
-    return activeLayer === 'surface' && unitLayer === 'surface';
+function isSiegeParticipant(game, unit) {
+  if (!unit || unit.dead || unit.hp <= 0 || unit.away || unit.onExpedition ||
+      (unit.layer && unit.layer !== 'siege')) return false;
+  if (unit.siegeDeployed === false || unit._siegeDeployed === false) return false;
+  const roster = game.worlds?.siege?.returnUnits;
+  if (roster) {
+    if (roster.has(unit)) return true;
+    // 双保险：攻城战中场部署的攻城器械（冲车/火炮）或显式标记 siegeDeployed 的单位直接放行参战
+    return unit.layer === 'siege' && Boolean(
+      unit.isSiegeEngine || unit.unitClass === 'siege_ram' || unit.unitClass === 'siege_cannon' || unit.siegeDeployed === true
+    );
   }
-  return true;
+  return !isAllyReinforcement(unit) && !!(unit.tamed || unit.role === 'soldier' || unit.drafted ||
+    unit.isSiegeEngine || unit.unitClass === 'siege_ram' || unit.unitClass === 'siege_cannon');
+}
+
+export function isDiscipleActiveOnLayer(game, d) {
+  if (!d || d.dead || d.hp <= 0 || d.away || d.onExpedition) return false;
+  const layer = game?.activeLayer || 'surface';
+  if (layer === 'siege') return isSiegeParticipant(game, d);
+  if (d.layer && d.layer !== layer) return false;
+  return layer === 'surface' || !isAllyReinforcement(d);
 }
 
 function pruneExpiredAllyReinforcements(game) {
@@ -5082,6 +5276,106 @@ export function lootTombChest(game, tile) {
   return true;
 }
 
+// 同一地形版本共享破口判定，避免每个冲锋单位每帧遍历整张地图。
+function fortressBreached(world) {
+  if (world._breachVersion !== world._siegeTerrainVer || world._breached === undefined) {
+    world._breached = SiegeOrders.hasPassableFortressBreach(world).breached;
+    world._breachVersion = world._siegeTerrainVer;
+  }
+  return world._breached;
+}
+
+function stepDiscipleOrder(game, world, d, dt, enemies) {
+  let order = d.activeOrder || d.siegeOrder || d.tacticalOrder;
+  if (order && ((order.layer && order.layer !== game.activeLayer) ||
+      (order.target?.layer && order.target.layer !== game.activeLayer) ||
+      (order.automatic && game.squadOrder !== 'charge'))) {
+    SiegeOrders.clearUnitOrders(d);
+    d.tacticalOrder = null;
+    order = null;
+  }
+
+  // 自动冲锋和旧版建筑目标也走相同的可达攻击格与弹药结算，跟随/固守不自动拆门。
+  if (game.activeLayer === 'siege' && !d.draftOrder && !d.moveTarget &&
+      (!order || (order.kind === 'charge' && !order.breachFirst))) {
+    const focus = !order && resolveFocusBuildingTile(world, d.focusBuilding);
+    let tile = focus;
+    if (!tile && (order?.kind === 'charge' || game.squadOrder === 'charge')) {
+      if (!fortressBreached(world)) {
+        const gate = SiegeOrders.resolveSiegeBreachTarget(world);
+        if (gate) tile = getTile(world, gate.tx, gate.ty, false);
+      } else if (d.isSiegeEngine || !enemies.length || !findNearestEnemy(enemies, d.x, d.y, 220)) {
+        tile = findHostileBuilding(world, d.x, d.y, ['enemy_barracks']);
+      }
+    }
+    if (tile) {
+      const result = SiegeOrders.issueOrder(game, {
+        kind: 'attackBuilding', unitIds: [d.id], target: { layer: 'siege', tx: tile.x, ty: tile.y },
+      });
+      if (result.ok) {
+        order = d.activeOrder;
+        order.automatic = !focus;
+      }
+    }
+  }
+  if (!order) {
+    d.atkCd = Math.max(0, (d.atkCd || 0) - dt);
+    return false;
+  }
+
+  // 执行器以 activeOrder 为准，负责本帧唯一一次冷却递减。
+  order.state ??= 'active';
+  d.activeOrder = d.siegeOrder = order;
+  d.tacticalOrder = d._draftTargetRef = d.draftTargetRef = null;
+  const result = SiegeOrders.stepUnitSiegeOrder(game, world, d, dt, {
+    onDamageBuilding(_world, tile, tx, ty, damage) {
+      damageHostileBuildingTile(game, tile, damage);
+      gainDiscipleXp(game, d, 6);
+      return { destroyed: !tile.building };
+    },
+  });
+  if (result.action === 'unreachable' && game.activeLayer === 'siege' && !fortressBreached(world)) {
+    // 内侧军营或箭塔不可达时，记住最终目标，先打开外门。
+    const gate = SiegeOrders.resolveSiegeBreachTarget(world);
+    if (gate && (gate.tx !== order.target.tx || gate.ty !== order.target.ty)) {
+      order.finalTarget = order.target;
+      order.target = { layer: 'siege', targetType: 'building', tx: gate.tx, ty: gate.ty, buildingId: gate.id };
+      d.focusBuilding = { tx: gate.tx, ty: gate.ty, id: gate.id };
+      order.attackSpot = d.attackSpot = null;
+    }
+  } else if (result.targetDestroyed && order.finalTarget) {
+    order.target = order.finalTarget;
+    delete order.finalTarget;
+    order.attackSpot = null;
+    order.state = 'active';
+    d.activeOrder = d.siegeOrder = order;
+    d.focusBuilding = { tx: order.target.tx, ty: order.target.ty, id: order.target.buildingId };
+  }
+  return result.handled && !(result.action === 'holding_position' && order.kind === 'rally');
+}
+
+function attackDiscipleEnemy(game, d, enemy, ranged, dmg, siegeMult) {
+  if (d.atkCd > 0) return;
+  if (ranged && d.usesArmoryAmmo && !Armory.consumeUnitAmmo(game, d, d.ammoPerShot || 1).ok) {
+    d.state = '弹药耗尽';
+    return;
+  }
+  d.atkCd = d.reloadSec || (ranged ? 0.55 : 0.72);
+  gainDiscipleXp(game, d, 5);
+  if (!ranged) {
+    damageEnemy(game, enemy, dmg, '#69db7c');
+    return;
+  }
+  const ang = Math.atan2(enemy.y - d.y, enemy.x - d.x);
+  game.projectiles.push({
+    from: 'ally', x: d.x, y: d.y,
+    vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
+    dmg, siegeMult, life: Math.max(0.75, (d.range || 0) / 440 + 0.05),
+    color: d.unitClass === 'mecha_guard' ? '#38f9d7' : '#facc15',
+    kind: d.unitClass === 'mecha_guard' ? 'sword' : 'bullet',
+  });
+}
+
 // 宗门门人自主 AI（战斗 + 疗伤玉床 + 演武桩 + 自动施工 + 自动修缮 + 农耕 + 科研 + 采伐 + 气泡语录 + 等级成长 + 顿悟）
 export function updateDisciples(game, dt) {
   const world = game.getCurrentWorld();
@@ -5144,7 +5438,6 @@ export function updateDisciples(game, dt) {
     const dRoomBonus = getDiscipleRoomBonuses(world, d.x, d.y);
     d.inBedroom = dRoomBonus.inBedroom;
     d.rainHat = isRaining && !dRoomBonus.dryInRain && !dFootTileEarly?.overheadMountain;
-    d.atkCd = Math.max(0, d.atkCd - dt);
     d.workTimer = Math.max(0, d.workTimer - dt);
     d.inspirationCd = Math.max(0, (d.inspirationCd || 0) - dt);
     d.aidFloatCd = Math.max(0, (d.aidFloatCd || 0) - dt);
@@ -5191,7 +5484,7 @@ export function updateDisciples(game, dt) {
     const hasTrait = (tid) => dTraits.some(x => (typeof x === 'string' ? x : x?.id) === tid);
 
     // 饥饿与自动进食（表世界常驻门人已由 ColonyZones.stepColonyNeedsAndMood 推进，不重复扣饱食，仅做仙膳/干粮紧急兜底与炼丹自愈）
-    const hMult = (d.trait.hungerMult || 1) * (hasTrait('spirit_chef') ? 0.72 : 1.0);
+    const hMult = (d.trait?.hungerMult || 1) * (hasTrait('spirit_chef') ? 0.72 : 1.0);
     if (!colonyStepSummary || !isPermDisciple) {
       d.hunger = Math.max(0, d.hunger - dt * 0.25 * hMult);
     }
@@ -5262,10 +5555,11 @@ export function updateDisciples(game, dt) {
       }
     }
 
-    // 攻城战时，只有士兵或被征召门人进入战场战斗
-    if (isSiege) {
-      if (d.role !== 'soldier' && !d.drafted) continue;
+    if (d.unitClass === 'rifleman' || d.unitClass === 'siege_cannon' || d.loadout?.rifle === 'army_rifle') {
+      d.usesArmoryAmmo = true;
+      d.ammoPerShot = d.unitClass === 'siege_cannon' ? Armory.ARMORY_SPEC.cannonAmmoPerShot : Armory.ARMORY_SPEC.rifleAmmoPerShot;
     }
+    if (stepDiscipleOrder(game, world, d, dt, enemies)) continue;
 
     const levelMult = 1 + (d.level - 1) * 0.08;
     const warElderMult = hasSectElder(game, 'war_elder') ? 1.2 : 1.0;
@@ -5278,7 +5572,7 @@ export function updateDisciples(game, dt) {
       ? (ownsSettlement(game, 'xuantian') ? 1.20 : 1.0) * armyUp.meleeMult
       : (ownsSettlement(game, 'chiyan') ? 1.25 : 1.0) * armyUp.rangedMult;
     const tradCombatMult = (dTradMods.combatPowerMult || 1.0) * (onPassLine && dTradMods.passMoraleMult > 1 ? 1.10 : 1.0);
-    const combatMult = (d.trait.combatMult || 1) * levelMult * warElderMult * factionCombatMult * traitCombatMult * tradCombatMult * (inspMods.combatDmgMult || 1.0) * (game.hasPolicy('martial_dao') ? 1.25 : 1) * (isSiege && game.hasTech('war_logistics') ? 1.3 : 1);
+    const combatMult = (d.trait?.combatMult || 1) * levelMult * warElderMult * factionCombatMult * traitCombatMult * tradCombatMult * (inspMods.combatDmgMult || 1.0) * (game.hasPolicy('martial_dao') ? 1.25 : 1) * (isSiege && game.hasTech('war_logistics') ? 1.3 : 1);
     const atkDmg = Math.round(d.dmg * combatMult);
     const siegeMult = (d.siegeMult || (d.role === 'soldier' ? 1.25 : 1.0)) * armyUp.siegeMult;
     const unitRange = d.range || (isRangedUnit ? 145 : 44);
@@ -5302,21 +5596,8 @@ export function updateDisciples(game, dt) {
           const distT = Math.hypot(atkT.x - d.x, atkT.y - d.y);
           if (distT > prefCombatRange) {
             stepTowardWithSiegeNav(game, world, d, atkT.x, atkT.y, dSpeed * dt);
-          } else if (d.atkCd <= 0) {
-            d.atkCd = isRangedUnit ? 0.55 : 0.72;
-            gainDiscipleXp(game, d, 5);
-            if (isRangedUnit) {
-              const ang = Math.atan2(atkT.y - d.y, atkT.x - d.x);
-              game.projectiles.push({
-                from: 'ally', x: d.x, y: d.y,
-                vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
-                dmg: atkDmg, siegeMult, life: 0.75,
-                color: d.unitClass === 'mecha_guard' ? '#38f9d7' : '#facc15',
-                kind: d.unitClass === 'mecha_guard' ? 'sword' : 'bullet',
-              });
-            } else {
-              damageEnemy(game, atkT, atkDmg, '#69db7c');
-            }
+          } else {
+            attackDiscipleEnemy(game, d, atkT, isRangedUnit, atkDmg, siegeMult);
           }
           continue;
         }
@@ -5335,26 +5616,10 @@ export function updateDisciples(game, dt) {
       }
       // hold 驻守待命：原地警戒射程内敌寇，绝不跑去种田挖矿！
       d.state = '征召待命';
-      const nearThreat = findNearestEnemy(enemies, d.x, d.y, Math.max(prefCombatRange, 160));
+      const nearThreat = findNearestEnemy(enemies, d.x, d.y, prefCombatRange);
       if (nearThreat) {
         d.state = `征召迎敌 ${nearThreat.name || ''}`.trim();
-        const distN = Math.hypot(nearThreat.x - d.x, nearThreat.y - d.y);
-        if (distN <= prefCombatRange && d.atkCd <= 0) {
-          d.atkCd = isRangedUnit ? 0.55 : 0.72;
-          gainDiscipleXp(game, d, 5);
-          if (isRangedUnit) {
-            const ang = Math.atan2(nearThreat.y - d.y, nearThreat.x - d.x);
-            game.projectiles.push({
-              from: 'ally', x: d.x, y: d.y,
-              vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
-              dmg: atkDmg, siegeMult, life: 0.75,
-              color: d.unitClass === 'mecha_guard' ? '#38f9d7' : '#facc15',
-              kind: d.unitClass === 'mecha_guard' ? 'sword' : 'bullet',
-            });
-          } else {
-            damageEnemy(game, nearThreat, atkDmg, '#69db7c');
-          }
-        }
+        attackDiscipleEnemy(game, d, nearThreat, isRangedUnit, atkDmg, siegeMult);
       }
       continue;
     }
@@ -5367,89 +5632,33 @@ export function updateDisciples(game, dt) {
       continue;
     }
 
-    // 0. 攻城战 RTS 集火建筑命令 (右键敌方城门/城墙/箭塔/军营) + 自动破门拆营战术！
-    if (isSiege) {
-      let focusTile = resolveFocusBuildingTile(world, d.focusBuilding);
-      if (d.focusBuilding && !focusTile) {
-        d.focusBuilding = null;
-      }
-
-      // 破城冲车自动优先拆城门/军营/箭塔；其余兵种在城门未破或敌兵清完但仍剩军营时也自动破城！
-      let autoSiegeTile = null;
-      if (!focusTile && !d.moveTarget && game.squadOrder !== 'hold') {
-        const gatesAlive = findHostileBuilding(world, d.x, d.y, ['fortress_gate']);
-        if (d.unitClass === 'siege_ram') {
-          autoSiegeTile = findHostileBuilding(world, d.x, d.y, ['fortress_gate', 'enemy_barracks', 'arrow_turret', 'tesla_turret', 'brick_wall']);
-        } else if (gatesAlive && d.x < 19.4 * TILE_SIZE && (!isRangedUnit || !findNearestEnemy(enemies, d.x, d.y, unitRange))) {
-          autoSiegeTile = gatesAlive;
-        } else if (enemies.length === 0) {
-          autoSiegeTile = findHostileBuilding(world, d.x, d.y, ['enemy_barracks', 'arrow_turret', 'tesla_turret', 'fortress_gate']);
-        } else if (d.x >= 19.2 * TILE_SIZE) {
-          const nearBarracks = findHostileBuilding(world, d.x, d.y, ['enemy_barracks'], 220);
-          if (nearBarracks && !findNearestEnemy(enemies, d.x, d.y, 110)) {
-            autoSiegeTile = nearBarracks;
-          }
-        }
-      }
-
-      const targetBldTile = focusTile || autoSiegeTile;
-      if (targetBldTile) {
-        const bx = targetBldTile.x * TILE_SIZE + 16;
-        const by = targetBldTile.y * TILE_SIZE + 16;
-        const bName = BUILDINGS[targetBldTile.building.id]?.name || '敌方工事';
-        d.state = `强攻${bName}`;
-        const distB = Math.hypot(bx - d.x, by - d.y);
-        const prefB = isRangedUnit ? Math.max(150, unitRange) : Math.max(46, unitRange);
-        if (distB > prefB) {
-          stepTowardWithSiegeNav(game, world, d, bx, by, d.speed * dt);
-        } else if (d.atkCd <= 0) {
-          d.atkCd = d.unitClass === 'siege_ram' ? 0.95 : (isRangedUnit ? 0.55 : 0.68);
-          const siegeDmg = Math.round(atkDmg * siegeMult);
-          gainDiscipleXp(game, d, 6);
-          if (isRangedUnit) {
-            const ang = Math.atan2(by - d.y, bx - d.x);
-            game.projectiles.push({
-              from: 'ally', x: d.x, y: d.y,
-              vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
-              dmg: atkDmg, siegeMult, life: 0.85,
-              color: d.unitClass === 'mecha_guard' ? '#38f9d7' : '#facc15',
-              kind: d.unitClass === 'mecha_guard' ? 'sword' : 'bullet',
-            });
-          } else {
-            damageHostileBuildingTile(game, targetBldTile, siegeDmg);
-          }
-        }
-        continue;
-      }
+    const order = d.activeOrder;
+    const focus = order?.kind === 'focus' && order.target?.targetType === 'enemy' ? order.target : null;
+    const squadMember = isSiege || d.drafted || d.role === 'soldier';
+    const hold = d.holdPosition || order?.kind === 'hold' || (squadMember && !order && game.squadOrder === 'hold');
+    const follow = order?.kind === 'follow' || (isSiege && !order && game.squadOrder === 'follow');
+    const guardEnabled = !!order || isSiege || d.drafted || (d.workPriorities ? d.workPriorities.guard > 0 : (d.jobs.guard || d.role === 'soldier'));
+    const aggroRange = hold || follow ? prefCombatRange : (isSiege || game.squadOrder === 'charge' || d.drafted) ? 560 : 220;
+    const enemy = focus
+      ? enemies.find(e => e.hp > 0 && (e === focus.enemy || e.id === focus.enemyId || e.netId === focus.enemyId))
+      : guardEnabled && findNearestEnemy(enemies, d.x, d.y, aggroRange);
+    if (focus && !enemy) {
+      SiegeOrders.clearUnitOrders(d);
+      continue;
     }
-
-    // 1. 战斗 / 军团命令优先（严格尊重 1~4 级优先级表中 guard === 0 禁用停警卫）
-    const guardEnabled = isSiege || d.drafted || (d.workPriorities ? d.workPriorities.guard > 0 : (d.jobs.guard || d.role === 'soldier'));
-    const aggroRange = (isSiege || game.squadOrder === 'charge' || d.drafted) ? 560 : (guardEnabled ? 220 : 0);
-    const enemy = aggroRange > 0 ? findNearestEnemy(enemies, d.x, d.y, aggroRange) : null;
-
-    if (enemy && guardEnabled) {
+    if (enemy && (!(hold || follow) || SiegeOrders.hasClearBuildingLOS(world,
+        Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE),
+        Math.floor(enemy.x / TILE_SIZE), Math.floor(enemy.y / TILE_SIZE)))) {
       d.state = `激战 ${enemy.name}`;
-      const dist = Math.hypot(enemy.x - d.x, enemy.y - d.y);
-      const prefRange = isRangedUnit ? unitRange : Math.max(42, unitRange);
-      if (dist > prefRange) {
-        stepTowardWithSiegeNav(game, world, d, enemy.x, enemy.y, d.speed * dt);
-      } else if (d.atkCd <= 0) {
-        d.atkCd = isRangedUnit ? 0.55 : 0.72;
-        gainDiscipleXp(game, d, 5);
-        if (isRangedUnit) {
-          const ang = Math.atan2(enemy.y - d.y, enemy.x - d.x);
-          game.projectiles.push({
-            from: 'ally', x: d.x, y: d.y,
-            vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
-            dmg: atkDmg, siegeMult, life: 0.75,
-            color: d.unitClass === 'mecha_guard' ? '#38f9d7' : '#facc15',
-            kind: d.unitClass === 'mecha_guard' ? 'sword' : 'bullet',
-          });
-        } else {
-          damageEnemy(game, enemy, atkDmg, '#69db7c');
-        }
+      if (Math.hypot(enemy.x - d.x, enemy.y - d.y) <= prefCombatRange) {
+        attackDiscipleEnemy(game, d, enemy, isRangedUnit, atkDmg, siegeMult);
+      } else if (!hold && !follow) {
+        stepTowardWithSiegeNav(game, world, d, enemy.x, enemy.y, dSpeed * dt);
       }
+      continue;
+    }
+    if (hold) {
+      d.state = '坚守阵位';
       continue;
     }
 
@@ -5463,7 +5672,7 @@ export function updateDisciples(game, dt) {
       }
       continue;
     }
-    if ((d.role === 'soldier' || d.drafted || isSiege) && game.squadOrder === 'follow') {
+    if (follow || (!order && (d.role === 'soldier' || d.drafted) && game.squadOrder === 'follow')) {
       const distP = Math.hypot(game.player.x - d.x, game.player.y - d.y);
       d.state = '护卫掌门';
       if (distP > 70) {
@@ -5477,7 +5686,7 @@ export function updateDisciples(game, dt) {
     const traitWorkMult = (hasTrait('artisan_master') ? 1.35 : 1.0)
       * (hasTrait('spirit_chef') ? 1.20 : 1.0)
       * (isNight && hasTrait('night_owl') ? 1.25 : 1.0);
-    const workMult = (d.trait.workMult || 1) * levelMult * traitWorkMult * (inspMods.craftSpeedMult || 1.0) * (d.mood > 75 ? 1.15 : 0.85);
+    const workMult = (d.trait?.workMult || 1) * levelMult * traitWorkMult * (inspMods.craftSpeedMult || 1.0) * (d.mood > 75 ? 1.15 : 0.85);
     const prios = d.workPriorities || { guard: 3, doctor: 2, farm: 2, build: 2, mine: 2, chop: 2, craft: 2, haul: 3 };
     const baseCx = world.spawnX * TILE_SIZE + 16;
     const baseCy = world.spawnY * TILE_SIZE + 16;
@@ -6139,6 +6348,7 @@ export function updateBeasts(game, dt) {
 
   for (const b of game.beasts) {
     if (!b || b.hp <= 0 || typeof b.speciesId !== 'string' || !Object.hasOwn(BEAST_SPECIES, b.speciesId)) continue;
+    if (game.activeLayer === 'siege' && !isSiegeParticipant(game, b)) continue;
     const sp = BEAST_SPECIES[b.speciesId];
     b.atkCd = Math.max(0, b.atkCd - dt);
     b.gatherCd = Math.max(0, b.gatherCd - dt);
@@ -6188,8 +6398,8 @@ export function updateBeasts(game, dt) {
       }
 
       // 攻城战优先破门拆营或撕咬敌军
-      if (game.activeLayer === 'siege' && !sp.flying) {
-        const gateTile = b.x < 19.4 * TILE_SIZE ? findHostileBuilding(world, b.x, b.y, ['fortress_gate']) : null;
+      if (game.activeLayer === 'siege' && game.squadOrder === 'charge' && !sp.flying) {
+        const gateTile = !fortressBreached(world) ? findHostileBuilding(world, b.x, b.y, ['fortress_gate']) : null;
         const barrackTile = (!gateTile && enemies.length === 0) ? findHostileBuilding(world, b.x, b.y, ['enemy_barracks', 'arrow_turret', 'tesla_turret']) : null;
         const siegeTarget = gateTile || barrackTile;
         if (siegeTarget) {
@@ -6205,7 +6415,8 @@ export function updateBeasts(game, dt) {
         }
       }
 
-      const enemy = findNearestEnemy(enemies, b.x, b.y, game.activeLayer === 'siege' ? 560 : 240);
+      const enemy = findNearestEnemy(enemies, b.x, b.y, game.activeLayer === 'siege'
+        ? (game.squadOrder === 'charge' ? 560 : 34) : 240);
       if (enemy) {
         const dist = Math.hypot(enemy.x - b.x, enemy.y - b.y);
         if (dist > 34) {
@@ -6263,7 +6474,7 @@ export function updateBeasts(game, dt) {
 
       // 跟随主角
       const distP = Math.hypot(p.x - b.x, p.y - b.y);
-      if (distP > 95 && (game.squadOrder === 'follow' || game.activeLayer === 'siege')) {
+      if (distP > 95 && (game.squadOrder === 'follow' || (game.activeLayer === 'siege' && game.squadOrder !== 'hold'))) {
         const prevBx = b.x, prevBy = b.y;
         stepToward(world, b, p.x, p.y, b.speed * dt, sp.flying);
         if (!sp.flying && Math.hypot(b.x - prevBx, b.y - prevBy) > 0.2) {
@@ -6723,7 +6934,7 @@ function checkBossPhase2(game, en) {
       }
     };
     pushTarget(game.player);
-    for (const d of (game.disciples || [])) pushTarget(d);
+    for (const d of (game.disciples || [])) if (isDiscipleActiveOnLayer(game, d)) pushTarget(d);
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2;
       for (let tier = 0; tier < 2; tier++) {
@@ -7053,10 +7264,10 @@ function detonateTelegraph(game, tg) {
     }
     for (const d of (game.disciples || [])) {
       if (!isDiscipleActiveOnLayer(game, d)) continue;
-      if (game.activeLayer === 'siege' && d.role !== 'soldier' && !d.drafted) continue;
       if (isInShape(d.x, d.y)) candidates.push({ ent: d, targetType: 'disciple' });
     }
     for (const b of (game.beasts || [])) {
+      if (game.activeLayer === 'siege' && !isSiegeParticipant(game, b)) continue;
       if (b.tamed && b.hp > 0 && p.mountId !== b.id && isInShape(b.x, b.y)) {
         candidates.push({ ent: b, targetType: 'disciple' });
       }
@@ -7330,17 +7541,22 @@ function createFactionSiegeUnit(theme, x, y, scale = 1.0, idx = 0) {
   return en;
 }
 
-function applyFactionSiegeRoster(game, world, enemies) {
+export function initializeSiegeGarrison(game, world, enemies) {
   const theme = world.siegeTheme;
-  if (!theme || world.isSpaceSiege) return;
+  if (!theme || world.isSpaceSiege || world._siegeRosterReady) return;
+  world._siegeRosterReady = true;
+  if (!enemies.some(e => e?.hp > 0)) return;
   const scale = 1 + (game.era || 0) * 0.1;
   const garrison = world.settlement?.garrison || 16;
 
   // 1. 转换非 Boss 守军为各势力专属兵种
   for (let i = 0; i < enemies.length; i++) {
     const orig = enemies[i];
-    if (!orig || orig.isBoss) continue;
-    enemies[i] = createFactionSiegeUnit(theme, orig.x, orig.y, scale, i);
+    if (!orig || orig.hp <= 0 || orig.isBoss || orig.siegeTheme === theme) continue;
+    const themed = createFactionSiegeUnit(theme, orig.x, orig.y, scale, i);
+    // 不替换守军对象，保留已发出的集火引用、联机 ID 和入场首帧所受伤害。
+    const missing = Math.max(0, (orig.maxHp || orig.hp) - orig.hp);
+    Object.assign(orig, themed, { id: orig.id, netId: orig.netId, hp: Math.max(1, themed.hp - missing) });
   }
 
   // 2. 白骨尸煞坛额外增派 4 只狂奔魔尸，凸显铺天盖地的尸海围城感！
@@ -7357,7 +7573,7 @@ function applyFactionSiegeRoster(game, world, enemies) {
   }
 
   // 3. 定制六大势力城主 Boss 的称号、面板、弹幕风格与机制
-  const boss = enemies.find(e => e && e.isBoss);
+  const boss = enemies.find(e => e?.isBoss && e.hp > 0);
   if (!boss) return;
   boss.siegeTheme = theme;
   if (theme === 'merchant') {
@@ -7440,7 +7656,7 @@ export function updateCombatAndEnemies(game, dt) {
         }
       }
     } else if (world.siegeTheme) {
-      applyFactionSiegeRoster(game, world, enemies);
+      initializeSiegeGarrison(game, world, enemies);
     }
     const dimCount = countCosmicMegastructure(game, 'dim_cannon');
     if (dimCount > 0) {
@@ -7463,7 +7679,6 @@ export function updateCombatAndEnemies(game, dt) {
   }
 
   // 1. 炮塔自动攻击 + 敌方军营增援（使用 60FPS 建筑空间索引 O(建筑数) 遍历，兼容无限分基地！）
-  let hostileBarracksCount = 0;
   const ocTurretMult = (game.overclockTimer || 0) > 0 ? 1.40 : 1.0;
   forEachBuildingTile(world, (tile) => {
     const b = tile?.building;
@@ -7472,7 +7687,7 @@ export function updateCombatAndEnemies(game, dt) {
 
     // 攻城战敌方军营：按六大势力主题刷出专属增援守军（白骨魔尸教双倍速爆尸潮！），须优先摧毁！
     if (b.id === 'enemy_barracks' && b.hostile && game.activeLayer === 'siege') {
-      hostileBarracksCount += 1;
+      if (b.hp <= 0) return;
       b.spawnCd = (b.spawnCd ?? 14) - dt;
       if (b.spawnCd <= 0) {
         const theme = b.siegeTheme || world.siegeTheme || world.settlement?.faction || 'merchant';
@@ -7497,30 +7712,32 @@ export function updateCombatAndEnemies(game, dt) {
       return;
     }
 
-    if (b.id === 'arrow_turret' || b.id === 'tesla_turret') {
-      const def = BUILDINGS[b.id];
-      const defPowerRatio = (typeof game.power?.defenseRatio === 'number') ? game.power.defenseRatio : (game.power?.ratio ?? 0);
-      if (b.id === 'tesla_turret' && !b.hostile && defPowerRatio < 0.25) return;
+    const poweredWeapon = b.id === 'tesla_turret' || b.id === 'spirit_pillar';
+    if (poweredWeapon && !b.hostile && !(game.power?.poweredDefense ?? (game.power?.defenseRatio >= 0.25))) return;
+    if (b.id === 'arrow_turret' || poweredWeapon) {
+      // 灵柱沿用雷电炮的射击参数，阵法充能仍由 formationRatio 单独控制。
+      const def = BUILDINGS[b.id === 'spirit_pillar' ? 'tesla_turret' : b.id];
       b.cd = Math.max(0, (b.cd || 0) - dt);
       if (b.cd <= 0) {
         const bx = x * TILE_SIZE + 16, by = y * TILE_SIZE + 16;
         if (b.hostile) {
-          const maxR = b.id === 'tesla_turret' ? 300 : 260;
+          const maxR = poweredWeapon ? 300 : 260;
           let bestT = null, bestD = maxR;
           const dp = Math.hypot(p.x - bx, p.y - by);
           if (dp < bestD) { bestD = dp; bestT = p; }
           for (const d of game.disciples) {
-            if (!isDiscipleActiveOnLayer(game, d) || (d.role !== 'soldier' && !d.drafted)) continue;
+            if (!isDiscipleActiveOnLayer(game, d)) continue;
             const dd = Math.hypot(d.x - bx, d.y - by);
             if (dd < bestD) { bestD = dd; bestT = d; }
           }
           for (const bt of game.beasts) {
             if (!bt.tamed || bt.hp <= 0 || p.mountId === bt.id) continue;
+            if (game.activeLayer === 'siege' && !isSiegeParticipant(game, bt)) continue;
             const db = Math.hypot(bt.x - bx, bt.y - by);
             if (db < bestD) { bestD = db; bestT = bt; }
           }
           if (bestT) {
-            if (b.id === 'tesla_turret') {
+            if (poweredWeapon) {
               b.cd = 1.1;
               hitFriendlyTarget(game, bestT, { dmg: 22, typeId: 'raider', x: bx, y: by }, pStats);
               game.effects.push({ type: 'lightning', x1: bx, y1: by - 10, x2: bestT.x, y2: bestT.y, life: 0.22, color: '#c084fc' });
@@ -7539,7 +7756,7 @@ export function updateCombatAndEnemies(game, dt) {
           if (target) {
             b.cd = def.fireRate / (ocTurretMult > 1 ? 1.2 : 1.0);
             const dmg = Math.round(def.dmg * (game.hasPolicy('iron_bastion') ? 1.35 : 1) * ocTurretMult);
-            if (b.id === 'tesla_turret') {
+            if (poweredWeapon) {
               const wasBurn = (target.burnTimer || 0) > 0;
               damageEnemy(game, target, dmg, '#38bdf8', bx, by);
               if (wasBurn) triggerFireLightningCombo(game, target, dmg);
@@ -7563,8 +7780,15 @@ export function updateCombatAndEnemies(game, dt) {
     }
   });
 
-  // 2. 敌人 AI (噪音感知/潜行规避 + NG+ 防重复缩放 + 攻击建筑/门人/主角 + Boss二阶段狂暴弹幕)
+  // 2. 敌人 AI (噪音感知/潜行规避 + 宗门安全区边界柔和折返 + NG+ 防重复缩放 + 攻击建筑/门人/主角 + Boss二阶段狂暴弹幕)
   const baseNoiseRange = 175 + game.noiseLevel * 3.8;
+  const isSurfaceSafeLayer = game.activeLayer === 'surface'
+    && world
+    && !world.isSiege && !world.isSpaceSiege && !world.isCavern
+    && (world.layerType || world.layer || 'surface') === 'surface';
+  const safeCtr = isSurfaceSafeLayer ? getSafeZoneCenter(world) : null;
+  const safeBoundaryPx = (SAFE_ZONE_RADIUS_TILES + 0.5) * TILE_SIZE;
+  const safeRetreatClearPx = (SAFE_ZONE_RADIUS_TILES + 2.2) * TILE_SIZE;
   for (let i = enemies.length - 1; i >= 0; i--) {
     const en = enemies[i];
     if (!en || en._riftDespawnPending) {
@@ -7724,17 +7948,65 @@ export function updateCombatAndEnemies(game, dt) {
       }
     }
 
+    // v3.5.0 宗门安全区边界柔和折返：日常野怪接近安全区结界（<= 24.5 格）自动脱战并沿背离宗门核心方向柔和折返野区
+    const wildGuarded = isSurfaceSafeLayer && isDailyWildEnemy(en, game);
+    let distCorePx = Infinity;
+    if (wildGuarded && safeCtr) {
+      const dxCore = en.x - safeCtr.x;
+      const dyCore = en.y - safeCtr.y;
+      distCorePx = Math.hypot(dxCore, dyCore);
+      const inRetreatHysteresis = (en._safeZoneRetreatTimer || 0) > 0 && distCorePx < safeRetreatClearPx;
+      if (distCorePx <= safeBoundaryPx || inRetreatHysteresis) {
+        en.aggro = false;
+        en.targetBeastId = null;
+        en.investigateTarget = null;
+        en.rallyTarget = null;
+        if (distCorePx <= safeBoundaryPx) {
+          en._safeZoneRetreatTimer = Math.max(en._safeZoneRetreatTimer || 0, 1.4);
+        } else {
+          en._safeZoneRetreatTimer = Math.max(0, (en._safeZoneRetreatTimer || 0) - dt);
+        }
+        const outAng = distCorePx > 1e-3
+          ? Math.atan2(dyCore, dxCore)
+          : (Number.isFinite(en.facing) ? en.facing : 0);
+        const retreatSpd = Math.max(48, (en.speed || 64) * (distCorePx <= safeBoundaryPx ? 0.95 : 0.78));
+        en.facing = outAng;
+        en.vx = Math.cos(outAng) * retreatSpd;
+        en.vy = Math.sin(outAng) * retreatSpd;
+        const beforeX = en.x;
+        const beforeY = en.y;
+        moveEntity(world, en, en.vx * dt, en.vy * dt, false, true);
+        if (Math.hypot(en.x - beforeX, en.y - beforeY) < 0.25 && dt > 0) {
+          // 若直线外退遇树岩阻挡，沿切线小角绕行退回野区
+          const altOffsets = [0.45, -0.45, 0.9, -0.9];
+          for (const off of altOffsets) {
+            const altA = outAng + off;
+            const prevD = Math.hypot(en.x - safeCtr.x, en.y - safeCtr.y);
+            moveEntity(world, en, Math.cos(altA) * retreatSpd * dt, Math.sin(altA) * retreatSpd * dt, false, true);
+            if (Math.hypot(en.x - safeCtr.x, en.y - safeCtr.y) > prevD + 0.1) {
+              en.facing = altA;
+              break;
+            }
+          }
+        }
+        EnemyAI.tickEnemyFearState?.(en, dt);
+        continue;
+      } else if ((en._safeZoneRetreatTimer || 0) > 0) {
+        en._safeZoneRetreatTimer = 0;
+      }
+    }
+
     // 选择实际追击目标，保护奖励只认锁定的那一只灵兽。
     let target = p;
     let minD = Math.hypot(p.x - en.x, p.y - en.y);
     for (const d of game.disciples) {
       if (!isDiscipleActiveOnLayer(game, d)) continue;
-      if (game.activeLayer === 'siege' && d.role !== 'soldier' && !d.drafted) continue;
       const dist = Math.hypot(d.x - en.x, d.y - en.y);
       if (dist < minD) { minD = dist; target = d; }
     }
     for (const b of game.beasts) {
       if (!b || b.hp <= 0 || p.mountId === b.id) continue;
+      if (game.activeLayer === 'siege' && !isSiegeParticipant(game, b)) continue;
       if (b.tamed) {
         const dist = Math.hypot(b.x - en.x, b.y - en.y);
         if (dist < minD) { minD = dist; target = b; }
@@ -7753,12 +8025,15 @@ export function updateCombatAndEnemies(game, dt) {
       }
     }
 
-    // 潜行大幅降低魔尸对主角的侦测距离，且潜行拉远后可脱离仇恨
+    // 潜行大幅降低魔尸对主角的侦测距离，且潜行拉远后可脱离仇恨；安全区外的日常野怪不锁定结界内的农耕目标
+    const targetInSafeZone = wildGuarded && target && isInSafeZone(world, target.x, target.y, false);
     const detectRange = (target === p && p.stealth && !en.isBoss)
       ? Math.max(58, baseNoiseRange * 0.34)
       : baseNoiseRange;
 
-    if (minD < detectRange || game.isBloodMoon || en.isBoss || game.activeLayer === 'siege') {
+    if (targetInSafeZone && distCorePx <= (SAFE_ZONE_RADIUS_TILES + 2.5) * TILE_SIZE) {
+      en.aggro = false;
+    } else if (minD < detectRange || game.isBloodMoon || en.isBoss || game.activeLayer === 'siege') {
       en.aggro = true;
     } else if (en.aggro && target === p && p.stealth && minD > 200 && !game.isBloodMoon && !en.isBoss && game.activeLayer !== 'siege') {
       en.aggro = false;
@@ -7823,9 +8098,11 @@ export function updateCombatAndEnemies(game, dt) {
         smartAiRan = true;
       }
 
-      const canFireRanged = (typeof EnemyAI.canEnemyFireRanged === 'function')
-        ? EnemyAI.canEnemyFireRanged(en, smartAiRes)
-        : (!en.feared && !en.fearedByRealm && en.moraleState !== 'retreating' && en.moraleState !== 'terrified' && !(smartAiRes && smartAiRes.wantsFire === false));
+      const canFireRanged = !(targetInSafeZone && distCorePx <= (SAFE_ZONE_RADIUS_TILES + 4.0) * TILE_SIZE) && (
+        (typeof EnemyAI.canEnemyFireRanged === 'function')
+          ? EnemyAI.canEnemyFireRanged(en, smartAiRes)
+          : (!en.feared && !en.fearedByRealm && en.moraleState !== 'retreating' && en.moraleState !== 'terrified' && !(smartAiRes && smartAiRes.wantsFire === false))
+      );
 
       // 战术新敌人 ③：噬灵妖祭 (qi_leech_priest) 远程吸灵 + 为附近敌军施盾（逃跑/威压态下禁施法）
       if (en.typeId === 'qi_leech_priest' && canFireRanged) {
@@ -7958,6 +8235,11 @@ export function updateCombatAndEnemies(game, dt) {
         const ang = Math.atan2(target.y - en.y, target.x - en.x);
         const nx = en.x + Math.cos(ang) * spd * dt;
         const ny = en.y + Math.sin(ang) * spd * dt;
+        if (wildGuarded && safeCtr && Math.hypot(nx - safeCtr.x, ny - safeCtr.y) <= safeBoundaryPx) {
+          en.aggro = false;
+          en._safeZoneRetreatTimer = Math.max(en._safeZoneRetreatTimer || 0, 1.2);
+          continue;
+        }
         const ntx = Math.floor(nx / TILE_SIZE), nty = Math.floor(ny / TILE_SIZE);
         const nextTile = getTile(world, ntx, nty, false);
         // 工兵凿岩掘进 AI（sapper_breach）：遭遇天然山体岩壁时主动破岩掘进开路！
@@ -8016,10 +8298,17 @@ export function updateCombatAndEnemies(game, dt) {
       } else {
         const invAng = Math.atan2(invT.y - en.y, invT.x - en.x);
         const invSpd = (en.speed || 60) * 0.78 * (en.slowTimer > 0 ? 0.45 : 1.0);
-        en.facing = invAng;
-        en.vx = Math.cos(invAng) * invSpd;
-        en.vy = Math.sin(invAng) * invSpd;
-        moveEntity(world, en, en.vx * dt, en.vy * dt, false, true);
+        const invNx = en.x + Math.cos(invAng) * invSpd * dt;
+        const invNy = en.y + Math.sin(invAng) * invSpd * dt;
+        if (wildGuarded && safeCtr && Math.hypot(invNx - safeCtr.x, invNy - safeCtr.y) <= safeBoundaryPx) {
+          en.investigateTarget = null;
+          en._safeZoneRetreatTimer = Math.max(en._safeZoneRetreatTimer || 0, 1.0);
+        } else {
+          en.facing = invAng;
+          en.vx = Math.cos(invAng) * invSpd;
+          en.vy = Math.sin(invAng) * invSpd;
+          moveEntity(world, en, en.vx * dt, en.vy * dt, false, true);
+        }
       }
     }
     if (!smartAiRan) {
@@ -8066,9 +8355,11 @@ export function updateCombatAndEnemies(game, dt) {
     let terrainTrace = null;
     let segEndX = nextX;
     let segEndY = nextY;
-    if (!pr.ignoreTerrain) {
+    const isAlliedProj = pr.from === 'player' || pr.from === 'ally' || (pr.fromPlayer === true && pr.from !== 'enemy');
+    if (!pr.ignoreTerrain || (isAlliedProj && game.activeLayer === 'siege')) {
       terrainTrace = traceProjectileSegment(world, prevX, prevY, nextX, nextY, {
-        ignoreHostileWalls: game.activeLayer === 'siege' && pr.from !== 'enemy',
+        hitHostileBuildings: isAlliedProj,
+        ignoreTerrain: !!pr.ignoreTerrain,
       });
       if (terrainTrace.hit) {
         segEndX = terrainTrace.x;
@@ -8078,12 +8369,11 @@ export function updateCombatAndEnemies(game, dt) {
 
     // 3b. 沿实际有效线段 (prev -> segEnd) 执行连续线段-圆实体碰撞（按最早命中参数 t 排序，杜绝高速弹幕跳过静止/高速目标！）
     let consumedByEntity = false;
-    const isAlliedProj = pr.from === 'player' || pr.from === 'ally' || (pr.fromPlayer === true && pr.from !== 'enemy');
     if (pr.from === 'tranq') {
       let bestBeast = null;
       let bestHit = null;
       for (const b of game.beasts) {
-        if (b.tamed || b.hp <= 0) continue;
+        if (game.activeLayer === 'siege' || b.tamed || b.hp <= 0) continue;
         const h = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, b.x, b.y, 22);
         if (h && (!bestHit || h.t < bestHit.t)) {
           bestHit = h;
@@ -8165,20 +8455,7 @@ export function updateCombatAndEnemies(game, dt) {
           }
         }
       }
-      if (!consumedByEntity && game.activeLayer === 'siege') {
-        const tx = Math.floor(segEndX / TILE_SIZE), ty = Math.floor(segEndY / TILE_SIZE);
-        if (world.tiles[ty]?.[tx]?.building?.hostile) {
-          pr.x = segEndX;
-          pr.y = segEndY;
-          if (pr.splash) {
-            triggerSplashExplosion(game, pr);
-            consumedByEntity = true;
-          } else {
-            const bDmg = Math.round(pr.dmg * (pr.siegeMult || 1.0));
-            if (damageHostileBuildingNear(game, pr.x, pr.y, bDmg)) consumedByEntity = true;
-          }
-        }
-      }
+      if (pr.from === 'enemy') continue; // 已在前方盾卫处反弹，本帧的原射线作废。
     } else if (pr.from === 'enemy') {
       // 持久弹道攻击上下文：首次触阵或穿透缺口后一次性锁定 formationResolved，绝不二次拦截！
       if (!pr._attackCtx) {
@@ -8259,6 +8536,10 @@ export function updateCombatAndEnemies(game, dt) {
     if (terrainTrace?.hit) {
       pr.x = terrainTrace.x;
       pr.y = terrainTrace.y;
+      // DDA 返回的安全坐标在墙外，伤害必须结算到命中格，而非终点所在格。
+      if (isAlliedProj && terrainTrace.reason === 'hostile_building' && !pr.splash) {
+        damageHostileBuildingTile(game, terrainTrace.tile, Math.round(pr.dmg * (pr.siegeMult ?? 1)));
+      }
       if (pr.from === 'enemy' && terrainTrace.reason === 'wall') {
         if (!pr._attackCtx) {
           const ox = pr.sourceEnemy?.x ?? prevX;
@@ -8305,15 +8586,38 @@ export function updateCombatAndEnemies(game, dt) {
     }
   }
 
-  // 4. 攻城战胜利判定（清空所有守军且摧毁敌方军营！）
+  // 最后一发弹丸可能正好拆掉军营。必须在所有伤害和增援结算完毕后检查。
   if (game.activeLayer === 'siege' && enemies.length === 0) {
-    if (hostileBarracksCount === 0) {
-      game.exitSiege(true);
-    } else if (!world._barracksHintShown) {
-      world._barracksHintShown = true;
-      game.toast(`⛺ 敌军守将已清！请摧毁残余 ${hostileBarracksCount} 座【敌方军营】彻底攻克要塞！`, 'warn');
-    }
+    const capture = tryCaptureSiege(game);
+    if (capture) game.exitSiege(true, capture);
   }
+}
+
+export function tryCaptureSiege(game) {
+  if (game.activeLayer !== 'siege' || game.getCurrentEnemies().some(e => e?.hp > 0 && !e.dead)) return null;
+  const world = game.getCurrentWorld();
+  if (!world?.settlement) return null;
+  let barracks = 0;
+  forEachBuildingTile(world, tile => {
+    const b = tile.building;
+    if (b?.hostile && b.id === 'enemy_barracks' && b.hp > 0) barracks++;
+  });
+  if (barracks) {
+    if (!world._barracksHintShown) {
+      world._barracksHintShown = true;
+      game.toast(`⛺ 敌军守将已清！请摧毁残余 ${barracks} 座【敌方军营】彻底攻克要塞！`, 'warn');
+    }
+    return null;
+  }
+  if (!fortressBreached(world)) {
+    if (!world._breachHintShown) {
+      world._breachHintShown = true;
+      game.toast('守军已清，请破坏城门或城墙，打开通往城内的道路！', 'warn');
+    }
+    return null;
+  }
+  const result = Cosmos.commitCapture(game, world.settlement, 'siege');
+  return result.ok || result.alreadyCaptured ? result : null;
 }
 
 function resolveFocusBuildingTile(world, focus) {
@@ -8332,26 +8636,31 @@ function resolveFocusBuildingTile(world, focus) {
   return (t?.building?.hostile && t.building.hp > 0) ? t : null;
 }
 
-function findHostileBuilding(world, x, y, priorityIds = ['fortress_gate', 'enemy_barracks', 'arrow_turret', 'tesla_turret', 'brick_wall'], maxRange = Infinity) {
-  if (!world?.tiles) return null;
-  for (const targetId of priorityIds) {
-    let best = null, bestD = maxRange;
-    for (let ty = 0; ty < world.height; ty++) {
-      const row = world.tiles[ty];
-      for (let tx = 0; tx < world.width; tx++) {
-        const t = row[tx];
-        if (!t?.building?.hostile || t.building.id !== targetId) continue;
-        const d = Math.hypot(tx * TILE_SIZE + 16 - x, ty * TILE_SIZE + 16 - y);
-        if (d < bestD) { bestD = d; best = t; }
-      }
+function findHostileBuilding(world, x, y, priorityIds) {
+  let best = null, bestRank = Infinity, bestDistance = Infinity;
+  forEachBuildingTile(world, tile => {
+    const b = tile.building;
+    if (!b?.hostile || b.hp <= 0) return;
+    const rank = priorityIds.indexOf(b.id);
+    if (rank < 0 || rank > bestRank) return;
+    const distance = Math.hypot((tile.x + 0.5) * TILE_SIZE - x, (tile.y + 0.5) * TILE_SIZE - y);
+    if (rank < bestRank || distance < bestDistance) {
+      best = tile;
+      bestRank = rank;
+      bestDistance = distance;
     }
-    if (best) return best;
-  }
-  return null;
+  });
+  return best;
 }
 
 function stepTowardWithSiegeNav(game, world, ent, tx, ty, step, flying = false) {
   if (!flying && game.activeLayer === 'siege') {
+    const flow = SiegeOrders.buildSiegeFlowField(world, [{ tx: Math.floor(tx / TILE_SIZE), ty: Math.floor(ty / TILE_SIZE) }]);
+    const next = flow?.getStep(Math.floor(ent.x / TILE_SIZE), Math.floor(ent.y / TILE_SIZE));
+    if (next && (next.dx || next.dy)) {
+      stepToward(world, ent, (next.tx + 0.5) * TILE_SIZE, (next.ty + 0.5) * TILE_SIZE, step, false);
+      return;
+    }
     const moatWestX = 16 * TILE_SIZE;
     const moatEastX = (world.isSpaceSiege || world.siegeTheme === 'tianting') ? 19 * TILE_SIZE : 18 * TILE_SIZE;
     const bridgeMinY = 13.3 * TILE_SIZE;
@@ -8604,44 +8913,6 @@ const PASS_DEFENSE_BUILDING_IDS = new Set([
   'auto_door', 'arrow_turret', 'tesla_turret', 'memorial_stele',
 ]);
 
-function resolveOwningPassForBuilding(world, tile, tx, ty) {
-  if (!world) return null;
-  const explicit = tile?.building?.passId;
-  if (explicit === 'north' || explicit === 'south' || explicit === 'east' || explicit === 'west') {
-    return explicit;
-  }
-  const passes = world.passes;
-  const list = Array.isArray(passes) ? passes : (passes && typeof passes === 'object' ? Object.values(passes) : []);
-  let bestId = null;
-  let bestD = Infinity;
-  for (const p of list) {
-    if (!p || !p.id) continue;
-    const anchors = [];
-    if (p.innerAnchor) anchors.push(p.innerAnchor);
-    if (p.outerAnchor) anchors.push(p.outerAnchor);
-    if (Array.isArray(p.gateSockets)) {
-      for (const s of p.gateSockets) anchors.push(s);
-    }
-    if (Array.isArray(p.centerline)) {
-      for (let k = 0; k < p.centerline.length; k += 4) anchors.push(p.centerline[k]);
-    }
-    for (const a of anchors) {
-      const ax = Number.isFinite(a?.tx) ? a.tx : a?.x;
-      const ay = Number.isFinite(a?.ty) ? a.ty : a?.y;
-      if (!Number.isFinite(ax) || !Number.isFinite(ay)) continue;
-      const d = Math.hypot(tx - ax, ty - ay);
-      if (d < bestD) {
-        bestD = d;
-        bestId = p.id;
-      }
-    }
-  }
-  if (tile?.building?.id === 'pass_gatehouse') {
-    return bestId || resolveBasinId(world, tx, ty);
-  }
-  return bestD <= 10 ? bestId : null;
-}
-
 // 统一我方建筑承伤入口（P0-04 + P1-12）：关楼与关口防务优先经 Formation.absorbGatehouseDamage 扣盾，再过主护山大阵，仅余伤扣建筑 HP！
 export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) {
   const world = game?.getCurrentWorld?.();
@@ -8663,7 +8934,7 @@ export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) 
 
   // P1-12：镇山关楼及关口防务设施优先由所属关隘的关楼护盾吸收来犯伤害，仅将穿透余伤扣减建筑 HP！
   if (effIncoming > 0 && game.activeLayer === 'surface' && PASS_DEFENSE_BUILDING_IDS.has(bId) && typeof Formation.absorbGatehouseDamage === 'function') {
-    const owningPassId = resolveOwningPassForBuilding(world, tile, tx, ty);
+    const owningPassId = Formation.resolveCanonicalPassId(world, tx, ty);
     if (owningPassId) {
       const ghRes = Formation.absorbGatehouseDamage(game, owningPassId, effIncoming, realAtk);
       if (ghRes && ghRes.absorbed > 0) {
@@ -8738,6 +9009,7 @@ function damageHostileBuildingNear(game, x, y, dmg, hitAnchors = null) {
 function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
   if (!target || target.hp <= 0) return;
   if (target === game.player && (game.player.downed || game.player.invuln > 0)) return;
+  if (game.activeLayer === 'siege' && target !== game.player && !isSiegeParticipant(game, target)) return;
 
   // 宗门物理护山大阵防御统一接入（显式传 targetType，且尊重已结算攻击上下文防二次拦截！野生昏迷灵兽不受护山阵庇护）
   let incomingDmg = attacker?.dmg;
@@ -8837,6 +9109,8 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
       take -= abs;
     }
     if (take > 0) {
+      const reduction = Armory.getDamageReductionForUnit(target);
+      if (reduction) take = Math.max(1, Math.round(take * (1 - reduction)));
       target.hp -= take;
       target.hitFlash = 0.15;
       game.spawnParticles(target.x, target.y, '#ff8787', 5, { gravity: 210, vyBias: -75 });
@@ -8854,6 +9128,9 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
       if (target.hp <= 0) {
         game.addLog(`${target.name} 在战斗中力竭倒下！`, 'warn');
         if (Array.isArray(game.disciples) && game.disciples.includes(target) && isPermanentDisciple(target)) {
+          if (target.loadout || target.isSiegeEngine) {
+            Armory.handleUnitCasualtyAndRetreat(game, target, { survived: false });
+          }
           recordDiscipleFallen(game, target);
         }
       }
@@ -8886,7 +9163,13 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
         child.name = '裂影分身';
         child.isSplitChild = true;
         if (enemy._bloodWaveTag !== undefined) child._bloodWaveTag = enemy._bloodWaveTag;
+        if (enemy._bloodMoonWaveTag !== undefined) child._bloodMoonWaveTag = enemy._bloodMoonWaveTag;
         if (enemy._escortTag !== undefined) child._escortTag = enemy._escortTag;
+        if (enemy.isRaid) child.isRaid = true;
+        if (enemy.waveTag !== undefined) child.waveTag = enemy.waveTag;
+        if (enemy.passSiegeId !== undefined) child.passSiegeId = enemy.passSiegeId;
+        if (enemy._passSiegeTag !== undefined) child._passSiegeTag = enemy._passSiegeTag;
+        if (enemy.fromEvent) child.fromEvent = true;
         child.speed = Math.round(enemy.speed * 1.18);
         child.dmg = Math.max(8, Math.round(enemy.dmg * 0.65));
         child.aggro = true;
@@ -10139,8 +10422,8 @@ export function lootRuinTile(game, tile) {
     }
   }
   const alertChance = stealth ? (isInterior ? 0 : 0.05) : (isInterior ? 0.45 : 0.68);
-  if (alertChance > 0 && Math.random() < alertChance) {
-    const w = game.worlds.surface;
+  const w = game.worlds.surface;
+  if (alertChance > 0 && !isInSafeZone(w, tile.x, tile.y, true) && Math.random() < alertChance) {
     const spot = findReachableSpawn(w, {
       origin: { tx: tile.x, ty: tile.y },
       target: { tx: tile.x + 4, ty: tile.y + 2 },
@@ -10150,7 +10433,7 @@ export function lootRuinTile(game, tile) {
       avoidRock: true,
       isHostile: true,
     });
-    if (spot) {
+    if (spot && !isInSafeZone(w, spot.tx, spot.ty, true)) {
       const alerted = createEnemy('zombie', spot.x, spot.y);
       alerted.aggro = true;
       game.enemies.surface.push(alerted);
@@ -10259,13 +10542,15 @@ export function traceProjectileSegment(world, fromX, fromY, toX, toY, opts = nul
   const ignoreHostileWalls = !!opts?.ignoreHostileWalls;
   const blockReason = (tile) => {
     if (!tile) return null;
-    if (hasMountainRock(tile)) return 'rock';
-    if (tile.ground === 'ruin_wall') return 'ruin_wall';
+    if (!opts?.ignoreTerrain && hasMountainRock(tile)) return 'rock';
+    if (!opts?.ignoreTerrain && tile.ground === 'ruin_wall') return 'ruin_wall';
     const building = tile.building || (tile.buildingPartOf && getBuildingAnchorTile(world, tile)?.building);
     if (!ignoreBuildings && building && !building.blueprint) {
       const bid = building.id;
-      if (bid === 'brick_wall' || bid === 'fortress_gate') {
-        if (ignoreHostileWalls && building.hostile) return null;
+      if (building.hostile && ignoreHostileWalls) return null;
+      if (building.hostile && opts?.hitHostileBuildings && (building.hp ?? 1) > 0 &&
+          (SiegeOrders.SIEGE_BREACH_BUILDINGS.has(bid) || BUILDINGS[bid]?.solid)) return 'hostile_building';
+      if (!opts?.ignoreTerrain && (bid === 'brick_wall' || bid === 'fortress_gate')) {
         return 'wall';
       }
     }

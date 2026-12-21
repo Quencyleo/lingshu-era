@@ -5,7 +5,7 @@ import {
 } from './config.js';
 import { createDisciple, createEnemy, createBeast, createMerchant } from './entities.js';
 import * as WorldMod from './world.js';
-import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic, getCosmicRelicModifiers, getNgPlusModifiers } from './cosmos.js';
+import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic, getCosmicRelicModifiers, getNgPlusModifiers, commitCapture as _commitCaptureBase } from './cosmos.js';
 import * as Kinship from './kinship.js';
 import * as FactoryMod from './factory.js';
 import * as Farming from './farming.js';
@@ -5166,7 +5166,7 @@ export const STORY_EVENTS = [
             target.relation = Math.max(target.relation || 0, 85);
             let ok = false;
             try { ok = peacefulAnnexCosmic(g, target, scale); } catch (_) {}
-            if (!ok) { target.faction = 'player'; target.relation = 100; }
+            if (!ok) { commitCapture(g, target, 'diplomacy', { scaleIndex: scale, grantRewards: false }); }
             addSectMemory(g, '宗门武威震慑诸天', 6, 3, 'summit_might');
             g.addLog(`⚔️ 掌门于星盟峰会展露诸天战力 ${power}（需 ${need}），【${target.name}】当场俯首归附！`, 'gold');
           } else {
@@ -5865,21 +5865,46 @@ export const V30_UNLOCK_NAMES = Object.freeze({
   terraforming_edicts: '移山填海天基敕令',
 });
 
+const ALWAYS_OPEN_UNLOCK_KEYS = new Set(['inventory', 'codex', 'settings', 'help', 'save', 'quest']);
+
 export function getUnlockChapterForKey(key) {
+  if (key === 'factory') {
+    return TUTORIAL_CHAPTERS.find(ch => Array.isArray(ch.unlocks) && ch.unlocks.includes('tool_belt')) || null;
+  }
   return TUTORIAL_CHAPTERS.find(ch => Array.isArray(ch.unlocks) && ch.unlocks.includes(key)) || null;
+}
+
+/** v3.5.0 唯一权威工业可见性判定（映射到 build && tool_belt，杜绝 Day-1 误露产线/工厂！） */
+export function canUseFactory(game) {
+  return isSystemUnlocked(game, 'build') && isSystemUnlocked(game, 'tool_belt');
 }
 
 export function isSystemUnlocked(game, key) {
   if (!key) return true;
+  if (typeof key !== 'string') return false;
   // Cycle 5 与 v3.0 全部渐进解锁键在显式解锁进入 game.unlockedSystems 前严格返回 false（不受 tutorialDone 绕过）
   if (CYCLE5_UNLOCK_SET.has(key) || V30_UNLOCK_SET.has(key)) {
     if (!game || !Array.isArray(game.unlockedSystems)) return false;
     return game.unlockedSystems.includes(key);
   }
+  // v3.5.0 显式复合解锁键映射（消除未注册键如 'factory' 默认返回 true 的 Day-1 误露漏洞！）
+  if (key === 'factory') {
+    if (!game || game.tutorialDone) return true;
+    return isSystemUnlocked(game, 'build') && isSystemUnlocked(game, 'tool_belt');
+  }
+  if (key === 'armory' || key === 'siege_orders') {
+    if (!game || game.tutorialDone) return true;
+    if (Array.isArray(game.unlockedSystems) && game.unlockedSystems.includes(key)) return true;
+    return isSystemUnlocked(game, 'colony') && isSystemUnlocked(game, 'build');
+  }
+  if (key === 'sandbox') return !!(game && game.tutorialDone);
+  if (ALWAYS_OPEN_UNLOCK_KEYS.has(key)) return true;
   if (!game || game.tutorialDone) return true;
-  if (key === 'sandbox') return !!game.tutorialDone;
-  if (!ALL_UNLOCK_KEYS.includes(key)) return true; // 例如 inventory / codex 永远开放
-  return Array.isArray(game.unlockedSystems) && game.unlockedSystems.includes(key);
+  if (ALL_UNLOCK_KEYS.includes(key)) {
+    return Array.isArray(game.unlockedSystems) && game.unlockedSystems.includes(key);
+  }
+  // 教学未完成时对未注册的未知系统键默认隐藏（fail-closed），杜绝首日意外露出未解锁入口！
+  return false;
 }
 
 /** 幂等解锁指定系统键（供教学章节与 v2.9 Cycle 5 渐进解锁复用） */
@@ -6456,9 +6481,20 @@ export function evaluateQuests(game) {
   }
 }
 
-// 九州自动推演攻城（也可选择亲自率军破阵！仅计常驻战兵排除血月临时援军，接入 NG+ 攻城与敌军倍率，攻克后即时清理失效列国战争）
+/**
+ * v3.5.0 权威统一据点占领入口（复用于主动攻城 / 自动征伐 / 外交归附）：
+ * 清理旧附庸关系与失效列国战争（cleanupInvalidFactionWars），严格幂等防重复发奖！
+ */
+export function commitCapture(game, settlement, mode = 'siege', opts = {}) {
+  return _commitCaptureBase(game, settlement, mode, {
+    ...opts,
+    cleanupWars: cleanupInvalidFactionWars,
+  });
+}
+
+// 九州自动推演攻城（也可选择亲自率军破阵！仅计常驻战兵排除血月临时援军，接入 NG+ 攻城与敌军倍率，攻克统一走 commitCapture 幂等落盘！）
 export function autoResolveSiege(game, settlement) {
-  if (!settlement || settlement.faction === 'player') return false;
+  if (!settlement || settlement.faction === 'player' || settlement._capturedByPlayer === true) return false;
   const soldiers = (game.disciples || []).filter(d => isPermanentSectDisciple(d) && d.hp > 0 && (d.role === 'soldier' || d.drafted)).length;
   const beasts = (game.beasts || []).filter(b => b && b.tamed && b.hp > 0).length;
   const ng = safeNgPlusMods(game);
@@ -6468,15 +6504,15 @@ export function autoResolveSiege(game, settlement) {
   const ourPower = baseOur * (Number.isFinite(ngSiegeMult) && ngSiegeMult > 0 ? ngSiegeMult : 1);
   const enemyPower = (settlement.garrison || 10) * 1.4 * (Number.isFinite(ngEnemyHpMult) && ngEnemyHpMult > 0 ? ngEnemyHpMult : 1);
   if (ourPower >= enemyPower) {
-    settlement.faction = 'player';
-    settlement.subjugatedBy = null;
-    settlement.relation = 100;
-    settlement.color = '#38f9d7';
-    try { cleanupInvalidFactionWars(game); } catch (_) {}
-    game.addItem?.('credits', (settlement.tax || 20) * 3);
-    game.addItem?.('spirit_stone', 12);
+    const capRes = commitCapture(game, settlement, 'auto_siege', {
+      rewards: {
+        credits: (settlement.tax || 20) * 3,
+        spirit_stone: 12,
+      },
+    });
+    if (!capRes.ok) return false;
     game.audio?.play?.('gong');
-    game.toast?.(`🚩 大捷！我军一举攻克【${settlement.name}】！`, 'good');
+    game.toast?.(`大捷！我军一举攻克【${settlement.name}】！`, 'good');
     game.addLog?.(`九州战报：我军奇袭攻克【${settlement.name}】，从此每日进贡灵税！`, 'gold');
     return true;
   } else {

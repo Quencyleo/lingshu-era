@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.4.0
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.5.0
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 45 个前端 ES Module 与本地离线 PixiJS v8 WebGL2 运行时（js/vendor/pixi.min.mjs），无需 Python 运行时。
+ * - 100% 兼容全部 51 个前端 ES Module、2 份样式表（css/style.css + css/colony_hud.css）与本地离线 PixiJS v8 WebGL2 运行时（js/vendor/pixi.min.mjs），无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
  * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 45;
+const CORE_JS_MODULE_COUNT = 51;
 const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
@@ -351,8 +351,8 @@ const FARM_ECO_PREMIUM = Object.freeze({ normal: 100, silver: 135, gold: 175 });
 const VALID_FARM_ECO_SOURCES = new Set(['farm', 'crafted', 'market', 'legacy']);
 const VALID_FARM_ECO_OFFER_STATUSES = new Set(['open', 'accepted', 'declined', 'expired', 'settled']);
 const VALID_NON_CURRENCY_ITEMS = new Set([
-  'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'bandage', 'battery',
-  'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon',
+  'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'army_armor', 'army_rifle',
+  'bandage', 'battery', 'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon',
   'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye',
   'bionic_portable_furnace', 'bionic_stealth_dampener', 'bloodginseng', 'bone_splint',
   'boss_talisman', 'chip', 'circuit_board', 'coal', 'copper', 'copper_ore',
@@ -368,16 +368,16 @@ const VALID_NON_CURRENCY_ITEMS = new Set([
   'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain',
   'scroll_sword_rain', 'seed_bloodginseng', 'seed_cyberwheat', 'seed_icelotus',
   'seed_lingzhi', 'seed_peach', 'seed_quantumshroom', 'seed_rice', 'seed_starflower',
-  'servo_motor', 'shield_core', 'ship_hull', 'siege_kit', 'sky_lantern',
-  'spirit_jerky', 'spirit_meal', 'spirit_ore', 'spirit_stone', 'spirit_wine',
+  'servo_motor', 'shield_core', 'ship_hull', 'siege_cannon_crate', 'siege_kit', 'siege_ram_crate',
+  'sky_lantern', 'spirit_jerky', 'spirit_meal', 'spirit_ore', 'spirit_stone', 'spirit_wine',
   'star_cake', 'star_flower', 'star_tea', 'steel_bearing', 'stone', 'tranq_dart',
   'veh_armor', 'veh_cargo', 'veh_chassis', 'veh_engine', 'veh_turret',
   'vein_microchip', 'void_crystal', 'void_pearl', 'void_tonic', 'war_gear',
   'warp_engine', 'wood',
 ]);
 const VALID_RECIPE_OUTPUT_ITEMS = new Set([
-  'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'bandage', 'battery',
-  'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon',
+  'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'army_armor', 'army_rifle',
+  'bandage', 'battery', 'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon',
   'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye',
   'bionic_portable_furnace', 'bionic_stealth_dampener', 'bone_splint', 'boss_talisman',
   'chip', 'circuit_board', 'copper', 'copper_wire', 'cyber_noodles', 'dragon_pill',
@@ -389,8 +389,8 @@ const VALID_RECIPE_OUTPUT_ITEMS = new Set([
   'quantum_stew', 'resonance_core', 'rocket_module', 'science', 'scroll_fireball',
   'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain',
   'scroll_sword_rain', 'seed_peach', 'seed_quantumshroom', 'seed_starflower',
-  'servo_motor', 'shield_core', 'ship_hull', 'siege_kit', 'spirit_jerky',
-  'spirit_meal', 'spirit_stone', 'spirit_wine', 'star_cake', 'star_tea',
+  'servo_motor', 'shield_core', 'ship_hull', 'siege_cannon_crate', 'siege_kit', 'siege_ram_crate',
+  'spirit_jerky', 'spirit_meal', 'spirit_stone', 'spirit_wine', 'star_cake', 'star_tea',
   'steel_bearing', 'tranq_dart', 'veh_armor', 'veh_cargo', 'veh_chassis',
   'veh_engine', 'veh_turret', 'vein_microchip', 'void_crystal', 'void_tonic',
   'war_gear', 'warp_engine',

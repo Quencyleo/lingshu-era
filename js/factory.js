@@ -20,7 +20,15 @@ export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
 export const DIR_DY = [-1, 0, 1, 0];
 
 const ANALYTICS_WINDOW_SEC = 60;
-const DEFENSE_POWER_IDS = new Set(['spirit_pillar', 'tesla_turret']);
+const DEFENSE_POWER_IDS = new Set(['tesla_turret', 'planetary_dome', 'orbital_railcannon']);
+const FORMATION_POWER_IDS = new Set(['spirit_pillar', 'pass_gatehouse']);
+const STORAGE_IDS = new Set(['collector', 'grand_warehouse', 'warehouse_grand', 'armory']);
+const PROCESSORS = new Set(['drill', 'furnace', 'resonance_furnace', 'assembler']);
+const ARMORY_ITEMS = new Set(['war_gear', 'siege_kit', 'ammo', 'army_armor', 'army_rifle', 'siege_ram_crate', 'siege_cannon_crate']);
+const isCargo = id => typeof id === 'string' && (Object.hasOwn(ITEMS, id) || ARMORY_ITEMS.has(id));
+const isBelt = b => b?.id === 'belt' || b?.id === 'splitter';
+const direction = b => Number.isFinite(Number(b?.dir)) ? (Math.trunc(Number(b.dir)) % 4 + 4) % 4 : 1;
+const isIndustry = id => BUILDINGS[id]?.cat === 'factory' || STORAGE_IDS.has(id) || PROCESSORS.has(id) || id === 'drone_hub';
 const BLOCKED_GROUNDS = new Set(['water', 'deep_water', 'lava', 'lava_moat', 'poison_moat', 'void_space', 'ruin_wall', 'abyss']);
 const CROP_YIELD_SET = new Set(Object.values(CROPS || {}).map((c) => c?.yieldItem).filter(Boolean));
 
@@ -39,10 +47,7 @@ export const SMELT_MAP = {
 
 const AUTO_SMELT_PRIORITY = ['iron_ore', 'copper_ore', 'spirit_ore', 'scrap'];
 
-const BELT_AGRI_FUSION = {
-  cyberwheat: { outItem: 'battery', outCount: 1 },
-  lingzhi:    { outItem: 'pill_qi', outCount: 1 },
-};
+const BELT_AGRI_FUSION = { cyberwheat: 'wheat_battery', lingzhi: 'lingzhi_pill' };
 
 export const ASSEMBLER_RECIPES = [
   { id: 'ammo',          inItem: 'iron',         inLabel: '精铁',   outItem: 'ammo',        outCount: 4, label: '灵能弹药' },
@@ -53,7 +58,16 @@ export const ASSEMBLER_RECIPES = [
   { id: 'wheat_battery', inItem: 'cyberwheat',   inLabel: '光伏麦', outItem: 'battery',     outCount: 1, label: '灵麦聚能电池' },
   { id: 'lingzhi_pill',  inItem: 'lingzhi',      inLabel: '九叶芝', outItem: 'pill_qi',     outCount: 1, label: '灵芝聚气丹' },
   { id: 'lotus_tea',     inItem: 'icelotus',     inLabel: '寒冰莲', outItem: 'pill_sanity', outCount: 2, label: '寒莲清心茶' },
+  { id: 'army_armor', inItem: 'war_gear', inLabel: '军备', inputs: { war_gear: 1 }, outItem: 'army_armor', outCount: 1, label: '制式玄铁甲' },
+  { id: 'army_rifle', inItem: 'war_gear', inLabel: '军备、芯片', inputs: { war_gear: 1, chip: 1 }, outItem: 'army_rifle', outCount: 1, label: '灵能步枪' },
+  { id: 'siege_ram_crate', inItem: 'siege_kit', inLabel: '破城套件、精铁×6', inputs: { siege_kit: 1, iron: 6 }, outItem: 'siege_ram_crate', outCount: 1, label: '破城冲车箱' },
+  { id: 'siege_cannon_crate', inItem: 'siege_kit', inLabel: '破城套件、精铁×14、赤铜×8', inputs: { siege_kit: 1, iron: 14, copper: 8 }, outItem: 'siege_cannon_crate', outCount: 1, label: '破城火炮箱' },
 ];
+const recipesById = new Map();
+for (const rec of ASSEMBLER_RECIPES) {
+  rec.inputs ??= { [rec.inItem]: 1 };
+  recipesById.set(rec.id, rec);
+}
 
 export function getAssemblerRecipe(idx = 0) {
   const n = Number(idx);
@@ -269,11 +283,71 @@ function isRealOreVein(res) {
   return isValidDrillVein(res);
 }
 
-function doesBeltPointTo(beltTile, targetX, targetY) {
-  if (!beltTile || !isCompletedFriendlyBuilding(beltTile.building, 'belt')) return false;
-  const rawDir = Number(beltTile.building.dir ?? 1);
-  const bd = Number.isFinite(rawDir) ? (((Math.trunc(rawDir) % 4) + 4) % 4) : 1;
-  return (beltTile.x + DIR_DX[bd] === targetX) && (beltTile.y + DIR_DY[bd] === targetY);
+// Existing installations stay accessible in pre-unlock saves. Construction
+// still validates the specific tech, unlock and layer before placement.
+export function canUseFactory(game) {
+  if (!game) return false;
+  if (game._devGodMode || game._devUnlocked || game.devMode === true || game.tutorialDone || game.sandbox === true || game.isSandbox === true ||
+      game.gameMode === 'sandbox' || (game.isUnlocked?.('build') && game.isUnlocked?.('tool_belt'))) return true;
+  const world = game.worlds?.surface;
+  if (!world || (!world.tiles && !world.chunks)) return false;
+  if (!(world._buildingCoords instanceof Set)) {
+    // Visibility queries must not install an empty index while loading a world.
+    const placed = t => isCompletedFriendlyBuilding(t?.building) && isIndustry(t.building.id);
+    if (!world.isInfinite) return world.tiles?.some(row => row?.some(placed)) || false;
+    for (const chunk of world.chunks.values()) if (chunk.tiles.some(placed)) return true;
+    return false;
+  }
+  for (const key of world._buildingCoords) {
+    const id = world._buildingIdByCoord?.get(key);
+    if (id && !isIndustry(id)) continue;
+    const [x, y] = key.split(',').map(Number);
+    const b = getTile(world, x, y)?.building;
+    if (isCompletedFriendlyBuilding(b) && isIndustry(b.id)) return true;
+  }
+  return false;
+}
+
+function anchorAt(world, tile) {
+  if (!tile) return null;
+  const part = tile.buildingPartOf;
+  if (part) {
+    const anchor = getTile(world, part.ox, part.oy);
+    return anchor?.building && (!part.id || part.id === anchor.building.id) ? anchor : null;
+  }
+  const b = tile.building;
+  if (!b) {
+    // Some old layouts persisted the anchor dimensions without proxies.
+    // Search only the five possible preceding cells of a 3x2 footprint.
+    for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 3; dx++) {
+      if (!dx && !dy) continue;
+      const anchor = getTile(world, tile.x - dx, tile.y - dy);
+      const other = anchor?.building;
+      if (!other || !STORAGE_IDS.has(other.id) || other.id === 'collector') continue;
+      const w = other.bWidth || anchor.bWidth || other.sizeW || (other.id === 'warehouse_grand' ? 3 : 2);
+      const h = other.bHeight || anchor.bHeight || other.sizeH || 2;
+      if (dx < w && dy < h) return anchor;
+    }
+    return null;
+  }
+  if (isMultiTileSubPart(b, tile.x, tile.y)) {
+    const anchor = getTile(world, b.masterX, b.masterY);
+    return anchor?.building?.id === b.id ? anchor : null;
+  }
+  return tile;
+}
+
+function powerCircuit(id) {
+  if (FORMATION_POWER_IDS.has(id)) return 'formation';
+  if (DEFENSE_POWER_IDS.has(id) || BUILDINGS[id]?.cat === 'defense') return 'defense';
+  if (isIndustry(id) || BUILDINGS[id]?.isMachine) return 'industry';
+  return 'other';
+}
+
+function circuitPowered(power, circuit) {
+  if (!Number.isFinite(power?.gen) || power.gen <= 0) return false;
+  if (circuit === 'backbone') return true;
+  return power[circuit + 'Ratio'] >= (circuit === 'formation' ? 0.50 : 0.25);
 }
 
 function _grantItem(game, itemId, qty) {
@@ -286,7 +360,7 @@ function _grantItem(game, itemId, qty) {
   }
 }
 
-function computePowerLinks(generators, consumers, powered) {
+function computePowerLinks(generators, consumers) {
   const links = [];
   if (generators.length === 0) return links;
 
@@ -305,7 +379,7 @@ function computePowerLinks(generators, consumers, powered) {
       links.push({
         x1: best.cx, y1: best.cy,
         x2: c.cx, y2: c.cy,
-        powered,
+        circuit: c.circuit || powerCircuit(c.id),
         fromId: best.id,
         toId: c.id,
         isBackbone: false,
@@ -327,7 +401,7 @@ function computePowerLinks(generators, consumers, powered) {
       links.push({
         x1: g1.cx, y1: g1.cy,
         x2: nearest.cx, y2: nearest.cy,
-        powered,
+        circuit: 'backbone',
         fromId: g1.id,
         toId: nearest.id,
         isBackbone: true,
@@ -583,21 +657,15 @@ export function getEffectiveCropGrowthMult(game, tile = null, _ctx = null) {
 
 /** 统一工业供电运行判定：全链路（机器 / 传送带 / 分流器 / 收集器 / 工业无人机）共享唯一权威门槛 */
 export function canIndustrialRun(game) {
-  if (!game || !game.power || typeof game.power !== 'object') return false;
-  const gen = Number(game.power.gen || 0);
-  const ratio = Number(game.power.industryRatio ?? 0);
-  return Number.isFinite(gen) && gen > 0 && Number.isFinite(ratio) && ratio >= 0.25;
+  return circuitPowered(game?.power, 'industry');
 }
 
 /** 切换宗门灵能配电优先级：'industry'（工业优先）或 'formation'（护山优先），并立即重算电网 */
 export function setPowerPriority(game, mode = 'industry') {
   if (!game) return 'industry';
-  const next = mode === 'formation' ? 'formation' : 'industry';
+  const next = mode === 'formation' || mode === 'defense' ? 'formation' : 'industry';
   game.powerPriority = next;
-  if (game.power && typeof game.power === 'object') game.power.priority = next;
-  if (game.worlds?.surface) {
-    updatePowerGrid(game, 0);
-  }
+  updatePowerGrid(game, 0);
   return next;
 }
 
@@ -721,29 +789,36 @@ function ownsSettlement(game, cityId) {
 // 统一权威电网计算 (updatePowerGrid) — 可在暂停态切优先级时直接调用！
 // 严守单源真理：竣工友方灵柱仅按 BUILDINGS.spirit_pillar.powerUse (4kW) 计费一次！
 // =========================================================================
+// Passing the returned snapshot to updateFactory(game, dt, snapshot) lets
+// combat and production share one scan. Never cache a scan across simulation steps.
+const preparedGrids = new WeakMap();
+function newBuckets() {
+  return { belts: [], machines: [], sprinklers: [], droneHubs: [], armories: [],
+    alchemyStoves: [], artisanStations: [] };
+}
+
+export function computePowerSnapshot(game, dt = 0) {
+  if (!game) return null;
+  const buckets = newBuckets();
+  const snapshot = updatePowerGrid(game, dt, buckets);
+  if (snapshot) preparedGrids.set(snapshot, { game, world: game.worlds?.surface, buckets });
+  return snapshot;
+}
+
 export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   if (!game || typeof game !== 'object') return null;
-  if (!game.power || typeof game.power !== 'object') {
-    game.power = { gen: 0, use: 0, ratio: 0 };
-  }
   const world = game.worlds?.surface;
-  const priority = game.powerPriority === 'formation' ? 'formation' : 'industry';
+  const priority = ['formation', 'defense'].includes(game.powerPriority) ? 'formation' : 'industry';
   game.powerPriority = priority;
-
-  if (!world) {
+  game.power = {
+    revision: (Number(game.power?.revision) || 0) + 1, priority,
+    gen: 0, use: 0, ratio: 0, surplus: 0,
+    defenseUse: 0, industryUse: 0, otherUse: 0,
+    defenseRatio: 0, formationRatio: 0, industryRatio: 0, otherRatio: 0,
+    poweredIndustry: false, poweredDefense: false, poweredFormation: false,
+  };
+  if (!world || _resolveWorldLayer(game, world) !== 'surface') {
     game.powerLinks = [];
-    game.power.gen = 0;
-    game.power.use = 0;
-    game.power.ratio = 0;
-    game.power.priority = priority;
-    game.power.defenseUse = 0;
-    game.power.industryUse = 0;
-    game.power.otherUse = 0;
-    game.power.defenseRatio = 0;
-    game.power.formationRatio = 0;
-    game.power.industryRatio = 0;
-    game.power.otherRatio = 0;
-    game.power.surplus = 0;
     game.hasWonderTaiji = false;
     return game.power;
   }
@@ -775,7 +850,11 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
     if (!isCompletedFriendlyBuilding(b)) return;
     if (tile.buildingPartOf || isMultiTileSubPart(b, tile.x, tile.y)) return;
     const def = Object.hasOwn(BUILDINGS, b.id) ? BUILDINGS[b.id] : null;
-    if (!def) return;
+    if (_outBuckets && b.id === 'armory') (_outBuckets.armories ??= []).push(tile);
+    if (!def) {
+      if (_outBuckets && STORAGE_IDS.has(b.id)) _outBuckets.machines.push(tile);
+      return;
+    }
 
     const x = tile.x, y = tile.y;
     const cx = x * TILE_SIZE + TILE_SIZE / 2;
@@ -787,9 +866,9 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
       generators.push({ id: b.id, x, y, cx, cy });
     }
     if (def.powerUse) {
-      // 每座已竣工友方灵柱 (spirit_pillar) 严格只在此处按 def.powerUse (4kW) 计入一次，绝不重复扣费！
-      if (DEFENSE_POWER_IDS.has(b.id) || def.cat === 'defense') defenseUse += def.powerUse;
-      else if (def.isMachine || b.id === 'drone_hub') industryUse += def.powerUse;
+      const circuit = powerCircuit(b.id);
+      if (circuit === 'defense' || circuit === 'formation') defenseUse += def.powerUse;
+      else if (circuit === 'industry') industryUse += def.powerUse;
       else otherUse += def.powerUse;
       consumers.push({ id: b.id, x, y, cx, cy });
     }
@@ -799,7 +878,7 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
       if (def.noise) machineNoise += def.noise * 0.25;
       if (b.id === 'belt' || b.id === 'splitter') _outBuckets.belts.push(tile);
       else if (b.id === 'drone_hub') _outBuckets.droneHubs.push(tile);
-      else if (def.isMachine) _outBuckets.machines.push(tile);
+      else if (def.isMachine || STORAGE_IDS.has(b.id)) _outBuckets.machines.push(tile);
       else if (b.id === 'sprinkler') _outBuckets.sprinklers.push(tile);
       else if (b.id === 'alchemy_stove' || b.id === 'alchemy_hall') _outBuckets.alchemyStoves.push(tile);
       else if (b.id === 'ferment_barrel' || b.id === 'drying_rack') {
@@ -837,7 +916,7 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
         industryUse += Number.isFinite(mb.industryUse) ? mb.industryUse : 0;
         megaPowerUse = mb.totalUse;
         if (Array.isArray(mb.consumers)) {
-          for (const mc of mb.consumers) consumers.push(mc);
+          for (const mc of mb.consumers) consumers.push({ ...mc, circuit: DEFENSE_POWER_IDS.has(mc.id) ? 'defense' : 'industry' });
         }
       }
     } else if (typeof Megastructures.getTotalMegastructurePowerUse === 'function') {
@@ -891,8 +970,8 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
     }
   }
 
-  game.power.gen = Math.round(powerGen);
-  game.power.use = Math.round(powerUse);
+  game.power.gen = powerGen;
+  game.power.use = powerUse;
   game.power.ratio = overallRatio;
   game.power.priority = priority;
   game.power.defenseUse = Math.round(defenseUse);
@@ -903,6 +982,9 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   game.power.industryRatio = industryRatio;
   game.power.otherRatio = otherRatio;
   game.power.surplus = Math.max(0, Math.round(powerGen - powerUse));
+  game.power.poweredIndustry = circuitPowered(game.power, 'industry');
+  game.power.poweredDefense = circuitPowered(game.power, 'defense');
+  game.power.poweredFormation = circuitPowered(game.power, 'formation');
   game.hasWonderTaiji = wonderTaiji;
 
   // 若面板缓存已存在，同步刷新配电字段（暂停态切换配电优先级立即生效）
@@ -914,24 +996,22 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
     game.factoryAnalytics.defenseRatio = defenseRatio;
   }
 
-  // 增量电网拓扑缓存：仅在建筑增删 (_powerGridDirty) / 供电通断变化 / 每 1.5s 重建电线连线，200+ 机器稳 60FPS！
-  const gridPowered = powerGen > 0 && overallRatio >= 0.25;
+  // Only geometry is cached. Every allocation, including a paused priority
+  // change, immediately refreshes the legacy renderer's per-link powered bit.
   world._powerLinksAge = (world._powerLinksAge || 0) + Math.max(0, Number(dt) || 0);
   const sigCount = generators.length * 10000 + consumers.length;
-  if (
-    world._powerGridDirty ||
-    !Array.isArray(world._cachedPowerLinks) ||
-    world._cachedPowerPowered !== gridPowered ||
-    world._cachedPowerSig !== sigCount ||
-    world._powerLinksAge >= 1.5
-  ) {
-    world._cachedPowerLinks = computePowerLinks(generators, consumers, gridPowered);
+  if (world._powerGridDirty || !Array.isArray(world._cachedPowerLinks) ||
+      world._cachedPowerSig !== sigCount || world._powerLinksAge >= 1.5) {
+    world._cachedPowerLinks = computePowerLinks(generators, consumers);
     world._powerGridDirty = false;
     world._powerLinksAge = 0;
-    world._cachedPowerPowered = gridPowered;
     world._cachedPowerSig = sigCount;
+    game.powerLinks = world._cachedPowerLinks.map(link => ({ ...link }));
   }
-  game.powerLinks = world._cachedPowerLinks;
+  if (!Array.isArray(game.powerLinks) || game.powerLinks.length !== world._cachedPowerLinks.length) {
+    game.powerLinks = world._cachedPowerLinks.map(link => ({ ...link }));
+  }
+  for (const link of game.powerLinks) link.powered = circuitPowered(game.power, link.circuit);
 
   if (_outBuckets) {
     _outBuckets.scienceGain = scienceGain;
@@ -945,102 +1025,390 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   return game.power;
 }
 
-// =========================================================================
-// 集中式工业进料 / 收集 / 传输逻辑（全路径受 canIndustrialRun(game) 严格门禁！）
-// =========================================================================
-function deliverToCollector(game, collectorTile, item, count = 1, source = 'collector') {
-  if (!canIndustrialRun(game)) return false;
-  if (!collectorTile || !isCompletedFriendlyBuilding(collectorTile.building, 'collector')) return false;
-  if (typeof item !== 'string' || !item) return false;
-  const cnt = Math.max(1, Math.round(Number(count) || 1));
-  _grantItem(game, item, cnt);
-  recordDelivered(game, cnt, item, { industrial: true, source });
-  collectorTile.building.workProgress = 1;
-  collectorTile.building.activeGlow = 4.0;
-  if (game.activeLayer === 'surface') {
-    game.spawnFloat?.(collectorTile.x * TILE_SIZE + 16, collectorTile.y * TILE_SIZE, `+${cnt}`, '#38f9d7');
+const FEED_MODES = ['hybrid', 'belt', 'warehouse'];
+const machineViews = new WeakMap();
+const flowHistory = new WeakMap();
+let nextBatch = 0;
+const batchId = () => 'batch_' + Date.now().toString(36) + '_' + (++nextBatch);
+
+function makeJob(rec, work = 0) {
+  // The recipe selector and the queue may change freely after this point.
+  return { batchId: batchId(), recipeId: rec.id, inputs: Object.freeze({ ...rec.inputs }),
+    outputs: Object.freeze({ [rec.outItem]: rec.outCount }), duration: rec.duration ?? 4, work };
+}
+
+function furnaceJob(b, item) {
+  return makeJob({ id: item, inputs: { [item]: 1 }, outItem: SMELT_MAP[item], outCount: 1,
+    duration: b.id === 'resonance_furnace' ? 2.2 : 2.6 }, Number(b.timer) || 0);
+}
+
+function setOutput(b, output) {
+  b.production.readyOutput = b.readyOutput = output;
+  b.production.blockedSeconds = 0;
+  b.timer = 0;
+  b.workProgress = output ? 1 : 0;
+  if (machineViews.has(b)) machineViews.get(b).output = output;
+}
+
+function productionFor(b) {
+  let p = b.production;
+  const view = machineViews.get(b);
+  if (view && view.production === p) {
+    // Older integrations still write b.readyOutput. Both aliases point to
+    // the same object again after JSON restoration or an external pickup.
+    if (b.readyOutput !== view.output) setOutput(b, b.readyOutput || null);
+    else if (p.readyOutput !== view.output) setOutput(b, p.readyOutput || null);
+    return p;
+  }
+  if (p?.version !== 1) {
+    p = b.production = { version: 1, feedMode: 'hybrid', queue: [], inputBins: {},
+      activeJob: null, readyOutput: b.readyOutput || null, blockedSeconds: 0 };
+    if (!p.readyOutput && b.id === 'assembler' && b.hasMat) {
+      const custom = b.customOut;
+      const paid = ASSEMBLER_RECIPES.find(rec => rec.label === b.recipeLabel);
+      const rec = custom?.outItem === 'battery' ? recipesById.get('wheat_battery')
+        : custom?.outItem === 'pill_qi' ? recipesById.get('lingzhi_pill') : paid || getAssemblerRecipe(b.recipeIdx);
+      p.activeJob = makeJob(rec, Number(b.timer) || (Number(b.workProgress) || 0) * 4);
+    } else if (!p.readyOutput && b.id !== 'assembler' && Object.hasOwn(SMELT_MAP, b.inputItem)) {
+      p.activeJob = furnaceJob(b, b.inputItem);
+    }
+  }
+  if (!Array.isArray(p.queue)) p.queue = [];
+  if (!p.inputBins || typeof p.inputBins !== 'object') p.inputBins = {};
+  if (!FEED_MODES.includes(p.feedMode)) p.feedMode = 'hybrid';
+  if (p.activeJob?.inputs && p.activeJob.outputs) {
+    Object.freeze(p.activeJob.inputs);
+    Object.freeze(p.activeJob.outputs);
+  }
+  p.blockedSeconds = Math.max(0, Number(p.blockedSeconds) || 0);
+  p.readyOutput ??= b.readyOutput || null;
+  if (p.readyOutput) {
+    p.readyOutput.batchId ??= batchId();
+    p.activeJob = null;
+    b.workProgress = 1;
+  }
+  b.readyOutput = p.readyOutput;
+  if (b.id === 'assembler') {
+    b.customOut = null;
+    b.hasMat = !!p.activeJob;
+  }
+  machineViews.set(b, { production: p, output: p.readyOutput });
+  return p;
+}
+
+export function enqueueAssemblerRecipe(building, recipeId, count = 1) {
+  if (building?.id !== 'assembler' || !recipesById.has(recipeId) || !Number.isSafeInteger(count) || count < 1) return false;
+  const p = productionFor(building);
+  const tail = p.queue[p.queue.length - 1];
+  if (tail?.recipeId === recipeId) {
+    if (!Number.isSafeInteger(tail.count + count)) return false;
+    tail.count += count;
+  } else p.queue.push({ recipeId, count });
+  p.queueOnly = true;
+  return true;
+}
+
+export function setMachineFeedMode(building, mode) {
+  if (!building || !PROCESSORS.has(building.id) || building.id === 'drill') return false;
+  if (mode === 'belt_only') mode = 'belt';
+  if (mode === 'warehouse_only' || mode === 'inventory') mode = 'warehouse';
+  if (!FEED_MODES.includes(mode)) return false;
+  productionFor(building).feedMode = mode;
+  return true;
+}
+
+export function cycleMachineRecipe(building, dir = 1) {
+  if (building?.id !== 'assembler') return null;
+  const p = productionFor(building); // migrate the old paid job before changing the index
+  const next = getAssemblerRecipe((Number(building.recipeIdx) || 0) + (dir < 0 ? -1 : 1));
+  building.recipeIdx = ASSEMBLER_RECIPES.indexOf(next);
+  delete p.queueOnly;
+  return next;
+}
+
+function nextRecipe(b, p) {
+  if (p?.queue?.length) return recipesById.get(p.queue[0].recipeId) || null;
+  return p?.queueOnly ? null : getAssemblerRecipe(b.recipeIdx);
+}
+
+function canStart(game, p, rec) {
+  if (!rec) return false;
+  for (const [id, count] of Object.entries(rec.inputs)) {
+    const stock = p.feedMode === 'belt' ? 0 : Number(game.inv?.[id] || 0);
+    if (!(stock + (p.inputBins[id] || 0) >= count)) return false;
   }
   return true;
 }
 
-function tryDeliverToTarget(game, targetTile, item, excessProgress = 0, fromDir = null) {
-  // 统一工业供电检查：0W 或低电停机态严禁任何传送/进料/收集发生！
-  if (!canIndustrialRun(game)) return false;
-  if (!targetTile || !isCompletedFriendlyBuilding(targetTile.building)) return false;
-  if (typeof item !== 'string' || !item) return false;
-  const tb = targetTile.building;
-
-  if ((tb.id === 'belt' || tb.id === 'splitter') && !targetTile.beltItem) {
-    targetTile.beltItem = {
-      item,
-      progress: tb.id === 'splitter' ? 0.52 : Math.min(0.28, Math.max(0, excessProgress)),
-      fromDir,
-    };
-    recordBeltMove(game, 1);
-    return true;
-  }
-  if (tb.id === 'collector') {
-    return deliverToCollector(game, targetTile, item, 1, 'collector');
-  }
-  if ((tb.id === 'furnace' || tb.id === 'resonance_furnace') && !tb.inputItem && !tb.readyOutput && Object.hasOwn(SMELT_MAP, item)) {
-    tb.inputItem = item;
-    tb.timer = 0;
-    tb.idleTimer = 0;
-    tb._cycleOverclockWork = 0;
-    tb._cycleTotalWork = 0;
-    tb.workProgress = 0.02;
-    recordBeltMove(game, 1);
-    recordItemFlow(game, item, 1, 'cons');
-    return true;
-  }
-  if (tb.id === 'assembler' && !tb.hasMat && !tb.readyOutput) {
-    const rec = getAssemblerRecipe(tb.recipeIdx || 0);
-    if (rec.inItem === item) {
-      tb.hasMat = true;
-      tb.customOut = null;
-      tb.timer = 0;
-      tb.workProgress = 0.02;
-      recordBeltMove(game, 1);
-      recordItemFlow(game, item, 1, 'cons');
-      return true;
+function startAssembly(game, b, rec) {
+  const p = productionFor(b);
+  if (p.activeJob || p.readyOutput || !canStart(game, p, rec)) return false;
+  // Reserve the whole bill before touching bins, farm lots, stock or queue.
+  const job = makeJob(rec);
+  for (const [id, count] of Object.entries(job.inputs)) {
+    const fromBin = Math.min(p.inputBins[id] || 0, count);
+    const fromStock = count - fromBin;
+    if (fromStock && CROP_YIELD_SET.has(id)) {
+      // Crop recipes have one ingredient. Preserve its provenance for salvage.
+      const spent = FarmEconomy.consumeLedgerStock(game, id, fromStock);
+      if (!spent?.ok) return false;
+      job.lots = spent.batches;
+    } else if (fromStock) game.inv[id] -= fromStock;
+    if (fromBin) {
+      p.inputBins[id] -= fromBin;
+      if (!p.inputBins[id]) delete p.inputBins[id];
     }
-    // 农耕×炼丹×天工融合：传送带送入光伏灵麦自动提炼聚灵电池，送入九叶灵芝自动炼制聚气丹！
-    if (Object.hasOwn(BELT_AGRI_FUSION, item)) {
-      tb.hasMat = true;
-      tb.customOut = BELT_AGRI_FUSION[item];
-      tb.timer = 0;
-      tb.workProgress = 0.02;
-      recordBeltMove(game, 1);
-      recordItemFlow(game, item, 1, 'cons');
-      return true;
-    }
+    recordItemFlow(game, id, count, 'cons');
   }
-  return false;
+  if (p.queue.length && --p.queue[0].count <= 0) p.queue.shift();
+  p.activeJob = job;
+  b.hasMat = true;
+  b.timer = b.workProgress = 0;
+  b.recipeLabel = rec.label;
+  return true;
 }
 
-export function updateFactory(game, dt) {
-  const world = game?.worlds?.surface;
-  if (!world) {
-    if (game) game.powerLinks = [];
+function startSmelt(game, b, item) {
+  const p = productionFor(b);
+  b.inputItem = item;
+  b.timer = b.idleTimer = b.workProgress = 0;
+  b._cycleOverclockWork = b._cycleTotalWork = 0;
+  p.activeJob = furnaceJob(b, item);
+  recordItemFlow(game, item, 1, 'cons');
+}
+
+// Count actual handoffs in the last simulation minute, independent of total
+// output for other machines making the same item. History is not save data.
+function noteHandoff(game, b, count) {
+  const sec = Math.floor(_simNow(game));
+  let flow = flowHistory.get(b);
+  if (!flow) flowHistory.set(b, flow = new Map());
+  flow.set(sec, (flow.get(sec) || 0) + count);
+  for (const t of flow.keys()) {
+    if (t > sec - 60) break;
+    flow.delete(t);
+  }
+}
+
+function throughput(game, b) {
+  let n = 0;
+  const sec = Math.floor(_simNow(game));
+  for (const [t, count] of flowHistory.get(b) || []) if (t <= sec && t > sec - 60) n += count;
+  return n;
+}
+
+function trackArmory(game, item, count) {
+  const stats = game.armoryStats ??= {};
+  stats.received ??= {};
+  stats.received[item] = (Number(stats.received[item]) || 0) + count;
+  stats.totalReceived = (Number(stats.totalReceived) || 0) + count;
+}
+
+function creditCargo(game, cargo, count) {
+  const { item, source, quality, harvestedDay } = cargo;
+  // Only carry verified provenance forward. Unlabelled belt goods stay legacy.
+  if (CROP_YIELD_SET.has(item) && (source === 'farm' || source === 'market')) {
+    const recorded = FarmEconomy.recordProduction(game, { itemId: item, quantity: count, quality, source, harvestedDay });
+    if (recorded.ok) return;
+  }
+  _grantItem(game, item, count);
+}
+
+function receiveStorage(game, tile, cargo, count, source) {
+  const b = tile.building;
+  const { item } = cargo;
+  creditCargo(game, cargo, count);
+  if (b.id === 'armory') trackArmory(game, item, count);
+  noteHandoff(game, b, count);
+  recordDelivered(game, count, item, { industrial: true, source });
+  b.opStatus = 'running';
+  b.workProgress = 1;
+  b.activeGlow = 4;
+  if (game.activeLayer === 'surface') game.spawnFloat?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE, '+' + count, '#38f9d7');
+}
+
+// A reservation describes the only allowed receiver. Belt exits may turn
+// into the side of a downstream belt, never into its output edge.
+function reserveTarget(game, world, target, item, dir) {
+  const tile = anchorAt(world, target);
+  const b = tile?.building;
+  if (!canIndustrialRun(game) || !isCompletedFriendlyBuilding(b) || !isCargo(item)) return null;
+  if (STORAGE_IDS.has(b.id)) {
+    if (b.id === 'armory' && !ARMORY_ITEMS.has(item)) return null;
+    return { tile, dir, kind: 'storage' };
+  }
+  if (direction(b) === (dir + 2) % 4) return null;
+  if (isBelt(b)) return { tile, dir, kind: 'belt' };
+  if (b.id === 'ferment_barrel' || b.id === 'drying_rack') {
+    if (!b.inputItem && item === (b.id === 'drying_rack' ? 'lingzhi' : 'peach_fruit')) return { tile, dir, kind: 'artisan' };
+    return null;
+  }
+  if (!PROCESSORS.has(b.id) || b.id === 'drill') return null;
+  const p = productionFor(b);
+  if (p.feedMode === 'warehouse' || p.readyOutput || p.activeJob) return null;
+  if (b.id !== 'assembler') {
+    return !b.inputItem && Object.hasOwn(SMELT_MAP, item) ? { tile, dir, kind: 'smelt' } : null;
+  }
+  let rec = nextRecipe(b, p);
+  if (!rec) return null;
+  if (!rec.inputs[item] && !p.queue.length && Object.hasOwn(BELT_AGRI_FUSION, item)) {
+    rec = recipesById.get(BELT_AGRI_FUSION[item]);
+  }
+  return (p.inputBins[item] || 0) < (rec.inputs[item] || 0) ? { tile, dir, kind: 'bin', rec } : null;
+}
+
+function commitTarget(game, port, cargo, count = 1) {
+  const { tile, kind, dir, rec } = port;
+  const { item } = cargo;
+  const b = tile.building;
+  if (kind === 'storage') {
+    receiveStorage(game, tile, cargo, count, b.id);
     return;
   }
+  if (kind === 'belt') {
+    tile.beltItem = { ...cargo, count: 1, fromDir: dir,
+      progress: b.id === 'splitter' ? 0.52 : Math.min(0.28, Math.max(0, (cargo.progress || 0) - 1)) };
+  } else if (kind === 'bin') {
+    const p = b.production;
+    p.inputBins[item] = (p.inputBins[item] || 0) + 1;
+    // Freeze as soon as the final ingredient arrives, even between ticks.
+    startAssembly(game, b, rec);
+  } else if (kind === 'smelt') {
+    startSmelt(game, b, item);
+  } else if (kind === 'artisan') {
+    b.inputItem = item;
+    b._inputQuality = cargo.quality || 'normal';
+    b._fromMarket = cargo.source === 'market';
+    b._inputLots = [{ itemId: item, quantity: 1, quality: b._inputQuality,
+      source: cargo.source || 'legacy', harvestedDay: cargo.harvestedDay }];
+    b.timer = 0;
+    recordItemFlow(game, item, 1, 'cons');
+  }
+  recordBeltMove(game);
+}
 
-  // 1. 权威单源电网计算 + 一次性收集全图设施桶（零重复扫描）
-  const buckets = {
-    belts: [],
-    machines: [],
-    sprinklers: [],
-    droneHubs: [],
-    alchemyStoves: [],
-    artisanStations: [],
-    scienceGain: 0,
-    machineNoise: 0,
-    hasCyberRoot: false,
-    relicMods: {},
-    ngMods: { powerMult: 1, sciMult: 1, factoryMult: 1, cropMult: 1 },
-    powerGenRaw: 0,
+function flushOutput(game, world, b, outTile, dir, dt) {
+  const p = b.production;
+  const cargo = p.readyOutput;
+  const port = reserveTarget(game, world, outTile, cargo.item, dir);
+  if (!port || (port.kind === 'belt' && port.tile.beltItem)) {
+    p.blockedSeconds += dt;
+    b.workProgress = 1;
+    b.opStatus = p.blockedSeconds + 1e-9 >= 1 ? 'jammed' : 'running';
+    return false;
+  }
+  const count = port.kind === 'storage' ? cargo.count : 1;
+  const drained = count === cargo.count;
+  if (drained) setOutput(b, null);
+  else cargo.count -= count;
+  p.blockedSeconds = 0;
+  b.opStatus = 'running';
+  commitTarget(game, port, cargo, count);
+  noteHandoff(game, b, count);
+  return drained;
+}
+
+function finishOutput(game, world, b, outTile, dir, item, count) {
+  const p = b.production;
+  const job = p.activeJob;
+  p.activeJob = null;
+  b.hasMat = false;
+  recordItemFlow(game, item, count, 'prod');
+  setOutput(b, { item, count, batchId: job?.batchId ?? batchId(), recipeId: job?.recipeId });
+  flushOutput(game, world, b, outTile, dir, 0);
+}
+
+function stepBelts(game, world, belts, dt) {
+  if (!canIndustrialRun(game) || !belts.length) return;
+  const delta = dt * 1.65 * game.power.industryRatio;
+  const pending = new Map(), waiting = new Map(), claimed = new Set(), moves = [];
+  const reserve = (source, port) => {
+    if (port.kind !== 'storage') claimed.add(port.tile);
+    moves.push({ source, port, cargo: source.beltItem });
+    pending.delete(source);
   };
-  updatePowerGrid(game, dt, buckets);
+
+  for (const tile of belts) {
+    const cargo = tile.beltItem;
+    if (!cargo) continue;
+    cargo.progress = (Number(cargo.progress) || 0) + delta;
+    if (cargo.progress < 1) continue;
+    const b = tile.building;
+    const dir = direction(b);
+    const back = ((cargo.fromDir ?? dir) + 2) % 4;
+    const choices = b.id === 'splitter' ? [(dir + 3) % 4, (dir + 1) % 4, dir].filter(d => d !== back) : [dir];
+    const start = (b.splitIdx || 0) % choices.length;
+    const ports = [];
+    for (let i = 0; i < choices.length; i++) {
+      const index = (start + i) % choices.length;
+      const d = choices[index];
+      const port = reserveTarget(game, world, getTile(world, tile.x + DIR_DX[d], tile.y + DIR_DY[d]), cargo.item, d);
+      if (!port || claimed.has(port.tile)) continue;
+      port.next = (index + 1) % choices.length;
+      ports.push(port);
+    }
+    const free = ports.find(p => p.kind !== 'belt' || !p.tile.beltItem);
+    if (free) reserve(tile, free);
+    else {
+      pending.set(tile, ports);
+      for (const port of ports) {
+        if (!waiting.has(port.tile)) waiting.set(port.tile, []);
+        waiting.get(port.tile).push({ tile, port });
+      }
+    }
+  }
+
+  // Propagate vacancies backwards along arbitrarily long lines.
+  for (const { source } of moves) {
+    for (const w of waiting.get(source) || []) {
+      if (pending.has(w.tile) && !claimed.has(source)) reserve(w.tile, w.port);
+    }
+  }
+  // A full closed loop has no initial vacancy. Reserve the cycle as a unit.
+  const visited = new Set();
+  for (const start of pending.keys()) {
+    if (visited.has(start)) continue;
+    const path = new Map();
+    let tile = start;
+    while (pending.has(tile) && !visited.has(tile)) {
+      visited.add(tile);
+      const port = pending.get(tile).find(p => pending.has(p.tile) && !claimed.has(p.tile));
+      if (!port) break;
+      path.set(tile, port);
+      tile = port.tile;
+      if (path.has(tile)) {
+        do {
+          const edge = path.get(tile);
+          reserve(tile, edge);
+          tile = edge.tile;
+        } while (pending.has(tile));
+        break;
+      }
+    }
+  }
+
+  // No source is cleared before every destination has a reservation.
+  for (const { source } of moves) source.beltItem = null;
+  for (const { source, port, cargo } of moves) {
+    commitTarget(game, port, cargo);
+    noteHandoff(game, source.building, 1);
+    if (source.building.id === 'splitter') source.building.splitIdx = port.next;
+  }
+  for (const tile of pending.keys()) tile.beltItem.progress = 0.99;
+}
+
+export function updateFactory(game, dt, snapshot = null) {
+  const world = game?.worlds?.surface;
+  if (!world || _resolveWorldLayer(game, world) !== 'surface') {
+    updatePowerGrid(game);
+    return;
+  }
+  dt = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+  const prepared = snapshot && snapshot === game.power && preparedGrids.get(snapshot);
+  const reuse = prepared?.game === game && prepared.world === world && !world._powerGridDirty;
+  const buckets = reuse ? prepared.buckets : newBuckets();
+  if (reuse) preparedGrids.delete(snapshot);
+  else updatePowerGrid(game, dt, buckets);
 
   const {
     belts, machines, sprinklers, droneHubs, alchemyStoves, artisanStations,
@@ -1087,6 +1455,8 @@ export function updateFactory(game, dt) {
       }
     }
   }
+  // Settle physical arrivals before any station may draw from the warehouse.
+  stepBelts(game, world, belts, dt);
 
   // v3.4.0 田园手作加工站（ferment_barrel 仙酿木桶 → 青云灵酒；drying_rack 灵植烘干架 → 金纹干芝）
   // 产出走 FarmEconomy.recordProduction(..., { source: 'crafted' })，严防市场购粮套利并继承上品星级！
@@ -1122,25 +1492,7 @@ export function updateFactory(game, dt) {
         const candidates = isBarrel
           ? [{ itemId: 'rice', qty: 2 }, { itemId: 'peach_fruit', qty: 1 }]
           : [{ itemId: 'lingzhi', qty: 1 }];
-        // 优先从朝向本设施的传送带取料，其次经 FarmEconomy.consumeLedgerStock 从仓库核销取料
         for (const cand of candidates) {
-          if (cand.qty === 1) {
-            let beltLoaded = false;
-            for (let d = 0; d < 4; d++) {
-              const inTile = getTile(world, tile.x + DIR_DX[d], tile.y + DIR_DY[d]);
-              if (doesBeltPointTo(inTile, tile.x, tile.y) && inTile.beltItem && inTile.beltItem.progress >= 0.85 && inTile.beltItem.item === cand.itemId) {
-                inTile.beltItem = null;
-                b.inputItem = cand.itemId;
-                b._inputQuality = 'normal';
-                b._fromMarket = false;
-                b.timer = 0;
-                recordItemFlow(game, cand.itemId, 1, 'cons');
-                beltLoaded = true;
-                break;
-              }
-            }
-            if (beltLoaded) break;
-          }
           if ((game.inv?.[cand.itemId] || 0) >= cand.qty) {
             // 优先消耗已验证自产农田库存，保证自产作物酿制/烘干稳定输出 source: 'crafted'
             let spent = FarmEconomy.consumeLedgerStock(game, cand.itemId, cand.qty, { source: 'farm' });
@@ -1159,6 +1511,7 @@ export function updateFactory(game, dt) {
               b.inputItem = cand.itemId;
               b._inputQuality = rankGrade[minRank] || 'normal';
               b._fromMarket = anyMarket;
+              b._inputLots = batches;
               b.timer = 0;
               recordItemFlow(game, cand.itemId, cand.qty, 'cons');
               break;
@@ -1176,6 +1529,7 @@ export function updateFactory(game, dt) {
           const outQuality = b._inputQuality || 'normal';
           const outSource = b._fromMarket ? 'market' : 'crafted';
           b.inputItem = null;
+          b._inputLots = null;
           b._inputQuality = 'normal';
           b._fromMarket = false;
           b.timer = 0;
@@ -1272,45 +1626,25 @@ export function updateFactory(game, dt) {
     ? game.beasts.filter((bx) => bx && bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox')
     : [];
 
-  // 辅助：尝试将机器已完成的 readyOutput 排往出口建筑（严格受供电与出口容积约束，绝不堵塞瞬移！）
-  const tryFlushReadyOutput = (b, outTile, dir) => {
-    if (!indRun) return false;
-    const ro = b.readyOutput;
-    if (!ro || !ro.item || (ro.count || 0) <= 0) {
-      b.readyOutput = null;
-      return true;
-    }
-    if (outTile && isCompletedFriendlyBuilding(outTile.building, 'collector')) {
-      if (deliverToCollector(game, outTile, ro.item, ro.count, 'machine_collector')) {
-        b.readyOutput = null;
-        b.timer = 0;
-        b.workProgress = 0;
-        return true;
-      }
-      return false;
-    }
-    if (tryDeliverToTarget(game, outTile, ro.item, 0, dir)) {
-      ro.count -= 1;
-      if (ro.count <= 0) {
-        b.readyOutput = null;
-        b.timer = 0;
-        b.workProgress = 0;
-        return true;
-      }
-      b.workProgress = 1;
-      return false;
-    }
-    b.workProgress = 1;
-    return false;
-  };
 
   // 3. 自动化机器逻辑 (钻机 / 熔炉 / 装配机 / 储物枢纽) — 严打无电生产、无矿产石、堵塞瞬移、侧方偷吸！
   for (const tile of machines) {
     const b = tile.building;
-    const dir = Number.isFinite(Number(b.dir)) ? (((Math.trunc(Number(b.dir)) % 4) + 4) % 4) : 1;
-    const outX = tile.x + DIR_DX[dir];
-    const outY = tile.y + DIR_DY[dir];
-    const outTile = getTile(world, outX, outY);
+    const dir = direction(b);
+    const outTile = getTile(world, tile.x + DIR_DX[dir], tile.y + DIR_DY[dir]);
+    if (STORAGE_IDS.has(b.id)) {
+      b.workProgress = Math.max(0, (b.workProgress || 0) - dt * 2.2);
+      b.activeGlow = Math.max(0, (b.activeGlow || 0) - dt);
+      b.opStatus = !indRun ? 'no_power' : b.activeGlow > 0 ? 'running' : 'idle';
+      continue;
+    }
+    if (!PROCESSORS.has(b.id)) continue;
+    const p = productionFor(b);
+    if (!indRun) {
+      b.opStatus = 'no_power';
+      continue;
+    }
+    if (p.readyOutput && !flushOutput(game, world, b, outTile, dir, dt)) continue;
 
     if (b.id === 'drill') {
       const cycle = 3.0;
@@ -1320,16 +1654,6 @@ export function updateFactory(game, dt) {
       const deepOre = (!veinTile && !rockTile && !tile.resource && tile.ground === 'cave_stone')
         ? resolveDeepStrataOre(world, tile)
         : null;
-      if (!indRun) {
-        b.opStatus = 'no_power';
-        continue;
-      }
-      if (b.readyOutput) {
-        if (!tryFlushReadyOutput(b, outTile, dir)) {
-          b.opStatus = 'jammed';
-          continue;
-        }
-      }
       // 仅当存在真实矿脉、相邻山体矿脉/岩壁、或已凿穿的山腹岩地 (cave_stone) 时才允许开采，严禁空草地凭空产矿！
       if (!veinTile && !rockTile && !deepOre) {
         b.timer = 0;
@@ -1377,146 +1701,46 @@ export function updateFactory(game, dt) {
             outCount += extra;
           }
         }
-        recordItemFlow(game, oreType, outCount, 'prod');
-        b.readyOutput = { item: oreType, count: outCount };
-        if (!tryFlushReadyOutput(b, outTile, dir)) {
-          b.opStatus = 'jammed';
-        }
+        finishOutput(game, world, b, outTile, dir, oreType, outCount);
       }
-    } else if (b.id === 'furnace') {
-      const cycle = 2.6;
-      if (!indRun) {
-        b.opStatus = 'no_power';
-        continue;
+    } else if (b.id === 'furnace' || b.id === 'resonance_furnace') {
+      const resonance = b.id === 'resonance_furnace';
+      const room = resonance ? Resonance.getRoomState(world, tile.x, tile.y) : null;
+      const mode = resonance && b.furnaceMode === 'overclock' ? 'overclock' : 'quiet';
+      if (resonance) {
+        b.furnaceMode = mode;
+        b.roomScore = room.score;
+        b.roomTier = room.tier;
       }
-      if (b.readyOutput) {
-        if (!tryFlushReadyOutput(b, outTile, dir)) {
-          b.opStatus = 'jammed';
-          continue;
-        }
-      }
-      // 仅允许从「朝向正指本熔炉」的相邻传送带进料（堵死的侧向横排传送带严禁被偷吸！）
-      if (!b.inputItem) {
-        for (let d = 0; d < 4; d++) {
-          const ix = tile.x + DIR_DX[d], iy = tile.y + DIR_DY[d];
-          if (ix === outX && iy === outY) continue;
-          const inTile = getTile(world, ix, iy);
-          if (
-            doesBeltPointTo(inTile, tile.x, tile.y) &&
-            inTile.beltItem &&
-            inTile.beltItem.progress >= 0.85 &&
-            Object.hasOwn(SMELT_MAP, inTile.beltItem.item)
-          ) {
-            b.inputItem = inTile.beltItem.item;
-            inTile.beltItem = null;
-            b.timer = 0;
-            b.idleTimer = 0;
-            recordItemFlow(game, b.inputItem, 1, 'cons');
-            break;
-          }
-        }
-        // 自动冶炼兜底：若空闲超过 1.2 秒且没有传送带供料，则从宗门仓库自动抽取原矿冶炼！
-        if (!b.inputItem) {
-          b.idleTimer = (b.idleTimer || 0) + dt;
-          if (b.idleTimer >= 1.2) {
-            for (const oreId of AUTO_SMELT_PRIORITY) {
-              if ((game.inv?.[oreId] || 0) >= 1) {
-                game.inv[oreId] -= 1;
-                b.inputItem = oreId;
-                b.timer = 0;
-                b.idleTimer = 0;
-                recordItemFlow(game, oreId, 1, 'cons');
-                break;
-              }
-            }
+      if (!p.activeJob && p.feedMode !== 'belt') {
+        b.idleTimer = (b.idleTimer || 0) + dt;
+        if (p.feedMode === 'warehouse' || b.idleTimer >= 1.2) {
+          const ore = AUTO_SMELT_PRIORITY.find(id => game.inv?.[id] >= 1);
+          if (ore) {
+            game.inv[ore] -= 1;
+            startSmelt(game, b, ore);
           }
         }
       }
 
       const workshopMult = getWorkshopSpeedMult(world, tile.x, tile.y);
       b.inWorkshop = workshopMult > 1;
-      if (b.inputItem) {
-        b.timer = (b.timer || 0) + dt * speedMult * workshopMult;
-        b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
-        b.opStatus = 'running';
-        if (b.timer >= cycle) {
-          const produced = SMELT_MAP[b.inputItem];
-          b.inputItem = null;
-          recordItemFlow(game, produced, 1, 'prod');
-          b.readyOutput = { item: produced, count: 1 };
-          if (!tryFlushReadyOutput(b, outTile, dir)) {
-            b.opStatus = 'jammed';
-          }
-        }
-      } else {
-        b.workProgress = 0;
-        b.opStatus = 'idle';
-      }
-    } else if (b.id === 'resonance_furnace') {
-      // 地脉共鸣炉（山腹洞府专属高阶工业炉：受 Resonance.getRoomState 洞府共鸣加速，按静默/超频向流域汇报生态扰动！）
-      const cycle = 2.2;
-      const room = Resonance.getRoomState(world, tile.x, tile.y);
-      const mode = b.furnaceMode === 'overclock' ? 'overclock' : 'quiet';
-      b.furnaceMode = mode;
-      b.roomScore = room.score;
-      b.roomTier = room.tier;
-      if (!indRun) {
-        b.opStatus = 'no_power';
-        continue;
-      }
-      if (b.readyOutput) {
-        if (!tryFlushReadyOutput(b, outTile, dir)) {
-          b.opStatus = 'jammed';
-          continue;
-        }
-      }
-      if (!b.inputItem) {
-        for (let d = 0; d < 4; d++) {
-          const ix = tile.x + DIR_DX[d], iy = tile.y + DIR_DY[d];
-          if (ix === outX && iy === outY) continue;
-          const inTile = getTile(world, ix, iy);
-          if (
-            doesBeltPointTo(inTile, tile.x, tile.y) &&
-            inTile.beltItem &&
-            inTile.beltItem.progress >= 0.85 &&
-            Object.hasOwn(SMELT_MAP, inTile.beltItem.item)
-          ) {
-            b.inputItem = inTile.beltItem.item;
-            inTile.beltItem = null;
-            b.timer = 0;
-            b.idleTimer = 0;
-            b._cycleOverclockWork = 0;
-            b._cycleTotalWork = 0;
-            recordItemFlow(game, b.inputItem, 1, 'cons');
-            break;
-          }
-        }
-        if (!b.inputItem) {
-          b.idleTimer = (b.idleTimer || 0) + dt;
-          if (b.idleTimer >= 1.2) {
-            for (const oreId of AUTO_SMELT_PRIORITY) {
-              if ((game.inv?.[oreId] || 0) >= 1) {
-                game.inv[oreId] -= 1;
-                b.inputItem = oreId;
-                b.timer = 0;
-                b.idleTimer = 0;
-                b._cycleOverclockWork = 0;
-                b._cycleTotalWork = 0;
-                recordItemFlow(game, oreId, 1, 'cons');
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      const workshopMult = getWorkshopSpeedMult(world, tile.x, tile.y);
-      b.inWorkshop = workshopMult > 1;
-      if (b.inputItem) {
+      const job = p.activeJob;
+      if (job) {
+        const cycle = job.duration;
         const modeMult = mode === 'overclock' ? 1.45 : 1.0;
-        const roomMult = _safePosMult(room.factorySpeedMult, 0.5, 3.0);
+        const roomMult = resonance ? _safePosMult(room.factorySpeedMult, 0.5, 3.0) : 1;
         const workDelta = dt * speedMult * modeMult * roomMult * workshopMult;
-        b.timer = (b.timer || 0) + workDelta;
+        b.timer = job.work += workDelta;
+        if (!resonance) {
+          b.workProgress = Math.min(1, b.timer / cycle);
+          b.opStatus = 'running';
+          if (b.timer >= cycle) {
+            b.inputItem = null;
+            finishOutput(game, world, b, outTile, dir, Object.keys(job.outputs)[0], 1);
+          }
+          continue;
+        }
         b._cycleTotalWork = (Number.isFinite(b._cycleTotalWork) ? b._cycleTotalWork : 0) + workDelta;
         if (mode === 'overclock') {
           b._cycleOverclockWork = (Number.isFinite(b._cycleOverclockWork) ? b._cycleOverclockWork : 0) + workDelta;
@@ -1552,7 +1776,7 @@ export function updateFactory(game, dt) {
         }
 
         if (b.timer >= cycle) {
-          const produced = SMELT_MAP[b.inputItem];
+          const produced = Object.keys(job.outputs)[0];
           b.inputItem = null;
           // 仅当本炉周期至少 85% 实际冶炼进度在超频态完成时，才计入真正超频周期并参与每 2 炉双倍精材暴击！
           const totalWork = Math.max(cycle, Number.isFinite(b._cycleTotalWork) ? b._cycleTotalWork : (b.timer || cycle));
@@ -1565,214 +1789,41 @@ export function updateFactory(game, dt) {
             b._overclockCycles = (b._overclockCycles || 0) + 1;
           }
           const bonusYield = (isGenuineOverclockCycle && room.isCaveRoom && room.score >= 52 && (b._overclockCycles % 2 === 0)) ? 2 : 1;
-          recordItemFlow(game, produced, bonusYield, 'prod');
-          b.readyOutput = { item: produced, count: bonusYield };
-          if (!tryFlushReadyOutput(b, outTile, dir)) {
-            b.opStatus = 'jammed';
-          }
+          finishOutput(game, world, b, outTile, dir, produced, bonusYield);
         }
       } else {
         b.workProgress = 0;
         b.opStatus = 'idle';
       }
     } else if (b.id === 'assembler') {
-      const cycle = 4.0;
-      const rec = getAssemblerRecipe(b.recipeIdx || 0);
-      b.recipeLabel = rec.label;
-      if (!indRun) {
-        b.opStatus = 'no_power';
+      if (!p.activeJob) startAssembly(game, b, nextRecipe(b, p));
+      const job = p.activeJob;
+      b.recipeLabel = (recipesById.get(job?.recipeId) || nextRecipe(b, p))?.label || '';
+      if (!job) {
+        b.opStatus = 'idle';
+        b.workProgress = 0;
         continue;
       }
-      if (b.readyOutput) {
-        if (!tryFlushReadyOutput(b, outTile, dir)) {
-          b.opStatus = 'jammed';
-          continue;
-        }
-      }
-      if (!b.hasMat) {
-        // 仅允许从「朝向正指本装配机」的相邻传送带进料（严禁侧向偷吸！）
-        for (let d = 0; d < 4; d++) {
-          const ix = tile.x + DIR_DX[d], iy = tile.y + DIR_DY[d];
-          if (ix === outX && iy === outY) continue;
-          const inTile = getTile(world, ix, iy);
-          if (!doesBeltPointTo(inTile, tile.x, tile.y) || !inTile.beltItem || inTile.beltItem.progress < 0.85) {
-            continue;
-          }
-          const beltItemId = inTile.beltItem.item;
-          if (beltItemId === rec.inItem) {
-            inTile.beltItem = null;
-            b.hasMat = true;
-            b.customOut = null;
-            b.timer = 0;
-            recordItemFlow(game, beltItemId, 1, 'cons');
-            break;
-          }
-          if (Object.hasOwn(BELT_AGRI_FUSION, beltItemId)) {
-            inTile.beltItem = null;
-            b.hasMat = true;
-            b.customOut = BELT_AGRI_FUSION[beltItemId];
-            b.timer = 0;
-            recordItemFlow(game, beltItemId, 1, 'cons');
-            break;
-          }
-        }
-        // 或者直接从仓库原料自动补料
-        if (!b.hasMat && (game.inv?.[rec.inItem] || 0) >= 1) {
-          game.inv[rec.inItem] -= 1;
-          b.hasMat = true;
-          b.customOut = null;
-          b.timer = 0;
-          recordItemFlow(game, rec.inItem, 1, 'cons');
-        }
-      }
-
       const workshopMult = getWorkshopSpeedMult(world, tile.x, tile.y);
       b.inWorkshop = workshopMult > 1;
-      if (b.hasMat) {
-        b.timer = (b.timer || 0) + dt * speedMult * workshopMult;
-        b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
-        b.opStatus = 'running';
-        if (b.timer >= cycle) {
-          const outSpec = b.customOut || rec;
-          const cnt = outSpec.outCount || 1;
-          b.hasMat = false;
-          b.customOut = null;
-          recordItemFlow(game, outSpec.outItem, cnt, 'prod');
-          b.readyOutput = { item: outSpec.outItem, count: cnt };
-          if (!tryFlushReadyOutput(b, outTile, dir)) {
-            b.opStatus = 'jammed';
-          }
-        }
-      } else {
-        b.workProgress = 0;
-        b.opStatus = 'idle';
-      }
-    } else if (b.id === 'collector') {
-      b.workProgress = Math.max(0, (b.workProgress || 0) - dt * 2.2);
-      b.activeGlow = Math.max(0, (b.activeGlow || 0) - dt);
-      // 收集器必须有工业供电，否则严格停机绝不偷吸传送带！
-      if (!indRun) {
-        b.opStatus = 'no_power';
-        continue;
-      }
-      // 严格校验相邻传送带朝向必须正指向本收集器（堵死的侧向横排传送带严禁被偷吸！）
-      for (let d = 0; d < 4; d++) {
-        const ix = tile.x + DIR_DX[d], iy = tile.y + DIR_DY[d];
-        const inTile = getTile(world, ix, iy);
-        if (
-          doesBeltPointTo(inTile, tile.x, tile.y) &&
-          inTile.beltItem &&
-          inTile.beltItem.progress >= 0.85
-        ) {
-          const itId = inTile.beltItem.item;
-          if (deliverToCollector(game, tile, itId, 1, 'collector')) {
-            inTile.beltItem = null;
-          }
-        }
-      }
-      b.opStatus = (b.activeGlow || 0) > 0 ? 'running' : 'idle';
-    }
-  }
-
-  // 4. 传送带物品实体流动（0W/低电时全链路 0 移动，彻底移除 0.40 保底速度！）
-  const beltSpeed = indRun ? (1.65 * industryRatio) : 0;
-
-  if (indRun && beltSpeed > 0) {
-    // 阶段 A：推进所有传送带上物品的进度
-    for (const tile of belts) {
-      if (!tile.beltItem) continue;
-      tile.beltItem.progress += dt * beltSpeed;
-    }
-
-    // 阶段 B：多轮接力传递，确保长链条和 90° 拐角紧密相连时不互相卡死，且同一物品每帧最多移动一次
-    const movedItems = new Set();
-    for (let pass = 0; pass < 4; pass++) {
-      let anyMoved = false;
-      for (const tile of belts) {
-        const bi = tile.beltItem;
-        if (!bi || bi.progress < 1.0 || movedItems.has(bi)) continue;
-
-        const dir = Number.isFinite(Number(tile.building.dir))
-          ? (((Math.trunc(Number(tile.building.dir)) % 4) + 4) % 4)
-          : 1;
-        const excess = bi.progress - 1.0;
-
-        // 双向灵能分流器 (splitter)：自动左右/直行轮流分流，遇堵自动切换另一支路！
-        if (tile.building.id === 'splitter') {
-          const backDir = typeof bi.fromDir === 'number' ? (bi.fromDir + 2) % 4 : (dir + 2) % 4;
-          const candDirs = [(dir + 3) % 4, (dir + 1) % 4, dir].filter((d) => d !== backDir);
-          const startIdx = (tile.building.splitIdx || 0) % Math.max(1, candDirs.length);
-          let splitDone = false;
-          for (let off = 0; off < candDirs.length; off++) {
-            const outD = candDirs[(startIdx + off) % candDirs.length];
-            const targetT = getTile(world, tile.x + DIR_DX[outD], tile.y + DIR_DY[outD]);
-            if (!targetT || !isCompletedFriendlyBuilding(targetT.building)) continue;
-            if (targetT.building.id === 'belt' && (targetT.building.dir ?? 1) === (outD + 2) % 4) continue;
-            if (tryDeliverToTarget(game, targetT, bi.item, excess, outD)) {
-              if (targetT.beltItem) movedItems.add(targetT.beltItem);
-              tile.beltItem = null;
-              tile.building.splitIdx = (startIdx + off + 1) % Math.max(1, candDirs.length);
-              splitDone = true;
-              anyMoved = true;
-              break;
-            }
-          }
-          if (splitDone) continue;
-        }
-
-        const forward = getTile(world, tile.x + DIR_DX[dir], tile.y + DIR_DY[dir]);
-
-        // 严格向前方目标传递（传送带、分流器、储物枢纽、熔炉、装配机）
-        if (tryDeliverToTarget(game, forward, bi.item, excess, dir)) {
-          if (forward?.beltItem) movedItems.add(forward.beltItem);
-          tile.beltItem = null;
-          anyMoved = true;
-          continue;
-        }
-
-        // 仅允许传送带间 90° 拐角顺接（严禁向侧方 collector / furnace / assembler 偷排！）
-        const forwardIsReceiver = forward && isCompletedFriendlyBuilding(forward.building)
-          && ['belt', 'splitter', 'collector', 'furnace', 'resonance_furnace', 'assembler'].includes(forward.building.id);
-        if (!forwardIsReceiver) {
-          let turned = false;
-          for (const sideDir of [(dir + 1) % 4, (dir + 3) % 4]) {
-            const sideTile = getTile(world, tile.x + DIR_DX[sideDir], tile.y + DIR_DY[sideDir]);
-            if (!sideTile || !isCompletedFriendlyBuilding(sideTile.building)) continue;
-            // 严禁侧向倾倒至收集器/熔炉/装配机，只允许转接至非逆向传送带/分流器
-            if (sideTile.building.id !== 'belt' && sideTile.building.id !== 'splitter') continue;
-            if (sideTile.building.id === 'belt') {
-              const sDir = sideTile.building.dir ?? 1;
-              if (sDir === (sideDir + 2) % 4) continue;
-            }
-            if (tryDeliverToTarget(game, sideTile, bi.item, excess, sideDir)) {
-              if (sideTile.beltItem) movedItems.add(sideTile.beltItem);
-              tile.beltItem = null;
-              turned = true;
-              anyMoved = true;
-              break;
-            }
-          }
-          if (turned) continue;
-        }
-      }
-      if (!anyMoved) break;
-    }
-
-    // 阶段 C：仍被前方占用的物品停留在带尾等待空位
-    for (const tile of belts) {
-      if (tile.beltItem && tile.beltItem.progress >= 1.0) {
-        tile.beltItem.progress = 0.99;
+      b.timer = job.work += dt * speedMult * workshopMult;
+      b.workProgress = Math.min(1, job.work / job.duration);
+      b.opStatus = 'running';
+      if (job.work >= job.duration) {
+        const [item, count] = Object.entries(job.outputs)[0];
+        finishOutput(game, world, b, outTile, dir, item, count);
       }
     }
   }
 
-  // 5. 灵能物流无人机港 (drone_hub) — 每座满电港派遣 2 架飞空翡翠无人机，仅拾取成熟作物、带尾滞留物与 100% 完工成品！
-  updateLogisticsDrones(game, world, droneHubs, indRun ? industryRatio : 0, dt);
-  for (const hub of droneHubs) {
-    if (!hub?.building) continue;
-    const hKey = `${hub.x},${hub.y}`;
-    const busy = (game.logisticsDrones || []).some((d) => d.hubKey === hKey && d.state !== 'idle');
-    hub.building.opStatus = !indRun ? 'no_power' : (busy ? 'running' : 'idle');
+  // A missing hub must settle its cargo even during a blackout.
+  updateLogisticsDrones(game, world, droneHubs, indRun ? industryRatio : 0, dt, buckets.armories);
+  if (droneHubs.length) {
+    const busy = new Set();
+    for (const d of game.logisticsDrones) if (d.state !== 'idle') busy.add(d.hubKey);
+    for (const hub of droneHubs) {
+      hub.building.opStatus = !indRun ? 'no_power' : busy.has(hub.x + ',' + hub.y) ? 'running' : 'idle';
+    }
   }
 
   // 6. 基于 60 秒 1 秒环形桶的 O(1) 实时产线分析 + 12 点趋势曲线 + 瓶颈精准坐标诊断
@@ -1893,6 +1944,103 @@ export function updateFactory(game, dt) {
   };
 }
 
+const STATUS_LABELS = { ok: '运转正常', no_power: '缺电', blocked: '堵料', no_input: '缺料', no_vein: '缺矿', idle: '待机' };
+
+/** Read-only, constant-size lookup. Overlay callers may pass (game, world, tile). */
+export function getMachineDiagnostics(game, tx, ty) {
+  const byTile = tx && typeof tx === 'object';
+  const world = byTile ? tx : game?.worlds?.surface;
+  const tile = anchorAt(world, byTile ? ty : getTile(world, tx, ty));
+  const b = tile?.building;
+  const def = BUILDINGS[b?.id];
+  const p = b?.production;
+  const job = p?.activeJob;
+  const ready = p?.readyOutput ?? b?.readyOutput ?? null;
+  const inputBins = { ...p?.inputBins };
+  const powered = game?.power;
+  const circuit = isIndustry(b?.id) ? 'industry' : powerCircuit(b?.id);
+  const powerNeed = def?.powerUse || 0;
+  const surface = world && _resolveWorldLayer(game, world) === 'surface';
+  const powerActual = surface && powered?.gen > 0 ? powerNeed * (powered[circuit + 'Ratio'] ?? 0) : 0;
+  const dir = direction(b);
+  const target = tile && anchorAt(world, getTile(world, tile.x + DIR_DX[dir], tile.y + DIR_DY[dir]))?.building;
+  let recipe = null, status = 'idle';
+  if (b?.id === 'assembler') {
+    recipe = recipesById.get(job?.recipeId || ready?.recipeId) || nextRecipe(b, p);
+  } else if (b?.id === 'drill') {
+    const ore = ready?.item || predictDrillOutputItem(tile, world);
+    if (ore) recipe = { id: ore, label: ITEMS[ore]?.name || ore, outItem: ore, outCount: 1 };
+  } else if (b?.inputItem || ready) {
+    const item = ready?.item || SMELT_MAP[b.inputItem];
+    if (item) recipe = { id: item, label: ITEMS[item]?.name || item, outItem: item, outCount: ready?.count || 1 };
+  }
+  if (isCompletedFriendlyBuilding(b)) {
+    if ((powerNeed || (isIndustry(b.id) && !def?.powerGen)) && (!surface || !circuitPowered(powered, circuit))) status = 'no_power';
+    else if (ready && p?.blockedSeconds + 1e-9 >= 1) status = 'blocked';
+    else if (ready || job || b.inputItem || b.hasMat || tile.beltItem || def?.powerGen) status = 'ok';
+    else if (b.id === 'drill' && !recipe) status = 'no_vein';
+    else if (b.id === 'assembler' && recipe && !canStart(game, p || { inputBins: {} }, recipe)) status = 'no_input';
+    else if (b.id === 'furnace' || b.id === 'resonance_furnace') status = 'no_input';
+    else if (b.opStatus === 'running' || (powerNeed && !isIndustry(b.id))) status = 'ok';
+  }
+  const progress = ready ? 1 : job ? job.work / job.duration : tile?.beltItem?.progress ?? b?.workProgress ?? 0;
+  return { status, statusLabel: STATUS_LABELS[status], recipe, progress: Math.max(0, Math.min(1, progress)),
+    powerNeed, powerActual, inputBins, readyOutput: ready && { ...ready }, outputDir: dir,
+    targetName: target ? BUILDINGS[target.id]?.name || (target.id === 'warehouse_grand' ? '宗门巨仓' : target.id) : '未连接',
+    throughputPerMin: throughput(game, b) };
+}
+
+// Invoke before removing the anchor. Construction costs stay with the existing
+// demolition tool. Clear the physical contents first so a second call is safe.
+export function salvageFactoryBuilding(game, tile, world = game?.worlds?.[game.activeLayer || 'surface']) {
+  tile = anchorAt(world, tile);
+  const b = tile?.building;
+  if (!game || !b || b.hostile || b.blueprint || b.isBlueprint) return {};
+  const refund = {};
+  const add = (item, qty) => {
+    if (isCargo(item) && Number.isSafeInteger(qty) && qty > 0) refund[item] = (refund[item] || 0) + qty;
+  };
+  let lots = [];
+  if (PROCESSORS.has(b.id)) {
+    const p = productionFor(b);
+    for (const [id, n] of Object.entries(p.inputBins)) add(id, n);
+    for (const [id, n] of Object.entries(p.activeJob?.inputs || {})) add(id, n);
+    lots = p.activeJob?.lots || [];
+    if (p.readyOutput) add(p.readyOutput.item, p.readyOutput.count);
+    p.inputBins = {};
+    p.activeJob = null;
+    b.inputItem = null;
+    b.hasMat = false;
+    setOutput(b, null);
+  } else if (isBelt(b) && tile.beltItem) {
+    const cargo = tile.beltItem;
+    add(cargo.item, 1);
+    tile.beltItem = null;
+    if (refund[cargo.item]) creditCargo(game, cargo, 1);
+    return refund;
+  } else if (b.id === 'drone_hub' && world === game.worlds?.surface) {
+    const key = tile.x + ',' + tile.y;
+    game.logisticsDrones = (game.logisticsDrones || []).filter(d => {
+      if (d?.hubKey !== key) return true;
+      settleDrone(game, d, 'drone_salvage');
+      return false;
+    });
+  } else if (['ferment_barrel', 'drying_rack'].includes(b.id) && b.inputItem) {
+    add(b.inputItem, b.inputItem === 'rice' ? 2 : 1);
+    lots = b._inputLots || [];
+    b._inputLots = b.inputItem = null;
+  }
+  const remaining = { ...refund };
+  for (const lot of lots) {
+    const { itemId, quality, source, quantity, harvestedDay } = lot;
+    if (remaining[itemId] >= quantity && FarmEconomy.recordProduction(game, { itemId, quality, source, quantity, harvestedDay }).ok) {
+      remaining[itemId] -= quantity;
+    }
+  }
+  for (const [id, n] of Object.entries(remaining)) _grantItem(game, id, n);
+  return refund;
+}
+
 // =========================================================================
 // 物流无人机在途货运持久化 (sanitizeLogisticsDrones / serializeLogisticsDrones / hydrateLogisticsDrones)
 // =========================================================================
@@ -1953,17 +2101,49 @@ function _parseHubKey(hubKey) {
   return { tx, ty, key: `${tx},${ty}` };
 }
 
-function _settleDroneCargoOnce(game, carryItem, carryCount, deliveryId, isIndustrial, source, alreadyCredited = false) {
-  if (!game || typeof carryItem !== 'string' || !carryItem) return false;
-  const qty = Math.max(0, Math.floor(Number(carryCount) || 0));
-  if (!Number.isFinite(qty) || qty <= 0) return false;
-  const settled = _ensureSettledDroneSet(game);
-  if (deliveryId && settled.has(deliveryId)) return false;
-  if (deliveryId) _markDroneDeliverySettled(game, deliveryId);
-  if (!alreadyCredited) {
-    _grantItem(game, carryItem, qty);
+function cargoManifest(d) {
+  const m = d.manifest || {};
+  return {
+    item: m.item ?? m.itemId ?? d.carryItem,
+    count: m.count ?? m.quantity ?? d.carryCount,
+    industrial: m.industrial ?? d.carryIndustrial,
+    alreadyCredited: m.alreadyCredited === true || d.carryAlreadyCredited === true || d.alreadyCredited === true,
+    deliveryId: m.deliveryId || d.deliveryId,
+    batchId: m.batchId ?? d.batchId ?? null,
+    quality: m.quality ?? d.quality ?? null,
+    harvestedDay: m.harvestedDay ?? d.harvestedDay,
+    source: m.source ?? d.source ?? null,
+  };
+}
+
+function loadCargo(d, m) {
+  d.manifest = m;
+  d.carryItem = m.item;
+  d.carryCount = m.count;
+  d.carryIndustrial = m.industrial;
+  d.carryAlreadyCredited = m.alreadyCredited;
+  d.deliveryId = m.deliveryId;
+}
+
+// Normal arrival, cancelled flights, save restoration and hub removal all
+// consume the same manifest. harvestOnce has already credited the farm lot.
+function settleDrone(game, d, source, armory = null) {
+  const m = cargoManifest(d);
+  if (!isCargo(m.item) || !Number.isSafeInteger(m.count) || m.count <= 0) return false;
+  const id = m.deliveryId || _nextDeliveryId(d.hubKey);
+  d.manifest = d.carryItem = d.deliveryId = d.destination = null;
+  d.carryCount = 0;
+  d.carryIndustrial = d.carryAlreadyCredited = d.alreadyCredited = false;
+  if (_ensureSettledDroneSet(game).has(id)) return false;
+  _markDroneDeliverySettled(game, id);
+  if (!m.alreadyCredited) {
+    if (ARMORY_ITEMS.has(m.item) && isCompletedFriendlyBuilding(armory?.building, 'armory')) {
+      receiveStorage(game, armory, m, m.count, 'drone_armory');
+      return true;
+    }
+    creditCargo(game, m, m.count);
   }
-  recordDelivered(game, qty, carryItem, { industrial: !!isIndustrial, source });
+  recordDelivered(game, m.count, m.item, { industrial: !!m.industrial, source });
   return true;
 }
 
@@ -1995,9 +2175,10 @@ export function sanitizeLogisticsDrones(list, opts = null) {
   for (let i = 0; i < list.length && out.length < cap; i++) {
     const raw = list[i];
     if (!raw || typeof raw !== 'object') continue;
-    if (typeof raw.carryItem !== 'string' || !raw.carryItem || !Object.hasOwn(ITEMS, raw.carryItem)) continue;
+    const m = cargoManifest(raw);
+    if (!isCargo(m.item)) continue;
 
-    const carryCount = Math.floor(Number(raw.carryCount) || 0);
+    const carryCount = Math.floor(Number(m.count) || 0);
     if (!Number.isFinite(carryCount) || carryCount <= 0) continue;
     const safeCount = Math.min(9999, carryCount);
 
@@ -2009,9 +2190,9 @@ export function sanitizeLogisticsDrones(list, opts = null) {
       ? parsedHub.key
       : String(raw.hubKey || '0,0').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 32) || '0,0';
 
-    const deliveryId = (typeof raw.deliveryId === 'string' && raw.deliveryId.trim())
-      ? raw.deliveryId.replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 64)
-      : `dlv_${hubKey}_${raw.carryItem}_${i}`;
+    const deliveryId = (typeof m.deliveryId === 'string' && m.deliveryId.trim())
+      ? m.deliveryId.replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 64)
+      : 'dlv_' + hubKey + '_' + m.item + '_' + i;
 
     if (seenIds.has(deliveryId)) continue;
     if (settledSet && settledSet.has(deliveryId)) continue;
@@ -2023,19 +2204,17 @@ export function sanitizeLogisticsDrones(list, opts = null) {
     const fallbackY = parsedHub ? parsedHub.ty * TILE_SIZE + 16 : 0;
     const x = Number.isFinite(rawX) ? Math.max(-1e7, Math.min(1e7, Math.round(rawX))) : fallbackX;
     const y = Number.isFinite(rawY) ? Math.max(-1e7, Math.min(1e7, Math.round(rawY))) : fallbackY;
-    const carryIndustrial = typeof raw.carryIndustrial === 'boolean'
-      ? raw.carryIndustrial
-      : !CROP_YIELD_SET.has(raw.carryItem);
-
-    out.push({
-      hubKey,
-      carryItem: raw.carryItem,
-      carryCount: safeCount,
-      carryIndustrial,
-      deliveryId,
-      x,
-      y,
-    });
+    const industrial = typeof m.industrial === 'boolean' ? m.industrial : !CROP_YIELD_SET.has(m.item);
+    const safeText = v => typeof v === 'string' ? v.replace(/[<>]/g, '').slice(0, 160) : null;
+    const entry = { hubKey, x, y };
+    if (Number.isSafeInteger(raw.destination?.tx) && Number.isSafeInteger(raw.destination?.ty) && ARMORY_ITEMS.has(m.item)) {
+      entry.destination = { tx: raw.destination.tx, ty: raw.destination.ty };
+    }
+    loadCargo(entry, { item: m.item, count: safeCount, industrial, alreadyCredited: m.alreadyCredited,
+      batchId: Number.isSafeInteger(m.batchId) ? m.batchId : safeText(m.batchId),
+      harvestedDay: Number.isSafeInteger(m.harvestedDay) ? m.harvestedDay : undefined,
+      quality: safeText(m.quality), source: safeText(m.source), deliveryId });
+    out.push(entry);
   }
   return out;
 }
@@ -2052,9 +2231,9 @@ export function serializeLogisticsDrones(game) {
   for (let i = 0; i < game.logisticsDrones.length; i++) {
     const d = game.logisticsDrones[i];
     if (!d || typeof d !== 'object') continue;
-    if (d.carryAlreadyCredited) continue;
-    if (typeof d.carryItem !== 'string' || !d.carryItem || !Object.hasOwn(ITEMS, d.carryItem)) continue;
-    const carryCount = Math.floor(Number(d.carryCount) || 0);
+    const m = cargoManifest(d);
+    if (!isCargo(m.item)) continue;
+    const carryCount = Math.floor(Number(m.count) || 0);
     if (!Number.isFinite(carryCount) || carryCount <= 0) continue;
 
     const parsedHub = _parseHubKey(d.hubKey)
@@ -2062,9 +2241,7 @@ export function serializeLogisticsDrones(game) {
         ? { tx: d.hubTx, ty: d.hubTy, key: `${d.hubTx},${d.hubTy}` }
         : null);
     const hubKey = parsedHub ? parsedHub.key : String(d.hubKey || '0,0');
-    if (!d.deliveryId || typeof d.deliveryId !== 'string') {
-      d.deliveryId = _nextDeliveryId(hubKey);
-    }
+    d.deliveryId = m.deliveryId || _nextDeliveryId(hubKey);
     if (settled.has(d.deliveryId)) continue;
     candidates.push(d);
   }
@@ -2118,267 +2295,230 @@ export function hydrateLogisticsDrones(game, list) {
         targetX: hubX,
         targetY: hubY,
         targetTile: null,
-        carryItem: entry.carryItem,
-        carryCount: entry.carryCount,
-        carryIndustrial: entry.carryIndustrial,
-        deliveryId: entry.deliveryId,
+        ...entry,
         waitTimer: 0,
         speed: 165,
       });
       restored += 1;
     } else {
       // 枢纽已拆除或超编：一次性安全结算入库并持久化 deliveryId，彻底清除出在途列表绝不二次发货！
-      if (_settleDroneCargoOnce(game, entry.carryItem, entry.carryCount, entry.deliveryId, entry.carryIndustrial, 'drone_salvage')) {
-        salvaged += entry.carryCount;
-      }
+      const qty = entry.carryCount;
+      if (settleDrone(game, entry, 'drone_salvage')) salvaged += qty;
     }
   }
 
   return { restored, salvaged };
 }
 
-function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
-  if (!Array.isArray(game.logisticsDrones)) game.logisticsDrones = [];
-  const activeKeys = new Set();
+// Runtime identity also distinguishes a demolished and rebuilt machine with
+// the same coordinates, type and stock. Pickup reservations never survive load.
+const identities = new WeakMap();
+let identitySeq = 0;
+function identity(obj) {
+  if (!obj) return 0;
+  if (!identities.has(obj)) identities.set(obj, ++identitySeq);
+  return identities.get(obj);
+}
 
-  // 确保每座已竣工的 drone_hub 维护 2 架自主物流无人机
-  for (const hub of droneHubs) {
-    const key = `${hub.x},${hub.y}`;
-    activeKeys.add(key);
-    const hubX = hub.x * TILE_SIZE + 16;
-    const hubY = hub.y * TILE_SIZE + 16;
-    const existing = game.logisticsDrones.filter((d) => d && d.hubKey === key);
-    for (let k = existing.length; k < 2; k++) {
-      const usedSlot0 = existing.some((d) => d.id === `drone_${key}_0`);
-      const slot = (!usedSlot0 && k === 0) ? 0 : (usedSlot0 ? 1 : k);
-      game.logisticsDrones.push({
-        id: `drone_${key}_${slot}`,
-        hubKey: key,
-        hubTx: hub.x,
-        hubTy: hub.y,
-        hubX,
-        hubY,
-        x: hubX + (slot === 0 ? -10 : 10),
-        y: hubY - 8,
-        vx: 0,
-        vy: 0,
-        state: 'idle',
-        targetX: hubX,
-        targetY: hubY,
-        targetTile: null,
-        carryItem: null,
-        carryCount: 0,
-        carryIndustrial: false,
-        deliveryId: null,
-        waitTimer: 0.4 + k * 0.6,
-        speed: 165,
-      });
-    }
+function pickupAt(t, kind) {
+  if (!t) return null;
+  const b = t.building;
+  if (kind === 'crop') {
+    const c = t.crop;
+    if (!c || !(c.stage === 'ripe' || c.growth >= c.maxGrowth) || !CROPS[c.id]) return null;
+    const cycleId = t.cycleId || c.cycleId || 1;
+    return { kind, expectedItem: CROPS[c.id].yieldItem, expectedCount: Farming.forecastHarvest(t)?.quantity,
+      batchId: cycleId, generation: identity(c) };
   }
+  if (!isCompletedFriendlyBuilding(b)) return null;
+  const belt = kind === 'belt';
+  if (belt ? !isBelt(b) : !PROCESSORS.has(b.id)) return null;
+  const cargo = belt ? t.beltItem : b.readyOutput;
+  if (!isCargo(cargo?.item) || (belt && !(cargo.progress >= 0.92))) return null;
+  const count = belt ? cargo.count ?? 1 : cargo.count;
+  if (!Number.isSafeInteger(count) || count <= 0) return null;
+  return { kind, expectedItem: cargo.item, expectedCount: count, batchId: cargo.batchId ?? identity(cargo),
+    generation: identity(b), buildingGeneration: b.generation ?? b.buildingGeneration, buildingId: b.id };
+}
 
-  // 清理已被拆除港口的无人机：先将携带的在途货物一次性安全入库，绝不吞货！
-  const keptDrones = [];
-  for (const d of game.logisticsDrones) {
+function collectReservation(game, world, drone) {
+  const r = drone.targetTile;
+  if (!r) return false;
+  const t = getTile(world, r.tx, r.ty);
+  const now = pickupAt(t, r.kind);
+  if (!now || now.expectedItem !== r.expectedItem || now.expectedCount !== r.expectedCount ||
+      now.batchId !== r.batchId || now.generation !== r.generation ||
+      now.buildingGeneration !== r.buildingGeneration || now.buildingId !== r.buildingId) return false;
+  const manifest = { item: r.expectedItem, count: r.expectedCount, batchId: r.batchId, source: r.kind,
+    industrial: r.kind !== 'crop', alreadyCredited: false, deliveryId: _nextDeliveryId(drone.hubKey) };
+  if (r.kind === 'crop') {
+    const harvest = Farming.harvestOnce(game, t.x + ',' + t.y, r.batchId, 'drone:' + drone.id);
+    if (!harvest?.ok) return false;
+    Object.assign(manifest, { item: harvest.itemId, count: harvest.quantity,
+      batchId: harvest.batchId, quality: harvest.quality, harvestedDay: harvest.harvestedDay, alreadyCredited: true });
+    syncCropIndexForTile(world, t);
+    recordItemFlow(game, manifest.item, manifest.count, 'prod');
+  } else {
+    if (r.kind === 'belt') {
+      manifest.quality = t.beltItem.quality;
+      manifest.harvestedDay = t.beltItem.harvestedDay;
+      manifest.source = t.beltItem.source || 'belt';
+      t.beltItem = null;
+    } else {
+      setOutput(t.building, null);
+      t.building.opStatus = 'idle';
+    }
+    noteHandoff(game, t.building, manifest.count);
+  }
+  loadCargo(drone, manifest);
+  return true;
+}
+
+function reconcileDrones(game, hubs) {
+  const byKey = new Map();
+  for (const hub of hubs) byKey.set(hub.x + ',' + hub.y, { hub, slots: [null, null] });
+  const kept = [];
+  for (const d of game.logisticsDrones || []) {
     if (!d) continue;
-    if (activeKeys.has(d.hubKey)) {
-      keptDrones.push(d);
-    } else if (d.carryItem && d.carryCount > 0) {
-      const dlvId = d.deliveryId || _nextDeliveryId(d.hubKey);
-      _settleDroneCargoOnce(game, d.carryItem, d.carryCount, dlvId, !!d.carryIndustrial, 'drone_salvage');
-      d.carryItem = null;
-      d.carryCount = 0;
-      d.deliveryId = null;
-    }
-  }
-  game.logisticsDrones = keptDrones;
-  if (game.logisticsDrones.length === 0) return;
-
-  const powered = powerRatio >= 0.25;
-  const flySpeed = powered ? (165 * (0.55 + 0.45 * powerRatio)) : 0;
-
-  const reservedPickupKeys = new Set();
-  for (const d of game.logisticsDrones) {
-    if (d.state === 'to_pickup' && d.targetTile) {
-      reservedPickupKeys.add(`${d.targetTile.tx},${d.targetTile.ty}`);
-    }
-  }
-
-  const findDroneJob = (drone) => {
-    const radius = 22;
-    let bestCrop = null, bestCropD = Infinity;
-    let bestBelt = null, bestBeltD = Infinity, bestBeltItem = null;
-    let bestMachine = null, bestMachD = Infinity;
-
-    forEachCropTile(world, (t) => {
-      if (reservedPickupKeys.has(`${t.x},${t.y}`)) return;
-      const dx = t.x - drone.hubTx, dy = t.y - drone.hubTy;
-      if (Math.abs(dx) > radius || Math.abs(dy) > radius) return;
-      const d2 = dx * dx + dy * dy;
-      if (t.crop && t.crop.growth >= t.crop.maxGrowth && d2 < bestCropD) {
-        bestCropD = d2; bestCrop = t;
-      }
-    });
-    if (bestCrop) return { tile: bestCrop, kind: 'crop', expectedItem: null };
-
-    forEachBuildingTile(world, (t) => {
-      if (reservedPickupKeys.has(`${t.x},${t.y}`)) return;
-      const dx = t.x - drone.hubTx, dy = t.y - drone.hubTy;
-      if (Math.abs(dx) > radius || Math.abs(dy) > radius) return;
-      const d2 = dx * dx + dy * dy;
-      if (
-        isCompletedFriendlyBuilding(t.building, 'belt') &&
-        t.beltItem &&
-        typeof t.beltItem.item === 'string' &&
-        t.beltItem.progress >= 0.92 &&
-        d2 < bestBeltD
-      ) {
-        bestBeltD = d2;
-        bestBelt = t;
-        bestBeltItem = t.beltItem.item;
-      } else if (
-        isCompletedFriendlyBuilding(t.building) &&
-        (t.building.id === 'drill' || t.building.id === 'furnace' || t.building.id === 'resonance_furnace' || t.building.id === 'assembler') &&
-        t.building.readyOutput && t.building.readyOutput.item && (t.building.readyOutput.count || 0) > 0 &&
-        d2 < bestMachD
-      ) {
-        // 严禁无人机提前偷取未完成产物：仅当机器 100% 完工并暂存于 readyOutput 时才派机取走！
-        bestMachD = d2; bestMachine = t;
-      }
-    });
-    if (bestBelt) return { tile: bestBelt, kind: 'belt', expectedItem: bestBeltItem };
-    if (bestMachine) return { tile: bestMachine, kind: 'machine', expectedItem: bestMachine.building.readyOutput.item };
-    return null;
-  };
-
-  for (const drone of game.logisticsDrones) {
-    if (!powered) {
-      // 电力不足时悬停原地待机（严禁在 0W 断电态完成投递或拾取！）
-      drone.vx = 0;
-      drone.vy = 0;
+    const entry = byKey.get(d.hubKey);
+    if (entry?.slots.includes(d)) continue;
+    const slot = d.id === 'drone_' + d.hubKey + '_1' ? 1 : 0;
+    const free = entry && !entry.slots[slot] ? slot : entry?.slots.indexOf(null);
+    if (!entry || free < 0 || (d.hubGeneration && d.hubGeneration !== identity(entry.hub.building))) {
+      settleDrone(game, d, 'drone_salvage');
       continue;
     }
+    entry.slots[free] = d;
+    d.hubGeneration = identity(entry.hub.building);
+    d.id = 'drone_' + d.hubKey + '_' + free;
+    kept.push(d);
+  }
+  for (const [key, { hub, slots }] of byKey) {
+    const hubX = (hub.x + 0.5) * TILE_SIZE, hubY = (hub.y + 0.5) * TILE_SIZE;
+    for (let slot = 0; slot < 2; slot++) {
+      if (slots[slot]) continue;
+      kept.push({ id: 'drone_' + key + '_' + slot, hubKey: key, hubTx: hub.x, hubTy: hub.y,
+        hubGeneration: identity(hub.building), hubX, hubY, x: hubX + (slot ? 10 : -10), y: hubY - 8,
+        vx: 0, vy: 0, state: 'idle', targetX: hubX, targetY: hubY, targetTile: null,
+        carryItem: null, carryCount: 0, carryIndustrial: false, deliveryId: null,
+        waitTimer: 0.4 + slot * 0.6, speed: 165 });
+    }
+  }
+  game.logisticsDrones = kept;
+}
 
-    if (drone.state === 'idle') {
-      drone.waitTimer -= dt;
-      // 港口上方轻盈盘旋
-      const ang = (game.elapsed || 0) * 2.2 + (drone.id.endsWith('_0') ? 0 : Math.PI);
-      const hoverX = drone.hubX + Math.cos(ang) * 14;
-      const hoverY = drone.hubY - 10 + Math.sin(ang) * 6;
-      drone.x += (hoverX - drone.x) * Math.min(1, dt * 4);
-      drone.y += (hoverY - drone.y) * Math.min(1, dt * 4);
-      if (drone.waitTimer <= 0) {
-        const job = findDroneJob(drone);
-        if (job) {
-          drone.targetTile = {
-            tx: job.tile.x,
-            ty: job.tile.y,
-            kind: job.kind,
-            expectedItem: job.expectedItem || null,
-          };
-          reservedPickupKeys.add(`${job.tile.x},${job.tile.y}`);
-          drone.targetX = job.tile.x * TILE_SIZE + 16;
-          drone.targetY = job.tile.y * TILE_SIZE + 16;
-          drone.state = 'to_pickup';
-        } else {
-          drone.waitTimer = 1.0;
+function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt, armories) {
+  if (!droneHubs.length && !game.logisticsDrones?.length) {
+    game.logisticsDrones ??= [];
+    return;
+  }
+  reconcileDrones(game, droneHubs);
+  const flySpeed = 165 * (0.55 + 0.45 * powerRatio);
+  const reserved = new Set();
+  for (const d of game.logisticsDrones) {
+    if (d.state === 'to_pickup' && d.targetTile) reserved.add(d.targetTile.tx + ',' + d.targetTile.ty);
+  }
+
+  // At most one scan of the loaded indices per dispatch step, shared by
+  // all hubs. Rotate pickup classes so a busy field cannot starve machines.
+  let pools;
+  function findJob(d) {
+    if (!pools) {
+      pools = [[], [], []];
+      forEachCropTile(world, t => {
+        if (t.crop && (t.crop.stage === 'ripe' || t.crop.growth >= t.crop.maxGrowth)) pools[0].push(t);
+      });
+      forEachBuildingTile(world, t => {
+        if (isBelt(t.building) && t.beltItem?.progress >= 0.92) pools[1].push(t);
+        else if (t.building.readyOutput) pools[2].push(t);
+      });
+    }
+    for (let off = 0; off < pools.length; off++) {
+      const i = ((d.nextKind || 0) + off) % pools.length;
+      let best = null, distance = Infinity;
+      for (const t of pools[i]) {
+        const dx = t.x - d.hubTx, dy = t.y - d.hubTy;
+        if (Math.abs(dx) > 22 || Math.abs(dy) > 22 || dx * dx + dy * dy >= distance || reserved.has(t.x + ',' + t.y)) continue;
+        const info = pickupAt(t, ['crop', 'belt', 'machine'][i]);
+        if (!info) continue;
+        distance = dx * dx + dy * dy;
+        best = { tx: t.x, ty: t.y, ...info };
+      }
+      if (best) {
+        d.nextKind = (i + 1) % pools.length;
+        reserved.add(best.tx + ',' + best.ty);
+        return best;
+      }
+    }
+    return null;
+  }
+
+  for (const d of game.logisticsDrones) {
+    if ((d.manifest || d.carryItem) && d.state !== 'to_hub') d.state = 'to_hub';
+    if (powerRatio < 0.25 || !canIndustrialRun(game)) {
+      d.vx = d.vy = 0;
+      continue;
+    }
+    if (d.state === 'idle') {
+      d.waitTimer -= dt;
+      const angle = (game.elapsed || 0) * 2.2 + (d.id.endsWith('_0') ? 0 : Math.PI);
+      d.x += (d.hubX + Math.cos(angle) * 14 - d.x) * Math.min(1, dt * 4);
+      d.y += (d.hubY - 10 + Math.sin(angle) * 6 - d.y) * Math.min(1, dt * 4);
+      if (d.waitTimer <= 0) {
+        const job = findJob(d);
+        if (!job) { d.waitTimer = 1; continue; }
+        d.targetTile = job;
+        d.targetX = (job.tx + 0.5) * TILE_SIZE;
+        d.targetY = (job.ty + 0.5) * TILE_SIZE;
+        d.state = 'to_pickup';
+      }
+      continue;
+    }
+    const pickup = d.state === 'to_pickup';
+    let armory = null;
+    if (!pickup) {
+      if (d.destination) armory = getTile(world, d.destination.tx, d.destination.ty);
+      if (!isCompletedFriendlyBuilding(armory?.building, 'armory')) {
+        d.destination = armory = null;
+        if (ARMORY_ITEMS.has(d.carryItem)) {
+          let best = Infinity;
+          for (const t of armories) {
+            const distance = Math.hypot(t.x - d.hubTx, t.y - d.hubTy);
+            if (distance <= 22 && distance < best) { armory = t; best = distance; }
+          }
+          if (armory) d.destination = { tx: armory.x, ty: armory.y };
         }
       }
-    } else if (drone.state === 'to_pickup') {
-      const dx = drone.targetX - drone.x, dy = drone.targetY - drone.y;
-      const dist = Math.hypot(dx, dy);
-      const step = flySpeed * dt;
-      if (dist > Math.max(12, step)) {
-        drone.vx = (dx / dist) * flySpeed;
-        drone.vy = (dy / dist) * flySpeed;
-        drone.x += (dx / dist) * step;
-        drone.y += (dy / dist) * step;
-      } else {
-        drone.x = drone.targetX;
-        drone.y = drone.targetY;
-        const t = getTile(world, drone.targetTile?.tx, drone.targetTile?.ty);
-        let picked = null, qty = 1, isIndustrialPickup = false, alreadyCredited = false;
-        if (t && drone.targetTile?.kind === 'crop' && t.crop && t.crop.growth >= t.crop.maxGrowth) {
-          // v3.4.0 严格经 Farming.harvestOnce 原子单次收割（彻底杜绝无人机与主角/门人重复收割同一块熟地！）
-          const cycleId = (Number.isSafeInteger(t.cycleId) && t.cycleId > 0) ? t.cycleId : 1;
-          const hRes = Farming.harvestOnce(game, `${t.x},${t.y}`, cycleId, `drone:${drone.id}`);
-          if (hRes?.ok) {
-            picked = hRes.itemId;
-            qty = hRes.quantity;
-            alreadyCredited = true; // harvestOnce 已原子写入 game.inv 与 farmEconomy 账本，回港不重复入库！
-            syncCropIndexForTile(world, t);
-            recordItemFlow(game, picked, qty, 'prod');
-            isIndustrialPickup = false; // 农田无人机收获绝不计入 stats.industrialDelivered！
-          }
-        } else if (
-          t &&
-          drone.targetTile?.kind === 'belt' &&
-          isCompletedFriendlyBuilding(t.building, 'belt') &&
-          t.beltItem &&
-          typeof t.beltItem.item === 'string' &&
-          t.beltItem.progress >= 0.92 &&
-          (!drone.targetTile.expectedItem || t.beltItem.item === drone.targetTile.expectedItem)
-        ) {
-          // 抵达时二次校验 itemId 与 >=0.92 滞留进度，杜绝错抓途中移动中的异种物料！
-          picked = t.beltItem.item;
-          qty = 1;
-          isIndustrialPickup = true;
-          t.beltItem = null;
-        } else if (t && isCompletedFriendlyBuilding(t.building) && drone.targetTile?.kind === 'machine') {
-          const mb = t.building;
-          // 仅拾取 100% 已完工的 readyOutput（杜绝无矿脉取石与提前偷走未完工产物）
-          if (mb.readyOutput && mb.readyOutput.item && (mb.readyOutput.count || 0) > 0) {
-            picked = mb.readyOutput.item;
-            qty = mb.readyOutput.count || 1;
-            isIndustrialPickup = true;
-            mb.readyOutput = null;
-            mb.timer = 0;
-            mb.workProgress = 0;
-          }
-        }
-        if (picked) {
-          drone.carryItem = picked;
-          drone.carryCount = qty;
-          drone.carryIndustrial = isIndustrialPickup;
-          drone.carryAlreadyCredited = alreadyCredited;
-          drone.deliveryId = _nextDeliveryId(drone.hubKey);
-          drone.state = 'to_hub';
-        } else {
-          drone.targetTile = null;
-          drone.state = 'idle';
-          drone.waitTimer = 0.6;
-        }
+      d.targetX = armory ? (armory.x + 0.5) * TILE_SIZE : d.hubX;
+      d.targetY = armory ? (armory.y + 0.5) * TILE_SIZE : d.hubY;
+    }
+    const dx = d.targetX - d.x, dy = d.targetY - d.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > Math.max(12, flySpeed * dt)) {
+      d.vx = dx / dist * flySpeed;
+      d.vy = dy / dist * flySpeed;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      continue;
+    }
+    d.x = d.targetX;
+    d.y = d.targetY;
+    d.vx = d.vy = 0;
+    if (pickup) {
+      const got = collectReservation(game, world, d);
+      d.targetTile = null;
+      d.state = got ? 'to_hub' : 'idle';
+      d.waitTimer = 0.6;
+    } else {
+      const qty = d.carryCount;
+      if (settleDrone(game, d, d.carryIndustrial ? 'drone_industry' : 'drone_crop', armory)) {
+        const hub = getTile(world, d.hubTx, d.hubTy)?.building;
+        if (hub) noteHandoff(game, hub, qty);
+        if (!armory && game.activeLayer === 'surface') game.spawnFloat?.(d.x, d.y - 12, '灵机入库 +' + qty, '#38f9d7');
       }
-    } else if (drone.state === 'to_hub') {
-      const dx = drone.hubX - drone.x, dy = drone.hubY - drone.y;
-      const dist = Math.hypot(dx, dy);
-      const step = flySpeed * dt;
-      if (dist > Math.max(12, step)) {
-        drone.vx = (dx / dist) * flySpeed;
-        drone.vy = (dy / dist) * flySpeed;
-        drone.x += (dx / dist) * step;
-        drone.y += (dy / dist) * step;
-      } else {
-        drone.x = drone.hubX;
-        drone.y = drone.hubY;
-        if (drone.carryItem && drone.carryCount > 0) {
-          const cQty = drone.carryCount || 1;
-          const dlvId = drone.deliveryId || _nextDeliveryId(drone.hubKey);
-          const source = drone.carryIndustrial ? 'drone_industry' : 'drone_crop';
-          if (_settleDroneCargoOnce(game, drone.carryItem, cQty, dlvId, !!drone.carryIndustrial, source, !!drone.carryAlreadyCredited)) {
-            if (game.activeLayer === 'surface') {
-              game.spawnFloat?.(drone.hubX, drone.hubY - 12, `灵机入库 +${cQty}`, '#38f9d7');
-            }
-          }
-        }
-        drone.carryItem = null;
-        drone.carryCount = 0;
-        drone.carryIndustrial = false;
-        drone.carryAlreadyCredited = false;
-        drone.deliveryId = null;
-        drone.targetTile = null;
-        drone.state = 'idle';
-        drone.waitTimer = 0.35;
-      }
+      d.state = armory ? 'to_hub' : 'idle';
+      d.targetTile = null;
+      d.waitTimer = 0.35;
     }
   }
 }
@@ -2476,7 +2616,7 @@ export function placeFactoryStamp(game, stampId, tx, ty) {
   // Pass 0: 前置解锁与科技门禁（必须在地形检查前拦截，严禁绕过解锁或科技铺设产线模组！）
   const devBypass = !!(game._devGodMode || game._devUnlocked);
   if (!devBypass) {
-    if (typeof game.isUnlocked === 'function' && !game.isUnlocked('factory')) {
+    if (typeof game.isUnlocked === 'function' && !canUseFactory(game)) {
       game.toast?.(`🔒 尚未解锁天工产线权限，暂不可铺设【${stamp.name}】！`, 'warn');
       return { ok: false, reason: '尚未解锁工业产线权限' };
     }
@@ -2522,9 +2662,13 @@ export function placeFactoryStamp(game, stampId, tx, ty) {
       return { ok: false, reason: '地块被占用' };
     }
     if (it.id === 'drill') {
-      if (!isValidDrillVein(tile, world)) {
-        game.toast?.(`【${stamp.name}】钻机位必须紧贴山体矿脉、位于已凿山腹岩地或真实矿脉上，严禁空草地或压覆树木建造！`, 'warn');
-        return { ok: false, reason: '钻机位缺少真实矿脉' };
+      const ore = predictDrillOutputItem(tile, world);
+      const expected = stamp.items.find(cell => cell.id === 'assembler');
+      if (!isValidDrillVein(tile, world) || !isSmeltableDrillVein(tile, world) ||
+          (stampId === 'stamp_iron_line' && SMELT_MAP[ore] !== 'iron') ||
+          (expected && SMELT_MAP[ore] !== getAssemblerRecipe(expected.recipeIdx).inItem)) {
+        game.toast?.('此产线需要与冶炼配方匹配的有效矿脉。', 'warn');
+        return { ok: false, reason: '钻机矿种与产线不匹配' };
       }
     } else if (tile.resource) {
       game.toast?.(`【${stamp.name}】路径上有树木或石块阻挡，请先清理空地！`, 'warn');

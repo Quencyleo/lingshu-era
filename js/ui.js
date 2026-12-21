@@ -59,6 +59,8 @@ import * as FarmEconomy from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import { PlanetGlobeView } from './planetGlobe.js';
 import { playOpeningPrologue, openPrologueReplay } from './intro.js';
+import { getUiIconHtml, hydrateUiIcons, hasUiIcon } from './uiIcons.js';
+import * as Armory from './armory.js';
 
 const MODAL_LABELS = {
   inventory: '随身背包与宗门仓库 [E]',
@@ -145,7 +147,12 @@ export class UIManager {
     this._quickLoadSlot = 'autosave';
     this._logBuffer = [];
     this._lastModalRenderKey = null;
+    this._hotbarNodes = null;
+    this._hotbarSigs = [];
+    this._lastZoneTierKey = null;
+    this._lastZoneToastAt = 0;
     this._bindStaticElements();
+    try { hydrateUiIcons(document); } catch (_) {}
   }
 
   _bindStaticElements() {
@@ -306,7 +313,7 @@ export class UIManager {
 
     document.getElementById('btnAudioToggle')?.addEventListener('click', (e) => {
       const muted = g.audio.toggleMute();
-      e.currentTarget.textContent = muted ? '🔇' : '🔊';
+      e.currentTarget.innerHTML = this._uiIco(muted ? 'audio_off' : 'audio_on', 12);
     });
 
     document.querySelectorAll('.speed-btn').forEach(btn => {
@@ -417,14 +424,28 @@ export class UIManager {
     if (this.logOpen) this.renderLogDrawer();
   }
 
-  // ===== 16×16 高清像素图标渲染助手 =====
-  _pxIconHtml(key, fallbackEmoji = '', cls = 'px-icon') {
+  // ===== 16×16 高清像素图标与原创矢量图标渲染助手（零系统 Emoji） =====
+  _uiIco(key, size = 14, cls = '') {
+    try {
+      return getUiIconHtml(key, size, cls);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  _cleanUiText(str) {
+    return String(str ?? '').replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, '').replace(/\s{2,}/g, ' ').trim();
+  }
+
+  _pxIconHtml(key, _fallbackUnused = '', cls = 'px-icon') {
     const safeCls = this._esc(cls || 'px-icon');
     const url = this.game.sprites?.getItemDataUrl?.(key);
     if (url) {
       return `<img class="${safeCls}" src="${url}" alt="" draggable="false" />`;
     }
-    return `<span>${this._esc(fallbackEmoji)}</span>`;
+    const sz = cls.includes('inv') ? 24 : (cls.includes('hotbar') ? 18 : (cls.includes('sm') ? 13 : 15));
+    const iconKey = hasUiIcon(key) ? key : 'fallback';
+    return this._uiIco(iconKey, sz, safeCls);
   }
 
   _safeInt(val, fallback = 1) {
@@ -446,7 +467,9 @@ export class UIManager {
     this.logOpen = false;
     this._syncDrawers();
     const goldIc = document.getElementById('hudGoldIcon');
-    if (goldIc) goldIc.innerHTML = this._pxIconHtml('credits', '🪙', 'px-icon-sm');
+    if (goldIc) goldIc.innerHTML = this._pxIconHtml('credits', '', 'px-icon-sm');
+    this._lastZoneTierKey = null;
+    try { hydrateUiIcons(document); } catch (_) {}
     this.renderHotbar();
   }
 
@@ -459,7 +482,7 @@ export class UIManager {
     }
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
-    el.textContent = msg;
+    el.textContent = this._cleanUiText(msg);
     box.appendChild(el);
     setTimeout(() => {
       el.style.opacity = '0';
@@ -600,33 +623,33 @@ export class UIManager {
     list.innerHTML = '';
 
     const CHRONICLE_TAG_LABELS = {
-      battle: '⚔️ 战事战果',
-      war: '⚔️ 列国战火',
-      siege: '🏰 攻城略地',
-      blood: '🩸 血月魔潮',
-      combat: '⚔️ 交锋战报',
-      raid: '⚔️ 敌袭警报',
-      bond: '💗 同门羁绊',
-      kinship: '🤝 同门春秋',
-      mentor: '🎓 师徒传艺',
-      masterwork: '✨ 传世杰作',
-      fallen: '🕯️ 英烈铭记',
-      diplomacy: '🌐 九州外交',
-      envoy: '📜 外交使者',
-      alliance: '🛡️ 列国盟约',
-      trade: '💰 商路风云',
-      festival: '🏮 佳节盛典',
-      formation: '☯️ 护山大阵',
-      milestone: '🏆 宗门里程碑',
-      tech: '📘 天工演化',
-      era: '🏛️ 纪元跃迁',
-      realm: '🌀 秘境奇遇',
-      cosmos: '🌌 诸天征程',
-      chronicle: '📜 宗门编年',
-      event: '📜 宗门轶事',
-      good: '✦ 宗门喜讯',
-      gold: '✦ 盛世史册',
-      warn: '⚠️ 宗门急报',
+      battle: '战事战果',
+      war: '列国战火',
+      siege: '攻城略地',
+      blood: '血月魔潮',
+      combat: '交锋战报',
+      raid: '敌袭警报',
+      bond: '同门羁绊',
+      kinship: '同门春秋',
+      mentor: '师徒传艺',
+      masterwork: '传世杰作',
+      fallen: '英烈铭记',
+      diplomacy: '九州外交',
+      envoy: '外交使者',
+      alliance: '列国盟约',
+      trade: '商路风云',
+      festival: '佳节盛典',
+      formation: '护山大阵',
+      milestone: '宗门里程碑',
+      tech: '天工演化',
+      era: '纪元跃迁',
+      realm: '秘境奇遇',
+      cosmos: '诸天征程',
+      chronicle: '宗门编年',
+      event: '宗门轶事',
+      good: '宗门喜讯',
+      gold: '盛世史册',
+      warn: '宗门急报',
     };
 
     const makeChronicleNode = (ch) => {
@@ -638,10 +661,10 @@ export class UIManager {
       const dy = this._safeInt(ch.day, 1);
       const rawKey = String(ch.tag || ch.category || '').trim().toLowerCase();
       const mappedTag = CHRONICLE_TAG_LABELS[rawKey]
-        || (ch.tag && /[\u4e00-\u9fa5]/.test(String(ch.tag)) ? String(ch.tag) : '📜 宗门编年');
+        || (ch.tag && /[\u4e00-\u9fa5]/.test(String(ch.tag)) ? String(ch.tag) : '宗门编年');
       const headTag = ch.title
-        ? (ch.icon ? `${ch.icon} ${ch.title}` : ch.title)
-        : (ch.icon ? `${ch.icon} ${mappedTag.replace(/^[^\u4e00-\u9fa5]+\s*/, '')}` : mappedTag);
+        ? (ch.icon ? `${ch.title}` : ch.title)
+        : (ch.icon ? `${this._uiIco("colony", 12)} ${mappedTag.replace(/^[^\u4e00-\u9fa5]+\s*/, '')}` : mappedTag);
       const metaBits = [];
       if (ch.cause) metaBits.push(`起因:${ch.cause}`);
       if (Array.isArray(ch.actors) && ch.actors.length) metaBits.push(`人物:${ch.actors.join('·')}`);
@@ -702,60 +725,102 @@ export class UIManager {
     const container = document.getElementById('hotbarSlots');
     if (!container || !g.player) return;
     g.syncBackpack?.();
-    container.innerHTML = '';
+
+    // v3.5.0 固定复用 10 个 .hotbar-slot[data-slot-idx] 节点，杜绝每帧重建 DOM 破坏拖放与焦点
+    if (!Array.isArray(this._hotbarNodes) || this._hotbarNodes.length !== 10 || container.children.length !== 10 || this._hotbarNodes[0]?.el?.parentElement !== container) {
+      container.innerHTML = '';
+      this._hotbarNodes = [];
+      this._hotbarSigs = new Array(10).fill('');
+      for (let idx = 0; idx < 10; idx++) {
+        const keyLabel = idx === 9 ? '0' : String(idx + 1);
+        const el = document.createElement('div');
+        el.className = 'hotbar-slot empty';
+        el.dataset.slotIdx = String(idx);
+        const keySpan = document.createElement('span');
+        keySpan.className = 'slot-key';
+        keySpan.textContent = keyLabel;
+        const iconSpan = document.createElement('span');
+        iconSpan.className = 'slot-icon';
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'slot-name';
+        const countSpan = document.createElement('span');
+        countSpan.className = 'slot-count';
+        el.append(keySpan, iconSpan, nameSpan, countSpan);
+
+        el.addEventListener('dragstart', (e) => {
+          const curSlot = g.backpackSlots?.[idx] || null;
+          if (!curSlot) { e.preventDefault(); return; }
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData(SLOT_DRAG_MIME, String(idx));
+          el.classList.add('dragging');
+        });
+        el.addEventListener('dragend', () => el.classList.remove('dragging'));
+        el.addEventListener('dragover', (e) => {
+          if (e.dataTransfer?.types && !Array.from(e.dataTransfer.types).includes(SLOT_DRAG_MIME)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          el.classList.add('drag-over');
+        });
+        el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
+        el.addEventListener('drop', (e) => {
+          const raw = e.dataTransfer?.getData(SLOT_DRAG_MIME);
+          el.classList.remove('drag-over');
+          if (!raw || !/^\d+$/.test(raw)) return;
+          e.preventDefault();
+          const from = Number(raw);
+          const curBp = g.backpackSlots || [];
+          if (Number.isSafeInteger(from) && from >= 0 && from < curBp.length && curBp[from] && from !== idx) {
+            g.swapBackpackSlots(from, idx);
+          }
+        });
+        el.addEventListener('click', () => g.selectHotbar(idx));
+        container.appendChild(el);
+        this._hotbarNodes.push({ el, keySpan, iconSpan, nameSpan, countSpan, lastIconKey: '' });
+      }
+    }
 
     for (let idx = 0; idx < 10; idx++) {
+      const node = this._hotbarNodes[idx];
       const slot = g.backpackSlots?.[idx] || null;
       const keyLabel = idx === 9 ? '0' : String(idx + 1);
       const isSelected = g.activeHotbar === idx && (!g.buildSelection || (slot?.type === 'build' && g.buildSelection === slot.id));
-      const el = document.createElement('div');
+      const info = slot ? g.getSlotDisplayInfo(slot) : null;
+      const countStr = (info && info.count !== null && info.count !== undefined) ? String(info.count) : '';
+      const iconKey = slot ? (info?.iconKey || slot.id || '') : '';
+      const fullName = slot ? (info?.name || slot.id || '') : '';
+      const shortLbl = slot ? (info?.shortName || fullName) : '';
+      const sig = `${slot?.type || ''}|${slot?.id || ''}|${iconKey}|${countStr}|${isSelected ? 1 : 0}|${fullName}`;
+      if (sig === this._hotbarSigs[idx]) continue;
+      this._hotbarSigs[idx] = sig;
 
+      const { el, iconSpan, nameSpan, countSpan } = node;
       if (!slot) {
-        el.className = `hotbar-slot empty ${isSelected ? 'active' : ''}`;
+        el.className = `hotbar-slot empty ${isSelected ? 'active' : ''}`.trim();
+        el.draggable = false;
         el.title = `[${keyLabel}] 空栏位（按 E 打开背包点击交换放入）`;
-        el.innerHTML = `<span class="slot-key">${keyLabel}</span>`;
-      } else {
-        const info = g.getSlotDisplayInfo(slot);
-        const countStr = info?.count !== null && info?.count !== undefined ? String(info.count) : '';
-        el.className = `hotbar-slot ${isSelected ? 'active' : ''}`;
-        el.title = `[${keyLabel}] ${info?.name || slot.id}${info?.desc ? ' — ' + info.desc : ''}`;
-        el.innerHTML = `
-          <span class="slot-key">${keyLabel}</span>
-          <span class="slot-icon">${this._pxIconHtml(info?.iconKey || slot.id, info?.icon || '📦', 'px-icon-hotbar')}</span>
-          <span class="slot-name">${this._esc(info?.shortName || '')}</span>
-          ${countStr !== '' ? `<span class="slot-count">${countStr}</span>` : ''}
-        `;
-      }
-      el.draggable = !!slot;
-      el.dataset.slotIdx = String(idx);
-      el.addEventListener('dragstart', (e) => {
-        if (!slot) { e.preventDefault(); return; }
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData(SLOT_DRAG_MIME, String(idx));
-        el.classList.add('dragging');
-      });
-      el.addEventListener('dragend', () => el.classList.remove('dragging'));
-      el.addEventListener('dragover', (e) => {
-        if (e.dataTransfer?.types && !Array.from(e.dataTransfer.types).includes(SLOT_DRAG_MIME)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        el.classList.add('drag-over');
-      });
-      el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
-      el.addEventListener('drop', (e) => {
-        const raw = e.dataTransfer?.getData(SLOT_DRAG_MIME);
-        el.classList.remove('drag-over');
-        if (!raw || !/^\d+$/.test(raw)) return;
-        e.preventDefault();
-        const from = Number(raw);
-        const curBp = g.backpackSlots || [];
-        // #35 拖拽源格越界或为空格时直接拦截，严禁空格顶掉快捷栏已有道具
-        if (Number.isSafeInteger(from) && from >= 0 && from < curBp.length && curBp[from] && from !== idx) {
-          g.swapBackpackSlots(from, idx);
+        if (node.lastIconKey !== '') {
+          iconSpan.innerHTML = '';
+          node.lastIconKey = '';
         }
-      });
-      el.addEventListener('click', () => g.selectHotbar(idx));
-      container.appendChild(el);
+        iconSpan.style.display = 'none';
+        nameSpan.textContent = '';
+        nameSpan.style.display = 'none';
+        countSpan.textContent = '';
+        countSpan.style.display = 'none';
+      } else {
+        el.className = `hotbar-slot ${isSelected ? 'active' : ''}`.trim();
+        el.draggable = true;
+        el.title = `[${keyLabel}] ${fullName}${info?.desc ? ' — ' + this._cleanUiText(info.desc) : ''}`;
+        iconSpan.style.display = '';
+        if (node.lastIconKey !== iconKey) {
+          iconSpan.innerHTML = this._pxIconHtml(iconKey, '', 'px-icon-hotbar');
+          node.lastIconKey = iconKey;
+        }
+        nameSpan.textContent = shortLbl;
+        nameSpan.style.display = '';
+        countSpan.textContent = countStr;
+        countSpan.style.display = countStr !== '' ? '' : 'none';
+      }
     }
   }
 
@@ -772,9 +837,15 @@ export class UIManager {
     const guided = !g.tutorialDone;
     const step = g.tutorialStep || 0;
 
-    // 1. 右上角：紧凑木质时辰灵币牌
+    // 1. 右上角：紧凑硬朗时辰灵币牌（全部接入 uiIcons 原创图标）
     const seasonIc = document.getElementById('hudSeasonIcon');
-    if (seasonIc) seasonIc.textContent = season.icon;
+    if (seasonIc) {
+      const sKey = ['spring', 'summer', 'autumn', 'winter'][g.seasonIdx] || 'spring';
+      if (seasonIc.dataset.uiIcon !== sKey || !seasonIc.querySelector('svg')) {
+        seasonIc.dataset.uiIcon = sKey;
+        seasonIc.innerHTML = this._uiIco(sKey, 13);
+      }
+    }
     const dateEl = document.getElementById('hudDateText');
     if (dateEl) dateEl.textContent = `${g.year}年 ${season.name} 第${g.day}日`;
     const hh = String(Math.floor(g.timeOfDay)).padStart(2, '0');
@@ -787,6 +858,94 @@ export class UIManager {
     const temp = Math.round(tBase + tDelta + (g.timeOfDay > 10 && g.timeOfDay < 16 ? 4 : -4));
     const weatherEl = document.getElementById('hudWeatherText');
     if (weatherEl) weatherEl.textContent = `${wDef?.name || '晴朗'} ${temp}°C`;
+
+    // v3.5.0 宗门安全区 × 荒野险境地界徽标（#hudZoneBadge）+ 10s 防刷屏跨界提示
+    const zoneBadgeEl = document.getElementById('hudZoneBadge');
+    if (zoneBadgeEl) {
+      let zKey = 'safe';
+      let zCls = 'safe';
+      let zIcon = 'shield';
+      let zLabel = '安全区';
+      let zTip = '宗门灵脉庇佑：无随机野怪刷出，可安心种田营造';
+      if (g.activeLayer === 'cavern') {
+        zKey = 'cavern';
+        zCls = 'cavern';
+        zIcon = 'warning';
+        zLabel = '地脉险境';
+        zTip = '荒野险境：野怪出没，分布高阶矿脉、异兽与古遗迹';
+      } else if (g.activeLayer === 'siege') {
+        zKey = 'siege';
+        zCls = 'siege';
+        zIcon = 'order_charge';
+        zLabel = '要塞战区';
+        zTip = '攻城战场：敌方守军与要塞城防戒备中';
+      } else {
+        const sw = g.worlds?.surface;
+        let tier = 0;
+        if (sw && typeof World.getWildernessTier === 'function') {
+          const wt = World.getWildernessTier(sw, p.x, p.y, false);
+          tier = wt?.safe ? 0 : Math.max(1, Math.min(3, Math.floor(Number(wt?.tier) || 0)));
+        } else if (sw) {
+          const safeR = Number(World.SAFE_ZONE_RADIUS_TILES) || 24;
+          const ctr = typeof World.getSafeZoneCenter === 'function'
+            ? World.getSafeZoneCenter(sw)
+            : { tx: sw.spawnX ?? 44, ty: sw.spawnY ?? 44 };
+          const distTiles = Math.hypot((p.x / TILE_SIZE) - (ctr.tx ?? 44), (p.y / TILE_SIZE) - (ctr.ty ?? 44));
+          if (distTiles <= safeR) tier = 0;
+          else if (distTiles <= 48) tier = 1;
+          else if (distTiles <= 84) tier = 2;
+          else tier = 3;
+        }
+        if (tier === 0) {
+          zKey = 'safe';
+          zCls = 'safe';
+          zIcon = 'shield';
+          zLabel = '安全区';
+          zTip = '宗门灵脉庇佑：无随机野怪刷出，可安心种田营造';
+        } else if (tier === 1) {
+          zKey = 'wild-1';
+          zCls = 'wild-1';
+          zIcon = 'warning';
+          zLabel = '野区·近郊';
+          zTip = '荒野险境：野怪出没，分布高阶矿脉、异兽与古遗迹';
+        } else if (tier === 2) {
+          zKey = 'wild-2';
+          zCls = 'wild-2';
+          zIcon = 'warning';
+          zLabel = '野区·险境';
+          zTip = '荒野险境：野怪出没，分布高阶矿脉、异兽与古遗迹';
+        } else {
+          zKey = 'wild-3';
+          zCls = 'wild-3';
+          zIcon = 'warning';
+          zLabel = '野区·禁地';
+          zTip = '荒野险境：野怪出没，分布高阶矿脉、异兽与古遗迹';
+        }
+      }
+      if (zoneBadgeEl.dataset.zoneSig !== zKey) {
+        zoneBadgeEl.dataset.zoneSig = zKey;
+        zoneBadgeEl.className = `hud-zone-badge ${zCls}`;
+        zoneBadgeEl.title = zTip;
+        zoneBadgeEl.innerHTML = `${this._uiIco(zIcon, 11)}<span>${zLabel}</span>`;
+      }
+      if (g.running && g.activeLayer === 'surface') {
+        const prev = this._lastZoneTierKey;
+        if (prev && prev !== zKey) {
+          const nowMs = Date.now();
+          if (nowMs - (this._lastZoneToastAt || 0) >= 10000) {
+            this._lastZoneToastAt = nowMs;
+            if (zKey === 'safe') {
+              g.toast('已返回宗门安全区：灵脉庇佑，无随机野怪刷出，可安心种田营造', 'good');
+            } else {
+              g.toast(`已踏入【${zLabel}】：野怪出没，分布高阶矿脉、异兽与古遗迹`, 'warn');
+            }
+          }
+        }
+        this._lastZoneTierKey = zKey;
+      } else if (g.running) {
+        this._lastZoneTierKey = zKey;
+      }
+    }
 
     const eraEl = document.getElementById('hudEraBadge');
     if (eraEl) {
@@ -802,9 +961,17 @@ export class UIManager {
       if (canMode) {
         const isPlan = g.controlMode === 'colony';
         mBtn.className = `clock-mode-btn ${isPlan ? 'mode-colony' : 'mode-rpg'} ${this._justUnlocked.has('god_mode') ? 'just-unlocked' : ''}`;
-        mBtn.textContent = g.activeLayer === 'siege'
-          ? (isPlan ? '🎯 战术' : '⚔️ 亲阵')
-          : (p.seatedAtPalace ? '🏛️ 起身' : isPlan ? '🏛️ 规划' : '⚔️ 亲身');
+        const mKey = g.activeLayer === 'siege'
+          ? (isPlan ? 'order_focus' : 'order_charge')
+          : (p.seatedAtPalace ? 'home' : isPlan ? 'colony' : 'order_charge');
+        const mLbl = g.activeLayer === 'siege'
+          ? (isPlan ? '战术' : '亲阵')
+          : (p.seatedAtPalace ? '起身' : isPlan ? '规划' : '亲身');
+        const mSig = `${mKey}|${mLbl}`;
+        if (mBtn.dataset.modeSig !== mSig) {
+          mBtn.dataset.modeSig = mSig;
+          mBtn.innerHTML = `${this._uiIco(mKey, 12)}<span>${mLbl}</span>`;
+        }
       }
     }
 
@@ -813,10 +980,14 @@ export class UIManager {
 
     const pwrPill = document.getElementById('hudPowerPill');
     if (pwrPill) {
-      const showPwr = g.isUnlocked('tech');
+      const showPwr = g.isUnlocked('tech') || (g.power?.gen || 0) > 0 || (g.power?.use || 0) > 0;
       pwrPill.classList.toggle('hidden', !showPwr);
       if (showPwr) {
-        pwrPill.textContent = `⚡${g.power.gen}/${g.power.use}`;
+        const pTxt = `${g.power.gen}/${g.power.use}kW`;
+        if (pwrPill.dataset.pwrSig !== pTxt) {
+          pwrPill.dataset.pwrSig = pTxt;
+          pwrPill.innerHTML = `${this._uiIco('power', 11)}<span>${pTxt}</span>`;
+        }
         pwrPill.classList.toggle('warn', g.power.use > g.power.gen);
       }
     }
@@ -834,7 +1005,12 @@ export class UIManager {
     if (cavBtn) {
       const cavOpen = g.isUnlocked('cavern') || g.activeLayer === 'cavern';
       cavBtn.classList.toggle('hidden', !cavOpen);
-      cavBtn.textContent = g.activeLayer === 'cavern' ? '☀️ 地表' : '⛏️ 矿洞';
+      const cKey = g.activeLayer === 'cavern' ? 'sun' : 'cavern';
+      const cLbl = g.activeLayer === 'cavern' ? '地表' : '矿洞';
+      if (cavBtn.dataset.layerSig !== cKey) {
+        cavBtn.dataset.layerSig = cKey;
+        cavBtn.innerHTML = `${this._uiIco(cKey, 12)}<span>${cLbl}</span>`;
+      }
     }
     document.getElementById('btnAskOracleQuick')?.classList.toggle('hidden', !g.isUnlocked('oracle'));
 
@@ -940,7 +1116,7 @@ export class UIManager {
         }
         const stEl = document.getElementById('siegeStatusText');
         if (stEl) {
-          stEl.textContent = `⚔️ 【${sw?.settlement?.name || '敌塞'}】守军 ${rem}${barracks > 0 ? ` · 敌营 ${barracks}` : ''}`;
+          stEl.innerHTML = `${this._uiIco('order_charge', 12)} <b>【${this._esc(sw?.settlement?.name || '敌塞')}】</b>守军 ${rem}${barracks > 0 ? ` · 敌营 ${barracks}` : ''}`;
         }
         document.getElementById('btnSiegeTactics')?.classList.toggle('active', g.controlMode === 'colony');
       } else {
@@ -958,15 +1134,15 @@ export class UIManager {
       if (bmw?.active) {
         bmEl.classList.remove('hidden');
         if (bmw.phase === 'prep') {
-          if (lblEl) lblEl.innerHTML = `📯 <b>血月第 ${bmw.wave || 1}/${bmw.totalWaves || 3} 波</b>`;
+          if (lblEl) lblEl.innerHTML = `${this._uiIco('moon', 12)} <b>血月第 ${bmw.wave || 1}/${bmw.totalWaves || 3} 波</b>`;
           if (cdEl) cdEl.textContent = `${bmw.dirName || '四方'}来袭 · ${Math.max(0, Math.ceil(bmw.prepTimer || 0))}s`;
         } else {
-          if (lblEl) lblEl.innerHTML = `🩸 <b>血月第 ${bmw.wave || 1}/${bmw.totalWaves || 3} 波激战</b>`;
+          if (lblEl) lblEl.innerHTML = `${this._uiIco('order_charge', 12)} <b>血月第 ${bmw.wave || 1}/${bmw.totalWaves || 3} 波激战</b>`;
           if (cdEl) cdEl.textContent = `残敌 ${bmw.remaining || 0} · 斩杀 ${bmw.kills || 0}`;
         }
       } else if (g.bloodMoonWarning > 0 || g.isBloodMoon) {
         bmEl.classList.remove('hidden');
-        if (lblEl) lblEl.innerHTML = '🩸 <b>血月将至</b>';
+        if (lblEl) lblEl.innerHTML = `${this._uiIco('moon', 12)} <b>血月将至</b>`;
         if (cdEl) cdEl.textContent = g.isBloodMoon ? '魔潮袭城！' : `${Math.ceil(g.bloodMoonWarning)}秒`;
       } else {
         bmEl.classList.add('hidden');
@@ -986,36 +1162,40 @@ export class UIManager {
         const ocCd = !ocActive && (g.overclockCooldown || 0) > 0;
         ocBtn.classList.toggle('active', ocActive);
         ocBtn.classList.toggle('on-cd', ocCd);
-        ocBtn.textContent = ocActive
-          ? `⚡ 超频 ${Math.ceil(g.overclockTimer)}s`
-          : ocCd ? `⚡ 冷却 ${Math.ceil(g.overclockCooldown)}s` : '⚡ 超频 [C]';
+        const ocTxt = ocActive
+          ? `超频 ${Math.ceil(g.overclockTimer)}s`
+          : ocCd ? `冷却 ${Math.ceil(g.overclockCooldown)}s` : '超频 [C]';
+        if (ocBtn.dataset.ocSig !== ocTxt) {
+          ocBtn.dataset.ocSig = ocTxt;
+          ocBtn.innerHTML = `${this._uiIco('power', 12)}<span>${ocTxt}</span>`;
+        }
       }
       rlBtn.classList.toggle('hidden', !showRealm);
       qaStrip.classList.toggle('hidden', !showOc && !showRealm);
     }
 
     const tags = [];
-    if (g.ngPlus?.active) tags.push(`<span class="effect-tag buff">✦ ${this._esc(g.ngPlus.title || `第${g.ngPlus.cycle}世`)}</span>`);
-    if (p.seatedAtPalace) tags.push('<span class="effect-tag buff">🏛️ 宗主宝座</span>');
-    if ((g.overclockTimer || 0) > 0) tags.push(`<span class="effect-tag buff">⚡ 天工超频 ${Math.ceil(g.overclockTimer)}s</span>`);
-    if (p.stealth) tags.push('<span class="effect-tag stealth">🥷 潜行</span>');
-    if (p.warmByFire || p.nearCampfire) tags.push('<span class="effect-tag warm">🔥 暖意</span>');
-    if ((p.shield || 0) > 0) tags.push(`<span class="effect-tag buff">🛡️ 盾${Math.ceil(p.shield)}</span>`);
-    if ((p.speedBuffTimer || 0) > 0) tags.push('<span class="effect-tag buff">🦌 加速</span>');
-    if (p.bleeding > 0) tags.push('<span class="effect-tag">🩸 流血</span>');
-    if (p.infected > 0) tags.push('<span class="effect-tag">☣️ 尸毒</span>');
+    if (g.ngPlus?.active) tags.push(`<span class="effect-tag buff">${this._uiIco('star_gold', 11)} ${this._esc(g.ngPlus.title || `第${g.ngPlus.cycle}世`)}</span>`);
+    if (p.seatedAtPalace) tags.push(`<span class="effect-tag buff">${this._uiIco('home', 11)} 宗主宝座</span>`);
+    if ((g.overclockTimer || 0) > 0) tags.push(`<span class="effect-tag buff">${this._uiIco('power', 11)} 天工超频 ${Math.ceil(g.overclockTimer)}s</span>`);
+    if (p.stealth) tags.push(`<span class="effect-tag stealth">${this._uiIco('fog', 11)} 潜行</span>`);
+    if (p.warmByFire || p.nearCampfire) tags.push(`<span class="effect-tag warm">${this._uiIco('sun', 11)} 暖意</span>`);
+    if ((p.shield || 0) > 0) tags.push(`<span class="effect-tag buff">${this._uiIco('shield', 11)} 盾${Math.ceil(p.shield)}</span>`);
+    if ((p.speedBuffTimer || 0) > 0) tags.push(`<span class="effect-tag buff">${this._uiIco('play_2x', 11)} 加速</span>`);
+    if (p.bleeding > 0) tags.push(`<span class="effect-tag">${this._uiIco('hp', 11)} 流血</span>`);
+    if (p.infected > 0) tags.push(`<span class="effect-tag">${this._uiIco('warning', 11)} 尸毒</span>`);
     if (Array.isArray(g.anatomy?.conditions)) {
       for (const c of g.anatomy.conditions) {
         if (!c || (c.id === 'bleeding' && p.bleeding > 0) || (c.id === 'infection' && p.infected > 0)) continue;
         const cdef = Anatomy.CONDITION_DEFS?.[c.id];
-        if (cdef) tags.push(`<span class="effect-tag">${cdef.icon} ${this._esc(cdef.name)}</span>`);
+        if (cdef) tags.push(`<span class="effect-tag">${this._uiIco('warning', 11)} ${this._esc(cdef.name)}</span>`);
       }
     }
-    if ((g.anatomy?.heat || 0) >= 80) tags.push(`<span class="effect-tag">🔥 义体过热 ${Math.round(g.anatomy.heat)}%</span>`);
+    if ((g.anatomy?.heat || 0) >= 80) tags.push(`<span class="effect-tag">${this._uiIco('warning', 11)} 义体过热 ${Math.round(g.anatomy.heat)}%</span>`);
     const activeBionics = Array.isArray(g.anatomy?.implants) ? g.anatomy.implants.filter(i => i?.active).length : 0;
-    if (activeBionics > 0) tags.push(`<span class="effect-tag buff">🦾 义体×${activeBionics}</span>`);
-    if (p.inDarkness) tags.push('<span class="effect-tag">🌑 暗影</span>');
-    if (g.hasWonderTaiji) tags.push('<span class="effect-tag buff">🏯 太极聚灵</span>');
+    if (activeBionics > 0) tags.push(`<span class="effect-tag buff">${this._uiIco('armor', 11)} 义体×${activeBionics}</span>`);
+    if (p.inDarkness) tags.push(`<span class="effect-tag">${this._uiIco('moon', 11)} 暗影</span>`);
+    if (g.hasWonderTaiji) tags.push(`<span class="effect-tag buff">${this._uiIco('formation', 11)} 太极聚灵</span>`);
 
     // Boss血条避让 + 四季仙侠佳节条 + 来访行商车队条
     const hasBoss = g.getCurrentEnemies().some(e => e && e.isBoss && e.hp > 0);
@@ -1028,7 +1208,7 @@ export class UIManager {
       festEl.classList.toggle('hidden', !showFestBanner);
       if (showFestBanner) {
         const festIconEl = festEl.querySelector('.fest-lantern');
-        if (festIconEl) festIconEl.textContent = activeFest.icon || '🏮';
+        if (festIconEl && !festIconEl.querySelector('svg')) festIconEl.innerHTML = this._uiIco('clock', 14);
         const festTxt = document.getElementById('festivalBannerText');
         if (festTxt) {
           festTxt.textContent = activeFest.claimed
@@ -1054,8 +1234,7 @@ export class UIManager {
       }
     }
     if (activeFest || g.festivalBuff) {
-      const fIcon = activeFest?.icon || '🏮';
-      tags.push(`<span class="effect-tag buff">${fIcon} 佳节1.5×</span>`);
+      tags.push(`<span class="effect-tag buff">${this._uiIco('star_gold', 11)} 佳节1.5×</span>`);
     }
     const effRow = document.getElementById('statusEffectsRow');
     if (effRow) effRow.innerHTML = tags.join('');
@@ -1136,6 +1315,8 @@ export class UIManager {
 
     this._syncZoneToolbar();
     this.renderHotbar();
+    try { this.game.colonyHud?.update?.(performance.now()); } catch (_) {}
+    try { this.game.tacticalBar?.update?.(this.game); } catch (_) {}
   }
 
   _destroyPlanetGlobe() {
@@ -1176,23 +1357,23 @@ export class UIManager {
     const bar = this._zoneToolbarEl;
     bar.innerHTML = '';
     const title = document.createElement('span');
-    title.style.cssText = 'font-size:11px;font-weight:700;color:#e9c46a;margin-right:2px;white-space:nowrap;';
-    title.textContent = `📐 划区 (${zoneCount})`;
+    title.style.cssText = 'font-size:11px;font-weight:700;color:#d4a652;margin-right:2px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;';
+    title.innerHTML = `${this._uiIco('build', 12)}<span>划区 (${zoneCount})</span>`;
     bar.appendChild(title);
 
     const btns = [
-      ['growing', '🌱 种植区'],
-      ['stockpile', '📦 储存区'],
-      ['home', '🏠 家园区'],
-      ['harvest_mine', '⛏️ 采伐区'],
-      ['clear', '🧹 清除'],
+      ['growing', 'zone_growing', '种植区'],
+      ['stockpile', 'zone_stockpile', '储存区'],
+      ['home', 'zone_home', '家园区'],
+      ['harvest_mine', 'zone_mine', '采伐区'],
+      ['clear', 'zone_clear', '清除'],
     ];
-    for (const [zk, label] of btns) {
+    for (const [zk, ik, label] of btns) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `zone-btn ${g.activeZoneTool === zk ? 'active' : ''}`;
       btn.dataset.zone = zk;
-      btn.textContent = label;
+      btn.innerHTML = `${this._uiIco(ik, 12)}<span>${label}</span>`;
       btn.addEventListener('click', () => {
         g.setZoneTool(g.activeZoneTool === zk ? null : zk);
       });
@@ -1222,7 +1403,7 @@ export class UIManager {
       const exitBtn = document.createElement('button');
       exitBtn.type = 'button';
       exitBtn.className = 'zone-btn';
-      exitBtn.textContent = '✕ 退出';
+      exitBtn.innerHTML = `${this._uiIco('close', 11)}<span>退出</span>`;
       exitBtn.addEventListener('click', () => g.setZoneTool(null));
       bar.appendChild(exitBtn);
     }
@@ -1258,7 +1439,7 @@ export class UIManager {
       const ch = TUTORIAL_CHAPTERS[chIdx];
       const prog = g.tutorialProgress || { cur: 0, target: ch?.target || 1 };
       const pct = Math.max(0, Math.min(100, (prog.cur / Math.max(1, prog.target)) * 100));
-      if (titleEl) titleEl.textContent = `🎓 启蒙 ${chIdx + 1}/${TUTORIAL_CHAPTERS.length}`;
+      if (titleEl) titleEl.textContent = `启蒙 ${chIdx + 1}/${TUTORIAL_CHAPTERS.length}`;
       skipBtn?.classList.remove('hidden');
 
       let hintText = this._resolveDynamicHint(ch?.hint || '');
@@ -1267,8 +1448,6 @@ export class UIManager {
           ? g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice')
           : '[4]';
         hintText = `东侧砸开补给箱爆神枪 · 或按 ${seedK} 播 3 格灵稻`;
-      } else if (hintText.length > 28) {
-        hintText = hintText.slice(0, 26) + '…';
       }
 
       const reliefChk = typeof Strategy.canClaimTutorialReliefKit === 'function'
@@ -1283,7 +1462,7 @@ export class UIManager {
         </div>
         <div class="qr-hint">${this._esc(hintText)}</div>
         <div class="qr-track"><div class="qr-fill" style="width:${pct}%"></div></div>
-        ${showRelief ? `<button id="btnQuestReliefKit" class="btn-relief-kit">🧰 领器材包</button>` : ''}
+        ${showRelief ? `<button id="btnQuestReliefKit" class="btn-relief-kit">${this._uiIco('backpack', 12)} 领器材包</button>` : ''}
       `;
       if (showRelief) {
         boxEl.querySelector('#btnQuestReliefKit')?.addEventListener('click', () => {
@@ -1370,7 +1549,7 @@ export class UIManager {
       const iconKey = fm.fishId || 'fish';
       if (this._lastFishingIconKey !== iconKey) {
         this._lastFishingIconKey = iconKey;
-        const fallback = iconKey === 'void_pearl' ? '🦪' : iconKey === 'dragon_koi' ? '🐉' : '🐟';
+        const fallback = '';
         fishEl.innerHTML = this._pxIconHtml(iconKey, fallback, 'px-icon-sm');
       }
     }
@@ -1451,6 +1630,14 @@ export class UIManager {
 
   toggleModal(name, tab = null, opts = {}) {
     if (this.game.activeEvent) return;
+    if (name === 'build' && this.game.colonyHud && !opts?.forceModal && tab !== 'mega') {
+      if (!opts.bypassLock && !this.game.requireUnlocked('build', MODAL_LABELS.build)) {
+        return;
+      }
+      if (this.currentModal) this.closeModal();
+      this.game.colonyHud.dispatch({ type: 'TOGGLE_ARCHITECT', category: tab || null });
+      return;
+    }
     if (this.currentModal === name && (!tab || this.currentTab === tab)) {
       this.closeModal();
     } else {
@@ -1471,6 +1658,15 @@ export class UIManager {
       || name === 'quickload'
       || opts.bypassLock;
     if (!alwaysFree && !this.game.requireUnlocked(name, MODAL_LABELS[name] || name)) {
+      return;
+    }
+    // v3.5.0 非阻塞营造抽屉路由：严禁弹出全屏模糊弹窗打断模拟与地图操作
+    if (name === 'build' && this.game.colonyHud && !opts?.forceModal && tab !== 'mega') {
+      if (this.currentModal) this.closeModal();
+      this.game._cancelTransientActions?.();
+      this.game._cancelQHoldWheel?.();
+      this.game._resetSwordCharge?.();
+      this.game.colonyHud.dispatch({ type: 'OPEN_ARCHITECT', category: tab || null });
       return;
     }
     this.game._cancelTransientActions?.();
@@ -1763,7 +1959,7 @@ export class UIManager {
       const sList = (c.seasons || []).map(s => SEASON_CN[s] || s).join('/');
       const yieldItem = ITEMS[c.yieldItem];
       const sellEst = yieldItem ? getSellPrice(this.game, c.yieldItem) : 0;
-      const meta = `适种：${sList} · 收获 ${c.yieldMin}~${c.yieldMax} 份${yieldItem?.name || c.name}（约 🪙${sellEst}/份）`;
+      const meta = `适种：${sList} · 收获 ${c.yieldMin}~${c.yieldMax} 份${yieldItem?.name || c.name}（约 ${sellEst}/份）`;
       text = text ? `${text}（${meta}）` : meta;
     }
     return text || '灵域珍藏物资。';
@@ -1849,54 +2045,7 @@ export class UIManager {
 
   _getInvShortName(entry, info) {
     if (!entry) return '';
-    const SMART_SHORT = {
-      seed_rice: '灵稻种',
-      seed_lingzhi: '灵芝种',
-      seed_cyberwheat: '灵麦种',
-      seed_icelotus: '寒莲种',
-      seed_bloodginseng: '血参种',
-      seed_peach: '蟠桃种',
-      seed_starflower: '星花种',
-      seed_quantumshroom: '菌孢',
-      cyberwheat: '光伏麦',
-      bloodginseng: '赤血参',
-      quantum_shroom: '量子菌',
-      quantum_stew: '灵菌羹',
-      iced_americano_qi: '灵冰美',
-      hemostatic_bandage: '止血绷',
-      antiseptic_elixir: '解毒丹',
-      mech_repair_kit: '机甲修',
-      bionic_night_eye: '夜视瞳',
-      bionic_exo_tendon: '外骨腱',
-      bionic_em_shield: '偏转盾',
-      bionic_stealth_dampener: '消音芯',
-      bionic_neural_overclock: '超频芯',
-      bionic_dantian_cell: '核电池',
-      bionic_nano_hemostat: '止血腺',
-      bionic_portable_furnace: '便携炉',
-      mod_silencer: '消音器',
-      mod_ext_mag: '扩弹匣',
-      mod_accel_barrel: '加速管',
-      mod_rune_scope: '灵瞄具',
-      mod_qi_tassel: '聚灵穗',
-      veh_chassis: '战车架',
-      veh_engine: '灵引擎',
-      veh_armor: '装甲板',
-      veh_turret: '自动炮',
-      veh_cargo: '工坊舱',
-      rocket_module: '运载箭',
-      ship_hull: '舰桥舱',
-      warp_engine: '曲率堆',
-      orbital_lance: '光矛舱',
-      bio_dome: '空投舱',
-    };
-    if (entry.type === 'item' && SMART_SHORT[entry.id]) return SMART_SHORT[entry.id];
-    const full = String(info?.name || entry.id || '');
-    if (full.length <= 5) return full;
-    if (full.endsWith('种子')) return full.slice(0, 3) + '种';
-    if (full.endsWith('种')) return full.slice(0, 4) + '种';
-    if (full.endsWith('芯片')) return full.slice(0, 4);
-    return full.slice(0, 5);
+    return String(info?.name || ITEMS[entry.id]?.name || entry.id || '');
   }
 
   _getInvCatLabel(catKey) {
@@ -2529,7 +2678,7 @@ export class UIManager {
                 <div>
                   <div style="font-size:11px;color:var(--text-muted)">法宝饰品</div>
                   <div style="font-weight:700;color:var(--text-main)">${rDef ? this._esc(rDef.name) : '空置'}</div>
-                  <div style="font-size:11px;color:var(--text-muted)">${rDef ? this._esc(rDef.desc.slice(0, 18)) : '锻造炼丹后穿戴'}</div>
+                  <div style="font-size:11px;color:var(--text-muted)">${rDef ? this._esc(rDef.desc) : '锻造炼丹后穿戴'}</div>
                 </div>
               </div>
             </div>
@@ -2687,7 +2836,7 @@ export class UIManager {
     if (!sf) return null;
 
     const doctrines = Formation.FORMATION_DOCTRINES || {};
-    const curDoc = doctrines[sf.doctrine] || Object.values(doctrines)[0] || { icon: '☯️', name: '八卦阵', color: '#38f9d7' };
+    const curDoc = doctrines[sf.doctrine] || Object.values(doctrines)[0] || { icon: '', name: '八卦阵', color: '#38f9d7' };
     const pct = sf.maxShield > 0 ? Math.max(0, Math.min(100, (sf.shield / sf.maxShield) * 100)) : 0;
     const breachNames = (sf.breachedSectors || []).map(s => Formation.SECTOR_NAMES?.[s] || `方位${s}`);
     const isFormPrio = g.powerPriority === 'formation';
@@ -2700,10 +2849,10 @@ export class UIManager {
     box.innerHTML = `
       <div class="formation-head">
         <div>
-          <span style="font-weight:700;color:#d8b4fe;font-size:12.5px;">☯️ 宗门物理护山大阵 · ${this._esc(sf.tierName || '未成阵')}</span>
-          <span class="badge-tag" style="margin-left:6px;border-color:${curDoc.color};color:${curDoc.color}">${curDoc.icon} ${this._esc(curDoc.name)}</span>
-          ${sf.active && !sf.powered ? '<span class="badge-tag" style="margin-left:4px;border-color:#f87171;color:#fca5a5;">⚡ 电力不足</span>' : ''}
-          ${breachNames.length > 0 ? `<span class="badge-tag" style="margin-left:4px;border-color:#ef4444;color:#fecaca;">⚠️ 缺口：${this._esc(breachNames.join('、'))}</span>` : ''}
+          <span style="font-weight:700;color:#d8b4fe;font-size:12.5px;">宗门物理护山大阵 · ${this._esc(sf.tierName || '未成阵')}</span>
+          <span class="badge-tag" style="margin-left:6px;border-color:${curDoc.color};color:${curDoc.color}">${this._esc(curDoc.name)}</span>
+          ${sf.active && !sf.powered ? '<span class="badge-tag" style="margin-left:4px;border-color:#f87171;color:#fca5a5;">电力不足</span>' : ''}
+          ${breachNames.length > 0 ? `<span class="badge-tag" style="margin-left:4px;border-color:#ef4444;color:#fecaca;">缺口：${this._esc(breachNames.join('、'))}</span>` : ''}
         </div>
         <div style="font-size:11px;color:var(--text-muted);">
           灵柱 <b style="color:var(--gold)">${sf.pillarCount || 0}</b> 根 · 耗电 <b>${sf.powerReq || 0}kW</b> · 累计挡伤 <b style="color:var(--neon-cyan)">${Math.round(sf.totalBlocked || 0)}</b>
@@ -2713,7 +2862,7 @@ export class UIManager {
         <div class="formation-shield-fill" style="width:${pct.toFixed(1)}%;background:linear-gradient(90deg, ${curDoc.color}, #38f9d7);"></div>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#d8d0c4;gap:8px;flex-wrap:wrap;">
-        <span>🛡️ 阵盾 <b>${Math.round(sf.shield || 0)}</b> / ${Math.round(sf.maxShield || 0)} ${sf.rechargeRate > 0 ? `<span style="color:#6ee7b7">(+${sf.rechargeRate.toFixed(1)}/s)</span>` : ''}</span>
+        <span>阵盾 <b>${Math.round(sf.shield || 0)}</b> / ${Math.round(sf.maxShield || 0)} ${sf.rechargeRate > 0 ? `<span style="color:#6ee7b7">(+${sf.rechargeRate.toFixed(1)}/s)</span>` : ''}</span>
         <span style="color:var(--text-muted);">${sf.active ? this._esc(curDoc.desc || '') : '绕宗门大殿布设 ≥4 根【护山阵基灵柱】（相邻 ≤14 格）即可成四正小阵，≥8 根成八方八卦大阵！'}</span>
       </div>
     `;
@@ -2733,7 +2882,7 @@ export class UIManager {
       btn.type = 'button';
       btn.className = `formation-doctrine-btn ${isCur ? 'active' : ''}`;
       btn.title = `${doc.name}：${doc.desc}${unlocked ? '\n（已掌握，免费切换）' : '\n（首次启用需消耗 1 枚秘境阵芯）'}`;
-      btn.textContent = `${doc.icon} ${doc.shortName || doc.name}${isCur ? ' ✓' : unlocked ? '' : ' (1芯)'}`;
+      btn.textContent = `${doc.shortName || doc.name}${isCur ? ' [已成]' : unlocked ? '' : ' (1芯)'}`;
       btn.addEventListener('click', () => {
         Formation.upgradeFormationDoctrine?.(g, doc.id);
         this.renderModal();
@@ -2749,7 +2898,7 @@ export class UIManager {
     const battBtn = document.createElement('button');
     battBtn.type = 'button';
     battBtn.className = 'btn-secondary btn-sm';
-    battBtn.textContent = `🔋 电池紧急充能 (${battQty})`;
+    battBtn.textContent = `电池紧急充能 (${battQty})`;
     battBtn.title = '燃烧 1~2 颗聚灵电池立即为护山阵盾补充 220~440 护盾值';
     battBtn.addEventListener('click', () => {
       Formation.emergencyBatteryCharge?.(g);
@@ -2760,7 +2909,7 @@ export class UIManager {
     const patchBtn = document.createElement('button');
     patchBtn.type = 'button';
     patchBtn.className = patchQty > 0 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
-    patchBtn.textContent = `🧰 续阵匣瞬修 (${patchQty})`;
+    patchBtn.textContent = `续阵匣瞬修 (${patchQty})`;
     patchBtn.title = '消耗 1 只同门发明【续阵匣】：瞬间修复全部受损灵柱、重构已毁断柱并回复 45% 阵盾！';
     patchBtn.addEventListener('click', () => {
       const res = Formation.useFormationPatchBox?.(g);
@@ -2771,7 +2920,7 @@ export class UIManager {
     const prioBtn = document.createElement('button');
     prioBtn.type = 'button';
     prioBtn.className = isFormPrio ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
-    prioBtn.textContent = isFormPrio ? '⚡ 配电：☯️ 护山优先 (切换)' : '⚡ 配电：⚙️ 工业优先 (切换)';
+    prioBtn.textContent = isFormPrio ? '配电：护山优先 (切换)' : '配电：工业优先 (切换)';
     prioBtn.title = '电力吃紧时切换分配策略：护山优先保大阵与炮塔，工业优先保钻机/熔炉/装配机';
     prioBtn.addEventListener('click', () => this._togglePowerPriority());
 
@@ -2797,7 +2946,7 @@ export class UIManager {
     head.className = 'formation-head';
     head.innerHTML = `
       <span style="font-size:12px;font-weight:700;color:#7de8d2;">
-        📊 ${an.windowSec || 60}秒天工产销分析
+        ${an.windowSec || 60}秒天工产销分析
         <span style="font-weight:400;color:var(--text-muted);font-size:11px;margin-left:6px;">
           运转 ${cnt.running} · 待机 ${cnt.idle} · 工业供电 ${indPct}% · 护山供电 ${defPct}%
         </span>
@@ -2807,7 +2956,7 @@ export class UIManager {
     prioBtn.type = 'button';
     prioBtn.className = isFormPrio ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
     prioBtn.style.cssText = 'font-size:10.5px;padding:3px 8px;';
-    prioBtn.textContent = isFormPrio ? '⚡ 配电：护山优先' : '⚡ 配电：工业优先';
+    prioBtn.textContent = isFormPrio ? '配电：护山优先' : '配电：工业优先';
     prioBtn.title = '点击切换电网配电优先级（工业优先 vs 护山优先）';
     prioBtn.addEventListener('click', () => this._togglePowerPriority());
     head.appendChild(prioBtn);
@@ -2822,7 +2971,7 @@ export class UIManager {
         chip.className = 'analytics-rate-chip analytics-item-pill';
         chip.title = `${row.name}：60秒内产出 ${row.produced60 || 0} / 消耗 ${row.consumed60 || 0} / 入库 ${row.delivered60 || 0}`;
         chip.innerHTML = `
-          <span>${this._pxIconHtml(row.id, row.icon || '📦', 'px-icon-sm')} ${this._esc(row.name)}</span>
+          <span>${this._pxIconHtml(row.id, row.icon || '', 'px-icon-sm')} ${this._esc(row.name)}</span>
           <span style="display:inline-flex;gap:4px;white-space:nowrap;">
             <span class="analytics-prod">+${row.prodPerMin}/分</span>
             ${row.consPerMin > 0 ? `<span class="analytics-cons">-${row.consPerMin}</span>` : ''}
@@ -2844,7 +2993,7 @@ export class UIManager {
     if (bns.length > 0) {
       const lbl = document.createElement('span');
       lbl.style.cssText = 'font-size:11px;color:#fca5a5;font-weight:700;align-self:center;';
-      lbl.textContent = `🚨 瓶颈 (${bns.length}) 一键定位：`;
+      lbl.textContent = `瓶颈 (${bns.length}) 一键定位：`;
       bnRow.appendChild(lbl);
       const stLabels = { no_power: '缺电', no_ore: '无矿', jammed: '堵塞' };
       for (const bn of bns.slice(0, 8)) {
@@ -2852,7 +3001,7 @@ export class UIManager {
         btn.type = 'button';
         btn.className = `bottleneck-jump-btn ${bn.status === 'jammed' ? 'jammed' : bn.status === 'no_ore' ? 'no_ore' : ''}`;
         const stTxt = stLabels[bn.status] || bn.status;
-        btn.textContent = `🎯 ${bn.icon || '⚙️'}${bn.name}(${bn.tx},${bn.ty})·${stTxt}`;
+        btn.textContent = `${bn.icon || ''}${bn.name}(${bn.tx},${bn.ty})·${stTxt}`;
         btn.title = `${bn.reason}\n点击关闭面板并立即将镜头定位至该建筑！`;
         btn.addEventListener('click', () => {
           this.closeModal();
@@ -2861,7 +3010,7 @@ export class UIManager {
         bnRow.appendChild(btn);
       }
     } else if (cnt.total > 0) {
-      bnRow.innerHTML = `<span style="font-size:11px;color:#6ee7b7;">✓ 全线 ${cnt.total} 台工业机器运转通畅，当前零缺电/缺矿/堵塞瓶颈！</span>`;
+      bnRow.innerHTML = `<span style="font-size:11px;color:#6ee7b7;">[已成] 全线 ${cnt.total} 台工业机器运转通畅，当前零缺电/缺矿/堵塞瓶颈！</span>`;
     }
     panel.appendChild(bnRow);
     return panel;
@@ -2874,14 +3023,14 @@ export class UIManager {
 
     const lbl = document.createElement('span');
     lbl.style.cssText = 'font-size:11.5px;font-weight:700;color:#fde68a;';
-    lbl.textContent = '📐 自定义蓝图：';
+    lbl.textContent = '自定义蓝图：';
     bar.appendChild(lbl);
 
     const capBtn = document.createElement('button');
     capBtn.type = 'button';
     capBtn.className = 'btn-primary btn-sm';
     capBtn.style.cssText = 'font-size:11px;padding:3px 8px;';
-    capBtn.textContent = '✂️ 框选复制产线';
+    capBtn.textContent = '框选复制产线';
     capBtn.title = '在地图上按住左键拖拽框选一段已建产线，自动清洗库存并收藏为可旋转蓝图！';
     capBtn.addEventListener('click', () => {
       this.closeModal();
@@ -2890,7 +3039,7 @@ export class UIManager {
     bar.appendChild(capBtn);
 
     const savedList = Array.isArray(g.customBlueprints) ? g.customBlueprints : [];
-    lbl.textContent = `📐 自定义蓝图 (${savedList.length})：`;
+    lbl.textContent = `自定义蓝图 (${savedList.length})：`;
     if (savedList.length === 0) {
       const empty = document.createElement('span');
       empty.style.cssText = 'font-size:11px;color:var(--text-muted);';
@@ -2908,7 +3057,7 @@ export class UIManager {
         const costTxt = Object.entries(bp.totalCost || {}).map(([k, v]) => `${ITEMS[k]?.name || k}×${this._safeInt(v, 0)}`).join(' ');
         const placeBtn = document.createElement('button');
         placeBtn.type = 'button';
-        placeBtn.textContent = `${bp.icon || '📐'} ${bp.name || '自定义产线'} (${bpW}×${bpH})`;
+        placeBtn.textContent = `${bp.name || '自定义产线'} (${bpW}×${bpH})`;
         placeBtn.title = `点击铺设（含 ${bp.items?.length || 0} 座建筑，铺设中按 T 顺时针旋转 90°）\n总建材：${costTxt}`;
         placeBtn.addEventListener('click', () => {
           this.closeModal();
@@ -2930,7 +3079,7 @@ export class UIManager {
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
-        delBtn.textContent = '✕';
+        delBtn.textContent = '×';
         delBtn.style.color = '#fca5a5';
         delBtn.title = `删除蓝图【${bp.name || '自定义产线'}】`;
         delBtn.addEventListener('click', () => {
@@ -2956,13 +3105,13 @@ export class UIManager {
       const tpBar = document.createElement('div');
       tpBar.className = 'factory-throughput-bar';
       tpBar.innerHTML = `
-        <span>⚙️ <b>天工灵网实时产线监测</b></span>
+        <span><b>天工灵网实时产线监测</b></span>
         <div class="throughput-metrics">
-          <span class="throughput-pill" title="真正完成冶炼/装配并入库的成品速率">📦 真实入库 ${delivered} 件/分</span>
-          <span class="throughput-pill" title="传送带与无人机搬运节拍">➡️ 搬运 ${beltMoves} 次/分</span>
-          <span class="throughput-pill">🏭 机器 ${tp.activeMachines || 0} 台</span>
-          <span class="throughput-pill">🛸 无人机 ${tp.droneCount || 0} 架</span>
-          <span class="throughput-pill ${g.power.use > g.power.gen ? 'warn' : ''}">⚡ 电网 ${g.power.gen}/${g.power.use}kW</span>
+          <span class="throughput-pill" title="真正完成冶炼/装配并入库的成品速率">真实入库 ${delivered} 件/分</span>
+          <span class="throughput-pill" title="传送带与无人机搬运节拍">搬运 ${beltMoves} 次/分</span>
+          <span class="throughput-pill">机器 ${tp.activeMachines || 0} 台</span>
+          <span class="throughput-pill">无人机 ${tp.droneCount || 0} 架</span>
+          <span class="throughput-pill ${g.power.use > g.power.gen ? 'warn' : ''}">电网 ${g.power.gen}/${g.power.use}kW</span>
         </div>
       `;
       const reliefInfo = typeof Strategy.canClaimTutorialReliefKit === 'function'
@@ -2971,7 +3120,7 @@ export class UIManager {
       if (reliefInfo?.canClaim) {
         const reliefBtn = document.createElement('button');
         reliefBtn.className = 'btn-secondary btn-sm';
-        reliefBtn.textContent = '🧰 领教学器材';
+        reliefBtn.textContent = '领教学器材';
         reliefBtn.title = '工业引导缺料时免费补发教学钻机、传送带与基础木石';
         reliefBtn.addEventListener('click', () => {
           Strategy.claimTutorialReliefKit(g);
@@ -3008,7 +3157,7 @@ export class UIManager {
       strip.className = 'stamps-strip';
       const label = document.createElement('span');
       label.style.cssText = 'font-size:11.5px;font-weight:700;color:var(--gold);margin-right:4px;';
-      label.textContent = '📐 一键产线模组：';
+      label.textContent = '一键产线模组：';
       strip.appendChild(label);
 
       for (const st of stampsList) {
@@ -3021,11 +3170,11 @@ export class UIManager {
         btn.className = 'stamp-btn';
         if (locked) btn.style.opacity = '0.68';
         btn.title = `${st.desc}\n总耗材：${costTxt}${locked ? `\n（需先研究科技：${reqName}）` : ''}`;
-        btn.textContent = `${locked ? '🔒' : (st.icon || '📐')} ${st.name}`;
+        btn.textContent = `${st.name}`;
         btn.addEventListener('click', () => {
           if (locked) {
             g.audio.play('click');
-            g.toast(`🔒 请先在【演化三大树 K】研究科技【${reqName}】，即可一键铺设【${st.name}】！`, 'warn');
+            g.toast(`请先在【演化三大树 K】研究科技【${reqName}】，即可一键铺设【${st.name}】！`, 'warn');
             return;
           }
           g.activeBlueprint = null;
@@ -3033,7 +3182,7 @@ export class UIManager {
           g.buildSelection = `__stamp__:${st.id}`;
           this.closeModal();
           g.audio.play('click');
-          g.toast(`📐 已选定一键模组【${st.name}】，左键点击空旷平地（钻机位可直对矿脉）即可整线落地！`, 'good');
+          g.toast(`已选定一键模组【${st.name}】，左键点击空旷平地（钻机位可直对矿脉）即可整线落地！`, 'good');
         });
         strip.appendChild(btn);
       }
@@ -3075,9 +3224,9 @@ export class UIManager {
     zoneBar.style.marginBottom = '10px';
     const zLbl = document.createElement('span');
     zLbl.style.cssText = 'font-size:11.5px;font-weight:700;color:#e9c46a;margin-right:4px;';
-    zLbl.textContent = '📐 宗门拖拽划区 [Z]：';
+    zLbl.textContent = '宗门拖拽划区 [Z]：';
     zoneBar.appendChild(zLbl);
-    for (const [zk, label] of [['growing', '🌱 种植区'], ['stockpile', '📦 储存区'], ['home', '🏠 家园区'], ['harvest_mine', '⛏️ 采伐区'], ['clear', '🧹 清除区域']]) {
+    for (const [zk, label] of [['growing', '种植区'], ['stockpile', '储存区'], ['home', '家园区'], ['harvest_mine', '采伐区'], ['clear', '清除区域']]) {
       const zb = document.createElement('button');
       zb.type = 'button';
       zb.className = `zone-btn ${g.activeZoneTool === zk ? 'active' : ''}`;
@@ -3175,7 +3324,7 @@ export class UIManager {
     bar.className = 'loadout-bar';
     const title = document.createElement('span');
     title.className = 'loadout-bar-title';
-    title.textContent = '⚔️ 一键配装预设：';
+    title.textContent = '一键配装预设：';
     bar.appendChild(title);
 
     const labels = ['配装一', '配装二', '配装三'];
@@ -3188,17 +3337,17 @@ export class UIManager {
       applyBtn.className = 'loadout-apply-btn';
       applyBtn.disabled = !preset;
       const wName = preset ? (EQUIPMENT.weapons[preset.weapon]?.name || preset.weapon) : '';
-      applyBtn.textContent = preset ? `⚔️ ${labels[i]} · ${wName.slice(0, 4)}` : `${labels[i]} (空)`;
+      applyBtn.textContent = preset ? `${labels[i]} · ${wName.slice(0, 4)}` : `${labels[i]} (空)`;
       applyBtn.title = preset
         ? `点击一键换装：武器 ${wName} / 护甲 ${EQUIPMENT.armors[preset.armor]?.name || '无'} / 法宝 ${EQUIPMENT.relics[preset.relic]?.name || '无'}${preset.scrolls?.length ? ` / 卷轴×${preset.scrolls.length}` : ''}`
-        : `尚未保存，点击右侧「💾存」记录当前全身装备与快捷栏卷轴`;
+        : `尚未保存，点击右侧「存」记录当前全身装备与快捷栏卷轴`;
       applyBtn.addEventListener('click', () => {
         if (g.applyLoadoutPreset(i)) this.renderModal();
       });
 
       const saveBtn = document.createElement('button');
       saveBtn.className = 'loadout-save-btn';
-      saveBtn.textContent = '💾存';
+      saveBtn.textContent = '存';
       saveBtn.title = `将当前穿戴的武器、护甲、法宝与快捷栏卷轴存入【${labels[i]}】`;
       saveBtn.addEventListener('click', () => {
         g.saveLoadoutPreset(i);
@@ -3355,7 +3504,7 @@ export class UIManager {
             <span class="item-card-title">${this._pxIconHtml(firstOut, ITEMS[firstOut]?.icon || '', 'px-icon')} ${this._esc(r.name)}</span>
             <div style="display:flex;align-items:center;gap:4px;">
               ${this._catBadgeHtml(catId)}
-              <button type="button" class="recipe-fav-btn ${isFav ? 'fav' : ''}" title="${isFav ? '取消收藏' : '收藏置顶'}">${isFav ? '★' : '☆'}</button>
+              <button type="button" class="recipe-fav-btn ${isFav ? 'fav' : ''}" title="${isFav ? '取消收藏' : '收藏置顶'}">${isFav ? '' : ''}</button>
             </div>
           </div>
           <div class="compact-one-line" style="color:var(--text-muted);">${this._esc(outTxt)}${r.desc ? ` · ${this._esc(r.desc)}` : ''}</div>
@@ -3443,14 +3592,14 @@ export class UIManager {
           <div class="item-card-head">
             <span class="item-card-title">${this._pxIconHtml(w.id, w.icon, 'px-icon')} ${w.name}</span>
             <div class="compact-stat-line">
-              <span class="compact-pill" style="color:#fca5a5;">⚔${effDmg}</span>
-              ${w.range ? `<span class="compact-pill">🎯${w.range}</span>` : ''}
+              <span class="compact-pill" style="color:#fca5a5;">${effDmg}</span>
+              ${w.range ? `<span class="compact-pill">${w.range}</span>` : ''}
             </div>
           </div>
           ${affInfo ? `
             <div class="reforge-affix-row">
               <span class="rarity-pill" style="color:${rarColor};background:${rarBg}">${this._esc(rarName)} ${safeMult.toFixed(2)}×</span>
-              <span class="affix-pill" title="${this._esc(affInfo.affixDef?.desc || '')}">${affInfo.affixDef?.icon || '✨'} ${this._esc(affInfo.affixDef?.name || '灵纹')}</span>
+              <span class="affix-pill" title="${this._esc(affInfo.affixDef?.desc || '')}">${this._esc(affInfo.affixDef?.name || '灵纹')}</span>
             </div>
           ` : ''}
           ${!owned ? `<div class="cost-row">${this._costHtml(w.cost)}</div>` : ''}
@@ -3488,7 +3637,7 @@ export class UIManager {
           const cost = Config.getReforgeCost?.(g, w.id) || { iron: 3, credits: 45 };
           const rfBtn = document.createElement('button');
           rfBtn.className = 'btn-reforge btn-sm';
-          rfBtn.textContent = '🔥 淬炼';
+          rfBtn.textContent = '淬炼';
           rfBtn.title = `灵火淬炼：消耗 精铁锭×${cost.iron} + 灵石币×${cost.credits} 随机重铸品质（凡/灵/仙/洪荒）与实战词条`;
           rfBtn.addEventListener('click', () => {
             const res = Config.rollEquipmentAffix(g, w.id);
@@ -3502,7 +3651,7 @@ export class UIManager {
             const pearlBtn = document.createElement('button');
             pearlBtn.className = 'btn-reforge btn-sm';
             pearlBtn.style.cssText = 'flex:0 0 auto;border-color:#c084fc;';
-            pearlBtn.textContent = '🦪 保仙';
+            pearlBtn.textContent = '保仙';
             pearlBtn.title = `额外消耗 1 枚【沧海灵珠】+ ${cost.iron}铁/${cost.credits}币，必出仙品或洪荒品质！`;
             pearlBtn.addEventListener('click', () => {
               const res = Config.rollEquipmentAffix(g, w.id, null, { useVoidPearl: true });
@@ -3543,29 +3692,29 @@ export class UIManager {
         card.className = `item-card item-card-compact ${equipped ? 'active-card' : owned ? 'unlocked' : ''} ${rarityCls}`;
         card.title = `${a.name}：${a.desc || ''}`;
         card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">${this._pxIconHtml(a.id, a.icon, 'px-icon')} ${a.name}</span><span class="badge-tag">${a.slot === 'armor' ? `🛡${a.def} ❤+${a.hpBonus}` : '✦法宝'}</span></div>
+          <div class="item-card-head"><span class="item-card-title">${this._pxIconHtml(a.id, a.icon, 'px-icon')} ${a.name}</span><span class="badge-tag">${a.slot === 'armor' ? `${a.def} +${a.hpBonus}` : '法宝'}</span></div>
           ${affInfo ? `
             <div class="reforge-affix-row">
               <span class="rarity-pill" style="color:${rarColor};background:${rarBg}">${this._esc(rarName)} ${safeMult.toFixed(2)}×</span>
-              <span class="affix-pill" title="${this._esc(affInfo.affixDef?.desc || '')}">${affInfo.affixDef?.icon || '✨'} ${this._esc(affInfo.affixDef?.name || '灵纹')}</span>
+              <span class="affix-pill" title="${this._esc(affInfo.affixDef?.desc || '')}">${this._esc(affInfo.affixDef?.name || '灵纹')}</span>
             </div>
           ` : ''}
           ${!owned ? `<div class="cost-row">${this._costHtml(a.cost)}</div>` : ''}
         `;
         const btn = document.createElement('button');
         if (equipped) {
-          btn.className = 'btn-secondary btn-sm'; btn.disabled = true; btn.textContent = '✓ 已穿戴';
+          btn.className = 'btn-secondary btn-sm'; btn.disabled = true; btn.textContent = '[已成] 已穿戴';
         } else if (owned) {
-          btn.className = 'btn-primary btn-sm'; btn.textContent = '🛡️ 穿戴';
+          btn.className = 'btn-primary btn-sm'; btn.textContent = '穿戴';
           btn.addEventListener('click', () => {
             if (a.slot === 'armor') g.player.armor = a.id; else g.player.relic = a.id;
             g.audio.play('click'); this.renderModal();
           });
         } else if (locked) {
           btn.className = 'btn-secondary btn-sm'; btn.disabled = true;
-          btn.textContent = `🔒 需科技：${TECHS.find(t => t.id === a.reqTech)?.name}`;
+          btn.textContent = `需科技：${TECHS.find(t => t.id === a.reqTech)?.name}`;
         } else {
-          btn.className = 'btn-primary btn-sm'; btn.textContent = '🔨 炼制并穿戴';
+          btn.className = 'btn-primary btn-sm'; btn.textContent = '炼制并穿戴';
           btn.addEventListener('click', () => {
             if (!g.consumeCost(a.cost)) { g.toast('材料不足！', 'warn'); return; }
             g.ownedEquip.push(a.id);
@@ -3583,7 +3732,7 @@ export class UIManager {
           const cost = Config.getReforgeCost?.(g, a.id) || { iron: 3, credits: 45 };
           const rfBtn = document.createElement('button');
           rfBtn.className = 'btn-reforge btn-sm';
-          rfBtn.textContent = '🔥 淬炼';
+          rfBtn.textContent = '淬炼';
           rfBtn.title = `灵火淬炼：消耗 精铁锭×${cost.iron} + 灵石币×${cost.credits} 随机重铸品质（凡/灵/仙/洪荒）与护体词条`;
           rfBtn.addEventListener('click', () => {
             const res = Config.rollEquipmentAffix(g, a.id);
@@ -3597,7 +3746,7 @@ export class UIManager {
             const pearlBtn = document.createElement('button');
             pearlBtn.className = 'btn-reforge btn-sm';
             pearlBtn.style.cssText = 'flex:0 0 auto;border-color:#c084fc;';
-            pearlBtn.textContent = '🦪 保仙';
+            pearlBtn.textContent = '保仙';
             pearlBtn.title = `额外消耗 1 枚【沧海灵珠】+ ${cost.iron}铁/${cost.credits}币，必出仙品或洪荒品质！`;
             pearlBtn.addEventListener('click', () => {
               const res = Config.rollEquipmentAffix(g, a.id, null, { useVoidPearl: true });
@@ -3646,14 +3795,14 @@ export class UIManager {
         const btn = document.createElement('button');
         btn.className = def.cat === 'boss' ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
         btn.textContent = def.cat === 'boss'
-          ? '👹 祭出召唤魔主！'
+          ? '祭出召唤魔主！'
           : id === 'sky_lantern'
-            ? '🏮 放飞祈福孔明灯'
+            ? '放飞祈福孔明灯'
             : id === 'formation_patch_box'
-              ? '🧰 启封续阵匣瞬修大阵'
+              ? '启封续阵匣瞬修大阵'
               : id === 'battery'
-                ? '🔋 紧急为护山大阵充能'
-                : '🍽️ 服用 / 使用';
+                ? '紧急为护山大阵充能'
+                : '服用 / 使用';
         btn.addEventListener('click', () => {
           g.useConsumable(id);
           if (def.cat === 'boss' || id === 'sky_lantern') this.closeModal(); else this.renderModal();
@@ -3680,7 +3829,7 @@ export class UIManager {
           <span><i class="tree-legend-dot" style="background:var(--gold)"></i>已掌握</span>
           <span><i class="tree-legend-dot" style="background:var(--neon-cyan)"></i>可研究</span>
           <span><i class="tree-legend-dot" style="background:#594126"></i>未解锁</span>
-          <b style="color:var(--neon-cyan)">${this._pxIconHtml('science', '📘', 'px-icon-sm')} ${Math.floor(g.inv.science || 0)} 科研点</b>
+          <b style="color:var(--neon-cyan)">${this._pxIconHtml('science', '', 'px-icon-sm')} ${Math.floor(g.inv.science || 0)} 科研点</b>
         </div>
       `;
       bodyEl.appendChild(top);
@@ -3772,15 +3921,15 @@ export class UIManager {
         node.title = `${t.name}：${t.desc || ''}`;
         node.style.left = `${pos.x}px`;
         node.style.top = `${pos.y}px`;
-        const shortDesc = (t.desc || '').length > 18 ? `${t.desc.slice(0, 17)}…` : (t.desc || '');
+        const shortDesc = String(t.desc || '');
         node.innerHTML = `
           <div class="tech-node-head">
-            <span>${t.icon || (done ? '✅' : '📜')} ${t.name}</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;">${this._uiIco(done ? 'status_ok' : 'tech', 12)} ${this._esc(t.name)}</span>
           </div>
           <div class="tech-node-desc">${this._esc(shortDesc)}</div>
           <div class="tech-node-foot">
-            <span class="tech-cost-pill">${done ? '✓ 已掌握' : `📘 ${t.cost}`}</span>
-            ${!done && canReq ? `<button class="btn-primary btn-sm" style="padding:2px 8px;font-size:10.5px;">研究</button>` : `<span style="font-size:10px;color:var(--text-muted)">${done ? '完备' : '🔒 未前置'}</span>`}
+            <span class="tech-cost-pill">${done ? '已掌握' : `科研 ${t.cost}`}</span>
+            ${!done && canReq ? `<button class="btn-primary btn-sm" style="padding:2px 8px;font-size:10.5px;">研究</button>` : `<span style="font-size:10px;color:var(--text-muted)">${done ? '完备' : '未前置'}</span>`}
           </div>
         `;
         if (!done && canReq) {
@@ -3813,14 +3962,14 @@ export class UIManager {
       ultBox.className = 'ultimate-quest-box';
       ultBox.innerHTML = `
         <div class="ultimate-quest-head">
-          <span>👑 <b>${this._esc(ult.title)}</b></span>
-          <span class="badge-tag">${ult.victory ? '👑 已加冕 · 永恒自由纪元' : `当前第 ${Math.min(ult.stageIndex + 1, ult.total)}/${ult.total} 重天`}</span>
+          <span><b>${this._esc(ult.title)}</b></span>
+          <span class="badge-tag">${ult.victory ? '已加冕 · 永恒自由纪元' : `当前第 ${Math.min(ult.stageIndex + 1, ult.total)}/${ult.total} 重天`}</span>
         </div>
         <div class="ultimate-stage-row">
           ${ult.stages.map(s => `
             <div class="ultimate-stage-chip ${s.done ? 'done' : s.current ? 'current' : ''}" title="${this._esc(s.desc)}">
-              <div class="us-title">${s.done ? '✓ ' : ''}${s.icon} ${this._esc(s.name)}</div>
-              <div class="us-sub">${this._esc(s.progressText || s.desc.slice(0, 14))}</div>
+              <div class="us-title">${s.done ? '[已成] ' : ''}${this._esc(s.name)}</div>
+              <div class="us-sub">${this._esc(s.progressText || s.desc)}</div>
             </div>
           `).join('')}
         </div>
@@ -3840,7 +3989,7 @@ export class UIManager {
           if (w.reqTech && eraTechIds.includes(w.reqTech)) unlocks.push({ key: w.id, icon: w.icon, name: w.name });
         }
         if (era.id === 0) {
-          unlocks.push({ key: 'campfire', icon: '🔥', name: '聚灵篝火' }, { key: 'bed_house', icon: '🏠', name: '青瓦弟子居' }, { key: 'academy', icon: '📚', name: '天工书院' });
+          unlocks.push({ key: 'campfire', icon: '', name: '聚灵篝火' }, { key: 'bed_house', icon: '', name: '青瓦弟子居' }, { key: 'academy', icon: '', name: '天工书院' });
         }
         const el = document.createElement('div');
         el.className = `era-milestone ${status}`;
@@ -3848,10 +3997,10 @@ export class UIManager {
         el.innerHTML = `
           <div class="era-milestone-head">
             <span class="era-milestone-title">${era.name}</span>
-            <span class="badge-tag">${status === 'current' ? '✦ 当前纪元' : status === 'passed' ? '✓ 已跨越' : `需累计 ${era.reqTechs} 项科技`}</span>
+            <span class="badge-tag">${status === 'current' ? '当前纪元' : status === 'passed' ? '[已成] 已跨越' : `需累计 ${era.reqTechs} 项科技`}</span>
           </div>
           ${era.desc ? `<div style="font-size:11.5px;color:var(--text-muted)">${this._esc(era.desc)}</div>` : ''}
-          ${era.bonus ? `<div class="era-bonus-line">✨ 永久纪元红利：${this._esc(era.bonus)}</div>` : ''}
+          ${era.bonus ? `<div class="era-bonus-line">永久纪元红利：${this._esc(era.bonus)}</div>` : ''}
           <div class="era-unlocks-chips">
             ${unlocks.slice(0, 7).map(u => `<span class="era-unlock-chip">${this._pxIconHtml(u.key, u.icon, 'px-icon-sm')}${this._esc(u.name)}</span>`).join('')}
           </div>
@@ -3874,7 +4023,7 @@ export class UIManager {
       realmBox.innerHTML = `
         <div class="realm-chain-head">
           <div>
-            <b style="font-family:var(--font-serif);font-size:16px;color:var(--gold)">☯️ 八重修仙境界经脉</b>
+            <b style="font-family:var(--font-serif);font-size:16px;color:var(--gold)">八重修仙境界经脉</b>
             <span style="margin-left:10px;font-size:12px;color:var(--text-muted)">当前：<b>${curRealm.name}</b> · ${isMaxRealm ? `修为 <b style="color:var(--purple)">${Math.floor(p.cult)}</b>（飞升绝巅）` : `修为 <b style="color:var(--purple)">${Math.floor(p.cult)}/${curRealm.reqCult}</b> (${cultPct}%)`}</span>
           </div>
           <div id="daoBreakBtnWrap"></div>
@@ -3882,7 +4031,7 @@ export class UIManager {
         <div class="realm-chain-track">
           ${REALMS.map((rm, idx) => `
             <div class="realm-node ${idx < safeRealmIdx ? 'passed' : idx === safeRealmIdx ? 'current' : ''}">
-              <div class="realm-node-name">${idx < safeRealmIdx ? '✓ ' : ''}${rm.name}</div>
+              <div class="realm-node-name">${idx < safeRealmIdx ? '[已成] ' : ''}${rm.name}</div>
               <div class="realm-node-stat">血${rm.maxHp} 攻+${rm.dmgBonus}</div>
             </div>
           `).join('')}
@@ -3912,10 +4061,10 @@ export class UIManager {
       daoBox.innerHTML = `
         <div class="realm-chain-head">
           <div>
-            <b style="font-family:var(--font-serif);font-size:16px;color:var(--gold)">🌟 三大道果经脉树</b>
+            <b style="font-family:var(--font-serif);font-size:16px;color:var(--gold)">三大道果经脉树</b>
             <span style="margin-left:8px;font-size:11.5px;color:var(--text-muted)">每次渡劫突破或斩杀强敌首领获得 +1 道果点</span>
           </div>
-          <span class="badge-tag" style="font-size:12px;padding:3px 10px;border-color:var(--gold);color:var(--gold);">☯️ 可用道果点：<b>${pts}</b></span>
+          <span class="badge-tag" style="font-size:12px;padding:3px 10px;border-color:var(--gold);color:var(--gold);">可用道果点：<b>${pts}</b></span>
         </div>
       `;
 
@@ -3927,7 +4076,7 @@ export class UIManager {
         row.className = 'dao-branch-row';
         row.innerHTML = `
           <div class="dao-branch-label" style="color:${br.color}">
-            <span>${br.icon} ${br.name}</span>
+            <span>${this._uiIco("tech", 12)} ${br.name}</span>
             <small>${br.desc}</small>
           </div>
         `;
@@ -3942,7 +4091,7 @@ export class UIManager {
           if (idx > 0) {
             const arr = document.createElement('div');
             arr.className = `dao-arrow ${reqMet ? 'lit' : ''}`;
-            arr.textContent = '➔';
+            arr.textContent = '';
             nodesWrap.appendChild(arr);
           }
 
@@ -3950,8 +4099,8 @@ export class UIManager {
           card.className = `dao-skill-node ${owned ? 'unlocked' : avail ? 'available' : 'locked'}`;
           card.innerHTML = `
             <div class="dao-skill-head">
-              <span>${sk.icon} ${sk.name}</span>
-              <span style="font-size:10px;color:${owned ? 'var(--gold)' : avail ? 'var(--neon-cyan)' : 'var(--text-muted)'}">${owned ? '✓ 已悟' : avail ? `参悟(${sk.cost}点)` : reqMet ? `需${sk.cost}点` : '🔒'}</span>
+              <span>${this._uiIco("star_gold", 11)} ${sk.name}</span>
+              <span style="font-size:10px;color:${owned ? 'var(--gold)' : avail ? 'var(--neon-cyan)' : 'var(--text-muted)'}">${owned ? '[已成] 已悟' : avail ? `参悟(${sk.cost}点)` : reqMet ? `需${sk.cost}点` : ''}</span>
             </div>
             <div class="dao-skill-desc">${sk.desc}</div>
           `;
@@ -3985,7 +4134,7 @@ export class UIManager {
         const card = document.createElement('div');
         card.className = `item-card ${active ? 'active-card' : ''}`;
         card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">${pol.icon} ${pol.name}</span><span class="badge-tag">${active ? '生效中' : '未启用'}</span></div>
+          <div class="item-card-head"><span class="item-card-title">${this._uiIco("log", 12)} ${pol.name}</span><span class="badge-tag">${active ? '生效中' : '未启用'}</span></div>
           <div class="item-card-desc">${pol.desc}</div>
         `;
         const btn = document.createElement('button');
@@ -4009,6 +4158,132 @@ export class UIManager {
     return this._unitUrlCache[unitId];
   }
 
+  _createArmoryPanel() {
+    const g = this.game;
+    const stock = Armory.getArmoryStock(g);
+    const armoryInfo = Armory.hasOperationalArmory(g);
+    const wrap = document.createElement('div');
+    wrap.className = 'panel-box';
+    wrap.dataset.armoryPanel = '1';
+    wrap.style.cssText = 'padding:8px 10px;margin-bottom:10px;';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;';
+    const statusPill = armoryInfo.hasArmory
+      ? `<span class="ch-status-pill ok">${this._uiIco('status_ok', 11)} 军械库运行中（${armoryInfo.count}座）</span>`
+      : `<span class="ch-status-pill warn">${this._uiIco('armory', 11)} 未建宗门军械库（按 B 防御军工建造）</span>`;
+    head.innerHTML = `
+      <span style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#d4a652;">
+        ${this._uiIco('armory', 14)} 宗门军械库 · 实物整编与攻城器械部署
+      </span>
+      ${statusPill}
+    `;
+    wrap.appendChild(head);
+
+    const stockSpecs = [
+      ['army_armor', 'armor', '制式玄铁甲', stock.army_armor, '承伤 -20%'],
+      ['army_rifle', 'rifle', '灵能步枪', stock.army_rifle, '射程 225'],
+      ['ammo', 'ammo', '灵能弹药', stock.ammo, '远程耗弹'],
+      ['siege_ram_crate', 'ram', '破城冲车箱', stock.siege_ram_crate, '380HP · 3.5×破城'],
+      ['siege_cannon_crate', 'cannon', '破城火炮箱', stock.siege_cannon_crate, '295射程 · 3.0×建筑伤'],
+    ];
+    const tbl = document.createElement('table');
+    tbl.className = 'work-prio-table';
+    tbl.style.marginBottom = '8px';
+    tbl.innerHTML = `
+      <thead>
+        <tr>
+          <th style="text-align:left;">军械成品</th>
+          <th style="text-align:left;">实战效能</th>
+          <th style="text-align:right;width:88px;">在库实物</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${stockSpecs.map(([id, icoKey, name, cnt, effect]) => `
+          <tr>
+            <td style="text-align:left;padding:0 8px;color:#e6ebf2;font-weight:600;">
+              <span style="display:inline-flex;align-items:center;gap:5px;">${this._pxIconHtml(id, '', 'px-icon-sm')} ${this._esc(name)}</span>
+            </td>
+            <td style="text-align:left;padding:0 8px;color:#98a4b7;font-size:11px;">${this._esc(effect)}</td>
+            <td style="text-align:right;padding:0 8px;font-family:Consolas,monospace;font-variant-numeric:tabular-nums;font-weight:700;color:${cnt > 0 ? '#3eb89a' : '#6e7a8d'};">${cnt}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    `;
+    wrap.appendChild(tbl);
+
+    const actRow = document.createElement('div');
+    actRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;';
+
+    const resolveDeployPos = () => {
+      const w = g.worlds?.surface;
+      const firstAnchor = armoryInfo.anchors?.[0];
+      if (firstAnchor) {
+        return { x: (firstAnchor.tx + 2.5) * TILE_SIZE, y: (firstAnchor.ty + 1) * TILE_SIZE };
+      }
+      return { x: ((w?.spawnX ?? 44) + 2) * TILE_SIZE, y: ((w?.spawnY ?? 44) + 2) * TILE_SIZE };
+    };
+
+    const btnEquipAll = document.createElement('button');
+    btnEquipAll.type = 'button';
+    btnEquipAll.className = 'btn-primary btn-sm';
+    btnEquipAll.dataset.armoryAction = 'auto-equip';
+    btnEquipAll.innerHTML = `${this._uiIco('wargear', 12)} 全军领用军械`;
+    btnEquipAll.addEventListener('click', () => {
+      const res = Armory.autoEquipArmyFromArmory(g);
+      if (res?.ok && (res.armorIssued > 0 || res.rifleIssued > 0 || res.ammoIssued > 0)) {
+        g.audio?.play?.('build');
+        g.syncInventorySlots?.();
+        g.toast(`全军整编完成（${res.equippedUnits}名）：玄铁甲×${res.armorIssued}、灵能步枪×${res.rifleIssued}、弹药×${res.ammoIssued}`, 'good');
+      } else {
+        g.toast('无可新配发军械（请先在天工装配机生产玄铁甲/步枪/弹药，或全军已满装）', 'warn');
+      }
+      this.renderModal();
+    });
+
+    const btnDeployRam = document.createElement('button');
+    btnDeployRam.type = 'button';
+    btnDeployRam.className = stock.siege_ram_crate > 0 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+    btnDeployRam.dataset.armoryAction = 'deploy-ram';
+    btnDeployRam.disabled = stock.siege_ram_crate < 1;
+    btnDeployRam.innerHTML = `${this._uiIco('ram', 12)} 部署冲车（存${stock.siege_ram_crate}）`;
+    btnDeployRam.addEventListener('click', () => {
+      const pos = resolveDeployPos();
+      const res = Armory.deployEngine(g, 'ram', pos.x, pos.y);
+      if (res?.ok) {
+        g.audio?.play?.('build');
+        g.syncInventorySlots?.();
+        g.toast(`已部署攻城器械【${res.unit?.name || '破城冲车'}】！`, 'good');
+      } else {
+        g.toast(`无法部署破城冲车（${res?.reason || '库存不足或地形受阻'}）`, 'warn');
+      }
+      this.renderModal();
+    });
+
+    const btnDeployCannon = document.createElement('button');
+    btnDeployCannon.type = 'button';
+    btnDeployCannon.className = stock.siege_cannon_crate > 0 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+    btnDeployCannon.dataset.armoryAction = 'deploy-cannon';
+    btnDeployCannon.disabled = stock.siege_cannon_crate < 1;
+    btnDeployCannon.innerHTML = `${this._uiIco('cannon', 12)} 部署火炮（存${stock.siege_cannon_crate}）`;
+    btnDeployCannon.addEventListener('click', () => {
+      const pos = resolveDeployPos();
+      const res = Armory.deployEngine(g, 'cannon', pos.x + 28, pos.y);
+      if (res?.ok) {
+        g.audio?.play?.('build');
+        g.syncInventorySlots?.();
+        g.toast(`已部署重炮组【${res.unit?.name || '破城火炮'}】！`, 'good');
+      } else {
+        g.toast(`无法部署破城火炮（${res?.reason || '库存不足或地形受阻'}）`, 'warn');
+      }
+      this.renderModal();
+    });
+
+    actRow.append(btnEquipAll, btnDeployRam, btnDeployCannon);
+    wrap.appendChild(actRow);
+    return wrap;
+  }
+
   _renderColonyBody(bodyEl, tab) {
     const g = this.game;
     if (tab === 'army') {
@@ -4016,14 +4291,15 @@ export class UIManager {
       const banner = document.createElement('div');
       banner.className = 'tree-header-bar';
       banner.innerHTML = `
-        <span>⚔️ <b>天工军工整编</b> · 现役战团 <b style="color:var(--gold)">${soldiers.length}</b> 名（以工坊与装配机量产军备武装破城精锐！）</span>
-        <span style="font-size:11px;color:var(--text-muted)">攻城战中按 <b>Tab</b> 框选部队，右键敌方城门/兵营即可集火破城！</span>
+        <span style="display:inline-flex;align-items:center;gap:5px;">${this._uiIco('order_charge', 14)} <b>天工军工整编</b> · 现役战团 <b style="color:var(--gold)" class="mono">${soldiers.length}</b> 名</span>
+        <span style="font-size:11px;color:var(--text-muted)">攻城战可用底部战术五令 [集结/冲锋/破门/集火/撤退] 直接指挥冲车火炮破门</span>
       `;
       bodyEl.appendChild(banner);
+      bodyEl.appendChild(this._createArmoryPanel());
 
       const grid = document.createElement('div');
       grid.className = 'card-grid';
-      const unitIcons = { vanguard: '🛡️', rifleman: '🔫', siege_ram: '🐏', mecha_guard: '🤖' };
+      const unitIconKeys = { vanguard: 'shield', rifleman: 'rifle', siege_ram: 'ram', siege_cannon: 'cannon', mecha_guard: 'armor' };
       for (const u of Object.values(ARMY_UNITS || {})) {
         const locked = u.reqTech && !g.hasTech(u.reqTech);
         const reqName = u.reqTech ? (TECHS.find(t => t.id === u.reqTech)?.name || u.reqTech) : '';
@@ -4034,16 +4310,16 @@ export class UIManager {
         card.innerHTML = `
           <div class="item-card-head">
             <div style="display:flex;align-items:center;gap:8px;">
-              ${sprUrl ? `<img class="px-icon-unit" src="${sprUrl}" alt="" draggable="false" />` : `<span>${unitIcons[u.id] || '⚔️'}</span>`}
+              ${sprUrl ? `<img class="px-icon-unit" src="${sprUrl}" alt="" draggable="false" />` : this._uiIco(unitIconKeys[u.id] || 'order_charge', 18)}
               <span class="item-card-title">${this._esc(u.name)}</span>
             </div>
             <span class="badge-tag">${countOwned > 0 ? `已列装 ${countOwned}` : (u.ranged ? '远程火力' : '破城近战')}</span>
           </div>
           <div class="inv-stat-tags" style="margin-bottom:2px;">
-            <span class="inv-stat-chip">❤️ ${u.hp}</span>
-            <span class="inv-stat-chip">⚔️ 攻 ${u.dmg}</span>
-            <span class="inv-stat-chip">🎯 射程 ${u.range}</span>
-            <span class="inv-stat-chip" style="color:var(--gold)">🏰 破城 ×${u.siegeMult}</span>
+            <span class="inv-stat-chip">${this._uiIco('hp', 11)} ${u.hp}</span>
+            <span class="inv-stat-chip">${this._uiIco('order_charge', 11)} 攻 ${u.dmg}</span>
+            <span class="inv-stat-chip">${this._uiIco('order_focus', 11)} 射程 ${u.range}</span>
+            <span class="inv-stat-chip" style="color:var(--gold)">${this._uiIco('fortress', 11)} 破城 ×${u.siegeMult}</span>
           </div>
           <div class="item-card-desc">${this._esc(u.desc)}</div>
           <div class="cost-row">${this._costHtml(u.cost)}</div>
@@ -4052,10 +4328,10 @@ export class UIManager {
         if (locked) {
           btn.className = 'btn-secondary btn-sm';
           btn.disabled = true;
-          btn.textContent = `🔒 需科技：${reqName}`;
+          btn.innerHTML = `${this._uiIco('lock', 11)} 需科技：${this._esc(reqName)}`;
         } else {
           btn.className = 'btn-primary btn-sm';
-          btn.textContent = `⚔️ 消耗产线军备整编【${u.name}】`;
+          btn.innerHTML = `${this._uiIco('wargear', 12)} 消耗产线军备整编【${this._esc(u.name)}】`;
           btn.addEventListener('click', () => {
             if (!g.consumeCost(u.cost)) {
               g.toast(`军备物资不足！可在工坊 [I] 或天工装配机量产【制式玄铁军备 / 破城火炮套件】`, 'warn');
@@ -4071,7 +4347,7 @@ export class UIManager {
             g.disciples.push(unit);
             g.spawnParticles(sx, sy, '#e6bc66', 12);
             g.audio.play('build');
-            g.toast(`⚔️ 【${u.name} · ${unit.name}】已整编入列！`, 'good');
+            g.toast(`【${u.name} · ${unit.name}】已整编入列！`, 'good');
             this.renderModal();
           });
         }
@@ -4090,13 +4366,13 @@ export class UIManager {
         bBar.className = 'bond-companions-bar';
         const bHead = document.createElement('span');
         bHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#fbcfe8;margin-right:4px;';
-        bHead.textContent = '💗 羁绊终章誓约：';
+        bHead.textContent = '羁绊终章誓约：';
         bBar.appendChild(bHead);
         for (const def of climaxList) {
           const st = typeof Bonds.getBondClimaxStatus === 'function' ? Bonds.getBondClimaxStatus(g, def.key) : null;
           const btn = document.createElement('button');
           if (st?.completed) {
-            const oathLbl = st.oath === 'romance' ? '💍道侣' : '⚔️挚友';
+            const oathLbl = st.oath === 'romance' ? '道侣' : '挚友';
             btn.className = 'btn-secondary btn-sm';
             btn.style.cssText = 'border-color:#f9a8d4;color:#fce7f3;font-size:11px;padding:3px 8px;';
             btn.textContent = `${oathLbl} · ${def.name}`;
@@ -4108,7 +4384,7 @@ export class UIManager {
           } else if (st?.eligible || g._devGodMode) {
             btn.className = 'btn-bond-climax btn-sm';
             btn.style.cssText = 'font-size:11px;padding:3px 9px;';
-            btn.textContent = `💃 ${def.name} · 开启终章`;
+            btn.textContent = `${def.name} · 开启终章`;
             btn.title = `【${def.ceremonyName}】已就绪！点击开启多幕羁绊终章并缔结誓约`;
             btn.addEventListener('click', () => {
               this.closeModal();
@@ -4117,7 +4393,7 @@ export class UIManager {
           } else {
             btn.className = 'btn-secondary btn-sm';
             btn.style.cssText = 'opacity:0.72;font-size:11px;padding:3px 8px;';
-            btn.textContent = `💗 ${def.name}`;
+            btn.textContent = `${def.name}`;
             btn.title = `${def.ceremonyName}：${st?.reason || def.requirementText}`;
             btn.addEventListener('click', () => {
               this.closeModal();
@@ -4130,11 +4406,11 @@ export class UIManager {
       }
 
       const bar = document.createElement('div');
-      bar.style.cssText = 'display:flex;gap:10px;margin-bottom:10px;align-items:center;flex-wrap:wrap;';
-      bar.innerHTML = `<span>宗门现役门人：<b>${g.disciples.filter(d => d.hp > 0).length}</b> 名</span>`;
+      bar.style.cssText = 'display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap;';
+      bar.innerHTML = `<span>宗门现役门人：<b class="mono">${g.disciples.filter(d => d.hp > 0).length}</b> 名</span>`;
       const recW = document.createElement('button');
       recW.className = 'btn-primary btn-sm';
-      recW.textContent = '🧑‍🌾 招募营建/农耕门人 (60币)';
+      recW.innerHTML = `${this._uiIco('job_farm', 12)} 招募营建/农耕门人 (60币)`;
       recW.addEventListener('click', () => {
         if ((g.inv.credits || 0) < 60) { g.toast('需要 60 灵石币！', 'warn'); return; }
         g.inv.credits -= 60;
@@ -4146,7 +4422,7 @@ export class UIManager {
       });
       const recS = document.createElement('button');
       recS.className = 'btn-secondary btn-sm';
-      recS.textContent = '⚔️ 招募常备护山剑修 (90币)';
+      recS.innerHTML = `${this._uiIco('job_guard', 12)} 招募常备护山剑修 (90币)`;
       recS.addEventListener('click', () => {
         if ((g.inv.credits || 0) < 90) { g.toast('需要 90 灵石币！', 'warn'); return; }
         g.inv.credits -= 90;
@@ -4159,22 +4435,29 @@ export class UIManager {
       bar.append(recW, recS);
       bodyEl.appendChild(bar);
 
-      // v3.4.0 宗门拖拽划区栏 + 已划定区域快速管理（种植作物切换 / 储存区品类开关）
+      // v3.5.0 军械库实物快捷条（有军械库或军械库存时在门人页也可一键整编）
+      const armStock = Armory.getArmoryStock(g);
+      const armInfo = Armory.hasOperationalArmory(g);
+      if (armInfo.hasArmory || armStock.army_armor > 0 || armStock.army_rifle > 0 || armStock.siege_ram_crate > 0 || armStock.siege_cannon_crate > 0) {
+        bodyEl.appendChild(this._createArmoryPanel());
+      }
+
+      // v3.4.0 宗门拖拽划区栏 + 已划定区域快速管理（种植作物切换 / 储存区 8 大品类全量开关）
       const colState = ColonyZones.ensureColonyState(g);
       const colZones = Array.isArray(colState?.zones) ? colState.zones : [];
       const zBar = document.createElement('div');
       zBar.className = 'zone-toolbar';
       zBar.style.marginBottom = '10px';
       const zHead = document.createElement('span');
-      zHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#e9c46a;margin-right:4px;';
-      zHead.textContent = `📐 宗门划区 (${colZones.length})：`;
+      zHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#d4a652;margin-right:4px;display:inline-flex;align-items:center;gap:4px;';
+      zHead.innerHTML = `${this._uiIco('build', 12)}<span>宗门划区 (${colZones.length})：</span>`;
       zBar.appendChild(zHead);
-      for (const [zk, label] of [['growing', '🌱 种植区'], ['stockpile', '📦 储存区'], ['home', '🏠 家园区'], ['harvest_mine', '⛏️ 采伐区'], ['clear', '🧹 清除区域']]) {
+      for (const [zk, ik, label] of [['growing', 'zone_growing', '种植区'], ['stockpile', 'zone_stockpile', '储存区'], ['home', 'zone_home', '家园区'], ['harvest_mine', 'zone_mine', '采伐区'], ['clear', 'zone_clear', '清除区域']]) {
         const zb = document.createElement('button');
         zb.type = 'button';
         zb.className = `zone-btn ${g.activeZoneTool === zk ? 'active' : ''}`;
         zb.dataset.zone = zk;
-        zb.textContent = label;
+        zb.innerHTML = `${this._uiIco(ik, 12)}<span>${label}</span>`;
         zb.addEventListener('click', () => {
           this.closeModal();
           g.setZoneTool(zk);
@@ -4189,7 +4472,7 @@ export class UIManager {
         for (const z of colZones.slice(0, 8)) {
           const zDef = ColonyZones.ZONE_DEFS?.[z.kind] || {};
           const pill = document.createElement('div');
-          pill.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:5px;background:rgba(20,25,33,0.92);border:1px solid rgba(216,174,94,0.28);font-size:11.5px;color:#e2e8f0;';
+          pill.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 8px;border-radius:2px;background:#171b22;border:1px solid #475163;font-size:11.5px;color:#e6ebf2;';
           const nSpan = document.createElement('span');
           nSpan.textContent = `${zDef.name || z.kind} (${z.tiles?.length || 0}格)`;
           pill.appendChild(nSpan);
@@ -4211,16 +4494,18 @@ export class UIManager {
             });
             pill.appendChild(cSel);
           } else if (z.kind === 'stockpile') {
+            // v3.5.0 修复：展示全部 8 大物品分类（完整包含第 5 类工业军备 industry_war）
             const catRow = document.createElement('span');
             catRow.style.cssText = 'display:inline-flex;gap:3px;flex-wrap:wrap;';
-            for (const catKey of ITEM_CATEGORY_ORDER.slice(0, 4)) {
+            for (const catKey of ITEM_CATEGORY_ORDER) {
               const cMeta = ITEM_CATEGORY_META?.[catKey];
               const allowed = Array.isArray(z.allowedCategories) ? z.allowedCategories.includes(catKey) : true;
               const cb = document.createElement('button');
               cb.type = 'button';
               cb.className = `priority-toggle ${allowed ? 'on' : ''}`;
-              cb.style.cssText = 'font-size:10px;padding:1px 5px;';
-              cb.textContent = cMeta?.shortLabel || cMeta?.label || catKey;
+              cb.dataset.stockpileCat = catKey;
+              cb.style.cssText = 'font-size:10.5px;padding:1px 6px;border-radius:1px;';
+              cb.textContent = cMeta?.label || cMeta?.shortLabel || catKey;
               cb.addEventListener('click', () => {
                 ColonyZones.toggleStockpileCategory(g, z.id, catKey);
                 this.renderModal();
@@ -4234,7 +4519,7 @@ export class UIManager {
         bodyEl.appendChild(zList);
       }
 
-      // v3.4.0 门人 1~4 级工作优先级总表（8 大工种色块点击循环 1→2→3→4→停用 + 一键征召）
+      // v3.5.0 门人 1~4 级工作优先级总表（紧凑 28-30px 表格 + 原创工种图标 + 一键征召）
       const livingDisciples = g.disciples.filter(d => d && d.hp > 0);
       if (livingDisciples.length > 0) {
         const prioWrap = document.createElement('div');
@@ -4242,10 +4527,10 @@ export class UIManager {
         prioWrap.style.marginBottom = '12px';
 
         const prioHead = document.createElement('div');
-        prioHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;padding:0 4px;';
+        prioHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:5px;padding:2px 4px;';
         prioHead.innerHTML = `
-          <span style="font-size:12px;font-weight:700;color:#e9c46a;">📋 门人工作优先级总表（点击数字循环：1 最高 → 2 → 3 → 4 最低 → 停用）</span>
-          <span style="font-size:11px;color:#94a3b8;">开启「征召」后关闭面板，右键地面精准走位、右键敌寇集火！</span>
+          <span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:#d4a652;">${this._uiIco('colony', 13)} 门人工作优先级表（1 最高 → 2 → 3 → 4 → 停用）</span>
+          <span style="font-size:11px;color:#98a4b7;">开启「征召」后关闭面板，右键地面走位或右键敌寇集火</span>
         `;
         prioWrap.appendChild(prioHead);
 
@@ -4254,12 +4539,12 @@ export class UIManager {
         const thead = document.createElement('thead');
         const hTr = document.createElement('tr');
         const thName = document.createElement('th');
-        thName.textContent = '门人 / 心境';
+        thName.textContent = '门人 / 心境 / 军械';
         hTr.appendChild(thName);
         for (const jk of ColonyZones.WORK_JOB_KEYS) {
           const jDef = ColonyZones.WORK_JOB_DEFS?.[jk] || { name: jk, desc: '' };
           const th = document.createElement('th');
-          th.textContent = jDef.name;
+          th.innerHTML = `<span style="display:inline-flex;align-items:center;gap:3px;">${this._uiIco(`job_${jk}`, 12)}<span>${this._esc(jDef.name)}</span></span>`;
           th.title = jDef.desc || jDef.fullName || jDef.name;
           hTr.appendChild(th);
         }
@@ -4278,11 +4563,15 @@ export class UIManager {
           const tdName = document.createElement('td');
           tdName.className = 'work-prio-name';
           const moodNum = this._safeInt(Math.round(Number(d.mood) || 70), 70);
-          const moodCol = moodNum >= 70 ? '#4ade80' : (moodNum >= 35 ? '#e9c46a' : '#f87171');
+          const moodCol = moodNum >= 70 ? '#3eb89a' : (moodNum >= 35 ? '#d4a652' : '#d9534f');
           const inspBadge = d.inspiration?.name
             ? ` <span class="mood-badge-inspired">${this._esc(d.inspiration.name)}</span>`
             : (d.mentalState?.name ? ` <span class="mood-badge-irritable">${this._esc(d.mentalState.name)}</span>` : '');
-          tdName.innerHTML = `${this._esc(d.name)} <span style="font-size:10.5px;color:${moodCol};font-weight:700;">心${moodNum}</span>${inspBadge}`;
+          const loParts = [];
+          if (d.loadout?.armor === 'army_armor') loParts.push('甲');
+          if (d.loadout?.rifle === 'army_rifle') loParts.push(`枪(${d.loadout.ammo || 0})`);
+          const loHtml = loParts.length ? ` <span class="badge-tag mono" style="font-size:9.5px;padding:0 4px;">${loParts.join('·')}</span>` : '';
+          tdName.innerHTML = `${this._esc(d.name)} <span class="mono" style="font-size:10.5px;color:${moodCol};font-weight:700;">心${moodNum}</span>${loHtml}${inspBadge}`;
           tr.appendChild(tdName);
 
           for (const jk of ColonyZones.WORK_JOB_KEYS) {
@@ -4310,14 +4599,14 @@ export class UIManager {
           const dBtn = document.createElement('button');
           dBtn.type = 'button';
           dBtn.className = `draft-toggle-btn ${d.drafted ? 'drafted' : ''}`;
-          dBtn.textContent = d.drafted ? '🚩 征召中' : '征召';
+          dBtn.innerHTML = `${this._uiIco(d.drafted ? 'draft' : 'undraft', 11)}<span>${d.drafted ? '征召中' : '征召'}</span>`;
           dBtn.title = d.drafted ? '点击解除征召，恢复自动按优先级劳作' : '点击一键征召，中断劳作并听从右键走位/集火';
           dBtn.addEventListener('click', () => {
             const next = !d.drafted;
             ColonyZones.setDiscipleDrafted(d, next);
             g.audio.play('click');
             if (next) {
-              g.toast(`🚩 已征召【${d.name}】！关闭面板后右键地面精准走位、右键敌寇集火！`, 'good');
+              g.toast(`已征召【${d.name}】！关闭面板后右键地面走位、右键敌寇集火！`, 'good');
             }
             this.renderModal();
           });
@@ -4359,16 +4648,16 @@ export class UIManager {
         const nRec = this._safeInt(Math.round(Number(colNeeds?.recreation ?? 70)), 70);
         const nComf = this._safeInt(Math.round(Number(colNeeds?.comfort ?? 65)), 65);
         const stateTagHtml = d.inspiration?.name
-          ? `<span class="mood-badge-inspired">✨ ${this._esc(d.inspiration.name)}</span>`
-          : (d.mentalState?.name ? `<span class="mood-badge-irritable">☁️ ${this._esc(d.mentalState.name)}</span>` : '');
+          ? `<span class="mood-badge-inspired">${this._uiIco('star_gold', 11)} ${this._esc(d.inspiration.name)}</span>`
+          : (d.mentalState?.name ? `<span class="mood-badge-irritable">${this._uiIco('mood_low', 11)} ${this._esc(d.mentalState.name)}</span>` : '');
         const aff = Math.max(0, Math.min(100, Math.round(d.affinity || 0)));
         const filledHearts = Math.floor(aff / 20);
-        const heartsStr = '♥'.repeat(filledHearts) + '♡'.repeat(5 - filledHearts);
+        const heartsStr = `${filledHearts}/5`;
         const elderDef = d.elderTitle ? ELDER_TITLES?.[d.elderTitle] : null;
         const bondKey = typeof Bonds?.resolveBondKey === 'function' ? Bonds.resolveBondKey(d.portraitKey || d.name) : null;
         const bondSt = bondKey && typeof Bonds?.getBondClimaxStatus === 'function' ? Bonds.getBondClimaxStatus(g, bondKey) : null;
         const oathBadgeHtml = bondSt?.completed
-          ? `<span class="bond-oath-badge" title="${this._esc(Bonds.BOND_CLIMAXES?.[bondKey]?.oathBuffSummary || '')}">${bondSt.oath === 'romance' ? '💍 道侣同契' : '⚔️ 生死至交'}</span>`
+          ? `<span class="bond-oath-badge" title="${this._esc(Bonds.BOND_CLIMAXES?.[bondKey]?.oathBuffSummary || '')}">${this._uiIco(bondSt.oath === 'romance' ? 'star_gold' : 'order_charge', 11)} ${bondSt.oath === 'romance' ? '道侣同契' : '生死至交'}</span>`
           : '';
         const deepTraits = typeof Strategy.ensureDiscipleTraits === 'function'
           ? Strategy.ensureDiscipleTraits(d)
@@ -4378,7 +4667,7 @@ export class UIManager {
               const obj = typeof tr === 'string' ? Strategy.DISCIPLE_TRAITS?.[tr] : tr;
               if (!obj) return '';
               const col = obj.color || '#fae6b8';
-              return `<span class="trait-chip" style="border-color:${col};color:${col}" title="${this._esc(obj.desc || '')}">${obj.icon || '✦'} ${this._esc(obj.name)}</span>`;
+              return `<span class="trait-chip" style="border-color:${col};color:${col}" title="${this._esc(obj.desc || '')}">${this._esc(obj.name)}</span>`;
             }).join('')
           : '';
 
@@ -4387,23 +4676,26 @@ export class UIManager {
           : null;
         const kinPills = [];
         if (kinRel?.mentor) {
-          kinPills.push(`<span class="kin-rel-pill mentor" title="师徒传艺：获得额外修炼经验与技艺传承">🎓 师尊：${this._esc(kinRel.mentor.mentorName)}</span>`);
+          kinPills.push(`<span class="kin-rel-pill mentor" title="师徒传艺：获得额外修炼经验与技艺传承">师尊：${this._esc(kinRel.mentor.mentorName)}</span>`);
         }
         if (kinRel?.apprentices?.length > 0) {
           const appNames = kinRel.apprentices.slice(0, 2).map(a => a.apprenticeName).join('、');
-          kinPills.push(`<span class="kin-rel-pill mentor">📜 授业：${this._esc(appNames)}</span>`);
+          kinPills.push(`<span class="kin-rel-pill mentor">授业：${this._esc(appNames)}</span>`);
         }
         for (const f of (kinRel?.friends || []).filter(x => (x.friendship || 0) >= 18).slice(0, 2)) {
-          kinPills.push(`<span class="kin-rel-pill" title="共同互动 ${this._safeInt(f.interactions, 0)} 次">${this._esc(f.tier?.icon || '🤝')} ${this._esc(f.partnerName)} ${this._safeInt(Math.round(f.friendship || 0), 0)}</span>`);
+          kinPills.push(`<span class="kin-rel-pill" title="共同互动 ${this._safeInt(f.interactions, 0)} 次">${this._esc(f.partnerName)} ${this._safeInt(Math.round(f.friendship || 0), 0)}</span>`);
         }
         if (kinRel?.memorials?.length > 0) {
-          kinPills.push(`<span class="kin-rel-pill" style="border-color:#94a3b8;color:#cbd5e1;">🕯️ 遗愿×${this._safeInt(kinRel.memorials.length, 0)}</span>`);
+          kinPills.push(`<span class="kin-rel-pill" style="border-color:#94a3b8;color:#cbd5e1;">遗愿×${this._safeInt(kinRel.memorials.length, 0)}</span>`);
         }
 
         const dHp = this._safeInt(Math.ceil(Number(d.hp) || 0), 0);
         const dMaxHp = this._safeInt(Math.ceil(Number(d.maxHp) || 100), 100);
         const dHunger = this._safeInt(Math.ceil(Number(d.hunger) || 0), 0);
         const dMood = this._safeInt(Math.ceil(Number(d.mood) || 0), 0);
+        const gearBadges = [];
+        if (d.loadout?.armor === 'army_armor') gearBadges.push(`${this._uiIco('armor', 11)} 玄铁甲`);
+        if (d.loadout?.rifle === 'army_rifle') gearBadges.push(`${this._uiIco('rifle', 11)} 步枪(${d.loadout.ammo || 0})`);
 
         card.innerHTML = `
           <div class="disciple-card-top">
@@ -4411,15 +4703,15 @@ export class UIManager {
             <div style="flex:1;min-width:0;">
               <div class="item-card-head">
                 <span class="item-card-title">${this._esc(d.name)} ${oathBadgeHtml}</span>
-                ${elderDef ? `<span class="elder-badge" title="${this._esc(elderDef.desc)}">${this._esc(elderDef.icon)} ${this._esc(elderDef.name)}</span>` : `<span class="badge-tag">${this._esc(titleBadge)}</span>`}
+                ${elderDef ? `<span class="elder-badge" title="${this._esc(elderDef.desc)}">${this._esc(elderDef.name)}</span>` : `<span class="badge-tag">${this._esc(titleBadge)}</span>`}
               </div>
-              <div class="item-card-desc">状态：${this._esc(d.state)} | ❤️ ${dHp}/${dMaxHp} | 🍚 ${dHunger}% | 😊 ${dMood}</div>
+              <div class="item-card-desc">状态：${this._esc(d.state)} | ${this._uiIco('hp', 11)} ${dHp}/${dMaxHp} | ${this._uiIco('hunger', 11)} ${dHunger}% | ${this._uiIco(moodTierCls === 'high' ? 'mood_high' : (moodTierCls === 'mid' ? 'mood_mid' : 'mood_low'), 11)} ${dMood}${gearBadges.length ? ` | ${gearBadges.join(' · ')}` : ''}</div>
               ${traitHtml ? `<div class="trait-chips-row">${traitHtml}</div>` : ''}
             </div>
           </div>
           <div class="affinity-row">
-            <span>羁绊好感 <span class="affinity-hearts">${heartsStr}</span></span>
-            <span class="affinity-val">${aff}/100</span>
+            <span>羁绊好感 <span class="affinity-hearts mono">${heartsStr}</span></span>
+            <span class="affinity-val mono">${aff}/100</span>
           </div>
           ${kinPills.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin:2px 0;">${kinPills.join('')}</div>` : ''}
           <div class="mood-meter" style="margin:4px 0;">
@@ -4437,7 +4729,7 @@ export class UIManager {
           const isOn = (jk === 'repair' || (jk === 'build' && d.role === 'worker')) ? (d.jobs[jk] !== false) : !!d.jobs[jk];
           const jb = document.createElement('button');
           jb.className = `priority-toggle ${isOn ? 'on' : ''}`;
-          jb.textContent = `${isOn ? '✓' : '×'} ${jlabel}`;
+          jb.textContent = `${isOn ? '√' : '×'} ${jlabel}`;
           jb.addEventListener('click', () => { d.jobs[jk] = !isOn; this.renderModal(); });
           jobsRow.appendChild(jb);
         }
@@ -4447,10 +4739,10 @@ export class UIManager {
 
         const talkBtn = document.createElement('button');
         talkBtn.className = 'btn-secondary btn-sm';
-        talkBtn.textContent = '💬 交谈';
+        talkBtn.textContent = '交谈';
         talkBtn.addEventListener('click', async () => {
           talkBtn.disabled = true;
-          talkBtn.textContent = '💬 思索中...';
+          talkBtn.textContent = '思索中...';
           let replyText = '';
           let moodBoost = 0;
           let fromLLM = false;
@@ -4471,7 +4763,7 @@ export class UIManager {
           const fullLine = `${fromLLM ? '【本地GPT】' : ''}${replyText}${moodBoost > 0 ? ` (心情+${moodBoost})` : ''}`;
           this.discipleReplies[d.id] = fullLine;
           g.audio.play('click');
-          g.addLog(`💬 ${d.name}：${fullLine}`, 'ai');
+          g.addLog(`${d.name}：${fullLine}`, 'ai');
           const bondData = typeof Strategy.getCompanionBondDialogue === 'function'
             ? Strategy.getCompanionBondDialogue(g, d)
             : null;
@@ -4479,10 +4771,10 @@ export class UIManager {
           const choices = [];
           if (bondData && bondData.present) {
             const bondLabel = bondData.storyTier
-              ? `✨ 触发全新羁绊剧情（好感 ${bondData.affinity}）`
+              ? `触发全新羁绊剧情（好感 ${bondData.affinity}）`
               : bondData.activeQuest?.done
-                ? `🎁 领取羁绊任务奖励「${bondData.activeQuest.title}」`
-                : `💗 羁绊秘话与专属任务 (${bondData.hearts})`;
+                ? `领取羁绊任务奖励「${bondData.activeQuest.title}」`
+                : `羁绊秘话与专属任务 (${bondData.hearts})`;
             choices.push({
               label: bondLabel,
               style: 'gold',
@@ -4498,7 +4790,7 @@ export class UIManager {
             });
           }
           choices.push(
-            { label: '📋 返回门人名录', style: 'primary', onClick: () => this.openModal('colony', 'disciples') },
+            { label: '返回门人名录', style: 'primary', onClick: () => this.openModal('colony', 'disciples') },
             { label: '告辞', style: 'ghost', onClick: () => {} }
           );
           openNpcDialogue(g, {
@@ -4519,7 +4811,7 @@ export class UIManager {
         const nextGiftId = giftCandidates.find(id => Math.floor(g.inv[id] || 0) >= 1 && ITEMS[id]);
         const giftBtn = document.createElement('button');
         giftBtn.className = 'btn-secondary btn-sm';
-        giftBtn.textContent = nextGiftId ? `🎁 赠礼` : '🎁 无礼';
+        giftBtn.textContent = nextGiftId ? `赠礼` : '无礼';
         giftBtn.title = nextGiftId
           ? `赠送 1 份【${ITEMS[nextGiftId].name}】提升好感（好感达 60 将回赠稀有修仙法诀卷轴！）`
           : '行囊中暂无可赠食物、灵果或丹药';
@@ -4535,7 +4827,7 @@ export class UIManager {
             d.affinity = Math.min(100, (d.affinity || 0) + 15);
             d.mood = Math.min(100, (d.mood || 70) + 10);
             g.audio.play('harvest');
-            g.toast(`🎁 赠予【${d.name}】1份【${ITEMS[nextGiftId].name}】，好感升至 ${d.affinity}！`, 'good');
+            g.toast(`赠予【${d.name}】1份【${ITEMS[nextGiftId].name}】，好感升至 ${d.affinity}！`, 'good');
           }
           g.syncBackpack?.();
           this.renderModal();
@@ -4543,12 +4835,12 @@ export class UIManager {
 
         const draftBtn = document.createElement('button');
         draftBtn.className = `draft-toggle-btn ${d.drafted ? 'drafted' : ''}`;
-        draftBtn.textContent = d.drafted ? '🚩 解除征召' : '🚩 征召';
+        draftBtn.textContent = d.drafted ? '解除征召' : '征召';
         draftBtn.addEventListener('click', () => {
           const next = !d.drafted;
           ColonyZones.setDiscipleDrafted(d, next);
           g.audio.play('click');
-          if (next) g.toast(`🚩 已征召【${d.name}】！关闭窗口后右键走位或集火敌寇！`, 'good');
+          if (next) g.toast(`已征召【${d.name}】！关闭窗口后右键走位或集火敌寇！`, 'good');
           this.renderModal();
         });
 
@@ -4562,13 +4854,13 @@ export class UIManager {
         elderSel.title = '册封宗门长老职位，激活全局宗门光环！';
         const optNone = document.createElement('option');
         optNone.value = '';
-        optNone.textContent = d.elderTitle ? '—— 卸任长老职位 ——' : '👑 册封宗门长老...';
+        optNone.textContent = d.elderTitle ? '—— 卸任长老职位 ——' : '册封宗门长老...';
         elderSel.appendChild(optNone);
         for (const et of Object.values(ELDER_TITLES || {})) {
           const holder = g.disciples.find(x => x.hp > 0 && x.elderTitle === et.id && x.id !== d.id);
           const opt = document.createElement('option');
           opt.value = et.id;
-          opt.textContent = `${et.icon} ${et.name}${holder ? ` (现:${holder.name})` : ''}`;
+          opt.textContent = `${et.name}${holder ? ` (现:${holder.name})` : ''}`;
           if (d.elderTitle === et.id) opt.selected = true;
           elderSel.appendChild(opt);
         }
@@ -4582,7 +4874,7 @@ export class UIManager {
             }
             d.elderTitle = chosen;
             g.audio.play('gong');
-            g.toast(chosen ? `👑 已册封【${d.name}】为【${ELDER_TITLES[chosen]?.name}】！` : `已卸任【${d.name}】长老职位`, 'good');
+            g.toast(chosen ? `已册封【${d.name}】为【${ELDER_TITLES[chosen]?.name}】！` : `已卸任【${d.name}】长老职位`, 'good');
           }
           this.renderModal();
         });
@@ -4593,8 +4885,8 @@ export class UIManager {
           climaxBtn.className = bondSt?.completed ? 'btn-secondary btn-sm' : 'btn-bond-climax btn-sm';
           climaxBtn.style.cssText = 'width:100%;margin-top:2px;';
           climaxBtn.textContent = bondSt?.completed
-            ? `💃 重温【${Bonds.BOND_CLIMAXES?.[bondKey]?.ceremonyName || '羁绊终章'}】`
-            : `💃 开启羁绊终章 · 缔结誓约 (${Bonds.BOND_CLIMAXES?.[bondKey]?.ceremonyName || '终章仪式'})`;
+            ? `重温【${Bonds.BOND_CLIMAXES?.[bondKey]?.ceremonyName || '羁绊终章'}】`
+            : `开启羁绊终章 · 缔结誓约 (${Bonds.BOND_CLIMAXES?.[bondKey]?.ceremonyName || '终章仪式'})`;
           climaxBtn.addEventListener('click', () => {
             this.closeModal();
             Bonds.openBondClimax?.(g, bondKey, { allowReplay: !!bondSt?.completed });
@@ -4607,7 +4899,7 @@ export class UIManager {
         if (this.discipleReplies[d.id]) {
           const bubble = document.createElement('div');
           bubble.className = 'disciple-reply-bubble';
-          bubble.textContent = `💬 ${this.discipleReplies[d.id]}`;
+          bubble.textContent = `${this.discipleReplies[d.id]}`;
           card.appendChild(bubble);
         }
 
@@ -4618,11 +4910,11 @@ export class UIManager {
       // v2.8 灵动微表情动画立绘（无痛升级门人名录中的 64×64 头像，弹窗关闭自动停 RAF）
       try { Portraits.animateShowcasePortraits?.(grid); } catch (_) {}
 
-      // v2.8 「🤝 同门关系网、师承谱与署名传奇杰作」展示区
+      // v2.8 「同门关系网、师承谱与署名传奇杰作」展示区
       const kinSec = this._createKinshipSection();
       if (kinSec) bodyEl.appendChild(kinSec);
 
-      // v2.9 「📜 宗门传世传统与空间记忆」展示区（严格渐进隐藏：未解锁零渲染）
+      // v2.9 「宗门传世传统与空间记忆」展示区（严格渐进隐藏：未解锁零渲染）
       const tradSec = this._createTraditionsSection();
       if (tradSec) bodyEl.appendChild(tradSec);
     } else {
@@ -4631,7 +4923,7 @@ export class UIManager {
       top.innerHTML = `<span style="font-size:12px;color:var(--text-muted)">靠近野生灵兽按 <b>F</b> 喂食或用 <b>镇魂麻醉镖</b> 即可结契驯服！按 <b>R</b> 骑乘、按 <b>Q</b> 施展山海灵兽绝技。</span>`;
       const qilinBtn = document.createElement('button');
       qilinBtn.className = 'btn-primary btn-sm';
-      qilinBtn.textContent = '🐉 锻造机甲麒麟 (机械山海+1机甲核+20灵石)';
+      qilinBtn.textContent = '锻造机甲麒麟 (机械山海+1机甲核+20灵石)';
       qilinBtn.addEventListener('click', () => {
         if (!g.hasTech('mecha_beasts')) { g.toast('请先研究【机械山海工程】科技！', 'warn'); return; }
         if (!g.consumeCost({ mech_core: 1, spirit_stone: 20 })) { g.toast('需要 1 天工机甲核 + 20 纯化灵石！', 'warn'); return; }
@@ -4639,7 +4931,7 @@ export class UIManager {
         g.beasts.push(b);
         g.stats.tamedCount += 1;
         g.audio.play('tame');
-        g.toast('🐉 传说神兽【机甲麒麟】降临宗门！按 R 御空，按 Q 释放等离子光束！', 'good');
+        g.toast('传说神兽【机甲麒麟】降临宗门！按 R 御空，按 Q 释放等离子光束！', 'good');
         evaluateTutorial(g);
         this.renderModal();
       });
@@ -4650,7 +4942,7 @@ export class UIManager {
       grid.className = 'card-grid';
       const tamed = (Array.isArray(g.beasts) ? g.beasts : []).filter(b => b && typeof b === 'object' && b.tamed && Number(b.hp) > 0);
       for (const b of tamed) {
-        const sp = BEAST_SPECIES[b.speciesId] || { icon: '🐾', role: '山海灵兽', flying: false, rideSpeed: 120 };
+        const sp = BEAST_SPECIES[b.speciesId] || { icon: '', role: '山海灵兽', flying: false, rideSpeed: 120 };
         const ridden = g.player.mountId === b.id;
         const bHp = this._safeInt(Math.ceil(Number(b.hp) || 0), 0);
         const bMaxHp = this._safeInt(Math.ceil(Number(b.maxHp) || bHp || 100), 100);
@@ -4659,12 +4951,12 @@ export class UIManager {
         const card = document.createElement('div');
         card.className = `item-card ${ridden ? 'active-card' : 'unlocked'}`;
         card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">${this._esc(sp.icon || '🐾')} ${this._esc(b.name || '灵兽')}</span><span class="badge-tag">${sp.flying ? '可御空飞行' : '陆行坐骑'}</span></div>
+          <div class="item-card-head"><span class="item-card-title">${this._esc(b.name || '灵兽')}</span><span class="badge-tag">${sp.flying ? '可御空飞行' : '陆行坐骑'}</span></div>
           <div class="item-card-desc">${this._esc(sp.role || '山海灵兽')} | 气血 ${bHp}/${bMaxHp} | 攻 ${bDmg} | 骑速 ${bSpd}</div>
         `;
         const btn = document.createElement('button');
         btn.className = ridden ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
-        btn.textContent = ridden ? '下马' : '🐎 召唤并骑乘';
+        btn.textContent = ridden ? '下马' : '召唤并骑乘';
         btn.addEventListener('click', () => {
           g.player.mountId = ridden ? null : b.id;
           b.x = g.player.x; b.y = g.player.y;
@@ -4678,7 +4970,7 @@ export class UIManager {
         const card = document.createElement('div');
         card.className = 'item-card';
         card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">${sp.icon} 野生·${sp.name}</span><span class="badge-tag">山海图鉴</span></div>
+          <div class="item-card-head"><span class="item-card-title">野生·${sp.name}</span><span class="badge-tag">山海图鉴</span></div>
           <div class="item-card-desc">${sp.role}<br/>偏好食物：<b>${ITEMS[sp.food]?.name || sp.food}</b> | 气血 ${sp.hp} · 攻 ${sp.dmg}</div>
         `;
         grid.appendChild(card);
@@ -4707,10 +4999,10 @@ export class UIManager {
     const head = document.createElement('div');
     head.className = 'v29-card-top';
     head.innerHTML = `
-      <span class="v29-collapse-title" style="color:#7dd3fc;">🔮 山腹洞府共鸣工坊 & 洞府破境大典</span>
+      <span class="v29-collapse-title" style="color:#7dd3fc;">山腹洞府共鸣工坊 & 洞府破境大典</span>
       <div class="v29-head-pills">
-        ${canInd ? `<span class="v29-pill sky">🏭 共鸣炉 ×${furnaces.length}</span>` : ''}
-        ${bestCave ? `<span class="v29-pill jade">🏔️ 最佳洞府：${this._esc(bestCave.tierName || '山洞')} · 共鸣 ${this._safeInt(bestCave.score, 0)}</span>` : '<span class="v29-pill">⛏️ 暂未凿出山腹洞府</span>'}
+        ${canInd ? `<span class="v29-pill sky">共鸣炉 ×${furnaces.length}</span>` : ''}
+        ${bestCave ? `<span class="v29-pill jade">最佳洞府：${this._esc(bestCave.tierName || '山洞')} · 共鸣 ${this._safeInt(bestCave.score, 0)}</span>` : '<span class="v29-pill">暂未凿出山腹洞府</span>'}
       </div>
     `;
     box.appendChild(head);
@@ -4725,9 +5017,9 @@ export class UIManager {
           const spd = Number.isFinite(Number(rm.factorySpeedMult)) ? Number(rm.factorySpeedMult).toFixed(2) : '1.00';
           row.innerHTML = `
             <div>
-              <b style="color:#e0f2fe;">🔮 地脉共鸣炉 (${this._safeInt(f.tx, 0)}, ${this._safeInt(f.ty, 0)})</b>
+              <b style="color:#e0f2fe;">地脉共鸣炉 (${this._safeInt(f.tx, 0)}, ${this._safeInt(f.ty, 0)})</b>
               <span class="v29-pill ${rm.score >= 60 ? 'jade' : 'sky'}" style="margin-left:4px;">${this._esc(rm.tierName || '洞府')} · ${this._safeInt(rm.score, 0)}分</span>
-              <span style="margin-left:6px;font-size:11px;color:#cbd5e1;">${rm.thermalStable ? '🌡️恒温20°C · ' : ''}产速 ×${spd} · ${isOver ? '⚡超频(+45%/升扰动)' : '🔇静默(稳山灵)'}</span>
+              <span style="margin-left:6px;font-size:11px;color:#cbd5e1;">${rm.thermalStable ? '恒温20°C · ' : ''}产速 ×${spd} · ${isOver ? '超频(+45%/升扰动)' : '静默(稳山灵)'}</span>
             </div>
           `;
           const btns = document.createElement('div');
@@ -4735,7 +5027,7 @@ export class UIManager {
           const modeBtn = document.createElement('button');
           modeBtn.type = 'button';
           modeBtn.className = isOver ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
-          modeBtn.textContent = isOver ? '🔇 切回静默调和' : '⚡ 切至超频 (+45%)';
+          modeBtn.textContent = isOver ? '切回静默调和' : '切至超频 (+45%)';
           modeBtn.addEventListener('click', () => {
             Resonance.toggleFurnaceMode?.(g, f.tx, f.ty);
             this.renderModal();
@@ -4743,7 +5035,7 @@ export class UIManager {
           const jumpBtn = document.createElement('button');
           jumpBtn.type = 'button';
           jumpBtn.className = 'btn-secondary btn-sm';
-          jumpBtn.textContent = '🎯 定位';
+          jumpBtn.textContent = '定位';
           jumpBtn.addEventListener('click', () => {
             this.closeModal();
             g.panCameraToTile?.(f.tx, f.ty);
@@ -4755,12 +5047,12 @@ export class UIManager {
       } else {
         const hint = document.createElement('div');
         hint.style.cssText = 'font-size:11px;color:#cbd5e1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;';
-        hint.innerHTML = `<span>💡 掏开天然山岩开辟带山顶覆岩的洞厅，再安放【地脉共鸣炉】即可享恒温与晶脉共鸣提速，并在此切换静默/超频模式。</span>`;
+        hint.innerHTML = `<span>掏开天然山岩开辟带山顶覆岩的洞厅，再安放【地脉共鸣炉】即可享恒温与晶脉共鸣提速，并在此切换静默/超频模式。</span>`;
         if (bestCave && Number.isFinite(bestCave.tx) && Number.isFinite(bestCave.ty)) {
           const jBtn = document.createElement('button');
           jBtn.type = 'button';
           jBtn.className = 'btn-secondary btn-sm';
-          jBtn.textContent = `🎯 跳至洞府 (${bestCave.tx},${bestCave.ty})`;
+          jBtn.textContent = `跳至洞府 (${bestCave.tx},${bestCave.ty})`;
           jBtn.addEventListener('click', () => {
             this.closeModal();
             g.panCameraToTile?.(bestCave.tx, bestCave.ty);
@@ -4776,7 +5068,7 @@ export class UIManager {
       const ascRow = document.createElement('div');
       ascRow.className = 'v29-ascension-strip';
       ascRow.innerHTML = `
-        <span style="color:#e9d5ff;"><b>🏔️ 山腹洞府破境大典</b> · 借洞府共鸣度大幅提升门人突破品质并赐予「山魂铭器」光环！</span>
+        <span style="color:#e9d5ff;"><b>山腹洞府破境大典</b> · 借洞府共鸣度大幅提升门人突破品质并赐予「山魂铭器」光环！</span>
       `;
       const ctrl = document.createElement('div');
       ctrl.className = 'v29-btn-row';
@@ -4785,14 +5077,14 @@ export class UIManager {
       for (const d of alive) {
         const opt = document.createElement('option');
         opt.value = String(d.id);
-        opt.textContent = `${d.name} (Lv.${this._safeInt(d.level, 1)}${d.mountainSoulAura ? ' · ✦山魂' : ''})`;
+        opt.textContent = `${d.name} (Lv.${this._safeInt(d.level, 1)}${d.mountainSoulAura ? ' · 山魂' : ''})`;
         sel.appendChild(opt);
       }
       const goBtn = document.createElement('button');
       goBtn.type = 'button';
       goBtn.className = 'btn-primary btn-sm';
       goBtn.disabled = alive.length === 0;
-      goBtn.textContent = '✨ 开启洞府破境大典';
+      goBtn.textContent = '开启洞府破境大典';
       goBtn.addEventListener('click', () => {
         const chosenId = sel.value || alive[0]?.id || null;
         Resonance.startMountainAscension?.(g, chosenId);
@@ -4824,10 +5116,10 @@ export class UIManager {
     const head = document.createElement('div');
     head.className = 'v29-card-top';
     head.innerHTML = `
-      <span class="v29-collapse-title">📜 宗门传世传统与空间记忆</span>
+      <span class="v29-collapse-title">宗门传世传统与空间记忆</span>
       <div class="v29-head-pills">
-        <span class="v29-pill gold">✦ 已立宗法 ${activeIds.length}/${maxActive}</span>
-        <span class="v29-pill jade">🕯️ 空间记忆 ${Array.isArray(st.memories) ? st.memories.length : 0} 条</span>
+        <span class="v29-pill gold">已立宗法 ${activeIds.length}/${maxActive}</span>
+        <span class="v29-pill jade">空间记忆 ${Array.isArray(st.memories) ? st.memories.length : 0} 条</span>
       </div>
     `;
     sec.appendChild(head);
@@ -4842,8 +5134,8 @@ export class UIManager {
       if (!isActive && !isCand && !g._devGodMode) card.style.opacity = '0.72';
       card.innerHTML = `
         <div class="v29-card-top">
-          <span class="v29-card-name">${this._esc(def.icon || '📜')} ${this._esc(def.name)} · <span style="font-weight:400;color:#e6bc66;">${this._esc(def.tagline || '')}</span></span>
-          <span class="v29-pill ${isActive ? 'gold' : isCand ? 'jade' : ''}">${isActive ? '✦ 已立宗法' : isCand ? '🌟 可确立' : '🔒 待机缘'}</span>
+          <span class="v29-card-name">${this._esc(def.name)} · <span style="font-weight:400;color:#e6bc66;">${this._esc(def.tagline || '')}</span></span>
+          <span class="v29-pill ${isActive ? 'gold' : isCand ? 'jade' : ''}">${isActive ? '已立宗法' : isCand ? '可确立' : '待机缘'}</span>
         </div>
         <div style="font-size:11px;color:#e6dac4;line-height:1.45;">${this._esc(def.desc || '')}</div>
         <div style="font-size:10.5px;color:#b8aa92;">${this._esc(isActive || isCand ? (def.creed || '') : (def.triggerHint || ''))}</div>
@@ -4867,7 +5159,7 @@ export class UIManager {
         adoptBtn.className = 'btn-primary btn-sm';
         const full = activeIds.length >= maxActive;
         adoptBtn.disabled = full;
-        adoptBtn.textContent = full ? `已满 ${maxActive}/${maxActive}（请先卸下一条）` : '📜 立为传世宗法';
+        adoptBtn.textContent = full ? `已满 ${maxActive}/${maxActive}（请先卸下一条）` : '立为传世宗法';
         adoptBtn.addEventListener('click', () => {
           Traditions.adoptTradition?.(g, def.id, { force: !!g._devGodMode });
           this.renderModal();
@@ -4883,7 +5175,7 @@ export class UIManager {
     if (memories.length > 0) {
       const mTitle = document.createElement('div');
       mTitle.style.cssText = 'font-size:11.5px;font-weight:700;color:#fde68a;margin-top:2px;';
-      mTitle.textContent = '🕯️ 门人山河空间记忆（锚定真实关隘与洞府坐标，点击可寻迹回望）';
+      mTitle.textContent = '门人山河空间记忆（锚定真实关隘与洞府坐标，点击可寻迹回望）';
       sec.appendChild(mTitle);
 
       const mList = document.createElement('div');
@@ -4902,7 +5194,7 @@ export class UIManager {
           jBtn.type = 'button';
           jBtn.className = 'btn-secondary btn-sm';
           jBtn.style.cssText = 'font-size:10px;padding:1px 6px;flex-shrink:0;';
-          jBtn.textContent = '🎯 寻迹';
+          jBtn.textContent = '寻迹';
           jBtn.addEventListener('click', () => {
             this.closeModal();
             g.panCameraToTile?.(m.location.tx, m.location.ty);
@@ -4934,7 +5226,7 @@ export class UIManager {
     head.className = 'formation-head';
     head.innerHTML = `
       <span style="font-size:12.5px;font-weight:700;color:#7de8d2;">
-        🤝 同门关系网、师承谱与署名传奇杰作
+        同门关系网、师承谱与署名传奇杰作
         <span style="font-weight:400;font-size:11px;color:var(--text-muted);margin-left:6px;">
           师徒 ${mentors.length} 组 · 知交 ${pairs.length} 对 · 传世杰作 ${masterworks.length} 件
         </span>
@@ -4944,7 +5236,7 @@ export class UIManager {
     forgeBtn.type = 'button';
     forgeBtn.className = 'btn-secondary btn-sm';
     forgeBtn.style.cssText = 'font-size:11px;padding:3px 9px;border-color:var(--gold);color:#fde68a;';
-    forgeBtn.textContent = '⚒️ 邀同门挚友共铸杰作';
+    forgeBtn.textContent = '邀同门挚友共铸杰作';
     forgeBtn.title = '当两位存活门人友情 ≥60 且含巧匠/高阶门人，备齐精铁/灵石/芯片即可合铸署名传奇杰作（如续阵匣、灵脉聚能芯、青锋斩煞剑）！';
     forgeBtn.addEventListener('click', () => {
       const res = Kinship.triggerMasterworkCreation?.(g, !!g._devGodMode ? { force: true } : false);
@@ -4952,7 +5244,7 @@ export class UIManager {
         if (res.reason === 'cooldown') {
           g.toast(`⏳ 同门巧匠仍在沉淀灵感，还需冷却 ${this._safeInt(res.remaining, 1)} 秒方可再次共铸！`, 'warn');
         } else if (res.reason === 'no_close_friends') {
-          g.toast('🤝 尚无友情 ≥60 的同门挚友（门人同场施工、围炉夜话、演武切磋与搀扶急救会自然加深友情！）', 'warn');
+          g.toast('尚无友情 ≥60 的同门挚友（门人同场施工、围炉夜话、演武切磋与搀扶急救会自然加深友情！）', 'warn');
         } else if (res.reason === 'not_enough_disciples') {
           g.toast('需至少 2 名存活门人方可共铸同门杰作！', 'warn');
         }
@@ -4968,21 +5260,21 @@ export class UIManager {
       for (const m of mentors.slice(0, 6)) {
         const sp = document.createElement('span');
         sp.className = 'kin-rel-pill mentor';
-        sp.textContent = `🎓 ${m.mentorName} ⟶ 授业 ⟶ ${m.apprenticeName} (传艺×${m.lessons || 1})`;
+        sp.textContent = `${m.mentorName} ⟶ 授业 ⟶ ${m.apprenticeName} (传艺×${m.lessons || 1})`;
         relBar.appendChild(sp);
       }
       for (const p of pairs.slice(0, 6)) {
         const sp = document.createElement('span');
         sp.className = 'kin-rel-pill';
         sp.title = p.sharedMemories?.length ? `共同记忆：${p.sharedMemories.map(x => x.label || x.text).slice(0, 3).join('、')}` : '同门情谊';
-        sp.textContent = `${p.tier?.icon || '🤝'} ${p.aName} × ${p.bName} · ${p.tier?.name || '同门'} (${Math.round(p.friendship || 0)})`;
+        sp.textContent = `${p.aName} × ${p.bName} · ${p.tier?.name || '同门'} (${Math.round(p.friendship || 0)})`;
         relBar.appendChild(sp);
       }
       for (const mem of memorials.slice(0, 3)) {
         const sp = document.createElement('span');
         sp.className = 'kin-rel-pill';
         sp.style.cssText = 'border-color:#94a3b8;color:#cbd5e1;';
-        sp.textContent = `🕯️ ${mem.mournerName} 铭记故友 ${mem.fallenName} 遗愿`;
+        sp.textContent = `${mem.mournerName} 铭记故友 ${mem.fallenName} 遗愿`;
         relBar.appendChild(sp);
       }
       sec.appendChild(relBar);
@@ -5000,12 +5292,12 @@ export class UIManager {
         card.className = 'masterwork-card';
         card.innerHTML = `
           <div class="item-card-head">
-            <span style="font-weight:700;color:#fde68a;font-size:12px;">${this._pxIconHtml(mw.itemId, mw.icon || '✨', 'px-icon-sm')} ${this._esc(mw.name || mw.baseName)}</span>
+            <span style="font-weight:700;color:#fde68a;font-size:12px;">${this._pxIconHtml(mw.itemId, mw.icon || '', 'px-icon-sm')} ${this._esc(mw.name || mw.baseName)}</span>
             <span class="badge-tag">第${mwYear}年·D${mwDay}</span>
           </div>
-          <div style="font-size:10.5px;color:#7de8d2;margin:2px 0;">👥 署名：${this._esc(creators)} · 默契 ${mwFriend}</div>
+          <div style="font-size:10.5px;color:#7de8d2;margin:2px 0;">署名：${this._esc(creators)} · 默契 ${mwFriend}</div>
           <div style="font-size:11px;color:#dfd4c2;line-height:1.45;">${this._esc(mw.story || '')}</div>
-          <div style="font-size:10.5px;color:#fbbf24;margin-top:3px;">✦ ${this._esc(mw.effectDesc || '')}</div>
+          <div style="font-size:10.5px;color:#fbbf24;margin-top:3px;">${this._esc(mw.effectDesc || '')}</div>
         `;
         mwGrid.appendChild(card);
       }
@@ -5074,10 +5366,10 @@ export class UIManager {
     globeControls.append(
       mkGlobeBtn('＋', '放大星球视角', () => { this._planetGlobe?.setZoom((this._planetGlobe.zoom || 1) * 1.18); }),
       mkGlobeBtn('－', '缩小星球视角', () => { this._planetGlobe?.setZoom((this._planetGlobe.zoom || 1) * 0.84); }),
-      mkGlobeBtn('🎯 本宗', '镜头对准太初本宗', () => {
+      mkGlobeBtn('本宗', '镜头对准太初本宗', () => {
         if (this._planetGlobe) this._planetGlobe.focusLonLat(this._planetGlobe._homeLon || 0, this._planetGlobe._homeLat || 24);
       }),
-      mkGlobeBtn('🏔️ 返回地面', '返回地面方格灵域', () => { this.closeModal(); })
+      mkGlobeBtn('返回地面', '返回地面方格灵域', () => { this.closeModal(); })
     );
     canvasWrap.appendChild(globeControls);
     layout.appendChild(canvasWrap);
@@ -5088,12 +5380,12 @@ export class UIManager {
     bodyEl.appendChild(layout);
 
     // 次级战略面板置于主星球视口下方，且默认折叠收起，保持高视野清爽布局
-    // v2.9 紧凑可折叠「🏔️ 四关镇山河 & 流域山灵」战略面板（严格渐进隐藏，仅在九州层且已解锁相关系统时显现）
+    // v2.9 紧凑可折叠「四关镇山河 & 流域山灵」战略面板（严格渐进隐藏，仅在九州层且已解锁相关系统时显现）
     const passEcoWrap = document.createElement('div');
     passEcoWrap.className = 'v29-section-box hidden';
     bodyEl.appendChild(passEcoWrap);
 
-    // v3.0 紧凑可折叠「⚠️ 天机威胁 · 天外升维链 · 巡天母舰」战略面板（严格渐进隐藏）
+    // v3.0 紧凑可折叠「天机威胁 · 天外升维链 · 巡天母舰」战略面板（严格渐进隐藏）
     const v30ThreatWrap = document.createElement('div');
     v30ThreatWrap.className = 'v29-section-box hidden';
     bodyEl.appendChild(v30ThreatWrap);
@@ -5104,12 +5396,12 @@ export class UIManager {
       const rStrip = document.createElement('div');
       rStrip.className = 'realm-strip-compact';
       rStrip.innerHTML = `
-        <span style="font-size:12px;color:#e9d5ff;">🌀 <b>程序化肉鸽秘境</b> · 深入撤离博弈斩获【秘境阵芯】${g.realmBestDepth ? `（最深第 <b style="color:var(--gold)">${g.realmBestDepth}</b> 房）` : ''}</span>
+        <span style="font-size:12px;color:#e9d5ff;"><b>程序化肉鸽秘境</b> · 深入撤离博弈斩获【秘境阵芯】${g.realmBestDepth ? `（最深第 <b style="color:var(--gold)">${g.realmBestDepth}</b> 房）` : ''}</span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="btn-secondary btn-sm" data-realm-go="sword_ruin">⚔️ 上古剑墟</button>
-          <button type="button" class="btn-secondary btn-sm" data-realm-go="cyber_vault">⚙️ 天工地库</button>
-          <button type="button" class="btn-secondary btn-sm" data-realm-go="void_rift">🌌 虚空裂隙</button>
-          <button type="button" class="btn-primary btn-sm" id="btnOpenRealmFull">🌀 秘境详情</button>
+          <button type="button" class="btn-secondary btn-sm" data-realm-go="sword_ruin">上古剑墟</button>
+          <button type="button" class="btn-secondary btn-sm" data-realm-go="cyber_vault">天工地库</button>
+          <button type="button" class="btn-secondary btn-sm" data-realm-go="void_rift">虚空裂隙</button>
+          <button type="button" class="btn-primary btn-sm" id="btnOpenRealmFull">秘境详情</button>
         </div>
       `;
       rStrip.querySelectorAll('[data-realm-go]').forEach(btn => {
@@ -5141,9 +5433,9 @@ export class UIManager {
       aStrip.innerHTML = `
         <div style="flex:1;min-width:220px;">
           <div style="font-size:12.5px;font-weight:700;color:#fde68a;">
-            🌌 万界归源 · 三阶终极试炼（天工 → 道法 → 归宗）
-            ${apex.cleared ? '<span class="badge-tag" style="margin-left:6px;color:#38f9d7;">👑 已通关</span>' : ''}
-            ${g.ngPlus?.active ? `<span class="badge-tag" style="margin-left:4px;color:#fbbf24;">✦ ${this._esc(g.ngPlus.title)}</span>` : ''}
+            万界归源 · 三阶终极试炼（天工 → 道法 → 归宗）
+            ${apex.cleared ? '<span class="badge-tag" style="margin-left:6px;color:#38f9d7;">已通关</span>' : ''}
+            ${g.ngPlus?.active ? `<span class="badge-tag" style="margin-left:4px;color:#fbbf24;">${this._esc(g.ngPlus.title)}</span>` : ''}
           </div>
           <div style="font-size:11px;color:#d6c8b2;margin-top:2px;">
             ${apex.canStart ? bondNote : `${this._esc(apex.reason || '需统御高维星域与强盛战力方可亲征')}（亲征史诗战，禁止自动代打）`}
@@ -5151,9 +5443,9 @@ export class UIManager {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           <button type="button" id="btnStartApexTrial" class="${apex.canStart ? 'btn-danger' : 'btn-secondary'} btn-sm" ${apex.canStart ? '' : 'disabled'} title="${this._esc(apex.reason || '亲率舰队直面三阶段太初归源星主')}">
-            ${apex.canStart ? '🌌 亲征万界归源终极试炼' : '🔒 未达试炼门槛'}
+            ${apex.canStart ? '亲征万界归源终极试炼' : '未达试炼门槛'}
           </button>
-          ${ngInfo?.canAscend ? `<button type="button" id="btnOpenNgPlus" class="btn-primary btn-sm" style="border-color:#fde047;">✦ 携带法则轮回转生 (NG+ 第${ngInfo.nextCycle}世)</button>` : ''}
+          ${ngInfo?.canAscend ? `<button type="button" id="btnOpenNgPlus" class="btn-primary btn-sm" style="border-color:#fde047;">携带法则轮回转生 (NG+ 第${ngInfo.nextCycle}世)</button>` : ''}
         </div>
       `;
       aStrip.querySelector('#btnStartApexTrial')?.addEventListener('click', () => {
@@ -5161,7 +5453,7 @@ export class UIManager {
           this.closeModal();
           SpaceBattle.startApexTrial(g);
         } else {
-          g.toast('🌌 终极试炼战场引擎准备中，请稍候！', 'warn');
+          g.toast('终极试炼战场引擎准备中，请稍候！', 'warn');
         }
       });
       aStrip.querySelector('#btnOpenNgPlus')?.addEventListener('click', () => {
@@ -5235,7 +5527,7 @@ export class UIManager {
           globe.bindPointerEvents(mapCanvas, {
             onReturnToGround: () => {
               g.audio.play('click');
-              g.toast('🏔️ 已从高空星穹返回太初本宗地面灵域！', 'good');
+              g.toast('已从高空星穹返回太初本宗地面灵域！', 'good');
               this.closeModal();
             },
             onSettlementClick: (node, hit) => {
@@ -5313,7 +5605,7 @@ export class UIManager {
         const meta = getScaleMeta(s);
         const btn = document.createElement('button');
         btn.className = `cosmos-scale-btn ${cosmos.viewingScale === s ? 'active' : ''}`;
-        btn.textContent = `${meta.icon} ${meta.shortName}`;
+        btn.textContent = `${meta.shortName}`;
         btn.title = meta.subtitle;
         btn.addEventListener('click', () => {
           cosmos.viewingScale = s;
@@ -5344,17 +5636,17 @@ export class UIManager {
       // 九州大陆层 (scale === 0) 提供 1 枚轻量视图切换胶囊：「3D 星球」 / 「平面舆图」
       if (cosmos.viewingScale === 0) {
         const modeWrap = document.createElement('div');
-        modeWrap.style.cssText = 'display:inline-flex;gap:3px;padding:2px;border-radius:5px;background:rgba(15,20,28,0.88);border:1px solid rgba(216,174,94,0.34);';
-        for (const [mv, mlbl] of [['globe', '🌍 3D 星球'], ['flat', '🗺️ 平面舆图']]) {
+        modeWrap.style.cssText = 'display:inline-flex;gap:2px;padding:2px;border-radius:2px;background:#111419;border:1px solid #475163;';
+        for (const [mv, ik, mlbl] of [['globe', 'globe', '3D 星球'], ['flat', 'map', '平面舆图']]) {
           const mBtn = document.createElement('button');
           mBtn.type = 'button';
           mBtn.dataset.worldmapView = mv;
           const isAct = this._worldMapViewMode === mv;
           mBtn.className = isAct ? 'globe-action-btn' : 'btn-secondary btn-sm';
           mBtn.style.cssText = isAct
-            ? 'padding:3px 9px;font-size:11.5px;border-color:#facc15;color:#fef08a;'
-            : 'padding:3px 9px;font-size:11.5px;border-color:transparent;background:transparent;';
-          mBtn.textContent = mlbl;
+            ? 'padding:3px 9px;font-size:11.5px;border-color:#d4a652;color:#f3d796;display:inline-flex;align-items:center;gap:4px;'
+            : 'padding:3px 9px;font-size:11.5px;border-color:transparent;background:transparent;display:inline-flex;align-items:center;gap:4px;';
+          mBtn.innerHTML = `${this._uiIco(ik, 12)}<span>${mlbl}</span>`;
           mBtn.addEventListener('click', () => {
             if (this._worldMapViewMode === mv) return;
             this._worldMapViewMode = mv;
@@ -5374,7 +5666,7 @@ export class UIManager {
       if (asc.canAscend) {
         const ascBtn = document.createElement('button');
         ascBtn.className = 'cosmos-ascend-btn';
-        ascBtn.textContent = `🚀 破界升维 · 跃迁【${nextMeta.name}】`;
+        ascBtn.textContent = `破界升维 · 跃迁【${nextMeta.name}】`;
         ascBtn.addEventListener('click', () => {
           const res = ascendToNextScale(g, false);
           if (res?.ok) {
@@ -5398,7 +5690,7 @@ export class UIManager {
       if (g.cosmos?.pendingRelicChoices?.length > 0) {
         const relBtn = document.createElement('button');
         relBtn.className = 'cosmos-ascend-btn';
-        relBtn.textContent = '✦ 启封诸天遗物 (3选1)';
+        relBtn.textContent = '启封诸天遗物 (3选1)';
         relBtn.addEventListener('click', () => {
           this.closeModal();
           this.showCosmicRelicModal();
@@ -5416,13 +5708,13 @@ export class UIManager {
         lawsBar.classList.remove('hidden');
         const relicCatalog = Cosmos.COSMIC_RELICS || {};
         const lawHtml = laws.map(lw =>
-          `<span class="cosmic-law-pill" title="${this._esc(lw.desc || '')}">${lw.icon || '🌌'} ${this._esc(lw.name || lw.id)}</span>`
+          `<span class="cosmic-law-pill" title="${this._esc(lw.desc || '')}">${this._uiIco("globe", 11)} ${this._esc(lw.name || lw.id)}</span>`
         ).join('');
         const relicHtml = relics.map(r => {
           const rId = typeof r === 'string' ? r : r?.id;
           const def = relicCatalog[rId] || (typeof r === 'object' ? r : null);
           if (!def) return '';
-          return `<span class="cosmic-relic-pill" title="${this._esc(def.desc || '')}">${def.icon || '✦'} ${this._esc(def.name || rId)}</span>`;
+          return `<span class="cosmic-relic-pill" title="${this._esc(def.desc || '')}">${this._esc(def.name || rId)}</span>`;
         }).join('');
         lawsBar.innerHTML = `
           ${laws.length ? `<span style="color:#d6c0ff;font-weight:700;">本重宇宙法则：</span>${lawHtml}` : ''}
@@ -5460,13 +5752,13 @@ export class UIManager {
       const head = document.createElement('div');
       head.className = 'v29-collapse-head';
       head.innerHTML = `
-        <span class="v29-collapse-title">${this.passEcoCollapsed ? '▶' : '▼'} 🏔️ 四关镇山河 & 流域山灵</span>
+        <span class="v29-collapse-title">${this.passEcoCollapsed ? '▶' : '▼'} 四关镇山河 & 流域山灵</span>
         <div class="v29-head-pills">
-          ${unlockedPass && passSummary ? `<span class="v29-pill jade">🏯 稳固关隘 ${this._safeInt(passSummary.securedCount, 0)}/4</span>` : ''}
-          ${unlockedPass && passSummary?.totalDailyToll > 0 ? `<span class="v29-pill gold">💰 关市税 +${this._safeInt(passSummary.totalDailyToll, 0)}/日</span>` : ''}
-          ${activeSiege ? `<span class="v29-pill danger">🔥 攻关战况：${this._esc(PassSiege.getPassDisplayName?.(g, activeSiege.passId) || activeSiege.passId)}</span>` : ''}
-          ${southSlice?.status === 'awaiting_choice' ? `<span class="v29-pill danger">🌊 《南关一夜》待掌门定夺！</span>` : ''}
-          ${awakenedBasins.length > 0 ? `<span class="v29-pill danger">🐉 山灵苏醒 ×${awakenedBasins.length}</span>` : ''}
+          ${unlockedPass && passSummary ? `<span class="v29-pill jade">稳固关隘 ${this._safeInt(passSummary.securedCount, 0)}/4</span>` : ''}
+          ${unlockedPass && passSummary?.totalDailyToll > 0 ? `<span class="v29-pill gold">关市税 +${this._safeInt(passSummary.totalDailyToll, 0)}/日</span>` : ''}
+          ${activeSiege ? `<span class="v29-pill danger">攻关战况：${this._esc(PassSiege.getPassDisplayName?.(g, activeSiege.passId) || activeSiege.passId)}</span>` : ''}
+          ${southSlice?.status === 'awaiting_choice' ? `<span class="v29-pill danger">《南关一夜》待掌门定夺！</span>` : ''}
+          ${awakenedBasins.length > 0 ? `<span class="v29-pill danger">山灵苏醒 ×${awakenedBasins.length}</span>` : ''}
         </div>
       `;
       head.addEventListener('click', () => {
@@ -5486,16 +5778,16 @@ export class UIManager {
         if (southSlice.status === 'awaiting_choice') {
           spBanner.innerHTML = `
             <div style="flex:1;min-width:220px;">
-              <div style="font-size:12.5px;font-weight:700;color:#fde68a;">🌊 紧急军情 · 《南关一夜》暴雨临关（${this._esc(southPass?.displayName || '南关·渡云关')}）</div>
+              <div style="font-size:12.5px;font-weight:700;color:#fde68a;">紧急军情 · 《南关一夜》暴雨临关（${this._esc(southPass?.displayName || '南关·渡云关')}）</div>
               <div style="font-size:11px;color:#f1dfca;margin-top:2px;">暗泉倒涌，难民涌至渡云关，太古山灵【负泉巨螈·洄岫】苏醒并伴敌军趁夜逼关——请掌门即刻定夺！</div>
             </div>
           `;
           const actWrap = document.createElement('div');
           actWrap.className = 'v29-btn-row';
           const choicesDef = [
-            ['hold_open', '🏮 死守渡口·归灯誓', 'btn-primary btn-sm'],
-            ['seal_gate', '🛡️ 急封灵门保城防', 'btn-secondary btn-sm'],
-            ['pacify_spring', '🔔 鸣钟安抚洄岫·敬山礼', 'btn-secondary btn-sm'],
+            ['hold_open', '死守渡口·归灯誓', 'btn-primary btn-sm'],
+            ['seal_gate', '急封灵门保城防', 'btn-secondary btn-sm'],
+            ['pacify_spring', '鸣钟安抚洄岫·敬山礼', 'btn-secondary btn-sm'],
           ];
           for (const [cid, lbl, cls] of choicesDef) {
             const cb = document.createElement('button');
@@ -5511,7 +5803,7 @@ export class UIManager {
           const dlgBtn = document.createElement('button');
           dlgBtn.type = 'button';
           dlgBtn.className = 'btn-secondary btn-sm';
-          dlgBtn.textContent = '🎭 沉浸剧情';
+          dlgBtn.textContent = '沉浸剧情';
           dlgBtn.addEventListener('click', () => {
             this.closeModal();
             if (typeof Portraits.openSouthPassNightDialogue === 'function') {
@@ -5530,12 +5822,12 @@ export class UIManager {
           passEcoWrap.appendChild(spBanner);
         } else if (southSlice.status === 'combat') {
           spBanner.innerHTML = `
-            <span style="font-size:11.5px;color:#fca5a5;">⚔️ <b>《南关一夜》渡口守卫战激战中</b> · 请率军击退来犯敌军以守住【${this._esc(southPass?.displayName || '南关·渡云关')}】！</span>
+            <span style="font-size:11.5px;color:#fca5a5;"><b>《南关一夜》渡口守卫战激战中</b> · 请率军击退来犯敌军以守住【${this._esc(southPass?.displayName || '南关·渡云关')}】！</span>
           `;
           passEcoWrap.appendChild(spBanner);
         } else if (southSlice.status === 'resolved') {
           spBanner.innerHTML = `
-            <span style="font-size:11.5px;color:#fde68a;">✦ <b>《南关一夜》已载入宗史</b> · 南关永铭【${this._esc(southPass?.displayName || '南关·渡云关')}】</span>
+            <span style="font-size:11.5px;color:#fde68a;"><b>《南关一夜》已载入宗史</b> · 南关永铭【${this._esc(southPass?.displayName || '南关·渡云关')}】</span>
           `;
           passEcoWrap.appendChild(spBanner);
         } else if (g._devGodMode || g.isUnlocked('guardian_encounter')) {
@@ -5543,26 +5835,26 @@ export class UIManager {
             ? (PassSiege.getPassDisplayName?.(g, activeSiege.passId) || activeSiege.passId || '关隘')
             : null;
           spBanner.innerHTML = busySiegePass
-            ? `<span style="font-size:11.5px;color:#fca5a5;">⚔️ 当前【${this._esc(busySiegePass)}】正值常规攻关激战，请先击退来犯敌军后再探查《南关一夜》变局。</span>`
-            : `<span style="font-size:11.5px;color:#e2d5be;">🌊 南山暗泉隐现异动，可亲往【${this._esc(southPass?.displayName || '南关·渡云关')}】探查《南关一夜》变局。</span>`;
+            ? `<span style="font-size:11.5px;color:#fca5a5;">当前【${this._esc(busySiegePass)}】正值常规攻关激战，请先击退来犯敌军后再探查《南关一夜》变局。</span>`
+            : `<span style="font-size:11.5px;color:#e2d5be;">南山暗泉隐现异动，可亲往【${this._esc(southPass?.displayName || '南关·渡云关')}】探查《南关一夜》变局。</span>`;
           const trigBtn = document.createElement('button');
           trigBtn.type = 'button';
           trigBtn.className = busySiegePass ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
-          trigBtn.textContent = busySiegePass ? '⚔️ 攻关激战中 · 暂不可探查' : '🌊 探查《南关一夜》';
+          trigBtn.textContent = busySiegePass ? '攻关激战中 · 暂不可探查' : '探查《南关一夜》';
           if (busySiegePass) {
             trigBtn.disabled = true;
             trigBtn.title = '常规攻关进行期间不可同时强插《南关一夜》，请先击退当前攻关敌军';
           }
           trigBtn.addEventListener('click', () => {
             if (g.passSiege?.activeSiege) {
-              g.toast('⚔️ 当前关隘常规攻防战尚未结束，请先击退敌军后再探查《南关一夜》！', 'warn');
+              g.toast('当前关隘常规攻防战尚未结束，请先击退敌军后再探查《南关一夜》！', 'warn');
               renderPassEcologyPanel();
               return;
             }
             this.closeModal();
             const res = PassSiege.triggerNightOfSouthPass?.(g);
             if (res && res.ok === false && res.reason === 'active_siege_in_progress') {
-              g.toast('⚔️ 当前关隘常规攻防战尚未结束，请先击退敌军后再探查《南关一夜》！', 'warn');
+              g.toast('当前关隘常规攻防战尚未结束，请先击退敌军后再探查《南关一夜》！', 'warn');
             }
           });
           spBanner.appendChild(trigBtn);
@@ -5574,7 +5866,7 @@ export class UIManager {
       if (unlockedPass && passSummary?.list?.length) {
         const subHead = document.createElement('div');
         subHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#86efac;';
-        subHead.textContent = '🏯 四大战略关隘防线（建【镇山关楼 / 警世灵钟】提升城防与护盾，任命常驻守将稳固关市商税）';
+        subHead.textContent = '四大战略关隘防线（建【镇山关楼 / 警世灵钟】提升城防与护盾，任命常驻守将稳固关市商税）';
         passEcoWrap.appendChild(subHead);
 
         const aliveDisciples = (g.disciples || []).filter(d => d && d.hp > 0 && !d._isAllyReinforcement);
@@ -5588,17 +5880,17 @@ export class UIManager {
           card.className = `v29-card ${isUnderSiege ? 'alert' : p.secured ? 'active' : ''}`;
           const gh = p.gatehouseDefense;
           const shieldTxt = gh?.active
-            ? `🛡️ 关盾 ${this._safeInt(Math.round(gh.shield || 0), 0)}/${this._safeInt(Math.round(gh.maxShield || 0), 0)}${gh.linkedToFormation ? '·⚡联防' : ''}`
-            : `🏯 关楼×${this._safeInt(p.gatehouseCount, 0)}`;
+            ? `关盾 ${this._safeInt(Math.round(gh.shield || 0), 0)}/${this._safeInt(Math.round(gh.maxShield || 0), 0)}${gh.linkedToFormation ? '·联防' : ''}`
+            : `关楼×${this._safeInt(p.gatehouseCount, 0)}`;
           card.innerHTML = `
             <div class="v29-card-top">
-              <span class="v29-card-name">${this._esc(p.icon || '🏔️')} ${this._esc(p.displayName)}</span>
+              <span class="v29-card-name">${this._esc(p.displayName)}</span>
               <span class="v29-pill" style="border-color:${this._esc(p.gradeColor || '#e6bc66')};color:${this._esc(p.gradeColor || '#e6bc66')};">${this._esc(p.grade)} · ${this._safeInt(p.score, 0)}分</span>
             </div>
             <div class="v29-btn-row" style="font-size:11px;color:#d6cab5;">
               <span>${shieldTxt}</span>
-              <span>🔔 灵钟×${this._safeInt(p.bellCount, 0)}</span>
-              <span>🔥 士气 ${this._safeInt(p.morale, 80)}</span>
+              <span>灵钟×${this._safeInt(p.bellCount, 0)}</span>
+              <span>士气 ${this._safeInt(p.morale, 80)}</span>
               ${p.tollBonusCredits > 0 ? `<span style="color:var(--gold)">+${this._safeInt(p.tollBonusCredits, 0)}币/日</span>` : ''}
             </div>
           `;
@@ -5610,7 +5902,7 @@ export class UIManager {
             sel.title = '任命常驻门人镇守此关隘';
             const opt0 = document.createElement('option');
             opt0.value = '';
-            opt0.textContent = p.commanderName ? '—— 卸任关将 ——' : '🎖️ 任命驻关守将...';
+            opt0.textContent = p.commanderName ? '—— 卸任关将 ——' : '任命驻关守将...';
             sel.appendChild(opt0);
             for (const d of aliveDisciples) {
               const opt = document.createElement('option');
@@ -5628,7 +5920,7 @@ export class UIManager {
           const jumpBtn = document.createElement('button');
           jumpBtn.type = 'button';
           jumpBtn.className = 'btn-secondary btn-sm';
-          jumpBtn.textContent = '🎯 跳转关口';
+          jumpBtn.textContent = '跳转关口';
           jumpBtn.addEventListener('click', () => {
             const wp = World.getPass?.(g.worlds?.surface, p.id);
             const anchor = wp?.innerAnchor || wp?.outerAnchor || wp?.centerline?.[0];
@@ -5648,12 +5940,12 @@ export class UIManager {
       if (unlockedEco && ecoSummary?.basins?.length) {
         const ecoHead = document.createElement('div');
         ecoHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#7dd3fc;margin-top:2px;';
-        ecoHead.textContent = '🌿 四大流域生态仪表 & 太古守护山灵（挖山与共鸣超频将牵动流域扰动，山灵苏醒时可择四道决议）';
+        ecoHead.textContent = '四大流域生态仪表 & 太古守护山灵（挖山与共鸣超频将牵动流域扰动，山灵苏醒时可择四道决议）';
         passEcoWrap.appendChild(ecoHead);
 
         const bGrid = document.createElement('div');
         bGrid.className = 'v29-subgrid';
-        const stateLabels = { dormant: '蛰伏', stirring: '躁动', awakened: '🔥 已苏醒', resolved: '✦ 已化解' };
+        const stateLabels = { dormant: '蛰伏', stirring: '躁动', awakened: '已苏醒', resolved: '已化解' };
         const canEncounter = g._devGodMode || g.isUnlocked('guardian_encounter');
 
         for (const b of ecoSummary.basins) {
@@ -5662,11 +5954,11 @@ export class UIManager {
           const card = document.createElement('div');
           card.className = `v29-card ${isAwakened ? 'alert' : isResolved ? 'active' : ''}`;
           const stTxt = isResolved && b.resolutionDef
-            ? `✦ ${b.resolutionDef.label || '已化解'}`
+            ? `${b.resolutionDef.label || '已化解'}`
             : (stateLabels[b.guardianState] || '蛰伏');
           card.innerHTML = `
             <div class="v29-card-top">
-              <span class="v29-card-name">${this._esc(b.icon || '🌿')} ${this._esc(b.name)} · ${this._esc(b.guardian?.name || '山灵')}</span>
+              <span class="v29-card-name">${this._esc(b.name)} · ${this._esc(b.guardian?.name || '山灵')}</span>
               <span class="v29-pill ${isAwakened ? 'danger' : isResolved ? 'jade' : ''}">${this._esc(stTxt)}</span>
             </div>
             <div class="v29-meter-row">
@@ -5680,10 +5972,10 @@ export class UIManager {
             const actRow = document.createElement('div');
             actRow.className = 'v29-btn-row';
             const resBtns = [
-              ['slay', '⚔️ 镇杀', 'btn-danger btn-sm'],
-              ['pact', '🤝 缔约', 'btn-primary btn-sm'],
-              ['appease', '🔔 安抚', 'btn-secondary btn-sm'],
-              ['guide', '🌿 迁引', 'btn-secondary btn-sm'],
+              ['slay', '镇杀', 'btn-danger btn-sm'],
+              ['pact', '缔约', 'btn-primary btn-sm'],
+              ['appease', '安抚', 'btn-secondary btn-sm'],
+              ['guide', '迁引', 'btn-secondary btn-sm'],
             ];
             const focusGuardianBoss = (res) => {
               const boss = res?.entity || (g.enemies?.surface || []).find(
@@ -5718,7 +6010,7 @@ export class UIManager {
               talkBtn.type = 'button';
               talkBtn.className = 'btn-secondary btn-sm';
               talkBtn.style.cssText = 'font-size:10.5px;padding:2px 7px;';
-              talkBtn.textContent = '💬 灵使面谈';
+              talkBtn.textContent = '灵使面谈';
               talkBtn.addEventListener('click', () => {
                 this.closeModal();
                 Portraits.openGuardianEncounterDialogue(g, {
@@ -5740,7 +6032,7 @@ export class UIManager {
           } else if (isResolved && b.resolutionDef?.summary) {
             const note = document.createElement('div');
             note.style.cssText = 'font-size:10.5px;color:#a7f3d0;';
-            note.textContent = `✦ ${b.resolutionDef.summary}`;
+            note.textContent = `${b.resolutionDef.summary}`;
             card.appendChild(note);
           }
           bGrid.appendChild(card);
@@ -5770,21 +6062,21 @@ export class UIManager {
       badges.className = 'diplomacy-badges';
       const title = document.createElement('span');
       title.style.cssText = 'font-size:11.5px;font-weight:700;color:var(--gold);align-self:center;';
-      title.textContent = '🌐 九州风云：';
+      title.textContent = '九州风云：';
       badges.appendChild(title);
 
       for (const w of wars.slice(0, 4)) {
         const sp = document.createElement('span');
         sp.className = 'war-pill';
         sp.title = `开战于第 ${w.sinceDay || 1} 日 · 每日真实消耗双方城防驻军并推高特产物价`;
-        sp.textContent = `⚔️ ${w.nameA} × ${w.nameB} (交战中)`;
+        sp.textContent = `${w.nameA} × ${w.nameB} (交战中)`;
         badges.appendChild(sp);
       }
       for (const al of allies.slice(0, 4)) {
         const sp = document.createElement('span');
         sp.className = 'ally-pill';
         sp.title = al.status === 'allied' ? '攻守同盟' : '通商协定';
-        sp.textContent = `${al.status === 'allied' ? '🛡️' : '🤝'} ${al.nameA}·${al.nameB}`;
+        sp.textContent = `${al.status === 'allied' ? '' : ''} ${al.nameA}·${al.nameB}`;
         badges.appendChild(sp);
       }
       for (const [fid, cnt] of debts.slice(0, 4)) {
@@ -5793,7 +6085,7 @@ export class UIManager {
         sp.className = 'ally-pill';
         sp.style.cssText = 'border-color:var(--gold);color:#fde68a;background:rgba(245,158,11,0.16);';
         sp.title = `血月攻城时【${prof?.name || fid}】将真派援军兵团进场帮掌门打怪守家！`;
-        sp.textContent = `🛡️ 驰援恩情·${prof?.name || fid}×${cnt}`;
+        sp.textContent = `驰援恩情·${prof?.name || fid}×${cnt}`;
         badges.appendChild(sp);
       }
       diploStrip.appendChild(badges);
@@ -5880,7 +6172,7 @@ export class UIManager {
         ctx.font = 'bold 10px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('⚔', mx, my + 0.5);
+        ctx.fillText('', mx, my + 0.5);
       }
 
       // 盟友驰援恩情城池角标
@@ -5929,7 +6221,7 @@ export class UIManager {
           <div class="faction-leader-card">
             <img class="portrait-faction" src="${pUrl}" alt="" draggable="false" />
             <div class="faction-leader-info">
-              <div class="faction-leader-name">${prof.icon} ${this._esc(prof.leaderName)}</div>
+              <div class="faction-leader-name">${this._esc(prof.leaderName)}</div>
               <div class="faction-leader-title">${this._esc(prof.leaderTitle)}</div>
               <div class="faction-motto">${this._esc(prof.motto)}</div>
             </div>
@@ -5937,9 +6229,9 @@ export class UIManager {
         `;
         bonusBoxHtml = `
           <div class="faction-bonus-box ${isOwned ? 'active' : ''}">
-            <div>👑 ${isOwned ? '已激活永久征服红利' : '征服永久红利'}：<b>${this._esc(prof.conquest?.name || '')}</b></div>
+            <div>${isOwned ? '已激活永久征服红利' : '征服永久红利'}：<b>${this._esc(prof.conquest?.name || '')}</b></div>
             <div style="margin-top:2px;">${this._esc(prof.conquest?.desc || '')}</div>
-            ${!isOwned && prof.siegeTheme ? `<div style="margin-top:3px;font-size:10px;color:#cbb896;">🏰 城防特色：<b>${this._esc(prof.siegeTheme.name)}</b> · ${this._esc(prof.fightStyle || '')}</div>` : ''}
+            ${!isOwned && prof.siegeTheme ? `<div style="margin-top:3px;font-size:10px;color:#cbb896;">城防特色：<b>${this._esc(prof.siegeTheme.name)}</b> · ${this._esc(prof.fightStyle || '')}</div>` : ''}
           </div>
         `;
       } else if (scaleIdx === 0 && st.id === 'capital') {
@@ -5949,7 +6241,7 @@ export class UIManager {
           <div class="faction-leader-card">
             <img class="portrait-faction" src="${masterUrl}" alt="" draggable="false" />
             <div class="faction-leader-info">
-              <div class="faction-leader-name">🏛️ ${this._esc(g.player.name)}</div>
+              <div class="faction-leader-name">${this._esc(g.player.name)}</div>
               <div class="faction-leader-title">${this._esc(g.sectName)} · 宗主</div>
               <div class="faction-motto">「承旧世天工，立太初道统。」</div>
             </div>
@@ -5958,7 +6250,7 @@ export class UIManager {
         if (bonuses?.names?.length) {
           bonusBoxHtml = `
             <div class="faction-bonus-box active">
-              <div>👑 已统御九州势力红利 (${bonuses.names.length}/6)：</div>
+              <div>已统御九州势力红利 (${bonuses.names.length}/6)：</div>
               <div style="margin-top:2px;">${bonuses.names.map(n => this._esc(n)).join(' · ')}</div>
             </div>
           `;
@@ -5967,7 +6259,7 @@ export class UIManager {
 
       side.innerHTML = `
         <div class="panel-box">
-          <h3>${meta.icon} ${meta.name} · 宗门综合战力</h3>
+          <h3>${meta.name} · 宗门综合战力</h3>
           <div style="font-size:12px;color:var(--text-muted);line-height:1.55;margin-bottom:6px;">
             本层统御：<b style="color:var(--neon-cyan)">${ownedCount}/${nodes.length}</b> ${meta.unitLabel} ·
             综合战力：<b style="color:var(--gold)">${power.total}</b>
@@ -5975,12 +6267,12 @@ export class UIManager {
           <div class="cost-row">${pillarChips}</div>
         </div>
         <div class="panel-box" id="cityDetailBox">
-          <h3>🏰 ${this._esc(st.name)}</h3>
+          <h3>${this._esc(st.name)}</h3>
           ${leaderCardHtml}
           <p style="font-size:11.5px;line-height:1.6;color:#e6dac4;">
             归属势力：<b style="color:${st.color}">${this._esc(getCosmicFactionLabel(st))}</b> · 守备：<b>${st.garrison}</b><br/>
             特产：${this._esc(st.specialty || '灵脉资源')} · 关系：<b>${st.relation}</b>/100<br/>
-            每日贡税：🪙 ${st.tax}${st.sciTax ? ` · 📘 ${st.sciTax}` : ''}${st.spiritTax ? ` · 💎 ${st.spiritTax}` : ''}
+            每日贡税：${st.tax}${st.sciTax ? ` · ${st.sciTax}` : ''}${st.spiritTax ? ` · ${st.spiritTax}` : ''}
           </p>
           ${bonusBoxHtml}
           <div id="cityActions" style="display:flex;flex-direction:column;gap:6px;margin-top:8px;"></div>
@@ -5996,7 +6288,7 @@ export class UIManager {
 
         const talkBtn = document.createElement('button');
         talkBtn.className = 'btn-secondary btn-sm';
-        talkBtn.textContent = `💬 晋见${prof.leaderName}`;
+        talkBtn.textContent = `晋见${prof.leaderName}`;
         talkBtn.title = `开启与【${prof.leaderTitle} · ${prof.leaderName}】的 64×64 高清立绘外交觐见`;
         talkBtn.addEventListener('click', () => {
           this.closeModal();
@@ -6008,7 +6300,7 @@ export class UIManager {
         const spBtn = document.createElement('button');
         spBtn.className = chk.ok ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
         spBtn.disabled = !chk.ok;
-        spBtn.textContent = `${sp.icon} ${sp.label}`;
+        spBtn.textContent = `${sp.label}`;
         spBtn.title = chk.ok ? sp.desc : `${sp.desc}（${chk.reason || '暂不可用'}）`;
         spBtn.addEventListener('click', () => {
           executeFactionSpecialAction(g, st);
@@ -6027,8 +6319,8 @@ export class UIManager {
             fcBtn.className = fc.canComplete ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
             fcBtn.disabled = !fc.canComplete;
             fcBtn.textContent = fc.completedToday
-              ? `✓ 今日委托已交付 · ${fc.title}`
-              : `📋 势力委托：${fc.title}（${fc.costText}）`;
+              ? `[已成] 今日委托已交付 · ${fc.title}`
+              : `势力委托：${fc.title}（${fc.costText}）`;
             fcBtn.title = fc.completedToday ? '明日刷新' : (fc.canComplete ? (fc.desc || '点击交付领取奖励与关系') : `缺少：${fc.missingText}`);
             fcBtn.addEventListener('click', () => {
               Factions.completeFactionContract?.(g, st);
@@ -6050,13 +6342,13 @@ export class UIManager {
             const levelsList = Array.isArray(upInfo.levels) ? upInfo.levels : (upInfo.tree?.levels || []);
             upBox.innerHTML = `
               <div class="faction-upgrade-head">
-                <span>${upInfo.icon || '🔧'} ${this._esc(branchTitle)}</span>
+                <span>${this._uiIco("build", 11)} ${this._esc(branchTitle)}</span>
                 <span class="badge-tag">${this._esc(curName)} (${upInfo.currentTier}/${upInfo.maxTier || 3})</span>
               </div>
               <div class="faction-upgrade-tiers">
                 ${levelsList.map((lv, idx) => `
                   <div class="faction-tier-row ${(lv.unlocked || idx < upInfo.currentTier) ? 'owned' : ''}">
-                    <span>${(lv.unlocked || idx < upInfo.currentTier) ? '✓' : '○'} <b>${this._esc(lv.grade || tierNames[idx + 1] || '')}·${this._esc(lv.name)}</b></span>
+                    <span>${(lv.unlocked || idx < upInfo.currentTier) ? '√' : '○'} <b>${this._esc(lv.grade || tierNames[idx + 1] || '')}·${this._esc(lv.name)}</b></span>
                     <span style="color:var(--text-muted);font-size:10px;">${this._esc(lv.desc || lv.short || '')}</span>
                   </div>
                 `).join('')}
@@ -6067,8 +6359,8 @@ export class UIManager {
               upBtn.className = upInfo.canUpgrade ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
               upBtn.disabled = !upInfo.canUpgrade;
               upBtn.textContent = upInfo.canUpgrade
-                ? `⚒️ 改造至【${tierNames[upInfo.currentTier + 1]}】(${upInfo.costText})`
-                : `🔒 ${upInfo.reason || '条件不足'}`;
+                ? `改造至【${tierNames[upInfo.currentTier + 1]}】(${upInfo.costText})`
+                : `${upInfo.reason || '条件不足'}`;
               upBtn.title = upInfo.costText ? `消耗：${upInfo.costText}` : '';
               upBtn.addEventListener('click', () => {
                 Factions.upgradeFactionOrdnance?.(g, st);
@@ -6088,7 +6380,7 @@ export class UIManager {
         docBox.className = 'faction-upgrade-box';
         docBox.innerHTML = `
           <div class="faction-upgrade-head">
-            <span>⚔️ 宗门军团专属流派（四选一 · 可切换）</span>
+            <span>宗门军团专属流派（四选一 · 可切换）</span>
             <span class="badge-tag">${curDoc ? this._esc(Factions.ARMY_DOCTRINES[curDoc]?.name || curDoc) : '未选定'}</span>
           </div>
         `;
@@ -6098,12 +6390,12 @@ export class UIManager {
           const isSel = curDoc === doc.id;
           const row = document.createElement('div');
           row.className = `faction-tier-row ${isSel ? 'owned' : ''}`;
-          row.innerHTML = `<span title="${this._esc(doc.desc)}">${doc.icon} <b>${this._esc(doc.name)}</b> · <small style="color:var(--text-muted)">${this._esc(doc.short)}</small></span>`;
+          row.innerHTML = `<span title="${this._esc(doc.desc)}"><b>${this._esc(doc.name)}</b> · <small style="color:var(--text-muted)">${this._esc(doc.short)}</small></span>`;
           const sb = document.createElement('button');
           sb.className = isSel ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
           sb.disabled = isSel;
           sb.style.cssText = 'padding:2px 7px;font-size:10px;';
-          sb.textContent = isSel ? '✓ 当前' : '启用';
+          sb.textContent = isSel ? '[已成] 当前' : '启用';
           sb.addEventListener('click', () => {
             Factions.selectArmyDoctrine?.(g, doc.id);
             renderScaleBar();
@@ -6119,7 +6411,7 @@ export class UIManager {
       if (st.faction === 'player') {
         const ownedMsg = document.createElement('div');
         ownedMsg.style.cssText = 'color:var(--neon-cyan);font-weight:700;font-size:12px;';
-        ownedMsg.textContent = `✅ 此${meta.unitLabel}已归附我宗，每日自动上缴贡税与专属特产！`;
+        ownedMsg.textContent = `此${meta.unitLabel}已归附我宗，每日自动上缴贡税与专属特产！`;
         actBox.appendChild(ownedMsg);
         if (scaleIdx >= 1 && COSMIC_MEGASTRUCTURES) {
           const megaWrap = document.createElement('div');
@@ -6131,8 +6423,8 @@ export class UIManager {
             mc.className = `mega-card ${isBuilt ? 'built' : ''}`;
             mc.innerHTML = `
               <div class="mega-head">
-                <span style="color:${mega.color || 'var(--gold)'}">${mega.icon} ${this._esc(mega.name)}</span>
-                <span class="badge-tag">${isBuilt ? '✓ 已竣工运行' : '宇宙巨构'}</span>
+                <span style="color:${mega.color || 'var(--gold)'}">${this._uiIco("factory", 12)} ${this._esc(mega.name)}</span>
+                <span class="badge-tag">${isBuilt ? '[已成] 已竣工运行' : '宇宙巨构'}</span>
               </div>
               <div class="mega-desc">${this._esc(mega.desc)}</div>
               ${!isBuilt ? `<div class="cost-row">${this._costHtml(mega.cost)}</div>` : ''}
@@ -6140,7 +6432,7 @@ export class UIManager {
             if (!isBuilt) {
               const bBtn = document.createElement('button');
               bBtn.className = 'btn-primary btn-sm';
-              bBtn.textContent = `🏗️ 建造【${mega.name}】`;
+              bBtn.textContent = `建造【${mega.name}】`;
               bBtn.addEventListener('click', () => {
                 if (buildCosmicMegastructure(g, scaleIdx, st, mega.id)) {
                   renderScaleBar();
@@ -6157,10 +6449,10 @@ export class UIManager {
         const btnSiege = document.createElement('button');
         btnSiege.className = 'btn-danger btn-sm';
         btnSiege.textContent = scaleIdx === 0
-          ? `⚔️ 亲征攻打【${prof?.siegeTheme?.name || st.name}】`
+          ? `亲征攻打【${prof?.siegeTheme?.name || st.name}】`
           : scaleIdx >= 2
-            ? '🚀 亲率仙舟舰队深空决战'
-            : '⚔️ 亲率战团突袭星域要塞守将';
+            ? '亲率仙舟舰队深空决战'
+            : '亲率战团突袭星域要塞守将';
         btnSiege.addEventListener('click', () => {
           this.closeModal();
           g.startSiege(st, scaleIdx);
@@ -6174,7 +6466,7 @@ export class UIManager {
         const supTxt = supCost
           ? Object.entries(supCost).map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`).join('+')
           : '';
-        btnAuto.textContent = '📋 派遣军团自动推演征伐';
+        btnAuto.textContent = '派遣军团自动推演征伐';
         btnAuto.title = supTxt ? `需消耗真实远征军需：${supTxt}（战力优势不足 1.45× 将产生战损）` : '自动推演征伐';
         btnAuto.addEventListener('click', () => {
           autoConquerCosmicNode(g, scaleIdx, st);
@@ -6184,7 +6476,7 @@ export class UIManager {
 
         const btnGift = document.createElement('button');
         btnGift.className = 'btn-primary btn-sm';
-        btnGift.textContent = `🎁 派遣使节赠礼 (${giftCost} 币，关系 +25)`;
+        btnGift.textContent = `派遣使节赠礼 (${giftCost} 币，关系 +25)`;
         btnGift.addEventListener('click', () => {
           diplomacyGiftCosmic(g, st, scaleIdx);
           renderSidebar();
@@ -6195,7 +6487,7 @@ export class UIManager {
         if (st.relation >= 85) {
           const btnAnnex = document.createElement('button');
           btnAnnex.className = 'btn-gold btn-sm';
-          btnAnnex.textContent = '🕊️ 和平招降纳叛（兵不血刃归附！）';
+          btnAnnex.textContent = '和平招降纳叛（兵不血刃归附！）';
           btnAnnex.addEventListener('click', () => {
             peacefulAnnexCosmic(g, st, scaleIdx);
             renderScaleBar();
@@ -6277,7 +6569,7 @@ export class UIManager {
 
     topPanel.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-        <span style="font-size:13px;font-weight:700;color:#fde047;">📦 宗门出货箱 · 今日待结算队列（${bin.length} 批）</span>
+        <span style="font-size:13px;font-weight:700;color:#fde047;">宗门出货箱 · 今日待结算队列（${bin.length} 批）</span>
         <span style="font-size:12px;color:#86efac;">预计午夜结算：<b>${estBase + estBonus} 灵币</b>${estBonus > 0 ? `（含品质溢价 +${estBonus}）` : ''}</span>
       </div>
       <div style="font-size:11.5px;color:#94a3b8;margin-bottom:8px;">投入本宗自产灵稻/灵芝或仙酿/干芝，午夜自动结算灵币并享 <span class="quality-star silver">银星 1.35×</span> / <span class="quality-star gold">金星 1.75×</span> 品质溢价（灵市购入货物不可投箱套利）。</div>
@@ -6298,7 +6590,7 @@ export class UIManager {
           : (line.quality === 'silver' ? '<span class="quality-star silver">银星</span>' : '');
         const chip = document.createElement('div');
         chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:5px;background:rgba(12,17,24,0.88);border:1px solid rgba(216,174,94,0.34);font-size:12px;';
-        chip.innerHTML = `${this._pxIconHtml(line.itemId, def.icon || '📦', 'px-icon-sm')} ${qBadge} <b>${this._esc(def.name || line.itemId)}</b> ×${line.quantity}`;
+        chip.innerHTML = `${this._pxIconHtml(line.itemId, def.icon || '', 'px-icon-sm')} ${qBadge} <b>${this._esc(def.name || line.itemId)}</b> ×${line.quantity}`;
         const rmBtn = document.createElement('button');
         rmBtn.type = 'button';
         rmBtn.className = 'btn-secondary btn-sm';
@@ -6337,8 +6629,8 @@ export class UIManager {
       const avail = Math.max(0, entry.total - queued);
       const def = ITEMS[entry.itemId];
       const qBadge = entry.quality === 'gold'
-        ? '<span class="quality-star gold">★ 金星 (1.75×)</span>'
-        : (entry.quality === 'silver' ? '<span class="quality-star silver">★ 银星 (1.35×)</span>' : '<span class="badge-tag">普通品级</span>');
+        ? '<span class="quality-star gold">金星 (1.75×)</span>'
+        : (entry.quality === 'silver' ? '<span class="quality-star silver">银星 (1.35×)</span>' : '<span class="badge-tag">普通品级</span>');
       const card = document.createElement('div');
       card.className = 'item-card item-card-compact';
       card.innerHTML = `
@@ -6387,7 +6679,7 @@ export class UIManager {
       rep.className = 'shipping-panel';
       rep.style.marginTop = '12px';
       rep.innerHTML = `
-        <div style="font-size:12px;font-weight:700;color:#e9c46a;margin-bottom:4px;">📜 上日出货箱结算清单（第 ${state.lastShipment.day} 日）</div>
+        <div style="font-size:12px;font-weight:700;color:#e9c46a;margin-bottom:4px;">上日出货箱结算清单（第 ${state.lastShipment.day} 日）</div>
         <div style="font-size:12px;color:#cbd5e1;">基础货款 ${state.lastShipment.baseCredits} 灵币 + 品质溢价 <b style="color:#fde047;">+${state.lastShipment.qualityBonus}</b> = 实收 <b style="color:#4ade80;">${state.lastShipment.total} 灵币</b></div>
       `;
       bodyEl.appendChild(rep);
@@ -6415,12 +6707,12 @@ export class UIManager {
       headRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;';
       const binLen = Array.isArray(econState?.shippingBin) ? econState.shippingBin.length : 0;
       headRow.innerHTML = `
-        <span style="font-size:12.5px;font-weight:700;color:#fde047;">🌾 今日青云农产合约（二选一签约 · 仅认本宗自产/工坊加工，严禁灵市倒卖）</span>
+        <span style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:700;color:#d4a652;">${this._uiIco('contract', 13)} 今日青云农产合约（二选一签约 · 仅认本宗自产/工坊加工，严禁灵市倒卖）</span>
       `;
       const binBtn = document.createElement('button');
       binBtn.type = 'button';
       binBtn.className = 'btn-secondary btn-sm';
-      binBtn.textContent = `📦 宗门出货箱 (${binLen})`;
+      binBtn.innerHTML = `${this._uiIco('shipping', 12)} 宗门出货箱 (${binLen})`;
       binBtn.addEventListener('click', () => g.openShippingBinModal());
       headRow.appendChild(binBtn);
       cWrap.appendChild(headRow);
@@ -6467,12 +6759,12 @@ export class UIManager {
         actBtn.type = 'button';
         if (offer.status === 'open' && !econState.acceptedId) {
           actBtn.className = 'btn-primary btn-sm';
-          actBtn.textContent = `📜 承接【${offer.title}】`;
+          actBtn.innerHTML = `${this._uiIco('contract', 12)} 承接【${this._esc(offer.title)}】`;
           actBtn.addEventListener('click', () => {
             const res = FarmEconomy.acceptContract(g, offer.id);
             if (res?.ok) {
               g.audio.play('coin');
-              g.toast(`📜 已承接农产合约【${offer.title}】，请按期交付本宗自产货品！`, 'good');
+              g.toast(`已承接农产合约【${offer.title}】，请按期交付本宗自产货品！`, 'good');
             } else {
               g.toast('当前无法承接该合约', 'warn');
             }
@@ -6482,14 +6774,14 @@ export class UIManager {
           const canDeliver = quote.eligibleStock >= offer.quantity;
           actBtn.className = canDeliver ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
           actBtn.disabled = !canDeliver;
-          actBtn.textContent = canDeliver
-            ? `📦 立即交付结清 (+${offer.payout}灵币)`
+          actBtn.innerHTML = canDeliver
+            ? `${this._uiIco('shipping', 12)} 立即交付结清 (+${offer.payout}灵币)`
             : `自产库存不足 (${quote.eligibleStock}/${offer.quantity})`;
           actBtn.addEventListener('click', () => {
             const res = FarmEconomy.settleContract(g, offer.id);
             if (res?.ok) {
               g.audio.play('gong');
-              g.toast(`🎉 农产合约【${offer.title}】交付完成，实收 +${res.credits} 灵币！`, 'good');
+              g.toast(`农产合约【${offer.title}】交付完成，实收 +${res.credits} 灵币！`, 'good');
             } else {
               g.toast('合规自产库存不足，无法交付（灵市买货不计入自产批次）', 'warn');
             }
@@ -6559,8 +6851,126 @@ export class UIManager {
       bodyEl.appendChild(strip);
     }
 
-    const grid = document.createElement('div');
-    grid.className = 'card-grid';
+    const buildMarketTable = (mode, entries) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'work-prio-wrap';
+      wrap.style.marginBottom = '10px';
+      const tbl = document.createElement('table');
+      tbl.className = 'work-prio-table';
+      tbl.dataset.marketTable = mode;
+      tbl.innerHTML = `
+        <thead>
+          <tr>
+            <th style="text-align:left;width:180px;">物品名称</th>
+            <th style="text-align:left;">实用说明</th>
+            <th style="text-align:right;width:64px;">持有</th>
+            <th style="text-align:right;width:96px;">${mode === 'sell' ? '收购行情' : '单价'}</th>
+            <th style="text-align:right;width:${mode === 'sell' ? '190px' : '168px'};">交易操作</th>
+          </tr>
+        </thead>
+      `;
+      const tbody = document.createElement('tbody');
+      for (const item of entries) {
+        const id = Array.isArray(item) ? item[0] : item;
+        const def = Array.isArray(item) ? item[1] : ITEMS[id];
+        if (!def) continue;
+        const qty = Math.floor(g.inv[id] || 0);
+        const price = mode === 'sell' ? getSellPrice(g, id) : getBuyPrice(g, id);
+        const mult = g.marketMults[id] || 1;
+        const trend = mult >= 1.12 ? '高' : (mult <= 0.88 ? '低' : '平');
+        const trendCol = mult >= 1.12 ? '#3eb89a' : (mult <= 0.88 ? '#d9534f' : '#98a4b7');
+        const fullDesc = this._cleanUiText(this._itemDescWithCropMeta(id, def));
+        const tr = document.createElement('tr');
+        tr.title = `${def.name}：${fullDesc}`;
+
+        const tdName = document.createElement('td');
+        tdName.style.cssText = 'text-align:left;padding:3px 7px;white-space:normal;word-break:break-word;';
+        tdName.innerHTML = `
+          <div style="display:flex;align-items:center;gap:5px;font-weight:700;color:#e6ebf2;">
+            ${this._pxIconHtml(id, '', 'px-icon-sm')}
+            <span>${this._esc(def.name)}</span>
+          </div>
+        `;
+
+        const tdDesc = document.createElement('td');
+        tdDesc.style.cssText = 'text-align:left;padding:3px 7px;font-size:11px;color:#98a4b7;line-height:1.35;white-space:normal;word-break:break-word;';
+        tdDesc.textContent = fullDesc;
+
+        const tdQty = document.createElement('td');
+        tdQty.className = 'mono';
+        tdQty.style.cssText = `text-align:right;padding:3px 7px;font-variant-numeric:tabular-nums;font-weight:700;color:${qty > 0 ? '#e6ebf2' : '#6e7a8d'};`;
+        tdQty.textContent = String(qty);
+
+        const tdPrice = document.createElement('td');
+        tdPrice.className = 'mono';
+        tdPrice.style.cssText = 'text-align:right;padding:3px 7px;font-variant-numeric:tabular-nums;white-space:nowrap;';
+        tdPrice.innerHTML = mode === 'sell'
+          ? `<span style="color:${trendCol};font-size:10px;margin-right:4px;">[${trend}]</span><b style="color:#d4a652;">${price}币</b>`
+          : `<b style="color:#d4a652;">${price}币</b>`;
+
+        const tdAct = document.createElement('td');
+        tdAct.style.cssText = 'text-align:right;padding:3px 6px;white-space:nowrap;';
+        const btnWrap = document.createElement('div');
+        btnWrap.style.cssText = 'display:inline-flex;gap:4px;justify-content:flex-end;';
+
+        if (mode === 'sell') {
+          for (const [amt, txt] of [[1, '卖1'], [5, '卖5'], [qty, '全卖']]) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = amt === 1 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+            b.style.cssText = 'height:24px;padding:0 7px;font-size:11px;font-variant-numeric:tabular-nums;';
+            b.textContent = txt;
+            b.addEventListener('click', () => {
+              const real = Math.min(Math.floor(g.inv[id] || 0), amt);
+              if (real <= 0) return;
+              if (typeof Strategy.sellMarketItem === 'function') {
+                const res = Strategy.sellMarketItem(g, id, real);
+                if (!res?.ok) return;
+                g.syncInventorySlots?.();
+              } else {
+                g.inv[id] -= real;
+                g.addItem('credits', real * price);
+                g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
+                g.audio.play('coin');
+              }
+              evaluateTutorial(g);
+              this.renderModal();
+            });
+            btnWrap.appendChild(b);
+          }
+        } else {
+          for (const amt of [1, 5]) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = amt === 1 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+            b.style.cssText = 'height:24px;padding:0 7px;font-size:11px;font-variant-numeric:tabular-nums;';
+            b.textContent = `买${amt} (${price * amt}币)`;
+            b.addEventListener('click', () => {
+              if (typeof Strategy.buyMarketItem === 'function') {
+                const res = Strategy.buyMarketItem(g, id, amt);
+                if (!res?.ok) return;
+                g.syncInventorySlots?.();
+              } else {
+                if ((g.inv.credits || 0) < price * amt) { g.toast('灵石币不足', 'warn'); return; }
+                g.inv.credits -= price * amt;
+                g.addItem(id, amt);
+                g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
+                g.audio.play('coin');
+              }
+              evaluateTutorial(g);
+              this.renderModal();
+            });
+            btnWrap.appendChild(b);
+          }
+        }
+        tdAct.appendChild(btnWrap);
+        tr.append(tdName, tdDesc, tdQty, tdPrice, tdAct);
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      wrap.appendChild(tbl);
+      return wrap;
+    };
 
     if (tab === 'sell') {
       const sellable = Object.entries(ITEMS).filter(([id, def]) =>
@@ -6584,57 +6994,10 @@ export class UIManager {
         g.audio?.play?.('click');
         this.renderModal();
       });
-      catBar.style.marginBottom = '10px';
+      catBar.style.marginBottom = '8px';
       bodyEl.appendChild(catBar);
 
       const filteredSell = sellable.filter(([id]) => this.marketSellFilter === 'all' || getItemCategory(id) === this.marketSellFilter);
-      const makeSellCard = ([id, def]) => {
-        const qty = Math.floor(g.inv[id]);
-        const price = getSellPrice(g, id);
-        const mult = g.marketMults[id] || 1;
-        const trend = mult >= 1.12 ? '高价' : mult <= 0.88 ? '低谷' : '平稳';
-        const fullDesc = this._itemDescWithCropMeta(id, def);
-        const card = document.createElement('div');
-        card.className = 'item-card item-card-compact';
-        card.title = `${def.name}：${fullDesc}`;
-        card.innerHTML = `
-          <div class="item-card-head">
-            <span class="item-card-title">${this._pxIconHtml(id, def.icon, 'px-icon')} ${this._esc(def.name)} ×${qty}</span>
-            <div style="display:flex;align-items:center;gap:4px;">
-              ${this._catBadgeHtml(id)}
-              <span class="badge-tag mono">${trend} ${price}币</span>
-            </div>
-          </div>
-          <div class="compact-one-line">${this._esc(fullDesc)}</div>
-        `;
-        const row = document.createElement('div');
-        row.className = 'market-btn-row';
-        for (const [amt, txt] of [[1, `卖1 · ${price}币`], [5, '卖5'], [qty, '全卖']]) {
-          const b = document.createElement('button');
-          b.className = amt === 1 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
-          b.textContent = txt;
-          b.addEventListener('click', () => {
-            const real = Math.min(Math.floor(g.inv[id] || 0), amt);
-            if (real <= 0) return;
-            if (typeof Strategy.sellMarketItem === 'function') {
-              const res = Strategy.sellMarketItem(g, id, real);
-              if (!res?.ok) return;
-              g.syncInventorySlots?.();
-            } else {
-              g.inv[id] -= real;
-              g.addItem('credits', real * price);
-              g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
-              g.audio.play('coin');
-            }
-            evaluateTutorial(g);
-            this.renderModal();
-          });
-          row.appendChild(b);
-        }
-        card.appendChild(row);
-        return card;
-      };
-
       if (this.marketSellFilter === 'all') {
         for (const catId of ITEM_CATEGORY_ORDER) {
           const list = filteredSell.filter(([id]) => getItemCategory(id) === catId);
@@ -6646,15 +7009,12 @@ export class UIManager {
           hdr.className = 'inv-group-header';
           hdr.style.setProperty('--cat-color', meta.color);
           hdr.innerHTML = `<span>${this._esc(meta.label)}</span><span class="inv-group-count">${list.length}</span>`;
-          const gGrid = document.createElement('div');
-          gGrid.className = 'card-grid';
-          for (const entry of list) gGrid.appendChild(makeSellCard(entry));
-          sec.append(hdr, gGrid);
+          sec.append(hdr, buildMarketTable('sell', list));
           bodyEl.appendChild(sec);
         }
         return;
       }
-      for (const entry of filteredSell) grid.appendChild(makeSellCard(entry));
+      bodyEl.appendChild(buildMarketTable('sell', filteredSell));
     } else {
       const allBuyIds = [
         'seed_rice', 'seed_lingzhi', 'fertilizer', 'wood', 'stone', 'bandage', 'spirit_meal',
@@ -6682,54 +7042,10 @@ export class UIManager {
         g.audio?.play?.('click');
         this.renderModal();
       });
-      catBar.style.marginBottom = '10px';
+      catBar.style.marginBottom = '8px';
       bodyEl.appendChild(catBar);
 
       const filteredBuy = visibleBuyIds.filter(id => this.marketBuyFilter === 'all' || getItemCategory(id) === this.marketBuyFilter);
-      const makeBuyCard = (id) => {
-        const def = ITEMS[id];
-        const price = getBuyPrice(g, id);
-        const fullDesc = this._itemDescWithCropMeta(id, def);
-        const card = document.createElement('div');
-        card.className = 'item-card item-card-compact';
-        card.title = `${def.name}：${fullDesc}`;
-        card.innerHTML = `
-          <div class="item-card-head">
-            <span class="item-card-title">${this._pxIconHtml(id, def.icon, 'px-icon')} ${this._esc(def.name)}</span>
-            <div style="display:flex;align-items:center;gap:4px;">
-              ${this._catBadgeHtml(id)}
-              <span class="badge-tag mono">${price}币 · 持${Math.floor(g.inv[id] || 0)}</span>
-            </div>
-          </div>
-          <div class="compact-one-line">${this._esc(fullDesc)}</div>
-        `;
-        const row = document.createElement('div');
-        row.className = 'market-btn-row';
-        for (const amt of [1, 5]) {
-          const b = document.createElement('button');
-          b.className = amt === 1 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
-          b.textContent = `买${amt} · ${price * amt}币`;
-          b.addEventListener('click', () => {
-            if (typeof Strategy.buyMarketItem === 'function') {
-              const res = Strategy.buyMarketItem(g, id, amt);
-              if (!res?.ok) return;
-              g.syncInventorySlots?.();
-            } else {
-              if ((g.inv.credits || 0) < price * amt) { g.toast('灵石币不足', 'warn'); return; }
-              g.inv.credits -= price * amt;
-              g.addItem(id, amt);
-              g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
-              g.audio.play('coin');
-            }
-            evaluateTutorial(g);
-            this.renderModal();
-          });
-          row.appendChild(b);
-        }
-        card.appendChild(row);
-        return card;
-      };
-
       if (this.marketBuyFilter === 'all') {
         for (const catId of ITEM_CATEGORY_ORDER) {
           const list = filteredBuy.filter(id => getItemCategory(id) === catId);
@@ -6741,17 +7057,13 @@ export class UIManager {
           hdr.className = 'inv-group-header';
           hdr.style.setProperty('--cat-color', meta.color);
           hdr.innerHTML = `<span>${this._esc(meta.label)}</span><span class="inv-group-count">${list.length}</span>`;
-          const gGrid = document.createElement('div');
-          gGrid.className = 'card-grid';
-          for (const id of list) gGrid.appendChild(makeBuyCard(id));
-          sec.append(hdr, gGrid);
+          sec.append(hdr, buildMarketTable('buy', list));
           bodyEl.appendChild(sec);
         }
         return;
       }
-      for (const id of filteredBuy) grid.appendChild(makeBuyCard(id));
+      bodyEl.appendChild(buildMarketTable('buy', filteredBuy));
     }
-    bodyEl.appendChild(grid);
   }
 
   _renderOracleBody(bodyEl, tab) {
@@ -6783,7 +7095,7 @@ export class UIManager {
       }
       const evBtn = document.createElement('button');
       evBtn.className = 'btn-primary btn-sm';
-      evBtn.textContent = '🎲 推演随机天道奇遇';
+      evBtn.textContent = '推演随机天道奇遇';
       evBtn.addEventListener('click', async () => {
         evBtn.textContent = '推演中...';
         evBtn.disabled = true;
@@ -6831,13 +7143,13 @@ export class UIManager {
             一键选择常用 AI 预设，或手动填入任意 OpenAI 兼容接口（未启动时自动使用内置离线天道引擎，绝不卡顿）。
           </p>
           <div class="ai-preset-row">
-            <button type="button" class="ai-preset-btn" data-preset="codex" title="使用本机 ChatGPT Pro Codex CLI 免 Key 直连（需先运行 setup_chatgpt_codex.ps1 登录一次）">🤖 ChatGPT Pro (本机 Codex CLI)</button>
-            <button type="button" class="ai-preset-btn" data-preset="openai" title="OpenAI / ChatGPT 官方 API（填入 API Key 即可）">🌐 OpenAI / ChatGPT API</button>
-            <button type="button" class="ai-preset-btn" data-preset="ollama" title="本地 Ollama 默认端口 11434">🦙 Ollama 本地</button>
-            <button type="button" class="ai-preset-btn" data-preset="lmstudio" title="本地 LM Studio 默认端口 1234">🖥️ LM Studio 本地</button>
+            <button type="button" class="ai-preset-btn" data-preset="codex" title="使用本机 ChatGPT Pro Codex CLI 免 Key 直连（需先运行 setup_chatgpt_codex.ps1 登录一次）">ChatGPT Pro (本机 Codex CLI)</button>
+            <button type="button" class="ai-preset-btn" data-preset="openai" title="OpenAI / ChatGPT 官方 API（填入 API Key 即可）">OpenAI / ChatGPT API</button>
+            <button type="button" class="ai-preset-btn" data-preset="ollama" title="本地 Ollama 默认端口 11434">Ollama 本地</button>
+            <button type="button" class="ai-preset-btn" data-preset="lmstudio" title="本地 LM Studio 默认端口 1234">LM Studio 本地</button>
           </div>
           <div id="aiPresetNote" style="font-size:11px;color:#e6bc66;margin-bottom:8px;min-height:14px;">
-            ${cfg.endpoint === 'codex://cli' ? '💡 提示：使用 ChatGPT Pro (本机 Codex CLI) 需先运行根目录 setup_chatgpt_codex.ps1 登录一次。' : ''}
+            ${cfg.endpoint === 'codex://cli' ? '提示：使用 ChatGPT Pro (本机 Codex CLI) 需先运行根目录 setup_chatgpt_codex.ps1 登录一次。' : ''}
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
             <label style="display:flex;flex-direction:column;gap:4px;">
@@ -6858,8 +7170,8 @@ export class UIManager {
             </label>
           </div>
           <div style="margin-top:11px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
-            <button id="btnSaveLlm" class="btn-primary btn-sm">💾 保存设置</button>
-            <button id="btnTestLlm" class="btn-secondary btn-sm">🔌 测试连接</button>
+            <button id="btnSaveLlm" class="btn-primary btn-sm">保存设置</button>
+            <button id="btnTestLlm" class="btn-secondary btn-sm">测试连接</button>
             <span id="llmTestResult" class="llm-test-status ${this.llmTestState ? (this.llmTestState.ok ? 'ok' : 'err') : ''}">
               ${this.llmTestState ? this._esc(this.llmTestState.text) : '未测试（离线时自动使用内置天道引擎）'}
             </span>
@@ -6911,17 +7223,17 @@ export class UIManager {
             系统每 2 个游戏日会自动存档一次，也可随时手动保存、查阅《万象录》或切换至自由沙盒模式。
           </p>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-            <button id="btnOpenSaveCenterFromSet" class="btn-primary btn-sm" style="border-color:var(--gold);">💾 打开 6 槽位存读档中心</button>
-            <button id="btnOpenFeedback" class="btn-primary btn-sm" style="background:linear-gradient(180deg,#25705f,#16463b);border-color:var(--neon-cyan);color:#e6fff9;">📝 给开发者提意见 / 反馈BUG</button>
-            <button id="btnSaveSlot1" class="btn-secondary btn-sm">⚡ 快速保存</button>
+            <button id="btnOpenSaveCenterFromSet" class="btn-primary btn-sm" style="border-color:var(--gold);">打开 6 槽位存读档中心</button>
+            <button id="btnOpenFeedback" class="btn-primary btn-sm" style="background:linear-gradient(180deg,#25705f,#16463b);border-color:var(--neon-cyan);color:#e6fff9;">给开发者提意见 / 反馈BUG</button>
+            <button id="btnSaveSlot1" class="btn-secondary btn-sm">快速保存</button>
             <button id="btnLoadSlot1" class="btn-secondary btn-sm">↺ 快速读取</button>
-            <button id="btnExportSave" class="btn-secondary btn-sm" title="下载 JSON 存档文件以便备份或发送给开发者">📤 导出存档 JSON</button>
-            <button id="btnImportSave" class="btn-secondary btn-sm" title="导入本地 JSON 存档文件">📥 导入存档 JSON</button>
+            <button id="btnExportSave" class="btn-secondary btn-sm" title="下载 JSON 存档文件以便备份或发送给开发者">导出存档 JSON</button>
+            <button id="btnImportSave" class="btn-secondary btn-sm" title="导入本地 JSON 存档文件">导入存档 JSON</button>
             <input id="inputImportSaveFile" type="file" accept=".json,application/json" style="display:none;" />
-            <button id="btnOpenCodexFromSet" class="btn-secondary btn-sm">📖 查阅《万象录》[H]</button>
-            <button id="btnReplayPrologueFromSet" class="btn-secondary btn-sm">🎬 重温开场序章</button>
-            ${!g.tutorialDone ? '<button id="btnSkipFromSet" class="btn-primary btn-sm">🌌 解锁自由沙盒模式</button>' : ''}
-            <button id="btnTriggerBlood" class="btn-danger btn-sm">🩸 召唤血月尸潮试炼</button>
+            <button id="btnOpenCodexFromSet" class="btn-secondary btn-sm">查阅《万象录》[H]</button>
+            <button id="btnReplayPrologueFromSet" class="btn-secondary btn-sm">重温开场序章</button>
+            ${!g.tutorialDone ? '<button id="btnSkipFromSet" class="btn-primary btn-sm">解锁自由沙盒模式</button>' : ''}
+            <button id="btnTriggerBlood" class="btn-danger btn-sm">召唤血月尸潮试炼</button>
           </div>
           <div style="margin-top:10px;display:flex;justify-content:flex-end;">
             <span id="btnVersionDev" style="font-size:10.5px;color:var(--text-muted);opacity:0.65;cursor:pointer;" title="灵枢纪元内核版本">灵枢纪元 v3.3 · WebGL2 万象内核</span>
@@ -6939,19 +7251,19 @@ export class UIManager {
       const aiPresets = {
         codex: {
           endpoint: 'codex://cli', model: 'auto', enabled: true,
-          note: '💡 提示：已切换 ChatGPT Pro (本机 Codex CLI)，需先运行 setup_chatgpt_codex.ps1 登录一次，无需填写 API Key！',
+          note: '提示：已切换 ChatGPT Pro (本机 Codex CLI)，需先运行 setup_chatgpt_codex.ps1 登录一次，无需填写 API Key！',
         },
         openai: {
           endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini', enabled: true,
-          note: '💡 提示：已切换 OpenAI / ChatGPT API，请填入你的 API Key 后点击「测试连接」。',
+          note: '提示：已切换 OpenAI / ChatGPT API，请填入你的 API Key 后点击「测试连接」。',
         },
         ollama: {
           endpoint: 'http://127.0.0.1:11434/v1/chat/completions', model: 'qwen2.5:7b', enabled: true,
-          note: '💡 提示：已切换 Ollama 本地服务（默认模型 qwen2.5:7b，可按本机已拉取模型名修改）。',
+          note: '提示：已切换 Ollama 本地服务（默认模型 qwen2.5:7b，可按本机已拉取模型名修改）。',
         },
         lmstudio: {
           endpoint: 'http://127.0.0.1:1234/v1/chat/completions', model: 'local-model', enabled: true,
-          note: '💡 提示：已切换 LM Studio 本地接口（1234 端口），启动 Local Server 即可连接。',
+          note: '提示：已切换 LM Studio 本地接口（1234 端口），启动 Local Server 即可连接。',
         },
       };
       bodyEl.querySelectorAll('.ai-preset-btn').forEach(btn => {
@@ -6992,19 +7304,19 @@ export class UIManager {
             });
             const ms = Math.round(res?.latencyMs ?? (performance.now() - t0));
             ok = !!res?.ok;
-            msg = res?.message || (ok ? `✅ 连接成功 (${ms}ms)` : `⚠️ 连接失败 (${ms}ms)`);
+            msg = res?.message || (ok ? `连接成功 (${ms}ms)` : `连接失败 (${ms}ms)`);
           }
         } catch (err) {
-          msg = `⚠️ 请求失败：${err?.message || '网络不可达'}`;
+          msg = `请求失败：${err?.message || '网络不可达'}`;
         }
         this.llmTestState = { ok, text: msg };
         if (this.currentModal === 'oracle' && this.currentTab === 'settings') {
           statusEl.className = `llm-test-status ${ok ? 'ok' : 'err'}`;
           statusEl.textContent = msg;
           testBtn.disabled = false;
-          testBtn.textContent = '🔌 测试连接';
+          testBtn.textContent = '测试连接';
         }
-        g.toast(ok ? '🔌 本地 GPT 接口连通成功！' : '⚠️ 本地模型未响应，离线天道引擎已兜底就绪', ok ? 'good' : 'warn');
+        g.toast(ok ? '本地 GPT 接口连通成功！' : '本地模型未响应，离线天道引擎已兜底就绪', ok ? 'good' : 'warn');
       });
       bodyEl.querySelector('#cfgPerfGpu')?.addEventListener('change', async (e) => {
         const want = !!e.target.checked;
@@ -7025,15 +7337,15 @@ export class UIManager {
       });
       bodyEl.querySelector('#cfgA11yFlash')?.addEventListener('change', (e) => {
         g.setA11yOption('reducedFlash', e.target.checked);
-        g.toast(e.target.checked ? '♿ 已开启「减弱闪光」模式' : '已恢复标准光影动效', 'good');
+        g.toast(e.target.checked ? '已开启「减弱闪光」模式' : '已恢复标准光影动效', 'good');
       });
       bodyEl.querySelector('#cfgA11yShake')?.addEventListener('change', (e) => {
         g.setA11yOption('noScreenShake', e.target.checked);
-        g.toast(e.target.checked ? '♿ 已关闭屏幕震动' : '已开启屏幕震动反馈', 'good');
+        g.toast(e.target.checked ? '已关闭屏幕震动' : '已开启屏幕震动反馈', 'good');
       });
       bodyEl.querySelector('#cfgA11yLowFx')?.addEventListener('change', (e) => {
         g.setA11yOption('lowFx', e.target.checked);
-        g.toast(e.target.checked ? '♿ 已开启低特效极速流畅模式' : '已恢复全效环境粒子', 'good');
+        g.toast(e.target.checked ? '已开启低特效极速流畅模式' : '已恢复全效环境粒子', 'good');
       });
       bodyEl.querySelectorAll('.a11y-scale-btn').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -7083,7 +7395,7 @@ export class UIManager {
       bodyEl.querySelector('#btnTriggerBlood')?.addEventListener('click', () => {
         this.closeModal();
         g.bloodMoonWarning = 5;
-        g.toast('🩸 血月将在 5 秒后降临！', 'warn');
+        g.toast('血月将在 5 秒后降临！', 'warn');
       });
       bodyEl.querySelector('#btnVersionDev')?.addEventListener('click', () => {
         if (typeof window.openDevConsole === 'function') window.openDevConsole();
@@ -7091,7 +7403,7 @@ export class UIManager {
     }
   }
 
-  // ===== v2.9.1 可视化 6 槽位「💾 宗门存读档中心」、[Esc] 系统菜单与 [F8] 快速读档确认 =====
+  // ===== v2.9.1 可视化 6 槽位「宗门存读档中心」、[Esc] 系统菜单与 [F8] 快速读档确认 =====
   async openQuickLoadConfirm() {
     const g = this.game;
     if (!g.running) return;
@@ -7100,7 +7412,7 @@ export class UIManager {
     const slots = typeof g.listSaveSlots === 'function' ? await g.listSaveSlots() : [];
     const target = slots.find(s => s.slot === slot) || slots.find(s => s.slot === 'autosave');
     if (!target || !target.exists) {
-      g.toast(`⚠️ 【${g.getSaveSlotLabel?.(slot) || slot}】暂无存档，请先按 F5 保存或打开存读档中心！`, 'warn');
+      g.toast(`【${g.getSaveSlotLabel?.(slot) || slot}】暂无存档，请先按 F5 保存或打开存读档中心！`, 'warn');
       return;
     }
     this._quickLoadSlot = target.slot;
@@ -7125,23 +7437,23 @@ export class UIManager {
       ${meta ? `
         <div class="save-slot-card active-slot" style="margin:2px 0;">
           <div class="save-slot-sect">
-            <span>🏛️ ${this._esc(meta.sectName)}</span>
+            <span>${this._esc(meta.sectName)}</span>
             <span class="save-slot-realm">${this._esc(realmName)}</span>
           </div>
           <div class="save-slot-stats">
-            <span>📅 ${this._esc(dateLine)}</span>
-            <span>🪙 ${this._safeInt(meta.credits, 0)} 灵币</span>
-            <span>👥 ${this._safeInt(meta.disciples, 0)} 门人</span>
+            <span>${this._esc(dateLine)}</span>
+            <span>${this._safeInt(meta.credits, 0)} 灵币</span>
+            <span>${this._safeInt(meta.disciples, 0)} 门人</span>
           </div>
-          ${meta.savedAtText ? `<div class="save-slot-time">🕒 保存于 ${this._esc(meta.savedAtText)}</div>` : ''}
+          ${meta.savedAtText ? `<div class="save-slot-time">保存于 ${this._esc(meta.savedAtText)}</div>` : ''}
         </div>
       ` : ''}
       <div style="font-size:12px;color:#fcd34d;line-height:1.5;">
-        ⚠️ 读取后将替换当前正在进行的宗门进度，未保存的改动将丢失。如需挑选其他槽位，可进入 6 槽位存读档中心。
+        读取后将替换当前正在进行的宗门进度，未保存的改动将丢失。如需挑选其他槽位，可进入 6 槽位存读档中心。
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
         <button type="button" id="btnCancelQuickLoad" class="btn-secondary btn-sm">取消 [Esc]</button>
-        <button type="button" id="btnSwitchSaveCenterFromQL" class="btn-secondary btn-sm">💾 打开 6 槽位存读档中心</button>
+        <button type="button" id="btnSwitchSaveCenterFromQL" class="btn-secondary btn-sm">打开 6 槽位存读档中心</button>
         <button type="button" id="btnConfirmQuickLoad" class="btn-primary btn-sm">↺ 确认快速读档</button>
       </div>
     `;
@@ -7168,10 +7480,10 @@ export class UIManager {
     hero.className = 'pause-save-hero';
     hero.innerHTML = `
       <div>
-        <div style="font-size:16px;font-weight:700;color:#fde68a;">💾 宗门存读档中心（6 槽位管理）</div>
+        <div style="font-size:16px;font-weight:700;color:#fde68a;">宗门存读档中心（6 槽位管理）</div>
         <div style="font-size:11.5px;color:#e6d6bc;margin-top:3px;">当前活跃槽位：${this._esc(curSlotLbl)} · 支持保存 / 读取 / 删除 / 导入导出 JSON</div>
       </div>
-      <span style="font-size:18px;color:var(--gold);">➔</span>
+      <span style="font-size:18px;color:var(--gold);"></span>
     `;
     hero.addEventListener('click', () => {
       g.audio?.play?.('click');
@@ -7193,12 +7505,12 @@ export class UIManager {
     const grid = document.createElement('div');
     grid.className = 'pause-menu-grid';
     const actions = [
-      ['btnPauseQuickSave', '⚡ 快速存档 [F5]', 'btn-secondary pause-menu-btn', async () => { await g.quickSaveF5(); this.renderModal(); }],
+      ['btnPauseQuickSave', '快速存档 [F5]', 'btn-secondary pause-menu-btn', async () => { await g.quickSaveF5(); this.renderModal(); }],
       ['btnPauseQuickLoad', '↺ 快速读档 [F8]', 'btn-secondary pause-menu-btn', () => this.openQuickLoadConfirm()],
-      ['btnPauseSettings', '⚙️ 系统设置与本地GPT', 'btn-secondary pause-menu-btn', () => this.openModal('oracle', 'settings', { bypassLock: true })],
-      ['btnPauseHotkeys', '⌨️ 快捷键与手柄速查 [?]', 'btn-secondary pause-menu-btn', () => { this.closeModal(); this.toggleHotkeyOverlay(true); }],
-      ['btnPauseCodex', '📖 万象录玩法图鉴 [H]', 'btn-secondary pause-menu-btn', () => this.openModal('codex', null, { bypassLock: true })],
-      ['btnPauseFeedback', '📝 意见反馈 / 报错', 'btn-secondary pause-menu-btn', () => {
+      ['btnPauseSettings', '系统设置与本地GPT', 'btn-secondary pause-menu-btn', () => this.openModal('oracle', 'settings', { bypassLock: true })],
+      ['btnPauseHotkeys', '⌨快捷键与手柄速查 [?]', 'btn-secondary pause-menu-btn', () => { this.closeModal(); this.toggleHotkeyOverlay(true); }],
+      ['btnPauseCodex', '万象录玩法图鉴 [H]', 'btn-secondary pause-menu-btn', () => this.openModal('codex', null, { bypassLock: true })],
+      ['btnPauseFeedback', '意见反馈 / 报错', 'btn-secondary pause-menu-btn', () => {
         if (typeof window.openFeedbackModal === 'function') { this.closeModal(); window.openFeedbackModal(); }
         else g.toast('反馈模块加载中，请稍候片刻！', 'warn');
       }],
@@ -7218,7 +7530,7 @@ export class UIManager {
       const conf = document.createElement('div');
       conf.className = 'save-slot-confirm load-warn';
       conf.innerHTML = `
-        <span>⚠️ 确认返回标题画面？建议先按 <b>F5</b> 保存当前宗门进度。</span>
+        <span>确认返回标题画面？建议先按 <b>F5</b> 保存当前宗门进度。</span>
         <div style="display:flex;gap:6px;">
           <button type="button" id="btnPauseCancelTitle" class="btn-secondary btn-sm">留在此局</button>
           <button type="button" id="btnPauseConfirmTitle" class="btn-danger btn-sm">确认返回标题</button>
@@ -7238,7 +7550,7 @@ export class UIManager {
       titleBtn.type = 'button';
       titleBtn.id = 'btnPauseReturnTitle';
       titleBtn.className = 'btn-danger pause-menu-btn';
-      titleBtn.textContent = '🏠 返回标题画面';
+      titleBtn.textContent = '返回标题画面';
       titleBtn.addEventListener('click', () => {
         this._pauseConfirmTitle = true;
         g.audio?.play?.('click');
@@ -7260,11 +7572,11 @@ export class UIManager {
 
     const seasonNames = ['春', '夏', '秋', '冬'];
     const sourceLabels = {
-      steam: ['☁️ 云存档', 'synced'],
-      synced: ['💾 本地+服务端', 'synced'],
-      server: ['🌐 服务端存档', 'synced'],
-      local: ['💻 本地浏览器', ''],
-      backup: ['🛡️ 备份恢复', ''],
+      steam: ['云存档', 'synced'],
+      synced: ['本地+服务端', 'synced'],
+      server: ['服务端存档', 'synced'],
+      local: ['本地浏览器', ''],
+      backup: ['备份恢复', ''],
     };
 
     const drawSlots = (slots) => {
@@ -7274,10 +7586,10 @@ export class UIManager {
       const header = document.createElement('div');
       header.className = 'save-center-header';
       const storageHtml = g._isStaticHost
-        ? '<span class="save-storage-badge static-host">🌐 静态网页模式 · 存档保存至本地浏览器（建议导出 JSON 备份）</span>'
+        ? '<span class="save-storage-badge static-host">静态网页模式 · 存档保存至本地浏览器（建议导出 JSON 备份）</span>'
         : (window.lingshuDesktop?.isDesktop
-          ? '<span class="save-storage-badge">🖥️ 桌面端本地 + 浏览器双备份</span>'
-          : '<span class="save-storage-badge">💾 服务端磁盘 + 本地浏览器双备份</span>');
+          ? '<span class="save-storage-badge">桌面端本地 + 浏览器双备份</span>'
+          : '<span class="save-storage-badge">服务端磁盘 + 本地浏览器双备份</span>');
       const curMetaText = g.running
         ? `当前宗门：<b style="color:var(--gold)">${this._esc(g.sectName)}</b> · 第 ${this._safeInt(g.year, 1)} 年 ${seasonNames[g.seasonIdx] || '春'} 第 ${this._safeInt(g.day, 1)} 日`
         : '标题界面读取模式 · 可直接读取已有存档或导入 JSON 至指定槽位';
@@ -7287,8 +7599,8 @@ export class UIManager {
           ${storageHtml}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-          ${g.running ? '<button type="button" id="btnSaveCenterQuickF5" class="btn-primary btn-sm">⚡ 快速保存 [F5]</button>' : ''}
-          <button type="button" id="btnSaveCenterRefresh" class="btn-secondary btn-sm">🔄 刷新</button>
+          ${g.running ? '<button type="button" id="btnSaveCenterQuickF5" class="btn-primary btn-sm">快速保存 [F5]</button>' : ''}
+          <button type="button" id="btnSaveCenterRefresh" class="btn-secondary btn-sm">刷新</button>
         </div>
       `;
       header.querySelector('#btnSaveCenterQuickF5')?.addEventListener('click', async () => {
@@ -7312,8 +7624,8 @@ export class UIManager {
         card.className = `save-slot-card ${s.exists ? '' : 'empty-slot'} ${isCurrentActive ? 'active-slot' : ''}`;
         card.dataset.slot = s.slot;
 
-        const [srcText, srcCls] = sourceLabels[s.source] || ['💻 本地浏览器', ''];
-        const slotIcon = s.slot === 'autosave' ? '🔄' : '📁';
+        const [srcText, srcCls] = sourceLabels[s.source] || ['本地浏览器', ''];
+        const slotIcon = '';
 
         let bodyHtml = '';
         if (s.exists) {
@@ -7321,15 +7633,15 @@ export class UIManager {
           const dateText = `第 ${this._safeInt(s.year, 1)} 年 · ${seasonNames[s.seasonIdx] || '春'} 第 ${this._safeInt(s.day, 1)} 日`;
           bodyHtml = `
             <div class="save-slot-sect">
-              <span>🏛️ ${this._esc(s.sectName)}</span>
-              <span class="save-slot-realm">☯ ${this._esc(realmName)}</span>
+              <span>${this._esc(s.sectName)}</span>
+              <span class="save-slot-realm">${this._esc(realmName)}</span>
             </div>
             <div class="save-slot-stats">
-              <span>📅 ${this._esc(dateText)}</span>
-              <span>🪙 ${this._safeInt(s.credits, 0)} 灵币</span>
-              <span>👥 ${this._safeInt(s.disciples, 0)} 门人</span>
+              <span>${this._esc(dateText)}</span>
+              <span>${this._safeInt(s.credits, 0)} 灵币</span>
+              <span>${this._safeInt(s.disciples, 0)} 门人</span>
             </div>
-            <div class="save-slot-time">🕒 ${s.savedAtText ? `保存时间：${this._esc(s.savedAtText)}` : '本地记录存档'}</div>
+            <div class="save-slot-time">${s.savedAtText ? `保存时间：${this._esc(s.savedAtText)}` : '本地记录存档'}</div>
           `;
         } else {
           bodyHtml = `<div class="save-slot-empty-msg">空存档槽位 · ${g.running ? '点击「保存」记录当前宗门进度，或点击「导入」载入 JSON 文件' : '点击「导入」将 JSON 存档放入本槽位'}</div>`;
@@ -7341,7 +7653,7 @@ export class UIManager {
             <div class="save-slot-badges">
               ${isCurrentActive ? '<span class="save-src-pill active">当前槽位</span>' : ''}
               ${s.exists ? `<span class="save-src-pill ${srcCls}">${srcText}</span>` : '<span class="save-src-pill">空槽</span>'}
-              ${s.hasConflict ? '<span class="save-src-pill conflict" title="存在同时间戳分歧备份 (lingshu_save_conflict_' + this._esc(s.slot) + ')">⚠️ 含冲突备份</span>' : ''}
+              ${s.hasConflict ? '<span class="save-src-pill conflict" title="存在同时间戳分歧备份 (lingshu_save_conflict_' + this._esc(s.slot) + ')">含冲突备份</span>' : ''}
             </div>
           </div>
           ${bodyHtml}
@@ -7353,9 +7665,9 @@ export class UIManager {
           const conf = document.createElement('div');
           conf.className = `save-slot-confirm ${act === 'load' ? 'load-warn' : ''}`;
           const msgMap = {
-            save: `⚠️ 覆盖【${s.label}】的已有存档（${s.sectName || ''}）？`,
+            save: `覆盖【${s.label}】的已有存档（${s.sectName || ''}）？`,
             load: `↺ 读取【${s.label}】将替换当前未保存进度，确认读取？`,
-            delete: `🗑️ 彻底删除【${s.label}】（含备份与服务端副本）？不可撤销！`,
+            delete: `彻底删除【${s.label}】（含备份与服务端副本）？不可撤销！`,
           };
           conf.innerHTML = `
             <span>${this._esc(msgMap[act] || '确认执行操作？')}</span>
@@ -7397,7 +7709,7 @@ export class UIManager {
           saveBtn.type = 'button';
           saveBtn.className = 'btn-primary btn-sm';
           saveBtn.dataset.saveAction = 'save';
-          saveBtn.textContent = s.exists ? '💾 覆盖保存' : '💾 保存至此槽';
+          saveBtn.textContent = s.exists ? '覆盖保存' : '保存至此槽';
           saveBtn.addEventListener('click', async () => {
             if (s.exists) {
               this._saveCenterConfirm = { slot: s.slot, action: 'save' };
@@ -7418,7 +7730,7 @@ export class UIManager {
           loadBtn.type = 'button';
           loadBtn.className = g.running ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
           loadBtn.dataset.saveAction = 'load';
-          loadBtn.textContent = '📂 读取';
+          loadBtn.textContent = '读取';
           loadBtn.addEventListener('click', async () => {
             if (g.running) {
               this._saveCenterConfirm = { slot: s.slot, action: 'load' };
@@ -7435,7 +7747,7 @@ export class UIManager {
           expBtn.type = 'button';
           expBtn.className = 'btn-secondary btn-sm';
           expBtn.dataset.saveAction = 'export';
-          expBtn.textContent = '📤 导出';
+          expBtn.textContent = '导出';
           expBtn.title = '导出该槽位为 JSON 备份文件';
           expBtn.addEventListener('click', () => g.exportSaveSlotJson(s.slot));
           actRow.appendChild(expBtn);
@@ -7463,7 +7775,7 @@ export class UIManager {
         impBtn.type = 'button';
         impBtn.className = 'btn-secondary btn-sm';
         impBtn.dataset.saveAction = 'import';
-        impBtn.textContent = '📥 导入';
+        impBtn.textContent = '导入';
         impBtn.title = '导入本地 JSON 文件至该槽位（不强行切换当前游戏，自动拦截损坏文件）';
         impBtn.addEventListener('click', () => fileInp.click());
         actRow.appendChild(impBtn);
@@ -7473,7 +7785,7 @@ export class UIManager {
           delBtn.type = 'button';
           delBtn.className = 'btn-danger btn-sm';
           delBtn.dataset.saveAction = 'delete';
-          delBtn.textContent = '🗑️ 删除';
+          delBtn.textContent = '删除';
           delBtn.addEventListener('click', () => {
             this._saveCenterConfirm = { slot: s.slot, action: 'delete' };
             g.audio?.play?.('click');
@@ -7505,43 +7817,43 @@ export class UIManager {
 
       const chapters = [
         {
-          icon: '🌾', title: '灵脉耕植 × 电网充能', tag: '农耕 / 商贸 / 修为',
+          icon: '', title: '灵脉耕植 × 电网充能', tag: '农耕 / 商贸 / 修为',
           body: '四时节气轮转影响灵植长势与青云灵市物价。当【八卦自动灵泉】接入灵能电网时，周围 5×5 灵田将化作灵气充盈沃土，生长提速 35% 且收割时直接反哺掌门修为与灵气！',
           tip: '联动诀窍：九色灵鹿在灵田旁游走时，其灵泉光环还能令作物再提速 50%！',
         },
         {
-          icon: '🔥', title: '薪火守夜 × 道心历练', tag: '昼夜 / 篝火 / 寒冬',
+          icon: '', title: '薪火守夜 × 道心历练', tag: '昼夜 / 篝火 / 寒冬',
           body: '入夜与地脉矿洞阴煞弥漫，久处黑暗将损耗道心并引来虚空影魔；靠近点燃的【聚灵篝火】可获得暖意回血并极速稳定道心，点亮【霓虹聚灵灯】则可永夜无忧。',
           tip: '联动诀窍：严冬将惊动昆仑独眼妖王，提前储备灵米仙膳与御寒篝火。',
         },
         {
-          icon: '🏚️', title: '旧世废墟 × 悟道科研', tag: '潜行 / 抗尸 / 遗珍',
+          icon: '', title: '旧世废墟 × 悟道科研', tag: '潜行 / 抗尸 / 遗珍',
           body: '东侧旧纪元残城遍布便利店、赛博药房、五金铺与晶圆研究所（每 5 日自动刷新物资）。每次搜刮不仅收获抗生素、芯片与弹药，更能解析旧世遗技直接获得修为与悟道科研！',
           tip: '联动诀窍：按住 Shift 潜行降噪可大幅降低被魔尸发现的风险，并触发近战偷袭暴击！',
         },
         {
-          icon: '🏛️', title: '门人传承 × 顿悟修缮', tag: '分工 / 交谈 / 战团',
-          body: '每位门人皆有独特前世出身与性格特质，会自动农耕、采矿、悟道科研、修补受损城防；心情充盈时可触发【顿悟】献上科研与修为，点击「💬 交谈」还能实时闲聊提振心情！',
+          icon: '', title: '门人传承 × 顿悟修缮', tag: '分工 / 交谈 / 战团',
+          body: '每位门人皆有独特前世出身与性格特质，会自动农耕、采矿、悟道科研、修补受损城防；心情充盈时可触发【顿悟】献上科研与修为，点击「交谈」还能实时闲聊提振心情！',
           tip: '联动诀窍：按 Tab 切入上帝视角框选门人，右键即可指派战团集结或镇守要道。',
         },
         {
-          icon: '☯️', title: '破境渡劫 × 三大道果树', tag: '境界 / 剑丹赛博',
+          icon: '', title: '破境渡劫 × 三大道果树', tag: '境界 / 剑丹赛博',
           body: '从凡胎初醒历八重天劫直抵赛博飞升！每次渡劫突破或斩杀上古魔主皆可获赠【道果点】，在 [K] 修为大道树中自由点亮剑道体修、丹道长生、天工赛博三大经脉！',
           tip: '联动诀窍：点亮「天工灵根」可同时强化宗门发电量与书院科研速率。',
         },
         {
-          icon: '🐉', title: '山海契约 × 灵兽绝技', tag: '驯兽 / 御空 / Q绝技',
+          icon: '', title: '山海契约 × 灵兽绝技', tag: '驯兽 / 御空 / Q绝技',
           body: '九色灵鹿滋养灵田、玄铁蛮牛增幅矿机与采矿、雷霆白虎奔雷破阵、青鸾与机甲麒麟更可御空越水！靠近喂食或用镇魂麻醉镖驯服后，按 R 骑乘、按 Q 释放专属山海绝技！',
           tip: '联动诀窍：玄武岩龟按 Q 可展开 100 点护盾并震退血月尸潮。',
         },
         {
-          icon: '⚙️', title: '天工灵网 × 农工丹合流', tag: '钻机 / 传送带 / 熔炉',
+          icon: '', title: '天工灵网 × 农工丹合流', tag: '钻机 / 传送带 / 熔炉',
           body: '架设【灵脉钻机 → 符能传送带 → 符篆熔炉 → 天工装配机 → 储物枢纽】，不仅全自动炼铁产弹造芯片，还可将光伏灵麦炼成聚灵电池、将九叶灵芝自动炼成聚气丹！',
           tip: '联动诀窍：走近储物枢纽按 F 可直接打开宗门总仓库；按 T 旋转机器与传送带方向。',
         },
         {
-          icon: '🌌', title: '诸天星图 × 无限升维征伐', tag: '九州 / 星系 / 多元宇宙',
-          body: '从九州七城起步，统一当前疆域即可点击「🚀 破界升维」：从九州大陆跃迁至沧澜灵星、太初星系、紫微星河、鸿蒙星海、大千宇宙直至无限重多元宇宙，所有地上基业共同汇入诸天战力！',
+          icon: '', title: '诸天星图 × 无限升维征伐', tag: '九州 / 星系 / 多元宇宙',
+          body: '从九州七城起步，统一当前疆域即可点击「破界升维」：从九州大陆跃迁至沧澜灵星、太初星系、紫微星河、鸿蒙星海、大千宇宙直至无限重多元宇宙，所有地上基业共同汇入诸天战力！',
           tip: '联动诀窍：无论哪一重星域，皆可亲率战团与灵兽下场突袭位面守将，也可外交赠礼兵不血刃招降！',
         },
       ];
@@ -7553,7 +7865,7 @@ export class UIManager {
         card.className = 'codex-card';
         card.innerHTML = `
           <div class="codex-card-head">
-            <span class="codex-card-title">${c.icon} ${c.title}</span>
+            <span class="codex-card-title">${c.title}</span>
             <span class="codex-pillar-tag">${c.tag}</span>
           </div>
           <div class="codex-card-body">${c.body}</div>
@@ -7620,16 +7932,16 @@ export class UIManager {
     card.innerHTML = `
       <div class="fengshui-head">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span style="font-weight:700;color:#d6fff5;">☯️ 宗门风水龙脉评级</span>
+          <span style="font-weight:700;color:#d6fff5;">宗门风水龙脉评级</span>
           <span class="fengshui-grade" style="border-color:${fs.color || 'var(--gold)'};color:${fs.color || '#fde68a'}">${this._esc(fs.grade)} · ${fs.score}/100</span>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px;">
-          <span class="throughput-pill">😊 门人心境 ${fs.moodBonus >= 0 ? `+${fs.moodBonus}` : fs.moodBonus}</span>
-          <span class="throughput-pill">🐪 商队优待 ${carPct >= 0 ? `+${carPct}%` : `${carPct}%`}</span>
+          <span class="throughput-pill">门人心境 ${fs.moodBonus >= 0 ? `+${fs.moodBonus}` : fs.moodBonus}</span>
+          <span class="throughput-pill">商队优待 ${carPct >= 0 ? `+${carPct}%` : `${carPct}%`}</span>
         </div>
       </div>
       ${breakdownHtml ? `<div class="fengshui-chips">${breakdownHtml}</div>` : ''}
-      ${fs.tips?.[0] ? `<div class="fengshui-tip">💡 风水指点：${this._esc(fs.tips[0])}</div>` : ''}
+      ${fs.tips?.[0] ? `<div class="fengshui-tip">风水指点：${this._esc(fs.tips[0])}</div>` : ''}
     `;
     return card;
   }
@@ -7645,7 +7957,7 @@ export class UIManager {
 
     const bar = document.createElement('div');
     bar.className = 'recipe-filter-bar';
-    bar.innerHTML = `<span style="font-size:12px;">👹 <b>万象妖魔图鉴</b> · 已收录 <b style="color:var(--gold)">${discovered}/${entries.length}</b> 种 · 累计讨伐 <b style="color:var(--neon-cyan)">${totalKills}</b> 只</span>`;
+    bar.innerHTML = `<span style="font-size:12px;"><b>万象妖魔图鉴</b> · 已收录 <b style="color:var(--gold)">${discovered}/${entries.length}</b> 种 · 累计讨伐 <b style="color:var(--neon-cyan)">${totalKills}</b> 只</span>`;
     const filtWrap = document.createElement('div');
     filtWrap.style.cssText = 'display:flex;gap:5px;';
     for (const [fid, flbl] of [['all', '全部'], ['seen', '已收录'], ['unseen', '未遭遇']]) {
@@ -7675,13 +7987,13 @@ export class UIManager {
       const kills = Math.max(0, Math.floor(killsMap[e.id] || 0));
       const seen = kills > 0 || !!g._devGodMode;
       const sprUrl = g.sprites?.getUnitDataUrl?.(e.id);
-      const stars = '★'.repeat(Math.max(1, Math.min(5, e.danger || 1)));
+      const stars = ''.repeat(Math.max(1, Math.min(5, e.danger || 1)));
       const card = document.createElement('div');
       card.className = `bestiary-card ${seen ? '' : 'undiscovered'}`;
       card.innerHTML = `
         <div class="bestiary-head">
           <div class="bestiary-sprite-box ${seen ? '' : 'sil'}">
-            ${sprUrl ? `<img src="${sprUrl}" alt="" draggable="false" />` : '<span>👹</span>'}
+            ${sprUrl ? `<img src="${sprUrl}" alt="" draggable="false" />` : '<span></span>'}
           </div>
           <div style="flex:1;min-width:0;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
@@ -7697,9 +8009,9 @@ export class UIManager {
         ${seen ? `
           <div class="bestiary-lore">${this._esc(e.lore || '')}</div>
           <div class="bestiary-meta">
-            <span class="bestiary-weak">💡 破敌：${this._esc(e.weakness || '')}</span>
+            <span class="bestiary-weak">破敌：${this._esc(e.weakness || '')}</span>
           </div>
-          <div style="font-size:10.5px;color:#fde68a;">🎁 掉落：${this._esc(e.lootDesc || '灵石与战利品')}</div>
+          <div style="font-size:10.5px;color:#fde68a;">掉落：${this._esc(e.lootDesc || '灵石与战利品')}</div>
         ` : `
           <div class="bestiary-lore">尚未在实战中斩获此魔。前往【${this._esc(e.habitat || '外域')}】讨伐 1 只即可解锁完整志异、弱点与掉落图鉴！</div>
         `}
@@ -7721,12 +8033,12 @@ export class UIManager {
     head.className = 'tree-header-bar';
     head.innerHTML = `
       <div>
-        <b>🌀 肉鸽秘境试炼</b> · 每局生成 6–9 间有向岔路（战室 / 精英 / 秘宝 / 祭坛 / 五行机关 / 灵泉 / 镇守 Boss），第 3 房起可封存战利品入乾坤保险囊，自由博弈撤离或深入！
+        <b>肉鸽秘境试炼</b> · 每局生成 6–9 间有向岔路（战室 / 精英 / 秘宝 / 祭坛 / 五行机关 / 灵泉 / 镇守 Boss），第 3 房起可封存战利品入乾坤保险囊，自由博弈撤离或深入！
         <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">当前最深纪录：<b style="color:var(--gold)">第 ${g.realmBestDepth || 0} 房</b> · 秘境阵芯库存：<b style="color:var(--neon-cyan)">${Math.floor(g.inv?.realm_core || 0)}</b></div>
       </div>
       <label class="a11y-toggle-row" style="margin:0;white-space:nowrap;" title="${hardUnlocked ? '困难模式敌人更强但高概率掉落额外秘境阵芯与沧海灵珠' : '在地脉矿洞击败【地宫古龙王】后解锁困难模式'}">
         <input id="chkRealmHard" type="checkbox" ${this.realmHardMode ? 'checked' : ''} ${hardUnlocked ? '' : 'disabled'} />
-        <span>🔥 困难模式${hardUnlocked ? '' : '（需斩古龙王）'}</span>
+        <span>困难模式${hardUnlocked ? '' : '（需斩古龙王）'}</span>
       </label>
     `;
     head.querySelector('#chkRealmHard')?.addEventListener('change', (e) => {
@@ -7737,9 +8049,9 @@ export class UIManager {
     bodyEl.appendChild(head);
 
     const fallbackThemes = [
-      { id: 'sword_ruin', name: '上古剑墟秘境', icon: '⚔️', subtitle: '断剑残碑 · 寒青剑气冲霄', desc: '寒青剑气纵横的上古剑冢，盛产纯化灵石、剑雨卷轴与秘境阵芯。', bossName: '太古镇墟剑灵', lootHighlight: '纯化灵石 · 剑雨卷轴 · 秘境阵芯' },
-      { id: 'cyber_vault', name: '旧世天工地库', icon: '⚙️', subtitle: '琥珀电路 · 机甲守望遗迹', desc: '封存旧纪元密钥的地下天工库，盛产芯片、机甲核心与秘境阵芯。', bossName: '玄机天枢守望核', lootHighlight: '符篆芯片 · 机甲核心 · 秘境阵芯' },
-      { id: 'void_rift', name: '星海虚空裂隙', icon: '🌌', subtitle: '紫金星渊 · 维度法则震荡', desc: '星海撕裂的维度断层，盛产秘境阵芯、沧海灵珠与高阶法诀。', bossName: '星渊裂界魔主', lootHighlight: '秘境阵芯 · 沧海灵珠 · 星海卷轴' },
+      { id: 'sword_ruin', name: '上古剑墟秘境', icon: '', subtitle: '断剑残碑 · 寒青剑气冲霄', desc: '寒青剑气纵横的上古剑冢，盛产纯化灵石、剑雨卷轴与秘境阵芯。', bossName: '太古镇墟剑灵', lootHighlight: '纯化灵石 · 剑雨卷轴 · 秘境阵芯' },
+      { id: 'cyber_vault', name: '旧世天工地库', icon: '', subtitle: '琥珀电路 · 机甲守望遗迹', desc: '封存旧纪元密钥的地下天工库，盛产芯片、机甲核心与秘境阵芯。', bossName: '玄机天枢守望核', lootHighlight: '符篆芯片 · 机甲核心 · 秘境阵芯' },
+      { id: 'void_rift', name: '星海虚空裂隙', icon: '', subtitle: '紫金星渊 · 维度法则震荡', desc: '星海撕裂的维度断层，盛产秘境阵芯、沧海灵珠与高阶法诀。', bossName: '星渊裂界魔主', lootHighlight: '秘境阵芯 · 沧海灵珠 · 星海卷轴' },
     ];
     const themes = Realm?.REALM_THEMES ? Object.values(Realm.REALM_THEMES) : fallbackThemes;
 
@@ -7753,22 +8065,22 @@ export class UIManager {
       card.className = `realm-portal-card theme-${th.id}`;
       card.innerHTML = `
         <div class="realm-portal-head">
-          <span>${th.icon || '🌀'} ${this._esc(th.name)}</span>
-          <span class="badge-tag">${this.realmHardMode ? '🔥困难' : '常规'}</span>
+          <span>${this._esc(th.name)}</span>
+          <span class="badge-tag">${this.realmHardMode ? '困难' : '常规'}</span>
         </div>
         <div style="font-size:11.5px;color:${th.accent || 'var(--neon-cyan)'};font-weight:700;">${this._esc(th.subtitle || '')}</div>
         <div class="item-card-desc">${this._esc(th.desc || '')}</div>
-        <div style="font-size:11px;color:#fda4af;">👹 镇守首领：<b>${this._esc(th.bossName || '秘境镇守者')}</b></div>
-        <div style="font-size:11px;color:#fde68a;">🎁 核心产出：${this._esc(th.lootHighlight || '秘境阵芯')}</div>
+        <div style="font-size:11px;color:#fda4af;">镇守首领：<b>${this._esc(th.bossName || '秘境镇守者')}</b></div>
+        <div style="font-size:11px;color:#fde68a;">核心产出：${this._esc(th.lootHighlight || '秘境阵芯')}</div>
       `;
       const btn = document.createElement('button');
       if (!check.ok) {
         btn.className = 'btn-secondary btn-sm';
         btn.disabled = true;
-        btn.textContent = `🔒 ${check.reason || '尚未达到进入条件'}`;
+        btn.textContent = `${check.reason || '尚未达到进入条件'}`;
       } else {
         btn.className = 'btn-primary btn-sm';
-        btn.textContent = `🌀 踏入【${th.shortName || th.name}】`;
+        btn.textContent = `踏入【${th.shortName || th.name}】`;
         btn.addEventListener('click', () => {
           if (typeof g.enterSecretRealm === 'function') {
             this.closeModal();
@@ -7777,7 +8089,7 @@ export class UIManager {
             this.closeModal();
             Realm.enterSecretRealm(g, th.id, { hardMode: this.realmHardMode });
           } else {
-            g.toast('🌀 秘境古阵引擎尚未就绪，请稍候片刻！', 'warn');
+            g.toast('秘境古阵引擎尚未就绪，请稍候片刻！', 'warn');
           }
         });
       }
@@ -7803,13 +8115,13 @@ export class UIManager {
     head.innerHTML = `
       <div class="fengshui-head">
         <div>
-          <b style="font-size:14px;color:var(--gold)">🐪 ${this._esc(cv.name)}</b>
+          <b style="font-size:14px;color:var(--gold)">${this._esc(cv.name)}</b>
           <span style="margin-left:8px;font-size:12px;color:#a7f3d0;">领队：${this._esc(cv.leaderName || '行商特使')}</span>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <span class="throughput-pill">⏰ 停驻至 ${cv.departHour || 22}:00</span>
-          <span class="throughput-pill">☯️ 风水 ${this._esc(cv.fengshuiGrade || '吉')}${cv.discountPct > 0 ? ` · 享 ${cv.discountPct}% 折扣` : ''}</span>
-          <span class="throughput-pill">🪙 灵币 ${Math.floor(g.inv?.credits || 0)}</span>
+          <span class="throughput-pill">风水 ${this._esc(cv.fengshuiGrade || '吉')}${cv.discountPct > 0 ? ` · 享 ${cv.discountPct}% 折扣` : ''}</span>
+          <span class="throughput-pill">灵币 ${Math.floor(g.inv?.credits || 0)}</span>
         </div>
       </div>
       <div class="fengshui-tip">「${this._esc(cv.greeting || '贵宗气象非凡，快来看看车队带来的三件稀珍吧！')}」</div>
@@ -7825,23 +8137,23 @@ export class UIManager {
       card.className = `item-card ${sold ? 'locked' : 'unlocked'}`;
       card.innerHTML = `
         <div class="item-card-head">
-          <span class="item-card-title">${this._pxIconHtml(offer.itemId, offer.icon || '📦', 'px-icon')} ${this._esc(offer.itemName)} ×${offer.qty}</span>
+          <span class="item-card-title">${this._pxIconHtml(offer.itemId, offer.icon || '', 'px-icon')} ${this._esc(offer.itemName)} ×${offer.qty}</span>
           <span class="badge-tag">${this._esc(offer.tag || '限定稀珍')}</span>
         </div>
         <div class="item-card-desc">${this._esc(offer.desc || '')}</div>
         <div class="cost-row">
-          <span class="${canBuy ? 'cost-chip-ok' : 'cost-chip-lack'}">🪙 ${offer.price} 灵币${offer.origPrice > offer.price ? ` (原价 ${offer.origPrice})` : ''}</span>
+          <span class="${canBuy ? 'cost-chip-ok' : 'cost-chip-lack'}">${offer.price} 灵币${offer.origPrice > offer.price ? ` (原价 ${offer.origPrice})` : ''}</span>
         </div>
       `;
       const btn = document.createElement('button');
       if (sold) {
         btn.className = 'btn-secondary btn-sm';
         btn.disabled = true;
-        btn.textContent = '✓ 已购入';
+        btn.textContent = '[已成] 已购入';
       } else {
         btn.className = 'btn-primary btn-sm';
         btn.disabled = !canBuy;
-        btn.textContent = canBuy ? `💰 抢购 (${offer.price}币)` : `灵币不足 (${offer.price}币)`;
+        btn.textContent = canBuy ? `抢购 (${offer.price}币)` : `灵币不足 (${offer.price}币)`;
         btn.addEventListener('click', () => {
           Strategy.buyCaravanOffer?.(g, offer.id);
           this.renderModal();
@@ -7859,7 +8171,7 @@ export class UIManager {
       card.className = `item-card ${bb.completed ? 'locked' : 'active-card'}`;
       card.innerHTML = `
         <div class="item-card-head">
-          <span class="item-card-title">${this._pxIconHtml(bb.itemId, ITEMS[bb.itemId]?.icon || '📦', 'px-icon')} 急购：${this._esc(bb.itemName)} ×${bb.qty}</span>
+          <span class="item-card-title">${this._pxIconHtml(bb.itemId, ITEMS[bb.itemId]?.icon || '', 'px-icon')} 急购：${this._esc(bb.itemName)} ×${bb.qty}</span>
           <span class="badge-tag" style="color:var(--gold)">高价收购单</span>
         </div>
         <div class="item-card-desc">车队愿以超高溢价收购此宗门特产！交付即得 <b>+${bb.rewardCredits} 灵币</b>、<b>+${bb.rewardScience} 科研</b> 与 <b>+12 宗门声望</b>！</div>
@@ -7871,11 +8183,11 @@ export class UIManager {
       if (bb.completed) {
         btn.className = 'btn-secondary btn-sm';
         btn.disabled = true;
-        btn.textContent = '✓ 已交货结清';
+        btn.textContent = '[已成] 已交货结清';
       } else {
         btn.className = 'btn-primary btn-sm';
         btn.disabled = !canDeliver;
-        btn.textContent = canDeliver ? `📦 交付换取 +${bb.rewardCredits}币` : `库存不足 (${have}/${bb.qty})`;
+        btn.textContent = canDeliver ? `交付换取 +${bb.rewardCredits}币` : `库存不足 (${have}/${bb.qty})`;
         btn.addEventListener('click', () => {
           Strategy.fulfillCaravanBuyback?.(g);
           this.renderModal();
@@ -7988,8 +8300,8 @@ export class UIManager {
     if (this.currentModal) this.closeModal();
     this._relicModalOpen = true;
     const catalog = Cosmos.COSMIC_RELICS || {};
-    document.getElementById('evBadge').textContent = '🌌 诸天破界 · 永久遗物仪式';
-    document.getElementById('evTitle').textContent = '✦ 择一铭刻 · 诸天大道遗物';
+    document.getElementById('evBadge').textContent = '诸天破界 · 永久遗物仪式';
+    document.getElementById('evTitle').textContent = '择一铭刻 · 诸天大道遗物';
     document.getElementById('evDesc').textContent = '宇宙星轨为掌门洞开！从下方三枚永恒诸天遗物中择一铭刻，其伟力将永久贯通地面产线、宗门修为与深空星舰舰队！';
     const box = document.getElementById('evChoices');
     box.innerHTML = '';
@@ -7997,14 +8309,14 @@ export class UIManager {
     grid.className = 'relic-ceremony-grid';
     for (const entry of pending.slice(0, 3)) {
       const rId = typeof entry === 'string' ? entry : entry?.id;
-      const def = catalog[rId] || (typeof entry === 'object' ? entry : { id: rId, name: rId, icon: '✦', desc: '永久增强宗门综合实力。' });
+      const def = catalog[rId] || (typeof entry === 'object' ? entry : { id: rId, name: rId, icon: '', desc: '永久增强宗门综合实力。' });
       const card = document.createElement('div');
       card.className = 'relic-choice-card';
       card.innerHTML = `
-        <div class="relic-choice-icon">${def.icon || '✦'}</div>
+        <div class="relic-choice-icon">${def.icon || ''}</div>
         <div class="relic-choice-name">${this._esc(def.name || rId)}</div>
         <div class="relic-choice-desc">${this._esc(def.desc || '')}</div>
-        <button type="button" class="btn-primary btn-sm" style="width:100%;">✦ 铭刻此遗物</button>
+        <button type="button" class="btn-primary btn-sm" style="width:100%;">铭刻此遗物</button>
       `;
       card.addEventListener('click', () => {
         if (typeof Cosmos.pickCosmicRelic === 'function') {
@@ -8034,8 +8346,8 @@ export class UIManager {
       return;
     }
     if (this.currentModal) this.closeModal();
-    document.getElementById('evBadge').textContent = `✦ 诸天轮回飞升 · 迈入第 ${info.nextCycle} 世 (NG+)`;
-    document.getElementById('evTitle').textContent = '🌌 择一宇宙法则 · 携法重开灵枢纪元';
+    document.getElementById('evBadge').textContent = `诸天轮回飞升 · 迈入第 ${info.nextCycle} 世 (NG+)`;
+    document.getElementById('evTitle').textContent = '择一宇宙法则 · 携法重开灵枢纪元';
     document.getElementById('evDesc').textContent = `你将保留全部妖魔图鉴、配装预设、配方收藏与 1 件核心永久遗物重回元年！请从下方 6 条宇宙法则中择一铭刻——既得通天神威与轮回称号，也背负更严苛的诸天试炼！`;
     const box = document.getElementById('evChoices');
     box.innerHTML = '';
@@ -8048,12 +8360,12 @@ export class UIManager {
       card.style.borderColor = law.color || 'var(--gold)';
       card.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-          <b style="color:${law.color || '#fde68a'};font-size:13px;">${law.icon || '✦'} ${this._esc(law.name)}</b>
+          <b style="color:${law.color || '#fde68a'};font-size:13px;">${this._esc(law.name)}</b>
           <span class="badge-tag">${this._esc(law.title)}</span>
         </div>
-        <div style="font-size:11px;color:#86efac;line-height:1.4;">✦ 神威：${this._esc(law.boon)}</div>
-        <div style="font-size:11px;color:#fda4af;line-height:1.4;">⚠ 代价：${this._esc(law.curse)}</div>
-        <button type="button" class="btn-primary btn-sm" style="margin-top:auto;">✦ 携此法则轮回转生</button>
+        <div style="font-size:11px;color:#86efac;line-height:1.4;">神威：${this._esc(law.boon)}</div>
+        <div style="font-size:11px;color:#fda4af;line-height:1.4;">代价：${this._esc(law.curse)}</div>
+        <button type="button" class="btn-primary btn-sm" style="margin-top:auto;">携此法则轮回转生</button>
       `;
       card.addEventListener('click', () => {
         document.getElementById('eventModalBackdrop')?.classList.add('hidden');
@@ -8125,15 +8437,15 @@ export class UIManager {
       if (odActive) {
         const info = OrbitalDescent.getOrbitalDescentHudInfo?.(g) || {};
         const phaseTxt = info.phase === 'climax' ? '终末决战' : info.phase === 'engagement' ? '星海交锋' : info.phase === 'aftermath' ? '残骸扫荡' : '临凡逼近';
-        const strikeTxt = info.incomingStrikes > 0 ? ` · ⚠️ 光矛锁定 ${info.nextStrikeEta}s` : '';
-        const podTxt = info.incomingDropPods > 0 ? ` · ☄️ 空投×${info.incomingDropPods}` : '';
+        const strikeTxt = info.incomingStrikes > 0 ? ` · 光矛锁定 ${info.nextStrikeEta}s` : '';
+        const podTxt = info.incomingDropPods > 0 ? ` · 空投×${info.incomingDropPods}` : '';
         const rcState = this._getRailcannonFireState(g);
         const sig = `od:${info.enemyShipCount}:${info.totalEnemyHp}:${info.totalEnemyShield}:${info.incomingStrikes}:${info.nextStrikeEta}:${info.incomingDropPods}:${info.railcannonCount}:${info.domeCount}:${phaseTxt}:${rcState.hasPower ? 1 : 0}:${rcState.chargePct}`;
         if (this._lastOrbitalRibbonSig !== sig) {
           this._lastOrbitalRibbonSig = sig;
           odEl.innerHTML = '';
           const txt = document.createElement('span');
-          txt.innerHTML = `🛸 <b>${this._esc(info.primaryEnemyName || '星海母舰临凡')}</b> (${phaseTxt}) · 敌舰×${this._safeInt(info.enemyShipCount, 0)} · 舰体 ${this._safeInt(info.totalEnemyHp, 0)}/${this._safeInt(info.totalEnemyMaxHp, 1)}${info.totalEnemyMaxShield > 0 ? ` · 盾 ${this._safeInt(info.totalEnemyShield, 0)}` : ''}${strikeTxt}${podTxt}`;
+          txt.innerHTML = `<b>${this._esc(info.primaryEnemyName || '星海母舰临凡')}</b> (${phaseTxt}) · 敌舰×${this._safeInt(info.enemyShipCount, 0)} · 舰体 ${this._safeInt(info.totalEnemyHp, 0)}/${this._safeInt(info.totalEnemyMaxHp, 1)}${info.totalEnemyMaxShield > 0 ? ` · 盾 ${this._safeInt(info.totalEnemyShield, 0)}` : ''}${strikeTxt}${podTxt}`;
           odEl.appendChild(txt);
           if (info.railcannonCount > 0 && info.enemyShipCount > 0) {
             const fireBtn = document.createElement('button');
@@ -8142,8 +8454,8 @@ export class UIManager {
             fireBtn.style.marginLeft = '8px';
             fireBtn.disabled = !rcState.canFire;
             fireBtn.textContent = !rcState.hasPower
-              ? '⚡ 电力不足 (需防御供电≥25%)'
-              : (rcState.canFire ? `⚡ 拒止炮反击 (×${info.railcannonCount})` : `⚡ 拒止炮充能中 (${rcState.chargePct}%)`);
+              ? '电力不足 (需防御供电≥25%)'
+              : (rcState.canFire ? `拒止炮反击 (×${info.railcannonCount})` : `拒止炮充能中 (${rcState.chargePct}%)`);
             fireBtn.addEventListener('click', () => {
               Megastructures.fireOrbitalRailcannon?.(g);
               this.updateHud();
@@ -8161,7 +8473,7 @@ export class UIManager {
           this._lastOrbitalRibbonSig = sig;
           odEl.innerHTML = '';
           const txt = document.createElement('span');
-          txt.innerHTML = `${actDef?.icon || '🛰️'} <b>${this._esc(actDef?.name || offAct.name || '天外异变')}</b>${scoutHp > 0 ? ` · 侦察阵列耐久 ${scoutHp}` : ` · 剩余守卫 ${this._safeInt(offAct.remaining, 0)}`}`;
+          txt.innerHTML = `<b>${this._esc(actDef?.name || offAct.name || '天外异变')}</b>${scoutHp > 0 ? ` · 侦察阵列耐久 ${scoutHp}` : ` · 剩余守卫 ${this._safeInt(offAct.remaining, 0)}`}`;
           odEl.appendChild(txt);
           if (offAct.actId === 'act2_orbital_scout' && Megastructures.hasCommissionedMegastructure?.(g, 'orbital_railcannon')) {
             const shotBtn = document.createElement('button');
@@ -8170,8 +8482,8 @@ export class UIManager {
             shotBtn.style.marginLeft = '8px';
             shotBtn.disabled = !rcState.canFire;
             shotBtn.textContent = !rcState.hasPower
-              ? '⚡ 电力不足 (需≥25%)'
-              : (rcState.canFire ? '⚡ 发射拒止炮击落' : `⚡ 充能中 (${rcState.chargePct}%)`);
+              ? '电力不足 (需≥25%)'
+              : (rcState.canFire ? '发射拒止炮击落' : `充能中 (${rcState.chargePct}%)`);
             shotBtn.title = rcState.canFire
               ? '发射九霄乾坤拒止巨炮击落高轨侦察阵列'
               : (!rcState.hasPower ? '灵能电网防御回路供电不足（需 gen > 0 且 ≥ 25%）' : `拒止巨炮蓄能中（当前 ${rcState.chargePct}%/100%）`);
@@ -8199,7 +8511,7 @@ export class UIManager {
         const sig = `raid:${ar.id}:${ar.tactic}:${ar.remaining}:${pendingPods}`;
         if (this._lastRaidRibbonSig !== sig) {
           this._lastRaidRibbonSig = sig;
-          raidEl.innerHTML = `${tDef?.icon || '⚔️'} <b>天机袭击 · ${this._esc(tDef?.name || ar.name || '敌袭')}</b> · 余敌 <b>${this._safeInt(ar.remaining, 0)}</b>${pendingPods > 0 ? ` · ☄️ 空降舱×${pendingPods}` : ''}`;
+          raidEl.innerHTML = `<b>天机袭击 · ${this._esc(tDef?.name || ar.name || '敌袭')}</b> · 余敌 <b>${this._safeInt(ar.remaining, 0)}</b>${pendingPods > 0 ? ` · 空降舱×${pendingPods}` : ''}`;
         }
         raidEl.classList.remove('hidden');
       } else {
@@ -8223,21 +8535,21 @@ export class UIManager {
           this._lastVehicleHudSig = sig;
           vehEl.innerHTML = '';
           const infoSpan = document.createElement('span');
-          infoSpan.innerHTML = `🚗 <b>${this._esc(av.name)}</b> · 速 ${spd} · 护甲 ${hp}/${maxHp} · 储能 ${en}/${maxEn}${av.stats.turretCount > 0 ? ` · 炮塔×${av.stats.turretCount}` : ''}`;
+          infoSpan.innerHTML = `<b>${this._esc(av.name)}</b> · 速 ${spd} · 护甲 ${hp}/${maxHp} · 储能 ${en}/${maxEn}${av.stats.turretCount > 0 ? ` · 炮塔×${av.stats.turretCount}` : ''}`;
           const lightBtn = document.createElement('button');
           lightBtn.type = 'button';
           lightBtn.className = 'btn-mini';
-          lightBtn.textContent = av.lightsOn ? '🔦 灯:开' : '🔦 灯:关';
+          lightBtn.textContent = av.lightsOn ? '灯:开' : '灯:关';
           lightBtn.addEventListener('click', () => { av.lightsOn = !av.lightsOn; g.audio?.play?.('click'); this._lastVehicleHudSig = ''; this.updateHud(); });
           const turBtn = document.createElement('button');
           turBtn.type = 'button';
           turBtn.className = 'btn-mini';
-          turBtn.textContent = av.turretsOn ? '🔫 炮:开' : '🔫 炮:关';
+          turBtn.textContent = av.turretsOn ? '炮:开' : '炮:关';
           turBtn.addEventListener('click', () => { av.turretsOn = !av.turretsOn; g.audio?.play?.('click'); this._lastVehicleHudSig = ''; this.updateHud(); });
           const garBtn = document.createElement('button');
           garBtn.type = 'button';
           garBtn.className = 'btn-mini btn-gold';
-          garBtn.textContent = '🔧 车库';
+          garBtn.textContent = '车库';
           garBtn.addEventListener('click', () => this.openModal('colony', 'vehicles', { bypassLock: true }));
           const exitBtn = document.createElement('button');
           exitBtn.type = 'button';
@@ -8275,7 +8587,7 @@ export class UIManager {
           edEl.innerHTML = '';
           const lbl = document.createElement('span');
           lbl.style.cssText = 'font-size:10.5px;color:#d8b4fe;font-weight:700;margin-right:2px;';
-          lbl.textContent = '☄️ 天基敕令';
+          lbl.textContent = '天基敕令';
           edEl.appendChild(lbl);
           for (const ed of list) {
             const btn = document.createElement('button');
@@ -8284,7 +8596,7 @@ export class UIManager {
             const cdSec = Math.ceil(ed.cooldownRemaining || 0);
             btn.disabled = !ed.unlocked && !g._devGodMode;
             btn.title = `${ed.name}：${ed.desc}${!ed.unlocked ? `\n（${ed.unlockHint || '需解锁对应巨构'}）` : ''}`;
-            btn.textContent = `${ed.icon} ${ed.name}${cdSec > 0 ? ` (${cdSec}s)` : ''}`;
+            btn.textContent = `${ed.name}${cdSec > 0 ? ` (${cdSec}s)` : ''}`;
             btn.addEventListener('click', () => {
               if (g.activeEdictSelection === ed.id) {
                 g.clearBuildSelection();
@@ -8427,7 +8739,7 @@ export class UIManager {
               const bdef = Expeditions.RIFT_BLESSING_DEFS?.[bid] || (typeof bEntry === 'object' ? bEntry : null);
               const pip = document.createElement('span');
               pip.className = 'rift-pip';
-              pip.textContent = bdef?.icon || '✦';
+              pip.textContent = bdef?.icon || '';
               pip.title = `${bdef?.name || bid || '赐福'} · ${bdef?.shortDesc || bdef?.effect || bdef?.desc || ''}`;
               pips.appendChild(pip);
             }
@@ -8474,7 +8786,7 @@ export class UIManager {
       }
     }
 
-    // 1b) v3.2.1 秘境通关胜利横幅 + 一键「🔄 再刷一把」(#riftVictoryBanner)
+    // 1b) v3.2.1 秘境通关胜利横幅 + 一键「再刷一把」(#riftVictoryBanner)
     const vicEl = document.getElementById('riftVictoryBanner');
     if (vicEl) {
       const isVictory = Boolean(running && sum && !sum.active && sum.phase === 'victory');
@@ -8494,7 +8806,7 @@ export class UIManager {
 
           const tag = document.createElement('div');
           tag.className = 'unlock-banner-tag';
-          tag.textContent = `🏆 ${tierName} · ${speedBonus ? `⚡极速 ${clearSec}s` : `⏱ ${clearSec}s`}`;
+          tag.textContent = `${tierName} · ${speedBonus ? `极速 ${clearSec}s` : `⏱ ${clearSec}s`}`;
 
           const title = document.createElement('div');
           title.className = 'unlock-banner-title';
@@ -8502,7 +8814,7 @@ export class UIManager {
 
           const sub = document.createElement('div');
           sub.className = 'unlock-banner-sub';
-          sub.textContent = `⚔ 斩敌 ${kills} · 🏅 累计 ${clears} 胜 · 爆装磁吸中`;
+          sub.textContent = `斩敌 ${kills} · 累计 ${clears} 胜 · 爆装磁吸中`;
 
           const actions = document.createElement('div');
           actions.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;flex-wrap:wrap;';
@@ -8514,7 +8826,7 @@ export class UIManager {
           replayBtn.dataset.action = 'rift-replay';
           replayBtn.dataset.tier = String(nextTier);
           replayBtn.style.cssText = 'padding:7px 18px;font-size:13.5px;border-radius:3px;cursor:pointer;';
-          replayBtn.textContent = tier < 5 ? `🔄 再刷一把 · 冲击 ${nextTier} 阶` : '🔄 再刷一把 · 巅峰 5 阶';
+          replayBtn.textContent = tier < 5 ? `再刷一把 · 冲击 ${nextTier} 阶` : '再刷一把 · 巅峰 5 阶';
           replayBtn.addEventListener('click', () => {
             this.restartRiftExpedition(nextTier);
           });
@@ -8528,7 +8840,7 @@ export class UIManager {
             sameBtn.dataset.action = 'rift-replay-same';
             sameBtn.dataset.tier = String(tier);
             sameBtn.style.cssText = 'padding:6px 12px;font-size:12px;border-radius:3px;cursor:pointer;';
-            sameBtn.textContent = `⚡ 同阶速刷 (${tier}阶)`;
+            sameBtn.textContent = `同阶速刷 (${tier}阶)`;
             sameBtn.addEventListener('click', () => {
               this.restartRiftExpedition(tier);
             });
@@ -8541,7 +8853,7 @@ export class UIManager {
           closeBtn.className = 'btn-mini btn-secondary';
           closeBtn.style.cssText = 'padding:5px 10px;cursor:pointer;';
           closeBtn.title = '收起胜利横幅';
-          closeBtn.textContent = '✕ 收起';
+          closeBtn.textContent = '× 收起';
           closeBtn.addEventListener('click', () => {
             this._dismissedRiftVictoryKey = victoryKey;
             this._lastRiftVictorySig = '';
@@ -8578,14 +8890,14 @@ export class UIManager {
           dnEl.innerHTML = '';
           const row = document.createElement('div');
           row.className = 'downed-banner-row';
-          row.innerHTML = `<span>🩸 重伤倒地 · 队友靠近按 [F] 救援 (${sec}s)</span>`;
+          row.innerHTML = `<span>重伤倒地 · 队友靠近按 [F] 救援 (${sec}s)</span>`;
           const sosBtn = document.createElement('button');
           sosBtn.type = 'button';
           sosBtn.className = 'btn-mini btn-gold';
-          sosBtn.textContent = '🆘 呼救';
+          sosBtn.textContent = '呼救';
           sosBtn.addEventListener('click', () => {
-            Multiplayer.sendChatBubble?.(g, '🆘 我倒地了！快来按 [F] 救我！');
-            g.toast('🆘 已向队友发送求救信标！', 'warn');
+            Multiplayer.sendChatBubble?.(g, '我倒地了！快来按 [F] 救我！');
+            g.toast('已向队友发送求救信标！', 'warn');
           });
           row.appendChild(sosBtn);
           const track = document.createElement('div');
@@ -8619,7 +8931,7 @@ export class UIManager {
           const head = document.createElement('div');
           head.className = 'rift-blessing-header';
           head.innerHTML = `
-            <div class="rift-blessing-title">✦ 秘境赐福 · 三选一 ✦</div>
+            <div class="rift-blessing-title">秘境赐福 · 三选一 </div>
             <div class="rift-blessing-sub">点击卡片或按 [1] [2] [3] 秒选强化</div>
           `;
           const grid = document.createElement('div');
@@ -8637,7 +8949,7 @@ export class UIManager {
             card.innerHTML = `
               <span class="rift-bless-key">[${idx + 1}]</span>
               ${stacks > 0 ? `<span class="rift-bless-stack">已有 ×${stacks}</span>` : ''}
-              <div class="rift-bless-icon">${this._esc(def.icon || '⚡')}</div>
+              <div class="rift-bless-icon">${this._esc(def.icon || '')}</div>
               <div class="rift-bless-name">${this._esc(shortName)}</div>
               <div class="rift-bless-effect">${this._esc(shortFx)}</div>
             `;
@@ -8660,13 +8972,13 @@ export class UIManager {
     const inRift = !!g.expeditions?.active;
     const hasVeh = !!Vehicles.getActiveVehicle?.(g);
     return [
-      { id: 'weapon', icon: '⚔️', label: '切武器', run: () => g.cycleOwnedWeapon?.() },
-      { id: 'beast', icon: '🐾', label: '兽绝技', run: () => g._handleBeastSkillKey?.() },
-      { id: 'dash', icon: '💨', label: '灵气闪', run: () => g.triggerQiDashForward?.() },
-      { id: 'overclock', icon: '⚡', label: '超频', run: () => g.triggerOverclock?.() },
+      { id: 'weapon', icon: '', label: '切武器', run: () => g.cycleOwnedWeapon?.() },
+      { id: 'beast', icon: '', label: '兽绝技', run: () => g._handleBeastSkillKey?.() },
+      { id: 'dash', icon: '', label: '灵气闪', run: () => g.triggerQiDashForward?.() },
+      { id: 'overclock', icon: '', label: '超频', run: () => g.triggerOverclock?.() },
       {
         id: 'vehicle',
-        icon: '🚗',
+        icon: '',
         label: hasVeh ? '下战车' : '战车',
         run: () => {
           if (Vehicles.getActiveVehicle?.(g)) {
@@ -8685,25 +8997,25 @@ export class UIManager {
       },
       {
         id: 'rift',
-        icon: '🌀',
+        icon: '',
         label: inRift ? '退秘境' : '刷秘境',
         run: () => g.enterOrToggleRiftExpedition?.(),
       },
       {
         id: 'sig_focus',
-        icon: '🔥',
+        icon: '',
         label: inCoop ? '集火!' : '全军冲',
         run: () => {
-          if (inCoop) Multiplayer.sendChatBubble?.(g, '⚔️ 集火！跟我冲！');
+          if (inCoop) Multiplayer.sendChatBubble?.(g, '集火！跟我冲！');
           else g.setSquadOrder?.('charge');
         },
       },
       {
         id: 'sig_sos',
-        icon: '🆘',
+        icon: '',
         label: inCoop ? '求援!' : '回宗门',
         run: () => {
-          if (inCoop) Multiplayer.sendChatBubble?.(g, '🆘 救命！快过来支援！');
+          if (inCoop) Multiplayer.sendChatBubble?.(g, '救命！快过来支援！');
           else g.recallToSectHome?.();
         },
       },
@@ -8728,7 +9040,7 @@ export class UIManager {
     const center = document.createElement('div');
     center.className = 'radial-center-badge';
     center.id = 'radialCenterBadge';
-    center.innerHTML = `<span class="radial-center-icon">🧭</span><span class="radial-center-label">松开 Q 执行</span>`;
+    center.innerHTML = `<span class="radial-center-icon"></span><span class="radial-center-label">松开 Q 执行</span>`;
     ring.appendChild(center);
 
     const radius = 114;
@@ -8777,7 +9089,7 @@ export class UIManager {
       const sec = idx >= 0 ? this._radialSectors[idx] : null;
       center.innerHTML = sec
         ? `<span class="radial-center-icon">${this._esc(sec.icon)}</span><span class="radial-center-label">${this._esc(sec.label)}</span>`
-        : `<span class="radial-center-icon">🧭</span><span class="radial-center-label">松开取消</span>`;
+        : `<span class="radial-center-icon"></span><span class="radial-center-label">松开取消</span>`;
     }
   }
 
@@ -8850,7 +9162,7 @@ export class UIManager {
       card.title = part.effectDesc || '';
       card.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;">
-          <span>${part.icon} ${this._esc(part.name)}</span>
+          <span>${this._uiIco("wargear", 12)} ${this._esc(part.name)}</span>
           <span class="mono" style="color:${val < 45 ? '#f87171' : val < 78 ? '#fbbf24' : '#38f9d7'}">${val}%</span>
         </div>
         <div class="v30-hp-bar"><div class="v30-hp-fill ${fillCls}" style="width:${Math.max(0, Math.min(100, val))}%"></div></div>
@@ -8863,7 +9175,7 @@ export class UIManager {
     const condWrap = document.createElement('div');
     condWrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:4px;';
     if (!sum.conditions.length) {
-      condWrap.innerHTML = '<div style="font-size:11.5px;color:#86efac;">✅ 掌门当前体魄安泰，无流血、尸毒、骨折、冻伤或灵脉灼伤病灶。</div>';
+      condWrap.innerHTML = '<div style="font-size:11.5px;color:#86efac;">掌门当前体魄安泰，无流血、尸毒、骨折、冻伤或灵脉灼伤病灶。</div>';
     } else {
       for (const c of sum.conditions) {
         const def = c.def || Anatomy.CONDITION_DEFS?.[c.id];
@@ -8873,7 +9185,7 @@ export class UIManager {
         row.style.borderColor = def?.color || '#f87171';
         row.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-            <b style="color:${def?.color || '#fca5a5'}">${def?.icon || '⚠️'} ${this._esc(def?.name || c.id)}（${this._esc(partName)} · 严重度 ${Math.round(c.severity || 0)}%）</b>
+            <b style="color:${def?.color || '#fca5a5'}">${this._uiIco("warning", 11)} ${this._esc(def?.name || c.id)}（${this._esc(partName)} · 严重度 ${Math.round(c.severity || 0)}%）</b>
             <span style="font-size:11px;color:var(--text-muted);">预计余 ${Math.ceil(c.timer || 0)}s</span>
           </div>
           <div style="font-size:11px;color:#d6cab5;">${this._esc(def?.desc || '')}</div>
@@ -8889,7 +9201,7 @@ export class UIManager {
           const b = document.createElement('button');
           b.type = 'button';
           b.className = 'btn-primary btn-sm';
-          b.textContent = `💊 使用 ${ITEMS[tid]?.name || tid} (余${cnt})`;
+          b.textContent = `使用 ${ITEMS[tid]?.name || tid} (余${cnt})`;
           b.addEventListener('click', () => {
             Anatomy.treatCondition?.(g, tid, c.id);
             g.syncBackpack?.();
@@ -8919,15 +9231,15 @@ export class UIManager {
     sec2Head.innerHTML = `
       <span class="v30-section-title">灵枢义体（独立开关 · 储能与散热）</span>
       <div class="v29-head-pills">
-        <span class="v29-pill jade">🔋 储能 ${Math.round(sum.energy)}/${Math.round(sum.maxEnergy)}</span>
-        <span class="v29-pill ${sum.overheated ? 'danger' : 'sky'}">🌡️ 热量 ${Math.round(sum.heat)}/100${sum.overheated ? ' · 过热!' : ''}</span>
+        <span class="v29-pill jade">储能 ${Math.round(sum.energy)}/${Math.round(sum.maxEnergy)}</span>
+        <span class="v29-pill ${sum.overheated ? 'danger' : 'sky'}">热量 ${Math.round(sum.heat)}/100${sum.overheated ? ' · 过热!' : ''}</span>
       </div>
     `;
     if ((g.inv?.battery || 0) > 0 || (g.inv?.power_cell || 0) > 0) {
       const chgBtn = document.createElement('button');
       chgBtn.type = 'button';
       chgBtn.className = 'btn-secondary btn-sm';
-      chgBtn.textContent = '🔋 电池瞬充义体';
+      chgBtn.textContent = '电池瞬充义体';
       chgBtn.addEventListener('click', () => {
         Anatomy.rechargeBionicEnergy?.(g, 1);
         g.syncBackpack?.();
@@ -8948,7 +9260,7 @@ export class UIManager {
       card.className = `v30-mini-card ${inst?.active ? 'active' : inst ? 'equipped' : ''}`;
       card.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <b>${def.icon} ${this._esc(def.name)}</b>
+          <b>${this._esc(def.name)}</b>
           <span class="badge-tag">${inst ? (inst.active ? '● 运行中' : '○ 待机') : (invQty > 0 ? `持有×${invQty}` : '未装配')}</span>
         </div>
         <div style="font-size:11px;color:#d6cab5;line-height:1.4;">${this._esc(def.desc)}</div>
@@ -8960,7 +9272,7 @@ export class UIManager {
         const togBtn = document.createElement('button');
         togBtn.type = 'button';
         togBtn.className = inst.active ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
-        togBtn.textContent = inst.active ? '⏸ 关闭' : '⚡ 启动';
+        togBtn.textContent = inst.active ? '⏸ 关闭' : '启动';
         togBtn.addEventListener('click', () => {
           Anatomy.toggleBionic?.(g, def.id);
           this.renderModal();
@@ -8980,7 +9292,7 @@ export class UIManager {
         addBtn.type = 'button';
         addBtn.className = (invQty > 0 || g._devGodMode) ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
         addBtn.disabled = invQty <= 0 && !g._devGodMode;
-        addBtn.textContent = (invQty > 0 || g._devGodMode) ? '🔧 植入义体' : `需先在【合成】锻造 ${ITEMS[def.itemId]?.name || def.name}`;
+        addBtn.textContent = (invQty > 0 || g._devGodMode) ? '植入义体' : `需先在【合成】锻造 ${ITEMS[def.itemId]?.name || def.name}`;
         addBtn.addEventListener('click', () => {
           Anatomy.installBionic?.(g, def.id);
           g.syncBackpack?.();
@@ -9014,18 +9326,18 @@ export class UIManager {
       card.className = `v30-mini-card ${hasIt ? 'equipped' : ''}`;
       card.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <b>${def.icon} ${this._esc(def.name)}</b>
-          <span class="badge-tag">${hasIt ? '✦ 已觉醒' : (blockedBy ? `与${blockedBy}互斥` : '可觉醒')}</span>
+          <b>${this._esc(def.name)}</b>
+          <span class="badge-tag">${hasIt ? '已觉醒' : (blockedBy ? `与${blockedBy}互斥` : '可觉醒')}</span>
         </div>
-        <div style="font-size:11px;color:#86efac;">✦ 收益：${this._esc(def.benefit || '')}</div>
-        <div style="font-size:11px;color:#fca5a5;">⚠ 代价：${this._esc(def.tradeoff || '')}</div>
+        <div style="font-size:11px;color:#86efac;">收益：${this._esc(def.benefit || '')}</div>
+        <div style="font-size:11px;color:#fca5a5;">代价：${this._esc(def.tradeoff || '')}</div>
         ${!hasIt ? `<div class="cost-row">${this._costHtmlRich(def.cost)}</div>` : ''}
       `;
       const btn = document.createElement('button');
       btn.type = 'button';
       if (hasIt) {
         btn.className = 'btn-secondary btn-sm';
-        btn.textContent = '🧹 洗髓净化此血脉';
+        btn.textContent = '洗髓净化此血脉';
         btn.addEventListener('click', () => {
           Anatomy.purgeMutation?.(g, def.id);
           this.renderModal();
@@ -9033,7 +9345,7 @@ export class UIManager {
       } else {
         btn.className = 'btn-primary btn-sm';
         btn.disabled = !!blockedBy;
-        btn.textContent = blockedBy ? `需先净化【${blockedBy}】` : `✨ 觉醒【${def.name}】`;
+        btn.textContent = blockedBy ? `需先净化【${blockedBy}】` : `觉醒【${def.name}】`;
         btn.addEventListener('click', () => {
           Anatomy.awakenMutation?.(g, def.id);
           g.syncBackpack?.();
@@ -9057,7 +9369,7 @@ export class UIManager {
     }
 
     const curWepId = sum.weaponId || g.player?.weapon || 'wood_sword';
-    const wepDef = EQUIPMENT.weapons?.[curWepId] || { id: curWepId, name: curWepId, icon: '⚔️', type: 'melee' };
+    const wepDef = EQUIPMENT.weapons?.[curWepId] || { id: curWepId, name: curWepId, icon: '', type: 'melee' };
     const wepType = wepDef.type || (wepDef.ranged ? 'ranged' : 'melee');
     const mods = sum.weaponModifiers || {};
     const mag = sum.magazine;
@@ -9070,10 +9382,10 @@ export class UIManager {
     head1.innerHTML = `
       <span class="v30-section-title">当前武器改装：${this._pxIconHtml(curWepId, wepDef.icon || '', 'px-icon-sm')} ${this._esc(wepDef.name)}</span>
       <div class="v29-head-pills">
-        <span class="v29-pill sky">🔊 声波 ×${(mods.noiseMult || 1).toFixed(2)}</span>
-        ${mods.critBonus > 0 ? `<span class="v29-pill gold">🎯 暴击 +${Math.round(mods.critBonus * 100)}%</span>` : ''}
-        ${mods.projSpeedMult > 1 ? `<span class="v29-pill jade">⚡ 弹速 ×${mods.projSpeedMult.toFixed(2)}</span>` : ''}
-        ${mods.qiOnHit > 0 ? `<span class="v29-pill jade">✨ 命中回气 +${mods.qiOnHit}</span>` : ''}
+        <span class="v29-pill sky">声波 ×${(mods.noiseMult || 1).toFixed(2)}</span>
+        ${mods.critBonus > 0 ? `<span class="v29-pill gold">暴击 +${Math.round(mods.critBonus * 100)}%</span>` : ''}
+        ${mods.projSpeedMult > 1 ? `<span class="v29-pill jade">弹速 ×${mods.projSpeedMult.toFixed(2)}</span>` : ''}
+        ${mods.qiOnHit > 0 ? `<span class="v29-pill jade">命中回气 +${mods.qiOnHit}</span>` : ''}
       </div>
     `;
     sec1.appendChild(head1);
@@ -9082,12 +9394,12 @@ export class UIManager {
       const magBar = document.createElement('div');
       magBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:6px 9px;background:rgba(12,18,22,0.85);border:1px solid rgba(148,163,184,0.3);border-radius:2px;font-size:11.5px;';
       const reserve = Math.floor(g.inv?.ammo || 0);
-      magBar.innerHTML = `<span>📦 弹匣容量：<b>${mag.loaded}/${mag.capacity}</b> 发 · 背包备弹：<b>${reserve}</b> 发（严格弹药守恒）</span>`;
+      magBar.innerHTML = `<span>弹匣容量：<b>${mag.loaded}/${mag.capacity}</b> 发 · 背包备弹：<b>${reserve}</b> 发（严格弹药守恒）</span>`;
       const relBtn = document.createElement('button');
       relBtn.type = 'button';
       relBtn.className = 'btn-primary btn-sm';
       relBtn.disabled = mag.loaded >= mag.capacity || reserve <= 0;
-      relBtn.textContent = mag.loaded >= mag.capacity ? '✓ 弹匣已满' : '🔄 立即换弹';
+      relBtn.textContent = mag.loaded >= mag.capacity ? '[已成] 弹匣已满' : '立即换弹';
       relBtn.addEventListener('click', () => {
         ScavengeMod.reloadWeapon?.(g, curWepId);
         g.syncBackpack?.();
@@ -9109,8 +9421,8 @@ export class UIManager {
       card.className = `v30-mini-card ${installed ? 'active' : ''}`;
       card.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <b>${def.icon} ${this._esc(def.name)}</b>
-          <span class="badge-tag">${installed ? '✓ 已装配' : (compat ? `库存×${haveQty}` : '槽位不兼容')}</span>
+          <b>${this._esc(def.name)}</b>
+          <span class="badge-tag">${installed ? '[已成] 已装配' : (compat ? `库存×${haveQty}` : '槽位不兼容')}</span>
         </div>
         <div style="font-size:11px;color:#d6cab5;line-height:1.4;">${this._esc(def.desc)}</div>
       `;
@@ -9118,7 +9430,7 @@ export class UIManager {
       btn.type = 'button';
       if (installed) {
         btn.className = 'btn-danger btn-sm';
-        btn.textContent = '🔧 卸下配件（返还行囊）';
+        btn.textContent = '卸下配件（返还行囊）';
         btn.addEventListener('click', () => {
           ScavengeMod.removeWeaponMod?.(g, curWepId, def.id);
           g.syncBackpack?.();
@@ -9127,7 +9439,7 @@ export class UIManager {
       } else {
         btn.className = (compat && (haveQty > 0 || g._devGodMode)) ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
         btn.disabled = !compat || (haveQty <= 0 && !g._devGodMode);
-        btn.textContent = !compat ? '此武器不支持该改装槽' : (haveQty > 0 || g._devGodMode) ? '⚙️ 安装到当前神兵' : `缺少配件 ${ITEMS[def.itemId]?.name || def.name}`;
+        btn.textContent = !compat ? '此武器不支持该改装槽' : (haveQty > 0 || g._devGodMode) ? '安装到当前神兵' : `缺少配件 ${ITEMS[def.itemId]?.name || def.name}`;
         btn.addEventListener('click', () => {
           ScavengeMod.installWeaponMod?.(g, curWepId, def.id);
           g.syncBackpack?.();
@@ -9160,7 +9472,7 @@ export class UIManager {
       card.className = 'v30-mini-card';
       card.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <b>${this._pxIconHtml(key, ITEMS[key]?.icon || '🔩', 'px-icon-sm')} ${this._esc(spec.label)}</b>
+          <b>${this._pxIconHtml(key, ITEMS[key]?.icon || '', 'px-icon-sm')} ${this._esc(spec.label)}</b>
           <span class="badge-tag">需 ${spec.reqQty} / 持 ${have}</span>
         </div>
         <div style="font-size:11px;color:#a7f3d0;">产出：${this._esc(yieldsTxt)}</div>
@@ -9172,7 +9484,7 @@ export class UIManager {
       quietBtn.type = 'button';
       quietBtn.className = canDo ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
       quietBtn.disabled = !canDo;
-      quietBtn.textContent = '🔇 手工静音拆解';
+      quietBtn.textContent = '手工静音拆解';
       quietBtn.addEventListener('click', () => {
         ScavengeMod.disassembleTarget?.(g, { kind: 'item', itemId: key }, { mode: 'manual' });
         g.syncBackpack?.();
@@ -9182,7 +9494,7 @@ export class UIManager {
       pwrBtn.type = 'button';
       pwrBtn.className = canDo ? 'btn-secondary btn-sm' : 'btn-secondary btn-sm';
       pwrBtn.disabled = !canDo;
-      pwrBtn.textContent = '⚡ 电动高速拆解';
+      pwrBtn.textContent = '电动高速拆解';
       pwrBtn.addEventListener('click', () => {
         ScavengeMod.disassembleTarget?.(g, { kind: 'item', itemId: key }, { mode: 'power' });
         g.syncBackpack?.();
@@ -9222,7 +9534,7 @@ export class UIManager {
       card.className = `item-card ${builtCount > 0 ? 'unlocked' : ''}`;
       card.innerHTML = `
         <div class="item-card-head">
-          <span class="item-card-title">${def.icon} ${this._esc(def.name)}</span>
+          <span class="item-card-title">${this._esc(def.name)}</span>
           <span class="badge-tag">${def.width}×${def.height} · -${def.powerUse}kW</span>
         </div>
         <div class="item-card-desc">${this._esc(def.desc)}</div>
@@ -9231,7 +9543,7 @@ export class UIManager {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn-primary btn-sm';
-      btn.textContent = builtCount > 0 ? `📐 再建一座【${def.shortName}】` : `📐 选址奠基【${def.shortName}】`;
+      btn.textContent = builtCount > 0 ? `再建一座【${def.shortName}】` : `选址奠基【${def.shortName}】`;
       btn.addEventListener('click', () => {
         g.selectMegastructureBuild(def.id);
       });
@@ -9259,18 +9571,18 @@ export class UIManager {
         const pipsHtml = (Megastructures.MEGA_STAGES || []).map(st => {
           const done = m.commissioned || m.stage > st.stage;
           const cur = !m.commissioned && m.stage === st.stage;
-          return `<span class="v30-stage-pip ${done ? 'done' : ''}">${done ? '✓' : cur ? '▶' : '○'} ${st.stage}.${st.name}</span>`;
+          return `<span class="v30-stage-pip ${done ? 'done' : ''}">${done ? '√' : cur ? '▶' : '○'} ${st.stage}.${st.name}</span>`;
         }).join('');
         card.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-            <b>${m.icon || '🏗️'} ${this._esc(m.name)} (${m.anchorTx},${m.anchorTy} · ${m.width}×${m.height})</b>
+            <b>${this._uiIco("factory", 12)} ${this._esc(m.name)} (${m.anchorTx},${m.anchorTy} · ${m.width}×${m.height})</b>
             <div class="v30-stage-pips">${pipsHtml}</div>
           </div>
           <div style="font-size:11px;color:#d6cab5;">
-            耐久 <b>${Math.round(m.hp)}/${Math.round(m.maxHp)}</b> · ${m.commissioned ? '<span style="color:#86efac;">✦ 已竣工启阵</span>' : `当前阶段进度 ${pct}%（门人自动施工或掌门督工）`}
-            ${m.kind === 'orbital_railcannon' && m.commissioned ? ` · ⚡ 充能 ${Math.round(m.charge || 0)}/${m.maxCharge || 100}%` : ''}
-            ${m.kind === 'planetary_dome' && m.commissioned ? ` · 🛡️ 星穹盾 ${Math.round(m.shieldCharge || 0)}/${m.maxShieldCharge || 1000}` : ''}
-            ${m.kind === 'rocket_starport' && m.commissioned ? ` · 🚀 累计升空 ${this._safeInt(m.launchesCount, 0)} 次` : ''}
+            耐久 <b>${Math.round(m.hp)}/${Math.round(m.maxHp)}</b> · ${m.commissioned ? '<span style="color:#86efac;">已竣工启阵</span>' : `当前阶段进度 ${pct}%（门人自动施工或掌门督工）`}
+            ${m.kind === 'orbital_railcannon' && m.commissioned ? ` · 充能 ${Math.round(m.charge || 0)}/${m.maxCharge || 100}%` : ''}
+            ${m.kind === 'planetary_dome' && m.commissioned ? ` · 星穹盾 ${Math.round(m.shieldCharge || 0)}/${m.maxShieldCharge || 1000}` : ''}
+            ${m.kind === 'rocket_starport' && m.commissioned ? ` · 累计升空 ${this._safeInt(m.launchesCount, 0)} 次` : ''}
           </div>
         `;
         const actRow = document.createElement('div');
@@ -9278,7 +9590,7 @@ export class UIManager {
         const locBtn = document.createElement('button');
         locBtn.type = 'button';
         locBtn.className = 'btn-secondary btn-sm';
-        locBtn.textContent = '🎯 定位';
+        locBtn.textContent = '定位';
         locBtn.addEventListener('click', () => {
           this.closeModal();
           g.panCameraToTile?.(m.anchorTx + Math.floor(m.width / 2), m.anchorTy + Math.floor(m.height / 2), m.name);
@@ -9289,7 +9601,7 @@ export class UIManager {
           const workBtn = document.createElement('button');
           workBtn.type = 'button';
           workBtn.className = 'btn-primary btn-sm';
-          workBtn.textContent = '🔨 亲临督工 (+8s)';
+          workBtn.textContent = '亲临督工 (+8s)';
           workBtn.addEventListener('click', () => {
             Megastructures.contributeConstructionWork?.(g, m.id, 8);
             this.renderModal();
@@ -9302,8 +9614,8 @@ export class UIManager {
           fireBtn.className = rcState.canFire ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
           fireBtn.disabled = !rcState.canFire;
           fireBtn.textContent = !rcState.hasPower
-            ? '⚡ 电力不足 (需防御供电≥25%)'
-            : (rcState.canFire ? '⚡ 发射乾坤拒止炮 (100%)' : `⚡ 充能中 (${rcState.chargePct}%)`);
+            ? '电力不足 (需防御供电≥25%)'
+            : (rcState.canFire ? '发射乾坤拒止炮 (100%)' : `充能中 (${rcState.chargePct}%)`);
           fireBtn.addEventListener('click', () => {
             Megastructures.fireOrbitalRailcannon?.(g);
             this.renderModal();
@@ -9316,7 +9628,7 @@ export class UIManager {
             const eb = document.createElement('button');
             eb.type = 'button';
             eb.className = 'btn-secondary btn-sm';
-            eb.textContent = `${ed.icon} ${ed.name}`;
+            eb.textContent = `${ed.name}`;
             eb.addEventListener('click', () => {
               this.closeModal();
               g.selectTerraformingEdict(edId);
@@ -9337,7 +9649,7 @@ export class UIManager {
             : '空载（请装填至少 1 枚轨道模块后再点火升空）';
           const pInfo = document.createElement('div');
           pInfo.style.cssText = 'width:100%;font-size:11px;color:#bae6fd;margin:2px 0;';
-          pInfo.textContent = `📦 火箭载荷舱：${payloadTxt}`;
+          pInfo.textContent = `火箭载荷舱：${payloadTxt}`;
           card.appendChild(pInfo);
 
           const sel = document.createElement('select');
@@ -9357,7 +9669,7 @@ export class UIManager {
           loadBtn.type = 'button';
           loadBtn.className = 'btn-secondary btn-sm';
           loadBtn.disabled = ownedMods.length === 0 && !g._devGodMode;
-          loadBtn.textContent = (ownedMods.length > 0 || g._devGodMode) ? '📦 装填轨道模块' : '📦 暂无轨道模块';
+          loadBtn.textContent = (ownedMods.length > 0 || g._devGodMode) ? '装填轨道模块' : '暂无轨道模块';
           loadBtn.title = '仅允许装填合法巡天母舰轨道模块（不可装填普通生铁/灵材）';
           loadBtn.addEventListener('click', () => {
             if (!ORBITAL_ONLY_IDS.has(sel.value)) {
@@ -9366,14 +9678,14 @@ export class UIManager {
             }
             const lRes = Megastructures.loadRocketPayload?.(g, m.id, sel.value, 1, { free: !!g._devGodMode });
             if (lRes?.ok === false && lRes?.message) g.toast(lRes.message, 'warn');
-            else if (lRes?.ok) g.toast(`📦 已装填【${Vehicles.ORBITAL_MODULE_DEFS?.[lRes.canonicalId]?.name || ITEMS[sel.value]?.name || sel.value}】×1 至火箭载荷舱！`, 'good');
+            else if (lRes?.ok) g.toast(`已装填【${Vehicles.ORBITAL_MODULE_DEFS?.[lRes.canonicalId]?.name || ITEMS[sel.value]?.name || sel.value}】×1 至火箭载荷舱！`, 'good');
             g.syncBackpack?.();
             this.renderModal();
           });
           const launchBtn = document.createElement('button');
           launchBtn.type = 'button';
           launchBtn.className = 'btn-primary btn-sm';
-          launchBtn.textContent = '🚀 点火升空入轨';
+          launchBtn.textContent = '点火升空入轨';
           launchBtn.addEventListener('click', () => {
             const res = Megastructures.launchRocket?.(g, m.id, { free: !!g._devGodMode });
             if (res?.ok) {
@@ -9388,7 +9700,7 @@ export class UIManager {
           const dockBtn = document.createElement('button');
           dockBtn.type = 'button';
           dockBtn.className = 'btn-secondary btn-sm';
-          dockBtn.textContent = '🛸 前往轨道船坞';
+          dockBtn.textContent = '前往轨道船坞';
           dockBtn.addEventListener('click', () => this.openModal('colony', 'orbital', { bypassLock: true }));
           actRow.append(sel, loadBtn, launchBtn, dockBtn);
         }
@@ -9417,13 +9729,13 @@ export class UIManager {
       for (const w of sum.wrecks) {
         const card = document.createElement('div');
         card.className = 'v30-mini-card';
-        card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><b>☄️ ${this._esc(w.name || '星舰坠骸')} (${w.anchorTx},${w.anchorTy})</b><span class="badge-tag">剩余拆解段 ${w.stagesRemaining}/${w.maxStages || 3}</span></div>`;
+        card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><b>${this._esc(w.name || '星舰坠骸')} (${w.anchorTx},${w.anchorTy})</b><span class="badge-tag">剩余拆解段 ${w.stagesRemaining}/${w.maxStages || 3}</span></div>`;
         const row = document.createElement('div');
         row.className = 'v29-btn-row';
         const loc = document.createElement('button');
         loc.type = 'button';
         loc.className = 'btn-secondary btn-sm';
-        loc.textContent = '🎯 定位坠骸';
+        loc.textContent = '定位坠骸';
         loc.addEventListener('click', () => {
           this.closeModal();
           g.panCameraToTile?.(w.anchorTx + 1, w.anchorTy + 1, w.name || '星舰坠骸');
@@ -9431,7 +9743,7 @@ export class UIManager {
         const sal = document.createElement('button');
         sal.type = 'button';
         sal.className = 'btn-primary btn-sm';
-        sal.textContent = '🔧 精密拆解 (-1段)';
+        sal.textContent = '精密拆解 (-1段)';
         sal.addEventListener('click', () => {
           Megastructures.salvageCrashWreck?.(g, w.id);
           g.syncBackpack?.();
@@ -9493,7 +9805,7 @@ export class UIManager {
       const vb = document.createElement('button');
       vb.type = 'button';
       vb.className = v.id === veh.id ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
-      vb.textContent = `🚗 ${v.name} (${v.gridSize}×${v.gridSize})${st.activeVehicleId === v.id ? ' · 驾驶中' : ''}`;
+      vb.textContent = `${v.name} (${v.gridSize}×${v.gridSize})${st.activeVehicleId === v.id ? ' · 驾驶中' : ''}`;
       vb.addEventListener('click', () => {
         this.selectedVehicleId = v.id;
         this.renderModal();
@@ -9506,11 +9818,11 @@ export class UIManager {
     tele.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:6px 9px;background:rgba(10,16,18,0.85);border:1px solid rgba(87,196,173,0.35);border-radius:2px;font-size:11.5px;';
     tele.innerHTML = `
       <div class="v29-head-pills">
-        <span class="v29-pill jade">❤️ 护甲 ${Math.round(veh.hp ?? vs.hp ?? 0)}/${Math.round(veh.maxHp ?? vs.maxHp ?? 0)}</span>
-        <span class="v29-pill sky">⚡ 极速 ${Math.round(vs.maxSpeed || 0)} · 重 ${Math.round(vs.massKg || 0)}kg</span>
-        <span class="v29-pill gold">🔋 储能 ${Math.round(veh.energy || 0)}/${Math.round(veh.maxEnergy || 0)} · 净电 ${Math.round((vs.powerGen || 0) - (vs.powerUse || 0))}</span>
-        <span class="v29-pill">🔫 炮塔×${vs.turretCount || 0} · 📦 货箱 ${Math.round(vs.cargoWeight || 0)}/${vs.cargoCap || 0}</span>
-        ${!vs.canDrive ? '<span class="v29-pill danger">⚠️ 需驾驶座+引擎+轮/履带/悬浮才可行驶</span>' : '<span class="v29-pill jade">✅ 可驾驶出征</span>'}
+        <span class="v29-pill jade">护甲 ${Math.round(veh.hp ?? vs.hp ?? 0)}/${Math.round(veh.maxHp ?? vs.maxHp ?? 0)}</span>
+        <span class="v29-pill sky">极速 ${Math.round(vs.maxSpeed || 0)} · 重 ${Math.round(vs.massKg || 0)}kg</span>
+        <span class="v29-pill gold">储能 ${Math.round(veh.energy || 0)}/${Math.round(veh.maxEnergy || 0)} · 净电 ${Math.round((vs.powerGen || 0) - (vs.powerUse || 0))}</span>
+        <span class="v29-pill">炮塔×${vs.turretCount || 0} · 货箱 ${Math.round(vs.cargoWeight || 0)}/${vs.cargoCap || 0}</span>
+        ${!vs.canDrive ? '<span class="v29-pill danger">需驾驶座+引擎+轮/履带/悬浮才可行驶</span>' : '<span class="v29-pill jade">可驾驶出征</span>'}
       </div>
     `;
     const vehActs = document.createElement('div');
@@ -9518,12 +9830,12 @@ export class UIManager {
     const boardBtn = document.createElement('button');
     boardBtn.type = 'button';
     boardBtn.className = st.activeVehicleId === veh.id ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
-    boardBtn.textContent = st.activeVehicleId === veh.id ? '🚶 离开战车' : '🚗 登乘出发';
+    boardBtn.textContent = st.activeVehicleId === veh.id ? '离开战车' : '登乘出发';
     boardBtn.addEventListener('click', () => {
       if (st.activeVehicleId !== veh.id) {
         const dist = Math.hypot((veh.x ?? 0) - (g.player?.x ?? 0), (veh.y ?? 0) - (g.player?.y ?? 0));
         if (dist > 4.5 * TILE_SIZE) {
-          g.toast(`🚗 【${veh.name}】距离过远（${Math.round(dist / TILE_SIZE)} 格），请先走到 4.5 格内或点「🎯 定位」前往再登乘！`, 'warn');
+          g.toast(`【${veh.name}】距离过远（${Math.round(dist / TILE_SIZE)} 格），请先走到 4.5 格内或点「定位」前往再登乘！`, 'warn');
           return;
         }
       }
@@ -9534,7 +9846,7 @@ export class UIManager {
     const repBtn = document.createElement('button');
     repBtn.type = 'button';
     repBtn.className = 'btn-secondary btn-sm';
-    repBtn.textContent = '🔧 修复';
+    repBtn.textContent = '修复';
     repBtn.addEventListener('click', () => {
       Vehicles.repairVehicle?.(g, veh.id);
       g.syncBackpack?.();
@@ -9545,7 +9857,7 @@ export class UIManager {
       const expBtn = document.createElement('button');
       expBtn.type = 'button';
       expBtn.className = 'btn-secondary btn-sm';
-      expBtn.textContent = `📐 扩容 ${veh.gridSize + 1}×${veh.gridSize + 1}`;
+      expBtn.textContent = `扩容 ${veh.gridSize + 1}×${veh.gridSize + 1}`;
       expBtn.addEventListener('click', () => {
         Vehicles.expandVehicleGrid?.(g, veh.id, veh.gridSize + 1);
         g.syncBackpack?.();
@@ -9556,7 +9868,7 @@ export class UIManager {
     const locBtn = document.createElement('button');
     locBtn.type = 'button';
     locBtn.className = 'btn-secondary btn-sm';
-    locBtn.textContent = '🎯 定位';
+    locBtn.textContent = '定位';
     locBtn.addEventListener('click', () => {
       this.closeModal();
       g.panCameraToTile?.(Math.floor(veh.x / TILE_SIZE), Math.floor(veh.y / TILE_SIZE), veh.name);
@@ -9587,7 +9899,7 @@ export class UIManager {
         cBtn.dataset.gy = String(gy);
         if (cell && def) {
           cBtn.innerHTML = `
-            <span style="font-size:15px;">${def.icon}${rDef ? `<sup style="font-size:10px;">${rDef.icon}</sup>` : ''}</span>
+            <span style="font-size:15px;">${def.icon}</span>
             <span style="font-weight:700;line-height:1.15;">${this._esc(def.name.slice(0, 4))}</span>
             <span class="mono" style="font-size:9px;color:#93c5fd;">${Math.round((cell.hp / Math.max(1, cell.maxHp)) * 100)}%</span>
           `;
@@ -9627,7 +9939,7 @@ export class UIManager {
     const rmBtn = document.createElement('button');
     rmBtn.type = 'button';
     rmBtn.className = `v30-part-btn ${this.selectedGroundPartId === '__remove__' ? 'selected' : ''}`;
-    rmBtn.innerHTML = `<b>🗑️ 拆卸模式</b><span style="font-size:9.5px;color:#fca5a5;">点击已装格卸下部件并返还60%材料</span>`;
+    rmBtn.innerHTML = `<b>拆卸模式</b><span style="font-size:9.5px;color:#fca5a5;">点击已装格卸下部件并返还60%材料</span>`;
     rmBtn.addEventListener('click', () => {
       this.selectedGroundPartId = '__remove__';
       this.renderModal();
@@ -9641,7 +9953,7 @@ export class UIManager {
       pb.className = `v30-part-btn ${this.selectedGroundPartId === def.id ? 'selected' : ''}`;
       pb.title = `${def.desc}\n耗材：${costTxt}`;
       pb.innerHTML = `
-        <b>${def.icon} ${this._esc(def.name)}</b>
+        <b>${this._esc(def.name)}</b>
         <span style="font-size:9.5px;color:#cbd5e1;">${this._esc(costTxt)}</span>
       `;
       pb.addEventListener('click', () => {
@@ -9668,7 +9980,7 @@ export class UIManager {
           const ub = document.createElement('button');
           ub.type = 'button';
           ub.className = 'btn-secondary btn-sm';
-          ub.textContent = `📤 卸出 ${ITEMS[ik]?.name || ik}×${qty}`;
+          ub.textContent = `卸出 ${ITEMS[ik]?.name || ik}×${qty}`;
           ub.addEventListener('click', () => {
             Vehicles.unloadVehicleCargo?.(g, veh.id, ik, qty);
             g.syncBackpack?.();
@@ -9688,7 +10000,7 @@ export class UIManager {
         const lb = document.createElement('button');
         lb.type = 'button';
         lb.className = 'btn-secondary btn-sm';
-        lb.textContent = `📥 装入 ${ITEMS[quickId]?.name || quickId}×${Math.min(5, have)}`;
+        lb.textContent = `装入 ${ITEMS[quickId]?.name || quickId}×${Math.min(5, have)}`;
         lb.addEventListener('click', () => {
           Vehicles.loadVehicleCargo?.(g, veh.id, quickId, Math.min(5, have));
           g.syncBackpack?.();
@@ -9716,10 +10028,10 @@ export class UIManager {
     head1.innerHTML = `
       <span class="v30-section-title">${this._esc(ship.name)} · 轨道船坞 (${ship.gridW}×${ship.gridH})</span>
       <div class="v29-head-pills">
-        <span class="v29-pill ${ss.isOperational ? 'jade' : 'danger'}">${ss.isOperational ? '✅ 战备启航' : '⚠️ 需舰桥+聚变堆+4模块'}</span>
-        <span class="v29-pill gold">⚔️ 战力 ${this._safeInt(ss.combatPower, 0)}</span>
-        <span class="v29-pill sky">🛡️ 舰盾 ${this._safeInt(ss.shieldCap, 0)} · ⚡ ${this._safeInt(ss.powerGen, 0)}/${this._safeInt(ss.powerUse, 0)}</span>
-        <span class="v29-pill">👥 驻舰 ${this._safeInt(ss.crewCount, 0)}/${this._safeInt(ss.crewCap, 0)}</span>
+        <span class="v29-pill ${ss.isOperational ? 'jade' : 'danger'}">${ss.isOperational ? '战备启航' : '需舰桥+聚变堆+4模块'}</span>
+        <span class="v29-pill gold">战力 ${this._safeInt(ss.combatPower, 0)}</span>
+        <span class="v29-pill sky">舰盾 ${this._safeInt(ss.shieldCap, 0)} · ${this._safeInt(ss.powerGen, 0)}/${this._safeInt(ss.powerUse, 0)}</span>
+        <span class="v29-pill">驻舰 ${this._safeInt(ss.crewCount, 0)}/${this._safeInt(ss.crewCap, 0)}</span>
       </div>
     `;
     const topBtns = document.createElement('div');
@@ -9728,7 +10040,7 @@ export class UIManager {
       const quickBtn = document.createElement('button');
       quickBtn.type = 'button';
       quickBtn.className = 'btn-primary btn-sm';
-      quickBtn.textContent = '🚀 一键拼装基础舰体';
+      quickBtn.textContent = '一键拼装基础舰体';
       quickBtn.addEventListener('click', () => {
         Vehicles.assembleStarterOrbitalShip?.(g, { free: !!g._devGodMode, useGroundInv: true });
         g.syncBackpack?.();
@@ -9740,7 +10052,7 @@ export class UIManager {
       const expBtn = document.createElement('button');
       expBtn.type = 'button';
       expBtn.className = 'btn-secondary btn-sm';
-      expBtn.textContent = '📐 扩建 7×5 甲板';
+      expBtn.textContent = '扩建 7×5 甲板';
       expBtn.addEventListener('click', () => {
         Vehicles.expandOrbitalDeck?.(g, { free: !!g._devGodMode });
         g.syncBackpack?.();
@@ -9751,7 +10063,7 @@ export class UIManager {
     const portBtn = document.createElement('button');
     portBtn.type = 'button';
     portBtn.className = 'btn-secondary btn-sm';
-    portBtn.textContent = '🚀 前往火箭发射井';
+    portBtn.textContent = '前往火箭发射井';
     portBtn.addEventListener('click', () => this.openModal('build', 'mega', { bypassLock: true }));
     topBtns.appendChild(portBtn);
     head1.appendChild(topBtns);
@@ -9762,8 +10074,8 @@ export class UIManager {
     const stockBar = document.createElement('div');
     stockBar.style.cssText = 'font-size:11px;color:#e9d5ff;padding:5px 8px;background:rgba(16,12,28,0.8);border:1px solid rgba(167,139,250,0.35);border-radius:2px;';
     stockBar.innerHTML = stockEntries.length > 0
-      ? `🛰️ <b>轨道舱模块库存</b>（累计接收火箭 ${this._safeInt(ship.launchesReceived, 0)} 班）：${stockEntries.map(([k, q]) => `${Vehicles.ORBITAL_MODULE_DEFS?.[k]?.icon || ''}${Vehicles.ORBITAL_MODULE_DEFS?.[k]?.name || k}×<b>${q}</b>`).join(' · ')}`
-      : `🛰️ 轨道模块库存为空：请先在【营造 B → 巨构与移山】建成【破穹运载发射井】并点火发射模块入轨！`;
+      ? `<b>轨道舱模块库存</b>（累计接收火箭 ${this._safeInt(ship.launchesReceived, 0)} 班）：${stockEntries.map(([k, q]) => `${Vehicles.ORBITAL_MODULE_DEFS?.[k]?.name || k}×<b>${q}</b>`).join(' · ')}`
+      : `轨道模块库存为空：请先在【营造 B → 巨构与移山】建成【破穹运载发射井】并点火发射模块入轨！`;
     sec1.appendChild(stockBar);
 
     // 交互式 5×5 ~ 7×5 轨道甲板网格 + 9 模块调色盘
@@ -9820,7 +10132,7 @@ export class UIManager {
     const rmBtn = document.createElement('button');
     rmBtn.type = 'button';
     rmBtn.className = `v30-part-btn ${this.selectedOrbitalModId === '__remove__' ? 'selected' : ''}`;
-    rmBtn.innerHTML = `<b>🗑️ 回收至轨道仓</b><span style="font-size:9.5px;color:#fca5a5;">点击甲板模块无损回收入轨库存</span>`;
+    rmBtn.innerHTML = `<b>回收至轨道仓</b><span style="font-size:9.5px;color:#fca5a5;">点击甲板模块无损回收入轨库存</span>`;
     rmBtn.addEventListener('click', () => {
       this.selectedOrbitalModId = '__remove__';
       this.renderModal();
@@ -9834,7 +10146,7 @@ export class UIManager {
       pb.className = `v30-part-btn ${this.selectedOrbitalModId === def.id ? 'selected' : ''}`;
       pb.title = def.desc;
       pb.innerHTML = `
-        <b>${def.icon} ${this._esc(def.name)}</b>
+        <b>${this._esc(def.name)}</b>
         <span style="font-size:9.5px;color:${stk > 0 ? '#a7f3d0' : '#94a3b8'};">轨存×${stk} · 战力+${def.combatPower || 0}</span>
       `;
       pb.addEventListener('click', () => {
@@ -9854,7 +10166,7 @@ export class UIManager {
     sec2.innerHTML = `<div class="v30-section-head"><span class="v30-section-title">母舰执勤 · 大陆支援 · 跨星域跃迁</span></div>`;
     const supRow = document.createElement('div');
     supRow.className = 'v29-btn-row';
-    for (const [act, lbl] of [['hover_support', '🛸 九州悬停护航'], ['orbital_lance', '☄️ 船首轨道光矛'], ['drop_pod', '🪂 空投战备补给舱']]) {
+    for (const [act, lbl] of [['hover_support', '九州悬停护航'], ['orbital_lance', '船首轨道光矛'], ['drop_pod', '空投战备补给舱']]) {
       const sb = document.createElement('button');
       sb.type = 'button';
       sb.className = ss.isOperational ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
@@ -9882,7 +10194,7 @@ export class UIManager {
     warpBtn.type = 'button';
     warpBtn.className = ss.isOperational ? 'btn-secondary btn-sm' : 'btn-secondary btn-sm';
     warpBtn.disabled = !ss.isOperational;
-    warpBtn.textContent = '🌌 整舰跃迁';
+    warpBtn.textContent = '整舰跃迁';
     warpBtn.addEventListener('click', () => {
       const sc = Number(scaleSel.value) || 0;
       if (typeof Cosmos.warpOrbitalShipToScale === 'function') Cosmos.warpOrbitalShipToScale(g, sc, 'capital');
@@ -9900,7 +10212,7 @@ export class UIManager {
     crewRow.style.marginTop = '4px';
     const crewLbl = document.createElement('span');
     crewLbl.style.cssText = 'font-size:11px;color:#d6cab5;';
-    crewLbl.textContent = `👥 驻舰执勤门人 (${ship.crewIds.length}/${ss.crewCap || 0})：`;
+    crewLbl.textContent = `驻舰执勤门人 (${ship.crewIds.length}/${ss.crewCap || 0})：`;
     crewRow.appendChild(crewLbl);
     if (living.length === 0) {
       const none = document.createElement('span');
@@ -9913,7 +10225,7 @@ export class UIManager {
         const cb = document.createElement('button');
         cb.type = 'button';
         cb.className = assigned ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
-        cb.textContent = `${assigned ? '✓ 驻舰:' : '+ 登舰:'} ${d.name}`;
+        cb.textContent = `${assigned ? '[已成] 驻舰:' : '+ 登舰:'} ${d.name}`;
         cb.addEventListener('click', () => {
           if (assigned) Vehicles.unassignOrbitalCrew?.(g, d.id);
           else Vehicles.assignOrbitalCrew?.(g, d.id);
@@ -9952,11 +10264,11 @@ export class UIManager {
     const head = document.createElement('div');
     head.className = 'v29-collapse-head';
     head.innerHTML = `
-      <span class="v29-collapse-title">${this.v30WorldBarCollapsed ? '▶' : '▼'} ⚠️ 天机威胁 · 三幕天外升维链 · 巡天母舰</span>
+      <span class="v29-collapse-title">${this.v30WorldBarCollapsed ? '▶' : '▼'} 天机威胁 · 三幕天外升维链 · 巡天母舰</span>
       <div class="v29-head-pills">
         <span class="v29-pill" style="border-color:${this._esc(ts.tierColor || '#fbbf24')};color:${this._esc(ts.tierColor || '#fbbf24')}">威胁 ${this._safeInt(ts.score, 0)} · ${this._esc(ts.tierLabel || '平静')}</span>
-        <span class="v29-pill sky">🛰️ 天外升维 ${completedActs.length}/3 幕</span>
-        ${shipSum.isOperational ? `<span class="v29-pill jade">🛸 巡天仙舰战力 ${this._safeInt(shipSum.combatPower, 0)}</span>` : ''}
+        <span class="v29-pill sky">天外升维 ${completedActs.length}/3 幕</span>
+        ${shipSum.isOperational ? `<span class="v29-pill jade">巡天仙舰战力 ${this._safeInt(shipSum.combatPower, 0)}</span>` : ''}
       </div>
     `;
     head.addEventListener('click', () => {
@@ -9990,8 +10302,8 @@ export class UIManager {
       card.className = `v30-mini-card ${done ? 'active' : isCur ? 'equipped' : ''}`;
       card.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <b>${act.icon} ${this._esc(act.shortName)}</b>
-          <span class="badge-tag">${done ? '✓ 已通关' : isCur ? '🔥 进行中' : `第${act.actNumber}幕`}</span>
+          <b>${this._esc(act.shortName)}</b>
+          <span class="badge-tag">${done ? '[已成] 已通关' : isCur ? '进行中' : `第${act.actNumber}幕`}</span>
         </div>
         <div style="font-size:10.5px;color:#d6cab5;line-height:1.35;">${this._esc(act.desc)}</div>
       `;
@@ -9999,7 +10311,7 @@ export class UIManager {
         const tb = document.createElement('button');
         tb.type = 'button';
         tb.className = 'btn-primary btn-sm';
-        tb.textContent = `${act.icon} 侦测并触发第${act.actNumber}幕`;
+        tb.textContent = `侦测并触发第${act.actNumber}幕`;
         tb.addEventListener('click', () => {
           this.closeModal();
           RaidDirector.triggerOffworldEvent?.(g, act.id, { force: !!g._devGodMode });
@@ -10012,8 +10324,8 @@ export class UIManager {
         sb.className = rcState.canFire ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
         sb.disabled = !rcState.canFire;
         sb.textContent = !rcState.hasPower
-          ? '⚡ 电力不足 (需防御供电≥25%)'
-          : (rcState.canFire ? '⚡ 发射拒止炮击落' : `⚡ 拒止炮充能中 (${rcState.chargePct}%)`);
+          ? '电力不足 (需防御供电≥25%)'
+          : (rcState.canFire ? '发射拒止炮击落' : `拒止炮充能中 (${rcState.chargePct}%)`);
         sb.title = rcState.canFire
           ? '发射九霄乾坤拒止巨炮击落高轨侦察阵列'
           : (!rcState.hasPower ? '灵能电网防御回路供电不足（需 gen > 0 且 ≥ 25%）' : `拒止巨炮蓄能未满（当前 ${rcState.chargePct}%/100%）`);
@@ -10033,7 +10345,7 @@ export class UIManager {
       const mb = document.createElement('button');
       mb.type = 'button';
       mb.className = 'btn-secondary btn-sm';
-      mb.textContent = '🚀 巨构与发射井';
+      mb.textContent = '巨构与发射井';
       mb.addEventListener('click', () => this.openModal('build', 'mega', { bypassLock: true }));
       footRow.appendChild(mb);
     }
@@ -10041,7 +10353,7 @@ export class UIManager {
       const ob = document.createElement('button');
       ob.type = 'button';
       ob.className = 'btn-primary btn-sm';
-      ob.textContent = '🛸 进入巡天母舰船坞';
+      ob.textContent = '进入巡天母舰船坞';
       ob.addEventListener('click', () => this.openModal('colony', 'orbital', { bypassLock: true }));
       footRow.appendChild(ob);
     }
@@ -10074,7 +10386,7 @@ export class UIManager {
     const g = this.game;
     const done = () => {
       g.audio?.play?.('coin');
-      g.toast('✅ 已复制微信邀请链接！直接发给好友点击即可一键进房开黑！', 'good');
+      g.toast('已复制微信邀请链接！直接发给好友点击即可一键进房开黑！', 'good');
     };
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).then(done).catch(() => {
@@ -10142,9 +10454,9 @@ export class UIManager {
 
       if (st.connected || st.connecting || st.reconnecting) {
         const statusTxt = st.connected
-          ? `🟢 已连接 · ${st.playerCount}/${st.maxPlayers}人${st.rttMs ? ` · ${st.rttMs}ms` : ''}`
-          : st.reconnecting ? '🟡 断线重连中...' : '🟡 正在连接云端仙域...';
-        const roleTxt = st.isHost ? '👑 房主' : '⚔️ 队友';
+          ? `已连接 · ${st.playerCount}/${st.maxPlayers}人${st.rttMs ? ` · ${st.rttMs}ms` : ''}`
+          : st.reconnecting ? '断线重连中...' : '正在连接云端仙域...';
+        const roleTxt = st.isHost ? '房主' : '队友';
         card.innerHTML = `
           <div class="coop-code-banner">
             <div>
@@ -10158,31 +10470,31 @@ export class UIManager {
           </div>
           <div class="coop-invite-row">
             <input id="coopInviteUrlInput" class="coop-invite-input" type="text" readonly value="${this._esc(st.inviteUrl)}" />
-            <button type="button" id="btnCopyCoopInvite" class="btn-primary btn-sm">📋 复制微信邀请链接</button>
+            <button type="button" id="btnCopyCoopInvite" class="btn-primary btn-sm">复制微信邀请链接</button>
           </div>
           <div style="font-size:11.5px;color:#cbd5e1;font-weight:700;">同房仙友 (${st.playerCount}/${st.maxPlayers})</div>
           <div class="coop-peer-list" id="coopPeerList"></div>
           <div class="coop-quick-signals" id="coopModalSignals">
             <span style="font-size:11px;color:#94a3b8;">快捷信号 (游戏内按 Enter)：</span>
-            <button type="button" class="coop-sig-btn" data-sig="⚔️ 集火！">⚔ 集火！</button>
-            <button type="button" class="coop-sig-btn" data-sig="🏠 来建家">🏠 来建家</button>
-            <button type="button" class="coop-sig-btn" data-sig="🚗 开战车！">🚗 开战车！</button>
-            <button type="button" class="coop-sig-btn" data-sig="🆘 救命！">🆘 救命！</button>
+            <button type="button" class="coop-sig-btn" data-sig="集火！">集火！</button>
+            <button type="button" class="coop-sig-btn" data-sig="来建家">来建家</button>
+            <button type="button" class="coop-sig-btn" data-sig="开战车！">开战车！</button>
+            <button type="button" class="coop-sig-btn" data-sig="救命！">救命！</button>
           </div>
           <div class="v29-btn-row" style="justify-content:space-between;margin-top:4px;">
-            <button type="button" id="btnCoopBackToWorld" class="btn-primary btn-sm">⚔️ 返回联机战场</button>
-            <button type="button" id="btnCoopLeaveRoom" class="btn-danger btn-sm">👋 退出房间</button>
+            <button type="button" id="btnCoopBackToWorld" class="btn-primary btn-sm">返回联机战场</button>
+            <button type="button" id="btnCoopLeaveRoom" class="btn-danger btn-sm">退出房间</button>
           </div>
         `;
         const peerList = card.querySelector('#coopPeerList');
         const selfChip = document.createElement('div');
         selfChip.className = 'coop-peer-chip';
-        selfChip.innerHTML = `<span class="coop-peer-dot" style="background:${this._esc(st.color || '#38f9d7')}"></span><b>${this._esc(st.nickname)}</b><span style="color:var(--gold);font-size:10px;">${st.isHost ? '👑房主·我' : '我'}</span>`;
+        selfChip.innerHTML = `<span class="coop-peer-dot" style="background:${this._esc(st.color || '#38f9d7')}"></span><b>${this._esc(st.nickname)}</b><span style="color:var(--gold);font-size:10px;">${st.isHost ? '房主·我' : '我'}</span>`;
         peerList.appendChild(selfChip);
         for (const p of (st.peers || [])) {
           const pc = document.createElement('div');
           pc.className = 'coop-peer-chip';
-          pc.innerHTML = `<span class="coop-peer-dot" style="background:${this._esc(p.color || '#fbbf24')}"></span><b>${this._esc(p.nickname)}</b><span style="font-size:10px;color:#94a3b8;">${p.isHost ? '👑房主' : `❤️${Math.round(p.hp || 100)}`}</span>`;
+          pc.innerHTML = `<span class="coop-peer-dot" style="background:${this._esc(p.color || '#fbbf24')}"></span><b>${this._esc(p.nickname)}</b><span style="font-size:10px;color:#94a3b8;">${p.isHost ? '房主' : `${Math.round(p.hp || 100)}`}</span>`;
           peerList.appendChild(pc);
         }
         card.querySelector('#btnCopyCoopInvite')?.addEventListener('click', () => {
@@ -10209,7 +10521,7 @@ export class UIManager {
             <span style="font-size:12px;color:#fde68a;font-weight:700;min-width:54px;">我的道号</span>
             <input id="coopNickInput" class="coop-text-input" type="text" maxlength="14" value="${this._esc(typedNick)}" placeholder="输入你的昵称" />
           </div>
-          <button type="button" id="btnCoopCreateRoom" class="btn-primary btn-lg" style="width:100%;">✨ 创建房间 · 一键生成邀请链接</button>
+          <button type="button" id="btnCoopCreateRoom" class="btn-primary btn-lg" style="width:100%;">创建房间 · 一键生成邀请链接</button>
           <div style="display:flex;align-items:center;gap:8px;margin:2px 0;color:#64748b;font-size:11px;">
             <span style="flex:1;height:1px;background:rgba(148,163,184,0.22);"></span>
             <span>或者输入好友房间码加入</span>
@@ -10217,9 +10529,9 @@ export class UIManager {
           </div>
           <div class="coop-form-row">
             <input id="coopJoinCodeInput" class="coop-text-input mono" type="text" maxlength="12" value="${this._esc(typedCode)}" placeholder="输入 6 位房间码，如 AB12CD" style="text-transform:uppercase;letter-spacing:2px;" />
-            <button type="button" id="btnCoopJoinRoom" class="btn-secondary btn-lg">🚀 加入房间</button>
+            <button type="button" id="btnCoopJoinRoom" class="btn-secondary btn-lg">加入房间</button>
           </div>
-          ${st.lastError ? `<div style="font-size:11px;color:#fca5a5;">⚠️ ${this._esc(st.lastError)}</div>` : ''}
+          ${st.lastError ? `<div style="font-size:11px;color:#fca5a5;">${this._esc(st.lastError)}</div>` : ''}
         `;
         card.querySelector('#btnCoopCreateRoom')?.addEventListener('click', () => {
           const nick = (card.querySelector('#coopNickInput')?.value || '').trim() || '太初掌门';

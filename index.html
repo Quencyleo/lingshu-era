@@ -4,15 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=340" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%23171b22'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23d4a652' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%233eb89a'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23d4a652'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/style.css?v=350" />
+  <link rel="stylesheet" href="css/colony_hud.css?v=350" />
 </head>
 <body>
   <!-- 主游戏画布（z-index:1 透明叠于 WebGL2 GPU 层之上，保障鼠标交互与 Canvas2D 优雅回退） -->
   <canvas id="gameCanvas" style="z-index:1;background:transparent;"></canvas>
   <canvas id="gpuCanvas" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;"></canvas>
 
-  <!-- 启动开场覆盖层（Steam 级偏左极简透明国风菜单，右侧 68%+ 完整展示实时宗门微缩画卷） -->
+  <!-- 启动开场覆盖层（偏左极简硬朗菜单，右侧 68%+ 完整展示实时宗门微缩画卷） -->
   <div id="titleOverlay" class="overlay-screen overlay-title-left">
     <div class="title-card title-sidebar">
       <div class="title-badge">灵枢历元年 · 残火重燃</div>
@@ -21,11 +22,26 @@
       <p class="title-sub">一粒灵稻 · 残火立宗 · 万界归源</p>
 
       <div id="titleMainMenu" class="title-menu-stack">
-        <button id="btnRevealSetup" class="btn-primary btn-lg title-menu-btn">✦ 踏入灵域 · 启程</button>
-        <button id="btnOpenCoopTitle" class="btn-secondary btn-lg title-menu-btn coop-hero-btn">🌐 多人联机 · 邀友开黑</button>
-        <button id="btnContinueSave" class="btn-secondary btn-lg title-menu-btn hidden">↺ 继续宗门征程</button>
-        <button id="btnOpenSaveCenterTitle" class="btn-secondary btn-lg title-menu-btn">📂 读取存档</button>
-        <button id="btnWatchIntro" class="btn-ghost-title title-menu-btn">🎬 观赏开场序章</button>
+        <button id="btnRevealSetup" class="btn-primary btn-lg title-menu-btn">
+          <span class="ui-ico" data-ui-icon="play_1x" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5 3 L13 8 L5 13 Z" fill="#d4a652"/></svg></span>
+          踏入灵域 · 启程
+        </button>
+        <button id="btnOpenCoopTitle" class="btn-secondary btn-lg title-menu-btn coop-hero-btn">
+          <span class="ui-ico" data-ui-icon="coop" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" fill="none" stroke="#3eb89a" stroke-width="1.5"/><path d="M2 8 H14 M8 2 V14" stroke="#3eb89a" stroke-width="1.2"/></svg></span>
+          多人联机 · 邀友开黑
+        </button>
+        <button id="btnContinueSave" class="btn-secondary btn-lg title-menu-btn hidden">
+          <span class="ui-ico" data-ui-icon="play_2x" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 4 L8 8 L3 12 Z M8 4 L13 8 L8 12 Z" fill="#d4a652"/></svg></span>
+          继续宗门征程
+        </button>
+        <button id="btnOpenSaveCenterTitle" class="btn-secondary btn-lg title-menu-btn">
+          <span class="ui-ico" data-ui-icon="save" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" fill="none" stroke="#d4a652" stroke-width="1.5"/><rect x="5" y="2" width="6" height="4" fill="#d4a652"/><rect x="4" y="9" width="8" height="5" fill="#98a4b7"/></svg></span>
+          读取存档
+        </button>
+        <button id="btnWatchIntro" class="btn-ghost-title title-menu-btn">
+          <span class="ui-ico" data-ui-icon="log" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="3" y="2" width="10" height="12" fill="none" stroke="#98a4b7" stroke-width="1.5"/><path d="M5 5 H11 M5 8 H11 M5 11 H9" stroke="#98a4b7" stroke-width="1.2"/></svg></span>
+          观赏开场序章
+        </button>
       </div>
 
       <div id="titleSetupDrawer" class="title-setup-drawer hidden">
@@ -52,13 +68,13 @@
           <label class="mode-toggle-label">
             <input id="checkGuidedTutorial" type="checkbox" checked />
             <span class="mode-toggle-text">
-              <b>🎓 启蒙漫游模式（推荐）</b>
+              <b>启蒙漫游模式（推荐）</b>
               <small>从荒原残火独行起步，取消勾选切换自由沙盒</small>
             </span>
           </label>
         </div>
         <div class="title-setup-actions">
-          <button id="btnStartNew" class="btn-primary btn-lg" style="flex:1;">✦ 正式启程</button>
+          <button id="btnStartNew" class="btn-primary btn-lg" style="flex:1;">正式启程</button>
           <button id="btnCancelSetup" class="btn-secondary btn-sm">返回</button>
         </div>
       </div>
@@ -67,19 +83,23 @@
         <code>WASD</code> 移动 · <code>Space</code> 闪避翻滚 · <code>按住Q</code> 快捷轮盘 · <code>左键</code> 挥剑/交互 · <code>E</code> 卷轴
       </div>
     </div>
-    <div class="live-preview-badge">✦ 实时宗门灵域画卷 · 昼夜流转</div>
+    <div class="live-preview-badge">实时宗门灵域画卷 · 昼夜流转</div>
   </div>
 
-  <!-- 左上角：极简可折叠目标羊皮条 + 攻城/矿洞/血月微条 -->
+  <!-- 左上角：极简可折叠目标条 + 攻城/矿洞/血月微条 -->
   <div id="topLeftHud" class="hidden">
     <div id="questRibbon" class="quest-ribbon">
-      <button id="questRibbonCollapsed" class="quest-seal-btn hidden" title="展开当前目标">📜</button>
+      <button id="questRibbonCollapsed" class="quest-seal-btn hidden" title="展开当前目标">
+        <span class="ui-ico" data-ui-icon="log" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="3" y="2" width="10" height="12" fill="none" stroke="#d4a652" stroke-width="1.5"/><path d="M5 5 H11 M5 8 H11 M5 11 H9" stroke="#d4a652" stroke-width="1.2"/></svg></span>
+      </button>
       <div id="questRibbonExpanded" class="quest-ribbon-body">
         <div class="quest-ribbon-head">
-          <span id="hudQuestTitle" class="quest-ribbon-title">🎓 启蒙 1/5</span>
+          <span id="hudQuestTitle" class="quest-ribbon-title">启蒙 1/5</span>
           <div class="quest-ribbon-actions">
             <button id="btnSkipTutorial" class="btn-ribbon-skip hidden" title="跳过启蒙直接开启自由沙盒模式">自由模式</button>
-            <button id="btnCollapseQuest" class="btn-ribbon-fold" title="折叠为印章">▾</button>
+            <button id="btnCollapseQuest" class="btn-ribbon-fold" title="折叠为印章">
+              <span class="ui-ico ui-ico-xs" data-ui-icon="fold" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 6 L8 11 L12 6 Z" fill="#98a4b7"/></svg></span>
+            </button>
           </div>
         </div>
         <div id="hudQuestCompact" class="quest-ribbon-content"></div>
@@ -89,8 +109,11 @@
     <!-- 攻城战专用战术微条（平时隐藏） -->
     <div id="siegeRibbon" class="siege-ribbon hidden">
       <div class="siege-ribbon-top">
-        <span id="siegeStatusText">⚔️ 破城战 · 守军 0</span>
-        <button id="btnRetreatSiege" class="btn-mini btn-danger">🚩 鸣金收兵</button>
+        <span id="siegeStatusText">破城战 · 守军 0</span>
+        <button id="btnRetreatSiege" class="btn-mini btn-danger">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="order_retreat" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 2 V14 M3 3 H12 L10 6 L12 9 H3" fill="none" stroke="#f6b0ae" stroke-width="1.5"/></svg></span>
+          鸣金收兵
+        </button>
       </div>
       <div class="siege-ribbon-cmds">
         <button id="btnSiegeTactics" class="order-btn" title="Tab 切换战术框选与亲身冲阵">[Tab] 战术框选</button>
@@ -102,13 +125,20 @@
 
     <!-- 地脉矿洞返回微条（平时隐藏） -->
     <div id="cavernRibbon" class="cavern-ribbon hidden">
-      <span>⛏️ 地脉幽邃矿洞</span>
-      <button id="btnExitCavern" class="btn-mini btn-gold">☀️ 返回地表</button>
+      <span>
+        <span class="ui-ico ui-ico-xs" data-ui-icon="cavern" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 13 L10 6 M8 3 L13 8" stroke="#d4a652" stroke-width="1.8"/></svg></span>
+        地脉幽邃矿洞
+      </span>
+      <button id="btnExitCavern" class="btn-mini btn-gold">
+        <span class="ui-ico ui-ico-xs" data-ui-icon="sun" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="6" y="6" width="4" height="4" fill="#d4a652"/><path d="M8 2 V4 M8 12 V14 M2 8 H4 M12 8 H14" stroke="#d4a652" stroke-width="1.5"/></svg></span>
+        返回地表
+      </button>
     </div>
 
     <!-- 血月警报与三波守城倒计时微条（平时隐藏） -->
     <div id="bloodMoonAlert" class="alert-ribbon hidden">
-      <span id="bloodMoonLabel">🩸 <b>血月将至</b></span> · <span id="bloodMoonCountdown">00:30</span>
+      <span class="ui-ico ui-ico-xs" data-ui-icon="moon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M10 2 A6 6 0 1 0 14 11 A5 5 0 1 1 10 2 Z" fill="#d9534f"/></svg></span>
+      <span id="bloodMoonLabel"><b>血月将至</b></span> · <span id="bloodMoonCountdown">00:30</span>
     </div>
 
     <!-- v3.0 宇宙舰队临凡 & 天机袭击微条（仅事件触发时显现，Day-1 彻底隐藏） -->
@@ -121,49 +151,83 @@
     <div id="statusEffectsRow" class="status-effects-row"></div>
   </div>
 
-  <!-- 右上角：经典木质时辰灵币牌 + 默认折叠的小地图与纪事抽屉 -->
+  <!-- 右上角：紧凑硬朗时辰灵币牌 + 默认折叠的小地图与纪事抽屉 -->
   <div id="topRightHud" class="hidden">
     <div id="clockPlaque" class="clock-plaque">
       <div class="clock-row-date">
-        <span id="hudSeasonIcon">🌱</span>
+        <span id="hudSeasonIcon" class="ui-ico ui-ico-xs" data-ui-icon="spring" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 14 V7 M8 8 C4 8 3 4 7 3 C8 6 8 7 8 8 Z M8 10 C12 10 13 6 9 5" fill="none" stroke="#3eb89a" stroke-width="1.5"/></svg></span>
         <span id="hudDateText">1年 春 第1日</span>
         <span id="hudWeatherText" class="clock-weather">晴 20°C</span>
       </div>
       <div class="clock-row-time">
         <span id="hudClockText" class="clock-digital mono">08:00</span>
+        <span id="hudZoneBadge" class="hud-zone-badge safe" title="宗门灵脉庇佑：无随机野怪刷出，可安心种田营造"><span class="ui-ico ui-ico-xs" data-ui-icon="shield" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2 L13 4 V8 C13 11 11 13 8 14 C5 13 3 11 3 8 V4 Z" fill="none" stroke="#3eb89a" stroke-width="1.5"/></svg></span><span>安全区</span></span>
         <span id="hudEraBadge" class="clock-era hidden">蛮荒</span>
-        <button id="btnToggleMode" class="clock-mode-btn hidden" title="Tab 切换亲身行动 / 宗门战术视图">⚔️ 亲身</button>
+        <button id="btnToggleMode" class="clock-mode-btn hidden" title="Tab 切换亲身行动 / 宗门战术视图">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="order_charge" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 13 L12 4 M9 3 H13 V7" fill="none" stroke="#d4a652" stroke-width="1.5"/></svg></span>
+          亲身
+        </button>
       </div>
       <div class="clock-row-gold">
-        <span id="hudGoldIcon" class="clock-gold-icon">🪙</span>
+        <span id="hudGoldIcon" class="clock-gold-icon ui-ico ui-ico-xs" data-ui-icon="coin" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" fill="none" stroke="#d4a652" stroke-width="1.5"/><rect x="6" y="6" width="4" height="4" fill="#d4a652"/></svg></span>
         <span id="hudGoldVal" class="clock-gold-val mono">20</span>
-        <span id="hudPowerPill" class="clock-power-pill hidden" title="灵能电网：发电/耗电">⚡0/0</span>
+        <span id="hudPowerPill" class="clock-power-pill hidden" title="灵能电网：发电/耗电">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="power" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M9 2 L4 9 H8 L7 14 L12 7 H8 Z" fill="#3eb89a"/></svg></span>
+          0/0
+        </span>
       </div>
       <div class="clock-row-tools">
         <div class="clock-speed-group">
-          <button class="speed-btn" data-speed="0" title="暂停 (Space)">⏸</button>
+          <button class="speed-btn" data-speed="0" title="暂停 (Space)">
+            <span class="ui-ico ui-ico-xs" data-ui-icon="pause" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="4" y="3" width="3" height="10" fill="#e6ebf2"/><rect x="9" y="3" width="3" height="10" fill="#e6ebf2"/></svg></span>
+          </button>
           <button class="speed-btn active" data-speed="1" title="1倍速">1×</button>
           <button class="speed-btn" data-speed="2" title="2倍速">2×</button>
         </div>
         <div class="clock-util-group">
-          <button id="btnToggleMinimap" class="clock-icon-btn" title="展开/收起迷你舆图">🗺</button>
-          <button id="btnToggleLog" class="clock-icon-btn" title="展开/收起宗门纪事">📜</button>
-          <button id="btnOpenScrollTop" class="clock-icon-btn" title="打开宗门百宝卷轴 [E]">☰</button>
-          <button id="btnAudioToggle" class="clock-icon-btn" title="开关音效与古筝配乐">🔊</button>
-          <button id="btnHotkeyHelp" class="clock-icon-btn" title="快捷键与手柄速查 [?]">?</button>
+          <button id="btnToggleMinimap" class="clock-icon-btn" title="展开/收起迷你舆图">
+            <span class="ui-ico ui-ico-xs" data-ui-icon="map" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 4 L6 2 L10 4 L14 2 V12 L10 14 L6 12 L2 14 Z" fill="none" stroke="#d4a652" stroke-width="1.4"/></svg></span>
+          </button>
+          <button id="btnToggleLog" class="clock-icon-btn" title="展开/收起宗门纪事">
+            <span class="ui-ico ui-ico-xs" data-ui-icon="log" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="3" y="2" width="10" height="12" fill="none" stroke="#d0d8e4" stroke-width="1.4"/><path d="M5 5 H11 M5 8 H11 M5 11 H9" stroke="#d0d8e4" stroke-width="1.2"/></svg></span>
+          </button>
+          <button id="btnOpenScrollTop" class="clock-icon-btn" title="打开宗门百宝卷轴 [E]">
+            <span class="ui-ico ui-ico-xs" data-ui-icon="menu" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 4 H13 M3 8 H13 M3 12 H13" stroke="#e6ebf2" stroke-width="1.6"/></svg></span>
+          </button>
+          <button id="btnAudioToggle" class="clock-icon-btn" title="开关音效与古筝配乐">
+            <span class="ui-ico ui-ico-xs" data-ui-icon="audio_on" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 6 H6 L10 3 V13 L6 10 H3 Z" fill="#3eb89a"/><path d="M12 6 V10 M14 4 V12" stroke="#3eb89a" stroke-width="1.4"/></svg></span>
+          </button>
+          <button id="btnHotkeyHelp" class="clock-icon-btn" title="快捷键与手柄速查 [?]">
+            <span class="ui-ico ui-ico-xs" data-ui-icon="help" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6 5 H10 V8 H8 V10" fill="none" stroke="#e6ebf2" stroke-width="1.6"/><rect x="7" y="12" width="2" height="2" fill="#e6ebf2"/></svg></span>
+          </button>
         </div>
       </div>
       <div class="clock-row-save">
-        <button id="btnCoopHud" class="clock-coop-btn" title="多人实时联机共修（支持创建房间与复制链接邀好友同游）">🌐 联机</button>
-        <button id="btnSaveQuick" class="clock-save-btn" title="宗门存读档中心（6槽位 · F5快存 · F8快读）">💾 存档</button>
-        <button id="btnOpenPauseMenu" class="clock-menu-btn" title="系统与暂停菜单 [Esc]">⚙ 菜单</button>
+        <button id="btnCoopHud" class="clock-coop-btn" title="多人实时联机共修（支持创建房间与复制链接邀好友同游）">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="coop" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" fill="none" stroke="#3eb89a" stroke-width="1.4"/><path d="M2 8 H14 M8 2 V14" stroke="#3eb89a" stroke-width="1.1"/></svg></span>
+          联机
+        </button>
+        <button id="btnSaveQuick" class="clock-save-btn" title="宗门存读档中心（6槽位 · F5快存 · F8快读）">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="save" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" fill="none" stroke="#d4a652" stroke-width="1.4"/><rect x="5" y="2" width="6" height="4" fill="#d4a652"/><rect x="4" y="9" width="8" height="5" fill="#98a4b7"/></svg></span>
+          存档
+        </button>
+        <button id="btnOpenPauseMenu" class="clock-menu-btn" title="系统与暂停菜单 [Esc]">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="settings" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="5" y="5" width="6" height="6" fill="none" stroke="#98a4b7" stroke-width="1.5"/><path d="M8 2 V4 M8 12 V14 M2 8 H4 M12 8 H14" stroke="#98a4b7" stroke-width="1.5"/></svg></span>
+          菜单
+        </button>
       </div>
     </div>
 
     <!-- 右上角超轻量快捷入口（仅解锁对应阶段后显现，绝不遮挡视野） -->
     <div id="quickActionStrip" class="quick-action-strip hidden">
-      <button id="btnQuickOverclock" class="quick-pill-btn overclock hidden" title="消耗 1 聚灵电池开启 8 秒天工超频（攻速+35%·技能/炮塔+40%·连招+50%）[C]">⚡ 超频</button>
-      <button id="btnQuickRealm" class="quick-pill-btn realm hidden" title="踏入程序化肉鸽秘境（撤离/深入博弈，斩获秘境阵芯）">🌀 秘境</button>
+      <button id="btnQuickOverclock" class="quick-pill-btn overclock hidden" title="消耗 1 聚灵电池开启 8 秒天工超频（攻速+35%·技能/炮塔+40%·连招+50%）[C]">
+        <span class="ui-ico ui-ico-xs" data-ui-icon="power" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M9 2 L4 9 H8 L7 14 L12 7 H8 Z" fill="#d4a652"/></svg></span>
+        超频
+      </button>
+      <button id="btnQuickRealm" class="quick-pill-btn realm hidden" title="踏入程序化肉鸽秘境（撤离/深入博弈，斩获秘境阵芯）">
+        <span class="ui-ico ui-ico-xs" data-ui-icon="oracle" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2 L14 8 L8 14 L2 8 Z" fill="none" stroke="#3eb89a" stroke-width="1.5"/><rect x="7" y="7" width="2" height="2" fill="#3eb89a"/></svg></span>
+        秘境
+      </button>
     </div>
 
     <!-- v3.2.2 右侧静默信函条（最多 3 封，零闪烁不暂停，想看再点） -->
@@ -175,8 +239,14 @@
       <div class="minimap-footer">
         <span id="hudCoords" class="mono">X:50 Y:50</span>
         <div class="minimap-footer-btns">
-          <button id="btnRecallHome" class="btn-mini btn-gold" title="缩地成寸：瞬间返回宗门广场">🏠 回宗</button>
-          <button id="btnSwitchLayer" class="btn-mini hidden">⛏️ 矿洞</button>
+          <button id="btnRecallHome" class="btn-mini btn-gold" title="缩地成寸：瞬间返回宗门广场">
+            <span class="ui-ico ui-ico-xs" data-ui-icon="home" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 8 L8 3 L14 8 M4 8 V14 H12 V8" fill="none" stroke="#d4a652" stroke-width="1.5"/></svg></span>
+            回宗
+          </button>
+          <button id="btnSwitchLayer" class="btn-mini hidden">
+            <span class="ui-ico ui-ico-xs" data-ui-icon="cavern" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 13 L10 6 M8 3 L13 8" stroke="#98a4b7" stroke-width="1.6"/></svg></span>
+            矿洞
+          </button>
         </div>
       </div>
     </div>
@@ -184,8 +254,14 @@
     <!-- 可折叠宗门纪事与编年史抽屉（默认收起 hidden！） -->
     <div id="logDrawer" class="clock-drawer log-drawer hidden">
       <div class="drawer-head">
-        <span>📰 宗门纪事 · 编年史</span>
-        <button id="btnAskOracleQuick" class="btn-mini btn-cyan hidden" title="咨询天道灵智">✨ 天机</button>
+        <span>
+          <span class="ui-ico ui-ico-xs" data-ui-icon="log" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="3" y="2" width="10" height="12" fill="none" stroke="#d4a652" stroke-width="1.4"/><path d="M5 5 H11 M5 8 H11 M5 11 H9" stroke="#d4a652" stroke-width="1.2"/></svg></span>
+          宗门纪事 · 编年史
+        </span>
+        <button id="btnAskOracleQuick" class="btn-mini btn-cyan hidden" title="咨询天道灵智">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="oracle" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2 L14 8 L8 14 L2 8 Z" fill="none" stroke="#3eb89a" stroke-width="1.4"/></svg></span>
+          天机
+        </button>
       </div>
       <div id="chronicleFilterRow" class="chronicle-filter-row">
         <button type="button" class="chr-filter-btn active" data-chr="all">全部</button>
@@ -198,43 +274,63 @@
     </div>
   </div>
 
-  <!-- 右下角：纤细竖排像素状态管（占屏 < 2%） -->
+  <!-- 右下角：纤细竖排像素状态管（占屏 < 2%，自动避让右下功能栏） -->
   <div id="vitalBars" class="vbars-dock hidden">
-    <button id="btnBreakthrough" class="vbars-break-pill hidden" title="修为圆满，点击渡劫突破！">⚡ 突破</button>
+    <button id="btnBreakthrough" class="vbars-break-pill hidden" title="修为圆满，点击渡劫突破！">
+      <span class="ui-ico ui-ico-xs" data-ui-icon="power" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M9 2 L4 9 H8 L7 14 L12 7 H8 Z" fill="#d4a652"/></svg></span>
+      突破
+    </button>
     <button id="hudRealmBadge" class="vbars-realm-pill hidden" title="点击打开【修为大道树】查看境界与道果">炼气一层</button>
     <div class="vbars-frame">
       <div id="tubeHp" class="vtube" title="气血">
         <div class="vtube-track"><div id="barHp" class="vtube-fill fill-hp"></div></div>
-        <span class="vtube-icon">❤️</span>
+        <span class="vtube-icon ui-ico ui-ico-xs" data-ui-icon="hp" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 5 H7 V7 H9 V5 H13 V9 L8 14 L3 9 Z" fill="#d9534f"/></svg></span>
       </div>
       <div id="tubeHunger" class="vtube" title="饱食">
         <div class="vtube-track"><div id="barHunger" class="vtube-fill fill-hunger"></div></div>
-        <span class="vtube-icon">🍚</span>
+        <span class="vtube-icon ui-ico ui-ico-xs" data-ui-icon="hunger" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 8 H13 V11 C13 13 11 14 8 14 C5 14 3 13 3 11 Z" fill="#e0a038"/><rect x="5" y="4" width="6" height="3" fill="#e6ebf2"/></svg></span>
       </div>
       <div id="tubeSanity" class="vtube" title="道心">
         <div class="vtube-track"><div id="barSanity" class="vtube-fill fill-sanity"></div></div>
-        <span class="vtube-icon">☯</span>
+        <span class="vtube-icon ui-ico ui-ico-xs" data-ui-icon="sanity" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" fill="none" stroke="#3eb89a" stroke-width="1.5"/><rect x="6" y="6" width="4" height="4" fill="#3eb89a"/></svg></span>
       </div>
       <div id="tubeQi" class="vtube hidden" title="灵气">
         <div class="vtube-track"><div id="barQi" class="vtube-fill fill-qi"></div></div>
-        <span class="vtube-icon">✨</span>
+        <span class="vtube-icon ui-ico ui-ico-xs" data-ui-icon="qi" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2 L10 6 L14 8 L10 10 L8 14 L6 10 L2 8 L6 6 Z" fill="#5a9bd6"/></svg></span>
       </div>
     </div>
   </div>
+
+  <!-- v3.5.0 非阻塞殖民模拟 & 战术 HUD 挂载根容器（门人栏 / 资源树 / 检视卡 / 营造抽屉 / 战术栏 / 功能栏） -->
+  <div id="colonyHudRoot" class="ch-root"></div>
 
   <!-- 底部居中：10格行囊同步快捷工具栏 + 1枚卷轴入口钮 -->
   <footer id="bottomHud" class="hidden">
     <div id="coopChatBar" class="coop-chat-bar hidden">
       <div class="coop-quick-signals">
-        <button type="button" class="coop-sig-btn" data-sig="⚔️ 集火！">⚔ 集火！</button>
-        <button type="button" class="coop-sig-btn" data-sig="🏠 来建家">🏠 来建家</button>
-        <button type="button" class="coop-sig-btn" data-sig="🚗 开战车！">🚗 开战车！</button>
-        <button type="button" class="coop-sig-btn" data-sig="🆘 救命！">🆘 救命！</button>
+        <button type="button" class="coop-sig-btn" data-sig="集火！">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="order_focus" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" fill="none" stroke="#d9534f" stroke-width="1.5"/><path d="M8 2 V14 M2 8 H14" stroke="#d9534f" stroke-width="1.2"/></svg></span>
+          集火！
+        </button>
+        <button type="button" class="coop-sig-btn" data-sig="来建家">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="home" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 8 L8 3 L14 8 M4 8 V14 H12 V8" fill="none" stroke="#d4a652" stroke-width="1.5"/></svg></span>
+          来建家
+        </button>
+        <button type="button" class="coop-sig-btn" data-sig="开战车！">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="ram" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2" y="6" width="10" height="5" fill="#d4a652"/><path d="M12 6 L15 8.5 L12 11 Z" fill="#e6ebf2"/></svg></span>
+          开战车！
+        </button>
+        <button type="button" class="coop-sig-btn" data-sig="救命！">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="hp" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6 3 H10 V6 H13 V10 H10 V13 H6 V10 H3 V6 H6 Z" fill="#d9534f"/></svg></span>
+          救命！
+        </button>
       </div>
       <div class="coop-chat-input-row">
         <input id="coopChatInput" type="text" maxlength="48" placeholder="发送头顶气泡消息... [Enter发送 / Esc关闭]" autocomplete="off" />
         <button type="button" id="btnCoopChatSend" class="btn-primary btn-sm">发送</button>
-        <button type="button" id="btnCoopChatClose" class="btn-secondary btn-sm" title="关闭聊天条">✕</button>
+        <button type="button" id="btnCoopChatClose" class="btn-secondary btn-sm" title="关闭聊天条">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="close" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 4 L12 12 M12 4 L4 12" stroke="#98a4b7" stroke-width="1.6"/></svg></span>
+        </button>
       </div>
     </div>
     <div id="edictQuickbar" class="edict-quickbar hidden"></div>
@@ -246,13 +342,13 @@
         <!-- 1-0 槽位与背包第一行实时同步 -->
       </div>
       <button id="btnOpenScroll" class="scroll-entry-btn" title="打开宗门百宝卷轴（背包 / 制作 / 营造 / 灵市 / 军团 / 演化树 / 星图）[E]">
-        <span class="scroll-entry-icon">☰</span>
+        <span class="scroll-entry-icon ui-ico" data-ui-icon="menu" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 4 H13 M3 8 H13 M3 12 H13" stroke="#d4a652" stroke-width="1.6"/></svg></span>
         <kbd>E</kbd>
       </button>
     </div>
   </footer>
 
-  <!-- 统一宗门百宝卷轴弹窗（顶部木质文件夹标签 + 内容区） -->
+  <!-- 统一宗门百宝卷轴弹窗（顶部文件夹标签 + 内容区） -->
   <div id="modalBackdrop" class="modal-backdrop hidden">
     <div class="scroll-shell">
       <nav id="scrollFolderTabs" class="scroll-folder-tabs">
@@ -271,7 +367,9 @@
           <div id="modalTabs" class="modal-tabs"></div>
           <div class="modal-header-right">
             <button id="btnModalCodex" class="modal-codex-btn" title="查阅万象录与快捷键 [H]">万象录</button>
-            <button id="btnCloseModal" class="modal-close" title="关闭 [Esc]">✕</button>
+            <button id="btnCloseModal" class="modal-close" title="关闭 [Esc]">
+              <span class="ui-ico ui-ico-xs" data-ui-icon="close" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 4 L12 12 M12 4 L4 12" stroke="#e6ebf2" stroke-width="1.6"/></svg></span>
+            </button>
           </div>
         </div>
         <div id="modalBody" class="modal-body"></div>
@@ -291,13 +389,13 @@
 
   <!-- 四季佳节顶部精巧庆典条（仅佳节当日显现，绝不遮挡视野） -->
   <button id="festivalBanner" class="festival-banner hidden" title="点击共赴本季仙侠佳节 · 立绘祈福放飞孔明灯！">
-    <span class="fest-lantern">🏮</span>
+    <span class="fest-lantern ui-ico" data-ui-icon="clock" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" fill="#d9534f" stroke="#d4a652" stroke-width="1.4"/><path d="M8 2 V4 M8 12 V14" stroke="#d4a652" stroke-width="1.4"/></svg></span>
     <span id="festivalBannerText">灵桃祈福节 · 点击赴宴祈福</span>
   </button>
 
   <!-- v2.6 实体行商车队造访提示条（仅车队驻留期间显现） -->
   <button id="caravanBanner" class="caravan-banner hidden" title="点击拜访来访行商车队 · 抢购限定稀珍或交付高价收购单">
-    <span class="caravan-icon">🐪</span>
+    <span class="caravan-icon ui-ico" data-ui-icon="market" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2" y="5" width="12" height="7" fill="none" stroke="#d4a652" stroke-width="1.4"/><path d="M2 5 L4 2 H12 L14 5" fill="none" stroke="#d4a652" stroke-width="1.4"/></svg></span>
     <span id="caravanBannerText">行商车队造访宗门！点击交易限定稀珍</span>
   </button>
 
@@ -305,8 +403,13 @@
   <div id="hotkeyOverlay" class="modal-backdrop hidden">
     <div class="hotkey-sheet">
       <div class="hotkey-sheet-head">
-        <h3>⌨️ 灵枢纪元 · 情境快捷键与手柄速查</h3>
-        <button id="btnCloseHotkeyOverlay" class="modal-close" title="关闭 [Esc / ?]">✕</button>
+        <h3>
+          <span class="ui-ico" data-ui-icon="help" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="8" fill="none" stroke="#d4a652" stroke-width="1.4"/><path d="M4 7 H6 M7 7 H9 M10 7 H12 M5 10 H11" stroke="#d4a652" stroke-width="1.3"/></svg></span>
+          灵枢纪元 · 情境快捷键与手柄速查
+        </h3>
+        <button id="btnCloseHotkeyOverlay" class="modal-close" title="关闭 [Esc / ?]">
+          <span class="ui-ico ui-ico-xs" data-ui-icon="close" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 4 L12 12 M12 4 L4 12" stroke="#e6ebf2" stroke-width="1.6"/></svg></span>
+        </button>
       </div>
       <div id="hotkeySheetBody" class="hotkey-sheet-body"></div>
     </div>
@@ -314,7 +417,7 @@
 
   <!-- 钓鱼小游戏弹窗（旧版兜底） -->
   <div id="fishingWidget" class="fishing-widget hidden">
-    <div class="fishing-title">🎣 灵泉垂钓 — 当浮标进入金色区时按 空格 / 点击收杆！</div>
+    <div class="fishing-title">灵泉垂钓 — 当浮标进入金色区时按 空格 / 点击收杆！</div>
     <div class="fishing-bar">
       <div id="fishZone" class="fishing-zone"></div>
       <div id="fishCursor" class="fishing-cursor"></div>
@@ -325,13 +428,13 @@
   <!-- v2.5 交互式国风碧玉竖向技巧垂钓浮条（贴靠右侧，不占主视野） -->
   <div id="fishingMiniWidget" class="fishing-mini-widget hidden">
     <div class="fm-head">
-      <span id="fmFishName" class="fm-fish-name">🎣 灵鱼</span>
-      <span id="fmPerfectTag" class="fm-perfect-tag">✨完美</span>
+      <span id="fmFishName" class="fm-fish-name">灵鱼</span>
+      <span id="fmPerfectTag" class="fm-perfect-tag">完美</span>
     </div>
     <div class="fm-columns">
       <div class="fm-water-track" id="fmWaterTrack">
         <div id="fmBobberBar" class="fm-bobber-bar"></div>
-        <div id="fmFishIcon" class="fm-fish-icon">🐟</div>
+        <div id="fmFishIcon" class="fm-fish-icon ui-ico" data-ui-icon="food" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 8 L6 4 H11 L14 8 L11 12 H6 Z" fill="#3eb89a"/><rect x="10" y="7" width="1.5" height="1.5" fill="#171b22"/></svg></div>
       </div>
       <div class="fm-prog-track">
         <div id="fmProgFill" class="fm-prog-fill"></div>
@@ -343,7 +446,7 @@
   <!-- 章节解锁 / 自由沙盒庆贺横幅 -->
   <div id="unlockBanner" class="unlock-banner hidden"></div>
 
-  <!-- v3.2.1 上古秘境通关胜利横幅 + 一键「🔄 再刷一把」（平时彻底隐藏） -->
+  <!-- v3.2.1 上古秘境通关胜利横幅 + 一键「再刷一把」（平时彻底隐藏） -->
   <div id="riftVictoryBanner" class="unlock-banner hidden" style="pointer-events:auto;z-index:855;"></div>
 
   <!-- v3.2 联机濒死倒地救援倒计时条（平时隐藏） -->
@@ -359,8 +462,8 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=340"></script>
-  <script type="module" src="js/devconsole.js?v=340"></script>
-  <script type="module" src="js/feedback.js?v=340"></script>
+  <script type="module" src="js/game.js?v=350"></script>
+  <script type="module" src="js/devconsole.js?v=350"></script>
+  <script type="module" src="js/feedback.js?v=350"></script>
 </body>
 </html>

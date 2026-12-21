@@ -6,7 +6,8 @@ import { getTile, markTileDirty, getPass } from './world.js';
 import { getMasterworkPassiveBonuses } from './kinship.js';
 
 export const SECTOR_NAMES = ['东', '东南', '南', '西南', '西', '西北', '北', '东北'];
-const VALID_PASS_IDS = new Set(['north', 'west', 'east', 'south']);
+export const CANONICAL_PASS_ORDER = Object.freeze(['north', 'east', 'south', 'west']);
+const VALID_PASS_IDS = new Set(CANONICAL_PASS_ORDER);
 const PASS_SECTOR_INDEX = Object.freeze({ east: 0, south: 2, west: 4, north: 6 });
 
 export const MAX_PILLAR_LINK_TILES = 14;
@@ -458,7 +459,10 @@ export function evaluateSectFormation(game, force = false) {
   }
   sf._lastEvalAt = now;
   sf._lastMwCount = mwCount;
-  if (world._formationDirty) world._formationDirty = false;
+  if (world._formationDirty) {
+    world._formationDirty = false;
+    world._passStructureCacheDirty = true;
+  }
 
   const prevActive = !!sf._wasActive;
   const prevTier = sf.tier || 0;
@@ -1202,44 +1206,161 @@ function _ensurePassGatehouseRecord(sf, passId) {
   return gh;
 }
 
-function _minDistToPass(tx, ty, pass) {
-  if (!pass) return Infinity;
+const _PASS_DEFAULT_OFFSETS = Object.freeze({
+  north: { dx: 0, dy: -22 },
+  east: { dx: 22, dy: 0 },
+  south: { dx: 0, dy: 22 },
+  west: { dx: -22, dy: 0 },
+});
+
+function _getCanonicalPassSamplePoints(world, passId) {
+  const pts = [];
+  const pass = world ? getPass(world, passId) : null;
+  if (pass) {
+    if (Array.isArray(pass.gateSockets)) {
+      for (const s of pass.gateSockets) {
+        const sx = s?.tx ?? s?.x;
+        const sy = s?.ty ?? s?.y;
+        if (Number.isFinite(sx) && Number.isFinite(sy)) pts.push({ x: sx, y: sy });
+      }
+    }
+    if (Array.isArray(pass.centerline)) {
+      for (const c of pass.centerline) {
+        const cx = c?.tx ?? c?.x;
+        const cy = c?.ty ?? c?.y;
+        if (Number.isFinite(cx) && Number.isFinite(cy)) pts.push({ x: cx, y: cy });
+      }
+    }
+    for (const anc of [pass.innerAnchor, pass.outerAnchor]) {
+      const ax = anc?.tx ?? anc?.x;
+      const ay = anc?.ty ?? anc?.y;
+      if (Number.isFinite(ax) && Number.isFinite(ay)) pts.push({ x: ax, y: ay });
+    }
+  }
+  if (pts.length === 0) {
+    const sx = Number.isFinite(world?.spawnX) ? world.spawnX : 44;
+    const sy = Number.isFinite(world?.spawnY) ? world.spawnY : 44;
+    const off = _PASS_DEFAULT_OFFSETS[passId] || _PASS_DEFAULT_OFFSETS.south;
+    pts.push({ x: sx + off.dx, y: sy + off.dy });
+  }
+  return pts;
+}
+
+function _minDistSqToPassPoints(tx, ty, pts) {
   let best = Infinity;
-  if (Array.isArray(pass.gateSockets)) {
-    for (const s of pass.gateSockets) {
-      if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.y)) continue;
-      const d = Math.hypot(tx - s.x, ty - s.y);
-      if (d < best) best = d;
-    }
-  }
-  if (Array.isArray(pass.centerline)) {
-    for (const c of pass.centerline) {
-      if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
-      const d = Math.hypot(tx - c.x, ty - c.y);
-      if (d < best) best = d;
-    }
-  }
-  for (const anc of [pass.innerAnchor, pass.outerAnchor]) {
-    if (anc && Number.isFinite(anc.x) && Number.isFinite(anc.y)) {
-      const d = Math.hypot(tx - anc.x, ty - anc.y);
-      if (d < best) best = d;
-    }
+  for (let i = 0; i < pts.length; i++) {
+    const dx = tx - pts[i].x;
+    const dy = ty - pts[i].y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < best) best = d2;
   }
   return best;
 }
 
-function _scanPassGatehouses(world, passId) {
-  const pass = getPass(world, passId);
-  if (!world || !pass) return { pass: null, gatehouses: [], bells: [] };
+/**
+ * v3.5.0 权威统一四关归属纯函数（供 formation.js / passSiege.js / entities.js 唯一共享）：
+ * - 基于欧氏平方距离并按 1e-6 量化去浮点抖动；
+ * - 等距点严格按确定性顺序 CANONICAL_PASS_ORDER（north → east → south → west）裁决，彻底杜绝跨关双重归属！
+ */
+export function resolveCanonicalPassId(world, tx, ty, opts = null) {
+  if (!Number.isFinite(tx) || !Number.isFinite(ty)) return null;
+  const maxDistTiles = Number.isFinite(opts?.maxDistTiles)
+    ? Math.max(0, opts.maxDistTiles)
+    : (opts?.maxDistTiles === Infinity ? Infinity : 8);
+  const maxDistSq = maxDistTiles === Infinity ? Infinity : (maxDistTiles * maxDistTiles);
 
-  const allPasses = [];
-  for (const pid of VALID_PASS_IDS) {
-    const p = getPass(world, pid);
-    if (p) allPasses.push(p);
+  let bestPassId = null;
+  let bestQuantD2 = Infinity;
+  for (let i = 0; i < CANONICAL_PASS_ORDER.length; i++) {
+    const pid = CANONICAL_PASS_ORDER[i];
+    const pts = _getCanonicalPassSamplePoints(world, pid);
+    const d2 = _minDistSqToPassPoints(tx, ty, pts);
+    if (d2 > maxDistSq + 1e-9) continue;
+    const q = Math.round(d2 * 1e6);
+    if (q < bestQuantD2) {
+      bestQuantD2 = q;
+      bestPassId = pid;
+    }
+  }
+  return bestPassId;
+}
+
+/** 手动失效四关城防建筑扫描缓存 */
+export function invalidatePassStructureCache(world) {
+  if (world && typeof world === 'object') {
+    world._passStructureCacheDirty = true;
+    world._passStructureCache = null;
+  }
+}
+
+function _computePassSocketDigest(world) {
+  if (!world) return '';
+  let sig = '';
+  for (let i = 0; i < CANONICAL_PASS_ORDER.length; i++) {
+    const pass = getPass(world, CANONICAL_PASS_ORDER[i]);
+    if (!pass || !Array.isArray(pass.gateSockets)) continue;
+    for (let j = 0; j < pass.gateSockets.length; j++) {
+      const pt = pass.gateSockets[j];
+      if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+      const b = getWorldTileSafe(world, pt.x, pt.y, false)?.building;
+      sig += b ? `${pt.x},${pt.y}:${b.id}:${b.blueprint ? 1 : 0}:${b.hostile ? 1 : 0}:${b.hp > 0 ? 1 : 0};` : `${pt.x},${pt.y}:0;`;
+    }
+  }
+  return sig;
+}
+
+function _scanAllPassGatehousesCached(world) {
+  const empty = {
+    byPass: {
+      north: { pass: null, gatehouses: [], bells: [] },
+      east: { pass: null, gatehouses: [], bells: [] },
+      south: { pass: null, gatehouses: [], bells: [] },
+      west: { pass: null, gatehouses: [], bells: [] },
+    },
+  };
+  if (!world) return empty;
+
+  const bVer = Number.isFinite(world._buildingVersion) ? world._buildingVersion : 0;
+  const coordsSize = world._buildingCoords?.size ?? 0;
+  const socketDigest = _computePassSocketDigest(world);
+  const cache = world._passStructureCache;
+  const cacheValid = Boolean(
+    cache
+    && !world._passStructureCacheDirty
+    && !world._formationDirty
+    && cache.bVer === bVer
+    && cache.coordsSize === coordsSize
+    && cache.socketDigest === socketDigest
+  );
+
+  if (cacheValid) {
+    world._passScanCacheHits = (world._passScanCacheHits || 0) + 1;
+    // O(关楼数) 轻量同步最新气血，避免为读 HP 而重扫全图建筑集合
+    for (const pid of CANONICAL_PASS_ORDER) {
+      const bucket = cache.byPass[pid];
+      for (const rec of bucket.gatehouses) {
+        const b = getWorldTileSafe(world, rec.tx, rec.ty, false)?.building;
+        if (b && isCompletedFriendlyBuilding(b, 'pass_gatehouse')) {
+          rec.hp = b.hp;
+        }
+      }
+      for (const rec of bucket.bells) {
+        const b = getWorldTileSafe(world, rec.tx, rec.ty, false)?.building;
+        if (b && isCompletedFriendlyBuilding(b, 'warning_bell')) {
+          rec.hp = b.hp;
+        }
+      }
+    }
+    return cache;
   }
 
-  const gatehouses = [];
-  const bells = [];
+  world._passScanCacheRebuilds = (world._passScanCacheRebuilds || 0) + 1;
+  world._passStructureCacheDirty = false;
+
+  const byPass = {};
+  for (const pid of CANONICAL_PASS_ORDER) {
+    byPass[pid] = { pass: getPass(world, pid), gatehouses: [], bells: [] };
+  }
   const visited = new Set();
 
   const inspectTile = (tx, ty) => {
@@ -1253,24 +1374,8 @@ function _scanPassGatehouses(world, passId) {
     const isBell = !isGh && isCompletedFriendlyBuilding(b, 'warning_bell');
     if (!isGh && !isBell) return;
 
-    let belongs = b.passId === passId;
-    if (!belongs) {
-      const dSelf = _minDistToPass(tx, ty, pass);
-      if (dSelf <= 8) {
-        let nearestId = passId;
-        let nearestD = dSelf;
-        for (const other of allPasses) {
-          if (other.id === passId) continue;
-          const dOther = _minDistToPass(tx, ty, other);
-          if (dOther < nearestD) {
-            nearestD = dOther;
-            nearestId = other.id;
-          }
-        }
-        belongs = nearestId === passId;
-      }
-    }
-    if (!belongs) return;
+    const ownerPassId = resolveCanonicalPassId(world, tx, ty, { maxDistTiles: 8 });
+    if (!ownerPassId || !byPass[ownerPassId]) return;
 
     const rec = {
       tx,
@@ -1280,52 +1385,71 @@ function _scanPassGatehouses(world, passId) {
       hp: b.hp,
       maxHp: Number.isFinite(b.maxHp) && b.maxHp > 0 ? b.maxHp : (BUILDINGS[b.id]?.hp || 400),
     };
-    if (isGh) gatehouses.push(rec);
-    else bells.push(rec);
+    if (isGh) byPass[ownerPassId].gatehouses.push(rec);
+    else byPass[ownerPassId].bells.push(rec);
   };
 
   const coords = world._buildingCoords;
   if (coords && typeof coords[Symbol.iterator] === 'function' && coords.size > 0) {
     for (const key of coords) {
       if (typeof key !== 'string') continue;
-      const parts = key.split(',');
-      if (parts.length !== 2) continue;
-      const tx = Number(parts[0]);
-      const ty = Number(parts[1]);
+      const comma = key.indexOf(',');
+      if (comma < 0) continue;
+      const tx = Number(key.slice(0, comma));
+      const ty = Number(key.slice(comma + 1));
       if (Number.isFinite(tx) && Number.isFinite(ty)) inspectTile(tx, ty);
     }
-    // 轻量兜底：同时核验关隘官方建槽点，避免未刷空间索引的直接写瓦片路径漏检
-    for (const pt of (pass.gateSockets || [])) {
-      if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-        inspectTile(pt.x, pt.y);
+    for (const pid of CANONICAL_PASS_ORDER) {
+      const pass = byPass[pid].pass;
+      for (const pt of (pass?.gateSockets || [])) {
+        if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) inspectTile(pt.x, pt.y);
       }
     }
   } else {
-    const seeds = [...(pass.gateSockets || []), ...(pass.centerline || [])];
-    for (const pt of seeds) {
-      if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
-      for (let dy = -6; dy <= 6; dy++) {
-        for (let dx = -6; dx <= 6; dx++) {
-          inspectTile(pt.x + dx, pt.y + dy);
+    for (const pid of CANONICAL_PASS_ORDER) {
+      const pass = byPass[pid].pass;
+      if (!pass) continue;
+      const seeds = [...(pass.gateSockets || []), ...(pass.centerline || [])];
+      for (const pt of seeds) {
+        if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+        for (let dy = -6; dy <= 6; dy++) {
+          for (let dx = -6; dx <= 6; dx++) {
+            inspectTile(pt.x + dx, pt.y + dy);
+          }
         }
       }
     }
   }
 
-  return { pass, gatehouses, bells };
+  const nextCache = { bVer, coordsSize, socketDigest, byPass };
+  world._passStructureCache = nextCache;
+  return nextCache;
+}
+
+function _scanPassGatehouses(world, passId) {
+  if (!world || !VALID_PASS_IDS.has(passId)) return { pass: null, gatehouses: [], bells: [] };
+  const cached = _scanAllPassGatehousesCached(world);
+  return cached.byPass[passId] || { pass: getPass(world, passId), gatehouses: [], bells: [] };
 }
 
 function _updatePassGatehouses(game, dt) {
   const world = game?.worlds?.surface;
   if (!world) return;
   const sf = ensureSectFormation(game);
-  for (const passId of VALID_PASS_IDS) {
+  for (const passId of CANONICAL_PASS_ORDER) {
     const st = getGatehouseDefenseState(game, passId);
     const gh = _ensurePassGatehouseRecord(sf, passId);
     if (!st.active) {
       gh.shield = 0;
       gh.hitCooldown = 0;
       continue;
+    }
+    // 首次通电启动 65% 初始护盾严格仅在模拟 update 中执行，绝不混入纯状态查询函数！
+    if (!gh.commissionedOnce && st.powered) {
+      gh.commissionedOnce = true;
+      if (gh.shield < st.maxShield * 0.65) {
+        gh.shield = Math.round(st.maxShield * 0.65);
+      }
     }
     if (gh.hitCooldown > 0) {
       gh.hitCooldown = Math.max(0, gh.hitCooldown - dt);
@@ -1337,9 +1461,11 @@ function _updatePassGatehouses(game, dt) {
     } else if (gh.shield > 0) {
       gh.shield = Math.max(0, gh.shield - 6 * dt);
     }
+    gh.shield = Math.min(st.maxShield, Math.max(0, gh.shield));
   }
 }
 
+/** v3.5.0 纯函数读取关楼防御状态（零状态变更、绝不暗中补盾至 65%！） */
 export function getGatehouseDefenseState(game, passId) {
   if (!game || typeof passId !== 'string' || !VALID_PASS_IDS.has(passId)) {
     return {
@@ -1364,10 +1490,12 @@ export function getGatehouseDefenseState(game, passId) {
     };
   }
 
-  const sf = ensureSectFormation(game);
+  const sf = game.sectFormation || null;
   const world = game.worlds?.surface;
   const { pass, gatehouses, bells } = _scanPassGatehouses(world, passId);
-  const gh = _ensurePassGatehouseRecord(sf, passId);
+  const rawGh = (sf?.gatehouses && Object.prototype.hasOwnProperty.call(sf.gatehouses, passId))
+    ? sf.gatehouses[passId]
+    : null;
   const gatehouseCount = gatehouses.length;
   const bellCount = bells.length;
   const active = gatehouseCount > 0;
@@ -1378,12 +1506,13 @@ export function getGatehouseDefenseState(game, passId) {
   const powered = active && ratio >= 0.5;
 
   const sectorIdx = PASS_SECTOR_INDEX[passId];
-  const sfPowered = sf.active && ratio >= 0.5;
+  const sfActive = Boolean(sf?.active);
+  const sfPowered = sfActive && ratio >= 0.5;
   const linkedToFormation = !!(
     active
-    && sf.active
+    && sfActive
     && sfPowered
-    && sf.shield > 0
+    && (Number(sf?.shield) || 0) > 0
     && isFormationSectorActive(game, sectorCenterAngle(sectorIdx))
   );
 
@@ -1397,16 +1526,12 @@ export function getGatehouseDefenseState(game, passId) {
     const baseCap = Math.min(860, 320 + Math.max(0, gatehouseCount - 1) * 180);
     const linkMult = linkedToFormation ? 1.35 : 1.0;
     maxShield = Math.round(baseCap * linkMult * mwCapMult);
-    if (!gh.commissionedOnce && powered) {
-      gh.commissionedOnce = true;
-      if (gh.shield < maxShield * 0.65) {
-        gh.shield = Math.round(maxShield * 0.65);
-      }
-    }
-    gh.shield = Math.min(maxShield, Math.max(0, gh.shield));
-  } else {
-    gh.shield = 0;
   }
+  const curShield = active
+    ? Math.min(maxShield, Math.max(0, Number(rawGh?.shield) || 0))
+    : 0;
+  const curHitCd = Math.max(0, Number(rawGh?.hitCooldown) || 0);
+  const curTotalBlocked = Math.max(0, Number(rawGh?.totalBlocked) || 0);
 
   const rechargeRate = powered
     ? Number(Math.min(48, (8 + surplus * 0.25) * ratio * (linkedToFormation ? 1.4 : 1.0)).toFixed(2))
@@ -1415,7 +1540,7 @@ export function getGatehouseDefenseState(game, passId) {
 
   let status = 'inactive';
   if (active) {
-    if (gh.shield <= 0) status = powered ? 'depleted' : 'no_power';
+    if (curShield <= 0) status = powered ? 'depleted' : 'no_power';
     else if (!powered) status = 'no_power';
     else if (linkedToFormation) status = 'linked';
     else status = 'active';
@@ -1429,19 +1554,22 @@ export function getGatehouseDefenseState(game, passId) {
     gatehouses,
     bellCount,
     hasWarningBell: bellCount > 0,
-    shield: Number(gh.shield.toFixed(2)),
+    shield: Number(curShield.toFixed(2)),
     maxShield,
     powerReq,
     powerRatio: Number(ratio.toFixed(3)),
     powered,
     rechargeRate,
     linkedToFormation,
-    doctrine: linkedToFormation ? sf.doctrine : null,
-    hitCooldown: gh.hitCooldown,
-    totalBlocked: Math.round(gh.totalBlocked || 0),
+    doctrine: linkedToFormation ? (sf?.doctrine || null) : null,
+    hitCooldown: curHitCd,
+    totalBlocked: Math.round(curTotalBlocked),
     status,
   };
 }
+
+/** 纯查询别名（兼容外部调用 getPassDefenseStatus） */
+export const getPassDefenseStatus = getGatehouseDefenseState;
 
 export function absorbGatehouseDamage(game, passId, dmg, attacker = null) {
   const safeDmg = Number(dmg);

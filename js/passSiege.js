@@ -141,6 +141,31 @@ function despawnPassSiegeEnemies(game, tag, passId = null) {
   return before - game.enemies.surface.length;
 }
 
+/** v3.5.0 结算攻关波次存活敌军归属：retreat 退兵统一移除；breach 突破正式移交为地表自由劫匪并剥离全部旧波次标签 */
+function settlePassSiegeWaveEnemies(game, siege, mode = 'retreat') {
+  if (!siege || !Array.isArray(game?.enemies?.surface)) return 0;
+  if (mode === 'retreat') {
+    const removed = despawnPassSiegeEnemies(game, siege.tag);
+    siege.remaining = 0;
+    return removed;
+  }
+  let handedOff = 0;
+  for (const en of game.enemies.surface) {
+    if (!en || !isEnemyOfSiege(en, siege)) continue;
+    delete en._passSiegeTag;
+    delete en.waveTag;
+    delete en._southPassTag;
+    delete en._passId;
+    delete en.passSiegeId;
+    en.breachRaider = true;
+    en.formerPassSiegeTag = siege.tag;
+    en.aggro = true;
+    handedOff++;
+  }
+  siege.remaining = 0;
+  return handedOff;
+}
+
 /** P1-11：显式遣散并清理当前活跃攻关及其全部敌军，彻底杜绝强切/强启剧情产生孤儿波次 */
 function dismissActivePassSiege(game, reason = 'superseded') {
   const st = game?.passSiege;
@@ -510,30 +535,14 @@ function getPassSampleCenters(game, passId) {
   return sampleCenters;
 }
 
-/** P1-13：将任意坐标上的城防建筑归属到唯一最近关隘，彻底杜绝单座关楼/警世灵钟跨两关重复计分与吃双份商税 */
-function resolveNearestPassIdForTile(game, tx, ty, allPassCenters = null) {
-  const centersMap = allPassCenters || (() => {
-    const m = {};
-    for (const id of PASS_IDS) m[id] = getPassSampleCenters(game, id);
-    return m;
-  })();
-  let bestId = PASS_IDS[0];
-  let bestDist2 = Infinity;
-  for (const id of PASS_IDS) {
-    const list = centersMap[id] || [];
-    let minD2 = Infinity;
-    for (const c of list) {
-      const dx = tx - c.tx;
-      const dy = ty - c.ty;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < minD2) minD2 = d2;
-    }
-    if (minD2 < bestDist2) {
-      bestDist2 = minD2;
-      bestId = id;
-    }
+/** v3.5.0 统一委托 FormationMod.resolveCanonicalPassId，彻底消除三套不一致的四关归属判断 */
+function resolveNearestPassIdForTile(game, tx, ty) {
+  const w = game?.worlds?.surface || null;
+  if (typeof FormationMod.resolveCanonicalPassId === 'function') {
+    return FormationMod.resolveCanonicalPassId(w, tx, ty, { maxDistTiles: 8 })
+      || FormationMod.resolveCanonicalPassId(w, tx, ty, { maxDistTiles: Infinity });
   }
-  return bestId;
+  return PASS_IDS[0];
 }
 
 function scanPassFortifications(game, passId) {
@@ -551,11 +560,7 @@ function scanPassFortifications(game, passId) {
   };
   if (!w) return res;
 
-  const allPassCenters = {};
-  for (const id of PASS_IDS) {
-    allPassCenters[id] = getPassSampleCenters(game, id);
-  }
-  const sampleCenters = allPassCenters[passId] || [];
+  const sampleCenters = getPassSampleCenters(game, passId);
 
   const visited = new Set();
   const radius = 8;
@@ -572,8 +577,8 @@ function scanPassFortifications(game, passId) {
           : ((tx >= 0 && ty >= 0 && tx < w.width && ty < w.height) ? w.tiles?.[ty]?.[tx] : null);
         const b = tile?.building;
         if (!b || b.blueprint || b.isBlueprint || b.hostile || !(b.hp > 0)) continue;
-        // P1-13：严格独占归属唯一最近关隘，防重叠扫描双计分/双领商税
-        if (resolveNearestPassIdForTile(game, tx, ty, allPassCenters) !== passId) continue;
+        // v3.5.0 统一调用权威四关归属纯函数，带等距确定性裁决（north > east > south > west）
+        if (resolveNearestPassIdForTile(game, tx, ty) !== passId) continue;
         res.totalBuildings++;
         if (b.hp < b.maxHp) res.damagedBuildings.push(b);
         switch (b.id) {
@@ -801,6 +806,78 @@ export function assignPassCommander(game, passId, discipleId = null, opts = {}) 
   return { ok: true, pass: buildSinglePassSummary(game, passId), commander: target, msg };
 }
 
+function _isHostileSpawnTileWalkable(world, tx, ty) {
+  if (!world || !Number.isInteger(tx) || !Number.isInteger(ty)) return false;
+  const tile = typeof WorldMod.getTile === 'function'
+    ? WorldMod.getTile(world, tx, ty, false)
+    : ((tx >= 0 && ty >= 0 && tx < world.width && ty < world.height) ? world.tiles?.[ty]?.[tx] : null);
+  if (!tile) return false;
+  if (typeof WorldMod.hasMountainRock === 'function' && WorldMod.hasMountainRock(tile)) return false;
+  if (tile.rock) return false;
+  if (typeof WorldMod.isTileBlocked === 'function') {
+    if (WorldMod.isTileBlocked(world, tx, ty, false, true, false)) return false;
+  } else if (tile.ground === 'water' || tile.ground === 'lava_moat' || tile.ground === 'void_space' || tile.ground === 'ruin_wall') {
+    return false;
+  }
+  return true;
+}
+
+/** v3.5.0 从关外已验证可达种子格出发做有界 BFS，为攻关敌军收集互不重复的独立出生格（解决 12 敌挤在 4 格缺陷！） */
+function collectDistinctPassSpawnTiles(world, seedPt, anchors, desiredCount, occupiedKeys) {
+  if (!world || !seedPt) return [];
+  const startTx = Math.floor(seedPt.x / TILE_SIZE);
+  const startTy = Math.floor(seedPt.y / TILE_SIZE);
+  const outerTx = Math.floor(anchors.outer.x / TILE_SIZE);
+  const outerTy = Math.floor(anchors.outer.y / TILE_SIZE);
+  const sectX = anchors.sect.x;
+  const sectY = anchors.sect.y;
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+  for (const maxRadius of [10, 16]) {
+    const visited = new Set([`${startTx},${startTy}`]);
+    const queue = [{ tx: startTx, ty: startTy }];
+    let head = 0;
+    const outerPreferred = [];
+    const fallbackValid = [];
+
+    while (head < queue.length && visited.size < 360) {
+      const cur = queue[head++];
+      const key = `${cur.tx},${cur.ty}`;
+      if (_isHostileSpawnTileWalkable(world, cur.tx, cur.ty)) {
+        if (!occupiedKeys.has(key)) {
+          const px = cur.tx * TILE_SIZE + 16;
+          const py = cur.ty * TILE_SIZE + 16;
+          const distOuter = Math.hypot(cur.tx - outerTx, cur.ty - outerTy);
+          const distSect = Math.hypot(px - sectX, py - sectY);
+          const item = { tx: cur.tx, ty: cur.ty, x: px, y: py, key, distOuter, distSect };
+          if (distSect >= 160) outerPreferred.push(item);
+          else fallbackValid.push(item);
+        }
+        for (let d = 0; d < dirs.length; d++) {
+          const nx = cur.tx + dirs[d][0];
+          const ny = cur.ty + dirs[d][1];
+          const nk = `${nx},${ny}`;
+          if (visited.has(nk)) continue;
+          if (Math.hypot(nx - outerTx, ny - outerTy) > maxRadius) continue;
+          visited.add(nk);
+          if (_isHostileSpawnTileWalkable(world, nx, ny)) {
+            queue.push({ tx: nx, ty: ny });
+          }
+        }
+      }
+    }
+
+    const bySpread = (a, b) => (a.distOuter - b.distOuter) || (a.tx - b.tx) || (a.ty - b.ty);
+    outerPreferred.sort(bySpread);
+    fallbackValid.sort(bySpread);
+    const combined = outerPreferred.concat(fallbackValid);
+    if (combined.length >= desiredCount || maxRadius === 16) {
+      return combined.slice(0, desiredCount);
+    }
+  }
+  return [];
+}
+
 function spawnPassSiegeWave(game, siege) {
   const w = game?.worlds?.surface;
   if (!w || !Array.isArray(game?.enemies?.surface)) return 0;
@@ -812,38 +889,68 @@ function spawnPassSiegeWave(game, siege) {
   const pool = meta.enemyPool.filter((k) => !!ENEMY_TYPES[k]);
   const safePool = pool.length > 0 ? pool : ['raider', 'zombie'];
 
+  // 先求关外可达种子点，再经有界 BFS 分配互不重叠的独立出生格（四关 12 名敌兵均分布于 12 个独立格！）
+  let seedPt = null;
+  if (typeof WorldMod.findReachableSpawn === 'function') {
+    seedPt = WorldMod.findReachableSpawn(w, {
+      origin: anchors.outer,
+      target: anchors.outer,
+      reachTarget: anchors.sect,
+      unit: 'px',
+      minDistance: 0,
+      maxDistance: 256,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: true,
+    }) || WorldMod.findReachableSpawn(w, {
+      origin: anchors.sect,
+      target: anchors.outer,
+      reachTarget: anchors.sect,
+      unit: 'px',
+      minDistance: 220,
+      maxDistance: 720,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: true,
+    });
+  }
+
+  const occupiedKeys = new Set();
+  for (const existing of game.enemies.surface) {
+    if (existing && existing.hp > 0 && Number.isFinite(existing.x) && Number.isFinite(existing.y)) {
+      occupiedKeys.add(`${Math.floor(existing.x / TILE_SIZE)},${Math.floor(existing.y / TILE_SIZE)}`);
+    }
+  }
+  const distinctSpots = seedPt
+    ? collectDistinctPassSpawnTiles(w, seedPt, anchors, desiredCount, occupiedKeys)
+    : [];
+
   let spawned = 0;
   for (let i = 0; i < desiredCount; i++) {
-    const jitterAng = ((i / Math.max(1, desiredCount)) - 0.5) * 1.4;
-    const prefTarget = {
-      x: anchors.outer.x + Math.cos(jitterAng) * 48,
-      y: anchors.outer.y + Math.sin(jitterAng) * 48,
-    };
-    let pt = null;
-    if (typeof WorldMod.findReachableSpawn === 'function') {
-      pt = WorldMod.findReachableSpawn(w, {
+    let pt = distinctSpots[i] || null;
+    if (!pt && typeof WorldMod.findReachableSpawn === 'function') {
+      const jitterAng = ((i / Math.max(1, desiredCount)) - 0.5) * 2.2;
+      const ringDist = 64 + (i % 4) * 40;
+      const prefTarget = {
+        x: anchors.outer.x + Math.cos(jitterAng) * ringDist,
+        y: anchors.outer.y + Math.sin(jitterAng) * ringDist,
+      };
+      const cand = WorldMod.findReachableSpawn(w, {
         origin: anchors.outer,
         target: prefTarget,
         reachTarget: anchors.sect,
         unit: 'px',
         minDistance: 0,
-        maxDistance: 256,
-        clearanceRadius: 0,
-        avoidRock: true,
-        isHostile: true,
-      }) || WorldMod.findReachableSpawn(w, {
-        origin: anchors.sect,
-        target: anchors.outer,
-        reachTarget: anchors.sect,
-        unit: 'px',
-        minDistance: 220,
-        maxDistance: 720,
+        maxDistance: 320,
         clearanceRadius: 0,
         avoidRock: true,
         isHostile: true,
       });
+      if (cand) pt = cand;
     }
     if (!pt) continue;
+    const tileKey = `${Math.floor(pt.x / TILE_SIZE)},${Math.floor(pt.y / TILE_SIZE)}`;
+    occupiedKeys.add(tileKey);
     const kind = safePool[i % safePool.length];
     const en = createEnemy(kind, pt.x, pt.y, scale);
     en.aggro = true;
@@ -1289,6 +1396,9 @@ export function resolveActivePassSiege(game, outcome = 'retreat') {
     game.addLog?.(`🔥 四关警报：【${dispName}】遭敌突破，建议增筑【镇山关楼】与炮塔并调派精锐守将！`, 'warn');
   }
 
+  // v3.5.0 按波次统一清理或正式移交存活敌军，彻底杜绝突破/退兵结算后残留旧 waveTag！
+  settlePassSiegeWaveEnemies(game, siege, outcome === 'retreat' ? 'retreat' : 'breach');
+
   // 进入短暂战后重建收尾阶段
   siege.phase = 'rebuild';
   siege.phaseTimer = 4.0;
@@ -1387,6 +1497,16 @@ export function updatePassSieges(game, dt) {
         resolveActivePassSiege(game, 'retreat');
       }
     }
+    return siege;
+  }
+
+  // v3.5.0 兼容旧档/异常状态停留在已结算的 retreat/breach：首帧立即清理波次归属并归一推进至 rebuild，绝不卡死！
+  if (siege.phase === 'retreat' || siege.phase === 'breach') {
+    const isBreach = siege.phase === 'breach';
+    settlePassSiegeWaveEnemies(game, siege, isBreach ? 'breach' : 'retreat');
+    siege.outcome = siege.outcome || (isBreach ? 'breach' : 'victory');
+    siege.phase = 'rebuild';
+    siege.phaseTimer = (Number.isFinite(siege.phaseTimer) && siege.phaseTimer > 0) ? Math.min(siege.phaseTimer, 10) : 4.0;
     return siege;
   }
 
@@ -2208,24 +2328,28 @@ export function hydratePassSiege(game, data = null) {
     if (rawS.outcome !== undefined && rawS.outcome !== null && rawS.outcome !== 'victory' && rawS.outcome !== 'breach') {
       throw new TypeError('[PassSiege] Invalid activeSiege.outcome');
     }
+    const isSettledIntermediate = rawS.phase === 'retreat' || rawS.phase === 'breach';
+    const rawTimer = strictOptionalNumber(rawS.phaseTimer, 'activeSiege.phaseTimer', { min: 0, max: 3600, integer: false, fallback: 0 });
     nextActiveSiege = {
       tag,
       passId: rawS.passId,
       passName: strictOptionalString(rawS.passName, 'activeSiege.passName', 40) || PASS_META[rawS.passId].baseName,
-      phase: rawS.phase,
-      phaseTimer: strictOptionalNumber(rawS.phaseTimer, 'activeSiege.phaseTimer', { min: 0, max: 3600, integer: false, fallback: 0 }),
+      // v3.5.0 读档遇到已结算的 retreat/breach 立即归一推进至 rebuild，防止卡死阻断后续攻关！
+      phase: isSettledIntermediate ? 'rebuild' : rawS.phase,
+      phaseTimer: isSettledIntermediate ? (rawTimer > 0 ? Math.min(rawTimer, 10) : 4.0) : rawTimer,
       elapsed: strictOptionalNumber(rawS.elapsed, 'activeSiege.elapsed', { min: 0, max: 36000, integer: false, fallback: 0 }),
       assaultElapsed: strictOptionalNumber(rawS.assaultElapsed, 'activeSiege.assaultElapsed', { min: 0, max: 3600, integer: false, fallback: 0 }),
       desiredCount: strictOptionalNumber(rawS.desiredCount, 'activeSiege.desiredCount', { min: 1, max: 24, integer: true, fallback: 5 }),
       spawnedCount: strictOptionalNumber(rawS.spawnedCount, 'activeSiege.spawnedCount', { min: 0, max: 24, integer: true, fallback: 0 }),
-      remaining: strictOptionalNumber(rawS.remaining, 'activeSiege.remaining', { min: 0, max: 24, integer: true, fallback: 0 }),
+      remaining: isSettledIntermediate ? 0 : strictOptionalNumber(rawS.remaining, 'activeSiege.remaining', { min: 0, max: 24, integer: true, fallback: 0 }),
       kills: strictOptionalNumber(rawS.kills, 'activeSiege.kills', { min: 0, max: 999, integer: true, fallback: 0 }),
       hasWarningBell: strictOptionalBool(rawS.hasWarningBell, 'activeSiege.hasWarningBell', false),
       commanderName: strictOptionalString(rawS.commanderName, 'activeSiege.commanderName', 24),
       isSouthPassSlice: strictOptionalBool(rawS.isSouthPassSlice, 'activeSiege.isSouthPassSlice', false),
       waveEnemiesSpawned: strictOptionalBool(rawS.waveEnemiesSpawned, 'activeSiege.waveEnemiesSpawned', rawS.phase === 'assault'),
       day: strictOptionalDay(rawS.day, 'activeSiege.day') || Math.max(1, Math.floor(Number(game.day) || 1)),
-      outcome: rawS.outcome || null,
+      outcome: rawS.outcome || (rawS.phase === 'breach' ? 'breach' : (rawS.phase === 'retreat' ? 'victory' : null)),
+      _normalizedFromPhase: isSettledIntermediate ? rawS.phase : null,
     };
   }
 
@@ -2291,6 +2415,14 @@ export function hydratePassSiege(game, data = null) {
   }
 
   const active = game.passSiege.activeSiege;
+  if (active && active._normalizedFromPhase) {
+    const prevPhase = active._normalizedFromPhase;
+    delete active._normalizedFromPhase;
+    settlePassSiegeWaveEnemies(game, active, prevPhase === 'breach' ? 'breach' : 'retreat');
+  } else if (active && active.phase === 'rebuild') {
+    // 已进入 rebuild 收尾态时确保无残留旧 waveTag 孤儿敌军
+    settlePassSiegeWaveEnemies(game, active, active.outcome === 'breach' ? 'breach' : 'retreat');
+  }
   if (active && active.phase === 'assault') {
     // 兼容仅保存了 passSiegeId 而未保存 waveTag 的敌军记录，按关隘绑定回当前波次
     for (const e of surfaceEnemies) {

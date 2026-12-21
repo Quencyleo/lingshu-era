@@ -60,15 +60,15 @@ FEEDBACK_MAX_PER_WINDOW = 10            # Max 10 feedback posts per 10 min per I
 ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
-    "achievements.js", "anatomy.js", "audio.js", "blueprints.js", "bonds.js",
-    "colonyZones.js", "config.js", "cosmos.js", "devconsole.js", "ecology.js",
+    "achievements.js", "anatomy.js", "armory.js", "audio.js", "blueprints.js", "bonds.js",
+    "colonyHud.js", "colonyZones.js", "config.js", "cosmos.js", "devconsole.js", "ecology.js",
     "enemyAI.js", "entities.js", "expeditions.js", "factions.js", "factory.js",
     "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "game.js",
-    "gpuRenderer.js", "intro.js", "kinship.js", "landmarks.js", "llm.js",
+    "gpuRenderer.js", "intro.js", "kinship.js", "landmarks.js", "llm.js", "logisticsOverlay.js",
     "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js", "planetGlobe.js",
     "portraits.js", "raidDirector.js", "realm.js", "realmPowers.js", "renderer.js",
-    "resonance.js", "scavengeMod.js", "spacebattle.js", "sprites.js", "strategy.js",
-    "terrainOps.js", "traditions.js", "ui.js", "vehicles.js", "world.js",
+    "resonance.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "strategy.js",
+    "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "world.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -290,7 +290,8 @@ _FARM_ECO_PREMIUM = {"normal": 100, "silver": 135, "gold": 175}
 _VALID_FARM_ECO_SOURCES = frozenset(("farm", "crafted", "market", "legacy"))
 _VALID_FARM_ECO_OFFER_STATUSES = frozenset(("open", "accepted", "declined", "expired", "settled"))
 _VALID_NON_CURRENCY_ITEMS = frozenset((
-    "alloy_plate", "ammo", "antibiotic", "antiseptic_elixir", "bandage", "battery",
+    "alloy_plate", "ammo", "antibiotic", "antiseptic_elixir", "army_armor", "army_rifle",
+    "bandage", "battery",
     "bio_dome", "bionic_dantian_cell", "bionic_em_shield", "bionic_exo_tendon",
     "bionic_nano_hemostat", "bionic_neural_overclock", "bionic_night_eye",
     "bionic_portable_furnace", "bionic_stealth_dampener", "bloodginseng", "bone_splint",
@@ -307,7 +308,7 @@ _VALID_NON_CURRENCY_ITEMS = frozenset((
     "scroll_heal_array", "scroll_lightning", "scroll_meteor", "scroll_star_domain",
     "scroll_sword_rain", "seed_bloodginseng", "seed_cyberwheat", "seed_icelotus",
     "seed_lingzhi", "seed_peach", "seed_quantumshroom", "seed_rice", "seed_starflower",
-    "servo_motor", "shield_core", "ship_hull", "siege_kit", "sky_lantern",
+    "servo_motor", "shield_core", "ship_hull", "siege_cannon_crate", "siege_kit", "siege_ram_crate", "sky_lantern",
     "spirit_jerky", "spirit_meal", "spirit_ore", "spirit_stone", "spirit_wine",
     "star_cake", "star_flower", "star_tea", "steel_bearing", "stone", "tranq_dart",
     "veh_armor", "veh_cargo", "veh_chassis", "veh_engine", "veh_turret",
@@ -315,7 +316,8 @@ _VALID_NON_CURRENCY_ITEMS = frozenset((
     "warp_engine", "wood",
 ))
 _VALID_RECIPE_OUTPUT_ITEMS = frozenset((
-    "alloy_plate", "ammo", "antibiotic", "antiseptic_elixir", "bandage", "battery",
+    "alloy_plate", "ammo", "antibiotic", "antiseptic_elixir", "army_armor", "army_rifle",
+    "bandage", "battery",
     "bio_dome", "bionic_dantian_cell", "bionic_em_shield", "bionic_exo_tendon",
     "bionic_nano_hemostat", "bionic_neural_overclock", "bionic_night_eye",
     "bionic_portable_furnace", "bionic_stealth_dampener", "bone_splint", "boss_talisman",
@@ -328,7 +330,7 @@ _VALID_RECIPE_OUTPUT_ITEMS = frozenset((
     "quantum_stew", "resonance_core", "rocket_module", "science", "scroll_fireball",
     "scroll_heal_array", "scroll_lightning", "scroll_meteor", "scroll_star_domain",
     "scroll_sword_rain", "seed_peach", "seed_quantumshroom", "seed_starflower",
-    "servo_motor", "shield_core", "ship_hull", "siege_kit", "spirit_jerky",
+    "servo_motor", "shield_core", "ship_hull", "siege_cannon_crate", "siege_kit", "siege_ram_crate", "spirit_jerky",
     "spirit_meal", "spirit_stone", "spirit_wine", "star_cake", "star_tea",
     "steel_bearing", "tranq_dart", "veh_armor", "veh_cargo", "veh_chassis",
     "veh_engine", "veh_turret", "vein_microchip", "void_crystal", "void_tonic",
@@ -2633,7 +2635,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.4.0",
+                "version": "3.5.0",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "vendorJsCount": len(VENDOR_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,

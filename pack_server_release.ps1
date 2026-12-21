@@ -5,8 +5,8 @@
     1. 仅打包公网部署所需的运行文件（server.py, index.html, feedback.html, css/**, js/**, assets/**, deploy/**），
        自动剔除本地 saves/、feedback/、desktop/、临时脚本与旧压缩包，并使用标准正斜杠路径确保 Linux unzip 零报错。
     2. 打包后自动读取 ZIP 校验清单，严格断言：
-       - 全部已打包文件（含 45 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
-       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=340，且无过期版本残留）；
+       - 全部已打包文件（含 2 份核心样式表 + 51 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
+       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=350，且无过期版本残留）；
        - js/game.js 声明 schemaVersion: 5；
        - 无非法反斜杠路径、无泄露敏感目录。
        任一校验失败立即以非零退出码终止！
@@ -28,7 +28,7 @@ if ([string]::IsNullOrWhiteSpace($OutFile)) {
     $OutFile = Join-Path $RootDir $OutFile
 }
 
-# 若未显式指定版本，自动从工作区 index.html 解析 ?v=xxx（兜底默认 340）
+# 若未显式指定版本，自动从工作区 index.html 解析 ?v=xxx（兜底默认 350）
 if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
     $diskIndexPath = Join-Path $RootDir "index.html"
     if (Test-Path -LiteralPath $diskIndexPath -PathType Leaf) {
@@ -37,22 +37,29 @@ if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
         if ($verMatch.Success) {
             $ExpectedAssetVersion = $verMatch.Groups[1].Value
         } else {
-            $ExpectedAssetVersion = "340"
+            $ExpectedAssetVersion = "350"
         }
     } else {
-        $ExpectedAssetVersion = "340"
+        $ExpectedAssetVersion = "350"
     }
 }
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+$ExpectedCssFiles = @(
+    "style.css",
+    "colony_hud.css"
+)
+
 $ExpectedCoreJsModules = @(
     "achievements.js",
     "anatomy.js",
+    "armory.js",
     "audio.js",
     "blueprints.js",
     "bonds.js",
+    "colonyHud.js",
     "colonyZones.js",
     "config.js",
     "cosmos.js",
@@ -73,6 +80,7 @@ $ExpectedCoreJsModules = @(
     "kinship.js",
     "landmarks.js",
     "llm.js",
+    "logisticsOverlay.js",
     "megastructures.js",
     "multiplayer.js",
     "orbitalDescent.js",
@@ -85,12 +93,15 @@ $ExpectedCoreJsModules = @(
     "renderer.js",
     "resonance.js",
     "scavengeMod.js",
+    "siegeOrders.js",
     "spacebattle.js",
     "sprites.js",
     "strategy.js",
+    "tacticalBar.js",
     "terrainOps.js",
     "traditions.js",
     "ui.js",
+    "uiIcons.js",
     "vehicles.js",
     "world.js"
 )
@@ -231,10 +242,11 @@ try {
 }
 
 # ============================================================================
-# 打包后自动解压逐文件 SHA-256 验真（字节 + 哈希 + 45 核心 JS + PixiJS vendor + ?v + schemaVersion）
+# 打包后自动解压逐文件 SHA-256 验真（字节 + 哈希 + 2 CSS + 51 核心 JS + PixiJS vendor + ?v + schemaVersion）
 # ============================================================================
 $Errors = New-Object System.Collections.Generic.List[string]
 $shaVerifiedCount = 0
+$cssVerifiedCount = 0
 $jsVerifiedCount = 0
 $vendorVerifiedCount = 0
 
@@ -281,7 +293,32 @@ try {
         $shaVerifiedCount++
     }
 
-    # 2. 严格校验全部 45 个核心 JS 模块及本地离线 PixiJS v8 运行时存在且通过 SHA-256 校验
+    # 2. 严格校验全部 2 份核心样式表、51 个核心 JS 模块及本地离线 PixiJS v8 运行时存在且通过 SHA-256 校验
+    foreach ($cssFile in $ExpectedCssFiles) {
+        $relKey = "css/$cssFile"
+        $diskPath = Join-Path (Join-Path $RootDir "css") $cssFile
+        if (-not (Test-Path -LiteralPath $diskPath -PathType Leaf)) {
+            $Errors.Add("工作区缺失样式表: $relKey")
+            continue
+        }
+        if (-not $entryMap.ContainsKey($relKey)) {
+            $Errors.Add("ZIP 缺失样式表: $relKey")
+            continue
+        }
+        $zs = $entryMap[$relKey].Open()
+        try {
+            $zipHash = Get-StreamSha256Hex $zs
+        } finally {
+            $zs.Dispose()
+        }
+        $diskHash = Get-FileSha256Hex $diskPath
+        if ($zipHash -ne $diskHash) {
+            $Errors.Add("样式表 SHA-256 不一致 [$relKey]: ZIP=$zipHash vs 工作区=$diskHash")
+            continue
+        }
+        $cssVerifiedCount++
+    }
+
     foreach ($mod in $ExpectedCoreJsModules) {
         $relKey = "js/$mod"
         $diskPath = Join-Path (Join-Path $RootDir "js") $mod
@@ -379,7 +416,7 @@ Write-Host "============================================================" -Foreg
 Write-Host "  灵枢纪元：万象宗门 — 服务器发布包构建与 SHA-256 验真全绿！" -ForegroundColor Green
 Write-Host "  输出文件   : $($zipInfo.FullName)"
 Write-Host "  SHA-256    : $shaVerifiedCount / $($FilesToPack.Count) 个文件哈希 100% 一致"
-Write-Host "  核心模块   : $jsVerifiedCount / $($ExpectedCoreJsModules.Count) 个 JS 模块 + $vendorVerifiedCount / $($ExpectedVendorJsModules.Count) 个离线依赖精确匹配"
+Write-Host "  核心模块   : $cssVerifiedCount / $($ExpectedCssFiles.Count) 样式表 + $jsVerifiedCount / $($ExpectedCoreJsModules.Count) 个 JS 模块 + $vendorVerifiedCount / $($ExpectedVendorJsModules.Count) 个离线依赖精确匹配"
 Write-Host "  版本校验   : index.html ?v=$ExpectedAssetVersion | js/game.js schemaVersion: $ExpectedSchemaVersion"
 Write-Host "  压缩大小   : ${sizeKB} KB"
 Write-Host "  已自动剔除 : saves/, feedback/, desktop/, *.bat, *.ps1, *.md"

@@ -20,23 +20,24 @@ New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "js") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "js\vendor") | Out-Null
 New-Item -ItemType Directory -Force -Path $FuncDir | Out-Null
 
-# Copy exact runtime assets (index.html + style.css + all 45 core JS + js/vendor/pixi.min.mjs + favicon.ico)
+# Copy exact runtime assets (index.html + style.css + colony_hud.css + all 51 core JS + js/vendor/pixi.min.mjs + favicon.ico)
 Copy-Item (Join-Path $Root "index.html") (Join-Path $PublicDir "index.html") -Force
 Copy-Item (Join-Path $Root "css\style.css") (Join-Path $PublicDir "css\style.css") -Force
+Copy-Item (Join-Path $Root "css\colony_hud.css") (Join-Path $PublicDir "css\colony_hud.css") -Force
 if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
     Copy-Item (Join-Path $Root "desktop\build\icon.ico") (Join-Path $PublicDir "favicon.ico") -Force
 }
 
 $CoreJs = @(
-    "achievements.js","anatomy.js","audio.js","blueprints.js","bonds.js",
-    "colonyZones.js","config.js","cosmos.js","devconsole.js","ecology.js",
+    "achievements.js","anatomy.js","armory.js","audio.js","blueprints.js","bonds.js",
+    "colonyHud.js","colonyZones.js","config.js","cosmos.js","devconsole.js","ecology.js",
     "enemyAI.js","entities.js","expeditions.js","factions.js","factory.js",
     "farmEconomy.js","farming.js","feedback.js","formation.js","game.js",
-    "gpuRenderer.js","intro.js","kinship.js","landmarks.js","llm.js",
+    "gpuRenderer.js","intro.js","kinship.js","landmarks.js","llm.js","logisticsOverlay.js",
     "megastructures.js","multiplayer.js","orbitalDescent.js","passSiege.js","planetGlobe.js",
     "portraits.js","raidDirector.js","realm.js","realmPowers.js","renderer.js",
-    "resonance.js","scavengeMod.js","spacebattle.js","sprites.js","strategy.js",
-    "terrainOps.js","traditions.js","ui.js","vehicles.js","world.js"
+    "resonance.js","scavengeMod.js","siegeOrders.js","spacebattle.js","sprites.js","strategy.js",
+    "tacticalBar.js","terrainOps.js","traditions.js","ui.js","uiIcons.js","vehicles.js","world.js"
 )
 foreach ($f in $CoreJs) {
     $src = Join-Path $Root "js\$f"
@@ -90,7 +91,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '3.4.0', coreJsCount: 45, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '3.5.0', coreJsCount: 51, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });

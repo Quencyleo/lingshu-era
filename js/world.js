@@ -1,6 +1,7 @@
 // 无限 16×16 区块流式世界引擎：表世界无限生态 + 多格可入室旧世建筑 + 山海奇观 + 地下古墓地宫 + 深空/封闭要塞攻城地图
 import { MAP_W, MAP_H, TILE_SIZE, BIOMES, BUILDINGS, resolveMineableVeinOutput, getBuildingFootprint } from './config.js';
 import * as Landmarks from './landmarks.js';
+import * as SiegeOrders from './siegeOrders.js';
 
 export const CHUNK_SIZE = 16;
 
@@ -212,8 +213,18 @@ function _canPlaceSingleStructureCell(tile, buildingId, world = null) {
   return true;
 }
 
+export function isSurfaceOnlyIndustry(buildingId) {
+  const def = BUILDINGS[buildingId];
+  return def?.cat === 'factory' || def?.isArmory === true || buildingId === 'warehouse_grand';
+}
+
+function allowsBuildingLayer(world, buildingId) {
+  return (world?.layerType || world?.layer || 'surface') === 'surface' || !isSurfaceOnlyIndustry(buildingId);
+}
+
 export function canPlaceStructure(tile, buildingId, world = null) {
   if (!tile || typeof tile !== 'object') return false;
+  if (!allowsBuildingLayer(world, buildingId)) return false;
   const { w, h } = getBuildingSize(buildingId);
   if (w === 1 && h === 1) {
     return _canPlaceSingleStructureCell(tile, buildingId, world);
@@ -252,6 +263,7 @@ export function placeMultiTileBuilding(world, tx, ty, bId, opts = {}) {
   if (typeof bId !== 'string' || !bId) {
     return { ok: false, reason: 'invalid_building_id', tiles: [] };
   }
+  if (!allowsBuildingLayer(world, bId)) return { ok: false, reason: 'surface_only', tiles: [] };
 
   const def = Object.hasOwn(BUILDINGS, bId) ? BUILDINGS[bId] : null;
   const defaultSize = getBuildingSize(bId);
@@ -1896,6 +1908,7 @@ export function syncBuildingIndexForTile(world, tile) {
     world._buildingIdByCoord.delete(k);
   }
   if (prevSig !== nextSig) {
+    world._buildingVersion = (world._buildingVersion || 0) + 1;
     if (isPowerOrFormationBuildingId(prevSig) || isPowerOrFormationBuildingId(nextSig)) {
       world._powerGridDirty = true;
     }
@@ -1904,6 +1917,10 @@ export function syncBuildingIndexForTile(world, tile) {
     }
     const prevId = stripBlueprintSuffix(prevSig);
     const nextId = stripBlueprintSuffix(nextSig);
+    if (world.layerType === 'siege' || SiegeOrders.SIEGE_BREACH_BUILDINGS.has(prevId) ||
+        SiegeOrders.SIEGE_BREACH_BUILDINGS.has(nextId)) {
+      SiegeOrders.invalidateSiegeFlowCache(world);
+    }
     const affectsTopology =
       isMultiBlockRelevantBuildingId(prevId) ||
       isMultiBlockRelevantBuildingId(nextId) ||
@@ -1930,6 +1947,8 @@ export function rebuildBuildingIndex(world) {
   });
   world._buildingCoords = set;
   world._buildingIdByCoord = idMap;
+  world._buildingVersion = (world._buildingVersion || 0) + 1;
+  if (world.layerType === 'siege') SiegeOrders.invalidateSiegeFlowCache(world);
   world._powerGridDirty = true;
   world._formationDirty = true;
 }
@@ -1948,6 +1967,8 @@ export function forEachBuildingTile(world, fn) {
       const prevSig = world._buildingIdByCoord?.get(key) || null;
       world._buildingCoords.delete(key);
       world._buildingIdByCoord?.delete(key);
+      world._buildingVersion = (world._buildingVersion || 0) + 1;
+      if (world.layerType === 'siege') SiegeOrders.invalidateSiegeFlowCache(world);
       if (isPowerOrFormationBuildingId(prevSig)) world._powerGridDirty = true;
       if (isFormationBuildingId(prevSig)) world._formationDirty = true;
       if (isMultiBlockRelevantBuildingId(stripBlueprintSuffix(prevSig))) world._multiBlockDirty = true;
@@ -2031,6 +2052,7 @@ export function forEachTilledTile(world, fn) {
 
 export function markTileDirty(world, tileOrTx, maybeTy) {
   if (!world) return;
+  const terrainVersion = world._siegeTerrainVer;
   let tx, ty, tileObj = null;
   if (tileOrTx && typeof tileOrTx === 'object') {
     tileObj = tileOrTx;
@@ -2051,6 +2073,10 @@ export function markTileDirty(world, tileOrTx, maybeTy) {
     if (isPowerOrFormationBuildingId(prevSig)) world._powerGridDirty = true;
     if (isFormationBuildingId(prevSig)) world._formationDirty = true;
     if (isMultiBlockRelevantBuildingId(stripBlueprintSuffix(prevSig))) world._multiBlockDirty = true;
+  }
+  // 地形、矿岩和建筑副格也能改变可通行性。建筑索引若已失效过流场则不重复处理。
+  if (world.layerType === 'siege' && terrainVersion === world._siegeTerrainVer) {
+    SiegeOrders.invalidateSiegeFlowCache(world);
   }
   if (!world.isInfinite) return;
   world.modifiedKeys.add(`${tx},${ty}`);
@@ -2683,6 +2709,12 @@ export function applyTileMutation(world, tx, ty, patch) {
 
   const tile = getTile(world, tx, ty, true);
   if (!tile) return { ok: false, reason: 'tile_unavailable' };
+  // 允许旧地下设施同步现状或拆除，禁止用新补丁绕过放置检查。
+  const buildingId = patch.building?.id || patch.buildingPartOf?.id;
+  if (buildingId && !allowsBuildingLayer(world, buildingId) &&
+      buildingId !== (tile.building?.id || tile.buildingPartOf?.id)) {
+    return { ok: false, reason: 'surface_only' };
+  }
 
   if (Object.prototype.hasOwnProperty.call(patch, 'ground') && patch.ground !== undefined) {
     tile.ground = patch.ground;
@@ -3441,7 +3473,7 @@ export function createSiegeWorld(settlement) {
           ground = 'space_deck';
         }
       } else {
-        if ((x === 16 || x === 17) && y >= 2 && y <= 27) {
+        if (x === 16 || x === 17) {
           if (y >= 13 && y <= 15) {
             ground = 'siege_stone';
             isBridge = true;
@@ -3825,4 +3857,73 @@ export function getBiomeName(world, tx, ty) {
   if (!tile) return '无尽灵域';
   const b = tile.biome;
   return (BIOMES[b] && BIOMES[b].name) || '灵域';
+}
+
+// =========================================================================
+// v3.5.0 宗门安全区 × 荒野险境分级（地表宗门核心 24 格内零随机野怪刷新）
+// =========================================================================
+export const SAFE_ZONE_RADIUS_TILES = 24;
+
+export function getSafeZoneCenter(world) {
+  const tx = Number.isFinite(Number(world?.spawnX))
+    ? Number(world.spawnX)
+    : (Number.isFinite(Number(world?.spawnTx)) ? Number(world.spawnTx) : 44);
+  const ty = Number.isFinite(Number(world?.spawnY))
+    ? Number(world.spawnY)
+    : (Number.isFinite(Number(world?.spawnTy)) ? Number(world.spawnTy) : 44);
+  return {
+    tx,
+    ty,
+    x: tx * TILE_SIZE + TILE_SIZE / 2,
+    y: ty * TILE_SIZE + TILE_SIZE / 2,
+  };
+}
+
+function isSurfaceSafeZoneWorld(world) {
+  if (!world || typeof world !== 'object') return false;
+  if (world.isSiege || world.isSpaceSiege || world.isCavern) return false;
+  const layer = world.layerType || world.layer || 'surface';
+  return layer === 'surface';
+}
+
+export function isInSafeZone(world, xOrTx, yOrTy, isTiles = false) {
+  if (!isSurfaceSafeZoneWorld(world)) return false;
+  const nx = Number(xOrTx);
+  const ny = Number(yOrTy);
+  if (!Number.isFinite(nx) || !Number.isFinite(ny)) return false;
+  const ctr = getSafeZoneCenter(world);
+  const tx = isTiles ? nx : (nx / TILE_SIZE - 0.5);
+  const ty = isTiles ? ny : (ny / TILE_SIZE - 0.5);
+  return Math.hypot(tx - ctr.tx, ty - ctr.ty) <= SAFE_ZONE_RADIUS_TILES;
+}
+
+export function getWildernessTier(world, xOrTx, yOrTy, isTiles = false) {
+  const nx = Number(xOrTx);
+  const ny = Number(yOrTy);
+  const ctr = getSafeZoneCenter(world);
+  const distTiles = (Number.isFinite(nx) && Number.isFinite(ny))
+    ? Math.hypot((isTiles ? nx : (nx / TILE_SIZE - 0.5)) - ctr.tx, (isTiles ? ny : (ny / TILE_SIZE - 0.5)) - ctr.ty)
+    : Infinity;
+
+  if (!isSurfaceSafeZoneWorld(world)) {
+    const layer = world?.layerType || world?.layer || '';
+    if (world?.isSiege || world?.isSpaceSiege || layer === 'siege') {
+      return { tier: 3, label: '要塞战区', safe: false, distTiles };
+    }
+    if (world?.isCavern || layer === 'cavern') {
+      return { tier: 2, label: '地脉险境', safe: false, distTiles };
+    }
+    return { tier: 1, label: '近郊野林', safe: false, distTiles };
+  }
+
+  if (distTiles <= SAFE_ZONE_RADIUS_TILES) {
+    return { tier: 0, label: '安全区', safe: true, distTiles };
+  }
+  if (distTiles <= 48) {
+    return { tier: 1, label: '近郊野林', safe: false, distTiles };
+  }
+  if (distTiles <= 84) {
+    return { tier: 2, label: '幽谷险境', safe: false, distTiles };
+  }
+  return { tier: 3, label: '荒原禁地', safe: false, distTiles };
 }
