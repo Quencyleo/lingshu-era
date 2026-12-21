@@ -428,17 +428,34 @@ export function disassembleTarget(game, target, opts = null) {
   let tileRef = null;
   let wreckRef = null;
 
-  const world = game.worlds?.surface || game.getCurrentWorld?.();
+  const activeWorld = (typeof game.getCurrentWorld === 'function' ? game.getCurrentWorld() : null)
+    || game.worlds?.[game.activeLayer || 'surface']
+    || game.worlds?.surface
+    || null;
+  const world = activeWorld;
 
   if (typeof target === 'string') {
     recipeKey = target;
   } else if (isPlainObj(target)) {
+    const hasExplicitTileProp = Object.prototype.hasOwnProperty.call(target, 'tile') && target.tile !== undefined;
     if (target.kind === 'item' && typeof target.itemId === 'string') {
       recipeKey = target.itemId;
     } else if (target.kind === 'crash_wreck' || target.wreckId) {
       recipeKey = 'crash_wreck';
-      const wtx = Number.isFinite(target.tx) ? Math.floor(target.tx) : (Number.isFinite(target.x) ? Math.floor(target.x) : NaN);
-      const wty = Number.isFinite(target.ty) ? Math.floor(target.ty) : (Number.isFinite(target.y) ? Math.floor(target.y) : NaN);
+      if (game.activeLayer && game.activeLayer !== 'surface') {
+        return { ok: false, reason: 'no_active_wreck' };
+      }
+      const rawTileLike = isPlainObj(target.tile) ? target.tile : target;
+      const wtx = Number.isFinite(rawTileLike?.tx) ? Math.floor(rawTileLike.tx) : (Number.isFinite(rawTileLike?.x) ? Math.floor(rawTileLike.x) : (Number.isFinite(target.tx) ? Math.floor(target.tx) : NaN));
+      const wty = Number.isFinite(rawTileLike?.ty) ? Math.floor(rawTileLike.ty) : (Number.isFinite(rawTileLike?.y) ? Math.floor(rawTileLike.y) : (Number.isFinite(target.ty) ? Math.floor(target.ty) : NaN));
+      if (hasExplicitTileProp) {
+        const liveWreckTile = (activeWorld && Number.isSafeInteger(wtx) && Number.isSafeInteger(wty))
+          ? getTile(activeWorld, wtx, wty, false)
+          : null;
+        if (!liveWreckTile || target.tile !== liveWreckTile) {
+          return { ok: false, reason: 'detached_tile' };
+        }
+      }
       wreckRef = findAuthoritativeWreck(game, typeof target.wreckId === 'string' ? target.wreckId : null, wtx, wty);
       if (wreckRef) {
         if (wreckRef.salvaged || (Number.isFinite(wreckRef.stagesRemaining) && wreckRef.stagesRemaining <= 0)) {
@@ -448,8 +465,8 @@ export function disassembleTarget(game, target, opts = null) {
         verifiedWorldSource = true;
         wx = (wreckRef.anchorTx + Math.floor((wreckRef.width || 3) / 2)) * TILE_SIZE + 16;
         wy = (wreckRef.anchorTy + Math.floor((wreckRef.height || 3) / 2)) * TILE_SIZE + 16;
-      } else if (world && Number.isFinite(wtx) && Number.isFinite(wty)) {
-        tileRef = getTile(world, wtx, wty, false);
+      } else if (activeWorld && Number.isFinite(wtx) && Number.isFinite(wty)) {
+        tileRef = getTile(activeWorld, wtx, wty, false);
         const hasLiveTileWreck = !!(
           (tileRef?.wreck && !tileRef.wreck.disassembled)
           || tileRef?.building?.id === 'crash_wreck'
@@ -467,9 +484,28 @@ export function disassembleTarget(game, target, opts = null) {
         return { ok: false, reason: 'no_active_wreck' };
       }
     } else {
-      tileRef = target.tile
-        || (Number.isFinite(target.tx) && Number.isFinite(target.ty) && world ? getTile(world, Math.floor(target.tx), Math.floor(target.ty), false) : null)
-        || (target.ruin && Number.isSafeInteger(target.x) && Number.isSafeInteger(target.y) && world ? getTile(world, target.x, target.y, false) : null);
+      // Extra-02：严禁信任调用方传入的脱节 target.tile / 伪造地块对象！必须从权威 activeWorld.getTile(tx, ty) 实查活体地块并校验同源！
+      const rawTileLike = isPlainObj(target.tile) ? target.tile : target;
+      const candTx = Number.isSafeInteger(rawTileLike?.tx)
+        ? rawTileLike.tx
+        : (Number.isSafeInteger(rawTileLike?.x)
+          ? rawTileLike.x
+          : (Number.isSafeInteger(target.tx) ? target.tx : null));
+      const candTy = Number.isSafeInteger(rawTileLike?.ty)
+        ? rawTileLike.ty
+        : (Number.isSafeInteger(rawTileLike?.y)
+          ? rawTileLike.y
+          : (Number.isSafeInteger(target.ty) ? target.ty : null));
+      const liveTile = (activeWorld && candTx !== null && candTy !== null)
+        ? getTile(activeWorld, candTx, candTy, false)
+        : null;
+      if (hasExplicitTileProp && (!liveTile || target.tile !== liveTile)) {
+        return { ok: false, reason: 'detached_tile' };
+      }
+      if (!hasExplicitTileProp && (target.ruin || target.wreck || target.megaFootprint || target.building) && (!liveTile || target !== liveTile)) {
+        return { ok: false, reason: 'detached_tile' };
+      }
+      tileRef = liveTile;
       if (tileRef?.ruin) {
         recipeKey = Object.prototype.hasOwnProperty.call(DISASSEMBLE_RECIPES, tileRef.ruin.kind) ? tileRef.ruin.kind : 'ruin_hardware';
         sourceKey = `ruin_${tileRef.x},${tileRef.y}`;

@@ -48,6 +48,21 @@ function getMegastructuresMod(game) {
   return game?._megastructuresMod || _bound.megastructures || _lazyMegastructuresMod || null;
 }
 
+function getRailcannonAuthMod(game) {
+  if (typeof game?._megastructuresMod?.fireOrbitalRailcannon === 'function') return game._megastructuresMod;
+  if (typeof _bound.megastructures?.fireOrbitalRailcannon === 'function') return _bound.megastructures;
+  if (typeof _lazyMegastructuresMod?.fireOrbitalRailcannon === 'function') return _lazyMegastructuresMod;
+  return null;
+}
+
+function isDefenseGridPowered(game) {
+  if (!game?.power || typeof game.power !== 'object') return false;
+  const gen = Number(game.power.gen) || 0;
+  if (gen <= 0) return false;
+  const defRatio = Number(game.power.defenseRatio ?? game.power.formationRatio ?? game.power.ratio);
+  return Number.isFinite(defRatio) ? defRatio >= 0.25 : true;
+}
+
 function getTerrainOpsMod(game) {
   return game?._terrainOpsMod || _bound.terrainOps || null;
 }
@@ -1262,22 +1277,78 @@ export function triggerOffworldEvent(game, actId = 'next', opts = {}) {
   return { ok: true, actId: targetAct, event: ev, linkedOrbitalDescent };
 }
 
-/** 启动已竣工【九霄乾坤拒止巨炮】对高轨侦察阵列（第二幕）或星海先遣母舰（第三幕）开火 */
+/**
+ * 启动已竣工【九霄乾坤拒止巨炮】对高轨侦察阵列（第二幕）或星海先遣母舰（第三幕）开火（P1-08）：
+ * 严格经唯一权威 Megastructures.fireOrbitalRailcannon 校验防御供电（gen > 0 且 >= 25%）与蓄能 charge >= 100，
+ * 原子清零 charge = 0 并单次计入 totalShotsFired，彻底杜绝 0 电/0 充能连点白杀高轨目标！
+ */
 export function fireRailcannonAtScout(game, opts = {}) {
   if (!game) return { ok: false, reason: 'invalid_game' };
   const st = ensureRaidDirectorState(game);
   const ev = st.activeOffworld;
   if (!ev || ev.status !== 'active') return { ok: false, reason: 'no_active_offworld_event' };
 
-  const cannons = findCompletedRailcannons(game);
-  if (cannons.length === 0 && !opts.force) {
-    return { ok: false, reason: 'no_orbital_railcannon' };
-  }
-  const shooter = cannons[0] || getSectCenterPx(game);
   const target = ev.orbitalScout || ev.vanguardFlagship;
   if (!target) return { ok: false, reason: 'no_orbital_target' };
 
+  const cannons = findCompletedRailcannons(game);
+  if (cannons.length === 0 && !opts.force) {
+    const message = '尚未竣工【九霄乾坤拒止巨炮】！';
+    if (!opts.silent) game.toast?.(message, 'warn');
+    return { ok: false, reason: 'no_orbital_railcannon', message };
+  }
+
   const rawDmg = Math.max(120, Math.round((opts.dmg || 280) * Math.max(1, cannons.length * 0.85)));
+  const authMod = getRailcannonAuthMod(game);
+  const hasMegaStructure = cannons.some((c) => c.structure && typeof c.structure === 'object');
+  let firedMegaId = null;
+  let firedViaAuth = false;
+
+  if (hasMegaStructure && authMod) {
+    // 唯一权威事务：防御回路供电 ≥ 25% + 蓄能 ≥ 100 + 原子清空 charge = 0 & totalShotsFired += 1
+    const fireRes = authMod.fireOrbitalRailcannon(game, ev.actId, {
+      damage: rawDmg,
+      skipOrbitalApply: true,
+      force: !!opts.force,
+      silent: !!opts.silent,
+    });
+    if (!fireRes?.ok) {
+      return {
+        ok: false,
+        reason: fireRes?.reason === 'no_railcannon' ? 'no_orbital_railcannon' : (fireRes?.reason || 'railcannon_not_ready'),
+        charge: fireRes?.charge,
+        maxCharge: fireRes?.maxCharge,
+        message: fireRes?.message,
+      };
+    }
+    firedMegaId = fireRes.megaId || null;
+    firedViaAuth = true;
+  } else if (!opts.force) {
+    // 无外部模块绑定时的同源严检兜底：同样严格校验防御电网供电与满蓄能，绝不绕过！
+    if (!isDefenseGridPowered(game)) {
+      const message = '灵能电网供电不足（防御回路需 ≥ 25% 供电），九霄乾坤拒止巨炮无法开火！';
+      if (!opts.silent) game.toast?.(message, 'warn');
+      return { ok: false, reason: 'no_power', message };
+    }
+    if (hasMegaStructure) {
+      const ready = cannons.find(
+        (c) => c.structure && (Number(c.structure.charge) || 0) >= (c.structure.maxCharge || 100) - 0.01
+      );
+      if (!ready) {
+        const maxFound = cannons.reduce((best, c) => Math.max(best, Number(c.structure?.charge) || 0), 0);
+        const message = `九霄乾坤拒止巨炮尚在蓄能中（当前 ${Math.floor(maxFound)}/100），请稍候！`;
+        if (!opts.silent) game.toast?.(message, 'warn');
+        return { ok: false, reason: 'charging', charge: maxFound, maxCharge: 100, message };
+      }
+      ready.structure.charge = 0;
+      firedMegaId = ready.structure.id || ready.id;
+    }
+  }
+
+  const shooter = (firedMegaId && cannons.find((c) => c.id === firedMegaId || c.structure?.id === firedMegaId))
+    || cannons[0]
+    || getSectCenterPx(game);
+
   let rem = rawDmg;
   if (target.shield > 0) {
     const abs = Math.min(target.shield, rem);
@@ -1299,30 +1370,32 @@ export function fireRailcannonAtScout(game, opts = {}) {
   });
   if (st.railcannonBeams.length > 8) st.railcannonBeams.shift();
 
-  // 同步驱动规范 megastructures.js 巨炮炮塔光柱动画与开火计数
-  if (shooter.structure && typeof shooter.structure === 'object') {
-    shooter.structure.beamAnim = {
-      x: shooter.x,
-      y: shooter.y,
-      timer: 1.4,
-      maxTimer: 1.4,
-      color: '#38f9d7',
-      targetShipId: ev.actId,
-    };
-    if (game.megastructures && typeof game.megastructures.totalShotsFired === 'number') {
-      game.megastructures.totalShotsFired += 1;
+  if (!firedViaAuth) {
+    if (shooter.structure && typeof shooter.structure === 'object') {
+      shooter.structure.beamAnim = {
+        x: shooter.x,
+        y: shooter.y,
+        timer: 1.4,
+        maxTimer: 1.4,
+        color: '#38f9d7',
+        targetShipId: ev.actId,
+      };
+      if (game.megastructures && typeof game.megastructures.totalShotsFired === 'number') {
+        game.megastructures.totalShotsFired += 1;
+      }
+    }
+    if (!opts.silent) {
+      game.audio?.play?.('railcannon_fire');
+      game.spawnParticles?.(shooter.x, shooter.y - 36, '#38f9d7', 16);
     }
   }
-
-  game.audio?.play?.('railcannon_fire');
-  game.spawnParticles?.(shooter.x, shooter.y - 36, '#38f9d7', 16);
 
   if (target.hp <= 0) {
     if (ev.vanguardFlagship) ev.vanguardFlagship.destroyed = true;
     const res = resolveOffworldAct(game, ev.actId);
-    return { ok: true, destroyed: true, dmg: rawDmg, resolved: res };
+    return { ok: true, destroyed: true, dmg: rawDmg, megaId: firedMegaId || shooter.id || null, resolved: res };
   }
-  return { ok: true, destroyed: false, dmg: rawDmg, hp: target.hp, shield: target.shield };
+  return { ok: true, destroyed: false, dmg: rawDmg, megaId: firedMegaId || shooter.id || null, hp: target.hp, shield: target.shield };
 }
 
 /** 唯一权威结算三幕天外事件（严格幂等，绝不重复发奖！） */
@@ -1667,11 +1740,14 @@ function stepActiveOffworld(game, st, dt) {
     sc.orbitY = Math.round(sect.y + Math.sin(sc.orbitAngle) * 180 - 140);
     sc.scanProgress = clamp((sc.scanProgress || 0) + dt * 1.4, 0, 100);
 
-    // 若已建成【九霄乾坤拒止巨炮】，每 4.0 秒自动蓄能齐射轰击高轨侦察阵列！
+    // 若已建成【九霄乾坤拒止巨炮】且防御电网供电达标、巨炮蓄满 100%，自动齐射轰击高轨侦察阵列！
     const cannons = findCompletedRailcannons(game);
-    if (cannons.length > 0) {
-      sc.railcannonCharge = (sc.railcannonCharge || 0) + dt;
-      if (sc.railcannonCharge >= 4.0) {
+    if (cannons.length > 0 && isDefenseGridPowered(game)) {
+      sc.railcannonCharge = Math.min(4.0, (sc.railcannonCharge || 0) + dt);
+      const readyCannon = cannons.find(
+        (c) => !c.structure || (Number(c.structure.charge) || 0) >= (c.structure.maxCharge || 100) - 0.01
+      );
+      if (readyCannon && sc.railcannonCharge >= 4.0) {
         sc.railcannonCharge = 0;
         fireRailcannonAtScout(game);
         return;
@@ -1703,19 +1779,22 @@ function stepActiveOffworld(game, st, dt) {
       }
     }
 
-    // 若有拒止巨炮在线，同步持续支援轰击星海先遣母舰
+    // 若有拒止巨炮在线且供电满蓄，同步持续支援轰击星海先遣母舰（未联动 OrbitalDescent 时避免争抢充能）
     const vf = ev.vanguardFlagship;
-    if (vf && !vf.destroyed) {
+    if (vf && !vf.destroyed && !ev.linkedOrbitalDescent) {
       const cannons = findCompletedRailcannons(game);
-      if (cannons.length > 0) {
-        vf.railcannonCharge = (vf.railcannonCharge || 0) + dt;
-        if (vf.railcannonCharge >= 4.5) {
+      if (cannons.length > 0 && isDefenseGridPowered(game)) {
+        vf.railcannonCharge = Math.min(4.5, (vf.railcannonCharge || 0) + dt);
+        const readyCannon = cannons.find(
+          (c) => !c.structure || (Number(c.structure.charge) || 0) >= (c.structure.maxCharge || 100) - 0.01
+        );
+        if (readyCannon && vf.railcannonCharge >= 4.5) {
           vf.railcannonCharge = 0;
           fireRailcannonAtScout(game, { dmg: 320 });
           return;
         }
       }
-      if (!ev.linkedOrbitalDescent && ev.spawnedCount > 0 && alive.length === 0 && vf.hp <= 0) {
+      if (ev.spawnedCount > 0 && alive.length === 0 && vf.hp <= 0) {
         resolveOffworldAct(game, 'act3_starsea_vanguard');
       }
     }

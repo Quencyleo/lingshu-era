@@ -1304,30 +1304,44 @@ def _canonical_save_hash(save_obj) -> str:
     return hashlib.sha256(canon).hexdigest()
 
 
+_STRICT_ISO_SAVED_AT_RE = re.compile(
+    r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[Tt ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?(?:[Zz]|([+-])([0-9]{2}):?([0-9]{2}))?)?\Z",
+    re.ASCII,
+)
+
+
 def _parse_valid_timestamp_ms(raw_ts):
-    """解析合法毫秒时间戳，严格限制为整数且在 (0, Date.UTC(9999,0,1)] 区间内，防越界与小数绕过"""
-    if isinstance(raw_ts, str) and raw_ts.strip():
-        iso = raw_ts.strip()
-        if iso.isascii() and iso.isdigit():
-            try:
-                num = int(iso)
-            except ValueError:
-                return None
-            return num if (0 < num <= _MAX_VALID_DATE_MS) else None
-        try:
-            if iso.endswith(("Z", "z")):
-                iso = iso[:-1] + "+00:00"
-            dt = datetime.fromisoformat(iso)
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            delta = dt.astimezone(timezone.utc) - _EPOCH_UTC
-            ms = (delta.days * 86400 + delta.seconds) * 1000 + (delta.microseconds // 1000)
-            return ms if (0 < ms <= _MAX_VALID_DATE_MS) else None
-        except (ValueError, OverflowError, OSError):
+    """v3.1.2 P1-01：meta.savedAt 必须为真实公历日期的 ISO-8601 字符串，严拒纯数字、数字串与假公历日期，严格限制在 (0, Date.UTC(9999,0,1)] 区间内"""
+    if not isinstance(raw_ts, str):
+        return None
+    iso = raw_ts.strip()
+    if not iso:
+        return None
+    m = _STRICT_ISO_SAVED_AT_RE.match(iso)
+    if not m:
+        return None
+    year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    has_time = m.group(4) is not None
+    hour = int(m.group(4)) if has_time else 0
+    minute = int(m.group(5)) if has_time else 0
+    second = int(m.group(6)) if m.group(6) is not None else 0
+    ms_frac = int(m.group(7)[:3].ljust(3, "0")) if m.group(7) is not None else 0
+    if hour > 23 or minute > 59 or second > 59:
+        return None
+    try:
+        dt = datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    tz_offset_ms = 0
+    if m.group(8) is not None:
+        tz_sign = -1 if m.group(8) == "-" else 1
+        tz_h, tz_m = int(m.group(9)), int(m.group(10))
+        if tz_h > 23 or tz_m > 59:
             return None
-    if _is_valid_saved_at_ms(raw_ts):
-        return int(raw_ts)
-    return None
+        tz_offset_ms = tz_sign * (tz_h * 60 + tz_m) * 60_000
+    delta = dt - _EPOCH_UTC
+    ms = (delta.days * 86400 + delta.seconds) * 1000 + ms_frac - tz_offset_ms
+    return ms if (0 < ms <= _MAX_VALID_DATE_MS) else None
 
 
 def _extract_save_order_stamp(save_obj):
@@ -1880,7 +1894,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.1.1",
+                "version": "3.1.2",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,
                 "publicLlm": ALLOW_PUBLIC_LLM,

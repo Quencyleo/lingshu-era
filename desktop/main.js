@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.1.1
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.1.2
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
@@ -1366,23 +1366,47 @@ function areSavesCanonicallyEqual(aObj, bObj) {
   }
 }
 
+const STRICT_ISO_SAVED_AT_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:[Zz]|([+-])(\d{2}):?(\d{2}))?)?$/;
+
 /**
- * 解析合法毫秒时间戳（严格校验整数与 (0, Date.UTC(9999,0,1)] 区间，杜绝 9000000000000000 / 小数 / 贴边越界）
+ * 解析合法毫秒时间戳（v3.1.2 P1-01：meta.savedAt 必须为真实公历日期的 ISO-8601 字符串，
+ * 严拒纯数字 1/10000000000/1700000000000、纯数字串及 JS 静默滚月假日期如 2026-02-30T00:00:00Z，
+ * 且严格限制在 (0, Date.UTC(9999,0,1)] 区间内）
  */
 function parseValidTimestampMs(raw) {
-  if (typeof raw === 'number') {
-    return isValidSavedAtMs(raw) ? raw : null;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const m = STRICT_ISO_SAVED_AT_RE.exec(trimmed);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hasTime = m[4] !== undefined;
+  const hour = hasTime ? Number(m[4]) : 0;
+  const minute = hasTime ? Number(m[5]) : 0;
+  const second = m[6] !== undefined ? Number(m[6]) : 0;
+  const msFrac = m[7] !== undefined ? Number(m[7].slice(0, 3).padEnd(3, '0')) : 0;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  // 回校验真实公历年月日（彻底拒绝 2026-02-30 / 2026-02-29 / 2026-04-31 等假公历日期）
+  const calCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calCheck.getUTCFullYear() !== year ||
+    calCheck.getUTCMonth() !== month - 1 ||
+    calCheck.getUTCDate() !== day
+  ) {
+    return null;
   }
-  if (typeof raw === 'string' && raw.trim()) {
-    const trimmed = raw.trim();
-    if (/^\d+$/.test(trimmed)) {
-      const num = Number(trimmed);
-      return isValidSavedAtMs(num) ? num : null;
-    }
-    const parsed = Date.parse(trimmed);
-    return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= MAX_VALID_DATE_MS ? parsed : null;
+  let tzOffsetMs = 0;
+  if (m[8] !== undefined) {
+    const tzSign = m[8] === '-' ? -1 : 1;
+    const tzH = Number(m[9]);
+    const tzM = Number(m[10]);
+    if (tzH > 23 || tzM > 59) return null;
+    tzOffsetMs = tzSign * (tzH * 60 + tzM) * 60000;
   }
-  return null;
+  const ms = Date.UTC(year, month - 1, day, hour, minute, second, msFrac) - tzOffsetMs;
+  return Number.isSafeInteger(ms) && ms > 0 && ms <= MAX_VALID_DATE_MS ? ms : null;
 }
 
 /**

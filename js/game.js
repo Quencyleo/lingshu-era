@@ -177,6 +177,9 @@ class LingShuGame {
     this._isCoopIsolatedWorld = false;
     this._inCoopIsolatedWorld = false;
     this._coopWorldSeed = null;
+    this._coopRoomCode = null;
+    this._coopWorldId = null;
+    this.humbleStart = false;
     this._onEnemyDamagedForCoop = (en, dealt, layer, meta = null) => {
       if (!this.multiplayer?.connected || this.multiplayer?._applyingRemote) return;
       if (!en || !(Number(dealt) > 0)) return;
@@ -256,11 +259,11 @@ class LingShuGame {
     return !this.running;
   }
 
-  initCoopWorldFromHost(worldMeta = {}) {
-    return this.reconcileCoopWorldFromHost(worldMeta);
+  initCoopWorldFromHost(worldMeta = {}, mp = null) {
+    return this.reconcileCoopWorldFromHost(worldMeta, mp);
   }
 
-  reconcileCoopWorldFromHost(worldMeta = {}) {
+  reconcileCoopWorldFromHost(worldMeta = {}, mp = null) {
     if (!worldMeta || typeof worldMeta !== 'object') return { ok: false, reason: 'invalid_meta' };
     if (this.multiplayer?.isHost && !worldMeta._force) return { ok: false, reason: 'is_host' };
     const rawSeed = worldMeta.worldSeed ?? worldMeta.seed;
@@ -268,10 +271,27 @@ class LingShuGame {
     if (!Number.isFinite(numSeed)) return { ok: false, reason: 'invalid_seed' };
     const targetSeed = Math.round(numSeed);
     const curSeed = Number(this.worlds?.surface?.seed);
+    const targetRoom = String(worldMeta.roomCode || mp?.roomCode || this.multiplayer?.roomCode || '').trim().toUpperCase();
+    const targetWorldId = String(worldMeta.worldId || (targetRoom ? `${targetRoom}:${targetSeed}` : `seed:${targetSeed}`));
+    const targetMpGen = Number(mp?._sessionGen ?? this.multiplayer?._sessionGen ?? 0);
+    const hasExplicitHumble = worldMeta.humbleStart !== undefined || worldMeta.guided !== undefined;
+    const hostHumble = hasExplicitHumble ? Boolean(worldMeta.humbleStart ?? worldMeta.guided) : false;
     const hostSect = (typeof worldMeta.sectName === 'string' && worldMeta.sectName.trim())
       ? worldMeta.sectName.trim().slice(0, 24)
       : (this.sectName || '万象联机宗');
-    const needRebuild = !this.running || !this.worlds?.surface || !this._isCoopIsolatedWorld || curSeed !== targetSeed;
+    // P1-17：按 roomCode + worldSeed + _mpSessionGen + humbleStart 严格判定重建——即使新房 B 与旧房 A 种子相同也必须重建全新洁净世界，绝不复用旧房建筑！
+    const roomChanged = Boolean(targetRoom && this._coopRoomCode !== targetRoom);
+    const worldIdChanged = Boolean(this._coopWorldId && this._coopWorldId !== targetWorldId);
+    const mpGenChanged = Boolean(targetMpGen > 0 && this._coopMpSessionGen && this._coopMpSessionGen !== targetMpGen);
+    const humbleChanged = hasExplicitHumble && Boolean(this.worlds?.surface?.humbleStart) !== hostHumble;
+    const needRebuild = !this.running
+      || !this.worlds?.surface
+      || !this._isCoopIsolatedWorld
+      || curSeed !== targetSeed
+      || roomChanged
+      || worldIdChanged
+      || mpGenChanged
+      || humbleChanged;
 
     if (needRebuild) {
       const nick = this.player?.name || this.multiplayer?.nickname || '御剑仙友';
@@ -279,7 +299,7 @@ class LingShuGame {
         sectName: hostSect,
         playerName: nick,
         origin: this.chosenOrigin || 'cultivator',
-        guided: false,
+        guided: hostHumble,
         skipPrologue: true,
         keepMultiplayer: true,
         isCoopIsolatedWorld: true,
@@ -290,6 +310,10 @@ class LingShuGame {
       this._inCoopIsolatedWorld = true;
       this._coopWorldSeed = targetSeed;
     }
+    this._coopRoomCode = targetRoom || null;
+    this._coopWorldId = targetWorldId;
+    this._coopMpSessionGen = targetMpGen > 0 ? targetMpGen : null;
+    this.humbleStart = Boolean(this.worlds?.surface?.humbleStart);
 
     if (Number.isFinite(Number(worldMeta.day)) && Number(worldMeta.day) >= 1) {
       this.day = Math.floor(Number(worldMeta.day));
@@ -972,6 +996,11 @@ class LingShuGame {
     }
     this._isCoopIsolatedWorld = !!isCoopIsolatedWorld;
     this._inCoopIsolatedWorld = !!isCoopIsolatedWorld;
+    this.humbleStart = !!guided;
+    if (!isCoopIsolatedWorld) {
+      this._coopRoomCode = null;
+      this._coopWorldId = null;
+    }
     this._coopWorldSeed = (isCoopIsolatedWorld && typeof explicitSeed === 'number' && Number.isFinite(explicitSeed))
       ? Math.round(explicitSeed)
       : null;
@@ -1277,6 +1306,7 @@ class LingShuGame {
       }
     }
 
+    try { Entities.resetEntityNetIdSeq?.(); } catch (_) {}
     spawnInitialEcosystem(this);
     try { Entities.resetTransientCombatState?.(this); } catch (err) { console.error('[LingShu NewGame ResetCombat]', err); }
     try { Factions.initFactionDiplomacy?.(this); } catch (_) {}
@@ -2847,6 +2877,7 @@ class LingShuGame {
       buildingId: def.id,
       id: def.id,
       dir: this.buildDir,
+      asBlueprint: Boolean(asBlueprint),
       layer: this.activeLayer || 'surface',
     });
     this.audio.play('build');
@@ -3735,25 +3766,48 @@ class LingShuGame {
       }));
   }
 
+  _parseStrictIsoDateMs(raw) {
+    if (typeof raw !== 'string') return 0;
+    const trimmed = raw.trim();
+    if (!trimmed) return 0;
+    // P1-01：meta.savedAt 必须为严格公历 ISO-8601 字符串（与 desktop/main.js、server.py 100% 同源：严拒纯数字、数字串与假公历日期）
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:[Zz]|([+-])(\d{2}):?(\d{2}))?)?$/.exec(trimmed);
+    if (!m) return 0;
+    const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+    const hasTime = m[4] !== undefined;
+    const hour = hasTime ? Number(m[4]) : 0;
+    const minute = hasTime ? Number(m[5]) : 0;
+    const second = m[6] !== undefined ? Number(m[6]) : 0;
+    const msFrac = m[7] !== undefined ? Number(m[7].slice(0, 3).padEnd(3, '0')) : 0;
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return 0;
+    // 公历真实日期回校验（严拒 JS Date.parse 静默滚月假日期，如 "2026-02-30T00:00:00Z" / 非闰年 "2026-02-29T00:00:00Z"）
+    const calCheck = new Date(Date.UTC(year, month - 1, day));
+    if (calCheck.getUTCFullYear() !== year || calCheck.getUTCMonth() !== month - 1 || calCheck.getUTCDate() !== day) {
+      return 0;
+    }
+    let tzOffsetMs = 0;
+    if (m[8] !== undefined) {
+      const tzSign = m[8] === '-' ? -1 : 1;
+      const tzH = Number(m[9]);
+      const tzM = Number(m[10]);
+      if (tzH > 23 || tzM > 59) return 0;
+      tzOffsetMs = tzSign * (tzH * 60 + tzM) * 60000;
+    }
+    const ms = Date.UTC(year, month - 1, day, hour, minute, second, msFrac) - tzOffsetMs;
+    return (Number.isSafeInteger(ms) && ms > 0 && ms <= MAX_VALID_SAVE_TS_MS) ? ms : 0;
+  }
+
   _normalizeValidSaveTsMs(rawTs, { allowIso = true } = {}) {
+    if (allowIso) {
+      // P1-01：meta.savedAt 仅接受合法公历 ISO-8601 字符串，严拒数字与数字字符串！
+      return this._parseStrictIsoDateMs(rawTs);
+    }
     if (typeof rawTs === 'number') {
-      // P0-02 / P1-01：严格要求安全正整数毫秒戳且 <= Date.UTC(9999, 0, 1)（严拒小数 savedAtMs 与越界时间戳）
+      // P0-02 / P1-01：savedAtMs 严格要求安全正整数毫秒戳且 <= Date.UTC(9999, 0, 1)
       if (Number.isSafeInteger(rawTs) && rawTs > 0 && rawTs <= MAX_VALID_SAVE_TS_MS) {
         return rawTs;
       }
       return 0;
-    }
-    if (typeof rawTs === 'string') {
-      // P1-01：savedAtMs (allowIso=false) 严格禁止数字字符串（如 "1700000000000"），与 Electron / Python 三端零差异对齐！
-      if (!allowIso) return 0;
-      const trimmed = rawTs.trim();
-      if (!trimmed) return 0; // P1-01：严格拒绝空字符串 meta.savedAt: ""
-      if (/^\d{1,16}$/.test(trimmed)) {
-        const n = Number(trimmed);
-        return (Number.isSafeInteger(n) && n > 0 && n <= MAX_VALID_SAVE_TS_MS) ? n : 0;
-      }
-      const parsed = Date.parse(trimmed);
-      return (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= MAX_VALID_SAVE_TS_MS) ? parsed : 0;
     }
     return 0;
   }
@@ -5036,10 +5090,15 @@ class LingShuGame {
     const hasFrozenPayload = !!(opts && opts._frozenPayload && typeof opts._frozenPayload === 'object');
     const hasFrozen = hasFrozenJson || hasFrozenPayload;
     if (!this.running && !hasFrozen) return { ok: false, reason: 'not_running', slot };
-    // P0-01 / P1-17：客机隔离联机世界绝不允许自动存档覆盖客机自己的单人 autosave！
+    // P0-01 / P1-17：客机隔离联机世界不仅禁止自动存档，连手动 saveGame('autosave', { auto: false }) 与 F5 快存也严禁覆写单人 autosave / autosave_backup！
     const isGuestCoopIsolated = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
-    if (opts?.auto && !hasFrozen && isGuestCoopIsolated) {
-      return { ok: false, skipped: 'coop_guest_isolated', slot };
+    if (!hasFrozen && isGuestCoopIsolated) {
+      if (opts?.auto || slot === 'autosave') {
+        if (!opts?.auto && !opts?.silent) {
+          this.toast('🌐 当前处于联机隔离世界，已阻止覆盖你的单人自动存档（autosave）！', 'warn');
+        }
+        return { ok: false, skipped: 'coop_guest_isolated', blocked: 'coop_guest_isolated', reason: 'coop_guest_isolated', slot };
+      }
     }
     if (!this._pendingSavesBySlot) this._pendingSavesBySlot = new Map();
     if (!this._inFlightSaveAborts) this._inFlightSaveAborts = new Map();
@@ -5594,6 +5653,8 @@ class LingShuGame {
     this._isCoopIsolatedWorld = false;
     this._inCoopIsolatedWorld = false;
     this._coopWorldSeed = null;
+    this._coopRoomCode = null;
+    this._coopWorldId = null;
     // 暂存旧太空战/秘境引用，待新档完整水合与 showGameHud() 均无异常后再安全卸载，确保失败回滚 100% 不毁现场！
     const prevSpaceBattle = isSpaceBattleActive(this) ? this.spaceBattle : null;
     const prevSecretRealm = Realm?.isSecretRealmActive?.(this) ? this.secretRealm : null;
@@ -5822,6 +5883,7 @@ class LingShuGame {
       cavern: hydrate(data.worlds.cavern, createCavernWorld(8088)),
       siege: null,
     };
+    this.humbleStart = Boolean(this.worlds?.surface?.humbleStart);
     try { generateWorldLandmarks(this.worlds.surface); } catch (err) { console.error('[LingShu Save Landmarks]', err); }
     const sx = (this.worlds.surface.spawnX || 44) * TILE_SIZE + 16;
     const sy = (this.worlds.surface.spawnY || 44) * TILE_SIZE + 16;
@@ -6352,6 +6414,11 @@ class LingShuGame {
   async quickSaveF5() {
     if (!this.running || !this.player) return { ok: false, reason: 'not_running' };
     const slot = SAVE_SLOTS.includes(this.activeSaveSlot) ? this.activeSaveSlot : 'autosave';
+    const isGuestCoopIsolated = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
+    if (isGuestCoopIsolated && slot === 'autosave') {
+      this.toast('🌐 当前处于联机隔离世界，已禁止 F5 覆盖单人自动存档（autosave）！', 'warn');
+      return { ok: false, skipped: 'coop_guest_isolated', blocked: 'coop_guest_isolated', reason: 'coop_guest_isolated', slot };
+    }
     return this.saveGame(slot, { auto: false });
   }
 
@@ -6361,6 +6428,8 @@ class LingShuGame {
     this._isCoopIsolatedWorld = false;
     this._inCoopIsolatedWorld = false;
     this._coopWorldSeed = null;
+    this._coopRoomCode = null;
+    this._coopWorldId = null;
     this._sessionGen = (this._sessionGen || 1) + 1;
     this._loadRequestSeq = (this._loadRequestSeq || 0) + 1;
     try { Portraits.closeDialogue?.(this); } catch (_) {}

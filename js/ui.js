@@ -6236,6 +6236,19 @@ export class UIManager {
     document.getElementById('eventModalBackdrop').classList.remove('hidden');
   }
 
+  _getRailcannonFireState(g, singleMega = null) {
+    const pwrGen = Number(g?.power?.gen) || 0;
+    const defRatio = Number(g?.power?.defenseRatio ?? g?.power?.formationRatio ?? g?.power?.ratio);
+    const hasPower = pwrGen > 0 && (Number.isFinite(defRatio) ? defRatio >= 0.25 : true);
+    const list = singleMega
+      ? [singleMega]
+      : (g?.megastructures?.structures || []).filter(m => m && m.kind === 'orbital_railcannon' && m.commissioned === true && Number(m.hp) > 0);
+    const maxCharge = list.reduce((mx, m) => Math.max(mx, Number(m.charge) || 0), 0);
+    const chargePct = Math.min(100, Math.max(0, Math.floor(maxCharge)));
+    const canFire = list.length > 0 && hasPower && maxCharge >= 99.99;
+    return { count: list.length, hasPower, chargePct, canFire };
+  }
+
   // ===== v3.0.0 第五境：HUD 条件微条（移山敕令 / 战车驾驶 / 宇宙临凡 / 天机袭击，Day-1 严格隐藏） =====
   _updateV30HudStrips() {
     const g = this.game;
@@ -6251,7 +6264,8 @@ export class UIManager {
         const phaseTxt = info.phase === 'climax' ? '终末决战' : info.phase === 'engagement' ? '星海交锋' : info.phase === 'aftermath' ? '残骸扫荡' : '临凡逼近';
         const strikeTxt = info.incomingStrikes > 0 ? ` · ⚠️ 光矛锁定 ${info.nextStrikeEta}s` : '';
         const podTxt = info.incomingDropPods > 0 ? ` · ☄️ 空投×${info.incomingDropPods}` : '';
-        const sig = `od:${info.enemyShipCount}:${info.totalEnemyHp}:${info.totalEnemyShield}:${info.incomingStrikes}:${info.nextStrikeEta}:${info.incomingDropPods}:${info.railcannonCount}:${info.domeCount}:${phaseTxt}`;
+        const rcState = this._getRailcannonFireState(g);
+        const sig = `od:${info.enemyShipCount}:${info.totalEnemyHp}:${info.totalEnemyShield}:${info.incomingStrikes}:${info.nextStrikeEta}:${info.incomingDropPods}:${info.railcannonCount}:${info.domeCount}:${phaseTxt}:${rcState.hasPower ? 1 : 0}:${rcState.chargePct}`;
         if (this._lastOrbitalRibbonSig !== sig) {
           this._lastOrbitalRibbonSig = sig;
           odEl.innerHTML = '';
@@ -6261,9 +6275,12 @@ export class UIManager {
           if (info.railcannonCount > 0 && info.enemyShipCount > 0) {
             const fireBtn = document.createElement('button');
             fireBtn.type = 'button';
-            fireBtn.className = 'btn-mini btn-cyan';
+            fireBtn.className = rcState.canFire ? 'btn-mini btn-cyan' : 'btn-mini btn-secondary';
             fireBtn.style.marginLeft = '8px';
-            fireBtn.textContent = `⚡ 拒止炮反击 (×${info.railcannonCount})`;
+            fireBtn.disabled = !rcState.canFire;
+            fireBtn.textContent = !rcState.hasPower
+              ? '⚡ 电力不足 (需防御供电≥25%)'
+              : (rcState.canFire ? `⚡ 拒止炮反击 (×${info.railcannonCount})` : `⚡ 拒止炮充能中 (${rcState.chargePct}%)`);
             fireBtn.addEventListener('click', () => {
               Megastructures.fireOrbitalRailcannon?.(g);
               this.updateHud();
@@ -6275,7 +6292,8 @@ export class UIManager {
       } else if (offAct) {
         const actDef = RaidDirector.OFFWORLD_ACTS?.[offAct.actId];
         const scoutHp = offAct.orbitalScout ? Math.ceil(offAct.orbitalScout.hp || 0) : 0;
-        const sig = `off:${offAct.actId}:${offAct.remaining || 0}:${scoutHp}`;
+        const rcState = this._getRailcannonFireState(g);
+        const sig = `off:${offAct.actId}:${offAct.remaining || 0}:${scoutHp}:${rcState.hasPower ? 1 : 0}:${rcState.chargePct}`;
         if (this._lastOrbitalRibbonSig !== sig) {
           this._lastOrbitalRibbonSig = sig;
           odEl.innerHTML = '';
@@ -6285,9 +6303,15 @@ export class UIManager {
           if (offAct.actId === 'act2_orbital_scout' && Megastructures.hasCommissionedMegastructure?.(g, 'orbital_railcannon')) {
             const shotBtn = document.createElement('button');
             shotBtn.type = 'button';
-            shotBtn.className = 'btn-mini btn-cyan';
+            shotBtn.className = rcState.canFire ? 'btn-mini btn-cyan' : 'btn-mini btn-secondary';
             shotBtn.style.marginLeft = '8px';
-            shotBtn.textContent = '⚡ 拒止炮击落';
+            shotBtn.disabled = !rcState.canFire;
+            shotBtn.textContent = !rcState.hasPower
+              ? '⚡ 电力不足 (需≥25%)'
+              : (rcState.canFire ? '⚡ 发射拒止炮击落' : `⚡ 充能中 (${rcState.chargePct}%)`);
+            shotBtn.title = rcState.canFire
+              ? '发射九霄乾坤拒止巨炮击落高轨侦察阵列'
+              : (!rcState.hasPower ? '灵能电网防御回路供电不足（需 gen > 0 且 ≥ 25%）' : `拒止巨炮蓄能中（当前 ${rcState.chargePct}%/100%）`);
             shotBtn.addEventListener('click', () => {
               RaidDirector.fireRailcannonAtScout?.(g);
               this.updateHud();
@@ -6894,13 +6918,14 @@ export class UIManager {
           });
           actRow.appendChild(workBtn);
         } else if (m.kind === 'orbital_railcannon') {
-          const chargePct = Math.round(m.charge || 0);
-          const readyShot = !!g._devGodMode || chargePct >= 100;
+          const rcState = this._getRailcannonFireState(g, m);
           const fireBtn = document.createElement('button');
           fireBtn.type = 'button';
-          fireBtn.className = readyShot ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
-          fireBtn.disabled = !readyShot;
-          fireBtn.textContent = readyShot ? '⚡ 发射乾坤拒止炮 (100%)' : `⚡ 充能中 (${chargePct}%)`;
+          fireBtn.className = rcState.canFire ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+          fireBtn.disabled = !rcState.canFire;
+          fireBtn.textContent = !rcState.hasPower
+            ? '⚡ 电力不足 (需防御供电≥25%)'
+            : (rcState.canFire ? '⚡ 发射乾坤拒止炮 (100%)' : `⚡ 充能中 (${rcState.chargePct}%)`);
           fireBtn.addEventListener('click', () => {
             Megastructures.fireOrbitalRailcannon?.(g);
             this.renderModal();
@@ -7602,10 +7627,17 @@ export class UIManager {
         });
         card.appendChild(tb);
       } else if (isCur && act.id === 'act2_orbital_scout' && Megastructures.hasCommissionedMegastructure?.(g, 'orbital_railcannon')) {
+        const rcState = this._getRailcannonFireState(g);
         const sb = document.createElement('button');
         sb.type = 'button';
-        sb.className = 'btn-primary btn-sm';
-        sb.textContent = '⚡ 发射拒止炮击落';
+        sb.className = rcState.canFire ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+        sb.disabled = !rcState.canFire;
+        sb.textContent = !rcState.hasPower
+          ? '⚡ 电力不足 (需防御供电≥25%)'
+          : (rcState.canFire ? '⚡ 发射拒止炮击落' : `⚡ 拒止炮充能中 (${rcState.chargePct}%)`);
+        sb.title = rcState.canFire
+          ? '发射九霄乾坤拒止巨炮击落高轨侦察阵列'
+          : (!rcState.hasPower ? '灵能电网防御回路供电不足（需 gen > 0 且 ≥ 25%）' : `拒止巨炮蓄能未满（当前 ${rcState.chargePct}%/100%）`);
         sb.addEventListener('click', () => {
           RaidDirector.fireRailcannonAtScout?.(g);
           onRefresh?.();

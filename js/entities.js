@@ -185,29 +185,44 @@ function countCosmicMegastructure(game, megaId) {
 }
 
 let _uid = 1;
+let _enemyNetSeq = 1;
 export function nextId(prefix = 'e') {
   return `${prefix}_${_uid++}`;
 }
 
-// 读档后推进全局实体 ID 计数器至已有最大后缀之后，彻底避免重启/读档后实体 ID 冲突！
+// P1-18：重置敌怪联机确定性序号，配合 spawnInitialEcosystem 保证同种双端开局敌怪 netId 100% 一致！
+export function resetEntityNetIdSeq(start = 1) {
+  const n = Number.isSafeInteger(start) && start >= 1 ? start : 1;
+  _enemyNetSeq = n;
+  return _enemyNetSeq;
+}
+
+// 读档后推进全局实体 ID 计数器与敌怪 netId 序号至已有最大后缀之后，彻底避免重启/读档后实体 ID 冲突！
 export function syncUidCounter(game) {
   let maxSeen = _uid - 1;
-  const scanId = (id) => {
+  let maxEnemySeq = _enemyNetSeq - 1;
+  const scanId = (id, isEnemy = false) => {
     if (typeof id === 'number' && Number.isFinite(id)) {
       if (id > maxSeen) maxSeen = Math.floor(id);
+      if (isEnemy && id > maxEnemySeq) maxEnemySeq = Math.floor(id);
       return;
     }
     if (typeof id !== 'string') return;
     const m = id.match(/(\d+)$/);
     if (m) {
       const n = Number(m[1]);
-      if (Number.isFinite(n) && n > maxSeen) maxSeen = n;
+      if (Number.isFinite(n)) {
+        if (n > maxSeen) maxSeen = n;
+        if (isEnemy && /^en_\d+$/.test(id) && n > maxEnemySeq) maxEnemySeq = n;
+      }
     }
   };
-  const scanList = (arr) => {
+  const scanList = (arr, isEnemy = false) => {
     if (!Array.isArray(arr)) return;
     for (const item of arr) {
-      if (item && item.id !== undefined) scanId(item.id);
+      if (!item) continue;
+      if (item.id !== undefined) scanId(item.id, isEnemy);
+      if (item.netId !== undefined) scanId(item.netId, isEnemy);
     }
   };
   if (game) {
@@ -216,12 +231,13 @@ export function syncUidCounter(game) {
     scanList(game.beasts);
     scanList(game.merchants);
     if (game.enemies && typeof game.enemies === 'object') {
-      scanList(game.enemies.surface);
-      scanList(game.enemies.cavern);
-      scanList(game.enemies.siege);
+      scanList(game.enemies.surface, true);
+      scanList(game.enemies.cavern, true);
+      scanList(game.enemies.siege, true);
     }
   }
   _uid = Math.max(_uid, maxSeen + 1);
+  _enemyNetSeq = Math.max(_enemyNetSeq, maxEnemySeq + 1);
   return _uid;
 }
 
@@ -450,16 +466,17 @@ export const GUARDIAN_BOSS_TEMPLATES = Object.freeze({
   }),
 });
 
-export function createEnemy(typeId, x, y, scale = 1.0) {
+export function createEnemy(typeId, x, y, scale = 1.0, opts = null) {
   const gDef = Object.prototype.hasOwnProperty.call(GUARDIAN_BOSS_TEMPLATES, typeId)
     ? GUARDIAN_BOSS_TEMPLATES[typeId]
     : null;
   const def = CFG.ENEMY_TYPES?.[typeId] || ENEMY_TYPES[typeId] || gDef || FALLBACK_TACTICAL_ENEMIES[typeId] || {
     name: '地脉异兽', hp: 120, dmg: 20, speed: 80, isBoss: false, ranged: false,
   };
-  const eid = nextId('en');
+  const customNetId = (typeof opts?.netId === 'string' && opts.netId.trim()) ? opts.netId.trim().slice(0, 64) : null;
+  const eid = customNetId || `en_${_enemyNetSeq++}`;
   return {
-    id: eid,
+    id: (typeof opts?.id === 'string' && opts.id.trim()) ? opts.id.trim().slice(0, 64) : eid,
     netId: eid,
     typeId,
     name: def.name,
@@ -1107,17 +1124,41 @@ export function hydrateStarterCrates(game, raw) {
 export function ensureEnemyNetId(enemy) {
   if (!enemy || typeof enemy !== 'object') return null;
   if (typeof enemy.netId !== 'string' || !enemy.netId) {
-    const eid = (typeof enemy.id === 'string' && enemy.id) ? enemy.id : nextId('en');
+    const eid = (typeof enemy.id === 'string' && enemy.id) ? enemy.id : `en_${_enemyNetSeq++}`;
     enemy.id = eid;
     enemy.netId = eid;
   }
   return enemy.netId;
 }
 
+function createDeterministicEcoRng(seed) {
+  let s = (Math.floor(Number(seed) || 2026) >>> 0) || 0x9e3779b9;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export function spawnInitialEcosystem(game) {
   const w = game.worlds.surface;
   const cx = w.spawnX * TILE_SIZE + 16;
   const cy = w.spawnY * TILE_SIZE + 16;
+
+  // P1-18：同种开局重置敌怪联机序号，并基于世界种子生成确定性初始敌怪位置与 netId（表世界 surface_init_0..N / 地宫 cavern_init_0..N）
+  resetEntityNetIdSeq(1);
+  const surfaceSeed = Number.isFinite(Number(w?.seed)) ? Math.floor(Number(w.seed)) : 2026;
+  const surfaceRng = createDeterministicEcoRng(surfaceSeed ^ 0x51a7c3);
+  let surfaceInitIdx = 0;
+  const pushSurfaceInitEnemy = (en) => {
+    if (!en) return null;
+    const nid = `surface_init_${surfaceInitIdx++}`;
+    en.id = nid;
+    en.netId = nid;
+    game.enemies.surface.push(en);
+    return en;
+  };
 
   // 在宗门东侧青石道旁刷出友善的【青云游商 NPC】，走近按 F 即可互动交易！
   game.merchants = [
@@ -1153,7 +1194,7 @@ export function spawnInitialEcosystem(game) {
     }
   }
 
-  // 在旧世街区和荒原刷出初始游荡魔尸与劫修（统一经权威 findReachableSpawn 避开山岩并保证可达！）
+  // 在旧世街区和荒原刷出初始游荡魔尸与劫修（统一经权威 findReachableSpawn 避开山岩并保证可达，jitter:0 确保同种双端 100% 确定性！）
   const spawnOpenEnemy = (kind, tx, ty, useReachable = true) => {
     if (!useReachable) {
       for (let k = 0; k < 9; k++) {
@@ -1161,7 +1202,7 @@ export function spawnInitialEcosystem(game) {
         const gy = ty + Math.floor(k / 3) - 1;
         const t = getTile(w, gx, gy, false);
         if (t && !hasMountainRock(t) && !isTileBlocked(w, gx, gy, false, true)) {
-          game.enemies.surface.push(createEnemy(kind, gx * TILE_SIZE + 16, gy * TILE_SIZE + 16));
+          pushSurfaceInitEnemy(createEnemy(kind, gx * TILE_SIZE + 16, gy * TILE_SIZE + 16));
           return;
         }
       }
@@ -1175,10 +1216,10 @@ export function spawnInitialEcosystem(game) {
       clearanceRadius: 0,
       avoidRock: true,
       isHostile: true,
-      jitter: 4,
+      jitter: 0,
     });
     if (spot) {
-      game.enemies.surface.push(createEnemy(kind, spot.x, spot.y));
+      pushSurfaceInitEnemy(createEnemy(kind, spot.x, spot.y));
     }
   };
   // 开局 60 秒即爽布局：在出生点东偏南安全距离外（7~11 格）生成 1 个发光【旧世军火补给箱】与 4 只低血【游荡尸傀】！
@@ -1234,7 +1275,7 @@ export function spawnInitialEcosystem(game) {
         z.speed = 54;
         z.aggro = false;
         z.isStarterFodder = true;
-        game.enemies.surface.push(z);
+        pushSurfaceInitEnemy(z);
       }
     }
   }
@@ -1243,28 +1284,40 @@ export function spawnInitialEcosystem(game) {
   spawnOpenEnemy('zombie', w.spawnX + 19, w.spawnY - 3, false);
   spawnOpenEnemy('zombie', w.spawnX + 14, w.spawnY + 4, false);
   for (let i = 0; i < 12; i++) {
-    const tx = w.spawnX + 15 + Math.floor(Math.random() * 20);
-    const ty = w.spawnY - 12 + Math.floor(Math.random() * 20);
+    const tx = w.spawnX + 15 + Math.floor(surfaceRng() * 20);
+    const ty = w.spawnY - 12 + Math.floor(surfaceRng() * 20);
     spawnOpenEnemy(i % 4 === 0 ? 'runner_zombie' : 'zombie', tx, ty, true);
   }
   for (let i = 0; i < 8; i++) {
-    const tx = w.spawnX - 8 + Math.floor(Math.random() * 24);
-    const ty = w.spawnY + 18 + Math.floor(Math.random() * 16);
+    const tx = w.spawnX - 8 + Math.floor(surfaceRng() * 24);
+    const ty = w.spawnY + 18 + Math.floor(surfaceRng() * 16);
     spawnOpenEnemy(i % 3 === 0 ? 'raider' : 'zombie', tx, ty, true);
   }
 
-  // 地下矿洞刷出地脉傀儡 + 4座古墓守卫 + 北侧龙殿古龙王 Boss！
+  // 地下矿洞刷出地脉傀儡 + 4座古墓守卫 + 北侧龙殿古龙王 Boss（确定性种子生成 + cavern_init_0..N）！
   const cw = game.worlds.cavern;
+  if (!cw) return;
+  const cavernSeed = Number.isFinite(Number(cw?.seed)) ? Math.floor(Number(cw.seed)) : (surfaceSeed + 1009);
+  const cavernRng = createDeterministicEcoRng(cavernSeed ^ 0x3b8f91);
+  let cavernInitIdx = 0;
+  const pushCavernInitEnemy = (en) => {
+    if (!en) return null;
+    const nid = `cavern_init_${cavernInitIdx++}`;
+    en.id = nid;
+    en.netId = nid;
+    game.enemies.cavern.push(en);
+    return en;
+  };
   const spawnCavOpen = (kind, gx, gy, scale = 1.0) => {
     const tx = Math.max(2, Math.min(cw.width - 3, Math.floor(gx / TILE_SIZE)));
     const ty = Math.max(2, Math.min(cw.height - 3, Math.floor(gy / TILE_SIZE)));
     if (!isTileBlocked(cw, tx, ty, false, true)) {
-      game.enemies.cavern.push(createEnemy(kind, tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, scale));
+      pushCavernInitEnemy(createEnemy(kind, tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, scale));
     }
   };
   for (let i = 0; i < 8; i++) {
     const ang = (i / 8) * Math.PI * 2;
-    const dist = 260 + Math.random() * 340;
+    const dist = 260 + cavernRng() * 340;
     spawnCavOpen('cave_golem', cw.spawnX * TILE_SIZE + Math.cos(ang) * dist, cw.spawnY * TILE_SIZE + Math.sin(ang) * dist);
   }
   if (Array.isArray(cw.tombChambers)) {
@@ -1274,7 +1327,7 @@ export function spawnInitialEcosystem(game) {
   }
   if (cw.dragonSpawn) {
     const dragon = createEnemy('boss_crystal_dragon', cw.dragonSpawn.x, cw.dragonSpawn.y, 1.0);
-    game.enemies.cavern.push(dragon);
+    pushCavernInitEnemy(dragon);
   }
 }
 

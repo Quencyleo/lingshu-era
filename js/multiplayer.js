@@ -1,10 +1,11 @@
 // ============================================================================
-//  《灵枢纪元》v3.1.1 — 零依赖实时联机客户端引擎 (js/multiplayer.js)
+//  《灵枢纪元》v3.1.2 — 零依赖实时联机客户端引擎 (js/multiplayer.js)
 //  - 连接免费 Cloudflare Workers + Durable Objects 联机房间服（wss://coop.liuqinci.com）
 //  - 支持一键建房 / 输入房码加入 / 邀请链接 ?room=XXXX 自动入房 / 最多 8 人同游
 //  - 20Hz 状态上报 + 60FPS 客户端平滑位置插值 + 远程队友挥剑/弹道/残影/头顶聊天气泡渲染态
-//  - 严格会话代次绑定（_sessionGen）+ 暂停/读档/标题页零污染隔离 + 独立联机世界收敛
-//  - 同层精确 ID 战斗同步（零跨层坐标替代）+ 建造/采集/补给箱统一契约 + 稳健重连预算
+//  - 严格会话代次绑定（_sessionGen）+ 暂停即丢弃破坏性战斗伤害 + 读档/标题页零污染隔离
+//  - 跨房唯一世界标识（roomCode:worldSeed）+ humbleStart 对齐 + 确定性 netId 同层精准同步
+//  - 建造蓝图/竣工一致（asBlueprint）+ 采集/补给箱统一契约 + 稳健重连预算
 //  - 单人离线时 O(1) 静默早退，0 报错、0 额外开销、0 外部参考游戏名
 // ============================================================================
 
@@ -450,6 +451,13 @@ function scheduleReconnect(game, mp) {
   }, delayMs);
 }
 
+function resolveGameHumbleStart(game) {
+  if (typeof game?.humbleStart === 'boolean') return game.humbleStart;
+  if (typeof game?.worlds?.surface?.humbleStart === 'boolean') return game.worlds.surface.humbleStart;
+  if (typeof game?.guided === 'boolean') return game.guided;
+  return true;
+}
+
 function openRoomSocket(game, mp, roomCode, nickname) {
   const WS = getWebSocketCtor(game);
   if (!WS) {
@@ -477,7 +485,7 @@ function openRoomSocket(game, mp, roomCode, nickname) {
   const seed = Number(game?.worlds?.surface?.seed ?? 2026);
   const sx = Math.round(Number(game?.worlds?.surface?.spawnX ?? 44));
   const sy = Math.round(Number(game?.worlds?.surface?.spawnY ?? 44));
-  const humble = game?.worlds?.surface?.humbleStart === false ? '0' : '1';
+  const humble = resolveGameHumbleStart(game) ? '1' : '0';
   const sect = sanitizeText(String(game?.sectName || '太初天工宗'), '太初天工宗', 20);
   const params = new URLSearchParams({
     nick: nickname,
@@ -612,14 +620,14 @@ export function initMultiplayer(game, opts = {}) {
       const st = game.multiplayer;
       if (!st || !st.connected || st._applyingRemote || !enemy) return;
       if (getWorldMutationBlockReason(game) !== null) return;
-      const eid = enemy.id || enemy.netId;
-      if (!eid) return;
+      const nid = (typeof enemy.netId === 'string' && enemy.netId) ? enemy.netId : String(enemy.id || '');
+      if (!nid) return;
       const layer = (typeof hitLayer === 'string' && ALLOWED_COMBAT_LAYERS.has(hitLayer))
         ? hitLayer
         : (game.activeLayer || 'surface');
       broadcastAction(game, 'enemy_hit', {
-        enemyId: String(eid),
-        netId: String(enemy.netId || eid),
+        enemyId: nid,
+        netId: nid,
         typeId: String(enemy.typeId || enemy.kind || ''),
         x: Math.round(Number(enemy.x || 0)),
         y: Math.round(Number(enemy.y || 0)),
@@ -770,6 +778,11 @@ export function leaveRoom(game, opts = {}) {
   }
   if (game && typeof game === 'object') {
     game._inCoopIsolatedWorld = false;
+    game._isCoopIsolatedWorld = false;
+    game._coopWorldId = '';
+    game._coopRoomCode = null;
+    game._coopMpSessionGen = null;
+    game._coopHumbleStart = undefined;
   }
 
   if (prevCode && !opts?.silent) {
@@ -852,12 +865,12 @@ export function broadcastAction(game, kind, payload = {}) {
     const bId = sanitizeText(String(base.buildingId || base.bId || base.id || ''), '', 40);
     base.buildingId = bId;
     base.bId = bId;
-    base.asBlueprint = !!base.asBlueprint;
+    base.asBlueprint = base.asBlueprint === true || base.blueprint === true;
   } else if (kind === 'mine') {
     if (base.cleared === undefined) base.cleared = true;
   } else if (kind === 'enemy_hit') {
-    const eid = sanitizeText(String(base.enemyId || base.netId || ''), '', 64);
     const nid = sanitizeText(String(base.netId || base.enemyId || ''), '', 64);
+    const eid = sanitizeText(String(base.enemyId || base.netId || ''), '', 64);
     base.enemyId = eid;
     base.netId = nid;
   }
@@ -871,11 +884,13 @@ export function broadcastAction(game, kind, payload = {}) {
 
 function buildHostWorldSyncPayload(game, mp) {
   const seed = Math.round(Number(game?.worlds?.surface?.seed ?? 2026));
-  const worldId = mp?.worldId || (mp?.roomCode ? `${mp.roomCode}:${seed}` : `local:${seed}`);
+  const roomCode = normalizeRoomCode(String(mp?.roomCode || '')) || String(mp?.roomCode || '');
+  const worldId = roomCode ? `${roomCode}:${seed}` : (mp?.worldId || `local:${seed}`);
   return {
+    roomCode,
     worldSeed: seed,
     worldId,
-    humbleStart: game?.worlds?.surface?.humbleStart !== false,
+    humbleStart: resolveGameHumbleStart(game),
     day: Math.max(1, Math.round(Number(game?.day || 1))),
     seasonIdx: Math.round(Number(game?.seasonIdx || 0)),
     timeOfDay: Number(game?.timeOfDay ?? 8),
@@ -890,6 +905,9 @@ function buildHostWorldSyncPayload(game, mp) {
 function verifyActionWorldIdentity(game, mp, payload) {
   if (!game || !mp) return false;
   if (mp.worldId && typeof payload?.worldId === 'string' && payload.worldId && payload.worldId !== mp.worldId) {
+    return false;
+  }
+  if (game._coopWorldId && mp.worldId && game._coopWorldId !== mp.worldId) {
     return false;
   }
   const localSeed = Number(game.worlds?.surface?.seed);
@@ -967,6 +985,7 @@ function applyTileBuildPatch(game, payload, actorId = '') {
   const tile = WorldMod.getTile?.(w, tx, ty, true);
   if (!tile) return false;
   const bId = sanitizeText(String(payload.buildingId || payload.bId || payload.id || ''), '', 40);
+  const isBlueprint = payload.asBlueprint === true || payload.blueprint === true;
   if (payload.removed) {
     tile.building = null;
     WorldMod.syncBuildingIndexForTile?.(w, tile);
@@ -977,11 +996,16 @@ function applyTileBuildPatch(game, payload, actorId = '') {
       hp: 160,
       maxHp: 160,
       dir: Math.round(Number(payload.dir || 0)) & 3,
+      recipeIdx: 0,
       builtByCoop: actorId,
-      ...(payload.asBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
+      ...(isBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
     };
     WorldMod.syncBuildingIndexForTile?.(w, tile);
     w._buildingCoords?.add?.(`${tx},${ty}`);
+  } else if (bId && tile.building && tile.building.id === bId && tile.building.blueprint === true && !isBlueprint) {
+    // 远端蓝图正式竣工同步：仅在明确非蓝图时完结
+    tile.building.blueprint = false;
+    tile.building.buildProgress = 100;
   }
   WorldMod.markTileDirty?.(w, tile);
   return true;
@@ -1046,26 +1070,55 @@ function reconcileGuestCoopWorld(game, mp, worldMeta, myGen) {
   if (rawSeed === undefined || rawSeed === null || !Number.isFinite(Number(rawSeed))) return false;
 
   const targetSeed = Math.round(Number(rawSeed));
+  // P1-17：世界身份严格以 roomCode:worldSeed 为准，彻底杜绝同种跨房 A→B 复用旧房残余世界与建筑！
+  const roomCode = normalizeRoomCode(String(worldMeta.roomCode || mp.roomCode || '')) || String(mp.roomCode || 'ROOM');
+  const targetWorldId = `${roomCode}:${targetSeed}`;
+  const resolvedHumble = (worldMeta.humbleStart !== undefined)
+    ? !!worldMeta.humbleStart
+    : resolveGameHumbleStart(game);
+
   mp.worldSeed = targetSeed;
-  mp.worldId = sanitizeText(String(worldMeta.worldId || `${mp.roomCode}:${targetSeed}`), `${mp.roomCode}:${targetSeed}`, 48);
+  mp.worldId = targetWorldId;
 
   const curSeed = Number(game.worlds?.surface?.seed);
-  const seedDiffers = Number.isFinite(curSeed) && Math.round(curSeed) !== targetSeed;
-  const needHostInitHook = seedDiffers || (
-    (typeof game.initCoopWorldFromHost === 'function' || typeof game.syncCoopWorldSeed === 'function' || typeof game.applyCoopHostWorldSnapshot === 'function')
-    && !game._isCoopIsolatedWorld
-    && !game._inCoopIsolatedWorld
+  const seedDiffers = !Number.isFinite(curSeed) || Math.round(curSeed) !== targetSeed;
+  const curWorldId = String(game._coopWorldId || '');
+  const prevWorldId = String(game._lastCoopWorldId || '');
+  const worldIdDiffers = curWorldId !== targetWorldId;
+  const crossRoomSwitch = prevWorldId !== '' && prevWorldId !== targetWorldId;
+  const curHumble = typeof game._coopHumbleStart === 'boolean'
+    ? game._coopHumbleStart
+    : (typeof game.worlds?.surface?.humbleStart === 'boolean' ? game.worlds.surface.humbleStart : null);
+  const humbleDiffers = (worldMeta.humbleStart !== undefined) && curHumble !== null && curHumble !== resolvedHumble;
+
+  const enrichedMeta = {
+    ...worldMeta,
+    roomCode,
+    worldSeed: targetSeed,
+    worldId: targetWorldId,
+    humbleStart: resolvedHumble,
+  };
+
+  const hasCustomHook = typeof game.initCoopWorldFromHost === 'function'
+    || typeof game.syncCoopWorldSeed === 'function'
+    || typeof game.applyCoopHostWorldSnapshot === 'function';
+
+  const needHostInitHook = hasCustomHook && (
+    seedDiffers || worldIdDiffers || humbleDiffers || (!game._isCoopIsolatedWorld && !game._inCoopIsolatedWorld)
   );
 
+  let worldRebuilt = false;
+
   if (needHostInitHook) {
-    // 优先委托给 game.js 提供的独立联机世界初始化钩子
+    // 优先委托给 game.js 提供的独立联机世界初始化钩子（携带 roomCode + worldId + humbleStart）
     if (typeof game.initCoopWorldFromHost === 'function') {
-      try { game.initCoopWorldFromHost(worldMeta, mp); } catch (_) {}
+      try { game.initCoopWorldFromHost(enrichedMeta, mp); } catch (_) {}
     } else if (typeof game.syncCoopWorldSeed === 'function') {
-      try { game.syncCoopWorldSeed(worldMeta, mp); } catch (_) {}
+      try { game.syncCoopWorldSeed(enrichedMeta, mp); } catch (_) {}
     } else if (typeof game.applyCoopHostWorldSnapshot === 'function') {
-      try { game.applyCoopHostWorldSnapshot(worldMeta, mp); } catch (_) {}
+      try { game.applyCoopHostWorldSnapshot(enrichedMeta, mp); } catch (_) {}
     }
+    worldRebuilt = true;
 
     // 若自定义钩子内部合法刷新了 game._sessionGen / _loadRequestSeq，仅在同一联机会话代次下重绑定
     if (mp._sessionGen === myGen && !mp._manualLeave) {
@@ -1073,96 +1126,105 @@ function reconcileGuestCoopWorld(game, mp, worldMeta, myGen) {
     }
   }
 
-  if (seedDiffers) {
+  const afterHookSeed = Number(game.worlds?.surface?.seed);
+  const afterHookHumble = typeof game.worlds?.surface?.humbleStart === 'boolean' ? game.worlds.surface.humbleStart : null;
+  const needFallbackRebuild = !hasCustomHook
+    ? (seedDiffers || crossRoomSwitch || (worldMeta.humbleStart !== undefined && afterHookHumble !== null && afterHookHumble !== resolvedHumble))
+    : Boolean(game.worlds?.surface && Math.round(afterHookSeed) !== targetSeed);
 
-    // 兜底：若宿主尚未切到房主种子，则在内存中创建独立联机世界并妥善暂存单人原世界（不碰本地存档槽）
-    if (game.worlds?.surface && Math.round(Number(game.worlds.surface.seed)) !== targetSeed) {
-      if (!mp._stashedSoloState) {
-        mp._stashedSoloState = {
-          worlds: game.worlds,
-          day: game.day,
-          seasonIdx: game.seasonIdx,
-          timeOfDay: game.timeOfDay,
-          era: game.era,
-          sectName: game.sectName,
-          activeLayer: game.activeLayer,
-          enemies: game.enemies,
-          starterCrates: Array.isArray(game.starterCrates) ? game.starterCrates : null,
-          playerPos: game.player ? { x: game.player.x, y: game.player.y } : null,
+  if (needFallbackRebuild && game.worlds?.surface) {
+    // 兜底：在内存中按 roomCode:worldSeed 与 humbleStart 创建全新独立联机世界并妥善暂存单人原世界（不碰本地存档槽）
+    if (!mp._stashedSoloState) {
+      mp._stashedSoloState = {
+        worlds: game.worlds,
+        day: game.day,
+        seasonIdx: game.seasonIdx,
+        timeOfDay: game.timeOfDay,
+        era: game.era,
+        sectName: game.sectName,
+        activeLayer: game.activeLayer,
+        enemies: game.enemies,
+        starterCrates: Array.isArray(game.starterCrates) ? game.starterCrates : null,
+        playerPos: game.player ? { x: game.player.x, y: game.player.y } : null,
+      };
+    }
+    game._inCoopIsolatedWorld = true;
+    game._isCoopIsolatedWorld = true;
+    const newSurface = WorldMod.createSurfaceWorld(targetSeed, { humbleStart: resolvedHumble });
+    const newCavern = typeof WorldMod.createCavernWorld === 'function'
+      ? WorldMod.createCavernWorld(targetSeed + 77)
+      : (game.worlds.cavern || null);
+    game.worlds = { ...game.worlds, surface: newSurface, cavern: newCavern, siege: null };
+    game.activeLayer = 'surface';
+    if (game.enemies && typeof game.enemies === 'object' && !Array.isArray(game.enemies)) {
+      game.enemies = { surface: [], cavern: [], siege: [] };
+    }
+
+    const spawnX = Number.isFinite(Number(worldMeta.spawnX)) ? Math.round(Number(worldMeta.spawnX)) : newSurface.spawnX;
+    const spawnY = Number.isFinite(Number(worldMeta.spawnY)) ? Math.round(Number(worldMeta.spawnY)) : newSurface.spawnY;
+    const cx = spawnX * 32 + 16;
+    const cy = spawnY * 32 + 16;
+    if (game.player) {
+      game.player.x = cx;
+      game.player.y = cy;
+    }
+
+    // 确定性重建与房主同坐标的开局军火补给箱（后续与 openedCrates 对齐）
+    if (Array.isArray(game.starterCrates)) {
+      game.starterCrates = [];
+      const crateSpot = typeof WorldMod.findReachableSpawn === 'function'
+        ? WorldMod.findReachableSpawn(newSurface, {
+            origin: { x: newSurface.spawnX * 32 + 16, y: newSurface.spawnY * 32 + 16 },
+            target: { tx: newSurface.spawnX + 8, ty: newSurface.spawnY + 3 },
+            minDistance: 210,
+            maxDistance: 360,
+            clearanceRadius: 1,
+            avoidRock: true,
+            isHostile: false,
+          })
+        : null;
+      if (crateSpot) {
+        const crate = {
+          id: 'starter_armory_crate',
+          name: '旧世军火补给箱',
+          hp: 36,
+          maxHp: 36,
+          hitFlash: 0,
+          opened: false,
+          tx: crateSpot.tx,
+          ty: crateSpot.ty,
+          x: crateSpot.x,
+          y: crateSpot.y,
+          glowColor: '#fbbf24',
         };
-      }
-      game._inCoopIsolatedWorld = true;
-      const humble = worldMeta.humbleStart !== undefined ? !!worldMeta.humbleStart : !!game.worlds.surface.humbleStart;
-      const newSurface = WorldMod.createSurfaceWorld(targetSeed, { humbleStart: humble });
-      const newCavern = typeof WorldMod.createCavernWorld === 'function'
-        ? WorldMod.createCavernWorld(targetSeed + 77)
-        : (game.worlds.cavern || null);
-      game.worlds = { ...game.worlds, surface: newSurface, cavern: newCavern, siege: null };
-      game.activeLayer = 'surface';
-      if (game.enemies && typeof game.enemies === 'object' && !Array.isArray(game.enemies)) {
-        game.enemies = { surface: [], cavern: [], siege: [] };
-      }
-
-      const spawnX = Number.isFinite(Number(worldMeta.spawnX)) ? Math.round(Number(worldMeta.spawnX)) : newSurface.spawnX;
-      const spawnY = Number.isFinite(Number(worldMeta.spawnY)) ? Math.round(Number(worldMeta.spawnY)) : newSurface.spawnY;
-      const cx = spawnX * 32 + 16;
-      const cy = spawnY * 32 + 16;
-      if (game.player) {
-        game.player.x = cx;
-        game.player.y = cy;
-      }
-
-      // 确定性重建与房主同坐标的开局军火补给箱（后续与 openedCrates 对齐）
-      if (Array.isArray(game.starterCrates)) {
-        game.starterCrates = [];
-        const crateSpot = typeof WorldMod.findReachableSpawn === 'function'
-          ? WorldMod.findReachableSpawn(newSurface, {
-              origin: { x: newSurface.spawnX * 32 + 16, y: newSurface.spawnY * 32 + 16 },
-              target: { tx: newSurface.spawnX + 8, ty: newSurface.spawnY + 3 },
-              minDistance: 210,
-              maxDistance: 360,
-              clearanceRadius: 1,
-              avoidRock: true,
-              isHostile: false,
-            })
-          : null;
-        if (crateSpot) {
-          const crate = {
-            id: 'starter_armory_crate',
-            name: '旧世军火补给箱',
-            hp: 36,
-            maxHp: 36,
-            hitFlash: 0,
-            opened: false,
-            tx: crateSpot.tx,
-            ty: crateSpot.ty,
-            x: crateSpot.x,
-            y: crateSpot.y,
-            glowColor: '#fbbf24',
-          };
-          game.starterCrates.push(crate);
-          const ct = WorldMod.getTile?.(newSurface, crateSpot.tx, crateSpot.ty, false);
-          if (ct) {
-            ct.supplyCrate = crate;
-            WorldMod.markTileDirty?.(newSurface, ct);
-          }
+        game.starterCrates.push(crate);
+        const ct = WorldMod.getTile?.(newSurface, crateSpot.tx, crateSpot.ty, false);
+        if (ct) {
+          ct.supplyCrate = crate;
+          WorldMod.markTileDirty?.(newSurface, ct);
         }
       }
-
-      if (Number.isFinite(Number(worldMeta.day))) game.day = Math.max(1, Math.round(Number(worldMeta.day)));
-      if (Number.isFinite(Number(worldMeta.seasonIdx))) game.seasonIdx = Math.round(Number(worldMeta.seasonIdx));
-      if (Number.isFinite(Number(worldMeta.timeOfDay))) game.timeOfDay = Number(worldMeta.timeOfDay);
-      if (Number.isFinite(Number(worldMeta.era))) game.era = Math.round(Number(worldMeta.era));
-      if (typeof worldMeta.sectName === 'string' && worldMeta.sectName) game.sectName = worldMeta.sectName;
     }
 
-    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-      try {
-        window.dispatchEvent(new CustomEvent('lingshu:coop-world-sync', {
-          detail: { worldMeta, roomCode: mp.roomCode, worldSeed: targetSeed, worldId: mp.worldId },
-        }));
-      } catch (_) {}
-    }
+    if (Number.isFinite(Number(worldMeta.day))) game.day = Math.max(1, Math.round(Number(worldMeta.day)));
+    if (Number.isFinite(Number(worldMeta.seasonIdx))) game.seasonIdx = Math.round(Number(worldMeta.seasonIdx));
+    if (Number.isFinite(Number(worldMeta.timeOfDay))) game.timeOfDay = Number(worldMeta.timeOfDay);
+    if (Number.isFinite(Number(worldMeta.era))) game.era = Math.round(Number(worldMeta.era));
+    if (typeof worldMeta.sectName === 'string' && worldMeta.sectName) game.sectName = worldMeta.sectName;
+    worldRebuilt = true;
+  }
+
+  game._coopWorldId = targetWorldId;
+  game._lastCoopWorldId = targetWorldId;
+  game._coopRoomCode = roomCode;
+  game._coopHumbleStart = resolvedHumble;
+
+  if (worldRebuilt && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    try {
+      window.dispatchEvent(new CustomEvent('lingshu:coop-world-sync', {
+        detail: { worldMeta: enrichedMeta, roomCode, worldSeed: targetSeed, worldId: targetWorldId },
+      }));
+    } catch (_) {}
   }
 
   reconcileRoomPersistentWorldState(game, mp, worldMeta);
@@ -1182,18 +1244,17 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
     return;
   }
 
-  const isWorldMutation = kind === 'world_sync' || kind === 'enemy_hit' || kind === 'build' || kind === 'mine' || kind === 'crate_open' || kind === 'loot';
-  if (blockReason === 'paused' && isWorldMutation) {
-    if (!fromDeferred) {
-      if (kind === 'world_sync') {
+  if (blockReason === 'paused') {
+    // P0-01：暂停态下直接丢弃 enemy_hit 等破坏性战斗与世界即时事件，绝不在取消暂停后回溯扣血！
+    if (kind === 'world_sync') {
+      if (!fromDeferred) {
         mp._deferredWorldSync = { gen: mp._sessionGen, msg };
-      } else {
-        if (!Array.isArray(mp._deferredActions)) mp._deferredActions = [];
-        mp._deferredActions.push({ gen: mp._sessionGen, msg });
-        if (mp._deferredActions.length > MAX_DEFERRED_ACTIONS) mp._deferredActions.shift();
       }
+      return;
     }
-    return;
+    if (kind !== 'chat_bubble') {
+      return;
+    }
   }
 
   mp._applyingRemote = true;
@@ -1263,10 +1324,14 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
       if (dmg <= 0 || (!eid && !nid)) return;
 
       const enemies = getEnemyListForLayer(game, targetLayer);
-      const target = enemies.find((e) => e && e.hp > 0 && (
-        (eid && (e.id === eid || e.netId === eid)) ||
-        (nid && (e.netId === nid || e.id === nid))
-      )) || null;
+      // P1-18：优先按确定性 netId 精准匹配，仅在未命中时回退至精确 enemyId，严禁坐标近邻替代！
+      let target = null;
+      if (nid) {
+        target = enemies.find((e) => e && e.hp > 0 && (e.netId === nid || e.id === nid)) || null;
+      }
+      if (!target && eid && eid !== nid) {
+        target = enemies.find((e) => e && e.hp > 0 && (e.id === eid || e.netId === eid)) || null;
+      }
       if (target) {
         target.hp = payload.killed ? 0 : Math.max(0, target.hp - dmg);
         target.hitFlashTimer = 0.14;
@@ -1351,7 +1416,7 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
     mp.connecting = false;
     mp.reconnecting = false;
     mp._welcomed = true;
-    mp.roomCode = String(msg.roomCode || mp.roomCode);
+    mp.roomCode = normalizeRoomCode(String(msg.roomCode || mp.roomCode || '')) || String(msg.roomCode || mp.roomCode || '');
     mp.playerId = String(msg.playerId || '');
     mp.nickname = sanitizeText(String(msg.nickname || mp.nickname), mp.nickname, 16);
     mp.color = typeof msg.color === 'string' ? msg.color : '#38f9d7';
@@ -1360,7 +1425,9 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
     mp.worldMeta = (msg.worldMeta && typeof msg.worldMeta === 'object') ? { ...msg.worldMeta } : null;
     if (mp.worldMeta && Number.isFinite(Number(mp.worldMeta.worldSeed))) {
       mp.worldSeed = Math.round(Number(mp.worldMeta.worldSeed));
-      mp.worldId = sanitizeText(String(mp.worldMeta.worldId || `${mp.roomCode}:${mp.worldSeed}`), `${mp.roomCode}:${mp.worldSeed}`, 48);
+      mp.worldId = `${mp.roomCode}:${mp.worldSeed}`;
+      mp.worldMeta.roomCode = mp.roomCode;
+      mp.worldMeta.worldId = mp.worldId;
     }
     resetRemotePlayers(mp);
     if (Array.isArray(msg.players)) {
@@ -1386,7 +1453,7 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
     if (mp.isHost) {
       const hostSeed = Math.round(Number(game?.worlds?.surface?.seed ?? 2026));
       mp.worldSeed = hostSeed;
-      mp.worldId = mp.worldMeta?.worldId || `${mp.roomCode}:${hostSeed}`;
+      mp.worldId = `${mp.roomCode}:${hostSeed}`;
       if (blockReason === null) {
         broadcastAction(game, 'world_sync', buildHostWorldSyncPayload(game, mp));
       }
@@ -1406,6 +1473,9 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
     playCoopSfx(game, 'coop_join', 'coin');
     if (rp) {
       game?.toast?.(`🤝 仙友【${rp.nickname}】御剑加入房间【${mp.roomCode}】！`, 'good');
+    }
+    if (mp.isHost && getWorldMutationBlockReason(game) === null) {
+      broadcastAction(game, 'world_sync', buildHostWorldSyncPayload(game, mp));
     }
     return;
   }
