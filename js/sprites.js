@@ -178,6 +178,7 @@ export class PixelSpriteBank {
     if (!key) return null;
     const alias = key === 'weapon' ? 'wood_sword'
       : key === 'pick' ? 'tool_pick'
+      : key === 'axe' ? 'tool_axe'
       : key === 'hoe' ? 'tool_hoe'
       : key;
     return this.items[alias] || this.items[key] || this.vehicleParts[key] || this.shipModules[key] || this.buildings[key] || this.props[key] || null;
@@ -230,26 +231,26 @@ export class PixelSpriteBank {
   // 1. HD 32×32 无缝高清有机地表瓦片（彻底消除硬质 1px 方格切线，每类 6~8 套无缝变体！）
   // =========================================================================
   _buildTiles() {
-    // 1) 灵竹青原无缝草地（8 套统一新中式青绿水墨底色，彻底消除白点/粉点噪斑与方格拼缝！）
-    const GRASS_BASE = '#4b6c4f';
-    const GRASS_SUB  = '#436247';
-    const GRASS_MID  = '#547756';
-    const GRASS_HI   = '#658a62';
-    const GRASS_TIP  = '#7da072';
-    const GRASS_ROOT = '#38543c';
+    // 1) 灵竹青原温暖春日田园草甸（8 套明快温暖牧歌绿，零方格拼缝 + 奶油白小雏菊与柔黄野花点缀！）
+    const GRASS_BASE = '#629452';
+    const GRASS_SUB  = '#58874a';
+    const GRASS_MID  = '#6fa35c';
+    const GRASS_HI   = '#82b568';
+    const GRASS_TIP  = '#9acc79';
+    const GRASS_ROOT = '#48733c';
 
     for (let v = 0; v < 8; v++) {
       this.tiles[`grass_${v}`] = makeSprite(32, 32, (ctx) => {
         px(ctx, 0, 0, 32, 32, GRASS_BASE);
-        // 细腻低对比草绒微斑（保持四边色相 100% 连续，绝无 32×32 方格感！）
+        // 细腻温润草绒微斑（四边色相 100% 连续无缝，绝无 32×32 方格感！）
         for (let y = 0; y < 32; y += 2) {
           for (let x = 0; x < 32; x += 2) {
             const h = hashPx(x, y, 17 + v * 53);
-            if (h < 0.15) px(ctx, x, y, 2, 2, GRASS_SUB);
-            else if (h > 0.86) px(ctx, x, y, 2, 1, GRASS_MID);
+            if (h < 0.16) px(ctx, x, y, 2, 2, GRASS_SUB);
+            else if (h > 0.85) px(ctx, x, y, 2, 1, GRASS_MID);
           }
         }
-        // 柔和微土斑 / 浅草坡小团（柔化大片绿地质感）
+        // 柔和日光浅草丘微晕（让整片牧场沐浴春日暖阳）
         const p1x = 6 + ((v * 7) % 15);
         const p1y = 6 + ((v * 11) % 14);
         pxEllipse(ctx, p1x, p1y, 5, 3, v % 2 === 0 ? GRASS_MID : GRASS_SUB);
@@ -257,7 +258,7 @@ export class PixelSpriteBank {
         const p2y = 14 + ((v * 5) % 12);
         pxEllipse(ctx, p2x, p2y, 4, 2.5, v % 3 === 0 ? GRASS_SUB : GRASS_MID);
 
-        // 2~3 簇温润低饱和细草叶（融于地景不抢建筑与角色焦点）
+        // 2~3 簇清爽春日细草叶（立体感柔和，不抢建筑与角色焦点）
         const tuftCount = 2 + (v % 2);
         for (let t = 0; t < tuftCount; t++) {
           const tx = 5 + Math.floor(hashPx(t, v, 301) * 21);
@@ -269,69 +270,77 @@ export class PixelSpriteBank {
           px(ctx, tx + 2, ty + 1, 1, 1, GRASS_MID);
         }
 
-        // 极克制水墨自然微点缀（仅低饱和三叶草/青苔/柔润暖石，绝不散落刺眼白粉噪点！）
-        if (v === 1 || v === 5) {
-          const cx = v === 1 ? 21 : 9, cy = v === 1 ? 18 : 11;
-          px(ctx, cx, cy + 1, 2, 1, GRASS_ROOT);
-          px(ctx, cx - 1, cy, 1, 1, '#58825a');
-          px(ctx, cx + 1, cy, 1, 1, '#58825a');
-          px(ctx, cx, cy - 1, 1, 1, '#719b6e');
+        // 清新田园小点缀：零星奶油白小雏菊、柔黄野花与嫩绿三叶草（温馨耐看不杂乱！）
+        if (v === 1) {
+          // 嫩绿三叶草丛
+          px(ctx, 21, 19, 2, 1, GRASS_ROOT);
+          px(ctx, 20, 18, 1, 1, '#4f8243');
+          px(ctx, 22, 18, 1, 1, '#4f8243');
+          px(ctx, 21, 17, 1, 1, '#8cc46e');
         } else if (v === 2) {
-          // 雅致素白小雏菊（温润米白非刺眼纯白）
-          px(ctx, 18, 13, 1, 2, GRASS_ROOT);
-          px(ctx, 17, 12, 3, 1, '#dce3d5');
-          px(ctx, 18, 11, 1, 3, '#dce3d5');
-          px(ctx, 18, 12, 1, 1, '#d6b45c');
+          // 奶油白小雏菊（温润柔美春日气息）
+          px(ctx, 18, 14, 1, 2, GRASS_ROOT);
+          px(ctx, 17, 12, 3, 1, '#fffbeb');
+          px(ctx, 18, 11, 1, 3, '#fffbeb');
+          px(ctx, 18, 12, 1, 1, '#facc15');
         } else if (v === 4) {
-          // 嵌入式圆润小鹅卵石
-          px(ctx, 11, 20, 3, 2, '#5a6668');
-          px(ctx, 11, 20, 2, 1, '#7a8789');
-          px(ctx, 15, 22, 2, 1, '#4f5a5c');
+          // 暖阳圆润小石子
+          px(ctx, 11, 20, 3, 2, '#827e74');
+          px(ctx, 11, 20, 2, 1, '#aba598');
+          px(ctx, 15, 22, 2, 1, '#6f6c64');
+        } else if (v === 5) {
+          // 柔黄毛茛小野花（双朵小花点睛）
+          px(ctx, 10, 13, 1, 2, GRASS_ROOT);
+          px(ctx, 9, 12, 3, 1, '#fde047');
+          px(ctx, 10, 11, 1, 2, '#fef08a');
+          px(ctx, 14, 16, 2, 1, '#facc15');
         } else if (v === 6) {
-          // 零星淡绯落瓣（收敛至温润樱桃淡绯，绝不刺眼芭比粉）
-          px(ctx, 13, 15, 2, 1, '#d89ca8');
-          px(ctx, 14, 14, 1, 1, '#ebd0d4');
+          // 第二处错位小雏菊，分布自然不重复
+          px(ctx, 12, 17, 1, 2, GRASS_ROOT);
+          px(ctx, 11, 16, 3, 1, '#fef9e7');
+          px(ctx, 12, 15, 1, 3, '#fef9e7');
+          px(ctx, 12, 16, 1, 1, '#eab308');
         } else if (v === 7) {
-          // 细腻青苔微点
-          px(ctx, 9, 17, 3, 2, '#3d5e42');
-          px(ctx, 10, 17, 2, 1, '#567e57');
+          // 柔软向阳草苔
+          px(ctx, 9, 17, 3, 2, '#4c7c41');
+          px(ctx, 10, 17, 2, 1, '#79ad5f');
         }
       });
     }
 
-    // 2) 32×32 无缝精耕沃土农田（干 / 湿 各 6 套无缝变体 — 去掉四周硬框，连片田垄自然贯通！）
+    // 2) 32×32 干/湿极致分明的田园耕地沃土（干土 #b88958 暖浅黄褐松土 vs 湿土 #6b4426 浓郁深巧克力湿土，一眼分辨！）
     const makeTilledVariant = (wet, v) => makeSprite(32, 32, (ctx) => {
-      const base   = wet ? '#3f2819' : '#6c4c33';
-      const trough = wet ? '#2b1a10' : '#523723';
-      const crest  = wet ? '#513523' : '#7e5a3e';
-      const speck  = wet ? '#61412c' : '#8f694a';
+      const base   = wet ? '#6b4426' : '#b88958';
+      const trough = wet ? '#4a2c16' : '#96683c';
+      const crest  = wet ? '#7e5331' : '#cb9c6a';
+      const speck  = wet ? '#91633d' : '#ddb180';
       px(ctx, 0, 0, 32, 32, base);
-      // 4 条首尾严密衔接的水平耕垄（跨越整块 0..32px，绝无单格硬切线！）
+      // 4 条首尾严密衔接的水平耕垄（饱满立体松土质感，绝无单格硬切线！）
       for (let row = 0; row < 4; row++) {
         const y = row * 8;
         px(ctx, 0, y, 32, 2, trough);
         px(ctx, 0, y + 2, 32, 3, crest);
         px(ctx, 0, y + 2, 32, 1, speck);
         px(ctx, 0, y + 5, 32, 3, base);
-        // 细腻泥块颗粒变化
+        // 细腻泥土颗粒起伏
         for (let k = 0; k < 4; k++) {
           const sx = (k * 8 + v * 5 + row * 3) % 30;
           px(ctx, sx, y + 3, 2, 1, base);
-          px(ctx, (sx + 4) % 30, y + 1, 2, 1, base);
+          px(ctx, (sx + 4) % 30, y + 1, 2, 1, wet ? '#3d2310' : '#855930');
         }
       }
       if (wet) {
-        // 湿润肥土柔和镜面水泽点
+        // 浇湿深巧克力土专属温润水泽微光（一眼看出已浇透水！）
         for (let k = 0; k < 3; k++) {
           const wx = 3 + ((v * 7 + k * 11) % 25);
           const wy = 2 + ((k * 8 + v * 4) % 26);
-          px(ctx, wx, wy, 3, 1, 'rgba(56, 189, 248, 0.58)');
-          px(ctx, wx + 1, wy, 1, 1, 'rgba(186, 230, 253, 0.72)');
+          px(ctx, wx, wy, 3, 1, 'rgba(125, 211, 252, 0.56)');
+          px(ctx, wx + 1, wy, 1, 1, 'rgba(224, 242, 254, 0.80)');
         }
-      } else if (v % 2 === 1) {
-        // 干土细砾点缀
-        px(ctx, 6 + v * 3, 13, 2, 1, '#9c7555');
-        px(ctx, 21 - v * 2, 26, 2, 1, '#5c3f29');
+      } else {
+        // 干松土阳光细沙粒
+        px(ctx, 5 + (v * 4) % 20, 10, 2, 1, '#e6c294');
+        px(ctx, 19 - (v * 2) % 14, 25, 2, 1, '#a07246');
       }
     });
     for (let v = 0; v < 6; v++) {
@@ -922,73 +931,203 @@ export class PixelSpriteBank {
   }
 
   // =========================================================================
-  // 2. HD 环境资源 (32×44 参天灵竹/古松 · 32×32 立体矿脉/浆果/灵草 · 40×40 精细现代废墟)
+  // 2. HD 环境资源 (44×58 跨格古松 / 44×58 跨格国风墨竹 · 32×32 立体矿脉/浆果/灵草 · 40×40 精细现代废墟)
   // =========================================================================
   _buildProps() {
-    // 32×44 挺拔新中式青绿墨竹林丛（沉稳青绿水墨色阶，彻底告别亮荧光绿！）
-    this.props.bamboo = makeOutlinedSprite(32, 44, '#0c1c16', (ctx) => {
-      // 四根错落有致的沉稳墨玉竹竿（带柔光棱与竹节）
-      const stalks = [
-        [7, 12, 28, 3], [13, 6, 34, 3], [19, 10, 30, 3], [24, 16, 24, 2],
-      ];
-      for (const [bx, by, bh, bw] of stalks) {
-        px(ctx, bx, by, bw, bh, '#235641');
-        px(ctx, bx, by, 1, bh, '#4b8a6b');
-        if (bw >= 3) px(ctx, bx + 1, by, 1, bh, '#337055');
-        for (let ny = by + 6; ny < by + bh - 2; ny += 7) {
-          px(ctx, bx, ny, bw, 1, '#16382a');
-          px(ctx, bx, ny - 1, bw - 1, 1, '#79b38f');
+    // 44×58 跨格修长国风翠竹丛（与古松 44×58 对齐：居中偏 +2px + 4 根纤细挺拔错落竹竿 + 米白横竹节 + 舒展不对称披针形竹叶簇！）
+    this.props.bamboo = makeOutlinedSprite(44, 58, '#0c1c16', (ctx) => {
+      // 根部苔藓土墩与幼笋芽（+2px 居中对齐）
+      pxEllipse(ctx, 22, 54, 10, 2.5, '#2b4a33');
+      pxEllipse(ctx, 20, 53, 7, 1.8, '#44754d');
+      // 左侧矮竹笋尖
+      px(ctx, 9, 49, 3, 5, '#4d824b');
+      px(ctx, 10, 46, 2, 3, '#83b56c');
+      px(ctx, 10, 49, 2, 1, '#eef2c4');
+
+      // 辅助画一根自然微倾的纤细竹竿（每 7px 带清晰米白/浅黄横竹节！）
+      const drawCulm = (xBot, yBot, xTop, yTop, w, nodeStep) => {
+        const len = Math.max(1, yBot - yTop);
+        for (let y = yBot; y >= yTop; y--) {
+          const t = (yBot - y) / len;
+          const cx = Math.round(xBot + (xTop - xBot) * t);
+          // 圆柱三色受光：左上暖阳亮翠、中段翡翠竹青、右下深墨竹荫
+          px(ctx, cx, y, w, 1, '#1d4d38');
+          if (w >= 3) {
+            px(ctx, cx, y, 1, 1, '#66ad76');
+            px(ctx, cx + 1, y, 1, 1, '#347a56');
+          } else {
+            px(ctx, cx, y, 1, 1, '#529967');
+          }
+          // 醒目横竹节（下暗沟 + 上米白浅黄凸环，一眼认出是竹子！）
+          const dyFromBot = yBot - y;
+          if (dyFromBot >= 5 && dyFromBot % nodeStep === 0 && y > yTop + 3) {
+            px(ctx, cx, y + 1, w, 1, '#133526');
+            px(ctx, cx - 1, y, w + 1, 1, '#e8ecb8');
+            px(ctx, cx, y, Math.max(1, w - 1), 1, '#f7f8d6');
+          }
         }
+      };
+
+      // 4 根高低错落、亭亭玉立的国风竹竿（+2px 居中，竿间保留通透缝隙！）
+      drawCulm(14, 54, 11, 16, 3, 7);  // 左中竿（微向左舒展）
+      drawCulm(20, 55, 19, 7,  3, 8);  // 主高竿（挺拔中轴）
+      drawCulm(26, 54, 28, 10, 3, 7);  // 右高竿（微向右扬）
+      drawCulm(31, 54, 34, 22, 2, 7);  // 远右纤竿
+
+      // 精细披针形竹叶簇绘制器（细斜枝 + 3~5 片尖锐舒展飘逸竹叶，绝非圆墩块！）
+      const drawBambooSprig = (ox, oy, dir, scale = 1) => {
+        pxLine(ctx, ox, oy, ox + dir * Math.round(5 * scale), oy - Math.round(3 * scale), '#2b6146', 1);
+        const bx = ox + dir * Math.round(3 * scale);
+        const by = oy - Math.round(2 * scale);
+        // 上扬尖叶
+        pxLine(ctx, bx, by, bx + dir * Math.round(6 * scale), by - Math.round(4 * scale), '#549b6a', 2);
+        pxLine(ctx, bx + dir * Math.round(4 * scale), by - Math.round(3 * scale), bx + dir * Math.round(8 * scale), by - Math.round(5 * scale), '#96d193', 1);
+        // 平展中长叶（宽腹尖尾）
+        pxLine(ctx, bx, by + 1, bx + dir * Math.round(7 * scale), by, '#296045', 2);
+        pxLine(ctx, bx + dir * Math.round(2 * scale), by, bx + dir * Math.round(6 * scale), by - 1, '#6eb87f', 1);
+        px(ctx, bx + dir * Math.round(9 * scale), by + 1, 2, 1, '#41855e');
+        // 下垂优雅竹叶（国画墨竹经典撇捺笔意）
+        pxLine(ctx, bx, by + 1, bx + dir * Math.round(5 * scale), by + Math.round(5 * scale), '#1c4a36', 2);
+        pxLine(ctx, bx + dir * Math.round(4 * scale), by + Math.round(4 * scale), bx + dir * Math.round(7 * scale), by + Math.round(7 * scale), '#367554', 1);
+        // 反向平衡小尖叶
+        pxLine(ctx, bx, by, bx - dir * Math.round(4 * scale), by - Math.round(2 * scale), '#478c61', 1);
+      };
+
+      // 顶部与上中段高低错落舒展的不对称披针形竹叶冠（充分利用 44px 宽度！）
+      drawBambooSprig(19, 10, -1, 1.18);
+      drawBambooSprig(20, 9,   1, 1.15);
+      drawBambooSprig(28, 12,  1, 1.12);
+      drawBambooSprig(27, 14, -1, 0.92);
+      drawBambooSprig(11, 18, -1, 1.05);
+      drawBambooSprig(13, 19,  1, 0.85);
+      drawBambooSprig(34, 23,  1, 0.95);
+      drawBambooSprig(19, 25, -1, 0.80);
+      drawBambooSprig(27, 29,  1, 0.82);
+      // 不对称远端飘逸竹梢（左上轻探 + 右中舒展，强化国画风韵！）
+      pxLine(ctx, 6, 15, 2, 13, '#6eb87f', 1);
+      pxLine(ctx, 2, 13, 1, 16, '#367554', 1);
+      pxLine(ctx, 37, 20, 42, 18, '#7cc488', 1);
+      pxLine(ctx, 39, 22, 42, 25, '#347353', 1);
+      // 极轻中段点缀双叶（不遮挡主体竹节）
+      pxLine(ctx, 13, 35, 7, 33, '#3e845c', 1);
+      pxLine(ctx, 7, 33, 4, 36, '#74ba82', 1);
+      pxLine(ctx, 31, 38, 37, 36, '#2d664a', 1);
+      pxLine(ctx, 37, 36, 40, 39, '#5aa170', 1);
+      // 冠顶零星暖阳嫩尖
+      for (const [hx, hy] of [[14, 4], [20, 3], [29, 6], [7, 12], [36, 18]]) {
+        px(ctx, hx, hy, 2, 1, '#b5e3a4');
       }
-      // 丰茂多层次青绿水墨竹叶簇
-      const leafClusters = [
-        [14, 5, 9, 4, '#1f4f3c', '#458365'],
-        [6, 10, 7, 3, '#1a4534', '#387056'],
-        [23, 9, 7, 3, '#21523e', '#4c8c6c'],
-        [10, 15, 8, 3, '#285e47', '#5d9c79'],
-        [22, 16, 7, 3, '#1e4c3a', '#468264'],
-        [16, 22, 6, 2, '#285e47', '#73ad89'],
-      ];
-      for (const [cx, cy, rx, ry, dark, hi] of leafClusters) {
-        pxEllipse(ctx, cx, cy, rx, ry, dark);
-        pxEllipse(ctx, cx - 1, cy - 1, rx - 2, Math.max(1, ry - 1), hi);
-        px(ctx, cx - rx, cy + 1, 2, 1, hi);
-        px(ctx, cx + rx - 1, cy + 1, 2, 1, dark);
-      }
-    }, (ctx) => {
-      pxEllipse(ctx, 16, 41, 12, 2.5, 'rgba(0,0,0,0.34)');
     });
 
-    // 32×44 苍劲新中式墨松
-    this.props.pine = makeOutlinedSprite(32, 44, '#0c1714', (ctx) => {
-      // 粗壮树干与抓地老根
-      px(ctx, 13, 25, 6, 15, '#543723');
-      px(ctx, 14, 25, 2, 15, '#785236');
-      px(ctx, 18, 26, 1, 14, '#382315');
-      px(ctx, 10, 38, 4, 2, '#543723');
-      px(ctx, 18, 38, 4, 2, '#452c1b');
-      // 树皮纹理
-      px(ctx, 15, 29, 1, 3, '#422918');
-      px(ctx, 16, 34, 1, 3, '#382315');
-      // 四层沉稳青黛叠伞松针冠
-      const tiers = [
-        [16, 24, 13, 5, '#14332a', '#214d3f', '#356c58'],
-        [16, 17, 11, 5, '#193d32', '#295d4c', '#417d66'],
-        [16, 11, 9, 4, '#204a3d', '#336d59', '#529076'],
-        [16, 5, 6, 3.5, '#295b4a', '#407e67', '#6da88d'],
-      ];
-      for (const [cx, cy, rx, ry, dark, mid, hi] of tiers) {
-        pxEllipse(ctx, cx, cy + 1, rx, ry, dark);
-        pxEllipse(ctx, cx, cy, rx - 1, ry - 1, mid);
-        pxEllipse(ctx, cx - 2, cy - 1, Math.max(2, rx - 4), Math.max(1.5, ry - 2), hi);
+    // 44×58 跨格高清苍劲古松绘制器（扎实带根纹理红褐树干 + 三层不对称蓬松松针枝冠，一眼认出是真正的古树！）
+    const makeAncientPine = (isSpirit = false) => makeOutlinedSprite(44, 58, isSpirit ? '#0d1c1d' : '#0c1813', (ctx) => {
+      // 1) 扎实抓地老根与红褐纹理粗壮树干（7~9px 宽，清晰外露 21px，彻底告别绿柱子！）
+      // 抓地粗根（左/中/右三叉盘根）
+      pxLine(ctx, 19, 49, 13, 55, '#472a19', 3);
+      pxLine(ctx, 19, 49, 14, 54, '#7c4c2e', 1);
+      pxLine(ctx, 24, 49, 30, 55, '#3b2113', 3);
+      pxLine(ctx, 24, 50, 29, 54, '#603922', 1);
+      px(ctx, 16, 51, 12, 4, '#54321e');
+      px(ctx, 17, 51, 5, 3, '#7e4e30');
+      px(ctx, 23, 52, 4, 3, '#3a2113');
+
+      // 主树干（y=32..53，带轻微古松自然弯曲与树皮纵裂纹理）
+      px(ctx, 18, 32, 8, 21, '#5c3721');
+      px(ctx, 18, 33, 2, 20, '#8d5938'); // 左上暖阳树皮亮棱
+      px(ctx, 19, 34, 1, 16, '#ad744c'); // 树皮高光细线
+      px(ctx, 20, 32, 3, 21, '#6b4128'); // 中间红褐树皮
+      px(ctx, 24, 32, 2, 21, '#3b2214'); // 右侧沉稳树皮暗影
+      // 树皮裂纹与老树节
+      px(ctx, 21, 37, 1, 5, '#3f2415');
+      px(ctx, 23, 43, 1, 6, '#2d180e');
+      px(ctx, 20, 46, 2, 2, '#3d2213');
+      px(ctx, 19, 41, 1, 3, '#4c2c1a');
+
+      // 探出的左右粗壮枝桠（真实托起上下不对称松枝层！）
+      pxLine(ctx, 19, 36, 11, 33, '#5c3721', 3);
+      pxLine(ctx, 18, 35, 11, 32, '#8a5636', 1);
+      pxLine(ctx, 24, 32, 33, 28, '#4a2b19', 3);
+      pxLine(ctx, 24, 31, 32, 28, '#75472b', 1);
+      pxLine(ctx, 21, 27, 14, 23, '#52301d', 2);
+
+      // 松针色板（古松：暖阳翠绿左上高光 + 沉稳松绿中调 + 墨松右下深荫；灵松：清雅青玉灵叶）
+      const pal = isSpirit
+        ? { deep: '#123333', dark: '#1c4d4a', mid: '#2b6f66', lite: '#479988', hi: '#73c4ae', tip: '#b3ebd6' }
+        : { deep: '#112920', dark: '#1b3f31', mid: '#295d45', lite: '#3f7e58', hi: '#61a36e', tip: '#95c988' };
+
+      // 辅助画蓬松不规则松针团（锯齿感有机松针团簇，而非光滑椭圆！）
+      const drawBoughPad = (blobs) => {
+        // 先铺右下深墨树荫底垫
+        for (const [bx, by, rx, ry] of blobs) {
+          pxEllipse(ctx, bx + 1, by + 2, rx, ry, pal.deep);
+          pxEllipse(ctx, bx, by + 1, rx, ry, pal.dark);
+        }
+        // 中层饱满松针体积
+        for (const [bx, by, rx, ry] of blobs) {
+          pxEllipse(ctx, bx - 0.5, by, Math.max(2, rx - 1), Math.max(1.5, ry - 0.8), pal.mid);
+        }
+        // 左上暖阳受光松针蓬松层
+        for (const [bx, by, rx, ry] of blobs) {
+          pxEllipse(ctx, bx - 1.5, by - 1.2, Math.max(2, rx - 2.2), Math.max(1.2, ry - 1.5), pal.lite);
+          if (rx >= 4.5) {
+            pxEllipse(ctx, bx - 2, by - 1.8, Math.max(1.5, rx - 3.5), Math.max(1, ry - 2.2), pal.hi);
+          }
+        }
+        // 边缘锯齿感松针簇毛刺（打破几何轮廓！）
+        for (const [bx, by, rx, ry] of blobs) {
+          px(ctx, bx - rx - 1, by, 2, 1, pal.lite);
+          px(ctx, bx + rx - 1, by + 1, 2, 1, pal.dark);
+          px(ctx, bx - 2, by - ry, 2, 1, pal.tip);
+          px(ctx, bx + 1, by - ry, 2, 1, pal.hi);
+        }
+      };
+
+      // 2) 第一层：下层不对称舒展迎客松枝（左枝偏低舒展、右枝略高平衡）
+      drawBoughPad([
+        [9,  32, 6.5, 3.8],
+        [15, 30, 7.0, 4.0],
+        [22, 31, 6.2, 3.6],
+        [30, 28, 7.2, 4.0],
+        [36, 29, 5.5, 3.4],
+      ]);
+      // 树冠下方若隐若现的两颗小松果与暗影枝节
+      px(ctx, 13, 35, 2, 3, '#6e3f23'); px(ctx, 13, 35, 1, 1, '#9c623b');
+      px(ctx, 32, 32, 2, 3, '#5c331c');
+
+      // 3) 第二层：中层丰茂苍翠松冠（向右微错开，形成生动层级）
+      drawBoughPad([
+        [12, 22, 6.5, 4.0],
+        [19, 20, 7.8, 4.4],
+        [27, 21, 7.5, 4.2],
+        [33, 22, 5.4, 3.4],
+        [22, 16, 6.8, 3.8],
+      ]);
+
+      // 4) 第三层：顶层凌云树冠峰（受天光直射，暖阳翠绿层次最清亮）
+      drawBoughPad([
+        [16, 12, 5.6, 3.4],
+        [23, 11, 6.5, 3.8],
+        [28, 13, 4.8, 3.0],
+        [21, 7,  5.2, 3.2],
+        [22, 4,  3.2, 2.0],
+      ]);
+
+      // 顶部松针细碎阳光亮斑（灵松额外点缀微光露珠）
+      const highlights = [[8, 28], [14, 26], [28, 24], [11, 18], [18, 15], [25, 16], [15, 9], [20, 5], [23, 3]];
+      for (const [hx, hy] of highlights) {
+        px(ctx, hx, hy, 2, 1, pal.tip);
       }
-      // 松针细碎温润高光
-      for (const [nx, ny] of [[7, 23], [22, 22], [9, 16], [21, 15], [13, 9], [16, 4]]) {
-        px(ctx, nx, ny, 2, 1, '#82bca0');
+      if (isSpirit) {
+        for (const [sx, sy] of [[11, 29], [29, 26], [17, 18], [26, 14], [21, 8]]) {
+          px(ctx, sx, sy, 2, 2, '#fef08a');
+          px(ctx, sx, sy, 1, 1, '#ffffff');
+        }
       }
-    }, (ctx) => {
-      pxEllipse(ctx, 16, 41, 12, 2.5, 'rgba(0,0,0,0.38)');
     });
+
+    this.props.pine = makeAncientPine(false);
+    this.props.tree = this.props.pine;
+    this.props.spirit_tree = makeAncientPine(true);
 
     // 32×32 鲜红浆果灌木丛
     const berryBush = makeOutlinedSprite(32, 32, '#0c1c12', (ctx) => {
@@ -1386,216 +1525,259 @@ export class PixelSpriteBank {
   // 3. HD 32×32 四阶段精细农作物 (每种作物独特植物生长动画质感！)
   // =========================================================================
   _buildCrops() {
-    // 1) 灵稻 (32×32)
-    for (let s = 0; s < 4; s++) {
-      this.crops[`rice_${s}`] = makeOutlinedSprite(32, 32, '#11210f', (ctx) => {
+    // 1) 灵稻 (32×32 × 5 阶段：0 刚播金种 → 1 鲜绿嫩芽 → 2 抽茎绿叶 → 3 含苞抽穗 → 4 沉甸甸金黄饱满熟穗！)
+    for (let s = 0; s < 5; s++) {
+      this.crops[`rice_${s}`] = makeOutlinedSprite(32, 32, '#142410', (ctx) => {
         if (s === 0) {
-          for (const [x, y] of [[8, 22], [16, 18], [22, 23], [11, 13]]) {
-            px(ctx, x, y + 1, 3, 2, '#caa86a');
-            px(ctx, x + 1, y - 2, 2, 3, '#84cc16');
-            px(ctx, x + 2, y - 3, 1, 1, '#bef264');
+          // 刚播金种：4 粒饱满圆润金黄谷种静卧土窝
+          for (const [x, y] of [[8, 22], [16, 19], [23, 23], [12, 13]]) {
+            pxEllipse(ctx, x, y + 1, 2.5, 1.6, '#7c5328');
+            pxEllipse(ctx, x, y, 2.2, 1.6, '#e5b84b');
+            px(ctx, x - 1, y - 1, 2, 1, '#fef08a');
           }
         } else if (s === 1) {
-          for (const [x, y] of [[7, 25], [15, 24], [23, 26]]) {
-            pxLine(ctx, x, y, x - 3, y - 9, '#4d9c3f', 2);
-            pxLine(ctx, x + 1, y, x + 1, y - 12, '#65c454', 2);
-            pxLine(ctx, x + 2, y, x + 5, y - 8, '#3b7d30', 2);
+          // 鲜绿嫩芽：3 丛活泼双瓣翡翠芽苗破土而出
+          for (const [x, y] of [[8, 25], [16, 22], [24, 26]]) {
+            px(ctx, x, y - 4, 2, 5, '#2f8c36');
+            pxEllipse(ctx, x - 2, y - 5, 2.5, 1.5, '#4ade80');
+            pxEllipse(ctx, x + 3, y - 5, 2.5, 1.5, '#65d96e');
+            px(ctx, x - 2, y - 6, 2, 1, '#bef264');
           }
         } else if (s === 2) {
-          for (const x of [7, 15, 23]) {
-            px(ctx, x, 11, 3, 16, '#3d8a33');
-            px(ctx, x, 10, 2, 15, '#65c454');
-            pxLine(ctx, x, 18, x - 4, 12, '#52ad44', 2);
-            pxLine(ctx, x + 2, 16, x + 5, 10, '#84cc16', 2);
+          // 抽茎绿叶：茂盛舒展的翠绿稻苗束
+          for (const [x, y] of [[7, 27], [16, 26], [24, 27]]) {
+            px(ctx, x - 1, y - 13, 3, 13, '#2d7d34');
+            px(ctx, x, y - 13, 1, 12, '#65c454');
+            pxLine(ctx, x, y - 6, x - 5, y - 13, '#46a844', 2);
+            pxLine(ctx, x + 1, y - 8, x + 5, y - 14, '#73d462', 2);
+            px(ctx, x - 4, y - 13, 2, 1, '#a3e635');
+          }
+        } else if (s === 3) {
+          // 含苞抽穗：高大翠株初抽淡青黄稻穗，清晰显示即将成熟！
+          for (const x of [7, 16, 24]) {
+            px(ctx, x - 1, 12, 3, 16, '#2f7f35');
+            px(ctx, x, 12, 1, 15, '#59b84e');
+            pxLine(ctx, x, 20, x - 5, 14, '#45a343', 2);
+            pxLine(ctx, x + 1, 18, x + 5, 12, '#65c454', 2);
+            // 青黄初穗
+            pxEllipse(ctx, x + 1, 10, 3.0, 4.2, '#a3b833');
+            pxEllipse(ctx, x + 1, 9, 2.2, 3.0, '#d9e368');
+            px(ctx, x, 7, 2, 2, '#fef08a');
           }
         } else {
+          // 沉甸甸金黄饱满熟穗：弯腰低垂的丰硕金穗 + 阳光高光谷粒！
           for (const x of [6, 15, 24]) {
-            px(ctx, x, 13, 3, 15, '#4c8c38');
-            px(ctx, x, 13, 1, 14, '#6cc454');
-            pxLine(ctx, x, 20, x - 4, 14, '#52ad44', 2);
-            // 丰硕下垂金黄稻穗
-            pxEllipse(ctx, x + 1, 9, 4, 5, '#ca8a04');
-            pxEllipse(ctx, x + 1, 8, 3.5, 4, '#facc15');
-            px(ctx, x, 5, 2, 3, '#fef08a');
+            px(ctx, x, 14, 3, 14, '#3d8234');
+            px(ctx, x + 1, 14, 1, 13, '#65b850');
+            pxLine(ctx, x, 21, x - 4, 15, '#4da342', 2);
+            pxLine(ctx, x + 2, 22, x + 5, 17, '#3f8a36', 2);
+            // 饱满圆润金穗（双节下垂，沉甸甸丰收感！）
+            pxEllipse(ctx, x + 1, 9, 4.2, 5.0, '#b87609');
+            pxEllipse(ctx, x + 1, 8, 3.6, 4.2, '#f5b818');
+            pxEllipse(ctx, x + 4, 12, 2.6, 3.2, '#d9930d');
+            pxEllipse(ctx, x + 4, 11, 2.0, 2.4, '#facc15');
+            px(ctx, x - 1, 5, 3, 3, '#fef08a');
             px(ctx, x, 5, 1, 1, '#ffffff');
-            px(ctx, x + 4, 11, 2, 3, '#eab308');
           }
         }
       });
     }
 
-    // 2) 九叶灵芝 (32×32)
-    for (let s = 0; s < 4; s++) {
-      this.crops[`lingzhi_${s}`] = makeOutlinedSprite(32, 32, '#24090d', (ctx) => {
+    // 2) 九叶灵芝 (32×32 × 5 阶段：0 赤红菌种 → 1 萌发菌芽 → 2 单伞小芝 → 3 双层初成型 → 4 发光金边九叶灵芝皇！)
+    for (let s = 0; s < 5; s++) {
+      this.crops[`lingzhi_${s}`] = makeOutlinedSprite(32, 32, '#240a0e', (ctx) => {
         if (s === 0) {
-          for (const [x, y] of [[9, 23], [16, 20], [22, 24]]) {
-            pxEllipse(ctx, x, y, 2.5, 2, '#be123c');
-            px(ctx, x - 1, y - 1, 2, 1, '#fda4af');
+          for (const [x, y] of [[9, 23], [16, 20], [23, 24]]) {
+            pxEllipse(ctx, x, y, 2.8, 2.0, '#9f1239');
+            pxEllipse(ctx, x, y - 0.5, 2.0, 1.4, '#fb7185');
+            px(ctx, x - 1, y - 1, 1, 1, '#ffe4e6');
           }
         } else if (s === 1) {
-          for (const [x, y] of [[10, 23], [21, 21]]) {
-            px(ctx, x - 1, y - 2, 3, 5, '#7f1d1d');
-            pxEllipse(ctx, x, y - 4, 4.5, 2.5, '#dc2626');
-            px(ctx, x - 2, y - 5, 4, 1, '#facc15');
+          for (const [x, y] of [[10, 24], [21, 22]]) {
+            px(ctx, x - 1, y - 3, 3, 6, '#7f1d1d');
+            pxEllipse(ctx, x, y - 5, 4.2, 2.4, '#dc2626');
+            px(ctx, x - 2, y - 6, 4, 1, '#fde047');
           }
         } else if (s === 2) {
-          px(ctx, 14, 16, 4, 11, '#7f1d1d');
-          pxEllipse(ctx, 16, 15, 10, 4, '#991b1b');
-          pxEllipse(ctx, 16, 13, 9, 3, '#ef4444');
-          px(ctx, 9, 12, 14, 1, '#fbbf24');
+          px(ctx, 14, 17, 4, 10, '#7f1d1d');
+          px(ctx, 15, 17, 1, 9, '#b91c1c');
+          pxEllipse(ctx, 16, 15, 8.5, 3.8, '#991b1b');
+          pxEllipse(ctx, 16, 14, 7.2, 2.8, '#ef4444');
+          px(ctx, 10, 13, 12, 1, '#fbbf24');
+        } else if (s === 3) {
+          px(ctx, 14, 16, 4, 12, '#7f1d1d');
+          pxEllipse(ctx, 16, 17, 10.5, 4.2, '#991b1b');
+          pxEllipse(ctx, 16, 16, 9.5, 3.2, '#dc2626');
+          px(ctx, 8, 15, 16, 1, '#f59e0b');
+          pxEllipse(ctx, 16, 11, 7.5, 3.2, '#dc2626');
+          pxEllipse(ctx, 16, 10, 6.2, 2.2, '#f97316');
+          px(ctx, 11, 9, 10, 1, '#fef08a');
         } else {
-          px(ctx, 14, 18, 4, 10, '#7f1d1d');
-          // 下层祥云芝扇
-          pxEllipse(ctx, 16, 18, 12, 4.5, '#991b1b');
-          pxEllipse(ctx, 16, 17, 11, 3.5, '#dc2626');
-          px(ctx, 6, 16, 20, 1, '#f59e0b');
-          // 中层
-          pxEllipse(ctx, 16, 12, 9.5, 4, '#b91c1c');
-          pxEllipse(ctx, 16, 11, 8.5, 3, '#ef4444');
-          px(ctx, 9, 10, 14, 1, '#facc15');
-          // 顶冠金边灵芝皇
-          pxEllipse(ctx, 16, 7, 6, 3, '#f59e0b');
-          pxEllipse(ctx, 16, 6, 4.5, 2, '#fef08a');
-          px(ctx, 14, 5, 4, 1, '#ffffff');
+          // 饱满发光金边三层祥云灵芝皇！
+          px(ctx, 13, 18, 6, 10, '#7f1d1d');
+          px(ctx, 14, 18, 2, 9, '#b91c1c');
+          pxEllipse(ctx, 16, 19, 12.5, 4.8, '#991b1b');
+          pxEllipse(ctx, 16, 18, 11.2, 3.8, '#dc2626');
+          px(ctx, 6, 17, 20, 2, '#f59e0b');
+          pxEllipse(ctx, 16, 12, 10.0, 4.2, '#b91c1c');
+          pxEllipse(ctx, 16, 11, 8.8, 3.2, '#ef4444');
+          px(ctx, 8, 10, 16, 2, '#facc15');
+          pxEllipse(ctx, 16, 6, 6.5, 3.2, '#f59e0b');
+          pxEllipse(ctx, 16, 5, 5.0, 2.2, '#fef08a');
+          px(ctx, 13, 4, 6, 1, '#ffffff');
+          // 灵气溢光金点
+          px(ctx, 5, 12, 2, 2, '#fef08a');
+          px(ctx, 25, 11, 2, 2, '#fef08a');
         }
       });
     }
 
-    // 3) 光伏灵麦 (32×32)
-    for (let s = 0; s < 4; s++) {
+    // 3) 光伏灵麦 (32×32 × 5 阶段：0 青晶麦种 → 1 碧芽 → 2 抽茎 → 3 含芒青穗 → 4 晶莹发光金青麦穗！)
+    for (let s = 0; s < 5; s++) {
       this.crops[`cyberwheat_${s}`] = makeOutlinedSprite(32, 32, '#071d22', (ctx) => {
         if (s === 0) {
-          for (const [x, y] of [[10, 23], [16, 20], [22, 23]]) {
-            px(ctx, x, y - 1, 3, 4, '#0d9488');
-            px(ctx, x + 1, y - 2, 1, 2, '#38f9d7');
+          for (const [x, y] of [[9, 23], [16, 20], [23, 23]]) {
+            pxEllipse(ctx, x, y, 2.4, 1.8, '#0d9488');
+            px(ctx, x - 1, y - 1, 2, 1, '#5eead4');
           }
         } else if (s === 1) {
-          for (const x of [9, 16, 22]) {
-            px(ctx, x, 14, 3, 13, '#0f766e');
-            px(ctx, x + 1, 13, 1, 12, '#2dd4bf');
-            px(ctx, x, 17, 3, 1, '#38f9d7');
+          for (const [x, y] of [[9, 25], [16, 23], [23, 25]]) {
+            px(ctx, x, y - 6, 2, 7, '#0f766e');
+            px(ctx, x - 2, y - 7, 3, 2, '#2dd4bf');
+            px(ctx, x + 1, y - 7, 3, 2, '#5eead4');
           }
         } else if (s === 2) {
+          for (const x of [8, 16, 23]) {
+            px(ctx, x, 13, 3, 14, '#0f766e');
+            px(ctx, x + 1, 13, 1, 13, '#2dd4bf');
+            px(ctx, x - 1, 18, 5, 2, '#38f9d7');
+          }
+        } else if (s === 3) {
           for (const x of [7, 15, 23]) {
-            px(ctx, x, 10, 3, 17, '#0d9488');
-            px(ctx, x + 1, 10, 1, 16, '#2ec4b6');
-            px(ctx, x - 1, 13, 5, 2, '#38f9d7');
-            px(ctx, x - 1, 19, 5, 2, '#38bdf8');
+            px(ctx, x, 11, 3, 16, '#0d9488');
+            pxEllipse(ctx, x + 1, 10, 3.0, 4.2, '#14b8a6');
+            px(ctx, x, 8, 2, 4, '#5eead4');
+            px(ctx, x - 1, 18, 5, 2, '#38bdf8');
           }
         } else {
           for (const x of [6, 15, 24]) {
-            px(ctx, x, 13, 3, 15, '#0f766e');
-            px(ctx, x - 2, 5, 7, 10, '#14b8a6');
-            px(ctx, x - 1, 4, 5, 9, '#38f9d7');
-            px(ctx, x, 5, 2, 6, '#e0f2fe');
+            px(ctx, x, 14, 3, 14, '#0f766e');
+            pxEllipse(ctx, x + 1, 9, 4.0, 5.2, '#0d9488');
+            pxEllipse(ctx, x + 1, 8, 3.2, 4.4, '#38f9d7');
+            px(ctx, x, 5, 2, 5, '#e0f2fe');
             px(ctx, x, 4, 2, 2, '#ffffff');
-            px(ctx, x - 1, 17, 5, 2, '#38bdf8');
+            px(ctx, x - 1, 18, 5, 2, '#facc15');
           }
         }
       });
     }
 
-    // 4) 寒冰莲 (32×32)
-    for (let s = 0; s < 4; s++) {
+    // 4) 寒冰莲 (32×32 × 5 阶段：0 冰籽 → 1 嫩荷叶 → 2 阔莲盘 → 3 含苞冰蕾 → 4 盛放冰晶金蕊玉莲！)
+    for (let s = 0; s < 5; s++) {
       this.crops[`icelotus_${s}`] = makeOutlinedSprite(32, 32, '#09182b', (ctx) => {
         if (s === 0) {
-          pxEllipse(ctx, 16, 22, 5, 3, '#0284c7');
-          pxEllipse(ctx, 16, 21, 3, 2, '#bae6fd');
+          pxEllipse(ctx, 12, 23, 2.5, 2, '#0284c7');
+          pxEllipse(ctx, 20, 21, 2.5, 2, '#38bdf8');
+          px(ctx, 11, 22, 1, 1, '#e0f2fe');
+          px(ctx, 19, 20, 1, 1, '#ffffff');
         } else if (s === 1) {
-          pxEllipse(ctx, 16, 21, 10, 5, '#0369a1');
-          pxEllipse(ctx, 16, 20, 8, 4, '#38bdf8');
-          px(ctx, 14, 19, 4, 2, '#e0f2fe');
+          pxEllipse(ctx, 16, 22, 7, 3.5, '#0369a1');
+          pxEllipse(ctx, 16, 21, 5.5, 2.5, '#38bdf8');
+          px(ctx, 14, 20, 4, 1, '#bae6fd');
         } else if (s === 2) {
+          pxEllipse(ctx, 16, 21, 11, 5, '#0369a1');
+          pxEllipse(ctx, 16, 20, 9, 4, '#0ea5e9');
+          pxEllipse(ctx, 16, 17, 4, 3.5, '#7dd3fc');
+        } else if (s === 3) {
           pxEllipse(ctx, 16, 22, 12, 5, '#0369a1');
           pxEllipse(ctx, 16, 21, 10, 4, '#0ea5e9');
-          pxEllipse(ctx, 16, 14, 5, 7, '#60a5fa');
-          pxEllipse(ctx, 16, 13, 3.5, 5, '#e0f2fe');
+          pxEllipse(ctx, 16, 14, 5.5, 7, '#60a5fa');
+          pxEllipse(ctx, 16, 13, 3.8, 5, '#e0f2fe');
         } else {
           pxEllipse(ctx, 16, 22, 13, 5.5, '#0369a1');
           pxEllipse(ctx, 16, 21, 11, 4, '#0ea5e9');
-          // 盛开多层冰晶莲瓣
-          pxEllipse(ctx, 10, 15, 5, 4, '#60a5fa');
-          pxEllipse(ctx, 22, 15, 5, 4, '#60a5fa');
-          pxEllipse(ctx, 16, 14, 8, 6, '#bae6fd');
-          pxEllipse(ctx, 16, 12, 6, 5, '#f0f9ff');
+          pxEllipse(ctx, 10, 15, 5.2, 4.2, '#60a5fa');
+          pxEllipse(ctx, 22, 15, 5.2, 4.2, '#60a5fa');
+          pxEllipse(ctx, 16, 14, 8.5, 6.2, '#bae6fd');
+          pxEllipse(ctx, 16, 12, 6.2, 5, '#f0f9ff');
           px(ctx, 14, 6, 4, 3, '#ffffff');
-          // 鎏金花蕊
-          pxEllipse(ctx, 16, 13, 2.5, 2, '#facc15');
+          pxEllipse(ctx, 16, 13, 2.8, 2.2, '#facc15');
           px(ctx, 15, 12, 2, 1, '#fef9c3');
         }
       });
     }
 
-    // 5) 赤血灵参 (32×32)
-    for (let s = 0; s < 4; s++) {
+    // 5) 赤血灵参 (32×32 × 5 阶段)
+    for (let s = 0; s < 5; s++) {
       this.crops[`bloodginseng_${s}`] = makeOutlinedSprite(32, 32, '#240712', (ctx) => {
         if (s === 0) {
-          pxEllipse(ctx, 12, 22, 2.5, 2.5, '#9d174d');
-          pxEllipse(ctx, 20, 21, 2.5, 2.5, '#be185d');
+          pxEllipse(ctx, 12, 23, 2.6, 2.2, '#9d174d');
+          pxEllipse(ctx, 20, 21, 2.6, 2.2, '#e11d48');
+          px(ctx, 11, 22, 1, 1, '#fda4af');
         } else if (s === 1) {
-          px(ctx, 14, 18, 4, 9, '#881337');
-          pxEllipse(ctx, 11, 16, 5, 3, '#15803d');
-          pxEllipse(ctx, 21, 16, 5, 3, '#15803d');
-          pxEllipse(ctx, 16, 14, 4, 3, '#4ade80');
+          px(ctx, 15, 20, 2, 7, '#15803d');
+          pxEllipse(ctx, 12, 19, 3.5, 2, '#22c55e');
+          pxEllipse(ctx, 20, 19, 3.5, 2, '#4ade80');
         } else if (s === 2) {
+          px(ctx, 14, 18, 4, 9, '#881337');
+          pxEllipse(ctx, 11, 16, 5.5, 3, '#15803d');
+          pxEllipse(ctx, 21, 16, 5.5, 3, '#15803d');
+          pxEllipse(ctx, 16, 14, 4.5, 3, '#4ade80');
+        } else if (s === 3) {
           px(ctx, 13, 19, 6, 8, '#9f1239');
           pxEllipse(ctx, 16, 16, 11, 5, '#166534');
           pxEllipse(ctx, 16, 15, 9, 3, '#22c55e');
           pxEllipse(ctx, 16, 10, 5, 4, '#e11d48');
         } else {
-          // 破土赤血灵参根
-          pxEllipse(ctx, 16, 23, 5, 4.5, '#9f1239');
-          pxEllipse(ctx, 15, 22, 3.5, 3, '#fb7185');
-          // 繁茂翠绿参叶
+          pxEllipse(ctx, 16, 23, 5.5, 4.8, '#9f1239');
+          pxEllipse(ctx, 15, 22, 3.8, 3.2, '#fb7185');
           pxEllipse(ctx, 9, 16, 6, 3.5, '#15803d');
           pxEllipse(ctx, 23, 16, 6, 3.5, '#15803d');
           pxEllipse(ctx, 16, 15, 10, 3.5, '#22c55e');
           px(ctx, 10, 14, 12, 1, '#86efac');
-          // 璀璨血参朱果皇冠
-          pxEllipse(ctx, 16, 9, 6.5, 5, '#be123c');
-          pxEllipse(ctx, 16, 8, 5, 4, '#ff4d6d');
+          pxEllipse(ctx, 16, 9, 6.8, 5.2, '#be123c');
+          pxEllipse(ctx, 16, 8, 5.2, 4.2, '#ff4d6d');
           px(ctx, 14, 6, 4, 2, '#ffe4e6');
           px(ctx, 15, 5, 2, 1, '#ffffff');
         }
       });
     }
 
-    // 6) 仙桃果 (peach_fruit_0..3 — 瑶池蟠桃灵枝，四阶从嫩芽至灼灼仙桃)
-    for (let s = 0; s < 4; s++) {
+    // 6) 仙桃果 (peach_fruit_0..4 — 5 阶段：桃核 → 嫩苗 → 抽枝 → 灼灼桃花 → 硕果满枝三仙桃！)
+    for (let s = 0; s < 5; s++) {
       this.crops[`peach_fruit_${s}`] = makeOutlinedSprite(32, 32, '#1a0e14', (ctx) => {
         if (s === 0) {
-          pxEllipse(ctx, 16, 25, 4, 2.5, '#92400e');
-          px(ctx, 15, 20, 2, 5, '#4ade80');
-          px(ctx, 13, 19, 3, 2, '#fda4af');
-          px(ctx, 16, 18, 3, 2, '#fef08a');
+          pxEllipse(ctx, 16, 24, 3.8, 2.5, '#92400e');
+          pxEllipse(ctx, 16, 23, 2.5, 1.5, '#d97706');
         } else if (s === 1) {
+          px(ctx, 15, 19, 2, 8, '#78350f');
+          pxEllipse(ctx, 12, 19, 3.5, 2, '#22c55e');
+          pxEllipse(ctx, 20, 18, 3.5, 2, '#4ade80');
+        } else if (s === 2) {
           px(ctx, 15, 16, 3, 12, '#78350f');
           px(ctx, 15, 16, 1, 11, '#a16207');
-          pxEllipse(ctx, 12, 15, 5, 3, '#16a34a');
-          pxEllipse(ctx, 20, 16, 5, 3, '#22c55e');
+          pxEllipse(ctx, 12, 15, 5.5, 3.5, '#16a34a');
+          pxEllipse(ctx, 20, 16, 5.5, 3.5, '#22c55e');
           px(ctx, 15, 12, 3, 3, '#f472b6');
-        } else if (s === 2) {
+        } else if (s === 3) {
           px(ctx, 14, 15, 4, 13, '#78350f');
           px(ctx, 15, 15, 1, 12, '#b45309');
           pxEllipse(ctx, 16, 13, 10, 6.5, '#15803d');
           pxEllipse(ctx, 15, 11, 8, 5, '#22c55e');
-          // 粉霞桃花初绽
           for (const [bx, by] of [[10, 10], [17, 7], [22, 12], [13, 15]]) {
             px(ctx, bx, by, 3, 3, '#f472b6');
             px(ctx, bx + 1, by + 1, 1, 1, '#fef08a');
           }
         } else {
-          // 硕果满枝：翠叶托举三枚流光金霞仙桃
           px(ctx, 14, 16, 4, 12, '#78350f');
           px(ctx, 15, 16, 1, 11, '#b45309');
           pxEllipse(ctx, 16, 13, 11.5, 7, '#166534');
           pxEllipse(ctx, 16, 11, 10, 5.5, '#22c55e');
           px(ctx, 9, 8, 12, 2, '#86efac');
-          const peaches = [[10, 12], [22, 12], [16, 7]];
-          for (const [fx, fy] of peaches) {
-            pxEllipse(ctx, fx, fy, 4, 4, '#f43f5e');
-            pxEllipse(ctx, fx, fy + 1, 3.2, 3, '#fb7185');
-            pxEllipse(ctx, fx - 1, fy - 1, 2.2, 2, '#fde047');
+          for (const [fx, fy] of [[10, 12], [22, 12], [16, 7]]) {
+            pxEllipse(ctx, fx, fy, 4.2, 4.2, '#f43f5e');
+            pxEllipse(ctx, fx, fy + 1, 3.3, 3.1, '#fb7185');
+            pxEllipse(ctx, fx - 1, fy - 1, 2.3, 2.1, '#fde047');
             px(ctx, fx - 2, fy - 2, 1, 1, '#ffffff');
           }
           px(ctx, 6, 6, 2, 2, '#fef08a');
@@ -1604,41 +1786,42 @@ export class PixelSpriteBank {
       });
     }
 
-    // 7) 星辰灵花 (star_flower_0..3 — 蔚蓝星芒五瓣天界灵卉)
-    for (let s = 0; s < 4; s++) {
+    // 7) 星辰灵花 (star_flower_0..4 — 5 阶段蔚蓝星芒天界灵卉)
+    for (let s = 0; s < 5; s++) {
       this.crops[`star_flower_${s}`] = makeOutlinedSprite(32, 32, '#081026', (ctx) => {
         if (s === 0) {
-          px(ctx, 11, 22, 3, 4, '#38bdf8');
-          px(ctx, 18, 21, 3, 5, '#818cf8');
-          px(ctx, 12, 21, 1, 1, '#ffffff');
-          px(ctx, 19, 20, 1, 1, '#fef08a');
+          pxEllipse(ctx, 12, 23, 2.2, 2, '#38bdf8');
+          pxEllipse(ctx, 20, 22, 2.2, 2, '#818cf8');
+          px(ctx, 12, 22, 1, 1, '#ffffff');
         } else if (s === 1) {
-          px(ctx, 11, 16, 2, 12, '#0284c7');
-          px(ctx, 19, 15, 2, 13, '#0284c7');
+          px(ctx, 11, 20, 2, 7, '#0284c7');
+          px(ctx, 19, 19, 2, 8, '#0284c7');
+          px(ctx, 10, 19, 4, 2, '#38f9d7');
+          px(ctx, 18, 18, 4, 2, '#93c5fd');
+        } else if (s === 2) {
+          px(ctx, 11, 15, 2, 12, '#0284c7');
+          px(ctx, 19, 14, 2, 13, '#0284c7');
           px(ctx, 9, 18, 3, 2, '#38f9d7');
           px(ctx, 20, 17, 3, 2, '#38f9d7');
-          px(ctx, 11, 14, 3, 3, '#93c5fd');
-          px(ctx, 18, 13, 3, 3, '#c4b5fd');
-        } else if (s === 2) {
+          px(ctx, 11, 13, 3, 3, '#93c5fd');
+          px(ctx, 18, 12, 3, 3, '#c4b5fd');
+        } else if (s === 3) {
           for (const [sx, sy] of [[10, 13], [16, 10], [22, 14]]) {
             px(ctx, sx, sy + 2, 2, 13, '#0369a1');
             pxEllipse(ctx, sx + 1, sy, 3.5, 4, '#3b82f6');
             px(ctx, sx, sy - 2, 2, 2, '#fde047');
           }
         } else {
-          // 盛放璀璨星辰灵花丛（宝蓝金芯星芒花瓣 + 浮空星尘）
           px(ctx, 15, 14, 2, 14, '#0369a1');
           px(ctx, 9, 17, 2, 11, '#0284c7');
           px(ctx, 21, 17, 2, 11, '#0284c7');
           pxEllipse(ctx, 16, 23, 8, 3, '#0d9488');
-          // 主星花（五芒辐射花瓣）
           px(ctx, 14, 4, 4, 14, '#38bdf8');
           px(ctx, 9, 9, 14, 4, '#38bdf8');
           px(ctx, 11, 6, 10, 10, '#6366f1');
           px(ctx, 13, 8, 6, 6, '#93c5fd');
           px(ctx, 14, 9, 4, 4, '#facc15');
           px(ctx, 15, 10, 2, 2, '#ffffff');
-          // 两侧副星花
           for (const [fx, fy] of [[8, 15], [23, 15]]) {
             px(ctx, fx - 2, fy, 5, 2, '#38f9d7');
             px(ctx, fx, fy - 2, 2, 5, '#38f9d7');
@@ -1650,20 +1833,23 @@ export class PixelSpriteBank {
       });
     }
 
-    // 8) 量子灵菌 (quantum_shroom_0..3 — 霓虹紫青全息灵菇群落)
-    for (let s = 0; s < 4; s++) {
+    // 8) 量子灵菌 (quantum_shroom_0..4 — 5 阶段灵菇群落)
+    for (let s = 0; s < 5; s++) {
       this.crops[`quantum_shroom_${s}`] = makeOutlinedSprite(32, 32, '#120722', (ctx) => {
         if (s === 0) {
-          px(ctx, 10, 22, 3, 5, '#c4b5fd');
-          px(ctx, 9, 21, 5, 2, '#a855f7');
-          px(ctx, 19, 23, 3, 4, '#a5f3fc');
-          px(ctx, 18, 22, 5, 2, '#38f9d7');
+          pxEllipse(ctx, 12, 24, 2.5, 1.8, '#a855f7');
+          pxEllipse(ctx, 20, 23, 2.5, 1.8, '#38f9d7');
         } else if (s === 1) {
+          px(ctx, 10, 21, 3, 6, '#c4b5fd');
+          px(ctx, 9, 20, 5, 2, '#a855f7');
+          px(ctx, 19, 22, 3, 5, '#a5f3fc');
+          px(ctx, 18, 21, 5, 2, '#38f9d7');
+        } else if (s === 2) {
           px(ctx, 10, 17, 4, 10, '#ddd6fe');
           pxEllipse(ctx, 12, 16, 5, 3, '#9333ea');
           px(ctx, 19, 19, 3, 8, '#cffafe');
           pxEllipse(ctx, 20, 18, 4, 2.5, '#06b6d4');
-        } else if (s === 2) {
+        } else if (s === 3) {
           px(ctx, 14, 14, 4, 14, '#e0e7ff');
           pxEllipse(ctx, 16, 13, 8, 4.5, '#7c3aed');
           pxEllipse(ctx, 16, 12, 6, 3, '#c084fc');
@@ -1672,23 +1858,20 @@ export class PixelSpriteBank {
           px(ctx, 21, 20, 3, 7, '#ddd6fe');
           pxEllipse(ctx, 22, 19, 4, 2.5, '#a855f7');
         } else {
-          // 发光量子灵菌华盖（紫电霓虹菌伞 + 青光菌褶 + 悬浮量子菌星）
           px(ctx, 13, 14, 6, 14, '#e0e7ff');
           px(ctx, 14, 14, 2, 13, '#ffffff');
-          px(ctx, 13, 15, 6, 2, '#38f9d7'); // 发光菌褶
+          px(ctx, 13, 15, 6, 2, '#38f9d7');
           pxEllipse(ctx, 16, 11, 10.5, 5.5, '#6d28d9');
           pxEllipse(ctx, 16, 9, 8.5, 4, '#a855f7');
           px(ctx, 10, 8, 4, 2, '#38f9d7');
           px(ctx, 18, 7, 4, 2, '#f0abfc');
           px(ctx, 14, 6, 3, 1, '#ffffff');
-          // 左右共生荧光小灵菇
           px(ctx, 6, 20, 3, 8, '#cffafe');
           pxEllipse(ctx, 7, 19, 4.5, 2.5, '#06b6d4');
           px(ctx, 6, 18, 2, 1, '#a5f3fc');
           px(ctx, 23, 19, 3, 9, '#ede9fe');
           pxEllipse(ctx, 24, 18, 4.5, 2.5, '#c084fc');
           px(ctx, 23, 17, 2, 1, '#ffffff');
-          // 浮空量子菌星光点
           px(ctx, 5, 9, 2, 2, '#38f9d7');
           px(ctx, 26, 8, 2, 2, '#e879f9');
           px(ctx, 15, 2, 2, 2, '#a5f3fc');
@@ -1697,19 +1880,26 @@ export class PixelSpriteBank {
     }
   }
 
-  // 动态兼容扩展作物 ID 的 32×32 回退精灵生成器
+  // 动态兼容扩展作物 ID 的 32×32 五阶段回退精灵生成器
   getCropSprite(id, stage, accentColor = '#38f9d7') {
     const key = `${id}_${stage}`;
     if (this.crops[key]) return this.crops[key];
-    for (let s = 0; s < 4; s++) {
+    for (let s = 0; s < 5; s++) {
       this.crops[`${id}_${s}`] = makeOutlinedSprite(32, 32, '#0e1a14', (ctx) => {
         if (s === 0) {
-          px(ctx, 10, 22, 4, 4, '#d4b483');
-          px(ctx, 18, 21, 4, 4, accentColor);
+          pxEllipse(ctx, 11, 23, 2.5, 1.8, '#d4b483');
+          pxEllipse(ctx, 20, 22, 2.5, 1.8, accentColor);
         } else if (s === 1) {
-          px(ctx, 10, 16, 4, 11, '#3b9c56');
-          px(ctx, 18, 17, 4, 10, '#4ade80');
+          px(ctx, 11, 19, 2, 8, '#3b9c56');
+          px(ctx, 19, 19, 2, 8, '#4ade80');
+          px(ctx, 9, 18, 5, 2, '#86efac');
+          px(ctx, 18, 18, 5, 2, '#86efac');
         } else if (s === 2) {
+          for (const x of [8, 15, 22]) {
+            px(ctx, x, 14, 3, 13, '#2f8548');
+            px(ctx, x - 1, 13, 5, 3, '#4ade80');
+          }
+        } else if (s === 3) {
           for (const x of [7, 15, 23]) {
             px(ctx, x, 12, 4, 15, '#2f8548');
             px(ctx, x - 1, 10, 6, 4, accentColor);
@@ -1799,20 +1989,20 @@ export class PixelSpriteBank {
       px(ctx, 3, 34, 26, 4, '#64748b');
       px(ctx, 4, 34, 24, 1, '#cbd5e1');
       px(ctx, 12, 35, 8, 3, '#94a3b8');
-      // 粉白泥墙
-      px(ctx, 4, 17, 24, 17, '#dcd5c7');
-      px(ctx, 5, 18, 22, 15, '#eee8dc');
-      // 朱红立柱 (左、右、门侧四柱)
-      px(ctx, 4, 17, 3, 17, '#b91c1c');
-      px(ctx, 4, 17, 1, 17, '#dc2626');
-      px(ctx, 25, 17, 3, 17, '#b91c1c');
-      px(ctx, 25, 17, 1, 17, '#dc2626');
-      // 正中朱漆双开门 + 金钉门环
-      px(ctx, 12, 22, 8, 12, '#7f1d1d');
-      px(ctx, 13, 23, 6, 11, '#991b1b');
-      px(ctx, 15, 23, 2, 11, '#591212');
-      px(ctx, 14, 28, 1, 2, '#e9c46a');
-      px(ctx, 17, 28, 1, 2, '#e9c46a');
+      // 柔白暖灰泥墙（温润明快，告别发冷灰暗墙面！）
+      px(ctx, 4, 17, 24, 17, '#e8dec9');
+      px(ctx, 5, 18, 22, 15, '#f6efe0');
+      // 朱红蜂蜜木立柱 (左、右、门侧)
+      px(ctx, 4, 17, 3, 17, '#a83328');
+      px(ctx, 4, 17, 1, 17, '#d4493b');
+      px(ctx, 25, 17, 3, 17, '#a83328');
+      px(ctx, 25, 17, 1, 17, '#d4493b');
+      // 正中温暖蜂蜜原木双开门 + 金钉门环
+      px(ctx, 12, 22, 8, 12, '#7d4a22');
+      px(ctx, 13, 23, 6, 11, '#b0723b');
+      px(ctx, 15, 23, 2, 11, '#6b3e1b');
+      px(ctx, 14, 28, 1, 2, '#facc15');
+      px(ctx, 17, 28, 1, 2, '#facc15');
       // 雕花暖光窗格 (左/右)
       for (const wx of [7, 21]) {
         px(ctx, wx, 22, 4, 6, '#78350f');
@@ -2168,16 +2358,16 @@ export class PixelSpriteBank {
     }
     this.buildings.assembler = this.buildings.assembler_0;
 
-    // 16) 吸灵储物枢纽 (32×32 强化金边灵木宝库)
+    // 16) 吸灵储物枢纽 (32×32 温暖蜂蜜原木金边宝库箱)
     this.buildings.collector = makeOutlinedSprite(32, 32, '#1a1008', (ctx) => {
-      px(ctx, 4, 6, 24, 22, '#78350f');
-      px(ctx, 6, 8, 20, 18, '#b45309');
-      px(ctx, 6, 8, 20, 4, '#d97706');
+      px(ctx, 4, 6, 24, 22, '#8c5528');
+      px(ctx, 6, 8, 20, 18, '#c4864b');
+      px(ctx, 6, 8, 20, 4, '#dfa568');
       // 金属加固条与角包金
       px(ctx, 4, 14, 24, 4, '#e9c46a');
       for (const [cx, cy] of [[4, 6], [24, 6], [4, 24], [24, 24]]) px(ctx, cx, cy, 4, 4, '#e9c46a');
       // 吸灵青玉涡心
-      pxEllipse(ctx, 16, 16, 5, 5, '#0f172a');
+      pxEllipse(ctx, 16, 16, 5, 5, '#132030');
       pxEllipse(ctx, 16, 16, 3.5, 3.5, '#38f9d7');
       px(ctx, 15, 15, 2, 2, '#ffffff');
     });
@@ -2381,85 +2571,467 @@ export class PixelSpriteBank {
       pxEllipse(ctx, 16, 34, 13, 2, 'rgba(0,0,0,0.38)');
     });
 
-    // 24) 太初宗门大殿 (48×48 — 重檐鎏金飞檐主殿 + 朱红立柱 + 玉阶丹陛 + 殿内黄金宗主宝座！)
-    this.buildings.sect_palace = makeOutlinedSprite(48, 48, '#140c08', (ctx) => {
-      // 白玉须弥座台基与丹陛台阶
-      px(ctx, 3, 39, 42, 7, '#64748b');
-      px(ctx, 4, 38, 40, 4, '#cbd5e1');
-      px(ctx, 5, 38, 38, 1, '#f8fafc');
-      // 玉栏柱头
-      for (const bx of [5, 11, 16, 31, 36, 42]) px(ctx, bx, 36, 2, 3, '#e2e8f0');
-      // 正中白玉御阶与金龙丹陛
-      px(ctx, 18, 38, 12, 8, '#94a3b8');
-      px(ctx, 19, 39, 10, 1, '#f8fafc');
-      px(ctx, 19, 41, 10, 1, '#f1f5f9');
-      px(ctx, 19, 43, 10, 1, '#e2e8f0');
-      px(ctx, 22, 39, 4, 6, '#e9c46a');
-      px(ctx, 23, 40, 2, 4, '#fef08a');
-
-      // 底层正殿墙体 + 六根朱红大柱 + 暖光雕窗
-      px(ctx, 6, 25, 36, 13, '#e8e0d2');
-      px(ctx, 7, 26, 34, 11, '#f5efe2');
-      for (const cx of [6, 14, 32, 40]) {
-        px(ctx, cx, 25, 2, 13, '#b91c1c');
-        px(ctx, cx, 25, 1, 13, '#dc2626');
+    // 24) 太初宗门大殿 (96×96 — v3.3.1 真 3×3 多格巍峨皇极重檐飞檐主殿 + 汉白玉须弥座丹陛 + 八朱红柱 + 殿内黄金宝座！)
+    this.buildings.sect_palace = makeOutlinedSprite(96, 96, '#140c08', (ctx) => {
+      // === 1. 两层汉白玉须弥座台基 + 白玉望柱护栏 + 中轴金龙丹陛御阶 ===
+      px(ctx, 4, 83, 88, 11, '#586778');
+      px(ctx, 5, 80, 86, 6, '#94a3b8');
+      px(ctx, 6, 77, 84, 5, '#cbd5e1');
+      px(ctx, 7, 76, 82, 2, '#f1f5f9');
+      // 须弥座压纹石缝
+      for (let sx = 10; sx <= 84; sx += 8) {
+        px(ctx, sx, 84, 1, 9, '#475569');
+        px(ctx, sx + 1, 84, 1, 8, '#778899');
       }
-      // 左右雕花亮窗与红灯笼
-      for (const wx of [9, 35]) {
-        px(ctx, wx, 29, 4, 6, '#78350f');
-        px(ctx, wx + 1, 30, 2, 4, '#fde047');
-        px(ctx, wx + 1, 32, 2, 1, '#92400e');
+      // 汉白玉雕栏望柱
+      px(ctx, 7, 73, 28, 3, '#e2e8f0');
+      px(ctx, 61, 73, 28, 3, '#e2e8f0');
+      for (const bx of [7, 13, 19, 25, 32, 62, 69, 75, 81, 87]) {
+        px(ctx, bx, 70, 3, 7, '#cbd5e1');
+        px(ctx, bx, 69, 3, 2, '#ffffff');
       }
-      px(ctx, 15, 27, 2, 3, '#ef4444'); px(ctx, 15, 28, 1, 1, '#fef08a');
-      px(ctx, 31, 27, 2, 3, '#ef4444'); px(ctx, 31, 28, 1, 1, '#fef08a');
-
-      // 敞开大殿正门 + 殿内熠熠生辉的黄金宗主宝座！
-      px(ctx, 17, 26, 14, 12, '#1a0e0c');
-      px(ctx, 18, 27, 12, 11, '#2b1612');
-      // 宝座金屏靠背 + 朱红锦垫 + 两侧龙首扶手 + 灵玉微辉
-      px(ctx, 20, 28, 8, 9, '#b45309');
-      px(ctx, 21, 28, 6, 7, '#e9c46a');
-      px(ctx, 22, 29, 4, 4, '#fef08a');
-      px(ctx, 23, 30, 2, 2, '#38f9d7'); // 宝座背心灵玉印
-      px(ctx, 21, 34, 6, 3, '#b91c1c'); // 猩红龙纹座垫
-      px(ctx, 22, 34, 4, 1, '#ef4444');
-      px(ctx, 19, 32, 2, 5, '#e9c46a'); // 左金扶手
-      px(ctx, 27, 32, 2, 5, '#e9c46a'); // 右金扶手
-
-      // 第一层宽阔重檐琉璃金瓦飞檐 + 斗拱
-      px(ctx, 3, 21, 42, 4, '#92400e');
-      px(ctx, 5, 19, 38, 4, '#ca8a04');
-      px(ctx, 2, 20, 4, 3, '#e9c46a'); // 左飞檐翘角
-      px(ctx, 42, 20, 4, 3, '#e9c46a'); // 右飞檐翘角
-      px(ctx, 1, 19, 2, 2, '#fef08a');
-      px(ctx, 45, 19, 2, 2, '#fef08a');
-      for (let x = 7; x <= 40; x += 3) {
-        px(ctx, x, 19, 1, 4, '#78350f');
-        px(ctx, x + 1, 19, 1, 3, '#facc15');
+      // 正中宽阔御阶与鎏金盘龙丹陛
+      px(ctx, 35, 76, 26, 18, '#7b8a9b');
+      for (let st = 0; st < 6; st++) {
+        px(ctx, 36, 77 + st * 3, 24, 1, '#f8fafc');
+        px(ctx, 36, 78 + st * 3, 24, 1, '#cbd5e1');
       }
-      px(ctx, 3, 24, 42, 1, '#fef08a'); // 金边屋檐
-      // 悬匾「太初」金字蓝底御匾
-      px(ctx, 19, 22, 10, 4, '#0f172a');
-      px(ctx, 20, 23, 8, 2, '#1e3a8a');
-      px(ctx, 21, 23, 2, 2, '#facc15');
-      px(ctx, 25, 23, 2, 2, '#facc15');
+      px(ctx, 43, 77, 10, 16, '#b45309');
+      px(ctx, 44, 78, 8, 14, '#e9c46a');
+      px(ctx, 46, 79, 4, 11, '#fef08a');
+      px(ctx, 47, 81, 2, 7, '#d97706');
 
-      // 第二层殿阁与琉璃青金大殿顶
-      px(ctx, 11, 13, 26, 6, '#991b1b');
-      px(ctx, 13, 14, 22, 5, '#b91c1c');
-      for (const px2 of [16, 22, 26, 30]) px(ctx, px2, 14, 2, 5, '#e9c46a');
-      px(ctx, 7, 10, 34, 4, '#1e3a5f');
-      px(ctx, 10, 7, 28, 4, '#2c5282');
-      px(ctx, 13, 5, 22, 3, '#d97706');
-      px(ctx, 5, 9, 4, 3, '#e9c46a');  // 上层左翘角
-      px(ctx, 39, 9, 4, 3, '#e9c46a'); // 上层右翘角
-      px(ctx, 7, 13, 34, 1, '#e9c46a');
-      // 鎏金正脊 + 东西龙首吻兽 + 中央仙珠宝顶
-      px(ctx, 12, 4, 24, 2, '#facc15');
-      px(ctx, 11, 2, 3, 3, '#fef08a');
-      px(ctx, 34, 2, 3, 3, '#fef08a');
-      px(ctx, 22, 1, 4, 3, '#38f9d7');
-      px(ctx, 23, 1, 2, 2, '#ffffff');
+      // === 2. 正殿底层回廊、八根朱红大柱、雕花亮窗与正门黄金宗主宝座 ===
+      px(ctx, 10, 48, 76, 28, '#dfd5c3');
+      px(ctx, 12, 49, 72, 26, '#efe6d5');
+      // 朱红立柱（八柱气势）
+      for (const cx of [10, 20, 31, 37, 57, 63, 74, 84]) {
+        px(ctx, cx, 47, 3, 29, '#991b1b');
+        px(ctx, cx, 47, 1, 29, '#dc2626');
+        px(ctx, cx - 1, 73, 5, 3, '#cbd5e1'); // 白玉柱础
+      }
+      // 左右雕花暖光格子窗
+      for (const wx of [14, 24, 67, 77]) {
+        px(ctx, wx, 55, 5, 12, '#6b2c12');
+        px(ctx, wx + 1, 56, 3, 10, '#f59e0b');
+        px(ctx, wx + 1, 57, 3, 4, '#fef08a');
+        px(ctx, wx + 1, 61, 3, 1, '#78350f');
+        px(ctx, wx + 2, 56, 1, 10, '#78350f');
+      }
+      // 殿前悬挂四盏红金宫灯
+      for (const lx of [22, 33, 60, 71]) {
+        px(ctx, lx + 1, 48, 1, 3, '#e9c46a');
+        px(ctx, lx, 51, 3, 5, '#dc2626');
+        px(ctx, lx + 1, 52, 1, 3, '#fef08a');
+        px(ctx, lx + 1, 56, 1, 2, '#facc15');
+      }
+      // 敞开高大正门与深邃大殿内景
+      px(ctx, 39, 49, 18, 27, '#180c0a');
+      px(ctx, 40, 50, 16, 25, '#2b1511');
+      // 殿内九龙金屏与黄金宗主宝座 + 灵玉背印
+      px(ctx, 42, 53, 12, 18, '#92400e');
+      px(ctx, 43, 54, 10, 14, '#e9c46a');
+      px(ctx, 45, 55, 6, 9, '#fef08a');
+      px(ctx, 46, 57, 4, 4, '#38f9d7');
+      px(ctx, 47, 58, 2, 2, '#ffffff');
+      px(ctx, 43, 65, 10, 6, '#b91c1c');
+      px(ctx, 44, 65, 8, 2, '#ef4444');
+      px(ctx, 41, 61, 2, 10, '#facc15');
+      px(ctx, 53, 61, 2, 10, '#facc15');
+
+      // === 3. 第一层宏阔重檐琉璃金瓦飞檐 + 斗拱 +「太初」蓝金御匾 ===
+      px(ctx, 6, 42, 84, 6, '#78350f');
+      px(ctx, 9, 36, 78, 8, '#b45309');
+      px(ctx, 13, 33, 70, 5, '#ca8a04');
+      // 飞檐大幅起翘角
+      px(ctx, 2, 39, 8, 5, '#d97706'); px(ctx, 1, 37, 5, 3, '#facc15'); px(ctx, 1, 35, 3, 2, '#fef08a');
+      px(ctx, 86, 39, 8, 5, '#d97706'); px(ctx, 90, 37, 5, 3, '#facc15'); px(ctx, 92, 35, 3, 2, '#fef08a');
+      // 纵向琉璃瓦垄纹理
+      for (let rx = 12; rx <= 82; rx += 4) {
+        px(ctx, rx, 34, 1, 10, '#78350f');
+        px(ctx, rx + 1, 34, 1, 9, '#facc15');
+      }
+      // 鎏金檐口与精致斗拱
+      px(ctx, 5, 45, 86, 2, '#facc15');
+      px(ctx, 7, 47, 82, 2, '#224854');
+      for (let dx = 11; dx <= 83; dx += 6) {
+        px(ctx, dx, 47, 3, 2, '#e9c46a');
+      }
+      // 正中悬「太初」蓝底鎏金大匾
+      px(ctx, 37, 42, 22, 8, '#78350f');
+      px(ctx, 38, 43, 20, 6, '#1e3a8a');
+      px(ctx, 38, 43, 20, 1, '#facc15');
+      px(ctx, 38, 48, 20, 1, '#facc15');
+      // 金色篆字笔意
+      px(ctx, 41, 44, 5, 1, '#fef08a'); px(ctx, 43, 44, 1, 4, '#fef08a'); px(ctx, 41, 46, 2, 2, '#facc15'); px(ctx, 45, 46, 2, 2, '#facc15');
+      px(ctx, 50, 44, 5, 4, '#facc15'); px(ctx, 51, 45, 3, 2, '#1e3a8a'); px(ctx, 52, 44, 1, 4, '#fef08a');
+
+      // === 4. 上层重阁朱红轩廊 ===
+      px(ctx, 20, 23, 56, 11, '#881318');
+      px(ctx, 22, 24, 52, 9, '#b91c1c');
+      for (const ux of [24, 32, 40, 47, 54, 62, 70]) {
+        px(ctx, ux, 24, 2, 9, '#e9c46a');
+      }
+      for (const uw of [27, 35, 57, 65]) {
+        px(ctx, uw, 26, 4, 5, '#fef08a');
+        px(ctx, uw + 1, 26, 2, 5, '#d97706');
+      }
+
+      // === 5. 顶层青金琉璃歇山大殿顶 + 鎏金正脊 + 东西龙首吻兽 + 仙珠宝顶 ===
+      px(ctx, 13, 18, 70, 6, '#1b3b54');
+      px(ctx, 17, 13, 62, 6, '#265373');
+      px(ctx, 22, 9, 52, 5, '#b45309');
+      px(ctx, 25, 8, 46, 3, '#e9c46a');
+      // 顶层飞檐翘角
+      px(ctx, 9, 17, 7, 5, '#d97706'); px(ctx, 7, 15, 5, 3, '#facc15'); px(ctx, 6, 14, 3, 2, '#fef08a');
+      px(ctx, 80, 17, 7, 5, '#d97706'); px(ctx, 84, 15, 5, 3, '#facc15'); px(ctx, 87, 14, 3, 2, '#fef08a');
+      // 顶瓦瓦垄纹理
+      for (let vx = 18; vx <= 76; vx += 4) {
+        px(ctx, vx, 12, 1, 11, '#12293b');
+        px(ctx, vx + 1, 12, 1, 10, '#3a7599');
+      }
+      px(ctx, 13, 22, 70, 2, '#facc15');
+      // 鎏金正脊 + 东西吻兽 + 玉珠顶
+      px(ctx, 24, 6, 48, 3, '#facc15');
+      px(ctx, 26, 6, 44, 1, '#fef9c3');
+      px(ctx, 21, 3, 5, 5, '#e9c46a'); px(ctx, 22, 2, 3, 3, '#fef08a');
+      px(ctx, 70, 3, 5, 5, '#e9c46a'); px(ctx, 71, 2, 3, 3, '#fef08a');
+      px(ctx, 45, 1, 6, 6, '#38f9d7');
+      px(ctx, 46, 1, 4, 4, '#a5f3fc');
+      px(ctx, 47, 2, 2, 2, '#ffffff');
+    });
+    this.buildings.palace = this.buildings.sect_palace;
+
+    // 24b) 天工丹坊 (64×64 — v3.3.1 真 2×2 多格宗门大丹坊：碧玉飞檐 + 朱红药阁 + 正门蒸汽紫金三足丹炉！)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`alchemy_hall_${f}`] = makeOutlinedSprite(64, 64, '#121014', (ctx) => {
+        // 青石阶庭院台基
+        px(ctx, 4, 52, 56, 10, '#475569');
+        px(ctx, 5, 50, 54, 4, '#94a3b8');
+        px(ctx, 22, 52, 20, 10, '#64748b');
+        px(ctx, 23, 53, 18, 2, '#cbd5e1');
+        px(ctx, 23, 57, 18, 2, '#cbd5e1');
+        // 丹坊正厅墙体 + 朱红立柱 + 暖橙炉火格窗
+        px(ctx, 8, 28, 48, 23, '#e5dccb');
+        px(ctx, 10, 29, 44, 21, '#f2eadc');
+        for (const cx of [8, 19, 43, 54]) {
+          px(ctx, cx, 28, 3, 23, '#9f1d22');
+          px(ctx, cx, 28, 1, 23, '#dc2626');
+        }
+        // 左右药匣暖窗与药葫芦挂饰
+        for (const wx of [12, 47]) {
+          px(ctx, wx, 34, 6, 10, '#6b2c12');
+          px(ctx, wx + 1, 35, 4, 8, f === 0 ? '#f59e0b' : '#fbbf24');
+          px(ctx, wx + 1, 36, 4, 3, '#fef08a');
+          px(ctx, wx + 2, 35, 1, 8, '#78350f');
+        }
+        // 拱门内景 + 巍峨三足紫金炼丹巨炉！
+        px(ctx, 22, 31, 20, 20, '#1c1210');
+        px(ctx, 24, 32, 16, 18, '#2b1a14');
+        // 炉底炉火
+        pxEllipse(ctx, 32, 48, 5, 2, f === 0 ? '#f97316' : '#facc15');
+        pxEllipse(ctx, 32, 47, 3, 1.5, '#fef08a');
+        // 三足青铜鎏金丹炉主体
+        px(ctx, 27, 45, 2, 5, '#92400e');
+        px(ctx, 35, 45, 2, 5, '#92400e');
+        pxEllipse(ctx, 32, 41, 7, 5, '#b45309');
+        pxEllipse(ctx, 31, 40, 5.5, 3.8, '#e9c46a');
+        px(ctx, 28, 35, 8, 3, '#ca8a04');
+        px(ctx, 30, 33, 4, 3, '#facc15');
+        px(ctx, 31, 39, 2, 2, f === 0 ? '#38f9d7' : '#a5f3fc'); // 炉腹灵印
+        // 丹炉飘出的柔雅青玉仙烟
+        px(ctx, 30 + f, 29, 2, 3, '#7de8d2');
+        px(ctx, 33 - f, 26, 2, 2, '#bae6fd');
+        // 重檐青碧琉璃飞檐屋顶
+        px(ctx, 3, 22, 58, 7, '#16424a');
+        px(ctx, 7, 17, 50, 6, '#1f5e66');
+        px(ctx, 13, 12, 38, 6, '#2b7a80');
+        px(ctx, 1, 21, 5, 4, '#e9c46a'); px(ctx, 58, 21, 5, 4, '#e9c46a');
+        for (let vx = 8; vx <= 54; vx += 4) {
+          px(ctx, vx, 17, 1, 11, '#0f2f36');
+          px(ctx, vx + 1, 17, 1, 9, '#41999e');
+        }
+        px(ctx, 4, 27, 56, 2, '#e9c46a');
+        // 上层八角丹阁顶 + 鎏金宝葫芦顶刹
+        px(ctx, 18, 7, 28, 6, '#1c535b');
+        px(ctx, 22, 6, 20, 2, '#e9c46a');
+        px(ctx, 30, 2, 4, 5, '#facc15');
+        px(ctx, 31, 1, 2, 2, '#38f9d7');
+        // 门楣金字「丹」牌匾
+        px(ctx, 27, 26, 10, 5, '#1e293b');
+        px(ctx, 28, 27, 8, 3, '#b45309');
+        px(ctx, 30, 27, 4, 3, '#fef08a');
+      });
+    }
+    this.buildings.alchemy_hall = this.buildings.alchemy_hall_0;
+
+    // 24c) 宗门巨仓 (64×64 — v3.3.1 真 2×2 多格厚重仓储大库：花岗岩地基 + 歇山青瓦大顶 + 铜钉双开装卸大门 + 阶前木箱玉匣！)
+    this.buildings.grand_warehouse = makeOutlinedSprite(64, 64, '#12100d', (ctx) => {
+      // 厚重花岗岩石砌高台地基
+      px(ctx, 3, 51, 58, 11, '#475569');
+      px(ctx, 4, 49, 56, 4, '#7c8b9c');
+      px(ctx, 5, 49, 54, 1, '#cbd5e1');
+      for (let bx = 8; bx <= 54; bx += 7) px(ctx, bx, 53, 1, 8, '#334155');
+      // 柔白暖灰泥墙与温暖蜂蜜杉木梁架
+      px(ctx, 6, 26, 52, 24, '#e6dcc8');
+      px(ctx, 8, 27, 48, 22, '#f6efe0');
+      for (const tx of [6, 17, 45, 56]) {
+        px(ctx, tx, 26, 3, 24, '#875329');
+        px(ctx, tx, 26, 1, 24, '#c4864b');
+      }
+      // 宽阔温暖蜂蜜原木铜钉双开装卸大门
+      px(ctx, 20, 32, 24, 19, '#5e3819');
+      px(ctx, 22, 33, 9, 17, '#a86c39');
+      px(ctx, 33, 33, 9, 17, '#996030');
+      px(ctx, 22, 34, 1, 15, '#d69b5e');
+      // 大门铜铆钉与门环
+      for (const rx of [24, 29, 35, 40]) {
+        for (const ry of [36, 42, 47]) px(ctx, rx, ry, 1, 1, '#facc15');
+      }
+      px(ctx, 29, 41, 2, 2, '#fef08a');
+      px(ctx, 33, 41, 2, 2, '#fef08a');
+      // 左右高透气仓储木格窗 + 暖黄账房灯笼
+      for (const wx of [10, 49]) {
+        px(ctx, wx, 32, 6, 5, '#6e421f');
+        px(ctx, wx + 1, 33, 4, 3, '#1e293b');
+        px(ctx, wx + 2, 33, 1, 3, '#94a3b8');
+      }
+      for (const lx of [18, 43]) {
+        px(ctx, lx, 31, 3, 4, '#d97706');
+        px(ctx, lx + 1, 32, 1, 2, '#fef08a');
+      }
+      // 仓前装卸货垛：左侧暖蜂蜜木板货箱 + 麻袋，右侧镶玉宗门宝匣
+      px(ctx, 7, 46, 10, 9, '#996030');
+      px(ctx, 8, 47, 8, 7, '#cf9458');
+      pxLine(ctx, 8, 47, 15, 53, '#7c4b23', 1);
+      px(ctx, 13, 51, 5, 5, '#dbc092'); // 灵米麻袋
+      px(ctx, 47, 47, 10, 8, '#334155');
+      px(ctx, 48, 48, 8, 6, '#52657d');
+      px(ctx, 47, 50, 10, 1, '#e9c46a');
+      px(ctx, 51, 49, 2, 3, '#38f9d7'); // 封印玉锁
+      // 巍峨青黛歇山瓦顶 + 粗实大脊 + 金角饰
+      px(ctx, 2, 21, 60, 7, '#283848');
+      px(ctx, 6, 15, 52, 7, '#394f63');
+      px(ctx, 11, 10, 42, 6, '#4b667d');
+      px(ctx, 16, 6, 32, 5, '#5d7c96');
+      for (let rx = 7; rx <= 55; rx += 4) {
+        px(ctx, rx, 11, 1, 15, '#1d2936');
+        px(ctx, rx + 1, 11, 1, 13, '#6d8da8');
+      }
+      px(ctx, 2, 26, 60, 2, '#d8ae5e');
+      px(ctx, 15, 5, 34, 3, '#e9c46a');
+      px(ctx, 14, 4, 3, 3, '#fef08a');
+      px(ctx, 47, 4, 3, 3, '#fef08a');
+      // 檐下仓储匾额
+      px(ctx, 26, 25, 12, 5, '#1e293b');
+      px(ctx, 27, 26, 10, 3, '#92400e');
+      px(ctx, 29, 27, 6, 1, '#fef08a');
+    });
+
+    // 24d) 灵兽牧棚 (96×64 — v3.3.1 真 3×2 多格牧场核心：左半木构暖草避雨棚 + 右半围栏牧场、清泉饮水槽与灵粮草架！)
+    this.buildings.beast_pen = makeOutlinedSprite(96, 64, '#14100b', (ctx) => {
+      // === 底部松软暖阳牧场土地与金黄干草垫料 ===
+      px(ctx, 4, 38, 88, 22, '#966c44');
+      px(ctx, 6, 40, 84, 18, '#ab7e52');
+      // 牧棚内柔软金黄干草床铺
+      pxEllipse(ctx, 26, 51, 17, 6, '#c9983c');
+      pxEllipse(ctx, 25, 50, 14, 4.5, '#e8bc58');
+      for (const [hx, hy] of [[15, 49], [21, 52], [29, 48], [34, 51], [24, 47]]) {
+        px(ctx, hx, hy, 4, 1, '#fef08a');
+      }
+      // 右半露天围场零星草垛与可爱梅花兽蹄印
+      pxEllipse(ctx, 62, 51, 8, 3.5, '#d6a648');
+      px(ctx, 74, 52, 2, 2, '#6b492c'); px(ctx, 77, 50, 2, 2, '#6b492c');
+
+      // === 右半露天牧场后围栏（温暖蜂蜜原木）===
+      for (let fx = 48; fx <= 88; fx += 10) {
+        px(ctx, fx, 26, 4, 16, '#9c6232');
+        px(ctx, fx, 26, 1, 16, '#d99e60');
+      }
+      px(ctx, 48, 30, 44, 3, '#b87a42');
+      px(ctx, 48, 36, 44, 3, '#a66b38');
+
+      // === 右半清澈灵泉石饮水槽 + 丰满蜂蜜木灵草饲架 ===
+      px(ctx, 52, 34, 16, 10, '#9c6232');
+      px(ctx, 54, 35, 12, 7, '#d97706');
+      px(ctx, 55, 34, 10, 5, '#facc15');
+      px(ctx, 57, 33, 6, 2, '#fef08a');
+      px(ctx, 56, 36, 2, 2, '#4ade80'); // 新鲜灵草叶
+      // 青石清泉饮水槽
+      px(ctx, 71, 36, 17, 10, '#64748b');
+      px(ctx, 72, 37, 15, 8, '#94a3b8');
+      px(ctx, 74, 38, 11, 5, '#0284c7');
+      px(ctx, 75, 38, 9, 3, '#38bdf8');
+      px(ctx, 76, 39, 4, 1, '#e0f2fe');
+
+      // === 左半开放式国风蜂蜜原木牧棚 ===
+      // 后壁暖杉木板墙
+      px(ctx, 7, 25, 39, 24, '#7d4c26');
+      px(ctx, 9, 26, 35, 22, '#996134');
+      for (let bx = 13; bx <= 41; bx += 5) px(ctx, bx, 26, 1, 22, '#693d1d');
+      // 粗壮蜂蜜杉木棚柱
+      for (const px0 of [6, 25, 45]) {
+        px(ctx, px0, 24, 4, 33, '#8f582b');
+        px(ctx, px0, 24, 1, 33, '#d69b5e');
+      }
+      // 温暖安神驭兽风灯挂在梁下
+      px(ctx, 25, 25, 4, 5, '#d97706');
+      px(ctx, 26, 26, 2, 3, '#fef08a');
+      // 翠绿琉璃瓦人字斜棚屋顶 + 金色檐饰
+      px(ctx, 2, 18, 49, 8, '#235948');
+      px(ctx, 5, 12, 43, 7, '#30755f');
+      px(ctx, 10, 7, 33, 6, '#3f9175');
+      for (let vx = 7; vx <= 46; vx += 4) {
+        px(ctx, vx, 9, 1, 16, '#184034');
+        px(ctx, vx + 1, 9, 1, 14, '#59b091');
+      }
+      px(ctx, 2, 24, 49, 2, '#f2cc6c');
+      px(ctx, 9, 6, 35, 2, '#f2cc6c');
+      // 棚顶温馨灵兽角纹牌匾
+      px(ctx, 21, 21, 11, 5, '#3b2414');
+      px(ctx, 23, 22, 7, 3, '#facc15');
+
+      // === 右半露天牧场前围栏与侧栏（温暖蜂蜜原木）===
+      px(ctx, 88, 28, 4, 31, '#8f582b');
+      px(ctx, 88, 28, 1, 31, '#d69b5e');
+      for (const fx of [48, 60, 74, 88]) {
+        px(ctx, fx, 48, 4, 13, '#9c6232');
+        px(ctx, fx, 48, 1, 13, '#e0a567');
+      }
+      px(ctx, 48, 51, 44, 3, '#c4864b');
+      px(ctx, 48, 56, 44, 3, '#a86d39');
+    });
+
+    // 24e) 演武聚灵坛 (96×96 — v3.3.1 真 3×3 可踏足八角白玉演武法坛：四角青铜灵火鼎 + 中央鎏金太极八卦聚灵地阵！)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`spirit_arena_${f}`] = makeOutlinedSprite(96, 96, '#0e141c', (ctx) => {
+        // 八角汉白玉阶梯台基（平阔大气，角色站上去犹如置身仙宗论道台！）
+        px(ctx, 16, 4, 64, 88, '#475569');
+        px(ctx, 4, 16, 88, 64, '#475569');
+        px(ctx, 10, 10, 76, 76, '#475569');
+        // 第二层浅青石台面
+        px(ctx, 18, 7, 60, 82, '#94a3b8');
+        px(ctx, 7, 18, 82, 60, '#94a3b8');
+        px(ctx, 12, 12, 72, 72, '#94a3b8');
+        // 中央光洁白玉青石地砖面
+        px(ctx, 20, 10, 56, 76, '#cbd5e1');
+        px(ctx, 10, 20, 76, 56, '#cbd5e1');
+        px(ctx, 15, 15, 66, 66, '#dce4ee');
+        // 四向白玉阶梯踏步
+        px(ctx, 38, 4, 20, 6, '#e2e8f0'); px(ctx, 39, 6, 18, 1, '#64748b');
+        px(ctx, 38, 86, 20, 6, '#e2e8f0'); px(ctx, 39, 89, 18, 1, '#64748b');
+        px(ctx, 4, 38, 6, 20, '#e2e8f0'); px(ctx, 6, 39, 1, 18, '#64748b');
+        px(ctx, 86, 38, 6, 20, '#e2e8f0'); px(ctx, 89, 39, 1, 18, '#64748b');
+        // 坛面十字青金导灵渠
+        px(ctx, 47, 13, 2, 70, '#7e95a8');
+        px(ctx, 13, 47, 70, 2, '#7e95a8');
+        // 镶嵌鎏金外环 + 八卦青玉聚灵主阵
+        pxRing(ctx, 48, 48, 29, 29, 26, 26, '#c79b3b');
+        pxRing(ctx, 48, 48, 25, 25, 23.5, 23.5, f === 0 ? '#2ec4b6' : '#5efae0');
+        pxRing(ctx, 48, 48, 17, 17, 15.5, 15.5, '#d4a648');
+        // 太极阴阳玉盘（中枢）
+        pxEllipse(ctx, 48, 48, 14, 14, '#1e293b');
+        for (let yy = 34; yy <= 62; yy++) {
+          for (let xx = 48; xx <= 62; xx++) {
+            const dx = xx - 48, dy = yy - 48;
+            if (dx * dx + dy * dy <= 196) px(ctx, xx, yy, 1, 1, '#f1f5f9');
+          }
+        }
+        pxEllipse(ctx, 48, 41, 7, 7, '#f1f5f9');
+        pxEllipse(ctx, 48, 55, 7, 7, '#1e293b');
+        pxEllipse(ctx, 48, 41, 2.5, 2.5, f === 0 ? '#38f9d7' : '#a5f3fc');
+        pxEllipse(ctx, 48, 55, 2.5, 2.5, f === 0 ? '#facc15' : '#fef08a');
+        // 八卦方位灵符刻度
+        for (let k = 0; k < 8; k++) {
+          const ang = (k * Math.PI) / 4;
+          const gx = Math.round(48 + Math.cos(ang) * 21);
+          const gy = Math.round(48 + Math.sin(ang) * 21);
+          px(ctx, gx - 2, gy - 1, 4, 2, (k + f) % 2 === 0 ? '#38f9d7' : '#e9c46a');
+        }
+        // 北侧古风演武兵器架点缀
+        px(ctx, 39, 11, 18, 2, '#6e4223');
+        px(ctx, 41, 10, 2, 5, '#94a3b8');
+        px(ctx, 47, 9, 2, 6, '#e9c46a');
+        px(ctx, 53, 10, 2, 5, '#38f9d7');
+        // 四角青铜聚灵火鼎（双帧微焰跃动！）
+        for (const [bx, by] of [[15, 16], [81, 16], [15, 80], [81, 80]]) {
+          px(ctx, bx - 4, by - 2, 8, 6, '#5c4024');
+          px(ctx, bx - 3, by - 3, 6, 5, '#b47b38');
+          px(ctx, bx - 4, by - 4, 8, 2, '#e9c46a');
+          px(ctx, bx - 2, by - 7 - f, 4, 3 + f, f === 0 ? '#38f9d7' : '#7de8d2');
+          px(ctx, bx - 1, by - 8 - f, 2, 2, '#fef08a');
+        }
+      });
+    }
+    this.buildings.spirit_arena = this.buildings.spirit_arena_0;
+
+    // 24f) 聚灵阵柱 (32×32 — v3.3.1 自由结阵 1×1 玉石灵柱：青铜莲座 + 发光青玉符槽 + 悬浮聚灵晶石！)
+    for (let f = 0; f < 4; f++) {
+      this.buildings[`array_pillar_${f}`] = makeOutlinedSprite(32, 32, '#0a141c', (ctx) => {
+        // 阶梯青石青铜底座
+        px(ctx, 6, 25, 20, 5, '#334155');
+        px(ctx, 8, 23, 16, 4, '#64748b');
+        px(ctx, 9, 22, 14, 2, '#b47b38');
+        px(ctx, 10, 22, 12, 1, '#e9c46a');
+        // 雕花青白玉石柱身
+        px(ctx, 11, 10, 10, 13, '#9fb6c4');
+        px(ctx, 12, 10, 4, 13, '#d6e6ee');
+        px(ctx, 18, 10, 3, 13, '#677e8c');
+        // 柱心纵贯发光灵纹槽
+        const glowMain = (f === 1 || f === 2) ? '#5efae0' : '#2ec4b6';
+        px(ctx, 15, 11, 2, 11, '#0f2b36');
+        px(ctx, 15, 12, 2, 9, glowMain);
+        px(ctx, 15, 13 + (f % 3) * 2, 2, 2, '#ffffff');
+        // 青铜莲瓣柱冠
+        px(ctx, 9, 8, 14, 3, '#b47b38');
+        px(ctx, 10, 8, 12, 1, '#facc15');
+        // 顶部悬浮菱形聚灵晶石（四帧上下缓浮脉动）
+        const bobY = (f === 1 || f === 2) ? -1 : 0;
+        px(ctx, 14, 2 + bobY, 4, 6, '#2ec4b6');
+        px(ctx, 13, 3 + bobY, 6, 4, glowMain);
+        px(ctx, 15, 3 + bobY, 2, 3, '#ffffff');
+      });
+    }
+    this.buildings.array_pillar = this.buildings.array_pillar_0;
+
+    // 24g) 灵木围栏 (32×32 — 温暖蜂蜜原木牧场围栏；实际渲染优先用 16-Bitmask this.walls.wood_fence_0..15 无缝咬合！)
+    this.buildings.wood_fence = makeOutlinedSprite(32, 32, '#241509', (ctx) => {
+      // 双道横向榫卯蜂蜜原木横梁
+      px(ctx, 1, 13, 30, 4, '#a66b38');
+      px(ctx, 1, 13, 30, 1, '#e0a869');
+      px(ctx, 1, 21, 30, 4, '#8f582b');
+      px(ctx, 1, 21, 30, 1, '#cc9054');
+      // 左右与中轴蜂蜜木立柱
+      for (const cx of [3, 13, 24]) {
+        px(ctx, cx, 8, 5, 21, '#8c5529');
+        px(ctx, cx + 1, 8, 2, 21, '#c4864b');
+        px(ctx, cx, 7, 5, 2, '#ebb97a');
+        px(ctx, cx + 2, 14, 1, 1, '#472811'); // 榫钉
+        px(ctx, cx + 2, 22, 1, 1, '#472811');
+      }
+    });
+
+    // 24h) 灵兽食槽 (32×32 — 温暖蜂蜜原木铁箍食槽 + 饱满金黄灵谷干草 + 新鲜翠绿灵草叶！)
+    this.buildings.feeding_trough = makeOutlinedSprite(32, 32, '#1f1309', (ctx) => {
+      // A 字蜂蜜木腿支架
+      px(ctx, 6, 21, 3, 8, '#7a4a23');
+      px(ctx, 23, 21, 3, 8, '#7a4a23');
+      px(ctx, 8, 25, 16, 2, '#5e3718');
+      // 梯形温暖蜂蜜原木槽体
+      px(ctx, 4, 13, 24, 11, '#9e6332');
+      px(ctx, 5, 14, 22, 9, '#c4864b');
+      px(ctx, 4, 13, 24, 2, '#e6b173');
+      // 两侧玄铁加固箍
+      px(ctx, 6, 13, 2, 11, '#475569'); px(ctx, 6, 14, 1, 9, '#94a3b8');
+      px(ctx, 24, 13, 2, 11, '#475569'); px(ctx, 24, 14, 1, 9, '#94a3b8');
+      // 槽内堆满金黄灵米谷草与青翠灵芽！
+      pxEllipse(ctx, 16, 13, 10, 3.8, '#c27808');
+      pxEllipse(ctx, 16, 12, 9, 3.0, '#facc15');
+      pxEllipse(ctx, 15, 11, 6, 2.0, '#fef08a');
+      // 零星香草绿芽点缀
+      px(ctx, 10, 10, 3, 2, '#22c55e');
+      px(ctx, 20, 11, 3, 2, '#4ade80');
+      px(ctx, 15, 9, 2, 2, '#86efac');
     });
 
     // 22) 双向灵能分流器 (splitter_0..1 — 天工黑铁黄铜三通分流匣 + 交替青玉流光箭)
@@ -4186,14 +4758,64 @@ export class PixelSpriteBank {
       px(ctx, 6, 4, 4, 2, '#e9c46a'); // 瞄具
     });
 
-    // === 快捷栏工具 ===
+    // === 快捷栏工具（v3.3.1 严格区分青铜矿镐 tool_pick 与青铜伐木斧 tool_axe！）===
+    // 纯青铜矿镐：对称弯弧双尖矿镐头 + 胡桃木长柄 + 淬火锐尖
     this.items.tool_pick = mk('#14100b', (ctx) => {
-      pxLine(ctx, 3, 13, 11, 5, '#92400e', 2);
-      px(ctx, 5, 2, 7, 2, '#94a3b8');
-      px(ctx, 6, 2, 5, 1, '#f1f5f9');
-      px(ctx, 11, 3, 3, 6, '#64748b');
-      px(ctx, 12, 4, 1, 4, '#cbd5e1');
-      px(ctx, 12, 8, 2, 2, '#38f9d7');
+      // 斜向胡桃木柄
+      pxLine(ctx, 3, 13, 11, 5, '#7c4720', 2);
+      pxLine(ctx, 3, 12, 10, 5, '#b5733e', 1);
+      // 对称弧形青铜矿镐双尖头（左上锐尖 + 中央青铜套环 + 右下锐尖）
+      px(ctx, 4, 3, 3, 2, '#9a6830');
+      px(ctx, 3, 4, 2, 2, '#e2e8f0'); // 左尖锐锋
+      px(ctx, 6, 2, 5, 2, '#c88d42');
+      px(ctx, 7, 2, 4, 1, '#f3d18a'); // 镐背高光
+      px(ctx, 9, 3, 3, 3, '#8f5d28'); // 中心青铜镐眼
+      px(ctx, 10, 4, 1, 1, '#e9c46a');
+      px(ctx, 11, 5, 2, 5, '#c88d42');
+      px(ctx, 12, 6, 1, 4, '#f3d18a');
+      px(ctx, 11, 10, 2, 2, '#e2e8f0'); // 右尖锐锋
+    });
+    // 青铜伐木斧：宽厚单刃须斧头 + 弧形雪亮刃口 + 缠革硬木柄（与矿镐轮廓迥异，一眼分辨！）
+    this.items.tool_axe = mk('#140f0a', (ctx) => {
+      // 粗实木柄与护手皮缠
+      pxLine(ctx, 2, 13, 10, 5, '#6e3d1c', 2);
+      pxLine(ctx, 2, 12, 9, 5, '#a86734', 1);
+      px(ctx, 3, 11, 2, 2, '#3b2416'); // 缠革握把
+      // 宽阔下垂须斧青铜斧头
+      px(ctx, 7, 2, 4, 3, '#7c4c20'); // 斧背厚墩
+      px(ctx, 8, 3, 5, 5, '#b87a36'); // 宽阔青铜斧面
+      px(ctx, 9, 3, 3, 4, '#dfa659'); // 斧面斜坡暖光
+      px(ctx, 10, 7, 4, 3, '#a66b2c'); // 下垂斧须
+      // 弧形雪亮锋利斧刃（极高辨识度！）
+      px(ctx, 12, 3, 2, 2, '#f8fafc');
+      px(ctx, 13, 5, 2, 4, '#e2e8f0');
+      px(ctx, 12, 9, 2, 2, '#f8fafc');
+      px(ctx, 13, 4, 1, 3, '#ffffff');
+    });
+    // 自由拼装结构件 16×16 清晰小图标（供快捷栏/营造栏高清显示）
+    this.items.array_pillar = mk('#0a151c', (ctx) => {
+      px(ctx, 4, 12, 8, 3, '#64748b');
+      px(ctx, 5, 5, 6, 7, '#cbd5e1');
+      px(ctx, 7, 6, 2, 5, '#38f9d7');
+      px(ctx, 5, 4, 6, 1, '#e9c46a');
+      px(ctx, 6, 1, 4, 3, '#5efae0');
+      px(ctx, 7, 1, 2, 2, '#ffffff');
+    });
+    this.items.wood_fence = mk('#170e07', (ctx) => {
+      px(ctx, 1, 6, 14, 2, '#9c6236');
+      px(ctx, 1, 10, 14, 2, '#7c4b27');
+      px(ctx, 2, 3, 3, 11, '#6e4020'); px(ctx, 3, 3, 1, 11, '#b87948');
+      px(ctx, 11, 3, 3, 11, '#6e4020'); px(ctx, 12, 3, 1, 11, '#b87948');
+    });
+    this.items.feeding_trough = mk('#160f08', (ctx) => {
+      px(ctx, 3, 11, 2, 3, '#52301b');
+      px(ctx, 11, 11, 2, 3, '#52301b');
+      px(ctx, 2, 6, 12, 6, '#8c5732');
+      px(ctx, 3, 6, 1, 6, '#64748b');
+      px(ctx, 12, 6, 1, 6, '#64748b');
+      px(ctx, 3, 4, 10, 3, '#eab308');
+      px(ctx, 5, 3, 6, 2, '#fef08a');
+      px(ctx, 6, 4, 2, 1, '#4ade80');
     });
     this.items.tool_hoe = mk('#14100b', (ctx) => {
       pxLine(ctx, 3, 13, 11, 5, '#92400e', 2);
@@ -5331,9 +5953,9 @@ export class PixelSpriteBank {
       }
     });
 
-    // 1) 草地有机毛边覆压（与墨青苔草 #4b6c4f 色板 100% 统一，彻底消除刀切直角与色差！）
+    // 1) 草地有机毛边覆压（与温暖春日草甸 #629452 100% 统一，彻底消除刀切直角与色差！）
     for (const [d, s] of [['N', 1], ['E', 2], ['S', 3], ['W', 4]]) {
-      this.terrainEdges[`grass_${d}`] = makeOrganicEdge(d, '#4b6c4f', '#5c7f5e', '#3e5c43', s * 19, 6);
+      this.terrainEdges[`grass_${d}`] = makeOrganicEdge(d, '#629452', '#75ab60', '#4f7d42', s * 19, 6);
       this.terrainEdges[`tundra_${d}`] = makeOrganicEdge(d, '#c2d9e8', '#e0f2fe', '#9cb8cc', s * 29, 5);
       this.terrainEdges[`mountain_${d}`] = makeOrganicEdge(d, '#6d5445', '#826654', '#564134', s * 37, 5);
       this.terrainEdges[`cursed_${d}`] = makeOrganicEdge(d, '#322a40', '#483b5c', '#221c2c', s * 43, 5);
@@ -5344,8 +5966,8 @@ export class PixelSpriteBank {
       this.terrainEdges[`grass_${corner}`] = makeSprite(32, 32, (ctx) => {
         const cx = corner.includes('W') ? 0 : 31;
         const cy = corner.includes('N') ? 0 : 31;
-        pxEllipse(ctx, cx, cy, 5, 5, '#4b6c4f');
-        pxEllipse(ctx, cx, cy, 3.5, 3.5, '#587b5b');
+        pxEllipse(ctx, cx, cy, 5, 5, '#629452');
+        pxEllipse(ctx, cx, cy, 3.5, 3.5, '#72a65e');
       });
     }
 
@@ -5366,18 +5988,18 @@ export class PixelSpriteBank {
       });
     }
 
-    // 3) 3D 立体泥沙水岸斜坡 + 鹅卵石 + 湿润水线暗影（草沿同步墨青苔草 #4b6c4f！）
+    // 3) 3D 立体泥沙水岸斜坡 + 鹅卵石 + 湿润水线暗影（草沿同步温暖春日草甸 #629452！）
     this.terrainEdges.shore_N = makeSprite(32, 32, (ctx) => {
       for (let x = 0; x < 32; x++) {
         const jitter = Math.round(Math.sin(x * 0.48) * 1.1);
         const lipH = 2 + (hashPx(x, 1, 701) > 0.65 ? 1 : 0);
         const bankH = 4 + jitter;
-        px(ctx, x, 0, 1, lipH, '#4b6c4f');
-        if (hashPx(x, 2, 709) > 0.6) px(ctx, x, lipH - 1, 1, 1, '#5d815f');
-        px(ctx, x, lipH, 1, 2, '#8d7355');
-        px(ctx, x, lipH + 2, 1, Math.max(1, bankH - 2), '#6a533c');
-        px(ctx, x, lipH + bankH, 1, 1, '#493727');
-        px(ctx, x, lipH + bankH + 1, 1, 3, 'rgba(8, 28, 40, 0.36)');
+        px(ctx, x, 0, 1, lipH, '#629452');
+        if (hashPx(x, 2, 709) > 0.6) px(ctx, x, lipH - 1, 1, 1, '#75ab60');
+        px(ctx, x, lipH, 1, 2, '#a38661');
+        px(ctx, x, lipH + 2, 1, Math.max(1, bankH - 2), '#7d6245');
+        px(ctx, x, lipH + bankH, 1, 1, '#54402d');
+        px(ctx, x, lipH + bankH + 1, 1, 3, 'rgba(8, 28, 40, 0.32)');
       }
       px(ctx, 6, 4, 3, 2, '#8b99a3'); px(ctx, 6, 4, 2, 1, '#b9c6ce');
       px(ctx, 22, 5, 3, 2, '#788790'); px(ctx, 22, 5, 2, 1, '#a6b5be');
@@ -5385,9 +6007,9 @@ export class PixelSpriteBank {
     this.terrainEdges.shore_S = makeSprite(32, 32, (ctx) => {
       for (let x = 0; x < 32; x++) {
         const sandH = 3 + Math.round(Math.sin(x * 0.55 + 1.2) * 0.9);
-        px(ctx, x, 32 - sandH - 2, 1, 2, 'rgba(176, 150, 114, 0.32)');
-        px(ctx, x, 32 - sandH, 1, sandH - 1, '#967c5c');
-        px(ctx, x, 30, 1, 2, '#4b6c4f');
+        px(ctx, x, 32 - sandH - 2, 1, 2, 'rgba(188, 162, 122, 0.34)');
+        px(ctx, x, 32 - sandH, 1, sandH - 1, '#a88c67');
+        px(ctx, x, 30, 1, 2, '#629452');
       }
       px(ctx, 13, 28, 2, 2, '#87969f');
     });
@@ -5397,15 +6019,15 @@ export class PixelSpriteBank {
         for (let y = 0; y < 32; y++) {
           const w = 3 + Math.round(Math.sin(y * 0.5 + (isW ? 0 : 2)) * 1.0);
           if (isW) {
-            px(ctx, 0, y, 2, 1, '#4b6c4f');
-            px(ctx, 2, y, Math.max(1, w - 1), 1, '#886e51');
-            px(ctx, w + 1, y, 1, 1, '#5c4734');
-            px(ctx, w + 2, y, 3, 1, 'rgba(10, 30, 42, 0.26)');
+            px(ctx, 0, y, 2, 1, '#629452');
+            px(ctx, 2, y, Math.max(1, w - 1), 1, '#9e825f');
+            px(ctx, w + 1, y, 1, 1, '#6e563d');
+            px(ctx, w + 2, y, 3, 1, 'rgba(10, 30, 42, 0.24)');
           } else {
-            px(ctx, 30, y, 2, 1, '#4b6c4f');
-            px(ctx, 30 - Math.max(1, w - 1), y, Math.max(1, w - 1), 1, '#82694d');
-            px(ctx, 30 - w, y, 1, 1, '#584431');
-            px(ctx, 27 - w, y, 3, 1, 'rgba(10, 30, 42, 0.22)');
+            px(ctx, 30, y, 2, 1, '#629452');
+            px(ctx, 30 - Math.max(1, w - 1), y, Math.max(1, w - 1), 1, '#987c5a');
+            px(ctx, 30 - w, y, 1, 1, '#685139');
+            px(ctx, 27 - w, y, 3, 1, 'rgba(10, 30, 42, 0.20)');
           }
         }
         px(ctx, isW ? 3 : 27, 15, 2, 2, '#8b99a3');
@@ -5416,8 +6038,8 @@ export class PixelSpriteBank {
         const cx = corner.includes('W') ? 0 : 31;
         const cy = corner.includes('N') ? 0 : 31;
         pxEllipse(ctx, cx, cy, 8, 8, 'rgba(76, 148, 168, 0.24)');
-        pxEllipse(ctx, cx, cy, 6, 6, '#846b4e');
-        pxEllipse(ctx, cx, cy, 4, 4, '#4b6c4f');
+        pxEllipse(ctx, cx, cy, 6, 6, '#9c805d');
+        pxEllipse(ctx, cx, cy, 4, 4, '#629452');
       });
     }
 
@@ -5565,6 +6187,35 @@ export class PixelSpriteBank {
             pxLine(ctx, 19, 22, 22, 26, '#090d14', 1);
           }
         }
+      });
+
+      // 3) 灵木围栏 16-Bitmask 自动咬合温暖蜂蜜原木牧场栅栏 (wood_fence_0..15)
+      this.walls[`wood_fence_${mask}`] = makeOutlinedSprite(32, 32, '#241509', (ctx) => {
+        // 先画向北/南延伸的纵栏横档
+        if (hasN) {
+          px(ctx, 14, 0, 4, 15, '#965d30');
+          px(ctx, 15, 0, 1, 15, '#d69b5e');
+        }
+        if (hasS) {
+          px(ctx, 14, 16, 4, 16, '#965d30');
+          px(ctx, 15, 16, 1, 16, '#d69b5e');
+        }
+        // 向西/东延伸的双层蜂蜜原木横梁
+        if (hasW) {
+          px(ctx, 0, 13, 16, 4, '#a66b38'); px(ctx, 0, 13, 16, 1, '#e0a869');
+          px(ctx, 0, 21, 16, 4, '#8f582b'); px(ctx, 0, 21, 16, 1, '#cc9054');
+        }
+        if (hasE) {
+          px(ctx, 16, 13, 16, 4, '#a66b38'); px(ctx, 16, 13, 16, 1, '#e0a869');
+          px(ctx, 16, 21, 16, 4, '#8f582b'); px(ctx, 16, 21, 16, 1, '#cc9054');
+        }
+        // 中心主立柱（粗壮圆头蜂蜜木桩 + 榫卯木钉）
+        px(ctx, 12, 8, 8, 21, '#8c5529');
+        px(ctx, 13, 8, 3, 21, '#c4864b');
+        px(ctx, 12, 7, 8, 2, '#e3ad6e');
+        px(ctx, 13, 7, 4, 1, '#f4cb91');
+        px(ctx, 15, 14, 2, 1, '#472811');
+        px(ctx, 15, 22, 2, 1, '#472811');
       });
     }
     this.tiles.ruin_wall = this.walls.ruin_wall_10;

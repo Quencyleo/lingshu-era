@@ -401,6 +401,25 @@ def _is_valid_modified_tile_patch(patch) -> bool:
         if "solid" in fp and not isinstance(fp["solid"], bool):
             return False
 
+    # v3.3.1 真多格建筑占位校验（与 #454 js/world.js 100% 同源）
+    for dim_key in ("bWidth", "bHeight"):
+        if dim_key in patch and patch[dim_key] is not None:
+            dv = patch[dim_key]
+            if not _is_json_int(dv) or int(dv) < 1 or int(dv) > 8:
+                return False
+
+    if "buildingPartOf" in patch and patch["buildingPartOf"] is not None:
+        bp = patch["buildingPartOf"]
+        if not isinstance(bp, dict):
+            return False
+        if any(k in _FORBIDDEN_JSON_KEYS for k in bp):
+            return False
+        if not _is_json_int(bp.get("ox")) or not _is_json_int(bp.get("oy")):
+            return False
+        bid = bp.get("id")
+        if not isinstance(bid, str) or len(bid) == 0 or len(bid) > 80:
+            return False
+
     # v3.1.1 补给箱地表挂载校验（与 world.js 100% 同源）
     if "supplyCrate" in patch and patch["supplyCrate"] is not None:
         if not isinstance(patch["supplyCrate"], dict):
@@ -2003,7 +2022,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.3.0",
+                "version": "3.3.1",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "vendorJsCount": len(VENDOR_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,

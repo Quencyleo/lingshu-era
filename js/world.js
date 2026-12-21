@@ -1,5 +1,5 @@
 // 无限 16×16 区块流式世界引擎：表世界无限生态 + 多格可入室旧世建筑 + 山海奇观 + 地下古墓地宫 + 深空/封闭要塞攻城地图
-import { MAP_W, MAP_H, TILE_SIZE, BIOMES, BUILDINGS, resolveMineableVeinOutput } from './config.js';
+import { MAP_W, MAP_H, TILE_SIZE, BIOMES, BUILDINGS, resolveMineableVeinOutput, getBuildingFootprint } from './config.js';
 import * as Landmarks from './landmarks.js';
 
 export const CHUNK_SIZE = 16;
@@ -135,12 +135,61 @@ export function clearMountainRock(tile) {
   return had;
 }
 
-// MT-07 权威单格建筑准入单源判定（供 game.js / blueprints.js / factory.js 统一复用，#17 钻机规则统一委托 Factory.isValidDrillVein(tile, world)）
-export function canPlaceStructure(tile, buildingId, world = null) {
+// v3.3.1 真多格建筑尺寸权威查询（兼容建筑 ID 字符串与配置对象，默认 1×1）
+export function getBuildingSize(bIdOrDef) {
+  if (typeof bIdOrDef === 'string') {
+    if (typeof getBuildingFootprint === 'function') {
+      const fp = getBuildingFootprint(bIdOrDef);
+      if (fp && Number.isInteger(fp.w) && fp.w > 0 && Number.isInteger(fp.h) && fp.h > 0) {
+        return { w: Math.min(8, fp.w), h: Math.min(8, fp.h) };
+      }
+    }
+    const def = Object.hasOwn(BUILDINGS, bIdOrDef) ? BUILDINGS[bIdOrDef] : null;
+    const w = Number.isInteger(def?.sizeW) && def.sizeW > 0 ? Math.min(8, def.sizeW) : 1;
+    const h = Number.isInteger(def?.sizeH) && def.sizeH > 0 ? Math.min(8, def.sizeH) : 1;
+    return { w, h };
+  }
+  if (bIdOrDef && typeof bIdOrDef === 'object') {
+    const rawW = Number(bIdOrDef.bWidth ?? bIdOrDef.sizeW ?? bIdOrDef.width ?? 1);
+    const rawH = Number(bIdOrDef.bHeight ?? bIdOrDef.sizeH ?? bIdOrDef.height ?? 1);
+    const w = Number.isFinite(rawW) && rawW >= 1 ? Math.min(8, Math.floor(rawW)) : 1;
+    const h = Number.isFinite(rawH) && rawH >= 1 ? Math.min(8, Math.floor(rawH)) : 1;
+    return { w, h };
+  }
+  return { w: 1, h: 1 };
+}
+
+// v3.3.1 检查地块是否为多格建筑的副占位格（buildingPartOf: { ox, oy, id }）
+export function hasBuildingPart(tile) {
+  const p = tile?.buildingPartOf;
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
+  return (
+    typeof p.ox === 'number' && Number.isSafeInteger(p.ox) &&
+    typeof p.oy === 'number' && Number.isSafeInteger(p.oy) &&
+    typeof p.id === 'string' && p.id.length > 0 && p.id.length <= 80
+  );
+}
+
+// v3.3.1 由任意建筑格（主锚点或副占位格）反查主锚点地块
+export function getBuildingAnchorTile(world, tileOrTx, maybeTy) {
+  const tile = (typeof tileOrTx === 'number' && typeof maybeTy === 'number')
+    ? getTile(world, tileOrTx, maybeTy, false)
+    : tileOrTx;
+  if (!tile || typeof tile !== 'object') return null;
+  if (tile.building) return tile;
+  if (hasBuildingPart(tile) && world) {
+    const anchor = getTile(world, tile.buildingPartOf.ox, tile.buildingPartOf.oy, false);
+    if (anchor?.building) return anchor;
+  }
+  return null;
+}
+
+// MT-07 & v3.3.1 权威单格/多格建筑准入单源判定（完整校验 BUILDINGS[bId] 的 sizeW × sizeH 占地，#17 钻机规则统一委托 Factory.isValidDrillVein）
+function _canPlaceSingleStructureCell(tile, buildingId, world = null) {
   if (!tile || typeof tile !== 'object') return false;
   if (hasMountainRock(tile)) return false;
   if (hasReservedFootprint(tile)) return false;
-  if (BLOCKED_STRUCTURE_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop) {
+  if (BLOCKED_STRUCTURE_GROUNDS.has(tile.ground) || tile.ruin || tile.building || hasBuildingPart(tile) || tile.crop) {
     return false;
   }
   if (buildingId === 'drill') {
@@ -161,6 +210,840 @@ export function canPlaceStructure(tile, buildingId, world = null) {
   }
   if (tile.resource) return false;
   return true;
+}
+
+export function canPlaceStructure(tile, buildingId, world = null) {
+  if (!tile || typeof tile !== 'object') return false;
+  const { w, h } = getBuildingSize(buildingId);
+  if (w === 1 && h === 1) {
+    return _canPlaceSingleStructureCell(tile, buildingId, world);
+  }
+  if (!_canPlaceSingleStructureCell(tile, buildingId, world)) return false;
+  if (!world || typeof tile.x !== 'number' || !Number.isSafeInteger(tile.x) || typeof tile.y !== 'number' || !Number.isSafeInteger(tile.y)) {
+    return false;
+  }
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = tile.x + dx;
+      const ny = tile.y + dy;
+      if (!world.isInfinite && (nx < 0 || ny < 0 || nx >= world.width || ny >= world.height)) {
+        return false;
+      }
+      const cell = getTile(world, nx, ny, true);
+      if (!_canPlaceSingleStructureCell(cell, buildingId, world)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+const _MULTI_TILE_CTRL_KEYS = new Set(['force', 'skipRecompute', 'extra', 'sizeW', 'sizeH']);
+
+// v3.3.1 真多格建筑落盘：主格存 building (含 bWidth/bHeight) 与 bWidth/bHeight，其余占地格存 buildingPartOf: { ox, oy, id }
+export function placeMultiTileBuilding(world, tx, ty, bId, opts = {}) {
+  if (!world || typeof world !== 'object') return { ok: false, reason: 'no_world', tiles: [] };
+  const ox = Math.floor(Number(tx));
+  const oy = Math.floor(Number(ty));
+  if (!Number.isSafeInteger(ox) || !Number.isSafeInteger(oy)) {
+    return { ok: false, reason: 'invalid_coords', tiles: [] };
+  }
+  if (typeof bId !== 'string' || !bId) {
+    return { ok: false, reason: 'invalid_building_id', tiles: [] };
+  }
+
+  const def = Object.hasOwn(BUILDINGS, bId) ? BUILDINGS[bId] : null;
+  const defaultSize = getBuildingSize(bId);
+  const rawW = Number(opts?.bWidth ?? opts?.sizeW ?? defaultSize.w);
+  const rawH = Number(opts?.bHeight ?? opts?.sizeH ?? defaultSize.h);
+  const w = Number.isInteger(rawW) && rawW >= 1 ? Math.min(8, rawW) : defaultSize.w;
+  const h = Number.isInteger(rawH) && rawH >= 1 ? Math.min(8, rawH) : defaultSize.h;
+
+  if (!world.isInfinite && (ox < 0 || oy < 0 || ox + w > world.width || oy + h > world.height)) {
+    return { ok: false, reason: 'out_of_bounds', tiles: [] };
+  }
+
+  const anchor = getTile(world, ox, oy, true);
+  if (!anchor) return { ok: false, reason: 'tile_unavailable', tiles: [] };
+
+  const force = opts?.force === true;
+  if (!force) {
+    if (w === defaultSize.w && h === defaultSize.h) {
+      if (!canPlaceStructure(anchor, bId, world)) {
+        return { ok: false, reason: 'cannot_place', tiles: [] };
+      }
+    } else {
+      for (let dy = 0; dy < h; dy++) {
+        for (let dx = 0; dx < w; dx++) {
+          const cell = getTile(world, ox + dx, oy + dy, true);
+          if (!_canPlaceSingleStructureCell(cell, bId, world)) {
+            return { ok: false, reason: 'cannot_place', tiles: [] };
+          }
+        }
+      }
+    }
+  } else {
+    // 强制落盘（如世界生成预设）：先干净清除占地内既有旧建筑与障碍
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const cell = getTile(world, ox + dx, oy + dy, true);
+        if (!cell) continue;
+        if (cell.building || hasBuildingPart(cell)) {
+          removeMultiTileBuilding(world, ox + dx, oy + dy, { skipRecompute: true });
+        }
+        clearMountainRock(cell);
+        cell.resource = null;
+        cell.ruin = null;
+        cell.crop = null;
+      }
+    }
+  }
+
+  const rawDir = Number(opts?.dir ?? 1);
+  const dir = Number.isFinite(rawDir) ? (((Math.trunc(rawDir) % 4) + 4) % 4) : 1;
+  const maxHp = Number.isFinite(Number(opts?.maxHp ?? opts?.hp))
+    ? Math.max(1, Math.round(Number(opts?.maxHp ?? opts?.hp)))
+    : Math.max(1, Math.round(Number(def?.hp) || 200));
+  const hp = Number.isFinite(Number(opts?.hp)) ? Math.max(1, Math.round(Number(opts.hp))) : maxHp;
+
+  const buildingObj = {};
+  if (opts?.extra && typeof opts.extra === 'object') {
+    for (const [k, v] of Object.entries(opts.extra)) {
+      if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') buildingObj[k] = v;
+    }
+  }
+  if (opts && typeof opts === 'object') {
+    for (const [k, v] of Object.entries(opts)) {
+      if (_MULTI_TILE_CTRL_KEYS.has(k) || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (v !== undefined) buildingObj[k] = v;
+    }
+  }
+  buildingObj.id = bId;
+  buildingObj.dir = dir;
+  buildingObj.hp = hp;
+  buildingObj.maxHp = maxHp;
+  buildingObj.bWidth = w;
+  buildingObj.bHeight = h;
+
+  const occupiedTiles = [];
+  world._suppressMultiBlockAutoRecompute = (world._suppressMultiBlockAutoRecompute || 0) + 1;
+  try {
+    anchor.building = buildingObj;
+    anchor.bWidth = w;
+    anchor.bHeight = h;
+    anchor.buildingPartOf = null;
+    markTileDirty(world, anchor);
+    syncBuildingIndexForTile(world, anchor);
+    occupiedTiles.push(anchor);
+
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const cell = getTile(world, ox + dx, oy + dy, true);
+        if (!cell) continue;
+        cell.building = null;
+        delete cell.bWidth;
+        delete cell.bHeight;
+        cell.buildingPartOf = { ox, oy, id: bId };
+        markTileDirty(world, cell);
+        syncBuildingIndexForTile(world, cell);
+        occupiedTiles.push(cell);
+      }
+    }
+  } finally {
+    world._suppressMultiBlockAutoRecompute = Math.max(0, (world._suppressMultiBlockAutoRecompute || 1) - 1);
+  }
+
+  let multiBlockUpdate = null;
+  if (!opts?.skipRecompute && (world._multiBlockDirty || isMultiBlockRelevantBuildingId(bId))) {
+    multiBlockUpdate = recomputeMultiBlockStructures(world);
+  }
+
+  return {
+    ok: true,
+    id: bId,
+    ox,
+    oy,
+    bWidth: w,
+    bHeight: h,
+    anchor,
+    building: buildingObj,
+    tiles: occupiedTiles,
+    multiBlockUpdate,
+  };
+}
+
+// v3.3.1 真多格建筑拆除：点击主锚点或任意副占位格，均完整清理全部 sizeW × sizeH 占地并更新房间/大阵！
+export function removeMultiTileBuilding(world, tx, ty, opts = {}) {
+  if (!world || typeof world !== 'object') return { ok: false, id: null, building: null, tiles: [] };
+  const ix = Math.floor(Number(tx));
+  const iy = Math.floor(Number(ty));
+  if (!Number.isSafeInteger(ix) || !Number.isSafeInteger(iy)) {
+    return { ok: false, id: null, building: null, tiles: [] };
+  }
+  const tile = getTile(world, ix, iy, false);
+  if (!tile) return { ok: false, id: null, building: null, tiles: [] };
+
+  let ox = ix;
+  let oy = iy;
+  let anchor = null;
+  if (tile.building) {
+    anchor = tile;
+  } else if (hasBuildingPart(tile)) {
+    ox = tile.buildingPartOf.ox;
+    oy = tile.buildingPartOf.oy;
+    anchor = getTile(world, ox, oy, false);
+  } else {
+    return { ok: false, id: null, building: null, tiles: [] };
+  }
+
+  const removedBuilding = anchor?.building ? { ...anchor.building } : null;
+  const removedId = removedBuilding?.id || tile.buildingPartOf?.id || null;
+  const defSize = removedId ? getBuildingSize(removedId) : { w: 1, h: 1 };
+  const rawW = Number(anchor?.building?.bWidth ?? anchor?.bWidth ?? defSize.w);
+  const rawH = Number(anchor?.building?.bHeight ?? anchor?.bHeight ?? defSize.h);
+  const w = Number.isInteger(rawW) && rawW >= 1 ? Math.min(8, rawW) : defSize.w;
+  const h = Number.isInteger(rawH) && rawH >= 1 ? Math.min(8, rawH) : defSize.h;
+
+  const clearedTiles = [];
+  const clearedKeys = new Set();
+
+  const clearCell = (cell) => {
+    if (!cell) return;
+    const key = `${cell.x},${cell.y}`;
+    if (clearedKeys.has(key)) return;
+    clearedKeys.add(key);
+    cell.building = null;
+    cell.beltItem = null;
+    cell.buildingPartOf = null;
+    delete cell.bWidth;
+    delete cell.bHeight;
+    markTileDirty(world, cell);
+    syncBuildingIndexForTile(world, cell);
+    clearedTiles.push(cell);
+  };
+
+  world._suppressMultiBlockAutoRecompute = (world._suppressMultiBlockAutoRecompute || 0) + 1;
+  try {
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const cell = getTile(world, ox + dx, oy + dy, false);
+        if (!cell) continue;
+        if (dx === 0 && dy === 0) {
+          clearCell(cell);
+        } else if (
+          hasBuildingPart(cell) &&
+          cell.buildingPartOf.ox === ox &&
+          cell.buildingPartOf.oy === oy
+        ) {
+          clearCell(cell);
+        } else if (!cell.building && !hasBuildingPart(cell)) {
+          // 已空白的格不误伤其他建筑
+        }
+      }
+    }
+    // 兜底：若目标格为孤立副格，确保其被彻底清零
+    if (!clearedKeys.has(`${tile.x},${tile.y}`) && hasBuildingPart(tile) && tile.buildingPartOf.ox === ox && tile.buildingPartOf.oy === oy) {
+      clearCell(tile);
+    }
+  } finally {
+    world._suppressMultiBlockAutoRecompute = Math.max(0, (world._suppressMultiBlockAutoRecompute || 1) - 1);
+  }
+
+  let multiBlockUpdate = null;
+  if (!opts?.skipRecompute && (world._multiBlockDirty || isMultiBlockRelevantBuildingId(removedId) || world.multiBlockRooms?.length || world.spiritArrays?.length)) {
+    multiBlockUpdate = recomputeMultiBlockStructures(world);
+  }
+
+  return {
+    ok: clearedTiles.length > 0,
+    id: removedId,
+    ox,
+    oy,
+    bWidth: w,
+    bHeight: h,
+    building: removedBuilding,
+    tiles: clearedTiles,
+    multiBlockUpdate,
+  };
+}
+
+// =============================================================================
+// v3.3.1 手动围墙自由成房 & 封闭灵兽牧场 & 四柱聚灵大阵自动检测引擎
+// 仅在建造/拆除墙门/围栏/阵柱/家具与读档时触发，单次洪泛严格上限 160 格，每帧 0 开销！
+// =============================================================================
+export const MAX_ROOM_FLOOD_TILES = 160;
+const MIN_ROOM_INTERIOR_AREA = 4;
+const MIN_ROOM_SPAN = 2;
+const MAX_ROOM_SPAN = 12;
+
+const EXTRA_WALL_IDS = new Set([
+  'brick_wall', 'wood_wall', 'stone_wall', 'jade_wall', 'iron_wall', 'spirit_wall',
+]);
+const EXTRA_DOOR_IDS = new Set([
+  'auto_door', 'wood_gate', 'iron_gate', 'jade_gate', 'spirit_gate', 'wood_door', 'iron_door',
+]);
+const EXTRA_FENCE_IDS = new Set([
+  'wood_fence', 'stone_fence', 'iron_fence', 'jade_fence',
+]);
+const EXTRA_BED_IDS = new Set([
+  'bed_house', 'med_bed', 'spirit_bed', 'bed',
+]);
+const EXTRA_BEDROOM_LIGHT_IDS = new Set([
+  'spirit_lamp', 'campfire', 'lantern',
+]);
+const EXTRA_WORKSHOP_IDS = new Set([
+  'alchemy_stove', 'alchemy_hall', 'furnace', 'resonance_furnace', 'assembler',
+  'workbench', 'forge', 'smith_forge',
+]);
+const EXTRA_STORAGE_IDS = new Set([
+  'grand_warehouse', 'collector', 'warehouse', 'storage_chest', 'shelf', 'drone_hub',
+]);
+const EXTRA_PASTURE_IDS = new Set([
+  'feeding_trough', 'beast_pen',
+]);
+
+function _isWallBuildingId(id) {
+  if (typeof id !== 'string' || !id || id === 'ruin_wall') return false;
+  const def = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
+  if (def?.hostileOnly) return false;
+  if (def?.isWall === true) return true;
+  if (EXTRA_WALL_IDS.has(id)) return true;
+  return id.endsWith('_wall');
+}
+
+function _isDoorBuildingId(id) {
+  if (typeof id !== 'string' || !id || id === 'fortress_gate') return false;
+  const def = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
+  if (def?.hostileOnly) return false;
+  if (def?.isDoor === true || def?.blocksHostileOnly === true) return true;
+  if (EXTRA_DOOR_IDS.has(id)) return true;
+  return id.endsWith('_gate') || id.endsWith('_door');
+}
+
+function _isFenceBuildingId(id) {
+  if (typeof id !== 'string' || !id) return false;
+  const def = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
+  if (def?.hostileOnly) return false;
+  if (def?.isFence === true) return true;
+  if (EXTRA_FENCE_IDS.has(id)) return true;
+  return id.endsWith('_fence');
+}
+
+function _isArrayPillarId(id) {
+  if (typeof id !== 'string' || !id) return false;
+  if (id === 'array_pillar') return true;
+  const def = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
+  return def?.isArrayPillar === true;
+}
+
+function _isWorkshopFurnitureId(id) {
+  if (typeof id !== 'string' || !id) return false;
+  const def = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
+  if (def?.isWorkshopStation === true) return true;
+  return EXTRA_WORKSHOP_IDS.has(id);
+}
+
+function _isRealBedFurnitureId(id) {
+  if (typeof id !== 'string' || !id) return false;
+  return EXTRA_BED_IDS.has(id);
+}
+
+function _isBedroomLightFurnitureId(id) {
+  if (typeof id !== 'string' || !id) return false;
+  const def = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
+  if (def?.isBedroomFurn === true) return true;
+  return EXTRA_BEDROOM_LIGHT_IDS.has(id);
+}
+
+function _isStorageFurnitureId(id) {
+  if (typeof id !== 'string' || !id) return false;
+  const def = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
+  if (def?.isStorageHall === true) return true;
+  return EXTRA_STORAGE_IDS.has(id);
+}
+
+function _isPastureFurnitureId(id) {
+  if (typeof id !== 'string' || !id) return false;
+  const def = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
+  if (def?.isTrough === true || def?.isPastureStation === true) return true;
+  return EXTRA_PASTURE_IDS.has(id);
+}
+
+export function isMultiBlockRelevantBuildingId(id) {
+  if (typeof id !== 'string' || !id) return false;
+  return (
+    _isWallBuildingId(id) ||
+    _isDoorBuildingId(id) ||
+    _isFenceBuildingId(id) ||
+    _isArrayPillarId(id) ||
+    _isWorkshopFurnitureId(id) ||
+    _isRealBedFurnitureId(id) ||
+    _isStorageFurnitureId(id) ||
+    _isPastureFurnitureId(id)
+  );
+}
+
+function _isCompletedFriendlyTileBuilding(tile) {
+  const b = tile?.building;
+  return Boolean(b && typeof b.id === 'string' && !b.blueprint && !b.hostile);
+}
+
+function _resolveTileFurnitureId(world, tile) {
+  if (!tile) return null;
+  if (_isCompletedFriendlyTileBuilding(tile)) return tile.building.id;
+  if (hasBuildingPart(tile)) {
+    const anchor = getTile(world, tile.buildingPartOf.ox, tile.buildingPartOf.oy, false);
+    if (_isCompletedFriendlyTileBuilding(anchor)) return anchor.building.id;
+  }
+  return null;
+}
+
+const _CARDINAL_DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+export function recomputeMultiBlockStructures(world) {
+  if (!world || typeof world !== 'object') {
+    return { rooms: [], spiritArrays: [], newlyFormedRooms: [], newlyFormedArrays: [] };
+  }
+
+  const prevRoomIds = new Set(Array.isArray(world.multiBlockRooms) ? world.multiBlockRooms.map((r) => r.id) : []);
+  const prevArrayIds = new Set(Array.isArray(world.spiritArrays) ? world.spiritArrays.map((a) => a.id) : []);
+
+  const wallDoorSet = new Set();
+  const fenceSet = new Set();
+  const wallDoorTiles = [];
+  const fenceTiles = [];
+  const pastureStationTiles = [];
+  const pillarCoords = new Set();
+  const pillarList = [];
+
+  world._suppressMultiBlockAutoRecompute = (world._suppressMultiBlockAutoRecompute || 0) + 1;
+  try {
+    forEachLoadedTile(world, (t) => {
+      if (!_isCompletedFriendlyTileBuilding(t)) return;
+      const id = t.building.id;
+      const k = `${t.x},${t.y}`;
+      // 顺带兜底同步未走 syncBuildingIndexForTile 的建筑坐标索引
+      if (world._buildingCoords instanceof Set && !world._buildingCoords.has(k)) {
+        syncBuildingIndexForTile(world, t);
+      }
+      if (_isWallBuildingId(id) || _isDoorBuildingId(id)) {
+        wallDoorSet.add(k);
+        wallDoorTiles.push(t);
+      } else if (_isFenceBuildingId(id)) {
+        fenceSet.add(k);
+        fenceTiles.push(t);
+      }
+      if (_isPastureFurnitureId(id)) {
+        pastureStationTiles.push(t);
+      }
+      if (_isArrayPillarId(id)) {
+        pillarCoords.add(k);
+        pillarList.push({ x: t.x, y: t.y });
+      }
+    });
+  } finally {
+    world._suppressMultiBlockAutoRecompute = Math.max(0, (world._suppressMultiBlockAutoRecompute || 1) - 1);
+  }
+
+  // 1. 四角聚灵大阵检测（3×3 / 4×4 / 5×5 正方形四顶点均立有 array_pillar）
+  const spiritArrays = [];
+  const arrayByTile = new Map();
+  if (pillarList.length >= 4) {
+    pillarList.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    for (let i = 0; i < pillarList.length; i++) {
+      const { x, y } = pillarList[i];
+      for (const step of [2, 3, 4]) {
+        if (
+          pillarCoords.has(`${x + step},${y}`) &&
+          pillarCoords.has(`${x},${y + step}`) &&
+          pillarCoords.has(`${x + step},${y + step}`)
+        ) {
+          const size = step + 1;
+          const tiles = [];
+          const interiorTiles = [];
+          for (let ty = y; ty <= y + step; ty++) {
+            for (let tx = x; tx <= x + step; tx++) {
+              tiles.push({ x: tx, y: ty });
+              if (tx > x && tx < x + step && ty > y && ty < y + step) {
+                interiorTiles.push({ x: tx, y: ty });
+              }
+            }
+          }
+          const arrObj = {
+            id: `spirit_array_${x}_${y}_${size}`,
+            type: 'spirit_array',
+            name: '四角聚灵大阵',
+            bonusLabel: '阵内打坐修炼速度 2×',
+            x,
+            y,
+            minX: x,
+            minY: y,
+            maxX: x + step,
+            maxY: y + step,
+            width: size,
+            height: size,
+            cx: x + step / 2,
+            cy: y + step / 2,
+            cultMult: 2.0,
+            pillars: [
+              { x, y },
+              { x: x + step, y },
+              { x: x + step, y: y + step },
+              { x, y: y + step },
+            ],
+            tiles,
+            interiorTiles,
+          };
+          spiritArrays.push(arrObj);
+          for (let j = 0; j < tiles.length; j++) {
+            const tk = `${tiles[j].x},${tiles[j].y}`;
+            if (!arrayByTile.has(tk)) arrayByTile.set(tk, arrObj);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. 封闭房间 & 封闭灵兽牧场有界洪泛检测（单次上限 MAX_ROOM_FLOOD_TILES = 160）
+  // 双集合严格分离 closedRegionSet（已封闭区域）与 openExteriorSet（连通开放外界），彻底杜绝外溢截断形成「假墙」误判！
+  const rooms = [];
+  const roomByTile = new Map();
+  const claimedIndoorTiles = new Set();
+
+  const runBoundedFlood = (startX, startY, allowFences, closedRegionSet, openExteriorSet) => {
+    const startKey = `${startX},${startY}`;
+    if (closedRegionSet.has(startKey) || openExteriorSet.has(startKey)) return null;
+    if (wallDoorSet.has(startKey) || (allowFences && fenceSet.has(startKey))) return null;
+    if (allowFences && claimedIndoorTiles.has(startKey)) return null;
+
+    const queue = [[startX, startY]];
+    let head = 0;
+    const localVisited = new Set([startKey]);
+
+    const region = [];
+    const doorContacts = [];
+    let minX = startX, maxX = startX, minY = startY, maxY = startY;
+    let enclosed = true;
+    let doorCount = 0;
+    let fenceBoundaryCount = 0;
+    let wallBoundaryCount = 0;
+
+    while (head < queue.length) {
+      const [cx, cy] = queue[head++];
+      const tile = getTile(world, cx, cy, false);
+      if (!tile) {
+        enclosed = false;
+        break;
+      }
+      region.push(tile);
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+
+      if (region.length > MAX_ROOM_FLOOD_TILES) {
+        enclosed = false;
+        break;
+      }
+
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + _CARDINAL_DIRS[d][0];
+        const ny = cy + _CARDINAL_DIRS[d][1];
+        const nk = `${nx},${ny}`;
+
+        if (wallDoorSet.has(nk)) {
+          const bt = getTile(world, nx, ny, false);
+          if (bt?.building && _isDoorBuildingId(bt.building.id)) {
+            doorCount += 1;
+            doorContacts.push({ x: nx, y: ny, insideX: cx, insideY: cy });
+          } else {
+            wallBoundaryCount += 1;
+          }
+          continue;
+        }
+        if (allowFences && fenceSet.has(nk)) {
+          fenceBoundaryCount += 1;
+          continue;
+        }
+        if (allowFences && claimedIndoorTiles.has(nk)) {
+          continue;
+        }
+        if (openExteriorSet.has(nk)) {
+          enclosed = false;
+          break;
+        }
+        if (closedRegionSet.has(nk) || localVisited.has(nk)) continue;
+        localVisited.add(nk);
+        queue.push([nx, ny]);
+      }
+      if (!enclosed) break;
+    }
+
+    if (!enclosed) {
+      for (const k of localVisited) openExteriorSet.add(k);
+      return null;
+    }
+    for (const k of localVisited) closedRegionSet.add(k);
+
+    const innerW = maxX - minX + 1;
+    const innerH = maxY - minY + 1;
+    if (
+      region.length < MIN_ROOM_INTERIOR_AREA ||
+      region.length > MAX_ROOM_FLOOD_TILES ||
+      innerW < MIN_ROOM_SPAN ||
+      innerH < MIN_ROOM_SPAN ||
+      innerW > MAX_ROOM_SPAN ||
+      innerH > MAX_ROOM_SPAN
+    ) {
+      return null;
+    }
+
+    // §2.3 校验可达门洞：门本身、门内紧邻格及门外至少 1 个非本室邻格均需对友方单位可通行
+    let reachableDoorCount = 0;
+    const seenReachableDoors = new Set();
+    for (let i = 0; i < doorContacts.length; i++) {
+      const dc = doorContacts[i];
+      const dk = `${dc.x},${dc.y}`;
+      if (seenReachableDoors.has(dk)) continue;
+      if (isTileSolid(world, dc.x, dc.y, false)) continue;
+      if (isTileSolid(world, dc.insideX, dc.insideY, false)) continue;
+      let hasOutsideExit = false;
+      for (let d = 0; d < 4; d++) {
+        const ox = dc.x + _CARDINAL_DIRS[d][0];
+        const oy = dc.y + _CARDINAL_DIRS[d][1];
+        if (localVisited.has(`${ox},${oy}`)) continue;
+        const ot = getTile(world, ox, oy, false);
+        if (ot && !isTileSolid(world, ox, oy, false)) {
+          hasOutsideExit = true;
+          break;
+        }
+      }
+      if (hasOutsideExit) {
+        seenReachableDoors.add(dk);
+        reachableDoorCount += 1;
+      }
+    }
+
+    return {
+      region,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      innerW,
+      innerH,
+      doorCount,
+      reachableDoorCount,
+      wallBoundaryCount,
+      fenceBoundaryCount,
+    };
+  };
+
+  // Pass A：砖/木/石/玉/铁墙 + 可达门洞围合的可用封闭室内空间（挡雨保暖；严格要求可达门洞，厢房严格要求真实床铺！）
+  if (wallDoorTiles.length >= 4) {
+    const closedIndoor = new Set();
+    const openIndoor = new Set();
+    for (let i = 0; i < wallDoorTiles.length; i++) {
+      const wt = wallDoorTiles[i];
+      for (let d = 0; d < 4; d++) {
+        const sx = wt.x + _CARDINAL_DIRS[d][0];
+        const sy = wt.y + _CARDINAL_DIRS[d][1];
+        const flood = runBoundedFlood(sx, sy, false, closedIndoor, openIndoor);
+        if (!flood) continue;
+        // §2.3 可用封闭室内房间必须具备至少 1 处可达门洞（严禁全封闭无门石箱误判为可用房间）
+        if (flood.reachableDoorCount <= 0) continue;
+
+        let hasWorkshop = false;
+        let hasRealBed = false;
+        let hasStorage = false;
+        const furnitureSet = new Set();
+
+        for (let j = 0; j < flood.region.length; j++) {
+          const fId = _resolveTileFurnitureId(world, flood.region[j]);
+          if (!fId) continue;
+          furnitureSet.add(fId);
+          if (_isWorkshopFurnitureId(fId)) hasWorkshop = true;
+          if (_isRealBedFurnitureId(fId)) hasRealBed = true;
+          if (_isStorageFurnitureId(fId)) hasStorage = true;
+        }
+
+        let roomType = null;
+        let name = '';
+        let bonusLabel = '';
+        if (hasWorkshop) {
+          roomType = 'workshop';
+          name = '天工工坊';
+          bonusLabel = '生产冶炼加速 +30%';
+        } else if (hasRealBed) {
+          roomType = 'bedroom';
+          name = '弟子厢房';
+          bonusLabel = '挡雨保暖 · 休息回复 +45%';
+        } else if (hasStorage) {
+          roomType = 'storage_hall';
+          name = '宗门大库';
+          bonusLabel = '宗门仓储重地';
+        }
+
+        if (!roomType) continue;
+
+        const tilesCoords = flood.region.map((rt) => ({ x: rt.x, y: rt.y }));
+        const roomObj = {
+          id: `${roomType}_${flood.minX}_${flood.minY}_${flood.region.length}`,
+          type: roomType,
+          name,
+          bonusLabel,
+          minX: flood.minX,
+          minY: flood.minY,
+          maxX: flood.maxX,
+          maxY: flood.maxY,
+          width: flood.innerW,
+          height: flood.innerH,
+          cx: (flood.minX + flood.maxX) / 2,
+          cy: (flood.minY + flood.maxY) / 2,
+          area: flood.region.length,
+          sheltered: true,
+          restBonus: roomType === 'bedroom' ? 0.45 : 0,
+          prodBonus: roomType === 'workshop' ? 0.30 : 0,
+          tameBonus: 0,
+          hasDoor: flood.reachableDoorCount > 0,
+          reachableDoorCount: flood.reachableDoorCount,
+          tiles: tilesCoords,
+          furniture: Array.from(furnitureSet),
+        };
+        rooms.push(roomObj);
+        for (let j = 0; j < tilesCoords.length; j++) {
+          const tk = `${tilesCoords[j].x},${tilesCoords[j].y}`;
+          roomByTile.set(tk, roomObj);
+          claimedIndoorTiles.add(tk);
+        }
+      }
+    }
+  }
+
+  // Pass B：独立围栏/围墙封闭【灵兽牧场】检测（由食槽/牧棚直接起种，独立于室内房门禁，零浪费洪泛！）
+  if (pastureStationTiles.length > 0 && (fenceTiles.length + wallDoorTiles.length) >= 4) {
+    const closedPasture = new Set();
+    const openPasture = new Set();
+    for (let i = 0; i < pastureStationTiles.length; i++) {
+      const pt = pastureStationTiles[i];
+      const flood = runBoundedFlood(pt.x, pt.y, true, closedPasture, openPasture);
+      if (!flood) continue;
+
+      let hasPasture = false;
+      const furnitureSet = new Set();
+      for (let j = 0; j < flood.region.length; j++) {
+        const fId = _resolveTileFurnitureId(world, flood.region[j]);
+        if (!fId) continue;
+        furnitureSet.add(fId);
+        if (_isPastureFurnitureId(fId)) hasPasture = true;
+      }
+      if (!hasPasture) continue;
+
+      const tilesCoords = flood.region.map((rt) => ({ x: rt.x, y: rt.y }));
+      const roomObj = {
+        id: `pasture_${flood.minX}_${flood.minY}_${flood.region.length}`,
+        type: 'pasture',
+        name: '灵兽牧场',
+        bonusLabel: '驯兽效率 +50% · 灵兽安心栖息',
+        minX: flood.minX,
+        minY: flood.minY,
+        maxX: flood.maxX,
+        maxY: flood.maxY,
+        width: flood.innerW,
+        height: flood.innerH,
+        cx: (flood.minX + flood.maxX) / 2,
+        cy: (flood.minY + flood.maxY) / 2,
+        area: flood.region.length,
+        sheltered: false,
+        restBonus: 0,
+        prodBonus: 0,
+        tameBonus: 0.50,
+        hasDoor: flood.doorCount > 0,
+        reachableDoorCount: flood.reachableDoorCount,
+        tiles: tilesCoords,
+        furniture: Array.from(furnitureSet),
+      };
+      rooms.push(roomObj);
+      for (let j = 0; j < tilesCoords.length; j++) {
+        const tk = `${tilesCoords[j].x},${tilesCoords[j].y}`;
+        if (!roomByTile.has(tk)) roomByTile.set(tk, roomObj);
+      }
+    }
+  }
+
+  world.multiBlockRooms = rooms;
+  world.spiritArrays = spiritArrays;
+  world._roomByTile = roomByTile;
+  world._arrayByTile = arrayByTile;
+  world._multiBlockDirty = false;
+
+  const newlyFormedRooms = rooms.filter((r) => !prevRoomIds.has(r.id));
+  const newlyFormedArrays = spiritArrays.filter((a) => !prevArrayIds.has(a.id));
+  return { rooms, spiritArrays, newlyFormedRooms, newlyFormedArrays };
+}
+
+// O(1) 查询指定地块所属房间（含脏标记按需自愈，平常每帧零开销供 entities/factory/renderer/game 直查）
+export function getRoomAtTile(world, tx, ty) {
+  if (!world) return null;
+  if (world._multiBlockDirty && !(world._suppressMultiBlockAutoRecompute > 0)) {
+    recomputeMultiBlockStructures(world);
+  }
+  if (!(world._roomByTile instanceof Map)) return null;
+  return world._roomByTile.get(`${Math.floor(tx)},${Math.floor(ty)}`) || null;
+}
+
+// O(1) 查询指定地块所属四角聚灵大阵（含脏标记按需自愈，平常每帧零开销）
+export function getSpiritArrayAtTile(world, tx, ty) {
+  if (!world) return null;
+  if (world._multiBlockDirty && !(world._suppressMultiBlockAutoRecompute > 0)) {
+    recomputeMultiBlockStructures(world);
+  }
+  if (!(world._arrayByTile instanceof Map)) return null;
+  return world._arrayByTile.get(`${Math.floor(tx)},${Math.floor(ty)}`) || null;
+}
+
+// 读档多格建筑一致性校验：清孤立副格、补全显式多格主锚点副格，并 100% 兼容旧 1×1 存档！
+function reconcileMultiTileBuildings(world) {
+  if (!world) return;
+  const multiAnchors = [];
+  forEachLoadedTile(world, (t) => {
+    if (!t) return;
+    if (hasBuildingPart(t)) {
+      const anchor = getTile(world, t.buildingPartOf.ox, t.buildingPartOf.oy, false);
+      if (!anchor?.building || anchor.building.id !== t.buildingPartOf.id) {
+        t.buildingPartOf = null;
+      }
+    }
+    if (t.building) {
+      const bw = Number(t.building.bWidth ?? t.bWidth ?? 1);
+      const bh = Number(t.building.bHeight ?? t.bHeight ?? 1);
+      if (Number.isInteger(bw) && Number.isInteger(bh) && (bw > 1 || bh > 1)) {
+        const w = Math.min(8, bw);
+        const h = Math.min(8, bh);
+        t.building.bWidth = w;
+        t.building.bHeight = h;
+        t.bWidth = w;
+        t.bHeight = h;
+        multiAnchors.push({ tile: t, w, h });
+      }
+    }
+  });
+  for (const { tile, w, h } of multiAnchors) {
+    const ox = tile.x;
+    const oy = tile.y;
+    const bId = tile.building.id;
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const cell = getTile(world, ox + dx, oy + dy, true);
+        if (!cell || cell.building) continue;
+        cell.buildingPartOf = { ox, oy, id: bId };
+        clearMountainRock(cell);
+      }
+    }
+  }
 }
 
 // MT-07 统一地形格规范化（覆盖 88×88 旧有限网格、增量元组、字典三套读档迁移路径，并完整支持 v3.0 永久改造地形与多格占位！）
@@ -186,12 +1069,34 @@ export function normalizeTerrainTile(tile) {
       solid: fp.solid !== false,
     };
   }
+  if (!hasBuildingPart(tile)) {
+    tile.buildingPartOf = null;
+  } else {
+    tile.buildingPartOf = {
+      ox: tile.buildingPartOf.ox,
+      oy: tile.buildingPartOf.oy,
+      id: tile.buildingPartOf.id,
+    };
+  }
+  if (tile.building && typeof tile.building === 'object') {
+    const bw = Number(tile.building.bWidth ?? tile.bWidth);
+    const bh = Number(tile.building.bHeight ?? tile.bHeight);
+    if (Number.isInteger(bw) && bw >= 1 && bw <= 8 && Number.isInteger(bh) && bh >= 1 && bh <= 8) {
+      tile.building.bWidth = bw;
+      tile.building.bHeight = bh;
+      tile.bWidth = bw;
+      tile.bHeight = bh;
+    }
+  } else {
+    delete tile.bWidth;
+    delete tile.bHeight;
+  }
   const rockValid = hasMountainRock(tile);
   if (!rockValid) {
     clearMountainRock(tile);
   } else {
     const conflictsWithRock = Boolean(
-      tile.building || tile.tilled || tile.crop || tile.ruin ||
+      tile.building || hasBuildingPart(tile) || tile.tilled || tile.crop || tile.ruin ||
       tile.isCourtyard || tile.isBridge || tile.overheadMountain ||
       tile.megaFootprint ||
       ROCK_CONFLICT_GROUNDS.has(tile.ground)
@@ -997,6 +1902,18 @@ export function syncBuildingIndexForTile(world, tile) {
     if (isFormationBuildingId(prevSig) || isFormationBuildingId(nextSig)) {
       world._formationDirty = true;
     }
+    const prevId = stripBlueprintSuffix(prevSig);
+    const nextId = stripBlueprintSuffix(nextSig);
+    const affectsTopology =
+      isMultiBlockRelevantBuildingId(prevId) ||
+      isMultiBlockRelevantBuildingId(nextId) ||
+      (Array.isArray(world.multiBlockRooms) && world.multiBlockRooms.length > 0 && (_isSolidBuildingId(prevId) || _isSolidBuildingId(nextId)));
+    if (affectsTopology) {
+      world._multiBlockDirty = true;
+      if (!(world._suppressMultiBlockAutoRecompute > 0)) {
+        recomputeMultiBlockStructures(world);
+      }
+    }
   }
 }
 
@@ -1033,6 +1950,7 @@ export function forEachBuildingTile(world, fn) {
       world._buildingIdByCoord?.delete(key);
       if (isPowerOrFormationBuildingId(prevSig)) world._powerGridDirty = true;
       if (isFormationBuildingId(prevSig)) world._formationDirty = true;
+      if (isMultiBlockRelevantBuildingId(stripBlueprintSuffix(prevSig))) world._multiBlockDirty = true;
       continue;
     }
     fn(tile);
@@ -1132,6 +2050,7 @@ export function markTileDirty(world, tileOrTx, maybeTy) {
     const prevSig = world._buildingIdByCoord?.get(`${tx},${ty}`) || null;
     if (isPowerOrFormationBuildingId(prevSig)) world._powerGridDirty = true;
     if (isFormationBuildingId(prevSig)) world._formationDirty = true;
+    if (isMultiBlockRelevantBuildingId(stripBlueprintSuffix(prevSig))) world._multiBlockDirty = true;
   }
   if (!world.isInfinite) return;
   world.modifiedKeys.add(`${tx},${ty}`);
@@ -1257,6 +2176,11 @@ export function serializeWorld(world) {
       isCourtyard: !!t.isCourtyard,
       isBridge: !!t.isBridge,
     };
+    if (Number.isInteger(t.bWidth) && t.bWidth > 1) patch.bWidth = t.bWidth;
+    if (Number.isInteger(t.bHeight) && t.bHeight > 1) patch.bHeight = t.bHeight;
+    if (hasBuildingPart(t)) {
+      patch.buildingPartOf = { ox: t.buildingPartOf.ox, oy: t.buildingPartOf.oy, id: t.buildingPartOf.id };
+    }
     if (t.overheadMountain) patch.overheadMountain = true;
     if (t.isMountainPass) patch.isMountainPass = true;
     if (t.subterraneanSpring) patch.subterraneanSpring = true;
@@ -1284,7 +2208,7 @@ export function serializeWorld(world) {
   // 2. 兜底扫描所有已加载区块中带建筑、作物、耕地、传送带物品、已搜刮废墟、掏山洞厅、受损山岩、已采矿脉溯源、永久改造地形或巨构占位的格子
   forEachLoadedTile(world, (t) => {
     if (
-      t.building || t.crop || t.tilled || t.beltItem || t.ruin?.looted ||
+      t.building || hasBuildingPart(t) || t.crop || t.tilled || t.beltItem || t.ruin?.looted ||
       t.overheadMountain || t.terraformed || t.artificialRock || t.minedRockType || hasReservedFootprint(t) ||
       t.ground === 'glassed_crater' || t.ground === 'reclaimed_land' || t.ground === 'spirit_rift' ||
       (t.rock && (t.rock.hp < t.rock.maxHp || t.rock.drillReserves !== undefined))
@@ -1331,17 +2255,32 @@ export function isValidModifiedTileCoordKey(key) {
   return Number.isSafeInteger(x) && Number.isSafeInteger(y);
 }
 
+const _FORBIDDEN_PATCH_KEYS = new Set([
+  '__proto__', 'prototype', 'constructor', 'toString', 'valueOf', 'toJSON',
+]);
+
+function _hasForbiddenOwnKey(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  const names = Object.getOwnPropertyNames(obj);
+  for (let i = 0; i < names.length; i++) {
+    if (_FORBIDDEN_PATCH_KEYS.has(names[i])) return true;
+  }
+  return false;
+}
+
 function isValidModifiedTilePatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)
       || Object.prototype.toString.call(patch) !== '[object Object]') {
     return false;
   }
+  if (_hasForbiddenOwnKey(patch)) return false;
   if (Object.prototype.hasOwnProperty.call(patch, 'rock') && patch.rock !== undefined) {
     if (patch.rock !== null) {
       const r = patch.rock;
       if (typeof r !== 'object' || Array.isArray(r) || Object.prototype.toString.call(r) !== '[object Object]') {
         return false;
       }
+      if (_hasForbiddenOwnKey(r)) return false;
       if (typeof r.type !== 'string' || !VALID_ROCK_TYPES.has(r.type)) return false;
       if (typeof r.hp !== 'number' || !Number.isFinite(r.hp) || r.hp < 0) return false;
       if (typeof r.maxHp !== 'number' || !Number.isFinite(r.maxHp) || r.maxHp <= 0) return false;
@@ -1382,10 +2321,25 @@ function isValidModifiedTilePatch(patch) {
   if (Object.prototype.hasOwnProperty.call(patch, 'megaFootprint') && patch.megaFootprint !== undefined && patch.megaFootprint !== null) {
     const fp = patch.megaFootprint;
     if (typeof fp !== 'object' || Array.isArray(fp) || Object.prototype.toString.call(fp) !== '[object Object]') return false;
+    if (_hasForbiddenOwnKey(fp)) return false;
     if (typeof fp.id !== 'string' || fp.id.length === 0 || fp.id.length > 120) return false;
     if (fp.anchorTx !== undefined && (typeof fp.anchorTx !== 'number' || !Number.isSafeInteger(fp.anchorTx))) return false;
     if (fp.anchorTy !== undefined && (typeof fp.anchorTy !== 'number' || !Number.isSafeInteger(fp.anchorTy))) return false;
     if (fp.solid !== undefined && typeof fp.solid !== 'boolean') return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'bWidth') && patch.bWidth !== undefined && patch.bWidth !== null) {
+    if (typeof patch.bWidth !== 'number' || !Number.isSafeInteger(patch.bWidth) || patch.bWidth < 1 || patch.bWidth > 8) return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'bHeight') && patch.bHeight !== undefined && patch.bHeight !== null) {
+    if (typeof patch.bHeight !== 'number' || !Number.isSafeInteger(patch.bHeight) || patch.bHeight < 1 || patch.bHeight > 8) return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'buildingPartOf') && patch.buildingPartOf !== undefined && patch.buildingPartOf !== null) {
+    const bp = patch.buildingPartOf;
+    if (typeof bp !== 'object' || Array.isArray(bp) || Object.prototype.toString.call(bp) !== '[object Object]') return false;
+    if (_hasForbiddenOwnKey(bp)) return false;
+    if (typeof bp.ox !== 'number' || !Number.isSafeInteger(bp.ox)) return false;
+    if (typeof bp.oy !== 'number' || !Number.isSafeInteger(bp.oy)) return false;
+    if (typeof bp.id !== 'string' || bp.id.length === 0 || bp.id.length > 80) return false;
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'supplyCrate') && patch.supplyCrate !== undefined && patch.supplyCrate !== null) {
     if (typeof patch.supplyCrate !== 'object' || Array.isArray(patch.supplyCrate)) return false;
@@ -1413,16 +2367,44 @@ export function isValidModifiedTilesContainer(mt) {
   return true;
 }
 
+const MAX_LEGACY_GRID_DIM = 128;
+
+// P0 奇观水合权威过滤：剔除 null/非纯对象/原型污染键/非法 id 或非安全整数坐标，防止下游 landmarks.js 与 renderer.js 崩溃
+export function sanitizeWorldLandmarks(rawLandmarks) {
+  if (!Array.isArray(rawLandmarks)) return null;
+  const cleaned = [];
+  for (let i = 0; i < rawLandmarks.length; i++) {
+    const lm = rawLandmarks[i];
+    if (!lm || typeof lm !== 'object' || Array.isArray(lm) || Object.prototype.toString.call(lm) !== '[object Object]') {
+      continue;
+    }
+    if (_hasForbiddenOwnKey(lm)) continue;
+    if (typeof lm.id !== 'string' || lm.id.trim().length === 0 || lm.id.length > 80) continue;
+    if (typeof lm.tx !== 'number' || !Number.isSafeInteger(lm.tx) || typeof lm.ty !== 'number' || !Number.isSafeInteger(lm.ty)) {
+      continue;
+    }
+    cleaned.push({
+      ...lm,
+      id: lm.id.trim(),
+      tx: lm.tx,
+      ty: lm.ty,
+      discovered: Boolean(lm.discovered),
+    });
+  }
+  return cleaned;
+}
+
 function replayLandmarkFootprintsSafe(world, savedLandmarks) {
-  if (!world || !Array.isArray(savedLandmarks) || savedLandmarks.length === 0) return;
+  const validLandmarks = sanitizeWorldLandmarks(savedLandmarks);
+  if (!world || !validLandmarks || validLandmarks.length === 0) return;
   if (typeof Landmarks?.replayLandmarkTerrainFootprints === 'function') {
     try {
-      Landmarks.replayLandmarkTerrainFootprints(world, savedLandmarks);
+      Landmarks.replayLandmarkTerrainFootprints(world, validLandmarks);
       return;
     } catch (_) {}
   }
   // 兜底：若奇观模块尚未提供 replayLandmarkTerrainFootprints，至少确定性清理奇观周边山岩与阻挡杂物（不动建筑）
-  for (const lm of savedLandmarks) {
+  for (const lm of validLandmarks) {
     if (!Number.isFinite(lm?.tx) || !Number.isFinite(lm?.ty)) continue;
     for (let dy = -3; dy <= 3; dy++) {
       for (let dx = -3; dx <= 3; dx++) {
@@ -1444,10 +2426,17 @@ export function hydrateWorld(data) {
     throw new Error('[world] Invalid serialized world payload: expected plain object');
   }
 
-  // P0-14：严格前置校验 tiles、chunks 与 modifiedTiles 结构，显式抛出异常绝不静默丢弃建筑！
+  // P0-14 & v3.3.1 P0：严格前置校验 tiles（必须真实行数组且 <= 128）、chunks 与 modifiedTiles 结构，防 1e20 冻死并绝不静默丢弃建筑！
   if (data.tiles !== undefined) {
-    if (!Array.isArray(data.tiles) || data.tiles.length === 0) {
-      throw new Error('[world] Invalid tiles payload: expected non-empty array');
+    if (!Array.isArray(data.tiles) || data.tiles.length === 0 || data.tiles.length > MAX_LEGACY_GRID_DIM) {
+      throw new Error(`[world] Invalid tiles payload: expected non-empty array with height <= ${MAX_LEGACY_GRID_DIM}`);
+    }
+    for (let y = 0; y < data.tiles.length; y++) {
+      const row = data.tiles[y];
+      if (row === null || row === undefined) continue;
+      if (!Array.isArray(row) || row.length > MAX_LEGACY_GRID_DIM) {
+        throw new Error(`[world] Invalid tiles row at y=${y}: expected Array with length <= ${MAX_LEGACY_GRID_DIM}`);
+      }
     }
   }
   if (data.chunks !== undefined && (data.chunks === null || typeof data.chunks !== 'object' || Array.isArray(data.chunks))) {
@@ -1457,75 +2446,105 @@ export function hydrateWorld(data) {
     throw new Error('[world] Invalid modifiedTiles: expected valid tuple array or coord-keyed plain object');
   }
 
-  // 兼容旧版非无限 88×88 存档：自动无缝升级为无限流式世界并 100% 保留旧地图全部格子！
+  const cleanLandmarks = sanitizeWorldLandmarks(data.landmarks);
+
+  // 兼容旧版非无限 88×88 存档：严格校验安全整数尺寸 <= 128 后无缝升级为无限流式世界并 100% 保留旧地图全部格子！
   if (!data.isInfinite && Array.isArray(data.tiles)) {
+    if (data.width !== undefined && (typeof data.width !== 'number' || !Number.isSafeInteger(data.width) || data.width < 1 || data.width > MAX_LEGACY_GRID_DIM)) {
+      throw new Error(`[world] Invalid legacy world width: expected safe integer 1..${MAX_LEGACY_GRID_DIM}`);
+    }
+    if (data.height !== undefined && (typeof data.height !== 'number' || !Number.isSafeInteger(data.height) || data.height < 1 || data.height > MAX_LEGACY_GRID_DIM)) {
+      throw new Error(`[world] Invalid legacy world height: expected safe integer 1..${MAX_LEGACY_GRID_DIM}`);
+    }
+    let maxRowLen = 0;
+    for (let y = 0; y < data.tiles.length; y++) {
+      if (Array.isArray(data.tiles[y]) && data.tiles[y].length > maxRowLen) {
+        maxRowLen = data.tiles[y].length;
+      }
+    }
+    const legacyW = Math.min(MAX_LEGACY_GRID_DIM, Math.max(1, data.width ?? Math.max(MAP_W, maxRowLen)));
+    const legacyH = Math.min(MAX_LEGACY_GRID_DIM, Math.max(1, data.height ?? Math.max(MAP_H, data.tiles.length)));
     const isCavern = data.tiles[0]?.[0]?.biome === 'cavern' || !!data.dragonSpawn;
+    const safeSpawnX = (typeof data.spawnX === 'number' && Number.isSafeInteger(data.spawnX) && data.spawnX >= 0 && data.spawnX < legacyW)
+      ? data.spawnX : Math.floor(legacyW / 2);
+    const safeSpawnY = (typeof data.spawnY === 'number' && Number.isSafeInteger(data.spawnY) && data.spawnY >= 0 && data.spawnY < legacyH)
+      ? data.spawnY : Math.floor(legacyH / 2);
     const world = {
       isInfinite: true,
       layerType: isCavern ? 'cavern' : 'surface',
-      seed: data.seed || (isCavern ? 8088 : 2026),
+      seed: Number.isFinite(Number(data.seed)) ? Math.trunc(Number(data.seed)) : (isCavern ? 8088 : 2026),
       humbleStart: !!data.humbleStart,
-      width: data.width || MAP_W,
-      height: data.height || MAP_H,
-      spawnX: data.spawnX ?? Math.floor(MAP_W / 2),
-      spawnY: data.spawnY ?? Math.floor(MAP_H / 2),
+      width: legacyW,
+      height: legacyH,
+      spawnX: safeSpawnX,
+      spawnY: safeSpawnY,
       chunks: new Map(),
       activeChunks: new Set(),
       modifiedKeys: new Set(),
-      landmarks: data.landmarks || null,
+      landmarks: (cleanLandmarks && cleanLandmarks.length > 0) ? cleanLandmarks : null,
       ultimateQuest: data.ultimateQuest || null,
       tombChambers: data.tombChambers || null,
       dragonSpawn: data.dragonSpawn || null,
+      _suppressMultiBlockAutoRecompute: 1,
     };
-    const coreChunksX = Math.ceil(world.width / CHUNK_SIZE);
-    const coreChunksY = Math.ceil(world.height / CHUNK_SIZE);
-    for (let cy = 0; cy < coreChunksY; cy++) {
-      for (let cx = 0; cx < coreChunksX; cx++) {
-        ensureChunk(world, cx, cy);
-        world.activeChunks.add(`${cx},${cy}`);
-      }
-    }
-    for (let y = 0; y < data.tiles.length; y++) {
-      const row = data.tiles[y];
-      if (!row) continue;
-      for (let x = 0; x < row.length; x++) {
-        const saved = row[x];
-        if (!saved) continue;
-        const target = getTile(world, x, y, true);
-        if (target) {
-          Object.assign(target, saved);
-          // §4.4：旧版有限 88×88 迁移同步走 normalizeTerrainTile，清掉与旧格冲突的新生山岩！
-          if (saved.rock === undefined && target.rock) {
-            clearMountainRock(target);
-          }
-          normalizeTerrainTile(target);
+    try {
+      const coreChunksX = Math.ceil(world.width / CHUNK_SIZE);
+      const coreChunksY = Math.ceil(world.height / CHUNK_SIZE);
+      for (let cy = 0; cy < coreChunksY; cy++) {
+        for (let cx = 0; cx < coreChunksX; cx++) {
+          ensureChunk(world, cx, cy);
+          world.activeChunks.add(`${cx},${cy}`);
         }
       }
-    }
-    attachTilesProxy(world);
-    if (!isCavern) {
-      world.passes = buildWorldPasses(world);
-      if (!world.landmarks || world.landmarks.length === 0) {
-        try { Landmarks.generateWorldLandmarks?.(world); } catch (_) { world.landmarks = []; }
-      } else {
-        replayLandmarkFootprintsSafe(world, world.landmarks);
+      for (let y = 0; y < data.tiles.length; y++) {
+        const row = data.tiles[y];
+        if (!Array.isArray(row)) continue;
+        for (let x = 0; x < row.length; x++) {
+          const saved = row[x];
+          if (!saved || typeof saved !== 'object' || Array.isArray(saved) || _hasForbiddenOwnKey(saved)) continue;
+          const target = getTile(world, x, y, true);
+          if (target) {
+            Object.assign(target, saved);
+            // §4.4：旧版有限 88×88 迁移同步走 normalizeTerrainTile，清掉与旧格冲突的新生山岩！
+            if (saved.rock === undefined && target.rock) {
+              clearMountainRock(target);
+            }
+            normalizeTerrainTile(target);
+          }
+        }
       }
+      attachTilesProxy(world);
+      if (!isCavern) {
+        world.passes = buildWorldPasses(world);
+        if (!world.landmarks || world.landmarks.length === 0) {
+          try { Landmarks.generateWorldLandmarks?.(world); } catch (_) { world.landmarks = []; }
+        } else {
+          replayLandmarkFootprintsSafe(world, world.landmarks);
+        }
+      }
+      reconcileMultiTileBuildings(world);
+      rebuildBuildingIndex(world);
+      rebuildCropIndex(world);
+    } finally {
+      world._suppressMultiBlockAutoRecompute = 0;
     }
-    rebuildBuildingIndex(world);
-    rebuildCropIndex(world);
+    recomputeMultiBlockStructures(world);
     return world;
   }
 
   // 新版增量无限世界恢复：确定性重建基底 → 先回放奇观清岩脚印（MT-01）→ 再回放 modifiedTiles 增量变更格！
+  const hasValidSavedLandmarks = Boolean(cleanLandmarks && cleanLandmarks.length > 0);
   const world = data.layerType === 'cavern'
     ? createCavernWorld(data.seed || 8088)
-    : createSurfaceWorld(data.seed || 2026, { humbleStart: !!data.humbleStart, skipLandmarks: !!data.landmarks });
+    : createSurfaceWorld(data.seed || 2026, { humbleStart: !!data.humbleStart, skipLandmarks: hasValidSavedLandmarks });
 
-  if (data.landmarks) {
-    world.landmarks = data.landmarks;
+  if (hasValidSavedLandmarks) {
+    world.landmarks = cleanLandmarks;
     if (world.layerType === 'surface') {
       replayLandmarkFootprintsSafe(world, world.landmarks);
     }
+  } else if (Array.isArray(world.landmarks)) {
+    world.landmarks = sanitizeWorldLandmarks(world.landmarks) || [];
   }
   if (data.ultimateQuest) world.ultimateQuest = data.ultimateQuest;
   if (data.tombChambers) world.tombChambers = data.tombChambers;
@@ -1555,7 +2574,7 @@ export function hydrateWorld(data) {
       clearMountainRock(t);
     } else if (
       patch.rock === undefined && t.rock &&
-      (patch.building || patch.tilled || patch.crop || patch.ruin ||
+      (patch.building || patch.buildingPartOf || patch.tilled || patch.crop || patch.ruin ||
        patch.isCourtyard || patch.isBridge || patch.overheadMountain ||
        patch.megaFootprint || ROCK_CONFLICT_GROUNDS.has(patch.ground))
     ) {
@@ -1565,21 +2584,28 @@ export function hydrateWorld(data) {
     markTileDirty(world, t);
   };
 
-  if (Array.isArray(data.modifiedTiles)) {
-    for (const entry of data.modifiedTiles) {
-      const [tx, ty, patch] = entry;
-      applyTilePatch(getTile(world, tx, ty, true), patch);
+  world._suppressMultiBlockAutoRecompute = (world._suppressMultiBlockAutoRecompute || 0) + 1;
+  try {
+    if (Array.isArray(data.modifiedTiles)) {
+      for (const entry of data.modifiedTiles) {
+        const [tx, ty, patch] = entry;
+        applyTilePatch(getTile(world, tx, ty, true), patch);
+      }
+    } else if (data.modifiedTiles && typeof data.modifiedTiles === 'object') {
+      for (const [key, patch] of Object.entries(data.modifiedTiles)) {
+        const comma = key.indexOf(',');
+        const tx = Number(key.slice(0, comma));
+        const ty = Number(key.slice(comma + 1));
+        applyTilePatch(getTile(world, tx, ty, true), patch);
+      }
     }
-  } else if (data.modifiedTiles && typeof data.modifiedTiles === 'object') {
-    for (const [key, patch] of Object.entries(data.modifiedTiles)) {
-      const comma = key.indexOf(',');
-      const tx = Number(key.slice(0, comma));
-      const ty = Number(key.slice(comma + 1));
-      applyTilePatch(getTile(world, tx, ty, true), patch);
-    }
+    reconcileMultiTileBuildings(world);
+    rebuildBuildingIndex(world);
+    rebuildCropIndex(world);
+  } finally {
+    world._suppressMultiBlockAutoRecompute = Math.max(0, (world._suppressMultiBlockAutoRecompute || 1) - 1);
   }
-  rebuildBuildingIndex(world);
-  rebuildCropIndex(world);
+  recomputeMultiBlockStructures(world);
   return world;
 }
 
@@ -1624,6 +2650,11 @@ export function snapshotTile(tile) {
     watered: Boolean(tile.watered),
     crop: tile.crop && typeof tile.crop === 'object' ? { ...tile.crop } : null,
     building: tile.building && typeof tile.building === 'object' ? { ...tile.building } : null,
+    ...(Number.isInteger(tile.bWidth) && tile.bWidth > 1 ? { bWidth: tile.bWidth } : {}),
+    ...(Number.isInteger(tile.bHeight) && tile.bHeight > 1 ? { bHeight: tile.bHeight } : {}),
+    buildingPartOf: hasBuildingPart(tile)
+      ? { ox: tile.buildingPartOf.ox, oy: tile.buildingPartOf.oy, id: tile.buildingPartOf.id }
+      : null,
   };
 }
 
@@ -1701,13 +2732,32 @@ export function applyTileMutation(world, tx, ty, patch) {
     tile.crop = patch.crop && typeof patch.crop === 'object' ? { ...patch.crop } : null;
     syncCropIndexForTile(world, tile);
   }
+  let buildingChanged = false;
   if (Object.prototype.hasOwnProperty.call(patch, 'building')) {
     tile.building = patch.building && typeof patch.building === 'object' ? { ...patch.building } : null;
     syncBuildingIndexForTile(world, tile);
+    buildingChanged = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'bWidth')) {
+    if (Number.isInteger(patch.bWidth) && patch.bWidth >= 1 && patch.bWidth <= 8) tile.bWidth = patch.bWidth;
+    else delete tile.bWidth;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'bHeight')) {
+    if (Number.isInteger(patch.bHeight) && patch.bHeight >= 1 && patch.bHeight <= 8) tile.bHeight = patch.bHeight;
+    else delete tile.bHeight;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'buildingPartOf')) {
+    tile.buildingPartOf = patch.buildingPartOf && typeof patch.buildingPartOf === 'object'
+      ? { ox: patch.buildingPartOf.ox, oy: patch.buildingPartOf.oy, id: patch.buildingPartOf.id }
+      : null;
+    buildingChanged = true;
   }
 
   normalizeTerrainTile(tile);
   markTileDirty(world, tile);
+  if (buildingChanged) {
+    recomputeMultiBlockStructures(world);
+  }
   return { ok: true, tile, snapshot: snapshotTile(tile) };
 }
 
@@ -1984,12 +3034,15 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     placeWalkInRuin(bx, by, bw, bh, kind, name, false);
   }
 
-  // 6. 开局预置建筑（舒展对称落位，留出宽裕中央广场与庭院走道）
+  // 6. 开局预置建筑（舒展对称落位，留出宽裕中央广场与庭院走道；v3.3.1 自动适配 3×3 宗门主殿多格占位）
   getTile(world, cx + 1, cy - 4, true).building = { id: 'campfire', dir: 1, hp: 100, maxHp: 100 };
   if (!humbleStart) {
-    const pal = getTile(world, cx, cy - 5, true);
-    pal.resource = null; pal.ruin = null;
-    pal.building = { id: 'sect_palace', dir: 2, hp: 900, maxHp: 900 };
+    const palSize = getBuildingSize('sect_palace');
+    const palOx = palSize.w > 1 ? cx - Math.floor(palSize.w / 2) : cx;
+    const palOy = palSize.h > 1 ? cy - 5 - (palSize.h - 1) : cy - 5;
+    placeMultiTileBuilding(world, palOx, palOy, 'sect_palace', {
+      dir: 2, hp: 900, maxHp: 900, force: true, skipRecompute: true,
+    });
     getTile(world, cx - 3, cy - 4, true).building = { id: 'mine_shaft', dir: 1, hp: 320, maxHp: 320 };
     const bh = getTile(world, cx + 4, cy - 4, true);
     bh.resource = null;
@@ -2015,6 +3068,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
   verifyAndEnsurePassCorridors(world);
   rebuildBuildingIndex(world);
   rebuildCropIndex(world);
+  recomputeMultiBlockStructures(world);
   return world;
 }
 
@@ -2311,6 +3365,7 @@ export function createCavernWorld(seed = 8088) {
   world.tombChambers = tombChambers;
   rebuildBuildingIndex(world);
   rebuildCropIndex(world);
+  recomputeMultiBlockStructures(world);
   return world;
 }
 
@@ -2521,16 +3576,29 @@ export function createSiegeWorld(settlement) {
   };
   rebuildBuildingIndex(siegeWorld);
   rebuildCropIndex(siegeWorld);
+  recomputeMultiBlockStructures(siegeWorld);
   return siegeWorld;
 }
 
 const SOLID_BUILDING_IDS = new Set([
-  'sect_palace', 'bed_house', 'alchemy_stove', 'academy', 'brick_wall', 'fortress_gate', 'enemy_barracks',
+  'sect_palace', 'palace', 'bed_house', 'alchemy_stove', 'alchemy_hall', 'grand_warehouse', 'beast_pen',
+  'academy', 'brick_wall', 'wood_wall', 'stone_wall', 'jade_wall', 'iron_wall', 'wood_fence',
+  'array_pillar', 'fortress_gate', 'enemy_barracks',
   'arrow_turret', 'tesla_turret', 'drill', 'furnace', 'assembler', 'collector',
   'wind_gen', 'spirit_reactor', 'wonder_taiji', 'wonder_stargate',
   'drone_hub', 'training_dummy', 'tomb_chest', 'spirit_pillar',
   'pass_gatehouse', 'warning_bell', 'resonance_furnace', 'memorial_stele',
 ]);
+
+function _isSolidBuildingId(bId, isHostile = false, hostileBuilding = false) {
+  if (typeof bId !== 'string' || !bId) return false;
+  const def = Object.hasOwn(BUILDINGS, bId) ? BUILDINGS[bId] : null;
+  if (bId === 'auto_door' || bId === 'wood_gate' || bId === 'iron_gate' || def?.blocksHostileOnly === true) {
+    return !!isHostile && !hostileBuilding;
+  }
+  if (SOLID_BUILDING_IDS.has(bId)) return true;
+  return Boolean(def?.solid);
+}
 
 const SOLID_RESOURCE_TYPES = new Set([
   'pine',
@@ -2546,9 +3614,10 @@ const SOLID_RESOURCE_TYPES = new Set([
   'mountain_rock',
 ]);
 
-// 权威单格实体阻挡判定（兼容传 tile 对象，或传 (world, tx, ty) 坐标；v3.2.2 100% 统一山体与全部矿体实体碰撞体积！）
+// 权威单格实体阻挡判定（兼容传 tile 对象，或传 (world, tx, ty) 坐标；v3.3.1 完整覆盖多格建筑副占位格 buildingPartOf！）
 export function isTileSolid(tileOrWorld, tx, ty, isHostile = false) {
-  const tile = (typeof tx === 'number' && typeof ty === 'number')
+  const hasWorld = typeof tx === 'number' && typeof ty === 'number';
+  const tile = hasWorld
     ? getTile(tileOrWorld, tx, ty, false)
     : tileOrWorld;
   if (!tile) return true;
@@ -2563,22 +3632,38 @@ export function isTileSolid(tileOrWorld, tx, ty, isHostile = false) {
   ) return true;
   if (tile.resource && SOLID_RESOURCE_TYPES.has(tile.resource.type)) return true;
   if (tile.building && !tile.building.blueprint) {
-    if (tile.building.id === 'auto_door') {
-      return !!isHostile && !tile.building.hostile;
+    if (_isSolidBuildingId(tile.building.id, isHostile, tile.building.hostile)) return true;
+  }
+  if (hasBuildingPart(tile)) {
+    const part = tile.buildingPartOf;
+    if (hasWorld) {
+      const anchor = getTile(tileOrWorld, part.ox, part.oy, false);
+      if (anchor?.building) {
+        if (anchor.building.blueprint) return false;
+        if (_isSolidBuildingId(anchor.building.id, isHostile, anchor.building.hostile)) return true;
+      }
+    } else {
+      if (_isSolidBuildingId(part.id, isHostile, false)) return true;
     }
-    if (SOLID_BUILDING_IDS.has(tile.building.id)) return true;
   }
   return false;
 }
 
-export function isTileBlocked(world, tx, ty, flying = false, isHostile = false) {
+export function isTileBlocked(world, tx, ty, flying = false, isHostile = false, allowGenerate = true) {
   if (!world) return true;
+  if (!Number.isFinite(tx) || !Number.isFinite(ty)) return true;
   if (!world.isInfinite && (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height)) return true;
-  // 无限世界中：友方单位走近边界时自动流式生成新区块；敌对单位不无限向外生成新区块以锁稳 60FPS
-  const tile = getTile(world, tx, ty, world.isInfinite ? !isHostile : false);
+  // P0 零生块防线：敌对单位或 allowGenerate === false（自主野生生物/血月奔逃）绝不触发新区块流式生成，未加载区块视为边界（即使飞行态亦然！）
+  const shouldCreate = Boolean(world.isInfinite && !isHostile && allowGenerate !== false);
+  const tile = getTile(world, tx, ty, shouldCreate);
   if (!tile) return true;
   if (flying) return false;
-  return isTileSolid(tile, undefined, undefined, isHostile);
+  return isTileSolid(world, tx, ty, isHostile);
+}
+
+// P0 零生块碰撞查询独立导出（供野生灵兽等自主单位防血月长距离奔逃无限撑爆区块！）
+export function isTileBlockedNoGen(world, tx, ty, flying = false, isHostile = false) {
+  return isTileBlocked(world, tx, ty, flying, isHostile, false);
 }
 
 // MT-02/03/04 唯一权威安全刷怪/召唤落点解析器（单次有界 4 向 BFS 保证无山岩、无阻挡、净空合规且 4 向连通可达；无解严格返回 null！）

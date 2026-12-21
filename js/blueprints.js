@@ -8,9 +8,17 @@
 // · 严格白名单字段清洗与尺寸/字节硬限：宽≤24、高≤24、格数≤576、重算成本、总序列化字节≤120KB
 // -----------------------------------------------------------------------------
 
-import { BUILDINGS, ITEMS, TILE_SIZE, resolveMineableVeinOutput } from './config.js';
+import { BUILDINGS, ITEMS, TILE_SIZE, resolveMineableVeinOutput, getBuildingFootprint } from './config.js';
 import * as World from './world.js';
-import { getTile as getWorldTile, markTileDirty, syncBuildingIndexForTile } from './world.js';
+import {
+  getTile as getWorldTile,
+  markTileDirty,
+  syncBuildingIndexForTile,
+  getBuildingSize,
+  hasBuildingPart,
+  placeMultiTileBuilding,
+  recomputeMultiBlockStructures,
+} from './world.js';
 import { ASSEMBLER_RECIPES, isValidDrillVein as factoryIsValidDrillVein } from './factory.js';
 
 export const MAX_BLUEPRINT_SPAN = 24;
@@ -21,6 +29,7 @@ export const MAX_BLUEPRINTS_BYTES = 120000; // <= 120KB (同时严格满足 <= 1
 // 禁止被蓝图批量克隆的唯一奇观/核心大殿/敌方建筑
 const NON_COPYABLE_IDS = new Set([
   'sect_palace',
+  'palace',
   'wonder_taiji',
   'wonder_stargate',
   'fortress_gate',
@@ -109,9 +118,16 @@ function _hasMountainRock(tile) {
   return !!(tile.rock || tile.resource?.isMountainRock);
 }
 
+function _getFootprint(bId) {
+  if (typeof getBuildingSize === 'function') return getBuildingSize(bId);
+  if (typeof getBuildingFootprint === 'function') return getBuildingFootprint(bId);
+  return { w: 1, h: 1 };
+}
+
 function _canPlaceStructureOnTile(tile, bId, world = null) {
   if (!tile) return false;
   if (_hasMountainRock(tile)) return false;
+  if (hasBuildingPart(tile)) return false;
   if (typeof World.canPlaceStructure === 'function') {
     const res = World.canPlaceStructure(tile, bId, world);
     if (res === false || (res && typeof res === 'object' && (res.ok === false || res.valid === false))) {
@@ -166,14 +182,27 @@ function _sanitizeItems(rawItems = []) {
     const rawDir = raw.dir === undefined ? 1 : Number(raw.dir);
     if (!Number.isFinite(rawDir)) continue;
 
-    const key = `${dx},${dy}`;
-    if (seenPos.has(key)) continue;
-    seenPos.add(key);
+    const { w: bw, h: bh } = _getFootprint(raw.id);
+    let overlaps = false;
+    for (let fy = 0; fy < bh && !overlaps; fy++) {
+      for (let fx = 0; fx < bw; fx++) {
+        if (seenPos.has(`${dx + fx},${dy + fy}`)) {
+          overlaps = true;
+          break;
+        }
+      }
+    }
+    if (overlaps) continue;
+    for (let fy = 0; fy < bh; fy++) {
+      for (let fx = 0; fx < bw; fx++) {
+        seenPos.add(`${dx + fx},${dy + fy}`);
+      }
+    }
 
     if (dx < minX) minX = dx;
     if (dy < minY) minY = dy;
-    if (dx > maxRawX) maxRawX = dx;
-    if (dy > maxRawY) maxRawY = dy;
+    if (dx + bw - 1 > maxRawX) maxRawX = dx + bw - 1;
+    if (dy + bh - 1 > maxRawY) maxRawY = dy + bh - 1;
 
     const cleanEntry = {
       dx,
@@ -336,12 +365,15 @@ export function rotateBlueprint(bp) {
   const clean = sanitizeCustomBlueprint(bp);
   if (!clean) return null;
   const h = clean.height;
-  const rotatedItems = clean.items.map((it) => ({
-    ...it,
-    dx: (h - 1) - it.dy,
-    dy: it.dx,
-    dir: (it.dir + 1) % 4,
-  }));
+  const rotatedItems = clean.items.map((it) => {
+    const { h: bh } = _getFootprint(it.id);
+    return {
+      ...it,
+      dx: (h - bh) - it.dy,
+      dy: it.dx,
+      dir: (it.dir + 1) % 4,
+    };
+  });
   return sanitizeCustomBlueprint({
     ...clean,
     items: rotatedItems,
@@ -414,53 +446,60 @@ export function validateBlueprintTile(world, game, gx, gy, bId) {
     return { ok: false, valid: false, reason: '当前世界未就绪', tile: null };
   }
 
-  if (!world.isInfinite && (x < 0 || y < 0 || x >= world.width || y >= world.height)) {
-    return { ok: false, valid: false, reason: '超出地图边界', tile: null };
+  const { w: bw, h: bh } = _getFootprint(bId);
+
+  if (!world.isInfinite && (x < 0 || y < 0 || x + bw > world.width || y + bh > world.height)) {
+    return { ok: false, valid: false, reason: '超出地图边界', tile: null, sizeW: bw, sizeH: bh };
   }
 
-  // 掌门站位校验：禁止将实体建筑盖在掌门脚下
+  // 掌门站位校验：禁止将实体建筑（含多格建筑全占地）盖在掌门脚下
   if (def.solid && game?.player && Number.isFinite(game.player.x) && Number.isFinite(game.player.y)) {
     const ptx = Math.floor(game.player.x / TILE_SIZE);
     const pty = Math.floor(game.player.y / TILE_SIZE);
-    if (x === ptx && y === pty) {
-      return { ok: false, valid: false, reason: '实体建筑不可盖在掌门脚下', tile: null };
+    if (ptx >= x && ptx < x + bw && pty >= y && pty < y + bh) {
+      return { ok: false, valid: false, reason: '实体建筑不可盖在掌门脚下', tile: null, sizeW: bw, sizeH: bh };
     }
   }
 
-  // 实体化目标地块后再执行全部地形/障碍/作物/矿脉检查
-  const tile = getWorldTile(world, x, y, true);
-  if (!tile) {
-    return { ok: false, valid: false, reason: '目标地块无效或无法生成', tile: null };
-  }
-
-  if (_hasMountainRock(tile)) {
-    return { ok: false, valid: false, reason: '未挖穿的实体山岩不可建造（请先采掘开辟洞厅）', tile };
-  }
-
-  const hasMegaFootprint = typeof World.hasReservedFootprint === 'function'
-    ? World.hasReservedFootprint(tile)
-    : Boolean(tile.megaFootprint && typeof tile.megaFootprint === 'object' && typeof tile.megaFootprint.id === 'string' && tile.megaFootprint.id.length > 0);
-  if (hasMegaFootprint) {
-    return { ok: false, valid: false, reason: '地块已被多格巨构或星舰坠骸占位（请避让其占地范围）', tile };
-  }
-
-  if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || !_canPlaceStructureOnTile(tile, bId, world)) {
-    return { ok: false, valid: false, reason: '地块被水域、岩浆、墙体、山岩或已有建筑占用', tile };
-  }
-
-  if (tile.crop) {
-    return { ok: false, valid: false, reason: '地块上已有生长中的灵田作物', tile };
-  }
-
-  if (bId === 'drill') {
-    if (!isValidDrillVein(tile, world)) {
-      return { ok: false, valid: false, reason: '钻机必须架设于真实未枯竭矿脉、已凿山腹岩地或紧贴山体矿脉旁，严禁空草地与树林', tile };
+  // 实体化全部 sizeW × sizeH 占地格后再执行地形/障碍/作物/矿脉检查
+  let anchorTile = null;
+  for (let fy = 0; fy < bh; fy++) {
+    for (let fx = 0; fx < bw; fx++) {
+      const cell = getWorldTile(world, x + fx, y + fy, true);
+      if (fx === 0 && fy === 0) anchorTile = cell;
+      if (!cell) {
+        return { ok: false, valid: false, reason: '目标地块无效或无法生成', tile: anchorTile, sizeW: bw, sizeH: bh };
+      }
+      if (_hasMountainRock(cell)) {
+        return { ok: false, valid: false, reason: '未挖穿的实体山岩不可建造（请先采掘开辟洞厅）', tile: anchorTile, sizeW: bw, sizeH: bh };
+      }
+      const hasMegaFootprint = typeof World.hasReservedFootprint === 'function'
+        ? World.hasReservedFootprint(cell)
+        : Boolean(cell.megaFootprint && typeof cell.megaFootprint === 'object' && typeof cell.megaFootprint.id === 'string' && cell.megaFootprint.id.length > 0);
+      if (hasMegaFootprint) {
+        return { ok: false, valid: false, reason: '地块已被多格巨构或星舰坠骸占位（请避让其占地范围）', tile: anchorTile, sizeW: bw, sizeH: bh };
+      }
+      if (BLOCKED_GROUNDS.has(cell.ground) || cell.ruin || cell.building || hasBuildingPart(cell)) {
+        return { ok: false, valid: false, reason: '地块被水域、岩浆、墙体、山岩或已有建筑占用', tile: anchorTile, sizeW: bw, sizeH: bh };
+      }
+      if (cell.crop) {
+        return { ok: false, valid: false, reason: '地块上已有生长中的灵田作物', tile: anchorTile, sizeW: bw, sizeH: bh };
+      }
+      if (bId === 'drill') {
+        if (!isValidDrillVein(cell, world)) {
+          return { ok: false, valid: false, reason: '钻机必须架设于真实未枯竭矿脉、已凿山腹岩地或紧贴山体矿脉旁，严禁空草地与树林', tile: anchorTile, sizeW: bw, sizeH: bh };
+        }
+      } else if (cell.resource) {
+        return { ok: false, valid: false, reason: '路径存在树木、矿石或资源阻挡', tile: anchorTile, sizeW: bw, sizeH: bh };
+      }
     }
-  } else if (tile.resource) {
-    return { ok: false, valid: false, reason: '路径存在树木、矿石或资源阻挡', tile };
   }
 
-  return { ok: true, valid: true, reason: '', tile };
+  if (!_canPlaceStructureOnTile(anchorTile, bId, world)) {
+    return { ok: false, valid: false, reason: '地块被水域、岩浆、墙体、山岩或已有建筑占用', tile: anchorTile, sizeW: bw, sizeH: bh };
+  }
+
+  return { ok: true, valid: true, reason: '', tile: anchorTile, sizeW: bw, sizeH: bh };
 }
 
 /**
@@ -492,12 +531,25 @@ export function validateCustomBlueprintPlacement(game, bpOrId, tx, ty) {
   for (const it of bp.items) {
     const gx = baseTx + it.dx;
     const gy = baseTy + it.dy;
-    const key = `${gx},${gy}`;
+    const { w: bw, h: bh } = _getFootprint(it.id);
+    let overlaps = false;
+    for (let fy = 0; fy < bh && !overlaps; fy++) {
+      for (let fx = 0; fx < bw; fx++) {
+        if (seenCoords.has(`${gx + fx},${gy + fy}`)) {
+          overlaps = true;
+          break;
+        }
+      }
+    }
     let res;
-    if (seenCoords.has(key)) {
-      res = { ok: false, valid: false, reason: '蓝图存在重叠地块', tile: null };
+    if (overlaps) {
+      res = { ok: false, valid: false, reason: '蓝图存在重叠地块', tile: null, sizeW: bw, sizeH: bh };
     } else {
-      seenCoords.add(key);
+      for (let fy = 0; fy < bh; fy++) {
+        for (let fx = 0; fx < bw; fx++) {
+          seenCoords.add(`${gx + fx},${gy + fy}`);
+        }
+      }
       res = validateBlueprintTile(world, game, gx, gy, it.id);
     }
 
@@ -507,6 +559,8 @@ export function validateCustomBlueprintPlacement(game, bpOrId, tx, ty) {
       gy,
       id: it.id,
       dir: it.dir,
+      sizeW: bw,
+      sizeH: bh,
       recipeIdx: it.id === 'assembler' ? _normRecipeIdx(it.recipeIdx ?? 0) : 0,
       ...(it.id === 'resonance_furnace' ? { furnaceMode: it.furnaceMode === 'overclock' ? 'overclock' : 'quiet' } : {}),
       valid: res.ok,
@@ -561,6 +615,11 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
       const rec = committed[i];
       if (!rec.tile) continue;
       rec.tile.building = rec.prevBuilding;
+      rec.tile.buildingPartOf = rec.prevBuildingPartOf;
+      if (rec.prevBWidth === undefined) delete rec.tile.bWidth;
+      else rec.tile.bWidth = rec.prevBWidth;
+      if (rec.prevBHeight === undefined) delete rec.tile.bHeight;
+      else rec.tile.bHeight = rec.prevBHeight;
       rec.tile.beltItem = rec.prevBeltItem;
       try { markTileDirty(world, rec.tile); } catch (_) {}
       try { syncBuildingIndexForTile(world, rec.tile); } catch (_) {}
@@ -572,6 +631,7 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
       }
     }
     world._powerGridDirty = true;
+    try { recomputeMultiBlockStructures(world); } catch (_) {}
   };
 
   let placed = 0;
@@ -606,41 +666,59 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
 
       const tile = cell.tile || getWorldTile(world, cell.gx, cell.gy, true);
       if (!tile) throw new Error(`地块(${cell.gx},${cell.gy})实体化失败`);
-      if (_hasMountainRock(tile)) {
-        throw new Error(`地块(${cell.gx},${cell.gy})为未挖穿的实体山岩，不可建造`);
+      const { w: bw, h: bh } = _getFootprint(cell.id);
+      const footprintTiles = [];
+      for (let fy = 0; fy < bh; fy++) {
+        for (let fx = 0; fx < bw; fx++) {
+          const ft = (fx === 0 && fy === 0) ? tile : getWorldTile(world, cell.gx + fx, cell.gy + fy, true);
+          if (!ft) throw new Error(`地块(${cell.gx + fx},${cell.gy + fy})实体化失败`);
+          if (_hasMountainRock(ft)) {
+            throw new Error(`地块(${cell.gx + fx},${cell.gy + fy})为未挖穿的实体山岩，不可建造`);
+          }
+          if (BLOCKED_GROUNDS.has(ft.ground) || ft.ruin || ft.building || hasBuildingPart(ft) || ft.crop) {
+            throw new Error(`地块(${cell.gx + fx},${cell.gy + fy})已被占用或不可建造`);
+          }
+          if (cell.id === 'drill') {
+            if (!isValidDrillVein(ft, world)) {
+              throw new Error(`地块(${cell.gx + fx},${cell.gy + fy})缺少真实未枯竭矿脉/山体矿脉，无法架设钻机`);
+            }
+          } else if (ft.resource) {
+            throw new Error(`地块(${cell.gx + fx},${cell.gy + fy})存在不可覆盖的资源障碍`);
+          }
+          footprintTiles.push(ft);
+        }
       }
-      if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop || !_canPlaceStructureOnTile(tile, cell.id, world)) {
+      if (!_canPlaceStructureOnTile(tile, cell.id, world)) {
         throw new Error(`地块(${cell.gx},${cell.gy})已被占用或不可建造`);
       }
-      if (cell.id === 'drill') {
-        if (!isValidDrillVein(tile, world)) {
-          throw new Error(`地块(${cell.gx},${cell.gy})缺少真实未枯竭矿脉/山体矿脉，无法架设钻机`);
-        }
-      } else if (tile.resource) {
-        throw new Error(`地块(${cell.gx},${cell.gy})存在不可覆盖的资源障碍`);
-      }
 
-      committed.push({
-        tile,
-        prevBuilding: tile.building,
-        prevBeltItem: tile.beltItem,
-      });
+      for (const ft of footprintTiles) {
+        committed.push({
+          tile: ft,
+          prevBuilding: ft.building,
+          prevBuildingPartOf: ft.buildingPartOf,
+          prevBWidth: ft.bWidth,
+          prevBHeight: ft.bHeight,
+          prevBeltItem: ft.beltItem,
+        });
+      }
 
       const hpMult = (def.cat === 'defense' && hasFortification) ? 1.5 : 1.0;
       const maxHp = Math.round((def.hp || 160) * hpMult);
       const asBlueprint = isColonyPlan && cell.id !== 'belt' && cell.id !== 'stone_floor';
 
-      tile.building = {
-        id: cell.id,
+      const placedRes = placeMultiTileBuilding(world, cell.gx, cell.gy, cell.id, {
         dir: _normDir(cell.dir),
         hp: maxHp,
         maxHp,
         ...(cell.id === 'assembler' ? { recipeIdx: _normRecipeIdx(cell.recipeIdx ?? 0) } : {}),
         ...(cell.id === 'resonance_furnace' ? { furnaceMode: cell.furnaceMode === 'overclock' ? 'overclock' : 'quiet' } : {}),
         ...(asBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
-      };
-      markTileDirty(world, tile);
-      syncBuildingIndexForTile(world, tile);
+        skipRecompute: true,
+      });
+      if (!placedRes?.ok) {
+        throw new Error(`地块(${cell.gx},${cell.gy})多格建筑落地失败`);
+      }
       placed += 1;
       if (asBlueprint) blueprints += 1;
     }
@@ -657,6 +735,7 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
     game.spawnParticles?.(cell.gx * TILE_SIZE + 16, cell.gy * TILE_SIZE + 16, asBlueprint ? '#e6bc66' : '#38f9d7', 6);
   }
   world._powerGridDirty = true;
+  try { recomputeMultiBlockStructures(world); } catch (_) {}
 
   if (!game.stats || typeof game.stats !== 'object') game.stats = {};
   game.stats.buildingsPlaced = (game.stats.buildingsPlaced || 0) + placed;

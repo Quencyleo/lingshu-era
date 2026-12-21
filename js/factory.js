@@ -79,6 +79,65 @@ function isCompletedFriendlyBuilding(b, expectedId = null) {
   return true;
 }
 
+function isMultiTileSubPart(b, tx, ty) {
+  if (!b || typeof b !== 'object') return false;
+  if (b.isPart || b.isSubTile || b.isProxy) return true;
+  if (Number.isFinite(b.masterX) && Number.isFinite(b.masterY) && (b.masterX !== tx || b.masterY !== ty)) {
+    return true;
+  }
+  return false;
+}
+
+/** v3.3.1 O(1) 查询地块所属多方块房间（兼容 Map / 普通字典及 multiBlockRooms 回退扫描） */
+export function getMultiBlockRoomAt(world, tx, ty) {
+  if (!world || !Number.isFinite(tx) || !Number.isFinite(ty)) return null;
+  const key = `${tx},${ty}`;
+  const index = world._roomByTile;
+  if (index) {
+    const hit = typeof index.get === 'function' ? index.get(key) : index[key];
+    if (hit && typeof hit === 'object') return hit;
+    if (typeof hit === 'number' && Array.isArray(world.multiBlockRooms)) {
+      return world.multiBlockRooms[hit] || null;
+    }
+    if (typeof hit === 'string' && Array.isArray(world.multiBlockRooms)) {
+      const byId = world.multiBlockRooms.find((r) => r && (r.id === hit || r.type === hit || r.kind === hit));
+      if (byId) return byId;
+      return { type: hit };
+    }
+  }
+  const rooms = world.multiBlockRooms;
+  if (!Array.isArray(rooms) || rooms.length === 0) return null;
+  for (const r of rooms) {
+    if (!r || typeof r !== 'object') continue;
+    if (r.tiles) {
+      if (typeof r.tiles.has === 'function' && r.tiles.has(key)) return r;
+      if (Array.isArray(r.tiles)) {
+        for (const item of r.tiles) {
+          if (item === key) return r;
+          if (Array.isArray(item) && item[0] === tx && item[1] === ty) return r;
+          if (item && typeof item === 'object' && ((item.x === tx && item.y === ty) || (item.tx === tx && item.ty === ty))) {
+            return r;
+          }
+        }
+      }
+    }
+    const box = r.bounds || r;
+    if (Number.isFinite(box.minX) && Number.isFinite(box.minY) && Number.isFinite(box.maxX) && Number.isFinite(box.maxY)) {
+      if (tx >= box.minX && tx <= box.maxX && ty >= box.minY && ty <= box.maxY) return r;
+    } else if (Number.isFinite(box.x) && Number.isFinite(box.y) && Number.isFinite(box.w) && Number.isFinite(box.h)) {
+      if (tx >= box.x && tx < box.x + box.w && ty >= box.y && ty < box.y + box.h) return r;
+    }
+  }
+  return null;
+}
+
+/** v3.3.1 多方块【天工工坊 workshop】加成：室内熔炉/共鸣炉/装配机/炼丹设施制造速度 +30% (×1.30) */
+export function getWorkshopSpeedMult(world, tx, ty) {
+  const room = getMultiBlockRoomAt(world, tx, ty);
+  const rType = room?.type || room?.kind;
+  return rType === 'workshop' ? 1.30 : 1.0;
+}
+
 /** 校验山岩钻机储量（#18：若存在必须为正有限安全整数，拒收 0/负数/小数/字符串） */
 function _hasValidRockDrillReserves(rock) {
   if (!rock || typeof rock !== 'object') return false;
@@ -593,7 +652,7 @@ function consumeVeinReserve(game, world, veinTile) {
     markTileDirty(world, veinTile);
     game?.notifyTileMutation?.(veinTile.x, veinTile.y, veinTile, { layer });
     if (game.activeLayer === layer) {
-      game.spawnFloat?.(veinTile.x * TILE_SIZE + 16, veinTile.y * TILE_SIZE - 8, '⛏️ 矿脉枯竭！', '#f97316');
+      game.spawnFloat?.(veinTile.x * TILE_SIZE + 16, veinTile.y * TILE_SIZE - 8, '矿脉枯竭！', '#f97316');
     }
     game.addLog?.('一处自动钻机开采的矿脉已枯竭，请向外围山脉或地下矿洞铺设新产线！', 'warn');
   }
@@ -623,7 +682,7 @@ function consumeMountainRockDrillReserve(game, world, rockTile) {
     markTileDirty(world, rockTile);
     game?.notifyTileMutation?.(rockTile.x, rockTile.y, rockTile, { layer });
     if (game.activeLayer === layer) {
-      game.spawnFloat?.(rockTile.x * TILE_SIZE + 16, rockTile.y * TILE_SIZE - 8, '⛏️ 山体矿脉已钻穿！', '#38f9d7');
+      game.spawnFloat?.(rockTile.x * TILE_SIZE + 16, rockTile.y * TILE_SIZE - 8, '山体矿脉已钻穿！', '#38f9d7');
     }
     game.addLog?.(`自动灵脉钻机已钻穿一格山体岩壁（${oldType}），开辟出山腹空间！`, 'info');
   }
@@ -711,6 +770,7 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   forEachBuildingTile(world, (tile) => {
     const b = tile?.building;
     if (!isCompletedFriendlyBuilding(b)) return;
+    if (tile.buildingPartOf || isMultiTileSubPart(b, tile.x, tile.y)) return;
     const def = Object.hasOwn(BUILDINGS, b.id) ? BUILDINGS[b.id] : null;
     if (!def) return;
 
@@ -738,7 +798,7 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
       else if (b.id === 'drone_hub') _outBuckets.droneHubs.push(tile);
       else if (def.isMachine) _outBuckets.machines.push(tile);
       else if (b.id === 'sprinkler') _outBuckets.sprinklers.push(tile);
-      else if (b.id === 'alchemy_stove') _outBuckets.alchemyStoves.push(tile);
+      else if (b.id === 'alchemy_stove' || b.id === 'alchemy_hall') _outBuckets.alchemyStoves.push(tile);
     }
   });
 
@@ -1007,10 +1067,12 @@ export function updateFactory(game, dt) {
     }
   });
 
-  // 太极炼丹灶（非工业用电产线：绝不计入 stats.industrialDelivered！）
+  // 太极炼丹灶 / 丹房（非工业用电产线：绝不计入 stats.industrialDelivered！天工工坊室内加速 +30%）
   for (const tile of alchemyStoves) {
     const b = tile.building;
-    const alcSpeed = (hasAlchemyElder ? 1.25 : 1.0) * (ngMods.factoryMult || 1) * festMods.factoryMult;
+    const workshopMult = getWorkshopSpeedMult(world, tile.x, tile.y);
+    b.inWorkshop = workshopMult > 1;
+    const alcSpeed = (hasAlchemyElder ? 1.25 : 1.0) * (ngMods.factoryMult || 1) * festMods.factoryMult * workshopMult;
     b.timer = (b.timer || 0) + dt * alcSpeed;
     b.workProgress = Math.min(1, b.timer / 28);
     b.opStatus = 'running';
@@ -1267,8 +1329,10 @@ export function updateFactory(game, dt) {
         }
       }
 
+      const workshopMult = getWorkshopSpeedMult(world, tile.x, tile.y);
+      b.inWorkshop = workshopMult > 1;
       if (b.inputItem) {
-        b.timer = (b.timer || 0) + dt * speedMult;
+        b.timer = (b.timer || 0) + dt * speedMult * workshopMult;
         b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
         b.opStatus = 'running';
         if (b.timer >= cycle) {
@@ -1342,10 +1406,12 @@ export function updateFactory(game, dt) {
         }
       }
 
+      const workshopMult = getWorkshopSpeedMult(world, tile.x, tile.y);
+      b.inWorkshop = workshopMult > 1;
       if (b.inputItem) {
         const modeMult = mode === 'overclock' ? 1.45 : 1.0;
         const roomMult = _safePosMult(room.factorySpeedMult, 0.5, 3.0);
-        const workDelta = dt * speedMult * modeMult * roomMult;
+        const workDelta = dt * speedMult * modeMult * roomMult * workshopMult;
         b.timer = (b.timer || 0) + workDelta;
         b._cycleTotalWork = (Number.isFinite(b._cycleTotalWork) ? b._cycleTotalWork : 0) + workDelta;
         if (mode === 'overclock') {
@@ -1456,8 +1522,10 @@ export function updateFactory(game, dt) {
         }
       }
 
+      const workshopMult = getWorkshopSpeedMult(world, tile.x, tile.y);
+      b.inWorkshop = workshopMult > 1;
       if (b.hasMat) {
-        b.timer = (b.timer || 0) + dt * speedMult;
+        b.timer = (b.timer || 0) + dt * speedMult * workshopMult;
         b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
         b.opStatus = 'running';
         if (b.timer >= cycle) {
@@ -2195,7 +2263,7 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
           const source = drone.carryIndustrial ? 'drone_industry' : 'drone_crop';
           if (_settleDroneCargoOnce(game, drone.carryItem, cQty, dlvId, !!drone.carryIndustrial, source)) {
             if (game.activeLayer === 'surface') {
-              game.spawnFloat?.(drone.hubX, drone.hubY - 12, `🛸 +${cQty}`, '#38f9d7');
+              game.spawnFloat?.(drone.hubX, drone.hubY - 12, `灵机入库 +${cQty}`, '#38f9d7');
             }
           }
         }
@@ -2444,7 +2512,7 @@ export function placeFactoryStamp(game, stampId, tx, ty) {
   game.stats.buildingsPlaced = (game.stats.buildingsPlaced || 0) + placed;
   game.audio?.play?.('build');
   const modeHint = blueprints > 0 ? `（含 ${blueprints} 座施工蓝图，门人正赶来营造！）` : '（已全线通电待产！）';
-  game.spawnFloat?.(tx * TILE_SIZE + 16, ty * TILE_SIZE - 12, `📐 ${stamp.name}`, '#38f9d7');
+  game.spawnFloat?.(tx * TILE_SIZE + 16, ty * TILE_SIZE - 12, `落图 · ${stamp.name}`, '#38f9d7');
   game.toast?.(`📐 一键铺设【${stamp.name}】成功！${modeHint}`, 'good');
   game.addLog?.(`天工速建：一键铺设【${stamp.name}】(${placed} 座设施)${modeHint}`, 'good');
   return { ok: true, placed, blueprints, stamp };

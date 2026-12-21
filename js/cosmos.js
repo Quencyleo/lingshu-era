@@ -310,34 +310,219 @@ function _generateCosmicLayer(game, scaleIndex) {
   return nodes;
 }
 
+export const MAX_COSMIC_SCALE = 64;
+
+function _isPlainObj(v) {
+  return !!(v && typeof v === 'object' && !Array.isArray(v));
+}
+
+function _sanitizeCosmicNode(node, scaleIndex) {
+  if (!_isPlainObj(node)) return null;
+  if (typeof node.id !== 'string' || !node.id.trim() || node.id.length > 64) return null;
+  const x = (typeof node.x === 'number' && Number.isFinite(node.x)) ? node.x : 310;
+  const y = (typeof node.y === 'number' && Number.isFinite(node.y)) ? node.y : 280;
+  const garrison = (typeof node.garrison === 'number' && Number.isFinite(node.garrison) && node.garrison >= 0)
+    ? Math.min(1e7, Math.round(node.garrison))
+    : 10;
+  const tax = (typeof node.tax === 'number' && Number.isFinite(node.tax) && node.tax >= 0) ? Math.min(1e9, node.tax) : 0;
+  const sciTax = (typeof node.sciTax === 'number' && Number.isFinite(node.sciTax) && node.sciTax >= 0) ? Math.min(1e9, node.sciTax) : 0;
+  const spiritTax = (typeof node.spiritTax === 'number' && Number.isFinite(node.spiritTax) && node.spiritTax >= 0) ? Math.min(1e9, node.spiritTax) : 0;
+  const relation = (typeof node.relation === 'number' && Number.isFinite(node.relation))
+    ? Math.max(-100, Math.min(100, Math.round(node.relation)))
+    : 0;
+  const megastructures = Array.isArray(node.megastructures)
+    ? Array.from(new Set(node.megastructures.filter(mid => typeof mid === 'string' && Object.hasOwn(COSMIC_MEGASTRUCTURES, mid))))
+    : [];
+  return {
+    ...node,
+    id: node.id.trim(),
+    name: (typeof node.name === 'string' && node.name.trim()) ? node.name.trim().slice(0, 48) : '未知星域',
+    faction: (typeof node.faction === 'string' && node.faction.trim()) ? node.faction.trim().slice(0, 32) : 'neutral',
+    factionName: (typeof node.factionName === 'string' && node.factionName.trim()) ? node.factionName.trim().slice(0, 48) : '星域诸侯',
+    x,
+    y,
+    garrison,
+    tax,
+    sciTax,
+    spiritTax,
+    relation,
+    cosmicScale: scaleIndex,
+    scaleIndex,
+    megastructures,
+  };
+}
+
+export function sanitizeCosmicState(raw, { strictUnlockedLayers = true } = {}) {
+  const base = {
+    maxScale: 0, viewingScale: 0, layers: {}, layerLaws: {}, relics: [],
+    pendingRelicChoices: [], scaleProofs: {}, spaceWinsByScale: {},
+    orbitalShipLocation: null, orbitalSupportBuff: null, lastOrbitalSupportAt: -999,
+  };
+  if (!_isPlainObj(raw)) return base;
+
+  const cleanLayers = {};
+  let highestLayerScale = 0;
+  if (_isPlainObj(raw.layers)) {
+    for (const [key, nodes] of Object.entries(raw.layers)) {
+      if (!/^[1-9]\d*$/.test(key)) continue;
+      const s = Number(key);
+      if (!Number.isSafeInteger(s) || s < 1 || s > MAX_COSMIC_SCALE) continue;
+      if (!Array.isArray(nodes)) continue;
+      const validNodes = [];
+      for (const n of nodes.slice(0, 32)) {
+        const clean = _sanitizeCosmicNode(n, s);
+        if (clean) validNodes.push(clean);
+      }
+      if (validNodes.length > 0) {
+        cleanLayers[String(s)] = validNodes;
+        if (s > highestLayerScale) highestLayerScale = s;
+      }
+    }
+  }
+
+  let maxScale = 0;
+  if (typeof raw.maxScale === 'number' && Number.isSafeInteger(raw.maxScale) && raw.maxScale >= 0) {
+    if (strictUnlockedLayers) {
+      maxScale = Math.min(MAX_COSMIC_SCALE, raw.maxScale, highestLayerScale);
+    } else if (raw.maxScale <= MAX_COSMIC_SCALE) {
+      maxScale = raw.maxScale;
+    } else {
+      // 运行时被篡改至超大尺度（如 1e20）时立即收敛至真实已解锁层上限，彻底防死循环
+      maxScale = Math.min(MAX_COSMIC_SCALE, highestLayerScale);
+    }
+  } else {
+    maxScale = Math.min(MAX_COSMIC_SCALE, highestLayerScale);
+  }
+
+  let viewingScale = 0;
+  if (typeof raw.viewingScale === 'number' && Number.isSafeInteger(raw.viewingScale) && raw.viewingScale >= 0) {
+    viewingScale = Math.min(maxScale, raw.viewingScale);
+  }
+
+  const cleanLayerLaws = {};
+  if (_isPlainObj(raw.layerLaws)) {
+    for (const [key, laws] of Object.entries(raw.layerLaws)) {
+      if (!/^[1-9]\d*$/.test(key)) continue;
+      const s = Number(key);
+      if (!Number.isSafeInteger(s) || s < 1 || s > MAX_COSMIC_SCALE) continue;
+      if (Array.isArray(laws)) {
+        cleanLayerLaws[String(s)] = laws.filter(l => typeof l === 'string' && Object.hasOwn(COSMIC_LAYER_LAWS, l)).slice(0, 8);
+      }
+    }
+  }
+
+  const relics = Array.isArray(raw.relics)
+    ? Array.from(new Set(raw.relics.filter(r => typeof r === 'string' && Object.hasOwn(COSMIC_RELICS, r))))
+    : [];
+  const pendingRelicChoices = Array.isArray(raw.pendingRelicChoices)
+    ? Array.from(new Set(raw.pendingRelicChoices.filter(r => typeof r === 'string' && Object.hasOwn(COSMIC_RELICS, r)))).slice(0, 6)
+    : [];
+
+  const cleanProofs = {};
+  if (_isPlainObj(raw.scaleProofs)) {
+    for (const [key, val] of Object.entries(raw.scaleProofs)) {
+      if (!/^\d+$/.test(key)) continue;
+      const s = Number(key);
+      if (!Number.isSafeInteger(s) || s < 0 || s > MAX_COSMIC_SCALE || !_isPlainObj(val)) continue;
+      cleanProofs[String(s)] = {
+        manualWins: (typeof val.manualWins === 'number' && Number.isFinite(val.manualWins) && val.manualWins >= 0) ? Math.floor(val.manualWins) : 0,
+        allies: (typeof val.allies === 'number' && Number.isFinite(val.allies) && val.allies >= 0) ? Math.floor(val.allies) : 0,
+      };
+    }
+  }
+
+  const cleanWins = {};
+  if (_isPlainObj(raw.spaceWinsByScale)) {
+    for (const [key, val] of Object.entries(raw.spaceWinsByScale)) {
+      if (!/^\d+$/.test(key)) continue;
+      const s = Number(key);
+      if (!Number.isSafeInteger(s) || s < 0 || s > MAX_COSMIC_SCALE) continue;
+      if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+        cleanWins[String(s)] = Math.floor(val);
+      }
+    }
+  }
+
+  const orbitalShipLocation = _isPlainObj(raw.orbitalShipLocation)
+    ? {
+        ...raw.orbitalShipLocation,
+        scale: (typeof raw.orbitalShipLocation.scale === 'number' && Number.isSafeInteger(raw.orbitalShipLocation.scale) && raw.orbitalShipLocation.scale >= 0)
+          ? Math.min(maxScale, raw.orbitalShipLocation.scale)
+          : 0,
+        nodeId: typeof raw.orbitalShipLocation.nodeId === 'string' ? raw.orbitalShipLocation.nodeId.slice(0, 64) : null,
+      }
+    : null;
+  const orbitalSupportBuff = _isPlainObj(raw.orbitalSupportBuff) ? { ...raw.orbitalSupportBuff } : null;
+  const lastOrbitalSupportAt = Number.isFinite(raw.lastOrbitalSupportAt) ? raw.lastOrbitalSupportAt : -999;
+
+  return {
+    maxScale,
+    viewingScale,
+    layers: cleanLayers,
+    layerLaws: cleanLayerLaws,
+    relics,
+    pendingRelicChoices,
+    scaleProofs: cleanProofs,
+    spaceWinsByScale: cleanWins,
+    orbitalShipLocation,
+    orbitalSupportBuff,
+    lastOrbitalSupportAt,
+  };
+}
+
 export function ensureCosmicState(game) {
   if (!game) {
-    return {
-      maxScale: 0, viewingScale: 0, layers: {}, layerLaws: {}, relics: [],
-      pendingRelicChoices: [], scaleProofs: {}, spaceWinsByScale: {},
-      orbitalShipLocation: null, orbitalSupportBuff: null, lastOrbitalSupportAt: -999,
-    };
+    return sanitizeCosmicState(null, { strictUnlockedLayers: false });
   }
-  if (!game.cosmos || typeof game.cosmos !== 'object') {
-    game.cosmos = {
-      maxScale: 0, viewingScale: 0, layers: {}, layerLaws: {}, relics: [],
-      pendingRelicChoices: [], scaleProofs: {}, spaceWinsByScale: {},
-      orbitalShipLocation: null, orbitalSupportBuff: null, lastOrbitalSupportAt: -999,
-    };
+  if (!_isPlainObj(game.cosmos)) {
+    game.cosmos = sanitizeCosmicState(null, { strictUnlockedLayers: false });
+    return game.cosmos;
   }
-  if (typeof game.cosmos.maxScale !== 'number' || game.cosmos.maxScale < 0) game.cosmos.maxScale = 0;
-  if (typeof game.cosmos.viewingScale !== 'number' || game.cosmos.viewingScale < 0) game.cosmos.viewingScale = 0;
-  if (game.cosmos.viewingScale > game.cosmos.maxScale) game.cosmos.viewingScale = game.cosmos.maxScale;
-  if (!game.cosmos.layers || typeof game.cosmos.layers !== 'object') game.cosmos.layers = {};
-  if (!game.cosmos.layerLaws || typeof game.cosmos.layerLaws !== 'object') game.cosmos.layerLaws = {};
-  if (!Array.isArray(game.cosmos.relics)) game.cosmos.relics = [];
-  if (!Array.isArray(game.cosmos.pendingRelicChoices)) game.cosmos.pendingRelicChoices = [];
-  if (!game.cosmos.scaleProofs || typeof game.cosmos.scaleProofs !== 'object') game.cosmos.scaleProofs = {};
-  if (!game.cosmos.spaceWinsByScale || typeof game.cosmos.spaceWinsByScale !== 'object') game.cosmos.spaceWinsByScale = {};
-  if (game.cosmos.orbitalShipLocation === undefined) game.cosmos.orbitalShipLocation = null;
-  if (game.cosmos.orbitalSupportBuff === undefined) game.cosmos.orbitalSupportBuff = null;
-  if (!Number.isFinite(game.cosmos.lastOrbitalSupportAt)) game.cosmos.lastOrbitalSupportAt = -999;
-  return game.cosmos;
+  const c = game.cosmos;
+  if (!_isPlainObj(c.layers)) c.layers = {};
+  let highestLayerScale = 0;
+  for (const [key, nodes] of Object.entries(c.layers)) {
+    if (!/^[1-9]\d*$/.test(key)) {
+      delete c.layers[key];
+      continue;
+    }
+    const s = Number(key);
+    if (!Number.isSafeInteger(s) || s < 1 || s > MAX_COSMIC_SCALE || !Array.isArray(nodes)) {
+      delete c.layers[key];
+      continue;
+    }
+    let hasBad = false;
+    for (let i = 0; i < nodes.length; i++) {
+      if (!_isPlainObj(nodes[i]) || typeof nodes[i].id !== 'string' || !nodes[i].id.trim()) {
+        hasBad = true;
+        break;
+      }
+    }
+    if (hasBad) {
+      const filtered = nodes.map(n => _sanitizeCosmicNode(n, s)).filter(Boolean);
+      if (filtered.length > 0) c.layers[key] = filtered;
+      else { delete c.layers[key]; continue; }
+    }
+    if (c.layers[key].length > 0 && s > highestLayerScale) highestLayerScale = s;
+  }
+  if (typeof c.maxScale !== 'number' || !Number.isSafeInteger(c.maxScale) || c.maxScale < 0) {
+    c.maxScale = highestLayerScale;
+  } else if (c.maxScale > MAX_COSMIC_SCALE) {
+    c.maxScale = Math.min(MAX_COSMIC_SCALE, highestLayerScale);
+  }
+  if (typeof c.viewingScale !== 'number' || !Number.isSafeInteger(c.viewingScale) || c.viewingScale < 0) {
+    c.viewingScale = 0;
+  }
+  if (c.viewingScale > c.maxScale) c.viewingScale = c.maxScale;
+  if (!_isPlainObj(c.layerLaws)) c.layerLaws = {};
+  if (!Array.isArray(c.relics)) c.relics = [];
+  if (!Array.isArray(c.pendingRelicChoices)) c.pendingRelicChoices = [];
+  if (!_isPlainObj(c.scaleProofs)) c.scaleProofs = {};
+  if (!_isPlainObj(c.spaceWinsByScale)) c.spaceWinsByScale = {};
+  if (c.orbitalShipLocation === undefined) c.orbitalShipLocation = null;
+  if (c.orbitalSupportBuff === undefined) c.orbitalSupportBuff = null;
+  if (!Number.isFinite(c.lastOrbitalSupportAt)) c.lastOrbitalSupportAt = -999;
+  return c;
 }
 
 // ============================================================================
@@ -816,10 +1001,11 @@ export function recordCosmicAlliance(game, scaleIndex = 0) {
 }
 
 export function getCosmicNodes(game, scaleIndex = 0) {
-  const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
+  const rawS = Math.floor(Number(scaleIndex) || 0);
+  const s = Math.max(0, Math.min(MAX_COSMIC_SCALE, rawS));
   const cosmos = ensureCosmicState(game);
   if (s === 0) {
-    return Array.isArray(game?.settlements) ? game.settlements : [];
+    return Array.isArray(game?.settlements) ? game.settlements.filter(n => _isPlainObj(n)) : [];
   }
   const key = String(s);
   if (!Array.isArray(cosmos.layers[key]) || cosmos.layers[key].length === 0) {
@@ -829,6 +1015,7 @@ export function getCosmicNodes(game, scaleIndex = 0) {
     cosmos.layerLaws[key] = _generateLayerLaws(s);
   }
   for (const node of cosmos.layers[key]) {
+    if (!node || typeof node !== 'object') continue;
     if (node.cosmicScale !== s) node.cosmicScale = s;
     if (!Array.isArray(node.megastructures)) node.megastructures = [];
   }
@@ -840,9 +1027,9 @@ export function getCosmicMegastructureCounts(game) {
   const counts = { dyson_ring: 0, dim_cannon: 0, star_hub: 0, total: 0 };
   for (const [key, nodes] of Object.entries(cosmos.layers || {})) {
     const s = Number(key);
-    if (!Number.isFinite(s) || s < 1 || !Array.isArray(nodes)) continue;
+    if (!Number.isSafeInteger(s) || s < 1 || s > MAX_COSMIC_SCALE || !Array.isArray(nodes)) continue;
     for (const n of nodes) {
-      if (n.faction !== 'player' || !Array.isArray(n.megastructures)) continue;
+      if (!n || typeof n !== 'object' || n.faction !== 'player' || !Array.isArray(n.megastructures)) continue;
       for (const mid of n.megastructures) {
         if (counts[mid] !== undefined) counts[mid] += 1;
         counts.total += 1;
@@ -982,10 +1169,17 @@ export function calculateCosmicPower(game) {
   const orbitalShip = shipMetrics.powerBonus || 0;
   const realCorePower = 12 + realm + daoSkills + equipment + army + beasts + farming + factory + tech + orbitalShip;
 
-  let territoryRaw = cosmos.maxScale * 18;
-  for (let s = 0; s <= cosmos.maxScale; s++) {
-    const nodes = s === 0 ? (game?.settlements || []) : (cosmos.layers[String(s)] || []);
-    const conquered = nodes.filter(n => n.faction === 'player' && n.id !== 'capital' && !n.isHome).length;
+  const safeMaxScale = Math.min(MAX_COSMIC_SCALE, Math.max(0, cosmos.maxScale || 0));
+  let territoryRaw = safeMaxScale * 18;
+  const surfaceNodes = Array.isArray(game?.settlements) ? game.settlements : [];
+  const surfaceConquered = surfaceNodes.filter(n => n && typeof n === 'object' && n.faction === 'player' && n.id !== 'capital' && !n.isHome).length;
+  if (surfaceConquered > 0) {
+    territoryRaw += surfaceConquered * 10;
+  }
+  for (const [key, nodes] of Object.entries(cosmos.layers || {})) {
+    const s = Number(key);
+    if (!Number.isSafeInteger(s) || s < 1 || s > safeMaxScale || !Array.isArray(nodes)) continue;
+    const conquered = nodes.filter(n => n && typeof n === 'object' && n.faction === 'player' && n.id !== 'capital' && !n.isHome).length;
     if (conquered > 0) {
       territoryRaw += conquered * (10 + s * 8);
     }
@@ -1139,13 +1333,17 @@ export function ascendToNextScale(game, force = false) {
     return { ok: false, ...check };
   }
 
-  cosmos.maxScale = curScale + 1;
-  cosmos.viewingScale = cosmos.maxScale;
-  const nextScale = cosmos.maxScale;
-  const nextMeta = getScaleMeta(nextScale);
+  if (curScale >= MAX_COSMIC_SCALE) {
+    game.toast?.(`🌌 已达诸天升维边界（第 ${MAX_COSMIC_SCALE} 重多元宇宙）！`, 'warn');
+    return { ok: false, reason: 'max_scale_reached', ...check };
+  }
 
-  // 立即生成新尺度星图与宇宙法则
+  const nextScale = curScale + 1;
+  // 先生成新尺度星图与宇宙法则，再推进 maxScale / viewingScale，保持已解锁层与 maxScale 严格一致
   getCosmicNodes(game, nextScale);
+  cosmos.maxScale = nextScale;
+  cosmos.viewingScale = nextScale;
+  const nextMeta = getScaleMeta(nextScale);
   const laws = getCosmicLayerLaws(game, nextScale);
 
   const creditBonus = 350 * nextScale;
@@ -1376,6 +1574,7 @@ export function collectCosmicTribute(game) {
     const lawTributeMult = laws.reduce((m, l) => m * (l.effects?.tributeMult || 1), 1);
     let highOwned = 0;
     for (const n of nodes) {
+      if (!n || typeof n !== 'object') continue;
       if (n.faction === 'player') {
         const hasHub = Array.isArray(n.megastructures) && n.megastructures.includes('star_hub');
         if (hasHub) starHubCount++;
@@ -1669,7 +1868,8 @@ export function getOrbitalShipSupportSummary(game) {
   const cooldownLeft = Math.max(0, Math.ceil(12 - (now - cosmos.lastOrbitalSupportAt)));
   const reachableScales = [];
   if (metrics.operational) {
-    for (let s = 0; s <= cosmos.maxScale; s++) {
+    const safeMax = Math.min(MAX_COSMIC_SCALE, Math.max(0, cosmos.maxScale || 0));
+    for (let s = 0; s <= safeMax; s++) {
       const dist = Math.abs(s - metrics.currentScale);
       if (dist === 0 || (metrics.hasWarp && dist <= metrics.warpRange)) {
         reachableScales.push({ scale: s, name: getScaleMeta(s).name, shortName: getScaleMeta(s).shortName, dist });
@@ -1700,11 +1900,12 @@ const BOND_DISPLAY_NAMES = {
 export function canStartApexTrial(game) {
   const cosmos = ensureCosmicState(game);
   const cfg = APEX_TRIAL_CONFIG;
-  const maxScale = cosmos.maxScale || 0;
+  const maxScale = Math.min(MAX_COSMIC_SCALE, Math.max(0, cosmos.maxScale || 0));
   let ownedHigh = 0;
-  for (let s = cfg.reqScale; s <= maxScale; s++) {
-    const nodes = cosmos.layers[String(s)] || [];
-    ownedHigh += nodes.filter(n => n && n.faction === 'player' && !n.isHome).length;
+  for (const [key, nodes] of Object.entries(cosmos.layers || {})) {
+    const s = Number(key);
+    if (!Number.isSafeInteger(s) || s < cfg.reqScale || s > maxScale || !Array.isArray(nodes)) continue;
+    ownedHigh += nodes.filter(n => n && typeof n === 'object' && n.faction === 'player' && !n.isHome).length;
   }
   const powerCur = calculateCosmicPower(game).total;
   const devBypass = !!(game?._devUnlocked || game?._devGodMode);

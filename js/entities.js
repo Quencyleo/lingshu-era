@@ -7,7 +7,8 @@ import {
 import {
   CHUNK_SIZE, isTileBlocked, hasMountainRock, clearMountainRock, findReachableSpawn,
   regrowWildNature, getTile, markTileDirty, syncBuildingIndexForTile, syncCropIndexForTile,
-  forEachLoadedTile, forEachBuildingTile, forEachTilledTile, ensureChunk
+  forEachLoadedTile, forEachBuildingTile, forEachTilledTile, ensureChunk,
+  getBuildingAnchorTile, removeMultiTileBuilding, recomputeMultiBlockStructures
 } from './world.js';
 import { openNpcDialogue } from './portraits.js';
 import { getCosmicRelicModifiers, getNgPlusModifiers } from './cosmos.js';
@@ -25,6 +26,11 @@ import * as ScavengeMod from './scavengeMod.js';
 import * as EnemyAI from './enemyAI.js';
 import * as RealmPowers from './realmPowers.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
+
+const MAX_MOVE_STEPS = 16;
+const MAX_TRACE_TILES = 256;
+const DEV_ASSERTIONS = import.meta.env?.DEV || !globalThis.location ||
+  ['localhost', '127.0.0.1', '::1', '[::1]'].includes(globalThis.location.hostname);
 
 function setHitStop(game, sec) {
   if (!game || !Number.isFinite(sec) || sec <= 0) return;
@@ -702,6 +708,368 @@ function getCaveCultivationMult(game, x, y) {
   return 1.0;
 }
 
+function _tileContainedInStructure(struct, tx, ty, key) {
+  if (!struct || typeof struct !== 'object') return false;
+  if (struct.tiles) {
+    if (typeof struct.tiles.has === 'function' && struct.tiles.has(key)) return true;
+    if (Array.isArray(struct.tiles)) {
+      for (const item of struct.tiles) {
+        if (item === key) return true;
+        if (Array.isArray(item) && item[0] === tx && item[1] === ty) return true;
+        if (item && typeof item === 'object' && ((item.x === tx && item.y === ty) || (item.tx === tx && item.ty === ty))) {
+          return true;
+        }
+      }
+    }
+  }
+  const box = struct.bounds || struct;
+  if (Number.isFinite(box.minX) && Number.isFinite(box.minY) && Number.isFinite(box.maxX) && Number.isFinite(box.maxY)) {
+    if (tx >= box.minX && tx <= box.maxX && ty >= box.minY && ty <= box.maxY) return true;
+  } else if (Number.isFinite(box.x) && Number.isFinite(box.y) && Number.isFinite(box.w) && Number.isFinite(box.h)) {
+    if (tx >= box.x && tx < box.x + box.w && ty >= box.y && ty < box.y + box.h) return true;
+  }
+  const cx = Number.isFinite(struct.cx) ? struct.cx : (Number.isFinite(struct.centerX) ? struct.centerX : null);
+  const cy = Number.isFinite(struct.cy) ? struct.cy : (Number.isFinite(struct.centerY) ? struct.centerY : null);
+  if (cx !== null && cy !== null && Number.isFinite(struct.radius) && struct.radius > 0) {
+    if (Math.hypot(tx - cx, ty - cy) <= struct.radius) return true;
+  }
+  return false;
+}
+
+/** v3.3.1 O(1) 查询地块所属多方块房间（bedroom / workshop / storage_hall / pasture） */
+export function getMultiBlockRoomAt(world, tx, ty) {
+  if (!world || !Number.isFinite(tx) || !Number.isFinite(ty)) return null;
+  const key = `${tx},${ty}`;
+  const index = world._roomByTile;
+  if (index) {
+    const hit = typeof index.get === 'function' ? index.get(key) : index[key];
+    if (hit && typeof hit === 'object') return hit;
+    if (typeof hit === 'number' && Array.isArray(world.multiBlockRooms)) {
+      return world.multiBlockRooms[hit] || null;
+    }
+    if (typeof hit === 'string') {
+      if (Array.isArray(world.multiBlockRooms)) {
+        const byId = world.multiBlockRooms.find((r) => r && (r.id === hit || r.type === hit || r.kind === hit));
+        if (byId) return byId;
+      }
+      return { type: hit };
+    }
+  }
+  const rooms = world.multiBlockRooms;
+  if (!Array.isArray(rooms) || rooms.length === 0) return null;
+  for (const r of rooms) {
+    if (_tileContainedInStructure(r, tx, ty, key)) return r;
+  }
+  return null;
+}
+
+/** v3.3.1 O(1) 查询地块是否处于四柱聚灵大阵范围内（spiritArrays / _arrayByTile） */
+export function getSpiritArrayAt(world, tx, ty) {
+  if (!world || !Number.isFinite(tx) || !Number.isFinite(ty)) return null;
+  const key = `${tx},${ty}`;
+  const index = world._arrayByTile;
+  if (index) {
+    const hit = typeof index.get === 'function' ? index.get(key) : index[key];
+    if (hit && typeof hit === 'object') return hit.active === false ? null : hit;
+    if (typeof hit === 'number' && Array.isArray(world.spiritArrays)) {
+      const a = world.spiritArrays[hit];
+      return (a && a.active !== false) ? a : null;
+    }
+    if (typeof hit === 'string') {
+      if (Array.isArray(world.spiritArrays)) {
+        const byId = world.spiritArrays.find((a) => a && a.active !== false && (a.id === hit || a.type === hit));
+        if (byId) return byId;
+      }
+      return { id: hit, active: true };
+    }
+    if (hit === true) return { active: true };
+  }
+  const arrays = world.spiritArrays;
+  if (!Array.isArray(arrays) || arrays.length === 0) return null;
+  for (const a of arrays) {
+    if (!a || a.active === false) continue;
+    if (_tileContainedInStructure(a, tx, ty, key)) return a;
+  }
+  return null;
+}
+
+/** v3.3.1 四柱聚灵大阵修炼速度倍率：阵内 2.0×，阵外 1.0× */
+export function getSpiritArrayCultivationMult(game, x, y) {
+  const w = game?.getCurrentWorld?.() || game?.worlds?.surface;
+  if (!w || !Number.isFinite(x) || !Number.isFinite(y)) return 1.0;
+  const arr = getSpiritArrayAt(w, Math.floor(x / TILE_SIZE), Math.floor(y / TILE_SIZE));
+  if (!arr) return 1.0;
+  const m = Number.isFinite(arr.cultMult) ? arr.cultMult : arr.cultivationMult;
+  return Number.isFinite(m) && m > 1 ? m : 2.0;
+}
+
+/** v3.3.1 弟子厢房房间加成查询：厢房内气血与心情恢复 +45% (×1.45) 且雨天不淋湿 */
+export function getDiscipleRoomBonuses(world, x, y) {
+  if (!world || !Number.isFinite(x) || !Number.isFinite(y)) {
+    return { room: null, inBedroom: false, hpRegenMult: 1.0, moodRegenMult: 1.0, dryInRain: false };
+  }
+  const room = getMultiBlockRoomAt(world, Math.floor(x / TILE_SIZE), Math.floor(y / TILE_SIZE));
+  const rType = room?.type || room?.kind;
+  const inBedroom = rType === 'bedroom';
+  return {
+    room,
+    inBedroom,
+    hpRegenMult: inBedroom ? 1.45 : 1.0,
+    moodRegenMult: inBedroom ? 1.45 : 1.0,
+    dryInRain: inBedroom,
+  };
+}
+
+// v3.3.1 双轨硬核灵兽生态驯服规格（优先读取 config.js BEAST_SPECIES 字段，带全物种默认回退）
+const PROTECTION_RESET_SECONDS = 8; // 没有遭遇编号的野怪，连续 8 秒无人追击视作脱战。
+const PEACEFUL_BEAST_SPECIES = new Set(['spirit_stag', 'spirit_deer', 'xuanwu', 'iron_turtle']);
+const FALLBACK_BEAST_TORPOR = {
+  spirit_stag: 100,
+  spirit_deer: 100,
+  xuanwu: 150,
+  iron_turtle: 150,
+  armored_ox: 130,
+  thunder_tiger: 140,
+  white_tiger: 140,
+  azure_phoenix: 140,
+  crimson_phoenix: 140,
+  mecha_qilin: 180,
+};
+const FALLBACK_BEAST_PREMIUM_FOOD = {
+  spirit_stag: 'lingzhi',
+  spirit_deer: 'lingzhi',
+  xuanwu: 'lingzhi',
+  iron_turtle: 'lingzhi',
+  armored_ox: 'spirit_meal',
+  thunder_tiger: 'spirit_jerky',
+  white_tiger: 'spirit_jerky',
+  azure_phoenix: 'pill_foundation',
+  crimson_phoenix: 'pill_foundation',
+  mecha_qilin: 'pill_foundation',
+};
+const FALLBACK_FOOD_NAMES = {
+  rice: '灵稻',
+  meat: '异兽鲜肉',
+  fish: '灵泉锦鲤',
+  lingzhi: '九叶灵芝',
+  spirit_meal: '灵米仙膳',
+  spirit_jerky: '灵肉干',
+  spirit_stone: '纯化灵石',
+  pill_qi: '聚气丹',
+  pill_foundation: '筑基灵丹',
+  ration: '军用口粮',
+};
+
+export function getBeastTameSpec(speciesId) {
+  const sp = BEAST_SPECIES?.[speciesId] || {};
+  const tameMode = sp.tameMode || (PEACEFUL_BEAST_SPECIES.has(speciesId) ? 'peaceful' : 'knockout');
+  const maxTorpor = Number.isFinite(sp.maxTorpor) && sp.maxTorpor > 0
+    ? sp.maxTorpor
+    : (FALLBACK_BEAST_TORPOR[speciesId] || 130);
+  const favFood = sp.favFood || sp.food || (tameMode === 'peaceful' ? 'rice' : 'meat');
+  const premiumFood = sp.premiumFood || FALLBACK_BEAST_PREMIUM_FOOD[speciesId] || 'lingzhi';
+  const skittishRadius = Number.isFinite(sp.skittishRadius)
+    ? sp.skittishRadius
+    : (tameMode === 'peaceful' ? 155 : 0);
+  return { tameMode, maxTorpor, favFood, premiumFood, skittishRadius };
+}
+
+export function ensureBeastTameFields(beast) {
+  if (!beast || typeof beast !== 'object') return null;
+  const spec = getBeastTameSpec(beast.speciesId);
+  beast.tameMode = spec.tameMode;
+  if (spec.tameMode === 'peaceful') {
+    beast.knockedOut = false;
+    beast.torpor = 0;
+    beast.enragedTimer = 0;
+  }
+  if (!Number.isFinite(beast.maxTorpor) || beast.maxTorpor <= 0) beast.maxTorpor = spec.maxTorpor;
+  if (!Number.isFinite(beast.torpor)) beast.torpor = 0;
+  if (typeof beast.knockedOut !== 'boolean') beast.knockedOut = false;
+  if (!Number.isFinite(beast.fleeTimer)) beast.fleeTimer = 0;
+  if (!Number.isFinite(beast.eatTimer)) beast.eatTimer = 0;
+  if (!Number.isFinite(beast.feedCd)) beast.feedCd = 0;
+  if (!Number.isFinite(beast.enragedTimer)) beast.enragedTimer = 0;
+  if (!Number.isFinite(beast.tameQuality)) beast.tameQuality = 100;
+  if (!beast.favFood) beast.favFood = spec.favFood;
+  if (!beast.premiumFood) beast.premiumFood = spec.premiumFood;
+  if (!Number.isFinite(beast.skittishRadius)) beast.skittishRadius = spec.skittishRadius;
+  return spec;
+}
+
+function getBeastFoodLabel(itemId) {
+  if (typeof itemId !== 'string' || !itemId) return '灵食';
+  return CFG.ITEMS?.[itemId]?.name || FALLBACK_FOOD_NAMES[itemId] || itemId;
+}
+
+function resolveBeastFoodFromInv(game, spec, preferredItem = null) {
+  const inv = game?.inv || {};
+  // 珍馐只在玩家明确选中时使用。交互提示和实际扣除读取同一个选择。
+  const slot = game?.getActiveSlot?.();
+  if (!preferredItem && slot?.type === 'item') preferredItem = slot.id;
+  if (preferredItem && (preferredItem === spec.premiumFood || preferredItem === spec.favFood) && (inv[preferredItem] || 0) >= 1) {
+    return { itemId: preferredItem, isPremium: preferredItem === spec.premiumFood };
+  }
+  if (spec.favFood && (inv[spec.favFood] || 0) >= 1) {
+    return { itemId: spec.favFood, isPremium: false };
+  }
+  return null;
+}
+
+export function getBeastInteractHint(game, beast) {
+  if (!beast || beast.hp <= 0) return null;
+  if (beast.tamed) {
+    return { action: 'ride', label: `骑乘 ${beast.name}`, canFeed: false, state: 'tamed' };
+  }
+  const spec = ensureBeastTameFields(beast);
+  const favLabel = getBeastFoodLabel(spec.favFood);
+  const premLabel = getBeastFoodLabel(spec.premiumFood);
+  const foodChoice = resolveBeastFoodFromInv(game, spec);
+  if (beast.tameMode === 'knockout') {
+    if (!beast.knockedOut) {
+      return {
+        action: 'tranq_required',
+        label: `野性未驯 · 需麻醉击晕 (${Math.round(beast.torpor)}/${beast.maxTorpor})`,
+        canFeed: false,
+        needFood: spec.favFood,
+        premiumFood: spec.premiumFood,
+        state: 'wild_hostile',
+      };
+    }
+    if (beast.feedCd > 0) {
+      return {
+        action: 'digesting',
+        label: `昏迷消化中 (${beast.feedCd.toFixed(1)}s)`,
+        canFeed: false,
+        state: 'knocked_out_cd',
+      };
+    }
+    return {
+      action: 'feed_knocked',
+      label: foodChoice
+        ? `投喂【${getBeastFoodLabel(foodChoice.itemId)}】驯服 (${Math.round((beast.tameProgress / Math.max(1, beast.tameReq)) * 100)}%)`
+        : `需【${favLabel}】或选中【${premLabel}】投喂`,
+      canFeed: Boolean(foodChoice),
+      needFood: spec.favFood,
+      premiumFood: spec.premiumFood,
+      state: 'knocked_out',
+    };
+  }
+  if (beast.fleeTimer > 0) {
+    return { action: 'startled', label: '受惊逃离中 · 请轻步等待', canFeed: false, state: 'fleeing' };
+  }
+  if (beast.eatTimer > 0 || beast.feedCd > 0) {
+    const waitSec = beast.eatTimer > 0 ? (beast.eatTimer + beast.feedCd) : beast.feedCd;
+    return { action: 'digesting', label: `进食消化中 (${waitSec.toFixed(1)}s)`, canFeed: false, state: 'digesting' };
+  }
+  return {
+    action: 'feed_peaceful',
+    label: foodChoice
+      ? `轻步投喂【${getBeastFoodLabel(foodChoice.itemId)}】提升信任`
+      : `需【${favLabel}】或选中【${premLabel}】投喂`,
+    canFeed: Boolean(foodChoice),
+    needFood: spec.favFood,
+    premiumFood: spec.premiumFood,
+    state: 'peaceful_ready',
+  };
+}
+
+function startlePeacefulBeast(game, beast, x, y, reason) {
+  beast.fleeTimer = Math.max(beast.fleeTimer, 4.5);
+  beast.eatTimer = 0;
+  beast.pendingMeal = null;
+  beast.panicked = true;
+  beast._fleeFromX = x;
+  beast._fleeFromY = y;
+  beast._lastStartleReason = reason;
+  game.spawnParticles?.(beast.x, beast.y + 6, '#d6d3d1', 8, { gravity: 150, vyBias: -45 });
+  if (!(beast._startleFloatCd > 0)) {
+    beast._startleFloatCd = 1.5;
+    game.spawnFloat?.(beast.x, beast.y - 20, '受惊!', '#fca5a5');
+  }
+}
+
+/** v3.3.1 冲刺/噪音/挥舞武器惊吓附近野生和平灵兽（skittishRadius 内立刻受惊逃跑！） */
+export function alertNearbyPeacefulBeasts(game, originX, originY, extraRadius = 0, reason = 'noise') {
+  if (!game || game.activeLayer !== 'surface' || !Array.isArray(game.beasts)) return 0;
+  const world = game.worlds?.surface;
+  let alerted = 0;
+  for (const b of game.beasts) {
+    if (!b || b.tamed || b.hp <= 0 || b.knockedOut) continue;
+    const spec = ensureBeastTameFields(b);
+    if (b.tameMode !== 'peaceful') continue;
+    const baseRad = b.skittishRadius || spec.skittishRadius || 155;
+    if (baseRad <= 0) continue;
+    const bRoom = world ? getMultiBlockRoomAt(world, Math.floor(b.x / TILE_SIZE), Math.floor(b.y / TILE_SIZE)) : null;
+    const inPasture = (bRoom?.type || bRoom?.kind) === 'pasture';
+    const effRad = (inPasture ? baseRad * 0.5 : baseRad) + Math.max(0, Number(extraRadius) || 0);
+    if (Math.hypot(b.x - originX, b.y - originY) <= effRad) {
+      startlePeacefulBeast(game, b, originX, originY, reason);
+      alerted += 1;
+    }
+  }
+  return alerted;
+}
+
+/** v3.3.1 废除麻醉镖直接涨驯服度：改为严格累计眩晕值 (torpor) → 激怒反扑 / 75%惊慌逃跑 / 100%麻醉击晕！ */
+export function applyTranqTorporHit(game, beast, power = 40) {
+  if (!game || !beast || beast.tamed || beast.hp <= 0) {
+    return { ok: false, reason: 'invalid' };
+  }
+  ensureBeastTameFields(beast);
+  if (beast.tameMode === 'peaceful') {
+    startlePeacefulBeast(game, beast, game.player?.x ?? beast.x, game.player?.y ?? beast.y, 'tranq');
+    game.audio?.play?.('hit');
+    return { ok: true, state: 'startled', torpor: 0, maxTorpor: beast.maxTorpor, knockedOut: false };
+  }
+  const addTorpor = Math.max(8, Math.round(Number(power) || 40));
+  const wasKnocked = Boolean(beast.knockedOut);
+  beast.torpor = Math.min(beast.maxTorpor, (beast.torpor || 0) + addTorpor);
+  beast.eatTimer = 0;
+  game.spawnParticles?.(beast.x, beast.y - 6, '#c084fc', 10);
+  game.audio?.play?.('hit');
+
+  // 已倒地昏迷时再次补射麻醉镖：安全补满眩晕值且绝不降低驯化品质！
+  if (wasKnocked) {
+    game.spawnFloat?.(beast.x, beast.y - 20, `补晕 ${Math.round(beast.torpor)}/${beast.maxTorpor}`, '#c084fc');
+    return { ok: true, state: 'topped_up', torpor: beast.torpor, maxTorpor: beast.maxTorpor, knockedOut: true };
+  }
+
+  // 眩晕值蓄满 → 彻底击晕倒地！
+  if (beast.torpor >= beast.maxTorpor) {
+    beast.knockedOut = true;
+    beast.torpor = beast.maxTorpor;
+    beast.fleeTimer = 0;
+    beast.enragedTimer = 0;
+    beast.panicked = false;
+    beast.vx = 0;
+    beast.vy = 0;
+    game.effects?.push?.({ type: 'shockwave', x: beast.x, y: beast.y, radius: 76, life: 0.44, maxLife: 0.44, color: '#a855f7' });
+    game.spawnParticles?.(beast.x, beast.y - 8, '#c084fc', 16);
+    game.spawnFloat?.(beast.x, beast.y - 22, '麻醉击晕!', '#c084fc');
+    game.toast?.(`【${beast.name}】已被镇魂麻醉击晕！快靠近按 F 投喂驯服，并守护其免受野怪袭扰！`, 'good');
+    return { ok: true, state: 'knocked_out', torpor: beast.torpor, maxTorpor: beast.maxTorpor, knockedOut: true };
+  }
+
+  const pct = Math.round((beast.torpor / beast.maxTorpor) * 100);
+  // 眩晕值 >= 75% → 高晕眩惊慌逃窜！
+  if (beast.torpor >= beast.maxTorpor * 0.75) {
+    beast.fleeTimer = Math.max(beast.fleeTimer || 0, 5.0);
+    beast.enragedTimer = 0;
+    beast.panicked = true;
+    beast._fleeFromX = game.player?.x ?? beast.x;
+    beast._fleeFromY = game.player?.y ?? beast.y;
+    game.spawnFloat?.(beast.x, beast.y - 20, `昏沉逃窜 ${pct}%`, '#d8b4fe');
+    return { ok: true, state: 'fleeing', torpor: beast.torpor, maxTorpor: beast.maxTorpor, knockedOut: false };
+  }
+
+  // 猛兽受麻醉刺激（<75%）→ 立即暴怒反扑主角！
+  beast.enragedTimer = Math.max(beast.enragedTimer || 0, 7.5);
+  beast.fleeTimer = 0;
+  game.spawnFloat?.(beast.x, beast.y - 20, `激怒反扑 ${pct}%`, '#f97316');
+  return { ok: true, state: 'enraged', torpor: beast.torpor, maxTorpor: beast.maxTorpor, knockedOut: false };
+}
+
 function resolveBasinId(world, tx, ty) {
   const dx = tx - (world?.spawnX ?? 44);
   const dy = ty - (world?.spawnY ?? 44);
@@ -922,6 +1290,7 @@ export function ensureUniqueBosses(game) {
   return false;
 }
 
+/** @param {number} x @param {number} y @param {string} [role] @param {string|null} [name] */
 export function createDisciple(x, y, role = 'worker', name = null) {
   const trait = DISCIPLE_TRAITS[Math.floor(Math.random() * DISCIPLE_TRAITS.length)];
   const bg = DISCIPLE_BACKGROUNDS[Math.floor(Math.random() * DISCIPLE_BACKGROUNDS.length)];
@@ -997,6 +1366,7 @@ export function createSiegeUnit(x, y, unitClass = 'vanguard', name = null) {
   return d;
 }
 
+/** @param {number} x @param {number} y @param {string} [name] */
 export function createMerchant(x, y, name = '青云游商·沈万山') {
   return {
     id: nextId('m'),
@@ -1020,13 +1390,15 @@ export function createMerchant(x, y, name = '青云游商·沈万山') {
   };
 }
 
+/** @param {string} speciesId @param {number} x @param {number} y @param {boolean} [tamed] */
 export function createBeast(speciesId, x, y, tamed = false) {
   const sp = BEAST_SPECIES[speciesId];
+  const spec = getBeastTameSpec(speciesId);
   return {
     id: nextId('b'),
     speciesId,
     name: sp.name,
-    x, y,
+    x, y, homeX: x, homeY: y,
     hp: sp.hp,
     maxHp: sp.hp,
     dmg: sp.dmg,
@@ -1034,6 +1406,21 @@ export function createBeast(speciesId, x, y, tamed = false) {
     tamed,
     tameProgress: tamed ? sp.tameReq : 0,
     tameReq: sp.tameReq,
+    tameMode: spec.tameMode,
+    torpor: 0,
+    maxTorpor: spec.maxTorpor,
+    knockedOut: false,
+    fleeTimer: 0,
+    eatTimer: 0,
+    feedCd: 0,
+    enragedTimer: 0,
+    tameQuality: 100,
+    tameTier: null,
+    tameTierName: null,
+    inPasture: false,
+    favFood: spec.favFood,
+    premiumFood: spec.premiumFood,
+    skittishRadius: spec.skittishRadius,
     atkCd: 0,
     gatherCd: 0,
     skillCd: 0,
@@ -1086,7 +1473,14 @@ export const GUARDIAN_BOSS_TEMPLATES = Object.freeze({
   }),
 });
 
+/** @param {string} typeId @param {number} x @param {number} y @param {number} [scale] @param {object|null} [opts] */
 export function createEnemy(typeId, x, y, scale = 1.0, opts = null) {
+  if (DEV_ASSERTIONS) {
+    console.assert(
+      typeof typeId === 'string' && typeId.length > 0 && Number.isFinite(x) && Number.isFinite(y) &&
+      Number.isFinite(scale) && scale > 0, '[createEnemy] Invalid arguments', { typeId, x, y, scale }
+    );
+  }
   const gDef = Object.prototype.hasOwnProperty.call(GUARDIAN_BOSS_TEMPLATES, typeId)
     ? GUARDIAN_BOSS_TEMPLATES[typeId]
     : null;
@@ -1263,7 +1657,7 @@ const LOOT_MAGNET_RADIUS = TILE_SIZE * 4.5; // 4.5 格自动弧线磁吸
 const LOOT_PICKUP_RADIUS = 22;
 
 function classifyLootRarity(itemId) {
-  if (!itemId) return { rarity: 'common', color: '#e2e8f0', pillarHeight: 0 };
+  if (typeof itemId !== 'string' || !itemId) return { rarity: 'common', color: '#e2e8f0', pillarHeight: 0 };
   const wep = CFG.EQUIPMENT?.weapons?.[itemId] || EQUIPMENT?.weapons?.[itemId];
   if (wep) {
     return wep.type === 'magic' || wep.orbital || wep.beam
@@ -1368,7 +1762,7 @@ export function spawnLootBurst(game, x, y, drops, opts = null) {
         id: nextId('loot'),
         itemId: ent.itemId,
         name: def?.name || ent.itemId,
-        icon: def?.icon || '✨',
+        icon: def?.name?.[0] || '物',
         qty,
         x,
         y,
@@ -2331,7 +2725,7 @@ export function toggleSwordFlight(game, forceState = null, opts = {}) {
   return { ok: true, active: false, reason: opts.autoLand ? 'qi_depleted' : 'disabled' };
 }
 
-// v3.3.0 筑基+ (realm >= 3) 蓄力「青莲剑气」：宽幅青玉弯月剑气，一剑扫倒成片竹林/野草 + 横斩群敌 + 38ms 顿帧！
+// 筑基后蓄力施放青莲剑气，横斩群敌并拨动沿途草木。
 export function releaseChargeSwordWave(game, targetX = null, targetY = null, opts = null) {
   const p = game?.player;
   if (!game || !p) return { ok: false, reason: 'no_player' };
@@ -2372,13 +2766,11 @@ export function releaseChargeSwordWave(game, targetX = null, targetY = null, opt
   const perpX = -fwdY;
   const perpY = fwdX;
 
-  // 1) 沿宽幅青玉弯月扫过地带：一剑扫倒成片野竹/松木/野草灌木（严守农田/作物/建筑/主殿/桥梁/关隘保护！）
+  // 剑气只拨动草木，不改变资源、耐久或掉落。
   const world = game.getCurrentWorld?.();
-  let foliageCleared = 0;
   let grassSwished = 0;
   if (world) {
     const visited = new Set();
-    const CLEARABLE_WILD = new Set(['bamboo', 'pine', 'tree', 'oak', 'berry_bush', 'wild_herb', 'wild_mushroom', 'bush']);
     for (let dist = 20; dist <= waveRange; dist += 18) {
       for (let lat = -waveHalfWidth; lat <= waveHalfWidth; lat += 20) {
         const sx = p.x + fwdX * dist + perpX * lat;
@@ -2388,14 +2780,7 @@ export function releaseChargeSwordWave(game, targetX = null, targetY = null, opt
         const key = `${tx},${ty}`;
         if (visited.has(key)) continue;
         visited.add(key);
-        const tile = getTile(world, tx, ty, false);
-        if (!tile) continue;
-        const resType = tile.resource?.type || '';
-        if (resType && CLEARABLE_WILD.has(resType) && !tile.building && !tile.rock && !tile.crop && !tile.tilled && !isTileProtectedFromDestruction(world, tx, ty)) {
-          if (mineResourceTile(game, tile, 999, true)) {
-            foliageCleared += 1;
-          }
-        } else if (nudgeTileSway(game, world, sx, sy, fwdX * 180, fwdY * 180, 1.8)) {
+        if (nudgeTileSway(game, world, sx, sy, fwdX * 180, fwdY * 180, 1.8)) {
           grassSwished += 1;
         }
       }
@@ -2472,7 +2857,7 @@ export function releaseChargeSwordWave(game, targetX = null, targetY = null, opt
     angle,
     waveDmg,
     enemiesHit,
-    foliageCleared,
+    foliageCleared: 0,
     grassSwished,
     hitstop: 0.038,
   };
@@ -2568,6 +2953,11 @@ function populateOuterChunksNearPlayer(game) {
   }
 }
 
+function activeAttackItemId(game) {
+  const slot = game.getActiveSlot?.() ?? game.backpackSlots?.[game.activeHotbar];
+  return slot?.id ?? null;
+}
+
 export function updatePlayer(game, dt) {
   const p = game.player;
 
@@ -2608,8 +2998,10 @@ export function updatePlayer(game, dt) {
 
   // 100ms 攻击输入缓冲：冷却结束瞬间无缝接出下一剑，挥剑连击手感丝滑！
   if ((p.attackBuffer || 0) > 0) {
-    p.attackBuffer = Math.max(0, p.attackBuffer - dt);
-    if (p.atkCd <= 0 && !p.downed && !p.seatedAtPalace && !game.fishing?.active && !game.fishingMini?.active) {
+    const sameItem = p.attackBufferSlot === game.activeHotbar &&
+      p.attackBufferItemId === activeAttackItemId(game) && p.attackBufferWeapon === p.weapon;
+    p.attackBuffer = sameItem ? Math.max(0, p.attackBuffer - dt) : 0;
+    if (sameItem && p.atkCd <= 0 && !p.downed && !p.seatedAtPalace && !game.fishing?.active && !game.fishingMini?.active) {
       const bx = Number.isFinite(p.attackBufferX) ? p.attackBufferX : (p.x + Math.cos(p.facing || 0) * 80);
       const by = Number.isFinite(p.attackBufferY) ? p.attackBufferY : (p.y + Math.sin(p.facing || 0) * 80);
       p.attackBuffer = 0;
@@ -2714,20 +3106,40 @@ export function updatePlayer(game, dt) {
     }
   }
 
-  // 端坐太初宗门大殿宝座：锁定身形进入宗主运筹冥想状态（持续增长修为、灵气与道心！）
+  // v3.3.1 四柱聚灵大阵感应：阵内打坐/静修修炼速度直接翻倍 (2×) 且灵气回复加速
+  const curWForArray = game.getCurrentWorld?.();
+  const activeSpiritArray = curWForArray
+    ? getSpiritArrayAt(curWForArray, Math.floor(p.x / TILE_SIZE), Math.floor(p.y / TILE_SIZE))
+    : null;
+  const spiritArrayCultMult = activeSpiritArray
+    ? (Number.isFinite(activeSpiritArray.cultMult) && activeSpiritArray.cultMult > 1
+      ? activeSpiritArray.cultMult
+      : (Number.isFinite(activeSpiritArray.cultivationMult) && activeSpiritArray.cultivationMult > 1 ? activeSpiritArray.cultivationMult : 2.0))
+    : 1.0;
+  p.inSpiritArray = Boolean(activeSpiritArray);
+  p.spiritArrayCultMult = spiritArrayCultMult;
+
+  // 端坐太初宗门大殿宝座：锁定身形进入宗主运筹冥想状态（持续增长修为、灵气与道心！位于聚灵大阵内再享 2× 修炼速度！）
   if (p.seatedAtPalace) {
     if (p.palaceSeatPos) {
       p.x = p.palaceSeatPos.x;
       p.y = p.palaceSeatPos.y;
     }
     const cultMult = hasDaoSkillFlag(p, 'unity_heaven') ? 1.4 : 1.0;
-    p.cult += dt * 1.2 * cultMult;
-    p.qi = Math.min(p.maxQi, p.qi + dt * 2.5);
+    p.cult += dt * 1.2 * cultMult * spiritArrayCultMult;
+    p.qi = Math.min(p.maxQi, p.qi + dt * 2.5 * (activeSpiritArray ? 1.5 : 1.0));
     p.sanity = Math.min(100, p.sanity + dt * 3.5);
     p.inDarkness = false;
     p.darkTimer = 0;
     if (Math.random() < dt * 1.5) {
-      game.spawnParticles(p.x + (Math.random() - 0.5) * 18, p.y - 12, '#e9c46a', 1);
+      game.spawnParticles(p.x + (Math.random() - 0.5) * 18, p.y - 12, activeSpiritArray ? '#38f9d7' : '#e9c46a', 1);
+    }
+  } else if (activeSpiritArray && !p.downed) {
+    // 站立或吐纳于四柱聚灵大阵之中：天地灵气倒灌，持续获得 2× 阵法修炼增益！
+    const cultMult = hasDaoSkillFlag(p, 'unity_heaven') ? 1.4 : 1.0;
+    p.cult += dt * 1.2 * cultMult * spiritArrayCultMult;
+    if (Math.random() < dt * 1.8) {
+      game.spawnParticles?.(p.x + (Math.random() - 0.5) * 20, p.y - 10, '#38f9d7', 1);
     }
   }
 
@@ -2779,7 +3191,7 @@ export function updatePlayer(game, dt) {
     const dxTotal = (p.dashVx || 0) * easeMult * stepDt;
     const dyTotal = (p.dashVy || 0) * easeMult * stepDt;
     const stepDist = Math.hypot(dxTotal, dyTotal);
-    const subSteps = Math.max(1, Math.ceil(stepDist / 6));
+    const subSteps = Math.min(MAX_MOVE_STEPS, Math.max(1, Math.ceil(stepDist / 6)));
     const sdx = dxTotal / subSteps;
     const sdy = dyTotal / subSteps;
     const curWorld = game.getCurrentWorld();
@@ -2796,7 +3208,7 @@ export function updatePlayer(game, dt) {
 
     // 冲刺中每隔 ~28ms 留下青金渐变灵影残像与微尘流光
     if (!Array.isArray(game.afterimages)) game.afterimages = [];
-    p._dashTrailAccum = (p._dashTrailAccum || 0) + stepDt;
+    p._dashTrailAccum = Math.min(0.28, (p._dashTrailAccum || 0) + stepDt);
     while (p._dashTrailAccum >= 0.028) {
       p._dashTrailAccum -= 0.028;
       p._dashTrailIdx = (p._dashTrailIdx || 0) + 1;
@@ -2955,10 +3367,10 @@ export function updatePlayer(game, dt) {
   if (p.underMountainRoof) {
     p.sanity = Math.min(100, p.sanity + dt * (1.6 + (playerTradMods.caveSanityPerSec || 0)));
     p.hunger = Math.min(100, p.hunger + dt * 0.12);
-    // P1-17：身处共鸣山腹洞府内，洞府共鸣 cultivationMult 直接加速吐纳修炼！
+    // P1-17：身处共鸣山腹洞府内，洞府共鸣 cultivationMult 直接加速吐纳修炼！（若叠加聚灵大阵则再 ×2）
     const caveCultMult = getCaveCultivationMult(game, p.x, p.y);
     if (caveCultMult > 1.0) {
-      p.cult = (p.cult || 0) + dt * 1.8 * caveCultMult;
+      p.cult = (p.cult || 0) + dt * 1.8 * caveCultMult * spiritArrayCultMult;
     }
     if (playerTradMods.caveRegenPerSec > 0) {
       p.hp = Math.min(p.maxHp, p.hp + dt * playerTradMods.caveRegenPerSec);
@@ -2979,11 +3391,15 @@ export function updatePlayer(game, dt) {
     }
   }
 
-  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成 + 丹田与太虚灵脉倍率（主动御剑期间停止自动回蓝以真实消耗 4/秒）
+  // 记录是否高速奔行，供野生和平灵兽 skittishRadius 警觉判定
+  p._movingFast = Boolean(playerMovedOnFoot && !p.stealth && (isSwordFlying || (p.speedBuffTimer || 0) > 0 || (p.swiftWindTimer || 0) > 0 || !!p.mountId));
+
+  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成 + 丹田与太虚灵脉倍率 + 四柱聚灵大阵 (1.5×)
   if (!isSwordFlying) {
     let qiRegen = 4.2 + (stats.relic?.qiRegen || 0);
     if (hasDaoSkillFlag(p, 'qi_breath')) qiRegen *= 1.4;
     if (stats.oathBuff?.qiRegenMult > 1) qiRegen *= stats.oathBuff.qiRegenMult;
+    if (activeSpiritArray) qiRegen *= 1.5;
     qiRegen *= (aMods.qiRegenMult || 1.0);
     p.qi = Math.min(p.maxQi, p.qi + dt * qiRegen);
   }
@@ -3195,10 +3611,11 @@ function triggerOathSynchronizedSlash(game, angle, stats, opts = {}) {
   }
 
   // 若誓约伙伴本人就在场，同步喊出双剑合璧共鸣气泡与剑气光环
-  const partner = (game.disciples || []).find(d => d && d.hp > 0 && d.name && (d.name === lead.name || lead.name.includes(d.name)));
+  const leadName = typeof lead.name === 'string' && lead.name ? lead.name : '誓约伙伴';
+  const partner = (game.disciples || []).find(d => d?.hp > 0 && typeof d.name === 'string' && d.name && leadName.includes(d.name));
   if (partner) {
     partner.bubble = {
-      text: isBloodResonance ? '「⚔️ 双剑合璧，血月斩破！」' : (lead.oath === 'romance' ? '「剑随君意，同心破敌！」' : '「背靠背，斩！」'),
+      text: isBloodResonance ? '「双剑合璧，血月斩破！」' : (lead.oath === 'romance' ? '「剑随君意，同心破敌！」' : '「背靠背，斩！」'),
       timer: 3.4,
     };
     game.effects.push({ type: 'shockwave', x: partner.x, y: partner.y, radius: 72, life: 0.35, maxLife: 0.35, color: '#fb7185' });
@@ -3206,8 +3623,8 @@ function triggerOathSynchronizedSlash(game, angle, stats, opts = {}) {
   }
 
   const label = isBloodResonance
-    ? `同心合剑·${lead.name}破军！`
-    : `同心合剑·${lead.name}！`;
+    ? `同心合剑·${leadName}破军！`
+    : `同心合剑·${leadName}！`;
   game.spawnFloat?.(p.x, p.y - 38, label, '#fb7185');
   return true;
 }
@@ -3218,6 +3635,9 @@ export function playerAttack(game, worldX, worldY) {
   if (p.atkCd > 0) {
     // 100ms 攻击输入缓冲：冷却结束前按下攻击自动缓存，冷却归零瞬间无缝接下一剑！
     p.attackBuffer = 0.10;
+    p.attackBufferSlot = game.activeHotbar;
+    p.attackBufferItemId = activeAttackItemId(game);
+    p.attackBufferWeapon = p.weapon;
     p.attackBufferX = Number.isFinite(worldX) ? worldX : (p.x + Math.cos(p.facing || 0) * 80);
     p.attackBufferY = Number.isFinite(worldY) ? worldY : (p.y + Math.sin(p.facing || 0) * 80);
     return false;
@@ -3286,6 +3706,8 @@ export function playerAttack(game, worldX, worldY) {
   const isHeavyWeapon = !!(w.orbital || w.beam || w.splash || w.id === 'heavy_cannon' || w.id === 'railgun' || w.id === 'orbital_beacon');
   game.triggerPlayerAction?.(w.type === 'melee' ? 'sword' : 'shoot', worldX, worldY);
   game.addScreenShake?.(isHeavyWeapon ? 6.5 : (w.type === 'ranged' ? 2.6 : 2.2));
+  // v3.3.1 挥舞武器或开火声响会立刻惊动附近野生和平灵兽！
+  alertNearbyPeacefulBeasts(game, p.x, p.y, w.noise ? Math.round(w.noise * 2.5) : 32, 'weapon');
 
   if (w.type === 'melee') {
     // 近战三连击连招：0.85 秒内连续挥剑触发第 3 段 180° 金辉破空大斩（1.65× 伤害 + 强击退 + 震屏）！
@@ -3351,15 +3773,10 @@ export function playerAttack(game, worldX, worldY) {
         }
       }
     }
-    // 表世界近战空挥面对 2.5D 山体岩壁/矿脉时丝滑自动开凿（优先精准命中鼠标点选的邻近矿脉格，其次前向弧面探测优先矿脉！）
-    if (!meleeHitEnemy && game.activeLayer === 'surface') {
-      const curW = game.getCurrentWorld();
-      const rt = findMeleeMountainRockTarget(curW, p, worldX, worldY, angle);
-      if (rt?.rock) {
-        const isMiningTool = typeof p.weapon === 'string' && (p.weapon.includes('pick') || p.weapon.includes('axe'));
-        const rockDmg = Math.max(28, Math.round(stats.dmg * 0.95 * (isMiningTool ? 1.25 : 1.0)));
-        mineMountainRock(game, rt, rockDmg, true);
-      }
+    const canShatterRock = CFG.weaponHasTrait(w.id, 'shatter_rock');
+    if (canShatterRock && !meleeHitEnemy && game.activeLayer === 'surface') {
+      const rt = findMeleeMountainRockTarget(game.getCurrentWorld(), p, worldX, worldY, angle);
+      if (rt?.rock) mineMountainRock(game, rt, Math.max(28, Math.round(stats.dmg * 0.95)), true);
     }
     // 攻城战时近战也能砍敌方城门、城墙、箭楼与敌方军营
     if (game.activeLayer === 'siege') {
@@ -3379,7 +3796,7 @@ export function playerAttack(game, worldX, worldY) {
       triggerOathSynchronizedSlash(game, angle, stats, { isBloodResonance: false });
     }
     // v3.2.2/v3.2.3 #19 境界质变重斩破地形：连击第 3 段重斩联动裂岩/震地/断江，严格遵守农田/桥梁/关隘/主殿受保护格守卫
-    if (isFinisher) {
+    if (isFinisher && canShatterRock) {
       const breakX = p.x + Math.cos(angle) * Math.min(w.range || 52, 48);
       const breakY = p.y + Math.sin(angle) * Math.min(w.range || 52, 48);
       const curW = game.getCurrentWorld?.();
@@ -3437,7 +3854,8 @@ export function playerAttack(game, worldX, worldY) {
       damageHostileBuildingsInRadius(game, tx, ty, radius, Math.round(stats.dmg * siegeMult));
     }
     const curWOrb = game.getCurrentWorld?.();
-    if (!curWOrb || !isTileProtectedFromDestruction(curWOrb, Math.floor(tx / TILE_SIZE), Math.floor(ty / TILE_SIZE))) {
+    if (CFG.weaponHasTrait(w.id, 'shatter_rock') && curWOrb &&
+        !isTileProtectedFromDestruction(curWOrb, Math.floor(tx / TILE_SIZE), Math.floor(ty / TILE_SIZE))) {
       RealmPowers.onPlayerAttackWorldBreak(game, tx, ty, angle, Math.round(stats.dmg), true);
     }
   } else if (w.beam || w.id === 'railgun') {
@@ -3465,15 +3883,11 @@ export function playerAttack(game, worldX, worldY) {
       }
     }
     if (game.activeLayer === 'siege') {
-      const hitTiles = new Set();
+      const hitAnchors = new Set();
       for (let d = 24; d <= beamRange; d += 24) {
         const bx = p.x + Math.cos(angle) * d;
         const by = p.y + Math.sin(angle) * d;
-        const k = `${Math.floor(bx / TILE_SIZE)},${Math.floor(by / TILE_SIZE)}`;
-        if (hitTiles.has(k)) continue;
-        if (damageHostileBuildingNear(game, bx, by, Math.round(stats.dmg * (w.siegeMult || 1.8) * pierceSiegeMult))) {
-          hitTiles.add(k);
-        }
+        damageHostileBuildingNear(game, bx, by, Math.round(stats.dmg * (w.siegeMult || 1.8) * pierceSiegeMult), hitAnchors);
       }
     }
     if (bMods.tripleBlade > 0) {
@@ -3945,6 +4359,9 @@ export function resetTransientCombatState(game) {
     p.attackBuffer = 0;
     p.attackBufferX = null;
     p.attackBufferY = null;
+    p.attackBufferSlot = null;
+    p.attackBufferItemId = null;
+    p.attackBufferWeapon = null;
     p.scrollCd = 0;
     p.beastSkillCd = 0;
     p.invuln = 0;
@@ -4054,6 +4471,8 @@ export function playerQiDash(game, worldX, worldY) {
   while (p.dashTrail.length > 10) p.dashTrail.shift();
   game.spawnParticles?.(p.x - Math.cos(angle) * 8, p.y + 9, '#cbd5e1', 7, { gravity: 160, vyBias: -48, size: 2 });
   game.audio?.play?.('dash_whoosh');
+  // v3.3.1 猛然冲刺惊起附近野生和平灵兽！
+  alertNearbyPeacefulBeasts(game, p.x, p.y, 40, 'dash');
 
   // 释放三道环形剑气（万剑归宗【myriad_swords】额外释放 2 道剑气，共 5 道！）
   const hasMyriad = hasDaoSkillFlag(p, 'myriad_swords');
@@ -4283,9 +4702,10 @@ export function triggerBeastSkill(game) {
       }
     }
     if (game.activeLayer === 'siege') {
+      const hitAnchors = new Set();
       for (let a = 0; a < 8; a++) {
         const ang = (a / 8) * Math.PI * 2;
-        damageHostileBuildingNear(game, ox + Math.cos(ang) * 48, oy + Math.sin(ang) * 48, 90);
+        damageHostileBuildingNear(game, ox + Math.cos(ang) * 48, oy + Math.sin(ang) * 48, 90, hitAnchors);
       }
     }
     game.effects.push({ type: 'shockwave', x: ox, y: oy, radius: 195, life: 0.5, maxLife: 0.5, color: '#cbd5e1' });
@@ -4340,11 +4760,12 @@ export function triggerBeastSkill(game) {
 export function fireTranqDart(game, worldX, worldY) {
   const p = game.player;
   if ((game.inv.tranq_dart || 0) <= 0) {
-    game.toast('没有【镇魂麻醉镖】！可在装备炼丹制作，或靠近灵兽按 F 喂食驯服', 'warn');
+    game.toast('没有【镇魂麻醉镖】！可在装备炼丹制作（用于击晕猛兽灵兽），温和灵兽可轻步靠近按 F 投喂驯服', 'warn');
     return;
   }
   game.inv.tranq_dart -= 1;
   const angle = Math.atan2(worldY - p.y, worldX - p.x);
+  const torporPower = game.hasTech('beast_taming') ? 52 : 38;
   game.audio.play('gun');
   game.projectiles.push({
     from: 'tranq',
@@ -4352,7 +4773,8 @@ export function fireTranqDart(game, worldX, worldY) {
     vx: Math.cos(angle) * 440,
     vy: Math.sin(angle) * 440,
     dmg: 0,
-    tamePower: game.hasTech('beast_taming') ? 75 : 52,
+    torporPower,
+    tamePower: torporPower,
     life: 0.75,
     color: '#c084fc',
     kind: 'tranq',
@@ -4555,7 +4977,7 @@ export function giftDisciple(game, discipleOrId, itemId) {
 
   d.affinity = Math.min(100, (d.affinity ?? 20) + gain);
   d.mood = Math.min(100, (d.mood ?? 80) + (highTier ? 14 : 9));
-  d.bubble = { text: highTier ? '太珍贵了！多谢掌门厚爱！❤️' : '多谢掌门赏赐！❤️', timer: 3.8 };
+  d.bubble = { text: highTier ? '太珍贵了！多谢掌门厚爱！' : '多谢掌门赏赐！', timer: 3.8 };
   game.audio?.play?.('harvest');
   if (game.activeLayer === 'surface') {
     game.spawnParticles(d.x, d.y - 10, '#ff6b9d', 8, { gravity: -40, vyBias: -45, flutter: true });
@@ -4602,7 +5024,7 @@ export function appointElder(game, discipleOrId, titleId) {
   d.elderTitle = titleId;
   d.mood = Math.min(100, (d.mood ?? 80) + 12);
   d.affinity = Math.min(100, (d.affinity ?? 20) + 10);
-  d.bubble = { text: `谨遵掌门法旨！👑`, timer: 4.0 };
+  d.bubble = { text: '谨遵掌门法旨！', timer: 4.0 };
   game.audio?.play?.('gong');
   if (game.activeLayer === 'surface') {
     game.spawnParticles(d.x, d.y - 10, '#e9c46a', 12);
@@ -4623,8 +5045,7 @@ export function lootTombChest(game, tile) {
   const wy = tile.y * TILE_SIZE + 16;
 
   b.looted = true;
-  tile.building = null; // 启箱收宝后金箱消散，通道敞开
-  markTileDirty(game.getCurrentWorld(), tile);
+  destroyBuilding(game, game.getCurrentWorld(), tile.x, tile.y);
 
   const credits = 140 + tier * 95;
   const spirits = 6 + tier * 5;
@@ -4698,7 +5119,10 @@ export function updateDisciples(game, dt) {
     if (isPermanentDisciple(d)) ensureDiscipleLifeId(d);
     d.level = d.level || 1;
     d.xp = d.xp || 0;
-    d.rainHat = isRaining;
+    const dFootTileEarly = getTile(world, Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE), false);
+    const dRoomBonus = getDiscipleRoomBonuses(world, d.x, d.y);
+    d.inBedroom = dRoomBonus.inBedroom;
+    d.rainHat = isRaining && !dRoomBonus.dryInRain && !dFootTileEarly?.overheadMountain;
     d.atkCd = Math.max(0, d.atkCd - dt);
     d.workTimer = Math.max(0, d.workTimer - dt);
     d.inspirationCd = Math.max(0, (d.inspirationCd || 0) - dt);
@@ -4722,8 +5146,8 @@ export function updateDisciples(game, dt) {
       if (d.hunger < 35) line = Math.random() < 0.5 ? '肚子咕咕叫了...' : '好想吃灵米仙膳！';
       else if (d.hp < d.maxHp * 0.40) line = '咳…伤势好重，快扶我去玉床…';
       else if (d.hp < d.maxHp * 0.65) line = '嘶…得去灵疗玉床歇歇';
-      else if (d.state?.startsWith('激战')) line = '看招！休伤我宗门！';
-      else if (d.state?.startsWith('搀扶')) line = Math.random() < 0.5 ? '坚持住！我扶你去疗伤！' : '同门别怕，有我在！';
+      else if (typeof d.state === 'string' && d.state.startsWith('激战')) line = '看招！休伤我宗门！';
+      else if (typeof d.state === 'string' && d.state.startsWith('搀扶')) line = Math.random() < 0.5 ? '坚持住！我扶你去疗伤！' : '同门别怕，有我在！';
       else if (d.state === '篝火夜话') {
         const fireLines = ['围炉夜话真暖和呀~', '烤灵米真香！', '靠着聚灵篝火，夜寒全消♪', '今日宗门又壮大不少呢', '听游商说明日有好货！'];
         line = fireLines[Math.floor(Math.random() * fireLines.length)];
@@ -4769,9 +5193,12 @@ export function updateDisciples(game, dt) {
     const onPassLine = !!(dFootTile?.isMountainPass || (game.activeLayer === 'surface' && findNearestBuildingTask(world, d.x, d.y, 7, (t) => t.building?.id === 'pass_gatehouse' && !t.building.blueprint)));
     const passMoraleBonus = (onPassLine && dTradMods.passMoraleMult > 1) ? 14 : 0;
     const targetMood = (hasBedBonus ? 82 : 58) + (d.hunger > 40 ? 10 : -25) + (game.hasWonderTaiji ? 15 : 0) + grandElderMood + relicMood + traitMood + passMoraleBonus;
-    d.mood += (Math.max(10, Math.min(100, targetMood)) - d.mood) * dt * 0.12;
+    const clampedTargetMood = Math.max(10, Math.min(100, targetMood));
+    const bedroomMoodMult = dRoomBonus.moodRegenMult || 1.0;
+    const moodDiff = clampedTargetMood - d.mood;
+    d.mood += moodDiff * dt * 0.12 * (moodDiff > 0 ? bedroomMoodMult : 1.0);
     if (dTradMods.sectMoodRegenPerSec > 0) {
-      d.mood = Math.min(100, d.mood + dt * dTradMods.sectMoodRegenPerSec);
+      d.mood = Math.min(100, d.mood + dt * dTradMods.sectMoodRegenPerSec * bedroomMoodMult);
     }
     if (dFootTile?.overheadMountain && dTradMods.caveRegenPerSec > 0 && d.hp < d.maxHp) {
       d.hp = Math.min(d.maxHp, d.hp + dt * dTradMods.caveRegenPerSec);
@@ -4779,7 +5206,8 @@ export function updateDisciples(game, dt) {
     if (d.hp < d.maxHp && d.hunger > 35) {
       const baseRegen = game.hasTech('modern_med') ? 3.0 : 1.2;
       const healTraitMult = hasTrait('alchemy_sage') ? 1.45 : 1.0;
-      d.hp = Math.min(d.maxHp, d.hp + dt * baseRegen * healTraitMult);
+      const bedroomHpMult = dRoomBonus.hpRegenMult || 1.0;
+      d.hp = Math.min(d.maxHp, d.hp + dt * baseRegen * healTraitMult * bedroomHpMult);
     }
 
     const dSpeed = d.speed * (isOnStoneFloor(world, d.x, d.y) ? 1.22 : 1.0);
@@ -5071,10 +5499,10 @@ export function updateDisciples(game, dt) {
         const fireTile = findNearestBuildingTask(world, d.x, d.y, 28, (t) => t.building && HEARTH_BUILDING_IDS.has(t.building.id) && !t.building.blueprint);
         if (fireTile) nextTask = { kind: 'campfire', tx: fireTile.x, ty: fireTile.y };
       }
-      // 3g. 下雨避雨（若已在山腹石顶下则天然避雨，无需离开山洞工坊！）
+      // 3g. 下雨避雨（若已在多方块弟子厢房或山腹石顶下则天然干燥避雨，无需离开！）
       if (!nextTask && isRaining) {
         const dFoot = getTile(world, Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE), false);
-        if (!dFoot?.overheadMountain) {
+        if (!dFoot?.overheadMountain && !dRoomBonus.dryInRain) {
           const roofTile = findNearestBuildingTask(world, d.x, d.y, 22, (t) => (t.building?.id === 'bed_house' || t.building?.id === 'sect_palace') && !t.building.blueprint);
           if (roofTile) nextTask = { kind: 'roof', tx: roofTile.x, ty: roofTile.y };
         }
@@ -5091,9 +5519,9 @@ export function updateDisciples(game, dt) {
         if (Math.hypot(tx - d.x, ty - d.y) > 14) {
           stepToward(world, d, tx, ty, dSpeed * dt);
         } else {
-          d.hp = Math.min(d.maxHp, d.hp + dt * 12);
+          d.hp = Math.min(d.maxHp, d.hp + dt * 12 * (dRoomBonus.hpRegenMult || 1.0));
           d.infected = 0;
-          d.mood = Math.min(100, d.mood + dt * 4);
+          d.mood = Math.min(100, d.mood + dt * 4 * (dRoomBonus.moodRegenMult || 1.0));
           if (Math.random() < dt * 2.5) game.spawnParticles(tx, ty - 8, '#69db7c', 1);
         }
         continue;
@@ -5329,7 +5757,7 @@ export function updateBeasts(game, dt) {
   const p = game.player;
 
   for (const b of game.beasts) {
-    if (b.hp <= 0) continue;
+    if (!b || b.hp <= 0 || typeof b.speciesId !== 'string' || !Object.hasOwn(BEAST_SPECIES, b.speciesId)) continue;
     const sp = BEAST_SPECIES[b.speciesId];
     b.atkCd = Math.max(0, b.atkCd - dt);
     b.gatherCd = Math.max(0, b.gatherCd - dt);
@@ -5462,10 +5890,162 @@ export function updateBeasts(game, dt) {
         }
       }
     } else if (game.activeLayer === 'surface') {
-      // 血月降临时野生温和灵兽会受惊远离主角与敌怪、向安全林地逃难！
-      if (game.isBloodMoon) {
+      // v3.3.1 双轨硬核野生灵兽生态行为（麻醉昏迷/衰减苏醒/引怪守护/和平受惊/进食消化/牧场温顺安居）
+      const spec = ensureBeastTameFields(b);
+      b._startleFloatCd = Math.max(0, (b._startleFloatCd || 0) - dt);
+      const btx = Math.floor(b.x / TILE_SIZE);
+      const bty = Math.floor(b.y / TILE_SIZE);
+      const bRoom = getMultiBlockRoomAt(world, btx, bty);
+      const inPasture = (bRoom?.type || bRoom?.kind) === 'pasture';
+      b.inPasture = inPasture;
+
+      if (!Number.isFinite(b.homeX)) b.homeX = b.x;
+      if (!Number.isFinite(b.homeY)) b.homeY = b.y;
+      if (b.protectionTrustCd > 0) b.protectionTrustCd = Math.max(0, b.protectionTrustCd - dt);
+
+      // 和平灵兽先判定惊吓，再结算本帧进食，避免最后一帧受惊仍获得信任。
+      if (b.eatTimer > 0 && b.tameMode === 'knockout') {
+        b.eatTimer = b.eatTimer <= dt + 1e-9 ? 0 : b.eatTimer - dt;
+      } else if (b.eatTimer <= 0 && b.feedCd > 0) {
+        b.feedCd = b.feedCd <= dt + 1e-9 ? 0 : b.feedCd - dt;
+      }
+      if (b.fleeTimer > 0) {
+        b.fleeTimer = Math.max(0, b.fleeTimer - dt);
+      }
+      if (b.enragedTimer > 0) {
+        b.enragedTimer = Math.max(0, b.enragedTimer - dt);
+      }
+
+      // 分支 1：已麻醉击晕倒地（knockedOut）— 眩晕值缓慢衰减、引诱游荡妖魔来袭、归零即苏醒暴怒！
+      if (b.knockedOut) {
+        b.vx = 0;
+        b.vy = 0;
+        b.panicked = false;
+        const torporDecay = inPasture ? 2.5 : 4.2;
+        b.torpor = Math.max(0, (b.torpor || 0) - dt * torporDecay);
+        if (Math.random() < dt * 2.4) {
+          game.spawnParticles?.(b.x + (Math.random() - 0.5) * 16, b.y - 12, '#c084fc', 1);
+        }
+        if (b.torpor <= 0) {
+          b.knockedOut = false;
+          b.eatTimer = 0;
+          b.fleeTimer = 0;
+          b.enragedTimer = 8.0;
+          game.spawnParticles?.(b.x, b.y - 6, '#ef4444', 12);
+          game.spawnFloat?.(b.x, b.y - 22, '苏醒暴怒!', '#ef4444');
+          game.toast?.(`【${b.name}】从麻醉中苏醒并陷入暴怒！`, 'warn');
+        } else {
+          // 昏迷血气与灵香吸引周边游荡敌怪前来偷袭（必须守护昏迷猛兽保住驯化品质！）
+          for (const en of enemies) {
+            if (!en || en.hp <= 0 || en.isBoss || en.isRiftEnemy) continue;
+            const dEn = Math.hypot(en.x - b.x, en.y - b.y);
+            if (dEn <= 280) {
+              en.investigateTarget = { x: b.x, y: b.y, timer: 4.0, kind: 'knocked_beast', beastId: b.id };
+              if (dEn <= 240) en.aggro = true;
+            }
+          }
+        }
+        continue;
+      }
+
+      // 清醒态残留眩晕值自然消退
+      if (b.torpor > 0) {
+        b.torpor = Math.max(0, b.torpor - dt * 2.8);
+      }
+
+      // 和平灵兽警觉判定：主角在 skittishRadius 内冲刺 / 高噪音 / 飞速逼近（非潜行）立即受惊逃跑！
+      const distP = Math.hypot(p.x - b.x, p.y - b.y);
+      if (b.tameMode === 'peaceful' && b.fleeTimer <= 0) {
+        const baseSkittish = b.skittishRadius || spec.skittishRadius || 155;
+        const effSkittish = inPasture ? Math.round(baseSkittish * 0.45) : baseSkittish;
+        const playerStartling = !p.stealth && (
+          (p.dashTimer || 0) > 0 ||
+          (game.noiseLevel || 0) >= 35 ||
+          Boolean(p._movingFast) ||
+          Boolean(p.mountId)
+        );
+        if (effSkittish > 0 && distP <= effSkittish && playerStartling) {
+          startlePeacefulBeast(game, b, p.x, p.y, 'movement');
+        }
+      }
+
+      // 分支 2：正在静心进食（3s 进食态）
+      if (b.eatTimer > 0) {
+        b.vx = 0;
+        b.vy = 0;
+        b.panicked = false;
+        b.eatTimer = b.eatTimer <= dt + 1e-9 ? 0 : b.eatTimer - dt;
+        if (b.eatTimer === 0) finishPeacefulMeal(game, b);
+        if (Math.random() < dt * 2.5) {
+          game.spawnParticles?.(b.x + (Math.random() - 0.5) * 14, b.y - 8, '#69db7c', 1);
+        }
+        continue;
+      }
+
+      // 脱离家域后持续返航，直到进入内圈再重新选取漫步方向。
+      const homeDist = Math.hypot(b.homeX - b.x, b.homeY - b.y);
+      if (inPasture || homeDist < 130) {
+        if (b.returningHome) b.wanderTimer = 0;
+        b.returningHome = false;
+      } else if (homeDist > 256) {
+        b.returningHome = true;
+      }
+      if (b.returningHome) {
+        b.panicked = false;
+        b.vx = (b.homeX - b.x) / homeDist * b.speed;
+        b.vy = (b.homeY - b.y) / homeDist * b.speed;
+        moveEntity(world, b, b.vx * dt, b.vy * dt, sp.flying);
+        continue;
+      }
+
+      // 分支 3：受惊逃窜 / 高眩晕惊慌逃跑
+      if (b.fleeTimer > 0) {
         b.panicked = true;
-        const nearThreat = findNearestEnemy(enemies, b.x, b.y, 260) || (Math.hypot(p.x - b.x, p.y - b.y) < 280 ? p : null);
+        const srcX = Number.isFinite(b._fleeFromX) ? b._fleeFromX : p.x;
+        const srcY = Number.isFinite(b._fleeFromY) ? b._fleeFromY : p.y;
+        const fleeAng = Math.atan2(b.y - srcY, b.x - srcX);
+        b.vx = Math.cos(fleeAng) * b.speed * 1.42;
+        b.vy = Math.sin(fleeAng) * b.speed * 1.42;
+        const prevBx = b.x, prevBy = b.y;
+        moveEntity(world, b, b.vx * dt, b.vy * dt, sp.flying);
+        if (!sp.flying && Math.hypot(b.x - prevBx, b.y - prevBy) > 0.2) {
+          nudgeTileSway(game, world, b.x, b.y, b.vx, b.vy, 1.0);
+        }
+        if (Math.random() < dt * 6) {
+          game.spawnParticles?.(b.x, b.y + 8, '#d6d3d1', 1, { gravity: 140, vyBias: -35, size: 2 });
+        }
+        continue;
+      }
+
+      // 分支 4：猛兽激怒反扑主角（若眩晕值 >= 75% 则转为惊慌逃窜）
+      if (b.enragedTimer > 0 && b.tameMode === 'knockout') {
+        if (b.torpor >= b.maxTorpor * 0.75) {
+          b.fleeTimer = Math.max(b.fleeTimer || 0, 4.5);
+          b.enragedTimer = 0;
+          b._fleeFromX = p.x;
+          b._fleeFromY = p.y;
+        } else {
+          b.panicked = false;
+          if (distP > 34) {
+            stepToward(world, b, p.x, p.y, b.speed * 1.18 * dt, sp.flying);
+          } else if (b.atkCd <= 0) {
+            b.atkCd = 1.05;
+            hitFriendlyTarget(game, p, {
+              dmg: Math.max(8, Math.round((b.dmg || 20) * 0.65)),
+              x: b.x,
+              y: b.y,
+              name: b.name,
+              typeId: 'beast_wild',
+            }, getPlayerStats(game));
+          }
+          continue;
+        }
+      }
+
+      // 分支 5：血月降临时野外灵兽受惊逃难（安全牧场内保持镇定！）
+      if (game.isBloodMoon && !inPasture) {
+        b.panicked = true;
+        const nearThreat = findNearestEnemy(enemies, b.x, b.y, 260) || (distP < 280 ? p : null);
         if (nearThreat) {
           const fleeAng = Math.atan2(b.y - nearThreat.y, b.x - nearThreat.x);
           b.vx = Math.cos(fleeAng) * b.speed * 1.35;
@@ -5487,16 +6067,28 @@ export function updateBeasts(game, dt) {
         moveEntity(world, b, b.vx * dt, b.vy * dt, sp.flying);
       } else {
         b.panicked = false;
-        // 野生灵兽漫步（若带有栖息点 homeX/homeY，则优先在基地近郊优雅活动不跑丢）
+        // 野生灵兽漫步（牧场内温顺留居牧场中心附近，其余按 homeX/homeY 优雅栖息）
         b.wanderTimer -= dt;
         if (b.wanderTimer <= 0) {
-          b.wanderTimer = 2 + Math.random() * 3.5;
+          b.wanderTimer = inPasture ? (2.8 + Math.random() * 3.5) : (2 + Math.random() * 3.5);
           let a = Math.random() * Math.PI * 2;
-          if (typeof b.homeX === 'number' && Math.hypot(b.homeX - b.x, b.homeY - b.y) > 130) {
+          if (inPasture && bRoom) {
+            const box = bRoom.bounds || bRoom;
+            const pcx = Number.isFinite(bRoom.cx) ? (bRoom.cx * TILE_SIZE + 16)
+              : Number.isFinite(box.minX) ? (((box.minX + box.maxX) * 0.5) * TILE_SIZE + 16)
+                : Number.isFinite(box.x) ? ((box.x + (box.w || 2) * 0.5) * TILE_SIZE) : b.x;
+            const pcy = Number.isFinite(bRoom.cy) ? (bRoom.cy * TILE_SIZE + 16)
+              : Number.isFinite(box.minY) ? (((box.minY + box.maxY) * 0.5) * TILE_SIZE + 16)
+                : Number.isFinite(box.y) ? ((box.y + (box.h || 2) * 0.5) * TILE_SIZE) : b.y;
+            if (Math.hypot(pcx - b.x, pcy - b.y) > 48) {
+              a = Math.atan2(pcy - b.y, pcx - b.x);
+            }
+          } else if (typeof b.homeX === 'number' && Math.hypot(b.homeX - b.x, b.homeY - b.y) > 130) {
             a = Math.atan2(b.homeY - b.y, b.homeX - b.x);
           }
-          b.vx = Math.cos(a) * b.speed * 0.45;
-          b.vy = Math.sin(a) * b.speed * 0.45;
+          const wanderMult = inPasture ? 0.28 : 0.45;
+          b.vx = Math.cos(a) * b.speed * wanderMult;
+          b.vy = Math.sin(a) * b.speed * wanderMult;
         }
         const prevBx = b.x, prevBy = b.y;
         moveEntity(world, b, b.vx * dt, b.vy * dt, sp.flying);
@@ -5508,29 +6100,200 @@ export function updateBeasts(game, dt) {
   }
 }
 
-export function feedOrTameBeast(game, beast, amount = 45, viaFood = true) {
-  const sp = BEAST_SPECIES[beast.speciesId];
-  if (beast.tamed) return;
-  if (viaFood) {
-    if ((game.inv[sp.food] || 0) < 1) {
-      game.toast(`驯服【${sp.name}】需要喂食【${sp.food === 'rice' ? '灵稻' : sp.food === 'meat' ? '异兽鲜肉' : sp.food === 'lingzhi' ? '九叶灵芝' : '灵泉锦鲤'}】或用麻醉镖！`, 'warn');
-      return;
-    }
-    game.inv[sp.food] -= 1;
-  }
-  const boost = game.hasTech('beast_taming') ? 1.4 : 1.0;
-  beast.tameProgress = Math.min(beast.tameReq, beast.tameProgress + amount * boost);
-  game.spawnParticles(beast.x, beast.y, '#38f9d7', 8);
+function finishPeacefulMeal(game, beast) {
+  const meal = beast.pendingMeal;
+  beast.pendingMeal = null;
+  if (beast.tameMode !== 'peaceful' || beast.fleeTimer > 0 || !Number.isFinite(meal?.gain) || meal.gain <= 0) return;
+  if (meal.isPremium) beast.tameQuality = Math.min(100, beast.tameQuality + 12);
+  beast.tameProgress = Math.min(beast.tameReq, (beast.tameProgress || 0) + meal.gain);
   if (beast.tameProgress >= beast.tameReq) {
-    beast.tamed = true;
-    game.stats.tamedCount += 1;
-    game.audio.play('tame');
-    game.toast(`🐉 成功驯服【${sp.name}】！按 R 骑乘，按 Q 施展灵兽绝技！`, 'good');
-    game.addLog(`驯服山海灵兽【${sp.name}】(${sp.role})，已加入宗门！`, 'gold');
+    completeBeastTaming(game, beast);
   } else {
-    const pct = Math.round((beast.tameProgress / beast.tameReq) * 100);
-    game.spawnFloat(beast.x, beast.y - 16, `驯服 ${pct}%`, '#c084fc');
+    const pct = Math.round(100 * beast.tameProgress / beast.tameReq);
+    game.spawnFloat?.(beast.x, beast.y - 18, `信任 ${pct}%${meal.inPasture ? ' · 牧场加持' : ''}`, '#69db7c');
   }
+}
+
+/** v3.3.1 驯服满值神魂认主结算：金色契约阵特效 + 按驯化品质永久赋予 天品极资(+25%) / 灵品(+10%) / 凡品(+0%) 成长加成！ */
+function completeBeastTaming(game, beast) {
+  if (!beast || beast.tamed) return;
+  const sp = BEAST_SPECIES[beast.speciesId] || {};
+  const quality = Math.max(0, Math.min(100, Number.isFinite(beast.tameQuality) ? beast.tameQuality : 100));
+  let tameTier = 'mortal';
+  let tameTierName = '凡品';
+  let statMult = 1.0;
+  if (quality >= 85) {
+    tameTier = 'celestial';
+    tameTierName = '天品极资';
+    statMult = 1.25;
+  } else if (quality >= 55) {
+    tameTier = 'spirit';
+    tameTierName = '灵品';
+    statMult = 1.10;
+  }
+
+  beast.tamed = true;
+  beast.tameProgress = beast.tameReq;
+  beast.knockedOut = false;
+  beast.torpor = 0;
+  beast.fleeTimer = 0;
+  beast.enragedTimer = 0;
+  beast.eatTimer = 0;
+  beast.feedCd = 0;
+  beast.panicked = false;
+  beast.tameQuality = quality;
+  beast.tameTier = tameTier;
+  beast.tameTierName = tameTierName;
+  beast.tameStatMult = statMult;
+
+  if (!beast._tameTierApplied) {
+    beast._tameTierApplied = true;
+    const baseHp = sp.hp || beast.maxHp || 120;
+    const baseDmg = sp.dmg || beast.dmg || 15;
+    const baseSpd = sp.speed || beast.speed || 100;
+    beast.maxHp = Math.round(baseHp * statMult);
+    beast.hp = beast.maxHp;
+    beast.dmg = Math.round(baseDmg * statMult);
+    beast.speed = Math.round(baseSpd * statMult);
+  }
+
+  if (!game.stats || typeof game.stats !== 'object') game.stats = {};
+  game.stats.tamedCount = (game.stats.tamedCount || 0) + 1;
+
+  const bonusTag = statMult > 1 ? ` +${Math.round((statMult - 1) * 100)}%` : '';
+  game.effects?.push?.({ type: 'shockwave', x: beast.x, y: beast.y, radius: 118, life: 0.65, maxLife: 0.65, color: '#e9c46a' });
+  game.effects?.push?.({ type: 'shockwave', x: beast.x, y: beast.y, radius: 68, life: 0.45, maxLife: 0.45, color: '#fef08a' });
+  game.spawnParticles?.(beast.x, beast.y - 6, '#e9c46a', 24, { gravity: 140, vyBias: -85 });
+  game.spawnFloat?.(beast.x, beast.y - 26, `神魂认主 · ${tameTierName}${bonusTag}`, '#e9c46a');
+  game.audio?.play?.('tame');
+  game.toast?.(`神魂认主！成功驯服【${beast.name}】（${tameTierName}${bonusTag}）！按 R 骑乘，按 Q 施展灵兽绝技！`, 'good');
+  game.addLog?.(`神魂认主！驯服山海灵兽【${beast.name}】（${tameTierName}${bonusTag}，驯化品质 ${Math.round(quality)}%），已正式加入宗门！`, 'gold');
+}
+
+export function feedOrTameBeast(game, beast, amount = 45, viaFood = true, opts = {}) {
+  if (!game || !beast || beast.tamed || beast.hp <= 0) {
+    return { ok: false, reason: 'invalid' };
+  }
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: 'invalid_amount' };
+  const spec = ensureBeastTameFields(beast);
+
+  // 彻底废除麻醉镖直接涨驯服度的旧通道：viaFood === false 严格转入眩晕累计！
+  if (!viaFood) {
+    return applyTranqTorporHit(game, beast, amount);
+  }
+
+  const world = game.getCurrentWorld?.() || game.worlds?.surface;
+  const btx = Math.floor(beast.x / TILE_SIZE);
+  const bty = Math.floor(beast.y / TILE_SIZE);
+  const bRoom = world ? getMultiBlockRoomAt(world, btx, bty) : null;
+  const inPasture = (bRoom?.type || bRoom?.kind) === 'pasture';
+  beast.inPasture = inPasture;
+  const pastureMult = inPasture ? 1.5 : 1.0;
+
+  // 轨道 A：猛兽/攻击型灵兽（tameMode === 'knockout'）— 未击晕严禁喂食，直接怒吼击退！
+  if (beast.tameMode === 'knockout') {
+    if (!beast.knockedOut) {
+      beast.enragedTimer = Math.max(beast.enragedTimer || 0, 6.5);
+      const p = game.player;
+      if (p) {
+        const pushAng = Math.atan2(p.y - beast.y, p.x - beast.x);
+        p.kbVx = (p.kbVx || 0) + Math.cos(pushAng) * 210;
+        p.kbVy = (p.kbVy || 0) + Math.sin(pushAng) * 210;
+        hitFriendlyTarget(game, p, {
+          dmg: Math.max(6, Math.round((beast.dmg || 20) * 0.45)),
+          x: beast.x,
+          y: beast.y,
+          name: beast.name,
+          typeId: 'beast_wild',
+        }, getPlayerStats(game));
+      }
+      game.effects?.push?.({ type: 'shockwave', x: beast.x, y: beast.y, radius: 68, life: 0.34, maxLife: 0.34, color: '#ef4444' });
+      game.spawnParticles?.(beast.x, beast.y - 6, '#f97316', 10);
+      game.spawnFloat?.(beast.x, beast.y - 22, '暴怒拒食!', '#ef4444');
+      game.audio?.play?.('hurt');
+      game.toast?.('野性未驯，需先以镇魂麻醉镖击晕！', 'warn');
+      return { ok: false, reason: 'must_knockout_first', knockedBack: true };
+    }
+    if ((beast.feedCd || 0) > 0) {
+      game.toast?.(`【${beast.name}】正在消化灵食（还需 ${beast.feedCd.toFixed(1)} 秒）`, 'info');
+      return { ok: false, reason: 'digestion_cd', remainingCd: beast.feedCd };
+    }
+    const foodChoice = resolveBeastFoodFromInv(game, spec, opts?.foodId || null);
+    if (!foodChoice) {
+      game.toast?.(`请携带【${getBeastFoodLabel(spec.favFood)}】或选中珍馐【${getBeastFoodLabel(spec.premiumFood)}】投喂昏迷的【${beast.name}】。`, 'warn');
+      return { ok: false, reason: 'no_food', needFood: spec.favFood, premiumFood: spec.premiumFood };
+    }
+    game.inv[foodChoice.itemId] -= 1;
+    beast.eatTimer = 2.0;
+    beast.feedCd = 3.5;
+    if (foodChoice.isPremium) {
+      beast.tameQuality = Math.min(100, (beast.tameQuality ?? 100) + 12);
+    }
+    const techBoost = game.hasTech?.('beast_taming') ? 1.35 : 1.0;
+    const foodMult = foodChoice.isPremium ? 1.45 : 1.0;
+    const gain = amount * techBoost * foodMult * pastureMult;
+    beast.tameProgress = Math.min(beast.tameReq, (beast.tameProgress || 0) + gain);
+    game.spawnParticles?.(beast.x, beast.y - 4, foodChoice.isPremium ? '#e9c46a' : '#38f9d7', 10);
+    if (beast.tameProgress >= beast.tameReq) {
+      completeBeastTaming(game, beast);
+      return {
+        ok: true,
+        tamed: true,
+        tier: beast.tameTier,
+        tierName: beast.tameTierName,
+        quality: beast.tameQuality,
+        consumed: foodChoice.itemId,
+        isPremium: foodChoice.isPremium,
+        pastureBonus: inPasture,
+      };
+    }
+    const pct = Math.round((beast.tameProgress / Math.max(1, beast.tameReq)) * 100);
+    game.spawnFloat?.(beast.x, beast.y - 18, `驯服 ${pct}%${inPasture ? ' · 牧场加持' : ''}`, foodChoice.isPremium ? '#e9c46a' : '#c084fc');
+    return {
+      ok: true,
+      tamed: false,
+      progress: beast.tameProgress,
+      pct,
+      consumed: foodChoice.itemId,
+      isPremium: foodChoice.isPremium,
+      pastureBonus: inPasture,
+    };
+  }
+
+  // 轨道 B：和平灵兽（tameMode === 'peaceful'）— 需轻步未受惊、真实消耗背包食物、进入 3s 进食 + 5s 消化 CD！
+  if ((beast.fleeTimer || 0) > 0) {
+    game.toast?.(`【${beast.name}】正受惊逃离，请稍候轻步靠近！`, 'warn');
+    return { ok: false, reason: 'fleeing', fleeTimer: beast.fleeTimer };
+  }
+  if ((beast.eatTimer || 0) > 0 || (beast.feedCd || 0) > 0) {
+    const waitSec = beast.eatTimer > 0 ? (beast.eatTimer + (beast.feedCd || 0)) : beast.feedCd;
+    game.toast?.(`【${beast.name}】正在进食消化中（还需 ${waitSec.toFixed(1)} 秒）`, 'info');
+    return { ok: false, reason: 'digestion_cd', remainingCd: waitSec };
+  }
+  const foodChoice = resolveBeastFoodFromInv(game, spec, opts?.foodId || null);
+  if (!foodChoice) {
+    game.toast?.(`请携带【${getBeastFoodLabel(spec.favFood)}】或选中珍馐【${getBeastFoodLabel(spec.premiumFood)}】投喂【${beast.name}】。`, 'warn');
+    return { ok: false, reason: 'no_food', needFood: spec.favFood, premiumFood: spec.premiumFood };
+  }
+  game.inv[foodChoice.itemId] -= 1;
+  beast.eatTimer = 3.0;
+  beast.feedCd = 5.0;
+  beast.vx = 0;
+  beast.vy = 0;
+  const techBoost = game.hasTech?.('beast_taming') ? 1.35 : 1.0;
+  const foodMult = foodChoice.isPremium ? 1.45 : 1.0;
+  beast.pendingMeal = { gain: amount * techBoost * foodMult * pastureMult, isPremium: foodChoice.isPremium, inPasture };
+  game.spawnParticles?.(beast.x, beast.y - 4, '#69db7c', 10);
+  const pct = Math.round((beast.tameProgress / Math.max(1, beast.tameReq)) * 100);
+  return {
+    ok: true,
+    tamed: false,
+    progress: beast.tameProgress,
+    pct,
+    consumed: foodChoice.itemId,
+    isPremium: foodChoice.isPremium,
+    pastureBonus: inPasture,
+  };
 }
 
 function checkBossPhase2(game, en) {
@@ -5861,7 +6624,13 @@ function detonateTelegraph(game, tg) {
       if (tg.sourceEnemy && tg.sourceEnemy.hp > 0 && !tg.visualOnly && !tg.suppressDisplacement && !tg.isWarningOnly) {
         const cw = game.getCurrentWorld?.();
         if (cw) {
-          moveEntity(cw, tg.sourceEnemy, (x2 - tg.sourceEnemy.x) * 0.72, (y2 - tg.sourceEnemy.y) * 0.72, false, true);
+          // 双轨冲锋预警长 320px，分段保留原有冲锋距离与沿途碰撞。
+          const dx = (x2 - tg.sourceEnemy.x) * 0.72;
+          const dy = (y2 - tg.sourceEnemy.y) * 0.72;
+          const parts = Math.ceil(Math.hypot(dx, dy) / (8 * MAX_MOVE_STEPS));
+          if (parts <= 4) {
+            for (let i = 0; i < parts; i++) moveEntity(cw, tg.sourceEnemy, dx / parts, dy / parts, false, true);
+          }
         }
       }
     } else {
@@ -6574,7 +7343,7 @@ export function updateCombatAndEnemies(game, dt) {
       }
     }
 
-    // 寻找最近目标（主角、门人、驯服灵兽）
+    // 选择实际追击目标，保护奖励只认锁定的那一只灵兽。
     let target = p;
     let minD = Math.hypot(p.x - en.x, p.y - en.y);
     for (const d of game.disciples) {
@@ -6584,9 +7353,23 @@ export function updateCombatAndEnemies(game, dt) {
       if (dist < minD) { minD = dist; target = d; }
     }
     for (const b of game.beasts) {
-      if (!b.tamed || b.hp <= 0 || p.mountId === b.id) continue;
-      const dist = Math.hypot(b.x - en.x, b.y - en.y);
-      if (dist < minD) { minD = dist; target = b; }
+      if (!b || b.hp <= 0 || p.mountId === b.id) continue;
+      if (b.tamed) {
+        const dist = Math.hypot(b.x - en.x, b.y - en.y);
+        if (dist < minD) { minD = dist; target = b; }
+      } else if (b.knockedOut && game.activeLayer === 'surface' && !en.isBoss && !en.isRiftEnemy) {
+        const dist = Math.hypot(b.x - en.x, b.y - en.y);
+        if (dist <= 280 && dist < minD + 45) {
+          minD = dist;
+          target = b;
+        }
+      } else if (game.activeLayer === 'surface' && !en.isBoss && !en.isRiftEnemy &&
+                 b.tameMode === 'peaceful' && !b.inPasture && Math.abs(b.x - en.x) < 140 &&
+                 Math.hypot(b.x - p.x, b.y - p.y) <= 280) {
+        // 只在掌门身边选择确实更近的和平灵兽，避免远处野兽无端卷入战斗。
+        const dist = Math.hypot(b.x - en.x, b.y - en.y);
+        if (dist < minD && dist < 140) { minD = dist; target = b; }
+      }
     }
 
     // 潜行大幅降低魔尸对主角的侦测距离，且潜行拉远后可脱离仇恨
@@ -6600,6 +7383,8 @@ export function updateCombatAndEnemies(game, dt) {
       en.aggro = false;
     }
 
+    en.targetBeastId = en.aggro && target.speciesId ? target.id : null;
+    if (en.targetBeastId && target.protectionTrustCd > 0) target.protectionTrustCd = PROTECTION_RESET_SECONDS;
     if (en.aggro) {
       en.facing = Math.atan2(target.y - en.y, target.x - en.x);
       en.vx = Math.cos(en.facing) * (en.speed || 60);
@@ -6804,7 +7589,8 @@ export function updateCombatAndEnemies(game, dt) {
             ScavengeMod.emitSoundWave(game, ntx * TILE_SIZE + 16, nty * TILE_SIZE + 16, 220, 'disassemble');
           }
         // 如果被我方城墙、自动灵阵门或建筑阻挡，敌军会攻拆防线（统一经 damageFriendlyBuilding 结算，反伤击杀攻击者绝不吞建筑余伤！）
-        } else if (nextTile?.building && !nextTile.building.hostile && isTileBlocked(world, ntx, nty, false, true)) {
+        } else if ((nextTile?.building || nextTile?.buildingPartOf) &&
+                   !getBuildingAnchorTile(world, nextTile)?.building.hostile && isTileBlocked(world, ntx, nty, false, true)) {
           if (en.atkCd <= 0) {
             en.atkCd = 1.0;
             const bRes = damageFriendlyBuilding(game, ntx, nty, en.dmg, en);
@@ -6868,12 +7654,31 @@ export function updateCombatAndEnemies(game, dt) {
   }
 
   // 3. 弹道碰撞更新（P1-18 / MT-05：严格 2D 网格 DDA 地形扫掠 + 连续线段-圆实体相交，消除高速穿敌与斜穿山岩漏检！）
+  if (!Array.isArray(game.projectiles)) game.projectiles = [];
   for (let i = game.projectiles.length - 1; i >= 0; i--) {
     const pr = game.projectiles[i];
+    if (!pr || typeof pr !== 'object' || Array.isArray(pr) ||
+        (pr.from !== 'player' && pr.from !== 'ally' && pr.from !== 'enemy' && pr.from !== 'tranq' && pr.fromPlayer !== true) ||
+        !Number.isFinite(pr.x) || !Number.isFinite(pr.y) || !Number.isFinite(pr.vx) || !Number.isFinite(pr.vy) ||
+        !Number.isFinite(pr.life) || pr.life <= 0 || !Number.isFinite(pr.dmg) || pr.dmg < 0 ||
+        (pr.splash != null && (!Number.isFinite(pr.splash) || pr.splash < 0)) ||
+        (pr.siegeMult != null && !Number.isFinite(pr.siegeMult)) ||
+        (pr.pierce != null && !Number.isFinite(pr.pierce)) ||
+        (pr.burn != null && !Number.isFinite(pr.burn)) ||
+        (pr._attackCtx != null && (typeof pr._attackCtx !== 'object' || Array.isArray(pr._attackCtx))) ||
+        (pr.from === 'tranq' && !Number.isFinite(pr.torporPower ?? pr.tamePower ?? 40))) {
+      game.projectiles.splice(i, 1);
+      continue;
+    }
     const prevX = pr.x;
     const prevY = pr.y;
     const nextX = prevX + pr.vx * dt;
     const nextY = prevY + pr.vy * dt;
+    if (!Number.isFinite(nextX) || !Number.isFinite(nextY) ||
+        Math.abs(nextX - prevX) + Math.abs(nextY - prevY) > MAX_TRACE_TILES * TILE_SIZE) {
+      game.projectiles.splice(i, 1);
+      continue;
+    }
     pr.life -= dt;
 
     // 3a. 先用严格 DDA 计算本帧在地形/山岩/墙体上的最大可通行终点（确保墙后目标绝不被穿墙命中！）
@@ -6907,7 +7712,7 @@ export function updateCombatAndEnemies(game, dt) {
       if (bestBeast && bestHit) {
         pr.x = bestHit.x;
         pr.y = bestHit.y;
-        feedOrTameBeast(game, bestBeast, pr.tamePower, false);
+        applyTranqTorporHit(game, bestBeast, pr.torporPower ?? pr.tamePower ?? 40);
         consumedByEntity = true;
       }
     } else if (isAlliedProj) {
@@ -7037,6 +7842,17 @@ export function updateCombatAndEnemies(game, dt) {
           bestIsPlayer = false;
         }
       }
+      if (game.activeLayer === 'surface' && Array.isArray(game.beasts)) {
+        for (const bt of game.beasts) {
+          if (!bt || bt.hp <= 0 || bt.tamed || (!bt.knockedOut && pr.sourceEnemy?.targetBeastId !== bt.id)) continue;
+          const bHit = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, bt.x, bt.y, 20);
+          if (bHit && (!bestFHit || bHit.t < bestFHit.t)) {
+            bestFriendly = bt;
+            bestFHit = bHit;
+            bestIsPlayer = false;
+          }
+        }
+      }
       if (bestFriendly && bestFHit) {
         pr.x = bestFHit.x;
         pr.y = bestFHit.y;
@@ -7062,7 +7878,7 @@ export function updateCombatAndEnemies(game, dt) {
     if (terrainTrace?.hit) {
       pr.x = terrainTrace.x;
       pr.y = terrainTrace.y;
-      if (pr.from === 'enemy' && terrainTrace.reason === 'wall' && terrainTrace.tile?.building && !terrainTrace.tile.building.hostile) {
+      if (pr.from === 'enemy' && terrainTrace.reason === 'wall') {
         if (!pr._attackCtx) {
           const ox = pr.sourceEnemy?.x ?? prevX;
           const oy = pr.sourceEnemy?.y ?? prevY;
@@ -7131,7 +7947,7 @@ function resolveFocusBuildingTile(world, focus) {
   } else {
     return null;
   }
-  const t = world.tiles[ty]?.[tx];
+  const t = getBuildingAnchorTile(world, tx, ty);
   return (t?.building?.hostile && t.building.hp > 0) ? t : null;
 }
 
@@ -7173,8 +7989,23 @@ function stepTowardWithSiegeNav(game, world, ent, tx, ty, step, flying = false) 
   stepToward(world, ent, tx, ty, step, flying);
 }
 
-function damageHostileBuildingTile(game, tile, dmg) {
-  if (!tile?.building?.hostile) return false;
+function destroyBuilding(game, world, tx, ty) {
+  const removed = removeMultiTileBuilding(world, tx, ty, { skipRecompute: true });
+  if (!removed.ok) return;
+  recomputeMultiBlockStructures(world);
+  const layer = world.layerType || world.layer || game.activeLayer || 'surface';
+  // 清除后格子不再带有锚点，向联机层传递同一批已清除格，保留逐格通知。
+  const opts = removed.tiles.length > 1 ? { layer, footprint: removed.tiles } : { layer };
+  for (const cell of removed.tiles) {
+    game.notifyTileMutation?.(cell.x, cell.y, cell, opts);
+  }
+}
+
+function damageHostileBuildingTile(game, tile, dmg, hitAnchors = null) {
+  const world = game.getCurrentWorld();
+  tile = getBuildingAnchorTile(world, tile);
+  if (!tile?.building?.hostile || !Number.isFinite(dmg) || hitAnchors?.has(tile)) return false;
+  hitAnchors?.add(tile);
   const b = tile.building;
   const wx = tile.x * TILE_SIZE + 16;
   const wy = tile.y * TILE_SIZE + 16;
@@ -7219,12 +8050,7 @@ function damageHostileBuildingTile(game, tile, dmg) {
         game.toast(`⛺ 成功摧毁【${bName}】，敌军增援切断且士气大跌！`, 'good');
       }
     }
-    tile.building = null;
-    const cw = game.getCurrentWorld?.();
-    if (cw) {
-      markTileDirty(cw, tile);
-      syncBuildingIndexForTile(cw, tile);
-    }
+    destroyBuilding(game, world, tile.x, tile.y);
   }
   return true;
 }
@@ -7232,6 +8058,7 @@ function damageHostileBuildingTile(game, tile, dmg) {
 function damageHostileBuildingsInRadius(game, cx, cy, radius, dmg) {
   const world = game.getCurrentWorld();
   if (!world?.tiles) return 0;
+  const hitAnchors = new Set();
   let hits = 0;
   const minTx = Math.max(0, Math.floor((cx - radius) / TILE_SIZE));
   const maxTx = Math.min(world.width - 1, Math.ceil((cx + radius) / TILE_SIZE));
@@ -7239,10 +8066,10 @@ function damageHostileBuildingsInRadius(game, cx, cy, radius, dmg) {
   const maxTy = Math.min(world.height - 1, Math.ceil((cy + radius) / TILE_SIZE));
   for (let ty = minTy; ty <= maxTy; ty++) {
     for (let tx = minTx; tx <= maxTx; tx++) {
-      const t = world.tiles[ty][tx];
-      if (!t?.building?.hostile) continue;
+      const t = getTile(world, tx, ty, false);
+      if (!t?.building && !t?.buildingPartOf) continue;
       if (Math.hypot(tx * TILE_SIZE + 16 - cx, ty * TILE_SIZE + 16 - cy) <= radius + 14) {
-        if (damageHostileBuildingTile(game, t, dmg)) hits += 1;
+        if (damageHostileBuildingTile(game, t, dmg, hitAnchors)) hits += 1;
       }
     }
   }
@@ -7437,17 +8264,19 @@ function resolveOwningPassForBuilding(world, tile, tx, ty) {
 // 统一我方建筑承伤入口（P0-04 + P1-12）：关楼与关口防务优先经 Formation.absorbGatehouseDamage 扣盾，再过主护山大阵，仅余伤扣建筑 HP！
 export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) {
   const world = game?.getCurrentWorld?.();
-  const tile = world ? getTile(world, tx, ty, false) : null;
-  if (!tile?.building || tile.building.hostile || tile.building.hp <= 0) {
+  const tile = world ? getBuildingAnchorTile(world, tx, ty) : null;
+  if (!tile?.building || tile.building.hostile || tile.building.hp <= 0 || !Number.isFinite(dmg)) {
     return { ok: false, blocked: false, remainingDmg: 0, destroyed: false, attackerKilled: false };
   }
+  tx = tile.x;
+  ty = tile.y;
   const bId = tile.building.id;
   const isPillar = bId === 'spirit_pillar';
   const bWx = tx * TILE_SIZE + 16;
   const bWy = ty * TILE_SIZE + 16;
   const realAtk = attackerOrCtx?.attacker || attackerOrCtx?._realEnemy || attackerOrCtx;
 
-  let effIncoming = Math.max(0, Number(dmg) || 0);
+  let effIncoming = Math.max(0, dmg);
   let gatehouseBlocked = false;
   let gatehouseAbsorbed = 0;
 
@@ -7482,9 +8311,7 @@ export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) 
       destroyed = true;
       const bName = BUILDINGS[bId]?.name || (isPillar ? '护山阵基灵柱' : '城墙');
       game.addLog?.(`建筑【${bName}】被敌袭摧毁！`, 'warn');
-      tile.building = null;
-      markTileDirty(world, tile);
-      syncBuildingIndexForTile(world, tile);
+      destroyBuilding(game, world, tx, ty);
       if (isPillar) {
         Formation.recordPillarDestroyed?.(game, tx, ty);
         game.audio?.play?.('formation_break');
@@ -7519,21 +8346,23 @@ export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) 
   };
 }
 
-function damageHostileBuildingNear(game, x, y, dmg) {
+function damageHostileBuildingNear(game, x, y, dmg, hitAnchors = null) {
   const world = game.getCurrentWorld();
   const tx = Math.floor(x / TILE_SIZE);
   const ty = Math.floor(y / TILE_SIZE);
-  const tile = world.tiles[ty]?.[tx];
-  return damageHostileBuildingTile(game, tile, dmg);
+  const tile = getTile(world, tx, ty, false);
+  return damageHostileBuildingTile(game, tile, dmg, hitAnchors);
 }
 
 function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
   if (!target || target.hp <= 0) return;
   if (target === game.player && (game.player.downed || game.player.invuln > 0)) return;
 
-  // 宗门物理护山大阵防御统一接入（显式传 targetType，且尊重已结算攻击上下文防二次拦截！）
-  let incomingDmg = Number(attacker?.dmg || 0);
-  const alreadyResolved = !!(opts?.skipFormation || attacker?.formationResolved);
+  // 宗门物理护山大阵防御统一接入（显式传 targetType，且尊重已结算攻击上下文防二次拦截！野生昏迷灵兽不受护山阵庇护）
+  let incomingDmg = attacker?.dmg;
+  if (!Number.isFinite(incomingDmg) || incomingDmg <= 0) return;
+  const isWildKnockedBeast = Boolean(target && target.tamed === false && target.knockedOut);
+  const alreadyResolved = !!(opts?.skipFormation || attacker?.formationResolved || isWildKnockedBeast);
   const targetType = opts?.targetType || (target === game.player ? 'player' : 'disciple');
   if (!alreadyResolved && incomingDmg > 0 && game.activeLayer === 'surface') {
     const fRes = applyFormationIntercept(game, target.x, target.y, incomingDmg, attacker, { isPillar: false, targetType });
@@ -7558,7 +8387,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
       incomingDmg = Math.max(1, Math.round(incomingDmg * (1 - tradModsHit.passDamageReduction)));
     }
   }
-
+  if (!Number.isFinite(incomingDmg)) return;
   if (target === game.player) {
     // 赛博义体【电磁偏转盾】：远程弹幕来袭时自动偏转 60% 伤害！
     const anatMods = pStats?.anatomyMods || Anatomy.getAnatomyModifiers(game);
@@ -7572,6 +8401,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
     const ngIncMult = pStats?.ngMods?.active ? (pStats.ngMods.incomingDmgMult || 1.0) : 1.0;
     const meleeTraitMult = opts?.isProjectile ? 1.0 : (anatMods.meleeDmgTakenMult || 1.0);
     let realDmg = Math.max(2, Math.round((incomingDmg - pStats.def * 0.45) * (1 - armyDr) * (1 - starDr) * (1 - oathDr) * ngIncMult * meleeTraitMult));
+    if (!Number.isFinite(realDmg)) return;
     // 玄武护盾优先吸收伤害
     if ((game.player.shield || 0) > 0) {
       const absorbed = Math.min(game.player.shield, realDmg);
@@ -7630,6 +8460,16 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
       target.hitFlash = 0.15;
       game.spawnParticles(target.x, target.y, '#ff8787', 5, { gravity: 210, vyBias: -75 });
       game.spawnFloat(target.x, target.y - 12, `-${take}`, '#ff8787');
+      if (target.tamed === false && target.tameMode === 'peaceful') {
+        startlePeacefulBeast(game, target, attacker.x, attacker.y, 'attack');
+      }
+      // v3.3.1 昏迷倒地的野生灵兽遭敌怪攻击：大幅扣除驯化品质 (tameQuality)！
+      if (target.knockedOut && !target.tamed && target.hp > 0) {
+        const qualLoss = Math.max(12, Math.round(take * 0.9));
+        target.tameQuality = Math.max(10, (Number.isFinite(target.tameQuality) ? target.tameQuality : 100) - qualLoss);
+        game.spawnFloat?.(target.x, target.y - 26, `受袭损资 -${qualLoss}%`, '#f97316');
+        game.toast?.(`【${target.name}】昏迷时遭敌袭击，驯化品质降至 ${Math.round(target.tameQuality)}%！`, 'warn');
+      }
       if (target.hp <= 0) {
         game.addLog(`${target.name} 在战斗中力竭倒下！`, 'warn');
         if (Array.isArray(game.disciples) && game.disciples.includes(target) && isPermanentDisciple(target)) {
@@ -7641,7 +8481,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
 }
 
 // 统一敌人/Boss 死亡结算（幂等防重入）：登记 bestiaryKills、bossesDefeated、裂影分裂、发战利品与修为！
-function finalizeEnemyDeath(game, enemy) {
+function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
   if (!enemy || enemy._deathSettled || enemy._riftDespawnPending) return;
   enemy._deathSettled = true;
   const def = CFG.ENEMY_TYPES?.[enemy.typeId] || ENEMY_TYPES[enemy.typeId] || GUARDIAN_BOSS_TEMPLATES[enemy.typeId] || FALLBACK_TACTICAL_ENEMIES[enemy.typeId];
@@ -7730,8 +8570,29 @@ function finalizeEnemyDeath(game, enemy) {
   const ngCultMult = stats.ngMods?.active ? (stats.ngMods.cultMult || 1.0) : 1.0;
   const mwCultMult = stats.mwBonus?.cultMult || 1.0;
   const caveCultMult = game.player ? getCaveCultivationMult(game, game.player.x, game.player.y) : 1.0;
-  cultGain *= relicCultMult * festCultMult * ngCultMult * mwCultMult * caveCultMult;
+  const spiritArrayMult = game.player ? getSpiritArrayCultivationMult(game, game.player.x, game.player.y) : 1.0;
+  cultGain *= relicCultMult * festCultMult * ngCultMult * mwCultMult * caveCultMult * spiritArrayMult;
   if (game.player) game.player.cult += Math.round(cultGain);
+  // 每次护兽遭遇只授予一次保护奖励，最后的契约必须由进食完成。
+  if (fromPlayer && game.activeLayer === 'surface' && enemy.targetBeastId) {
+    const b = game.beasts?.find(beast => beast?.id === enemy.targetBeastId);
+    if (b && b.hp > 0 && !b.tamed && !b.knockedOut && getBeastTameSpec(b.speciesId).tameMode === 'peaceful' &&
+        Math.hypot(b.x - enemy.x, b.y - enemy.y) <= 280 && !(b.protectionTrustCd > 0) &&
+        (!enemy.encounterId || b.protectedEncounterId !== enemy.encounterId)) {
+      const req = b.tameReq || 100;
+      const progress = b.tameProgress || 0;
+      const gain = Math.min(req * 0.35, req - 1 - progress);
+      if (gain > 0) {
+        b.protectionTrustCd = PROTECTION_RESET_SECONDS;
+        b.protectedEncounterId = enemy.encounterId || null;
+        b.tameProgress = progress + gain;
+        b.fleeTimer = 0;
+        b.panicked = false;
+        game.spawnParticles?.(b.x, b.y - 6, '#69db7c', 12);
+        game.spawnFloat?.(b.x, b.y - 22, `护兽生信 +${Math.round(100 * gain / req)}% (${Math.floor(100 * b.tameProgress / req)}%)`, '#69db7c');
+      }
+    }
+  }
   const ngLootMult = stats.ngMods?.active ? (stats.ngMods.lootMult || 1.0) : 1.0;
   const burstVisualDrops = [];
   if (def?.loot && !guardianLootSettled) {
@@ -7776,7 +8637,8 @@ function finalizeEnemyDeath(game, enemy) {
 }
 
 export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, srcY = null, opts = null) {
-  if (!enemy || enemy.hp <= 0 || enemy._riftDespawnPending || (enemy.dropPodTimer || 0) > 0) return;
+  if (!enemy || !Number.isFinite(enemy.hp) || enemy.hp <= 0 || !Number.isFinite(dmg) ||
+      enemy._riftDespawnPending || (enemy.dropPodTimer || 0) > 0) return;
   // 玩家飞行子弹命中时优先读取发射瞬间的词条快照 affixSnap，杜绝飞行中切武器继承新词条！
   const activeAffixes = opts?.fromPlayer
     ? (Array.isArray(opts.affixSnap) ? new Set(opts.affixSnap) : getPlayerAffixState(game).activeAffixes)
@@ -7800,6 +8662,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if (enemy.shieldUp && !activeAffixes?.has('armor_pierce') && (enemy.shredTimer || 0) <= 0 && !isArmorBreak) {
     finalDmg = Math.max(2, Math.round(finalDmg * 0.55));
   }
+  if (!Number.isFinite(finalDmg)) return;
   const curSh = Math.max(enemy.shieldHp || 0, enemy.enemyShield || 0);
   if (curSh > 0) {
     const absorbed = Math.min(curSh, finalDmg);
@@ -7812,6 +8675,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     }
   }
 
+  if (!Number.isFinite(finalDmg)) return;
   const hpBefore = enemy.hp;
   enemy.hp -= finalDmg;
   enemy.aggro = true;
@@ -8042,7 +8906,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
       game.player.swiftWindTimer = 2.0;
       game.spawnParticles?.(game.player.x, game.player.y, '#38f9d7', 6);
     }
-    finalizeEnemyDeath(game, enemy);
+    finalizeEnemyDeath(game, enemy, opts?.fromPlayer === true && !opts.fromRemote && !opts.fromCoop);
   }
 }
 
@@ -8294,7 +9158,17 @@ function completeBlueprintTile(game, tile) {
   delete b.blueprint;
   delete b.buildProgress;
   b.hp = b.maxHp;
-  markTileDirty(game.getCurrentWorld(), tile);
+  const world = game.getCurrentWorld();
+  // 更新索引时暂缓自动扫描，竣工后统一刷新一次。
+  world._suppressMultiBlockAutoRecompute = (world._suppressMultiBlockAutoRecompute || 0) + 1;
+  try {
+    markTileDirty(world, tile);
+  } finally {
+    world._suppressMultiBlockAutoRecompute--;
+  }
+  recomputeMultiBlockStructures(world);
+  const layer = world.layerType || world.layer || game.activeLayer || 'surface';
+  game.notifyTileMutation?.(tile.x, tile.y, tile, { layer });
   if (b.id === 'spirit_pillar' || b.id === 'sect_palace' || b.id === 'pass_gatehouse') {
     Formation.evaluateSectFormation?.(game, true);
   }
@@ -9002,10 +9876,11 @@ export function traceProjectileSegment(world, fromX, fromY, toX, toY, opts = nul
     if (!tile) return null;
     if (hasMountainRock(tile)) return 'rock';
     if (tile.ground === 'ruin_wall') return 'ruin_wall';
-    if (!ignoreBuildings && tile.building && !tile.building.blueprint) {
-      const bid = tile.building.id;
+    const building = tile.building || (tile.buildingPartOf && getBuildingAnchorTile(world, tile)?.building);
+    if (!ignoreBuildings && building && !building.blueprint) {
+      const bid = building.id;
       if (bid === 'brick_wall' || bid === 'fortress_gate') {
-        if (ignoreHostileWalls && tile.building.hostile) return null;
+        if (ignoreHostileWalls && building.hostile) return null;
         return 'wall';
       }
     }
@@ -9038,7 +9913,11 @@ export function traceProjectileSegment(world, fromX, fromY, toX, toY, opts = nul
   const tDeltaX = (stepX !== 0 && Math.abs(dx) > 1e-12) ? Math.abs(TILE_SIZE / dx) : Infinity;
   const tDeltaY = (stepY !== 0 && Math.abs(dy) > 1e-12) ? Math.abs(TILE_SIZE / dy) : Infinity;
 
-  const maxIter = Math.abs(endTx - tx) + Math.abs(endTy - ty) + 8;
+  const crossings = Math.abs(endTx - tx) + Math.abs(endTy - ty);
+  if (crossings > MAX_TRACE_TILES + 2) {
+    return { hit: true, blocked: true, x: fromX, y: fromY, tx, ty, tile: startTile, reason: 'trace_limit', t: 0 };
+  }
+  const maxIter = crossings + 8;
   const EPS = 1e-9;
 
   for (let iter = 0; iter < maxIter; iter++) {
@@ -9106,12 +9985,16 @@ function stepToward(world, ent, tx, ty, step, flying = false) {
 
 // MT-06 受限 ≤8px 连续分步碰撞位移（杜绝穿墙穿山；金丹期+ canWalkOnWater=true 踏波而行；v3.3.0 swordFlight=true 凌空越水越低障，仍严撞山岩与高墙！）
 export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false, canWalkOnWater = false, swordFlight = false) {
-  if (!world || !ent || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+  if (!world || !ent || !Number.isFinite(ent.x) || !Number.isFinite(ent.y) ||
+      !Number.isFinite(dx) || !Number.isFinite(dy)) return;
   const totalDist = Math.hypot(dx, dy);
-  if (totalDist <= 1e-6) return;
+  const steps = Math.ceil(totalDist / 8);
+  if (totalDist <= 1e-6 || steps > MAX_MOVE_STEPS) return;
 
+  // 自主灵兽只能活动在已加载区块。飞行可越障，但不能越过未加载边界；骑乘时由掌门移动。
+  const allowGenerate = !ent.speciesId;
   const isMoveBlockedAt = (tx, ty) => {
-    if (!isTileBlocked(world, tx, ty, flying, isHostile)) return false;
+    if (!isTileBlocked(world, tx, ty, flying, isHostile, allowGenerate)) return false;
     if ((canWalkOnWater || swordFlight) && !flying && !isHostile) {
       const t = getTile(world, tx, ty, false);
       if (!t || hasMountainRock(t) || t.ground === 'ruin_wall' || t.ground === 'void_space' || t.megaFootprint) {
@@ -9133,7 +10016,6 @@ export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false
     return true;
   };
 
-  const steps = Math.max(1, Math.ceil(totalDist / 8));
   let stepX = dx / steps;
   let stepY = dy / steps;
   const maxX = world.isInfinite ? Infinity : (world.width - 1) * TILE_SIZE;

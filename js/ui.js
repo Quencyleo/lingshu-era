@@ -1129,6 +1129,7 @@ export class UIManager {
     const map = [
       [/\[\d\]\s*灵剑/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'weapon')}灵剑`],
       [/\[\d\]\s*矿镐斧?/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'tool' && s.id === 'tool_pick')}矿镐`],
+      [/\[\d\]\s*伐木斧/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'tool' && s.id === 'tool_axe')}伐木斧`],
       [/\[\d\]\s*灵锄/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'tool' && s.id === 'tool_hoe')}灵锄`],
       [/\[\d\]\s*灵稻种/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice')}灵稻种`],
       [/\[\d\]\s*灵钓竿/g, () => `${g.getHotbarKeyLabelFor(s => s.type === 'tool' && s.id === 'tool_fish')}灵钓竿`],
@@ -2935,6 +2936,29 @@ export class UIManager {
       if (fsCard) bodyEl.appendChild(fsCard);
     }
 
+    const surfW = g.worlds?.surface;
+    const roomsList = Array.isArray(surfW?.multiBlockRooms) ? surfW.multiBlockRooms : [];
+    const arraysList = Array.isArray(surfW?.spiritArrays) ? surfW.spiritArrays : [];
+    const roomCounts = { bedroom: 0, workshop: 0, storage_hall: 0, pasture: 0 };
+    for (const rm of roomsList) {
+      if (rm?.type && Object.hasOwn(roomCounts, rm.type)) roomCounts[rm.type] += 1;
+    }
+    const builtSummaries = [];
+    if (roomCounts.bedroom > 0) builtSummaries.push(`厢房 ${roomCounts.bedroom}`);
+    if (roomCounts.workshop > 0) builtSummaries.push(`工坊 ${roomCounts.workshop}`);
+    if (roomCounts.storage_hall > 0) builtSummaries.push(`大库 ${roomCounts.storage_hall}`);
+    if (roomCounts.pasture > 0) builtSummaries.push(`牧场 ${roomCounts.pasture}`);
+    if (arraysList.length > 0) builtSummaries.push(`聚灵大阵 ${arraysList.length}`);
+
+    const guideStrip = document.createElement('div');
+    guideStrip.className = 'build-multiblock-guide';
+    guideStrip.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 10px;margin-bottom:10px;border-radius:6px;background:#1b212c;border:1px solid rgba(226,180,88,0.24);font-size:11.5px;color:#cbd5e1;';
+    guideStrip.innerHTML = `
+      <span><b style="color:#e2b458;">自由成房 / 结阵指引：</b>墙体+门围合封闭空间自动成 <b>厢房(+45%休整) / 工坊(+30%加工) / 大库</b> · 围栏+食槽成 <b>灵兽牧场(+50%驯兽)</b> · 四角立 4 根 <b>聚灵阵柱</b> 自动激活 <b>聚灵大阵(2×修炼)</b></span>
+      ${builtSummaries.length ? `<span class="badge-tag mono" style="border-color:rgba(78,205,196,0.45);color:#7fe3da;">已建成：${builtSummaries.join(' · ')}</span>` : ''}
+    `;
+    bodyEl.appendChild(guideStrip);
+
     const list = Object.values(BUILDINGS).filter(b => {
       if (b.hostileOnly) return false;
       if (b.minUnlock && !g._devGodMode && !g.isUnlocked(b.minUnlock)) return false;
@@ -2942,16 +2966,16 @@ export class UIManager {
     });
     const bar = document.createElement('div');
     bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;';
-    bar.innerHTML = `<span style="color:var(--text-muted);font-size:12px;">选定建筑后在地图左键放置，按 <b>T</b> 旋转传送带/机器/蓝图方向，<b>右键</b>退出建造。</span>`;
+    bar.innerHTML = `<span style="color:var(--text-muted);font-size:12px;">选定建筑后在地图左键放置（多格建筑标有 <b>W×H</b> 占地），按 <b>T</b> 旋转方向，<b>右键</b>退出建造。</span>`;
     const demBtn = document.createElement('button');
     demBtn.className = 'btn-danger btn-sm';
-    demBtn.textContent = '🔨 拆除建筑';
+    demBtn.textContent = '拆除建筑';
     demBtn.addEventListener('click', () => {
       g.activeBlueprint = null;
       g.blueprintCaptureBox = null;
       g.buildSelection = '__demolish__';
       this.closeModal();
-      g.toast('已进入拆除模式：左键点击我方建筑拆除并返还一半材料', 'warn');
+      g.toast('已进入拆除模式：左键点击我方建筑（多格建筑任一格均可）拆除并返还一半材料', 'warn');
     });
     bar.appendChild(demBtn);
     bodyEl.appendChild(bar);
@@ -2961,15 +2985,19 @@ export class UIManager {
     for (const b of list) {
       const locked = b.reqTech && !g.hasTech(b.reqTech);
       const reqName = b.reqTech ? (TECHS.find(t => t.id === b.reqTech)?.name || b.reqTech) : '';
+      const sizeW = Math.max(1, Math.floor(Number(b.sizeW) || 1));
+      const sizeH = Math.max(1, Math.floor(Number(b.sizeH) || 1));
+      const isMultiTile = sizeW > 1 || sizeH > 1;
       const card = document.createElement('div');
       card.className = `item-card item-card-compact ${!locked ? '' : 'locked'}`;
-      card.title = `${b.name}：${b.desc || ''}`;
+      card.title = `${b.name}${isMultiTile ? `（${sizeW}×${sizeH} 多格建筑）` : ''}：${b.desc || ''}`;
       const bPills = [];
-      if (b.powerGen) bPills.push(`<span class="compact-pill" style="color:#86efac;">⚡+${b.powerGen}W</span>`);
-      if (b.powerUse) bPills.push(`<span class="compact-pill" style="color:#fbbf24;">⚡-${b.powerUse}W</span>`);
-      if (b.hp) bPills.push(`<span class="compact-pill">❤️${b.hp}</span>`);
-      if (b.dmg) bPills.push(`<span class="compact-pill" style="color:#fca5a5;">⚔${b.dmg}</span>`);
-      if (b.light) bPills.push(`<span class="compact-pill" style="color:#fde047;">💡照明</span>`);
+      if (isMultiTile) bPills.push(`<span class="compact-pill mono" style="border:1px solid rgba(226,180,88,0.45);color:#e2b458;background:rgba(226,180,88,0.12);">${sizeW}×${sizeH}</span>`);
+      if (b.powerGen) bPills.push(`<span class="compact-pill" style="color:#86efac;">+${b.powerGen}W</span>`);
+      if (b.powerUse) bPills.push(`<span class="compact-pill" style="color:#fbbf24;">-${b.powerUse}W</span>`);
+      if (b.hp) bPills.push(`<span class="compact-pill">耐久${b.hp}</span>`);
+      if (b.dmg) bPills.push(`<span class="compact-pill" style="color:#fca5a5;">攻${b.dmg}</span>`);
+      if (b.light) bPills.push(`<span class="compact-pill" style="color:#fde047;">照明</span>`);
       card.innerHTML = `
         <div class="item-card-head">
           <span class="item-card-title">${this._pxIconHtml(b.id, b.icon, 'px-icon')} ${b.name}</span>
@@ -2981,16 +3009,16 @@ export class UIManager {
       if (locked) {
         btn.className = 'btn-secondary btn-sm';
         btn.disabled = true;
-        btn.textContent = `🔒 需科技：${reqName}`;
+        btn.textContent = `需科技：${reqName}`;
       } else {
         btn.className = 'btn-primary btn-sm';
-        btn.textContent = '📐 选定营造';
+        btn.textContent = isMultiTile ? `选定营造 (${sizeW}×${sizeH})` : '选定营造';
         btn.addEventListener('click', () => {
           g.activeBlueprint = null;
           g.blueprintCaptureBox = null;
           g.buildSelection = b.id;
           this.closeModal();
-          g.toast(`已选择营造【${b.name}】，左键点击空地放置，按 T 旋转方向`);
+          g.toast(`已选择营造【${b.name}】${isMultiTile ? `（需 ${sizeW}×${sizeH} 空地）` : ''}，左键放置，按 T 旋转`);
         });
       }
       card.appendChild(btn);
@@ -4739,18 +4767,44 @@ export class UIManager {
       return nodes;
     };
 
+    const SCALE_PAGE_SIZE = 6;
+    let scalePage = Math.floor(Math.max(0, Number(g.cosmos?.viewingScale) || 0) / SCALE_PAGE_SIZE);
+
     const renderScaleBar = () => {
       scaleBar.innerHTML = '';
+      const cosmos = ensureCosmicState(g);
+      const safeMax = Math.min(Cosmos.MAX_COSMIC_SCALE || 64, Math.max(0, cosmos.maxScale || 0));
+      const totalPages = Math.max(1, Math.ceil((safeMax + 1) / SCALE_PAGE_SIZE));
+      if (scalePage >= totalPages) scalePage = totalPages - 1;
+      if (scalePage < 0) scalePage = 0;
+      const pageStart = scalePage * SCALE_PAGE_SIZE;
+      const pageEnd = Math.min(safeMax, pageStart + SCALE_PAGE_SIZE - 1);
+
       const tabsWrap = document.createElement('div');
       tabsWrap.className = 'cosmos-scale-tabs';
-      for (let s = 0; s <= g.cosmos.maxScale; s++) {
+      if (totalPages > 1) {
+        const prevBtn = document.createElement('button');
+        prevBtn.type = 'button';
+        prevBtn.className = 'cosmos-scale-btn';
+        prevBtn.textContent = '◀';
+        prevBtn.title = '上一页星域尺度';
+        prevBtn.disabled = scalePage <= 0;
+        prevBtn.addEventListener('click', () => {
+          scalePage = Math.max(0, scalePage - 1);
+          g.audio.play('click');
+          renderScaleBar();
+        });
+        tabsWrap.appendChild(prevBtn);
+      }
+      for (let s = pageStart; s <= pageEnd; s++) {
         const meta = getScaleMeta(s);
         const btn = document.createElement('button');
-        btn.className = `cosmos-scale-btn ${g.cosmos.viewingScale === s ? 'active' : ''}`;
+        btn.className = `cosmos-scale-btn ${cosmos.viewingScale === s ? 'active' : ''}`;
         btn.textContent = `${meta.icon} ${meta.shortName}`;
         btn.title = meta.subtitle;
         btn.addEventListener('click', () => {
-          g.cosmos.viewingScale = s;
+          cosmos.viewingScale = s;
+          scalePage = Math.floor(s / SCALE_PAGE_SIZE);
           g.audio.play('click');
           ensureValidSelection();
           renderScaleBar();
@@ -4758,10 +4812,24 @@ export class UIManager {
         });
         tabsWrap.appendChild(btn);
       }
+      if (totalPages > 1) {
+        const nextBtn = document.createElement('button');
+        nextBtn.type = 'button';
+        nextBtn.className = 'cosmos-scale-btn';
+        nextBtn.textContent = `▶ ${scalePage + 1}/${totalPages}`;
+        nextBtn.title = '下一页星域尺度';
+        nextBtn.disabled = scalePage >= totalPages - 1;
+        nextBtn.addEventListener('click', () => {
+          scalePage = Math.min(totalPages - 1, scalePage + 1);
+          g.audio.play('click');
+          renderScaleBar();
+        });
+        tabsWrap.appendChild(nextBtn);
+      }
       scaleBar.appendChild(tabsWrap);
 
-      const asc = canAscendScale(g, g.cosmos.maxScale);
-      const nextMeta = getScaleMeta(g.cosmos.maxScale + 1);
+      const asc = canAscendScale(g, safeMax);
+      const nextMeta = getScaleMeta(safeMax + 1);
       if (asc.canAscend) {
         const ascBtn = document.createElement('button');
         ascBtn.className = 'cosmos-ascend-btn';
@@ -4769,6 +4837,7 @@ export class UIManager {
         ascBtn.addEventListener('click', () => {
           const res = ascendToNextScale(g, false);
           if (res?.ok) {
+            scalePage = Math.floor((g.cosmos?.viewingScale || 0) / SCALE_PAGE_SIZE);
             ensureValidSelection();
             renderScaleBar();
             renderSidebar();
@@ -5645,9 +5714,12 @@ export class UIManager {
       const cGrid = document.createElement('div');
       cGrid.className = 'commission-grid';
       for (const c of commissions) {
+        if (!c || typeof c !== 'object' || typeof c.itemId !== 'string' || !Object.hasOwn(ITEMS, c.itemId)) continue;
         const def = ITEMS[c.itemId] || {};
         const have = Math.floor(g.inv[c.itemId] || 0);
-        const need = c.qty || c.amount || 1;
+        const need = (typeof (c.qty ?? c.amount) === 'number' && Number.isSafeInteger(c.qty ?? c.amount) && (c.qty ?? c.amount) >= 1)
+          ? (c.qty ?? c.amount)
+          : 1;
         const isDone = !!(c.completed || c.done);
         const canTurnIn = !isDone && have >= need;
         const card = document.createElement('div');
@@ -6681,8 +6753,8 @@ export class UIManager {
         ? '朝鼠标指向施放境界神通 [R]（劈山/断江/裂地/瞬步） · 坐骑骑乘/下马 [Shift+R]'
         : '召唤骑乘/下马 [R]（筑基期后 [R] 解锁境界破地形神通，[Shift+R] 骑乘）';
       const lmbDesc = rpUnlocked
-        ? '点按智能交互/攻击 · 长按 ≥0.35s 蓄力释放筑基「青莲剑气」扫竹斩敌'
-        : '智能交互：点敌战斗 / 点树矿采伐 / 点熟田收割 / 点废墟搜刮 / 点游商交易';
+        ? '严格按手持道具生效（武器只战斗 · 矿镐采矿 · 伐木斧砍树 · 灵锄开田 · 种子播熟田）；武器长按 ≥0.35s 释放筑基「青莲剑气」'
+        : '严格按手持道具生效：武器战斗 · 青铜矿镐采矿 · 青铜伐木斧砍树 · 开垦灵锄翻地 · 灵种播于已垦灵田 · 空手采摘熟植野果';
       const hotkeys = [
         ['WASD / 方向键', '掌门移动 / 统筹视图漫游'],
         ['鼠标左键', lmbDesc],
@@ -7052,7 +7124,7 @@ export class UIManager {
       {
         title: '战斗 · 境界神通 · 轮盘',
         items: [
-          [rpUnlocked ? '左键 (点按/长按) · 右键' : '左键 / 右键', rpUnlocked ? '点按攻伐 · 长按 ≥0.35s 青莲剑气横斩 · 右键凌波冲刺' : '智能攻击交互 / 剑气凌波冲刺'],
+          [rpUnlocked ? '左键 (点按/长按) · 右键' : '左键 / 右键', rpUnlocked ? '严格按手持工具/武器生效 · 长按 ≥0.35s 青莲剑气横斩 · 右键冲刺' : '严格按手持工具/武器生效（矿镐采矿/伐木斧砍树/灵锄开田/武器战斗） · 右键冲刺'],
           ['Q (点按 / 长按)', '点按释放灵兽绝技 · 长按唤出 8 扇区快捷轮盘'],
           [rpUnlocked ? 'R / Shift+R' : 'R', rpUnlocked ? '施放境界神通 [R]（劈山/断江/裂地） · 坐骑骑乘 [Shift+R]' : '坐骑骑乘/下马（筑基期解锁 [R] 境界神通）'],
           ...(sfUnlocked ? [['V / Shift+V', '金丹·御剑凌波 [V]（踏剑越水提速） · 青云灵市 [Shift+V]']] : []),
@@ -8976,7 +9048,8 @@ export class UIManager {
       });
       supRow.appendChild(sb);
     }
-    const maxScale = Math.max(0, Math.floor(Number(g.cosmos?.maxScale) || 0));
+    const safeCosmos = ensureCosmicState(g);
+    const maxScale = Math.min(Cosmos.MAX_COSMIC_SCALE || 64, Math.max(0, safeCosmos.maxScale || 0));
     const scaleSel = document.createElement('select');
     scaleSel.className = 'v29-select';
     for (let s = 0; s <= maxScale; s++) {

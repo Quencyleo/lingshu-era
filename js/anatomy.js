@@ -547,7 +547,9 @@ export function applyCombatTrauma(game, realDmg, attacker = null, opts = null) {
   }
 
   const isLongevity = !!p?.daoSkills?.includes?.('longevity_body');
-  const enType = attacker?.typeId || '';
+  const enType = typeof attacker?.typeId === 'string'
+    ? attacker.typeId
+    : (typeof attacker?.type === 'string' ? attacker.type : String(attacker?.typeId ?? ''));
   const isZombie = enType.includes('zombie') || enType === 'shadow_fiend';
   const isHeavyBlunt = dmgRatio >= 0.22 || !!attacker?.isBoss || enType === 'volatile_golem' || enType === 'shield_sentinel';
 

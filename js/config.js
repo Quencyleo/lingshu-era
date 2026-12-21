@@ -358,19 +358,75 @@ export const CROPS = {
   quantum_shroom:{ id: 'quantum_shroom',name: '量子灵菌', growTime: 62, yieldItem: 'quantum_shroom', yieldMin: 2, yieldMax: 3, seasons: ['spring','summer','autumn','winter'], color: '#38f9d7' },
 };
 
-// 装备阶梯 (玄铁锻造 · 现代军工 · 仙侠神兵)
+// 专精采集工具表（严格工具专精：矿镐专采山岩矿脉、伐木斧专砍古松翠竹、灵锄专垦灵田、钓竿专司垂钓）
+export const TOOLS = Object.freeze({
+  tool_pick: Object.freeze({
+    id: 'tool_pick',
+    name: '青铜矿镐',
+    shortName: '矿镐',
+    icon: '⛏️',
+    specialty: 'mine',
+    traits: Object.freeze(['mine_rock']),
+    canMine: true,
+    canChop: false,
+    canTill: false,
+    canFish: false,
+    desc: '专精采矿工具：仅用于开凿山岩、矿脉与拆除石构设施（伐木请切【青铜伐木斧】）。',
+  }),
+  tool_axe: Object.freeze({
+    id: 'tool_axe',
+    name: '青铜伐木斧',
+    shortName: '伐木斧',
+    icon: '🪓',
+    specialty: 'chop',
+    traits: Object.freeze(['chop_wood']),
+    canMine: false,
+    canChop: true,
+    canTill: false,
+    canFish: false,
+    desc: '专精伐木工具：仅用于砍伐古松、翠竹与拆除木构设施（采矿请切【青铜矿镐】）。',
+  }),
+  tool_hoe: Object.freeze({
+    id: 'tool_hoe',
+    name: '开垦灵锄',
+    shortName: '灵锄',
+    icon: '🌾',
+    specialty: 'till',
+    traits: Object.freeze(['till_soil']),
+    canMine: false,
+    canChop: false,
+    canTill: true,
+    canFish: false,
+    desc: '专精耕作工具：仅用于开垦草地为良田，或为已翻耕田垄浇灌灵水。',
+  }),
+  tool_fish: Object.freeze({
+    id: 'tool_fish',
+    name: '灵泉钓竿',
+    shortName: '灵钓竿',
+    icon: '🎣',
+    specialty: 'fish',
+    traits: Object.freeze(['fish_water']),
+    canMine: false,
+    canChop: false,
+    canTill: false,
+    canFish: true,
+    desc: '专精垂钓工具：仅用于在灵泉河畔向水面抛竿垂钓灵鱼与旧世沉箱。',
+  }),
+});
+
+// 装备阶梯 (玄铁锻造 · 现代军工 · 仙侠神兵；普通武器 traits 为空，严禁越权挖矿/砍树)
 export const EQUIPMENT = {
   weapons: {
-    wood_sword:    { id: 'wood_sword',    name: '桃木灵剑',     icon: '🗡️', type: 'melee',  dmg: 18, range: 64,  cd: 0.36, qiCost: 0,  cost: { wood: 10 }, desc: '入门桃木剑，斩妖除魔之始。' },
-    steel_sword:   { id: 'steel_sword',   name: '青钢玄铁剑',   icon: '⚔️', type: 'melee',  dmg: 34, range: 74,  cd: 0.32, qiCost: 0,  cost: { iron: 10, wood: 6 }, reqTech: 'metallurgy', desc: '玄铁锻造，附带剑气波。' },
-    flame_blade:   { id: 'flame_blade',   name: '赤炎斩煞剑',   icon: '🔥', type: 'melee',  dmg: 56, range: 86,  cd: 0.30, qiCost: 4,  cost: { iron: 18, spirit_stone: 10 }, reqTech: 'alchemy_array', desc: '烈焰附魔，对魔尸造成额外灼烧。' },
-    rune_pistol:   { id: 'rune_pistol',   name: '符篆左轮枪',   icon: '🔫', type: 'ranged', dmg: 28, range: 300, cd: 0.30, ammo: 1,   noise: 28, cost: { iron: 8, scrap: 6 }, reqTech: 'steam_runes', desc: '现代枪械铭刻符文，但枪声会吸引尸潮。' },
-    spirit_rifle:  { id: 'spirit_rifle',  name: '灵能突击步枪', icon: '⚡', type: 'ranged', dmg: 48, range: 380, cd: 0.16, ammo: 1,   noise: 38, cost: { iron: 16, copper: 10, chip: 4 }, reqTech: 'electric_qi', desc: '全自动脉冲步枪，火力压制魔尸与敌军。' },
-    flying_sword:  { id: 'flying_sword',  name: '青冥御剑阵',   icon: '🪽', type: 'magic',  dmg: 72, range: 360, cd: 0.28, qiCost: 7, noise: 6,  cost: { spirit_stone: 24, iron: 20, chip: 6 }, reqTech: 'cyber_xianxia', desc: '御剑破空，无声穿透多名敌人。' },
-    quantum_saber: { id: 'quantum_saber', name: '量子诛仙剑',   icon: '🌌', type: 'magic',  dmg: 125,range: 420, cd: 0.22, qiCost: 10,noise: 12, cost: { mech_core: 2, spirit_stone: 40, chip: 12 }, reqTech: 'star_ascension', desc: '赛博修仙终极神兵，一剑破星穹！' },
-    heavy_cannon:  { id: 'heavy_cannon',  name: '天工单兵破城炮', icon: '💣', type: 'ranged', dmg: 95,  range: 380, cd: 0.9,  ammo: 4,        noise: 55, splash: 68,  siegeMult: 3.0, reqTech: 'steam_runes',   cost: { siege_kit: 1, iron: 14, copper: 8 }, desc: '纯工业重火力单兵火炮（零灵气消耗），耗 4 弹药轰出范围爆破，破城 3 倍伤！' },
-    railgun:       { id: 'railgun',       name: '电磁轨道贯穿炮', icon: '⚡', type: 'ranged', dmg: 148, range: 480, cd: 0.75, batteryCost: 1, noise: 32, pierce: 6,   beam: true,     reqTech: 'electric_qi',   cost: { chip: 6, battery: 4, iron: 18 }, desc: '天工电磁轨道炮（零灵气消耗），耗 1 聚灵电池瞬发贯穿高能电磁束，连穿 6 敌！' },
-    orbital_beacon:{ id: 'orbital_beacon',name: '天基轨道离子信标',icon:'🛰️',type: 'ranged', dmg: 280, range: 500, cd: 2.6,  batteryCost: 2, noise: 48, splash: 110, siegeMult: 3.5, orbital: true, reqTech: 'cyber_xianxia', cost: { mech_core: 2, chip: 10, spirit_stone: 20 }, desc: '终极工业天基武器（零灵气消耗），耗 2 聚灵电池召唤苍穹离子光柱，3.5 倍毁城！' },
+    wood_sword:    { id: 'wood_sword',    name: '桃木灵剑',     icon: '🗡️', type: 'melee',  dmg: 18, range: 64,  cd: 0.36, qiCost: 0,  traits: [], cost: { wood: 10 }, desc: '入门桃木剑，专司斩妖除魔（不可挖矿或砍树）。' },
+    steel_sword:   { id: 'steel_sword',   name: '青钢玄铁剑',   icon: '⚔️', type: 'melee',  dmg: 34, range: 74,  cd: 0.32, qiCost: 0,  traits: [], cost: { iron: 10, wood: 6 }, reqTech: 'metallurgy', desc: '玄铁锻造利剑，附带剑气波，专司近战搏杀。' },
+    flame_blade:   { id: 'flame_blade',   name: '赤炎斩煞剑',   icon: '🔥', type: 'melee',  dmg: 56, range: 86,  cd: 0.30, qiCost: 4,  traits: [], cost: { iron: 18, spirit_stone: 10 }, reqTech: 'alchemy_array', desc: '烈焰附魔神兵，对魔尸造成额外灼烧。' },
+    rune_pistol:   { id: 'rune_pistol',   name: '符篆左轮枪',   icon: '🔫', type: 'ranged', dmg: 28, range: 300, cd: 0.30, ammo: 1,   noise: 28, traits: [], cost: { iron: 8, scrap: 6 }, reqTech: 'steam_runes', desc: '现代枪械铭刻符文，但枪声会吸引尸潮。' },
+    spirit_rifle:  { id: 'spirit_rifle',  name: '灵能突击步枪', icon: '⚡', type: 'ranged', dmg: 48, range: 380, cd: 0.16, ammo: 1,   noise: 38, traits: [], cost: { iron: 16, copper: 10, chip: 4 }, reqTech: 'electric_qi', desc: '全自动脉冲步枪，火力压制魔尸与敌军。' },
+    flying_sword:  { id: 'flying_sword',  name: '青冥御剑阵',   icon: '🪽', type: 'magic',  dmg: 72, range: 360, cd: 0.28, qiCost: 7, noise: 6,  traits: [], cost: { spirit_stone: 24, iron: 20, chip: 6 }, reqTech: 'cyber_xianxia', desc: '御剑破空，无声穿透多名敌人。' },
+    quantum_saber: { id: 'quantum_saber', name: '量子诛仙剑',   icon: '🌌', type: 'magic',  dmg: 125,range: 420, cd: 0.22, qiCost: 10,noise: 12, traits: ['cleave_wood'], cost: { mech_core: 2, spirit_stone: 40, chip: 12 }, reqTech: 'star_ascension', desc: '赛博修仙终极神兵，一剑破星穹！【神兵特性·斩木】高维光刃挥斩时可顺势劈断沿途古松与翠竹。' },
+    heavy_cannon:  { id: 'heavy_cannon',  name: '天工单兵破城炮', icon: '💣', type: 'ranged', dmg: 95,  range: 380, cd: 0.9,  ammo: 4,        noise: 55, splash: 68,  siegeMult: 3.0, traits: [], reqTech: 'steam_runes',   cost: { siege_kit: 1, iron: 14, copper: 8 }, desc: '纯工业重火力单兵火炮（零灵气消耗），耗 4 弹药轰出范围爆破，破城 3 倍伤！' },
+    railgun:       { id: 'railgun',       name: '电磁轨道贯穿炮', icon: '⚡', type: 'ranged', dmg: 148, range: 480, cd: 0.75, batteryCost: 1, noise: 32, pierce: 6,   beam: true,     traits: [], reqTech: 'electric_qi',   cost: { chip: 6, battery: 4, iron: 18 }, desc: '天工电磁轨道炮（零灵气消耗），耗 1 聚灵电池瞬发贯穿高能电磁束，连穿 6 敌！' },
+    orbital_beacon:{ id: 'orbital_beacon',name: '天基轨道离子信标',icon:'🛰️',type: 'ranged', dmg: 280, range: 500, cd: 2.6,  batteryCost: 2, noise: 48, splash: 110, siegeMult: 3.5, orbital: true, traits: [], reqTech: 'cyber_xianxia', cost: { mech_core: 2, chip: 10, spirit_stone: 20 }, desc: '终极工业天基武器（零灵气消耗），耗 2 聚灵电池召唤苍穹离子光柱，3.5 倍毁城！' },
   },
   armors: {
     cloth_robe:     { id: 'cloth_robe',     name: '粗布道袍',     icon: '👘', def: 4,  hpBonus: 20,  cost: { wood: 8 }, desc: '朴素宗门布袍，略有保暖。' },
@@ -489,25 +545,55 @@ export const RECIPES = [
 export const BUILDINGS = {
   // === 生存与宗门建筑 ===
   campfire: {
-    id: 'campfire', name: '聚灵篝火', cat: 'survival', icon: '🔥', solid: false, light: 230,
+    id: 'campfire', name: '聚灵篝火', cat: 'survival', icon: '🔥', solid: false, light: 230, isBedroomFurn: true,
     hp: 100, cost: { wood: 8, stone: 4 }, desc: '黑夜驱散影魔与心魔、提供温暖并缓慢回复气血。',
   },
   spirit_lamp: {
-    id: 'spirit_lamp', name: '霓虹聚灵灯', cat: 'survival', icon: '🏮', solid: false, light: 320, powerUse: 4,
-    hp: 120, cost: { iron: 4, spirit_stone: 2 }, reqTech: 'steam_runes', desc: '大范围明亮照明，接入电网后永不熄灭。',
+    id: 'spirit_lamp', name: '霓虹聚灵灯', cat: 'survival', icon: '🏮', solid: false, light: 320, powerUse: 4, isBedroomFurn: true,
+    hp: 120, cost: { iron: 4, spirit_stone: 2 }, reqTech: 'steam_runes', desc: '大范围明亮照明，接入电网后永不熄灭，置于围墙室内可构筑【弟子厢房】。',
   },
   bed_house: {
-    id: 'bed_house', name: '青瓦弟子居', cat: 'colony', icon: '🏠', solid: true, light: 90,
+    id: 'bed_house', name: '青瓦弟子居', cat: 'colony', icon: '🏠', solid: true, light: 90, isBedroomFurn: true,
     hp: 260, cost: { wood: 16, stone: 12 }, popCap: 3, desc: '提供3名门人居所，大幅提升殖民地心情与恢复。',
   },
   sect_palace: {
     id: 'sect_palace', name: '太初宗门大殿', cat: 'colony', icon: '🏛️', solid: true, unique: true, light: 240,
-    hp: 900, popCap: 4, cost: { wood: 28, stone: 24, iron: 8 },
-    desc: '宗门核心主殿！亲手建成后靠近殿前宝座按 F 登座，即可开启【宗门统筹规划模式】，划定蓝图令门人自动施工！',
+    sizeW: 3, sizeH: 3, hp: 900, popCap: 4, cost: { wood: 28, stone: 24, iron: 8 },
+    desc: '3×3 宗门核心主殿！亲手建成后靠近殿前宝座按 F 登座，即可开启【宗门统筹规划模式】，划定蓝图令门人自动施工！',
   },
   alchemy_stove: {
-    id: 'alchemy_stove', name: '太极炼丹灶', cat: 'colony', icon: '⚗️', solid: true, light: 110,
-    hp: 220, cost: { stone: 14, iron: 6, spirit_stone: 2 }, desc: '解锁高阶丹药加成，门人空闲时自动产出聚气丹。',
+    id: 'alchemy_stove', name: '太极炼丹灶', cat: 'colony', icon: '⚗️', solid: true, light: 110, isWorkshopStation: true,
+    hp: 220, cost: { stone: 14, iron: 6, spirit_stone: 2 }, desc: '解锁高阶丹药加成，门人空闲时自动产出聚气丹；置于围墙室内可构成【天工工坊/丹室】。',
+  },
+  alchemy_hall: {
+    id: 'alchemy_hall', name: '天工丹坊', cat: 'colony', icon: '⚗️', solid: true, light: 165, isWorkshopStation: true,
+    sizeW: 2, sizeH: 2, hp: 480, cost: { stone: 24, iron: 14, spirit_stone: 6, wood: 16 },
+    desc: '2×2 多格宗门大丹坊！聚炉炼丹与产药效率大幅提升，并可作为封闭【天工工坊/丹室】核心设施。',
+  },
+  beast_pen: {
+    id: 'beast_pen', name: '灵兽牧棚', cat: 'colony', icon: '🐾', solid: true, light: 110, isPastureStation: true,
+    sizeW: 3, sizeH: 2, hp: 440, cost: { wood: 28, stone: 14, rice: 6 },
+    desc: '3×2 多格灵兽牧棚！庇护已驯灵兽避雨回血并安抚周边灵兽，配合围栏与食槽大幅加快驯兽进度。',
+  },
+  spirit_arena: {
+    id: 'spirit_arena', name: '演武聚灵坛', cat: 'colony', icon: '☯️', solid: false, light: 220,
+    sizeW: 3, sizeH: 3, hp: 680, cost: { stone: 36, iron: 18, spirit_stone: 12, wood: 16 },
+    desc: '3×3 多格演武聚灵坛！掌门与战兵步入坛上打坐修炼与演武切磋，大幅加速修为与实战历练。',
+  },
+  array_pillar: {
+    id: 'array_pillar', name: '聚灵阵柱', cat: 'colony', icon: '⛩️', solid: true, light: 150, isArrayPillar: true,
+    sizeW: 1, sizeH: 1, hp: 220, cost: { stone: 10, spirit_stone: 3, wood: 6 },
+    desc: '1×1 自由结阵阵柱！在任意 3×3~5×5 正方形四个顶点立起 4 根，即可自动激活【四角聚灵大阵】（阵内打坐修炼速度 2×）！',
+  },
+  wood_fence: {
+    id: 'wood_fence', name: '灵木围栏', cat: 'farming', icon: '🪵', solid: true, isFence: true,
+    sizeW: 1, sizeH: 1, hp: 160, cost: { wood: 3 },
+    desc: '1×1 灵木围栏！自由围合圈地并与【灵兽食槽】组合，即可自动建成【灵兽牧场】（驯兽效率 +50%）！',
+  },
+  feeding_trough: {
+    id: 'feeding_trough', name: '灵兽食槽', cat: 'farming', icon: '🥣', solid: false, isTrough: true, isPastureStation: true,
+    sizeW: 1, sizeH: 1, hp: 140, cost: { wood: 8, stone: 4 },
+    desc: '1×1 牧场核心件！置于灵木围栏或墙体围成的封闭区域内，自动激活【灵兽牧场】（驯兽效率 +50%，灵兽安心栖息）！',
   },
   academy: {
     id: 'academy', name: '天工悟道书院', cat: 'colony', icon: '📚', solid: true, light: 120, powerUse: 5,
@@ -530,8 +616,8 @@ export const BUILDINGS = {
     hp: 400, cost: {}, desc: '封印于地下古墓密室中的稀世宝箱，开启可获功法卷轴、玄晶龙鳞与虚空结晶！',
   },
   med_bed: {
-    id: 'med_bed', name: '灵疗玉床', cat: 'colony', icon: '🛏️', solid: false, light: 70,
-    hp: 200, cost: { wood: 10, stone: 8, lingzhi: 2, spirit_stone: 2 }, desc: '受伤或中尸毒的门人会自动卧床调息，气血回复速度提升 5 倍并清除尸毒！',
+    id: 'med_bed', name: '灵疗玉床', cat: 'colony', icon: '🛏️', solid: false, light: 70, isBedroomFurn: true,
+    hp: 200, cost: { wood: 10, stone: 8, lingzhi: 2, spirit_stone: 2 }, desc: '受伤或中尸毒的门人会自动卧床调息，气血回复速度提升 5 倍并清除尸毒；置于室内可构筑【弟子厢房】！',
   },
   training_dummy: {
     id: 'training_dummy', name: '玄铁演武桩', cat: 'colony', icon: '🥋', solid: true,
@@ -544,12 +630,12 @@ export const BUILDINGS = {
   },
   // === 城防与抗尸工事 ===
   brick_wall: {
-    id: 'brick_wall', name: '青砖阵法墙', cat: 'defense', icon: '🧱', solid: true,
-    hp: 340, cost: { stone: 5 }, desc: '坚固城墙，阻挡魔尸与敌军冲锋。',
+    id: 'brick_wall', name: '青砖阵法墙', cat: 'defense', icon: '🧱', solid: true, isWall: true,
+    hp: 340, cost: { stone: 5 }, desc: '坚固城墙，阻挡魔尸与敌军冲锋；与自动灵阵门围合室内空间可自由成房（厢房/工坊/大库）！',
   },
   auto_door: {
-    id: 'auto_door', name: '自动灵阵门', cat: 'defense', icon: '🚪', solid: false, blocksHostileOnly: true,
-    hp: 360, cost: { iron: 6, spirit_stone: 2, stone: 4 }, desc: '认主灵阵城门：掌门、门人与灵兽自由穿行，魔尸与敌军将被牢牢阻挡！',
+    id: 'auto_door', name: '自动灵阵门', cat: 'defense', icon: '🚪', solid: false, blocksHostileOnly: true, isDoor: true,
+    hp: 360, cost: { iron: 6, spirit_stone: 2, stone: 4 }, desc: '认主灵阵城门：掌门、门人与灵兽自由穿行，魔尸与敌军将被牢牢阻挡，可作为围墙房间出入口！',
   },
   spike_trap: {
     id: 'spike_trap', name: '八卦铁刺阵', cat: 'defense', icon: '✴️', solid: false,
@@ -606,21 +692,26 @@ export const BUILDINGS = {
     hp: 220, cost: { iron: 8, copper: 4, stone: 6 }, reqTech: 'steam_runes', desc: '架设于山腹岩地、紧贴山体矿脉旁或地宫矿脉上！自动开采邻脉【玄铁/赤铜/灵炭/原灵】并输出至前方传送带（按T调出口）。',
   },
   furnace: {
-    id: 'furnace', name: '自动符篆熔炉', cat: 'factory', icon: '🔥', solid: true, isMachine: true, powerUse: 12, light: 120, noise: 8,
-    hp: 240, cost: { stone: 12, iron: 8 }, reqTech: 'steam_runes', desc: '自动接收传送带原矿，冶炼为精铁/赤铜/纯灵石并输出！',
+    id: 'furnace', name: '自动符篆熔炉', cat: 'factory', icon: '🔥', solid: true, isMachine: true, isWorkshopStation: true, powerUse: 12, light: 120, noise: 8,
+    hp: 240, cost: { stone: 12, iron: 8 }, reqTech: 'steam_runes', desc: '自动接收传送带原矿，冶炼为精铁/赤铜/纯灵石并输出；置于封闭工坊内生产提速 +30%！',
   },
   resonance_furnace: {
-    id: 'resonance_furnace', name: '地脉共鸣炉', cat: 'factory', icon: '🔮', solid: true, isMachine: true, powerUse: 16, light: 190, noise: 6,
+    id: 'resonance_furnace', name: '地脉共鸣炉', cat: 'factory', icon: '🔮', solid: true, isMachine: true, isWorkshopStation: true, powerUse: 16, light: 190, noise: 6,
     hp: 340, cost: { stone: 18, iron: 12, copper: 8, resonance_core: 1 }, reqTech: 'steam_runes', minUnlock: 'resonance_industry',
     desc: '山腹洞府专属高阶工业炉！借山顶覆岩与晶脉共鸣高速冶炼精材并产出灵能，支持【静默降扰 ↔ 超频 +45%】双态切换！',
   },
   assembler: {
-    id: 'assembler', name: '天工自动装配机', cat: 'factory', icon: '🏭', solid: true, isMachine: true, powerUse: 20, noise: 14,
-    hp: 280, cost: { iron: 14, copper: 10, scrap: 6 }, reqTech: 'electric_qi', desc: '自动将原料/精炼材料加工为【弹药/符篆芯片/聚灵电池】！',
+    id: 'assembler', name: '天工自动装配机', cat: 'factory', icon: '🏭', solid: true, isMachine: true, isWorkshopStation: true, powerUse: 20, noise: 14,
+    hp: 280, cost: { iron: 14, copper: 10, scrap: 6 }, reqTech: 'electric_qi', desc: '自动将原料/精炼材料加工为【弹药/符篆芯片/聚灵电池】；置于封闭工坊内生产提速 +30%！',
   },
   collector: {
-    id: 'collector', name: '吸灵储物枢纽', cat: 'factory', icon: '📦', solid: true, isMachine: true,
+    id: 'collector', name: '吸灵储物枢纽', cat: 'factory', icon: '📦', solid: true, isMachine: true, isStorageHall: true,
     hp: 220, cost: { wood: 10, iron: 6 }, desc: '将传送带送达的任意物资自动收入宗门仓库！',
+  },
+  grand_warehouse: {
+    id: 'grand_warehouse', name: '宗门巨仓', cat: 'factory', icon: '📦', solid: true, isMachine: true, isStorageHall: true, light: 110,
+    sizeW: 2, sizeH: 2, hp: 520, cost: { wood: 28, stone: 20, iron: 14 },
+    desc: '2×2 多格宗门巨仓！可承接四向传送带自动入库物资，置于封闭围墙室内自动组成【宗门大库】！',
   },
   wind_gen: {
     id: 'wind_gen', name: '风雷符车电桩', cat: 'factory', icon: '🌀', solid: true, powerGen: 28,
@@ -753,14 +844,14 @@ export const REALMS = [
   { name: '赛博飞升', reqCult: 9999, maxHp: 1100,maxQi: 2800, dmgBonus: 175, speedBonus: 80 },
 ];
 
-// 山海灵兽图鉴
+// 山海灵兽图鉴（v3.3.1 双轨生态驯兽：peaceful 轻步投喂信任 vs knockout 麻醉击晕驯服）
 export const BEAST_SPECIES = {
-  spirit_stag:   { id: 'spirit_stag',   name: '九色灵鹿',   icon: '🦌', hp: 110, dmg: 12, speed: 145, rideSpeed: 235, food: 'rice',         tameReq: 100, role: '采集与高速坐骑', color: '#7ee8fa' },
-  armored_ox:    { id: 'armored_ox',    name: '玄铁蛮牛',   icon: '🐃', hp: 220, dmg: 24, speed: 95,  rideSpeed: 185, food: 'rice',         tameReq: 140, role: '自动采矿与重装坦克', color: '#9ea7b8' },
-  thunder_tiger: { id: 'thunder_tiger', name: '雷霆白虎',   icon: '🐅', hp: 260, dmg: 42, speed: 138, rideSpeed: 245, food: 'meat',         tameReq: 180, role: '迅猛战宠与护卫', color: '#f8e5b0' },
-  azure_phoenix: { id: 'azure_phoenix', name: '青鸾灵鹤',   icon: '🦚', hp: 180, dmg: 30, speed: 155, rideSpeed: 285, food: 'lingzhi',      tameReq: 200, role: '御空飞行(无视水域)', color: '#38f9d7', flying: true },
-  xuanwu:        { id: 'xuanwu',        name: '玄武岩龟',   icon: '🐢', hp: 460, dmg: 32, speed: 75,  rideSpeed: 155, food: 'fish',         tameReq: 220, role: '移动堡垒与攻城撞锤', color: '#5fa886' },
-  mecha_qilin:   { id: 'mecha_qilin',   name: '机甲麒麟',   icon: '🐉', hp: 650, dmg: 78, speed: 155, rideSpeed: 310, food: 'spirit_stone', tameReq: 100, role: '赛博传说神兽', color: '#e9c46a', flying: true },
+  spirit_stag:   { id: 'spirit_stag',   name: '九色灵鹿',   icon: '🦌', hp: 110, dmg: 12, speed: 145, rideSpeed: 235, food: 'rice',         favFood: 'rice',         premiumFood: 'lingzhi',         tameMode: 'peaceful', maxTorpor: 100, skittishRadius: 155, tameReq: 100, role: '采集与高速坐骑', color: '#7ee8fa' },
+  armored_ox:    { id: 'armored_ox',    name: '玄铁蛮牛',   icon: '🐃', hp: 220, dmg: 24, speed: 95,  rideSpeed: 185, food: 'rice',         favFood: 'rice',         premiumFood: 'spirit_meal',     tameMode: 'knockout', maxTorpor: 140, skittishRadius: 0,   tameReq: 140, role: '自动采矿与重装坦克', color: '#9ea7b8' },
+  thunder_tiger: { id: 'thunder_tiger', name: '雷霆白虎',   icon: '🐅', hp: 260, dmg: 42, speed: 138, rideSpeed: 245, food: 'meat',         favFood: 'meat',         premiumFood: 'spirit_jerky',    tameMode: 'knockout', maxTorpor: 155, skittishRadius: 0,   tameReq: 180, role: '迅猛战宠与护卫', color: '#f8e5b0' },
+  azure_phoenix: { id: 'azure_phoenix', name: '青鸾灵鹤',   icon: '🦚', hp: 180, dmg: 30, speed: 155, rideSpeed: 285, food: 'lingzhi',      favFood: 'lingzhi',      premiumFood: 'pill_foundation', tameMode: 'knockout', maxTorpor: 165, skittishRadius: 0,   tameReq: 200, role: '御空飞行(无视水域)', color: '#38f9d7', flying: true },
+  xuanwu:        { id: 'xuanwu',        name: '玄武岩龟',   icon: '🐢', hp: 460, dmg: 32, speed: 75,  rideSpeed: 155, food: 'fish',         favFood: 'fish',         premiumFood: 'lingzhi',         tameMode: 'peaceful', maxTorpor: 150, skittishRadius: 110, tameReq: 220, role: '移动堡垒与攻城撞锤', color: '#5fa886' },
+  mecha_qilin:   { id: 'mecha_qilin',   name: '机甲麒麟',   icon: '🐉', hp: 650, dmg: 78, speed: 155, rideSpeed: 310, food: 'spirit_stone', favFood: 'spirit_stone', premiumFood: 'pill_foundation', tameMode: 'knockout', maxTorpor: 180, skittishRadius: 0,   tameReq: 100, role: '赛博传说神兽', color: '#e9c46a', flying: true },
 };
 
 // 妖魔敌寇与镇守大将
@@ -1682,9 +1773,13 @@ export const ITEM_CATEGORY_META = Object.freeze({
   }),
 });
 
-// 全量 110 项 ITEMS 显式 1:1 权威归类表（无歧义、零启发式误判）
+// 全量 110 项 ITEMS + 4 项核心专精 TOOLS 显式 1:1 权威归类表（无歧义、零启发式误判）
 export const ITEM_CATEGORY_MAP = Object.freeze({
-  // 1) weapon_tool（武器工具 & 武器改装件）
+  // 1) weapon_tool（专精工具、武器改装件与麻醉镖）
+  tool_pick: 'weapon_tool',
+  tool_axe: 'weapon_tool',
+  tool_hoe: 'weapon_tool',
+  tool_fish: 'weapon_tool',
   tranq_dart: 'weapon_tool',
   mod_silencer: 'weapon_tool',
   mod_ext_mag: 'weapon_tool',
@@ -1966,7 +2061,31 @@ export function getRecipeCategory(recipe) {
   return 'industry_war';
 }
 
-// 模块启动自检：断言全量 ITEMS / EQUIPMENT / SKILL_SCROLLS / RECIPES 100% 精准归入 8 大分类且均有中文用途说明
+/**
+ * 权威武器特性判定：仅当武器在 EQUIPMENT.weapons 中显式声明 traits 包含对应特性时返回 true
+ * （普通近战剑/枪械 traits 均为空数组，绝不越权挖矿或砍树）。
+ */
+export function weaponHasTrait(weaponId, trait) {
+  if (typeof weaponId !== 'string' || typeof trait !== 'string' || !weaponId || !trait) return false;
+  if (!EQUIPMENT.weapons || !Object.prototype.hasOwnProperty.call(EQUIPMENT.weapons, weaponId)) return false;
+  const traits = EQUIPMENT.weapons[weaponId]?.traits;
+  return Array.isArray(traits) && traits.includes(trait);
+}
+
+/**
+ * 权威多格建筑尺寸查询（默认 1×1，如 sect_palace 3×3 / alchemy_hall 2×2 / beast_pen 3×2 等）
+ */
+export function getBuildingFootprint(bId) {
+  if (typeof bId !== 'string' || !bId || !Object.prototype.hasOwnProperty.call(BUILDINGS, bId)) {
+    return { w: 1, h: 1 };
+  }
+  const def = BUILDINGS[bId];
+  const w = Number.isInteger(def?.sizeW) && def.sizeW > 0 ? def.sizeW : 1;
+  const h = Number.isInteger(def?.sizeH) && def.sizeH > 0 ? def.sizeH : 1;
+  return { w, h };
+}
+
+// 模块启动自检：断言全量 ITEMS / TOOLS / EQUIPMENT / BEAST_SPECIES / BUILDINGS / RECIPES 100% 合规且均有中文用途说明
 for (const [id, def] of Object.entries(ITEMS)) {
   if (!Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_MAP, id)) {
     throw new Error(`[config] ITEMS["${id}"] missing explicit entry in ITEM_CATEGORY_MAP`);
@@ -1979,9 +2098,17 @@ for (const [id, def] of Object.entries(ITEMS)) {
     throw new Error(`[config] ITEMS["${id}"] missing valid Chinese desc`);
   }
 }
+for (const [id, def] of Object.entries(TOOLS)) {
+  if (ITEM_CATEGORY_MAP[id] !== 'weapon_tool' || getItemCategory(id) !== 'weapon_tool') {
+    throw new Error(`[config] TOOLS["${id}"] must map to weapon_tool`);
+  }
+  if (typeof def?.desc !== 'string' || def.desc.trim().length < 4) {
+    throw new Error(`[config] TOOLS["${id}"] missing valid Chinese desc`);
+  }
+}
 for (const [id, mappedCat] of Object.entries(ITEM_CATEGORY_MAP)) {
-  if (!Object.prototype.hasOwnProperty.call(ITEMS, id)) {
-    throw new Error(`[config] ITEM_CATEGORY_MAP["${id}"] references unknown item`);
+  if (!Object.prototype.hasOwnProperty.call(ITEMS, id) && !Object.prototype.hasOwnProperty.call(TOOLS, id)) {
+    throw new Error(`[config] ITEM_CATEGORY_MAP["${id}"] references unknown item/tool`);
   }
   if (!Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_META, mappedCat)) {
     throw new Error(`[config] ITEM_CATEGORY_MAP["${id}"] maps to unknown category "${mappedCat}"`);
@@ -1993,9 +2120,39 @@ for (const group of ['weapons', 'armors', 'relics']) {
     if (!Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_META, cat)) {
       throw new Error(`[config] EQUIPMENT.${group}["${id}"] resolved to unknown category "${cat}"`);
     }
+    if (group === 'weapons' && !Array.isArray(def?.traits)) {
+      throw new Error(`[config] EQUIPMENT.weapons["${id}"] missing explicit traits array`);
+    }
     if (typeof def?.desc !== 'string' || def.desc.trim().length < 4) {
       throw new Error(`[config] EQUIPMENT.${group}["${id}"] missing valid desc`);
     }
+  }
+}
+for (const [spId, sp] of Object.entries(BEAST_SPECIES)) {
+  if (sp.tameMode !== 'peaceful' && sp.tameMode !== 'knockout') {
+    throw new Error(`[config] BEAST_SPECIES["${spId}"] invalid tameMode "${sp.tameMode}"`);
+  }
+  if (typeof sp.maxTorpor !== 'number' || !Number.isFinite(sp.maxTorpor) || sp.maxTorpor < 50) {
+    throw new Error(`[config] BEAST_SPECIES["${spId}"] invalid maxTorpor`);
+  }
+  if (!Object.prototype.hasOwnProperty.call(ITEMS, sp.favFood) || !Object.prototype.hasOwnProperty.call(ITEMS, sp.premiumFood)) {
+    throw new Error(`[config] BEAST_SPECIES["${spId}"] favFood/premiumFood missing from ITEMS`);
+  }
+}
+for (const [bId, bDef] of Object.entries(BUILDINGS)) {
+  if (bDef.sizeW !== undefined && (!Number.isInteger(bDef.sizeW) || bDef.sizeW < 1)) {
+    throw new Error(`[config] BUILDINGS["${bId}"] invalid sizeW`);
+  }
+  if (bDef.sizeH !== undefined && (!Number.isInteger(bDef.sizeH) || bDef.sizeH < 1)) {
+    throw new Error(`[config] BUILDINGS["${bId}"] invalid sizeH`);
+  }
+  for (const costItem of Object.keys(bDef.cost || {})) {
+    if (!Object.prototype.hasOwnProperty.call(ITEMS, costItem)) {
+      throw new Error(`[config] BUILDINGS["${bId}"].cost["${costItem}"] missing from ITEMS`);
+    }
+  }
+  if (typeof bDef?.desc !== 'string' || bDef.desc.trim().length < 4) {
+    throw new Error(`[config] BUILDINGS["${bId}"] missing valid desc`);
   }
 }
 for (const r of RECIPES) {

@@ -682,11 +682,13 @@ function getThemeForScale(scaleIndex) {
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 function lerp(a, b, t) { return a + (b - a) * t; }
 function normAngle(a) {
-  while (a > Math.PI) a -= TWO_PI;
-  while (a < -Math.PI) a += TWO_PI;
-  return a;
+  return Number.isFinite(a) ? Math.atan2(Math.sin(a), Math.cos(a)) : 0;
 }
-function lerpAngle(a, b, t) { return a + normAngle(b - a) * clamp(t, 0, 1); }
+function lerpAngle(a, b, t) {
+  const safeA = Number.isFinite(a) ? normAngle(a) : 0;
+  const safeB = Number.isFinite(b) ? normAngle(b) : safeA;
+  return normAngle(safeA + normAngle(safeB - safeA) * clamp(t, 0, 1));
+}
 function distSq(ax, ay, bx, by) { const dx = bx - ax, dy = by - ay; return dx * dx + dy * dy; }
 function seededRand(seed) {
   let s = (seed >>> 0) || 1;

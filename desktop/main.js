@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.3.0
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.3.1
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
@@ -425,6 +425,24 @@ function isValidModifiedTilePatch(patch) {
     if (typeof fp.anchorTx !== 'number' || !Number.isSafeInteger(fp.anchorTx)) return false;
     if (typeof fp.anchorTy !== 'number' || !Number.isSafeInteger(fp.anchorTy)) return false;
     if (fp.solid !== undefined && typeof fp.solid !== 'boolean') return false;
+  }
+
+  // v3.3.1 真多格建筑占位校验（与 #454 js/world.js 100% 同源）
+  if (Object.prototype.hasOwnProperty.call(patch, 'bWidth') && patch.bWidth !== undefined && patch.bWidth !== null) {
+    if (typeof patch.bWidth !== 'number' || !Number.isSafeInteger(patch.bWidth) || patch.bWidth < 1 || patch.bWidth > 8) return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'bHeight') && patch.bHeight !== undefined && patch.bHeight !== null) {
+    if (typeof patch.bHeight !== 'number' || !Number.isSafeInteger(patch.bHeight) || patch.bHeight < 1 || patch.bHeight > 8) return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'buildingPartOf') && patch.buildingPartOf !== undefined && patch.buildingPartOf !== null) {
+    const bp = patch.buildingPartOf;
+    if (!isPlainObject(bp)) return false;
+    for (const k of Object.keys(bp)) {
+      if (FORBIDDEN_JSON_KEYS.has(k)) return false;
+    }
+    if (typeof bp.ox !== 'number' || !Number.isSafeInteger(bp.ox)) return false;
+    if (typeof bp.oy !== 'number' || !Number.isSafeInteger(bp.oy)) return false;
+    if (typeof bp.id !== 'string' || bp.id.length === 0 || bp.id.length > 80) return false;
   }
 
   // v3.1.1 补给箱地表挂载校验（与 world.js 100% 同源）

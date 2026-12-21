@@ -211,8 +211,13 @@ export function initMarketPrices() {
 }
 
 export function refreshMarketPrices(game) {
+  if (!game) return;
+  if (!game.marketMults || typeof game.marketMults !== 'object' || Array.isArray(game.marketMults)) {
+    game.marketMults = initMarketPrices();
+  }
   for (const id of Object.keys(ITEMS)) {
-    const prev = game.marketMults[id] || 1;
+    const rawPrev = Number(game.marketMults[id]);
+    const prev = (Number.isFinite(rawPrev) && rawPrev > 0) ? Math.max(0.7, Math.min(1.5, rawPrev)) : 1;
     const next = Math.max(0.7, Math.min(1.5, prev + (Math.random() - 0.48) * 0.25));
     game.marketMults[id] = +next.toFixed(2);
   }
@@ -386,16 +391,65 @@ function buildDailyCommissionsForDay(game, day) {
   return { day, orders };
 }
 
+/** 校验单笔每日悬赏订单字段合法性（拦截 null/未知物品/非正整数数量/非有限奖励） */
+function sanitizeCommissionOrder(o, fallbackDay = 1) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  if (typeof o.id !== 'string' || !o.id.trim() || o.id.length > 64) return null;
+  if (typeof o.itemId !== 'string' || !Object.hasOwn(ITEMS, o.itemId)) return null;
+  const rawQty = o.qty ?? o.amount;
+  if (typeof rawQty !== 'number' || !Number.isSafeInteger(rawQty) || rawQty < 1 || rawQty > 1e6) return null;
+  const def = ITEMS[o.itemId];
+  const safeReward = (val, alt, fb = 0) => {
+    const v = val !== undefined ? val : alt;
+    if (v === undefined || v === null) return fb;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null;
+    return Math.min(1e9, Math.round(v));
+  };
+  const rewardCredits = safeReward(o.rewardCredits, o.credits, Math.max(25, Math.round((def.price || 10) * rawQty * 1.65)));
+  const rewardScience = safeReward(o.rewardScience, o.science, 12);
+  const rewardReputation = safeReward(o.rewardReputation, o.rewardRep, 6);
+  if (rewardCredits === null || rewardScience === null || rewardReputation === null) return null;
+  const rawPrem = o.premiumMult ?? o.mult;
+  const premiumMult = (typeof rawPrem === 'number' && Number.isFinite(rawPrem) && rawPrem >= 1 && rawPrem <= 5)
+    ? +rawPrem.toFixed(2)
+    : 1.65;
+  const completed = Boolean(o.completed === true || o.done === true);
+  return {
+    ...o,
+    id: o.id.trim(),
+    day: (typeof o.day === 'number' && Number.isSafeInteger(o.day) && o.day >= 1) ? o.day : fallbackDay,
+    itemId: o.itemId,
+    itemName: typeof o.itemName === 'string' && o.itemName.trim() ? o.itemName.trim().slice(0, 48) : def.name,
+    icon: typeof o.icon === 'string' && o.icon ? o.icon.slice(0, 8) : (def.icon || '📦'),
+    qty: rawQty,
+    premiumMult,
+    rewardCredits,
+    rewardScience,
+    rewardReputation,
+    relationGain: (typeof o.relationGain === 'number' && Number.isFinite(o.relationGain) && o.relationGain >= 0) ? Math.min(50, Math.round(o.relationGain)) : 3,
+    completed,
+    done: completed,
+  };
+}
+
 /** 刷新每日灵市高价悬赏订单（默认仅跨日刷新，传 force=true 强制重随） */
 export function refreshDailyCommissions(game, force = false) {
   if (!game) return [];
   const day = game.day || 1;
-  // 兼容若旧档误存为数组
+  // 兼容若旧档误存为数组或非法原语
   if (Array.isArray(game.dailyCommissions)) {
     game.dailyCommissions = { day, orders: game.dailyCommissions };
+  } else if (game.dailyCommissions !== null && game.dailyCommissions !== undefined && typeof game.dailyCommissions !== 'object') {
+    game.dailyCommissions = null;
   }
-  if (!force && game.dailyCommissions && game.dailyCommissions.day === day && Array.isArray(game.dailyCommissions.orders) && game.dailyCommissions.orders.length > 0) {
-    return game.dailyCommissions.orders;
+  if (!force && game.dailyCommissions && game.dailyCommissions.day === day && Array.isArray(game.dailyCommissions.orders)) {
+    const cleanOrders = game.dailyCommissions.orders
+      .map((o) => sanitizeCommissionOrder(o, day))
+      .filter(Boolean);
+    if (cleanOrders.length > 0) {
+      game.dailyCommissions.orders = cleanOrders;
+      return cleanOrders;
+    }
   }
   game.dailyCommissions = buildDailyCommissionsForDay(game, day);
   return game.dailyCommissions.orders;
@@ -409,9 +463,9 @@ export function getDailyCommissions(game) {
 
 /** 交付并完成指定悬赏订单 */
 export function completeCommission(game, id) {
-  if (!game || !id) return { ok: false, msg: '无效的悬赏订单。' };
+  if (!game || typeof id !== 'string' || !id) return { ok: false, msg: '无效的悬赏订单。' };
   const orders = getDailyCommissions(game);
-  const order = orders.find(o => o.id === id);
+  const order = orders.find(o => o && o.id === id);
   if (!order) return { ok: false, msg: '该悬赏订单已过期或不存在。' };
   if (order.completed) {
     const msg = `订单【${order.title}】今日已完成！`;
@@ -627,50 +681,28 @@ export function updateWorldTimeAndEconomy(game, dt) {
   evaluateQuests(game);
 }
 
-// 旧世废墟周期刷新：每5天重新刷出被搜刮过的废墟遗珍点
+// 旧世废墟周期刷新：每5天直接委托 WorldMod.respawnRuins 刷新全部已搜刮废墟遗珍点（杜绝重复嵌套遍历 tiles）
 export function refreshLootedRuins(game) {
-  const world = game.worlds?.surface;
-  if (!world || !world.tiles) return 0;
-
-  let lootedBefore = 0;
-  for (const row of world.tiles) {
-    for (const t of row) {
-      if (t.ruin && t.ruin.looted) lootedBefore++;
-    }
-  }
-  if (lootedBefore === 0) return 0;
+  const world = game?.worlds?.surface;
+  if (!world) return 0;
 
   let refreshed = 0;
   if (typeof WorldMod.respawnRuins === 'function') {
     const res = WorldMod.respawnRuins(world);
-    if (typeof res === 'number' && res >= 0) {
-      refreshed = res;
-    } else {
-      let lootedAfter = 0;
-      for (const row of world.tiles) {
-        for (const t of row) {
-          if (t.ruin && t.ruin.looted) lootedAfter++;
-        }
+    refreshed = (typeof res === 'number' && Number.isFinite(res) && res > 0) ? Math.floor(res) : 0;
+  } else if (typeof WorldMod.forEachLoadedTile === 'function') {
+    WorldMod.forEachLoadedTile(world, (t) => {
+      if (t?.ruin && t.ruin.looted) {
+        t.ruin.looted = false;
+        WorldMod.markTileDirty?.(world, t);
+        refreshed++;
       }
-      refreshed = Math.max(0, lootedBefore - lootedAfter);
-    }
-  }
-
-  // 若未实现或未完全刷新，内联保底刷新全部已搜刮废墟
-  if (refreshed === 0) {
-    for (const row of world.tiles) {
-      for (const t of row) {
-        if (t.ruin && t.ruin.looted) {
-          t.ruin.looted = false;
-          refreshed++;
-        }
-      }
-    }
+    });
   }
 
   if (refreshed > 0) {
-    game.addLog(`📦 末世物资循环：东侧现代废墟街区重新刷新了 ${refreshed} 处可搜刮建筑！`, 'good');
-    game.toast(`📦 废墟补给刷新！${refreshed} 处现代废墟可再次按 F 搜刮！`, 'good');
+    game.addLog?.(`📦 末世物资循环：东侧现代废墟街区重新刷新了 ${refreshed} 处可搜刮建筑！`, 'good');
+    game.toast?.(`📦 废墟补给刷新！${refreshed} 处现代废墟可再次按 F 搜刮！`, 'good');
   }
   return refreshed;
 }

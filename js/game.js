@@ -24,7 +24,7 @@ import {
   getCompanionBondDialogue, openCompanionBondDialogue
 } from './strategy.js';
 import * as Strategy from './strategy.js';
-import { ensureCosmicState, recordCosmicManualVictory } from './cosmos.js';
+import { ensureCosmicState, sanitizeCosmicState, recordCosmicManualVictory } from './cosmos.js';
 import {
   startSpaceBattle, updateSpaceBattle, renderSpaceBattle,
   handleSpaceBattleKeyDown, handleSpaceBattleMouse, endSpaceBattle, isSpaceBattleActive
@@ -60,7 +60,15 @@ import { UIManager } from './ui.js';
 const MAX_SCHEMA_VERSION = 5;
 const MAX_VALID_SAVE_TS_MS = Date.UTC(9999, 0, 1);
 const MAX_VALID_SAVE_REV = Number.MAX_SAFE_INTEGER - 1;
+const MAX_LEGACY_GRID_DIM = 128;
 const SAVE_SLOTS = ['autosave', 'slot1', 'slot2', 'slot3', 'slot4', 'slot5'];
+const CHARGE_SWORD_WAVE_WEAPONS = new Set([
+  'wood_sword',
+  'steel_sword',
+  'flame_blade',
+  'flying_sword',
+  'quantum_saber',
+]);
 
 class LingShuGame {
   constructor() {
@@ -78,6 +86,9 @@ class LingShuGame {
     this.elapsed = 0;
     this.hudTick = 0;
     this.screenShake = 0;
+    this._loopErrorState = { lastSig: null, consecutiveCount: 0, suspended: false, lastDiagnostic: null };
+    this._autosaveSuspended = false;
+    this._loopRecoveryEl = null;
     this.damageVignette = 0;
     this.hitstopTimer = 0;
     this.hitStopTimer = 0;
@@ -577,21 +588,22 @@ class LingShuGame {
     if (guided) {
       this.backpackSlots[0] = { type: 'weapon', id: mainWeapon };
       this.backpackSlots[1] = { type: 'tool', id: 'tool_pick' };
-      this.backpackSlots[2] = { type: 'tool', id: 'tool_hoe' };
-      this.backpackSlots[3] = { type: 'item', id: 'seed_rice' };
-      this.backpackSlots[4] = { type: 'item', id: 'spirit_meal' };
-      this.backpackSlots[5] = { type: 'item', id: 'bandage' };
+      this.backpackSlots[2] = { type: 'tool', id: 'tool_axe' };
+      this.backpackSlots[3] = { type: 'tool', id: 'tool_hoe' };
+      this.backpackSlots[4] = { type: 'item', id: 'seed_rice' };
+      this.backpackSlots[5] = { type: 'item', id: 'spirit_meal' };
+      this.backpackSlots[6] = { type: 'item', id: 'bandage' };
     } else {
       this.backpackSlots[0] = { type: 'weapon', id: mainWeapon };
       this.backpackSlots[1] = { type: 'tool', id: 'tool_pick' };
-      this.backpackSlots[2] = { type: 'tool', id: 'tool_hoe' };
-      this.backpackSlots[3] = { type: 'item', id: 'seed_rice' };
-      this.backpackSlots[4] = { type: 'item', id: 'seed_lingzhi' };
-      this.backpackSlots[5] = { type: 'tool', id: 'tool_fish' };
-      this.backpackSlots[6] = { type: 'item', id: 'tranq_dart' };
-      this.backpackSlots[7] = { type: 'build', id: 'belt' };
-      this.backpackSlots[8] = { type: 'item', id: 'spirit_meal' };
-      this.backpackSlots[9] = { type: 'item', id: 'bandage' };
+      this.backpackSlots[2] = { type: 'tool', id: 'tool_axe' };
+      this.backpackSlots[3] = { type: 'tool', id: 'tool_hoe' };
+      this.backpackSlots[4] = { type: 'item', id: 'seed_rice' };
+      this.backpackSlots[5] = { type: 'item', id: 'spirit_meal' };
+      this.backpackSlots[6] = { type: 'item', id: 'bandage' };
+      this.backpackSlots[7] = { type: 'tool', id: 'tool_fish' };
+      this.backpackSlots[8] = { type: 'item', id: 'tranq_dart' };
+      this.backpackSlots[9] = { type: 'build', id: 'belt' };
     }
     this.syncBackpack();
   }
@@ -609,22 +621,36 @@ class LingShuGame {
       const effDmg = affInfo ? Math.round((w?.dmg || 10) * safeMult) : (w?.dmg || 10);
       const rarName = affInfo?.rarityDef?.name || '凡品';
       const affTag = affInfo ? ` · 〔${rarName}〕${affInfo.affixDef?.icon || ''}${affInfo.affixDef?.name || ''}` : '';
+      const wTypeLbl = w?.type === 'ranged' ? '远程' : w?.type === 'magic' ? '法术' : '近战';
+      const wTraits = Array.isArray(w?.traits) ? w.traits : [];
+      const traitNotes = [];
+      if (wTraits.includes('cleave_wood')) traitNotes.push('可斩林木');
+      if (wTraits.includes('shatter_rock')) traitNotes.push('可碎山岩');
+      const traitTag = traitNotes.length ? ` · 特性：${traitNotes.join('/')}` : '';
       return {
         iconKey: slot.id,
         icon: w?.icon || '⚔️',
         name: w?.name || '灵剑',
         shortName: (w?.name || '灵剑').slice(0, 4),
         count: null,
-        desc: w ? `主武器 · 攻击 ${effDmg} · 射程 ${w.range}${w.ranged ? '（远程）' : '（近战）'}${affTag}` : '随身武器',
+        desc: w ? `主武器 · 攻击 ${effDmg} · 射程 ${w.range}（${wTypeLbl}）${traitTag}${affTag}` : '随身武器',
         kind: 'weapon',
       };
     }
     if (slot.type === 'tool') {
-      const meta = {
-        tool_pick: { icon: '⛏️', name: '青铜矿镐斧', shortName: '矿镐斧', desc: '砍伐灵木、开采矿石与敲碎顽岩的多用工具。' },
-        tool_hoe: { icon: '🌾', name: '开垦灵锄', shortName: '灵锄', desc: '开垦草地为良田，或为已翻耕田垄浇灌灵水。' },
-        tool_fish: { icon: '🎣', name: '灵泉钓竿', shortName: '灵钓竿', desc: '在灵泉河畔点击水面垂钓灵鱼与旧世沉箱。' },
+      const cfgTool = Config.TOOLS?.[slot.id] || null;
+      const fallbackMeta = {
+        tool_pick: { icon: '⛏️', name: '青铜矿镐', shortName: '矿镐', desc: '专用于开采山岩矿脉与凿石；砍树请切青铜伐木斧。' },
+        tool_axe: { icon: '🪓', name: '青铜伐木斧', shortName: '伐木斧', desc: '专用于砍伐古松翠竹与拆木构；采矿请切青铜矿镐。' },
+        tool_hoe: { icon: '🌾', name: '开垦灵锄', shortName: '灵锄', desc: '专用于开垦草地为良田，或为已翻耕田垄浇灌灵水。' },
+        tool_fish: { icon: '🎣', name: '灵泉钓竿', shortName: '灵钓竿', desc: '专用于在灵泉河畔面向水面抛竿垂钓灵鱼与旧世沉箱。' },
       }[slot.id] || { icon: '🛠️', name: '工具', shortName: '工具', desc: '宗门随身工具。' };
+      const meta = cfgTool ? {
+        icon: cfgTool.icon || fallbackMeta.icon,
+        name: cfgTool.name || fallbackMeta.name,
+        shortName: cfgTool.shortName || (cfgTool.name || fallbackMeta.shortName).slice(0, 4),
+        desc: cfgTool.desc || fallbackMeta.desc,
+      } : fallbackMeta;
       return {
         iconKey: slot.id,
         icon: meta.icon,
@@ -632,7 +658,7 @@ class LingShuGame {
         shortName: meta.shortName,
         count: null,
         desc: meta.desc,
-        kind: slot.id === 'tool_hoe' ? 'hoe' : slot.id === 'tool_fish' ? 'fish' : 'pick',
+        kind: slot.id === 'tool_hoe' ? 'hoe' : slot.id === 'tool_fish' ? 'fish' : slot.id === 'tool_axe' ? 'axe' : 'pick',
       };
     }
     if (slot.type === 'build') {
@@ -723,8 +749,9 @@ class LingShuGame {
       this.backpackSlots.push(entry);
     };
 
-    // 2. 确保核心与已解锁工具入袋
+    // 2. 确保核心与已解锁工具入袋（兼容老档自动补发 tool_axe 青铜伐木斧不卡死）
     placeSlot({ type: 'tool', id: 'tool_pick' }, true);
+    placeSlot({ type: 'tool', id: 'tool_axe' }, true);
     placeSlot({ type: 'tool', id: 'tool_hoe' }, true);
     if (this.isUnlocked('tool_fish')) placeSlot({ type: 'tool', id: 'tool_fish' }, true);
     if (this.isUnlocked('tool_belt')) placeSlot({ type: 'build', id: 'belt' }, true);
@@ -1100,6 +1127,7 @@ class LingShuGame {
     this._advanceSaveSession('autosave');
     try { Portraits.closeDialogue?.(this); } catch (_) {}
     try { Portraits.invalidateDialogueSession?.(this); } catch (_) {}
+    this._clearLoopRecoveryState?.();
     this.npcDialogueOpen = false;
     this.ui?.closeModal?.();
     this._cancelQHoldWheel?.();
@@ -1479,7 +1507,9 @@ class LingShuGame {
     try { Entities.resetTransientCombatState?.(this); } catch (err) { console.error('[LingShu NewGame ResetCombat]', err); }
     try { Factions.initFactionDiplomacy?.(this); } catch (_) {}
     try { Kinship.ensureKinshipState?.(this); } catch (_) {}
+    this._celebratedMultiBlocks = new Set();
     try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
+    try { this._refreshMultiBlockStructures(this.worlds?.surface, { announceNew: false }); } catch (_) {}
     try { Ecology.ensureEcologyState?.(this); } catch (_) {}
     try { PassSiege.ensurePassSiegeState?.(this); } catch (_) {}
     try { Traditions.ensureTraditionsState?.(this); } catch (_) {}
@@ -1687,6 +1717,18 @@ class LingShuGame {
     return true;
   }
 
+  _refundCost(cost) {
+    if (!cost || typeof cost !== 'object') return;
+    let changed = false;
+    for (const [k, v] of Object.entries(cost)) {
+      const amt = Number(v);
+      if (!Number.isFinite(amt) || amt <= 0) continue;
+      this.inv[k] = (Number(this.inv[k]) || 0) + amt;
+      changed = true;
+    }
+    if (changed) this.syncBackpack?.();
+  }
+
   toast(msg, kind = '') { this.ui.toast(msg, kind); }
   addLog(msg, kind = '') { this.ui.addLogEntry(msg, kind); }
 
@@ -1886,6 +1928,10 @@ class LingShuGame {
     try {
       gpuStats = this.renderer?.getGpuStats?.() || this.renderer?.gpu?.getStats?.() || null;
     } catch (_) {}
+    const rawBackend = String(gpuStats?.backend || this.renderer?.gpu?.backend || '').toLowerCase();
+    const backendLabel = gpuActive
+      ? (rawBackend === 'webgl2' ? 'WebGL2' : ((rawBackend === 'webgl1' || rawBackend === 'webgl') ? 'WebGL1' : 'Canvas2D'))
+      : 'Canvas2D';
     return {
       fps: Math.round(t.fps || 0),
       frameMs: Number((t.frameMs || 0).toFixed(2)),
@@ -1893,7 +1939,7 @@ class LingShuGame {
       maxRafMs: Number((t.maxRafMs || 0).toFixed(1)),
       gpuEnabled,
       gpuActive,
-      backend: gpuActive ? 'WebGL2' : 'Canvas2D',
+      backend: backendLabel,
       gpuStats,
     };
   }
@@ -1907,7 +1953,10 @@ class LingShuGame {
     if (this.controlMode !== 'rpg' || this.buildSelection || this.activeEdictSelection || this.activeMegaSelection || this.blueprintCaptureBox || this._gunnerVehiclePeer) return false;
     if (this.fishingMini?.active || this.fishing?.active || isSpaceBattleActive(this) || Realm?.isSecretRealmActive?.(this)) return false;
     const slot = this.getActiveSlot?.();
-    return Boolean(slot && slot.type === 'weapon');
+    if (!slot || slot.type !== 'weapon' || typeof slot.id !== 'string') return false;
+    const wDef = EQUIPMENT.weapons?.[slot.id];
+    if (!wDef || wDef.type === 'ranged') return false;
+    return Boolean(wDef.canChargeSwordWave === true || CHARGE_SWORD_WAVE_WEAPONS.has(slot.id));
   }
 
   _resetSwordCharge() {
@@ -2487,10 +2536,12 @@ class LingShuGame {
       }
     }
 
-    // 生成敌方守军与城主 / 深空帝君 Boss（避开城内建筑格）
+    // 生成敌方守军与城主 / 深空帝君 Boss（避开城内建筑格；garrison 统一归一化为有限非负数，缺省默认 16）
     this.enemies.siege = [];
     const isSpace = !!sw.isSpaceSiege;
-    const count = Math.min(14, Math.max(4, Math.floor(settlement.garrison * 0.45)));
+    const rawGarrison = Number(settlement?.garrison);
+    const garrison = (Number.isFinite(rawGarrison) && rawGarrison >= 0) ? rawGarrison : 16;
+    const count = Math.min(14, Math.max(4, Math.floor(garrison * 0.45)));
     for (let i = 0; i < count; i++) {
       let etx = 24 + Math.floor(Math.random() * 11);
       let ety = 6 + Math.floor(Math.random() * 18);
@@ -2506,7 +2557,7 @@ class LingShuGame {
       this.enemies.siege.push(en);
     }
     const bossType = isSpace ? 'boss_cosmic_deity' : 'boss_lord';
-    const boss = createEnemy(bossType, 33 * TILE_SIZE + 16, 15 * TILE_SIZE + 16, 0.75 + settlement.garrison * 0.02);
+    const boss = createEnemy(bossType, 33 * TILE_SIZE + 16, 15 * TILE_SIZE + 16, 0.75 + garrison * 0.02);
     boss.name = isSpace ? `【${settlement.name}·虚空星穹帝君】` : `【${settlement.name}城主】`;
     boss.aggro = true;
     this.enemies.siege.push(boss);
@@ -2709,7 +2760,7 @@ class LingShuGame {
       }
       return;
     }
-    const herbMult = p.daoSkills?.includes('herb_master') ? 1.35 : 1.0;
+    const herbMult = (Array.isArray(p.daoSkills) && p.daoSkills.includes('herb_master')) ? 1.35 : 1.0;
     if (def.hp) p.hp = Math.min(p.maxHp, p.hp + Math.round(def.hp * herbMult));
     if (def.hunger) p.hunger = Math.min(100, p.hunger + Math.round(def.hunger * herbMult));
     if (def.sanity) p.sanity = Math.min(100, p.sanity + Math.round(def.sanity * herbMult));
@@ -3222,30 +3273,61 @@ class LingShuGame {
     if (this.buildSelection === '__capture_bp__') return;
 
     if (this.buildSelection === '__demolish__') {
-      if (tile.building && !tile.building.hostile) {
-        const removedId = tile.building.id;
+      const resolved = this._resolveBuildingAnchor(world, tile);
+      const anchorTile = resolved?.tile || tile;
+      const anchorX = resolved?.tx ?? tx;
+      const anchorY = resolved?.ty ?? ty;
+      if (anchorTile?.building && !anchorTile.building.hostile) {
+        const removedId = anchorTile.building.id;
         const def = BUILDINGS[removedId];
+        const bW = Math.max(1, Math.floor(Number(anchorTile.bWidth || anchorTile.building.bWidth || def?.sizeW || 1)));
+        const bH = Math.max(1, Math.floor(Number(anchorTile.bHeight || anchorTile.building.bHeight || def?.sizeH || 1)));
         if (def?.cost) {
           for (const [k, v] of Object.entries(def.cost)) this.addItem(k, Math.max(1, Math.floor(v / 2)));
         }
-        tile.building = null;
-        tile.beltItem = null;
-        this._markDirty(world, tile);
+        const worldLayer = world?.layerType || world?.layer || this.activeLayer || 'surface';
+        if (typeof World.removeMultiTileBuilding === 'function') {
+          World.removeMultiTileBuilding(world, anchorX, anchorY);
+        } else {
+          anchorTile.building = null;
+          anchorTile.beltItem = null;
+          delete anchorTile.bWidth;
+          delete anchorTile.bHeight;
+          for (let dy = 0; dy < bH; dy++) {
+            for (let dx = 0; dx < bW; dx++) {
+              const ft = this._getTile(world, anchorX + dx, anchorY + dy, false);
+              if (!ft) continue;
+              if (ft.buildingPartOf && ft.buildingPartOf.ox === anchorX && ft.buildingPartOf.oy === anchorY) {
+                delete ft.buildingPartOf;
+              }
+              this._markDirty(world, ft);
+            }
+          }
+        }
+        for (let dy = 0; dy < bH; dy++) {
+          for (let dx = 0; dx < bW; dx++) {
+            const ft = this._getTile(world, anchorX + dx, anchorY + dy, false);
+            if (!ft) continue;
+            this._markDirty(world, ft);
+            this.notifyTileMutation?.(anchorX + dx, anchorY + dy, ft, { layer: worldLayer });
+          }
+        }
+        this._refreshMultiBlockStructures(world, { announceNew: false });
         if (removedId === 'spirit_pillar') {
-          try { Formation.markPillarDemolished?.(this, tx, ty); } catch (_) {}
+          try { Formation.markPillarDemolished?.(this, anchorX, anchorY); } catch (_) {}
           try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
-        } else if (removedId === 'sect_palace') {
+        } else if (removedId === 'sect_palace' || removedId === 'palace') {
           try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
         }
         this.audio.play('mine');
-        this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#94a3b8', 6);
+        this.spawnParticles(anchorX * TILE_SIZE + (bW * TILE_SIZE) / 2, anchorY * TILE_SIZE + (bH * TILE_SIZE) / 2, '#94a3b8', 6);
         Multiplayer.broadcastAction?.(this, 'build', {
-          tx, ty,
+          tx: anchorX, ty: anchorY,
           bId: removedId,
           buildingId: removedId,
           id: removedId,
           removed: true,
-          layer: this.activeLayer || 'surface',
+          layer: worldLayer,
         });
       }
       return;
@@ -3260,6 +3342,7 @@ class LingShuGame {
           this.syncBackpack?.();
           evaluateTutorial(this);
           try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
+          try { this._refreshMultiBlockStructures(world, { announceNew: true }); } catch (_) {}
           this.ui?.updateHud?.();
         }
       } else {
@@ -3308,7 +3391,7 @@ class LingShuGame {
     }
     if (
       tile.ground === 'water' || tile.ground === 'lava_moat' || tile.ground === 'poison_moat' ||
-      tile.ground === 'void_space' || tile.ground === 'ruin_wall' || tile.ruin || tile.building
+      tile.ground === 'void_space' || tile.ground === 'ruin_wall' || tile.ruin || tile.building || tile.buildingPartOf
     ) {
       this.toast('该地块不可建造（已被占用或为水域/墙体）！', 'warn');
       return;
@@ -3333,8 +3416,15 @@ class LingShuGame {
       this.toast('请先清理此处的树木或岩石后再营造！', 'warn');
       return;
     }
+    const sizeW = Math.max(1, Math.floor(Number(def.sizeW) || 1));
+    const sizeH = Math.max(1, Math.floor(Number(def.sizeH) || 1));
     if (typeof World.canPlaceStructure === 'function' && !World.canPlaceStructure(tile, def.id, world)) {
-      this.toast('该地块不满足建造准入条件（山岩或地形受限）！', 'warn');
+      this.toast(
+        (sizeW > 1 || sizeH > 1)
+          ? `【${def.name}】需 ${sizeW}×${sizeH} 完整空地，所选区域存在障碍物或已占用！`
+          : '该地块不满足建造准入条件（山岩或地形受限）！',
+        'warn'
+      );
       return;
     }
     if (def.unique) {
@@ -3365,15 +3455,57 @@ class LingShuGame {
     const hpMult = (def.cat === 'defense' && this.hasTech('fortification')) ? 1.5 : 1.0;
     const hasWorkers = this.disciples.some(d => d.hp > 0 && d.role === 'worker');
     const asBlueprint = this.controlMode === 'colony' && hasWorkers && def.id !== 'belt' && def.id !== 'stone_floor';
-    tile.building = {
+    const bldData = {
       id: def.id,
       dir: this.buildDir,
       hp: Math.round(def.hp * hpMult),
       maxHp: Math.round(def.hp * hpMult),
       recipeIdx: 0,
+      ...(sizeW > 1 || sizeH > 1 ? { bWidth: sizeW, bHeight: sizeH } : {}),
       ...(asBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
     };
-    this._markDirty(world, tile);
+    if (typeof World.placeMultiTileBuilding === 'function') {
+      const placedByWorld = World.placeMultiTileBuilding(world, tx, ty, def.id, bldData);
+      if (!placedByWorld || placedByWorld.ok === false || !tile.building) {
+        // 放置失败时原子退还一次建造材料并立即返回，严禁落入手动覆盖写回！
+        this._refundCost(def.cost);
+        this.toast(placedByWorld?.reason || '此处空间受阻或无法落基，建造已取消并退还材料！', 'warn');
+        this.ui?.updateHud?.();
+        return;
+      }
+      if (typeof tile.building === 'string') {
+        tile.building = bldData;
+      } else {
+        Object.assign(tile.building, bldData);
+      }
+    } else {
+      tile.building = bldData;
+      if (sizeW > 1 || sizeH > 1) {
+        tile.bWidth = sizeW;
+        tile.bHeight = sizeH;
+        for (let dy = 0; dy < sizeH; dy++) {
+          for (let dx = 0; dx < sizeW; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const part = this._getTile(world, tx + dx, ty + dy, true);
+            if (part) {
+              part.buildingPartOf = { ox: tx, oy: ty, id: def.id };
+              this._markDirty(world, part);
+            }
+          }
+        }
+      }
+    }
+    const worldLayer = world?.layerType || world?.layer || this.activeLayer || 'surface';
+    for (let dy = 0; dy < sizeH; dy++) {
+      for (let dx = 0; dx < sizeW; dx++) {
+        const ft = this._getTile(world, tx + dx, ty + dy, false);
+        if (!ft) continue;
+        this._markDirty(world, ft);
+        if (sizeW > 1 || sizeH > 1) {
+          this.notifyTileMutation?.(tx + dx, ty + dy, ft, { layer: worldLayer });
+        }
+      }
+    }
     this.stats.buildingsPlaced = (this.stats.buildingsPlaced || 0) + 1;
     Multiplayer.broadcastAction?.(this, 'build', {
       tx, ty,
@@ -3382,14 +3514,17 @@ class LingShuGame {
       id: def.id,
       dir: this.buildDir,
       asBlueprint: Boolean(asBlueprint),
-      layer: this.activeLayer || 'surface',
+      layer: worldLayer,
     });
     this.audio.play('build');
-    this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, asBlueprint ? '#e6bc66' : '#38f9d7', 8);
+    this.spawnParticles(tx * TILE_SIZE + (sizeW * TILE_SIZE) / 2, ty * TILE_SIZE + (sizeH * TILE_SIZE) / 2, asBlueprint ? '#e6bc66' : '#38f9d7', 8);
     if (asBlueprint) {
-      this.spawnFloat(tx * TILE_SIZE + 16, ty * TILE_SIZE, '📐 蓝图待建', '#7de8d2');
+      this.spawnFloat(tx * TILE_SIZE + 16, ty * TILE_SIZE, '蓝图待建', '#7de8d2');
     }
     evaluateTutorial(this);
+
+    // v3.3.1 建墙/门/围栏/阵柱/家具后自动重算封闭房间、灵兽牧场与四角聚灵大阵
+    this._refreshMultiBlockStructures(world, { announceNew: !asBlueprint });
 
     if (def.id === 'spirit_pillar' || def.id === 'sect_palace' || def.id === 'pass_gatehouse' || def.id === 'warning_bell') {
       try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
@@ -3461,71 +3596,125 @@ class LingShuGame {
     const tile = this._getTile(world, tx, ty, true);
     const distTile = Math.hypot(tx * TILE_SIZE + 16 - this.player.x, ty * TILE_SIZE + 16 - this.player.y);
 
-    // 1. 专属手持物品响应（修仙诀法卷轴 / 麻醉镖 / 灵钓竿）
-    if (slot?.type === 'item' && (ITEMS[slot.id]?.cat === 'scroll' || slot.id.startsWith('scroll_'))) {
+    // 1. v3.3.1 严格「手上拿什么，就只能干什么！」工具专精派发
+    const tileCx = tx * TILE_SIZE + 16;
+    const tileCy = ty * TILE_SIZE + 16;
+    const resClass = this._classifyResourceTile(tile);
+    const resolvedBld = this._resolveBuildingAnchor(world, tile);
+    const anchorTile = resolvedBld?.tile || tile;
+    const anchorTx = resolvedBld?.tx ?? tx;
+    const anchorTy = resolvedBld?.ty ?? ty;
+
+    // 1a) 修仙诀法卷轴
+    if (slot?.type === 'item' && typeof slot.id === 'string' && (ITEMS[slot.id]?.cat === 'scroll' || slot.id.startsWith('scroll_'))) {
       if (typeof Entities.castSkillScroll === 'function') {
         Entities.castSkillScroll(this, slot.id, wx, wy);
       } else {
-        this.toast('✨ 法诀蓄力中，请稍候片刻！', 'warn');
+        this.toast('法诀蓄力中，请稍候片刻！', 'warn');
       }
       return;
     }
+
+    // 1b) 镇魂麻醉镖 -> 只能射击叠眩晕值，绝不挖矿砍树
     if (slot?.type === 'item' && slot.id === 'tranq_dart') {
       if (!this.requireUnlocked('tool_tranq', '镇魂麻醉镖')) return;
       fireTranqDart(this, wx, wy);
       return;
     }
+
+    // 1c) 灵泉钓竿 -> 只能向水面抛竿垂钓
     if (slot?.type === 'tool' && slot.id === 'tool_fish') {
       if (!this.requireUnlocked('tool_fish', '灵泉垂钓')) return;
       if (this.fishingMini?.active) return;
       if (tile?.ground === 'water' && distTile < 130) {
         this.startFishing();
       } else {
-        this.toast('请走到南侧灵泉河岸边，点击水面下杆垂钓！', 'warn');
+        this._toastToolHint('灵泉钓竿只能面向水面抛竿垂钓，请走近河岸点击水面');
       }
       return;
     }
 
-    // ===== 智能左键交互（优先判定点击补给箱 / 敌人 / 成熟灵植 / 废墟 / 游商 / 野生灵兽 / 树木矿石 / 建筑） =====
-    if (this.activeLayer === 'surface' && Array.isArray(this.starterCrates)) {
-      const clickedCrate = this.starterCrates.find(c =>
-        c && !c.opened && Math.hypot(c.x - wx, c.y - wy) < 46 && Math.hypot(c.x - this.player.x, c.y - this.player.y) < 120
-      );
-      if (clickedCrate) {
-        this.triggerPlayerAction('sword', clickedCrate.x, clickedCrate.y);
-        const crRes = Entities.damageStarterCrate?.(this, clickedCrate, 20);
-        if (crRes?.opened) {
-          this.syncBackpack();
-          this.ui?.renderHotbar?.();
-          Multiplayer.broadcastAction?.(this, 'crate_open', {
-            tx: clickedCrate.tx,
-            ty: clickedCrate.ty,
-            crateId: clickedCrate.id,
-            x: Math.round(clickedCrate.x || 0),
-            y: Math.round(clickedCrate.y || 0),
-            layer: this.activeLayer || 'surface',
-          });
-        }
+    // 1d) 青铜矿镐 (tool_pick) -> 只能开采山岩/矿脉/敲蓝图石构；敲树/竹仅弹轻提示，绝不扣树血！
+    if (slot?.type === 'tool' && slot.id === 'tool_pick') {
+      if (!tile || distTile > 118) {
+        this._toastToolHint('距离太远，请走近矿石或山岩后再开采');
         return;
       }
-    }
-    const enemies = this.getCurrentEnemies();
-    const clickedEnemy = enemies.find(en => en && en.hp > 0 && Math.hypot(en.x - wx, en.y - wy) < 46);
-    if (clickedEnemy) {
-      this._attackWithCoopSync(wx, wy);
+      if (resClass.isWood) {
+        this.audio?.play?.('click');
+        this.triggerPlayerAction('mine', tileCx, tileCy);
+        this._toastToolHint('青铜矿镐无法伐木，请切【青铜伐木斧】砍树');
+        return;
+      }
+      if (resClass.isRock) {
+        this._mineTileAndSync(world, tile, 34);
+        return;
+      }
+      if (anchorTile?.building?.blueprint && !anchorTile.building.hostile) {
+        this._hammerBlueprintAt(world, anchorTile, tileCx, anchorTy);
+        return;
+      }
+      this.triggerPlayerAction('mine', tileCx, tileCy);
+      this._toastToolHint('青铜矿镐专用于开采山岩矿脉与凿石');
       return;
     }
 
-    // 手持可服用食物/医药/灵丹/召魔符/续阵匣/聚灵电池 -> 统一分发使用
-    if (slot?.type === 'item' && this.isItemUsable(slot.id)) {
-      this.useConsumable(slot.id);
+    // 1e) 青铜伐木斧 (tool_axe) -> 只能砍伐古松/翠竹/敲蓝图木构；敲山岩矿脉叮当弹开，绝不扣矿血！
+    if (slot?.type === 'tool' && slot.id === 'tool_axe') {
+      if (!tile || distTile > 118) {
+        this._toastToolHint('距离太远，请走近林木或翠竹后再砍伐');
+        return;
+      }
+      if (resClass.isRock) {
+        this.audio?.play?.('mine', { pitch: 1.38 });
+        this.triggerPlayerAction('mine', tileCx, tileCy);
+        this.spawnParticles(tileCx, tileCy, '#fde047', 4, { gravity: 220, vyBias: -80, size: 2 });
+        this._toastToolHint('青铜伐木斧弹开了山岩！请切【青铜矿镐】采矿');
+        return;
+      }
+      if (resClass.isWood) {
+        this._mineTileAndSync(world, tile, 34);
+        return;
+      }
+      if (anchorTile?.building?.blueprint && !anchorTile.building.hostile) {
+        this._hammerBlueprintAt(world, anchorTile, tileCx, anchorTy);
+        return;
+      }
+      this.triggerPlayerAction('mine', tileCx, tileCy);
+      this._toastToolHint('青铜伐木斧专用于砍伐古松与翠竹');
       return;
     }
 
-    // 若手持种子且点击的是可播种的耕地/空草地，优先直接翻土播种
-    const tileCx = tx * TILE_SIZE + 16;
-    const tileCy = ty * TILE_SIZE + 16;
-    if (slot?.type === 'item' && ITEMS[slot.id]?.cat === 'seed' && tile && distTile <= 118 && !tile.ruin && !tile.building && !tile.resource) {
+    // 1f) 开垦灵锄 (tool_hoe) -> 只能翻地开田与浇灌已垦灵田
+    if (slot?.type === 'tool' && slot.id === 'tool_hoe') {
+      if (!tile || distTile > 118) { this._toastToolHint('距离太远，请走近草地或灵田！'); return; }
+      if (tile.tilled) {
+        tile.watered = true;
+        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
+        this._markDirty(world, tile);
+        this.audio.play('water');
+        this.triggerPlayerAction('water', tileCx, tileCy);
+        this.effects.push({ type: 'water_splash', x: tileCx, y: tileCy, life: 0.30, maxLife: 0.30 });
+        this.spawnParticles(tileCx, tileCy, '#57c4ad', 8, { gravity: 210, vyBias: -85, size: 2 });
+      } else if (tile.ground === 'grass' && !tile.resource && !tile.building && !tile.buildingPartOf && !tile.ruin && !tile.rock) {
+        tile.tilled = true;
+        tile.watered = true;
+        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
+        this._markDirty(world, tile);
+        this.audio.play('mine');
+        this.triggerPlayerAction('hoe', tileCx, tileCy);
+        this.addScreenShake(1.4);
+        this.spawnParticles(tileCx, tileCy, '#8c5e35', 8, { gravity: 250, vyBias: -95, size: 3 });
+        this.spawnParticles(tileCx, tileCy, '#659e4c', 4, { gravity: 160, vyBias: -70, flutter: true, size: 2 });
+      } else {
+        this._toastToolHint('开垦灵锄只能翻垦空旷草地为灵田，或浇灌已垦灵田');
+      }
+      return;
+    }
+
+    // 1g) 灵种 (cat === 'seed') -> 只能播于已垦灵田（绝不自动替锄头翻地！）
+    if (slot?.type === 'item' && ITEMS[slot.id]?.cat === 'seed') {
+      if (!tile || distTile > 118) { this._toastToolHint('距离太远，请走近已垦灵田播种！'); return; }
       const seedDef = ITEMS[slot.id];
       if (tile.crop && tile.crop.growth >= tile.crop.maxGrowth) {
         if (harvestCropTile(this, tile)) {
@@ -3535,12 +3724,11 @@ class LingShuGame {
         }
         return;
       }
-      if (!tile.tilled && tile.ground === 'grass') {
-        tile.tilled = true;
-        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
-        this._markDirty(world, tile);
+      if (!tile.tilled || tile.ruin || tile.building || tile.buildingPartOf || tile.resource || tile.rock) {
+        this._toastToolHint('灵种只能播于已垦灵田！请先切【开垦灵锄】翻地开田');
+        return;
       }
-      if (tile.tilled && !tile.crop) {
+      if (!tile.crop) {
         if ((this.inv[slot.id] || 0) < 1) {
           this.toast(`没有【${seedDef?.name || slot.id}】了，按 [E] 更换种子或前往青云灵市采购！`, 'warn');
           this.syncBackpack();
@@ -3562,18 +3750,69 @@ class LingShuGame {
         evaluateTutorial(this);
         return;
       }
-      if (tile.crop) {
-        tile.watered = true;
-        this._markDirty(world, tile);
-        this.audio.play('water');
-        this.triggerPlayerAction('water', tileCx, tileCy);
-        this.effects.push({ type: 'water_splash', x: tileCx, y: tileCy, life: 0.30, maxLife: 0.30 });
-        this.spawnParticles(tileCx, tileCy, '#57c4ad', 8, { gravity: 210, vyBias: -85, size: 2 });
-        return;
-      }
+      tile.watered = true;
+      this._markDirty(world, tile);
+      this.audio.play('water');
+      this.triggerPlayerAction('water', tileCx, tileCy);
+      this.effects.push({ type: 'water_splash', x: tileCx, y: tileCy, life: 0.30, maxLife: 0.30 });
+      this.spawnParticles(tileCx, tileCy, '#57c4ad', 8, { gravity: 210, vyBias: -85, size: 2 });
+      return;
     }
 
-    // 成熟作物 -> 一键收割
+    // 1h) 手持可服用食物/医药/灵丹/召魔符/续阵匣/聚灵电池 -> 统一分发使用
+    if (slot?.type === 'item' && this.isItemUsable(slot.id)) {
+      this.useConsumable(slot.id);
+      return;
+    }
+
+    // 1i) 手持武器（剑/枪/炮）-> 只战斗攻击！绝不挖矿或砍树（除非 config.js 武器显式带 cleave_wood / shatter_rock 特性）
+    if (slot?.type === 'weapon') {
+      if (this.activeLayer === 'surface' && Array.isArray(this.starterCrates)) {
+        const clickedCrate = this.starterCrates.find(c =>
+          c && !c.opened && Math.hypot(c.x - wx, c.y - wy) < 46 && Math.hypot(c.x - this.player.x, c.y - this.player.y) < 120
+        );
+        if (clickedCrate) {
+          this.triggerPlayerAction('sword', clickedCrate.x, clickedCrate.y);
+          const crRes = Entities.damageStarterCrate?.(this, clickedCrate, 20);
+          if (crRes?.opened) {
+            this.syncBackpack();
+            this.ui?.renderHotbar?.();
+            Multiplayer.broadcastAction?.(this, 'crate_open', {
+              tx: clickedCrate.tx,
+              ty: clickedCrate.ty,
+              crateId: clickedCrate.id,
+              x: Math.round(clickedCrate.x || 0),
+              y: Math.round(clickedCrate.y || 0),
+              layer: this.activeLayer || 'surface',
+            });
+          }
+          return;
+        }
+      }
+      const wDef = EQUIPMENT.weapons?.[slot.id] || EQUIPMENT.weapons?.[this.player?.weapon];
+      const wId = wDef?.id || slot.id;
+      const wTraits = Array.isArray(wDef?.traits) ? wDef.traits : [];
+      const canCleaveWood = typeof Config.weaponHasTrait === 'function'
+        ? Config.weaponHasTrait(wId, 'cleave_wood')
+        : wTraits.includes('cleave_wood');
+      const canShatterRock = typeof Config.weaponHasTrait === 'function'
+        ? Config.weaponHasTrait(wId, 'shatter_rock')
+        : wTraits.includes('shatter_rock');
+      if (tile && distTile <= 118) {
+        if (resClass.isWood && canCleaveWood) {
+          this._mineTileAndSync(world, tile, 34);
+          return;
+        }
+        if (resClass.isRock && canShatterRock) {
+          this._mineTileAndSync(world, tile, 34);
+          return;
+        }
+      }
+      this._attackWithCoopSync(wx, wy);
+      return;
+    }
+
+    // 2. 空手或常规非消耗物资 -> 仅采摘成熟作物 / 地面野生灵果灵草 / 交互 NPC 与建筑（绝不徒手挖山砍树，绝不左键白嫖驯兽！）
     if (tile?.crop && tile.crop.growth >= tile.crop.maxGrowth && distTile <= 118) {
       if (harvestCropTile(this, tile)) {
         this.stats.cropsHarvested = (this.stats.cropsHarvested || 0) + 1;
@@ -3582,15 +3821,23 @@ class LingShuGame {
       }
       return;
     }
-
-    // 未搜刮旧世废墟 -> 一键搜刮
+    if (resClass.isForage && distTile <= 118) {
+      const worldLayer = world?.layerType || world?.layer || this.activeLayer || 'surface';
+      if (typeof Entities.forageResourceTile === 'function') {
+        Entities.forageResourceTile(this, tile);
+      } else {
+        mineResourceTile(this, tile, 99, true);
+      }
+      if (!tile.resource) {
+        this.notifyTileMutation?.(tx, ty, tile, { layer: worldLayer });
+      }
+      return;
+    }
     if (tile?.ruin && !tile.ruin.looted && distTile <= 118) {
       lootRuinTile(this, tile);
       evaluateTutorial(this);
       return;
     }
-
-    // 点击九州奇观 / 驻地仙子工匠 -> 直接触发奇观赐福与高清立绘对话
     if (this.activeLayer === 'surface' && world.landmarks?.length) {
       const clickedLm = findNearestLandmark(world, wx, wy, 56);
       if (clickedLm && Math.hypot(clickedLm.x - this.player.x, clickedLm.y - this.player.y) < 145) {
@@ -3599,8 +3846,6 @@ class LingShuGame {
         return;
       }
     }
-
-    // 点击青云游商 -> 直接对话交易
     if (this.activeLayer === 'surface' && Array.isArray(this.merchants)) {
       const clickedMerchant = this.merchants.find(m =>
         m && Math.hypot(m.x - wx, m.y - wy) < 40 && Math.hypot(m.x - this.player.x, m.y - this.player.y) < 135
@@ -3614,7 +3859,7 @@ class LingShuGame {
         if (!this.isUnlocked('market')) {
           const ch = getUnlockChapterForKey('market');
           this.audio.play('click');
-          this.toast(`🏮 ${clickedMerchant.name || '青云游商'}：「先完成【${ch?.shortTitle || '开垦灵田'}】，老朽的青云灵市便为你开张！」`, 'warn');
+          this.toast(`${clickedMerchant.name || '青云游商'}：「先完成【${ch?.shortTitle || '开垦灵田'}】，老朽的青云灵市便为你开张！」`, 'warn');
         } else if (typeof Entities.interactMerchant === 'function') {
           Entities.interactMerchant(this, clickedMerchant);
         } else {
@@ -3623,133 +3868,184 @@ class LingShuGame {
         return;
       }
     }
-
-    // 点击野生灵兽 -> 靠近直接喂食驯服
-    if (this.activeLayer === 'surface' && Array.isArray(this.beasts)) {
-      const clickedBeast = this.beasts.find(b =>
-        b && !b.tamed && b.hp > 0 && Math.hypot(b.x - wx, b.y - wy) < 40 && Math.hypot(b.x - this.player.x, b.y - this.player.y) < 125
-      );
-      if (clickedBeast) {
-        feedOrTameBeast(this, clickedBeast, 50, true);
-        evaluateTutorial(this);
-        return;
-      }
-    }
-
-    // 点击树木 / 矿石 / 灵草浆果 -> 自动采伐 / 采摘
-    if (tile?.resource && distTile <= 118) {
-      const worldLayer = world?.layerType || world?.layer || this.activeLayer || 'surface';
-      if (tile.resource.forage && typeof Entities.forageResourceTile === 'function') {
-        Entities.forageResourceTile(this, tile);
-        if (!tile.resource) {
-          this.notifyTileMutation?.(tx, ty, tile, { layer: worldLayer });
-        }
-      } else {
-        const resKind = tile.resource?.isMountainRock ? 'rock' : (tile.resource?.type || 'resource');
-        const hadRock = !!(tile.rock || tile.resource?.isMountainRock);
-        const prevGround = tile.ground;
-        mineResourceTile(this, tile, 28, true);
-        // #13 手动凿岩/清矿后同步完整地块快照（含 rock/ground/drillReserves/minedRockType + 显式图层）
-        if (!tile.resource || (hadRock && !tile.rock) || tile.ground !== prevGround) {
-          if (typeof this.notifyTileMutation === 'function') {
-            this.notifyTileMutation(tx, ty, tile, { layer: worldLayer });
-          } else {
-            Multiplayer.broadcastAction?.(this, 'mine', {
-              tx, ty,
-              cleared: true,
-              kind: resKind,
-              layer: worldLayer,
-            });
-          }
-        }
-      }
-      return;
-    }
-
-    // 点击上古地宫金箱 -> 一键开箱夺宝
-    if (tile?.building?.id === 'tomb_chest' && !tile.building.looted && distTile <= 125) {
+    if (anchorTile?.building?.id === 'tomb_chest' && !anchorTile.building.looted && distTile <= 125) {
       if (typeof Entities.lootTombChest === 'function') {
-        Entities.lootTombChest(this, tile);
+        Entities.lootTombChest(this, anchorTile);
       } else {
-        tile.building.looted = true;
+        anchorTile.building.looted = true;
         this.addItem('credits', 150);
         this.addItem('spirit_stone', 12);
         this.audio.play('coin');
-        this.toast('💰 开启【上古地宫金箱】获得灵石与灵币！', 'good');
+        this.toast('开启【上古地宫金箱】获得灵石与灵币！', 'good');
       }
       return;
     }
-
-    // 点击太初宗门大殿 / 储物枢纽 / 装配机 / 矿井 / 蓝图 -> 直接交互
-    if (tile?.building && !tile.building.hostile && distTile <= 128) {
-      if (tile.building.blueprint) {
-        this.triggerPlayerAction('mine', tileCx, tileCy);
-        this.addScreenShake(1.6);
-        if (typeof Entities.hammerBlueprintTile === 'function') {
-          Entities.hammerBlueprintTile(this, tile, 34);
-        } else {
-          tile.building.buildProgress = Math.min(100, (tile.building.buildProgress || 0) + 35);
-          this.audio.play('build');
-          this.spawnParticles(tileCx, tileCy, '#e6bc66', 7, { gravity: 240, vyBias: -90, size: 2 });
-          if (tile.building.buildProgress >= 100) {
-            delete tile.building.blueprint;
-            tile.building.hp = tile.building.maxHp;
-            this.spawnFloat(tileCx, ty * TILE_SIZE, '🔨 竣工！', '#e6bc66');
-          }
-        }
+    if (anchorTile?.building && !anchorTile.building.hostile && distTile <= 128) {
+      if (anchorTile.building.blueprint) {
+        this._hammerBlueprintAt(world, anchorTile, tileCx, anchorTy);
         return;
       }
-      if (tile.building.id === 'sect_palace') {
-        this.togglePalaceThrone(tile, tx, ty);
+      if (anchorTile.building.id === 'sect_palace' || anchorTile.building.id === 'palace') {
+        this.togglePalaceThrone(anchorTile, anchorTx, anchorTy);
         return;
       }
-      if (tile.building.id === 'collector') {
+      if (anchorTile.building.id === 'collector' || anchorTile.building.id === 'grand_warehouse') {
         this.audio.play('click');
         this.ui.openModal('inventory', 'warehouse');
         return;
       }
-      if (tile.building.id === 'assembler') {
+      if (anchorTile.building.id === 'assembler') {
         const recLen = Math.max(1, ASSEMBLER_RECIPES?.length || 8);
-        tile.building.recipeIdx = ((tile.building.recipeIdx || 0) + 1) % recLen;
-        this._markDirty(world, tile);
-        const rec = getAssemblerRecipe(tile.building.recipeIdx);
+        anchorTile.building.recipeIdx = ((anchorTile.building.recipeIdx || 0) + 1) % recLen;
+        this._markDirty(world, anchorTile);
+        const rec = getAssemblerRecipe(anchorTile.building.recipeIdx);
         this.audio.play('click');
-        this.toast(`🏭 装配机配方已切换为：【${rec?.label || '默认'}】`, 'good');
+        this.toast(`装配机配方已切换为：【${rec?.label || '默认'}】`, 'good');
         return;
       }
-      if (tile.building.id === 'mine_shaft') {
+      if (anchorTile.building.id === 'mine_shaft') {
         this.toggleCavernLayer();
         return;
       }
     }
-
-    // 手持灵锄 -> 翻土 / 浇水
-    if (slot?.type === 'tool' && slot.id === 'tool_hoe') {
-      if (!tile || distTile > 118) { this.toast('距离太远，请走近些！', 'warn'); return; }
-      if (tile.tilled) {
-        tile.watered = true;
-        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
-        this._markDirty(world, tile);
-        this.audio.play('water');
-        this.triggerPlayerAction('water', tileCx, tileCy);
-        this.effects.push({ type: 'water_splash', x: tileCx, y: tileCy, life: 0.30, maxLife: 0.30 });
-        this.spawnParticles(tileCx, tileCy, '#57c4ad', 8, { gravity: 210, vyBias: -85, size: 2 });
-      } else if (tile.ground === 'grass' && !tile.resource && !tile.building && !tile.ruin) {
-        tile.tilled = true;
-        tile.watered = true;
-        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
-        this._markDirty(world, tile);
-        this.audio.play('mine');
-        this.triggerPlayerAction('hoe', tileCx, tileCy);
-        this.addScreenShake(1.4);
-        this.spawnParticles(tileCx, tileCy, '#8c5e35', 8, { gravity: 250, vyBias: -95, size: 3 });
-        this.spawnParticles(tileCx, tileCy, '#659e4c', 4, { gravity: 160, vyBias: -70, flutter: true, size: 2 });
-      }
+    if (resClass.isWood && distTile <= 118) {
+      this._toastToolHint('徒手无法伐木，请切【青铜伐木斧】砍树');
       return;
     }
+    if (resClass.isRock && distTile <= 118) {
+      this._toastToolHint('徒手无法采矿，请切【青铜矿镐】采矿');
+      return;
+    }
+  }
 
-    // 默认：挥动当前装备武器攻击（含攻城态劈砍敌方城门/兵营/城墙）
-    this._attackWithCoopSync(wx, wy);
+  // ===== v3.3.1 工具专精分类、多格建筑锚点解析与自由成房成阵庆祝 =====
+  _toastToolHint(msg) {
+    const now = performance.now();
+    if (now - (this._lastToolHintAt || 0) < 900) return;
+    this._lastToolHintAt = now;
+    this.toast(msg, 'warn');
+  }
+
+  _classifyResourceTile(tile) {
+    if (!tile) return { isForage: false, isWood: false, isRock: false };
+    const r = tile.resource || null;
+    const rt = String(r?.type || '');
+    const isForage = Boolean(
+      r && (r.forage || rt === 'berry_bush' || rt === 'wild_herb' || rt === 'wild_mushroom' || rt === 'herb' || rt === 'berry')
+    );
+    const isRock = Boolean(
+      tile.rock
+      || r?.isMountainRock
+      || r?.vein
+      || (r && (
+        rt === 'stone' || rt === 'rock' || rt === 'iron_ore' || rt === 'copper_ore'
+        || rt === 'spirit_ore' || rt === 'coal' || rt === 'crystal' || rt === 'granite'
+        || rt === 'slate' || rt.endsWith('_seam') || rt.endsWith('_ore')
+      ))
+    );
+    const isWood = Boolean(
+      r && !isForage && !isRock && (
+        Entities.FELLABLE_TREE_TYPES?.has?.(rt)
+        || rt === 'bamboo' || rt === 'pine' || rt === 'tree' || rt === 'oak' || rt === 'spirit_tree'
+        || rt === 'peach_tree' || rt === 'wood' || rt === 'dead_tree' || rt === 'log'
+      )
+    );
+    return { isForage, isWood, isRock };
+  }
+
+  _resolveBuildingAnchor(world, tile) {
+    if (!tile) return null;
+    if (tile.building) return { tile, tx: tile.x, ty: tile.y };
+    if (tile.buildingPartOf && world) {
+      const ox = tile.buildingPartOf.ox;
+      const oy = tile.buildingPartOf.oy;
+      const anchor = this._getTile(world, ox, oy, false);
+      if (anchor?.building) return { tile: anchor, tx: ox, ty: oy };
+    }
+    return null;
+  }
+
+  _mineTileAndSync(world, tile, dmg = 34) {
+    if (!tile) return;
+    const worldLayer = world?.layerType || world?.layer || this.activeLayer || 'surface';
+    const resKind = tile.resource?.isMountainRock ? 'rock' : (tile.resource?.type || 'resource');
+    const hadRock = !!(tile.rock || tile.resource?.isMountainRock);
+    const prevGround = tile.ground;
+    mineResourceTile(this, tile, dmg, true);
+    if (!tile.resource || (hadRock && !tile.rock) || tile.ground !== prevGround) {
+      if (typeof this.notifyTileMutation === 'function') {
+        this.notifyTileMutation(tile.x, tile.y, tile, { layer: worldLayer });
+      } else {
+        Multiplayer.broadcastAction?.(this, 'mine', {
+          tx: tile.x, ty: tile.y,
+          cleared: true,
+          kind: resKind,
+          layer: worldLayer,
+        });
+      }
+    }
+  }
+
+  _hammerBlueprintAt(world, anchorTile, tileCx, anchorTy) {
+    if (!anchorTile?.building?.blueprint) return;
+    this.triggerPlayerAction('mine', tileCx, anchorTy * TILE_SIZE + 16);
+    this.addScreenShake(1.6);
+    if (typeof Entities.hammerBlueprintTile === 'function') {
+      Entities.hammerBlueprintTile(this, anchorTile, 34);
+    } else {
+      anchorTile.building.buildProgress = Math.min(100, (anchorTile.building.buildProgress || 0) + 35);
+      this.audio.play('build');
+      this.spawnParticles(tileCx, anchorTy * TILE_SIZE + 16, '#e6bc66', 7, { gravity: 240, vyBias: -90, size: 2 });
+      if (anchorTile.building.buildProgress >= 100) {
+        delete anchorTile.building.blueprint;
+        anchorTile.building.hp = anchorTile.building.maxHp;
+        this.spawnFloat(tileCx, anchorTy * TILE_SIZE, '竣工！', '#e6bc66');
+      }
+    }
+    if (!anchorTile.building.blueprint) {
+      this._refreshMultiBlockStructures(world, { announceNew: true });
+    }
+  }
+
+  _refreshMultiBlockStructures(world, { announceNew = true } = {}) {
+    if (!world || typeof World.recomputeMultiBlockStructures !== 'function') return null;
+    const res = World.recomputeMultiBlockStructures(world);
+    if (!(this._celebratedMultiBlocks instanceof Set)) {
+      this._celebratedMultiBlocks = new Set();
+    }
+    const rooms = Array.isArray(world.multiBlockRooms) ? world.multiBlockRooms : [];
+    const arrays = Array.isArray(world.spiritArrays) ? world.spiritArrays : [];
+    const ROOM_CONGRATS = {
+      bedroom: '封顶成室！【弟子厢房】落成（遮雨保暖 · 门人休整回复 +45%）',
+      workshop: '炉火通明！【天工工坊】落成（工坊内冶炼加工速度 +30%）',
+      storage_hall: '库府成形！【宗门大库】落成（物资井然有序）',
+      pasture: '围栏成牧！【灵兽牧场】落成（场内驯兽效率 +50%，灵兽安心栖息）',
+    };
+    for (const r of rooms) {
+      if (!r || !r.type) continue;
+      const typeKey = `room:${r.type}`;
+      if (!this._celebratedMultiBlocks.has(typeKey)) {
+        this._celebratedMultiBlocks.add(typeKey);
+        if (announceNew && ROOM_CONGRATS[r.type]) {
+          this.audio?.play?.('gong');
+          this.toast(ROOM_CONGRATS[r.type], 'good');
+          this.addLog?.(ROOM_CONGRATS[r.type], 'gold');
+        }
+      }
+    }
+    if (arrays.length > 0) {
+      const arrKey = 'array:spirit_array';
+      if (!this._celebratedMultiBlocks.has(arrKey)) {
+        this._celebratedMultiBlocks.add(arrKey);
+        if (announceNew) {
+          const msg = '四柱贯脉！【四角聚灵大阵】激活（阵内打坐修炼速度 2×）';
+          this.audio?.play?.('gong');
+          this.toast(msg, 'good');
+          this.addLog?.(msg, 'gold');
+        }
+      }
+    }
+    return res;
   }
 
   // ===== v3.2.0 极乐动作与联机共修核心操作（Hold Q 快捷轮盘 · 秘境传送阵 · 倒地救援 · 副驾炮塔） =====
@@ -4157,8 +4453,11 @@ class LingShuGame {
           if (!t) continue;
           const dist = Math.hypot((ptx + dx) * TILE_SIZE + 16 - p.x, (pty + dy) * TILE_SIZE + 16 - p.y);
           let act = null;
-          if (t.building?.id === 'tomb_chest' && !t.building.looted) {
-            act = { kind: 'tomb_chest', key: 'F', label: '开启 上古地宫金箱', target: t, variant: 'merchant', prio: 1 };
+          const bAnchor = this._resolveBuildingAnchor(world, t);
+          const bTile = bAnchor?.tile || t;
+          const bId = bTile?.building?.id || null;
+          if (bId === 'tomb_chest' && !bTile.building.looted) {
+            act = { kind: 'tomb_chest', key: 'F', label: '开启 上古地宫金箱', target: bTile, variant: 'merchant', prio: 1 };
           } else if (this.activeLayer === 'surface' && Megastructures.getWreckAt?.(this, ptx + dx, pty + dy)) {
             const wk = Megastructures.getWreckAt(this, ptx + dx, pty + dy);
             act = { kind: 'crash_wreck', key: 'F', label: `拆解星舰坠骸【${wk.name || wk.shipName || '星舰残骸'}】`, target: wk, variant: 'merchant', prio: 1 };
@@ -4166,24 +4465,24 @@ class LingShuGame {
             act = { kind: 'ruin', key: 'F', label: `搜刮 ${t.ruin.name || '现代废墟'}`, target: t, prio: 1 };
           } else if (t.ruin && t.ruin.looted && !t.ruin.disassembled && (this._devGodMode || this.isUnlocked('scavenge_mod'))) {
             act = { kind: 'ruin_disassemble', key: 'F', label: `精密拆解 ${t.ruin.name || '旧世废墟'} 零件`, target: t, prio: 3 };
-          } else if (t.building?.id === 'sect_palace' && !t.building.blueprint) {
+          } else if ((bId === 'sect_palace' || bId === 'palace') && !bTile.building.blueprint) {
             act = {
               kind: 'sect_palace',
               key: 'F',
               label: p.seatedAtPalace ? '离开宗主宝座' : '登临宗主宝座 · 开启统筹规划模式',
-              target: t,
-              tx: ptx + dx,
-              ty: pty + dy,
+              target: bTile,
+              tx: bAnchor?.tx ?? (ptx + dx),
+              ty: bAnchor?.ty ?? (pty + dy),
               variant: 'merchant',
               prio: 1.5,
             };
-          } else if (t.building?.id === 'mine_shaft') {
-            act = { kind: 'mine_shaft', key: 'F', label: this.activeLayer === 'cavern' ? '返回表世界地表' : '潜入地脉矿洞', target: t, prio: 2 };
-          } else if (t.building?.id === 'assembler') {
-            const rec = getAssemblerRecipe(t.building.recipeIdx || 0);
-            act = { kind: 'assembler', key: 'F', label: `切换装配配方 (${rec?.label || '产线'})`, target: t, prio: 2 };
-          } else if (t.building?.id === 'collector') {
-            act = { kind: 'collector', key: 'F', label: '打开宗门总仓库 (储物枢纽)', target: t, prio: 2 };
+          } else if (bId === 'mine_shaft') {
+            act = { kind: 'mine_shaft', key: 'F', label: this.activeLayer === 'cavern' ? '返回表世界地表' : '潜入地脉矿洞', target: bTile, prio: 2 };
+          } else if (bId === 'assembler') {
+            const rec = getAssemblerRecipe(bTile.building.recipeIdx || 0);
+            act = { kind: 'assembler', key: 'F', label: `切换装配配方 (${rec?.label || '产线'})`, target: bTile, prio: 2 };
+          } else if (bId === 'collector' || bId === 'grand_warehouse') {
+            act = { kind: 'collector', key: 'F', label: '打开宗门总仓库 (储物枢纽)', target: bTile, prio: 2 };
           } else if (t.crop && t.crop.growth >= t.crop.maxGrowth) {
             const cName = CROPS[t.crop.id]?.name || '成熟灵植';
             act = { kind: 'crop', key: 'F', label: `收获 ${cName}`, target: t, tx: ptx + dx, ty: pty + dy, prio: 4 };
@@ -4200,17 +4499,66 @@ class LingShuGame {
       if (bestTileAct) result.primary = bestTileAct;
     }
 
-    // 3. 附近野生山海灵兽
+    // 3. 附近野生山海灵兽（v3.3.1 双轨生态驯兽精准状态提示）
     if (!result.primary && this.activeLayer === 'surface' && Array.isArray(this.beasts)) {
-      let bestB = null, bestBDist = 85;
+      let bestB = null, bestBDist = 92;
       for (const b of this.beasts) {
         if (!b || b.tamed || b.hp <= 0) continue;
         const d = Math.hypot(b.x - p.x, b.y - p.y);
         if (d < bestBDist) { bestBDist = d; bestB = b; }
       }
       if (bestB) {
-        const spName = BEAST_SPECIES[bestB.speciesId]?.name || bestB.name || '灵兽';
-        result.primary = { kind: 'beast', key: 'F', label: `喂食驯服 ${spName}`, target: bestB };
+        const sp = BEAST_SPECIES[bestB.speciesId || bestB.species] || {};
+        const spName = sp.name || bestB.name || '灵兽';
+        if (!Number.isFinite(Number(bestB.tameProgress))) bestB.tameProgress = 0;
+        if (!Number.isFinite(Number(bestB.tameReq)) || Number(bestB.tameReq) <= 0) {
+          bestB.tameReq = Number(sp.tameReq) || 100;
+        }
+        const tameReq = Math.max(1, Number(bestB.tameReq));
+        const pct = Math.max(0, Math.min(100, Math.round((Number(bestB.tameProgress || 0) / tameReq) * 100)));
+        const hint = typeof Entities.getBeastInteractHint === 'function'
+          ? Entities.getBeastInteractHint(this, bestB)
+          : null;
+        let label = '';
+        if (hint && typeof hint.label === 'string' && hint.label) {
+          const cleanHintLabel = hint.label.replace(/\(NaN%\)/g, `(${pct}%)`);
+          const needPct = (hint.action === 'feed_peaceful' || hint.action === 'feed_knocked') && !cleanHintLabel.includes('%');
+          label = `【${spName}】${cleanHintLabel}${needPct ? ` (${pct}%)` : ''}`;
+        } else {
+          const tameMode = sp.tameMode || 'peaceful';
+          const favId = sp.favFood || sp.food || 'rice';
+          const premId = sp.premiumFood || null;
+          const hasFav = Boolean(favId && Math.floor(this.inv?.[favId] || 0) >= 1);
+          const hasPrem = Boolean(premId && Math.floor(this.inv?.[premId] || 0) >= 1);
+          const useId = hasFav ? favId : premId;
+          const foodName = ITEMS[useId]?.name || ITEMS[favId]?.name || '灵粮';
+          const favName = ITEMS[favId]?.name || '灵粮';
+          if (tameMode === 'knockout') {
+            if (bestB.knockedOut) {
+              if ((bestB.feedCd || 0) > 0) {
+                label = `【${spName}】昏迷消化中 (${Number(bestB.feedCd).toFixed(1)}s)`;
+              } else {
+                label = (hasFav || hasPrem)
+                  ? `趁昏喂食${foodName}驯服【${spName}】(${pct}%)`
+                  : `缺少${favName} · 无法趁昏喂食【${spName}】`;
+              }
+            } else {
+              label = `${spName} · 野性未驯（需手持镇魂麻醉镖击晕）`;
+            }
+          } else {
+            if ((bestB.fleeTimer || 0) > 0) {
+              label = `${spName} 受惊逃窜中（请收剑潜行轻步靠近）`;
+            } else if ((bestB.eatTimer || 0) > 0 || (bestB.feedCd || 0) > 0) {
+              const waitSec = (bestB.eatTimer || 0) > 0 ? ((bestB.eatTimer || 0) + (bestB.feedCd || 0)) : (bestB.feedCd || 0);
+              label = `${spName} 进食消化中 (${waitSec.toFixed(1)}s)`;
+            } else {
+              label = (hasFav || hasPrem)
+                ? `轻步投喂${foodName}予【${spName}】(${pct}%)`
+                : `需携带${favName}方可轻步投喂【${spName}】`;
+            }
+          }
+        }
+        result.primary = { kind: 'beast', key: 'F', label, target: bestB, hint };
       }
     }
 
@@ -4456,7 +4804,9 @@ class LingShuGame {
       return;
     }
     if (primary.kind === 'beast') {
-      feedOrTameBeast(this, primary.target, 50, true);
+      const activeSlot = this.getActiveSlot?.();
+      const explicitFoodId = (activeSlot?.type === 'item' && typeof activeSlot.id === 'string') ? activeSlot.id : null;
+      feedOrTameBeast(this, primary.target, 50, true, explicitFoodId ? { foodId: explicitFoodId } : {});
       evaluateTutorial(this);
       return;
     }
@@ -4651,13 +5001,40 @@ class LingShuGame {
 
   _hydrateEnemies(list) {
     if (!Array.isArray(list)) return [];
-    const num = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
+    const isPlain = (v) => !!(v && typeof v === 'object' && !Array.isArray(v));
+    const num = (v, fb = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
+    const sanitizePointTarget = (t, withTimer = false) => {
+      if (!isPlain(t) || typeof t.x !== 'number' || !Number.isFinite(t.x) || typeof t.y !== 'number' || !Number.isFinite(t.y)) {
+        return null;
+      }
+      const base = { x: t.x, y: t.y };
+      if (withTimer) {
+        base.timer = (typeof t.timer === 'number' && Number.isFinite(t.timer) && t.timer >= 0) ? t.timer : 0;
+      }
+      return base;
+    };
     const maxSpd = Number(EnemyAI.MAX_ENEMY_SPEED) || 420;
     return list
-      .filter(e => e && num(e.hp, 0) > 0)
+      .filter(e => (
+        isPlain(e) &&
+        typeof e.typeId === 'string' && e.typeId.trim().length > 0 &&
+        typeof e.x === 'number' && Number.isFinite(e.x) &&
+        typeof e.y === 'number' && Number.isFinite(e.y) &&
+        num(e.hp, 0) > 0
+      ))
       .map(e => {
+        const cleanTypeId = e.typeId.trim().slice(0, 64);
+        const cleanInvestigate = sanitizePointTarget(e.investigateTarget, true);
+        const cleanRally = sanitizePointTarget(e.rallyTarget, false);
+        const rawAiState = isPlain(e.aiState) ? {
+          ...e.aiState,
+          investigateTarget: sanitizePointTarget(e.aiState.investigateTarget, true),
+          rallyTarget: sanitizePointTarget(e.aiState.rallyTarget, false),
+        } : null;
         const hydrated = {
           ...e,
+          typeId: cleanTypeId,
+          name: (typeof e.name === 'string' && e.name.trim()) ? e.name.trim().slice(0, 48) : cleanTypeId,
           x: num(e.x, 0),
           y: num(e.y, 0),
           hp: num(e.hp, 1),
@@ -4682,6 +5059,8 @@ class LingShuGame {
           moraleTimer: num(e.moraleTimer, 0),
           phase: num(e.phase, 1),
           enraged: !!e.enraged,
+          investigateTarget: cleanInvestigate,
+          rallyTarget: cleanRally,
           ...(e.isSplitChild ? { isSplitChild: true } : {}),
           ...(e._bloodWaveTag ? { _bloodWaveTag: e._bloodWaveTag } : {}),
           ...(num(e.shieldHp, 0) > 0 ? { shieldHp: num(e.shieldHp, 0) } : {}),
@@ -4717,8 +5096,11 @@ class LingShuGame {
           ...(typeof e.netId === 'string' && e.netId ? { netId: e.netId } : (typeof e.id === 'string' && e.id ? { netId: e.id } : {})),
         };
         if (typeof EnemyAI.restoreEnemyAIState === 'function') {
-          try { EnemyAI.restoreEnemyAIState(hydrated, e.aiState || e); } catch (_) {}
+          try { EnemyAI.restoreEnemyAIState(hydrated, rawAiState || hydrated); } catch (_) {}
         }
+        // 二次兜底校验：防止 restoreEnemyAIState 写回畸形目标坐标导致实体更新期抛错
+        hydrated.investigateTarget = sanitizePointTarget(hydrated.investigateTarget, true);
+        hydrated.rallyTarget = sanitizePointTarget(hydrated.rallyTarget, false);
         hydrated.speed = Math.min(maxSpd, Math.max(0, num(hydrated.speed, 65)));
         return hydrated;
       });
@@ -5140,9 +5522,31 @@ class LingShuGame {
     };
     const isValidWorldShape = (w) => {
       if (!isPlainObj(w)) return false;
-      // 1. 只要存在 tiles 字段（即使与 isInfinite / chunks 共存），一律强制要求非空数组（严拒 tiles: [] / tiles: null）
+      // 0. 严守旧版 88×88（上限 128）安全整数尺寸边界，拦截 width/height/w/h: 1e20 等冻死载荷
+      for (const dimKey of ['width', 'height', 'w', 'h']) {
+        if (dimKey in w && w[dimKey] !== undefined && w[dimKey] !== null) {
+          const dv = w[dimKey];
+          if (typeof dv !== 'number' || !Number.isSafeInteger(dv) || dv < 1 || dv > MAX_LEGACY_GRID_DIM) {
+            return false;
+          }
+        }
+      }
+      for (const spKey of ['spawnX', 'spawnY']) {
+        if (spKey in w && w[spKey] !== undefined && w[spKey] !== null) {
+          const sv = w[spKey];
+          if (typeof sv !== 'number' || !Number.isSafeInteger(sv) || Math.abs(sv) > 1e6) {
+            return false;
+          }
+        }
+      }
+      // 1. 只要存在 tiles 字段（即使与 isInfinite / chunks 共存），一律强制要求非空真实行数组且尺寸 <= MAX_LEGACY_GRID_DIM（严拒 tiles: [] / [{ length: 1e20 }]）
       if ('tiles' in w && w.tiles !== undefined) {
-        if (!Array.isArray(w.tiles) || w.tiles.length === 0) return false;
+        if (!Array.isArray(w.tiles) || w.tiles.length === 0 || w.tiles.length > MAX_LEGACY_GRID_DIM) return false;
+        for (let y = 0; y < w.tiles.length; y++) {
+          const row = w.tiles[y];
+          if (row === null || row === undefined) continue;
+          if (!Array.isArray(row) || row.length > MAX_LEGACY_GRID_DIM) return false;
+        }
       }
       // 2. 只要存在 modifiedTiles 字段，严拒 null 并逐项校验 [int x, int y, plainObj patch] 或 { k: plainObj }
       if ('modifiedTiles' in w && w.modifiedTiles !== undefined) {
@@ -5571,6 +5975,13 @@ class LingShuGame {
     p.chargeTime = 0;
     p.chargeRatio = 0;
     p.swordFlight = Boolean(p.swordFlight && p.realm >= 4 && !p.downed && p.hp > 0);
+    p.daoSkills = Array.isArray(p.daoSkills)
+      ? Array.from(new Set(
+          p.daoSkills
+            .filter(id => typeof id === 'string' && id.trim().length > 0 && id.length <= 48)
+            .map(id => id.trim())
+        ))
+      : [];
 
     // 清洗库存（P1-01：允许有界有限小数 science 避免书院产出小数在存读档时归零，其余物资严格正整数，拒绝 true/"2"/1.5/[2]/NaN/负值）
     const cleanInv = {};
@@ -5725,14 +6136,238 @@ class LingShuGame {
       candidate._settledDroneDeliveries = [];
     }
 
+    // 清洗门人列表（强校验 state/name/trait/jobs/memories 不变量，杜绝数字字段与缺省字段导致模拟/渲染崩毁）
+    const NEUTRAL_DISCIPLE_TRAIT = { id: 'steady', name: '沉稳', desc: '心境平稳', hungerMult: 1 };
+    const DISCIPLE_JOB_KEYS = ['farm', 'mine', 'research', 'build', 'repair', 'guard'];
     if (Array.isArray(candidate.disciples)) {
-      candidate.disciples = candidate.disciples.filter(d => d && typeof d === 'object').slice(0, 120);
+      candidate.disciples = candidate.disciples
+        .filter(isPlainObj)
+        .slice(0, 120)
+        .map((d) => {
+          const role = (d.role === 'soldier' || d.role === 'worker') ? d.role : 'worker';
+          const isWorker = role === 'worker';
+          const jobs = {
+            farm: isWorker,
+            mine: isWorker,
+            research: isWorker,
+            build: isWorker,
+            repair: isWorker,
+            guard: true,
+          };
+          if (isPlainObj(d.jobs)) {
+            for (const jk of DISCIPLE_JOB_KEYS) {
+              if (typeof d.jobs[jk] === 'boolean') jobs[jk] = d.jobs[jk];
+            }
+          }
+          const trait = isPlainObj(d.trait)
+            ? {
+                ...d.trait,
+                id: str(d.trait.id, NEUTRAL_DISCIPLE_TRAIT.id, 24),
+                name: str(d.trait.name, NEUTRAL_DISCIPLE_TRAIT.name, 24),
+                desc: str(d.trait.desc, NEUTRAL_DISCIPLE_TRAIT.desc, 64),
+                hungerMult: (typeof d.trait.hungerMult === 'number' && Number.isFinite(d.trait.hungerMult))
+                  ? Math.max(0.2, Math.min(3, d.trait.hungerMult))
+                  : 1,
+              }
+            : { ...NEUTRAL_DISCIPLE_TRAIT };
+          const maxHp = num(d.maxHp, 100, 1, 1e7);
+          const cleanD = {
+            ...d,
+            role,
+            name: str(d.name, '无名弟子', 24),
+            state: str(d.state, '巡视中', 32),
+            x: num(d.x, p.x, -1e6, 1e6),
+            y: num(d.y, p.y, -1e6, 1e6),
+            maxHp,
+            hp: num(d.hp, maxHp, 0, maxHp),
+            hunger: num(d.hunger, 80, 0, 100),
+            mood: num(d.mood, 80, 0, 100),
+            trait,
+            jobs,
+            memories: Array.isArray(d.memories) ? d.memories.filter(isPlainObj).slice(-8) : [],
+          };
+          if (cleanD.oathPartnerName !== undefined && cleanD.oathPartnerName !== null && typeof cleanD.oathPartnerName !== 'string') {
+            cleanD.oathPartnerName = str(cleanD.oathPartnerName, '', 24);
+          }
+          return cleanD;
+        });
+    } else {
+      candidate.disciples = [];
     }
+
+    // 清洗山海灵兽列表（迁移 legacy species -> speciesId，严检注册表与有限坐标，补齐 homeX/homeY 并清除悬空坐骑）
     if (Array.isArray(candidate.beasts)) {
-      candidate.beasts = candidate.beasts.filter(b => b && typeof b === 'object').slice(0, 80);
+      const cleanBeasts = [];
+      for (const b of candidate.beasts.slice(0, 80)) {
+        if (!isPlainObj(b)) continue;
+        const speciesId = typeof b.speciesId === 'string'
+          ? b.speciesId
+          : (typeof b.species === 'string' ? b.species : '');
+        if (!speciesId || !Object.hasOwn(BEAST_SPECIES, speciesId)) continue;
+        if (!isStrictFiniteNum(b.x) || !isStrictFiniteNum(b.y)) continue;
+        const spDef = BEAST_SPECIES[speciesId];
+        const maxHp = num(b.maxHp, spDef.hp || 100, 1, 1e7);
+        cleanBeasts.push({
+          ...b,
+          speciesId,
+          name: str(b.name, spDef.name || '灵兽', 24),
+          x: b.x,
+          y: b.y,
+          homeX: isStrictFiniteNum(b.homeX) ? b.homeX : b.x,
+          homeY: isStrictFiniteNum(b.homeY) ? b.homeY : b.y,
+          tameProgress: num(b.tameProgress, 0, 0, 1e6),
+          tameReq: num(b.tameReq, spDef.tameReq || 100, 1, 1e6),
+          maxHp,
+          hp: num(b.hp, maxHp, 0, maxHp),
+        });
+      }
+      candidate.beasts = cleanBeasts;
+    } else {
+      candidate.beasts = [];
     }
+    if (p.mountId !== undefined && p.mountId !== null) {
+      const hasValidMount = candidate.beasts.some(b => b.id === p.mountId && b.tamed && b.hp > 0);
+      if (!hasValidMount) p.mountId = null;
+    }
+
+    // 清洗游商列表（过滤 null / 非纯对象 / 非有限坐标条目）
+    if (Array.isArray(candidate.merchants)) {
+      candidate.merchants = candidate.merchants
+        .filter(m => isPlainObj(m) && isStrictFiniteNum(m.x) && isStrictFiniteNum(m.y))
+        .slice(0, 16)
+        .map(m => ({
+          ...m,
+          name: str(m.name, '青云游商', 32),
+          homeX: isStrictFiniteNum(m.homeX) ? m.homeX : m.x,
+          homeY: isStrictFiniteNum(m.homeY) ? m.homeY : m.y,
+        }));
+    } else {
+      candidate.merchants = [];
+    }
+
+    // 清洗敌怪容器（过滤数组/非法 typeId 及畸形 investigateTarget/rallyTarget）
+    if (isPlainObj(candidate.enemies)) {
+      const cleanEnemyList = (arr) => {
+        if (!Array.isArray(arr)) return [];
+        const validPt = (pt, withTimer = false) => {
+          if (!isPlainObj(pt) || !isStrictFiniteNum(pt.x) || !isStrictFiniteNum(pt.y)) return null;
+          return withTimer
+            ? { x: pt.x, y: pt.y, timer: isStrictNonNegNum(pt.timer) ? pt.timer : 0 }
+            : { x: pt.x, y: pt.y };
+        };
+        const out = [];
+        for (const e of arr.slice(0, 400)) {
+          if (!isPlainObj(e)) continue;
+          if (typeof e.typeId !== 'string' || !e.typeId.trim()) continue;
+          if (!isStrictFiniteNum(e.x) || !isStrictFiniteNum(e.y)) continue;
+          if (!isStrictFiniteNum(e.hp) || e.hp <= 0) continue;
+          const cleanE = {
+            ...e,
+            typeId: e.typeId.trim().slice(0, 64),
+            investigateTarget: validPt(e.investigateTarget, true),
+            rallyTarget: validPt(e.rallyTarget, false),
+          };
+          if (isPlainObj(e.aiState)) {
+            cleanE.aiState = {
+              ...e.aiState,
+              investigateTarget: validPt(e.aiState.investigateTarget, true),
+              rallyTarget: validPt(e.aiState.rallyTarget, false),
+            };
+          }
+          out.push(cleanE);
+        }
+        return out;
+      };
+      candidate.enemies = {
+        ...candidate.enemies,
+        surface: cleanEnemyList(candidate.enemies.surface),
+        cavern: cleanEnemyList(candidate.enemies.cavern),
+      };
+    }
+
+    // 清洗青云灵市物价倍率（严拒 marketMults: 4 等非法类型，缺省与异常项归 1 并钳至 0.7..1.5）
+    const rawMarket = isPlainObj(candidate.marketMults) ? candidate.marketMults : null;
+    const cleanMarket = {};
+    for (const itemId of Object.keys(ITEMS)) {
+      const mv = rawMarket ? rawMarket[itemId] : undefined;
+      cleanMarket[itemId] = (typeof mv === 'number' && Number.isFinite(mv))
+        ? +Math.max(0.7, Math.min(1.5, mv)).toFixed(2)
+        : 1;
+    }
+    candidate.marketMults = cleanMarket;
+
+    // 清洗每日高价商行悬赏订单（过滤 null / 未知物品 / 非正整数数量 / 非有限奖励）
+    if (candidate.dailyCommissions !== undefined && candidate.dailyCommissions !== null) {
+      const rawOrders = Array.isArray(candidate.dailyCommissions)
+        ? candidate.dailyCommissions
+        : (isPlainObj(candidate.dailyCommissions) && Array.isArray(candidate.dailyCommissions.orders)
+            ? candidate.dailyCommissions.orders
+            : null);
+      const commDay = isPlainObj(candidate.dailyCommissions)
+        ? int(candidate.dailyCommissions.day, candidate.day, 1, 999999)
+        : candidate.day;
+      const cleanOrders = [];
+      if (Array.isArray(rawOrders)) {
+        for (const o of rawOrders.slice(0, 12)) {
+          if (!isPlainObj(o)) continue;
+          if (typeof o.id !== 'string' || !o.id.trim() || o.id.length > 64) continue;
+          if (typeof o.itemId !== 'string' || !Object.hasOwn(ITEMS, o.itemId)) continue;
+          const rawQty = o.qty ?? o.amount;
+          if (typeof rawQty !== 'number' || !Number.isSafeInteger(rawQty) || rawQty < 1 || rawQty > 1e6) continue;
+          const def = ITEMS[o.itemId];
+          const parseReward = (a, b, fb) => {
+            const v = a !== undefined ? a : b;
+            if (v === undefined || v === null) return fb;
+            if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null;
+            return Math.min(1e9, Math.round(v));
+          };
+          const rewardCredits = parseReward(o.rewardCredits, o.credits, Math.max(25, Math.round((def.price || 10) * rawQty * 1.65)));
+          const rewardScience = parseReward(o.rewardScience, o.science, 12);
+          const rewardReputation = parseReward(o.rewardReputation, o.rewardRep, 6);
+          if (rewardCredits === null || rewardScience === null || rewardReputation === null) continue;
+          const rawPrem = o.premiumMult ?? o.mult;
+          const premiumMult = (typeof rawPrem === 'number' && Number.isFinite(rawPrem) && rawPrem >= 1 && rawPrem <= 5)
+            ? +rawPrem.toFixed(2)
+            : 1.65;
+          const completed = Boolean(o.completed === true || o.done === true);
+          cleanOrders.push({
+            ...o,
+            id: o.id.trim(),
+            day: commDay,
+            itemId: o.itemId,
+            itemName: str(o.itemName, def.name, 48),
+            icon: str(o.icon, def.icon || '📦', 8),
+            qty: rawQty,
+            premiumMult,
+            rewardCredits,
+            rewardScience,
+            rewardReputation,
+            completed,
+            done: completed,
+          });
+        }
+      }
+      candidate.dailyCommissions = cleanOrders.length > 0 ? { day: commDay, orders: cleanOrders } : null;
+    }
+
+    // 清洗诸天星域容器（严格校验每层节点数组，并将 maxScale 收敛为与真实已解锁层一致的非负安全整数）
+    if (candidate.cosmos !== undefined && candidate.cosmos !== null) {
+      candidate.cosmos = sanitizeCosmicState(candidate.cosmos, { strictUnlockedLayers: true });
+    } else {
+      candidate.cosmos = null;
+    }
+
     if (Array.isArray(candidate.settlements)) {
-      candidate.settlements = candidate.settlements.filter(s => s && typeof s === 'object').slice(0, 32);
+      candidate.settlements = candidate.settlements
+        .filter(isPlainObj)
+        .slice(0, 32)
+        .map(s => {
+          const gVal = Number(s.garrison);
+          return {
+            ...s,
+            garrison: (Number.isFinite(gVal) && gVal >= 0) ? Math.min(1e7, Math.round(gVal)) : 16,
+          };
+        });
     }
 
     // P0-01 干跑水合预检（完全隔离沙盒，零污染活态与主备档）：确保任何能通过校验的存档 100% 不会在真实水合时抛错
@@ -5833,7 +6468,8 @@ class LingShuGame {
       '_onPlayerDownedForCoop', '_onPlayerRevivedForCoop',
       'onCoopVehicleGunnerJoin', 'onCoopVehicleGunnerLeave', 'onCoopVehicleGunnerFire', 'onCoopRiftInvite',
       '_slotOpGen', '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
-      '_gpuInitDone', '_gpuInitPromise', '_perfTelemetry', '_leftChargeArmed',
+      '_gpuInitDone', '_gpuInitPromise', '_perfTelemetry', '_leftChargeArmed', '_lastToolHintAt', '_lastLoopGuardLogAt',
+      '_loopErrorState', '_autosaveSuspended', '_loopRecoveryEl',
     ]);
     const worldPassMeta = {};
     const surfPasses = this.worlds?.surface?.passes;
@@ -5925,7 +6561,8 @@ class LingShuGame {
       '_onPlayerDownedForCoop', '_onPlayerRevivedForCoop',
       'onCoopVehicleGunnerJoin', 'onCoopVehicleGunnerLeave', 'onCoopVehicleGunnerFire', 'onCoopRiftInvite',
       '_slotOpGen', '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
-      '_gpuInitDone', '_gpuInitPromise', '_perfTelemetry', '_leftChargeArmed',
+      '_gpuInitDone', '_gpuInitPromise', '_perfTelemetry', '_leftChargeArmed', '_lastToolHintAt', '_lastLoopGuardLogAt',
+      '_loopErrorState', '_autosaveSuspended', '_loopRecoveryEl',
     ]);
     // 清理失败期间可能挂载到 this 上的多余临时键
     for (const key of Object.keys(this)) {
@@ -6080,6 +6717,9 @@ class LingShuGame {
     const hasFrozenPayload = !!(opts && opts._frozenPayload && typeof opts._frozenPayload === 'object');
     const hasFrozen = hasFrozenJson || hasFrozenPayload;
     if (!this.running && !hasFrozen) return { ok: false, reason: 'not_running', slot };
+    if (!hasFrozen && this._autosaveSuspended && opts?.auto) {
+      return { ok: false, skipped: 'loop_error_suspended', reason: 'loop_error_suspended', slot };
+    }
     // P0-01 / P1-17：客机隔离联机世界不仅禁止自动存档，连手动 saveGame('autosave', { auto: false }) 与 F5 快存也严禁覆写单人 autosave / autosave_backup！
     const isGuestCoopIsolated = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
     if (!hasFrozen && isGuestCoopIsolated) {
@@ -6775,14 +7415,19 @@ class LingShuGame {
       done: this.tutorialDone,
     };
     this.camera.zoom = 1.5;
-    this.marketMults = data.marketMults || initMarketPrices();
+    this.marketMults = (data.marketMults && typeof data.marketMults === 'object' && !Array.isArray(data.marketMults))
+      ? { ...data.marketMults }
+      : initMarketPrices();
     this.settlements = data.settlements || JSON.parse(JSON.stringify(INITIAL_SETTLEMENTS));
-    this.cosmos = data.cosmos || null;
+    this.cosmos = data.cosmos ? sanitizeCosmicState(data.cosmos, { strictUnlockedLayers: true }) : null;
     ensureCosmicState(this);
     const safePlayerClone = (data.player && typeof data.player === 'object')
       ? JSON.parse(JSON.stringify(data.player))
       : {};
-    this.player = { beastSkillCd: 0, daoPoints: 1, daoSkills: [], ...safePlayerClone, stealth: false, seatedAtPalace: false, hitFlash: 0, actionAnim: null };
+    const safeDaoSkills = Array.isArray(safePlayerClone.daoSkills)
+      ? Array.from(new Set(safePlayerClone.daoSkills.filter(id => typeof id === 'string' && id.trim().length > 0).map(id => id.trim())))
+      : [];
+    this.player = { beastSkillCd: 0, daoPoints: 1, ...safePlayerClone, daoSkills: safeDaoSkills, stealth: false, seatedAtPalace: false, hitFlash: 0, actionAnim: null };
     // 对新水合的主角与全局战斗瞬态执行一次彻底归零（随后再恢复存档中持久化的超频/共鸣态），彻底杜绝跨槽连招/冷却残留
     try { Entities.resetTransientCombatState?.(this); } catch (err) { console.error('[LingShu Save ResetCombat]', err); }
     this.screenShake = 0;
@@ -6889,8 +7534,11 @@ class LingShuGame {
     try { generateWorldLandmarks(this.worlds.surface); } catch (err) { console.error('[LingShu Save Landmarks]', err); }
     const sx = (this.worlds.surface.spawnX || 44) * TILE_SIZE + 16;
     const sy = (this.worlds.surface.spawnY || 44) * TILE_SIZE + 16;
-    this.merchants = (Array.isArray(data.merchants) && data.merchants.length > 0)
-      ? data.merchants
+    const validMerchants = Array.isArray(data.merchants)
+      ? data.merchants.filter(m => m && typeof m === 'object' && !Array.isArray(m) && Number.isFinite(m.x) && Number.isFinite(m.y))
+      : [];
+    this.merchants = validMerchants.length > 0
+      ? validMerchants
       : (typeof Entities.createMerchant === 'function' ? [Entities.createMerchant(sx + 108, sy + 12, '青云游商·沈万山')] : []);
     this.enemies = {
       surface: this._hydrateEnemies(data.enemies?.surface),
@@ -6913,6 +7561,8 @@ class LingShuGame {
       }
       Factory.updatePowerGrid?.(this);
       Formation.evaluateSectFormation?.(this, true);
+      this._celebratedMultiBlocks = new Set();
+      this._refreshMultiBlockStructures(this.worlds?.surface, { announceNew: false });
     } catch (err) {
       console.error('[LingShu Save Formation]', err);
     }
@@ -7006,6 +7656,7 @@ class LingShuGame {
     this.camera.x = this.player.x; this.camera.y = this.player.y;
     if (!this.backpackSlots) this._initBackpack(!this.tutorialDone);
     else this.syncBackpack();
+    this._clearLoopRecoveryState?.();
     this.running = true;
     this.audio.startBgm();
     this.ui.showGameHud();
@@ -7467,6 +8118,7 @@ class LingShuGame {
     this._loadRequestSeq = (this._loadRequestSeq || 0) + 1;
     try { Portraits.closeDialogue?.(this); } catch (_) {}
     try { Portraits.invalidateDialogueSession?.(this); } catch (_) {}
+    this._clearLoopRecoveryState?.();
     this.npcDialogueOpen = false;
     this.ui?.closeModal?.();
     this._cancelQHoldWheel?.();
@@ -7610,8 +8262,221 @@ class LingShuGame {
     st.prevButtons = btns.map(b => !!b?.pressed);
   }
 
-  // ===== 主循环 (60FPS) =====
+  // ===== 主循环 (60FPS · v3.3.1 P0 三连同源异常熔断 + 独立恢复覆层 + 单一 rAF 保底) =====
+  _extractLoopErrorSignature(err) {
+    const rawMsg = (err && typeof err === 'object' && 'message' in err) ? err.message : err;
+    const message = String(rawMsg ?? 'Unknown loop error').trim().slice(0, 240) || 'Unknown loop error';
+    const rawStack = (err && typeof err === 'object' && typeof err.stack === 'string') ? err.stack : '';
+    const stackLines = rawStack.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const frameLine = stackLines.find(l => l.startsWith('at ') || l.includes('@') || /:\d+:\d+/.test(l))
+      || stackLines[1]
+      || stackLines[0]
+      || '';
+    const firstFrame = frameLine.slice(0, 240);
+    return {
+      signature: `${message}\n${firstFrame}`,
+      message,
+      firstFrame,
+      stack: rawStack ? rawStack.slice(0, 2400) : message,
+    };
+  }
+
+  _clearLoopRecoveryState() {
+    this._loopErrorState = { lastSig: null, consecutiveCount: 0, suspended: false, lastDiagnostic: null };
+    this._autosaveSuspended = false;
+    this._hideLoopRecoveryOverlay();
+  }
+
+  _hideLoopRecoveryOverlay() {
+    if (this._loopRecoveryEl) {
+      try { this._loopRecoveryEl.remove(); } catch (_) {}
+      this._loopRecoveryEl = null;
+    }
+    if (typeof document !== 'undefined') {
+      const existing = document.querySelector('[data-ls-loop-recovery="1"]');
+      if (existing) {
+        try { existing.remove(); } catch (_) {}
+      }
+    }
+  }
+
+  _showLoopRecoveryOverlay(diag) {
+    if (typeof document === 'undefined' || !document.body) return;
+    this._hideLoopRecoveryOverlay();
+    const overlay = document.createElement('div');
+    overlay.id = 'lsLoopRecoveryOverlay';
+    overlay.dataset.lsLoopRecovery = '1';
+    overlay.setAttribute('role', 'alertdialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.style.cssText = [
+      'position:fixed', 'inset:0', 'z-index:999999',
+      'display:flex', 'align-items:center', 'justify-content:center',
+      'background:rgba(10,12,18,0.86)', 'backdrop-filter:blur(4px)',
+      'padding:20px', 'font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif',
+      'color:#f1f5f9',
+    ].join(';');
+
+    const card = document.createElement('div');
+    card.style.cssText = [
+      'width:min(560px, 94vw)', 'background:#161b26',
+      'border:2px solid #e6bc66', 'border-radius:8px',
+      'box-shadow:0 18px 48px rgba(0,0,0,0.65)', 'padding:20px 22px',
+    ].join(';');
+
+    const title = document.createElement('div');
+    title.style.cssText = 'font-size:18px;font-weight:700;color:#fbbf24;margin-bottom:8px;';
+    title.textContent = '⚠️ 主循环异常熔断保护已触发';
+
+    const desc = document.createElement('div');
+    desc.style.cssText = 'font-size:13px;line-height:1.55;color:#cbd5e1;margin-bottom:12px;';
+    desc.textContent = '检测到连续 3 帧出现相同运行期异常。为防止损坏存档，已自动暂停模拟与自动存档并清空输入。您可以复制诊断信息或立即读取上次安全存档恢复游玩。';
+
+    const diagPayload = JSON.stringify(diag || {}, null, 2);
+    const pre = document.createElement('pre');
+    pre.style.cssText = [
+      'margin:0 0 14px 0', 'padding:10px 12px', 'max-height:180px', 'overflow:auto',
+      'background:#0b0f17', 'border:1px solid rgba(148,163,184,0.28)', 'border-radius:4px',
+      'font-family:ui-monospace,Consolas,monospace', 'font-size:11.5px', 'line-height:1.45',
+      'color:#fda4af', 'white-space:pre-wrap', 'word-break:break-all',
+    ].join(';');
+    pre.textContent = `错误: ${diag?.message || 'Unknown error'}\n栈帧: ${diag?.firstFrame || '(无堆栈)'}\n图层: ${diag?.layer || 'surface'} · 第${diag?.year || 1}年 第${diag?.day || 1}日 · 连续触发 ${diag?.count || 3} 次`;
+
+    const statusLine = document.createElement('div');
+    statusLine.style.cssText = 'font-size:12px;color:#38f9d7;min-height:18px;margin-bottom:10px;';
+
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;';
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.dataset.action = 'copy-diagnostic';
+    copyBtn.textContent = '📋 复制诊断信息';
+    copyBtn.style.cssText = [
+      'padding:8px 14px', 'border-radius:4px', 'border:1px solid #64748b',
+      'background:#1e293b', 'color:#f8fafc', 'font-size:13px', 'font-weight:600', 'cursor:pointer',
+    ].join(';');
+    copyBtn.addEventListener('click', async () => {
+      try {
+        if (navigator?.clipboard?.writeText) {
+          await navigator.clipboard.writeText(diagPayload);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = diagPayload;
+          ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        statusLine.textContent = '✅ 诊断信息已复制到剪贴板。';
+        statusLine.style.color = '#38f9d7';
+      } catch (_) {
+        statusLine.textContent = '⚠️ 浏览器拦截了自动复制，请手动选中上方报错信息。';
+        statusLine.style.color = '#fbbf24';
+      }
+    });
+
+    const loadBtn = document.createElement('button');
+    loadBtn.type = 'button';
+    loadBtn.dataset.action = 'load-last-good-save';
+    loadBtn.textContent = '🔄 读取上次安全存档';
+    loadBtn.style.cssText = [
+      'padding:8px 16px', 'border-radius:4px', 'border:1px solid #e6bc66',
+      'background:#92400e', 'color:#fef3c7', 'font-size:13px', 'font-weight:700', 'cursor:pointer',
+    ].join(';');
+    loadBtn.addEventListener('click', async () => {
+      loadBtn.disabled = true;
+      statusLine.textContent = '正在读取上次安全存档...';
+      statusLine.style.color = '#fde047';
+      const primarySlot = this.activeSaveSlot || 'autosave';
+      const slotsToTry = primarySlot === 'autosave' ? ['autosave'] : [primarySlot, 'autosave'];
+      let loaded = false;
+      for (const s of slotsToTry) {
+        try {
+          const ok = await this.loadGame(s);
+          if (ok) { loaded = true; break; }
+        } catch (_) {}
+      }
+      if (loaded) {
+        this._clearLoopRecoveryState();
+      } else {
+        loadBtn.disabled = false;
+        statusLine.textContent = '未找到可恢复的有效存档，请导出/导入外部存档或刷新页面开启新局。';
+        statusLine.style.color = '#fca5a5';
+      }
+    });
+
+    btnRow.append(copyBtn, loadBtn);
+    card.append(title, desc, pre, statusLine, btnRow);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    this._loopRecoveryEl = overlay;
+  }
+
+  _handleLoopFrameException(err) {
+    if (!this._loopErrorState) {
+      this._loopErrorState = { lastSig: null, consecutiveCount: 0, suspended: false, lastDiagnostic: null };
+    }
+    const st = this._loopErrorState;
+    const info = this._extractLoopErrorSignature(err);
+    if (st.lastSig === info.signature) {
+      st.consecutiveCount += 1;
+    } else {
+      st.lastSig = info.signature;
+      st.consecutiveCount = 1;
+    }
+    const errNow = performance.now();
+    if (st.consecutiveCount === 1 || st.consecutiveCount === 3 || !this._lastLoopGuardLogAt || errNow - this._lastLoopGuardLogAt > 1500) {
+      this._lastLoopGuardLogAt = errNow;
+      console.error(`[LoopGuard strike ${st.consecutiveCount}/3]`, err);
+    }
+    st.lastDiagnostic = {
+      time: new Date().toISOString(),
+      count: st.consecutiveCount,
+      message: info.message,
+      firstFrame: info.firstFrame,
+      stack: info.stack,
+      layer: this.activeLayer || 'surface',
+      year: this.year || 1,
+      day: this.day || 1,
+      era: this.era || 0,
+      controlMode: this.controlMode || 'rpg',
+      activeSaveSlot: this.activeSaveSlot || 'autosave',
+    };
+    if (st.consecutiveCount >= 3 && !st.suspended) {
+      st.suspended = true;
+      this._autosaveSuspended = true;
+      // 清空全部实时输入，防止恢复后粘连移动或误触发攻击/框选
+      if (this.keys && typeof this.keys === 'object') {
+        for (const k of Object.keys(this.keys)) this.keys[k] = false;
+      }
+      if (this.mouse && typeof this.mouse === 'object') {
+        this.mouse.down = false;
+        this.mouse.rightDown = false;
+      }
+      this._resetSwordCharge?.();
+      this._cancelQHoldWheel?.();
+      this.boxSelect = null;
+      this._showLoopRecoveryOverlay(st.lastDiagnostic);
+    }
+  }
+
   loop(now) {
+    try {
+      if (this._loopErrorState?.suspended) return;
+      this._stepLoopFrame(now);
+      if (this._loopErrorState && this._loopErrorState.consecutiveCount > 0) {
+        this._loopErrorState.consecutiveCount = 0;
+        this._loopErrorState.lastSig = null;
+      }
+    } catch (err) {
+      this._handleLoopFrameException(err);
+    } finally {
+      requestAnimationFrame((t) => this.loop(t));
+    }
+  }
+
+  _stepLoopFrame(now) {
     const rawDt = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
@@ -7636,7 +8501,6 @@ class LingShuGame {
         this.renderer.render(pg, rawDt);
         this._recordFrameMetrics(now, performance.now() - _r0);
       } catch (_) {}
-      requestAnimationFrame((t) => this.loop(t));
       return;
     }
 
@@ -7658,7 +8522,6 @@ class LingShuGame {
         const _r0 = performance.now();
         renderSpaceBattle(this.renderer.ctx, this.canvas, this);
         this._recordFrameMetrics(now, performance.now() - _r0);
-        requestAnimationFrame((t) => this.loop(t));
         return;
       }
 
@@ -7692,7 +8555,6 @@ class LingShuGame {
         const _r0 = performance.now();
         Realm.renderSecretRealm?.(this.renderer.ctx, this.canvas, this);
         this._recordFrameMetrics(now, performance.now() - _r0);
-        requestAnimationFrame((t) => this.loop(t));
         return;
       }
       this._wasInSecretRealm = false;
@@ -7785,8 +8647,7 @@ class LingShuGame {
           this._fireCoopGunnerTurret(this.mouse.worldX, this.mouse.worldY);
         } else if (this.buildSelection === 'belt' || this.buildSelection === 'stone_floor') this._placeBuildingAtHover();
         else if (!this.buildSelection && this.controlMode === 'rpg' && this.getActiveSlot()?.type === 'weapon') {
-          const activeWDef = EQUIPMENT.weapons?.[this.player?.weapon];
-          const holdingChargeStance = this._leftChargeArmed && (this.player?.chargeTime || 0) >= 0.12 && activeWDef?.type !== 'ranged';
+          const holdingChargeStance = this._leftChargeArmed && (this.player?.chargeTime || 0) >= 0.12 && this._canChargeSwordWave();
           if (!holdingChargeStance) {
             this._attackWithCoopSync(this.mouse.worldX, this.mouse.worldY);
           }
@@ -7857,9 +8718,9 @@ class LingShuGame {
         updateWorldTimeAndEconomy(this, simDt);
         evaluateUltimateQuest(this);
 
-        // 每 2 个游戏日自动存档一次（非攻城态、且客机隔离联机世界绝不覆盖单人自动存档！）
+        // 每 2 个游戏日自动存档一次（非攻城态、未处于主循环异常熔断挂起、且客机隔离联机世界绝不覆盖单人自动存档！）
         const isGuestCoop = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
-        if (this.activeLayer !== 'siege' && !isGuestCoop && this.day >= (this._lastAutoSaveDay || 1) + 2) {
+        if (this.activeLayer !== 'siege' && !isGuestCoop && !this._autosaveSuspended && this.day >= (this._lastAutoSaveDay || 1) + 2) {
           this._lastAutoSaveDay = this.day;
           this.saveGame('autosave', { auto: true });
         }
@@ -7990,8 +8851,6 @@ class LingShuGame {
         }
       }
     }
-
-    requestAnimationFrame((t) => this.loop(t));
   }
 }
 

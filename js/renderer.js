@@ -1,5 +1,5 @@
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
-import { TILE_SIZE, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS } from './config.js';
+import { TILE_SIZE, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, getBuildingFootprint } from './config.js';
 import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
 import { drawLandmarks } from './landmarks.js';
 import * as FormationMod from './formation.js';
@@ -77,6 +77,34 @@ const WALL_CONNECT_IDS = new Set([
   'spirit_pillar', 'pass_gatehouse', 'warning_bell',
 ]);
 
+const FENCE_CONNECT_IDS = new Set([
+  'wood_fence', 'brick_wall', 'auto_door', 'fortress_gate', 'pass_gatehouse',
+  'wood_wall', 'stone_wall', 'jade_wall', 'iron_wall', 'wood_gate', 'iron_gate',
+]);
+
+function isFenceConnectNeighbor(tile) {
+  if (!tile) return false;
+  if (hasMountainRock(tile) || tile.ground === 'ruin_wall') return true;
+  if (tile.building && !tile.building.blueprint && FENCE_CONNECT_IDS.has(tile.building.id)) return true;
+  if (tile.buildingPartOf && tile.buildingPartOf.id === 'beast_pen') return true;
+  if (tile.building && !tile.building.blueprint && tile.building.id === 'beast_pen') return true;
+  return false;
+}
+
+function resolveBuildingFootprint(bId, bObj = null) {
+  if (bObj && Number.isInteger(bObj.bWidth) && bObj.bWidth > 0 && Number.isInteger(bObj.bHeight) && bObj.bHeight > 0) {
+    return { w: bObj.bWidth, h: bObj.bHeight };
+  }
+  if (typeof getBuildingFootprint === 'function') {
+    return getBuildingFootprint(bId);
+  }
+  const def = BUILDINGS[bId];
+  return {
+    w: (Number.isInteger(def?.sizeW) && def.sizeW > 0) ? def.sizeW : 1,
+    h: (Number.isInteger(def?.sizeH) && def.sizeH > 0) ? def.sizeH : 1,
+  };
+}
+
 // v2.9 六种山岩材质专属碎屑色板（凿山飞溅颗粒与晶脉闪芒！）
 const ROCK_CHIP_PALETTES = {
   granite:      { base: '#78716c', hi: '#d6d3d1', glint: null },
@@ -95,7 +123,7 @@ function isSolidWallNeighbor(tile) {
 }
 
 function isFlatFloorBuilding(bId) {
-  return bId === 'belt' || bId === 'stone_floor' || bId === 'spike_trap' || bId === 'auto_door';
+  return bId === 'belt' || bId === 'stone_floor' || bId === 'spike_trap' || bId === 'auto_door' || bId === 'spirit_arena';
 }
 
 function getTerrainKind(tile) {
@@ -1362,7 +1390,7 @@ export class PixelRenderer {
         const dx1 = Math.floor(originX + (entry.cx + 1) * TERRAIN_CHUNK_PX * zoom);
         const dy1 = Math.floor(originY + (entry.cy + 1) * TERRAIN_CHUNK_PX * zoom);
         if (entry.pending) {
-          ctx.fillStyle = '#4b6c4f';
+          ctx.fillStyle = '#629452';
           ctx.fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0);
           continue;
         }
@@ -1600,15 +1628,26 @@ export class PixelRenderer {
       }
     }
 
+    // 1B.5) v3.3.1 自由围墙封闭房间/牧场氛围微光 + 四角聚灵大阵发光阵线与旋转青玉法阵纹（每帧零洪泛、零 createRadialGradient！）
+    const deferredRoomLabels = this._renderMultiBlockRoomsAndArrays(
+      ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, useGpu, lightSources
+    );
+
     // 1C) 极速动态实体瓦片遍历（仅处理含 农作物/摇晃受损山岩/资源植被/废墟/建筑/新手灵田 的地块，85%+ 纯草地空水格单次判空跳过！）
+    // 外扩 2 格扫描边缘，确保 3×3 真多格宗门大殿与 44×58px 跨格古松翠竹平滑出入镜头零跳闪！
     const showStarterFarmGuide = game.activeLayer === 'surface' && !game.tutorialDone && (game.tutorialProgress?.id === 'ch1_farm' || game.tutorialStep === 0);
-    for (let ty = minTy; ty <= maxTy; ty++) {
+    const scanMinTx = isInf ? (minTx - 2) : Math.max(0, minTx - 2);
+    const scanMinTy = isInf ? (minTy - 2) : Math.max(0, minTy - 2);
+    const scanMaxTx = isInf ? (maxTx + 1) : Math.min(world.width - 1, maxTx + 1);
+    const scanMaxTy = isInf ? (maxTy + 2) : Math.min(world.height - 1, maxTy + 2);
+    const yTallProps = [];
+    for (let ty = scanMinTy; ty <= scanMaxTy; ty++) {
       const finRow = (!isInf && world.tiles) ? world.tiles[ty] : null;
       const chunkRowY = Math.floor(ty / TERRAIN_CHUNK_TILES);
       const localYOff = (ty - chunkRowY * TERRAIN_CHUNK_TILES) << 4;
       let cachedChunkX = 0x7fffffff;
       let cachedChunkTiles = null;
-      for (let tx = minTx; tx <= maxTx; tx++) {
+      for (let tx = scanMinTx; tx <= scanMaxTx; tx++) {
         let tile;
         if (!isInf) {
           tile = finRow ? finRow[tx] : null;
@@ -1653,28 +1692,36 @@ export class PixelRenderer {
           }
         }
 
-        // 农作物（4阶段精细像素图 + 成熟灵植微光光环）
+        // 农作物（v3.3.1 5 阶段饱满清晰田园像素图 0..4 + 温暖金黄成熟光环）
         if (tile.crop) {
           const ratio = tile.crop.growth / Math.max(1, tile.crop.maxGrowth || 1);
-          const stage = ratio >= 1 ? 3 : ratio >= 0.65 ? 2 : ratio >= 0.3 ? 1 : 0;
-          const cropColor = CROPS[tile.crop.id]?.color || '#facc15';
-          const cSpr = this.sprites.crops[`${tile.crop.id}_${stage}`]
-            || (this.sprites.getCropSprite ? this.sprites.getCropSprite(tile.crop.id, stage, cropColor) : null);
+          const cropId = typeof tile.crop.id === 'string' ? tile.crop.id : 'rice';
+          const hasStage4 = Boolean(this.sprites.crops[`${cropId}_4`]);
+          const maxStage = hasStage4 ? 4 : 3;
+          const stage = ratio >= 1
+            ? maxStage
+            : (maxStage === 4
+              ? (ratio >= 0.72 ? 3 : ratio >= 0.44 ? 2 : ratio >= 0.16 ? 1 : 0)
+              : (ratio >= 0.65 ? 2 : ratio >= 0.3 ? 1 : 0));
+          const isRipe = stage >= maxStage;
+          const cropColor = CROPS[cropId]?.color || '#facc15';
+          const cSpr = this.sprites.crops[`${cropId}_${stage}`]
+            || (this.sprites.getCropSprite ? this.sprites.getCropSprite(cropId, stage, cropColor) : null);
 
-          if (tile.spiritInfused && stage < 3) {
+          if (tile.spiritInfused && !isRipe) {
             const infPulse = 0.5 + 0.5 * Math.sin(elapsed * 3.8 + tx * 0.8 + ty);
-            ctx.fillStyle = 'rgba(56, 249, 215, 0.13)';
+            ctx.fillStyle = 'rgba(56, 249, 215, 0.12)';
             ctx.fillRect(px + 3, py + 4, TILE_SIZE - 6, TILE_SIZE - 6);
             if (posMod(Math.floor(elapsed * 4) + tx + ty, 4) === 0) {
               ctx.fillStyle = '#a5f3fc';
               ctx.fillRect(px + 8 + posMod(tx * 5, 14), py + 6 - Math.floor(infPulse * 4), 2, 2);
             }
           }
-          if (stage === 3) {
+          if (isRipe) {
             const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.2 + tx * 0.7 + ty * 1.1);
-            ctx.fillStyle = pulse > 0.5 ? 'rgba(250, 224, 100, 0.24)' : 'rgba(250, 224, 100, 0.15)';
+            ctx.fillStyle = pulse > 0.5 ? 'rgba(250, 224, 100, 0.22)' : 'rgba(250, 224, 100, 0.13)';
             ctx.fillRect(px + 2, py + 4, TILE_SIZE - 4, TILE_SIZE - 6);
-            ctx.strokeStyle = 'rgba(56, 249, 215, 0.45)';
+            ctx.strokeStyle = 'rgba(250, 214, 92, 0.46)';
             ctx.lineWidth = 1;
             ctx.strokeRect(px + 2.5, py + 2.5, TILE_SIZE - 5, TILE_SIZE - 5);
           }
@@ -1692,12 +1739,12 @@ export class PixelRenderer {
               ctx.drawImage(cSpr, px, py, TILE_SIZE, TILE_SIZE);
             }
           }
-          if (stage === 3) {
+          if (isRipe) {
             const sparkY = Math.floor(Math.sin(elapsed * 5 + tx + ty) * 3);
             if (posMod(Math.floor(elapsed * 4) + tx + ty, 3) !== 0) {
               ctx.fillStyle = '#fef9c3';
               ctx.fillRect(px + 14, py + 2 + sparkY, 3, 3);
-              ctx.fillStyle = '#38f9d7';
+              ctx.fillStyle = '#fde047';
               ctx.fillRect(px + 6, py + 6 - sparkY, 2, 2);
             }
           }
@@ -1769,17 +1816,21 @@ export class PixelRenderer {
           }
 
           if (rSpr) {
-            // 树木/竹丛/岩石/矿脉贴地接触阴影 (Contact AO) + 统一右下斜向日照投影（单层不重影，告别贴纸漂浮感！）
-            const isTallProp = rType === 'bamboo' || rType === 'pine';
+            // v3.3.1 跨格 44×58 古松 / 40×58 墨竹以格子底部中心为锚点向上自然探出 + 接地接触阴影与日照斜影！
+            const isTallProp = rType === 'bamboo' || rType === 'pine' || rType === 'tree' || rType === 'spirit_tree';
             if (aoSprites.tree_ao) {
-              ctx.drawImage(aoSprites.tree_ao, px + 2, py + 22, 28, 12);
+              if (isTallProp) {
+                ctx.drawImage(aoSprites.tree_ao, px - 1, py + 21, 34, 14);
+              } else {
+                ctx.drawImage(aoSprites.tree_ao, px + 2, py + 22, 28, 12);
+              }
             }
             if (!lowFx && (isTallProp || rType === 'berry' || rType === 'berry_bush' || rType === 'wild_herb' || rType === 'herb' || res.vein)) {
-              const sRx = isTallProp ? 14 : 10.5;
-              const sRy = isTallProp ? 5.2 : 3.4;
-              const sxO = Math.floor(px + 17 + (sunShadow.dx > 0 ? Math.min(8, sunShadow.dx * 0.72) : 5));
-              const syO = Math.floor(py + TILE_SIZE - 2 + Math.max(2, sunShadow.dy * 0.45));
-              const sAlpha = Math.max(0.15, sunShadow.alpha * (isTallProp ? 0.84 : 0.68));
+              const sRx = isTallProp ? (rType === 'bamboo' ? 15 : 18) : 10.5;
+              const sRy = isTallProp ? (rType === 'bamboo' ? 5.2 : 6.4) : 3.4;
+              const sxO = Math.floor(px + 17 + (sunShadow.dx > 0 ? Math.min(10, sunShadow.dx * 0.85) : 5));
+              const syO = Math.floor(py + TILE_SIZE - 2 + Math.max(2, sunShadow.dy * 0.48));
+              const sAlpha = Math.max(0.15, sunShadow.alpha * (isTallProp ? 0.86 : 0.68));
               if (useGpu) {
                 this.gpu.pushShadow(sxO, syO, sRx, sRy, sAlpha, { rotation: 0.22 });
               } else {
@@ -1791,49 +1842,51 @@ export class PixelRenderer {
                 ctx.restore();
               }
             }
-            const w = rSpr.width;
-            const h = rSpr.height;
-            const dx = Math.floor(px + (TILE_SIZE - w) / 2);
-            const dy = Math.floor(py + TILE_SIZE - h);
-            const shaking = res.shakeTimer > 0;
-            const flashing = res.hitFlash > 0;
-            const physSway = Number.isFinite(tile._swayAngle) ? tile._swayAngle : (Number.isFinite(res._swayAngle) ? res._swayAngle : 0);
 
-            if (shaking || flashing) {
-              const s = Math.min(1, (res.shakeTimer || 0) / 0.26);
-              const osc = Math.sin((res.shakeTimer || 0) * 52) * s;
-              const isTree = rType === 'bamboo' || rType === 'pine';
-              ctx.save();
-              if (isTree && shaking) {
-                ctx.translate(px + 16, py + TILE_SIZE);
-                ctx.rotate(Math.max(-0.52, Math.min(0.52, osc * 0.14 + physSway)));
-                ctx.translate(-(px + 16), -(py + TILE_SIZE));
-                ctx.drawImage(rSpr, dx + Math.round(osc * 2), dy, w, h);
-                if (flashing) {
-                  this._drawHitFlashSprite(ctx, rSpr, dx + Math.round(osc * 2), dy, w, h, '#ffffff', Math.min(0.85, (res.hitFlash / 0.12) * 0.72));
-                }
-              } else {
+            if (isTallProp) {
+              // 跨格高挑古松/翠竹并入 Layer 2 Y 轴排序：角色走树前稳居前方、绕树后自然钻入枝冠下并微透显形！
+              yTallProps.push({
+                y: py + TILE_SIZE - 4,
+                kind: 'tall_prop',
+                tile,
+                res,
+                rType,
+                rSpr,
+                tx,
+                ty,
+                px,
+                py,
+              });
+            } else {
+              const w = rSpr.width;
+              const h = rSpr.height;
+              const dx = Math.floor(px + (TILE_SIZE - w) / 2);
+              const dy = Math.floor(py + TILE_SIZE - h);
+              const shaking = res.shakeTimer > 0;
+              const flashing = res.hitFlash > 0;
+              const physSway = Number.isFinite(tile._swayAngle) ? tile._swayAngle : (Number.isFinite(res._swayAngle) ? res._swayAngle : 0);
+
+              if (shaking || flashing) {
+                const s = Math.min(1, (res.shakeTimer || 0) / 0.26);
+                const osc = Math.sin((res.shakeTimer || 0) * 52) * s;
                 const jx = shaking ? Math.round(osc * 4) : 0;
                 const jy = shaking ? Math.round(Math.abs(osc) * 1.5) : 0;
+                ctx.save();
                 ctx.drawImage(rSpr, dx + jx, dy + jy, w, h);
                 if (flashing) {
                   this._drawHitFlashSprite(ctx, rSpr, dx + jx, dy + jy, w, h, '#ffffff', Math.min(0.85, (res.hitFlash / 0.12) * 0.78));
                 }
+                ctx.restore();
+              } else if (Math.abs(physSway) > 0.004) {
+                const swayAng = Math.max(-0.48, Math.min(0.48, physSway));
+                ctx.save();
+                ctx.translate(px + 16, py + TILE_SIZE);
+                ctx.rotate(swayAng);
+                ctx.drawImage(rSpr, dx - (px + 16), dy - (py + TILE_SIZE), w, h);
+                ctx.restore();
+              } else {
+                ctx.drawImage(rSpr, dx, dy, w, h);
               }
-              ctx.restore();
-            } else if ((rType === 'bamboo' && game.activeLayer === 'surface' && !lowFx) || Math.abs(physSway) > 0.004) {
-              // v2.8/v3.3.0 晴风灵竹波浪微摆 + 玩家/门人/灵兽掠过草木物理弹性弯曲回弹 (tile._swayAngle)！
-              const windAng = (rType === 'bamboo' && game.activeLayer === 'surface' && !lowFx)
-                ? Math.sin(elapsed * 2.05 + tx * 0.52 + ty * 0.34) * (0.032 + (0.5 + 0.5 * Math.sin(elapsed * 0.65 + tx * 0.18)) * 0.036)
-                : 0;
-              const swayAng = Math.max(-0.48, Math.min(0.48, windAng + physSway));
-              ctx.save();
-              ctx.translate(px + 16, py + TILE_SIZE);
-              ctx.rotate(swayAng);
-              ctx.drawImage(rSpr, dx - (px + 16), dy - (py + TILE_SIZE), w, h);
-              ctx.restore();
-            } else {
-              ctx.drawImage(rSpr, dx, dy, w, h);
             }
           }
 
@@ -1844,7 +1897,7 @@ export class PixelRenderer {
             ctx.fillStyle = isShroom ? '#fef08a' : (rType === 'wild_herb' ? '#38f9d7' : '#fda4af');
             ctx.fillRect(px + 13, py + 5, 2, 2);
           }
-          if (tile.resource.hp < tile.resource.maxHp) {
+          if (tile.resource.hp < tile.resource.maxHp && !(rType === 'bamboo' || rType === 'pine' || rType === 'tree' || rType === 'spirit_tree')) {
             this._drawHpBar(ctx, px + 4, py - 4, 24, tile.resource.hp / tile.resource.maxHp, '#e9c46a');
           }
           // 有限矿脉低储量微提醒（储量 < 30 时闪烁橙金角标）
@@ -1942,26 +1995,35 @@ export class PixelRenderer {
           }
         }
 
-        // 建筑、施工蓝图与天工自动化传送带
-        if (tile.building) {
+        // 建筑、施工蓝图与天工自动化传送带（v3.3.1 真多格建筑仅在主锚点渲染一次，副占位格 buildingPartOf 自动跳过！）
+        if (tile.building && !tile.buildingPartOf) {
           const b = tile.building;
           const bDef = BUILDINGS[b.id];
           const isBlueprint = !!b.blueprint;
+          const fp = resolveBuildingFootprint(b.id, b);
+          const bW = fp.w;
+          const bH = fp.h;
+          const isMultiTile = bW > 1 || bH > 1;
+          const fpW = bW * TILE_SIZE;
+          const fpH = bH * TILE_SIZE;
+          const centerX = px + fpW * 0.5;
+          const centerY = py + fpH * 0.5;
+          const footBottomY = py + fpH;
 
           if (isBlueprint) {
-            // 门人自动施工蓝图：半透明建筑虚影 + 蓝金虚线围栏 + 实时施工进度条
+            // 门人自动施工蓝图：支持 1×1 与 2×2 / 3×2 / 3×3 真多格建筑完整占地虚影 + 蓝金虚线围栏 + 实时施工进度条
             const bpSpr = b.id === 'belt'
               ? (this.sprites.buildings[`belt_${b.dir ?? 1}_0`] || this.sprites.buildings.belt_1_0)
               : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(b.id, 0, bDef?.cat === 'wonder') : this.sprites.buildings[b.id]);
-            const isPalace = b.id === 'sect_palace';
-            const bw = isPalace ? 56 : (bpSpr ? bpSpr.width : TILE_SIZE);
-            const bh = isPalace ? 56 : (bpSpr ? bpSpr.height : TILE_SIZE);
-            const dx = Math.floor(px + (TILE_SIZE - bw) / 2);
-            const dy = Math.floor(py + TILE_SIZE - (isPalace ? 52 : bh));
+            const isLegacy1x1Palace = (b.id === 'sect_palace' || b.id === 'palace') && !isMultiTile;
+            const bw = isMultiTile ? (bpSpr ? bpSpr.width : fpW) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.width : TILE_SIZE));
+            const bh = isMultiTile ? (bpSpr ? bpSpr.height : fpH) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.height : TILE_SIZE));
+            const dx = Math.floor(px + (fpW - bw) / 2);
+            const dy = Math.floor(isLegacy1x1Palace ? (py + TILE_SIZE - 52) : (footBottomY - bh));
 
             ctx.save();
             ctx.fillStyle = 'rgba(56, 249, 215, 0.14)';
-            ctx.fillRect(px + 1, py + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+            ctx.fillRect(px + 1, py + 1, fpW - 2, fpH - 2);
             if (bpSpr) {
               ctx.globalAlpha = 0.52;
               ctx.drawImage(bpSpr, dx, dy, bw, bh);
@@ -1972,21 +2034,21 @@ export class PixelRenderer {
             ctx.lineWidth = 1.5;
             ctx.setLineDash([4, 3]);
             ctx.lineDashOffset = -elapsed * 14;
-            ctx.strokeRect(px + 1.5, py + 1.5, TILE_SIZE - 3, TILE_SIZE - 3);
+            ctx.strokeRect(px + 1.5, py + 1.5, fpW - 3, fpH - 3);
             ctx.setLineDash([]);
             ctx.fillStyle = '#e9c46a';
             ctx.fillRect(px, py, 3, 3);
-            ctx.fillRect(px + TILE_SIZE - 3, py, 3, 3);
-            ctx.fillRect(px, py + TILE_SIZE - 3, 3, 3);
-            ctx.fillRect(px + TILE_SIZE - 3, py + TILE_SIZE - 3, 3, 3);
+            ctx.fillRect(px + fpW - 3, py, 3, 3);
+            ctx.fillRect(px, py + fpH - 3, 3, 3);
+            ctx.fillRect(px + fpW - 3, py + fpH - 3, 3, 3);
             ctx.restore();
 
             // 实时施工进度条 (b.buildProgress / 100)
             const bpRatio = Math.max(0, Math.min(1, (b.buildProgress || 0) / 100));
-            this._drawPixelProgressBar(ctx, px + 3, py + TILE_SIZE - 6, TILE_SIZE - 6, bpRatio, bpRatio > 0.6 ? '#38f9d7' : '#facc15');
+            this._drawPixelProgressBar(ctx, px + 3, footBottomY - 6, fpW - 6, bpRatio, bpRatio > 0.6 ? '#38f9d7' : '#facc15');
             if (bpRatio > 0.01 && animFrame2 === 0) {
               ctx.fillStyle = '#fef08a';
-              ctx.fillRect(px + 14, py + 6, 3, 3);
+              ctx.fillRect(Math.floor(centerX) - 2, py + 6, 3, 3);
             }
           } else if (b.id === 'belt') {
             const d = b.dir ?? 1;
@@ -2100,6 +2162,19 @@ export class PixelRenderer {
                 | (isSolidWallNeighbor(this._getWorldTileDirect(world, tx, ty + 1, isInf, false)) ? 4 : 0)
                 | (isSolidWallNeighbor(this._getWorldTileDirect(world, tx - 1, ty, isInf, false)) ? 8 : 0);
               bSpr = this.sprites.walls?.[`brick_wall_${bwMask}`] || this.sprites.buildings.brick_wall;
+            } else if (b.id === 'wood_fence') {
+              // v3.3.1 16-Bitmask 自动咬合灵木牧场围栏！
+              const fwMask = (isFenceConnectNeighbor(this._getWorldTileDirect(world, tx, ty - 1, isInf, false)) ? 1 : 0)
+                | (isFenceConnectNeighbor(this._getWorldTileDirect(world, tx + 1, ty, isInf, false)) ? 2 : 0)
+                | (isFenceConnectNeighbor(this._getWorldTileDirect(world, tx, ty + 1, isInf, false)) ? 4 : 0)
+                | (isFenceConnectNeighbor(this._getWorldTileDirect(world, tx - 1, ty, isInf, false)) ? 8 : 0);
+              bSpr = this.sprites.walls?.[`wood_fence_${fwMask}`] || this.sprites.buildings.wood_fence;
+            } else if (b.id === 'array_pillar') {
+              bSpr = this.sprites.buildings[`array_pillar_${animFrame4}`] || this.sprites.buildings.array_pillar;
+            } else if (b.id === 'alchemy_hall') {
+              bSpr = this.sprites.buildings[`alchemy_hall_${animFrame2}`] || this.sprites.buildings.alchemy_hall;
+            } else if (b.id === 'spirit_arena') {
+              bSpr = this.sprites.buildings[`spirit_arena_${animFrame2}`] || this.sprites.buildings.spirit_arena;
             } else if (b.id === 'stone_floor') {
               bSpr = this.sprites.tiles[`stone_floor_${v6}`] || this.sprites.tiles.stone_floor || this.sprites.buildings.stone_floor;
             } else if (this.sprites.getBuildingSprite) {
@@ -2108,31 +2183,33 @@ export class PixelRenderer {
               bSpr = this.sprites.buildings[b.id];
             }
 
-            // 太初宗门大殿：登座统筹时的璀璨宗主金辉光环！
-            const isPalace = b.id === 'sect_palace';
+            // 太初宗门大殿：登座统筹时的璀璨宗主金辉光环（兼容 3×3 真多格与老存档 1×1！）
+            const isPalace = b.id === 'sect_palace' || b.id === 'palace';
+            const isLegacy1x1Palace = isPalace && !isMultiTile;
             const seatedHere = isPalace && !!game.player?.seatedAtPalace;
             if (seatedHere) {
               const sPulse = 0.5 + 0.5 * Math.sin(elapsed * 3.6);
+              const auraR = isMultiTile ? 56 : 34;
               ctx.save();
               ctx.fillStyle = `rgba(233, 196, 106, ${(0.10 + sPulse * 0.12).toFixed(3)})`;
               ctx.beginPath();
-              ctx.arc(px + 16, py + 12, 34 + sPulse * 4, 0, Math.PI * 2);
+              ctx.arc(centerX, centerY, auraR + sPulse * 4, 0, Math.PI * 2);
               ctx.fill();
               ctx.strokeStyle = `rgba(250, 204, 21, ${(0.55 + sPulse * 0.4).toFixed(3)})`;
               ctx.lineWidth = 2.5;
               ctx.beginPath();
-              ctx.arc(px + 16, py + 12, 32 + sPulse * 3, 0, Math.PI * 2);
+              ctx.arc(centerX, centerY, auraR - 2 + sPulse * 3, 0, Math.PI * 2);
               ctx.stroke();
               ctx.strokeStyle = `rgba(56, 249, 215, ${(0.35 + sPulse * 0.35).toFixed(3)})`;
               ctx.lineWidth = 1.5;
               ctx.beginPath();
-              ctx.arc(px + 16, py + 12, 37 + sPulse * 2, 0, Math.PI * 2);
+              ctx.arc(centerX, centerY, auraR + 3 + sPulse * 2, 0, Math.PI * 2);
               ctx.stroke();
               // 旋转金色宗主星尘
               for (let k = 0; k < 4; k++) {
                 const a = elapsed * 1.6 + (k * Math.PI) / 2;
                 ctx.fillStyle = k % 2 === 0 ? '#fef08a' : '#38f9d7';
-                ctx.fillRect(Math.floor(px + 16 + Math.cos(a) * 35) - 1, Math.floor(py + 12 + Math.sin(a) * 24) - 1, 3, 3);
+                ctx.fillRect(Math.floor(centerX + Math.cos(a) * (auraR + 1)) - 1, Math.floor(centerY + Math.sin(a) * (auraR * 0.72)) - 1, 3, 3);
               }
               ctx.restore();
             } else if (bDef?.cat === 'wonder' || b.id === 'wonder_taiji' || b.id === 'wonder_stargate') {
@@ -2142,29 +2219,31 @@ export class PixelRenderer {
                 : `rgba(233, 196, 106, ${(0.35 + wPulse * 0.4).toFixed(3)})`;
               ctx.lineWidth = 2;
               ctx.beginPath();
-              ctx.arc(px + 16, py + 16, 28 + wPulse * 3, 0, Math.PI * 2);
+              ctx.arc(centerX, centerY, 28 + wPulse * 3, 0, Math.PI * 2);
               ctx.stroke();
             }
 
             if (bSpr) {
-              const bw = isPalace ? 56 : bSpr.width;
-              const bh = isPalace ? 56 : bSpr.height;
-              const drawX = Math.floor(px + (TILE_SIZE - bw) / 2);
-              const drawY = Math.floor(isPalace ? (py + TILE_SIZE - 52) : (py + TILE_SIZE - bh));
+              const bw = isMultiTile ? bSpr.width : (isLegacy1x1Palace ? 56 : bSpr.width);
+              const bh = isMultiTile ? bSpr.height : (isLegacy1x1Palace ? 56 : bSpr.height);
+              const drawX = Math.floor(px + (fpW - bw) / 2);
+              const drawY = Math.floor(isLegacy1x1Palace ? (py + TILE_SIZE - 52) : (footBottomY - bh));
 
-              // 建筑贴地接触阴影 (Contact AO) 与随日照时间微偏的柔和建筑投影（让每座殿宇/工厂真正扎根大地！）
-              if (!isFlatFloorBuilding(b.id) && b.id !== 'brick_wall') {
+              // 建筑贴地接触阴影 (Contact AO) 与随日照时间微偏的柔和建筑投影（支持 2×2 / 3×2 / 3×3 真多格建筑！）
+              if (!isFlatFloorBuilding(b.id) && b.id !== 'brick_wall' && b.id !== 'wood_fence') {
                 if (!lowFx) {
                   ctx.fillStyle = `rgba(6, 10, 18, ${(sunShadow.alpha * 0.92).toFixed(2)})`;
-                  const shW = Math.round(bw * 0.86);
-                  const shH = isPalace || bw >= 44 ? 14 : 9;
-                  const shX = Math.floor(px + (TILE_SIZE - shW) / 2 + sunShadow.dx * 0.72);
-                  const shY = Math.floor(py + TILE_SIZE - Math.floor(shH * 0.55) + sunShadow.dy * 0.45);
+                  const shW = Math.round(Math.max(bw, fpW) * 0.88);
+                  const shH = isMultiTile ? 16 : (isPalace || bw >= 44 ? 14 : 9);
+                  const shX = Math.floor(px + (fpW - shW) / 2 + sunShadow.dx * (isMultiTile ? 0.85 : 0.72));
+                  const shY = Math.floor(footBottomY - Math.floor(shH * 0.55) + sunShadow.dy * 0.45);
                   ctx.fillRect(shX, shY, shW, shH);
                 }
-                const aoSpr = (isPalace || bw >= 44) ? aoSprites.building_48 : aoSprites.building_32;
+                const aoSpr = (isMultiTile || isPalace || bw >= 44) ? aoSprites.building_48 : aoSprites.building_32;
                 if (aoSpr) {
-                  ctx.drawImage(aoSpr, Math.floor(px + (TILE_SIZE - aoSpr.width) / 2), py + TILE_SIZE - aoSpr.height + 4);
+                  const aoW = isMultiTile ? (fpW + 8) : aoSpr.width;
+                  const aoH = isMultiTile ? Math.max(18, Math.round(aoSpr.height * 1.15)) : aoSpr.height;
+                  ctx.drawImage(aoSpr, Math.floor(px + (fpW - aoW) / 2), footBottomY - aoH + 4, aoW, aoH);
                 }
               }
 
@@ -2173,7 +2252,8 @@ export class PixelRenderer {
               if (
                 isSnowingNow && !lowFx &&
                 b.id !== 'campfire' && b.id !== 'furnace' && b.id !== 'spirit_reactor' && b.id !== 'resonance_furnace' &&
-                b.id !== 'stone_floor' && b.id !== 'auto_door' && b.id !== 'training_dummy' && b.id !== 'tomb_chest'
+                b.id !== 'stone_floor' && b.id !== 'auto_door' && b.id !== 'training_dummy' && b.id !== 'tomb_chest' &&
+                b.id !== 'spirit_arena' && b.id !== 'wood_fence' && b.id !== 'feeding_trough' && b.id !== 'array_pillar'
               ) {
                 this._drawWinterRoofSnow(ctx, drawX, drawY, bw, bh, b.id, tx, ty);
               }
@@ -2310,33 +2390,37 @@ export class PixelRenderer {
 
             // 太初宗门大殿状态牌匾提示（登座统筹中 / 靠近显示登座提示 — 0 系统 Emoji！）
             if (isPalace) {
-              const nearPalace = p && Math.hypot(p.x - (px + 16), p.y - (py + 16)) < 110;
+              const nearPalace = p && Math.hypot(p.x - centerX, p.y - centerY) < (isMultiTile ? 148 : 110);
               if (seatedHere || nearPalace) {
                 const pLabel = seatedHere ? '宗主登座 · 统筹规划中' : '[F] 登座开启统筹规划';
                 ctx.font = 'bold 9px Microsoft YaHei';
                 ctx.textAlign = 'center';
                 const pw = Math.ceil(ctx.measureText(pLabel).width) + 12;
-                const plX = Math.floor(px + 16 - pw / 2);
-                const plY = py - 34;
+                const plX = Math.floor(centerX - pw / 2);
+                const plY = isMultiTile ? (py - 16) : (py - 34);
                 ctx.fillStyle = 'rgba(24, 17, 13, 0.92)';
                 ctx.fillRect(plX, plY, pw, 13);
                 ctx.strokeStyle = seatedHere ? '#facc15' : '#e9c46a';
                 ctx.lineWidth = 1;
                 ctx.strokeRect(plX + 0.5, plY + 0.5, pw - 1, 12);
                 ctx.fillStyle = seatedHere ? '#fef08a' : '#f3e8d2';
-                ctx.fillText(pLabel, px + 16, plY + 10);
+                ctx.fillText(pLabel, centerX, plY + 10);
               }
             }
 
-            // 篝火、灵灯与炉灶温润暖色径向光晕（复用预烘焙柔光贴图，0 createRadialGradient！）
-            if (b.id === 'campfire' || b.id === 'lamp' || b.id === 'spirit_lamp' || b.id === 'furnace' || isPalace) {
-              const glowR = isPalace ? 58 : (b.id === 'campfire' ? 48 : 42);
+            // 篝火、灵灯、丹坊、聚灵阵柱、演武坛与主殿温润光晕（复用预烘焙柔光贴图，0 createRadialGradient！）
+            if (b.id === 'campfire' || b.id === 'lamp' || b.id === 'spirit_lamp' || b.id === 'furnace' || isPalace || b.id === 'alchemy_hall') {
+              const glowR = isPalace ? (isMultiTile ? 88 : 58) : (b.id === 'alchemy_hall' ? 66 : (b.id === 'campfire' ? 48 : 42));
               const gPulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4 + tx * 0.9 + ty);
               if (!lowFx) {
-                const gx = px + 16, gy = py + (isPalace ? 10 : 16);
+                const gx = centerX, gy = isPalace ? (centerY + 4) : centerY;
                 const warmA = b.id === 'campfire' ? (0.22 + gPulse * 0.08) : (0.15 + gPulse * 0.06);
                 this._drawGlowTex(ctx, 'warmGold', gx, gy, glowR + gPulse * 4, warmA);
               }
+            } else if ((b.id === 'array_pillar' || b.id === 'spirit_arena') && !lowFx) {
+              const jp = 0.5 + 0.5 * Math.sin(elapsed * 3.0 + tx * 0.8 + ty * 0.6);
+              const jr = b.id === 'spirit_arena' ? 62 : 28;
+              this._drawGlowTex(ctx, 'jade', centerX, b.id === 'array_pillar' ? (py + 9) : centerY, jr + jp * 4, (b.id === 'spirit_arena' ? 0.16 : 0.22) + jp * 0.07);
             }
             if (b.id === 'campfire') {
               const ey = posMod(Math.floor(elapsed * 20 + tx * 7), 14);
@@ -2443,29 +2527,30 @@ export class PixelRenderer {
               }
             }
 
-            // 受损血条
+            // 受损血条（支持多格建筑居中横跨！）
             if (b.hp < b.maxHp) {
-              this._drawHpBar(ctx, px + 2, py - 6, 28, b.hp / b.maxHp, b.hostile ? '#ef4444' : '#38f9d7');
+              const barW = isMultiTile ? Math.min(fpW - 12, 72) : 28;
+              this._drawHpBar(ctx, Math.floor(centerX - barW / 2), py - 6, barW, b.hp / b.maxHp, b.hostile ? '#ef4444' : '#38f9d7');
             }
 
-            // 收集光源（含太初大殿与弟子居的暖色宫灯池光晕）
+            // 收集光源（含太初大殿、天工丹坊、演武聚灵坛、聚灵阵柱与弟子居的光晕）
             if (bDef?.light) {
               const isLit = !bDef.powerUse || poweredOn;
               if (isLit) {
                 lightSources.push({
-                  x: px + 16,
-                  y: py + 16,
+                  x: centerX,
+                  y: centerY,
                   r: bDef.light + (b.id === 'campfire' ? Math.sin(elapsed * 9) * 8 : 0),
-                  color: (b.id === 'campfire' || b.id === 'furnace') ? 'rgba(255,170,70,0.24)'
-                    : (b.id === 'sect_palace' || b.id === 'bed_house') ? 'rgba(255,204,102,0.22)'
+                  color: (b.id === 'campfire' || b.id === 'furnace' || b.id === 'alchemy_hall') ? 'rgba(255,170,70,0.24)'
+                    : (isPalace || b.id === 'bed_house' || b.id === 'beast_pen' || b.id === 'grand_warehouse') ? 'rgba(255,204,102,0.22)'
                     : 'rgba(56,249,215,0.18)',
                 });
               }
-            } else if (b.id === 'sect_palace' || b.id === 'bed_house') {
+            } else if (isPalace || b.id === 'bed_house') {
               lightSources.push({
-                x: px + 16,
-                y: py + 14,
-                r: b.id === 'sect_palace' ? 148 : 84,
+                x: centerX,
+                y: centerY - 2,
+                r: isPalace ? (isMultiTile ? 186 : 148) : 84,
                 color: 'rgba(255,200,96,0.22)',
               });
             }
@@ -2695,16 +2780,26 @@ export class PixelRenderer {
     if (p) {
       drawables.push({ y: p.y, kind: 'player', obj: p });
     }
+    // v3.3.1 跨格 44×58 古松 / 40×58 墨竹加入 Y 轴排序（前遮树干、后穿冠下，层次真实自然！）
+    for (let ti = 0; ti < yTallProps.length; ti++) {
+      drawables.push(yTallProps[ti]);
+    }
 
     drawables.sort((a, b) => a.y - b.y);
 
     for (const item of drawables) {
       if (item.kind === 'player') this._drawPlayer(ctx, game, item.obj, elapsed, dt);
+      else if (item.kind === 'tall_prop') this._drawTallProp(ctx, game, item, elapsed, lowFx);
       else if (item.kind === 'remote') this._drawRemotePlayer(ctx, game, item.obj, elapsed);
       else if (item.kind === 'disciple') this._drawDisciple(ctx, game, item.obj, elapsed, dt, discipleUiCtx);
       else if (item.kind === 'merchant') this._drawMerchant(ctx, game, item.obj, elapsed);
       else if (item.kind === 'beast') this._drawBeast(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'enemy') this._drawEnemy(ctx, item.obj, elapsed, dt, world);
+    }
+
+    // 2.2 v3.3.1 封闭房间/牧场 & 四角聚灵大阵悬停/身处名牌（渲染在建筑与实体之上，永不被屋檐遮挡！）
+    if (deferredRoomLabels && deferredRoomLabels.length > 0) {
+      this._renderDeferredRoomLabels(ctx, deferredRoomLabels);
     }
 
     // 主角微弱随身气场光（保证黑夜可见自身，濒死倒地时散发红金求救辉光）
@@ -2775,12 +2870,18 @@ export class PixelRenderer {
       } else if (isInf || (tx >= 0 && ty >= 0 && tx < world.width && ty < world.height)) {
         const hx = tx * TILE_SIZE, hy = ty * TILE_SIZE;
         if (game.buildSelection && typeof game.buildSelection === 'string') {
-          const canAfford = typeof game.canAffordBuilding === 'function' ? game.canAffordBuilding(game.buildSelection) : true;
+          const bSelId = game.buildSelection;
+          const bDef = BUILDINGS[bSelId];
+          const canAfford = typeof game.canAffordBuilding === 'function' ? game.canAffordBuilding(bSelId) : true;
           const hTile = fetchTile(world, tx, ty, false);
+          const fp = bSelId === '__demolish__' ? { w: 1, h: 1 } : resolveBuildingFootprint(bSelId, null);
+          const fpW = fp.w * TILE_SIZE;
+          const fpH = fp.h * TILE_SIZE;
+
           let canPlace = true;
-          if (hTile && game.buildSelection !== '__demolish__') {
+          if (hTile && bSelId !== '__demolish__') {
             if (typeof WorldMod.canPlaceStructure === 'function') {
-              const pRes = WorldMod.canPlaceStructure(hTile, game.buildSelection, world);
+              const pRes = WorldMod.canPlaceStructure(hTile, bSelId, world);
               canPlace = typeof pRes === 'boolean' ? pRes : !!(pRes && (pRes.ok ?? pRes.valid ?? true));
             } else if (
               hasMountainRock(hTile) || hTile.ground === 'water' || hTile.ground === 'void_space' ||
@@ -2789,35 +2890,106 @@ export class PixelRenderer {
               canPlace = false;
             }
             // #17 钻机放置预览严格共用带 world 参数的权威 Factory.isValidDrillVein(tile, world)！
-            if (canPlace && game.buildSelection === 'drill' && typeof isValidDrillVein === 'function') {
+            if (canPlace && bSelId === 'drill' && typeof isValidDrillVein === 'function') {
               canPlace = !hTile.building && isValidDrillVein(hTile, world);
             }
+          } else if (!hTile && bSelId !== '__demolish__') {
+            canPlace = false;
           }
           const canBuildHere = canAfford && canPlace;
-          ctx.fillStyle = canBuildHere ? 'rgba(56,249,215,0.26)' : 'rgba(239,68,68,0.32)';
-          ctx.fillRect(hx, hy, TILE_SIZE, TILE_SIZE);
-          // 预览建筑半透明精灵
-          if (game.buildSelection !== '__demolish__') {
-            const pSpr = game.buildSelection === 'belt'
+
+          // v3.3.1 按 sizeW × sizeH 逐格绘制完整多格绿/红占地预检，障碍格单独亮红标出！
+          for (let oy = 0; oy < fp.h; oy++) {
+            for (let ox = 0; ox < fp.w; ox++) {
+              const cx = hx + ox * TILE_SIZE;
+              const cy = hy + oy * TILE_SIZE;
+              let cellOk = canBuildHere;
+              if (bSelId !== '__demolish__' && (fp.w > 1 || fp.h > 1)) {
+                const cTile = fetchTile(world, tx + ox, ty + oy, false);
+                const cBlocked = !cTile ||
+                  hasMountainRock(cTile) || cTile.ground === 'water' || cTile.ground === 'void_space' ||
+                  cTile.ground === 'lava_moat' || cTile.ground === 'poison_moat' || cTile.ground === 'ruin_wall' ||
+                  !!cTile.building || !!cTile.buildingPartOf || !!cTile.ruin || !!cTile.crop || !!cTile.resource;
+                cellOk = canAfford && !cBlocked;
+              }
+              ctx.fillStyle = cellOk ? 'rgba(56, 249, 215, 0.24)' : 'rgba(239, 68, 68, 0.34)';
+              ctx.fillRect(cx, cy, TILE_SIZE, TILE_SIZE);
+              if (fp.w > 1 || fp.h > 1) {
+                ctx.strokeStyle = cellOk ? 'rgba(56, 249, 215, 0.55)' : 'rgba(248, 113, 113, 0.85)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(cx + 0.5, cy + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
+                if (!cellOk) {
+                  ctx.strokeStyle = 'rgba(254, 202, 202, 0.9)';
+                  ctx.lineWidth = 1.5;
+                  ctx.beginPath();
+                  ctx.moveTo(cx + 8, cy + 8); ctx.lineTo(cx + TILE_SIZE - 8, cy + TILE_SIZE - 8);
+                  ctx.moveTo(cx + TILE_SIZE - 8, cy + 8); ctx.lineTo(cx + 8, cy + TILE_SIZE - 8);
+                  ctx.stroke();
+                }
+              }
+            }
+          }
+
+          // 预览建筑半透明合并大精灵（完整居中贴合 sizeW × sizeH 占地！）
+          if (bSelId !== '__demolish__') {
+            const pSpr = bSelId === 'belt'
               ? this.sprites.buildings[`belt_${game.buildDir ?? 1}_0`]
-              : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(game.buildSelection, 0, BUILDINGS[game.buildSelection]?.cat === 'wonder') : this.sprites.buildings[game.buildSelection]);
+              : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(bSelId, 0, bDef?.cat === 'wonder') : this.sprites.buildings[bSelId]);
             if (pSpr) {
               ctx.save();
-              ctx.globalAlpha = canBuildHere ? 0.65 : 0.42;
-              const isPal = game.buildSelection === 'sect_palace';
-              const bw = isPal ? 56 : pSpr.width;
-              const bh = isPal ? 56 : pSpr.height;
-              const pyOff = isPal ? 52 : bh;
-              ctx.drawImage(pSpr, Math.floor(hx + (TILE_SIZE - bw) / 2), Math.floor(hy + TILE_SIZE - pyOff), bw, bh);
+              ctx.globalAlpha = canBuildHere ? 0.68 : 0.42;
+              const bw = pSpr.width;
+              const bh = pSpr.height;
+              ctx.drawImage(pSpr, Math.floor(hx + (fpW - bw) / 2), Math.floor(hy + fpH - bh), bw, bh);
               ctx.restore();
             }
           }
+
+          // 多格/单格整体外框
           ctx.strokeStyle = canBuildHere ? '#38f9d7' : '#ef4444';
           ctx.lineWidth = 2;
-          ctx.strokeRect(hx + 1, hy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+          ctx.strokeRect(hx + 1, hy + 1, fpW - 2, fpH - 2);
+
+          // 多格建筑尺寸提示胶囊（纯中文 + 尺寸如 3×3 / 3×2 / 2×2，0 系统 Emoji！）
+          if (fp.w > 1 || fp.h > 1) {
+            const fpTag = `${stripCanvasEmoji(bDef?.name || bSelId)} · ${fp.w}×${fp.h}`;
+            ctx.font = 'bold 9px Microsoft YaHei';
+            ctx.textAlign = 'center';
+            const tw = Math.ceil(ctx.measureText(fpTag).width) + 12;
+            const tx0 = Math.floor(hx + fpW / 2 - tw / 2);
+            const ty0 = hy - 17;
+            ctx.fillStyle = 'rgba(18, 22, 24, 0.90)';
+            ctx.fillRect(tx0, ty0, tw, 13);
+            ctx.strokeStyle = canBuildHere ? '#38f9d7' : '#ef4444';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(tx0 + 0.5, ty0 + 0.5, tw - 1, 12);
+            ctx.fillStyle = canBuildHere ? '#a5f3fc' : '#fecaca';
+            ctx.fillText(fpTag, hx + fpW / 2, ty0 + 10);
+          }
+
+          // 放置聚灵阵柱时，自动轻显周边 2~4 格齐平的已有阵柱青玉对齐虚线，方便手工结出 3×3~5×5 四角聚灵大阵！
+          if (bSelId === 'array_pillar') {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(56, 249, 215, 0.62)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 3]);
+            for (const step of [2, 3, 4]) {
+              for (const [ox, oy] of [[step, 0], [-step, 0], [0, step], [0, -step]]) {
+                const nt = fetchTile(world, tx + ox, ty + oy, false);
+                if (nt?.building && !nt.building.blueprint && nt.building.id === 'array_pillar') {
+                  ctx.beginPath();
+                  ctx.moveTo(hx + 16, hy + 16);
+                  ctx.lineTo((tx + ox) * TILE_SIZE + 16, (ty + oy) * TILE_SIZE + 16);
+                  ctx.stroke();
+                }
+              }
+            }
+            ctx.setLineDash([]);
+            ctx.restore();
+          }
+
           // 方向预览箭头
-          const bDef = BUILDINGS[game.buildSelection];
-          if (bDef?.isBelt || (bDef?.isMachine && game.buildSelection !== 'collector')) {
+          if (bDef?.isBelt || (bDef?.isMachine && bSelId !== 'collector' && bSelId !== 'grand_warehouse')) {
             const d = game.buildDir ?? 1;
             ctx.fillStyle = '#090e16';
             ctx.fillRect(hx + 12 + DIR_DX[d] * 10, hy + 12 + DIR_DY[d] * 10, 8, 8);
@@ -3397,6 +3569,325 @@ export class PixelRenderer {
     ctx.restore();
   }
 
+  // ===== v3.3.1 跨格 44×58 古松 / 40×58 墨竹 Y 轴排序绘制（底部居中锚定 + 摇曳/受击 + 角色绕树后冠下微透显形！）=====
+  _drawTallProp(ctx, game, item, elapsed, lowFx) {
+    const { tile, res, rType, rSpr, tx, ty, px, py } = item;
+    if (!rSpr) return;
+    const w = rSpr.width;
+    const h = rSpr.height;
+    const dx = Math.floor(px + (TILE_SIZE - w) / 2);
+    const dy = Math.floor(py + TILE_SIZE - h);
+    const shaking = res.shakeTimer > 0;
+    const flashing = res.hitFlash > 0;
+    const physSway = Number.isFinite(tile._swayAngle) ? tile._swayAngle : (Number.isFinite(res._swayAngle) ? res._swayAngle : 0);
+
+    // 玩家走到跨格高大古松/墨竹树冠正后方时，树冠轻透至 0.62，既有纵深遮挡又绝不丢角色视野！
+    const p = game?.player;
+    let canopyAlpha = 1;
+    if (p && p.y < py + TILE_SIZE - 4 && p.y > dy + 2 && Math.abs(p.x - (px + 16)) < (w * 0.5 + 4)) {
+      canopyAlpha = 0.62;
+    }
+
+    if (shaking || flashing) {
+      const s = Math.min(1, (res.shakeTimer || 0) / 0.26);
+      const osc = Math.sin((res.shakeTimer || 0) * 52) * s;
+      ctx.save();
+      if (canopyAlpha < 1) ctx.globalAlpha = canopyAlpha;
+      if (shaking) {
+        ctx.translate(px + 16, py + TILE_SIZE);
+        ctx.rotate(Math.max(-0.52, Math.min(0.52, osc * 0.12 + physSway)));
+        ctx.translate(-(px + 16), -(py + TILE_SIZE));
+        ctx.drawImage(rSpr, dx + Math.round(osc * 2), dy, w, h);
+        if (flashing) {
+          this._drawHitFlashSprite(ctx, rSpr, dx + Math.round(osc * 2), dy, w, h, '#ffffff', Math.min(0.85, (res.hitFlash / 0.12) * 0.72));
+        }
+      } else {
+        ctx.drawImage(rSpr, dx, dy, w, h);
+        if (flashing) {
+          this._drawHitFlashSprite(ctx, rSpr, dx, dy, w, h, '#ffffff', Math.min(0.85, (res.hitFlash / 0.12) * 0.72));
+        }
+      }
+      ctx.restore();
+    } else if ((rType === 'bamboo' && game.activeLayer === 'surface' && !lowFx) || Math.abs(physSway) > 0.004) {
+      const windAng = (rType === 'bamboo' && game.activeLayer === 'surface' && !lowFx)
+        ? Math.sin(elapsed * 2.05 + tx * 0.52 + ty * 0.34) * (0.026 + (0.5 + 0.5 * Math.sin(elapsed * 0.65 + tx * 0.18)) * 0.028)
+        : 0;
+      const swayAng = Math.max(-0.48, Math.min(0.48, windAng + physSway));
+      ctx.save();
+      if (canopyAlpha < 1) ctx.globalAlpha = canopyAlpha;
+      ctx.translate(px + 16, py + TILE_SIZE);
+      ctx.rotate(swayAng);
+      ctx.drawImage(rSpr, dx - (px + 16), dy - (py + TILE_SIZE), w, h);
+      ctx.restore();
+    } else if (canopyAlpha < 1) {
+      ctx.save();
+      ctx.globalAlpha = canopyAlpha;
+      ctx.drawImage(rSpr, dx, dy, w, h);
+      ctx.restore();
+    } else {
+      ctx.drawImage(rSpr, dx, dy, w, h);
+    }
+
+    if (res.hp < res.maxHp) {
+      this._drawHpBar(ctx, px + 4, Math.min(py - 4, dy + 4), 24, res.hp / res.maxHp, '#e9c46a');
+    }
+  }
+
+  // ===== v3.3.1 自由成房/牧场柔和室内微光 + 四角聚灵大阵发光青玉阵线与旋转法阵纹（0 createRadialGradient！）=====
+  _renderMultiBlockRoomsAndArrays(ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, useGpu, lightSources) {
+    if (!world) return null;
+    const rooms = Array.isArray(world.multiBlockRooms) ? world.multiBlockRooms : null;
+    const arrays = Array.isArray(world.spiritArrays) ? world.spiritArrays : null;
+    if ((!rooms || rooms.length === 0) && (!arrays || arrays.length === 0)) return null;
+
+    const lowFx = !!this._a11y?.lowFx;
+    const htx = game.hoverTile ? game.hoverTile.tx : -999999;
+    const hty = game.hoverTile ? game.hoverTile.ty : -999999;
+    const p = game.player;
+    const ptx = p ? Math.floor(p.x / TILE_SIZE) : -999999;
+    const pty = p ? Math.floor(p.y / TILE_SIZE) : -999999;
+    const labels = [];
+
+    // 1) 封闭房间（弟子厢房 / 天工工坊 / 宗门大库）& 封闭灵兽牧场
+    if (rooms && rooms.length > 0) {
+      for (let i = 0; i < rooms.length; i++) {
+        const r = rooms[i];
+        if (!r || !Array.isArray(r.tiles) || r.tiles.length === 0) continue;
+        if (r.maxX < minTx - 1 || r.minX > maxTx + 1 || r.maxY < minTy - 1 || r.minY > maxTy + 1) continue;
+
+        const rType = r.type || 'bedroom';
+        const isPasture = rType === 'pasture';
+        const isWorkshop = rType === 'workshop';
+        const isStorage = rType === 'storage_hall';
+
+        const fillCol = isPasture ? 'rgba(92, 206, 138, 0.11)'
+          : isWorkshop ? 'rgba(249, 168, 76, 0.11)'
+          : isStorage ? 'rgba(216, 174, 94, 0.09)'
+          : 'rgba(255, 208, 128, 0.11)';
+        const borderCol = isPasture ? 'rgba(104, 211, 145, 0.42)'
+          : isWorkshop ? 'rgba(245, 158, 11, 0.40)'
+          : isStorage ? 'rgba(216, 174, 94, 0.36)'
+          : 'rgba(250, 204, 108, 0.42)';
+
+        ctx.fillStyle = fillCol;
+        const rTiles = r.tiles;
+        for (let ti = 0; ti < rTiles.length; ti++) {
+          const rt = rTiles[ti];
+          if (rt.x < minTx - 1 || rt.x > maxTx + 1 || rt.y < minTy - 1 || rt.y > maxTy + 1) continue;
+          ctx.fillRect(rt.x * TILE_SIZE + 1, rt.y * TILE_SIZE + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+        }
+
+        const bx = r.minX * TILE_SIZE;
+        const by = r.minY * TILE_SIZE;
+        const bw = (r.maxX - r.minX + 1) * TILE_SIZE;
+        const bh = (r.maxY - r.minY + 1) * TILE_SIZE;
+        const rCx = (Number.isFinite(r.cx) ? r.cx : (r.minX + r.maxX) * 0.5) * TILE_SIZE + 16;
+        const rCy = (Number.isFinite(r.cy) ? r.cy : (r.minY + r.maxY) * 0.5) * TILE_SIZE + 16;
+
+        ctx.save();
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1;
+        if (isPasture) ctx.setLineDash([5, 4]);
+        ctx.strokeRect(bx + 1.5, by + 1.5, bw - 3, bh - 3);
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        if (!lowFx) {
+          const glowKey = isPasture ? 'jade' : isWorkshop ? 'warmOrange' : 'warmGold';
+          const glowRad = Math.min(130, Math.max(46, Math.max(bw, bh) * 0.55));
+          this._drawGlowTex(ctx, glowKey, rCx, rCy, glowRad, isPasture ? 0.13 : 0.16);
+        }
+        if (lightSources && !isPasture) {
+          lightSources.push({
+            x: rCx,
+            y: rCy,
+            r: Math.min(180, Math.max(84, Math.max(bw, bh) * 0.65)),
+            color: isWorkshop ? 'rgba(255,176,84,0.16)' : 'rgba(255,212,126,0.16)',
+          });
+        }
+
+        const hoveredInside = (world._roomByTile instanceof Map)
+          ? (world._roomByTile.get(`${htx},${hty}`) === r)
+          : (htx >= r.minX && htx <= r.maxX && hty >= r.minY && hty <= r.maxY);
+        const playerInside = (world._roomByTile instanceof Map)
+          ? (world._roomByTile.get(`${ptx},${pty}`) === r)
+          : (ptx >= r.minX && ptx <= r.maxX && pty >= r.minY && pty <= r.maxY);
+        if (hoveredInside || playerInside) {
+          const shortBonus = isPasture ? '驯兽 +50%' : isWorkshop ? '产速 +30%' : isStorage ? '集中仓储' : '休整 +45%';
+          const cleanName = stripCanvasEmoji(r.name || (isPasture ? '灵兽牧场' : isWorkshop ? '天工工坊' : isStorage ? '宗门大库' : '弟子厢房'));
+          labels.push({
+            x: rCx,
+            y: by - 14,
+            text: `${cleanName} · ${shortBonus}`,
+            border: isPasture ? '#4ade80' : isWorkshop ? '#f59e0b' : '#e9c46a',
+            fg: isPasture ? '#dcfce7' : '#fef3c7',
+          });
+        }
+      }
+    }
+
+    // 2) 四角聚灵大阵（4 根 array_pillar 围出 3×3~5×5 正方形 → 发光青玉阵线 + 地面缓缓旋转青玉八卦阵纹！）
+    if (arrays && arrays.length > 0) {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
+      for (let i = 0; i < arrays.length; i++) {
+        const a = arrays[i];
+        if (!a) continue;
+        if (a.maxX < minTx - 2 || a.minX > maxTx + 2 || a.maxY < minTy - 2 || a.minY > maxTy + 2) continue;
+
+        const minX = a.minX ?? a.x ?? 0;
+        const minY = a.minY ?? a.y ?? 0;
+        const maxX = a.maxX ?? (minX + (a.width || 3) - 1);
+        const maxY = a.maxY ?? (minY + (a.height || 3) - 1);
+        const p0x = minX * TILE_SIZE + 16, p0y = minY * TILE_SIZE + 16;
+        const p1x = maxX * TILE_SIZE + 16, p1y = minY * TILE_SIZE + 16;
+        const p2x = maxX * TILE_SIZE + 16, p2y = maxY * TILE_SIZE + 16;
+        const p3x = minX * TILE_SIZE + 16, p3y = maxY * TILE_SIZE + 16;
+        const cxW = (p0x + p2x) * 0.5;
+        const cyW = (p0y + p2y) * 0.5;
+        const spanPx = Math.max(TILE_SIZE * 2, p1x - p0x);
+        const sigilR = Math.max(20, spanPx * 0.34);
+
+        // 柔和青玉阵域地气底光 + 预烘焙柔光贴图（0 createRadialGradient！）
+        ctx.fillStyle = `rgba(56, 249, 215, ${(0.055 + pulse * 0.03).toFixed(3)})`;
+        ctx.fillRect(p0x, p0y, p1x - p0x, p3y - p0y);
+        if (!lowFx) {
+          this._drawGlowTex(ctx, 'jade', cxW, cyW, spanPx * 0.68, 0.19 + pulse * 0.08);
+          this._drawGlowTex(ctx, 'jade', p0x, p0y, 26, 0.24 + pulse * 0.08);
+          this._drawGlowTex(ctx, 'jade', p1x, p1y, 26, 0.24 + pulse * 0.08);
+          this._drawGlowTex(ctx, 'jade', p2x, p2y, 26, 0.24 + pulse * 0.08);
+          this._drawGlowTex(ctx, 'jade', p3x, p3y, 26, 0.24 + pulse * 0.08);
+        }
+
+        ctx.save();
+        // 外层宽柔和发光青玉阵线 + 内层晶莹灵流芯线
+        ctx.strokeStyle = `rgba(46, 196, 182, ${(0.28 + pulse * 0.16).toFixed(3)})`;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(p0x, p0y, p1x - p0x, p3y - p0y);
+
+        ctx.strokeStyle = `rgba(148, 252, 232, ${(0.72 + pulse * 0.22).toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(p0x, p0y, p1x - p0x, p3y - p0y);
+
+        // 隐约对角导灵金丝线
+        ctx.strokeStyle = `rgba(233, 196, 106, ${(0.18 + pulse * 0.10).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(p0x, p0y); ctx.lineTo(p2x, p2y);
+        ctx.moveTo(p1x, p1y); ctx.lineTo(p3x, p3y);
+        ctx.stroke();
+
+        // 四边沿阵线游走的青玉灵光流珠
+        if (!lowFx) {
+          const tFlow = (elapsed * 0.38) % 1;
+          const edges = [
+            [p0x, p0y, p1x, p1y],
+            [p1x, p1y, p2x, p2y],
+            [p2x, p2y, p3x, p3y],
+            [p3x, p3y, p0x, p0y],
+          ];
+          for (let ei = 0; ei < 4; ei++) {
+            const [ax0, ay0, bx0, by0] = edges[ei];
+            const mx = ax0 + (bx0 - ax0) * tFlow;
+            const my = ay0 + (by0 - ay0) * tFlow;
+            ctx.fillStyle = '#a5f3fc';
+            ctx.fillRect(Math.floor(mx) - 2, Math.floor(my) - 2, 4, 4);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(Math.floor(mx) - 1, Math.floor(my) - 1, 2, 2);
+          }
+        }
+
+        // 中央缓缓旋转的青玉八卦聚灵法阵纹！
+        const rotA = elapsed * 0.34;
+        const rotB = -elapsed * 0.26;
+        ctx.translate(cxW, cyW);
+
+        // 外圆青玉虚环
+        ctx.save();
+        ctx.rotate(rotA);
+        ctx.strokeStyle = `rgba(56, 249, 215, ${(0.52 + pulse * 0.26).toFixed(3)})`;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, sigilR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // 八方青玉卦纹刻度
+        ctx.fillStyle = '#7de8d2';
+        for (let k = 0; k < 8; k++) {
+          const ang = (k * Math.PI) / 4;
+          const rx = Math.round(Math.cos(ang) * (sigilR - 4));
+          const ry = Math.round(Math.sin(ang) * (sigilR - 4));
+          ctx.fillRect(rx - 1, ry - 1, 3, 3);
+        }
+        ctx.restore();
+
+        // 双叠旋转八芒阵星（青玉 + 淡金）
+        const sq = sigilR * 0.64;
+        ctx.save();
+        ctx.rotate(rotA);
+        ctx.strokeStyle = `rgba(125, 232, 210, ${(0.44 + pulse * 0.22).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(-sq, -sq, sq * 2, sq * 2);
+        ctx.restore();
+
+        ctx.save();
+        ctx.rotate(rotB + Math.PI / 4);
+        ctx.strokeStyle = `rgba(233, 196, 106, ${(0.38 + pulse * 0.22).toFixed(3)})`;
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(-sq * 0.92, -sq * 0.92, sq * 1.84, sq * 1.84);
+        ctx.restore();
+
+        // 阵眼聚灵核心圆
+        ctx.strokeStyle = `rgba(165, 243, 252, ${(0.62 + pulse * 0.28).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(7, sigilR * 0.26), 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.restore();
+
+        if (lightSources) {
+          lightSources.push({ x: cxW, y: cyW, r: Math.max(115, spanPx * 0.95), color: 'rgba(56,249,215,0.22)' });
+        }
+
+        const insideHover = htx >= minX && htx <= maxX && hty >= minY && hty <= maxY;
+        const insidePlayer = ptx >= minX && ptx <= maxX && pty >= minY && pty <= maxY;
+        if (insideHover || insidePlayer) {
+          labels.push({
+            x: cxW,
+            y: minY * TILE_SIZE - 14,
+            text: `${stripCanvasEmoji(a.name || '四角聚灵大阵')} · 修炼 2×`,
+            border: '#38f9d7',
+            fg: '#a5f3fc',
+          });
+        }
+      }
+    }
+
+    return labels;
+  }
+
+  _renderDeferredRoomLabels(ctx, labels) {
+    ctx.save();
+    ctx.font = 'bold 9px Microsoft YaHei';
+    ctx.textAlign = 'center';
+    for (let i = 0; i < labels.length; i++) {
+      const lb = labels[i];
+      if (!lb || !lb.text) continue;
+      const pw = Math.ceil(ctx.measureText(lb.text).width) + 12;
+      const lx = Math.floor(lb.x - pw * 0.5);
+      const ly = Math.floor(lb.y);
+      ctx.fillStyle = 'rgba(18, 22, 24, 0.90)';
+      ctx.fillRect(lx, ly, pw, 13);
+      ctx.strokeStyle = lb.border || '#e9c46a';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx + 0.5, ly + 0.5, pw - 1, 12);
+      ctx.fillStyle = lb.fg || '#fef3c7';
+      ctx.fillText(lb.text, Math.floor(lb.x), ly + 10);
+    }
+    ctx.restore();
+  }
+
   // ===== v3.3.0 活体世界 #2：砍树真实受击定向倾倒 + 残桩 + 抖落像素绿叶 (game.fallingTrees[]) =====
   _renderFallingTrees(ctx, game, elapsed) {
     const list = game.fallingTrees;
@@ -3421,19 +3912,28 @@ export class PixelRenderer {
       const rType = ft.type || ft.kind || ft.resourceType || 'pine';
       const spr = this.sprites.props?.[rType] || this.sprites.props?.pine;
 
-      // 1) 树根残桩（倾倒瞬间保留新鲜木心断面）
+      // 1) 树根残桩 / 切口竹桩（倾倒瞬间保留新鲜木心/竹节断面）
       ctx.globalAlpha = fadeA * 0.92;
-      ctx.fillStyle = '#3b2414';
-      ctx.fillRect(Math.floor(fx - 4), Math.floor(fy - 4), 8, 4);
-      ctx.fillStyle = '#c89b65';
-      ctx.fillRect(Math.floor(fx - 3), Math.floor(fy - 4), 6, 2);
+      if (rType === 'bamboo') {
+        for (const ox of [-5, 0, 5]) {
+          ctx.fillStyle = '#1b4735';
+          ctx.fillRect(Math.floor(fx + ox - 1), Math.floor(fy - 5), 3, 5);
+          ctx.fillStyle = '#e4e8b5';
+          ctx.fillRect(Math.floor(fx + ox - 1), Math.floor(fy - 5), 3, 2);
+        }
+      } else {
+        ctx.fillStyle = '#3b2214';
+        ctx.fillRect(Math.floor(fx - 5), Math.floor(fy - 5), 10, 5);
+        ctx.fillStyle = '#d1a36b';
+        ctx.fillRect(Math.floor(fx - 4), Math.floor(fy - 5), 8, 2);
+      }
 
       // 2) 随倾倒拉长的地面倒影
       if (!lowFx) {
-        const shLen = 10 + prog * 18;
+        const shLen = 14 + prog * 24;
         ctx.fillStyle = `rgba(7, 14, 18, ${(0.24 * fadeA).toFixed(3)})`;
         ctx.beginPath();
-        ctx.ellipse(fx + dir * shLen * 0.55, fy + 1, shLen * 0.65, 4.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(fx + dir * shLen * 0.55, fy + 1, shLen * 0.68, 5.2, 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -4515,11 +5015,12 @@ export class PixelRenderer {
       ctx.fillRect(Math.floor(d.x + Math.cos(ma) * 11), Math.floor(d.y + 8 + Math.sin(ma) * 4), 2, 2);
     }
 
+    const dNameStr = typeof d.name === 'string' ? d.name : '';
     let spr;
-    if (unitCls && this.sprites.units[unitCls]) spr = this.sprites.units[unitCls];
+    if (typeof unitCls === 'string' && unitCls && Object.prototype.hasOwnProperty.call(this.sprites.units, unitCls)) spr = this.sprites.units[unitCls];
     else if (d.role === 'soldier') spr = this.sprites.units.soldier;
-    else if (d.name && d.name.includes('林霜')) spr = this.sprites.units.engineer_girl || this.sprites.units.disciple_female;
-    else if (d.name && FEMALE_DISCIPLE_RE.test(d.name)) spr = this.sprites.units.disciple_female || this.sprites.units.disciple;
+    else if (dNameStr && dNameStr.includes('林霜')) spr = this.sprites.units.engineer_girl || this.sprites.units.disciple_female;
+    else if (dNameStr && FEMALE_DISCIPLE_RE.test(dNameStr)) spr = this.sprites.units.disciple_female || this.sprites.units.disciple;
     else spr = this.sprites.units.disciple;
 
     const bob = Math.sin(elapsed * (isRam ? 9 : 6) + d.x * 0.05) * (isRam ? 0.8 : 1);
@@ -4717,21 +5218,50 @@ export class PixelRenderer {
     }
   }
 
-  // ===== 山海灵兽渲染 (32×32 HD -> 34×34 + 受击闪白挤压) =====
+  // ===== 山海灵兽渲染 (32×32 HD -> 34×34 + 受击闪白 + v3.3.1 双轨生态驯兽全态：昏迷紫星旋/紫条/受惊惊!/绿信任环/认主金光！) =====
   _drawBeast(ctx, game, b, elapsed, dt = 0.016) {
     if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt);
     const hitF = b.hitFlash > 0 ? Math.min(1, b.hitFlash / 0.15) : 0;
+    const lowFx = !!this._a11y?.lowFx;
     const sp = BEAST_SPECIES[b.speciesId];
     const isFlying = !!(sp && sp.flying);
-    const hover = isFlying ? Math.sin(elapsed * 5 + b.x * 0.04) * 4 - 4 : Math.sin(elapsed * 3.5 + b.y * 0.05) * 1;
+    const isKnockedOut = !b.tamed && !!b.knockedOut;
+    const torporVal = Number.isFinite(b.torpor) ? b.torpor : 0;
+    const maxTorpor = Number.isFinite(b.maxTorpor) && b.maxTorpor > 0 ? b.maxTorpor : (sp?.maxTorpor || 120);
+    const torporRatio = Math.max(0, Math.min(1, torporVal / maxTorpor));
+    const fleeTimer = Number.isFinite(b.fleeTimer) ? b.fleeTimer : 0;
+    const isFleeing = !b.tamed && !isKnockedOut && (fleeTimer > 0 || !!b.panicked);
+    const isEnraged = !b.tamed && !isKnockedOut && (b.enragedTimer || 0) > 0;
+    const eatTimer = Math.max(Number.isFinite(b.eatTimer) ? b.eatTimer : 0, Number.isFinite(b.eatingTimer) ? b.eatingTimer : 0);
+    const tameVal = Math.max(Number.isFinite(b.tameProgress) ? b.tameProgress : 0, Number.isFinite(b.trust) ? b.trust : 0);
+    const tameReq = Math.max(1, Number.isFinite(b.tameReq) && b.tameReq > 0 ? b.tameReq : 100);
+    const tameRatio = Math.max(0, Math.min(1, tameVal / tameReq));
 
-    this._drawPixelShadow(ctx, b.x, b.y + 13, isFlying ? 18 : 24, 6);
+    // 自动捕获野生 -> 驯服的瞬间，触发 2.4s 金色神魂认主法阵爆辉（兼容外部 tameFlashTimer/bondFlash）！
+    if (!b.tamed) {
+      b._wasWildForRender = true;
+    } else if (b._wasWildForRender) {
+      b._wasWildForRender = false;
+      b._renderBondFlash = 2.4;
+    }
+    if ((b._renderBondFlash || 0) > 0) {
+      b._renderBondFlash = Math.max(0, b._renderBondFlash - dt);
+    }
+    const bondFlashSec = Math.max(b._renderBondFlash || 0, b.tameFlashTimer || 0, b.bondFlash || 0);
 
-    // 驯服灵兽生态光环（九色灵鹿：灵泉催熟治愈光环；玄铁蛮牛：采矿增幅光环）
-    if (b.tamed && (b.speciesId === 'spirit_stag' || b.speciesId === 'armored_ox')) {
+    const hover = isKnockedOut
+      ? 2
+      : (isFlying ? Math.sin(elapsed * 5 + b.x * 0.04) * 4 - 4 : Math.sin(elapsed * 3.5 + b.y * 0.05) * 1);
+
+    this._drawPixelShadow(ctx, b.x, b.y + 13, isKnockedOut ? 26 : (isFlying ? 18 : 24), isKnockedOut ? 7 : 6);
+
+    // 1) 驯服灵兽生态光环（九色灵鹿/玄铁蛮牛 + 天品极资淡金护体微芒）
+    if (b.tamed && (b.speciesId === 'spirit_stag' || b.speciesId === 'armored_ox' || b.tameTier === 'celestial')) {
       const auraP = 0.5 + 0.5 * Math.sin(elapsed * 3.0 + b.x * 0.02);
       ctx.save();
-      ctx.strokeStyle = b.speciesId === 'spirit_stag'
+      ctx.strokeStyle = b.tameTier === 'celestial'
+        ? `rgba(250, 204, 21, ${(0.24 + auraP * 0.24).toFixed(2)})`
+        : b.speciesId === 'spirit_stag'
         ? `rgba(103, 232, 249, ${(0.22 + auraP * 0.22).toFixed(2)})`
         : `rgba(233, 196, 106, ${(0.18 + auraP * 0.2).toFixed(2)})`;
       ctx.lineWidth = 1.5;
@@ -4741,12 +5271,86 @@ export class PixelRenderer {
       ctx.restore();
     }
 
+    // 2) 野生驯服中/进食中：脚下绿色信任/驯服圆形进度环！（清晰一眼识别进度！）
+    if (!b.tamed && (tameRatio > 0.005 || eatTimer > 0)) {
+      const ringPulse = 0.5 + 0.5 * Math.sin(elapsed * 5.2 + b.x * 0.05);
+      ctx.save();
+      // 底层深墨绿环轨
+      ctx.strokeStyle = 'rgba(12, 36, 26, 0.62)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(b.x, b.y + 10, 19, 8.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // 翠绿信任/驯服实心进度弧（从正上方顺时针扫满 2π！）
+      const arcSpan = Math.max(0.18, tameRatio * Math.PI * 2);
+      ctx.strokeStyle = eatTimer > 0 ? '#86efac' : '#4ade80';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(b.x, b.y + 10, 19, 8.5, 0, -Math.PI * 0.5, -Math.PI * 0.5 + arcSpan);
+      ctx.stroke();
+      // 进食中再加一圈淡翡翠脉动微环
+      if (eatTimer > 0 && !lowFx) {
+        ctx.strokeStyle = `rgba(134, 239, 172, ${(0.28 + ringPulse * 0.34).toFixed(2)})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(b.x, b.y + 10, 22 + ringPulse * 2, 10 + ringPulse, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (isEnraged) {
+      const fPulse = 0.5 + 0.5 * Math.sin(elapsed * 9);
+      ctx.save();
+      ctx.strokeStyle = `rgba(239, 68, 68, ${(0.34 + fPulse * 0.32).toFixed(2)})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(b.x, b.y + 10, 18 + fPulse * 2, 8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3) 认主金光底层柔光（0 createRadialGradient，复用预烘焙 warmGold 贴图！）
+    if (bondFlashSec > 0) {
+      const bf = Math.min(1, bondFlashSec / 2.2);
+      if (!lowFx) {
+        this._drawGlowTex(ctx, 'warmGold', b.x, b.y - 2, 40 + (1 - bf) * 30, bf * 0.56);
+      }
+      ctx.save();
+      ctx.translate(b.x, b.y + 6);
+      ctx.strokeStyle = `rgba(250, 204, 21, ${(bf * 0.85).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 20 + (1 - bf) * 14, 9 + (1 - bf) * 6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(254, 240, 138, ${(bf * 0.72).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 26 + (1 - bf) * 18, 12 + (1 - bf) * 8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 4) 灵兽主体像素精灵（昏迷倒地时侧卧微起伏；受惊/进食轻盈生动！）
     const spr = this.sprites.units[b.speciesId] || this.sprites.units.spirit_stag;
     const faceLeft = (b.vx || 0) < -4;
-    if (faceLeft || hitF > 0) {
+    if (isKnockedOut) {
+      const breath = Math.sin(elapsed * 2.4 + b.x * 0.03) * 0.04;
+      ctx.save();
+      ctx.translate(Math.floor(b.x), Math.floor(b.y + 8));
+      ctx.rotate(faceLeft ? -1.18 : 1.18);
+      ctx.scale((faceLeft ? -1 : 1) * (1 + breath), 1 - breath);
+      ctx.drawImage(spr, -17, -26, 34, 34);
+      if (hitF > 0) {
+        this._drawHitFlashSprite(ctx, spr, -17, -26, 34, 34, '#ffffff', hitF * 0.78);
+      }
+      ctx.restore();
+    } else if (faceLeft || hitF > 0 || eatTimer > 0) {
+      const eatDip = eatTimer > 0 ? Math.sin(elapsed * 12) * 0.08 : 0;
       ctx.save();
       ctx.translate(Math.floor(b.x), Math.floor(b.y - 20 + hover + 34));
-      ctx.scale((faceLeft ? -1 : 1) * (1 + hitF * 0.15), 1 - hitF * 0.12);
+      ctx.scale((faceLeft ? -1 : 1) * (1 + hitF * 0.15), 1 - hitF * 0.12 - Math.abs(eatDip) * 0.4);
+      if (eatDip !== 0) ctx.rotate(eatDip);
       ctx.drawImage(spr, -17, -34, 34, 34);
       if (hitF > 0) {
         this._drawHitFlashSprite(ctx, spr, -17, -34, 34, 34, '#ffffff', hitF * 0.78);
@@ -4756,22 +5360,145 @@ export class PixelRenderer {
       ctx.drawImage(spr, Math.floor(b.x - 17), Math.floor(b.y - 20 + hover), 34, 34);
     }
 
+    // 5) 野生受惊逃跑：足后轻尘 + 头顶纯文字「惊!」（0 系统 Emoji！）
+    if (isFleeing) {
+      if (!lowFx) {
+        const vx = b.vx || 0, vy = b.vy || 0;
+        const vLen = Math.hypot(vx, vy) || 1;
+        const bx0 = b.x - (vx / vLen) * 12;
+        const by0 = b.y + 10 - (vy / vLen) * 6;
+        const dp = (elapsed * 4.5 + b.x * 0.03) % 1;
+        ctx.fillStyle = `rgba(218, 208, 184, ${((1 - dp) * 0.72).toFixed(2)})`;
+        ctx.fillRect(Math.floor(bx0 - dp * 7), Math.floor(by0 - dp * 4), 4, 3);
+        ctx.fillRect(Math.floor(bx0 + 3 - dp * 5), Math.floor(by0 + 2 - dp * 3), 3, 2);
+      }
+      const bobF = Math.floor(Math.sin(elapsed * 14) * 1.5);
+      const pillW = 24;
+      const px0 = Math.floor(b.x - pillW * 0.5);
+      const py0 = Math.floor(b.y - 36 + hover + bobF);
+      ctx.fillStyle = 'rgba(32, 16, 12, 0.92)';
+      ctx.fillRect(px0, py0, pillW, 13);
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px0 + 0.5, py0 + 0.5, pillW - 1, 12);
+      ctx.font = 'bold 9px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText('惊!', Math.floor(b.x), py0 + 10);
+    } else if (isEnraged) {
+      const bobE = Math.floor(Math.sin(elapsed * 15) * 1.2);
+      const pillW = 24;
+      const px0 = Math.floor(b.x - pillW * 0.5);
+      const py0 = Math.floor(b.y - 36 + hover + bobE);
+      ctx.fillStyle = 'rgba(42, 12, 12, 0.92)';
+      ctx.fillRect(px0, py0, pillW, 13);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px0 + 0.5, py0 + 0.5, pillW - 1, 12);
+      ctx.font = 'bold 9px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fecaca';
+      ctx.fillText('怒!', Math.floor(b.x), py0 + 10);
+    }
+
+    // 6) 昏迷倒地：头顶旋转紫色眩晕星旋（带暗紫描边底托，缩小视野下依然清晰醒目！）
+    if (isKnockedOut) {
+      const cxS = b.x;
+      const cyS = b.y - 14;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.52)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.ellipse(cxS, cyS, 15, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let k = 0; k < 3; k++) {
+        const ang = elapsed * 3.8 + (k * Math.PI * 2) / 3;
+        const sx = Math.floor(cxS + Math.cos(ang) * 15);
+        const sy = Math.floor(cyS + Math.sin(ang) * 5);
+        // 带深紫暗边的高对比像素四角眩晕紫星
+        ctx.fillStyle = '#1b092e';
+        ctx.fillRect(sx - 3, sy - 1, 7, 3);
+        ctx.fillRect(sx - 1, sy - 3, 3, 7);
+        ctx.fillStyle = k === 0 ? '#f5d0fe' : '#c084fc';
+        ctx.fillRect(sx - 2, sy, 5, 1);
+        ctx.fillRect(sx, sy - 2, 1, 5);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+      ctx.restore();
+    }
+
+    // 7) 进食中漂浮翠绿/金黄滋养灵点
+    if (!b.tamed && eatTimer > 0 && !lowFx) {
+      for (let k = 0; k < 3; k++) {
+        const ep = (elapsed * 1.4 + k * 0.33) % 1;
+        const ex = Math.floor(b.x + (faceLeft ? -10 : 10) + Math.sin(elapsed * 5 + k * 2) * 5);
+        const ey = Math.floor(b.y - 6 - ep * 18);
+        ctx.fillStyle = k === 1 ? '#fde047' : '#86efac';
+        ctx.fillRect(ex, ey, 2, 2);
+      }
+    }
+
+    // 8) 认主金光上浮星辉与神魂认主金匾
+    if (bondFlashSec > 0) {
+      const bf = Math.min(1, bondFlashSec / 2.2);
+      if (!lowFx) {
+        for (let k = 0; k < 8; k++) {
+          const ang = elapsed * 2.4 + (k * Math.PI) / 4;
+          const dist = 12 + (1 - bf) * 20;
+          const gx = Math.floor(b.x + Math.cos(ang) * dist);
+          const gy = Math.floor(b.y - 6 + Math.sin(ang) * dist * 0.55 - (1 - bf) * 14);
+          ctx.fillStyle = k % 2 === 0 ? '#fef08a' : '#facc15';
+          ctx.fillRect(gx - 1, gy - 1, 3, 3);
+        }
+      }
+      const bText = b.tameTierName ? `认主 · ${stripCanvasEmoji(b.tameTierName)}` : '神魂认主';
+      ctx.font = 'bold 9px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      const bw0 = Math.ceil(ctx.measureText(bText).width) + 10;
+      const bx0 = Math.floor(b.x - bw0 * 0.5);
+      const by0 = Math.floor(b.y - 38 - (1 - bf) * 8);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, bf * 1.35);
+      ctx.fillStyle = 'rgba(28, 20, 10, 0.92)';
+      ctx.fillRect(bx0, by0, bw0, 13);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx0 + 0.5, by0 + 0.5, bw0 - 1, 12);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(bText, Math.floor(b.x), by0 + 10);
+      ctx.restore();
+    }
+
+    // 9) 头顶状态条与短名（紫条 torpor + 绿条 tameProgress 分层不遮挡；认主金匾展示期间暂隐常驻短名防文字重叠！）
     if (b.tamed) {
-      // v3.1 驯服灵兽默认不铺满文字，仅靠近 4.5 格或鼠标悬停 2.5 格时轻显短名！
-      if (this._shouldShowWorldLabel(game, b.x, b.y, { nearTiles: 4.5, hoverTiles: 2.5 })) {
-        const sName = String(b.name || '灵兽').slice(0, 5);
+      if (bondFlashSec <= 0.15 && this._shouldShowWorldLabel(game, b.x, b.y, { nearTiles: 4.5, hoverTiles: 2.5 })) {
+        const tierPrefix = b.tameTier === 'celestial' ? '天品·' : (b.tameTier === 'spirit' ? '灵品·' : '');
+        const sName = `${tierPrefix}${stripCanvasEmoji(b.name || '灵兽').slice(0, 5)}`;
         ctx.font = 'bold 9px Microsoft YaHei';
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(0,0,0,0.75)';
         ctx.fillText(sName, Math.floor(b.x) + 1, Math.floor(b.y - 22 + hover));
-        ctx.fillStyle = '#57c4ad';
+        ctx.fillStyle = b.tameTier === 'celestial' ? '#facc15' : '#57c4ad';
         ctx.fillText(sName, Math.floor(b.x), Math.floor(b.y - 23 + hover));
       }
       if (b.hp < b.maxHp) {
         this._drawHpBar(ctx, b.x - 14, b.y - 30 + hover, 28, b.hp / b.maxHp, '#57c4ad');
       }
-    } else if (b.tameProgress > 0) {
-      this._drawHpBar(ctx, b.x - 15, b.y - 26 + hover, 30, b.tameProgress / b.tameReq, '#c084fc');
+    } else {
+      let barY = Math.floor(b.y - (isKnockedOut ? 27 : 25) + (isKnockedOut ? 0 : hover));
+      // 紫色麻醉眩晕值条 (torpor)
+      if (isKnockedOut || torporRatio > 0.01) {
+        const torporCol = isKnockedOut ? (torporRatio < 0.25 && Math.floor(elapsed * 6) % 2 === 0 ? '#f0abfc' : '#a855f7') : '#9333ea';
+        this._drawHpBar(ctx, b.x - 16, barY, 32, torporRatio, torporCol);
+        barY -= 6;
+      }
+      // 绿色驯服/信任进度条（与紫条错层叠放，绝不打架！）
+      if (tameRatio > 0.005) {
+        this._drawHpBar(ctx, b.x - 16, barY, 32, tameRatio, '#4ade80');
+      }
     }
   }
 
@@ -4783,13 +5510,14 @@ export class PixelRenderer {
     const hitF = rawHit > 0 ? Math.min(1, rawHit / 0.14) : 0;
     const isBoss = !!en.isBoss;
     const siegeTheme = isBoss && world?.siegeTheme ? world.siegeTheme : null;
-    // 地面六大势力攻城 Boss & v2.9 四尊太古守护山灵 优先使用专属 48×48 差异化像素精灵！
-    const resolvedUnitKey = (en.typeId && this.sprites.units[en.typeId]) ? en.typeId
-      : (en.guardianId && this.sprites.units[en.guardianId]) ? en.guardianId
-      : (en.sprite && this.sprites.units[en.sprite]) ? en.sprite
-      : (en.id && this.sprites.units[en.id]) ? en.id
-      : null;
-    const isGuardian = !!(en.isGuardian || (resolvedUnitKey && resolvedUnitKey.startsWith('guardian_')));
+    // 地面六大势力攻城 Boss & v2.9 四尊太古守护山灵 优先使用专属 48×48 差异化像素精灵（严格校验 typeof === 'string' 防数组键崩溃！）
+    const pickUnitKey = (k) => (typeof k === 'string' && k && Object.prototype.hasOwnProperty.call(this.sprites.units, k)) ? k : null;
+    const resolvedUnitKey = pickUnitKey(en.typeId)
+      || pickUnitKey(en.guardianId)
+      || pickUnitKey(en.sprite)
+      || pickUnitKey(en.id)
+      || null;
+    const isGuardian = !!(en.isGuardian || (typeof resolvedUnitKey === 'string' && resolvedUnitKey.startsWith('guardian_')));
     let spr = (resolvedUnitKey && this.sprites.units[resolvedUnitKey]) || this.sprites.units.zombie;
     if (siegeTheme && en.typeId === 'boss_lord' && this.sprites.units[`boss_siege_${siegeTheme}`]) {
       spr = this.sprites.units[`boss_siege_${siegeTheme}`];
@@ -6828,22 +7556,30 @@ export class PixelRenderer {
 
   // ===== 实时像素小地图（支持固定攻城图 + 92×92 无限大世界动态雷达：山脊轮廓/河道/4大关隘/宗门罗盘！）=====
   _getMinimapTileColor(t, southTile = null, isPassTile = false) {
-    if (t.building) {
-      return t.building.blueprint ? '#5eead4'
-        : t.building.id === 'sect_palace' ? '#fef08a'
-        : t.building.id === 'pass_gatehouse' ? '#86efac'
-        : t.building.id === 'warning_bell' ? '#fde047'
-        : t.building.id === 'resonance_furnace' ? '#fb923c'
-        : t.building.id === 'memorial_stele' ? '#f5d0fe'
-        : t.building.id === 'spirit_pillar' ? '#67e8f9'
-        : t.building.id === 'tomb_chest' ? ((t.building.opened || t.building.looted) ? '#78716c' : '#facc15')
-        : t.building.id === 'drone_hub' ? '#22d3ee'
-        : t.building.id === 'auto_door' ? '#4ade80'
-        : t.building.id === 'stone_floor' ? '#94a3b8'
-        : t.building.id === 'belt' || t.building.id === 'splitter' ? '#38f9d7'
-        : (t.building.id === 'fortress_gate' || t.building.id === 'enemy_barracks') ? '#ff4d6d'
-        : t.building.hostile ? '#f97316'
-        : POWER_GEN_IDS.has(t.building.id) ? '#38bdf8'
+    const bRefId = t.building ? t.building.id : (t.buildingPartOf ? t.buildingPartOf.id : null);
+    if (bRefId) {
+      return t.building?.blueprint ? '#5eead4'
+        : (bRefId === 'sect_palace' || bRefId === 'palace') ? '#fef08a'
+        : bRefId === 'spirit_arena' ? '#7de8d2'
+        : bRefId === 'alchemy_hall' ? '#5eead4'
+        : bRefId === 'grand_warehouse' ? '#d8ae5e'
+        : bRefId === 'beast_pen' ? '#86efac'
+        : bRefId === 'array_pillar' ? '#38f9d7'
+        : bRefId === 'wood_fence' ? '#a66b3d'
+        : bRefId === 'feeding_trough' ? '#eab308'
+        : bRefId === 'pass_gatehouse' ? '#86efac'
+        : bRefId === 'warning_bell' ? '#fde047'
+        : bRefId === 'resonance_furnace' ? '#fb923c'
+        : bRefId === 'memorial_stele' ? '#f5d0fe'
+        : bRefId === 'spirit_pillar' ? '#67e8f9'
+        : bRefId === 'tomb_chest' ? ((t.building?.opened || t.building?.looted) ? '#78716c' : '#facc15')
+        : bRefId === 'drone_hub' ? '#22d3ee'
+        : bRefId === 'auto_door' ? '#4ade80'
+        : bRefId === 'stone_floor' ? '#94a3b8'
+        : bRefId === 'belt' || bRefId === 'splitter' ? '#38f9d7'
+        : (bRefId === 'fortress_gate' || bRefId === 'enemy_barracks') ? '#ff4d6d'
+        : t.building?.hostile ? '#f97316'
+        : POWER_GEN_IDS.has(bRefId) ? '#38bdf8'
         : '#e9c46a';
     }
     // #274/#282 连绵山体山脊醒目轮廓（严格依赖权威 World.hasMountainRock！）
@@ -6876,8 +7612,8 @@ export class PixelRenderer {
     // 4 大规范关隘（北/西/东/南，含东关废墟走廊）在小地图统一以清晰翠绿凸显战略通道！
     if (t.isMountainPass || isPassTile) return '#8ee06b';
     if (t.isCourtyard || t.ground === 'courtyard' || t.ground === 'stone_path' || t.ground === 'path') return '#8b9599';
-    if (t.tilled) return '#855834';
-    return BIOMES[t.biome]?.color || '#46734e';
+    if (t.tilled) return t.watered ? '#6b4426' : '#b88958';
+    return BIOMES[t.biome]?.color || '#629452';
   }
 
   _renderMinimap(game, world, currentEnemies) {
@@ -7008,11 +7744,15 @@ export class PixelRenderer {
       }
     }
 
-    // 7 大九州奇观胜景金色菱形地标点
+    // 7 大九州奇观胜景金色菱形地标点（严格过滤 null / 非法地标项！）
     if (Array.isArray(world.landmarks) && game.activeLayer === 'surface') {
       for (const lm of world.landmarks) {
-        const lx = Math.floor(toMx(lm.tx ?? (lm.x / TILE_SIZE)));
-        const ly = Math.floor(toMy(lm.ty ?? (lm.y / TILE_SIZE)));
+        if (!lm || typeof lm !== 'object') continue;
+        const rawLx = Number.isFinite(lm.tx) ? lm.tx : (Number.isFinite(lm.x) ? (lm.x / TILE_SIZE) : NaN);
+        const rawLy = Number.isFinite(lm.ty) ? lm.ty : (Number.isFinite(lm.y) ? (lm.y / TILE_SIZE) : NaN);
+        if (!Number.isFinite(rawLx) || !Number.isFinite(rawLy)) continue;
+        const lx = Math.floor(toMx(rawLx));
+        const ly = Math.floor(toMy(rawLy));
         if (!inMini(lx, ly)) continue;
         mctx.fillStyle = lm.discovered ? '#e9c46a' : '#fef08a';
         mctx.fillRect(lx - 2, ly - 1, 5, 3);
@@ -7139,6 +7879,7 @@ export class PixelRenderer {
     }
     if (Array.isArray(game.merchants) && game.activeLayer === 'surface') {
       for (const m of game.merchants) {
+        if (!m || typeof m !== 'object' || !Number.isFinite(m.x) || !Number.isFinite(m.y)) continue;
         const mx = Math.floor(toMx(m.x / TILE_SIZE));
         const my = Math.floor(toMy(m.y / TILE_SIZE));
         if (!inMini(mx, my)) continue;
@@ -8781,12 +9522,13 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // ===== v2.8 冬季建筑屋檐微覆薄雪（洁雅薄霜 + 细碎冰凌高光）=====
+  // ===== v2.8 冬季建筑屋檐微覆薄雪（洁雅薄霜 + 细碎冰凌高光，支持 2×2 / 3×2 / 3×3 真多格屋顶！）=====
   _drawWinterRoofSnow(ctx, dx, dy, bw, bh, bId, tx, ty) {
-    const isPalace = bId === 'sect_palace';
+    const isPalace = bId === 'sect_palace' || bId === 'palace';
+    const isBigMulti = bw >= 60;
     const isWonder = bw >= 44;
-    const roofY = isPalace ? (dy + 12) : isWonder ? (dy + 8) : (dy + 4);
-    const margin = isPalace ? 7 : isWonder ? 6 : 4;
+    const roofY = isPalace ? (bw >= 80 ? dy + 11 : dy + 12) : isBigMulti ? (dy + 9) : isWonder ? (dy + 8) : (dy + 4);
+    const margin = isPalace ? (bw >= 80 ? 18 : 7) : isBigMulti ? 8 : isWonder ? 6 : 4;
     const span = Math.max(8, bw - margin * 2);
     // 上屋脊柔和雪盖
     ctx.fillStyle = 'rgba(186, 230, 253, 0.78)';
@@ -8806,10 +9548,12 @@ export class PixelRenderer {
     }
     if (isPalace) {
       // 太初大殿下檐二重覆雪
+      const lowerY = bw >= 80 ? (dy + 36) : (dy + 25);
+      const lowerM = bw >= 80 ? 9 : 5;
       ctx.fillStyle = 'rgba(240, 249, 255, 0.85)';
-      ctx.fillRect(dx + 5, dy + 25, bw - 10, 2);
+      ctx.fillRect(dx + lowerM, lowerY, bw - lowerM * 2, 2);
       ctx.fillStyle = 'rgba(186, 230, 253, 0.70)';
-      ctx.fillRect(dx + 6, dy + 27, bw - 12, 1);
+      ctx.fillRect(dx + lowerM + 1, lowerY + 2, bw - (lowerM + 1) * 2, 1);
     }
   }
 
@@ -9267,10 +10011,13 @@ export class PixelRenderer {
       const hx = tx * TILE_SIZE;
       const hy = ty * TILE_SIZE;
       const dir = it.dir ?? 1;
+      const fp = resolveBuildingFootprint(bId, it);
+      const fpW = fp.w * TILE_SIZE;
+      const fpH = fp.h * TILE_SIZE;
 
-      // 绿格（可建）vs 红格（冲突）底色 + 锐利像素边框
+      // 绿格（可建）vs 红格（冲突）底色 + 锐利像素边框（支持真多格建筑蓝图！）
       ctx.fillStyle = ok ? 'rgba(34, 197, 94, 0.28)' : 'rgba(239, 68, 68, 0.38)';
-      ctx.fillRect(hx, hy, TILE_SIZE, TILE_SIZE);
+      ctx.fillRect(hx, hy, fpW, fpH);
 
       const pSpr = bId === 'belt'
         ? (this.sprites.buildings[`belt_${dir}_0`] || this.sprites.buildings.belt_1_0)
@@ -9278,17 +10025,15 @@ export class PixelRenderer {
       if (pSpr) {
         ctx.save();
         ctx.globalAlpha = ok ? 0.70 : 0.45;
-        const isPal = bId === 'sect_palace';
-        const bw = isPal ? 56 : pSpr.width;
-        const bh = isPal ? 56 : pSpr.height;
-        const pyOff = isPal ? 52 : bh;
-        ctx.drawImage(pSpr, Math.floor(hx + (TILE_SIZE - bw) / 2), Math.floor(hy + TILE_SIZE - pyOff), bw, bh);
+        const bw = pSpr.width;
+        const bh = pSpr.height;
+        ctx.drawImage(pSpr, Math.floor(hx + (fpW - bw) / 2), Math.floor(hy + fpH - bh), bw, bh);
         ctx.restore();
       }
 
       ctx.strokeStyle = ok ? '#4ade80' : '#ef4444';
       ctx.lineWidth = ok ? 1.5 : 2;
-      ctx.strokeRect(hx + 1, hy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+      ctx.strokeRect(hx + 1, hy + 1, fpW - 2, fpH - 2);
 
       // 冲突格醒目红叉标记，一眼辨识障碍位置！
       if (!ok) {
@@ -9296,14 +10041,14 @@ export class PixelRenderer {
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(hx + 8, hy + 8);
-        ctx.lineTo(hx + TILE_SIZE - 8, hy + TILE_SIZE - 8);
-        ctx.moveTo(hx + TILE_SIZE - 8, hy + 8);
-        ctx.lineTo(hx + 8, hy + TILE_SIZE - 8);
+        ctx.lineTo(hx + fpW - 8, hy + fpH - 8);
+        ctx.moveTo(hx + fpW - 8, hy + 8);
+        ctx.lineTo(hx + 8, hy + fpH - 8);
         ctx.stroke();
       } else {
         // 传送带 / 自动化机器旋转朝向小金箭
         const bDef = BUILDINGS[bId];
-        if (bDef?.isBelt || (bDef?.isMachine && bId !== 'collector')) {
+        if (bDef?.isBelt || (bDef?.isMachine && bId !== 'collector' && bId !== 'grand_warehouse')) {
           ctx.fillStyle = '#090e16';
           ctx.fillRect(hx + 12 + (DIR_DX[dir] || 0) * 10, hy + 12 + (DIR_DY[dir] || 0) * 10, 8, 8);
           ctx.fillStyle = '#facc15';

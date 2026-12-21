@@ -20,6 +20,7 @@ const TILE_MUTATE_PATCH_KEYS = Object.freeze([
   'ground', 'rock', 'resource', 'overhead', 'overheadMountain',
   'minedRockType', 'drillReserves', 'artificialRock', 'terraformed',
   'isMountainPass', 'isBridge', 'tilled', 'watered', 'crop', 'building',
+  'bWidth', 'bHeight', 'buildingPartOf',
 ]);
 
 function getLocalVehiclesArray(game) {
@@ -260,7 +261,8 @@ function clearStableTimer(mp) {
 }
 
 function clearDeferredQueues(mp) {
-  if (!mp) return;
+  mp._deferredWorldSync = null;
+  mp._sentFootprintCells = null;
   mp._deferredWorldSync = null;
   if (Array.isArray(mp._deferredActions)) mp._deferredActions.length = 0;
   else mp._deferredActions = [];
@@ -1147,36 +1149,36 @@ function applyRemoteCrateOpen(game, mp, payload, rp = null) {
 }
 
 function applyTileBuildPatch(game, payload, actorId = '') {
-  const w = getWorldForLayer(game, payload.layer || 'surface');
-  const tx = Math.round(Number(payload.tx));
-  const ty = Math.round(Number(payload.ty));
-  if (!w || !Number.isFinite(tx) || !Number.isFinite(ty)) return false;
-  const tile = WorldMod.getTile?.(w, tx, ty, true);
-  if (!tile) return false;
+  const layer = payload.layer || 'surface';
+  const w = ALLOWED_WORLD_LAYERS.has(layer) && getWorldForLayer(game, layer);
+  const tx = Number(payload.tx), ty = Number(payload.ty);
+  if (!w || !Number.isSafeInteger(tx) || !Number.isSafeInteger(ty)) return false;
   const bId = sanitizeText(String(payload.buildingId || payload.bId || payload.id || ''), '', 40);
-  const isBlueprint = payload.asBlueprint === true || payload.blueprint === true;
+  const anchor = WorldMod.getBuildingAnchorTile(w, tx, ty);
   if (payload.removed) {
-    tile.building = null;
-    WorldMod.syncBuildingIndexForTile?.(w, tile);
-    w._buildingCoords?.delete?.(`${tx},${ty}`);
-  } else if (bId && !tile.building) {
-    tile.building = {
-      id: bId,
-      hp: 160,
-      maxHp: 160,
+    if (!anchor) return true; // 已经收到完整的地块移除包
+    if (bId && anchor.building.id !== bId) return false;
+    return WorldMod.removeMultiTileBuilding(w, tx, ty).ok;
+  }
+  if (!bId) return false;
+  const isBlueprint = payload.asBlueprint === true || payload.blueprint === true;
+  if (!anchor) {
+    const placed = WorldMod.placeMultiTileBuilding(w, tx, ty, bId, {
       dir: Math.round(Number(payload.dir || 0)) & 3,
       recipeIdx: 0,
       builtByCoop: actorId,
       ...(isBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
-    };
-    WorldMod.syncBuildingIndexForTile?.(w, tile);
-    w._buildingCoords?.add?.(`${tx},${ty}`);
-  } else if (bId && tile.building && tile.building.id === bId && tile.building.blueprint === true && !isBlueprint) {
-    // 远端蓝图正式竣工同步：仅在明确非蓝图时完结
-    tile.building.blueprint = false;
-    tile.building.buildProgress = 100;
+    });
+    if (placed.ok && placed.tiles.length > 1) rememberFootprint(placed.tiles);
+    return placed.ok;
   }
-  WorldMod.markTileDirty?.(w, tile);
+  if (anchor.building.id !== bId || anchor.x !== tx || anchor.y !== ty) return false;
+  if (anchor.building.blueprint && !isBlueprint) {
+    delete anchor.building.blueprint;
+    delete anchor.building.buildProgress;
+    anchor.building.hp = anchor.building.maxHp;
+    WorldMod.markTileDirty(w, anchor);
+  }
   return true;
 }
 
@@ -1226,6 +1228,10 @@ function buildTileMutateEntry(game, tx, ty, tile = null, layer = 'surface', reas
       entry[key] = snap[key];
     }
   }
+  // 快照会省略已删除的尺寸；联机补丁必须明确清空接收端的旧值。
+  entry.bWidth = snap.building ? (snap.bWidth ?? tileObj.bWidth ?? snap.building.bWidth ?? null) : null;
+  entry.bHeight = snap.building ? (snap.bHeight ?? tileObj.bHeight ?? snap.building.bHeight ?? null) : null;
+  entry.buildingPartOf = snap.buildingPartOf ?? null;
   if (reason) {
     const cleanReason = sanitizeText(String(reason), '', 32);
     if (cleanReason) entry.reason = cleanReason;
@@ -1233,104 +1239,269 @@ function buildTileMutateEntry(game, tx, ty, tile = null, layer = 'surface', reas
   return entry;
 }
 
-// v3.2.3/v3.3.0 NEW P1 + #13：联机地块权威变更广播（优先 opts.layer || tile._layer || 'surface' 严禁跨层串写，支持 >64 格自动分片不截断！）
+function footprintSize(tile) {
+  const def = WorldMod.getBuildingSize(tile.building.id);
+  const w = tile.bWidth ?? tile.building.bWidth ?? def.w;
+  const h = tile.bHeight ?? tile.building.bHeight ?? def.h;
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || w > 8 || h < 1 || h > 8) return null;
+  return { w, h };
+}
+
+// 逐格通知与整批通知共用同一发送路径。主格或任一副格都能发出整座建筑。
+const knownFootprints = new WeakMap();
+function rememberFootprint(cells) {
+  for (const cell of cells) {
+    if (cell.building || cell.buildingPartOf) knownFootprints.set(cell, cells);
+    else knownFootprints.delete(cell);
+  }
+}
+
+function getOutgoingFootprint(world, cell, x = cell.x, y = cell.y) {
+  if (!world || !cell) return null;
+  if (!cell.building && !cell.buildingPartOf) {
+    const previous = knownFootprints.get(cell);
+    if (previous && previous.every(t => !t.building && !t.buildingPartOf)) return previous;
+    return null;
+  }
+  // 调用方可能传入 snapshotTile 的副本。按坐标反查，不能拿副本与世界格做引用比较。
+  const anchor = WorldMod.getBuildingAnchorTile(world, x, y);
+  if (!anchor) return [];
+  const size = footprintSize(anchor);
+  if (!size) return [];
+  if (size.w * size.h === 1) return null;
+  const cells = [];
+  for (let dy = 0; dy < size.h; dy++) {
+    for (let dx = 0; dx < size.w; dx++) {
+      const part = WorldMod.getTile(world, anchor.x + dx, anchor.y + dy, false);
+      if (!part || WorldMod.getBuildingAnchorTile(world, part) !== anchor ||
+          (part !== anchor && part.buildingPartOf?.id !== anchor.building.id)) return [];
+      cells.push(part);
+    }
+  }
+  return cells;
+}
+
+// 入房前就已存在的建筑也会先被本地清除，随后才逐格上报。预存其占地以同步拆除。
+function rememberExistingFootprints(game) {
+  for (const world of [game.worlds?.surface, game.worlds?.cavern]) {
+    if (!world) continue;
+    WorldMod.forEachBuildingTile(world, anchor => {
+      const cells = getOutgoingFootprint(world, anchor);
+      if (cells?.length) rememberFootprint(cells);
+    });
+  }
+}
+
+// 同一事件内，旧版调用者仍会逐格通知。只合并已经随同一占地包发出的相同快照。
+function rememberFootprintSend(mp, cells, entries) {
+  if (!mp._sentFootprintCells) {
+    mp._sentFootprintCells = new WeakMap();
+    queueMicrotask(() => { mp._sentFootprintCells = null; });
+  }
+  rememberFootprint(cells);
+  for (let i = 0; i < cells.length; i++) {
+    mp._sentFootprintCells.set(cells[i], JSON.stringify(entries[i]));
+  }
+}
+
 export function broadcastTileMutation(game, tx, ty = null, tile = null, opts = {}) {
   const mp = game?.multiplayer;
   if (!mp || !mp.connected || mp._applyingRemote) return false;
-  if (Array.isArray(tx)) {
-    const batchOpts = (typeof ty === 'string') ? { layer: ty } : ((ty && typeof ty === 'object') ? ty : {});
-    const defaultLayer = resolveExplicitTileLayer(batchOpts.layer, null, 'surface');
-    const reason = sanitizeText(String(batchOpts.reason || ''), '', 32);
-    // 按明确 layer 分组后再分片（每片 <= 64 格），彻底杜绝混层覆盖与超长截断！
-    const byLayer = new Map();
-    for (const item of tx) {
-      if (!item || typeof item !== 'object') continue;
-      const itemTile = item.tile || item;
-      const itemLayer = resolveExplicitTileLayer(item.layer, itemTile, defaultLayer);
-      const e = buildTileMutateEntry(
-        game,
-        item.tx ?? item.x,
-        item.ty ?? item.y,
-        itemTile,
-        itemLayer,
-        item.reason || reason
-      );
-      if (!e) continue;
-      let bucket = byLayer.get(itemLayer);
-      if (!bucket) { bucket = []; byLayer.set(itemLayer, bucket); }
-      bucket.push(e);
+  const batch = Array.isArray(tx);
+  const options = (batch ? ty : opts) || {};
+  const defaultLayer = resolveExplicitTileLayer(options, batch ? null : tile, 'surface');
+  const reason = sanitizeText(String(options.reason || ''), '', 32);
+  const items = batch ? tx : [{ tx, ty, tile, layer: defaultLayer }];
+  const byLayer = new Map();
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const x = item.tx ?? item.x, y = item.ty ?? item.y;
+    const layer = resolveExplicitTileLayer(item.layer, item.tile || item, defaultLayer);
+    const world = getWorldForLayer(game, layer);
+    const cell = item.tile || (batch ? item : WorldMod.getTile(world, x, y, false));
+    if (!cell) continue;
+    let bucket = byLayer.get(layer);
+    if (!bucket) {
+      bucket = { groups: [], seen: new Set() };
+      byLayer.set(layer, bucket);
     }
-    if (byLayer.size === 0) return false;
-    let allOk = true;
-    for (const [layerKey, entries] of byLayer.entries()) {
-      for (let i = 0; i < entries.length; i += MAX_TILE_MUTATE_BATCH) {
-        const slice = entries.slice(i, i + MAX_TILE_MUTATE_BATCH);
-        const sent = broadcastAction(game, 'tile_mutate', {
-          layer: layerKey,
-          tiles: slice,
-          ...(reason ? { reason } : {}),
-        });
-        if (!sent) allOk = false;
+    const key = `${x},${y}`;
+    if (bucket.seen.has(key)) continue;
+    const entry = buildTileMutateEntry(game, x, y, cell, layer, item.reason || reason);
+    if (!entry) continue;
+    if (!batch && mp._sentFootprintCells && mp._sentFootprintCells.get(cell) === JSON.stringify(entry)) return true;
+    const cells = options.footprint || getOutgoingFootprint(world, cell, x, y);
+    if (!cells) {
+      bucket.groups.push({ entries: [entry] });
+      bucket.seen.add(key);
+      continue;
+    }
+    if (!cells.length || cells.length > MAX_TILE_MUTATE_BATCH) return false;
+    const entries = cells.map(t => buildTileMutateEntry(game, t.x, t.y, t, layer, item.reason || reason));
+    if (entries.some(e => !e)) return false;
+    for (const t of cells) bucket.seen.add(`${t.x},${t.y}`);
+    bucket.groups.push({ entries, cells });
+  }
+
+  let sentAny = false;
+  for (const [layer, bucket] of byLayer) {
+    let tiles = [];
+    const flush = (batchReason = reason) => {
+      const payload = !batch && tiles.length === 1
+        ? tiles[0]
+        : { layer, tiles, ...(batchReason ? { reason: batchReason } : {}) };
+      if (!broadcastAction(game, 'tile_mutate', payload)) return false;
+      sentAny = true;
+      tiles = [];
+      return true;
+    };
+    for (const { entries, cells } of bucket.groups) {
+      // 独立发送整座建筑（上限 8×8）。即使旧房间服过滤宽高，矩形边界仍可恢复。
+      if (tiles.length && (cells || tiles.length + entries.length > MAX_TILE_MUTATE_BATCH) && !flush()) return false;
+      tiles.push(...entries);
+      if (cells) {
+        if (!flush(reason || 'building_footprint')) return false;
+        rememberFootprintSend(mp, cells, entries);
       }
     }
-    return allOk;
+    if (tiles.length && !flush()) return false;
   }
-
-  const optsObj = (typeof opts === 'string') ? { layer: opts } : ((opts && typeof opts === 'object') ? opts : {});
-  const safeLayer = resolveExplicitTileLayer(optsObj.layer, tile, 'surface');
-  const entry = buildTileMutateEntry(game, tx, ty, tile, safeLayer, optsObj.reason || '');
-  if (!entry) return false;
-  return broadcastAction(game, 'tile_mutate', entry);
+  return sentAny;
 }
 
-function applyTileMutateEntry(game, entry, defaultLayer = 'surface') {
-  if (!game || !entry || typeof entry !== 'object') return false;
-  const rawLayer = (typeof entry.layer === 'string' && entry.layer) ? entry.layer : defaultLayer;
-  if (typeof rawLayer !== 'string' || !ALLOWED_WORLD_LAYERS.has(rawLayer)) return false;
-  // NEW P1 铁律：严格定向写入 game.worlds[rawLayer]，绝不回退至 activeLayer 或其他图层！
-  const w = (game.worlds && typeof game.worlds === 'object') ? (game.worlds[rawLayer] || null) : null;
-  if (!w) return false;
-  const rawTx = entry.tx ?? entry.x;
-  const rawTy = entry.ty ?? entry.y;
-  if (rawTx === undefined || rawTx === null || rawTy === undefined || rawTy === null) return false;
-  const tx = Math.floor(Number(rawTx));
-  const ty = Math.floor(Number(rawTy));
-  if (!Number.isSafeInteger(tx) || !Number.isSafeInteger(ty)) return false;
+// 先校验整包和所有锚点，再动世界。房间服旧版仅转发 building，且重连时按格回放，
+// 因而也接受单个主格，并由配置尺寸还原副格。不能将旧版副格的 building:null 误作拆除。
+function prepareTileMutations(world, entries, layer, isFootprint) {
+  const cells = new Map();
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || (entry.layer && entry.layer !== layer)) return null;
+    const tx = entry.tx ?? entry.x, ty = entry.ty ?? entry.y;
+    if (!Number.isSafeInteger(tx) || !Number.isSafeInteger(ty)) return null;
+    const key = `${tx},${ty}`;
+    if (cells.has(key)) return null;
+    const patch = {};
+    for (const field of TILE_MUTATE_PATCH_KEYS) {
+      if (Object.hasOwn(entry, field) && entry[field] !== undefined) patch[field] = entry[field];
+    }
+    if (!Object.keys(patch).length || !WorldMod.isValidModifiedTilesContainer([[tx, ty, patch]])) return null;
+    if (patch.overhead !== undefined && typeof patch.overhead !== 'boolean') return null;
+    if (patch.resource != null && (typeof patch.resource !== 'object' || Array.isArray(patch.resource))) return null;
+    if (patch.building === null && (patch.bWidth != null || patch.bHeight != null)) return null;
+    if (patch.building != null) {
+      const b = patch.building;
+      if (typeof b !== 'object' || Array.isArray(b) || typeof b.id !== 'string' || !b.id || patch.buildingPartOf) return null;
+      if (isFootprint && entry === entries[0] && entries.length > 1 && patch.bWidth == null && b.bWidth == null) {
+        // 发包按行排列，首格是锚点，末格是右下角。逐格重放时仍使用配置尺寸。
+        const last = entries[entries.length - 1];
+        if (!Number.isSafeInteger(last?.tx) || !Number.isSafeInteger(last?.ty)) return null;
+        patch.bWidth = last.tx - tx + 1;
+        patch.bHeight = last.ty - ty + 1;
+        if (patch.bWidth * patch.bHeight !== entries.length) return null;
+      }
+      const size = footprintSize(patch);
+      if (!size || (b.bWidth != null && b.bWidth !== size.w) || (b.bHeight != null && b.bHeight !== size.h)) return null;
+      patch.bWidth = size.w;
+      patch.bHeight = size.h;
+      patch.building = { ...b, bWidth: size.w, bHeight: size.h };
+      patch.buildingPartOf = null;
+    }
+    cells.set(key, { tx, ty, patch });
+  }
 
-  const patch = {};
-  let hasField = false;
-  for (const key of TILE_MUTATE_PATCH_KEYS) {
-    if (DANGEROUS_KEYS.has(key)) continue;
-    if (Object.prototype.hasOwnProperty.call(entry, key) && entry[key] !== undefined) {
-      patch[key] = entry[key];
-      hasField = true;
+  for (const { tx, ty, patch } of cells.values()) {
+    if (!patch.building) continue;
+    for (let dy = 0; dy < patch.bHeight; dy++) {
+      for (let dx = 0; dx < patch.bWidth; dx++) {
+        if (!dx && !dy) continue;
+        const key = `${tx + dx},${ty + dy}`;
+        let part = cells.get(key);
+        if (!part) {
+          if (entries.length > 1) return null;
+          part = { tx: tx + dx, ty: ty + dy, patch: {} };
+          cells.set(key, part);
+        }
+        const bp = part.patch.buildingPartOf;
+        if (part.patch.building || part.patch.bWidth != null || part.patch.bHeight != null || bp === null ||
+            (bp && (bp.ox !== tx || bp.oy !== ty || bp.id !== patch.building.id))) return null;
+        part.patch.building = null;
+        part.patch.buildingPartOf = { ox: tx, oy: ty, id: patch.building.id };
+      }
     }
   }
-  if (!hasField) return false;
-  if (typeof WorldMod.applyTileMutation === 'function') {
-    const res = WorldMod.applyTileMutation(w, tx, ty, patch);
-    return !!res?.ok;
+
+  for (const cell of cells.values()) {
+    const { tx, ty, patch } = cell;
+    if (!Number.isSafeInteger(tx) || !Number.isSafeInteger(ty)) return null;
+    const bp = patch.buildingPartOf;
+    if (bp) {
+      const anchor = cells.get(`${bp.ox},${bp.oy}`)?.patch || WorldMod.getTile(world, bp.ox, bp.oy, false);
+      if (anchor?.building?.id !== bp.id || (tx === bp.ox && ty === bp.oy)) return null;
+      const size = footprintSize(anchor);
+      if (!size || tx < bp.ox || ty < bp.oy || tx >= bp.ox + size.w || ty >= bp.oy + size.h) return null;
+    }
+    cell.tile = WorldMod.getTile(world, tx, ty, true);
+    if (!cell.tile) return null;
+    if (patch.building === null && patch.buildingPartOf === undefined && cell.tile.buildingPartOf &&
+        !WorldMod.getBuildingAnchorTile(world, cell.tile)) patch.buildingPartOf = null;
   }
-  return false;
+  return cells;
 }
 
 function applyTileMutatePatch(game, payload, msgLayer = null) {
   if (!game || !payload || typeof payload !== 'object') return false;
-  const rawDefault = (typeof payload.layer === 'string' && payload.layer)
-    ? payload.layer
-    : ((typeof msgLayer === 'string' && msgLayer) ? msgLayer : 'surface');
-  if (!ALLOWED_WORLD_LAYERS.has(rawDefault)) return false;
-  if (Array.isArray(payload.tiles)) {
-    let anyApplied = false;
-    const count = Math.min(payload.tiles.length, 256);
-    for (let i = 0; i < count; i++) {
-      if (applyTileMutateEntry(game, payload.tiles[i], rawDefault)) {
-        anyApplied = true;
+  const layer = payload.layer || msgLayer || 'surface';
+  const world = ALLOWED_WORLD_LAYERS.has(layer) && getWorldForLayer(game, layer);
+  const entries = Array.isArray(payload.tiles) ? payload.tiles : [payload];
+  if (!world || !entries.length || entries.length > 256) return false;
+  const cells = prepareTileMutations(world, entries, layer, payload.reason === 'building_footprint');
+  if (!cells) return false;
+
+  // 结构字段集中提交，避免 applyTileMutation 每写入一个副格都扫描全图。
+  let topologyChanged = false;
+  world._suppressMultiBlockAutoRecompute = (world._suppressMultiBlockAutoRecompute || 0) + 1;
+  try {
+    for (const { tile, patch } of cells.values()) {
+      const old = tile.building;
+      const prev = tile.buildingPartOf;
+      const next = patch.buildingPartOf;
+      if ((old && patch.building !== undefined &&
+          (old.id !== patch.building?.id || tile.bWidth !== patch.bWidth || tile.bHeight !== patch.bHeight)) ||
+          (prev && next !== undefined && (next?.ox !== prev.ox || next?.oy !== prev.oy || next?.id !== prev.id))) {
+        WorldMod.removeMultiTileBuilding(world, tile.x, tile.y, { skipRecompute: true });
+        topologyChanged = true;
       }
     }
-    return anyApplied;
+    for (const { tile, tx, ty, patch } of cells.values()) {
+      const { building, bWidth, bHeight, buildingPartOf, ...terrain } = patch;
+      if (Object.keys(terrain).length) WorldMod.applyTileMutation(world, tx, ty, terrain);
+      if (building === undefined && buildingPartOf === undefined && bWidth === undefined && bHeight === undefined) continue;
+      if (building !== undefined) {
+        if (building?.id !== tile.building?.id || !!building?.blueprint !== !!tile.building?.blueprint) topologyChanged = true;
+        tile.building = building;
+      }
+      if (buildingPartOf !== undefined) {
+        if (buildingPartOf && !tile.buildingPartOf) topologyChanged = true;
+        tile.buildingPartOf = buildingPartOf && { ...buildingPartOf };
+      }
+      if (bWidth != null) tile.bWidth = bWidth;
+      else if (bWidth === null || !tile.building) delete tile.bWidth;
+      if (bHeight != null) tile.bHeight = bHeight;
+      else if (bHeight === null || !tile.building) delete tile.bHeight;
+      WorldMod.markTileDirty(world, tile);
+    }
+  } finally {
+    world._suppressMultiBlockAutoRecompute--;
   }
-  return applyTileMutateEntry(game, payload, rawDefault);
+  if (topologyChanged || world._multiBlockDirty) WorldMod.recomputeMultiBlockStructures(world);
+  for (const { tile } of cells.values()) {
+    if (tile.building && (tile.bWidth > 1 || tile.bHeight > 1)) {
+      const footprint = getOutgoingFootprint(world, tile);
+      if (footprint?.length) rememberFootprint(footprint);
+    } else if (!tile.buildingPartOf) {
+      knownFootprints.delete(tile);
+    }
+  }
+  return true;
 }
 
 // #13 立即回放暂停期间暂存的地块变更队列（严格校验同会话代次）
@@ -2402,6 +2573,7 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
         mp._deferredWorldSync = { gen: mp._sessionGen, msg: { kind: 'world_sync', payload: mp.worldMeta } };
       }
     }
+    if (blockReason === null || blockReason === 'paused') rememberExistingFootprints(game);
     return;
   }
 

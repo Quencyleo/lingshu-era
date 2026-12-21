@@ -1735,7 +1735,7 @@ function actV322RealmBreak() {
     { typeId: 'zombie', dx: 150, dy: -48, arch: 'flanker' },
     { typeId: 'zombie', dx: 165, dy: 52, arch: 'flanker' },
     { typeId: 'raider', dx: 215, dy: -20, arch: 'skirmisher' },
-    { typeId: 'golem',  dx: 225, dy: 38, arch: 'charger' },
+    { typeId: 'cave_golem', dx: 225, dy: 38, arch: 'charger' },
   ];
   let spawned = 0;
   for (const sp of squadSpecs) {
@@ -1747,6 +1747,7 @@ function actV322RealmBreak() {
         target: { tx: Math.floor(sx / TILE_SIZE), ty: Math.floor(sy / TILE_SIZE) },
         minTiles: 3,
         maxTiles: 9,
+        maxSearchNodes: 512,
         clearanceRadius: 0,
         avoidRock: true,
         isHostile: true,
@@ -1756,7 +1757,7 @@ function actV322RealmBreak() {
         sy = spot.ty * TILE_SIZE + 16;
       }
     }
-    const en = EntitiesMod.createEnemy?.(sx, sy, sp.typeId, 1.0);
+    const en = EntitiesMod.createEnemy?.(sp.typeId, sx, sy, 1.0);
     if (en) {
       en.aggro = true;
       EnemyAIMod.assignEnemyArchetype?.(en);
