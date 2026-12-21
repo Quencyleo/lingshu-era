@@ -9,10 +9,11 @@
 //                                 fish_bite fish_perfect reforge_anvil reforge_legend boss_telegraph boss_phase2 firework
 //                                 combo_detonate overclock_on shield_reflect realm_portal wave_horn
 //                                 formation_hum formation_hit formation_break boss_victory_hush
+//                                 mine_granite mine_slate mine_copper mine_crystal cave_breakthrough warning_bell guardian_roar
 //                           opts: { volume?: 0..2, pan?: -1..1 }（可选）；亦提供 .playSfx(type, opts?) 别名
 //   .startBgm() / .stopBgm()
 //   .toggleMute() -> boolean muted
-//   .setMood(mood, opts?)   mood: 'day' | 'night' | 'combat' | 'siege' | 'cavern' | 'space' | 'festival' | 'realm' | 'boss' | 'apex'（默认 'day'）
+//   .setMood(mood, opts?)   mood: 'day' | 'night' | 'combat' | 'siege' | 'cavern' | 'space' | 'festival' | 'realm' | 'boss' | 'apex' | 'guardian'（默认 'day'）
 //   .setBossPhase(phase)    phase: 1 | 2 | 3（一阶紧张旋律 / 二阶强烈战鼓滚奏 / 三阶归宗重现开局首日古筝主旋律）
 //   .setWeatherAmbience(w)  weatherId: 'clear' | 'rain' | 'fog' | 'snow' | 'blood'（灵雨柔和雨丝 + 远处低沉春雷）
 //   .getMood() / .getBossPhase() / .getWeatherAmbience() / .setMuted(b) / .isMuted() / .setVolume(v) / .setMusicVolume(v) / .setSfxVolume(v) / .setAmbienceVolume(v)
@@ -40,8 +41,9 @@ const MOODS = {
   realm:    { bpm: 68,  steps: 16, sub: 4, level: 0.82, lp: 8200,  rev: 0.56, echo: 3.0 },
   boss:     { bpm: 132, steps: 16, sub: 4, level: 0.48, lp: 15000, rev: 0.24, echo: 2.0 },
   apex:     { bpm: 118, steps: 16, sub: 4, level: 0.48, lp: 15500, rev: 0.36, echo: 3.0 },
+  guardian: { bpm: 96,  steps: 16, sub: 4, level: 0.56, lp: 13500, rev: 0.44, echo: 3.0 },
 };
-// 阶段直呼别名（支持 setMood('boss2') / setMood('apex_phase3') 等直观写法）
+// 阶段直呼别名（支持 setMood('boss2') / setMood('apex_phase3') / setMood('guardian2') 等直观写法）
 const MOOD_ALIAS = {
   boss1: ['boss', 1], boss_phase1: ['boss', 1],
   boss2: ['boss', 2], boss_phase2: ['boss', 2],
@@ -50,6 +52,9 @@ const MOOD_ALIAS = {
   apex2: ['apex', 2], apex_phase2: ['apex', 2],
   apex3: ['apex', 3], apex_phase3: ['apex', 3],
   apex_guizong: ['apex', 3], apex_homecoming: ['apex', 3],
+  guardian1: ['guardian', 1], guardian_phase1: ['guardian', 1],
+  guardian2: ['guardian', 2], guardian_phase2: ['guardian', 2],
+  guardian3: ['guardian', 3], guardian_phase3: ['guardian', 3],
 };
 const SFX_GAIN = 1.8; // 音效总线内部增益：保证打击反馈永远压过配乐
 // 单项音效响度微调（离线渲染测得后平衡）
@@ -61,6 +66,8 @@ const TRIM = {
   boss_telegraph: 1.15, boss_phase2: 0.85, firework: 1.0,
   combo_detonate: 0.92, overclock_on: 1.08, shield_reflect: 1.25, realm_portal: 1.05, wave_horn: 0.9,
   formation_hum: 1.0, formation_hit: 1.2, formation_break: 0.88, boss_victory_hush: 0.96,
+  mine_granite: 1.35, mine_slate: 2.0, mine_copper: 1.35, mine_crystal: 1.3,
+  cave_breakthrough: 1.0, warning_bell: 0.95, guardian_roar: 0.85,
 };
 
 // 白昼：古筝和弦进行（五声度数，0 = D3）
@@ -80,8 +87,9 @@ const DRUMS = {
   combat: ['B.rBM.r.B.rBM.rM', 'B.rBM.r.B.rBMcrM', 'B.rBM.r.B.rBM.rM', 'B.rBM.r.B.MMMMMM'],
   siege:  ['B..rB.rMB..rB.MM', 'B..rBcrMB..rB.MM', 'B..rB.rMB..rBcMM', 'B.B.B.B.BMBMMMMM'],
   space:  ['B..rB.M.B.rBM.rM', 'B..rB.M.B.rBMcrM', 'B.r.B.M.B.rBM.M.', 'B.rBM.M.BMBMMMMM'],
-  boss:   ['B.rBM.rBB.rBM.rM', 'B.rBMcrBB.rBM.MM', 'B.rBM.rBB.rBMcrM', 'B.BMB.BMBMMMMMMM'],
-  apex:   ['B..rB.M.B.rBM.rM', 'B.rBM.M.B.rBMcrM', 'B.r.B.M.B.rBM.MM', 'B.BMB.BMBMMMMMMM'],
+  boss:     ['B.rBM.rBB.rBM.rM', 'B.rBMcrBB.rBM.MM', 'B.rBM.rBB.rBMcrM', 'B.BMB.BMBMMMMMMM'],
+  apex:     ['B..rB.M.B.rBM.rM', 'B.rBM.M.B.rBMcrM', 'B.r.B.M.B.rBM.MM', 'B.BMB.BMBMMMMMMM'],
+  guardian: ['B...r.B.M.B..rM.', 'B...r.B.M.B.crM.', 'B..r..B.M.B..rMM', 'B.B.M.B.M.BMMMMM'],
 };
 // 战斗低音铜管riff [步, 度数, 时值步]（D 小五声，0 = D2）
 const RIFF_COMBAT = [[0, 0, 2], [3, 0, 1], [4, 2, 2], [6, 0, 1], [8, 3, 2], [11, 2, 1], [12, 1, 2], [14, 0, 2]];
@@ -169,6 +177,20 @@ const APEX_HOME_FLUTE = [
   [[0, 11, 6], [6, 12, 2], [8, 13, 8]],
   [[0, 14, 6], [6, 13, 2], [8, 12, 8]],
 ];
+// 太古山灵交锋：编钟 + 古笛 + 深沉战鼓（8小节远古祭礼五声进行，D小五声）
+const GUARDIAN_ROOTS = [0, 0, -1, -2, 1, 0, -1, 3];
+const GUARDIAN_BELLS = [
+  [[0, 5], [6, 8], [10, 7]],
+  [[0, 7], [6, 5], [12, 4]],
+  [[0, 8], [6, 10], [10, 8], [14, 7]],
+  [[0, 5], [4, 7], [8, 8], [12, 5]],
+];
+const GUARDIAN_FLUTE = [
+  [[0, 10, 6], [6, 12, 4], [10, 11, 6]],
+  [[0, 10, 4], [4, 8, 6], [10, 7, 6]],
+  [[0, 11, 6], [6, 12, 4], [10, 13, 6]],
+  [[0, 12, 4], [4, 11, 4], [8, 10, 8]],
+];
 
 // 新旧键名别名（方便其他模块调用直觉名称）
 const ALIAS = {
@@ -201,6 +223,10 @@ const ALIAS = {
   array_hit: 'formation_hit', dome_hit: 'formation_hit',
   array_break: 'formation_break', pillar_break: 'formation_break',
   victory_hush: 'boss_victory_hush', apex_victory: 'boss_victory_hush',
+  granite: 'mine_granite', slate: 'mine_slate', copper_ore: 'mine_copper', crystal_ore: 'mine_crystal',
+  cavern_open: 'cave_breakthrough', breakthrough: 'cave_breakthrough',
+  pass_bell: 'warning_bell', alarm_bell: 'warning_bell',
+  mountain_roar: 'guardian_roar', spirit_roar: 'guardian_roar',
 };
 // 每种音效最小触发间隔（毫秒），防止机枪式叠音爆音
 const THROTTLE = {
@@ -212,6 +238,8 @@ const THROTTLE = {
   boss_telegraph: 160, boss_phase2: 450, firework: 110,
   combo_detonate: 140, overclock_on: 240, shield_reflect: 65, realm_portal: 220, wave_horn: 400,
   formation_hum: 260, formation_hit: 70, formation_break: 280, boss_victory_hush: 600,
+  mine_granite: 42, mine_slate: 42, mine_copper: 42, mine_crystal: 45,
+  cave_breakthrough: 240, warning_bell: 350, guardian_roar: 450,
 };
 const CRITICAL = new Set([
   'achievement', 'boss', 'gong', 'warn', 'hurt', 'click',
@@ -219,6 +247,7 @@ const CRITICAL = new Set([
   'fish_bite', 'fish_perfect', 'reforge_legend', 'boss_telegraph', 'boss_phase2',
   'combo_detonate', 'overclock_on', 'realm_portal', 'wave_horn',
   'formation_hum', 'formation_break', 'boss_victory_hush',
+  'cave_breakthrough', 'warning_bell', 'guardian_roar',
 ]);
 
 const R = (amt = 0.08) => 1 + (Math.random() - 0.5) * amt;
@@ -1330,9 +1359,12 @@ export class SoundEngine {
       optPhase = opts.phase;
     }
     const prevWant = this._wantMood;
-    const isBossMood = m === 'boss' || m === 'apex';
-    const leavingBossMood = (prevWant === 'boss' || prevWant === 'apex' || this._mood === 'boss' || this._mood === 'apex') && !isBossMood;
-    const isCalmMood = m !== 'boss' && m !== 'apex' && m !== 'combat' && m !== 'siege' && m !== 'space';
+    const isBossMood = m === 'boss' || m === 'apex' || m === 'guardian';
+    const leavingBossMood = (
+      prevWant === 'boss' || prevWant === 'apex' || prevWant === 'guardian'
+      || this._mood === 'boss' || this._mood === 'apex' || this._mood === 'guardian'
+    ) && !isBossMood;
+    const isCalmMood = m !== 'boss' && m !== 'apex' && m !== 'guardian' && m !== 'combat' && m !== 'siege' && m !== 'space';
     if (m !== prevWant) {
       this._wantMood = m;
       this._wantSince = (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -1343,7 +1375,7 @@ export class SoundEngine {
     if (optPhase != null) {
       this.setBossPhase(optPhase);
     } else if (leavingBossMood || isCalmMood) {
-      // P1-12: 离开 Boss/Apex 曲风或切回探索曲风时强制确定性复位至 Phase 1
+      // P1-12: 离开 Boss/Apex/Guardian 曲风或切回探索曲风时强制确定性复位至 Phase 1
       this._bossPhase = 1;
     }
     return m;
@@ -1353,13 +1385,13 @@ export class SoundEngine {
     return this._wantMood;
   }
 
-  // P1-12 确定性 Boss / 终极试炼阶段调度（1|2|3）：状态驱动三乐章切换，绝不依赖音效触发
+  // P1-12 确定性 Boss / 终极试炼 / 太古山灵阶段调度（1|2|3）：状态驱动三乐章切换，绝不依赖音效触发
   setBossPhase(phase) {
     const n = Number(phase);
     const p = Number.isFinite(n) ? clamp(Math.round(n), 1, 3) : 1;
     const prev = this._bossPhase;
     this._bossPhase = p;
-    const inBattle = this._mood === 'boss' || this._mood === 'apex' || this._mood === 'space' || this._mood === 'siege' || this._mood === 'combat';
+    const inBattle = this._mood === 'boss' || this._mood === 'apex' || this._mood === 'guardian' || this._mood === 'space' || this._mood === 'siege' || this._mood === 'combat';
     if (p !== prev && inBattle && this.ctx && this.ctx.state === 'running' && this.musicBus && !this.muted && !this.isVictoryHushActive()) {
       const t = this.ctx.currentTime + 0.02;
       const cfg = MOODS[this._mood] || MOODS.boss;
@@ -1451,11 +1483,11 @@ export class SoundEngine {
   _maybeSwitchMood() {
     const want = this._wantMood;
     if (want === this._mood) return;
-    const intense = want === 'combat' || want === 'siege' || want === 'space' || want === 'boss' || want === 'apex';
-    const curIntense = this._mood === 'combat' || this._mood === 'siege' || this._mood === 'space' || this._mood === 'boss' || this._mood === 'apex';
+    const intense = want === 'combat' || want === 'siege' || want === 'space' || want === 'boss' || want === 'apex' || want === 'guardian';
+    const curIntense = this._mood === 'combat' || this._mood === 'siege' || this._mood === 'space' || this._mood === 'boss' || this._mood === 'apex' || this._mood === 'guardian';
     const cfg = MOODS[this._mood];
     if (intense || want === 'realm') {
-      if (this._barStep % cfg.sub !== 0) return; // 下一拍立即切入战斗 / Boss / 终极试炼 / 深空 / 秘境
+      if (this._barStep % cfg.sub !== 0) return; // 下一拍立即切入战斗 / Boss / 山灵 / 终极试炼 / 深空 / 秘境
     } else {
       const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (curIntense && nowMs - this._wantSince < 3500) return; // 战斗余韵，防止来回抖动
@@ -1478,7 +1510,7 @@ export class SoundEngine {
     this.musicRev.gain.setTargetAtTime(cfg.rev, now, 0.8);
     this.echoDelay.delayTime.setTargetAtTime(clamp(sd * cfg.echo, 0.25, 0.9), now, 0.3);
 
-    const wasCalm = prev !== 'combat' && prev !== 'siege' && prev !== 'space' && prev !== 'boss' && prev !== 'apex';
+    const wasCalm = prev !== 'combat' && prev !== 'siege' && prev !== 'space' && prev !== 'boss' && prev !== 'apex' && prev !== 'guardian';
     if (m === 'combat' && wasCalm) {
       this._taiko(t, 0.12, 'big');
       this._taiko(t + 0.07, 0.09, 'big');
@@ -1529,6 +1561,13 @@ export class SoundEngine {
       [0, 1, 3, 5].forEach((d, i) => {
         this._guqin(pf(MIN, d + 5, D3), 0.03, 2.4, t + 0.08 + i * 0.11, true, -0.4 + i * 0.26, 0.45);
       });
+    } else if (m === 'guardian') {
+      // 太古山灵交锋入场：沉重山岳大鼓 + 远古青铜编钟五度 + 苍茫古笛长啸 + 镇山铜锣
+      this._taiko(t, 0.14, 'big');
+      this._gongHit(98.0, 0.06, 3.6, t + 0.02);
+      this._bianzhong(293.66, 0.044, 2.6, t + 0.04, -0.35);
+      this._bianzhong(440.0, 0.036, 2.5, t + 0.14, 0.35);
+      this._flute(587.33, 0.024, 2.6, t + 0.18);
     } else if (!wasCalm) {
       // 战斗结束：一声余韵锣 + 古筝下行
       this._gongHit(146.83, 0.035, 3, t);
@@ -1548,6 +1587,7 @@ export class SoundEngine {
       case 'realm': return this._mRealm(s, bar, t, sd);
       case 'boss': return this._mBoss(s, bar, t, sd);
       case 'apex': return this._mApex(s, bar, t, sd);
+      case 'guardian': return this._mGuardian(s, bar, t, sd);
       default: return this._mDay(s, bar, t, sd);
     }
   }
@@ -2088,6 +2128,66 @@ export class SoundEngine {
       for (let i = 0; i < 8; i++) {
         this._starPluck(pf(MAJ, 5 + i, D3), 0.018 + i * 0.0024, 1.0, t + i * 0.045, -0.55 + i * 0.16);
       }
+    }
+  }
+
+  // 太古山灵交锋：庄严青铜编钟 + 苍茫悠远古笛 + 深沉远古战鼓（支持 1|2|3 阶段确定性升阶）
+  _mGuardian(s, bar, t, sd) {
+    const cyc = bar % 8;
+    const p2 = this._bossPhase >= 2;
+    const p3 = this._bossPhase >= 3;
+    const scale = p3 ? MAJ : MIN;
+    const rootDeg = GUARDIAN_ROOTS[cyc];
+    const rootLow = pf(scale, rootDeg, 73.42);
+
+    // 1. 山脉地脉低沉呼吸托底
+    if (s === 0) {
+      this._realmPulse(rootLow, p2 ? 0.046 : 0.038, sd * 17.5, t);
+    }
+
+    // 2. 深沉战鼓祭礼节拍（二阶段自动叠加强烈战鼓滚奏）
+    const dPat = DRUMS.guardian[bar % 4][s];
+    const boost = bar % 4 === 3 && s >= 10 ? 0.78 + (s - 10) * 0.06 : 1;
+    if (dPat === 'B') this._taiko(t, (p2 ? 0.145 : 0.13) * boost, 'big');
+    else if (dPat === 'M') this._taiko(t, (p2 ? 0.08 : 0.066) * boost, 'mid');
+    else if (dPat === 'r') this._taiko(t, 0.028, 'rim');
+    else if (dPat === 'c') this._cymbal(t, p2 ? 0.024 : 0.018, 0.45);
+    if (p2) {
+      if (s === 12 && bar % 2 === 1) this._drumRoll(t, sd, 6, 0.078);
+      else if (s === 4 && bar % 2 === 0) this._taiko(t, 0.095, 'big');
+    }
+
+    // 3. 庄严青铜编钟和鸣（低沉主钟 + 山谷立体声回响）
+    GUARDIAN_BELLS[bar % 4].forEach(([st, deg]) => {
+      if (st === s) {
+        const pan = st === 0 ? -0.38 : st >= 10 ? 0.38 : 0.12;
+        this._bianzhong(pf(scale, rootDeg + deg, D3), st === 0 ? 0.042 : 0.03, sd * 12, t, pan);
+      }
+    });
+    if (s === 0 && bar % 2 === 0) {
+      this._bianzhong(pf(scale, rootDeg, D3), 0.036, sd * 16, t, -0.18);
+    }
+
+    // 4. 苍茫悠远古笛主旋律（高耸山巅的肃穆仙韵）
+    if (p2 || cyc >= 2) {
+      GUARDIAN_FLUTE[bar % 4].forEach(([st, deg, len]) => {
+        if (st === s) {
+          const ff = pf(scale, deg, D3);
+          this._flute(ff, p2 ? 0.026 : 0.022, len * sd * 0.95, t);
+          if (p3 && len >= 6) {
+            this._starPluck(ff, 0.026, 1.35, t + 0.02, 0.3);
+          }
+        }
+      });
+    }
+
+    // 5. 古琴山岳低音与泛音应答 + 8小节镇山大铜锣
+    if (bar % 2 === 1 && (s === 4 || s === 12)) {
+      this._guqin(pf(scale, rootDeg + (s === 4 ? 5 : 8), D3), 0.032, sd * 10, t, true, s === 4 ? -0.42 : 0.42, 0.44);
+    }
+    if (s === 0 && cyc === 0) {
+      this._gongHit(98.0, 0.056, 3.6, t);
+      if (bar > 0) this._cymbal(t, 0.026, 1.2);
     }
   }
 
@@ -3013,5 +3113,158 @@ export class SoundEngine {
     [1479.98, 1760.0, 2349.32].forEach((f, i) => {
       this._chime(f, 0.018 - i * 0.002, tv + 0.55 + i * 0.11, o, 0, (i - 1) * 0.45, 1.8);
     });
+  }
+
+  // 凿花岗岩：厚重钝响（低频闷砸 + 沉重石屑，无金属尾鸣）
+  _s_mine_granite(t, v, p) {
+    const o = this._voice(v, p, 0.09);
+    const r = R(0.12);
+    this._osc(o, { type: 'sine', f0: 148 * r, f1: 50, t, dur: 0.12, vol: 0.095, atk: 0.001 });
+    this._osc(o, { type: 'triangle', f0: 215 * r, f1: 82, t, dur: 0.095, vol: 0.068, atk: 0.001, filter: { type: 'lowpass', f0: 720, q: 0.8 } });
+    this._nz(o, { t, dur: 0.075, vol: 0.078, ftype: 'bandpass', f0: 680 * r, f1: 240, q: 1.1, atk: 0.001 });
+    this._nz(o, { t: t + 0.008, dur: 0.11, vol: 0.042, ftype: 'lowpass', f0: 420, f1: 140, q: 0.7, atk: 0.004, brown: true });
+    this._nz(o, { t: t + 0.02, dur: 0.028, vol: 0.026, ftype: 'bandpass', f0: 1120 * r, q: 2.0, atk: 0.001 });
+  }
+
+  // 凿页岩：脆裂层断（干脆片石崩裂 + 错落层片剥落声）
+  _s_mine_slate(t, v, p) {
+    const o = this._voice(v, p, 0.12);
+    const r = R(0.14);
+    // 主干脆裂
+    this._osc(o, { type: 'triangle', f0: 420 * r, f1: 175 * r, t, dur: 0.058, vol: 0.082, atk: 0.001 });
+    this._nz(o, { t, dur: 0.036, vol: 0.11, ftype: 'bandpass', f0: 2450 * r, f1: 1300, q: 1.8, atk: 0.001 });
+    // 两道错落层岩崩片声
+    this._nz(this._pan(o, clamp(p - 0.22, -0.9, 0.9)), { t: t + 0.022, dur: 0.026, vol: 0.075, ftype: 'bandpass', f0: 1850 * r, q: 2.2, atk: 0.001 });
+    this._nz(this._pan(o, clamp(p + 0.24, -0.9, 0.9)), { t: t + 0.048, dur: 0.03, vol: 0.062, ftype: 'bandpass', f0: 2950 * r, q: 2.1, atk: 0.001 });
+    this._nz(o, { t: t + 0.015, dur: 0.095, vol: 0.028, ftype: 'highpass', f0: 2100, q: 0.7, atk: 0.003 });
+  }
+
+  // 凿铜矿：清脆铜鸣（利落镐击 + 温润赤铜金属泛音列）
+  _s_mine_copper(t, v, p) {
+    const o = this._voice(v, p, 0.18, 0.08);
+    const r = R(0.1);
+    this._osc(o, { type: 'triangle', f0: 290 * r, f1: 112, t, dur: 0.068, vol: 0.065, atk: 0.001 });
+    this._nz(o, { t, dur: 0.025, vol: 0.072, ftype: 'highpass', f0: 3100, q: 0.8, atk: 0.001 });
+    // 清脆赤铜金属共鸣簇
+    [
+      [1180, 0.038, 0.38],
+      [1785, 0.026, 0.29],
+      [2890, 0.016, 0.21],
+      [4120, 0.009, 0.14],
+    ].forEach(([f, a, d]) => {
+      this._osc(o, { type: 'sine', f0: f * r, f1: f * 0.996 * r, t: t + 0.002, dur: d, vol: a, atk: 0.001 });
+    });
+  }
+
+  // 凿晶脉：晶脉泛音（清透琉璃敲击 + 五声高晶泛音微光 + 碎晶跌落）
+  _s_mine_crystal(t, v, p) {
+    const o = this._voice(v, p, 0.28, 0.22);
+    const r = R(0.08);
+    this._osc(o, { type: 'sine', f0: 460 * r, f1: 190, t, dur: 0.055, vol: 0.042, atk: 0.001 });
+    this._nz(o, { t, dur: 0.02, vol: 0.048, ftype: 'highpass', f0: 4500, q: 0.8, atk: 0.001 });
+    // 晶脉空灵泛音列（带轻拍频闪耀）
+    [
+      [1760, 0.034, 0.58],
+      [1764, 0.018, 0.52],
+      [2637, 0.024, 0.44],
+      [3520, 0.015, 0.34],
+      [5274, 0.008, 0.22],
+    ].forEach(([f, a, d]) => {
+      this._osc(o, { type: 'sine', f0: f * r, t: t + 0.003, dur: d, vol: a, atk: 0.001 });
+    });
+    // 两粒碎晶星光回响
+    this._osc(this._pan(o, clamp(p - 0.3, -0.9, 0.9)), { type: 'sine', f0: 3951 * r, t: t + 0.045, dur: 0.18, vol: 0.012, atk: 0.002 });
+    this._osc(this._pan(o, clamp(p + 0.3, -0.9, 0.9)), { type: 'sine', f0: 4698 * r, t: t + 0.095, dur: 0.16, vol: 0.01, atk: 0.002 });
+  }
+
+  // 凿穿山腹洞厅：落石崩塌 → 空谷幽风洞厅回声 → 清脆暗泉水滴与玉磬发现和弦
+  _s_cave_breakthrough(t, v, p) {
+    const o = this._voice(v, p, 0.56, 0.48);
+    // 1. 岩壁贯通崩落
+    this._osc(o, { type: 'sine', f0: 128, f1: 36, t, dur: 0.48, vol: 0.13, atk: 0.003 });
+    this._nz(o, { t, dur: 0.58, vol: 0.09, ftype: 'lowpass', f0: 1100, f1: 150, q: 0.7, atk: 0.005 });
+    this._nz(o, { t: t + 0.03, dur: 0.72, vol: 0.055, ftype: 'lowpass', f0: 320, f1: 90, q: 0.7, atk: 0.04, brown: true });
+    for (let i = 0; i < 4; i++) {
+      this._nz(this._pan(o, (i % 2 === 0 ? -0.45 : 0.45)), { t: t + 0.06 + i * 0.075, dur: 0.035, vol: 0.036, ftype: 'bandpass', f0: 950 + i * 260, q: 1.6, atk: 0.001 });
+    }
+    // 2. 空谷洞厅幽风涌流与低沉石室共鸣
+    this._nz(o, { t: t + 0.08, dur: 1.75, vol: 0.044, ftype: 'bandpass', f0: 240, fm: 680, f1: 195, q: 2.5, atk: 0.28 });
+    this._osc(o, { type: 'sine', f0: 146.83, t: t + 0.12, dur: 1.65, vol: 0.034, atk: 0.34, hold: 0.35 });
+    this._osc(o, { type: 'sine', f0: 220.0, t: t + 0.16, dur: 1.55, vol: 0.022, atk: 0.36 });
+    // 3. 洞府水滴与发现玉磬三音
+    this._osc(this._pan(o, -0.4), { type: 'sine', f0: 780, f1: 1560, glide: 0.05, t: t + 0.24, dur: 0.1, vol: 0.024, atk: 0.002 });
+    this._osc(this._pan(o, 0.42), { type: 'sine', f0: 1020, f1: 2040, glide: 0.05, t: t + 0.44, dur: 0.1, vol: 0.02, atk: 0.002 });
+    [587.33, 880.0, 1174.66].forEach((f, i) => {
+      this._chime(f, 0.022 - i * 0.003, t + 0.28 + i * 0.11, o, 0, (i - 1) * 0.42, 1.85);
+    });
+  }
+
+  // 警世灵钟：低沉悠远古青铜关钟（沉重撞木 + 慢拍频巨钟泛音列，响彻山关）
+  _s_warning_bell(t, v, p) {
+    const o = this._voice(v, p, 0.52, 0.36);
+    this._duck(0.62, 1.4);
+    // 1. 巨木撞钟闷响
+    this._nz(o, { t, dur: 0.075, vol: 0.075, ftype: 'lowpass', f0: 480, f1: 140, q: 0.7, atk: 0.002 });
+    this._osc(o, { type: 'sine', f0: 94, f1: 66, t, dur: 0.18, vol: 0.085, atk: 0.003 });
+    // 2. 古青铜巨钟经典泛音列（含 0.55Hz 慢拍频与苍凉小三度泛音）
+    [
+      [110.0, 0.085, 3.4],
+      [110.55, 0.058, 3.25],
+      [220.0, 0.052, 2.75],
+      [220.9, 0.032, 2.55],
+      [261.63, 0.026, 2.1],
+      [329.63, 0.022, 1.75],
+      [440.0, 0.018, 1.45],
+      [660.0, 0.009, 0.95],
+      [880.0, 0.006, 0.68],
+    ].forEach(([f, a, d], i) => {
+      this._osc(o, { type: 'sine', f0: f * 1.004, f1: f, glide: 0.12, t: t + 0.004, dur: d, vol: a, atk: 0.004 + i * 0.0015 });
+    });
+  }
+
+  // 太古山灵怒吼：大地板块低频震颤 + 远古巨灵共振峰长啸 + 镇山铜锣余威
+  _s_guardian_roar(t, v, p) {
+    const o = this._voice(v, p, 0.5, 0.24);
+    this._duck(0.34, 1.75);
+    // 1. 太古地鸣重低音（板块错动与巨型山鼓）
+    this._taiko(t, 0.145, 'big', o);
+    this._osc(o, { type: 'sine', f0: 68, f1: 24, t, dur: 2.1, vol: 0.21, atk: 0.015 });
+    this._osc(o, { type: 'triangle', f0: 44, f1: 21, t, dur: 1.65, vol: 0.095, atk: 0.02 });
+    this._nz(o, { t, dur: 2.25, vol: 0.105, ftype: 'lowpass', f0: 195, f1: 52, q: 0.7, atk: 0.12, brown: true });
+    // 2. 太古山灵空腔共振咆哮（三锯齿穿过低沉巨腔共振峰）
+    const ctx = this.ctx;
+    const cavFl = ctx.createBiquadFilter();
+    cavFl.type = 'bandpass';
+    cavFl.Q.value = 3.0;
+    cavFl.frequency.value = 260;
+    cavFl.frequency.setValueAtTime(260, t);
+    cavFl.frequency.exponentialRampToValueAtTime(740, t + 0.36);
+    cavFl.frequency.exponentialRampToValueAtTime(175, t + 1.85);
+    const cavEnv = ctx.createGain();
+    cavEnv.gain.value = 0;
+    cavEnv.gain.setValueAtTime(0.0001, t);
+    cavEnv.gain.linearRampToValueAtTime(0.088, t + 0.22);
+    cavEnv.gain.linearRampToValueAtTime(0.072, t + 0.95);
+    cavEnv.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
+    cavFl.connect(cavEnv);
+    cavEnv.connect(o);
+    [65.41, 67.2, 98.0].forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.value = f;
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.linearRampToValueAtTime(f * 1.32, t + 0.34);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.62, t + 1.85);
+      g.gain.value = i === 2 ? 0.45 : 0.85;
+      osc.connect(g);
+      g.connect(cavFl);
+      osc.start(t);
+      osc.stop(t + 1.95);
+      this._track(osc);
+    });
+    // 3. 山灵远古神威铜锣与岩晶微震
+    this._gongHit(73.42, 0.052, 2.3, t + 0.04, o);
+    this._nz(o, { t: t + 0.06, dur: 0.95, vol: 0.036, ftype: 'bandpass', f0: 1550, f1: 520, q: 1.6, atk: 0.08 });
   }
 }

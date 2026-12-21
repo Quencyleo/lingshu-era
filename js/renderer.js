@@ -45,8 +45,17 @@ function macroNoise2D(tx, ty) {
 }
 
 function hasMountainRock(tile) {
-  return !!(tile && (tile.rock || tile.resource?.isMountainRock || tile.resource?.type === 'mountain_rock'));
+  if (!tile) return false;
+  if (typeof WorldMod.hasMountainRock === 'function') return WorldMod.hasMountainRock(tile);
+  return !!(tile.rock && typeof tile.rock === 'object' && tile.rock.type);
 }
+
+const CANONICAL_PASS_NAMES = {
+  north: '北关·听雪关',
+  west: '西关·铸岳关',
+  east: '东关·归墟关',
+  south: '南关·渡云关',
+};
 
 function getRockType(tile) {
   const r = tile?.rock;
@@ -55,7 +64,20 @@ function getRockType(tile) {
   return 'granite';
 }
 
-const WALL_CONNECT_IDS = new Set(['brick_wall', 'auto_door', 'fortress_gate', 'arrow_turret', 'tesla_turret', 'spirit_pillar']);
+const WALL_CONNECT_IDS = new Set([
+  'brick_wall', 'auto_door', 'fortress_gate', 'arrow_turret', 'tesla_turret',
+  'spirit_pillar', 'pass_gatehouse', 'warning_bell',
+]);
+
+// v2.9 六种山岩材质专属碎屑色板（凿山飞溅颗粒与晶脉闪芒！）
+const ROCK_CHIP_PALETTES = {
+  granite:      { base: '#78716c', hi: '#d6d3d1', glint: null },
+  slate:        { base: '#475569', hi: '#94a3b8', glint: null },
+  marble:       { base: '#cbd5e1', hi: '#ffffff', glint: '#f8fafc' },
+  iron_seam:    { base: '#64748b', hi: '#e2e8f0', glint: '#ffffff' },
+  copper_seam:  { base: '#c2410c', hi: '#fdba74', glint: '#fef08a' },
+  crystal_seam: { base: '#06b6d4', hi: '#a5f3fc', glint: '#38f9d7' },
+};
 function isSolidWallNeighbor(tile) {
   if (!tile) return false;
   if (hasMountainRock(tile)) return true;
@@ -252,6 +274,202 @@ export class PixelRenderer {
     this._afterRainPuddleAlpha = 0;
     this._wasRaining = false;
     this._visTileCache = [];
+    this._passCacheRef = null;
+    this._passCacheWorld = null;
+    this._passCacheRef = null;
+    this._passCacheCount = -1;
+    this._passCacheResolved = false;
+    this._passCacheData = { tileSet: new Set(), gateSet: new Set(), markers: [] };
+
+    // v2.9 流域生态微景青萤池 + 太古山灵苏醒轻震波纹池 + 洞府暖光溢出缓存（零每帧分配）
+    this._cavernWarmCenters = [];
+    this._cavernMouthTiles = [];
+    this._ecoWisps = Array.from({ length: 24 }, (_, i) => ({
+      x: Math.random() * 1600,
+      y: Math.random() * 900,
+      phase: Math.random() * Math.PI * 2,
+      spd: 12 + (i % 5) * 4,
+      sz: i % 4 === 0 ? 3 : 2,
+      jade: i % 3 !== 0,
+    }));
+    this._guardianRipples = Array.from({ length: 6 }, (_, i) => ({
+      phase: i / 6,
+    }));
+  }
+
+  // 解析关隘动态铭牌名称（若因《南关一夜》冠守将之名，实时显示新关名并标记金边！）
+  _resolvePassDisplayName(game, world, mk) {
+    const id = mk?.id || '';
+    const psState = game?.passSiege?.passes?.[id] || game?.passSiege?.[id] || null;
+    const namedMap = game?.passSiege?.namedPasses || game?.passSiege?.honoredNames || null;
+    const wPass = world?.passes?.[id] || (Array.isArray(world?.passes) ? world.passes.find(x => x && x.id === id) : null);
+    const honored = psState?.honoredName || psState?.customName || psState?.displayName
+      || (namedMap && namedMap[id])
+      || wPass?.honoredName || wPass?.customName || null;
+    const defaultName = wPass?.name || mk?.name || CANONICAL_PASS_NAMES[id] || '天然关隘';
+    const name = honored || psState?.name || defaultName;
+    const commander = psState?.commanderName || psState?.commander?.name || wPass?.commanderName || null;
+    const activeSiege = game?.passSiege?.activeSiege || null;
+    const southActive = id === 'south' && (
+      game?.passSiege?.southPassSlice?.status === 'combat' ||
+      game?.passSiege?.southPassSlice?.status === 'awaiting_choice'
+    );
+    const siegeActive = !!(
+      (activeSiege && activeSiege.passId === id && activeSiege.phase !== 'rebuild') ||
+      southActive ||
+      (psState && (
+        psState.siegeActive || psState.underSiege ||
+        (psState.stage && psState.stage !== 'idle' && psState.stage !== 'peace' && psState.stage !== 'rebuild_done')
+      ))
+    );
+    return {
+      name,
+      isHonored: !!(honored || (name && defaultName && name !== defaultName && name !== CANONICAL_PASS_NAMES[id])),
+      commander,
+      siegeActive,
+    };
+  }
+
+  // ===== v2.8.9 对齐 world.passes / World.getPass 四大规范关隘（北关·听雪关 / 西关·铸岳关 / 东关·归墟关 / 南关·渡云关）=====
+  _getPassVisuals(world) {
+    const passes = world?.passes || null;
+    const passCount = passes
+      ? (Array.isArray(passes) ? passes.length : (typeof passes === 'object' ? Object.keys(passes).length : 0))
+      : 0;
+    const hasGetPass = typeof WorldMod.getPass === 'function';
+    if (
+      this._passCacheWorld === world &&
+      this._passCacheRef === passes &&
+      this._passCacheCount === passCount &&
+      (passCount > 0 || !hasGetPass || this._passCacheResolved)
+    ) {
+      return this._passCacheData;
+    }
+    this._passCacheWorld = world;
+    this._passCacheRef = passes;
+    this._passCacheCount = passCount;
+    this._passCacheResolved = false;
+    const tileSet = new Set();
+    const gateSet = new Set();
+    const markers = [];
+
+    let list = [];
+    if (passes && passCount > 0) {
+      list = Array.isArray(passes) ? passes : Object.values(passes);
+    } else if (world && hasGetPass) {
+      for (const pid of ['north', 'west', 'east', 'south']) {
+        const ps = WorldMod.getPass(world, pid);
+        if (ps) list.push(ps);
+      }
+      if (list.length > 0) this._passCacheResolved = true;
+    }
+
+    if (list.length > 0) {
+      const readPt = (pt) => {
+        if (!pt) return null;
+        const rawX = Array.isArray(pt) ? pt[0] : (pt.tx ?? pt.x);
+        const rawY = Array.isArray(pt) ? pt[1] : (pt.ty ?? pt.y);
+        const tx = Math.round(rawX);
+        const ty = Math.round(rawY);
+        if (!Number.isFinite(tx) || !Number.isFinite(ty)) return null;
+        return { tx, ty };
+      };
+      const addPt = (set, pt) => {
+        const p0 = readPt(pt);
+        if (!p0) return null;
+        set.add(`${p0.tx},${p0.ty}`);
+        return p0;
+      };
+      const stampCorridor = (cx, cy, horiz, neg, pos) => {
+        for (let off = -neg; off <= pos; off++) {
+          tileSet.add(`${horiz ? cx : cx + off},${horiz ? cy + off : cy}`);
+        }
+      };
+
+      for (const ps of list) {
+        if (!ps || typeof ps !== 'object') continue;
+        const id = ps.id || '';
+        const name = ps.name || CANONICAL_PASS_NAMES[id] || '天然关隘';
+        const width = Math.max(2, Math.round(ps.minimumWidth || 4));
+        const neg = Math.floor((width - 1) / 2);
+        const pos = Math.ceil((width - 1) / 2);
+        const pts = [];
+
+        // 1) 若提供显式走廊地块集合直接纳入
+        const explicitTiles = ps.tiles || ps.corridorTiles;
+        if (Array.isArray(explicitTiles)) {
+          for (const pt of explicitTiles) addPt(tileSet, pt);
+        }
+        // 2) 按 centerline 逐段插值延展关隘古道宽度（兼容逐格序列与稀疏折线，覆盖东关等跨生态走廊！）
+        if (Array.isArray(ps.centerline) && ps.centerline.length > 0) {
+          const clPts = [];
+          for (let i = 0; i < ps.centerline.length; i++) {
+            const p0 = readPt(ps.centerline[i]);
+            if (p0) clPts.push(p0);
+          }
+          if (clPts.length === 1) {
+            const c = clPts[0];
+            pts.push(c);
+            const horiz = id === 'east' || id === 'west';
+            stampCorridor(c.tx, c.ty, horiz, neg, pos);
+          } else {
+            for (let i = 0; i < clPts.length - 1; i++) {
+              const a = clPts[i];
+              const b = clPts[i + 1];
+              const steps = Math.max(1, Math.ceil(Math.hypot(b.tx - a.tx, b.ty - a.ty)));
+              const horiz = Math.abs(b.tx - a.tx) >= Math.abs(b.ty - a.ty);
+              for (let s = 0; s <= steps; s++) {
+                if (i > 0 && s === 0) continue;
+                const cx = Math.round(a.tx + (b.tx - a.tx) * (s / steps));
+                const cy = Math.round(a.ty + (b.ty - a.ty) * (s / steps));
+                pts.push({ tx: cx, ty: cy });
+                stampCorridor(cx, cy, horiz, neg, pos);
+              }
+            }
+          }
+        } else if (ps.innerAnchor && ps.outerAnchor) {
+          // 兜底：若仅提供内外锚点则平滑插值连线
+          const a = addPt(tileSet, ps.innerAnchor);
+          const b = addPt(tileSet, ps.outerAnchor);
+          if (a && b) {
+            const steps = Math.max(1, Math.ceil(Math.hypot(b.tx - a.tx, b.ty - a.ty)));
+            const horiz = Math.abs(b.tx - a.tx) >= Math.abs(b.ty - a.ty);
+            for (let s = 0; s <= steps; s++) {
+              const cx = Math.round(a.tx + (b.tx - a.tx) * (s / steps));
+              const cy = Math.round(a.ty + (b.ty - a.ty) * (s / steps));
+              pts.push({ tx: cx, ty: cy });
+              stampCorridor(cx, cy, horiz, neg, pos);
+            }
+          }
+        }
+
+        // 3) 关口设防卡口位 (gateSockets) 与关隘铭牌坐标
+        const gPts = [];
+        if (Array.isArray(ps.gateSockets)) {
+          for (const gs of ps.gateSockets) {
+            const gp = addPt(gateSet, gs);
+            if (gp) {
+              tileSet.add(`${gp.tx},${gp.ty}`);
+              gPts.push(gp);
+            }
+          }
+        }
+        let mTx = null, mTy = null;
+        if (gPts.length > 0) {
+          mTx = Math.round(gPts.reduce((s, q) => s + q.tx, 0) / gPts.length);
+          mTy = Math.round(gPts.reduce((s, q) => s + q.ty, 0) / gPts.length);
+        } else if (pts.length > 0) {
+          const mid = pts[Math.floor(pts.length / 2)];
+          mTx = mid.tx; mTy = mid.ty;
+        }
+        if (mTx !== null && mTy !== null) {
+          markers.push({ id, name, tx: mTx, ty: mTy });
+        }
+      }
+    }
+
+    this._passCacheData = { tileSet, gateSet, markers };
+    return this._passCacheData;
   }
 
   resize() {
@@ -277,8 +495,15 @@ export class PixelRenderer {
       : (game?.worlds?.surface || null);
     if (!world || (!world.tiles && !world.chunks)) return;
 
-    const cam = game.camera || { x: (world.spawnX || 44) * TILE_SIZE, y: (world.spawnY || 44) * TILE_SIZE, zoom: 1.25 };
-    const zoom = cam.zoom || 1.25;
+    const rawCam = game.camera;
+    const defCamX = Number.isFinite(game.player?.x) ? game.player.x : (world.spawnX || 44) * TILE_SIZE;
+    const defCamY = Number.isFinite(game.player?.y) ? game.player.y : (world.spawnY || 44) * TILE_SIZE;
+    const cam = {
+      x: Number.isFinite(rawCam?.x) ? rawCam.x : defCamX,
+      y: Number.isFinite(rawCam?.y) ? rawCam.y : defCamY,
+      zoom: (Number.isFinite(rawCam?.zoom) && rawCam.zoom > 0) ? rawCam.zoom : 1.25,
+    };
+    const zoom = cam.zoom;
     const elapsed = game.elapsed || 0;
     const animFrame2 = Math.floor(elapsed * 3) % 2;
     const animFrame4 = Math.floor(elapsed * 5) % 4;
@@ -333,6 +558,12 @@ export class PixelRenderer {
     const sunShadow = getSunShadowVec(game);
     const edges = this.sprites.terrainEdges || {};
     const aoSprites = this.sprites.ao || {};
+    const passVis = game.activeLayer === 'surface' ? this._getPassVisuals(world) : null;
+    const passTileSet = passVis?.tileSet || null;
+    const passGateSet = passVis?.gateSet || null;
+    const showDefenseGuides = !!(game.controlMode === 'colony' || (typeof game.buildSelection === 'string' && WALL_CONNECT_IDS.has(game.buildSelection)));
+    this._cavernWarmCenters.length = 0;
+    this._cavernMouthTiles.length = 0;
 
     // 1. 预采当前视口及外扩 1 格至平坦数组缓存（每格仅 1 次 fetchTile，四邻查询 O(1) 极致 60FPS！）
     const gMinTx = minTx - 1;
@@ -461,22 +692,56 @@ export class PixelRenderer {
               }
             }
 
-            // 天然峡谷关隘古朴土石步径微点缀（自然圆润踏石与砾径，绝无生硬方块色块！）
-            if (tile.isMountainPass && !tile.tilled && !tile.isCourtyard && !selfRock) {
-              const ox = 5 + ((tHash >> 3) % 12);
-              const oy = 6 + ((tHash >> 7) % 12);
-              ctx.fillStyle = 'rgba(138, 118, 88, 0.28)';
-              ctx.fillRect(px + ox - 2, py + oy + 1, 14, 7);
-              ctx.fillRect(px + ox, py + oy - 1, 10, 11);
-              ctx.fillStyle = 'rgba(194, 180, 152, 0.42)';
-              ctx.fillRect(px + ox + 1, py + oy + 2, 5, 3);
-              ctx.fillRect(px + ox + 7, py + oy + 5, 4, 2);
+            // 4 大天然峡谷关隘（北关·听雪关 / 西关·铸岳关 / 东关·归墟关 / 南关·渡云关）古道踏石与卡口引导！
+            const isCanonPass = !!(tile.isMountainPass || (passTileSet && passTileSet.size > 0 && passTileSet.has(`${tx},${ty}`)));
+            if (
+              isCanonPass && !tile.tilled && !tile.isCourtyard && !tile.isBridge && !tile.isEnergyBridge &&
+              !selfRock && tile.ground !== 'water' && tile.ground !== 'ruin_wall' && tile.ground !== 'ruin_floor' &&
+              tile.ground !== 'lava_moat' && tile.ground !== 'poison_moat'
+            ) {
+              const pStone = edges[`pass_stone_${tHash % 4}`];
+              if (pStone) {
+                ctx.drawImage(pStone, px, py, TILE_SIZE, TILE_SIZE);
+              }
+              if (showDefenseGuides && passGateSet && passGateSet.has(`${tx},${ty}`) && !tile.building) {
+                // 建造城防/统筹态轻显关口设防卡位淡玉角标（便于玩家一夫当关筑墙设门！）
+                ctx.fillStyle = 'rgba(56, 249, 215, 0.16)';
+                ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+                ctx.fillStyle = 'rgba(56, 249, 215, 0.72)';
+                ctx.fillRect(px + 2, py + 2, 5, 1); ctx.fillRect(px + 2, py + 2, 1, 5);
+                ctx.fillRect(px + TILE_SIZE - 7, py + 2, 5, 1); ctx.fillRect(px + TILE_SIZE - 3, py + 2, 1, 5);
+                ctx.fillRect(px + 2, py + TILE_SIZE - 3, 5, 1); ctx.fillRect(px + 2, py + TILE_SIZE - 7, 1, 5);
+                ctx.fillRect(px + TILE_SIZE - 7, py + TILE_SIZE - 3, 5, 1); ctx.fillRect(px + TILE_SIZE - 3, py + TILE_SIZE - 7, 1, 5);
+              }
             }
 
-            // 掏山洞厅天然石顶柔和冷峻荫蔽（#274 挖山建家专属洞室纵深氛围！）
+            // 掏山洞厅天然石顶柔和冷峻荫蔽（#274 挖山建家专属洞室纵深氛围 + v2.9 洞口门槛采集与山腹灵泉！）
             if (tile.overheadMountain && !selfRock) {
               ctx.fillStyle = 'rgba(12, 16, 28, 0.20)';
               ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+              // 若相邻存在非洞顶开放地块，记录为洞口，供后续洞府暖光溢出渲染
+              if (!lowFx) {
+                const openN = nTile && !nTile.overheadMountain && !hasMountainRock(nTile);
+                const openS = sTile && !sTile.overheadMountain && !hasMountainRock(sTile);
+                const openW = wTile && !wTile.overheadMountain && !hasMountainRock(wTile);
+                const openE = eTile && !eTile.overheadMountain && !hasMountainRock(eTile);
+                if (openN || openS || openW || openE) {
+                  const dxM = (openE ? 1 : 0) - (openW ? 1 : 0);
+                  const dyM = (openS ? 1 : 0) - (openN ? 1 : 0);
+                  this._cavernMouthTiles.push({ px, py, dx: dxM, dy: dyM });
+                }
+              }
+            }
+            // v2.9 山腹暗泉灵泉眼（挖穿山岩发掘 tile.subterraneanSpring 时的碧蓝微漾泉眼！）
+            if (tile.subterraneanSpring && !selfRock && !tile.building) {
+              const spP = 0.5 + 0.5 * Math.sin(elapsed * 3.4 + tx * 1.1 + ty * 0.7);
+              ctx.fillStyle = `rgba(14, 165, 233, ${(0.34 + spP * 0.16).toFixed(3)})`;
+              ctx.fillRect(px + 6, py + 8, 20, 16);
+              ctx.fillStyle = `rgba(56, 249, 215, ${(0.42 + spP * 0.28).toFixed(3)})`;
+              ctx.fillRect(px + 9, py + 11, 14, 10);
+              ctx.fillStyle = '#e0f2fe';
+              ctx.fillRect(px + 12 + (animFrame4 % 2) * 3, py + 13, 3, 2);
+              lightSources.push({ x: px + 16, y: py + 16, r: 72, color: 'rgba(56,249,215,0.20)' });
             }
 
             // 1C) 16-Bit 四邻自动拼接生态边缘融合（草缘有机覆压、石缘倒角、立体水岸与呼吸浪沫线！）
@@ -795,8 +1060,8 @@ export class PixelRenderer {
           }
         }
 
-        // 资源点（灵竹、古松、浆果灵草、矿脉与脉动原灵矿 + 接地接触阴影与日照方向影；跳过 mountain_rock 绝不重影！）
-        if (tile.resource && !selfRock) {
+        // 资源点（灵竹、古松、浆果灵草、矿脉与脉动原灵矿 + 接地接触阴影与日照方向影；跳过山体占位绝不重影！）
+        if (tile.resource && !selfRock && !tile.resource.isMountainRock && tile.resource.type !== 'mountain_rock') {
           const res = tile.resource;
           if (res.shakeTimer > 0) res.shakeTimer = Math.max(0, res.shakeTimer - dt);
           if (res.hitFlash > 0) res.hitFlash = Math.max(0, res.hitFlash - dt);
@@ -1097,6 +1362,33 @@ export class PixelRenderer {
               bSpr = (b.opened || b.looted)
                 ? (this.sprites.buildings.tomb_chest_open || this.sprites.buildings.tomb_chest)
                 : this.sprites.buildings.tomb_chest;
+            } else if (b.id === 'pass_gatehouse') {
+              bSpr = this.sprites.buildings[`pass_gatehouse_${animFrame4}`] || this.sprites.buildings.pass_gatehouse;
+            } else if (b.id === 'warning_bell') {
+              const activeSiege = game.passSiege?.activeSiege || null;
+              let bellPassId = b.passId || null;
+              if (!bellPassId && world) {
+                const dxB = tx - (world.spawnX ?? 44);
+                const dyB = ty - (world.spawnY ?? 44);
+                bellPassId = Math.abs(dxB) >= Math.abs(dyB)
+                  ? (dxB >= 0 ? 'east' : 'west')
+                  : (dyB >= 0 ? 'south' : 'north');
+              }
+              const siegeAlertHere = !!(
+                (activeSiege && activeSiege.passId === bellPassId && (activeSiege.phase === 'warning' || activeSiege.phase === 'muster' || activeSiege.phase === 'assault')) ||
+                (bellPassId === 'south' && (game.passSiege?.southPassSlice?.status === 'combat' || game.passSiege?.southPassSlice?.status === 'awaiting_choice'))
+              );
+              const bellRinging = !!((b.ringTimer || 0) > 0 || b.ringing || b.alertActive || siegeAlertHere);
+              const bf = bellRinging ? posMod(Math.floor(elapsed * 12), 4) : animFrame4;
+              bSpr = this.sprites.buildings[`warning_bell_${bf}`] || this.sprites.buildings.warning_bell;
+            } else if (b.id === 'resonance_furnace') {
+              const isOverclock = b.mode === 'overclock' || !!b.overclocked || b.furnaceMode === 'overclock';
+              const rf = poweredOn ? animFrame4 : 0;
+              bSpr = isOverclock
+                ? (this.sprites.buildings[`resonance_furnace_overclock_${rf}`] || this.sprites.buildings.resonance_furnace)
+                : (this.sprites.buildings[`resonance_furnace_${rf}`] || this.sprites.buildings.resonance_furnace);
+            } else if (b.id === 'memorial_stele') {
+              bSpr = this.sprites.buildings[`memorial_stele_${animFrame4}`] || this.sprites.buildings.memorial_stele;
             } else if (b.id === 'brick_wall') {
               // 16-Bitmask 2.5D 无缝连片青砖阵法厚墙（自动连接相邻城墙/灵门/炮塔/山体！）
               const bwMask = (isSolidWallNeighbor(nTile) ? 1 : 0)
@@ -1173,14 +1465,151 @@ export class PixelRenderer {
               }
 
               ctx.drawImage(bSpr, drawX, drawY, bw, bh);
-              // v2.8 冬季屋檐微覆薄雪（篝火/熔炉/聚灵炉暖热不积雪，飞檐青瓦覆霜洁雅！）
+              // v2.8/v2.9 冬季屋檐微覆薄雪（篝火/熔炉/聚灵炉/地脉共鸣炉暖热不积雪，飞檐青瓦覆霜洁雅！）
               if (
                 isSnowingNow && !lowFx &&
-                b.id !== 'campfire' && b.id !== 'furnace' && b.id !== 'spirit_reactor' &&
+                b.id !== 'campfire' && b.id !== 'furnace' && b.id !== 'spirit_reactor' && b.id !== 'resonance_furnace' &&
                 b.id !== 'stone_floor' && b.id !== 'auto_door' && b.id !== 'training_dummy' && b.id !== 'tomb_chest'
               ) {
                 this._drawWinterRoofSnow(ctx, drawX, drawY, bw, bh, b.id, tx, ty);
               }
+            }
+
+            // v2.9 镇山关楼：直连 Formation.getGatehouseDefenseState 联网关口能量护盾弧光 + 护山大阵共鸣金环 + 守将战旗！
+            if (b.id === 'pass_gatehouse') {
+              let gPassId = b.passId || null;
+              if (!gPassId && world) {
+                const dxP = tx - (world.spawnX ?? 44);
+                const dyP = ty - (world.spawnY ?? 44);
+                gPassId = Math.abs(dxP) >= Math.abs(dyP)
+                  ? (dxP >= 0 ? 'east' : 'west')
+                  : (dyP >= 0 ? 'south' : 'north');
+              }
+              let gateState = null;
+              if (typeof FormationMod.getGatehouseDefenseState === 'function' && gPassId) {
+                gateState = FormationMod.getGatehouseDefenseState(game, gPassId);
+              }
+              const curShield = gateState ? (gateState.shield ?? gateState.shieldHp ?? 0) : 0;
+              const maxShield = gateState ? (gateState.maxShield ?? gateState.maxShieldHp ?? 0) : 0;
+              const linked = !!gateState?.linkedToFormation;
+              const shieldActive = gateState
+                ? !!(gateState.active && (curShield > 0 || gateState.powered))
+                : poweredOn;
+              if (shieldActive) {
+                const gp = 0.5 + 0.5 * Math.sin(elapsed * 3.8 + tx * 0.7);
+                ctx.save();
+                ctx.strokeStyle = `rgba(56, 249, 215, ${(0.46 + gp * 0.34).toFixed(3)})`;
+                ctx.lineWidth = linked ? 2.5 : 2;
+                ctx.beginPath();
+                ctx.arc(px + 16, py + 18, 21 + gp * 1.5, Math.PI * 1.08, Math.PI * 1.92);
+                ctx.stroke();
+                ctx.strokeStyle = linked
+                  ? `rgba(250, 204, 21, ${(0.45 + gp * 0.35).toFixed(3)})`
+                  : `rgba(250, 204, 21, ${(0.28 + gp * 0.22).toFixed(3)})`;
+                ctx.lineWidth = linked ? 1.5 : 1;
+                ctx.beginPath();
+                ctx.arc(px + 16, py + 18, 24 + gp * 1.5, Math.PI * 1.12, Math.PI * 1.88);
+                ctx.stroke();
+                ctx.restore();
+                if (maxShield > 0 && curShield < maxShield) {
+                  this._drawPixelProgressBar(ctx, px + 3, py - 9, TILE_SIZE - 6, curShield / maxShield, linked ? '#facc15' : '#38f9d7');
+                }
+              }
+              // 若关隘已任命守将，关楼顶飘扬朱金战旗
+              const psInfo = gPassId ? (game.passSiege?.passes?.[gPassId] || null) : null;
+              if (b.commanderId || psInfo?.commanderId || psInfo?.commanderName) {
+                const flagWave = animFrame2 === 0 ? 0 : 1;
+                ctx.fillStyle = '#e9c46a';
+                ctx.fillRect(px + 25, py - 6, 1, 9);
+                ctx.fillStyle = '#dc2626';
+                ctx.fillRect(px + 26, py - 6, 5, 4);
+                ctx.fillStyle = '#facc15';
+                ctx.fillRect(px + 27 + flagWave, py - 5, 3, 2);
+              }
+              lightSources.push({ x: px + 16, y: py + 14, r: shieldActive ? 116 : 86, color: shieldActive ? 'rgba(145,235,195,0.22)' : 'rgba(255,180,82,0.20)' });
+            } else if (b.id === 'warning_bell') {
+              // v2.9 警世灵钟：鸣钟或所属关隘遭遇来犯示警时，向外扩散柔和青铜金声波圈！
+              const activeSiege = game.passSiege?.activeSiege || null;
+              let bellPassId = b.passId || null;
+              if (!bellPassId && world) {
+                const dxB = tx - (world.spawnX ?? 44);
+                const dyB = ty - (world.spawnY ?? 44);
+                bellPassId = Math.abs(dxB) >= Math.abs(dyB)
+                  ? (dxB >= 0 ? 'east' : 'west')
+                  : (dyB >= 0 ? 'south' : 'north');
+              }
+              const siegeAlertHere = !!(
+                (activeSiege && activeSiege.passId === bellPassId && (activeSiege.phase === 'warning' || activeSiege.phase === 'muster' || activeSiege.phase === 'assault')) ||
+                (bellPassId === 'south' && (game.passSiege?.southPassSlice?.status === 'combat' || game.passSiege?.southPassSlice?.status === 'awaiting_choice'))
+              );
+              const ringing = !!((b.ringTimer || 0) > 0 || b.ringing || b.alertActive || siegeAlertHere);
+              if (ringing && !lowFx) {
+                for (let ri = 0; ri < 2; ri++) {
+                  const rp = (elapsed * 1.35 + ri * 0.5) % 1;
+                  const rad = 10 + rp * 34;
+                  ctx.strokeStyle = `rgba(250, 204, 21, ${((1 - rp) * 0.68).toFixed(3)})`;
+                  ctx.lineWidth = 1.5;
+                  ctx.beginPath();
+                  ctx.arc(px + 16, py + 16, rad, 0, Math.PI * 2);
+                  ctx.stroke();
+                }
+              }
+              lightSources.push({ x: px + 16, y: py + 15, r: ringing ? 96 : 66, color: 'rgba(250,204,21,0.18)' });
+            } else if (b.id === 'resonance_furnace') {
+              // v2.9 地脉共鸣炉：洞府工坊暖光溢出 + 静默/超频双态灵辉 + 共鸣微粒！
+              const isOverclock = b.mode === 'overclock' || !!b.overclocked || b.furnaceMode === 'overclock';
+              const rfPulse = 0.5 + 0.5 * Math.sin(elapsed * (isOverclock ? 7.5 : 3.4) + tx * 0.8 + ty);
+              if (!lowFx) {
+                const spillR = isOverclock ? (54 + rfPulse * 8) : (44 + rfPulse * 5);
+                const rg = ctx.createRadialGradient(px + 16, py + 17, 4, px + 16, py + 17, spillR);
+                if (isOverclock) {
+                  rg.addColorStop(0, `rgba(255, 168, 64, ${(0.34 + rfPulse * 0.14).toFixed(3)})`);
+                  rg.addColorStop(0.52, `rgba(234, 88, 12, ${(0.14 + rfPulse * 0.06).toFixed(3)})`);
+                  rg.addColorStop(1, 'rgba(234, 88, 12, 0)');
+                } else {
+                  rg.addColorStop(0, `rgba(254, 218, 122, ${(0.24 + rfPulse * 0.10).toFixed(3)})`);
+                  rg.addColorStop(0.45, `rgba(56, 249, 215, ${(0.12 + rfPulse * 0.06).toFixed(3)})`);
+                  rg.addColorStop(1, 'rgba(56, 249, 215, 0)');
+                }
+                ctx.fillStyle = rg;
+                ctx.beginPath();
+                ctx.arc(px + 16, py + 17, spillR, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              // 上升共鸣炉火微粒
+              const ry0 = posMod(Math.floor(elapsed * (isOverclock ? 24 : 13) + tx * 5), 14);
+              ctx.fillStyle = isOverclock ? (ry0 < 7 ? '#fef08a' : '#f97316') : (ry0 < 7 ? '#a5f3fc' : '#38f9d7');
+              ctx.fillRect(px + 14 + posMod(tx + animFrame4, 4), py + 8 - ry0, 2, 2);
+              if (tile.overheadMountain) {
+                this._cavernWarmCenters.push({ x: px + 16, y: py + 16, overclock: isOverclock });
+              }
+              lightSources.push({
+                x: px + 16,
+                y: py + 16,
+                r: isOverclock ? 156 : 124,
+                color: isOverclock ? 'rgba(255,148,54,0.30)' : 'rgba(255,212,118,0.25)',
+              });
+            } else if (b.id === 'memorial_stele') {
+              // v2.9 英烈功德碑：暖灯香火光晕 + 祭灯流萤缓缓升腾！
+              const mp = 0.5 + 0.5 * Math.sin(elapsed * 2.8 + tx * 1.1);
+              if (!lowFx) {
+                const mg = ctx.createRadialGradient(px + 16, py + 18, 3, px + 16, py + 18, 34 + mp * 4);
+                mg.addColorStop(0, `rgba(255, 210, 118, ${(0.24 + mp * 0.10).toFixed(3)})`);
+                mg.addColorStop(1, 'rgba(255, 190, 90, 0)');
+                ctx.fillStyle = mg;
+                ctx.beginPath();
+                ctx.arc(px + 16, py + 18, 34 + mp * 4, 0, Math.PI * 2);
+                ctx.fill();
+                // 3 点悠然流萤在石碑与暖灯间盘旋升起
+                for (let fi = 0; fi < 3; fi++) {
+                  const tF = elapsed * 0.65 + fi * 2.1 + tx * 0.4;
+                  const fx0 = Math.floor(px + 16 + Math.sin(tF * 1.7 + fi) * 11);
+                  const fy0 = Math.floor(py + 22 - ((tF * 9) % 24));
+                  ctx.fillStyle = fi === 1 ? '#fef08a' : '#fbbf24';
+                  ctx.fillRect(fx0, fy0, 2, 2);
+                }
+              }
+              lightSources.push({ x: px + 16, y: py + 16, r: 86, color: 'rgba(255,204,112,0.24)' });
             }
 
             // 护山阵基灵柱：通电聚灵脚环与夜色青金光晕
@@ -1214,11 +1643,14 @@ export class PixelRenderer {
               }
             }
 
-            // 篝火微弱上升火星像素
+            // 篝火微弱上升火星像素（若建于掏山洞厅内，同步照亮邻近洞口暖光！）
             if (b.id === 'campfire') {
               const ey = posMod(Math.floor(elapsed * 20 + tx * 7), 14);
               ctx.fillStyle = ey < 7 ? '#fde047' : '#f97316';
               ctx.fillRect(px + 14 + posMod(tx + animFrame4, 3) - 1, py + 10 - ey, 2, 2);
+              if (tile.overheadMountain) {
+                this._cavernWarmCenters.push({ x: px + 16, y: py + 16, overclock: false });
+              }
             } else if (b.id === 'tomb_chest' && !(b.opened || b.looted)) {
               // 上古地宫金箱脉动宝光 + 靠近交互提示牌
               const cPulse = 0.5 + 0.5 * Math.sin(elapsed * 4.2 + tx);
@@ -1295,10 +1727,18 @@ export class PixelRenderer {
               // 清晰像素进度条 (支持 factory.js 写入的 workProgress，也自动兼容 timer 回退)
               const prog = this._getMachineProgress(b);
               if (prog > 0.02) {
+                const isResOverclock = b.mode === 'overclock' || !!b.overclocked || b.furnaceMode === 'overclock';
                 const barCol = b.id === 'furnace' ? '#f97316'
+                  : b.id === 'resonance_furnace' ? (isResOverclock ? '#f97316' : '#38f9d7')
                   : b.id === 'assembler' ? '#38f9d7'
                   : '#facc15';
                 this._drawPixelProgressBar(ctx, px + 3, py + TILE_SIZE - 6, TILE_SIZE - 6, prog, barCol);
+              }
+            } else if (b.id === 'resonance_furnace') {
+              const rProg = this._getMachineProgress(b);
+              if (rProg > 0.02) {
+                const isOc = b.mode === 'overclock' || !!b.overclocked || b.furnaceMode === 'overclock';
+                this._drawPixelProgressBar(ctx, px + 3, py + TILE_SIZE - 6, TILE_SIZE - 6, rProg, isOc ? '#f97316' : '#38f9d7');
               }
             } else if (b.id === 'alchemy_stove') {
               const aProg = typeof b.workProgress === 'number'
@@ -1363,9 +1803,81 @@ export class PixelRenderer {
       this._renderPowerLines(ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, powerRatio);
     }
 
+    // 1.54 v2.9 洞府工坊洞口暖光溢出（山腹共鸣炉/篝火点亮洞口门槛，宛如人间烟火温暖山洞！）
+    if (!lowFx && this._cavernWarmCenters.length > 0 && this._cavernMouthTiles.length > 0) {
+      const mPulse = 0.88 + 0.12 * Math.sin(elapsed * 3.1);
+      for (let i = 0; i < this._cavernMouthTiles.length; i++) {
+        const mt = this._cavernMouthTiles[i];
+        const mx = mt.px + 16 + mt.dx * 12;
+        const my = mt.py + 16 + mt.dy * 12;
+        let closestOc = false;
+        let bestD = 192; // 6 格洞府辐射半径
+        for (let j = 0; j < this._cavernWarmCenters.length; j++) {
+          const wc = this._cavernWarmCenters[j];
+          const d = Math.hypot(wc.x - (mt.px + 16), wc.y - (mt.py + 16));
+          if (d < bestD) { bestD = d; closestOc = wc.overclock; }
+        }
+        if (bestD < 192) {
+          const strength = (1 - bestD / 192) * mPulse;
+          const mg = ctx.createRadialGradient(mx, my, 4, mx, my, 36);
+          if (closestOc) {
+            mg.addColorStop(0, `rgba(255, 174, 72, ${(0.28 * strength).toFixed(3)})`);
+            mg.addColorStop(1, 'rgba(255, 140, 40, 0)');
+          } else {
+            mg.addColorStop(0, `rgba(255, 220, 130, ${(0.24 * strength).toFixed(3)})`);
+            mg.addColorStop(0.55, `rgba(94, 234, 212, ${(0.09 * strength).toFixed(3)})`);
+            mg.addColorStop(1, 'rgba(255, 210, 110, 0)');
+          }
+          ctx.fillStyle = mg;
+          ctx.beginPath();
+          ctx.arc(mx, my, 36, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
     // 1.55 九州奇观胜景与常驻故事NPC（7大高精像素胜景 + 落花/剑符/雪芒粒子）
     if (game.activeLayer === 'surface' && Array.isArray(world.landmarks) && world.landmarks.length > 0) {
       drawLandmarks(ctx, world, minTx, maxTx, minTy, maxTy, elapsed, game);
+    }
+
+    // 1.56 四大天然关隘城楼铭牌（支持《南关一夜》守将冠名金匾！仅靠近/攻关/城防建造态轻现，绝不遮挡 90% 视野！）
+    if (game.activeLayer === 'surface' && passVis && passVis.markers.length > 0) {
+      for (const mk of passVis.markers) {
+        if (mk.tx < minTx - 1 || mk.tx > maxTx + 1 || mk.ty < minTy - 1 || mk.ty > maxTy + 1) continue;
+        const wx = mk.tx * TILE_SIZE + 16;
+        const wy = mk.ty * TILE_SIZE + 16;
+        const pMeta = this._resolvePassDisplayName(game, world, mk);
+        const nearPlayer = p && Math.hypot(p.x - wx, p.y - wy) < 168;
+        if (!nearPlayer && !showDefenseGuides && !pMeta.siegeActive) continue;
+        const pLabel = pMeta.commander && (nearPlayer || showDefenseGuides)
+          ? `${pMeta.name} · 守将 ${pMeta.commander}`
+          : pMeta.name;
+        ctx.font = 'bold 9px Microsoft YaHei';
+        ctx.textAlign = 'left';
+        const textW = Math.ceil(ctx.measureText(pLabel).width);
+        const pw = textW + 20;
+        const plX = Math.floor(wx - pw / 2);
+        const plY = Math.floor(wy - 28);
+        const borderCol = pMeta.siegeActive ? '#fb7185' : pMeta.isHonored ? '#facc15' : '#a3d96c';
+        ctx.fillStyle = pMeta.isHonored ? 'rgba(28, 20, 10, 0.90)' : 'rgba(20, 18, 14, 0.86)';
+        ctx.fillRect(plX, plY, pw, 13);
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(plX + 0.5, plY + 0.5, pw - 1, 12);
+        // 像素关隘牌楼徽章（纯像素绘制，绝不使用系统 Emoji）
+        const gx = plX + 4;
+        const gy = plY + 3;
+        ctx.fillStyle = pMeta.isHonored ? '#fef08a' : '#e9c46a';
+        ctx.fillRect(gx, gy, 7, 1);
+        ctx.fillRect(gx + 1, gy + 2, 5, 1);
+        ctx.fillStyle = borderCol;
+        ctx.fillRect(gx + 1, gy + 1, 1, 6);
+        ctx.fillRect(gx + 5, gy + 1, 1, 6);
+        ctx.fillStyle = pMeta.isHonored ? '#fef08a' : '#dcfce7';
+        ctx.fillText(pLabel, plX + 14, plY + 10);
+        ctx.textAlign = 'center';
+      }
     }
 
     // 1.6 RTS 战术行军线与攻城集火指示线（宗门模式或实时攻城战）
@@ -1516,7 +2028,21 @@ export class PixelRenderer {
         const hx = tx * TILE_SIZE, hy = ty * TILE_SIZE;
         if (game.buildSelection && typeof game.buildSelection === 'string') {
           const canAfford = typeof game.canAffordBuilding === 'function' ? game.canAffordBuilding(game.buildSelection) : true;
-          ctx.fillStyle = canAfford ? 'rgba(56,249,215,0.26)' : 'rgba(239,68,68,0.30)';
+          const hTile = fetchTile(world, tx, ty, false);
+          let canPlace = true;
+          if (hTile && game.buildSelection !== '__demolish__') {
+            if (typeof WorldMod.canPlaceStructure === 'function') {
+              const pRes = WorldMod.canPlaceStructure(hTile, game.buildSelection);
+              canPlace = typeof pRes === 'boolean' ? pRes : !!(pRes && (pRes.ok ?? pRes.valid ?? true));
+            } else if (
+              hasMountainRock(hTile) || hTile.ground === 'water' || hTile.ground === 'void_space' ||
+              hTile.ground === 'lava_moat' || hTile.ground === 'poison_moat' || hTile.ground === 'ruin_wall'
+            ) {
+              canPlace = false;
+            }
+          }
+          const canBuildHere = canAfford && canPlace;
+          ctx.fillStyle = canBuildHere ? 'rgba(56,249,215,0.26)' : 'rgba(239,68,68,0.32)';
           ctx.fillRect(hx, hy, TILE_SIZE, TILE_SIZE);
           // 预览建筑半透明精灵
           if (game.buildSelection !== '__demolish__') {
@@ -1525,7 +2051,7 @@ export class PixelRenderer {
               : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(game.buildSelection, 0, BUILDINGS[game.buildSelection]?.cat === 'wonder') : this.sprites.buildings[game.buildSelection]);
             if (pSpr) {
               ctx.save();
-              ctx.globalAlpha = 0.65;
+              ctx.globalAlpha = canBuildHere ? 0.65 : 0.42;
               const isPal = game.buildSelection === 'sect_palace';
               const bw = isPal ? 56 : pSpr.width;
               const bh = isPal ? 56 : pSpr.height;
@@ -1534,7 +2060,7 @@ export class PixelRenderer {
               ctx.restore();
             }
           }
-          ctx.strokeStyle = canAfford ? '#38f9d7' : '#ef4444';
+          ctx.strokeStyle = canBuildHere ? '#38f9d7' : '#ef4444';
           ctx.lineWidth = 2;
           ctx.strokeRect(hx + 1, hy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
           // 方向预览箭头
@@ -1677,6 +2203,10 @@ export class PixelRenderer {
       // 5.3 四季佳节孔明灯与偶发彩色像素烟花（穿越夜色与霞光缓缓升空！）
       if (game.festivalActive || (Array.isArray(game.skyLanterns) && game.skyLanterns.length > 0) || (game._festivalLanternBurst || 0) > 0) {
         this._renderFestivalCelebration(ctx, game, cam, W, H, elapsed, dt);
+      }
+      // 5.35 v2.9 流域生态微景（高灵气青萤漫舞 + 太古山灵苏醒轻震波纹；严格居于 5.45 危险红圈之下！）
+      if (game.ecology) {
+        this._renderBasinEcologyFx(ctx, game, world, currentEnemies, cam, W, H, shakeX, shakeY, elapsed, dt);
       }
     }
 
@@ -2678,6 +3208,18 @@ export class PixelRenderer {
     const isRam = unitCls === 'siege_ram';
     const isMecha = unitCls === 'mecha_guard';
     this._drawPixelShadow(ctx, d.x, d.y + 11, isRam ? 28 : isMecha ? 24 : 18, isRam ? 8 : 5);
+    // v2.9 洞府破境大典「山魂铭器」永久青金灵环（柔和绕足，彰显山腹破境之誉！）
+    if (d.mountainSoulAura && !this._a11y?.lowFx) {
+      const mp = 0.5 + 0.5 * Math.sin(elapsed * 3.2 + d.x * 0.04);
+      ctx.strokeStyle = `rgba(56, 249, 215, ${(0.36 + mp * 0.28).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(Math.floor(d.x), Math.floor(d.y + 9), 11 + mp * 1.5, 4.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      const ma = elapsed * 2.4 + (d.id ? String(d.id).charCodeAt(0) : 0);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(Math.floor(d.x + Math.cos(ma) * 11), Math.floor(d.y + 8 + Math.sin(ma) * 4), 2, 2);
+    }
 
     let spr;
     if (unitCls && this.sprites.units[unitCls]) spr = this.sprites.units[unitCls];
@@ -2929,26 +3471,87 @@ export class PixelRenderer {
     const hitF = en.hitFlash > 0 ? Math.min(1, en.hitFlash / 0.14) : 0;
     const isBoss = !!en.isBoss;
     const siegeTheme = isBoss && world?.siegeTheme ? world.siegeTheme : null;
-    // 地面六大势力攻城 Boss 优先使用专属 48×48 差异化像素精灵！
-    let spr = this.sprites.units[en.typeId] || this.sprites.units.zombie;
+    // 地面六大势力攻城 Boss & v2.9 四尊太古守护山灵 优先使用专属 48×48 差异化像素精灵！
+    const resolvedUnitKey = (en.typeId && this.sprites.units[en.typeId]) ? en.typeId
+      : (en.guardianId && this.sprites.units[en.guardianId]) ? en.guardianId
+      : (en.sprite && this.sprites.units[en.sprite]) ? en.sprite
+      : (en.id && this.sprites.units[en.id]) ? en.id
+      : null;
+    const isGuardian = !!(en.isGuardian || (resolvedUnitKey && resolvedUnitKey.startsWith('guardian_')));
+    let spr = (resolvedUnitKey && this.sprites.units[resolvedUnitKey]) || this.sprites.units.zombie;
     if (siegeTheme && en.typeId === 'boss_lord' && this.sprites.units[`boss_siege_${siegeTheme}`]) {
       spr = this.sprites.units[`boss_siege_${siegeTheme}`];
     }
-    const isTactical32 = !isBoss && spr && spr.width >= 32;
+    const isTactical32 = !isBoss && !isGuardian && spr && spr.width >= 32;
     const isSplitMini = !!(en.isSplitChild || en.isMini || en.splitChild);
-    const dw = isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 26;
-    const dh = isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 34;
-    const drawY = Math.floor(en.y - (isBoss ? 34 : isSplitMini ? 16 : 24));
-    const isPhase2 = isBoss && (en.enraged || en.phase >= 2 || en.hp <= en.maxHp * 0.5);
-    const bob = Math.sin(elapsed * (isBoss ? 4.5 : 7) + en.x * 0.05) * (isBoss ? 2 : 1.2);
+    const dw = isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 26;
+    const dh = isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 34;
+    const drawY = Math.floor(en.y - (isGuardian ? 38 : isBoss ? 34 : isSplitMini ? 16 : 24));
+    const isPhase2 = (isBoss || isGuardian) && (en.enraged || en.phase >= 2 || en.hp <= en.maxHp * 0.5);
+    const bob = Math.sin(elapsed * ((isBoss || isGuardian) ? 4.2 : 7) + en.x * 0.05) * ((isBoss || isGuardian) ? 2 : 1.2);
 
     // 地面像素阴影
-    this._drawPixelShadow(ctx, en.x, en.y + (isBoss ? 22 : 11), isBoss ? 42 : 20, isBoss ? 11 : 6);
+    this._drawPixelShadow(ctx, en.x, en.y + (isGuardian ? 24 : isBoss ? 22 : 11), isGuardian ? 48 : isBoss ? 42 : 20, isGuardian ? 12 : isBoss ? 11 : 6);
 
-    // Boss 底层专属神威光环（支持六大势力攻城主题 + 玄晶古龙 + 虚空帝君）
-    if (isBoss) {
+    // Boss & 太古守护山灵底层专属神威光环（支持四大山灵 + 六大势力攻城主题 + 玄晶古龙 + 虚空帝君）
+    if (isBoss || isGuardian) {
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * (isPhase2 ? 9 : 4));
-      if (siegeTheme) {
+      if (isGuardian) {
+        const gKey = resolvedUnitKey || en.guardianId || en.typeId || '';
+        const isPeaceful = en.disposition === 'pact' || en.disposition === 'appeased' || en.friendly;
+        if (gKey === 'guardian_frost_stag') {
+          ctx.strokeStyle = `rgba(125, 211, 252, ${(0.45 + pulse * 0.35).toFixed(2)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(en.x, en.y + 8, 34 + pulse * 4, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let k = 0; k < 4; k++) {
+            const a = elapsed * 2.2 + (k * Math.PI) / 2;
+            ctx.fillStyle = k % 2 === 0 ? '#ffffff' : '#7dd3fc';
+            ctx.fillRect(Math.floor(en.x + Math.cos(a) * 34) - 2, Math.floor(en.y + 4 + Math.sin(a) * 18) - 2, 4, 4);
+          }
+        } else if (gKey === 'guardian_furnace_rhino') {
+          ctx.strokeStyle = `rgba(249, 115, 22, ${(0.52 + pulse * 0.36).toFixed(2)})`;
+          ctx.lineWidth = isPhase2 ? 3 : 2.5;
+          ctx.beginPath();
+          ctx.arc(en.x, en.y + 10, 34 + pulse * 4, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let k = 0; k < 4; k++) {
+            const a = -elapsed * 2.8 + (k * Math.PI) / 2;
+            ctx.fillStyle = k % 2 === 0 ? '#fef08a' : '#f97316';
+            ctx.fillRect(Math.floor(en.x + Math.cos(a) * 31) - 1, Math.floor(en.y + 4 + Math.sin(a) * 15) - 1, 3, 3);
+          }
+        } else if (gKey === 'guardian_hundred_eye') {
+          ctx.strokeStyle = `rgba(217, 119, 6, ${(0.48 + pulse * 0.32).toFixed(2)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(en.x, en.y + 4, 36 + pulse * 3, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let k = 0; k < 6; k++) {
+            const a = elapsed * 1.9 + (k * Math.PI) / 3;
+            const ox = Math.floor(en.x + Math.cos(a) * 36);
+            const oy = Math.floor(en.y + 2 + Math.sin(a) * 20);
+            ctx.fillStyle = '#090e16';
+            ctx.fillRect(ox - 2, oy - 2, 5, 5);
+            ctx.fillStyle = k % 2 === 0 ? '#38f9d7' : '#facc15';
+            ctx.fillRect(ox - 1, oy - 1, 3, 3);
+          }
+        } else {
+          // 负泉巨螈·洄岫（幽蓝灵泉回流环 + 柔碧水雾点）
+          ctx.strokeStyle = isPeaceful
+            ? `rgba(56, 249, 215, ${(0.50 + pulse * 0.30).toFixed(2)})`
+            : `rgba(56, 189, 248, ${(0.48 + pulse * 0.34).toFixed(2)})`;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(en.x, en.y + 10, 35 + pulse * 4, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let k = 0; k < 5; k++) {
+            const a = elapsed * 2.1 + (k * Math.PI * 2) / 5;
+            ctx.fillStyle = k % 2 === 0 ? '#38f9d7' : '#bae6fd';
+            ctx.fillRect(Math.floor(en.x + Math.cos(a) * 34) - 1, Math.floor(en.y + 6 + Math.sin(a) * 16) - 1, 3, 3);
+          }
+        }
+      } else if (siegeTheme) {
         this._drawSiegeBossBackFx(ctx, en, siegeTheme, drawY + bob, elapsed, pulse, isPhase2);
       } else if (en.typeId === 'boss_crystal_dragon') {
         ctx.strokeStyle = isPhase2
@@ -3830,14 +4433,32 @@ export class PixelRenderer {
       const alpha = Math.max(0, pt.life / Math.max(0.05, pt.maxLife || 0.5));
       const px = Math.floor(pt.x), py = Math.floor(pt.y);
       const sz = pt.size || 3;
-      const isDebris = pt.kind === 'debris' || pt.chunky || sz >= 5;
+      const rType = pt.rockType || pt.material || null;
+      const rPal = rType ? (ROCK_CHIP_PALETTES[rType] || null) : null;
+      const isRockChip = !!(pt.kind === 'rock_chip' || rPal);
+      const isDebris = isRockChip || pt.kind === 'debris' || pt.chunky || sz >= 5;
       if (pt.gravity && !pt.flutter && pt.groundY !== undefined && pt.groundY > py + 1) {
         ctx.globalAlpha = alpha * (isDebris ? 0.42 : 0.28);
         ctx.fillStyle = '#090e16';
         ctx.fillRect(px, Math.floor(pt.groundY) + 1, isDebris ? sz + 1 : sz, isDebris ? 2 : 1);
       }
       ctx.globalAlpha = alpha;
-      if (isDebris) {
+      if (isRockChip) {
+        // v2.9 六种材质凿山棱角碎屑（花岗/板岩/汉白/玄铁/赤铜/灵晶，含金属与晶脉闪烁高光！）
+        const spin = Math.sin(elapsed * 14 + (pt.phase || px * 0.3));
+        const bw = spin >= 0 ? Math.max(3, sz + 1) : Math.max(2, sz - 1);
+        const bh = spin >= 0 ? Math.max(2, sz - 1) : Math.max(3, sz + 1);
+        ctx.fillStyle = '#0c0f16';
+        ctx.fillRect(px - 1, py - 1, bw + 2, bh + 2);
+        ctx.fillStyle = pt.color || rPal?.base || '#78716c';
+        ctx.fillRect(px, py, bw, bh);
+        ctx.fillStyle = rPal?.hi || 'rgba(255, 255, 255, 0.45)';
+        ctx.fillRect(px, py, bw, 1);
+        if (rPal?.glint && Math.abs(spin) > 0.62) {
+          ctx.fillStyle = rPal.glint;
+          ctx.fillRect(px + (bw > 2 ? 1 : 0), py, 1, Math.min(2, bh));
+        }
+      } else if (isDebris) {
         // 大块砖木碎屑粒子：带 1px 暗描边 + 翻滚长宽态 + 顶沿立体高光
         const horiz = Math.sin(elapsed * 12 + (pt.phase || 0)) >= 0;
         const bw = horiz ? sz + 2 : Math.max(3, sz);
@@ -4110,12 +4731,17 @@ export class PixelRenderer {
         : `rgba(6, 10, 20, ${darkness})`;
       lctx.fillRect(0, 0, lw, lh);
 
-      const cam = game.camera || { x: 0, y: 0, zoom: 1.25 };
+      const rawCam = game.camera;
+      const camX = Number.isFinite(rawCam?.x) ? rawCam.x : 0;
+      const camY = Number.isFinite(rawCam?.y) ? rawCam.y : 0;
+      const camZ = (Number.isFinite(rawCam?.zoom) && rawCam.zoom > 0) ? rawCam.zoom : 1.25;
       lctx.globalCompositeOperation = 'destination-out';
       for (const ls of lightSources) {
-        const sx = ((ls.x - cam.x) * cam.zoom + W / 2) / 2;
-        const sy = ((ls.y - cam.y) * cam.zoom + H / 2) / 2;
-        const sr = (ls.r * cam.zoom) / 2;
+        if (!ls) continue;
+        const sx = ((ls.x - camX) * camZ + W / 2) / 2;
+        const sy = ((ls.y - camY) * camZ + H / 2) / 2;
+        const sr = (ls.r * camZ) / 2;
+        if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sr) || sr <= 0) continue;
         if (sx + sr < 0 || sx - sr > lw || sy + sr < 0 || sy - sr > lh) continue;
         const grad = lctx.createRadialGradient(sx, sy, sr * 0.15, sx, sy, sr);
         grad.addColorStop(0, 'rgba(0,0,0,1)');
@@ -4134,10 +4760,12 @@ export class PixelRenderer {
         ctx.globalCompositeOperation = 'lighter';
         const poolBoost = Math.min(1, darkness / 0.65);
         for (const ls of lightSources) {
-          const sx = (ls.x - cam.x) * cam.zoom + W / 2;
-          const sy = (ls.y - cam.y) * cam.zoom + H / 2;
+          if (!ls) continue;
+          const sx = (ls.x - camX) * camZ + W / 2;
+          const sy = (ls.y - camY) * camZ + H / 2;
           const breath = 0.92 + 0.08 * Math.sin(elapsed * 3.8 + ls.x * 0.03 + ls.y * 0.02);
-          const sr = ls.r * cam.zoom * 0.82 * breath;
+          const sr = ls.r * camZ * 0.82 * breath;
+          if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sr) || sr <= 0) continue;
           if (sx + sr < 0 || sx - sr > W || sy + sr < 0 || sy - sr > H) continue;
           const cStr = ls.color || 'rgba(255,190,95,0.18)';
           const m = cStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
@@ -4213,6 +4841,111 @@ export class PixelRenderer {
     }
   }
 
+  // ===== v2.9 流域生态微景（高灵气漫舞青萤 + 太古山灵苏醒轻震波纹；严守 90%+ 开阔视野，绝不遮挡危险红圈！）=====
+  _renderBasinEcologyFx(ctx, game, world, currentEnemies, cam, W, H, shakeX, shakeY, elapsed, dt) {
+    const eco = game?.ecology;
+    if (!eco || typeof eco !== 'object') return;
+    const lowFx = !!this._a11y?.lowFx;
+    const rf = !!this._a11y?.reducedFlash;
+    const basins = eco.basins || eco;
+    const spX = (world?.spawnX ?? 44) * TILE_SIZE;
+    const spY = (world?.spawnY ?? 44) * TILE_SIZE;
+    const cx = cam?.x ?? spX;
+    const cy = cam?.y ?? spY;
+    const dx = cx - spX;
+    const dy = cy - spY;
+    const activeBasinId = Math.abs(dx) >= Math.abs(dy)
+      ? (dx >= 0 ? 'east' : 'west')
+      : (dy >= 0 ? 'south' : 'north');
+    const basin = basins[activeBasinId] || basins.south || basins.north || null;
+    const spirit = typeof basin?.spiritualEnergy === 'number' ? basin.spiritualEnergy : 0;
+    const disturb = typeof basin?.disturbance === 'number' ? basin.disturbance : 0;
+
+    // 1) 高灵气流域：轻盈漫舞的青玉灵萤（不抢视野，灵气越盛越盎然！）
+    if (spirit >= 62 && !lowFx) {
+      const ratio = Math.min(1, (spirit - 60) / 40);
+      const count = Math.max(4, Math.min(this._ecoWisps.length, Math.round(6 + ratio * 16)));
+      const safeDt = Math.max(0.004, Math.min(0.05, dt || 0.016));
+      ctx.save();
+      for (let i = 0; i < count; i++) {
+        const w = this._ecoWisps[i];
+        w.x += Math.sin(elapsed * 0.8 + w.phase) * w.spd * safeDt;
+        w.y -= (w.spd * 0.48) * safeDt;
+        if (w.y < -12) { w.y = H + 8; w.x = ((w.x + 137) % Math.max(200, W)); }
+        if (w.x < -12) w.x = W + 8;
+        if (w.x > W + 12) w.x = -8;
+        const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(elapsed * 2.6 + w.phase));
+        const a = (0.28 + ratio * 0.42) * tw;
+        const ix = Math.floor(w.x);
+        const iy = Math.floor(w.y);
+        ctx.fillStyle = w.jade
+          ? `rgba(56, 249, 215, ${(a * 0.34).toFixed(3)})`
+          : `rgba(165, 243, 252, ${(a * 0.30).toFixed(3)})`;
+        ctx.fillRect(ix - 2, iy - 2, w.sz + 4, w.sz + 4);
+        ctx.fillStyle = w.jade
+          ? `rgba(110, 231, 183, ${a.toFixed(3)})`
+          : `rgba(224, 242, 254, ${a.toFixed(3)})`;
+        ctx.fillRect(ix, iy, w.sz, w.sz);
+      }
+      ctx.restore();
+    }
+
+    // 2) 太古山灵苏醒 / 流域高扰动：地面轻震同心波纹（锁定视野内山灵或当前关隘锚点！）
+    const activeGuardian = (currentEnemies || []).find(en =>
+      en && en.hp > 0 && (en.isGuardian || (typeof en.typeId === 'string' && en.typeId.startsWith('guardian_')) || !!en.guardianId)
+    ) || null;
+    const enc = eco.activeEncounter || eco.encounter || null;
+    const guardianAwakened = !!(
+      activeGuardian ||
+      (enc && enc.active !== false && !enc.resolved) ||
+      basin?.guardianState === 'awakened' ||
+      basin?.guardianState === 'stirring' ||
+      basin?.guardianAwakened ||
+      basin?.awakened ||
+      disturb >= 72
+    );
+    if (guardianAwakened && !lowFx) {
+      const zoom = cam?.zoom || 1.25;
+      const gKey = activeGuardian?.typeId || activeGuardian?.guardianId || enc?.guardianId || '';
+      const rgb = (gKey === 'guardian_frost_stag' || activeBasinId === 'north') ? '125, 211, 252'
+        : (gKey === 'guardian_furnace_rhino' || activeBasinId === 'west') ? '249, 115, 22'
+        : (gKey === 'guardian_hundred_eye' || activeBasinId === 'east') ? '250, 204, 21'
+        : '56, 189, 248';
+      let wx = cx;
+      let wy = cy;
+      if (activeGuardian) {
+        wx = activeGuardian.x;
+        wy = activeGuardian.y + 12;
+      } else {
+        const pVis = this._getPassVisuals(world);
+        const mk = pVis?.markers?.find(m => m.id === activeBasinId);
+        if (mk) {
+          wx = mk.tx * TILE_SIZE + 16;
+          wy = mk.ty * TILE_SIZE + 16;
+        }
+      }
+      const sx = Math.floor((wx - cx) * zoom + W / 2 + shakeX);
+      const sy = Math.floor((wy - cy) * zoom + H / 2 + shakeY);
+      if (sx > -260 && sx < W + 260 && sy > -260 && sy < H + 260) {
+        ctx.save();
+        const ringCount = rf ? 2 : 3;
+        const maxAlpha = (activeGuardian ? 0.36 : 0.24) * (rf ? 0.55 : 1);
+        for (let i = 0; i < ringCount; i++) {
+          const prog = (elapsed * 0.42 + i / ringCount) % 1;
+          const rx = (28 + prog * 135) * zoom;
+          const ry = rx * 0.52;
+          const alpha = (1 - prog) * maxAlpha;
+          ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = Math.max(1, (1 - prog) * 2.2);
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
   // ===== 破晓/黄昏斜射阳光光柱 =====
   _renderSunbeams(ctx, W, H, alpha, rgb, dir, elapsed) {
     if (alpha <= 0.005) return;
@@ -4238,11 +4971,15 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // ===== 实时像素小地图（支持固定攻城图 + 92×92 无限大世界动态雷达：山脊轮廓/河道/关隘/宗门罗盘！）=====
-  _getMinimapTileColor(t, southTile = null) {
+  // ===== 实时像素小地图（支持固定攻城图 + 92×92 无限大世界动态雷达：山脊轮廓/河道/4大关隘/宗门罗盘！）=====
+  _getMinimapTileColor(t, southTile = null, isPassTile = false) {
     if (t.building) {
       return t.building.blueprint ? '#5eead4'
         : t.building.id === 'sect_palace' ? '#fef08a'
+        : t.building.id === 'pass_gatehouse' ? '#86efac'
+        : t.building.id === 'warning_bell' ? '#fde047'
+        : t.building.id === 'resonance_furnace' ? '#fb923c'
+        : t.building.id === 'memorial_stele' ? '#f5d0fe'
         : t.building.id === 'spirit_pillar' ? '#67e8f9'
         : t.building.id === 'tomb_chest' ? ((t.building.opened || t.building.looted) ? '#78716c' : '#facc15')
         : t.building.id === 'drone_hub' ? '#22d3ee'
@@ -4254,7 +4991,7 @@ export class PixelRenderer {
         : POWER_GEN_IDS.has(t.building.id) ? '#38bdf8'
         : '#e9c46a';
     }
-    // #274/#275 连绵山体山脊醒目轮廓（深岩褐/灰青 + 崖壁暗脊 + 嵌山矿脉闪点！）
+    // #274/#282 连绵山体山脊醒目轮廓（严格依赖权威 World.hasMountainRock！）
     if (hasMountainRock(t)) {
       const rt = getRockType(t);
       const isSouthCliff = southTile && !hasMountainRock(southTile);
@@ -4274,11 +5011,12 @@ export class PixelRenderer {
     if (t.ruin) return t.ruin.looted ? '#475569' : '#f97316';
     if (t.isEnergyBridge) return '#22d3ee';
     if (t.isBridge) return '#c27c2c';
-    if (t.isMountainPass) return '#a3d96c'; // 醒目嫩绿凸显天然峡谷关隘隘口！
-    if (t.isCourtyard || t.ground === 'courtyard' || t.ground === 'stone_path' || t.ground === 'path') return '#8b9599';
     if (t.ground === 'lava_moat') return '#ea580c';
     if (t.ground === 'poison_moat') return '#65a30d';
     if (t.ground === 'water') return '#2292b5'; // 清晰亮青河道！
+    // 4 大规范关隘（北/西/东/南，含东关废墟走廊）在小地图统一以清晰翠绿凸显战略通道！
+    if (t.isMountainPass || isPassTile) return '#8ee06b';
+    if (t.isCourtyard || t.ground === 'courtyard' || t.ground === 'stone_path' || t.ground === 'path') return '#8b9599';
     if (t.tilled) return '#855834';
     return BIOMES[t.biome]?.color || '#46734e';
   }
@@ -4330,7 +5068,9 @@ export class PixelRenderer {
         mctx.fillRect(0, Math.floor((gy - startTy) * sy), mw, 1);
       }
 
-      // 92×92 动态雷达逐格渲染已探索区块（未探索区域保留深邃战争迷雾，山脊崖线/河道/关隘一目了然！）
+      // 92×92 动态雷达逐格渲染已探索区块（未探索区域保留深邃战争迷雾，山脊崖线/河道/4大关隘一目了然！）
+      const miniPassVis = game.activeLayer === 'surface' ? this._getPassVisuals(world) : null;
+      const miniPassSet = miniPassVis?.tileSet || null;
       const cellW = Math.max(1, Math.ceil(sx));
       const cellH = Math.max(1, Math.ceil(sy));
       for (let dy = 0; dy < spanH; dy++) {
@@ -4341,16 +5081,21 @@ export class PixelRenderer {
           const t = fetchTile(world, tx0, ty, false);
           if (!t) continue;
           const southT = hasMountainRock(t) ? fetchTile(world, tx0, ty + 1, false) : null;
-          mctx.fillStyle = this._getMinimapTileColor(t, southT);
+          const isPass = !!(miniPassSet && miniPassSet.size > 0 && miniPassSet.has(`${tx0},${ty}`));
+          mctx.fillStyle = this._getMinimapTileColor(t, southT, isPass);
           mctx.fillRect(Math.floor(dx * sx), my, cellW, cellH);
         }
       }
     } else {
+      const miniPassVis = game.activeLayer === 'surface' ? this._getPassVisuals(world) : null;
+      const miniPassSet = miniPassVis?.tileSet || null;
       for (let y = 0; y < world.height; y += 2) {
         for (let x = 0; x < world.width; x += 2) {
           const t = fetchTile(world, x, y, false);
           if (!t) continue;
-          mctx.fillStyle = this._getMinimapTileColor(t);
+          const southT = hasMountainRock(t) ? fetchTile(world, x, y + 1, false) : null;
+          const isPass = !!(miniPassSet && miniPassSet.size > 0 && miniPassSet.has(`${x},${y}`));
+          mctx.fillStyle = this._getMinimapTileColor(t, southT, isPass);
           mctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.ceil(sx * 2), Math.ceil(sy * 2));
         }
       }
@@ -4359,6 +5104,20 @@ export class PixelRenderer {
     const toMx = (tx) => (tx - startTx) * sx;
     const toMy = (ty) => (ty - startTy) * sy;
     const inMini = (mx, my) => mx >= -4 && mx <= mw + 4 && my >= -4 && my <= mh + 4;
+
+    // 4 大规范关隘卡口小金翠信标点（北/西/东/南战略关口在雷达上一目了然！）
+    if (game.activeLayer === 'surface') {
+      const pVis = this._getPassVisuals(world);
+      for (const mk of (pVis?.markers || [])) {
+        const px0 = Math.floor(toMx(mk.tx));
+        const py0 = Math.floor(toMy(mk.ty));
+        if (!inMini(px0, py0)) continue;
+        mctx.fillStyle = '#090e16';
+        mctx.fillRect(px0 - 2, py0 - 2, 4, 4);
+        mctx.fillStyle = '#bef264';
+        mctx.fillRect(px0 - 1, py0 - 1, 2, 2);
+      }
+    }
 
     // 7 大九州奇观胜景金色菱形地标点
     if (Array.isArray(world.landmarks) && game.activeLayer === 'surface') {
@@ -6285,6 +7044,9 @@ export class PixelRenderer {
         const tile = fetchTile(world, tx, ty, true);
         if (!tile) {
           ok = false;
+        } else if (typeof WorldMod.canPlaceStructure === 'function') {
+          const pRes = WorldMod.canPlaceStructure(tile, bId);
+          ok = typeof pRes === 'boolean' ? pRes : !!(pRes && (pRes.ok ?? pRes.valid ?? true));
         } else if (
           tile.ground === 'water' || tile.ground === 'void_space' ||
           tile.ground === 'lava_moat' || tile.ground === 'poison_moat' || tile.ground === 'ruin_wall'

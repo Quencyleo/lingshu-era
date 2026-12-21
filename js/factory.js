@@ -1,5 +1,6 @@
 // 天工灵枢自动化产线引擎 (无限世界流式区块支持 + 传送带 + 双向分流器 + 飞空物流无人机 + 钻机 + 熔炉 + 装配机 + 储物枢纽 + 灵能电网 + 戴森环共鸣)
 import { BUILDINGS, CROPS, ITEMS, SEASONS, ERAS, TILE_SIZE, resolveMineableVeinOutput, getMineableVeinReserves } from './config.js';
+import * as World from './world.js';
 import {
   getTile as getWorldTile, markTileDirty, syncCropIndexForTile, syncBuildingIndexForTile,
   forEachBuildingTile, rebuildBuildingIndex,
@@ -8,6 +9,8 @@ import {
 import { getCosmicRelicModifiers, getNgPlusModifiers } from './cosmos.js';
 import { getCompanionOathBuff } from './bonds.js';
 import { getMasterworkPassiveBonuses } from './kinship.js';
+import * as Ecology from './ecology.js';
+import * as Resonance from './resonance.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
 export const DIR_DY = [-1, 0, 1, 0];
@@ -80,6 +83,24 @@ export function isValidDrillVein(tileOrRes) {
   if (!tileOrRes || typeof tileOrRes !== 'object') return false;
   const res = ('resource' in tileOrRes) ? tileOrRes.resource : tileOrRes;
   return resolveMineableVeinOutput(res) !== null;
+}
+
+function _hasMountainRock(tile) {
+  if (!tile) return false;
+  if (typeof World.hasMountainRock === 'function') return !!World.hasMountainRock(tile);
+  return !!(tile.rock || tile.resource?.isMountainRock);
+}
+
+function _canPlaceStructureOnTile(tile, bId) {
+  if (!tile) return false;
+  if (_hasMountainRock(tile)) return false;
+  if (typeof World.canPlaceStructure === 'function') {
+    const res = World.canPlaceStructure(tile, bId);
+    if (res === false || (res && typeof res === 'object' && (res.ok === false || res.valid === false))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function isRealOreVein(res) {
@@ -319,6 +340,20 @@ function getUnifiedFestivalMults(game) {
   return { cropMult: 1.0, factoryMult: 1.0 };
 }
 
+function _safePosMult(v, min = 0.25, max = 4.0) {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return 1.0;
+  return Math.max(min, Math.min(max, v));
+}
+
+function _safeEcologyModifiers(game) {
+  if (typeof Ecology.getEcologyModifiers !== 'function') return null;
+  try {
+    return Ecology.getEcologyModifiers(game);
+  } catch (_) {
+    return null;
+  }
+}
+
 function _buildCropGrowthContext(game) {
   const season = SEASONS[game?.seasonIdx ?? 0] || SEASONS[0];
   const eraDef = ERAS[game?.era ?? 0];
@@ -327,6 +362,7 @@ function _buildCropGrowthContext(game) {
   const ngMods = typeof getNgPlusModifiers === 'function' ? getNgPlusModifiers(game) : null;
   const festMods = getUnifiedFestivalMults(game);
   const oathBuff = typeof getCompanionOathBuff === 'function' ? getCompanionOathBuff(game) : null;
+  const ecoMods = _safeEcologyModifiers(game);
 
   let baseMult = Number(season?.cropMult) || 1;
   if (eraDef?.cropBonus) baseMult *= (1 + eraDef.cropBonus);
@@ -344,6 +380,10 @@ function _buildCropGrowthContext(game) {
   }
   if (oathBuff?.cropMult && Number.isFinite(Number(oathBuff.cropMult)) && Number(oathBuff.cropMult) > 0 && Number(oathBuff.cropMult) !== 1) {
     baseMult *= Number(oathBuff.cropMult);
+  }
+  const ecoCropMult = _safePosMult(ecoMods?.cropMult, 0.25, 4.0);
+  if (ecoCropMult !== 1.0) {
+    baseMult *= ecoCropMult;
   }
 
   const tamedStags = Array.isArray(game?.beasts)
@@ -718,10 +758,12 @@ function tryDeliverToTarget(game, targetTile, item, excessProgress = 0, fromDir 
   if (tb.id === 'collector') {
     return deliverToCollector(game, targetTile, item, 1, 'collector');
   }
-  if (tb.id === 'furnace' && !tb.inputItem && !tb.readyOutput && Object.hasOwn(SMELT_MAP, item)) {
+  if ((tb.id === 'furnace' || tb.id === 'resonance_furnace') && !tb.inputItem && !tb.readyOutput && Object.hasOwn(SMELT_MAP, item)) {
     tb.inputItem = item;
     tb.timer = 0;
     tb.idleTimer = 0;
+    tb._cycleOverclockWork = 0;
+    tb._cycleTotalWork = 0;
     tb.workProgress = 0.02;
     recordBeltMove(game, 1);
     recordItemFlow(game, item, 1, 'cons');
@@ -827,7 +869,13 @@ export function updateFactory(game, dt) {
     }
   }
 
-  // 书院持续产出悟道科研点（大长老 +15%、灵脉共鸣 +35%、cyber_root +25%、NG+ 科研倍率）
+  // 安全读取流域生态持久倍率（带异常/非有限数兜底，杜绝畸形存档导致工厂更新崩溃）
+  const ecoMods = _safeEcologyModifiers(game);
+  const ecoFactoryMult = _safePosMult(ecoMods?.factorySpeedMult, 0.25, 4.0);
+  const ecoSciMult = _safePosMult(ecoMods?.sciMult, 0.25, 4.0);
+  const ecoMiningMult = _safePosMult(ecoMods?.miningYieldMult, 0.25, 4.0);
+
+  // 书院持续产出悟道科研点（大长老 +15%、灵脉共鸣 +35%、cyber_root +25%、NG+ 与流域山灵科研倍率）
   if (scienceGain > 0) {
     let mult = 1;
     if (game.hasPolicy?.('dao_resonance')) mult *= 1.35;
@@ -835,6 +883,7 @@ export function updateFactory(game, dt) {
     if (hasSectElder(game, 'grand_elder')) mult *= 1.15;
     if (relicMods?.sciMult) mult *= relicMods.sciMult;
     if (ngMods?.sciMult) mult *= ngMods.sciMult;
+    if (ecoSciMult !== 1.0) mult *= ecoSciMult;
     const sciPowerMult = otherRatio >= 0.25 ? (0.4 + 0.6 * otherRatio) : 0.25;
     _grantItem(game, 'science', scienceGain * mult * dt * sciPowerMult);
   }
@@ -870,9 +919,7 @@ export function updateFactory(game, dt) {
 
   const oathBuff = typeof getCompanionOathBuff === 'function' ? getCompanionOathBuff(game) : null;
   const mwBonuses = typeof getMasterworkPassiveBonuses === 'function' ? getMasterworkPassiveBonuses(game) : null;
-  const mwFactoryMult = (Number.isFinite(Number(mwBonuses?.factorySpeedMult)) && Number(mwBonuses.factorySpeedMult) > 0)
-    ? Number(mwBonuses.factorySpeedMult)
-    : 1.0;
+  const mwFactoryMult = _safePosMult(mwBonuses?.factorySpeedMult, 0.25, 4.0);
 
   // 2b. 无限外域区块农作物生长推进（与 strategy.js 核心区 100% 复用权威 getEffectiveCropGrowthMult！）
   if (outerCrops.length > 0) {
@@ -886,7 +933,7 @@ export function updateFactory(game, dt) {
     }
   }
 
-  // 工业加速倍率（严格依 canIndustrialRun(game) 与 industryRatio 驱动，0W/低电全链路绝对停机！并接入署名杰作永久产线加速）
+  // 工业加速倍率（严格依 canIndustrialRun(game) 与 industryRatio 驱动，0W/低电全链路绝对停机！并接入署名杰作与山灵缔约产线加速）
   const indRun = canIndustrialRun(game);
   const speedMult = (indRun ? industryRatio : 0)
     * (game.hasPolicy?.('industrial_rush') ? 1.45 : 1.0)
@@ -896,7 +943,8 @@ export function updateFactory(game, dt) {
     * (ngMods?.factoryMult || 1.0)
     * (oathBuff?.factorySpeedMult || 1.0)
     * (festMods.factoryMult || 1.0)
-    * mwFactoryMult;
+    * mwFactoryMult
+    * ecoFactoryMult;
   const tamedOxen = Array.isArray(game.beasts)
     ? game.beasts.filter((bx) => bx && bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox')
     : [];
@@ -964,7 +1012,8 @@ export function updateFactory(game, dt) {
 
       const dxPx = tile.x * TILE_SIZE + 16, dyPx = tile.y * TILE_SIZE + 16;
       const nearOx = tamedOxen.some((ox) => Math.hypot(ox.x - dxPx, ox.y - dyPx) <= 180);
-      b.timer = (b.timer || 0) + dt * speedMult * (nearOx ? 1.4 : 1.0);
+      const drillEcoRate = ecoMiningMult < 1.0 ? ecoMiningMult : 1.0;
+      b.timer = (b.timer || 0) + dt * speedMult * (nearOx ? 1.4 : 1.0) * drillEcoRate;
       b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
       b.opStatus = 'running';
 
@@ -977,8 +1026,17 @@ export function updateFactory(game, dt) {
           b.opStatus = 'no_ore';
           continue;
         }
-        recordItemFlow(game, oreType, 1, 'prod');
-        b.readyOutput = { item: oreType, count: 1 };
+        let outCount = 1;
+        if (ecoMiningMult > 1.0) {
+          b._ecoBonusFrac = (Number.isFinite(b._ecoBonusFrac) ? b._ecoBonusFrac : 0) + (ecoMiningMult - 1.0);
+          if (b._ecoBonusFrac >= 1.0) {
+            const extra = Math.floor(b._ecoBonusFrac);
+            b._ecoBonusFrac -= extra;
+            outCount += extra;
+          }
+        }
+        recordItemFlow(game, oreType, outCount, 'prod');
+        b.readyOutput = { item: oreType, count: outCount };
         if (!tryFlushReadyOutput(b, outTile, dir)) {
           b.opStatus = 'jammed';
         }
@@ -1042,6 +1100,127 @@ export function updateFactory(game, dt) {
           b.inputItem = null;
           recordItemFlow(game, produced, 1, 'prod');
           b.readyOutput = { item: produced, count: 1 };
+          if (!tryFlushReadyOutput(b, outTile, dir)) {
+            b.opStatus = 'jammed';
+          }
+        }
+      } else {
+        b.workProgress = 0;
+        b.opStatus = 'idle';
+      }
+    } else if (b.id === 'resonance_furnace') {
+      // 地脉共鸣炉（山腹洞府专属高阶工业炉：受 Resonance.getRoomState 洞府共鸣加速，按静默/超频向流域汇报生态扰动！）
+      const cycle = 2.2;
+      const room = Resonance.getRoomState(world, tile.x, tile.y);
+      const mode = b.furnaceMode === 'overclock' ? 'overclock' : 'quiet';
+      b.furnaceMode = mode;
+      b.roomScore = room.score;
+      b.roomTier = room.tier;
+      if (!indRun) {
+        b.opStatus = 'no_power';
+        continue;
+      }
+      if (b.readyOutput) {
+        if (!tryFlushReadyOutput(b, outTile, dir)) {
+          b.opStatus = 'jammed';
+          continue;
+        }
+      }
+      if (!b.inputItem) {
+        for (let d = 0; d < 4; d++) {
+          const ix = tile.x + DIR_DX[d], iy = tile.y + DIR_DY[d];
+          if (ix === outX && iy === outY) continue;
+          const inTile = getTile(world, ix, iy);
+          if (
+            doesBeltPointTo(inTile, tile.x, tile.y) &&
+            inTile.beltItem &&
+            inTile.beltItem.progress >= 0.85 &&
+            Object.hasOwn(SMELT_MAP, inTile.beltItem.item)
+          ) {
+            b.inputItem = inTile.beltItem.item;
+            inTile.beltItem = null;
+            b.timer = 0;
+            b.idleTimer = 0;
+            b._cycleOverclockWork = 0;
+            b._cycleTotalWork = 0;
+            recordItemFlow(game, b.inputItem, 1, 'cons');
+            break;
+          }
+        }
+        if (!b.inputItem) {
+          b.idleTimer = (b.idleTimer || 0) + dt;
+          if (b.idleTimer >= 1.2) {
+            for (const oreId of AUTO_SMELT_PRIORITY) {
+              if ((game.inv?.[oreId] || 0) >= 1) {
+                game.inv[oreId] -= 1;
+                b.inputItem = oreId;
+                b.timer = 0;
+                b.idleTimer = 0;
+                b._cycleOverclockWork = 0;
+                b._cycleTotalWork = 0;
+                recordItemFlow(game, oreId, 1, 'cons');
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (b.inputItem) {
+        const modeMult = mode === 'overclock' ? 1.45 : 1.0;
+        const roomMult = _safePosMult(room.factorySpeedMult, 0.5, 3.0);
+        const workDelta = dt * speedMult * modeMult * roomMult;
+        b.timer = (b.timer || 0) + workDelta;
+        b._cycleTotalWork = (Number.isFinite(b._cycleTotalWork) ? b._cycleTotalWork : 0) + workDelta;
+        if (mode === 'overclock') {
+          b._cycleOverclockWork = (Number.isFinite(b._cycleOverclockWork) ? b._cycleOverclockWork : 0) + workDelta;
+        }
+        b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
+        b.opStatus = 'running';
+
+        // 按模式独立累积生态时长（彻底杜绝 99% 超频→1% 切静默逃避扰动，或反过来混算生态账！）
+        if (mode === 'overclock') {
+          b._ecoOverclockAccum = (Number.isFinite(b._ecoOverclockAccum) ? b._ecoOverclockAccum : 0) + dt;
+          if (b._ecoOverclockAccum >= 1.0) {
+            const span = b._ecoOverclockAccum;
+            b._ecoOverclockAccum = 0;
+            Ecology.recordEcologicalEvent(game, {
+              kind: 'furnace_overclock',
+              tx: tile.x,
+              ty: tile.y,
+              amount: Math.max(0.25, span * (1 - (room.acousticShield || 0))),
+            });
+          }
+        } else {
+          b._ecoQuietAccum = (Number.isFinite(b._ecoQuietAccum) ? b._ecoQuietAccum : 0) + dt;
+          if (b._ecoQuietAccum >= 1.0) {
+            const span = b._ecoQuietAccum;
+            b._ecoQuietAccum = 0;
+            Ecology.recordEcologicalEvent(game, {
+              kind: 'furnace_quiet',
+              tx: tile.x,
+              ty: tile.y,
+              amount: span,
+            });
+          }
+        }
+
+        if (b.timer >= cycle) {
+          const produced = SMELT_MAP[b.inputItem];
+          b.inputItem = null;
+          // 仅当本炉周期至少 85% 实际冶炼进度在超频态完成时，才计入真正超频周期并参与每 2 炉双倍精材暴击！
+          const totalWork = Math.max(cycle, Number.isFinite(b._cycleTotalWork) ? b._cycleTotalWork : (b.timer || cycle));
+          const ocWork = Math.max(0, Number.isFinite(b._cycleOverclockWork) ? b._cycleOverclockWork : 0);
+          const isGenuineOverclockCycle = (mode === 'overclock') && (ocWork / totalWork >= 0.85);
+          b._cycleOverclockWork = 0;
+          b._cycleTotalWork = 0;
+          b._cycles = (b._cycles || 0) + 1;
+          if (isGenuineOverclockCycle) {
+            b._overclockCycles = (b._overclockCycles || 0) + 1;
+          }
+          const bonusYield = (isGenuineOverclockCycle && room.isCaveRoom && room.score >= 52 && (b._overclockCycles % 2 === 0)) ? 2 : 1;
+          recordItemFlow(game, produced, bonusYield, 'prod');
+          b.readyOutput = { item: produced, count: bonusYield };
           if (!tryFlushReadyOutput(b, outTile, dir)) {
             b.opStatus = 'jammed';
           }
@@ -1205,7 +1384,7 @@ export function updateFactory(game, dt) {
 
         // 仅允许传送带间 90° 拐角顺接（严禁向侧方 collector / furnace / assembler 偷排！）
         const forwardIsReceiver = forward && isCompletedFriendlyBuilding(forward.building)
-          && ['belt', 'splitter', 'collector', 'furnace', 'assembler'].includes(forward.building.id);
+          && ['belt', 'splitter', 'collector', 'furnace', 'resonance_furnace', 'assembler'].includes(forward.building.id);
         if (!forwardIsReceiver) {
           let turned = false;
           for (const sideDir of [(dir + 1) % 4, (dir + 3) % 4]) {
@@ -1707,7 +1886,7 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
         bestBeltItem = t.beltItem.item;
       } else if (
         isCompletedFriendlyBuilding(t.building) &&
-        (t.building.id === 'drill' || t.building.id === 'furnace' || t.building.id === 'assembler') &&
+        (t.building.id === 'drill' || t.building.id === 'furnace' || t.building.id === 'resonance_furnace' || t.building.id === 'assembler') &&
         t.building.readyOutput && t.building.readyOutput.item && (t.building.readyOutput.count || 0) > 0 &&
         d2 < bestMachD
       ) {
@@ -1946,6 +2125,31 @@ export function placeFactoryStamp(game, stampId, tx, ty) {
   const ptx = game.player ? Math.floor(game.player.x / TILE_SIZE) : null;
   const pty = game.player ? Math.floor(game.player.y / TILE_SIZE) : null;
 
+  // Pass 0: 前置解锁与科技门禁（必须在地形检查前拦截，严禁绕过解锁或科技铺设产线模组！）
+  const devBypass = !!(game._devGodMode || game._devUnlocked);
+  if (!devBypass) {
+    if (typeof game.isUnlocked === 'function' && !game.isUnlocked('factory')) {
+      game.toast?.(`🔒 尚未解锁天工产线权限，暂不可铺设【${stamp.name}】！`, 'warn');
+      return { ok: false, reason: '尚未解锁工业产线权限' };
+    }
+    if (stamp.reqTech && typeof game.hasTech === 'function' && !game.hasTech(stamp.reqTech)) {
+      game.toast?.(`🔒 【${stamp.name}】需先研究前置科技！`, 'warn');
+      return { ok: false, reason: `尚未研究前置科技（${stamp.name}）` };
+    }
+    for (const it of stamp.items) {
+      const bDef = BUILDINGS[it.id];
+      if (!bDef) continue;
+      if (bDef.minUnlock && typeof game.isUnlocked === 'function' && !game.isUnlocked(bDef.minUnlock)) {
+        game.toast?.(`🔒 【${stamp.name}】含尚未解锁建筑（${bDef.name}），请先推进宗门历程！`, 'warn');
+        return { ok: false, reason: `尚未解锁建筑权限（${bDef.name}）` };
+      }
+      if (bDef.reqTech && typeof game.hasTech === 'function' && !game.hasTech(bDef.reqTech)) {
+        game.toast?.(`🔒 【${stamp.name}】需先研究前置科技（${bDef.name}）！`, 'warn');
+        return { ok: false, reason: `尚未研究前置科技（${bDef.name}）` };
+      }
+    }
+  }
+
   // Pass 1: 实体化所有目标格并完整校验（严禁压覆水域/岩浆/已有建筑/作物/树木，钻机仅可覆真实矿脉）
   const resolvedTiles = [];
   for (const it of stamp.items) {
@@ -1961,8 +2165,12 @@ export function placeFactoryStamp(game, stampId, tx, ty) {
     }
     const tile = getWorldTile(world, gx, gy, true);
     if (!tile) return { ok: false, reason: '地块无效' };
-    if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop) {
-      game.toast?.(`【${stamp.name}】占地受阻（遇到水域、墙体、作物或已有建筑），请寻空旷平地！`, 'warn');
+    if (_hasMountainRock(tile)) {
+      game.toast?.(`【${stamp.name}】路径存在未挖穿的实体山岩，请先采掘开辟洞厅！`, 'warn');
+      return { ok: false, reason: '存在实体山岩阻挡' };
+    }
+    if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop || !_canPlaceStructureOnTile(tile, it.id)) {
+      game.toast?.(`【${stamp.name}】占地受阻（遇到水域、山岩、墙体、作物或已有建筑），请寻空旷平地！`, 'warn');
       return { ok: false, reason: '地块被占用' };
     }
     if (it.id === 'drill') {
@@ -2008,6 +2216,9 @@ export function placeFactoryStamp(game, stampId, tx, ty) {
     for (const { it, tile, gx, gy } of resolvedTiles) {
       const def = BUILDINGS[it.id];
       if (!def) throw new Error(`未知设施 ${it.id}`);
+      if (_hasMountainRock(tile) || !_canPlaceStructureOnTile(tile, it.id)) {
+        throw new Error(`地块(${gx},${gy})存在实体山岩或不可建造`);
+      }
       if (it.id === 'drill' && !isValidDrillVein(tile)) {
         throw new Error(`地块(${gx},${gy})缺少真实未枯竭矿脉`);
       }

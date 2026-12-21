@@ -1330,6 +1330,138 @@ const PORTRAITS = {
   },
 };
 
+// ───────────────────────── 第四境 · 山河有忆（《南关一夜》守关老将 & 太古山灵使者） ─────────────────────────
+function drawPassVeteran(L, F) {
+  const hair = ramp('#6c727e', '#141822', '#e4eaf4'), sk = SKIN.tan;
+  const f = { top: 17, chin: 43, w: 11, jaw: 6, jp: 3.1, eye: 29 };
+  const IRON = ramp('#3e4652', '#0a0d14', '#c2d0e4'), BZ = ramp('#b4863c', '#341a08', '#ffe8a8'), CLOAK = ramp('#6b2422', '#1a0608', '#e88a68');
+  // 背后战损披风 + 渡云关提灯支架
+  for (let y = 41; y < S; y++) {
+    const hw = 20 + (y - 41) * 0.58;
+    for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
+      L.p(x, y, (x * 5 + (y >> 2)) % 7 === 0 ? CLOAK.dk : (x > AX ? CLOAK.md : CLOAK.b), 1, T_CLOTH);
+    }
+  }
+  hairBack(L, hair, longHair(13, 0.04, 42));
+  drawNeck(L, f, sk);
+  drawBody(L, { style: 'cross', robe: ramp('#2a3038', '#07090e', '#9aa8bc'), trim: BZ, inner: ramp('#d2c8b4') });
+  // 鳞甲胸甲 + 战袍赤带
+  scalePlate(L, IRON, 50, y => 10 + (y - 50) * 0.3, true);
+  for (let i = 0; i <= 26; i++) {
+    const x = 18 + i, y = 49 + Math.round(i * 0.55);
+    L.p(x, y, CLOAK.lt, 1, T_ACC); L.p(x, y + 1, CLOAK.b, 1, T_ACC); L.p(x, y + 2, CLOAK.dk, 1, T_ACC);
+  }
+  for (let y = 45; y <= 48; y++) for (let x = 25; x <= 38; x++) L.p(x, y, y === 45 ? BZ.hi : x > 35 ? IRON.dk : IRON.b, 1, T_CLOTH);
+  pauldrons(L, IRON, { dx: 19, top: 49, rx: 10, ry: 5.5, edge: BZ, rivet: '#ffe08a' });
+  drawEars(L, f, sk);
+  drawFace(L, f, sk);
+  neckShade(L, sk);
+  // 岁月风霜额纹与眼尾纹
+  L.line(27, 21, 36, 21, sk.md, 0.65); L.line(29, 23, 34, 23, sk.md, 0.45);
+  L.s(22, 31, sk.md, 0.65);
+  // 纵贯右眉颊旧战疤
+  L.line(37, 24, 39, 27, mix(sk.dk, '#8f302c', 0.5));
+  L.line(38, 33, 40, 37, mix(sk.dk, '#8f302c', 0.55));
+  L.p(39, 33, sk.hi, 0.6);
+  drawBrows(L, BROW.angry, hair.md);
+  drawEyes(L, EYE.sharp, 29, eyePal('#c48a34', '#120c0e', sk.b));
+  nose(L, sk, 'm');
+  mouth(L, 'stern', sk, 39);
+  // 铁灰短须胡茬（精准留出 y=39 嘴部空间，说话动画清晰自然）
+  const must = { 37: [28, 35], 38: [26, 29] };
+  for (const [yy, [a, b]] of Object.entries(must)) for (let x = a; x <= b; x++) {
+    L.p(x, +yy, x < 31 ? hair.lt : hair.b, 1, T_HAIRF);
+    if (+yy === 38) L.p(63 - x, +yy, hair.md, 1, T_HAIRF);
+  }
+  for (let y = 41; y <= 45; y++) {
+    const hw = y <= 42 ? 6 : y === 43 ? 4.5 : y === 44 ? 3 : 1.5;
+    for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
+      L.p(x, y, (x + y) % 3 === 0 ? hair.hi : x > AX + 2 ? hair.dk : hair.b, 1, T_HAIRF);
+    }
+  }
+  hairFront(L, { pal: hair, locks: [[21, 32, 1.3], [24, 27, 1.6], [27, 23, 1.8], [36, 23, 1.8], [39, 27, 1.6], [42, 32, 1.3]], base: 18, sideLen: 29 });
+  for (let y = 0; y < 38; y++) for (let x = 0; x < S; x++) if (L.T(x, y) === T_HAIRF && (x * 7 + y * 5) % 13 === 0) L.p(x, y, hair.hi, 0.8);
+  castShadow(L, sk, hair);
+  // 玄铁镇关兜鍪额冠 + 战损赤缨
+  topknot(L, hair, 10, 4.6, 3.3);
+  for (let x = 25; x <= 38; x++) { L.p(x, 10, x < 31 ? IRON.hi : IRON.b, 1, T_ACC); L.p(x, 11, IRON.md, 1, T_ACC); }
+  for (let x = 19; x <= 44; x++) {
+    const y = Math.round(18 + ((x - AX) / 14) ** 2 * 2.2);
+    L.p(x, y, x < 30 ? IRON.lt : IRON.b, 1, T_ACC);
+    L.p(x, y + 1, x % 4 === 0 ? BZ.b : IRON.md, 1, T_ACC);
+    L.p(x, y + 2, IRON.dk, 1, T_ACC);
+  }
+  L.rect(30, 17, 4, 4, BZ.b, 1, T_ACC); L.p(30, 17, BZ.hi, 1, T_ACC); L.p(31, 18, '#ffb84a', 1, T_ACC); L.p(32, 18, '#d06a1e', 1, T_ACC);
+  // 飘扬赤红兜鍪缨羽
+  for (let i = 0; i < 12; i++) {
+    L.p(32 + i * 0.9, 6 - Math.sin(i * 0.45) * 1.5 + i * 0.3, i % 2 ? CLOAK.lt : CLOAK.b, 1, T_ACC);
+    L.p(33 + i * 0.75, 7 + i * 0.35, CLOAK.dk, 0.9, T_ACC);
+  }
+  // 左侧城头烽火提灯暖辉 + 雨丝反光
+  glow(F, 8, 30, 9, '#ff9838', 0.28);
+  sparkle(F, 8, 28, '#ffe49e');
+  for (let i = 0; i < 8; i++) {
+    const rx = 5 + i * 8, ry = (i * 9) % 44;
+    F.line(rx, ry, rx - 2, ry + 5, '#b8d8f8', 0.24);
+  }
+}
+
+function drawMountainEnvoy(L, F) {
+  const hair = ramp('#4ecab4', '#0b2c3c', '#e6fffb'), sk = SKIN.fair;
+  const ROBE = ramp('#dcf4ee', '#1d4a58', '#ffffff'), JADE2 = ramp('#28a894', '#06262e', '#d6fff4');
+  // 飘浮水灵披帛（半透明碧泉流带）
+  for (let x = 0; x < S; x++) {
+    const y = 46 - 9 * Math.sin(Math.PI * x / 63) + Math.sin(x * 0.32) * 1.3;
+    L.p(x, y, '#c8fff6', 0.92, T_ACC);
+    L.p(x, y + 1, '#6ef2de', 0.88, T_ACC);
+    L.p(x, y + 2, '#28a49c', 0.8, T_ACC);
+  }
+  hairBack(L, hair, longHair(14.2, 0.16, 63));
+  drawNeck(L, F_STD, sk);
+  drawBody(L, { style: 'cross', robe: ROBE, trim: JADE2, inner: ramp('#f6fffc', '#588a90', '#ffffff'), pattern: true });
+  // 肩头山海波纹金绣
+  for (const [dx, dy] of [[0, 1], [1, 0], [2, 0], [3, 1], [4, 0], [5, 0]]) L.s(11 + dx, 54 + dy, GOLD.b, 0.85, T_ACC);
+  L.ell(AX, 55, 2.2, 2.2, '#4ef8e4', 1, T_ACC); L.p(31, 54, '#ffffff', 1, T_ACC);
+  drawEars(L, F_STD, sk);
+  drawFace(L, F_STD, sk);
+  neckShade(L, sk);
+  // 颊侧细腻浅青水鳞印（呼应负泉巨螈·洄岫之灵脉）
+  L.s(22, 35, '#6ee8d8', 0.65); L.s(23, 36, '#38c8bc', 0.55); L.s(22, 37, '#9ffaf0', 0.5);
+  drawBrows(L, BROW.fem, mix(hair.dk, sk.md, 0.25));
+  drawEyes(L, EYE.fem, 29, eyePal('#28d8c4', '#0f202c', sk.b));
+  L.s(28, 32, '#fff4b8'); // 灵眸星金副高光
+  blush(L, sk, 29, 0.28); nose(L, sk, 'f'); mouth(L, 'soft', sk);
+  hairFront(L, { pal: hair, locks: [[21, 35, 1.2], [23.8, 30, 1.6], [26.8, 26, 1.9], [29.6, 22.5, 2.3], [33.4, 22.5, 2.3], [36.2, 26, 1.9], [39.2, 30, 1.6], [42, 35, 1.2]], base: 18, sideLen: 43 });
+  castShadow(L, sk, hair);
+  strand(L, hair, 20, 22, 37, -1, 3, 1.9);
+  strand(L, hair, 43, 22, 37, 1, 3, 1.9);
+  // 额心暗泉菱晶灵印
+  for (const [x, y, c] of [[31, 20, '#d8fffb'], [32, 20, '#88f8ee'], [30, 21, '#58e8dc'], [31, 21, '#ffffff'], [32, 21, '#88f8ee'], [33, 21, '#28b8b0'], [31, 22, '#28c8bc'], [32, 22, '#189898'], [31, 23, '#58e8dc']]) {
+    L.p(x, y, c, 1, T_ACC);
+  }
+  // 碧玉珊瑚灵角冠（左右分叉太古灵角 + 悬浮灵水珠）
+  const ANTLER = ramp('#7cf6e4', '#0c4850', '#ffffff');
+  for (const side of [-1, 1]) {
+    const bx = AX + side * 9;
+    for (let i = 0; i <= 11; i++) {
+      const x = bx + side * (i * 0.65 + Math.sin(i * 0.4) * 0.8), y = 14 - i;
+      L.p(x, y, i > 8 ? ANTLER.hi : side < 0 ? ANTLER.lt : ANTLER.b, 1, T_ACC);
+      L.p(x + side, y, ANTLER.md, 0.9, T_ACC);
+    }
+    // 侧分叉
+    for (let j = 0; j < 5; j++) {
+      L.p(bx + side * (3 + j * 0.4), 9 - j, ANTLER.hi, 1, T_ACC);
+      L.p(bx + side * (7 + j * 0.7), 6 - j * 0.6, ANTLER.lt, 1, T_ACC);
+    }
+  }
+  // 眉心金环灵冠
+  for (let x = 25; x <= 38; x++) L.p(x, 12, x < 31 ? GOLD.hi : GOLD.b, 1, T_ACC);
+  L.ell(AX, 10.5, 2, 2, '#6ef8ea', 1, T_ACC); L.p(31, 10, '#ffffff', 1, T_ACC);
+  glow(F, AX, 21, 3.2, '#5ff8ea', 0.42);
+  glow(F, AX, 10.5, 4, '#6ef8ea', 0.35);
+  sparkle(F, 13, 8, '#a8fff6', true); sparkle(F, 50, 9, '#a8fff6'); sparkle(F, 9, 34, '#6ef8ea'); sparkle(F, 54, 38, '#fff4b8');
+}
+
 Object.assign(PORTRAITS, {
   dugu_lingxiao: {
     draw: drawDugu, rim: '#d0ecff', rimA: 0.4,
@@ -1399,6 +1531,45 @@ Object.assign(PORTRAITS, {
       },
     },
   },
+  pass_veteran: {
+    draw: drawPassVeteran, rim: '#ffbe78', rimA: 0.34,
+    bg: {
+      sky: ['#0b101d', '#1b263c', '#334058'], halo: ['#ff9438', 0.26, 26], far: '#1c2436', near: '#101420', mist: '#7c92b0', particles: 'embers', pc: '#ff9638', count: 14,
+      pre: (L) => {
+        // 远处渡云关石墙垛口剪影
+        L.rect(0, 38, 16, 26, '#141a28'); L.rect(48, 36, 16, 28, '#141a28');
+        for (let x = 0; x < 16; x += 4) L.rect(x, 35, 2, 3, '#1e283c');
+        for (let x = 48; x < 64; x += 4) L.rect(x, 33, 2, 3, '#1e283c');
+        // 左侧烽火提灯
+        L.line(8, 0, 8, 25, '#261a12');
+        L.rect(6, 25, 5, 1, '#b4863c');
+        L.rect(6, 26, 5, 6, '#e86820'); L.rect(7, 27, 3, 4, '#ffe288'); L.p(8, 28, '#ffffff');
+        L.rect(6, 32, 5, 1, '#7a4a18');
+        glow(L, 8, 29, 10, '#ff8828', 0.35);
+      },
+      post: (L) => {
+        for (let i = 0; i < 16; i++) {
+          const x = (i * 9 + 3) % 64, y = (i * 11 + 2) % 42;
+          L.line(x, y, x - 2, y + 6, '#a6c8ec', 0.22);
+        }
+      },
+    },
+  },
+  mountain_envoy: {
+    draw: drawMountainEnvoy, rim: '#98fff4', rimA: 0.4,
+    bg: {
+      sky: ['#071822', '#0f3846', '#1e666e'], halo: ['#6ef8ea', 0.34, 28], far: '#144450', near: '#0b2630', mist: '#8ef6ec', clouds: ['#2a747c', '#88ece2'], particles: 'stars', pc: '#8ef8ee', count: 22,
+      pre: (L) => {
+        // 幽蓝山腹灵瀑丝幕
+        for (const [wx, w] of [[5, 5], [53, 6]]) {
+          for (let y = 0; y < S; y++) for (let dx = 0; dx < w; dx++) {
+            const shimmer = ((y + dx * 3) % 5 === 0) ? '#c8fff8' : '#32a8ac';
+            L.p(wx + dx, y, shimmer, dx === 0 || dx === w - 1 ? 0.25 : 0.45);
+          }
+        }
+      },
+    },
+  },
 });
 
 export const PORTRAIT_META = {
@@ -1416,6 +1587,8 @@ export const PORTRAIT_META = {
   huo_tieshan: { name: '霍铁山', title: '赤炎能源财团·董事长', seal: '赤炎' },
   minggu_laozu: { name: '冥骨老祖', title: '白骨魔尸教·尸皇', seal: '尸皇' },
   taiyi_zero: { name: '太一零号', title: '赛博南天门·主脑天帝', seal: '太一' },
+  pass_veteran: { name: '秦镇山', title: '渡云关守关老将', seal: '镇关' },
+  mountain_envoy: { name: '洄岫灵使', title: '太古山灵使者', seal: '山灵' },
 };
 export const PORTRAIT_KEYS = Object.keys(PORTRAITS);
 
@@ -1423,8 +1596,12 @@ function resolveKey(key) {
   if (key && PORTRAITS[key]) return key;
   const alias = { qingqiu: 'su_qingqiu', su: 'su_qingqiu', fairy: 'taixu_fairy', yunmiao: 'taixu_fairy', linshuang: 'lin_shuang', merchant: 'shen_wanshan', shen: 'shen_wanshan', chen: 'chen_mobai', scholar: 'chen_mobai', gu: 'gu_changfeng', general: 'gu_changfeng', soldier: 'gu_changfeng', boss: 'boss_lord', lord: 'boss_lord', city_lord: 'boss_lord', daoist: 'elder', old: 'elder',
     sword: 'dugu_lingxiao', xuantian: 'dugu_lingxiao', dugu: 'dugu_lingxiao', mojia: 'mo_hengtian', mo: 'mo_hengtian', corp: 'huo_tieshan', chiyan: 'huo_tieshan', huo: 'huo_tieshan',
-    undead: 'minggu_laozu', baigu: 'minggu_laozu', minggu: 'minggu_laozu', tianting: 'taiyi_zero', cybertianting: 'taiyi_zero', taiyi: 'taiyi_zero', qingyun: 'shen_wanshan' };
-  if (key && alias[key]) return alias[key];
+    undead: 'minggu_laozu', baigu: 'minggu_laozu', minggu: 'minggu_laozu', tianting: 'taiyi_zero', cybertianting: 'taiyi_zero', taiyi: 'taiyi_zero', qingyun: 'shen_wanshan',
+    veteran: 'pass_veteran', pass_commander: 'pass_veteran', qin_zhenshan: 'pass_veteran', old_general: 'pass_veteran', south_pass: 'pass_veteran', '秦镇山': 'pass_veteran', '守关老将': 'pass_veteran',
+    envoy: 'mountain_envoy', guardian: 'mountain_envoy', guardian_envoy: 'mountain_envoy', huixiu: 'mountain_envoy', salamander: 'mountain_envoy',
+    guardian_spring_salamander: 'mountain_envoy', guardian_frost_stag: 'mountain_envoy', guardian_furnace_rhino: 'mountain_envoy', guardian_hundred_eye: 'mountain_envoy',
+    '山灵使者': 'mountain_envoy', '洄岫': 'mountain_envoy', '洄岫灵使': 'mountain_envoy' };
+  if (key && Object.hasOwn(alias, key)) return alias[key];
   return key === 'player' ? 'player' : 'su_qingqiu';
 }
 
@@ -1503,6 +1680,8 @@ const PORTRAIT_ANIM_SPEC = {
   huo_tieshan:   { skin: SKIN.tan,  lash: '#1a1010', brow: '#5a5a64', eyeY: 29, mouthY: 39, eyeType: 'sharp', cyberLeftEye: true, hasCigar: true },
   minggu_laozu:  { skin: { hi: '#e2e8da', b: '#c6cebe', md: '#99a292', dk: '#5e6658', blush: '#7a5a8a' }, lash: '#0a0410', brow: '#2a1a36', eyeY: 29, mouthY: 38, eyeType: 'slit', glowEye: '#5effa8' },
   taiyi_zero:    { skin: { hi: '#fff0b0', b: '#e8b840', md: '#b47820', dk: '#78440e', blush: '#ffd060' }, lash: '#78440e', brow: '#78440e', eyeY: 29, mouthY: 39, isMask: true },
+  pass_veteran:  { skin: SKIN.tan,  lash: '#120c0e', brow: '#4c5260', eyeY: 29, mouthY: 39, eyeType: 'sharp' },
+  mountain_envoy:{ skin: SKIN.fair, lash: '#0f202c', brow: '#227470', eyeY: 29, mouthY: 38, eyeType: 'fem', glowEye: '#40e8d0' },
 };
 
 function normalizeMood(raw) {
@@ -2127,6 +2306,7 @@ const EXACT_KEYS = {
   '苏清秋': 'su_qingqiu', '林霜': 'lin_shuang', '云渺': 'taixu_fairy', '云霓': 'taixu_fairy', '太虚仙子': 'taixu_fairy',
   '陈墨白': 'chen_mobai', '顾长风': 'gu_changfeng', '林玄机': 'player', '沈万山': 'shen_wanshan', '天机老道': 'elder',
   '独孤凌霄': 'dugu_lingxiao', '墨衡天': 'mo_hengtian', '霍铁山': 'huo_tieshan', '冥骨老祖': 'minggu_laozu', '太一零号': 'taiyi_zero',
+  '秦镇山': 'pass_veteran', '守关老将': 'pass_veteran', '洄岫灵使': 'mountain_envoy', '山灵使者': 'mountain_envoy',
 };
 const FEMALE_NAMES = new Set(['苏清秋', '白芷柔', '叶轻眉', '唐小棠', '程灵素', '林霜', '柳如烟', '花映雪', '江月白', '云霓', '沈璃', '谢清欢',
   '江晚吟', '萧明月', '慕容雪', '洛云裳', '宋知微', '夏侯霜', '裴青衣', '云澈溪', '黎九歌', '南宫瑾', '云渺']);
@@ -2213,11 +2393,56 @@ const DLG_CSS = `
  box-shadow:inset 0 0 0 2px #fff4dc,inset 0 0 26px rgba(145,78,108,.22),0 3px 0 #10091c;}
 .lsxd-box.lsxd-bond .lsxd-title{background:#52224a;border-color:#f2c97d;color:#fff3dc;}
 .lsxd-box.lsxd-bond .lsxd-seal{background:#b82c4e;border-color:#681028;box-shadow:inset 0 0 0 2px #f27a98,0 3px 0 rgba(0,0,0,.45);}
+.lsxd-box.lsxd-storm{background:repeating-linear-gradient(90deg,rgba(255,255,255,.03) 0 2px,transparent 2px 10px),linear-gradient(180deg,#1b2638 0%,#121a28 58%,#0b101a 100%);
+ box-shadow:inset 0 0 0 2px #d9a04e,inset 0 0 0 4px #101824,inset 0 0 0 6px #3a607a,0 0 38px rgba(72,196,216,.28),0 18px 46px rgba(0,0,0,.74);}
+.lsxd-box.lsxd-storm::before,.lsxd-box.lsxd-storm::after{border-color:#f0be6a;filter:drop-shadow(0 0 4px rgba(100,220,235,.45));}
+.lsxd-box.lsxd-storm .lsxd-frame{background:linear-gradient(135deg,#f6d288 0%,#7a623c 32%,#1f4e5a 55%,#d4a450 78%,#162c3c 100%);
+ box-shadow:inset 0 0 0 2px #142230,0 0 0 2px #090e16,0 4px 0 #060a10,0 0 26px rgba(96,232,216,.34);}
+.lsxd-box.lsxd-storm .lsxd-title{background:#183a48;border-color:#78e6d8;color:#e6fffb;}
+.lsxd-box.lsxd-storm .lsxd-seal{background:#9e2a24;border-color:#52100e;box-shadow:inset 0 0 0 2px #ea7048,0 3px 0 rgba(0,0,0,.48);}
 @media (max-width:680px){.lsxd-box{grid-template-columns:1fr;gap:10px;}.lsxd-left{flex-direction:row;}.lsxd-frame{width:108px;height:108px;}.lsxd-frame img,.lsxd-frame canvas.lsxd-portrait{width:96px;height:96px;}.lsxd-seal{position:static;transform:none;}.lsxd-text{font-size:15px;}}
 `;
 
 let dlg = null;
 let state = null;
+let _dialogueIdSeq = 0;
+let _sessionAbortEpoch = 0;
+
+function captureSessionSnapshot(game, opts = {}) {
+  return {
+    abortEpoch: _sessionAbortEpoch,
+    gameRef: game || null,
+    sessionGen: (game && Number.isFinite(game._sessionGen)) ? game._sessionGen : null,
+    worldSurfaceRef: game?.worlds?.surface || null,
+    playerRef: game?.player || null,
+    saveSlot: game?.currentSaveSlot ?? game?._activeSaveSlot ?? null,
+    validateSession: typeof opts?.validateSession === 'function' ? opts.validateSession : null,
+  };
+}
+
+function isSessionSnapshotValid(snap, liveGame = null) {
+  if (!snap) return true;
+  if (snap.abortEpoch !== _sessionAbortEpoch) return false;
+  const g = liveGame || snap.gameRef;
+  if (snap.gameRef && g && g !== snap.gameRef) return false;
+  if (g) {
+    if (snap.sessionGen !== null && g._sessionGen !== snap.sessionGen) return false;
+    if (snap.worldSurfaceRef !== null && g.worlds?.surface !== snap.worldSurfaceRef) return false;
+    if (snap.playerRef !== null && g.player !== snap.playerRef) return false;
+    if (snap.saveSlot !== null && (g.currentSaveSlot ?? g._activeSaveSlot ?? null) !== snap.saveSlot) return false;
+    if (snap.validateSession) {
+      try { if (!snap.validateSession(g)) return false; } catch (_) { return false; }
+    }
+  }
+  return true;
+}
+
+/** 强制废止所有已打开或未决的对话会话令牌（新开局/读档时由 closeDialogue 自动触发）。 */
+export function invalidateDialogueSession(game = null) {
+  _sessionAbortEpoch++;
+  if (game) game.npcDialogueOpen = false;
+  return _sessionAbortEpoch;
+}
 
 function ensureDom() {
   if (dlg || typeof document === 'undefined') return dlg;
@@ -2413,6 +2638,7 @@ function advance() {
 
 function renderChoices() {
   const list = (state.opts.choices && state.opts.choices.length) ? state.opts.choices : [{ label: '告辞', style: 'ghost' }];
+  const capturedDialogId = state.dialogueId;
   dlg.choices.innerHTML = '';
   list.forEach((ch, i) => {
     if (!ch) return;
@@ -2422,27 +2648,36 @@ function renderChoices() {
     b.appendChild(document.createTextNode(String(ch.label ?? '……')));
     if (ch.disabled) b.disabled = true;
     if (ch.hint) b.title = ch.hint;
-    b.addEventListener('click', e => { e.stopPropagation(); choose(ch); });
+    b.addEventListener('click', e => { e.stopPropagation(); choose(ch, capturedDialogId); });
     dlg.choices.appendChild(b);
   });
 }
 
-function choose(ch) {
+function choose(ch, expectedDialogId = null) {
   if (!state) return;
+  if (expectedDialogId !== null && state.dialogueId !== expectedDialogId) return;
   const game = state.game;
+  const snap = state.sessionSnap;
+  // 会话令牌校验：若期间发生新开局/读档/跨槽切档，立即关闭并彻底丢弃陈旧回调！
+  if (!isSessionSnapshotValid(snap, game)) {
+    closeNpcDialogue();
+    return;
+  }
   try { game?.audio?.play?.('click'); } catch (e) { /* 静默 */ }
   if (ch.keepOpen) { try { ch.onClick?.(game, api); } catch (e) { console.error('[dialogue] choice error', e); } return; }
   const hadHandler = typeof ch.onClick === 'function';
   const onClose = state.opts.onClose;
   closeNpcDialogue();
+  if (!isSessionSnapshotValid(snap, game)) return;
   if (hadHandler) { try { ch.onClick(game); } catch (e) { console.error('[dialogue] choice error', e); } }
   else if (typeof onClose === 'function') { try { onClose(game); } catch (e) { console.error(e); } }
 }
 
 function dismiss() {
   if (!state) return;
-  const { game, opts } = state;
+  const { game, opts, sessionSnap } = state;
   closeNpcDialogue();
+  if (!isSessionSnapshotValid(sessionSnap, game)) return;
   if (typeof opts.onClose === 'function') { try { opts.onClose(game); } catch (e) { console.error(e); } }
 }
 
@@ -2478,8 +2713,10 @@ export function openNpcDialogue(game, opts = {}) {
   dlg.seal.textContent = seal;
   dlg.plate.textContent = name;
   const pages = (Array.isArray(opts.text) ? opts.text : [opts.text ?? '……']).map(t => String(t ?? ''));
+  const dialogueId = ++_dialogueIdSeq;
+  const sessionSnap = opts._sessionSnap || captureSessionSnapshot(game, opts);
   state = {
-    game, opts, key,
+    game, opts, key, dialogueId, sessionSnap,
     pages: pages.length ? pages : ['……'],
     idx: 0, typing: false, talkPaused: false, timer: null, shown: 0,
     speed: Math.max(8, opts.speed || 26),
@@ -2489,6 +2726,7 @@ export function openNpcDialogue(game, opts = {}) {
   dlg.root.classList.add('open');
   dlg.box.classList.toggle('lsxd-festival', !!opts.festivalTheme);
   dlg.box.classList.toggle('lsxd-bond', !!opts.bondTheme);
+  dlg.box.classList.toggle('lsxd-storm', !!opts.stormTheme);
   dlg.box.style.animation = 'none';
   void dlg.box.offsetWidth;
   dlg.box.style.animation = '';
@@ -2500,16 +2738,28 @@ export function openNpcDialogue(game, opts = {}) {
 
 /** 关闭对话框（无回调）。 */
 export function closeNpcDialogue() {
-  if (!dlg) return;
   const game = state?.game;
   clearTimer();
   stopPortraitAnim();
   state = null;
-  dlg.root.classList.remove('open');
-  dlg.box.classList.remove('lsxd-festival');
-  dlg.box.classList.remove('lsxd-bond');
-  if (dlg.act) { dlg.act.textContent = ''; dlg.act.style.display = 'none'; }
-  dlg.choices.innerHTML = '';
+  if (dlg) {
+    dlg.root.classList.remove('open');
+    dlg.box.classList.remove('lsxd-festival');
+    dlg.box.classList.remove('lsxd-bond');
+    dlg.box.classList.remove('lsxd-storm');
+    if (dlg.act) { dlg.act.textContent = ''; dlg.act.style.display = 'none'; }
+    dlg.choices.innerHTML = '';
+  }
+  if (game) game.npcDialogueOpen = false;
+}
+
+/**
+ * 强关当前对话并递增全局会话中止令牌（供新开局/读档/跨槽切换调用，彻底丢弃任何陈旧回调）。
+ * @param {object|null} [game] 可选游戏实例（确保其 npcDialogueOpen 置 false）
+ */
+export function closeDialogue(game = null) {
+  _sessionAbortEpoch++;
+  closeNpcDialogue();
   if (game) game.npcDialogueOpen = false;
 }
 
@@ -3055,18 +3305,320 @@ export function openFestivalDialogue(game, festivalId) {
 
   if (prevWish) return openFestivalRevisitDialogue(game, script, prevWish);
 
+  const festSession = captureSessionSnapshot(game);
   return openNpcDialogue(game, {
     portraitKey: script.portraitKey,
     name: script.hostName,
     title: script.hostTitle,
     sealText: script.sealText,
     festivalTheme: true,
+    _sessionSnap: festSession,
     text: script.intro(sect),
     choices: script.wishes.map((w) => ({
       label: w.label,
       style: w.style,
       hint: w.hint,
-      onClick: (g) => applyFestivalWish(g, script, w, claimKey),
+      onClick: (g) => {
+        if (!isSessionSnapshotValid(festSession, g)) return;
+        applyFestivalWish(g, script, w, claimKey);
+      },
     })),
+  });
+}
+
+// ───────────────────────── 第四境 · 山河有忆：《南关一夜》与太古山灵高潮演出 ─────────────────────────
+const GUARDIAN_LORE_META = {
+  guardian_frost_stag: {
+    name: '霜角天鹿·灵使', title: '听雪谷太古守护山灵', seal: '霜角', basin: '北山·听雪谷',
+    intro: [
+      '「寒霜掠过听雪谷的松针，一尊踏雪而来的玉角灵影停在断崖之上——它的鹿角间凝着千年冰晶，双眸沉静却透着微愠。」',
+      '「山脉有息，冰雪有纪。凡人连日破岩开采、灵炉轰鸣，惊醒了北山沉眠的霜脉。今日到此，汝欲与听雪谷结下何种因果？」',
+    ],
+  },
+  guardian_furnace_rhino: {
+    name: '吞炉玄犀·灵使', title: '铸岳岭太古守护山灵', seal: '吞炉', basin: '西山·铸岳岭',
+    intro: [
+      '「西岭赤岩震颤，熔流般的灵光在洞壁间奔涌！吞炉玄犀的灵使自赤铁雾霭中现身，周身散发着古炉炙热之气。」',
+      '「你们在铸岳山腹凿出的矿道与超频共鸣炉，正抽干古岳地火！若无敬畏之心，西山铁脉必将反噬其主——给出你的抉择吧。」',
+    ],
+  },
+  guardian_hundred_eye: {
+    name: '百目遗傀·灵使', title: '归墟道太古守护山灵', seal: '百目', basin: '东山·归墟道',
+    intro: [
+      '「东山归墟断壁间，百道青铜灵纹依次亮起，古老机关与地脉共鸣化作一缕清冷灵影，静静审视着眼前的宗门掌门。」',
+      '「旧世遗脉与古山灵气交织千年，如今因汝等掘开东关岩廊而重见天日。是借此缔约共生，还是强行镇压掠夺？」',
+    ],
+  },
+  guardian_spring_salamander: {
+    name: '洄岫灵使', title: '渡云泽负泉巨螈·太古山灵', seal: '洄岫', basin: '南山·渡云泽',
+    intro: [
+      '「南山石壁裂开幽蓝水雾，千年暗泉轰然倒涌！负泉巨螈·洄岫的灵使踏浪而出，碧发如瀑，额间水晶灵印泛起寒芒。」',
+      '「山腹暗泉滋养渡云泽千载，如今却被凿山与灵炉震得灵脉失衡。掌门，你亲手凿开的每一寸山河，此刻都在等待你的回应。」',
+    ],
+  },
+};
+
+/**
+ * 弹出《南关一夜》多幕沉浸高潮演出对话框（供 PassSiege.triggerNightOfSouthPass 直接调用）。
+ * 自动联动 64×64 动态眨眼与 5 种微表情（守关老将秦镇山/驻关守将 × 洄岫灵使），提供三大命运抉择：
+ * `'hold_open'`（死守渡口迎难民 → 归灯誓）、`'seal_gate'`（急封灵门保城防）、`'pacify_spring'`（鸣钟安抚洄岫引泉解围 → 敬山礼）。
+ * @param {object} game 游戏实例
+ * @param {{ commander?: object, passName?: string, refugeeCount?: number, hasWarningBell?: boolean, hasMountainCharm?: boolean, onChoice?: (choiceId: string, game: object) => any, resolveChoice?: (choiceId: string, game: object) => any, onClose?: (game: object) => void, skipEpilogue?: boolean }} [opts]
+ */
+export function openSouthPassNightDialogue(game, opts = {}) {
+  const sect = game?.sectName || '太初本宗';
+  const passName = opts.passName || '南关·渡云关';
+  const refugees = Math.max(1, Math.floor(Number(opts.refugeeCount) || 18));
+  const cmd = opts.commander && typeof opts.commander === 'object' ? opts.commander : null;
+  const cmdKey = cmd ? resolveKey(cmd.portraitKey || getPortraitKeyForDisciple(cmd)) : 'pass_veteran';
+  const cmdName = cmd?.name || '秦镇山';
+  const cmdTitle = cmd ? `${passName}守将` : '渡云关守关老将';
+  const cmdSeal = cmd ? String(cmd.name || '镇关').slice(0, 2) : '镇关';
+  const hasBell = Boolean(opts.hasWarningBell);
+  const hasCharm = Boolean(opts.hasMountainCharm || (game?.inv?.mountain_charm || 0) > 0);
+  const handleChoice = typeof opts.onChoice === 'function'
+    ? opts.onChoice
+    : (typeof opts.resolveChoice === 'function' ? opts.resolveChoice : null);
+  const southSession = captureSessionSnapshot(game, opts);
+
+  const playSound = (s) => { try { game?.audio?.play?.(s); } catch (_) { /* 静默 */ } };
+
+  const runResolution = (choiceId) => {
+    // 严格会话令牌校验：跨槽读档或新开局后彻底丢弃陈旧《南关一夜》回调！
+    if (!isSessionSnapshotValid(southSession, game)) {
+      closeNpcDialogue();
+      return { ok: false, stale: true, reason: 'stale_session' };
+    }
+    let result = null;
+    if (handleChoice) {
+      try { result = handleChoice(choiceId, game); } catch (e) { console.error('[portraits] SouthPass choice error', e); }
+    } else if (typeof game?.resolveSouthPassChoice === 'function') {
+      try { result = game.resolveSouthPassChoice(choiceId); } catch (e) { console.error('[portraits] SouthPass fallback error', e); }
+    }
+    if (!isSessionSnapshotValid(southSession, game)) {
+      closeNpcDialogue();
+      return { ok: false, stale: true, reason: 'stale_session' };
+    }
+    if (result && result.ok === false) return result;
+    if (opts.skipEpilogue) return result;
+
+    if (choiceId === 'hold_open') {
+      playSound('gong');
+      launchFestivalLanterns(game, 10, ['#ffd166', '#ff9f43', '#6ef7e8']);
+      openNpcDialogue(game, {
+        portraitKey: cmdKey,
+        name: cmdName,
+        title: `${passName}守将 · 归灯誓`,
+        sealText: cmdSeal,
+        stormTheme: true,
+        _sessionSnap: southSession,
+        actBadge: '✦ 终局 · 归灯誓 ✦',
+        emotion: 'battle',
+        text: [
+          `「好！老夫等的就是掌门这句话——传令下去，渡口吊桥绝不落下半寸，城楼烽灯全数点亮！」`,
+          `暴雨夜色中，${refugees} 名流离难民踩着泥泞火光涌入${sect}山谷，而 ${cmdName} 挺枪立于关门之前以身作盾。那一夜之后，宗门上下皆传颂【归灯誓】——此关永铭守将之名！`,
+        ],
+        onClose: opts.onClose,
+        choices: [{ label: '🏮 铭记南关一夜，守望此灯', style: 'gold' }],
+      });
+    } else if (choiceId === 'seal_gate') {
+      playSound('warning_bell');
+      openNpcDialogue(game, {
+        portraitKey: cmdKey,
+        name: cmdName,
+        title: `${passName}守将 · 铁壁固守`,
+        sealText: cmdSeal,
+        stormTheme: true,
+        _sessionSnap: southSession,
+        actBadge: '✦ 终局 · 铁壁关 ✦',
+        emotion: 'sad',
+        text: [
+          `「……末将领命。玄铁重门即刻落锁，护关阵盾全功率开启！」`,
+          `沉重的千斤闸轰然合拢，城防稳若磐石、敌军撞得头破血流。雨声掩盖了关外渐远的哭喊，${cmdName} 抚着冰冷的城砖长叹一声——守住了关墙，却也在山河记忆里刻下一道沉重伤痕。`,
+        ],
+        onClose: opts.onClose,
+        choices: [{ label: '🛡️ 收敛心神，整顿关防', style: 'ghost' }],
+      });
+    } else {
+      playSound('warning_bell');
+      launchFestivalLanterns(game, 12, ['#6ef8ea', '#ffd97d', '#8ef5c8']);
+      openNpcDialogue(game, {
+        portraitKey: 'mountain_envoy',
+        name: '洄岫灵使',
+        title: '渡云泽太古山灵 · 敬山礼',
+        sealText: '洄岫',
+        stormTheme: true,
+        _sessionSnap: southSession,
+        actBadge: '✦ 终局 · 敬山礼 ✦',
+        emotion: 'joy',
+        text: [
+          `悠远厚重的青铜警世钟声穿透雨幕，与暗泉灵潮产生清越共鸣！洄岫灵使眉间怒意渐渐化作澄澈碧光，抬手引动山腹灵泉奔涌而出，化作一道磅礴水幕冲溃趁夜来犯的敌阵！`,
+          `「你们没有忘记倾听山河的呼吸。今夜渡云关人灵两安，此泉愿为${sect}守望南疆——凡行【敬山礼】者，山水必不相负。」`,
+        ],
+        onClose: opts.onClose,
+        choices: [{ label: '🌊 谢过洄岫灵使，山水同契', style: 'primary' }],
+      });
+    }
+    return result;
+  };
+
+  const openAct3 = () => {
+    if (!isSessionSnapshotValid(southSession, game)) { closeNpcDialogue(); return null; }
+    const pacifyNote = (hasBell || hasCharm)
+      ? '（已备警世灵钟/安魂符，安抚洄岫引暗泉冲溃敌阵，凝聚【敬山礼】！）'
+      : '（鸣钟致敬山灵平息暗泉之怒、借势退敌，凝聚【敬山礼】）';
+    return openNpcDialogue(game, {
+      portraitKey: cmdKey,
+      name: cmdName,
+      title: `${cmdTitle} · 南关抉择`,
+      sealText: cmdSeal,
+      stormTheme: true,
+      _sessionSnap: southSession,
+      actBadge: '✦ 第三幕 · 南关定夺 ✦',
+      emotion: 'battle',
+      text: [
+        `「掌门！暗泉漫过石阶，敌军前锋距渡口只剩半箭之地，关外还有 ${refugees} 名扶老携幼的难民在拍打关门！」`,
+        `「是死守渡口放他们入谷、是立时落闸保全城防，还是鸣钟安抚太古山灵洄岫借泉解围——${passName}今夜的命运，全听掌门一声令下！」`,
+      ],
+      onClose: opts.onClose,
+      choices: [
+        {
+          label: '🏮 死守渡口·开闸迎难民入谷',
+          style: 'gold',
+          hint: '护民守关，凝聚【归灯誓】传世传统，以血肉守住南关灯火',
+          onClick: () => runResolution('hold_open'),
+        },
+        {
+          label: '🛡️ 急封灵门·全力保全城防',
+          style: 'danger',
+          hint: '立刻闭关保城防完整，将敌军挡于关外',
+          onClick: () => runResolution('seal_gate'),
+        },
+        {
+          label: '🔔 鸣钟安抚洄岫·引暗泉解围',
+          style: 'primary',
+          hint: pacifyNote,
+          onClick: () => runResolution('pacify_spring'),
+        },
+      ],
+    });
+  };
+
+  const openAct2 = () => {
+    if (!isSessionSnapshotValid(southSession, game)) { closeNpcDialogue(); return null; }
+    playSound('guardian_roar');
+    return openNpcDialogue(game, {
+      portraitKey: 'mountain_envoy',
+      name: '洄岫灵使',
+      title: '渡云泽负泉巨螈 · 太古山灵使者',
+      sealText: '山灵',
+      stormTheme: true,
+      _sessionSnap: southSession,
+      actBadge: '✦ 第二幕 · 暗泉苏醒 ✦',
+      emotions: ['sad', 'angry'],
+      text: [
+        `南关石壁轰然震鸣，一道幽蓝水幕冲天而起！雾气深处，头生碧玉灵角的「洄岫灵使」踏浪浮现，空灵嗓音在山谷间回荡：`,
+        `「凿山开脉、灵炉震地，惊扰沉眠渡云泽千年的暗泉灵脉……凡人，你们既亲手凿开山腹，今夜便须承受山河的反响！若无诚意回应，暗泉灵潮必将吞没此关！」`,
+      ],
+      onClose: opts.onClose,
+      choices: [
+        {
+          label: '⚔️ 回到关楼，与守将定夺南关命运',
+          style: 'gold',
+          onClick: () => openAct3(),
+        },
+      ],
+    });
+  };
+
+  playSound('warning_bell');
+  return openNpcDialogue(game, {
+    portraitKey: cmdKey,
+    name: cmdName,
+    title: `${cmdTitle} · 《南关一夜》`,
+    sealText: cmdSeal,
+    stormTheme: true,
+    _sessionSnap: southSession,
+    actBadge: '✦ 第一幕 · 暴雨临关 ✦',
+    emotions: ['angry', 'sad'],
+    text: [
+      `暴雨倾盆，夜色压城！${passName}城楼烽火在狂风中明灭不定，${cmdName} 披着湿透的玄铁残甲大步迎上石阶，铁声铿然：`,
+      `「报掌门！南山腹地暗泉突发异动，震裂了半段山崖；更糟的是，敌军趁夜色掩护逼近关口，关外还涌来 ${refugees} 名避祸的流民百姓——这关楼脚下，连山灵都醒了！」`,
+    ],
+    onClose: opts.onClose,
+    choices: [
+      {
+        label: '🔔 登临南关城楼，俯察暗泉异动',
+        style: 'primary',
+        onClick: () => openAct2(),
+      },
+    ],
+  });
+}
+
+/**
+ * 弹出太古守护山灵遭遇与四结局决议对话（供 Ecology / UI 调用）。
+ * 支持 `'pact'`（缔约）、`'appease'`（安抚）、`'guide'`（迁引）、`'slay'`（镇杀）。
+ * @param {object} game 游戏实例
+ * @param {{ guardianId?: string, guardianName?: string, basinName?: string, disturbance?: number, hasCharm?: boolean, onResolve?: (action: string, game: object) => any, onClose?: (game: object) => void }} [opts]
+ */
+export function openGuardianEncounterDialogue(game, opts = {}) {
+  const gid = opts.guardianId || 'guardian_spring_salamander';
+  const meta = Object.hasOwn(GUARDIAN_LORE_META, gid) ? GUARDIAN_LORE_META[gid] : GUARDIAN_LORE_META.guardian_spring_salamander;
+  const hasCharm = Boolean(opts.hasCharm || (game?.inv?.mountain_charm || 0) > 0);
+  const dist = Number.isFinite(Number(opts.disturbance)) ? Math.round(Number(opts.disturbance)) : null;
+  const distLine = dist !== null ? `（当前流域扰动度：${dist}/100${hasCharm ? ' · 已携带【山灵安魂符】' : ''}）` : '';
+  const pages = [...meta.intro];
+  if (distLine) pages[pages.length - 1] = `${pages[pages.length - 1]}\n${distLine}`;
+  const resolveFn = typeof opts.onResolve === 'function' ? opts.onResolve : null;
+  const guardSession = captureSessionSnapshot(game, opts);
+
+  const safeResolve = (action, g) => {
+    if (!isSessionSnapshotValid(guardSession, g)) {
+      closeNpcDialogue();
+      return { ok: false, stale: true, reason: 'stale_session' };
+    }
+    return resolveFn?.(action, g);
+  };
+
+  try { game?.audio?.play?.('guardian_roar'); } catch (_) {}
+
+  return openNpcDialogue(game, {
+    portraitKey: 'mountain_envoy',
+    name: opts.guardianName ? `${opts.guardianName}·灵使` : meta.name,
+    title: opts.basinName ? `${opts.basinName} · 太古守护山灵` : meta.title,
+    sealText: meta.seal,
+    stormTheme: true,
+    _sessionSnap: guardSession,
+    actBadge: '✦ 山灵现世 · 四道抉择 ✦',
+    emotions: ['sad', 'battle'],
+    text: pages,
+    onClose: opts.onClose,
+    choices: [
+      {
+        label: hasCharm ? '🤝 献安魂符·缔结山灵之契' : '🤝 诚心缔结山灵之契',
+        style: 'primary',
+        hint: '与太古山灵立契共生，获得永久流域灵脉恩泽',
+        onClick: (g) => safeResolve('pact', g),
+      },
+      {
+        label: '🔔 鸣钟安抚·请山灵归眠',
+        style: 'gold',
+        hint: '大幅降低流域扰动，平息山灵怒意并凝聚【敬山礼】',
+        onClick: (g) => safeResolve('appease', g),
+      },
+      {
+        label: '🌊 疏导地脉·礼送山灵迁引',
+        style: 'ghost',
+        hint: '引流暗泉地脉为山灵另辟清幽灵境，兼顾开发与生态',
+        onClick: (g) => safeResolve('guide', g),
+      },
+      {
+        label: '⚔️ 拔剑镇杀·夺取太古精魄',
+        style: 'danger',
+        hint: '与太古守护山灵决战，胜后夺取稀珍【太古山灵精魄】',
+        onClick: (g) => safeResolve('slay', g),
+      },
+    ],
   });
 }

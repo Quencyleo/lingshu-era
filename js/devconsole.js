@@ -22,6 +22,11 @@ import {
   startSpaceBattle, smiteSpaceBattle, isSpaceBattleActive
 } from './spacebattle.js';
 import * as EntitiesMod from './entities.js';
+import * as WorldMod from './world.js';
+import * as EcologyMod from './ecology.js';
+import * as ResonanceMod from './resonance.js';
+import * as PassSiegeMod from './passSiege.js';
+import * as TraditionsMod from './traditions.js';
 
 const DEV_PASS = '070710';
 const SESSION_KEY = 'lingshu_dev_unlocked';
@@ -1276,6 +1281,155 @@ function actSmiteAllEnemies() {
   updatePanelStatus();
 }
 
+function actTriggerSouthPassAndGuardian() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  const c5Keys = StrategyMod.CYCLE5_UNLOCK_KEYS || [
+    'pass_gatehouse', 'pass_command', 'mountain_engineering', 'ecology_survey',
+    'guardian_encounter', 'resonance_industry', 'sect_traditions', 'mountain_ascension',
+  ];
+  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), ...c5Keys]));
+  if (ITEMS.mountain_charm && (g.inv?.mountain_charm || 0) < 3) g.addItem?.('mountain_charm', 3);
+  if (ITEMS.resonance_core && (g.inv?.resonance_core || 0) < 4) g.addItem?.('resonance_core', 4);
+
+  const w = g.worlds?.surface;
+  if (w) {
+    // 定位南关·渡云关并在关口旁速建 1 座镇山关楼 + 1 座警世灵钟（兼容 innerAnchor 的 { x, y } 与 { tx, ty }）
+    const southPass = typeof WorldMod.getPass === 'function' ? WorldMod.getPass(w, 'south') : null;
+    const rawAnchor = southPass?.innerAnchor || southPass?.outerAnchor || null;
+    const anchorTx = Number.isFinite(rawAnchor?.tx)
+      ? Math.round(rawAnchor.tx)
+      : (Number.isFinite(rawAnchor?.x) ? Math.round(rawAnchor.x) : (w.spawnX || 44));
+    const anchorTy = Number.isFinite(rawAnchor?.ty)
+      ? Math.round(rawAnchor.ty)
+      : (Number.isFinite(rawAnchor?.y) ? Math.round(rawAnchor.y) : (w.spawnY || 44) + 18);
+    const placeNear = (bId, offsets) => {
+      const def = BUILDINGS[bId];
+      if (!def) return null;
+      for (const [dx, dy] of offsets) {
+        const tx = anchorTx + dx;
+        const ty = anchorTy + dy;
+        const t = g._getTile?.(w, tx, ty, true) || WorldMod.getTile?.(w, tx, ty, true);
+        if (!t || t.building || t.ground === 'water' || t.ground === 'lava_moat' || t.ground === 'poison_moat' || WorldMod.hasMountainRock?.(t)) continue;
+        t.resource = null;
+        t.crop = null;
+        t.building = { id: bId, dir: 2, hp: def.hp || 400, maxHp: def.hp || 400 };
+        w._buildingCoords?.add?.(`${tx},${ty}`);
+        WorldMod.syncBuildingIndexForTile?.(w, t);
+        g._markDirty?.(w, t);
+        return { tx, ty };
+      }
+      return null;
+    };
+    placeNear('pass_gatehouse', [[0, 0], [1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [-1, -1], [0, -2], [2, 0], [-2, 0]]);
+    placeNear('warning_bell', [[2, 0], [-2, 0], [1, -1], [-1, -1], [1, 1], [-1, 1], [0, -2], [2, -1], [-2, -1]]);
+    w._powerGridDirty = true;
+    try { evaluateSectFormation(g, true); } catch (_) {}
+    g.panCameraToTile?.(anchorTx, anchorTy);
+  }
+
+  // 确保有一名健在门人驻守南关
+  const alive = (g.disciples || []).find(d => d && d.hp > 0 && !d._isAllyReinforcement);
+  if (alive) {
+    PassSiegeMod.assignPassCommander?.(g, 'south', alive.id);
+  }
+  PassSiegeMod.bindPassSiegeModules?.({ ecology: EcologyMod, traditions: TraditionsMod });
+  PassSiegeMod.triggerNightOfSouthPass?.(g, { force: true });
+  closeDevConsole();
+  syncGameUi(g);
+}
+
+function actBuildCaveSanctuaryAndTraditions() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  const c5Keys = StrategyMod.CYCLE5_UNLOCK_KEYS || [
+    'pass_gatehouse', 'pass_command', 'mountain_engineering', 'ecology_survey',
+    'guardian_encounter', 'resonance_industry', 'sect_traditions', 'mountain_ascension',
+  ];
+  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), ...c5Keys]));
+  for (const [id, qty] of [['resonance_core', 6], ['mountain_charm', 3], ['guardian_essence', 2], ['iron', 60], ['copper', 60], ['spirit_stone', 40], ['stone', 80], ['wood', 80]]) {
+    if (ITEMS[id] && (g.inv?.[id] || 0) < qty) g.addItem?.(id, qty);
+  }
+
+  const w = g.worlds?.surface;
+  let caveCenter = null;
+  if (w) {
+    const sx = w.spawnX || 44;
+    const sy = w.spawnY || 44;
+    // 在宗门附近寻找一片连片山体岩块，掏出 3×3 山腹洞府工坊（保留外围山岩保温隔音！）
+    outer: for (let r = 10; r <= 32; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const cx = sx + dx;
+          const cy = sy + dy;
+          let rockNeighbors = 0;
+          for (let oy = -2; oy <= 2; oy++) {
+            for (let ox = -2; ox <= 2; ox++) {
+              const nt = g._getTile?.(w, cx + ox, cy + oy, true);
+              if (nt && WorldMod.hasMountainRock?.(nt)) rockNeighbors++;
+            }
+          }
+          if (rockNeighbors >= 14) {
+            caveCenter = { tx: cx, ty: cy };
+            break outer;
+          }
+        }
+      }
+    }
+    if (!caveCenter) caveCenter = { tx: sx - 14, ty: sy - 10 };
+
+    // 掏出中心 3×3 洞厅
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        const t = g._getTile?.(w, caveCenter.tx + ox, caveCenter.ty + oy, true);
+        if (!t) continue;
+        WorldMod.clearMountainRock?.(t);
+        t.ground = 'cave_stone';
+        t.overheadMountain = true;
+        t.resource = null;
+        t.crop = null;
+        g._markDirty?.(w, t);
+      }
+    }
+    // 放置地脉共鸣炉、英烈功德碑与聚灵发电机
+    const placeInCave = (ox, oy, bId, extra = {}) => {
+      const def = BUILDINGS[bId];
+      if (!def) return;
+      const t = g._getTile?.(w, caveCenter.tx + ox, caveCenter.ty + oy, true);
+      if (!t) return;
+      t.building = { id: bId, dir: 1, hp: def.hp || 340, maxHp: def.hp || 340, ...extra };
+      w._buildingCoords?.add?.(`${t.x},${t.y}`);
+      WorldMod.syncBuildingIndexForTile?.(w, t);
+      g._markDirty?.(w, t);
+    };
+    placeInCave(0, 0, 'resonance_furnace', { furnaceMode: 'quiet' });
+    placeInCave(1, 0, 'memorial_stele');
+    placeInCave(-1, 0, 'spirit_reactor');
+    w._powerGridDirty = true;
+    g.panCameraToTile?.(caveCenter.tx, caveCenter.ty);
+  }
+
+  TraditionsMod.unlockTraditionCandidate?.(g, 'gui_deng_shi', '护民守关');
+  TraditionsMod.unlockTraditionCandidate?.(g, 'tong_xue_meng', '凿山开洞府');
+  TraditionsMod.unlockTraditionCandidate?.(g, 'jing_shan_li', '敬山安灵');
+  TraditionsMod.adoptTradition?.(g, 'tong_xue_meng');
+  TraditionsMod.recordSpatialMemory?.(g, {
+    kind: 'sanctuary',
+    location: caveCenter || { tx: 44, ty: 44 },
+    day: g.day || 1,
+    intensity: 3,
+    label: '众门人齐力凿成【山腹共鸣工坊】并立下英烈功德碑',
+  });
+  const room = (w && caveCenter) ? ResonanceMod.getRoomState?.(w, caveCenter.tx, caveCenter.ty) : null;
+  g.audio?.play?.('cave_breakthrough');
+  g.toast?.(`📜 [DEV] 已凿成山腹共鸣工坊（${room ? `${room.tierName}·共鸣${room.score}` : '已落成'}）并确立传世传统【同穴之盟】！`, 'good');
+  closeDevConsole();
+  syncGameUi(g);
+}
+
 function openAuthModal() {
   injectStyles();
   if (authModalEl) {
@@ -1374,6 +1528,14 @@ function openPanel() {
       </div>
 
       <div>
+        <div class="ls-dev-group-title">第四境·山河有忆 (v2.9 联调)</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn danger full" id="lsDevBtnV29SouthPass">🏔️ 触发【南关一夜】与山灵苏醒</button>
+          <button class="ls-dev-btn jade full" id="lsDevBtnV29SanctuaryTraditions">📜 筑洞府共鸣工坊并解锁宗门传统</button>
+        </div>
+      </div>
+
+      <div>
         <div class="ls-dev-group-title">护山大阵・九州风云・同门杰作</div>
         <div class="ls-dev-grid">
           <button class="ls-dev-btn jade full" id="lsDevBtnBuildFormation">☯️ 一键筑起八方八卦护山大阵</button>
@@ -1454,6 +1616,8 @@ function openPanel() {
   el.querySelector('#lsDevBtnUnlock').addEventListener('click', actUnlockAll);
   el.querySelector('#lsDevBtnRes').addEventListener('click', actInjectResources);
   el.querySelector('#lsDevBtnPalace').addEventListener('click', actBuildPalaceAndPlan);
+  el.querySelector('#lsDevBtnV29SouthPass').addEventListener('click', actTriggerSouthPassAndGuardian);
+  el.querySelector('#lsDevBtnV29SanctuaryTraditions').addEventListener('click', actBuildCaveSanctuaryAndTraditions);
   el.querySelector('#lsDevBtnBuildFormation').addEventListener('click', actBuildEightTrigramFormation);
   el.querySelector('#lsDevBtnWorldDiplomacyKinship').addEventListener('click', actSimulateDiplomacyAndMasterwork);
   el.querySelector('#lsDevBtnBondClimax').addEventListener('click', actTriggerBondClimax);

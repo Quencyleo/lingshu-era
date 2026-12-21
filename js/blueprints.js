@@ -9,6 +9,7 @@
 // -----------------------------------------------------------------------------
 
 import { BUILDINGS, ITEMS, TILE_SIZE, resolveMineableVeinOutput } from './config.js';
+import * as World from './world.js';
 import { getTile as getWorldTile, markTileDirty, syncBuildingIndexForTile } from './world.js';
 import { ASSEMBLER_RECIPES } from './factory.js';
 
@@ -101,6 +102,24 @@ export function isValidDrillVein(tileOrRes) {
   return resolveMineableVeinOutput(resource) !== null;
 }
 
+function _hasMountainRock(tile) {
+  if (!tile) return false;
+  if (typeof World.hasMountainRock === 'function') return !!World.hasMountainRock(tile);
+  return !!(tile.rock || tile.resource?.isMountainRock);
+}
+
+function _canPlaceStructureOnTile(tile, bId) {
+  if (!tile) return false;
+  if (_hasMountainRock(tile)) return false;
+  if (typeof World.canPlaceStructure === 'function') {
+    const res = World.canPlaceStructure(tile, bId);
+    if (res === false || (res && typeof res === 'object' && (res.ok === false || res.valid === false))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function _isRealOreVein(resource) {
   return isValidDrillVein(resource);
 }
@@ -163,6 +182,8 @@ function _sanitizeItems(rawItems = []) {
     };
     if (raw.id === 'assembler') {
       cleanEntry.recipeIdx = _normRecipeIdx(raw.recipeIdx ?? 0);
+    } else if (raw.id === 'resonance_furnace') {
+      cleanEntry.furnaceMode = raw.furnaceMode === 'overclock' ? 'overclock' : 'quiet';
     }
     valid.push(cleanEntry);
     if (valid.length > MAX_BLUEPRINT_ITEMS) {
@@ -294,6 +315,8 @@ export function captureBlueprintRect(world, x1, y1, x2, y2, name = '自定义产
       };
       if (b.id === 'assembler') {
         entry.recipeIdx = _normRecipeIdx(b.recipeIdx ?? 0);
+      } else if (b.id === 'resonance_furnace') {
+        entry.furnaceMode = b.furnaceMode === 'overclock' ? 'overclock' : 'quiet';
       }
       captured.push(entry);
     }
@@ -333,10 +356,33 @@ function _resolveBlueprint(game, bpOrId) {
   return sanitizeCustomBlueprint(bpOrId);
 }
 
+const CYCLE5_UNLOCK_SET = new Set([
+  'pass_gatehouse', 'pass_command', 'mountain_engineering', 'ecology_survey',
+  'guardian_encounter', 'resonance_industry', 'sect_traditions', 'mountain_ascension',
+]);
+
+function _isBuildingUnlockAllowed(game, def) {
+  if (!def || !def.minUnlock) return true;
+  if (!game || typeof game !== 'object') return true;
+  if (game._devGodMode || game._devUnlocked) return true;
+  if (typeof game.isUnlocked === 'function') {
+    return Boolean(game.isUnlocked(def.minUnlock));
+  }
+  if (CYCLE5_UNLOCK_SET.has(def.minUnlock)) {
+    return Array.isArray(game.unlockedSystems) && game.unlockedSystems.includes(def.minUnlock);
+  }
+  if (game.tutorialDone) return true;
+  if (Array.isArray(game.unlockedSystems)) {
+    return game.unlockedSystems.includes(def.minUnlock);
+  }
+  if (game.tutorialDone === false) return false;
+  return true;
+}
+
 /**
  * 单格蓝图建造合法性权威判定（供 renderer.js 蓝图绿/红格预览 与 placeCustomBlueprint Pass 1 100% 同源复用！）：
  * 1. 先用 getTile(world, gx, gy, true) 实体化目标格（杜绝无限世界未生成区块绕过水域/树木校验）；
- * 2. 统一校验可复制性、前置科技、地图边界、掌门站位、水域/岩浆/毒潭/虚空/废墟墙、已有建筑、灵田作物、资源障碍；
+ * 2. 统一校验可复制性、渐进解锁权限 (minUnlock)、前置科技 (reqTech)、地图边界、掌门站位、水域/岩浆/毒潭/虚空/废墟墙、已有建筑、灵田作物、资源障碍；
  * 3. 钻机仅允许覆盖真实未枯竭矿脉/晶脉（或空地），严禁压覆树木、杂石与野生草药！
  */
 export function validateBlueprintTile(world, game, gx, gy, bId) {
@@ -356,6 +402,9 @@ export function validateBlueprintTile(world, game, gx, gy, bId) {
   }
 
   const devBypass = !!(game?._devGodMode || game?._devUnlocked);
+  if (!devBypass && !_isBuildingUnlockAllowed(game, def)) {
+    return { ok: false, valid: false, reason: `尚未解锁建筑权限（${def.name}）`, tile: null };
+  }
   if (!devBypass && def.reqTech && typeof game?.hasTech === 'function' && !game.hasTech(def.reqTech)) {
     return { ok: false, valid: false, reason: `尚未研究前置科技（${def.name}）`, tile: null };
   }
@@ -383,8 +432,12 @@ export function validateBlueprintTile(world, game, gx, gy, bId) {
     return { ok: false, valid: false, reason: '目标地块无效或无法生成', tile: null };
   }
 
-  if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building) {
-    return { ok: false, valid: false, reason: '地块被水域、岩浆、墙体或已有建筑占用', tile };
+  if (_hasMountainRock(tile)) {
+    return { ok: false, valid: false, reason: '未挖穿的实体山岩不可建造（请先采掘开辟洞厅）', tile };
+  }
+
+  if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || !_canPlaceStructureOnTile(tile, bId)) {
+    return { ok: false, valid: false, reason: '地块被水域、岩浆、墙体、山岩或已有建筑占用', tile };
   }
 
   if (tile.crop) {
@@ -447,6 +500,7 @@ export function validateCustomBlueprintPlacement(game, bpOrId, tx, ty) {
       id: it.id,
       dir: it.dir,
       recipeIdx: it.id === 'assembler' ? _normRecipeIdx(it.recipeIdx ?? 0) : 0,
+      ...(it.id === 'resonance_furnace' ? { furnaceMode: it.furnaceMode === 'overclock' ? 'overclock' : 'quiet' } : {}),
       valid: res.ok,
       ok: res.ok,
       reason: res.reason,
@@ -544,7 +598,10 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
 
       const tile = cell.tile || getWorldTile(world, cell.gx, cell.gy, true);
       if (!tile) throw new Error(`地块(${cell.gx},${cell.gy})实体化失败`);
-      if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop) {
+      if (_hasMountainRock(tile)) {
+        throw new Error(`地块(${cell.gx},${cell.gy})为未挖穿的实体山岩，不可建造`);
+      }
+      if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop || !_canPlaceStructureOnTile(tile, cell.id)) {
         throw new Error(`地块(${cell.gx},${cell.gy})已被占用或不可建造`);
       }
       if (cell.id === 'drill') {
@@ -571,6 +628,7 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
         hp: maxHp,
         maxHp,
         ...(cell.id === 'assembler' ? { recipeIdx: _normRecipeIdx(cell.recipeIdx ?? 0) } : {}),
+        ...(cell.id === 'resonance_furnace' ? { furnaceMode: cell.furnaceMode === 'overclock' ? 'overclock' : 'quiet' } : {}),
         ...(asBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
       };
       markTileDirty(world, tile);

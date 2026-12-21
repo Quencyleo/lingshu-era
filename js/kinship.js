@@ -1,4 +1,6 @@
 // 同门春秋 & 署名传奇杰作引擎：门人友情值 / 师徒传艺 / 共同记忆 / 挚友共铸传奇杰作 / 阵亡遗愿纪念物 / 宗门编年史权威入口
+import { TILE_SIZE } from './config.js';
+import * as Traditions from './traditions.js';
 
 export const MAX_MASTERWORKS = 36;
 export const MAX_CHRONICLE_ENTRIES = 80;
@@ -362,7 +364,9 @@ export function recordDiscipleInteraction(game, d1Ref, d2Ref, kind = 'chat') {
 
   const prevVal = pair.friendship || 0;
   const prevTier = pair.tier || getFriendshipTier(prevVal);
-  pair.friendship = Math.min(100, Math.round(prevVal + cfg.gain));
+  const tradMods = Traditions.getTraditionModifiers(game);
+  const scaledGain = Math.max(1, Math.round(cfg.gain * (tradMods.friendshipGainMult || 1.0)));
+  pair.friendship = Math.min(100, Math.round(prevVal + scaledGain));
   pair.tier = getFriendshipTier(pair.friendship);
   pair.interactions = (pair.interactions || 0) + 1;
   pair.lastKind = kind;
@@ -390,6 +394,20 @@ export function recordDiscipleInteraction(game, d1Ref, d2Ref, kind = 'chat') {
     if (pair.sharedMemories.length > 6) pair.sharedMemories.length = 6;
   }
 
+  if (kind === 'campfire' || kind === 'rescue') {
+    const locTx = Math.floor(((a.x + b.x) * 0.5) / (TILE_SIZE || 32));
+    const locTy = Math.floor(((a.y + b.y) * 0.5) / (TILE_SIZE || 32));
+    Traditions.recordSpatialMemory(game, {
+      kind: kind === 'campfire' ? 'campfire_bond' : 'rescue_bond',
+      subjectId: a.id,
+      subjectName: a.name,
+      witnessIds: [b.id],
+      location: { tx: locTx, ty: locTy },
+      intensity: kind === 'rescue' ? 68 : 48,
+      label: memText,
+    });
+  }
+
   if ((prevVal < 60 && pair.friendship >= 60) || (prevVal < 85 && pair.friendship >= 85)) {
     const milestone = pair.friendship >= 85 ? '莫逆之交' : '生死挚友';
     a.mood = Math.min(100, (a.mood ?? 80) + 8);
@@ -398,6 +416,17 @@ export function recordDiscipleInteraction(game, d1Ref, d2Ref, kind = 'chat') {
     setBubbleSafe(b, pair.friendship >= 85 ? `「同生共死，不负宗门！」` : `「好！咱们携手共铸传奇！」`, 4.0);
     game.spawnParticles?.((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 - 10, '#f472b6', 10);
     game.addLog?.(`🤝 【同门佳话】${a.name}与${b.name}因「${cfg.label}」结为【${milestone}】（友情 ${pair.friendship}）！`, 'good');
+    const mTx = Math.floor(((a.x + b.x) * 0.5) / (TILE_SIZE || 32));
+    const mTy = Math.floor(((a.y + b.y) * 0.5) / (TILE_SIZE || 32));
+    Traditions.recordSpatialMemory(game, {
+      kind: 'feast',
+      subjectId: a.id,
+      subjectName: a.name,
+      witnessIds: [b.id],
+      location: { tx: mTx, ty: mTy },
+      intensity: pair.friendship >= 85 ? 82 : 66,
+      label: `${a.name}与${b.name}于此结为【${milestone}】`,
+    });
     appendSectChronicle(game, {
       category: 'kinship',
       icon: '🤝',
@@ -482,6 +511,15 @@ export function recordDiscipleFallen(game, fallenRef) {
       actors: [fallen.name, ...created.map(m => m.mournerName)],
       cause: '同门殒落',
       outcome: `${names}珍藏纪念物并承继遗愿`,
+    });
+    Traditions.recordSpatialMemory(game, {
+      kind: 'fallen_hero',
+      subjectId: fallen.id,
+      subjectName: fallen.name,
+      witnessIds: created.map(m => m.mournerId),
+      location: { tx: Math.floor((fallen.x || 0) / (TILE_SIZE || 32)), ty: Math.floor((fallen.y || 0) / (TILE_SIZE || 32)) },
+      intensity: 90,
+      label: `${fallen.name}英勇殒落，${names}珍藏【${lead.keepsake}】承其遗愿`,
     });
   }
   return created;

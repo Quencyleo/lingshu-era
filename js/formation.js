@@ -1,11 +1,13 @@
-// 宗门物理护山大阵引擎 v2.8.2（单一权威规则 · 实体灵柱闭合拓扑 · 共线归并 · 电网单源配电 · 署名杰作护盾加成）
+// 宗门物理护山大阵引擎 v2.9（护山八卦大阵 · 四关镇山关楼护盾联防 · 电网单源配电 · 署名杰作护盾加成）
 // 100% 离线确定性物理拓扑 + Schema v4 精确可持久化
 
 import { BUILDINGS, TILE_SIZE } from './config.js';
-import { getTile, markTileDirty } from './world.js';
+import { getTile, markTileDirty, getPass } from './world.js';
 import { getMasterworkPassiveBonuses } from './kinship.js';
 
 export const SECTOR_NAMES = ['东', '东南', '南', '西南', '西', '西北', '北', '东北'];
+const VALID_PASS_IDS = new Set(['north', 'west', 'east', 'south']);
+const PASS_SECTOR_INDEX = Object.freeze({ east: 0, south: 2, west: 4, north: 6 });
 
 export const MAX_PILLAR_LINK_TILES = 14;
 export const MAX_FORMATION_SCAN_TILES = 28;
@@ -174,6 +176,7 @@ export function ensureSectFormation(game) {
     hitRipples: [],
     totalBlocked: 0,
     pulsePhase: 0,
+    gatehouses: {},
     _lastEvalAt: -999,
     _lastAudioHitAt: -999,
     _knownPillarKeys: [],
@@ -212,6 +215,9 @@ export function ensureSectFormation(game) {
     if (!Number.isFinite(sf.totalBlocked) || sf.totalBlocked < 0) sf.totalBlocked = 0;
     if (!Number.isFinite(sf.hitCooldown) || sf.hitCooldown < 0) sf.hitCooldown = 0;
     if (!Number.isFinite(sf.pulsePhase)) sf.pulsePhase = 0;
+    if (!sf.gatehouses || typeof sf.gatehouses !== 'object' || Array.isArray(sf.gatehouses)) {
+      sf.gatehouses = {};
+    }
     if (!Number.isFinite(sf._lastEvalAt)) sf._lastEvalAt = -999;
     if (!Number.isFinite(sf._lastAudioHitAt)) sf._lastAudioHitAt = -999;
   }
@@ -679,7 +685,11 @@ export function updateSectFormation(game, dt) {
     }
   }
 
-  if (!sf.active) return sf;
+  if (!sf.active) {
+    // 即使主护山大阵尚未成阵，四大关隘已联网的【镇山关楼】仍可独立充能与维持局部护盾
+    _updatePassGatehouses(game, dt);
+    return sf;
+  }
 
   if (sf.hitCooldown > 0) {
     sf.hitCooldown = Math.max(0, sf.hitCooldown - dt);
@@ -709,6 +719,9 @@ export function updateSectFormation(game, dt) {
   else if (!sf.powered) sf.status = 'no_power';
   else if (sf.breachedSectors.length > 0) sf.status = 'breached';
   else sf.status = 'active';
+
+  // 在主阵最新供电与护盾状态更新后，同步推进四大关隘【镇山关楼】护盾充能与共鸣联防
+  _updatePassGatehouses(game, dt);
 
   // 表世界激活护山大阵主动光环效应
   if (game.activeLayer === 'surface' && sf.shield > 0) {
@@ -1129,9 +1142,396 @@ export function useFormationPatchBox(game) {
   };
 }
 
-// P0-13：保留精确浮点 shield、剩余 hitCooldown 与 commissionedOnce（杜绝读档清冷却或白嫖 65% 初盾）
+// ============================================================================
+// v2.9 四大关隘【镇山关楼】电网局部能量护盾 & 护山大阵共鸣联防
+// ============================================================================
+
+function _ensurePassGatehouseRecord(sf, passId) {
+  if (!sf.gatehouses || typeof sf.gatehouses !== 'object' || Array.isArray(sf.gatehouses)) {
+    sf.gatehouses = {};
+  }
+  if (!Object.prototype.hasOwnProperty.call(sf.gatehouses, passId) || !sf.gatehouses[passId] || typeof sf.gatehouses[passId] !== 'object') {
+    sf.gatehouses[passId] = { shield: 0, hitCooldown: 0, totalBlocked: 0, commissionedOnce: false };
+  }
+  const gh = sf.gatehouses[passId];
+  if (!Number.isFinite(gh.shield) || gh.shield < 0) gh.shield = 0;
+  if (!Number.isFinite(gh.hitCooldown) || gh.hitCooldown < 0) gh.hitCooldown = 0;
+  if (!Number.isFinite(gh.totalBlocked) || gh.totalBlocked < 0) gh.totalBlocked = 0;
+  gh.commissionedOnce = !!gh.commissionedOnce;
+  return gh;
+}
+
+function _minDistToPass(tx, ty, pass) {
+  if (!pass) return Infinity;
+  let best = Infinity;
+  if (Array.isArray(pass.gateSockets)) {
+    for (const s of pass.gateSockets) {
+      if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.y)) continue;
+      const d = Math.hypot(tx - s.x, ty - s.y);
+      if (d < best) best = d;
+    }
+  }
+  if (Array.isArray(pass.centerline)) {
+    for (const c of pass.centerline) {
+      if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+      const d = Math.hypot(tx - c.x, ty - c.y);
+      if (d < best) best = d;
+    }
+  }
+  for (const anc of [pass.innerAnchor, pass.outerAnchor]) {
+    if (anc && Number.isFinite(anc.x) && Number.isFinite(anc.y)) {
+      const d = Math.hypot(tx - anc.x, ty - anc.y);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+function _scanPassGatehouses(world, passId) {
+  const pass = getPass(world, passId);
+  if (!world || !pass) return { pass: null, gatehouses: [], bells: [] };
+
+  const allPasses = [];
+  for (const pid of VALID_PASS_IDS) {
+    const p = getPass(world, pid);
+    if (p) allPasses.push(p);
+  }
+
+  const gatehouses = [];
+  const bells = [];
+  const visited = new Set();
+
+  const inspectTile = (tx, ty) => {
+    const key = `${tx},${ty}`;
+    if (visited.has(key)) return;
+    visited.add(key);
+    const tile = getWorldTileSafe(world, tx, ty, false);
+    const b = tile?.building;
+    if (!b) return;
+    const isGh = isCompletedFriendlyBuilding(b, 'pass_gatehouse');
+    const isBell = !isGh && isCompletedFriendlyBuilding(b, 'warning_bell');
+    if (!isGh && !isBell) return;
+
+    let belongs = b.passId === passId;
+    if (!belongs) {
+      const dSelf = _minDistToPass(tx, ty, pass);
+      if (dSelf <= 8) {
+        let nearestId = passId;
+        let nearestD = dSelf;
+        for (const other of allPasses) {
+          if (other.id === passId) continue;
+          const dOther = _minDistToPass(tx, ty, other);
+          if (dOther < nearestD) {
+            nearestD = dOther;
+            nearestId = other.id;
+          }
+        }
+        belongs = nearestId === passId;
+      }
+    }
+    if (!belongs) return;
+
+    const rec = {
+      tx,
+      ty,
+      x: tx * TILE_SIZE + 16,
+      y: ty * TILE_SIZE + 16,
+      hp: b.hp,
+      maxHp: Number.isFinite(b.maxHp) && b.maxHp > 0 ? b.maxHp : (BUILDINGS[b.id]?.hp || 400),
+    };
+    if (isGh) gatehouses.push(rec);
+    else bells.push(rec);
+  };
+
+  const coords = world._buildingCoords;
+  if (coords && typeof coords[Symbol.iterator] === 'function' && coords.size > 0) {
+    for (const key of coords) {
+      if (typeof key !== 'string') continue;
+      const parts = key.split(',');
+      if (parts.length !== 2) continue;
+      const tx = Number(parts[0]);
+      const ty = Number(parts[1]);
+      if (Number.isFinite(tx) && Number.isFinite(ty)) inspectTile(tx, ty);
+    }
+    // 轻量兜底：同时核验关隘官方建槽点，避免未刷空间索引的直接写瓦片路径漏检
+    for (const pt of (pass.gateSockets || [])) {
+      if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+        inspectTile(pt.x, pt.y);
+      }
+    }
+  } else {
+    const seeds = [...(pass.gateSockets || []), ...(pass.centerline || [])];
+    for (const pt of seeds) {
+      if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+      for (let dy = -6; dy <= 6; dy++) {
+        for (let dx = -6; dx <= 6; dx++) {
+          inspectTile(pt.x + dx, pt.y + dy);
+        }
+      }
+    }
+  }
+
+  return { pass, gatehouses, bells };
+}
+
+function _updatePassGatehouses(game, dt) {
+  const world = game?.worlds?.surface;
+  if (!world) return;
+  const sf = ensureSectFormation(game);
+  for (const passId of VALID_PASS_IDS) {
+    const st = getGatehouseDefenseState(game, passId);
+    const gh = _ensurePassGatehouseRecord(sf, passId);
+    if (!st.active) {
+      gh.shield = 0;
+      gh.hitCooldown = 0;
+      continue;
+    }
+    if (gh.hitCooldown > 0) {
+      gh.hitCooldown = Math.max(0, gh.hitCooldown - dt);
+    }
+    if (st.powered) {
+      if (gh.hitCooldown <= 0 && gh.shield < st.maxShield) {
+        gh.shield = Math.min(st.maxShield, gh.shield + st.rechargeRate * dt);
+      }
+    } else if (gh.shield > 0) {
+      gh.shield = Math.max(0, gh.shield - 6 * dt);
+    }
+  }
+}
+
+export function getGatehouseDefenseState(game, passId) {
+  if (!game || typeof passId !== 'string' || !VALID_PASS_IDS.has(passId)) {
+    return {
+      passId: typeof passId === 'string' ? passId : '',
+      passName: '',
+      active: false,
+      gatehouseCount: 0,
+      gatehouses: [],
+      bellCount: 0,
+      hasWarningBell: false,
+      shield: 0,
+      maxShield: 0,
+      powerReq: 0,
+      powerRatio: 0,
+      powered: false,
+      rechargeRate: 0,
+      linkedToFormation: false,
+      doctrine: null,
+      hitCooldown: 0,
+      totalBlocked: 0,
+      status: 'inactive',
+    };
+  }
+
+  const sf = ensureSectFormation(game);
+  const world = game.worlds?.surface;
+  const { pass, gatehouses, bells } = _scanPassGatehouses(world, passId);
+  const gh = _ensurePassGatehouseRecord(sf, passId);
+  const gatehouseCount = gatehouses.length;
+  const bellCount = bells.length;
+  const active = gatehouseCount > 0;
+
+  // 唯一消费权威电网 game.power.formationRatio 与 game.power.surplus
+  const ratio = clamp01(game.power?.formationRatio ?? 0);
+  const surplus = Number.isFinite(game.power?.surplus) ? Math.max(0, game.power.surplus) : 0;
+  const powered = active && ratio >= 0.5;
+
+  const sectorIdx = PASS_SECTOR_INDEX[passId];
+  const sfPowered = sf.active && ratio >= 0.5;
+  const linkedToFormation = !!(
+    active
+    && sf.active
+    && sfPowered
+    && sf.shield > 0
+    && isFormationSectorActive(game, sectorCenterAngle(sectorIdx))
+  );
+
+  const mwBonus = getMasterworkPassiveBonuses(game);
+  const mwCapMult = Number.isFinite(mwBonus?.formationCapMult)
+    ? Math.max(1, mwBonus.formationCapMult)
+    : (Number.isFinite(mwBonus?.formationShieldMult) ? Math.max(1, mwBonus.formationShieldMult) : 1.0);
+
+  let maxShield = 0;
+  if (active) {
+    const baseCap = Math.min(860, 320 + Math.max(0, gatehouseCount - 1) * 180);
+    const linkMult = linkedToFormation ? 1.35 : 1.0;
+    maxShield = Math.round(baseCap * linkMult * mwCapMult);
+    if (!gh.commissionedOnce && powered) {
+      gh.commissionedOnce = true;
+      if (gh.shield < maxShield * 0.65) {
+        gh.shield = Math.round(maxShield * 0.65);
+      }
+    }
+    gh.shield = Math.min(maxShield, Math.max(0, gh.shield));
+  } else {
+    gh.shield = 0;
+  }
+
+  const rechargeRate = powered
+    ? Number(Math.min(48, (8 + surplus * 0.25) * ratio * (linkedToFormation ? 1.4 : 1.0)).toFixed(2))
+    : 0;
+  const powerReq = gatehouseCount * (BUILDINGS.pass_gatehouse?.powerUse || 8);
+
+  let status = 'inactive';
+  if (active) {
+    if (gh.shield <= 0) status = powered ? 'depleted' : 'no_power';
+    else if (!powered) status = 'no_power';
+    else if (linkedToFormation) status = 'linked';
+    else status = 'active';
+  }
+
+  return {
+    passId,
+    passName: pass?.name || passId,
+    active,
+    gatehouseCount,
+    gatehouses,
+    bellCount,
+    hasWarningBell: bellCount > 0,
+    shield: Number(gh.shield.toFixed(2)),
+    maxShield,
+    powerReq,
+    powerRatio: Number(ratio.toFixed(3)),
+    powered,
+    rechargeRate,
+    linkedToFormation,
+    doctrine: linkedToFormation ? sf.doctrine : null,
+    hitCooldown: gh.hitCooldown,
+    totalBlocked: Math.round(gh.totalBlocked || 0),
+    status,
+  };
+}
+
+export function absorbGatehouseDamage(game, passId, dmg, attacker = null) {
+  const safeDmg = Number(dmg);
+  if (!game || typeof passId !== 'string' || !VALID_PASS_IDS.has(passId) || !Number.isFinite(safeDmg) || safeDmg <= 0) {
+    return {
+      absorbed: 0,
+      remainingDmg: Math.max(0, Number.isFinite(safeDmg) ? safeDmg : 0),
+      blocked: false,
+      passId: typeof passId === 'string' ? passId : '',
+      linkedToFormation: false,
+      shield: 0,
+      maxShield: 0,
+      counterTriggered: false,
+    };
+  }
+
+  const sf = ensureSectFormation(game);
+  const state = getGatehouseDefenseState(game, passId);
+  const gh = _ensurePassGatehouseRecord(sf, passId);
+
+  if (!state.active || gh.shield <= 0) {
+    return {
+      absorbed: 0,
+      remainingDmg: safeDmg,
+      blocked: false,
+      passId,
+      linkedToFormation: state.linkedToFormation,
+      shield: 0,
+      maxShield: state.maxShield,
+      counterTriggered: false,
+    };
+  }
+
+  const docDef = state.linkedToFormation
+    ? (FORMATION_DOCTRINES[sf.doctrine] || FORMATION_DOCTRINES.thunder_counter)
+    : null;
+  const eff = (docDef && sf.doctrine === 'spring_heal') ? (docDef.effects?.shieldEfficiency || 1.15) : 1.0;
+  const shieldCost = safeDmg / eff;
+  const spent = Math.min(gh.shield, shieldCost);
+  const absorbed = Math.min(safeDmg, spent * eff);
+  const remainingDmg = Math.max(0, safeDmg - absorbed);
+
+  gh.shield = Math.max(0, gh.shield - spent);
+  gh.hitCooldown = 1.6;
+  gh.totalBlocked = (gh.totalBlocked || 0) + Math.round(absorbed);
+
+  // 记录关口护盾受击波纹供 renderer 绘制
+  const anchor = state.gatehouses[0];
+  if (anchor) {
+    sf.hitRipples.push({
+      x: anchor.x,
+      y: anchor.y,
+      angle: sectorCenterAngle(PASS_SECTOR_INDEX[passId]),
+      radius: 12,
+      maxRadius: absorbed >= 28 ? 52 : 38,
+      life: 0.5,
+      maxLife: 0.5,
+      color: docDef?.color || '#38bdf8',
+      heavy: absorbed >= 28,
+    });
+    if (sf.hitRipples.length > 16) sf.hitRipples.shift();
+  }
+
+  const now = Number(game.elapsed || 0);
+  if (gh.shield <= 0) {
+    game.audio?.play?.('formation_break');
+    game.toast?.(`⚠️ 【${state.passName}】镇山关楼护盾告破！`, 'warn');
+  } else if (now - sf._lastAudioHitAt >= 0.14) {
+    sf._lastAudioHitAt = now;
+    game.audio?.play?.('formation_hit');
+  }
+
+  // 与护山大阵共鸣联防时，关楼同步继承大阵阵型反制效果
+  const onSurface = !game.activeLayer || game.activeLayer === 'surface';
+  let counterTriggered = false;
+  if (state.linkedToFormation && docDef) {
+    if (sf.doctrine === 'thunder_counter' && attacker && Number.isFinite(attacker.hp) && attacker.hp > 0) {
+      attacker.hp = Math.max(0, attacker.hp - 28);
+      attacker.shredTimer = Math.max(attacker.shredTimer || 0, 2.5);
+      attacker.hitFlash = 0.22;
+      counterTriggered = true;
+      if (onSurface && anchor && Number.isFinite(attacker.x) && Number.isFinite(attacker.y)) {
+        game.effects?.push?.({
+          type: 'lightning',
+          x1: anchor.x, y1: anchor.y,
+          x2: attacker.x, y2: attacker.y,
+          color: '#c084fc',
+          life: 0.20,
+          maxLife: 0.20,
+        });
+      }
+      if (onSurface) game.spawnParticles?.(attacker.x, attacker.y, '#c084fc', 6);
+    } else if (sf.doctrine === 'void_stasis' && attacker && Number.isFinite(attacker.hp) && attacker.hp > 0) {
+      attacker.slowTimer = Math.max(attacker.slowTimer || 0, 2.4);
+      counterTriggered = true;
+      if (onSurface) game.spawnParticles?.(attacker.x, attacker.y, '#38bdf8', 5);
+    } else if (sf.doctrine === 'spring_heal' && onSurface && game.player && game.player.hp > 0) {
+      game.player.hp = Math.min(game.player.maxHp || 110, game.player.hp + 8);
+      counterTriggered = true;
+    }
+  }
+
+  return {
+    absorbed: Number(absorbed.toFixed(2)),
+    remainingDmg: Number(remainingDmg.toFixed(2)),
+    blocked: remainingDmg <= 0.01,
+    passId,
+    linkedToFormation: state.linkedToFormation,
+    shield: Number(gh.shield.toFixed(2)),
+    maxShield: state.maxShield,
+    counterTriggered,
+  };
+}
+
+// P0-13：保留精确浮点 shield、剩余 hitCooldown、commissionedOnce 与四关镇山关楼护盾状态
 export function serializeSectFormation(game) {
   const sf = ensureSectFormation(game);
+  const gatehouses = {};
+  for (const pid of VALID_PASS_IDS) {
+    if (sf.gatehouses && Object.prototype.hasOwnProperty.call(sf.gatehouses, pid)) {
+      const gh = sf.gatehouses[pid];
+      if (gh && typeof gh === 'object') {
+        gatehouses[pid] = {
+          shield: Number.isFinite(gh.shield) ? Math.max(0, gh.shield) : 0,
+          hitCooldown: Number.isFinite(gh.hitCooldown) ? Math.max(0, gh.hitCooldown) : 0,
+          totalBlocked: Math.round(gh.totalBlocked || 0),
+          commissionedOnce: !!gh.commissionedOnce,
+        };
+      }
+    }
+  }
   return {
     doctrine: sf.doctrine,
     unlockedDoctrines: [...sf.unlockedDoctrines],
@@ -1139,6 +1539,7 @@ export function serializeSectFormation(game) {
     shield: Number.isFinite(sf.shield) ? Math.max(0, sf.shield) : 0,
     hitCooldown: Number.isFinite(sf.hitCooldown) ? Math.max(0, sf.hitCooldown) : 0,
     totalBlocked: Math.round(sf.totalBlocked || 0),
+    gatehouses,
     lostPillars: (sf.lostPillars || []).map(lp => ({
       tx: lp.tx,
       ty: lp.ty,
@@ -1153,6 +1554,7 @@ export function serializeSectFormation(game) {
 
 export function hydrateSectFormation(game, saved) {
   const sf = ensureSectFormation(game);
+  sf.gatehouses = {};
   if (saved && typeof saved === 'object') {
     if (typeof saved.doctrine === 'string' && Object.hasOwn(FORMATION_DOCTRINES, saved.doctrine)) {
       sf.doctrine = saved.doctrine;
@@ -1174,6 +1576,19 @@ export function hydrateSectFormation(game, saved) {
     }
     if (Number.isFinite(saved.totalBlocked) && saved.totalBlocked >= 0) {
       sf.totalBlocked = saved.totalBlocked;
+    }
+    if (saved.gatehouses && typeof saved.gatehouses === 'object' && !Array.isArray(saved.gatehouses)) {
+      for (const pid of VALID_PASS_IDS) {
+        if (!Object.prototype.hasOwnProperty.call(saved.gatehouses, pid)) continue;
+        const gh = saved.gatehouses[pid];
+        if (!gh || typeof gh !== 'object') continue;
+        sf.gatehouses[pid] = {
+          shield: Number.isFinite(gh.shield) && gh.shield >= 0 ? gh.shield : 0,
+          hitCooldown: Number.isFinite(gh.hitCooldown) && gh.hitCooldown >= 0 ? Math.min(10, gh.hitCooldown) : 0,
+          totalBlocked: Number.isFinite(gh.totalBlocked) && gh.totalBlocked >= 0 ? Math.round(gh.totalBlocked) : 0,
+          commissionedOnce: !!gh.commissionedOnce,
+        };
+      }
     }
     if (Array.isArray(saved.lostPillars)) {
       sf.lostPillars = saved.lostPillars

@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------------
 import { TILE_SIZE, REALMS } from './config.js';
 import { createDisciple } from './entities.js';
+import * as World from './world.js';
 
 // ============================== 立绘对话模块（安全动态加载） ==============================
 let _portraits = null;
@@ -1000,26 +1001,77 @@ function _siteOk(world, def, tx, ty, placed) {
   return true;
 }
 
+function _getTileAt(world, x, y) {
+  if (!world) return null;
+  if (typeof World.getTile === 'function') {
+    const t = World.getTile(world, x, y, false);
+    if (t) return t;
+  }
+  return world.tiles?.[y]?.[x] || null;
+}
+
+function _clearTileRock(tile) {
+  if (!tile) return;
+  if (typeof World.clearMountainRock === 'function') {
+    World.clearMountainRock(tile);
+  } else {
+    tile.rock = null;
+    if (tile.resource?.isMountainRock) tile.resource = null;
+  }
+}
+
 function _clearSite(world, id, tx, ty) {
-  const fp = footprintOf(id, tx, ty);
+  if (!world || !Number.isFinite(tx) || !Number.isFinite(ty)) return;
+  const cx = Math.floor(tx);
+  const cy = Math.floor(ty);
+  const fp = footprintOf(id, cx, cy);
   for (let y = fp.y0; y <= fp.y1; y++) {
     for (let x = fp.x0; x <= fp.x1; x++) {
-      const t = world.tiles[y]?.[x];
-      if (!t || t.building) continue;
-      // 景观区内清除遮挡的林木岩石与零散杂物（保留水面）
+      const t = _getTileAt(world, x, y);
+      if (!t) continue;
+      // MT-01 / MT-07：统一调用 World.clearMountainRock 彻底清岩（绝不覆写玩家已建建筑！）
+      _clearTileRock(t);
+      if (t.building) continue;
+      // 景观区内清除遮挡的林木岩石与零散杂物（保留水面与玩家建筑/灵田）
       if (t.resource) t.resource = null;
       if (t.ruin) t.ruin = null;
     }
   }
-  // 3×3 观景平台：彻底清空并标记
+  // 3×3 观景平台：彻底清岩、清空障碍并标记（绝不覆写玩家建筑）
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
-      const t = world.tiles[ty + dy]?.[tx + dx];
+      const t = _getTileAt(world, cx + dx, cy + dy);
       if (!t || t.ground === 'water') continue;
-      t.resource = null; t.ruin = null;
+      _clearTileRock(t);
+      if (!t.building) {
+        t.resource = null;
+        t.ruin = null;
+      }
       t.landmark = id;
     }
   }
+}
+
+/**
+ * 纯地形奇观清岩回放（供 world.js hydrateWorld 在基底地形重建后、应用 modifiedTiles 前确定性调用）：
+ * 仅对已保存奇观的占地与 3×3 观景平台执行清岩/平地，绝不改动发现度/赐福/NPC 进度，亦绝不覆写玩家已建建筑！
+ */
+export function replayLandmarkTerrainFootprints(world, savedLandmarks = null) {
+  if (!world) return 0;
+  const list = Array.isArray(savedLandmarks)
+    ? savedLandmarks
+    : (Array.isArray(world.landmarks) ? world.landmarks : []);
+  if (!list.length) return 0;
+  let replayed = 0;
+  for (const lm of list) {
+    if (!lm || typeof lm.id !== 'string' || !DEF_BY_ID[lm.id]) continue;
+    const tx = Number(lm.tx);
+    const ty = Number(lm.ty);
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) continue;
+    _clearSite(world, lm.id, Math.floor(tx), Math.floor(ty));
+    replayed += 1;
+  }
+  return replayed;
 }
 
 function _makeLandmarkRecord(def, tx, ty) {
@@ -1055,6 +1107,7 @@ export function generateWorldLandmarks(world, opts = {}) {
       lm.name = def.name; lm.icon = def.icon; lm.hasNpc = !!def.npc;
       if (typeof lm.visits !== 'number') lm.visits = 0;
     }
+    replayLandmarkTerrainFootprints(world, world.landmarks);
     return world.landmarks;
   }
   const cx = Number.isFinite(world.spawnX) ? world.spawnX : Math.floor(world.width / 2);

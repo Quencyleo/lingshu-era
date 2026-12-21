@@ -1,6 +1,6 @@
 // 无限 16×16 区块流式世界引擎：表世界无限生态 + 多格可入室旧世建筑 + 山海奇观 + 地下古墓地宫 + 深空/封闭要塞攻城地图
-import { MAP_W, MAP_H, TILE_SIZE, BIOMES, BUILDINGS } from './config.js';
-import { generateWorldLandmarks } from './landmarks.js';
+import { MAP_W, MAP_H, TILE_SIZE, BIOMES, BUILDINGS, resolveMineableVeinOutput } from './config.js';
+import * as Landmarks from './landmarks.js';
 
 export const CHUNK_SIZE = 16;
 
@@ -43,6 +43,202 @@ const MOUNTAIN_ROCK_SPECS = Object.freeze({
 const CORE_LANDMARK_PREFS = [
   [-9, -9], [-16, 8], [8, 6], [19, -9], [-6, -21], [-22, -4], [6, 22],
 ];
+
+const BLOCKED_STRUCTURE_GROUNDS = new Set([
+  'water', 'lava_moat', 'poison_moat', 'void_space', 'ruin_wall',
+]);
+
+// MT-07 唯一权威山体判定源：仅以 tile.rock 为准（严禁脱离 tile.rock 孤立判定）
+export function hasMountainRock(tile) {
+  if (!tile || !tile.rock || typeof tile.rock !== 'object' || Array.isArray(tile.rock)) return false;
+  if (typeof tile.rock.type !== 'string' || tile.rock.type.length === 0) return false;
+  if (tile.rock.hp !== undefined && (typeof tile.rock.hp !== 'number' || !Number.isFinite(tile.rock.hp) || tile.rock.hp <= 0)) {
+    return false;
+  }
+  return true;
+}
+
+// MT-07 权威清岩函数：原子清除 tile.rock 与 isMountainRock 兼容占位，杜绝“清了 resource 留着 rock”残缺态！
+export function clearMountainRock(tile) {
+  if (!tile || typeof tile !== 'object') return false;
+  const had = Boolean(tile.rock || tile.resource?.isMountainRock);
+  tile.rock = null;
+  if (tile.resource && tile.resource.isMountainRock) {
+    tile.resource = null;
+  }
+  return had;
+}
+
+// MT-07 权威单格建筑准入单源判定（供 game.js / blueprints.js / factory.js 统一复用）
+export function canPlaceStructure(tile, buildingId) {
+  if (!tile || typeof tile !== 'object') return false;
+  if (hasMountainRock(tile)) return false;
+  if (BLOCKED_STRUCTURE_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop) {
+    return false;
+  }
+  if (buildingId === 'drill') {
+    if (!tile.resource || tile.resource.isMountainRock) return false;
+    return typeof resolveMineableVeinOutput === 'function'
+      ? resolveMineableVeinOutput(tile.resource) !== null
+      : false;
+  }
+  if (tile.resource) return false;
+  return true;
+}
+
+// MT-07 统一地形格规范化（覆盖 88×88 旧有限网格、增量元组、字典三套读档迁移路径，彻底消灭残留山岩！）
+export function normalizeTerrainTile(tile) {
+  if (!tile || typeof tile !== 'object') return tile;
+  const rockValid = hasMountainRock(tile);
+  if (!rockValid) {
+    clearMountainRock(tile);
+  } else {
+    const conflictsWithRock = Boolean(
+      tile.building || tile.tilled || tile.crop || tile.ruin ||
+      tile.isCourtyard || tile.isBridge || tile.overheadMountain ||
+      tile.ground === 'cave_stone' || tile.ground === 'water' ||
+      tile.ground === 'ruin_wall' || tile.ground === 'ruin_floor'
+    );
+    if (conflictsWithRock) {
+      clearMountainRock(tile);
+    } else {
+      tile.resource = makeMountainRockResourceShim(tile.rock);
+    }
+  }
+  tile.overheadMountain = Boolean(tile.overheadMountain);
+  tile.isMountainPass = Boolean(tile.isMountainPass);
+  return tile;
+}
+
+// §4.5 构建 4 大规范战略关隘记录（北关·听雪关 / 西关·铸岳关 / 东关·归墟关 / 南关·渡云关）
+function buildWorldPasses(world) {
+  const cx = Number.isFinite(world?.spawnX) ? world.spawnX : Math.floor(MAP_W / 2);
+  const cy = Number.isFinite(world?.spawnY) ? world.spawnY : Math.floor(MAP_H / 2);
+
+  const northLine = [];
+  for (let dy = -8; dy >= -34; dy--) {
+    northLine.push({ x: Math.round(cx + Math.sin(dy * 0.20) * 1.8), y: cy + dy });
+  }
+  const nGateX = Math.round(cx + Math.sin(-17 * 0.20) * 1.8);
+  const northSockets = [];
+  for (let dx = -2; dx <= 2; dx++) northSockets.push({ x: nGateX + dx, y: cy - 17 });
+
+  const westLine = [];
+  for (let dx = -8; dx >= -34; dx--) {
+    westLine.push({ x: cx + dx, y: Math.round(cy - 1 + Math.sin(dx * 0.18) * 1.6) });
+  }
+  const wGateY = Math.round(cy - 1 + Math.sin(-17 * 0.18) * 1.6);
+  const westSockets = [];
+  for (let dy = -2; dy <= 2; dy++) westSockets.push({ x: cx - 17, y: wGateY + dy });
+
+  const eastLine = [];
+  for (let dx = 8; dx <= 38; dx++) {
+    eastLine.push({ x: cx + dx, y: cy });
+  }
+  const eastSockets = [];
+  for (let dy = -1; dy <= 2; dy++) eastSockets.push({ x: cx + 24, y: cy + dy });
+
+  const southLine = [];
+  for (let dy = 10; dy <= 36; dy++) {
+    southLine.push({ x: Math.round(cx + 1.0 + Math.sin((dy - 10) * 0.18) * 2.1), y: cy + dy });
+  }
+  const sGateX = Math.round(cx + 1.0 + Math.sin(10 * 0.18) * 2.1);
+  const southSockets = [];
+  for (let dx = -2; dx <= 2; dx++) southSockets.push({ x: sGateX + dx, y: cy + 20 });
+
+  return {
+    north: {
+      id: 'north',
+      name: '北关·听雪关',
+      axis: 'vertical',
+      innerAnchor: { ...northLine[0] },
+      outerAnchor: { ...northLine[northLine.length - 1] },
+      centerline: northLine,
+      gateSockets: northSockets,
+      minimumWidth: 4,
+    },
+    west: {
+      id: 'west',
+      name: '西关·铸岳关',
+      axis: 'horizontal',
+      innerAnchor: { ...westLine[0] },
+      outerAnchor: { ...westLine[westLine.length - 1] },
+      centerline: westLine,
+      gateSockets: westSockets,
+      minimumWidth: 4,
+    },
+    east: {
+      id: 'east',
+      name: '东关·归墟关',
+      axis: 'horizontal',
+      innerAnchor: { ...eastLine[0] },
+      outerAnchor: { ...eastLine[eastLine.length - 1] },
+      centerline: eastLine,
+      gateSockets: eastSockets,
+      minimumWidth: 4,
+    },
+    south: {
+      id: 'south',
+      name: '南关·渡云关',
+      axis: 'vertical',
+      innerAnchor: { ...southLine[0] },
+      outerAnchor: { ...southLine[southLine.length - 1] },
+      centerline: southLine,
+      gateSockets: southSockets,
+      minimumWidth: 4,
+    },
+  };
+}
+
+export function getPass(world, passId) {
+  if (!world?.passes || !passId) return null;
+  if (Array.isArray(world.passes)) {
+    return world.passes.find(p => p && p.id === passId) || null;
+  }
+  return Object.prototype.hasOwnProperty.call(world.passes, passId) ? world.passes[passId] : null;
+}
+
+// §4.5 在资源、废墟与奇观全部生成之后，对 4 条战略关隘走廊执行连通性兜底清障（含南关松林清障与东关走廊标记）
+function verifyAndEnsurePassCorridors(world) {
+  if (!world) return;
+  if (!world.passes) world.passes = buildWorldPasses(world);
+  const seed = world.seed || 2026;
+  const passList = Array.isArray(world.passes) ? world.passes : Object.values(world.passes);
+
+  for (const pass of passList) {
+    if (!pass || !Array.isArray(pass.centerline)) continue;
+    const isEast = pass.id === 'east';
+    const isVert = pass.axis === 'vertical';
+    const minOff = isEast ? -1 : -2;
+    const maxOff = 2;
+
+    for (const pt of pass.centerline) {
+      for (let off = minOff; off <= maxOff; off++) {
+        const tx = isVert ? pt.x + off : pt.x;
+        const ty = isVert ? pt.y : pt.y + off;
+        const t = getTile(world, tx, ty, true);
+        if (!t) continue;
+        // 绝不擦除已存在建筑或入室废墟实体墙
+        if (t.building || t.ground === 'ruin_wall' || t.ground === 'ruin_floor') continue;
+
+        clearMountainRock(t);
+        if (t.ground === 'water' || t.ground === 'lava_moat' || t.ground === 'poison_moat' || t.ground === 'void_space') {
+          t.ground = 'siege_stone';
+          t.isBridge = true;
+        }
+        // 清除走廊内阻挡行军的古松与杂石（保留不阻挡的灵草/浆果/矿脉，或清掉松石确保 4 格满宽畅通！）
+        if (t.resource && !t.resource.vein && (t.resource.type === 'pine' || t.resource.type === 'stone' || t.resource.isMountainRock)) {
+          t.resource = null;
+        }
+        t.isMountainPass = true;
+        // 沿关隘中轴线铺设稀疏自然踏石古道
+        if (off === 0 && !t.isCourtyard && !t.isBridge && t.ground !== 'siege_stone' && hash2d(tx, ty, seed + 8111) > 0.38) {
+          t.ground = 'siege_stone';
+        }
+      }
+    }
+  }
+}
 
 function makeMountainRockResourceShim(rock) {
   if (!rock) return null;
@@ -628,7 +824,8 @@ export function getTile(world, tx, ty, create = true) {
 }
 
 const POWER_FORMATION_EXTRA_IDS = new Set([
-  'spirit_pillar', 'sect_palace', 'sprinkler', 'drone_hub', 'academy',
+  'spirit_pillar', 'sect_palace', 'pass_gatehouse', 'warning_bell', 'resonance_furnace',
+  'sprinkler', 'drone_hub', 'academy',
   'alchemy_stove', 'wonder_taiji', 'wonder_stargate', 'arrow_turret',
   'tesla_turret', 'wind_gen', 'solar_bagua', 'spirit_reactor',
   'drill', 'furnace', 'assembler', 'collector', 'belt', 'splitter',
@@ -649,7 +846,7 @@ function isPowerOrFormationBuildingId(sigOrId) {
 
 function isFormationBuildingId(sigOrId) {
   const id = stripBlueprintSuffix(sigOrId);
-  return id === 'spirit_pillar' || id === 'sect_palace';
+  return id === 'spirit_pillar' || id === 'sect_palace' || id === 'pass_gatehouse';
 }
 
 // 60FPS 建筑空间索引同步助手（精准隔离电网脏标记：农田播种/浇水/收获不再误置 _powerGridDirty！）
@@ -942,6 +1139,7 @@ export function serializeWorld(world) {
     };
     if (t.overheadMountain) patch.overheadMountain = true;
     if (t.isMountainPass) patch.isMountainPass = true;
+    if (t.subterraneanSpring) patch.subterraneanSpring = true;
     if (t.ruinBuilding) patch.ruinBuilding = t.ruinBuilding;
     if (t.spiritInfused) patch.spiritInfused = true;
     if (t.landmark) patch.landmark = t.landmark;
@@ -1002,6 +1200,34 @@ export function isValidModifiedTileCoordKey(key) {
   return Number.isSafeInteger(x) && Number.isSafeInteger(y);
 }
 
+function isValidModifiedTilePatch(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+      || Object.prototype.toString.call(patch) !== '[object Object]') {
+    return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'rock') && patch.rock !== undefined) {
+    if (patch.rock !== null) {
+      const r = patch.rock;
+      if (typeof r !== 'object' || Array.isArray(r) || Object.prototype.toString.call(r) !== '[object Object]') {
+        return false;
+      }
+      if (typeof r.type !== 'string' || r.type.length === 0) return false;
+      if (typeof r.hp !== 'number' || !Number.isFinite(r.hp) || r.hp < 0) return false;
+      if (typeof r.maxHp !== 'number' || !Number.isFinite(r.maxHp) || r.maxHp <= 0) return false;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'overheadMountain') && patch.overheadMountain !== undefined) {
+    if (typeof patch.overheadMountain !== 'boolean') return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'isMountainPass') && patch.isMountainPass !== undefined) {
+    if (typeof patch.isMountainPass !== 'boolean') return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'subterraneanSpring') && patch.subterraneanSpring !== undefined) {
+    if (typeof patch.subterraneanSpring !== 'boolean') return false;
+  }
+  return true;
+}
+
 // P0-14 权威 modifiedTiles 容器校验：支持元组数组 [int x, int y, plainObj] 或严格整数坐标字典 { "x,y": plainObj }
 export function isValidModifiedTilesContainer(mt) {
   if (!mt || typeof mt !== 'object') return false;
@@ -1010,23 +1236,41 @@ export function isValidModifiedTilesContainer(mt) {
       if (!Array.isArray(row) || row.length < 3) return false;
       if (typeof row[0] !== 'number' || !Number.isSafeInteger(row[0])) return false;
       if (typeof row[1] !== 'number' || !Number.isSafeInteger(row[1])) return false;
-      const patch = row[2];
-      if (!patch || typeof patch !== 'object' || Array.isArray(patch)
-          || Object.prototype.toString.call(patch) !== '[object Object]') {
-        return false;
-      }
+      if (!isValidModifiedTilePatch(row[2])) return false;
     }
     return true;
   }
   if (Object.prototype.toString.call(mt) !== '[object Object]') return false;
   for (const [key, patch] of Object.entries(mt)) {
     if (!isValidModifiedTileCoordKey(key)) return false;
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch)
-        || Object.prototype.toString.call(patch) !== '[object Object]') {
-      return false;
-    }
+    if (!isValidModifiedTilePatch(patch)) return false;
   }
   return true;
+}
+
+function replayLandmarkFootprintsSafe(world, savedLandmarks) {
+  if (!world || !Array.isArray(savedLandmarks) || savedLandmarks.length === 0) return;
+  if (typeof Landmarks?.replayLandmarkTerrainFootprints === 'function') {
+    try {
+      Landmarks.replayLandmarkTerrainFootprints(world, savedLandmarks);
+      return;
+    } catch (_) {}
+  }
+  // 兜底：若奇观模块尚未提供 replayLandmarkTerrainFootprints，至少确定性清理奇观周边山岩与阻挡杂物（不动建筑）
+  for (const lm of savedLandmarks) {
+    if (!Number.isFinite(lm?.tx) || !Number.isFinite(lm?.ty)) continue;
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const lt = getTile(world, lm.tx + dx, lm.ty + dy, true);
+        if (!lt || lt.building) continue;
+        clearMountainRock(lt);
+        if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && lt.ground !== 'water') {
+          if (lt.resource && !lt.resource.vein) lt.resource = null;
+          if (!lt.landmark && lm.id) lt.landmark = lm.id;
+        }
+      }
+    }
+  }
 }
 
 export function hydrateWorld(data) {
@@ -1083,24 +1327,41 @@ export function hydrateWorld(data) {
         const saved = row[x];
         if (!saved) continue;
         const target = getTile(world, x, y, true);
-        if (target) Object.assign(target, saved);
+        if (target) {
+          Object.assign(target, saved);
+          // §4.4：旧版有限 88×88 迁移同步走 normalizeTerrainTile，清掉与旧格冲突的新生山岩！
+          if (saved.rock === undefined && target.rock) {
+            clearMountainRock(target);
+          }
+          normalizeTerrainTile(target);
+        }
       }
     }
     attachTilesProxy(world);
-    if (!isCavern && (!world.landmarks || world.landmarks.length === 0)) {
-      try { generateWorldLandmarks(world); } catch (_) { world.landmarks = []; }
+    if (!isCavern) {
+      world.passes = buildWorldPasses(world);
+      if (!world.landmarks || world.landmarks.length === 0) {
+        try { Landmarks.generateWorldLandmarks?.(world); } catch (_) { world.landmarks = []; }
+      } else {
+        replayLandmarkFootprintsSafe(world, world.landmarks);
+      }
     }
     rebuildBuildingIndex(world);
     rebuildCropIndex(world);
     return world;
   }
 
-  // 新版增量无限世界恢复：瞬间重建确定性基底，再回放所有增量变更格！
+  // 新版增量无限世界恢复：确定性重建基底 → 先回放奇观清岩脚印（MT-01）→ 再回放 modifiedTiles 增量变更格！
   const world = data.layerType === 'cavern'
     ? createCavernWorld(data.seed || 8088)
     : createSurfaceWorld(data.seed || 2026, { humbleStart: !!data.humbleStart, skipLandmarks: !!data.landmarks });
 
-  if (data.landmarks) world.landmarks = data.landmarks;
+  if (data.landmarks) {
+    world.landmarks = data.landmarks;
+    if (world.layerType === 'surface') {
+      replayLandmarkFootprintsSafe(world, world.landmarks);
+    }
+  }
   if (data.ultimateQuest) world.ultimateQuest = data.ultimateQuest;
   if (data.tombChambers) world.tombChambers = data.tombChambers;
   if (data.dragonSpawn) world.dragonSpawn = data.dragonSpawn;
@@ -1117,17 +1378,12 @@ export function hydrateWorld(data) {
   const applyTilePatch = (t, patch) => {
     if (!t || !patch) return;
     Object.assign(t, patch);
-    // 兼容旧版 v4 存档（未含 patch.rock）：若旧档在此格建过房/耕地/庭院/桥/废墟，则自动清除新生成的默认山岩；
-    // 若新档已显式挖穿山岩（patch.rock === null），同步清理兼容资源占位！
     if (patch.rock === null) {
-      t.rock = null;
-      if (t.resource?.isMountainRock) t.resource = null;
+      clearMountainRock(t);
     } else if (patch.rock === undefined && t.rock && (patch.building || patch.tilled || patch.crop || patch.ruin || patch.isCourtyard || patch.isBridge || patch.overheadMountain || patch.ground === 'cave_stone')) {
-      t.rock = null;
-      if (t.resource?.isMountainRock) t.resource = null;
-    } else if (t.rock && (!t.resource || !t.resource.isMountainRock)) {
-      t.resource = makeMountainRockResourceShim(t.rock);
+      clearMountainRock(t);
     }
+    normalizeTerrainTile(t);
     markTileDirty(world, t);
   };
 
@@ -1361,9 +1617,9 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     return true;
   };
 
-  placeWalkInRuin(cx + 11, cy - 4, 5, 4, 'ruin_mart',     '24h灵能便利店', true);
-  placeWalkInRuin(cx + 17, cy - 4, 5, 4, 'ruin_pharm',    '同仁赛博药房',  true);
-  placeWalkInRuin(cx + 12, cy + 2, 5, 4, 'ruin_hardware', '天工五金机电铺', true);
+  placeWalkInRuin(cx + 11, cy - 5, 5, 4, 'ruin_mart',     '24h灵能便利店', true);
+  placeWalkInRuin(cx + 17, cy - 5, 5, 4, 'ruin_pharm',    '同仁赛博药房',  true);
+  placeWalkInRuin(cx + 12, cy + 3, 5, 4, 'ruin_hardware', '天工五金机电铺', true);
 
   const outerSpecs = [
     [cx + 28, cy - 15, 6, 5, 'ruin_lab',      '灵脉芯片研究所'],
@@ -1371,7 +1627,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     [cx + 19, cy - 23, 5, 4, 'ruin_pharm',    '同仁赛博药房'],
     [cx + 28, cy - 23, 6, 5, 'ruin_hardware', '天工五金机电铺'],
     [cx + 19, cy - 31, 6, 5, 'ruin_lab',      '灵脉芯片研究所'],
-    [cx + 28, cy + 1,  6, 5, 'ruin_lab',      '灵脉芯片研究所'],
+    [cx + 28, cy + 3,  6, 5, 'ruin_lab',      '灵脉芯片研究所'],
     [cx + 37, cy - 15, 5, 4, 'ruin_mart',     '24h灵能便利店'],
     [cx + 37, cy - 7,  5, 4, 'ruin_pharm',    '同仁赛博药房'],
   ];
@@ -1397,27 +1653,17 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     pal.resource = null; pal.ruin = null;
   }
 
-  // 7. 生成 7 大山海奇观与驻地剧情 NPC，并初始化 60FPS 建筑空间索引
+  // 7. 生成 7 大山海奇观与驻地剧情 NPC，并执行 4 大战略关隘终态清障与 60FPS 建筑空间索引
   if (!options?.skipLandmarks) {
     try {
-      generateWorldLandmarks(world);
-      // 奇观周边 3×3 观景平台保底清除任何山岩占位，确保 100% 畅通可拜访
-      for (const lm of (world.landmarks || [])) {
-        if (!Number.isFinite(lm?.tx) || !Number.isFinite(lm?.ty)) continue;
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            const lt = getTile(world, lm.tx + dx, lm.ty + dy, false);
-            if (lt?.rock) {
-              lt.rock = null;
-              if (lt.resource?.isMountainRock) lt.resource = null;
-            }
-          }
-        }
-      }
+      Landmarks.generateWorldLandmarks?.(world);
+      replayLandmarkFootprintsSafe(world, world.landmarks);
     } catch (_) {
       world.landmarks = world.landmarks || [];
     }
   }
+  world.passes = buildWorldPasses(world);
+  verifyAndEnsurePassCorridors(world);
   rebuildBuildingIndex(world);
   rebuildCropIndex(world);
   return world;
@@ -1934,6 +2180,7 @@ const SOLID_BUILDING_IDS = new Set([
   'arrow_turret', 'tesla_turret', 'drill', 'furnace', 'assembler', 'collector',
   'wind_gen', 'spirit_reactor', 'wonder_taiji', 'wonder_stargate',
   'drone_hub', 'training_dummy', 'tomb_chest', 'spirit_pillar',
+  'pass_gatehouse', 'warning_bell', 'resonance_furnace', 'memorial_stele',
 ]);
 
 // 权威单格实体阻挡判定（兼容传 tile 对象，或传 (world, tx, ty) 坐标）
@@ -1942,7 +2189,7 @@ export function isTileSolid(tileOrWorld, tx, ty, isHostile = false) {
     ? getTile(tileOrWorld, tx, ty, false)
     : tileOrWorld;
   if (!tile) return true;
-  if (tile.rock || tile.resource?.isMountainRock) return true;
+  if (hasMountainRock(tile)) return true;
   if (
     tile.ground === 'water' ||
     tile.ground === 'lava_moat' ||
@@ -1968,6 +2215,160 @@ export function isTileBlocked(world, tx, ty, flying = false, isHostile = false) 
   if (!tile) return true;
   if (flying) return false;
   return isTileSolid(tile, undefined, undefined, isHostile);
+}
+
+// MT-02/03/04 唯一权威安全刷怪/召唤落点解析器（单次有界 4 向 BFS 保证无山岩、无阻挡、净空合规且 4 向连通可达；无解严格返回 null！）
+export function findReachableSpawn(world, opts = {}) {
+  if (!world) return null;
+  const avoidRock = opts.avoidRock !== false;
+  const isHostile = opts.isHostile !== undefined ? !!opts.isHostile : true;
+  const clearanceRadius = Math.max(0, Math.min(3, Math.floor(Number(opts.clearanceRadius) || 0)));
+  const maxNodes = Math.max(256, Math.min(12000, Math.floor(Number(opts.maxSearchNodes) || 4096)));
+
+  // 单位自适应判定：显式传 unit:'tiles' 或 minTiles/maxTiles 按格计；否则 >64 像素按像素换算
+  const useTileUnitsForDist = opts.unit === 'tiles'
+    || (opts.unit !== 'px' && opts.unit !== 'pixels'
+      && opts.minTiles === undefined && opts.maxTiles === undefined
+      && ((opts.maxDistance !== undefined && opts.maxDistance <= 64) && (opts.minDistance === undefined || opts.minDistance < 64)));
+
+  const parsePointToTile = (pt, fallbackTx, fallbackTy) => {
+    if (!pt || typeof pt !== 'object') return { tx: fallbackTx, ty: fallbackTy };
+    if (Number.isFinite(pt.tx) && Number.isFinite(pt.ty)) {
+      return { tx: Math.floor(pt.tx), ty: Math.floor(pt.ty) };
+    }
+    if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+      if (opts.unit === 'tiles' || (useTileUnitsForDist && Math.abs(pt.x) <= 128 && Math.abs(pt.y) <= 128)) {
+        return { tx: Math.floor(pt.x), ty: Math.floor(pt.y) };
+      }
+      return { tx: Math.floor(pt.x / TILE_SIZE), ty: Math.floor(pt.y / TILE_SIZE) };
+    }
+    return { tx: fallbackTx, ty: fallbackTy };
+  };
+
+  const defTx = Number.isFinite(world.spawnX) ? Math.floor(world.spawnX) : Math.floor(MAP_W / 2);
+  const defTy = Number.isFinite(world.spawnY) ? Math.floor(world.spawnY) : Math.floor(MAP_H / 2);
+  const orig = parsePointToTile(opts.origin, defTx, defTy);
+  const reach = opts.reachTarget ? parsePointToTile(opts.reachTarget, orig.tx, orig.ty) : orig;
+  const prefTarget = opts.target ? parsePointToTile(opts.target, orig.tx, orig.ty) : null;
+
+  let minTiles = 0;
+  let maxTiles = 28;
+  if (Number.isFinite(opts.minTiles)) {
+    minTiles = Math.max(0, opts.minTiles);
+  } else if (Number.isFinite(opts.minDistance)) {
+    minTiles = Math.max(0, useTileUnitsForDist ? opts.minDistance : opts.minDistance / TILE_SIZE);
+  }
+  if (Number.isFinite(opts.maxTiles)) {
+    maxTiles = Math.max(minTiles + 1, opts.maxTiles);
+  } else if (Number.isFinite(opts.maxDistance)) {
+    maxTiles = Math.max(minTiles + 1, useTileUnitsForDist ? opts.maxDistance : opts.maxDistance / TILE_SIZE);
+  }
+  const searchCap = Math.min(46, Math.ceil(Math.max(maxTiles + 4, prefTarget ? Math.hypot(prefTarget.tx - reach.tx, prefTarget.ty - reach.ty) + 6 : 0)));
+
+  const canTraverseTile = (tx, ty) => {
+    if (!world.isInfinite && (tx < 1 || ty < 1 || tx >= world.width - 1 || ty >= world.height - 1)) return false;
+    const t = getTile(world, tx, ty, !!world.isInfinite);
+    if (!t) return false;
+    if (avoidRock && hasMountainRock(t)) return false;
+    return !isTileBlocked(world, tx, ty, false, isHostile);
+  };
+
+  const hasClearance = (tx, ty, rad) => {
+    if (!canTraverseTile(tx, ty)) return false;
+    if (rad <= 0) return true;
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        if (!canTraverseTile(tx + dx, ty + dy)) return false;
+      }
+    }
+    return true;
+  };
+
+  // 找到紧贴 reach 起点的可通行 BFS 种子格（防起点恰好站在大殿/桥边）
+  let startTx = null, startTy = null;
+  for (let rad = 0; rad <= 3 && startTx === null; rad++) {
+    for (let dy = -rad; dy <= rad && startTx === null; dy++) {
+      for (let dx = -rad; dx <= rad && startTx === null; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+        if (canTraverseTile(reach.tx + dx, reach.ty + dy)) {
+          startTx = reach.tx + dx;
+          startTy = reach.ty + dy;
+        }
+      }
+    }
+  }
+  if (startTx === null) return null;
+
+  // 单次高速有界 4 向 BFS（使用扁平队列避免 shift 开销）
+  const visited = new Set([`${startTx},${startTy}`]);
+  const qx = [startTx];
+  const qy = [startTy];
+  let head = 0;
+  const candidates = [];
+
+  while (head < qx.length && visited.size < maxNodes) {
+    const cx = qx[head];
+    const cy = qy[head];
+    head++;
+
+    const dOrig = Math.hypot(cx - orig.tx, cy - orig.ty);
+    if (dOrig >= minTiles && dOrig <= maxTiles && hasClearance(cx, cy, clearanceRadius)) {
+      candidates.push({ tx: cx, ty: cy, distTiles: dOrig });
+    }
+
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let i = 0; i < 4; i++) {
+      const nx = cx + dirs[i][0];
+      const ny = cy + dirs[i][1];
+      if (Math.hypot(nx - reach.tx, ny - reach.ty) > searchCap) continue;
+      const k = `${nx},${ny}`;
+      if (visited.has(k)) continue;
+      if (!canTraverseTile(nx, ny)) continue;
+      visited.add(k);
+      qx.push(nx);
+      qy.push(ny);
+    }
+  }
+
+  if (candidates.length === 0) return null;
+
+  let chosen = null;
+  if (prefTarget) {
+    // 优先选择最靠近 target 的合法可达落点（支持可选小抖动防多怪叠点）
+    candidates.sort((a, b) => {
+      const da = Math.hypot(a.tx - prefTarget.tx, a.ty - prefTarget.ty);
+      const db = Math.hypot(b.tx - prefTarget.tx, b.ty - prefTarget.ty);
+      return da - db;
+    });
+    const poolSize = opts.jitter ? Math.min(candidates.length, Math.max(1, Math.floor(Number(opts.jitter) || 1))) : 1;
+    chosen = candidates[Math.floor(Math.random() * poolSize)];
+  } else if (Number.isFinite(opts.angle)) {
+    const wantDx = Math.cos(opts.angle);
+    const wantDy = Math.sin(opts.angle);
+    candidates.sort((a, b) => {
+      const la = Math.hypot(a.tx - orig.tx, a.ty - orig.ty) || 1;
+      const lb = Math.hypot(b.tx - orig.tx, b.ty - orig.ty) || 1;
+      const dotA = ((a.tx - orig.tx) / la) * wantDx + ((a.ty - orig.ty) / la) * wantDy;
+      const dotB = ((b.tx - orig.tx) / lb) * wantDx + ((b.ty - orig.ty) / lb) * wantDy;
+      return dotB - dotA;
+    });
+    const poolSize = Math.min(candidates.length, Math.max(1, Math.floor(Number(opts.jitter) || 4)));
+    chosen = candidates[Math.floor(Math.random() * poolSize)];
+  } else {
+    chosen = candidates[Math.floor(Math.random() * candidates.length)];
+  }
+
+  const tile = getTile(world, chosen.tx, chosen.ty, false);
+  return {
+    tx: chosen.tx,
+    ty: chosen.ty,
+    x: chosen.tx * TILE_SIZE + 16,
+    y: chosen.ty * TILE_SIZE + 16,
+    tile,
+    distTiles: chosen.distTiles,
+    distPx: chosen.distTiles * TILE_SIZE,
+  };
 }
 
 export function getBiomeName(world, tx, ty) {

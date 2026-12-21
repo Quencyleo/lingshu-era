@@ -13,3 +13,9 @@ Thumbs.db
 desktop/node_modules/
 desktop/dist/
 desktop/build/
+
+cloudflare_site/
+
+cloudflare_deploy/
+
+qa_shots/

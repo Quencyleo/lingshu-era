@@ -72,6 +72,9 @@ export const ITEMS = {
   shield_core:     { name: '离子护盾核', icon: '🛡️', cat: 'tech', price: 195, hp: 180, qi: 180, sanity: 40, cureBleed: true, cureInfect: true, minUnlock: 'tech', desc: '高能灵能护盾核心，急用可瞬间大幅回血回蓝并清除异常状态，亦为高端天工组件！' },
   realm_core:          { name: '秘境阵芯', icon: '💠', cat: 'tech', price: 320, minUnlock: 'tech', desc: '程序化秘境与三波血月守城产出的高维阵法奇珍！可用于升级护山大阵阵型、量产超频电池、凝炼九霄神雷诀或高阶法宝淬炼！' },
   formation_patch_box: { name: '续阵匣',   icon: '🧰', cat: 'tool', price: 120, noSell: true, minUnlock: 'tech', desc: '同门巧匠研制的传奇护阵奇器（宗门秘藏非卖品）！使用可瞬时修补受损或断裂的护山阵基灵柱，并立即回复 45% 护山大阵阵盾！' },
+  resonance_core:      { name: '共鸣阵芯', icon: '🔷', cat: 'tech', price: 150, minUnlock: 'resonance_industry', desc: '精铁锭、赤铜线与纯化灵石凝炼的山腹共鸣核心！建造【地脉共鸣炉】与强化关隘联防守阵的必备灵工组件。' },
+  mountain_charm:      { name: '山灵安魂符', icon: '🧿', cat: 'tool', price: 110, minUnlock: 'ecology_survey', desc: '以灵木、九叶灵芝与纯化灵石绘制的敬山古符！在太古守护山灵苏醒时用于【安抚】或【缔约】山灵、平息流域扰动！' },
+  guardian_essence:    { name: '太古山灵精魄', icon: '💠', cat: 'mat', price: 280, noSell: false, minUnlock: 'guardian_encounter', desc: '太古守护山灵馈赠或陨落凝结的稀世灵魄！可高价出售，或用以凝炼双倍【共鸣阵芯】与高阶山腹洞府破境！' },
 
   ration:          { name: '末世罐头', icon: '🥫', cat: 'food', price: 15, hunger: 36, hp: 6, desc: '旧世便利店封存口粮，即开即食大幅回饱食，也可与光伏灵麦冲泡赛博泡面。' },
   meat:            { name: '异兽鲜肉', icon: '🥩', cat: 'food', price: 18, hunger: 30, hp: 8, desc: '鲜美兽肉，可与灵稻烹制【灵米仙膳】，也是驯服【雷霆白虎】的偏好食物。' },
@@ -283,6 +286,9 @@ export const RECIPES = [
   { id: 'craft_overclock_battery', name: '阵芯量产·超频电池组', cat: 'tech',   out: { battery: 8, chip: 2 },         in: { realm_core: 1, copper: 4, spirit_stone: 2 }, desc: '拆解 1 枚【秘境阵芯】瞬产 8 颗聚灵电池与 2 枚符篆芯片，为【⚡ 天工超频】与雷电塔源源供能！' },
   { id: 'craft_realm_scroll',      name: '阵芯凝炼·九霄神雷诀', cat: 'scroll', out: { scroll_lightning: 1, spirit_stone: 6 }, in: { realm_core: 1, iron: 4, copper: 4 }, desc: '以【秘境阵芯】凝炼高阶卷轴【九霄神雷诀】并溢散灵石，搭配灼烧极易触发🔥+⚡雷火爆燃连招！' },
   { id: 'craft_formation_patch',   name: '装配·护山续阵匣',     cat: 'tech',   out: { formation_patch_box: 1 },      in: { iron: 4, chip: 2, spirit_stone: 4, battery: 1 }, reqTech: 'electric_qi', desc: '仿制同门巧匠的护山救急奇器：血月破阵危急时瞬修断裂灵柱并回复 45% 大阵护盾！' },
+  { id: 'craft_resonance_core',    name: '凝炼·地脉共鸣阵芯',   cat: 'tech',   out: { resonance_core: 1 },           in: { iron: 4, copper: 4, spirit_stone: 3 }, reqTech: 'steam_runes', minUnlock: 'resonance_industry', desc: '将精铁锭、赤铜线与纯化灵石熔合为【共鸣阵芯】，用于筑造山腹洞府【地脉共鸣炉】！' },
+  { id: 'craft_mountain_charm',    name: '绘制·山灵安魂符',     cat: 'pill',   out: { mountain_charm: 1 },           in: { wood: 4, lingzhi: 2, spirit_stone: 2 }, minUnlock: 'ecology_survey', desc: '绘制古法敬山灵符，于太古山灵苏醒或南关暗泉异动时施展【安抚/缔约】平息山河！' },
+  { id: 'craft_guardian_core',     name: '灵魄化芯·双联共鸣芯', cat: 'tech',   out: { resonance_core: 2 },           in: { guardian_essence: 1, iron: 4, copper: 4 }, reqTech: 'steam_runes', minUnlock: 'guardian_encounter', desc: '以【太古山灵精魄】为引一次凝成 2 枚【共鸣阵芯】，大幅加速山腹灵工洞府扩建！' },
 ];
 
 // 建造与天工自动化设施目录
@@ -337,6 +343,11 @@ export const BUILDINGS = {
     id: 'training_dummy', name: '玄铁演武桩', cat: 'colony', icon: '🥋', solid: true,
     hp: 260, cost: { wood: 12, iron: 6 }, desc: '空闲战兵会自动前来演武切磋，持续积累经验提升实战等级与攻防！',
   },
+  memorial_stele: {
+    id: 'memorial_stele', name: '英烈功德碑', cat: 'colony', icon: '🪨', solid: true, light: 150,
+    hp: 420, cost: { stone: 20, spirit_stone: 4, wood: 8 }, minUnlock: 'sect_traditions',
+    desc: '铭刻守关功勋与故人遗愿的古韵石碑！常燃暖灯祭火安抚全宗道心，并加速凝聚宗门传世传统！',
+  },
   // === 城防与抗尸工事 ===
   brick_wall: {
     id: 'brick_wall', name: '青砖阵法墙', cat: 'defense', icon: '🧱', solid: true,
@@ -362,6 +373,18 @@ export const BUILDINGS = {
     id: 'spirit_pillar', name: '护山阵基灵柱', cat: 'defense', icon: '☯️', solid: true, light: 180, powerUse: 4,
     hp: 460, cost: { stone: 16, iron: 8, spirit_stone: 4, chip: 2 }, reqTech: 'electric_qi',
     desc: '围绕【太初宗门大殿】布设闭合环路（相邻灵柱间距≤14格）：4根起「四正护山小阵」，8根成「八方八卦护山大阵」，联动电网张开实体护盾穹顶！',
+  },
+  pass_gatehouse: {
+    id: 'pass_gatehouse', name: '镇山关楼', cat: 'defense', icon: '🏯', solid: true, light: 220, powerUse: 8,
+    hp: 780, range: 280, dmg: 30, fireRate: 0.85,
+    cost: { stone: 22, wood: 14, iron: 10, spirit_stone: 2 }, minUnlock: 'pass_gatehouse',
+    desc: '依托四大关隘修筑的重型镇关楼台！可任命关将驻守，接入电网后张开关口局部能量护盾，并与护山大阵共鸣联防！',
+  },
+  warning_bell: {
+    id: 'warning_bell', name: '警世灵钟', cat: 'defense', icon: '🔔', solid: true, light: 140,
+    hp: 340,
+    cost: { copper: 10, wood: 12, stone: 8, spirit_stone: 2 }, minUnlock: 'pass_gatehouse',
+    desc: '悬于关隘与山门的青铜灵钟亭！敌军临关前提前鸣钟预警并提振守军士气，亦可鸣钟安抚太古守护山灵！',
   },
   fortress_gate: {
     id: 'fortress_gate', name: '朱漆包铁城门', cat: 'defense', icon: '🚪', solid: true,
@@ -391,6 +414,11 @@ export const BUILDINGS = {
   furnace: {
     id: 'furnace', name: '自动符篆熔炉', cat: 'factory', icon: '🔥', solid: true, isMachine: true, powerUse: 12, light: 120, noise: 8,
     hp: 240, cost: { stone: 12, iron: 8 }, reqTech: 'steam_runes', desc: '自动接收传送带原矿，冶炼为精铁/赤铜/纯灵石并输出！',
+  },
+  resonance_furnace: {
+    id: 'resonance_furnace', name: '地脉共鸣炉', cat: 'factory', icon: '🔮', solid: true, isMachine: true, powerUse: 16, light: 190, noise: 6,
+    hp: 340, cost: { stone: 18, iron: 12, copper: 8, resonance_core: 1 }, reqTech: 'steam_runes', minUnlock: 'resonance_industry',
+    desc: '山腹洞府专属高阶工业炉！借山顶覆岩与晶脉共鸣高速冶炼精材并产出灵能，支持【静默降扰 ↔ 超频 +45%】双态切换！',
   },
   assembler: {
     id: 'assembler', name: '天工自动装配机', cat: 'factory', icon: '🏭', solid: true, isMachine: true, powerUse: 20, noise: 14,

@@ -5,8 +5,8 @@ import {
   ENEMY_TYPES, ARMY_UNITS, DISCIPLE_NAMES, DISCIPLE_BACKGROUNDS, DISCIPLE_TRAITS
 } from './config.js';
 import {
-  CHUNK_SIZE, isTileBlocked, regrowWildNature,
-  getTile, markTileDirty, syncBuildingIndexForTile, syncCropIndexForTile,
+  CHUNK_SIZE, isTileBlocked, hasMountainRock, clearMountainRock, findReachableSpawn,
+  regrowWildNature, getTile, markTileDirty, syncBuildingIndexForTile, syncCropIndexForTile,
   forEachLoadedTile, forEachBuildingTile, forEachTilledTile, ensureChunk
 } from './world.js';
 import { openNpcDialogue } from './portraits.js';
@@ -19,6 +19,75 @@ import {
   cleanupKinshipTemporaryRefs
 } from './kinship.js';
 import * as Formation from './formation.js';
+import * as Traditions from './traditions.js';
+
+// 安全动态桥接流域山灵与洞府共鸣模块（零启动竞态，模块就绪后自动激活全部生态/共鸣倍率联动）
+let _ecologyMod = null;
+import('./ecology.js')
+  .then((m) => { _ecologyMod = m; })
+  .catch(() => { _ecologyMod = null; });
+
+let _resonanceMod = null;
+import('./resonance.js')
+  .then((m) => { _resonanceMod = m; })
+  .catch(() => { _resonanceMod = null; });
+
+function getEcologyBridge(game) {
+  return game?._ecologyMod || _ecologyMod;
+}
+
+function getResonanceBridge(game) {
+  return game?._resonanceMod || _resonanceMod;
+}
+
+function readSafeMult(val, min = 0.5, max = 3.5) {
+  return (typeof val === 'number' && Number.isFinite(val)) ? Math.max(min, Math.min(max, val)) : 1.0;
+}
+
+function getSafeEcoModifiers(game) {
+  const eco = getEcologyBridge(game);
+  if (typeof eco?.getEcologyModifiers !== 'function') {
+    return { miningYieldMult: 1.0, sciMult: 1.0, cropMult: 1.0, factorySpeedMult: 1.0 };
+  }
+  try {
+    const m = eco.getEcologyModifiers(game) || {};
+    return {
+      miningYieldMult: readSafeMult(m.miningYieldMult, 0.5, 3.0),
+      sciMult: readSafeMult(m.sciMult, 0.5, 3.5),
+      cropMult: readSafeMult(m.cropMult, 0.5, 3.0),
+      factorySpeedMult: readSafeMult(m.factorySpeedMult, 0.5, 3.0),
+    };
+  } catch (_) {
+    return { miningYieldMult: 1.0, sciMult: 1.0, cropMult: 1.0, factorySpeedMult: 1.0 };
+  }
+}
+
+function getCaveCultivationMult(game, x, y) {
+  if (!game || game.activeLayer !== 'surface') return 1.0;
+  const w = game.worlds?.surface;
+  if (!w) return 1.0;
+  const tx = Math.floor(x / TILE_SIZE);
+  const ty = Math.floor(y / TILE_SIZE);
+  const tile = getTile(w, tx, ty, false);
+  if (!tile?.overheadMountain) return 1.0;
+  const res = getResonanceBridge(game);
+  if (typeof res?.getRoomState === 'function') {
+    try {
+      const rs = res.getRoomState(w, tx, ty);
+      return readSafeMult(rs?.cultivationMult, 1.0, 2.5);
+    } catch (_) {}
+  }
+  return 1.0;
+}
+
+function resolveBasinId(world, tx, ty) {
+  const dx = tx - (world?.spawnX ?? 44);
+  const dy = ty - (world?.spawnY ?? 44);
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    return dy <= 0 ? 'north' : 'south';
+  }
+  return dx <= 0 ? 'west' : 'east';
+}
 
 const FALLBACK_SKILL_SCROLLS = {
   scroll_fireball:    { id: 'scroll_fireball',    name: '烈焰火球诀',   reqRealm: 0, qiCost: 28,  cd: 1.4, dmg: 58 },
@@ -343,8 +412,47 @@ const FALLBACK_TACTICAL_ENEMIES = {
   shadow_splitter: { name: '裂影魔魅', hp: 125, dmg: 20, speed: 122, isBoss: false, ranged: false, cult: 34, loot: [['spirit_stone', 1], ['credits', 22]] },
 };
 
+// v2.9 支柱 II 四尊太古守护山灵实战 Boss 模板（可由 Ecology.triggerGuardianEncounter 召唤作战或和平化解！）
+export const GUARDIAN_BOSS_TEMPLATES = Object.freeze({
+  guardian_frost_stag: Object.freeze({
+    id: 'guardian_frost_stag',
+    name: '太古山灵 · 霜角天鹿',
+    basinId: 'north',
+    hp: 2600, dmg: 38, speed: 92, isBoss: true, isGuardian: true, ranged: true,
+    color: '#a5f3fc', cult: 240,
+    loot: [['guardian_essence', 2], ['spirit_stone', 16], ['credits', 320]],
+  }),
+  guardian_furnace_rhino: Object.freeze({
+    id: 'guardian_furnace_rhino',
+    name: '太古山灵 · 吞炉玄犀',
+    basinId: 'west',
+    hp: 3400, dmg: 52, speed: 68, isBoss: true, isGuardian: true, ranged: true,
+    color: '#fb923c', cult: 260,
+    loot: [['guardian_essence', 2], ['iron_ore', 20], ['spirit_stone', 14], ['credits', 360]],
+  }),
+  guardian_hundred_eye: Object.freeze({
+    id: 'guardian_hundred_eye',
+    name: '太古山灵 · 百目遗傀',
+    basinId: 'east',
+    hp: 2900, dmg: 42, speed: 74, isBoss: true, isGuardian: true, ranged: true,
+    color: '#38f9d7', cult: 250,
+    loot: [['guardian_essence', 2], ['resonance_core', 2], ['spirit_stone', 14], ['credits', 340]],
+  }),
+  guardian_spring_salamander: Object.freeze({
+    id: 'guardian_spring_salamander',
+    name: '太古山灵 · 负泉巨螈「洄岫」',
+    basinId: 'south',
+    hp: 3100, dmg: 44, speed: 78, isBoss: true, isGuardian: true, ranged: true,
+    color: '#38bdf8', cult: 260,
+    loot: [['guardian_essence', 2], ['spirit_stone', 18], ['credits', 350]],
+  }),
+});
+
 export function createEnemy(typeId, x, y, scale = 1.0) {
-  const def = CFG.ENEMY_TYPES?.[typeId] || ENEMY_TYPES[typeId] || FALLBACK_TACTICAL_ENEMIES[typeId] || {
+  const gDef = Object.prototype.hasOwnProperty.call(GUARDIAN_BOSS_TEMPLATES, typeId)
+    ? GUARDIAN_BOSS_TEMPLATES[typeId]
+    : null;
+  const def = CFG.ENEMY_TYPES?.[typeId] || ENEMY_TYPES[typeId] || gDef || FALLBACK_TACTICAL_ENEMIES[typeId] || {
     name: '地脉异兽', hp: 120, dmg: 20, speed: 80, isBoss: false, ranged: false,
   };
   return {
@@ -357,6 +465,9 @@ export function createEnemy(typeId, x, y, scale = 1.0) {
     dmg: Math.round(def.dmg * scale),
     speed: def.speed,
     isBoss: !!def.isBoss,
+    isGuardian: !!(gDef || def.isGuardian),
+    guardianId: gDef ? gDef.id : (def.isGuardian ? typeId : null),
+    basinId: gDef?.basinId || def.basinId || null,
     ranged: !!def.ranged,
     phase: 1,
     enraged: false,
@@ -388,6 +499,119 @@ export function createEnemy(typeId, x, y, scale = 1.0) {
   };
 }
 
+// 召唤四尊太古守护山灵实战 Boss（经 World.findReachableSpawn 确保 3×3 净空绝不刷进山岩！）
+export function spawnGuardianBoss(game, guardianId, opts = {}) {
+  const gDef = Object.prototype.hasOwnProperty.call(GUARDIAN_BOSS_TEMPLATES, guardianId)
+    ? GUARDIAN_BOSS_TEMPLATES[guardianId]
+    : null;
+  if (!game || !gDef) return null;
+  const w = game.worlds?.surface || game.getCurrentWorld?.();
+  if (!w) return null;
+  if (!game.enemies) game.enemies = { surface: [], cavern: [], siege: [] };
+  if (!Array.isArray(game.enemies.surface)) game.enemies.surface = [];
+
+  // 若该山灵已在战场存活则直接返回现有实体（防重复召唤）
+  const existing = game.enemies.surface.find(e => e && e.hp > 0 && (e.guardianId === guardianId || e.typeId === guardianId));
+  if (existing) return existing;
+
+  const cx = (w.spawnX ?? 44) * TILE_SIZE + 16;
+  const cy = (w.spawnY ?? 44) * TILE_SIZE + 16;
+  const basinDir = {
+    north: { dx: 0, dy: -22 },
+    south: { dx: 2, dy: 22 },
+    west:  { dx: -22, dy: -1 },
+    east:  { dx: 24, dy: 0 },
+  }[gDef.basinId] || { dx: 0, dy: 18 };
+
+  const prefTarget = opts.target || {
+    tx: (w.spawnX ?? 44) + basinDir.dx,
+    ty: (w.spawnY ?? 44) + basinDir.dy,
+  };
+  const spot = findReachableSpawn(w, {
+    origin: opts.origin || { x: cx, y: cy },
+    target: prefTarget,
+    minTiles: opts.minTiles ?? 10,
+    maxTiles: opts.maxTiles ?? 32,
+    clearanceRadius: 1,
+    avoidRock: true,
+    isHostile: true,
+  });
+  if (!spot) return null;
+
+  const scale = Number.isFinite(Number(opts.scale)) ? Number(opts.scale) : (1 + (game.era || 0) * 0.12);
+  const boss = createEnemy(guardianId, spot.x, spot.y, scale);
+  boss.aggro = opts.aggro !== false;
+  boss.isGuardian = true;
+  boss.guardianId = guardianId;
+  boss.basinId = gDef.basinId;
+  game.enemies.surface.push(boss);
+
+  game.audio?.play?.('guardian_roar');
+  game.addScreenShake?.(7.0);
+  game.effects?.push?.({ type: 'shockwave', x: boss.x, y: boss.y, radius: 190, life: 0.7, maxLife: 0.7, color: gDef.color });
+  game.spawnParticles?.(boss.x, boss.y, gDef.color, 26);
+  game.spawnFloat?.(boss.x, boss.y - 36, `🏔️ ${gDef.name}苏醒！`, gDef.color);
+  game.toast?.(`🏔️ 地脉震鸣！【${gDef.name}】已在流域关外现身！可迎战或于星图抉择安抚/缔约！`, 'warn');
+  game.addLog?.(`🏔️ 太古守护山灵【${gDef.name}】受地脉扰动苏醒于山谷外围。`, 'warn');
+  return boss;
+}
+
+// 和平化解（缔约/安抚/迁引）战场上的太古守护山灵实体，无双倍掉宝并按 encounterId 去重铭刻空间记忆！
+export function pacifyGuardianBoss(game, guardianId, resolution = 'pact', opts = null) {
+  if (!game || !guardianId) return false;
+  const gDef = GUARDIAN_BOSS_TEMPLATES[guardianId] || null;
+  const list = game.enemies?.surface;
+  let found = null;
+  if (Array.isArray(list)) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (e && (e.guardianId === guardianId || e.typeId === guardianId)) {
+        found = e;
+        e._deathSettled = true;
+        e.hp = 0;
+        list.splice(i, 1);
+      }
+    }
+  }
+  const fx = found?.x ?? ((game.worlds?.surface?.spawnX ?? 44) * TILE_SIZE + 16);
+  const fy = found?.y ?? ((game.worlds?.surface?.spawnY ?? 44) * TILE_SIZE + 16);
+  const col = gDef?.color || '#38f9d7';
+  game.effects?.push?.({ type: 'shockwave', x: fx, y: fy, radius: 170, life: 0.65, maxLife: 0.65, color: col });
+  game.spawnParticles?.(fx, fy, col, 22);
+  game.spawnFloat?.(fx, fy - 34, resolution === 'pact' ? '✨ 山灵缔约 · 归山护脉！' : '🏔️ 山灵安息 · 灵气归流', col);
+
+  // P1-17：敬山礼 guardianPacifyBonus 在和平化解时赋予修为与灵脉赐福！
+  const tradMods = Traditions.getTraditionModifiers(game);
+  if (!opts?.skipPacifyBonus && game.player && tradMods.guardianPacifyBonus > 0) {
+    const bonusCult = Math.round(80 * tradMods.guardianPacifyBonus);
+    game.player.cult = (game.player.cult || 0) + bonusCult;
+    if (Object.prototype.hasOwnProperty.call(CFG.ITEMS || {}, 'spirit_stone')) {
+      game.addItem?.('spirit_stone', 1);
+    }
+    game.spawnFloat?.(fx, fy - 52, `🏔️ 敬山礼福泽 +${bonusCult}修为`, '#69db7c');
+  }
+
+  if (!opts?.skipMemory) {
+    const kindMap = { pact: 'guardian_pact', appease: 'guardian_appease', guide: 'guardian_guide' };
+    const verbMap = { pact: '立下山灵盟约', appease: '鸣钟安抚归宁', guide: '引泉迁脉安居' };
+    const dayNow = Math.max(1, Math.floor(Number(game.day) || 1));
+    const encId = (typeof opts?.encounterId === 'string' && opts.encounterId.trim())
+      ? opts.encounterId.trim()
+      : `guardian_peace_${gDef?.basinId || guardianId}_${dayNow}`;
+    Traditions.recordSpatialMemory(game, {
+      encounterId: encId,
+      kind: kindMap[resolution] || 'guardian_pact',
+      subjectId: guardianId,
+      subjectName: gDef?.name || guardianId,
+      location: { tx: Math.floor(fx / TILE_SIZE), ty: Math.floor(fy / TILE_SIZE) },
+      passId: gDef?.basinId || null,
+      intensity: 88,
+      label: `与【${gDef?.name || guardianId}】${verbMap[resolution] || '和平共处'}，山河灵脉重归澄明`,
+    });
+  }
+  return true;
+}
+
 export function spawnInitialEcosystem(game) {
   const w = game.worlds.surface;
   const cx = w.spawnX * TILE_SIZE + 16;
@@ -412,49 +636,61 @@ export function spawnInitialEcosystem(game) {
     ['azure_phoenix', cx + 220, cy - 480],
     ['xuanwu', cx + 120, cy + 440],
   ];
-  const findOpenNear = (wx, wy) => {
-    const btx = Math.floor(wx / TILE_SIZE);
-    const bty = Math.floor(wy / TILE_SIZE);
-    for (let rad = 0; rad <= 6; rad++) {
-      for (let dy = -rad; dy <= rad; dy++) {
-        for (let dx = -rad; dx <= rad; dx++) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
-          if (!isTileBlocked(w, btx + dx, bty + dy, false)) {
-            return [(btx + dx) * TILE_SIZE + 16, (bty + dy) * TILE_SIZE + 16];
-          }
-        }
-      }
-    }
-    return [wx, wy];
-  };
   for (const [sp, x, y] of wildSpawns) {
-    const [ox, oy] = findOpenNear(x, y);
-    game.beasts.push(createBeast(sp, ox, oy, false));
+    const resolved = findReachableSpawn(w, {
+      origin: { x: cx, y: cy },
+      target: { x, y },
+      minDistance: 96,
+      maxDistance: 720,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: false,
+    });
+    if (resolved) {
+      game.beasts.push(createBeast(sp, resolved.x, resolved.y, false));
+    }
   }
 
-  // 在旧世街区和荒原刷出初始游荡魔尸与劫修（自动避开墙体，含 2 只潜伏在入室废墟内）
-  const spawnOpenEnemy = (kind, tx, ty) => {
-    for (let k = 0; k < 8; k++) {
-      const gx = tx + (k % 3) - 1;
-      const gy = ty + Math.floor(k / 3) - 1;
-      if (!isTileBlocked(w, gx, gy, false)) {
-        game.enemies.surface.push(createEnemy(kind, gx * TILE_SIZE + 16, gy * TILE_SIZE + 16));
-        return;
+  // 在旧世街区和荒原刷出初始游荡魔尸与劫修（统一经权威 findReachableSpawn 避开山岩并保证可达！）
+  const spawnOpenEnemy = (kind, tx, ty, useReachable = true) => {
+    if (!useReachable) {
+      for (let k = 0; k < 9; k++) {
+        const gx = tx + (k % 3) - 1;
+        const gy = ty + Math.floor(k / 3) - 1;
+        const t = getTile(w, gx, gy, false);
+        if (t && !hasMountainRock(t) && !isTileBlocked(w, gx, gy, false, true)) {
+          game.enemies.surface.push(createEnemy(kind, gx * TILE_SIZE + 16, gy * TILE_SIZE + 16));
+          return;
+        }
       }
+      return;
+    }
+    const spot = findReachableSpawn(w, {
+      origin: { x: cx, y: cy },
+      target: { tx, ty },
+      minDistance: 320,
+      maxDistance: 1050,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: true,
+      jitter: 4,
+    });
+    if (spot) {
+      game.enemies.surface.push(createEnemy(kind, spot.x, spot.y));
     }
   };
   // 药房与五金铺室内各潜伏 1 只游荡魔尸，进店搜刮更具临场感！
-  spawnOpenEnemy('zombie', w.spawnX + 19, w.spawnY - 2);
-  spawnOpenEnemy('zombie', w.spawnX + 14, w.spawnY + 4);
+  spawnOpenEnemy('zombie', w.spawnX + 19, w.spawnY - 3, false);
+  spawnOpenEnemy('zombie', w.spawnX + 14, w.spawnY + 4, false);
   for (let i = 0; i < 12; i++) {
     const tx = w.spawnX + 15 + Math.floor(Math.random() * 20);
     const ty = w.spawnY - 12 + Math.floor(Math.random() * 20);
-    spawnOpenEnemy(i % 4 === 0 ? 'runner_zombie' : 'zombie', tx, ty);
+    spawnOpenEnemy(i % 4 === 0 ? 'runner_zombie' : 'zombie', tx, ty, true);
   }
   for (let i = 0; i < 8; i++) {
     const tx = w.spawnX - 8 + Math.floor(Math.random() * 24);
     const ty = w.spawnY + 18 + Math.floor(Math.random() * 16);
-    spawnOpenEnemy(i % 3 === 0 ? 'raider' : 'zombie', tx, ty);
+    spawnOpenEnemy(i % 3 === 0 ? 'raider' : 'zombie', tx, ty, true);
   }
 
   // 地下矿洞刷出地脉傀儡 + 4座古墓守卫 + 北侧龙殿古龙王 Boss！
@@ -501,6 +737,7 @@ export function getPlayerStats(game) {
   const oathBuff = typeof getCompanionOathBuff === 'function' ? getCompanionOathBuff(game) : null;
   const ngMods = typeof getNgPlusModifiers === 'function' ? getNgPlusModifiers(game) : null;
   const mwBonus = typeof getMasterworkPassiveBonuses === 'function' ? getMasterworkPassiveBonuses(game) : null;
+  const tradMods = Traditions.getTraditionModifiers(game);
   if ((weapon.type === 'melee' || weapon.type === 'magic') && ownsSettlement(game, 'xuantian')) dmg *= 1.20;
   if ((weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) && ownsSettlement(game, 'chiyan')) dmg *= 1.25;
   if (weapon.type === 'melee' || weapon.type === 'magic') {
@@ -513,6 +750,7 @@ export function getPlayerStats(game) {
     if (oathBuff?.rangedDmgMult > 1) dmg *= oathBuff.rangedDmgMult;
     if (mwBonus?.rangedDmgMult > 1) dmg *= mwBonus.rangedDmgMult;
   }
+  if (tradMods.combatPowerMult > 1) dmg *= tradMods.combatPowerMult;
   if (ngMods?.active) {
     if (ngMods.dmgMult && ngMods.dmgMult !== 1) dmg *= ngMods.dmgMult;
     const isHeavyW = !!(weapon.orbital || weapon.beam || weapon.splash || weapon.id === 'heavy_cannon' || weapon.id === 'railgun' || weapon.id === 'orbital_beacon');
@@ -554,14 +792,21 @@ export function getPlayerStats(game) {
     speed *= 0.6;
   }
   const ocActive = (game.overclockTimer || 0) > 0;
-  const critChance = Math.min(0.92, 0.08 + (armyBonus.critBonus || 0) + (oathBuff?.critBonus || 0) + (ngMods?.active ? (ngMods.critBonus || 0) : 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0));
+  let nearSteleCrit = 0;
+  if (tradMods.steleCritBonus > 0 && game.activeLayer === 'surface') {
+    const sw = game.worlds?.surface;
+    if (sw && findNearestBuildingTask(sw, p.x, p.y, 8, (t) => t.building?.id === 'memorial_stele' && !t.building.blueprint)) {
+      nearSteleCrit = tradMods.steleCritBonus;
+    }
+  }
+  const critChance = Math.min(0.92, 0.08 + (armyBonus.critBonus || 0) + (oathBuff?.critBonus || 0) + nearSteleCrit + (ngMods?.active ? (ngMods.critBonus || 0) : 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0));
   const critMult = affixState.activeAffixes.has('crit_fury') ? 2.2 : 1.55;
   const atkSpeedMult = (armyBonus.atkSpeedMult || 1.0) * (affixState.activeAffixes.has('swift_wind') ? 1.28 : 1.0) * (ocActive ? 1.35 : 1.0);
   const flying = !!(mountSp && mountSp.flying);
   return {
     realm, weapon, armor, relic, mount, mountSp,
     dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying,
-    critChance, critMult, atkSpeedMult, affixState, oathBuff, ngMods, mwBonus,
+    critChance, critMult, atkSpeedMult, affixState, oathBuff, ngMods, mwBonus, tradMods,
   };
 }
 
@@ -633,15 +878,17 @@ function populateOuterChunksNearPlayer(game) {
       chunk.entitiesSpawned = true;
 
       const findOpenInChunk = () => {
-        for (let tries = 0; tries < 10; tries++) {
-          const lx = 2 + Math.floor(Math.random() * (CHUNK_SIZE - 4));
-          const ly = 2 + Math.floor(Math.random() * (CHUNK_SIZE - 4));
-          const tx = cx * CHUNK_SIZE + lx;
-          const ty = cy * CHUNK_SIZE + ly;
-          if (!isTileBlocked(world, tx, ty, false, true)) {
-            return { tx, ty, tile: chunk.tiles[ly * CHUNK_SIZE + lx] };
-          }
-        }
+        const spot = findReachableSpawn(world, {
+          origin: { x: p.x, y: p.y },
+          target: { tx: midTx + Math.floor((Math.random() - 0.5) * 8), ty: midTy + Math.floor((Math.random() - 0.5) * 8) },
+          minDistance: 160,
+          maxDistance: 780,
+          clearanceRadius: 0,
+          avoidRock: true,
+          isHostile: true,
+          jitter: 6,
+        });
+        if (spot) return { tx: spot.tx, ty: spot.ty, tile: spot.tile };
         return null;
       };
 
@@ -979,13 +1226,22 @@ export function updatePlayer(game, dt) {
     p.hp = Math.min(p.maxHp, p.hp + dt * healRate);
   }
 
-  // 篝火温暖 + 山腹石顶庇护（掏山建家冬暖夏凉、隔绝风雨、安稳道心！）
+  // 篝火温暖 + 山腹石顶庇护（掏山建家冬暖夏凉、隔绝风雨、安稳道心；确立【同穴之盟】额外缓回气血！）
   const curW = game.getCurrentWorld?.();
   const pFootTile = curW ? getTile(curW, Math.floor(p.x / TILE_SIZE), Math.floor(p.y / TILE_SIZE), false) : null;
   p.underMountainRoof = !!pFootTile?.overheadMountain;
+  const playerTradMods = stats.tradMods || Traditions.getTraditionModifiers(game);
   if (p.underMountainRoof) {
-    p.sanity = Math.min(100, p.sanity + dt * 1.6);
+    p.sanity = Math.min(100, p.sanity + dt * (1.6 + (playerTradMods.caveSanityPerSec || 0)));
     p.hunger = Math.min(100, p.hunger + dt * 0.12);
+    // P1-17：身处共鸣山腹洞府内，洞府共鸣 cultivationMult 直接加速吐纳修炼！
+    const caveCultMult = getCaveCultivationMult(game, p.x, p.y);
+    if (caveCultMult > 1.0) {
+      p.cult = (p.cult || 0) + dt * 1.8 * caveCultMult;
+    }
+    if (playerTradMods.caveRegenPerSec > 0) {
+      p.hp = Math.min(p.maxHp, p.hp + dt * playerTradMods.caveRegenPerSec);
+    }
   }
   const nearCampfire = isNearLitCampfire(game, p.x, p.y, 135);
   p.warmByFire = nearCampfire;
@@ -1014,8 +1270,19 @@ export function updatePlayer(game, dt) {
     if (p.darkTimer > 11 && p.sanity < 45) {
       p.darkTimer = 0;
       const ang = Math.random() * Math.PI * 2;
-      game.getCurrentEnemies().push(createEnemy('shadow_fiend', p.x + Math.cos(ang) * 210, p.y + Math.sin(ang) * 210));
-      game.addLog('黑暗中浮现了【虚空影魔】！快靠近聚灵篝火或霓虹灯！', 'warn');
+      const fiendSpot = findReachableSpawn(game.getCurrentWorld(), {
+        origin: { x: p.x, y: p.y },
+        target: { x: p.x + Math.cos(ang) * 210, y: p.y + Math.sin(ang) * 210 },
+        minDistance: 120,
+        maxDistance: 290,
+        clearanceRadius: 0,
+        avoidRock: true,
+        isHostile: true,
+      });
+      if (fiendSpot) {
+        game.getCurrentEnemies().push(createEnemy('shadow_fiend', fiendSpot.x, fiendSpot.y));
+        game.addLog('黑暗中浮现了【虚空影魔】！快靠近聚灵篝火或霓虹灯！', 'warn');
+      }
     }
   } else {
     p.darkTimer = 0;
@@ -2019,7 +2286,7 @@ export function triggerBeastSkill(game) {
         const d = Math.hypot(en.x - ox, en.y - oy);
         if (d < 165) {
           const pushAng = Math.atan2(en.y - oy, en.x - ox);
-          moveEntity(world, en, Math.cos(pushAng) * 48, Math.sin(pushAng) * 48, false);
+          moveEntity(world, en, Math.cos(pushAng) * 48, Math.sin(pushAng) * 48, false, true);
         }
       }
     }
@@ -2042,7 +2309,7 @@ export function triggerBeastSkill(game) {
           damageEnemy(game, en, slamDmg, '#5fa886');
           en.slowTimer = Math.max(en.slowTimer, 3.0);
           const ang = Math.atan2(en.y - oy, en.x - ox);
-          moveEntity(world, en, Math.cos(ang) * 46, Math.sin(ang) * 46, false);
+          moveEntity(world, en, Math.cos(ang) * 46, Math.sin(ang) * 46, false, true);
         }
       }
     }
@@ -2570,12 +2837,22 @@ export function updateDisciples(game, dt) {
       }
     }
 
-    // 心情计算（大长老 +12 心情庇佑 + 宇宙遗物心境增益 + 聚财童子/佳节喜庆）
+    // 心情计算（大长老 +12 心情庇佑 + 宇宙遗物心境增益 + 聚财童子/佳节喜庆 + 【百家宴】/【归灯誓】传世传统）
+    const dTradMods = Traditions.getTraditionModifiers(game);
     const grandElderMood = hasSectElder(game, 'grand_elder') ? 12 : 0;
     const relicMood = getCosmicRelicModifiers(game)?.moodBonus || 0;
     const traitMood = (hasTrait('fortune_keeper') ? 8 : 0) + (game.festivalActive ? 14 : 0);
-    const targetMood = (hasBedBonus ? 82 : 58) + (d.hunger > 40 ? 10 : -25) + (game.hasWonderTaiji ? 15 : 0) + grandElderMood + relicMood + traitMood;
+    const dFootTile = getTile(world, Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE), false);
+    const onPassLine = !!(dFootTile?.isMountainPass || (game.activeLayer === 'surface' && findNearestBuildingTask(world, d.x, d.y, 7, (t) => t.building?.id === 'pass_gatehouse' && !t.building.blueprint)));
+    const passMoraleBonus = (onPassLine && dTradMods.passMoraleMult > 1) ? 14 : 0;
+    const targetMood = (hasBedBonus ? 82 : 58) + (d.hunger > 40 ? 10 : -25) + (game.hasWonderTaiji ? 15 : 0) + grandElderMood + relicMood + traitMood + passMoraleBonus;
     d.mood += (Math.max(10, Math.min(100, targetMood)) - d.mood) * dt * 0.12;
+    if (dTradMods.sectMoodRegenPerSec > 0) {
+      d.mood = Math.min(100, d.mood + dt * dTradMods.sectMoodRegenPerSec);
+    }
+    if (dFootTile?.overheadMountain && dTradMods.caveRegenPerSec > 0 && d.hp < d.maxHp) {
+      d.hp = Math.min(d.maxHp, d.hp + dt * dTradMods.caveRegenPerSec);
+    }
     if (d.hp < d.maxHp && d.hunger > 35) {
       const baseRegen = game.hasTech('modern_med') ? 3.0 : 1.2;
       const healTraitMult = hasTrait('alchemy_sage') ? 1.45 : 1.0;
@@ -2615,7 +2892,8 @@ export function updateDisciples(game, dt) {
     const factionCombatMult = (!isRangedUnit || d.unitClass === 'mecha_guard')
       ? (ownsSettlement(game, 'xuantian') ? 1.20 : 1.0) * armyUp.meleeMult
       : (ownsSettlement(game, 'chiyan') ? 1.25 : 1.0) * armyUp.rangedMult;
-    const combatMult = (d.trait.combatMult || 1) * levelMult * warElderMult * factionCombatMult * traitCombatMult * (game.hasPolicy('martial_dao') ? 1.25 : 1) * (isSiege && game.hasTech('war_logistics') ? 1.3 : 1);
+    const tradCombatMult = (dTradMods.combatPowerMult || 1.0) * (onPassLine && dTradMods.passMoraleMult > 1 ? 1.10 : 1.0);
+    const combatMult = (d.trait.combatMult || 1) * levelMult * warElderMult * factionCombatMult * traitCombatMult * tradCombatMult * (game.hasPolicy('martial_dao') ? 1.25 : 1) * (isSiege && game.hasTech('war_logistics') ? 1.3 : 1);
     const atkDmg = Math.round(d.dmg * combatMult);
     const siegeMult = (d.siegeMult || (d.role === 'soldier' ? 1.25 : 1.0)) * armyUp.siegeMult;
     const unitRange = d.range || (isRangedUnit ? 145 : 44);
@@ -2978,8 +3256,10 @@ export function updateDisciples(game, dt) {
           const cyberSciMult = hasDaoSkillFlag(game.player, 'cyber_root') ? 1.25 : 1.0;
           const grandSciMult = hasSectElder(game, 'grand_elder') ? 1.15 : 1.0;
           const relicSciMult = getCosmicRelicModifiers(game)?.sciMult || 1.0;
-          game.addItem('science', 1.6 * (d.trait.sciMult || 1) * levelMult * cyberSciMult * grandSciMult * relicSciMult * dt);
-          gainDiscipleXp(game, d, 3.5 * dt);
+          const ecoSciMult = getSafeEcoModifiers(game).sciMult;
+          const caveCultMult = getCaveCultivationMult(game, d.x, d.y);
+          game.addItem('science', 1.6 * (d.trait.sciMult || 1) * levelMult * cyberSciMult * grandSciMult * relicSciMult * ecoSciMult * dt);
+          gainDiscipleXp(game, d, 3.5 * caveCultMult * dt);
         }
         continue;
       }
@@ -4359,110 +4639,127 @@ export function updateCombatAndEnemies(game, dt) {
     }
   }
 
-  // 3. 弹道碰撞更新
+  // 3. 弹道碰撞更新（P1-18 / MT-05：严格 2D 网格 DDA 地形扫掠 + 连续线段-圆实体相交，消除高速穿敌与斜穿山岩漏检！）
   for (let i = game.projectiles.length - 1; i >= 0; i--) {
     const pr = game.projectiles[i];
-    pr.x += pr.vx * dt;
-    pr.y += pr.vy * dt;
+    const prevX = pr.x;
+    const prevY = pr.y;
+    const nextX = prevX + pr.vx * dt;
+    const nextY = prevY + pr.vy * dt;
     pr.life -= dt;
-    if (pr.life <= 0) {
-      if (pr.splash && (pr.from === 'player' || pr.from === 'ally')) {
-        triggerSplashExplosion(game, pr);
-      } else if (pr.splash && pr.from === 'enemy') {
-        triggerEnemySplashExplosion(game, pr, pStats);
-      }
-      game.projectiles.splice(i, 1);
-      continue;
-    }
 
-    // 实体自然山岩绝壁阻挡一切地面弹幕（敌方与友方弹道均不可穿透未挖穿的山体！）
+    // 3a. 先用严格 DDA 计算本帧在地形/山岩/墙体上的最大可通行终点（确保墙后目标绝不被穿墙命中！）
+    let terrainTrace = null;
+    let segEndX = nextX;
+    let segEndY = nextY;
     if (!pr.ignoreTerrain) {
-      const prTile = getTile(world, Math.floor(pr.x / TILE_SIZE), Math.floor(pr.y / TILE_SIZE), false);
-      if (prTile?.rock || prTile?.resource?.isMountainRock) {
-        if (pr.splash && (pr.from === 'player' || pr.from === 'ally')) {
-          triggerSplashExplosion(game, pr);
-        } else if (pr.splash && pr.from === 'enemy') {
-          triggerEnemySplashExplosion(game, pr, pStats);
-        }
-        game.spawnParticles?.(pr.x, pr.y, '#94a3b8', 5, { gravity: 200, vyBias: -60 });
-        game.projectiles.splice(i, 1);
-        continue;
+      terrainTrace = traceProjectileSegment(world, prevX, prevY, nextX, nextY, {
+        ignoreHostileWalls: game.activeLayer === 'siege' && pr.from !== 'enemy',
+      });
+      if (terrainTrace.hit) {
+        segEndX = terrainTrace.x;
+        segEndY = terrainTrace.y;
       }
     }
 
+    // 3b. 沿实际有效线段 (prev -> segEnd) 执行连续线段-圆实体碰撞（按最早命中参数 t 排序，杜绝高速弹幕跳过静止/高速目标！）
+    let consumedByEntity = false;
     if (pr.from === 'tranq') {
-      let hit = false;
+      let bestBeast = null;
+      let bestHit = null;
       for (const b of game.beasts) {
-        if (!b.tamed && Math.hypot(b.x - pr.x, b.y - pr.y) < 22) {
-          feedOrTameBeast(game, b, pr.tamePower, false);
-          hit = true;
+        if (b.tamed || b.hp <= 0) continue;
+        const h = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, b.x, b.y, 22);
+        if (h && (!bestHit || h.t < bestHit.t)) {
+          bestHit = h;
+          bestBeast = b;
+        }
+      }
+      if (bestBeast && bestHit) {
+        pr.x = bestHit.x;
+        pr.y = bestHit.y;
+        feedOrTameBeast(game, bestBeast, pr.tamePower, false);
+        consumedByEntity = true;
+      }
+    } else if (pr.from === 'player' || pr.from === 'ally') {
+      const hitCandidates = [];
+      for (const en of enemies) {
+        if (en.hp <= 0) continue;
+        const h = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, en.x, en.y, en.isBoss ? 26 : 18);
+        if (h) hitCandidates.push({ en, hit: h });
+      }
+      if (hitCandidates.length > 1) {
+        hitCandidates.sort((a, b) => a.hit.t - b.hit.t);
+      }
+      for (const { en, hit: h } of hitCandidates) {
+        if (en.hp <= 0) continue;
+        pr.x = h.x;
+        pr.y = h.y;
+        // 玄铜盾卫举盾正面反弹弹幕 (shield_reflect)！
+        if (en.typeId === 'shield_sentinel' && en.shieldUp && !pr.reflected) {
+          const pLen = Math.hypot(pr.vx, pr.vy) || 1;
+          const dot = (pr.vx / pLen) * Math.cos(en.facing || 0) + (pr.vy / pLen) * Math.sin(en.facing || 0);
+          if (dot < 0.25) {
+            pr.from = 'enemy';
+            pr.reflected = true;
+            pr.vx = -pr.vx * 0.85;
+            pr.vy = -pr.vy * 0.85;
+            pr.dmg = Math.max(8, Math.round(pr.dmg * 0.6));
+            pr.life = Math.min(0.95, Math.max(0.45, pr.life));
+            pr.color = '#fbbf24';
+            pr.splash = 0;
+            en.shieldReflectTimer = 0.35;
+            game.audio?.play?.('shield_reflect');
+            game.spawnParticles?.(en.x, en.y, '#fbbf24', 10);
+            game.spawnFloat?.(en.x, en.y - 22, '🛡️ 弹反！', '#fbbf24');
+            break;
+          }
+        }
+        if (pr.splash) {
+          triggerSplashExplosion(game, pr);
+          consumedByEntity = true;
+          break;
+        }
+        damageEnemy(game, en, pr.dmg, pr.color, pr.x, pr.y, { fromPlayer: pr.from === 'player', isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
+        if (pr.burn) en.burnTimer = Math.max(en.burnTimer, pr.burn);
+        if (pr.pierce > 0) {
+          pr.pierce -= 1;
+        } else {
+          consumedByEntity = true;
           break;
         }
       }
-      if (hit) { game.projectiles.splice(i, 1); continue; }
-    } else if (pr.from === 'player' || pr.from === 'ally') {
-      let hit = false;
-      for (const en of enemies) {
-        if (en.hp > 0 && Math.hypot(en.x - pr.x, en.y - pr.y) < (en.isBoss ? 26 : 18)) {
-          // 玄铜盾卫举盾正面反弹弹幕 (shield_reflect)！
-          if (en.typeId === 'shield_sentinel' && en.shieldUp && !pr.reflected) {
-            const pLen = Math.hypot(pr.vx, pr.vy) || 1;
-            const dot = (pr.vx / pLen) * Math.cos(en.facing || 0) + (pr.vy / pLen) * Math.sin(en.facing || 0);
-            if (dot < 0.25) {
-              pr.from = 'enemy';
-              pr.reflected = true;
-              pr.vx = -pr.vx * 0.85;
-              pr.vy = -pr.vy * 0.85;
-              pr.dmg = Math.max(8, Math.round(pr.dmg * 0.6));
-              pr.life = Math.min(0.95, Math.max(0.45, pr.life));
-              pr.color = '#fbbf24';
-              pr.splash = 0;
-              en.shieldReflectTimer = 0.35;
-              game.audio?.play?.('shield_reflect');
-              game.spawnParticles?.(en.x, en.y, '#fbbf24', 10);
-              game.spawnFloat?.(en.x, en.y - 22, '🛡️ 弹反！', '#fbbf24');
-              break;
-            }
-          }
-          if (pr.splash) {
-            triggerSplashExplosion(game, pr);
-            hit = true;
-            break;
-          }
-          damageEnemy(game, en, pr.dmg, pr.color, pr.x, pr.y, { fromPlayer: pr.from === 'player', isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
-          if (pr.burn) en.burnTimer = Math.max(en.burnTimer, pr.burn);
-          if (pr.pierce > 0) { pr.pierce -= 1; } else { hit = true; break; }
-        }
-      }
-      if (!hit && game.activeLayer === 'siege') {
-        const tx = Math.floor(pr.x / TILE_SIZE), ty = Math.floor(pr.y / TILE_SIZE);
+      if (!consumedByEntity && game.activeLayer === 'siege') {
+        const tx = Math.floor(segEndX / TILE_SIZE), ty = Math.floor(segEndY / TILE_SIZE);
         if (world.tiles[ty]?.[tx]?.building?.hostile) {
+          pr.x = segEndX;
+          pr.y = segEndY;
           if (pr.splash) {
             triggerSplashExplosion(game, pr);
-            hit = true;
+            consumedByEntity = true;
           } else {
             const bDmg = Math.round(pr.dmg * (pr.siegeMult || 1.0));
-            if (damageHostileBuildingNear(game, pr.x, pr.y, bDmg)) hit = true;
+            if (damageHostileBuildingNear(game, pr.x, pr.y, bDmg)) consumedByEntity = true;
           }
         }
       }
-      if (hit) { game.projectiles.splice(i, 1); continue; }
     } else if (pr.from === 'enemy') {
       // 持久弹道攻击上下文：首次触阵或穿透缺口后一次性锁定 formationResolved，绝不二次拦截！
       if (!pr._attackCtx) {
-        const ox = pr.sourceEnemy?.x ?? (pr.x - (pr.vx || 0) * 0.12);
-        const oy = pr.sourceEnemy?.y ?? (pr.y - (pr.vy || 0) * 0.12);
+        const ox = pr.sourceEnemy?.x ?? (prevX - (pr.vx || 0) * 0.12);
+        const oy = pr.sourceEnemy?.y ?? (prevY - (pr.vy || 0) * 0.12);
         pr._attackCtx = createAttackContext(pr.sourceEnemy?.id || 'proj', ox, oy, pr.dmg, pr.sourceEnemy || null);
       }
       if (game.activeLayer === 'surface' && !pr._formationChecked && !pr._attackCtx.formationResolved && game.sectFormation?.active && game.sectFormation.shield > 0) {
         const sf = game.sectFormation;
-        if (Math.hypot(pr.x - sf.centerX, pr.y - sf.centerY) <= (sf.radius || 0)) {
-          const ix = sf.centerX + (pr.x - sf.centerX) * 0.82;
-          const iy = sf.centerY + (pr.y - sf.centerY) * 0.82;
+        const domeHit = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, sf.centerX, sf.centerY, sf.radius || 0);
+        if (domeHit) {
+          const ix = sf.centerX + (domeHit.x - sf.centerX) * 0.82;
+          const iy = sf.centerY + (domeHit.y - sf.centerY) * 0.82;
           const fRes = resolveFormationForContext(game, ix, iy, pr.dmg, pr._attackCtx, 'projectile');
           pr._formationChecked = true; // 无论被挡、部分吸收还是穿透缺口，均只结算一次！
           if (fRes.blocked) {
-            game.spawnParticles?.(pr.x, pr.y, '#c084fc', 6);
+            game.spawnParticles?.(domeHit.x, domeHit.y, '#c084fc', 6);
             game.projectiles.splice(i, 1);
             continue;
           }
@@ -4471,28 +4768,77 @@ export function updateCombatAndEnemies(game, dt) {
           }
         }
       }
-      if (Math.hypot(p.x - pr.x, p.y - pr.y) < 16) {
+      // 收集玩家与活跃门人沿线段的连续命中，按最早命中参数 t 结算！
+      let bestFriendly = null;
+      let bestFHit = null;
+      let bestIsPlayer = false;
+      const pHit = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, p.x, p.y, 16);
+      if (pHit) {
+        bestFriendly = p;
+        bestFHit = pHit;
+        bestIsPlayer = true;
+      }
+      for (const d of game.disciples) {
+        if (!isDiscipleActiveOnLayer(game, d)) continue;
+        const dHit = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, d.x, d.y, 16);
+        if (dHit && (!bestFHit || dHit.t < bestFHit.t)) {
+          bestFriendly = d;
+          bestFHit = dHit;
+          bestIsPlayer = false;
+        }
+      }
+      if (bestFriendly && bestFHit) {
+        pr.x = bestFHit.x;
+        pr.y = bestFHit.y;
         if (pr.splash) {
           triggerEnemySplashExplosion(game, pr, pStats);
         } else {
-          hitFriendlyTarget(game, p, { ...pr._attackCtx, dmg: pr.dmg, typeId: pr.sourceEnemy?.typeId || 'raider', x: pr.x, y: pr.y }, pStats, { skipFormation: !!pr._formationChecked, targetType: 'player' });
+          hitFriendlyTarget(game, bestFriendly, { ...pr._attackCtx, dmg: pr.dmg, typeId: pr.sourceEnemy?.typeId || 'raider', x: pr.x, y: pr.y }, pStats, {
+            skipFormation: !!pr._formationChecked,
+            targetType: bestIsPlayer ? 'player' : 'disciple',
+          });
         }
-        game.projectiles.splice(i, 1);
-        continue;
+        consumedByEntity = true;
       }
-      let hitAlly = false;
-      for (const d of game.disciples) {
-        if (isDiscipleActiveOnLayer(game, d) && Math.hypot(d.x - pr.x, d.y - pr.y) < 16) {
-          if (pr.splash) {
-            triggerEnemySplashExplosion(game, pr, pStats);
-          } else {
-            hitFriendlyTarget(game, d, { ...pr._attackCtx, dmg: pr.dmg, typeId: pr.sourceEnemy?.typeId || 'raider', x: pr.x, y: pr.y }, pStats, { skipFormation: !!pr._formationChecked, targetType: 'disciple' });
-          }
-          hitAlly = true;
-          break;
+    }
+
+    if (consumedByEntity) {
+      game.projectiles.splice(i, 1);
+      continue;
+    }
+
+    // 3c. 未被前方实体消耗且命中地形/山岩/墙体 → 在精确边界结算墙体伤害/爆炸并销毁弹幕
+    if (terrainTrace?.hit) {
+      pr.x = terrainTrace.x;
+      pr.y = terrainTrace.y;
+      if (pr.from === 'enemy' && terrainTrace.reason === 'wall' && terrainTrace.tile?.building && !terrainTrace.tile.building.hostile) {
+        if (!pr._attackCtx) {
+          const ox = pr.sourceEnemy?.x ?? prevX;
+          const oy = pr.sourceEnemy?.y ?? prevY;
+          pr._attackCtx = createAttackContext(pr.sourceEnemy?.id || 'proj', ox, oy, pr.dmg, pr.sourceEnemy || null);
         }
+        damageFriendlyBuilding(game, terrainTrace.tx, terrainTrace.ty, Math.max(1, Math.round(pr.dmg || 0)), pr._attackCtx);
       }
-      if (hitAlly) { game.projectiles.splice(i, 1); continue; }
+      if (pr.splash && (pr.from === 'player' || pr.from === 'ally')) {
+        triggerSplashExplosion(game, pr);
+      } else if (pr.splash && pr.from === 'enemy') {
+        triggerEnemySplashExplosion(game, pr, pStats);
+      }
+      game.spawnParticles?.(terrainTrace.x, terrainTrace.y, '#94a3b8', 5, { gravity: 200, vyBias: -60 });
+      game.projectiles.splice(i, 1);
+      continue;
+    }
+
+    pr.x = nextX;
+    pr.y = nextY;
+    if (pr.life <= 0) {
+      if (pr.splash && (pr.from === 'player' || pr.from === 'ally')) {
+        triggerSplashExplosion(game, pr);
+      } else if (pr.splash && pr.from === 'enemy') {
+        triggerEnemySplashExplosion(game, pr, pStats);
+      }
+      game.projectiles.splice(i, 1);
+      continue;
     }
   }
 
@@ -4785,7 +5131,50 @@ function applyFormationIntercept(game, x, y, dmg, attacker = null, opts = null) 
   return res;
 }
 
-// 统一我方建筑承伤入口（P0-04）：直接透传原始 attackerOrCtx（保留 formationResolved 防同一攻击双扣盾！），先扣完建筑余伤再结算反伤击杀！
+const PASS_DEFENSE_BUILDING_IDS = new Set([
+  'pass_gatehouse', 'warning_bell', 'brick_wall', 'fortress_gate',
+  'auto_door', 'arrow_turret', 'tesla_turret', 'memorial_stele',
+]);
+
+function resolveOwningPassForBuilding(world, tile, tx, ty) {
+  if (!world) return null;
+  const explicit = tile?.building?.passId;
+  if (explicit === 'north' || explicit === 'south' || explicit === 'east' || explicit === 'west') {
+    return explicit;
+  }
+  const passes = world.passes;
+  const list = Array.isArray(passes) ? passes : (passes && typeof passes === 'object' ? Object.values(passes) : []);
+  let bestId = null;
+  let bestD = Infinity;
+  for (const p of list) {
+    if (!p || !p.id) continue;
+    const anchors = [];
+    if (p.innerAnchor) anchors.push(p.innerAnchor);
+    if (p.outerAnchor) anchors.push(p.outerAnchor);
+    if (Array.isArray(p.gateSockets)) {
+      for (const s of p.gateSockets) anchors.push(s);
+    }
+    if (Array.isArray(p.centerline)) {
+      for (let k = 0; k < p.centerline.length; k += 4) anchors.push(p.centerline[k]);
+    }
+    for (const a of anchors) {
+      const ax = Number.isFinite(a?.tx) ? a.tx : a?.x;
+      const ay = Number.isFinite(a?.ty) ? a.ty : a?.y;
+      if (!Number.isFinite(ax) || !Number.isFinite(ay)) continue;
+      const d = Math.hypot(tx - ax, ty - ay);
+      if (d < bestD) {
+        bestD = d;
+        bestId = p.id;
+      }
+    }
+  }
+  if (tile?.building?.id === 'pass_gatehouse') {
+    return bestId || resolveBasinId(world, tx, ty);
+  }
+  return bestD <= 10 ? bestId : null;
+}
+
+// 统一我方建筑承伤入口（P0-04 + P1-12）：关楼与关口防务优先经 Formation.absorbGatehouseDamage 扣盾，再过主护山大阵，仅余伤扣建筑 HP！
 export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) {
   const world = game?.getCurrentWorld?.();
   const tile = world ? getTile(world, tx, ty, false) : null;
@@ -4798,13 +5187,34 @@ export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) 
   const bWy = ty * TILE_SIZE + 16;
   const realAtk = attackerOrCtx?.attacker || attackerOrCtx?._realEnemy || attackerOrCtx;
 
-  // 严禁提前拆包 attackerOrCtx，确保含 formationResolved 的持久上下文直接命中 formation.js 缓存分支零二次扣盾！
-  const fRes = typeof Formation.absorbFormationDamage === 'function'
-    ? Formation.absorbFormationDamage(game, bWx, bWy, dmg, attackerOrCtx, { isPillar, targetType: isPillar ? 'pillar' : 'building' })
-    : { absorbed: 0, remainingDmg: dmg, blocked: false };
+  let effIncoming = Math.max(0, Number(dmg) || 0);
+  let gatehouseBlocked = false;
+  let gatehouseAbsorbed = 0;
 
+  // P1-12：镇山关楼及关口防务设施优先由所属关隘的关楼护盾吸收来犯伤害，仅将穿透余伤扣减建筑 HP！
+  if (effIncoming > 0 && game.activeLayer === 'surface' && PASS_DEFENSE_BUILDING_IDS.has(bId) && typeof Formation.absorbGatehouseDamage === 'function') {
+    const owningPassId = resolveOwningPassForBuilding(world, tile, tx, ty);
+    if (owningPassId) {
+      const ghRes = Formation.absorbGatehouseDamage(game, owningPassId, effIncoming, realAtk);
+      if (ghRes && ghRes.absorbed > 0) {
+        gatehouseAbsorbed = ghRes.absorbed;
+        effIncoming = Math.max(0, Number(ghRes.remainingDmg) || 0);
+        if (ghRes.blocked || effIncoming <= 0) {
+          gatehouseBlocked = true;
+          game.spawnParticles?.(bWx, bWy, '#38f9d7', 6);
+        }
+      }
+    }
+  }
+
+  // 严禁提前拆包 attackerOrCtx，确保含 formationResolved 的持久上下文直接命中 formation.js 缓存分支零二次扣盾！
+  const fRes = (!gatehouseBlocked && effIncoming > 0 && typeof Formation.absorbFormationDamage === 'function')
+    ? Formation.absorbFormationDamage(game, bWx, bWy, effIncoming, attackerOrCtx, { isPillar, targetType: isPillar ? 'pillar' : 'building' })
+    : { absorbed: 0, remainingDmg: effIncoming, blocked: gatehouseBlocked };
+
+  const fullyBlocked = gatehouseBlocked || !!fRes.blocked || (Number(fRes.remainingDmg) || 0) <= 0;
   let destroyed = false;
-  if (!fRes.blocked) {
+  if (!fullyBlocked) {
     const effDmg = Math.max(1, Math.round(fRes.remainingDmg));
     tile.building.hp -= effDmg;
     game.spawnParticles?.(bWx, bWy, '#94a3b8', 4);
@@ -4820,9 +5230,9 @@ export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) 
         game.audio?.play?.('formation_break');
         game.toast?.(`⚠️ 【${bName}】被敌军摧毁！护山大阵对应方位出现缺口！`, 'warn');
         Formation.evaluateSectFormation?.(game, true);
-      } else if (bId === 'sect_palace') {
+      } else if (bId === 'sect_palace' || bId === 'pass_gatehouse') {
         game.audio?.play?.('formation_break');
-        game.toast?.(`⚠️ 【${bName}】被敌军摧毁！护山大阵阵眼失守！`, 'warn');
+        game.toast?.(`⚠️ 【${bName}】被敌军摧毁！防线护盾出现缺口！`, 'warn');
         Formation.evaluateSectFormation?.(game, true);
       }
     } else {
@@ -4830,7 +5240,7 @@ export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) 
       syncBuildingIndexForTile(world, tile);
     }
   } else {
-    game.spawnParticles?.(bWx, bWy, '#c084fc', 5);
+    game.spawnParticles?.(bWx, bWy, gatehouseBlocked ? '#38f9d7' : '#c084fc', 5);
   }
 
   // 建筑伤害结算完成后，再结算被雷击反制阵反杀的攻击者
@@ -4839,7 +5249,14 @@ export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) 
     attackerKilled = true;
     if (!realAtk._deathSettled) finalizeEnemyDeath(game, realAtk);
   }
-  return { ok: true, blocked: !!fRes.blocked, remainingDmg: fRes.remainingDmg, destroyed, attackerKilled };
+  return {
+    ok: true,
+    blocked: fullyBlocked,
+    remainingDmg: fullyBlocked ? 0 : fRes.remainingDmg,
+    gatehouseAbsorbed,
+    destroyed,
+    attackerKilled,
+  };
 }
 
 function damageHostileBuildingNear(game, x, y, dmg) {
@@ -4870,6 +5287,16 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
       return;
     }
     incomingDmg = Math.max(1, Math.round(fRes.remainingDmg));
+  }
+
+  // 宗门传世传统【归灯誓】：在四大关隘要冲守关作战时享 12% 守关减伤！
+  const tradModsHit = Traditions.getTraditionModifiers(game);
+  if (incomingDmg > 0 && tradModsHit.passDamageReduction > 0 && game.activeLayer === 'surface') {
+    const sw = game.worlds?.surface;
+    const tTile = sw ? getTile(sw, Math.floor(target.x / TILE_SIZE), Math.floor(target.y / TILE_SIZE), false) : null;
+    if (tTile?.isMountainPass || (sw && findNearestBuildingTask(sw, target.x, target.y, 7, (t) => t.building?.id === 'pass_gatehouse' && !t.building.blueprint))) {
+      incomingDmg = Math.max(1, Math.round(incomingDmg * (1 - tradModsHit.passDamageReduction)));
+    }
   }
 
   if (target === game.player) {
@@ -4941,7 +5368,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
 function finalizeEnemyDeath(game, enemy) {
   if (!enemy || enemy._deathSettled) return;
   enemy._deathSettled = true;
-  const def = CFG.ENEMY_TYPES?.[enemy.typeId] || ENEMY_TYPES[enemy.typeId] || FALLBACK_TACTICAL_ENEMIES[enemy.typeId];
+  const def = CFG.ENEMY_TYPES?.[enemy.typeId] || ENEMY_TYPES[enemy.typeId] || GUARDIAN_BOSS_TEMPLATES[enemy.typeId] || FALLBACK_TACTICAL_ENEMIES[enemy.typeId];
   if (!game.stats || typeof game.stats !== 'object') game.stats = {};
   game.stats.kills = (game.stats.kills || 0) + 1;
   // 累计万象录·妖魔图鉴击杀数 (game.bestiaryKills)
@@ -4974,6 +5401,43 @@ function finalizeEnemyDeath(game, enemy) {
     if (enemy.typeId === 'boss_crystal_dragon') game.bossesDefeated.crystal_dragon = true;
     if (enemy.typeId) game.bossesDefeated[enemy.typeId] = true;
   }
+  // P1-07：太古守护山灵实战击杀走单一权威结算与掉落，彻底杜绝 guardian loot 2× 双发奖与 [M] 斩杀后二次补领！
+  let guardianLootSettled = false;
+  if (enemy.isGuardian && enemy.guardianId) {
+    const gDef = GUARDIAN_BOSS_TEMPLATES[enemy.guardianId];
+    const eco = getEcologyBridge(game);
+    let ecoRes = null;
+    try {
+      ecoRes = eco?.resolveGuardianEncounter?.(game, enemy.guardianId, 'slay', { fromCombat: true }) || null;
+    } catch (_) {}
+    const alreadySettledByEco = ecoRes?.reason === 'already_resolved';
+    const grantedByEco = (ecoRes && ecoRes.ok && ecoRes.rewardsGranted && typeof ecoRes.rewardsGranted === 'object')
+      ? ecoRes.rewardsGranted
+      : {};
+    if (!alreadySettledByEco && !ecoRes?.lootGranted && gDef?.loot) {
+      for (const [itemId, qty] of gDef.loot) {
+        if ((Number(grantedByEco[itemId]) || 0) > 0) continue;
+        if (Object.prototype.hasOwnProperty.call(CFG.ITEMS || {}, itemId)) {
+          game.addItem?.(itemId, qty);
+        }
+      }
+    }
+    guardianLootSettled = true;
+    if (!alreadySettledByEco && !ecoRes?.memoryRecorded) {
+      const dayNow = Math.max(1, Math.floor(Number(game.day) || 1));
+      const encId = ecoRes?.encounterId || enemy.encounterId || `guardian_slay_${enemy.basinId || gDef?.basinId || enemy.guardianId}_${dayNow}`;
+      Traditions.recordSpatialMemory(game, {
+        encounterId: encId,
+        kind: 'guardian_slay',
+        subjectId: enemy.guardianId,
+        subjectName: enemy.name,
+        location: { tx: Math.floor((enemy.x || 0) / TILE_SIZE), ty: Math.floor((enemy.y || 0) / TILE_SIZE) },
+        passId: enemy.basinId || gDef?.basinId || null,
+        intensity: 90,
+        label: `力斩太古山灵【${enemy.name}】，炼得山灵精魄`,
+      });
+    }
+  }
   let cultGain = def?.cult || 12;
   const stats = getPlayerStats(game);
   if (stats.relic?.cultMult) cultGain *= stats.relic.cultMult;
@@ -4985,10 +5449,11 @@ function finalizeEnemyDeath(game, enemy) {
   const festCultMult = game.festivalBuff?.cultMult || game.festivalBuffs?.cultMult || (game.festivalActive ? 1.5 : 1.0);
   const ngCultMult = stats.ngMods?.active ? (stats.ngMods.cultMult || 1.0) : 1.0;
   const mwCultMult = stats.mwBonus?.cultMult || 1.0;
-  cultGain *= relicCultMult * festCultMult * ngCultMult * mwCultMult;
+  const caveCultMult = game.player ? getCaveCultivationMult(game, game.player.x, game.player.y) : 1.0;
+  cultGain *= relicCultMult * festCultMult * ngCultMult * mwCultMult * caveCultMult;
   if (game.player) game.player.cult += Math.round(cultGain);
   const ngLootMult = stats.ngMods?.active ? (stats.ngMods.lootMult || 1.0) : 1.0;
-  if (def?.loot) {
+  if (def?.loot && !guardianLootSettled) {
     for (const [itemId, cnt] of def.loot) {
       const scaledCnt = Math.max(1, Math.round(cnt * ngLootMult));
       game.addItem?.(itemId, scaledCnt);
@@ -5193,10 +5658,35 @@ function completeBlueprintTile(game, tile) {
   delete b.buildProgress;
   b.hp = b.maxHp;
   markTileDirty(game.getCurrentWorld(), tile);
-  if (b.id === 'spirit_pillar' || b.id === 'sect_palace') {
+  if (b.id === 'spirit_pillar' || b.id === 'sect_palace' || b.id === 'pass_gatehouse') {
     Formation.evaluateSectFormation?.(game, true);
   }
-  game.audio?.play?.('build');
+  if (b.id === 'warning_bell') {
+    game.audio?.play?.('warning_bell');
+  } else {
+    game.audio?.play?.('build');
+  }
+  if (b.id === 'memorial_stele') {
+    Traditions.recordSpatialMemory(game, {
+      kind: 'memorial_stele',
+      subjectId: 'sect',
+      subjectName: '宗门',
+      location: { tx: tile.x, ty: tile.y },
+      intensity: 76,
+      label: '于此立下【英烈功德碑】，长灯铭记护宗英豪',
+    });
+  } else if (b.id === 'pass_gatehouse') {
+    const passDir = resolveBasinId(game.getCurrentWorld(), tile.x, tile.y);
+    Traditions.recordSpatialMemory(game, {
+      kind: 'pass_gatehouse',
+      subjectId: 'sect',
+      subjectName: '宗门',
+      location: { tx: tile.x, ty: tile.y },
+      passId: passDir,
+      intensity: 78,
+      label: '于关隘要冲筑起【镇山关楼】，铁壁锁钥山门',
+    });
+  }
   game.spawnParticles(tx, ty, '#38f9d7', 12);
   game.spawnFloat(tx, ty - 12, '🔨 竣工！', '#e9c46a');
   const def = BUILDINGS[b.id];
@@ -5252,15 +5742,15 @@ function readStrictVeinReserves(resource) {
 }
 
 const MOUNTAIN_ROCK_DROPS = Object.freeze({
-  granite:      { primary: 'stone',        primaryQty: 5, secondary: null,           secondaryQty: 0, chipCol: '#94a3b8', label: '花岗山岩' },
-  slate:        { primary: 'stone',        primaryQty: 4, secondary: null,           secondaryQty: 0, chipCol: '#64748b', label: '青玄山岩' },
-  marble:       { primary: 'stone',        primaryQty: 5, secondary: 'spirit_stone', secondaryQty: 1, secondaryChance: 0.45, chipCol: '#e2e8f0', label: '苍白玉岩' },
-  iron_seam:    { primary: 'iron_ore',     primaryQty: 4, secondary: 'stone',        secondaryQty: 2, chipCol: '#d99058', label: '玄铁岩脉' },
-  copper_seam:  { primary: 'copper_ore',   primaryQty: 4, secondary: 'stone',        secondaryQty: 2, chipCol: '#f59e0b', label: '赤铜岩脉' },
-  crystal_seam: { primary: 'spirit_stone', primaryQty: 3, secondary: 'stone',        secondaryQty: 2, chipCol: '#38f9d7', label: '灵晶岩脉' },
+  granite:      { primary: 'stone',        primaryQty: 5, secondary: null,           secondaryQty: 0, chipCol: '#94a3b8', sparkCol: '#cbd5e1', sfx: 'mine_granite', hitstop: 0.018, shake: 2.0, breakShake: 4.8, disturb: 3, label: '花岗山岩' },
+  slate:        { primary: 'stone',        primaryQty: 4, secondary: null,           secondaryQty: 0, chipCol: '#64748b', sparkCol: '#93c5fd', sfx: 'mine_slate',   hitstop: 0.014, shake: 1.7, breakShake: 4.2, disturb: 3, label: '青玄山岩' },
+  marble:       { primary: 'stone',        primaryQty: 5, secondary: 'spirit_stone', secondaryQty: 1, secondaryChance: 0.45, chipCol: '#f1f5f9', sparkCol: '#fde68a', sfx: 'mine_granite', hitstop: 0.020, shake: 2.1, breakShake: 5.0, disturb: 4, label: '苍白玉岩' },
+  iron_seam:    { primary: 'iron_ore',     primaryQty: 4, secondary: 'stone',        secondaryQty: 2, chipCol: '#d99058', sparkCol: '#fbbf24', sfx: 'mine_copper',  hitstop: 0.024, shake: 2.4, breakShake: 5.4, disturb: 4, label: '玄铁岩脉' },
+  copper_seam:  { primary: 'copper_ore',   primaryQty: 4, secondary: 'stone',        secondaryQty: 2, chipCol: '#f59e0b', sparkCol: '#fde047', sfx: 'mine_copper',  hitstop: 0.022, shake: 2.2, breakShake: 5.2, disturb: 4, label: '赤铜岩脉' },
+  crystal_seam: { primary: 'spirit_stone', primaryQty: 3, secondary: 'stone',        secondaryQty: 2, chipCol: '#38f9d7', sparkCol: '#c084fc', sfx: 'mine_crystal', hitstop: 0.028, shake: 2.6, breakShake: 5.8, disturb: 6, label: '灵晶岩脉' },
 });
 
-// 开凿自然山体岩块（掏山建家核心入口：挖穿后转为 cave_stone + overheadMountain 天然山洞大厅，并严格掉落已注册物品！）
+// 开凿自然山体岩块（v2.9 支柱 V 物理凿山手感：6 岩质专属碎屑/顿帧/微震/音效 + 流域生态联动 + 山腹暗泉发现 + 宗门传统增益！）
 export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
   if (!game || !tile) return false;
   const rock = tile.rock;
@@ -5275,6 +5765,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
   const world = game.getCurrentWorld();
   const rType = Object.prototype.hasOwnProperty.call(MOUNTAIN_ROCK_DROPS, rock.type) ? rock.type : 'granite';
   const dropSpec = MOUNTAIN_ROCK_DROPS[rType];
+  const tradMods = Traditions.getTraditionModifiers(game);
 
   let effDmg = Math.max(10, Number(dmg) || 28);
   if (byPlayer) {
@@ -5282,6 +5773,9 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
     const toolBoost = (game.hasTech?.('metallurgy') ? 1.25 : 1.0)
       * (1 + Math.min(0.6, (game.player?.realm || 0) * 0.1));
     effDmg = Math.round(effDmg * toolBoost);
+  }
+  if (tradMods.rockMineSpeedMult > 1) {
+    effDmg = Math.round(effDmg * tradMods.rockMineSpeedMult);
   }
 
   const isFinalHit = (rock.hp - effDmg) <= 0;
@@ -5296,47 +5790,127 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
 
   const wx = tile.x * TILE_SIZE + 16;
   const wy = tile.y * TILE_SIZE + 16;
-  game.spawnParticles?.(wx, wy, dropSpec.chipCol, isFinalHit ? 14 : 8, { gravity: 260, vyBias: -105 });
-  if (isFinalHit) {
-    game.spawnParticles?.(wx, wy, '#cbd5e1', 8, { gravity: 240, vyBias: -120 });
-  }
+  // 6 种岩质专属多层碎屑与金石火星粒子
+  game.spawnParticles?.(wx, wy, dropSpec.chipCol, isFinalHit ? 16 : 9, { gravity: 270, vyBias: -115, rockType: rType });
+  game.spawnParticles?.(wx, wy - 4, dropSpec.sparkCol, isFinalHit ? 10 : 4, { gravity: 180, vyBias: -135, rockType: rType });
   if (byPlayer) {
     game.triggerPlayerAction?.('mine', wx, wy);
-    game.addScreenShake?.(isFinalHit ? 4.2 : 1.8);
-    game.audio?.play?.('mine');
+    game.addScreenShake?.(isFinalHit ? dropSpec.breakShake : dropSpec.shake);
+    game.audio?.play?.(dropSpec.sfx);
+    if (isFinalHit) {
+      game.hitstopTimer = Math.max(game.hitstopTimer || 0, dropSpec.hitstop);
+      game.audio?.play?.('cave_breakthrough');
+    }
   }
 
   if (rock.hp <= 0) {
     const floatParts = [];
+    const ecoMods = getSafeEcoModifiers(game);
+    const ecoMineMult = ecoMods.miningYieldMult;
+    const basePrimaryMult = (dropSpec.primary === 'spirit_stone' && tradMods.crystalYieldMult > 1 ? tradMods.crystalYieldMult : 1.0) * ecoMineMult;
+    const primaryQty = basePrimaryMult !== 1.0
+      ? Math.max(1, Math.round(dropSpec.primaryQty * basePrimaryMult))
+      : dropSpec.primaryQty;
     if (dropSpec.primary && Object.prototype.hasOwnProperty.call(CFG.ITEMS || {}, dropSpec.primary)) {
-      game.addItem?.(dropSpec.primary, dropSpec.primaryQty);
-      floatParts.push(`+${dropSpec.primaryQty} ${CFG.ITEMS[dropSpec.primary]?.name || dropSpec.primary}`);
+      game.addItem?.(dropSpec.primary, primaryQty);
+      floatParts.push(`+${primaryQty} ${CFG.ITEMS[dropSpec.primary]?.name || dropSpec.primary}`);
     }
     const dropSec = dropSpec.secondary
       && Object.prototype.hasOwnProperty.call(CFG.ITEMS || {}, dropSpec.secondary)
       && (dropSpec.secondaryChance === undefined || Math.random() < dropSpec.secondaryChance);
     if (dropSec && dropSpec.secondaryQty > 0) {
-      game.addItem?.(dropSpec.secondary, dropSpec.secondaryQty);
-      floatParts.push(`+${dropSpec.secondaryQty} ${CFG.ITEMS[dropSpec.secondary]?.name || dropSpec.secondary}`);
+      const secMult = (dropSpec.secondary === 'spirit_stone' && tradMods.crystalYieldMult > 1 ? tradMods.crystalYieldMult : 1.0) * ecoMineMult;
+      const secQty = secMult !== 1.0
+        ? Math.max(1, Math.round(dropSpec.secondaryQty * secMult))
+        : dropSpec.secondaryQty;
+      game.addItem?.(dropSpec.secondary, secQty);
+      floatParts.push(`+${secQty} ${CFG.ITEMS[dropSpec.secondary]?.name || dropSpec.secondary}`);
     }
 
-    // 挖穿山体：转为平滑山洞岩地 + 天然山顶遮蔽，支持直接在山腹内建殿宇、工坊与防线！
-    tile.rock = null;
-    tile.resource = null;
+    // 挖穿山体：原子清理山岩占位，转为平滑山洞岩地 + 天然山顶遮蔽，支持直接在山腹内建殿宇、工坊与防线！
+    clearMountainRock(tile);
     tile.ground = 'cave_stone';
     tile.overheadMountain = true;
     tile.isCourtyard = false;
-    markTileDirty(world, tile);
 
-    if (byPlayer && floatParts.length > 0) {
-      game.spawnFloat?.(wx, wy - 8, floatParts.join(' '), dropSpec.chipCol);
+    const basinId = resolveBasinId(world, tile.x, tile.y);
+    const eco = getEcologyBridge(game);
+    const disturb = Math.max(1, Math.round(dropSpec.disturb * (tradMods.basinDisturbanceMult || 1.0)));
+    try {
+      eco?.recordEcologicalEvent?.(game, {
+        basinId,
+        kind: 'mine_rock',
+        rockType: rType,
+        tx: tile.x,
+        ty: tile.y,
+        disturbanceDelta: disturb,
+      });
+    } catch (_) {}
+
+    if (!game.stats || typeof game.stats !== 'object') game.stats = {};
+    game.stats.mountainRocksDug = (game.stats.mountainRocksDug || 0) + 1;
+    const dugCount = game.stats.mountainRocksDug;
+
+    // 概率发掘山腹灵泉（灵晶岩脉或南山/西山深处发掘概率更高，且第 10 块保底触发 1 次！）
+    const springChance = rType === 'crystal_seam' ? 0.24 : (basinId === 'south' ? 0.14 : 0.08);
+    const hitSpring = !tile.subterraneanSpring && ((dugCount === 10 && !(game.stats.springsFound > 0)) || Math.random() < springChance);
+    if (hitSpring) {
+      tile.subterraneanSpring = true;
+      tile.spiritInfused = true;
+      game.stats.springsFound = (game.stats.springsFound || 0) + 1;
+      game.effects?.push?.({ type: 'shockwave', x: wx, y: wy, radius: 115, life: 0.55, maxLife: 0.55, color: '#38bdf8' });
+      game.spawnParticles?.(wx, wy, '#38bdf8', 18, { gravity: 140, vyBias: -130 });
+      game.spawnFloat?.(wx, wy - 28, '💧 发掘山腹灵泉！', '#38bdf8');
+      game.toast?.('💧 凿穿暗脉！发掘【山腹灵泉】，周围洞府共鸣暴涨，亦可能惊动流域山灵！', 'good');
+      game.addLog?.(`💧 于(${tile.x},${tile.y})山腹凿出【天然暗泉灵脉】，灵气氤氲充盈洞厅！`, 'gold');
+      try {
+        eco?.recordEcologicalEvent?.(game, {
+          basinId,
+          kind: 'spring_breach',
+          rockType: rType,
+          tx: tile.x,
+          ty: tile.y,
+          disturbanceDelta: Math.max(4, Math.round(12 * (tradMods.basinDisturbanceMult || 1.0))),
+        });
+      } catch (_) {}
+      Traditions.recordSpatialMemory(game, {
+        kind: 'spring_discovery',
+        subjectId: 'player',
+        subjectName: game.player?.name || '掌门',
+        location: { tx: tile.x, ty: tile.y },
+        passId: basinId,
+        intensity: 76,
+        label: '于山腹深处凿出天然灵泉暗脉，化为宗门洞天宝地',
+      });
+    } else if (dugCount === 1 || dugCount % 3 === 0) {
+      Traditions.recordSpatialMemory(game, {
+        kind: 'carve_hall',
+        subjectId: 'player',
+        subjectName: game.player?.name || '掌门',
+        location: { tx: tile.x, ty: tile.y },
+        passId: basinId,
+        intensity: dugCount === 1 ? 66 : 45,
+        label: dugCount === 1 ? '破岩开凿首处山腹洞厅，立下凿山建家之基' : `拓宽山腹洞府（已凿 ${dugCount} 处山岩）`,
+      });
     }
-    if (game.stats) {
-      game.stats.mountainRocksDug = (game.stats.mountainRocksDug || 0) + 1;
-      if (game.stats.mountainRocksDug === 1 && byPlayer) {
+
+    if (dugCount >= 6) {
+      Traditions.unlockTraditionCandidate(game, 'tong_xue_meng', '凿山拓厅');
+    }
+    if (dugCount === 1) {
+      if (!Array.isArray(game.unlockedSystems)) game.unlockedSystems = [];
+      if (!game.unlockedSystems.includes('mountain_engineering')) {
+        game.unlockedSystems.push('mountain_engineering');
+      }
+      if (byPlayer) {
         game.toast?.('🏔️ 破岩开洞！已掏出避风山腹洞厅，可在山体内营建殿宇、工坊与防线！', 'good');
         game.addLog?.('开凿山岩掏出首处【天然山腹洞厅】，山顶石穹可遮风避雨、安稳道心！', 'gold');
       }
+    }
+
+    markTileDirty(world, tile);
+    if (byPlayer && floatParts.length > 0) {
+      game.spawnFloat?.(wx, wy - 8, floatParts.join(' '), dropSpec.chipCol);
     }
     return true;
   }
@@ -5502,10 +6076,10 @@ export function lootRuinTile(game, tile) {
     scrollMsg = ` · 发现秘卷【${scDef?.name || scId}】`;
   }
 
-  // 旧世废墟 × 修仙悟道联动：解析旧世遗技，融汇古今大道（+修为、+悟道科研）
+  // 旧世废墟 × 修仙悟道联动：解析旧世遗技，融汇古今大道（+修为、+悟道科研，同步接入流域山灵 sciMult 加成！）
   const baseRuinCult = isInterior ? 10 : 15;
   const ruinCult = Math.round(baseRuinCult * (hasDaoSkillFlag(game.player, 'unity_heaven') ? 1.4 : 1.0));
-  const ruinSci = isInterior ? 8 : 12;
+  const ruinSci = Math.max(1, Math.round((isInterior ? 8 : 12) * getSafeEcoModifiers(game).sciMult));
   game.player.cult += ruinCult;
   game.addItem('science', ruinSci);
   game.spawnFloat(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE - 14, `+${ruinCult}修为 +${ruinSci}科研`, '#38f9d7');
@@ -5527,11 +6101,17 @@ export function lootRuinTile(game, tile) {
   const alertChance = stealth ? (isInterior ? 0 : 0.05) : (isInterior ? 0.45 : 0.68);
   if (alertChance > 0 && Math.random() < alertChance) {
     const w = game.worlds.surface;
-    const tx = tile.x + 4, ty = tile.y + 2;
-    const spawnTx = !isTileBlocked(w, tx, ty, false) ? tx : tile.x;
-    const spawnTy = !isTileBlocked(w, tx, ty, false) ? ty : (w.isInfinite ? tile.y + 3 : Math.min(w.height - 2, tile.y + 3));
-    if (!isTileBlocked(w, spawnTx, spawnTy, false)) {
-      const alerted = createEnemy('zombie', spawnTx * TILE_SIZE + 16, spawnTy * TILE_SIZE + 16);
+    const spot = findReachableSpawn(w, {
+      origin: { tx: tile.x, ty: tile.y },
+      target: { tx: tile.x + 4, ty: tile.y + 2 },
+      minTiles: 2,
+      maxTiles: 7,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: true,
+    });
+    if (spot) {
+      const alerted = createEnemy('zombie', spot.x, spot.y);
       alerted.aggro = true;
       game.enemies.surface.push(alerted);
     }
@@ -5597,27 +6177,181 @@ export function findNearestEnemy(enemies, x, y, maxRange) {
   return best;
 }
 
+// P1-18 连续线段-圆相交检测（返回最早命中参数 t ∈ [0, 1] 与交点，杜绝高速弹幕跳过静止/高速目标！）
+export function segmentCircleIntersect(ax, ay, bx, by, cx, cy, r) {
+  if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(bx) || !Number.isFinite(by) || !Number.isFinite(cx) || !Number.isFinite(cy) || !(r > 0)) {
+    return null;
+  }
+  const dx = bx - ax;
+  const dy = by - ay;
+  const fx = ax - cx;
+  const fy = ay - cy;
+  const r2 = r * r;
+  // 若起点已在圆内，立即于 t = 0 命中
+  if (fx * fx + fy * fy <= r2) {
+    return { hit: true, t: 0, x: ax, y: ay };
+  }
+  const a = dx * dx + dy * dy;
+  if (a <= 1e-9) return null;
+  const b = 2 * (fx * dx + fy * dy);
+  const c = fx * fx + fy * fy - r2;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return null;
+  const sqrtD = Math.sqrt(disc);
+  const t1 = (-b - sqrtD) / (2 * a);
+  const t2 = (-b + sqrtD) / (2 * a);
+  let tHit = null;
+  if (t1 >= 0 && t1 <= 1) tHit = t1;
+  else if (t2 >= 0 && t2 <= 1) tHit = t2;
+  if (tHit === null) return null;
+  return { hit: true, t: tHit, x: ax + dx * tHit, y: ay + dy * tHit };
+}
+
+// MT-05 / P1-18 严格 2D 网格 DDA 扫掠（Amanatides & Woo 遍历线段穿过的每一条网格边界，彻底消除斜穿单格山岩漏检与顶点穿缝！）
+export function traceProjectileSegment(world, fromX, fromY, toX, toY, opts = null) {
+  const endTx = Math.floor(toX / TILE_SIZE);
+  const endTy = Math.floor(toY / TILE_SIZE);
+  if (!world || !Number.isFinite(fromX) || !Number.isFinite(fromY) || !Number.isFinite(toX) || !Number.isFinite(toY)) {
+    return { hit: false, blocked: false, x: toX, y: toY, tx: endTx, ty: endTy, tile: null, reason: null, t: 1 };
+  }
+
+  const ignoreBuildings = !!opts?.ignoreBuildings;
+  const ignoreHostileWalls = !!opts?.ignoreHostileWalls;
+  const blockReason = (tile) => {
+    if (!tile) return null;
+    if (hasMountainRock(tile)) return 'rock';
+    if (tile.ground === 'ruin_wall') return 'ruin_wall';
+    if (!ignoreBuildings && tile.building && !tile.building.blueprint) {
+      const bid = tile.building.id;
+      if (bid === 'brick_wall' || bid === 'fortress_gate') {
+        if (ignoreHostileWalls && tile.building.hostile) return null;
+        return 'wall';
+      }
+    }
+    return null;
+  };
+
+  let tx = Math.floor(fromX / TILE_SIZE);
+  let ty = Math.floor(fromY / TILE_SIZE);
+
+  // 检查起点是否已在实心山岩/墙体内部
+  const startTile = getTile(world, tx, ty, false);
+  const startReason = blockReason(startTile);
+  if (startReason) {
+    return { hit: true, blocked: true, x: fromX, y: fromY, tx, ty, tile: startTile, reason: startReason, t: 0 };
+  }
+
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  if (Math.abs(dx) <= 1e-9 && Math.abs(dy) <= 1e-9) {
+    return { hit: false, blocked: false, x: toX, y: toY, tx, ty, tile: startTile, reason: null, t: 1 };
+  }
+
+  const stepX = endTx > tx ? 1 : (endTx < tx ? -1 : 0);
+  const stepY = endTy > ty ? 1 : (endTy < ty ? -1 : 0);
+  const nextBoundaryX = stepX > 0 ? (tx + 1) * TILE_SIZE : tx * TILE_SIZE;
+  const nextBoundaryY = stepY > 0 ? (ty + 1) * TILE_SIZE : ty * TILE_SIZE;
+
+  let tMaxX = (stepX !== 0 && Math.abs(dx) > 1e-12) ? (nextBoundaryX - fromX) / dx : Infinity;
+  let tMaxY = (stepY !== 0 && Math.abs(dy) > 1e-12) ? (nextBoundaryY - fromY) / dy : Infinity;
+  const tDeltaX = (stepX !== 0 && Math.abs(dx) > 1e-12) ? Math.abs(TILE_SIZE / dx) : Infinity;
+  const tDeltaY = (stepY !== 0 && Math.abs(dy) > 1e-12) ? Math.abs(TILE_SIZE / dy) : Infinity;
+
+  const maxIter = Math.abs(endTx - tx) + Math.abs(endTy - ty) + 8;
+  const EPS = 1e-9;
+
+  for (let iter = 0; iter < maxIter; iter++) {
+    if (tx === endTx && ty === endTy) break;
+    const nextT = Math.min(tMaxX, tMaxY);
+    if (!Number.isFinite(nextT) || nextT > 1 + EPS) break;
+
+    if (Math.abs(tMaxX - tMaxY) <= EPS) {
+      // 精确穿过四格交点：先检查两侧正交相邻格（双侧阻挡即角缝阻停），再进对角格！
+      const tHit = Math.max(0, Math.min(1, nextT));
+      const safeT = Math.max(0, tHit - 1e-4);
+      const hitX = fromX + dx * safeT;
+      const hitY = fromY + dy * safeT;
+      const flankA = getTile(world, tx + stepX, ty, false);
+      const flankB = getTile(world, tx, ty + stepY, false);
+      const rA = blockReason(flankA);
+      const rB = blockReason(flankB);
+      if (rA && rB) {
+        return { hit: true, blocked: true, x: hitX, y: hitY, tx: tx + stepX, ty, tile: flankA, reason: rA, t: tHit };
+      }
+      tx += stepX;
+      ty += stepY;
+      tMaxX = (tx === endTx) ? Infinity : (tMaxX + tDeltaX);
+      tMaxY = (ty === endTy) ? Infinity : (tMaxY + tDeltaY);
+      const diagTile = getTile(world, tx, ty, false);
+      const rDiag = blockReason(diagTile);
+      if (rDiag) {
+        return { hit: true, blocked: true, x: hitX, y: hitY, tx, ty, tile: diagTile, reason: rDiag, t: tHit };
+      }
+    } else if (tMaxX < tMaxY) {
+      const tHit = Math.max(0, Math.min(1, tMaxX));
+      tx += stepX;
+      tMaxX = (tx === endTx) ? Infinity : (tMaxX + tDeltaX);
+      const tile = getTile(world, tx, ty, false);
+      const reason = blockReason(tile);
+      if (reason) {
+        const safeT = Math.max(0, tHit - 1e-4);
+        return { hit: true, blocked: true, x: fromX + dx * safeT, y: fromY + dy * safeT, tx, ty, tile, reason, t: tHit };
+      }
+    } else {
+      const tHit = Math.max(0, Math.min(1, tMaxY));
+      ty += stepY;
+      tMaxY = (ty === endTy) ? Infinity : (tMaxY + tDeltaY);
+      const tile = getTile(world, tx, ty, false);
+      const reason = blockReason(tile);
+      if (reason) {
+        const safeT = Math.max(0, tHit - 1e-4);
+        return { hit: true, blocked: true, x: fromX + dx * safeT, y: fromY + dy * safeT, tx, ty, tile, reason, t: tHit };
+      }
+    }
+  }
+
+  const endTile = getTile(world, endTx, endTy, false);
+  const endReason = blockReason(endTile);
+  if (endReason) {
+    return { hit: true, blocked: true, x: fromX, y: fromY, tx: endTx, ty: endTy, tile: endTile, reason: endReason, t: 1 };
+  }
+  return { hit: false, blocked: false, x: toX, y: toY, tx: endTx, ty: endTy, tile: endTile, reason: null, t: 1 };
+}
+
 function stepToward(world, ent, tx, ty, step, flying = false) {
   const ang = Math.atan2(ty - ent.y, tx - ent.x);
   moveEntity(world, ent, Math.cos(ang) * step, Math.sin(ang) * step, flying);
 }
 
+// MT-06 受限 ≤8px 连续分步碰撞位移（彻底杜绝 48px 击退、高速冲刺或大步长越过 1 格山壁/砖墙！）
 export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false) {
-  let nx, ny;
-  if (world?.isInfinite) {
-    // 真正无边界无限世界：彻底解除 88×88 空气墙，畅行负坐标与万里之外！
-    nx = ent.x + dx;
-    ny = ent.y + dy;
-  } else {
-    const maxX = (world.width - 1) * TILE_SIZE;
-    const maxY = (world.height - 1) * TILE_SIZE;
-    nx = Math.max(16, Math.min(maxX, ent.x + dx));
-    ny = Math.max(16, Math.min(maxY, ent.y + dy));
-  }
-  if (!isTileBlocked(world, Math.floor(nx / TILE_SIZE), Math.floor(ent.y / TILE_SIZE), flying, isHostile)) {
-    ent.x = nx;
-  }
-  if (!isTileBlocked(world, Math.floor(ent.x / TILE_SIZE), Math.floor(ny / TILE_SIZE), flying, isHostile)) {
-    ent.y = ny;
+  if (!world || !ent || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+  const totalDist = Math.hypot(dx, dy);
+  if (totalDist <= 1e-6) return;
+
+  const steps = Math.max(1, Math.ceil(totalDist / 8));
+  let stepX = dx / steps;
+  let stepY = dy / steps;
+  const maxX = world.isInfinite ? Infinity : (world.width - 1) * TILE_SIZE;
+  const maxY = world.isInfinite ? Infinity : (world.height - 1) * TILE_SIZE;
+
+  for (let s = 0; s < steps; s++) {
+    if (stepX !== 0) {
+      const nx = world.isInfinite ? (ent.x + stepX) : Math.max(16, Math.min(maxX, ent.x + stepX));
+      if (!isTileBlocked(world, Math.floor(nx / TILE_SIZE), Math.floor(ent.y / TILE_SIZE), flying, isHostile)) {
+        ent.x = nx;
+      } else {
+        stepX = 0;
+      }
+    }
+    if (stepY !== 0) {
+      const ny = world.isInfinite ? (ent.y + stepY) : Math.max(16, Math.min(maxY, ent.y + stepY));
+      if (!isTileBlocked(world, Math.floor(ent.x / TILE_SIZE), Math.floor(ny / TILE_SIZE), flying, isHostile)) {
+        ent.y = ny;
+      } else {
+        stepY = 0;
+      }
+    }
+    if (stepX === 0 && stepY === 0) break;
   }
 }

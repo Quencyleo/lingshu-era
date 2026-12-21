@@ -39,6 +39,10 @@ import * as SpaceBattle from './spacebattle.js';
 import * as Formation from './formation.js';
 import * as Kinship from './kinship.js';
 import * as Blueprints from './blueprints.js';
+import * as Ecology from './ecology.js';
+import * as Resonance from './resonance.js';
+import * as PassSiege from './passSiege.js';
+import * as Traditions from './traditions.js';
 import { playOpeningPrologue } from './intro.js';
 
 const MODAL_LABELS = {
@@ -53,6 +57,9 @@ const MODAL_LABELS = {
   codex: '万象录 [H]',
   realm: '程序化肉鸽秘境',
   caravan: '来访行商车队',
+  saves: '宗门存读档中心',
+  pause: '宗门系统菜单 [Esc]',
+  quickload: '快速读档确认 [F8]',
 };
 
 const SEASON_CN = { spring: '春', summer: '夏', autumn: '秋', winter: '冬' };
@@ -82,6 +89,11 @@ export class UIManager {
     this.realmHardMode = false;
     this.bestiaryFilter = 'all';
     this.chronicleFilter = 'all';
+    this.passEcoCollapsed = false;
+    this._saveCenterConfirm = null;
+    this._pauseConfirmTitle = false;
+    this._saveCenterRenderSeq = 0;
+    this._quickLoadSlot = 'autosave';
     this._logBuffer = [];
     this._lastModalRenderKey = null;
     this._bindStaticElements();
@@ -123,7 +135,12 @@ export class UIManager {
     });
 
     document.getElementById('btnContinueSave')?.addEventListener('click', () => {
-      g.loadGame('autosave');
+      g.loadGame(g._latestSaveSlot || 'autosave');
+    });
+
+    document.getElementById('btnOpenSaveCenterTitle')?.addEventListener('click', () => {
+      g.audio?.play?.('click');
+      this.openModal('saves', null, { bypassLock: true });
     });
 
     // 左上角可折叠目标条
@@ -175,7 +192,14 @@ export class UIManager {
     document.getElementById('btnOpenScroll')?.addEventListener('click', () => this.toggleModal('inventory'));
     document.getElementById('btnOpenScrollTop')?.addEventListener('click', () => this.toggleModal('inventory'));
     document.getElementById('btnModalCodex')?.addEventListener('click', () => this.openModal('codex'));
-    document.getElementById('btnSaveQuick')?.addEventListener('click', () => g.saveGame('autosave'));
+    document.getElementById('btnSaveQuick')?.addEventListener('click', () => {
+      g.audio?.play?.('click');
+      this.openModal('saves', null, { bypassLock: true });
+    });
+    document.getElementById('btnOpenPauseMenu')?.addEventListener('click', () => {
+      g.audio?.play?.('click');
+      this.openModal('pause', null, { bypassLock: true });
+    });
     document.getElementById('btnHotkeyHelp')?.addEventListener('click', () => this.toggleHotkeyOverlay());
     document.getElementById('btnCloseHotkeyOverlay')?.addEventListener('click', () => this.toggleHotkeyOverlay(false));
     document.getElementById('hotkeyOverlay')?.addEventListener('click', (e) => {
@@ -1041,6 +1065,13 @@ export class UIManager {
   // ===== 统一 [E] 宗门百宝卷轴管理器 =====
   _renderFolderTabs() {
     const g = this.game;
+    const hideFolderTabs = !g.running
+      || this.currentModal === 'saves'
+      || this.currentModal === 'pause'
+      || this.currentModal === 'quickload';
+    document.getElementById('scrollFolderTabs')?.classList.toggle('hidden', hideFolderTabs);
+    document.getElementById('btnModalCodex')?.classList.toggle('hidden', !g.running);
+    if (hideFolderTabs) return;
     const daoEarlyOpen = !g.isUnlocked('tech') && (g.tutorialStep >= 1 || (g.player?.cult || 0) >= 25);
     document.querySelectorAll('.folder-tab').forEach(btn => {
       const key = btn.dataset.modal;
@@ -1066,7 +1097,14 @@ export class UIManager {
   openModal(name, tab = null, opts = {}) {
     if (this.game.activeEvent) return;
     if (this.hotkeyOverlayOpen) this.toggleHotkeyOverlay(false);
-    const alwaysFree = name === 'inventory' || name === 'codex' || name === 'realm' || name === 'caravan' || opts.bypassLock;
+    const alwaysFree = name === 'inventory'
+      || name === 'codex'
+      || name === 'realm'
+      || name === 'caravan'
+      || name === 'saves'
+      || name === 'pause'
+      || name === 'quickload'
+      || opts.bypassLock;
     if (!alwaysFree && !this.game.requireUnlocked(name, MODAL_LABELS[name] || name)) {
       return;
     }
@@ -1074,6 +1112,8 @@ export class UIManager {
     this.currentModal = name;
     this.currentTab = tab;
     this.selectedBackpackIdx = null;
+    this._saveCenterConfirm = null;
+    this._pauseConfirmTitle = false;
     // 打开卷轴时立即隐藏解锁横幅，绝不遮挡顶部标题栏
     document.getElementById('unlockBanner')?.classList.add('hidden');
     document.getElementById('modalBackdrop')?.classList.remove('hidden');
@@ -1091,6 +1131,8 @@ export class UIManager {
     this.currentModal = null;
     this.currentTab = null;
     this.selectedBackpackIdx = null;
+    this._saveCenterConfirm = null;
+    this._pauseConfirmTitle = false;
     this._lastModalRenderKey = null;
     document.getElementById('modalBackdrop')?.classList.add('hidden');
     document.getElementById('toastContainer')?.classList.remove('modal-active');
@@ -1206,6 +1248,15 @@ export class UIManager {
       this.currentTab = this.currentTab || 'chat';
       this._renderTabs(tabsEl, tabs);
       this._renderOracleBody(bodyEl, this.currentTab);
+    } else if (name === 'saves') {
+      titleEl.textContent = '💾 宗门存读档中心（6 槽位）';
+      this._renderSaveCenterBody(bodyEl);
+    } else if (name === 'pause') {
+      titleEl.textContent = '⚙️ 宗门系统菜单';
+      this._renderPauseBody(bodyEl);
+    } else if (name === 'quickload') {
+      titleEl.textContent = '↺ 快速读档确认 [F8]';
+      this._renderQuickLoadConfirmBody(bodyEl);
     } else if (name === 'codex') {
       titleEl.textContent = '📖 万象录 · 灵域法则、妖魔图鉴与成就';
       const tabs = [
@@ -1935,6 +1986,12 @@ export class UIManager {
       bodyEl.appendChild(this._createCustomBlueprintsBar());
     }
 
+    // v2.9 山腹洞府共鸣工坊 + 洞府破境大典（严格渐进隐藏：未解锁零渲染）
+    if (tab === 'factory' || tab === 'colony') {
+      const cavePanel = this._createCaveResonancePanel();
+      if (cavePanel) bodyEl.appendChild(cavePanel);
+    }
+
     // v2.5 一键产线蓝图模组（天工灵枢产线页签顶部紧凑 3 键快捷条）
     const stampsList = Object.values(Factory.FACTORY_STAMPS || {});
     if (tab === 'factory' && stampsList.length > 0) {
@@ -1980,9 +2037,11 @@ export class UIManager {
       if (fsCard) bodyEl.appendChild(fsCard);
     }
 
-    const list = Object.values(BUILDINGS).filter(b =>
-      !b.hostileOnly && (tab === 'survival' ? (b.cat === 'survival' || b.cat === 'farming') : b.cat === tab)
-    );
+    const list = Object.values(BUILDINGS).filter(b => {
+      if (b.hostileOnly) return false;
+      if (b.minUnlock && !g._devGodMode && !g.isUnlocked(b.minUnlock)) return false;
+      return tab === 'survival' ? (b.cat === 'survival' || b.cat === 'farming') : b.cat === tab;
+    });
     const bar = document.createElement('div');
     bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;';
     bar.innerHTML = `<span style="color:var(--text-muted);font-size:12px;">选定建筑后在地图左键放置，按 <b>T</b> 旋转传送带/机器/蓝图方向，<b>右键</b>退出建造。</span>`;
@@ -2108,9 +2167,10 @@ export class UIManager {
         return Math.max(0, m);
       };
 
+      const visibleRecipes = RECIPES.filter(r => !(r.minUnlock && !g._devGodMode && !g.isUnlocked(r.minUnlock)));
       const filterBar = document.createElement('div');
       filterBar.className = 'recipe-filter-bar';
-      const craftableCount = RECIPES.filter(r => !(r.reqTech && !g.hasTech(r.reqTech)) && maxBatchOf(r) >= 1).length;
+      const craftableCount = visibleRecipes.filter(r => !(r.reqTech && !g.hasTech(r.reqTech)) && maxBatchOf(r) >= 1).length;
       filterBar.innerHTML = `<span style="font-size:12px;color:var(--text-muted);">当前可立即炼制 <b style="color:var(--neon-cyan)">${craftableCount}</b> 项配方 · 点 <b>★</b> 收藏置顶 · 红绿标实时追踪缺料</span>`;
       const favToggle = document.createElement('button');
       favToggle.className = `btn-sm ${this.recipeFavOnly ? 'btn-primary' : 'btn-secondary'}`;
@@ -2123,7 +2183,7 @@ export class UIManager {
       filterBar.appendChild(favToggle);
       bodyEl.appendChild(filterBar);
 
-      const ordered = [...RECIPES]
+      const ordered = [...visibleRecipes]
         .filter(r => !this.recipeFavOnly || favSet.has(r.id))
         .sort((a, b) => (favSet.has(b.id) ? 1 : 0) - (favSet.has(a.id) ? 1 : 0));
 
@@ -3194,6 +3254,10 @@ export class UIManager {
       // v2.8 「🤝 同门关系网、师承谱与署名传奇杰作」展示区
       const kinSec = this._createKinshipSection();
       if (kinSec) bodyEl.appendChild(kinSec);
+
+      // v2.9 「📜 宗门传世传统与空间记忆」展示区（严格渐进隐藏：未解锁零渲染）
+      const tradSec = this._createTraditionsSection();
+      if (tradSec) bodyEl.appendChild(tradSec);
     } else {
       const top = document.createElement('div');
       top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;flex-wrap:wrap;';
@@ -3254,6 +3318,235 @@ export class UIManager {
       }
       bodyEl.appendChild(grid);
     }
+  }
+
+  _createCaveResonancePanel() {
+    const g = this.game;
+    const canInd = g._devGodMode || g.isUnlocked('resonance_industry');
+    const canAsc = g._devGodMode || g.isUnlocked('mountain_ascension');
+    if (!canInd && !canAsc) return null;
+
+    const world = g.worlds?.surface;
+    const furnaces = (canInd && world && typeof Resonance.findResonanceFurnaces === 'function')
+      ? Resonance.findResonanceFurnaces(world)
+      : [];
+    const bestCave = (world && typeof Resonance.findBestCaveSanctuary === 'function')
+      ? Resonance.findBestCaveSanctuary(world)
+      : null;
+
+    const box = document.createElement('div');
+    box.className = 'v29-section-box resonance';
+
+    const head = document.createElement('div');
+    head.className = 'v29-card-top';
+    head.innerHTML = `
+      <span class="v29-collapse-title" style="color:#7dd3fc;">🔮 山腹洞府共鸣工坊 & 洞府破境大典</span>
+      <div class="v29-head-pills">
+        ${canInd ? `<span class="v29-pill sky">🏭 共鸣炉 ×${furnaces.length}</span>` : ''}
+        ${bestCave ? `<span class="v29-pill jade">🏔️ 最佳洞府：${this._esc(bestCave.tierName || '山洞')} · 共鸣 ${this._safeInt(bestCave.score, 0)}</span>` : '<span class="v29-pill">⛏️ 暂未凿出山腹洞府</span>'}
+      </div>
+    `;
+    box.appendChild(head);
+
+    if (canInd) {
+      if (furnaces.length > 0) {
+        for (const f of furnaces.slice(0, 6)) {
+          const row = document.createElement('div');
+          row.className = 'v29-furnace-row';
+          const isOver = f.mode === 'overclock';
+          const rm = f.room || {};
+          const spd = Number.isFinite(Number(rm.factorySpeedMult)) ? Number(rm.factorySpeedMult).toFixed(2) : '1.00';
+          row.innerHTML = `
+            <div>
+              <b style="color:#e0f2fe;">🔮 地脉共鸣炉 (${this._safeInt(f.tx, 0)}, ${this._safeInt(f.ty, 0)})</b>
+              <span class="v29-pill ${rm.score >= 60 ? 'jade' : 'sky'}" style="margin-left:4px;">${this._esc(rm.tierName || '洞府')} · ${this._safeInt(rm.score, 0)}分</span>
+              <span style="margin-left:6px;font-size:11px;color:#cbd5e1;">${rm.thermalStable ? '🌡️恒温20°C · ' : ''}产速 ×${spd} · ${isOver ? '⚡超频(+45%/升扰动)' : '🔇静默(稳山灵)'}</span>
+            </div>
+          `;
+          const btns = document.createElement('div');
+          btns.className = 'v29-btn-row';
+          const modeBtn = document.createElement('button');
+          modeBtn.type = 'button';
+          modeBtn.className = isOver ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
+          modeBtn.textContent = isOver ? '🔇 切回静默调和' : '⚡ 切至超频 (+45%)';
+          modeBtn.addEventListener('click', () => {
+            Resonance.toggleFurnaceMode?.(g, f.tx, f.ty);
+            this.renderModal();
+          });
+          const jumpBtn = document.createElement('button');
+          jumpBtn.type = 'button';
+          jumpBtn.className = 'btn-secondary btn-sm';
+          jumpBtn.textContent = '🎯 定位';
+          jumpBtn.addEventListener('click', () => {
+            this.closeModal();
+            g.panCameraToTile?.(f.tx, f.ty);
+          });
+          btns.append(modeBtn, jumpBtn);
+          row.appendChild(btns);
+          box.appendChild(row);
+        }
+      } else {
+        const hint = document.createElement('div');
+        hint.style.cssText = 'font-size:11px;color:#cbd5e1;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;';
+        hint.innerHTML = `<span>💡 掏开天然山岩开辟带山顶覆岩的洞厅，再安放【地脉共鸣炉】即可享恒温与晶脉共鸣提速，并在此切换静默/超频模式。</span>`;
+        if (bestCave && Number.isFinite(bestCave.tx) && Number.isFinite(bestCave.ty)) {
+          const jBtn = document.createElement('button');
+          jBtn.type = 'button';
+          jBtn.className = 'btn-secondary btn-sm';
+          jBtn.textContent = `🎯 跳至洞府 (${bestCave.tx},${bestCave.ty})`;
+          jBtn.addEventListener('click', () => {
+            this.closeModal();
+            g.panCameraToTile?.(bestCave.tx, bestCave.ty);
+          });
+          hint.appendChild(jBtn);
+        }
+        box.appendChild(hint);
+      }
+    }
+
+    if (canAsc) {
+      const alive = (g.disciples || []).filter(d => d && d.hp > 0 && !d._isAllyReinforcement);
+      const ascRow = document.createElement('div');
+      ascRow.className = 'v29-ascension-strip';
+      ascRow.innerHTML = `
+        <span style="color:#e9d5ff;"><b>🏔️ 山腹洞府破境大典</b> · 借洞府共鸣度大幅提升门人突破品质并赐予「山魂铭器」光环！</span>
+      `;
+      const ctrl = document.createElement('div');
+      ctrl.className = 'v29-btn-row';
+      const sel = document.createElement('select');
+      sel.className = 'v29-select';
+      for (const d of alive) {
+        const opt = document.createElement('option');
+        opt.value = String(d.id);
+        opt.textContent = `${d.name} (Lv.${this._safeInt(d.level, 1)}${d.mountainSoulAura ? ' · ✦山魂' : ''})`;
+        sel.appendChild(opt);
+      }
+      const goBtn = document.createElement('button');
+      goBtn.type = 'button';
+      goBtn.className = 'btn-primary btn-sm';
+      goBtn.disabled = alive.length === 0;
+      goBtn.textContent = '✨ 开启洞府破境大典';
+      goBtn.addEventListener('click', () => {
+        const chosenId = sel.value || alive[0]?.id || null;
+        Resonance.startMountainAscension?.(g, chosenId);
+        this.renderModal();
+      });
+      if (alive.length > 0) ctrl.appendChild(sel);
+      ctrl.appendChild(goBtn);
+      ascRow.appendChild(ctrl);
+      box.appendChild(ascRow);
+    }
+
+    return box;
+  }
+
+  _createTraditionsSection() {
+    const g = this.game;
+    if (!g._devGodMode && !g.isUnlocked('sect_traditions')) return null;
+    const st = typeof Traditions.ensureTraditionsState === 'function' ? Traditions.ensureTraditionsState(g) : null;
+    if (!st) return null;
+
+    const defs = Object.values(Traditions.TRADITION_DEFS || {});
+    const activeIds = Array.isArray(st.active) ? st.active : [];
+    const candIds = Array.isArray(st.candidates) ? st.candidates : [];
+    const maxActive = Traditions.MAX_ACTIVE_TRADITIONS || 3;
+
+    const sec = document.createElement('div');
+    sec.className = 'v29-section-box traditions';
+
+    const head = document.createElement('div');
+    head.className = 'v29-card-top';
+    head.innerHTML = `
+      <span class="v29-collapse-title">📜 宗门传世传统与空间记忆</span>
+      <div class="v29-head-pills">
+        <span class="v29-pill gold">✦ 已立宗法 ${activeIds.length}/${maxActive}</span>
+        <span class="v29-pill jade">🕯️ 空间记忆 ${Array.isArray(st.memories) ? st.memories.length : 0} 条</span>
+      </div>
+    `;
+    sec.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.className = 'v29-subgrid';
+    for (const def of defs) {
+      const isActive = activeIds.includes(def.id);
+      const isCand = candIds.includes(def.id);
+      const card = document.createElement('div');
+      card.className = `v29-card ${isActive ? 'active' : ''}`;
+      if (!isActive && !isCand && !g._devGodMode) card.style.opacity = '0.72';
+      card.innerHTML = `
+        <div class="v29-card-top">
+          <span class="v29-card-name">${this._esc(def.icon || '📜')} ${this._esc(def.name)} · <span style="font-weight:400;color:#e6bc66;">${this._esc(def.tagline || '')}</span></span>
+          <span class="v29-pill ${isActive ? 'gold' : isCand ? 'jade' : ''}">${isActive ? '✦ 已立宗法' : isCand ? '🌟 可确立' : '🔒 待机缘'}</span>
+        </div>
+        <div style="font-size:11px;color:#e6dac4;line-height:1.45;">${this._esc(def.desc || '')}</div>
+        <div style="font-size:10.5px;color:#b8aa92;">${this._esc(isActive || isCand ? (def.creed || '') : (def.triggerHint || ''))}</div>
+      `;
+      const actRow = document.createElement('div');
+      actRow.className = 'v29-btn-row';
+      if (isActive) {
+        const revBtn = document.createElement('button');
+        revBtn.type = 'button';
+        revBtn.className = 'btn-secondary btn-sm';
+        revBtn.textContent = '卸下此宗法';
+        revBtn.addEventListener('click', () => {
+          Traditions.revokeTradition?.(g, def.id);
+          g.audio.play('click');
+          this.renderModal();
+        });
+        actRow.appendChild(revBtn);
+      } else if (isCand || g._devGodMode) {
+        const adoptBtn = document.createElement('button');
+        adoptBtn.type = 'button';
+        adoptBtn.className = 'btn-primary btn-sm';
+        const full = activeIds.length >= maxActive;
+        adoptBtn.disabled = full;
+        adoptBtn.textContent = full ? `已满 ${maxActive}/${maxActive}（请先卸下一条）` : '📜 立为传世宗法';
+        adoptBtn.addEventListener('click', () => {
+          Traditions.adoptTradition?.(g, def.id, { force: !!g._devGodMode });
+          this.renderModal();
+        });
+        actRow.appendChild(adoptBtn);
+      }
+      if (actRow.childElementCount > 0) card.appendChild(actRow);
+      grid.appendChild(card);
+    }
+    sec.appendChild(grid);
+
+    const memories = Array.isArray(st.memories) ? [...st.memories].reverse() : [];
+    if (memories.length > 0) {
+      const mTitle = document.createElement('div');
+      mTitle.style.cssText = 'font-size:11.5px;font-weight:700;color:#fde68a;margin-top:2px;';
+      mTitle.textContent = '🕯️ 门人山河空间记忆（锚定真实关隘与洞府坐标，点击可寻迹回望）';
+      sec.appendChild(mTitle);
+
+      const mList = document.createElement('div');
+      mList.className = 'v29-memory-list';
+      for (const m of memories.slice(0, 16)) {
+        const row = document.createElement('div');
+        row.className = 'v29-memory-item';
+        const locTxt = m.location && Number.isFinite(m.location.tx) && Number.isFinite(m.location.ty)
+          ? `(${this._safeInt(m.location.tx, 0)}, ${this._safeInt(m.location.ty, 0)})`
+          : '';
+        const span = document.createElement('span');
+        span.innerHTML = `<b style="color:var(--gold)">第${this._safeInt(m.day, 1)}日</b> · ${this._esc(m.label || '山河留痕')} ${locTxt ? `<span style="color:var(--text-muted)">${locTxt}</span>` : ''}`;
+        row.appendChild(span);
+        if (m.location && Number.isFinite(m.location.tx) && Number.isFinite(m.location.ty)) {
+          const jBtn = document.createElement('button');
+          jBtn.type = 'button';
+          jBtn.className = 'btn-secondary btn-sm';
+          jBtn.style.cssText = 'font-size:10px;padding:1px 6px;flex-shrink:0;';
+          jBtn.textContent = '🎯 寻迹';
+          jBtn.addEventListener('click', () => {
+            this.closeModal();
+            g.panCameraToTile?.(m.location.tx, m.location.ty);
+          });
+          row.appendChild(jBtn);
+        }
+        mList.appendChild(row);
+      }
+      sec.appendChild(mList);
+    }
+    return sec;
   }
 
   _createKinshipSection() {
@@ -3449,6 +3742,11 @@ export class UIManager {
     diploStrip.className = 'diplomacy-live-strip hidden';
     bodyEl.appendChild(diploStrip);
 
+    // v2.9 紧凑可折叠「🏔️ 四关镇山河 & 流域山灵」战略面板（严格渐进隐藏，仅在九州层且已解锁相关系统时显现）
+    const passEcoWrap = document.createElement('div');
+    passEcoWrap.className = 'v29-section-box hidden';
+    bodyEl.appendChild(passEcoWrap);
+
     const layout = document.createElement('div');
     layout.className = 'worldmap-layout';
 
@@ -3558,6 +3856,316 @@ export class UIManager {
       }
 
       renderDiplomacyStrip();
+      renderPassEcologyPanel();
+    };
+
+    const renderPassEcologyPanel = () => {
+      const unlockedPass = g._devGodMode || g.isUnlocked('pass_gatehouse') || g.isUnlocked('pass_command');
+      const unlockedEco = g._devGodMode || g.isUnlocked('ecology_survey') || g.isUnlocked('guardian_encounter');
+      if (g.cosmos.viewingScale !== 0 || (!unlockedPass && !unlockedEco)) {
+        passEcoWrap.classList.add('hidden');
+        passEcoWrap.innerHTML = '';
+        return;
+      }
+      passEcoWrap.classList.remove('hidden');
+      passEcoWrap.innerHTML = '';
+
+      const passSummary = typeof PassSiege.getPassDefenseSummary === 'function' ? PassSiege.getPassDefenseSummary(g) : null;
+      const ecoSummary = typeof Ecology.getBasinState === 'function' ? Ecology.getBasinState(g) : null;
+      const activeSiege = passSummary?.activeSiege || null;
+      const southSlice = passSummary?.southPassSlice || null;
+      const awakenedBasins = (ecoSummary?.basins || []).filter(b => b.guardianState === 'awakened');
+
+      const head = document.createElement('div');
+      head.className = 'v29-collapse-head';
+      head.innerHTML = `
+        <span class="v29-collapse-title">${this.passEcoCollapsed ? '▶' : '▼'} 🏔️ 四关镇山河 & 流域山灵</span>
+        <div class="v29-head-pills">
+          ${unlockedPass && passSummary ? `<span class="v29-pill jade">🏯 稳固关隘 ${this._safeInt(passSummary.securedCount, 0)}/4</span>` : ''}
+          ${unlockedPass && passSummary?.totalDailyToll > 0 ? `<span class="v29-pill gold">💰 关市税 +${this._safeInt(passSummary.totalDailyToll, 0)}/日</span>` : ''}
+          ${activeSiege ? `<span class="v29-pill danger">🔥 攻关战况：${this._esc(PassSiege.getPassDisplayName?.(g, activeSiege.passId) || activeSiege.passId)}</span>` : ''}
+          ${southSlice?.status === 'awaiting_choice' ? `<span class="v29-pill danger">🌊 《南关一夜》待掌门定夺！</span>` : ''}
+          ${awakenedBasins.length > 0 ? `<span class="v29-pill danger">🐉 山灵苏醒 ×${awakenedBasins.length}</span>` : ''}
+        </div>
+      `;
+      head.addEventListener('click', () => {
+        this.passEcoCollapsed = !this.passEcoCollapsed;
+        g.audio.play('click');
+        renderPassEcologyPanel();
+      });
+      passEcoWrap.appendChild(head);
+
+      if (this.passEcoCollapsed) return;
+
+      // 《南关一夜》多结局垂直切片条
+      if (southSlice) {
+        const spBanner = document.createElement('div');
+        spBanner.className = 'v29-south-pass-banner';
+        const southPass = passSummary?.passes?.south;
+        if (southSlice.status === 'awaiting_choice') {
+          spBanner.innerHTML = `
+            <div style="flex:1;min-width:220px;">
+              <div style="font-size:12.5px;font-weight:700;color:#fde68a;">🌊 紧急军情 · 《南关一夜》暴雨临关（${this._esc(southPass?.displayName || '南关·渡云关')}）</div>
+              <div style="font-size:11px;color:#f1dfca;margin-top:2px;">暗泉倒涌，难民涌至渡云关，太古山灵【负泉巨螈·洄岫】苏醒并伴敌军趁夜逼关——请掌门即刻定夺！</div>
+            </div>
+          `;
+          const actWrap = document.createElement('div');
+          actWrap.className = 'v29-btn-row';
+          const choicesDef = [
+            ['hold_open', '🏮 死守渡口·归灯誓', 'btn-primary btn-sm'],
+            ['seal_gate', '🛡️ 急封灵门保城防', 'btn-secondary btn-sm'],
+            ['pacify_spring', '🔔 鸣钟安抚洄岫·敬山礼', 'btn-secondary btn-sm'],
+          ];
+          for (const [cid, lbl, cls] of choicesDef) {
+            const cb = document.createElement('button');
+            cb.type = 'button';
+            cb.className = cls;
+            cb.textContent = lbl;
+            cb.addEventListener('click', () => {
+              g.resolveSouthPassChoice(cid);
+              renderPassEcologyPanel();
+            });
+            actWrap.appendChild(cb);
+          }
+          const dlgBtn = document.createElement('button');
+          dlgBtn.type = 'button';
+          dlgBtn.className = 'btn-secondary btn-sm';
+          dlgBtn.textContent = '🎭 沉浸剧情';
+          dlgBtn.addEventListener('click', () => {
+            this.closeModal();
+            if (typeof Portraits.openSouthPassNightDialogue === 'function') {
+              Portraits.openSouthPassNightDialogue(g, {
+                passName: southPass?.displayName || '南关·渡云关',
+                hasWarningBell: !!southPass?.hasWarningBell,
+                hasMountainCharm: (g.inv?.mountain_charm || 0) >= 1,
+                onChoice: (choiceId) => g.resolveSouthPassChoice(choiceId),
+              });
+            } else {
+              PassSiege.triggerNightOfSouthPass?.(g, { force: true });
+            }
+          });
+          actWrap.appendChild(dlgBtn);
+          spBanner.appendChild(actWrap);
+          passEcoWrap.appendChild(spBanner);
+        } else if (southSlice.status === 'combat') {
+          spBanner.innerHTML = `
+            <span style="font-size:11.5px;color:#fca5a5;">⚔️ <b>《南关一夜》渡口守卫战激战中</b> · 请率军击退来犯敌军以守住【${this._esc(southPass?.displayName || '南关·渡云关')}】！</span>
+          `;
+          passEcoWrap.appendChild(spBanner);
+        } else if (southSlice.status === 'resolved') {
+          spBanner.innerHTML = `
+            <span style="font-size:11.5px;color:#fde68a;">✦ <b>《南关一夜》已载入宗史</b> · 南关永铭【${this._esc(southPass?.displayName || '南关·渡云关')}】</span>
+          `;
+          passEcoWrap.appendChild(spBanner);
+        } else if (g._devGodMode || g.isUnlocked('guardian_encounter')) {
+          const busySiegePass = activeSiege
+            ? (PassSiege.getPassDisplayName?.(g, activeSiege.passId) || activeSiege.passId || '关隘')
+            : null;
+          spBanner.innerHTML = busySiegePass
+            ? `<span style="font-size:11.5px;color:#fca5a5;">⚔️ 当前【${this._esc(busySiegePass)}】正值常规攻关激战，请先击退来犯敌军后再探查《南关一夜》变局。</span>`
+            : `<span style="font-size:11.5px;color:#e2d5be;">🌊 南山暗泉隐现异动，可亲往【${this._esc(southPass?.displayName || '南关·渡云关')}】探查《南关一夜》变局。</span>`;
+          const trigBtn = document.createElement('button');
+          trigBtn.type = 'button';
+          trigBtn.className = busySiegePass ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
+          trigBtn.textContent = busySiegePass ? '⚔️ 攻关激战中 · 暂不可探查' : '🌊 探查《南关一夜》';
+          if (busySiegePass) {
+            trigBtn.disabled = true;
+            trigBtn.title = '常规攻关进行期间不可同时强插《南关一夜》，请先击退当前攻关敌军';
+          }
+          trigBtn.addEventListener('click', () => {
+            if (g.passSiege?.activeSiege) {
+              g.toast('⚔️ 当前关隘常规攻防战尚未结束，请先击退敌军后再探查《南关一夜》！', 'warn');
+              renderPassEcologyPanel();
+              return;
+            }
+            this.closeModal();
+            const res = PassSiege.triggerNightOfSouthPass?.(g);
+            if (res && res.ok === false && res.reason === 'active_siege_in_progress') {
+              g.toast('⚔️ 当前关隘常规攻防战尚未结束，请先击退敌军后再探查《南关一夜》！', 'warn');
+            }
+          });
+          spBanner.appendChild(trigBtn);
+          passEcoWrap.appendChild(spBanner);
+        }
+      }
+
+      // 1) 四关镇山河（关防评分 / 联网护盾 / 任命关将 / 定位）
+      if (unlockedPass && passSummary?.list?.length) {
+        const subHead = document.createElement('div');
+        subHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#86efac;';
+        subHead.textContent = '🏯 四大战略关隘防线（建【镇山关楼 / 警世灵钟】提升城防与护盾，任命常驻守将稳固关市商税）';
+        passEcoWrap.appendChild(subHead);
+
+        const aliveDisciples = (g.disciples || []).filter(d => d && d.hp > 0 && !d._isAllyReinforcement);
+        const canCommand = g._devGodMode || g.isUnlocked('pass_command');
+        const pGrid = document.createElement('div');
+        pGrid.className = 'v29-subgrid';
+
+        for (const p of passSummary.list) {
+          const isUnderSiege = activeSiege && activeSiege.passId === p.id;
+          const card = document.createElement('div');
+          card.className = `v29-card ${isUnderSiege ? 'alert' : p.secured ? 'active' : ''}`;
+          const gh = p.gatehouseDefense;
+          const shieldTxt = gh?.active
+            ? `🛡️ 关盾 ${this._safeInt(Math.round(gh.shield || 0), 0)}/${this._safeInt(Math.round(gh.maxShield || 0), 0)}${gh.linkedToFormation ? '·⚡联防' : ''}`
+            : `🏯 关楼×${this._safeInt(p.gatehouseCount, 0)}`;
+          card.innerHTML = `
+            <div class="v29-card-top">
+              <span class="v29-card-name">${this._esc(p.icon || '🏔️')} ${this._esc(p.displayName)}</span>
+              <span class="v29-pill" style="border-color:${this._esc(p.gradeColor || '#e6bc66')};color:${this._esc(p.gradeColor || '#e6bc66')};">${this._esc(p.grade)} · ${this._safeInt(p.score, 0)}分</span>
+            </div>
+            <div class="v29-btn-row" style="font-size:11px;color:#d6cab5;">
+              <span>${shieldTxt}</span>
+              <span>🔔 灵钟×${this._safeInt(p.bellCount, 0)}</span>
+              <span>🔥 士气 ${this._safeInt(p.morale, 80)}</span>
+              ${p.tollBonusCredits > 0 ? `<span style="color:var(--gold)">+${this._safeInt(p.tollBonusCredits, 0)}币/日</span>` : ''}
+            </div>
+          `;
+          const ctrlRow = document.createElement('div');
+          ctrlRow.className = 'v29-btn-row';
+          if (canCommand) {
+            const sel = document.createElement('select');
+            sel.className = 'v29-select';
+            sel.title = '任命常驻门人镇守此关隘';
+            const opt0 = document.createElement('option');
+            opt0.value = '';
+            opt0.textContent = p.commanderName ? '—— 卸任关将 ——' : '🎖️ 任命驻关守将...';
+            sel.appendChild(opt0);
+            for (const d of aliveDisciples) {
+              const opt = document.createElement('option');
+              opt.value = String(d.id);
+              opt.textContent = `${d.name}${d.role === 'soldier' ? ' (战将)' : ''}${d.assignedPassId && d.assignedPassId !== p.id ? ' [驻他关]' : ''}`;
+              if (p.commanderId != null && String(d.id) === String(p.commanderId)) opt.selected = true;
+              sel.appendChild(opt);
+            }
+            sel.addEventListener('change', () => {
+              PassSiege.assignPassCommander?.(g, p.id, sel.value || null);
+              renderPassEcologyPanel();
+            });
+            ctrlRow.appendChild(sel);
+          }
+          const jumpBtn = document.createElement('button');
+          jumpBtn.type = 'button';
+          jumpBtn.className = 'btn-secondary btn-sm';
+          jumpBtn.textContent = '🎯 跳转关口';
+          jumpBtn.addEventListener('click', () => {
+            const wp = World.getPass?.(g.worlds?.surface, p.id);
+            const anchor = wp?.innerAnchor || wp?.outerAnchor || wp?.centerline?.[0];
+            if (anchor && typeof g.panCameraToTile === 'function') {
+              this.closeModal();
+              g.panCameraToTile(anchor.tx ?? anchor.x, anchor.ty ?? anchor.y);
+            }
+          });
+          ctrlRow.appendChild(jumpBtn);
+          card.appendChild(ctrlRow);
+          pGrid.appendChild(card);
+        }
+        passEcoWrap.appendChild(pGrid);
+      }
+
+      // 2) 四大流域生态 & 太古守护山灵（支持 镇杀 / 缔约 / 安抚 / 迁引 4 种决议）
+      if (unlockedEco && ecoSummary?.basins?.length) {
+        const ecoHead = document.createElement('div');
+        ecoHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#7dd3fc;margin-top:2px;';
+        ecoHead.textContent = '🌿 四大流域生态仪表 & 太古守护山灵（挖山与共鸣超频将牵动流域扰动，山灵苏醒时可择四道决议）';
+        passEcoWrap.appendChild(ecoHead);
+
+        const bGrid = document.createElement('div');
+        bGrid.className = 'v29-subgrid';
+        const stateLabels = { dormant: '蛰伏', stirring: '躁动', awakened: '🔥 已苏醒', resolved: '✦ 已化解' };
+        const canEncounter = g._devGodMode || g.isUnlocked('guardian_encounter');
+
+        for (const b of ecoSummary.basins) {
+          const isAwakened = b.guardianState === 'awakened';
+          const isResolved = b.guardianState === 'resolved';
+          const card = document.createElement('div');
+          card.className = `v29-card ${isAwakened ? 'alert' : isResolved ? 'active' : ''}`;
+          const stTxt = isResolved && b.resolutionDef
+            ? `✦ ${b.resolutionDef.label || '已化解'}`
+            : (stateLabels[b.guardianState] || '蛰伏');
+          card.innerHTML = `
+            <div class="v29-card-top">
+              <span class="v29-card-name">${this._esc(b.icon || '🌿')} ${this._esc(b.name)} · ${this._esc(b.guardian?.name || '山灵')}</span>
+              <span class="v29-pill ${isAwakened ? 'danger' : isResolved ? 'jade' : ''}">${this._esc(stTxt)}</span>
+            </div>
+            <div class="v29-meter-row">
+              <span class="v29-meter">水脉 ${this._safeInt(Math.round(b.waterBalance), 50)}</span>
+              <span class="v29-meter ${b.forestHealth >= 65 ? 'good' : ''}">林相 ${this._safeInt(Math.round(b.forestHealth), 50)}</span>
+              <span class="v29-meter ${b.spiritualEnergy >= 65 ? 'good' : ''}">灵气 ${this._safeInt(Math.round(b.spiritualEnergy), 50)}</span>
+              <span class="v29-meter ${b.disturbance >= 60 ? 'warn' : ''}">扰动 ${this._safeInt(Math.round(b.disturbance), 0)}</span>
+            </div>
+          `;
+          if (canEncounter && isAwakened) {
+            const actRow = document.createElement('div');
+            actRow.className = 'v29-btn-row';
+            const resBtns = [
+              ['slay', '⚔️ 镇杀', 'btn-danger btn-sm'],
+              ['pact', '🤝 缔约', 'btn-primary btn-sm'],
+              ['appease', '🔔 安抚', 'btn-secondary btn-sm'],
+              ['guide', '🌿 迁引', 'btn-secondary btn-sm'],
+            ];
+            const focusGuardianBoss = (res) => {
+              const boss = res?.entity || (g.enemies?.surface || []).find(
+                (e) => e && e.hp > 0 && (e.guardianId === b.guardianId || e.type === b.guardianId || (e.isGuardian && e.basinId === b.id))
+              );
+              if (boss && typeof g.panCameraToTile === 'function') {
+                this.closeModal();
+                g.panCameraToTile(Math.floor(boss.x / TILE_SIZE), Math.floor(boss.y / TILE_SIZE));
+                return true;
+              }
+              return false;
+            };
+            for (const [rid, rlbl, rcls] of resBtns) {
+              const rb = document.createElement('button');
+              rb.type = 'button';
+              rb.className = rcls;
+              rb.style.cssText = 'font-size:10.5px;padding:2px 7px;';
+              rb.textContent = rlbl;
+              if (rid === 'slay') rb.title = '走单一权威山灵遭遇结算（迎战或斩灭，绝不重复掉宝）';
+              rb.addEventListener('click', () => {
+                const res = Ecology.resolveGuardianEncounter?.(g, b.id, rid);
+                if (rid === 'slay' && (res?.combatInitiated || res?.mode === 'combat')) {
+                  if (!focusGuardianBoss(res)) renderPassEcologyPanel();
+                  return;
+                }
+                renderPassEcologyPanel();
+              });
+              actRow.appendChild(rb);
+            }
+            if (typeof Portraits.openGuardianEncounterDialogue === 'function') {
+              const talkBtn = document.createElement('button');
+              talkBtn.type = 'button';
+              talkBtn.className = 'btn-secondary btn-sm';
+              talkBtn.style.cssText = 'font-size:10.5px;padding:2px 7px;';
+              talkBtn.textContent = '💬 灵使面谈';
+              talkBtn.addEventListener('click', () => {
+                this.closeModal();
+                Portraits.openGuardianEncounterDialogue(g, {
+                  guardianId: b.guardianId,
+                  basinId: b.id,
+                  hasMountainCharm: (g.inv?.mountain_charm || 0) >= 1,
+                  onResolve: (action) => {
+                    const res = Ecology.resolveGuardianEncounter?.(g, b.id, action);
+                    if (action === 'slay' && (res?.combatInitiated || res?.mode === 'combat')) {
+                      focusGuardianBoss(res);
+                    }
+                    return res;
+                  },
+                });
+              });
+              actRow.appendChild(talkBtn);
+            }
+            card.appendChild(actRow);
+          } else if (isResolved && b.resolutionDef?.summary) {
+            const note = document.createElement('div');
+            note.style.cssText = 'font-size:10.5px;color:#a7f3d0;';
+            note.textContent = `✦ ${b.resolutionDef.summary}`;
+            card.appendChild(note);
+          }
+          bGrid.appendChild(card);
+        }
+        passEcoWrap.appendChild(bGrid);
+      }
     };
 
     const renderDiplomacyStrip = () => {
@@ -4337,9 +4945,10 @@ export class UIManager {
             系统每 2 个游戏日会自动存档一次，也可随时手动保存、查阅《万象录》或切换至自由沙盒模式。
           </p>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <button id="btnOpenSaveCenterFromSet" class="btn-primary btn-sm" style="border-color:var(--gold);">💾 打开 6 槽位存读档中心</button>
             <button id="btnOpenFeedback" class="btn-primary btn-sm" style="background:linear-gradient(180deg,#25705f,#16463b);border-color:var(--neon-cyan);color:#e6fff9;">📝 给开发者提意见 / 反馈BUG</button>
-            <button id="btnSaveSlot1" class="btn-primary btn-sm">💾 保存进度</button>
-            <button id="btnLoadSlot1" class="btn-secondary btn-sm">↺ 读取存档</button>
+            <button id="btnSaveSlot1" class="btn-secondary btn-sm">⚡ 快速保存</button>
+            <button id="btnLoadSlot1" class="btn-secondary btn-sm">↺ 快速读取</button>
             <button id="btnExportSave" class="btn-secondary btn-sm" title="下载 JSON 存档文件以便备份或发送给开发者">📤 导出存档 JSON</button>
             <button id="btnImportSave" class="btn-secondary btn-sm" title="导入本地 JSON 存档文件">📥 导入存档 JSON</button>
             <input id="inputImportSaveFile" type="file" accept=".json,application/json" style="display:none;" />
@@ -4462,8 +5071,12 @@ export class UIManager {
           g.toast('反馈模块加载中，请稍候片刻重试！', 'warn');
         }
       });
-      bodyEl.querySelector('#btnSaveSlot1')?.addEventListener('click', () => g.saveGame('autosave'));
-      bodyEl.querySelector('#btnLoadSlot1')?.addEventListener('click', () => { this.closeModal(); g.loadGame('autosave'); });
+      bodyEl.querySelector('#btnOpenSaveCenterFromSet')?.addEventListener('click', () => {
+        g.audio?.play?.('click');
+        this.openModal('saves', null, { bypassLock: true });
+      });
+      bodyEl.querySelector('#btnSaveSlot1')?.addEventListener('click', () => g.quickSaveF5());
+      bodyEl.querySelector('#btnLoadSlot1')?.addEventListener('click', () => this.openQuickLoadConfirm());
       bodyEl.querySelector('#btnExportSave')?.addEventListener('click', () => g.exportSaveJson());
       const fileInp = bodyEl.querySelector('#inputImportSaveFile');
       bodyEl.querySelector('#btnImportSave')?.addEventListener('click', () => fileInp?.click());
@@ -4488,6 +5101,410 @@ export class UIManager {
         if (typeof window.openDevConsole === 'function') window.openDevConsole();
       });
     }
+  }
+
+  // ===== v2.9.1 可视化 6 槽位「💾 宗门存读档中心」、[Esc] 系统菜单与 [F8] 快速读档确认 =====
+  async openQuickLoadConfirm() {
+    const g = this.game;
+    if (!g.running) return;
+    const slot = (typeof g.activeSaveSlot === 'string' && g.activeSaveSlot) ? g.activeSaveSlot : 'autosave';
+    this._quickLoadSlot = slot;
+    const slots = typeof g.listSaveSlots === 'function' ? await g.listSaveSlots() : [];
+    const target = slots.find(s => s.slot === slot) || slots.find(s => s.slot === 'autosave');
+    if (!target || !target.exists) {
+      g.toast(`⚠️ 【${g.getSaveSlotLabel?.(slot) || slot}】暂无存档，请先按 F5 保存或打开存读档中心！`, 'warn');
+      return;
+    }
+    this._quickLoadSlot = target.slot;
+    this._quickLoadTargetMeta = target;
+    g.audio?.play?.('click');
+    this.openModal('quickload', null, { bypassLock: true });
+  }
+
+  _renderQuickLoadConfirmBody(bodyEl) {
+    const g = this.game;
+    const slot = this._quickLoadSlot || g.activeSaveSlot || 'autosave';
+    const meta = this._quickLoadTargetMeta;
+    const seasonNames = ['春', '夏', '秋', '冬'];
+    const box = document.createElement('div');
+    box.className = 'quickload-confirm-box';
+    const realmName = meta ? (REALMS[meta.realm]?.name || `第${meta.realm + 1}境`) : '';
+    const dateLine = meta
+      ? `第 ${this._safeInt(meta.year, 1)} 年 · ${seasonNames[meta.seasonIdx] || '春'} 第 ${this._safeInt(meta.day, 1)} 日`
+      : '';
+    box.innerHTML = `
+      <div style="font-size:15px;font-weight:700;color:var(--gold);">↺ 确认读取【${this._esc(g.getSaveSlotLabel?.(slot) || slot)}】？</div>
+      ${meta ? `
+        <div class="save-slot-card active-slot" style="margin:2px 0;">
+          <div class="save-slot-sect">
+            <span>🏛️ ${this._esc(meta.sectName)}</span>
+            <span class="save-slot-realm">${this._esc(realmName)}</span>
+          </div>
+          <div class="save-slot-stats">
+            <span>📅 ${this._esc(dateLine)}</span>
+            <span>🪙 ${this._safeInt(meta.credits, 0)} 灵币</span>
+            <span>👥 ${this._safeInt(meta.disciples, 0)} 门人</span>
+          </div>
+          ${meta.savedAtText ? `<div class="save-slot-time">🕒 保存于 ${this._esc(meta.savedAtText)}</div>` : ''}
+        </div>
+      ` : ''}
+      <div style="font-size:12px;color:#fcd34d;line-height:1.5;">
+        ⚠️ 读取后将替换当前正在进行的宗门进度，未保存的改动将丢失。如需挑选其他槽位，可进入 6 槽位存读档中心。
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+        <button type="button" id="btnCancelQuickLoad" class="btn-secondary btn-sm">取消 [Esc]</button>
+        <button type="button" id="btnSwitchSaveCenterFromQL" class="btn-secondary btn-sm">💾 打开 6 槽位存读档中心</button>
+        <button type="button" id="btnConfirmQuickLoad" class="btn-primary btn-sm">↺ 确认快速读档</button>
+      </div>
+    `;
+    box.querySelector('#btnCancelQuickLoad')?.addEventListener('click', () => this.closeModal());
+    box.querySelector('#btnSwitchSaveCenterFromQL')?.addEventListener('click', () => {
+      this.openModal('saves', null, { bypassLock: true });
+    });
+    box.querySelector('#btnConfirmQuickLoad')?.addEventListener('click', async () => {
+      this.closeModal();
+      await g.loadGame(slot);
+    });
+    bodyEl.appendChild(box);
+  }
+
+  _renderPauseBody(bodyEl) {
+    const g = this.game;
+    const shell = document.createElement('div');
+    shell.className = 'pause-menu-shell';
+    const curSlotLbl = g.getSaveSlotLabel?.(g.activeSaveSlot || 'autosave') || '自动存档';
+
+    const hero = document.createElement('button');
+    hero.type = 'button';
+    hero.id = 'btnPauseOpenSaveCenter';
+    hero.className = 'pause-save-hero';
+    hero.innerHTML = `
+      <div>
+        <div style="font-size:16px;font-weight:700;color:#fde68a;">💾 宗门存读档中心（6 槽位管理）</div>
+        <div style="font-size:11.5px;color:#e6d6bc;margin-top:3px;">当前活跃槽位：${this._esc(curSlotLbl)} · 支持保存 / 读取 / 删除 / 导入导出 JSON</div>
+      </div>
+      <span style="font-size:18px;color:var(--gold);">➔</span>
+    `;
+    hero.addEventListener('click', () => {
+      g.audio?.play?.('click');
+      this.openModal('saves', null, { bypassLock: true });
+    });
+    shell.appendChild(hero);
+
+    const resumeBtn = document.createElement('button');
+    resumeBtn.type = 'button';
+    resumeBtn.id = 'btnPauseResume';
+    resumeBtn.className = 'btn-primary pause-menu-btn';
+    resumeBtn.textContent = '▶ 继续宗门修行 [Esc]';
+    resumeBtn.addEventListener('click', () => {
+      g.audio?.play?.('click');
+      this.closeModal();
+    });
+    shell.appendChild(resumeBtn);
+
+    const grid = document.createElement('div');
+    grid.className = 'pause-menu-grid';
+    const actions = [
+      ['btnPauseQuickSave', '⚡ 快速存档 [F5]', 'btn-secondary pause-menu-btn', async () => { await g.quickSaveF5(); this.renderModal(); }],
+      ['btnPauseQuickLoad', '↺ 快速读档 [F8]', 'btn-secondary pause-menu-btn', () => this.openQuickLoadConfirm()],
+      ['btnPauseSettings', '⚙️ 系统设置与本地GPT', 'btn-secondary pause-menu-btn', () => this.openModal('oracle', 'settings', { bypassLock: true })],
+      ['btnPauseHotkeys', '⌨️ 快捷键与手柄速查 [?]', 'btn-secondary pause-menu-btn', () => { this.closeModal(); this.toggleHotkeyOverlay(true); }],
+      ['btnPauseCodex', '📖 万象录玩法图鉴 [H]', 'btn-secondary pause-menu-btn', () => this.openModal('codex', null, { bypassLock: true })],
+      ['btnPauseFeedback', '📝 意见反馈 / 报错', 'btn-secondary pause-menu-btn', () => {
+        if (typeof window.openFeedbackModal === 'function') { this.closeModal(); window.openFeedbackModal(); }
+        else g.toast('反馈模块加载中，请稍候片刻！', 'warn');
+      }],
+    ];
+    for (const [id, label, cls, fn] of actions) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = id;
+      b.className = cls;
+      b.textContent = label;
+      b.addEventListener('click', fn);
+      grid.appendChild(b);
+    }
+    shell.appendChild(grid);
+
+    if (this._pauseConfirmTitle) {
+      const conf = document.createElement('div');
+      conf.className = 'save-slot-confirm load-warn';
+      conf.innerHTML = `
+        <span>⚠️ 确认返回标题画面？建议先按 <b>F5</b> 保存当前宗门进度。</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="btnPauseCancelTitle" class="btn-secondary btn-sm">留在此局</button>
+          <button type="button" id="btnPauseConfirmTitle" class="btn-danger btn-sm">确认返回标题</button>
+        </div>
+      `;
+      conf.querySelector('#btnPauseCancelTitle')?.addEventListener('click', () => {
+        this._pauseConfirmTitle = false;
+        this.renderModal();
+      });
+      conf.querySelector('#btnPauseConfirmTitle')?.addEventListener('click', () => {
+        this._pauseConfirmTitle = false;
+        g.returnToTitleScreen();
+      });
+      shell.appendChild(conf);
+    } else {
+      const titleBtn = document.createElement('button');
+      titleBtn.type = 'button';
+      titleBtn.id = 'btnPauseReturnTitle';
+      titleBtn.className = 'btn-danger pause-menu-btn';
+      titleBtn.textContent = '🏠 返回标题画面';
+      titleBtn.addEventListener('click', () => {
+        this._pauseConfirmTitle = true;
+        g.audio?.play?.('click');
+        this.renderModal();
+      });
+      shell.appendChild(titleBtn);
+    }
+
+    bodyEl.appendChild(shell);
+  }
+
+  _renderSaveCenterBody(bodyEl) {
+    const g = this.game;
+    const renderSeq = ++this._saveCenterRenderSeq;
+    const loadingDiv = document.createElement('div');
+    loadingDiv.style.cssText = 'padding:18px;text-align:center;color:var(--text-muted);font-size:12.5px;';
+    loadingDiv.textContent = '⏳ 正在读取 6 个宗门存档槽位...';
+    bodyEl.appendChild(loadingDiv);
+
+    const seasonNames = ['春', '夏', '秋', '冬'];
+    const sourceLabels = {
+      steam: ['☁️ 云存档', 'synced'],
+      synced: ['💾 本地+服务端', 'synced'],
+      server: ['🌐 服务端存档', 'synced'],
+      local: ['💻 本地浏览器', ''],
+      backup: ['🛡️ 备份恢复', ''],
+    };
+
+    const drawSlots = (slots) => {
+      if (this.currentModal !== 'saves' || this._saveCenterRenderSeq !== renderSeq) return;
+      bodyEl.innerHTML = '';
+
+      const header = document.createElement('div');
+      header.className = 'save-center-header';
+      const storageHtml = g._isStaticHost
+        ? '<span class="save-storage-badge static-host">🌐 静态网页模式 · 存档保存至本地浏览器（建议导出 JSON 备份）</span>'
+        : (window.lingshuDesktop?.isDesktop
+          ? '<span class="save-storage-badge">🖥️ 桌面端本地 + 浏览器双备份</span>'
+          : '<span class="save-storage-badge">💾 服务端磁盘 + 本地浏览器双备份</span>');
+      const curMetaText = g.running
+        ? `当前宗门：<b style="color:var(--gold)">${this._esc(g.sectName)}</b> · 第 ${this._safeInt(g.year, 1)} 年 ${seasonNames[g.seasonIdx] || '春'} 第 ${this._safeInt(g.day, 1)} 日`
+        : '标题界面读取模式 · 可直接读取已有存档或导入 JSON 至指定槽位';
+      header.innerHTML = `
+        <div class="save-center-meta-line">
+          <span>${curMetaText}</span>
+          ${storageHtml}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${g.running ? '<button type="button" id="btnSaveCenterQuickF5" class="btn-primary btn-sm">⚡ 快速保存 [F5]</button>' : ''}
+          <button type="button" id="btnSaveCenterRefresh" class="btn-secondary btn-sm">🔄 刷新</button>
+        </div>
+      `;
+      header.querySelector('#btnSaveCenterQuickF5')?.addEventListener('click', async () => {
+        await g.quickSaveF5();
+        this._saveCenterConfirm = null;
+        this._renderSaveCenterBody(bodyEl);
+      });
+      header.querySelector('#btnSaveCenterRefresh')?.addEventListener('click', () => {
+        g.audio?.play?.('click');
+        this._saveCenterConfirm = null;
+        this._renderSaveCenterBody(bodyEl);
+      });
+      bodyEl.appendChild(header);
+
+      const grid = document.createElement('div');
+      grid.className = 'save-center-grid';
+
+      for (const s of slots) {
+        const isCurrentActive = g.running && g.activeSaveSlot === s.slot;
+        const card = document.createElement('div');
+        card.className = `save-slot-card ${s.exists ? '' : 'empty-slot'} ${isCurrentActive ? 'active-slot' : ''}`;
+        card.dataset.slot = s.slot;
+
+        const [srcText, srcCls] = sourceLabels[s.source] || ['💻 本地浏览器', ''];
+        const slotIcon = s.slot === 'autosave' ? '🔄' : '📁';
+
+        let bodyHtml = '';
+        if (s.exists) {
+          const realmName = REALMS[s.realm]?.name || `第${s.realm + 1}境`;
+          const dateText = `第 ${this._safeInt(s.year, 1)} 年 · ${seasonNames[s.seasonIdx] || '春'} 第 ${this._safeInt(s.day, 1)} 日`;
+          bodyHtml = `
+            <div class="save-slot-sect">
+              <span>🏛️ ${this._esc(s.sectName)}</span>
+              <span class="save-slot-realm">☯ ${this._esc(realmName)}</span>
+            </div>
+            <div class="save-slot-stats">
+              <span>📅 ${this._esc(dateText)}</span>
+              <span>🪙 ${this._safeInt(s.credits, 0)} 灵币</span>
+              <span>👥 ${this._safeInt(s.disciples, 0)} 门人</span>
+            </div>
+            <div class="save-slot-time">🕒 ${s.savedAtText ? `保存时间：${this._esc(s.savedAtText)}` : '本地记录存档'}</div>
+          `;
+        } else {
+          bodyHtml = `<div class="save-slot-empty-msg">空存档槽位 · ${g.running ? '点击「保存」记录当前宗门进度，或点击「导入」载入 JSON 文件' : '点击「导入」将 JSON 存档放入本槽位'}</div>`;
+        }
+
+        card.innerHTML = `
+          <div class="save-slot-top">
+            <span class="save-slot-title">${slotIcon} ${this._esc(s.label)}</span>
+            <div class="save-slot-badges">
+              ${isCurrentActive ? '<span class="save-src-pill active">当前槽位</span>' : ''}
+              ${s.exists ? `<span class="save-src-pill ${srcCls}">${srcText}</span>` : '<span class="save-src-pill">空槽</span>'}
+              ${s.hasConflict ? '<span class="save-src-pill conflict" title="存在同时间戳分歧备份 (lingshu_save_conflict_' + this._esc(s.slot) + ')">⚠️ 含冲突备份</span>' : ''}
+            </div>
+          </div>
+          ${bodyHtml}
+        `;
+
+        const isPendingConfirm = this._saveCenterConfirm && this._saveCenterConfirm.slot === s.slot;
+        if (isPendingConfirm) {
+          const act = this._saveCenterConfirm.action;
+          const conf = document.createElement('div');
+          conf.className = `save-slot-confirm ${act === 'load' ? 'load-warn' : ''}`;
+          const msgMap = {
+            save: `⚠️ 覆盖【${s.label}】的已有存档（${s.sectName || ''}）？`,
+            load: `↺ 读取【${s.label}】将替换当前未保存进度，确认读取？`,
+            delete: `🗑️ 彻底删除【${s.label}】（含备份与服务端副本）？不可撤销！`,
+          };
+          conf.innerHTML = `
+            <span>${this._esc(msgMap[act] || '确认执行操作？')}</span>
+            <div style="display:flex;gap:5px;">
+              <button type="button" class="btn-secondary btn-sm" data-confirm-cancel>取消</button>
+              <button type="button" class="${act === 'delete' ? 'btn-danger' : 'btn-primary'} btn-sm" data-confirm-ok>确认</button>
+            </div>
+          `;
+          conf.querySelector('[data-confirm-cancel]')?.addEventListener('click', () => {
+            this._saveCenterConfirm = null;
+            drawSlots(slots);
+          });
+          conf.querySelector('[data-confirm-ok]')?.addEventListener('click', async (ev) => {
+            const okBtn = ev.currentTarget;
+            if (okBtn) {
+              okBtn.disabled = true;
+              okBtn.textContent = act === 'save' ? '⏳ 保存中...' : act === 'delete' ? '⏳ 删除中...' : '⏳ 读取中...';
+            }
+            this._saveCenterConfirm = null;
+            if (act === 'save') {
+              await g.saveGame(s.slot, { auto: false });
+              this._renderSaveCenterBody(bodyEl);
+            } else if (act === 'load') {
+              this.closeModal();
+              await g.loadGame(s.slot);
+            } else if (act === 'delete') {
+              await g.deleteSaveSlot(s.slot);
+              this._renderSaveCenterBody(bodyEl);
+            }
+          });
+          card.appendChild(conf);
+        }
+
+        const actRow = document.createElement('div');
+        actRow.className = 'save-slot-actions';
+
+        if (g.running) {
+          const saveBtn = document.createElement('button');
+          saveBtn.type = 'button';
+          saveBtn.className = 'btn-primary btn-sm';
+          saveBtn.dataset.saveAction = 'save';
+          saveBtn.textContent = s.exists ? '💾 覆盖保存' : '💾 保存至此槽';
+          saveBtn.addEventListener('click', async () => {
+            if (s.exists) {
+              this._saveCenterConfirm = { slot: s.slot, action: 'save' };
+              g.audio?.play?.('click');
+              drawSlots(slots);
+            } else {
+              saveBtn.disabled = true;
+              saveBtn.textContent = '⏳ 保存中...';
+              await g.saveGame(s.slot, { auto: false });
+              this._renderSaveCenterBody(bodyEl);
+            }
+          });
+          actRow.appendChild(saveBtn);
+        }
+
+        if (s.exists) {
+          const loadBtn = document.createElement('button');
+          loadBtn.type = 'button';
+          loadBtn.className = g.running ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
+          loadBtn.dataset.saveAction = 'load';
+          loadBtn.textContent = '📂 读取';
+          loadBtn.addEventListener('click', async () => {
+            if (g.running) {
+              this._saveCenterConfirm = { slot: s.slot, action: 'load' };
+              g.audio?.play?.('click');
+              drawSlots(slots);
+            } else {
+              this.closeModal();
+              await g.loadGame(s.slot);
+            }
+          });
+          actRow.appendChild(loadBtn);
+
+          const expBtn = document.createElement('button');
+          expBtn.type = 'button';
+          expBtn.className = 'btn-secondary btn-sm';
+          expBtn.dataset.saveAction = 'export';
+          expBtn.textContent = '📤 导出';
+          expBtn.title = '导出该槽位为 JSON 备份文件';
+          expBtn.addEventListener('click', () => g.exportSaveSlotJson(s.slot));
+          actRow.appendChild(expBtn);
+        }
+
+        const fileInp = document.createElement('input');
+        fileInp.type = 'file';
+        fileInp.accept = '.json,application/json';
+        fileInp.style.display = 'none';
+        fileInp.dataset.slotImportInput = s.slot;
+        fileInp.addEventListener('change', (ev) => {
+          const f = ev.target.files?.[0];
+          fileInp.value = '';
+          if (!f) return;
+          const reader = new FileReader();
+          reader.onload = async () => {
+            const res = await g.importSaveJsonToSlot(s.slot, String(reader.result || ''), { switchToSlot: false });
+            if (res?.ok) this._renderSaveCenterBody(bodyEl);
+          };
+          reader.readAsText(f);
+        });
+        actRow.appendChild(fileInp);
+
+        const impBtn = document.createElement('button');
+        impBtn.type = 'button';
+        impBtn.className = 'btn-secondary btn-sm';
+        impBtn.dataset.saveAction = 'import';
+        impBtn.textContent = '📥 导入';
+        impBtn.title = '导入本地 JSON 文件至该槽位（不强行切换当前游戏，自动拦截损坏文件）';
+        impBtn.addEventListener('click', () => fileInp.click());
+        actRow.appendChild(impBtn);
+
+        if (s.exists) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-danger btn-sm';
+          delBtn.dataset.saveAction = 'delete';
+          delBtn.textContent = '🗑️ 删除';
+          delBtn.addEventListener('click', () => {
+            this._saveCenterConfirm = { slot: s.slot, action: 'delete' };
+            g.audio?.play?.('click');
+            drawSlots(slots);
+          });
+          actRow.appendChild(delBtn);
+        }
+
+        card.appendChild(actRow);
+        grid.appendChild(card);
+      }
+      bodyEl.appendChild(grid);
+    };
+
+    Promise.resolve(g.listSaveSlots?.() || []).then(drawSlots).catch(() => {
+      if (this.currentModal === 'saves' && this._saveCenterRenderSeq === renderSeq) {
+        bodyEl.innerHTML = '<div style="padding:16px;color:#fca5a5;">读取存档槽位失败，请点击关闭后重试。</div>';
+      }
+    });
   }
 
   // ===== [H] 万象录（纯原创世界观循环指南，绝无外部游戏名） =====
@@ -4908,6 +5925,7 @@ export class UIManager {
           ['P / K / M / G', '军团门人 / 三大树与图鉴 / 星图与秘境 / 设置'],
           ['F / T / Tab', '万象交互 [F] · 旋转建筑 [T] · 统筹视图 [Tab]'],
           ['H / J / ?', '万象录 [H] · 成就墙 [J] · 本快捷键浮层 [?]'],
+          ['F5 / F8 / Esc', '快速存档 [F5] · 快速读档确认 [F8] · 系统与存读档菜单 [Esc]'],
           ['Z / X / C (战时)', '战团军令：跟随 / 冲锋破门 / 固守阵线'],
         ],
       },

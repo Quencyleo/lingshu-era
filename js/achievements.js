@@ -1,5 +1,5 @@
 // =====================================================================
-// 《灵枢纪元》灵枢功业录 —— 24 项成就 + 万象图鉴收集引擎（独立模块）
+// 《灵枢纪元》灵枢功业录 —— 28 项成就 + 万象图鉴收集引擎（独立模块）
 // - 纯状态轮询（每 1 秒节流），零侵入：仅对 game 实例做幂等轻量钩子
 // - 解锁记录同时挂在 game.unlockedAchievements 与 game.stats.ach（随存档持久化）
 // - 自带国风金朱成就弹窗 + 奖杯墙面板 + [J] 快捷浮窗 + 桌面版 Steam 成就同步
@@ -67,6 +67,22 @@ const GLYPHS = {
     '..aa........', '.aaa......c.', '.aa....a....', '.aa...aaa...', '..aa.bbbbb..', '.....bbabb.c',
     '.c...baaab..', '.....bbabb..', '......bbb...', '...c..aaa...', '.......a....', '.......b....',
   ],
+  gatehouse: [
+    '....aaaa....', '..aaaaaaaa..', 'aaabbbbbbaaa', '...bbccbb...', '..aaaaaaaa..', '.abbbbbbbba.',
+    '.bb.cccc.bb.', '.bb.c..c.bb.', '.bb.c..c.bb.', 'bbbbccccbbbb', 'bbbbbbbbbbbb', '............',
+  ],
+  stele_tradition: [
+    '....cccc....', '...aaaaaa...', '...aaabaa...', '.c.aabbaa.c.', '...aaabaa...', '...aabbaa...',
+    '...aaabaa...', '.c.aaaaaa.c.', '..aaaaaaaa..', '.bbbbbbbbbb.', '.cccccccccc.', '............',
+  ],
+  sanctuary_furnace: [
+    '...aaaaaa...', '.aaaaaaaaaa.', 'aaa......aaa', 'aa..bbbb..aa', 'aa.bbccbb.aa', 'aa.bccccb.aa',
+    'aa.bbccbb.aa', 'aa..bbbb..aa', 'aa.b.cc.b.aa', 'aaabbbbbbaaa', 'aaaaaaaaaaaa', '............',
+  ],
+  mountain_spirit: [
+    '.a........a.', '.aa.a..a.aa.', '..aaa..aaa..', '...abbbba...', '..bbaaaabb..', '..bacaaacb..',
+    '...aaaaaa...', '..baaccaab..', '.bb.aaaa.bb.', '..b..aa..b..', '....b..b....', '............',
+  ],
   gear: [
     '.....aa.....', '..a.aaaa.a..', '.aaaaaaaaaa.', '..aaabbaaa..', '.aaab..baaa.', 'aaaab..baaaa',
     'aaaab..baaaa', '.aaab..baaa.', '..aaabbaaa..', '.aaaaaaaaaa.', '..a.aaaa.a..', '.....aa.....',
@@ -117,13 +133,13 @@ const TIERS = {
 };
 
 // ---------------------------------------------------------------------
-// 二、24 项成就定义（id 即 Steamworks API 名称）
+// 二、28 项成就定义（id 即 Steamworks API 名称）
 // ---------------------------------------------------------------------
 const CHAPTERS = [
   { id: 1, name: '壹 · 残火求生', sub: '孤身于荒原残火旁醒来，垦田、点火、垂钓' },
   { id: 2, name: '贰 · 拾遗斩妖', sub: '深入旧世废都，以剑与法诀斩开生路' },
-  { id: 3, name: '叁 · 开宗御兽', sub: '广收门人，登临大殿，月下同契，契约山海灵兽' },
-  { id: 4, name: '肆 · 天工文明', sub: '产线自转，电网通明，纪元跃迁，金丹大道' },
+  { id: 3, name: '叁 · 开宗镇关', sub: '广收门人，四关镇岳，月下同契，千年宗谱' },
+  { id: 4, name: '肆 · 天工山灵', sub: '洞天灵工，山灵缔约，纪元跃迁，金丹大道' },
   { id: 5, name: '伍 · 星海万界', sub: '破界升维，决战深空，终至万界归源' },
 ];
 
@@ -252,6 +268,14 @@ export const ACHIEVEMENTS = [
       target: 1,
     }),
   },
+  {
+    id: 'ACH_PASS_GATEHOUSE', name: '四关镇岳', chapter: 3, tier: 'gold', glyph: 'gatehouse',
+    pal: { a: '#e9c46a', b: '#c0392b', c: '#38f9d7' },
+    desc: '建成一座镇山关楼，或成功守御关隘（含《南关一夜》）以固山门。', title: '镇关大将',
+    lore: '一夫当关，万灯长明；凡踏入关内者，皆受宗门庇护。',
+    reward: { credits: 220, science: 50 },
+    check: (g, c) => ({ cur: Math.min(1, _countPassGatehouses(g, c)), target: 1 }),
+  },
   // ===== 肆 · 天工文明 =====
   {
     id: 'ACH_AUTOMATION', name: '天工自转', chapter: 4, tier: 'silver', glyph: 'gear',
@@ -292,6 +316,30 @@ export const ACHIEVEMENTS = [
     lore: '丹成一粒，吞入腹中，我命由我不由天。',
     reward: { daoPoints: 2 },
     check: (g) => ({ cur: Math.min(4, _n(g.player?.realm)), target: 4, label: (CFG.REALMS || [])[_n(g.player?.realm)]?.name }),
+  },
+  {
+    id: 'ACH_MOUNTAIN_SANCTUARY', name: '洞天灵工', chapter: 4, tier: 'gold', glyph: 'sanctuary_furnace',
+    pal: { a: '#8c99ad', b: '#e9a84c', c: '#38f9d7' },
+    desc: '于山腹洞府建成地脉共鸣炉，或在亲手凿出的洞府中完成破境大典。', title: '洞天巨匠',
+    lore: '凿山成府，引脉入炉——天地灵气与天工齿轮自此共振。',
+    reward: { credits: 320, science: 140, daoPoints: 1 },
+    check: (g, c) => ({ cur: _hasMountainSanctuary(g, c) ? 1 : 0, target: 1 }),
+  },
+  {
+    id: 'ACH_GUARDIAN_PACT', name: '山灵缔约', chapter: 4, tier: 'gold', glyph: 'mountain_spirit',
+    pal: { a: '#6ee7d8', b: '#e9c46a', c: '#ffffff' },
+    desc: '在太古守护山灵苏醒后，以缔约、安抚或迁引和平化解其怒。', title: '山河知己',
+    lore: '敬山者，山亦护之；自此四方灵脉与宗门同息共生。',
+    reward: { credits: 360, science: 120, daoPoints: 1 },
+    check: (g) => ({ cur: Math.min(1, _countGuardianPacts(g)), target: 1 }),
+  },
+  {
+    id: 'ACH_SECT_TRADITION', name: '千年宗谱', chapter: 4, tier: 'gold', glyph: 'stele_tradition',
+    pal: { a: '#d9ccb2', b: '#c0392b', c: '#ffd27a' },
+    desc: '确立至少 1 条宗门传世传统，铭刻山河与门人的共同记忆。', title: '传道宗师',
+    lore: '凡人会老去，屋舍会翻新，唯有传世宗风代代不绝。',
+    reward: { credits: 260, science: 60, daoPoints: 1 },
+    check: (g) => ({ cur: Math.min(1, _countAdoptedTraditions(g)), target: 1 }),
   },
   // ===== 伍 · 星海万界 =====
   {
@@ -382,6 +430,99 @@ function _countMegastructures(g) {
   return n;
 }
 
+function _countPassGatehouses(g, c) {
+  if (_n(c?.passGatehouses) > 0) return _n(c.passGatehouses);
+  const ps = g.passSiege;
+  if (ps && typeof ps === 'object') {
+    if (_n(ps.totalSiegesWon) > 0 || _n(ps.siegesWon) > 0 || _n(ps.totalVictories) > 0 || _n(ps.victories) > 0
+      || ps.southPassSlice?.status === 'resolved'
+      || ps.southPassResolved || ps.nightOfSouthPass?.resolved || ps.nightOfSouthPass?.completed) {
+      return 1;
+    }
+    const list = Array.isArray(ps.passes) ? ps.passes : (ps.passes && typeof ps.passes === 'object' ? Object.values(ps.passes) : []);
+    for (const p of list) {
+      if (!p) continue;
+      if (_n(p.gatehouseCount) > 0 || _n(p.gatehouses) > 0 || _n(p.victories) > 0 || _n(p.defended) > 0 || _n(p.defendedCount) > 0 || p.namedAfter || p.customName) {
+        return 1;
+      }
+    }
+  }
+  if (_n(g.sectTraditions?.counters?.passesDefended) > 0) return 1;
+  if (_n(g.stats?.passGatehouses) > 0 || _n(g.stats?.passSiegesWon) > 0 || _n(g.stats?.ach?.passGatehouses) > 0) return 1;
+  return 0;
+}
+
+const PEACEFUL_GUARDIAN_OUTCOMES = new Set(['pact', 'appease', 'guide', 'pacify', 'pacify_spring', 'befriend', 'ally', 'harmonized']);
+function _isPeacefulGuardianOutcome(val) {
+  if (!val) return false;
+  if (typeof val === 'string') return PEACEFUL_GUARDIAN_OUTCOMES.has(val.toLowerCase());
+  if (typeof val === 'object') {
+    for (const k of ['guardianResolution', 'guardianOutcome', 'resolution', 'outcome', 'choice', 'status', 'state']) {
+      if (typeof val[k] === 'string' && PEACEFUL_GUARDIAN_OUTCOMES.has(val[k].toLowerCase())) return true;
+    }
+    if (val.pacted || val.appeased || val.guided || val.pacified) return true;
+  }
+  return false;
+}
+
+function _countGuardianPacts(g) {
+  let n = Math.max(
+    _n(g.stats?.guardianPacts),
+    _n(g.stats?.ach?.guardianPacts),
+    _n(g.sectTraditions?.counters?.guardiansPacified)
+  );
+  const eco = g.ecology;
+  if (eco && typeof eco === 'object') {
+    if (Array.isArray(eco.pacts)) n = Math.max(n, eco.pacts.filter(Boolean).length);
+    else if (eco.pacts && typeof eco.pacts === 'object') n = Math.max(n, Object.values(eco.pacts).filter(Boolean).length);
+    let found = 0;
+    for (const src of [eco.basins, eco.guardians, eco.resolvedGuardians, eco.encounters, eco.history]) {
+      if (!src || typeof src !== 'object') continue;
+      const vals = Array.isArray(src) ? src : Object.values(src);
+      for (const v of vals) {
+        if (_isPeacefulGuardianOutcome(v) || _isPeacefulGuardianOutcome(v?.guardian)) found++;
+      }
+    }
+    n = Math.max(n, found);
+  }
+  const ps = g.passSiege;
+  if (ps && (
+    (ps.southPassSlice?.status === 'resolved' && ps.southPassSlice?.choice === 'pacify_spring')
+    || ps.southPassChoice === 'pacify_spring'
+    || ps.nightOfSouthPass?.choice === 'pacify_spring'
+  )) {
+    n = Math.max(n, 1);
+  }
+  return n;
+}
+
+function _hasMountainSanctuary(g, c) {
+  if (_n(c?.mountainFurnaces) > 0) return true;
+  if (_n(g.stats?.mountainAscensions) > 0 || _n(g.stats?.caveAscensions) > 0
+    || _n(g.resonance?.ascensions) > 0 || _n(g.resonance?.ascensionCount) > 0) return true;
+  for (const d of g.disciples || []) {
+    if (d && d.mountainSoulAura && typeof d.mountainSoulAura === 'object') return true;
+  }
+  return false;
+}
+
+function _countAdoptedTraditions(g) {
+  let n = Math.max(_n(g.stats?.traditionsAdopted), _n(g.stats?.ach?.traditionsAdopted));
+  for (const tr of [g.sectTraditions, g.traditions, g.stats?.sectTraditions, g.stats?.traditions]) {
+    if (!tr) continue;
+    if (Array.isArray(tr)) {
+      n = Math.max(n, tr.filter(Boolean).length);
+    } else if (typeof tr === 'object') {
+      for (const k of ['active', 'adopted', 'activeIds', 'enacted', 'enactedIds', 'selected', 'adoptedIds']) {
+        const v = tr[k];
+        if (Array.isArray(v)) n = Math.max(n, v.filter(Boolean).length);
+        else if (v && typeof v === 'object') n = Math.max(n, Object.values(v).filter(Boolean).length);
+      }
+    }
+  }
+  return n;
+}
+
 function _hasHeavyCannon(g) {
   if (g.stats?.ach?.cannon) return true;
   const has = (Array.isArray(g.ownedEquip) && g.ownedEquip.includes('heavy_cannon'))
@@ -418,7 +559,7 @@ function _ensureState(g) {
   const a = s.ach;
   if (!Array.isArray(a.unlocked)) a.unlocked = [];
   if (!a.meta || typeof a.meta !== 'object') a.meta = {};
-  for (const k of ['fish', 'bosses', 'scrollsCast', 'peakGen', 'spaceWins']) if (typeof a[k] !== 'number') a[k] = 0;
+  for (const k of ['fish', 'bosses', 'scrollsCast', 'peakGen', 'spaceWins', 'passGatehouses', 'guardianPacts', 'mountainSanctuary', 'traditionsAdopted']) if (typeof a[k] !== 'number') a[k] = 0;
   if (!Array.isArray(a.species)) a.species = [];
   if (!Array.isArray(a.scrolls)) a.scrolls = [];
   // 外部若预先写入 game.unlockedAchievements（同一局内），合并之
@@ -507,12 +648,16 @@ function _sampleTransient(g, a) {
   }
 }
 
-// 地图扫描（3 秒节流）：照明、自动机器、大殿、室内货架、奇观
-function _scan(g) {
+// 地图扫描（3 秒节流）：照明、自动机器、大殿、关楼、共鸣炉、室内货架、奇观
+function _scan(g, force = false) {
   const r = _rt(g);
   const now = performance.now();
-  if (r.scan && now - r.lastScan < 3000) return r.scan;
-  const c = { lights: 0, machines: 0, palace: false, interiorLooted: 0, interiorTotal: 0, tamedNow: 0, landmarksFound: 0, landmarksTotal: 7 };
+  if (!force && r.scan && now - r.lastScan < 3000) return r.scan;
+  const c = {
+    lights: 0, machines: 0, palace: false,
+    passGatehouses: 0, resonanceFurnaces: 0, mountainFurnaces: 0,
+    interiorLooted: 0, interiorTotal: 0, tamedNow: 0, landmarksFound: 0, landmarksTotal: 7,
+  };
   const B = CFG.BUILDINGS || {};
   const w = g.worlds?.surface;
   if (w && Array.isArray(w.tiles)) {
@@ -524,6 +669,11 @@ function _scan(g) {
         if (b && !b.blueprint) {
           if (b.id === 'campfire' || b.id === 'spirit_lamp') c.lights++;
           else if (b.id === 'sect_palace') c.palace = true;
+          else if (b.id === 'pass_gatehouse') c.passGatehouses++;
+          else if (b.id === 'resonance_furnace') {
+            c.resonanceFurnaces++;
+            if (t.overheadMountain === true) c.mountainFurnaces++;
+          }
           if (B[b.id]?.isMachine) c.machines++;
         }
         if (t.ruin && t.ruin.interior) {
@@ -593,7 +743,7 @@ export function evaluateAchievements(game, opts = {}) {
   const a = _ensureState(g);
   _installHooks(g);
   _sampleTransient(g, a);
-  const c = _scan(g);
+  const c = _scan(g, !!opts.force);
 
   const newly = [];
   for (const ach of ACHIEVEMENTS) {

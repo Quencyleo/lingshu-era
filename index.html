@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=288" />
+  <link rel="stylesheet" href="css/style.css?v=291" />
 </head>
 <body>
   <!-- 主游戏画布 -->
@@ -22,6 +22,7 @@
       <div id="titleMainMenu" class="title-menu-stack">
         <button id="btnRevealSetup" class="btn-primary btn-lg title-menu-btn">✦ 踏入灵域 · 启程</button>
         <button id="btnContinueSave" class="btn-secondary btn-lg title-menu-btn hidden">↺ 继续宗门征程</button>
+        <button id="btnOpenSaveCenterTitle" class="btn-secondary btn-lg title-menu-btn">📂 读取存档</button>
         <button id="btnWatchIntro" class="btn-ghost-title title-menu-btn">🎬 观赏开场序章</button>
       </div>
 
@@ -61,7 +62,7 @@
       </div>
 
       <div class="title-controls-hint">
-        <code>WASD</code> 移动 · <code>左键</code> 万象交互 · <code>E</code> 卷轴 · <code>?</code> 快捷键
+        <code>WASD</code> 移动 · <code>左键</code> 交互 · <code>E</code> 卷轴 · <code>Esc</code> 菜单 · <code>?</code> 快捷键
       </div>
     </div>
     <div class="live-preview-badge">✦ 实时宗门灵域画卷 · 昼夜流转</div>
@@ -141,9 +142,12 @@
           <button id="btnToggleLog" class="clock-icon-btn" title="展开/收起宗门纪事">📜</button>
           <button id="btnOpenScrollTop" class="clock-icon-btn" title="打开宗门百宝卷轴 [E]">☰</button>
           <button id="btnAudioToggle" class="clock-icon-btn" title="开关音效与古筝配乐">🔊</button>
-          <button id="btnSaveQuick" class="clock-icon-btn" title="快速存档">💾</button>
           <button id="btnHotkeyHelp" class="clock-icon-btn" title="快捷键与手柄速查 [?]">?</button>
         </div>
+      </div>
+      <div class="clock-row-save">
+        <button id="btnSaveQuick" class="clock-save-btn" title="宗门存读档中心（6槽位 · F5快存 · F8快读）">💾 存读档</button>
+        <button id="btnOpenPauseMenu" class="clock-menu-btn" title="系统与暂停菜单 [Esc]">⚙ 菜单</button>
       </div>
     </div>
 
@@ -316,8 +320,8 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=288"></script>
-  <script type="module" src="js/devconsole.js?v=288"></script>
-  <script type="module" src="js/feedback.js?v=288"></script>
+  <script type="module" src="js/game.js?v=291"></script>
+  <script type="module" src="js/devconsole.js?v=291"></script>
+  <script type="module" src="js/feedback.js?v=291"></script>
 </body>
 </html>

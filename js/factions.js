@@ -2,8 +2,10 @@
 // 每一方势力的长相、谈吐、奖励与打法都各不相同。
 import { INITIAL_SETTLEMENTS, FACTIONS, ITEMS, TILE_SIZE, ENEMY_TYPES, SEASONS } from './config.js';
 import { createEnemy, createDisciple } from './entities.js';
+import * as WorldMod from './world.js';
 import { openNpcDialogue, PORTRAIT_KEYS } from './portraits.js';
 import * as Kinship from './kinship.js';
+import { getPassDefenseSummary } from './passSiege.js';
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
@@ -32,6 +34,78 @@ function actState(game) {
   if (!game.stats.factionActs || typeof game.stats.factionActs !== 'object') game.stats.factionActs = {};
   return game.stats.factionActs;
 }
+function isFallbackWalkable(world, tx, ty, isHostile = true) {
+  if (!world) return false;
+  const tile = typeof WorldMod.getTile === 'function'
+    ? WorldMod.getTile(world, tx, ty, true)
+    : ((tx >= 0 && ty >= 0 && tx < world.width && ty < world.height) ? world.tiles?.[ty]?.[tx] : null);
+  if (!tile) return false;
+  if (typeof WorldMod.hasMountainRock === 'function' && WorldMod.hasMountainRock(tile)) return false;
+  if (tile.rock || tile.resource?.isMountainRock) return false;
+  if (['water', 'deep_water', 'lava', 'lava_moat', 'poison_moat', 'void_space', 'ruin_wall', 'abyss'].includes(tile.ground)) return false;
+  if (typeof WorldMod.isTileBlocked === 'function') {
+    try { if (WorldMod.isTileBlocked(world, tx, ty, false, isHostile)) return false; } catch (_) {}
+  }
+  return true;
+}
+
+function findFactionReachableSpawn(world, cx, cy, prefAngle, dist = 400, isHostile = true) {
+  if (!world) return null;
+  const sectCenter = { x: cx, y: cy };
+  const prefTarget = {
+    x: cx + Math.cos(prefAngle) * dist,
+    y: cy + Math.sin(prefAngle) * dist,
+  };
+  if (typeof WorldMod.findReachableSpawn === 'function') {
+    const p1 = WorldMod.findReachableSpawn(world, {
+      origin: sectCenter,
+      target: prefTarget,
+      reachTarget: sectCenter,
+      unit: 'px',
+      minDistance: Math.max(96, Math.round(dist * 0.55)),
+      maxDistance: Math.max(280, Math.round(dist + 200)),
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile,
+    });
+    if (p1) return p1;
+    return WorldMod.findReachableSpawn(world, {
+      origin: sectCenter,
+      target: prefTarget,
+      reachTarget: sectCenter,
+      unit: 'px',
+      minDistance: 64,
+      maxDistance: 288,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile,
+    });
+  }
+  // 兜底（若世界模块尚未导出 findReachableSpawn）：仍严格避开山岩与阻挡，无合法格严格返回 null
+  const sx = Math.floor(cx / TILE_SIZE);
+  const sy = Math.floor(cy / TILE_SIZE);
+  for (let attempt = 0; attempt < 18; attempt++) {
+    const ang = prefAngle + (attempt % 2 === 0 ? 1 : -1) * Math.floor((attempt + 1) / 2) * 0.34;
+    const d = Math.max(96, dist + ((attempt % 3) - 1) * 64);
+    const tx = Math.floor((cx + Math.cos(ang) * d) / TILE_SIZE);
+    const ty = Math.floor((cy + Math.sin(ang) * d) / TILE_SIZE);
+    if (isFallbackWalkable(world, tx, ty, isHostile)) {
+      return { tx, ty, x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 };
+    }
+  }
+  for (const r of [6, 8, 10, 4, 3]) {
+    for (let k = 0; k < 16; k++) {
+      const a = prefAngle + (k / 16) * Math.PI * 2;
+      const tx = sx + Math.round(Math.cos(a) * r);
+      const ty = sy + Math.round(Math.sin(a) * r);
+      if (isFallbackWalkable(world, tx, ty, isHostile)) {
+        return { tx, ty, x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 };
+      }
+    }
+  }
+  return null;
+}
+
 function spawnNearSect(game, kinds, dist = 400) {
   const w = game.worlds?.surface;
   if (!w || !game.enemies?.surface) return 0;
@@ -39,19 +113,20 @@ function spawnNearSect(game, kinds, dist = 400) {
   const cy = w.spawnY * TILE_SIZE + 16;
   const base = Math.random() * Math.PI * 2;
   const scale = 1 + (game.era || 0) * 0.12;
-  const minX = 2 * TILE_SIZE, minY = 2 * TILE_SIZE;
-  const maxX = (w.width - 3) * TILE_SIZE, maxY = (w.height - 3) * TILE_SIZE;
+  let spawned = 0;
   kinds.forEach((k, i) => {
     const kind = ENEMY_TYPES[k] ? k : 'raider';
     const a = base + (i - kinds.length / 2) * 0.2;
     const d = dist + Math.random() * 80;
-    const x = clamp(cx + Math.cos(a) * d, minX, maxX);
-    const y = clamp(cy + Math.sin(a) * d, minY, maxY);
-    const en = createEnemy(kind, x, y, scale);
+    // MT-02 / MT-04：统一经 World.findReachableSpawn 解析无山岩可达落点，无合法点安全跳过绝不刷进山岩！
+    const pt = findFactionReachableSpawn(w, cx, cy, a, d, true);
+    if (!pt) return;
+    const en = createEnemy(kind, pt.x, pt.y, scale);
     en.aggro = true;
     game.enemies.surface.push(en);
+    spawned++;
   });
-  return kinds.length;
+  return spawned;
 }
 
 // 立绘兜底：专属领袖立绘尚未绘制时，退回到气质最接近的现有立绘
@@ -239,6 +314,9 @@ export const FACTION_PROFILES = {
         }
         const n = spawnNearSect(game, ['runner_zombie', 'runner_zombie', 'zombie', 'zombie', 'zombie'], 420);
         game.player.cult += 60;
+        if (n === 0) {
+          return { ok: true, msg: '☠️ 冥骨老祖隔山唤尸，却被险峻山屏阻断无路可入，魔尸潮暂缓退散（+60 修为）。', relation: -5, sound: 'warn', deferred: true };
+        }
         return { ok: true, msg: `☠️ 冥骨老祖狂笑一声，${n} 只魔尸破土扑向山门！击退它们以证道心（+60 修为）。`, relation: -5, sound: 'warn' };
       },
     },
@@ -499,14 +577,45 @@ export function collectFactionSpecialtyTribute(game) {
   return lines;
 }
 
-/** 敌对势力劫掠战法：返回该势力专属的兵种组成与描述 */
+const FACTION_TARGET_PASS = {
+  corp: 'west',
+  undead: 'east',
+  sword: 'north',
+  merchant: 'south',
+  mojia: 'west',
+  tianting: 'north',
+};
+
+/** 汇总稳固山隘为九州商队带来的关市税赋与贸易溢价（供外交与商队联动） */
+export function getPassCaravanTradeBonus(game) {
+  try {
+    const summary = getPassDefenseSummary(game);
+    const securedCount = Math.max(0, Math.min(4, summary?.securedCount || 0));
+    return {
+      securedCount,
+      dailyToll: summary?.totalDailyToll || 0,
+      caravanTradeMult: +(1 + securedCount * 0.03).toFixed(2),
+      summary,
+    };
+  } catch (_) {
+    return { securedCount: 0, dailyToll: 0, caravanTradeMult: 1, summary: null };
+  }
+}
+
+/** 敌对势力劫掠战法：返回该势力专属的兵种组成、主攻山隘与描述 */
 export function getFactionRaidPlan(game, settlement) {
   const p = getFactionProfile(settlement);
   const baseCount = Math.min(7, 3 + Math.floor((game?.era || 0) * 0.8));
-  if (!p) return { kinds: Array.from({ length: baseCount }, () => 'raider'), scaleMult: 1, flavor: '' };
+  if (!p) return { kinds: Array.from({ length: baseCount }, () => 'raider'), scaleMult: 1, flavor: '', targetPassId: 'south' };
   const count = clamp(Math.round(baseCount * (p.raid.countMult || 1)), 2, 11);
   const kinds = Array.from({ length: count }, (_, i) => p.raid.kinds[i % p.raid.kinds.length]);
-  return { kinds, scaleMult: p.raid.scaleMult || 1, flavor: p.raid.flavor, profile: p };
+  return {
+    kinds,
+    scaleMult: p.raid.scaleMult || 1,
+    flavor: p.raid.flavor,
+    profile: p,
+    targetPassId: FACTION_TARGET_PASS[p.id] || 'south',
+  };
 }
 
 // ======================================================================
@@ -1872,9 +1981,9 @@ export function deployAllyBloodMoonReinforcements(game, waveKeyOrBm = null) {
     for (let i = 0; i < 3; i++) {
       const ang = dirAngle + (fIdx === 0 ? -0.45 : 0.45) + (i - 1) * 0.25;
       const dist = 130 + i * 24;
-      const x = cx + Math.cos(ang) * dist;
-      const y = cy + Math.sin(ang) * dist;
-      const d = createDisciple(x, y, 'soldier', `${spec.title}${i + 1}`);
+      const pt = findFactionReachableSpawn(w, cx, cy, ang, dist, false);
+      if (!pt) continue;
+      const d = createDisciple(pt.x, pt.y, 'soldier', `${spec.title}${i + 1}`);
       d.layer = 'surface';
       d.bg = p.name;
       d.maxHp = spec.hp;

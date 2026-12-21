@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v2.8.8
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v2.9.1
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 25 个前端 ES Module，无需 Python 运行时。
+ * - 100% 兼容全部 29 个前端 ES Module，无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
  * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
@@ -223,6 +223,272 @@ function isValidModifiedTileCoordKey(key) {
   return Number.isSafeInteger(x) && Number.isSafeInteger(y);
 }
 
+const MAX_SCHEMA_VERSION = 4;
+const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
+const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
+const VALID_GUARDIAN_STATES = new Set(['dormant', 'awakened', 'resolved']);
+const VALID_GUARDIAN_RESOLUTIONS = new Set(['slay', 'pact', 'appease', 'guide']);
+const VALID_PASS_IDS = new Set(['north', 'south', 'east', 'west']);
+const VALID_SIEGE_PHASES = new Set(['scout', 'warning', 'muster', 'assault', 'retreat', 'breach', 'rebuild']);
+const VALID_SLICE_STATUSES = new Set(['idle', 'awaiting_choice', 'combat', 'resolved']);
+const VALID_SLICE_CHOICES = new Set(['hold_open', 'seal_gate', 'pacify_spring']);
+const VALID_SLICE_OUTCOMES = new Set(['victory', 'breach', 'sealed', 'pacified']);
+
+function isStrictFiniteNumber(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isStrictNonNegNumber(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
+function isStrictNonNegInt(v) {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+}
+
+function isValidSaveRev(v) {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v < MAX_SAFE_INT;
+}
+
+function isValidSavedAtMs(v) {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && v <= MAX_VALID_DATE_MS;
+}
+
+function isValidOptionalId(v) {
+  return v === undefined || v === null || typeof v === 'string' || isStrictFiniteNumber(v);
+}
+
+function isValidModifiedTilePatch(patch) {
+  if (!isPlainObject(patch)) return false;
+
+  // MT-01 / P1-05 山体补丁与 browser world.js 100% 同源校验：
+  // rock 仅允许 null 或含非空字符串 type + 有限非负 hp + 有限正数 maxHp (> 0) 的纯对象
+  if ('rock' in patch && patch.rock !== undefined) {
+    if (patch.rock !== null) {
+      if (!isPlainObject(patch.rock)) return false;
+      if (typeof patch.rock.type !== 'string' || !patch.rock.type.trim()) return false;
+      if (!isStrictNonNegNumber(patch.rock.hp)) return false;
+      if (!isStrictFiniteNumber(patch.rock.maxHp) || patch.rock.maxHp <= 0) return false;
+    }
+  }
+
+  // P1-05 布尔字段严格校验（严拒 0/1/"no" 等隐式真值）
+  if ('overheadMountain' in patch && patch.overheadMountain !== undefined) {
+    if (typeof patch.overheadMountain !== 'boolean') return false;
+  }
+  if ('isMountainPass' in patch && patch.isMountainPass !== undefined) {
+    if (typeof patch.isMountainPass !== 'boolean') return false;
+  }
+  if ('subterraneanSpring' in patch && patch.subterraneanSpring !== undefined) {
+    if (typeof patch.subterraneanSpring !== 'boolean') return false;
+  }
+
+  return true;
+}
+
+function isValidOptionalStr(v) {
+  return v === undefined || v === null || typeof v === 'string';
+}
+
+function isValidOptionalFiniteNum(v) {
+  return v === undefined || v === null || isStrictFiniteNumber(v);
+}
+
+/**
+ * P0-01 深层校验 ecology 段（严拒 { toString: 0 }、NaN、字符串数值等畸形嵌套字段）
+ */
+function isValidEcologySection(eco) {
+  if (eco === undefined || eco === null) return true;
+  if (!isPlainObject(eco)) return false;
+  if (eco.version !== undefined && (!isStrictNonNegInt(eco.version) || eco.version < 1 || eco.version > MAX_SCHEMA_VERSION)) return false;
+  if (eco.totalMineEvents !== undefined && (!isStrictNonNegInt(eco.totalMineEvents) || eco.totalMineEvents > 1e8)) return false;
+  if (eco.totalOverclockSec !== undefined && (!isStrictNonNegNumber(eco.totalOverclockSec) || eco.totalOverclockSec > 1e9)) return false;
+  if (eco.springDisturbed !== undefined && typeof eco.springDisturbed !== 'boolean') return false;
+
+  if (eco.history !== undefined) {
+    if (!Array.isArray(eco.history) || eco.history.length > 200) return false;
+    for (const item of eco.history) {
+      if (!isPlainObject(item)) return false;
+      if (item.day !== undefined && (!isStrictNonNegNumber(item.day) || item.day > 1e7)) return false;
+      if (item.delta !== undefined && item.delta !== null && !isStrictFiniteNumber(item.delta)) return false;
+      if (item.kind !== undefined && (typeof item.kind !== 'string' || item.kind.length > 120)) return false;
+      for (const sk of ['basinId', 'guardianId', 'source', 'encounterId', 'reason']) {
+        if (item[sk] !== undefined && item[sk] !== null && (typeof item[sk] !== 'string' || item[sk].length > 120)) {
+          return false;
+        }
+      }
+      if (item.resolution !== undefined && item.resolution !== null && (typeof item.resolution !== 'string' || !VALID_GUARDIAN_RESOLUTIONS.has(item.resolution))) {
+        return false;
+      }
+    }
+  }
+
+  if (eco.activeEncounter !== undefined && eco.activeEncounter !== null) {
+    const enc = eco.activeEncounter;
+    if (!isPlainObject(enc)) return false;
+    if (enc.source !== undefined && (typeof enc.source !== 'string' || enc.source.length > 80)) return false;
+    for (const sk of ['basinId', 'guardianId', 'encounterId']) {
+      if (enc[sk] !== undefined && enc[sk] !== null && (typeof enc[sk] !== 'string' || enc[sk].length > 120)) {
+        return false;
+      }
+    }
+    if (!isValidOptionalId(enc.entityId)) return false;
+    if (enc.startedDay !== undefined && (!isStrictNonNegInt(enc.startedDay) || enc.startedDay < 1 || enc.startedDay > 1e7)) return false;
+    if (enc.tremorTimer !== undefined && (!isStrictNonNegNumber(enc.tremorTimer) || enc.tremorTimer > 120)) return false;
+    if (!isValidOptionalFiniteNum(enc.tx) || !isValidOptionalFiniteNum(enc.ty)) return false;
+  }
+
+  if (eco.basins !== undefined) {
+    if (!isPlainObject(eco.basins)) return false;
+    for (const b of Object.values(eco.basins)) {
+      if (!isPlainObject(b)) return false;
+      for (const nf of ['waterBalance', 'forestHealth', 'spiritualEnergy', 'disturbance', 'temperature']) {
+        if (b[nf] !== undefined && (!isStrictFiniteNumber(b[nf]) || b[nf] < -100 || b[nf] > 200)) return false;
+      }
+      if (b.eventCount !== undefined && (!isStrictNonNegInt(b.eventCount) || b.eventCount > 1e7)) return false;
+      for (const df of ['resolvedDay', 'lastAwakenedDay']) {
+        if (b[df] !== undefined && b[df] !== null && (!isStrictNonNegInt(b[df]) || b[df] < 1 || b[df] > 1e7)) return false;
+      }
+      if (b.guardianState !== undefined && (typeof b.guardianState !== 'string' || !VALID_GUARDIAN_STATES.has(b.guardianState))) return false;
+      if (b.guardianResolution !== undefined && b.guardianResolution !== null && (typeof b.guardianResolution !== 'string' || !VALID_GUARDIAN_RESOLUTIONS.has(b.guardianResolution))) return false;
+      for (const sf of ['id', 'guardianId', 'activeEncounterId', 'resolvedEncounterId']) {
+        if (b[sf] !== undefined && b[sf] !== null && (typeof b[sf] !== 'string' || b[sf].length > 120)) return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * P0-01 深层校验 passSiege 段（严拒嵌套数值对象隐式转换与非法数组/类型）
+ */
+function isValidPassSiegeSection(ps) {
+  if (ps === undefined || ps === null) return true;
+  if (!isPlainObject(ps)) return false;
+  if (ps.totalSiegesWon !== undefined && !isStrictNonNegInt(ps.totalSiegesWon)) return false;
+  if (ps.totalSiegesTriggered !== undefined && !isStrictNonNegInt(ps.totalSiegesTriggered)) return false;
+  if (!isValidOptionalFiniteNum(ps.lastAutoSiegeDay) || !isValidOptionalFiniteNum(ps.lastTollDay)) return false;
+
+  if (ps.passes !== undefined && ps.passes !== null) {
+    if (!isPlainObject(ps.passes)) return false;
+    for (const p of Object.values(ps.passes)) {
+      if (p === null) continue;
+      if (!isPlainObject(p)) return false;
+      for (const nf of ['victories', 'breaches', 'morale', 'rebuildingUntilDay']) {
+        if (p[nf] !== undefined && !isStrictNonNegNumber(p[nf])) return false;
+      }
+      if (!isValidOptionalFiniteNum(p.lastSiegeDay) || !isValidOptionalFiniteNum(p.lastTollDay)) return false;
+      if (!isValidOptionalId(p.commanderId)) return false;
+      for (const sf of ['id', 'baseName', 'customName', 'namedFor', 'commanderLifeId', 'commanderName']) {
+        if (!isValidOptionalStr(p[sf])) return false;
+      }
+    }
+  }
+
+  if (ps.southPassSlice !== undefined && ps.southPassSlice !== null) {
+    const sp = ps.southPassSlice;
+    if (!isPlainObject(sp)) return false;
+    if (sp.status !== undefined && sp.status !== null && (typeof sp.status !== 'string' || !VALID_SLICE_STATUSES.has(sp.status))) return false;
+    if (sp.choice !== undefined && sp.choice !== null && (typeof sp.choice !== 'string' || !VALID_SLICE_CHOICES.has(sp.choice))) return false;
+    if (sp.outcome !== undefined && sp.outcome !== null && (typeof sp.outcome !== 'string' || !VALID_SLICE_OUTCOMES.has(sp.outcome))) return false;
+    if (sp.refugeesSaved !== undefined && !isStrictNonNegNumber(sp.refugeesSaved)) return false;
+    if (!isValidOptionalFiniteNum(sp.triggeredDay) || !isValidOptionalFiniteNum(sp.resolvedDay)) return false;
+    if (sp.chronicleLogged !== undefined && typeof sp.chronicleLogged !== 'boolean') return false;
+    if (sp.guardianOwned !== undefined && typeof sp.guardianOwned !== 'boolean') return false;
+    if (!isValidOptionalId(sp.commanderId)) return false;
+    for (const sf of ['commanderName', 'waveTag', 'namedPass', 'pendingNamedPass', 'guardianEncounterId']) {
+      if (!isValidOptionalStr(sp[sf])) return false;
+    }
+  }
+
+  if (ps.activeSiege !== undefined && ps.activeSiege !== null) {
+    const as = ps.activeSiege;
+    if (!isPlainObject(as)) return false;
+    if (typeof as.passId !== 'string' || !VALID_PASS_IDS.has(as.passId)) return false;
+    if (typeof as.phase !== 'string' || !VALID_SIEGE_PHASES.has(as.phase)) return false;
+    if (as.outcome !== undefined && as.outcome !== null && as.outcome !== 'victory' && as.outcome !== 'breach') return false;
+    for (const nf of ['desiredCount', 'spawnedCount', 'remaining', 'kills', 'wave', 'maxWaves', 'startedDay', 'day', 'enemyCount', 'killedCount']) {
+      if (as[nf] !== undefined && !isStrictNonNegInt(as[nf])) return false;
+    }
+    for (const nf of ['timer', 'duration', 'remainingSec', 'elapsed', 'phaseTimer', 'assaultElapsed']) {
+      if (as[nf] !== undefined && as[nf] !== null && !isStrictNonNegNumber(as[nf])) return false;
+    }
+    for (const bf of ['hasWarningBell', 'isSouthPassSlice', 'waveEnemiesSpawned']) {
+      if (as[bf] !== undefined && typeof as[bf] !== 'boolean') return false;
+    }
+    for (const sf of ['tag', 'passName', 'commanderName', 'status', 'siegeId', 'waveTag']) {
+      if (!isValidOptionalStr(as[sf])) return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * P0-01 深层校验 traditions 段（严拒计数器/记忆/元数据嵌套数值污染）
+ */
+function isValidTraditionsSection(tr) {
+  if (tr === undefined || tr === null) return true;
+  if (!isPlainObject(tr)) return false;
+  if (tr.version !== undefined && !isStrictFiniteNumber(tr.version)) return false;
+  if (tr._nextMemSeq !== undefined && (!isStrictFiniteNumber(tr._nextMemSeq) || tr._nextMemSeq < 1)) return false;
+
+  for (const arrField of ['candidates', 'active', 'settledEncounterIds']) {
+    if (tr[arrField] !== undefined) {
+      if (!Array.isArray(tr[arrField])) return false;
+      for (const v of tr[arrField]) {
+        if (typeof v !== 'string') return false;
+      }
+    }
+  }
+
+  if (tr.memories !== undefined) {
+    if (!Array.isArray(tr.memories)) return false;
+    for (const m of tr.memories) {
+      if (!isPlainObject(m)) return false;
+      if (typeof m.label !== 'string' || !m.label.trim()) return false;
+      for (const sf of ['id', 'kind', 'subjectName', 'passId', 'encounterId']) {
+        if (!isValidOptionalStr(m[sf])) return false;
+      }
+      if (!isValidOptionalId(m.subjectId)) return false;
+      if (m.witnessIds !== undefined) {
+        if (!Array.isArray(m.witnessIds)) return false;
+        for (const w of m.witnessIds) {
+          if (typeof w !== 'string' && !isStrictFiniteNumber(w)) return false;
+        }
+      }
+      if (m.location !== undefined) {
+        if (!isPlainObject(m.location)) return false;
+        if (m.location.tx !== undefined && !isStrictFiniteNumber(m.location.tx)) return false;
+        if (m.location.ty !== undefined && !isStrictFiniteNumber(m.location.ty)) return false;
+      }
+      for (const nf of ['tx', 'ty', 'x', 'y', 'day', 'year', 'seq', 'intensity']) {
+        if (m[nf] !== undefined && !isStrictFiniteNumber(m[nf])) return false;
+      }
+    }
+  }
+
+  if (tr.counters !== undefined) {
+    if (!isPlainObject(tr.counters)) return false;
+    for (const val of Object.values(tr.counters)) {
+      if (!isStrictNonNegNumber(val)) return false;
+    }
+  }
+
+  if (tr.adoptedMeta !== undefined) {
+    if (!isPlainObject(tr.adoptedMeta)) return false;
+    for (const m of Object.values(tr.adoptedMeta)) {
+      if (!isPlainObject(m)) return false;
+      for (const nf of ['adoptedDay', 'adoptedYear', 'violations']) {
+        if (m[nf] !== undefined && !isStrictFiniteNumber(m[nf])) return false;
+      }
+    }
+  }
+
+  return true;
+}
+
 function isValidModifiedTiles(mt) {
   if (Array.isArray(mt)) {
     for (let i = 0; i < mt.length; i++) {
@@ -232,7 +498,7 @@ function isValidModifiedTiles(mt) {
         row.length < 3 ||
         !Number.isSafeInteger(row[0]) ||
         !Number.isSafeInteger(row[1]) ||
-        !isPlainObject(row[2])
+        !isValidModifiedTilePatch(row[2])
       ) {
         return false;
       }
@@ -242,7 +508,7 @@ function isValidModifiedTiles(mt) {
   if (isPlainObject(mt)) {
     for (const [key, val] of Object.entries(mt)) {
       if (!isValidModifiedTileCoordKey(key)) return false;
-      if (!isPlainObject(val)) return false;
+      if (!isValidModifiedTilePatch(val)) return false;
     }
     return true;
   }
@@ -288,6 +554,36 @@ function isValidWorldShape(w) {
  */
 function isValidLingShuSave(obj) {
   if (!isPlainObject(obj)) return false;
+
+  // P0-01 拒绝不受支持的高版本或非法 schemaVersion（仅允许 1..4 整数）
+  if (obj.schemaVersion !== undefined && obj.schemaVersion !== null) {
+    if (typeof obj.schemaVersion !== 'number' || !Number.isInteger(obj.schemaVersion) || obj.schemaVersion < 1 || obj.schemaVersion > MAX_SCHEMA_VERSION) {
+      return false;
+    }
+  }
+  if (obj.meta !== undefined && obj.meta !== null) {
+    if (!isPlainObject(obj.meta)) return false;
+    if (obj.meta.schemaVersion !== undefined && obj.meta.schemaVersion !== null) {
+      if (typeof obj.meta.schemaVersion !== 'number' || !Number.isInteger(obj.meta.schemaVersion) || obj.meta.schemaVersion < 1 || obj.meta.schemaVersion > MAX_SCHEMA_VERSION) {
+        return false;
+      }
+    }
+    // P0-02：非空 meta.savedAt 必须严格合法（严禁绕道回退 savedAtMs）
+    if (obj.meta.savedAt !== undefined && obj.meta.savedAt !== null && obj.meta.savedAt !== '') {
+      if (parseValidTimestampMs(obj.meta.savedAt) === null) return false;
+    }
+    // P0-02 / P1-05：savedAtMs 严禁小数与越界；saveRev 严禁小数、负数及 >= MAX_SAFE_INT
+    if (obj.meta.savedAtMs !== undefined && obj.meta.savedAtMs !== null) {
+      if (!isValidSavedAtMs(obj.meta.savedAtMs)) return false;
+    }
+    if (obj.meta.saveRev !== undefined && obj.meta.saveRev !== null) {
+      if (!isValidSaveRev(obj.meta.saveRev)) return false;
+    }
+  }
+  if (obj.savedAtMs !== undefined && obj.savedAtMs !== null) {
+    if (!isValidSavedAtMs(obj.savedAtMs)) return false;
+  }
+
   if (!isPlainObject(obj.player)) return false;
   if (!isPlainObject(obj.worlds)) return false;
   if (!isValidWorldShape(obj.worlds.surface)) return false;
@@ -311,6 +607,10 @@ function isValidLingShuSave(obj) {
   if (obj.player.inv !== undefined && !isPlainObject(obj.player.inv)) return false;
   if (obj.player.inventory !== undefined && !isPlainObject(obj.player.inventory)) return false;
   if (obj.stats !== undefined && obj.stats !== null && !isPlainObject(obj.stats)) return false;
+  if (!isValidEcologySection(obj.ecology)) return false;
+  if (!isValidPassSiegeSection(obj.passSiege)) return false;
+  if (!isValidTraditionsSection(obj.traditions)) return false;
+  if (!isValidTraditionsSection(obj.sectTraditions)) return false;
 
   return true;
 }
@@ -407,28 +707,47 @@ function areSavesCanonicallyEqual(aObj, bObj) {
 }
 
 /**
- * 提取存档单调版本戳 (tsMs, rev)：解析 ISO-8601 / 正数 epoch ms / 纯数字毫秒串 与可选整数 meta.saveRev
+ * 解析合法毫秒时间戳（严格校验整数与 (0, Date.UTC(9999,0,1)] 区间，杜绝 9000000000000000 / 小数 / 贴边越界）
+ */
+function parseValidTimestampMs(raw) {
+  if (typeof raw === 'number') {
+    return isValidSavedAtMs(raw) ? raw : null;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const num = Number(trimmed);
+      return isValidSavedAtMs(num) ? num : null;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= MAX_VALID_DATE_MS ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * 提取存档单调版本戳 (tsMs, rev)：
+ * - 若存在非空 meta.savedAt 则严守其解析结果（非法时绝不绕道回退 savedAtMs）；
+ * - 否则按 meta.savedAtMs -> 顶层 savedAtMs 严格取安全整数；
+ * - meta.saveRev 严格要求 0 <= rev < MAX_SAFE_INT 非负安全整数。
  */
 function extractSaveOrderStamp(saveObj) {
   const meta = isPlainObject(saveObj?.meta) ? saveObj.meta : null;
   let tsMs = null;
   let rev = null;
   if (meta) {
-    if (typeof meta.savedAt === 'string' && meta.savedAt.trim()) {
-      const trimmed = meta.savedAt.trim();
-      if (/^\d+$/.test(trimmed)) {
-        const num = Number(trimmed);
-        if (Number.isFinite(num) && num > 0) tsMs = num;
-      } else {
-        const parsed = Date.parse(trimmed);
-        if (Number.isFinite(parsed) && parsed > 0) tsMs = parsed;
-      }
-    } else if (typeof meta.savedAt === 'number' && Number.isFinite(meta.savedAt) && meta.savedAt > 0) {
-      tsMs = meta.savedAt;
+    if (meta.savedAt !== undefined && meta.savedAt !== null && meta.savedAt !== '') {
+      tsMs = parseValidTimestampMs(meta.savedAt);
+    } else if (meta.savedAtMs !== undefined && meta.savedAtMs !== null) {
+      tsMs = isValidSavedAtMs(meta.savedAtMs) ? meta.savedAtMs : null;
+    } else if (isPlainObject(saveObj) && saveObj.savedAtMs !== undefined && saveObj.savedAtMs !== null) {
+      tsMs = isValidSavedAtMs(saveObj.savedAtMs) ? saveObj.savedAtMs : null;
     }
-    if (typeof meta.saveRev === 'number' && Number.isSafeInteger(meta.saveRev)) {
+    if (isValidSaveRev(meta.saveRev)) {
       rev = meta.saveRev;
     }
+  } else if (isPlainObject(saveObj) && saveObj.savedAtMs !== undefined && saveObj.savedAtMs !== null) {
+    tsMs = isValidSavedAtMs(saveObj.savedAtMs) ? saveObj.savedAtMs : null;
   }
   return { tsMs, rev };
 }
@@ -447,15 +766,16 @@ function compareSaveOrder(aObj, bObj) {
   }
   if (aHasTs !== bHasTs) return aHasTs ? 1 : -1;
   if (a.rev !== null && b.rev !== null) return a.rev - b.rev;
+  if (a.rev !== null || b.rev !== null) return a.rev !== null ? 1 : -1;
   return 0;
 }
 
 /**
  * 统一判定写入顺序策略（accept | idempotent | reject）：
- * - 当现有已提交版本带有效戳 (ts > 0) 时：
- *   1. 新载荷无戳或不可解析 (ts <= 0) -> reject ('missing_order_metadata')
+ * - 当现有已提交版本带有效戳 (ts > 0) 或带有效修订号 (rev !== null，含 0) 时：
+ *   1. 新载荷缺顺序元数据 -> reject ('missing_order_metadata')
  *   2. 严格更旧 -> reject ('stale_save_rejected')
- *   3. 同戳同 rev：规范内容一致 -> idempotent（免二次写盘/免轮转/免二次写云）；内容不一致 -> reject ('equal_stamp_conflict')
+ *   3. 同戳同 rev（含 rev === 0）：规范内容一致 -> idempotent；内容分叉 -> reject ('equal_stamp_conflict')
  *   4. 严格更新 -> accept
  */
 function evaluateSaveOrderDecision(existingObj, incomingObj) {
@@ -491,7 +811,10 @@ function evaluateSaveOrderDecision(existingObj, incomingObj) {
   if (incHasTs) {
     return { status: 'accept' };
   }
-  if (cur.rev !== null && inc.rev !== null) {
+  if (cur.rev !== null) {
+    if (inc.rev === null) {
+      return { status: 'reject', code: 409, error: 'missing_order_metadata' };
+    }
     if (inc.rev < cur.rev) return { status: 'reject', code: 409, error: 'stale_save_rejected' };
     if (inc.rev > cur.rev) return { status: 'accept' };
     return areSavesCanonicallyEqual(existingObj, incomingObj)
@@ -532,6 +855,68 @@ function syncSaveToSteamCloud(slotOrFilename, jsonText) {
 }
 
 /**
+ * D3: 返回四态 Steam 云能力状态（steamClient === null 时严格返回 unavailable，绝不与云端空槽混淆）
+ */
+function getSteamCloudCapability() {
+  if (!steamClient || !steamClient.cloud) {
+    return {
+      status: 'unavailable',
+      available: false,
+      sdkInstalled: Boolean(steamStatus.sdkInstalled),
+      steamEnabled: Boolean(steamStatus.enabled),
+      reason: steamStatus.reason || 'steam_cloud_unavailable',
+    };
+  }
+  return {
+    status: 'ok',
+    available: true,
+    sdkInstalled: true,
+    steamEnabled: true,
+    reason: 'connected',
+  };
+}
+
+/**
+ * D3: 四态读取 Steam Cloud 存档：{ status: 'ok' | 'missing' | 'unavailable' | 'error', raw?, filename?, error? }
+ */
+function readSaveFromSteamCloudStatus(slotOrFilename) {
+  if (!steamClient || !steamClient.cloud) {
+    return { status: 'unavailable' };
+  }
+  const { canonical, legacy } = normalizeCloudSaveFilename(slotOrFilename);
+  const candidates = canonical === legacy ? [canonical] : [canonical, legacy];
+  try {
+    for (const filename of candidates) {
+      if (steamClient.cloud.fileExists(filename)) {
+        const content = steamClient.cloud.readFile(filename);
+        const raw = Buffer.isBuffer(content) ? content.toString('utf8') : String(content);
+        return { status: 'ok', raw, filename };
+      }
+    }
+    return { status: 'missing', filename: canonical };
+  } catch (err) {
+    console.warn('[SteamCloud] 读取失败:', err.message);
+    return { status: 'error', error: err.message, filename: canonical };
+  }
+}
+
+/**
+ * D2: 同戳异体冲突保全 — 将被拒绝的异体副本原子保存至 <slot>.conflict.json 供人工/玩家恢复，绝不改动主档与 .bak
+ */
+function preserveConflictSave(savesDir, slot, jsonText) {
+  try {
+    fs.mkdirSync(savesDir, { recursive: true });
+    const conflictName = `${slot}.conflict.json`;
+    const conflictPath = path.join(savesDir, conflictName);
+    atomicWriteTextFile(conflictPath, jsonText);
+    return { conflictSaved: true, conflictFile: conflictName };
+  } catch (err) {
+    console.warn('[SaveConflict] 保全冲突副本失败:', err.message);
+    return { conflictSaved: false, conflictFile: null };
+  }
+}
+
+/**
  * 严格读取 Steam Cloud 存档（读取 I/O 异常向上抛出供调用方按 fail-closed 中止）
  */
 function readSaveFromSteamCloudStrict(slotOrFilename) {
@@ -551,13 +936,8 @@ function readSaveFromSteamCloudStrict(slotOrFilename) {
  * 可选：尝试从 Steam Cloud 拉取存档（优先读 lingshu_<slot>.json，兼容旧版 <slot>.json）
  */
 function readSaveFromSteamCloud(slotOrFilename) {
-  if (!steamClient?.cloud) return null;
-  try {
-    return readSaveFromSteamCloudStrict(slotOrFilename);
-  } catch (err) {
-    console.warn('[SteamCloud] 读取失败:', err.message);
-  }
-  return null;
+  const res = readSaveFromSteamCloudStatus(slotOrFilename);
+  return res.status === 'ok' ? res.raw : null;
 }
 
 /**
@@ -599,21 +979,31 @@ function writeSteamCloudGuarded(savesDir, filename, content) {
     const diskState = readPrimarySaveStrict(path.join(savesDir, `${slot}.json`));
     if (diskState.parsed) {
       const diskDecision = evaluateSaveOrderDecision(diskState.parsed, incomingParsed);
-      if (diskDecision.status === 'reject') return false;
+      if (diskDecision.status === 'reject') {
+        if (diskDecision.error === 'equal_stamp_conflict') {
+          preserveConflictSave(savesDir, slot, content);
+        }
+        return false;
+      }
     }
   } catch (err) {
     console.warn('[SteamCloud] 磁盘主档读取异常，已中止云同步:', err.message);
     return false;
   }
 
-  // 2. 比对现有 Steam 云档（幂等直接返回 true 零二次写云；无戳/旧档/异体冲突一律返回 false）
+  // 2. 比对现有 Steam 云档（幂等直接返回 true 零二次写云；无戳/旧档/异体冲突一律返回 false，异体冲突保全 conflict.json）
   try {
     const existingCloudRaw = readSaveFromSteamCloudStrict(slot);
     if (existingCloudRaw !== null) {
       const existingCloudParsed = parseValidSaveText(existingCloudRaw);
       if (existingCloudParsed) {
         const cloudDecision = evaluateSaveOrderDecision(existingCloudParsed, incomingParsed);
-        if (cloudDecision.status === 'reject') return false;
+        if (cloudDecision.status === 'reject') {
+          if (cloudDecision.error === 'equal_stamp_conflict') {
+            preserveConflictSave(savesDir, slot, content);
+          }
+          return false;
+        }
         if (cloudDecision.status === 'idempotent') return true;
       }
     }
@@ -651,10 +1041,14 @@ function writeSaveWithBackup(savesDir, slot, dataObj) {
   const existingRaw = primary.raw;
   const existingParsed = primary.parsed;
 
-  // P0-C 接收端单调顺序锁 + 幂等同戳判定 + 无戳拒写 + 同戳异体拒写
+  // P0-C / D2 接收端单调顺序锁 + 幂等同戳判定 + 无戳拒写 + 同戳异体拒写并保全 <slot>.conflict.json
   if (existingParsed) {
     const decision = evaluateSaveOrderDecision(existingParsed, dataObj);
     if (decision.status === 'reject') {
+      let conflictInfo = { conflictSaved: false, conflictFile: null };
+      if (decision.error === 'equal_stamp_conflict') {
+        conflictInfo = preserveConflictSave(savesDir, slot, jsonText);
+      }
       return {
         ok: false,
         stale: true,
@@ -663,6 +1057,7 @@ function writeSaveWithBackup(savesDir, slot, dataObj) {
         backedUp: false,
         steamSynced: false,
         error: decision.error,
+        ...conflictInfo,
       };
     }
     if (decision.status === 'idempotent') {
@@ -790,6 +1185,7 @@ function listSavesWithBackupFallback(savesDir) {
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     if (entry.name.startsWith('.')) continue;
+    if (entry.name.endsWith('.conflict.json')) continue;
     if (entry.name.endsWith('.json')) {
       slotNames.add(entry.name.slice(0, -5));
     } else if (entry.name.endsWith('.json.bak')) {
@@ -844,10 +1240,55 @@ function listSavesWithBackupFallback(savesDir) {
   return slots;
 }
 
+/**
+ * 删除指定存档槽（同步清理主档、.bak 滚动备份、.conflict.json 冲突副本与 Steam 云端副本，杜绝旧备复活）
+ */
+function deleteSaveSlotWithBackup(savesDir, rawSlot) {
+  const slot = sanitizeSlot(rawSlot);
+  fs.mkdirSync(savesDir, { recursive: true });
+  const removedFiles = [];
+  for (const name of [`${slot}.json`, `${slot}.json.bak`, `${slot}.conflict.json`]) {
+    const p = path.join(savesDir, name);
+    try {
+      if (fs.existsSync(p)) {
+        fs.unlinkSync(p);
+        removedFiles.push(name);
+      }
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        throw err;
+      }
+    }
+  }
+
+  let steamDeleted = false;
+  if (steamClient?.cloud && typeof steamClient.cloud.deleteFile === 'function') {
+    const { canonical, legacy } = normalizeCloudSaveFilename(slot);
+    const candidates = canonical === legacy ? [canonical] : [canonical, legacy];
+    for (const filename of candidates) {
+      try {
+        if (steamClient.cloud.fileExists(filename)) {
+          if (steamClient.cloud.deleteFile(filename)) steamDeleted = true;
+        }
+      } catch (err) {
+        console.warn('[SteamCloud] 删除云存档失败:', filename, err.message);
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    slot,
+    deleted: removedFiles.length > 0 || steamDeleted,
+    removedFiles,
+    steamDeleted,
+  };
+}
+
 function setCommonHeaders(res) {
   res.setHeader('Cache-Control', 'no-store, must-revalidate');
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Player-Id');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 }
@@ -1064,6 +1505,27 @@ function startEmbeddedServer(gameRoot, savesDir) {
         return;
       }
 
+      // ---- API: 删除存档槽 (DELETE/POST /api/delete/:slot 或 DELETE /api/saves/:slot) ----
+      if (
+        ((method === 'DELETE' || method === 'POST') && pathname.startsWith('/api/delete/')) ||
+        (method === 'DELETE' && pathname.startsWith('/api/saves/'))
+      ) {
+        try {
+          const prefix = pathname.startsWith('/api/delete/') ? '/api/delete/' : '/api/saves/';
+          const rawSlot = pathname.slice(prefix.length);
+          const cleaned = String(rawSlot || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+          if (!cleaned) {
+            sendJson(res, 400, { ok: false, error: 'Invalid save slot' });
+            return;
+          }
+          const result = deleteSaveSlotWithBackup(savesDir, cleaned);
+          sendJson(res, 200, result);
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err.message });
+        }
+        return;
+      }
+
       // ---- API: 写入存档 (/api/save) — 严格校验 + 单调顺序锁 + 幂等去重 + fsync 原子写 + 自动滚动 .bak 备份 ----
       if (method === 'POST' && pathname === '/api/save') {
         try {
@@ -1078,6 +1540,7 @@ function startEmbeddedServer(gameRoot, savesDir) {
               steamSynced: false,
               slot: outcome.slot,
               error: outcome.error || 'stale_save_rejected',
+              ...(outcome.conflictSaved ? { conflictSaved: true, conflictFile: outcome.conflictFile } : {}),
             });
             return;
           }
@@ -1359,8 +1822,21 @@ function registerIpcHandlers(savesDir) {
     app.quit();
   });
 
-  // ---- Steamworks IPC 桥接（未安装 SDK 或 Steam 离线时零报错降级） ----
+  // ---- 6 槽存读档中心：删除槽位 IPC（同步清主档/.bak/.conflict/Steam云） ----
+  ipcMain.handle('save:delete', (_event, slot) => {
+    const cleaned = String(slot || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+    if (!cleaned) return { ok: false, error: 'Invalid save slot' };
+    try {
+      return deleteSaveSlotWithBackup(savesDir, cleaned);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  // ---- Steamworks IPC 桥接（未安装 SDK 或 Steam 离线时零报错降级并明确区分 unavailable） ----
   ipcMain.handle('steam:get-status', () => ({ ...steamStatus }));
+
+  ipcMain.handle('steam:get-cloud-capability', () => getSteamCloudCapability());
 
   ipcMain.handle('steam:get-player-name', () => {
     return steamClient?.localplayer?.getName?.() || null;
@@ -1393,6 +1869,11 @@ function registerIpcHandlers(savesDir) {
   ipcMain.handle('steam:cloud-read', (_event, filename) => {
     if (!steamClient?.cloud || !filename) return null;
     return readSaveFromSteamCloud(filename);
+  });
+
+  ipcMain.handle('steam:cloud-read-status', (_event, filename) => {
+    if (!filename) return { status: 'error', error: 'missing_filename' };
+    return readSaveFromSteamCloudStatus(filename);
   });
 }
 

@@ -1,10 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (v2.8.1) — Electron Preload Bridge
- * 通过 contextBridge 安全暴露桌面窗口控制、存档健康检查与统一 Steamworks 云存档桥接。
+ * 灵枢纪元：万象宗门 (v2.8.9) — Electron Preload Bridge
+ * 通过 contextBridge 安全暴露桌面窗口控制、存档健康检查与四态 Steamworks 云存档桥接。
  * - 统一云存档文件名格式：lingshu_<slot>.json
- * - 同时提供规范接口 steam.cloudWrite/cloudRead 与兼容别名 cloud.write/read
+ * - 规范提供 steam.getCloudCapability / steam.cloudReadStatus（四态: ok | missing | unavailable | error）
+ * - 同时保留 steam.cloudWrite/cloudRead 与兼容别名 cloud.write/read/getCapability/readStatus
  * 浏览器模式下该对象不存在，前端自动降级，零报错。
  */
 
@@ -20,11 +21,16 @@ function normalizeCloudFilename(rawName) {
   return `lingshu_${slot}.json`;
 }
 
+const getCloudCapability = () => ipcRenderer.invoke('steam:get-cloud-capability');
+
 const cloudWrite = (slotOrFilename, content) =>
   ipcRenderer.invoke('steam:cloud-write', normalizeCloudFilename(slotOrFilename), String(content ?? ''));
 
 const cloudRead = (slotOrFilename) =>
   ipcRenderer.invoke('steam:cloud-read', normalizeCloudFilename(slotOrFilename));
+
+const cloudReadStatus = (slotOrFilename) =>
+  ipcRenderer.invoke('steam:cloud-read-status', normalizeCloudFilename(slotOrFilename));
 
 contextBridge.exposeInMainWorld('lingshuDesktop', {
   isDesktop: true,
@@ -56,9 +62,10 @@ contextBridge.exposeInMainWorld('lingshuDesktop', {
     return () => ipcRenderer.removeListener('desktop:fullscreen-changed', listener);
   },
 
-  /** 动态 Steamworks 能力桥接（未安装 steamworks.js 或 Steam 离线时安全返回 false/null） */
+  /** 动态 Steamworks 能力桥接（未安装 steamworks.js 或 Steam 离线时显式区分 unavailable，绝不与空槽混淆） */
   steam: {
     getStatus: () => ipcRenderer.invoke('steam:get-status'),
+    getCloudCapability,
     getPlayerName: () => ipcRenderer.invoke('steam:get-player-name'),
     unlockAchievement: (achievementId) =>
       ipcRenderer.invoke('steam:unlock-achievement', String(achievementId || '')),
@@ -66,11 +73,14 @@ contextBridge.exposeInMainWorld('lingshuDesktop', {
       ipcRenderer.invoke('steam:is-achievement-unlocked', String(achievementId || '')),
     cloudWrite,
     cloudRead,
+    cloudReadStatus,
   },
 
-  /** 兼容别名（与 steam.cloudWrite / steam.cloudRead 共享同一 lingshu_<slot>.json 规范通道） */
+  /** 兼容别名（与 steam.* 共享同一 lingshu_<slot>.json 规范通道） */
   cloud: {
+    getCapability: getCloudCapability,
     write: cloudWrite,
     read: cloudRead,
+    readStatus: cloudReadStatus,
   },
 });

@@ -1,0 +1,117 @@
+﻿param(
+    [string]$ProjectName = "lingshu-era",
+    [switch]$SkipDeploy
+)
+
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$CfRoot = Join-Path $Root "cloudflare_deploy"
+$PublicDir = Join-Path $CfRoot "public"
+$FuncDir = Join-Path $CfRoot "functions\api"
+$NodeBin = "$env:USERPROFILE\.local\nodejs\node-v22.24.0-win-x64"
+if (Test-Path $NodeBin) { $env:Path = "$NodeBin;$env:Path" }
+
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+Write-Host "=== 1. Building clean Cloudflare Pages project at $CfRoot ==="
+if (Test-Path $CfRoot) { Remove-Item $CfRoot -Recurse -Force }
+New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "css") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "js") | Out-Null
+New-Item -ItemType Directory -Force -Path $FuncDir | Out-Null
+
+# Copy exact runtime assets (index.html + style.css + all 29 core JS + favicon.ico)
+Copy-Item (Join-Path $Root "index.html") (Join-Path $PublicDir "index.html") -Force
+Copy-Item (Join-Path $Root "css\style.css") (Join-Path $PublicDir "css\style.css") -Force
+if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
+    Copy-Item (Join-Path $Root "desktop\build\icon.ico") (Join-Path $PublicDir "favicon.ico") -Force
+}
+
+$CoreJs = @(
+    "achievements.js","audio.js","blueprints.js","bonds.js","config.js",
+    "cosmos.js","devconsole.js","ecology.js","entities.js","factions.js",
+    "factory.js","feedback.js","formation.js","game.js","intro.js",
+    "kinship.js","landmarks.js","llm.js","passSiege.js","portraits.js",
+    "realm.js","renderer.js","resonance.js","spacebattle.js","sprites.js",
+    "strategy.js","traditions.js","ui.js","world.js"
+)
+foreach ($f in $CoreJs) {
+    $src = Join-Path $Root "js\$f"
+    if (-not (Test-Path $src)) { throw "Missing core JS module: $src" }
+    Copy-Item $src (Join-Path $PublicDir "js\$f") -Force
+}
+
+# Write _headers (UTF-8 no BOM) for optimal Cloudflare CDN caching & security
+$HeadersContent = @"
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/index.html
+  Cache-Control: public, max-age=60, must-revalidate
+
+/js/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/css/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+"@
+[System.IO.File]::WriteAllText((Join-Path $PublicDir "_headers"), $HeadersContent, $Utf8NoBom)
+
+# Write Cloudflare Pages Function to cleanly handle /api/* without 404 console noise
+$FuncContent = @"
+export async function onRequest(context) {
+  const { request, params } = context;
+  const rawPath = Array.isArray(params.path) ? params.path.join('/') : (params.path || '');
+  const method = request.method.toUpperCase();
+  const json = (obj, status = 200) =>
+    new Response(JSON.stringify(obj), {
+      status,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
+
+  if (rawPath === 'health' && method === 'GET') {
+    return json({ ok: true, mode: 'cloudflare-pages', version: '2.9.1', coreJsCount: 29, storage: 'browser-localStorage' });
+  }
+  if (rawPath === 'saves' && method === 'GET') {
+    return json({ ok: true, slots: [], staticHost: true });
+  }
+  if (rawPath.startsWith('load/') && method === 'GET') {
+    return json({ ok: false, notFound: true, staticHost: true }, 200);
+  }
+  if (rawPath === 'save' && method === 'POST') {
+    return json({ ok: true, localSaved: false, staticHost: true, message: 'Saved in browser localStorage' });
+  }
+  if ((rawPath.startsWith('delete/') || rawPath === 'delete' || rawPath.startsWith('saves/')) && (method === 'DELETE' || method === 'POST')) {
+    return json({ ok: true, deleted: true, staticHost: true });
+  }
+  if (rawPath === 'feedback' && method === 'POST') {
+    return json({
+      ok: true,
+      id: 'cf-' + Date.now(),
+      staticHost: true,
+      message: '反馈已记录（Cloudflare Pages 托管模式）',
+    });
+  }
+  if (rawPath === 'llm') {
+    return json({ ok: false, error: 'llm_disabled_on_public_host' }, 403);
+  }
+  return json({ ok: false, error: 'not_found' }, 404);
+}
+"@
+[System.IO.File]::WriteAllText((Join-Path $FuncDir "[[path]].js"), $FuncContent, $Utf8NoBom)
+
+Write-Host "[OK] Cloudflare Pages project ready: 29/29 JS modules + favicon.ico + _headers + Pages Function!"
+if ($SkipDeploy) { exit 0 }
+
+Set-Location $CfRoot
+Write-Host "=== 2. Creating/checking Cloudflare Pages project '$ProjectName' ==="
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+wrangler pages project create $ProjectName --production-branch main 2>&1 | Out-Null
+$ErrorActionPreference = $prevEap
+Write-Host "=== 3. Deploying to Cloudflare Pages '$ProjectName' ==="
+wrangler pages deploy public --project-name $ProjectName --branch main --commit-dirty=true
+if ($LASTEXITCODE -ne 0) { throw "wrangler pages deploy failed" }

@@ -8,6 +8,8 @@ import * as WorldMod from './world.js';
 import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic, getCosmicRelicModifiers, getNgPlusModifiers } from './cosmos.js';
 import * as Kinship from './kinship.js';
 import * as FactoryMod from './factory.js';
+import * as PassSiegeMod from './passSiege.js';
+import * as TraditionsMod from './traditions.js';
 import { getCompanionOathBuff } from './bonds.js';
 import { openNpcDialogue } from './portraits.js';
 import {
@@ -21,7 +23,7 @@ import {
 export {
   FACTION_PROFILES, getFactionProfile, getOwnedFactionBonuses, triggerFactionTalk,
   executeFactionSpecialAction, canExecuteFactionSpecialAction, collectFactionSpecialtyTribute,
-  getOriginalFaction, getFactionRaidPlan,
+  getOriginalFaction, getFactionRaidPlan, getPassCaravanTradeBonus,
   UPGRADE_TIER_NAMES, FACTION_CONTRACTS, FACTION_UPGRADE_TREES, ARMY_DOCTRINES,
   ensureFactionUpgrades, getFactionContract, completeFactionContract,
   getFactionUpgradeInfo, upgradeFactionOrdnance, selectArmyDoctrine, getArmyUpgradeModifiers,
@@ -30,6 +32,43 @@ export {
   getFactionWars, getFactionAlliances,
   getActiveEnvoy, respondToEnvoy, deployAllyBloodMoonReinforcements, cleanupAllyReinforcements,
 } from './factions.js';
+
+// v2.9 四关镇山河与《南关一夜》转出，便于 UI 与外围模块统一调用
+export {
+  PASS_IDS, PASS_META, ensurePassSiegeState, resetPassSiegeState, syncAllPassNamesToWorld,
+  assignPassCommander, updatePassSieges, triggerPassSiege, maybeTriggerScheduledPassSiege,
+  resolveActivePassSiege, triggerNightOfSouthPass, resolveSouthPassChoice, getPassDefenseSummary,
+  getPassDisplayName, serializePassSiege, hydratePassSiege,
+} from './passSiege.js';
+
+function getTraditionModsSafe(game) {
+  try {
+    return typeof TraditionsMod.getTraditionModifiers === 'function'
+      ? (TraditionsMod.getTraditionModifiers(game) || {})
+      : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+/** P1-18：严守 World.findReachableSpawn 的门人/难民安全落点解析器（返回 null 时由调用方安全中止，绝不落入未检阻塞格） */
+function findSafeSectDiscipleSpawn(world, prefDx = 32, prefDy = 32) {
+  if (!world) return null;
+  const cx = (world.spawnX || 44) * TILE_SIZE + 16;
+  const cy = (world.spawnY || 44) * TILE_SIZE + 16;
+  const sectCenter = { x: cx, y: cy };
+  return resolveReachableSpawn(world, {
+    origin: sectCenter,
+    target: { x: cx + prefDx, y: cy + prefDy },
+    reachTarget: sectCenter,
+    unit: 'px',
+    minDistance: 0,
+    maxDistance: 180,
+    clearanceRadius: 0,
+    avoidRock: true,
+    isHostile: false,
+  });
+}
 
 function safeNgPlusMods(game) {
   try {
@@ -61,6 +100,99 @@ function clampWorldCoord(world, x, y) {
     x: Math.max(minX, Math.min(maxX, x)),
     y: Math.max(minY, Math.min(maxY, y)),
   };
+}
+
+/**
+ * MT-02 / MT-04：统一可达安全刷怪点解析器（严格委托 World.findReachableSpawn，绝不刷入山岩/水域/不可达孤岛；
+ * 无任何合法可达格时严格返回 null 交由调用方安全延后！）
+ */
+function resolveReachableSpawn(world, opts = {}) {
+  if (!world) return null;
+  if (typeof WorldMod.findReachableSpawn === 'function') {
+    return WorldMod.findReachableSpawn(world, {
+      avoidRock: true,
+      clearanceRadius: 0,
+      isHostile: true,
+      ...opts,
+    });
+  }
+  // 兜底（若 mock world 未导出 findReachableSpawn）：仍严格校验无山岩/非水域/非阻挡，无合法格返回 null
+  const ox = opts.origin?.x ?? ((world.spawnX ?? 44) * TILE_SIZE + 16);
+  const oy = opts.origin?.y ?? ((world.spawnY ?? 44) * TILE_SIZE + 16);
+  const minD = Math.max(0, Number(opts.minDistance) || 0);
+  const maxD = Math.max(minD + 64, Number(opts.maxDistance) || 480);
+  const clearance = Math.max(0, Math.floor(Number(opts.clearanceRadius) || 0));
+  const checkClear = (tx, ty) => {
+    for (let dy = -clearance; dy <= clearance; dy++) {
+      for (let dx = -clearance; dx <= clearance; dx++) {
+        if (!isValidLandSpawnTile(world, tx + dx, ty + dy)) return false;
+      }
+    }
+    return true;
+  };
+  const stepDist = Math.max(TILE_SIZE, Math.round((maxD - minD) / 6));
+  for (let d = minD; d <= maxD; d += stepDist) {
+    const samples = d === 0 ? 1 : 16;
+    for (let k = 0; k < samples; k++) {
+      const a = (k / samples) * Math.PI * 2;
+      const rx = ox + Math.cos(a) * d;
+      const ry = oy + Math.sin(a) * d;
+      const pt = world.isInfinite ? { x: rx, y: ry } : clampWorldCoord(world, rx, ry);
+      const tx = Math.floor(pt.x / TILE_SIZE);
+      const ty = Math.floor(pt.y / TILE_SIZE);
+      if (checkClear(tx, ty)) {
+        return { tx, ty, x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 };
+      }
+    }
+  }
+  return null;
+}
+
+/** 尝试在西北雪原或宗门可达外围刷新冬季世界 Boss【昆仑独眼妖王】，绝不刷进山岩（无可达净空则安全延后） */
+export function trySpawnWinterBoss(game) {
+  const w = game?.worlds?.surface;
+  if (!w || !Array.isArray(game?.enemies?.surface)) return { spawned: false, deferred: true, reason: 'no_world' };
+  const sx = (w.spawnX ?? 44) * TILE_SIZE + 16;
+  const sy = (w.spawnY ?? 44) * TILE_SIZE + 16;
+  const sectCenter = { x: sx, y: sy };
+  const nwTarget = { x: sx - 16 * TILE_SIZE, y: sy - 16 * TILE_SIZE };
+
+  let pt = resolveReachableSpawn(w, {
+    origin: sectCenter,
+    target: nwTarget,
+    reachTarget: sectCenter,
+    unit: 'px',
+    minDistance: 320,
+    maxDistance: 720,
+    clearanceRadius: 1,
+    avoidRock: true,
+    isHostile: true,
+  });
+  if (!pt) {
+    // 备选放宽至单格净空（若周围狭谷偏窄），但依然严格避开山岩与水域且保证 4 向可达
+    pt = resolveReachableSpawn(w, {
+      origin: sectCenter,
+      target: nwTarget,
+      reachTarget: sectCenter,
+      unit: 'px',
+      minDistance: 260,
+      maxDistance: 720,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: true,
+    });
+  }
+  if (!pt) {
+    game._pendingWinterBoss = true;
+    return { spawned: false, deferred: true, reason: 'no_reachable_spawn' };
+  }
+  game._pendingWinterBoss = false;
+  const boss = createEnemy('boss_deerclops', pt.x, pt.y);
+  game.enemies.surface.push(boss);
+  game.audio?.play?.('boss');
+  game.addLog?.('❄️ 寒冬咆哮！【Boss·昆仑独眼妖王】踏破风雪现身宗门外围！', 'warn');
+  game.toast?.('❄️ 冬季Boss【昆仑独眼妖王】已降临宗门外围雪原！', 'warn');
+  return { spawned: true, deferred: false, boss, point: pt };
 }
 
 function adjustSettlementRelation(game, settlementId, delta) {
@@ -566,6 +698,7 @@ export function resetLegacyDiplomacyState(game) {
   game.sectMemories = [];
   game.cosmicForesight = null;
   game.sectFengshui = null;
+  game._pendingWinterBoss = false;
   return {
     lastLivingWorldDiploDay: null,
     lastRaidDay: null,
@@ -660,7 +793,12 @@ export function processLivingWorldDiplomacy(game, opts = {}) {
     gifted = true;
     const st = friendlyCities[Math.floor(Math.random() * friendlyCities.length)];
     const factionName = FACTIONS[st.faction]?.name || st.faction;
-    const creditGift = 75 + Math.floor(Math.random() * 55) + game.era * 15;
+    let passTollExtra = 0;
+    try {
+      const pSum = PassSiegeMod.getPassDefenseSummary(game);
+      if (pSum?.securedCount > 0) passTollExtra = pSum.securedCount * 10;
+    } catch (_) {}
+    const creditGift = 75 + Math.floor(Math.random() * 55) + game.era * 15 + passTollExtra;
     game.addItem('credits', creditGift);
 
     let extraTxt = '';
@@ -709,32 +847,49 @@ export function processLivingWorldDiplomacy(game, opts = {}) {
     daysSinceRaid >= 2 &&
     Math.random() < 0.45
   ) {
-    raided = true;
     const st = hostileCities[Math.floor(Math.random() * hostileCities.length)];
     const factionName = FACTIONS[st.faction]?.name || st.faction;
-    game._lastRaidDay = day;
 
     const plan = getFactionRaidPlan(game, st);
     const count = plan.kinds.length;
     const cx = world.spawnX * TILE_SIZE + 16;
     const cy = world.spawnY * TILE_SIZE + 16;
+    const sectCenter = { x: cx, y: cy };
     const baseAngle = Math.random() * Math.PI * 2;
     const scale = (1 + game.era * 0.12) * (plan.scaleMult || 1);
 
+    let spawnedCount = 0;
     for (let i = 0; i < count; i++) {
       const ang = baseAngle + (i - count / 2) * 0.18;
       const dist = 420 + Math.random() * 90;
-      const pt = clampWorldCoord(world, cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist);
+      const prefTarget = { x: cx + Math.cos(ang) * dist, y: cy + Math.sin(ang) * dist };
+      const pt = resolveReachableSpawn(world, {
+        origin: sectCenter,
+        target: prefTarget,
+        reachTarget: sectCenter,
+        unit: 'px',
+        minDistance: 260,
+        maxDistance: 620,
+        clearanceRadius: 0,
+        avoidRock: true,
+        isHostile: true,
+      });
+      if (!pt) continue;
       const kind = plan.kinds[i];
       const en = createEnemy(kind, pt.x, pt.y, scale);
       en.aggro = true;
       game.enemies.surface.push(en);
+      spawnedCount++;
     }
 
-    const leader = plan.profile ? `${plan.profile.leaderTitle}「${plan.profile.leaderName}」` : '';
-    game.audio?.play('warn');
-    game.toast(`⚔️ 敌对劫掠！【${st.name}】${plan.flavor ? '：' + plan.flavor : `派出 ${count} 名劫匪偷袭宗门`}！`, 'warn');
-    game.addLog(`⚔️ 九州军情：敌对势力【${factionName}·${st.name}】(关系 ${st.relation}) ${leader ? leader + '下令，' : ''}${count} 人劫掠队突袭山门！${plan.profile ? '（' + plan.profile.fightStyle + '）' : ''}攻占该城或遣使赠礼可根除袭扰！`, 'warn');
+    if (spawnedCount > 0) {
+      raided = true;
+      game._lastRaidDay = day;
+      const leader = plan.profile ? `${plan.profile.leaderTitle}「${plan.profile.leaderName}」` : '';
+      game.audio?.play('warn');
+      game.toast(`⚔️ 敌对劫掠！【${st.name}】${plan.flavor ? '：' + plan.flavor : `派出 ${spawnedCount} 名劫匪偷袭宗门`}！`, 'warn');
+      game.addLog(`⚔️ 九州军情：敌对势力【${factionName}·${st.name}】(关系 ${st.relation}) ${leader ? leader + '下令，' : ''}${spawnedCount} 人劫掠队突袭山门！${plan.profile ? '（' + plan.profile.fightStyle + '）' : ''}攻占该城或遣使赠礼可根除袭扰！`, 'warn');
+    }
   }
   return { skipped: false, gifted, raided };
 }
@@ -748,15 +903,12 @@ function onNewDay(game) {
     game.toast(`🗓️ 节气更迭：进入【${s.name}】！`, 'good');
     game.addLog(`节气轮回进入【${s.name}】，青云灵市物价随之波动。`, 'gold');
 
-    // 冬季有一定几率触发寒冬Boss【昆仑独眼妖王】警告
+    // 冬季触发寒冬Boss【昆仑独眼妖王】（MT-02：统一经 World.findReachableSpawn 解析无山岩可达点，绝不写死坐标刷进山岩）
     if (s.id === 'winter' && game.day >= 9) {
-      const w = game.worlds.surface;
-      const pt = clampWorldCoord(w, (w.spawnX - 18) * TILE_SIZE, (w.spawnY - 18) * TILE_SIZE);
-      game.enemies.surface.push(createEnemy('boss_deerclops', pt.x, pt.y));
-      game.audio?.play('boss');
-      game.addLog('❄️ 寒冬咆哮！【Boss·昆仑独眼妖王】现身西北雪原！', 'warn');
-      game.toast('❄️ 冬季Boss【昆仑独眼妖王】已降临西北方向！', 'warn');
+      trySpawnWinterBoss(game);
     }
+  } else if (game._pendingWinterBoss && SEASONS[game.seasonIdx]?.id === 'winter' && game.day >= 9) {
+    trySpawnWinterBoss(game);
   }
 
   // 更新天气
@@ -805,11 +957,27 @@ function onNewDay(game) {
   // 已归附势力每日专属特产朝贡（万宝金脉 / 玄天剑意 / 墨家非攻天工 / 赤炎重工 / 拔除血月灾源 / 南天星轨）
   try { collectFactionSpecialtyTribute(game); } catch (_) {}
 
+  // v2.9 四关商道每日关市税赋（每座稳固关隘每日为过关商队征收额外商税）
+  try { collectDailyPassCaravanToll(game); } catch (_) {}
+
   // 诸天星域（星球/星系/银河/星海/宇宙/多元宇宙）每日朝贡
   collectCosmicTribute(game);
 
   // 九州活世界外交事件（友好商队赠礼 + 敌对势力劫掠）
-  processLivingWorldDiplomacy(game);
+  const diploRes = processLivingWorldDiplomacy(game);
+
+  // P1-11：四关常规多阶段攻关（北/西/东/南完整 scout → warning → muster → assault）接入每日推进循环（严格遵守活跃/修缮/血月/冷却守卫）
+  if (!diploRes?.raided && typeof PassSiegeMod.maybeTriggerScheduledPassSiege === 'function') {
+    try {
+      const hostileCities = (game.settlements || []).filter((st) => isCityIndependent(st) && (st.relation || 0) < -30);
+      let preferredPassId = null;
+      if (hostileCities.length > 0) {
+        const picked = hostileCities[Math.floor(Math.random() * hostileCities.length)];
+        preferredPassId = getFactionRaidPlan(game, picked)?.targetPassId || null;
+      }
+      PassSiegeMod.maybeTriggerScheduledPassSiege(game, { source: 'daily', preferredPassId });
+    } catch (_) {}
+  }
 
   // 九州动态风云：六大势力 15 组双边关系每日演化、城际宣战/停战/复兴与外交使者派遣
   try { simulateDailyFactionWorld(game); } catch (_) {}
@@ -855,19 +1023,30 @@ function onNewDay(game) {
     if (treaty.daysLeft <= 0) game._cosmicTradeTreaty = null;
   }
 
-  // 每日少量补充新野生灵兽以保持生态繁荣
+  // 每日少量补充新野生灵兽以保持生态繁荣（MT-02：严格走 World.findReachableSpawn，绝不刷进山岩）
   const wildCount = game.beasts.filter(b => !b.tamed && b.hp > 0).length;
   if (wildCount < 6) {
     const w = game.worlds.surface;
     const pool = ['spirit_stag', 'armored_ox', 'thunder_tiger', 'azure_phoenix', 'xuanwu'];
     const sp = pool[Math.floor(Math.random() * pool.length)];
+    const cx = (w.spawnX ?? 44) * TILE_SIZE + 16;
+    const cy = (w.spawnY ?? 44) * TILE_SIZE + 16;
     const ang = Math.random() * Math.PI * 2;
-    const pt = clampWorldCoord(
-      w,
-      w.spawnX * TILE_SIZE + Math.cos(ang) * 520,
-      w.spawnY * TILE_SIZE + Math.sin(ang) * 520
-    );
-    game.beasts.push(createBeast(sp, pt.x, pt.y, false));
+    const sectCenter = { x: cx, y: cy };
+    const pt = resolveReachableSpawn(w, {
+      origin: sectCenter,
+      target: { x: cx + Math.cos(ang) * 520, y: cy + Math.sin(ang) * 520 },
+      reachTarget: sectCenter,
+      unit: 'px',
+      minDistance: 260,
+      maxDistance: 640,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: false,
+    });
+    if (pt) {
+      game.beasts.push(createBeast(sp, pt.x, pt.y, false));
+    }
   }
 }
 
@@ -918,6 +1097,8 @@ function isValidLandSpawnTile(world, tx, ty) {
     ? WorldMod.getTile(world, tx, ty, true)
     : ((tx >= 0 && ty >= 0 && tx < world.width && ty < world.height) ? world.tiles?.[ty]?.[tx] : null);
   if (!tile) return false;
+  if (typeof WorldMod.hasMountainRock === 'function' && WorldMod.hasMountainRock(tile)) return false;
+  if (tile.rock || tile.resource?.isMountainRock) return false;
   if (INVALID_SPAWN_GROUNDS.has(tile.ground)) return false;
   if (tile.building) {
     const def = BUILDINGS[tile.building.id];
@@ -933,8 +1114,42 @@ function isValidLandSpawnTile(world, tx, ty) {
   return true;
 }
 
-/** 血月刷怪与迷路回收通用陆地落点校验：最多尝试 12 次偏移，兜底出生点外围合法陆地 */
+/** 血月刷怪与迷路回收通用陆地落点校验：优先走 World.findReachableSpawn，严格避开山岩/水域/不可达孤岛，无合法格返回 null */
 function findSafeBloodMoonSpawn(world, cx, cy, baseAngle, baseDist = 420) {
+  if (!world) return null;
+  const sectCenter = { x: cx, y: cy };
+  const prefTarget = {
+    x: cx + Math.cos(baseAngle) * baseDist,
+    y: cy + Math.sin(baseAngle) * baseDist,
+  };
+  if (typeof WorldMod.findReachableSpawn === 'function') {
+    const isClose = baseDist <= 270;
+    const p1 = WorldMod.findReachableSpawn(world, {
+      origin: sectCenter,
+      target: prefTarget,
+      reachTarget: sectCenter,
+      unit: 'px',
+      minDistance: isClose ? Math.max(96, Math.round(baseDist * 0.65)) : 280,
+      maxDistance: isClose ? Math.min(295, Math.round(baseDist + 40)) : Math.max(520, Math.round(baseDist + 140)),
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: true,
+    });
+    if (p1) return { x: p1.x, y: p1.y };
+    const p2 = WorldMod.findReachableSpawn(world, {
+      origin: sectCenter,
+      target: prefTarget,
+      reachTarget: sectCenter,
+      unit: 'px',
+      minDistance: 64,
+      maxDistance: 290,
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: true,
+    });
+    return p2 ? { x: p2.x, y: p2.y } : null;
+  }
+
   const angleOffsets = [0, 0.14, -0.14, 0.28, -0.28, 0.44, -0.44, 0.65, -0.65, 0.95, -0.95, Math.PI];
   const distSteps = [0, -48, 48, -96, 80, -140, 110, -180, -64, 64, -120, -160];
   for (let attempt = 0; attempt < 12; attempt++) {
@@ -949,7 +1164,6 @@ function findSafeBloodMoonSpawn(world, cx, cy, baseAngle, baseDist = 420) {
       return { x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 };
     }
   }
-  // 兜底：在出生点外围 6~18 格再到 1~5 格螺旋扫描首块合法陆地，绝不落水或卡墙
   const sx = world?.spawnX ?? Math.floor(cx / TILE_SIZE);
   const sy = world?.spawnY ?? Math.floor(cy / TILE_SIZE);
   const radii = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 5, 4, 3, 2, 1];
@@ -963,7 +1177,7 @@ function findSafeBloodMoonSpawn(world, cx, cy, baseAngle, baseDist = 420) {
       }
     }
   }
-  return { x: sx * TILE_SIZE + 16, y: sy * TILE_SIZE + 16 };
+  return null;
 }
 
 function spawnSingleBloodMoonWave(game, bm) {
@@ -992,36 +1206,39 @@ function spawnSingleBloodMoonWave(game, bm) {
   const tag = `bm_d${game.day || 1}_w${bm.wave}_${Math.floor(Math.random() * 1e5)}`;
   bm.waveTag = tag;
 
+  let spawnedActual = 0;
   for (let i = 0; i < waveCount; i++) {
     const spread = ((i / Math.max(1, waveCount - 1)) - 0.5) * 0.72;
     const ang = bm.dirAngle + spread + (Math.random() - 0.5) * 0.12;
     const dist = 410 + Math.random() * 140;
     const pt = findSafeBloodMoonSpawn(w, cx, cy, ang, dist);
+    if (!pt) continue;
     const type = pool[i % pool.length];
     const en = createEnemy(type, pt.x, pt.y, scale);
     en.aggro = true;
     en._bloodMoonWaveTag = tag;
     en._bloodWaveTag = tag;
     game.enemies.surface.push(en);
+    spawnedActual++;
   }
 
   bm.phase = 'fighting';
   bm.prepTimer = 0;
   bm.stragglerTimer = 0;
-  bm.spawnedCount = waveCount;
-  bm.remaining = waveCount;
-  bm.totalSpawned = (bm.totalSpawned || 0) + waveCount;
+  bm.spawnedCount = spawnedActual;
+  bm.remaining = spawnedActual;
+  bm.totalSpawned = (bm.totalSpawned || 0) + spawnedActual;
 
   game.audio?.play?.('warn');
   const note = purged ? '（白骨尸煞坛已拔除，规模减半）' : '';
-  game.toast?.(`🩸 【血月第 ${bm.wave}/${bm.totalWaves} 波】${waveCount} 只魔物自【${bm.dirName}】来袭！`, 'warn');
-  game.addLog?.(`🩸 血月魔尸潮第 ${bm.wave}/${bm.totalWaves} 波爆发！${waveCount} 只魔物正从【${bm.dirName}】围攻宗门！${note}`, 'warn');
+  game.toast?.(`🩸 【血月第 ${bm.wave}/${bm.totalWaves} 波】${spawnedActual} 只魔物自【${bm.dirName}】来袭！`, 'warn');
+  game.addLog?.(`🩸 血月魔尸潮第 ${bm.wave}/${bm.totalWaves} 波爆发！${spawnedActual} 只魔物正从【${bm.dirName}】围攻宗门！${note}`, 'warn');
 
   // 第三波总攻：检测已完成羁绊终章誓约的伙伴，触发专属高光战场救场演出与【同心合剑】支援！
   if (bm.wave >= bm.totalWaves && !bm._oathRescueTriggered) {
     try { triggerBloodMoonOathRescue(game, bm); } catch (_) {}
   }
-  return waveCount;
+  return spawnedActual;
 }
 
 const OATH_COMPANION_META = {
@@ -1108,8 +1325,10 @@ export function triggerBloodMoonOathRescue(game, bm = null) {
     if (su) {
       su.hp = su.maxHp;
       const guardPt = findSafeBloodMoonSpawn(w, cx, cy, dirAngle, 165);
-      su.x = guardPt.x;
-      su.y = guardPt.y;
+      if (guardPt) {
+        su.x = guardPt.x;
+        su.y = guardPt.y;
+      }
       su.bubble = { text: callout.slice(0, 28), timer: 6.5 };
     }
     const rawDmg = Math.round(55 + (p?.realm || 1) * 28);
@@ -1280,6 +1499,7 @@ export function updateBloodMoonWave(game, dt) {
           bm.stragglerTimer = 0;
           farStragglers.forEach((en, idx) => {
             const pt = findSafeBloodMoonSpawn(w, cx, cy, bm.dirAngle + idx * 0.25, 255);
+            if (!pt) return;
             en.x = pt.x;
             en.y = pt.y;
             en.aggro = true;
@@ -1711,7 +1931,12 @@ export function getDiscipleMoodThoughts(game, disciple) {
     else if (env.lights === 0) push('dark', '长夜无灯，黑暗中似有低语', fear(-5));
   }
   const activeFest = getActiveFestival(game);
-  if (activeFest) push('festival_joy', `${activeFest.name}：张灯结彩喜气洋洋`, 10);
+  const tradMods = getTraditionModsSafe(game);
+  const tradFestMult = Math.max(1, Number(tradMods?.festivalBonusMult) || 1);
+  if (activeFest) push('festival_joy', `${activeFest.name}：张灯结彩喜气洋洋`, Math.round(10 * tradFestMult));
+  if ((Number(tradMods?.sectMoodRegenPerSec) || 0) > 0) {
+    push('tradition_bai_jia_yan', '百家宴俗：四时共庆烟火长宁', 5);
+  }
   const wid = game.weather?.id;
   if (wid === 'rain') push('rain', '灵雨润田，心旷神怡', 2);
   else if (wid === 'snow' && env.lights === 0 && env.stoves === 0) push('cold', '大雪封山，寒气侵骨', fear(-3));
@@ -1843,6 +2068,8 @@ export function updateDiscipleMoodThoughts(game, dt) {
   }
 
   const env = getMoodEnvironment(game);
+  const tradMods = getTraditionModsSafe(game);
+  const tradMoodRegen = Math.max(0, Number(tradMods?.sectMoodRegenPerSec) || 0);
   const permCount = game.disciples.filter(isPermanentSectDisciple).length;
   const hasBedBonus = permCount <= env.houseCap;
   for (const d of game.disciples) {
@@ -1853,7 +2080,7 @@ export function updateDiscipleMoodThoughts(game, dt) {
       d._moodDesired = clampNum(MOOD_BASELINE + sum, 5, 100);
     }
     const correction = d._moodDesired - nativeMoodTarget(game, d, hasBedBonus);
-    d.mood = clampNum((d.mood ?? 80) + correction * dt * 0.12, 0, 100);
+    d.mood = clampNum((d.mood ?? 80) + correction * dt * 0.12 + tradMoodRegen * dt, 0, 100);
     // 门人性格金句活态气泡（无其他气泡时每隔 22~38 秒偶发一句）
     tickDiscipleTraitBubble(game, d, dt);
   }
@@ -1991,7 +2218,9 @@ export function calculateSectFengshui(game, force = false) {
           case 'sprinkler': sprinklers++; break;
           case 'bed_house':
           case 'academy':
-          case 'med_bed': courtyard += 1.4; break;
+          case 'med_bed':
+          case 'memorial_stele':
+          case 'warning_bell': courtyard += 1.4; break;
           case 'stone_floor': courtyard += 0.25; break;
           case 'drill':
           case 'furnace':
@@ -2095,10 +2324,16 @@ export function spawnVisitingCaravan(game, force = false) {
 
   const w = game.worlds?.surface;
   const fs = calculateSectFengshui(game, true);
-  // 真实体现全档位风水奖惩：洞天福地 (+25%) 享 75 折 / 收购 +25%；凶级 (-5%) 商队加价 +5% / 收购折价 -5%
+  // 真实体现全档位风水奖惩 + 稳固关隘商道护航加成（每座稳固关隘额外提升车队收购溢价 +3%，最高 +12%）
   const rawBonus = typeof fs.caravanBonus === 'number' ? fs.caravanBonus : 0;
+  let securedPasses = 0;
+  try {
+    const pSum = PassSiegeMod.getPassDefenseSummary(game);
+    securedPasses = Math.max(0, Math.min(4, pSum?.securedCount || 0));
+  } catch (_) {}
+  const passTradeBonus = securedPasses * 0.03;
   const discountFactor = clampNum(+(1 - rawBonus).toFixed(4), 0.72, 1.15);
-  const buybackBoost = clampNum(+(1 + rawBonus).toFixed(4), 0.85, 1.30);
+  const buybackBoost = clampNum(+(1 + rawBonus + passTradeBonus).toFixed(4), 0.85, 1.42);
   const era = game.era || 0;
   const day = game.day || 1;
   const theme = CARAVAN_THEMES[(day + Math.floor(Math.random() * CARAVAN_THEMES.length)) % CARAVAN_THEMES.length];
@@ -2212,6 +2447,8 @@ export function spawnVisitingCaravan(game, force = false) {
     fengshuiScore: fs.score,
     fengshuiGrade: fs.grade,
     caravanBonus: rawBonus,
+    securedPasses,
+    passTollBonusPct: Math.round(passTradeBonus * 100),
     discountPct: Math.round((1 - discountFactor) * 100),
     priceModPct: Math.round((discountFactor - 1) * 100),
     buybackModPct,
@@ -2525,33 +2762,39 @@ export function syncFestivalState(game, dt = 0) {
   return active;
 }
 
-/** 读取当日佳节吉运倍率（已领赐福享 1.5×，佳节当日基础享 1.15×） */
+/** 读取当日佳节吉运倍率（已领赐福享 1.5×，佳节当日基础享 1.15×；叠加【百家宴】岁时传统 festivalBonusMult 加成！） */
 export function getFestivalMultipliers(game) {
   const active = getActiveFestival(game);
+  const tradMods = getTraditionModsSafe(game);
+  const tradFestMult = Math.max(1, Number(tradMods?.festivalBonusMult) || 1);
+  const scaleMult = (base) => Number((1 + (base - 1) * tradFestMult).toFixed(3));
+  const scaleLuck = (base) => Number((base * tradFestMult).toFixed(3));
   if (game?.festivalBuff && game.festivalBuff.day === (game.day || 1)) {
     return {
       active: true,
       festival: active || FESTIVALS[game.festivalBuff.festivalId] || null,
-      cropMult: game.festivalBuff.cropMult || 1.5,
-      cultMult: game.festivalBuff.cultMult || 1.5,
-      factoryMult: game.festivalBuff.factoryMult || 1.5,
-      reforgeLuck: game.festivalBuff.reforgeLuck || 0.25,
+      cropMult: scaleMult(game.festivalBuff.cropMult || 1.5),
+      cultMult: scaleMult(game.festivalBuff.cultMult || 1.5),
+      factoryMult: scaleMult(game.festivalBuff.factoryMult || 1.5),
+      reforgeLuck: scaleLuck(game.festivalBuff.reforgeLuck || 0.25),
+      traditionFestivalMult: tradFestMult,
     };
   }
   if (active) {
     return {
       active: true,
       festival: active,
-      cropMult: 1.15,
-      cultMult: 1.15,
-      factoryMult: 1.15,
-      reforgeLuck: 0.1,
+      cropMult: scaleMult(1.15),
+      cultMult: scaleMult(1.15),
+      factoryMult: scaleMult(1.15),
+      reforgeLuck: scaleLuck(0.1),
+      traditionFestivalMult: tradFestMult,
     };
   }
-  return { active: false, festival: null, cropMult: 1, cultMult: 1, factoryMult: 1, reforgeLuck: 0 };
+  return { active: false, festival: null, cropMult: 1, cultMult: 1, factoryMult: 1, reforgeLuck: 0, traditionFestivalMult: tradFestMult };
 }
 
-/** 领取本季佳节赐福（每季佳节限领 1 次：孔明灯×3 + 灵桂月饼×2 + 全宗心情+25 + 1.5×佳节吉运 + 放飞12盏孔明灯与烟花） */
+/** 领取本季佳节赐福（每季佳节限领 1 次：孔明灯×3 + 灵桂月饼×2 + 全宗心情+25 + 1.5×佳节吉运 + 放飞12盏孔明灯与烟花；叠加【百家宴】加成） */
 export function claimFestivalBlessing(game) {
   const fest = getActiveFestival(game);
   if (!game || !fest) {
@@ -2561,7 +2804,7 @@ export function claimFestivalBlessing(game) {
   }
   const claimedMap = ensureFestivalClaimedMap(game);
   if (claimedMap[fest.claimKey]) {
-    const reason = `本季【${fest.name}】佳节赐福已领取，请尽享当日 1.5× 吉运！`;
+    const reason = `本季【${fest.name}】佳节赐福已领取，请尽享当日佳节吉运！`;
     game.toast?.(`🏮 ${reason}`, 'warn');
     return { ok: false, alreadyClaimed: true, festival: fest, reason };
   }
@@ -2569,25 +2812,35 @@ export function claimFestivalBlessing(game) {
   claimedMap[fest.claimKey] = true;
   if (game.festivalActive) game.festivalActive.claimed = true;
 
+  // P1-17：接入【百家宴】岁时传统 festivalBonusMult（默认 1.0，确立百家宴后为 1.20）
+  const tradMods = getTraditionModsSafe(game);
+  const tradFestMult = Math.max(1, Number(tradMods?.festivalBonusMult) || 1);
+  const lanternQty = Math.max(3, Math.round(3 * tradFestMult));
+  const cakeQty = Math.max(2, Math.round(2 * tradFestMult));
+  const moodGain = Math.round(25 * tradFestMult);
+  const sanityGain = Math.round(35 * tradFestMult);
+  const qiGain = Math.round(40 * tradFestMult);
+  const cultGain = Math.round(60 * tradFestMult);
+
   const lanternKey = ITEMS.sky_lantern ? 'sky_lantern' : 'spirit_stone';
   const cakeKey = ITEMS.festival_cake ? 'festival_cake' : 'spirit_meal';
-  game.addItem?.(lanternKey, 3);
-  game.addItem?.(cakeKey, 2);
+  game.addItem?.(lanternKey, lanternQty);
+  game.addItem?.(cakeKey, cakeQty);
 
-  // 全宗常驻门人心情 +25、掌门修为 +60、道心与灵气回充（排除阵亡与临时援军）
+  // 全宗常驻门人心情、掌门修为、道心与灵气回充（排除阵亡与临时援军）
   for (const d of game.disciples || []) {
     if (isPermanentSectDisciple(d) && d.hp > 0) {
-      d.mood = Math.min(100, (d.mood ?? 80) + 25);
+      d.mood = Math.min(100, (d.mood ?? 80) + moodGain);
       d.hunger = Math.min(100, (d.hunger ?? 80) + 20);
     }
   }
   if (game.player) {
-    game.player.sanity = Math.min(100, (game.player.sanity ?? 100) + 35);
-    game.player.qi = Math.min(game.player.maxQi || 100, (game.player.qi || 0) + 40);
-    game.player.cult = (game.player.cult || 0) + 60;
+    game.player.sanity = Math.min(100, (game.player.sanity ?? 100) + sanityGain);
+    game.player.qi = Math.min(game.player.maxQi || 100, (game.player.qi || 0) + qiGain);
+    game.player.cult = (game.player.cult || 0) + cultGain;
   }
 
-  // 当日 1.5× 耕作 / 修为 / 产线佳节吉运
+  // 当日佳节吉运基值（getFestivalMultipliers 动态叠加百家宴倍率）
   game.festivalBuff = {
     festivalId: fest.id,
     name: fest.name,
@@ -2597,20 +2850,40 @@ export function claimFestivalBlessing(game) {
     factoryMult: 1.5,
     reforgeLuck: 0.25,
   };
-  addSectMemory(game, `${fest.name}赐福·阖宗欢庆`, 14, 1.5, `fest_bless_${fest.id}`);
+  addSectMemory(game, `${fest.name}赐福·阖宗欢庆`, Math.round(14 * tradFestMult), 1.5, `fest_bless_${fest.id}`);
   addSectChronicle(game, `全宗共领【${fest.name}】赐福，十二盏祈福孔明灯凌空映照山门！`, 'festival');
+
+  // 同步记录岁时庆典空间记忆（自然推动【百家宴】传世传统浮现）
+  try {
+    const w = game.worlds?.surface;
+    const tx = Number.isFinite(w?.spawnX) ? Math.floor(w.spawnX) : 44;
+    const ty = Number.isFinite(w?.spawnY) ? Math.floor(w.spawnY) : 44;
+    TraditionsMod.recordSpatialMemory?.(game, {
+      kind: 'festival',
+      encounterId: `fest_${fest.claimKey}`,
+      subjectId: 'player',
+      location: { tx, ty },
+      intensity: 55,
+      label: `阖宗共庆【${fest.name}】`,
+    });
+  } catch (_) {}
 
   // 放飞 12 盏孔明灯与 5 束烟花
   launchSkyLanterns(game, 12, 5);
   try { game.audio?.play?.('achievement'); } catch (_) { game.audio?.play?.('gong'); }
 
-  const msg = `${fest.icon} 领取【${fest.name}】佳节赐福！获得 祈福孔明灯×3、灵桂月饼×2，全宗心情 +25，当日耕作/修为/产线 1.5×！`;
+  const effMult = getFestivalMultipliers(game);
+  const tradTxt = tradFestMult > 1 ? `（百家宴加持 ${effMult.cropMult.toFixed(2)}×）` : '';
+  const msg = `${fest.icon} 领取【${fest.name}】佳节赐福！获得 祈福孔明灯×${lanternQty}、灵桂月饼×${cakeQty}，全宗心情 +${moodGain}，当日耕作/修为/产线 ${effMult.cropMult.toFixed(2)}×${tradTxt}！`;
   game.toast?.(msg, 'good');
   game.addLog?.(msg, 'gold');
   return {
     ok: true,
     festival: fest,
-    rewards: { [lanternKey]: 3, [cakeKey]: 2 },
+    rewards: { [lanternKey]: lanternQty, [cakeKey]: cakeQty },
+    moodGain,
+    cultGain,
+    traditionFestivalMult: tradFestMult,
     buff: game.festivalBuff,
     lanternsLaunched: 12,
     msg,
@@ -3500,9 +3773,10 @@ export function evaluateCompanionBonds(game) {
 // 奇遇事件刷怪：围绕宗门山门扇形刷出敌寇
 function spawnEventEnemies(g, kinds, distTiles = 12, tag = null) {
   const w = g.worlds?.surface;
-  if (!w) return [];
+  if (!w || !g.enemies?.surface) return [];
   const cx = w.spawnX * TILE_SIZE + 16;
   const cy = w.spawnY * TILE_SIZE + 16;
+  const sectCenter = { x: cx, y: cy };
   const baseAng = Math.random() * Math.PI * 2;
   const scale = 1 + (g.era || 0) * 0.12;
   const spawned = [];
@@ -3510,7 +3784,19 @@ function spawnEventEnemies(g, kinds, distTiles = 12, tag = null) {
     const kind = ENEMY_TYPES[rawKind] ? rawKind : 'zombie';
     const ang = baseAng + (i - kinds.length / 2) * 0.22;
     const dist = distTiles * TILE_SIZE + Math.random() * 60;
-    const pt = clampWorldCoord(w, cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist);
+    const prefTarget = { x: cx + Math.cos(ang) * dist, y: cy + Math.sin(ang) * dist };
+    const pt = resolveReachableSpawn(w, {
+      origin: sectCenter,
+      target: prefTarget,
+      reachTarget: sectCenter,
+      unit: 'px',
+      minDistance: Math.max(160, Math.round(dist * 0.55)),
+      maxDistance: Math.max(360, Math.round(dist + 180)),
+      clearanceRadius: 0,
+      avoidRock: true,
+      isHostile: true,
+    });
+    if (!pt) return;
     const en = createEnemy(kind, pt.x, pt.y, scale);
     en.aggro = true;
     if (tag) en._escortTag = tag;
@@ -3558,12 +3844,30 @@ export const STORY_EVENTS = [
       {
         label: '敞开山门接纳为正式门人（消耗 25 灵石币安家费，+1 门人）',
         run: (g) => {
-          if ((g.inv.credits || 0) < 25) { g.toast('灵石币不足25，改为免费收留！', 'good'); }
-          else g.inv.credits -= 25;
-          const w = g.worlds.surface;
-          const d = createDisciple(w.spawnX * TILE_SIZE + 40, w.spawnY * TILE_SIZE + 20, 'worker');
+          const w = g.worlds?.surface;
+          const pos = findSafeSectDiscipleSpawn(w, 40, 20);
+          if (!pos) {
+            g.toast?.('⚠️ 山门四周被山石阻塞，散修暂无法入谷，请先开辟空地！', 'warn');
+            return;
+          }
+          const refBonus = Math.max(0, Math.floor(Number(getTraditionModsSafe(g)?.refugeeWelcomeBonus) || 0));
+          if (refBonus > 0) {
+            g.toast?.('🏮 【归灯誓】明灯引路：散修感念宗门仁义，免安家费并携资入宗！', 'good');
+          } else if ((g.inv.credits || 0) < 25) {
+            g.toast('灵石币不足25，改为免费收留！', 'good');
+          } else {
+            g.inv.credits -= 25;
+          }
+          const d = createDisciple(pos.x, pos.y, 'worker');
+          if (refBonus > 0) {
+            d.level = (d.level || 1) + refBonus;
+            d.maxHp = (d.maxHp || 100) + refBonus * 15;
+            d.hp = d.maxHp;
+            d.mood = 100;
+            g.addItem?.('credits', 30 * refBonus);
+          }
           g.disciples.push(d);
-          g.addLog(`新门人【${d.name}】(${d.bg}·${d.trait.name}) 正式加入宗门！`, 'good');
+          g.addLog(`新门人【${d.name}】(${d.bg}·${d.trait.name}) 正式加入宗门！${refBonus > 0 ? `（归灯誓加成 Lv.${d.level}）` : ''}`, 'good');
         },
       },
       {
@@ -3661,9 +3965,14 @@ export const STORY_EVENTS = [
             g.toast('灵石币不足 80！', 'warn');
             return;
           }
+          const w = g.worlds?.surface;
+          const pos = findSafeSectDiscipleSpawn(w, -36, 20);
+          if (!pos) {
+            g.toast?.('⚠️ 山门外通路阻塞，护卫暂无法入宗！', 'warn');
+            return;
+          }
           g.inv.credits -= 80;
-          const w = g.worlds.surface;
-          const s = createDisciple(w.spawnX * TILE_SIZE - 36, w.spawnY * TILE_SIZE + 20, 'soldier');
+          const s = createDisciple(pos.x, pos.y, 'soldier');
           g.disciples.push(s);
           g.audio?.play('gong');
           g.addLog(`退役精锐护卫【${s.name}】宣誓效忠，加入宗门战团！`, 'gold');
@@ -3759,9 +4068,14 @@ export const STORY_EVENTS = [
       {
         label: '倒杯灵能冰美式顺手高薪挖角骑手！（消耗 50 灵币，招募一名【外卖剑修】精锐战兵）',
         run: (g) => {
+          const w = g.worlds?.surface;
+          const pos = findSafeSectDiscipleSpawn(w, 32, -24);
+          if (!pos) {
+            g.toast?.('⚠️ 山门四周暂无可通行空地，骑手暂未入列！', 'warn');
+            return;
+          }
           if ((g.inv.credits || 0) >= 50) g.inv.credits -= 50;
-          const w = g.worlds.surface;
-          const s = createDisciple(w.spawnX * TILE_SIZE + 32, w.spawnY * TILE_SIZE - 24, 'soldier');
+          const s = createDisciple(pos.x, pos.y, 'soldier');
           s.bg = '外卖剑修';
           s.speed = Math.max(s.speed, 128);
           g.disciples.push(s);
@@ -3868,7 +4182,18 @@ export const STORY_EVENTS = [
           const pool = ['spirit_stag', 'armored_ox', 'thunder_tiger', 'azure_phoenix'];
           const spId = pool[Math.floor(Math.random() * pool.length)];
           const w = g.worlds.surface;
-          const pt = clampWorldCoord(w, g.player.x + 56, g.player.y + 24);
+          const pOrigin = { x: g.player.x, y: g.player.y };
+          const pt = resolveReachableSpawn(w, {
+            origin: pOrigin,
+            target: { x: g.player.x + 56, y: g.player.y + 24 },
+            reachTarget: pOrigin,
+            unit: 'px',
+            minDistance: 32,
+            maxDistance: 160,
+            clearanceRadius: 0,
+            avoidRock: true,
+            isHostile: false,
+          }) || pOrigin;
           const b = createBeast(spId, pt.x, pt.y, true);
           g.beasts.push(b);
           g.stats.tamedCount = (g.stats.tamedCount || 0) + 1;
@@ -4118,11 +4443,16 @@ export const STORY_EVENTS = [
       {
         label: '借夜市烟火气广发英雄帖招贤纳士（免费招募 1 名新门人，全员心情 +20）',
         run: (g) => {
-          const w = g.worlds.surface;
-          const d = createDisciple(w.spawnX * TILE_SIZE + 28, w.spawnY * TILE_SIZE + 36, 'worker');
+          const w = g.worlds?.surface;
+          const pos = findSafeSectDiscipleSpawn(w, 28, 36);
+          if (!pos) {
+            g.toast?.('⚠️ 宗门广场暂无可通行落脚点，奇人暂无法入门！', 'warn');
+            return;
+          }
+          const d = createDisciple(pos.x, pos.y, 'worker');
           g.disciples.push(d);
           for (const m of g.disciples) {
-            if (m.hp > 0) m.mood = Math.min(100, (m.mood || 80) + 20);
+            if (isPermanentSectDisciple(m) && m.hp > 0) m.mood = Math.min(100, (m.mood || 80) + 20);
           }
           g.audio?.play('gong');
           g.addLog(`奇人【${d.name}】(${d.bg}·${d.trait.name}) 慕夜市烧烤之名而来，当场拜入本宗！`, 'good');
@@ -4355,17 +4685,41 @@ export const STORY_EVENTS = [
       {
         label: '收留护士长入门（+1 Lv.3 急救科护士门人，+3 战术绷带，全宗「仁心远播」+5 心情 3 日）',
         run: (g) => {
-          const w = g.worlds.surface;
-          const d = createDisciple(w.spawnX * TILE_SIZE + 24, w.spawnY * TILE_SIZE + 40, 'worker');
+          const w = g.worlds?.surface;
+          const pos = findSafeSectDiscipleSpawn(w, 24, 40);
+          if (!pos) {
+            g.toast?.('⚠️ 山门通路被山石阻隔，医护队暂无法进谷，已赠予紧急绷带！', 'warn');
+            g.addItem('bandage', 3);
+            return;
+          }
+          // P1-17：接入【归灯誓】难民欢迎传统加成 refugeeWelcomeBonus
+          const refBonus = Math.max(0, Math.floor(Number(getTraditionModsSafe(g)?.refugeeWelcomeBonus) || 0));
+          const d = createDisciple(pos.x, pos.y, 'worker');
           d.bg = '急救科护士';
-          d.level = 3;
-          d.maxHp += 20;
+          d.level = 3 + refBonus;
+          d.maxHp += 20 + refBonus * 15;
           d.hp = d.maxHp;
+          d.mood = 100;
           g.disciples.push(d);
-          g.addItem('bandage', 3);
-          addSectMemory(g, '宗门收留流民，仁心远播', 5, 3, 'refugee_kindness');
+          g.addItem('bandage', 3 + refBonus * 2);
+          if (refBonus > 0) {
+            g.addItem?.('credits', 45 * refBonus);
+            if (!g.stats) g.stats = {};
+            g.stats.sectReputation = (g.stats.sectReputation || 0) + 6 * refBonus;
+          }
+          addSectMemory(g, '宗门收留流民，仁心远播', 5 + refBonus * 3, 3, 'refugee_kindness');
+          try {
+            TraditionsMod.recordSpatialMemory?.(g, {
+              kind: 'refugee_shelter',
+              encounterId: `refugee_medics_d${Math.max(1, Math.floor(Number(g.day) || 1))}`,
+              subjectId: d.lifeId || String(d.id),
+              location: { tx: Math.floor(pos.x / TILE_SIZE), ty: Math.floor(pos.y / TILE_SIZE) },
+              intensity: 60,
+              label: `山门收留流民医护队【${d.name}】`,
+            });
+          } catch (_) {}
           g.audio?.play('gong');
-          g.addLog(`🩺 护士长【${d.name}】(急救科护士·${d.trait.name}) 拜入宗门，从此伤员有人照料！`, 'gold');
+          g.addLog(`🩺 护士长【${d.name}】(急救科护士·${d.trait.name}) 拜入宗门，从此伤员有人照料！${refBonus > 0 ? `（归灯誓迎民加成 Lv.${d.level}、+${45 * refBonus} 灵币）` : ''}`, 'gold');
         },
       },
       {
@@ -4713,16 +5067,120 @@ export const ALL_UNLOCK_KEYS = [
   'cavern', 'worldmap', 'oracle', 'tool_fish', 'tool_tranq', 'tool_belt',
 ];
 
+// v2.9《第四境·山河有忆》Cycle 5 渐进解锁系统键：在明确写入 game.unlockedSystems 前严格返回 false（未解锁彻底隐藏）
+export const CYCLE5_UNLOCK_KEYS = [
+  'pass_gatehouse',
+  'pass_command',
+  'mountain_engineering',
+  'ecology_survey',
+  'guardian_encounter',
+  'resonance_industry',
+  'sect_traditions',
+  'mountain_ascension',
+];
+
+const CYCLE5_UNLOCK_SET = new Set(CYCLE5_UNLOCK_KEYS);
+
 export function getUnlockChapterForKey(key) {
   return TUTORIAL_CHAPTERS.find(ch => Array.isArray(ch.unlocks) && ch.unlocks.includes(key)) || null;
 }
 
 export function isSystemUnlocked(game, key) {
   if (!key) return true;
+  // Cycle 5 全部 8 项解锁键在显式解锁进入 game.unlockedSystems 前严格返回 false（不受 tutorialDone 绕过）
+  if (CYCLE5_UNLOCK_SET.has(key)) {
+    if (!game || !Array.isArray(game.unlockedSystems)) return false;
+    return game.unlockedSystems.includes(key);
+  }
   if (!game || game.tutorialDone) return true;
   if (key === 'sandbox') return !!game.tutorialDone;
   if (!ALL_UNLOCK_KEYS.includes(key)) return true; // 例如 inventory / codex 永远开放
   return Array.isArray(game.unlockedSystems) && game.unlockedSystems.includes(key);
+}
+
+/** 幂等解锁指定系统键（供教学章节与 v2.9 Cycle 5 渐进解锁复用） */
+export function unlockSystemKey(game, key) {
+  if (!game || !key || typeof key !== 'string') return false;
+  if (!Array.isArray(game.unlockedSystems)) game.unlockedSystems = [];
+  if (game.unlockedSystems.includes(key)) return false;
+  game.unlockedSystems.push(key);
+  return true;
+}
+
+const CYCLE5_UNLOCK_NAMES = {
+  pass_gatehouse: '镇山关楼',
+  pass_command: '关将统筹',
+  mountain_engineering: '掏山建家与洞府营造',
+  ecology_survey: '四流域生态勘察',
+  guardian_encounter: '太古山灵交锋',
+  resonance_industry: '洞府共鸣工坊',
+  sect_traditions: '宗门传世传统',
+  mountain_ascension: '山腹洞府破境大典',
+};
+
+/**
+ * v2.9 Cycle 5 自然章节与里程碑渐进解锁：
+ * - Ch2 完成 (tutorialStep >= 2) → pass_gatehouse
+ * - Ch3 完成 (tutorialStep >= 3) → pass_command
+ * - Ch4 完成 (tutorialStep >= 4) → mountain_engineering, ecology_survey, resonance_industry
+ * - Ch5 完成 / 首场攻关 / 首次凿穿山岩 → guardian_encounter, sect_traditions, mountain_ascension
+ */
+export function evaluateCycle5Unlocks(game) {
+  if (!game) return [];
+  const step = Math.max(0, Math.floor(Number(game.tutorialStep) || 0));
+  const done = !!game.tutorialDone || step >= TUTORIAL_CHAPTERS.length;
+  const stats = game.stats || {};
+  // P1-16：优先读取真实山岩挖掘计数 stats.mountainRocksDug（兼容旧测试别名 rocksMined / mountainRocksMined）
+  const hasMinedMountain = (stats.mountainRocksDug || 0) >= 1
+    || (stats.rocksMined || 0) >= 1
+    || (stats.mountainRocksMined || 0) >= 1;
+  const hasPassSiege = (game.passSiege?.totalSiegesTriggered || 0) >= 1 || (stats.passSiegesWon || 0) >= 1;
+
+  const granted = [];
+  const grant = (k) => {
+    if (unlockSystemKey(game, k)) granted.push(k);
+  };
+
+  if (done || step >= 2) grant('pass_gatehouse');
+  if (done || step >= 3) grant('pass_command');
+  if (done || step >= 4) {
+    grant('mountain_engineering');
+    grant('ecology_survey');
+    grant('resonance_industry');
+  }
+  if (done || hasPassSiege || hasMinedMountain) {
+    grant('guardian_encounter');
+    grant('sect_traditions');
+    grant('mountain_ascension');
+  }
+
+  if (granted.length > 0) {
+    const labels = granted.map((k) => CYCLE5_UNLOCK_NAMES[k] || k).join(' · ');
+    game.addLog?.(`🏔️ 山河感悟：已解锁【${labels}】！`, 'gold');
+  }
+  return granted;
+}
+
+/** 每日征收稳固山隘的过关商队关市税赋（叠加 NG+ 商贸倍率；P1-13：记录 lastTollDay 防同日双领！） */
+export function collectDailyPassCaravanToll(game) {
+  if (!game) return { securedCount: 0, credits: 0 };
+  const day = Math.max(1, Math.floor(Number(game.day) || 1));
+  const psState = typeof PassSiegeMod.ensurePassSiegeState === 'function' ? PassSiegeMod.ensurePassSiegeState(game) : game.passSiege;
+  if (psState && psState.lastTollDay === day) {
+    return { securedCount: 0, credits: 0, alreadyCollected: true, day };
+  }
+  let summary = null;
+  try { summary = PassSiegeMod.getPassDefenseSummary(game); } catch (_) { return { securedCount: 0, credits: 0 }; }
+  if (!summary || !(summary.totalDailyToll > 0)) return { securedCount: summary?.securedCount || 0, credits: 0 };
+
+  const ngTrade = Number(safeNgPlusMods(game)?.tradeMult ?? safeNgPlusMods(game)?.tributeMult ?? 1);
+  const mult = Number.isFinite(ngTrade) && ngTrade > 0 ? ngTrade : 1;
+  const credits = Math.max(1, Math.round(summary.totalDailyToll * mult));
+  if (psState) psState.lastTollDay = day;
+  game.addItem?.('credits', credits);
+  game.audio?.play?.('coin');
+  game.addLog?.(`🏔️ 四关商道安靖（${summary.securedCount} 座稳固关隘）：过关商队缴纳每日关市税赋 +${credits} 灵石币！`, 'gold');
+  return { securedCount: summary.securedCount, credits, day, summary };
 }
 
 // 防卡关教学工业材料兜底（按缺失建筑动态核算缺口，杜绝软锁亦不可刷资源）
@@ -4898,9 +5356,13 @@ export function evaluateTutorial(game) {
     for (const k of ALL_UNLOCK_KEYS) {
       if (!game.unlockedSystems.includes(k)) game.unlockedSystems.push(k);
     }
+    evaluateCycle5Unlocks(game);
     game.tutorialProgress = { step: TUTORIAL_CHAPTERS.length, id: 'sandbox', cur: 1, target: 1, done: true };
     return null;
   }
+
+  // 即使当前章节未完成，也同步检测已达成章节与挖山/攻关里程碑对应的 Cycle 5 渐进解锁
+  evaluateCycle5Unlocks(game);
 
   const ch = TUTORIAL_CHAPTERS[game.tutorialStep];
   if (!ch) return null;
@@ -4972,6 +5434,8 @@ export function evaluateTutorial(game) {
     }
     game.tutorialProgress = { step: TUTORIAL_CHAPTERS.length, id: 'sandbox', cur: 1, target: 1, done: true };
   }
+  const newlyCycle5 = evaluateCycle5Unlocks(game);
+  for (const ck of newlyCycle5) newlyUnlocked.push(ck);
 
   game.audio?.play('gong');
   const unlockText = (ch.unlockNames || []).join(' · ');

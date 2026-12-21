@@ -1,8 +1,8 @@
 {
   "game": "LingShu Era: Myriad Sect",
-  "version": "2.8.8",
-  "total": 24,
-  "note": "api_name 与 js/achievements.js 1:1 严格一致，可直接逐条录入 Steamworks 后台「统计与成就 -> 成就」",
+  "version": "2.9.0",
+  "total": 28,
+  "note": "api_name 与 js/achievements.js 28 项成就 1:1 严格一致（v2.9 新增 4 项山河有忆成就），可直接逐条录入 Steamworks 后台「统计与成就 -> 成就」",
   "achievements": [
     {
       "index": 1,
@@ -267,6 +267,50 @@
       "description_zh": "亲率舰队通关三阶段【万界归源终极试炼】，证道星海归宗。",
       "name_en": "Origin of Myriad Realms",
       "description_en": "Lead your armada to victory in the 3-phase Apex Origin Trial."
+    },
+    {
+      "index": 25,
+      "api_name": "ACH_PASS_GATEHOUSE",
+      "chapter": 3,
+      "tier": "gold",
+      "hidden": false,
+      "name_zh": "四关镇岳",
+      "description_zh": "依托山脉关隘建成镇山关楼并任命守将镇守要冲。",
+      "name_en": "Warden of the Four Passes",
+      "description_en": "Construct a Mountain Pass Gatehouse and appoint a commander to defend the pass."
+    },
+    {
+      "index": 26,
+      "api_name": "ACH_GUARDIAN_PACT",
+      "chapter": 4,
+      "tier": "gold",
+      "hidden": false,
+      "name_zh": "山灵缔约",
+      "description_zh": "直面苏醒的太古守护山灵，以缔约、安抚或迁引平息山河之怒。",
+      "name_en": "Covenant of the Mountain Spirit",
+      "description_en": "Confront an awakened Ancient Mountain Guardian and resolve the encounter peacefully through pact, appeasement, or guidance."
+    },
+    {
+      "index": 27,
+      "api_name": "ACH_MOUNTAIN_SANCTUARY",
+      "chapter": 4,
+      "tier": "gold",
+      "hidden": false,
+      "name_zh": "洞天灵工",
+      "description_zh": "在亲手凿出的山腹洞府中建成地脉共鸣炉，打造灵工洞天。",
+      "name_en": "Sanctuary in the Stone",
+      "description_en": "Carve a mountain cavern sanctuary and build an active Leyline Resonance Furnace within."
+    },
+    {
+      "index": 28,
+      "api_name": "ACH_SECT_TRADITION",
+      "chapter": 4,
+      "tier": "gold",
+      "hidden": false,
+      "name_zh": "千年宗谱",
+      "description_zh": "确立宗门传世传统，令山河与门人共同铭记太初风骨。",
+      "name_en": "Chronicle of a Thousand Years",
+      "description_en": "Establish a lasting Sect Tradition born from the deeds and spatial memories of your disciples."
     }
   ]
 }
