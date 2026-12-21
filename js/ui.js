@@ -43,7 +43,15 @@ import * as Ecology from './ecology.js';
 import * as Resonance from './resonance.js';
 import * as PassSiege from './passSiege.js';
 import * as Traditions from './traditions.js';
-import { playOpeningPrologue } from './intro.js';
+import * as TerrainOps from './terrainOps.js';
+import * as Megastructures from './megastructures.js';
+import * as OrbitalDescent from './orbitalDescent.js';
+import * as RaidDirector from './raidDirector.js';
+import * as Anatomy from './anatomy.js';
+import * as ScavengeMod from './scavengeMod.js';
+import * as Vehicles from './vehicles.js';
+import * as Multiplayer from './multiplayer.js';
+import { playOpeningPrologue, openPrologueReplay } from './intro.js';
 
 const MODAL_LABELS = {
   inventory: '随身背包与宗门仓库 [E]',
@@ -58,6 +66,7 @@ const MODAL_LABELS = {
   realm: '程序化肉鸽秘境',
   caravan: '来访行商车队',
   saves: '宗门存读档中心',
+  coop: '联机共修房间',
   pause: '宗门系统菜单 [Esc]',
   quickload: '快速读档确认 [F8]',
 };
@@ -90,6 +99,16 @@ export class UIManager {
     this.bestiaryFilter = 'all';
     this.chronicleFilter = 'all';
     this.passEcoCollapsed = false;
+    this.v30WorldBarCollapsed = false;
+    this.selectedVehicleId = null;
+    this.selectedGroundPartId = 'armor_plate';
+    this.selectedOrbitalModId = 'hull_keel';
+    this._lastEdictSig = '';
+    this._lastOrbitalRibbonSig = '';
+    this._lastRaidRibbonSig = '';
+    this._lastVehicleHudSig = '';
+    this.coopChatOpen = false;
+    this._coopPollTimer = null;
     this._saveCenterConfirm = null;
     this._pauseConfirmTitle = false;
     this._saveCenterRenderSeq = 0;
@@ -123,7 +142,41 @@ export class UIManager {
     });
 
     document.getElementById('btnWatchIntro')?.addEventListener('click', () => {
-      playOpeningPrologue(g, null);
+      openPrologueReplay(g, null);
+    });
+
+    document.getElementById('btnOpenCoopTitle')?.addEventListener('click', () => {
+      g.audio?.play?.('click');
+      this.openModal('coop', null, { bypassLock: true });
+    });
+
+    document.getElementById('btnCoopHud')?.addEventListener('click', () => {
+      g.audio?.play?.('click');
+      this.openModal('coop', null, { bypassLock: true });
+    });
+
+    const chatBar = document.getElementById('coopChatBar');
+    const chatInp = document.getElementById('coopChatInput');
+    const sendQuickChat = (txt) => {
+      const clean = String(txt || '').trim();
+      if (!clean) return;
+      Multiplayer.sendChatBubble?.(g, clean);
+      if (chatInp) chatInp.value = '';
+      this.toggleCoopChatBar(false);
+    };
+    chatBar?.querySelectorAll('.coop-sig-btn').forEach(btn => {
+      btn.addEventListener('click', () => sendQuickChat(btn.dataset.sig || btn.textContent));
+    });
+    document.getElementById('btnCoopChatSend')?.addEventListener('click', () => sendQuickChat(chatInp?.value));
+    document.getElementById('btnCoopChatClose')?.addEventListener('click', () => this.toggleCoopChatBar(false));
+    chatInp?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendQuickChat(chatInp.value);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.toggleCoopChatBar(false);
+      }
     });
 
     document.getElementById('btnStartNew')?.addEventListener('click', () => {
@@ -780,6 +833,16 @@ export class UIManager {
     if ((p.speedBuffTimer || 0) > 0) tags.push('<span class="effect-tag buff">🦌 加速</span>');
     if (p.bleeding > 0) tags.push('<span class="effect-tag">🩸 流血</span>');
     if (p.infected > 0) tags.push('<span class="effect-tag">☣️ 尸毒</span>');
+    if (Array.isArray(g.anatomy?.conditions)) {
+      for (const c of g.anatomy.conditions) {
+        if (!c || (c.id === 'bleeding' && p.bleeding > 0) || (c.id === 'infection' && p.infected > 0)) continue;
+        const cdef = Anatomy.CONDITION_DEFS?.[c.id];
+        if (cdef) tags.push(`<span class="effect-tag">${cdef.icon} ${this._esc(cdef.name)}</span>`);
+      }
+    }
+    if ((g.anatomy?.heat || 0) >= 80) tags.push(`<span class="effect-tag">🔥 义体过热 ${Math.round(g.anatomy.heat)}%</span>`);
+    const activeBionics = Array.isArray(g.anatomy?.implants) ? g.anatomy.implants.filter(i => i?.active).length : 0;
+    if (activeBionics > 0) tags.push(`<span class="effect-tag buff">🦾 义体×${activeBionics}</span>`);
     if (p.inDarkness) tags.push('<span class="effect-tag">🌑 暗影</span>');
     if (g.hasWonderTaiji) tags.push('<span class="effect-tag buff">🏯 太极聚灵</span>');
 
@@ -839,11 +902,38 @@ export class UIManager {
     const hasNewTab = this._justUnlocked.size > 0;
     document.getElementById('btnOpenScroll')?.classList.toggle('just-unlocked', hasNewTab);
 
-    // 4. 浮动交互提示 + 仅在建造/统筹/攻城战术时显示细木条操作提示
+    // 4. 浮动交互提示 + 联机状态钮 + v3.0 条件战况/驾驶/移山敕令条 + 建造/统筹/攻城微条
+    const coopBtn = document.getElementById('btnCoopHud');
+    if (coopBtn) {
+      const mpSt = Multiplayer.getMultiplayerStatus?.(g);
+      if (mpSt?.connected) {
+        coopBtn.classList.add('online');
+        coopBtn.textContent = `🟢 ${mpSt.playerCount}人`;
+        coopBtn.title = `联机房【${mpSt.roomCode}】(${mpSt.playerCount}/${mpSt.maxPlayers}人 · 延迟${mpSt.rttMs || 0}ms) · Enter快捷聊天`;
+      } else if (mpSt?.connecting || mpSt?.reconnecting) {
+        coopBtn.classList.remove('online');
+        coopBtn.textContent = '🟡 连房中';
+        coopBtn.title = `正在连接房间【${mpSt.roomCode}】...`;
+      } else {
+        coopBtn.classList.remove('online');
+        coopBtn.textContent = '🌐 联机';
+        coopBtn.title = '多人实时联机共修（一键创建房间 / 复制链接邀友开黑）';
+        if (this.coopChatOpen) this.toggleCoopChatBar(false);
+      }
+    }
+    this._updateV30HudStrips();
     this._updateInteractionPrompt();
     const hint = document.getElementById('contextHintBar');
     if (hint) {
-      if (typeof g.buildSelection === 'string' && g.buildSelection.startsWith('__stamp__:')) {
+      if (g.activeEdictSelection) {
+        const edDef = OrbitalDescent.TERRAFORMING_EDICTS?.[g.activeEdictSelection];
+        hint.textContent = `${edDef?.icon || '☄️'} 天基敕令【${edDef?.name || g.activeEdictSelection}】· 左键点击大陆目标地块施放（影响半径 ${edDef?.radius || 3} 格）· 右键/Esc 取消`;
+        hint.classList.remove('hidden');
+      } else if (g.activeMegaSelection) {
+        const mDef = Megastructures.MEGASTRUCTURE_DEFS?.[g.activeMegaSelection];
+        hint.textContent = `${mDef?.icon || '🏗️'} 巨构奠基【${mDef?.name || g.activeMegaSelection} (${mDef?.width || 3}×${mDef?.height || 3})】· 左键平整空地铺设地基 · 右键/Esc 取消`;
+        hint.classList.remove('hidden');
+      } else if (typeof g.buildSelection === 'string' && g.buildSelection.startsWith('__stamp__:')) {
         const stId = g.buildSelection.slice('__stamp__:'.length);
         const st = Factory.FACTORY_STAMPS?.[stId];
         hint.textContent = `📐 一键产线模组：${st?.name || '产线模组'}（占地 ${st?.width || 5}×${st?.height || 2}） · 左键空地一键落地 · 右键取消`;
@@ -905,7 +995,9 @@ export class UIManager {
         const seedK = typeof g.getHotbarKeyLabelFor === 'function'
           ? g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice')
           : '[4]';
-        hintText = `点击东南侧发光湿润灵田直接播种（已手持 ${seedK} 灵稻种）`;
+        hintText = `东侧砸开补给箱爆神枪 · 或按 ${seedK} 播 3 格灵稻`;
+      } else if (hintText.length > 28) {
+        hintText = hintText.slice(0, 26) + '…';
       }
 
       const reliefChk = typeof Strategy.canClaimTutorialReliefKit === 'function'
@@ -914,13 +1006,13 @@ export class UIManager {
       const showRelief = !!reliefChk?.canClaim;
 
       boxEl.innerHTML = `
-        <div class="qr-line" title="${this._esc(hintText)}">
-          <span class="qr-text">${this._esc(ch?.shortTitle || '宗门启蒙')}</span>
+        <div class="qr-line" title="${this._esc(this._resolveDynamicHint(ch?.hint || ''))}">
+          <span class="qr-text">${this._esc(ch?.shortTitle || '启程')}</span>
           <span class="qr-count mono">${prog.cur}/${prog.target}</span>
         </div>
         <div class="qr-hint">${this._esc(hintText)}</div>
         <div class="qr-track"><div class="qr-fill" style="width:${pct}%"></div></div>
-        ${showRelief ? `<button id="btnQuestReliefKit" class="btn-relief-kit">🧰 缺料？领取教学工业器材包</button>` : ''}
+        ${showRelief ? `<button id="btnQuestReliefKit" class="btn-relief-kit">🧰 领器材包</button>` : ''}
       `;
       if (showRelief) {
         boxEl.querySelector('#btnQuestReliefKit')?.addEventListener('click', () => {
@@ -1067,6 +1159,7 @@ export class UIManager {
     const g = this.game;
     const hideFolderTabs = !g.running
       || this.currentModal === 'saves'
+      || this.currentModal === 'coop'
       || this.currentModal === 'pause'
       || this.currentModal === 'quickload';
     document.getElementById('scrollFolderTabs')?.classList.toggle('hidden', hideFolderTabs);
@@ -1102,6 +1195,7 @@ export class UIManager {
       || name === 'realm'
       || name === 'caravan'
       || name === 'saves'
+      || name === 'coop'
       || name === 'pause'
       || name === 'quickload'
       || opts.bypassLock;
@@ -1127,6 +1221,10 @@ export class UIManager {
       cancelAnimationFrame(this._worldMapRaf);
       this._worldMapRaf = null;
     }
+    if (this._coopPollTimer) {
+      clearInterval(this._coopPollTimer);
+      this._coopPollTimer = null;
+    }
     try { Portraits.stopAllShowcasePortraits?.(); } catch (_) {}
     this.currentModal = null;
     this.currentTab = null;
@@ -1142,6 +1240,10 @@ export class UIManager {
     if (this._worldMapRaf) {
       cancelAnimationFrame(this._worldMapRaf);
       this._worldMapRaf = null;
+    }
+    if (this._coopPollTimer) {
+      clearInterval(this._coopPollTimer);
+      this._coopPollTimer = null;
     }
     try { Portraits.stopAllShowcasePortraits?.(); } catch (_) {}
     const name = this.currentModal;
@@ -1173,9 +1275,17 @@ export class UIManager {
         ['defense', '🛡️ 镇魔城防'],
         ['wonder', '🌌 传世奇观'],
       ];
-      this.currentTab = this.currentTab || 'factory';
+      const showMegaTab = !!(
+        this.game._devGodMode
+        || this.game.isUnlocked('megastructures')
+        || (this.game.megastructures?.structures?.length > 0)
+        || (this.game.megastructures?.wrecks?.length > 0)
+      );
+      if (showMegaTab) tabs.push(['mega', '🚀 巨构与移山']);
+      if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'factory';
       this._renderTabs(tabsEl, tabs);
-      this._renderBuildBody(bodyEl, this.currentTab);
+      if (this.currentTab === 'mega') this._renderMegastructuresBody(bodyEl);
+      else this._renderBuildBody(bodyEl, this.currentTab);
     } else if (name === 'craft') {
       titleEl.textContent = '⚒️ 锻造炼丹与神兵法宝';
       const tabs = [
@@ -1184,9 +1294,25 @@ export class UIManager {
         ['armors', '🛡️ 护甲饰品'],
         ['bag', '🎒 随身服用'],
       ];
-      this.currentTab = this.currentTab || 'recipes';
+      const showAnatomyTab = !!(
+        this.game._devGodMode
+        || this.game.isUnlocked('anatomy_med')
+        || (this.game.anatomy?.conditions?.length > 0)
+        || (this.game.anatomy?.implants?.length > 0)
+        || (this.game.anatomy?.mutations?.length > 0)
+      );
+      const showModTab = !!(
+        this.game._devGodMode
+        || this.game.isUnlocked('scavenge_mod')
+        || (this.game.scavengeMod && Object.keys(this.game.scavengeMod.modsByEquip || {}).length > 0)
+      );
+      if (showAnatomyTab) tabs.push(['anatomy', '🫀 伤病·义体·血脉']);
+      if (showModTab) tabs.push(['modding', '🔧 拆解与武器改装']);
+      if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'recipes';
       this._renderTabs(tabsEl, tabs);
-      this._renderCraftBody(bodyEl, this.currentTab);
+      if (this.currentTab === 'anatomy') this._renderAnatomyBody(bodyEl);
+      else if (this.currentTab === 'modding') this._renderScavengeModBody(bodyEl);
+      else this._renderCraftBody(bodyEl, this.currentTab);
     } else if (name === 'tech') {
       const fullTech = this.game.isUnlocked('tech');
       titleEl.textContent = fullTech ? '🏛️ 科技 · 文明 · 修为三大演化树' : '☯️ 修为大道树与图鉴';
@@ -1218,9 +1344,23 @@ export class UIManager {
         ['disciples', '👥 门人分工与交谈'],
         ['beasts', '🐉 山海灵兽契约'],
       ];
-      this.currentTab = this.currentTab || 'army';
+      const showVehiclesTab = !!(
+        this.game._devGodMode
+        || this.game.isUnlocked('ground_vehicle')
+        || (this.game.vehicles?.vehicles?.length > 0)
+      );
+      const showOrbitalTab = !!(
+        this.game._devGodMode
+        || this.game.isUnlocked('orbital_ship')
+        || this.game.vehicles?.orbitalShip?.unlocked
+      );
+      if (showVehiclesTab) tabs.push(['vehicles', '🚗 战车拼装车库']);
+      if (showOrbitalTab) tabs.push(['orbital', '🛸 巡天母舰船坞']);
+      if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'army';
       this._renderTabs(tabsEl, tabs);
-      this._renderColonyBody(bodyEl, this.currentTab);
+      if (this.currentTab === 'vehicles') this._renderVehicleGarageBody(bodyEl);
+      else if (this.currentTab === 'orbital') this._renderOrbitalShipyardBody(bodyEl);
+      else this._renderColonyBody(bodyEl, this.currentTab);
     } else if (name === 'worldmap') {
       titleEl.textContent = '🗺️ 九州舆图 · 诸天星海与秘境';
       this._renderWorldMapBody(bodyEl);
@@ -1251,6 +1391,9 @@ export class UIManager {
     } else if (name === 'saves') {
       titleEl.textContent = '💾 宗门存读档中心（6 槽位）';
       this._renderSaveCenterBody(bodyEl);
+    } else if (name === 'coop') {
+      titleEl.textContent = '🌐 联机共修房间（免费实时同游 · 最多 8 人）';
+      this._renderCoopModalBody(bodyEl);
     } else if (name === 'pause') {
       titleEl.textContent = '⚙️ 宗门系统菜单';
       this._renderPauseBody(bodyEl);
@@ -2064,13 +2207,19 @@ export class UIManager {
       const locked = b.reqTech && !g.hasTech(b.reqTech);
       const reqName = b.reqTech ? (TECHS.find(t => t.id === b.reqTech)?.name || b.reqTech) : '';
       const card = document.createElement('div');
-      card.className = `item-card ${!locked ? '' : 'locked'}`;
+      card.className = `item-card item-card-compact ${!locked ? '' : 'locked'}`;
+      card.title = `${b.name}：${b.desc || ''}`;
+      const bPills = [];
+      if (b.powerGen) bPills.push(`<span class="compact-pill" style="color:#86efac;">⚡+${b.powerGen}W</span>`);
+      if (b.powerUse) bPills.push(`<span class="compact-pill" style="color:#fbbf24;">⚡-${b.powerUse}W</span>`);
+      if (b.hp) bPills.push(`<span class="compact-pill">❤️${b.hp}</span>`);
+      if (b.dmg) bPills.push(`<span class="compact-pill" style="color:#fca5a5;">⚔${b.dmg}</span>`);
+      if (b.light) bPills.push(`<span class="compact-pill" style="color:#fde047;">💡照明</span>`);
       card.innerHTML = `
         <div class="item-card-head">
           <span class="item-card-title">${this._pxIconHtml(b.id, b.icon, 'px-icon')} ${b.name}</span>
-          ${b.powerGen ? `<span class="badge-tag">+${b.powerGen}kW</span>` : b.powerUse ? `<span class="badge-tag">-${b.powerUse}kW</span>` : ''}
+          <div class="compact-stat-line">${bPills.join('')}</div>
         </div>
-        <div class="item-card-desc">${b.desc}</div>
         <div class="cost-row">${this._costHtml(b.cost)}</div>
       `;
       const btn = document.createElement('button');
@@ -2216,17 +2365,17 @@ export class UIManager {
         const maxC = locked ? 0 : maxBatchOf(r);
         const firstOut = Object.keys(r.out)[0];
         const card = document.createElement('div');
-        card.className = `item-card ${isFav ? 'unlocked' : ''}`;
+        card.className = `item-card item-card-compact ${isFav ? 'unlocked' : ''}`;
+        card.title = `${r.name}：${r.desc || ''}`;
         const outTxt = Object.entries(r.out).map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`).join(' ');
         card.innerHTML = `
           <div class="item-card-head">
             <span class="item-card-title">${this._pxIconHtml(firstOut, ITEMS[firstOut]?.icon || '⚗️', 'px-icon')} ${r.name}</span>
             <div style="display:flex;align-items:center;gap:4px;">
               <span class="badge-tag">${outTxt}</span>
-              <button type="button" class="recipe-fav-btn ${isFav ? 'fav' : ''}" title="${isFav ? '取消收藏' : '收藏并置顶此配方'}">${isFav ? '★' : '☆'}</button>
+              <button type="button" class="recipe-fav-btn ${isFav ? 'fav' : ''}" title="${isFav ? '取消收藏' : '收藏置顶'}">${isFav ? '★' : '☆'}</button>
             </div>
           </div>
-          <div class="item-card-desc">${r.desc}</div>
           <div class="cost-row">${this._costHtmlRich(r.in)}</div>
         `;
         card.querySelector('.recipe-fav-btn')?.addEventListener('click', () => {
@@ -2282,18 +2431,20 @@ export class UIManager {
         const rarityCls = validRarity ? `rarity-${validRarity}` : '';
         const effDmg = affInfo ? Math.round(w.dmg * safeMult) : w.dmg;
         const card = document.createElement('div');
-        card.className = `item-card ${equipped ? 'active-card' : owned ? 'unlocked' : ''} ${rarityCls}`;
+        card.className = `item-card item-card-compact ${equipped ? 'active-card' : owned ? 'unlocked' : ''} ${rarityCls}`;
+        card.title = `${w.name}：${w.desc || ''}`;
         card.innerHTML = `
           <div class="item-card-head">
             <span class="item-card-title">${this._pxIconHtml(w.id, w.icon, 'px-icon')} ${w.name}</span>
-            <span class="badge-tag">攻 ${effDmg}${affInfo && safeMult > 1 ? ` (${safeMult.toFixed(2)}×)` : ''}</span>
+            <div class="compact-stat-line">
+              <span class="compact-pill" style="color:#fca5a5;">⚔${effDmg}</span>
+              ${w.range ? `<span class="compact-pill">🎯${w.range}</span>` : ''}
+            </div>
           </div>
-          <div class="item-card-desc">${w.desc}</div>
           ${affInfo ? `
             <div class="reforge-affix-row">
               <span class="rarity-pill" style="color:${rarColor};background:${rarBg}">${this._esc(rarName)} ${safeMult.toFixed(2)}×</span>
               <span class="affix-pill" title="${this._esc(affInfo.affixDef?.desc || '')}">${affInfo.affixDef?.icon || '✨'} ${this._esc(affInfo.affixDef?.name || '灵纹')}</span>
-              <div style="width:100%;font-size:10px;color:var(--text-muted);line-height:1.35;">${this._esc(affInfo.affixDef?.desc || '')}</div>
             </div>
           ` : ''}
           ${!owned ? `<div class="cost-row">${this._costHtml(w.cost)}</div>` : ''}
@@ -2379,15 +2530,14 @@ export class UIManager {
         const validRarity = ['spirit', 'immortal', 'primordial'].includes(affInfo?.rarity) ? affInfo.rarity : '';
         const rarityCls = validRarity ? `rarity-${validRarity}` : '';
         const card = document.createElement('div');
-        card.className = `item-card ${equipped ? 'active-card' : owned ? 'unlocked' : ''} ${rarityCls}`;
+        card.className = `item-card item-card-compact ${equipped ? 'active-card' : owned ? 'unlocked' : ''} ${rarityCls}`;
+        card.title = `${a.name}：${a.desc || ''}`;
         card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">${this._pxIconHtml(a.id, a.icon, 'px-icon')} ${a.name}</span><span class="badge-tag">${a.slot === 'armor' ? `防${a.def} +${a.hpBonus}血` : '法宝饰品'}</span></div>
-          <div class="item-card-desc">${a.desc}</div>
+          <div class="item-card-head"><span class="item-card-title">${this._pxIconHtml(a.id, a.icon, 'px-icon')} ${a.name}</span><span class="badge-tag">${a.slot === 'armor' ? `🛡${a.def} ❤+${a.hpBonus}` : '✦法宝'}</span></div>
           ${affInfo ? `
             <div class="reforge-affix-row">
               <span class="rarity-pill" style="color:${rarColor};background:${rarBg}">${this._esc(rarName)} ${safeMult.toFixed(2)}×</span>
               <span class="affix-pill" title="${this._esc(affInfo.affixDef?.desc || '')}">${affInfo.affixDef?.icon || '✨'} ${this._esc(affInfo.affixDef?.name || '灵纹')}</span>
-              <div style="width:100%;font-size:10px;color:var(--text-muted);line-height:1.35;">${this._esc(affInfo.affixDef?.desc || '')}</div>
             </div>
           ` : ''}
           ${!owned ? `<div class="cost-row">${this._costHtml(a.cost)}</div>` : ''}
@@ -2609,13 +2759,15 @@ export class UIManager {
         const cls = done ? 'done' : canReq ? 'available' : 'locked';
         const node = document.createElement('div');
         node.className = `tech-node ${cls}`;
+        node.title = `${t.name}：${t.desc || ''}`;
         node.style.left = `${pos.x}px`;
         node.style.top = `${pos.y}px`;
+        const shortDesc = (t.desc || '').length > 18 ? `${t.desc.slice(0, 17)}…` : (t.desc || '');
         node.innerHTML = `
           <div class="tech-node-head">
             <span>${t.icon || (done ? '✅' : '📜')} ${t.name}</span>
           </div>
-          <div class="tech-node-desc">${t.desc}</div>
+          <div class="tech-node-desc">${this._esc(shortDesc)}</div>
           <div class="tech-node-foot">
             <span class="tech-cost-pill">${done ? '✓ 已掌握' : `📘 ${t.cost}`}</span>
             ${!done && canReq ? `<button class="btn-primary btn-sm" style="padding:2px 8px;font-size:10.5px;">研究</button>` : `<span style="font-size:10px;color:var(--text-muted)">${done ? '完备' : '🔒 未前置'}</span>`}
@@ -3747,6 +3899,11 @@ export class UIManager {
     passEcoWrap.className = 'v29-section-box hidden';
     bodyEl.appendChild(passEcoWrap);
 
+    // v3.0 紧凑可折叠「⚠️ 天机威胁 · 天外升维链 · 巡天母舰」战略面板（严格渐进隐藏）
+    const v30ThreatWrap = document.createElement('div');
+    v30ThreatWrap.className = 'v29-section-box hidden';
+    bodyEl.appendChild(v30ThreatWrap);
+
     const layout = document.createElement('div');
     layout.className = 'worldmap-layout';
 
@@ -3857,6 +4014,10 @@ export class UIManager {
 
       renderDiplomacyStrip();
       renderPassEcologyPanel();
+      this._renderV30WorldThreatPanel(v30ThreatWrap, () => {
+        renderScaleBar();
+        renderSidebar();
+      });
     };
 
     const renderPassEcologyPanel = () => {
@@ -4725,14 +4886,16 @@ export class UIManager {
         const price = getSellPrice(g, id);
         const mult = g.marketMults[id] || 1;
         const trend = mult >= 1.12 ? '📈高价' : mult <= 0.88 ? '📉低谷' : '➖平稳';
+        const fullDesc = this._itemDescWithCropMeta(id, def);
         const card = document.createElement('div');
-        card.className = 'item-card';
+        card.className = 'item-card item-card-compact';
+        card.title = `${def.name}：${fullDesc}`;
         card.innerHTML = `
           <div class="item-card-head">
             <span class="item-card-title">${this._pxIconHtml(id, def.icon, 'px-icon')} ${this._esc(def.name)} ×${qty}</span>
             <span class="badge-tag">${trend} 🪙${price}</span>
           </div>
-          <div class="item-card-desc">${this._esc(this._itemDescWithCropMeta(id, def))}</div>
+          <div class="compact-one-line">${this._esc(fullDesc)}</div>
         `;
         const row = document.createElement('div');
         row.className = 'market-btn-row';
@@ -4772,14 +4935,16 @@ export class UIManager {
       for (const id of visibleBuyIds) {
         const def = ITEMS[id];
         const price = getBuyPrice(g, id);
+        const fullDesc = this._itemDescWithCropMeta(id, def);
         const card = document.createElement('div');
-        card.className = 'item-card';
+        card.className = 'item-card item-card-compact';
+        card.title = `${def.name}：${fullDesc}`;
         card.innerHTML = `
           <div class="item-card-head">
             <span class="item-card-title">${this._pxIconHtml(id, def.icon, 'px-icon')} ${this._esc(def.name)}</span>
-            <span class="badge-tag">库存 ${Math.floor(g.inv[id] || 0)}</span>
+            <span class="badge-tag">🪙${price} · 持${Math.floor(g.inv[id] || 0)}</span>
           </div>
-          <div class="item-card-desc">${this._esc(this._itemDescWithCropMeta(id, def))}</div>
+          <div class="compact-one-line">${this._esc(fullDesc)}</div>
         `;
         const row = document.createElement('div');
         row.className = 'market-btn-row';
@@ -4953,11 +5118,12 @@ export class UIManager {
             <button id="btnImportSave" class="btn-secondary btn-sm" title="导入本地 JSON 存档文件">📥 导入存档 JSON</button>
             <input id="inputImportSaveFile" type="file" accept=".json,application/json" style="display:none;" />
             <button id="btnOpenCodexFromSet" class="btn-secondary btn-sm">📖 查阅《万象录》[H]</button>
+            <button id="btnReplayPrologueFromSet" class="btn-secondary btn-sm">🎬 重温开场序章</button>
             ${!g.tutorialDone ? '<button id="btnSkipFromSet" class="btn-primary btn-sm">🌌 解锁自由沙盒模式</button>' : ''}
             <button id="btnTriggerBlood" class="btn-danger btn-sm">🩸 召唤血月尸潮试炼</button>
           </div>
           <div style="margin-top:10px;display:flex;justify-content:flex-end;">
-            <span id="btnVersionDev" style="font-size:10.5px;color:var(--text-muted);opacity:0.65;cursor:pointer;" title="灵枢纪元内核版本">灵枢纪元 v1.0 · 万象内核</span>
+            <span id="btnVersionDev" style="font-size:10.5px;color:var(--text-muted);opacity:0.65;cursor:pointer;" title="灵枢纪元内核版本">灵枢纪元 v3.1 · 万象联机内核</span>
           </div>
         </div>
       `;
@@ -5091,6 +5257,10 @@ export class UIManager {
         reader.readAsText(f);
       });
       bodyEl.querySelector('#btnOpenCodexFromSet')?.addEventListener('click', () => this.openModal('codex'));
+      bodyEl.querySelector('#btnReplayPrologueFromSet')?.addEventListener('click', () => {
+        this.closeModal();
+        openPrologueReplay(g, null);
+      });
       bodyEl.querySelector('#btnSkipFromSet')?.addEventListener('click', () => { this.closeModal(); g.skipTutorial(); });
       bodyEl.querySelector('#btnTriggerBlood')?.addEventListener('click', () => {
         this.closeModal();
@@ -6064,5 +6234,1604 @@ export class UIManager {
       box.appendChild(btn);
     }
     document.getElementById('eventModalBackdrop').classList.remove('hidden');
+  }
+
+  // ===== v3.0.0 第五境：HUD 条件微条（移山敕令 / 战车驾驶 / 宇宙临凡 / 天机袭击，Day-1 严格隐藏） =====
+  _updateV30HudStrips() {
+    const g = this.game;
+    const onSurface = g.running && g.activeLayer === 'surface';
+
+    // 1) 宇宙舰队临凡 / 天外升维战况条
+    const odEl = document.getElementById('orbitalDescentRibbon');
+    if (odEl) {
+      const odActive = onSurface && !!OrbitalDescent.isOrbitalDescentActive?.(g);
+      const offAct = onSurface && g.raidDirector?.activeOffworld?.status === 'active' ? g.raidDirector.activeOffworld : null;
+      if (odActive) {
+        const info = OrbitalDescent.getOrbitalDescentHudInfo?.(g) || {};
+        const phaseTxt = info.phase === 'climax' ? '终末决战' : info.phase === 'engagement' ? '星海交锋' : info.phase === 'aftermath' ? '残骸扫荡' : '临凡逼近';
+        const strikeTxt = info.incomingStrikes > 0 ? ` · ⚠️ 光矛锁定 ${info.nextStrikeEta}s` : '';
+        const podTxt = info.incomingDropPods > 0 ? ` · ☄️ 空投×${info.incomingDropPods}` : '';
+        const sig = `od:${info.enemyShipCount}:${info.totalEnemyHp}:${info.totalEnemyShield}:${info.incomingStrikes}:${info.nextStrikeEta}:${info.incomingDropPods}:${info.railcannonCount}:${info.domeCount}:${phaseTxt}`;
+        if (this._lastOrbitalRibbonSig !== sig) {
+          this._lastOrbitalRibbonSig = sig;
+          odEl.innerHTML = '';
+          const txt = document.createElement('span');
+          txt.innerHTML = `🛸 <b>${this._esc(info.primaryEnemyName || '星海母舰临凡')}</b> (${phaseTxt}) · 敌舰×${this._safeInt(info.enemyShipCount, 0)} · 舰体 ${this._safeInt(info.totalEnemyHp, 0)}/${this._safeInt(info.totalEnemyMaxHp, 1)}${info.totalEnemyMaxShield > 0 ? ` · 盾 ${this._safeInt(info.totalEnemyShield, 0)}` : ''}${strikeTxt}${podTxt}`;
+          odEl.appendChild(txt);
+          if (info.railcannonCount > 0 && info.enemyShipCount > 0) {
+            const fireBtn = document.createElement('button');
+            fireBtn.type = 'button';
+            fireBtn.className = 'btn-mini btn-cyan';
+            fireBtn.style.marginLeft = '8px';
+            fireBtn.textContent = `⚡ 拒止炮反击 (×${info.railcannonCount})`;
+            fireBtn.addEventListener('click', () => {
+              OrbitalDescent.fireOrbitalRailcannon?.(g);
+              this.updateHud();
+            });
+            odEl.appendChild(fireBtn);
+          }
+        }
+        odEl.classList.remove('hidden');
+      } else if (offAct) {
+        const actDef = RaidDirector.OFFWORLD_ACTS?.[offAct.actId];
+        const scoutHp = offAct.orbitalScout ? Math.ceil(offAct.orbitalScout.hp || 0) : 0;
+        const sig = `off:${offAct.actId}:${offAct.remaining || 0}:${scoutHp}`;
+        if (this._lastOrbitalRibbonSig !== sig) {
+          this._lastOrbitalRibbonSig = sig;
+          odEl.innerHTML = '';
+          const txt = document.createElement('span');
+          txt.innerHTML = `${actDef?.icon || '🛰️'} <b>${this._esc(actDef?.name || offAct.name || '天外异变')}</b>${scoutHp > 0 ? ` · 侦察阵列耐久 ${scoutHp}` : ` · 剩余守卫 ${this._safeInt(offAct.remaining, 0)}`}`;
+          odEl.appendChild(txt);
+          if (offAct.actId === 'act2_orbital_scout' && Megastructures.hasCommissionedMegastructure?.(g, 'orbital_railcannon')) {
+            const shotBtn = document.createElement('button');
+            shotBtn.type = 'button';
+            shotBtn.className = 'btn-mini btn-cyan';
+            shotBtn.style.marginLeft = '8px';
+            shotBtn.textContent = '⚡ 拒止炮击落';
+            shotBtn.addEventListener('click', () => {
+              RaidDirector.fireRailcannonAtScout?.(g);
+              this.updateHud();
+            });
+            odEl.appendChild(shotBtn);
+          }
+        }
+        odEl.classList.remove('hidden');
+      } else {
+        odEl.classList.add('hidden');
+        this._lastOrbitalRibbonSig = '';
+      }
+    }
+
+    // 2) 天机袭击战术预警微条
+    const raidEl = document.getElementById('raidDirectorRibbon');
+    if (raidEl) {
+      const ar = onSurface && g.raidDirector?.activeRaid?.status === 'active' ? g.raidDirector.activeRaid : null;
+      if (ar) {
+        const tDef = RaidDirector.RAID_TACTICS?.[ar.tactic];
+        const pendingPods = Array.isArray(ar.dropPods) ? ar.dropPods.filter(p => p && !p.landed).length : 0;
+        const sig = `raid:${ar.id}:${ar.tactic}:${ar.remaining}:${pendingPods}`;
+        if (this._lastRaidRibbonSig !== sig) {
+          this._lastRaidRibbonSig = sig;
+          raidEl.innerHTML = `${tDef?.icon || '⚔️'} <b>天机袭击 · ${this._esc(tDef?.name || ar.name || '敌袭')}</b> · 余敌 <b>${this._safeInt(ar.remaining, 0)}</b>${pendingPods > 0 ? ` · ☄️ 空降舱×${pendingPods}` : ''}`;
+        }
+        raidEl.classList.remove('hidden');
+      } else {
+        raidEl.classList.add('hidden');
+        this._lastRaidRibbonSig = '';
+      }
+    }
+
+    // 3) 陆行战车驾驶微条（仅登车时显现）
+    const vehEl = document.getElementById('vehicleHudBar');
+    if (vehEl) {
+      const av = onSurface && !this.currentModal ? Vehicles.getActiveVehicle?.(g) : null;
+      if (av && av.stats) {
+        const spd = Math.round(Math.abs(av.speed || 0));
+        const hp = Math.round(av.hp ?? av.stats.hp ?? 0);
+        const maxHp = Math.max(1, Math.round(av.maxHp ?? av.stats.maxHp ?? 1));
+        const en = Math.round(av.energy || 0);
+        const maxEn = Math.max(1, Math.round(av.maxEnergy || 1));
+        const sig = `veh:${av.id}:${spd}:${hp}/${maxHp}:${en}/${maxEn}:${av.lightsOn ? 1 : 0}:${av.turretsOn ? 1 : 0}:${av.stats.turretCount || 0}`;
+        if (this._lastVehicleHudSig !== sig) {
+          this._lastVehicleHudSig = sig;
+          vehEl.innerHTML = '';
+          const infoSpan = document.createElement('span');
+          infoSpan.innerHTML = `🚗 <b>${this._esc(av.name)}</b> · 速 ${spd} · 护甲 ${hp}/${maxHp} · 储能 ${en}/${maxEn}${av.stats.turretCount > 0 ? ` · 炮塔×${av.stats.turretCount}` : ''}`;
+          const lightBtn = document.createElement('button');
+          lightBtn.type = 'button';
+          lightBtn.className = 'btn-mini';
+          lightBtn.textContent = av.lightsOn ? '🔦 灯:开' : '🔦 灯:关';
+          lightBtn.addEventListener('click', () => { av.lightsOn = !av.lightsOn; g.audio?.play?.('click'); this._lastVehicleHudSig = ''; this.updateHud(); });
+          const turBtn = document.createElement('button');
+          turBtn.type = 'button';
+          turBtn.className = 'btn-mini';
+          turBtn.textContent = av.turretsOn ? '🔫 炮:开' : '🔫 炮:关';
+          turBtn.addEventListener('click', () => { av.turretsOn = !av.turretsOn; g.audio?.play?.('click'); this._lastVehicleHudSig = ''; this.updateHud(); });
+          const garBtn = document.createElement('button');
+          garBtn.type = 'button';
+          garBtn.className = 'btn-mini btn-gold';
+          garBtn.textContent = '🔧 车库';
+          garBtn.addEventListener('click', () => this.openModal('colony', 'vehicles', { bypassLock: true }));
+          const exitBtn = document.createElement('button');
+          exitBtn.type = 'button';
+          exitBtn.className = 'btn-mini btn-danger';
+          exitBtn.textContent = '[F] 下车';
+          exitBtn.addEventListener('click', () => { Vehicles.toggleBoardVehicle?.(g, av.id); this._lastVehicleHudSig = ''; this.updateHud(); });
+          vehEl.append(infoSpan, lightBtn, turBtn, garBtn, exitBtn);
+        }
+        vehEl.classList.remove('hidden');
+      } else {
+        vehEl.classList.add('hidden');
+        this._lastVehicleHudSig = '';
+      }
+    }
+
+    // 4) 移山填海天基敕令快捷栏（严格渐进隐藏：未解锁或弹窗期间零显示）
+    const edEl = document.getElementById('edictQuickbar');
+    if (edEl) {
+      const showEdicts = onSurface
+        && !this.currentModal
+        && !g.activeEvent
+        && !g.npcDialogueOpen
+        && !g.spaceBattle?.active
+        && (
+          !!g._devGodMode
+          || g.isUnlocked('terraforming_edicts')
+          || !!Megastructures.hasCommissionedMegastructure?.(g, 'terraforming_nexus')
+          || !!g.vehicles?.orbitalShip?.stats?.isOperational
+        );
+      if (showEdicts) {
+        const list = OrbitalDescent.getTerraformingEdicts?.(g) || [];
+        const sig = list.map(e => `${e.id}:${e.unlocked ? 1 : 0}:${Math.ceil(e.cooldownRemaining || 0)}:${g.activeEdictSelection === e.id ? 1 : 0}`).join('|');
+        if (this._lastEdictSig !== sig) {
+          this._lastEdictSig = sig;
+          edEl.innerHTML = '';
+          const lbl = document.createElement('span');
+          lbl.style.cssText = 'font-size:10.5px;color:#d8b4fe;font-weight:700;margin-right:2px;';
+          lbl.textContent = '☄️ 天基敕令';
+          edEl.appendChild(lbl);
+          for (const ed of list) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `edict-pill-btn ${g.activeEdictSelection === ed.id ? 'active' : ''}`;
+            const cdSec = Math.ceil(ed.cooldownRemaining || 0);
+            btn.disabled = !ed.unlocked && !g._devGodMode;
+            btn.title = `${ed.name}：${ed.desc}${!ed.unlocked ? `\n（${ed.unlockHint || '需解锁对应巨构'}）` : ''}`;
+            btn.textContent = `${ed.icon} ${ed.name}${cdSec > 0 ? ` (${cdSec}s)` : ''}`;
+            btn.addEventListener('click', () => {
+              if (g.activeEdictSelection === ed.id) {
+                g.clearBuildSelection();
+                this._lastEdictSig = '';
+                this.updateHud();
+              } else {
+                g.selectTerraformingEdict(ed.id);
+                this._lastEdictSig = '';
+                this.updateHud();
+              }
+            });
+            edEl.appendChild(btn);
+          }
+        }
+        edEl.classList.remove('hidden');
+      } else {
+        edEl.classList.add('hidden');
+        this._lastEdictSig = '';
+      }
+    }
+  }
+
+  // ===== [I] 伤病诊疗 · 赛博灵枢义体 · 山海血脉蜕变 =====
+  _renderAnatomyBody(bodyEl) {
+    const g = this.game;
+    const sum = Anatomy.getAnatomySummary?.(g);
+    if (!sum) {
+      bodyEl.innerHTML = '<p style="color:var(--text-muted)">生理诊疗与灵枢义体模块暂未就绪。</p>';
+      return;
+    }
+
+    // 1) 五部位健康 + 活跃创伤精准救治
+    const sec1 = document.createElement('div');
+    sec1.className = 'v30-section';
+    sec1.innerHTML = `
+      <div class="v30-section-head">
+        <span class="v30-section-title">🫀 五部位体魄与创伤诊疗</span>
+        <span style="font-size:11px;color:var(--text-muted);">针对头颅/躯干/双臂/双腿/丹田对症施治，避免带伤远征</span>
+      </div>
+    `;
+    const partGrid = document.createElement('div');
+    partGrid.className = 'v30-anatomy-grid';
+    for (const part of sum.parts) {
+      const val = this._safeInt(part.value, 100);
+      const fillCls = val < 45 ? 'low' : val < 78 ? 'mid' : '';
+      const card = document.createElement('div');
+      card.className = `v30-body-part-card ${val < 75 ? 'injured' : ''}`;
+      card.title = part.effectDesc || '';
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;">
+          <span>${part.icon} ${this._esc(part.name)}</span>
+          <span class="mono" style="color:${val < 45 ? '#f87171' : val < 78 ? '#fbbf24' : '#38f9d7'}">${val}%</span>
+        </div>
+        <div class="v30-hp-bar"><div class="v30-hp-fill ${fillCls}" style="width:${Math.max(0, Math.min(100, val))}%"></div></div>
+        <div style="font-size:10px;color:var(--text-muted);line-height:1.35;">${this._esc(part.effectDesc || '')}</div>
+      `;
+      partGrid.appendChild(card);
+    }
+    sec1.appendChild(partGrid);
+
+    const condWrap = document.createElement('div');
+    condWrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:4px;';
+    if (!sum.conditions.length) {
+      condWrap.innerHTML = '<div style="font-size:11.5px;color:#86efac;">✅ 掌门当前体魄安泰，无流血、尸毒、骨折、冻伤或灵脉灼伤病灶。</div>';
+    } else {
+      for (const c of sum.conditions) {
+        const def = c.def || Anatomy.CONDITION_DEFS?.[c.id];
+        const partName = Anatomy.BODY_PARTS?.[c.part]?.name || c.part || '躯干';
+        const row = document.createElement('div');
+        row.className = 'v30-mini-card';
+        row.style.borderColor = def?.color || '#f87171';
+        row.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+            <b style="color:${def?.color || '#fca5a5'}">${def?.icon || '⚠️'} ${this._esc(def?.name || c.id)}（${this._esc(partName)} · 严重度 ${Math.round(c.severity || 0)}%）</b>
+            <span style="font-size:11px;color:var(--text-muted);">预计余 ${Math.ceil(c.timer || 0)}s</span>
+          </div>
+          <div style="font-size:11px;color:#d6cab5;">${this._esc(def?.desc || '')}</div>
+        `;
+        const actRow = document.createElement('div');
+        actRow.className = 'v29-btn-row';
+        const treats = def?.treatments || [];
+        let shownAny = false;
+        for (const tid of treats) {
+          const cnt = Math.floor(g.inv?.[tid] || 0);
+          if (cnt <= 0 && !g._devGodMode) continue;
+          shownAny = true;
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'btn-primary btn-sm';
+          b.textContent = `💊 使用 ${ITEMS[tid]?.name || tid} (余${cnt})`;
+          b.addEventListener('click', () => {
+            Anatomy.treatCondition?.(g, tid, c.id);
+            g.syncBackpack?.();
+            this.renderModal();
+          });
+          actRow.appendChild(b);
+        }
+        if (!shownAny) {
+          const hint = document.createElement('span');
+          hint.style.cssText = 'font-size:11px;color:#fbbf24;';
+          const needNames = treats.slice(0, 3).map(id => ITEMS[id]?.name || id).join(' / ');
+          hint.textContent = `背包暂无对症药物（可在炼丹合成或灵市制备：${needNames}）`;
+          actRow.appendChild(hint);
+        }
+        row.appendChild(actRow);
+        condWrap.appendChild(row);
+      }
+    }
+    sec1.appendChild(condWrap);
+    bodyEl.appendChild(sec1);
+
+    // 2) 赛博灵枢义体（8 种独立开关）
+    const sec2 = document.createElement('div');
+    sec2.className = 'v30-section orbital';
+    const sec2Head = document.createElement('div');
+    sec2Head.className = 'v30-section-head';
+    sec2Head.innerHTML = `
+      <span class="v30-section-title" style="color:#a7f3d0;">🦾 赛博灵枢义体（独立开关 · 储能 & 散热）</span>
+      <div class="v29-head-pills">
+        <span class="v29-pill jade">🔋 储能 ${Math.round(sum.energy)}/${Math.round(sum.maxEnergy)}</span>
+        <span class="v29-pill ${sum.overheated ? 'danger' : 'sky'}">🌡️ 热量 ${Math.round(sum.heat)}/100${sum.overheated ? ' · 过热!' : ''}</span>
+      </div>
+    `;
+    if ((g.inv?.battery || 0) > 0 || (g.inv?.power_cell || 0) > 0) {
+      const chgBtn = document.createElement('button');
+      chgBtn.type = 'button';
+      chgBtn.className = 'btn-secondary btn-sm';
+      chgBtn.textContent = '🔋 电池瞬充义体';
+      chgBtn.addEventListener('click', () => {
+        Anatomy.rechargeBionicEnergy?.(g, 1);
+        g.syncBackpack?.();
+        this.renderModal();
+      });
+      sec2Head.appendChild(chgBtn);
+    }
+    sec2.appendChild(sec2Head);
+
+    const bGrid = document.createElement('div');
+    bGrid.className = 'v30-subgrid';
+    const installedMap = new Map(sum.implants.map(im => [im.id, im]));
+    for (const def of Object.values(Anatomy.BIONIC_DEFS || {})) {
+      const inst = installedMap.get(def.id);
+      const itemKeys = [def.itemId, ...(def.altItemIds || [])];
+      const invQty = itemKeys.reduce((acc, k) => acc + Math.floor(g.inv?.[k] || 0), 0);
+      const card = document.createElement('div');
+      card.className = `v30-mini-card ${inst?.active ? 'active' : inst ? 'equipped' : ''}`;
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <b>${def.icon} ${this._esc(def.name)}</b>
+          <span class="badge-tag">${inst ? (inst.active ? '● 运行中' : '○ 待机') : (invQty > 0 ? `持有×${invQty}` : '未装配')}</span>
+        </div>
+        <div style="font-size:11px;color:#d6cab5;line-height:1.4;">${this._esc(def.desc)}</div>
+        <div style="font-size:10px;color:#93c5fd;">${this._esc(def.costDesc || '')}</div>
+      `;
+      const btnRow = document.createElement('div');
+      btnRow.className = 'v29-btn-row';
+      if (inst) {
+        const togBtn = document.createElement('button');
+        togBtn.type = 'button';
+        togBtn.className = inst.active ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
+        togBtn.textContent = inst.active ? '⏸ 关闭' : '⚡ 启动';
+        togBtn.addEventListener('click', () => {
+          Anatomy.toggleBionic?.(g, def.id);
+          this.renderModal();
+        });
+        const remBtn = document.createElement('button');
+        remBtn.type = 'button';
+        remBtn.className = 'btn-danger btn-sm';
+        remBtn.textContent = '拆下';
+        remBtn.addEventListener('click', () => {
+          Anatomy.removeBionic?.(g, def.id);
+          g.syncBackpack?.();
+          this.renderModal();
+        });
+        btnRow.append(togBtn, remBtn);
+      } else {
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = (invQty > 0 || g._devGodMode) ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+        addBtn.disabled = invQty <= 0 && !g._devGodMode;
+        addBtn.textContent = (invQty > 0 || g._devGodMode) ? '🔧 植入义体' : `需先在【合成】锻造 ${ITEMS[def.itemId]?.name || def.name}`;
+        addBtn.addEventListener('click', () => {
+          Anatomy.installBionic?.(g, def.id);
+          g.syncBackpack?.();
+          this.renderModal();
+        });
+        btnRow.appendChild(addBtn);
+      }
+      card.appendChild(btnRow);
+      bGrid.appendChild(card);
+    }
+    sec2.appendChild(bGrid);
+    bodyEl.appendChild(sec2);
+
+    // 3) 山海灵兽血脉变异（4 组互斥分支）
+    const sec3 = document.createElement('div');
+    sec3.className = 'v30-section';
+    const activeMutSet = new Set(sum.mutations.map(m => m.id));
+    sec3.innerHTML = `
+      <div class="v30-section-head">
+        <span class="v30-section-title" style="color:#fcd34d;">🧬 山海灵兽血脉蜕变（${activeMutSet.size}/${Anatomy.MAX_MUTATIONS || 4} · 同支互斥 · 强益伴代价）</span>
+      </div>
+    `;
+    const mGrid = document.createElement('div');
+    mGrid.className = 'v30-subgrid';
+    for (const def of Object.values(Anatomy.MUTATION_DEFS || {})) {
+      const hasIt = activeMutSet.has(def.id);
+      const blockedBy = def.exclusiveWith && activeMutSet.has(def.exclusiveWith)
+        ? Anatomy.MUTATION_DEFS?.[def.exclusiveWith]?.name
+        : null;
+      const card = document.createElement('div');
+      card.className = `v30-mini-card ${hasIt ? 'equipped' : ''}`;
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <b>${def.icon} ${this._esc(def.name)}</b>
+          <span class="badge-tag">${hasIt ? '✦ 已觉醒' : (blockedBy ? `与${blockedBy}互斥` : '可觉醒')}</span>
+        </div>
+        <div style="font-size:11px;color:#86efac;">✦ 收益：${this._esc(def.benefit || '')}</div>
+        <div style="font-size:11px;color:#fca5a5;">⚠ 代价：${this._esc(def.tradeoff || '')}</div>
+        ${!hasIt ? `<div class="cost-row">${this._costHtmlRich(def.cost)}</div>` : ''}
+      `;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (hasIt) {
+        btn.className = 'btn-secondary btn-sm';
+        btn.textContent = '🧹 洗髓净化此血脉';
+        btn.addEventListener('click', () => {
+          Anatomy.purgeMutation?.(g, def.id);
+          this.renderModal();
+        });
+      } else {
+        btn.className = 'btn-primary btn-sm';
+        btn.disabled = !!blockedBy;
+        btn.textContent = blockedBy ? `需先净化【${blockedBy}】` : `✨ 觉醒【${def.name}】`;
+        btn.addEventListener('click', () => {
+          Anatomy.awakenMutation?.(g, def.id);
+          g.syncBackpack?.();
+          this.renderModal();
+        });
+      }
+      card.appendChild(btn);
+      mGrid.appendChild(card);
+    }
+    sec3.appendChild(mGrid);
+    bodyEl.appendChild(sec3);
+  }
+
+  // ===== [I] 废墟拆解与神兵多槽改装 =====
+  _renderScavengeModBody(bodyEl) {
+    const g = this.game;
+    const sum = ScavengeMod.getScavengeModSummary?.(g);
+    if (!sum) {
+      bodyEl.innerHTML = '<p style="color:var(--text-muted)">废墟拆解与武器改装模块暂未就绪。</p>';
+      return;
+    }
+
+    const curWepId = sum.weaponId || g.player?.weapon || 'wood_sword';
+    const wepDef = EQUIPMENT.weapons?.[curWepId] || { id: curWepId, name: curWepId, icon: '⚔️', type: 'melee' };
+    const wepType = wepDef.type || (wepDef.ranged ? 'ranged' : 'melee');
+    const mods = sum.weaponModifiers || {};
+    const mag = sum.magazine;
+
+    // 1) 当前神兵改装槽 & 弹匣装填
+    const sec1 = document.createElement('div');
+    sec1.className = 'v30-section vehicle';
+    const head1 = document.createElement('div');
+    head1.className = 'v30-section-head';
+    head1.innerHTML = `
+      <span class="v30-section-title" style="color:#a7f3d0;">🔫 当前装备改装：${this._pxIconHtml(curWepId, wepDef.icon || '⚔️', 'px-icon-sm')} ${this._esc(wepDef.name)}</span>
+      <div class="v29-head-pills">
+        <span class="v29-pill sky">🔊 声波 ×${(mods.noiseMult || 1).toFixed(2)}</span>
+        ${mods.critBonus > 0 ? `<span class="v29-pill gold">🎯 暴击 +${Math.round(mods.critBonus * 100)}%</span>` : ''}
+        ${mods.projSpeedMult > 1 ? `<span class="v29-pill jade">⚡ 弹速 ×${mods.projSpeedMult.toFixed(2)}</span>` : ''}
+        ${mods.qiOnHit > 0 ? `<span class="v29-pill jade">✨ 命中回气 +${mods.qiOnHit}</span>` : ''}
+      </div>
+    `;
+    sec1.appendChild(head1);
+
+    if (mag) {
+      const magBar = document.createElement('div');
+      magBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:6px 9px;background:rgba(12,18,22,0.85);border:1px solid rgba(148,163,184,0.3);border-radius:2px;font-size:11.5px;';
+      const reserve = Math.floor(g.inv?.ammo || 0);
+      magBar.innerHTML = `<span>📦 弹匣容量：<b>${mag.loaded}/${mag.capacity}</b> 发 · 背包备弹：<b>${reserve}</b> 发（严格弹药守恒）</span>`;
+      const relBtn = document.createElement('button');
+      relBtn.type = 'button';
+      relBtn.className = 'btn-primary btn-sm';
+      relBtn.disabled = mag.loaded >= mag.capacity || reserve <= 0;
+      relBtn.textContent = mag.loaded >= mag.capacity ? '✓ 弹匣已满' : '🔄 立即换弹';
+      relBtn.addEventListener('click', () => {
+        ScavengeMod.reloadWeapon?.(g, curWepId);
+        g.syncBackpack?.();
+        this.renderModal();
+      });
+      magBar.appendChild(relBtn);
+      sec1.appendChild(magBar);
+    }
+
+    const equippedModIds = new Set((sum.equippedMods || []).map(m => m?.id).filter(Boolean));
+    const modGrid = document.createElement('div');
+    modGrid.className = 'v30-subgrid';
+    for (const def of Object.values(ScavengeMod.WEAPON_MOD_DEFS || {})) {
+      const installed = equippedModIds.has(def.id);
+      const compat = !def.compatTypes || def.compatTypes.includes(wepType);
+      const cands = [def.itemId, ...(def.altItemIds || [])];
+      const haveQty = cands.reduce((acc, k) => acc + Math.floor(g.inv?.[k] || 0), 0);
+      const card = document.createElement('div');
+      card.className = `v30-mini-card ${installed ? 'active' : ''}`;
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <b>${def.icon} ${this._esc(def.name)}</b>
+          <span class="badge-tag">${installed ? '✓ 已装配' : (compat ? `库存×${haveQty}` : '槽位不兼容')}</span>
+        </div>
+        <div style="font-size:11px;color:#d6cab5;line-height:1.4;">${this._esc(def.desc)}</div>
+      `;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (installed) {
+        btn.className = 'btn-danger btn-sm';
+        btn.textContent = '🔧 卸下配件（返还行囊）';
+        btn.addEventListener('click', () => {
+          ScavengeMod.removeWeaponMod?.(g, curWepId, def.id);
+          g.syncBackpack?.();
+          this.renderModal();
+        });
+      } else {
+        btn.className = (compat && (haveQty > 0 || g._devGodMode)) ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+        btn.disabled = !compat || (haveQty <= 0 && !g._devGodMode);
+        btn.textContent = !compat ? '此武器不支持该改装槽' : (haveQty > 0 || g._devGodMode) ? '⚙️ 安装到当前神兵' : `缺少配件 ${ITEMS[def.itemId]?.name || def.name}`;
+        btn.addEventListener('click', () => {
+          ScavengeMod.installWeaponMod?.(g, curWepId, def.id);
+          g.syncBackpack?.();
+          this.renderModal();
+        });
+      }
+      card.appendChild(btn);
+      modGrid.appendChild(card);
+    }
+    sec1.appendChild(modGrid);
+    bodyEl.appendChild(sec1);
+
+    // 2) 物资精细拆解台
+    const sec2 = document.createElement('div');
+    sec2.className = 'v30-section';
+    sec2.innerHTML = `
+      <div class="v30-section-head">
+        <span class="v30-section-title">🔧 废料与军备颗粒拆解台（表世界已搜废墟靠近按 [F] 亦可现场拆解！）</span>
+        <span style="font-size:11px;color:var(--text-muted);">已拆废墟/残骸总计 ${this._safeInt(sum.completedCount, 0)} 处</span>
+      </div>
+    `;
+    const dGrid = document.createElement('div');
+    dGrid.className = 'v30-subgrid';
+    for (const [key, spec] of Object.entries(ScavengeMod.DISASSEMBLE_RECIPES || {})) {
+      if (!spec.reqQty) continue; // 仅在面板列出背包可拆物件（废墟/坠骸通过地图 [F] 现场拆解）
+      const have = Math.floor(g.inv?.[key] || 0);
+      const canDo = have >= spec.reqQty || !!g._devGodMode;
+      const yieldsTxt = (spec.yields || []).map(([pId, q, fb]) => `${ITEMS[pId]?.name || ITEMS[fb]?.name || pId}×${q}`).join('、');
+      const card = document.createElement('div');
+      card.className = 'v30-mini-card';
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <b>${this._pxIconHtml(key, ITEMS[key]?.icon || '🔩', 'px-icon-sm')} ${this._esc(spec.label)}</b>
+          <span class="badge-tag">需 ${spec.reqQty} / 持 ${have}</span>
+        </div>
+        <div style="font-size:11px;color:#a7f3d0;">产出：${this._esc(yieldsTxt)}</div>
+        <div style="font-size:10px;color:var(--text-muted);">手工声波 ${spec.noise}px · 电动声波 ${spec.powerNoise}px（潜行降噪 45%）</div>
+      `;
+      const row = document.createElement('div');
+      row.className = 'v29-btn-row';
+      const quietBtn = document.createElement('button');
+      quietBtn.type = 'button';
+      quietBtn.className = canDo ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+      quietBtn.disabled = !canDo;
+      quietBtn.textContent = '🔇 手工静音拆解';
+      quietBtn.addEventListener('click', () => {
+        ScavengeMod.disassembleTarget?.(g, { kind: 'item', itemId: key }, { mode: 'manual' });
+        g.syncBackpack?.();
+        this.renderModal();
+      });
+      const pwrBtn = document.createElement('button');
+      pwrBtn.type = 'button';
+      pwrBtn.className = canDo ? 'btn-secondary btn-sm' : 'btn-secondary btn-sm';
+      pwrBtn.disabled = !canDo;
+      pwrBtn.textContent = '⚡ 电动高速拆解';
+      pwrBtn.addEventListener('click', () => {
+        ScavengeMod.disassembleTarget?.(g, { kind: 'item', itemId: key }, { mode: 'power' });
+        g.syncBackpack?.();
+        this.renderModal();
+      });
+      row.append(quietBtn, pwrBtn);
+      card.appendChild(row);
+      dGrid.appendChild(card);
+    }
+    sec2.appendChild(dGrid);
+    bodyEl.appendChild(sec2);
+  }
+
+  // ===== [B] 真多格分阶段巨构 · 运载火箭升空 · 星舰坠骸采掘 =====
+  _renderMegastructuresBody(bodyEl) {
+    const g = this.game;
+    const sum = Megastructures.getMegastructuresSummary?.(g) || { structures: [], wrecks: [] };
+
+    // 1) 四座多格巨构奠基蓝图
+    const sec1 = document.createElement('div');
+    sec1.className = 'v30-section orbital';
+    sec1.innerHTML = `
+      <div class="v30-section-head">
+        <span class="v30-section-title" style="color:#d8b4fe;">🚀 真多格分阶段巨构（3×3 / 5×3 实体占位 · 三阶段施工）</span>
+        <div class="v29-head-pills">
+          <span class="v29-pill jade">竣工 ${this._safeInt(sum.commissionedCount, 0)} 座</span>
+          <span class="v29-pill sky">火箭升空 ${this._safeInt(sum.totalLaunches, 0)} 次</span>
+          <span class="v29-pill gold">拒止炮击射 ${this._safeInt(sum.totalShotsFired, 0)} 次</span>
+        </div>
+      </div>
+    `;
+    const bpGrid = document.createElement('div');
+    bpGrid.className = 'card-grid';
+    for (const def of Object.values(Megastructures.MEGASTRUCTURE_DEFS || {})) {
+      const builtCount = (sum.structures || []).filter(m => m.kind === def.id).length;
+      const card = document.createElement('div');
+      card.className = `item-card ${builtCount > 0 ? 'unlocked' : ''}`;
+      card.innerHTML = `
+        <div class="item-card-head">
+          <span class="item-card-title">${def.icon} ${this._esc(def.name)}</span>
+          <span class="badge-tag">${def.width}×${def.height} · -${def.powerUse}kW</span>
+        </div>
+        <div class="item-card-desc">${this._esc(def.desc)}</div>
+        <div class="cost-row">${this._costHtmlRich(def.cost)}</div>
+      `;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-primary btn-sm';
+      btn.textContent = builtCount > 0 ? `📐 再建一座【${def.shortName}】` : `📐 选址奠基【${def.shortName}】`;
+      btn.addEventListener('click', () => {
+        g.selectMegastructureBuild(def.id);
+      });
+      card.appendChild(btn);
+      bpGrid.appendChild(card);
+    }
+    sec1.appendChild(bpGrid);
+    bodyEl.appendChild(sec1);
+
+    // 2) 已奠基 / 已竣工巨构总控台
+    const sec2 = document.createElement('div');
+    sec2.className = 'v30-section';
+    sec2.innerHTML = `
+      <div class="v30-section-head">
+        <span class="v30-section-title">🏛️ 宗门现役多格巨构总控台（${(sum.structures || []).length} 座）</span>
+      </div>
+    `;
+    if (!sum.structures || sum.structures.length === 0) {
+      sec2.innerHTML += '<div style="font-size:11.5px;color:var(--text-muted);">尚未奠基任何多格巨构。选定上方蓝图并在宗门平整空地左键落地，即可展开三阶段巨构工程！</div>';
+    } else {
+      for (const m of sum.structures) {
+        const card = document.createElement('div');
+        card.className = `v30-mini-card ${m.commissioned ? 'equipped' : ''}`;
+        const pct = Math.round((m.stageProgress || 0) * 100);
+        const pipsHtml = (Megastructures.MEGA_STAGES || []).map(st => {
+          const done = m.commissioned || m.stage > st.stage;
+          const cur = !m.commissioned && m.stage === st.stage;
+          return `<span class="v30-stage-pip ${done ? 'done' : ''}">${done ? '✓' : cur ? '▶' : '○'} ${st.stage}.${st.name}</span>`;
+        }).join('');
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+            <b>${m.icon || '🏗️'} ${this._esc(m.name)} (${m.anchorTx},${m.anchorTy} · ${m.width}×${m.height})</b>
+            <div class="v30-stage-pips">${pipsHtml}</div>
+          </div>
+          <div style="font-size:11px;color:#d6cab5;">
+            耐久 <b>${Math.round(m.hp)}/${Math.round(m.maxHp)}</b> · ${m.commissioned ? '<span style="color:#86efac;">✦ 已竣工启阵</span>' : `当前阶段进度 ${pct}%（门人自动施工或掌门督工）`}
+            ${m.kind === 'orbital_railcannon' && m.commissioned ? ` · ⚡ 充能 ${Math.round(m.charge || 0)}/${m.maxCharge || 100}%` : ''}
+            ${m.kind === 'planetary_dome' && m.commissioned ? ` · 🛡️ 星穹盾 ${Math.round(m.shieldCharge || 0)}/${m.maxShieldCharge || 1000}` : ''}
+            ${m.kind === 'rocket_starport' && m.commissioned ? ` · 🚀 累计升空 ${this._safeInt(m.launchesCount, 0)} 次` : ''}
+          </div>
+        `;
+        const actRow = document.createElement('div');
+        actRow.className = 'v29-btn-row';
+        const locBtn = document.createElement('button');
+        locBtn.type = 'button';
+        locBtn.className = 'btn-secondary btn-sm';
+        locBtn.textContent = '🎯 定位';
+        locBtn.addEventListener('click', () => {
+          this.closeModal();
+          g.panCameraToTile?.(m.anchorTx + Math.floor(m.width / 2), m.anchorTy + Math.floor(m.height / 2), m.name);
+        });
+        actRow.appendChild(locBtn);
+
+        if (!m.commissioned) {
+          const workBtn = document.createElement('button');
+          workBtn.type = 'button';
+          workBtn.className = 'btn-primary btn-sm';
+          workBtn.textContent = '🔨 亲临督工 (+8s)';
+          workBtn.addEventListener('click', () => {
+            Megastructures.contributeConstructionWork?.(g, m.id, 8);
+            this.renderModal();
+          });
+          actRow.appendChild(workBtn);
+        } else if (m.kind === 'orbital_railcannon') {
+          const fireBtn = document.createElement('button');
+          fireBtn.type = 'button';
+          fireBtn.className = 'btn-primary btn-sm';
+          fireBtn.textContent = '⚡ 发射乾坤拒止炮';
+          fireBtn.addEventListener('click', () => {
+            const odRes = OrbitalDescent.fireOrbitalRailcannon?.(g);
+            if (!odRes?.ok) Megastructures.fireOrbitalRailcannon?.(g);
+            this.renderModal();
+          });
+          actRow.appendChild(fireBtn);
+        } else if (m.kind === 'terraforming_nexus') {
+          for (const edId of ['move_mountain', 'raise_mountain', 'fill_sea', 'carve_river']) {
+            const ed = OrbitalDescent.TERRAFORMING_EDICTS?.[edId];
+            if (!ed) continue;
+            const eb = document.createElement('button');
+            eb.type = 'button';
+            eb.className = 'btn-secondary btn-sm';
+            eb.textContent = `${ed.icon} ${ed.name}`;
+            eb.addEventListener('click', () => {
+              this.closeModal();
+              g.selectTerraformingEdict(edId);
+            });
+            actRow.appendChild(eb);
+          }
+        } else if (m.kind === 'rocket_starport') {
+          const payloadEntries = Object.entries(m.rocketPayload || {}).filter(([, q]) => q > 0);
+          const payloadTxt = payloadEntries.length > 0
+            ? payloadEntries.map(([k, q]) => `${Vehicles.ORBITAL_MODULE_DEFS?.[k]?.name || ITEMS[k]?.name || k}×${q}`).join('、')
+            : '空载（点火默认携带基础轨道组件包）';
+          const pInfo = document.createElement('div');
+          pInfo.style.cssText = 'width:100%;font-size:11px;color:#bae6fd;margin:2px 0;';
+          pInfo.textContent = `📦 火箭载荷舱：${payloadTxt}`;
+          card.appendChild(pInfo);
+
+          const sel = document.createElement('select');
+          sel.className = 'v29-select';
+          const loadables = (Megastructures.ROCKET_MODULE_ALLOWLIST || []).filter(id => (g.inv?.[id] || 0) >= 1);
+          const optList = loadables.length > 0 ? loadables : ['hull_keel', 'command_bridge', 'fusion_reactor', 'warp_drive', 'shield_gen', 'bow_orbital_lance'];
+          for (const id of optList) {
+            const opt = document.createElement('option');
+            opt.value = id;
+            const label = Vehicles.ORBITAL_MODULE_DEFS?.[id]?.name || ITEMS[id]?.name || id;
+            opt.textContent = `${label} (仓:${Math.floor(g.inv?.[id] || 0)})`;
+            sel.appendChild(opt);
+          }
+          const loadBtn = document.createElement('button');
+          loadBtn.type = 'button';
+          loadBtn.className = 'btn-secondary btn-sm';
+          loadBtn.textContent = '📦 装填载荷';
+          loadBtn.addEventListener('click', () => {
+            Megastructures.loadRocketPayload?.(g, m.id, sel.value, 1, { free: !!g._devGodMode });
+            g.syncBackpack?.();
+            this.renderModal();
+          });
+          const launchBtn = document.createElement('button');
+          launchBtn.type = 'button';
+          launchBtn.className = 'btn-primary btn-sm';
+          launchBtn.textContent = '🚀 点火升空入轨';
+          launchBtn.addEventListener('click', () => {
+            const res = Megastructures.launchRocket?.(g, m.id, { free: !!g._devGodMode });
+            if (res?.ok) {
+              g.syncBackpack?.();
+              this.closeModal();
+              g.panCameraToTile?.(m.anchorTx + 2, m.anchorTy + 1, '破穹运载火箭点火升空！');
+            } else {
+              this.renderModal();
+            }
+          });
+          const dockBtn = document.createElement('button');
+          dockBtn.type = 'button';
+          dockBtn.className = 'btn-secondary btn-sm';
+          dockBtn.textContent = '🛸 前往轨道船坞';
+          dockBtn.addEventListener('click', () => this.openModal('colony', 'orbital', { bypassLock: true }));
+          actRow.append(sel, loadBtn, launchBtn, dockBtn);
+        }
+
+        const demBtn = document.createElement('button');
+        demBtn.type = 'button';
+        demBtn.className = 'btn-danger btn-sm';
+        demBtn.textContent = '拆除';
+        demBtn.addEventListener('click', () => {
+          Megastructures.demolishMegastructure?.(g, m.id);
+          g.syncBackpack?.();
+          this.renderModal();
+        });
+        actRow.appendChild(demBtn);
+        card.appendChild(actRow);
+        sec2.appendChild(card);
+      }
+    }
+    bodyEl.appendChild(sec2);
+
+    // 3) 3×3 燃烧星舰坠骸采掘清单
+    if (sum.wrecks && sum.wrecks.length > 0) {
+      const sec3 = document.createElement('div');
+      sec3.className = 'v30-section';
+      sec3.innerHTML = `<div class="v30-section-head"><span class="v30-section-title" style="color:#fb923c;">🔥 燃烧星舰坠骸（${sum.wrecks.length} 处 · 三段式精密拆解）</span></div>`;
+      for (const w of sum.wrecks) {
+        const card = document.createElement('div');
+        card.className = 'v30-mini-card';
+        card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><b>☄️ ${this._esc(w.name || '星舰坠骸')} (${w.anchorTx},${w.anchorTy})</b><span class="badge-tag">剩余拆解段 ${w.stagesRemaining}/${w.maxStages || 3}</span></div>`;
+        const row = document.createElement('div');
+        row.className = 'v29-btn-row';
+        const loc = document.createElement('button');
+        loc.type = 'button';
+        loc.className = 'btn-secondary btn-sm';
+        loc.textContent = '🎯 定位坠骸';
+        loc.addEventListener('click', () => {
+          this.closeModal();
+          g.panCameraToTile?.(w.anchorTx + 1, w.anchorTy + 1, w.name || '星舰坠骸');
+        });
+        const sal = document.createElement('button');
+        sal.type = 'button';
+        sal.className = 'btn-primary btn-sm';
+        sal.textContent = '🔧 精密拆解 (-1段)';
+        sal.addEventListener('click', () => {
+          Megastructures.salvageCrashWreck?.(g, w.id);
+          g.syncBackpack?.();
+          this.renderModal();
+        });
+        row.append(loc, sal);
+        card.appendChild(row);
+        sec3.appendChild(card);
+      }
+      bodyEl.appendChild(sec3);
+    }
+  }
+
+  // ===== [P] 陆行灵能战车逐格拼装车库（3×3 ~ 5×5 真实可交互网格） =====
+  _renderVehicleGarageBody(bodyEl) {
+    const g = this.game;
+    const st = Vehicles.ensureVehiclesState?.(g);
+    if (!st) return;
+
+    const topSec = document.createElement('div');
+    topSec.className = 'v30-section vehicle';
+    const topHead = document.createElement('div');
+    topHead.className = 'v30-section-head';
+    topHead.innerHTML = `<span class="v30-section-title" style="color:#a7f3d0;">🚗 陆行灵能战车 · 天工拼装车库（左键安装 · 右键/拆卸模式卸除）</span>`;
+    const createRow = document.createElement('div');
+    createRow.className = 'v29-btn-row';
+    for (const [presetKey, label] of [['starter_rig', '+ 造探索战车'], ['siege_tank', '+ 造破城重坦'], ['empty', '+ 空底盘车架']]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn-primary btn-sm';
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        const created = Vehicles.createVehicle?.(g, { preset: presetKey, free: !!g._devGodMode });
+        if (created && created.id) this.selectedVehicleId = created.id;
+        g.syncBackpack?.();
+        this.renderModal();
+      });
+      createRow.appendChild(b);
+    }
+    topHead.appendChild(createRow);
+    topSec.appendChild(topHead);
+
+    if (!st.vehicles.length) {
+      topSec.innerHTML += '<div style="font-size:12px;color:#cbd5e1;">车库暂无战车。点击上方按钮新建一辆 3×3 灵能战车，即可在网格中逐格拼装引擎、履带、悬浮阵、装甲与自动炮塔！</div>';
+      bodyEl.appendChild(topSec);
+      return;
+    }
+
+    if (!this.selectedVehicleId || !st.vehicles.some(v => v.id === this.selectedVehicleId)) {
+      this.selectedVehicleId = st.activeVehicleId || st.vehicles[0].id;
+    }
+    const veh = st.vehicles.find(v => v.id === this.selectedVehicleId) || st.vehicles[0];
+    const vs = veh.stats || {};
+
+    // 车辆切换条 + 关键遥测指标
+    const selRow = document.createElement('div');
+    selRow.className = 'v29-btn-row';
+    for (const v of st.vehicles) {
+      const vb = document.createElement('button');
+      vb.type = 'button';
+      vb.className = v.id === veh.id ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+      vb.textContent = `🚗 ${v.name} (${v.gridSize}×${v.gridSize})${st.activeVehicleId === v.id ? ' · 驾驶中' : ''}`;
+      vb.addEventListener('click', () => {
+        this.selectedVehicleId = v.id;
+        this.renderModal();
+      });
+      selRow.appendChild(vb);
+    }
+    topSec.appendChild(selRow);
+
+    const tele = document.createElement('div');
+    tele.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:6px 9px;background:rgba(10,16,18,0.85);border:1px solid rgba(87,196,173,0.35);border-radius:2px;font-size:11.5px;';
+    tele.innerHTML = `
+      <div class="v29-head-pills">
+        <span class="v29-pill jade">❤️ 护甲 ${Math.round(veh.hp ?? vs.hp ?? 0)}/${Math.round(veh.maxHp ?? vs.maxHp ?? 0)}</span>
+        <span class="v29-pill sky">⚡ 极速 ${Math.round(vs.maxSpeed || 0)} · 重 ${Math.round(vs.massKg || 0)}kg</span>
+        <span class="v29-pill gold">🔋 储能 ${Math.round(veh.energy || 0)}/${Math.round(veh.maxEnergy || 0)} · 净电 ${Math.round((vs.powerGen || 0) - (vs.powerUse || 0))}</span>
+        <span class="v29-pill">🔫 炮塔×${vs.turretCount || 0} · 📦 货箱 ${Math.round(vs.cargoWeight || 0)}/${vs.cargoCap || 0}</span>
+        ${!vs.canDrive ? '<span class="v29-pill danger">⚠️ 需驾驶座+引擎+轮/履带/悬浮才可行驶</span>' : '<span class="v29-pill jade">✅ 可驾驶出征</span>'}
+      </div>
+    `;
+    const vehActs = document.createElement('div');
+    vehActs.className = 'v29-btn-row';
+    const boardBtn = document.createElement('button');
+    boardBtn.type = 'button';
+    boardBtn.className = st.activeVehicleId === veh.id ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
+    boardBtn.textContent = st.activeVehicleId === veh.id ? '🚶 离开战车' : '🚗 登乘出发';
+    boardBtn.addEventListener('click', () => {
+      const res = Vehicles.toggleBoardVehicle?.(g, veh.id);
+      if (res?.ok && res.boarded) this.closeModal();
+      else this.renderModal();
+    });
+    const repBtn = document.createElement('button');
+    repBtn.type = 'button';
+    repBtn.className = 'btn-secondary btn-sm';
+    repBtn.textContent = '🔧 修复';
+    repBtn.addEventListener('click', () => {
+      Vehicles.repairVehicle?.(g, veh.id);
+      g.syncBackpack?.();
+      this.renderModal();
+    });
+    vehActs.append(boardBtn, repBtn);
+    if (veh.gridSize < 5) {
+      const expBtn = document.createElement('button');
+      expBtn.type = 'button';
+      expBtn.className = 'btn-secondary btn-sm';
+      expBtn.textContent = `📐 扩容 ${veh.gridSize + 1}×${veh.gridSize + 1}`;
+      expBtn.addEventListener('click', () => {
+        Vehicles.expandVehicleGrid?.(g, veh.id, veh.gridSize + 1);
+        g.syncBackpack?.();
+        this.renderModal();
+      });
+      vehActs.appendChild(expBtn);
+    }
+    const locBtn = document.createElement('button');
+    locBtn.type = 'button';
+    locBtn.className = 'btn-secondary btn-sm';
+    locBtn.textContent = '🎯 定位';
+    locBtn.addEventListener('click', () => {
+      this.closeModal();
+      g.panCameraToTile?.(Math.floor(veh.x / TILE_SIZE), Math.floor(veh.y / TILE_SIZE), veh.name);
+    });
+    vehActs.appendChild(locBtn);
+    tele.appendChild(vehActs);
+    topSec.appendChild(tele);
+
+    // 交互式 N×N 拼装网格 + 右侧 13 部件调色板
+    const layout = document.createElement('div');
+    layout.className = 'v30-grid-layout';
+
+    const gridWrap = document.createElement('div');
+    const gridEl = document.createElement('div');
+    gridEl.className = 'v30-chassis-grid';
+    gridEl.id = 'v30VehicleGrid';
+    gridEl.style.gridTemplateColumns = `repeat(${veh.gridSize}, minmax(0, 1fr))`;
+    for (let gy = 0; gy < veh.gridSize; gy++) {
+      for (let gx = 0; gx < veh.gridSize; gx++) {
+        const key = `${gx},${gy}`;
+        const cell = veh.parts?.[key];
+        const def = cell ? Vehicles.GROUND_PART_DEFS?.[cell.partId] : null;
+        const rDef = cell?.roofPartId ? Vehicles.GROUND_PART_DEFS?.[cell.roofPartId] : null;
+        const cBtn = document.createElement('button');
+        cBtn.type = 'button';
+        cBtn.className = `v30-grid-cell ${cell ? 'filled' : ''}`;
+        cBtn.dataset.gx = String(gx);
+        cBtn.dataset.gy = String(gy);
+        if (cell && def) {
+          cBtn.innerHTML = `
+            <span style="font-size:15px;">${def.icon}${rDef ? `<sup style="font-size:10px;">${rDef.icon}</sup>` : ''}</span>
+            <span style="font-weight:700;line-height:1.15;">${this._esc(def.name.slice(0, 4))}</span>
+            <span class="mono" style="font-size:9px;color:#93c5fd;">${Math.round((cell.hp / Math.max(1, cell.maxHp)) * 100)}%</span>
+          `;
+          cBtn.title = `${def.name}${rDef ? ` + 顶装 ${rDef.name}` : ''} (${gx},${gy})\n左键可加装顶置炮塔/探照灯或拆卸；右键直接拆卸`;
+        } else {
+          cBtn.innerHTML = `<span style="opacity:0.45;">+</span><span style="font-size:9px;opacity:0.55;">(${gx},${gy})</span>`;
+          cBtn.title = `空底盘位 (${gx},${gy})：点击安装当前选中部件`;
+        }
+        cBtn.addEventListener('click', () => {
+          if (this.selectedGroundPartId === '__remove__') {
+            if (cell) Vehicles.removeVehiclePart?.(g, veh.id, gx, gy);
+          } else {
+            const res = Vehicles.installVehiclePart?.(g, veh.id, gx, gy, this.selectedGroundPartId);
+            if (!res?.ok && res?.reason === 'cell_occupied') {
+              Vehicles.removeVehiclePart?.(g, veh.id, gx, gy);
+            }
+          }
+          g.syncBackpack?.();
+          this.renderModal();
+        });
+        cBtn.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          if (cell) {
+            Vehicles.removeVehiclePart?.(g, veh.id, gx, gy);
+            g.syncBackpack?.();
+            this.renderModal();
+          }
+        });
+        gridEl.appendChild(cBtn);
+      }
+    }
+    gridWrap.appendChild(gridEl);
+
+    // 部件选择盘
+    const palWrap = document.createElement('div');
+    palWrap.className = 'v30-part-palette';
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = `v30-part-btn ${this.selectedGroundPartId === '__remove__' ? 'selected' : ''}`;
+    rmBtn.innerHTML = `<b>🗑️ 拆卸模式</b><span style="font-size:9.5px;color:#fca5a5;">点击已装格卸下部件并返还60%材料</span>`;
+    rmBtn.addEventListener('click', () => {
+      this.selectedGroundPartId = '__remove__';
+      this.renderModal();
+    });
+    palWrap.appendChild(rmBtn);
+
+    for (const def of Object.values(Vehicles.GROUND_PART_DEFS || {})) {
+      const costTxt = Object.entries(def.cost || {}).map(([k, q]) => `${ITEMS[k]?.name || k}×${q}`).join(' ');
+      const pb = document.createElement('button');
+      pb.type = 'button';
+      pb.className = `v30-part-btn ${this.selectedGroundPartId === def.id ? 'selected' : ''}`;
+      pb.title = `${def.desc}\n耗材：${costTxt}`;
+      pb.innerHTML = `
+        <b>${def.icon} ${this._esc(def.name)}</b>
+        <span style="font-size:9.5px;color:#cbd5e1;">${this._esc(costTxt)}</span>
+      `;
+      pb.addEventListener('click', () => {
+        this.selectedGroundPartId = def.id;
+        this.renderModal();
+      });
+      palWrap.appendChild(pb);
+    }
+
+    layout.append(gridWrap, palWrap);
+    topSec.appendChild(layout);
+    bodyEl.appendChild(topSec);
+
+    // 货箱快速装卸区
+    if ((vs.cargoCap || 0) > 0) {
+      const cargoSec = document.createElement('div');
+      cargoSec.className = 'v30-section';
+      cargoSec.innerHTML = `<div class="v30-section-head"><span class="v30-section-title">📦 车载实体货箱（${Math.round(vs.cargoWeight || 0)}/${vs.cargoCap} 格）</span></div>`;
+      const cRow = document.createElement('div');
+      cRow.className = 'v29-btn-row';
+      const cargoItems = Object.entries(veh.cargo || {}).filter(([, q]) => q > 0);
+      if (cargoItems.length > 0) {
+        for (const [ik, qty] of cargoItems) {
+          const ub = document.createElement('button');
+          ub.type = 'button';
+          ub.className = 'btn-secondary btn-sm';
+          ub.textContent = `📤 卸出 ${ITEMS[ik]?.name || ik}×${qty}`;
+          ub.addEventListener('click', () => {
+            Vehicles.unloadVehicleCargo?.(g, veh.id, ik, qty);
+            g.syncBackpack?.();
+            this.renderModal();
+          });
+          cRow.appendChild(ub);
+        }
+      } else {
+        const sp = document.createElement('span');
+        sp.style.cssText = 'font-size:11px;color:var(--text-muted);';
+        sp.textContent = '货箱当前为空，可装入常用远征补给：';
+        cRow.appendChild(sp);
+      }
+      for (const quickId of ['spirit_stone', 'ammo', 'iron', 'wood', 'scrap']) {
+        const have = Math.floor(g.inv?.[quickId] || 0);
+        if (have <= 0) continue;
+        const lb = document.createElement('button');
+        lb.type = 'button';
+        lb.className = 'btn-secondary btn-sm';
+        lb.textContent = `📥 装入 ${ITEMS[quickId]?.name || quickId}×${Math.min(5, have)}`;
+        lb.addEventListener('click', () => {
+          Vehicles.loadVehicleCargo?.(g, veh.id, quickId, Math.min(5, have));
+          g.syncBackpack?.();
+          this.renderModal();
+        });
+        cRow.appendChild(lb);
+      }
+      cargoSec.appendChild(cRow);
+      bodyEl.appendChild(cargoSec);
+    }
+  }
+
+  // ===== [P] 近地轨道【巡天母舰】逐格拼装船坞（5×5 ~ 7×5） =====
+  _renderOrbitalShipyardBody(bodyEl) {
+    const g = this.game;
+    const st = Vehicles.ensureVehiclesState?.(g);
+    const ship = st?.orbitalShip;
+    if (!ship) return;
+    const ss = ship.stats || {};
+
+    const sec1 = document.createElement('div');
+    sec1.className = 'v30-section orbital';
+    const head1 = document.createElement('div');
+    head1.className = 'v30-section-head';
+    head1.innerHTML = `
+      <span class="v30-section-title" style="color:#d8b4fe;">🛸 ${this._esc(ship.name)} · 近地轨道船坞 (${ship.gridW}×${ship.gridH})</span>
+      <div class="v29-head-pills">
+        <span class="v29-pill ${ss.isOperational ? 'jade' : 'danger'}">${ss.isOperational ? '✅ 战备启航' : '⚠️ 需舰桥+聚变堆+4模块'}</span>
+        <span class="v29-pill gold">⚔️ 战力 ${this._safeInt(ss.combatPower, 0)}</span>
+        <span class="v29-pill sky">🛡️ 舰盾 ${this._safeInt(ss.shieldCap, 0)} · ⚡ ${this._safeInt(ss.powerGen, 0)}/${this._safeInt(ss.powerUse, 0)}</span>
+        <span class="v29-pill">👥 驻舰 ${this._safeInt(ss.crewCount, 0)}/${this._safeInt(ss.crewCap, 0)}</span>
+      </div>
+    `;
+    const topBtns = document.createElement('div');
+    topBtns.className = 'v29-btn-row';
+    if (!ss.isOperational) {
+      const quickBtn = document.createElement('button');
+      quickBtn.type = 'button';
+      quickBtn.className = 'btn-primary btn-sm';
+      quickBtn.textContent = '🚀 一键拼装基础舰体';
+      quickBtn.addEventListener('click', () => {
+        Vehicles.assembleStarterOrbitalShip?.(g, { free: !!g._devGodMode, useGroundInv: true });
+        g.syncBackpack?.();
+        this.renderModal();
+      });
+      topBtns.appendChild(quickBtn);
+    }
+    if (ship.gridW < 7) {
+      const expBtn = document.createElement('button');
+      expBtn.type = 'button';
+      expBtn.className = 'btn-secondary btn-sm';
+      expBtn.textContent = '📐 扩建 7×5 甲板';
+      expBtn.addEventListener('click', () => {
+        Vehicles.expandOrbitalDeck?.(g, { free: !!g._devGodMode });
+        g.syncBackpack?.();
+        this.renderModal();
+      });
+      topBtns.appendChild(expBtn);
+    }
+    const portBtn = document.createElement('button');
+    portBtn.type = 'button';
+    portBtn.className = 'btn-secondary btn-sm';
+    portBtn.textContent = '🚀 前往火箭发射井';
+    portBtn.addEventListener('click', () => this.openModal('build', 'mega', { bypassLock: true }));
+    topBtns.appendChild(portBtn);
+    head1.appendChild(topBtns);
+    sec1.appendChild(head1);
+
+    // 轨道库存概览
+    const stockEntries = Object.entries(ship.orbitStock || {}).filter(([, q]) => q > 0);
+    const stockBar = document.createElement('div');
+    stockBar.style.cssText = 'font-size:11px;color:#e9d5ff;padding:5px 8px;background:rgba(16,12,28,0.8);border:1px solid rgba(167,139,250,0.35);border-radius:2px;';
+    stockBar.innerHTML = stockEntries.length > 0
+      ? `🛰️ <b>轨道舱模块库存</b>（累计接收火箭 ${this._safeInt(ship.launchesReceived, 0)} 班）：${stockEntries.map(([k, q]) => `${Vehicles.ORBITAL_MODULE_DEFS?.[k]?.icon || ''}${Vehicles.ORBITAL_MODULE_DEFS?.[k]?.name || k}×<b>${q}</b>`).join(' · ')}`
+      : `🛰️ 轨道模块库存为空：请先在【营造 B → 巨构与移山】建成【破穹运载发射井】并点火发射模块入轨！`;
+    sec1.appendChild(stockBar);
+
+    // 交互式 5×5 ~ 7×5 轨道甲板网格 + 9 模块调色盘
+    const layout = document.createElement('div');
+    layout.className = 'v30-grid-layout';
+    const gridEl = document.createElement('div');
+    gridEl.className = 'v30-chassis-grid';
+    gridEl.id = 'v30OrbitalGrid';
+    gridEl.style.gridTemplateColumns = `repeat(${ship.gridW}, minmax(0, 1fr))`;
+
+    for (let gy = 0; gy < ship.gridH; gy++) {
+      for (let gx = 0; gx < ship.gridW; gx++) {
+        const key = `${gx},${gy}`;
+        const cell = ship.modules?.[key];
+        const def = cell ? Vehicles.ORBITAL_MODULE_DEFS?.[cell.moduleId] : null;
+        const cBtn = document.createElement('button');
+        cBtn.type = 'button';
+        cBtn.className = `v30-grid-cell ${cell ? 'filled orbital-cell' : ''}`;
+        cBtn.dataset.gx = String(gx);
+        cBtn.dataset.gy = String(gy);
+        if (cell && def) {
+          cBtn.innerHTML = `
+            <span style="font-size:15px;">${def.icon}</span>
+            <span style="font-weight:700;line-height:1.15;">${this._esc(def.name.slice(0, 4))}</span>
+          `;
+          cBtn.title = `${def.name} (${gx},${gy})\n${def.desc}\n右键回收至轨道仓`;
+        } else {
+          cBtn.innerHTML = `<span style="opacity:0.4;">+</span><span style="font-size:9px;opacity:0.5;">(${gx},${gy})</span>`;
+          cBtn.title = `轨道甲板空位 (${gx},${gy})：左键安装所选模块`;
+        }
+        cBtn.addEventListener('click', () => {
+          if (this.selectedOrbitalModId === '__remove__') {
+            if (cell) Vehicles.removeOrbitalModule?.(g, gx, gy);
+          } else if (cell) {
+            Vehicles.removeOrbitalModule?.(g, gx, gy);
+          } else {
+            Vehicles.installOrbitalModule?.(g, gx, gy, this.selectedOrbitalModId, { free: !!g._devGodMode });
+          }
+          this.renderModal();
+        });
+        cBtn.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          if (cell) {
+            Vehicles.removeOrbitalModule?.(g, gx, gy);
+            this.renderModal();
+          }
+        });
+        gridEl.appendChild(cBtn);
+      }
+    }
+
+    const palWrap = document.createElement('div');
+    palWrap.className = 'v30-part-palette';
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = `v30-part-btn ${this.selectedOrbitalModId === '__remove__' ? 'selected' : ''}`;
+    rmBtn.innerHTML = `<b>🗑️ 回收至轨道仓</b><span style="font-size:9.5px;color:#fca5a5;">点击甲板模块无损回收入轨库存</span>`;
+    rmBtn.addEventListener('click', () => {
+      this.selectedOrbitalModId = '__remove__';
+      this.renderModal();
+    });
+    palWrap.appendChild(rmBtn);
+
+    for (const def of Object.values(Vehicles.ORBITAL_MODULE_DEFS || {})) {
+      const stk = Math.floor(ship.orbitStock?.[def.id] || 0);
+      const pb = document.createElement('button');
+      pb.type = 'button';
+      pb.className = `v30-part-btn ${this.selectedOrbitalModId === def.id ? 'selected' : ''}`;
+      pb.title = def.desc;
+      pb.innerHTML = `
+        <b>${def.icon} ${this._esc(def.name)}</b>
+        <span style="font-size:9.5px;color:${stk > 0 ? '#a7f3d0' : '#94a3b8'};">轨存×${stk} · 战力+${def.combatPower || 0}</span>
+      `;
+      pb.addEventListener('click', () => {
+        this.selectedOrbitalModId = def.id;
+        this.renderModal();
+      });
+      palWrap.appendChild(pb);
+    }
+
+    layout.append(gridEl, palWrap);
+    sec1.appendChild(layout);
+    bodyEl.appendChild(sec1);
+
+    // 驻舰门人与轨道支援 / 跨星域跃迁
+    const sec2 = document.createElement('div');
+    sec2.className = 'v30-section';
+    sec2.innerHTML = `<div class="v30-section-head"><span class="v30-section-title">🌌 巡天母舰驻舰执勤 · 大陆支援 · 跨星域跃迁</span></div>`;
+    const supRow = document.createElement('div');
+    supRow.className = 'v29-btn-row';
+    for (const [act, lbl] of [['hover_support', '🛸 九州悬停护航'], ['orbital_lance', '☄️ 船首轨道光矛'], ['drop_pod', '🪂 空投战备补给舱']]) {
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.className = ss.isOperational ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+      sb.disabled = !ss.isOperational;
+      sb.textContent = lbl;
+      sb.addEventListener('click', () => {
+        Vehicles.callOrbitalShipSupport?.(g, act);
+        g.syncBackpack?.();
+        this.renderModal();
+      });
+      supRow.appendChild(sb);
+    }
+    const maxScale = Math.max(0, Math.floor(Number(g.cosmos?.maxScale) || 0));
+    const scaleSel = document.createElement('select');
+    scaleSel.className = 'v29-select';
+    for (let s = 0; s <= maxScale; s++) {
+      const opt = document.createElement('option');
+      opt.value = String(s);
+      opt.textContent = `第${s}重 · ${getScaleMeta(s)?.shortName || `星域${s}`}`;
+      if (ship.scaleIndex === s) opt.selected = true;
+      scaleSel.appendChild(opt);
+    }
+    const warpBtn = document.createElement('button');
+    warpBtn.type = 'button';
+    warpBtn.className = ss.isOperational ? 'btn-secondary btn-sm' : 'btn-secondary btn-sm';
+    warpBtn.disabled = !ss.isOperational;
+    warpBtn.textContent = '🌌 整舰跃迁';
+    warpBtn.addEventListener('click', () => {
+      const sc = Number(scaleSel.value) || 0;
+      if (typeof Cosmos.warpOrbitalShipToScale === 'function') Cosmos.warpOrbitalShipToScale(g, sc, 'capital');
+      else Vehicles.warpOrbitalShip?.(g, sc, 'capital');
+      this.renderModal();
+    });
+    supRow.append(scaleSel, warpBtn);
+    sec2.appendChild(supRow);
+
+    // 驻舰门人指派
+    const living = (g.disciples || []).filter(d => d && !d.dead && d.hp > 0 && !d._isAllyReinforcement && !d.isAllyReinforcement);
+    const crewSet = new Set((ship.crewIds || []).map(String));
+    const crewRow = document.createElement('div');
+    crewRow.className = 'v29-btn-row';
+    crewRow.style.marginTop = '4px';
+    const crewLbl = document.createElement('span');
+    crewLbl.style.cssText = 'font-size:11px;color:#d6cab5;';
+    crewLbl.textContent = `👥 驻舰执勤门人 (${ship.crewIds.length}/${ss.crewCap || 0})：`;
+    crewRow.appendChild(crewLbl);
+    if (living.length === 0) {
+      const none = document.createElement('span');
+      none.style.cssText = 'font-size:11px;color:var(--text-muted);';
+      none.textContent = '宗门暂无常驻门人';
+      crewRow.appendChild(none);
+    } else {
+      for (const d of living.slice(0, 8)) {
+        const assigned = crewSet.has(String(d.id));
+        const cb = document.createElement('button');
+        cb.type = 'button';
+        cb.className = assigned ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+        cb.textContent = `${assigned ? '✓ 驻舰:' : '+ 登舰:'} ${d.name}`;
+        cb.addEventListener('click', () => {
+          if (assigned) Vehicles.unassignOrbitalCrew?.(g, d.id);
+          else Vehicles.assignOrbitalCrew?.(g, d.id);
+          this.renderModal();
+        });
+        crewRow.appendChild(cb);
+      }
+    }
+    sec2.appendChild(crewRow);
+    bodyEl.appendChild(sec2);
+  }
+
+  // ===== [M] 九州与星海：天机威胁 · 三幕天外升维链 · 巡天母舰状态条（严格渐进隐藏） =====
+  _renderV30WorldThreatPanel(wrapEl, onRefresh) {
+    const g = this.game;
+    const unlockedAny = !!(
+      g._devGodMode
+      || g.isUnlocked('raid_director')
+      || g.isUnlocked('offworld_events')
+      || g.isUnlocked('orbital_ship')
+      || g.raidDirector?.activeRaid
+      || g.raidDirector?.activeOffworld
+    );
+    if (!unlockedAny) {
+      wrapEl.classList.add('hidden');
+      wrapEl.innerHTML = '';
+      return;
+    }
+    wrapEl.classList.remove('hidden');
+    wrapEl.innerHTML = '';
+
+    const ts = RaidDirector.getThreatSummary?.(g) || {};
+    const shipSum = Vehicles.getOrbitalShipCombatSummary?.(g) || {};
+    const completedActs = Array.isArray(ts.completedActs) ? ts.completedActs : [];
+
+    const head = document.createElement('div');
+    head.className = 'v29-collapse-head';
+    head.innerHTML = `
+      <span class="v29-collapse-title">${this.v30WorldBarCollapsed ? '▶' : '▼'} ⚠️ 天机威胁 · 三幕天外升维链 · 巡天母舰</span>
+      <div class="v29-head-pills">
+        <span class="v29-pill" style="border-color:${this._esc(ts.tierColor || '#fbbf24')};color:${this._esc(ts.tierColor || '#fbbf24')}">威胁 ${this._safeInt(ts.score, 0)} · ${this._esc(ts.tierLabel || '平静')}</span>
+        <span class="v29-pill sky">🛰️ 天外升维 ${completedActs.length}/3 幕</span>
+        ${shipSum.isOperational ? `<span class="v29-pill jade">🛸 巡天仙舰战力 ${this._safeInt(shipSum.combatPower, 0)}</span>` : ''}
+      </div>
+    `;
+    head.addEventListener('click', () => {
+      this.v30WorldBarCollapsed = !this.v30WorldBarCollapsed;
+      g.audio?.play?.('click');
+      this._renderV30WorldThreatPanel(wrapEl, onRefresh);
+    });
+    wrapEl.appendChild(head);
+    if (this.v30WorldBarCollapsed) return;
+
+    const bd = ts.breakdown || {};
+    const metaRow = document.createElement('div');
+    metaRow.className = 'v29-meter-row';
+    metaRow.innerHTML = `
+      <span class="v29-meter">财富 ${this._safeInt(bd.wealth, 0)}</span>
+      <span class="v29-meter">电网 ${this._safeInt(bd.power, 0)}</span>
+      <span class="v29-meter">巨构 ${this._safeInt(bd.megastructures, 0)}</span>
+      <span class="v29-meter">修为 ${this._safeInt(bd.cultivation, 0)}</span>
+      <span class="v29-meter">声波 ${this._safeInt(bd.noise, 0)}</span>
+      <span class="v29-meter">已破敌袭 ${this._safeInt(ts.totalRaidsDefeated, 0)} 次</span>
+    `;
+    wrapEl.appendChild(metaRow);
+
+    const actsGrid = document.createElement('div');
+    actsGrid.className = 'v30-subgrid';
+    for (const act of Object.values(RaidDirector.OFFWORLD_ACTS || {})) {
+      const done = completedActs.includes(act.id);
+      const isCur = ts.activeOffworldEvent?.actId === act.id;
+      const isNext = !done && ts.nextOffworldAct === act.id;
+      const card = document.createElement('div');
+      card.className = `v30-mini-card ${done ? 'active' : isCur ? 'equipped' : ''}`;
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <b>${act.icon} ${this._esc(act.shortName)}</b>
+          <span class="badge-tag">${done ? '✓ 已通关' : isCur ? '🔥 进行中' : `第${act.actNumber}幕`}</span>
+        </div>
+        <div style="font-size:10.5px;color:#d6cab5;line-height:1.35;">${this._esc(act.desc)}</div>
+      `;
+      if (isNext && !ts.activeOffworldEvent && (g._devGodMode || g.isUnlocked('offworld_events'))) {
+        const tb = document.createElement('button');
+        tb.type = 'button';
+        tb.className = 'btn-primary btn-sm';
+        tb.textContent = `${act.icon} 侦测并触发第${act.actNumber}幕`;
+        tb.addEventListener('click', () => {
+          this.closeModal();
+          RaidDirector.triggerOffworldEvent?.(g, act.id, { force: !!g._devGodMode });
+        });
+        card.appendChild(tb);
+      } else if (isCur && act.id === 'act2_orbital_scout' && Megastructures.hasCommissionedMegastructure?.(g, 'orbital_railcannon')) {
+        const sb = document.createElement('button');
+        sb.type = 'button';
+        sb.className = 'btn-primary btn-sm';
+        sb.textContent = '⚡ 发射拒止炮击落';
+        sb.addEventListener('click', () => {
+          RaidDirector.fireRailcannonAtScout?.(g);
+          onRefresh?.();
+        });
+        card.appendChild(sb);
+      }
+      actsGrid.appendChild(card);
+    }
+    wrapEl.appendChild(actsGrid);
+
+    const footRow = document.createElement('div');
+    footRow.className = 'v29-btn-row';
+    if (g._devGodMode || g.isUnlocked('megastructures')) {
+      const mb = document.createElement('button');
+      mb.type = 'button';
+      mb.className = 'btn-secondary btn-sm';
+      mb.textContent = '🚀 巨构与发射井';
+      mb.addEventListener('click', () => this.openModal('build', 'mega', { bypassLock: true }));
+      footRow.appendChild(mb);
+    }
+    if (g._devGodMode || g.isUnlocked('orbital_ship') || shipSum.unlocked) {
+      const ob = document.createElement('button');
+      ob.type = 'button';
+      ob.className = 'btn-primary btn-sm';
+      ob.textContent = '🛸 进入巡天母舰船坞';
+      ob.addEventListener('click', () => this.openModal('colony', 'orbital', { bypassLock: true }));
+      footRow.appendChild(ob);
+    }
+    if (footRow.childElementCount > 0) wrapEl.appendChild(footRow);
+  }
+
+  // ===== v3.1.0 实时联机房间弹窗 & 底部 Enter 快捷聊天气泡条 =====
+  toggleCoopChatBar(forceState = null) {
+    const g = this.game;
+    const bar = document.getElementById('coopChatBar');
+    if (!bar) return false;
+    const next = forceState !== null ? !!forceState : !this.coopChatOpen;
+    if (next && !g.multiplayer?.connected) {
+      bar.classList.add('hidden');
+      this.coopChatOpen = false;
+      return false;
+    }
+    this.coopChatOpen = next;
+    bar.classList.toggle('hidden', !next);
+    if (next) {
+      const inp = document.getElementById('coopChatInput');
+      if (inp) {
+        setTimeout(() => inp.focus(), 10);
+      }
+    }
+    return next;
+  }
+
+  _copyTextWithFallback(text) {
+    const g = this.game;
+    const done = () => {
+      g.audio?.play?.('coin');
+      g.toast('✅ 已复制微信邀请链接！直接发给好友点击即可一键进房开黑！', 'good');
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+          done();
+        } catch (_) {
+          g.toast(`邀请链接：${text}`, 'info');
+        }
+      });
+    } else {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        done();
+      } catch (_) {
+        g.toast(`邀请链接：${text}`, 'info');
+      }
+    }
+  }
+
+  _renderCoopModalBody(bodyEl) {
+    const g = this.game;
+    const shell = document.createElement('div');
+    shell.className = 'coop-modal-shell';
+    bodyEl.appendChild(shell);
+
+    const ensureWorldStarted = (nick) => {
+      if (!g.running) {
+        g.startNewGame({
+          sectName: '万象联机宗',
+          playerName: nick || '御剑仙友',
+          origin: 'cultivator',
+          guided: false,
+          skipPrologue: true,
+        });
+      }
+    };
+
+    const draw = () => {
+      if (!shell.isConnected || this.currentModal !== 'coop') return;
+      const st = Multiplayer.getMultiplayerStatus?.(g) || { active: false, connected: false, peers: [] };
+      const curNickEl = shell.querySelector('#coopNickInput');
+      const curCodeEl = shell.querySelector('#coopJoinCodeInput');
+      const typedNick = curNickEl ? curNickEl.value : (st.nickname || g.player?.name || '太初掌门');
+      const typedCode = curCodeEl ? curCodeEl.value : '';
+      const activeId = document.activeElement?.id || '';
+
+      shell.innerHTML = '';
+      const card = document.createElement('div');
+      card.className = 'coop-room-card';
+
+      if (st.connected || st.connecting || st.reconnecting) {
+        const statusTxt = st.connected
+          ? `🟢 已连接 · ${st.playerCount}/${st.maxPlayers}人${st.rttMs ? ` · ${st.rttMs}ms` : ''}`
+          : st.reconnecting ? '🟡 断线重连中...' : '🟡 正在连接云端仙域...';
+        const roleTxt = st.isHost ? '👑 房主' : '⚔️ 队友';
+        card.innerHTML = `
+          <div class="coop-code-banner">
+            <div>
+              <div style="font-size:11px;color:#94a3b8;">当前联机房间码（好友输入即进）</div>
+              <div class="coop-code-digits" id="coopRoomCodeText">${this._esc(st.roomCode)}</div>
+            </div>
+            <div class="v29-head-pills">
+              <span class="v29-pill jade">${this._esc(statusTxt)}</span>
+              <span class="v29-pill gold">${roleTxt}</span>
+            </div>
+          </div>
+          <div class="coop-invite-row">
+            <input id="coopInviteUrlInput" class="coop-invite-input" type="text" readonly value="${this._esc(st.inviteUrl)}" />
+            <button type="button" id="btnCopyCoopInvite" class="btn-primary btn-sm">📋 复制微信邀请链接</button>
+          </div>
+          <div style="font-size:11.5px;color:#cbd5e1;font-weight:700;">同房仙友 (${st.playerCount}/${st.maxPlayers})</div>
+          <div class="coop-peer-list" id="coopPeerList"></div>
+          <div class="coop-quick-signals" id="coopModalSignals">
+            <span style="font-size:11px;color:#94a3b8;">快捷信号 (游戏内按 Enter)：</span>
+            <button type="button" class="coop-sig-btn" data-sig="⚔️ 集火！">⚔ 集火！</button>
+            <button type="button" class="coop-sig-btn" data-sig="🏠 来建家">🏠 来建家</button>
+            <button type="button" class="coop-sig-btn" data-sig="🚗 开战车！">🚗 开战车！</button>
+            <button type="button" class="coop-sig-btn" data-sig="🆘 救命！">🆘 救命！</button>
+          </div>
+          <div class="v29-btn-row" style="justify-content:space-between;margin-top:4px;">
+            <button type="button" id="btnCoopBackToWorld" class="btn-primary btn-sm">⚔️ 返回联机战场</button>
+            <button type="button" id="btnCoopLeaveRoom" class="btn-danger btn-sm">👋 退出房间</button>
+          </div>
+        `;
+        const peerList = card.querySelector('#coopPeerList');
+        const selfChip = document.createElement('div');
+        selfChip.className = 'coop-peer-chip';
+        selfChip.innerHTML = `<span class="coop-peer-dot" style="background:${this._esc(st.color || '#38f9d7')}"></span><b>${this._esc(st.nickname)}</b><span style="color:var(--gold);font-size:10px;">${st.isHost ? '👑房主·我' : '我'}</span>`;
+        peerList.appendChild(selfChip);
+        for (const p of (st.peers || [])) {
+          const pc = document.createElement('div');
+          pc.className = 'coop-peer-chip';
+          pc.innerHTML = `<span class="coop-peer-dot" style="background:${this._esc(p.color || '#fbbf24')}"></span><b>${this._esc(p.nickname)}</b><span style="font-size:10px;color:#94a3b8;">${p.isHost ? '👑房主' : `❤️${Math.round(p.hp || 100)}`}</span>`;
+          peerList.appendChild(pc);
+        }
+        card.querySelector('#btnCopyCoopInvite')?.addEventListener('click', () => {
+          this._copyTextWithFallback(st.inviteUrl);
+        });
+        card.querySelectorAll('#coopModalSignals .coop-sig-btn').forEach(sb => {
+          sb.addEventListener('click', () => {
+            Multiplayer.sendChatBubble?.(g, sb.dataset.sig || sb.textContent);
+            this.closeModal();
+          });
+        });
+        card.querySelector('#btnCoopBackToWorld')?.addEventListener('click', () => this.closeModal());
+        card.querySelector('#btnCoopLeaveRoom')?.addEventListener('click', () => {
+          Multiplayer.leaveRoom?.(g);
+          g.ui?.updateHud?.();
+          draw();
+        });
+      } else {
+        card.innerHTML = `
+          <div style="font-size:12px;color:#ccfbf1;line-height:1.45;">
+            无需注册账号，免费直连云端实时房间！建房后复制邀请链接发给微信好友，点开秒进同屏打怪、砸补给箱、建家开战车！
+          </div>
+          <div class="coop-form-row">
+            <span style="font-size:12px;color:#fde68a;font-weight:700;min-width:54px;">我的道号</span>
+            <input id="coopNickInput" class="coop-text-input" type="text" maxlength="14" value="${this._esc(typedNick)}" placeholder="输入你的昵称" />
+          </div>
+          <button type="button" id="btnCoopCreateRoom" class="btn-primary btn-lg" style="width:100%;">✨ 创建房间 · 一键生成邀请链接</button>
+          <div style="display:flex;align-items:center;gap:8px;margin:2px 0;color:#64748b;font-size:11px;">
+            <span style="flex:1;height:1px;background:rgba(148,163,184,0.22);"></span>
+            <span>或者输入好友房间码加入</span>
+            <span style="flex:1;height:1px;background:rgba(148,163,184,0.22);"></span>
+          </div>
+          <div class="coop-form-row">
+            <input id="coopJoinCodeInput" class="coop-text-input mono" type="text" maxlength="12" value="${this._esc(typedCode)}" placeholder="输入 6 位房间码，如 AB12CD" style="text-transform:uppercase;letter-spacing:2px;" />
+            <button type="button" id="btnCoopJoinRoom" class="btn-secondary btn-lg">🚀 加入房间</button>
+          </div>
+          ${st.lastError ? `<div style="font-size:11px;color:#fca5a5;">⚠️ ${this._esc(st.lastError)}</div>` : ''}
+        `;
+        card.querySelector('#btnCoopCreateRoom')?.addEventListener('click', () => {
+          const nick = (card.querySelector('#coopNickInput')?.value || '').trim() || '太初掌门';
+          ensureWorldStarted(nick);
+          const res = Multiplayer.createRoom?.(g, nick);
+          if (res?.ok) {
+            g.ui?.updateHud?.();
+            this.openModal('coop', null, { bypassLock: true });
+          }
+        });
+        const doJoin = () => {
+          const nick = (card.querySelector('#coopNickInput')?.value || '').trim() || '御剑仙友';
+          const code = (card.querySelector('#coopJoinCodeInput')?.value || '').trim().toUpperCase();
+          if (!code) {
+            g.toast('请输入好友分享的 6 位房间码！', 'warn');
+            return;
+          }
+          ensureWorldStarted(nick);
+          const res = Multiplayer.joinRoom?.(g, code, nick);
+          if (res?.ok) {
+            g.ui?.updateHud?.();
+            this.openModal('coop', null, { bypassLock: true });
+          }
+        };
+        card.querySelector('#btnCoopJoinRoom')?.addEventListener('click', doJoin);
+        card.querySelector('#coopJoinCodeInput')?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); doJoin(); }
+        });
+      }
+      shell.appendChild(card);
+      if (activeId && shell.querySelector(`#${activeId}`)) {
+        try { shell.querySelector(`#${activeId}`).focus(); } catch (_) {}
+      }
+    };
+
+    draw();
+    let lastSig = '';
+    this._coopPollTimer = setInterval(() => {
+      if (this.currentModal !== 'coop' || !shell.isConnected) {
+        clearInterval(this._coopPollTimer);
+        this._coopPollTimer = null;
+        return;
+      }
+      const st = Multiplayer.getMultiplayerStatus?.(g);
+      const sig = `${st?.connected ? 1 : 0}:${st?.connecting ? 1 : 0}:${st?.roomCode || ''}:${st?.playerCount || 1}:${st?.isHost ? 1 : 0}:${st?.rttMs || 0}:${(st?.peers || []).map(p => p.playerId).join(',')}`;
+      if (sig !== lastSig) {
+        lastSig = sig;
+        // 仅当未在输入框键入时自动重绘（连房/进人实时刷新，不打断输入）
+        if (st?.connected || st?.connecting || st?.reconnecting) draw();
+      }
+    }, 650);
   }
 }

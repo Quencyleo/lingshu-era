@@ -102,6 +102,9 @@ function getTerrainKind(tile) {
   if (tile.ground === 'tundra') return 'tundra';
   if (tile.ground === 'mountain') return 'mountain';
   if (tile.ground === 'cursed') return 'cursed';
+  if (tile.ground === 'glassed_crater') return 'glassed_crater';
+  if (tile.ground === 'reclaimed_land') return 'reclaimed_land';
+  if (tile.ground === 'spirit_rift') return 'spirit_rift';
   if (tile.ground === 'grass') return 'grass';
   return 'other';
 }
@@ -656,6 +659,12 @@ export class PixelRenderer {
           gSpr = this.sprites.tiles[`cavern_${v6}`] || this.sprites.tiles.cavern;
         } else if (tile.ground === 'siege_stone') {
           gSpr = this.sprites.tiles[`siege_stone_${v6}`] || this.sprites.tiles.siege_stone;
+        } else if (tile.ground === 'glassed_crater') {
+          gSpr = this.sprites.tiles[`glassed_crater_${tHash % 4}`] || this.sprites.tiles.glassed_crater;
+        } else if (tile.ground === 'reclaimed_land') {
+          gSpr = this.sprites.tiles[`reclaimed_land_${tHash % 4}`] || this.sprites.tiles.reclaimed_land;
+        } else if (tile.ground === 'spirit_rift') {
+          gSpr = this.sprites.tiles[`spirit_rift_${tHash % 4}`] || this.sprites.tiles.spirit_rift;
         } else {
           gSpr = this.sprites.tiles[tile.ground] || this.sprites.tiles.grass_0;
         }
@@ -671,6 +680,18 @@ export class PixelRenderer {
             }
           } else {
             ctx.drawImage(gSpr, px, py, TILE_SIZE, TILE_SIZE);
+            // v3.0 改造地形微动态：地脉裂隙脉动青玉辉光 + 焦熔晶坑余烬闪烁！
+            if (tile.ground === 'spirit_rift' && !lowFx) {
+              const rp = 0.5 + 0.5 * Math.sin(elapsed * 3.2 + tx * 0.9 + ty * 0.7);
+              ctx.fillStyle = `rgba(56, 249, 215, ${(0.08 + rp * 0.14).toFixed(3)})`;
+              ctx.fillRect(px + 8, py + 8, 16, 16);
+              if (posMod(tx + ty, 3) === 0) {
+                lightSources.push({ x: px + 16, y: py + 16, r: 58, color: 'rgba(56,249,215,0.16)' });
+              }
+            } else if (tile.ground === 'glassed_crater' && !lowFx && posMod(animFrame4 + tx * 5 + ty * 3, 9) === 0) {
+              ctx.fillStyle = '#fb923c';
+              ctx.fillRect(px + 10 + posMod(tx * 7, 12), py + 10 + posMod(ty * 5, 12), 2, 2);
+            }
 
             // 1B) 低频平滑世界宏观生态色温斑块（向阳暖草坪 ↔ 苍翠青苔 ↔ 丰润沃土，彻底消除贴图重复感！）
             if (!lowFx && !selfRock && (selfKind === 'grass' || selfKind === 'mountain' || selfKind === 'tundra')) {
@@ -1176,10 +1197,10 @@ export class PixelRenderer {
             }
             if (shSpr) ctx.drawImage(shSpr, px, py, TILE_SIZE, TILE_SIZE);
 
-            // 室内货架靠近时才浮现小标签，避免同屋3个货架文字重叠
-            if (isUnlooted && p && Math.hypot(p.x - (px + 16), p.y - (py + 16)) < 115) {
+            // v3.1 室内货架仅在极近或鼠标悬停时轻显极简短签，告别文字汤！
+            if (isUnlooted && this._shouldShowWorldLabel(game, px + 16, py + 16, { nearTiles: 3.2, hoverTiles: 2.2 })) {
               const bob = Math.floor(Math.sin(elapsed * 4 + tx) * 1.5);
-              const cleanName = (tile.ruin.name || '货架').replace(/^废墟[·•・\-\s]*/, '');
+              const cleanName = (tile.ruin.name || '货架').replace(/^废墟[·•・\-\s]*/, '').slice(0, 6);
               const label = `[F] ${cleanName}`;
               ctx.font = 'bold 9px Microsoft YaHei';
               ctx.textAlign = 'center';
@@ -1218,9 +1239,10 @@ export class PixelRenderer {
               ctx.drawImage(rSpr, px - 4, py - 8, 40, 40);
             }
 
-            if (isUnlooted) {
+            // v3.1 单格废墟默认隐藏悬浮字，仅在鼠标悬停 2.5 格或走近 4.5 格时轻显极简短名！
+            if (isUnlooted && this._shouldShowWorldLabel(game, px + 16, py + 16, { nearTiles: 4.5, hoverTiles: 2.5 })) {
               const bob = Math.floor(Math.sin(elapsed * 4 + tx) * 1.5);
-              const cleanName = (tile.ruin.name || '废墟').replace(/^废墟[·•・\-\s]*/, '') || '废墟';
+              const cleanName = ((tile.ruin.name || '废墟').replace(/^废墟[·•・\-\s]*/, '') || '废墟').slice(0, 6);
               const label = `[F] ${cleanName}`;
               ctx.font = 'bold 9px Microsoft YaHei';
               ctx.textAlign = 'center';
@@ -1795,7 +1817,7 @@ export class PixelRenderer {
       }
     }
     if (ruinBuildings.length > 0) {
-      this._renderRuinStorefrontSigns(ctx, ruinBuildings, elapsed, lightSources);
+      this._renderRuinStorefrontSigns(ctx, game, ruinBuildings, elapsed, lightSources);
     }
 
     // 1.5 灵能电网动态青玉能量连线（发电机 <-> 用电机器/炮塔/聚灵灯）
@@ -1836,22 +1858,22 @@ export class PixelRenderer {
       }
     }
 
-    // 1.55 九州奇观胜景与常驻故事NPC（7大高精像素胜景 + 落花/剑符/雪芒粒子）
+    // 1.55 九州奇观胜景与常驻故事NPC（v3.1 默认隐藏远距悬浮字，仅靠近 4.5 格/悬停 2.5 格/规划态轻现！）
     if (game.activeLayer === 'surface' && Array.isArray(world.landmarks) && world.landmarks.length > 0) {
-      drawLandmarks(ctx, world, minTx, maxTx, minTy, maxTy, elapsed, game);
+      drawLandmarks(this._getLandmarkQuietCtx(ctx, game), world, minTx, maxTx, minTy, maxTy, elapsed, game);
     }
 
-    // 1.56 四大天然关隘城楼铭牌（支持《南关一夜》守将冠名金匾！仅靠近/攻关/城防建造态轻现，绝不遮挡 90% 视野！）
+    // 1.56 四大天然关隘城楼铭牌（v3.1 默认隐藏，仅靠近 4.5 格 / 鼠标悬停 2.5 格 / 城防建造或攻关态轻显精简短名！）
     if (game.activeLayer === 'surface' && passVis && passVis.markers.length > 0) {
       for (const mk of passVis.markers) {
         if (mk.tx < minTx - 1 || mk.tx > maxTx + 1 || mk.ty < minTy - 1 || mk.ty > maxTy + 1) continue;
         const wx = mk.tx * TILE_SIZE + 16;
         const wy = mk.ty * TILE_SIZE + 16;
         const pMeta = this._resolvePassDisplayName(game, world, mk);
-        const nearPlayer = p && Math.hypot(p.x - wx, p.y - wy) < 168;
-        if (!nearPlayer && !showDefenseGuides && !pMeta.siegeActive) continue;
-        const pLabel = pMeta.commander && (nearPlayer || showDefenseGuides)
-          ? `${pMeta.name} · 守将 ${pMeta.commander}`
+        if (!this._shouldShowWorldLabel(game, wx, wy, { nearTiles: 4.5, hoverTiles: 2.5, allowBuild: true, force: pMeta.siegeActive })) continue;
+        const hoveredNear = !!(game.mouse && Number.isFinite(game.mouse.worldX) && Math.hypot(game.mouse.worldX - wx, game.mouse.worldY - wy) <= 80);
+        const pLabel = pMeta.commander && (hoveredNear || showDefenseGuides)
+          ? `${pMeta.name}·${pMeta.commander}`
           : pMeta.name;
         ctx.font = 'bold 9px Microsoft YaHei';
         ctx.textAlign = 'left';
@@ -1880,6 +1902,11 @@ export class PixelRenderer {
       }
     }
 
+    // 1.57 v3.0 真多格分阶段巨构奇观（3×3 / 5×3）+ 3×3 星舰坠骸 + 周天护界星穹光幕 + 破穹运载火箭升空！
+    if (game.activeLayer === 'surface') {
+      this._renderMegastructures(ctx, game, world, elapsed, animFrame2, lightSources);
+    }
+
     // 1.6 RTS 战术行军线与攻城集火指示线（宗门模式或实时攻城战）
     if (game.controlMode === 'colony' || game.activeLayer === 'siege') {
       this._renderRtsOrders(ctx, game, world, elapsed);
@@ -1893,8 +1920,23 @@ export class PixelRenderer {
     // 1.66 主角急停/急转/冲刺脚下像素扬尘（重心物理反馈！）
     this._renderStepDust(ctx, dt);
 
-    // 1.7 主角疾风身法青金残影 (game.afterimages)
-    if (Array.isArray(game.afterimages) && game.afterimages.length > 0) {
+    // 1.67 v3.0 真实声波传播扩散虚线环 (game.scavengeMod.soundWaves)
+    if (game.scavengeMod?.soundWaves?.length > 0 || game.soundWaves?.length > 0) {
+      this._renderSoundWaves(ctx, game, elapsed);
+    }
+
+    // 1.68 v3.0 可驾驶陆行灵能战车实体（多模块网格车体 + 探照灯光锥 + 车载自动炮塔火线！）
+    if (game.activeLayer === 'surface' && game.vehicles) {
+      this._renderGroundVehicles(ctx, game, elapsed, lightSources);
+    }
+
+    // 1.69 v3.1 发光旧世军火补给箱 + 物理爆落战利品、稀有度光柱与磁吸飞向主角星光弧线 (game.starterCrates + game.lootDrops[])
+    if ((Array.isArray(game.starterCrates) && game.starterCrates.length > 0) || (Array.isArray(game.lootDrops) && game.lootDrops.length > 0)) {
+      this._renderLootDrops(ctx, game, elapsed, lightSources);
+    }
+
+    // 1.7 主角疾风身法与 Space 灵气闪避翻滚青金残影 (game.afterimages + player.dashTrail)
+    if ((Array.isArray(game.afterimages) && game.afterimages.length > 0) || (Array.isArray(p?.dashTrail) && p.dashTrail.length > 0)) {
       this._renderAfterimages(ctx, game);
     }
 
@@ -1960,6 +2002,12 @@ export class PixelRenderer {
         lightSources.push({ x: en.x, y: en.y - 6, r: 155, color: 'rgba(168,85,247,0.24)' });
       }
     }
+    // 联机队友（Y 轴穿插排序，真实融入世界纵深！）
+    const remotePlayers = this._getRemotePlayersList(game);
+    for (const rp of remotePlayers) {
+      drawables.push({ y: rp.y, kind: 'remote', obj: rp });
+      lightSources.push({ x: rp.x, y: rp.y - 4, r: 84, color: 'rgba(56,249,215,0.14)' });
+    }
     // 主角
     if (p) {
       drawables.push({ y: p.y, kind: 'player', obj: p });
@@ -1969,9 +2017,10 @@ export class PixelRenderer {
 
     for (const item of drawables) {
       if (item.kind === 'player') this._drawPlayer(ctx, game, item.obj, elapsed, dt);
+      else if (item.kind === 'remote') this._drawRemotePlayer(ctx, game, item.obj, elapsed);
       else if (item.kind === 'disciple') this._drawDisciple(ctx, game, item.obj, elapsed, dt, discipleUiCtx);
       else if (item.kind === 'merchant') this._drawMerchant(ctx, game, item.obj, elapsed);
-      else if (item.kind === 'beast') this._drawBeast(ctx, item.obj, elapsed, dt);
+      else if (item.kind === 'beast') this._drawBeast(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'enemy') this._drawEnemy(ctx, item.obj, elapsed, dt, world);
     }
 
@@ -2001,6 +2050,11 @@ export class PixelRenderer {
       this._renderSiegeThemeAmbient(ctx, world, minTx, maxTx, minTy, maxTy, elapsed, dt);
     }
 
+    // 3.9 v3.0 宇宙舰队临凡 × 移山填海实景特效（遮天母舰日蚀巨影 + 碎岳/蒸海擎天光矛 + 拒止巨炮对天反击 + 空投舱！）
+    if (game.activeLayer === 'surface' && (game.orbitalDescent || game.raidDirector)) {
+      this._renderOrbitalDescentWorldFx(ctx, game, world, elapsed, W, H, cam, lightSources);
+    }
+
     // 4. 建造/规划/自定义蓝图态下才在光标附近浮现克制淡金辅助网格 + 悬停预览（平时画面 100% 无缝零网格线！）
     const activeBp = game.activeBlueprint || game.customBlueprint || game.blueprintPreview || game.selectedBlueprint || (game.buildSelection && typeof game.buildSelection === 'object' ? game.buildSelection : null);
     const inBuildOrPlanMode = !!(game.buildSelection || activeBp || game.blueprintCaptureBox || game.blueprintDrag || game.controlMode === 'colony');
@@ -2022,7 +2076,14 @@ export class PixelRenderer {
     }
     if (game.hoverTile && game.activeLayer !== 'siege') {
       const { tx, ty } = game.hoverTile;
-      if (activeBp && (Array.isArray(activeBp.items) || Array.isArray(activeBp.entries) || Array.isArray(activeBp.buildings) || Array.isArray(activeBp.tiles))) {
+      const activeEdict = game.activeEdict || game.terraformingEdict || game.edictSelection || null;
+      const megaSelection = (typeof game.buildSelection === 'string' && this.sprites.megastructures?.[game.buildSelection])
+        ? game.buildSelection : null;
+      if (activeEdict) {
+        this._renderTerraformingEdictPreview(ctx, game, activeEdict, tx, ty, elapsed);
+      } else if (megaSelection) {
+        this._renderMegastructureBuildPreview(ctx, game, world, megaSelection, tx, ty, elapsed);
+      } else if (activeBp && (Array.isArray(activeBp.items) || Array.isArray(activeBp.entries) || Array.isArray(activeBp.buildings) || Array.isArray(activeBp.tiles))) {
         this._renderCustomBlueprintPreview(ctx, game, world, activeBp, tx, ty, elapsed);
       } else if (isInf || (tx >= 0 && ty >= 0 && tx < world.width && ty < world.height)) {
         const hx = tx * TILE_SIZE, hy = ty * TILE_SIZE;
@@ -2208,6 +2269,15 @@ export class PixelRenderer {
       if (game.ecology) {
         this._renderBasinEcologyFx(ctx, game, world, currentEnemies, cam, W, H, shakeX, shakeY, elapsed, dt);
       }
+      // 5.36 v3.0 天穹极光裂变（高轨母舰临凡时的星海青紫极光幕，严格居于 5.45 预警红圈之下！）
+      if (game.orbitalDescent) {
+        this._renderSkyAuroraFission(ctx, game, W, H, elapsed);
+      }
+    }
+
+    // 5.38 v3.0 赛博义体【夜视灵瞳】翡翠夜视微光滤镜（静谧护眼，严格居于 5.45 危险预警之下！）
+    if (this._isNightVisionActive(game)) {
+      this._renderNightVisionOverlay(ctx, W, H, elapsed);
     }
 
     // 5.4 伙伴羁绊终章・城头剑舞月华银光 / 漫天桃花剑影 / 金色长明灯升腾特效 (game._bondCeremonyFx)
@@ -2215,15 +2285,27 @@ export class PixelRenderer {
       this._renderBondCeremonyFx(ctx, game, W, H, elapsed, dt);
     }
 
-    // 5.45 严格分层渲染铁律：Boss 危险预警红圈/扇形/雷柱/直线 (game.telegraphs) 绝对置顶于所有装饰粒子
-    // （花瓣/孔明灯/雨雪/流萤/剑舞花雨/黑夜暗幕）之上，杜绝华丽特效遮挡导致不可信死亡！
-    if (Array.isArray(game.telegraphs) && game.telegraphs.length > 0) {
+    // 5.45 严格分层渲染铁律：Boss 危险预警 + 天基光矛/空投舱锁定圈绝对置顶于所有装饰粒子与黑夜暗幕之上！
+    const hasOrbitalWarnings = !!(
+      game.activeLayer === 'surface' && (
+        game.orbitalDescent?.strikes?.length > 0 ||
+        game.orbitalDescent?.dropPods?.length > 0 ||
+        game.raidDirector?.dropPods?.length > 0 ||
+        game.raidDirector?.activeRaid?.dropPods?.length > 0
+      )
+    );
+    if ((Array.isArray(game.telegraphs) && game.telegraphs.length > 0) || hasOrbitalWarnings) {
       ctx.save();
       ctx.translate(Math.floor(W / 2) + shakeX, Math.floor(H / 2) + shakeY);
       ctx.scale(zoom, zoom);
       ctx.translate(-Math.floor(cam.x), -Math.floor(cam.y));
       ctx.imageSmoothingEnabled = false;
-      this._renderTelegraphs(ctx, game.telegraphs, elapsed);
+      if (Array.isArray(game.telegraphs) && game.telegraphs.length > 0) {
+        this._renderTelegraphs(ctx, game.telegraphs, elapsed);
+      }
+      if (hasOrbitalWarnings) {
+        this._renderOrbitalStrikeWarnings(ctx, game, elapsed);
+      }
       ctx.restore();
     }
 
@@ -2240,6 +2322,11 @@ export class PixelRenderer {
       this._renderTutorialRuinPointer(ctx, game, world, cam, W, H, elapsed);
     }
 
+    // 5.85 v3.1 联机队友屏幕边缘方向指示箭头（好友离屏时永不走丢！）
+    if (remotePlayers.length > 0) {
+      this._renderCoopEdgeIndicators(ctx, remotePlayers, cam, W, H, elapsed);
+    }
+
     // 6. 屏幕顶部中央 Boss 史诗血条（绘制在光照之上，黑夜矿洞依然极度清晰！）
     this._renderBossHealthBar(ctx, currentEnemies, W, dt, elapsed);
 
@@ -2249,8 +2336,8 @@ export class PixelRenderer {
     }
   }
 
-  // ===== 多格可走入现代废墟跨屋顶霓虹招牌横幅 =====
-  _renderRuinStorefrontSigns(ctx, ruinBuildings, elapsed, lightSources) {
+  // ===== 多格可走入现代废墟：保留霓虹屋顶氛围光，横幅字样仅靠近 4.5 格/悬停 2.5 格/规划态轻现！ =====
+  _renderRuinStorefrontSigns(ctx, game, ruinBuildings, elapsed, lightSources) {
     ctx.save();
     for (const { tx, ty, rb } of ruinBuildings) {
       const rx = tx * TILE_SIZE;
@@ -2267,36 +2354,37 @@ export class PixelRenderer {
         : { bar: '#14532d', border: '#22c55e', text: '#bbf7d0', prefix: '24H ', rgb: '34,197,94' };
 
       const pulse = 0.55 + 0.45 * Math.sin(elapsed * 3.2 + tx * 0.7);
-      const cleanName = (rb.name || '旧世建筑').replace(/^废墟[·•・\-\s]*/, '');
+      // 始终保留建筑北檐细窄彩色霓虹灯带与微光（零文字也能一眼辨识便利店/药房/工坊/科研所！）
+      ctx.fillStyle = `rgba(${theme.rgb}, ${(0.35 + pulse * 0.35).toFixed(2)})`;
+      ctx.fillRect(rx + 8, ry + 14, bw - 16, 3);
+      lightSources.push({ x: rx + bw / 2, y: ry + 24, r: 105, color: `rgba(${theme.rgb},0.14)` });
+
+      if (!this._shouldShowWorldLabel(game, rx + bw / 2, ry + 32, { nearTiles: 4.5, hoverTiles: 2.5, allowBuild: true })) {
+        continue;
+      }
+
+      const cleanName = ((rb.name || '旧世建筑').replace(/^废墟[·•・\-\s]*/, '')).slice(0, 7);
       const title = cleanName.startsWith('24') && kind === 'ruin_mart' ? cleanName : `${theme.prefix}${cleanName}`;
 
-      // 招牌主体灯箱（横跨整个建筑北檐宽度）
-      const signX = rx + 6;
+      const signX = rx + 10;
       const signY = ry + 4;
-      const signW = bw - 12;
-      const signH = 18;
+      const signW = bw - 20;
+      const signH = 16;
 
-      ctx.fillStyle = 'rgba(10, 14, 22, 0.92)';
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.90)';
       ctx.fillRect(signX, signY, signW, signH);
       ctx.fillStyle = theme.bar;
       ctx.fillRect(signX + 2, signY + 2, signW - 4, signH - 4);
-      // 霓虹边框与上下光条
       ctx.strokeStyle = theme.border;
       ctx.lineWidth = 1.5;
       ctx.strokeRect(signX + 0.5, signY + 0.5, signW - 1, signH - 1);
-      ctx.fillStyle = `rgba(${theme.rgb}, ${(0.25 + pulse * 0.35).toFixed(2)})`;
-      ctx.fillRect(signX + 2, signY + signH, signW - 4, 3);
 
-      // 招牌像素字样
-      ctx.font = 'bold 10px Microsoft YaHei';
+      ctx.font = 'bold 9px Microsoft YaHei';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#090d14';
-      ctx.fillText(title, Math.floor(rx + bw / 2) + 1, signY + 13);
+      ctx.fillText(title, Math.floor(rx + bw / 2) + 1, signY + 12);
       ctx.fillStyle = theme.text;
-      ctx.fillText(title, Math.floor(rx + bw / 2), signY + 12);
-
-      // 给夜间建筑招牌增加柔和霓虹照明光晕
-      lightSources.push({ x: rx + bw / 2, y: ry + 24, r: 105, color: `rgba(${theme.rgb},0.14)` });
+      ctx.fillText(title, Math.floor(rx + bw / 2), signY + 11);
     }
     ctx.restore();
   }
@@ -2891,14 +2979,26 @@ export class PixelRenderer {
       ctx.fillRect(Math.floor(p.x + 10), Math.floor(p.y - ((wy + 6) % 12)), 2, 2);
     }
 
-    // 头顶掌门标识（含潜行状态提示）
-    ctx.font = 'bold 10px Microsoft YaHei';
-    ctx.textAlign = 'center';
-    const tag = isStealth ? `${p.name} [潜行]` : p.name;
-    ctx.fillStyle = 'rgba(0,0,0,0.75)';
-    ctx.fillText(tag, Math.floor(p.x) + 1, Math.floor(p.y + offsetY - 3));
-    ctx.fillStyle = isStealth ? '#38f9d7' : '#e9c46a';
-    ctx.fillText(tag, Math.floor(p.x), Math.floor(p.y + offsetY - 4));
+    // v3.1 单人态隐藏主角头顶常驻名牌（零冗余文字！仅在潜行或联机房间内显示精简短签，并支持头顶快捷聊天气泡！）
+    const inCoopRoom = !!(game.multiplayer && (game.multiplayer.connected || game.multiplayer.roomCode));
+    if (isStealth || inCoopRoom) {
+      ctx.font = 'bold 9px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      const tag = isStealth ? '[潜行]' : String(p.name || '掌门').slice(0, 6);
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillText(tag, Math.floor(p.x) + 1, Math.floor(p.y + offsetY - 3));
+      ctx.fillStyle = isStealth ? '#38f9d7' : '#e9c46a';
+      ctx.fillText(tag, Math.floor(p.x), Math.floor(p.y + offsetY - 4));
+    }
+    // 本地主角联机快捷聊天气泡
+    const myBubble = game.multiplayer?.localChatBubble || p.chatBubble || null;
+    if (myBubble && myBubble.text) {
+      const rem = Number.isFinite(myBubble.timer) ? myBubble.timer
+        : (Number.isFinite(myBubble.expiresAt) ? (myBubble.expiresAt - Date.now()) / 1000 : 1);
+      if (rem > 0) {
+        this._drawQuickChatBubble(ctx, p.x, p.y + offsetY - 22, myBubble.text, Math.min(1, rem / 0.45), '#38f9d7');
+      }
+    }
   }
 
   // ===== 挖矿 / 砍树 / 耕地 / 农事动作挥击弧线特效 =====
@@ -3005,34 +3105,34 @@ export class PixelRenderer {
 
           ctx.save();
           ctx.lineCap = 'butt';
-          // 1) 最外层半透弧光羽尾
+          // 1) 最外层宽幅剑气破空扇面羽尾（v3.1 更凌厉的近战挥斩刀光弧线！）
           ctx.strokeStyle = outerCol;
-          ctx.lineWidth = isFinisher ? 12 : 8;
-          ctx.globalAlpha = trailFade * 0.34;
+          ctx.lineWidth = isFinisher ? 15 : 10;
+          ctx.globalAlpha = trailFade * 0.40;
           ctx.beginPath();
-          ctx.arc(0, 0, rBlade, aTrail0, aTrail1);
+          ctx.arc(0, 0, rBlade + 2, aTrail0, aTrail1);
           ctx.stroke();
 
-          // 2) 中层鎏金/青冥锋芒主拖尾（前 72% 更明亮锐利，形成剑刃渐细残影！）
-          const midSpan = arcSpan * 0.72;
+          // 2) 中层鎏金/青冥锋芒主拖尾（前 76% 更明亮锐利，形成剑刃渐细残影！）
+          const midSpan = arcSpan * 0.76;
           const aMid0 = swingDir > 0 ? (swingAng - midSpan) : swingAng;
           const aMid1 = swingDir > 0 ? swingAng : (swingAng + midSpan);
           ctx.strokeStyle = midCol;
-          ctx.lineWidth = isFinisher ? 7 : 5;
-          ctx.globalAlpha = trailFade * 0.76;
+          ctx.lineWidth = isFinisher ? 8 : 6;
+          ctx.globalAlpha = trailFade * 0.84;
           ctx.beginPath();
-          ctx.arc(0, 0, rBlade + 1, aMid0, aMid1);
+          ctx.arc(0, 0, rBlade + 2, aMid0, aMid1);
           ctx.stroke();
 
-          // 3) 内层炽白剑脊锋刃高光（前 45% 紧贴剑尖！）
-          const coreSpan = arcSpan * 0.45;
+          // 3) 内层炽白剑脊锋刃高光（前 52% 紧贴剑尖！）
+          const coreSpan = arcSpan * 0.52;
           const aCore0 = swingDir > 0 ? (swingAng - coreSpan) : swingAng;
           const aCore1 = swingDir > 0 ? swingAng : (swingAng + coreSpan);
           ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = isFinisher ? 3 : 2;
-          ctx.globalAlpha = trailFade * 0.96;
+          ctx.lineWidth = isFinisher ? 3.5 : 2.5;
+          ctx.globalAlpha = trailFade * 0.98;
           ctx.beginPath();
-          ctx.arc(0, 0, rBlade + 2, aCore0, aCore1);
+          ctx.arc(0, 0, rBlade + 3, aCore0, aCore1);
           ctx.stroke();
 
           // 4) 剑尖飞溅像素星芒（3 颗随弧线甩出的青金火星）
@@ -3318,16 +3418,12 @@ export class PixelRenderer {
       }
     }
 
+    // v3.1 门人平时默认隐藏头顶字，仅悬停 / 选中 / 统筹规划态轻显极简短名；气泡仅在靠近 4.5 格或悬停时显现！
     let labelTxt = null;
     if (isHovered || (d.selected && selCount <= 3)) {
-      const lvTag = d.level > 1 ? `Lv.${d.level} ` : '';
-      labelTxt = `${lvTag}${d.name}·${d.state}`;
+      labelTxt = String(d.name || '').slice(0, 4);
     } else if (!inSiege && game.controlMode === 'colony' && !isCrowded) {
-      const lvTag = d.level > 1 ? `Lv.${d.level} ` : '';
-      labelTxt = `${lvTag}${d.name}·${d.state}`;
-    } else if (!isCrowded && (inSiege || game.controlMode === 'colony' || d.selected)) {
-      // 孤立单位仅显示 2~3 字清爽短名
-      labelTxt = String(d.name || '').slice(0, 3);
+      labelTxt = String(d.name || '').slice(0, 4);
     }
 
     const showName = !!labelTxt;
@@ -3340,8 +3436,9 @@ export class PixelRenderer {
       ctx.fillText(labelTxt, Math.floor(d.x), drawY - 7);
     }
 
-    // 门人灵动气泡心声 (d.bubble = { text, timer }，攻城扎堆时自动收敛防止遮挡视线)
-    if (d.bubble && d.bubble.timer > 0 && d.bubble.text && (!inSiege || !isCrowded || isHovered)) {
+    // 门人灵动气泡心声 (仅玩家靠近 4.5 格或悬停时轻显，杜绝满屏弹幕感！)
+    const bubbleNear = isHovered || this._shouldShowWorldLabel(game, d.x, d.y, { nearTiles: 4.5, hoverTiles: 2.5 });
+    if (bubbleNear && d.bubble && d.bubble.timer > 0 && d.bubble.text && (!inSiege || !isCrowded || isHovered)) {
       const bAlpha = Math.min(1, d.bubble.timer / 0.45);
       const bText = String(d.bubble.text).slice(0, 18);
       const bFloat = Math.sin(elapsed * 3.5 + d.x * 0.05) * 1.2;
@@ -3395,24 +3492,26 @@ export class PixelRenderer {
 
     const p = game.player;
     const near = p && Math.hypot(p.x - m.x, p.y - m.y) < 105;
-    const label = m.name || '青云游商';
-
-    ctx.font = 'bold 9px Microsoft YaHei';
-    ctx.textAlign = 'center';
-    const tw = Math.ceil(ctx.measureText(label).width) + 10;
-    const pillX = Math.floor(m.x - tw / 2);
-    const pillY = Math.floor(m.y - 38 + bob);
-    ctx.fillStyle = 'rgba(24, 18, 14, 0.90)';
-    ctx.fillRect(pillX, pillY, tw, 12);
-    ctx.strokeStyle = near ? '#57c4ad' : '#d8ae5e';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(pillX + 0.5, pillY + 0.5, tw - 1, 11);
-    ctx.fillStyle = near ? '#7de8d2' : '#f3e8d2';
-    ctx.fillText(label, Math.floor(m.x), pillY + 9);
+    // v3.1 游商 NPC 默认隐藏悬浮名牌，仅走近 4.5 格或鼠标悬停 2.5 格时轻显极简短名！
+    if (this._shouldShowWorldLabel(game, m.x, m.y, { nearTiles: 4.5, hoverTiles: 2.5 })) {
+      const label = (m.name || '游商').replace(/^🐪\s*/, '').slice(0, 6);
+      ctx.font = 'bold 9px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      const tw = Math.ceil(ctx.measureText(label).width) + 10;
+      const pillX = Math.floor(m.x - tw / 2);
+      const pillY = Math.floor(m.y - 38 + bob);
+      ctx.fillStyle = 'rgba(24, 18, 14, 0.90)';
+      ctx.fillRect(pillX, pillY, tw, 12);
+      ctx.strokeStyle = near ? '#57c4ad' : '#d8ae5e';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(pillX + 0.5, pillY + 0.5, tw - 1, 11);
+      ctx.fillStyle = near ? '#7de8d2' : '#f3e8d2';
+      ctx.fillText(label, Math.floor(m.x), pillY + 9);
+    }
   }
 
   // ===== 山海灵兽渲染 (32×32 HD -> 34×34 + 受击闪白挤压) =====
-  _drawBeast(ctx, b, elapsed, dt = 0.016) {
+  _drawBeast(ctx, game, b, elapsed, dt = 0.016) {
     if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt);
     const hitF = b.hitFlash > 0 ? Math.min(1, b.hitFlash / 0.15) : 0;
     const sp = BEAST_SPECIES[b.speciesId];
@@ -3451,12 +3550,16 @@ export class PixelRenderer {
     }
 
     if (b.tamed) {
-      ctx.font = 'bold 9px Microsoft YaHei';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(0,0,0,0.75)';
-      ctx.fillText(`★${b.name}`, Math.floor(b.x) + 1, Math.floor(b.y - 22 + hover));
-      ctx.fillStyle = '#57c4ad';
-      ctx.fillText(`★${b.name}`, Math.floor(b.x), Math.floor(b.y - 23 + hover));
+      // v3.1 驯服灵兽默认不铺满文字，仅靠近 4.5 格或鼠标悬停 2.5 格时轻显短名！
+      if (this._shouldShowWorldLabel(game, b.x, b.y, { nearTiles: 4.5, hoverTiles: 2.5 })) {
+        const sName = String(b.name || '灵兽').slice(0, 5);
+        ctx.font = 'bold 9px Microsoft YaHei';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(0,0,0,0.75)';
+        ctx.fillText(sName, Math.floor(b.x) + 1, Math.floor(b.y - 22 + hover));
+        ctx.fillStyle = '#57c4ad';
+        ctx.fillText(sName, Math.floor(b.x), Math.floor(b.y - 23 + hover));
+      }
       if (b.hp < b.maxHp) {
         this._drawHpBar(ctx, b.x - 14, b.y - 30 + hover, 28, b.hp / b.maxHp, '#57c4ad');
       }
@@ -3465,10 +3568,12 @@ export class PixelRenderer {
     }
   }
 
-  // ===== 敌人与 Boss 渲染 (24×32 -> 26×34 / 48×48 Boss -> 56×56 + 六大势力差异化光环与武装 + 受击挤压闪白) =====
+  // ===== 敌人与 Boss 渲染 (v3.1 支持 hitFlash + hitFlashTimer 纯白受击闪光与十字打击星芒！) =====
   _drawEnemy(ctx, en, elapsed, dt = 0.016, world = null) {
     if (en.hitFlash > 0) en.hitFlash = Math.max(0, en.hitFlash - dt);
-    const hitF = en.hitFlash > 0 ? Math.min(1, en.hitFlash / 0.14) : 0;
+    if (en.hitFlashTimer > 0) en.hitFlashTimer = Math.max(0, en.hitFlashTimer - dt);
+    const rawHit = Math.max(en.hitFlash || 0, en.hitFlashTimer || 0);
+    const hitF = rawHit > 0 ? Math.min(1, rawHit / 0.14) : 0;
     const isBoss = !!en.isBoss;
     const siegeTheme = isBoss && world?.siegeTheme ? world.siegeTheme : null;
     // 地面六大势力攻城 Boss & v2.9 四尊太古守护山灵 优先使用专属 48×48 差异化像素精灵！
@@ -3609,8 +3714,19 @@ export class PixelRenderer {
       ctx.translate(Math.floor(en.x), Math.floor(drawY + bob + dh));
       ctx.scale(1 + hitF * 0.16, 1 - hitF * 0.13);
       ctx.drawImage(spr, Math.floor(-dw / 2), -dh, dw, dh);
-      this._drawHitFlashSprite(ctx, spr, Math.floor(-dw / 2), -dh, dw, dh, '#ffffff', hitF * 0.82);
+      this._drawHitFlashSprite(ctx, spr, Math.floor(-dw / 2), -dh, dw, dh, '#ffffff', Math.min(0.95, hitF * 0.92));
       ctx.restore();
+      // v3.1 命中瞬间炽白像素打击十字星芒（拉满砍击与枪击爽感！）
+      if (hitF > 0.55 && !this._a11y?.reducedFlash) {
+        const hx0 = Math.floor(en.x);
+        const hy0 = Math.floor(drawY + bob + dh * 0.45);
+        const spR = Math.round(6 + hitF * 6);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(hx0 - spR, hy0 - 1, spR * 2, 2);
+        ctx.fillRect(hx0 - 1, hy0 - spR, 2, spR * 2);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(hx0 - 2, hy0 - 2, 4, 4);
+      }
     } else {
       ctx.drawImage(spr, Math.floor(en.x - dw / 2), Math.floor(drawY + bob), dw, dh);
     }
@@ -4670,6 +4786,10 @@ export class PixelRenderer {
       else if (h >= 17.5) darkness = ((h - 17.5) / 1.5) * 0.74;
       else if (h < 6.5) darkness = ((6.5 - h) / 1.5) * 0.74;
     }
+    // v3.0 赛博义体【夜视灵瞳】或【夜枭暗视】大幅驱散黑夜/地宫黑暗！
+    if (darkness > 0 && this._isNightVisionActive(game)) {
+      darkness *= 0.26;
+    }
 
     const season = SEASONS[game.seasonIdx || 0];
     if (game.isBloodMoon) {
@@ -5004,6 +5124,9 @@ export class PixelRenderer {
     }
     if (t.ground === 'void_space') return '#09061a';
     if (t.ground === 'space_deck') return '#25314d';
+    if (t.ground === 'glassed_crater') return '#3b2944';
+    if (t.ground === 'reclaimed_land') return '#a6966d';
+    if (t.ground === 'spirit_rift') return '#14b8a6';
     if (t.ground === 'cave_stone' || t.overheadMountain) return '#475569';
     if (t.ground === 'stone_floor') return '#758796';
     if (t.ground === 'ruin_wall') return '#2d3540';
@@ -5130,6 +5253,71 @@ export class PixelRenderer {
         mctx.fillRect(lx - 1, ly - 2, 3, 5);
         mctx.fillStyle = lm.discovered ? '#57c4ad' : '#38f9d7';
         mctx.fillRect(lx, ly, 1, 1);
+      }
+    }
+
+    // v3.0 多格巨构、3×3 星舰坠骸、陆行战车与高轨母舰巨影小地图标记！
+    if (game.activeLayer === 'surface') {
+      const mList = game.megastructures?.structures || game.megastructures?.list || [];
+      for (const ms of mList) {
+        if (!ms) continue;
+        const mKind = ms.kind || ms.type || ms.id || '';
+        const mw0 = ms.w || ms.width || (mKind === 'rocket_starport' ? 5 : 3);
+        const mh0 = ms.h || ms.height || 3;
+        const mtx = ms.anchorTx ?? ms.tx ?? ms.x ?? 0;
+        const mty = ms.anchorTy ?? ms.ty ?? ms.y ?? 0;
+        const mx0 = Math.floor(toMx(mtx));
+        const my0 = Math.floor(toMy(mty));
+        if (!inMini(mx0, my0)) continue;
+        mctx.fillStyle = mKind === 'crash_wreck' ? '#a855f7' : '#38f9d7';
+        mctx.fillRect(mx0, my0, Math.max(4, Math.ceil(mw0 * sx)), Math.max(4, Math.ceil(mh0 * sy)));
+        mctx.strokeStyle = '#facc15';
+        mctx.lineWidth = 1;
+        mctx.strokeRect(mx0 + 0.5, my0 + 0.5, Math.max(3, Math.ceil(mw0 * sx) - 1), Math.max(3, Math.ceil(mh0 * sy) - 1));
+      }
+      const wList = game.megastructures?.wrecks || [];
+      for (const wk of wList) {
+        if (!wk || wk.depleted || wk.salvaged) continue;
+        const mx0 = Math.floor(toMx(wk.anchorTx ?? wk.tx ?? wk.x ?? 0));
+        const my0 = Math.floor(toMy(wk.anchorTy ?? wk.ty ?? wk.y ?? 0));
+        if (!inMini(mx0, my0)) continue;
+        mctx.fillStyle = '#c084fc';
+        mctx.fillRect(mx0, my0, Math.max(4, Math.ceil(3 * sx)), Math.max(4, Math.ceil(3 * sy)));
+      }
+      const gVeh = game.vehicles?.ground || game.vehicles?.rig || null;
+      const vehArr = Array.isArray(game.vehicles?.vehicles)
+        ? game.vehicles.vehicles
+        : (Array.isArray(game.vehicles?.list) ? game.vehicles.list : (gVeh ? [gVeh] : []));
+      for (const v of vehArr) {
+        if (!v || !Number.isFinite(v.x) || !Number.isFinite(v.y)) continue;
+        const vx = Math.floor(toMx(v.x / TILE_SIZE));
+        const vy = Math.floor(toMy(v.y / TILE_SIZE));
+        if (!inMini(vx, vy)) continue;
+        mctx.fillStyle = '#090e16';
+        mctx.fillRect(vx - 3, vy - 3, 6, 6);
+        mctx.fillStyle = '#fef08a';
+        mctx.fillRect(vx - 2, vy - 2, 4, 4);
+      }
+      // 联机队友青白菱形小地图标记
+      for (const rp of this._getRemotePlayersList(game)) {
+        const rx = Math.floor(toMx(rp.x / TILE_SIZE));
+        const ry = Math.floor(toMy(rp.y / TILE_SIZE));
+        if (!inMini(rx, ry)) continue;
+        mctx.fillStyle = '#090e16';
+        mctx.fillRect(rx - 3, ry - 3, 6, 6);
+        mctx.fillStyle = rp._auraCol || '#38f9d7';
+        mctx.fillRect(rx - 2, ry - 2, 4, 4);
+        mctx.fillStyle = '#ffffff';
+        mctx.fillRect(rx - 1, ry - 1, 2, 2);
+      }
+      const ships = game.orbitalDescent?.ships || [];
+      for (const sh of ships) {
+        if (!sh || (sh.hp !== undefined && sh.hp <= 0)) continue;
+        const sx0 = Math.floor(toMx((sh.x ?? 0) / TILE_SIZE));
+        const sy0 = Math.floor(toMy((sh.y ?? 0) / TILE_SIZE));
+        if (!inMini(sx0, sy0)) continue;
+        mctx.fillStyle = (sh.friendly || sh.faction === 'ally') ? 'rgba(56, 249, 215, 0.55)' : 'rgba(244, 63, 94, 0.55)';
+        mctx.fillRect(sx0 - 7, sy0 - 4, 14, 8);
       }
     }
 
@@ -5322,13 +5510,14 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // ===== 主角疾风身法青金像素残影（适配 120ms 连续冲刺前倾流线！）=====
+  // ===== 主角疾风身法与 Space 灵气闪避翻滚青金残影 (game.afterimages + player.dashTrail) =====
   _renderAfterimages(ctx, game) {
     const spr = this.sprites.units.player;
     if (!spr) return;
     ctx.save();
-    for (let i = 0; i < game.afterimages.length; i++) {
-      const ai = game.afterimages[i];
+    const listA = Array.isArray(game.afterimages) ? game.afterimages : [];
+    for (let i = 0; i < listA.length; i++) {
+      const ai = listA[i];
       if (!ai || ai.life <= 0) continue;
       const maxLife = Math.max(0.05, ai.maxLife || 0.28);
       const ratio = Math.max(0, Math.min(1, ai.life / maxLife));
@@ -5340,6 +5529,25 @@ export class PixelRenderer {
       ctx.rotate(tilt);
       ctx.scale((faceLeft ? -1 : 1) * 1.08, 0.94);
       this._drawHitFlashSprite(ctx, spr, -13, -34, 26, 34, tint, ratio * 0.62);
+      ctx.restore();
+    }
+    // v3.1 Space 无敌帧灵气闪避翻滚专属青色残影队列 (player.dashTrail[])
+    const trail = Array.isArray(game.player?.dashTrail) ? game.player.dashTrail : [];
+    for (let i = 0; i < trail.length; i++) {
+      const dtPt = trail[i];
+      if (!dtPt || !Number.isFinite(dtPt.x) || !Number.isFinite(dtPt.y)) continue;
+      const maxL = Math.max(0.05, dtPt.maxLife || 0.26);
+      const ratio = Number.isFinite(dtPt.alpha)
+        ? Math.max(0, Math.min(1, dtPt.alpha))
+        : (Number.isFinite(dtPt.life) ? Math.max(0, Math.min(1, dtPt.life / maxL)) : ((i + 1) / (trail.length + 1)));
+      if (ratio <= 0.02) continue;
+      const faceLeft = dtPt.faceLeft !== undefined ? !!dtPt.faceLeft : Math.cos(dtPt.facing ?? game.player?.facing ?? 0) < -0.15;
+      const tint = i % 2 === 0 ? '#38f9d7' : '#67e8f9';
+      ctx.save();
+      ctx.translate(Math.floor(dtPt.x), Math.floor(dtPt.y + 10));
+      ctx.rotate(faceLeft ? -0.22 : 0.22);
+      ctx.scale((faceLeft ? -1 : 1) * 1.14, 0.90);
+      this._drawHitFlashSprite(ctx, spr, -13, -34, 26, 34, tint, ratio * 0.68);
       ctx.restore();
     }
     ctx.restore();
@@ -7180,6 +7388,1408 @@ export class PixelRenderer {
     ctx.strokeRect(Math.floor(x1 + w / 2 - tw / 2) + 0.5, y1 - 18.5, tw - 1, 14);
     ctx.fillStyle = '#fef08a';
     ctx.fillText(tag, x1 + w / 2, y1 - 8);
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // v3.0.0《第五境 · 深度生存模拟 × 巨构移山 · 巡天母舰》史诗实景渲染管线
+  // =========================================================================
+
+  // 检测赛博义体【夜视灵瞳】(night_vision_eye) 或山海血脉【夜枭暗视】(night_owl_sight) 是否激活
+  _isNightVisionActive(game) {
+    const an = game?.anatomy;
+    if (!an || typeof an !== 'object') return false;
+    if (an.nightVisionActive || an.nightVision) return true;
+    const isNvId = (id) => id === 'night_vision_eye' || id === 'night_vision' || id === 'bionic_night_eye' || id === 'bionic_night_vision';
+    const bionics = an.implants || an.bionics || an.activeBionics || null;
+    if (Array.isArray(bionics)) {
+      if (bionics.some(b => b && (isNvId(b) || (typeof b === 'object' && isNvId(b.id) && b.enabled !== false && b.active !== false)))) {
+        return true;
+      }
+    } else if (bionics && typeof bionics === 'object') {
+      const nv = bionics.night_vision_eye || bionics.night_vision || bionics.bionic_night_eye || bionics.bionic_night_vision;
+      if (nv === true || (nv && typeof nv === 'object' && nv.enabled !== false && nv.active !== false && nv.installed !== false)) {
+        return true;
+      }
+    }
+    const enabledMap = an.enabledBionics || an.bionicEnabled || null;
+    if (enabledMap && (enabledMap.night_vision_eye || enabledMap.night_vision || enabledMap.bionic_night_eye)) return true;
+    const muts = an.mutations || an.bloodlines || [];
+    if (Array.isArray(muts) && (muts.includes('night_owl_sight') || muts.includes('night_owl'))) return true;
+    return false;
+  }
+
+  // 1) 夜视灵瞳护眼翡翠夜视滤镜（轻柔边缘微光 + 极细扫描线，绝不刺眼挡视野！）
+  _renderNightVisionOverlay(ctx, W, H, elapsed) {
+    const lowFx = !!this._a11y?.lowFx;
+    const rf = !!this._a11y?.reducedFlash;
+    ctx.save();
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.065)';
+    ctx.fillRect(0, 0, W, H);
+    const rIn = Math.min(W, H) * 0.34;
+    const rOut = Math.hypot(W, H) * 0.56;
+    if (Number.isFinite(rIn) && Number.isFinite(rOut) && rOut > rIn) {
+      const vg = ctx.createRadialGradient(W / 2, H / 2, rIn, W / 2, H / 2, rOut);
+      vg.addColorStop(0, 'rgba(6, 78, 59, 0)');
+      vg.addColorStop(0.75, 'rgba(6, 78, 59, 0.14)');
+      vg.addColorStop(1, 'rgba(2, 44, 34, 0.42)');
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, W, H);
+    }
+    if (!lowFx && !rf) {
+      ctx.fillStyle = 'rgba(56, 249, 215, 0.025)';
+      const offset = Math.floor(elapsed * 24) % 6;
+      for (let y = offset; y < H; y += 6) {
+        ctx.fillRect(0, y, W, 1);
+      }
+    }
+    ctx.restore();
+  }
+
+  // 2) 真多格分阶段巨构奇观（3×3 / 5×3）+ 破穹运载火箭尾焰升空 + 3×3 星舰坠骸燃烟 + 周天护界星穹光幕！
+  _renderMegastructures(ctx, game, world, elapsed, animFrame2, lightSources) {
+    const msRoot = game?.megastructures || null;
+    const rawList = msRoot?.structures || msRoot?.list || world?.megastructures || [];
+    const wrecks = msRoot?.wrecks || [];
+    const lowFx = !!this._a11y?.lowFx;
+    const rf = !!this._a11y?.reducedFlash;
+
+    const MEGA_LABELS = {
+      terraforming_nexus: '地脉重塑天枢',
+      orbital_railcannon: '九霄乾坤拒止巨炮',
+      planetary_dome: '周天护界星穹塔',
+      rocket_starport: '破穹火箭发射母港',
+      crash_wreck: '星舰坠骸',
+    };
+
+    const drawList = [];
+    if (Array.isArray(rawList)) {
+      for (const s of rawList) if (s) drawList.push(s);
+    } else if (rawList && typeof rawList === 'object') {
+      for (const s of Object.values(rawList)) if (s) drawList.push(s);
+    }
+
+    for (const ms of drawList) {
+      const mId = ms.kind || ms.type || ms.id || '';
+      if (!mId) continue;
+      const isStarport = mId === 'rocket_starport';
+      const isWreck = mId === 'crash_wreck';
+      const wTiles = ms.w || ms.width || (isStarport ? 5 : 3);
+      const hTiles = ms.h || ms.height || 3;
+      const tx = Number.isFinite(ms.anchorTx) ? ms.anchorTx : (Number.isFinite(ms.tx) ? ms.tx : (Number.isFinite(ms.x) ? ms.x : 0));
+      const ty = Number.isFinite(ms.anchorTy) ? ms.anchorTy : (Number.isFinite(ms.ty) ? ms.ty : (Number.isFinite(ms.y) ? ms.y : 0));
+      const px = tx * TILE_SIZE;
+      const py = ty * TILE_SIZE;
+      const pw = wTiles * TILE_SIZE;
+      const ph = hTiles * TILE_SIZE;
+      const cx = px + pw / 2;
+      const cy = py + ph / 2;
+      const stage = Math.max(1, Math.min(3, Math.round(ms.stage || ((ms.commissioned || ms.completed) ? 3 : 1))));
+
+      // 巨构底盘贴地接触暗影
+      if (!lowFx) {
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.34)';
+        ctx.fillRect(px + 4, py + ph - 8, pw - 8, 12);
+      }
+
+      const spr = isWreck
+        ? (this.sprites.megastructures[`crash_wreck_${animFrame2}`] || this.sprites.megastructures.crash_wreck)
+        : (this.sprites.getMegastructureSprite ? this.sprites.getMegastructureSprite(mId, stage, animFrame2) : this.sprites.megastructures[mId]);
+      if (spr) {
+        ctx.drawImage(spr, px, py, pw, ph);
+      }
+
+      // 施工阶段 (Stage 1 / Stage 2) 焊接电弧火星 + 清晰进度条
+      if (!isWreck && !ms.commissioned && stage < 3) {
+        const rawP = Number.isFinite(ms.stageProgress) ? ms.stageProgress : ms.progress;
+        const prog = typeof rawP === 'number'
+          ? (rawP > 1 ? rawP / 100 : rawP)
+          : (stage === 1 ? 0.33 : 0.68);
+        this._drawPixelProgressBar(ctx, px + 8, py + ph - 7, pw - 16, prog, '#facc15');
+        if (!lowFx && animFrame2 === 0) {
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(Math.floor(cx - 12 + Math.sin(elapsed * 7 + tx) * 18), Math.floor(cy - 6), 3, 3);
+        }
+        lightSources.push({ x: cx, y: cy, r: 96, color: 'rgba(250,204,21,0.18)' });
+      } else if (!isWreck && (ms.commissioned || stage >= 3)) {
+        // Stage 3 竣工宏伟光效与专属交互视觉！
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.0 + tx);
+        if (mId === 'terraforming_nexus') {
+          if (!lowFx) {
+            ctx.strokeStyle = `rgba(56, 249, 215, ${(0.30 + pulse * 0.28).toFixed(3)})`;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(cx, cy - 4, 34 + pulse * 6, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          lightSources.push({ x: cx, y: cy, r: 165, color: 'rgba(56,249,215,0.26)' });
+        } else if (mId === 'orbital_railcannon') {
+          const cProg = (ms.maxCharge > 0)
+            ? Math.max(0, Math.min(1, (ms.charge || 0) / ms.maxCharge))
+            : Math.max(0, Math.min(1, ms.chargeProgress || 0));
+          const charging = !!ms.charging || (ms.maxCharge > 0 && cProg > 0.01 && cProg < 0.99);
+          if (charging) {
+            ctx.save();
+            ctx.strokeStyle = `rgba(56, 249, 215, ${(0.55 + pulse * 0.35).toFixed(3)})`;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(px + 78, py + 9, 10 + cProg * 14, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+            this._drawPixelProgressBar(ctx, px + 10, py - 8, pw - 20, cProg, '#38f9d7');
+          }
+          lightSources.push({ x: cx, y: cy - 8, r: charging ? 190 : 140, color: 'rgba(56,249,215,0.24)' });
+        } else if (mId === 'planetary_dome') {
+          // 周天护界星穹塔：张开宏伟半透明天蓝青玉护界穹顶光幕！
+          const domeActive = ms.online !== false && ms.active !== false;
+          if (domeActive) {
+            const domeR = (ms.shieldRadius || 7.5) * TILE_SIZE;
+            if (!lowFx && Number.isFinite(domeR) && domeR > 16) {
+              ctx.save();
+              const dg = ctx.createRadialGradient(cx, cy, domeR * 0.62, cx, cy, domeR);
+              dg.addColorStop(0, 'rgba(56, 189, 248, 0)');
+              dg.addColorStop(0.84, `rgba(56, 189, 248, ${(0.07 + pulse * 0.05).toFixed(3)})`);
+              dg.addColorStop(0.96, `rgba(56, 249, 215, ${(0.22 + pulse * 0.14).toFixed(3)})`);
+              dg.addColorStop(1, 'rgba(56, 249, 215, 0)');
+              ctx.fillStyle = dg;
+              ctx.beginPath();
+              ctx.arc(cx, cy, domeR, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = `rgba(125, 211, 252, ${(0.45 + pulse * 0.30).toFixed(3)})`;
+              ctx.lineWidth = 2;
+              ctx.setLineDash([12, 8]);
+              ctx.lineDashOffset = -elapsed * 18;
+              ctx.beginPath();
+              ctx.arc(cx, cy, domeR, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.restore();
+            }
+            lightSources.push({ x: cx, y: cy - 12, r: 175, color: 'rgba(56,189,248,0.26)' });
+          }
+        } else if (mId === 'rocket_starport') {
+          // 破穹运载火箭发射井：装填待发火箭立于坪上，点火发射时喷焰滚滚直冲云霄！
+          const launchObj = ms.rocketAnim || ms.launch || msRoot?.activeLaunch || null;
+          const launching = !!(ms.launching || (launchObj && launchObj.active === true));
+          const hasPayloadObj = ms.rocketPayload && typeof ms.rocketPayload === 'object' && Object.keys(ms.rocketPayload).length > 0;
+          const hasRocket = launching || hasPayloadObj || !!ms.rocketReady || !!ms.hasRocket || (ms.loadedModules?.length > 0) || (ms.payload?.length > 0) || (ms.fuel >= 1);
+          const rSpr = this.sprites.megastructures[`orbital_rocket_${animFrame2}`] || this.sprites.megastructures.orbital_rocket;
+          if (hasRocket && rSpr) {
+            const durL = Math.max(0.1, launchObj?.duration || 5.5);
+            const calcProg = launchObj && Number.isFinite(launchObj.timer) ? (launchObj.timer / durL) : (launchObj?.progress ?? ms.launchProgress ?? ((elapsed * 0.25) % 1));
+            const lProg = launching ? Math.max(0, Math.min(1, calcProg)) : 0;
+            const liftY = launching ? Math.pow(lProg, 2.2) * 560 : 0;
+            const jitterX = launching && !rf ? Math.sin(elapsed * 55) * (1.8 * (1 - lProg * 0.5)) : 0;
+            const rx = Math.floor(px + 64 + jitterX);
+            const ry = Math.floor(py + 6 - liftY);
+
+            // 点火升空炽烈尾焰光柱 + 翻涌白金发射坪烟云！
+            if (launching && !lowFx) {
+              const plumeH = 44 + Math.min(240, liftY * 0.72) + Math.sin(elapsed * 42) * 8;
+              ctx.save();
+              ctx.fillStyle = 'rgba(249, 115, 22, 0.52)';
+              ctx.fillRect(rx + 6, ry + 54, 20, plumeH);
+              ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+              ctx.fillRect(rx + 10, ry + 54, 12, plumeH * 0.78);
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(rx + 13, ry + 54, 6, plumeH * 0.5);
+              // 发射坪滚滚像素气浪烟云
+              for (let k = 0; k < 6; k++) {
+                const side = k % 2 === 0 ? -1 : 1;
+                const spread = 14 + ((elapsed * 45 + k * 17) % 58);
+                const smokeA = Math.max(0.10, 0.55 - spread / 95);
+                ctx.fillStyle = `rgba(226, 232, 240, ${smokeA.toFixed(3)})`;
+                ctx.beginPath();
+                ctx.arc(px + 80 + side * spread, py + 62 + Math.sin(k * 2.1 + elapsed * 4) * 6, 10 + spread * 0.22, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.restore();
+              lightSources.push({ x: px + 80, y: Math.max(py - 120, ry + 56), r: 240, color: 'rgba(255,180,72,0.34)' });
+            } else {
+              lightSources.push({ x: px + 80, y: py + 44, r: 150, color: 'rgba(56,249,215,0.22)' });
+            }
+            ctx.drawImage(rSpr, rx, ry, 32, 64);
+          } else {
+            lightSources.push({ x: px + 80, y: py + 48, r: 135, color: 'rgba(56,249,215,0.20)' });
+          }
+        }
+      }
+
+      // 靠近 4.5 格或鼠标悬停 2.5 格或规划态时轻显精简巨构短名（绝不常驻遮挡 90% 视野！）
+      if (this._shouldShowWorldLabel(game, cx, cy, { nearTiles: 4.5, hoverTiles: 2.5, allowBuild: true })) {
+        const stageTag = isWreck ? '坠骸' : stage >= 3 ? '' : ` ${stage}/3`;
+        const lbl = `${(ms.name || MEGA_LABELS[mId] || mId).slice(0, 6)}${stageTag}`;
+        ctx.font = 'bold 9px Microsoft YaHei';
+        ctx.textAlign = 'center';
+        const lw0 = Math.ceil(ctx.measureText(lbl).width) + 12;
+        const lx0 = Math.floor(cx - lw0 / 2);
+        const ly0 = Math.floor(py - 16);
+        ctx.fillStyle = 'rgba(14, 18, 28, 0.88)';
+        ctx.fillRect(lx0, ly0, lw0, 13);
+        ctx.strokeStyle = isWreck ? '#c084fc' : stage >= 3 ? '#38f9d7' : '#facc15';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(lx0 + 0.5, ly0 + 0.5, lw0 - 1, 12);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText(lbl, cx, ly0 + 10);
+      }
+    }
+
+    // 独立 3×3 星舰坠骸列表 (game.megastructures.wrecks) + 燃烟/量子电弧火花！
+    if (Array.isArray(wrecks)) {
+      const wSpr = this.sprites.megastructures[`crash_wreck_${animFrame2}`] || this.sprites.megastructures.crash_wreck;
+      for (const wk of wrecks) {
+        if (!wk || wk.depleted || wk.salvaged) continue;
+        const tx = Number.isFinite(wk.anchorTx) ? wk.anchorTx : (Number.isFinite(wk.tx) ? wk.tx : (Number.isFinite(wk.x) ? wk.x : 0));
+        const ty = Number.isFinite(wk.anchorTy) ? wk.anchorTy : (Number.isFinite(wk.ty) ? wk.ty : (Number.isFinite(wk.y) ? wk.y : 0));
+        const px = tx * TILE_SIZE;
+        const py = ty * TILE_SIZE;
+        const cx = px + 48;
+        const cy = py + 48;
+        if (wSpr) ctx.drawImage(wSpr, px, py, 96, 96);
+        if (!lowFx) {
+          // 袅袅上升的像素黑灰焦烟与跃动紫青星核火星
+          for (let i = 0; i < 4; i++) {
+            const sp = (elapsed * 0.55 + i * 0.25 + tx * 0.1) % 1;
+            const sx0 = Math.floor(cx - 10 + i * 7 + Math.sin(elapsed * 2 + i) * 6);
+            const sy0 = Math.floor(cy - 4 - sp * 42);
+            ctx.fillStyle = `rgba(51, 65, 85, ${((1 - sp) * 0.52).toFixed(3)})`;
+            ctx.fillRect(sx0, sy0, 7 + Math.floor(sp * 6), 6 + Math.floor(sp * 5));
+          }
+          const sparkY = Math.floor(cy - 8 - ((elapsed * 26 + tx * 5) % 26));
+          ctx.fillStyle = animFrame2 === 0 ? '#c084fc' : '#38f9d7';
+          ctx.fillRect(Math.floor(cx - 6 + Math.sin(elapsed * 9) * 8), sparkY, 2, 2);
+        }
+        if (typeof wk.remaining === 'number' && typeof wk.total === 'number' && wk.total > 0 && wk.remaining < wk.total) {
+          this._drawPixelProgressBar(ctx, px + 14, py + 88, 68, wk.remaining / wk.total, '#c084fc');
+        }
+        lightSources.push({ x: cx, y: cy, r: 120, color: 'rgba(192,132,252,0.22)' });
+      }
+    }
+  }
+
+  // 2b) 多格巨构（3×3 / 5×3）选址建造半透明预览
+  _renderMegastructureBuildPreview(ctx, game, world, megaId, tx, ty, elapsed) {
+    const isStarport = megaId === 'rocket_starport';
+    const wTiles = isStarport ? 5 : 3;
+    const hTiles = 3;
+    const hx = tx * TILE_SIZE;
+    const hy = ty * TILE_SIZE;
+    const pw = wTiles * TILE_SIZE;
+    const ph = hTiles * TILE_SIZE;
+    let canPlace = true;
+    for (let dy = 0; dy < hTiles && canPlace; dy++) {
+      for (let dx = 0; dx < wTiles; dx++) {
+        const t = fetchTile(world, tx + dx, ty + dy, false);
+        if (!t || hasMountainRock(t) || t.ground === 'water' || t.building || t.ruin) {
+          canPlace = false;
+          break;
+        }
+      }
+    }
+    ctx.save();
+    ctx.fillStyle = canPlace ? 'rgba(56, 249, 215, 0.18)' : 'rgba(239, 68, 68, 0.28)';
+    ctx.fillRect(hx, hy, pw, ph);
+    const spr = this.sprites.getMegastructureSprite ? this.sprites.getMegastructureSprite(megaId, 3, 0) : this.sprites.megastructures[megaId];
+    if (spr) {
+      ctx.globalAlpha = canPlace ? 0.62 : 0.36;
+      ctx.drawImage(spr, hx, hy, pw, ph);
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = canPlace ? '#38f9d7' : '#ef4444';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.lineDashOffset = -elapsed * 16;
+    ctx.strokeRect(hx + 1, hy + 1, pw - 2, ph - 2);
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 2c) 移山填海天基敕令瞄准圈预览 (move_mountain / raise_mountain / fill_sea / carve_river / orbital_lance)
+  _renderTerraformingEdictPreview(ctx, game, edict, tx, ty, elapsed) {
+    const kind = typeof edict === 'string' ? edict : (edict.kind || edict.id || 'move_mountain');
+    const radTiles = (typeof edict === 'object' && Number.isFinite(edict.radius)) ? edict.radius : 3;
+    const cx = tx * TILE_SIZE + 16;
+    const cy = ty * TILE_SIZE + 16;
+    const rPx = Math.max(24, radTiles * TILE_SIZE);
+    const isHeat = kind === 'move_mountain' || kind === 'orbital_lance' || kind === 'shatter_mountain';
+    const isWater = kind === 'fill_sea' || kind === 'carve_river' || kind === 'reclaim_water';
+    const col = isHeat ? '#f97316' : isWater ? '#38bdf8' : '#38f9d7';
+    const fill = isHeat ? 'rgba(249, 115, 22, 0.16)' : isWater ? 'rgba(56, 189, 248, 0.16)' : 'rgba(56, 249, 215, 0.16)';
+    ctx.save();
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 5]);
+    ctx.lineDashOffset = -elapsed * 26;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, cy); ctx.lineTo(cx + 10, cy);
+    ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy + 10);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 3) 真实声波传播扩散虚线环（精确对接 scavengeMod.js game.soundWaves { x, y, maxRadius, currentRadius, age, maxAge, color, silenced, layer }！）
+  _renderSoundWaves(ctx, game, elapsed) {
+    const waves = Array.isArray(game?.soundWaves) && game.soundWaves.length > 0
+      ? game.soundWaves
+      : (game?.scavengeMod?.soundWaves || []);
+    if (!Array.isArray(waves) || waves.length === 0) return;
+    const lowFx = !!this._a11y?.lowFx;
+    ctx.save();
+    for (let i = 0; i < waves.length; i++) {
+      const w = waves[i];
+      if (!w || !Number.isFinite(w.x) || !Number.isFinite(w.y)) continue;
+      if (w.layer && game.activeLayer && w.layer !== game.activeLayer) continue;
+      const maxR = Math.max(12, w.maxRadius || w.radius || 120);
+      const maxDur = Math.max(0.1, w.maxAge || w.maxLife || w.duration || 0.9);
+      const prog = Number.isFinite(w.age)
+        ? Math.max(0, Math.min(1, w.age / maxDur))
+        : Math.max(0, Math.min(1, 1 - (Number.isFinite(w.life) ? w.life : maxDur * 0.5) / maxDur));
+      const curR = Math.max(8, Number.isFinite(w.currentRadius) ? w.currentRadius : (maxR * (0.18 + prog * 0.82)));
+      const alpha = Math.max(0, (1 - prog) * (lowFx ? 0.32 : 0.60));
+      if (alpha <= 0.02) continue;
+      const isLoud = !w.silenced && (maxR >= 220 || w.source === 'gunshot' || w.source === 'explosion' || w.source === 'overclock' || w.source === 'vehicle_turret');
+      const isQuiet = !!w.silenced || maxR <= 95 || w.source === 'silenced' || w.source === 'stealth';
+      const rgb = isLoud ? '249, 115, 22' : isQuiet ? '56, 249, 215' : '250, 204, 21';
+      ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = isLoud ? 2 : 1.3;
+      ctx.setLineDash([6, 6]);
+      ctx.lineDashOffset = -elapsed * 22;
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, curR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 4) 可驾驶陆行灵能战车实体（精确对接 vehicles.js game.vehicles.vehicles[] + 屋顶炮塔/探照灯 roofPartId + 探照灯光锥！）
+  _renderGroundVehicles(ctx, game, elapsed, lightSources) {
+    const vRoot = game?.vehicles;
+    if (!vRoot) return;
+    const list = Array.isArray(vRoot.vehicles)
+      ? vRoot.vehicles
+      : (Array.isArray(vRoot.list) ? vRoot.list : (vRoot.ground ? [vRoot.ground] : (vRoot.rig ? [vRoot.rig] : [])));
+    const lowFx = !!this._a11y?.lowFx;
+
+    for (const v of list) {
+      if (!v || v.deployed === false || v.built === false) continue;
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.y)) continue;
+      const grid = v.parts || v.grid || null;
+      const cells = [];
+      let cols = v.gridSize || v.cols || v.gridW || 3;
+      let rows = v.gridSize || v.rows || v.gridH || 3;
+      if (Array.isArray(grid)) {
+        if (Array.isArray(grid[0])) {
+          rows = grid.length;
+          cols = grid[0].length || cols;
+          for (let gy = 0; gy < rows; gy++) {
+            for (let gx = 0; gx < cols; gx++) {
+              const cell = grid[gy][gx];
+              const pid = typeof cell === 'string' ? cell : (cell?.partId || cell?.id || cell?.type || null);
+              if (pid) cells.push({ gx, gy, pid, roof: cell?.roofPartId || null });
+            }
+          }
+        } else {
+          for (const item of grid) {
+            if (!item) continue;
+            const pid = typeof item === 'string' ? item : (item.partId || item.type || item.id);
+            const gx = Number.isFinite(item.gx) ? item.gx : (Number.isFinite(item.x) ? item.x : 1);
+            const gy = Number.isFinite(item.gy) ? item.gy : (Number.isFinite(item.y) ? item.y : 1);
+            if (pid) cells.push({ gx, gy, pid, roof: item.roofPartId || null });
+          }
+        }
+      } else if (grid && typeof grid === 'object') {
+        for (const [k, val] of Object.entries(grid)) {
+          if (!val) continue;
+          const m = k.split(',');
+          const gx = Number.isFinite(val.gx) ? val.gx : parseInt(m[0], 10);
+          const gy = Number.isFinite(val.gy) ? val.gy : parseInt(m[1], 10);
+          const pid = typeof val === 'string' ? val : (val.partId || val.type || val.id);
+          if (Number.isFinite(gx) && Number.isFinite(gy) && pid) {
+            cells.push({ gx, gy, pid, roof: val.roofPartId || null });
+          }
+        }
+      }
+      if (cells.length === 0) {
+        cells.push(
+          { gx: 0, gy: 0, pid: 'wheel', roof: null }, { gx: 1, gy: 0, pid: 'armor_plate', roof: 'headlight' }, { gx: 2, gy: 0, pid: 'wheel', roof: null },
+          { gx: 0, gy: 1, pid: 'spirit_engine', roof: null }, { gx: 1, gy: 1, pid: 'driver_seat', roof: 'auto_turret' }, { gx: 2, gy: 1, pid: 'battery_pack', roof: null },
+          { gx: 0, gy: 2, pid: 'wheel', roof: null }, { gx: 1, gy: 2, pid: 'cargo_box', roof: null }, { gx: 2, gy: 2, pid: 'wheel', roof: null }
+        );
+      }
+
+      const cellSz = 16;
+      const halfW = (cols * cellSz) / 2;
+      const halfH = (rows * cellSz) / 2;
+      const angle = Number.isFinite(v.angle) ? v.angle : (Number.isFinite(v.heading) ? v.heading : 0);
+      const speed = Number.isFinite(v.speed) ? Math.abs(v.speed) : Math.hypot(v.vx || 0, v.vy || 0);
+      const hasHeadlight = !!(v.stats?.lightRange > 0) || cells.some(c =>
+        c.pid === 'headlight' || c.pid === 'searchlight' || c.roof === 'headlight' || c.roof === 'searchlight'
+      );
+      const hasHover = !!(v.stats?.canHover) || cells.some(c => c.pid === 'hover' || c.pid === 'hover_array' || c.pid === 'hover_pad');
+      const lightsOn = hasHeadlight && v.headlightsOn !== false;
+
+      // 战车底盘贴地阴影
+      this._drawPixelShadow(ctx, v.x, v.y + halfH * 0.45, Math.max(36, cols * 15), Math.max(14, rows * 7));
+
+      // 车头双探照灯光锥（沿车头朝向投射，夜间穿透黑幕照亮前方废墟与敌群！）
+      if (lightsOn) {
+        const fwdX = Math.cos(angle);
+        const fwdY = Math.sin(angle);
+        const beamLen = Math.min(240, Math.max(150, (v.stats?.lightRange || 200) * 0.72));
+        if (!lowFx) {
+          ctx.save();
+          ctx.translate(v.x, v.y);
+          ctx.rotate(angle);
+          const lg = ctx.createLinearGradient(halfW * 0.5, 0, halfW * 0.5 + beamLen, 0);
+          lg.addColorStop(0, 'rgba(254, 240, 138, 0.30)');
+          lg.addColorStop(0.55, 'rgba(254, 240, 138, 0.12)');
+          lg.addColorStop(1, 'rgba(254, 240, 138, 0)');
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.moveTo(halfW * 0.5, -10);
+          ctx.lineTo(halfW * 0.5 + beamLen, -56);
+          ctx.lineTo(halfW * 0.5 + beamLen, 56);
+          ctx.lineTo(halfW * 0.5, 10);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+        lightSources.push({ x: v.x + fwdX * 76, y: v.y + fwdY * 76, r: 132, color: 'rgba(254,240,138,0.24)' });
+        lightSources.push({ x: v.x + fwdX * 148, y: v.y + fwdY * 148, r: 112, color: 'rgba(254,240,138,0.18)' });
+      }
+
+      ctx.save();
+      ctx.translate(Math.floor(v.x), Math.floor(v.y));
+      // 悬浮阵微悬青玉底环
+      if (hasHover && !lowFx) {
+        const hp = 0.5 + 0.5 * Math.sin(elapsed * 6);
+        ctx.strokeStyle = `rgba(56, 249, 215, ${(0.35 + hp * 0.30).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 2, halfW + 4, halfH + 2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.rotate(angle + Math.PI / 2);
+      ctx.imageSmoothingEnabled = false;
+      for (const c of cells) {
+        const spr = this.sprites.getVehiclePartSprite ? this.sprites.getVehiclePartSprite(c.pid) : this.sprites.vehicleParts[c.pid];
+        const dx = Math.floor(c.gx * cellSz - halfW);
+        const dy = Math.floor(c.gy * cellSz - halfH);
+        if (spr) ctx.drawImage(spr, dx, dy, cellSz, cellSz);
+        if (c.roof) {
+          const rSpr = this.sprites.getVehiclePartSprite ? this.sprites.getVehiclePartSprite(c.roof) : this.sprites.vehicleParts[c.roof];
+          if (rSpr) ctx.drawImage(rSpr, dx, dy - 1, cellSz, cellSz);
+        }
+        // 车载自动炮塔刚开火时的炮口炽白闪焰！
+        const tKey = `${c.gx},${c.gy}`;
+        if ((c.pid === 'auto_turret' || c.roof === 'auto_turret') && v.turretCds && v.turretCds[tKey] > 0.48) {
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(dx + 4, dy - 5, 8, 6);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(dx + 6, dy - 4, 4, 4);
+        }
+      }
+      // 行驶尾焰 / 灵石引擎排焰
+      if (speed > 18 && !lowFx) {
+        const fl = 5 + (Math.floor(elapsed * 18) % 5);
+        ctx.fillStyle = hasHover ? '#38f9d7' : '#f97316';
+        ctx.fillRect(-4, Math.floor(halfH), 8, fl);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(-2, Math.floor(halfH), 4, Math.max(2, fl - 2));
+      }
+      ctx.restore();
+
+      // 车载自动炮塔实时火线 (兼容显式 turretTracers / lastShot)
+      const tracers = Array.isArray(v.turretTracers) ? v.turretTracers : (v.lastShot ? [v.lastShot] : []);
+      for (const tr of tracers) {
+        if (!tr || (tr.life !== undefined && tr.life <= 0)) continue;
+        const tx0 = Number.isFinite(tr.x1) ? tr.x1 : v.x;
+        const ty0 = Number.isFinite(tr.y1) ? tr.y1 : v.y;
+        const tx1 = Number.isFinite(tr.x2) ? tr.x2 : tr.tx;
+        const ty1 = Number.isFinite(tr.y2) ? tr.y2 : tr.ty;
+        if (!Number.isFinite(tx1) || !Number.isFinite(ty1)) continue;
+        ctx.save();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(tx0, ty0); ctx.lineTo(tx1, ty1); ctx.stroke();
+        ctx.strokeStyle = '#38f9d7';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(tx0, ty0); ctx.lineTo(tx1, ty1); ctx.stroke();
+        ctx.restore();
+      }
+
+      // 战车血条与靠近 [V] 登车轻提示
+      if (typeof v.hp === 'number' && typeof v.maxHp === 'number' && v.maxHp > 0 && v.hp < v.maxHp) {
+        this._drawHpBar(ctx, v.x - 18, v.y - halfH - 12, 36, v.hp / v.maxHp, '#38f9d7');
+      }
+      const p = game.player;
+      const isDriving = !!(v.occupied || v.boarded || (vRoot.activeVehicleId && vRoot.activeVehicleId === v.id) || game.player?.inVehicle);
+      if (!isDriving && p && Math.hypot(p.x - v.x, p.y - v.y) < 76) {
+        const tag = `[V] 登车驾驶 · ${v.name || '灵能战车'}`;
+        ctx.font = 'bold 9px Microsoft YaHei';
+        ctx.textAlign = 'center';
+        const tw = Math.ceil(ctx.measureText(tag).width) + 10;
+        const lx = Math.floor(v.x - tw / 2);
+        const ly = Math.floor(v.y - halfH - 22);
+        ctx.fillStyle = 'rgba(12, 18, 28, 0.88)';
+        ctx.fillRect(lx, ly, tw, 13);
+        ctx.strokeStyle = '#38f9d7';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(lx + 0.5, ly + 0.5, tw - 1, 12);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillText(tag, v.x, ly + 10);
+      }
+    }
+  }
+
+  // 5) 宇宙舰队临凡 × 移山填海世界实景（精确对接 orbitalDescent.js ships/strikes/counterBeams/dropPods/fallingWrecks！）
+  _renderOrbitalDescentWorldFx(ctx, game, world, elapsed, W, H, cam, lightSources) {
+    const od = game?.orbitalDescent || null;
+    const rd = game?.raidDirector || null;
+    const lowFx = !!this._a11y?.lowFx;
+    const rf = !!this._a11y?.reducedFlash;
+
+    // 5A) 横跨半屏的遮天宇宙母舰日蚀巨影 (od.ships[])
+    const ships = Array.isArray(od?.ships) ? od.ships : [];
+    for (const sh of ships) {
+      if (!sh || (sh.hp !== undefined && sh.hp <= 0)) continue;
+      const sx = Number.isFinite(sh.x) ? sh.x : cam.x;
+      const sy = Number.isFinite(sh.y) ? sh.y : cam.y;
+      const sw = Math.max(180, sh.shadowWidth || sh.shadowW || sh.width || 460);
+      const shH = Math.max(90, sh.shadowHeight || sh.shadowH || sh.height || 180);
+      const isFriendly = !!sh.friendly || sh.faction === 'ally' || sh.faction === 'player' || sh.isOrbitalShip;
+      const driftY = Math.sin(elapsed * 0.7 + sx * 0.01) * 6;
+
+      ctx.save();
+      ctx.translate(sx, sy + driftY);
+      // 外层半影日蚀暗幕
+      ctx.fillStyle = isFriendly ? 'rgba(6, 22, 34, 0.22)' : 'rgba(6, 8, 18, 0.34)';
+      ctx.beginPath();
+      ctx.moveTo(-sw * 0.56, 0);
+      ctx.lineTo(-sw * 0.24, -shH * 0.56);
+      ctx.lineTo(sw * 0.32, -shH * 0.44);
+      ctx.lineTo(sw * 0.58, 0);
+      ctx.lineTo(sw * 0.32, shH * 0.44);
+      ctx.lineTo(-sw * 0.24, shH * 0.56);
+      ctx.closePath();
+      ctx.fill();
+
+      // 核心遮天母舰锐利星舰剪影（受击闪白反馈！）
+      const hitF = (sh.hitFlash || 0) > 0;
+      ctx.fillStyle = hitF
+        ? 'rgba(254, 240, 138, 0.36)'
+        : (isFriendly ? 'rgba(8, 28, 42, 0.34)' : 'rgba(5, 6, 14, 0.48)');
+      ctx.beginPath();
+      ctx.moveTo(-sw * 0.48, 0);
+      ctx.lineTo(-sw * 0.18, -shH * 0.42);
+      ctx.lineTo(sw * 0.28, -shH * 0.32);
+      ctx.lineTo(sw * 0.50, 0);
+      ctx.lineTo(sw * 0.28, shH * 0.32);
+      ctx.lineTo(-sw * 0.18, shH * 0.42);
+      ctx.closePath();
+      ctx.fill();
+
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.5);
+      const edgeCol = isFriendly ? `rgba(56, 249, 215, ${(0.24 + pulse * 0.18).toFixed(3)})` : `rgba(244, 63, 94, ${(0.22 + pulse * 0.18).toFixed(3)})`;
+      ctx.strokeStyle = edgeCol;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = isFriendly ? 'rgba(56, 249, 215, 0.32)' : 'rgba(244, 63, 94, 0.32)';
+      ctx.fillRect(-sw * 0.16, -6, sw * 0.36, 12);
+      // 巨舰轻简血条与名牌（受击或作战时浮现于舰影中心）
+      if (sh.maxHp > 0) {
+        this._drawHpBar(ctx, -46, -16, 92, Math.max(0, sh.hp / sh.maxHp), isFriendly ? '#38f9d7' : '#fb7185');
+        if (sh.maxShield > 0 && sh.shield > 0) {
+          this._drawPixelProgressBar(ctx, -46, -22, 92, Math.max(0, sh.shield / sh.maxShield), '#38bdf8');
+        }
+        ctx.font = 'bold 10px Microsoft YaHei';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isFriendly ? '#a5f3fc' : '#fecdd3';
+        ctx.fillText(sh.name || (isFriendly ? '巡天仙舰' : '星海巨舰'), 0, -27);
+      }
+      ctx.restore();
+    }
+
+    // 5B) 碎岳/蒸海擎天垂直天基光矛 (od.strikes[] — 匹配 state: 'beam'|'impact'|'intercepted' 及兼容 firing!)
+    const strikes = [
+      ...(Array.isArray(od?.strikes) ? od.strikes : []),
+      ...(Array.isArray(od?.beams) ? od.beams : []),
+    ];
+    const skyTopY = cam.y - (H / Math.max(0.4, cam.zoom || 1)) - 120;
+    for (const st of strikes) {
+      if (!st) continue;
+      const isFiring = st.state === 'firing' || st.state === 'beam' || st.state === 'impact' || st.state === 'intercepted' || st.state === 'fade'
+        || st.phase === 'firing' || st.phase === 'impact' || st.firing || st.activeBeam || (st.beamLife > 0);
+      if (!isFiring) continue;
+      const fadeA = st.state === 'fade' ? Math.max(0.12, Math.min(1, (st.timer || 0.4) / Math.max(0.1, st.duration || 0.8))) : 1;
+      const bx = Number.isFinite(st.x) ? st.x : ((st.tx ?? 0) * TILE_SIZE + 16);
+      const by = Number.isFinite(st.y) ? st.y : ((st.ty ?? 0) * TILE_SIZE + 16);
+      const intercepted = !!(st.intercepted || st.state === 'intercepted');
+      const endY = intercepted ? (by - 140) : by;
+      const kind = st.kind || st.type || 'shatter_mountain';
+      const isWater = kind === 'vaporize_water' || kind === 'reclaim_water' || kind === 'fill_sea';
+      const isFriendly = !!st.friendly || st.faction === 'ally' || kind === 'orbital_lance' || kind === 'move_mountain' || kind === 'raise_mountain' || kind === 'carve_river';
+      const outerCol = isWater ? 'rgba(56, 189, 248, 0.52)'
+        : isFriendly ? 'rgba(56, 249, 215, 0.56)'
+        : 'rgba(244, 63, 94, 0.56)';
+      const midCol = isWater ? '#7dd3fc' : isFriendly ? '#a5f3fc' : '#f97316';
+      const bw = (st.beamWidth || st.width || 48) * (0.9 + 0.18 * Math.sin(elapsed * 40));
+
+      ctx.save();
+      ctx.globalAlpha = fadeA;
+      ctx.fillStyle = outerCol;
+      ctx.fillRect(Math.floor(bx - bw / 2), Math.floor(skyTopY), Math.floor(bw), Math.max(10, Math.floor(endY - skyTopY)));
+      ctx.fillStyle = midCol;
+      ctx.fillRect(Math.floor(bx - bw * 0.28), Math.floor(skyTopY), Math.max(6, Math.floor(bw * 0.56)), Math.max(10, Math.floor(endY - skyTopY)));
+      if (!rf) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(Math.floor(bx - bw * 0.12), Math.floor(skyTopY), Math.max(4, Math.floor(bw * 0.24)), Math.max(10, Math.floor(endY - skyTopY)));
+      }
+      const shockR = (st.radius || 3) * TILE_SIZE * (0.55 + 0.45 * ((elapsed * 2.8) % 1));
+      ctx.strokeStyle = intercepted ? '#38f9d7' : midCol;
+      ctx.lineWidth = intercepted ? 3.5 : 3;
+      ctx.beginPath();
+      ctx.ellipse(bx, endY, shockR, shockR * (intercepted ? 0.42 : 0.52), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(bx, endY, intercepted ? 24 : 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      lightSources.push({ x: bx, y: endY, r: 260, color: isWater ? 'rgba(56,189,248,0.36)' : 'rgba(255,140,80,0.38)' });
+    }
+
+    // 5C) 我方地面【九霄乾坤拒止巨炮】对天反击光柱 + 【周天护界星穹塔】半空拦截光束！
+    const cBeams = [
+      ...(Array.isArray(od?.counterBeams) ? od.counterBeams : []),
+      ...(Array.isArray(od?.railcannonBeams) ? od.railcannonBeams : []),
+      ...(Array.isArray(rd?.railcannonBeams) ? rd.railcannonBeams : []),
+      ...(Array.isArray(game.sectFormation?.planetaryDome?.interceptBeams) ? game.sectFormation.planetaryDome.interceptBeams : []),
+    ];
+    for (const cb of cBeams) {
+      if (!cb || (cb.timer !== undefined && cb.timer <= 0) || (cb.life !== undefined && cb.life <= 0)) continue;
+      const sx = Number.isFinite(cb.fromX) ? cb.fromX : (Number.isFinite(cb.x) ? cb.x : ((cb.fromTx ?? cb.tx ?? 0) * TILE_SIZE + 48));
+      const sy = Number.isFinite(cb.fromY) ? cb.fromY : (Number.isFinite(cb.y) ? cb.y : ((cb.fromTy ?? cb.ty ?? 0) * TILE_SIZE + 16));
+      const tx1 = Number.isFinite(cb.toX) ? cb.toX : (Number.isFinite(cb.targetX) ? cb.targetX : sx + 80);
+      const ty1 = Number.isFinite(cb.toY) ? cb.toY : (Number.isFinite(cb.targetY) ? cb.targetY : skyTopY);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 249, 215, 0.45)';
+      ctx.lineWidth = 24;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx1, ty1); ctx.stroke();
+      ctx.strokeStyle = cb.coreColor || '#facc15';
+      ctx.lineWidth = 10;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx1, ty1); ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx1, ty1); ctx.stroke();
+      if (!lowFx) {
+        for (let k = 0; k < 4; k++) {
+          const t = ((elapsed * 3.5 + k * 0.25) % 1);
+          const rx = sx + (tx1 - sx) * t;
+          const ry = sy + (ty1 - sy) * t;
+          ctx.strokeStyle = cb.color || '#38f9d7';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(rx, ry, 14 + t * 10, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+      lightSources.push({ x: sx, y: sy, r: 220, color: 'rgba(56,249,215,0.34)' });
+    }
+
+    // 5C2) 被击毁母舰的燃烧星舰坠骸陨落火球轨迹 (od.fallingWrecks[])
+    const fWrecks = Array.isArray(od?.fallingWrecks) ? od.fallingWrecks : [];
+    for (const fw of fWrecks) {
+      if (!fw || fw.stamped) continue;
+      const dur = Math.max(0.1, fw.duration || 1.85);
+      const prog = Math.max(0, Math.min(1, Number.isFinite(fw.progress) ? fw.progress : (1 - (fw.timer || 0) / dur)));
+      const fx = (fw.startX ?? fw.x) + ((fw.x ?? 0) - (fw.startX ?? fw.x ?? 0)) * prog;
+      const fy = (fw.startY ?? (fw.y - 260)) + ((fw.y ?? 0) - (fw.startY ?? ((fw.y ?? 0) - 260))) * prog;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(249, 115, 22, 0.72)';
+      ctx.lineWidth = 18;
+      ctx.beginPath(); ctx.moveTo(fx - 40, fy - 72); ctx.lineTo(fx, fy); ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(fx - 26, fy - 48); ctx.lineTo(fx, fy); ctx.stroke();
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(Math.floor(fx - 14), Math.floor(fy - 10), 28, 20);
+      ctx.fillStyle = '#c084fc';
+      ctx.fillRect(Math.floor(fx - 6), Math.floor(fy - 4), 12, 8);
+      ctx.restore();
+      lightSources.push({ x: fx, y: fy, r: 170, color: 'rgba(255,140,60,0.34)' });
+    }
+
+    // 5D) 空投舱天降火流星 (od.dropPods[] / rd.dropPods[])
+    const pods = [
+      ...(Array.isArray(od?.dropPods) ? od.dropPods : []),
+      ...(Array.isArray(rd?.dropPods) ? rd.dropPods : []),
+      ...(Array.isArray(rd?.activeRaid?.dropPods) ? rd.activeRaid.dropPods : []),
+    ];
+    const podSpr = this.sprites.fx?.drop_pod;
+    for (const dp of pods) {
+      if (!dp || dp.landed) continue;
+      const dx = Number.isFinite(dp.x) ? dp.x : ((dp.tx ?? 0) * TILE_SIZE + 16);
+      const dy = Number.isFinite(dp.y) ? dp.y : ((dp.ty ?? 0) * TILE_SIZE + 16);
+      const prog = Math.max(0, Math.min(1, dp.progress ?? (1 - (dp.timer || 0) / Math.max(0.1, dp.duration || 4))));
+      if (prog > 0.55) {
+        const dropFrac = (prog - 0.55) / 0.45;
+        const curY = dy - (1 - dropFrac) * 420;
+        const curX = dx - (1 - dropFrac) * 90;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.72)';
+        ctx.lineWidth = 8;
+        ctx.beginPath(); ctx.moveTo(curX - 24, curY - 96); ctx.lineTo(curX, curY); ctx.stroke();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(curX - 18, curY - 72); ctx.lineTo(curX, curY); ctx.stroke();
+        if (podSpr) ctx.drawImage(podSpr, Math.floor(curX - 12), Math.floor(curY - 12), 24, 24);
+        ctx.restore();
+        lightSources.push({ x: curX, y: curY, r: 110, color: 'rgba(255,160,60,0.28)' });
+      }
+    }
+
+    // 5E) 天外星海侦察器（第一幕坠落/悬停实体）
+    const probe = rd?.alienProbe || od?.alienProbe || null;
+    if (probe && probe.active !== false && !probe.destroyed && Number.isFinite(probe.x) && Number.isFinite(probe.y)) {
+      const pSpr = this.sprites.fx?.[`alien_probe_${Math.floor(elapsed * 4) % 2}`] || this.sprites.fx?.alien_probe;
+      if (pSpr) {
+        ctx.drawImage(pSpr, Math.floor(probe.x - 16), Math.floor(probe.y - 24), 32, 32);
+      }
+      if (!lowFx) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(192, 132, 252, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(probe.x, probe.y);
+        ctx.lineTo(probe.x - 32, probe.y + 42);
+        ctx.lineTo(probe.x + 32, probe.y + 42);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      lightSources.push({ x: probe.x, y: probe.y - 8, r: 115, color: 'rgba(192,132,252,0.26)' });
+    }
+  }
+
+  // 6) 天穹极光裂变（高轨母舰临凡或天基伟力施展时的宏大天际极光幕！严居 5.45 预警红圈之下！）
+  _renderSkyAuroraFission(ctx, game, W, H, elapsed) {
+    const od = game?.orbitalDescent;
+    if (!od) return;
+    const lowFx = !!this._a11y?.lowFx;
+    const rf = !!this._a11y?.reducedFlash;
+    const hasShips = Array.isArray(od.ships) && od.ships.some(s => s && (s.hp === undefined || s.hp > 0));
+    const intensity = Math.max(
+      Number.isFinite(od.auroraIntensity) ? od.auroraIntensity : 0,
+      hasShips ? 0.72 : 0,
+      od.active ? 0.55 : 0
+    );
+    if (intensity <= 0.04 || lowFx) return;
+
+    const aBoost = intensity * (rf ? 0.45 : 1);
+    const bandCount = 5;
+    ctx.save();
+    // 遮天母舰日蚀氛围薄纱 (od.eclipseAlpha，严居 5.45 预警圈之下！)
+    const ecl = Number.isFinite(od.eclipseAlpha) ? Math.max(0, Math.min(0.45, od.eclipseAlpha)) : 0;
+    if (ecl > 0.02) {
+      ctx.fillStyle = `rgba(10, 8, 22, ${(ecl * (rf ? 0.65 : 1)).toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    for (let i = 0; i < bandCount; i++) {
+      const sway = Math.sin(elapsed * (0.45 + i * 0.12) + i * 1.7) * 65;
+      const x0 = (W * (i + 0.5)) / bandCount + sway;
+      const bw = 110 + (i % 3) * 48;
+      const bh = H * (0.28 + 0.08 * Math.sin(elapsed * 0.7 + i));
+      const g = ctx.createLinearGradient(x0, 0, x0 + 35, bh);
+      const colRgb = i % 3 === 0 ? '56, 249, 215' : i % 3 === 1 ? '168, 85, 247' : '244, 63, 94';
+      g.addColorStop(0, `rgba(${colRgb}, ${(0.20 * aBoost).toFixed(3)})`);
+      g.addColorStop(0.55, `rgba(${colRgb}, ${(0.09 * aBoost).toFixed(3)})`);
+      g.addColorStop(1, `rgba(${colRgb}, 0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(x0 - bw * 0.5, 0);
+      ctx.lineTo(x0 + bw * 0.5, 0);
+      ctx.lineTo(x0 + bw * 0.35 + 40, bh);
+      ctx.lineTo(x0 - bw * 0.35 + 40, bh);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 7) Layer 5.45 绝对置顶：天基光矛 3.5s 锁定预警圈 + 空投舱 4s 落点预警圈（绝不被黑夜/日蚀/极光遮挡！）
+  _renderOrbitalStrikeWarnings(ctx, game, elapsed) {
+    const od = game?.orbitalDescent || null;
+    const rd = game?.raidDirector || null;
+    const strikes = Array.isArray(od?.strikes) ? od.strikes : [];
+    for (const st of strikes) {
+      if (!st || st.state === 'done' || st.phase === 'done' || st.resolved) continue;
+      const isWarn = st.state === 'telegraph' || st.phase === 'warning' || st.phase === 'lock' || st.phase === 'charging'
+        || (!st.state && !st.firing && !st.activeBeam && (st.timer > 0 || st.remaining > 0));
+      if (!isWarn) continue;
+      const bx = Number.isFinite(st.x) ? st.x : ((st.tx ?? 0) * TILE_SIZE + 16);
+      const by = Number.isFinite(st.y) ? st.y : ((st.ty ?? 0) * TILE_SIZE + 16);
+      const rPx = Math.max(28, (st.radius || 3) * TILE_SIZE);
+      const dur = Math.max(0.2, st.duration || st.warnDuration || 3.5);
+      const rem = Number.isFinite(st.remaining) ? st.remaining : (Number.isFinite(st.timer) ? st.timer : dur * 0.5);
+      const prog = Math.max(0, Math.min(1, 1 - rem / dur));
+      const isWater = st.kind === 'vaporize_water' || st.kind === 'reclaim_water';
+      const col = isWater ? '#38bdf8' : '#ff2d55';
+      const fill = isWater ? 'rgba(56, 189, 248, 0.20)' : 'rgba(255, 45, 85, 0.22)';
+
+      ctx.save();
+      ctx.fillStyle = fill;
+      ctx.beginPath(); ctx.arc(bx, by, rPx, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(bx, by, rPx, 0, Math.PI * 2); ctx.stroke();
+      // 收缩倒计时内圈 + 十字锁定准星
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(bx, by, Math.max(6, rPx * (1 - prog)), 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(bx - 12, by); ctx.lineTo(bx + 12, by);
+      ctx.moveTo(bx, by - 12); ctx.lineTo(bx, by + 12);
+      ctx.stroke();
+      ctx.font = 'bold 10px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#090e16';
+      const label = isWater ? `蒸海轨炮 ${rem.toFixed(1)}s` : `天基光矛 ${rem.toFixed(1)}s`;
+      ctx.fillText(label, bx + 1, by - rPx - 5);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(label, bx, by - rPx - 6);
+      ctx.restore();
+    }
+
+    const pods = [
+      ...(Array.isArray(od?.dropPods) ? od.dropPods : []),
+      ...(Array.isArray(rd?.dropPods) ? rd.dropPods : []),
+      ...(Array.isArray(rd?.activeRaid?.dropPods) ? rd.activeRaid.dropPods : []),
+    ];
+    for (const dp of pods) {
+      if (!dp || dp.landed) continue;
+      const dx = Number.isFinite(dp.x) ? dp.x : ((dp.tx ?? 0) * TILE_SIZE + 16);
+      const dy = Number.isFinite(dp.y) ? dp.y : ((dp.ty ?? 0) * TILE_SIZE + 16);
+      const dur = Math.max(0.2, dp.duration || 4.0);
+      const rem = Number.isFinite(dp.timer) ? dp.timer : (Number.isFinite(dp.remaining) ? dp.remaining : dur * 0.5);
+      const prog = Math.max(0, Math.min(1, 1 - rem / dur));
+      const rPx = 30;
+      ctx.save();
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.22)';
+      ctx.beginPath(); ctx.arc(dx, dy, rPx, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.lineDashOffset = -elapsed * 20;
+      ctx.beginPath(); ctx.arc(dx, dy, rPx, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#fef08a';
+      ctx.beginPath(); ctx.arc(dx, dy, Math.max(4, rPx * (1 - prog)), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // v3.1.0 大地图极简减字 · 物理爆装光柱磁吸 · 联机队友与聊天气泡渲染
+  // =========================================================================
+
+  // 统一世界标签显隐判据：默认隐藏 80%+ 悬浮文字汤，仅悬停 2.5 格 / 靠近 4.5 格 / 规划态轻现！
+  _shouldShowWorldLabel(game, wx, wy, opts = {}) {
+    if (opts.force) return true;
+    if (!Number.isFinite(wx) || !Number.isFinite(wy)) return false;
+    if (opts.allowBuild && (game?.buildSelection || game?.controlMode === 'colony')) return true;
+    const hoverPx = (opts.hoverTiles ?? 2.5) * TILE_SIZE;
+    const mwx = game?.mouse?.worldX;
+    const mwy = game?.mouse?.worldY;
+    if (Number.isFinite(mwx) && Number.isFinite(mwy) && Math.hypot(mwx - wx, mwy - wy) <= hoverPx) {
+      return true;
+    }
+    const nearPx = (opts.nearTiles ?? 4.5) * TILE_SIZE;
+    const p = game?.player;
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && Math.hypot(p.x - wx, p.y - wy) <= nearPx) {
+      return true;
+    }
+    return false;
+  }
+
+  // 零 GC 复用 Proxy：不改动 landmarks.js 源码，静默滤除远距奇观/常驻NPC悬浮文字牌，保留 100% 奇观立绘与粒子！
+  _getLandmarkQuietCtx(ctx, game) {
+    this._lmFilterGame = game;
+    this._lmFilterTarget = ctx;
+    this._lmSuppressTagOps = 0;
+    this._lmArmedTag = false;
+    if (!this._lmQuietProxy) {
+      const self = this;
+      this._lmQuietProxy = new Proxy({}, {
+        get(_t, prop) {
+          const real = self._lmFilterTarget;
+          if (prop === 'measureText') {
+            return (text) => {
+              self._lmArmedTag = true;
+              return real.measureText(text);
+            };
+          }
+          if (prop === 'fillRect') {
+            return (x, y, w, h) => {
+              if (self._lmArmedTag && h === 13) {
+                self._lmArmedTag = false;
+                const cx = x + w * 0.5;
+                const cy = y + 48;
+                if (!self._shouldShowWorldLabel(self._lmFilterGame, cx, cy, { nearTiles: 4.5, hoverTiles: 2.5, allowBuild: true })) {
+                  self._lmSuppressTagOps = 4; // 跳过后续 strokeRect + 2角花 + fillText
+                  return;
+                }
+              } else if (self._lmSuppressTagOps > 0) {
+                self._lmSuppressTagOps--;
+                return;
+              }
+              return real.fillRect(x, y, w, h);
+            };
+          }
+          if (prop === 'strokeRect') {
+            return (x, y, w, h) => {
+              if (self._lmSuppressTagOps > 0) {
+                self._lmSuppressTagOps--;
+                return;
+              }
+              return real.strokeRect(x, y, w, h);
+            };
+          }
+          if (prop === 'fillText') {
+            return (text, x, y, maxW) => {
+              self._lmArmedTag = false;
+              if (self._lmSuppressTagOps > 0) {
+                self._lmSuppressTagOps = 0;
+                return;
+              }
+              return maxW === undefined ? real.fillText(text, x, y) : real.fillText(text, x, y, maxW);
+            };
+          }
+          const val = real[prop];
+          return typeof val === 'function' ? val.bind(real) : val;
+        },
+        set(_t, prop, value) {
+          self._lmFilterTarget[prop] = value;
+          return true;
+        },
+      });
+    }
+    return this._lmQuietProxy;
+  }
+
+  // 解析联机队友列表（兼容 Array / Map / Object，自动按当前图层过滤并分配差异化仙袍光环色！）
+  _getRemotePlayersList(game) {
+    const raw = game?.multiplayer?.remotePlayers;
+    if (!raw) return [];
+    const palette = ['#38f9d7', '#38bdf8', '#f472b6', '#facc15', '#c084fc', '#fb923c', '#4ade80', '#e879f9'];
+    const arr = Array.isArray(raw)
+      ? raw
+      : (raw instanceof Map ? Array.from(raw.values()) : (typeof raw === 'object' ? Object.values(raw) : []));
+    const out = [];
+    const curLayer = game.activeLayer || 'surface';
+    for (let i = 0; i < arr.length; i++) {
+      const rp = arr[i];
+      if (!rp || !Number.isFinite(rp.x) || !Number.isFinite(rp.y)) continue;
+      if (rp.layer && rp.layer !== curLayer) continue;
+      if (rp.hp !== undefined && rp.hp <= 0) continue;
+      if (!rp._auraCol) {
+        let h = i;
+        const key = String(rp.id || rp.peerId || rp.nickname || rp.name || i);
+        for (let k = 0; k < key.length; k++) h = (h * 31 + key.charCodeAt(k)) | 0;
+        rp._auraCol = rp.color || palette[posMod(h, palette.length)];
+      }
+      out.push(rp);
+    }
+    return out;
+  }
+
+  // 1) 物理爆落战利品、稀有度光柱、4.5 格磁吸星光弧线 & 发光旧世军火补给箱！
+  _renderLootDrops(ctx, game, elapsed, lightSources) {
+    const lowFx = !!this._a11y?.lowFx;
+    const curLayer = game.activeLayer || 'surface';
+    const p = game.player;
+
+    // 1A) 开局 60 秒发光旧世军火补给箱 (game.starterCrates[])
+    const crates = Array.isArray(game.starterCrates) ? game.starterCrates : [];
+    for (const cr of crates) {
+      if (!cr || cr.opened || (cr.hp !== undefined && cr.hp <= 0)) continue;
+      if (cr.layer && cr.layer !== curLayer) continue;
+      if (!Number.isFinite(cr.x) || !Number.isFinite(cr.y)) continue;
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.6 + cr.x * 0.05);
+      const cx = Math.floor(cr.x);
+      const cy = Math.floor(cr.y);
+      this._drawPixelShadow(ctx, cx, cy + 12, 28, 8);
+      if (!lowFx) {
+        // 冲天金青稀世军火补给光柱，首分钟一眼锁定！
+        const bg = ctx.createLinearGradient(cx, cy + 4, cx, cy - 66);
+        bg.addColorStop(0, `rgba(250, 204, 21, ${(0.34 + pulse * 0.22).toFixed(3)})`);
+        bg.addColorStop(0.55, `rgba(56, 249, 215, ${(0.14 + pulse * 0.10).toFixed(3)})`);
+        bg.addColorStop(1, 'rgba(56, 249, 215, 0)');
+        ctx.fillStyle = bg;
+        ctx.fillRect(cx - 10, cy - 66, 20, 70);
+      }
+      const cSpr = this.sprites.buildings?.tomb_chest || this.sprites.props?.ruin_hardware;
+      if (cSpr) {
+        ctx.drawImage(cSpr, cx - 16, cy - 18, 32, 32);
+      } else {
+        ctx.fillStyle = '#0f172a'; ctx.fillRect(cx - 12, cy - 10, 24, 20);
+        ctx.fillStyle = '#d97706'; ctx.fillRect(cx - 11, cy - 9, 22, 18);
+        ctx.fillStyle = '#38f9d7'; ctx.fillRect(cx - 4, cy - 3, 8, 6);
+      }
+      if (cr.maxHp > 0 && cr.hp < cr.maxHp) {
+        this._drawHpBar(ctx, cx - 14, cy - 24, 28, cr.hp / cr.maxHp, '#facc15');
+      }
+      if (this._shouldShowWorldLabel(game, cx, cy, { nearTiles: 4.5, hoverTiles: 2.5 })) {
+        const tag = '[F/打] 军火箱';
+        ctx.font = 'bold 9px Microsoft YaHei';
+        ctx.textAlign = 'center';
+        const tw = Math.ceil(ctx.measureText(tag).width) + 8;
+        ctx.fillStyle = 'rgba(20, 16, 10, 0.90)';
+        ctx.fillRect(cx - Math.floor(tw / 2), cy - 34, tw, 12);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx - Math.floor(tw / 2) + 0.5, cy - 33.5, tw - 1, 11);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillText(tag, cx, cy - 25);
+      }
+      lightSources.push({ x: cx, y: cy, r: 108, color: 'rgba(250,204,21,0.24)' });
+    }
+
+    // 1B) 物理爆落战利品 + 稀有度光柱 + 磁吸星光弧线 (game.lootDrops[])
+    const drops = Array.isArray(game.lootDrops) ? game.lootDrops : [];
+    if (drops.length === 0) return;
+
+    const RARITY_STYLES = {
+      legendary: { col: '#facc15', rgb: '250, 204, 21', beamH: 68, beamW: 12, lightR: 78 },
+      mythic:    { col: '#facc15', rgb: '250, 204, 21', beamH: 72, beamW: 14, lightR: 84 },
+      epic:      { col: '#c084fc', rgb: '192, 132, 252', beamH: 52, beamW: 10, lightR: 62 },
+      rare:      { col: '#38bdf8', rgb: '56, 189, 248',  beamH: 38, beamW: 8,  lightR: 48 },
+      uncommon:  { col: '#4ade80', rgb: '74, 222, 128',  beamH: 26, beamW: 6,  lightR: 0 },
+      common:    { col: '#fde68a', rgb: '253, 230, 138', beamH: 0,  beamW: 0,  lightR: 0 },
+    };
+
+    ctx.save();
+    for (let i = 0; i < drops.length; i++) {
+      const dr = drops[i];
+      if (!dr || !Number.isFinite(dr.x) || !Number.isFinite(dr.y)) continue;
+      if (dr.layer && dr.layer !== curLayer) continue;
+
+      const rar = dr.rarity || dr.tier || 'common';
+      const st = RARITY_STYLES[rar] || RARITY_STYLES.common;
+      const col = dr.color || st.col;
+      const z = Math.max(0, Number.isFinite(dr.z) ? dr.z : (Number.isFinite(dr.height) ? dr.height : 0));
+      const hover = z <= 0.5 ? Math.sin(elapsed * 5.2 + i * 1.3) * 2.2 : 0;
+      const ix = Math.floor(dr.x);
+      const iy = Math.floor(dr.y - z - hover);
+      const isMag = !!(dr.magnetizing || dr.pulling || dr.attracted);
+
+      // 地面像素投影（随弹跳高度 z 缩小）
+      const shScale = Math.max(0.45, 1 - z / 42);
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.36)';
+      ctx.fillRect(Math.floor(dr.x - 6 * shScale), Math.floor(dr.y + 3), Math.max(4, Math.round(12 * shScale)), 3);
+
+      // 稀有度冲天光柱（非普通品落地后闪耀，一眼辨识神兵/稀珍爆装！）
+      const beamH = Number.isFinite(dr.pillarHeight) ? dr.pillarHeight : st.beamH;
+      if (!lowFx && beamH >= 16 && !isMag) {
+        const pulse = 0.72 + 0.28 * Math.sin(elapsed * 4.5 + i);
+        const bw = Math.max(6, st.beamW || 8);
+        const bg = ctx.createLinearGradient(ix, dr.y + 2, ix, dr.y - beamH);
+        bg.addColorStop(0, `rgba(${st.rgb}, ${(0.42 * pulse).toFixed(3)})`);
+        bg.addColorStop(0.5, `rgba(${st.rgb}, ${(0.18 * pulse).toFixed(3)})`);
+        bg.addColorStop(1, `rgba(${st.rgb}, 0)`);
+        ctx.fillStyle = bg;
+        ctx.fillRect(ix - Math.floor(bw / 2), Math.floor(dr.y - beamH), bw, Math.floor(beamH + 2));
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(ix - 1, Math.floor(dr.y - beamH * 0.42), 2, Math.floor(beamH * 0.42));
+      }
+
+      // 磁吸尾迹星光弧线（飞向主角的闪耀拖尾！）
+      if (isMag || (Array.isArray(dr.trail) && dr.trail.length > 1)) {
+        const trail = Array.isArray(dr.trail) ? dr.trail : null;
+        if (trail && trail.length > 1) {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = 0.65;
+          ctx.beginPath();
+          for (let t = 0; t < trail.length; t++) {
+            const tp = trail[t];
+            if (!tp) continue;
+            const tx0 = tp.x;
+            const ty0 = tp.y - (tp.z || 0);
+            if (t === 0) ctx.moveTo(tx0, ty0);
+            else ctx.lineTo(tx0, ty0);
+          }
+          ctx.lineTo(ix, iy - 4);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        if (isMag && p && !lowFx) {
+          // 柔和星光牵引弧线连向主角中心
+          const mx = (ix + p.x) * 0.5;
+          const my = (iy + p.y) * 0.5 - 10;
+          ctx.strokeStyle = `rgba(${st.rgb}, 0.45)`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(ix, iy - 4);
+          ctx.quadraticCurveTo(mx, my, p.x, p.y - 6);
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(Math.floor(mx), Math.floor(my), 2, 2);
+        }
+      }
+
+      // 16×16 真实像素战利品图标 + 稀有度发光底座
+      ctx.fillStyle = `rgba(${st.rgb}, 0.32)`;
+      ctx.fillRect(ix - 8, iy - 14, 16, 16);
+      const itemKey = dr.itemId || dr.item || dr.key || 'spirit_stone';
+      const spr = this.sprites.getItemSprite ? this.sprites.getItemSprite(itemKey) : this.sprites.items?.[itemKey];
+      if (spr) {
+        ctx.drawImage(spr, ix - 8, iy - 14, 16, 16);
+      } else {
+        ctx.fillStyle = '#090e16'; ctx.fillRect(ix - 5, iy - 11, 10, 10);
+        ctx.fillStyle = col; ctx.fillRect(ix - 4, iy - 10, 8, 8);
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(ix - 2, iy - 8, 3, 3);
+      }
+
+      // 堆叠数量极简角标（仅 qty > 1 显示）
+      if ((dr.qty || 1) > 1) {
+        const qTxt = String(dr.qty);
+        ctx.font = 'bold 8px Microsoft YaHei';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#090e16';
+        ctx.fillText(qTxt, ix + 10, iy + 3);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillText(qTxt, ix + 9, iy + 2);
+      }
+
+      if (st.lightR > 0) {
+        lightSources.push({ x: ix, y: iy - 6, r: st.lightR, color: `rgba(${st.rgb},0.22)` });
+      }
+    }
+    ctx.restore();
+  }
+
+  // 2) 联机队友实体渲染（24×32 像素精灵 + 差异化仙袍光环 + 武器挥斩/弹道 + 闪避残影 + 精简短名 + 聊天气泡！）
+  _drawRemotePlayer(ctx, game, rp, elapsed) {
+    const auraCol = rp._auraCol || rp.color || '#38f9d7';
+    const lowFx = !!this._a11y?.lowFx;
+    const facing = Number.isFinite(rp.facing) ? rp.facing : 0;
+    const faceLeft = Math.cos(facing) < -0.15;
+    const moving = Math.hypot(rp.vx || 0, rp.vy || 0) > 10;
+    const walkPhase = Number.isFinite(rp.walkPhase) ? rp.walkPhase : (elapsed * 9);
+    const bob = moving ? Math.abs(Math.sin(walkPhase)) * -2.2 : Math.sin(elapsed * 3.2 + rp.x * 0.04) * 0.8;
+    const spr = this.sprites.units.player || this.sprites.units.disciple;
+
+    // 队友闪避青色残影队列 (rp.dashTrail[])
+    if (Array.isArray(rp.dashTrail) && rp.dashTrail.length > 0 && spr) {
+      for (let i = 0; i < rp.dashTrail.length; i++) {
+        const dtPt = rp.dashTrail[i];
+        if (!dtPt || !Number.isFinite(dtPt.x) || !Number.isFinite(dtPt.y)) continue;
+        const a = Math.max(0.08, Math.min(0.65, dtPt.alpha ?? ((dtPt.life || 0.15) / Math.max(0.05, dtPt.maxLife || 0.25)) * 0.6));
+        ctx.save();
+        ctx.translate(Math.floor(dtPt.x), Math.floor(dtPt.y + 10));
+        ctx.scale(faceLeft ? -1 : 1, 1);
+        this._drawHitFlashSprite(ctx, spr, -13, -34, 26, 34, auraCol, a);
+        ctx.restore();
+      }
+    }
+
+    // 地面阴影 + 差异化仙袍光环（好友身份一眼识别！）
+    this._drawPixelShadow(ctx, rp.x, rp.y + 11, 20, 6);
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.6 + rp.x * 0.03);
+    ctx.save();
+    ctx.strokeStyle = auraCol;
+    ctx.globalAlpha = 0.55 + pulse * 0.30;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(Math.floor(rp.x), Math.floor(rp.y + 9), 13, 5.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // 24×32 角色精灵（26×34 清晰渲染）+ 仙袍微光描边
+    const drawY = Math.floor(rp.y - 24 + bob);
+    ctx.save();
+    if (rp.sneaking) ctx.globalAlpha = 0.62;
+    ctx.translate(Math.floor(rp.x), drawY + 34);
+    ctx.scale(faceLeft ? -1 : 1, 1);
+    if (spr) {
+      ctx.drawImage(spr, -13, -34, 26, 34);
+      if ((rp.hitFlash || 0) > 0) {
+        this._drawHitFlashSprite(ctx, spr, -13, -34, 26, 34, '#ffffff', Math.min(0.85, rp.hitFlash * 5));
+      } else {
+        // 胸佩/肩沿点缀专属仙袍色徽，同屏多友立分高下！
+        ctx.fillStyle = auraCol;
+        ctx.fillRect(-5, -20, 10, 2);
+        ctx.fillRect(-2, -31, 4, 2);
+      }
+    }
+    ctx.restore();
+
+    // 队友武器挥斩弧光 (rp.swingTimer > 0)
+    if ((rp.swingTimer || 0) > 0) {
+      const maxT = Math.max(0.08, rp.swingMaxTimer || 0.24);
+      const frac = Math.max(0, Math.min(1, 1 - rp.swingTimer / maxT));
+      const sAng = Number.isFinite(rp.swingAngle) ? rp.swingAngle : facing;
+      const a0 = sAng - 1.05 + frac * 0.7;
+      const a1 = sAng + 0.95;
+      ctx.save();
+      ctx.translate(Math.floor(rp.x), Math.floor(rp.y - 4));
+      ctx.strokeStyle = auraCol;
+      ctx.lineWidth = 7;
+      ctx.globalAlpha = (1 - frac) * 0.45;
+      ctx.beginPath(); ctx.arc(0, 0, 22, a0, a1); ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = (1 - frac) * 0.92;
+      ctx.beginPath(); ctx.arc(0, 0, 23, a0 + 0.35, a1); ctx.stroke();
+      ctx.restore();
+    }
+
+    // 队友远程弹道残光 (rp.shots[])
+    if (Array.isArray(rp.shots) && rp.shots.length > 0 && !lowFx) {
+      for (const sh of rp.shots) {
+        if (!sh || !Number.isFinite(sh.x1) || !Number.isFinite(sh.x2)) continue;
+        const sa = Math.max(0, Math.min(1, (sh.life ?? 0.12) / Math.max(0.05, sh.maxLife || 0.16)));
+        ctx.strokeStyle = sh.color || auraCol;
+        ctx.globalAlpha = sa;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sh.x1, sh.y1);
+        ctx.lineTo(sh.x2, sh.y2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 血条（仅受伤时显示，满血清爽！）
+    if (typeof rp.hp === 'number' && typeof rp.maxHp === 'number' && rp.maxHp > 0 && rp.hp < rp.maxHp) {
+      this._drawHpBar(ctx, rp.x - 14, drawY - 8, 28, rp.hp / rp.maxHp, auraCol);
+    }
+
+    // 精简短名标签（含房主金星点）
+    const shortNick = String(rp.nickname || rp.name || '道友').slice(0, 7);
+    ctx.font = 'bold 9px Microsoft YaHei';
+    ctx.textAlign = 'center';
+    const nameY = drawY - (rp.hp < rp.maxHp ? 13 : 5);
+    ctx.fillStyle = 'rgba(6, 10, 18, 0.82)';
+    ctx.fillText(shortNick, Math.floor(rp.x) + 1, nameY + 1);
+    ctx.fillStyle = auraCol;
+    ctx.fillText(shortNick, Math.floor(rp.x), nameY);
+    if (rp.isHost) {
+      const nw = ctx.measureText(shortNick).width;
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(Math.floor(rp.x - nw / 2 - 7), nameY - 6, 4, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.floor(rp.x - nw / 2 - 6), nameY - 5, 2, 2);
+    }
+
+    // 头顶圆角快捷聊天气泡 (rp.chatBubble / rp.chatText)
+    const cb = rp.chatBubble || (rp.chatText && (rp.chatTimer || 0) > 0 ? { text: rp.chatText, timer: rp.chatTimer } : null);
+    if (cb && cb.text && (cb.timer === undefined || cb.timer > 0)) {
+      const cAlpha = cb.timer !== undefined ? Math.min(1, cb.timer / 0.45) : 1;
+      this._drawQuickChatBubble(ctx, rp.x, nameY - 12, cb.text, cAlpha, auraCol);
+    }
+    ctx.restore();
+  }
+
+  // 2b) 联机快捷聊天气泡（圆角质感微框 + 像素对话小图标 + 底部指向尾）
+  _drawQuickChatBubble(ctx, x, y, text, alpha = 1, accentCol = '#38f9d7') {
+    const clean = String(text).slice(0, 22);
+    if (!clean || alpha <= 0.02) return;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.font = 'bold 9px Microsoft YaHei';
+    ctx.textAlign = 'left';
+    const tw = Math.ceil(ctx.measureText(clean).width);
+    const bw = tw + 22;
+    const bh = 16;
+    const bx = Math.floor(x - bw / 2);
+    const by = Math.floor(y - bh);
+
+    // 圆角像素气泡底框
+    ctx.fillStyle = 'rgba(12, 18, 28, 0.92)';
+    ctx.fillRect(bx + 2, by, bw - 4, bh);
+    ctx.fillRect(bx, by + 2, bw, bh - 4);
+    ctx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 1.5, by + 0.5, bw - 3, bh - 1);
+    // 底部小三角尾
+    const cx = Math.floor(x);
+    ctx.fillStyle = accentCol;
+    ctx.fillRect(cx - 2, by + bh, 4, 1);
+    ctx.fillRect(cx - 1, by + bh + 1, 2, 1);
+    // 左侧 6×5 像素聊天气泡小图标（纯像素，绝不依赖系统 Emoji！）
+    ctx.fillStyle = accentCol;
+    ctx.fillRect(bx + 5, by + 5, 6, 4);
+    ctx.fillRect(bx + 6, by + 9, 2, 2);
+    ctx.fillStyle = '#0c121c';
+    ctx.fillRect(bx + 6, by + 6, 1, 1);
+    ctx.fillRect(bx + 8, by + 6, 1, 1);
+    // 聊天文字
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(clean, bx + 14, by + 11);
+    ctx.restore();
+  }
+
+  // 3) 联机队友屏幕边缘方向指示箭头（队友在视野外时贴边指路 + 距离米数！）
+  _renderCoopEdgeIndicators(ctx, remotePlayers, cam, W, H, elapsed) {
+    const zoom = cam?.zoom || 1.25;
+    const margin = 30;
+    const halfW = W / 2 - margin;
+    const halfH = H / 2 - margin;
+    if (halfW <= 40 || halfH <= 40) return;
+
+    ctx.save();
+    for (const rp of remotePlayers) {
+      const sx = (rp.x - cam.x) * zoom + W / 2;
+      const sy = (rp.y - cam.y) * zoom + H / 2;
+      if (sx >= 18 && sx <= W - 18 && sy >= 18 && sy <= H - 18) continue; // 已在屏内无需箭头
+
+      const dx = sx - W / 2;
+      const dy = sy - H / 2;
+      const ang = Math.atan2(dy, dx);
+      const scale = Math.min(halfW / Math.max(1, Math.abs(dx)), halfH / Math.max(1, Math.abs(dy)));
+      const ix = Math.floor(W / 2 + dx * scale);
+      const iy = Math.floor(H / 2 + dy * scale);
+      const col = rp._auraCol || rp.color || '#38f9d7';
+      const distTiles = Math.round(Math.hypot(rp.x - cam.x, rp.y - cam.y) / TILE_SIZE);
+      const pulse = 0.78 + 0.22 * Math.sin(elapsed * 4.5);
+
+      ctx.save();
+      ctx.translate(ix, iy);
+      ctx.rotate(ang);
+      ctx.globalAlpha = pulse;
+      // 锋利像素指向菱形箭头
+      ctx.fillStyle = '#090e16';
+      ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(-7, -7); ctx.lineTo(-4, 0); ctx.lineTo(-7, 7); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-5, -5); ctx.lineTo(-2, 0); ctx.lineTo(-5, 5); ctx.closePath(); ctx.fill();
+      ctx.restore();
+
+      const lbl = `${String(rp.nickname || rp.name || '道友').slice(0, 4)} ${distTiles}m`;
+      ctx.font = 'bold 9px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      const lw = Math.ceil(ctx.measureText(lbl).width) + 14;
+      const lx = Math.max(8, Math.min(W - lw - 12, ix - Math.floor(lw / 2)));
+      const ly = Math.max(8, Math.min(H - 18, iy + (iy < H / 2 ? 12 : -22)));
+      ctx.fillStyle = 'rgba(10, 15, 24, 0.88)';
+      ctx.fillRect(lx, ly, lw, 13);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx + 0.5, ly + 0.5, lw - 1, 12);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(lbl, lx + Math.floor(lw / 2), ly + 10);
+    }
     ctx.restore();
   }
 }

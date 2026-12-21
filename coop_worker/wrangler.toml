@@ -1,0 +1,17 @@
+# 《灵枢纪元》v3.1.0 — Cloudflare Workers + Durable Objects 免费实时联机房间服
+# 使用 Durable Objects SQLite + WebSocket Hibernation API（Cloudflare Free Tier 10 万次/日免费额度）
+name = "lingshu-coop"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+routes = [
+  { pattern = "coop.liuqinci.com", custom_domain = true }
+]
+
+[durable_objects]
+bindings = [
+  { name = "COOP_ROOMS", class_name = "CoopRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CoopRoom"]

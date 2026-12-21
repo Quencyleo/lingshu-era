@@ -110,6 +110,49 @@ export const ITEMS = {
   scroll_lightning:  { name: '九霄神雷诀', icon: '⚡', cat: 'scroll', price: 320, qiCost: 115, reqRealm: 3, cd: 3.0, minUnlock: 'tech', desc: '筑基期可御：耗 115 灵气召 5 道九霄连锁神雷（110×5伤），轰杀强敌与敌方箭塔！' },
   scroll_meteor:     { name: '天外陨星大阵', icon: '☄️', cat: 'scroll', price: 480, qiCost: 220, reqRealm: 4, cd: 5.5, minUnlock: 'tech', desc: '金丹期可御：耗 220 灵气召唤天外巨型陨星（240大范围伤），专砸封闭城门与镇界妖王！' },
   scroll_star_domain:{ name: '诛仙破界剑域', icon: '🌌', cat: 'scroll', price: 720, qiCost: 380, reqRealm: 5, cd: 7.5, minUnlock: 'tech', desc: '元婴期可御：耗 380 灵气展开 16 道全屏破界剑阵（180×16伤），横扫诸天战场！' },
+
+  // === v3.0 医道创伤专药（对症治疗五部位流血/感染/骨折/冻伤/灵脉灼伤，与 anatomy.js 1:1 主键对齐） ===
+  hemostatic_bandage:{ name: '止血灵绷',     icon: '🩹', cat: 'med',    price: 24, hp: 30, cureBleed: true, treats: 'bleeding', minUnlock: 'anatomy_med', desc: '灵草浸润的高密止血绷带！瞬止躯体各部位撕裂流血并稳固气血。' },
+  antiseptic_elixir: { name: '消毒解毒丹',   icon: '💊', cat: 'med',    price: 48, hp: 25, cureInfect: true, treats: 'infection', minUnlock: 'anatomy_med', desc: '古法清创消毒解毒丹！快速清除创口化脓与废墟尸毒感染。' },
+  bone_splint:       { name: '接骨夹板',     icon: '🦴', cat: 'med',    price: 36, hp: 15, cureFracture: true, treats: 'fracture', minUnlock: 'anatomy_med', desc: '玄木加固正骨夹板！迅速固定骨折肢体，恢复疾行移速与兵刃挥击精度。' },
+  meridian_salve:    { name: '温脉灵膏',     icon: '🧴', cat: 'med',    price: 44, hp: 22, qi: 40, cureFrostbite: true, cureQiBurn: true, treats: 'frostbite', treatsAlt: 'qi_burn', minUnlock: 'anatomy_med', desc: '温阳护脉外敷灵膏！驱散寒冬冻伤并舒缓超频过载导致的丹田灵脉灼伤。' },
+
+  // === v3.0 颗粒拆解零件（废墟搜刮/星舰坠骸拆解/天工精炼所得，与 scavengeMod.js 1:1 主键对齐） ===
+  copper_wire:       { name: '精密铜线',     icon: '🧵', cat: 'part',   price: 12, minUnlock: 'scavenge_mod', desc: '从旧世电器与机械拆出的高纯导电铜线，用于组装电路板、消音器与义体线路。' },
+  circuit_board:     { name: '旧世电路板',   icon: '📟', cat: 'part',   price: 28, minUnlock: 'scavenge_mod', desc: '刻有微缩焊点的旧世控制主板，是武器灵能改装、炮塔火控与灵脉芯片核心基板。' },
+  steel_bearing:     { name: '玄铁轴承',     icon: '⚙️', cat: 'part',   price: 18, minUnlock: 'scavenge_mod', desc: '高耐磨精密滚珠轴承，组装伺服电机、扩容弹匣与陆行战车轮毂车架的必备件。' },
+  servo_motor:       { name: '伺服灵驱电机', icon: '🔩', cat: 'part',   price: 46, minUnlock: 'scavenge_mod', desc: '精密电动伺服作动器，用于驱动外骨骼肌腱、战车引擎炮塔与运载火箭舵机。' },
+  power_cell:        { name: '高容蓄电池',   icon: '🔋', cat: 'part',   price: 42, minUnlock: 'scavenge_mod', desc: '可反复充放的高密度工业蓄电池，为赛博义体、战车动力与高轨母舰供能。' },
+  vein_microchip:    { name: '灵脉微晶芯片', icon: '💠', cat: 'part',   price: 78, minUnlock: 'scavenge_mod', desc: '将旧世硅晶与上古灵纹蚀刻合一的高阶微芯，铸造赛博义体与星舰龙骨中枢必备。' },
+
+  // === v3.0 赛博灵枢义体芯片（8 项可自由开关植入体，与 anatomy.js BIONIC_DEFS 1:1 主键对齐） ===
+  bionic_night_eye:       { name: '夜视灵瞳芯片',   icon: '👁️', cat: 'bionic', price: 160, minUnlock: 'anatomy_med', desc: '【头部义体】开启后激活翠绿夜视灵瞳，黑夜、矿洞与迷雾中视野全明并洞察弱点。' },
+  bionic_exo_tendon:      { name: '外骨骼肌腱芯片', icon: '🦿', cat: 'bionic', price: 175, minUnlock: 'anatomy_med', desc: '【下肢义体】开启后强化爆发与承重，移速与近战显著增强，长途奔袭如风。' },
+  bionic_em_shield:       { name: '电磁偏转盾芯片', icon: '🛡️', cat: 'bionic', price: 210, minUnlock: 'anatomy_med', desc: '【躯干义体】开启后生成微缩偏转力场，受远程弹幕/光束击中时自动偏折 60% 伤害。' },
+  bionic_stealth_dampener:{ name: '潜行消音器芯片', icon: '🔇', cat: 'bionic', price: 165, minUnlock: 'anatomy_med', desc: '【下肢义体】开启后主动吸收足音与震动，行动声波半径大幅衰减，废墟潜行神装。' },
+  bionic_neural_overclock:{ name: '神经超频芯片',   icon: '⚡', cat: 'bionic', price: 235, minUnlock: 'anatomy_med', desc: '【头部义体】开启后识海灵枢极速演算，攻速 +25%、暴击 +10%，持续消耗灵能电力。' },
+  bionic_dantian_cell:    { name: '丹田微型核电池', icon: '⚛️', cat: 'bionic', price: 255, minUnlock: 'anatomy_med', desc: '【丹田义体】嵌入丹田的微核灵能电池，常驻 +60 独立灵枢储能池并持续蓄能供能全套义体！' },
+  bionic_nano_hemostat:   { name: '纳米止血腺芯片', icon: '🩸', cat: 'bionic', price: 190, minUnlock: 'anatomy_med', desc: '【躯干义体】开启后遇创自动释放纳米凝血微粒，瞬止流血并修复躯干完好度。' },
+  bionic_portable_furnace:{ name: '便携灵能熔炉芯片',icon:'🔥', cat: 'bionic', price: 205, minUnlock: 'anatomy_med', desc: '【双臂义体】开启后周身恒温免疫寒冬冻伤，并可随身缓慢冶炼背包原矿！' },
+
+  // === v3.0 武器与法宝多槽改装配件（5 种，与 scavengeMod.js WEAPON_MOD_DEFS 1:1 主键对齐） ===
+  mod_silencer:      { name: '符文消音器',   icon: '🔇', cat: 'mod',    price: 92,  minUnlock: 'scavenge_mod', desc: '【枪口改装】开火声波半径锐减 75%，夜袭废墟不再惊动整片尸潮！' },
+  mod_ext_mag:       { name: '扩容灵能弹匣', icon: '📦', cat: 'mod',    price: 88,  minUnlock: 'scavenge_mod', desc: '【弹匣改装】武器弹匣容量 +60%，减少交火换弹频次，持久压制必备。' },
+  mod_accel_barrel:  { name: '灵能加速管',   icon: '💨', cat: 'mod',    price: 120, minUnlock: 'scavenge_mod', desc: '【膛管/剑脊改装】符文加速线圈令弹道速度 +30%、威力 +8%！' },
+  mod_rune_scope:    { name: '符文灵目瞄具', icon: '🎯', cat: 'mod',    price: 115, minUnlock: 'scavenge_mod', desc: '【瞄具改装】精准锁敌灵脉死穴，武器暴击率直接 +18%！' },
+  mod_qi_tassel:     { name: '聚灵剑穗',     icon: '🎐', cat: 'mod',    price: 105, minUnlock: 'scavenge_mod', desc: '【挂饰改装】武器与飞剑每次有效命中自动回复 +4 点灵气！' },
+
+  // === v3.0 陆行战车 / 运载火箭 / 巡天母舰网格组件（10 种，与 megastructures.js & vehicles.js 对齐） ===
+  veh_chassis:       { name: '战车玄铁车架',     icon: '🛞', cat: 'vehicle', price: 85,  minUnlock: 'ground_vehicle', desc: '陆行灵能战车基础车架与轮毂/驾驶座套件，用于拓展 3×3~5×5 战车网格与承重结构。' },
+  veh_engine:        { name: '灵石驱动引擎',     icon: '🏎️', cat: 'vehicle', price: 140, minUnlock: 'ground_vehicle', desc: '陆行战车高扭矩灵石引擎（兼容悬浮阵改装），大幅提升行驶极速与惯性碾压威力！' },
+  veh_armor:         { name: '重装灵能装甲板',   icon: '🧱', cat: 'vehicle', price: 105, minUnlock: 'ground_vehicle', desc: '复合玄铁战车护甲与前装撞角探照灯套件，巨幅提高车体护甲与夜间视野。' },
+  veh_turret:        { name: '车载自动灵炮塔',   icon: '🔫', cat: 'vehicle', price: 165, minUnlock: 'ground_vehicle', desc: '战车网格全向自动火控炮塔，驰骋荒野与攻关途中自动锁定并扫射周边敌军！' },
+  veh_cargo:         { name: '大容量储物工坊舱', icon: '🧰', cat: 'vehicle', price: 115, minUnlock: 'ground_vehicle', desc: '战车随行货箱与便携工坊模块，大幅扩容远征物资载量并支持野外原地修车。' },
+  rocket_module:     { name: '破穹运载火箭模块', icon: '🚀', cat: 'orbital', price: 260, minUnlock: 'megastructures', desc: '工业产线总装的重型运载火箭推进与载荷段！装填至【破穹运载发射井】点火升空，向近地轨道船坞输送母舰建材！' },
+  ship_hull:         { name: '母舰龙骨舰桥舱',   icon: '🛸', cat: 'orbital', price: 340, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的承力龙骨与星枢舰桥组件，奠定 5×5~7×5 轨道旗舰骨架！' },
+  warp_engine:       { name: '曲率引擎聚变堆',   icon: '⚛️', cat: 'orbital', price: 420, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的曲率跃迁引擎与聚变能源堆，驱动母舰跨星域跃迁！' },
+  orbital_lance:     { name: '轨道光矛护盾舱',   icon: '☄️', cat: 'orbital', price: 460, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的船首轨道光矛与星穹护盾舱，威慑深空并悬停支援大陆！' },
+  bio_dome:          { name: '生态修炼空投舱',   icon: '🌱', cat: 'orbital', price: 310, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的生态灵田、弟子修炼与空投登陆舱，支持门人驻舰修行与空降支援！' },
 };
 
 // 权威可采掘矿脉注册表（将允许自动钻机采掘的真实矿脉/晶脉类型严格映射到 ITEMS 已注册物品 ID）
@@ -289,6 +332,49 @@ export const RECIPES = [
   { id: 'craft_resonance_core',    name: '凝炼·地脉共鸣阵芯',   cat: 'tech',   out: { resonance_core: 1 },           in: { iron: 4, copper: 4, spirit_stone: 3 }, reqTech: 'steam_runes', minUnlock: 'resonance_industry', desc: '将精铁锭、赤铜线与纯化灵石熔合为【共鸣阵芯】，用于筑造山腹洞府【地脉共鸣炉】！' },
   { id: 'craft_mountain_charm',    name: '绘制·山灵安魂符',     cat: 'pill',   out: { mountain_charm: 1 },           in: { wood: 4, lingzhi: 2, spirit_stone: 2 }, minUnlock: 'ecology_survey', desc: '绘制古法敬山灵符，于太古山灵苏醒或南关暗泉异动时施展【安抚/缔约】平息山河！' },
   { id: 'craft_guardian_core',     name: '灵魄化芯·双联共鸣芯', cat: 'tech',   out: { resonance_core: 2 },           in: { guardian_essence: 1, iron: 4, copper: 4 }, reqTech: 'steam_runes', minUnlock: 'guardian_encounter', desc: '以【太古山灵精魄】为引一次凝成 2 枚【共鸣阵芯】，大幅加速山腹灵工洞府扩建！' },
+
+  // === v3.0 医道创伤专药配方 ===
+  { id: 'craft_hemostatic_bandage',name: '编织·止血灵绷',       cat: 'med',    out: { hemostatic_bandage: 2 },       in: { wood: 2, lingzhi: 1 }, minUnlock: 'anatomy_med', desc: '以灵木纤维浸渍九叶灵芝汁液，一次制得 2 份止血灵绷，专治流血创伤。' },
+  { id: 'craft_antiseptic_elixir', name: '炼制·消毒解毒丹',     cat: 'med',    out: { antiseptic_elixir: 2 },        in: { lingzhi: 1, icelotus: 1, spirit_stone: 1 }, minUnlock: 'anatomy_med', desc: '炼制 2 枚消毒解毒丹，根除废墟尸毒与伤口化脓感染。' },
+  { id: 'craft_bone_splint',       name: '打造·接骨夹板',       cat: 'med',    out: { bone_splint: 2 },              in: { wood: 6, iron: 2, scrap: 2 }, minUnlock: 'anatomy_med', desc: '以坚木与精铁扣打造 2 副接骨夹板，迅速正骨治愈肢体骨折。' },
+  { id: 'craft_meridian_salve',    name: '熬制·温脉灵膏',       cat: 'med',    out: { meridian_salve: 2 },           in: { lingzhi: 1, coal: 2, spirit_stone: 2 }, minUnlock: 'anatomy_med', desc: '文火熬制 2 罐温脉灵膏，兼治寒冬冻伤与丹田灵脉灼伤！' },
+
+  // === v3.0 零件精密加工配方（也可直接拆解废墟与坠骸获取） ===
+  { id: 'craft_copper_wire',       name: '拉丝·精密铜线',       cat: 'tech',   out: { copper_wire: 2 },              in: { copper: 2 }, minUnlock: 'scavenge_mod', desc: '将赤铜线进一步拉丝绝缘为 2 卷精密铜线。' },
+  { id: 'craft_steel_bearing',     name: '车削·玄铁轴承',       cat: 'tech',   out: { steel_bearing: 2 },            in: { iron: 2, scrap: 1 }, minUnlock: 'scavenge_mod', desc: '精车玄铁滚珠，产出 2 套玄铁轴承。' },
+  { id: 'craft_circuit_board',     name: '蚀刻·旧世电路板',     cat: 'tech',   out: { circuit_board: 2 },            in: { copper_wire: 2, scrap: 2, spirit_stone: 1 }, minUnlock: 'scavenge_mod', desc: '以精密铜线与废墟基板复刻 2 块控制电路板。' },
+  { id: 'craft_servo_motor',       name: '装配·伺服灵驱电机',   cat: 'tech',   out: { servo_motor: 1 },              in: { steel_bearing: 2, copper_wire: 2, iron: 1 }, reqTech: 'steam_runes', minUnlock: 'scavenge_mod', desc: '装配高扭矩伺服灵驱电机，供义体与战车使用。' },
+  { id: 'craft_power_cell',        name: '灌装·高容蓄电池',     cat: 'tech',   out: { power_cell: 1 },               in: { copper_wire: 2, spirit_stone: 1, scrap: 1 }, reqTech: 'steam_runes', minUnlock: 'scavenge_mod', desc: '灌装灵能电解质制成高容蓄电池。' },
+  { id: 'craft_vein_microchip',    name: '光刻·灵脉微晶芯片',   cat: 'tech',   out: { vein_microchip: 1 },           in: { circuit_board: 2, spirit_stone: 2, copper_wire: 1 }, reqTech: 'electric_qi', minUnlock: 'scavenge_mod', desc: '在电路板上光刻灵脉阵纹，制得高阶灵脉微晶芯片。' },
+
+  // === v3.0 8 项赛博灵枢义体芯片配方 ===
+  { id: 'craft_bionic_night_eye',       name: '制芯·夜视灵瞳芯片',   cat: 'tech', out: { bionic_night_eye: 1 },       in: { vein_microchip: 1, circuit_board: 2, spirit_stone: 2 }, reqTech: 'electric_qi', minUnlock: 'anatomy_med', desc: '锻制头部夜视灵瞳义体芯片，点亮黑夜与地宫全视野。' },
+  { id: 'craft_bionic_exo_tendon',      name: '制芯·外骨骼肌腱芯片', cat: 'tech', out: { bionic_exo_tendon: 1 },      in: { servo_motor: 2, steel_bearing: 2, alloy_plate: 1 }, reqTech: 'electric_qi', minUnlock: 'anatomy_med', desc: '锻制下肢外骨骼肌腱芯片，极速奔袭与承重双增。' },
+  { id: 'craft_bionic_em_shield',       name: '制芯·电磁偏转盾芯片', cat: 'tech', out: { bionic_em_shield: 1 },       in: { vein_microchip: 1, power_cell: 2, alloy_plate: 1 }, reqTech: 'electric_qi', minUnlock: 'anatomy_med', desc: '锻制躯干电磁偏转盾芯片，开启力场偏折远程箭弹。' },
+  { id: 'craft_bionic_stealth_dampener',name: '制芯·潜行消音器芯片', cat: 'tech', out: { bionic_stealth_dampener: 1 },in: { circuit_board: 2, servo_motor: 1, vein_microchip: 1, copper_wire: 2 }, reqTech: 'electric_qi', minUnlock: 'anatomy_med', desc: '锻制下肢潜行消音芯片，令潜行声波半径大幅衰减。' },
+  { id: 'craft_bionic_neural_overclock',name: '制芯·神经超频芯片',   cat: 'tech', out: { bionic_neural_overclock: 1 },in: { vein_microchip: 2, power_cell: 2, spirit_stone: 2 }, reqTech: 'electric_qi', minUnlock: 'anatomy_med', desc: '锻制头部神经超频芯片，开启后攻速 +25%、暴击 +10%。' },
+  { id: 'craft_bionic_dantian_cell',    name: '制芯·丹田微型核电池', cat: 'tech', out: { bionic_dantian_cell: 1 },    in: { power_cell: 3, vein_microchip: 1, resonance_core: 1 }, reqTech: 'cyber_xianxia', minUnlock: 'anatomy_med', desc: '锻制丹田微型核电池，源源供能所有义体并持续回灵！' },
+  { id: 'craft_bionic_nano_hemostat',   name: '制芯·纳米止血腺芯片', cat: 'tech', out: { bionic_nano_hemostat: 1 },   in: { vein_microchip: 1, hemostatic_bandage: 2, antiseptic_elixir: 2 }, reqTech: 'electric_qi', minUnlock: 'anatomy_med', desc: '锻制躯干纳米止血腺芯片，自动止血并修复躯干完好度。' },
+  { id: 'craft_bionic_portable_furnace',name: '制芯·便携灵能熔炉芯片',cat:'tech', out: { bionic_portable_furnace: 1 },in: { resonance_core: 1, servo_motor: 1, power_cell: 1 }, reqTech: 'electric_qi', minUnlock: 'anatomy_med', desc: '锻制双臂便携灵能熔炉芯片，恒温抗冻伤兼助随身炼矿。' },
+
+  // === v3.0 5 种武器与法宝改装配件配方 ===
+  { id: 'craft_mod_silencer',      name: '改装件·符文消音器',   cat: 'combat', out: { mod_silencer: 1 },             in: { iron: 4, scrap: 3, copper_wire: 2 }, reqTech: 'steam_runes', minUnlock: 'scavenge_mod', desc: '组装符文消音器，大幅压低枪械声波半径。' },
+  { id: 'craft_mod_ext_mag',       name: '改装件·扩容灵能弹匣', cat: 'combat', out: { mod_ext_mag: 1 },              in: { iron: 4, steel_bearing: 2, scrap: 2 }, reqTech: 'steam_runes', minUnlock: 'scavenge_mod', desc: '打造扩容弹匣，显著提升远程武备连射续航。' },
+  { id: 'craft_mod_accel_barrel',  name: '改装件·灵能加速管',   cat: 'combat', out: { mod_accel_barrel: 1 },         in: { copper: 4, circuit_board: 2, spirit_stone: 2 }, reqTech: 'electric_qi', minUnlock: 'scavenge_mod', desc: '绕制符文加速线圈，令弹速 +30%、威力 +8%。' },
+  { id: 'craft_mod_rune_scope',    name: '改装件·符文灵目瞄具', cat: 'combat', out: { mod_rune_scope: 1 },           in: { circuit_board: 2, vein_microchip: 1, spirit_stone: 1 }, reqTech: 'electric_qi', minUnlock: 'scavenge_mod', desc: '校准符文瞄准镜，暴击率直接 +18%。' },
+  { id: 'craft_mod_qi_tassel',     name: '改装件·聚灵剑穗',     cat: 'combat', out: { mod_qi_tassel: 1 },            in: { spirit_stone: 3, lingzhi: 1, copper_wire: 2 }, reqTech: 'steam_runes', minUnlock: 'scavenge_mod', desc: '编结聚灵法穗，武器与飞剑命中自动回灵 +4！' },
+
+  // === v3.0 10 种陆行战车 / 运载火箭 / 巡天母舰组件配方 ===
+  { id: 'craft_veh_chassis',       name: '铸造·战车玄铁车架',     cat: 'tech', out: { veh_chassis: 1 },              in: { iron: 5, steel_bearing: 2, wood: 4 }, reqTech: 'steam_runes', minUnlock: 'ground_vehicle', desc: '焊接战车承重格架与轮毂组件，扩建陆行灵能战车。' },
+  { id: 'craft_veh_engine',        name: '总装·灵石驱动引擎',     cat: 'tech', out: { veh_engine: 1 },               in: { servo_motor: 2, power_cell: 1, iron: 4 }, reqTech: 'steam_runes', minUnlock: 'ground_vehicle', desc: '总装高扭矩灵石引擎，赋予战车疾驰与碾压动能。' },
+  { id: 'craft_veh_armor',         name: '锻压·重装灵能装甲板',   cat: 'tech', out: { veh_armor: 1 },                in: { iron: 6, alloy_plate: 1 }, reqTech: 'steam_runes', minUnlock: 'ground_vehicle', desc: '锻压复合装甲与前撞角探照灯套件，巩固战车防线。' },
+  { id: 'craft_veh_turret',        name: '组装·车载自动灵炮塔',   cat: 'tech', out: { veh_turret: 1 },               in: { servo_motor: 2, circuit_board: 2, war_gear: 2, iron: 3 }, reqTech: 'electric_qi', minUnlock: 'ground_vehicle', desc: '组装全向自动火控车载灵炮塔，边开边打横扫荒野！' },
+  { id: 'craft_veh_cargo',         name: '打造·大容量储物工坊舱', cat: 'tech', out: { veh_cargo: 1 },                in: { iron: 5, wood: 8, steel_bearing: 2, scrap: 2 }, reqTech: 'steam_runes', minUnlock: 'ground_vehicle', desc: '打造移动货箱与随车维修工坊，远征采矿零负担。' },
+  { id: 'craft_rocket_module',     name: '总装·破穹运载火箭模块', cat: 'tech', out: { rocket_module: 1 },            in: { alloy_plate: 3, power_cell: 2, servo_motor: 2, spirit_stone: 4 }, reqTech: 'electric_qi', minUnlock: 'megastructures', desc: '总装重型运载火箭推进与载荷段，装填火箭发射井送建材入轨！' },
+  { id: 'craft_ship_hull',         name: '铸舰·母舰龙骨舰桥舱',   cat: 'tech', out: { ship_hull: 1 },                in: { alloy_plate: 4, vein_microchip: 2, mech_core: 1 }, reqTech: 'cyber_xianxia', minUnlock: 'orbital_ship', desc: '铸造巡天母舰主龙骨与指挥舰桥舱，装填火箭送入轨道船坞！' },
+  { id: 'craft_warp_engine',       name: '铸舰·曲率引擎聚变堆',   cat: 'tech', out: { warp_engine: 1 },              in: { mech_core: 2, void_crystal: 1, power_cell: 3 }, reqTech: 'cyber_xianxia', minUnlock: 'orbital_ship', desc: '制造曲率跃迁引擎与聚变堆，赋予母舰跨星域跃迁伟力！' },
+  { id: 'craft_orbital_lance',     name: '铸舰·轨道光矛护盾舱',   cat: 'tech', out: { orbital_lance: 1 },            in: { shield_core: 2, void_crystal: 1, vein_microchip: 2 }, reqTech: 'cyber_xianxia', minUnlock: 'orbital_ship', desc: '制造船首轨道光矛与星穹护盾舱，威慑诸天并悬停支援大陆！' },
+  { id: 'craft_bio_dome',          name: '铸舰·生态修炼空投舱',   cat: 'tech', out: { bio_dome: 1 },                 in: { alloy_plate: 3, resonance_core: 1, spirit_stone: 6 }, reqTech: 'cyber_xianxia', minUnlock: 'orbital_ship', desc: '制造母舰生态灵田、弟子修炼与空投登陆舱，让活体门人随舰征战星海！' },
 ];
 
 // 建造与天工自动化设施目录
@@ -1277,3 +1363,131 @@ export const QUESTS = [
   { id: 'q_tech',     title: '纪元演进', desc: '在天工科技树中研究至少 3 项核心科技', target: 3, reward: { credits: 200, chip: 4 } },
   { id: 'q_conquer',  title: '统御九州', desc: '打开九州星图 [M] 攻克或招降至少 1 座外部城池', target: 1, reward: { spirit_stone: 30, mech_core: 1, credits: 400 } },
 ];
+
+// ============================================================================
+// v3.0《第五境 · 深度生存模拟 × 巨构移山 · 巡天母舰》权威扩展目录（供全模块共享）
+// ============================================================================
+
+export const V30_BIONIC_IMPLANT_DEFS = Object.freeze({
+  bionic_night_eye: Object.freeze({
+    id: 'night_vision_eye', itemId: 'bionic_night_eye', name: '夜视灵瞳', icon: '👁️', slot: 'head',
+    energyUse: 1.8, energyGen: 0, effects: { nightVision: true, nightVisionBonus: 5 },
+    desc: '开启翠绿夜视灵瞳滤镜，驱散黑夜与矿洞暗影（视距 +5 格）并抵消黑暗恐惧。',
+  }),
+  bionic_exo_tendon: Object.freeze({
+    id: 'exo_tendon', itemId: 'bionic_exo_tendon', name: '外骨骼肌腱', icon: '🦿', slot: 'legs',
+    energyUse: 1.5, energyGen: 0, effects: { speedMult: 1.15, meleeDmgMult: 1.14 },
+    desc: '灵能伺服肌腱强化双腿爆发与近战发力，移速 +15%、近战 +14%。',
+  }),
+  bionic_em_shield: Object.freeze({
+    id: 'em_deflector', itemId: 'bionic_em_shield', name: '电磁偏转盾', icon: '🛡️', slot: 'torso',
+    energyUse: 0.4, energyGen: 0, effects: { rangedDeflect: 0.60 },
+    desc: '待机态受远程弹幕/光束击中时自动偏转 60% 伤害。',
+  }),
+  bionic_stealth_dampener: Object.freeze({
+    id: 'stealth_muffler', itemId: 'bionic_stealth_dampener', name: '潜行消音器', icon: '🔇', slot: 'legs',
+    energyUse: 2.2, energyGen: 0, effects: { noiseMult: 0.45 },
+    desc: '开启声波反向抵消场，脚步、近战与手工拆解声波半径降低 55%。',
+  }),
+  bionic_neural_overclock: Object.freeze({
+    id: 'neural_overclock', itemId: 'bionic_neural_overclock', name: '神经超频', icon: '⚡', slot: 'head',
+    energyUse: 3.4, energyGen: 0, effects: { attackSpeedMult: 1.25, critChance: 0.10 },
+    desc: '识海灵枢超频共振，攻速 +25%、暴击率 +10%、换弹与拆解耗时 -35%。',
+  }),
+  bionic_dantian_cell: Object.freeze({
+    id: 'dantian_microcell', itemId: 'bionic_dantian_cell', name: '丹田微型核电池', icon: '⚛️', slot: 'dantian',
+    energyUse: 0, energyGen: 1.4, effects: { maxEnergyBonus: 60, regenPerSec: 1.4 },
+    desc: '丹田内置 +60 点独立灵枢储能池并持续微幅蓄能，优先为全套赛博义体供能。',
+  }),
+  bionic_nano_hemostat: Object.freeze({
+    id: 'nano_hemostat', itemId: 'bionic_nano_hemostat', name: '纳米止血腺', icon: '🩸', slot: 'torso',
+    energyUse: 0.2, energyGen: 0, effects: { autoCureBleed: true, cooldown: 16 },
+    desc: '监测到外伤流血时自动释放纳米凝血微粒瞬间止血并修复躯干完好度。',
+  }),
+  bionic_portable_furnace: Object.freeze({
+    id: 'portable_furnace', itemId: 'bionic_portable_furnace', name: '便携灵能熔炉', icon: '🔥', slot: 'arms',
+    energyUse: 2.0, energyGen: 0, effects: { frostbiteImmune: true, autoSmeltSec: 12 },
+    desc: '随身小型灵脉热炉，寒冬恒温免疫冻伤并周期自动冶炼背包原矿。',
+  }),
+});
+
+export const V30_WEAPON_MOD_DEFS = Object.freeze({
+  mod_silencer: Object.freeze({
+    id: 'mod_silencer', itemId: 'mod_silencer', name: '符文消音器', icon: '🔇', slot: 'muzzle',
+    effects: { noiseMult: 0.25 },
+    desc: '开火声波半径 -75%，潜行袭杀不引尸潮。',
+  }),
+  mod_ext_mag: Object.freeze({
+    id: 'mod_ext_mag', itemId: 'mod_ext_mag', name: '扩容灵能弹匣', icon: '📦', slot: 'magazine',
+    effects: { magMult: 1.60 },
+    desc: '弹匣容量 +60%，减少交火换弹频次。',
+  }),
+  mod_accel_barrel: Object.freeze({
+    id: 'mod_qi_barrel', itemId: 'mod_accel_barrel', name: '灵能加速管', icon: '💨', slot: 'barrel',
+    effects: { projSpeedMult: 1.30, dmgMult: 1.08 },
+    desc: '电磁符文加速管，弹道速度 +30%、威力 +8%。',
+  }),
+  mod_rune_scope: Object.freeze({
+    id: 'mod_rune_sight', itemId: 'mod_rune_scope', name: '符文灵目瞄具', icon: '🎯', slot: 'optic',
+    effects: { critBonus: 0.18 },
+    desc: '锁定灵脉弱点，武器暴击率 +18%。',
+  }),
+  mod_qi_tassel: Object.freeze({
+    id: 'mod_spirit_tassel', itemId: 'mod_qi_tassel', name: '聚灵剑穗', icon: '🎐', slot: 'charm',
+    effects: { qiOnHit: 4 },
+    desc: '每次有效命中自动回复 +4 点灵气。',
+  }),
+});
+
+export const V30_VEHICLE_MODULE_DEFS = Object.freeze({
+  veh_chassis: Object.freeze({
+    id: 'veh_chassis', itemId: 'veh_chassis', name: '战车玄铁车架', icon: '🛞', domain: 'ground',
+    partRoles: ['chassis', 'wheel', 'driver_seat'], mass: 120, hp: 140, thrust: 0, cargo: 0, dps: 0,
+    desc: '提供车体骨架、轮毂支撑与驾驶座承重底座。',
+  }),
+  veh_engine: Object.freeze({
+    id: 'veh_engine', itemId: 'veh_engine', name: '灵石驱动引擎', icon: '🏎️', domain: 'ground',
+    partRoles: ['spirit_engine', 'silent_drive', 'hover_array', 'battery_pack'], mass: 95, hp: 165, thrust: 250, powerGen: 16, cargo: 0, dps: 0,
+    desc: '输出高扭矩灵能推力与车载电力，支持悬浮越障与高速碾压。',
+  }),
+  veh_armor: Object.freeze({
+    id: 'veh_armor', itemId: 'veh_armor', name: '重装灵能装甲板', icon: '🧱', domain: 'ground',
+    partRoles: ['armor_plate', 'tread', 'headlight'], mass: 150, hp: 300, ramBonus: 0.30, lightRange: 270,
+    desc: '强化战车结构耐久、前撞碾压威力与夜间探照光锥。',
+  }),
+  veh_turret: Object.freeze({
+    id: 'veh_turret', itemId: 'veh_turret', name: '车载自动灵炮塔', icon: '🔫', domain: 'ground',
+    partRoles: ['auto_turret'], mass: 110, hp: 160, powerUse: 4, dmg: 34, range: 265,
+    desc: '全向自动锁敌火控炮塔，行驶中自动压制周围敌群。',
+  }),
+  veh_cargo: Object.freeze({
+    id: 'veh_cargo', itemId: 'veh_cargo', name: '大容量储物工坊舱', icon: '🧰', domain: 'ground',
+    partRoles: ['cargo_box', 'mobile_workshop'], mass: 100, hp: 175, cargoCap: 60, fieldRepair: true,
+    desc: '扩展随行货箱载量并提供野外移动工坊自修能力。',
+  }),
+  rocket_module: Object.freeze({
+    id: 'rocket_module', itemId: 'rocket_module', name: '破穹运载火箭模块', icon: '🚀', domain: 'rocket',
+    partRoles: ['rocket_payload'], mass: 500, payloadUnits: 2,
+    desc: '装填至破穹运载发射井点火升空，向轨道船坞输送母舰建材。',
+  }),
+  ship_hull: Object.freeze({
+    id: 'ship_hull', itemId: 'ship_hull', name: '母舰龙骨舰桥舱', icon: '🛸', domain: 'orbital',
+    partRoles: ['hull_keel', 'command_bridge'], hp: 320, combatPower: 90, crewSlots: 2,
+    desc: '构成巡天母舰承力龙骨与星枢舰桥，统领全舰火控。',
+  }),
+  warp_engine: Object.freeze({
+    id: 'warp_engine', itemId: 'warp_engine', name: '曲率引擎聚变堆', icon: '⚛️', domain: 'orbital',
+    partRoles: ['warp_drive', 'fusion_reactor'], hp: 280, powerGen: 100, warpPower: 1, combatPower: 75,
+    desc: '供应全舰高能聚变电力并开启跨星域曲率跃迁航程。',
+  }),
+  orbital_lance: Object.freeze({
+    id: 'orbital_lance', itemId: 'orbital_lance', name: '轨道光矛护盾舱', icon: '☄️', domain: 'orbital',
+    partRoles: ['shield_gen', 'bow_orbital_lance'], hp: 260, shieldCap: 450, lanceDmg: 420, combatPower: 140,
+    desc: '提供星穹护盾与船首碎岳轨道光矛，主宰深空与大陆悬停支援。',
+  }),
+  bio_dome: Object.freeze({
+    id: 'bio_dome', itemId: 'bio_dome', name: '生态修炼空投舱', icon: '🌱', domain: 'orbital',
+    partRoles: ['eco_farm_bay', 'cultivation_chamber', 'drop_pod_bay'], hp: 220, crewSlots: 2, dailyRice: 6, combatPower: 55,
+    desc: '容纳活体门人驻舰修行、提供生态自持并支援空投登陆作战。',
+  }),
+});

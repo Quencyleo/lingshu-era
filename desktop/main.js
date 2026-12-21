@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v2.9.1
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.1.0
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 29 个前端 ES Module，无需 Python 运行时。
+ * - 100% 兼容全部 37 个前端 ES Module，无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
  * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
@@ -223,9 +223,18 @@ function isValidModifiedTileCoordKey(key) {
   return Number.isSafeInteger(x) && Number.isSafeInteger(y);
 }
 
-const MAX_SCHEMA_VERSION = 4;
+const MAX_SCHEMA_VERSION = 5;
+const CORE_JS_MODULE_COUNT = 37;
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'prototype', 'constructor', 'toString', 'valueOf', 'toJSON']);
+const VALID_TERRAINS = new Set([
+  'grass', 'bamboo', 'sand', 'snow', 'tundra', 'mountain', 'water', 'dirt',
+  'stone', 'stone_floor', 'siege_stone', 'cave_stone', 'cavern', 'cursed',
+  'ruins_plain', 'ruin_floor', 'ruin_wall', 'courtyard', 'lava_moat',
+  'poison_moat', 'void_space', 'space_deck',
+  'glassed_crater', 'reclaimed_land', 'spirit_rift',
+]);
 const VALID_GUARDIAN_STATES = new Set(['dormant', 'awakened', 'resolved']);
 const VALID_GUARDIAN_RESOLUTIONS = new Set(['slay', 'pact', 'appease', 'guide']);
 const VALID_PASS_IDS = new Set(['north', 'south', 'east', 'west']);
@@ -233,6 +242,68 @@ const VALID_SIEGE_PHASES = new Set(['scout', 'warning', 'muster', 'assault', 're
 const VALID_SLICE_STATUSES = new Set(['idle', 'awaiting_choice', 'combat', 'resolved']);
 const VALID_SLICE_CHOICES = new Set(['hold_open', 'seal_gate', 'pacify_spring']);
 const VALID_SLICE_OUTCOMES = new Set(['victory', 'breach', 'sealed', 'pacified']);
+const VALID_ANATOMY_PARTS = new Set(['head', 'torso', 'arms', 'legs', 'dantian']);
+const VALID_ANATOMY_CONDITIONS = new Set(['bleeding', 'infection', 'fracture', 'frostbite', 'qi_burn']);
+const VALID_BIONIC_IDS = new Set([
+  'night_vision_eye', 'exo_tendon', 'em_deflector', 'stealth_muffler',
+  'neural_overclock', 'dantian_microcell', 'nano_hemostat', 'portable_furnace',
+]);
+const MUTATION_BRANCH_MAP = Object.freeze({
+  xuanwu_carapace: 'physique',
+  thunder_hawk_wings: 'physique',
+  night_owl_sight: 'sense',
+  spirit_fox_scent: 'sense',
+  fire_qilin_warmth: 'thermal',
+  hundred_poison_body: 'thermal',
+  iron_arm_might: 'meridian',
+  taixu_meridian: 'meridian',
+});
+const WEAPON_MOD_SLOT_MAP = Object.freeze({
+  mod_silencer: 'muzzle',
+  mod_ext_mag: 'magazine',
+  mod_qi_barrel: 'barrel',
+  mod_rune_sight: 'optic',
+  mod_spirit_tassel: 'charm',
+});
+const VALID_VEHICLE_PARTS = new Set([
+  'chassis', 'wheel', 'tread', 'hover_array', 'spirit_engine', 'silent_drive',
+  'battery_pack', 'armor_plate', 'driver_seat', 'auto_turret', 'cargo_box',
+  'mobile_workshop', 'headlight',
+]);
+const VALID_ROOF_PARTS = new Set(['auto_turret', 'headlight']);
+const VALID_ORBITAL_MODULES = new Set([
+  'hull_keel', 'command_bridge', 'warp_drive', 'fusion_reactor', 'shield_gen',
+  'eco_farm_bay', 'cultivation_chamber', 'bow_orbital_lance', 'drop_pod_bay',
+]);
+const VALID_MEGASTRUCTURE_KINDS = new Set([
+  'terraforming_nexus', 'orbital_railcannon', 'planetary_dome', 'rocket_starport',
+]);
+const VALID_ORBITAL_PHASES = new Set(['idle', 'approach', 'engagement', 'climax', 'aftermath']);
+const VALID_RAID_TACTICS = new Set(['pass_assault', 'sapper_breach', 'drop_pod', 'artillery_siege', 'noise_horde']);
+const VALID_OFFWORLD_ACTS = new Set(['act1_alien_probe', 'act2_orbital_scout', 'act3_starsea_vanguard']);
+const VALID_RAID_STATUSES = new Set(['active', 'resolved']);
+const VALID_OFFWORLD_STATUSES = new Set(['active', 'completed']);
+const CELL_KEY_RE = /^(\d+),(\d+)$/;
+
+function isSafeJsonSubtree(val, depth = 0) {
+  if (depth > 16) return false;
+  if (val === null || val === undefined || typeof val === 'boolean' || typeof val === 'string') return true;
+  if (typeof val === 'number') return Number.isFinite(val);
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i++) {
+      if (!isSafeJsonSubtree(val[i], depth + 1)) return false;
+    }
+    return true;
+  }
+  if (isPlainObject(val)) {
+    for (const [k, v] of Object.entries(val)) {
+      if (FORBIDDEN_JSON_KEYS.has(k)) return false;
+      if (!isSafeJsonSubtree(v, depth + 1)) return false;
+    }
+    return true;
+  }
+  return false;
+}
 
 function isStrictFiniteNumber(v) {
   return typeof v === 'number' && Number.isFinite(v);
@@ -272,15 +343,26 @@ function isValidModifiedTilePatch(patch) {
     }
   }
 
-  // P1-05 布尔字段严格校验（严拒 0/1/"no" 等隐式真值）
-  if ('overheadMountain' in patch && patch.overheadMountain !== undefined) {
-    if (typeof patch.overheadMountain !== 'boolean') return false;
+  // v3.0 地形字段校验（完整涵盖 3 种永久改造地形：glassed_crater / reclaimed_land / spirit_rift）
+  if ('ground' in patch && patch.ground !== undefined) {
+    if (typeof patch.ground !== 'string' || !VALID_TERRAINS.has(patch.ground)) return false;
   }
-  if ('isMountainPass' in patch && patch.isMountainPass !== undefined) {
-    if (typeof patch.isMountainPass !== 'boolean') return false;
+
+  // P1-05 & v3.0 布尔字段严格校验（严拒 0/1/"no" 等隐式真值）
+  for (const bf of ['overheadMountain', 'isMountainPass', 'subterraneanSpring', 'artificialRock', 'terraformed']) {
+    if (bf in patch && patch[bf] !== undefined && typeof patch[bf] !== 'boolean') {
+      return false;
+    }
   }
-  if ('subterraneanSpring' in patch && patch.subterraneanSpring !== undefined) {
-    if (typeof patch.subterraneanSpring !== 'boolean') return false;
+
+  // v3.0 多格巨构/坠骸占位校验（与 world.js 100% 同源）
+  if ('megaFootprint' in patch && patch.megaFootprint !== undefined && patch.megaFootprint !== null) {
+    const fp = patch.megaFootprint;
+    if (!isPlainObject(fp)) return false;
+    if (typeof fp.id !== 'string' || fp.id.length === 0 || fp.id.length > 120) return false;
+    if (fp.anchorTx !== undefined && (typeof fp.anchorTx !== 'number' || !Number.isSafeInteger(fp.anchorTx))) return false;
+    if (fp.anchorTy !== undefined && (typeof fp.anchorTy !== 'number' || !Number.isSafeInteger(fp.anchorTy))) return false;
+    if (fp.solid !== undefined && typeof fp.solid !== 'boolean') return false;
   }
 
   return true;
@@ -489,6 +571,407 @@ function isValidTraditionsSection(tr) {
   return true;
 }
 
+/**
+ * v3.0 Schema v5 深层校验 anatomy 段（与 js/anatomy.js validateAnatomyPayload 100% 对齐）
+ */
+function isValidAnatomySection(an) {
+  if (an === undefined || an === null) return true;
+  if (!isPlainObject(an) || !isSafeJsonSubtree(an)) return false;
+  if (an.v !== undefined && (!isStrictFiniteNumber(an.v) || an.v < 1 || an.v > MAX_SCHEMA_VERSION)) return false;
+
+  if (an.parts !== undefined) {
+    if (!isPlainObject(an.parts)) return false;
+    for (const k of VALID_ANATOMY_PARTS) {
+      if (an.parts[k] !== undefined && (!isStrictFiniteNumber(an.parts[k]) || an.parts[k] < 0 || an.parts[k] > 100)) {
+        return false;
+      }
+    }
+  }
+
+  if (an.conditions !== undefined) {
+    if (!Array.isArray(an.conditions)) return false;
+    for (const c of an.conditions) {
+      if (!isPlainObject(c)) return false;
+      if (typeof c.id !== 'string' || !VALID_ANATOMY_CONDITIONS.has(c.id)) return false;
+      if (c.part !== undefined && (typeof c.part !== 'string' || !VALID_ANATOMY_PARTS.has(c.part))) return false;
+      if (c.severity !== undefined && (!isStrictFiniteNumber(c.severity) || c.severity < 0 || c.severity > 100)) return false;
+      if (c.timer !== undefined && !isStrictNonNegNumber(c.timer)) return false;
+    }
+  }
+
+  if (an.implants !== undefined) {
+    if (!Array.isArray(an.implants)) return false;
+    for (const item of an.implants) {
+      if (typeof item === 'string') {
+        if (!VALID_BIONIC_IDS.has(item)) return false;
+      } else if (isPlainObject(item)) {
+        if (typeof item.id !== 'string' || !VALID_BIONIC_IDS.has(item.id)) return false;
+        if (item.active !== undefined && typeof item.active !== 'boolean') return false;
+        if (item.cooldown !== undefined && !isStrictNonNegNumber(item.cooldown)) return false;
+      } else {
+        return false;
+      }
+    }
+  }
+
+  if (an.mutations !== undefined) {
+    if (!Array.isArray(an.mutations)) return false;
+    const usedBranches = new Set();
+    for (const mid of an.mutations) {
+      if (typeof mid !== 'string' || !Object.prototype.hasOwnProperty.call(MUTATION_BRANCH_MAP, mid)) return false;
+      const br = MUTATION_BRANCH_MAP[mid];
+      if (usedBranches.has(br)) return false;
+      usedBranches.add(br);
+    }
+  }
+
+  if (an.heat !== undefined && (!isStrictFiniteNumber(an.heat) || an.heat < 0 || an.heat > 100)) return false;
+  if (an.energy !== undefined && (!isStrictFiniteNumber(an.energy) || an.energy < 0 || an.energy > 200)) return false;
+  return true;
+}
+
+/**
+ * v3.0 Schema v5 深层校验 scavengeMod 段（与 js/scavengeMod.js validateScavengeModPayload 100% 对齐）
+ */
+function isValidScavengeModSection(sm) {
+  if (sm === undefined || sm === null) return true;
+  if (!isPlainObject(sm) || !isSafeJsonSubtree(sm)) return false;
+  if (sm.v !== undefined && (!isStrictFiniteNumber(sm.v) || sm.v < 1 || sm.v > MAX_SCHEMA_VERSION)) return false;
+
+  if (sm.modsByEquip !== undefined) {
+    if (!isPlainObject(sm.modsByEquip)) return false;
+    for (const list of Object.values(sm.modsByEquip)) {
+      if (!Array.isArray(list)) return false;
+      const usedSlots = new Set();
+      for (const mid of list) {
+        if (typeof mid !== 'string' || !Object.prototype.hasOwnProperty.call(WEAPON_MOD_SLOT_MAP, mid)) return false;
+        const slot = WEAPON_MOD_SLOT_MAP[mid];
+        if (usedSlots.has(slot)) return false;
+        usedSlots.add(slot);
+      }
+    }
+  }
+
+  if (sm.magazines !== undefined) {
+    if (!isPlainObject(sm.magazines)) return false;
+    for (const cnt of Object.values(sm.magazines)) {
+      if (!isStrictNonNegInt(cnt) || cnt > 200) return false;
+    }
+  }
+
+  if (sm.completedSources !== undefined) {
+    if (!Array.isArray(sm.completedSources)) return false;
+    for (const s of sm.completedSources) {
+      if (typeof s !== 'string' || s.length === 0 || s.length > 80) return false;
+    }
+  }
+
+  if (sm.investigations !== undefined) {
+    if (!Array.isArray(sm.investigations)) return false;
+    for (const iv of sm.investigations) {
+      if (!isPlainObject(iv) || !isStrictFiniteNumber(iv.x) || !isStrictFiniteNumber(iv.y)) return false;
+      if (iv.source !== undefined && typeof iv.source !== 'string') return false;
+      if (iv.count !== undefined && !isStrictNonNegNumber(iv.count)) return false;
+      if (iv.ttl !== undefined && !isStrictNonNegNumber(iv.ttl)) return false;
+    }
+  }
+
+  if (sm.pendingSounds !== undefined) {
+    if (!Array.isArray(sm.pendingSounds)) return false;
+    for (const ps of sm.pendingSounds) {
+      if (!isPlainObject(ps) || !isStrictFiniteNumber(ps.x) || !isStrictFiniteNumber(ps.y)) return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * v3.0 Schema v5 深层校验 vehicles 段（与 js/vehicles.js validate 100% 对齐）
+ */
+function isValidVehiclesSection(vh) {
+  if (vh === undefined || vh === null) return true;
+  if (!isPlainObject(vh) || !isSafeJsonSubtree(vh)) return false;
+  if (vh.v !== undefined && (!isStrictNonNegInt(vh.v) || vh.v < 1 || vh.v > 10)) return false;
+  if (vh.activeVehicleId !== undefined && vh.activeVehicleId !== null && typeof vh.activeVehicleId !== 'string') return false;
+  if (vh.nextVehicleSeq !== undefined && (!isStrictNonNegInt(vh.nextVehicleSeq) || vh.nextVehicleSeq < 1)) return false;
+
+  if (vh.vehicles !== undefined) {
+    if (!Array.isArray(vh.vehicles) || vh.vehicles.length > 8) return false;
+    const idSet = new Set();
+    for (const v of vh.vehicles) {
+      if (!isPlainObject(v) || typeof v.id !== 'string' || !v.id || v.id.length > 48 || FORBIDDEN_JSON_KEYS.has(v.id)) return false;
+      if (idSet.has(v.id)) return false;
+      idSet.add(v.id);
+      if (!isStrictNonNegInt(v.gridSize) || v.gridSize < 3 || v.gridSize > 5) return false;
+      if (!isStrictFiniteNumber(v.x) || !isStrictFiniteNumber(v.y) || !isStrictFiniteNumber(v.angle)) return false;
+      if (v.energy !== undefined && !isStrictNonNegNumber(v.energy)) return false;
+      if (v.lightsOn !== undefined && typeof v.lightsOn !== 'boolean') return false;
+      if (v.turretsOn !== undefined && typeof v.turretsOn !== 'boolean') return false;
+      if (!isPlainObject(v.parts)) return false;
+      for (const [k, cell] of Object.entries(v.parts)) {
+        const m = CELL_KEY_RE.exec(k);
+        if (!m) return false;
+        const gx = Number(m[1]), gy = Number(m[2]);
+        if (gx >= v.gridSize || gy >= v.gridSize) return false;
+        if (!isPlainObject(cell) || typeof cell.partId !== 'string' || !VALID_VEHICLE_PARTS.has(cell.partId)) return false;
+        if (cell.hp !== undefined && !isStrictNonNegNumber(cell.hp)) return false;
+        if (cell.roofPartId !== undefined && (typeof cell.roofPartId !== 'string' || !VALID_ROOF_PARTS.has(cell.roofPartId))) return false;
+      }
+      if (v.cargo !== undefined) {
+        if (!isPlainObject(v.cargo)) return false;
+        const cKeys = Object.keys(v.cargo);
+        if (cKeys.length > 64) return false;
+        for (const ik of cKeys) {
+          if (FORBIDDEN_JSON_KEYS.has(ik) || ik.length > 48) return false;
+          const q = v.cargo[ik];
+          if (!isStrictNonNegInt(q) || q > 999999) return false;
+        }
+      }
+    }
+  }
+
+  if (vh.orbitalShip !== undefined && vh.orbitalShip !== null) {
+    const os = vh.orbitalShip;
+    if (!isPlainObject(os)) return false;
+    if (os.unlocked !== undefined && typeof os.unlocked !== 'boolean') return false;
+    if (os.hoveringContinent !== undefined && typeof os.hoveringContinent !== 'boolean') return false;
+    const gridW = os.gridW === undefined ? 5 : os.gridW;
+    const gridH = os.gridH === undefined ? 5 : os.gridH;
+    if (!isStrictNonNegInt(gridW) || gridW < 5 || gridW > 7 || gridH !== 5) return false;
+    for (const nk of ['scaleIndex', 'launchesReceived', 'warps', 'lastDailyTickDay']) {
+      if (os[nk] !== undefined && !isStrictNonNegInt(os[nk])) return false;
+    }
+    for (const fk of ['lanceCd', 'dropPodCd']) {
+      if (os[fk] !== undefined && !isStrictNonNegNumber(os[fk])) return false;
+    }
+    if (os.modules !== undefined) {
+      if (!isPlainObject(os.modules)) return false;
+      for (const [k, cell] of Object.entries(os.modules)) {
+        const m = CELL_KEY_RE.exec(k);
+        if (!m) return false;
+        const gx = Number(m[1]), gy = Number(m[2]);
+        if (gx >= gridW || gy >= gridH) return false;
+        if (!isPlainObject(cell) || typeof cell.moduleId !== 'string' || !VALID_ORBITAL_MODULES.has(cell.moduleId)) return false;
+        if (cell.hp !== undefined && !isStrictNonNegNumber(cell.hp)) return false;
+      }
+    }
+    if (os.orbitStock !== undefined) {
+      if (!isPlainObject(os.orbitStock)) return false;
+      for (const [mid, q] of Object.entries(os.orbitStock)) {
+        if (!VALID_ORBITAL_MODULES.has(mid) || !isStrictNonNegInt(q) || q > 9999) return false;
+      }
+    }
+    if (os.crewIds !== undefined && !Array.isArray(os.crewIds)) return false;
+  }
+
+  if (vh.stats !== undefined && vh.stats !== null) {
+    if (!isPlainObject(vh.stats)) return false;
+    for (const k of ['vehiclesBuilt', 'totalDrivenSec', 'ramKills', 'ramHits', 'turretKills', 'orbitalStrikes', 'dropPodsSent']) {
+      if (vh.stats[k] !== undefined && !isStrictNonNegNumber(vh.stats[k])) return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * v3.0 Schema v5 深层校验 megastructures 段（与 js/megastructures.js validateMegastructuresPayload 100% 对齐）
+ */
+function isValidMegastructuresSection(ms) {
+  if (ms === undefined || ms === null) return true;
+  if (!isPlainObject(ms) || !isSafeJsonSubtree(ms)) return false;
+  if (ms.version !== undefined && (!isStrictNonNegInt(ms.version) || ms.version < 1 || ms.version > MAX_SCHEMA_VERSION)) return false;
+  if (ms.nextSeq !== undefined && (!isStrictNonNegInt(ms.nextSeq) || ms.nextSeq < 1 || ms.nextSeq > 1e7)) return false;
+  for (const ck of ['totalLaunches', 'totalShotsFired', 'totalIntercepts', 'totalWrecksSalvaged']) {
+    if (ms[ck] !== undefined && (!isStrictNonNegInt(ms[ck]) || ms[ck] > 1e7)) return false;
+  }
+  if (ms.commissionedHistory !== undefined) {
+    if (!isPlainObject(ms.commissionedHistory)) return false;
+    for (const [k, v] of Object.entries(ms.commissionedHistory)) {
+      if (VALID_MEGASTRUCTURE_KINDS.has(k) && typeof v !== 'boolean') return false;
+    }
+  }
+  if (ms.structures !== undefined) {
+    if (!Array.isArray(ms.structures) || ms.structures.length > 64) return false;
+    for (const m of ms.structures) {
+      if (!isPlainObject(m)) return false;
+      if (typeof m.id !== 'string' || m.id.length === 0 || m.id.length > 120) return false;
+      if (typeof m.kind !== 'string' || !VALID_MEGASTRUCTURE_KINDS.has(m.kind)) return false;
+      if (typeof m.anchorTx !== 'number' || !Number.isSafeInteger(m.anchorTx)) return false;
+      if (typeof m.anchorTy !== 'number' || !Number.isSafeInteger(m.anchorTy)) return false;
+      if (m.width !== undefined && (!isStrictNonNegInt(m.width) || m.width < 1 || m.width > 9)) return false;
+      if (m.height !== undefined && (!isStrictNonNegInt(m.height) || m.height < 1 || m.height > 9)) return false;
+      if (!isStrictNonNegInt(m.stage) || m.stage < 1 || m.stage > 3) return false;
+      if (m.stageWorkDone !== undefined && (!isStrictNonNegNumber(m.stageWorkDone) || m.stageWorkDone > 1e5)) return false;
+      if (m.stageProgress !== undefined && (!isStrictNonNegNumber(m.stageProgress) || m.stageProgress > 1.01)) return false;
+      if (typeof m.commissioned !== 'boolean') return false;
+      if (!isStrictNonNegNumber(m.hp) || m.hp > 1e7) return false;
+      if (!isStrictFiniteNumber(m.maxHp) || m.maxHp <= 0 || m.maxHp > 1e7) return false;
+      if (m.charge !== undefined && (!isStrictNonNegNumber(m.charge) || m.charge > 1e5)) return false;
+      if (m.shieldCharge !== undefined && (!isStrictNonNegNumber(m.shieldCharge) || m.shieldCharge > 1e6)) return false;
+      if (m.launchesCount !== undefined && (!isStrictNonNegInt(m.launchesCount) || m.launchesCount > 1e6)) return false;
+      if (m.createdDay !== undefined && (!isStrictNonNegInt(m.createdDay) || m.createdDay < 1 || m.createdDay > 1e7)) return false;
+      if (m.commissionedDay !== undefined && m.commissionedDay !== null && (!isStrictNonNegInt(m.commissionedDay) || m.commissionedDay < 1 || m.commissionedDay > 1e7)) return false;
+      if (m.rocketPayload !== undefined && m.rocketPayload !== null) {
+        if (!isPlainObject(m.rocketPayload)) return false;
+        for (const [pk, pv] of Object.entries(m.rocketPayload)) {
+          if (typeof pk !== 'string' || pk.length === 0 || !isStrictNonNegInt(pv) || pv > 1e5) return false;
+        }
+      }
+    }
+  }
+  if (ms.wrecks !== undefined) {
+    if (!Array.isArray(ms.wrecks) || ms.wrecks.length > 64) return false;
+    for (const w of ms.wrecks) {
+      if (!isPlainObject(w)) return false;
+      if (typeof w.id !== 'string' || w.id.length === 0 || w.id.length > 120) return false;
+      if (w.name !== undefined && (typeof w.name !== 'string' || w.name.length > 80)) return false;
+      if (typeof w.anchorTx !== 'number' || !Number.isSafeInteger(w.anchorTx)) return false;
+      if (typeof w.anchorTy !== 'number' || !Number.isSafeInteger(w.anchorTy)) return false;
+      if (!isStrictNonNegInt(w.stagesRemaining) || w.stagesRemaining > 10) return false;
+      if (w.burnTimer !== undefined && (!isStrictNonNegNumber(w.burnTimer) || w.burnTimer > 1e5)) return false;
+      if (typeof w.salvaged !== 'boolean') return false;
+    }
+  }
+  if (ms.orbitalPayloadInbox !== undefined) {
+    if (!Array.isArray(ms.orbitalPayloadInbox) || ms.orbitalPayloadInbox.length > 100) return false;
+    for (const row of ms.orbitalPayloadInbox) {
+      if (!isPlainObject(row) || !isPlainObject(row.payload)) return false;
+      for (const pv of Object.values(row.payload)) {
+        if (!isStrictNonNegInt(pv) || pv > 1e5) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * v3.0 Schema v5 深层校验 orbitalDescent 段（与 js/orbitalDescent.js validateOrbitalDescent 100% 对齐）
+ */
+function isValidOrbitalDescentSection(od) {
+  if (od === undefined || od === null) return true;
+  if (!isPlainObject(od) || !isSafeJsonSubtree(od)) return false;
+  if (od.schemaVersion !== undefined && (!isStrictNonNegInt(od.schemaVersion) || od.schemaVersion < 1 || od.schemaVersion > 10)) return false;
+  if (od.active !== undefined && typeof od.active !== 'boolean') return false;
+  if (od.encounterId !== undefined && od.encounterId !== null && typeof od.encounterId !== 'string') return false;
+  if (od.phase !== undefined && (typeof od.phase !== 'string' || !VALID_ORBITAL_PHASES.has(od.phase))) return false;
+  if (od.elapsed !== undefined && (!isStrictNonNegNumber(od.elapsed) || od.elapsed > 1e7)) return false;
+  if (od.severity !== undefined && (!isStrictNonNegInt(od.severity) || od.severity < 1 || od.severity > 3)) return false;
+  if (od.auroraIntensity !== undefined && (!isStrictNonNegNumber(od.auroraIntensity) || od.auroraIntensity > 1)) return false;
+  if (od.eclipseAlpha !== undefined && (!isStrictNonNegNumber(od.eclipseAlpha) || od.eclipseAlpha > 1)) return false;
+  if (od.skyTint !== undefined && typeof od.skyTint !== 'string') return false;
+  for (const listKey of ['ships', 'strikes', 'counterBeams', 'dropPods', 'fallingWrecks']) {
+    if (od[listKey] !== undefined) {
+      if (!Array.isArray(od[listKey])) return false;
+      for (const item of od[listKey]) {
+        if (!isPlainObject(item)) return false;
+      }
+    }
+  }
+  if (od.edictCooldowns !== undefined) {
+    if (!isPlainObject(od.edictCooldowns)) return false;
+    for (const v of Object.values(od.edictCooldowns)) {
+      if (!isStrictNonNegNumber(v) || v > 3600) return false;
+    }
+  }
+  if (od.stats !== undefined) {
+    if (!isPlainObject(od.stats)) return false;
+    for (const v of Object.values(od.stats)) {
+      if (!isStrictNonNegInt(v) || v > 1e7) return false;
+    }
+  }
+  for (const cdKey of ['_nextStrikeCd', '_nextDropPodCd', '_nextRailcannonCd', '_nextAllySupportCd']) {
+    if (od[cdKey] !== undefined && !isStrictNonNegNumber(od[cdKey])) return false;
+  }
+  if (od._nextId !== undefined && (!isStrictNonNegInt(od._nextId) || od._nextId < 1)) return false;
+  return true;
+}
+
+/**
+ * v3.0 Schema v5 深层校验 raidDirector 段（与 js/raidDirector.js validateRaidDirectorPayload 100% 对齐）
+ */
+function isValidRaidDirectorSection(rd) {
+  if (rd === undefined || rd === null) return true;
+  if (!isPlainObject(rd) || !isSafeJsonSubtree(rd)) return false;
+  if (rd.version !== undefined && rd.version !== null && (!isStrictNonNegInt(rd.version) || rd.version < 1 || rd.version > MAX_SCHEMA_VERSION)) return false;
+  if (rd.threatScore !== undefined && rd.threatScore !== null && (!isStrictNonNegNumber(rd.threatScore) || rd.threatScore > 1e6)) return false;
+  if (rd.lastRaidDay !== undefined && rd.lastRaidDay !== null && (!isStrictFiniteNumber(rd.lastRaidDay) || rd.lastRaidDay < 1)) return false;
+  if (rd.nextRaidDay !== undefined && rd.nextRaidDay !== null && (!isStrictFiniteNumber(rd.nextRaidDay) || rd.nextRaidDay < 1)) return false;
+  if (rd.totalRaidsTriggered !== undefined && rd.totalRaidsTriggered !== null && !isStrictNonNegNumber(rd.totalRaidsTriggered)) return false;
+  if (rd.totalRaidsDefeated !== undefined && rd.totalRaidsDefeated !== null && !isStrictNonNegNumber(rd.totalRaidsDefeated)) return false;
+  if (rd.noiseHeat !== undefined && rd.noiseHeat !== null && (!isStrictNonNegNumber(rd.noiseHeat) || rd.noiseHeat > 200)) return false;
+  if (rd.lastRaidTactic !== undefined && rd.lastRaidTactic !== null && (typeof rd.lastRaidTactic !== 'string' || !VALID_RAID_TACTICS.has(rd.lastRaidTactic))) return false;
+
+  if (rd.completedActs !== undefined && rd.completedActs !== null) {
+    if (!Array.isArray(rd.completedActs)) return false;
+    for (const a of rd.completedActs) {
+      if (typeof a !== 'string' || !VALID_OFFWORLD_ACTS.has(a)) return false;
+    }
+  }
+
+  if (rd.activeRaid !== undefined && rd.activeRaid !== null) {
+    const r = rd.activeRaid;
+    if (!isPlainObject(r)) return false;
+    if (typeof r.tactic !== 'string' || !VALID_RAID_TACTICS.has(r.tactic)) return false;
+    if (r.status !== undefined && r.status !== null && (typeof r.status !== 'string' || !VALID_RAID_STATUSES.has(r.status))) return false;
+    if (r.passId !== undefined && r.passId !== null && (typeof r.passId !== 'string' || !VALID_PASS_IDS.has(r.passId))) return false;
+    for (const nf of ['day', 'elapsed', 'spawnedCount', 'remaining', 'kills', 'artilleryTimer', 'sapperDigTimer']) {
+      if (r[nf] !== undefined && r[nf] !== null && !isStrictNonNegNumber(r[nf])) return false;
+    }
+    if (r.dropPods !== undefined && r.dropPods !== null) {
+      if (!Array.isArray(r.dropPods)) return false;
+      for (const p of r.dropPods) {
+        if (!isPlainObject(p)) return false;
+        for (const nf of ['x', 'y', 'tx', 'ty', 'radius', 'timer', 'maxTimer', 'scale']) {
+          if (p[nf] !== undefined && p[nf] !== null && !isStrictFiniteNumber(p[nf])) return false;
+        }
+        if (p.landed !== undefined && p.landed !== null && typeof p.landed !== 'boolean') return false;
+        if (p.intercepted !== undefined && p.intercepted !== null && typeof p.intercepted !== 'boolean') return false;
+        if (p.enemyKinds !== undefined) {
+          if (!Array.isArray(p.enemyKinds)) return false;
+          for (const ek of p.enemyKinds) {
+            if (typeof ek !== 'string' || !ek) return false;
+          }
+        }
+      }
+    }
+  }
+
+  if (rd.activeOffworld !== undefined && rd.activeOffworld !== null) {
+    const o = rd.activeOffworld;
+    if (!isPlainObject(o)) return false;
+    if (typeof o.actId !== 'string' || !VALID_OFFWORLD_ACTS.has(o.actId)) return false;
+    if (o.status !== undefined && o.status !== null && (typeof o.status !== 'string' || !VALID_OFFWORLD_STATUSES.has(o.status))) return false;
+    for (const nf of ['day', 'elapsed', 'spawnedCount', 'remaining']) {
+      if (o[nf] !== undefined && o[nf] !== null && !isStrictNonNegNumber(o[nf])) return false;
+    }
+    if (o.linkedOrbitalDescent !== undefined && o.linkedOrbitalDescent !== null && typeof o.linkedOrbitalDescent !== 'boolean') return false;
+    if (o.probeSite !== undefined && o.probeSite !== null) {
+      if (!isPlainObject(o.probeSite)) return false;
+      for (const nf of ['tx', 'ty', 'x', 'y']) {
+        if (o.probeSite[nf] !== undefined && o.probeSite[nf] !== null && !isStrictFiniteNumber(o.probeSite[nf])) return false;
+      }
+    }
+    if (o.orbitalScout !== undefined && o.orbitalScout !== null) {
+      if (!isPlainObject(o.orbitalScout)) return false;
+      for (const nf of ['hp', 'maxHp', 'shield', 'maxShield', 'orbitAngle', 'orbitX', 'orbitY', 'scanProgress', 'railcannonCharge']) {
+        if (o.orbitalScout[nf] !== undefined && o.orbitalScout[nf] !== null && !isStrictFiniteNumber(o.orbitalScout[nf])) return false;
+      }
+      if (o.orbitalScout.relayDisrupted !== undefined && o.orbitalScout.relayDisrupted !== null && typeof o.orbitalScout.relayDisrupted !== 'boolean') return false;
+    }
+    if (o.vanguardFlagship !== undefined && o.vanguardFlagship !== null) {
+      if (!isPlainObject(o.vanguardFlagship)) return false;
+      for (const nf of ['hp', 'maxHp', 'shield', 'maxShield', 'railcannonCharge']) {
+        if (o.vanguardFlagship[nf] !== undefined && o.vanguardFlagship[nf] !== null && !isStrictFiniteNumber(o.vanguardFlagship[nf])) return false;
+      }
+      if (o.vanguardFlagship.destroyed !== undefined && o.vanguardFlagship.destroyed !== null && typeof o.vanguardFlagship.destroyed !== 'boolean') return false;
+    }
+  }
+
+  return true;
+}
+
 function isValidModifiedTiles(mt) {
   if (Array.isArray(mt)) {
     for (let i = 0; i < mt.length; i++) {
@@ -611,6 +1094,12 @@ function isValidLingShuSave(obj) {
   if (!isValidPassSiegeSection(obj.passSiege)) return false;
   if (!isValidTraditionsSection(obj.traditions)) return false;
   if (!isValidTraditionsSection(obj.sectTraditions)) return false;
+  if (!isValidAnatomySection(obj.anatomy)) return false;
+  if (!isValidScavengeModSection(obj.scavengeMod)) return false;
+  if (!isValidVehiclesSection(obj.vehicles)) return false;
+  if (!isValidMegastructuresSection(obj.megastructures)) return false;
+  if (!isValidOrbitalDescentSection(obj.orbitalDescent)) return false;
+  if (!isValidRaidDirectorSection(obj.raidDirector)) return false;
 
   return true;
 }
@@ -1473,6 +1962,8 @@ function startEmbeddedServer(gameRoot, savesDir) {
           ok: true,
           game: 'LingShu Era',
           version: app.getVersion(),
+          coreJsCount: CORE_JS_MODULE_COUNT,
+          schemaVersion: MAX_SCHEMA_VERSION,
           runtime: 'electron',
           steam: { ...steamStatus },
           saveRecovery: true,

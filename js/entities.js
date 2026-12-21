@@ -20,6 +20,8 @@ import {
 } from './kinship.js';
 import * as Formation from './formation.js';
 import * as Traditions from './traditions.js';
+import * as Anatomy from './anatomy.js';
+import * as ScavengeMod from './scavengeMod.js';
 
 // 安全动态桥接流域山灵与洞府共鸣模块（零启动竞态，模块就绪后自动激活全部生态/共鸣倍率联动）
 let _ecologyMod = null;
@@ -612,6 +614,344 @@ export function pacifyGuardianBoss(game, guardianId, resolution = 'pact', opts =
   return true;
 }
 
+// =========================================================================
+// v3.1 物理爆装磁吸系统 (spawnLootBurst / updateLootDrops) & 首分钟旧世军火补给箱
+// =========================================================================
+const MAX_LOOT_DROPS = 96;
+const LOOT_MAGNET_RADIUS = TILE_SIZE * 4.5; // 4.5 格自动弧线磁吸
+const LOOT_PICKUP_RADIUS = 22;
+
+function classifyLootRarity(itemId) {
+  if (!itemId) return { rarity: 'common', color: '#e2e8f0', pillarHeight: 0 };
+  const wep = CFG.EQUIPMENT?.weapons?.[itemId] || EQUIPMENT?.weapons?.[itemId];
+  if (wep) {
+    return wep.type === 'magic' || wep.orbital || wep.beam
+      ? { rarity: 'legendary', color: '#fbbf24', pillarHeight: 62 }
+      : { rarity: 'epic', color: '#c084fc', pillarHeight: 48 };
+  }
+  const def = CFG.ITEMS?.[itemId];
+  const price = Number(def?.price) || 0;
+  if (
+    price >= 240 || itemId === 'guardian_essence' || itemId === 'dragon_scale' || itemId === 'void_crystal'
+    || itemId === 'realm_core' || itemId === 'scroll_meteor' || itemId === 'scroll_star_domain'
+    || itemId === 'rocket_module' || itemId.startsWith('ship_')
+  ) {
+    return { rarity: 'legendary', color: '#fbbf24', pillarHeight: 62 };
+  }
+  if (
+    price >= 110 || itemId.startsWith('bionic_') || itemId.startsWith('mod_') || itemId.startsWith('scroll_')
+    || itemId === 'mech_core' || itemId === 'resonance_core' || itemId === 'shield_core'
+  ) {
+    return { rarity: 'epic', color: '#c084fc', pillarHeight: 48 };
+  }
+  if (
+    price >= 40 || itemId === 'spirit_stone' || itemId === 'chip' || itemId === 'battery'
+    || itemId === 'vein_microchip' || itemId === 'servo_motor' || itemId === 'circuit_board' || itemId === 'power_cell'
+  ) {
+    return { rarity: 'rare', color: '#38bdf8', pillarHeight: 36 };
+  }
+  if (price >= 16 || itemId === 'iron' || itemId === 'copper' || itemId === 'ammo' || itemId === 'steel_bearing') {
+    return { rarity: 'uncommon', color: '#4ade80', pillarHeight: 22 };
+  }
+  return { rarity: 'common', color: '#e2e8f0', pillarHeight: 0 };
+}
+
+function grantLootItem(game, drop) {
+  if (!game || !drop || !drop.itemId || !(drop.qty > 0)) return false;
+  const id = drop.itemId;
+  if (CFG.EQUIPMENT?.weapons?.[id] || EQUIPMENT?.weapons?.[id]) {
+    if (!Array.isArray(game.ownedWeapons)) game.ownedWeapons = [];
+    if (!game.ownedWeapons.includes(id)) game.ownedWeapons.push(id);
+    return true;
+  }
+  if (typeof game.addItem === 'function') {
+    game.addItem(id, drop.qty);
+  } else if (game.inv) {
+    game.inv[id] = (Number(game.inv[id]) || 0) + drop.qty;
+  }
+  return true;
+}
+
+export function spawnLootBurst(game, x, y, drops, opts = null) {
+  if (!game || !Number.isFinite(x) || !Number.isFinite(y) || !drops) return [];
+  if (!Array.isArray(game.lootDrops)) game.lootDrops = [];
+
+  const entries = [];
+  if (Array.isArray(drops)) {
+    for (const d of drops) {
+      if (Array.isArray(d) && typeof d[0] === 'string') {
+        const qty = Math.floor(Number(d[1]) || 0);
+        if (qty > 0) entries.push({ itemId: d[0], qty });
+      } else if (d && typeof d === 'object' && typeof d.itemId === 'string') {
+        const qty = Math.floor(Number(d.qty) || 0);
+        if (qty > 0) entries.push({ itemId: d.itemId, qty });
+      }
+    }
+  } else if (typeof drops === 'object') {
+    for (const [itemId, rawQty] of Object.entries(drops)) {
+      const qty = Math.floor(Number(rawQty) || 0);
+      if (qty > 0) entries.push({ itemId, qty });
+    }
+  }
+  if (entries.length === 0) return [];
+
+  const layer = opts?.layer || game.activeLayer || 'surface';
+  const visualOnly = !!opts?.visualOnly;
+  const splitMax = Math.max(1, Math.min(6, Math.floor(Number(opts?.maxOrbsPerEntry) || 4)));
+  const spawned = [];
+  const baseAng = Math.random() * Math.PI * 2;
+  let orbIdx = 0;
+
+  for (const ent of entries) {
+    const def = CFG.ITEMS?.[ent.itemId] || CFG.EQUIPMENT?.weapons?.[ent.itemId] || EQUIPMENT?.weapons?.[ent.itemId];
+    const rareInfo = classifyLootRarity(ent.itemId);
+    const orbCount = ent.qty <= 1 ? 1 : Math.min(splitMax, ent.qty <= 6 ? Math.min(3, ent.qty) : splitMax);
+    const basePerOrb = Math.floor(ent.qty / orbCount);
+    let remainder = ent.qty - basePerOrb * orbCount;
+
+    for (let k = 0; k < orbCount; k++) {
+      const qty = basePerOrb + (remainder > 0 ? 1 : 0);
+      if (remainder > 0) remainder -= 1;
+      if (qty <= 0) continue;
+
+      const ang = baseAng + orbIdx * 1.15 + (Math.random() - 0.5) * 0.45;
+      const spd = 72 + Math.random() * 88;
+      const drop = {
+        id: nextId('loot'),
+        itemId: ent.itemId,
+        name: def?.name || ent.itemId,
+        icon: def?.icon || '✨',
+        qty,
+        x,
+        y,
+        z: 6 + Math.random() * 6,
+        vz: 155 + Math.random() * 85,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        bounces: 0,
+        rarity: rareInfo.rarity,
+        color: rareInfo.color,
+        pillarHeight: rareInfo.pillarHeight,
+        trail: [],
+        age: 0,
+        maxAge: Number(opts?.maxAge) > 0 ? Number(opts.maxAge) : 45,
+        pickupDelay: opts?.instantMagnet ? 0.05 : 0.22,
+        magnetizing: false,
+        magnetTime: 0,
+        settled: false,
+        visualOnly,
+        layer,
+      };
+      game.lootDrops.push(drop);
+      spawned.push(drop);
+      orbIdx += 1;
+    }
+  }
+
+  // 严守上限清理：超 96 枚时按先进先出先安全入库再移除，确保 100% 库存守恒零吞货！
+  while (game.lootDrops.length > MAX_LOOT_DROPS) {
+    const old = game.lootDrops.shift();
+    if (old && !old.visualOnly && !old.settled) {
+      old.settled = true;
+      grantLootItem(game, old);
+    }
+  }
+
+  if (spawned.length > 0 && !opts?.silent) {
+    game.audio?.play?.('loot_pop');
+  }
+  return spawned;
+}
+
+export function updateLootDrops(game, dt) {
+  if (!game || !(dt > 0) || !Array.isArray(game.lootDrops)) return 0;
+  const simNow = typeof game.simElapsed === 'number' ? game.simElapsed : (Number(game.elapsed) || 0);
+  if (simNow > 0 && Math.abs(simNow - (game._lastLootDropTickSim ?? -1)) < 1e-6) {
+    return 0;
+  }
+  game._lastLootDropTickSim = simNow;
+
+  if ((game._lootComboTimer || 0) > 0) {
+    game._lootComboTimer = Math.max(0, game._lootComboTimer - dt);
+    if (game._lootComboTimer <= 0) game._lootCombo = 0;
+  }
+
+  const p = game.player;
+  const curLayer = game.activeLayer || 'surface';
+  let pickedCount = 0;
+
+  for (let i = game.lootDrops.length - 1; i >= 0; i--) {
+    const d = game.lootDrops[i];
+    if (!d || d.settled) {
+      game.lootDrops.splice(i, 1);
+      continue;
+    }
+    // 切换层级时未拾取的真实爆装自动安全入库，杜绝切层丢装！
+    if (d.layer && d.layer !== curLayer) {
+      if (!d.visualOnly) {
+        d.settled = true;
+        grantLootItem(game, d);
+      }
+      game.lootDrops.splice(i, 1);
+      continue;
+    }
+
+    d.age = (d.age || 0) + dt;
+    const distToPlayer = p ? Math.hypot(p.x - d.x, p.y - d.y) : Infinity;
+
+    if (!d.magnetizing) {
+      // 抛物弹跳物理
+      d.vz = (d.vz || 0) - 620 * dt;
+      d.z = (d.z || 0) + d.vz * dt;
+      d.x += (d.vx || 0) * dt;
+      d.y += (d.vy || 0) * dt;
+      const damp = Math.max(0, 1 - dt * 4.6);
+      d.vx *= damp;
+      d.vy *= damp;
+      if (d.z <= 0) {
+        d.z = 0;
+        if (Math.abs(d.vz) > 48) {
+          d.vz = -d.vz * 0.46;
+          d.bounces = (d.bounces || 0) + 1;
+        } else {
+          d.vz = 0;
+        }
+      }
+      if (p && p.hp > 0 && d.age >= (d.pickupDelay ?? 0.22) && (distToPlayer <= LOOT_MAGNET_RADIUS || d.age >= (d.maxAge || 45) - 1.5)) {
+        d.magnetizing = true;
+        d.magnetTime = 0;
+      }
+    }
+
+    if (d.magnetizing && p) {
+      d.magnetTime = (d.magnetTime || 0) + dt;
+      const dx = p.x - d.x;
+      const dy = p.y - d.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= LOOT_PICKUP_RADIUS || d.age >= (d.maxAge || 45)) {
+        d.settled = true;
+        if (!d.visualOnly) {
+          grantLootItem(game, d);
+        }
+        game._lootCombo = Math.min(12, (game._lootCombo || 0) + 1);
+        game._lootComboTimer = 1.45;
+        game.audio?.play?.('loot_magnet_pickup', { combo: game._lootCombo });
+        game.spawnParticles?.(p.x, p.y - 6, d.color || '#38f9d7', d.rarity === 'legendary' ? 9 : 4);
+        if (!d.visualOnly) {
+          game.spawnFloat?.(p.x, p.y - 22 - (pickedCount % 3) * 12, `+${d.qty} ${d.name}`, d.color || '#38f9d7');
+        }
+        game.lootDrops.splice(i, 1);
+        pickedCount += 1;
+        continue;
+      }
+      const pullSpd = Math.min(740, 300 + d.magnetTime * 680);
+      const step = Math.min(dist, pullSpd * dt);
+      const nx = dx / Math.max(1e-4, dist);
+      const ny = dy / Math.max(1e-4, dist);
+      // 柔和弧线偏转，近身时收敛为直线直入掌门怀中
+      const arcWeight = Math.min(0.32, (dist / LOOT_MAGNET_RADIUS) * 0.28);
+      const side = (i % 2 === 0 ? 1 : -1) * arcWeight;
+      d.x += (nx - ny * side) * step;
+      d.y += (ny + nx * side) * step;
+      d.z = (d.z || 0) + (12 - (d.z || 0)) * Math.min(1, dt * 8);
+      if (!Array.isArray(d.trail)) d.trail = [];
+      d.trail.push({ x: d.x, y: d.y - d.z });
+      if (d.trail.length > 7) d.trail.shift();
+    } else if (d.age >= (d.maxAge || 45)) {
+      if (!d.visualOnly) {
+        d.settled = true;
+        grantLootItem(game, d);
+      }
+      game.lootDrops.splice(i, 1);
+    }
+  }
+  return pickedCount;
+}
+
+export function openStarterSupplyCrate(game, crate) {
+  if (!game || !crate || crate.opened) return { ok: false, reason: 'already_opened' };
+  crate.opened = true;
+  crate.hp = 0;
+
+  const w = game.worlds?.surface || game.getCurrentWorld?.();
+  if (w && Number.isFinite(crate.tx) && Number.isFinite(crate.ty)) {
+    const t = getTile(w, crate.tx, crate.ty, false);
+    if (t?.supplyCrate) {
+      t.supplyCrate = null;
+      markTileDirty(w, t);
+    }
+  }
+
+  // 解锁并授予首分钟爽战神装：连发符篆左轮枪 + 御剑飞刃 + 自动箭塔前哨！
+  if (!Array.isArray(game.ownedWeapons)) game.ownedWeapons = ['wood_sword'];
+  const grantedWeapons = [];
+  for (const wid of ['rune_pistol', 'flying_sword']) {
+    if (!game.ownedWeapons.includes(wid)) {
+      game.ownedWeapons.push(wid);
+      grantedWeapons.push(wid);
+    }
+  }
+  if (game.player && (!game.player.weapon || game.player.weapon === 'wood_sword')) {
+    game.player.weapon = 'rune_pistol';
+  }
+
+  // 在补给箱旁顺势架起首座可立即自动开火的【先遣灵箭哨塔】，让玩家 60 秒内即享爽快塔防×枪战体验！
+  let turretPlaced = false;
+  if (w && Number.isFinite(crate.tx) && Number.isFinite(crate.ty)) {
+    const offsets = [[1, 0], [-1, 0], [0, 1], [0, -1], [0, 0]];
+    for (const [odx, ody] of offsets) {
+      const tx = crate.tx + odx;
+      const ty = crate.ty + ody;
+      const tt = getTile(w, tx, ty, false);
+      if (tt && !hasMountainRock(tt) && !tt.building && tt.ground !== 'water' && tt.ground !== 'ruin_wall') {
+        const bDef = BUILDINGS.arrow_turret;
+        tt.building = { id: 'arrow_turret', hp: bDef?.hp || 180, maxHp: bDef?.hp || 180, cd: 0, blueprint: false };
+        markTileDirty(w, tt);
+        syncBuildingIndexForTile(w, tt);
+        turretPlaced = true;
+        game.spawnParticles?.(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#e9c46a', 14);
+        break;
+      }
+    }
+  }
+
+  // 物理爆出海量发光战利品（真库存结算：磁吸飞入掌门并触发五声音阶连击音效！）
+  const drops = [
+    ['ammo', 36],
+    ['scroll_sword_rain', 1],
+    ['iron', 12],
+    ['wood', 20],
+    ['spirit_stone', 6],
+    ['credits', 80],
+  ];
+  const orbs = spawnLootBurst(game, crate.x, crate.y, drops, { maxOrbsPerEntry: 3 });
+
+  game.audio?.play?.('crit_crunch');
+  game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.035);
+  game.addScreenShake?.(6.5);
+  game.effects?.push?.({ type: 'shockwave', x: crate.x, y: crate.y, radius: 110, life: 0.45, maxLife: 0.45, color: '#fbbf24' });
+  game.spawnParticles?.(crate.x, crate.y, '#fbbf24', 22, { gravity: 240, vyBias: -120 });
+  game.spawnFloat?.(crate.x, crate.y - 32, '💥 爆开旧世军火补给箱！', '#fbbf24');
+  game.toast?.('🎁 爆开【旧世军火补给箱】！获【符篆左轮枪】+【青冥御剑阵】+ 弹药补给，并架起首座自动箭塔！', 'good');
+  game.addLog?.('砸开宗门外围【旧世军火补给箱】，收获连发灵能手枪、御剑飞刃与首座先遣自动箭塔！', 'gold');
+  return { ok: true, grantedWeapons, turretPlaced, orbsSpawned: orbs.length };
+}
+
+export function damageStarterCrate(game, crate, dmg = 18) {
+  if (!game || !crate || crate.opened) return { ok: false, opened: false };
+  const take = Math.max(8, Math.round(Number(dmg) || 18));
+  crate.hp = Math.max(0, (crate.hp ?? 36) - take);
+  crate.hitFlash = 0.14;
+  game.spawnParticles?.(crate.x, crate.y, '#fbbf24', 8, { gravity: 220, vyBias: -95 });
+  game.spawnFloat?.(crate.x, crate.y - 18, `-${take}`, '#fbbf24');
+  game.audio?.play?.('hit');
+  if (crate.hp <= 0) {
+    const res = openStarterSupplyCrate(game, crate);
+    return { ok: true, opened: true, ...res };
+  }
+  return { ok: true, opened: false, hp: crate.hp };
+}
+
 export function spawnInitialEcosystem(game) {
   const w = game.worlds.surface;
   const cx = w.spawnX * TILE_SIZE + 16;
@@ -679,6 +1019,64 @@ export function spawnInitialEcosystem(game) {
       game.enemies.surface.push(createEnemy(kind, spot.x, spot.y));
     }
   };
+  // 开局 60 秒即爽布局：在出生点东偏南安全距离外（7~11 格）生成 1 个发光【旧世军火补给箱】与 4 只低血【游荡尸傀】！
+  game.lootDrops = [];
+  game.starterCrates = [];
+  const crateSpot = findReachableSpawn(w, {
+    origin: { x: cx, y: cy },
+    target: { tx: w.spawnX + 8, ty: w.spawnY + 3 },
+    minDistance: 210,
+    maxDistance: 360,
+    clearanceRadius: 1,
+    avoidRock: true,
+    isHostile: false,
+  });
+  if (crateSpot) {
+    const crate = {
+      id: 'starter_armory_crate',
+      name: '旧世军火补给箱',
+      hp: 36,
+      maxHp: 36,
+      hitFlash: 0,
+      opened: false,
+      tx: crateSpot.tx,
+      ty: crateSpot.ty,
+      x: crateSpot.x,
+      y: crateSpot.y,
+      glowColor: '#fbbf24',
+    };
+    game.starterCrates.push(crate);
+    const ct = getTile(w, crateSpot.tx, crateSpot.ty, false);
+    if (ct) {
+      ct.supplyCrate = crate;
+      markTileDirty(w, ct);
+    }
+    // 补给箱周边游荡 4 只低血尸傀（2 剑即秒、带强击退与爆装磁吸，绝不出生点贴脸！）
+    const fodderOffsets = [[2, -1], [3, 1], [1, 3], [-1, 3]];
+    for (const [fdx, fdy] of fodderOffsets) {
+      const fSpot = findReachableSpawn(w, {
+        origin: { x: crateSpot.x, y: crateSpot.y },
+        target: { tx: crateSpot.tx + fdx, ty: crateSpot.ty + fdy },
+        minDistance: 48,
+        maxDistance: 170,
+        clearanceRadius: 0,
+        avoidRock: true,
+        isHostile: true,
+      });
+      if (fSpot && Math.hypot(fSpot.x - cx, fSpot.y - cy) >= 220) {
+        const z = createEnemy('zombie', fSpot.x, fSpot.y, 1.0);
+        z.name = '游荡尸傀';
+        z.hp = 34;
+        z.maxHp = 34;
+        z.dmg = 6;
+        z.speed = 54;
+        z.aggro = false;
+        z.isStarterFodder = true;
+        game.enemies.surface.push(z);
+      }
+    }
+  }
+
   // 药房与五金铺室内各潜伏 1 只游荡魔尸，进店搜刮更具临场感！
   spawnOpenEnemy('zombie', w.spawnX + 19, w.spawnY - 3, false);
   spawnOpenEnemy('zombie', w.spawnX + 14, w.spawnY + 4, false);
@@ -738,18 +1136,23 @@ export function getPlayerStats(game) {
   const ngMods = typeof getNgPlusModifiers === 'function' ? getNgPlusModifiers(game) : null;
   const mwBonus = typeof getMasterworkPassiveBonuses === 'function' ? getMasterworkPassiveBonuses(game) : null;
   const tradMods = Traditions.getTraditionModifiers(game);
+  const anatomyMods = Anatomy.getAnatomyModifiers(game);
+  const weaponModStats = ScavengeMod.getWeaponModModifiers(game, weapon.id);
   if ((weapon.type === 'melee' || weapon.type === 'magic') && ownsSettlement(game, 'xuantian')) dmg *= 1.20;
   if ((weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) && ownsSettlement(game, 'chiyan')) dmg *= 1.25;
   if (weapon.type === 'melee' || weapon.type === 'magic') {
     dmg *= armyBonus.meleeMult;
     if (oathBuff?.meleeDmgMult > 1) dmg *= oathBuff.meleeDmgMult;
     if (mwBonus?.meleeDmgMult > 1) dmg *= mwBonus.meleeDmgMult;
+    if (anatomyMods.meleeDmgMult !== 1) dmg *= anatomyMods.meleeDmgMult;
   }
   if (weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) {
     dmg *= armyBonus.rangedMult;
     if (oathBuff?.rangedDmgMult > 1) dmg *= oathBuff.rangedDmgMult;
     if (mwBonus?.rangedDmgMult > 1) dmg *= mwBonus.rangedDmgMult;
+    if (anatomyMods.rangedDmgMult !== 1) dmg *= anatomyMods.rangedDmgMult;
   }
+  if (weaponModStats.dmgMult !== 1) dmg *= weaponModStats.dmgMult;
   if (tradMods.combatPowerMult > 1) dmg *= tradMods.combatPowerMult;
   if (ngMods?.active) {
     if (ngMods.dmgMult && ngMods.dmgMult !== 1) dmg *= ngMods.dmgMult;
@@ -767,10 +1170,13 @@ export function getPlayerStats(game) {
   const maxQi = realm.maxQi;
   let def = Math.round(armor.def * affixState.armorMult) + (relic?.defBonus || 0);
   if (hasSectElder(game, 'war_elder')) def = Math.round(def * 1.2);
+  if (anatomyMods.defMult !== 1) def = Math.max(0, Math.round(def * anatomyMods.defMult));
   let speed = 155 + realm.speedBonus;
   if (relic?.speedMult) speed *= relic.speedMult;
   if (mountSp) {
     speed = mountSp.rideSpeed * (game.hasTech('beast_taming') ? 1.25 : 1.0);
+  } else if (anatomyMods.speedMult !== 1) {
+    speed *= anatomyMods.speedMult;
   }
   if (ngMods?.active && ngMods.playerSpeedMult && ngMods.playerSpeedMult !== 1) {
     speed *= ngMods.playerSpeedMult;
@@ -799,14 +1205,15 @@ export function getPlayerStats(game) {
       nearSteleCrit = tradMods.steleCritBonus;
     }
   }
-  const critChance = Math.min(0.92, 0.08 + (armyBonus.critBonus || 0) + (oathBuff?.critBonus || 0) + nearSteleCrit + (ngMods?.active ? (ngMods.critBonus || 0) : 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0));
+  const critChance = Math.min(0.92, Math.max(0.02, 0.08 + (armyBonus.critBonus || 0) + (oathBuff?.critBonus || 0) + nearSteleCrit + (ngMods?.active ? (ngMods.critBonus || 0) : 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0) + (anatomyMods.critDelta || 0) + (weaponModStats.critBonus || 0)));
   const critMult = affixState.activeAffixes.has('crit_fury') ? 2.2 : 1.55;
-  const atkSpeedMult = (armyBonus.atkSpeedMult || 1.0) * (affixState.activeAffixes.has('swift_wind') ? 1.28 : 1.0) * (ocActive ? 1.35 : 1.0);
+  const atkSpeedMult = (armyBonus.atkSpeedMult || 1.0) * (affixState.activeAffixes.has('swift_wind') ? 1.28 : 1.0) * (ocActive ? 1.35 : 1.0) * (anatomyMods.atkSpeedMult || 1.0);
   const flying = !!(mountSp && mountSp.flying);
   return {
     realm, weapon, armor, relic, mount, mountSp,
     dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying,
     critChance, critMult, atkSpeedMult, affixState, oathBuff, ngMods, mwBonus, tradMods,
+    anatomyMods, weaponModStats,
   };
 }
 
@@ -1019,6 +1426,15 @@ export function updatePlayer(game, dt) {
       if (game.afterimages[i].life <= 0) game.afterimages.splice(i, 1);
     }
   }
+  if ((p.dashInvuln || 0) > 0) {
+    p.dashInvuln = Math.max(0, p.dashInvuln - dt);
+  }
+  if (Array.isArray(p.dashTrail) && p.dashTrail.length > 0) {
+    for (let i = p.dashTrail.length - 1; i >= 0; i--) {
+      p.dashTrail[i].life -= dt;
+      if (p.dashTrail[i].life <= 0) p.dashTrail.splice(i, 1);
+    }
+  }
   if ((p.speedBuffTimer || 0) > 0) {
     p.speedBuffTimer = Math.max(0, p.speedBuffTimer - dt);
   }
@@ -1116,7 +1532,7 @@ export function updatePlayer(game, dt) {
       p._dashTrailAccum -= 0.028;
       p._dashTrailIdx = (p._dashTrailIdx || 0) + 1;
       const idx = p._dashTrailIdx;
-      game.afterimages.push({
+      const trailNode = {
         x: p.x,
         y: p.y,
         facing: p.facing,
@@ -1124,7 +1540,11 @@ export function updatePlayer(game, dt) {
         life: 0.22 + Math.min(3, idx) * 0.05,
         maxLife: 0.38,
         color: idx % 2 === 0 ? '#e9c46a' : '#38f9d7',
-      });
+      };
+      game.afterimages.push(trailNode);
+      if (!Array.isArray(p.dashTrail)) p.dashTrail = [];
+      p.dashTrail.push({ ...trailNode });
+      while (p.dashTrail.length > 10) p.dashTrail.shift();
       game.spawnParticles?.(p.x, p.y + 8, idx % 2 === 0 ? '#a5f3fc' : '#cbd5e1', 1, { gravity: 110, vyBias: -30, size: 2 });
     }
 
@@ -1137,8 +1557,10 @@ export function updatePlayer(game, dt) {
     }
   }
 
-  // RPG模式移动 (WASD；端坐宗主宝座、正在技巧垂钓或 120ms 冲刺中不叠加常规步行)
-  if (!isDashingNow && game.controlMode === 'rpg' && !game.fishing?.active && !game.fishingMini?.active && !p.seatedAtPalace) {
+  // RPG模式移动 (WASD；驾驶陆行战车、端坐宗主宝座、正在技巧垂钓或 120ms 冲刺中不叠加常规步行)
+  const drivingVehicle = !!(p.inVehicleId || game.vehicles?.activeVehicleId);
+  let playerMovedOnFoot = false;
+  if (!isDashingNow && !drivingVehicle && game.controlMode === 'rpg' && !game.fishing?.active && !game.fishingMini?.active && !p.seatedAtPalace) {
     let mx = 0, my = 0;
     if (game.keys['KeyW'] || game.keys['ArrowUp']) my -= 1;
     if (game.keys['KeyS'] || game.keys['ArrowDown']) my += 1;
@@ -1156,8 +1578,19 @@ export function updatePlayer(game, dt) {
         game.noiseLevel = Math.max(0, game.noiseLevel - dt * 5);
       }
       const moved = Math.hypot(p.x - prevPx, p.y - prevPy);
+      if (moved > 0.1) playerMovedOnFoot = true;
       const curWorld = game.getCurrentWorld();
       const fTile = getTile(curWorld, Math.floor(p.x / TILE_SIZE), Math.floor(p.y / TILE_SIZE), false);
+
+      // 真实声波脚步传播：高速奔跑或开启外骨骼肌腱周期发出轻声波，潜行/潜行消音器压制至无声！
+      p._stepWaveCd = Math.max(0, (p._stepWaveCd || 0) - dt);
+      if (!p.stealth && !stats.flying && moved > 0.3 && p._stepWaveCd <= 0) {
+        p._stepWaveCd = 0.85;
+        const stepRadius = Math.round((fTile?.ground === 'ruin_floor' ? 165 : 105) * (stats.anatomyMods?.noiseMult || 1.0));
+        if (stepRadius >= 80) {
+          ScavengeMod.emitSoundWave(game, p.x, p.y, stepRadius, 'footstep', { silenced: stepRadius < 110 });
+        }
+      }
 
       // 步入废墟活态交互：非潜行状态奔跑闯入室内废墟地砖会惊醒沉睡的室内魔尸！
       if (game.activeLayer === 'surface' && fTile?.ground === 'ruin_floor' && !p.stealth && moved > 0.2) {
@@ -1216,12 +1649,13 @@ export function updatePlayer(game, dt) {
   // 无限世界外域区块探索与环境生物懒生成
   populateOuterChunksNearPlayer(game);
 
-  // 生存指标衰减
-  p.hunger = Math.max(0, p.hunger - dt * 0.52);
+  // 生存指标衰减（接入山海血脉饥饿倍率与躯干自然回血倍率）
+  const aMods = stats.anatomyMods || Anatomy.getAnatomyModifiers(game);
+  p.hunger = Math.max(0, p.hunger - dt * 0.52 * (aMods.hungerRateMult || 1.0));
   if (p.hunger <= 0) {
     p.hp = Math.max(1, p.hp - dt * 2.5);
   } else if (p.hunger > 65) {
-    let healRate = game.hasTech('modern_med') ? 2.8 : 1.1;
+    let healRate = (game.hasTech('modern_med') ? 2.8 : 1.1) * (aMods.hpRegenMult || 1.0);
     if (hasDaoSkillFlag(p, 'herb_master')) healRate *= 1.35;
     p.hp = Math.min(p.maxHp, p.hp + dt * healRate);
   }
@@ -1253,15 +1687,29 @@ export function updatePlayer(game, dt) {
     }
   }
 
-  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成
+  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成 + 丹田与太虚灵脉倍率
   let qiRegen = 4.2 + (stats.relic?.qiRegen || 0);
   if (hasDaoSkillFlag(p, 'qi_breath')) qiRegen *= 1.4;
   if (stats.oathBuff?.qiRegenMult > 1) qiRegen *= stats.oathBuff.qiRegenMult;
+  qiRegen *= (aMods.qiRegenMult || 1.0);
   p.qi = Math.min(p.maxQi, p.qi + dt * qiRegen);
 
-  // 黑夜黑暗心魔恐惧检查（天人合一【unity_heaven】或端坐宗主大殿时道心常稳！）
+  // 五部位伤病 / 赛博义体 / 严寒冻伤 + 声波环每帧推进（内置同帧去重，与 game.loop 协同零重复扣算！）
+  const isWinterSeason = (SEASONS[game.seasonIdx]?.id === 'winter') || game.seasonIdx === 3;
+  const isColdTile = pFootTile?.ground === 'tundra' || (isWinterSeason && game.activeLayer === 'surface' && pFootTile?.ground !== 'ruin_floor');
+  Anatomy.updateAnatomy(game, dt, {
+    nearWarmth: nearCampfire || p.underMountainRoof || drivingVehicle,
+    coldEnv: isColdTile && !nearCampfire && !p.underMountainRoof && !drivingVehicle,
+    moving: playerMovedOnFoot,
+    stealth: !!p.stealth,
+    underMountainRoof: !!p.underMountainRoof,
+  });
+  ScavengeMod.updateScavengeMod(game, dt);
+  updateLootDrops(game, dt);
+
+  // 黑夜黑暗心魔恐惧检查（夜视灵瞳/夜枭暗视、天人合一【unity_heaven】或端坐宗主大殿时道心常稳！）
   const hasUnityHeaven = hasDaoSkillFlag(p, 'unity_heaven');
-  const lit = p.seatedAtPalace || isPointLit(game, p.x, p.y);
+  const lit = p.seatedAtPalace || !!aMods.nightVisionActive || isPointLit(game, p.x, p.y);
   p.inDarkness = !lit;
   if (!lit && !game.hasWonderTaiji && !hasUnityHeaven) {
     const ngSanMult = stats.ngMods?.active ? (stats.ngMods.sanityDrainMult || 1.0) : 1.0;
@@ -1334,6 +1782,12 @@ export function updatePlayer(game, dt) {
     p.sanity = Math.max(60, p.sanity);
     p.bleeding = 0;
     p.infected = 0;
+    const anat = Anatomy.ensureAnatomyState(game);
+    for (const pk of ['head', 'torso', 'arms', 'legs', 'dantian']) {
+      anat.parts[pk] = Math.max(anat.parts[pk] || 0, 75);
+    }
+    anat.conditions = anat.conditions.filter(c => c.id === 'fracture');
+    anat.heat = Math.min(anat.heat, 30);
     p.shield = 0;
     p.shieldTimer = 0;
     p.dashTimer = 0;
@@ -1470,9 +1924,13 @@ export function playerAttack(game, worldX, worldY) {
     game.toast('灵气不足！服用聚气丹或稍候片刻', 'warn');
     return false;
   }
-  if (w.ammo && (game.inv.ammo || 0) < w.ammo) {
-    game.toast(`灵能弹药不足（需 ${w.ammo} 发）！请在工坊或装配机生产弹药`, 'warn');
-    return false;
+  let magRes = null;
+  if (w.ammo) {
+    magRes = ScavengeMod.consumeMagazineRound(game, w.id, w.ammo);
+    if (!magRes.ok) {
+      game.toast(`灵能弹药不足（需 ${w.ammo} 发）！请在工坊或装配机生产弹药`, 'warn');
+      return false;
+    }
   }
   if (w.batteryCost && (game.inv.battery || 0) < w.batteryCost) {
     game.toast(`聚灵电池不足（需 ${w.batteryCost} 块）！请在天工产线或工坊制造电池`, 'warn');
@@ -1480,9 +1938,15 @@ export function playerAttack(game, worldX, worldY) {
   }
 
   const affixes = stats.affixState?.activeAffixes || new Set();
+  const wepMods = stats.weaponModStats || ScavengeMod.getWeaponModModifiers(game, w.id);
+  const anatMods = stats.anatomyMods || Anatomy.getAnatomyModifiers(game);
   p.atkCd = w.cd / Math.max(0.5, stats.atkSpeedMult || 1.0);
+  if (magRes?.reloaded) {
+    const reloadAdd = Math.min(0.45, 0.25 / Math.max(0.45, anatMods.reloadSpeedMult || 1.0));
+    p.atkCd += reloadAdd;
+    game.spawnFloat?.(p.x, p.y - 24, `🔄 换弹 ${magRes.loaded}/${magRes.capacity}`, '#fbbf24');
+  }
   if (w.qiCost) p.qi -= w.qiCost;
-  if (w.ammo) game.inv.ammo -= w.ammo;
   if (w.batteryCost) game.inv.battery -= w.batteryCost;
   // 淬炼词条【qi_siphon 灵泉回流】：每次攻击额外回复 +12 灵气
   if (affixes.has('qi_siphon')) {
@@ -1495,8 +1959,19 @@ export function playerAttack(game, worldX, worldY) {
     return { hitCrit, mult: hitCrit ? (stats.critMult || 1.55) : 1.0 };
   };
   if (w.noise) {
-    const nMult = (game.hasPolicy('iron_bastion') ? 0.6 : 1.0) * (p.stealth ? 0.45 : 1.0);
+    const nMult = (game.hasPolicy('iron_bastion') ? 0.6 : 1.0) * (p.stealth ? 0.45 : 1.0) * (wepMods.noiseMult || 1.0) * (anatMods.noiseMult || 1.0);
     game.noiseLevel = Math.min(100, game.noiseLevel + w.noise * nMult);
+    const waveRadius = Math.round(w.noise * 14 * nMult);
+    if (waveRadius >= 32) {
+      ScavengeMod.emitSoundWave(game, p.x, p.y, waveRadius, w.orbital || w.splash ? 'explosion' : 'gunshot', {
+        silenced: !!wepMods.silenced,
+      });
+    }
+  } else if (w.type === 'melee') {
+    const meleeNoise = Math.round(78 * (p.stealth ? 0.35 : 1.0) * (anatMods.noiseMult || 1.0));
+    if (meleeNoise >= 40) {
+      ScavengeMod.emitSoundWave(game, p.x, p.y, meleeNoise, 'melee', { silenced: true });
+    }
   }
 
   const isHeavyWeapon = !!(w.orbital || w.beam || w.splash || w.id === 'heavy_cannon' || w.id === 'railgun' || w.id === 'orbital_beacon');
@@ -1554,6 +2029,16 @@ export function playerAttack(game, worldX, worldY) {
             en.kbVy = (en.kbVy || 0) + Math.sin(kbAng) * (en.isBoss ? 60 : 140);
           }
           if (w.id === 'flame_blade') en.burnTimer = 4;
+        }
+      }
+    }
+    // 砸开出生点外围发光【旧世军火补给箱】
+    if (game.activeLayer === 'surface' && Array.isArray(game.starterCrates)) {
+      for (const cr of game.starterCrates) {
+        if (!cr || cr.opened) continue;
+        if (Math.hypot(cr.x - p.x, cr.y - p.y) <= hitRange + 22) {
+          meleeHitEnemy = true;
+          damageStarterCrate(game, cr, Math.max(20, stats.dmg));
         }
       }
     }
@@ -1650,8 +2135,8 @@ export function playerAttack(game, worldX, worldY) {
     }
   } else if (w.splash || w.id === 'heavy_cannon') {
     // 天工单兵破城炮：发射高爆炮弹，命中或落地爆燃 68px 范围并对城门城墙造成 3× 破城伤害！
-    game.audio.play('cannon');
-    const spd = 500;
+    game.audio.play(wepMods.silenced ? 'silenced_shot' : 'cannon');
+    const spd = Math.round(500 * (wepMods.projSpeedMult || 1.0));
     const cr = rollCrit();
     const affixSnap = Array.from(affixes);
     game.projectiles.push({
@@ -1672,12 +2157,12 @@ export function playerAttack(game, worldX, worldY) {
     });
     game.spawnParticles(p.x + Math.cos(angle) * 18, p.y + Math.sin(angle) * 18, '#fb923c', 8);
   } else {
-    game.audio.play(w.type === 'ranged' ? 'gun' : 'magic');
+    game.audio.play(w.type === 'ranged' ? (wepMods.silenced ? 'silenced_shot' : 'gun') : 'magic');
     const count = w.id === 'flying_sword' || w.id === 'quantum_saber' ? 3 : 1;
     const affixSnap = Array.from(affixes);
     for (let i = 0; i < count; i++) {
       const spread = count === 1 ? 0 : (i - 1) * 0.16;
-      const spd = w.type === 'ranged' ? 560 : 460;
+      const spd = Math.round((w.type === 'ranged' ? 560 : 460) * (wepMods.projSpeedMult || 1.0));
       const cr = rollCrit();
       game.projectiles.push({
         from: 'player',
@@ -1879,6 +2364,10 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     game.spawnFloat(p.x, p.y - 28, '🌌 诛仙破界剑域！', '#e9c46a');
   }
 
+  Anatomy.recordQiStress(game, Math.round((def.qiCost || 28) * 0.14), 'scroll');
+  if (scrollId === 'scroll_meteor' || scrollId === 'scroll_lightning' || scrollId === 'scroll_star_domain') {
+    ScavengeMod.emitSoundWave(game, p.x, p.y, 440, 'explosion');
+  }
   return true;
 }
 
@@ -1958,6 +2447,8 @@ export function triggerTechOverclock(game) {
   game.overclockTimer = 8.0;
   game.overclockCooldown = 14.0;
   game.overclockHeatTimer = 0;
+  Anatomy.recordQiStress(game, 24, 'overclock');
+  ScavengeMod.emitSoundWave(game, game.player.x, game.player.y, 260, 'factory');
   const p = game.player;
   game.audio?.play?.('overclock_on');
   game.addScreenShake?.(5.0);
@@ -2020,6 +2511,12 @@ export function resetTransientCombatState(game) {
   game.screenShake = 0;
   game.damageVignette = 0;
   game.noiseLevel = 0;
+  game.lootDrops = [];
+  game._lootCombo = 0;
+  game._lootComboTimer = 0;
+  game._lastLootDropTickSim = -1;
+  if (Array.isArray(game.soundWaves)) game.soundWaves.length = 0;
+  if (Array.isArray(game.scavengeMod?.soundWaves)) game.scavengeMod.soundWaves.length = 0;
 
   // 5. 内部层级/刷怪/商队/自然再生时间戳与模拟时钟
   game._lastTelegraphStamp = -1;
@@ -2052,6 +2549,8 @@ export function resetTransientCombatState(game) {
     p.dashVy = 0;
     p.dashStartX = null;
     p.dashStartY = null;
+    p.dashInvuln = 0;
+    p.dashTrail = [];
     p._dashTrailAccum = 0;
     p._dashTrailIdx = 0;
     p.attackBuffer = 0;
@@ -2094,21 +2593,23 @@ export function resetTransientCombatState(game) {
 
 export function playerQiDash(game, worldX, worldY) {
   const p = game.player;
-  if (p.dashCd > 0 || p.qi < 18 || (p.dashTimer || 0) > 0) return false;
+  if (p.dashCd > 0 || p.qi < 10 || (p.dashTimer || 0) > 0) return false;
   p.seatedAtPalace = false;
   const stats = getPlayerStats(game);
   const ngDashCd = stats.ngMods?.active ? (stats.ngMods.dashCdMult || stats.ngMods.cdMult || 1.0) : 1.0;
-  p.dashCd = Math.max(0.35, 1.6 * ngDashCd);
-  p.qi -= 18;
+  // v3.1 爽利无敌帧闪避翻滚：0.85s 短冷却 + 0.36s 无敌帧 + player.dashTrail 残影队列！
+  p.dashCd = Math.max(0.35, 0.85 * ngDashCd);
+  p.qi -= 10;
   const angle = Math.atan2(worldY - p.y, worldX - p.x);
   p.facing = angle;
-  p.invuln = Math.max(p.invuln || 0, 0.35);
+  p.invuln = Math.max(p.invuln || 0, 0.36);
+  p.dashInvuln = 0.36;
   const dashAffixSnap = Array.from(stats.affixState?.activeAffixes || []);
   const startDashX = p.x, startDashY = p.y;
 
-  // 120ms 顺滑连续惯性冲刺（950 px/s × 0.12s ≈ 114px，在 updatePlayer 中微步碰撞推进，告别单帧瞬移！）
+  // 120ms 顺滑连续惯性冲刺（950 px/s × 0.12s ≈ 114px，兼容雷鹰疾羽 +30% 疾冲距离与双腿完好度！）
   const DASH_DURATION = 0.12;
-  const DASH_SPEED = 950;
+  const DASH_SPEED = Math.round(950 * (stats.anatomyMods?.dashDistMult || 1.0));
   p.dashTimer = DASH_DURATION;
   p.dashDuration = DASH_DURATION;
   p.dashVx = Math.cos(angle) * DASH_SPEED;
@@ -2119,18 +2620,22 @@ export function playerQiDash(game, worldX, worldY) {
   p._dashTrailIdx = 0;
 
   if (!Array.isArray(game.afterimages)) game.afterimages = [];
+  if (!Array.isArray(p.dashTrail)) p.dashTrail = [];
   // 起手瞬间即留第一道青金灵影 + 踏步扬尘，冲刺途中持续补齐流畅拖尾！
-  game.afterimages.push({
+  const firstTrail = {
     x: p.x,
     y: p.y,
     facing: p.facing,
     mountId: p.mountId || null,
-    life: 0.26,
+    life: 0.28,
     maxLife: 0.38,
     color: '#38f9d7',
-  });
+  };
+  game.afterimages.push(firstTrail);
+  p.dashTrail.push({ ...firstTrail });
+  while (p.dashTrail.length > 10) p.dashTrail.shift();
   game.spawnParticles?.(p.x - Math.cos(angle) * 8, p.y + 9, '#cbd5e1', 7, { gravity: 160, vyBias: -48, size: 2 });
-  game.audio.play('dash');
+  game.audio?.play?.('dash_whoosh');
 
   // 释放三道环形剑气（万剑归宗【myriad_swords】额外释放 2 道剑气，共 5 道！）
   const hasMyriad = hasDaoSkillFlag(p, 'myriad_swords');
@@ -4345,8 +4850,24 @@ export function updateCombatAndEnemies(game, dt) {
       continue;
     }
     scaleEnemyForNgPlus(game, en);
+    // 空降突袭舱落地前倒计时：未触地期间免疫伤害，触地瞬间引爆震荡波并扩散声波！
+    if ((en.dropPodTimer || 0) > 0) {
+      en.dropPodTimer = Math.max(0, en.dropPodTimer - dt);
+      if (en.dropPodTimer <= 0) {
+        en.aggro = true;
+        game.audio?.play?.('drop_pod_boom');
+        game.addScreenShake?.(6.0);
+        game.effects.push({ type: 'shockwave', x: en.x, y: en.y, radius: 120, life: 0.48, maxLife: 0.48, color: '#f97316' });
+        game.spawnParticles?.(en.x, en.y, '#fb923c', 18, { gravity: 240, vyBias: -110 });
+        game.spawnFloat?.(en.x, en.y - 26, '☄️ 空降突袭落地！', '#fb923c');
+        ScavengeMod.emitSoundWave(game, en.x, en.y, 420, 'drop_pod');
+      }
+      continue;
+    }
     en.atkCd = Math.max(0, en.atkCd - dt);
     en.specialCd = Math.max(0, en.specialCd - dt);
+    en.hitFlash = Math.max(0, (en.hitFlash || 0) - dt);
+    en.hitFlashTimer = Math.max(0, (en.hitFlashTimer || 0) - dt);
     en.shredTimer = Math.max(0, (en.shredTimer || 0) - dt);
     en.shieldReflectTimer = Math.max(0, (en.shieldReflectTimer || 0) - dt);
     en._fireLightCd = Math.max(0, (en._fireLightCd || 0) - dt);
@@ -4607,14 +5128,56 @@ export function updateCombatAndEnemies(game, dt) {
         }
       }
 
-      if (minD > 26) {
+      // 外围灵炮阵地 AI（artillery_siege）：保持 220–440px 远程架炮，向最近我方建筑或掌门倾泻高抛预警炮击！
+      if ((en.aiRole === 'artillery' || en.isArtillery) && en.atkCd <= 0 && minD <= 460) {
+        const bTarget = findNearestBuildingTask(world, en.x, en.y, 15, (t) => t.building && !t.building.hostile && !t.building.blueprint);
+        const aimX = bTarget ? (bTarget.x * TILE_SIZE + 16) : target.x;
+        const aimY = bTarget ? (bTarget.y * TILE_SIZE + 16) : target.y;
+        const distAim = Math.hypot(aimX - en.x, aimY - en.y);
+        if (distAim >= 120 && distAim <= 460) {
+          en.atkCd = 3.4;
+          en.facing = Math.atan2(aimY - en.y, aimX - en.x);
+          const angArt = en.facing;
+          const artSpd = 260;
+          game.projectiles.push({
+            from: 'enemy', x: en.x, y: en.y, sourceEnemy: en,
+            vx: Math.cos(angArt) * artSpd, vy: Math.sin(angArt) * artSpd,
+            dmg: Math.max(24, Math.round(en.dmg * 1.35)),
+            splash: 68,
+            life: Math.min(2.0, distAim / artSpd + 0.15),
+            color: '#f97316',
+            kind: 'shell',
+          });
+          if (!Array.isArray(game.telegraphs)) game.telegraphs = [];
+          game.telegraphs.push({
+            kind: 'circle', type: 'circle', shape: 'circle',
+            x: aimX, y: aimY, radius: 68,
+            timer: Math.min(1.6, distAim / artSpd), maxTimer: Math.min(1.6, distAim / artSpd),
+            dmg: 0, visualOnly: true, color: '#f97316', label: '外围灵炮轰击', layer: game.activeLayer,
+          });
+          game.audio?.play?.('cannon');
+          ScavengeMod.emitSoundWave(game, en.x, en.y, 480, 'artillery');
+          continue;
+        }
+      }
+
+      if (minD > ((en.aiRole === 'artillery' || en.isArtillery) ? 240 : 26)) {
         const ang = Math.atan2(target.y - en.y, target.x - en.x);
         const nx = en.x + Math.cos(ang) * spd * dt;
         const ny = en.y + Math.sin(ang) * spd * dt;
         const ntx = Math.floor(nx / TILE_SIZE), nty = Math.floor(ny / TILE_SIZE);
         const nextTile = getTile(world, ntx, nty, false);
+        // 工兵凿岩掘进 AI（sapper_breach）：遭遇天然山体岩壁时主动破岩掘进开路！
+        if ((en.aiRole === 'sapper' || en.isSapper) && nextTile && hasMountainRock(nextTile)) {
+          if (en.atkCd <= 0) {
+            en.atkCd = 0.85;
+            mineMountainRock(game, nextTile, Math.max(26, Math.round((en.dmg || 22) * 1.4)), false);
+            game.spawnParticles?.(ntx * TILE_SIZE + 16, nty * TILE_SIZE + 16, '#fbbf24', 7);
+            game.spawnFloat?.(en.x, en.y - 20, '⛏️ 工兵凿岩！', '#f59e0b');
+            ScavengeMod.emitSoundWave(game, ntx * TILE_SIZE + 16, nty * TILE_SIZE + 16, 220, 'disassemble');
+          }
         // 如果被我方城墙、自动灵阵门或建筑阻挡，敌军会攻拆防线（统一经 damageFriendlyBuilding 结算，反伤击杀攻击者绝不吞建筑余伤！）
-        if (nextTile?.building && !nextTile.building.hostile && isTileBlocked(world, ntx, nty, false, true)) {
+        } else if (nextTile?.building && !nextTile.building.hostile && isTileBlocked(world, ntx, nty, false, true)) {
           if (en.atkCd <= 0) {
             en.atkCd = 1.0;
             const bRes = damageFriendlyBuilding(game, ntx, nty, en.dmg, en);
@@ -4635,6 +5198,21 @@ export function updateCombatAndEnemies(game, dt) {
           enemies.splice(i, 1);
           continue;
         }
+      }
+    } else if (en.investigateTarget) {
+      // 真实声波调查态：未见玩家时仅循声前往声源点探查（支持发电机/枪声/爆炸声波诱敌！）
+      const invT = en.investigateTarget;
+      invT.timer = (invT.timer || 0) - dt;
+      const dInv = Math.hypot(invT.x - en.x, invT.y - en.y);
+      if (invT.timer <= 0 || dInv <= 26) {
+        en.investigateTarget = null;
+      } else {
+        const invAng = Math.atan2(invT.y - en.y, invT.x - en.x);
+        const invSpd = (en.speed || 60) * 0.78 * (en.slowTimer > 0 ? 0.45 : 1.0);
+        en.facing = invAng;
+        en.vx = Math.cos(invAng) * invSpd;
+        en.vy = Math.sin(invAng) * invSpd;
+        moveEntity(world, en, en.vx * dt, en.vy * dt, false, true);
       }
     }
   }
@@ -4729,6 +5307,19 @@ export function updateCombatAndEnemies(game, dt) {
           break;
         }
       }
+      if (!consumedByEntity && game.activeLayer === 'surface' && Array.isArray(game.starterCrates)) {
+        for (const cr of game.starterCrates) {
+          if (!cr || cr.opened) continue;
+          const ch = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, cr.x, cr.y, 22);
+          if (ch) {
+            pr.x = ch.x;
+            pr.y = ch.y;
+            damageStarterCrate(game, cr, Math.max(18, pr.dmg));
+            consumedByEntity = true;
+            break;
+          }
+        }
+      }
       if (!consumedByEntity && game.activeLayer === 'siege') {
         const tx = Math.floor(segEndX / TILE_SIZE), ty = Math.floor(segEndY / TILE_SIZE);
         if (world.tiles[ty]?.[tx]?.building?.hostile) {
@@ -4796,6 +5387,7 @@ export function updateCombatAndEnemies(game, dt) {
           hitFriendlyTarget(game, bestFriendly, { ...pr._attackCtx, dmg: pr.dmg, typeId: pr.sourceEnemy?.typeId || 'raider', x: pr.x, y: pr.y }, pStats, {
             skipFormation: !!pr._formationChecked,
             targetType: bestIsPlayer ? 'player' : 'disciple',
+            isProjectile: true,
           });
         }
         consumedByEntity = true;
@@ -4996,6 +5588,7 @@ function triggerSplashExplosion(game, pr) {
   game.effects.push({ type: 'shockwave', x: pr.x, y: pr.y, radius: r, life: 0.42, maxLife: 0.42, color: pr.color || '#f97316' });
   game.spawnParticles(pr.x, pr.y, pr.color || '#f97316', 16);
   game.audio?.play?.('cannon');
+  ScavengeMod.emitSoundWave(game, pr.x, pr.y, Math.max(360, Math.round(r * 4.8)), 'explosion');
   for (const en of game.getCurrentEnemies()) {
     if (en.hp > 0 && Math.hypot(en.x - pr.x, en.y - pr.y) <= r) {
       damageEnemy(game, en, pr.dmg, pr.color || '#fb923c', pr.x, pr.y, { fromPlayer: pr.from === 'player', isHeavy: true, isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
@@ -5091,6 +5684,7 @@ function triggerEnemySplashExplosion(game, pr, pStats) {
   game.effects.push({ type: 'shockwave', x: pr.x, y: pr.y, radius: r, life: 0.4, maxLife: 0.4, color: pr.color || '#f97316' });
   game.spawnParticles(pr.x, pr.y, pr.color || '#f97316', 14, { gravity: 200, vyBias: -80 });
   game.audio?.play?.('cannon');
+  ScavengeMod.emitSoundWave(game, pr.x, pr.y, Math.max(340, Math.round(r * 4.6)), 'explosion');
 
   // 同一爆炸共享唯一持久攻击上下文（玩家与门人复用同一来向与一次性大阵结算！）
   const atkCtx = pr._attackCtx || createAttackContext(pr.sourceEnemy?.id || 'splash', pr.x, pr.y, pr.dmg, pr.sourceEnemy || null);
@@ -5300,11 +5894,18 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
   }
 
   if (target === game.player) {
+    // 赛博义体【电磁偏转盾】：远程弹幕来袭时自动偏转 60% 伤害！
+    const anatMods = pStats?.anatomyMods || Anatomy.getAnatomyModifiers(game);
+    if (opts?.isProjectile && incomingDmg > 0) {
+      const defl = Anatomy.tryDeflectProjectile(game, incomingDmg, { isProjectile: true });
+      if (defl.deflected) incomingDmg = defl.reducedDmg;
+    }
     const armyDr = getArmyUpgradeBonus(game).dmgReduction || 0;
     const starDr = getPlayerAffixState(game).activeAffixes.has('star_blessing') ? 0.18 : 0;
     const oathDr = pStats?.oathBuff?.dmgReduction || 0;
     const ngIncMult = pStats?.ngMods?.active ? (pStats.ngMods.incomingDmgMult || 1.0) : 1.0;
-    let realDmg = Math.max(2, Math.round((incomingDmg - pStats.def * 0.45) * (1 - armyDr) * (1 - starDr) * (1 - oathDr) * ngIncMult));
+    const meleeTraitMult = opts?.isProjectile ? 1.0 : (anatMods.meleeDmgTakenMult || 1.0);
+    let realDmg = Math.max(2, Math.round((incomingDmg - pStats.def * 0.45) * (1 - armyDr) * (1 - starDr) * (1 - oathDr) * ngIncMult * meleeTraitMult));
     // 玄武护盾优先吸收伤害
     if ((game.player.shield || 0) > 0) {
       const absorbed = Math.min(game.player.shield, realDmg);
@@ -5332,10 +5933,13 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
     game.spawnFloat(game.player.x, game.player.y - 16, `-${realDmg}`, '#ff6b6b');
     game.audio.play('hurt');
 
+    // 五部位伤病结算（护山阵/玄武盾穿透后按真实伤害结算部位损耗与流血/感染/骨折！）
+    Anatomy.applyCombatTrauma(game, realDmg, attacker, { isProjectile: !!opts?.isProjectile });
+
     const enDef = ENEMY_TYPES[attacker.typeId];
     if (enDef?.infectChance) {
-      const resist = (pStats.relic?.infectResist || 0) + (game.hasTech('modern_med') ? 0.4 : 0);
-      if (Math.random() < enDef.infectChance * Math.max(0.05, 1 - resist)) {
+      const resist = (pStats.relic?.infectResist || 0) + (game.hasTech('modern_med') ? 0.4 : 0) + (anatMods.infectResistBonus || 0);
+      if (Math.random() < enDef.infectChance * Math.max(0.04, 1 - resist)) {
         game.player.infected = 60;
         game.toast('⚠️ 被魔尸咬伤感染尸毒！请立即使用【清毒抗生素】！', 'warn');
       } else if (Math.random() < 0.25 && !hasDaoSkillFlag(game.player, 'longevity_body')) {
@@ -5453,15 +6057,18 @@ function finalizeEnemyDeath(game, enemy) {
   cultGain *= relicCultMult * festCultMult * ngCultMult * mwCultMult * caveCultMult;
   if (game.player) game.player.cult += Math.round(cultGain);
   const ngLootMult = stats.ngMods?.active ? (stats.ngMods.lootMult || 1.0) : 1.0;
+  const burstVisualDrops = [];
   if (def?.loot && !guardianLootSettled) {
     for (const [itemId, cnt] of def.loot) {
       const scaledCnt = Math.max(1, Math.round(cnt * ngLootMult));
       game.addItem?.(itemId, scaledCnt);
+      burstVisualDrops.push([itemId, scaledCnt]);
     }
   }
   if (enemy.bonusCredits > 0) {
     const scaledBounty = Math.max(1, Math.round(enemy.bonusCredits * ngLootMult));
     game.addItem?.('credits', scaledBounty);
+    burstVisualDrops.push(['credits', scaledBounty]);
     game.spawnFloat?.(enemy.x, enemy.y - 34, `+${scaledBounty} 商会金库赏金`, '#e9c46a');
   }
   if (enemy.isBoss) {
@@ -5477,15 +6084,23 @@ function finalizeEnemyDeath(game, enemy) {
     game.addItem?.(dropScroll, 1);
     const reforgeDrop = CFG.ITEMS?.void_pearl ? 'void_pearl' : (CFG.ITEMS?.dragon_scale ? 'dragon_scale' : 'spirit_stone');
     game.addItem?.(reforgeDrop, 1);
+    burstVisualDrops.push([dropScroll, 1], [reforgeDrop, 1]);
     const reforgeName = CFG.ITEMS?.[reforgeDrop]?.name || '淬炼灵宝';
     game.audio?.play?.('gong');
     game.toast?.(`🏆 斩杀强敌【${enemy.name}】！获 +1 道果点、【${scrollDef?.name || dropScroll}】与【${reforgeName}】×1！`, 'good');
     game.addLog?.(`掌门率众斩杀【${enemy.name}】，获 +1 道果点、秘传卷轴【${scrollDef?.name || dropScroll}】与淬炼奇珍【${reforgeName}】！`, 'gold');
   }
+  // v3.1 物理爆装光柱与磁吸表现：击杀敌人弹出发光弹跳战利品，首分钟游荡尸傀额外爆出真磁吸灵弹与灵钞！
+  if (burstVisualDrops.length > 0) {
+    spawnLootBurst(game, enemy.x, enemy.y, burstVisualDrops, { visualOnly: true });
+  }
+  if (enemy.isStarterFodder) {
+    spawnLootBurst(game, enemy.x, enemy.y, [['credits', 18], ['ammo', 6], ['iron', 2]], { maxOrbsPerEntry: 2 });
+  }
 }
 
 export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, srcY = null, opts = null) {
-  if (enemy.hp <= 0) return;
+  if (!enemy || enemy.hp <= 0 || (enemy.dropPodTimer || 0) > 0) return;
   // 玩家飞行子弹命中时优先读取发射瞬间的词条快照 affixSnap，杜绝飞行中切武器继承新词条！
   const activeAffixes = opts?.fromPlayer
     ? (Array.isArray(opts.affixSnap) ? new Set(opts.affixSnap) : getPlayerAffixState(game).activeAffixes)
@@ -5517,23 +6132,36 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   enemy.hp -= finalDmg;
   enemy.aggro = true;
   enemy.hitFlash = 0.14;
+  enemy.hitFlashTimer = 0.14;
   const isKill = enemy.hp <= 0;
   const isHeavyHit = !!(opts?.isCrit || opts?.isHeavy || finalDmg >= 75 || (isKill && enemy.isBoss));
   const ax = typeof srcX === 'number' ? srcX : (game.player?.x ?? enemy.x);
   const ay = typeof srcY === 'number' ? srcY : (game.player?.y ?? enemy.y);
   const kbAng = Math.atan2(enemy.y - ay, enemy.x - ax);
-  const baseKb = enemy.isBoss ? 75 : 190;
-  const kbMag = isHeavyHit ? baseKb * 1.45 : baseKb;
+  const baseKb = enemy.isBoss ? 85 : 225;
+  const kbMag = isHeavyHit ? baseKb * 1.50 : baseKb;
   enemy.kbVx = (enemy.kbVx || 0) + Math.cos(kbAng) * kbMag;
   enemy.kbVy = (enemy.kbVy || 0) + Math.sin(kbAng) * kbMag;
+  if (opts?.isCrit) {
+    game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.03);
+    game.audio?.play?.('crit_crunch');
+  }
   if (isHeavyHit) {
     // 重击/暴击微顿帧 + 爆裂暴击火星碎屑，全面提升斩击与炮火打击手感！
-    game.hitstopTimer = Math.max(game.hitstopTimer || 0, (isKill && enemy.isBoss) ? 0.055 : 0.035);
+    game.hitstopTimer = Math.max(game.hitstopTimer || 0, (isKill && enemy.isBoss) ? 0.055 : 0.03);
     game.spawnParticles(enemy.x, enemy.y, '#fef08a', 7, { gravity: 260, vyBias: -115 });
   }
-  game.addScreenShake?.(isKill ? (enemy.isBoss ? 8.5 : 4.5) : (isHeavyHit ? 4.2 : 2));
+  game.addScreenShake?.(isKill ? (enemy.isBoss ? 8.5 : 4.5) : (opts?.isCrit ? 4.5 : (isHeavyHit ? 4.2 : 2)));
   game.spawnFloat(enemy.x, enemy.y - 14, opts?.isCrit ? `💥-${finalDmg}!` : `-${finalDmg}`, color);
   game.spawnParticles(enemy.x, enemy.y, color, isKill ? 12 : (isHeavyHit ? 8 : 5), { gravity: 220, vyBias: -80 });
+
+  // 武器改装【聚灵剑穗】：掌门有效击中目标回复 +4 灵气
+  if (opts?.fromPlayer && !opts?.isChain) {
+    const qiGain = ScavengeMod.onWeaponHit(game, opts?.weaponId || game.player?.weapon, enemy);
+    if (qiGain > 0 && game.player) {
+      game.spawnParticles?.(game.player.x, game.player.y - 8, '#38f9d7', 2);
+    }
+  }
 
   // 六势力军械改造吸血 + 淬炼词条【vampiric 嗜血汲魂】(14%)
   const armyUp = getArmyUpgradeBonus(game);
@@ -5599,6 +6227,56 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   }
 }
 
+// v3.0 陆行灵能战车高速碾压结算（统一经 damageEnemy + 声波 + 击退眩晕，供 js/vehicles.js 调用！）
+export function resolveVehicleRamHit(game, vehicle, enemy, impactSpeed, massKg = 600) {
+  if (!game || !enemy || enemy.hp <= 0 || (enemy.dropPodTimer || 0) > 0) {
+    return { ok: false, dmg: 0, killed: false };
+  }
+  const spd = Math.abs(Number(impactSpeed) || 0);
+  const mass = Math.max(150, Number(massKg) || 600);
+  const dmg = Math.min(240, Math.max(12, Math.round(0.025 * mass * spd)));
+  const vx = vehicle?.x ?? game.player?.x ?? enemy.x;
+  const vy = vehicle?.y ?? game.player?.y ?? enemy.y;
+  damageEnemy(game, enemy, dmg, '#f59e0b', vx, vy, { fromPlayer: true, isHeavy: dmg >= 60 });
+  const ang = Math.atan2(enemy.y - vy, enemy.x - vx);
+  enemy.kbVx = (enemy.kbVx || 0) + Math.cos(ang) * (enemy.isBoss ? 85 : 240);
+  enemy.kbVy = (enemy.kbVy || 0) + Math.sin(ang) * (enemy.isBoss ? 85 : 240);
+  if (!enemy.isBoss) enemy.stunTimer = Math.max(enemy.stunTimer || 0, 0.65);
+  game.audio?.play?.('vehicle_ram');
+  ScavengeMod.emitSoundWave(game, enemy.x, enemy.y, Math.min(460, Math.round(180 + dmg * 1.4)), 'vehicle');
+  return { ok: true, dmg, killed: enemy.hp <= 0 };
+}
+
+// v3.0 陆行战车车载自动炮塔开火结算（统一走 DDA 连续线段碰撞弹道与真实声波！）
+export function fireVehicleTurretShot(game, vehicle, target, spec = null) {
+  if (!game || !vehicle || !target || target.hp <= 0) return { ok: false, projectile: null };
+  const ox = Number.isFinite(spec?.x) ? spec.x : vehicle.x;
+  const oy = Number.isFinite(spec?.y) ? spec.y : vehicle.y;
+  const ang = Math.atan2(target.y - oy, target.x - ox);
+  const spd = Math.max(320, Number(spec?.speed) || 540);
+  const range = Math.max(160, Number(spec?.range) || 340);
+  const dmg = Math.max(10, Math.round(Number(spec?.dmg) || 32));
+  const proj = {
+    from: 'ally',
+    x: ox,
+    y: oy,
+    vx: Math.cos(ang) * spd,
+    vy: Math.sin(ang) * spd,
+    dmg,
+    splash: Number(spec?.splash) || 0,
+    pierce: Number(spec?.pierce) || 0,
+    siegeMult: Number(spec?.siegeMult) || 1.25,
+    life: range / spd,
+    color: spec?.color || '#38bdf8',
+    kind: spec?.kind || 'bullet',
+  };
+  if (!Array.isArray(game.projectiles)) game.projectiles = [];
+  game.projectiles.push(proj);
+  game.audio?.play?.(spec?.sfx || 'gun');
+  ScavengeMod.emitSoundWave(game, ox, oy, Number(spec?.noiseRadius) || 320, 'gunshot');
+  return { ok: true, projectile: proj };
+}
+
 export function harvestCropTile(game, tile) {
   if (!tile.crop) return false;
   const cdef = CROPS[tile.crop.id];
@@ -5632,6 +6310,7 @@ export function harvestCropTile(game, tile) {
   game.triggerPlayerAction?.('harvest', wx, wy);
   game.spawnFloat(wx, tile.y * TILE_SIZE, `+${qty} ${cdef.name}`, '#69db7c');
   game.audio.play('harvest');
+  spawnLootBurst(game, wx, wy, [[cdef.yieldItem, qty]], { visualOnly: true, silent: true });
   tile.crop = null;
   tile.watered = false;
   const surfW = game.worlds?.surface || game.getCurrentWorld?.();
@@ -5811,8 +6490,10 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
     const primaryQty = basePrimaryMult !== 1.0
       ? Math.max(1, Math.round(dropSpec.primaryQty * basePrimaryMult))
       : dropSpec.primaryQty;
+    const rockBurst = [];
     if (dropSpec.primary && Object.prototype.hasOwnProperty.call(CFG.ITEMS || {}, dropSpec.primary)) {
       game.addItem?.(dropSpec.primary, primaryQty);
+      rockBurst.push([dropSpec.primary, primaryQty]);
       floatParts.push(`+${primaryQty} ${CFG.ITEMS[dropSpec.primary]?.name || dropSpec.primary}`);
     }
     const dropSec = dropSpec.secondary
@@ -5824,7 +6505,11 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
         ? Math.max(1, Math.round(dropSpec.secondaryQty * secMult))
         : dropSpec.secondaryQty;
       game.addItem?.(dropSpec.secondary, secQty);
+      rockBurst.push([dropSpec.secondary, secQty]);
       floatParts.push(`+${secQty} ${CFG.ITEMS[dropSpec.secondary]?.name || dropSpec.secondary}`);
+    }
+    if (byPlayer && rockBurst.length > 0) {
+      spawnLootBurst(game, wx, wy, rockBurst, { visualOnly: true });
     }
 
     // 挖穿山体：原子清理山岩占位，转为平滑山洞岩地 + 天然山顶遮蔽，支持直接在山腹内建殿宇、工坊与防线！
@@ -5998,12 +6683,19 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
       }
       tile.resource = null;
     } else if (t === 'bamboo' || t === 'pine') {
-      game.addItem('wood', t === 'pine' ? 5 : 4);
-      if (byPlayer) game.spawnFloat(wx, wy, `+${t === 'pine' ? 5 : 4} 灵木`, '#d4a373');
+      const woodQty = t === 'pine' ? 5 : 4;
+      game.addItem('wood', woodQty);
+      if (byPlayer) {
+        game.spawnFloat(wx, wy, `+${woodQty} 灵木`, '#d4a373');
+        spawnLootBurst(game, wx, wy, [['wood', woodQty]], { visualOnly: true });
+      }
       tile.resource = null;
     } else if (t === 'stone') {
       game.addItem('stone', 4);
-      if (byPlayer) game.spawnFloat(wx, wy, '+4 青石', '#cbd5e1');
+      if (byPlayer) {
+        game.spawnFloat(wx, wy, '+4 青石', '#cbd5e1');
+        spawnLootBurst(game, wx, wy, [['stone', 4]], { visualOnly: true });
+      }
       tile.resource = null;
     } else if (preVeinOutput) {
       // 权威矿脉采掘：产出直取已注册物品 ID（crystal_vein / spirit_crystal → spirit_stone），并严格遵循单储量守恒！
@@ -6020,6 +6712,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
       if (byPlayer) {
         const outLabel = CFG.ITEMS?.[preVeinOutput]?.name || '矿石';
         game.spawnFloat(wx, wy, `+${yieldAmt} ${outLabel}`, '#38f9d7');
+        spawnLootBurst(game, wx, wy, [[preVeinOutput, yieldAmt]], { visualOnly: true });
       }
       if (depleted) {
         tile.resource = null;
@@ -6065,6 +6758,7 @@ export function lootRuinTile(game, tile) {
   for (const [id, cnt] of drops) {
     game.addItem(id, cnt);
   }
+  spawnLootBurst(game, tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, drops, { visualOnly: true });
 
   // 研究所服务器柜有几率发现旧世修仙卷轴秘典！
   let scrollMsg = '';

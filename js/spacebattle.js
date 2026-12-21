@@ -406,6 +406,180 @@ function resolveFactorySupply(game) {
   };
 }
 
+// v3.0.0: 读取轨道逐格拼装巡天母舰（game.vehicles.orbitalShip）的定制舰炮/护盾/聚变堆/曲率引擎/驻守门人加成
+export function getOrbitalShipSpaceBonuses(game) {
+  const empty = {
+    active: false,
+    shipName: '',
+    moduleCount: 0,
+    cannonCount: 0,
+    shieldGenCount: 0,
+    reactorCount: 0,
+    hullCount: 0,
+    warpCount: 0,
+    bayCount: 0,
+    crewCount: 0,
+    fireBonus: 0,
+    lanceBonus: 0,
+    shieldBonus: 0,
+    shieldRegenBonus: 0,
+    hullBonus: 0,
+    hullRegenRate: 0,
+    reactorCdBonus: 0,
+    speedBonus: 0,
+    dashCdMult: 1.0,
+    bonusFleet: 0,
+    fireMult: 1.0,
+    lanceMult: 1.0,
+    shieldMult: 1.0,
+    shieldRegenMult: 1.0,
+    hullMult: 1.0,
+    reactorCdSpeed: 1.0,
+    speedMult: 1.0,
+  };
+  const ship = game?.vehicles?.orbitalShip || game?.orbitalShip;
+  if (!ship || typeof ship !== 'object' || Array.isArray(ship)) return empty;
+
+  let moduleCount = 0;
+  let cannonCount = 0;
+  let shieldGenCount = 0;
+  let reactorCount = 0;
+  let hullCount = 0;
+  let warpCount = 0;
+  let bayCount = 0;
+
+  const inspectCell = (cell) => {
+    if (!cell) return;
+    const rawId = typeof cell === 'string'
+      ? cell
+      : (cell.partId || cell.moduleId || cell.id || cell.type || cell.kind || '');
+    const id = String(rawId).toLowerCase();
+    if (!id || id === 'empty' || id === 'none') return;
+    moduleCount++;
+    if (/shield/.test(id)) shieldGenCount++;
+    else if (/lance|cannon|turret|weapon|gun|rail|laser/.test(id)) cannonCount++;
+    else if (/reactor|fusion|power|core|generator/.test(id)) reactorCount++;
+    else if (/warp|engine|thruster|drive/.test(id)) warpCount++;
+    else if (/hull|keel|armor|frame|plating|bridge|command/.test(id)) hullCount++;
+    else if (/drop|pod|hangar|eco|farm|train|cultiv|bay|cabin/.test(id)) bayCount++;
+    else hullCount++;
+  };
+
+  if (Array.isArray(ship.grid)) {
+    for (const row of ship.grid) {
+      if (Array.isArray(row)) {
+        for (const cell of row) inspectCell(cell);
+      } else {
+        inspectCell(row);
+      }
+    }
+  } else if (ship.grid && typeof ship.grid === 'object') {
+    for (const cell of Object.values(ship.grid)) inspectCell(cell);
+  }
+  if (moduleCount === 0 && Array.isArray(ship.modules)) {
+    for (const m of ship.modules) inspectCell(m);
+  } else if (moduleCount === 0 && ship.modules && typeof ship.modules === 'object') {
+    for (const m of Object.values(ship.modules)) inspectCell(m);
+  }
+  if (moduleCount === 0 && Array.isArray(ship.parts)) {
+    for (const p of ship.parts) inspectCell(p);
+  }
+
+  // 兼容预汇总字段（直接对齐 vehicles.js ship.stats.spaceBattleBonuses，绝不重复叠算）
+  const st = ship.stats || ship.summary || ship.bonuses || {};
+  const sbb = (st && typeof st.spaceBattleBonuses === 'object' && st.spaceBattleBonuses) ? st.spaceBattleBonuses : null;
+  if (st && st.isOperational === false) return empty;
+
+  cannonCount = Math.max(cannonCount, Math.max(0, Math.floor(Number(st.cannonCount ?? st.lanceCount ?? st.weapons ?? 0) || 0)));
+  shieldGenCount = Math.max(shieldGenCount, Math.max(0, Math.floor(Number(st.shieldGenCount ?? st.shieldCount ?? st.shields ?? 0) || 0)));
+  reactorCount = Math.max(reactorCount, Math.max(0, Math.floor(Number(st.reactorCount ?? st.reactors ?? 0) || 0)));
+  hullCount = Math.max(hullCount, Math.max(0, Math.floor(Number(st.hullCount ?? st.keelCount ?? 0) || 0)));
+  warpCount = Math.max(warpCount, Math.max(0, Math.floor(Number(st.warpCount ?? st.engineCount ?? 0) || 0)));
+  moduleCount = Math.max(moduleCount, Math.max(0, Math.floor(Number(st.moduleCount || 0))), cannonCount + shieldGenCount + reactorCount + hullCount + warpCount + bayCount);
+
+  let crewCount = 0;
+  const rawCrew = Array.isArray(ship.crew) ? ship.crew
+    : Array.isArray(ship.assignedDisciples) ? ship.assignedDisciples
+    : Array.isArray(ship.crewIds) ? ship.crewIds : null;
+  if (rawCrew) {
+    crewCount = rawCrew.filter((c) => c && (typeof c === 'string' || (c.hp === undefined || c.hp > 0))).length;
+  } else if (Number.isFinite(Number(ship.crewCount ?? st.crewCount))) {
+    crewCount = Math.max(0, Math.floor(Number(ship.crewCount ?? st.crewCount)));
+  }
+
+  const explicitFire = Math.max(
+    0,
+    Number(st.firepowerBonus ?? st.cannonBonus ?? st.spaceDmgBonus ?? 0) || 0,
+    sbb && Number.isFinite(Number(sbb.cannonMult)) ? Math.max(0, Number(sbb.cannonMult) - 1) : 0
+  );
+  const explicitShield = Math.max(
+    0,
+    Number(st.shieldBonus ?? st.spaceShieldBonus ?? 0) || 0,
+    sbb && Number.isFinite(Number(sbb.shieldMult)) ? Math.max(0, Number(sbb.shieldMult) - 1) : 0
+  );
+  const explicitReactor = Math.max(
+    0,
+    Number(st.reactorCdBonus ?? st.cdBonus ?? st.spaceCdBonus ?? 0) || 0,
+    sbb && Number.isFinite(Number(sbb.fireRateMult)) ? Math.max(0, Number(sbb.fireRateMult) - 1) : 0
+  );
+  const explicitHull = Math.max(
+    0,
+    Number(st.hullBonus ?? st.spaceHullBonus ?? 0) || 0,
+    sbb && Number.isFinite(Number(sbb.hullMult)) ? Math.max(0, Number(sbb.hullMult) - 1) : 0
+  );
+  const explicitSpeed = Math.max(
+    0,
+    Number(st.speedBonus ?? st.warpBonus ?? 0) || 0,
+    sbb && Number.isFinite(Number(sbb.speedMult)) ? Math.max(0, Number(sbb.speedMult) - 1) : 0
+  );
+
+  const hasShip = moduleCount > 0
+    || explicitFire > 0 || explicitShield > 0 || explicitReactor > 0 || explicitHull > 0
+    || !!(ship.launched || ship.assembled || ship.online || st.isOperational);
+  if (!hasShip) return empty;
+
+  const fireBonus = clamp(Math.max(cannonCount * 0.14 + crewCount * 0.03, explicitFire), 0, 1.50);
+  const lanceBonus = clamp(Math.max(cannonCount * 0.16 + reactorCount * 0.08, explicitFire), 0, 1.60);
+  const shieldBonus = clamp(Math.max(shieldGenCount * 0.14 + hullCount * 0.02, explicitShield), 0, 1.50);
+  const shieldRegenBonus = clamp(Math.max(shieldGenCount * 0.12 + reactorCount * 0.06, explicitShield * 0.45), 0, 0.85);
+  const hullBonus = clamp(Math.max(hullCount * 0.06 + bayCount * 0.03, explicitHull), 0, 1.20);
+  const hullRegenRate = clamp(bayCount * 0.004, 0, 0.02);
+  const reactorCdBonus = clamp(Math.max(reactorCount * 0.11 + crewCount * 0.02, explicitReactor), 0, 0.80);
+  const speedBonus = clamp(Math.max(warpCount * 0.09, explicitSpeed), 0, 0.65);
+  const dashCdMult = clamp(1 - warpCount * 0.07, 0.65, 1.0);
+  const bonusFleet = clamp(Math.floor(bayCount * 1.5 + crewCount * 0.5), 0, 6);
+
+  return {
+    active: true,
+    shipName: ship.name || '巡天仙舰',
+    moduleCount,
+    cannonCount,
+    shieldGenCount,
+    reactorCount,
+    hullCount,
+    warpCount,
+    bayCount,
+    crewCount,
+    fireBonus,
+    lanceBonus,
+    shieldBonus,
+    shieldRegenBonus,
+    hullBonus,
+    hullRegenRate,
+    reactorCdBonus,
+    speedBonus,
+    dashCdMult,
+    bonusFleet,
+    fireMult: Number((1 + fireBonus).toFixed(3)),
+    lanceMult: Number((1 + lanceBonus).toFixed(3)),
+    shieldMult: Number((1 + shieldBonus).toFixed(3)),
+    shieldRegenMult: Number((1 + shieldRegenBonus).toFixed(3)),
+    hullMult: Number((1 + hullBonus).toFixed(3)),
+    reactorCdSpeed: Number((1 + reactorCdBonus).toFixed(3)),
+    speedMult: Number((1 + speedBonus).toFixed(3)),
+  };
+}
+
 // ============================================================================
 //  常量与星域主题配色（太阳系 / 银河 / 星海 / 多元宇宙）
 // ============================================================================
@@ -2515,6 +2689,15 @@ function syncHud(game, sb, force = false) {
     if (sb.factionMods?.totalTiers > 0) {
       parts.push(`⚔️ 军械改造 Lv.${sb.factionMods.totalTiers}`);
     }
+    if (sb.orbitalShipMods?.active) {
+      const os = sb.orbitalShipMods;
+      const osegs = [];
+      if (os.fireBonus > 0) osegs.push(`炮+${Math.round(os.fireBonus * 100)}%`);
+      if (os.shieldBonus > 0) osegs.push(`盾+${Math.round(os.shieldBonus * 100)}%`);
+      if (os.reactorCdBonus > 0) osegs.push(`堆+${Math.round(os.reactorCdBonus * 100)}%`);
+      if (os.hullBonus > 0 && osegs.length < 3) osegs.push(`甲+${Math.round(os.hullBonus * 100)}%`);
+      parts.push(`🛸 ${os.shipName}${osegs.length > 0 ? `：${osegs.join(' ')}` : ''}`);
+    }
     if (parts.length > 0) {
       h.supplyRow.style.display = 'block';
       h.supplyRow.textContent = parts.join(' · ');
@@ -2656,30 +2839,32 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
   const realm = Number(game.player?.realm || 0);
   const era = Number(game.era || 0);
 
-  // v2.4 读取宇宙法则、永久宇宙遗物、六大势力三级军械改造、地面工厂直供补给
+  // v2.4 + v3.0 读取宇宙法则、永久宇宙遗物、六大势力三级军械改造、地面工厂直供补给与轨道巡天母舰定制加成
   const cosmicLaws = resolveCosmicLayerLaws(game, resolvedScale);
   const relicMods = resolveCosmicRelics(game);
   const factionMods = resolveFactionUpgrades(game);
   const factorySupply = resolveFactorySupply(game);
+  const orbitalShipMods = getOrbitalShipSpaceBonuses(game);
   const activeDoctrine = FLEET_DOCTRINES[game._spaceDoctrine] ? game._spaceDoctrine : 'carrier_swarm';
   game._spaceDoctrine = activeDoctrine;
 
-  // 火力缩放倍率（严格读取 law.effects.dmgMult + 宇宙战力 + 巨构 + 地面工厂直供 + 军械改造 + 遗物）
+  // 火力缩放倍率（严格读取 law.effects.dmgMult + 宇宙战力 + 巨构 + 地面工厂直供 + 巡天母舰舰炮 + 军械改造 + 遗物）
   const scaleDiff = Math.pow(1.42, Math.min(8, resolvedScale - 2));
   const lawEf = cosmicLaws.effects;
   const lawEnergyMult = lawEf.dmgMult || 1.0;
   const powerMult = clamp(0.9 + Math.log10(1 + cosmicPowerTotal / 140) * 0.65 + realm * 0.04, 0.9, 4.2)
     * (1 + (megaCounts.dyson_ring || 0) * 0.16 + (megaCounts.dim_cannon || 0) * 0.24)
     * (1 + factorySupply.fireBonus)
+    * orbitalShipMods.fireMult
     * factionMods.rangedMult
     * (relicMods.spaceDmgMult || 1)
     * lawEnergyMult;
-  const dmgScale = scaleDiff * clamp(powerMult * 0.72, 0.85, 5.2);
+  const dmgScale = scaleDiff * clamp(powerMult * 0.72, 0.85, 6.2);
 
   const nodeName = targetNode?.name || '深空未知星域';
   const garrison = Math.max(40, Number(targetNode?.garrison || 140));
 
-  // 旗舰属性（严格读取 law.effects.shieldMult / hullMult + 工厂供盾 + 遗物 + 军械改造）
+  // 旗舰属性（严格读取 law.effects.shieldMult / hullMult + 工厂供盾 + 巡天母舰装甲/护盾 + 遗物 + 军械改造）
   const shieldLawMult = lawEf.shieldMult || 1.0;
   const hullLawMult = lawEf.hullMult || 1.0;
   const flagMaxHp = Math.round(
@@ -2687,6 +2872,7 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
       * (1 + (resolvedScale - 2) * 0.24)
       * relicMods.flagHpMult
       * (factionMods.hpMult || 1)
+      * orbitalShipMods.hullMult
       * hullLawMult
   );
   const flagMaxShield = Math.round(
@@ -2695,6 +2881,7 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
       * (1 + factorySupply.shieldBonus)
       * relicMods.flagShieldMult
       * factionMods.shieldMult
+      * orbitalShipMods.shieldMult
       * shieldLawMult
   );
 
@@ -2703,7 +2890,7 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
   const bossX = ARENA_W * 0.66;
   const bossY = ARENA_H * 0.5;
 
-  const baseDashCd = (activeDoctrine === 'sword_vanguard' ? 1.54 : 2.2) * relicMods.dashCdMult * (lawEf.dashCdMult || 1.0);
+  const baseDashCd = (activeDoctrine === 'sword_vanguard' ? 1.54 : 2.2) * relicMods.dashCdMult * orbitalShipMods.dashCdMult * (lawEf.dashCdMult || 1.0);
   const baseQCd = (activeDoctrine === 'siege_artillery' ? 9.0 : 12.0) * (1 - (factionMods.spaceBeamCdReduce || 0));
 
   const flagship = {
@@ -2826,11 +3013,11 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
     });
   }
 
-  // 生成初始友军星际舰队（16–36 艘基础编队，叠合宇宙遗物与航母蜂群 +45% 截击机群！）
+  // 生成初始友军星际舰队（16–42 艘基础编队，叠合宇宙遗物、巡天母舰停机坪与航母蜂群 +45% 截击机群！）
   const fleetBudget = clamp(
-    16 + Math.floor(soldiers * 1.1 + workers * 0.25 + tamedBeasts.length * 1.8 + era * 2 + (resolvedScale - 2) * 2.2) + relicMods.extraFleetCap,
+    16 + Math.floor(soldiers * 1.1 + workers * 0.25 + tamedBeasts.length * 1.8 + era * 2 + (resolvedScale - 2) * 2.2) + relicMods.extraFleetCap + orbitalShipMods.bonusFleet,
     16,
-    42
+    46
   );
   const qilinCount = tamedBeasts.length > 0
     ? clamp(Math.max(2, tamedBeasts.length + (hasMechaQilin ? 2 : 0)), 2, 5)
@@ -2937,6 +3124,7 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
     relicMods,
     factionMods,
     factorySupply,
+    orbitalShipMods,
     fleetOrder: 'assault', // 'escort' | 'assault'
     alphaStrikeBuff: 0,
     alphaLockTimer: 0,
@@ -4421,10 +4609,10 @@ function updateFlagship(game, sb, dt) {
     f.shield = f.maxShield;
   }
 
-  // 技能冷却递减（严格读取 law.effects.cdMult 与天工超频矩阵遗物倍率）
+  // 技能冷却递减（严格读取 law.effects.cdMult、巡天母舰聚变反应堆加速与天工超频矩阵遗物倍率）
   const lawEf = sb.cosmicLaws?.effects || {};
   const lawCdSpeed = (lawEf.cdMult && lawEf.cdMult > 0) ? (1 / lawEf.cdMult) : 1.0;
-  const cdRate = lawCdSpeed * (sb.relicMods?.cdSpeedMult || 1.0);
+  const cdRate = lawCdSpeed * (sb.relicMods?.cdSpeedMult || 1.0) * (sb.orbitalShipMods?.reactorCdSpeed || 1.0);
   if (sb.doctrineSwitchCd > 0) sb.doctrineSwitchCd = Math.max(0, sb.doctrineSwitchCd - dt);
   if (sb.doctrineBarOpen && sb.doctrineAutoFoldTimer > 0) {
     sb.doctrineAutoFoldTimer -= dt;
@@ -4445,18 +4633,20 @@ function updateFlagship(game, sb, dt) {
   if (sb.alphaStrikeBuff > 0) sb.alphaStrikeBuff = Math.max(0, sb.alphaStrikeBuff - dt);
   if (sb.alphaLockTimer > 0) sb.alphaLockTimer = Math.max(0, sb.alphaLockTimer - dt);
 
-  // 灵脉丰饶印遗物：持续旗舰舰体纳米再生
-  if (sb.relicMods?.hullRegenRate > 0 && f.hp > 0 && f.hp < f.maxHp) {
-    f.hp = Math.min(f.maxHp, f.hp + f.maxHp * sb.relicMods.hullRegenRate * dt);
+  // 灵脉丰饶印遗物 + 巡天母舰生态维生舱：持续旗舰舰体纳米再生
+  const totalHullRegen = (sb.relicMods?.hullRegenRate || 0) + (sb.orbitalShipMods?.hullRegenRate || 0);
+  if (totalHullRegen > 0 && f.hp > 0 && f.hp < f.maxHp) {
+    f.hp = Math.min(f.maxHp, f.hp + f.maxHp * totalHullRegen * dt);
   }
 
-  // 脱战 3.2 秒后护盾高速自动再生（融合遗物、军械改造、终极试炼护盾模组与 law.effects.shieldRegenMult）
+  // 脱战 3.2 秒后护盾高速自动再生（融合遗物、军械改造、巡天母舰护盾发生器、终极试炼护盾模组与 law.effects.shieldRegenMult）
   if (f.shieldRegenDelay > 0) {
     f.shieldRegenDelay -= dt;
   } else if (f.shield < f.maxShield) {
     const apexShRegen = sb.apex ? (1 + sb.apex.shieldModules * 0.15) : 1.0;
     const shRegenMult = (sb.relicMods?.shieldRegenMult || 1)
       * (1 + (sb.factionMods?.shieldRegenBonus || 0))
+      * (sb.orbitalShipMods?.shieldRegenMult || 1)
       * (lawEf.shieldRegenMult || 1.0)
       * apexShRegen;
     f.shield = Math.min(f.maxShield, f.shield + f.maxShield * 0.14 * shRegenMult * dt);
@@ -4473,8 +4663,9 @@ function updateFlagship(game, sb, dt) {
     }
   }
 
-  // 360° 零重力牛顿惯性推进（WASD + 手柄左摇杆无缝融合；御剑突袭机动 +30% + law.effects.playerSpeedMult）
+  // 360° 零重力牛顿惯性推进（WASD + 手柄左摇杆无缝融合；御剑突袭机动 +30% + 巡天母舰曲率引擎 + law.effects.playerSpeedMult）
   const mobMult = (sb.doctrine === 'sword_vanguard' ? 1.30 : 1.0)
+    * (sb.orbitalShipMods?.speedMult || 1.0)
     * (lawEf.playerSpeedMult || lawEf.speedMult || 1.0);
   const k = game?.keys || {};
   let ax = Number(sb.gpMoveX || 0);
@@ -4551,9 +4742,9 @@ function updateFlagship(game, sb, dt) {
 function fireFlagshipSalvo(game, sb) {
   const f = sb.flagship;
   if (!f || f.fireCd > 0 || sb.victorySeq || sb.defeatSeq) return;
-  // 接入超频星云 cdMult 与军械攻速加成（默认 0.12s，nebula_overcharge 下为 0.09s）
+  // 接入超频星云 cdMult、巡天母舰聚变堆射速加成与军械攻速加成（默认 0.12s，nebula_overcharge 下为 0.09s）
   const lawCdMult = clamp(sb.cosmicLaws?.effects?.cdMult || 1.0, 0.5, 1.5);
-  const atkSpdMult = clamp(sb.factionMods?.atkSpeedMult || 1.0, 0.6, 2.5);
+  const atkSpdMult = clamp((sb.factionMods?.atkSpeedMult || 1.0) * (sb.orbitalShipMods?.reactorCdSpeed || 1.0), 0.6, 3.0);
   f.fireCd = Number(((0.12 * lawCdMult) / atkSpdMult).toFixed(4));
   f.shotCounter++;
 
@@ -4686,6 +4877,7 @@ function updateStarBeam(game, sb, dt) {
         138 * sb.dmgScale
           * (1 + (sb.factorySupply?.penBonus || 0))
           * (sb.relicMods?.beamDmgMult || 1)
+          * (sb.orbitalShipMods?.lanceMult || 1)
           * (sb.factionMods?.siegeMult || 1)
           * (sb.cosmicLaws?.effects?.heavyDmgMult || 1)
           * (sb.apex ? (1 + sb.apex.cannonModules * 0.11) : 1.0)

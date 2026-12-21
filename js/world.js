@@ -44,9 +44,35 @@ const CORE_LANDMARK_PREFS = [
   [-9, -9], [-16, 8], [8, 6], [19, -9], [-6, -21], [-22, -4], [6, 22],
 ];
 
+export const TERRAFORMED_TERRAINS = Object.freeze([
+  'glassed_crater',
+  'reclaimed_land',
+  'spirit_rift',
+]);
+
+export const VALID_TERRAINS = new Set([
+  'grass', 'bamboo', 'sand', 'snow', 'tundra', 'mountain', 'water', 'dirt',
+  'stone', 'stone_floor', 'siege_stone', 'cave_stone', 'cavern', 'cursed',
+  'ruins_plain', 'ruin_floor', 'ruin_wall', 'courtyard', 'lava_moat',
+  'poison_moat', 'void_space', 'space_deck',
+  'glassed_crater', 'reclaimed_land', 'spirit_rift',
+]);
+
 const BLOCKED_STRUCTURE_GROUNDS = new Set([
   'water', 'lava_moat', 'poison_moat', 'void_space', 'ruin_wall',
 ]);
+
+const ROCK_CONFLICT_GROUNDS = new Set([
+  'cave_stone', 'water', 'ruin_wall', 'ruin_floor',
+  'glassed_crater', 'reclaimed_land', 'spirit_rift',
+]);
+
+// v3.0 多格巨构 / 3×3 星舰坠骸保留占位权威判定
+export function hasReservedFootprint(tile) {
+  const fp = tile?.megaFootprint;
+  if (!fp || typeof fp !== 'object' || Array.isArray(fp)) return false;
+  return typeof fp.id === 'string' && fp.id.length > 0;
+}
 
 // MT-07 唯一权威山体判定源：仅以 tile.rock 为准（严禁脱离 tile.rock 孤立判定）
 export function hasMountainRock(tile) {
@@ -63,16 +89,18 @@ export function clearMountainRock(tile) {
   if (!tile || typeof tile !== 'object') return false;
   const had = Boolean(tile.rock || tile.resource?.isMountainRock);
   tile.rock = null;
+  tile.artificialRock = false;
   if (tile.resource && tile.resource.isMountainRock) {
     tile.resource = null;
   }
   return had;
 }
 
-// MT-07 权威单格建筑准入单源判定（供 game.js / blueprints.js / factory.js 统一复用）
+// MT-07 权威单格建筑准入单源判定（供 game.js / blueprints.js / factory.js 统一复用，v3.0 避让多格巨构占位）
 export function canPlaceStructure(tile, buildingId) {
   if (!tile || typeof tile !== 'object') return false;
   if (hasMountainRock(tile)) return false;
+  if (hasReservedFootprint(tile)) return false;
   if (BLOCKED_STRUCTURE_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop) {
     return false;
   }
@@ -86,9 +114,29 @@ export function canPlaceStructure(tile, buildingId) {
   return true;
 }
 
-// MT-07 统一地形格规范化（覆盖 88×88 旧有限网格、增量元组、字典三套读档迁移路径，彻底消灭残留山岩！）
+// MT-07 统一地形格规范化（覆盖 88×88 旧有限网格、增量元组、字典三套读档迁移路径，并完整支持 v3.0 永久改造地形与多格占位！）
 export function normalizeTerrainTile(tile) {
   if (!tile || typeof tile !== 'object') return tile;
+  if (typeof tile.ground !== 'string' || !VALID_TERRAINS.has(tile.ground)) {
+    tile.ground = 'grass';
+  }
+  if (!hasReservedFootprint(tile)) {
+    tile.megaFootprint = null;
+  } else {
+    const fp = tile.megaFootprint;
+    tile.megaFootprint = {
+      id: fp.id,
+      kind: typeof fp.kind === 'string' ? fp.kind : 'megastructure',
+      anchorTx: Number.isFinite(Number(fp.anchorTx)) ? Math.floor(Number(fp.anchorTx)) : (tile.x ?? 0),
+      anchorTy: Number.isFinite(Number(fp.anchorTy)) ? Math.floor(Number(fp.anchorTy)) : (tile.y ?? 0),
+      width: Number.isFinite(Number(fp.width)) ? Math.max(1, Math.floor(Number(fp.width))) : 1,
+      height: Number.isFinite(Number(fp.height)) ? Math.max(1, Math.floor(Number(fp.height))) : 1,
+      dx: Number.isFinite(Number(fp.dx)) ? Math.floor(Number(fp.dx)) : 0,
+      dy: Number.isFinite(Number(fp.dy)) ? Math.floor(Number(fp.dy)) : 0,
+      isAnchor: Boolean(fp.isAnchor),
+      solid: fp.solid !== false,
+    };
+  }
   const rockValid = hasMountainRock(tile);
   if (!rockValid) {
     clearMountainRock(tile);
@@ -96,8 +144,8 @@ export function normalizeTerrainTile(tile) {
     const conflictsWithRock = Boolean(
       tile.building || tile.tilled || tile.crop || tile.ruin ||
       tile.isCourtyard || tile.isBridge || tile.overheadMountain ||
-      tile.ground === 'cave_stone' || tile.ground === 'water' ||
-      tile.ground === 'ruin_wall' || tile.ground === 'ruin_floor'
+      tile.megaFootprint ||
+      ROCK_CONFLICT_GROUNDS.has(tile.ground)
     );
     if (conflictsWithRock) {
       clearMountainRock(tile);
@@ -107,6 +155,13 @@ export function normalizeTerrainTile(tile) {
   }
   tile.overheadMountain = Boolean(tile.overheadMountain);
   tile.isMountainPass = Boolean(tile.isMountainPass);
+  tile.artificialRock = Boolean(tile.artificialRock && tile.rock);
+  tile.terraformed = Boolean(
+    tile.terraformed ||
+    tile.ground === 'glassed_crater' ||
+    tile.ground === 'reclaimed_land' ||
+    tile.ground === 'spirit_rift'
+  );
   return tile;
 }
 
@@ -1140,6 +1195,9 @@ export function serializeWorld(world) {
     if (t.overheadMountain) patch.overheadMountain = true;
     if (t.isMountainPass) patch.isMountainPass = true;
     if (t.subterraneanSpring) patch.subterraneanSpring = true;
+    if (t.artificialRock) patch.artificialRock = true;
+    if (t.terraformed) patch.terraformed = true;
+    if (hasReservedFootprint(t)) patch.megaFootprint = { ...t.megaFootprint };
     if (t.ruinBuilding) patch.ruinBuilding = t.ruinBuilding;
     if (t.spiritInfused) patch.spiritInfused = true;
     if (t.landmark) patch.landmark = t.landmark;
@@ -1155,9 +1213,14 @@ export function serializeWorld(world) {
       if (t) packTile(t);
     }
   }
-  // 2. 兜底扫描所有已加载区块中带建筑、作物、耕地、传送带物品、已搜刮废墟、掏山洞厅或受损山岩的格子
+  // 2. 兜底扫描所有已加载区块中带建筑、作物、耕地、传送带物品、已搜刮废墟、掏山洞厅、受损山岩、永久改造地形或巨构占位的格子
   forEachLoadedTile(world, (t) => {
-    if (t.building || t.crop || t.tilled || t.beltItem || t.ruin?.looted || t.overheadMountain || (t.rock && t.rock.hp < t.rock.maxHp)) {
+    if (
+      t.building || t.crop || t.tilled || t.beltItem || t.ruin?.looted ||
+      t.overheadMountain || t.terraformed || t.artificialRock || hasReservedFootprint(t) ||
+      t.ground === 'glassed_crater' || t.ground === 'reclaimed_land' || t.ground === 'spirit_rift' ||
+      (t.rock && t.rock.hp < t.rock.maxHp)
+    ) {
       packTile(t);
     }
   });
@@ -1216,6 +1279,9 @@ function isValidModifiedTilePatch(patch) {
       if (typeof r.maxHp !== 'number' || !Number.isFinite(r.maxHp) || r.maxHp <= 0) return false;
     }
   }
+  if (Object.prototype.hasOwnProperty.call(patch, 'ground') && patch.ground !== undefined) {
+    if (typeof patch.ground !== 'string' || !VALID_TERRAINS.has(patch.ground)) return false;
+  }
   if (Object.prototype.hasOwnProperty.call(patch, 'overheadMountain') && patch.overheadMountain !== undefined) {
     if (typeof patch.overheadMountain !== 'boolean') return false;
   }
@@ -1224,6 +1290,20 @@ function isValidModifiedTilePatch(patch) {
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'subterraneanSpring') && patch.subterraneanSpring !== undefined) {
     if (typeof patch.subterraneanSpring !== 'boolean') return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'artificialRock') && patch.artificialRock !== undefined) {
+    if (typeof patch.artificialRock !== 'boolean') return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'terraformed') && patch.terraformed !== undefined) {
+    if (typeof patch.terraformed !== 'boolean') return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'megaFootprint') && patch.megaFootprint !== undefined && patch.megaFootprint !== null) {
+    const fp = patch.megaFootprint;
+    if (typeof fp !== 'object' || Array.isArray(fp) || Object.prototype.toString.call(fp) !== '[object Object]') return false;
+    if (typeof fp.id !== 'string' || fp.id.length === 0 || fp.id.length > 120) return false;
+    if (fp.anchorTx !== undefined && (typeof fp.anchorTx !== 'number' || !Number.isSafeInteger(fp.anchorTx))) return false;
+    if (fp.anchorTy !== undefined && (typeof fp.anchorTy !== 'number' || !Number.isSafeInteger(fp.anchorTy))) return false;
+    if (fp.solid !== undefined && typeof fp.solid !== 'boolean') return false;
   }
   return true;
 }
@@ -1380,7 +1460,12 @@ export function hydrateWorld(data) {
     Object.assign(t, patch);
     if (patch.rock === null) {
       clearMountainRock(t);
-    } else if (patch.rock === undefined && t.rock && (patch.building || patch.tilled || patch.crop || patch.ruin || patch.isCourtyard || patch.isBridge || patch.overheadMountain || patch.ground === 'cave_stone')) {
+    } else if (
+      patch.rock === undefined && t.rock &&
+      (patch.building || patch.tilled || patch.crop || patch.ruin ||
+       patch.isCourtyard || patch.isBridge || patch.overheadMountain ||
+       patch.megaFootprint || ROCK_CONFLICT_GROUNDS.has(patch.ground))
+    ) {
       clearMountainRock(t);
     }
     normalizeTerrainTile(t);
@@ -2190,6 +2275,7 @@ export function isTileSolid(tileOrWorld, tx, ty, isHostile = false) {
     : tileOrWorld;
   if (!tile) return true;
   if (hasMountainRock(tile)) return true;
+  if (hasReservedFootprint(tile) && tile.megaFootprint.solid !== false) return true;
   if (
     tile.ground === 'water' ||
     tile.ground === 'lava_moat' ||

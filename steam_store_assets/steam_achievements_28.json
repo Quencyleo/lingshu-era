@@ -1,8 +1,9 @@
 {
   "game": "LingShu Era: Myriad Sect",
-  "version": "2.9.0",
-  "total": 28,
-  "note": "api_name 与 js/achievements.js 28 项成就 1:1 严格一致（v2.9 新增 4 项山河有忆成就），可直接逐条录入 Steamworks 后台「统计与成就 -> 成就」",
+  "version": "3.0.0",
+  "total": 32,
+  "superseded_by": "steam_achievements_32.json",
+  "note": "为兼容旧脚本保留文件名，已与 steam_achievements_32.json 及 js/achievements.js 全部 32 项成就 1:1 严格对齐（新接入请优先使用 steam_achievements_32.json）",
   "achievements": [
     {
       "index": 1,
@@ -311,6 +312,50 @@
       "description_zh": "确立宗门传世传统，令山河与门人共同铭记太初风骨。",
       "name_en": "Chronicle of a Thousand Years",
       "description_en": "Establish a lasting Sect Tradition born from the deeds and spatial memories of your disciples."
+    },
+    {
+      "index": 29,
+      "api_name": "ACH_MOBILE_RIG",
+      "chapter": 4,
+      "tier": "silver",
+      "hidden": false,
+      "name_zh": "铁骑巡疆",
+      "description_zh": "在车库逐格拼装并亲自驾驶一辆陆行灵能战车驰骋九州大地。",
+      "name_en": "Iron Chariot Patrol",
+      "description_en": "Assemble a modular ground spirit rig part by part and drive it across the continent."
+    },
+    {
+      "index": 30,
+      "api_name": "ACH_CONTINENT_MEGASTRUCTURE",
+      "chapter": 4,
+      "tier": "gold",
+      "hidden": false,
+      "name_zh": "擎天巨构",
+      "description_zh": "在母陆完成一座 3×3 或 5×3 多阶段实体巨构的竣工启阵。",
+      "name_en": "Pillar of Heaven",
+      "description_en": "Complete all three construction stages of a multi-tile continental megastructure."
+    },
+    {
+      "index": 31,
+      "api_name": "ACH_MOVE_MOUNTAINS",
+      "chapter": 5,
+      "tier": "legend",
+      "hidden": false,
+      "name_zh": "移山填海",
+      "description_zh": "施展超越自然伟力的天基或地脉敕令，亲手夷平山脉、填海造陆或引脉开河。",
+      "name_en": "Move Mountains, Fill Seas",
+      "description_en": "Reshape the continent permanently by shattering mountains, reclaiming water, or carving spirit rivers."
+    },
+    {
+      "index": 32,
+      "api_name": "ACH_ORBITAL_SHIP",
+      "chapter": 5,
+      "tier": "legend",
+      "hidden": false,
+      "name_zh": "巡天仙舰",
+      "description_zh": "经破穹发射井升空送件，在近地轨道逐格拼装建成巡天仙舰并派驻门人启航。",
+      "name_en": "Celestial Sky-Cruiser",
+      "description_en": "Launch orbital modules from your starport and assemble a crewed Celestial Sky-Cruiser in orbit."
     }
   ]
 }

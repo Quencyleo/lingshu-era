@@ -436,6 +436,13 @@ export function validateBlueprintTile(world, game, gx, gy, bId) {
     return { ok: false, valid: false, reason: '未挖穿的实体山岩不可建造（请先采掘开辟洞厅）', tile };
   }
 
+  const hasMegaFootprint = typeof World.hasReservedFootprint === 'function'
+    ? World.hasReservedFootprint(tile)
+    : Boolean(tile.megaFootprint && typeof tile.megaFootprint === 'object' && typeof tile.megaFootprint.id === 'string' && tile.megaFootprint.id.length > 0);
+  if (hasMegaFootprint) {
+    return { ok: false, valid: false, reason: '地块已被多格巨构或星舰坠骸占位（请避让其占地范围）', tile };
+  }
+
   if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || !_canPlaceStructureOnTile(tile, bId)) {
     return { ok: false, valid: false, reason: '地块被水域、岩浆、墙体、山岩或已有建筑占用', tile };
   }

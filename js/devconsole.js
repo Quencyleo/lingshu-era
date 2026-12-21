@@ -27,6 +27,13 @@ import * as EcologyMod from './ecology.js';
 import * as ResonanceMod from './resonance.js';
 import * as PassSiegeMod from './passSiege.js';
 import * as TraditionsMod from './traditions.js';
+import * as TerrainOpsMod from './terrainOps.js';
+import * as MegastructuresMod from './megastructures.js';
+import * as OrbitalDescentMod from './orbitalDescent.js';
+import * as RaidDirectorMod from './raidDirector.js';
+import * as AnatomyMod from './anatomy.js';
+import * as ScavengeModMod from './scavengeMod.js';
+import * as VehiclesMod from './vehicles.js';
 
 const DEV_PASS = '070710';
 const SESSION_KEY = 'lingshu_dev_unlocked';
@@ -367,7 +374,12 @@ function actUnlockAll() {
   }
   g.tutorialDone = true;
   g.tutorialStep = TUTORIAL_CHAPTERS.length;
-  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), ...ALL_UNLOCK_KEYS, 'god_mode']));
+  g.unlockedSystems = Array.from(new Set([
+    ...(g.unlockedSystems || []),
+    ...ALL_UNLOCK_KEYS,
+    ...(StrategyMod.V30_UNLOCK_KEYS || []),
+    'god_mode',
+  ]));
 
   // 同步建成太初宗门大殿，确保统筹规划模式可即刻登座体验
   ensureSectPalaceBuilt(g);
@@ -1048,8 +1060,9 @@ async function actReplayOpeningPrologue() {
 
   try {
     const IntroMod = await import('./intro.js');
-    if (typeof IntroMod.playOpeningPrologue === 'function') {
-      IntroMod.playOpeningPrologue(g, () => {
+    const replayFn = IntroMod.openPrologueReplay || IntroMod.playOpeningPrologue;
+    if (typeof replayFn === 'function') {
+      replayFn(g, () => {
         syncGameUi(g);
       });
       return;
@@ -1430,6 +1443,204 @@ function actBuildCaveSanctuaryAndTraditions() {
   syncGameUi(g);
 }
 
+// ===== v3.0.0 第五境：三大一键实景演示按钮 =====
+function actV30MegaDescent() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  if (g.activeLayer !== 'surface') g.activeLayer = 'surface';
+  if (g.spaceBattle?.active) smiteSpaceBattle(g);
+  g.tutorialDone = true;
+  g.era = Math.max(g.era || 0, 3);
+  g.unlockedSystems = Array.from(new Set([
+    ...(g.unlockedSystems || []),
+    ...ALL_UNLOCK_KEYS,
+    ...(StrategyMod.V30_UNLOCK_KEYS || []),
+    'god_mode',
+  ]));
+  for (const [id, qty] of [
+    ['stone', 400], ['iron', 400], ['copper', 300], ['spirit_stone', 180],
+    ['chip', 80], ['battery', 40], ['mech_core', 10], ['resonance_core', 12],
+    ['credits', 5000], ['alloy_plate', 40],
+  ]) {
+    if (ITEMS[id] && (g.inv?.[id] || 0) < qty) g.addItem?.(id, qty);
+  }
+
+  const w = g.worlds?.surface;
+  const sx = w?.spawnX || 44;
+  const sy = w?.spawnY || 44;
+  const offsets = [
+    ['terraforming_nexus', -9, -7],
+    ['orbital_railcannon', 7, -7],
+    ['planetary_dome', -9, 6],
+    ['rocket_starport', 6, 6],
+  ];
+  let builtCount = 0;
+  if (w) {
+    for (const [kind, ox, oy] of offsets) {
+      if (MegastructuresMod.hasCommissionedMegastructure?.(g, kind)) {
+        builtCount++;
+        continue;
+      }
+      const def = MegastructuresMod.MEGASTRUCTURE_DEFS?.[kind];
+      if (!def) continue;
+      const site = TerrainOpsMod.findSafeFootprintSite?.(w, sx + ox, sy + oy, def.width, def.height, {
+        searchRadius: 18,
+        clearResources: true,
+      });
+      if (site) {
+        const res = MegastructuresMod.startMegastructure?.(g, kind, site.anchorTx, site.anchorTy, {
+          free: true,
+          instant: true,
+          clearResources: true,
+          bypassUnlock: true,
+          silent: true,
+        });
+        if (res?.ok && res.mega) {
+          builtCount++;
+        }
+      }
+    }
+    w._powerGridDirty = true;
+  }
+
+  // 立即开启【星海母舰临凡·移山填海】大事件（触发日蚀巨影、极光裂变、碎岳/蒸海光矛与宇宙临凡配乐）
+  OrbitalDescentMod.startOrbitalDescent?.(g, { severity: 2, force: true });
+  g.audio?.play?.('orbital_siren');
+  g.toast?.(`🚀 [DEV] 已竣工 ${builtCount}/4 座多格巨构并启动【星海母舰临凡 · 移山填海】！底部已浮现天基敕令快捷栏！`, 'good');
+  g.addLog?.(`🚀 【开发者调试】4 座巨构悉数启阵，星海无畏母舰蔽空临凡！可用天基敕令移山填海或以拒止巨炮反击！`, 'gold');
+  closeDevConsole();
+  syncGameUi(g);
+}
+
+function actV30VehicleBionics() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  if (g.activeLayer !== 'surface') g.activeLayer = 'surface';
+  g.tutorialDone = true;
+  g.unlockedSystems = Array.from(new Set([
+    ...(g.unlockedSystems || []),
+    'craft', 'build', 'colony', 'anatomy_med', 'scavenge_mod', 'ground_vehicle',
+  ]));
+
+  const kitItems = [
+    ['hemostatic_bandage', 6], ['antiseptic_elixir', 6], ['bone_splint', 4], ['meridian_salve', 4],
+    ['bionic_night_eye', 2], ['bionic_exo_tendon', 2], ['bionic_em_shield', 1], ['bionic_dantian_cell', 1],
+    ['bionic_stealth_dampener', 1], ['bionic_neural_overclock', 1],
+    ['mod_silencer', 2], ['mod_ext_mag', 2], ['mod_accel_barrel', 2], ['mod_rune_scope', 2], ['mod_qi_tassel', 2],
+    ['ammo', 120], ['battery', 12], ['power_cell', 8], ['scrap', 24],
+    ['iron', 120], ['copper', 80], ['wood', 80], ['spirit_stone', 60], ['alloy_plate', 24], ['chip', 16],
+  ];
+  for (const [id, qty] of kitItems) {
+    if (ITEMS[id] && (g.inv?.[id] || 0) < qty) g.addItem?.(id, qty);
+  }
+
+  // 装备灵能步枪并装配消音器 + 扩容弹匣 + 灵目瞄具
+  if (EQUIPMENT.weapons?.spirit_rifle) {
+    if (!Array.isArray(g.ownedEquip)) g.ownedEquip = [];
+    if (!g.ownedEquip.includes('spirit_rifle')) g.ownedEquip.push('spirit_rifle');
+    g.player.weapon = 'spirit_rifle';
+  }
+  ScavengeModMod.installWeaponMod?.(g, g.player.weapon, 'mod_silencer');
+  ScavengeModMod.installWeaponMod?.(g, g.player.weapon, 'mod_ext_mag');
+  ScavengeModMod.installWeaponMod?.(g, g.player.weapon, 'mod_rune_sight');
+  ScavengeModMod.reloadWeapon?.(g, g.player.weapon);
+
+  // 植入并启用丹田微型核电池 + 夜视灵瞳 + 外骨骼肌腱 + 电磁偏转盾
+  AnatomyMod.installBionic?.(g, 'dantian_microcell', { free: true });
+  AnatomyMod.installBionic?.(g, 'night_vision_eye', { free: true });
+  AnatomyMod.installBionic?.(g, 'exo_tendon', { free: true });
+  AnatomyMod.installBionic?.(g, 'em_deflector', { free: true });
+  AnatomyMod.toggleBionic?.(g, 'night_vision_eye', true);
+  AnatomyMod.toggleBionic?.(g, 'exo_tendon', true);
+  AnatomyMod.toggleBionic?.(g, 'em_deflector', true);
+  AnatomyMod.rechargeBionicEnergy?.(g, 2);
+
+  // 在掌门身旁装配一辆 4×4 武装破城灵能战车并自动聚焦
+  const veh = VehiclesMod.createVehicle?.(g, {
+    preset: 'siege_tank',
+    free: true,
+    x: (g.player?.x || 1400) + 72,
+    y: (g.player?.y || 1400) + 16,
+  });
+  if (veh && g.ui) g.ui.selectedVehicleId = veh.id;
+
+  g.syncBackpack?.();
+  g.audio?.play?.('bionic_toggle');
+  g.toast?.('🚗 [DEV] 已植入 4 枚赛博义体、改装灵能步枪并在身旁装配【武装灵能战车】！靠近按 F 登车或按 I/P 检视！', 'good');
+  closeDevConsole();
+  syncGameUi(g);
+}
+
+function actV30RocketOrbital() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  if (g.activeLayer !== 'surface') g.activeLayer = 'surface';
+  g.tutorialDone = true;
+  g.era = Math.max(g.era || 0, 3);
+  g.unlockedSystems = Array.from(new Set([
+    ...(g.unlockedSystems || []),
+    ...ALL_UNLOCK_KEYS,
+    ...(StrategyMod.V30_UNLOCK_KEYS || []),
+    'god_mode',
+  ]));
+  for (const [id, qty] of [
+    ['iron', 300], ['copper', 240], ['spirit_stone', 180], ['chip', 60],
+    ['battery', 36], ['mech_core', 8], ['alloy_plate', 40], ['void_crystal', 12],
+    ['shield_core', 4], ['credits', 5000],
+  ]) {
+    if (ITEMS[id] && (g.inv?.[id] || 0) < qty) g.addItem?.(id, qty);
+  }
+
+  // 确保建成一座 5×3 破穹运载发射井并装填模块点火升空
+  const w = g.worlds?.surface;
+  let starport = (g.megastructures?.structures || []).find(m => m && m.kind === 'rocket_starport' && m.commissioned && m.hp > 0);
+  if (!starport && w) {
+    const sx = w.spawnX || 44;
+    const sy = w.spawnY || 44;
+    const site = TerrainOpsMod.findSafeFootprintSite?.(w, sx + 7, sy + 6, 5, 3, {
+      searchRadius: 18,
+      clearResources: true,
+    });
+    if (site) {
+      const res = MegastructuresMod.startMegastructure?.(g, 'rocket_starport', site.anchorTx, site.anchorTy, {
+        free: true,
+        instant: true,
+        clearResources: true,
+        bypassUnlock: true,
+        silent: true,
+      });
+      if (res?.ok && res.mega) {
+        starport = res.mega;
+      }
+    }
+  }
+  if (starport) {
+    MegastructuresMod.loadRocketPayload?.(g, starport.id, 'hull_keel', 2, { free: true });
+    MegastructuresMod.loadRocketPayload?.(g, starport.id, 'bow_orbital_lance', 1, { free: true });
+    MegastructuresMod.launchRocket?.(g, starport.id, { free: true });
+  }
+
+  // 同步补发一套轨道模块库存并自动组装基础【巡天仙舰】，随后打开轨道船坞页签
+  VehiclesMod.receiveRocketPayload?.(g, {
+    hull_keel: 4, command_bridge: 1, fusion_reactor: 2, warp_drive: 1,
+    shield_gen: 2, eco_farm_bay: 1, cultivation_chamber: 1, bow_orbital_lance: 1, drop_pod_bay: 1,
+  });
+  const st = VehiclesMod.ensureVehiclesState?.(g);
+  if (st?.orbitalShip && Object.keys(st.orbitalShip.modules || {}).length < 4) {
+    VehiclesMod.assembleStarterOrbitalShip?.(g, { free: true });
+  }
+
+  g.syncBackpack?.();
+  g.audio?.play?.('rocket_launch');
+  g.toast?.('🛸 [DEV] 破穹运载火箭已点火入轨，近地轨道【巡天母舰】逐格拼装船坞已全面开启！', 'good');
+  closeDevConsole();
+  syncGameUi(g);
+  g.ui?.openModal?.('colony', 'orbital', { bypassLock: true });
+}
+
 function openAuthModal() {
   injectStyles();
   if (authModalEl) {
@@ -1528,6 +1739,15 @@ function openPanel() {
       </div>
 
       <div>
+        <div class="ls-dev-group-title">第五境·巨构移山 · 战车义体 · 巡天母舰 (v3.0 联调)</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn danger full" id="lsDevBtnV30MegaDescent">🚀 筑全套巨构+触发【星海母舰临凡·移山填海】</button>
+          <button class="ls-dev-btn jade full" id="lsDevBtnV30VehicleBionics">🚗 装配武装灵能战车+赛博义体/改装体验</button>
+          <button class="ls-dev-btn gold full" id="lsDevBtnV30RocketOrbital">🛸 发射运载火箭+开启轨道【巡天母舰】船坞</button>
+        </div>
+      </div>
+
+      <div>
         <div class="ls-dev-group-title">第四境·山河有忆 (v2.9 联调)</div>
         <div class="ls-dev-grid">
           <button class="ls-dev-btn danger full" id="lsDevBtnV29SouthPass">🏔️ 触发【南关一夜】与山灵苏醒</button>
@@ -1616,6 +1836,9 @@ function openPanel() {
   el.querySelector('#lsDevBtnUnlock').addEventListener('click', actUnlockAll);
   el.querySelector('#lsDevBtnRes').addEventListener('click', actInjectResources);
   el.querySelector('#lsDevBtnPalace').addEventListener('click', actBuildPalaceAndPlan);
+  el.querySelector('#lsDevBtnV30MegaDescent').addEventListener('click', actV30MegaDescent);
+  el.querySelector('#lsDevBtnV30VehicleBionics').addEventListener('click', actV30VehicleBionics);
+  el.querySelector('#lsDevBtnV30RocketOrbital').addEventListener('click', actV30RocketOrbital);
   el.querySelector('#lsDevBtnV29SouthPass').addEventListener('click', actTriggerSouthPassAndGuardian);
   el.querySelector('#lsDevBtnV29SanctuaryTraditions').addEventListener('click', actBuildCaveSanctuaryAndTraditions);
   el.querySelector('#lsDevBtnBuildFormation').addEventListener('click', actBuildEightTrigramFormation);

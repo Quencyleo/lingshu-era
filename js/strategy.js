@@ -222,6 +222,7 @@ export const MARKET_BUYABLE_ITEMS = [
   'seed_rice', 'seed_lingzhi', 'wood', 'stone', 'bandage', 'spirit_meal',
   'seed_cyberwheat', 'seed_icelotus', 'seed_bloodginseng',
   'iron', 'copper', 'spirit_stone', 'ammo', 'antibiotic', 'tranq_dart', 'pill_qi',
+  'hemostatic_bandage', 'antiseptic_elixir', 'bone_splint', 'meridian_salve',
 ];
 
 export function getSellPrice(game, itemId) {
@@ -5081,14 +5082,40 @@ export const CYCLE5_UNLOCK_KEYS = [
 
 const CYCLE5_UNLOCK_SET = new Set(CYCLE5_UNLOCK_KEYS);
 
+// v3.0《第五境·深度生存模拟 × 巨构移山 · 巡天母舰》Cycle 6 渐进解锁系统键：
+// 初生引导与 Day-1 严格返回 false（未解锁彻底隐藏，不受 tutorialDone 绕过，随进程自然解锁）
+export const V30_UNLOCK_KEYS = [
+  'anatomy_med',
+  'scavenge_mod',
+  'ground_vehicle',
+  'raid_director',
+  'megastructures',
+  'offworld_events',
+  'orbital_ship',
+  'terraforming_edicts',
+];
+
+const V30_UNLOCK_SET = new Set(V30_UNLOCK_KEYS);
+
+export const V30_UNLOCK_NAMES = Object.freeze({
+  anatomy_med: '医道创伤与赛博义体',
+  scavenge_mod: '废墟拆解与兵器改装',
+  ground_vehicle: '陆行灵能战车车库',
+  raid_director: '天机袭扰推演',
+  megastructures: '多格擎天巨构营造',
+  offworld_events: '天外异象升维链',
+  orbital_ship: '近地轨道·巡天母舰船坞',
+  terraforming_edicts: '移山填海天基敕令',
+});
+
 export function getUnlockChapterForKey(key) {
   return TUTORIAL_CHAPTERS.find(ch => Array.isArray(ch.unlocks) && ch.unlocks.includes(key)) || null;
 }
 
 export function isSystemUnlocked(game, key) {
   if (!key) return true;
-  // Cycle 5 全部 8 项解锁键在显式解锁进入 game.unlockedSystems 前严格返回 false（不受 tutorialDone 绕过）
-  if (CYCLE5_UNLOCK_SET.has(key)) {
+  // Cycle 5 与 v3.0 全部渐进解锁键在显式解锁进入 game.unlockedSystems 前严格返回 false（不受 tutorialDone 绕过）
+  if (CYCLE5_UNLOCK_SET.has(key) || V30_UNLOCK_SET.has(key)) {
     if (!game || !Array.isArray(game.unlockedSystems)) return false;
     return game.unlockedSystems.includes(key);
   }
@@ -5157,6 +5184,150 @@ export function evaluateCycle5Unlocks(game) {
   if (granted.length > 0) {
     const labels = granted.map((k) => CYCLE5_UNLOCK_NAMES[k] || k).join(' · ');
     game.addLog?.(`🏔️ 山河感悟：已解锁【${labels}】！`, 'gold');
+  }
+  return granted;
+}
+
+/**
+ * v3.0《第五境》渐进自然里程碑解锁：
+ * - 初生开局 Day-1（tutorialStep < 3 且未搜刮/未涉战/未建巨构）严格全为 false，彻底零剧透！
+ * - anatomy_med / scavenge_mod：Ch3 完成（搜刮旧世废墟）、或已有废墟搜刮/创伤/实战体验
+ * - ground_vehicle：Ch4 完成（或启蒙通关）且已研 steam_runes 或完成首件自动产线入库
+ * - raid_director：Ch4 完成（或启蒙通关）或第 4 日起 / 已历经守关战
+ * - megastructures：启蒙通关且已掌握 steam_runes/electric_qi，或步入筑基/第 6 日以上
+ * - offworld_events：启蒙通关且已掌握 electric_qi / 建成任意巨构 / 已有天外事件进度或第 8 日以上
+ * - terraforming_edicts：建成【地脉重塑天枢】巨构、击落星海母舰、研成 cyber_xianxia 或跨入 scale >= 2
+ * - orbital_ship：建成【破穹运载火箭发射井】、发射运载火箭、母舰已启坞、击落星海母舰或升维 scale >= 1
+ */
+export function evaluateV30Unlocks(game) {
+  if (!game) return [];
+  const step = Math.max(0, Math.floor(Number(game.tutorialStep) || 0));
+  const done = !!game.tutorialDone || step >= TUTORIAL_CHAPTERS.length;
+  const day = Math.max(1, Math.floor(Number(game.day) || 1));
+  const stats = game.stats || {};
+  const techs = Array.isArray(game.unlockedTechs) ? game.unlockedTechs : [];
+  const hasTech = (id) => techs.includes(id);
+  const realm = Math.max(0, Math.floor(Number(game.player?.realm) || 0));
+
+  const megasList = Array.isArray(game.megastructures?.structures)
+    ? game.megastructures.structures
+    : (Array.isArray(game.megastructures?.list) ? game.megastructures.list : []);
+  const hasCompletedMega = (typeId) => megasList.some(
+    (m) => m && (!typeId || m.kind === typeId || m.id === typeId || m.type === typeId)
+      && (m.commissioned || m.completed || (Number(m.stage) || 0) >= 3)
+      && (m.hp === undefined || m.hp > 0)
+  );
+  const rocketsLaunched = Math.max(
+    Number(game.megastructures?.rocketsLaunched) || 0,
+    Number(stats.rocketsLaunched) || 0,
+    Number(game.vehicles?.orbitalShip?.launchesReceived) || 0,
+    Number(game.vehicles?.orbitalShip?.rocketsReceived) || 0
+  );
+  const completedActs = Array.isArray(game.raidDirector?.completedActs) ? game.raidDirector.completedActs : [];
+  const offworldAct = Math.max(
+    completedActs.length,
+    Number(game.raidDirector?.offworldAct) || 0,
+    Number(game.raidDirector?.act) || 0,
+    Number(stats.offworldAct) || 0
+  );
+  const defeatedOrbitalShips = Math.max(
+    Number(game.orbitalDescent?.stats?.shipsDestroyed) || 0,
+    Number(game.orbitalDescent?.defeatedShips) || 0,
+    Number(game.orbitalDescent?.shipsDestroyed) || 0,
+    Number(stats.orbitalShipsDestroyed) || 0
+  );
+  const maxScale = Math.max(0, Math.floor(Number(game.cosmos?.maxScale) || 0));
+
+  const granted = [];
+  const grant = (k) => {
+    if (unlockSystemKey(game, k)) granted.push(k);
+  };
+
+  // 1. 医道创伤与义体
+  const hasTraumaOrLoot = (stats.ruinsLooted || 0) >= 1
+    || (stats.enemiesKilled || 0) >= 3
+    || !!game.anatomy?.hasEverInjured
+    || (Array.isArray(game.anatomy?.conditions) && game.anatomy.conditions.length > 0)
+    || (Array.isArray(game.anatomy?.injuries) && game.anatomy.injuries.length > 0);
+  if (done || step >= 3 || hasTraumaOrLoot) {
+    grant('anatomy_med');
+  }
+
+  // 2. 废墟拆解与兵器改装
+  const hasScavengeProgress = (stats.ruinsLooted || 0) >= 1
+    || (stats.itemsDisassembled || 0) >= 1
+    || (Array.isArray(game.scavengeMod?.completedSources) && game.scavengeMod.completedSources.length >= 1)
+    || (game.scavengeMod?.disassembledCount || 0) >= 1;
+  if (done || step >= 3 || hasScavengeProgress) {
+    grant('scavenge_mod');
+  }
+
+  // 3. 陆行灵能战车
+  if (
+    ((done || step >= 4) && (hasTech('steam_runes') || (stats.industrialDelivered || 0) >= 1))
+    || !!game.vehicles?.ground?.unlocked
+    || (Array.isArray(game.vehicles?.vehicles) && game.vehicles.vehicles.length >= 1)
+  ) {
+    grant('ground_vehicle');
+  }
+
+  // 4. 天机袭扰导演
+  if (
+    done || step >= 4 || day >= 4
+    || (stats.passSiegesWon || 0) >= 1
+    || (stats.enemiesKilled || 0) >= 12
+    || (game.raidDirector?.totalRaidsTriggered || 0) >= 1
+    || (game.raidDirector?.totalRaids || 0) >= 1
+  ) {
+    grant('raid_director');
+  }
+
+  // 5. 多格擎天巨构
+  if (
+    (done && (hasTech('steam_runes') || hasTech('electric_qi') || day >= 6 || realm >= 2))
+    || megasList.length >= 1
+  ) {
+    grant('megastructures');
+  }
+
+  // 6. 天外事件升维链
+  if (
+    (done && (hasTech('electric_qi') || day >= 8 || maxScale >= 1))
+    || hasCompletedMega(null)
+    || offworldAct >= 1
+    || defeatedOrbitalShips >= 1
+  ) {
+    grant('offworld_events');
+  }
+
+  // 7. 移山填海天基敕令
+  if (
+    hasCompletedMega('terraforming_nexus')
+    || defeatedOrbitalShips >= 1
+    || offworldAct >= 3
+    || completedActs.includes('act3_starsea_vanguard')
+    || hasTech('cyber_xianxia')
+    || maxScale >= 2
+  ) {
+    grant('terraforming_edicts');
+  }
+
+  // 8. 近地轨道·巡天母舰船坞
+  if (
+    hasCompletedMega('rocket_starport')
+    || rocketsLaunched >= 1
+    || defeatedOrbitalShips >= 1
+    || maxScale >= 1
+    || !!game.vehicles?.orbitalShip?.unlocked
+    || !!game.vehicles?.orbitalShip?.operational
+    || !!game.vehicles?.orbitalShip?.stats?.isOperational
+  ) {
+    grant('orbital_ship');
+  }
+
+  if (granted.length > 0) {
+    const labels = granted.map((k) => V30_UNLOCK_NAMES[k] || k).join(' · ');
+    game.addLog?.(`🌌 天枢演进：已解锁【${labels}】！`, 'gold');
   }
   return granted;
 }
@@ -5357,12 +5528,14 @@ export function evaluateTutorial(game) {
       if (!game.unlockedSystems.includes(k)) game.unlockedSystems.push(k);
     }
     evaluateCycle5Unlocks(game);
+    evaluateV30Unlocks(game);
     game.tutorialProgress = { step: TUTORIAL_CHAPTERS.length, id: 'sandbox', cur: 1, target: 1, done: true };
     return null;
   }
 
-  // 即使当前章节未完成，也同步检测已达成章节与挖山/攻关里程碑对应的 Cycle 5 渐进解锁
+  // 即使当前章节未完成，也同步检测已达成章节与里程碑对应的 Cycle 5 与 v3.0 渐进解锁
   evaluateCycle5Unlocks(game);
+  evaluateV30Unlocks(game);
 
   const ch = TUTORIAL_CHAPTERS[game.tutorialStep];
   if (!ch) return null;
@@ -5436,6 +5609,8 @@ export function evaluateTutorial(game) {
   }
   const newlyCycle5 = evaluateCycle5Unlocks(game);
   for (const ck of newlyCycle5) newlyUnlocked.push(ck);
+  const newlyV30 = evaluateV30Unlocks(game);
+  for (const vk of newlyV30) newlyUnlocked.push(vk);
 
   game.audio?.play('gong');
   const unlockText = (ch.unlockNames || []).join(' · ');

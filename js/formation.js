@@ -1,5 +1,5 @@
-// 宗门物理护山大阵引擎 v2.9（护山八卦大阵 · 四关镇山关楼护盾联防 · 电网单源配电 · 署名杰作护盾加成）
-// 100% 离线确定性物理拓扑 + Schema v4 精确可持久化
+// 宗门物理护山大阵引擎 v3.0（护山八卦大阵 · 四关镇山关楼护盾联防 · 3×3 周天护界星穹塔轨道光矛拦截 · 电网单源配电 · 署名杰作护盾加成）
+// 100% 离线确定性物理拓扑 + Schema v5 精确可持久化（100% 兼容 Schema v4 旧档）
 
 import { BUILDINGS, TILE_SIZE } from './config.js';
 import { getTile, markTileDirty, getPass } from './world.js';
@@ -143,6 +143,31 @@ function getFortifiedPillarMaxHp(game) {
   return Math.round(baseHp * (hasFort ? 1.5 : 1.0));
 }
 
+function _createDefaultPlanetaryDome() {
+  return {
+    active: false,
+    domeCount: 0,
+    domes: [],
+    shield: 0,
+    maxShield: 0,
+    powerReq: 0,
+    powerRatio: 0,
+    powered: false,
+    rechargeRate: 0,
+    linkedFormation: false,
+    linkedGatehouseCount: 0,
+    coverageRadiusTiles: 42,
+    coverageRadiusPx: 42 * TILE_SIZE,
+    hitCooldown: 0,
+    totalOrbitalIntercepted: 0,
+    totalOrbitalDamageBlocked: 0,
+    commissionedOnce: false,
+    lastInterceptAt: -999,
+    interceptBeams: [],
+    status: 'inactive',
+  };
+}
+
 export function ensureSectFormation(game) {
   const fallback = {
     active: false,
@@ -177,6 +202,7 @@ export function ensureSectFormation(game) {
     totalBlocked: 0,
     pulsePhase: 0,
     gatehouses: {},
+    planetaryDome: _createDefaultPlanetaryDome(),
     _lastEvalAt: -999,
     _lastAudioHitAt: -999,
     _knownPillarKeys: [],
@@ -186,7 +212,7 @@ export function ensureSectFormation(game) {
   if (!game || typeof game !== 'object') return fallback;
 
   if (!game.sectFormation || typeof game.sectFormation !== 'object') {
-    game.sectFormation = { ...fallback };
+    game.sectFormation = { ...fallback, planetaryDome: _createDefaultPlanetaryDome() };
   } else {
     const sf = game.sectFormation;
     if (typeof sf.doctrine !== 'string' || !Object.hasOwn(FORMATION_DOCTRINES, sf.doctrine)) {
@@ -217,6 +243,19 @@ export function ensureSectFormation(game) {
     if (!Number.isFinite(sf.pulsePhase)) sf.pulsePhase = 0;
     if (!sf.gatehouses || typeof sf.gatehouses !== 'object' || Array.isArray(sf.gatehouses)) {
       sf.gatehouses = {};
+    }
+    if (!sf.planetaryDome || typeof sf.planetaryDome !== 'object' || Array.isArray(sf.planetaryDome)) {
+      sf.planetaryDome = _createDefaultPlanetaryDome();
+    } else {
+      const pd = sf.planetaryDome;
+      if (!Number.isFinite(pd.shield) || pd.shield < 0) pd.shield = 0;
+      if (!Number.isFinite(pd.maxShield) || pd.maxShield < 0) pd.maxShield = 0;
+      if (!Number.isFinite(pd.hitCooldown) || pd.hitCooldown < 0) pd.hitCooldown = 0;
+      if (!Number.isFinite(pd.totalOrbitalIntercepted) || pd.totalOrbitalIntercepted < 0) pd.totalOrbitalIntercepted = 0;
+      if (!Number.isFinite(pd.totalOrbitalDamageBlocked) || pd.totalOrbitalDamageBlocked < 0) pd.totalOrbitalDamageBlocked = 0;
+      if (!Array.isArray(pd.domes)) pd.domes = [];
+      if (!Array.isArray(pd.interceptBeams)) pd.interceptBeams = [];
+      pd.commissionedOnce = !!pd.commissionedOnce;
     }
     if (!Number.isFinite(sf._lastEvalAt)) sf._lastEvalAt = -999;
     if (!Number.isFinite(sf._lastAudioHitAt)) sf._lastAudioHitAt = -999;
@@ -686,8 +725,9 @@ export function updateSectFormation(game, dt) {
   }
 
   if (!sf.active) {
-    // 即使主护山大阵尚未成阵，四大关隘已联网的【镇山关楼】仍可独立充能与维持局部护盾
+    // 即使主护山大阵尚未成阵，四大关隘已联网的【镇山关楼】与 3×3【周天护界星穹塔】仍可独立充能与维持天穹拦截网
     _updatePassGatehouses(game, dt);
+    _updatePlanetaryDome(game, dt);
     return sf;
   }
 
@@ -720,8 +760,9 @@ export function updateSectFormation(game, dt) {
   else if (sf.breachedSectors.length > 0) sf.status = 'breached';
   else sf.status = 'active';
 
-  // 在主阵最新供电与护盾状态更新后，同步推进四大关隘【镇山关楼】护盾充能与共鸣联防
+  // 在主阵最新供电与护盾状态更新后，同步推进四大关隘【镇山关楼】护盾充能与 3×3【周天护界星穹塔】天穹护盾
   _updatePassGatehouses(game, dt);
+  _updatePlanetaryDome(game, dt);
 
   // 表世界激活护山大阵主动光环效应
   if (game.activeLayer === 'surface' && sf.shield > 0) {
@@ -1515,7 +1556,467 @@ export function absorbGatehouseDamage(game, passId, dmg, attacker = null) {
   };
 }
 
-// P0-13：保留精确浮点 shield、剩余 hitCooldown、commissionedOnce 与四关镇山关楼护盾状态
+// ============================================================================
+// v3.0 3×3 巨构【周天护界星穹塔】天穹护盾网络 & 轨道光矛半空拦截接口
+// ============================================================================
+
+const PLANETARY_DOME_RADIUS_TILES = 42;
+const PLANETARY_DOME_BASE_SHIELD = 1200;
+const PLANETARY_DOME_EXTRA_SHIELD = 600;
+const PLANETARY_DOME_MAX_SHIELD = 2400;
+const PLANETARY_DOME_POWER_REQ = 45;
+
+function _scanPlanetaryDomes(game) {
+  const domes = [];
+  const seenKeys = new Set();
+
+  const registerDome = (id, cxTx, cyTx, hp, maxHp) => {
+    if (!Number.isFinite(cxTx) || !Number.isFinite(cyTx)) return;
+    const tx = Math.floor(cxTx);
+    const ty = Math.floor(cyTx);
+    const dedupeKey = id ? `id:${id}` : `pos:${Math.round(tx / 3)},${Math.round(ty / 3)}`;
+    if (seenKeys.has(dedupeKey)) return;
+    seenKeys.add(dedupeKey);
+    domes.push({
+      id: id || `planetary_dome_${tx}_${ty}`,
+      tx,
+      ty,
+      x: tx * TILE_SIZE + 16,
+      y: ty * TILE_SIZE + 16,
+      radiusTiles: PLANETARY_DOME_RADIUS_TILES,
+      radiusPx: PLANETARY_DOME_RADIUS_TILES * TILE_SIZE,
+      hp: Number.isFinite(hp) ? hp : 3000,
+      maxHp: Number.isFinite(maxHp) && maxHp > 0 ? maxHp : 3000,
+    });
+  };
+
+  // 来源 1：js/megastructures.js 托管的多格巨构列表（支持 structures / list / items / 数组形态）
+  const megaRoot = game?.megastructures;
+  const megaList = Array.isArray(megaRoot)
+    ? megaRoot
+    : (Array.isArray(megaRoot?.structures)
+      ? megaRoot.structures
+      : (Array.isArray(megaRoot?.list)
+        ? megaRoot.list
+        : (Array.isArray(megaRoot?.items) ? megaRoot.items : [])));
+
+  for (const s of megaList) {
+    if (!s || typeof s !== 'object') continue;
+    const kind = s.type || s.kind || s.defId || s.buildingId || s.id;
+    if (kind !== 'planetary_dome') continue;
+    const completed = s.completed === true
+      || Number(s.stage) >= 3
+      || s.status === 'active'
+      || s.status === 'completed'
+      || s.status === 'operational'
+      || s.state === 'active'
+      || s.state === 'completed';
+    if (!completed) continue;
+    if (s.hp !== undefined && !(Number(s.hp) > 0)) continue;
+    if (s.destroyed === true) continue;
+    const w = Number.isFinite(s.w) ? s.w : (Number.isFinite(s.width) ? s.width : 3);
+    const h = Number.isFinite(s.h) ? s.h : (Number.isFinite(s.height) ? s.height : 3);
+    const baseTx = Number.isFinite(s.centerTx)
+      ? s.centerTx
+      : (Number.isFinite(s.tx) ? s.tx + Math.floor(w / 2) : (Number.isFinite(s.originTx) ? s.originTx + Math.floor(w / 2) : (Number.isFinite(s.x) ? s.x : null)));
+    const baseTy = Number.isFinite(s.centerTy)
+      ? s.centerTy
+      : (Number.isFinite(s.ty) ? s.ty + Math.floor(h / 2) : (Number.isFinite(s.originTy) ? s.originTy + Math.floor(h / 2) : (Number.isFinite(s.y) ? s.y : null)));
+    if (baseTx === null || baseTy === null) continue;
+    registerDome(s.uid || s.instanceId || s.structureId || null, baseTx, baseTy, s.hp, s.maxHp);
+  }
+
+  // 来源 2：地表建筑索引/瓦片直接放置的已竣工 planetary_dome（3×3 占位按 megaId/structureId 或主格去重）
+  const world = game?.worlds?.surface;
+  if (world) {
+    const inspectDomeTile = (tx, ty) => {
+      const tile = getWorldTileSafe(world, tx, ty, false);
+      const b = tile?.building;
+      if (!b || !isCompletedFriendlyBuilding(b, 'planetary_dome')) return;
+      if (b.stage !== undefined && Number(b.stage) < 3) return;
+      // 若为 3×3 占位的副格，仅以中心/原点或 structureId 记一次
+      const sid = b.megaId || b.structureId || b.instanceId || null;
+      const cx = Number.isFinite(b.centerTx) ? b.centerTx : (Number.isFinite(b.originTx) ? b.originTx + 1 : tx);
+      const cy = Number.isFinite(b.centerTy) ? b.centerTy : (Number.isFinite(b.originTy) ? b.originTy + 1 : ty);
+      registerDome(sid, cx, cy, b.hp, b.maxHp);
+    };
+
+    const coords = world._buildingCoords;
+    if (coords && typeof coords[Symbol.iterator] === 'function' && coords.size > 0) {
+      for (const key of coords) {
+        if (typeof key !== 'string') continue;
+        const parts = key.split(',');
+        if (parts.length !== 2) continue;
+        const tx = Number(parts[0]);
+        const ty = Number(parts[1]);
+        if (Number.isFinite(tx) && Number.isFinite(ty)) inspectDomeTile(tx, ty);
+      }
+    } else if (Array.isArray(world.tiles)) {
+      for (let ty = 0; ty < world.tiles.length; ty++) {
+        const row = world.tiles[ty];
+        if (!Array.isArray(row)) continue;
+        for (let tx = 0; tx < row.length; tx++) {
+          if (row[tx]?.building?.id === 'planetary_dome') inspectDomeTile(tx, ty);
+        }
+      }
+    }
+  }
+
+  return domes;
+}
+
+/** 评估并刷新 3×3 巨构【周天护界星穹塔】天穹护盾与四关联防拦截网状态 */
+export function getPlanetaryDomeState(game) {
+  if (!game || typeof game !== 'object') return _createDefaultPlanetaryDome();
+  const sf = ensureSectFormation(game);
+  const pd = sf.planetaryDome || (sf.planetaryDome = _createDefaultPlanetaryDome());
+  const domes = _scanPlanetaryDomes(game);
+  const domeCount = domes.length;
+  const active = domeCount > 0;
+
+  // 唯一消费权威电网 game.power.formationRatio 与 surplus
+  const ratio = clamp01(game.power?.formationRatio ?? (game.power?.gen > 0 ? 1 : 0));
+  const surplus = Number.isFinite(game.power?.surplus) ? Math.max(0, game.power.surplus) : 0;
+  const powered = active && ratio >= 0.5;
+  const linkedFormation = !!(active && sf.active && sf.powered && sf.shield > 0);
+
+  let linkedGatehouseCount = 0;
+  if (active) {
+    for (const pid of VALID_PASS_IDS) {
+      const gs = getGatehouseDefenseState(game, pid);
+      if (gs.active && gs.powered && gs.shield > 0) linkedGatehouseCount++;
+    }
+  }
+
+  const mwBonus = getMasterworkPassiveBonuses(game);
+  const mwCapMult = Number.isFinite(mwBonus?.formationCapMult)
+    ? Math.max(1, mwBonus.formationCapMult)
+    : (Number.isFinite(mwBonus?.formationShieldMult) ? Math.max(1, mwBonus.formationShieldMult) : 1.0);
+
+  let maxShield = 0;
+  if (active) {
+    const baseCap = Math.min(PLANETARY_DOME_MAX_SHIELD, PLANETARY_DOME_BASE_SHIELD + Math.max(0, domeCount - 1) * PLANETARY_DOME_EXTRA_SHIELD);
+    const formationMult = linkedFormation ? 1.3 : 1.0;
+    const gatehouseBonus = linkedGatehouseCount * 120;
+    maxShield = Math.round((baseCap * formationMult + gatehouseBonus) * mwCapMult);
+    if (!pd.commissionedOnce && powered) {
+      pd.commissionedOnce = true;
+      if (pd.shield < maxShield * 0.7) {
+        pd.shield = Math.round(maxShield * 0.7);
+      }
+    }
+    pd.shield = Math.min(maxShield, Math.max(0, Number.isFinite(pd.shield) ? pd.shield : 0));
+  } else {
+    pd.shield = 0;
+  }
+
+  const powerReq = domeCount * (BUILDINGS.planetary_dome?.powerUse || PLANETARY_DOME_POWER_REQ);
+  const rechargeRate = powered
+    ? Number(Math.min(110, (22 + surplus * 0.65) * ratio * (linkedFormation ? 1.25 : 1.0)).toFixed(2))
+    : 0;
+
+  let status = 'inactive';
+  if (active) {
+    if (pd.shield <= 0) status = powered ? 'depleted' : 'no_power';
+    else if (!powered) status = 'no_power';
+    else if (linkedFormation) status = 'linked';
+    else status = 'active';
+  }
+
+  pd.active = active;
+  pd.domeCount = domeCount;
+  pd.domes = domes;
+  pd.maxShield = maxShield;
+  pd.powerReq = powerReq;
+  pd.powerRatio = Number(ratio.toFixed(3));
+  pd.powered = powered;
+  pd.rechargeRate = rechargeRate;
+  pd.linkedFormation = linkedFormation;
+  pd.linkedGatehouseCount = linkedGatehouseCount;
+  pd.coverageRadiusTiles = PLANETARY_DOME_RADIUS_TILES;
+  pd.coverageRadiusPx = PLANETARY_DOME_RADIUS_TILES * TILE_SIZE;
+  pd.status = status;
+
+  return {
+    active,
+    domeCount,
+    domes,
+    shield: Number(pd.shield.toFixed(2)),
+    maxShield,
+    powerReq,
+    powerRatio: pd.powerRatio,
+    powered,
+    rechargeRate,
+    linkedFormation,
+    linkedGatehouseCount,
+    coverageRadiusTiles: pd.coverageRadiusTiles,
+    coverageRadiusPx: pd.coverageRadiusPx,
+    hitCooldown: pd.hitCooldown,
+    totalOrbitalIntercepted: Math.round(pd.totalOrbitalIntercepted || 0),
+    totalOrbitalDamageBlocked: Math.round(pd.totalOrbitalDamageBlocked || 0),
+    interceptBeams: pd.interceptBeams,
+    status,
+  };
+}
+
+function _updatePlanetaryDome(game, dt) {
+  if (!game || !Number.isFinite(dt) || dt <= 0) return;
+  const sf = ensureSectFormation(game);
+  const pd = sf.planetaryDome || (sf.planetaryDome = _createDefaultPlanetaryDome());
+
+  if (Array.isArray(pd.interceptBeams) && pd.interceptBeams.length > 0) {
+    for (let i = pd.interceptBeams.length - 1; i >= 0; i--) {
+      pd.interceptBeams[i].life -= dt;
+      if (pd.interceptBeams[i].life <= 0) pd.interceptBeams.splice(i, 1);
+    }
+  }
+
+  const st = getPlanetaryDomeState(game);
+  if (!st.active) {
+    pd.shield = 0;
+    pd.hitCooldown = 0;
+    return;
+  }
+  if (pd.hitCooldown > 0) {
+    pd.hitCooldown = Math.max(0, pd.hitCooldown - dt);
+  }
+  if (st.powered) {
+    if (pd.hitCooldown <= 0 && pd.shield < st.maxShield) {
+      pd.shield = Math.min(st.maxShield, pd.shield + st.rechargeRate * dt);
+    }
+  } else if (pd.shield > 0) {
+    pd.shield = Math.max(0, pd.shield - 10 * dt);
+  }
+}
+
+/**
+ * v3.0 轨道光矛 / 天基炮击半空拦截权威入口（供 js/orbitalDescent.js 与 js/raidDirector.js 调用）：
+ * 三层协同联防：1) 3×3【周天护界星穹塔】天穹护盾 → 2) 邻近关隘【镇山关楼】护盾 → 3) 【护山八卦大阵】阵盾。
+ * 返回 { intercepted, partial, absorbed, remainingDmg, damageRatio, source, ... }；
+ * intercepted === true 时表示轨道打击被彻底半空截断，调用方必须中止地表移山/蒸海地形改写与毁伤！
+ */
+export function tryInterceptOrbitalStrike(game, tx, ty, dmg = 450, opts = {}) {
+  const safeDmg = Number(dmg);
+  const unit = opts?.unit === 'px' ? 'px' : 'tile';
+  const tileX = Number.isFinite(tx) ? (unit === 'px' ? Math.floor(tx / TILE_SIZE) : Math.floor(tx)) : 44;
+  const tileY = Number.isFinite(ty) ? (unit === 'px' ? Math.floor(ty / TILE_SIZE) : Math.floor(ty)) : 44;
+  const x = unit === 'px' && Number.isFinite(tx) ? tx : (tileX * TILE_SIZE + 16);
+  const y = unit === 'px' && Number.isFinite(ty) ? ty : (tileY * TILE_SIZE + 16);
+
+  if (!game || !Number.isFinite(safeDmg) || safeDmg <= 0) {
+    return {
+      intercepted: false,
+      partial: false,
+      absorbed: 0,
+      remainingDmg: Math.max(0, Number.isFinite(safeDmg) ? safeDmg : 0),
+      damageRatio: 1,
+      source: 'none',
+      domeAbsorbed: 0,
+      gatehouseAbsorbed: 0,
+      formationAbsorbed: 0,
+      domeShield: 0,
+      domeMaxShield: 0,
+      formationShield: 0,
+      tx: tileX,
+      ty: tileY,
+      x,
+      y,
+    };
+  }
+
+  if (game.activeLayer && game.activeLayer !== 'surface') {
+    return {
+      intercepted: false,
+      partial: false,
+      absorbed: 0,
+      remainingDmg: safeDmg,
+      damageRatio: 1,
+      source: 'none',
+      domeAbsorbed: 0,
+      gatehouseAbsorbed: 0,
+      formationAbsorbed: 0,
+      domeShield: 0,
+      domeMaxShield: 0,
+      formationShield: 0,
+      tx: tileX,
+      ty: tileY,
+      x,
+      y,
+    };
+  }
+
+  const sf = evaluateSectFormation(game, false);
+  const domeSt = getPlanetaryDomeState(game);
+  const pd = sf.planetaryDome;
+
+  let rem = safeDmg;
+  let domeAbsorbed = 0;
+  let gatehouseAbsorbed = 0;
+  let formationAbsorbed = 0;
+  const sources = [];
+
+  // 第一层：3×3【周天护界星穹塔】天穹护盾半空主拦截
+  if (domeSt.active && pd.shield > 0) {
+    let coveringDome = null;
+    let bestDist = Infinity;
+    for (const d of domeSt.domes) {
+      const dist = Math.hypot(x - d.x, y - d.y);
+      if (dist <= d.radiusPx && dist < bestDist) {
+        bestDist = dist;
+        coveringDome = d;
+      }
+    }
+    if (coveringDome) {
+      const eff = domeSt.linkedFormation ? 1.2 : 1.0;
+      const costNeeded = rem / eff;
+      const spent = Math.min(pd.shield, costNeeded);
+      const abs = Math.min(rem, spent * eff);
+      if (abs > 0) {
+        pd.shield = Math.max(0, pd.shield - spent);
+        pd.hitCooldown = 2.4;
+        domeAbsorbed = abs;
+        rem = Math.max(0, rem - abs);
+        sources.push('planetary_dome');
+
+        pd.interceptBeams.push({
+          x1: coveringDome.x,
+          y1: coveringDome.y - 28,
+          x2: x,
+          y2: y - 160,
+          targetX: x,
+          targetY: y,
+          life: 1.15,
+          maxLife: 1.15,
+          color: domeSt.linkedFormation ? '#38f9d7' : '#38bdf8',
+          blocked: rem <= 0.01,
+        });
+        if (pd.interceptBeams.length > 12) pd.interceptBeams.shift();
+
+        sf.hitRipples.push({
+          x,
+          y,
+          angle: normalizeAngle0To2Pi(Math.atan2(y - coveringDome.y, x - coveringDome.x)),
+          radius: 18,
+          maxRadius: 96,
+          life: 0.75,
+          maxLife: 0.75,
+          color: '#38f9d7',
+          heavy: true,
+        });
+        if (sf.hitRipples.length > 16) sf.hitRipples.shift();
+      }
+    }
+  }
+
+  // 第二层：若落点紧邻某座已启阵的【镇山关楼】，由关楼护盾协同分担余伤
+  const world = game.worlds?.surface;
+  if (rem > 0.01 && world) {
+    let bestPassId = null;
+    let bestPassDist = 11;
+    for (const pid of VALID_PASS_IDS) {
+      const pass = getPass(world, pid);
+      const d = _minDistToPass(tileX, tileY, pass);
+      if (d <= bestPassDist) {
+        bestPassDist = d;
+        bestPassId = pid;
+      }
+    }
+    if (bestPassId) {
+      const ghRes = absorbGatehouseDamage(game, bestPassId, rem, null);
+      if (ghRes.absorbed > 0) {
+        gatehouseAbsorbed = ghRes.absorbed;
+        rem = Math.max(0, ghRes.remainingDmg);
+        sources.push('gatehouse');
+      }
+    }
+  }
+
+  // 第三层：若落点在【护山八卦大阵】覆盖圈内（+96px 高空偏折裕度）且该扇区完好，主阵盾兜底拦截余伤
+  if (rem > 0.01 && sf.active && sf.shield > 0 && sf.radius > 0) {
+    const distCenter = Math.hypot(x - sf.centerX, y - sf.centerY);
+    if (distCenter <= sf.radius + 96) {
+      const ang = normalizeAngle0To2Pi(Math.atan2(y - sf.centerY, x - sf.centerX));
+      if (isFormationSectorActive(game, ang)) {
+        const docDef = FORMATION_DOCTRINES[sf.doctrine] || FORMATION_DOCTRINES.thunder_counter;
+        const eff = docDef.effects?.shieldEfficiency || 1.0;
+        const spent = Math.min(sf.shield, rem / eff);
+        const abs = Math.min(rem, spent * eff);
+        if (abs > 0) {
+          sf.shield = Math.max(0, sf.shield - spent);
+          sf.hitCooldown = 2.0;
+          sf.totalBlocked = (sf.totalBlocked || 0) + Math.round(abs);
+          formationAbsorbed = abs;
+          rem = Math.max(0, rem - abs);
+          sources.push('formation');
+          sf.hitRipples.push({
+            x,
+            y,
+            angle: ang,
+            radius: 16,
+            maxRadius: 84,
+            life: 0.65,
+            maxLife: 0.65,
+            color: docDef.color || '#a855f7',
+            heavy: true,
+          });
+          if (sf.hitRipples.length > 16) sf.hitRipples.shift();
+        }
+      }
+    }
+  }
+
+  const totalAbsorbed = domeAbsorbed + gatehouseAbsorbed + formationAbsorbed;
+  const intercepted = rem <= 0.01 && totalAbsorbed > 0;
+  const partial = !intercepted && totalAbsorbed > 0;
+  const source = sources.length === 0 ? 'none' : (sources.length === 1 ? sources[0] : 'combined');
+
+  if (totalAbsorbed > 0) {
+    pd.totalOrbitalDamageBlocked = (pd.totalOrbitalDamageBlocked || 0) + Math.round(totalAbsorbed);
+    pd.lastInterceptAt = Number(game.elapsed || 0);
+    if (intercepted) {
+      pd.totalOrbitalIntercepted = (pd.totalOrbitalIntercepted || 0) + 1;
+      if (!game.stats) game.stats = {};
+      game.stats.orbitalStrikesIntercepted = (game.stats.orbitalStrikesIntercepted || 0) + 1;
+    }
+
+    const label = domeAbsorbed > 0 ? '【周天护界星穹塔】' : (formationAbsorbed > 0 ? '【护山八卦大阵】' : '【镇山关楼联防】');
+    if (intercepted) {
+      game.audio?.play?.('formation_hum');
+      game.spawnParticles?.(x, y - 48, '#38f9d7', 22);
+      if (!opts?.silent) {
+        game.toast?.(`🛡️ ${label}凌空截断天基光矛（拦截 ${Math.round(totalAbsorbed)} 威能），山河安然无恙！`, 'good');
+        game.addLog?.(`🛡️ 轨道防空：${label}成功半空拦截落向 (${tileX},${tileY}) 的天基光矛（吸收 ${Math.round(totalAbsorbed)} 威能）！`, 'gold');
+      }
+    } else {
+      game.audio?.play?.(pd.shield <= 0 ? 'formation_break' : 'formation_hit');
+      game.spawnParticles?.(x, y - 32, '#fbbf24', 16);
+      if (!opts?.silent) {
+        game.toast?.(`⚠️ ${label}削弱了天基光矛（拦截 ${Math.round(totalAbsorbed)}，余波 ${Math.round(rem)} 落地）！`, 'warn');
+      }
+    }
+  }
+
+  return {
+    intercepted,
+    partial,
+    absorbed: Number(totalAbsorbed.toFixed(2)),
+    remainingDmg: Number(rem.toFixed(2)),
+    damageRatio: Number(clamp01(rem / safeDmg).toFixed(4)),
+    source,
+    domeAbsorbed: Number(domeAbsorbed.toFixed(2)),
+    gatehouseAbsorbed: Number(gatehouseAbsorbed.toFixed(2)),
+    formationAbsorbed: Number(formationAbsorbed.toFixed(2)),
+    domeShield: Number(pd.shield.toFixed(2)),
+    domeMaxShield: pd.maxShield,
+    formationShield: Number(sf.shield.toFixed(2)),
+    tx: tileX,
+    ty: tileY,
+    x,
+    y,
+  };
+}
+
+// P0-13：保留精确浮点 shield、剩余 hitCooldown、commissionedOnce、四关镇山关楼与 3×3 周天护界星穹塔护盾状态
 export function serializeSectFormation(game) {
   const sf = ensureSectFormation(game);
   const gatehouses = {};
@@ -1532,6 +2033,7 @@ export function serializeSectFormation(game) {
       }
     }
   }
+  const pd = sf.planetaryDome || _createDefaultPlanetaryDome();
   return {
     doctrine: sf.doctrine,
     unlockedDoctrines: [...sf.unlockedDoctrines],
@@ -1540,6 +2042,13 @@ export function serializeSectFormation(game) {
     hitCooldown: Number.isFinite(sf.hitCooldown) ? Math.max(0, sf.hitCooldown) : 0,
     totalBlocked: Math.round(sf.totalBlocked || 0),
     gatehouses,
+    planetaryDome: {
+      shield: Number.isFinite(pd.shield) ? Math.max(0, pd.shield) : 0,
+      hitCooldown: Number.isFinite(pd.hitCooldown) ? Math.max(0, pd.hitCooldown) : 0,
+      totalOrbitalIntercepted: Math.round(pd.totalOrbitalIntercepted || 0),
+      totalOrbitalDamageBlocked: Math.round(pd.totalOrbitalDamageBlocked || 0),
+      commissionedOnce: !!pd.commissionedOnce,
+    },
     lostPillars: (sf.lostPillars || []).map(lp => ({
       tx: lp.tx,
       ty: lp.ty,
@@ -1555,6 +2064,7 @@ export function serializeSectFormation(game) {
 export function hydrateSectFormation(game, saved) {
   const sf = ensureSectFormation(game);
   sf.gatehouses = {};
+  sf.planetaryDome = _createDefaultPlanetaryDome();
   if (saved && typeof saved === 'object') {
     if (typeof saved.doctrine === 'string' && Object.hasOwn(FORMATION_DOCTRINES, saved.doctrine)) {
       sf.doctrine = saved.doctrine;
@@ -1590,6 +2100,14 @@ export function hydrateSectFormation(game, saved) {
         };
       }
     }
+    if (saved.planetaryDome && typeof saved.planetaryDome === 'object' && !Array.isArray(saved.planetaryDome)) {
+      const sp = saved.planetaryDome;
+      sf.planetaryDome.shield = (typeof sp.shield === 'number' && Number.isFinite(sp.shield) && sp.shield >= 0) ? sp.shield : 0;
+      sf.planetaryDome.hitCooldown = (typeof sp.hitCooldown === 'number' && Number.isFinite(sp.hitCooldown) && sp.hitCooldown >= 0) ? Math.min(15, sp.hitCooldown) : 0;
+      sf.planetaryDome.totalOrbitalIntercepted = (typeof sp.totalOrbitalIntercepted === 'number' && Number.isFinite(sp.totalOrbitalIntercepted) && sp.totalOrbitalIntercepted >= 0) ? Math.round(sp.totalOrbitalIntercepted) : 0;
+      sf.planetaryDome.totalOrbitalDamageBlocked = (typeof sp.totalOrbitalDamageBlocked === 'number' && Number.isFinite(sp.totalOrbitalDamageBlocked) && sp.totalOrbitalDamageBlocked >= 0) ? Math.round(sp.totalOrbitalDamageBlocked) : 0;
+      sf.planetaryDome.commissionedOnce = typeof sp.commissionedOnce === 'boolean' ? sp.commissionedOnce : (sf.planetaryDome.shield > 0);
+    }
     if (Array.isArray(saved.lostPillars)) {
       sf.lostPillars = saved.lostPillars
         .filter(lp => lp && Number.isFinite(lp.tx) && Number.isFinite(lp.ty))
@@ -1611,5 +2129,7 @@ export function hydrateSectFormation(game, saved) {
   sf._demolishedKeys = [];
   sf._lastEvalAt = -999;
   sf._wasActive = sf._knownPillarKeys.length >= 4;
-  return evaluateSectFormation(game, true);
+  const evaluated = evaluateSectFormation(game, true);
+  getPlanetaryDomeState(game);
+  return evaluated;
 }

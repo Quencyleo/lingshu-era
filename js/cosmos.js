@@ -312,10 +312,18 @@ function _generateCosmicLayer(game, scaleIndex) {
 
 export function ensureCosmicState(game) {
   if (!game) {
-    return { maxScale: 0, viewingScale: 0, layers: {}, layerLaws: {}, relics: [], pendingRelicChoices: [], scaleProofs: {}, spaceWinsByScale: {} };
+    return {
+      maxScale: 0, viewingScale: 0, layers: {}, layerLaws: {}, relics: [],
+      pendingRelicChoices: [], scaleProofs: {}, spaceWinsByScale: {},
+      orbitalShipLocation: null, orbitalSupportBuff: null, lastOrbitalSupportAt: -999,
+    };
   }
   if (!game.cosmos || typeof game.cosmos !== 'object') {
-    game.cosmos = { maxScale: 0, viewingScale: 0, layers: {}, layerLaws: {}, relics: [], pendingRelicChoices: [], scaleProofs: {}, spaceWinsByScale: {} };
+    game.cosmos = {
+      maxScale: 0, viewingScale: 0, layers: {}, layerLaws: {}, relics: [],
+      pendingRelicChoices: [], scaleProofs: {}, spaceWinsByScale: {},
+      orbitalShipLocation: null, orbitalSupportBuff: null, lastOrbitalSupportAt: -999,
+    };
   }
   if (typeof game.cosmos.maxScale !== 'number' || game.cosmos.maxScale < 0) game.cosmos.maxScale = 0;
   if (typeof game.cosmos.viewingScale !== 'number' || game.cosmos.viewingScale < 0) game.cosmos.viewingScale = 0;
@@ -326,7 +334,229 @@ export function ensureCosmicState(game) {
   if (!Array.isArray(game.cosmos.pendingRelicChoices)) game.cosmos.pendingRelicChoices = [];
   if (!game.cosmos.scaleProofs || typeof game.cosmos.scaleProofs !== 'object') game.cosmos.scaleProofs = {};
   if (!game.cosmos.spaceWinsByScale || typeof game.cosmos.spaceWinsByScale !== 'object') game.cosmos.spaceWinsByScale = {};
+  if (game.cosmos.orbitalShipLocation === undefined) game.cosmos.orbitalShipLocation = null;
+  if (game.cosmos.orbitalSupportBuff === undefined) game.cosmos.orbitalSupportBuff = null;
+  if (!Number.isFinite(game.cosmos.lastOrbitalSupportAt)) game.cosmos.lastOrbitalSupportAt = -999;
   return game.cosmos;
+}
+
+// ============================================================================
+// v3.0 轨道【巡天母舰】诸天战力解析、船坞跨星域跃迁与悬停支援
+// ============================================================================
+
+function _collectOrbitalShipPartTokens(ship) {
+  const tokens = [];
+  if (!ship || typeof ship !== 'object') return tokens;
+  const pushCell = (cell) => {
+    if (!cell) return;
+    if (typeof cell === 'string') {
+      tokens.push(cell);
+    } else if (typeof cell === 'object') {
+      if (cell.hp !== undefined && Number(cell.hp) <= 0) return;
+      const id = cell.moduleId || cell.type || cell.partId || cell.id || cell.itemId || cell.kind;
+      if (typeof id === 'string' && id) tokens.push(id);
+    }
+  };
+  // 优先读取 vehicles.js 权威甲板映射 ship.modules ({ "gx,gy": { gx, gy, moduleId, hp, maxHp } })
+  if (ship.modules && typeof ship.modules === 'object') {
+    if (Array.isArray(ship.modules)) {
+      for (const m of ship.modules) pushCell(m);
+    } else {
+      for (const m of Object.values(ship.modules)) pushCell(m);
+    }
+  }
+  if (tokens.length === 0 && Array.isArray(ship.grid)) {
+    for (const row of ship.grid) {
+      if (Array.isArray(row)) {
+        for (const cell of row) pushCell(cell);
+      } else {
+        pushCell(row);
+      }
+    }
+  } else if (tokens.length === 0 && ship.grid && typeof ship.grid === 'object') {
+    for (const val of Object.values(ship.grid)) pushCell(val);
+  }
+  if (tokens.length === 0 && Array.isArray(ship.parts)) {
+    for (const p of ship.parts) pushCell(p);
+  } else if (tokens.length === 0 && ship.parts && typeof ship.parts === 'object') {
+    for (const val of Object.values(ship.parts)) pushCell(val);
+  }
+  return tokens;
+}
+
+/** 统一解析 game.vehicles.orbitalShip（巡天母舰）的诸天战力、曲率航程与悬停支援规格 */
+export function getOrbitalShipCosmicMetrics(game) {
+  const cosmos = ensureCosmicState(game);
+  const ship = game?.vehicles?.orbitalShip;
+  const defaultLocScale = Number.isFinite(ship?.scaleIndex)
+    ? Math.max(0, Math.floor(ship.scaleIndex))
+    : (Number.isFinite(cosmos.orbitalShipLocation?.scale)
+      ? Math.max(0, Math.floor(cosmos.orbitalShipLocation.scale))
+      : (Number.isFinite(ship?.currentScale) ? Math.max(0, Math.floor(ship.currentScale)) : 0));
+  const defaultLocNode = (typeof ship?.nodeId === 'string' && ship.nodeId)
+    ? ship.nodeId
+    : (cosmos.orbitalShipLocation?.nodeId || ship?.currentNodeId || null);
+
+  if (!ship || typeof ship !== 'object') {
+    return {
+      active: false,
+      operational: false,
+      name: '巡天仙舰',
+      moduleCount: 0,
+      crewCount: 0,
+      powerBonus: 0,
+      warpRange: 0,
+      canWarpToScale: 0,
+      shieldBonus: 0,
+      lanceDamage: 0,
+      hasBridge: false,
+      hasWarp: false,
+      hasLance: false,
+      hasDropPod: false,
+      tributeBonusMult: 1,
+      siegeReduction: 0,
+      currentScale: 0,
+      currentNodeId: null,
+      supportActive: false,
+      supportMode: null,
+    };
+  }
+
+  const tokens = _collectOrbitalShipPartTokens(ship);
+  const st = (ship.stats && typeof ship.stats === 'object') ? ship.stats : {};
+
+  let hullCount = 0;
+  let bridgeCount = 0;
+  let warpCount = 0;
+  let reactorCount = 0;
+  let shieldCount = 0;
+  let lanceCount = 0;
+  let ecoCount = 0;
+  let cultCount = 0;
+  let dropPodCount = 0;
+
+  for (const tok of tokens) {
+    const k = String(tok).toLowerCase();
+    if (k === 'ship_hull' || k === 'ship_hull_core') { hullCount++; bridgeCount++; continue; }
+    if (k === 'warp_engine' || k === 'ship_warp_reactor') { warpCount++; reactorCount++; continue; }
+    if (k === 'orbital_lance' || k === 'ship_shield_lance') { shieldCount++; lanceCount++; continue; }
+    if (k === 'bio_dome' || k === 'ship_habitat_pod') { ecoCount++; cultCount++; dropPodCount++; continue; }
+    if (k === 'command_bridge' || k.includes('bridge') || k.includes('cockpit')) bridgeCount++;
+    else if (k === 'warp_drive' || k.includes('warp')) warpCount++;
+    else if (k === 'fusion_reactor' || k.includes('reactor') || k.includes('fusion')) reactorCount++;
+    else if (k === 'shield_gen' || k.includes('shield')) shieldCount++;
+    else if (k === 'bow_orbital_lance' || k.includes('lance') || k.includes('cannon') || k.includes('weapon') || k.includes('turret')) lanceCount++;
+    else if (k === 'eco_farm_bay' || k.includes('eco') || k.includes('farm')) ecoCount++;
+    else if (k === 'cultivation_chamber' || k.includes('cultiv') || k.includes('medit') || k.includes('habitat')) cultCount++;
+    else if (k === 'drop_pod_bay' || k.includes('drop') || k.includes('pod') || k.includes('lander')) dropPodCount++;
+    else hullCount++;
+  }
+
+  const moduleCount = Math.max(tokens.length, Math.max(0, Math.floor(Number(st.moduleCount || st.partsCount || 0))));
+
+  // 统计实际存活并登舰驻守的活体门人
+  const rawCrew = Array.isArray(ship.crewIds) ? ship.crewIds
+    : (Array.isArray(ship.crew) ? ship.crew
+      : (Array.isArray(ship.assignedDisciples) ? ship.assignedDisciples : []));
+  const disciples = Array.isArray(game?.disciples) ? game.disciples : [];
+  let crewCount = 0;
+  let crewRealmSum = 0;
+  if (rawCrew.length > 0) {
+    for (const c of rawCrew) {
+      if (typeof c === 'string') {
+        const d = disciples.find(x => x && (x.id === c || x.name === c));
+        if (d) {
+          if (d.hp > 0 && !d.dead) {
+            crewCount++;
+            crewRealmSum += Math.max(1, Number(d.level || d.realm || 1));
+          }
+        } else {
+          crewCount++;
+          crewRealmSum += 1;
+        }
+      } else if (c && typeof c === 'object' && (c.hp === undefined || c.hp > 0) && !c.dead) {
+        crewCount++;
+        crewRealmSum += Math.max(1, Number(c.level || c.realm || 1));
+      }
+    }
+  } else if (Number.isFinite(st.crewCount) && st.crewCount > 0) {
+    crewCount = Math.floor(st.crewCount);
+    crewRealmSum = crewCount;
+  }
+
+  const hasBridge = !!(bridgeCount > 0 || st.hasBridge || st.isOperational || ship.operational);
+  const effectiveWarpCount = Math.max(warpCount, Math.floor(Number(st.warpCount) || 0));
+  const hasWarp = !!(st.hasWarp === true || (st.hasWarp === undefined && (effectiveWarpCount > 0 || (Number(st.warpRange) || 0) > 0)));
+  const hasLance = !!(st.hasLance === true || (st.hasLance === undefined && (lanceCount > 0 || (Number(st.lanceDmg || st.firepower || st.attack) || 0) > 0)));
+  const hasDropPod = !!(st.hasDropPod === true || (st.hasDropPod === undefined && dropPodCount > 0));
+
+  const active = !!(ship.unlocked || st.isOperational || ship.operational || ship.launched || moduleCount > 0);
+  const operational = !!(
+    (st.isOperational === true)
+    || (ship.operational === true)
+    || (st.isOperational === undefined && active && moduleCount >= 1 && (hasBridge || hullCount + warpCount + reactorCount + shieldCount + lanceCount >= 2))
+  );
+
+  // 综合巡天母舰诸天战力：优先融合 vehicles.js 权威 stats.combatPower 与网格模块权重，不吃领地 25% 上限
+  const gridScore = hullCount * 18 + bridgeCount * 32 + warpCount * 28 + reactorCount * 26
+    + shieldCount * 34 + lanceCount * 48 + ecoCount * 14 + cultCount * 18 + dropPodCount * 24;
+  const statPower = Number.isFinite(st.warPower) ? st.warPower
+    : (Number.isFinite(st.combatPower) ? st.combatPower
+      : (Number.isFinite(st.power) ? st.power : 0));
+  // 若 vehicles.js 已将 crewMult 乘入 combatPower，避免重复双算，仅取两者较高值
+  const crewPower = crewCount * 16 + crewRealmSum * 6;
+  const rawPower = operational
+    ? Math.max(gridScore + crewPower, Math.round(statPower))
+    : 0;
+  const powerBonus = Math.max(0, Math.min(2400, Math.round(rawPower)));
+
+  const warpRange = operational
+    ? Math.max(
+        Math.floor(Number(st.warpRange) || 0),
+        hasWarp ? Math.min(12, 1 + Math.max(1, effectiveWarpCount) * 2) : 0
+      )
+    : 0;
+  const canWarpToScale = operational ? Math.min(cosmos.maxScale, Math.max(defaultLocScale, warpRange)) : 0;
+  const shieldBonus = operational
+    ? Math.max(Math.round(Number(st.shieldCap || st.maxShield || st.shield) || 0), shieldCount * 240 + reactorCount * 40)
+    : 0;
+  const lanceDamage = operational
+    ? Math.max(Math.round(Number(st.lanceDmg || st.firepower) || 0), lanceCount * 320 + bridgeCount * 60)
+    : 0;
+  const tributeBonusMult = operational
+    ? Number(Math.min(1.40, 1 + ecoCount * 0.08 + cultCount * 0.04).toFixed(3))
+    : 1;
+  const siegeReduction = operational && hasLance
+    ? Number(Math.min(0.35, 0.16 + Math.max(1, lanceCount) * 0.06).toFixed(3))
+    : 0;
+
+  const buff = cosmos.orbitalSupportBuff;
+  const curDay = Math.max(1, Math.floor(Number(game?.day) || 1));
+  const supportActive = !!(operational && buff && Number(buff.expiresDay || 0) >= curDay);
+
+  return {
+    active,
+    operational,
+    name: typeof ship.name === 'string' && ship.name.trim() ? ship.name.trim() : '太初·巡天仙舰',
+    moduleCount,
+    crewCount,
+    powerBonus,
+    warpRange,
+    canWarpToScale,
+    shieldBonus,
+    lanceDamage,
+    hasBridge,
+    hasWarp,
+    hasLance,
+    hasDropPod,
+    tributeBonusMult,
+    siegeReduction,
+    currentScale: defaultLocScale,
+    currentNodeId: defaultLocNode,
+    hoveringContinent: !!(ship.hoveringContinent || defaultLocScale === 0),
+    supportActive,
+    supportMode: supportActive ? buff.mode : null,
+  };
 }
 
 export function getCosmicLayerLaws(game, scaleIndex = 0) {
@@ -746,9 +976,11 @@ export function calculateCosmicPower(game) {
   const factory = Math.round((game?.power?.gen || 0) * 0.4) + (game?.hasWonderTaiji ? 55 : 0);
   const tech = (game?.unlockedTechs?.length || 0) * 12;
 
-  // P0-1 修复：真实战力核心必须来自掌门境界、军团、灵兽、工厂电网与科技；
+  // P0-1 修复：真实战力核心必须来自掌门境界、军团、灵兽、工厂电网、科技与轨道巡天母舰；
   // 已统御领地主要提供税收与科研，直接战力占比严格封顶 ≤ 基础真实战力的 25%！
-  const realCorePower = 12 + realm + daoSkills + equipment + army + beasts + farming + factory + tech;
+  const shipMetrics = getOrbitalShipCosmicMetrics(game);
+  const orbitalShip = shipMetrics.powerBonus || 0;
+  const realCorePower = 12 + realm + daoSkills + equipment + army + beasts + farming + factory + tech + orbitalShip;
 
   let territoryRaw = cosmos.maxScale * 18;
   for (let s = 0; s <= cosmos.maxScale; s++) {
@@ -791,6 +1023,7 @@ export function calculateCosmicPower(game) {
     { key: 'farming',        label: '灵田灵脉基业',   value: farming },
     { key: 'factory',        label: '天工电网产能',   value: factory },
     { key: 'tech',           label: '宗门纪元科技',   value: tech },
+    ...(orbitalShip > 0 ? [{ key: 'orbitalShip', label: `${shipMetrics.name}战力`, value: orbitalShip }] : []),
     { key: 'territory',      label: `领地协同(封顶25%)`, value: territory },
     ...(megastructures > 0 ? [{ key: 'megastructures', label: '宇宙巨构增幅', value: megastructures }] : []),
     ...(relicsPower > 0 ? [{ key: 'relics', label: '诸天遗物与军械', value: relicsPower }] : []),
@@ -801,7 +1034,7 @@ export function calculateCosmicPower(game) {
     territoryCap,
     territoryCapped: territoryRaw > territoryCap,
     breakdown: {
-      realm, daoSkills, equipment, army, beasts, farming, factory, tech,
+      realm, daoSkills, equipment, army, beasts, farming, factory, tech, orbitalShip,
       territory, territoryRaw, territoryCap, megastructures, relicsPower,
       policyMult, megaPowerMult, relicPowerMult,
     },
@@ -818,7 +1051,9 @@ export function getNodeEnemyPower(scaleIndex = 0, node = null) {
 export function getAutoConquerSupplyCost(game, scaleIndex = 0, node = null) {
   const s = Math.max(0, Math.floor(Number(scaleIndex) || 0));
   const g = node?.garrison || 15;
-  const disc = 1 - (getCosmicRelicModifiers(game).supplyDiscount || 0);
+  const shipMetrics = getOrbitalShipCosmicMetrics(game);
+  const shipHoverHere = shipMetrics.operational && shipMetrics.currentScale === s;
+  const disc = (1 - (getCosmicRelicModifiers(game).supplyDiscount || 0)) * (shipHoverHere ? 0.85 : 1.0);
   const scaleAmt = (n) => Math.max(1, Math.round(n * disc));
 
   if (s === 0) {
@@ -1177,6 +1412,12 @@ export function collectCosmicTribute(game) {
   }
   if (game.hasTech?.('war_logistics')) credits = Math.round(credits * 1.3);
   if (game.hasPolicy?.('mercantile')) credits = Math.round(credits * 1.4);
+  const shipMetrics = getOrbitalShipCosmicMetrics(game);
+  if (shipMetrics.operational && shipMetrics.tributeBonusMult > 1) {
+    credits = Math.round(credits * shipMetrics.tributeBonusMult);
+    science = Math.round(science * shipMetrics.tributeBonusMult);
+    spirit = Math.round(spirit * shipMetrics.tributeBonusMult);
+  }
   mechCore = Math.min(12, mechCore);
 
   game.addItem?.('credits', credits);
@@ -1186,11 +1427,262 @@ export function collectCosmicTribute(game) {
 
   game.audio?.play('coin');
   const mechStr = mechCore > 0 ? `、+${mechCore} 机甲核` : '';
+  const shipStr = shipMetrics.operational && shipMetrics.tributeBonusMult > 1
+    ? `（含【${shipMetrics.name}】星海护航 ×${shipMetrics.tributeBonusMult.toFixed(2)}）`
+    : '';
   game.addLog?.(
-    `🌌 诸天星域每日朝贡（${count} 处外域领地）：+${credits} 灵币、+${science} 科研、+${spirit} 纯化灵石${mechStr}！`,
+    `🌌 诸天星域每日朝贡（${count} 处外域领地）${shipStr}：+${credits} 灵币、+${science} 科研、+${spirit} 纯化灵石${mechStr}！`,
     'gold'
   );
   return { count, credits, science, spirit, mechCore };
+}
+
+/** 巡天母舰跨星域跃迁：在已解锁星图尺度（0..maxScale）间跃迁并锚定悬停节点 */
+export function warpOrbitalShipToScale(game, targetScale = 0, targetNodeId = null) {
+  const cosmos = ensureCosmicState(game);
+  const metrics = getOrbitalShipCosmicMetrics(game);
+  if (!metrics.operational && !game?._devGodMode) {
+    game?.toast?.('🛸 尚未建成可运转的轨道【巡天母舰】（请先在轨道船坞装齐舰桥/龙骨模块）！', 'warn');
+    return { ok: false, reason: 'ship_not_operational', metrics };
+  }
+
+  const s = Math.max(0, Math.floor(Number(targetScale) || 0));
+  if (s > cosmos.maxScale) {
+    game?.toast?.(`🌌 尚未破界抵达第 ${s} 重星域（当前最高尺度：${getScaleMeta(cosmos.maxScale).name}）！`, 'warn');
+    return { ok: false, reason: 'scale_locked', targetScale: s, maxScale: cosmos.maxScale };
+  }
+
+  const dist = Math.abs(s - metrics.currentScale);
+  if (dist > 0 && !metrics.hasWarp && !game?._devGodMode) {
+    game?.toast?.(`🛸 【${metrics.name}】尚未装配曲率跃迁引擎，无法进行跨星域跃迁！`, 'warn');
+    return { ok: false, reason: 'no_warp_engine', metrics };
+  }
+  if (dist > 0 && dist > metrics.warpRange && !game?._devGodMode) {
+    game?.toast?.(`🛸 跃迁跨度（${dist} 重星域）超出【${metrics.name}】当前曲率航程（${metrics.warpRange}），请增配曲率引擎聚变堆！`, 'warn');
+    return { ok: false, reason: 'out_of_warp_range', dist, warpRange: metrics.warpRange };
+  }
+
+  const fuelCost = dist > 0
+    ? { battery: Math.min(12, dist * 2), spirit_stone: Math.min(24, dist * 4) }
+    : { battery: 0, spirit_stone: 0 };
+
+  if (dist > 0 && !game?._devGodMode) {
+    const inv = game?.inv || {};
+    const lack = [];
+    if ((inv.battery || 0) < fuelCost.battery) lack.push(`聚灵电池 ${Math.floor(inv.battery || 0)}/${fuelCost.battery}`);
+    if ((inv.spirit_stone || 0) < fuelCost.spirit_stone) lack.push(`纯化灵石 ${Math.floor(inv.spirit_stone || 0)}/${fuelCost.spirit_stone}`);
+    if (lack.length > 0) {
+      game?.toast?.(`🔋 曲率跃迁燃料不足：${lack.join(' · ')}！`, 'warn');
+      return { ok: false, reason: 'insufficient_fuel', fuelCost };
+    }
+    inv.battery = Math.max(0, (inv.battery || 0) - fuelCost.battery);
+    inv.spirit_stone = Math.max(0, (inv.spirit_stone || 0) - fuelCost.spirit_stone);
+  }
+
+  const nodes = getCosmicNodes(game, s);
+  let targetNode = null;
+  if (typeof targetNodeId === 'string' && targetNodeId) {
+    targetNode = nodes.find(n => n && n.id === targetNodeId) || null;
+  }
+  if (!targetNode) {
+    targetNode = nodes.find(n => n && (n.isHome || n.id === 'capital' || n.faction === 'player')) || nodes[0] || null;
+  }
+
+  const resolvedNodeId = targetNode?.id || (s === 0 ? 'capital' : `s${s}_home`);
+  const nodeName = targetNode?.name || getScaleMeta(s).name;
+  cosmos.orbitalShipLocation = {
+    scale: s,
+    nodeId: resolvedNodeId,
+    warpedAtDay: Math.max(1, Math.floor(Number(game?.day) || 1)),
+  };
+
+  if (game?.vehicles?.orbitalShip && typeof game.vehicles.orbitalShip === 'object') {
+    game.vehicles.orbitalShip.scaleIndex = s;
+    game.vehicles.orbitalShip.nodeId = resolvedNodeId;
+    game.vehicles.orbitalShip.hoveringContinent = s === 0;
+    game.vehicles.orbitalShip.warps = (Number(game.vehicles.orbitalShip.warps) || 0) + (dist > 0 ? 1 : 0);
+    game.vehicles.orbitalShip.currentScale = s;
+    game.vehicles.orbitalShip.dockedScale = s;
+    game.vehicles.orbitalShip.currentNodeId = resolvedNodeId;
+    game.vehicles.orbitalShip.status = 'orbiting';
+  }
+
+  const meta = getScaleMeta(s);
+  game?.audio?.play?.('formation_hum');
+  game?.toast?.(`🛸 【${metrics.name}】曲率跃迁抵达【${meta.shortName} · ${nodeName}】进入悬停轨位！`, 'good');
+  game?.addLog?.(`🛸 巡天母舰跃迁：【${metrics.name}】锚定于【${meta.name} · ${nodeName}】上空（远征后勤 -15%，可发动跨星域悬停支援）！`, 'gold');
+  return {
+    ok: true,
+    scale: s,
+    nodeId: resolvedNodeId,
+    nodeName,
+    fuelCost,
+    metrics: getOrbitalShipCosmicMetrics(game),
+  };
+}
+
+/** 巡天母舰跨星域悬停支援（轨道光矛压制 / 空投精锐增援 / 星穹护盾灌注） */
+export function deployOrbitalShipSupport(game, mode = 'orbital_barrage', opts = {}) {
+  const cosmos = ensureCosmicState(game);
+  const metrics = getOrbitalShipCosmicMetrics(game);
+  if (!metrics.operational && !game?._devGodMode) {
+    game?.toast?.('🛸 巡天母舰尚未启航，无法提供轨道支援！', 'warn');
+    return { ok: false, reason: 'ship_not_operational' };
+  }
+
+  const validModes = new Set(['orbital_barrage', 'drop_reinforcements', 'shield_overwatch']);
+  const safeMode = validModes.has(mode) ? mode : 'orbital_barrage';
+  const now = Number(game?.elapsed || 0);
+  const cdSec = 12;
+  const ignoreCd = !!(opts && opts.ignoreCooldown && game?._devGodMode);
+  if (!ignoreCd && now - cosmos.lastOrbitalSupportAt < cdSec) {
+    const left = Math.ceil(cdSec - (now - cosmos.lastOrbitalSupportAt));
+    game?.toast?.(`⏳ 【${metrics.name}】轨道充能冷却中（剩余 ${left}s）！`, 'warn');
+    return { ok: false, reason: 'cooldown', cooldownLeft: left };
+  }
+
+  const curDay = Math.max(1, Math.floor(Number(game?.day) || 1));
+  const scale = Number.isFinite(Number(opts?.scale))
+    ? Math.max(0, Math.floor(Number(opts.scale)))
+    : metrics.currentScale;
+
+  if (safeMode === 'orbital_barrage') {
+    if (!metrics.hasLance && metrics.powerBonus < 60 && !game?._devGodMode) {
+      game?.toast?.(`☄️ 【${metrics.name}】尚未装配船首轨道光矛舱！`, 'warn');
+      return { ok: false, reason: 'no_orbital_lance' };
+    }
+    const targetNode = opts?.node || null;
+    if (targetNode && (targetNode.isApexTrial || targetNode.id === 'apex_trial')) {
+      game?.toast?.('🌌 【万界归源 · 终极试炼】受混沌法则庇护，轨道远程轰炸无效，请掌门亲率旗舰迎战！', 'warn');
+      return { ok: false, reason: 'apex_trial_immune' };
+    }
+    cosmos.lastOrbitalSupportAt = now;
+    const damage = Math.max(260, metrics.lanceDamage || 320);
+
+    if (targetNode && targetNode.faction !== 'player') {
+      const prevGarrison = Math.max(1, Number(targetNode.garrison) || 10);
+      const cutFrac = Math.max(0.18, metrics.siegeReduction || 0.22);
+      const reduced = Math.max(1, Math.round(prevGarrison * cutFrac));
+      targetNode.garrison = Math.max(1, prevGarrison - reduced);
+      cosmos.orbitalSupportBuff = {
+        mode: safeMode,
+        scale,
+        nodeId: targetNode.id || null,
+        dmgMult: 1.25,
+        shieldBonus: 0,
+        expiresDay: curDay + 1,
+      };
+      game?.audio?.play?.('orbital_lance_impact');
+      game?.toast?.(`☄️ 【${metrics.name}】轨道光矛倾泻！【${targetNode.name}】守军重创 -${reduced}（剩余 ${targetNode.garrison}）！`, 'good');
+      game?.addLog?.(`☄️ 巡天母舰火力压制：【${metrics.name}】对【${targetNode.name}】发动轨道光矛打击，削弱守军 ${reduced}！`, 'gold');
+      return { ok: true, mode: safeMode, scale, nodeId: targetNode.id, garrisonReduced: reduced, remainingGarrison: targetNode.garrison, damage };
+    }
+
+    // 大陆实景轨道火力支援：若传入坐标 (x, y) 且存在表世界敌人则直接结算范围打击
+    let enemiesHit = 0;
+    const radius = Math.max(120, Number(opts?.radius) || 160);
+    if (Number.isFinite(opts?.x) && Number.isFinite(opts?.y) && Array.isArray(game?.enemies?.surface)) {
+      for (const en of game.enemies.surface) {
+        if (!en || en.hp <= 0) continue;
+        if (Math.hypot(en.x - opts.x, en.y - opts.y) <= radius) {
+          en.hp = Math.max(0, en.hp - damage);
+          en.hitFlash = 0.28;
+          enemiesHit++;
+        }
+      }
+      game?.spawnParticles?.(opts.x, opts.y, '#38bdf8', 18);
+    }
+    cosmos.orbitalSupportBuff = {
+      mode: safeMode,
+      scale,
+      nodeId: metrics.currentNodeId,
+      dmgMult: 1.25,
+      shieldBonus: 0,
+      expiresDay: curDay + 1,
+    };
+    game?.audio?.play?.('orbital_lance_impact');
+    game?.toast?.(`☄️ 【${metrics.name}】轨道光矛支援落定！伤害 ${damage}（波及 ${enemiesHit} 敌）！`, 'good');
+    return { ok: true, mode: safeMode, scale, damage, radius, enemiesHit };
+  }
+
+  if (safeMode === 'drop_reinforcements') {
+    if (!metrics.hasDropPod && metrics.crewCount < 1 && !game?._devGodMode) {
+      game?.toast?.(`🪂 【${metrics.name}】尚未装配空投登陆舱或未派驻门人！`, 'warn');
+      return { ok: false, reason: 'no_drop_pod' };
+    }
+    cosmos.lastOrbitalSupportAt = now;
+    let healedCount = 0;
+    for (const d of (game?.disciples || [])) {
+      if (!d || d.hp <= 0 || d.dead) continue;
+      const heal = Math.round((d.maxHp || 100) * 0.35);
+      d.hp = Math.min(d.maxHp || 100, d.hp + heal);
+      d.mood = Math.min(100, (d.mood || 80) + 15);
+      healedCount++;
+    }
+    if (game?.player && game.player.hp > 0) {
+      game.player.hp = Math.min(game.player.maxHp || 110, game.player.hp + 45);
+      game.player.qi = Math.min(game.player.maxQi || 100, (game.player.qi || 0) + 45);
+    }
+    cosmos.orbitalSupportBuff = {
+      mode: safeMode,
+      scale,
+      nodeId: metrics.currentNodeId,
+      dmgMult: 1.22,
+      shieldBonus: 0,
+      expiresDay: curDay + 1,
+    };
+    game?.audio?.play?.('drop_pod_boom');
+    game?.toast?.(`🪂 【${metrics.name}】轨道空投补给舱着陆！全军气血与士气大振（${healedCount} 名门人受援）！`, 'good');
+    game?.addLog?.(`🪂 巡天母舰空投支援：【${metrics.name}】投放灵能补给舱，恢复 ${healedCount} 名门人战力并开启远征攻势 +22%！`, 'gold');
+    return { ok: true, mode: safeMode, scale, healedCount, dmgMult: 1.22 };
+  }
+
+  // shield_overwatch: 星穹悬停护盾灌注
+  cosmos.lastOrbitalSupportAt = now;
+  const shieldGrant = Math.max(160, Math.round((metrics.shieldBonus || 240) * 0.55));
+  let formationRestored = 0;
+  if (game?.sectFormation && game.sectFormation.active && game.sectFormation.maxShield > 0) {
+    const before = Number(game.sectFormation.shield) || 0;
+    game.sectFormation.shield = Math.min(game.sectFormation.maxShield, before + shieldGrant);
+    game.sectFormation.hitCooldown = 0;
+    formationRestored = Number((game.sectFormation.shield - before).toFixed(2));
+  }
+  cosmos.orbitalSupportBuff = {
+    mode: safeMode,
+    scale,
+    nodeId: metrics.currentNodeId,
+    dmgMult: 1.0,
+    shieldBonus: shieldGrant,
+    expiresDay: curDay + 1,
+  };
+  game?.audio?.play?.('formation_hum');
+  game?.toast?.(`🛡️ 【${metrics.name}】开启星穹悬停护盾支援（+${shieldGrant} 轨道护盾投影）！`, 'good');
+  game?.addLog?.(`🛡️ 巡天母舰护界支援：【${metrics.name}】降下星穹护盾光幕（护山阵盾回充 +${Math.round(formationRestored)}）！`, 'gold');
+  return { ok: true, mode: safeMode, scale, shieldGrant, formationRestored };
+}
+
+/** 供 UI 与船坞面板读取的巡天母舰星域态势总览 */
+export function getOrbitalShipSupportSummary(game) {
+  const cosmos = ensureCosmicState(game);
+  const metrics = getOrbitalShipCosmicMetrics(game);
+  const now = Number(game?.elapsed || 0);
+  const cooldownLeft = Math.max(0, Math.ceil(12 - (now - cosmos.lastOrbitalSupportAt)));
+  const reachableScales = [];
+  if (metrics.operational) {
+    for (let s = 0; s <= cosmos.maxScale; s++) {
+      const dist = Math.abs(s - metrics.currentScale);
+      if (dist === 0 || (metrics.hasWarp && dist <= metrics.warpRange)) {
+        reachableScales.push({ scale: s, name: getScaleMeta(s).name, shortName: getScaleMeta(s).shortName, dist });
+      }
+    }
+  }
+  return {
+    ...metrics,
+    cooldownLeft,
+    ready: metrics.operational && cooldownLeft <= 0,
+    reachableScales,
+    activeBuff: metrics.supportActive ? { ...cosmos.orbitalSupportBuff } : null,
+  };
 }
 
 // ============================================================================
@@ -2504,6 +2996,45 @@ export function renderCosmicCanvas(canvas, game, scaleIndex = 0, selectedNodeId 
         const pos = getNodeDisplayPos(n, meta.visualMode, elapsed);
         drawMegastructureRings(ctx, pos.x, pos.y, n, elapsed);
       }
+    }
+  }
+
+  // v3.0：若轨道【巡天母舰】正悬停于当前星图尺度，绘制发光轨道跃迁环与旗舰徽标
+  const shipMetrics = getOrbitalShipCosmicMetrics(game);
+  if (shipMetrics.operational && shipMetrics.currentScale === scaleIndex) {
+    const anchor = nodes.find(n => n && n.id === shipMetrics.currentNodeId)
+      || nodes.find(n => n && (n.isHome || n.id === 'capital' || n.faction === 'player'))
+      || nodes[0];
+    if (anchor) {
+      const pos = getNodeDisplayPos(anchor, meta.visualMode, elapsed);
+      const orbitAng = elapsed * 1.1;
+      const sx = pos.x + Math.cos(orbitAng) * 26;
+      const sy = pos.y + Math.sin(orbitAng) * 18;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 249, 215, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.y, 26, 18, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // 巡天母舰像素棱形剪影
+      ctx.fillStyle = '#38f9d7';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 6);
+      ctx.lineTo(sx + 9, sy);
+      ctx.lineTo(sx, sy + 5);
+      ctx.lineTo(sx - 9, sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.font = 'bold 10px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(`🛸 ${shipMetrics.name}`, pos.x, pos.y - 36);
+      ctx.restore();
     }
   }
 

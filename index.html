@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=291" />
+  <link rel="stylesheet" href="css/style.css?v=310" />
 </head>
 <body>
   <!-- 主游戏画布 -->
@@ -21,6 +21,7 @@
 
       <div id="titleMainMenu" class="title-menu-stack">
         <button id="btnRevealSetup" class="btn-primary btn-lg title-menu-btn">✦ 踏入灵域 · 启程</button>
+        <button id="btnOpenCoopTitle" class="btn-secondary btn-lg title-menu-btn coop-hero-btn">🌐 多人联机 · 邀友开黑</button>
         <button id="btnContinueSave" class="btn-secondary btn-lg title-menu-btn hidden">↺ 继续宗门征程</button>
         <button id="btnOpenSaveCenterTitle" class="btn-secondary btn-lg title-menu-btn">📂 读取存档</button>
         <button id="btnWatchIntro" class="btn-ghost-title title-menu-btn">🎬 观赏开场序章</button>
@@ -62,7 +63,7 @@
       </div>
 
       <div class="title-controls-hint">
-        <code>WASD</code> 移动 · <code>左键</code> 交互 · <code>E</code> 卷轴 · <code>Esc</code> 菜单 · <code>?</code> 快捷键
+        <code>WASD</code> 移动 · <code>Space</code> 闪避翻滚 · <code>左键</code> 挥剑/交互 · <code>Enter</code> 联机聊天 · <code>E</code> 卷轴
       </div>
     </div>
     <div class="live-preview-badge">✦ 实时宗门灵域画卷 · 昼夜流转</div>
@@ -109,6 +110,10 @@
       <span id="bloodMoonLabel">🩸 <b>血月将至</b></span> · <span id="bloodMoonCountdown">00:30</span>
     </div>
 
+    <!-- v3.0 宇宙舰队临凡 & 天机袭击微条（仅事件触发时显现，Day-1 彻底隐藏） -->
+    <div id="orbitalDescentRibbon" class="alert-ribbon orbital-alert-ribbon hidden"></div>
+    <div id="raidDirectorRibbon" class="alert-ribbon raid-alert-ribbon hidden"></div>
+
     <!-- 状态效果浮标（仅激活时显示） -->
     <div id="statusEffectsRow" class="status-effects-row"></div>
   </div>
@@ -146,7 +151,8 @@
         </div>
       </div>
       <div class="clock-row-save">
-        <button id="btnSaveQuick" class="clock-save-btn" title="宗门存读档中心（6槽位 · F5快存 · F8快读）">💾 存读档</button>
+        <button id="btnCoopHud" class="clock-coop-btn" title="多人实时联机共修（支持创建房间与复制链接邀好友同游）">🌐 联机</button>
+        <button id="btnSaveQuick" class="clock-save-btn" title="宗门存读档中心（6槽位 · F5快存 · F8快读）">💾 存档</button>
         <button id="btnOpenPauseMenu" class="clock-menu-btn" title="系统与暂停菜单 [Esc]">⚙ 菜单</button>
       </div>
     </div>
@@ -212,6 +218,21 @@
 
   <!-- 底部居中：10格行囊同步快捷工具栏 + 1枚卷轴入口钮 -->
   <footer id="bottomHud" class="hidden">
+    <div id="coopChatBar" class="coop-chat-bar hidden">
+      <div class="coop-quick-signals">
+        <button type="button" class="coop-sig-btn" data-sig="⚔️ 集火！">⚔ 集火！</button>
+        <button type="button" class="coop-sig-btn" data-sig="🏠 来建家">🏠 来建家</button>
+        <button type="button" class="coop-sig-btn" data-sig="🚗 开战车！">🚗 开战车！</button>
+        <button type="button" class="coop-sig-btn" data-sig="🆘 救命！">🆘 救命！</button>
+      </div>
+      <div class="coop-chat-input-row">
+        <input id="coopChatInput" type="text" maxlength="48" placeholder="发送头顶气泡消息... [Enter发送 / Esc关闭]" autocomplete="off" />
+        <button type="button" id="btnCoopChatSend" class="btn-primary btn-sm">发送</button>
+        <button type="button" id="btnCoopChatClose" class="btn-secondary btn-sm" title="关闭聊天条">✕</button>
+      </div>
+    </div>
+    <div id="edictQuickbar" class="edict-quickbar hidden"></div>
+    <div id="vehicleHudBar" class="vehicle-hud-bar hidden"></div>
     <div id="interactionPrompt" class="interaction-prompt hidden"></div>
     <div id="contextHintBar" class="context-hint hidden"></div>
     <div class="bottom-toolbar-wrap">
@@ -320,8 +341,8 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=291"></script>
-  <script type="module" src="js/devconsole.js?v=291"></script>
-  <script type="module" src="js/feedback.js?v=291"></script>
+  <script type="module" src="js/game.js?v=310"></script>
+  <script type="module" src="js/devconsole.js?v=310"></script>
+  <script type="module" src="js/feedback.js?v=310"></script>
 </body>
 </html>

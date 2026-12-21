@@ -149,6 +149,9 @@ export class PixelSpriteBank {
     this.units = {};
     this.items = {};
     this.fx = {};
+    this.megastructures = {};
+    this.vehicleParts = {};
+    this.shipModules = {};
     this._itemDataUrls = {};
     this._unitDataUrls = {};
     this._buildAll();
@@ -166,6 +169,8 @@ export class PixelSpriteBank {
     this._buildUnits();
     this._buildItems();
     this._buildFx();
+    this._buildMegastructures();
+    this._buildVehicleSprites();
   }
 
   // 返回 16×16 道具/工具/武器像素离屏 Canvas 精灵（供传送带、无人机与 UI 高清渲染）
@@ -176,7 +181,28 @@ export class PixelSpriteBank {
       : key === 'hoe' ? 'tool_hoe'
       : key === 'fish' ? 'tool_fish'
       : key;
-    return this.items[alias] || this.items[key] || this.buildings[key] || this.props[key] || null;
+    return this.items[alias] || this.items[key] || this.vehicleParts[key] || this.shipModules[key] || this.buildings[key] || this.props[key] || null;
+  }
+
+  // 返回多格分阶段巨构精灵（stage: 1 奠基 | 2 龙骨 | 3 竣工）
+  getMegastructureSprite(id, stage = 3, frame2 = 0) {
+    if (!id) return null;
+    const st = Math.max(1, Math.min(3, Math.round(stage || 3)));
+    const f = frame2 % 2;
+    if (st >= 3) {
+      return this.megastructures[`${id}_s3_${f}`] || this.megastructures[`${id}_s3_0`] || this.megastructures[id] || null;
+    }
+    return this.megastructures[`${id}_s${st}`] || this.megastructures[id] || null;
+  }
+
+  getVehiclePartSprite(partId) {
+    if (!partId) return null;
+    return this.vehicleParts[partId] || this.items[partId] || this.vehicleParts.chassis || null;
+  }
+
+  getShipModuleSprite(modId) {
+    if (!modId) return null;
+    return this.shipModules[modId] || this.items[modId] || this.shipModules.hull || null;
   }
 
   // 返回角色/敌人/灵兽/Boss 像素 PNG DataURL（自动缓存，供万象录妖魔图鉴直接展示！）
@@ -814,6 +840,78 @@ export class PixelSpriteBank {
       });
     }
     this.tiles.poison_moat = this.tiles.poison_moat_0;
+
+    // 14) v3.0 三种永久改造地形（焦熔晶坑 glassed_crater / 填海灵土 reclaimed_land / 地脉裂隙 spirit_rift — 无缝4变体零硬边！）
+    for (let v = 0; v < 4; v++) {
+      // 14a) 焦熔晶坑 (glassed_crater — 天基光矛灼烧山脉后的黑曜玻璃化熔岩坑面 + 微弱紫橘晶纹！)
+      this.tiles[`glassed_crater_${v}`] = makeSprite(32, 32, (ctx) => {
+        px(ctx, 0, 0, 32, 32, '#241f2b');
+        for (let y = 0; y < 32; y += 2) {
+          for (let x = 0; x < 32; x += 2) {
+            const h = hashPx(x, y, 911 + v * 67);
+            if (h < 0.22) px(ctx, x, y, 2, 2, '#1a1621');
+            else if (h > 0.84) px(ctx, x, y, 2, 2, '#332c3e');
+          }
+        }
+        // 玻璃化环形冷却熔痕与暗红余烬细缝
+        const cx = 12 + (v % 2) * 8;
+        const cy = 12 + Math.floor(v / 2) * 8;
+        pxRing(ctx, cx, cy, 8, 6, 6, 4.5, '#3b3347');
+        pxLine(ctx, 6 + v * 2, 8, 22 - v * 2, 24, '#14111a', 2);
+        pxLine(ctx, 7 + v * 2, 8, 21 - v * 2, 23, v % 2 === 0 ? '#ea580c' : '#9333ea', 1);
+        // 细碎晶化反光点
+        px(ctx, 9 + v * 4, 11 + (v % 2) * 6, 2, 1, '#c084fc');
+        px(ctx, 21 - v * 3, 19 - (v % 2) * 4, 2, 1, '#fb923c');
+        px(ctx, 14 + v * 2, 15, 1, 1, '#fef08a');
+      });
+
+      // 14b) 填海灵土 (reclaimed_land — 蒸海填土而成的新生温润沙金灵壤 + 灵盐微晶与初萌嫩草！)
+      this.tiles[`reclaimed_land_${v}`] = makeSprite(32, 32, (ctx) => {
+        px(ctx, 0, 0, 32, 32, '#8b7d5b');
+        for (let y = 0; y < 32; y += 2) {
+          for (let x = 0; x < 32; x += 2) {
+            const h = hashPx(x, y, 947 + v * 73);
+            if (h < 0.20) px(ctx, x, y, 2, 2, '#7a6d4e');
+            else if (h > 0.82) px(ctx, x, y, 2, 2, '#9c8e6b');
+          }
+        }
+        // 干涸水纹泥沙脉络
+        pxEllipse(ctx, 10 + v * 3, 14 + (v % 2) * 5, 6, 3.5, '#9e906d');
+        px(ctx, 6 + v * 2, 22 - v * 2, 8, 1, '#6f6346');
+        // 灵盐微晶与新生嫩绿芽点
+        px(ctx, 18 + (v % 2) * 5, 9 + v * 2, 2, 1, '#ccfbf1');
+        px(ctx, 8 + v * 4, 24 - (v % 2) * 3, 2, 2, '#547e53');
+        px(ctx, 9 + v * 4, 23 - (v % 2) * 3, 1, 1, '#86efac');
+      });
+
+      // 14c) 地脉裂隙 (spirit_rift — 移山碎岳显露的玄岩地脉裂谷 + 璀璨青玉灵能裂纹！)
+      this.tiles[`spirit_rift_${v}`] = makeSprite(32, 32, (ctx) => {
+        px(ctx, 0, 0, 32, 32, '#1b2636');
+        for (let y = 0; y < 32; y += 2) {
+          for (let x = 0; x < 32; x += 2) {
+            const h = hashPx(x, y, 983 + v * 59);
+            if (h < 0.22) px(ctx, x, y, 2, 2, '#131c29');
+            else if (h > 0.84) px(ctx, x, y, 2, 2, '#273549');
+          }
+        }
+        // 纵横发亮地脉灵隙（玄深沟壑 + 青玉脉动核心！）
+        const x1 = 4 + (v % 2) * 4;
+        const y1 = 6 + Math.floor(v / 2) * 5;
+        const x2 = 26 - (v % 2) * 4;
+        const y2 = 25 - Math.floor(v / 2) * 4;
+        pxLine(ctx, x1, y1, 16, 16, '#09111c', 4);
+        pxLine(ctx, 16, 16, x2, y2, '#09111c', 4);
+        pxLine(ctx, x1, y1, 16, 16, '#0d9488', 2);
+        pxLine(ctx, 16, 16, x2, y2, '#14b8a6', 2);
+        pxLine(ctx, x1 + 1, y1, 16, 16, '#38f9d7', 1);
+        pxLine(ctx, 16, 16, x2 - 1, y2, '#a5f3fc', 1);
+        px(ctx, 15, 15, 3, 3, '#38f9d7');
+        px(ctx, 16, 16, 1, 1, '#ffffff');
+      });
+    }
+    this.tiles.glassed_crater = this.tiles.glassed_crater_0;
+    this.tiles.reclaimed_land = this.tiles.reclaimed_land_0;
+    this.tiles.spirit_rift = this.tiles.spirit_rift_0;
   }
 
   // =========================================================================
@@ -4729,6 +4827,256 @@ export class PixelSpriteBank {
       px(ctx, 3, 4, 2, 1, '#a7f3d0');
       px(ctx, 11, 11, 2, 1, '#fde047');
     });
+
+    // ===== v3.0 33 枚全新 16×16 专属像素道具图标（医疗4 / 拆解零件6 / 赛博义体8 / 武器改装5 / 战车与母舰模块10）=====
+    // --- A. 深度医疗品 (4) ---
+    this.items.hemostatic_bandage = mk('#1a0c0c', (ctx) => {
+      px(ctx, 2, 4, 12, 8, '#e2e8f0');
+      px(ctx, 3, 5, 10, 6, '#f8fafc');
+      px(ctx, 4, 4, 2, 8, '#cbd5e1'); px(ctx, 10, 4, 2, 8, '#cbd5e1');
+      px(ctx, 7, 5, 2, 6, '#dc2626'); px(ctx, 5, 7, 6, 2, '#dc2626'); // 止血红十字
+      px(ctx, 7, 7, 2, 2, '#fecaca');
+    });
+    this.items.antiseptic_elixir = mk('#071814', (ctx) => {
+      px(ctx, 6, 1, 4, 3, '#b45309'); px(ctx, 7, 1, 2, 1, '#facc15'); // 丹瓶金塞
+      px(ctx, 5, 4, 6, 2, '#cbd5e1');
+      px(ctx, 3, 6, 10, 8, '#0f766e');
+      px(ctx, 4, 7, 8, 6, '#14b8a6');
+      px(ctx, 5, 8, 6, 4, '#38f9d7');
+      px(ctx, 5, 7, 2, 3, '#ffffff');
+      px(ctx, 8, 10, 2, 2, '#a7f3d0');
+    });
+    this.items.bone_splint = mk('#181007', (ctx) => {
+      pxLine(ctx, 3, 13, 13, 3, '#92400e', 4);
+      pxLine(ctx, 3, 13, 13, 3, '#d97706', 2);
+      px(ctx, 5, 8, 4, 3, '#f8fafc'); // 固定白绷带绑箍
+      px(ctx, 8, 5, 4, 3, '#e2e8f0');
+      px(ctx, 6, 9, 2, 1, '#94a3b8');
+    });
+    this.items.meridian_salve = mk('#1a0d06', (ctx) => {
+      px(ctx, 3, 6, 10, 8, '#7c2d12'); // 紫檀青玉温脉膏盒
+      px(ctx, 4, 7, 8, 6, '#b45309');
+      px(ctx, 4, 4, 8, 3, '#e9c46a');
+      px(ctx, 5, 5, 6, 2, '#f97316'); // 暖橘温脉灵膏
+      px(ctx, 6, 5, 4, 1, '#fef08a');
+      px(ctx, 7, 2, 2, 2, '#fb923c'); // 温热灵气缕
+    });
+
+    // --- B. 颗粒拆解零件 (6) ---
+    this.items.copper_wire = mk('#1a0c05', (ctx) => {
+      pxRing(ctx, 8, 8, 6, 5, 3.2, 2.5, '#b45309');
+      pxRing(ctx, 8, 8, 5.2, 4.2, 3.6, 2.8, '#ea580c');
+      px(ctx, 4, 5, 3, 2, '#fdba74');
+      px(ctx, 11, 11, 3, 2, '#f97316'); // 露头铜线尾
+    });
+    this.items.circuit_board = mk('#061a10', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#065f46');
+      px(ctx, 3, 3, 10, 10, '#047857');
+      px(ctx, 5, 5, 5, 5, '#1e293b'); // 黑色主芯片
+      px(ctx, 6, 6, 3, 3, '#334155');
+      px(ctx, 3, 7, 2, 1, '#facc15'); px(ctx, 10, 7, 3, 1, '#facc15'); // 金色走线
+      px(ctx, 7, 3, 1, 2, '#38f9d7'); px(ctx, 7, 10, 1, 3, '#facc15');
+      px(ctx, 11, 3, 2, 2, '#facc15');
+    });
+    this.items.steel_bearing = mk('#0c1118', (ctx) => {
+      pxRing(ctx, 8, 8, 6.2, 6.2, 3.5, 3.5, '#64748b');
+      pxRing(ctx, 8, 8, 5.4, 5.4, 4.2, 4.2, '#cbd5e1');
+      px(ctx, 7, 3, 2, 2, '#ffffff'); px(ctx, 7, 11, 2, 2, '#94a3b8');
+      px(ctx, 3, 7, 2, 2, '#e2e8f0'); px(ctx, 11, 7, 2, 2, '#e2e8f0');
+    });
+    this.items.servo_motor = mk('#0b101a', (ctx) => {
+      px(ctx, 3, 4, 10, 9, '#334155');
+      px(ctx, 4, 5, 8, 7, '#475569');
+      px(ctx, 5, 2, 6, 3, '#b45309'); px(ctx, 7, 1, 2, 3, '#facc15'); // 伺服转轴
+      px(ctx, 5, 7, 6, 3, '#ea580c'); // 铜绕组
+      px(ctx, 6, 8, 4, 1, '#38f9d7');
+    });
+    this.items.power_cell = mk('#07131d', (ctx) => {
+      px(ctx, 4, 3, 8, 11, '#1e293b');
+      px(ctx, 5, 4, 6, 9, '#0284c7');
+      px(ctx, 6, 1, 4, 2, '#facc15'); // 正极铜帽
+      px(ctx, 6, 6, 4, 2, '#38f9d7');
+      px(ctx, 6, 9, 4, 2, '#a5f3fc');
+      px(ctx, 7, 6, 2, 4, '#ffffff');
+    });
+    this.items.vein_microchip = mk('#070d1e', (ctx) => {
+      px(ctx, 4, 4, 8, 8, '#1e1b4b');
+      px(ctx, 5, 5, 6, 6, '#312e81');
+      // 四侧鎏金针脚
+      for (const p0 of [5, 8, 10]) {
+        px(ctx, p0, 2, 1, 2, '#facc15'); px(ctx, p0, 12, 1, 2, '#facc15');
+        px(ctx, 2, p0, 2, 1, '#facc15'); px(ctx, 12, p0, 2, 1, '#facc15');
+      }
+      px(ctx, 6, 6, 4, 4, '#38f9d7'); // 灵脉晶芯
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+
+    // --- C. 8 项赛博灵枢义体芯片 ---
+    const mkBionic = (coreCol, accentCol, drawInner) => mk('#080d18', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#1e293b');
+      px(ctx, 3, 3, 10, 10, '#334155');
+      px(ctx, 2, 2, 3, 1, '#e9c46a'); px(ctx, 11, 2, 3, 1, '#e9c46a');
+      px(ctx, 2, 13, 3, 1, '#e9c46a'); px(ctx, 11, 13, 3, 1, '#e9c46a');
+      px(ctx, 4, 4, 8, 8, '#0f172a');
+      drawInner(ctx, coreCol, accentCol);
+    });
+    this.items.bionic_night_eye = mkBionic('#10b981', '#38f9d7', (ctx, c, a) => {
+      pxEllipse(ctx, 8, 8, 4.2, 3, c);
+      pxEllipse(ctx, 8, 8, 2.2, 2.2, a);
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.items.bionic_exo_tendon = mkBionic('#f97316', '#facc15', (ctx, c, a) => {
+      pxLine(ctx, 5, 11, 8, 5, c, 2);
+      pxLine(ctx, 8, 5, 11, 11, a, 2);
+      px(ctx, 7, 4, 2, 2, '#ffffff');
+    });
+    this.items.bionic_em_shield = mkBionic('#0284c7', '#38bdf8', (ctx, c, a) => {
+      px(ctx, 5, 4, 6, 6, c);
+      px(ctx, 6, 10, 4, 2, a);
+      px(ctx, 6, 5, 4, 4, a);
+      px(ctx, 7, 6, 2, 2, '#ffffff');
+    });
+    this.items.bionic_stealth_dampener = mkBionic('#6d28d9', '#c084fc', (ctx, c, a) => {
+      pxRing(ctx, 8, 8, 3.8, 3.8, 2, 2, c);
+      px(ctx, 5, 8, 6, 1, a);
+      px(ctx, 7, 6, 2, 4, '#38f9d7');
+    });
+    this.items.bionic_neural_overclock = mkBionic('#e11d48', '#facc15', (ctx, c, a) => {
+      px(ctx, 7, 4, 3, 4, a);
+      px(ctx, 5, 7, 6, 2, '#ffffff');
+      px(ctx, 6, 9, 3, 3, c);
+    });
+    this.items.bionic_dantian_cell = mkBionic('#0d9488', '#fef08a', (ctx, c, a) => {
+      pxEllipse(ctx, 8, 8, 3.5, 3.5, c);
+      pxEllipse(ctx, 8, 8, 2, 2, a);
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.items.bionic_nano_hemostat = mkBionic('#dc2626', '#fb7185', (ctx, c, a) => {
+      px(ctx, 7, 4, 2, 8, c); px(ctx, 4, 7, 8, 2, c);
+      px(ctx, 7, 6, 2, 4, a); px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.items.bionic_portable_furnace = mkBionic('#ea580c', '#fde047', (ctx, c, a) => {
+      px(ctx, 5, 7, 6, 5, c);
+      px(ctx, 6, 5, 4, 5, a);
+      px(ctx, 7, 6, 2, 3, '#ffffff');
+    });
+
+    // --- D. 5 种武器/法宝改装配件 ---
+    this.items.mod_silencer = mk('#0a0e16', (ctx) => {
+      px(ctx, 2, 6, 12, 4, '#334155');
+      px(ctx, 3, 6, 10, 2, '#64748b');
+      px(ctx, 5, 6, 1, 4, '#0f172a'); px(ctx, 8, 6, 1, 4, '#0f172a'); px(ctx, 11, 6, 1, 4, '#0f172a');
+      px(ctx, 2, 7, 2, 2, '#38f9d7');
+    });
+    this.items.mod_ext_mag = mk('#120d08', (ctx) => {
+      px(ctx, 5, 2, 6, 9, '#475569');
+      px(ctx, 6, 3, 4, 7, '#64748b');
+      px(ctx, 6, 10, 6, 4, '#92400e');
+      px(ctx, 7, 4, 2, 5, '#facc15'); // 弹仓观察窗黄铜弹壳
+    });
+    this.items.mod_accel_barrel = mk('#08121e', (ctx) => {
+      px(ctx, 2, 6, 12, 4, '#334155');
+      px(ctx, 2, 7, 12, 2, '#38bdf8');
+      px(ctx, 4, 5, 2, 6, '#d97706'); px(ctx, 8, 5, 2, 6, '#facc15'); px(ctx, 12, 6, 2, 4, '#38f9d7');
+    });
+    this.items.mod_rune_scope = mk('#0b0c18', (ctx) => {
+      px(ctx, 3, 5, 10, 6, '#334155');
+      px(ctx, 5, 6, 6, 4, '#1e293b');
+      px(ctx, 2, 4, 3, 8, '#b45309'); px(ctx, 11, 4, 3, 8, '#b45309');
+      px(ctx, 7, 7, 2, 2, '#fb7185'); // 符文红点准星
+      px(ctx, 6, 11, 4, 2, '#64748b');
+    });
+    this.items.mod_qi_tassel = mk('#180a0c', (ctx) => {
+      px(ctx, 6, 2, 4, 3, '#facc15'); // 聚灵金结
+      px(ctx, 7, 3, 2, 2, '#38f9d7');
+      px(ctx, 5, 5, 6, 3, '#dc2626'); // 朱红流苏束
+      px(ctx, 4, 8, 2, 6, '#ef4444'); px(ctx, 7, 8, 2, 7, '#fb7185'); px(ctx, 10, 8, 2, 6, '#ef4444');
+      px(ctx, 7, 12, 2, 2, '#38f9d7');
+    });
+    // scavengeMod.js 兼容别名
+    this.items.mod_qi_barrel = this.items.mod_accel_barrel;
+    this.items.mod_rune_sight = this.items.mod_rune_scope;
+    this.items.mod_spirit_tassel = this.items.mod_qi_tassel;
+
+    // --- E. 10 种陆行战车 / 火箭 / 巡天母舰组件道具图标 ---
+    this.items.veh_chassis = mk('#0b101a', (ctx) => {
+      px(ctx, 2, 3, 12, 10, '#475569');
+      px(ctx, 4, 5, 8, 6, '#1e293b');
+      px(ctx, 2, 3, 12, 2, '#94a3b8');
+      px(ctx, 7, 4, 2, 8, '#d97706');
+    });
+    this.items.veh_engine = mk('#140d07', (ctx) => {
+      px(ctx, 2, 4, 12, 9, '#92400e');
+      px(ctx, 4, 5, 8, 7, '#b45309');
+      px(ctx, 6, 6, 4, 5, '#38f9d7');
+      px(ctx, 7, 7, 2, 3, '#ffffff');
+      px(ctx, 4, 2, 2, 2, '#facc15'); px(ctx, 10, 2, 2, 2, '#facc15');
+    });
+    this.items.veh_armor = mk('#0c1018', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#475569');
+      px(ctx, 3, 3, 10, 10, '#64748b');
+      px(ctx, 3, 3, 10, 2, '#cbd5e1');
+      px(ctx, 6, 6, 4, 4, '#e9c46a');
+    });
+    this.items.veh_turret = mk('#140b08', (ctx) => {
+      pxEllipse(ctx, 8, 10, 5, 4, '#475569');
+      px(ctx, 7, 2, 2, 8, '#cbd5e1');
+      px(ctx, 6, 3, 4, 2, '#38f9d7');
+      px(ctx, 7, 9, 2, 2, '#facc15');
+    });
+    this.items.veh_cargo = mk('#170e07', (ctx) => {
+      px(ctx, 2, 3, 12, 10, '#78350f');
+      px(ctx, 3, 4, 10, 8, '#a16207');
+      px(ctx, 3, 7, 10, 2, '#d97706');
+      px(ctx, 6, 6, 4, 4, '#facc15');
+    });
+    this.items.rocket_stage = mk('#0a0e18', (ctx) => {
+      px(ctx, 6, 1, 4, 3, '#dc2626');
+      px(ctx, 5, 4, 6, 8, '#e2e8f0');
+      px(ctx, 6, 4, 2, 8, '#ffffff');
+      px(ctx, 5, 8, 6, 2, '#facc15');
+      px(ctx, 3, 9, 2, 4, '#991b1b'); px(ctx, 11, 9, 2, 4, '#991b1b');
+      px(ctx, 6, 12, 4, 3, '#f97316'); px(ctx, 7, 12, 2, 2, '#fef08a');
+    });
+    this.items.ship_hull_core = mk('#080d18', (ctx) => {
+      px(ctx, 2, 3, 12, 10, '#1e293b');
+      px(ctx, 3, 4, 10, 8, '#334155');
+      px(ctx, 3, 4, 10, 2, '#94a3b8');
+      px(ctx, 6, 6, 4, 4, '#e9c46a');
+      px(ctx, 7, 7, 2, 2, '#38f9d7');
+    });
+    this.items.ship_warp_reactor = mk('#0c0620', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#3b0764');
+      pxRing(ctx, 8, 8, 5.2, 5.2, 3.2, 3.2, '#c084fc');
+      pxEllipse(ctx, 8, 8, 2.5, 2.5, '#38f9d7');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.items.ship_shield_lance = mk('#081020', (ctx) => {
+      px(ctx, 3, 2, 10, 12, '#0c4a6e');
+      px(ctx, 6, 1, 4, 13, '#38bdf8');
+      px(ctx, 7, 1, 2, 13, '#fef08a');
+      px(ctx, 3, 6, 10, 2, '#facc15');
+    });
+    this.items.ship_habitat_pod = mk('#07180e', (ctx) => {
+      px(ctx, 2, 3, 12, 10, '#1e3a5f');
+      px(ctx, 3, 4, 10, 8, '#15803d');
+      px(ctx, 4, 6, 8, 2, '#4ade80');
+      px(ctx, 4, 9, 8, 2, '#86efac');
+      px(ctx, 4, 4, 8, 1, '#a5f3fc');
+    });
+    // v3.0 config.js 全量精准键名映射（确保 110/110 ITEMS 零缺失！）
+    this.items.detox_elixir = this.items.antiseptic_elixir;
+    this.items.warming_salve = this.items.meridian_salve;
+    this.items.bearing = this.items.steel_bearing;
+    this.items.meridian_chip = this.items.vein_microchip;
+    this.items.bionic_night_vision = this.items.bionic_night_eye;
+    this.items.bionic_em_deflector = this.items.bionic_em_shield;
+    this.items.bionic_stealth_muffler = this.items.bionic_stealth_dampener;
+    this.items.rocket_module = this.items.rocket_stage;
+    this.items.ship_hull = this.items.ship_hull_core;
+    this.items.warp_engine = this.items.ship_warp_reactor;
+    this.items.orbital_lance = this.items.ship_shield_lance;
+    this.items.bio_dome = this.items.ship_habitat_pod;
   }
 
   // ===== v2.7 城头剑舞・月华花雨・金色长明灯专属 HD 像素特效精灵 =====
@@ -5332,5 +5680,542 @@ export class PixelSpriteBank {
       pxEllipse(ctx, 14, 6, 12, 4.5, 'rgba(6, 12, 10, 0.28)');
       pxEllipse(ctx, 14, 6, 8, 3.0, 'rgba(6, 12, 10, 0.20)');
     });
+  }
+
+  // =========================================================================
+  // 8. v3.0 真多格分阶段巨构奇观 (96×96 3×3 / 160×96 5×3) · 3×3 星舰坠骸 · 运载火箭 · 空投舱
+  // =========================================================================
+  _buildMegastructures() {
+    // 公共施工脚手架与警示桩绘制辅助
+    const drawScaffold = (ctx, x, y, w, h, dense = false) => {
+      px(ctx, x, y, 2, h, '#92400e');
+      px(ctx, x + w - 2, y, 2, h, '#92400e');
+      px(ctx, x, y + 2, w, 2, '#d97706');
+      px(ctx, x, y + h - 4, w, 2, '#b45309');
+      if (dense) {
+        px(ctx, x, y + Math.floor(h / 2), w, 2, '#d97706');
+        pxLine(ctx, x + 2, y + 3, x + w - 3, y + h - 4, '#f59e0b', 1);
+      }
+      // 四角施工灵灯
+      px(ctx, x, y, 2, 2, '#facc15');
+      px(ctx, x + w - 2, y, 2, 2, '#facc15');
+    };
+
+    // ----- 1) 地脉重塑天枢 (terraforming_nexus — 96×96 3×3) -----
+    this.megastructures.terraforming_nexus_s1 = makeOutlinedSprite(96, 96, '#090e16', (ctx) => {
+      // 八角玄岩地基与四向地脉引槽
+      px(ctx, 10, 14, 76, 70, '#273244');
+      px(ctx, 14, 18, 68, 62, '#3b4a61');
+      px(ctx, 12, 14, 72, 3, '#94a3b8');
+      px(ctx, 44, 16, 8, 66, '#0f172a');
+      px(ctx, 14, 45, 68, 8, '#0f172a');
+      px(ctx, 46, 18, 4, 62, '#0f766e');
+      px(ctx, 16, 47, 64, 4, '#0f766e');
+      pxEllipse(ctx, 48, 49, 14, 12, '#1e293b');
+      pxRing(ctx, 48, 49, 13, 11, 10, 8, '#b45309');
+      drawScaffold(ctx, 14, 20, 22, 56, false);
+      drawScaffold(ctx, 60, 20, 22, 56, false);
+    });
+    this.megastructures.terraforming_nexus_s2 = makeOutlinedSprite(96, 96, '#090e16', (ctx) => {
+      px(ctx, 8, 18, 80, 68, '#273244');
+      px(ctx, 12, 22, 72, 60, '#3b4a61');
+      px(ctx, 10, 18, 76, 3, '#94a3b8');
+      // 升起的青铜鎏金八卦龙骨立柱与半成核心
+      px(ctx, 20, 16, 8, 56, '#78350f'); px(ctx, 22, 16, 3, 56, '#d97706');
+      px(ctx, 68, 16, 8, 56, '#78350f'); px(ctx, 70, 16, 3, 56, '#d97706');
+      px(ctx, 22, 16, 52, 6, '#b45309'); px(ctx, 24, 17, 48, 2, '#facc15');
+      pxRing(ctx, 48, 48, 20, 17, 16, 13, '#d97706');
+      pxEllipse(ctx, 48, 48, 10, 10, '#0f766e');
+      pxEllipse(ctx, 48, 48, 6, 6, '#38f9d7');
+      drawScaffold(ctx, 10, 28, 16, 52, true);
+      drawScaffold(ctx, 70, 28, 16, 52, true);
+    });
+    for (let f = 0; f < 2; f++) {
+      this.megastructures[`terraforming_nexus_s3_${f}`] = makeOutlinedSprite(96, 96, '#08101c', (ctx) => {
+        // 三阶宏伟黑曜青玉地脉高台
+        px(ctx, 6, 60, 84, 28, '#1e293b');
+        px(ctx, 10, 56, 76, 26, '#334155');
+        px(ctx, 8, 60, 80, 2, '#94a3b8');
+        px(ctx, 14, 56, 68, 2, '#e9c46a');
+        // 四向注入大地的发光地脉钻井导管
+        const glow = f === 0 ? '#38f9d7' : '#a5f3fc';
+        px(ctx, 44, 62, 8, 26, '#0f172a'); px(ctx, 46, 62, 4, 26, glow);
+        px(ctx, 8, 68, 26, 6, '#0f172a');  px(ctx, 8, 70, 26, 2, glow);
+        px(ctx, 62, 68, 26, 6, '#0f172a'); px(ctx, 62, 70, 26, 2, glow);
+        // 宏大朱铜天枢四柱 + 飞檐重檐观星阁
+        px(ctx, 18, 24, 8, 38, '#7f1d1d'); px(ctx, 20, 24, 3, 38, '#dc2626');
+        px(ctx, 70, 24, 8, 38, '#7f1d1d'); px(ctx, 72, 24, 3, 38, '#dc2626');
+        px(ctx, 10, 18, 76, 8, '#1e3a5f');
+        px(ctx, 14, 12, 68, 7, '#2c5282');
+        px(ctx, 22, 7, 52, 6, '#3b6ea5');
+        px(ctx, 10, 24, 76, 2, '#facc15');
+        px(ctx, 7, 20, 5, 4, '#facc15'); px(ctx, 84, 20, 5, 4, '#facc15');
+        // 中央悬浮旋转鎏金八卦浑天环 + 移山填海地心巨晶！
+        const bob = f === 0 ? 0 : -2;
+        pxRing(ctx, 48, 44 + bob, 20, 15, 17, 12, '#d97706');
+        pxRing(ctx, 48, 44 + bob, 19, 14, 17.5, 12.5, '#facc15');
+        pxEllipse(ctx, 48, 44 + bob, 10, 12, '#0d9488');
+        pxEllipse(ctx, 48, 44 + bob, 7, 9, '#38f9d7');
+        pxEllipse(ctx, 48, 43 + bob, 4, 5, '#ffffff');
+        // 顶部避雷聚灵金尖塔
+        px(ctx, 45, 2, 6, 8, '#facc15');
+        px(ctx, 47, 1, 2, 4, '#ffffff');
+      });
+    }
+    this.megastructures.terraforming_nexus = this.megastructures.terraforming_nexus_s3_0;
+
+    // ----- 2) 九霄乾坤拒止巨炮 (orbital_railcannon — 96×96 3×3) -----
+    this.megastructures.orbital_railcannon_s1 = makeOutlinedSprite(96, 96, '#090e16', (ctx) => {
+      px(ctx, 8, 16, 80, 70, '#292524');
+      px(ctx, 12, 20, 72, 62, '#44403c');
+      px(ctx, 10, 16, 76, 3, '#a8a29e');
+      // 巨炮反冲深沟与赤铜接地母线
+      px(ctx, 24, 34, 48, 32, '#1c1917');
+      px(ctx, 26, 36, 44, 28, '#334155');
+      px(ctx, 14, 50, 12, 4, '#ea580c'); px(ctx, 70, 50, 12, 4, '#ea580c');
+      drawScaffold(ctx, 14, 22, 20, 56, false);
+      drawScaffold(ctx, 62, 22, 20, 56, false);
+    });
+    this.megastructures.orbital_railcannon_s2 = makeOutlinedSprite(96, 96, '#090e16', (ctx) => {
+      px(ctx, 8, 26, 80, 60, '#292524');
+      px(ctx, 12, 30, 72, 52, '#475569');
+      // 斜指苍穹的双轨电磁炮身钢桁架
+      pxLine(ctx, 26, 66, 70, 10, '#64748b', 8);
+      pxLine(ctx, 36, 72, 80, 16, '#64748b', 8);
+      pxLine(ctx, 31, 69, 75, 13, '#0f172a', 4);
+      px(ctx, 42, 40, 14, 4, '#ea580c');
+      px(ctx, 54, 24, 14, 4, '#ea580c');
+      drawScaffold(ctx, 12, 32, 22, 48, true);
+    });
+    for (let f = 0; f < 2; f++) {
+      this.megastructures[`orbital_railcannon_s3_${f}`] = makeOutlinedSprite(96, 96, '#080c16', (ctx) => {
+        // 重装甲八角旋转炮台堡垒 + 朱金阵纹护盾
+        px(ctx, 6, 52, 84, 36, '#1e293b');
+        px(ctx, 10, 48, 76, 36, '#334155');
+        px(ctx, 14, 44, 68, 12, '#475569');
+        px(ctx, 10, 48, 76, 2, '#e9c46a');
+        px(ctx, 14, 68, 22, 12, '#7f1d1d'); px(ctx, 16, 70, 18, 8, '#b91c1c');
+        px(ctx, 60, 68, 22, 12, '#0f766e'); px(ctx, 62, 70, 18, 8, f === 0 ? '#14b8a6' : '#38f9d7');
+        // 擎天双轨超导轨道炮管（45°斜刺九霄，鎏金符文电容环涌动！）
+        pxLine(ctx, 22, 62, 70, 6, '#334155', 10);
+        pxLine(ctx, 34, 70, 82, 14, '#334155', 10);
+        pxLine(ctx, 22, 62, 70, 6, '#94a3b8', 3);
+        pxLine(ctx, 34, 70, 82, 14, '#cbd5e1', 3);
+        // 轨道间电浆蓄能槽
+        const arcCol = f === 0 ? '#38f9d7' : '#ffffff';
+        pxLine(ctx, 28, 66, 76, 10, '#0891b2', 5);
+        pxLine(ctx, 28, 66, 76, 10, arcCol, 2);
+        // 4 道鎏金符文电磁加速箍环
+        const rings = [[34, 58], [46, 44], [58, 30], [70, 16]];
+        for (let i = 0; i < rings.length; i++) {
+          const [rx, ry] = rings[i];
+          px(ctx, rx - 5, ry - 2, 16, 5, '#b45309');
+          px(ctx, rx - 4, ry - 1, 14, 2, (i + f) % 2 === 0 ? '#fef08a' : '#38f9d7');
+        }
+        // 炮口高能电弧跳动
+        pxEllipse(ctx, 78, 9, f === 0 ? 5 : 7, f === 0 ? 5 : 7, '#38f9d7');
+        px(ctx, 77, 8, 3, 3, '#ffffff');
+      });
+    }
+    this.megastructures.orbital_railcannon = this.megastructures.orbital_railcannon_s3_0;
+
+    // ----- 3) 周天护界星穹塔 (planetary_dome — 96×96 3×3) -----
+    this.megastructures.planetary_dome_s1 = makeOutlinedSprite(96, 96, '#090e16', (ctx) => {
+      pxEllipse(ctx, 48, 54, 38, 30, '#334155');
+      pxEllipse(ctx, 48, 52, 34, 26, '#475569');
+      pxRing(ctx, 48, 52, 26, 20, 22, 16, '#38bdf8');
+      pxEllipse(ctx, 48, 52, 10, 8, '#1e293b');
+      drawScaffold(ctx, 16, 24, 18, 52, false);
+      drawScaffold(ctx, 62, 24, 18, 52, false);
+    });
+    this.megastructures.planetary_dome_s2 = makeOutlinedSprite(96, 96, '#090e16', (ctx) => {
+      pxEllipse(ctx, 48, 60, 38, 26, '#334155');
+      pxEllipse(ctx, 48, 58, 32, 22, '#64748b');
+      px(ctx, 42, 14, 12, 46, '#b45309');
+      px(ctx, 44, 14, 8, 46, '#e9c46a');
+      pxRing(ctx, 48, 28, 18, 12, 15, 9, '#38bdf8');
+      drawScaffold(ctx, 20, 20, 16, 48, true);
+      drawScaffold(ctx, 60, 20, 16, 48, true);
+    });
+    for (let f = 0; f < 2; f++) {
+      this.megastructures[`planetary_dome_s3_${f}`] = makeOutlinedSprite(96, 96, '#070d1c', (ctx) => {
+        // 汉白玉与鎏金周天星盘高台
+        pxEllipse(ctx, 48, 68, 40, 20, '#334155');
+        pxEllipse(ctx, 48, 65, 36, 17, '#cbd5e1');
+        pxEllipse(ctx, 48, 64, 30, 13, '#e2e8f0');
+        pxRing(ctx, 48, 64, 24, 10, 21, 8, '#38bdf8');
+        // 四隅悬浮青玉棱镜副塔
+        const pylons = [[16, 56], [80, 56], [24, 38], [72, 38]];
+        for (const [qx, qy] of pylons) {
+          px(ctx, qx - 3, qy, 6, 16, '#475569');
+          px(ctx, qx - 2, qy - 5 + (f ? -1 : 0), 4, 6, '#38f9d7');
+          px(ctx, qx - 1, qy - 4 + (f ? -1 : 0), 2, 3, '#ffffff');
+        }
+        // 中央璀璨星穹金塔身
+        px(ctx, 40, 26, 16, 40, '#1e3a5f');
+        px(ctx, 42, 26, 12, 38, '#38bdf8');
+        px(ctx, 45, 26, 6, 38, '#e0f2fe');
+        px(ctx, 38, 36, 20, 3, '#facc15');
+        px(ctx, 36, 50, 24, 3, '#facc15');
+        // 塔顶周天浑天星穹环 + 穹顶发生核心！
+        const sR = f === 0 ? 15 : 17;
+        pxRing(ctx, 48, 18, sR, 10, sR - 2.5, 7.5, '#facc15');
+        pxRing(ctx, 48, 18, 11, 14, 8.5, 11.5, '#38f9d7');
+        pxEllipse(ctx, 48, 18, 6, 6, '#38bdf8');
+        pxEllipse(ctx, 48, 18, 3.5, 3.5, '#ffffff');
+      });
+    }
+    this.megastructures.planetary_dome = this.megastructures.planetary_dome_s3_0;
+
+    // ----- 4) 破穹运载火箭发射井·巡天母港 (rocket_starport — 160×96 5×3) -----
+    this.megastructures.rocket_starport_s1 = makeOutlinedSprite(160, 96, '#090e16', (ctx) => {
+      px(ctx, 6, 14, 148, 74, '#334155');
+      px(ctx, 10, 18, 140, 66, '#475569');
+      // 黄黑发射坪警示带 + 导流排气深坑
+      for (let x = 12; x < 144; x += 12) {
+        px(ctx, x, 18, 6, 4, '#facc15'); px(ctx, x + 6, 18, 6, 4, '#0f172a');
+        px(ctx, x, 80, 6, 4, '#facc15'); px(ctx, x + 6, 80, 6, 4, '#0f172a');
+      }
+      px(ctx, 56, 30, 48, 40, '#0f172a');
+      px(ctx, 60, 34, 40, 32, '#1e293b');
+      drawScaffold(ctx, 16, 26, 26, 48, false);
+      drawScaffold(ctx, 118, 26, 26, 48, false);
+    });
+    this.megastructures.rocket_starport_s2 = makeOutlinedSprite(160, 96, '#090e16', (ctx) => {
+      px(ctx, 6, 20, 148, 68, '#334155');
+      px(ctx, 10, 24, 140, 60, '#475569');
+      px(ctx, 56, 34, 48, 38, '#0f172a');
+      // 左侧朱红高耸脐带发射塔架（半成）
+      px(ctx, 28, 6, 16, 68, '#7f1d1d');
+      px(ctx, 30, 8, 12, 64, '#b91c1c');
+      for (let y = 12; y < 70; y += 10) px(ctx, 28, y, 16, 2, '#facc15');
+      px(ctx, 44, 24, 24, 4, '#d97706');
+      // 右侧双球形液灵燃料罐
+      pxEllipse(ctx, 126, 48, 13, 13, '#94a3b8');
+      pxEllipse(ctx, 126, 46, 9, 9, '#cbd5e1');
+      drawScaffold(ctx, 106, 34, 18, 46, true);
+    });
+    for (let f = 0; f < 2; f++) {
+      this.megastructures[`rocket_starport_s3_${f}`] = makeOutlinedSprite(160, 96, '#080d16', (ctx) => {
+        // 5×3 宏阔重工发射坪与黄黑警示边沿
+        px(ctx, 4, 28, 152, 62, '#1e293b');
+        px(ctx, 8, 32, 144, 54, '#475569');
+        px(ctx, 8, 32, 144, 2, '#94a3b8');
+        for (let x = 10; x < 146; x += 12) {
+          px(ctx, x, 82, 6, 4, '#facc15'); px(ctx, x + 6, 82, 6, 4, '#0f172a');
+        }
+        // 中央灼烧导流发射井与四只固定夹臂
+        px(ctx, 56, 40, 48, 36, '#090e16');
+        px(ctx, 60, 44, 40, 28, '#1e293b');
+        pxRing(ctx, 80, 58, 16, 11, 12, 8, f === 0 ? '#38f9d7' : '#facc15');
+        px(ctx, 54, 54, 10, 5, '#d97706');
+        px(ctx, 96, 54, 10, 5, '#d97706');
+        // 左侧朱金飞檐重工脐带发射塔 + 悬臂摆杆
+        px(ctx, 22, 6, 20, 72, '#7f1d1d');
+        px(ctx, 25, 8, 14, 68, '#b91c1c');
+        for (let y = 12; y < 74; y += 9) {
+          px(ctx, 22, y, 20, 2, '#e9c46a');
+          pxLine(ctx, 24, y, 40, y + 8, '#991b1b', 1);
+        }
+        px(ctx, 18, 4, 28, 4, '#1e3a5f');
+        px(ctx, 18, 7, 28, 1, '#facc15');
+        px(ctx, 31, 1, 2, 4, f === 0 ? '#ef4444' : '#fef08a'); // 塔顶航空信标
+        px(ctx, 42, 18, 28, 4, '#d97706'); // 上摆臂
+        px(ctx, 42, 34, 24, 4, '#b45309'); // 中摆臂
+        // 右侧双青玉液灵低温球罐 + 测控雷达楼
+        pxEllipse(ctx, 124, 44, 12, 12, '#0f766e');
+        pxEllipse(ctx, 123, 42, 9, 9, '#38f9d7');
+        px(ctx, 119, 38, 4, 3, '#ffffff');
+        pxEllipse(ctx, 142, 58, 10, 10, '#b45309');
+        pxEllipse(ctx, 141, 56, 7, 7, '#facc15');
+        px(ctx, 106, 62, 24, 18, '#334155'); // 发射测控地堡
+        px(ctx, 109, 65, 18, 5, f === 0 ? '#38f9d7' : '#a5f3fc'); // 监控屏窗
+        px(ctx, 114, 54, 8, 8, '#cbd5e1');  // 跟踪雷达盘
+        px(ctx, 117, 52, 2, 4, '#38f9d7');
+      });
+    }
+    this.megastructures.rocket_starport = this.megastructures.rocket_starport_s3_0;
+
+    // ----- 5) 破穹运载火箭 (orbital_rocket — 32×64 × 2帧，立于发射坪或喷焰冲霄！) -----
+    for (let f = 0; f < 2; f++) {
+      this.megastructures[`orbital_rocket_${f}`] = makeOutlinedSprite(32, 64, '#090e16', (ctx) => {
+        // 鎏金青玉整流罩锥头
+        px(ctx, 15, 2, 2, 4, '#facc15');
+        px(ctx, 13, 5, 6, 5, '#e2e8f0');
+        px(ctx, 11, 10, 10, 7, '#f8fafc');
+        px(ctx, 11, 14, 10, 2, '#dc2626'); // 朱红整流罩腰带
+        // 一二级雪白鎏金箭体 + 青玉灵能观察窗
+        px(ctx, 10, 17, 12, 30, '#e2e8f0');
+        px(ctx, 11, 17, 5, 30, '#ffffff');
+        px(ctx, 18, 17, 4, 30, '#94a3b8');
+        px(ctx, 10, 28, 12, 2, '#d97706');
+        px(ctx, 14, 21, 4, 4, '#38f9d7');
+        px(ctx, 15, 22, 2, 2, '#ffffff');
+        // 双侧固体灵石助推器 + 尾翼
+        px(ctx, 4, 26, 6, 22, '#cbd5e1');
+        px(ctx, 5, 24, 4, 3, '#b91c1c');
+        px(ctx, 22, 26, 6, 22, '#cbd5e1');
+        px(ctx, 23, 24, 4, 3, '#b91c1c');
+        px(ctx, 2, 44, 4, 7, '#7f1d1d');
+        px(ctx, 26, 44, 4, 7, '#7f1d1d');
+        // 三联引擎喷口 + 炽白青金尾焰
+        px(ctx, 6, 48, 4, 3, '#334155');
+        px(ctx, 13, 47, 6, 4, '#334155');
+        px(ctx, 22, 48, 4, 3, '#334155');
+        const fl = f === 0 ? 11 : 14;
+        px(ctx, 12, 51, 8, fl, '#f97316');
+        px(ctx, 14, 51, 4, fl - 2, '#fef08a');
+        px(ctx, 15, 51, 2, fl - 5, '#ffffff');
+        px(ctx, 6, 51, 4, fl - 4, '#38f9d7');
+        px(ctx, 22, 51, 4, fl - 4, '#38f9d7');
+      });
+    }
+    this.megastructures.orbital_rocket = this.megastructures.orbital_rocket_0;
+
+    // ----- 6) 3×3 星舰坠骸 (crash_wreck — 96×96 × 2帧，焦土砸坑 + 断裂巨舰舰艏 + 紫青量子残核燃烟！) -----
+    for (let f = 0; f < 2; f++) {
+      this.megastructures[`crash_wreck_${f}`] = makeOutlinedSprite(96, 96, '#090910', (ctx) => {
+        // 焦黑坠毁拖痕与灼伤岩坑
+        pxEllipse(ctx, 48, 60, 42, 24, '#1c1917');
+        pxEllipse(ctx, 46, 58, 36, 19, '#292524');
+        // 斜插大地的断裂外星/古宗巨舰装甲残骸
+        pxLine(ctx, 16, 64, 78, 22, '#334155', 22);
+        pxLine(ctx, 18, 60, 76, 20, '#64748b', 12);
+        pxLine(ctx, 20, 56, 74, 18, '#94a3b8', 4);
+        // 撕裂的鎏金装甲肋板与暗舱缺口
+        px(ctx, 30, 38, 24, 16, '#0f172a');
+        px(ctx, 24, 50, 14, 6, '#b45309');
+        px(ctx, 56, 30, 16, 6, '#d97706');
+        // 裸露脉动的紫青星舰量子炉残核！
+        pxEllipse(ctx, 42, 46, 9, 7, '#6d28d9');
+        pxEllipse(ctx, 42, 46, 6, 5, f === 0 ? '#a855f7' : '#38f9d7');
+        px(ctx, 41, 45, 3, 2, '#ffffff');
+        // 碎裂引擎喷口与跳跃火苗/电弧
+        px(ctx, 68, 16, 12, 12, '#1e293b');
+        px(ctx, 70, 18, 8, 8, '#0f172a');
+        px(ctx, 26, 58 + (f ? -2 : 0), 6, 7, '#f97316');
+        px(ctx, 28, 57 + (f ? -2 : 0), 3, 5, '#fef08a');
+        px(ctx, 58, 42 - (f ? 2 : 0), 5, 6, '#ea580c');
+        px(ctx, 59, 41 - (f ? 2 : 0), 3, 4, '#facc15');
+        px(ctx, 48 + f * 3, 36, 3, 2, '#38f9d7');
+      });
+    }
+    this.megastructures.crash_wreck = this.megastructures.crash_wreck_0;
+
+    // ----- 7) 空投登陆舱 (fx.drop_pod — 24×24) & 天外侦察器 (fx.alien_probe_0/1 — 32×32) -----
+    this.fx.drop_pod = makeOutlinedSprite(24, 24, '#090c14', (ctx) => {
+      px(ctx, 8, 2, 8, 4, '#f97316');
+      px(ctx, 6, 5, 12, 11, '#334155');
+      px(ctx, 8, 6, 8, 9, '#64748b');
+      px(ctx, 10, 8, 4, 4, '#ef4444');
+      px(ctx, 11, 9, 2, 2, '#fef08a');
+      px(ctx, 4, 15, 16, 4, '#92400e');
+      px(ctx, 6, 19, 12, 3, '#facc15');
+    });
+    for (let f = 0; f < 2; f++) {
+      this.fx[`alien_probe_${f}`] = makeOutlinedSprite(32, 32, '#070a14', (ctx) => {
+        const bob = f === 0 ? 0 : -2;
+        pxRing(ctx, 16, 15 + bob, 11, 8, 8.5, 5.5, '#6d28d9');
+        pxEllipse(ctx, 16, 14 + bob, 8, 8, '#1e293b');
+        pxEllipse(ctx, 16, 13 + bob, 6, 6, '#334155');
+        pxEllipse(ctx, 16, 14 + bob, 3.5, 3.5, f === 0 ? '#38f9d7' : '#c084fc');
+        px(ctx, 15, 13 + bob, 2, 2, '#ffffff');
+        px(ctx, 15, 22 + bob, 2, 7, '#0f766e');
+        px(ctx, 10, 21 + bob, 2, 5, '#475569');
+        px(ctx, 20, 21 + bob, 2, 5, '#475569');
+      });
+    }
+    this.fx.alien_probe = this.fx.alien_probe_0;
+  }
+
+  // =========================================================================
+  // 9. v3.0 陆行灵能战车 (16×16) & 轨道巡天母舰 (16×16) 模块化网格瓦片
+  // =========================================================================
+  _buildVehicleSprites() {
+    const mk = (outline, fn) => makeOutlinedSprite(16, 16, outline, fn);
+
+    // --- 陆行灵能战车组件 (this.vehicleParts) ---
+    this.vehicleParts.chassis = mk('#0b101a', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#334155');
+      px(ctx, 3, 3, 10, 10, '#475569');
+      px(ctx, 4, 4, 8, 8, '#1e293b');
+      px(ctx, 2, 2, 3, 3, '#94a3b8'); px(ctx, 11, 2, 3, 3, '#94a3b8');
+      px(ctx, 2, 11, 3, 3, '#94a3b8'); px(ctx, 11, 11, 3, 3, '#94a3b8');
+      px(ctx, 7, 4, 2, 8, '#64748b'); px(ctx, 4, 7, 8, 2, '#64748b');
+    });
+    this.vehicleParts.wheel = mk('#090c12', (ctx) => {
+      px(ctx, 3, 2, 10, 12, '#1c1917');
+      px(ctx, 4, 3, 8, 10, '#292524');
+      px(ctx, 3, 4, 10, 2, '#44403c'); px(ctx, 3, 10, 10, 2, '#44403c');
+      px(ctx, 6, 5, 4, 6, '#94a3b8');
+      px(ctx, 7, 7, 2, 2, '#facc15');
+    });
+    this.vehicleParts.hover = mk('#061824', (ctx) => {
+      pxEllipse(ctx, 8, 8, 6, 6, '#0f766e');
+      pxRing(ctx, 8, 8, 5.5, 5.5, 3.5, 3.5, '#38f9d7');
+      pxEllipse(ctx, 8, 8, 2.5, 2.5, '#a5f3fc');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.vehicleParts.engine = mk('#140d07', (ctx) => {
+      px(ctx, 2, 3, 12, 10, '#78350f');
+      px(ctx, 3, 4, 10, 8, '#b45309');
+      px(ctx, 5, 5, 6, 6, '#0f172a');
+      px(ctx, 6, 6, 4, 4, '#38f9d7');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+      px(ctx, 4, 2, 2, 2, '#facc15'); px(ctx, 10, 2, 2, 2, '#facc15');
+    });
+    this.vehicleParts.battery = mk('#09131c', (ctx) => {
+      px(ctx, 3, 3, 10, 11, '#1e293b');
+      px(ctx, 4, 4, 8, 9, '#0e7490');
+      px(ctx, 5, 1, 2, 2, '#facc15'); px(ctx, 9, 1, 2, 2, '#facc15');
+      px(ctx, 5, 6, 6, 2, '#38f9d7'); px(ctx, 5, 9, 6, 2, '#4ade80');
+    });
+    this.vehicleParts.armor = mk('#0c1018', (ctx) => {
+      px(ctx, 1, 1, 14, 14, '#475569');
+      px(ctx, 2, 2, 12, 12, '#64748b');
+      px(ctx, 2, 2, 12, 2, '#cbd5e1');
+      px(ctx, 2, 12, 12, 2, '#334155');
+      px(ctx, 3, 3, 1, 1, '#e9c46a'); px(ctx, 12, 3, 1, 1, '#e9c46a');
+      px(ctx, 3, 12, 1, 1, '#e9c46a'); px(ctx, 12, 12, 1, 1, '#e9c46a');
+      px(ctx, 6, 6, 4, 4, '#d97706');
+    });
+    this.vehicleParts.cockpit = mk('#08101c', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#1e3a5f');
+      px(ctx, 3, 3, 10, 10, '#0284c7');
+      px(ctx, 4, 4, 8, 5, '#38bdf8');
+      px(ctx, 5, 4, 4, 2, '#e0f2fe');
+      px(ctx, 4, 10, 8, 3, '#b45309');
+      px(ctx, 6, 10, 4, 2, '#facc15');
+    });
+    this.vehicleParts.turret = mk('#140b08', (ctx) => {
+      pxEllipse(ctx, 8, 9, 5, 5, '#475569');
+      pxEllipse(ctx, 8, 9, 3.5, 3.5, '#b45309');
+      px(ctx, 7, 1, 2, 8, '#cbd5e1');
+      px(ctx, 6, 2, 4, 2, '#38f9d7');
+      px(ctx, 7, 8, 2, 2, '#facc15');
+    });
+    this.vehicleParts.cargo = mk('#170e07', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#78350f');
+      px(ctx, 3, 3, 10, 10, '#a16207');
+      px(ctx, 3, 7, 10, 2, '#d97706');
+      px(ctx, 7, 3, 2, 10, '#d97706');
+      px(ctx, 6, 6, 4, 4, '#facc15');
+    });
+    this.vehicleParts.workshop = mk('#0c121a', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#334155');
+      px(ctx, 3, 3, 10, 10, '#0f766e');
+      px(ctx, 4, 5, 8, 6, '#1e293b');
+      px(ctx, 5, 6, 6, 4, '#f97316');
+      px(ctx, 7, 7, 2, 2, '#fef08a');
+    });
+    this.vehicleParts.headlight = mk('#121008', (ctx) => {
+      px(ctx, 3, 4, 10, 9, '#334155');
+      px(ctx, 4, 3, 8, 6, '#facc15');
+      px(ctx, 5, 4, 6, 4, '#fef08a');
+      px(ctx, 6, 4, 4, 2, '#ffffff');
+    });
+    // 兼容别名 + vehicles.js 精确部件补齐 (tread / silent_drive / hover_array / battery_pack / cargo_box)
+    this.vehicleParts.tread = mk('#090c12', (ctx) => {
+      px(ctx, 2, 1, 12, 14, '#1c1917');
+      px(ctx, 3, 2, 10, 12, '#44403c');
+      for (let y = 2; y < 14; y += 3) px(ctx, 2, y, 12, 1, '#78716c');
+      px(ctx, 6, 4, 4, 8, '#94a3b8');
+      px(ctx, 7, 7, 2, 2, '#facc15');
+    });
+    this.vehicleParts.silent_drive = mk('#0a081c', (ctx) => {
+      px(ctx, 2, 3, 12, 10, '#1e1b4b');
+      px(ctx, 3, 4, 10, 8, '#4c1d95');
+      px(ctx, 5, 5, 6, 6, '#38f9d7');
+      px(ctx, 6, 6, 4, 4, '#a5f3fc');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.vehicleParts.frame = this.vehicleParts.chassis;
+    this.vehicleParts.wheels = this.vehicleParts.wheel;
+    this.vehicleParts.hover_pad = this.vehicleParts.hover;
+    this.vehicleParts.hover_array = this.vehicleParts.hover;
+    this.vehicleParts.spirit_engine = this.vehicleParts.engine;
+    this.vehicleParts.battery_pack = this.vehicleParts.battery;
+    this.vehicleParts.armor_plate = this.vehicleParts.armor;
+    this.vehicleParts.driver_seat = this.vehicleParts.cockpit;
+    this.vehicleParts.seat = this.vehicleParts.cockpit;
+    this.vehicleParts.auto_turret = this.vehicleParts.turret;
+    this.vehicleParts.cargo_bay = this.vehicleParts.cargo;
+    this.vehicleParts.cargo_box = this.vehicleParts.cargo;
+    this.vehicleParts.mobile_workshop = this.vehicleParts.workshop;
+    this.vehicleParts.searchlight = this.vehicleParts.headlight;
+
+    // --- 轨道巡天母舰「巡天仙舰」甲板模块 (this.shipModules) ---
+    this.shipModules.hull = mk('#080d18', (ctx) => {
+      px(ctx, 1, 1, 14, 14, '#1e293b');
+      px(ctx, 2, 2, 12, 12, '#334155');
+      px(ctx, 2, 2, 12, 2, '#94a3b8');
+      px(ctx, 5, 5, 6, 6, '#475569');
+      px(ctx, 3, 12, 10, 1, '#e9c46a');
+    });
+    this.shipModules.bridge = mk('#081020', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#1e3a5f');
+      px(ctx, 3, 3, 10, 10, '#2c5282');
+      px(ctx, 3, 4, 10, 4, '#38f9d7');
+      px(ctx, 5, 5, 6, 2, '#ffffff');
+      px(ctx, 2, 11, 12, 2, '#facc15');
+    });
+    this.shipModules.warp_drive = mk('#0c0620', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#3b0764');
+      pxRing(ctx, 8, 8, 5.5, 5.5, 3.5, 3.5, '#c084fc');
+      pxEllipse(ctx, 8, 8, 2.5, 2.5, '#38f9d7');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.shipModules.reactor = mk('#180a06', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#7c2d12');
+      pxRing(ctx, 8, 8, 5.5, 5.5, 3.5, 3.5, '#facc15');
+      pxEllipse(ctx, 8, 8, 3, 3, '#f97316');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.shipModules.shield_gen = mk('#061524', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#0c4a6e');
+      pxRing(ctx, 8, 8, 5.5, 5.5, 3.8, 3.8, '#38bdf8');
+      px(ctx, 7, 4, 2, 8, '#a5f3fc'); px(ctx, 4, 7, 8, 2, '#a5f3fc');
+      px(ctx, 7, 7, 2, 2, '#ffffff');
+    });
+    this.shipModules.farm_bay = mk('#07180e', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#14532d');
+      px(ctx, 3, 3, 10, 10, '#16a34a');
+      px(ctx, 4, 5, 8, 2, '#4ade80'); px(ctx, 4, 9, 8, 2, '#86efac');
+      px(ctx, 3, 2, 10, 1, '#a5f3fc');
+    });
+    this.shipModules.cultivation_bay = mk('#120c1c', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#312e81');
+      pxRing(ctx, 8, 8, 5, 5, 3, 3, '#facc15');
+      px(ctx, 7, 5, 2, 6, '#38f9d7');
+      px(ctx, 6, 7, 4, 2, '#fef08a');
+    });
+    this.shipModules.orbital_lance = mk('#180810', (ctx) => {
+      px(ctx, 4, 1, 8, 14, '#334155');
+      px(ctx, 6, 1, 4, 14, '#dc2626');
+      px(ctx, 7, 1, 2, 14, '#fef08a');
+      px(ctx, 3, 5, 10, 2, '#facc15');
+      px(ctx, 3, 10, 10, 2, '#38f9d7');
+    });
+    this.shipModules.drop_bay = mk('#140d07', (ctx) => {
+      px(ctx, 2, 2, 12, 12, '#44403c');
+      px(ctx, 4, 4, 8, 8, '#0f172a');
+      px(ctx, 6, 5, 4, 6, '#f97316');
+      px(ctx, 7, 6, 2, 4, '#fef08a');
+      px(ctx, 2, 12, 12, 2, '#facc15');
+    });
+    // 兼容别名 + vehicles.js ORBITAL_MODULE_DEFS 精确键名
+    this.shipModules.keel = this.shipModules.hull;
+    this.shipModules.hull_keel = this.shipModules.hull;
+    this.shipModules.command_bridge = this.shipModules.bridge;
+    this.shipModules.engine = this.shipModules.warp_drive;
+    this.shipModules.fusion_reactor = this.shipModules.reactor;
+    this.shipModules.shield = this.shipModules.shield_gen;
+    this.shipModules.eco_farm = this.shipModules.farm_bay;
+    this.shipModules.eco_farm_bay = this.shipModules.farm_bay;
+    this.shipModules.dojo_bay = this.shipModules.cultivation_bay;
+    this.shipModules.cultivation_chamber = this.shipModules.cultivation_bay;
+    this.shipModules.lance_cannon = this.shipModules.orbital_lance;
+    this.shipModules.bow_orbital_lance = this.shipModules.orbital_lance;
+    this.shipModules.drop_pod_bay = this.shipModules.drop_bay;
   }
 }

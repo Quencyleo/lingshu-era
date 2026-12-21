@@ -1,5 +1,5 @@
 // =====================================================================
-// 《灵枢纪元》灵枢功业录 —— 28 项成就 + 万象图鉴收集引擎（独立模块）
+// 《灵枢纪元》灵枢功业录 —— 32 项成就 + 万象图鉴收集引擎（独立模块）
 // - 纯状态轮询（每 1 秒节流），零侵入：仅对 game 实例做幂等轻量钩子
 // - 解锁记录同时挂在 game.unlockedAchievements 与 game.stats.ach（随存档持久化）
 // - 自带国风金朱成就弹窗 + 奖杯墙面板 + [J] 快捷浮窗 + 桌面版 Steam 成就同步
@@ -83,6 +83,22 @@ const GLYPHS = {
     '.a........a.', '.aa.a..a.aa.', '..aaa..aaa..', '...abbbba...', '..bbaaaabb..', '..bacaaacb..',
     '...aaaaaa...', '..baaccaab..', '.bb.aaaa.bb.', '..b..aa..b..', '....b..b....', '............',
   ],
+  war_rig: [
+    '............', '.....bb.....', '....bbcc....', '...aaaaaa...', '..aaaccaaa..', '.aaaaaaaaac.',
+    '.aaaaaaaaacc', '.bbbbbbbbbb.', '..bb....bb..', '.babb..babb.', '..bb....bb..', '............',
+  ],
+  titan_edifice: [
+    '.....cc.....', '.....cc.....', '....acca....', '....acca....', '...aaccaa...', '...abccba...',
+    '..aabccbaa..', '..bbbccbbb..', '.bbbbccbbbb.', '.baabccbaab.', 'bbbbbbbbbbbb', '............',
+  ],
+  move_mountains: [
+    '.....cc.....', '.....cc.....', '....cccc....', '...a.cc.a...', '..aa.cc.aa..', '.aaa.cc.aaa.',
+    'aaaa.cc.aaaa', 'aaa..cc..aaa', 'bbbbbbbbbbbb', '.bb.bbbb.bb.', 'bbbb.bb.bbbb', '............',
+  ],
+  orbital_ark: [
+    '.....cc.....', '....acca....', '...aabbaa...', '..aaabbaaa..', '.aabbccbbaa.', 'aaabbccbbaaa',
+    'aabbbbbbbbaa', 'a..aaaaaa..a', '...ab..ba...', '..cc....cc..', '..c......c..', '............',
+  ],
   gear: [
     '.....aa.....', '..a.aaaa.a..', '.aaaaaaaaaa.', '..aaabbaaa..', '.aaab..baaa.', 'aaaab..baaaa',
     'aaaab..baaaa', '.aaab..baaa.', '..aaabbaaa..', '.aaaaaaaaaa.', '..a.aaaa.a..', '.....aa.....',
@@ -133,7 +149,7 @@ const TIERS = {
 };
 
 // ---------------------------------------------------------------------
-// 二、28 项成就定义（id 即 Steamworks API 名称）
+// 二、32 项成就定义（id 即 Steamworks API 名称）
 // ---------------------------------------------------------------------
 const CHAPTERS = [
   { id: 1, name: '壹 · 残火求生', sub: '孤身于荒原残火旁醒来，垦田、点火、垂钓' },
@@ -341,6 +357,22 @@ export const ACHIEVEMENTS = [
     reward: { credits: 260, science: 60, daoPoints: 1 },
     check: (g) => ({ cur: Math.min(1, _countAdoptedTraditions(g)), target: 1 }),
   },
+  {
+    id: 'ACH_MOBILE_RIG', name: '铁骑巡疆', chapter: 4, tier: 'silver', glyph: 'war_rig',
+    pal: { a: '#d4dce8', b: '#e9a84c', c: '#38f9d7' },
+    desc: '在车库逐格拼装并亲自驾驶一辆陆行灵能战车驰骋九州大地。', title: '铁骑统领',
+    lore: '钢铁车轮碾过荒原，流动的宗门壁垒从此所向披靡。',
+    reward: { credits: 420, science: 120 },
+    check: (g) => _checkMobileRig(g),
+  },
+  {
+    id: 'ACH_CONTINENT_MEGASTRUCTURE', name: '擎天巨构', chapter: 4, tier: 'gold', glyph: 'titan_edifice',
+    pal: { a: '#e9c46a', b: '#8899b0', c: '#38f9d7' },
+    desc: '在母陆完成一座 3×3 或 5×3 多阶段实体巨构的竣工启阵。', title: '擎天巨匠',
+    lore: '三阶龙骨拔地而起，凡人之躯终铸改天换地之器。',
+    reward: { credits: 800, science: 280, daoPoints: 1 },
+    check: (g) => ({ cur: Math.min(1, _countContinentMegastructures(g)), target: 1 }),
+  },
   // ===== 伍 · 星海万界 =====
   {
     id: 'ACH_STARSEA', name: '冲出母陆', chapter: 5, tier: 'legend', glyph: 'planet',
@@ -386,6 +418,22 @@ export const ACHIEVEMENTS = [
     lore: '天工为骨，道法为魂，残火为心——万界星河终归于此。',
     reward: { credits: 20000, science: 5000, daoPoints: 5 },
     check: (g) => ({ cur: g.stats?.apexTrialCleared ? 1 : 0, target: 1 }),
+  },
+  {
+    id: 'ACH_MOVE_MOUNTAINS', name: '移山填海', chapter: 5, tier: 'legend', glyph: 'move_mountains',
+    pal: { a: '#e9c46a', b: '#5fd3e6', c: '#ff6b4a' },
+    desc: '施展超越自然伟力的天基或地脉敕令，亲手夷平山脉、填海造陆或引脉开河。', title: '移山真君',
+    lore: '山可移，海可填——天地舆图，从此由宗门执笔重绘。',
+    reward: { credits: 2400, science: 600, daoPoints: 2 },
+    check: (g) => ({ cur: Math.min(1, _countTerraformingOps(g)), target: 1 }),
+  },
+  {
+    id: 'ACH_ORBITAL_SHIP', name: '巡天仙舰', chapter: 5, tier: 'legend', glyph: 'orbital_ark',
+    pal: { a: '#f0e6d2', b: '#e9c46a', c: '#38f9d7' },
+    desc: '经破穹发射井升空送件，在近地轨道逐格拼装建成巡天仙舰并派驻门人启航。', title: '巡天舰主',
+    lore: '一砖一瓦皆由母陆升空，万里星穹终成宗门行宫。',
+    reward: { credits: 5000, science: 1200, daoPoints: 2 },
+    check: (g) => _checkOrbitalShip(g),
   },
 ];
 
@@ -521,6 +569,70 @@ function _countAdoptedTraditions(g) {
     }
   }
   return n;
+}
+
+function _checkMobileRig(g) {
+  const vs = g.vehicles;
+  const list = Array.isArray(vs?.vehicles) ? vs.vehicles : [];
+  const driven = !!vs?.activeVehicleId
+    || _n(vs?.stats?.totalDrivenSec) >= 0.5
+    || _n(vs?.stats?.ramHits) > 0
+    || _n(vs?.stats?.ramKills) > 0
+    || _n(g.stats?.vehiclesDriven) > 0;
+  if (driven && (list.length > 0 || _n(vs?.stats?.vehiclesBuilt) > 0 || _n(g.stats?.vehiclesBuilt) > 0 || _n(g.stats?.vehiclesDriven) > 0)) {
+    return { cur: 1, target: 1 };
+  }
+  return { cur: 0, target: 1, hint: list.length > 0 ? '战车已就绪，靠近按 F 登车驾驶' : '' };
+}
+
+function _countContinentMegastructures(g) {
+  let n = Math.max(_n(g.stats?.megastructuresBuilt), _n(g.stats?.continentMegastructures));
+  const ms = g.megastructures;
+  if (ms && typeof ms === 'object') {
+    let done = 0;
+    for (const src of [ms.structures, ms.instances, ms.list, ms.built, Array.isArray(ms) ? ms : null]) {
+      if (!src || typeof src !== 'object') continue;
+      const vals = Array.isArray(src) ? src : Object.values(src);
+      for (const s of vals) {
+        if (!s || typeof s !== 'object') continue;
+        if (_n(s.stage) >= 3 || s.completed === true || s.status === 'active' || s.status === 'complete' || s.status === 'completed') {
+          done++;
+        }
+      }
+    }
+    n = Math.max(n, done);
+  }
+  return n;
+}
+
+function _countTerraformingOps(g) {
+  const fromTerrainStats = _n(g.stats?.mountainsShattered)
+    + _n(g.stats?.mountainsRaised)
+    + _n(g.stats?.watersReclaimed)
+    + _n(g.stats?.riversCarved)
+    + _n(g.stats?.terraformingOps)
+    + _n(g.stats?.mountainsMoved);
+  const od = g.orbitalDescent;
+  const fromOrbital = _n(od?.edictsCast) + _n(od?.stats?.edictsCast) + _n(od?.terraformingCount);
+  return Math.max(fromTerrainStats, fromOrbital);
+}
+
+function _checkOrbitalShip(g) {
+  const ship = g.vehicles?.orbitalShip;
+  const mods = ship?.modules && typeof ship.modules === 'object' ? Object.values(ship.modules) : [];
+  const modCount = mods.length;
+  const hasBridge = mods.some((m) => m && m.moduleId === 'command_bridge');
+  const operational = !!ship?.stats?.isOperational
+    || (hasBridge && modCount >= 4)
+    || _n(ship?.warps) >= 1
+    || !!g.stats?.orbitalShipCommissioned;
+  if (operational) return { cur: 1, target: 1 };
+  return {
+    cur: 0,
+    target: 1,
+    label: modCount > 0 ? `已装模块 ${modCount}/4` : '',
+    hint: ship?.unlocked ? '需装配巡天舰桥 + 聚变堆等至少 4 座模块' : '',
+  };
 }
 
 function _hasHeavyCannon(g) {
