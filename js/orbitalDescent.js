@@ -204,6 +204,42 @@ function safeStr(v, fallback = '', maxLen = 80) {
   return v.slice(0, maxLen);
 }
 
+function isPlainObject(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function isStrictFiniteNum(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isStrictNonNegNum(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
+function isStrictNonNegInt(v) {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+}
+
+function isSafeJsonSubtree(v, depth = 0) {
+  if (depth > 16) return false;
+  if (v === null || v === undefined || typeof v === 'boolean' || typeof v === 'string') return true;
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) {
+      if (!isSafeJsonSubtree(v[i], depth + 1)) return false;
+    }
+    return true;
+  }
+  if (!isPlainObject(v)) return false;
+  for (const k of Object.keys(v)) {
+    if (DANGEROUS_KEYS.has(k)) return false;
+    if (!isSafeJsonSubtree(v[k], depth + 1)) return false;
+  }
+  return true;
+}
+
 function hasDangerousOwnKeys(obj) {
   if (!obj || typeof obj !== 'object') return false;
   for (const k of Object.keys(obj)) {
@@ -301,7 +337,7 @@ function unlockAchievementSafe(game, achId) {
   } catch (_) {}
 }
 
-// 兼容读取多种结构的已完成 Stage 3 多格巨构（支持 game.megastructures 任意数组/字典及表世界建筑兜底）
+// P1-10: 严格仅承认真正竣工且存活的多格巨构（commissioned === true && hp > 0，绝不把未竣工的施工 Stage 3 误判为已竣工！）
 export function findCompletedMegastructures(game, kind = null) {
   const out = [];
   const seen = new Set();
@@ -311,12 +347,11 @@ export function findCompletedMegastructures(game, kind = null) {
     if (m.destroyed || m.removed) return;
     const mKind = m.kind || m.type || m.blueprintId || m.id || '';
     if (kind && mKind !== kind) return;
-    const isDone = m.commissioned === true
-      || m.completed === true
-      || Number(m.stage) >= 3
-      || m.state === 'completed'
-      || m.state === 'active'
-      || m.state === 'online';
+    // 权威竣工判定：显式存在 commissioned 字段时必须严格为 true；仅当旧式 mock 省略 commissioned 字段时兼容 completed === true
+    const hasCommissionedField = Object.prototype.hasOwnProperty.call(m, 'commissioned');
+    const isDone = hasCommissionedField
+      ? (m.commissioned === true)
+      : (m.completed === true);
     if (!isDone) return;
     if (Number.isFinite(Number(m.hp)) && Number(m.hp) <= 0) return;
     const w = Math.max(1, Number(m.width ?? m.w ?? 3) || 3);
@@ -338,11 +373,12 @@ export function findCompletedMegastructures(game, kind = null) {
     if (seen.has(sig)) return;
     seen.add(sig);
     out.push({
-      id: m.uid || m.instanceId || sig,
+      id: m.id || m.uid || m.instanceId || sig,
       kind: mKind,
       tx,
       ty,
       stage: Math.max(3, Number(m.stage || 3)),
+      commissioned: true,
       powered: m.powered !== false,
       raw: m,
     });
@@ -362,13 +398,13 @@ export function findCompletedMegastructures(game, kind = null) {
       for (const m of Object.values(mg.byId)) pushIfMatch(m);
     }
     for (const [k, v] of Object.entries(mg)) {
-      if (v && typeof v === 'object' && !Array.isArray(v) && (v.stage !== undefined || v.completed !== undefined)) {
+      if (v && typeof v === 'object' && !Array.isArray(v) && (v.commissioned !== undefined || v.completed !== undefined)) {
         pushIfMatch({ kind: v.kind || v.type || k, ...v });
       }
     }
   }
 
-  // 兜底检查表世界直接放置的巨构建筑标记
+  // 兜底检查表世界直接放置的巨构建筑标记（同样严格要求 commissioned === true，严拒施工中建筑）
   const world = getSurfaceWorld(game);
   if (world?._buildingCoords instanceof Set) {
     for (const key of world._buildingCoords) {
@@ -379,11 +415,11 @@ export function findCompletedMegastructures(game, kind = null) {
       const bId = b.id || b.type || '';
       if (kind && bId !== kind) continue;
       if (!kind && !['terraforming_nexus', 'orbital_railcannon', 'planetary_dome', 'rocket_starport'].includes(bId)) continue;
-      if (b.stage !== undefined && Number(b.stage) < 3) continue;
+      if (b.commissioned !== true) continue;
       const sig = `${bId}:${tx},${ty}`;
       if (seen.has(sig)) continue;
       seen.add(sig);
-      out.push({ id: sig, kind: bId, tx, ty, stage: 3, powered: true, raw: b });
+      out.push({ id: sig, kind: bId, tx, ty, stage: 3, commissioned: true, powered: true, raw: b });
     }
   }
   return out;
@@ -1184,29 +1220,37 @@ function resolveFallingWreckImpact(game, od, wreck) {
   if (wreck.stamped) return;
   wreck.stamped = true;
   let stampedOk = false;
-  // 优先走 megastructures.spawnCrashWreck（同步写入可采掘 3×3 坠骸记录并调用 TerrainOps.stampCrashWreck）
-  if (!game?._terrainOps && typeof Megastructures.spawnCrashWreck === 'function') {
+  let finalTx = wreck.tx;
+  let finalTy = wreck.ty;
+
+  // P1-05: 强制统一走 Megastructures.spawnCrashWreck 原子创建 3×3 占位与可拆解坠骸台账（绝不绕过留死块！）
+  if (typeof Megastructures.spawnCrashWreck === 'function') {
     try {
-      const mr = Megastructures.spawnCrashWreck(game, wreck.tx, wreck.ty, { shipName: wreck.shipName, silent: true });
-      stampedOk = !!(mr && mr.ok !== false);
+      let mr = Megastructures.spawnCrashWreck(game, wreck.tx, wreck.ty, { shipName: wreck.shipName, silent: true });
+      if ((!mr || mr.ok === false) && typeof TerrainOps.findSafeFootprintSite === 'function') {
+        const w = getSurfaceWorld(game);
+        const alt = w ? TerrainOps.findSafeFootprintSite(w, wreck.tx, wreck.ty, 3, 3, { clearRock: true, clearResources: true }) : null;
+        if (alt && Number.isFinite(alt.anchorTx) && Number.isFinite(alt.anchorTy)) {
+          mr = Megastructures.spawnCrashWreck(game, alt.anchorTx + 1, alt.anchorTy + 1, { shipName: wreck.shipName, silent: true });
+        }
+      }
+      if (mr && mr.ok !== false) {
+        stampedOk = true;
+        if (mr.wreck && Number.isFinite(mr.wreck.anchorTx) && Number.isFinite(mr.wreck.anchorTy)) {
+          finalTx = mr.wreck.anchorTx + 1;
+          finalTy = mr.wreck.anchorTy + 1;
+        }
+      }
     } catch (_) {}
   }
-  if (!stampedOk) {
-    const ops = getTerrainOps(game);
-    if (typeof ops?.stampCrashWreck === 'function') {
-      try {
-        const r = ops.stampCrashWreck(game, wreck.tx, wreck.ty);
-        stampedOk = !(r === false || (r && typeof r === 'object' && r.ok === false));
-      } catch (_) {}
-    }
-  }
+
   if (stampedOk) {
     od.stats.wrecksSpawned++;
   }
   playOrbitalSfx(game, 'drop_pod_boom', 'meteor');
   playOrbitalSfx(game, 'terraforming_quake', 'cannon');
   applyCameraShake(game, 13);
-  game.toast?.(`🔥 【${wreck.shipName}】3×3 星舰坠骸已砸落大陆 (${wreck.tx}, ${wreck.ty})，快去采掘星舰组件！`, 'good');
+  game.toast?.(`🔥 【${wreck.shipName}】3×3 星舰坠骸已砸落大陆 (${finalTx}, ${finalTy})，快去采掘星舰组件！`, 'good');
 }
 
 // 供 megastructures.js fireOrbitalRailcannon 回调的精确对接接口
@@ -1243,54 +1287,57 @@ export function applyRailcannonHit(game, payload = {}) {
   return { ok: true, targetShipId: target.id, damage: dmg, destroyed: !!res.destroyed, remainingHp: res.destroyed ? 0 : res.hp };
 }
 
-export function fireOrbitalRailcannon(game, targetShipId = null) {
+// P1-07: 统一归口至 Megastructures.fireOrbitalRailcannon 单一权威充能（>=100）、供电与射击计数事务，杜绝 0 充能白嫖与无限连射！
+export function fireOrbitalRailcannon(game, targetShipId = null, opts = {}) {
   const od = ensureOrbitalDescentState(game);
-  const cannons = findCompletedMegastructures(game, 'orbital_railcannon');
-  if (cannons.length === 0) {
-    return { ok: false, reason: '尚未竣工【九霄乾坤拒止巨炮 (3×3)】' };
-  }
-  const pwrRatio = getGridDefensePowerRatio(game);
-  if (pwrRatio < 0.25) {
-    return { ok: false, reason: '灵能电网供电不足（需防御配电 ≥ 25%），拒止巨炮无法蓄能' };
-  }
   const enemyShips = od.ships.filter((s) => s.faction === 'enemy' && s.hp > 0);
   if (enemyShips.length === 0) {
-    return { ok: false, reason: '当前苍穹无敌方高轨巨舰目标' };
+    return { ok: false, reason: 'no_enemy_ship', message: '当前苍穹无敌方高轨巨舰目标' };
+  }
+  const pwrRatio = getGridDefensePowerRatio(game);
+  if (!opts?.force && pwrRatio < 0.25) {
+    const message = '灵能电网供电不足（需防御配电 ≥ 25%），拒止巨炮无法开火';
+    if (!opts?.silent) game?.toast?.(`⚠️ ${message}`, 'warn');
+    return { ok: false, reason: 'low_power', message };
   }
 
   const target = (targetShipId && enemyShips.find((s) => s.id === targetShipId)) || enemyShips[0];
-  let totalDmg = 0;
-  let destroyed = false;
 
-  for (const cannon of cannons) {
-    if (destroyed) break;
-    const fromPos = tileToWorld(cannon.tx, cannon.ty);
-    const shotDmg = Math.round((720 + Number(game.era || 0) * 110) * Math.max(0.5, pwrRatio));
-    if (od.counterBeams.length < MAX_COUNTER_BEAMS) {
-      od.counterBeams.push({
-        id: nextEntityId(od, 'cb'),
-        fromTx: cannon.tx,
-        fromTy: cannon.ty,
-        fromX: fromPos.x,
-        fromY: fromPos.y,
-        toShipId: target.id,
-        toX: target.x,
-        toY: target.y,
-        dmg: shotDmg,
-        timer: 1.25,
-        duration: 1.25,
-        color: '#38f9d7',
-        coreColor: '#fef08a',
+  if (typeof Megastructures.fireOrbitalRailcannon === 'function') {
+    const megaRes = Megastructures.fireOrbitalRailcannon(game, target.id, {
+      force: !!opts?.force,
+      silent: !!opts?.silent,
+      damage: opts?.damage,
+    });
+    if (!megaRes || !megaRes.ok) {
+      return megaRes || { ok: false, reason: 'no_railcannon', message: '尚未竣工或充能不足' };
+    }
+    // 若 megastructures 内部异步绑定 _orbitalMod 已完成则直接复用其命中结果，避免双倍扣血；否则精确补调一次
+    let hit = megaRes.hitResult;
+    if (!hit || !hit.ok) {
+      const fromTx = megaRes.beamAnim ? Math.floor(megaRes.beamAnim.x / (Number(TILE_SIZE) || 32)) : getSectAnchorTile(game).tx;
+      const fromTy = megaRes.beamAnim ? Math.floor(megaRes.beamAnim.y / (Number(TILE_SIZE) || 32)) : getSectAnchorTile(game).ty;
+      hit = applyRailcannonHit(game, {
+        megaId: megaRes.megaId,
+        fromTx,
+        fromTy,
+        damage: megaRes.damage,
+        targetShipId: target.id,
       });
     }
-    const res = damageOrbitalShip(game, target.id, shotDmg, 'railcannon');
-    totalDmg += shotDmg;
-    if (res.destroyed) destroyed = true;
+    return {
+      ok: true,
+      megaId: megaRes.megaId,
+      targetShipId: hit?.targetShipId || target.id,
+      totalDmg: megaRes.damage,
+      damage: megaRes.damage,
+      destroyed: !!hit?.destroyed,
+      cannonsFired: 1,
+      hitResult: hit,
+    };
   }
 
-  playOrbitalSfx(game, 'railcannon_fire', 'orbital');
-  applyCameraShake(game, 9);
-  return { ok: true, targetShipId: target.id, totalDmg, destroyed, cannonsFired: cannons.length };
+  return { ok: false, reason: 'no_railcannon', message: '巨构拒止系统未就绪' };
 }
 
 // ============================================================================
@@ -1607,14 +1654,15 @@ export function updateOrbitalDescent(game, rawDt = 0.016) {
     }
   }
 
-  // 4) 已竣工且通电的【九霄乾坤拒止巨炮】自动对高轨敌舰蓄能反击！
+  // 4) 已竣工且满充能通电的【九霄乾坤拒止巨炮】经单一权威充能事务自动反击高轨敌舰！
   if (onSurface && od.ships.some((s) => s.faction === 'enemy' && s.hp > 0)) {
-    od._nextRailcannonCd = Number(od._nextRailcannonCd ?? 2.2) - dt;
+    od._nextRailcannonCd = Math.max(0, Number(od._nextRailcannonCd ?? 2.2) - dt);
     if (od._nextRailcannonCd <= 0) {
-      od._nextRailcannonCd = 4.2;
+      od._nextRailcannonCd = 1.5;
       const cannons = findCompletedMegastructures(game, 'orbital_railcannon');
       if (cannons.length > 0 && getGridDefensePowerRatio(game) >= 0.25) {
-        fireOrbitalRailcannon(game);
+        const res = fireOrbitalRailcannon(game, null, { silent: true });
+        if (res?.ok) od._nextRailcannonCd = 4.2;
       }
     }
   }
@@ -1887,22 +1935,85 @@ export function validateOrbitalDescent(raw) {
   if (raw === null || raw === undefined) {
     return { ok: true, sanitized: createEmptyOrbitalDescentState() };
   }
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: 'orbitalDescent 必须为非数组对象' };
+  // P1-01: 与 desktop/main.js 与 server.py 100% 三端一致的严格类型校验（严拒字符串布尔 "false"、非有限数、小数计数与毒键）
+  if (!isPlainObject(raw) || !isSafeJsonSubtree(raw)) {
+    return { ok: false, error: 'orbitalDescent 必须为安全非数组对象且不含非法值或原型键' };
   }
-  if (hasDangerousOwnKeys(raw)) {
-    return { ok: false, error: 'orbitalDescent 包含非法原型键' };
+  if (raw.schemaVersion !== undefined && (!isStrictNonNegInt(raw.schemaVersion) || raw.schemaVersion < 1 || raw.schemaVersion > 10)) {
+    return { ok: false, error: 'orbitalDescent.schemaVersion 必须为 1..10 整数' };
+  }
+  if (raw.active !== undefined && typeof raw.active !== 'boolean') {
+    return { ok: false, error: 'orbitalDescent.active 必须为严格布尔值' };
+  }
+  if (raw.encounterId !== undefined && raw.encounterId !== null && typeof raw.encounterId !== 'string') {
+    return { ok: false, error: 'orbitalDescent.encounterId 必须为字符串或 null' };
+  }
+  if (raw.phase !== undefined && (typeof raw.phase !== 'string' || !VALID_PHASES.has(raw.phase))) {
+    return { ok: false, error: 'orbitalDescent.phase 非法枚举值' };
+  }
+  if (raw.outcome !== undefined && raw.outcome !== null && raw.outcome !== 'victory' && raw.outcome !== 'retreat') {
+    return { ok: false, error: 'orbitalDescent.outcome 非法枚举值' };
+  }
+  if (raw.vanguardDefeated !== undefined && typeof raw.vanguardDefeated !== 'boolean') {
+    return { ok: false, error: 'orbitalDescent.vanguardDefeated 必须为严格布尔值' };
+  }
+  if (raw.elapsed !== undefined && (!isStrictNonNegNum(raw.elapsed) || raw.elapsed > 1e7)) {
+    return { ok: false, error: 'orbitalDescent.elapsed 必须为有效非负数' };
+  }
+  if (raw.severity !== undefined && (!isStrictNonNegInt(raw.severity) || raw.severity < 1 || raw.severity > 3)) {
+    return { ok: false, error: 'orbitalDescent.severity 必须为 1..3 整数' };
+  }
+  if (raw.auroraIntensity !== undefined && (!isStrictNonNegNum(raw.auroraIntensity) || raw.auroraIntensity > 1)) {
+    return { ok: false, error: 'orbitalDescent.auroraIntensity 必须为 0..1 有效数值' };
+  }
+  if (raw.eclipseAlpha !== undefined && (!isStrictNonNegNum(raw.eclipseAlpha) || raw.eclipseAlpha > 1)) {
+    return { ok: false, error: 'orbitalDescent.eclipseAlpha 必须为 0..1 有效数值' };
+  }
+  if (raw.skyTint !== undefined && typeof raw.skyTint !== 'string') {
+    return { ok: false, error: 'orbitalDescent.skyTint 必须为字符串' };
   }
   for (const listKey of ['ships', 'strikes', 'counterBeams', 'dropPods', 'fallingWrecks']) {
-    if (raw[listKey] !== undefined && !Array.isArray(raw[listKey])) {
-      return { ok: false, error: `orbitalDescent.${listKey} 必须为数组` };
+    if (raw[listKey] !== undefined) {
+      if (!Array.isArray(raw[listKey])) {
+        return { ok: false, error: `orbitalDescent.${listKey} 必须为数组` };
+      }
+      for (const item of raw[listKey]) {
+        if (!isPlainObject(item)) {
+          return { ok: false, error: `orbitalDescent.${listKey} 仅允许包含非数组对象` };
+        }
+      }
     }
   }
-  if (raw.edictCooldowns !== undefined && (typeof raw.edictCooldowns !== 'object' || Array.isArray(raw.edictCooldowns) || hasDangerousOwnKeys(raw.edictCooldowns))) {
-    return { ok: false, error: 'orbitalDescent.edictCooldowns 格式无效' };
+  if (raw.edictCooldowns !== undefined) {
+    if (!isPlainObject(raw.edictCooldowns)) {
+      return { ok: false, error: 'orbitalDescent.edictCooldowns 格式无效' };
+    }
+    for (const v of Object.values(raw.edictCooldowns)) {
+      if (!isStrictNonNegNum(v) || v > 3600) {
+        return { ok: false, error: 'orbitalDescent.edictCooldowns 仅允许 0..3600 有限非负数' };
+      }
+    }
   }
-  if (raw.stats !== undefined && (typeof raw.stats !== 'object' || Array.isArray(raw.stats) || hasDangerousOwnKeys(raw.stats))) {
-    return { ok: false, error: 'orbitalDescent.stats 格式无效' };
+  if (raw.stats !== undefined) {
+    if (!isPlainObject(raw.stats)) {
+      return { ok: false, error: 'orbitalDescent.stats 格式无效' };
+    }
+    for (const v of Object.values(raw.stats)) {
+      if (!isStrictNonNegInt(v) || v > 1e7) {
+        return { ok: false, error: 'orbitalDescent.stats 仅允许 0..1e7 非负整数' };
+      }
+    }
+  }
+  for (const cdKey of ['_nextStrikeCd', '_nextDropPodCd', '_nextRailcannonCd', '_nextAllySupportCd']) {
+    if (raw[cdKey] !== undefined && !isStrictNonNegNum(raw[cdKey])) {
+      return { ok: false, error: `orbitalDescent.${cdKey} 必须为非负有限数值` };
+    }
+  }
+  if (raw._nextId !== undefined && (!isStrictNonNegInt(raw._nextId) || raw._nextId < 1)) {
+    return { ok: false, error: 'orbitalDescent._nextId 必须为正整数' };
+  }
+  if (raw._prevAudioMood !== undefined && raw._prevAudioMood !== null && typeof raw._prevAudioMood !== 'string') {
+    return { ok: false, error: 'orbitalDescent._prevAudioMood 必须为字符串或 null' };
   }
 
   const base = createEmptyOrbitalDescentState();
@@ -1958,7 +2069,44 @@ export function validateOrbitalDescent(raw) {
 
 export function serializeOrbitalDescent(game) {
   const od = ensureOrbitalDescentState(game);
-  const v = validateOrbitalDescent(od);
+  // 先收敛运行态可能出现的负计时器或浮点抖动，保证序列化产物 100% 通过三端严检
+  const normalized = {
+    schemaVersion: SCHEMA_VERSION,
+    active: Boolean(od.active),
+    encounterId: typeof od.encounterId === 'string' && od.encounterId ? od.encounterId : null,
+    phase: VALID_PHASES.has(od.phase) ? od.phase : 'idle',
+    outcome: (od.outcome === 'victory' || od.outcome === 'retreat') ? od.outcome : null,
+    vanguardDefeated: Boolean(od.vanguardDefeated),
+    elapsed: safeNum(od.elapsed, 0, 0, 1e7),
+    severity: safeInt(od.severity, 1, 1, 3),
+    auroraIntensity: safeNum(od.auroraIntensity, 0, 0, 1),
+    eclipseAlpha: safeNum(od.eclipseAlpha, 0, 0, 1),
+    skyTint: typeof od.skyTint === 'string' ? od.skyTint : '#38f9d7',
+    ships: Array.isArray(od.ships) ? od.ships.slice(0, MAX_SHIPS).map(sanitizeShipRecord).filter(Boolean) : [],
+    strikes: Array.isArray(od.strikes) ? od.strikes.slice(0, MAX_STRIKES).map(sanitizeStrikeRecord).filter(Boolean) : [],
+    counterBeams: Array.isArray(od.counterBeams) ? od.counterBeams.slice(0, MAX_COUNTER_BEAMS).map(sanitizeCounterBeamRecord).filter(Boolean) : [],
+    dropPods: Array.isArray(od.dropPods) ? od.dropPods.slice(0, MAX_DROP_PODS).map(sanitizeDropPodRecord).filter(Boolean) : [],
+    fallingWrecks: Array.isArray(od.fallingWrecks) ? od.fallingWrecks.slice(0, MAX_FALLING_WRECKS).map(sanitizeFallingWreckRecord).filter(Boolean) : [],
+    edictCooldowns: {},
+    stats: {},
+    _nextStrikeCd: safeNum(od._nextStrikeCd, 3.5, 0, 120),
+    _nextDropPodCd: safeNum(od._nextDropPodCd, 8.5, 0, 120),
+    _nextRailcannonCd: safeNum(od._nextRailcannonCd, 2.2, 0, 60),
+    _nextAllySupportCd: safeNum(od._nextAllySupportCd, 2.8, 0, 60),
+    _nextId: safeInt(od._nextId, 1, 1, 1e8),
+    _prevAudioMood: typeof od._prevAudioMood === 'string' && od._prevAudioMood ? od._prevAudioMood : null,
+  };
+  const baseStats = createEmptyOrbitalDescentState().stats;
+  for (const k of Object.keys(baseStats)) {
+    normalized.stats[k] = safeInt(od.stats?.[k], 0, 0, 1e7);
+  }
+  if (od.edictCooldowns && typeof od.edictCooldowns === 'object' && !Array.isArray(od.edictCooldowns)) {
+    for (const k of Object.keys(TERRAFORMING_EDICTS)) {
+      const v = safeNum(od.edictCooldowns[k], 0, 0, 300);
+      if (v > 0) normalized.edictCooldowns[k] = Number(v.toFixed(2));
+    }
+  }
+  const v = validateOrbitalDescent(normalized);
   return v.ok ? v.sanitized : createEmptyOrbitalDescentState();
 }
 

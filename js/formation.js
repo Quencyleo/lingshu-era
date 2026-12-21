@@ -1590,7 +1590,7 @@ function _scanPlanetaryDomes(game) {
     });
   };
 
-  // 来源 1：js/megastructures.js 托管的多格巨构列表（支持 structures / list / items / 数组形态）
+  // 来源 1：js/megastructures.js 托管的多格巨构列表（严格兼容规范 kind/id/anchorTx/anchorTy/width/height/commissioned 字段）
   const megaRoot = game?.megastructures;
   const megaList = Array.isArray(megaRoot)
     ? megaRoot
@@ -1601,29 +1601,47 @@ function _scanPlanetaryDomes(game) {
         : (Array.isArray(megaRoot?.items) ? megaRoot.items : [])));
 
   for (const s of megaList) {
-    if (!s || typeof s !== 'object') continue;
-    const kind = s.type || s.kind || s.defId || s.buildingId || s.id;
+    if (!s || typeof s !== 'object' || s.destroyed === true) continue;
+    const kind = s.kind || s.type || s.defId || s.buildingId || s.id;
     if (kind !== 'planetary_dome') continue;
-    const completed = s.completed === true
-      || Number(s.stage) >= 3
-      || s.status === 'active'
-      || s.status === 'completed'
-      || s.status === 'operational'
-      || s.state === 'active'
-      || s.state === 'completed';
+    if (s.hp !== undefined && !(typeof s.hp === 'number' && Number.isFinite(s.hp) && s.hp > 0)) continue;
+
+    // P1-09 / P1-10：规范 megastructures.js 实体必须以 commissioned === true 判定竣工，严禁把未完工的 Stage 3 当成已启阵！
+    const completed = typeof s.commissioned === 'boolean'
+      ? (s.commissioned === true)
+      : (s.completed === true
+        || s.status === 'active'
+        || s.status === 'completed'
+        || s.status === 'operational'
+        || s.state === 'active'
+        || s.state === 'completed');
     if (!completed) continue;
-    if (s.hp !== undefined && !(Number(s.hp) > 0)) continue;
-    if (s.destroyed === true) continue;
-    const w = Number.isFinite(s.w) ? s.w : (Number.isFinite(s.width) ? s.width : 3);
-    const h = Number.isFinite(s.h) ? s.h : (Number.isFinite(s.height) ? s.height : 3);
-    const baseTx = Number.isFinite(s.centerTx)
-      ? s.centerTx
-      : (Number.isFinite(s.tx) ? s.tx + Math.floor(w / 2) : (Number.isFinite(s.originTx) ? s.originTx + Math.floor(w / 2) : (Number.isFinite(s.x) ? s.x : null)));
-    const baseTy = Number.isFinite(s.centerTy)
-      ? s.centerTy
-      : (Number.isFinite(s.ty) ? s.ty + Math.floor(h / 2) : (Number.isFinite(s.originTy) ? s.originTy + Math.floor(h / 2) : (Number.isFinite(s.y) ? s.y : null)));
+
+    const w = Number.isFinite(s.width) ? s.width : (Number.isFinite(s.w) ? s.w : 3);
+    const h = Number.isFinite(s.height) ? s.height : (Number.isFinite(s.h) ? s.h : 3);
+    const baseTx = Number.isFinite(s.anchorTx)
+      ? s.anchorTx + Math.floor(w / 2)
+      : (Number.isFinite(s.centerTx)
+        ? s.centerTx
+        : (Number.isFinite(s.tx)
+          ? s.tx + Math.floor(w / 2)
+          : (Number.isFinite(s.originTx)
+            ? s.originTx + Math.floor(w / 2)
+            : (Number.isFinite(s.x) ? s.x : null))));
+    const baseTy = Number.isFinite(s.anchorTy)
+      ? s.anchorTy + Math.floor(h / 2)
+      : (Number.isFinite(s.centerTy)
+        ? s.centerTy
+        : (Number.isFinite(s.ty)
+          ? s.ty + Math.floor(h / 2)
+          : (Number.isFinite(s.originTy)
+            ? s.originTy + Math.floor(h / 2)
+            : (Number.isFinite(s.y) ? s.y : null))));
     if (baseTx === null || baseTy === null) continue;
-    registerDome(s.uid || s.instanceId || s.structureId || null, baseTx, baseTy, s.hp, s.maxHp);
+    const uniqueId = (typeof s.id === 'string' && s.id && s.id !== 'planetary_dome')
+      ? s.id
+      : (s.uid || s.instanceId || s.structureId || null);
+    registerDome(uniqueId, baseTx, baseTy, s.hp, s.maxHp);
   }
 
   // 来源 2：地表建筑索引/瓦片直接放置的已竣工 planetary_dome（3×3 占位按 megaId/structureId 或主格去重）
@@ -1633,11 +1651,21 @@ function _scanPlanetaryDomes(game) {
       const tile = getWorldTileSafe(world, tx, ty, false);
       const b = tile?.building;
       if (!b || !isCompletedFriendlyBuilding(b, 'planetary_dome')) return;
-      if (b.stage !== undefined && Number(b.stage) < 3) return;
+      if (typeof b.commissioned === 'boolean') {
+        if (!b.commissioned) return;
+      } else if (b.stage !== undefined && Number(b.stage) < 3) {
+        return;
+      }
       // 若为 3×3 占位的副格，仅以中心/原点或 structureId 记一次
       const sid = b.megaId || b.structureId || b.instanceId || null;
-      const cx = Number.isFinite(b.centerTx) ? b.centerTx : (Number.isFinite(b.originTx) ? b.originTx + 1 : tx);
-      const cy = Number.isFinite(b.centerTy) ? b.centerTy : (Number.isFinite(b.originTy) ? b.originTy + 1 : ty);
+      const w = Number.isFinite(b.width) ? b.width : (Number.isFinite(b.w) ? b.w : 3);
+      const h = Number.isFinite(b.height) ? b.height : (Number.isFinite(b.h) ? b.h : 3);
+      const cx = Number.isFinite(b.anchorTx)
+        ? b.anchorTx + Math.floor(w / 2)
+        : (Number.isFinite(b.centerTx) ? b.centerTx : (Number.isFinite(b.originTx) ? b.originTx + 1 : tx));
+      const cy = Number.isFinite(b.anchorTy)
+        ? b.anchorTy + Math.floor(h / 2)
+        : (Number.isFinite(b.centerTy) ? b.centerTy : (Number.isFinite(b.originTy) ? b.originTy + 1 : ty));
       registerDome(sid, cx, cy, b.hp, b.maxHp);
     };
 

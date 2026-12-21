@@ -18,6 +18,14 @@ const _bound = {
   anatomy: null,
 };
 
+// 非阻塞懒加载兜底：即使独立测试或外部入口未调用 bindRaidDirectorModules，仍可访问权威 Megastructures.spawnCrashWreck
+let _lazyMegastructuresMod = null;
+try {
+  import('./megastructures.js')
+    .then((m) => { _lazyMegastructuresMod = m; })
+    .catch(() => null);
+} catch (_) {}
+
 export function bindRaidDirectorModules({
   orbitalDescent = null,
   megastructures = null,
@@ -34,6 +42,10 @@ export function bindRaidDirectorModules({
 
 function getOrbitalDescentMod(game) {
   return game?._orbitalDescentMod || _bound.orbitalDescent || null;
+}
+
+function getMegastructuresMod(game) {
+  return game?._megastructuresMod || _bound.megastructures || _lazyMegastructuresMod || null;
 }
 
 function getTerrainOpsMod(game) {
@@ -265,6 +277,55 @@ export function ensureRaidDirectorState(game) {
 // 1. 动态威胁分演算引擎（财富 × 电力 × 多格巨构 × 修为 × 门人 × 噪声，开局 Day 1-3 温和保护）
 // ============================================================================
 
+function isMegastructureAlive(s) {
+  if (!s || typeof s !== 'object' || s.destroyed === true) return false;
+  if (s.hp !== undefined && !(typeof s.hp === 'number' && Number.isFinite(s.hp) && s.hp > 0)) return false;
+  return true;
+}
+
+/**
+ * 严格判定多格巨构是否已正式竣工启阵（P1-08 / P1-10）：
+ * - 对规范 js/megastructures.js 实体（具 boolean commissioned），仅当 commissioned === true 且 hp > 0 为已竣工；
+ *   严禁将尚在 Stage 3 施工中的 { stage: 3, commissioned: false } 误判为已竣工！
+ * - 对无 commissioned 字段的旧版兼容测试夹具，仅接受 completed === true 或 active/completed/operational 状态。
+ */
+function isMegastructureCommissioned(s) {
+  if (!isMegastructureAlive(s)) return false;
+  if (typeof s.commissioned === 'boolean') return s.commissioned === true;
+  return s.completed === true
+    || s.status === 'active'
+    || s.status === 'completed'
+    || s.status === 'operational'
+    || s.state === 'active'
+    || s.state === 'completed';
+}
+
+/** 解析规范 megastructures.js 中心瓦片坐标（优先读取 anchorTx/anchorTy/width/height） */
+function resolveMegastructureCenter(s) {
+  const w = Number.isFinite(s.width) ? s.width : (Number.isFinite(s.w) ? s.w : 3);
+  const h = Number.isFinite(s.height) ? s.height : (Number.isFinite(s.h) ? s.h : 3);
+  const cx = Number.isFinite(s.anchorTx)
+    ? s.anchorTx + Math.floor(w / 2)
+    : (Number.isFinite(s.centerTx)
+      ? s.centerTx
+      : (Number.isFinite(s.tx)
+        ? s.tx + Math.floor(w / 2)
+        : (Number.isFinite(s.originTx)
+          ? s.originTx + Math.floor(w / 2)
+          : (Number.isFinite(s.x) ? s.x : null))));
+  const cy = Number.isFinite(s.anchorTy)
+    ? s.anchorTy + Math.floor(h / 2)
+    : (Number.isFinite(s.centerTy)
+      ? s.centerTy
+      : (Number.isFinite(s.ty)
+        ? s.ty + Math.floor(h / 2)
+        : (Number.isFinite(s.originTy)
+          ? s.originTy + Math.floor(h / 2)
+          : (Number.isFinite(s.y) ? s.y : null))));
+  if (cx === null || cy === null) return null;
+  return { tx: Math.floor(cx), ty: Math.floor(cy) };
+}
+
 function countMegastructures(game) {
   let completed = 0;
   let inProgress = 0;
@@ -280,11 +341,13 @@ function countMegastructures(game) {
         : (Array.isArray(megaRoot?.items) ? megaRoot.items : [])));
 
   for (const s of list) {
-    if (!s || typeof s !== 'object' || s.destroyed) continue;
-    const key = s.uid || s.instanceId || s.id || `${s.type}_${s.tx}_${s.ty}`;
+    if (!isMegastructureAlive(s)) continue;
+    const kind = s.kind || s.type || s.defId || s.buildingId || 'mega';
+    const rawId = (typeof s.id === 'string' && s.id && s.id !== kind) ? s.id : null;
+    const key = rawId || s.uid || s.instanceId || s.structureId || `${kind}_${s.anchorTx ?? s.tx ?? 0}_${s.anchorTy ?? s.ty ?? 0}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    if (s.completed === true || Number(s.stage) >= 3 || s.status === 'active' || s.status === 'completed' || s.status === 'operational') {
+    if (isMegastructureCommissioned(s)) {
       completed++;
     } else {
       inProgress++;
@@ -297,14 +360,21 @@ function findCompletedRailcannons(game) {
   const cannons = [];
   const seen = new Set();
 
-  const pushCannon = (id, tx, ty) => {
+  const pushCannon = (id, tx, ty, structure = null) => {
     if (!Number.isFinite(tx) || !Number.isFinite(ty)) return;
     const ix = Math.floor(tx);
     const iy = Math.floor(ty);
     const key = id ? `id:${id}` : `pos:${Math.round(ix / 3)},${Math.round(iy / 3)}`;
     if (seen.has(key)) return;
     seen.add(key);
-    cannons.push({ id: id || `railcannon_${ix}_${iy}`, tx: ix, ty: iy, x: ix * TILE_SIZE + 16, y: iy * TILE_SIZE + 16 });
+    cannons.push({
+      id: id || `railcannon_${ix}_${iy}`,
+      tx: ix,
+      ty: iy,
+      x: ix * TILE_SIZE + 16,
+      y: iy * TILE_SIZE + 16,
+      structure,
+    });
   };
 
   const megaRoot = game?.megastructures;
@@ -317,16 +387,16 @@ function findCompletedRailcannons(game) {
         : (Array.isArray(megaRoot?.items) ? megaRoot.items : [])));
 
   for (const s of list) {
-    if (!s || typeof s !== 'object' || s.destroyed) continue;
-    const kind = s.type || s.kind || s.defId || s.buildingId || s.id;
+    if (!isMegastructureAlive(s)) continue;
+    const kind = s.kind || s.type || s.defId || s.buildingId || s.id;
     if (kind !== 'orbital_railcannon') continue;
-    const done = s.completed === true || Number(s.stage) >= 3 || s.status === 'active' || s.status === 'completed' || s.status === 'operational';
-    if (!done) continue;
-    const w = Number.isFinite(s.w) ? s.w : 3;
-    const h = Number.isFinite(s.h) ? s.h : 3;
-    const cx = Number.isFinite(s.centerTx) ? s.centerTx : (Number.isFinite(s.tx) ? s.tx + Math.floor(w / 2) : null);
-    const cy = Number.isFinite(s.centerTy) ? s.centerTy : (Number.isFinite(s.ty) ? s.ty + Math.floor(h / 2) : null);
-    if (cx !== null && cy !== null) pushCannon(s.uid || s.instanceId || null, cx, cy);
+    if (!isMegastructureCommissioned(s)) continue;
+    const center = resolveMegastructureCenter(s);
+    if (!center) continue;
+    const uniqueId = (typeof s.id === 'string' && s.id && s.id !== 'orbital_railcannon')
+      ? s.id
+      : (s.uid || s.instanceId || s.structureId || null);
+    pushCannon(uniqueId, center.tx, center.ty, s);
   }
 
   const world = game?.worlds?.surface;
@@ -337,9 +407,19 @@ function findCompletedRailcannons(game) {
       if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
       const tile = typeof WorldMod.getTile === 'function' ? WorldMod.getTile(world, sx, sy, false) : world.tiles?.[sy]?.[sx];
       const b = tile?.building;
-      if (b && b.id === 'orbital_railcannon' && !b.blueprint && !b.isBlueprint && !b.hostile && b.hp > 0 && (b.stage === undefined || Number(b.stage) >= 3)) {
-        pushCannon(b.megaId || b.structureId || null, Number.isFinite(b.centerTx) ? b.centerTx : sx, Number.isFinite(b.centerTy) ? b.centerTy : sy);
+      if (!b || b.id !== 'orbital_railcannon' || b.blueprint || b.isBlueprint || b.hostile || !(Number(b.hp) > 0)) continue;
+      if (typeof b.commissioned === 'boolean') {
+        if (!b.commissioned) continue;
+      } else if (b.stage !== undefined && Number(b.stage) < 3) {
+        continue;
       }
+      const cx = Number.isFinite(b.anchorTx)
+        ? b.anchorTx + Math.floor((Number.isFinite(b.width) ? b.width : 3) / 2)
+        : (Number.isFinite(b.centerTx) ? b.centerTx : (Number.isFinite(b.originTx) ? b.originTx + 1 : sx));
+      const cy = Number.isFinite(b.anchorTy)
+        ? b.anchorTy + Math.floor((Number.isFinite(b.height) ? b.height : 3) / 2)
+        : (Number.isFinite(b.centerTy) ? b.centerTy : (Number.isFinite(b.originTy) ? b.originTy + 1 : sy));
+      pushCannon(b.megaId || b.structureId || b.instanceId || null, cx, cy, null);
     }
   }
   return cannons;
@@ -1219,6 +1299,21 @@ export function fireRailcannonAtScout(game, opts = {}) {
   });
   if (st.railcannonBeams.length > 8) st.railcannonBeams.shift();
 
+  // 同步驱动规范 megastructures.js 巨炮炮塔光柱动画与开火计数
+  if (shooter.structure && typeof shooter.structure === 'object') {
+    shooter.structure.beamAnim = {
+      x: shooter.x,
+      y: shooter.y,
+      timer: 1.4,
+      maxTimer: 1.4,
+      color: '#38f9d7',
+      targetShipId: ev.actId,
+    };
+    if (game.megastructures && typeof game.megastructures.totalShotsFired === 'number') {
+      game.megastructures.totalShotsFired += 1;
+    }
+  }
+
   game.audio?.play?.('railcannon_fire');
   game.spawnParticles?.(shooter.x, shooter.y - 36, '#38f9d7', 16);
 
@@ -1255,6 +1350,7 @@ export function resolveOffworldAct(game, actId = null) {
   if (!game.stats) game.stats = {};
   const rewards = {};
   let summaryMsg = '';
+  let crashWreck = null;
 
   if (targetAct === 'act1_alien_probe') {
     const bionicId = findFirstBionicItemId();
@@ -1297,10 +1393,28 @@ export function resolveOffworldAct(game, actId = null) {
     unlockKeySafe(game, 'terraforming_edicts');
     game.stats.offworldAct2Cleared = true;
 
-    // 若已绑定 TerrainOps，则在高轨阵列坠毁处砸落 3×3 星舰坠骸供拆解采掘
-    const tops = getTerrainOpsMod(game);
-    if (ev?.probeSite && typeof tops?.stampCrashWreck === 'function') {
-      try { tops.stampCrashWreck(game, ev.probeSite.tx, ev.probeSite.ty); } catch (_) {}
+    // P1-05：严格经 Megastructures.spawnCrashWreck 原子砸落并登记可采掘 3×3 星舰坠骸（严禁裸调 TerrainOps.stampCrashWreck 造成永久死锁地块！）
+    const megaMod = getMegastructuresMod(game);
+    if (ev?.probeSite && typeof megaMod?.spawnCrashWreck === 'function') {
+      const candidates = [
+        [ev.probeSite.tx, ev.probeSite.ty],
+        [ev.probeSite.tx + 3, ev.probeSite.ty],
+        [ev.probeSite.tx - 3, ev.probeSite.ty],
+        [ev.probeSite.tx, ev.probeSite.ty + 3],
+        [ev.probeSite.tx, ev.probeSite.ty - 3],
+      ];
+      for (const [wtx, wty] of candidates) {
+        try {
+          const wRes = megaMod.spawnCrashWreck(game, wtx, wty, {
+            name: '高轨侦察阵列坠骸',
+            lootTier: 2,
+          });
+          if (wRes?.ok) {
+            crashWreck = wRes.wreck || null;
+            break;
+          }
+        } catch (_) {}
+      }
     }
 
     summaryMsg = '击落高轨异星侦察阵列！破译星系星图得 +260 科研、天工机甲核×2、虚空结晶×3，解锁多格巨构与移山填海伟力！';
@@ -1344,7 +1458,7 @@ export function resolveOffworldAct(game, actId = null) {
   game.audio?.play?.('achievement');
   game.toast?.(`${actDef.icon} ${summaryMsg}`, 'good');
   game.addLog?.(`${actDef.icon} 天外升维捷报：${summaryMsg}`, 'gold');
-  return { ok: true, actId: targetAct, rewards, msg: summaryMsg };
+  return { ok: true, actId: targetAct, rewards, msg: summaryMsg, wreck: crashWreck };
 }
 
 // ============================================================================
@@ -1359,7 +1473,15 @@ function stepSapperRockDigging(game, raid, aliveList, dt) {
   const world = game.worlds?.surface;
   if (!world) return;
   const sect = getSectCenterPx(game);
-  const sappers = aliveList.filter((e) => e.aiRole === 'sapper' || e.sapperCanDig);
+  let sappers = aliveList.filter((e) => e.aiRole === 'sapper' || e.sapperCanDig);
+  if (sappers.length === 0 && raid.tactic === 'sapper_breach' && aliveList.length > 0) {
+    for (const e of aliveList) {
+      e.aiRole = 'sapper';
+      e.sapperCanDig = true;
+      e.wallDmgMult = Math.max(2.4, Number(e.wallDmgMult) || 2.4);
+    }
+    sappers = aliveList;
+  }
   for (const s of sappers) {
     const tx = Math.floor((s.x || 0) / TILE_SIZE);
     const ty = Math.floor((s.y || 0) / TILE_SIZE);
@@ -1466,7 +1588,19 @@ function stepArtillerySiege(game, st, raid, aliveList, dt) {
   }
 
   // 2. 若外围灵炮阵地尚存，按 7.5s 周期发射带 2.5s 地面预警圈的新一轮炮击
-  const livingBatteries = aliveList.filter((e) => e.isArtillery || e.aiRole === 'artillery');
+  let livingBatteries = aliveList.filter((e) => e.isArtillery || e.aiRole === 'artillery');
+  if (livingBatteries.length === 0 && raid.tactic === 'artillery_siege' && aliveList.length > 0 && Array.isArray(raid.artilleryIds) && raid.artilleryIds.length > 0) {
+    const idSet = new Set(raid.artilleryIds.map((id) => String(id)));
+    for (const e of aliveList) {
+      if (e.id !== undefined && e.id !== null && idSet.has(String(e.id))) {
+        e.aiRole = 'artillery';
+        e.isArtillery = true;
+        e.artilleryRange = Math.max(980, Number(e.artilleryRange) || 980);
+        e.speed = Math.min(Number(e.speed) || 12, 12);
+      }
+    }
+    livingBatteries = aliveList.filter((e) => e.isArtillery || e.aiRole === 'artillery');
+  }
   if (livingBatteries.length > 0) {
     raid.artilleryTimer = (raid.artilleryTimer ?? 6.5) - dt;
     if (raid.artilleryTimer <= 0) {
@@ -1716,8 +1850,8 @@ function strictOptNum(v, name, { min = 0, max = 1e9, integer = false, fallback =
   if (typeof v !== 'number' || !Number.isFinite(v)) {
     throw new TypeError(`[RaidDirector] Invalid numeric field "${name}"`);
   }
-  if (integer && !Number.isInteger(v)) {
-    throw new TypeError(`[RaidDirector] Field "${name}" must be an integer`);
+  if (integer && !Number.isSafeInteger(v)) {
+    throw new TypeError(`[RaidDirector] Field "${name}" must be a safe integer`);
   }
   if (v < min || v > max) {
     throw new RangeError(`[RaidDirector] Field "${name}" out of range [${min}, ${max}]`);
@@ -1727,7 +1861,7 @@ function strictOptNum(v, name, { min = 0, max = 1e9, integer = false, fallback =
 
 function strictOptDay(v, name) {
   if (v === undefined || v === null) return null;
-  if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isInteger(v) || v < 1 || v > 1e6) {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > 1e6) {
     throw new TypeError(`[RaidDirector] Invalid day field "${name}"`);
   }
   return v;
@@ -1750,7 +1884,7 @@ function strictOptBool(v, name, fallback = false) {
   return v;
 }
 
-/** Schema v5 深度校验：严拒 {toString:0}、NaN、非纯对象、非法枚举与越界值，返回 { ok, error, normalized } */
+/** Schema v5 深度校验：严拒 {toString:0}、浮点整数、unsafe int、NaN、非纯对象、非法枚举与越界值，返回 { ok, error, normalized } */
 export function validateRaidDirectorPayload(data) {
   if (data === null || data === undefined) {
     return { ok: true, isLegacyEmpty: true, normalized: createDefaultRaidDirectorState() };
@@ -1782,7 +1916,9 @@ export function validateRaidDirectorPayload(data) {
 
     const completedActs = [];
     if (src.completedActs !== undefined && src.completedActs !== null) {
-      if (!Array.isArray(src.completedActs)) throw new TypeError('[RaidDirector] completedActs must be an array');
+      if (!Array.isArray(src.completedActs) || src.completedActs.length > 16) {
+        throw new TypeError('[RaidDirector] completedActs must be an array (max 16)');
+      }
       for (let i = 0; i < src.completedActs.length; i++) {
         const a = src.completedActs[i];
         if (typeof a !== 'string' || !VALID_OFFWORLD_ACT_SET.has(a)) {
@@ -1805,13 +1941,17 @@ export function validateRaidDirectorPayload(data) {
       }
       const dropPods = [];
       if (r.dropPods !== undefined && r.dropPods !== null) {
-        if (!Array.isArray(r.dropPods)) throw new TypeError('[RaidDirector] activeRaid.dropPods must be an array');
+        if (!Array.isArray(r.dropPods) || r.dropPods.length > 32) {
+          throw new TypeError('[RaidDirector] activeRaid.dropPods must be an array (max 32)');
+        }
         for (let i = 0; i < r.dropPods.length; i++) {
           const p = r.dropPods[i];
           if (!isPlainObject(p)) throw new TypeError(`[RaidDirector] Invalid dropPods[${i}]`);
           const kinds = [];
           if (p.enemyKinds !== undefined) {
-            if (!Array.isArray(p.enemyKinds)) throw new TypeError(`[RaidDirector] dropPods[${i}].enemyKinds must be an array`);
+            if (!Array.isArray(p.enemyKinds) || p.enemyKinds.length > 16) {
+              throw new TypeError(`[RaidDirector] dropPods[${i}].enemyKinds must be an array (max 16)`);
+            }
             for (const k of p.enemyKinds) {
               if (typeof k !== 'string' || !k) throw new TypeError(`[RaidDirector] Invalid enemyKind in dropPods[${i}]`);
               kinds.push(k.slice(0, 32));
@@ -1833,6 +1973,24 @@ export function validateRaidDirectorPayload(data) {
           });
         }
       }
+      const artilleryIds = [];
+      if (r.artilleryIds !== undefined && r.artilleryIds !== null) {
+        if (!Array.isArray(r.artilleryIds) || r.artilleryIds.length > 32) {
+          throw new TypeError('[RaidDirector] activeRaid.artilleryIds must be an array (max 32)');
+        }
+        for (let i = 0; i < r.artilleryIds.length; i++) {
+          const aid = r.artilleryIds[i];
+          if (typeof aid === 'string') {
+            const trimmed = aid.trim().slice(0, 64);
+            if (!trimmed) throw new TypeError(`[RaidDirector] Invalid activeRaid.artilleryIds[${i}]`);
+            artilleryIds.push(trimmed);
+          } else if (typeof aid === 'number' && Number.isSafeInteger(aid) && aid >= 0) {
+            artilleryIds.push(aid);
+          } else {
+            throw new TypeError(`[RaidDirector] Invalid activeRaid.artilleryIds[${i}]`);
+          }
+        }
+      }
       activeRaid = {
         id: strictOptStr(r.id, 'activeRaid.id', 64) || `raid_${r.tactic}_restored`,
         tactic: r.tactic,
@@ -1846,7 +2004,7 @@ export function validateRaidDirectorPayload(data) {
         remaining: strictOptNum(r.remaining, 'activeRaid.remaining', { min: 0, max: 100, integer: true, fallback: 0 }),
         kills: strictOptNum(r.kills, 'activeRaid.kills', { min: 0, max: 999, integer: true, fallback: 0 }),
         dropPods,
-        artilleryIds: Array.isArray(r.artilleryIds) ? r.artilleryIds.filter((x) => typeof x === 'string' || (typeof x === 'number' && Number.isFinite(x))) : [],
+        artilleryIds,
         artilleryTimer: strictOptNum(r.artilleryTimer, 'activeRaid.artilleryTimer', { min: 0, max: 60, fallback: 5 }),
         sapperDigTimer: strictOptNum(r.sapperDigTimer, 'activeRaid.sapperDigTimer', { min: 0, max: 60, fallback: 0 }),
       };
@@ -1946,9 +2104,9 @@ export function serializeRaidDirector(game) {
   return {
     version: 1,
     threatScore: Math.round(Number.isFinite(st.threatScore) ? st.threatScore : 0),
-    lastRaidDay: Number.isInteger(st.lastRaidDay) && st.lastRaidDay >= 1 ? st.lastRaidDay : null,
+    lastRaidDay: Number.isSafeInteger(st.lastRaidDay) && st.lastRaidDay >= 1 ? st.lastRaidDay : null,
     lastRaidTactic: VALID_RAID_TACTIC_SET.has(st.lastRaidTactic) ? st.lastRaidTactic : null,
-    lastOffworldResolveDay: Number.isInteger(st.lastOffworldResolveDay) && st.lastOffworldResolveDay >= 1 ? st.lastOffworldResolveDay : null,
+    lastOffworldResolveDay: Number.isSafeInteger(st.lastOffworldResolveDay) && st.lastOffworldResolveDay >= 1 ? st.lastOffworldResolveDay : null,
     nextRaidDay: Math.max(1, Math.floor(Number.isFinite(st.nextRaidDay) ? st.nextRaidDay : 5)),
     totalRaidsTriggered: Math.max(0, Math.floor(Number.isFinite(st.totalRaidsTriggered) ? st.totalRaidsTriggered : 0)),
     totalRaidsDefeated: Math.max(0, Math.floor(Number.isFinite(st.totalRaidsDefeated) ? st.totalRaidsDefeated : 0)),
@@ -1983,7 +2141,9 @@ export function serializeRaidDirector(game) {
                 scale: Number((p.scale || 1.15).toFixed(2)),
               }))
             : [],
-          artilleryIds: Array.isArray(st.activeRaid.artilleryIds) ? [...st.activeRaid.artilleryIds] : [],
+          artilleryIds: Array.isArray(st.activeRaid.artilleryIds)
+            ? st.activeRaid.artilleryIds.filter((aid) => (typeof aid === 'string' && aid.trim().length > 0) || (typeof aid === 'number' && Number.isSafeInteger(aid) && aid >= 0))
+            : [],
           artilleryTimer: Number(Math.max(0, Number(st.activeRaid.artilleryTimer) || 0).toFixed(2)),
           sapperDigTimer: Number(Math.max(0, Number(st.activeRaid.sapperDigTimer) || 0).toFixed(2)),
         }
@@ -1996,7 +2156,14 @@ export function serializeRaidDirector(game) {
           status: st.activeOffworld.status,
           day: Math.max(1, Math.floor(Number(st.activeOffworld.day) || 1)),
           elapsed: Number(Math.max(0, Number(st.activeOffworld.elapsed) || 0).toFixed(2)),
-          probeSite: st.activeOffworld.probeSite ? { ...st.activeOffworld.probeSite } : null,
+          probeSite: st.activeOffworld.probeSite
+            ? {
+                tx: Math.floor(Number(st.activeOffworld.probeSite.tx) || 0),
+                ty: Math.floor(Number(st.activeOffworld.probeSite.ty) || 0),
+                x: Math.round(Number(st.activeOffworld.probeSite.x) || 0),
+                y: Math.round(Number(st.activeOffworld.probeSite.y) || 0),
+              }
+            : null,
           spawnedCount: Math.max(0, Math.floor(Number(st.activeOffworld.spawnedCount) || 0)),
           remaining: Math.max(0, Math.floor(Number(st.activeOffworld.remaining) || 0)),
           orbitalScout: st.activeOffworld.orbitalScout ? { ...st.activeOffworld.orbitalScout } : null,
@@ -2007,7 +2174,94 @@ export function serializeRaidDirector(game) {
   };
 }
 
-/** 原子化水合天机叙事导演（失败先抛 TypeError 绝不污染活态，旧档 null 净零复位，并自动关联读档后的袭击敌军！） */
+function _rehydrateActiveRaidEnemies(surface, active) {
+  if (!active || active.delegatedPassSiegeTag) return;
+  const matched = [];
+  for (const e of surface) {
+    if (!e || !(Number(e.hp) > 0)) continue;
+    if (e.waveTag === active.id || e._raidTag === active.id || e.raidId === active.id) {
+      e.raidId = active.id;
+      e._raidTag = active.id;
+      e.waveTag = active.id;
+      e.aggro = true;
+      matched.push(e);
+    }
+  }
+  if (matched.length === 0) return;
+
+  // P1-06：读档后按战术确定性重建敌军专精字段（即使 _compactEnemies 仅保留了 id/name/waveTag）
+  if (active.tactic === 'sapper_breach') {
+    for (const e of matched) {
+      e.aiRole = 'sapper';
+      e.sapperCanDig = true;
+      e.wallDmgMult = Math.max(2.4, Number(e.wallDmgMult) || 2.4);
+    }
+    active.sapperDigTimer = Number.isFinite(active.sapperDigTimer) ? Math.max(0, active.sapperDigTimer) : 0;
+  } else if (active.tactic === 'artillery_siege') {
+    const artIdSet = new Set(
+      (Array.isArray(active.artilleryIds) ? active.artilleryIds : []).map((id) => String(id))
+    );
+    const isBatteryName = (name) => typeof name === 'string' && (name.includes('灵炮阵地') || name.includes('灵能重炮阵地'));
+    let batteries = matched.filter(
+      (e) => e.isArtillery === true
+        || e.aiRole === 'artillery'
+        || (e.id !== undefined && e.id !== null && artIdSet.has(String(e.id)))
+        || isBatteryName(e.name)
+    );
+    // 仅在旧档/合成负载未携带 artilleryIds 时兜底推举首个匹配单位，避免将已被击毁炮阵的残余护卫误复生为炮阵
+    if (batteries.length === 0 && artIdSet.size === 0) {
+      batteries = [matched[0]];
+    }
+    const batteryRefSet = new Set(batteries);
+    const syncedIds = [];
+    for (const e of matched) {
+      if (batteryRefSet.has(e)) {
+        e.aiRole = 'artillery';
+        e.isArtillery = true;
+        e.artilleryRange = Math.max(980, Number(e.artilleryRange) || 980);
+        e.speed = Math.min(Number(e.speed) || 12, 12);
+        if ((typeof e.id === 'string' && e.id.trim()) || (typeof e.id === 'number' && Number.isSafeInteger(e.id) && e.id >= 0)) {
+          syncedIds.push(e.id);
+        }
+      } else {
+        e.aiRole = e.aiRole || 'artillery_guard';
+      }
+    }
+    if (syncedIds.length > 0) {
+      active.artilleryIds = syncedIds;
+    }
+    active.artilleryTimer = Number.isFinite(active.artilleryTimer) ? Math.max(0, active.artilleryTimer) : 4.5;
+  } else if (active.tactic === 'drop_pod') {
+    for (const e of matched) e.aiRole = e.aiRole || 'drop_trooper';
+  } else if (active.tactic === 'noise_horde') {
+    for (const e of matched) e.aiRole = e.aiRole || 'noise_hunter';
+  } else if (active.tactic === 'pass_assault') {
+    for (const e of matched) e.aiRole = e.aiRole || 'assault';
+  }
+
+  active.remaining = matched.length;
+  active.spawnedCount = Math.max(active.spawnedCount, matched.length);
+}
+
+function _rehydrateActiveOffworldEnemies(surface, ev) {
+  if (!ev || ev.status !== 'active' || !ev.tag) return;
+  let count = 0;
+  for (const e of surface) {
+    if (!e || !(Number(e.hp) > 0)) continue;
+    if (e.waveTag === ev.tag || e._raidTag === ev.tag || e._offworldAct === ev.actId) {
+      e.waveTag = ev.tag;
+      e._raidTag = ev.tag;
+      e._offworldAct = ev.actId;
+      e.isOffworldSentinel = true;
+      e.aggro = true;
+      count++;
+    }
+  }
+  ev.remaining = count;
+  if (count > 0) ev.spawnedCount = Math.max(ev.spawnedCount, count);
+}
+
+/** 原子化水合天机叙事导演（失败先抛 TypeError 绝不污染活态，旧档 null 净零复位，并自动恢复袭击敌军专精与天外哨兵标签！） */
 export function hydrateRaidDirector(game, data = null) {
   if (!game || typeof game !== 'object') return null;
   if (data === null || data === undefined) {
@@ -2019,24 +2273,9 @@ export function hydrateRaidDirector(game, data = null) {
   }
   game.raidDirector = check.normalized;
 
-  // 关联读档后地表敌军标签（waveTag / raidId）
   const surface = Array.isArray(game.enemies?.surface) ? game.enemies.surface : [];
-  const active = game.raidDirector.activeRaid;
-  if (active && !active.delegatedPassSiegeTag) {
-    for (const e of surface) {
-      if (!e || !(e.hp > 0)) continue;
-      if (e.waveTag === active.id || e._raidTag === active.id || e.raidId === active.id) {
-        e.raidId = active.id;
-        e._raidTag = active.id;
-        e.waveTag = active.id;
-      }
-    }
-    const matched = surface.filter((e) => e && e.hp > 0 && isEnemyOfRaid(e, active));
-    if (matched.length > 0) {
-      active.remaining = matched.length;
-      active.spawnedCount = Math.max(active.spawnedCount, matched.length);
-    }
-  }
+  _rehydrateActiveRaidEnemies(surface, game.raidDirector.activeRaid);
+  _rehydrateActiveOffworldEnemies(surface, game.raidDirector.activeOffworld);
   return game.raidDirector;
 }
 

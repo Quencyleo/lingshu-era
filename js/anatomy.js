@@ -23,7 +23,7 @@ export const CONDITION_DEFS = Object.freeze({
   }),
   infection: Object.freeze({
     id: 'infection', name: '尸毒感染', icon: '☣️', color: '#84cc16',
-    treatments: Object.freeze(['antiseptic_elixir', 'detox_elixir', 'antibiotic', 'mech_repair_kit', 'shield_core', 'pill_nine_turn', 'peach_elixir']),
+    treatments: Object.freeze(['antiseptic_elixir', 'antibiotic', 'antibiotics', 'detox_elixir', 'mech_repair_kit', 'shield_core', 'pill_nine_turn', 'peach_elixir']),
     desc: '魔尸爪牙侵入经脉，持续损耗气血与道心，须服【消毒解毒丹/清毒抗生素】彻底清毒。',
   }),
   fracture: Object.freeze({
@@ -598,18 +598,65 @@ export function applyCombatTrauma(game, realDmg, attacker = null, opts = null) {
   return { part, partLoss, triggered };
 }
 
+const MEDICAL_ITEM_ALIASES = Object.freeze({
+  antibiotics: ['antibiotics', 'antibiotic', 'antiseptic_elixir'],
+  antibiotic: ['antibiotic', 'antibiotics', 'antiseptic_elixir'],
+  antiseptic_elixir: ['antiseptic_elixir', 'antibiotic', 'antibiotics'],
+  hemostatic_bandage: ['hemostatic_bandage', 'bandage'],
+  bandage: ['bandage', 'hemostatic_bandage'],
+  bone_splint: ['bone_splint', 'splint'],
+  splint: ['splint', 'bone_splint'],
+  meridian_salve: ['meridian_salve', 'warming_salve'],
+  warming_salve: ['warming_salve', 'meridian_salve'],
+});
+
+export function isAnatomyMedicalItem(itemId) {
+  if (typeof itemId !== 'string' || !itemId) return false;
+  for (const cdef of Object.values(CONDITION_DEFS)) {
+    if (cdef.treatments.includes(itemId)) return true;
+  }
+  return false;
+}
+
 export function treatCondition(game, itemId, targetCondition = null) {
   if (!game || typeof itemId !== 'string') return { ok: false, reason: 'invalid_args' };
   const st = ensureAnatomyState(game);
   const inv = game.inv;
-  if (!inv || (Number(inv[itemId]) || 0) < 1) {
+  if (!inv) return { ok: false, reason: 'missing_item', itemId };
+  // 优先扣传入规范 itemId；若背包仅有别名（如 antibiotics ↔ antibiotic），兼容安全识别，但绝不凭空免费治疗！
+  let consumedItemId = null;
+  if ((Number(inv[itemId]) || 0) >= 1) {
+    consumedItemId = itemId;
+  } else {
+    const alts = MEDICAL_ITEM_ALIASES[itemId];
+    if (alts) {
+      for (const alt of alts) {
+        if ((Number(inv[alt]) || 0) >= 1) {
+          consumedItemId = alt;
+          break;
+        }
+      }
+    }
+  }
+  if (!consumedItemId) {
     return { ok: false, reason: 'missing_item', itemId };
+  }
+
+  // 先同步遗留 player.bleeding / player.infected，确保快捷栏/背包吃药原子清除新旧双端伤病！
+  const p = game.player;
+  if (p) {
+    if ((p.bleeding || 0) > 0 && !st.conditions.some(c => c.id === 'bleeding')) {
+      upsertCondition(st, 'bleeding', 'torso', 30, Math.max(12, p.bleeding));
+    }
+    if ((p.infected || 0) > 0 && !st.conditions.some(c => c.id === 'infection')) {
+      upsertCondition(st, 'infection', 'torso', 40, Math.max(25, p.infected));
+    }
   }
 
   const matched = [];
   for (const [cid, cdef] of Object.entries(CONDITION_DEFS)) {
     if (targetCondition && cid !== targetCondition) continue;
-    if (cdef.treatments.includes(itemId)) {
+    if (cdef.treatments.includes(itemId) || cdef.treatments.includes(consumedItemId)) {
       matched.push(cid);
     }
   }
@@ -619,7 +666,7 @@ export function treatCondition(game, itemId, targetCondition = null) {
     return { ok: false, reason: 'nothing_to_treat' };
   }
 
-  inv[itemId] = Math.max(0, (Number(inv[itemId]) || 0) - 1);
+  inv[consumedItemId] = Math.max(0, (Number(inv[consumedItemId]) || 0) - 1);
   const cured = [];
   if (matched.length > 0) {
     st.conditions = st.conditions.filter(c => {
@@ -632,7 +679,6 @@ export function treatCondition(game, itemId, targetCondition = null) {
   }
 
   // Sync legacy player fields
-  const p = game.player;
   if (p) {
     if (cured.includes('bleeding')) p.bleeding = 0;
     if (cured.includes('infection')) p.infected = 0;
@@ -640,7 +686,7 @@ export function treatCondition(game, itemId, targetCondition = null) {
 
   // Restore body part integrity & optional HP
   const mods = getAnatomyModifiers(game);
-  const partHeal = Math.round((itemId === 'mech_repair_kit' || itemId === 'peach_elixir' || itemId === 'pill_nine_turn' ? 45 : 28) * mods.healingMult);
+  const partHeal = Math.round((consumedItemId === 'mech_repair_kit' || consumedItemId === 'peach_elixir' || consumedItemId === 'pill_nine_turn' ? 45 : 28) * mods.healingMult);
   for (const k of PART_KEYS) {
     if (st.parts[k] < 100) {
       st.parts[k] = clamp(st.parts[k] + partHeal, 0, 100);
@@ -650,8 +696,8 @@ export function treatCondition(game, itemId, targetCondition = null) {
     st.heat = Math.max(0, st.heat - 35);
   }
   if (p) {
-    const itemDef = CFG.ITEMS?.[itemId];
-    const baseHp = Number(itemDef?.hp) || (itemId === 'splint' ? 12 : itemId === 'warming_salve' ? 18 : 20);
+    const itemDef = CFG.ITEMS?.[consumedItemId] || CFG.ITEMS?.[itemId];
+    const baseHp = Number(itemDef?.hp) || (consumedItemId === 'bone_splint' || consumedItemId === 'splint' ? 15 : consumedItemId === 'meridian_salve' || consumedItemId === 'warming_salve' ? 22 : 20);
     const hpAdd = Math.max(1, Math.round(baseHp * mods.healingMult));
     p.hp = Math.min(p.maxHp || 120, (p.hp || 0) + hpAdd);
     if (itemDef?.sanity) p.sanity = Math.min(100, (p.sanity || 0) + itemDef.sanity);
@@ -659,7 +705,7 @@ export function treatCondition(game, itemId, targetCondition = null) {
   }
 
   unlockAnatomySystem(game);
-  const itemName = CFG.ITEMS?.[itemId]?.name || itemId;
+  const itemName = CFG.ITEMS?.[consumedItemId]?.name || CFG.ITEMS?.[itemId]?.name || consumedItemId;
   const curedNames = cured.map(id => CONDITION_DEFS[id]?.name || id).join('、');
   game.audio?.play?.('heal');
   if (p) {
@@ -667,7 +713,7 @@ export function treatCondition(game, itemId, targetCondition = null) {
     game.spawnFloat?.(p.x, p.y - 24, curedNames ? `💚 已治愈：${curedNames}` : `💚 躯体修复 +${partHeal}`, '#69db7c');
   }
   game.toast?.(curedNames ? `🩺 使用【${itemName}】成功治愈【${curedNames}】！` : `🩺 使用【${itemName}】调理周身部位伤势。`, 'good');
-  return { ok: true, itemId, cured, partHeal, parts: { ...st.parts } };
+  return { ok: true, itemId: consumedItemId, cured, partHeal, parts: { ...st.parts }, remainingConditions: st.conditions.map(c => c.id) };
 }
 
 function resolveBionicId(rawId) {
@@ -1017,7 +1063,7 @@ export function validateAnatomyPayload(raw) {
   if (!isPlainObj(src)) {
     return { ok: false, error: '[anatomy] section must be a plain object' };
   }
-  if (src.v !== undefined && (!isStrictFiniteNum(src.v) || src.v < 1 || src.v > 5)) {
+  if (src.v !== undefined && (!Number.isSafeInteger(src.v) || src.v < 1 || src.v > 5)) {
     return { ok: false, error: '[anatomy] invalid schema version v' };
   }
 

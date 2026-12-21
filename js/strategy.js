@@ -5212,11 +5212,17 @@ export function evaluateV30Unlocks(game) {
   const megasList = Array.isArray(game.megastructures?.structures)
     ? game.megastructures.structures
     : (Array.isArray(game.megastructures?.list) ? game.megastructures.list : []);
+  // P1-10：竣工巨构判定严格要求 commissioned === true 且有效正生命 hp > 0（严禁 stage >= 3 施工中提前解锁！）
   const hasCompletedMega = (typeId) => megasList.some(
-    (m) => m && (!typeId || m.kind === typeId || m.id === typeId || m.type === typeId)
-      && (m.commissioned || m.completed || (Number(m.stage) || 0) >= 3)
-      && (m.hp === undefined || m.hp > 0)
+    (m) => m && typeof m === 'object'
+      && (!typeId || m.kind === typeId || m.id === typeId || m.type === typeId)
+      && m.commissioned === true
+      && typeof m.hp === 'number' && Number.isFinite(m.hp) && m.hp > 0
   );
+  // §8.3：权威击杀统计对齐 stats.kills（兼容历史旧别名 stats.enemiesKilled）
+  const rawKills = typeof stats.kills === 'number' && Number.isFinite(stats.kills) ? Math.max(0, Math.floor(stats.kills)) : 0;
+  const legacyKills = typeof stats.enemiesKilled === 'number' && Number.isFinite(stats.enemiesKilled) ? Math.max(0, Math.floor(stats.enemiesKilled)) : 0;
+  const totalKills = Math.max(rawKills, legacyKills);
   const rocketsLaunched = Math.max(
     Number(game.megastructures?.rocketsLaunched) || 0,
     Number(stats.rocketsLaunched) || 0,
@@ -5245,7 +5251,7 @@ export function evaluateV30Unlocks(game) {
 
   // 1. 医道创伤与义体
   const hasTraumaOrLoot = (stats.ruinsLooted || 0) >= 1
-    || (stats.enemiesKilled || 0) >= 3
+    || totalKills >= 3
     || !!game.anatomy?.hasEverInjured
     || (Array.isArray(game.anatomy?.conditions) && game.anatomy.conditions.length > 0)
     || (Array.isArray(game.anatomy?.injuries) && game.anatomy.injuries.length > 0);
@@ -5275,7 +5281,7 @@ export function evaluateV30Unlocks(game) {
   if (
     done || step >= 4 || day >= 4
     || (stats.passSiegesWon || 0) >= 1
-    || (stats.enemiesKilled || 0) >= 12
+    || totalKills >= 12
     || (game.raidDirector?.totalRaidsTriggered || 0) >= 1
     || (game.raidDirector?.totalRaids || 0) >= 1
   ) {

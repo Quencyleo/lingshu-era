@@ -172,6 +172,27 @@ class LingShuGame {
     this._saveSessionId = 1;
     this._sessionGen = 1;
     this._loadRequestSeq = 0;
+    this._loadingSave = false;
+    this._loadingSaveDepth = 0;
+    this._isCoopIsolatedWorld = false;
+    this._inCoopIsolatedWorld = false;
+    this._coopWorldSeed = null;
+    this._onEnemyDamagedForCoop = (en, dealt, layer, meta = null) => {
+      if (!this.multiplayer?.connected || this.multiplayer?._applyingRemote) return;
+      if (!en || !(Number(dealt) > 0)) return;
+      const eid = (typeof en.netId === 'string' && en.netId) ? en.netId : en.id;
+      if (!eid) return;
+      Multiplayer.broadcastAction?.(this, 'enemy_hit', {
+        enemyId: eid,
+        netId: eid,
+        dmg: Math.max(1, Math.round(Number(dealt))),
+        killed: meta?.killed ?? (Number(en.hp || 0) <= 0),
+        isCrit: !!meta?.isCrit,
+        layer: layer || this.activeLayer || 'surface',
+        x: Math.round(Number(en.x || 0)),
+        y: Math.round(Number(en.y || 0)),
+      });
+    };
     this.activeSaveSlot = 'autosave';
     this._latestSaveSlot = 'autosave';
     this._isStaticHost = false;
@@ -227,6 +248,84 @@ class LingShuGame {
     requestAnimationFrame((t) => this.loop(t));
   }
 
+  get paused() {
+    return !this.running || this.speed === 0 || !!this.ui?.currentModal || !!this.activeEvent || !!this.npcDialogueOpen;
+  }
+
+  get _inTitleScreen() {
+    return !this.running;
+  }
+
+  initCoopWorldFromHost(worldMeta = {}) {
+    return this.reconcileCoopWorldFromHost(worldMeta);
+  }
+
+  reconcileCoopWorldFromHost(worldMeta = {}) {
+    if (!worldMeta || typeof worldMeta !== 'object') return { ok: false, reason: 'invalid_meta' };
+    if (this.multiplayer?.isHost && !worldMeta._force) return { ok: false, reason: 'is_host' };
+    const rawSeed = worldMeta.worldSeed ?? worldMeta.seed;
+    const numSeed = Number(rawSeed);
+    if (!Number.isFinite(numSeed)) return { ok: false, reason: 'invalid_seed' };
+    const targetSeed = Math.round(numSeed);
+    const curSeed = Number(this.worlds?.surface?.seed);
+    const hostSect = (typeof worldMeta.sectName === 'string' && worldMeta.sectName.trim())
+      ? worldMeta.sectName.trim().slice(0, 24)
+      : (this.sectName || '万象联机宗');
+    const needRebuild = !this.running || !this.worlds?.surface || !this._isCoopIsolatedWorld || curSeed !== targetSeed;
+
+    if (needRebuild) {
+      const nick = this.player?.name || this.multiplayer?.nickname || '御剑仙友';
+      this.startNewGame({
+        sectName: hostSect,
+        playerName: nick,
+        origin: this.chosenOrigin || 'cultivator',
+        guided: false,
+        skipPrologue: true,
+        keepMultiplayer: true,
+        isCoopIsolatedWorld: true,
+        seed: targetSeed,
+      });
+    } else {
+      this._isCoopIsolatedWorld = true;
+      this._inCoopIsolatedWorld = true;
+      this._coopWorldSeed = targetSeed;
+    }
+
+    if (Number.isFinite(Number(worldMeta.day)) && Number(worldMeta.day) >= 1) {
+      this.day = Math.floor(Number(worldMeta.day));
+      this._lastAutoSaveDay = this.day;
+    }
+    if (Number.isFinite(Number(worldMeta.seasonIdx))) {
+      this.seasonIdx = Math.max(0, Math.min(3, Math.floor(Number(worldMeta.seasonIdx))));
+    }
+    if (Number.isFinite(Number(worldMeta.timeOfDay))) {
+      this.timeOfDay = Math.max(0, Math.min(24, Number(worldMeta.timeOfDay)));
+    }
+    if (Number.isFinite(Number(worldMeta.era))) {
+      this.era = Math.max(0, Math.min(20, Math.floor(Number(worldMeta.era))));
+    }
+    if (typeof worldMeta.weather === 'string') {
+      const wObj = WEATHERS.find((w) => w && w.id === worldMeta.weather);
+      if (wObj) this.weather = wObj;
+    }
+    this.sectName = hostSect;
+    if (needRebuild && this.player && this.worlds?.surface) {
+      const sx = Number.isFinite(Number(worldMeta.spawnX)) ? Math.round(Number(worldMeta.spawnX)) : (this.worlds.surface.spawnX ?? 44);
+      const sy = Number.isFinite(Number(worldMeta.spawnY)) ? Math.round(Number(worldMeta.spawnY)) : (this.worlds.surface.spawnY ?? 44);
+      this.player.x = sx * TILE_SIZE + 16;
+      this.player.y = sy * TILE_SIZE + 16;
+      this.camera.x = this.player.x;
+      this.camera.y = this.player.y;
+      this.toast(`🌐 已按房主灵域种子 (#${targetSeed}) 初始化隔离联机世界（单人存档完全受保护）！`, 'good');
+    }
+    this.ui?.updateHud?.();
+    return { ok: true, rebuilt: needRebuild, seed: targetSeed, isolated: true };
+  }
+
+  syncCoopHostWorld(worldMeta = {}) {
+    return this.reconcileCoopWorldFromHost(worldMeta);
+  }
+
   _tryUrlAutoJoin() {
     if (this._didUrlAutoJoin || typeof window === 'undefined') return false;
     try {
@@ -242,6 +341,7 @@ class LingShuGame {
           origin: 'cultivator',
           guided: false,
           skipPrologue: true,
+          isCoopIsolatedWorld: true,
         });
       }
       Multiplayer.checkUrlAutoJoin?.(this, { nickname: savedNick });
@@ -865,7 +965,16 @@ class LingShuGame {
     return nextSession;
   }
 
-  startNewGame({ sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null }) {
+  startNewGame({ sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null, keepMultiplayer = false, isCoopIsolatedWorld = false, seed: explicitSeed = null }) {
+    // P0-01：开启新局前必须先切断并作废任何旧联机房间（除非显式为客机按房主 seed 重建同房隔离世界）
+    if (!keepMultiplayer) {
+      try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
+    }
+    this._isCoopIsolatedWorld = !!isCoopIsolatedWorld;
+    this._inCoopIsolatedWorld = !!isCoopIsolatedWorld;
+    this._coopWorldSeed = (isCoopIsolatedWorld && typeof explicitSeed === 'number' && Number.isFinite(explicitSeed))
+      ? Math.round(explicitSeed)
+      : null;
     this._sessionGen = (this._sessionGen || 1) + 1;
     this._loadRequestSeq = (this._loadRequestSeq || 0) + 1;
     this.activeSaveSlot = 'autosave';
@@ -1071,8 +1180,10 @@ class LingShuGame {
 
     this.ownedEquip = ['wood_sword', 'cloth_robe'];
 
-    // 生成表世界与地脉矿洞（启蒙模式采用质朴荒原开局）
-    const seed = Math.floor(Math.random() * 90000) + 1000;
+    // 生成表世界与地脉矿洞（启蒙模式采用质朴荒原开局；客机同步时严按房主 seed 生成同地形隔离世界）
+    const seed = (typeof explicitSeed === 'number' && Number.isFinite(explicitSeed))
+      ? Math.round(explicitSeed)
+      : (Math.floor(Math.random() * 90000) + 1000);
     this.worlds = {
       surface: createSurfaceWorld(seed, { humbleStart: guided }),
       cavern: createCavernWorld(seed + 77),
@@ -1979,9 +2090,23 @@ class LingShuGame {
     }
   }
 
+  _isAnatomyTraumaMedicine(id) {
+    if (!id || typeof id !== 'string') return false;
+    if (typeof Anatomy.isAnatomyMedicalItem === 'function' && Anatomy.isAnatomyMedicalItem(id)) {
+      return true;
+    }
+    return [
+      'hemostatic_bandage', 'bandage', 'antiseptic_elixir', 'detox_elixir',
+      'antibiotic', 'antibiotics', 'bone_splint', 'splint',
+      'meridian_salve', 'warming_salve', 'warm_meridian_balm', 'meridian_powder',
+      'mech_repair_kit', 'pill_nine_turn', 'peach_elixir',
+    ].includes(id);
+  }
+
   isItemUsable(id) {
     if (!id || typeof id !== 'string') return false;
     if (id === 'formation_patch_box' || id === 'battery') return true;
+    if (this._isAnatomyTraumaMedicine(id)) return true;
     const def = Object.hasOwn(ITEMS, id) ? ITEMS[id] : null;
     if (!def) return false;
     return !!(def.hunger || def.hp || def.qi || def.sanity || def.cult || def.moodAll || def.cureBleed || def.cureInfect || def.cat === 'boss');
@@ -2016,8 +2141,38 @@ class LingShuGame {
       this.toast(`库存中没有【${ITEMS[id]?.name || id}】！`, 'warn');
       return false;
     }
-    const def = ITEMS[id];
+    const def = Object.hasOwn(ITEMS, id) ? ITEMS[id] : null;
     const p = this.player;
+
+    // P1-16：创伤专药（止血绷带/消毒灵液/接骨夹板/护脉暖膏/抗生素等）优先走权威 Anatomy.treatCondition，
+    // 治愈成功才由权威接口扣除 1 份，健康无伤时不白耗专药！
+    if (this._isAnatomyTraumaMedicine(id) && typeof Anatomy.treatCondition === 'function') {
+      const treatRes = Anatomy.treatCondition(this, id);
+      if (treatRes?.ok) {
+        this.syncBackpack();
+        this.ui?.updateHud?.();
+        return true;
+      }
+      if (treatRes?.reason === 'nothing_to_treat') {
+        const hasFallbackBenefit = !!(
+          def && (
+            def.hunger || def.sanity || def.qi || def.cult || def.moodAll ||
+            (def.hp && p && Number(p.hp) < Number(p.maxHp || 100))
+          )
+        );
+        if (!hasFallbackBenefit) {
+          this.toast(`🩺 当前体魄无对应伤势，已保留【${def?.name || id}】未消耗！`, 'info');
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+
+    if (!def) {
+      this.toast(`物品【${id}】不可直接使用！`, 'warn');
+      return false;
+    }
 
     if (id === 'boss_talisman') {
       const world = this.getCurrentWorld?.();
@@ -2095,6 +2250,7 @@ class LingShuGame {
     this.audio.play('harvest');
     this.spawnParticles(p.x, p.y, '#7bc47f', 8);
     this.toast(`已使用【${def.name}】！`, 'good');
+    return true;
   }
 
   // ===== 钓鱼小游戏（v2.5 竖排灵玉浮标收杆优先，向下兼容旧版横条） =====
@@ -2551,6 +2707,14 @@ class LingShuGame {
         }
         this.audio.play('mine');
         this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#94a3b8', 6);
+        Multiplayer.broadcastAction?.(this, 'build', {
+          tx, ty,
+          bId: removedId,
+          buildingId: removedId,
+          id: removedId,
+          removed: true,
+          layer: this.activeLayer || 'surface',
+        });
       }
       return;
     }
@@ -2677,7 +2841,14 @@ class LingShuGame {
     };
     this._markDirty(world, tile);
     this.stats.buildingsPlaced = (this.stats.buildingsPlaced || 0) + 1;
-    Multiplayer.broadcastAction?.(this, 'build', { tx, ty, id: def.id, dir: this.buildDir });
+    Multiplayer.broadcastAction?.(this, 'build', {
+      tx, ty,
+      bId: def.id,
+      buildingId: def.id,
+      id: def.id,
+      dir: this.buildDir,
+      layer: this.activeLayer || 'surface',
+    });
     this.audio.play('build');
     this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, asBlueprint ? '#e6bc66' : '#38f9d7', 8);
     if (asBlueprint) {
@@ -2724,9 +2895,9 @@ class LingShuGame {
   _attackWithCoopSync(wx, wy) {
     if (!this.player) return;
     const prevCd = this.player.atkCd || 0;
-    const enemies = this.multiplayer?.connected ? this.getCurrentEnemies() : null;
-    const beforeHp = enemies ? new Map(enemies.filter(e => e && e.hp > 0).map(e => [e.id, e.hp])) : null;
     playerAttack(this, wx, wy);
+    // P1-18：实际扣血同步已统一挂钩于 entities.js damageEnemy -> this._onEnemyDamagedForCoop（覆盖近战与延迟远程弹道），
+    // 此处仅广播挥剑/发射动画姿态，彻底杜绝近战重复扣血与远程漏同步！
     if (this.multiplayer?.connected && (this.player.atkCd || 0) > prevCd) {
       const wId = this.player.weapon || 'wood_sword';
       const wDef = EQUIPMENT.weapons?.[wId];
@@ -2735,25 +2906,12 @@ class LingShuGame {
       Multiplayer.broadcastAction?.(this, isRanged ? 'shoot' : 'attack', {
         angle,
         weapon: wId,
-        x: this.player.x,
-        y: this.player.y,
-        tx: wx,
-        ty: wy,
+        x: Math.round(this.player.x),
+        y: Math.round(this.player.y),
+        tx: Math.round(wx),
+        ty: Math.round(wy),
+        layer: this.activeLayer || 'surface',
       });
-      if (beforeHp) {
-        for (const en of enemies) {
-          if (!en) continue;
-          const prev = beforeHp.get(en.id);
-          if (prev !== undefined && en.hp < prev) {
-            Multiplayer.broadcastAction?.(this, 'enemy_hit', {
-              enemyId: en.id,
-              dmg: Math.max(1, Math.round(prev - Math.max(0, en.hp))),
-              x: en.x,
-              y: en.y,
-            });
-          }
-        }
-      }
     }
   }
 
@@ -2804,7 +2962,14 @@ class LingShuGame {
         if (crRes?.opened) {
           this.syncBackpack();
           this.ui?.renderHotbar?.();
-          Multiplayer.broadcastAction?.(this, 'loot', { tx: clickedCrate.tx, ty: clickedCrate.ty, kind: 'starter_crate' });
+          Multiplayer.broadcastAction?.(this, 'crate_open', {
+            tx: clickedCrate.tx,
+            ty: clickedCrate.ty,
+            crateId: clickedCrate.id,
+            x: Math.round(clickedCrate.x || 0),
+            y: Math.round(clickedCrate.y || 0),
+            layer: this.activeLayer || 'surface',
+          });
         }
         return;
       }
@@ -2941,8 +3106,16 @@ class LingShuGame {
       if (tile.resource.forage && typeof Entities.forageResourceTile === 'function') {
         Entities.forageResourceTile(this, tile);
       } else {
+        const resKind = tile.resource?.isMountainRock ? 'rock' : (tile.resource?.type || 'resource');
         mineResourceTile(this, tile, 28, true);
-        if (!tile.resource) Multiplayer.broadcastAction?.(this, 'mine', { tx, ty });
+        if (!tile.resource) {
+          Multiplayer.broadcastAction?.(this, 'mine', {
+            tx, ty,
+            cleared: true,
+            kind: resKind,
+            layer: this.activeLayer || 'surface',
+          });
+        }
       }
       return;
     }
@@ -3132,7 +3305,7 @@ class LingShuGame {
             act = { kind: 'tomb_chest', key: 'F', label: '开启 上古地宫金箱', target: t, variant: 'merchant', prio: 1 };
           } else if (this.activeLayer === 'surface' && Megastructures.getWreckAt?.(this, ptx + dx, pty + dy)) {
             const wk = Megastructures.getWreckAt(this, ptx + dx, pty + dy);
-            act = { kind: 'crash_wreck', key: 'F', label: `拆解星舰坠骸【${wk.shipName || '星舰残骸'}】`, target: wk, variant: 'merchant', prio: 1 };
+            act = { kind: 'crash_wreck', key: 'F', label: `拆解星舰坠骸【${wk.name || wk.shipName || '星舰残骸'}】`, target: wk, variant: 'merchant', prio: 1 };
           } else if (t.ruin && !t.ruin.looted) {
             act = { kind: 'ruin', key: 'F', label: `搜刮 ${t.ruin.name || '现代废墟'}`, target: t, prio: 1 };
           } else if (t.ruin && t.ruin.looted && !t.ruin.disassembled && (this._devGodMode || this.isUnlocked('scavenge_mod'))) {
@@ -3236,7 +3409,14 @@ class LingShuGame {
       if (res?.ok) {
         this.syncBackpack();
         this.ui?.renderHotbar?.();
-        Multiplayer.broadcastAction?.(this, 'loot', { tx: primary.target.tx, ty: primary.target.ty, kind: 'starter_crate' });
+        Multiplayer.broadcastAction?.(this, 'crate_open', {
+          tx: primary.target.tx,
+          ty: primary.target.ty,
+          crateId: primary.target.id,
+          x: Math.round(primary.target.x || 0),
+          y: Math.round(primary.target.y || 0),
+          layer: this.activeLayer || 'surface',
+        });
       }
       this.ui?.updateHud?.();
       return;
@@ -3470,6 +3650,21 @@ class LingShuGame {
         ...(Number.isFinite(e._ngBaseDmg) ? { _ngBaseDmg: e._ngBaseDmg } : {}),
         ...(Number.isFinite(e._ngBaseSpd) ? { _ngBaseSpd: e._ngBaseSpd } : {}),
         ...(typeof e._ngScaleSig === 'string' ? { _ngScaleSig: e._ngScaleSig } : {}),
+        ...(typeof e.aiRole === 'string' && e.aiRole ? { aiRole: e.aiRole } : {}),
+        ...(e.isArtillery ? { isArtillery: true } : {}),
+        ...(e.sapperCanDig ? { sapperCanDig: true } : {}),
+        ...(e.isSapper ? { isSapper: true } : {}),
+        ...(Number.isFinite(Number(e.artilleryCooldown)) ? { artilleryCooldown: Number(e.artilleryCooldown) } : {}),
+        ...(Number.isFinite(Number(e.artilleryCd)) ? { artilleryCd: Number(e.artilleryCd) } : {}),
+        ...(Number.isFinite(Number(e.artilleryRange)) ? { artilleryRange: Number(e.artilleryRange) } : {}),
+        ...(Number.isFinite(Number(e.digCooldown)) ? { digCooldown: Number(e.digCooldown) } : {}),
+        ...(Number.isFinite(Number(e.sapperCd)) ? { sapperCd: Number(e.sapperCd) } : {}),
+        ...(Number.isFinite(Number(e.dropPodTimer)) ? { dropPodTimer: Number(e.dropPodTimer) } : {}),
+        ...(e.isOffworld ? { isOffworld: true } : {}),
+        ...(e.offworldAct !== undefined && e.offworldAct !== null ? { offworldAct: e.offworldAct } : {}),
+        ...(typeof e.raidId === 'string' || typeof e.raidId === 'number' ? { raidId: e.raidId } : {}),
+        ...(typeof e._raidTag === 'string' && e._raidTag ? { _raidTag: e._raidTag } : {}),
+        ...(typeof e.netId === 'string' && e.netId ? { netId: e.netId } : (typeof e.id === 'string' && e.id ? { netId: e.id } : {})),
       }));
   }
 
@@ -3522,25 +3717,41 @@ class LingShuGame {
         ...(Number.isFinite(Number(e._ngBaseDmg)) ? { _ngBaseDmg: Number(e._ngBaseDmg) } : {}),
         ...(Number.isFinite(Number(e._ngBaseSpd)) ? { _ngBaseSpd: Number(e._ngBaseSpd) } : {}),
         ...(typeof e._ngScaleSig === 'string' ? { _ngScaleSig: e._ngScaleSig } : {}),
+        ...(typeof e.aiRole === 'string' && e.aiRole ? { aiRole: e.aiRole } : {}),
+        ...(e.isArtillery ? { isArtillery: true } : {}),
+        ...(e.sapperCanDig ? { sapperCanDig: true } : {}),
+        ...(e.isSapper ? { isSapper: true } : {}),
+        ...(Number.isFinite(Number(e.artilleryCooldown)) ? { artilleryCooldown: Number(e.artilleryCooldown) } : {}),
+        ...(Number.isFinite(Number(e.artilleryCd)) ? { artilleryCd: Number(e.artilleryCd) } : {}),
+        ...(Number.isFinite(Number(e.artilleryRange)) ? { artilleryRange: Number(e.artilleryRange) } : {}),
+        ...(Number.isFinite(Number(e.digCooldown)) ? { digCooldown: Number(e.digCooldown) } : {}),
+        ...(Number.isFinite(Number(e.sapperCd)) ? { sapperCd: Number(e.sapperCd) } : {}),
+        ...(Number.isFinite(Number(e.dropPodTimer)) ? { dropPodTimer: Number(e.dropPodTimer) } : {}),
+        ...(e.isOffworld ? { isOffworld: true } : {}),
+        ...(e.offworldAct !== undefined && e.offworldAct !== null ? { offworldAct: e.offworldAct } : {}),
+        ...(typeof e.raidId === 'string' || typeof e.raidId === 'number' ? { raidId: e.raidId } : {}),
+        ...(typeof e._raidTag === 'string' && e._raidTag ? { _raidTag: e._raidTag } : {}),
+        ...(typeof e.netId === 'string' && e.netId ? { netId: e.netId } : (typeof e.id === 'string' && e.id ? { netId: e.id } : {})),
       }));
   }
 
   _normalizeValidSaveTsMs(rawTs, { allowIso = true } = {}) {
     if (typeof rawTs === 'number') {
-      // P0-02 / P1-05：严格要求安全正整数毫秒戳且 <= Date.UTC(9999, 0, 1)（严拒小数 savedAtMs 与越界时间戳）
+      // P0-02 / P1-01：严格要求安全正整数毫秒戳且 <= Date.UTC(9999, 0, 1)（严拒小数 savedAtMs 与越界时间戳）
       if (Number.isSafeInteger(rawTs) && rawTs > 0 && rawTs <= MAX_VALID_SAVE_TS_MS) {
         return rawTs;
       }
       return 0;
     }
     if (typeof rawTs === 'string') {
+      // P1-01：savedAtMs (allowIso=false) 严格禁止数字字符串（如 "1700000000000"），与 Electron / Python 三端零差异对齐！
+      if (!allowIso) return 0;
       const trimmed = rawTs.trim();
-      if (!trimmed) return 0;
+      if (!trimmed) return 0; // P1-01：严格拒绝空字符串 meta.savedAt: ""
       if (/^\d{1,16}$/.test(trimmed)) {
         const n = Number(trimmed);
         return (Number.isSafeInteger(n) && n > 0 && n <= MAX_VALID_SAVE_TS_MS) ? n : 0;
       }
-      if (!allowIso) return 0;
       const parsed = Date.parse(trimmed);
       return (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= MAX_VALID_SAVE_TS_MS) ? parsed : 0;
     }
@@ -3624,6 +3835,23 @@ class LingShuGame {
   }
 
   buildSavePayload() {
+    // P1-02：存档序列化前原子结清地上尚未自动拾取的真实爆装掉落（幂等零重复），确保开箱后立刻存读档 100% 不丢奖！
+    try {
+      if (typeof Entities.flushUncollectedLootDrops === 'function') {
+        Entities.flushUncollectedLootDrops(this);
+      } else if (Array.isArray(this.lootDrops) && this.lootDrops.length > 0) {
+        for (let i = this.lootDrops.length - 1; i >= 0; i--) {
+          const d = this.lootDrops[i];
+          if (!d) { this.lootDrops.splice(i, 1); continue; }
+          if (!d.visualOnly && !d.settled) {
+            d.settled = true;
+            const qty = Math.max(1, Math.floor(Number(d.qty || d.count || 1)));
+            if (typeof d.itemId === 'string' && Object.hasOwn(ITEMS, d.itemId)) this.addItem(d.itemId, qty);
+            this.lootDrops.splice(i, 1);
+          }
+        }
+      }
+    } catch (_) {}
     const safeLayer = this.activeLayer === 'cavern' ? 'cavern' : 'surface';
     const savePlayer = this.activeLayer === 'siege' && this.preSiegePos
       ? { ...this.player, x: this.preSiegePos.x, y: this.preSiegePos.y }
@@ -3734,6 +3962,9 @@ class LingShuGame {
       tutorialDone: this.tutorialDone, tutorialStep: this.tutorialStep, unlockedSystems: this.unlockedSystems,
       player: savePlayer, disciples: this.disciples, beasts: this.beasts,
       merchants: this.merchants || [],
+      starterCrates: typeof Entities.serializeStarterCrates === 'function'
+        ? Entities.serializeStarterCrates(this)
+        : (Array.isArray(this.starterCrates) ? this.starterCrates.slice(0, 16) : []),
       enemies: {
         surface: this._compactEnemies(this.enemies?.surface),
         cavern: this._compactEnemies(this.enemies?.cavern),
@@ -3797,12 +4028,16 @@ class LingShuGame {
         }
       }
       if (raw.meta.savedAt !== undefined && raw.meta.savedAt !== null) {
-        if (this._normalizeValidSaveTsMs(raw.meta.savedAt, { allowIso: true }) <= 0) {
+        if (
+          typeof raw.meta.savedAt !== 'string' ||
+          !raw.meta.savedAt.trim() ||
+          this._normalizeValidSaveTsMs(raw.meta.savedAt, { allowIso: true }) <= 0
+        ) {
           return { ok: false, reason: '存档时间戳越界或无效 (meta.savedAt)' };
         }
       }
       if (raw.meta.savedAtMs !== undefined && raw.meta.savedAtMs !== null) {
-        if (this._normalizeValidSaveTsMs(raw.meta.savedAtMs, { allowIso: false }) <= 0) {
+        if (typeof raw.meta.savedAtMs !== 'number' || this._normalizeValidSaveTsMs(raw.meta.savedAtMs, { allowIso: false }) <= 0) {
           return { ok: false, reason: '存档毫秒时间戳越界或无效 (meta.savedAtMs)' };
         }
       }
@@ -3813,7 +4048,7 @@ class LingShuGame {
       }
     }
     if (raw.savedAtMs !== undefined && raw.savedAtMs !== null) {
-      if (this._normalizeValidSaveTsMs(raw.savedAtMs, { allowIso: false }) <= 0) {
+      if (typeof raw.savedAtMs !== 'number' || this._normalizeValidSaveTsMs(raw.savedAtMs, { allowIso: false }) <= 0) {
         return { ok: false, reason: '存档顶层毫秒时间戳越界或无效 (savedAtMs)' };
       }
     }
@@ -4142,6 +4377,8 @@ class LingShuGame {
       ['scavengeMod', ScavengeMod.validateScavengeModPayload],
       ['vehicles', Vehicles.validateVehicles],
     ];
+    const sanitizedV30 = Object.create(null);
+    const isStrictSafeNonNegInt = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
     for (const [secKey, valFn] of v30Sections) {
       const secVal = raw[secKey];
       if (secVal === undefined || secVal === null) continue;
@@ -4151,11 +4388,103 @@ class LingShuGame {
       if (hasForbiddenKeysDeep(secVal)) {
         return { ok: false, reason: `v3.0 存档段包含非法原型键 (${secKey})` };
       }
+      // P1-01 三端 Schema v5 严检兜底（确保与 server.py / desktop/main.js 零差异：严拒字符串布尔、小数计数、重复 ID）
+      if (secKey === 'orbitalDescent') {
+        for (const bk of ['active', 'vanguardDefeated']) {
+          if (bk in secVal && secVal[bk] !== undefined && typeof secVal[bk] !== 'boolean') {
+            return { ok: false, reason: `orbitalDescent.${bk} 必须为布尔值` };
+          }
+        }
+        if (isPlainObj(secVal.stats)) {
+          for (const [sk, sv] of Object.entries(secVal.stats)) {
+            if (!isStrictSafeNonNegInt(sv)) return { ok: false, reason: `orbitalDescent.stats.${sk} 必须为安全非负整数` };
+          }
+        }
+      } else if (secKey === 'raidDirector') {
+        for (const ik of ['version', 'lastRaidDay', 'nextRaidDay', 'totalRaidsTriggered', 'totalRaidsDefeated']) {
+          if (ik in secVal && secVal[ik] !== undefined && secVal[ik] !== null && !isStrictSafeNonNegInt(secVal[ik])) {
+            return { ok: false, reason: `raidDirector.${ik} 必须为安全非负整数` };
+          }
+        }
+        if (isPlainObj(secVal.activeRaid)) {
+          for (const ik of ['day', 'spawnedCount', 'remaining', 'kills']) {
+            if (ik in secVal.activeRaid && secVal.activeRaid[ik] !== undefined && secVal.activeRaid[ik] !== null && !isStrictSafeNonNegInt(secVal.activeRaid[ik])) {
+              return { ok: false, reason: `raidDirector.activeRaid.${ik} 必须为安全非负整数` };
+            }
+          }
+        }
+      } else if (secKey === 'megastructures') {
+        if (Array.isArray(secVal.wrecks)) {
+          const seenW = new Set();
+          for (const w of secVal.wrecks) {
+            if (!isPlainObj(w) || typeof w.id !== 'string' || !w.id || seenW.has(w.id)) {
+              return { ok: false, reason: 'megastructures.wrecks 包含无效或重复 ID' };
+            }
+            seenW.add(w.id);
+            if ('salvaged' in w && typeof w.salvaged !== 'boolean') {
+              return { ok: false, reason: 'megastructures.wrecks[].salvaged 必须为布尔值' };
+            }
+          }
+        }
+        if ('pendingLaunches' in secVal && secVal.pendingLaunches !== undefined) {
+          if (!Array.isArray(secVal.pendingLaunches) || secVal.pendingLaunches.length > 64) {
+            return { ok: false, reason: 'megastructures.pendingLaunches 必须为数组' };
+          }
+          const seenL = new Set();
+          for (const pl of secVal.pendingLaunches) {
+            if (!isPlainObj(pl) || typeof pl.launchId !== 'string' || !pl.launchId || seenL.has(pl.launchId) || typeof pl.delivered !== 'boolean') {
+              return { ok: false, reason: 'megastructures.pendingLaunches 条目无效或重复' };
+            }
+            seenL.add(pl.launchId);
+          }
+        }
+      } else if (secKey === 'vehicles') {
+        if (isPlainObj(secVal.orbitalShip)) {
+          for (const bk of ['unlocked', 'hoveringContinent', 'starterBundleGranted']) {
+            if (bk in secVal.orbitalShip && secVal.orbitalShip[bk] !== undefined && typeof secVal.orbitalShip[bk] !== 'boolean') {
+              return { ok: false, reason: `vehicles.orbitalShip.${bk} 必须为布尔值` };
+            }
+          }
+        }
+      }
       if (typeof valFn === 'function') {
         const resV = valFn(secVal);
         if (resV === false || (resV && typeof resV === 'object' && resV.ok === false)) {
           return { ok: false, reason: `v3.0 存档段校验失败 (${secKey}): ${resV?.reason || resV?.error || '畸形字段'}` };
         }
+        const canonicalSec = (resV && typeof resV === 'object')
+          ? (resV.sanitized ?? resV.normalized ?? resV.data ?? resV.clean ?? null)
+          : null;
+        if (isPlainObj(canonicalSec)) {
+          sanitizedV30[secKey] = canonicalSec;
+        }
+      }
+    }
+    // P1-01 / P1-02：可选 starterCrates 段严格校验（支持旧档缺省/null，存在时严拒畸形字段与重复 ID 并保留清洗后规范数组）
+    let sanitizedStarterCrates = undefined;
+    if (raw.starterCrates !== undefined && raw.starterCrates !== null) {
+      if (!Array.isArray(raw.starterCrates) || hasForbiddenKeysDeep(raw.starterCrates)) {
+        return { ok: false, reason: '开局补给箱存档段格式无效 (starterCrates)' };
+      }
+      if (typeof Entities.validateStarterCratesPayload === 'function') {
+        const scRes = Entities.validateStarterCratesPayload(raw.starterCrates);
+        if (!scRes?.ok) {
+          return { ok: false, reason: `开局补给箱存档段校验失败 (starterCrates): ${scRes?.error || '畸形字段'}` };
+        }
+        sanitizedStarterCrates = Array.isArray(scRes.data) ? scRes.data : [];
+      } else {
+        const seenCrateIds = new Set();
+        for (const c of raw.starterCrates) {
+          if (
+            !isPlainObj(c) || typeof c.id !== 'string' || !c.id.trim() || seenCrateIds.has(c.id) ||
+            !Number.isSafeInteger(c.tx) || !Number.isSafeInteger(c.ty) ||
+            (c.opened !== undefined && typeof c.opened !== 'boolean')
+          ) {
+            return { ok: false, reason: '开局补给箱条目格式无效 (starterCrates)' };
+          }
+          seenCrateIds.add(c.id);
+        }
+        sanitizedStarterCrates = raw.starterCrates.slice(0, 16);
       }
     }
     // 严格校验全部进度与集合数组字段（存在且非数组直接拒绝整单）
@@ -4187,6 +4516,18 @@ class LingShuGame {
       candidate = JSON.parse(JSON.stringify(raw));
     } catch (_) {
       return { ok: false, reason: '存档包含不可序列化结构' };
+    }
+
+    // P1-01：将模块校验器返回的规范清洗对象落盘回写至 candidate，确保浏览器落盘/导入导出始终写入规范净态！
+    for (const secKey of Object.keys(sanitizedV30)) {
+      try {
+        candidate[secKey] = JSON.parse(JSON.stringify(sanitizedV30[secKey]));
+      } catch (_) {}
+    }
+    if (sanitizedStarterCrates !== undefined) {
+      try {
+        candidate.starterCrates = JSON.parse(JSON.stringify(sanitizedStarterCrates));
+      } catch (_) {}
     }
 
     candidate.sectName = str(candidate.sectName, '太初天工宗', 24);
@@ -4436,6 +4777,9 @@ class LingShuGame {
       if (candidate?.vehicles !== undefined && candidate?.vehicles !== null && typeof Vehicles.hydrateVehicles === 'function') {
         Vehicles.hydrateVehicles(sandbox, JSON.parse(JSON.stringify(candidate.vehicles)));
       }
+      if (candidate?.starterCrates !== undefined && candidate?.starterCrates !== null && typeof Entities.hydrateStarterCrates === 'function') {
+        Entities.hydrateStarterCrates(sandbox, JSON.parse(JSON.stringify(candidate.starterCrates)));
+      }
       return { ok: true };
     } catch (err) {
       return { ok: false, reason: err?.message || '水合异常' };
@@ -4448,6 +4792,7 @@ class LingShuGame {
       'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
       '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'multiplayer', 'openPrologueReplay',
+      '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop',
       '_slotOpGen', '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
     ]);
     const worldPassMeta = {};
@@ -4535,6 +4880,7 @@ class LingShuGame {
       'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
       '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'multiplayer', 'openPrologueReplay',
+      '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop',
       '_slotOpGen', '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
     ]);
     // 清理失败期间可能挂载到 this 上的多余临时键
@@ -4600,6 +4946,8 @@ class LingShuGame {
       const rollbackSnap = this._captureRuntimeRollbackSnapshot();
       const isolatedCandidate = JSON.parse(JSON.stringify(check.data));
       this._pendingA11yCommitRef = rollbackSnap;
+      // P0-01：导入替换当前世界前先切断并作废旧联机房间，杜绝远端残留消息污染导入单人档！
+      try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
       try {
         this._applySaveData(isolatedCandidate, '导入存档');
       } catch (applyErr) {
@@ -4688,6 +5036,11 @@ class LingShuGame {
     const hasFrozenPayload = !!(opts && opts._frozenPayload && typeof opts._frozenPayload === 'object');
     const hasFrozen = hasFrozenJson || hasFrozenPayload;
     if (!this.running && !hasFrozen) return { ok: false, reason: 'not_running', slot };
+    // P0-01 / P1-17：客机隔离联机世界绝不允许自动存档覆盖客机自己的单人 autosave！
+    const isGuestCoopIsolated = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
+    if (opts?.auto && !hasFrozen && isGuestCoopIsolated) {
+      return { ok: false, skipped: 'coop_guest_isolated', slot };
+    }
     if (!this._pendingSavesBySlot) this._pendingSavesBySlot = new Map();
     if (!this._inFlightSaveAborts) this._inFlightSaveAborts = new Map();
     if (!this._slotCommittedSession) this._slotCommittedSession = Object.create(null);
@@ -4949,6 +5302,10 @@ class LingShuGame {
   async loadGame(slot = 'autosave') {
     const isValid = (d) => this._validateAndSanitizeSaveData(d).ok;
     if (!this._slotOpGen) this._slotOpGen = Object.create(null);
+    // P0-01：整个异步读档期间标记 _loadingSave = true，使 multiplayer.js 严格屏蔽/暂缓远端 world_sync 与动作修改！
+    this._loadingSaveDepth = (this._loadingSaveDepth || 0) + 1;
+    this._loadingSave = true;
+    try {
     // D1 + P1-02：捕获槽位操作代次、会话代次 _sessionGen 与读档请求序号 _loadRequestSeq，
     // 水合前与修复回写前严格复核，严禁延迟读档覆盖期间新开的宗门或更新的读档请求！
     const loadGen = this._slotOpGen[slot] || 0;
@@ -5155,6 +5512,8 @@ class LingShuGame {
     const rollbackSnap = this._captureRuntimeRollbackSnapshot();
     const isolatedCandidate = JSON.parse(JSON.stringify(check.data));
     this._pendingA11yCommitRef = rollbackSnap;
+    // P0-01：读档生效替换世界前，必须先切断并作废当前联机房间！
+    try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
     try {
       this._applySaveData(isolatedCandidate, winner.fromBackup ? '从自动备份恢复' : '读取存档');
     } catch (applyErr) {
@@ -5223,9 +5582,18 @@ class LingShuGame {
       }
     }
     return true;
+    } finally {
+      this._loadingSaveDepth = Math.max(0, (this._loadingSaveDepth || 1) - 1);
+      this._loadingSave = this._loadingSaveDepth > 0;
+    }
   }
 
   _applySaveData(data, actionLabel = '读取存档') {
+    // P0-01：任何通过 _applySaveData 载入单人档的路径，均先切断并作废旧联机房并清除客机隔离标记！
+    try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
+    this._isCoopIsolatedWorld = false;
+    this._inCoopIsolatedWorld = false;
+    this._coopWorldSeed = null;
     // 暂存旧太空战/秘境引用，待新档完整水合与 showGameHud() 均无异常后再安全卸载，确保失败回滚 100% 不毁现场！
     const prevSpaceBattle = isSpaceBattleActive(this) ? this.spaceBattle : null;
     const prevSecretRealm = Realm?.isSecretRealmActive?.(this) ? this.secretRealm : null;
@@ -5503,7 +5871,13 @@ class LingShuGame {
     }
     try { Ecology.reconcileGuardianEncounters?.(this); } catch (_) {}
     this.projectiles = []; this.effects = []; this.particles = []; this.floats = [];
-    this.lootDrops = []; this.starterCrates = [];
+    this.lootDrops = [];
+    // P1-02：完整水合未开启开局补给箱及地块 tile.supplyCrate 引用（兼容旧档缺省/null 安全置空）
+    if (typeof Entities.hydrateStarterCrates === 'function') {
+      Entities.hydrateStarterCrates(this, data.starterCrates ?? null);
+    } else {
+      this.starterCrates = Array.isArray(data.starterCrates) ? JSON.parse(JSON.stringify(data.starterCrates)) : [];
+    }
     this.ownedWeapons = [...(this.ownedEquip || ['wood_sword'])];
     this.surfacePos = (data.surfacePos && Number.isFinite(data.surfacePos.x) && Number.isFinite(data.surfacePos.y))
       ? { x: data.surfacePos.x, y: data.surfacePos.y }
@@ -5515,6 +5889,8 @@ class LingShuGame {
     if (typeof Megastructures.hydrateMegastructures === 'function') {
       Megastructures.hydrateMegastructures(this, data.megastructures ?? null);
     }
+    // P1-05：读档后扫描并自动补登表世界残留的任何孤儿 3×3 crash_wreck 占位为可拆解坠骸，彻底杜绝不可清理死块！
+    try { Megastructures.reconcileOrphanWreckFootprints?.(this); } catch (err) { console.error('[LingShu ReconcileWrecks]', err); }
     if (typeof OrbitalDescent.hydrateOrbitalDescent === 'function') {
       const odRes = OrbitalDescent.hydrateOrbitalDescent(this, data.orbitalDescent ?? null);
       if (odRes && odRes.ok === false) {
@@ -5951,9 +6327,10 @@ class LingShuGame {
       return { ok: false, reason: postCheck.reason };
     }
 
+    const finalCleanPayload = postCheck.data || cleanData;
     this._advanceSaveSession(slot);
     const saveRes = await this.saveGame(slot, {
-      _frozenPayload: cleanData,
+      _frozenPayload: finalCleanPayload,
       silent: true,
       _preserveActiveSlot: true,
     });
@@ -5979,6 +6356,11 @@ class LingShuGame {
   }
 
   returnToTitleScreen() {
+    // P0-01：返回标题界面前必须先切断并作废当前联机房间，彻底防止旧房间 world_sync/事件渗透至后续单人档！
+    try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
+    this._isCoopIsolatedWorld = false;
+    this._inCoopIsolatedWorld = false;
+    this._coopWorldSeed = null;
     this._sessionGen = (this._sessionGen || 1) + 1;
     this._loadRequestSeq = (this._loadRequestSeq || 0) + 1;
     try { Portraits.closeDialogue?.(this); } catch (_) {}
@@ -6322,8 +6704,9 @@ class LingShuGame {
         updateWorldTimeAndEconomy(this, simDt);
         evaluateUltimateQuest(this);
 
-        // 每 2 个游戏日自动存档一次（非攻城态）
-        if (this.activeLayer !== 'siege' && this.day >= (this._lastAutoSaveDay || 1) + 2) {
+        // 每 2 个游戏日自动存档一次（非攻城态、且客机隔离联机世界绝不覆盖单人自动存档！）
+        const isGuestCoop = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
+        if (this.activeLayer !== 'siege' && !isGuestCoop && this.day >= (this._lastAutoSaveDay || 1) + 2) {
           this._lastAutoSaveDay = this.day;
           this.saveGame('autosave', { auto: true });
         }

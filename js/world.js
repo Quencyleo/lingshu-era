@@ -1305,6 +1305,9 @@ function isValidModifiedTilePatch(patch) {
     if (fp.anchorTy !== undefined && (typeof fp.anchorTy !== 'number' || !Number.isSafeInteger(fp.anchorTy))) return false;
     if (fp.solid !== undefined && typeof fp.solid !== 'boolean') return false;
   }
+  if (Object.prototype.hasOwnProperty.call(patch, 'supplyCrate') && patch.supplyCrate !== undefined && patch.supplyCrate !== null) {
+    if (typeof patch.supplyCrate !== 'object' || Array.isArray(patch.supplyCrate)) return false;
+  }
   return true;
 }
 
@@ -1458,6 +1461,8 @@ export function hydrateWorld(data) {
   const applyTilePatch = (t, patch) => {
     if (!t || !patch) return;
     Object.assign(t, patch);
+    // 补给箱实体引用统一由 rebuildStarterCrateTileRefs 从顶层 starterCrates 重建，绝不沿用残影旧引用
+    if (t.supplyCrate !== undefined) t.supplyCrate = null;
     if (patch.rock === null) {
       clearMountainRock(t);
     } else if (
@@ -1488,6 +1493,44 @@ export function hydrateWorld(data) {
   rebuildBuildingIndex(world);
   rebuildCropIndex(world);
   return world;
+}
+
+/**
+ * P1-02：读档 / 开局安全重建表世界「旧世军火补给箱」地块引用 (tile.supplyCrate)：
+ * 先清空已加载区块中的陈旧引用，再把每个未开启补给箱精确挂载回目标格，确保读档后左键/[F] 100% 正常砸开！
+ */
+export function rebuildStarterCrateTileRefs(world, starterCrates) {
+  if (!world || typeof world !== 'object') return { linked: 0, cleared: 0 };
+  let cleared = 0;
+  forEachLoadedTile(world, (t) => {
+    if (t && t.supplyCrate) {
+      t.supplyCrate = null;
+      cleared++;
+    }
+  });
+  let linked = 0;
+  if (Array.isArray(starterCrates)) {
+    for (const crate of starterCrates) {
+      if (!crate || typeof crate !== 'object' || crate.opened) continue;
+      const tx = Number.isFinite(Number(crate.tx))
+        ? Math.floor(Number(crate.tx))
+        : (Number.isFinite(Number(crate.x)) ? Math.floor(Number(crate.x) / TILE_SIZE) : null);
+      const ty = Number.isFinite(Number(crate.ty))
+        ? Math.floor(Number(crate.ty))
+        : (Number.isFinite(Number(crate.y)) ? Math.floor(Number(crate.y) / TILE_SIZE) : null);
+      if (tx === null || ty === null) continue;
+      const t = getTile(world, tx, ty, true);
+      if (!t) continue;
+      if (hasMountainRock(t)) clearMountainRock(t);
+      crate.tx = tx;
+      crate.ty = ty;
+      if (!Number.isFinite(Number(crate.x))) crate.x = tx * TILE_SIZE + TILE_SIZE / 2;
+      if (!Number.isFinite(Number(crate.y))) crate.y = ty * TILE_SIZE + TILE_SIZE / 2;
+      t.supplyCrate = crate;
+      linked++;
+    }
+  }
+  return { linked, cleared };
 }
 
 export function createSurfaceWorld(seed = 2026, options = {}) {

@@ -2337,7 +2337,7 @@ export class UIManager {
         .sort((a, b) => (favSet.has(b.id) ? 1 : 0) - (favSet.has(a.id) ? 1 : 0));
 
       if (ordered.length === 0) {
-        bodyEl.innerHTML += '<p style="color:var(--text-muted)">暂无已收藏配方，取消勾选「只看收藏」并点击配方右上角 ☆ 即可星标置顶！</p>';
+        bodyEl.insertAdjacentHTML('beforeend', '<p style="color:var(--text-muted)">暂无已收藏配方，取消勾选「只看收藏」并点击配方右上角 ☆ 即可星标置顶！</p>');
         return;
       }
 
@@ -6265,7 +6265,7 @@ export class UIManager {
             fireBtn.style.marginLeft = '8px';
             fireBtn.textContent = `⚡ 拒止炮反击 (×${info.railcannonCount})`;
             fireBtn.addEventListener('click', () => {
-              OrbitalDescent.fireOrbitalRailcannon?.(g);
+              Megastructures.fireOrbitalRailcannon?.(g);
               this.updateHud();
             });
             odEl.appendChild(fireBtn);
@@ -6848,7 +6848,7 @@ export class UIManager {
       </div>
     `;
     if (!sum.structures || sum.structures.length === 0) {
-      sec2.innerHTML += '<div style="font-size:11.5px;color:var(--text-muted);">尚未奠基任何多格巨构。选定上方蓝图并在宗门平整空地左键落地，即可展开三阶段巨构工程！</div>';
+      sec2.insertAdjacentHTML('beforeend', '<div style="font-size:11.5px;color:var(--text-muted);">尚未奠基任何多格巨构。选定上方蓝图并在宗门平整空地左键落地，即可展开三阶段巨构工程！</div>');
     } else {
       for (const m of sum.structures) {
         const card = document.createElement('div');
@@ -6894,13 +6894,15 @@ export class UIManager {
           });
           actRow.appendChild(workBtn);
         } else if (m.kind === 'orbital_railcannon') {
+          const chargePct = Math.round(m.charge || 0);
+          const readyShot = !!g._devGodMode || chargePct >= 100;
           const fireBtn = document.createElement('button');
           fireBtn.type = 'button';
-          fireBtn.className = 'btn-primary btn-sm';
-          fireBtn.textContent = '⚡ 发射乾坤拒止炮';
+          fireBtn.className = readyShot ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+          fireBtn.disabled = !readyShot;
+          fireBtn.textContent = readyShot ? '⚡ 发射乾坤拒止炮 (100%)' : `⚡ 充能中 (${chargePct}%)`;
           fireBtn.addEventListener('click', () => {
-            const odRes = OrbitalDescent.fireOrbitalRailcannon?.(g);
-            if (!odRes?.ok) Megastructures.fireOrbitalRailcannon?.(g);
+            Megastructures.fireOrbitalRailcannon?.(g);
             this.renderModal();
           });
           actRow.appendChild(fireBtn);
@@ -6919,10 +6921,17 @@ export class UIManager {
             actRow.appendChild(eb);
           }
         } else if (m.kind === 'rocket_starport') {
-          const payloadEntries = Object.entries(m.rocketPayload || {}).filter(([, q]) => q > 0);
+          const ORBITAL_ONLY_IDS = new Set([
+            ...Object.keys(Vehicles.ORBITAL_MODULE_DEFS || {}),
+            'rocket_module', 'ship_hull', 'ship_bridge', 'warp_engine', 'fusion_core',
+            'shield_emitter', 'orbital_lance', 'bio_dome', 'cult_chamber', 'drop_bay',
+          ]);
+          const validRocketMods = (Megastructures.ROCKET_MODULE_ALLOWLIST || [])
+            .filter(id => ORBITAL_ONLY_IDS.has(id));
+          const payloadEntries = Object.entries(m.rocketPayload || {}).filter(([k, q]) => q > 0 && ORBITAL_ONLY_IDS.has(k));
           const payloadTxt = payloadEntries.length > 0
             ? payloadEntries.map(([k, q]) => `${Vehicles.ORBITAL_MODULE_DEFS?.[k]?.name || ITEMS[k]?.name || k}×${q}`).join('、')
-            : '空载（点火默认携带基础轨道组件包）';
+            : '空载（请装填至少 1 枚轨道模块后再点火升空）';
           const pInfo = document.createElement('div');
           pInfo.style.cssText = 'width:100%;font-size:11px;color:#bae6fd;margin:2px 0;';
           pInfo.textContent = `📦 火箭载荷舱：${payloadTxt}`;
@@ -6930,8 +6939,10 @@ export class UIManager {
 
           const sel = document.createElement('select');
           sel.className = 'v29-select';
-          const loadables = (Megastructures.ROCKET_MODULE_ALLOWLIST || []).filter(id => (g.inv?.[id] || 0) >= 1);
-          const optList = loadables.length > 0 ? loadables : ['hull_keel', 'command_bridge', 'fusion_reactor', 'warp_drive', 'shield_gen', 'bow_orbital_lance'];
+          const ownedMods = validRocketMods.filter(id => Math.floor(g.inv?.[id] || 0) >= 1);
+          const optList = ownedMods.length > 0
+            ? ownedMods
+            : ['hull_keel', 'command_bridge', 'fusion_reactor', 'warp_drive', 'shield_gen', 'bow_orbital_lance'];
           for (const id of optList) {
             const opt = document.createElement('option');
             opt.value = id;
@@ -6942,9 +6953,17 @@ export class UIManager {
           const loadBtn = document.createElement('button');
           loadBtn.type = 'button';
           loadBtn.className = 'btn-secondary btn-sm';
-          loadBtn.textContent = '📦 装填载荷';
+          loadBtn.disabled = ownedMods.length === 0 && !g._devGodMode;
+          loadBtn.textContent = (ownedMods.length > 0 || g._devGodMode) ? '📦 装填轨道模块' : '📦 暂无轨道模块';
+          loadBtn.title = '仅允许装填合法巡天母舰轨道模块（不可装填普通生铁/灵材）';
           loadBtn.addEventListener('click', () => {
-            Megastructures.loadRocketPayload?.(g, m.id, sel.value, 1, { free: !!g._devGodMode });
+            if (!ORBITAL_ONLY_IDS.has(sel.value)) {
+              g.toast('仅允许装填合法轨道舰船模块！', 'warn');
+              return;
+            }
+            const lRes = Megastructures.loadRocketPayload?.(g, m.id, sel.value, 1, { free: !!g._devGodMode });
+            if (lRes?.ok === false && lRes?.message) g.toast(lRes.message, 'warn');
+            else if (lRes?.ok) g.toast(`📦 已装填【${Vehicles.ORBITAL_MODULE_DEFS?.[lRes.canonicalId]?.name || ITEMS[sel.value]?.name || sel.value}】×1 至火箭载荷舱！`, 'good');
             g.syncBackpack?.();
             this.renderModal();
           });
@@ -6959,6 +6978,7 @@ export class UIManager {
               this.closeModal();
               g.panCameraToTile?.(m.anchorTx + 2, m.anchorTy + 1, '破穹运载火箭点火升空！');
             } else {
+              if (res?.message) g.toast(res.message, 'warn');
               this.renderModal();
             }
           });
@@ -7052,7 +7072,7 @@ export class UIManager {
     topSec.appendChild(topHead);
 
     if (!st.vehicles.length) {
-      topSec.innerHTML += '<div style="font-size:12px;color:#cbd5e1;">车库暂无战车。点击上方按钮新建一辆 3×3 灵能战车，即可在网格中逐格拼装引擎、履带、悬浮阵、装甲与自动炮塔！</div>';
+      topSec.insertAdjacentHTML('beforeend', '<div style="font-size:12px;color:#cbd5e1;">车库暂无战车。点击上方按钮新建一辆 3×3 灵能战车，即可在网格中逐格拼装引擎、履带、悬浮阵、装甲与自动炮塔！</div>');
       bodyEl.appendChild(topSec);
       return;
     }
@@ -7097,6 +7117,13 @@ export class UIManager {
     boardBtn.className = st.activeVehicleId === veh.id ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
     boardBtn.textContent = st.activeVehicleId === veh.id ? '🚶 离开战车' : '🚗 登乘出发';
     boardBtn.addEventListener('click', () => {
+      if (st.activeVehicleId !== veh.id) {
+        const dist = Math.hypot((veh.x ?? 0) - (g.player?.x ?? 0), (veh.y ?? 0) - (g.player?.y ?? 0));
+        if (dist > 4.5 * TILE_SIZE) {
+          g.toast(`🚗 【${veh.name}】距离过远（${Math.round(dist / TILE_SIZE)} 格），请先走到 4.5 格内或点「🎯 定位」前往再登乘！`, 'warn');
+          return;
+        }
+      }
       const res = Vehicles.toggleBoardVehicle?.(g, veh.id);
       if (res?.ok && res.boarded) this.closeModal();
       else this.renderModal();

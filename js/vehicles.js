@@ -11,9 +11,43 @@
 // =====================================================================
 import * as CFG from './config.js';
 import * as World from './world.js';
+import * as Entities from './entities.js';
 
 const TILE_SIZE = CFG.TILE_SIZE || 32;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+const MAX_BOARD_DISTANCE_PX = TILE_SIZE * 4.5;
+
+const HOVER_PASSABLE_GROUNDS = new Set(['water', 'glassed_crater', 'spirit_rift', 'reclaimed_land']);
+
+// config.js 制造件（V30_VEHICLE_MODULE_DEFS）到 13 种陆行车格零件的精确映射
+export const PART_TO_CRAFTED_ITEM = Object.freeze({
+  chassis: 'veh_chassis',
+  wheel: 'veh_chassis',
+  driver_seat: 'veh_chassis',
+  spirit_engine: 'veh_engine',
+  silent_drive: 'veh_engine',
+  hover_array: 'veh_engine',
+  battery_pack: 'veh_engine',
+  armor_plate: 'veh_armor',
+  tread: 'veh_armor',
+  headlight: 'veh_armor',
+  auto_turret: 'veh_turret',
+  cargo_box: 'veh_cargo',
+  mobile_workshop: 'veh_cargo',
+});
+
+// 合法轨道入轨载荷别名映射到 ORBITAL_MODULE_DEFS 规范键
+const ORBITAL_PAYLOAD_ALIASES = Object.freeze({
+  ship_hull: 'hull_keel',
+  ship_bridge: 'command_bridge',
+  warp_engine: 'warp_drive',
+  fusion_core: 'fusion_reactor',
+  shield_emitter: 'shield_gen',
+  bio_dome: 'eco_farm_bay',
+  cult_chamber: 'cultivation_chamber',
+  orbital_lance: 'bow_orbital_lance',
+  drop_bay: 'drop_pod_bay',
+});
 
 const MAX_GROUND_VEHICLES = 8;
 const MIN_GRID_SIZE = 3;
@@ -284,10 +318,29 @@ function _refundHalfCost(game, cost) {
   if (!game || !cost || typeof cost !== 'object') return;
   if (!game.inv) game.inv = {};
   for (const [k, qty] of Object.entries(cost)) {
-    const back = Math.max(1, Math.floor(qty * 0.6));
+    const back = Math.floor(qty * 0.5);
+    if (back <= 0) continue;
     if (typeof game.addItem === 'function') game.addItem(k, back);
     else game.inv[k] = (Number(game.inv[k]) || 0) + back;
   }
+}
+
+function _refundRemovedPart(game, partId, paidItem, paidFree, hp, maxHp) {
+  if (!game || paidFree) return;
+  if (!game.inv) game.inv = {};
+  if (typeof paidItem === 'string' && paidItem && !FORBIDDEN_KEYS.has(paidItem)) {
+    if ((Number(hp) || 0) >= (Number(maxHp) || 1) * 0.75) {
+      if (typeof game.addItem === 'function') game.addItem(paidItem, 1);
+      else game.inv[paidItem] = (Number(game.inv[paidItem]) || 0) + 1;
+    } else {
+      // 受损成品拆解仅退少量残料，绝不套利
+      if (typeof game.addItem === 'function') { game.addItem('iron', 2); game.addItem('scrap', 1); }
+      else { game.inv.iron = (Number(game.inv.iron) || 0) + 2; game.inv.scrap = (Number(game.inv.scrap) || 0) + 1; }
+    }
+    return;
+  }
+  const def = GROUND_PART_DEFS[partId];
+  if (def?.cost) _refundHalfCost(game, def.cost);
 }
 
 function _isLivingPermanentDisciple(d) {
@@ -300,6 +353,7 @@ function _isLivingPermanentDisciple(d) {
 function _createEmptyOrbitalShip() {
   return {
     unlocked: false,
+    starterBundleGranted: false,
     name: '太初·巡天仙舰',
     gridW: ORBITAL_MIN_W,
     gridH: ORBITAL_H,
@@ -610,6 +664,74 @@ export function recomputeOrbitalShipStats(ship) {
 // ---------------------------------------------------------------------
 // 五、陆行战车建造、逐格拼装、登车与物理驾驶
 // ---------------------------------------------------------------------
+export function getVehiclePresetCost(presetKey = 'empty', gridSize = null) {
+  const key = typeof presetKey === 'string' && Object.prototype.hasOwnProperty.call(VEHICLE_PRESETS, presetKey)
+    ? presetKey : 'empty';
+  const preset = VEHICLE_PRESETS[key];
+  const gSize = _clamp(Math.floor(Number(gridSize) || preset.gridSize || 3), MIN_GRID_SIZE, MAX_GRID_SIZE);
+  const total = {};
+  const addCost = (c) => {
+    if (!c || typeof c !== 'object') return;
+    for (const [k, v] of Object.entries(c)) total[k] = (total[k] || 0) + v;
+  };
+  for (const entry of preset.parts) {
+    const [gx, gy, partId, roofPartId] = entry;
+    if (gx >= gSize || gy >= gSize || !_isValidGroundPart(partId)) continue;
+    addCost(GROUND_PART_DEFS[partId].cost);
+    if (roofPartId && _isValidRoofPart(roofPartId)) addCost(GROUND_PART_DEFS[roofPartId].cost);
+  }
+  return total;
+}
+
+function _allocatePresetPayment(game, presetParts, gridSize) {
+  const inv = game?.inv || {};
+  const sim = {};
+  const getAmt = (k) => (Object.prototype.hasOwnProperty.call(sim, k) ? sim[k] : Math.floor(Number(inv[k]) || 0));
+  const deduct = (k, q) => { sim[k] = getAmt(k) - q; };
+  const plan = [];
+  const missing = {};
+
+  const tryPayOne = (partId) => {
+    const craftedKey = PART_TO_CRAFTED_ITEM[partId];
+    if (craftedKey && getAmt(craftedKey) >= 1) {
+      deduct(craftedKey, 1);
+      return { ok: true, paidItem: craftedKey };
+    }
+    const legacyKey = `vpart_${partId}`;
+    if (getAmt(legacyKey) >= 1) {
+      deduct(legacyKey, 1);
+      return { ok: true, paidItem: legacyKey };
+    }
+    const cost = GROUND_PART_DEFS[partId]?.cost || {};
+    let enough = true;
+    for (const [k, qty] of Object.entries(cost)) {
+      const have = getAmt(k);
+      if (have < qty) {
+        enough = false;
+        missing[k] = Math.max(missing[k] || 0, qty - have);
+      }
+    }
+    if (!enough) return { ok: false, paidItem: null };
+    for (const [k, qty] of Object.entries(cost)) deduct(k, qty);
+    return { ok: true, paidItem: null };
+  };
+
+  let allOk = true;
+  for (const entry of presetParts) {
+    const [gx, gy, partId, roofPartId] = entry;
+    if (gx >= gridSize || gy >= gridSize || !_isValidGroundPart(partId)) continue;
+    const baseRes = tryPayOne(partId);
+    if (!baseRes.ok) allOk = false;
+    let roofRes = { ok: true, paidItem: null };
+    if (roofPartId && _isValidRoofPart(roofPartId)) {
+      roofRes = tryPayOne(roofPartId);
+      if (!roofRes.ok) allOk = false;
+    }
+    plan.push({ gx, gy, partId, roofPartId: roofPartId && _isValidRoofPart(roofPartId) ? roofPartId : null, paidItem: baseRes.paidItem, roofPaidItem: roofRes.paidItem });
+  }
+  return { ok: allOk, sim, plan, missing };
+}
+
 export function createVehicle(game, opts = {}) {
   const st = ensureVehiclesState(game);
   if (st.vehicles.length >= MAX_GROUND_VEHICLES) {
@@ -621,17 +743,38 @@ export function createVehicle(game, opts = {}) {
   const preset = VEHICLE_PRESETS[presetKey];
   const gridSize = _clamp(Math.floor(Number(opts.gridSize) || preset.gridSize || 3), MIN_GRID_SIZE, MAX_GRID_SIZE);
 
-  // 自动选择安全落车点
+  // P1-12: 非免费建造时原子核算并一次性扣除完整预设造价（优先消耗 config.js 制造件 veh_*，不足时消耗基础原料；缺料即拒，绝不赠送免费攻城车！）
+  const isFree = opts.free === true || !!game?._devGodMode;
+  let paidPlan = null;
+  if (!isFree) {
+    const alloc = _allocatePresetPayment(game, preset.parts, gridSize);
+    if (!alloc.ok) {
+      const missStr = Object.entries(alloc.missing)
+        .slice(0, 4)
+        .map(([k, q]) => `${CFG.ITEMS?.[k]?.name || k}×${q}`)
+        .join('、');
+      game?.toast?.(`建造【${preset.name}】材料不足（尚缺 ${missStr || '关键建材'}）！`, 'warn');
+      return null;
+    }
+    if (!game.inv) game.inv = {};
+    for (const [k, nextVal] of Object.entries(alloc.sim)) {
+      game.inv[k] = Math.max(0, nextVal);
+    }
+    paidPlan = alloc.plan;
+  }
+
+  // 自动选择安全落车点（规范传递 origin 与 maxTiles）
   let x = _isStrictNum(opts.x) ? opts.x : (game?.player?.x ?? 44 * TILE_SIZE + 16);
   let y = _isStrictNum(opts.y) ? opts.y : (game?.player?.y ?? 44 * TILE_SIZE + 16);
   if (!_isStrictNum(opts.x) || !_isStrictNum(opts.y)) {
     const world = game?.worlds?.surface;
     if (world && typeof World.findReachableSpawn === 'function') {
       const sp = World.findReachableSpawn(world, {
-        anchorTx: Math.floor(x / TILE_SIZE),
-        anchorTy: Math.floor(y / TILE_SIZE),
-        minDist: 2,
-        maxDist: 7,
+        origin: { x, y },
+        minTiles: 2,
+        maxTiles: 7,
+        isHostile: false,
+        avoidRock: true,
       });
       if (sp) {
         x = sp.tx * TILE_SIZE + 16;
@@ -642,16 +785,32 @@ export function createVehicle(game, opts = {}) {
 
   const id = `veh_${st.nextVehicleSeq++}`;
   const parts = {};
-  for (const entry of preset.parts) {
-    const [gx, gy, partId, roofPartId] = entry;
-    if (gx >= gridSize || gy >= gridSize || !_isValidGroundPart(partId)) continue;
-    const def = GROUND_PART_DEFS[partId];
-    parts[_cellKey(gx, gy)] = {
+  const entries = paidPlan || preset.parts
+    .filter(([gx, gy, pid]) => gx < gridSize && gy < gridSize && _isValidGroundPart(pid))
+    .map(([gx, gy, partId, roofPartId]) => ({
       gx, gy, partId,
+      roofPartId: roofPartId && _isValidRoofPart(roofPartId) ? roofPartId : null,
+      paidItem: null,
+      roofPaidItem: null,
+    }));
+
+  for (const item of entries) {
+    const def = GROUND_PART_DEFS[item.partId];
+    const cell = {
+      gx: item.gx,
+      gy: item.gy,
+      partId: item.partId,
       hp: def.hp,
       maxHp: def.hp,
-      ...(roofPartId && _isValidRoofPart(roofPartId) ? { roofPartId } : {}),
     };
+    if (isFree) cell.paidFree = true;
+    else if (item.paidItem) cell.paidItem = item.paidItem;
+    if (item.roofPartId) {
+      cell.roofPartId = item.roofPartId;
+      if (isFree) cell.roofPaidFree = true;
+      else if (item.roofPaidItem) cell.roofPaidItem = item.roofPaidItem;
+    }
+    parts[_cellKey(item.gx, item.gy)] = cell;
   }
 
   const veh = {
@@ -733,28 +892,47 @@ export function installVehiclePart(game, vehicleId, gx, gy, partId, opts = {}) {
     return { ok: false, reason: 'cell_occupied' };
   }
 
-  // 优先消耗同名成品部件，否则消耗基础材料配方
-  if (!opts.free && !game?._devGodMode) {
+  // P1-12: 优先消耗 config.js 映射的战车制造件（veh_chassis/veh_engine/veh_armor/veh_turret/veh_cargo），否则消耗基础原料
+  const isFree = opts.free === true || !!game?._devGodMode;
+  let paidItem = null;
+  if (!isFree) {
+    const craftedKey = PART_TO_CRAFTED_ITEM[partId];
     const preCraftedKey = `vpart_${partId}`;
-    if ((Number(game?.inv?.[preCraftedKey]) || 0) >= 1) {
+    if (craftedKey && (Number(game?.inv?.[craftedKey]) || 0) >= 1) {
+      game.inv[craftedKey] -= 1;
+      paidItem = craftedKey;
+    } else if ((Number(game?.inv?.[preCraftedKey]) || 0) >= 1) {
       game.inv[preCraftedKey] -= 1;
+      paidItem = preCraftedKey;
     } else if (!_consumeCost(game, def.cost)) {
-      game?.toast?.(`安装【${def.name}】材料不足！`, 'warn');
-      return { ok: false, reason: 'missing_materials', cost: def.cost };
+      const hint = craftedKey && CFG.ITEMS?.[craftedKey] ? `（可用【${CFG.ITEMS[craftedKey].name}】×1 或基础材料）` : '';
+      game?.toast?.(`安装【${def.name}】材料不足${hint}！`, 'warn');
+      return { ok: false, reason: 'missing_materials', cost: def.cost, craftedItem: craftedKey || null };
     }
   }
 
   if (asRoof) {
     existing.roofPartId = partId;
+    if (isFree) { existing.roofPaidFree = true; delete existing.roofPaidItem; }
+    else if (paidItem) { existing.roofPaidItem = paidItem; delete existing.roofPaidFree; }
+    else { delete existing.roofPaidFree; delete existing.roofPaidItem; }
   } else {
-    if (existing && opts.replace) _refundHalfCost(game, GROUND_PART_DEFS[existing.partId]?.cost);
-    v.parts[key] = { gx: x, gy: y, partId, hp: def.hp, maxHp: def.hp };
+    if (existing && opts.replace) {
+      _refundRemovedPart(game, existing.partId, existing.paidItem, existing.paidFree, existing.hp, existing.maxHp);
+      if (existing.roofPartId) {
+        _refundRemovedPart(game, existing.roofPartId, existing.roofPaidItem, existing.roofPaidFree, existing.hp, existing.maxHp);
+      }
+    }
+    const nextCell = { gx: x, gy: y, partId, hp: def.hp, maxHp: def.hp };
+    if (isFree) nextCell.paidFree = true;
+    else if (paidItem) nextCell.paidItem = paidItem;
+    v.parts[key] = nextCell;
   }
 
   recomputeVehicleStats(v);
   game?.audio?.play?.('build');
   game?.ui?.updateHud?.();
-  return { ok: true, vehicle: v, stats: v.stats, installedAsRoof: !!asRoof };
+  return { ok: true, vehicle: v, stats: v.stats, installedAsRoof: !!asRoof, paidItem };
 }
 
 export function removeVehiclePart(game, vehicleId, gx, gy, opts = {}) {
@@ -765,16 +943,20 @@ export function removeVehiclePart(game, vehicleId, gx, gy, opts = {}) {
   if (!cell) return { ok: false, reason: 'empty_cell' };
 
   if (cell.roofPartId && !opts.removeBase) {
-    const rDef = GROUND_PART_DEFS[cell.roofPartId];
+    const rId = cell.roofPartId;
+    const rPaidItem = cell.roofPaidItem;
+    const rPaidFree = !!cell.roofPaidFree;
     delete cell.roofPartId;
-    if (!opts.noRefund) _refundHalfCost(game, rDef?.cost);
+    delete cell.roofPaidItem;
+    delete cell.roofPaidFree;
+    if (!opts.noRefund) _refundRemovedPart(game, rId, rPaidItem, rPaidFree, cell.hp, cell.maxHp);
   } else {
-    const def = GROUND_PART_DEFS[cell.partId];
-    const rDef = cell.roofPartId ? GROUND_PART_DEFS[cell.roofPartId] : null;
     delete v.parts[key];
     if (!opts.noRefund) {
-      _refundHalfCost(game, def?.cost);
-      if (rDef) _refundHalfCost(game, rDef.cost);
+      _refundRemovedPart(game, cell.partId, cell.paidItem, !!cell.paidFree, cell.hp, cell.maxHp);
+      if (cell.roofPartId) {
+        _refundRemovedPart(game, cell.roofPartId, cell.roofPaidItem, !!cell.roofPaidFree, cell.hp, cell.maxHp);
+      }
     }
   }
 
@@ -858,7 +1040,7 @@ export function findNearestVehicle(game, x, y, maxRange = 128) {
   return best;
 }
 
-export function toggleBoardVehicle(game, vehicleId = null) {
+export function toggleBoardVehicle(game, vehicleId = null, opts = {}) {
   if (!game || !game.player) return { ok: false, reason: 'no_player' };
   if (game.activeLayer && game.activeLayer !== 'surface') {
     game.toast?.('仅可在九州地表登乘陆行灵能战车！', 'warn');
@@ -867,51 +1049,93 @@ export function toggleBoardVehicle(game, vehicleId = null) {
   const st = ensureVehiclesState(game);
   const p = game.player;
 
-  // 已在车内：安全下车
+  // 已在车内：安全下车（P1-14：先查邻格，再向 World.findReachableSpawn 规范传 { origin, minTiles, maxTiles } 并校验 ≤8 格）
   if (st.activeVehicleId) {
     const cur = getVehicleById(game, st.activeVehicleId);
-    st.activeVehicleId = null;
-    p.inVehicleId = null;
+    let nextX = p.x;
+    let nextY = p.y;
+    let placed = false;
+
     if (cur) {
-      cur.speed *= 0.2;
-      cur.vx *= 0.2;
-      cur.vy *= 0.2;
       const world = game.worlds?.surface;
       const baseTx = Math.floor(cur.x / TILE_SIZE);
       const baseTy = Math.floor(cur.y / TILE_SIZE);
-      let placed = false;
-      if (world && typeof World.findReachableSpawn === 'function') {
-        const sp = World.findReachableSpawn(world, { anchorTx: baseTx, anchorTy: baseTy, minDist: 1, maxDist: 4 });
-        if (sp) {
-          p.x = sp.tx * TILE_SIZE + 16;
-          p.y = sp.ty * TILE_SIZE + 16;
-          placed = true;
-        }
-      }
-      if (!placed && world) {
-        const dirs = [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
-        for (const [dx, dy] of dirs) {
+
+      if (world) {
+        // 1) 优先尝试车辆紧邻 1~2 格内的陆地安全空位
+        const ringDirs = [
+          [0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1],
+          [0, 2], [2, 0], [-2, 0], [0, -2], [2, 1], [-2, 1], [1, 2], [-1, 2],
+        ];
+        for (const [dx, dy] of ringDirs) {
           if (!World.isTileBlocked(world, baseTx + dx, baseTy + dy, false, false)) {
-            p.x = (baseTx + dx) * TILE_SIZE + 16;
-            p.y = (baseTy + dy) * TILE_SIZE + 16;
+            nextX = (baseTx + dx) * TILE_SIZE + 16;
+            nextY = (baseTy + dy) * TILE_SIZE + 16;
             placed = true;
             break;
           }
         }
+        // 2) 若周边拥堵，使用规范参数调用 World.findReachableSpawn 并严限 ≤8 格
+        if (!placed && typeof World.findReachableSpawn === 'function') {
+          const sp = World.findReachableSpawn(world, {
+            origin: { x: cur.x, y: cur.y },
+            minTiles: 1,
+            maxTiles: 8,
+            isHostile: false,
+            avoidRock: true,
+          });
+          if (sp && Math.hypot(sp.tx - baseTx, sp.ty - baseTy) <= 8.5) {
+            nextX = sp.tx * TILE_SIZE + 16;
+            nextY = sp.ty * TILE_SIZE + 16;
+            placed = true;
+          }
+        }
+        // 3) 若车辆中心格本身步行可达，原地离车
+        if (!placed && !World.isTileBlocked(world, baseTx, baseTy, false, false)) {
+          nextX = cur.x;
+          nextY = cur.y;
+          placed = true;
+        }
+        // 4) 悬浮在水域正中且 8 格内无陆地可登岸：拒绝危险离车（除非强制离车）
+        if (!placed && !opts.force) {
+          game.toast?.('⚠️ 附近水域/险阻无法安全下车，请先驾车靠近陆地！', 'warn');
+          return { ok: false, reason: 'no_safe_dismount' };
+        }
+      } else {
+        nextX = cur.x;
+        nextY = cur.y;
+        placed = true;
       }
-      if (!placed) { p.x = cur.x; p.y = cur.y; }
+
+      cur.speed *= 0.2;
+      cur.vx *= 0.2;
+      cur.vy *= 0.2;
+    }
+
+    st.activeVehicleId = null;
+    p.inVehicleId = null;
+    if (placed) { p.x = nextX; p.y = nextY; }
+    else if (cur) { p.x = cur.x; p.y = cur.y; }
+    if (cur) {
       game.toast?.(`🚪 已安全离开【${cur.name}】`, 'good');
       game.audio?.play?.('click');
     }
     return { ok: true, boarded: false };
   }
 
-  // 步行状态：登车
+  // 步行状态：登车（P1-14：即使指定 vehicleId 也严检邻近距离 ≤4.5 格，绝不允许跨屏瞬移登车！）
   const target = vehicleId
     ? getVehicleById(game, vehicleId)
-    : findNearestVehicle(game, p.x, p.y, 132);
+    : findNearestVehicle(game, p.x, p.y, MAX_BOARD_DISTANCE_PX);
   if (!target) {
+    game.toast?.('附近没有可登乘的陆行灵能战车（请先在车库装配或靠近战车）！', 'warn');
     return { ok: false, reason: 'no_vehicle_nearby' };
+  }
+  const distPx = Math.hypot((target.x || 0) - p.x, (target.y || 0) - p.y);
+  if (!opts.force && distPx > MAX_BOARD_DISTANCE_PX) {
+    const distTiles = (distPx / TILE_SIZE).toFixed(1);
+    game.toast?.(`距离【${target.name}】过远（约 ${distTiles} 格，请走到 4.5 格以内再登车）！`, 'warn');
+    return { ok: false, reason: 'too_far', distanceTiles: Number(distTiles) };
   }
   recomputeVehicleStats(target);
   if (!target.stats.hasSeat) {
@@ -953,13 +1177,44 @@ export function getVehicleWorldCells(v) {
   return out;
 }
 
+// P1-13: 陆行/悬浮战车专属地形碰撞校验 —— 严禁传 flying:true 绕过实体阻挡！
+// 悬浮阵仅允许浮越 water / glassed_crater / spirit_rift / reclaimed_land；山脉 rock、废墟墙、实体建筑与巨构占位 100% 阻挡！
+function _isTileBlockedForVehicle(world, tx, ty, canHover) {
+  if (!world) return true;
+  if (!world.isInfinite && (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height)) return true;
+  const tile = World.getTile(world, tx, ty, !!world.isInfinite);
+  if (!tile) return true;
+  if (typeof World.hasMountainRock === 'function' ? World.hasMountainRock(tile) : !!tile.rock) return true;
+  if (tile.megaFootprint && tile.megaFootprint.solid !== false) return true;
+  if (
+    tile.ground === 'ruin_wall' ||
+    tile.ground === 'void_space' ||
+    tile.ground === 'lava_moat' ||
+    tile.ground === 'poison_moat'
+  ) return true;
+  if (tile.resource && (tile.resource.type === 'stone' || tile.resource.type === 'pine')) return true;
+  if (tile.building && !tile.building.blueprint) {
+    if (tile.building.id !== 'auto_door') {
+      const bDef = CFG.BUILDINGS?.[tile.building.id];
+      if (!bDef || bDef.solid !== false) return true;
+    }
+  }
+  if (canHover && HOVER_PASSABLE_GROUNDS.has(tile.ground)) {
+    return false;
+  }
+  return World.isTileSolid(tile, undefined, undefined, false);
+}
+
 function _canOccupyPose(world, v, nx, ny, nAngle) {
   if (!world) return true;
+  const canHover = !!v.stats?.canHover;
+  const centerTx = Math.floor(nx / TILE_SIZE);
+  const centerTy = Math.floor(ny / TILE_SIZE);
+  if (_isTileBlockedForVehicle(world, centerTx, centerTy, canHover)) return false;
   const probe = { x: nx, y: ny, angle: nAngle, gridSize: v.gridSize, parts: v.parts };
   const cells = getVehicleWorldCells(probe);
-  const flying = !!v.stats?.canHover;
   for (const pt of cells) {
-    if (World.isTileBlocked(world, pt.tx, pt.ty, flying, false)) return false;
+    if (_isTileBlockedForVehicle(world, pt.tx, pt.ty, canHover)) return false;
   }
   return true;
 }
@@ -975,10 +1230,15 @@ function _damageVehicleHull(v, dmg) {
   recomputeVehicleStats(v);
 }
 
+// P1-15: 统一经 Entities.damageEnemy 单一权威结算伤害与击杀，绝不在 vehicles.js 手动双计 stats.kills！
 function _applyDamageToEnemy(game, enemy, dmg, srcX, srcY, color, ctx) {
   if (!enemy || enemy.hp <= 0 || dmg <= 0) return false;
   if (typeof ctx?.damageEnemy === 'function') {
     ctx.damageEnemy(game, enemy, dmg, color, srcX, srcY);
+    return enemy.hp <= 0;
+  }
+  if (typeof Entities.damageEnemy === 'function') {
+    Entities.damageEnemy(game, enemy, dmg, color, srcX, srcY, { fromPlayer: true, isHeavy: dmg >= 60 });
     return enemy.hp <= 0;
   }
   if (typeof game?.damageEnemy === 'function') {
@@ -988,14 +1248,6 @@ function _applyDamageToEnemy(game, enemy, dmg, srcX, srcY, color, ctx) {
   enemy.hp -= dmg;
   enemy.aggro = true;
   enemy.hitFlash = 0.16;
-  const ang = Math.atan2(enemy.y - srcY, enemy.x - srcX);
-  enemy.kbVx = (enemy.kbVx || 0) + Math.cos(ang) * 180;
-  enemy.kbVy = (enemy.kbVy || 0) + Math.sin(ang) * 180;
-  game?.spawnFloat?.(enemy.x, enemy.y - 16, `-${dmg}`, color);
-  game?.spawnParticles?.(enemy.x, enemy.y, color, 8);
-  if (enemy.hp <= 0 && game?.stats) {
-    game.stats.kills = (Number(game.stats.kills) || 0) + 1;
-  }
   return enemy.hp <= 0;
 }
 
@@ -1132,19 +1384,31 @@ export function updateVehicles(game, dt, inputOrCtx = {}) {
       v.vy = Math.sin(v.angle) * v.speed;
     }
 
-    // 质量 × 速度冲撞碾压敌人（公式：Math.min(240, Math.round(0.025 * massKg * speedTilesPerSec * ramMult))）
+    // P1-15: 质量 × 速度冲撞碾压敌人 —— 统一经 Entities.resolveVehicleRamHit 单一权威结算，杜绝 1 杀双计！
     const speedAbs = Math.abs(v.speed);
     if (speedAbs >= 68 && enemies.length > 0) {
       const hitRad = Math.max(24, vs.footprintRadius + 10);
       const speedTiles = speedAbs / TILE_SIZE;
-      const ramDmg = Math.min(240, Math.max(12, Math.round(0.025 * vs.massKg * speedTiles * vs.ramMult)));
+      const effSpeed = speedTiles * vs.ramMult;
+      const ramDmg = Math.min(240, Math.max(12, Math.round(0.025 * vs.massKg * effSpeed)));
       for (const en of enemies) {
-        if (!en || en.hp <= 0) continue;
+        if (!en || en.hp <= 0 || en._deathFinalized) continue;
         const ek = String(en.id ?? `${Math.round(en.x)}_${Math.round(en.y)}`);
         if (v.ramCds[ek] > 0) continue;
         if (Math.hypot(en.x - v.x, en.y - v.y) <= hitRad + (en.isBoss ? 14 : 6)) {
           v.ramCds[ek] = 0.45;
-          const killed = _applyDamageToEnemy(game, en, ramDmg, v.x, v.y, '#fb923c', inputOrCtx);
+          let killed = false;
+          if (typeof inputOrCtx?.damageEnemy === 'function') {
+            killed = _applyDamageToEnemy(game, en, ramDmg, v.x, v.y, '#fb923c', inputOrCtx);
+            game.audio?.play?.('vehicle_ram') || game.audio?.play?.('hit');
+            if (typeof emitSound === 'function') emitSound(game, v.x, v.y, 210, 'vehicle_ram');
+          } else if (typeof Entities.resolveVehicleRamHit === 'function') {
+            const rRes = Entities.resolveVehicleRamHit(game, v, en, effSpeed, vs.massKg);
+            killed = !!rRes?.killed;
+          } else {
+            killed = _applyDamageToEnemy(game, en, ramDmg, v.x, v.y, '#fb923c', inputOrCtx);
+            game.audio?.play?.('vehicle_ram') || game.audio?.play?.('hit');
+          }
           st.stats.ramHits += 1;
           if (killed) st.stats.ramKills += 1;
           // 冲撞回震与车体轻微损耗
@@ -1152,13 +1416,11 @@ export function updateVehicles(game, dt, inputOrCtx = {}) {
           _damageVehicleHull(v, recoilDmg);
           v.speed *= en.isBoss ? 0.42 : 0.86;
           game.addScreenShake?.(en.isBoss ? 7 : 3.5);
-          game.audio?.play?.('vehicle_ram') || game.audio?.play?.('hit');
-          if (typeof emitSound === 'function') emitSound(game, v.x, v.y, 210, 'vehicle_ram');
         }
       }
     }
 
-    // 车载自动炮塔独立索敌开火
+    // P1-15: 车载自动炮塔独立索敌开火 —— 统一走 Entities.fireVehicleTurretShot 生成标准友方弹道（from:'ally'），确保弹药实扣敌血！
     if (v.turretsOn && vs.turretCount > 0 && enemies.length > 0 && v.hp > 0) {
       const worldCells = getVehicleWorldCells(v);
       for (const pt of worldCells) {
@@ -1174,43 +1436,52 @@ export function updateVehicles(game, dt, inputOrCtx = {}) {
         let target = null;
         let bestD = tDef.range;
         for (const en of enemies) {
-          if (!en || en.hp <= 0) continue;
+          if (!en || en.hp <= 0 || en._deathFinalized) continue;
           const d = Math.hypot(en.x - pt.wx, en.y - pt.wy);
           if (d <= bestD) { bestD = d; target = en; }
         }
         if (!target) continue;
 
         const hasAmmo = (Number(game.inv?.ammo) || 0) >= 1;
-        if (hasAmmo) {
-          game.inv.ammo -= 1;
-        } else if (v.energy >= 4) {
-          v.energy -= 4;
-        } else {
-          continue;
-        }
+        if (!hasAmmo && v.energy < 4) continue;
 
-        v.turretCds[tKey] = tDef.fireCd;
-        const ang = Math.atan2(target.y - pt.wy, target.x - pt.wx);
-        const spd = 560;
-        if (Array.isArray(game.projectiles)) {
+        const shotSpec = {
+          x: pt.wx,
+          y: pt.wy,
+          dmg: tDef.dmg,
+          range: tDef.range,
+          speed: 560,
+          color: hasAmmo ? '#facc15' : '#38f9d7',
+          noiseRadius: tDef.noise,
+          kind: 'bullet',
+        };
+        let fired = false;
+        if (typeof Entities.fireVehicleTurretShot === 'function') {
+          const shotRes = Entities.fireVehicleTurretShot(game, v, target, shotSpec);
+          fired = !!shotRes?.ok;
+        } else if (Array.isArray(game.projectiles)) {
+          const ang = Math.atan2(target.y - pt.wy, target.x - pt.wx);
           game.projectiles.push({
+            from: 'ally',
             x: pt.wx,
             y: pt.wy,
-            vx: Math.cos(ang) * spd,
-            vy: Math.sin(ang) * spd,
+            vx: Math.cos(ang) * shotSpec.speed,
+            vy: Math.sin(ang) * shotSpec.speed,
             dmg: tDef.dmg,
-            fromPlayer: true,
-            life: tDef.range / spd + 0.08,
-            color: hasAmmo ? '#facc15' : '#38f9d7',
+            life: tDef.range / shotSpec.speed + 0.08,
+            color: shotSpec.color,
             kind: 'bullet',
             source: 'vehicle_turret',
           });
-        } else {
-          const killed = _applyDamageToEnemy(game, target, tDef.dmg, pt.wx, pt.wy, '#facc15', inputOrCtx);
-          if (killed) st.stats.turretKills += 1;
+          game.audio?.play?.('gun');
+          if (typeof emitSound === 'function') emitSound(game, pt.wx, pt.wy, tDef.noise, 'vehicle_turret');
+          fired = true;
         }
-        game.audio?.play?.('gun');
-        if (typeof emitSound === 'function') emitSound(game, pt.wx, pt.wy, tDef.noise, 'vehicle_turret');
+        if (!fired) continue;
+
+        v.turretCds[tKey] = tDef.fireCd;
+        if (hasAmmo) game.inv.ammo -= 1;
+        else v.energy = Math.max(0, v.energy - 4);
       }
     }
   }
@@ -1260,47 +1531,71 @@ function _updateOrbitalShip(game, st, dt) {
   }
 }
 
+// P1-04: 仅接收合法轨道模块载荷（拒收生铁等非轨道散料），启动礼包由持久化 starterBundleGranted 严保至多发放一次！
 export function receiveRocketPayload(game, payloadMap = {}, opts = {}) {
   const st = ensureVehiclesState(game);
   const ship = st.orbitalShip;
-  ship.unlocked = true;
-  ship.launchesReceived += 1;
   const added = {};
 
+  const creditModule = (rawKey, qty) => {
+    const n = Math.max(0, Math.floor(Number(qty) || 0));
+    if (n <= 0 || typeof rawKey !== 'string' || FORBIDDEN_KEYS.has(rawKey)) return;
+    if (rawKey === 'rocket_module') {
+      // 合法工业总装运载火箭模块：每枚稳定转化 1 舰体龙骨 + 1 聚灵聚变堆
+      ship.orbitStock.hull_keel = (Number(ship.orbitStock.hull_keel) || 0) + n;
+      ship.orbitStock.fusion_reactor = (Number(ship.orbitStock.fusion_reactor) || 0) + n;
+      added.hull_keel = (added.hull_keel || 0) + n;
+      added.fusion_reactor = (added.fusion_reactor || 0) + n;
+      return;
+    }
+    const mid = ORBITAL_PAYLOAD_ALIASES[rawKey] || rawKey;
+    if (!_isValidOrbitalModule(mid)) return;
+    ship.orbitStock[mid] = (Number(ship.orbitStock[mid]) || 0) + n;
+    added[mid] = (added[mid] || 0) + n;
+  };
+
   if (Array.isArray(payloadMap)) {
-    for (const mid of payloadMap) {
-      if (!_isValidOrbitalModule(mid)) continue;
-      ship.orbitStock[mid] = (Number(ship.orbitStock[mid]) || 0) + 1;
-      added[mid] = (added[mid] || 0) + 1;
-    }
+    for (const rawKey of payloadMap) creditModule(rawKey, 1);
   } else if (_isPlainObj(payloadMap)) {
-    for (const [mid, qty] of Object.entries(payloadMap)) {
-      if (!_isValidOrbitalModule(mid)) continue;
-      const n = Math.max(0, Math.floor(Number(qty) || 0));
-      if (n <= 0) continue;
-      ship.orbitStock[mid] = (Number(ship.orbitStock[mid]) || 0) + n;
-      added[mid] = (added[mid] || 0) + n;
-    }
+    for (const [rawKey, qty] of Object.entries(payloadMap)) creditModule(rawKey, qty);
   }
 
-  // 若首次入轨且未指定载荷，默认赠基础入门组件包
-  if (Object.keys(added).length === 0 && opts.defaultBundle !== false) {
-    const bundle = { hull_keel: 2, command_bridge: 1, fusion_reactor: 1, shield_gen: 1, warp_drive: 1 };
-    for (const [mid, qty] of Object.entries(bundle)) {
-      ship.orbitStock[mid] = (Number(ship.orbitStock[mid]) || 0) + qty;
-      added[mid] = qty;
+  // 仅当显式请求启动包（opts.grantStarterBundle === true）且从未发放过时，至多一次性发放基础启动包；绝不因非轨道材料白嫖发包！
+  if (Object.keys(added).length === 0) {
+    if (opts.grantStarterBundle === true && !ship.starterBundleGranted) {
+      const bundle = { hull_keel: 2, command_bridge: 1, fusion_reactor: 1, shield_gen: 1, warp_drive: 1 };
+      for (const [mid, qty] of Object.entries(bundle)) {
+        ship.orbitStock[mid] = (Number(ship.orbitStock[mid]) || 0) + qty;
+        added[mid] = qty;
+      }
+      ship.starterBundleGranted = true;
+    } else {
+      game?.toast?.('本次载荷不含合法轨道舰船组件，未计入轨道船坞库存！', 'warn');
+      return {
+        ok: false,
+        reason: opts.grantStarterBundle === true && ship.starterBundleGranted ? 'starter_bundle_already_granted' : 'invalid_payload',
+        added: {},
+        orbitStock: { ...ship.orbitStock },
+        launchesReceived: ship.launchesReceived,
+      };
     }
+  } else if (opts.grantStarterBundle === true && !ship.starterBundleGranted) {
+    ship.starterBundleGranted = true;
   }
 
+  ship.unlocked = true;
+  ship.launchesReceived += 1;
   if (Array.isArray(game?.unlockedSystems) && !game.unlockedSystems.includes('orbital_ship')) {
     game.unlockedSystems.push('orbital_ship');
   }
   recomputeOrbitalShipStats(ship);
   game?.audio?.play?.('rocket_launch') || game?.audio?.play?.('gong');
   const summary = Object.entries(added).map(([k, q]) => `${ORBITAL_MODULE_DEFS[k].name}×${q}`).join('、');
-  game?.addLog?.(`🚀 近地轨道船坞：运载火箭成功对接！入轨模块：${summary || '常规补给'}。`, 'gold');
-  return { ok: true, added, orbitStock: { ...ship.orbitStock }, launchesReceived: ship.launchesReceived };
+  game?.addLog?.(`🚀 近地轨道船坞：运载火箭成功对接！入轨模块：${summary}。`, 'gold');
+  return { ok: true, added, orbitStock: { ...ship.orbitStock }, launchesReceived: ship.launchesReceived, starterBundleGranted: !!ship.starterBundleGranted };
 }
+
+export const receiveOrbitalPayload = receiveRocketPayload;
 
 export function expandOrbitalDeck(game, opts = {}) {
   const st = ensureVehiclesState(game);
@@ -1522,7 +1817,13 @@ export function callOrbitalShipSupport(game, action, tx = null, ty = null, opts 
     let landTx = targetTx;
     let landTy = targetTy;
     if (world && typeof World.findReachableSpawn === 'function') {
-      const sp = World.findReachableSpawn(world, { anchorTx: targetTx, anchorTy: targetTy, minDist: 0, maxDist: 5 });
+      const sp = World.findReachableSpawn(world, {
+        origin: { x: wx, y: wy },
+        minTiles: 0,
+        maxTiles: 6,
+        isHostile: false,
+        avoidRock: true,
+      });
       if (sp) { landTx = sp.tx; landTy = sp.ty; }
     }
     ship.dropPodCd = 35;
@@ -1601,6 +1902,10 @@ export function serialize(game) {
         hp: Math.round(Number(cell.hp) || 0),
         maxHp: Math.round(Number(cell.maxHp) || GROUND_PART_DEFS[cell.partId].hp),
         ...(cell.roofPartId && _isValidRoofPart(cell.roofPartId) ? { roofPartId: cell.roofPartId } : {}),
+        ...(typeof cell.paidItem === 'string' && cell.paidItem && !FORBIDDEN_KEYS.has(cell.paidItem) ? { paidItem: cell.paidItem } : {}),
+        ...(cell.paidFree === true ? { paidFree: true } : {}),
+        ...(typeof cell.roofPaidItem === 'string' && cell.roofPaidItem && !FORBIDDEN_KEYS.has(cell.roofPaidItem) ? { roofPaidItem: cell.roofPaidItem } : {}),
+        ...(cell.roofPaidFree === true ? { roofPaidFree: true } : {}),
       };
     }
     const cleanCargo = {};
@@ -1655,6 +1960,7 @@ export function serialize(game) {
     cargoRegistry,
     orbitalShip: {
       unlocked: !!os.unlocked,
+      starterBundleGranted: !!os.starterBundleGranted,
       name: String(os.name || '太初·巡天仙舰').slice(0, 28),
       gridW: _clamp(Math.floor(Number(os.gridW) || ORBITAL_MIN_W), ORBITAL_MIN_W, ORBITAL_MAX_W),
       gridH: ORBITAL_H,
@@ -1738,6 +2044,18 @@ export function validate(raw) {
       if (cell.roofPartId !== undefined && !_isValidRoofPart(cell.roofPartId)) {
         return { ok: false, error: `vehicle roofPartId invalid at ${k}` };
       }
+      if (cell.paidFree !== undefined && typeof cell.paidFree !== 'boolean') {
+        return { ok: false, error: `vehicle part paidFree invalid at ${k}` };
+      }
+      if (cell.roofPaidFree !== undefined && typeof cell.roofPaidFree !== 'boolean') {
+        return { ok: false, error: `vehicle part roofPaidFree invalid at ${k}` };
+      }
+      if (cell.paidItem !== undefined && (typeof cell.paidItem !== 'string' || !cell.paidItem || cell.paidItem.length > 48 || FORBIDDEN_KEYS.has(cell.paidItem))) {
+        return { ok: false, error: `vehicle part paidItem invalid at ${k}` };
+      }
+      if (cell.roofPaidItem !== undefined && (typeof cell.roofPaidItem !== 'string' || !cell.roofPaidItem || cell.roofPaidItem.length > 48 || FORBIDDEN_KEYS.has(cell.roofPaidItem))) {
+        return { ok: false, error: `vehicle part roofPaidItem invalid at ${k}` };
+      }
       const def = GROUND_PART_DEFS[cell.partId];
       cleanParts[k] = {
         gx: parsed.gx,
@@ -1746,6 +2064,10 @@ export function validate(raw) {
         hp: _clamp(cell.hp ?? def.hp, 0, def.hp),
         maxHp: def.hp,
         ...(cell.roofPartId ? { roofPartId: cell.roofPartId } : {}),
+        ...(cell.paidItem ? { paidItem: cell.paidItem } : {}),
+        ...(cell.paidFree === true ? { paidFree: true } : {}),
+        ...(cell.roofPaidItem ? { roofPaidItem: cell.roofPaidItem } : {}),
+        ...(cell.roofPaidFree === true ? { roofPaidFree: true } : {}),
       };
     }
 
@@ -1782,6 +2104,7 @@ export function validate(raw) {
     const os = raw.orbitalShip;
     if (!_isPlainObj(os)) return { ok: false, error: 'vehicles.orbitalShip must be an object' };
     if (os.unlocked !== undefined && typeof os.unlocked !== 'boolean') return { ok: false, error: 'orbitalShip.unlocked invalid' };
+    if (os.starterBundleGranted !== undefined && typeof os.starterBundleGranted !== 'boolean') return { ok: false, error: 'orbitalShip.starterBundleGranted invalid' };
     if (os.hoveringContinent !== undefined && typeof os.hoveringContinent !== 'boolean') return { ok: false, error: 'orbitalShip.hoveringContinent invalid' };
     const gridW = os.gridW === undefined ? ORBITAL_MIN_W : os.gridW;
     const gridH = os.gridH === undefined ? ORBITAL_H : os.gridH;
@@ -1841,6 +2164,7 @@ export function validate(raw) {
 
     cleanShip = {
       unlocked: !!os.unlocked,
+      starterBundleGranted: !!os.starterBundleGranted,
       name: typeof os.name === 'string' && os.name.trim() ? os.name.trim().slice(0, 28) : '太初·巡天仙舰',
       gridW,
       gridH,
@@ -1860,12 +2184,18 @@ export function validate(raw) {
   }
 
   const cleanStats = { vehiclesBuilt: 0, totalDrivenSec: 0, ramKills: 0, ramHits: 0, turretKills: 0, orbitalStrikes: 0, dropPodsSent: 0 };
+  const intStatKeys = new Set(['vehiclesBuilt', 'ramKills', 'ramHits', 'turretKills', 'orbitalStrikes', 'dropPodsSent']);
   if (raw.stats !== undefined && raw.stats !== null) {
     if (!_isPlainObj(raw.stats)) return { ok: false, error: 'vehicles.stats must be an object' };
     for (const k of Object.keys(cleanStats)) {
       if (raw.stats[k] !== undefined) {
-        if (!_isStrictNum(raw.stats[k]) || raw.stats[k] < 0) return { ok: false, error: `vehicles.stats.${k} invalid` };
-        cleanStats[k] = raw.stats[k];
+        const val = raw.stats[k];
+        if (intStatKeys.has(k)) {
+          if (!Number.isSafeInteger(val) || val < 0) return { ok: false, error: `vehicles.stats.${k} must be non-negative integer` };
+        } else if (!_isStrictNum(val) || val < 0) {
+          return { ok: false, error: `vehicles.stats.${k} invalid` };
+        }
+        cleanStats[k] = val;
       }
     }
   }

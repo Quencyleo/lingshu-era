@@ -457,8 +457,10 @@ export function createEnemy(typeId, x, y, scale = 1.0) {
   const def = CFG.ENEMY_TYPES?.[typeId] || ENEMY_TYPES[typeId] || gDef || FALLBACK_TACTICAL_ENEMIES[typeId] || {
     name: '地脉异兽', hp: 120, dmg: 20, speed: 80, isBoss: false, ranged: false,
   };
+  const eid = nextId('en');
   return {
-    id: nextId('en'),
+    id: eid,
+    netId: eid,
     typeId,
     name: def.name,
     x, y,
@@ -950,6 +952,166 @@ export function damageStarterCrate(game, crate, dmg = 18) {
     return { ok: true, opened: true, ...res };
   }
   return { ok: true, opened: false, hp: crate.hp };
+}
+
+// P1-02：存档前原子结清全部未拾取真实物理爆装（幂等零重复发奖，杜绝存读档丢奖！）
+export function flushUncollectedLootDrops(game, opts = null) {
+  if (!game || !Array.isArray(game.lootDrops)) return { ok: true, flushedCount: 0, items: [] };
+  const items = [];
+  let flushedCount = 0;
+  const keepVisual = !!opts?.keepVisual;
+  for (let i = game.lootDrops.length - 1; i >= 0; i--) {
+    const d = game.lootDrops[i];
+    if (!d) {
+      game.lootDrops.splice(i, 1);
+      continue;
+    }
+    if (!d.visualOnly && !d.settled) {
+      d.settled = true;
+      grantLootItem(game, d);
+      items.push({ itemId: d.itemId, qty: d.qty });
+      flushedCount += 1;
+      if (keepVisual) {
+        d.visualOnly = true;
+        d.settled = false;
+      } else {
+        game.lootDrops.splice(i, 1);
+      }
+    } else if (!keepVisual && d.settled) {
+      game.lootDrops.splice(i, 1);
+    }
+  }
+  return { ok: true, flushedCount, items };
+}
+
+// P1-02：序列化/严校验/水合首分钟【旧世军火补给箱】（含地块 tile.supplyCrate 原子重建！）
+export function serializeStarterCrates(game) {
+  const list = Array.isArray(game?.starterCrates) ? game.starterCrates : [];
+  const out = [];
+  for (const c of list) {
+    if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !c.id) continue;
+    const tx = Number.isFinite(c.tx) ? Math.floor(c.tx) : Math.floor((Number(c.x) || 0) / TILE_SIZE);
+    const ty = Number.isFinite(c.ty) ? Math.floor(c.ty) : Math.floor((Number(c.y) || 0) / TILE_SIZE);
+    if (!Number.isSafeInteger(tx) || !Number.isSafeInteger(ty)) continue;
+    const maxHp = Math.max(1, Math.round(Number.isFinite(c.maxHp) ? c.maxHp : 36));
+    const opened = !!c.opened;
+    const hp = opened ? 0 : Math.max(0, Math.min(maxHp, Math.round(Number.isFinite(c.hp) ? c.hp : maxHp)));
+    out.push({
+      id: c.id.slice(0, 64),
+      name: typeof c.name === 'string' && c.name.trim() ? c.name.trim().slice(0, 48) : '旧世军火补给箱',
+      tx,
+      ty,
+      x: Number.isFinite(c.x) ? Math.round(c.x) : (tx * TILE_SIZE + 16),
+      y: Number.isFinite(c.y) ? Math.round(c.y) : (ty * TILE_SIZE + 16),
+      hp,
+      maxHp,
+      opened,
+      glowColor: typeof c.glowColor === 'string' && c.glowColor.length <= 24 ? c.glowColor : '#fbbf24',
+    });
+    if (out.length >= 16) break;
+  }
+  return out;
+}
+
+export function validateStarterCratesPayload(raw) {
+  if (raw === null || raw === undefined) return { ok: true, data: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: '[entities] starterCrates must be an array' };
+  const clean = [];
+  const seen = new Set();
+  for (const c of raw) {
+    if (!c || typeof c !== 'object' || Array.isArray(c) || Object.prototype.toString.call(c) !== '[object Object]') {
+      return { ok: false, error: '[entities] starterCrate entry must be a plain object' };
+    }
+    if (typeof c.id !== 'string' || !c.id.trim() || c.id.length > 64) {
+      return { ok: false, error: '[entities] invalid starterCrate id' };
+    }
+    if (!Number.isSafeInteger(c.tx) || !Number.isSafeInteger(c.ty)) {
+      return { ok: false, error: '[entities] starterCrate tx/ty must be safe integers' };
+    }
+    if (c.x !== undefined && (typeof c.x !== 'number' || !Number.isFinite(c.x))) {
+      return { ok: false, error: '[entities] starterCrate x must be finite number' };
+    }
+    if (c.y !== undefined && (typeof c.y !== 'number' || !Number.isFinite(c.y))) {
+      return { ok: false, error: '[entities] starterCrate y must be finite number' };
+    }
+    if (c.opened !== undefined && typeof c.opened !== 'boolean') {
+      return { ok: false, error: '[entities] starterCrate opened must be boolean' };
+    }
+    if (c.hp !== undefined && (typeof c.hp !== 'number' || !Number.isFinite(c.hp) || c.hp < 0)) {
+      return { ok: false, error: '[entities] starterCrate hp must be non-negative finite number' };
+    }
+    if (c.maxHp !== undefined && (typeof c.maxHp !== 'number' || !Number.isFinite(c.maxHp) || c.maxHp < 1)) {
+      return { ok: false, error: '[entities] starterCrate maxHp must be positive finite number' };
+    }
+    if (c.name !== undefined && typeof c.name !== 'string') {
+      return { ok: false, error: '[entities] starterCrate name must be string' };
+    }
+    if (c.glowColor !== undefined && typeof c.glowColor !== 'string') {
+      return { ok: false, error: '[entities] starterCrate glowColor must be string' };
+    }
+    if (seen.has(c.id)) return { ok: false, error: '[entities] duplicate starterCrate id' };
+    seen.add(c.id);
+    const maxHp = Math.max(1, Math.round(c.maxHp ?? 36));
+    const opened = c.opened === true;
+    const hp = opened ? 0 : Math.max(0, Math.min(maxHp, Math.round(c.hp ?? maxHp)));
+    clean.push({
+      id: c.id.trim(),
+      name: (c.name && c.name.trim()) ? c.name.trim().slice(0, 48) : '旧世军火补给箱',
+      tx: c.tx,
+      ty: c.ty,
+      x: c.x !== undefined ? Math.round(c.x) : (c.tx * TILE_SIZE + 16),
+      y: c.y !== undefined ? Math.round(c.y) : (c.ty * TILE_SIZE + 16),
+      hp,
+      maxHp,
+      hitFlash: 0,
+      opened,
+      glowColor: typeof c.glowColor === 'string' && c.glowColor.length <= 24 ? c.glowColor : '#fbbf24',
+    });
+    if (clean.length >= 16) break;
+  }
+  return { ok: true, data: clean };
+}
+
+export function hydrateStarterCrates(game, raw) {
+  if (!game || typeof game !== 'object') return [];
+  const check = validateStarterCratesPayload(raw);
+  if (!check.ok) throw new TypeError(check.error);
+
+  const w = game.worlds?.surface || game.getCurrentWorld?.();
+  // 清理旧世界残余补给箱地块引用
+  if (w && Array.isArray(game.starterCrates)) {
+    for (const prev of game.starterCrates) {
+      if (prev && Number.isSafeInteger(prev.tx) && Number.isSafeInteger(prev.ty)) {
+        const pt = getTile(w, prev.tx, prev.ty, false);
+        if (pt?.supplyCrate) pt.supplyCrate = null;
+      }
+    }
+  }
+
+  game.starterCrates = check.data;
+  if (w) {
+    for (const c of game.starterCrates) {
+      const t = getTile(w, c.tx, c.ty, !c.opened);
+      if (!t) continue;
+      if (!c.opened) {
+        t.supplyCrate = c;
+      } else if (t.supplyCrate) {
+        t.supplyCrate = null;
+      }
+      markTileDirty(w, t);
+    }
+  }
+  return game.starterCrates;
+}
+
+export function ensureEnemyNetId(enemy) {
+  if (!enemy || typeof enemy !== 'object') return null;
+  if (typeof enemy.netId !== 'string' || !enemy.netId) {
+    const eid = (typeof enemy.id === 'string' && enemy.id) ? enemy.id : nextId('en');
+    enemy.id = eid;
+    enemy.netId = eid;
+  }
+  return enemy.netId;
 }
 
 export function spawnInitialEcosystem(game) {
@@ -5242,6 +5404,7 @@ export function updateCombatAndEnemies(game, dt) {
 
     // 3b. 沿实际有效线段 (prev -> segEnd) 执行连续线段-圆实体碰撞（按最早命中参数 t 排序，杜绝高速弹幕跳过静止/高速目标！）
     let consumedByEntity = false;
+    const isAlliedProj = pr.from === 'player' || pr.from === 'ally' || (pr.fromPlayer === true && pr.from !== 'enemy');
     if (pr.from === 'tranq') {
       let bestBeast = null;
       let bestHit = null;
@@ -5259,7 +5422,7 @@ export function updateCombatAndEnemies(game, dt) {
         feedOrTameBeast(game, bestBeast, pr.tamePower, false);
         consumedByEntity = true;
       }
-    } else if (pr.from === 'player' || pr.from === 'ally') {
+    } else if (isAlliedProj) {
       const hitCandidates = [];
       for (const en of enemies) {
         if (en.hp <= 0) continue;
@@ -5279,6 +5442,7 @@ export function updateCombatAndEnemies(game, dt) {
           const dot = (pr.vx / pLen) * Math.cos(en.facing || 0) + (pr.vy / pLen) * Math.sin(en.facing || 0);
           if (dot < 0.25) {
             pr.from = 'enemy';
+            pr.fromPlayer = false;
             pr.reflected = true;
             pr.vx = -pr.vx * 0.85;
             pr.vy = -pr.vy * 0.85;
@@ -5411,7 +5575,7 @@ export function updateCombatAndEnemies(game, dt) {
         }
         damageFriendlyBuilding(game, terrainTrace.tx, terrainTrace.ty, Math.max(1, Math.round(pr.dmg || 0)), pr._attackCtx);
       }
-      if (pr.splash && (pr.from === 'player' || pr.from === 'ally')) {
+      if (pr.splash && isAlliedProj) {
         triggerSplashExplosion(game, pr);
       } else if (pr.splash && pr.from === 'enemy') {
         triggerEnemySplashExplosion(game, pr, pStats);
@@ -5424,7 +5588,7 @@ export function updateCombatAndEnemies(game, dt) {
     pr.x = nextX;
     pr.y = nextY;
     if (pr.life <= 0) {
-      if (pr.splash && (pr.from === 'player' || pr.from === 'ally')) {
+      if (pr.splash && isAlliedProj) {
         triggerSplashExplosion(game, pr);
       } else if (pr.splash && pr.from === 'enemy') {
         triggerEnemySplashExplosion(game, pr, pStats);
@@ -6129,10 +6293,24 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     }
   }
 
+  const hpBefore = enemy.hp;
   enemy.hp -= finalDmg;
   enemy.aggro = true;
   enemy.hitFlash = 0.14;
   enemy.hitFlashTimer = 0.14;
+  ensureEnemyNetId(enemy);
+  // P1-18：在权威实际扣血处统一回调联机同步（覆盖近战/远程弹道/卷轴/车载炮塔，按 layer + netId 精准同步且严防远端回声！）
+  if (!opts?.fromRemote && !opts?.fromCoop && typeof game._onEnemyDamagedForCoop === 'function' && finalDmg > 0) {
+    const dealt = Math.max(1, Math.round(Math.min(Math.max(1, hpBefore), finalDmg)));
+    const hitLayer = opts?.layer || game.activeLayer || 'surface';
+    try {
+      game._onEnemyDamagedForCoop(enemy, dealt, hitLayer, {
+        fromPlayer: !!opts?.fromPlayer,
+        isCrit: !!opts?.isCrit,
+        killed: enemy.hp <= 0,
+      });
+    } catch (_) {}
+  }
   const isKill = enemy.hp <= 0;
   const isHeavyHit = !!(opts?.isCrit || opts?.isHeavy || finalDmg >= 75 || (isKill && enemy.isBoss));
   const ax = typeof srcX === 'number' ? srcX : (game.player?.x ?? enemy.x);
@@ -6227,10 +6405,10 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   }
 }
 
-// v3.0 陆行灵能战车高速碾压结算（统一经 damageEnemy + 声波 + 击退眩晕，供 js/vehicles.js 调用！）
+// v3.0/v3.1.1 陆行灵能战车高速碾压结算（P1-15：单一权威扣血与击杀结算并立即清出活体列表，绝不双计击杀！）
 export function resolveVehicleRamHit(game, vehicle, enemy, impactSpeed, massKg = 600) {
-  if (!game || !enemy || enemy.hp <= 0 || (enemy.dropPodTimer || 0) > 0) {
-    return { ok: false, dmg: 0, killed: false };
+  if (!game || !enemy || enemy.hp <= 0 || enemy._deathSettled || (enemy.dropPodTimer || 0) > 0) {
+    return { ok: false, dmg: 0, killed: false, deathSettled: false };
   }
   const spd = Math.abs(Number(impactSpeed) || 0);
   const mass = Math.max(150, Number(massKg) || 600);
@@ -6238,16 +6416,25 @@ export function resolveVehicleRamHit(game, vehicle, enemy, impactSpeed, massKg =
   const vx = vehicle?.x ?? game.player?.x ?? enemy.x;
   const vy = vehicle?.y ?? game.player?.y ?? enemy.y;
   damageEnemy(game, enemy, dmg, '#f59e0b', vx, vy, { fromPlayer: true, isHeavy: dmg >= 60 });
-  const ang = Math.atan2(enemy.y - vy, enemy.x - vx);
-  enemy.kbVx = (enemy.kbVx || 0) + Math.cos(ang) * (enemy.isBoss ? 85 : 240);
-  enemy.kbVy = (enemy.kbVy || 0) + Math.sin(ang) * (enemy.isBoss ? 85 : 240);
-  if (!enemy.isBoss) enemy.stunTimer = Math.max(enemy.stunTimer || 0, 0.65);
+  const killed = enemy.hp <= 0;
+  if (killed) {
+    const curList = game.getCurrentEnemies?.();
+    if (Array.isArray(curList)) {
+      const idx = curList.indexOf(enemy);
+      if (idx !== -1) curList.splice(idx, 1);
+    }
+  } else {
+    const ang = Math.atan2(enemy.y - vy, enemy.x - vx);
+    enemy.kbVx = (enemy.kbVx || 0) + Math.cos(ang) * (enemy.isBoss ? 85 : 240);
+    enemy.kbVy = (enemy.kbVy || 0) + Math.sin(ang) * (enemy.isBoss ? 85 : 240);
+    if (!enemy.isBoss) enemy.stunTimer = Math.max(enemy.stunTimer || 0, 0.65);
+  }
   game.audio?.play?.('vehicle_ram');
   ScavengeMod.emitSoundWave(game, enemy.x, enemy.y, Math.min(460, Math.round(180 + dmg * 1.4)), 'vehicle');
-  return { ok: true, dmg, killed: enemy.hp <= 0 };
+  return { ok: true, dmg, killed, deathSettled: !!enemy._deathSettled };
 }
 
-// v3.0 陆行战车车载自动炮塔开火结算（统一走 DDA 连续线段碰撞弹道与真实声波！）
+// v3.0/v3.1.1 陆行战车车载自动炮塔开火结算（P1-15：规范友方弹道归属 from:'ally' + DDA 连续线段碰撞实扣敌血！）
 export function fireVehicleTurretShot(game, vehicle, target, spec = null) {
   if (!game || !vehicle || !target || target.hp <= 0) return { ok: false, projectile: null };
   const ox = Number.isFinite(spec?.x) ? spec.x : vehicle.x;
@@ -6258,6 +6445,8 @@ export function fireVehicleTurretShot(game, vehicle, target, spec = null) {
   const dmg = Math.max(10, Math.round(Number(spec?.dmg) || 32));
   const proj = {
     from: 'ally',
+    fromPlayer: true,
+    sourceVehicleId: vehicle.id || null,
     x: ox,
     y: oy,
     vx: Math.cos(ang) * spd,

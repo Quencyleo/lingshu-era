@@ -147,8 +147,14 @@ _VALID_SLICE_OUTCOMES = frozenset(("victory", "breach", "sealed", "pacified"))
 _VALID_ANATOMY_PARTS = frozenset(("head", "torso", "arms", "legs", "dantian"))
 _VALID_ANATOMY_CONDITIONS = frozenset(("bleeding", "infection", "fracture", "frostbite", "qi_burn"))
 _VALID_BIONIC_IDS = frozenset((
-    "night_vision_eye", "exo_tendon", "em_deflector", "stealth_muffler",
-    "neural_overclock", "dantian_microcell", "nano_hemostat", "portable_furnace",
+    "night_vision_eye", "bionic_night_eye", "bionic_night_vision", "bionic_night_vision_eye", "cyber_night_vision",
+    "exo_tendon", "bionic_exo_tendon", "cyber_exo_tendon",
+    "em_deflector", "bionic_em_shield", "bionic_em_deflector", "cyber_em_deflector",
+    "stealth_muffler", "bionic_stealth_dampener", "bionic_stealth_muffler", "cyber_stealth_muffler",
+    "neural_overclock", "bionic_neural_overclock", "cyber_neural_overclock",
+    "dantian_microcell", "bionic_dantian_cell", "bionic_dantian_microcell", "cyber_dantian_cell",
+    "nano_hemostat", "bionic_nano_hemostat", "cyber_nano_hemostat",
+    "portable_furnace", "bionic_portable_furnace", "cyber_portable_furnace",
 ))
 _MUTATION_BRANCH_MAP = {
     "xuanwu_carapace": "physique",
@@ -162,10 +168,24 @@ _MUTATION_BRANCH_MAP = {
 }
 _WEAPON_MOD_SLOT_MAP = {
     "mod_silencer": "muzzle",
+    "weapon_mod_silencer": "muzzle",
+    "silencer": "muzzle",
     "mod_ext_mag": "magazine",
+    "mod_extended_mag": "magazine",
+    "weapon_mod_ext_mag": "magazine",
+    "extended_mag": "magazine",
     "mod_qi_barrel": "barrel",
+    "mod_accel_barrel": "barrel",
+    "weapon_mod_qi_barrel": "barrel",
+    "qi_barrel": "barrel",
     "mod_rune_sight": "optic",
+    "mod_rune_scope": "optic",
+    "weapon_mod_rune_sight": "optic",
+    "rune_sight": "optic",
     "mod_spirit_tassel": "charm",
+    "mod_qi_tassel": "charm",
+    "weapon_mod_spirit_tassel": "charm",
+    "spirit_tassel": "charm",
 }
 _VALID_VEHICLE_PARTS = frozenset((
     "chassis", "wheel", "tread", "hover_array", "spirit_engine", "silent_drive",
@@ -177,8 +197,23 @@ _VALID_ORBITAL_MODULES = frozenset((
     "hull_keel", "command_bridge", "warp_drive", "fusion_reactor", "shield_gen",
     "eco_farm_bay", "cultivation_chamber", "bow_orbital_lance", "drop_pod_bay",
 ))
+_VALID_ROCKET_PAYLOAD_KEYS = frozenset((
+    "hull_keel", "command_bridge", "warp_drive", "fusion_reactor", "shield_gen",
+    "eco_farm_bay", "cultivation_chamber", "bow_orbital_lance", "drop_pod_bay",
+    "rocket_module", "ship_hull", "ship_bridge", "warp_engine", "fusion_core",
+    "shield_emitter", "orbital_lance", "bio_dome", "cult_chamber", "drop_bay",
+))
 _VALID_MEGASTRUCTURE_KINDS = frozenset((
     "terraforming_nexus", "orbital_railcannon", "planetary_dome", "rocket_starport",
+))
+_MEGASTRUCTURE_DEFAULT_DIMS = {
+    "terraforming_nexus": (3, 3),
+    "orbital_railcannon": (3, 3),
+    "planetary_dome": (3, 3),
+    "rocket_starport": (5, 3),
+}
+_VEHICLE_INT_STAT_KEYS = frozenset((
+    "vehiclesBuilt", "ramKills", "ramHits", "turretKills", "orbitalStrikes", "dropPodsSent",
 ))
 _VALID_ORBITAL_PHASES = frozenset(("idle", "approach", "engagement", "climax", "aftermath"))
 _VALID_RAID_TACTICS = frozenset(("pass_assault", "sapper_breach", "drop_pod", "artillery_siege", "noise_horde"))
@@ -291,19 +326,22 @@ def _is_valid_modified_tile_patch(patch) -> bool:
         if bf in patch and not isinstance(patch[bf], bool):
             return False
 
-    # v3.0 多格巨构/坠骸占位校验（与 world.js 100% 同源）
+    # v3.0 多格巨构/坠骸占位校验（与 world.js / game.js 100% 同源）
     if "megaFootprint" in patch and patch["megaFootprint"] is not None:
         fp = patch["megaFootprint"]
         if not isinstance(fp, dict):
             return False
         fid = fp.get("id")
-        if not isinstance(fid, str) or len(fid) == 0 or len(fid) > 120:
+        if not isinstance(fid, str) or not fid.strip() or len(fid) > 120:
             return False
-        if "anchorTx" in fp and not _is_json_int(fp["anchorTx"]):
-            return False
-        if "anchorTy" in fp and not _is_json_int(fp["anchorTy"]):
+        if not _is_json_int(fp.get("anchorTx")) or not _is_json_int(fp.get("anchorTy")):
             return False
         if "solid" in fp and not isinstance(fp["solid"], bool):
+            return False
+
+    # v3.1.1 补给箱地表挂载校验（与 world.js 100% 同源）
+    if "supplyCrate" in patch and patch["supplyCrate"] is not None:
+        if not isinstance(patch["supplyCrate"], dict):
             return False
 
     return True
@@ -545,7 +583,7 @@ def _is_valid_anatomy_section(an) -> bool:
         return True
     if not isinstance(an, dict) or not _is_safe_json_subtree(an):
         return False
-    if "v" in an and (not _is_strict_finite_num(an["v"]) or an["v"] < 1 or an["v"] > _MAX_SCHEMA_VERSION):
+    if "v" in an and (not _is_strict_nonneg_int(an["v"]) or int(an["v"]) < 1 or int(an["v"]) > _MAX_SCHEMA_VERSION):
         return False
 
     if "parts" in an:
@@ -611,7 +649,7 @@ def _is_valid_scavenge_mod_section(sm) -> bool:
         return True
     if not isinstance(sm, dict) or not _is_safe_json_subtree(sm):
         return False
-    if "v" in sm and (not _is_strict_finite_num(sm["v"]) or sm["v"] < 1 or sm["v"] > _MAX_SCHEMA_VERSION):
+    if "v" in sm and (not _is_strict_nonneg_int(sm["v"]) or int(sm["v"]) < 1 or int(sm["v"]) > _MAX_SCHEMA_VERSION):
         return False
 
     if "modsByEquip" in sm:
@@ -708,13 +746,22 @@ def _is_valid_vehicles_section(vh) -> bool:
                 m = _CELL_KEY_RE.match(k) if isinstance(k, str) else None
                 if not m:
                     return False
-                if int(m.group(1)) >= gsize_i or int(m.group(2)) >= gsize_i:
+                gx_i, gy_i = int(m.group(1)), int(m.group(2))
+                if gx_i >= gsize_i or gy_i >= gsize_i:
                     return False
                 if not isinstance(cell, dict) or not isinstance(cell.get("partId"), str) or cell["partId"] not in _VALID_VEHICLE_PARTS:
                     return False
                 if "hp" in cell and not _is_strict_nonneg_num(cell["hp"]):
                     return False
                 if "roofPartId" in cell and (not isinstance(cell["roofPartId"], str) or cell["roofPartId"] not in _VALID_ROOF_PARTS):
+                    return False
+                if "paidFree" in cell and not isinstance(cell["paidFree"], bool):
+                    return False
+                if "roofPaidFree" in cell and not isinstance(cell["roofPaidFree"], bool):
+                    return False
+                if "paidItem" in cell and (not isinstance(cell["paidItem"], str) or not cell["paidItem"] or len(cell["paidItem"]) > 48 or cell["paidItem"] in _FORBIDDEN_JSON_KEYS):
+                    return False
+                if "roofPaidItem" in cell and (not isinstance(cell["roofPaidItem"], str) or not cell["roofPaidItem"] or len(cell["roofPaidItem"]) > 48 or cell["roofPaidItem"] in _FORBIDDEN_JSON_KEYS):
                     return False
             if "cargo" in v:
                 cargo = v["cargo"]
@@ -734,6 +781,8 @@ def _is_valid_vehicles_section(vh) -> bool:
             return False
         if "hoveringContinent" in os_obj and not isinstance(os_obj["hoveringContinent"], bool):
             return False
+        if "starterBundleGranted" in os_obj and not isinstance(os_obj["starterBundleGranted"], bool):
+            return False
         grid_w = os_obj.get("gridW", 5)
         grid_h = os_obj.get("gridH", 5)
         if not _is_strict_nonneg_int(grid_w) or int(grid_w) < 5 or int(grid_w) > 7 or not _is_strict_nonneg_int(grid_h) or int(grid_h) != 5:
@@ -750,7 +799,10 @@ def _is_valid_vehicles_section(vh) -> bool:
                 return False
             for k, cell in os_obj["modules"].items():
                 m = _CELL_KEY_RE.match(k) if isinstance(k, str) else None
-                if not m or int(m.group(1)) >= gw_i or int(m.group(2)) >= gh_i:
+                if not m:
+                    return False
+                gx_i, gy_i = int(m.group(1)), int(m.group(2))
+                if gx_i >= gw_i or gy_i >= gh_i:
                     return False
                 if not isinstance(cell, dict) or not isinstance(cell.get("moduleId"), str) or cell["moduleId"] not in _VALID_ORBITAL_MODULES:
                     return False
@@ -769,10 +821,18 @@ def _is_valid_vehicles_section(vh) -> bool:
         if not isinstance(vh["stats"], dict):
             return False
         for sk in ("vehiclesBuilt", "totalDrivenSec", "ramKills", "ramHits", "turretKills", "orbitalStrikes", "dropPodsSent"):
-            if sk in vh["stats"] and not _is_strict_nonneg_num(vh["stats"][sk]):
-                return False
+            if sk in vh["stats"]:
+                if sk in _VEHICLE_INT_STAT_KEYS:
+                    if not _is_strict_nonneg_int(vh["stats"][sk]):
+                        return False
+                elif not _is_strict_nonneg_num(vh["stats"][sk]):
+                    return False
 
     return True
+
+
+def _rects_overlap(ax1: int, ay1: int, w1: int, h1: int, ax2: int, ay2: int, w2: int, h2: int) -> bool:
+    return ax1 < ax2 + w2 and ax1 + w1 > ax2 and ay1 < ay2 + h2 and ay1 + h1 > ay2
 
 
 def _is_valid_megastructures_section(ms) -> bool:
@@ -793,6 +853,8 @@ def _is_valid_megastructures_section(ms) -> bool:
         for k, v in ms["commissionedHistory"].items():
             if k in _VALID_MEGASTRUCTURE_KINDS and not isinstance(v, bool):
                 return False
+    occupied_rects = []
+    struct_ids = set()
     if "structures" in ms:
         if not isinstance(ms["structures"], list) or len(ms["structures"]) > 64:
             return False
@@ -800,15 +862,19 @@ def _is_valid_megastructures_section(ms) -> bool:
             if not isinstance(m, dict):
                 return False
             mid = m.get("id")
-            if not isinstance(mid, str) or len(mid) == 0 or len(mid) > 120:
+            if not isinstance(mid, str) or len(mid) == 0 or len(mid) > 120 or mid in struct_ids:
                 return False
+            struct_ids.add(mid)
             if not isinstance(m.get("kind"), str) or m["kind"] not in _VALID_MEGASTRUCTURE_KINDS:
                 return False
             if not _is_json_int(m.get("anchorTx")) or not _is_json_int(m.get("anchorTy")):
                 return False
-            if "width" in m and (not _is_strict_nonneg_int(m["width"]) or int(m["width"]) < 1 or int(m["width"]) > 9):
+            def_w, def_h = _MEGASTRUCTURE_DEFAULT_DIMS.get(m["kind"], (3, 3))
+            w_val = m["width"] if "width" in m else def_w
+            h_val = m["height"] if "height" in m else def_h
+            if not _is_strict_nonneg_int(w_val) or int(w_val) < 1 or int(w_val) > 9:
                 return False
-            if "height" in m and (not _is_strict_nonneg_int(m["height"]) or int(m["height"]) < 1 or int(m["height"]) > 9):
+            if not _is_strict_nonneg_int(h_val) or int(h_val) < 1 or int(h_val) > 9:
                 return False
             if not _is_strict_nonneg_int(m.get("stage")) or int(m["stage"]) < 1 or int(m["stage"]) > 3:
                 return False
@@ -817,6 +883,8 @@ def _is_valid_megastructures_section(ms) -> bool:
             if "stageProgress" in m and (not _is_strict_nonneg_num(m["stageProgress"]) or m["stageProgress"] > 1.01):
                 return False
             if not isinstance(m.get("commissioned"), bool):
+                return False
+            if m["commissioned"] is True and int(m["stage"]) < 3:
                 return False
             if not _is_strict_nonneg_num(m.get("hp")) or m["hp"] > 10_000_000:
                 return False
@@ -839,6 +907,13 @@ def _is_valid_megastructures_section(ms) -> bool:
                 for pk, pv in m["rocketPayload"].items():
                     if not isinstance(pk, str) or len(pk) == 0 or not _is_strict_nonneg_int(pv) or int(pv) > 100_000:
                         return False
+            if m["hp"] > 0:
+                ax_i, ay_i, w_i, h_i = int(m["anchorTx"]), int(m["anchorTy"]), int(w_val), int(h_val)
+                for r_ax, r_ay, r_w, r_h in occupied_rects:
+                    if _rects_overlap(ax_i, ay_i, w_i, h_i, r_ax, r_ay, r_w, r_h):
+                        return False
+                occupied_rects.append((ax_i, ay_i, w_i, h_i))
+    wreck_ids = set()
     if "wrecks" in ms:
         if not isinstance(ms["wrecks"], list) or len(ms["wrecks"]) > 64:
             return False
@@ -846,17 +921,61 @@ def _is_valid_megastructures_section(ms) -> bool:
             if not isinstance(w, dict):
                 return False
             wid = w.get("id")
-            if not isinstance(wid, str) or len(wid) == 0 or len(wid) > 120:
+            if not isinstance(wid, str) or len(wid) == 0 or len(wid) > 120 or wid in wreck_ids or wid in struct_ids:
                 return False
+            wreck_ids.add(wid)
             if "name" in w and (not isinstance(w["name"], str) or len(w["name"]) > 80):
                 return False
             if not _is_json_int(w.get("anchorTx")) or not _is_json_int(w.get("anchorTy")):
+                return False
+            if "width" in w and (not _is_strict_nonneg_int(w["width"]) or int(w["width"]) < 1 or int(w["width"]) > 9):
+                return False
+            if "height" in w and (not _is_strict_nonneg_int(w["height"]) or int(w["height"]) < 1 or int(w["height"]) > 9):
                 return False
             if not _is_strict_nonneg_int(w.get("stagesRemaining")) or int(w["stagesRemaining"]) > 10:
                 return False
             if "burnTimer" in w and (not _is_strict_nonneg_num(w["burnTimer"]) or w["burnTimer"] > 100_000):
                 return False
             if not isinstance(w.get("salvaged"), bool):
+                return False
+            if not w["salvaged"]:
+                ax_i, ay_i = int(w["anchorTx"]), int(w["anchorTy"])
+                ww_i = int(w["width"]) if "width" in w else 3
+                wh_i = int(w["height"]) if "height" in w else 3
+                for r_ax, r_ay, r_w, r_h in occupied_rects:
+                    if _rects_overlap(ax_i, ay_i, ww_i, wh_i, r_ax, r_ay, r_w, r_h):
+                        return False
+                occupied_rects.append((ax_i, ay_i, ww_i, wh_i))
+    if "pendingLaunches" in ms:
+        if not isinstance(ms["pendingLaunches"], list) or len(ms["pendingLaunches"]) > 64:
+            return False
+        launch_ids = set()
+        for pl in ms["pendingLaunches"]:
+            if not isinstance(pl, dict):
+                return False
+            lid = pl.get("launchId")
+            if not isinstance(lid, str) or len(lid) == 0 or len(lid) > 120 or lid in launch_ids:
+                return False
+            launch_ids.add(lid)
+            sid = pl.get("starportId")
+            if not isinstance(sid, str) or len(sid) == 0 or len(sid) > 120:
+                return False
+            if not isinstance(pl.get("payload"), dict):
+                return False
+            for pk, pv in pl["payload"].items():
+                if not isinstance(pk, str) or pk not in _VALID_ROCKET_PAYLOAD_KEYS or not _is_strict_nonneg_int(pv) or int(pv) > 100_000:
+                    return False
+            if not _is_strict_nonneg_num(pl.get("remainingTime")) or pl["remainingTime"] > 600:
+                return False
+            if "duration" in pl and (not _is_strict_finite_num(pl["duration"]) or pl["duration"] <= 0 or pl["duration"] > 600):
+                return False
+            if not isinstance(pl.get("delivered"), bool):
+                return False
+    if "deliveredLaunchIds" in ms:
+        if not isinstance(ms["deliveredLaunchIds"], list) or len(ms["deliveredLaunchIds"]) > 200:
+            return False
+        for lid in ms["deliveredLaunchIds"]:
+            if not isinstance(lid, str) or len(lid) == 0 or len(lid) > 120:
                 return False
     if "orbitalPayloadInbox" in ms:
         if not isinstance(ms["orbitalPayloadInbox"], list) or len(ms["orbitalPayloadInbox"]) > 100:
@@ -883,6 +1002,10 @@ def _is_valid_orbital_descent_section(od) -> bool:
         return False
     if "phase" in od and (not isinstance(od["phase"], str) or od["phase"] not in _VALID_ORBITAL_PHASES):
         return False
+    if "outcome" in od and od["outcome"] is not None and od["outcome"] not in ("victory", "retreat"):
+        return False
+    if "vanguardDefeated" in od and not isinstance(od["vanguardDefeated"], bool):
+        return False
     if "elapsed" in od and (not _is_strict_nonneg_num(od["elapsed"]) or od["elapsed"] > 10_000_000):
         return False
     if "severity" in od and (not _is_strict_nonneg_int(od["severity"]) or int(od["severity"]) < 1 or int(od["severity"]) > 3):
@@ -892,6 +1015,8 @@ def _is_valid_orbital_descent_section(od) -> bool:
     if "eclipseAlpha" in od and (not _is_strict_nonneg_num(od["eclipseAlpha"]) or od["eclipseAlpha"] > 1):
         return False
     if "skyTint" in od and not isinstance(od["skyTint"], str):
+        return False
+    if "_prevAudioMood" in od and od["_prevAudioMood"] is not None and not isinstance(od["_prevAudioMood"], str):
         return False
     for list_key in ("ships", "strikes", "counterBeams", "dropPods", "fallingWrecks"):
         if list_key in od:
@@ -929,13 +1054,15 @@ def _is_valid_raid_director_section(rd) -> bool:
         return False
     if "threatScore" in rd and rd["threatScore"] is not None and (not _is_strict_nonneg_num(rd["threatScore"]) or rd["threatScore"] > 1_000_000):
         return False
-    if "lastRaidDay" in rd and rd["lastRaidDay"] is not None and (not _is_strict_finite_num(rd["lastRaidDay"]) or rd["lastRaidDay"] < 1):
+    if "lastRaidDay" in rd and rd["lastRaidDay"] is not None and (not _is_strict_nonneg_int(rd["lastRaidDay"]) or int(rd["lastRaidDay"]) < 1 or int(rd["lastRaidDay"]) > 1_000_000):
         return False
-    if "nextRaidDay" in rd and rd["nextRaidDay"] is not None and (not _is_strict_finite_num(rd["nextRaidDay"]) or rd["nextRaidDay"] < 1):
+    if "lastOffworldResolveDay" in rd and rd["lastOffworldResolveDay"] is not None and (not _is_strict_nonneg_int(rd["lastOffworldResolveDay"]) or int(rd["lastOffworldResolveDay"]) < 1 or int(rd["lastOffworldResolveDay"]) > 1_000_000):
         return False
-    if "totalRaidsTriggered" in rd and rd["totalRaidsTriggered"] is not None and not _is_strict_nonneg_num(rd["totalRaidsTriggered"]):
+    if "nextRaidDay" in rd and rd["nextRaidDay"] is not None and (not _is_strict_nonneg_int(rd["nextRaidDay"]) or int(rd["nextRaidDay"]) < 1 or int(rd["nextRaidDay"]) > 1_000_000):
         return False
-    if "totalRaidsDefeated" in rd and rd["totalRaidsDefeated"] is not None and not _is_strict_nonneg_num(rd["totalRaidsDefeated"]):
+    if "totalRaidsTriggered" in rd and rd["totalRaidsTriggered"] is not None and (not _is_strict_nonneg_int(rd["totalRaidsTriggered"]) or int(rd["totalRaidsTriggered"]) > 1_000_000):
+        return False
+    if "totalRaidsDefeated" in rd and rd["totalRaidsDefeated"] is not None and (not _is_strict_nonneg_int(rd["totalRaidsDefeated"]) or int(rd["totalRaidsDefeated"]) > 1_000_000):
         return False
     if "noiseHeat" in rd and rd["noiseHeat"] is not None and (not _is_strict_nonneg_num(rd["noiseHeat"]) or rd["noiseHeat"] > 200):
         return False
@@ -943,7 +1070,7 @@ def _is_valid_raid_director_section(rd) -> bool:
         return False
 
     if "completedActs" in rd and rd["completedActs"] is not None:
-        if not isinstance(rd["completedActs"], list):
+        if not isinstance(rd["completedActs"], list) or len(rd["completedActs"]) > 16:
             return False
         for a in rd["completedActs"]:
             if not isinstance(a, str) or a not in _VALID_OFFWORLD_ACTS:
@@ -959,24 +1086,60 @@ def _is_valid_raid_director_section(rd) -> bool:
             return False
         if "passId" in r and r["passId"] is not None and (not isinstance(r["passId"], str) or r["passId"] not in _VALID_PASS_IDS):
             return False
-        for nf in ("day", "elapsed", "spawnedCount", "remaining", "kills", "artilleryTimer", "sapperDigTimer"):
-            if nf in r and r[nf] is not None and not _is_strict_nonneg_num(r[nf]):
+        for sf in ("id", "name", "delegatedPassSiegeTag"):
+            if sf in r and not _is_optional_str(r[sf]):
                 return False
+        if "day" in r and r["day"] is not None and (not _is_strict_nonneg_int(r["day"]) or int(r["day"]) < 1 or int(r["day"]) > 1_000_000):
+            return False
+        if "elapsed" in r and r["elapsed"] is not None and (not _is_strict_nonneg_num(r["elapsed"]) or r["elapsed"] > 36000):
+            return False
+        if "spawnedCount" in r and r["spawnedCount"] is not None and (not _is_strict_nonneg_int(r["spawnedCount"]) or int(r["spawnedCount"]) > 100):
+            return False
+        if "remaining" in r and r["remaining"] is not None and (not _is_strict_nonneg_int(r["remaining"]) or int(r["remaining"]) > 100):
+            return False
+        if "kills" in r and r["kills"] is not None and (not _is_strict_nonneg_int(r["kills"]) or int(r["kills"]) > 999):
+            return False
+        if "artilleryTimer" in r and r["artilleryTimer"] is not None and (not _is_strict_nonneg_num(r["artilleryTimer"]) or r["artilleryTimer"] > 60):
+            return False
+        if "sapperDigTimer" in r and r["sapperDigTimer"] is not None and (not _is_strict_nonneg_num(r["sapperDigTimer"]) or r["sapperDigTimer"] > 60):
+            return False
+        if "artilleryIds" in r and r["artilleryIds"] is not None:
+            if not isinstance(r["artilleryIds"], list) or len(r["artilleryIds"]) > 32:
+                return False
+            for aid in r["artilleryIds"]:
+                if isinstance(aid, str):
+                    if not aid.strip():
+                        return False
+                elif not _is_strict_nonneg_int(aid):
+                    return False
         if "dropPods" in r and r["dropPods"] is not None:
-            if not isinstance(r["dropPods"], list):
+            if not isinstance(r["dropPods"], list) or len(r["dropPods"]) > 32:
                 return False
             for p in r["dropPods"]:
                 if not isinstance(p, dict):
                     return False
-                for nf in ("x", "y", "tx", "ty", "radius", "timer", "maxTimer", "scale"):
-                    if nf in p and p[nf] is not None and not _is_strict_finite_num(p[nf]):
+                if "id" in p and not _is_optional_str(p["id"]):
+                    return False
+                for nf in ("x", "y"):
+                    if nf in p and p[nf] is not None and (not _is_strict_finite_num(p[nf]) or abs(p[nf]) > 1_000_000):
                         return False
+                for tf in ("tx", "ty"):
+                    if tf in p and p[tf] is not None and (not _is_json_int(p[tf]) or abs(int(p[tf])) > 100_000):
+                        return False
+                if "radius" in p and p["radius"] is not None and (not _is_strict_finite_num(p["radius"]) or p["radius"] < 8 or p["radius"] > 300):
+                    return False
+                if "timer" in p and p["timer"] is not None and (not _is_strict_nonneg_num(p["timer"]) or p["timer"] > 60):
+                    return False
+                if "maxTimer" in p and p["maxTimer"] is not None and (not _is_strict_finite_num(p["maxTimer"]) or p["maxTimer"] < 0.1 or p["maxTimer"] > 60):
+                    return False
+                if "scale" in p and p["scale"] is not None and (not _is_strict_finite_num(p["scale"]) or p["scale"] < 0.5 or p["scale"] > 10):
+                    return False
                 if "landed" in p and p["landed"] is not None and not isinstance(p["landed"], bool):
                     return False
                 if "intercepted" in p and p["intercepted"] is not None and not isinstance(p["intercepted"], bool):
                     return False
                 if "enemyKinds" in p:
-                    if not isinstance(p["enemyKinds"], list):
+                    if not isinstance(p["enemyKinds"], list) or len(p["enemyKinds"]) > 16:
                         return False
                     for ek in p["enemyKinds"]:
                         if not isinstance(ek, str) or not ek:
@@ -990,37 +1153,96 @@ def _is_valid_raid_director_section(rd) -> bool:
             return False
         if "status" in o and o["status"] is not None and (not isinstance(o["status"], str) or o["status"] not in _VALID_OFFWORLD_STATUSES):
             return False
-        for nf in ("day", "elapsed", "spawnedCount", "remaining"):
-            if nf in o and o[nf] is not None and not _is_strict_nonneg_num(o[nf]):
-                return False
+        if "tag" in o and not _is_optional_str(o["tag"]):
+            return False
+        if "name" in o and not _is_optional_str(o["name"]):
+            return False
+        if "day" in o and o["day"] is not None and (not _is_strict_nonneg_int(o["day"]) or int(o["day"]) < 1 or int(o["day"]) > 1_000_000):
+            return False
+        if "elapsed" in o and o["elapsed"] is not None and (not _is_strict_nonneg_num(o["elapsed"]) or o["elapsed"] > 36000):
+            return False
+        if "spawnedCount" in o and o["spawnedCount"] is not None and (not _is_strict_nonneg_int(o["spawnedCount"]) or int(o["spawnedCount"]) > 100):
+            return False
+        if "remaining" in o and o["remaining"] is not None and (not _is_strict_nonneg_int(o["remaining"]) or int(o["remaining"]) > 100):
+            return False
         if "linkedOrbitalDescent" in o and o["linkedOrbitalDescent"] is not None and not isinstance(o["linkedOrbitalDescent"], bool):
             return False
         if "probeSite" in o and o["probeSite"] is not None:
             ps = o["probeSite"]
             if not isinstance(ps, dict):
                 return False
-            for nf in ("tx", "ty", "x", "y"):
-                if nf in ps and ps[nf] is not None and not _is_strict_finite_num(ps[nf]):
+            for tf in ("tx", "ty"):
+                if tf in ps and ps[tf] is not None and (not _is_json_int(ps[tf]) or abs(int(ps[tf])) > 100_000):
+                    return False
+            for nf in ("x", "y"):
+                if nf in ps and ps[nf] is not None and (not _is_strict_finite_num(ps[nf]) or abs(ps[nf]) > 1_000_000):
                     return False
         if "orbitalScout" in o and o["orbitalScout"] is not None:
             sc = o["orbitalScout"]
             if not isinstance(sc, dict):
                 return False
-            for nf in ("hp", "maxHp", "shield", "maxShield", "orbitAngle", "orbitX", "orbitY", "scanProgress", "railcannonCharge"):
-                if nf in sc and sc[nf] is not None and not _is_strict_finite_num(sc[nf]):
+            for nf in ("hp", "shield", "maxShield"):
+                if nf in sc and sc[nf] is not None and (not _is_strict_nonneg_num(sc[nf]) or sc[nf] > 100_000):
                     return False
+            if "maxHp" in sc and sc["maxHp"] is not None and (not _is_strict_finite_num(sc["maxHp"]) or sc["maxHp"] < 1 or sc["maxHp"] > 100_000):
+                return False
+            for nf in ("orbitAngle", "orbitX", "orbitY"):
+                if nf in sc and sc[nf] is not None and (not _is_strict_finite_num(sc[nf]) or abs(sc[nf]) > 1_000_000):
+                    return False
+            if "scanProgress" in sc and sc["scanProgress"] is not None and (not _is_strict_nonneg_num(sc["scanProgress"]) or sc["scanProgress"] > 100):
+                return False
+            if "railcannonCharge" in sc and sc["railcannonCharge"] is not None and (not _is_strict_nonneg_num(sc["railcannonCharge"]) or sc["railcannonCharge"] > 60):
+                return False
             if "relayDisrupted" in sc and sc["relayDisrupted"] is not None and not isinstance(sc["relayDisrupted"], bool):
                 return False
         if "vanguardFlagship" in o and o["vanguardFlagship"] is not None:
             vf = o["vanguardFlagship"]
             if not isinstance(vf, dict):
                 return False
-            for nf in ("hp", "maxHp", "shield", "maxShield", "railcannonCharge"):
-                if nf in vf and vf[nf] is not None and not _is_strict_finite_num(vf[nf]):
+            for nf in ("hp", "shield", "maxShield"):
+                if nf in vf and vf[nf] is not None and (not _is_strict_nonneg_num(vf[nf]) or vf[nf] > 1_000_000):
                     return False
+            if "maxHp" in vf and vf["maxHp"] is not None and (not _is_strict_finite_num(vf["maxHp"]) or vf["maxHp"] < 1 or vf["maxHp"] > 1_000_000):
+                return False
+            if "railcannonCharge" in vf and vf["railcannonCharge"] is not None and (not _is_strict_nonneg_num(vf["railcannonCharge"]) or vf["railcannonCharge"] > 60):
+                return False
             if "destroyed" in vf and vf["destroyed"] is not None and not isinstance(vf["destroyed"], bool):
                 return False
 
+    return True
+
+
+def _is_valid_starter_crates_section(crates) -> bool:
+    if crates is None:
+        return True
+    if not isinstance(crates, list) or not _is_safe_json_subtree(crates):
+        return False
+    seen_ids = set()
+    for c in crates:
+        if not isinstance(c, dict):
+            return False
+        cid = c.get("id")
+        if not isinstance(cid, str) or not cid.strip() or len(cid) > 64 or cid in seen_ids:
+            return False
+        seen_ids.add(cid)
+        if not _is_json_int(c.get("tx")) or not _is_json_int(c.get("ty")):
+            return False
+        if "x" in c and not _is_strict_finite_num(c["x"]):
+            return False
+        if "y" in c and not _is_strict_finite_num(c["y"]):
+            return False
+        if "opened" in c and not isinstance(c["opened"], bool):
+            return False
+        if "hp" in c and not _is_strict_nonneg_num(c["hp"]):
+            return False
+        if "maxHp" in c and (not _is_strict_finite_num(c["maxHp"]) or c["maxHp"] < 1):
+            return False
+        if "name" in c and not isinstance(c["name"], str):
+            return False
+        if "glowColor" in c and not isinstance(c["glowColor"], str):
+            return False
+        if len(seen_ids) >= 16:
+            break
     return True
 
 
@@ -1083,9 +1305,8 @@ def _extract_save_order_stamp(save_obj):
     ts_ms = None
     rev = None
     if isinstance(meta, dict):
-        raw_saved_at = meta.get("savedAt")
-        if raw_saved_at is not None and raw_saved_at != "":
-            ts_ms = _parse_valid_timestamp_ms(raw_saved_at)
+        if "savedAt" in meta and meta["savedAt"] is not None:
+            ts_ms = _parse_valid_timestamp_ms(meta["savedAt"])
         elif meta.get("savedAtMs") is not None:
             ts_ms = int(meta["savedAtMs"]) if _is_valid_saved_at_ms(meta["savedAtMs"]) else None
         elif isinstance(save_obj, dict) and save_obj.get("savedAtMs") is not None:
@@ -1197,8 +1418,8 @@ def _validate_lingshu_save(obj):
             msv = meta["schemaVersion"]
             if not _is_json_int(msv) or int(msv) < 1 or int(msv) > _MAX_SCHEMA_VERSION:
                 return False, f"不受支持的元数据 schemaVersion: {msv}"
-        # P0-02：只要存在非空 meta.savedAt 即严格校验（非法直接 400 拒收，严禁回退 savedAtMs）
-        if "savedAt" in meta and meta["savedAt"] is not None and meta["savedAt"] != "":
+        # P0-02 & P1-01：只要存在 meta.savedAt（含空字符串 ""）即严格校验（非法直接 400 拒收，严禁回退 savedAtMs）
+        if "savedAt" in meta and meta["savedAt"] is not None:
             if _parse_valid_timestamp_ms(meta["savedAt"]) is None:
                 return False, f"非法或越界的存档时间戳 (meta.savedAt): {meta['savedAt']}"
         # P0-02 / P1-05：savedAtMs 严禁小数与越界；saveRev 严禁小数、负数及 >= MAX_SAFE_INT
@@ -1265,6 +1486,8 @@ def _validate_lingshu_save(obj):
         return False, "星海临凡与移山敕令存档段结构或数值无效 (orbitalDescent)"
     if "raidDirector" in obj and not _is_valid_raid_director_section(obj["raidDirector"]):
         return False, "天机导演与天外事件存档段结构或数值无效 (raidDirector)"
+    if "starterCrates" in obj and not _is_valid_starter_crates_section(obj["starterCrates"]):
+        return False, "开局补给箱存档段结构或数值无效 (starterCrates)"
 
     return True, ""
 
@@ -1629,7 +1852,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.1.0",
+                "version": "3.1.1",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,
                 "publicLlm": ALLOW_PUBLIC_LLM,

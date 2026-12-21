@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.1.0
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.1.1
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
@@ -245,8 +245,14 @@ const VALID_SLICE_OUTCOMES = new Set(['victory', 'breach', 'sealed', 'pacified']
 const VALID_ANATOMY_PARTS = new Set(['head', 'torso', 'arms', 'legs', 'dantian']);
 const VALID_ANATOMY_CONDITIONS = new Set(['bleeding', 'infection', 'fracture', 'frostbite', 'qi_burn']);
 const VALID_BIONIC_IDS = new Set([
-  'night_vision_eye', 'exo_tendon', 'em_deflector', 'stealth_muffler',
-  'neural_overclock', 'dantian_microcell', 'nano_hemostat', 'portable_furnace',
+  'night_vision_eye', 'bionic_night_eye', 'bionic_night_vision', 'bionic_night_vision_eye', 'cyber_night_vision',
+  'exo_tendon', 'bionic_exo_tendon', 'cyber_exo_tendon',
+  'em_deflector', 'bionic_em_shield', 'bionic_em_deflector', 'cyber_em_deflector',
+  'stealth_muffler', 'bionic_stealth_dampener', 'bionic_stealth_muffler', 'cyber_stealth_muffler',
+  'neural_overclock', 'bionic_neural_overclock', 'cyber_neural_overclock',
+  'dantian_microcell', 'bionic_dantian_cell', 'bionic_dantian_microcell', 'cyber_dantian_cell',
+  'nano_hemostat', 'bionic_nano_hemostat', 'cyber_nano_hemostat',
+  'portable_furnace', 'bionic_portable_furnace', 'cyber_portable_furnace',
 ]);
 const MUTATION_BRANCH_MAP = Object.freeze({
   xuanwu_carapace: 'physique',
@@ -260,10 +266,24 @@ const MUTATION_BRANCH_MAP = Object.freeze({
 });
 const WEAPON_MOD_SLOT_MAP = Object.freeze({
   mod_silencer: 'muzzle',
+  weapon_mod_silencer: 'muzzle',
+  silencer: 'muzzle',
   mod_ext_mag: 'magazine',
+  mod_extended_mag: 'magazine',
+  weapon_mod_ext_mag: 'magazine',
+  extended_mag: 'magazine',
   mod_qi_barrel: 'barrel',
+  mod_accel_barrel: 'barrel',
+  weapon_mod_qi_barrel: 'barrel',
+  qi_barrel: 'barrel',
   mod_rune_sight: 'optic',
+  mod_rune_scope: 'optic',
+  weapon_mod_rune_sight: 'optic',
+  rune_sight: 'optic',
   mod_spirit_tassel: 'charm',
+  mod_qi_tassel: 'charm',
+  weapon_mod_spirit_tassel: 'charm',
+  spirit_tassel: 'charm',
 });
 const VALID_VEHICLE_PARTS = new Set([
   'chassis', 'wheel', 'tread', 'hover_array', 'spirit_engine', 'silent_drive',
@@ -275,8 +295,23 @@ const VALID_ORBITAL_MODULES = new Set([
   'hull_keel', 'command_bridge', 'warp_drive', 'fusion_reactor', 'shield_gen',
   'eco_farm_bay', 'cultivation_chamber', 'bow_orbital_lance', 'drop_pod_bay',
 ]);
+const VALID_ROCKET_PAYLOAD_KEYS = new Set([
+  'hull_keel', 'command_bridge', 'warp_drive', 'fusion_reactor', 'shield_gen',
+  'eco_farm_bay', 'cultivation_chamber', 'bow_orbital_lance', 'drop_pod_bay',
+  'rocket_module', 'ship_hull', 'ship_bridge', 'warp_engine', 'fusion_core',
+  'shield_emitter', 'orbital_lance', 'bio_dome', 'cult_chamber', 'drop_bay',
+]);
 const VALID_MEGASTRUCTURE_KINDS = new Set([
   'terraforming_nexus', 'orbital_railcannon', 'planetary_dome', 'rocket_starport',
+]);
+const MEGASTRUCTURE_DEFAULT_DIMS = Object.freeze({
+  terraforming_nexus: Object.freeze([3, 3]),
+  orbital_railcannon: Object.freeze([3, 3]),
+  planetary_dome: Object.freeze([3, 3]),
+  rocket_starport: Object.freeze([5, 3]),
+});
+const VEHICLE_INT_STAT_KEYS = new Set([
+  'vehiclesBuilt', 'ramKills', 'ramHits', 'turretKills', 'orbitalStrikes', 'dropPodsSent',
 ]);
 const VALID_ORBITAL_PHASES = new Set(['idle', 'approach', 'engagement', 'climax', 'aftermath']);
 const VALID_RAID_TACTICS = new Set(['pass_assault', 'sapper_breach', 'drop_pod', 'artillery_siege', 'noise_horde']);
@@ -355,14 +390,19 @@ function isValidModifiedTilePatch(patch) {
     }
   }
 
-  // v3.0 多格巨构/坠骸占位校验（与 world.js 100% 同源）
+  // v3.0 多格巨构/坠骸占位校验（与 world.js / game.js 100% 同源）
   if ('megaFootprint' in patch && patch.megaFootprint !== undefined && patch.megaFootprint !== null) {
     const fp = patch.megaFootprint;
     if (!isPlainObject(fp)) return false;
-    if (typeof fp.id !== 'string' || fp.id.length === 0 || fp.id.length > 120) return false;
-    if (fp.anchorTx !== undefined && (typeof fp.anchorTx !== 'number' || !Number.isSafeInteger(fp.anchorTx))) return false;
-    if (fp.anchorTy !== undefined && (typeof fp.anchorTy !== 'number' || !Number.isSafeInteger(fp.anchorTy))) return false;
+    if (typeof fp.id !== 'string' || !fp.id.trim() || fp.id.length > 120) return false;
+    if (typeof fp.anchorTx !== 'number' || !Number.isSafeInteger(fp.anchorTx)) return false;
+    if (typeof fp.anchorTy !== 'number' || !Number.isSafeInteger(fp.anchorTy)) return false;
     if (fp.solid !== undefined && typeof fp.solid !== 'boolean') return false;
+  }
+
+  // v3.1.1 补给箱地表挂载校验（与 world.js 100% 同源）
+  if ('supplyCrate' in patch && patch.supplyCrate !== undefined && patch.supplyCrate !== null) {
+    if (!isPlainObject(patch.supplyCrate)) return false;
   }
 
   return true;
@@ -577,7 +617,7 @@ function isValidTraditionsSection(tr) {
 function isValidAnatomySection(an) {
   if (an === undefined || an === null) return true;
   if (!isPlainObject(an) || !isSafeJsonSubtree(an)) return false;
-  if (an.v !== undefined && (!isStrictFiniteNumber(an.v) || an.v < 1 || an.v > MAX_SCHEMA_VERSION)) return false;
+  if (an.v !== undefined && (!isStrictNonNegInt(an.v) || an.v < 1 || an.v > MAX_SCHEMA_VERSION)) return false;
 
   if (an.parts !== undefined) {
     if (!isPlainObject(an.parts)) return false;
@@ -636,7 +676,7 @@ function isValidAnatomySection(an) {
 function isValidScavengeModSection(sm) {
   if (sm === undefined || sm === null) return true;
   if (!isPlainObject(sm) || !isSafeJsonSubtree(sm)) return false;
-  if (sm.v !== undefined && (!isStrictFiniteNumber(sm.v) || sm.v < 1 || sm.v > MAX_SCHEMA_VERSION)) return false;
+  if (sm.v !== undefined && (!isStrictNonNegInt(sm.v) || sm.v < 1 || sm.v > MAX_SCHEMA_VERSION)) return false;
 
   if (sm.modsByEquip !== undefined) {
     if (!isPlainObject(sm.modsByEquip)) return false;
@@ -717,6 +757,10 @@ function isValidVehiclesSection(vh) {
         if (!isPlainObject(cell) || typeof cell.partId !== 'string' || !VALID_VEHICLE_PARTS.has(cell.partId)) return false;
         if (cell.hp !== undefined && !isStrictNonNegNumber(cell.hp)) return false;
         if (cell.roofPartId !== undefined && (typeof cell.roofPartId !== 'string' || !VALID_ROOF_PARTS.has(cell.roofPartId))) return false;
+        if (cell.paidFree !== undefined && typeof cell.paidFree !== 'boolean') return false;
+        if (cell.roofPaidFree !== undefined && typeof cell.roofPaidFree !== 'boolean') return false;
+        if (cell.paidItem !== undefined && (typeof cell.paidItem !== 'string' || !cell.paidItem || cell.paidItem.length > 48 || FORBIDDEN_JSON_KEYS.has(cell.paidItem))) return false;
+        if (cell.roofPaidItem !== undefined && (typeof cell.roofPaidItem !== 'string' || !cell.roofPaidItem || cell.roofPaidItem.length > 48 || FORBIDDEN_JSON_KEYS.has(cell.roofPaidItem))) return false;
       }
       if (v.cargo !== undefined) {
         if (!isPlainObject(v.cargo)) return false;
@@ -736,6 +780,7 @@ function isValidVehiclesSection(vh) {
     if (!isPlainObject(os)) return false;
     if (os.unlocked !== undefined && typeof os.unlocked !== 'boolean') return false;
     if (os.hoveringContinent !== undefined && typeof os.hoveringContinent !== 'boolean') return false;
+    if (os.starterBundleGranted !== undefined && typeof os.starterBundleGranted !== 'boolean') return false;
     const gridW = os.gridW === undefined ? 5 : os.gridW;
     const gridH = os.gridH === undefined ? 5 : os.gridH;
     if (!isStrictNonNegInt(gridW) || gridW < 5 || gridW > 7 || gridH !== 5) return false;
@@ -768,15 +813,25 @@ function isValidVehiclesSection(vh) {
   if (vh.stats !== undefined && vh.stats !== null) {
     if (!isPlainObject(vh.stats)) return false;
     for (const k of ['vehiclesBuilt', 'totalDrivenSec', 'ramKills', 'ramHits', 'turretKills', 'orbitalStrikes', 'dropPodsSent']) {
-      if (vh.stats[k] !== undefined && !isStrictNonNegNumber(vh.stats[k])) return false;
+      if (vh.stats[k] !== undefined) {
+        if (VEHICLE_INT_STAT_KEYS.has(k)) {
+          if (!isStrictNonNegInt(vh.stats[k])) return false;
+        } else if (!isStrictNonNegNumber(vh.stats[k])) {
+          return false;
+        }
+      }
     }
   }
 
   return true;
 }
 
+function rectsOverlap(ax1, ay1, w1, h1, ax2, ay2, w2, h2) {
+  return ax1 < ax2 + w2 && ax1 + w1 > ax2 && ay1 < ay2 + h2 && ay1 + h1 > ay2;
+}
+
 /**
- * v3.0 Schema v5 深层校验 megastructures 段（与 js/megastructures.js validateMegastructuresPayload 100% 对齐）
+ * v3.0/v3.1.1 Schema v5 深层校验 megastructures 段（与 js/megastructures.js validateMegastructuresPayload 100% 对齐）
  */
 function isValidMegastructuresSection(ms) {
   if (ms === undefined || ms === null) return true;
@@ -792,20 +847,27 @@ function isValidMegastructuresSection(ms) {
       if (VALID_MEGASTRUCTURE_KINDS.has(k) && typeof v !== 'boolean') return false;
     }
   }
+  const occupiedRects = [];
+  const structIds = new Set();
   if (ms.structures !== undefined) {
     if (!Array.isArray(ms.structures) || ms.structures.length > 64) return false;
     for (const m of ms.structures) {
       if (!isPlainObject(m)) return false;
-      if (typeof m.id !== 'string' || m.id.length === 0 || m.id.length > 120) return false;
+      if (typeof m.id !== 'string' || m.id.length === 0 || m.id.length > 120 || structIds.has(m.id)) return false;
+      structIds.add(m.id);
       if (typeof m.kind !== 'string' || !VALID_MEGASTRUCTURE_KINDS.has(m.kind)) return false;
       if (typeof m.anchorTx !== 'number' || !Number.isSafeInteger(m.anchorTx)) return false;
       if (typeof m.anchorTy !== 'number' || !Number.isSafeInteger(m.anchorTy)) return false;
-      if (m.width !== undefined && (!isStrictNonNegInt(m.width) || m.width < 1 || m.width > 9)) return false;
-      if (m.height !== undefined && (!isStrictNonNegInt(m.height) || m.height < 1 || m.height > 9)) return false;
+      const [defW, defH] = MEGASTRUCTURE_DEFAULT_DIMS[m.kind] || [3, 3];
+      const wVal = m.width !== undefined ? m.width : defW;
+      const hVal = m.height !== undefined ? m.height : defH;
+      if (!isStrictNonNegInt(wVal) || wVal < 1 || wVal > 9) return false;
+      if (!isStrictNonNegInt(hVal) || hVal < 1 || hVal > 9) return false;
       if (!isStrictNonNegInt(m.stage) || m.stage < 1 || m.stage > 3) return false;
       if (m.stageWorkDone !== undefined && (!isStrictNonNegNumber(m.stageWorkDone) || m.stageWorkDone > 1e5)) return false;
       if (m.stageProgress !== undefined && (!isStrictNonNegNumber(m.stageProgress) || m.stageProgress > 1.01)) return false;
       if (typeof m.commissioned !== 'boolean') return false;
+      if (m.commissioned === true && m.stage < 3) return false;
       if (!isStrictNonNegNumber(m.hp) || m.hp > 1e7) return false;
       if (!isStrictFiniteNumber(m.maxHp) || m.maxHp <= 0 || m.maxHp > 1e7) return false;
       if (m.charge !== undefined && (!isStrictNonNegNumber(m.charge) || m.charge > 1e5)) return false;
@@ -819,19 +881,60 @@ function isValidMegastructuresSection(ms) {
           if (typeof pk !== 'string' || pk.length === 0 || !isStrictNonNegInt(pv) || pv > 1e5) return false;
         }
       }
+      if (m.hp > 0) {
+        for (const r of occupiedRects) {
+          if (rectsOverlap(m.anchorTx, m.anchorTy, wVal, hVal, r.ax, r.ay, r.w, r.h)) return false;
+        }
+        occupiedRects.push({ ax: m.anchorTx, ay: m.anchorTy, w: wVal, h: hVal });
+      }
     }
   }
+  const wreckIds = new Set();
   if (ms.wrecks !== undefined) {
     if (!Array.isArray(ms.wrecks) || ms.wrecks.length > 64) return false;
     for (const w of ms.wrecks) {
       if (!isPlainObject(w)) return false;
-      if (typeof w.id !== 'string' || w.id.length === 0 || w.id.length > 120) return false;
+      if (typeof w.id !== 'string' || w.id.length === 0 || w.id.length > 120 || wreckIds.has(w.id) || structIds.has(w.id)) return false;
+      wreckIds.add(w.id);
       if (w.name !== undefined && (typeof w.name !== 'string' || w.name.length > 80)) return false;
       if (typeof w.anchorTx !== 'number' || !Number.isSafeInteger(w.anchorTx)) return false;
       if (typeof w.anchorTy !== 'number' || !Number.isSafeInteger(w.anchorTy)) return false;
+      if (w.width !== undefined && (!isStrictNonNegInt(w.width) || w.width < 1 || w.width > 9)) return false;
+      if (w.height !== undefined && (!isStrictNonNegInt(w.height) || w.height < 1 || w.height > 9)) return false;
       if (!isStrictNonNegInt(w.stagesRemaining) || w.stagesRemaining > 10) return false;
       if (w.burnTimer !== undefined && (!isStrictNonNegNumber(w.burnTimer) || w.burnTimer > 1e5)) return false;
       if (typeof w.salvaged !== 'boolean') return false;
+      if (!w.salvaged) {
+        const ww = w.width !== undefined ? w.width : 3;
+        const wh = w.height !== undefined ? w.height : 3;
+        for (const r of occupiedRects) {
+          if (rectsOverlap(w.anchorTx, w.anchorTy, ww, wh, r.ax, r.ay, r.w, r.h)) return false;
+        }
+        occupiedRects.push({ ax: w.anchorTx, ay: w.anchorTy, w: ww, h: wh });
+      }
+    }
+  }
+  if (ms.pendingLaunches !== undefined) {
+    if (!Array.isArray(ms.pendingLaunches) || ms.pendingLaunches.length > 64) return false;
+    const launchIds = new Set();
+    for (const pl of ms.pendingLaunches) {
+      if (!isPlainObject(pl)) return false;
+      if (typeof pl.launchId !== 'string' || pl.launchId.length === 0 || pl.launchId.length > 120 || launchIds.has(pl.launchId)) return false;
+      launchIds.add(pl.launchId);
+      if (typeof pl.starportId !== 'string' || pl.starportId.length === 0 || pl.starportId.length > 120) return false;
+      if (!isPlainObject(pl.payload)) return false;
+      for (const [pk, pv] of Object.entries(pl.payload)) {
+        if (!VALID_ROCKET_PAYLOAD_KEYS.has(pk) || !isStrictNonNegInt(pv) || pv > 1e5) return false;
+      }
+      if (!isStrictNonNegNumber(pl.remainingTime) || pl.remainingTime > 600) return false;
+      if (pl.duration !== undefined && (!isStrictFiniteNumber(pl.duration) || pl.duration <= 0 || pl.duration > 600)) return false;
+      if (typeof pl.delivered !== 'boolean') return false;
+    }
+  }
+  if (ms.deliveredLaunchIds !== undefined) {
+    if (!Array.isArray(ms.deliveredLaunchIds) || ms.deliveredLaunchIds.length > 200) return false;
+    for (const lid of ms.deliveredLaunchIds) {
+      if (typeof lid !== 'string' || lid.length === 0 || lid.length > 120) return false;
     }
   }
   if (ms.orbitalPayloadInbox !== undefined) {
@@ -856,11 +959,14 @@ function isValidOrbitalDescentSection(od) {
   if (od.active !== undefined && typeof od.active !== 'boolean') return false;
   if (od.encounterId !== undefined && od.encounterId !== null && typeof od.encounterId !== 'string') return false;
   if (od.phase !== undefined && (typeof od.phase !== 'string' || !VALID_ORBITAL_PHASES.has(od.phase))) return false;
+  if (od.outcome !== undefined && od.outcome !== null && od.outcome !== 'victory' && od.outcome !== 'retreat') return false;
+  if (od.vanguardDefeated !== undefined && typeof od.vanguardDefeated !== 'boolean') return false;
   if (od.elapsed !== undefined && (!isStrictNonNegNumber(od.elapsed) || od.elapsed > 1e7)) return false;
   if (od.severity !== undefined && (!isStrictNonNegInt(od.severity) || od.severity < 1 || od.severity > 3)) return false;
   if (od.auroraIntensity !== undefined && (!isStrictNonNegNumber(od.auroraIntensity) || od.auroraIntensity > 1)) return false;
   if (od.eclipseAlpha !== undefined && (!isStrictNonNegNumber(od.eclipseAlpha) || od.eclipseAlpha > 1)) return false;
   if (od.skyTint !== undefined && typeof od.skyTint !== 'string') return false;
+  if (od._prevAudioMood !== undefined && od._prevAudioMood !== null && typeof od._prevAudioMood !== 'string') return false;
   for (const listKey of ['ships', 'strikes', 'counterBeams', 'dropPods', 'fallingWrecks']) {
     if (od[listKey] !== undefined) {
       if (!Array.isArray(od[listKey])) return false;
@@ -896,15 +1002,16 @@ function isValidRaidDirectorSection(rd) {
   if (!isPlainObject(rd) || !isSafeJsonSubtree(rd)) return false;
   if (rd.version !== undefined && rd.version !== null && (!isStrictNonNegInt(rd.version) || rd.version < 1 || rd.version > MAX_SCHEMA_VERSION)) return false;
   if (rd.threatScore !== undefined && rd.threatScore !== null && (!isStrictNonNegNumber(rd.threatScore) || rd.threatScore > 1e6)) return false;
-  if (rd.lastRaidDay !== undefined && rd.lastRaidDay !== null && (!isStrictFiniteNumber(rd.lastRaidDay) || rd.lastRaidDay < 1)) return false;
-  if (rd.nextRaidDay !== undefined && rd.nextRaidDay !== null && (!isStrictFiniteNumber(rd.nextRaidDay) || rd.nextRaidDay < 1)) return false;
-  if (rd.totalRaidsTriggered !== undefined && rd.totalRaidsTriggered !== null && !isStrictNonNegNumber(rd.totalRaidsTriggered)) return false;
-  if (rd.totalRaidsDefeated !== undefined && rd.totalRaidsDefeated !== null && !isStrictNonNegNumber(rd.totalRaidsDefeated)) return false;
+  if (rd.lastRaidDay !== undefined && rd.lastRaidDay !== null && (!isStrictNonNegInt(rd.lastRaidDay) || rd.lastRaidDay < 1 || rd.lastRaidDay > 1e6)) return false;
+  if (rd.lastOffworldResolveDay !== undefined && rd.lastOffworldResolveDay !== null && (!isStrictNonNegInt(rd.lastOffworldResolveDay) || rd.lastOffworldResolveDay < 1 || rd.lastOffworldResolveDay > 1e6)) return false;
+  if (rd.nextRaidDay !== undefined && rd.nextRaidDay !== null && (!isStrictNonNegInt(rd.nextRaidDay) || rd.nextRaidDay < 1 || rd.nextRaidDay > 1e6)) return false;
+  if (rd.totalRaidsTriggered !== undefined && rd.totalRaidsTriggered !== null && (!isStrictNonNegInt(rd.totalRaidsTriggered) || rd.totalRaidsTriggered > 1e6)) return false;
+  if (rd.totalRaidsDefeated !== undefined && rd.totalRaidsDefeated !== null && (!isStrictNonNegInt(rd.totalRaidsDefeated) || rd.totalRaidsDefeated > 1e6)) return false;
   if (rd.noiseHeat !== undefined && rd.noiseHeat !== null && (!isStrictNonNegNumber(rd.noiseHeat) || rd.noiseHeat > 200)) return false;
   if (rd.lastRaidTactic !== undefined && rd.lastRaidTactic !== null && (typeof rd.lastRaidTactic !== 'string' || !VALID_RAID_TACTICS.has(rd.lastRaidTactic))) return false;
 
   if (rd.completedActs !== undefined && rd.completedActs !== null) {
-    if (!Array.isArray(rd.completedActs)) return false;
+    if (!Array.isArray(rd.completedActs) || rd.completedActs.length > 16) return false;
     for (const a of rd.completedActs) {
       if (typeof a !== 'string' || !VALID_OFFWORLD_ACTS.has(a)) return false;
     }
@@ -916,20 +1023,45 @@ function isValidRaidDirectorSection(rd) {
     if (typeof r.tactic !== 'string' || !VALID_RAID_TACTICS.has(r.tactic)) return false;
     if (r.status !== undefined && r.status !== null && (typeof r.status !== 'string' || !VALID_RAID_STATUSES.has(r.status))) return false;
     if (r.passId !== undefined && r.passId !== null && (typeof r.passId !== 'string' || !VALID_PASS_IDS.has(r.passId))) return false;
-    for (const nf of ['day', 'elapsed', 'spawnedCount', 'remaining', 'kills', 'artilleryTimer', 'sapperDigTimer']) {
-      if (r[nf] !== undefined && r[nf] !== null && !isStrictNonNegNumber(r[nf])) return false;
+    for (const sf of ['id', 'name', 'delegatedPassSiegeTag']) {
+      if (!isValidOptionalStr(r[sf])) return false;
+    }
+    if (r.day !== undefined && r.day !== null && (!isStrictNonNegInt(r.day) || r.day < 1 || r.day > 1e6)) return false;
+    if (r.elapsed !== undefined && r.elapsed !== null && (!isStrictNonNegNumber(r.elapsed) || r.elapsed > 36000)) return false;
+    if (r.spawnedCount !== undefined && r.spawnedCount !== null && (!isStrictNonNegInt(r.spawnedCount) || r.spawnedCount > 100)) return false;
+    if (r.remaining !== undefined && r.remaining !== null && (!isStrictNonNegInt(r.remaining) || r.remaining > 100)) return false;
+    if (r.kills !== undefined && r.kills !== null && (!isStrictNonNegInt(r.kills) || r.kills > 999)) return false;
+    if (r.artilleryTimer !== undefined && r.artilleryTimer !== null && (!isStrictNonNegNumber(r.artilleryTimer) || r.artilleryTimer > 60)) return false;
+    if (r.sapperDigTimer !== undefined && r.sapperDigTimer !== null && (!isStrictNonNegNumber(r.sapperDigTimer) || r.sapperDigTimer > 60)) return false;
+    if (r.artilleryIds !== undefined && r.artilleryIds !== null) {
+      if (!Array.isArray(r.artilleryIds) || r.artilleryIds.length > 32) return false;
+      for (const aid of r.artilleryIds) {
+        if (typeof aid === 'string') {
+          if (!aid.trim()) return false;
+        } else if (!isStrictNonNegInt(aid)) {
+          return false;
+        }
+      }
     }
     if (r.dropPods !== undefined && r.dropPods !== null) {
-      if (!Array.isArray(r.dropPods)) return false;
+      if (!Array.isArray(r.dropPods) || r.dropPods.length > 32) return false;
       for (const p of r.dropPods) {
         if (!isPlainObject(p)) return false;
-        for (const nf of ['x', 'y', 'tx', 'ty', 'radius', 'timer', 'maxTimer', 'scale']) {
-          if (p[nf] !== undefined && p[nf] !== null && !isStrictFiniteNumber(p[nf])) return false;
+        if (!isValidOptionalStr(p.id)) return false;
+        for (const nf of ['x', 'y']) {
+          if (p[nf] !== undefined && p[nf] !== null && (!isStrictFiniteNumber(p[nf]) || Math.abs(p[nf]) > 1e6)) return false;
         }
+        for (const tf of ['tx', 'ty']) {
+          if (p[tf] !== undefined && p[tf] !== null && (typeof p[tf] !== 'number' || !Number.isSafeInteger(p[tf]) || Math.abs(p[tf]) > 1e5)) return false;
+        }
+        if (p.radius !== undefined && p.radius !== null && (!isStrictFiniteNumber(p.radius) || p.radius < 8 || p.radius > 300)) return false;
+        if (p.timer !== undefined && p.timer !== null && (!isStrictNonNegNumber(p.timer) || p.timer > 60)) return false;
+        if (p.maxTimer !== undefined && p.maxTimer !== null && (!isStrictFiniteNumber(p.maxTimer) || p.maxTimer < 0.1 || p.maxTimer > 60)) return false;
+        if (p.scale !== undefined && p.scale !== null && (!isStrictFiniteNumber(p.scale) || p.scale < 0.5 || p.scale > 10)) return false;
         if (p.landed !== undefined && p.landed !== null && typeof p.landed !== 'boolean') return false;
         if (p.intercepted !== undefined && p.intercepted !== null && typeof p.intercepted !== 'boolean') return false;
         if (p.enemyKinds !== undefined) {
-          if (!Array.isArray(p.enemyKinds)) return false;
+          if (!Array.isArray(p.enemyKinds) || p.enemyKinds.length > 16) return false;
           for (const ek of p.enemyKinds) {
             if (typeof ek !== 'string' || !ek) return false;
           }
@@ -943,32 +1075,70 @@ function isValidRaidDirectorSection(rd) {
     if (!isPlainObject(o)) return false;
     if (typeof o.actId !== 'string' || !VALID_OFFWORLD_ACTS.has(o.actId)) return false;
     if (o.status !== undefined && o.status !== null && (typeof o.status !== 'string' || !VALID_OFFWORLD_STATUSES.has(o.status))) return false;
-    for (const nf of ['day', 'elapsed', 'spawnedCount', 'remaining']) {
-      if (o[nf] !== undefined && o[nf] !== null && !isStrictNonNegNumber(o[nf])) return false;
-    }
+    if (!isValidOptionalStr(o.tag) || !isValidOptionalStr(o.name)) return false;
+    if (o.day !== undefined && o.day !== null && (!isStrictNonNegInt(o.day) || o.day < 1 || o.day > 1e6)) return false;
+    if (o.elapsed !== undefined && o.elapsed !== null && (!isStrictNonNegNumber(o.elapsed) || o.elapsed > 36000)) return false;
+    if (o.spawnedCount !== undefined && o.spawnedCount !== null && (!isStrictNonNegInt(o.spawnedCount) || o.spawnedCount > 100)) return false;
+    if (o.remaining !== undefined && o.remaining !== null && (!isStrictNonNegInt(o.remaining) || o.remaining > 100)) return false;
     if (o.linkedOrbitalDescent !== undefined && o.linkedOrbitalDescent !== null && typeof o.linkedOrbitalDescent !== 'boolean') return false;
     if (o.probeSite !== undefined && o.probeSite !== null) {
       if (!isPlainObject(o.probeSite)) return false;
-      for (const nf of ['tx', 'ty', 'x', 'y']) {
-        if (o.probeSite[nf] !== undefined && o.probeSite[nf] !== null && !isStrictFiniteNumber(o.probeSite[nf])) return false;
+      for (const tf of ['tx', 'ty']) {
+        if (o.probeSite[tf] !== undefined && o.probeSite[tf] !== null && (typeof o.probeSite[tf] !== 'number' || !Number.isSafeInteger(o.probeSite[tf]) || Math.abs(o.probeSite[tf]) > 1e5)) return false;
+      }
+      for (const nf of ['x', 'y']) {
+        if (o.probeSite[nf] !== undefined && o.probeSite[nf] !== null && (!isStrictFiniteNumber(o.probeSite[nf]) || Math.abs(o.probeSite[nf]) > 1e6)) return false;
       }
     }
     if (o.orbitalScout !== undefined && o.orbitalScout !== null) {
       if (!isPlainObject(o.orbitalScout)) return false;
-      for (const nf of ['hp', 'maxHp', 'shield', 'maxShield', 'orbitAngle', 'orbitX', 'orbitY', 'scanProgress', 'railcannonCharge']) {
-        if (o.orbitalScout[nf] !== undefined && o.orbitalScout[nf] !== null && !isStrictFiniteNumber(o.orbitalScout[nf])) return false;
+      for (const nf of ['hp', 'shield', 'maxShield']) {
+        if (o.orbitalScout[nf] !== undefined && o.orbitalScout[nf] !== null && (!isStrictNonNegNumber(o.orbitalScout[nf]) || o.orbitalScout[nf] > 1e5)) return false;
       }
+      if (o.orbitalScout.maxHp !== undefined && o.orbitalScout.maxHp !== null && (!isStrictFiniteNumber(o.orbitalScout.maxHp) || o.orbitalScout.maxHp < 1 || o.orbitalScout.maxHp > 1e5)) return false;
+      for (const nf of ['orbitAngle', 'orbitX', 'orbitY']) {
+        if (o.orbitalScout[nf] !== undefined && o.orbitalScout[nf] !== null && (!isStrictFiniteNumber(o.orbitalScout[nf]) || Math.abs(o.orbitalScout[nf]) > 1e6)) return false;
+      }
+      if (o.orbitalScout.scanProgress !== undefined && o.orbitalScout.scanProgress !== null && (!isStrictNonNegNumber(o.orbitalScout.scanProgress) || o.orbitalScout.scanProgress > 100)) return false;
+      if (o.orbitalScout.railcannonCharge !== undefined && o.orbitalScout.railcannonCharge !== null && (!isStrictNonNegNumber(o.orbitalScout.railcannonCharge) || o.orbitalScout.railcannonCharge > 60)) return false;
       if (o.orbitalScout.relayDisrupted !== undefined && o.orbitalScout.relayDisrupted !== null && typeof o.orbitalScout.relayDisrupted !== 'boolean') return false;
     }
     if (o.vanguardFlagship !== undefined && o.vanguardFlagship !== null) {
       if (!isPlainObject(o.vanguardFlagship)) return false;
-      for (const nf of ['hp', 'maxHp', 'shield', 'maxShield', 'railcannonCharge']) {
-        if (o.vanguardFlagship[nf] !== undefined && o.vanguardFlagship[nf] !== null && !isStrictFiniteNumber(o.vanguardFlagship[nf])) return false;
+      for (const nf of ['hp', 'shield', 'maxShield']) {
+        if (o.vanguardFlagship[nf] !== undefined && o.vanguardFlagship[nf] !== null && (!isStrictNonNegNumber(o.vanguardFlagship[nf]) || o.vanguardFlagship[nf] > 1e6)) return false;
       }
+      if (o.vanguardFlagship.maxHp !== undefined && o.vanguardFlagship.maxHp !== null && (!isStrictFiniteNumber(o.vanguardFlagship.maxHp) || o.vanguardFlagship.maxHp < 1 || o.vanguardFlagship.maxHp > 1e6)) return false;
+      if (o.vanguardFlagship.railcannonCharge !== undefined && o.vanguardFlagship.railcannonCharge !== null && (!isStrictNonNegNumber(o.vanguardFlagship.railcannonCharge) || o.vanguardFlagship.railcannonCharge > 60)) return false;
       if (o.vanguardFlagship.destroyed !== undefined && o.vanguardFlagship.destroyed !== null && typeof o.vanguardFlagship.destroyed !== 'boolean') return false;
     }
   }
 
+  return true;
+}
+
+/**
+ * v3.1.1 P1-02 校验可选 starterCrates 段（与 js/entities.js validateStarterCratesPayload 100% 对齐）
+ */
+function isValidStarterCratesSection(crates) {
+  if (crates === undefined || crates === null) return true;
+  if (!Array.isArray(crates) || !isSafeJsonSubtree(crates)) return false;
+  const seenIds = new Set();
+  for (const c of crates) {
+    if (!isPlainObject(c)) return false;
+    if (typeof c.id !== 'string' || !c.id.trim() || c.id.length > 64 || seenIds.has(c.id)) return false;
+    seenIds.add(c.id);
+    if (typeof c.tx !== 'number' || !Number.isSafeInteger(c.tx)) return false;
+    if (typeof c.ty !== 'number' || !Number.isSafeInteger(c.ty)) return false;
+    if (c.x !== undefined && !isStrictFiniteNumber(c.x)) return false;
+    if (c.y !== undefined && !isStrictFiniteNumber(c.y)) return false;
+    if (c.opened !== undefined && typeof c.opened !== 'boolean') return false;
+    if (c.hp !== undefined && !isStrictNonNegNumber(c.hp)) return false;
+    if (c.maxHp !== undefined && (!isStrictFiniteNumber(c.maxHp) || c.maxHp < 1)) return false;
+    if (c.name !== undefined && typeof c.name !== 'string') return false;
+    if (c.glowColor !== undefined && typeof c.glowColor !== 'string') return false;
+    if (seenIds.size >= 16) break;
+  }
   return true;
 }
 
@@ -1051,8 +1221,8 @@ function isValidLingShuSave(obj) {
         return false;
       }
     }
-    // P0-02：非空 meta.savedAt 必须严格合法（严禁绕道回退 savedAtMs）
-    if (obj.meta.savedAt !== undefined && obj.meta.savedAt !== null && obj.meta.savedAt !== '') {
+    // P0-02 & P1-01：只要存在 meta.savedAt（含空字符串 ""）即必须严格合法（严禁绕道回退 savedAtMs）
+    if (obj.meta.savedAt !== undefined && obj.meta.savedAt !== null) {
       if (parseValidTimestampMs(obj.meta.savedAt) === null) return false;
     }
     // P0-02 / P1-05：savedAtMs 严禁小数与越界；saveRev 严禁小数、负数及 >= MAX_SAFE_INT
@@ -1100,6 +1270,7 @@ function isValidLingShuSave(obj) {
   if (!isValidMegastructuresSection(obj.megastructures)) return false;
   if (!isValidOrbitalDescentSection(obj.orbitalDescent)) return false;
   if (!isValidRaidDirectorSection(obj.raidDirector)) return false;
+  if (!isValidStarterCratesSection(obj.starterCrates)) return false;
 
   return true;
 }
@@ -1225,7 +1396,7 @@ function extractSaveOrderStamp(saveObj) {
   let tsMs = null;
   let rev = null;
   if (meta) {
-    if (meta.savedAt !== undefined && meta.savedAt !== null && meta.savedAt !== '') {
+    if (meta.savedAt !== undefined && meta.savedAt !== null) {
       tsMs = parseValidTimestampMs(meta.savedAt);
     } else if (meta.savedAtMs !== undefined && meta.savedAtMs !== null) {
       tsMs = isValidSavedAtMs(meta.savedAtMs) ? meta.savedAtMs : null;

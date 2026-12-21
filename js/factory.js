@@ -11,6 +11,7 @@ import { getCompanionOathBuff } from './bonds.js';
 import { getMasterworkPassiveBonuses } from './kinship.js';
 import * as Ecology from './ecology.js';
 import * as Resonance from './resonance.js';
+import * as Megastructures from './megastructures.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
 export const DIR_DY = [-1, 0, 1, 0];
@@ -625,6 +626,29 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   if (hasCyberRoot) powerGen *= 1.15;
   if (ngMods?.powerMult && ngMods.powerMult !== 1) powerGen *= ngMods.powerMult;
   powerGen = Math.max(0, Number.isFinite(powerGen) ? powerGen : 0);
+
+  // P1-09 接入多格巨构权威耗电负荷（护界星穹塔/拒止巨炮归防御回路，地脉天枢/发射井归工业回路）
+  let megaPowerUse = 0;
+  try {
+    if (typeof Megastructures.getMegastructurePowerBreakdown === 'function') {
+      const mb = Megastructures.getMegastructurePowerBreakdown(game);
+      if (mb && Number.isFinite(mb.totalUse) && mb.totalUse > 0) {
+        defenseUse += Number.isFinite(mb.defenseUse) ? mb.defenseUse : 0;
+        industryUse += Number.isFinite(mb.industryUse) ? mb.industryUse : 0;
+        megaPowerUse = mb.totalUse;
+        if (Array.isArray(mb.consumers)) {
+          for (const mc of mb.consumers) consumers.push(mc);
+        }
+      }
+    } else if (typeof Megastructures.getTotalMegastructurePowerUse === 'function') {
+      const mTotal = Megastructures.getTotalMegastructurePowerUse(game);
+      if (Number.isFinite(mTotal) && mTotal > 0) {
+        defenseUse += mTotal;
+        megaPowerUse = mTotal;
+      }
+    }
+  } catch (_) {}
+  game.power.megaUse = Math.round(megaPowerUse);
 
   const powerUse = defenseUse + industryUse + otherUse;
 

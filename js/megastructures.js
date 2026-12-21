@@ -109,15 +109,20 @@ export const MEGASTRUCTURE_DEFS = Object.freeze({
   }),
 });
 
+export const CANONICAL_ORBITAL_MODULES = Object.freeze([
+  'hull_keel', 'command_bridge', 'warp_drive', 'fusion_reactor', 'shield_gen',
+  'eco_farm_bay', 'cultivation_chamber', 'bow_orbital_lance', 'drop_pod_bay',
+]);
+
 export const ROCKET_MODULE_ALLOWLIST = Object.freeze([
   'hull_keel', 'command_bridge', 'warp_drive', 'fusion_reactor', 'shield_gen',
   'eco_farm_bay', 'cultivation_chamber', 'bow_orbital_lance', 'drop_pod_bay',
   'rocket_module', 'ship_hull', 'ship_bridge', 'warp_engine', 'fusion_core',
   'shield_emitter', 'orbital_lance', 'bio_dome', 'cult_chamber', 'drop_bay',
-  'mech_core', 'resonance_core', 'chip', 'battery', 'spirit_stone', 'iron',
 ]);
 
 const ORBITAL_PAYLOAD_ALIASES = Object.freeze({
+  rocket_module: 'hull_keel',
   ship_hull: 'hull_keel',
   ship_bridge: 'command_bridge',
   warp_engine: 'warp_drive',
@@ -128,6 +133,43 @@ const ORBITAL_PAYLOAD_ALIASES = Object.freeze({
   orbital_lance: 'bow_orbital_lance',
   drop_bay: 'drop_pod_bay',
 });
+
+function _mapOrbitalPayloadKey(rawKey) {
+  if (typeof rawKey !== 'string' || !rawKey) return null;
+  if (CANONICAL_ORBITAL_MODULES.includes(rawKey)) return rawKey;
+  if (Object.prototype.hasOwnProperty.call(ORBITAL_PAYLOAD_ALIASES, rawKey)) {
+    return ORBITAL_PAYLOAD_ALIASES[rawKey];
+  }
+  return null;
+}
+
+function _normalizeOrbitalPayloadMap(rawMap) {
+  const mapped = {};
+  if (!_isPlainObject(rawMap)) return mapped;
+  for (const [k, v] of Object.entries(rawMap)) {
+    const n = _isStrictInt(v) ? v : Math.floor(Number(v) || 0);
+    if (n <= 0) continue;
+    if (k === 'rocket_module') {
+      // 与 vehicles.js receiveRocketPayload 保持 1:1 语义一致：每枚工业运载火箭模块提供 1 舰体龙骨 + 1 聚灵聚变堆
+      mapped.hull_keel = (mapped.hull_keel || 0) + n;
+      mapped.fusion_reactor = (mapped.fusion_reactor || 0) + n;
+      continue;
+    }
+    const target = _mapOrbitalPayloadKey(k);
+    if (!target) continue;
+    mapped[target] = (mapped[target] || 0) + n;
+  }
+  return mapped;
+}
+
+/** 单一权威竣工判定：严格要求 commissioned === true 且 hp > 0（绝不把未竣工的 Stage 3 当作已竣工！） */
+export function isMegastructureOperational(mega) {
+  return Boolean(
+    mega && typeof mega === 'object' &&
+    mega.commissioned === true &&
+    _isStrictFiniteNumber(mega.hp) && mega.hp > 0
+  );
+}
 
 function _isPlainObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -187,6 +229,8 @@ function _createFreshState() {
       planetary_dome: false,
       rocket_starport: false,
     },
+    pendingLaunches: [],
+    deliveredLaunchIds: [],
     orbitalPayloadInbox: [],
     totalLaunches: 0,
     totalShotsFired: 0,
@@ -218,6 +262,8 @@ export function ensureMegastructuresState(game) {
   for (const id of MEGASTRUCTURE_IDS) {
     st.commissionedHistory[id] = Boolean(st.commissionedHistory[id]);
   }
+  if (!Array.isArray(st.pendingLaunches)) st.pendingLaunches = [];
+  if (!Array.isArray(st.deliveredLaunchIds)) st.deliveredLaunchIds = [];
   if (!Array.isArray(st.orbitalPayloadInbox)) st.orbitalPayloadInbox = [];
   st.totalLaunches = _isStrictInt(st.totalLaunches) && st.totalLaunches >= 0 ? st.totalLaunches : 0;
   st.totalShotsFired = _isStrictInt(st.totalShotsFired) && st.totalShotsFired >= 0 ? st.totalShotsFired : 0;
@@ -256,23 +302,55 @@ export function getWreckAt(game, tx, ty) {
   return null;
 }
 
-/** 查询宗门是否已拥有至少一座竣工启阵的指定巨构 */
+/** 查询宗门是否已拥有至少一座竣工启阵的指定巨构（严格 commissioned === true && hp > 0） */
 export function hasCommissionedMegastructure(game, kind) {
   const st = ensureMegastructuresState(game);
-  return st.structures.some((m) => m && m.kind === kind && m.commissioned && m.hp > 0);
+  return st.structures.some((m) => isMegastructureOperational(m) && m.kind === kind);
 }
 
-/** 返回全部在建与竣工巨构合计耗电功率（供电网/面板参考） */
+/** 返回全部在建与竣工巨构合计耗电功率（供 factory.js 权威电网与面板单源复用） */
 export function getTotalMegastructurePowerUse(game) {
   const st = ensureMegastructuresState(game);
   let total = 0;
   for (const m of st.structures) {
-    if (!m || m.hp <= 0) continue;
+    if (!m || !_isStrictFiniteNumber(m.hp) || m.hp <= 0) continue;
     const def = MEGASTRUCTURE_DEFS[m.kind];
     if (!def) continue;
-    total += m.commissioned ? def.powerUse : Math.round(def.powerUse * 0.25);
+    total += m.commissioned === true ? def.powerUse : Math.round(def.powerUse * 0.25);
   }
   return total;
+}
+
+/** 按电网优先回路拆分巨构耗电负荷（护山防御回路：星穹塔/拒止炮；工业回路：地脉天枢/发射井） */
+export function getMegastructurePowerBreakdown(game) {
+  const st = ensureMegastructuresState(game);
+  let defenseUse = 0;
+  let industryUse = 0;
+  const consumers = [];
+  for (const m of st.structures) {
+    if (!m || !_isStrictFiniteNumber(m.hp) || m.hp <= 0) continue;
+    const def = MEGASTRUCTURE_DEFS[m.kind];
+    if (!def) continue;
+    const use = m.commissioned === true ? def.powerUse : Math.round(def.powerUse * 0.25);
+    if (use <= 0) continue;
+    if (m.kind === 'planetary_dome' || m.kind === 'orbital_railcannon') {
+      defenseUse += use;
+    } else {
+      industryUse += use;
+    }
+    const cxTile = m.anchorTx + Math.floor((m.width || def.width || 3) / 2);
+    const cyTile = m.anchorTy + Math.floor((m.height || def.height || 3) / 2);
+    consumers.push({
+      id: m.kind,
+      megaId: m.id,
+      x: cxTile,
+      y: cyTile,
+      cx: (m.anchorTx + (m.width || def.width || 3) / 2) * TILE_SIZE,
+      cy: (m.anchorTy + (m.height || def.height || 3) / 2) * TILE_SIZE,
+      powerUse: use,
+    });
+  }
+  return { defenseUse, industryUse, totalUse: defenseUse + industryUse, consumers };
 }
 
 /** 纯预检：检查是否可在 (anchorTx, anchorTy) 奠基指定巨构 */
@@ -405,6 +483,7 @@ function _finalizeCommission(game, mega, opts = {}) {
   mega.commissionedDay = Math.max(1, Math.floor(Number(game.day) || 1));
   if (mega.maxCharge > 0) mega.charge = mega.maxCharge;
   if (mega.maxShieldCharge > 0) mega.shieldCharge = mega.maxShieldCharge;
+  if (game.worlds?.surface) game.worlds.surface._powerGridDirty = true;
 
   st.commissionedHistory[mega.kind] = true;
   if (!game.stats || typeof game.stats !== 'object') game.stats = {};
@@ -475,6 +554,7 @@ export function contributeConstructionWork(game, megaId, workSec = 1, opts = {})
         mega.stageWorkDone = 0;
         mega.stageWorkTotal = def.stageWork[mega.stage - 1] || 12;
         mega.stageProgress = 0;
+        mega.commissioned = false;
         mega.hp = Math.min(mega.maxHp, Math.round(mega.maxHp * (mega.stage === 2 ? 0.65 : 0.90)));
         if (!opts.silent) {
           const stName = MEGA_STAGES[mega.stage - 1]?.name || `第${mega.stage}阶段`;
@@ -501,26 +581,46 @@ export function completeMegastructureInstant(game, megaId, opts = {}) {
   return { ok: true, mega };
 }
 
+function _isDefenseGridPowered(game) {
+  if (!game?.power || typeof game.power !== 'object') return false;
+  const gen = Number(game.power.gen) || 0;
+  if (gen <= 0) return false;
+  const defRatio = Number(game.power.defenseRatio ?? game.power.formationRatio ?? game.power.ratio);
+  return Number.isFinite(defRatio) ? defRatio >= 0.25 : true;
+}
+
 /**
- * 九霄乾坤拒止巨炮开火：消耗 100 蓄能向高轨敌方母舰射出青金天穹光柱！
- * 命中后经 orbitalDescent.applyRailcannonHit 扣除敌舰护盾/血量，敌舰击毁后坠落 3×3 燃烧星舰坠骸！
+ * 九霄乾坤拒止巨炮唯一权威开火事务（供 UI、orbitalDescent、raidDirector 统一复用）：
+ * 严格校验 commissioned === true && hp > 0、防御电网供电 ≥ 25%、且蓄能 charge >= 100，
+ * 原子扣清 charge = 0 并计次 +1，彻底杜绝 0 蓄能偷射或连射不扣蓄能！
  */
 export function fireOrbitalRailcannon(game, targetShipId = null, opts = {}) {
   const st = ensureMegastructuresState(game);
-  const ready = st.structures.find((m) =>
-    m && m.kind === 'orbital_railcannon' && m.commissioned && m.hp > 0 &&
-    (opts.force || m.charge >= (m.maxCharge || 100) - 0.01)
-  );
-  if (!ready) {
-    const anyBuilt = st.structures.some((m) => m && m.kind === 'orbital_railcannon' && m.commissioned && m.hp > 0);
-    const reason = anyBuilt ? 'charging' : 'no_railcannon';
-    const message = anyBuilt ? '九霄乾坤拒止巨炮尚在蓄能中，请稍候！' : '尚未竣工【九霄乾坤拒止巨炮】！';
+  const operational = st.structures.filter((m) => isMegastructureOperational(m) && m.kind === 'orbital_railcannon');
+  if (operational.length === 0) {
+    const message = '尚未竣工【九霄乾坤拒止巨炮】！';
     if (!opts.silent) game?.toast?.(message, 'warn');
-    return { ok: false, reason, message };
+    return { ok: false, reason: 'no_railcannon', message };
+  }
+
+  if (!opts.force && !_isDefenseGridPowered(game)) {
+    const message = '灵能电网供电不足（防御回路需 ≥ 25% 供电），九霄乾坤拒止巨炮无法开火！';
+    if (!opts.silent) game?.toast?.(message, 'warn');
+    return { ok: false, reason: 'no_power', message };
+  }
+
+  const ready = operational.find((m) => opts.force || (Number(m.charge) || 0) >= (m.maxCharge || 100) - 0.01);
+  if (!ready) {
+    const maxFound = operational.reduce((best, m) => Math.max(best, Number(m.charge) || 0), 0);
+    const message = `九霄乾坤拒止巨炮尚在蓄能中（当前 ${Math.floor(maxFound)}/100），请稍候！`;
+    if (!opts.silent) game?.toast?.(message, 'warn');
+    return { ok: false, reason: 'charging', charge: maxFound, maxCharge: 100, message };
   }
 
   const def = MEGASTRUCTURE_DEFS.orbital_railcannon;
-  const dmg = Number.isFinite(Number(opts.damage)) ? Number(opts.damage) : def.shotDamage;
+  const dmg = (typeof opts.damage === 'number' && Number.isFinite(opts.damage) && opts.damage > 0)
+    ? opts.damage
+    : def.shotDamage;
   ready.charge = 0;
   st.totalShotsFired += 1;
 
@@ -536,7 +636,7 @@ export function fireOrbitalRailcannon(game, targetShipId = null, opts = {}) {
   };
 
   let hitResult = null;
-  if (typeof _orbitalMod?.applyRailcannonHit === 'function') {
+  if (!opts.skipOrbitalApply && typeof _orbitalMod?.applyRailcannonHit === 'function') {
     try {
       hitResult = _orbitalMod.applyRailcannonHit(game, {
         megaId: ready.id,
@@ -559,7 +659,16 @@ export function fireOrbitalRailcannon(game, targetShipId = null, opts = {}) {
     game.toast?.(`⚡ 【九霄乾坤拒止巨炮】向高轨轰出青金光柱（${dmg} 威能）！`, 'good');
   }
 
-  return { ok: true, megaId: ready.id, damage: dmg, beamAnim: ready.beamAnim, hitResult };
+  return {
+    ok: true,
+    megaId: ready.id,
+    fromTx: ready.anchorTx + 1,
+    fromTy: ready.anchorTy + 1,
+    damage: dmg,
+    totalShotsFired: st.totalShotsFired,
+    beamAnim: ready.beamAnim,
+    hitResult,
+  };
 }
 
 /**
@@ -570,7 +679,7 @@ export function tryInterceptWithDome(game, tx, ty, dmg = 450) {
   const st = ensureMegastructuresState(game);
   const need = Math.max(120, Math.round(Number(dmg) || 450));
   const dome = st.structures.find((m) =>
-    m && m.kind === 'planetary_dome' && m.commissioned && m.hp > 0 && m.shieldCharge >= need * 0.55
+    isMegastructureOperational(m) && m.kind === 'planetary_dome' && m.shieldCharge >= need * 0.55
   );
   if (!dome) return { intercepted: false, reason: 'no_charged_dome' };
 
@@ -604,20 +713,22 @@ export function tryInterceptWithDome(game, tx, ty, dmg = 450) {
   };
 }
 
-/** 向 5×3 破穹运载发射井装填准备送往轨道船坞的模块/物资 */
+/** 向 5×3 破穹运载发射井装填合法轨道母舰模块（严格拦截生铁等非轨道原生原料，杜绝白嫖入轨启动包！） */
 export function loadRocketPayload(game, megaId, itemId, qty = 1, opts = {}) {
   const st = ensureMegastructuresState(game);
   const port = megaId
     ? st.structures.find((m) => m && m.id === megaId && m.kind === 'rocket_starport')
-    : st.structures.find((m) => m && m.kind === 'rocket_starport' && m.commissioned && m.hp > 0);
-  if (!port || !port.commissioned || port.hp <= 0) {
+    : st.structures.find((m) => isMegastructureOperational(m) && m.kind === 'rocket_starport');
+  if (!isMegastructureOperational(port)) {
     return { ok: false, reason: 'no_commissioned_starport', message: '请先竣工 5×3【破穹运载发射井】！' };
   }
-  if (port.rocketAnim?.active) {
+  const hasInFlight = st.pendingLaunches.some((l) => l && !l.delivered && l.starportId === port.id);
+  if (port.rocketAnim?.active || hasInFlight) {
     return { ok: false, reason: 'launch_in_progress', message: '运载火箭正在发射升空中！' };
   }
-  if (typeof itemId !== 'string' || !itemId || !ROCKET_MODULE_ALLOWLIST.includes(itemId)) {
-    return { ok: false, reason: 'invalid_payload_item' };
+  const canonicalId = _mapOrbitalPayloadKey(itemId);
+  if (!canonicalId || !ROCKET_MODULE_ALLOWLIST.includes(itemId)) {
+    return { ok: false, reason: 'invalid_payload_item', message: '运载火箭仅可装填合法的轨道母舰组件！' };
   }
   const n = Math.max(1, Math.min(50, Math.floor(Number(qty) || 1)));
   if (!opts.free && !game._devGodMode) {
@@ -628,35 +739,43 @@ export function loadRocketPayload(game, megaId, itemId, qty = 1, opts = {}) {
     game.inv[itemId] = Math.max(0, have - n);
   }
   if (!_isPlainObject(port.rocketPayload)) port.rocketPayload = {};
-  port.rocketPayload[itemId] = (Number(port.rocketPayload[itemId]) || 0) + n;
-  return { ok: true, megaId: port.id, itemId, added: n, payload: { ...port.rocketPayload } };
+  if (itemId === 'rocket_module') {
+    port.rocketPayload.hull_keel = (Number(port.rocketPayload.hull_keel) || 0) + n;
+    port.rocketPayload.fusion_reactor = (Number(port.rocketPayload.fusion_reactor) || 0) + n;
+  } else {
+    port.rocketPayload[canonicalId] = (Number(port.rocketPayload[canonicalId]) || 0) + n;
+  }
+  return { ok: true, megaId: port.id, itemId, canonicalId, added: n, payload: { ...port.rocketPayload } };
 }
 
-/** 点火发射破穹运载火箭：将装填模块送入近地轨道【巡天仙舰】船坞并解锁 orbital_ship！ */
+/** 点火发射破穹运载火箭：写入持久化 pendingLaunches[]，飞行中存读档 100% 保货并幂等送达轨道船坞！ */
 export function launchRocket(game, megaId = null, opts = {}) {
   const st = ensureMegastructuresState(game);
   const port = megaId
     ? st.structures.find((m) => m && m.id === megaId && m.kind === 'rocket_starport')
-    : st.structures.find((m) => m && m.kind === 'rocket_starport' && m.commissioned && m.hp > 0);
-  if (!port || !port.commissioned || port.hp <= 0) {
+    : st.structures.find((m) => isMegastructureOperational(m) && m.kind === 'rocket_starport');
+  if (!isMegastructureOperational(port)) {
     return { ok: false, reason: 'no_commissioned_starport', message: '尚未竣工【破穹运载发射井】！' };
   }
-  if (port.rocketAnim?.active) {
+  const hasInFlight = st.pendingLaunches.some((l) => l && !l.delivered && l.starportId === port.id);
+  if (port.rocketAnim?.active || hasInFlight) {
     return { ok: false, reason: 'launch_in_progress', message: '发射井已有运载火箭正在升空！' };
   }
 
   const def = MEGASTRUCTURE_DEFS.rocket_starport;
-  const payload = _isPlainObject(port.rocketPayload) ? { ...port.rocketPayload } : {};
-  const payloadEntries = Object.entries(payload).filter(([, v]) => Number(v) > 0);
-  if (payloadEntries.length === 0) {
+  const rawPayload = _isPlainObject(port.rocketPayload) ? port.rocketPayload : {};
+  let mappedPayload = _normalizeOrbitalPayloadMap(rawPayload);
+  if (Object.keys(mappedPayload).length === 0) {
     if (opts.autoPayload) {
-      payload.hull_keel = 2;
-      payload.command_bridge = 1;
-      payload.warp_drive = 1;
-      payload.fusion_reactor = 1;
-      payload.bow_orbital_lance = 1;
+      mappedPayload = {
+        hull_keel: 2,
+        command_bridge: 1,
+        warp_drive: 1,
+        fusion_reactor: 1,
+        bow_orbital_lance: 1,
+      };
     } else {
-      return { ok: false, reason: 'empty_payload', message: '请先向运载火箭装填至少 1 枚轨道舰模块或灵材！' };
+      return { ok: false, reason: 'empty_payload', message: '请先向运载火箭装填至少 1 枚合法轨道母舰组件！' };
     }
   }
 
@@ -676,13 +795,26 @@ export function launchRocket(game, megaId = null, opts = {}) {
   port.rocketPayload = {};
   port.launchesCount = (port.launchesCount || 0) + 1;
   st.totalLaunches += 1;
+  const launchId = `launch_${st.totalLaunches}_${st.nextSeq++}`;
   const duration = opts.instant ? 0.01 : def.launchDuration;
+
+  const pendingEntry = {
+    launchId,
+    starportId: port.id,
+    payload: { ...mappedPayload },
+    remainingTime: duration,
+    duration,
+    delivered: false,
+  };
+  st.pendingLaunches.push(pendingEntry);
+
   port.rocketAnim = {
     active: true,
+    launchId,
     phase: 'ignition',
     timer: 0,
     duration,
-    payload,
+    payload: { ...mappedPayload },
     delivered: false,
   };
 
@@ -704,52 +836,73 @@ export function launchRocket(game, megaId = null, opts = {}) {
   }
 
   if (opts.instant) {
-    _deliverRocketPayload(game, port);
+    _deliverPendingLaunch(game, pendingEntry, port);
   }
 
-  return { ok: true, megaId: port.id, payload, rocketAnim: port.rocketAnim };
+  return { ok: true, launchId, megaId: port.id, payload: { ...mappedPayload }, rocketAnim: port.rocketAnim };
 }
 
-function _deliverRocketPayload(game, port) {
-  if (!port?.rocketAnim || port.rocketAnim.delivered) return;
+function _deliverPendingLaunch(game, pendingEntry, portOverride = null) {
+  if (!pendingEntry || pendingEntry.delivered) return false;
   const st = ensureMegastructuresState(game);
-  const rawPayload = port.rocketAnim.payload || {};
-  const mappedPayload = {};
-  for (const [k, v] of Object.entries(rawPayload)) {
-    const n = Math.max(0, Math.floor(Number(v) || 0));
-    if (n <= 0) continue;
-    const targetKey = ORBITAL_PAYLOAD_ALIASES[k] || k;
-    mappedPayload[targetKey] = (mappedPayload[targetKey] || 0) + n;
+  if (st.deliveredLaunchIds.includes(pendingEntry.launchId)) {
+    pendingEntry.delivered = true;
+    return false;
   }
-  port.rocketAnim.delivered = true;
-  port.rocketAnim.active = false;
-  port.rocketAnim.phase = 'orbit_delivered';
+
+  const mappedPayload = _normalizeOrbitalPayloadMap(pendingEntry.payload);
+  pendingEntry.delivered = true;
+  pendingEntry.remainingTime = 0;
+  st.deliveredLaunchIds.push(pendingEntry.launchId);
+  if (st.deliveredLaunchIds.length > 100) st.deliveredLaunchIds.shift();
+
+  const port = portOverride || st.structures.find((m) => m && m.id === pendingEntry.starportId) || null;
+  if (port?.rocketAnim && (!port.rocketAnim.launchId || port.rocketAnim.launchId === pendingEntry.launchId)) {
+    port.rocketAnim.delivered = true;
+    port.rocketAnim.active = false;
+    port.rocketAnim.phase = 'orbit_delivered';
+  }
 
   let deliveredToVehicles = false;
-  if (typeof _vehiclesMod?.receiveRocketPayload === 'function') {
-    try {
-      _vehiclesMod.receiveRocketPayload(game, mappedPayload);
-      deliveredToVehicles = true;
-    } catch (_) {}
-  } else if (typeof _vehiclesMod?.receiveOrbitalPayload === 'function') {
-    try {
-      _vehiclesMod.receiveOrbitalPayload(game, mappedPayload);
-      deliveredToVehicles = true;
-    } catch (_) {}
-  }
-  if (!deliveredToVehicles) {
-    st.orbitalPayloadInbox.push({
-      id: `orb_${st.totalLaunches}_${Date.now().toString(36)}`,
-      day: Math.max(1, Math.floor(Number(game.day) || 1)),
-      payload: { ...mappedPayload },
-    });
-    if (st.orbitalPayloadInbox.length > 40) st.orbitalPayloadInbox.shift();
+  if (Object.keys(mappedPayload).length > 0) {
+    if (typeof _vehiclesMod?.receiveRocketPayload === 'function') {
+      try {
+        _vehiclesMod.receiveRocketPayload(game, mappedPayload, {
+          defaultBundle: false,
+          grantStarterBundle: false,
+          launchId: pendingEntry.launchId,
+        });
+        deliveredToVehicles = true;
+      } catch (_) {}
+    } else if (typeof _vehiclesMod?.receiveOrbitalPayload === 'function') {
+      try {
+        _vehiclesMod.receiveOrbitalPayload(game, mappedPayload, {
+          defaultBundle: false,
+          grantStarterBundle: false,
+          launchId: pendingEntry.launchId,
+        });
+        deliveredToVehicles = true;
+      } catch (_) {}
+    }
+    if (!deliveredToVehicles) {
+      st.orbitalPayloadInbox.push({
+        id: pendingEntry.launchId,
+        day: Math.max(1, Math.floor(Number(game.day) || 1)),
+        payload: { ...mappedPayload },
+      });
+      if (st.orbitalPayloadInbox.length > 40) st.orbitalPayloadInbox.shift();
+    }
   }
   _unlockKeySafe(game, 'orbital_ship');
   game.addLog?.('🛸 运载火箭顺利入轨！全部模块已送达近地轨道【巡天仙舰】船坞。', 'gold');
+  return true;
 }
 
-/** 砸落并登记一座 3×3 燃烧星舰坠骸（供 orbitalDescent.js 击毁敌母舰及调试演示调用） */
+function _rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+/** 砸落并登记一座 3×3 燃烧星舰坠骸（原子创建占位与可拆解台账，严拒重复 ID 与重叠坠骸） */
 export function spawnCrashWreck(game, tx, ty, opts = {}) {
   if (!game || !game.worlds?.surface) return { ok: false, reason: 'no_world' };
   const st = ensureMegastructuresState(game);
@@ -757,8 +910,21 @@ export function spawnCrashWreck(game, tx, ty, opts = {}) {
     ? opts.wreckId
     : `wreck_${st.nextSeq++}`;
 
+  if (st.wrecks.some((w) => w && w.id === wreckId)) {
+    return { ok: false, reason: 'duplicate_wreck_id', wreckId };
+  }
+
   const stamp = TerrainOps.stampCrashWreck(game, tx, ty, { ...opts, wreckId });
   if (!stamp.ok) return stamp;
+
+  // 若已有活跃坠骸与落点重叠则释放刚占格并拒绝重复登记
+  const overlapsExisting = st.wrecks.some((w) =>
+    w && !w.salvaged && _rectsOverlap(stamp.anchorTx, stamp.anchorTy, 3, 3, w.anchorTx, w.anchorTy, w.width || 3, w.height || 3)
+  );
+  if (overlapsExisting) {
+    TerrainOps.releaseFootprint(game.worlds.surface, wreckId, stamp.anchorTx, stamp.anchorTy, 3, 3);
+    return { ok: false, reason: 'overlapping_wreck' };
+  }
 
   const wreck = {
     id: wreckId,
@@ -790,9 +956,63 @@ export function spawnCrashWreck(game, tx, ty, opts = {}) {
   return { ok: true, wreck, stamp };
 }
 
-/** 三段式采掘拆解 3×3 星舰坠骸；拆尽第 3 段后自动原子释放 3×3 占位 */
+/**
+ * 扫描表世界已加载地块中的孤儿 3×3 `crash_wreck` 占位（无对应 wrecks[] 台账者）并自动补登为可拆解坠骸！
+ * 确保存读档或旧存档中任何坠骸占地 100% 可通过 [F]/拆解清除，绝不留死块。
+ */
+export function reconcileOrphanWreckFootprints(game) {
+  const world = game?.worlds?.surface;
+  if (!world) return { reconciled: 0 };
+  const st = ensureMegastructuresState(game);
+  const knownIds = new Set(st.wrecks.filter((w) => w && !w.salvaged).map((w) => w.id));
+  const structIds = new Set(st.structures.filter((m) => m && m.hp > 0).map((m) => m.id));
+  const orphans = new Map();
+
+  World.forEachLoadedTile(world, (t) => {
+    if (!World.hasReservedFootprint(t)) return;
+    const fp = t.megaFootprint;
+    if (fp.kind !== 'crash_wreck') return;
+    if (knownIds.has(fp.id) || structIds.has(fp.id)) return;
+    if (!orphans.has(fp.id)) {
+      orphans.set(fp.id, {
+        id: fp.id,
+        anchorTx: Number.isSafeInteger(fp.anchorTx) ? fp.anchorTx : t.x,
+        anchorTy: Number.isSafeInteger(fp.anchorTy) ? fp.anchorTy : t.y,
+        width: Number.isSafeInteger(fp.width) && fp.width > 0 ? fp.width : 3,
+        height: Number.isSafeInteger(fp.height) && fp.height > 0 ? fp.height : 3,
+      });
+    }
+  });
+
+  let reconciled = 0;
+  for (const o of orphans.values()) {
+    const overlaps = st.wrecks.some((w) =>
+      w && !w.salvaged && _rectsOverlap(o.anchorTx, o.anchorTy, o.width, o.height, w.anchorTx, w.anchorTy, w.width || 3, w.height || 3)
+    );
+    if (overlaps) continue;
+    st.wrecks.push({
+      id: o.id,
+      name: '星海残骸遗迹',
+      anchorTx: o.anchorTx,
+      anchorTy: o.anchorTy,
+      width: o.width,
+      height: o.height,
+      stagesRemaining: 3,
+      maxStages: 3,
+      burnTimer: 0,
+      lootTier: 1,
+      salvaged: false,
+      createdDay: Math.max(1, Math.floor(Number(game.day) || 1)),
+    });
+    reconciled++;
+  }
+  return { reconciled };
+}
+
+/** 三段式采掘拆解 3×3 星舰坠骸；拆解前严格核验地表活态占位归属，拆尽第 3 段后原子释格 */
 export function salvageCrashWreck(game, wreckIdOrCoords, opts = {}) {
   if (!game || !game.worlds?.surface) return { ok: false, reason: 'no_world' };
+  const world = game.worlds.surface;
   const st = ensureMegastructuresState(game);
   let wreck = null;
   if (typeof wreckIdOrCoords === 'string') {
@@ -800,7 +1020,25 @@ export function salvageCrashWreck(game, wreckIdOrCoords, opts = {}) {
   } else if (_isPlainObject(wreckIdOrCoords)) {
     wreck = getWreckAt(game, wreckIdOrCoords.tx ?? wreckIdOrCoords.x, wreckIdOrCoords.ty ?? wreckIdOrCoords.y);
   }
-  if (!wreck) return { ok: false, reason: 'wreck_not_found' };
+  if (!wreck || wreck.salvaged || wreck.stagesRemaining <= 0) return { ok: false, reason: 'wreck_not_found' };
+
+  // 补遗 A 铁律：发放任何拆解收益前，必须核验地表实存且归属本 wreck.id 的 crash_wreck 占位！
+  const wWidth = wreck.width || 3;
+  const wHeight = wreck.height || 3;
+  let ownedTiles = 0;
+  for (let dy = 0; dy < wHeight; dy++) {
+    for (let dx = 0; dx < wWidth; dx++) {
+      const t = World.getTile(world, wreck.anchorTx + dx, wreck.anchorTy + dy, false);
+      if (t && World.hasReservedFootprint(t) && t.megaFootprint.id === wreck.id && t.megaFootprint.kind === 'crash_wreck') {
+        ownedTiles++;
+      }
+    }
+  }
+  if (ownedTiles === 0) {
+    wreck.salvaged = true;
+    wreck.stagesRemaining = 0;
+    return { ok: false, reason: 'footprint_mismatch' };
+  }
 
   const tier = wreck.lootTier || 1;
   const stageNum = (wreck.maxStages || 3) - wreck.stagesRemaining + 1;
@@ -951,17 +1189,33 @@ export function updateMegastructures(game, dt) {
       mega.beamAnim.timer = Math.max(0, (mega.beamAnim.timer || 0) - dt);
       if (mega.beamAnim.timer <= 0) mega.beamAnim = null;
     }
+  }
 
-    // 4. 破穹火箭升空动画与入轨交接
-    if (mega.rocketAnim?.active) {
-      mega.rocketAnim.timer = (mega.rocketAnim.timer || 0) + dt;
-      const dur = Math.max(0.1, mega.rocketAnim.duration || def.launchDuration || 5.5);
-      const frac = mega.rocketAnim.timer / dur;
-      mega.rocketAnim.phase = frac < 0.25 ? 'ignition' : (frac < 0.85 ? 'ascent' : 'orbit_insertion');
-      if (mega.rocketAnim.timer >= dur) {
-        _deliverRocketPayload(game, mega);
+  // 4. 权威在途火箭发射队列推进与入轨幂等交付（跨存读档永不丢货！）
+  if (st.pendingLaunches.length > 0) {
+    for (const launch of st.pendingLaunches) {
+      if (!launch || launch.delivered) continue;
+      launch.remainingTime = Math.max(0, (Number(launch.remainingTime) || 0) - dt);
+      const dur = Math.max(0.1, Number(launch.duration) || MEGASTRUCTURE_DEFS.rocket_starport.launchDuration || 5.5);
+      const elapsed = Math.max(0, dur - launch.remainingTime);
+      const frac = elapsed / dur;
+      const port = st.structures.find((m) => m && m.id === launch.starportId) || null;
+      if (port) {
+        port.rocketAnim = {
+          active: launch.remainingTime > 0,
+          launchId: launch.launchId,
+          phase: frac < 0.25 ? 'ignition' : (frac < 0.85 ? 'ascent' : 'orbit_insertion'),
+          timer: elapsed,
+          duration: dur,
+          payload: { ...(launch.payload || {}) },
+          delivered: false,
+        };
+      }
+      if (launch.remainingTime <= 0) {
+        _deliverPendingLaunch(game, launch, port);
       }
     }
+    st.pendingLaunches = st.pendingLaunches.filter((l) => l && !l.delivered);
   }
 
   // 5. 坠骸余火冷却
@@ -983,8 +1237,9 @@ export function getMegastructuresSummary(game) {
       stageName: MEGA_STAGES[Math.max(0, Math.min(2, (m.stage || 1) - 1))]?.name || '地基奠基',
     })),
     wrecks: st.wrecks.filter((w) => w && !w.salvaged),
+    pendingLaunches: st.pendingLaunches.filter((l) => l && !l.delivered).map((l) => ({ ...l, payload: { ...(l.payload || {}) } })),
     commissionedHistory: { ...st.commissionedHistory },
-    commissionedCount: st.structures.filter((m) => m && m.commissioned && m.hp > 0).length,
+    commissionedCount: st.structures.filter((m) => isMegastructureOperational(m)).length,
     totalPowerUse: getTotalMegastructurePowerUse(game),
     totalLaunches: st.totalLaunches,
     totalShotsFired: st.totalShotsFired,
@@ -998,7 +1253,7 @@ export function getMegastructuresSummary(game) {
 }
 
 /**
- * Schema v5 严格深校验（拒 { toString: 0 } / NaN / 非整数坐标 / 越界阶段 / 畸形对象，绝不触发 ToPrimitive）
+ * Schema v5 严格深校验（拒 { toString: 0 } / NaN / 字符串布尔 / 重复 ID / 重叠占位 / 非法在途发射，绝不触发 ToPrimitive）
  */
 export function validateMegastructuresPayload(data) {
   if (data === null || data === undefined) {
@@ -1029,6 +1284,8 @@ export function validateMegastructuresPayload(data) {
       }
     }
   }
+  const occupiedRects = [];
+  const seenStructIds = new Set();
   if (data.structures !== undefined) {
     if (!Array.isArray(data.structures) || data.structures.length > 64) {
       return { ok: false, reason: 'megastructures_invalid_structures' };
@@ -1037,14 +1294,20 @@ export function validateMegastructuresPayload(data) {
       const m = data.structures[i];
       if (!_isPlainObject(m)) return { ok: false, reason: `megastructures_struct_${i}_not_object` };
       if (typeof m.id !== 'string' || m.id.length === 0 || m.id.length > 120) return { ok: false, reason: `megastructures_struct_${i}_invalid_id` };
+      if (seenStructIds.has(m.id)) return { ok: false, reason: `megastructures_struct_${i}_duplicate_id` };
+      seenStructIds.add(m.id);
       if (typeof m.kind !== 'string' || !Object.hasOwn(MEGASTRUCTURE_DEFS, m.kind)) return { ok: false, reason: `megastructures_struct_${i}_invalid_kind` };
       if (!_isStrictInt(m.anchorTx) || !_isStrictInt(m.anchorTy)) return { ok: false, reason: `megastructures_struct_${i}_invalid_anchor` };
-      if (m.width !== undefined && (!_isStrictInt(m.width) || m.width < 1 || m.width > 9)) return { ok: false, reason: `megastructures_struct_${i}_invalid_width` };
-      if (m.height !== undefined && (!_isStrictInt(m.height) || m.height < 1 || m.height > 9)) return { ok: false, reason: `megastructures_struct_${i}_invalid_height` };
+      const def = MEGASTRUCTURE_DEFS[m.kind];
+      const wVal = m.width !== undefined ? m.width : def.width;
+      const hVal = m.height !== undefined ? m.height : def.height;
+      if (!_isStrictInt(wVal) || wVal < 1 || wVal > 9) return { ok: false, reason: `megastructures_struct_${i}_invalid_width` };
+      if (!_isStrictInt(hVal) || hVal < 1 || hVal > 9) return { ok: false, reason: `megastructures_struct_${i}_invalid_height` };
       if (!_isStrictInt(m.stage) || m.stage < 1 || m.stage > 3) return { ok: false, reason: `megastructures_struct_${i}_invalid_stage` };
       if (m.stageWorkDone !== undefined && (!_isStrictFiniteNumber(m.stageWorkDone) || m.stageWorkDone < 0 || m.stageWorkDone > 1e5)) return { ok: false, reason: `megastructures_struct_${i}_invalid_stageWorkDone` };
       if (m.stageProgress !== undefined && (!_isStrictFiniteNumber(m.stageProgress) || m.stageProgress < 0 || m.stageProgress > 1.01)) return { ok: false, reason: `megastructures_struct_${i}_invalid_stageProgress` };
       if (typeof m.commissioned !== 'boolean') return { ok: false, reason: `megastructures_struct_${i}_invalid_commissioned` };
+      if (m.commissioned === true && m.stage < 3) return { ok: false, reason: `megastructures_struct_${i}_commissioned_stage_mismatch` };
       if (!_isStrictFiniteNumber(m.hp) || m.hp < 0 || m.hp > 1e7) return { ok: false, reason: `megastructures_struct_${i}_invalid_hp` };
       if (!_isStrictFiniteNumber(m.maxHp) || m.maxHp <= 0 || m.maxHp > 1e7) return { ok: false, reason: `megastructures_struct_${i}_invalid_maxHp` };
       if (m.charge !== undefined && (!_isStrictFiniteNumber(m.charge) || m.charge < 0 || m.charge > 1e5)) return { ok: false, reason: `megastructures_struct_${i}_invalid_charge` };
@@ -1060,8 +1323,17 @@ export function validateMegastructuresPayload(data) {
           }
         }
       }
+      if (m.hp > 0) {
+        for (const r of occupiedRects) {
+          if (_rectsOverlap(m.anchorTx, m.anchorTy, wVal, hVal, r.ax, r.ay, r.w, r.h)) {
+            return { ok: false, reason: `megastructures_struct_${i}_overlapping_footprint` };
+          }
+        }
+        occupiedRects.push({ id: m.id, ax: m.anchorTx, ay: m.anchorTy, w: wVal, h: hVal });
+      }
     }
   }
+  const seenWreckIds = new Set();
   if (data.wrecks !== undefined) {
     if (!Array.isArray(data.wrecks) || data.wrecks.length > 64) {
       return { ok: false, reason: 'megastructures_invalid_wrecks' };
@@ -1070,11 +1342,59 @@ export function validateMegastructuresPayload(data) {
       const w = data.wrecks[i];
       if (!_isPlainObject(w)) return { ok: false, reason: `megastructures_wreck_${i}_not_object` };
       if (typeof w.id !== 'string' || w.id.length === 0 || w.id.length > 120) return { ok: false, reason: `megastructures_wreck_${i}_invalid_id` };
+      if (seenWreckIds.has(w.id) || seenStructIds.has(w.id)) return { ok: false, reason: `megastructures_wreck_${i}_duplicate_id` };
+      seenWreckIds.add(w.id);
       if (w.name !== undefined && (typeof w.name !== 'string' || w.name.length > 80)) return { ok: false, reason: `megastructures_wreck_${i}_invalid_name` };
       if (!_isStrictInt(w.anchorTx) || !_isStrictInt(w.anchorTy)) return { ok: false, reason: `megastructures_wreck_${i}_invalid_anchor` };
+      if (w.width !== undefined && (!_isStrictInt(w.width) || w.width < 1 || w.width > 9)) return { ok: false, reason: `megastructures_wreck_${i}_invalid_width` };
+      if (w.height !== undefined && (!_isStrictInt(w.height) || w.height < 1 || w.height > 9)) return { ok: false, reason: `megastructures_wreck_${i}_invalid_height` };
       if (!_isStrictInt(w.stagesRemaining) || w.stagesRemaining < 0 || w.stagesRemaining > 10) return { ok: false, reason: `megastructures_wreck_${i}_invalid_stagesRemaining` };
       if (w.burnTimer !== undefined && (!_isStrictFiniteNumber(w.burnTimer) || w.burnTimer < 0 || w.burnTimer > 1e5)) return { ok: false, reason: `megastructures_wreck_${i}_invalid_burnTimer` };
       if (typeof w.salvaged !== 'boolean') return { ok: false, reason: `megastructures_wreck_${i}_invalid_salvaged` };
+      if (!w.salvaged) {
+        const ww = w.width ?? 3;
+        const wh = w.height ?? 3;
+        for (const r of occupiedRects) {
+          if (_rectsOverlap(w.anchorTx, w.anchorTy, ww, wh, r.ax, r.ay, r.w, r.h)) {
+            return { ok: false, reason: `megastructures_wreck_${i}_overlapping_footprint` };
+          }
+        }
+        occupiedRects.push({ id: w.id, ax: w.anchorTx, ay: w.anchorTy, w: ww, h: wh });
+      }
+    }
+  }
+  if (data.pendingLaunches !== undefined) {
+    if (!Array.isArray(data.pendingLaunches) || data.pendingLaunches.length > 64) {
+      return { ok: false, reason: 'megastructures_invalid_pendingLaunches' };
+    }
+    const seenLaunchIds = new Set();
+    for (let i = 0; i < data.pendingLaunches.length; i++) {
+      const l = data.pendingLaunches[i];
+      if (!_isPlainObject(l)) return { ok: false, reason: `megastructures_pendingLaunch_${i}_not_object` };
+      if (typeof l.launchId !== 'string' || l.launchId.length === 0 || l.launchId.length > 120) return { ok: false, reason: `megastructures_pendingLaunch_${i}_invalid_launchId` };
+      if (seenLaunchIds.has(l.launchId)) return { ok: false, reason: `megastructures_pendingLaunch_${i}_duplicate_launchId` };
+      seenLaunchIds.add(l.launchId);
+      if (typeof l.starportId !== 'string' || l.starportId.length === 0 || l.starportId.length > 120) return { ok: false, reason: `megastructures_pendingLaunch_${i}_invalid_starportId` };
+      if (!_isPlainObject(l.payload)) return { ok: false, reason: `megastructures_pendingLaunch_${i}_invalid_payload` };
+      for (const [pk, pv] of Object.entries(l.payload)) {
+        if (!_mapOrbitalPayloadKey(pk) || !_isStrictInt(pv) || pv < 0 || pv > 1e5) {
+          return { ok: false, reason: `megastructures_pendingLaunch_${i}_payload_${pk}` };
+        }
+      }
+      if (!_isStrictFiniteNumber(l.remainingTime) || l.remainingTime < 0 || l.remainingTime > 600) return { ok: false, reason: `megastructures_pendingLaunch_${i}_invalid_remainingTime` };
+      if (l.duration !== undefined && (!_isStrictFiniteNumber(l.duration) || l.duration <= 0 || l.duration > 600)) return { ok: false, reason: `megastructures_pendingLaunch_${i}_invalid_duration` };
+      if (typeof l.delivered !== 'boolean') return { ok: false, reason: `megastructures_pendingLaunch_${i}_invalid_delivered` };
+    }
+  }
+  if (data.deliveredLaunchIds !== undefined) {
+    if (!Array.isArray(data.deliveredLaunchIds) || data.deliveredLaunchIds.length > 200) {
+      return { ok: false, reason: 'megastructures_invalid_deliveredLaunchIds' };
+    }
+    for (let i = 0; i < data.deliveredLaunchIds.length; i++) {
+      const lid = data.deliveredLaunchIds[i];
+      if (typeof lid !== 'string' || lid.length === 0 || lid.length > 120) {
+        return { ok: false, reason: `megastructures_deliveredLaunchIds_${i}_invalid` };
+      }
     }
   }
   if (data.orbitalPayloadInbox !== undefined) {
@@ -1094,7 +1414,7 @@ export function validateMegastructuresPayload(data) {
   return { ok: true, isLegacy: false };
 }
 
-/** 序列化巨构与星舰坠骸状态供 Schema v5 存盘 */
+/** 序列化巨构、在途运载火箭队列与星舰坠骸状态供 Schema v5 存盘 */
 export function serializeMegastructures(game) {
   const st = ensureMegastructuresState(game);
   return {
@@ -1140,6 +1460,15 @@ export function serializeMegastructures(game) {
       planetary_dome: Boolean(st.commissionedHistory.planetary_dome),
       rocket_starport: Boolean(st.commissionedHistory.rocket_starport),
     },
+    pendingLaunches: st.pendingLaunches.filter((l) => l && !l.delivered).map((l) => ({
+      launchId: l.launchId,
+      starportId: l.starportId,
+      payload: _normalizeOrbitalPayloadMap(l.payload),
+      remainingTime: Number(_safeClamp(l.remainingTime, 0, 600, 0).toFixed(3)),
+      duration: Number(_safeClamp(l.duration, 0.1, 600, MEGASTRUCTURE_DEFS.rocket_starport.launchDuration).toFixed(3)),
+      delivered: false,
+    })),
+    deliveredLaunchIds: st.deliveredLaunchIds.slice(-100),
     orbitalPayloadInbox: st.orbitalPayloadInbox.slice(0, 40).map((r) => ({
       id: String(r.id || ''),
       day: Math.max(1, Math.floor(Number(r.day) || 1)),
@@ -1185,10 +1514,12 @@ function _reconcileFootprintsOnWorld(game) {
   for (const w of st.wrecks) {
     if (w && !w.salvaged) stampGrid(w.id, 'crash_wreck', w.anchorTx, w.anchorTy, w.width || 3, w.height || 3);
   }
+  // 同时巡检孤儿 3×3 坠骸占位并自动补登为可拆解坠骸台账（P1-05）
+  reconcileOrphanWreckFootprints(game);
 }
 
 /**
- * 原子水合巨构与坠骸状态（先严检、独立构造候选态，失败抛出 Error 绝不污染原状态；旧档 null/undefined 净零初始化）
+ * 原子水合巨构、在途发射队列与坠骸状态（先严检、独立构造候选态，失败抛出 Error 绝不污染原状态；旧档 null/undefined 净零初始化）
  */
 export function hydrateMegastructures(game, data) {
   if (!game || typeof game !== 'object') {
@@ -1200,6 +1531,7 @@ export function hydrateMegastructures(game, data) {
   }
   if (check.isLegacy) {
     game.megastructures = _createFreshState();
+    reconcileOrphanWreckFootprints(game);
     return game.megastructures;
   }
 
@@ -1220,6 +1552,7 @@ export function hydrateMegastructures(game, data) {
     for (const raw of data.structures) {
       const def = MEGASTRUCTURE_DEFS[raw.kind];
       const stageIdx = Math.max(0, Math.min(2, raw.stage - 1));
+      const isCommissioned = raw.commissioned === true && raw.stage === 3;
       candidate.structures.push({
         id: raw.id,
         kind: raw.kind,
@@ -1233,8 +1566,8 @@ export function hydrateMegastructures(game, data) {
         stage: raw.stage,
         stageWorkDone: raw.stageWorkDone ?? 0,
         stageWorkTotal: def.stageWork[stageIdx],
-        stageProgress: raw.commissioned ? 1 : _safeClamp(raw.stageProgress, 0, 1, 0),
-        commissioned: raw.commissioned,
+        stageProgress: isCommissioned ? 1 : _safeClamp(raw.stageProgress, 0, 1, 0),
+        commissioned: isCommissioned,
         hp: Math.min(def.maxHp, raw.hp),
         maxHp: def.maxHp,
         powerUse: def.powerUse,
@@ -1243,13 +1576,13 @@ export function hydrateMegastructures(game, data) {
         shieldCharge: Math.min(def.maxShieldCharge || 0, raw.shieldCharge ?? 0),
         maxShieldCharge: def.maxShieldCharge || 0,
         beamAnim: null,
-        rocketPayload: _isPlainObject(raw.rocketPayload) ? { ...raw.rocketPayload } : {},
+        rocketPayload: _isPlainObject(raw.rocketPayload) ? _normalizeOrbitalPayloadMap(raw.rocketPayload) : {},
         rocketAnim: null,
         launchesCount: raw.launchesCount ?? 0,
         createdDay: raw.createdDay ?? 1,
         commissionedDay: raw.commissionedDay ?? null,
       });
-      if (raw.commissioned) candidate.commissionedHistory[raw.kind] = true;
+      if (isCommissioned) candidate.commissionedHistory[raw.kind] = true;
     }
   }
 
@@ -1261,15 +1594,51 @@ export function hydrateMegastructures(game, data) {
         name: raw.name || '星海无畏舰坠骸',
         anchorTx: raw.anchorTx,
         anchorTy: raw.anchorTy,
-        width: 3,
-        height: 3,
+        width: raw.width ?? 3,
+        height: raw.height ?? 3,
         stagesRemaining: raw.stagesRemaining,
-        maxStages: 3,
+        maxStages: raw.maxStages ?? 3,
         burnTimer: raw.burnTimer ?? 0,
         lootTier: raw.lootTier ?? 1,
         salvaged: false,
         createdDay: raw.createdDay ?? 1,
       });
+    }
+  }
+
+  if (Array.isArray(data.deliveredLaunchIds)) {
+    candidate.deliveredLaunchIds = data.deliveredLaunchIds.slice(-100);
+  }
+  const deliveredSet = new Set(candidate.deliveredLaunchIds);
+
+  if (Array.isArray(data.pendingLaunches)) {
+    for (const l of data.pendingLaunches) {
+      if (l.delivered || deliveredSet.has(l.launchId)) continue;
+      const dur = l.duration ?? MEGASTRUCTURE_DEFS.rocket_starport.launchDuration;
+      const rem = _safeClamp(l.remainingTime, 0, 600, 0);
+      const entry = {
+        launchId: l.launchId,
+        starportId: l.starportId,
+        payload: _normalizeOrbitalPayloadMap(l.payload),
+        remainingTime: rem,
+        duration: dur,
+        delivered: false,
+      };
+      candidate.pendingLaunches.push(entry);
+      const port = candidate.structures.find((m) => m && m.id === entry.starportId);
+      if (port) {
+        const elapsed = Math.max(0, dur - rem);
+        const frac = elapsed / Math.max(0.1, dur);
+        port.rocketAnim = {
+          active: true,
+          launchId: entry.launchId,
+          phase: frac < 0.25 ? 'ignition' : (frac < 0.85 ? 'ascent' : 'orbit_insertion'),
+          timer: elapsed,
+          duration: dur,
+          payload: { ...entry.payload },
+          delivered: false,
+        };
+      }
     }
   }
 
@@ -1281,9 +1650,10 @@ export function hydrateMegastructures(game, data) {
     }));
   }
 
-  // 全部通过后原子安装候选态并在表世界同步恢复全部多格占位
+  // 全部通过后原子安装候选态，在表世界同步恢复全部多格占位并补登孤儿坠骸占位
   game.megastructures = candidate;
   _reconcileFootprintsOnWorld(game);
+  if (game.worlds?.surface) game.worlds.surface._powerGridDirty = true;
   return game.megastructures;
 }
 

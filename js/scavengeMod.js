@@ -56,13 +56,13 @@ export const MAGAZINE_SPECS = Object.freeze({
   heavy_cannon:  Object.freeze({ baseCap: 4,  reloadSec: 1.60, ammoPerShot: 4 }),
 });
 
-// 废墟、星舰坠骸与装备颗粒拆解表（精确 1:1 对接 config.js 6 种拆解零件，严守反套利！）
+// 废墟、星舰坠骸与装备颗粒拆解表（精确 1:1 对接 config.js 6 种拆解零件，严守反套利与实体/背包成本校验！）
 export const DISASSEMBLE_RECIPES = Object.freeze({
-  ruin_mart:     Object.freeze({ label: '旧世商超货架', noise: 175, powerNoise: 310, yields: Object.freeze([['copper_wire', 2, 'copper'], ['circuit_board', 1, 'scrap'], ['steel_bearing', 1, 'iron']]) }),
-  ruin_pharm:    Object.freeze({ label: '废墟药房冷柜', noise: 185, powerNoise: 320, yields: Object.freeze([['copper_wire', 2, 'copper'], ['circuit_board', 2, 'scrap'], ['power_cell', 1, 'battery']]) }),
-  ruin_hardware: Object.freeze({ label: '五金铺机台',   noise: 220, powerNoise: 380, yields: Object.freeze([['steel_bearing', 3, 'iron'], ['servo_motor', 1, 'scrap'], ['copper_wire', 2, 'copper']]) }),
-  ruin_lab:      Object.freeze({ label: '研究所机柜',   noise: 240, powerNoise: 420, yields: Object.freeze([['vein_microchip', 2, 'chip'], ['circuit_board', 2, 'scrap'], ['servo_motor', 1, 'scrap'], ['power_cell', 1, 'battery']]) }),
-  crash_wreck:   Object.freeze({ label: '星舰坠骸残件', noise: 290, powerNoise: 480, yields: Object.freeze([['vein_microchip', 3, 'chip'], ['servo_motor', 2, 'scrap'], ['alloy_plate', 2, 'iron'], ['power_cell', 2, 'battery']]) }),
+  ruin_mart:     Object.freeze({ worldOnly: true, label: '旧世商超货架', noise: 175, powerNoise: 310, yields: Object.freeze([['copper_wire', 2, 'copper'], ['circuit_board', 1, 'scrap'], ['steel_bearing', 1, 'iron']]) }),
+  ruin_pharm:    Object.freeze({ worldOnly: true, label: '废墟药房冷柜', noise: 185, powerNoise: 320, yields: Object.freeze([['copper_wire', 2, 'copper'], ['circuit_board', 2, 'scrap'], ['power_cell', 1, 'battery']]) }),
+  ruin_hardware: Object.freeze({ worldOnly: true, label: '五金铺机台',   noise: 220, powerNoise: 380, yields: Object.freeze([['steel_bearing', 3, 'iron'], ['servo_motor', 1, 'scrap'], ['copper_wire', 2, 'copper']]) }),
+  ruin_lab:      Object.freeze({ worldOnly: true, label: '研究所机柜',   noise: 240, powerNoise: 420, yields: Object.freeze([['vein_microchip', 2, 'chip'], ['circuit_board', 2, 'scrap'], ['servo_motor', 1, 'scrap'], ['power_cell', 1, 'battery']]) }),
+  crash_wreck:   Object.freeze({ worldOnly: true, label: '星舰坠骸残件', noise: 290, powerNoise: 480, yields: Object.freeze([['vein_microchip', 3, 'chip'], ['servo_motor', 2, 'scrap'], ['alloy_plate', 2, 'iron'], ['power_cell', 2, 'battery']]) }),
   scrap:         Object.freeze({ label: '现代废料精细分拣', noise: 110, powerNoise: 180, reqQty: 3, yields: Object.freeze([['copper_wire', 1, 'copper'], ['steel_bearing', 1, 'iron']]) }),
   war_gear:      Object.freeze({ label: '拆解制式军备', noise: 140, powerNoise: 220, reqQty: 1, yields: Object.freeze([['iron', 1], ['copper_wire', 1, 'copper']]) }),
   siege_kit:     Object.freeze({ label: '拆解破城套件', noise: 165, powerNoise: 260, reqQty: 1, yields: Object.freeze([['servo_motor', 1, 'scrap'], ['copper_wire', 1, 'copper']]) }),
@@ -396,6 +396,23 @@ export function onWeaponHit(game, weaponId, enemy = null) {
   return 0;
 }
 
+function findAuthoritativeWreck(game, wreckId, tx, ty) {
+  const wrecks = game?.megastructures?.wrecks;
+  if (!Array.isArray(wrecks) || wrecks.length === 0) return null;
+  for (const w of wrecks) {
+    if (!w || typeof w !== 'object') continue;
+    if (wreckId && w.id === wreckId) return w;
+    if (Number.isFinite(tx) && Number.isFinite(ty) && Number.isFinite(w.anchorTx) && Number.isFinite(w.anchorTy)) {
+      const ww = Math.max(1, Math.floor(w.width || 3));
+      const wh = Math.max(1, Math.floor(w.height || 3));
+      if (tx >= w.anchorTx && tx < w.anchorTx + ww && ty >= w.anchorTy && ty < w.anchorTy + wh) {
+        return w;
+      }
+    }
+  }
+  return null;
+}
+
 export function disassembleTarget(game, target, opts = null) {
   if (!game || !target) return { ok: false, reason: 'invalid_target' };
   const st = ensureScavengeModState(game);
@@ -405,9 +422,13 @@ export function disassembleTarget(game, target, opts = null) {
 
   let recipeKey = null;
   let sourceKey = null;
+  let verifiedWorldSource = false;
   let wx = game.player?.x ?? 0;
   let wy = game.player?.y ?? 0;
   let tileRef = null;
+  let wreckRef = null;
+
+  const world = game.worlds?.surface || game.getCurrentWorld?.();
 
   if (typeof target === 'string') {
     recipeKey = target;
@@ -416,22 +437,53 @@ export function disassembleTarget(game, target, opts = null) {
       recipeKey = target.itemId;
     } else if (target.kind === 'crash_wreck' || target.wreckId) {
       recipeKey = 'crash_wreck';
-      const wtx = Number.isFinite(target.tx) ? Math.floor(target.tx) : Math.floor(wx / TILE_SIZE);
-      const wty = Number.isFinite(target.ty) ? Math.floor(target.ty) : Math.floor(wy / TILE_SIZE);
-      sourceKey = `wreck_${target.wreckId || `${wtx},${wty}`}`;
-      wx = wtx * TILE_SIZE + 16;
-      wy = wty * TILE_SIZE + 16;
+      const wtx = Number.isFinite(target.tx) ? Math.floor(target.tx) : (Number.isFinite(target.x) ? Math.floor(target.x) : NaN);
+      const wty = Number.isFinite(target.ty) ? Math.floor(target.ty) : (Number.isFinite(target.y) ? Math.floor(target.y) : NaN);
+      wreckRef = findAuthoritativeWreck(game, typeof target.wreckId === 'string' ? target.wreckId : null, wtx, wty);
+      if (wreckRef) {
+        if (wreckRef.salvaged || (Number.isFinite(wreckRef.stagesRemaining) && wreckRef.stagesRemaining <= 0)) {
+          return { ok: false, reason: 'already_disassembled', sourceKey: `wreck_${wreckRef.id}` };
+        }
+        sourceKey = `wreck_${wreckRef.id}`;
+        verifiedWorldSource = true;
+        wx = (wreckRef.anchorTx + Math.floor((wreckRef.width || 3) / 2)) * TILE_SIZE + 16;
+        wy = (wreckRef.anchorTy + Math.floor((wreckRef.height || 3) / 2)) * TILE_SIZE + 16;
+      } else if (world && Number.isFinite(wtx) && Number.isFinite(wty)) {
+        tileRef = getTile(world, wtx, wty, false);
+        const hasLiveTileWreck = !!(
+          (tileRef?.wreck && !tileRef.wreck.disassembled)
+          || tileRef?.building?.id === 'crash_wreck'
+          || tileRef?.megaFootprint?.kind === 'crash_wreck'
+        );
+        if (hasLiveTileWreck) {
+          const fpId = tileRef?.megaFootprint?.id || tileRef?.wreck?.id;
+          sourceKey = `wreck_${fpId || `${tileRef.x},${tileRef.y}`}`;
+          verifiedWorldSource = true;
+          wx = tileRef.x * TILE_SIZE + 16;
+          wy = tileRef.y * TILE_SIZE + 16;
+        }
+      }
+      if (!verifiedWorldSource) {
+        return { ok: false, reason: 'no_active_wreck' };
+      }
     } else {
-      const world = game.worlds?.surface || game.getCurrentWorld?.();
-      tileRef = target.tile || (Number.isFinite(target.tx) && Number.isFinite(target.ty) && world ? getTile(world, Math.floor(target.tx), Math.floor(target.ty), false) : (target.ruin ? target : null));
+      tileRef = target.tile
+        || (Number.isFinite(target.tx) && Number.isFinite(target.ty) && world ? getTile(world, Math.floor(target.tx), Math.floor(target.ty), false) : null)
+        || (target.ruin && Number.isSafeInteger(target.x) && Number.isSafeInteger(target.y) && world ? getTile(world, target.x, target.y, false) : null);
       if (tileRef?.ruin) {
-        recipeKey = tileRef.ruin.kind || 'ruin_hardware';
+        recipeKey = Object.prototype.hasOwnProperty.call(DISASSEMBLE_RECIPES, tileRef.ruin.kind) ? tileRef.ruin.kind : 'ruin_hardware';
         sourceKey = `ruin_${tileRef.x},${tileRef.y}`;
+        verifiedWorldSource = true;
         wx = tileRef.x * TILE_SIZE + 16;
         wy = tileRef.y * TILE_SIZE + 16;
-      } else if (tileRef?.wreck || tileRef?.building?.id === 'crash_wreck') {
+      } else if (tileRef && ((tileRef.wreck && !tileRef.wreck.disassembled) || tileRef.building?.id === 'crash_wreck' || tileRef.megaFootprint?.kind === 'crash_wreck')) {
         recipeKey = 'crash_wreck';
-        sourceKey = `wreck_${tileRef.x},${tileRef.y}`;
+        wreckRef = findAuthoritativeWreck(game, tileRef.megaFootprint?.id || tileRef.wreck?.id || null, tileRef.x, tileRef.y);
+        if (wreckRef && (wreckRef.salvaged || (Number.isFinite(wreckRef.stagesRemaining) && wreckRef.stagesRemaining <= 0))) {
+          return { ok: false, reason: 'already_disassembled', sourceKey: `wreck_${wreckRef.id}` };
+        }
+        sourceKey = `wreck_${wreckRef?.id || tileRef.megaFootprint?.id || tileRef.wreck?.id || `${tileRef.x},${tileRef.y}`}`;
+        verifiedWorldSource = true;
         wx = tileRef.x * TILE_SIZE + 16;
         wy = tileRef.y * TILE_SIZE + 16;
       } else if (typeof target.recipeKey === 'string') {
@@ -445,18 +497,28 @@ export function disassembleTarget(game, target, opts = null) {
     : null;
   if (!spec) return { ok: false, reason: 'not_disassemblable', recipeKey };
 
-  // Permanent source guard: disassembled ruin machines/wrecks cannot be re-farmed!
-  if (sourceKey && (st.completedSources.includes(sourceKey) || tileRef?.ruin?.disassembled)) {
-    return { ok: false, reason: 'already_disassembled', sourceKey };
+  // 补遗 B：世界实体配方严禁凭空调用领奖！必须核验真实存活废墟/权威坠骸台账；背包配方必须严格正消耗！
+  if (spec.worldOnly) {
+    if (!verifiedWorldSource || !sourceKey) {
+      return { ok: false, reason: 'missing_world_source', recipeKey };
+    }
+  } else {
+    const reqQty = Math.floor(Number(spec.reqQty) || 0);
+    if (reqQty <= 0) {
+      return { ok: false, reason: 'invalid_recipe_cost', recipeKey };
+    }
+    if (!game._devGodMode) {
+      const have = Math.floor(Number(game.inv?.[recipeKey]) || 0);
+      if (have < reqQty) {
+        return { ok: false, reason: 'missing_item', need: recipeKey, reqQty, have };
+      }
+      game.inv[recipeKey] = Math.max(0, have - reqQty);
+    }
   }
 
-  // Inventory item disassembly checks & consumption
-  if (!sourceKey && spec.reqQty > 0 && !opts?.free && !game._devGodMode) {
-    const have = Math.floor(Number(game.inv?.[recipeKey]) || 0);
-    if (have < spec.reqQty) {
-      return { ok: false, reason: 'missing_item', need: recipeKey, reqQty: spec.reqQty, have };
-    }
-    game.inv[recipeKey] = Math.max(0, have - spec.reqQty);
+  // Permanent source guard: disassembled ruin machines/wrecks cannot be re-farmed!
+  if (sourceKey && (st.completedSources.includes(sourceKey) || tileRef?.ruin?.disassembled || tileRef?.wreck?.disassembled)) {
+    return { ok: false, reason: 'already_disassembled', sourceKey };
   }
 
   if (sourceKey) {
@@ -467,8 +529,14 @@ export function disassembleTarget(game, target, opts = null) {
     if (tileRef?.ruin) {
       tileRef.ruin.disassembled = true;
       tileRef.ruin.looted = true;
-      const world = game.worlds?.surface || game.getCurrentWorld?.();
       if (world) markTileDirty(world, tileRef);
+    }
+    if (tileRef?.wreck && typeof tileRef.wreck === 'object') {
+      tileRef.wreck.disassembled = true;
+      if (world) markTileDirty(world, tileRef);
+    }
+    if (wreckRef) {
+      wreckRef.scavengeDisassembled = true;
     }
   }
 
@@ -733,7 +801,7 @@ export function validateScavengeModPayload(raw) {
   if (!isPlainObj(src)) {
     return { ok: false, error: '[scavengeMod] section must be a plain object' };
   }
-  if (src.v !== undefined && (!isStrictFiniteNum(src.v) || src.v < 1 || src.v > 5)) {
+  if (src.v !== undefined && (!Number.isSafeInteger(src.v) || src.v < 1 || src.v > 5)) {
     return { ok: false, error: '[scavengeMod] invalid schema version v' };
   }
 
