@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.2.0
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.2.1
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：

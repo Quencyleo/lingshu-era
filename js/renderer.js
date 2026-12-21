@@ -4003,6 +4003,75 @@ export class PixelRenderer {
       ctx.fillStyle = isPhase2 ? '#fde047' : '#ffccd5';
       ctx.fillText(en.name, Math.floor(en.x), Math.floor(drawY - 12));
     }
+
+    // v3.2.1 招牌合击「撞星 · 引爆」旋转金色裂星印记 (en.starMarkTimer > 0)！
+    const starMarkT = Number(en.starMarkTimer) || 0;
+    if (starMarkT > 0 || en.starMarked) {
+      const rf = !!this._a11y?.reducedFlash;
+      const lowFx = !!this._a11y?.lowFx;
+      const urgent = starMarkT > 0 && starMarkT < 0.72;
+      const blink = urgent && !rf && (Math.floor(elapsed * 16) % 2 === 0);
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * (urgent ? 14 : 7));
+      const sx = Math.floor(en.x);
+      const hasIcons = isBurning || isSlowed || isShredded || isReflect;
+      const sy = Math.floor(drawY - (isBoss ? (hasIcons ? 40 : 32) : (hasIcons ? 28 : 20)) + Math.sin(elapsed * 5.2 + en.x * 0.04) * 1.5);
+      const starR = isBoss ? 9 : 7;
+
+      ctx.save();
+      // 敌怪身周鎏金裂星锁定四角标（混战中一眼锁定可引爆目标！）
+      const bx0 = Math.floor(en.x - dw * 0.46);
+      const by0 = Math.floor(drawY + dh * 0.16);
+      const bw0 = Math.max(16, Math.round(dw * 0.92));
+      const bh0 = Math.max(16, Math.round(dh * 0.74));
+      ctx.fillStyle = blink ? '#ffffff' : 'rgba(250, 204, 21, 0.88)';
+      ctx.fillRect(bx0, by0, 4, 1); ctx.fillRect(bx0, by0, 1, 4);
+      ctx.fillRect(bx0 + bw0 - 4, by0, 4, 1); ctx.fillRect(bx0 + bw0 - 1, by0, 1, 4);
+      ctx.fillRect(bx0, by0 + bh0 - 1, 4, 1); ctx.fillRect(bx0, by0 + bh0 - 4, 1, 4);
+      ctx.fillRect(bx0 + bw0 - 4, by0 + bh0 - 1, 4, 1); ctx.fillRect(bx0 + bw0 - 1, by0 + bh0 - 4, 1, 4);
+
+      // 头顶旋转发光金色裂星光环 + 八芒/四芒像素金星！
+      ctx.strokeStyle = blink ? '#ffffff' : `rgba(250, 204, 21, ${(0.58 + pulse * 0.36).toFixed(2)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, starR + 3 + pulse * 1.5, elapsed * 3.5, elapsed * 3.5 + Math.PI * 1.45);
+      ctx.stroke();
+
+      ctx.translate(sx, sy);
+      ctx.rotate(elapsed * (urgent ? 5.2 : 2.8));
+      // 深墨轮廓底星
+      ctx.fillStyle = '#090e16';
+      ctx.beginPath();
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4;
+        const rr = k % 2 === 0 ? (starR + 2) : (starR * 0.42 + 1);
+        const vx = Math.cos(a) * rr, vy = Math.sin(a) * rr;
+        if (k === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      // 炽金四芒主体
+      ctx.fillStyle = blink ? '#ffffff' : '#facc15';
+      ctx.beginPath();
+      for (let k = 0; k < 8; k++) {
+        const a = (k * Math.PI) / 4;
+        const rr = k % 2 === 0 ? starR : (starR * 0.38);
+        const vx = Math.cos(a) * rr, vy = Math.sin(a) * rr;
+        if (k === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+      }
+      ctx.closePath();
+      ctx.fill();
+      // 中心炽白星核
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-2, -2, 4, 4);
+      // 逆向环绕微星尘
+      if (!lowFx) {
+        ctx.rotate(-elapsed * 5.6);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(starR + 2, -1, 2, 2);
+        ctx.fillRect(-starR - 4, -1, 2, 2);
+      }
+      ctx.restore();
+    }
   }
 
   // ===== 六大势力地面攻城 Boss 背后光轮/武装底效 =====
@@ -4531,6 +4600,89 @@ export class PixelRenderer {
               ctx.fillRect(ex - 1, ey - 5, 2, 10);
               ctx.fillStyle = '#ffffff';
               ctx.fillRect(ex - 2, ey - 2, 4, 4);
+            }
+          }
+        }
+        ctx.restore();
+      } else if (ef.type === 'star_detonate' || ef.type === 'star_resonance') {
+        // v3.2.1 招牌合击「撞星 · 引爆」& 五连星爆共鸣璀璨金爆冲击波！
+        const isMega = ef.type === 'star_resonance' || !!ef.isResonance || (ef.chainCount || 0) >= 5;
+        const maxLife = ef.maxLife || (isMega ? 0.65 : 0.45);
+        const p = 1 - Math.max(0, Math.min(1, ef.life / maxLife));
+        const a = Math.max(0, 1 - p * 0.90);
+        const rad = (ef.radius || (isMega ? 210 : 115)) * (0.18 + 0.82 * p);
+        const rf = !!this._a11y?.reducedFlash;
+        const lowFx = !!this._a11y?.lowFx;
+        ctx.save();
+        if (Number.isFinite(ef.x) && Number.isFinite(ef.y) && rad > 2) {
+          // 璀璨金白内爆光晕
+          ctx.fillStyle = isMega
+            ? `rgba(250, 204, 21, ${(a * (rf ? 0.14 : 0.28)).toFixed(3)})`
+            : `rgba(254, 240, 138, ${(a * (rf ? 0.12 : 0.24)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad * 0.90, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 外层琥珀炽金主爆波环
+          ctx.strokeStyle = ef.color || '#f59e0b';
+          ctx.lineWidth = Math.max(2, (isMega ? 11 : 7.5) * (1 - p * 0.58));
+          ctx.globalAlpha = a * 0.92;
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // 中层耀金星轨环 + 五连星爆青玉共鸣外环
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = Math.max(1.5, (isMega ? 5 : 3.5) * (1 - p * 0.5));
+          ctx.globalAlpha = a;
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad * 0.78, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (isMega) {
+            ctx.strokeStyle = '#38f9d7';
+            ctx.lineWidth = Math.max(1.5, 4 * (1 - p * 0.5));
+            ctx.globalAlpha = a * 0.88;
+            ctx.beginPath();
+            ctx.arc(ef.x, ef.y, rad * 1.12, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // 中心旋转八芒鎏金爆星芒！
+          ctx.save();
+          ctx.translate(Math.floor(ef.x), Math.floor(ef.y));
+          ctx.rotate(p * 1.1);
+          const starOuter = rad * (isMega ? 0.72 : 0.62);
+          const starInner = rad * 0.16;
+          ctx.fillStyle = '#facc15';
+          ctx.globalAlpha = a * 0.85;
+          ctx.beginPath();
+          for (let k = 0; k < 16; k++) {
+            const ang = (k * Math.PI) / 8;
+            const rr = k % 2 === 0 ? starOuter : starInner;
+            const vx = Math.cos(ang) * rr, vy = Math.sin(ang) * rr;
+            if (k === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+          }
+          ctx.closePath();
+          ctx.fill();
+          // 炽白十字耀斑星芯
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = a;
+          const beam = Math.max(6, Math.round(starOuter * 0.78));
+          ctx.fillRect(-beam, -2, beam * 2, 4);
+          ctx.fillRect(-2, -beam, 4, beam * 2);
+          ctx.restore();
+
+          // 放射飞溅金白星碎像素
+          if (!lowFx) {
+            const cnt = isMega ? 16 : 10;
+            for (let k = 0; k < cnt; k++) {
+              const sa = (k * Math.PI * 2) / cnt + p * 0.55;
+              const sr = rad * (0.82 + (k % 3) * 0.14);
+              const sx = Math.floor(ef.x + Math.cos(sa) * sr);
+              const sy = Math.floor(ef.y + Math.sin(sa) * sr);
+              ctx.fillStyle = k % 3 === 0 ? '#ffffff' : (isMega && k % 4 === 1 ? '#38f9d7' : '#fde047');
+              ctx.fillRect(sx - 2, sy - 2, k % 2 === 0 ? 4 : 3, k % 2 === 0 ? 4 : 3);
             }
           }
         }
@@ -6590,8 +6742,8 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // ===== v2.5/v2.7 严格置顶 Boss 危险预警红圈 / 寒冰烈焰扇形 / 天雷柱 / 激光警戒线 (game.telegraphs) =====
-  // 永远绘制于所有装饰粒子（花瓣/孔明灯/雨雪/流萤/剑舞花雨/夜幕）之上，确保 100% 清晰可读！
+  // ===== v2.5/v2.7/v3.2.1 严格置顶 Boss 三色清晰几何预警（红扇斩 cone / 琥珀震荡环 ring / 紫红冲锋双轨 rail + circle/pillar/line） =====
+  // 永远绘制于所有装饰粒子（花瓣/孔明灯/雨雪/流萤/剑舞花雨/夜幕/秘境暗角）之上，确保 100% 清晰可读！
   _renderTelegraphs(ctx, telegraphs, elapsed) {
     ctx.save();
     for (const tg of telegraphs) {
@@ -6600,16 +6752,90 @@ export class PixelRenderer {
       const rem = Math.max(0, tg.timer ?? tg.life ?? 0);
       const prog = Math.max(0, Math.min(1, 1 - rem / total));
       const urgent = rem < 0.26;
-      const flash = urgent && !this._a11y?.reducedFlash && (Math.floor(elapsed * 22) % 2 === 0);
-      const shape = tg.shape || tg.type || 'circle';
+      const rf = !!this._a11y?.reducedFlash;
+      const flash = urgent && !rf && (Math.floor(elapsed * 22) % 2 === 0);
+      const shape = tg.shape || tg.kind || tg.type || 'circle';
       const isIce = tg.element === 'ice' || tg.color === '#38bdf8' || tg.color === '#7dd3fc';
       const isLightning = shape === 'pillar' || shape === 'lightning' || tg.element === 'lightning' || !!tg.pillar;
-      const baseRgb = isIce ? '56, 189, 248' : isLightning ? '250, 204, 21' : '239, 68, 68';
-      const rimCol = flash ? '#ffffff' : (isIce ? '#7dd3fc' : isLightning ? '#fef08a' : '#facc15');
-      const outerCol = isIce ? '#0ea5e9' : isLightning ? '#f59e0b' : '#ef4444';
+      const isAmberRing = shape === 'ring' || shape === 'donut';
+      const isMagentaRail = shape === 'rail' || shape === 'charge' || shape === 'corridor';
+      const baseRgb = isIce ? '56, 189, 248'
+        : isMagentaRail ? '217, 70, 239'
+        : (isAmberRing || isLightning) ? '245, 158, 11'
+        : '239, 68, 68';
+      const rimCol = flash ? '#ffffff'
+        : (isIce ? '#7dd3fc'
+          : isMagentaRail ? '#fb7185'
+          : (isAmberRing || isLightning) ? '#fef08a'
+          : '#facc15');
+      const outerCol = isIce ? '#0ea5e9'
+        : isMagentaRail ? '#d946ef'
+        : (isAmberRing || isLightning) ? '#f59e0b'
+        : '#ef4444';
 
-      if (shape === 'circle' || shape === 'pillar' || shape === 'lightning') {
-        const r = tg.radius || tg.range || 54;
+      if (shape === 'ring' || shape === 'donut') {
+        // v3.2.1 琥珀震荡环 (ring)：高对比琥珀金扩散震荡环（支持可选安全内圈 innerRadius / 满幅震荡环！）
+        if (!Number.isFinite(tg.x) || !Number.isFinite(tg.y)) continue;
+        const r = Math.max(12, tg.radius || tg.r || tg.range || 110);
+        const innerR = Math.max(0, Math.min(r - 10, tg.innerRadius || tg.innerR || 0));
+        const curR = innerR + (r - innerR) * prog;
+
+        // 琥珀半透危险带（若存在 innerR 用 evenodd 挖空安全中心）
+        ctx.fillStyle = `rgba(245, 158, 11, ${(0.14 + prog * 0.14).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
+        if (innerR > 0) ctx.arc(tg.x, tg.y, innerR, 0, Math.PI * 2, true);
+        ctx.fill(innerR > 0 ? 'evenodd' : 'nonzero');
+
+        // 实时充能推进环带（涨至外缘瞬间震荡引爆！）
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.18 + prog * 0.24).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, Math.max(innerR + 3, curR), 0, Math.PI * 2);
+        if (innerR > 0) ctx.arc(tg.x, tg.y, innerR, 0, Math.PI * 2, true);
+        ctx.fill(innerR > 0 ? 'evenodd' : 'nonzero');
+
+        // 深墨外描边 + 旋转虚线琥珀外环
+        ctx.strokeStyle = 'rgba(9, 14, 22, 0.80)';
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = outerCol;
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([7, 4]);
+        ctx.lineDashOffset = -elapsed * 28;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (innerR > 0) {
+          ctx.strokeStyle = 'rgba(9, 14, 22, 0.72)';
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(tg.x, tg.y, innerR, 0, Math.PI * 2); ctx.stroke();
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.arc(tg.x, tg.y, innerR, 0, Math.PI * 2); ctx.stroke();
+        }
+
+        // 亮金推进震波前沿 + 8 向放射震波刻度！
+        ctx.strokeStyle = rimCol;
+        ctx.lineWidth = urgent ? 3.2 : 2.2;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, Math.max(innerR + 3, curR), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = flash ? '#ffffff' : '#fbbf24';
+        ctx.lineWidth = 1.6;
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4 + elapsed * 0.6;
+          ctx.beginPath();
+          ctx.moveTo(tg.x + Math.cos(a) * (r - 6), tg.y + Math.sin(a) * (r - 6));
+          ctx.lineTo(tg.x + Math.cos(a) * (r + 4), tg.y + Math.sin(a) * (r + 4));
+          ctx.stroke();
+        }
+      } else if (shape === 'circle' || shape === 'pillar' || shape === 'lightning') {
+        if (!Number.isFinite(tg.x) || !Number.isFinite(tg.y)) continue;
+        const r = Math.max(8, tg.radius || tg.r || tg.range || 54);
         // 雷柱专属垂直贯天预警光柱（从天空垂落至危险圆心，极易预判躲避！）
         if (isLightning) {
           const colW = Math.max(6, Math.round(r * (0.28 + prog * 0.52)));
@@ -6661,45 +6887,111 @@ export class PixelRenderer {
         ctx.fillStyle = rimCol;
         ctx.fillRect(cx0 - 3, cy0, 7, 1);
         ctx.fillRect(cx0, cy0 - 3, 1, 7);
-      } else if (shape === 'cone') {
-        const r = tg.range || tg.radius || 155;
-        const ang = tg.angle || 0;
-        const half = (tg.spread || tg.arc || 0.78) * 0.5;
-        ctx.fillStyle = `rgba(${baseRgb}, ${(0.13 + prog * 0.14).toFixed(3)})`;
+      } else if (shape === 'cone' || shape === 'sector') {
+        // v3.2.1 红扇斩 (cone)：深墨描边猩红扇区 + 推进充能扇面 + 锐利前缘刀弧！
+        if (!Number.isFinite(tg.x) || !Number.isFinite(tg.y)) continue;
+        const r = Math.max(16, tg.range || tg.radius || tg.r || 155);
+        const ang = Number.isFinite(tg.angle) ? tg.angle : 0;
+        const half = Number.isFinite(tg.halfAngle)
+          ? Math.max(0.12, tg.halfAngle)
+          : (Math.max(0.24, tg.spread || tg.arc || 0.88) * 0.5);
+        ctx.fillStyle = `rgba(${baseRgb}, ${(0.14 + prog * 0.15).toFixed(3)})`;
         ctx.beginPath();
         ctx.moveTo(tg.x, tg.y);
         ctx.arc(tg.x, tg.y, r, ang - half, ang + half);
         ctx.closePath();
         ctx.fill();
         // 内部推进充能扇面
-        ctx.fillStyle = `rgba(${baseRgb}, ${(0.19 + prog * 0.25).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${baseRgb}, ${(0.20 + prog * 0.28).toFixed(3)})`;
         ctx.beginPath();
         ctx.moveTo(tg.x, tg.y);
         ctx.arc(tg.x, tg.y, Math.max(8, r * prog), ang - half, ang + half);
         ctx.closePath();
         ctx.fill();
-        // 暗墨描边 + 高亮外框
-        ctx.strokeStyle = 'rgba(9, 14, 22, 0.76)';
-        ctx.lineWidth = 4;
+        // 暗墨描边 + 猩红高亮外框 + 充能前缘弧
+        ctx.strokeStyle = 'rgba(9, 14, 22, 0.82)';
+        ctx.lineWidth = 4.2;
         ctx.beginPath();
         ctx.moveTo(tg.x, tg.y);
         ctx.arc(tg.x, tg.y, r, ang - half, ang + half);
         ctx.closePath();
         ctx.stroke();
+        ctx.strokeStyle = outerCol;
+        ctx.lineWidth = urgent ? 2.8 : 2.2;
+        ctx.beginPath();
+        ctx.moveTo(tg.x, tg.y);
+        ctx.arc(tg.x, tg.y, r, ang - half, ang + half);
+        ctx.closePath();
+        ctx.stroke();
+        // 充能前沿亮金弧线（满扇瞬间出斩！）
         ctx.strokeStyle = rimCol;
-        ctx.lineWidth = urgent ? 2.6 : 2;
+        ctx.lineWidth = urgent ? 2.6 : 1.8;
         ctx.beginPath();
-        ctx.moveTo(tg.x, tg.y);
-        ctx.arc(tg.x, tg.y, r, ang - half, ang + half);
-        ctx.closePath();
+        ctx.arc(tg.x, tg.y, Math.max(8, r * prog), ang - half, ang + half);
         ctx.stroke();
+      } else if (shape === 'rail' || shape === 'charge' || shape === 'corridor') {
+        // v3.2.1 紫红冲锋双轨 (rail)：平行紫红高能导轨 + 动态向前冲刺尖箭阵列 + 终点截停线！
+        const x1 = Number.isFinite(tg.x1) ? tg.x1 : (Number.isFinite(tg.x) ? tg.x : NaN);
+        const y1 = Number.isFinite(tg.y1) ? tg.y1 : (Number.isFinite(tg.y) ? tg.y : NaN);
+        if (!Number.isFinite(x1) || !Number.isFinite(y1)) continue;
+        const rawLen = (Number.isFinite(tg.x2) && Number.isFinite(tg.y2))
+          ? Math.hypot(tg.x2 - x1, tg.y2 - y1)
+          : (tg.length || tg.range || 280);
+        const len = Math.max(24, rawLen);
+        const ang = Number.isFinite(tg.angle)
+          ? tg.angle
+          : Math.atan2((tg.y2 ?? y1) - y1, (tg.x2 ?? x1 + len) - x1);
+        const halfW = Math.max(10, (tg.width || 42) * 0.5);
+        const w = halfW * 2;
+
+        ctx.save();
+        ctx.translate(x1, y1);
+        ctx.rotate(ang);
+        // 紫红半透冲锋通道底色
+        ctx.fillStyle = `rgba(217, 70, 239, ${(0.14 + prog * 0.16).toFixed(3)})`;
+        ctx.fillRect(0, -halfW, len, w);
+        // 内部充能扩张紫红带（随读条从起点推进至终点！）
+        ctx.fillStyle = `rgba(244, 63, 94, ${(0.16 + prog * 0.24).toFixed(3)})`;
+        ctx.fillRect(0, -halfW * 0.86, Math.max(4, len * prog), w * 0.86);
+
+        // 平行冲锋双轨（深墨加粗护边 + 紫红/绯红发光铁轨！）
+        ctx.fillStyle = 'rgba(9, 14, 22, 0.84)';
+        ctx.fillRect(0, -halfW - 2, len, 5);
+        ctx.fillRect(0, halfW - 3, len, 5);
+        ctx.fillStyle = flash ? '#ffffff' : '#d946ef';
+        ctx.fillRect(0, -halfW - 1, len, 3);
+        ctx.fillRect(0, halfW - 2, len, 3);
+        ctx.fillStyle = '#fb7185';
+        ctx.fillRect(0, -halfW + 1, len, 1);
+        ctx.fillRect(0, halfW - 2, len, 1);
+        // 终点冲锋截停横栏
+        ctx.fillStyle = 'rgba(9, 14, 22, 0.84)';
+        ctx.fillRect(len - 3, -halfW - 2, 5, w + 4);
+        ctx.fillStyle = rimCol;
+        ctx.fillRect(len - 2, -halfW, 3, w);
+
+        // 轨内向前疾进的紫白方向折箭（>>> 一眼看清冲锋走向！）
+        const step = 36;
+        const shift = (elapsed * 120) % step;
+        ctx.strokeStyle = flash ? '#ffffff' : '#f5d0fe';
+        ctx.lineWidth = 2;
+        const chevH = Math.min(11, halfW * 0.55);
+        for (let cx = shift + 10; cx < len - 10; cx += step) {
+          ctx.beginPath();
+          ctx.moveTo(cx - 7, -chevH);
+          ctx.lineTo(cx + 3, 0);
+          ctx.lineTo(cx - 7, chevH);
+          ctx.stroke();
+        }
+        ctx.restore();
       } else if (shape === 'line') {
-        const x1 = tg.x1 ?? tg.x ?? 0;
-        const y1 = tg.y1 ?? tg.y ?? 0;
-        const len = tg.length || tg.range || 240;
-        const ang = tg.angle !== undefined ? tg.angle : Math.atan2((tg.y2 ?? y1) - y1, (tg.x2 ?? x1 + len) - x1);
-        const x2 = tg.x2 ?? (x1 + Math.cos(ang) * len);
-        const y2 = tg.y2 ?? (y1 + Math.sin(ang) * len);
+        const x1 = Number.isFinite(tg.x1) ? tg.x1 : (Number.isFinite(tg.x) ? tg.x : NaN);
+        const y1 = Number.isFinite(tg.y1) ? tg.y1 : (Number.isFinite(tg.y) ? tg.y : NaN);
+        if (!Number.isFinite(x1) || !Number.isFinite(y1)) continue;
+        const len = Math.max(16, tg.length || tg.range || 240);
+        const ang = Number.isFinite(tg.angle) ? tg.angle : Math.atan2((tg.y2 ?? y1) - y1, (tg.x2 ?? x1 + len) - x1);
+        const x2 = Number.isFinite(tg.x2) ? tg.x2 : (x1 + Math.cos(ang) * len);
+        const y2 = Number.isFinite(tg.y2) ? tg.y2 : (y1 + Math.sin(ang) * len);
         // 严格对齐 entities.js 判定半宽 (tg.width || 34) * 0.5，做到像素级所见即所得！
         const halfW = (tg.width || 34) * 0.5;
         const w = halfW * 2;

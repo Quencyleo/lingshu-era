@@ -39,6 +39,11 @@ import('./expeditions.js')
   .then((m) => { _expeditionsMod = m; })
   .catch(() => { _expeditionsMod = null; });
 
+let _vehiclesMod = null;
+import('./vehicles.js')
+  .then((m) => { _vehiclesMod = m; })
+  .catch(() => { _vehiclesMod = null; });
+
 function getEcologyBridge(game) {
   return game?._ecologyMod || _ecologyMod;
 }
@@ -49,6 +54,10 @@ function getResonanceBridge(game) {
 
 function getExpeditionsBridge(game) {
   return game?._expeditionsMod || _expeditionsMod;
+}
+
+function getVehiclesBridge(game) {
+  return game?._vehiclesMod || _vehiclesMod;
 }
 
 function hasBlessingEntry(listOrMap, id) {
@@ -1307,6 +1316,133 @@ export function openStarterSupplyCrate(game, crate) {
     }
   }
 
+  // v3.2.1 开局 2 分钟「先遣灵能突击车」：解锁陆行战车并在箱旁空地刷出 1 辆即插即开的 3×3 武装战车（全件 paidFree:true 严防拆车白嫖！）
+  if (!Array.isArray(game.unlockedSystems)) game.unlockedSystems = [];
+  if (!game.unlockedSystems.includes('ground_vehicle')) {
+    game.unlockedSystems.push('ground_vehicle');
+  }
+  let starterVehicleId = null;
+  const existingStarterVeh = Array.isArray(game.vehicles?.vehicles)
+    ? game.vehicles.vehicles.find(v => v && v.name === '先遣灵能突击车')
+    : null;
+  if (!existingStarterVeh) {
+    let vehX = crate.x + 64;
+    let vehY = crate.y + 32;
+    if (w && Number.isFinite(crate.tx) && Number.isFinite(crate.ty)) {
+      const vSpot = findReachableSpawn(w, {
+        origin: { x: crate.x, y: crate.y },
+        target: { tx: crate.tx + 2, ty: crate.ty + 1 },
+        minTiles: 1,
+        maxTiles: 4,
+        clearanceRadius: 1,
+        avoidRock: true,
+        isHostile: false,
+      });
+      if (vSpot) {
+        vehX = vSpot.x;
+        vehY = vSpot.y;
+      }
+    }
+    const vehMod = getVehiclesBridge(game);
+    let createdVeh = null;
+    if (typeof vehMod?.createVehicle === 'function') {
+      try {
+        createdVeh = vehMod.createVehicle(game, {
+          preset: 'starter_rig',
+          name: '先遣灵能突击车',
+          x: vehX,
+          y: vehY,
+          free: true,
+        });
+      } catch (_) { createdVeh = null; }
+    }
+    if (!createdVeh) {
+      if (!game.vehicles || typeof game.vehicles !== 'object') {
+        game.vehicles = {
+          v: 1,
+          activeVehicleId: null,
+          nextVehicleSeq: 1,
+          vehicles: [],
+          orbitalShip: {
+            gridSize: 5, parts: {}, orbitStock: {}, launchesReceived: 0,
+            totalPowerGen: 0, totalPowerUse: 0, hullIntegrity: 100, warpReady: false,
+            dropPodsReady: 0, orbitalLanceCd: 0, starterBundleGranted: false,
+          },
+          stats: { vehiclesBuilt: 0, distanceDriven: 0, ramKills: 0, turretKills: 0, gunnerShots: 0, rocketsLaunched: 0 },
+        };
+      }
+      if (!Array.isArray(game.vehicles.vehicles)) game.vehicles.vehicles = [];
+      if (!Number.isSafeInteger(game.vehicles.nextVehicleSeq) || game.vehicles.nextVehicleSeq < 1) {
+        game.vehicles.nextVehicleSeq = game.vehicles.vehicles.length + 1;
+      }
+      if (game.vehicles.vehicles.length < 6) {
+        const specs = [
+          [0, 0, 'wheel', 140, null],
+          [1, 0, 'armor_plate', 260, 'headlight'],
+          [2, 0, 'wheel', 140, null],
+          [0, 1, 'spirit_engine', 180, null],
+          [1, 1, 'driver_seat', 160, 'auto_turret'],
+          [2, 1, 'battery_pack', 140, null],
+          [0, 2, 'wheel', 140, null],
+          [1, 2, 'cargo_box', 150, null],
+          [2, 2, 'wheel', 140, null],
+        ];
+        const parts = {};
+        for (const [gx, gy, partId, hp, roofPartId] of specs) {
+          const cell = { gx, gy, partId, hp, maxHp: hp, paidFree: true };
+          if (roofPartId) {
+            cell.roofPartId = roofPartId;
+            cell.roofPaidFree = true;
+          }
+          parts[`${gx},${gy}`] = cell;
+        }
+        createdVeh = {
+          id: `veh_${game.vehicles.nextVehicleSeq++}`,
+          name: '先遣灵能突击车',
+          gridSize: 3,
+          x: vehX,
+          y: vehY,
+          vx: 0,
+          vy: 0,
+          speed: 0,
+          angle: 0,
+          steer: 0,
+          energy: 160,
+          maxEnergy: 160,
+          lightsOn: true,
+          turretsOn: true,
+          gunnerPeerId: null,
+          gunnerName: null,
+          gunnerAimAngle: 0,
+          turretAngle: 0,
+          gunnerFireCd: 0,
+          gunnerFlash: 0,
+          parts,
+          cargo: {},
+          metrics: {
+            totalMassKg: 980, totalPowerW: 900, maxSpeedPx: 270, turnRate: 2.9,
+            maxEnergy: 160, cargoSlots: 12, hoverCount: 0, wheelCount: 4,
+            hasDriverSeat: true, hasWorkshop: false, hasTurret: true, turretCount: 1,
+            hasHeadlight: true, isHover: false, isStealth: false, armorHp: 1460, armorMaxHp: 1460,
+          },
+          ramCdMap: {},
+          turretCd: 0,
+        };
+        game.vehicles.vehicles.push(createdVeh);
+        if (game.vehicles.stats && typeof game.vehicles.stats === 'object') {
+          game.vehicles.stats.vehiclesBuilt = (game.vehicles.stats.vehiclesBuilt || 0) + 1;
+        }
+      }
+    }
+    if (createdVeh) {
+      starterVehicleId = createdVeh.id;
+      game.spawnParticles?.(createdVeh.x, createdVeh.y, '#38f9d7', 16, { gravity: 180, vyBias: -95 });
+      game.spawnFloat?.(createdVeh.x, createdVeh.y - 28, '🚙 先遣灵能突击车已就位！', '#38f9d7');
+    }
+  } else {
+    starterVehicleId = existingStarterVeh.id;
+  }
+
   // 物理爆出海量发光战利品（真库存结算：磁吸飞入掌门并触发五声音阶连击音效！）
   const drops = [
     ['ammo', 36],
@@ -1324,9 +1460,9 @@ export function openStarterSupplyCrate(game, crate) {
   game.effects?.push?.({ type: 'shockwave', x: crate.x, y: crate.y, radius: 110, life: 0.45, maxLife: 0.45, color: '#fbbf24' });
   game.spawnParticles?.(crate.x, crate.y, '#fbbf24', 22, { gravity: 240, vyBias: -120 });
   game.spawnFloat?.(crate.x, crate.y - 32, '💥 爆开旧世军火补给箱！', '#fbbf24');
-  game.toast?.('🎁 爆开【旧世军火补给箱】！获【符篆左轮枪】+【青冥御剑阵】+ 弹药补给，并架起首座自动箭塔！', 'good');
-  game.addLog?.('砸开宗门外围【旧世军火补给箱】，收获连发灵能手枪、御剑飞刃与首座先遣自动箭塔！', 'gold');
-  return { ok: true, grantedWeapons, turretPlaced, orbsSpawned: orbs.length };
+  game.toast?.('🎁 爆开【旧世军火补给箱】！获神装、自动箭塔与【先遣灵能突击车】（靠近按 [F] 上车撞星引爆）！', 'good');
+  game.addLog?.('砸开宗门外围【旧世军火补给箱】，收获连发灵能手枪、御剑飞刃、自动箭塔与即插即开【先遣灵能突击车】！', 'gold');
+  return { ok: true, grantedWeapons, turretPlaced, starterVehicleId, orbsSpawned: orbs.length };
 }
 
 export function damageStarterCrate(game, crate, dmg = 18) {
@@ -3214,6 +3350,8 @@ export function resetTransientCombatState(game) {
   game.lootDrops = [];
   game.dashMines = [];
   game.comboStreak = { count: 0, timer: 0, maxTimer: 5.5, best: 0, tier: 0 };
+  game._starDetonateCombo = 0;
+  game._starDetonateComboTimer = 0;
   game._lootCombo = 0;
   game._lootComboTimer = 0;
   game._lastLootDropTickSim = -1;
@@ -4869,16 +5007,18 @@ function checkBossPhase2(game, en) {
 // =========================================================================
 // Boss 地面预警攻击系统 (game.telegraphs + updateTelegraphs)
 // =========================================================================
-function spawnBossTelegraph(game, en, target) {
+export function spawnBossTelegraph(game, en, target, opts = null) {
+  if (!game || !en || !target) return null;
   if (!Array.isArray(game.telegraphs)) game.telegraphs = [];
-  if (game.telegraphs.length >= 10) return;
+  if (game.telegraphs.length >= 10) return null;
 
   const ang = Math.atan2(target.y - en.y, target.x - en.x);
   const windup = en.enraged ? 1.05 : 1.38;
   const dmg = Math.round(en.dmg * (en.enraged ? 1.3 : 1.1));
   const theme = en.siegeTheme || '';
+  const created = [];
   const pushTg = (obj) => {
-    game.telegraphs.push({
+    const entry = {
       timer: windup,
       maxTimer: windup,
       dmg,
@@ -4892,8 +5032,54 @@ function spawnBossTelegraph(game, en, target) {
       shape: obj.kind,
       spread: obj.halfAngle ? obj.halfAngle * 2 : undefined,
       element: obj.effectType === 'frost' ? 'ice' : obj.effectType,
-    });
+    };
+    game.telegraphs.push(entry);
+    created.push(entry);
   };
+
+  // v3.2.1 秘境魔将 / 守护山灵 / 常规表世界 Boss 三色清晰 0.9s 几何预警技（红扇斩 cone / 琥珀震荡环 ring / 紫红冲锋双轨 rail）
+  const explicitPattern = opts?.pattern;
+  const useTriPattern = explicitPattern === 'cone' || explicitPattern === 'ring' || explicitPattern === 'rail'
+    || !!en.isRiftBoss || !!en.isRiftEnemy || !!en.isGuardian
+    || (!theme && en.typeId !== 'boss_crystal_dragon' && en.typeId !== 'boss_deerclops' && en.typeId !== 'boss_cosmic_deity');
+
+  if (useTriPattern) {
+    const patterns = ['cone', 'ring', 'rail'];
+    const pat = (explicitPattern && patterns.includes(explicitPattern))
+      ? explicitPattern
+      : patterns[(en._tgTriStep = (en._tgTriStep ?? -1) + 1) % 3];
+    const crispWindup = 0.9;
+    if (pat === 'cone') {
+      pushTg({
+        kind: 'cone',
+        x: en.x, y: en.y,
+        angle: ang, halfAngle: 0.52, radius: 225,
+        timer: crispWindup, maxTimer: crispWindup,
+        color: '#ef4444', effectType: 'slash', label: '红扇斩',
+      });
+    } else if (pat === 'ring') {
+      pushTg({
+        kind: 'ring',
+        x: en.x, y: en.y,
+        innerRadius: 56, radius: 176, outerRadius: 176,
+        timer: crispWindup, maxTimer: crispWindup,
+        color: '#f59e0b', effectType: 'fire', label: '琥珀震荡环',
+      });
+    } else {
+      const railLen = 320;
+      pushTg({
+        kind: 'rail',
+        x: en.x, y: en.y,
+        x2: en.x + Math.cos(ang) * railLen,
+        y2: en.y + Math.sin(ang) * railLen,
+        angle: ang, length: railLen, width: 48, railGap: 20,
+        timer: crispWindup, maxTimer: crispWindup,
+        color: '#d946ef', effectType: 'charge', label: '紫红冲锋双轨',
+      });
+    }
+    game.audio?.play?.('boss_telegraph');
+    return created[0] || null;
+  }
 
   if (en.typeId === 'boss_crystal_dragon') {
     en._tgStep = ((en._tgStep || 0) + 1) % 2;
@@ -5006,6 +5192,12 @@ function detonateTelegraph(game, tg) {
     if (tg.kind === 'circle') {
       return Math.hypot(ex - tg.x, ey - tg.y) <= (tg.radius || 68);
     }
+    if (tg.kind === 'ring') {
+      const d = Math.hypot(ex - tg.x, ey - tg.y);
+      const inner = Number.isFinite(tg.innerRadius) ? tg.innerRadius : 52;
+      const outer = Number.isFinite(tg.outerRadius) ? tg.outerRadius : (tg.radius || 176);
+      return d >= inner && d <= outer;
+    }
     if (tg.kind === 'cone') {
       const dist = Math.hypot(ex - tg.x, ey - tg.y);
       if (dist > (tg.radius || 220)) return false;
@@ -5013,8 +5205,8 @@ function detonateTelegraph(game, tg) {
       if (diff > Math.PI) diff = Math.PI * 2 - diff;
       return diff <= (tg.halfAngle || 0.45);
     }
-    if (tg.kind === 'line') {
-      const halfW = (tg.width || 34) * 0.5;
+    if (tg.kind === 'line' || tg.kind === 'rail') {
+      const halfW = (tg.width || (tg.kind === 'rail' ? 48 : 34)) * 0.5;
       return pointToSegmentDist(ex, ey, tg.x, tg.y, tg.x2 ?? tg.x, tg.y2 ?? tg.y) <= halfW;
     }
     return false;
@@ -5024,19 +5216,44 @@ function detonateTelegraph(game, tg) {
   game.addScreenShake?.(6.2);
   if (tg.effectType === 'lightning' || tg.effectType === 'cosmic') {
     game.audio?.play?.('lightning');
-  } else if (tg.effectType === 'fire') {
+  } else if (tg.effectType === 'fire' || tg.effectType === 'charge') {
     game.audio?.play?.('cannon');
+  } else if (tg.effectType === 'slash') {
+    game.audio?.play?.('dash');
   } else {
     game.audio?.play?.('magic');
   }
 
-  if (tg.kind === 'line') {
+  if (tg.kind === 'line' || tg.kind === 'rail') {
     const x2 = tg.x2 ?? tg.x, y2 = tg.y2 ?? tg.y;
-    game.effects.push({ type: 'lightning', x1: tg.x, y1: tg.y, x2, y2, life: 0.34, color: col });
-    game.effects.push({ type: 'lightning', x1: tg.x, y1: tg.y - 2, x2, y2: y2 - 2, life: 0.22, color: '#ffffff' });
+    const ang = Number.isFinite(tg.angle) ? tg.angle : Math.atan2(y2 - tg.y, x2 - tg.x);
+    if (tg.kind === 'rail') {
+      const gap = (tg.railGap || 20) * 0.5;
+      const px = -Math.sin(ang) * gap;
+      const py = Math.cos(ang) * gap;
+      game.effects.push({ type: 'lightning', x1: tg.x + px, y1: tg.y + py, x2: x2 + px, y2: y2 + py, life: 0.36, color: col });
+      game.effects.push({ type: 'lightning', x1: tg.x - px, y1: tg.y - py, x2: x2 - px, y2: y2 - py, life: 0.36, color: col });
+      if (tg.sourceEnemy && tg.sourceEnemy.hp > 0) {
+        const cw = game.getCurrentWorld?.();
+        if (cw) {
+          moveEntity(cw, tg.sourceEnemy, (x2 - tg.sourceEnemy.x) * 0.72, (y2 - tg.sourceEnemy.y) * 0.72, false, true);
+        }
+      }
+    } else {
+      game.effects.push({ type: 'lightning', x1: tg.x, y1: tg.y, x2, y2, life: 0.34, color: col });
+      game.effects.push({ type: 'lightning', x1: tg.x, y1: tg.y - 2, x2, y2: y2 - 2, life: 0.22, color: '#ffffff' });
+    }
     for (let s = 0; s <= 4; s++) {
       const t = s / 4;
       game.spawnParticles(tg.x + (x2 - tg.x) * t, tg.y + (y2 - tg.y) * t, col, 5, { gravity: 180, vyBias: -80 });
+    }
+  } else if (tg.kind === 'ring') {
+    const rOut = tg.outerRadius || tg.radius || 176;
+    game.effects.push({ type: 'shockwave', x: tg.x, y: tg.y, radius: rOut, life: 0.45, maxLife: 0.45, color: col });
+    game.effects.push({ type: 'shockwave', x: tg.x, y: tg.y, radius: tg.innerRadius || 56, life: 0.35, maxLife: 0.35, color: '#fef08a' });
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      game.spawnParticles(tg.x + Math.cos(a) * (rOut * 0.7), tg.y + Math.sin(a) * (rOut * 0.7), col, 3, { gravity: 160, vyBias: -70 });
     }
   } else if (tg.kind === 'cone') {
     const midX = tg.x + Math.cos(tg.angle || 0) * ((tg.radius || 220) * 0.55);
@@ -5597,6 +5814,9 @@ export function updateCombatAndEnemies(game, dt) {
     }
     en.atkCd = Math.max(0, en.atkCd - dt);
     en.specialCd = Math.max(0, en.specialCd - dt);
+    if ((en.starMarkTimer || 0) > 0) {
+      en.starMarkTimer = Math.max(0, en.starMarkTimer - dt);
+    }
     en.hitFlash = Math.max(0, (en.hitFlash || 0) - dt);
     en.hitFlashTimer = Math.max(0, (en.hitFlashTimer || 0) - dt);
     en.shredTimer = Math.max(0, (en.shredTimer || 0) - dt);
@@ -6031,7 +6251,14 @@ export function updateCombatAndEnemies(game, dt) {
           consumedByEntity = true;
           break;
         }
-        damageEnemy(game, en, pr.dmg, pr.color, pr.x, pr.y, { fromPlayer: pr.from === 'player', isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
+        damageEnemy(game, en, pr.dmg, pr.color, pr.x, pr.y, {
+          fromPlayer: pr.from === 'player',
+          fromAlly: pr.from === 'ally' || !!pr.sourceVehicleId,
+          fromVehicleTurret: !!pr.sourceVehicleId || pr.kind === 'vehicle_gunner' || pr.kind === 'vehicle_turret',
+          sourceVehicleId: pr.sourceVehicleId || null,
+          isCrit: !!pr.isCrit,
+          affixSnap: pr.affixSnap,
+        });
         if (pr.burn) en.burnTimer = Math.max(en.burnTimer, pr.burn);
         if (pr.pierce > 0) {
           pr.pierce -= 1;
@@ -6167,7 +6394,11 @@ export function updateCombatAndEnemies(game, dt) {
     }
   }
 
-  // v3.2.0 闪避留雷引爆推进
+  // v3.2.0/v3.2.1 闪避留雷引爆推进 + 撞星连爆窗口衰减
+  if ((game._starDetonateComboTimer || 0) > 0) {
+    game._starDetonateComboTimer = Math.max(0, game._starDetonateComboTimer - dt);
+    if (game._starDetonateComboTimer <= 0) game._starDetonateCombo = 0;
+  }
   updateDashMines(game, dt);
 
   // 清理被护山雷击反制阵或闪避灵雷击杀的敌怪
@@ -7075,6 +7306,17 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   // 检查镇界妖王二阶段狂暴触发！
   checkBossPhase2(game, enemy);
 
+  // v3.2.1 招牌合击「撞星 · 引爆」：车载炮塔/副驾炮手或主角武器命中带裂星印记敌怪时触发 115px 金色连锁爆破，5 连爆激发全屏「星爆共鸣」！
+  if (
+    (enemy.starMarkTimer || 0) > 0 &&
+    !opts?.fromVehicleRam &&
+    !opts?.isStarDetonate &&
+    (opts?.fromPlayer || opts?.fromAlly || opts?.fromVehicleTurret || opts?.sourceVehicleId) &&
+    finalDmg > 0
+  ) {
+    triggerStarDetonate(game, enemy, finalDmg, opts);
+  }
+
   if (enemy.hp <= 0) {
     // 淬炼词条【swift_wind 疾风连斩】：仅掌门本人击杀敌人时触发 +35% 移速爆发持续 2s（排除友军击杀）
     if (opts?.fromPlayer && game.player && activeAffixes?.has('swift_wind')) {
@@ -7085,18 +7327,140 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   }
 }
 
-// v3.0/v3.1.1 陆行灵能战车高速碾压结算（P1-15：单一权威扣血与击杀结算并立即清出活体列表，绝不双计击杀！）
+// v3.2.1 招牌合击「撞星 · 引爆」（115px 金色爆破 + 连锁引爆邻近裂星印记 + 5 连爆触发全屏「星爆共鸣」！）
+export function triggerStarDetonate(game, enemy, baseDmg = 36, opts = null) {
+  if (!game || !enemy || !(enemy.starMarkTimer > 0)) {
+    return { ok: false, triggered: false, chainCount: game?._starDetonateCombo || 0, resonance: false };
+  }
+  const depth = Math.floor(Number(opts?.depth) || 0);
+  if (depth >= 12) {
+    enemy.starMarkTimer = 0;
+    return { ok: false, triggered: false, chainCount: game?._starDetonateCombo || 0, resonance: false };
+  }
+
+  // 立即消费当前印记，100% 杜绝递归自环！
+  enemy.starMarkTimer = 0;
+  game._starDetonateCombo = (game._starDetonateCombo || 0) + 1;
+  game._starDetonateComboTimer = 4.5;
+  const comboNow = game._starDetonateCombo;
+  const detRadius = 115;
+  const detDmg = Math.max(38, Math.round((Number(baseDmg) || 36) * 1.15 + 24));
+  const ex = enemy.x, ey = enemy.y;
+
+  game.audio?.play?.('crit_crunch');
+  game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.035);
+  game.addScreenShake?.(5.5);
+  game.effects?.push?.({
+    type: 'star_detonate',
+    x: ex, y: ey,
+    radius: detRadius,
+    life: 0.48, maxLife: 0.48,
+    color: '#fde047',
+    chainCount: comboNow,
+  });
+  game.effects?.push?.({
+    type: 'shockwave',
+    x: ex, y: ey,
+    radius: detRadius,
+    life: 0.38, maxLife: 0.38,
+    color: '#fbbf24',
+  });
+  game.spawnParticles?.(ex, ey, '#fde047', 16, { gravity: 180, vyBias: -105 });
+  game.spawnParticles?.(ex, ey, '#38f9d7', 8, { gravity: 150, vyBias: -85 });
+  game.spawnFloat?.(ex, ey - 26, `✦ 撞星引爆 ×${comboNow}！`, '#fde047');
+
+  const curList = game.getCurrentEnemies?.() || [];
+  // 先收集 115px 内同样带有裂星印记的邻居用于连锁引爆
+  const chainMarked = [];
+  for (const other of curList) {
+    if (!other || other === enemy || other.hp <= 0) continue;
+    if (Math.hypot(other.x - ex, other.y - ey) <= detRadius) {
+      if ((other.starMarkTimer || 0) > 0) chainMarked.push(other);
+    }
+  }
+
+  // 对目标本体（若仍存活）与 115px 范围内全部敌怪结算额外星爆伤害
+  if (enemy.hp > 0) {
+    damageEnemy(game, enemy, detDmg, '#fde047', ex, ey, {
+      fromPlayer: true, isStarDetonate: true, isChain: true, isHeavy: true,
+    });
+  }
+  for (const other of curList) {
+    if (!other || other === enemy || other.hp <= 0) continue;
+    if (Math.hypot(other.x - ex, other.y - ey) <= detRadius) {
+      damageEnemy(game, other, detDmg, '#fde047', ex, ey, {
+        fromPlayer: true, isStarDetonate: true, isChain: true, isHeavy: true,
+      });
+    }
+  }
+
+  // 连续引爆达 5 的倍数 → 触发全屏震撼「星爆共鸣」冲击波与 combo_milestone 音效！
+  let resonanceTriggered = false;
+  if (comboNow > 0 && comboNow % 5 === 0) {
+    resonanceTriggered = true;
+    const resRadius = 280;
+    const resDmg = Math.max(65, Math.round(detDmg * 1.35));
+    game.audio?.play?.('combo_milestone', { tier: 3, count: comboNow });
+    game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.05);
+    game.addScreenShake?.(9.0);
+    game.effects?.push?.({
+      type: 'star_detonate',
+      x: ex, y: ey,
+      radius: resRadius,
+      life: 0.65, maxLife: 0.65,
+      color: '#fef08a',
+      isResonance: true,
+      chainCount: comboNow,
+    });
+    game.effects?.push?.({
+      type: 'shockwave',
+      x: ex, y: ey,
+      radius: resRadius,
+      life: 0.55, maxLife: 0.55,
+      color: '#38f9d7',
+    });
+    game.spawnFloat?.(ex, ey - 42, '🌟 星爆共鸣！', '#fef08a');
+    game.toast?.('🌟 五连星爆共鸣！苍穹裂星震荡全屏！', 'gold');
+    for (const other of curList) {
+      if (!other || other === enemy || other.hp <= 0) continue;
+      if (Math.hypot(other.x - ex, other.y - ey) <= resRadius) {
+        damageEnemy(game, other, resDmg, '#fef08a', ex, ey, {
+          fromPlayer: true, isStarDetonate: true, isChain: true, isHeavy: true,
+        });
+      }
+    }
+  }
+
+  // 递归连锁引爆邻近带裂星印记的敌怪（即便已被上一跳炸残也引爆星爆冲击波！）
+  for (const nextMarked of chainMarked) {
+    if ((nextMarked.starMarkTimer || 0) > 0) {
+      const sub = triggerStarDetonate(game, nextMarked, detDmg, { ...opts, depth: depth + 1 });
+      if (sub?.resonance) resonanceTriggered = true;
+    }
+  }
+
+  return {
+    ok: true,
+    triggered: true,
+    dmg: detDmg,
+    chainCount: game._starDetonateCombo,
+    resonance: resonanceTriggered,
+  };
+}
+
+// v3.0/v3.2.1 陆行灵能战车高速碾压结算（P1-15 单次击杀结算 + 招牌合击「撞星 · 裂星印记」2.5s！）
 export function resolveVehicleRamHit(game, vehicle, enemy, impactSpeed, massKg = 600) {
   if (!game || !enemy || enemy.hp <= 0 || enemy._deathSettled || (enemy.dropPodTimer || 0) > 0) {
-    return { ok: false, dmg: 0, killed: false, deathSettled: false };
+    return { ok: false, dmg: 0, killed: false, deathSettled: false, starMarked: false };
   }
   const spd = Math.abs(Number(impactSpeed) || 0);
   const mass = Math.max(150, Number(massKg) || 600);
   const dmg = Math.min(240, Math.max(12, Math.round(0.025 * mass * spd)));
   const vx = vehicle?.x ?? game.player?.x ?? enemy.x;
   const vy = vehicle?.y ?? game.player?.y ?? enemy.y;
-  damageEnemy(game, enemy, dmg, '#f59e0b', vx, vy, { fromPlayer: true, isHeavy: dmg >= 60 });
+  damageEnemy(game, enemy, dmg, '#f59e0b', vx, vy, { fromPlayer: true, fromVehicleRam: true, isHeavy: dmg >= 60 });
   const killed = enemy.hp <= 0;
+  let starMarked = false;
   if (killed) {
     const curList = game.getCurrentEnemies?.();
     if (Array.isArray(curList)) {
@@ -7104,6 +7468,12 @@ export function resolveVehicleRamHit(game, vehicle, enemy, impactSpeed, massKg =
       if (idx !== -1) curList.splice(idx, 1);
     }
   } else {
+    // 撞击挂上 2.5s 金色裂星印记（副驾炮塔/主驾补刀即触发「撞星·引爆」连锁金爆！）
+    enemy.starMarkTimer = Math.max(enemy.starMarkTimer || 0, 2.5);
+    enemy.starMarkMaxTimer = 2.5;
+    starMarked = true;
+    game.spawnParticles?.(enemy.x, enemy.y - 10, '#fde047', 6, { gravity: 140, vyBias: -75 });
+    game.spawnFloat?.(enemy.x, enemy.y - 26, '✦ 裂星印记', '#fde047');
     const ang = Math.atan2(enemy.y - vy, enemy.x - vx);
     enemy.kbVx = (enemy.kbVx || 0) + Math.cos(ang) * (enemy.isBoss ? 85 : 240);
     enemy.kbVy = (enemy.kbVy || 0) + Math.sin(ang) * (enemy.isBoss ? 85 : 240);
@@ -7111,7 +7481,7 @@ export function resolveVehicleRamHit(game, vehicle, enemy, impactSpeed, massKg =
   }
   game.audio?.play?.('vehicle_ram');
   ScavengeMod.emitSoundWave(game, enemy.x, enemy.y, Math.min(460, Math.round(180 + dmg * 1.4)), 'vehicle');
-  return { ok: true, dmg, killed, deathSettled: !!enemy._deathSettled };
+  return { ok: true, dmg, killed, deathSettled: !!enemy._deathSettled, starMarked };
 }
 
 // v3.0/v3.1.1 陆行战车车载自动炮塔开火结算（P1-15：规范友方弹道归属 from:'ally' + DDA 连续线段碰撞实扣敌血！）

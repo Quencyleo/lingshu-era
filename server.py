@@ -1978,7 +1978,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.2.0",
+                "version": "3.2.1",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,
                 "publicLlm": ALLOW_PUBLIC_LLM,

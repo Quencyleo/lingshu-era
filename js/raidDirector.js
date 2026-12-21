@@ -8,6 +8,7 @@ import { createEnemy } from './entities.js';
 import * as PassSiegeMod from './passSiege.js';
 import * as FormationMod from './formation.js';
 import * as Kinship from './kinship.js';
+import * as MegastructuresMod from './megastructures.js';
 
 // 运行时可选模块绑定（避免与同波次新建模块形成循环/提前静态导入依赖）
 const _bound = {
@@ -17,14 +18,6 @@ const _bound = {
   scavengeMod: null,
   anatomy: null,
 };
-
-// 非阻塞懒加载兜底：即使独立测试或外部入口未调用 bindRaidDirectorModules，仍可访问权威 Megastructures.spawnCrashWreck
-let _lazyMegastructuresMod = null;
-try {
-  import('./megastructures.js')
-    .then((m) => { _lazyMegastructuresMod = m; })
-    .catch(() => null);
-} catch (_) {}
 
 export function bindRaidDirectorModules({
   orbitalDescent = null,
@@ -45,14 +38,13 @@ function getOrbitalDescentMod(game) {
 }
 
 function getMegastructuresMod(game) {
-  return game?._megastructuresMod || _bound.megastructures || _lazyMegastructuresMod || null;
+  return game?._megastructuresMod || _bound.megastructures || MegastructuresMod;
 }
 
 function getRailcannonAuthMod(game) {
   if (typeof game?._megastructuresMod?.fireOrbitalRailcannon === 'function') return game._megastructuresMod;
   if (typeof _bound.megastructures?.fireOrbitalRailcannon === 'function') return _bound.megastructures;
-  if (typeof _lazyMegastructuresMod?.fireOrbitalRailcannon === 'function') return _lazyMegastructuresMod;
-  return null;
+  return MegastructuresMod;
 }
 
 function isDefenseGridPowered(game) {
@@ -375,7 +367,9 @@ function findCompletedRailcannons(game) {
   const cannons = [];
   const seen = new Set();
 
-  const pushCannon = (id, tx, ty, structure = null) => {
+  // P1-08：严拒无主结构记录的孤儿 orbital_railcannon 地块（structure 必须为规范 megastructures.js 活态结构对象！）
+  const pushCannon = (id, tx, ty, structure) => {
+    if (!structure || typeof structure !== 'object') return;
     if (!Number.isFinite(tx) || !Number.isFinite(ty)) return;
     const ix = Math.floor(tx);
     const iy = Math.floor(ty);
@@ -403,39 +397,14 @@ function findCompletedRailcannons(game) {
 
   for (const s of list) {
     if (!isMegastructureAlive(s)) continue;
-    const kind = s.kind || s.type || s.defId || s.buildingId || s.id;
-    if (kind !== 'orbital_railcannon') continue;
-    if (!isMegastructureCommissioned(s)) continue;
+    if (s.kind !== 'orbital_railcannon') continue;
+    if (s.commissioned !== true) continue;
     const center = resolveMegastructureCenter(s);
     if (!center) continue;
     const uniqueId = (typeof s.id === 'string' && s.id && s.id !== 'orbital_railcannon')
       ? s.id
       : (s.uid || s.instanceId || s.structureId || null);
     pushCannon(uniqueId, center.tx, center.ty, s);
-  }
-
-  const world = game?.worlds?.surface;
-  if (world?._buildingCoords && typeof world._buildingCoords[Symbol.iterator] === 'function') {
-    for (const key of world._buildingCoords) {
-      if (typeof key !== 'string') continue;
-      const [sx, sy] = key.split(',').map(Number);
-      if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue;
-      const tile = typeof WorldMod.getTile === 'function' ? WorldMod.getTile(world, sx, sy, false) : world.tiles?.[sy]?.[sx];
-      const b = tile?.building;
-      if (!b || b.id !== 'orbital_railcannon' || b.blueprint || b.isBlueprint || b.hostile || !(Number(b.hp) > 0)) continue;
-      if (typeof b.commissioned === 'boolean') {
-        if (!b.commissioned) continue;
-      } else if (b.stage !== undefined && Number(b.stage) < 3) {
-        continue;
-      }
-      const cx = Number.isFinite(b.anchorTx)
-        ? b.anchorTx + Math.floor((Number.isFinite(b.width) ? b.width : 3) / 2)
-        : (Number.isFinite(b.centerTx) ? b.centerTx : (Number.isFinite(b.originTx) ? b.originTx + 1 : sx));
-      const cy = Number.isFinite(b.anchorTy)
-        ? b.anchorTy + Math.floor((Number.isFinite(b.height) ? b.height : 3) / 2)
-        : (Number.isFinite(b.centerTy) ? b.centerTy : (Number.isFinite(b.originTy) ? b.originTy + 1 : sy));
-      pushCannon(b.megaId || b.structureId || b.instanceId || null, cx, cy, null);
-    }
   }
   return cannons;
 }
@@ -1291,7 +1260,7 @@ export function fireRailcannonAtScout(game, opts = {}) {
   const target = ev.orbitalScout || ev.vanguardFlagship;
   if (!target) return { ok: false, reason: 'no_orbital_target' };
 
-  const cannons = findCompletedRailcannons(game);
+  const cannons = findCompletedRailcannons(game).filter((c) => c && c.structure && typeof c.structure === 'object');
   if (cannons.length === 0 && !opts.force) {
     const message = '尚未竣工【九霄乾坤拒止巨炮】！';
     if (!opts.silent) game.toast?.(message, 'warn');
@@ -1300,12 +1269,15 @@ export function fireRailcannonAtScout(game, opts = {}) {
 
   const rawDmg = Math.max(120, Math.round((opts.dmg || 280) * Math.max(1, cannons.length * 0.85)));
   const authMod = getRailcannonAuthMod(game);
-  const hasMegaStructure = cannons.some((c) => c.structure && typeof c.structure === 'object');
   let firedMegaId = null;
   let firedViaAuth = false;
 
-  if (hasMegaStructure && authMod) {
-    // 唯一权威事务：防御回路供电 ≥ 25% + 蓄能 ≥ 100 + 原子清空 charge = 0 & totalShotsFired += 1
+  if (!opts.force || cannons.length > 0) {
+    // P1-08 唯一权威事务：强制经 Megastructures.fireOrbitalRailcannon 校验防御供电（gen > 0 且 >= 25%）与蓄能 >= 100，
+    // 原子清零 charge = 0 并计次 +1，彻底杜绝孤儿炮格 / 0 电 / 0 充能绕过！
+    if (typeof authMod?.fireOrbitalRailcannon !== 'function') {
+      return { ok: false, reason: 'railcannon_auth_unavailable' };
+    }
     const fireRes = authMod.fireOrbitalRailcannon(game, ev.actId, {
       damage: rawDmg,
       skipOrbitalApply: true,
@@ -1323,26 +1295,6 @@ export function fireRailcannonAtScout(game, opts = {}) {
     }
     firedMegaId = fireRes.megaId || null;
     firedViaAuth = true;
-  } else if (!opts.force) {
-    // 无外部模块绑定时的同源严检兜底：同样严格校验防御电网供电与满蓄能，绝不绕过！
-    if (!isDefenseGridPowered(game)) {
-      const message = '灵能电网供电不足（防御回路需 ≥ 25% 供电），九霄乾坤拒止巨炮无法开火！';
-      if (!opts.silent) game.toast?.(message, 'warn');
-      return { ok: false, reason: 'no_power', message };
-    }
-    if (hasMegaStructure) {
-      const ready = cannons.find(
-        (c) => c.structure && (Number(c.structure.charge) || 0) >= (c.structure.maxCharge || 100) - 0.01
-      );
-      if (!ready) {
-        const maxFound = cannons.reduce((best, c) => Math.max(best, Number(c.structure?.charge) || 0), 0);
-        const message = `九霄乾坤拒止巨炮尚在蓄能中（当前 ${Math.floor(maxFound)}/100），请稍候！`;
-        if (!opts.silent) game.toast?.(message, 'warn');
-        return { ok: false, reason: 'charging', charge: maxFound, maxCharge: 100, message };
-      }
-      ready.structure.charge = 0;
-      firedMegaId = ready.structure.id || ready.id;
-    }
   }
 
   const shooter = (firedMegaId && cannons.find((c) => c.id === firedMegaId || c.structure?.id === firedMegaId))
@@ -1740,12 +1692,13 @@ function stepActiveOffworld(game, st, dt) {
     sc.orbitY = Math.round(sect.y + Math.sin(sc.orbitAngle) * 180 - 140);
     sc.scanProgress = clamp((sc.scanProgress || 0) + dt * 1.4, 0, 100);
 
-    // 若已建成【九霄乾坤拒止巨炮】且防御电网供电达标、巨炮蓄满 100%，自动齐射轰击高轨侦察阵列！
+    // 若已建成【九霄乾坤拒止巨炮】且防御电网供电达标、规范巨构蓄满 100%，自动齐射轰击高轨侦察阵列（严拒孤儿炮格！）
     const cannons = findCompletedRailcannons(game);
     if (cannons.length > 0 && isDefenseGridPowered(game)) {
       sc.railcannonCharge = Math.min(4.0, (sc.railcannonCharge || 0) + dt);
       const readyCannon = cannons.find(
-        (c) => !c.structure || (Number(c.structure.charge) || 0) >= (c.structure.maxCharge || 100) - 0.01
+        (c) => c && c.structure && typeof c.structure === 'object'
+          && (Number(c.structure.charge) || 0) >= (c.structure.maxCharge || 100) - 0.01
       );
       if (readyCannon && sc.railcannonCharge >= 4.0) {
         sc.railcannonCharge = 0;
@@ -1779,14 +1732,15 @@ function stepActiveOffworld(game, st, dt) {
       }
     }
 
-    // 若有拒止巨炮在线且供电满蓄，同步持续支援轰击星海先遣母舰（未联动 OrbitalDescent 时避免争抢充能）
+    // 若有拒止巨炮在线且供电满蓄，同步持续支援轰击星海先遣母舰（未联动 OrbitalDescent 时避免争抢充能；严拒孤儿炮格！）
     const vf = ev.vanguardFlagship;
     if (vf && !vf.destroyed && !ev.linkedOrbitalDescent) {
       const cannons = findCompletedRailcannons(game);
       if (cannons.length > 0 && isDefenseGridPowered(game)) {
         vf.railcannonCharge = Math.min(4.5, (vf.railcannonCharge || 0) + dt);
         const readyCannon = cannons.find(
-          (c) => !c.structure || (Number(c.structure.charge) || 0) >= (c.structure.maxCharge || 100) - 0.01
+          (c) => c && c.structure && typeof c.structure === 'object'
+            && (Number(c.structure.charge) || 0) >= (c.structure.maxCharge || 100) - 0.01
         );
         if (readyCannon && vf.railcannonCharge >= 4.5) {
           vf.railcannonCharge = 0;

@@ -109,6 +109,8 @@ export class UIManager {
     this._lastRaidRibbonSig = '';
     this._lastVehicleHudSig = '';
     this._lastRiftRibbonSig = '';
+    this._lastRiftVictorySig = '';
+    this._dismissedRiftVictoryKey = '';
     this._lastDownedSig = '';
     this._lastBlessingSig = '';
     this.radialWheelOpen = false;
@@ -6478,14 +6480,42 @@ export class UIManager {
     return false;
   }
 
+  restartRiftExpedition(targetTier) {
+    const g = this.game;
+    if (!g || !g.running) return false;
+    const curTier = Math.max(1, Math.min(5, Math.floor(Number(g.expeditions?.tier) || 1)));
+    const tier = Math.max(1, Math.min(5, Math.floor(Number(targetTier) || curTier)));
+    // 一键续刷前无损收缴地面未拾取的秘境 Boss 爆装，避免玩家手速太快漏捡珍宝
+    try { Entities.flushUncollectedLootDrops?.(g, { silent: true }); } catch (_) {}
+    const res = Expeditions.startRiftExpedition?.(g, tier);
+    if (res && res.ok) {
+      this._lastRiftRibbonSig = '';
+      this._lastRiftVictorySig = '';
+      this._lastBlessingSig = '';
+      this._dismissedRiftVictoryKey = '';
+      document.getElementById('riftVictoryBanner')?.classList.add('hidden');
+      const toastWrap = document.getElementById('toastContainer');
+      if (toastWrap && toastWrap.style.marginTop) toastWrap.style.marginTop = '';
+      g.toast?.(`🌀 秘境第 ${tier} 阶再战开启！4 波试炼 + 肉鸽赐福，开冲！`, 'good');
+      this.updateHud();
+      return true;
+    }
+    if (res?.message) g.toast?.(res.message, 'warn');
+    return false;
+  }
+
   _updateV32Hud() {
     const g = this.game;
     const running = !!g.running;
+    const sum = running ? Expeditions.getExpeditionHudSummary?.(g) : null;
+
+    if (!running) {
+      this._dismissedRiftVictoryKey = '';
+    }
 
     // 1) 紧凑秘境波次进度条 (#riftWaveRibbon)
     const riftEl = document.getElementById('riftWaveRibbon');
     if (riftEl) {
-      const sum = running ? Expeditions.getExpeditionHudSummary?.(g) : null;
       if (sum && sum.active) {
         const wave = Math.max(1, Math.floor(Number(sum.wave) || 1));
         const maxWaves = Math.max(1, Math.floor(Number(sum.maxWaves) || 4));
@@ -6563,6 +6593,96 @@ export class UIManager {
       } else {
         riftEl.classList.add('hidden');
         this._lastRiftRibbonSig = '';
+      }
+    }
+
+    // 1b) v3.2.1 秘境通关胜利横幅 + 一键「🔄 再刷一把」(#riftVictoryBanner)
+    const vicEl = document.getElementById('riftVictoryBanner');
+    if (vicEl) {
+      const isVictory = Boolean(running && sum && !sum.active && sum.phase === 'victory');
+      const victoryKey = isVictory ? `${sum.runId || 'rift'}:${sum.riftsCleared || 0}` : '';
+      if (isVictory && this._dismissedRiftVictoryKey !== victoryKey) {
+        const tier = Math.max(1, Math.min(5, Math.floor(Number(sum.tier) || 1)));
+        const nextTier = Math.min(5, tier + 1);
+        const tierName = sum.tierName || `上古秘境·第${tier}阶`;
+        const clearSec = Math.max(1, Math.round(Number(sum.elapsed) || 0));
+        const speedBonus = clearSec <= (Number(sum.parTime) || 180);
+        const kills = Math.max(0, Math.floor(Number(sum.killsThisRun) || 0));
+        const clears = Math.max(1, Math.floor(Number(sum.riftsCleared) || 1));
+        const sig = `vic:${victoryKey}:${tier}:${nextTier}:${clearSec}:${kills}`;
+        if (this._lastRiftVictorySig !== sig) {
+          this._lastRiftVictorySig = sig;
+          vicEl.innerHTML = '';
+
+          const tag = document.createElement('div');
+          tag.className = 'unlock-banner-tag';
+          tag.textContent = `🏆 ${tierName} · ${speedBonus ? `⚡极速 ${clearSec}s` : `⏱ ${clearSec}s`}`;
+
+          const title = document.createElement('div');
+          title.className = 'unlock-banner-title';
+          title.textContent = `秘境第 ${tier} 阶 · 通关大捷！`;
+
+          const sub = document.createElement('div');
+          sub.className = 'unlock-banner-sub';
+          sub.textContent = `⚔ 斩敌 ${kills} · 🏅 累计 ${clears} 胜 · 爆装磁吸中`;
+
+          const actions = document.createElement('div');
+          actions.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;flex-wrap:wrap;';
+
+          const replayBtn = document.createElement('button');
+          replayBtn.type = 'button';
+          replayBtn.id = 'btnRiftPlayAgain';
+          replayBtn.className = 'btn-gold';
+          replayBtn.dataset.action = 'rift-replay';
+          replayBtn.dataset.tier = String(nextTier);
+          replayBtn.style.cssText = 'padding:7px 18px;font-size:13.5px;border-radius:3px;cursor:pointer;';
+          replayBtn.textContent = tier < 5 ? `🔄 再刷一把 · 冲击 ${nextTier} 阶` : '🔄 再刷一把 · 巅峰 5 阶';
+          replayBtn.addEventListener('click', () => {
+            this.restartRiftExpedition(nextTier);
+          });
+          actions.appendChild(replayBtn);
+
+          if (tier < 5) {
+            const sameBtn = document.createElement('button');
+            sameBtn.type = 'button';
+            sameBtn.id = 'btnRiftReplaySame';
+            sameBtn.className = 'btn-cyan';
+            sameBtn.dataset.action = 'rift-replay-same';
+            sameBtn.dataset.tier = String(tier);
+            sameBtn.style.cssText = 'padding:6px 12px;font-size:12px;border-radius:3px;cursor:pointer;';
+            sameBtn.textContent = `⚡ 同阶速刷 (${tier}阶)`;
+            sameBtn.addEventListener('click', () => {
+              this.restartRiftExpedition(tier);
+            });
+            actions.appendChild(sameBtn);
+          }
+
+          const closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.id = 'btnRiftVictoryDismiss';
+          closeBtn.className = 'btn-mini btn-secondary';
+          closeBtn.style.cssText = 'padding:5px 10px;cursor:pointer;';
+          closeBtn.title = '收起胜利横幅';
+          closeBtn.textContent = '✕ 收起';
+          closeBtn.addEventListener('click', () => {
+            this._dismissedRiftVictoryKey = victoryKey;
+            this._lastRiftVictorySig = '';
+            vicEl.classList.add('hidden');
+            const tw = document.getElementById('toastContainer');
+            if (tw && tw.style.marginTop) tw.style.marginTop = '';
+          });
+          actions.appendChild(closeBtn);
+
+          vicEl.append(tag, title, sub, actions);
+        }
+        vicEl.classList.remove('hidden');
+        const toastWrap = document.getElementById('toastContainer');
+        if (toastWrap) toastWrap.style.marginTop = '136px';
+      } else {
+        vicEl.classList.add('hidden');
+        this._lastRiftVictorySig = '';
+        const toastWrap = document.getElementById('toastContainer');
+        if (toastWrap && toastWrap.style.marginTop) toastWrap.style.marginTop = '';
       }
     }
 
