@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.2.2
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.2.3
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
@@ -377,15 +377,31 @@ function isValidOptionalId(v) {
 function isValidModifiedTilePatch(patch) {
   if (!isPlainObject(patch)) return false;
 
-  // MT-01 / P1-05 / v3.2.2 山体补丁与 browser world.js 100% 同源校验：
-  // rock 仅允许 null 或含 VALID_ROCK_TYPES（含 coal_seam）白名单 type + 有限非负 hp + 有限正数 maxHp (> 0) 的纯对象
+  // MT-01 / P1-05 / v3.2.3 山体补丁与 browser world.js 100% 同源校验：
+  // rock 仅允许 null 或含 VALID_ROCK_TYPES（含 coal_seam）白名单 type + 有限非负 hp + 有限正数 maxHp (> 0) + 可选正整数 drillReserves 的纯对象
   if ('rock' in patch && patch.rock !== undefined) {
     if (patch.rock !== null) {
       if (!isPlainObject(patch.rock)) return false;
       if (typeof patch.rock.type !== 'string' || !VALID_ROCK_TYPES.has(patch.rock.type)) return false;
       if (!isStrictNonNegNumber(patch.rock.hp)) return false;
       if (!isStrictFiniteNumber(patch.rock.maxHp) || patch.rock.maxHp <= 0) return false;
+      // #18 钻机山岩储量强校验：若存在必须为正有限安全整数（严拒 null/0/负数/小数/字符串/布尔）
+      if (Object.prototype.hasOwnProperty.call(patch.rock, 'drillReserves') && patch.rock.drillReserves !== undefined) {
+        if (typeof patch.rock.drillReserves !== 'number' || !Number.isSafeInteger(patch.rock.drillReserves) || patch.rock.drillReserves <= 0) {
+          return false;
+        }
+      }
     }
+  }
+
+  // #15 已采掘矿脉类型校验：若存在且非 null 必须属于 VALID_ROCK_TYPES（与 world.js 100% 同源）
+  if (Object.prototype.hasOwnProperty.call(patch, 'minedRockType') && patch.minedRockType !== undefined && patch.minedRockType !== null) {
+    if (typeof patch.minedRockType !== 'string' || !VALID_ROCK_TYPES.has(patch.minedRockType)) return false;
+  }
+
+  // #18 顶层可选 drillReserves 同步按正有限安全整数校验（与 world.js 100% 同源）
+  if (Object.prototype.hasOwnProperty.call(patch, 'drillReserves') && patch.drillReserves !== undefined && patch.drillReserves !== null) {
+    if (typeof patch.drillReserves !== 'number' || !Number.isSafeInteger(patch.drillReserves) || patch.drillReserves <= 0) return false;
   }
 
   // v3.0 地形字段校验（完整涵盖 3 种永久改造地形：glassed_crater / reclaimed_land / spirit_rift）

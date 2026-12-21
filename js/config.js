@@ -1599,3 +1599,411 @@ export const V30_VEHICLE_MODULE_DEFS = Object.freeze({
     desc: '容纳活体门人驻舰修行、提供生态自持并支援空投登陆作战。',
   }),
 });
+
+// ============================================================================
+// v3.2.3 全游戏唯一权威 8 大物品分类体系（背包 / 灵市 / 合成 / 工具统一归类）
+// ============================================================================
+
+export const ITEM_CATEGORY_ORDER = Object.freeze([
+  'weapon_tool',
+  'seed_crop',
+  'consumable',
+  'ore_material',
+  'industry_war',
+  'scroll_talisman',
+  'bionic_vehicle',
+  'relic_special',
+]);
+
+export const ITEM_CATEGORY_META = Object.freeze({
+  weapon_tool: Object.freeze({
+    id: 'weapon_tool',
+    order: 1,
+    label: '武器工具',
+    shortTag: '武/具',
+    color: '#e06c75',
+    desc: '所有近战武器、枪械重炮、矿镐斧、灵锄、钓竿、战甲护具与武器改装件。',
+  }),
+  seed_crop: Object.freeze({
+    id: 'seed_crop',
+    order: 2,
+    label: '种子农产',
+    shortTag: '农',
+    color: '#63c782',
+    desc: '所有灵田种子、收获作物、异兽鲜肉、灵泉锦鲤等农牧渔获。',
+  }),
+  consumable: Object.freeze({
+    id: 'consumable',
+    order: 3,
+    label: '丹药医疗',
+    shortTag: '丹/医',
+    color: '#4ecdc4',
+    desc: '仙膳熟食、末世罐头、聚气/筑基等丹药灵茶，以及绷带/止血/夹板/解毒等医疗品。',
+  }),
+  ore_material: Object.freeze({
+    id: 'ore_material',
+    order: 4,
+    label: '矿石原料',
+    shortTag: '矿/料',
+    color: '#7aa2f7',
+    desc: '灵木、青石、灵炭、玄铁/赤铜/原灵矿、纯化灵石、大理石与现代废料等基础原料。',
+  }),
+  industry_war: Object.freeze({
+    id: 'industry_war',
+    order: 5,
+    label: '工业军备',
+    shortTag: '工/军',
+    color: '#e2b458',
+    desc: '精铁锭、赤铜线、符篆芯片、聚灵电池、弹药、火炮/机甲/阵芯零件等加工件与军备。',
+  }),
+  scroll_talisman: Object.freeze({
+    id: 'scroll_talisman',
+    order: 6,
+    label: '功法符箓',
+    shortTag: '诀/符',
+    color: '#b388ff',
+    desc: '修仙法诀卷轴、传送符、召魔符、山灵安魂符与法阵符箓。',
+  }),
+  bionic_vehicle: Object.freeze({
+    id: 'bionic_vehicle',
+    order: 7,
+    label: '义体载具',
+    shortTag: '义/车',
+    color: '#38bdf8',
+    desc: '赛博灵枢义体模块、模块化陆行战车、破穹运载火箭与巡天母舰组件。',
+  }),
+  relic_special: Object.freeze({
+    id: 'relic_special',
+    order: 8,
+    label: '奇珍秘宝',
+    shortTag: '珍',
+    color: '#f59e0b',
+    desc: '玄晶龙鳞、虚空结晶、山灵遗物、秘境奇珍、佩饰法宝与宗门通宝信物。',
+  }),
+});
+
+// 全量 110 项 ITEMS 显式 1:1 权威归类表（无歧义、零启发式误判）
+export const ITEM_CATEGORY_MAP = Object.freeze({
+  // 1) weapon_tool（武器工具 & 武器改装件）
+  tranq_dart: 'weapon_tool',
+  mod_silencer: 'weapon_tool',
+  mod_ext_mag: 'weapon_tool',
+  mod_accel_barrel: 'weapon_tool',
+  mod_rune_scope: 'weapon_tool',
+  mod_qi_tassel: 'weapon_tool',
+
+  // 2) seed_crop（种子农产、鲜肉与渔获）
+  seed_rice: 'seed_crop',
+  seed_lingzhi: 'seed_crop',
+  seed_cyberwheat: 'seed_crop',
+  seed_icelotus: 'seed_crop',
+  seed_bloodginseng: 'seed_crop',
+  seed_peach: 'seed_crop',
+  seed_starflower: 'seed_crop',
+  seed_quantumshroom: 'seed_crop',
+  rice: 'seed_crop',
+  lingzhi: 'seed_crop',
+  cyberwheat: 'seed_crop',
+  icelotus: 'seed_crop',
+  bloodginseng: 'seed_crop',
+  peach_fruit: 'seed_crop',
+  star_flower: 'seed_crop',
+  quantum_shroom: 'seed_crop',
+  meat: 'seed_crop',
+  fish: 'seed_crop',
+  dragon_koi: 'seed_crop',
+
+  // 3) consumable（丹药、医疗品、仙膳熟食与罐头）
+  ration: 'consumable',
+  spirit_meal: 'consumable',
+  spirit_jerky: 'consumable',
+  star_cake: 'consumable',
+  quantum_stew: 'consumable',
+  cyber_noodles: 'consumable',
+  spirit_wine: 'consumable',
+  iced_americano_qi: 'consumable',
+  festival_cake: 'consumable',
+  bandage: 'consumable',
+  antibiotic: 'consumable',
+  mech_repair_kit: 'consumable',
+  hemostatic_bandage: 'consumable',
+  antiseptic_elixir: 'consumable',
+  bone_splint: 'consumable',
+  meridian_salve: 'consumable',
+  pill_qi: 'consumable',
+  pill_foundation: 'consumable',
+  pill_nine_turn: 'consumable',
+  peach_elixir: 'consumable',
+  star_tea: 'consumable',
+  dragon_pill: 'consumable',
+  void_tonic: 'consumable',
+  jade_incense: 'consumable',
+  pill_sanity: 'consumable',
+  sky_lantern: 'consumable',
+
+  // 4) ore_material（基础矿石与自然原料）
+  wood: 'ore_material',
+  stone: 'ore_material',
+  coal: 'ore_material',
+  iron_ore: 'ore_material',
+  copper_ore: 'ore_material',
+  spirit_ore: 'ore_material',
+  spirit_stone: 'ore_material',
+  scrap: 'ore_material',
+
+  // 5) industry_war（冶炼精材、工业加工件、阵芯零件与军备弹药）
+  iron: 'industry_war',
+  copper: 'industry_war',
+  alloy_plate: 'industry_war',
+  chip: 'industry_war',
+  battery: 'industry_war',
+  ammo: 'industry_war',
+  war_gear: 'industry_war',
+  siege_kit: 'industry_war',
+  mech_core: 'industry_war',
+  shield_core: 'industry_war',
+  formation_patch_box: 'industry_war',
+  resonance_core: 'industry_war',
+  copper_wire: 'industry_war',
+  circuit_board: 'industry_war',
+  steel_bearing: 'industry_war',
+  servo_motor: 'industry_war',
+  power_cell: 'industry_war',
+  vein_microchip: 'industry_war',
+
+  // 6) scroll_talisman（功法卷轴与法阵符箓）
+  scroll_fireball: 'scroll_talisman',
+  scroll_sword_rain: 'scroll_talisman',
+  scroll_heal_array: 'scroll_talisman',
+  scroll_lightning: 'scroll_talisman',
+  scroll_meteor: 'scroll_talisman',
+  scroll_star_domain: 'scroll_talisman',
+  boss_talisman: 'scroll_talisman',
+  mountain_charm: 'scroll_talisman',
+
+  // 7) bionic_vehicle（赛博义体模块、战车/火箭/巡天母舰组件）
+  bionic_night_eye: 'bionic_vehicle',
+  bionic_exo_tendon: 'bionic_vehicle',
+  bionic_em_shield: 'bionic_vehicle',
+  bionic_stealth_dampener: 'bionic_vehicle',
+  bionic_neural_overclock: 'bionic_vehicle',
+  bionic_dantian_cell: 'bionic_vehicle',
+  bionic_nano_hemostat: 'bionic_vehicle',
+  bionic_portable_furnace: 'bionic_vehicle',
+  veh_chassis: 'bionic_vehicle',
+  veh_engine: 'bionic_vehicle',
+  veh_armor: 'bionic_vehicle',
+  veh_turret: 'bionic_vehicle',
+  veh_cargo: 'bionic_vehicle',
+  rocket_module: 'bionic_vehicle',
+  ship_hull: 'bionic_vehicle',
+  warp_engine: 'bionic_vehicle',
+  orbital_lance: 'bionic_vehicle',
+  bio_dome: 'bionic_vehicle',
+
+  // 8) relic_special（玄晶龙鳞、虚空结晶、山灵遗物、秘境奇珍与信物通宝）
+  credits: 'relic_special',
+  science: 'relic_special',
+  dragon_scale: 'relic_special',
+  void_crystal: 'relic_special',
+  realm_core: 'relic_special',
+  guardian_essence: 'relic_special',
+  void_pearl: 'relic_special',
+});
+
+// 跨模块 ID 快捷索引（涵盖 anatomy 义体 ID、scavengeMod 改装件 ID、vehicles 网格部件角色、核心采集工具）
+const _EXTRA_CATEGORY_INDEX = (() => {
+  const map = Object.create(null);
+  for (const toolId of ['tool_pick', 'tool_hoe', 'tool_fish', 'tool_axe', 'tool_tranq', 'tool_belt']) {
+    map[toolId] = 'weapon_tool';
+  }
+  for (const [k, def] of Object.entries(V30_BIONIC_IMPLANT_DEFS)) {
+    map[k] = 'bionic_vehicle';
+    if (def?.id) map[def.id] = 'bionic_vehicle';
+  }
+  for (const [k, def] of Object.entries(V30_WEAPON_MOD_DEFS)) {
+    map[k] = 'weapon_tool';
+    if (def?.id) map[def.id] = 'weapon_tool';
+  }
+  for (const [k, def] of Object.entries(V30_VEHICLE_MODULE_DEFS)) {
+    map[k] = 'bionic_vehicle';
+    if (def?.id) map[def.id] = 'bionic_vehicle';
+    if (Array.isArray(def?.partRoles)) {
+      for (const role of def.partRoles) map[role] = 'bionic_vehicle';
+    }
+  }
+  for (const rockId of MOUNTAIN_ROCK_TYPES) {
+    if (!map[rockId]) map[rockId] = 'ore_material';
+  }
+  for (const veinId of Object.keys(MINEABLE_VEIN_OUTPUTS)) {
+    if (!map[veinId]) map[veinId] = 'ore_material';
+  }
+  return Object.freeze(map);
+})();
+
+const _LEGACY_CAT_TO_V323 = Object.freeze({
+  weapon: 'weapon_tool',
+  armor: 'weapon_tool',
+  tool: 'weapon_tool',
+  mod: 'weapon_tool',
+  seed: 'seed_crop',
+  crop: 'seed_crop',
+  food: 'consumable',
+  med: 'consumable',
+  pill: 'consumable',
+  ore: 'ore_material',
+  mat: 'ore_material',
+  tech: 'industry_war',
+  combat: 'industry_war',
+  part: 'industry_war',
+  scroll: 'scroll_talisman',
+  boss: 'scroll_talisman',
+  bionic: 'bionic_vehicle',
+  vehicle: 'bionic_vehicle',
+  orbital: 'bionic_vehicle',
+  relic: 'relic_special',
+  currency: 'relic_special',
+});
+
+const _RECIPE_BY_ID = (() => {
+  const map = Object.create(null);
+  for (const r of RECIPES) {
+    if (r && typeof r.id === 'string') map[r.id] = r;
+  }
+  return Object.freeze(map);
+})();
+
+/**
+ * 权威物品分类查询函数：将任意物品 ID、装备 ID、工具 ID、功法卷轴 ID、义体/战车部件 ID 或背包槽位对象
+ * 精准映射至 8 大分类之一（ITEM_CATEGORY_ORDER）。
+ */
+export function getItemCategory(itemId) {
+  if (itemId && typeof itemId === 'object') {
+    const slotType = typeof itemId.type === 'string' ? itemId.type : '';
+    const innerId = typeof itemId.id === 'string'
+      ? itemId.id
+      : (typeof itemId.itemId === 'string' ? itemId.itemId : '');
+    if (slotType === 'tool' || slotType === 'weapon' || slotType === 'armor') return 'weapon_tool';
+    if (slotType === 'relic') return 'relic_special';
+    if (slotType === 'scroll') return 'scroll_talisman';
+    if (slotType === 'build') return 'industry_war';
+    if (innerId) return getItemCategory(innerId);
+    if (typeof itemId.cat === 'string' && Object.prototype.hasOwnProperty.call(_LEGACY_CAT_TO_V323, itemId.cat)) {
+      return _LEGACY_CAT_TO_V323[itemId.cat];
+    }
+    return 'ore_material';
+  }
+  if (typeof itemId !== 'string' || !itemId) return 'ore_material';
+
+  if (Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_MAP, itemId)) {
+    return ITEM_CATEGORY_MAP[itemId];
+  }
+  if (EQUIPMENT.weapons && Object.prototype.hasOwnProperty.call(EQUIPMENT.weapons, itemId)) {
+    return 'weapon_tool';
+  }
+  if (EQUIPMENT.armors && Object.prototype.hasOwnProperty.call(EQUIPMENT.armors, itemId)) {
+    return 'weapon_tool';
+  }
+  if (EQUIPMENT.relics && Object.prototype.hasOwnProperty.call(EQUIPMENT.relics, itemId)) {
+    return 'relic_special';
+  }
+  if (Object.prototype.hasOwnProperty.call(SKILL_SCROLLS, itemId)) {
+    return 'scroll_talisman';
+  }
+  if (Object.prototype.hasOwnProperty.call(_EXTRA_CATEGORY_INDEX, itemId)) {
+    return _EXTRA_CATEGORY_INDEX[itemId];
+  }
+  if (Object.prototype.hasOwnProperty.call(CROPS, itemId)) {
+    return 'seed_crop';
+  }
+  if (Object.prototype.hasOwnProperty.call(BUILDINGS, itemId)) {
+    return 'industry_war';
+  }
+
+  // 前缀兜底（供扩展/动态道具使用）
+  if (itemId.startsWith('tool_') || itemId.startsWith('mod_')) return 'weapon_tool';
+  if (itemId.startsWith('seed_')) return 'seed_crop';
+  if (itemId.startsWith('pill_')) return 'consumable';
+  if (itemId.startsWith('scroll_') || itemId.endsWith('_talisman') || itemId.endsWith('_charm')) return 'scroll_talisman';
+  if (itemId.startsWith('bionic_') || itemId.startsWith('veh_')) return 'bionic_vehicle';
+
+  return 'relic_special';
+}
+
+export function getItemCategoryMeta(itemId) {
+  const cat = Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_META, itemId)
+    ? itemId
+    : getItemCategory(itemId);
+  return ITEM_CATEGORY_META[cat] || ITEM_CATEGORY_META.ore_material;
+}
+
+/**
+ * 权威配方分类查询函数：接受 RECIPES 条目对象或配方 ID 字符串，
+ * 优先按主产物 ID 映射至 8 大分类之一，与物品分类体系 100% 一致。
+ */
+export function getRecipeCategory(recipe) {
+  if (!recipe) return 'industry_war';
+  if (typeof recipe === 'string') {
+    if (Object.prototype.hasOwnProperty.call(_RECIPE_BY_ID, recipe)) {
+      return getRecipeCategory(_RECIPE_BY_ID[recipe]);
+    }
+    return getItemCategory(recipe);
+  }
+  if (typeof recipe !== 'object') return 'industry_war';
+
+  if (recipe.out && typeof recipe.out === 'object') {
+    const outKeys = Object.keys(recipe.out);
+    if (outKeys.length > 0) {
+      return getItemCategory(outKeys[0]);
+    }
+  }
+  if (typeof recipe.itemId === 'string' && recipe.itemId) {
+    return getItemCategory(recipe.itemId);
+  }
+  if (typeof recipe.cat === 'string' && Object.prototype.hasOwnProperty.call(_LEGACY_CAT_TO_V323, recipe.cat)) {
+    return _LEGACY_CAT_TO_V323[recipe.cat];
+  }
+  return 'industry_war';
+}
+
+// 模块启动自检：断言全量 ITEMS / EQUIPMENT / SKILL_SCROLLS / RECIPES 100% 精准归入 8 大分类且均有中文用途说明
+for (const [id, def] of Object.entries(ITEMS)) {
+  if (!Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_MAP, id)) {
+    throw new Error(`[config] ITEMS["${id}"] missing explicit entry in ITEM_CATEGORY_MAP`);
+  }
+  const cat = getItemCategory(id);
+  if (!Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_META, cat)) {
+    throw new Error(`[config] ITEMS["${id}"] resolved to unknown category "${cat}"`);
+  }
+  if (typeof def?.desc !== 'string' || def.desc.trim().length < 4) {
+    throw new Error(`[config] ITEMS["${id}"] missing valid Chinese desc`);
+  }
+}
+for (const [id, mappedCat] of Object.entries(ITEM_CATEGORY_MAP)) {
+  if (!Object.prototype.hasOwnProperty.call(ITEMS, id)) {
+    throw new Error(`[config] ITEM_CATEGORY_MAP["${id}"] references unknown item`);
+  }
+  if (!Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_META, mappedCat)) {
+    throw new Error(`[config] ITEM_CATEGORY_MAP["${id}"] maps to unknown category "${mappedCat}"`);
+  }
+}
+for (const group of ['weapons', 'armors', 'relics']) {
+  for (const [id, def] of Object.entries(EQUIPMENT[group] || {})) {
+    const cat = getItemCategory(id);
+    if (!Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_META, cat)) {
+      throw new Error(`[config] EQUIPMENT.${group}["${id}"] resolved to unknown category "${cat}"`);
+    }
+    if (typeof def?.desc !== 'string' || def.desc.trim().length < 4) {
+      throw new Error(`[config] EQUIPMENT.${group}["${id}"] missing valid desc`);
+    }
+  }
+}
+for (const r of RECIPES) {
+  const cat = getRecipeCategory(r);
+  if (!Object.prototype.hasOwnProperty.call(ITEM_CATEGORY_META, cat)) {
+    throw new Error(`[config] RECIPES["${r?.id}"] resolved to unknown category "${cat}"`);
+  }
+  if (typeof r?.desc !== 'string' || r.desc.trim().length < 4) {
+    throw new Error(`[config] RECIPES["${r?.id}"] missing valid desc`);
+  }
+}

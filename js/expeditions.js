@@ -217,12 +217,21 @@ function _createFreshState() {
     active: false,
     runId: '',
     runSeq: 1,
+    seed: 2026,
     tier: 1,
     wave: 0,
     maxWaves: MAX_WAVES_DEFAULT,
     phase: 'idle', // 'idle' | 'combat' | 'choosing_blessing' | 'victory'
     elapsed: 0,
+    elapsedSec: 0,
     parTime: PAR_CLEAR_SEC,
+    parSec: PAR_CLEAR_SEC,
+    parRemainingSec: PAR_CLEAR_SEC,
+    speedBonusEligible: true,
+    waveTotalEnemies: 0,
+    waveKills: 0,
+    waveProgressPct: 0,
+    runProgressPct: 0,
     blessings: [],
     activeBlessings: [],
     pendingChoices: [],
@@ -245,6 +254,8 @@ function _createFreshState() {
     bestClearSec: null,
     settledRunIds: [],
     _needsWaveRespawn: false,
+    _pendingDespawnSweep: false,
+    _inviteSentRunId: '',
     _lastSyncAt: 0,
   };
 }
@@ -252,6 +263,53 @@ function _createFreshState() {
 function _syncBlessingAliases(st) {
   if (!Array.isArray(st.blessings)) st.blessings = [];
   st.activeBlessings = [...st.blessings];
+}
+
+// #21 权威赐福激活状态查询（供 entities.js / ui.js / renderer.js 统一查询）
+export function isBlessingsActive(game) {
+  const exp = game?.expeditions;
+  if (!exp || typeof exp !== 'object') return false;
+  if (exp.active === true) return true;
+  return exp.phase === 'victory'
+    && _isStrictFiniteNum(exp.victoryLootGraceTimer)
+    && exp.victoryLootGraceTimer > 0;
+}
+
+// 手感 #2：同步实时 3 分钟竞速节奏与真实波次击杀进度（取代固定 35% 假进度）
+function _syncPacingMetrics(game, exp, aliveOverride = null) {
+  if (!exp || typeof exp !== 'object') return;
+  const par = _isStrictFiniteNum(exp.parTime) && exp.parTime > 0 ? exp.parTime : PAR_CLEAR_SEC;
+  const elapsedSec = Math.max(0, Math.round((Number(exp.elapsed) || 0) * 10) / 10);
+  exp.elapsedSec = elapsedSec;
+  exp.parTime = par;
+  exp.parSec = par;
+  exp.parRemainingSec = Math.max(0, Math.round((par - elapsedSec) * 10) / 10);
+  exp.speedBonusEligible = elapsedSec <= par;
+
+  if (exp.phase === 'victory') {
+    exp.waveProgressPct = 100;
+    exp.runProgressPct = 100;
+    return;
+  }
+  if (!exp.active) {
+    exp.waveProgressPct = 0;
+    exp.runProgressPct = 0;
+    return;
+  }
+  if (exp.phase === 'choosing_blessing') {
+    exp.waveProgressPct = 100;
+    exp.runProgressPct = Math.min(100, Math.round((Math.max(0, exp.wave) / Math.max(1, exp.maxWaves)) * 100));
+    return;
+  }
+  const aliveLen = Array.isArray(aliveOverride) ? aliveOverride.length : _getAliveRiftEnemies(game, exp).length;
+  const waveTotal = Math.max(aliveLen, Math.floor(Number(exp.waveTotalEnemies) || 0));
+  exp.waveTotalEnemies = waveTotal;
+  const clearedInWave = Math.max(0, waveTotal - aliveLen);
+  exp.waveKills = clearedInWave;
+  const wavePct = waveTotal > 0 ? Math.min(100, Math.max(0, Math.round((clearedInWave / waveTotal) * 100))) : 0;
+  exp.waveProgressPct = wavePct;
+  const doneWaves = Math.max(0, (exp.wave || 1) - 1);
+  exp.runProgressPct = Math.min(100, Math.max(0, Math.round(((doneWaves + wavePct / 100) / Math.max(1, exp.maxWaves)) * 100)));
 }
 
 function _getTierSpec(tier) {
@@ -286,7 +344,7 @@ function _getAliveRiftEnemies(game, exp) {
   const alive = [];
   for (let i = 0; i < list.length; i++) {
     const e = list[i];
-    if (e && e.hp > 0 && _isOwnedRiftEnemy(e, exp)) {
+    if (e && e.hp > 0 && !e._riftDespawnPending && _isOwnedRiftEnemy(e, exp)) {
       alive.push(e);
     }
   }
@@ -434,6 +492,44 @@ function _rollThreeBlessings(exp, rng) {
   return picked.slice(0, 3);
 }
 
+// #23 联机秘境单一邀请发射器：开荒与「再刷一把」统一走此入口，完整携带 { runId, riftId, tier, wave, seed }
+export function emitCoopRiftInvite(game, expOverride = null, opts = {}) {
+  if (!game?.multiplayer?.connected) return false;
+  const exp = expOverride || ensureExpeditionState(game);
+  if (!exp || !exp.runId) return false;
+  if (!opts.force && exp._inviteSentRunId === exp.runId) {
+    return false;
+  }
+  exp._inviteSentRunId = exp.runId;
+  const mp = _getMultiplayer(game);
+  const safeTier = Math.max(1, Math.min(10, Math.floor(Number(exp.tier) || 1)));
+  const safeWave = Math.max(1, Math.min(exp.maxWaves || MAX_WAVES_DEFAULT, Math.floor(Number(exp.wave) || 1)));
+  const safeSeed = Math.round(Number(exp.seed ?? game.worlds?.surface?.seed ?? 2026));
+  const payload = {
+    runId: exp.runId,
+    riftId: exp.runId,
+    tier: safeTier,
+    wave: safeWave,
+    seed: safeSeed,
+    hostName: game.player?.name || game.multiplayer?.nickname || '掌门',
+  };
+  if (typeof mp?.broadcastRiftInvite === 'function') {
+    try {
+      return !!mp.broadcastRiftInvite(game, safeTier, payload);
+    } catch (_) {
+      return false;
+    }
+  }
+  if (typeof mp?.broadcastAction === 'function') {
+    try {
+      return !!mp.broadcastAction(game, 'rift_invite', payload);
+    } catch (_) {
+      return false;
+    }
+  }
+  return false;
+}
+
 function _emitCoopWaveSync(game, exp, force = false) {
   if (!game?.multiplayer?.connected) return;
   const now = Date.now();
@@ -442,10 +538,12 @@ function _emitCoopWaveSync(game, exp, force = false) {
   const alive = _getAliveRiftEnemies(game, exp);
   const mp = _getMultiplayer(game);
   const payload = {
+    runId: exp.runId,
     riftId: exp.runId,
     tier: exp.tier,
     wave: exp.wave,
     maxWaves: exp.maxWaves,
+    seed: Math.round(Number(exp.seed ?? game.worlds?.surface?.seed ?? 2026)),
     remaining: alive.length,
     state: exp.phase,
     bossHp: Math.max(0, Math.round(exp.bossHp || 0)),
@@ -505,7 +603,8 @@ function _spawnWaveEnemies(game, exp, wave) {
     y: game.player?.y ?? 44 * TILE_SIZE + 16,
   };
   const roster = _buildWaveRoster(wave, exp.tier);
-  const rng = _mulberry32(_hashSeed(`${exp.runId}_w${wave}_t${exp.tier}`));
+  const runSeed = Math.round(Number(exp.seed ?? world.seed ?? 2026));
+  const rng = _mulberry32(_hashSeed(`${exp.runId}_s${runSeed}_w${wave}_t${exp.tier}`));
   let spawned = 0;
 
   for (let i = 0; i < roster.length; i++) {
@@ -536,7 +635,10 @@ function _spawnWaveEnemies(game, exp, wave) {
     });
     if (!en) continue;
 
+    // #19 全部秘境敌怪与魔将显式标记 isRiftEnemy & skipWorldBossFlags，严禁写入永久世界 Boss 击杀标记！
     en.isRiftEnemy = true;
+    en.skipWorldBossFlags = true;
+    en.isWorldBoss = false;
     en.riftRunId = exp.runId;
     en.riftWave = wave;
     en.riftTier = exp.tier;
@@ -547,6 +649,7 @@ function _spawnWaveEnemies(game, exp, wave) {
     if (isBossEntry) {
       en.isBoss = true;
       en.riftBoss = true;
+      en.isRiftBoss = true;
       en.name = entry.bossName || spec.bossName;
       const bossHp = Math.max(360, Math.round((entry.bossHpOverride || 560) * coopScale));
       en.hp = bossHp;
@@ -565,6 +668,10 @@ function _spawnWaveEnemies(game, exp, wave) {
     game.spawnParticles?.(sx, sy, isBossEntry ? '#c084fc' : '#38f9d7', isBossEntry ? 20 : 8);
   }
 
+  exp.waveTotalEnemies = spawned;
+  exp.waveKills = 0;
+  _syncPacingMetrics(game, exp);
+
   if (wave >= exp.maxWaves) {
     game.addScreenShake?.(7);
     game.audio?.play?.('rift_portal') || game.audio?.play?.('gong');
@@ -576,16 +683,47 @@ function _spawnWaveEnemies(game, exp, wave) {
   return spawned;
 }
 
-function _despawnRiftEnemies(game, exp) {
+// #20 延迟标记清场（用于伤害/死亡回调内部，绝不原位 splice 移位导致外层循环误删无关活怪！）
+function _markRiftEnemiesForDespawn(game, exp, excludeEnemy = null) {
   const list = _getSurfaceEnemies(game);
-  let removed = 0;
-  for (let i = list.length - 1; i >= 0; i--) {
+  let marked = 0;
+  for (let i = 0; i < list.length; i++) {
     const e = list[i];
-    if (e && (e.isRiftEnemy === true || _isOwnedRiftEnemy(e, exp))) {
-      list.splice(i, 1);
-      removed += 1;
+    if (!e || e === excludeEnemy) continue;
+    if (e._riftDespawnPending === true || e.isRiftEnemy === true || _isOwnedRiftEnemy(e, exp)) {
+      e._riftDespawnPending = true;
+      e._deathSettled = true;
+      e.hp = 0;
+      e.aggro = false;
+      marked += 1;
     }
   }
+  if (exp) exp._pendingDespawnSweep = true;
+  return marked;
+}
+
+// 按对象标记安全过滤清理全部秘境敌怪（仅在非敌人遍历回调的安全时机调用，绝不误删非秘境活怪）
+function _despawnRiftEnemies(game, exp) {
+  const list = _getSurfaceEnemies(game);
+  if (list.length === 0) {
+    if (exp) exp._pendingDespawnSweep = false;
+    return 0;
+  }
+  const keep = [];
+  let removed = 0;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (e && (e._riftDespawnPending === true || e.isRiftEnemy === true || _isOwnedRiftEnemy(e, exp))) {
+      removed += 1;
+    } else {
+      keep.push(e);
+    }
+  }
+  if (removed > 0) {
+    list.length = 0;
+    for (let i = 0; i < keep.length; i++) list.push(keep[i]);
+  }
+  if (exp) exp._pendingDespawnSweep = false;
   return removed;
 }
 
@@ -681,14 +819,18 @@ export function spawnRiftLootBurstForPlayer(game, tier = 1, x = null, y = null, 
   };
 }
 
-function _completeRiftVictory(game, exp, bossPos = null) {
+function _completeRiftVictory(game, exp, bossPos = null, opts = {}) {
   if (!exp || exp.phase === 'victory') return false;
   const spec = _getTierSpec(exp.tier);
   const clearSec = Math.max(1, Math.round((exp.elapsed || 0) * 10) / 10);
   const speedBonus = clearSec <= (exp.parTime || PAR_CLEAR_SEC);
 
-  // 清除第 4 波残余护卫，收尾干脆利落
-  _despawnRiftEnemies(game, exp);
+  // #20 清除第 4 波残余护卫：若处于敌人遍历/死亡回调中，必须延迟标记清理而非原位 splice，杜绝误删后续无关活怪！
+  if (opts.deferEnemyDespawn) {
+    _markRiftEnemiesForDespawn(game, exp, opts.killedEnemy || null);
+  } else {
+    _despawnRiftEnemies(game, exp);
+  }
 
   const bx = bossPos?.x ?? exp.lastBossPos?.x ?? exp.arenaCenter?.x ?? game.player?.x ?? 44 * TILE_SIZE + 16;
   const by = bossPos?.y ?? exp.lastBossPos?.y ?? exp.arenaCenter?.y ?? game.player?.y ?? 44 * TILE_SIZE + 16;
@@ -710,6 +852,7 @@ function _completeRiftVictory(game, exp, bossPos = null) {
   }
   exp.lastBossLoot = lootRes.table || null;
   exp.victoryLootGraceTimer = VICTORY_LOOT_GRACE_SEC;
+  _syncPacingMetrics(game, exp, []);
 
   if (!game.stats || typeof game.stats !== 'object') game.stats = {};
   game.stats.riftsCleared = Math.max((Number(game.stats.riftsCleared) || 0) + 1, exp.riftsCleared);
@@ -748,14 +891,15 @@ function _completeRiftVictory(game, exp, bossPos = null) {
   return true;
 }
 
-function _onWaveCleared(game, exp) {
+function _onWaveCleared(game, exp, opts = {}) {
   if (!exp || !exp.active || exp.phase !== 'combat') return false;
   if (exp.wave >= exp.maxWaves) {
-    return _completeRiftVictory(game, exp, exp.lastBossPos);
+    return _completeRiftVictory(game, exp, exp.lastBossPos, opts);
   }
   const rng = _mulberry32(_hashSeed(`${exp.runId}_choice_w${exp.wave}_${exp.totalBlessingsPicked}`));
   exp.pendingChoices = _rollThreeBlessings(exp, rng);
   exp.phase = 'choosing_blessing';
+  _syncPacingMetrics(game, exp, []);
   if (game.player) {
     game.player.invuln = Math.max(Number(game.player.invuln) || 0, 1.0);
   }
@@ -795,6 +939,17 @@ export function ensureExpeditionState(game) {
   if (!_isStrictSafeInt(st.totalBlessingsPicked) || st.totalBlessingsPicked < 0) st.totalBlessingsPicked = 0;
   if (!Array.isArray(st.settledRunIds)) st.settledRunIds = [];
   if (!_isStrictFiniteNum(st.victoryLootGraceTimer) || st.victoryLootGraceTimer < 0) st.victoryLootGraceTimer = 0;
+  // #21 非激活秘境且无胜利宽限计时器时，彻底清零残留赐福，杜绝临时赐福变永久！
+  if (!st.active && !(st.phase === 'victory' && st.victoryLootGraceTimer > 0)) {
+    if (st.blessings.length > 0 || st.activeBlessings.length > 0) {
+      st.blessings = [];
+      _syncBlessingAliases(st);
+    }
+    if (st.phase === 'victory') st.phase = 'idle';
+  }
+  if (!_isStrictSafeInt(st.waveTotalEnemies) || st.waveTotalEnemies < 0) st.waveTotalEnemies = 0;
+  if (!_isStrictSafeInt(st.waveKills) || st.waveKills < 0) st.waveKills = 0;
+  _syncPacingMetrics(game, st);
   if (game.worlds?.surface && !game.riftPortalPos) {
     _ensurePortalAnchor(game, st);
   }
@@ -813,6 +968,11 @@ export function resetExpedition(game) {
 export function startRiftExpedition(game, tier = 1, opts = {}) {
   if (!game || !game.player || !game.worlds?.surface) {
     return { ok: false, reason: 'no_world', message: '世界尚未就绪' };
+  }
+  // #25 濒死/阵亡状态下严禁主动开启、重开或加入秘境自救（恢复仅归属正常救援或战败结算）
+  if ((game.player.downed === true || !(Number(game.player.hp) > 0)) && !opts.allowWhileDowned) {
+    game.toast?.('⚠️ 濒死重伤状态无法开启上古秘境，请等待救援或战败结算！', 'warn');
+    return { ok: false, reason: 'player_downed', message: '濒死状态下无法开启秘境' };
   }
   if (game.activeLayer === 'siege' && !opts.force) {
     return { ok: false, reason: 'in_siege', message: '请先结束当前城防攻城战' };
@@ -852,14 +1012,20 @@ export function startRiftExpedition(game, tier = 1, opts = {}) {
   }
 
   const clampedTier = Math.max(1, Math.min(5, Math.floor(Number(tier) || 1)));
-  const runId = (typeof opts.runId === 'string' && opts.runId.trim())
-    ? opts.runId.trim().slice(0, 64)
+  const startWave = Math.max(1, Math.min(MAX_WAVES_DEFAULT, Math.floor(Number(opts.wave) || 1)));
+  const runSeed = Math.round(Number(opts.seed ?? game.worlds.surface.seed ?? 2026));
+  const rawRunId = (typeof opts.runId === 'string' && opts.runId.trim())
+    ? opts.runId.trim()
+    : ((typeof opts.riftId === 'string' && opts.riftId.trim()) ? opts.riftId.trim() : '');
+  const runId = rawRunId
+    ? rawRunId.slice(0, 64)
     : `r${clampedTier}_${Date.now().toString(36)}_${exp.runSeq++}`;
 
   exp.active = true;
   exp.runId = runId;
+  exp.seed = runSeed;
   exp.tier = clampedTier;
-  exp.wave = 1;
+  exp.wave = startWave;
   exp.maxWaves = MAX_WAVES_DEFAULT;
   exp.phase = 'combat';
   exp.elapsed = 0;
@@ -879,42 +1045,64 @@ export function startRiftExpedition(game, tier = 1, opts = {}) {
   exp.lastBossLoot = null;
   exp.victoryLootGraceTimer = 0;
   exp._needsWaveRespawn = false;
+  exp._pendingDespawnSweep = false;
+  exp._inviteSentRunId = '';
 
   game.player.invuln = Math.max(Number(game.player.invuln) || 0, 1.0);
-  if (game.player.downed) {
-    game.player.downed = false;
-    game.player.downedTimer = 0;
-    game.player.hp = Math.max(Math.round((game.player.maxHp || 100) * 0.6), 30);
-  }
 
   game.effects?.push?.({ type: 'shockwave', x: center.x, y: center.y, radius: 180, life: 0.7, maxLife: 0.7, color: '#a855f7' });
   game.audio?.play?.('rift_portal');
 
-  const spawnedCount = _spawnWaveEnemies(game, exp, 1);
+  const spawnedCount = _spawnWaveEnemies(game, exp, startWave);
 
+  // #23 统一经单一邀请发射器发送规范 { runId, riftId, tier, wave, seed }
   if (game?.multiplayer?.connected && !opts.skipCoopInvite) {
-    const mp = _getMultiplayer(game);
-    const invMsg = {
-      riftId: runId,
-      tier: clampedTier,
-      seed: game.worlds.surface.seed || 2026,
-      hostName: game.player?.name || game.multiplayer?.nickname || '掌门',
-    };
-    if (typeof mp?.broadcastRiftInvite === 'function') {
-      try { mp.broadcastRiftInvite(game, invMsg); } catch (_) {}
-    }
+    emitCoopRiftInvite(game, exp);
   }
 
   game.ui?.updateHud?.();
   return {
     ok: true,
     runId,
+    riftId: runId,
     tier: clampedTier,
-    wave: 1,
+    wave: startWave,
+    seed: runSeed,
     maxWaves: exp.maxWaves,
     spawnedCount,
     state: exp,
   };
+}
+
+// #23 & #25 「再刷一把」统一入口（与开荒共用同一邀请协议，且严禁濒死自救）
+export function rematchRiftExpedition(game, tier = null, opts = {}) {
+  const exp = ensureExpeditionState(game);
+  const nextTier = tier !== null && tier !== undefined ? tier : (exp.tier || 1);
+  return startRiftExpedition(game, nextTier, { ...opts, force: true });
+}
+
+// #23 & #25 客机按房主规范邀请精确加入同一场次 { runId, tier, wave, seed }（绝不重开 T1 单人局）
+export function joinCoopRiftFromInvite(game, invite, opts = {}) {
+  if (!invite || typeof invite !== 'object') {
+    return { ok: false, reason: 'invalid_invite', message: '无效的联机秘境邀请' };
+  }
+  const runId = (typeof invite.runId === 'string' && invite.runId.trim())
+    ? invite.runId.trim().slice(0, 64)
+    : ((typeof invite.riftId === 'string' && invite.riftId.trim()) ? invite.riftId.trim().slice(0, 64) : '');
+  if (!runId) {
+    return { ok: false, reason: 'missing_runId', message: '邀请缺少秘境场次编号' };
+  }
+  const tier = Math.max(1, Math.min(5, Math.floor(Number(invite.tier) || 1)));
+  const wave = Math.max(1, Math.min(MAX_WAVES_DEFAULT, Math.floor(Number(invite.wave) || 1)));
+  const seed = Number.isFinite(Number(invite.seed)) ? Math.round(Number(invite.seed)) : (game?.worlds?.surface?.seed ?? 2026);
+  return startRiftExpedition(game, tier, {
+    ...opts,
+    runId,
+    wave,
+    seed,
+    skipCoopInvite: true,
+    force: true,
+  });
 }
 
 export function chooseRiftBlessing(game, blessingId) {
@@ -987,26 +1175,36 @@ export function onRiftEnemyKilled(game, enemy) {
   if (!exp || !exp.active) return false;
   if (!_isOwnedRiftEnemy(enemy, exp)) return false;
 
-  if (!enemy._riftKillCounted) {
-    enemy._riftKillCounted = true;
-    exp.killsThisRun += 1;
-    exp.totalRiftKills += 1;
-  }
-
-  const isBoss = enemy.riftBoss === true || enemy.id === exp.bossId || enemy.isBoss === true;
+  const isBoss = enemy.riftBoss === true || enemy.isRiftBoss === true || enemy.id === exp.bossId || enemy.isBoss === true;
+  // #19 秘境魔将死亡瞬间解除世界 Boss 标记，彻底阻断 entities.js 写入 game.bossesDefeated 抹除地底真晶龙！
+  enemy.isRiftEnemy = true;
+  enemy.skipWorldBossFlags = true;
   if (isBoss) {
+    enemy.isRiftBoss = true;
+    enemy.riftBoss = true;
+    enemy._wasRiftBoss = true;
+    enemy.isBoss = false;
     exp.lastBossPos = { x: enemy.x, y: enemy.y };
     exp.bossHp = 0;
   }
 
+  if (!enemy._riftKillCounted) {
+    enemy._riftKillCounted = true;
+    exp.killsThisRun += 1;
+    exp.totalRiftKills += 1;
+    exp.waveKills = (Number(exp.waveKills) || 0) + 1;
+  }
+
   if (exp.phase === 'combat') {
     if (exp.wave >= exp.maxWaves && isBoss) {
-      _completeRiftVictory(game, exp, { x: enemy.x, y: enemy.y });
+      // #20 延迟清场绝不在伤害/死亡回调内部原位 splice enemies 数组
+      _completeRiftVictory(game, exp, { x: enemy.x, y: enemy.y }, { deferEnemyDespawn: true, killedEnemy: enemy });
       return true;
     }
     const alive = _getAliveRiftEnemies(game, exp).filter((e) => e !== enemy);
+    _syncPacingMetrics(game, exp, alive);
     if (alive.length === 0) {
-      _onWaveCleared(game, exp);
+      _onWaveCleared(game, exp, { deferEnemyDespawn: true, killedEnemy: enemy });
       return true;
     }
     _emitCoopWaveSync(game, exp, false);
@@ -1018,6 +1216,11 @@ export function updateExpedition(game, dt) {
   if (!game || !(dt > 0) || game.paused) return;
   const exp = ensureExpeditionState(game);
 
+  // #20 在安全帧边界清扫延迟标记的残余秘境敌怪（按对象标记精准过滤，绝不误删非秘境活怪）
+  if (exp._pendingDespawnSweep) {
+    _despawnRiftEnemies(game, exp);
+  }
+
   // 通关后的聚宝磁吸宽限窗：保留本局赐福 20s 助玩家吸完满地爆装，到期自动归零
   if (!exp.active) {
     if (exp.phase === 'victory' && exp.victoryLootGraceTimer > 0) {
@@ -1028,6 +1231,7 @@ export function updateExpedition(game, dt) {
         _syncBlessingAliases(exp);
       }
     }
+    _syncPacingMetrics(game, exp, []);
     return;
   }
 
@@ -1053,12 +1257,14 @@ export function updateExpedition(game, dt) {
     if (p) {
       p.invuln = Math.max(Number(p.invuln) || 0, 0.25);
     }
+    _syncPacingMetrics(game, exp, []);
     return;
   }
 
   exp.elapsed = Math.min(86400, (exp.elapsed || 0) + dt);
 
   const alive = _getAliveRiftEnemies(game, exp);
+  _syncPacingMetrics(game, exp, alive);
   const center = exp.arenaCenter || _ensurePortalAnchor(game, exp);
 
   // 轻度拉回跑太远的秘境怪，防怪物卡出屏外软锁波次
@@ -1066,7 +1272,7 @@ export function updateExpedition(game, dt) {
   for (let i = 0; i < alive.length; i++) {
     const e = alive[i];
     e.aggro = true;
-    if (e.riftBoss || e.id === exp.bossId || (exp.wave >= exp.maxWaves && e.isBoss)) {
+    if (e.riftBoss || e.isRiftBoss || e.id === exp.bossId || (exp.wave >= exp.maxWaves && e.isBoss)) {
       bossAlive = e;
       exp.bossHp = Math.max(0, Math.round(e.hp));
       exp.bossMaxHp = Math.max(1, Math.round(e.maxHp || e.hp));
@@ -1094,6 +1300,13 @@ export function updateExpedition(game, dt) {
 
 export function exitRiftExpedition(game, reason = 'manual') {
   if (!game) return { ok: false, reason: 'no_game' };
+  const isDefeatSettlement = reason === 'defeated' || reason === 'death';
+  // #25 濒死状态下严禁通过手动撤离秘境白嫖回血自救（仅允许显式战败结算或正常队友救援）
+  if (!isDefeatSettlement && game.player && (game.player.downed === true || !(Number(game.player.hp) > 0))) {
+    game.toast?.('⚠️ 濒死重伤状态无法主动撤离秘境，请等待救援或战败结算！', 'warn');
+    return { ok: false, reason: 'player_downed', message: '濒死状态下无法主动撤离秘境' };
+  }
+
   const exp = ensureExpeditionState(game);
   const wasActive = exp.active || exp.phase === 'victory';
 
@@ -1115,11 +1328,15 @@ export function exitRiftExpedition(game, reason = 'manual') {
   exp.bossId = null;
   exp.bossHp = 0;
   exp.bossMaxHp = 0;
+  exp.waveTotalEnemies = 0;
+  exp.waveKills = 0;
   exp.victoryLootGraceTimer = 0;
   exp._needsWaveRespawn = false;
+  exp._pendingDespawnSweep = false;
+  _syncPacingMetrics(game, exp, []);
 
   if (game.player) {
-    if (reason === 'defeated' || reason === 'death' || game.player.hp <= 0) {
+    if (isDefeatSettlement) {
       game.player.hp = Math.max(25, Math.round((game.player.maxHp || 100) * 0.45));
       game.player.downed = false;
       game.player.downedTimer = 0;
@@ -1158,9 +1375,8 @@ export function getExpeditionBlessingModifiers(game) {
   for (const id of RIFT_BLESSING_IDS) counts[id] = 0;
 
   const exp = game?.expeditions;
-  const activeForBuffs = Boolean(
-    exp && (exp.active === true || (exp.phase === 'victory' && (exp.victoryLootGraceTimer || 0) > 0))
-  );
+  // #21 严格经由权威 isBlessingsActive(game) 判定临时赐福是否生效
+  const activeForBuffs = isBlessingsActive(game);
   const activeList = [];
 
   if (activeForBuffs && Array.isArray(exp.blessings)) {
@@ -1212,7 +1428,11 @@ export function getExpeditionBlessingModifiers(game) {
     critNova: cn,
     critNovaRadius: cn > 0 ? (115 + (cn - 1) * 18) : 0,
     critNovaDmgRatio: cn > 0 ? (0.85 + (cn - 1) * 0.22) : 0,
+    // #22 嗜血灵盾严格仅限击杀触发（vampiricKillOnly: true，命中不吸血不叠盾）
     vampiricShield: vs,
+    vampiricKillOnly: true,
+    vampiricHealOnHit: 0,
+    vampiricShieldOnHit: 0,
     lifestealOnKill: vs > 0 ? (12 + (vs - 1) * 6) : 0,
     shieldOnKill: vs > 0 ? (18 + (vs - 1) * 8) : 0,
     dashMine: dm,
@@ -1233,13 +1453,47 @@ export function getExpeditionBlessingModifiers(game) {
   };
 }
 
+// #22 嗜血灵盾权威结算入口：严格要求 isKill === true 并使用声明的 lifestealOnKill / shieldOnKill 数值
+export function applyVampiricShieldOnKill(game, opts = {}) {
+  if (!game || !game.player || opts?.isKill !== true || opts?.isChain === true) {
+    return { triggered: false, healed: 0, shieldGained: 0 };
+  }
+  const p = game.player;
+  if (p.downed === true || !(Number(p.hp) > 0)) {
+    return { triggered: false, healed: 0, shieldGained: 0 };
+  }
+  const mods = getExpeditionBlessingModifiers(game);
+  if (!mods.active || mods.vampiricShield <= 0) {
+    return { triggered: false, healed: 0, shieldGained: 0 };
+  }
+  const healAmt = Math.max(0, Math.round(Number(mods.lifestealOnKill) || 0));
+  const shieldAmt = Math.max(0, Math.round(Number(mods.shieldOnKill) || 0));
+  const maxHp = Number(p.maxHp) || 120;
+  const prevHp = Number(p.hp) || 0;
+  p.hp = Math.min(maxHp, prevHp + healAmt);
+  const healed = Math.max(0, Math.round(p.hp - prevHp));
+
+  const shCap = Math.max(80, Math.round(maxHp * 0.65));
+  const prevSh = Number(p.shield) || 0;
+  p.shield = Math.min(shCap, prevSh + shieldAmt);
+  p.shieldTimer = Math.max(Number(p.shieldTimer) || 0, 10.0);
+  const shieldGained = Math.max(0, Math.round(p.shield - prevSh));
+
+  game.spawnParticles?.(p.x, p.y - 6, '#f43f5e', 4);
+  game.spawnParticles?.(p.x, p.y - 6, '#38f9d7', 3);
+  return { triggered: true, healed, shieldGained, lifestealOnKill: healAmt, shieldOnKill: shieldAmt };
+}
+
 export function getExpeditionHudSummary(game) {
   const exp = ensureExpeditionState(game);
   const alive = exp.active ? _getAliveRiftEnemies(game, exp) : [];
+  _syncPacingMetrics(game, exp, alive);
   const spec = _getTierSpec(exp.tier);
+  const buffsOn = isBlessingsActive(game);
   return {
     active: exp.active,
     runId: exp.runId,
+    seed: exp.seed || 2026,
     tier: exp.tier,
     tierName: spec.name,
     wave: exp.wave,
@@ -1247,11 +1501,20 @@ export function getExpeditionHudSummary(game) {
     phase: exp.phase,
     remainingEnemies: alive.length,
     enemiesRemaining: alive.length,
-    blessings: [...exp.blessings],
-    activeBlessings: [...exp.blessings],
-    pendingChoices: [...exp.pendingChoices],
-    elapsed: Math.round((exp.elapsed || 0) * 10) / 10,
-    parTime: exp.parTime || PAR_CLEAR_SEC,
+    waveTotalEnemies: exp.waveTotalEnemies || 0,
+    waveKills: exp.waveKills || 0,
+    waveProgressPct: exp.waveProgressPct || 0,
+    runProgressPct: exp.runProgressPct || 0,
+    blessingsActive: buffsOn,
+    blessings: buffsOn ? [...exp.blessings] : [],
+    activeBlessings: buffsOn ? [...exp.blessings] : [],
+    pendingChoices: exp.active ? [...exp.pendingChoices] : [],
+    elapsed: exp.elapsedSec,
+    elapsedSec: exp.elapsedSec,
+    parTime: exp.parSec,
+    parSec: exp.parSec,
+    parRemainingSec: exp.parRemainingSec,
+    speedBonusEligible: exp.speedBonusEligible,
     killsThisRun: exp.killsThisRun || 0,
     bossName: exp.bossName || '',
     bossHp: Math.max(0, Math.round(exp.bossHp || 0)),
@@ -1267,17 +1530,19 @@ export function getExpeditionHudSummary(game) {
 // ---------------------------------------------------------------------
 export function serializeExpedition(game) {
   const exp = ensureExpeditionState(game);
+  const keepActiveRun = exp.active === true;
   return {
     v: 1,
-    active: !!exp.active,
-    runId: String(exp.runId || '').slice(0, 64),
+    active: keepActiveRun,
+    runId: keepActiveRun ? String(exp.runId || '').slice(0, 64) : '',
     tier: Math.max(1, Math.min(10, Math.floor(Number(exp.tier) || 1))),
-    wave: Math.max(0, Math.min(10, Math.floor(Number(exp.wave) || 0))),
+    wave: keepActiveRun ? Math.max(0, Math.min(10, Math.floor(Number(exp.wave) || 0))) : 0,
     maxWaves: Math.max(1, Math.min(10, Math.floor(Number(exp.maxWaves) || MAX_WAVES_DEFAULT))),
-    phase: VALID_PHASES.has(exp.phase) ? exp.phase : (exp.active ? 'combat' : 'idle'),
-    elapsed: Math.max(0, Math.min(86400, Math.round((Number(exp.elapsed) || 0) * 100) / 100)),
-    blessings: (exp.blessings || []).filter((id) => VALID_BLESSING_SET.has(id)).slice(0, 32),
-    pendingChoices: (exp.pendingChoices || []).filter((id) => VALID_BLESSING_SET.has(id)).slice(0, 6),
+    // #21 非激活秘境存盘严格归零为 idle 并清空临时赐福，绝不让 20s 宽限赐福持久化为永久属性
+    phase: keepActiveRun ? (VALID_PHASES.has(exp.phase) ? exp.phase : 'combat') : 'idle',
+    elapsed: keepActiveRun ? Math.max(0, Math.min(86400, Math.round((Number(exp.elapsed) || 0) * 100) / 100)) : 0,
+    blessings: keepActiveRun ? (exp.blessings || []).filter((id) => VALID_BLESSING_SET.has(id)).slice(0, 32) : [],
+    pendingChoices: keepActiveRun ? (exp.pendingChoices || []).filter((id) => VALID_BLESSING_SET.has(id)).slice(0, 6) : [],
     origin: (_isPlainObj(exp.origin) && _isStrictFiniteNum(exp.origin.x) && _isStrictFiniteNum(exp.origin.y))
       ? {
           x: Math.round(exp.origin.x * 10) / 10,
@@ -1508,14 +1773,16 @@ export function hydrateExpedition(game, raw) {
   candidate.tier = d.tier;
   candidate.wave = d.wave;
   candidate.maxWaves = d.maxWaves;
-  candidate.phase = d.active ? (d.pendingChoices.length > 0 ? 'choosing_blessing' : 'combat') : (d.phase === 'victory' ? 'idle' : d.phase);
-  candidate.elapsed = d.elapsed;
-  candidate.blessings = [...d.blessings];
+  candidate.phase = d.active ? (d.pendingChoices.length > 0 ? 'choosing_blessing' : 'combat') : 'idle';
+  candidate.elapsed = d.active ? d.elapsed : 0;
+  // #21 读档若非激活秘境态，立即清空残留赐福数组（含历史旧档在 victory 宽限期存盘残留的赐福！）
+  candidate.blessings = d.active ? [...d.blessings] : [];
   _syncBlessingAliases(candidate);
   candidate.pendingChoices = d.active ? [...d.pendingChoices] : [];
+  candidate.victoryLootGraceTimer = 0;
   candidate.origin = d.origin ? { ...d.origin } : null;
   candidate.arenaCenter = d.arenaCenter ? { ...d.arenaCenter } : null;
-  candidate.killsThisRun = d.killsThisRun;
+  candidate.killsThisRun = d.active ? d.killsThisRun : 0;
   candidate.riftsCleared = d.riftsCleared;
   candidate.highestTier = d.highestTier;
   candidate.totalRiftKills = d.totalRiftKills;
@@ -1541,12 +1808,15 @@ export function hydrateExpedition(game, raw) {
       if (!e || e.hp <= 0) continue;
       if (e.isRiftEnemy || (prefix && typeof e.id === 'string' && e.id.startsWith(prefix))) {
         e.isRiftEnemy = true;
+        e.skipWorldBossFlags = true;
+        e.isWorldBoss = false;
         e.riftRunId = candidate.runId;
         e.riftWave = candidate.wave;
         e.aggro = true;
         e.ignoreBuildings = true;
-        if (e.isBoss) {
+        if (e.isBoss || e.riftBoss || e.isRiftBoss) {
           e.riftBoss = true;
+          e.isRiftBoss = true;
           candidate.bossSpawned = true;
           candidate.bossId = e.id;
           candidate.bossName = e.name || _getTierSpec(candidate.tier).bossName;
@@ -1558,8 +1828,13 @@ export function hydrateExpedition(game, raw) {
     }
     if (matched === 0) {
       candidate._needsWaveRespawn = true;
+    } else {
+      const expectedRosterLen = _buildWaveRoster(candidate.wave || 1, candidate.tier).length;
+      candidate.waveTotalEnemies = Math.max(matched, expectedRosterLen);
+      candidate.waveKills = Math.max(0, candidate.waveTotalEnemies - matched);
     }
   }
+  _syncPacingMetrics(game, candidate);
 
   return { ok: true, isLegacy: false, state: game.expeditions };
 }

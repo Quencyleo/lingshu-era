@@ -24,6 +24,14 @@ import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
 import * as EnemyAI from './enemyAI.js';
 import * as RealmPowers from './realmPowers.js';
+import { isTileProtectedFromDestruction } from './terrainOps.js';
+
+function setHitStop(game, sec) {
+  if (!game || !Number.isFinite(sec) || sec <= 0) return;
+  const next = Math.max(Number(game.hitstopTimer) || 0, Number(game.hitStopTimer) || 0, sec);
+  game.hitstopTimer = next;
+  game.hitStopTimer = next;
+}
 
 // 安全动态桥接流域山灵与洞府共鸣模块（零启动竞态，模块就绪后自动激活全部生态/共鸣倍率联动）
 let _ecologyMod = null;
@@ -103,11 +111,21 @@ export function getSafeExpeditionBlessingMods(game) {
   if (!game || typeof game !== 'object') return out;
 
   const expMod = getExpeditionsBridge(game);
+  const expState = game.expeditions || game.expedition || null;
+  // v3.2.3 #21：严格门控肉鸽赐福，仅在秘境激活或通关拾取宽限期内生效，离境即彻底失效
+  if (typeof expMod?.isBlessingsActive === 'function') {
+    if (!expMod.isBlessingsActive(game)) return out;
+  } else if (expState && typeof expState === 'object') {
+    const inVictoryGrace = expState.phase === 'victory'
+      && Number.isFinite(Number(expState.victoryLootGraceTimer))
+      && Number(expState.victoryLootGraceTimer) > 0;
+    if (expState.active === false && !inVictoryGrace) return out;
+  }
   let raw = null;
   if (typeof expMod?.getExpeditionBlessingModifiers === 'function') {
     try { raw = expMod.getExpeditionBlessingModifiers(game); } catch (_) { raw = null; }
   }
-  const expState = game.expeditions || game.expedition || null;
+  if (raw && raw.active === false) return out;
   const listA = expState?.activeBlessings;
   const listB = expState?.blessings;
   const listC = raw?.activeBlessings || raw?.blessings;
@@ -266,8 +284,8 @@ export function registerComboKill(game, enemy = null) {
     const fy = p?.y ?? enemy?.y ?? 0;
     const color = cs.tier >= 3 ? '#fde047' : (cs.tier >= 2 ? '#38f9d7' : '#fbbf24');
     const label = cs.tier >= 3
-      ? `🌟 ${cs.count} 连斩 · 剑气沸腾！`
-      : (cs.tier >= 2 ? `⚡ ${cs.count} 连斩 · 灵刃激荡！` : `🔥 ${cs.count} 连斩！`);
+      ? `${cs.count} 连斩 · 剑气沸腾！`
+      : (cs.tier >= 2 ? `${cs.count} 连斩 · 灵刃激荡！` : `${cs.count} 连斩！`);
     game.addScreenShake?.(cs.tier >= 3 ? 5.5 : (cs.tier >= 2 ? 4.0 : 2.5));
     game.effects?.push?.({ type: 'shockwave', x: fx, y: fy, radius: cs.tier >= 3 ? 120 : 84, life: 0.36, maxLife: 0.36, color });
     game.spawnParticles?.(fx, fy - 8, color, cs.tier >= 3 ? 16 : 10, { gravity: 140, vyBias: -85 });
@@ -299,7 +317,7 @@ export function enterPlayerDownedState(game, sourceLabel = '') {
   p.seatedAtPalace = false;
   game.effects?.push?.({ type: 'downed_sos', x: p.x, y: p.y, radius: 76, life: 0.85, maxLife: 0.85, color: '#ef4444' });
   game.spawnParticles?.(p.x, p.y, '#ef4444', 12, { gravity: 180, vyBias: -60 });
-  game.spawnFloat?.(p.x, p.y - 26, '🆘 重伤倒地！等待救援', '#ef4444');
+  game.spawnFloat?.(p.x, p.y - 26, '重伤倒地！等待救援', '#ef4444');
   game.toast?.('🆘 重伤倒地（25秒）！可慢爬避险，等待队友靠近按 [F] 救援！', 'warn');
   try {
     game._onPlayerDownedForCoop?.(p, { downedTimer: p.downedTimer, source: sourceLabel });
@@ -326,7 +344,7 @@ export function revivePlayer(game, rescuerName = '仙友', opts = null) {
   game.effects?.push?.({ type: 'revive_burst', x: p.x, y: p.y, radius: 96, life: 0.55, maxLife: 0.55, color: '#4ade80' });
   game.spawnParticles?.(p.x, p.y - 6, '#4ade80', 18, { gravity: 150, vyBias: -95 });
   game.spawnParticles?.(p.x, p.y - 6, '#fde047', 10, { gravity: 130, vyBias: -85 });
-  game.spawnFloat?.(p.x, p.y - 30, `✨ ${who} 扶起了你！`, '#4ade80');
+  game.spawnFloat?.(p.x, p.y - 30, `${who} 扶起了你！`, '#4ade80');
   game.toast?.(`💚 【${who}】将你拉起！恢复 50% 气血并获 2 秒无敌！`, 'good');
   try {
     game._onPlayerRevivedForCoop?.(p, who);
@@ -947,7 +965,7 @@ export function spawnGuardianBoss(game, guardianId, opts = {}) {
   game.addScreenShake?.(7.0);
   game.effects?.push?.({ type: 'shockwave', x: boss.x, y: boss.y, radius: 190, life: 0.7, maxLife: 0.7, color: gDef.color });
   game.spawnParticles?.(boss.x, boss.y, gDef.color, 26);
-  game.spawnFloat?.(boss.x, boss.y - 36, `🏔️ ${gDef.name}苏醒！`, gDef.color);
+  game.spawnFloat?.(boss.x, boss.y - 36, `${gDef.name}苏醒！`, gDef.color);
   game.toast?.(`🏔️ 地脉震鸣！【${gDef.name}】已在流域关外现身！可迎战或于星图抉择安抚/缔约！`, 'warn');
   game.addLog?.(`🏔️ 太古守护山灵【${gDef.name}】受地脉扰动苏醒于山谷外围。`, 'warn');
   return boss;
@@ -975,7 +993,7 @@ export function pacifyGuardianBoss(game, guardianId, resolution = 'pact', opts =
   const col = gDef?.color || '#38f9d7';
   game.effects?.push?.({ type: 'shockwave', x: fx, y: fy, radius: 170, life: 0.65, maxLife: 0.65, color: col });
   game.spawnParticles?.(fx, fy, col, 22);
-  game.spawnFloat?.(fx, fy - 34, resolution === 'pact' ? '✨ 山灵缔约 · 归山护脉！' : '🏔️ 山灵安息 · 灵气归流', col);
+  game.spawnFloat?.(fx, fy - 34, resolution === 'pact' ? '山灵缔约 · 归山护脉！' : '山灵安息 · 灵气归流', col);
 
   // P1-17：敬山礼 guardianPacifyBonus 在和平化解时赋予修为与灵脉赐福！
   const tradMods = Traditions.getTraditionModifiers(game);
@@ -985,7 +1003,7 @@ export function pacifyGuardianBoss(game, guardianId, resolution = 'pact', opts =
     if (Object.prototype.hasOwnProperty.call(CFG.ITEMS || {}, 'spirit_stone')) {
       game.addItem?.('spirit_stone', 1);
     }
-    game.spawnFloat?.(fx, fy - 52, `🏔️ 敬山礼福泽 +${bonusCult}修为`, '#69db7c');
+    game.spawnFloat?.(fx, fy - 52, `敬山礼福泽 +${bonusCult}修为`, '#69db7c');
   }
 
   if (!opts?.skipMemory) {
@@ -1441,7 +1459,7 @@ export function openStarterSupplyCrate(game, crate) {
     if (createdVeh) {
       starterVehicleId = createdVeh.id;
       game.spawnParticles?.(createdVeh.x, createdVeh.y, '#38f9d7', 16, { gravity: 180, vyBias: -95 });
-      game.spawnFloat?.(createdVeh.x, createdVeh.y - 28, '🚙 先遣灵能突击车已就位！', '#38f9d7');
+      game.spawnFloat?.(createdVeh.x, createdVeh.y - 28, '先遣灵能突击车已就位！', '#38f9d7');
     }
   } else {
     starterVehicleId = existingStarterVeh.id;
@@ -1459,11 +1477,11 @@ export function openStarterSupplyCrate(game, crate) {
   const orbs = spawnLootBurst(game, crate.x, crate.y, drops, { maxOrbsPerEntry: 3 });
 
   game.audio?.play?.('crit_crunch');
-  game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.035);
+  setHitStop(game, 0.035);
   game.addScreenShake?.(6.5);
   game.effects?.push?.({ type: 'shockwave', x: crate.x, y: crate.y, radius: 110, life: 0.45, maxLife: 0.45, color: '#fbbf24' });
   game.spawnParticles?.(crate.x, crate.y, '#fbbf24', 22, { gravity: 240, vyBias: -120 });
-  game.spawnFloat?.(crate.x, crate.y - 32, '💥 爆开旧世军火补给箱！', '#fbbf24');
+  game.spawnFloat?.(crate.x, crate.y - 32, '爆开旧世军火补给箱！', '#fbbf24');
   game.toast?.('🎁 爆开【旧世军火补给箱】！获神装、自动箭塔与【先遣灵能突击车】（靠近按 [F] 上车撞星引爆）！', 'good');
   game.addLog?.('砸开宗门外围【旧世军火补给箱】，收获连发灵能手枪、御剑飞刃、自动箭塔与即插即开【先遣灵能突击车】！', 'gold');
   return { ok: true, grantedWeapons, turretPlaced, starterVehicleId, orbsSpawned: orbs.length };
@@ -2175,7 +2193,7 @@ export function updatePlayer(game, dt) {
     if (game.overclockTimer <= 0) {
       game.overclockHeatTimer = 4.0;
       game.overclockCooldown = Math.max(game.overclockCooldown || 0, 4.0);
-      game.spawnFloat?.(p.x, p.y - 24, '💨 超频散热 (4s)', '#94a3b8');
+      game.spawnFloat?.(p.x, p.y - 24, '超频散热 (4s)', '#94a3b8');
       game.toast?.('💨 天工超频结束，进入 4 秒温和散热冷却。');
     }
   }
@@ -2227,7 +2245,7 @@ export function updatePlayer(game, dt) {
       p.shield = Math.min(capSh, (p.shield || 0) + addSh);
       p.shieldTimer = Math.max(p.shieldTimer || 0, 12.0);
       game.spawnParticles?.(p.x, p.y - 6, '#38bdf8', 8);
-      game.spawnFloat?.(p.x, p.y - 24, `✨ 星辰护盾 +${addSh}`, '#7dd3fc');
+      game.spawnFloat?.(p.x, p.y - 24, `星辰护盾 +${addSh}`, '#7dd3fc');
     }
   }
 
@@ -2373,7 +2391,7 @@ export function updatePlayer(game, dt) {
           if (en.hp > 0 && !en.aggro && (en.typeId === 'zombie' || en.typeId === 'runner_zombie') && Math.hypot(en.x - p.x, en.y - p.y) <= 260) {
             en.aggro = true;
             wokeAny = true;
-            game.spawnFloat(en.x, en.y - 18, '❗ 闻声惊醒！', '#ef4444');
+            game.spawnFloat(en.x, en.y - 18, '闻声惊醒！', '#ef4444');
           }
         }
         if (wokeAny) {
@@ -2619,7 +2637,7 @@ function triggerOathSynchronizedSlash(game, angle, stats, opts = {}) {
   const affixSnap = Array.from(stats?.affixState?.activeAffixes || []);
 
   game.audio?.play?.('combo_detonate');
-  game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.045);
+  setHitStop(game, 0.045);
   game.addScreenShake?.(isBloodResonance ? 7.0 : 5.2);
 
   // 金红交织双剑纵横新月斩波 + 桃花金光星雨（无缝对接 renderer.js oath_slash 特效）
@@ -2686,8 +2704,8 @@ function triggerOathSynchronizedSlash(game, angle, stats, opts = {}) {
   }
 
   const label = isBloodResonance
-    ? `⚔️ 同心合剑·${lead.name}破军！`
-    : `⚔️ 同心合剑·${lead.name}！`;
+    ? `同心合剑·${lead.name}破军！`
+    : `同心合剑·${lead.name}！`;
   game.spawnFloat?.(p.x, p.y - 38, label, '#fb7185');
   return true;
 }
@@ -2733,7 +2751,7 @@ export function playerAttack(game, worldX, worldY) {
   if (magRes?.reloaded) {
     const reloadAdd = Math.min(0.45, 0.25 / Math.max(0.45, anatMods.reloadSpeedMult || 1.0));
     p.atkCd += reloadAdd;
-    game.spawnFloat?.(p.x, p.y - 24, `🔄 换弹 ${magRes.loaded}/${magRes.capacity}`, '#fbbf24');
+    game.spawnFloat?.(p.x, p.y - 24, `换弹 ${magRes.loaded}/${magRes.capacity}`, '#fbbf24');
   }
   if (w.qiCost) p.qi -= w.qiCost;
   if (w.batteryCost) game.inv.battery -= w.batteryCost;
@@ -2791,7 +2809,7 @@ export function playerAttack(game, worldX, worldY) {
       game.addScreenShake?.(4.5);
       game.effects.push({ type: 'combo_slash', x: p.x, y: p.y, angle, range: w.range + 28, life: 0.28, maxLife: 0.28, color: '#e9c46a' });
       game.spawnParticles(p.x + Math.cos(angle) * 26, p.y + Math.sin(angle) * 26, '#e9c46a', 14, { gravity: 180, vyBias: -80 });
-      game.spawnFloat(p.x, p.y - 26, '✨ 三连破空斩！', '#e9c46a');
+      game.spawnFloat(p.x, p.y - 26, '三连破空斩！', '#e9c46a');
     } else {
       game.effects.push({ type: 'slash', x: p.x, y: p.y, angle, range: w.range, life: 0.18, color: w.id === 'flame_blade' ? '#f97316' : '#38f9d7' });
     }
@@ -2858,11 +2876,16 @@ export function playerAttack(game, worldX, worldY) {
       p._oathSwordCd = 3.2;
       triggerOathSynchronizedSlash(game, angle, stats, { isBloodResonance: false });
     }
-    // 🏔️ v3.2.2 境界质变重斩破地形：连击第 3 段重斩自动联动筑基裂岩、金丹震地成渊、元婴一剑断江！
+    // v3.2.2/v3.2.3 #19 境界质变重斩破地形：连击第 3 段重斩联动裂岩/震地/断江，严格遵守农田/桥梁/关隘/主殿受保护格守卫
     if (isFinisher) {
       const breakX = p.x + Math.cos(angle) * Math.min(w.range || 52, 48);
       const breakY = p.y + Math.sin(angle) * Math.min(w.range || 52, 48);
-      RealmPowers.onPlayerAttackWorldBreak(game, breakX, breakY, angle, Math.round(stats.dmg * comboMult), true);
+      const curW = game.getCurrentWorld?.();
+      const btx = Math.floor(breakX / TILE_SIZE);
+      const bty = Math.floor(breakY / TILE_SIZE);
+      if (!curW || !isTileProtectedFromDestruction(curW, btx, bty)) {
+        RealmPowers.onPlayerAttackWorldBreak(game, breakX, breakY, angle, Math.round(stats.dmg * comboMult), true);
+      }
     }
     // 🗡️ 肉鸽赐福【剑气三裂 triple_blade】：近战挥剑额外释放三道青金扇形剑气！
     if (bMods.tripleBlade > 0) {
@@ -2911,7 +2934,10 @@ export function playerAttack(game, worldX, worldY) {
     if (game.activeLayer === 'siege') {
       damageHostileBuildingsInRadius(game, tx, ty, radius, Math.round(stats.dmg * siegeMult));
     }
-    RealmPowers.onPlayerAttackWorldBreak(game, tx, ty, angle, Math.round(stats.dmg), true);
+    const curWOrb = game.getCurrentWorld?.();
+    if (!curWOrb || !isTileProtectedFromDestruction(curWOrb, Math.floor(tx / TILE_SIZE), Math.floor(ty / TILE_SIZE))) {
+      RealmPowers.onPlayerAttackWorldBreak(game, tx, ty, angle, Math.round(stats.dmg), true);
+    }
   } else if (w.beam || w.id === 'railgun') {
     // 电磁轨道贯穿炮：瞬发高能贯穿离子束，连穿 6 敌与要塞城墙！
     const beamRange = w.range || 480;
@@ -3090,7 +3116,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
       life: 0.9, color: '#f97316', kind: 'fireball',
     });
     game.spawnParticles(p.x, p.y, '#f97316', 10);
-    game.spawnFloat(p.x, p.y - 24, '🔥 烈焰火球诀', '#fb923c');
+    game.spawnFloat(p.x, p.y - 24, '烈焰火球诀', '#fb923c');
   } else if (scrollId === 'scroll_sword_rain') {
     game.audio.play('dash');
     if (typeof game.simElapsed !== 'number') game.simElapsed = 0;
@@ -3109,7 +3135,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
       });
     }
     game.spawnParticles(p.x, p.y, '#38f9d7', 16);
-    game.spawnFloat(p.x, p.y - 24, '🪽 青冥剑雨诀', '#38f9d7');
+    game.spawnFloat(p.x, p.y - 24, '青冥剑雨诀', '#38f9d7');
   } else if (scrollId === 'scroll_heal_array') {
     game.audio.play('harvest');
     if (typeof game.simElapsed !== 'number') game.simElapsed = 0;
@@ -3133,7 +3159,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     }
     game.effects.push({ type: 'heal_ring', x: p.x, y: p.y, radius: 220, life: 0.75, maxLife: 0.75, color: '#69db7c' });
     game.spawnParticles(p.x, p.y, '#69db7c', 22);
-    game.spawnFloat(p.x, p.y - 26, `☯️ 回春太极阵 +${healP}气血`, '#69db7c');
+    game.spawnFloat(p.x, p.y - 26, `回春太极阵 +${healP}气血`, '#69db7c');
   } else if (scrollId === 'scroll_lightning') {
     game.audio.play('lightning');
     // 💚+⚡ 元素连招【雷霆护盾】：回春阵存在期间施放雷法，为掌门与友军附加 +65 雷霆护盾！
@@ -3164,7 +3190,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
       damageHostileBuildingsInRadius(game, txRaw, tyRaw, 150, Math.round(baseDmg * 1.8));
     }
     game.effects.push({ type: 'shockwave', x: txRaw, y: tyRaw, radius: 150, life: 0.45, maxLife: 0.45, color: '#38bdf8' });
-    game.spawnFloat(p.x, p.y - 24, '⚡ 九霄神雷诀', '#38bdf8');
+    game.spawnFloat(p.x, p.y - 24, '九霄神雷诀', '#38bdf8');
   } else if (scrollId === 'scroll_meteor') {
     const dist = Math.min(420, Math.hypot(txRaw - p.x, tyRaw - p.y));
     const mx = p.x + Math.cos(angle) * dist;
@@ -3184,7 +3210,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     if (game.activeLayer === 'siege') {
       damageHostileBuildingsInRadius(game, mx, my, rad, Math.round(baseDmg * 2.5));
     }
-    game.spawnFloat(mx, my - 30, '☄️ 天外陨星大阵！', '#fb923c');
+    game.spawnFloat(mx, my - 30, '天外陨星大阵！', '#fb923c');
   } else if (scrollId === 'scroll_star_domain') {
     game.audio.play('gong');
     for (let k = 0; k < 16; k++) {
@@ -3208,7 +3234,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 280, life: 0.65, maxLife: 0.65, color: '#e9c46a' });
     game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 180, life: 0.48, maxLife: 0.48, color: '#c084fc' });
     game.spawnParticles(p.x, p.y, '#e9c46a', 30);
-    game.spawnFloat(p.x, p.y - 28, '🌌 诛仙破界剑域！', '#e9c46a');
+    game.spawnFloat(p.x, p.y - 28, '诛仙破界剑域！', '#e9c46a');
   }
 
   Anatomy.recordQiStress(game, Math.round((def.qiCost || 28) * 0.14), 'scroll');
@@ -3235,13 +3261,13 @@ function triggerFireLightningCombo(game, centerEn, baseDmg) {
   const radius = 115;
 
   game.audio?.play?.('combo_detonate');
-  game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.04);
+  setHitStop(game, 0.04);
   game.addScreenShake?.(6.5);
   game.effects.push({ type: 'shockwave', x: cx, y: cy, radius, life: 0.52, maxLife: 0.52, color: '#f97316' });
   game.effects.push({ type: 'shockwave', x: cx, y: cy, radius: radius * 0.7, life: 0.38, maxLife: 0.38, color: '#38bdf8' });
   game.spawnParticles?.(cx, cy, '#fb923c', 18, { gravity: 200, vyBias: -100 });
   game.spawnParticles?.(cx, cy, '#38bdf8', 12, { gravity: 180, vyBias: -90 });
-  game.spawnFloat?.(cx, cy - 32, '💥 雷火爆燃·破甲！', '#fb923c');
+  game.spawnFloat?.(cx, cy - 32, '雷火爆燃·破甲！', '#fb923c');
 
   for (const en of game.getCurrentEnemies()) {
     if (en.hp > 0 && Math.hypot(en.x - cx, en.y - cy) <= radius) {
@@ -3274,7 +3300,7 @@ function triggerThunderShieldCombo(game) {
   game.audio?.play?.('combo_detonate');
   game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 135, life: 0.45, maxLife: 0.45, color: '#38f9d7' });
   game.spawnParticles?.(p.x, p.y - 6, '#38f9d7', 16);
-  game.spawnFloat?.(p.x, p.y - 34, `⚡ 雷霆护盾 +${shieldAmt}！`, '#38f9d7');
+  game.spawnFloat?.(p.x, p.y - 34, `雷霆护盾 +${shieldAmt}！`, '#38f9d7');
   return true;
 }
 
@@ -3307,7 +3333,7 @@ export function triggerTechOverclock(game) {
   game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 155, life: 0.5, maxLife: 0.5, color: '#38f9d7' });
   game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 100, life: 0.36, maxLife: 0.36, color: '#fde047' });
   game.spawnParticles?.(p.x, p.y, '#38f9d7', 22);
-  game.spawnFloat?.(p.x, p.y - 32, '⚡ 天工超频·全火力暴走！', '#38f9d7');
+  game.spawnFloat?.(p.x, p.y - 32, '天工超频·全火力暴走！', '#38f9d7');
   game.toast?.('⚡ 天工超频启动（8秒）：攻速+35% · 技能与炮塔+40% · 元素连招+50% · 暴击+15%！', 'good');
   game.addLog?.('消耗 1 颗聚灵电池激活【天工超频】，8 秒内全火力增幅爆发！', 'gold');
   return { ok: true, duration: 8.0, cooldown: 14.0 };
@@ -3360,6 +3386,7 @@ export function resetTransientCombatState(game) {
   game.afterimages = [];
   game.footprints = [];
   game.hitstopTimer = 0;
+  game.hitStopTimer = 0;
   game.screenShake = 0;
   game.damageVignette = 0;
   game.noiseLevel = 0;
@@ -3489,7 +3516,7 @@ export function playerQiDash(game, worldX, worldY) {
       color: '#f59e0b',
     });
     while (game.dashMines.length > 12) game.dashMines.shift();
-    game.spawnFloat?.(startDashX, startDashY - 16, '🚀 高爆灵雷', '#fb923c');
+    game.spawnFloat?.(startDashX, startDashY - 16, '高爆灵雷', '#fb923c');
   }
 
   // 120ms 顺滑连续惯性冲刺（950 px/s × 0.12s ≈ 114px，兼容雷鹰疾羽 +30% 疾冲距离与双腿完好度！）
@@ -3574,7 +3601,7 @@ export function playerQiDash(game, worldX, worldY) {
     }
     game.audio?.play?.('combo_detonate');
     game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 120, life: 0.42, maxLife: 0.42, color: '#38f9d7' });
-    game.spawnFloat?.(p.x, p.y - 34, '✨ 剑雨回斩！', '#38f9d7');
+    game.spawnFloat?.(p.x, p.y - 34, '剑雨回斩！', '#38f9d7');
   }
   game.spawnParticles(p.x, p.y, '#38f9d7', 10);
   return true;
@@ -3710,7 +3737,7 @@ export function triggerBeastSkill(game) {
     }
     game.effects.push({ type: 'shockwave', x: ox, y: oy, radius: 180, life: 0.5, maxLife: 0.5, color: '#5fa886' });
     game.spawnParticles(ox, oy, '#5fa886', 22);
-    game.spawnFloat(p.x, p.y - 26, '🛡️ +100 玄武护盾', '#5fa886');
+    game.spawnFloat(p.x, p.y - 26, '+100 玄武护盾', '#5fa886');
     game.audio.play('gong');
     game.toast(`🛡️【${sp.name}·玄武堡垒震击】获得 100 护盾并震退群敌！`, 'good');
   } else if (beast.speciesId === 'spirit_stag') {
@@ -3735,7 +3762,7 @@ export function triggerBeastSkill(game) {
     }
     game.effects.push({ type: 'shockwave', x: ox, y: oy, radius: 170, life: 0.55, maxLife: 0.55, color: '#69db7c' });
     game.spawnParticles(ox, oy, '#7ee8fa', 22);
-    game.spawnFloat(p.x, p.y - 26, `💚 +${healAmt} 气血 · 疾风加速`, '#69db7c');
+    game.spawnFloat(p.x, p.y - 26, `+${healAmt} 气血 · 疾风加速`, '#69db7c');
     game.audio.play('harvest');
     game.toast(`🦌【${sp.name}·甘露回春】恢复全员气血道心，移速提升 40%！`, 'good');
   } else if (beast.speciesId === 'armored_ox') {
@@ -3746,7 +3773,7 @@ export function triggerBeastSkill(game) {
       if (en.hp > 0 && Math.hypot(en.x - ox, en.y - oy) <= 195) {
         damageEnemy(game, en, quakeDmg, '#cbd5e1');
         en.stunTimer = Math.max(en.stunTimer || 0, en.isBoss ? 1.6 : 3.2);
-        game.spawnFloat(en.x, en.y - 22, '💫 眩晕!', '#facc15');
+        game.spawnFloat(en.x, en.y - 22, '眩晕!', '#facc15');
       }
     }
     if (game.activeLayer === 'siege') {
@@ -3933,7 +3960,7 @@ export function interactMerchant(game, merchant = null) {
   const msg = greetings[(m.greetingIdx || 0) % greetings.length];
   m.greetingIdx = ((m.greetingIdx || 0) + 1) % greetings.length;
   game.audio?.play?.('coin');
-  game.spawnFloat(m.x, m.y - 24, '💰 欢迎惠顾！', '#e9c46a');
+  game.spawnFloat(m.x, m.y - 24, '欢迎惠顾！', '#e9c46a');
   // 轻度提升沈万山羁绊好感（零循环依赖，与 strategy.js 共享 game.stats.bonds）
   if (game.stats) {
     game.stats.bonds = game.stats.bonds || {};
@@ -4026,7 +4053,7 @@ export function giftDisciple(game, discipleOrId, itemId) {
   game.audio?.play?.('harvest');
   if (game.activeLayer === 'surface') {
     game.spawnParticles(d.x, d.y - 10, '#ff6b9d', 8, { gravity: -40, vyBias: -45, flutter: true });
-    game.spawnFloat(d.x, d.y - 24, `❤️ 好感 +${gain} (${d.affinity})`, '#ff6b9d');
+    game.spawnFloat(d.x, d.y - 24, `好感 +${gain} (${d.affinity})`, '#ff6b9d');
   }
 
   let scrollReward = null;
@@ -4073,7 +4100,7 @@ export function appointElder(game, discipleOrId, titleId) {
   game.audio?.play?.('gong');
   if (game.activeLayer === 'surface') {
     game.spawnParticles(d.x, d.y - 10, '#e9c46a', 12);
-    game.spawnFloat(d.x, d.y - 26, `👑 ${tDef.name}`, '#e9c46a');
+    game.spawnFloat(d.x, d.y - 26, `${tDef.name}`, '#e9c46a');
   }
   game.toast(`👑 册封【${d.name}】为【${tDef.name}】！${tDef.desc || ''}`, 'good');
   game.addLog(`宗门大典：掌门册封【${d.name}】担任【${tDef.name}】（${tDef.desc || '护佑宗门'}）！`, 'gold');
@@ -4119,7 +4146,7 @@ export function lootTombChest(game, tile) {
   game.stats.ruinsLooted = (game.stats.ruinsLooted || 0) + 1;
   game.effects.push({ type: 'shockwave', x: wx, y: wy, radius: 110, life: 0.5, maxLife: 0.5, color: '#e9c46a' });
   game.spawnParticles(wx, wy, '#e9c46a', 20, { gravity: 180, vyBias: -100 });
-  game.spawnFloat(wx, wy - 18, `👑 ${scDef?.name || '秘宝'} +${credits}币`, '#e9c46a');
+  game.spawnFloat(wx, wy - 18, `${scDef?.name || '秘宝'} +${credits}币`, '#e9c46a');
   game.audio?.play?.('achievement');
   game.toast(`📦 开启【${chamberName}·上古金箱】！获【${scDef?.name || scId}】、玄晶龙鳞×${scales}、虚空结晶×${voids}、${credits}灵币${daoTxt}！`, 'good');
   game.addLog(`地宫探秘：开启【${chamberName}】上古金箱，斩获【${scDef?.name || scId}】与稀有古宝！`, 'gold');
@@ -4261,7 +4288,7 @@ export function updateDisciples(game, dt) {
         game.player.cult += cultBonus;
         gainDiscipleXp(game, d, 20);
         game.spawnParticles(d.x, d.y - 10, '#e9c46a', 14);
-        game.spawnFloat(d.x, d.y - 26, `✨ 顿悟! +${sciBonus}科研 +${cultBonus}修为`, '#e9c46a');
+        game.spawnFloat(d.x, d.y - 26, `顿悟! +${sciBonus}科研 +${cultBonus}修为`, '#e9c46a');
         game.toast(`✨ 门人【${d.name}】心境澄明触发【顿悟】！+${sciBonus} 科研 · +${cultBonus} 修为！`, 'good');
         game.addLog(`【门人顿悟】${d.name}(Lv.${d.level}) 心情愉悦突发奇想，为宗门贡献 +${sciBonus} 悟道科研与 +${cultBonus} 修为！`, 'gold');
       }
@@ -4579,7 +4606,7 @@ export function updateDisciples(game, dt) {
             d.aidFloatCd = 3.8;
             d.bubble = { text: '坚持住！我来扶你疗伤！', timer: 3.2 };
             recordDiscipleInteraction(game, d, injured, 'rescue');
-            game.spawnFloat(injured.x, injured.y - 20, '🩺 同门相助', '#69db7c');
+            game.spawnFloat(injured.x, injured.y - 20, '同门相助', '#69db7c');
             game.spawnParticles(injured.x, injured.y - 6, '#69db7c', 5);
           }
         }
@@ -4620,7 +4647,7 @@ export function updateDisciples(game, dt) {
           const heal = Math.round(20 * workMult);
           dmgTile.building.hp = Math.min(dmgTile.building.maxHp, dmgTile.building.hp + heal);
           game.spawnParticles(tx, ty, '#38f9d7', 4);
-          game.spawnFloat(tx, ty - 10, `🔧+${heal}`, '#38f9d7');
+          game.spawnFloat(tx, ty - 10, `+${heal}`, '#38f9d7');
           gainDiscipleXp(game, d, 8);
           if (dmgTile.building.hp >= dmgTile.building.maxHp) d._aiTask = null;
         }
@@ -4873,13 +4900,13 @@ export function updateBeasts(game, dt) {
         b.gatherCd = b.speciesId === 'armored_ox' ? 12 : 14;
         if (b.speciesId === 'spirit_stag') {
           game.addItem('rice', 2); game.addItem('lingzhi', 1);
-          game.spawnFloat(b.x, b.y - 14, '🦌 灵鹿献瑞 +2灵稻 +1灵芝', '#7ee8fa');
+          game.spawnFloat(b.x, b.y - 14, '灵鹿献瑞 +2灵稻 +1灵芝', '#7ee8fa');
         } else if (b.speciesId === 'armored_ox') {
           game.addItem('stone', 4); game.addItem('iron_ore', 3);
-          game.spawnFloat(b.x, b.y - 14, '🐃 蛮牛运矿 +4青石 +3玄铁矿', '#cbd5e1');
+          game.spawnFloat(b.x, b.y - 14, '蛮牛运矿 +4青石 +3玄铁矿', '#cbd5e1');
         } else if (b.speciesId === 'mecha_qilin') {
           game.addItem('spirit_stone', 2);
-          game.spawnFloat(b.x, b.y - 14, '🐉 麒麟聚灵 +2纯灵石', '#e9c46a');
+          game.spawnFloat(b.x, b.y - 14, '麒麟聚灵 +2纯灵石', '#e9c46a');
         }
       }
 
@@ -4905,7 +4932,7 @@ export function updateBeasts(game, dt) {
             }
             game.effects.push({ type: 'shockwave', x: tx, y: ty, radius: 64, life: 0.45, maxLife: 0.45, color: '#38bdf8' });
             game.spawnParticles(tx, ty, '#7ee8fa', 12, { gravity: 140, vyBias: -70 });
-            game.spawnFloat(b.x, b.y - 20, '💧 灵鹿甘霖润田', '#7ee8fa');
+            game.spawnFloat(b.x, b.y - 20, '灵鹿甘霖润田', '#7ee8fa');
           }
           continue;
         }
@@ -4927,7 +4954,7 @@ export function updateBeasts(game, dt) {
           b.vy = Math.sin(fleeAng) * b.speed * 1.35;
           if (b.panicFloatCd <= 0) {
             b.panicFloatCd = 7.5;
-            game.spawnFloat(b.x, b.y - 18, '❗ 血月受惊逃散', '#fca5a5');
+            game.spawnFloat(b.x, b.y - 18, '血月受惊逃散', '#fca5a5');
             game.spawnParticles(b.x, b.y, '#fca5a5', 4);
           }
         } else {
@@ -5001,7 +5028,7 @@ function checkBossPhase2(game, en) {
   game.spawnParticles(en.x, en.y, isDragon ? '#38bdf8' : '#ff4d6d', 24);
   game.spawnParticles(en.x, en.y, isDragon ? '#ffffff' : '#e9c46a', 18);
   game.addScreenShake?.(8.5);
-  game.spawnFloat(en.x, en.y - 38, isDragon ? '🐉 古龙怒啸·二阶段觉醒！' : '🔥 二阶段觉醒！', isDragon ? '#38bdf8' : '#ff4d6d');
+  game.spawnFloat(en.x, en.y - 38, isDragon ? '古龙怒啸·二阶段觉醒！' : '二阶段觉醒！', isDragon ? '#38bdf8' : '#ff4d6d');
 
   // 专属二阶段咆哮台词气泡
   const roarMap = {
@@ -5072,7 +5099,7 @@ function checkBossPhase2(game, en) {
       rz.siegeTheme = 'undead';
       list.push(rz);
     }
-    game.spawnFloat(en.x, en.y - 56, '☠️ 唤起白骨亲卫！', '#a855f7');
+    game.spawnFloat(en.x, en.y - 56, '唤起白骨亲卫！', '#a855f7');
   }
 
   game.audio?.play?.('boss_phase2');
@@ -5309,7 +5336,7 @@ function detonateTelegraph(game, tg) {
       const py = Math.cos(ang) * gap;
       game.effects.push({ type: 'lightning', x1: tg.x + px, y1: tg.y + py, x2: x2 + px, y2: y2 + py, life: 0.36, color: col });
       game.effects.push({ type: 'lightning', x1: tg.x - px, y1: tg.y - py, x2: x2 - px, y2: y2 - py, life: 0.36, color: col });
-      if (tg.sourceEnemy && tg.sourceEnemy.hp > 0) {
+      if (tg.sourceEnemy && tg.sourceEnemy.hp > 0 && !tg.visualOnly && !tg.suppressDisplacement && !tg.isWarningOnly) {
         const cw = game.getCurrentWorld?.();
         if (cw) {
           moveEntity(cw, tg.sourceEnemy, (x2 - tg.sourceEnemy.x) * 0.72, (y2 - tg.sourceEnemy.y) * 0.72, false, true);
@@ -5472,7 +5499,7 @@ export function startFishingMinigame(game) {
     bonusCount: catchSpec.bonusCount || 1,
   };
   game.audio?.play?.('fish_bite');
-  game.spawnFloat?.(game.player.x, game.player.y - 26, `🎣 咬钩！【${catchSpec.fishName}】`, '#38bdf8');
+  game.spawnFloat?.(game.player.x, game.player.y - 26, `咬钩！【${catchSpec.fishName}】`, '#38bdf8');
   return game.fishingMini;
 }
 
@@ -5551,12 +5578,12 @@ export function updateFishingMinigame(game, dt) {
         extraTxt = ` · 额外爆出【${CFG.ITEMS?.[bonusId]?.name || bonusId}】×1`;
       }
       game.spawnParticles?.(game.player.x, game.player.y - 12, '#fde047', 16, { gravity: 150, vyBias: -100 });
-      game.spawnFloat?.(game.player.x, game.player.y - 30, `✨ 完美垂钓！+${qty} ${fm.fishName}`, '#fde047');
+      game.spawnFloat?.(game.player.x, game.player.y - 30, `完美垂钓！+${qty} ${fm.fishName}`, '#fde047');
       game.toast?.(`✨ 完美垂钓！双倍斩获【${fm.fishName}】×${qty}（+${cultGain}修为${extraTxt}）！`, 'good');
     } else {
       game.audio?.play?.('harvest');
       game.spawnParticles?.(game.player.x, game.player.y - 10, '#38bdf8', 10);
-      game.spawnFloat?.(game.player.x, game.player.y - 26, `🐟 +${qty} ${fm.fishName}`, '#38f9d7');
+      game.spawnFloat?.(game.player.x, game.player.y - 26, `+${qty} ${fm.fishName}`, '#38f9d7');
       game.toast?.(`🎣 钓获【${fm.fishName}】×${qty}（+${cultGain}修为）！`, 'good');
     }
     return { done: true, won: true, perfect: fm.perfect, fishId: giveId, fishName: fm.fishName, qty };
@@ -5565,7 +5592,7 @@ export function updateFishingMinigame(game, dt) {
   if (fm.progress <= 0) {
     fm.active = false;
     game.audio?.play?.('hurt');
-    game.spawnFloat?.(game.player.x, game.player.y - 24, '💨 灵鱼脱钩了...', '#94a3b8');
+    game.spawnFloat?.(game.player.x, game.player.y - 24, '灵鱼脱钩了...', '#94a3b8');
     game.toast?.(`🐟 【${fm.fishName}】挣脱游走了，按住左键/空格稳住浮标再试一次！`, 'warn');
     return { done: true, won: false, fishName: fm.fishName };
   }
@@ -5792,7 +5819,7 @@ export function updateCombatAndEnemies(game, dt) {
           }
           const fxCol = theme === 'undead' ? '#a855f7' : theme === 'mojia' ? '#22d3ee' : theme === 'sword' ? '#38bdf8' : theme === 'corp' ? '#f97316' : '#ef4444';
           game.spawnParticles((x - 1) * TILE_SIZE + 16, y * TILE_SIZE + 16, fxCol, 8);
-          game.spawnFloat(x * TILE_SIZE + 16, y * TILE_SIZE - 8, isFastUndead ? '☠️ 血坛涌尸！' : '⛺ 敌营增援！', fxCol);
+          game.spawnFloat(x * TILE_SIZE + 16, y * TILE_SIZE - 8, isFastUndead ? '血坛涌尸！' : '敌营增援！', fxCol);
         }
       }
       return;
@@ -5868,22 +5895,28 @@ export function updateCombatAndEnemies(game, dt) {
   const baseNoiseRange = 175 + game.noiseLevel * 3.8;
   for (let i = enemies.length - 1; i >= 0; i--) {
     const en = enemies[i];
+    if (!en || en._riftDespawnPending) {
+      enemies.splice(i, 1);
+      continue;
+    }
     if (en.hp <= 0) {
       finalizeEnemyDeath(game, en);
       enemies.splice(i, 1);
       continue;
     }
+    let smartAiRan = false;
     scaleEnemyForNgPlus(game, en);
     // 空降突袭舱落地前倒计时：未触地期间免疫伤害，触地瞬间引爆震荡波并扩散声波！
     if ((en.dropPodTimer || 0) > 0) {
       en.dropPodTimer = Math.max(0, en.dropPodTimer - dt);
+      EnemyAI.tickEnemyFearState?.(en, dt);
       if (en.dropPodTimer <= 0) {
         en.aggro = true;
         game.audio?.play?.('drop_pod_boom');
         game.addScreenShake?.(6.0);
         game.effects.push({ type: 'shockwave', x: en.x, y: en.y, radius: 120, life: 0.48, maxLife: 0.48, color: '#f97316' });
         game.spawnParticles?.(en.x, en.y, '#fb923c', 18, { gravity: 240, vyBias: -110 });
-        game.spawnFloat?.(en.x, en.y - 26, '☄️ 空降突袭落地！', '#fb923c');
+        game.spawnFloat?.(en.x, en.y - 26, '空降突袭落地！', '#fb923c');
         ScavengeMod.emitSoundWave(game, en.x, en.y, 420, 'drop_pod');
       }
       continue;
@@ -5923,7 +5956,7 @@ export function updateCombatAndEnemies(game, dt) {
         game.addScreenShake?.(7.0);
         game.effects.push({ type: 'shockwave', x: rx, y: ry, radius: rad, life: 0.48, maxLife: 0.48, color: '#ef4444' });
         game.spawnParticles?.(rx, ry, '#f97316', 22, { gravity: 220, vyBias: -110 });
-        game.spawnFloat?.(rx, ry - 26, '💥 赤煞自爆！', '#ef4444');
+        game.spawnFloat?.(rx, ry - 26, '赤煞自爆！', '#ef4444');
         // 同一次赤煞自爆共享持久攻击上下文，一次性结算护山大阵！
         const boomDmgP = Math.max(45, Math.round(en.dmg * 1.9));
         const boomCtx = createAttackContext(`boom_${en.id}`, rx, ry, boomDmgP, en);
@@ -5960,13 +5993,14 @@ export function updateCombatAndEnemies(game, dt) {
         en.shieldUp = !en.shieldUp;
         en.shieldCycle = en.shieldUp ? 3.0 : 3.5;
         if (en.shieldUp) {
-          game.spawnFloat?.(en.x, en.y - 22, '🛡️ 举盾反制', '#fbbf24');
+          game.spawnFloat?.(en.x, en.y - 22, '举盾反制', '#fbbf24');
         }
       }
     }
     // 攻城士气动摇：城门/军营崩塌后附近敌军短暂惊慌后退
     if ((en.moraleFleeTimer || 0) > 0 && !en.isBoss) {
       en.moraleFleeTimer = Math.max(0, en.moraleFleeTimer - dt);
+      EnemyAI.tickEnemyFearState?.(en, dt);
       const fleeA = Math.atan2(en.y - (en.moraleSrcY ?? p.y), en.x - (en.moraleSrcX ?? p.x));
       moveEntity(world, en, Math.cos(fleeA) * en.speed * 0.65 * dt, Math.sin(fleeA) * en.speed * 0.65 * dt, false, true);
       continue;
@@ -5992,6 +6026,11 @@ export function updateCombatAndEnemies(game, dt) {
     en.slowTimer = Math.max(0, en.slowTimer - dt);
     if ((en.stunTimer || 0) > 0) {
       en.stunTimer = Math.max(0, en.stunTimer - dt);
+      if ((en.vulnerableTimer || 0) > 0) {
+        en.vulnerableTimer = Math.max(0, en.vulnerableTimer - dt);
+        en.vulnerableMult = en.vulnerableTimer > 0 ? 1.5 : 1.0;
+      }
+      EnemyAI.tickEnemyFearState?.(en, dt);
       if (Math.random() < dt * 4) {
         game.spawnParticles(en.x, en.y - 12, '#facc15', 1);
       }
@@ -6049,7 +6088,7 @@ export function updateCombatAndEnemies(game, dt) {
         en.detonateTimer = 1.1;
         en.explodeTimer = 1.1;
         en.fuseTimer = 1.1;
-        game.spawnFloat?.(en.x, en.y - 24, '💣 自爆倒计时！', '#ef4444');
+        game.spawnFloat?.(en.x, en.y - 24, '自爆倒计时！', '#ef4444');
         game.audio?.play?.('boss_telegraph');
         if (!Array.isArray(game.telegraphs)) game.telegraphs = [];
         game.telegraphs.push({
@@ -6060,8 +6099,48 @@ export function updateCombatAndEnemies(game, dt) {
         });
       }
 
-      // 战术新敌人 ③：噬灵妖祭 (qi_leech_priest) 远程吸灵 + 为附近敌军施盾！
-      if (en.typeId === 'qi_leech_priest') {
+      const sf = game.sectFormation;
+      const sfVoid = game.activeLayer === 'surface' && sf?.active && sf.shield > 0 && sf.doctrine === 'void_stasis';
+      const inVoidDome = sfVoid
+        && Math.hypot(en.x - sf.centerX, en.y - sf.centerY) <= (sf.radius + 24)
+        && isSectorProtectedByFormation(game, Math.atan2(en.y - sf.centerY, en.x - sf.centerX));
+      const spd = en.speed * (en.slowTimer > 0 ? 0.45 : (inVoidDome ? 0.50 : 1.0)) * (en.primed ? 0.35 : 1.0) * (en.shieldUp ? 0.65 : 1.0);
+      const canUseSmartAI = !en.isBoss && !en.isRiftBoss && !en.isGuardian
+        && !en.aiRole && !en.isSapper && !en.isArtillery
+        && !en.primed && game.activeLayer !== 'siege';
+
+      // v3.2.3 #01/#03：先执行智能战术 AI（先判逃跑/化神威压/眩晕/包抄/风筝），再经 canEnemyFireRanged 权威门控远程开火！
+      let smartAiRes = null;
+      if (canUseSmartAI) {
+        smartAiRes = EnemyAI.updateSmartEnemyAI(game, en, dt, {
+          world,
+          enemies,
+          target,
+          speed: spd,
+          decrementStun: false,
+          onMeleeHit: (attacker, hitT, dmgMult = 1) => {
+            hitFriendlyTarget(game, hitT, { ...attacker, dmg: Math.max(2, Math.round((attacker.dmg || 14) * dmgMult)) }, pStats);
+          },
+          onSmashBuilding: (btx, bty) => damageFriendlyBuilding(game, btx, bty, en.dmg, en),
+        });
+        smartAiRan = true;
+        if (en.hp <= 0 || en._riftDespawnPending) {
+          if (en.hp <= 0 && !en._riftDespawnPending) finalizeEnemyDeath(game, en);
+          enemies.splice(i, 1);
+          continue;
+        }
+        minD = Math.hypot(target.x - en.x, target.y - en.y);
+      } else {
+        EnemyAI.tickEnemyFearState?.(en, dt);
+        smartAiRan = true;
+      }
+
+      const canFireRanged = (typeof EnemyAI.canEnemyFireRanged === 'function')
+        ? EnemyAI.canEnemyFireRanged(en, smartAiRes)
+        : (!en.feared && !en.fearedByRealm && en.moraleState !== 'retreating' && en.moraleState !== 'terrified' && !(smartAiRes && smartAiRes.wantsFire === false));
+
+      // 战术新敌人 ③：噬灵妖祭 (qi_leech_priest) 远程吸灵 + 为附近敌军施盾（逃跑/威压态下禁施法）
+      if (en.typeId === 'qi_leech_priest' && canFireRanged) {
         en.leechCd = (en.leechCd ?? 2.5) - dt;
         if (en.leechCd <= 0 && minD < 290) {
           en.leechCd = 3.6;
@@ -6083,22 +6162,13 @@ export function updateCombatAndEnemies(game, dt) {
           }
           if (shielded > 0) {
             game.effects.push({ type: 'shockwave', x: en.x, y: en.y, radius: 110, life: 0.35, maxLife: 0.35, color: '#a855f7' });
-            game.spawnFloat?.(en.x, en.y - 24, '🔮 妖法护盾', '#c084fc');
+            game.spawnFloat?.(en.x, en.y - 24, '妖法护盾', '#c084fc');
           }
         }
       }
 
-      const sf = game.sectFormation;
-      const sfVoid = game.activeLayer === 'surface' && sf?.active && sf.shield > 0 && sf.doctrine === 'void_stasis';
-      const inVoidDome = sfVoid
-        && Math.hypot(en.x - sf.centerX, en.y - sf.centerY) <= (sf.radius + 24)
-        && isSectorProtectedByFormation(game, Math.atan2(en.y - sf.centerY, en.x - sf.centerX));
-      const spd = en.speed * (en.slowTimer > 0 ? 0.45 : (inVoidDome ? 0.50 : 1.0)) * (en.primed ? 0.35 : 1.0) * (en.shieldUp ? 0.65 : 1.0);
-      const canUseSmartAI = !en.isBoss && !en.isRiftBoss && !en.isGuardian
-        && !en.aiRole && !en.isSapper && !en.isArtillery
-        && !en.primed && game.activeLayer !== 'siege';
       const hasRangedLos = (!canUseSmartAI || EnemyAI.hasLineOfSight(world, en.x, en.y, target.x, target.y));
-      if (en.ranged && minD < 260 && minD > 80 && hasRangedLos) {
+      if (en.ranged && minD < 260 && minD > 80 && hasRangedLos && canFireRanged) {
         if (en.atkCd <= 0) {
           en.atkCd = en.isBoss ? (en.enraged ? 0.65 : 1.15) : 1.7;
           const ang = Math.atan2(target.y - en.y, target.x - en.x);
@@ -6192,26 +6262,8 @@ export function updateCombatAndEnemies(game, dt) {
         }
       }
 
-      // v3.2.2 生态战术智能怪物 AI 接管（flanker 侧翼包抄+红闪扑杀 / skirmisher 风筝拉扯+隔墙手雷 / charger 冲锋破障+撞岩自眩 / pack_morale 吹号求援+化神威压退避！）
-      if (canUseSmartAI) {
-        const aiRes = EnemyAI.updateSmartEnemyAI(game, en, dt, {
-          world,
-          enemies,
-          target,
-          speed: spd,
-          decrementStun: false,
-          onMeleeHit: (attacker, hitT, dmgMult = 1) => {
-            hitFriendlyTarget(game, hitT, { ...attacker, dmg: Math.max(2, Math.round((attacker.dmg || 14) * dmgMult)) }, pStats);
-          },
-          onSmashBuilding: (btx, bty) => damageFriendlyBuilding(game, btx, bty, en.dmg, en),
-        });
-        if (en.hp <= 0) {
-          enemies.splice(i, 1);
-          continue;
-        }
-        if (aiRes?.handled) {
-          continue;
-        }
+      if (smartAiRes?.handled) {
+        continue;
       }
 
       if (minD > ((en.aiRole === 'artillery' || en.isArtillery) ? 240 : 26)) {
@@ -6226,7 +6278,7 @@ export function updateCombatAndEnemies(game, dt) {
             en.atkCd = 0.85;
             mineMountainRock(game, nextTile, Math.max(26, Math.round((en.dmg || 22) * 1.4)), false);
             game.spawnParticles?.(ntx * TILE_SIZE + 16, nty * TILE_SIZE + 16, '#fbbf24', 7);
-            game.spawnFloat?.(en.x, en.y - 20, '⛏️ 工兵凿岩！', '#f59e0b');
+            game.spawnFloat?.(en.x, en.y - 20, '工兵凿岩！', '#f59e0b');
             ScavengeMod.emitSoundWave(game, ntx * TILE_SIZE + 16, nty * TILE_SIZE + 16, 220, 'disassemble');
           }
         // 如果被我方城墙、自动灵阵门或建筑阻挡，敌军会攻拆防线（统一经 damageFriendlyBuilding 结算，反伤击杀攻击者绝不吞建筑余伤！）
@@ -6253,8 +6305,10 @@ export function updateCombatAndEnemies(game, dt) {
         }
       }
     } else if (!en.isBoss && !en.isRiftBoss && !en.isGuardian && !en.aiRole && !en.isSapper && !en.isArtillery && game.activeLayer !== 'siege'
-      && ((en.rallyTarget && (en.rallyTarget.timer || 0) > 0) || (EnemyAI.isHighRealmAweActive(game) && Math.hypot(p.x - en.x, p.y - en.y) <= 250))) {
-      // 未仇恨态支持掠夺者号角集结与化神大能威压惊恐退避！
+      && ((en.rallyTarget && (en.rallyTarget.timer || 0) > 0)
+        || (EnemyAI.isHighRealmAweActive(game) && Math.hypot(p.x - en.x, p.y - en.y) <= 250)
+        || en.feared || en.fearedByRealm || (en.aweFearTimer || 0) > 0 || (en.fearTimer || 0) > 0)) {
+      // 未仇恨态支持掠夺者号角集结、化神大能威压惊恐退避与离场后余惧平滑清除 (#03)
       EnemyAI.updateSmartEnemyAI(game, en, dt, {
         world,
         enemies,
@@ -6262,6 +6316,7 @@ export function updateCombatAndEnemies(game, dt) {
         speed: en.speed || 70,
         decrementStun: false,
       });
+      smartAiRan = true;
     } else if (en.investigateTarget) {
       // 真实声波调查态：未见玩家时仅循声前往声源点探查（支持发电机/枪声/爆炸声波诱敌！）
       const invT = en.investigateTarget;
@@ -6277,6 +6332,16 @@ export function updateCombatAndEnemies(game, dt) {
         en.vy = Math.sin(invAng) * invSpd;
         moveEntity(world, en, en.vx * dt, en.vy * dt, false, true);
       }
+    }
+    if (!smartAiRan) {
+      EnemyAI.tickEnemyFearState?.(en, dt);
+    }
+  }
+
+  // v3.2.3 #20 安全延迟清理：统一清扫本帧中被标记 _riftDespawnPending 的残余秘境敌怪，绝不在遍历中越界篡改
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    if (!enemies[i] || enemies[i]._riftDespawnPending) {
+      enemies.splice(i, 1);
     }
   }
 
@@ -6354,7 +6419,7 @@ export function updateCombatAndEnemies(game, dt) {
             en.shieldReflectTimer = 0.35;
             game.audio?.play?.('shield_reflect');
             game.spawnParticles?.(en.x, en.y, '#fbbf24', 10);
-            game.spawnFloat?.(en.x, en.y - 22, '🛡️ 弹反！', '#fbbf24');
+            game.spawnFloat?.(en.x, en.y - 22, '弹反！', '#fbbf24');
             break;
           }
         }
@@ -6599,7 +6664,7 @@ function damageHostileBuildingTile(game, tile, dmg) {
     game.spawnParticles(wx, wy, '#e9c46a', 14);
     if (b.id === 'fortress_gate' || b.id === 'enemy_barracks') {
       // 城门/军营崩塌：触发微顿帧、强震屏、大块砖木碎屑粒子与敌军士气动摇溃退！
-      game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.05);
+      setHitStop(game, 0.05);
       game.addScreenShake?.(9.5);
       game.effects.push({ type: 'gate_collapse', x: wx, y: wy, radius: 118, life: 0.65, maxLife: 0.65, color: '#e9c46a' });
       game.effects.push({ type: 'shockwave', x: wx, y: wy, radius: 118, life: 0.55, maxLife: 0.55, color: '#e9c46a' });
@@ -6620,7 +6685,7 @@ function damageHostileBuildingTile(game, tile, dmg) {
             timer: 3.0,
           };
           if (floated < 3) {
-            game.spawnFloat(en.x, en.y - 20, '😱 士气动摇！', '#fca5a5');
+            game.spawnFloat(en.x, en.y - 20, '士气动摇！', '#fca5a5');
             floated += 1;
           }
         }
@@ -6954,7 +7019,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
       const nowSim = typeof game.simElapsed === 'number' ? game.simElapsed : (game.elapsed || 0);
       if (!target._lastFormFloatAt || (nowSim - target._lastFormFloatAt) >= 0.45) {
         target._lastFormFloatAt = nowSim;
-        game.spawnFloat?.(target.x, target.y - 24, '☯️ 护山阵盾格挡', '#c084fc');
+        game.spawnFloat?.(target.x, target.y - 24, '护山阵盾格挡', '#c084fc');
       }
       if (target === game.player) game.player.invuln = Math.max(game.player.invuln || 0, 0.14);
       return;
@@ -6991,7 +7056,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
       game.player.shield -= absorbed;
       realDmg -= absorbed;
       if (absorbed > 0) {
-        game.spawnFloat(game.player.x, game.player.y - 24, `🛡️ 吸收 ${absorbed}`, '#5fa886');
+        game.spawnFloat(game.player.x, game.player.y - 24, `吸收 ${absorbed}`, '#5fa886');
       }
       if (realDmg <= 0) {
         game.player.invuln = 0.2;
@@ -7055,7 +7120,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
 
 // 统一敌人/Boss 死亡结算（幂等防重入）：登记 bestiaryKills、bossesDefeated、裂影分裂、发战利品与修为！
 function finalizeEnemyDeath(game, enemy) {
-  if (!enemy || enemy._deathSettled) return;
+  if (!enemy || enemy._deathSettled || enemy._riftDespawnPending) return;
   enemy._deathSettled = true;
   const def = CFG.ENEMY_TYPES?.[enemy.typeId] || ENEMY_TYPES[enemy.typeId] || GUARDIAN_BOSS_TEMPLATES[enemy.typeId] || FALLBACK_TACTICAL_ENEMIES[enemy.typeId];
   if (!game.stats || typeof game.stats !== 'object') game.stats = {};
@@ -7085,10 +7150,11 @@ function finalizeEnemyDeath(game, enemy) {
         curList.push(child);
       }
       game.spawnParticles?.(enemy.x, enemy.y, '#a855f7', 12);
-      game.spawnFloat?.(enemy.x, enemy.y - 24, '👥 裂影分裂！', '#c084fc');
+      game.spawnFloat?.(enemy.x, enemy.y - 24, '裂影分裂！', '#c084fc');
     }
   }
-  if (enemy.isBoss) {
+  // v3.2.3 #11：秘境 Boss / 带 skipWorldBossFlags 的临时怪绝不污染永久表世界/地下洞窟 game.bossesDefeated 标记！
+  if (enemy.isBoss && !enemy.isRiftEnemy && !enemy.skipWorldBossFlags) {
     if (!game.bossesDefeated || typeof game.bossesDefeated !== 'object') game.bossesDefeated = {};
     if (enemy.typeId === 'boss_crystal_dragon') game.bossesDefeated.crystal_dragon = true;
     if (enemy.typeId) game.bossesDefeated[enemy.typeId] = true;
@@ -7188,13 +7254,13 @@ function finalizeEnemyDeath(game, enemy) {
 }
 
 export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, srcY = null, opts = null) {
-  if (!enemy || enemy.hp <= 0 || (enemy.dropPodTimer || 0) > 0) return;
+  if (!enemy || enemy.hp <= 0 || enemy._riftDespawnPending || (enemy.dropPodTimer || 0) > 0) return;
   // 玩家飞行子弹命中时优先读取发射瞬间的词条快照 affixSnap，杜绝飞行中切武器继承新词条！
   const activeAffixes = opts?.fromPlayer
     ? (Array.isArray(opts.affixSnap) ? new Set(opts.affixSnap) : getPlayerAffixState(game).activeAffixes)
     : null;
 
-  // 淬炼词条【armor_pierce 破甲穿云】：对 Boss 伤害 +35% + 元素连招破甲易伤 (shredTimer > 0: +40%) + 盾卫举盾减伤 / 妖祭护盾吸收
+  // 淬炼词条【armor_pierce 破甲穿云】：对 Boss 伤害 +35% + 元素连招破甲易伤 (shredTimer > 0: +40%) + 撞岩破防易伤 (#10: 1.5×) + 盾卫举盾减伤 / 妖祭护盾吸收
   let finalDmg = dmg;
   if (activeAffixes?.has('armor_pierce') && enemy.isBoss && !opts?.isChain) {
     finalDmg = Math.round(finalDmg * 1.35);
@@ -7202,7 +7268,14 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if ((enemy.shredTimer || 0) > 0) {
     finalDmg = Math.round(finalDmg * 1.40);
   }
-  if (enemy.shieldUp && !activeAffixes?.has('armor_pierce') && (enemy.shredTimer || 0) <= 0) {
+  const vulnMult = (typeof EnemyAI.getDamageMultiplier === 'function')
+    ? EnemyAI.getDamageMultiplier(enemy)
+    : ((enemy.vulnerableTimer || 0) > 0 ? 1.5 : 1.0);
+  const isArmorBreak = vulnMult > 1.0;
+  if (isArmorBreak) {
+    finalDmg = Math.round(finalDmg * vulnMult);
+  }
+  if (enemy.shieldUp && !activeAffixes?.has('armor_pierce') && (enemy.shredTimer || 0) <= 0 && !isArmorBreak) {
     finalDmg = Math.max(2, Math.round(finalDmg * 0.55));
   }
   const curSh = Math.max(enemy.shieldHp || 0, enemy.enemyShield || 0);
@@ -7212,7 +7285,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     enemy.enemyShield = enemy.shieldHp;
     finalDmg -= absorbed;
     if (absorbed > 0 && finalDmg <= 0) {
-      game.spawnFloat?.(enemy.x, enemy.y - 16, `🔮 盾吸 ${absorbed}`, '#c084fc');
+      game.spawnFloat?.(enemy.x, enemy.y - 16, `盾吸 ${absorbed}`, '#c084fc');
       return;
     }
   }
@@ -7236,7 +7309,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     } catch (_) {}
   }
   const isKill = enemy.hp <= 0;
-  const isHeavyHit = !!(opts?.isCrit || opts?.isHeavy || finalDmg >= 75 || (isKill && enemy.isBoss));
+  const isHeavyHit = !!(opts?.isCrit || opts?.isHeavy || isArmorBreak || finalDmg >= 75 || isKill);
   const ax = typeof srcX === 'number' ? srcX : (game.player?.x ?? enemy.x);
   const ay = typeof srcY === 'number' ? srcY : (game.player?.y ?? enemy.y);
   const kbAng = Math.atan2(enemy.y - ay, enemy.x - ax);
@@ -7244,17 +7317,24 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   const kbMag = isHeavyHit ? baseKb * 1.50 : baseKb;
   enemy.kbVx = (enemy.kbVx || 0) + Math.cos(kbAng) * kbMag;
   enemy.kbVy = (enemy.kbVy || 0) + Math.sin(kbAng) * kbMag;
-  if (opts?.isCrit) {
-    game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.03);
-    game.audio?.play?.('crit_crunch');
+  if (opts?.isCrit || isArmorBreak || isKill) {
+    // v3.2.3 手感 #1：暴击 / 撞岩破防 / 击杀触发干脆 35ms 微顿帧（同步维护 hitstopTimer 与 hitStopTimer）
+    setHitStop(game, (isKill && enemy.isBoss) ? 0.055 : 0.035);
+    if (opts?.isCrit || isArmorBreak) {
+      game.audio?.play?.('crit_crunch');
+    }
+  } else if (isHeavyHit) {
+    setHitStop(game, 0.03);
+  }
+  if (isArmorBreak) {
+    game.spawnFloat?.(enemy.x, enemy.y - 28, '破防!', '#fb923c');
+    game.spawnParticles(enemy.x, enemy.y - 6, '#fb923c', 8, { gravity: 240, vyBias: -120 });
   }
   if (isHeavyHit) {
-    // 重击/暴击微顿帧 + 爆裂暴击火星碎屑，全面提升斩击与炮火打击手感！
-    game.hitstopTimer = Math.max(game.hitstopTimer || 0, (isKill && enemy.isBoss) ? 0.055 : 0.03);
     game.spawnParticles(enemy.x, enemy.y, '#fef08a', 7, { gravity: 260, vyBias: -115 });
   }
-  game.addScreenShake?.(isKill ? (enemy.isBoss ? 8.5 : 4.5) : (opts?.isCrit ? 4.5 : (isHeavyHit ? 4.2 : 2)));
-  game.spawnFloat(enemy.x, enemy.y - 14, opts?.isCrit ? `💥-${finalDmg}!` : `-${finalDmg}`, color);
+  game.addScreenShake?.(isKill ? (enemy.isBoss ? 8.5 : 4.5) : (opts?.isCrit || isArmorBreak ? 4.5 : (isHeavyHit ? 4.2 : 2)));
+  game.spawnFloat(enemy.x, enemy.y - 14, opts?.isCrit ? `暴击 -${finalDmg}!` : `-${finalDmg}`, isArmorBreak ? '#fb923c' : color);
   game.spawnParticles(enemy.x, enemy.y, color, isKill ? 12 : (isHeavyHit ? 8 : 5), { gravity: 220, vyBias: -80 });
 
   // 武器改装【聚灵剑穗】：掌门有效击中目标回复 +4 灵气
@@ -7321,17 +7401,22 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     const bModsHit = getSafeExpeditionBlessingMods(game);
     const curEnemies = game.getCurrentEnemies?.() || [];
 
-    // 🧲 嗜血灵盾 (vampiric_shield)：命中吸血 + 回灵盾，击杀再赠护盾！
-    if (bModsHit.vampiricShield > 0 && !opts?.isChain && game.player && !game.player.downed && game.player.hp > 0) {
-      const stacks = Math.min(2, bModsHit.vampiricShield);
-      const vHeal = Math.max(2, Math.min(35, Math.round(finalDmg * 0.12 * stacks)));
-      game.player.hp = Math.min(game.player.maxHp || 120, game.player.hp + vHeal);
-      const shCap = Math.max(80, Math.round((game.player.maxHp || 120) * 0.65));
-      const shGain = Math.max(3, Math.min(36, Math.round(finalDmg * 0.18 * stacks))) + (isKill ? 10 : 0);
-      game.player.shield = Math.min(shCap, (game.player.shield || 0) + shGain);
-      game.player.shieldTimer = Math.max(game.player.shieldTimer || 0, 10.0);
-      game.spawnParticles?.(game.player.x, game.player.y - 6, '#f43f5e', 3);
-      game.spawnParticles?.(game.player.x, game.player.y - 6, '#38f9d7', 2);
+    // v3.2.3 #22 嗜血灵盾 (vampiric_shield)：严格改为击杀时触发，权威委托 Expeditions.applyVampiricShieldOnKill！
+    if (bModsHit.vampiricShield > 0 && isKill && !opts?.isChain && game.player && !game.player.downed && game.player.hp > 0) {
+      const expModVamp = getExpeditionsBridge(game);
+      if (typeof expModVamp?.applyVampiricShieldOnKill === 'function') {
+        expModVamp.applyVampiricShieldOnKill(game, { isKill: true, isChain: false, enemy });
+      } else {
+        const stacks = Math.min(2, bModsHit.vampiricShield);
+        const vHeal = 12 * stacks;
+        game.player.hp = Math.min(game.player.maxHp || 120, game.player.hp + vHeal);
+        const shCap = Math.max(80, Math.round((game.player.maxHp || 120) * 0.65));
+        const shGain = 18 * stacks;
+        game.player.shield = Math.min(shCap, (game.player.shield || 0) + shGain);
+        game.player.shieldTimer = Math.max(game.player.shieldTimer || 0, 10.0);
+        game.spawnParticles?.(game.player.x, game.player.y - 6, '#f43f5e', 4);
+        game.spawnParticles?.(game.player.x, game.player.y - 6, '#38f9d7', 3);
+      }
     }
 
     // ⚡ 连锁闪电弹 (chain_lightning)：命中弹跳最多 3+ 名邻近敌人并绘制折线电弧！
@@ -7398,7 +7483,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
         game.audio?.play?.('frost_nova');
         game.effects?.push?.({ type: 'frost_nova', x: enemy.x, y: enemy.y, radius: frostRad, life: 0.46, maxLife: 0.46, color: '#38bdf8' });
         game.spawnParticles?.(enemy.x, enemy.y, '#a5f3fc', 16, { gravity: 130, vyBias: -60 });
-        game.spawnFloat?.(enemy.x, enemy.y - 26, '❄️ 冰霜新星！', '#7dd3fc');
+        game.spawnFloat?.(enemy.x, enemy.y - 26, '冰霜新星！', '#7dd3fc');
         enemy.slowTimer = Math.max(enemy.slowTimer || 0, 3.6);
         if (!enemy.isBoss) enemy.stunTimer = Math.max(enemy.stunTimer || 0, 1.45);
         for (const other of curEnemies) {
@@ -7460,7 +7545,7 @@ export function triggerStarDetonate(game, enemy, baseDmg = 36, opts = null) {
   const ex = enemy.x, ey = enemy.y;
 
   game.audio?.play?.('crit_crunch');
-  game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.035);
+  setHitStop(game, 0.035);
   game.addScreenShake?.(5.5);
   game.effects?.push?.({
     type: 'star_detonate',
@@ -7479,7 +7564,7 @@ export function triggerStarDetonate(game, enemy, baseDmg = 36, opts = null) {
   });
   game.spawnParticles?.(ex, ey, '#fde047', 16, { gravity: 180, vyBias: -105 });
   game.spawnParticles?.(ex, ey, '#38f9d7', 8, { gravity: 150, vyBias: -85 });
-  game.spawnFloat?.(ex, ey - 26, `✦ 撞星引爆 ×${comboNow}！`, '#fde047');
+  game.spawnFloat?.(ex, ey - 26, `撞星引爆 ×${comboNow}！`, '#fde047');
 
   const curList = game.getCurrentEnemies?.() || [];
   // 先收集 115px 内同样带有裂星印记的邻居用于连锁引爆
@@ -7513,7 +7598,7 @@ export function triggerStarDetonate(game, enemy, baseDmg = 36, opts = null) {
     const resRadius = 280;
     const resDmg = Math.max(65, Math.round(detDmg * 1.35));
     game.audio?.play?.('combo_milestone', { tier: 3, count: comboNow });
-    game.hitstopTimer = Math.max(game.hitstopTimer || 0, 0.05);
+    setHitStop(game, 0.05);
     game.addScreenShake?.(9.0);
     game.effects?.push?.({
       type: 'star_detonate',
@@ -7531,7 +7616,7 @@ export function triggerStarDetonate(game, enemy, baseDmg = 36, opts = null) {
       life: 0.55, maxLife: 0.55,
       color: '#38f9d7',
     });
-    game.spawnFloat?.(ex, ey - 42, '🌟 星爆共鸣！', '#fef08a');
+    game.spawnFloat?.(ex, ey - 42, '星爆共鸣！', '#fef08a');
     game.toast?.('🌟 五连星爆共鸣！苍穹裂星震荡全屏！', 'gold');
     for (const other of curList) {
       if (!other || other === enemy || other.hp <= 0) continue;
@@ -7585,7 +7670,7 @@ export function resolveVehicleRamHit(game, vehicle, enemy, impactSpeed, massKg =
     enemy.starMarkMaxTimer = 2.5;
     starMarked = true;
     game.spawnParticles?.(enemy.x, enemy.y - 10, '#fde047', 6, { gravity: 140, vyBias: -75 });
-    game.spawnFloat?.(enemy.x, enemy.y - 26, '✦ 裂星印记', '#fde047');
+    game.spawnFloat?.(enemy.x, enemy.y - 26, '裂星印记', '#fde047');
     const ang = Math.atan2(enemy.y - vy, enemy.x - vx);
     enemy.kbVx = (enemy.kbVx || 0) + Math.cos(ang) * (enemy.isBoss ? 85 : 240);
     enemy.kbVy = (enemy.kbVy || 0) + Math.sin(ang) * (enemy.isBoss ? 85 : 240);
@@ -7652,7 +7737,7 @@ export function harvestCropTile(game, tile) {
   if (isInfused) {
     game.player.qi = Math.min(game.player.maxQi, game.player.qi + 10);
     game.spawnParticles(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, '#38f9d7', 6);
-    game.spawnFloat(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE - 14, `⚡灵泉灌顶 +${cultBonus}修为 +10灵气`, '#38f9d7');
+    game.spawnFloat(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE - 14, `灵泉灌顶 +${cultBonus}修为 +10灵气`, '#38f9d7');
   }
   const wx = tile.x * TILE_SIZE + 16;
   const wy = tile.y * TILE_SIZE + 16;
@@ -7718,7 +7803,7 @@ function completeBlueprintTile(game, tile) {
     });
   }
   game.spawnParticles(tx, ty, '#38f9d7', 12);
-  game.spawnFloat(tx, ty - 12, '🔨 竣工！', '#e9c46a');
+  game.spawnFloat(tx, ty - 12, '竣工！', '#e9c46a');
   const def = BUILDINGS[b.id];
   if (b.id === 'sect_palace') {
     game.audio?.play?.('gong');
@@ -7750,7 +7835,7 @@ export function hammerBlueprintTile(game, tile, amount = 34) {
   if (b.buildProgress >= 100) {
     return completeBlueprintTile(game, tile);
   }
-  game.spawnFloat(tx, ty - 10, `🔨 施工 ${Math.round(b.buildProgress)}%`, '#e9c46a');
+  game.spawnFloat(tx, ty - 10, `施工 ${Math.round(b.buildProgress)}%`, '#e9c46a');
   return true;
 }
 
@@ -7905,7 +7990,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
     game.addScreenShake?.(isFinalHit ? dropSpec.breakShake : dropSpec.shake);
     game.audio?.play?.(dropSpec.sfx);
     if (isFinalHit) {
-      game.hitstopTimer = Math.max(game.hitstopTimer || 0, dropSpec.hitstop);
+      setHitStop(game, dropSpec.hitstop);
       game.audio?.play?.('cave_breakthrough');
     }
   }
@@ -7973,7 +8058,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
       game.stats.springsFound = (game.stats.springsFound || 0) + 1;
       game.effects?.push?.({ type: 'shockwave', x: wx, y: wy, radius: 115, life: 0.55, maxLife: 0.55, color: '#38bdf8' });
       game.spawnParticles?.(wx, wy, '#38bdf8', 18, { gravity: 140, vyBias: -130 });
-      game.spawnFloat?.(wx, wy - 28, '💧 发掘山腹灵泉！', '#38bdf8');
+      game.spawnFloat?.(wx, wy - 28, '发掘山腹灵泉！', '#38bdf8');
       game.toast?.('💧 凿穿暗脉！发掘【山腹灵泉】，周围洞府共鸣暴涨，亦可能惊动流域山灵！', 'good');
       game.addLog?.(`💧 于(${tile.x},${tile.y})山腹凿出【天然暗泉灵脉】，灵气氤氲充盈洞厅！`, 'gold');
       try {
@@ -8107,7 +8192,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
         const cBoost = Math.round(8 * (hasDaoSkillFlag(game.player, 'unity_heaven') ? 1.4 : 1.0));
         game.player.cult += cBoost;
         game.player.qi = Math.min(game.player.maxQi, game.player.qi + 12);
-        game.spawnFloat(wx, wy, rareShroom ? '🍄 +1 雨后量子灵菌' : '🍄 +1 雨后灵菇 (+灵气)', '#c084fc');
+        game.spawnFloat(wx, wy, rareShroom ? '+1 雨后量子灵菌' : '+1 雨后灵菇 (+灵气)', '#c084fc');
       }
       tile.resource = null;
     } else if (t === 'bamboo' || t === 'pine') {
@@ -8145,7 +8230,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
       if (depleted) {
         tile.resource = null;
         if (byPlayer || game.activeLayer === 'surface') {
-          game.spawnFloat(wx, wy - 12, '⛏️ 矿脉枯竭！', '#f97316');
+          game.spawnFloat(wx, wy - 12, '矿脉枯竭！', '#f97316');
         }
         game.addLog('一处灵矿矿脉已开采枯竭，请向外围山脉或地下矿洞拓展采集！', 'warn');
       } else {
@@ -8216,7 +8301,7 @@ export function lootRuinTile(game, tile) {
     for (const en of (game.enemies?.surface || [])) {
       if (en.hp > 0 && !en.aggro && (en.typeId === 'zombie' || en.typeId === 'runner_zombie') && Math.hypot(en.x - rx, en.y - ry) <= 280) {
         en.aggro = true;
-        game.spawnFloat(en.x, en.y - 18, '❗ 闻声扑来！', '#ef4444');
+        game.spawnFloat(en.x, en.y - 18, '闻声扑来！', '#ef4444');
       }
     }
   }

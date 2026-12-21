@@ -127,8 +127,15 @@ function _packCoordKey(tx, ty) {
   return (ty + 4096) * 8192 + (tx + 4096);
 }
 
+function _notifyTileMutation(game, tx, ty, tile) {
+  if (!game || typeof game.notifyTileMutation !== 'function' || !tile) return;
+  try {
+    game.notifyTileMutation(tx, ty, tile);
+  } catch (_) {}
+}
+
 /**
- * 判定指定格是否处于主殿核心保护区、奇观、已有巨构占位或重要建筑保护范围内。
+ * 判定指定格是否处于主殿核心保护区、奇观、已有巨构占位、桥梁、农田、四大关隘或重要建筑保护范围内。
  */
 export function isProtectedTile(world, tx, ty, opts = {}) {
   if (!world) return true;
@@ -142,7 +149,9 @@ export function isProtectedTile(world, tx, ty, opts = {}) {
   const tile = World.getTile(world, tx, ty, false);
   if (!tile) return false;
   if (tile.isCourtyard && !opts.allowCourtyard) return true;
-  if (tile.isMountainPass && opts.protectPassCorridors) return true;
+  if (tile.isBridge && opts.protectBridges !== false) return true;
+  if (tile.isMountainPass && opts.protectPassCorridors !== false) return true;
+  if ((tile.crop || tile.tilled) && opts.protectFarms === true) return true;
   if (tile.landmark && !opts.allowLandmark) return true;
   if (tile.building) {
     if (tile.building.id === 'sect_palace' || tile.building.id === 'pass_gatehouse' || tile.building.id === 'wonder_taiji' || tile.building.id === 'wonder_stargate') {
@@ -155,6 +164,33 @@ export function isProtectedTile(world, tx, ty, opts = {}) {
       return true;
     }
   }
+  return false;
+}
+
+/**
+ * 权威共享破坏保护谓词（供 terrainOps.js 与 realmPowers.js 主/被动破地形及掉落收集统一调用）：
+ * 严禁摧毁主殿核心区、建筑、遗迹/奇观、巨构占位、桥梁、四大关隘通道与已耕农田/灵植作物！
+ */
+export function isTileProtectedFromDestruction(world, tx, ty, opts = {}) {
+  if (!world) return true;
+  if (isProtectedTile(world, tx, ty, {
+    palaceSafeRadius: opts.palaceSafeRadius ?? PALACE_SAFE_RADIUS,
+    allowDestroyBuildings: false,
+    allowCourtyard: Boolean(opts.allowCourtyard),
+    allowLandmark: false,
+    protectPassCorridors: opts.protectPassCorridors !== false,
+    protectBridges: opts.protectBridges !== false,
+    protectFarms: opts.allowDestroyFarms ? false : true,
+    ignoreFootprintId: opts.ignoreFootprintId,
+  })) {
+    return true;
+  }
+  const tile = World.getTile(world, tx, ty, false);
+  if (!tile) return false;
+  if (tile.building || tile.ruin || tile.landmark || World.hasReservedFootprint(tile)) return true;
+  if (tile.isBridge && opts.protectBridges !== false) return true;
+  if (tile.isMountainPass && opts.protectPassCorridors !== false) return true;
+  if ((tile.crop || tile.tilled) && !opts.allowDestroyFarms) return true;
   return false;
 }
 
@@ -496,6 +532,12 @@ export function reserveFootprint(world, id, anchorTx, anchorTy, width, height, o
 
   if (evac.moved.length > 0) _applyUnitMoves(evac.moved);
 
+  if (game) {
+    for (const c of pre.cells) {
+      _notifyTileMutation(game, c.tx, c.ty, c.tile);
+    }
+  }
+
   return {
     ok: true,
     id,
@@ -509,8 +551,9 @@ export function reserveFootprint(world, id, anchorTx, anchorTy, width, height, o
 }
 
 /** 原子释放指定 ID 的全部多格占位 */
-export function releaseFootprint(world, id, anchorTx, anchorTy, width = 3, height = 3) {
+export function releaseFootprint(world, id, anchorTx, anchorTy, width = 3, height = 3, opts = {}) {
   if (!world || typeof id !== 'string' || !id) return { ok: false, released: 0 };
+  const game = opts?.game || null;
   const ax = _intCoord(anchorTx);
   const ay = _intCoord(anchorTy);
   const w = _clampInt(width, 1, 9, 3);
@@ -520,11 +563,14 @@ export function releaseFootprint(world, id, anchorTx, anchorTy, width = 3, heigh
   if (ax !== null && ay !== null) {
     for (let dy = 0; dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
-        const t = World.getTile(world, ax + dx, ay + dy, false);
+        const gx = ax + dx;
+        const gy = ay + dy;
+        const t = World.getTile(world, gx, gy, false);
         if (t && t.megaFootprint?.id === id) {
           t.megaFootprint = null;
           World.normalizeTerrainTile(t);
           World.markTileDirty(world, t);
+          _notifyTileMutation(game, gx, gy, t);
           released++;
         }
       }
@@ -535,6 +581,7 @@ export function releaseFootprint(world, id, anchorTx, anchorTy, width = 3, heigh
         t.megaFootprint = null;
         World.normalizeTerrainTile(t);
         World.markTileDirty(world, t);
+        _notifyTileMutation(game, t.x, t.y, t);
         released++;
       }
     });
@@ -591,14 +638,17 @@ export function shatterMountain(gameOrWorld, tx, ty, radius = 3, opts = {}) {
       const gx = cx + dx;
       const gy = cy + dy;
       if (!world.isInfinite && (gx < 1 || gy < 1 || gx >= world.width - 1 || gy >= world.height - 1)) continue;
-      if (isProtectedTile(world, gx, gy, {
+      if (isTileProtectedFromDestruction(world, gx, gy, {
         palaceSafeRadius: opts.palaceSafeRadius ?? PALACE_SAFE_RADIUS,
-        allowDestroyBuildings: false,
-        protectPassCorridors: false,
+        protectPassCorridors: opts.protectPassCorridors !== false,
+        protectBridges: opts.protectBridges !== false,
+        allowDestroyFarms: Boolean(opts.allowDestroyFarms),
       })) continue;
 
       const t = World.getTile(world, gx, gy, true);
       if (!t || t.building || t.ruin || t.landmark || World.hasReservedFootprint(t)) continue;
+      if ((t.isBridge && opts.protectBridges !== false) || (t.isMountainPass && opts.protectPassCorridors !== false)) continue;
+      if ((t.crop || t.tilled) && !opts.allowDestroyFarms) continue;
       if (t.ground === 'water' || t.ground === 'lava_moat' || t.ground === 'poison_moat' || t.ground === 'void_space') continue;
 
       const hadRock = World.hasMountainRock(t);
@@ -617,8 +667,10 @@ export function shatterMountain(gameOrWorld, tx, ty, radius = 3, opts = {}) {
         t.resource = null;
       }
       t.overheadMountain = false;
-      t.tilled = false;
-      t.crop = null;
+      if (opts.allowDestroyFarms) {
+        t.tilled = false;
+        t.crop = null;
+      }
       if (wasCrystalSeam || isCore) {
         t.ground = 'spirit_rift';
         riftCount++;
@@ -629,6 +681,7 @@ export function shatterMountain(gameOrWorld, tx, ty, radius = 3, opts = {}) {
       World.normalizeTerrainTile(t);
       World.markTileDirty(world, t);
       World.syncCropIndexForTile(world, t);
+      _notifyTileMutation(game, gx, gy, t);
       changedTiles.push({ tx: gx, ty: gy, ground: t.ground, hadRock });
     }
   }
@@ -770,6 +823,10 @@ export function raiseMountain(gameOrWorld, tx, ty, radius = 2, opts = {}) {
   if (evac.moved.length > 0) _applyUnitMoves(evac.moved);
 
   if (game) {
+    for (const c of changedTiles) {
+      const mt = World.getTile(world, c.tx, c.ty, false);
+      if (mt) _notifyTileMutation(game, c.tx, c.ty, mt);
+    }
     if (!game.stats || typeof game.stats !== 'object') game.stats = {};
     game.stats.mountainsRaised = (Number(game.stats.mountainsRaised) || 0) + 1;
     game.stats.tilesTerraformed = (Number(game.stats.tilesTerraformed) || 0) + changedTiles.length;
@@ -830,8 +887,16 @@ export function reclaimWater(gameOrWorld, tx, ty, radius = 3, opts = {}) {
       const gy = cy + dy;
       if (!world.isInfinite && (gx < 1 || gy < 1 || gx >= world.width - 1 || gy >= world.height - 1)) continue;
 
+      if (isTileProtectedFromDestruction(world, gx, gy, {
+        palaceSafeRadius: opts.palaceSafeRadius ?? PALACE_SAFE_RADIUS,
+        protectPassCorridors: opts.protectPassCorridors !== false,
+        protectBridges: opts.protectBridges !== false,
+        allowDestroyFarms: false,
+      })) continue;
+
       const t = World.getTile(world, gx, gy, true);
       if (!t || t.building || t.ruin || t.landmark || World.hasReservedFootprint(t)) continue;
+      if ((t.isBridge && opts.protectBridges !== false) || (t.isMountainPass && opts.protectPassCorridors !== false)) continue;
       if (t.ground !== 'water') continue;
 
       World.clearMountainRock(t);
@@ -842,6 +907,7 @@ export function reclaimWater(gameOrWorld, tx, ty, radius = 3, opts = {}) {
       t.terraformed = true;
       World.normalizeTerrainTile(t);
       World.markTileDirty(world, t);
+      _notifyTileMutation(game, gx, gy, t);
       changedTiles.push({ tx: gx, ty: gy, ground: 'reclaimed_land' });
     }
   }
@@ -981,6 +1047,10 @@ export function carveSpiritRiver(gameOrWorld, tx, ty, radius = 2, opts = {}) {
   if (evac.moved.length > 0) _applyUnitMoves(evac.moved);
 
   if (game) {
+    for (const c of changedTiles) {
+      const mt = World.getTile(world, c.tx, c.ty, false);
+      if (mt) _notifyTileMutation(game, c.tx, c.ty, mt);
+    }
     if (!game.stats || typeof game.stats !== 'object') game.stats = {};
     game.stats.riversCarved = (Number(game.stats.riversCarved) || 0) + 1;
     game.stats.tilesTerraformed = (Number(game.stats.tilesTerraformed) || 0) + changedTiles.length;
@@ -1080,16 +1150,16 @@ export function stampCrashWreck(gameOrWorld, tx, ty, opts = {}) {
     return { ok: false, reason: res.reason || 'no_safe_wreck_site' };
   }
 
-  // 外圈 1 格冲击灼痕（不毁建筑/主殿/水域/巨构）
+  // 外圈 1 格冲击灼痕（不毁建筑/主殿/水域/巨构/桥梁/关隘/农田）
   let scorchedCount = 0;
   for (let dy = -1; dy <= 3; dy++) {
     for (let dx = -1; dx <= 3; dx++) {
       if (dx >= 0 && dx < 3 && dy >= 0 && dy < 3) continue;
       const gx = res.anchorTx + dx;
       const gy = res.anchorTy + dy;
-      if (isProtectedTile(world, gx, gy, { palaceSafeRadius: PALACE_SAFE_RADIUS, allowDestroyBuildings: false })) continue;
+      if (isTileProtectedFromDestruction(world, gx, gy, { palaceSafeRadius: PALACE_SAFE_RADIUS })) continue;
       const t = World.getTile(world, gx, gy, true);
-      if (!t || t.building || t.ruin || t.landmark || World.hasReservedFootprint(t)) continue;
+      if (!t || t.building || t.ruin || t.landmark || t.isBridge || t.isMountainPass || t.crop || t.tilled || World.hasReservedFootprint(t)) continue;
       if (t.ground === 'water' || t.ground === 'lava_moat' || t.ground === 'poison_moat' || t.ground === 'void_space') continue;
       if (World.hasMountainRock(t)) World.clearMountainRock(t);
       if (t.resource && !t.resource.vein) t.resource = null;
@@ -1097,6 +1167,7 @@ export function stampCrashWreck(gameOrWorld, tx, ty, opts = {}) {
       t.terraformed = true;
       World.normalizeTerrainTile(t);
       World.markTileDirty(world, t);
+      _notifyTileMutation(game, gx, gy, t);
       scorchedCount++;
     }
   }

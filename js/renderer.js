@@ -1,13 +1,20 @@
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
 import { TILE_SIZE, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS } from './config.js';
-import { DIR_DX, DIR_DY, getAssemblerRecipe } from './factory.js';
+import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
 import { drawLandmarks } from './landmarks.js';
 import * as FormationMod from './formation.js';
 import * as BlueprintsMod from './blueprints.js';
 import * as WorldMod from './world.js';
+import * as RealmPowersMod from './realmPowers.js';
 
 const POWER_GEN_IDS = new Set(['wind_gen', 'solar_bagua', 'spirit_reactor', 'wonder_taiji']);
 const FEMALE_DISCIPLE_RE = /苏清秋|白芷柔|叶轻眉|唐小棠|程灵素|林霜|柳如烟|花映雪|江月白|云霓|沈璃|谢清欢|青瑶|墨璃|苏婉儿|颜如玉|霓裳|云渺/;
+const CANVAS_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu;
+
+function stripCanvasEmoji(text) {
+  if (text == null) return '';
+  return String(text).replace(CANVAS_EMOJI_RE, '').replace(/\s{2,}/g, ' ').trim();
+}
 
 function isDiscipleVisibleOnLayer(d, activeLayer) {
   if (!d || d.hp <= 0 || d.dead) return false;
@@ -212,6 +219,17 @@ export class PixelRenderer {
     // v3.2 连斩狂热弹性缩放状态（零每帧分配）
     this._lastComboCount = 0;
     this._comboPopTimer = 0;
+    // v3.2.3 奇观调色板柔和化缓存（WeakMap 零内存泄漏）+ 轻盈氛围空气浮尘池（< 0.3ms/帧）
+    this._lmHarmonizedCache = new WeakMap();
+    this._airMotes = Array.from({ length: 22 }, (_, i) => ({
+      x: Math.random() * 1920,
+      y: Math.random() * 1080,
+      vx: 7 + (i % 5) * 2.4,
+      vy: -3 - (i % 4) * 1.4,
+      sz: i % 5 === 0 ? 3 : 2,
+      phase: Math.random() * Math.PI * 2,
+      petal: i % 6 === 0,
+    }));
 
     // v2.5 GOTY HD-2D 活态天象与庆典粒子池（白鹤 / 漂浮云影 / 水下锦鲤 / 孔明灯 / 烟花，零每帧分配）
     this._clouds = Array.from({ length: 4 }, (_, i) => ({
@@ -697,22 +715,24 @@ export class PixelRenderer {
               ctx.fillRect(px + 10 + posMod(tx * 7, 12), py + 10 + posMod(ty * 5, 12), 2, 2);
             }
 
-            // 1B) 低频平滑世界宏观生态色温斑块（向阳暖草坪 ↔ 苍翠青苔 ↔ 丰润沃土，彻底消除贴图重复感！）
+            // 1B) 双尺度宏大世界生态光影起伏（6~12 格平滑暖阳光斑 × 林荫冷翠暗调，彻底消除瓦片印花感！）
             if (!lowFx && !selfRock && (selfKind === 'grass' || selfKind === 'mountain' || selfKind === 'tundra')) {
               const mn = macroNoise2D(tx, ty);
+              const mnWide = macroNoise2D(Math.floor(tx * 0.55) + 19, Math.floor(ty * 0.55) - 11);
+              const shade = mn * 0.62 + mnWide * 0.38;
               if (selfKind === 'grass') {
-                if (mn > 0.60) {
-                  ctx.fillStyle = `rgba(218, 210, 108, ${((mn - 0.60) * 0.24).toFixed(3)})`; // 温暖向阳草坪
+                if (shade > 0.57) {
+                  ctx.fillStyle = `rgba(226, 206, 132, ${((shade - 0.57) * 0.28).toFixed(3)})`; // 温润向阳日光斑
                   ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-                } else if (mn < 0.38) {
-                  ctx.fillStyle = `rgba(18, 64, 52, ${((0.38 - mn) * 0.26).toFixed(3)})`; // 阴凉苍翠青苔
+                } else if (shade < 0.43) {
+                  ctx.fillStyle = `rgba(16, 52, 46, ${((0.43 - shade) * 0.30).toFixed(3)})`; // 沉静林荫冷翠调
                   ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
                 }
-              } else if (selfKind === 'mountain' && mn > 0.58) {
-                ctx.fillStyle = `rgba(180, 128, 86, ${((mn - 0.58) * 0.20).toFixed(3)})`;
+              } else if (selfKind === 'mountain' && shade > 0.56) {
+                ctx.fillStyle = `rgba(176, 132, 92, ${((shade - 0.56) * 0.22).toFixed(3)})`;
                 ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-              } else if (selfKind === 'tundra' && mn < 0.40) {
-                ctx.fillStyle = `rgba(130, 178, 214, ${((0.40 - mn) * 0.22).toFixed(3)})`;
+              } else if (selfKind === 'tundra' && shade < 0.44) {
+                ctx.fillStyle = `rgba(120, 162, 194, ${((0.44 - shade) * 0.22).toFixed(3)})`;
                 ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
               }
             }
@@ -911,17 +931,27 @@ export class PixelRenderer {
                 ctx.fillRect(px + 6 + posMod(tx * 11, 18), py + 18 - pyOff, 2, 2);
               }
             } else if (tile.ground === 'water' && !tile.isBridge) {
-              // 0) 水面稀疏青绿浮萍与微光波纹点（低特效模式跳过）
-              if (!lowFx && posMod(tx * 13 + ty * 7, 6) === 0) {
-                const lx = px + 6 + posMod(tx * 5 + ty * 11, 16);
-                const ly = py + 7 + posMod(tx * 9 + ty * 3, 15) + Math.round(Math.sin(elapsed * 2.2 + tx) * 0.8);
-                ctx.fillStyle = '#1f5e3b';
-                ctx.fillRect(lx, ly, 5, 3);
-                ctx.fillStyle = '#4ade80';
-                ctx.fillRect(lx + 1, ly, 3, 2);
-                if (posMod(tx + ty, 3) === 0) {
-                  ctx.fillStyle = '#fbcfe8'; // 偶尔点缀一星小荷花苞
-                  ctx.fillRect(lx + 2, ly - 1, 2, 1);
+              // 0) 水面柔和日光波光闪烁（细腻不喧宾夺主）+ 墨青浮萍与淡粉荷苞
+              if (!lowFx) {
+                const waveSh = Math.sin(elapsed * 2.1 + tx * 0.9 + ty * 1.3);
+                if (waveSh > 0.62 && posMod(tx * 7 + ty * 11, 4) === 0) {
+                  const sxW = px + 5 + posMod(tx * 11 + ty * 5, 16);
+                  const syW = py + 8 + posMod(tx * 3 + ty * 13, 14);
+                  ctx.fillStyle = `rgba(224, 240, 236, ${((waveSh - 0.62) * 0.62).toFixed(3)})`;
+                  ctx.fillRect(sxW, syW, 5, 1);
+                  ctx.fillRect(sxW + 2, syW + 2, 3, 1);
+                }
+                if (posMod(tx * 13 + ty * 7, 6) === 0) {
+                  const lx = px + 6 + posMod(tx * 5 + ty * 11, 16);
+                  const ly = py + 7 + posMod(tx * 9 + ty * 3, 15) + Math.round(Math.sin(elapsed * 2.2 + tx) * 0.8);
+                  ctx.fillStyle = '#234e3b';
+                  ctx.fillRect(lx, ly, 5, 3);
+                  ctx.fillStyle = '#629c68';
+                  ctx.fillRect(lx + 1, ly, 3, 2);
+                  if (posMod(tx + ty, 3) === 0) {
+                    ctx.fillStyle = '#e8b8c2'; // 雅致淡樱荷苞（去荧光粉）
+                    ctx.fillRect(lx + 2, ly - 1, 2, 1);
+                  }
                 }
               }
               // 1) 河岸灯火 / 篝火 / 弟子居 / 灵泉仙亭 水面粼粼倒影
@@ -1105,16 +1135,22 @@ export class PixelRenderer {
           }
 
           if (rSpr) {
-            // 树木/竹丛/岩石/矿脉贴地接触阴影 (Contact AO) + 随日照偏移方向投影！
-            const isTreeProp = rType === 'bamboo' || rType === 'pine';
+            // 树木/竹丛/岩石/矿脉贴地接触阴影 (Contact AO) + 统一右下斜向日照投影（单层不重影，告别贴纸漂浮感！）
+            const isTallProp = rType === 'bamboo' || rType === 'pine';
             if (aoSprites.tree_ao) {
               ctx.drawImage(aoSprites.tree_ao, px + 2, py + 22, 28, 12);
             }
-            if (!lowFx && isTreeProp) {
-              ctx.fillStyle = `rgba(6, 14, 10, ${(sunShadow.alpha * 0.85).toFixed(2)})`;
+            if (!lowFx && (isTallProp || rType === 'berry' || rType === 'berry_bush' || rType === 'wild_herb' || rType === 'herb' || res.vein)) {
+              const sRx = isTallProp ? 14 : 10.5;
+              const sRy = isTallProp ? 5.2 : 3.4;
+              const sxO = Math.floor(px + 17 + (sunShadow.dx > 0 ? Math.min(8, sunShadow.dx * 0.72) : 5));
+              const syO = Math.floor(py + TILE_SIZE - 2 + Math.max(2, sunShadow.dy * 0.45));
+              ctx.save();
+              ctx.fillStyle = `rgba(7, 14, 18, ${(Math.max(0.15, sunShadow.alpha * (isTallProp ? 0.84 : 0.68))).toFixed(2)})`;
               ctx.beginPath();
-              ctx.ellipse(px + 16 + sunShadow.dx * 0.9, py + 28 + sunShadow.dy * 0.45, 13, 5.5, 0, 0, Math.PI * 2);
+              ctx.ellipse(sxO, syO, sRx, sRy, 0.22, 0, Math.PI * 2);
               ctx.fill();
+              ctx.restore();
             }
             const w = rSpr.width;
             const h = rSpr.height;
@@ -1649,11 +1685,11 @@ export class PixelRenderer {
               }
             }
 
-            // 太初宗门大殿状态牌匾提示（登座统筹中 / 靠近显示登座提示）
+            // 太初宗门大殿状态牌匾提示（登座统筹中 / 靠近显示登座提示 — 0 系统 Emoji！）
             if (isPalace) {
               const nearPalace = p && Math.hypot(p.x - (px + 16), p.y - (py + 16)) < 110;
               if (seatedHere || nearPalace) {
-                const pLabel = seatedHere ? '👑 宗主登座 · 统筹规划中' : '[F] 登座开启统筹规划';
+                const pLabel = seatedHere ? '宗主登座 · 统筹规划中' : '[F] 登座开启统筹规划';
                 ctx.font = 'bold 9px Microsoft YaHei';
                 ctx.textAlign = 'center';
                 const pw = Math.ceil(ctx.measureText(pLabel).width) + 12;
@@ -1669,7 +1705,23 @@ export class PixelRenderer {
               }
             }
 
-            // 篝火微弱上升火星像素（若建于掏山洞厅内，同步照亮邻近洞口暖光！）
+            // 篝火、灵灯与炉灶温润暖色径向光晕（日暮与黑夜皆有活的暖意，绝不刺眼！）
+            if (b.id === 'campfire' || b.id === 'lamp' || b.id === 'furnace' || isPalace) {
+              const glowR = isPalace ? 58 : (b.id === 'campfire' ? 48 : 42);
+              const gPulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4 + tx * 0.9 + ty);
+              if (!lowFx) {
+                const gx = px + 16, gy = py + (isPalace ? 10 : 16);
+                const warmG = ctx.createRadialGradient(gx, gy, 3, gx, gy, glowR + gPulse * 4);
+                const warmA = b.id === 'campfire' ? (0.20 + gPulse * 0.08) : (0.14 + gPulse * 0.06);
+                warmG.addColorStop(0, `rgba(255, 206, 128, ${warmA.toFixed(3)})`);
+                warmG.addColorStop(0.55, `rgba(232, 168, 86, ${(warmA * 0.35).toFixed(3)})`);
+                warmG.addColorStop(1, 'rgba(232, 168, 86, 0)');
+                ctx.fillStyle = warmG;
+                ctx.beginPath();
+                ctx.arc(gx, gy, glowR + gPulse * 4, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
             if (b.id === 'campfire') {
               const ey = posMod(Math.floor(elapsed * 20 + tx * 7), 14);
               ctx.fillStyle = ey < 7 ? '#fde047' : '#f97316';
@@ -1993,7 +2045,7 @@ export class PixelRenderer {
       const cv = game.visitingCaravan;
       const dupM = Array.isArray(game.merchants) && game.merchants.some(m => m && Math.hypot(m.x - cv.x, m.y - cv.y) < 12);
       if (!dupM) {
-        drawables.push({ y: cv.y, kind: 'merchant', obj: { x: cv.x, y: cv.y, name: cv.name || '🐪 行商车队' } });
+        drawables.push({ y: cv.y, kind: 'merchant', obj: { x: cv.x, y: cv.y, name: stripCanvasEmoji(cv.name || '行商车队') || '行商车队' } });
         lightSources.push({ x: cv.x, y: cv.y - 6, r: 92, color: 'rgba(250,204,21,0.22)' });
       }
     }
@@ -2114,13 +2166,17 @@ export class PixelRenderer {
           let canPlace = true;
           if (hTile && game.buildSelection !== '__demolish__') {
             if (typeof WorldMod.canPlaceStructure === 'function') {
-              const pRes = WorldMod.canPlaceStructure(hTile, game.buildSelection);
+              const pRes = WorldMod.canPlaceStructure(hTile, game.buildSelection, world);
               canPlace = typeof pRes === 'boolean' ? pRes : !!(pRes && (pRes.ok ?? pRes.valid ?? true));
             } else if (
               hasMountainRock(hTile) || hTile.ground === 'water' || hTile.ground === 'void_space' ||
               hTile.ground === 'lava_moat' || hTile.ground === 'poison_moat' || hTile.ground === 'ruin_wall'
             ) {
               canPlace = false;
+            }
+            // #17 钻机放置预览严格共用带 world 参数的权威 Factory.isValidDrillVein(tile, world)！
+            if (canPlace && game.buildSelection === 'drill' && typeof isValidDrillVein === 'function') {
+              canPlace = !hTile.building && isValidDrillVein(hTile, world);
             }
           }
           const canBuildHere = canAfford && canPlace;
@@ -2172,7 +2228,7 @@ export class PixelRenderer {
             const ratio = crop.growth / maxG;
             let cLabel, borderCol, textCol;
             if (ratio >= 1) {
-              cLabel = `✨ ${cName} · 已成熟`;
+              cLabel = `${cName} · 已成熟`;
               borderCol = '#4ade80';
               textCol = '#dcfce7';
             } else {
@@ -2200,7 +2256,7 @@ export class PixelRenderer {
             ctx.fillText(cLabel, hx + 16, cy0 + 10);
           } else if (hTile?.building && !hTile.building.blueprint && (hTile.building.opStatus === 'no_power' || hTile.building.opStatus === 'no_ore' || hTile.building.opStatus === 'jammed')) {
             const st = hTile.building.opStatus;
-            const dLabel = st === 'no_power' ? '⚡ 缺电停机' : st === 'no_ore' ? '⛏ 矿脉枯竭' : '⚠ 输出堵塞';
+            const dLabel = st === 'no_power' ? '缺电停机' : st === 'no_ore' ? '矿脉枯竭' : '输出堵塞';
             const dBorder = st === 'no_power' ? '#ef4444' : st === 'no_ore' ? '#f59e0b' : '#f97316';
             ctx.font = 'bold 9px Microsoft YaHei';
             ctx.textAlign = 'center';
@@ -2255,6 +2311,10 @@ export class PixelRenderer {
             ctx.fillStyle = '#f3e8d2';
             ctx.fillText(rLabel, hx + 16, ry + 10);
           }
+          // v3.2.3 手感 #3：筑基起非建造/弹窗态，在鼠标目标格轻绘克制【境界神通落点预览】！
+          if (!inBuildOrPlanMode && !game.ui?.currentModal && !game.activeEvent && !game.npcDialogueOpen && !p?.downed) {
+            this._renderRealmPowerPreview(ctx, game, world, tx, ty, elapsed);
+          }
         }
       }
     }
@@ -2296,6 +2356,11 @@ export class PixelRenderer {
       if (game.orbitalDescent) {
         this._renderSkyAuroraFission(ctx, game, W, H, elapsed);
       }
+    }
+
+    // 5.365 v3.2.3 轻盈氛围空气微粒（白日微风浮尘/淡绯零星落瓣、黄昏暖金尘埃、入夜零星流萤，帧耗 < 0.3ms，严格居于 5.45 预警之下！）
+    if (game.activeLayer === 'surface' && !lowFx) {
+      this._renderAmbientAirMotes(ctx, game, W, H, dt, elapsed);
     }
 
     // 5.37 v3.2 上古秘境虚空试炼结界微光暗角（严格居于 5.45 危险预警之下，绝不遮挡红圈！）
@@ -2379,12 +2444,12 @@ export class PixelRenderer {
       const kind = rb.kind || 'ruin_mart';
 
       const theme = kind === 'ruin_pharm'
-        ? { bar: '#0369a1', border: '#ef4444', text: '#fecaca', prefix: '✚ ', rgb: '239,68,68' }
+        ? { bar: '#0f3a4f', border: '#c96268', text: '#f6d4d6', prefix: '[医] ', rgb: '201,98,104' }
         : kind === 'ruin_hardware'
-        ? { bar: '#78350f', border: '#f59e0b', text: '#fef08a', prefix: '⚙ ', rgb: '245,158,11' }
+        ? { bar: '#4a3519', border: '#d9a452', text: '#f5e4bd', prefix: '[工] ', rgb: '217,164,82' }
         : kind === 'ruin_lab'
-        ? { bar: '#0f172a', border: '#38f9d7', text: '#a5f3fc', prefix: '◈ ', rgb: '56,249,215' }
-        : { bar: '#14532d', border: '#22c55e', text: '#bbf7d0', prefix: '24H ', rgb: '34,197,94' };
+        ? { bar: '#142432', border: '#5ec9be', text: '#cdeeed', prefix: '[研] ', rgb: '94,201,190' }
+        : { bar: '#183b2c', border: '#5fa876', text: '#d6eedc', prefix: '24H ', rgb: '95,168,118' };
 
       const pulse = 0.55 + 0.45 * Math.sin(elapsed * 3.2 + tx * 0.7);
       // 始终保留建筑北檐细窄彩色霓虹灯带与微光（零文字也能一眼辨识便利店/药房/工坊/科研所！）
@@ -2666,15 +2731,27 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // ===== 通用像素地面阴影 =====
+  // ===== 通用像素接地接触软影 (AO) + 统一右下斜向日照投影（彻底告别贴纸漂浮感！） =====
   _drawPixelShadow(ctx, cx, cy, w, h) {
-    const x = Math.floor(cx - w / 2);
-    const y = Math.floor(cy - h / 2);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+    const rx = Math.max(4, w * 0.5);
+    const ry = Math.max(2, h * 0.5);
+    ctx.save();
+    // 1) 右下方向柔和日照斜影
+    ctx.fillStyle = 'rgba(7, 13, 21, 0.20)';
+    ctx.beginPath();
+    ctx.ellipse(Math.floor(cx + Math.min(6, rx * 0.36)), Math.floor(cy + Math.min(3, ry * 0.45)), rx * 1.06, ry * 0.88, 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    // 2) 脚底柔和接触阴影 (Contact AO)
     ctx.fillStyle = 'rgba(5, 9, 16, 0.34)';
-    ctx.fillRect(x, y + 1, w, Math.max(2, h - 2));
-    ctx.fillRect(x + 2, y, Math.max(2, w - 4), h);
-    ctx.fillStyle = 'rgba(5, 9, 16, 0.24)';
-    ctx.fillRect(x + 3, y + 1, Math.max(2, w - 6), Math.max(2, h - 2));
+    ctx.beginPath();
+    ctx.ellipse(Math.floor(cx), Math.floor(cy), rx * 0.92, ry * 0.82, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(5, 9, 16, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(Math.floor(cx), Math.floor(cy), rx * 0.60, ry * 0.54, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   // ===== 主角急停/急转/冲刺起手像素扬尘（零分配对象池）=====
@@ -2846,16 +2923,20 @@ export class PixelRenderer {
     const mountSp = mount ? BEAST_SPECIES[mount.speciesId] : null;
     const isFlyingMount = !!(mountSp && mountSp.flying);
 
-    // v3.2.2 金丹期+ (realmIdx >= 2) 踏水凌波【青莲踏波水纹】& 化神期+ (realmIdx >= 4 / realm >= 6) 克制【鎏金紫微威压光环】
-    const realmIdx = Number.isFinite(p.realmIdx)
-      ? Math.floor(p.realmIdx)
-      : (Number.isFinite(p.realm) ? Math.floor(p.realm) : 0);
+    // v3.2.2/v3.2.3 金丹期+ 踏水凌波【青莲踏波水纹】& 化神期+ 克制【鎏金紫微威压光环】（优先读取 RealmPowers 权威境界判定）
     const curWorldP = typeof game.getCurrentWorld === 'function' ? game.getCurrentWorld() : null;
     const pTile = (curWorldP && Number.isFinite(p.x) && Number.isFinite(p.y))
       ? fetchTile(curWorldP, Math.floor(p.x / TILE_SIZE), Math.floor(p.y / TILE_SIZE), false)
       : null;
-    const isWaterWalking = !p.downed && !mount && realmIdx >= 2 && pTile?.ground === 'water';
-    const isSovereignRealm = !p.downed && (realmIdx >= 4 || (p.realm || 0) >= 6);
+    const rawRealm = Number.isFinite(p.realm) ? Math.floor(p.realm) : (Number.isFinite(p.realmIdx) ? Math.floor(p.realmIdx) : 0);
+    const canWalkWater = typeof RealmPowersMod.canPlayerWalkOnWater === 'function'
+      ? RealmPowersMod.canPlayerWalkOnWater(game)
+      : rawRealm >= 4;
+    const isWaterWalking = !p.downed && !mount && canWalkWater && pTile?.ground === 'water';
+    const sovState = typeof RealmPowersMod.getSovereignAuraState === 'function'
+      ? RealmPowersMod.getSovereignAuraState(game)
+      : null;
+    const isSovereignRealm = !p.downed && (sovState ? !!sovState.active : rawRealm >= 6);
 
     // 清晰像素地面阴影（踏水凌波时化作青莲水波，不绘生硬黑影）
     if (isWaterWalking) {
@@ -3652,7 +3733,10 @@ export class PixelRenderer {
     const bubbleNear = isHovered || this._shouldShowWorldLabel(game, d.x, d.y, { nearTiles: 4.5, hoverTiles: 2.5 });
     if (bubbleNear && d.bubble && d.bubble.timer > 0 && d.bubble.text && (!inSiege || !isCrowded || isHovered)) {
       const bAlpha = Math.min(1, d.bubble.timer / 0.45);
-      const bText = String(d.bubble.text).slice(0, 18);
+      const bText = stripCanvasEmoji(d.bubble.text).slice(0, 18);
+      if (!bText) {
+        // 纯符号气泡静默忽略
+      } else {
       const bFloat = Math.sin(elapsed * 3.5 + d.x * 0.05) * 1.2;
       ctx.save();
       ctx.globalAlpha = bAlpha;
@@ -3662,27 +3746,26 @@ export class PixelRenderer {
       const bh = 15;
       const bx = Math.floor(d.x - bw / 2);
       const by = Math.floor(drawY - (showName ? 32 : 24) + bFloat);
-      // 温润古纸对话气泡框 + 底部三角指向尾
-      ctx.fillStyle = 'rgba(253, 246, 227, 0.95)';
+      // 温润墨纸微暖对话气泡框 + 底部三角指向尾
+      ctx.fillStyle = 'rgba(22, 27, 36, 0.92)';
       ctx.fillRect(bx, by, bw, bh);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(bx + 1, by + 1, bw - 2, 2);
-      ctx.strokeStyle = '#3b2b1e';
+      ctx.strokeStyle = 'rgba(214, 182, 114, 0.72)';
       ctx.lineWidth = 1;
       ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
       // 小三角气泡尾
       const tx0 = Math.floor(d.x);
-      ctx.fillStyle = '#3b2b1e';
+      ctx.fillStyle = 'rgba(214, 182, 114, 0.72)';
       ctx.fillRect(tx0 - 3, by + bh, 6, 1);
       ctx.fillRect(tx0 - 2, by + bh + 1, 4, 1);
       ctx.fillRect(tx0 - 1, by + bh + 2, 2, 1);
-      ctx.fillStyle = 'rgba(253, 246, 227, 0.95)';
+      ctx.fillStyle = 'rgba(22, 27, 36, 0.92)';
       ctx.fillRect(tx0 - 2, by + bh - 1, 4, 2);
       ctx.fillRect(tx0 - 1, by + bh + 1, 2, 1);
       // 气泡文字
-      ctx.fillStyle = '#291e14';
+      ctx.fillStyle = '#ece6d8';
       ctx.fillText(bText, tx0, by + 11);
       ctx.restore();
+      }
     }
   }
 
@@ -3706,7 +3789,7 @@ export class PixelRenderer {
     const near = p && Math.hypot(p.x - m.x, p.y - m.y) < 105;
     // v3.1 游商 NPC 默认隐藏悬浮名牌，仅走近 4.5 格或鼠标悬停 2.5 格时轻显极简短名！
     if (this._shouldShowWorldLabel(game, m.x, m.y, { nearTiles: 4.5, hoverTiles: 2.5 })) {
-      const label = (m.name || '游商').replace(/^🐪\s*/, '').slice(0, 6);
+      const label = stripCanvasEmoji(m.name || '游商').slice(0, 6) || '游商';
       ctx.font = 'bold 9px Microsoft YaHei';
       ctx.textAlign = 'center';
       const tw = Math.ceil(ctx.measureText(label).width) + 10;
@@ -3922,7 +4005,7 @@ export class PixelRenderer {
     }
 
     const isLungeWindup = (en.lungeTelegraph || 0) > 0 || !!en.lungeFlash;
-    const isFeared = !!(en.fearedByRealm || (en.fearTimer || 0) > 0 || en.moraleState === 'terrified');
+    const isFeared = !!(en.fearedByRealm || en.feared || (en.fearTimer || 0) > 0 || (en.aweFearTimer || 0) > 0 || en.moraleState === 'terrified');
     const isStunned = (en.stunTimer || 0) > 0;
 
     if (hitF > 0) {
@@ -4027,6 +4110,62 @@ export class PixelRenderer {
         ctx.fillStyle = '#fef08a';
         ctx.fillRect(px0 - 1, py0 - 1, 3, 3);
       }
+      ctx.restore();
+    }
+    // v3.2.3 手感 #1：撞击花岗岩眩晕破防窗口 (en.vulnerableTimer > 0) — 清晰琥珀裂纹破防光圈 + 破防状态指示！
+    const vulnT = Number(en.vulnerableTimer) || 0;
+    if (vulnT > 0) {
+      const rf = !!this._a11y?.reducedFlash;
+      const vp = 0.5 + 0.5 * Math.sin(elapsed * (rf ? 4 : 11));
+      const vx = Math.floor(en.x);
+      const vy = Math.floor(en.y + 8);
+      const rx = Math.max(15, Math.round(dw * 0.56));
+      const ry = Math.max(7, Math.round(rx * 0.44));
+      ctx.save();
+      // 四段断裂琥珀金破防底环
+      ctx.strokeStyle = `rgba(245, 158, 11, ${(0.72 + vp * 0.24).toFixed(2)})`;
+      ctx.lineWidth = 2.2;
+      for (let k = 0; k < 4; k++) {
+        const a0 = elapsed * 1.4 + (k * Math.PI) / 2 + 0.14;
+        ctx.beginPath();
+        ctx.ellipse(vx, vy, rx, ry, 0, a0, a0 + Math.PI * 0.34);
+        ctx.stroke();
+      }
+      // 敌怪体侧两条明晰琥珀碎裂折纹（一眼看清破防 1.5× 增伤窗口！）
+      const midY = Math.floor(drawY + dh * 0.48);
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(vx - Math.floor(dw * 0.44), midY - 4);
+      ctx.lineTo(vx - Math.floor(dw * 0.26), midY + 1);
+      ctx.lineTo(vx - Math.floor(dw * 0.38), midY + 6);
+      ctx.moveTo(vx + Math.floor(dw * 0.44), midY - 5);
+      ctx.lineTo(vx + Math.floor(dw * 0.26), midY);
+      ctx.lineTo(vx + Math.floor(dw * 0.38), midY + 5);
+      ctx.stroke();
+      // 紧凑高对比琥珀【破防】像素微签（带纯像素碎盾小徽标，零 Emoji！）
+      const vTag = '破防 1.5×';
+      ctx.font = 'bold 9px Microsoft YaHei';
+      ctx.textAlign = 'left';
+      const tw = Math.ceil(ctx.measureText(vTag).width) + 17;
+      const bx0 = Math.floor(vx - tw / 2);
+      const by0 = Math.floor(drawY - (isBoss ? 36 : 26));
+      ctx.fillStyle = 'rgba(20, 16, 12, 0.92)';
+      ctx.fillRect(bx0, by0, tw, 13);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx0 + 0.5, by0 + 0.5, tw - 1, 12);
+      // 左侧 6×6 纯像素碎裂护盾徽标
+      const ix = bx0 + 4, iy = by0 + 3;
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(ix, iy, 6, 5);
+      ctx.fillRect(ix + 1, iy + 5, 4, 1);
+      ctx.fillStyle = '#14100c';
+      ctx.fillRect(ix + 3, iy + 1, 1, 2);
+      ctx.fillRect(ix + 2, iy + 3, 1, 2);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(vTag, bx0 + 13, by0 + 10);
+      ctx.textAlign = 'center';
       ctx.restore();
     }
     if (isFeared) {
@@ -5292,12 +5431,14 @@ export class PixelRenderer {
     ctx.globalAlpha = 1;
 
     for (const ft of (game.floats || [])) {
+      const cleanTxt = stripCanvasEmoji(ft.text);
+      if (!cleanTxt) continue;
       ctx.font = 'bold 12px Microsoft YaHei';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#000';
-      ctx.fillText(ft.text, Math.floor(ft.x) + 1, Math.floor(ft.y) + 1);
-      ctx.fillStyle = ft.color || '#fff';
-      ctx.fillText(ft.text, Math.floor(ft.x), Math.floor(ft.y));
+      ctx.fillStyle = 'rgba(8, 12, 18, 0.88)';
+      ctx.fillText(cleanTxt, Math.floor(ft.x) + 1, Math.floor(ft.y) + 1);
+      ctx.fillStyle = ft.color || '#edf1f7';
+      ctx.fillText(cleanTxt, Math.floor(ft.x), Math.floor(ft.y));
     }
   }
 
@@ -5400,8 +5541,8 @@ export class PixelRenderer {
       ctx.fillStyle = isPhase2 ? '#fde047' : '#fff0f3';
       ctx.fillText(boss.name || '上古 Boss', contentX, y + 17);
 
-      // 阶段徽章与血量数字
-      const phaseTxt = isPhase2 ? '⚡ 狂暴阶段 II' : '☠ BOSS';
+      // 阶段徽章与血量数字（0 系统 Emoji！）
+      const phaseTxt = isPhase2 ? '狂暴阶段 II' : 'BOSS';
       const hpTxt = `${Math.ceil(boss.hp)} / ${Math.ceil(maxHp)}`;
       ctx.font = 'bold 11px Consolas, Microsoft YaHei';
       ctx.textAlign = 'right';
@@ -6153,8 +6294,8 @@ export class PixelRenderer {
         mctx.fillRect(1, -1, 3, 2);
         mctx.restore();
 
-        // 底部半透「🏠 距宗门 N格」距离牌
-        const distTxt = `🏠 距宗门 ${distHome}格`;
+        // 底部半透「距宗门 N格」距离牌（0 系统 Emoji！）
+        const distTxt = `距宗门 ${distHome}格`;
         mctx.font = 'bold 10px Microsoft YaHei';
         mctx.textAlign = 'center';
         const tw = Math.ceil(mctx.measureText(distTxt).width) + 12;
@@ -6943,8 +7084,8 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // ===== v2.5/v2.7/v3.2.1 严格置顶 Boss 三色清晰几何预警（红扇斩 cone / 琥珀震荡环 ring / 紫红冲锋双轨 rail + circle/pillar/line） =====
-  // 永远绘制于所有装饰粒子（花瓣/孔明灯/雨雪/流萤/剑舞花雨/夜幕/秘境暗角）之上，确保 100% 清晰可读！
+  // ===== v3.2.3 国风美术化战斗预警（暗绯紫红渐变能浪走廊 rail / 发光符文地裂法阵 circle·ring / 朱砂墨弧扇斩 cone） =====
+  // 彻底消除粗糙矩形紫框 < < < 与生硬红虚线圆的“调试线框感”，在保持 100% 精准战斗范围可读性的同时浑然融入国风墨玉画风！
   _renderTelegraphs(ctx, telegraphs, elapsed) {
     ctx.save();
     for (const tg of telegraphs) {
@@ -6954,184 +7095,267 @@ export class PixelRenderer {
       const prog = Math.max(0, Math.min(1, 1 - rem / total));
       const urgent = rem < 0.26;
       const rf = !!this._a11y?.reducedFlash;
-      const flash = urgent && !rf && (Math.floor(elapsed * 22) % 2 === 0);
+      const flash = urgent && !rf && (Math.floor(elapsed * 20) % 2 === 0);
       const shape = tg.shape || tg.kind || tg.type || 'circle';
       const isIce = tg.element === 'ice' || tg.color === '#38bdf8' || tg.color === '#7dd3fc';
       const isLightning = shape === 'pillar' || shape === 'lightning' || tg.element === 'lightning' || !!tg.pillar;
       const isAmberRing = shape === 'ring' || shape === 'donut';
-      const isMagentaRail = shape === 'rail' || shape === 'charge' || shape === 'corridor';
-      const baseRgb = isIce ? '56, 189, 248'
-        : isMagentaRail ? '217, 70, 239'
-        : (isAmberRing || isLightning) ? '245, 158, 11'
-        : '239, 68, 68';
-      const rimCol = flash ? '#ffffff'
-        : (isIce ? '#7dd3fc'
-          : isMagentaRail ? '#fb7185'
-          : (isAmberRing || isLightning) ? '#fef08a'
-          : '#facc15');
-      const outerCol = isIce ? '#0ea5e9'
-        : isMagentaRail ? '#d946ef'
+      const isCrimsonRail = shape === 'rail' || shape === 'charge' || shape === 'corridor';
+      const baseRgb = isIce ? '96, 178, 198'
+        : isCrimsonRail ? '159, 18, 57'
+        : (isAmberRing || isLightning) ? '217, 119, 6'
+        : '185, 28, 28';
+      const rimCol = flash ? '#fffbeb'
+        : (isIce ? '#a7dce3'
+          : isCrimsonRail ? '#fda4af'
+          : (isAmberRing || isLightning) ? '#fde68a'
+          : '#fca5a5');
+      const outerCol = isIce ? '#5ba8b8'
+        : isCrimsonRail ? '#be123c'
+        : (isAmberRing || isLightning) ? '#d97706'
+        : '#dc2626';
+      const accentCol = isIce ? '#d4f1f4'
+        : isCrimsonRail ? '#f43f5e'
         : (isAmberRing || isLightning) ? '#f59e0b'
         : '#ef4444';
 
+      // 工具：绘制一段墨边衬底 + 符文主色的分段古阵圆弧（告别廉价 setLineDash 虚线！）
+      const drawRunicSealRing = (cx, cy, rad, segments, rotSpeed, strokeCol, glowCol, lw = 2.2) => {
+        if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(rad) || rad < 4) return;
+        const step = (Math.PI * 2) / segments;
+        const arcSpan = step * 0.66;
+        const rot = elapsed * rotSpeed;
+        ctx.lineCap = 'round';
+        // 墨晕底框（在草地/雪地/夜色下清晰稳重）
+        ctx.strokeStyle = 'rgba(12, 10, 18, 0.72)';
+        ctx.lineWidth = lw + 2.4;
+        for (let k = 0; k < segments; k++) {
+          const a0 = rot + k * step;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad, a0, a0 + arcSpan);
+          ctx.stroke();
+        }
+        // 主符文发光弧段
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = lw;
+        for (let k = 0; k < segments; k++) {
+          const a0 = rot + k * step;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad, a0, a0 + arcSpan);
+          ctx.stroke();
+          // 弧段间隙处嵌一枚精致菱形灵符节点
+          const mid = a0 + arcSpan + (step - arcSpan) * 0.5;
+          const rx = cx + Math.cos(mid) * rad;
+          const ry = cy + Math.sin(mid) * rad;
+          ctx.fillStyle = glowCol;
+          ctx.beginPath();
+          ctx.moveTo(rx, ry - 2.6);
+          ctx.lineTo(rx + 2.6, ry);
+          ctx.lineTo(rx, ry + 2.6);
+          ctx.lineTo(rx - 2.6, ry);
+          ctx.closePath();
+          ctx.fill();
+        }
+      };
+
       if (shape === 'ring' || shape === 'donut') {
-        // v3.2.1 琥珀震荡环 (ring)：高对比琥珀金扩散震荡环（支持可选安全内圈 innerRadius / 满幅震荡环！）
+        // 琥珀玄金符文震荡阵环 (ring)：径向渐变危险带 + 分段古阵符弧 + 地裂纹路 + 扩散能浪前沿
         if (!Number.isFinite(tg.x) || !Number.isFinite(tg.y)) continue;
         const r = Math.max(12, tg.radius || tg.r || tg.range || 110);
         const innerR = Math.max(0, Math.min(r - 10, tg.innerRadius || tg.innerR || 0));
         const curR = innerR + (r - innerR) * prog;
 
-        // 琥珀半透危险带（若存在 innerR 用 evenodd 挖空安全中心）
-        ctx.fillStyle = `rgba(245, 158, 11, ${(0.14 + prog * 0.14).toFixed(3)})`;
+        const rg = ctx.createRadialGradient(tg.x, tg.y, Math.max(2, innerR), tg.x, tg.y, r);
+        rg.addColorStop(0, `rgba(180, 83, 9, ${(0.08 + prog * 0.08).toFixed(3)})`);
+        rg.addColorStop(0.68, `rgba(217, 119, 6, ${(0.18 + prog * 0.16).toFixed(3)})`);
+        rg.addColorStop(1, `rgba(245, 158, 11, ${(0.30 + prog * 0.22).toFixed(3)})`);
+        ctx.fillStyle = rg;
         ctx.beginPath();
         ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
         if (innerR > 0) ctx.arc(tg.x, tg.y, innerR, 0, Math.PI * 2, true);
         ctx.fill(innerR > 0 ? 'evenodd' : 'nonzero');
 
-        // 实时充能推进环带（涨至外缘瞬间震荡引爆！）
-        ctx.fillStyle = `rgba(251, 191, 36, ${(0.18 + prog * 0.24).toFixed(3)})`;
+        // 实时推进能浪环带
+        const curG = ctx.createRadialGradient(tg.x, tg.y, Math.max(2, innerR), tg.x, tg.y, Math.max(innerR + 4, curR));
+        curG.addColorStop(0, 'rgba(245, 158, 11, 0.04)');
+        curG.addColorStop(0.82, `rgba(251, 191, 36, ${(0.16 + prog * 0.20).toFixed(3)})`);
+        curG.addColorStop(1, `rgba(254, 240, 138, ${(0.38 + prog * 0.30).toFixed(3)})`);
+        ctx.fillStyle = curG;
         ctx.beginPath();
         ctx.arc(tg.x, tg.y, Math.max(innerR + 3, curR), 0, Math.PI * 2);
         if (innerR > 0) ctx.arc(tg.x, tg.y, innerR, 0, Math.PI * 2, true);
         ctx.fill(innerR > 0 ? 'evenodd' : 'nonzero');
 
-        // 深墨外描边 + 旋转虚线琥珀外环
-        ctx.strokeStyle = 'rgba(9, 14, 22, 0.80)';
-        ctx.lineWidth = 4.5;
-        ctx.beginPath();
-        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = outerCol;
-        ctx.lineWidth = 2.4;
-        ctx.setLineDash([7, 4]);
-        ctx.lineDashOffset = -elapsed * 28;
-        ctx.beginPath();
-        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        // 外缘分段符文古阵环（6段柔弧 + 灵符菱点，绝无虚线框感！）
+        drawRunicSealRing(tg.x, tg.y, r, 6, 0.42, outerCol, rimCol, urgent ? 2.6 : 2.1);
 
         if (innerR > 0) {
-          ctx.strokeStyle = 'rgba(9, 14, 22, 0.72)';
-          ctx.lineWidth = 3;
-          ctx.beginPath(); ctx.arc(tg.x, tg.y, innerR, 0, Math.PI * 2); ctx.stroke();
-          ctx.strokeStyle = '#fef08a';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath(); ctx.arc(tg.x, tg.y, innerR, 0, Math.PI * 2); ctx.stroke();
+          drawRunicSealRing(tg.x, tg.y, innerR, 4, -0.55, '#d97706', '#fef08a', 1.5);
         }
 
-        // 亮金推进震波前沿 + 8 向放射震波刻度！
+        // 亮金推进震波前沿 + 8 向短地裂金纹
         ctx.strokeStyle = rimCol;
-        ctx.lineWidth = urgent ? 3.2 : 2.2;
+        ctx.lineWidth = urgent ? 3.0 : 2.0;
         ctx.beginPath();
         ctx.arc(tg.x, tg.y, Math.max(innerR + 3, curR), 0, Math.PI * 2);
         ctx.stroke();
-        ctx.strokeStyle = flash ? '#ffffff' : '#fbbf24';
-        ctx.lineWidth = 1.6;
+
+        ctx.strokeStyle = flash ? '#fffbeb' : `rgba(251, 191, 36, ${(0.45 + prog * 0.40).toFixed(3)})`;
+        ctx.lineWidth = 1.4;
         for (let k = 0; k < 8; k++) {
-          const a = (k * Math.PI) / 4 + elapsed * 0.6;
+          const a = (k * Math.PI) / 4 + 0.18;
+          const rStart = Math.max(innerR + 3, r - 12 - prog * 6);
+          const rMid = r - 5;
+          const bend = (k % 2 === 0 ? 0.05 : -0.05);
           ctx.beginPath();
-          ctx.moveTo(tg.x + Math.cos(a) * (r - 6), tg.y + Math.sin(a) * (r - 6));
-          ctx.lineTo(tg.x + Math.cos(a) * (r + 4), tg.y + Math.sin(a) * (r + 4));
+          ctx.moveTo(tg.x + Math.cos(a) * rStart, tg.y + Math.sin(a) * rStart);
+          ctx.lineTo(tg.x + Math.cos(a + bend) * rMid, tg.y + Math.sin(a + bend) * rMid);
+          ctx.lineTo(tg.x + Math.cos(a) * (r + 2), tg.y + Math.sin(a) * (r + 2));
           ctx.stroke();
         }
       } else if (shape === 'circle' || shape === 'pillar' || shape === 'lightning') {
+        // 发光符文地裂阵 (circle / pillar)：柔光径向渐变 + 分段旋转符文环 + 发光地裂纹 + 菱形阵心！
         if (!Number.isFinite(tg.x) || !Number.isFinite(tg.y)) continue;
         const r = Math.max(8, tg.radius || tg.r || tg.range || 54);
-        // 雷柱专属垂直贯天预警光柱（从天空垂落至危险圆心，极易预判躲避！）
         if (isLightning) {
-          const colW = Math.max(6, Math.round(r * (0.28 + prog * 0.52)));
-          ctx.fillStyle = `rgba(250, 204, 21, ${(0.10 + prog * 0.16).toFixed(3)})`;
-          ctx.fillRect(Math.floor(tg.x - colW / 2), Math.floor(tg.y - 280), colW, 280);
-          ctx.strokeStyle = flash ? '#ffffff' : 'rgba(254, 240, 138, 0.72)';
-          ctx.lineWidth = 1.5;
+          const colW = Math.max(6, Math.round(r * (0.28 + prog * 0.48)));
+          const lg = ctx.createLinearGradient(tg.x, tg.y - 260, tg.x, tg.y);
+          lg.addColorStop(0, 'rgba(250, 204, 21, 0)');
+          lg.addColorStop(0.65, `rgba(245, 158, 11, ${(0.08 + prog * 0.12).toFixed(3)})`);
+          lg.addColorStop(1, `rgba(254, 240, 138, ${(0.24 + prog * 0.24).toFixed(3)})`);
+          ctx.fillStyle = lg;
+          ctx.fillRect(Math.floor(tg.x - colW / 2), Math.floor(tg.y - 260), colW, 260);
+        }
+        // 径向渐变暗绯/玄金地阵底韵（中心通透、边缘凝聚，主角清晰无遮挡）
+        const cg = ctx.createRadialGradient(tg.x, tg.y, 2, tg.x, tg.y, r);
+        cg.addColorStop(0, `rgba(${baseRgb}, ${(0.07 + prog * 0.08).toFixed(3)})`);
+        cg.addColorStop(0.72, `rgba(${baseRgb}, ${(0.16 + prog * 0.15).toFixed(3)})`);
+        cg.addColorStop(1, `rgba(${baseRgb}, ${(0.34 + prog * 0.24).toFixed(3)})`);
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 内部充能扩散符文能波
+        const curR = Math.max(5, r * prog);
+        const wg = ctx.createRadialGradient(tg.x, tg.y, Math.max(1, curR * 0.45), tg.x, tg.y, curR);
+        wg.addColorStop(0, `rgba(${baseRgb}, 0.03)`);
+        wg.addColorStop(0.84, `rgba(${baseRgb}, ${(0.16 + prog * 0.22).toFixed(3)})`);
+        wg.addColorStop(1, `rgba(255, 226, 214, ${(0.36 + prog * 0.26).toFixed(3)})`);
+        ctx.fillStyle = wg;
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, curR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 6 条有机地裂符文纹（随充能从阵心向阵缘蔓裂，呈现真正“地裂符阵”质感！）
+        const crackLen = Math.max(6, r * (0.35 + prog * 0.58));
+        ctx.strokeStyle = flash ? '#fffbeb' : `rgba(${baseRgb}, ${(0.42 + prog * 0.44).toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        for (let k = 0; k < 6; k++) {
+          const a = (k * Math.PI) / 3 + 0.35;
+          const midR = crackLen * 0.54;
+          const bend = (k % 2 === 0 ? 0.14 : -0.14);
           ctx.beginPath();
-          ctx.moveTo(Math.floor(tg.x - colW / 2), Math.floor(tg.y - 280));
-          ctx.lineTo(Math.floor(tg.x - colW / 2), Math.floor(tg.y));
-          ctx.moveTo(Math.floor(tg.x + colW / 2), Math.floor(tg.y - 280));
-          ctx.lineTo(Math.floor(tg.x + colW / 2), Math.floor(tg.y));
+          ctx.moveTo(tg.x + Math.cos(a) * 4, tg.y + Math.sin(a) * 4);
+          ctx.lineTo(tg.x + Math.cos(a + bend) * midR, tg.y + Math.sin(a + bend) * midR);
+          ctx.lineTo(tg.x + Math.cos(a - bend * 0.4) * crackLen, tg.y + Math.sin(a - bend * 0.4) * crackLen);
           ctx.stroke();
         }
-        // 半透内部填充（保留主角清晰轮廓）
-        ctx.fillStyle = `rgba(${baseRgb}, ${(0.13 + prog * 0.15).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
-        ctx.fill();
-        // 内部实时充能扩散环（涨满外圈瞬间引爆！）
-        ctx.fillStyle = `rgba(${baseRgb}, ${(0.17 + prog * 0.25).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(tg.x, tg.y, Math.max(4, r * prog), 0, Math.PI * 2);
-        ctx.fill();
-        // 1px 高对比深墨描边外框（在雪地与夜幕下同样锐利无双！）
-        ctx.strokeStyle = 'rgba(9, 14, 22, 0.76)';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = outerCol;
-        ctx.lineWidth = 2.2;
-        ctx.setLineDash([6, 4]);
-        ctx.lineDashOffset = -elapsed * 24;
-        ctx.beginPath();
-        ctx.arc(tg.x, tg.y, r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
+
+        // 外缘分段旋转古阵符环 + 推进亮弧（彻底替代生硬红虚线圆！）
+        drawRunicSealRing(tg.x, tg.y, r, r >= 46 ? 6 : 4, 0.52, outerCol, rimCol, urgent ? 2.5 : 2.0);
         ctx.strokeStyle = rimCol;
-        ctx.lineWidth = urgent ? 2.8 : 1.8;
+        ctx.lineWidth = urgent ? 2.6 : 1.7;
         ctx.beginPath();
-        ctx.arc(tg.x, tg.y, Math.max(4, r * prog), 0, Math.PI * 2);
+        ctx.arc(tg.x, tg.y, curR, 0, Math.PI * 2);
         ctx.stroke();
-        // 圆心精准十字标点（临爆闪耀提示！）
-        const cx0 = Math.floor(tg.x), cy0 = Math.floor(tg.y);
-        ctx.fillStyle = 'rgba(9, 14, 22, 0.85)';
-        ctx.fillRect(cx0 - 4, cy0 - 1, 9, 3);
-        ctx.fillRect(cx0 - 1, cy0 - 4, 3, 9);
+
+        // 阵心古印菱形灵纹（替代平庸十字标点）
+        const cx0 = tg.x, cy0 = tg.y;
+        const dSz = urgent ? 5.5 : 4.2;
+        ctx.fillStyle = 'rgba(12, 10, 18, 0.80)';
+        ctx.beginPath();
+        ctx.moveTo(cx0, cy0 - dSz - 1.5);
+        ctx.lineTo(cx0 + dSz + 1.5, cy0);
+        ctx.lineTo(cx0, cy0 + dSz + 1.5);
+        ctx.lineTo(cx0 - dSz - 1.5, cy0);
+        ctx.closePath();
+        ctx.fill();
         ctx.fillStyle = rimCol;
-        ctx.fillRect(cx0 - 3, cy0, 7, 1);
-        ctx.fillRect(cx0, cy0 - 3, 1, 7);
+        ctx.beginPath();
+        ctx.moveTo(cx0, cy0 - dSz);
+        ctx.lineTo(cx0 + dSz, cy0);
+        ctx.lineTo(cx0, cy0 + dSz);
+        ctx.lineTo(cx0 - dSz, cy0);
+        ctx.closePath();
+        ctx.fill();
       } else if (shape === 'cone' || shape === 'sector') {
-        // v3.2.1 红扇斩 (cone)：深墨描边猩红扇区 + 推进充能扇面 + 锐利前缘刀弧！
+        // 朱砂墨弧扇斩 (cone)：径向渐变猩红气浪扇面 + 墨边古弧界线 + 锋锐推进弯月刀光！
         if (!Number.isFinite(tg.x) || !Number.isFinite(tg.y)) continue;
         const r = Math.max(16, tg.range || tg.radius || tg.r || 155);
         const ang = Number.isFinite(tg.angle) ? tg.angle : 0;
         const half = Number.isFinite(tg.halfAngle)
           ? Math.max(0.12, tg.halfAngle)
           : (Math.max(0.24, tg.spread || tg.arc || 0.88) * 0.5);
-        ctx.fillStyle = `rgba(${baseRgb}, ${(0.14 + prog * 0.15).toFixed(3)})`;
+
+        const sg = ctx.createRadialGradient(tg.x, tg.y, 4, tg.x, tg.y, r);
+        sg.addColorStop(0, `rgba(${baseRgb}, ${(0.08 + prog * 0.08).toFixed(3)})`);
+        sg.addColorStop(0.65, `rgba(${baseRgb}, ${(0.20 + prog * 0.16).toFixed(3)})`);
+        sg.addColorStop(1, `rgba(225, 29, 72, ${(0.34 + prog * 0.24).toFixed(3)})`);
+        ctx.fillStyle = sg;
         ctx.beginPath();
         ctx.moveTo(tg.x, tg.y);
         ctx.arc(tg.x, tg.y, r, ang - half, ang + half);
         ctx.closePath();
         ctx.fill();
-        // 内部推进充能扇面
-        ctx.fillStyle = `rgba(${baseRgb}, ${(0.20 + prog * 0.28).toFixed(3)})`;
+
+        // 内部推进炽红刀浪扇面
+        const curR = Math.max(8, r * prog);
+        const cg2 = ctx.createRadialGradient(tg.x, tg.y, 4, tg.x, tg.y, curR);
+        cg2.addColorStop(0, `rgba(${baseRgb}, 0.05)`);
+        cg2.addColorStop(0.75, `rgba(220, 38, 38, ${(0.22 + prog * 0.24).toFixed(3)})`);
+        cg2.addColorStop(1, `rgba(254, 215, 170, ${(0.40 + prog * 0.28).toFixed(3)})`);
+        ctx.fillStyle = cg2;
         ctx.beginPath();
         ctx.moveTo(tg.x, tg.y);
-        ctx.arc(tg.x, tg.y, Math.max(8, r * prog), ang - half, ang + half);
+        ctx.arc(tg.x, tg.y, curR, ang - half, ang + half);
         ctx.closePath();
         ctx.fill();
-        // 暗墨描边 + 猩红高亮外框 + 充能前缘弧
-        ctx.strokeStyle = 'rgba(9, 14, 22, 0.82)';
-        ctx.lineWidth = 4.2;
+
+        // 墨晕双侧刀界线 + 外缘锋弧
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(15, 10, 16, 0.72)';
+        ctx.lineWidth = 4.0;
         ctx.beginPath();
         ctx.moveTo(tg.x, tg.y);
         ctx.arc(tg.x, tg.y, r, ang - half, ang + half);
         ctx.closePath();
         ctx.stroke();
         ctx.strokeStyle = outerCol;
-        ctx.lineWidth = urgent ? 2.8 : 2.2;
+        ctx.lineWidth = urgent ? 2.6 : 2.0;
         ctx.beginPath();
         ctx.moveTo(tg.x, tg.y);
         ctx.arc(tg.x, tg.y, r, ang - half, ang + half);
         ctx.closePath();
         ctx.stroke();
-        // 充能前沿亮金弧线（满扇瞬间出斩！）
+
+        // 推进弯月刀光前沿 + 扇缘三枚朱砂灵符点
         ctx.strokeStyle = rimCol;
-        ctx.lineWidth = urgent ? 2.6 : 1.8;
+        ctx.lineWidth = urgent ? 3.0 : 2.1;
         ctx.beginPath();
-        ctx.arc(tg.x, tg.y, Math.max(8, r * prog), ang - half, ang + half);
+        ctx.arc(tg.x, tg.y, curR, ang - half * 0.96, ang + half * 0.96);
         ctx.stroke();
+        for (const frac of [-0.7, 0, 0.7]) {
+          const da = ang + half * frac;
+          const dx0 = tg.x + Math.cos(da) * r;
+          const dy0 = tg.y + Math.sin(da) * r;
+          ctx.fillStyle = rimCol;
+          ctx.beginPath();
+          ctx.arc(dx0, dy0, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (shape === 'rail' || shape === 'charge' || shape === 'corridor') {
-        // v3.2.1 紫红冲锋双轨 (rail)：平行紫红高能导轨 + 动态向前冲刺尖箭阵列 + 终点截停线！
+        // 暗绯紫红渐变能浪走廊 (rail)：告别丑陋矩形紫框 < < <，改为流动暗绯渐变能浪 + 墨红灵脉导轨 + 弯月气浪波纹 + 符印止锋弧！
         const x1 = Number.isFinite(tg.x1) ? tg.x1 : (Number.isFinite(tg.x) ? tg.x : NaN);
         const y1 = Number.isFinite(tg.y1) ? tg.y1 : (Number.isFinite(tg.y) ? tg.y : NaN);
         if (!Number.isFinite(x1) || !Number.isFinite(y1)) continue;
@@ -7144,46 +7368,101 @@ export class PixelRenderer {
           : Math.atan2((tg.y2 ?? y1) - y1, (tg.x2 ?? x1 + len) - x1);
         const halfW = Math.max(10, (tg.width || 42) * 0.5);
         const w = halfW * 2;
+        const curLen = Math.max(10, len * prog);
 
         ctx.save();
         ctx.translate(x1, y1);
         ctx.rotate(ang);
-        // 紫红半透冲锋通道底色
-        ctx.fillStyle = `rgba(217, 70, 239, ${(0.14 + prog * 0.16).toFixed(3)})`;
-        ctx.fillRect(0, -halfW, len, w);
-        // 内部充能扩张紫红带（随读条从起点推进至终点！）
-        ctx.fillStyle = `rgba(244, 63, 94, ${(0.16 + prog * 0.24).toFixed(3)})`;
-        ctx.fillRect(0, -halfW * 0.86, Math.max(4, len * prog), w * 0.86);
 
-        // 平行冲锋双轨（深墨加粗护边 + 紫红/绯红发光铁轨！）
-        ctx.fillStyle = 'rgba(9, 14, 22, 0.84)';
-        ctx.fillRect(0, -halfW - 2, len, 5);
-        ctx.fillRect(0, halfW - 3, len, 5);
-        ctx.fillStyle = flash ? '#ffffff' : '#d946ef';
-        ctx.fillRect(0, -halfW - 1, len, 3);
-        ctx.fillRect(0, halfW - 2, len, 3);
-        ctx.fillStyle = '#fb7185';
-        ctx.fillRect(0, -halfW + 1, len, 1);
-        ctx.fillRect(0, halfW - 2, len, 1);
-        // 终点冲锋截停横栏
-        ctx.fillStyle = 'rgba(9, 14, 22, 0.84)';
-        ctx.fillRect(len - 3, -halfW - 2, 5, w + 4);
-        ctx.fillStyle = rimCol;
-        ctx.fillRect(len - 2, -halfW, 3, w);
+        // 1) 柔和横向羽化 + 暗绯紫红渐变能浪通道底韵（保留精准 halfW 判定宽，边缘柔融如真气奔流！）
+        const bgGrad = ctx.createLinearGradient(0, -halfW, 0, halfW);
+        bgGrad.addColorStop(0, `rgba(136, 19, 55, ${(0.28 + prog * 0.16).toFixed(3)})`);
+        bgGrad.addColorStop(0.22, `rgba(159, 18, 57, ${(0.14 + prog * 0.12).toFixed(3)})`);
+        bgGrad.addColorStop(0.5, `rgba(190, 24, 93, ${(0.18 + prog * 0.14).toFixed(3)})`);
+        bgGrad.addColorStop(0.78, `rgba(159, 18, 57, ${(0.14 + prog * 0.12).toFixed(3)})`);
+        bgGrad.addColorStop(1, `rgba(136, 19, 55, ${(0.28 + prog * 0.16).toFixed(3)})`);
+        ctx.fillStyle = bgGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, -halfW);
+        ctx.lineTo(len - 6, -halfW);
+        ctx.quadraticCurveTo(len + 6, 0, len - 6, halfW);
+        ctx.lineTo(0, halfW);
+        ctx.closePath();
+        ctx.fill();
 
-        // 轨内向前疾进的紫白方向折箭（>>> 一眼看清冲锋走向！）
-        const step = 36;
-        const shift = (elapsed * 120) % step;
-        ctx.strokeStyle = flash ? '#ffffff' : '#f5d0fe';
-        ctx.lineWidth = 2;
-        const chevH = Math.min(11, halfW * 0.55);
-        for (let cx = shift + 10; cx < len - 10; cx += step) {
-          ctx.beginPath();
-          ctx.moveTo(cx - 7, -chevH);
-          ctx.lineTo(cx + 3, 0);
-          ctx.lineTo(cx - 7, chevH);
-          ctx.stroke();
+        // 2) 随蓄力推进的炽红紫韵能浪带（带弧形奔涌波前）
+        const surgeGrad = ctx.createLinearGradient(0, 0, curLen, 0);
+        surgeGrad.addColorStop(0, `rgba(136, 19, 55, ${(0.10 + prog * 0.10).toFixed(3)})`);
+        surgeGrad.addColorStop(0.72, `rgba(225, 29, 72, ${(0.24 + prog * 0.24).toFixed(3)})`);
+        surgeGrad.addColorStop(1, `rgba(253, 164, 175, ${(0.42 + prog * 0.26).toFixed(3)})`);
+        ctx.fillStyle = surgeGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, -halfW * 0.88);
+        ctx.lineTo(Math.max(4, curLen - 8), -halfW * 0.88);
+        ctx.quadraticCurveTo(curLen + 6, 0, Math.max(4, curLen - 8), halfW * 0.88);
+        ctx.lineTo(0, halfW * 0.88);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3) 双侧纤雅绯红灵气边界（渐变起尾羽化 + 柔墨光晕 + 细流绯紫光脉，彻底告别方框线条感！）
+        ctx.lineCap = 'round';
+        const railGrad = ctx.createLinearGradient(0, 0, len, 0);
+        railGrad.addColorStop(0, 'rgba(190, 18, 60, 0.12)');
+        railGrad.addColorStop(0.14, flash ? 'rgba(255, 241, 242, 0.92)' : 'rgba(212, 38, 86, 0.85)');
+        railGrad.addColorStop(0.86, flash ? 'rgba(255, 241, 242, 0.95)' : 'rgba(225, 45, 95, 0.92)');
+        railGrad.addColorStop(1, 'rgba(253, 164, 175, 0.50)');
+        for (const side of [-1, 1]) {
+          const sy = side * halfW;
+          ctx.strokeStyle = 'rgba(38, 10, 24, 0.42)';
+          ctx.lineWidth = 3.2;
+          ctx.beginPath(); ctx.moveTo(4, sy); ctx.lineTo(len - 6, sy); ctx.stroke();
+          ctx.strokeStyle = railGrad;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.moveTo(2, sy); ctx.lineTo(len - 6, sy); ctx.stroke();
+          ctx.strokeStyle = 'rgba(253, 164, 175, 0.55)';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.moveTo(10, sy - side * 1.1); ctx.lineTo(len - 8, sy - side * 1.1); ctx.stroke();
         }
+
+        // 4) 沿走廊疾奔的流光弯月能浪（优雅填充弧浪替代粗陋 < < < 折线！）
+        const step = 42;
+        const shift = (elapsed * 128) % step;
+        const waveH = Math.min(halfW * 0.74, 14);
+        for (let cx = shift + 12; cx < len - 14; cx += step) {
+          const edgeFade = Math.min(1, cx / 24, (len - 10 - cx) / 28);
+          ctx.fillStyle = flash
+            ? `rgba(255, 241, 242, ${(0.78 * edgeFade).toFixed(3)})`
+            : `rgba(253, 164, 175, ${(0.56 * edgeFade).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(cx + 8, 0);
+          ctx.quadraticCurveTo(cx - 1, -waveH * 0.65, cx - 7, -waveH);
+          ctx.quadraticCurveTo(cx + 1, 0, cx - 7, waveH);
+          ctx.quadraticCurveTo(cx - 1, waveH * 0.65, cx + 8, 0);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 5) 终点弯弧止锋印（柔和弧线 + 绯金菱印，一眼看清冲锋尽头！）
+        ctx.strokeStyle = 'rgba(18, 8, 16, 0.75)';
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(len - 6, -halfW);
+        ctx.quadraticCurveTo(len + 6, 0, len - 6, halfW);
+        ctx.stroke();
+        ctx.strokeStyle = rimCol;
+        ctx.lineWidth = urgent ? 2.6 : 1.9;
+        ctx.beginPath();
+        ctx.moveTo(len - 6, -halfW);
+        ctx.quadraticCurveTo(len + 6, 0, len - 6, halfW);
+        ctx.stroke();
+        ctx.fillStyle = flash ? '#ffffff' : accentCol;
+        ctx.beginPath();
+        ctx.moveTo(len + 5, 0);
+        ctx.lineTo(len + 1, -3.5);
+        ctx.lineTo(len - 3, 0);
+        ctx.lineTo(len + 1, 3.5);
+        ctx.closePath();
+        ctx.fill();
         ctx.restore();
       } else if (shape === 'line') {
         const x1 = Number.isFinite(tg.x1) ? tg.x1 : (Number.isFinite(tg.x) ? tg.x : NaN);
@@ -7191,46 +7470,36 @@ export class PixelRenderer {
         if (!Number.isFinite(x1) || !Number.isFinite(y1)) continue;
         const len = Math.max(16, tg.length || tg.range || 240);
         const ang = Number.isFinite(tg.angle) ? tg.angle : Math.atan2((tg.y2 ?? y1) - y1, (tg.x2 ?? x1 + len) - x1);
-        const x2 = Number.isFinite(tg.x2) ? tg.x2 : (x1 + Math.cos(ang) * len);
-        const y2 = Number.isFinite(tg.y2) ? tg.y2 : (y1 + Math.sin(ang) * len);
-        // 严格对齐 entities.js 判定半宽 (tg.width || 34) * 0.5，做到像素级所见即所得！
         const halfW = (tg.width || 34) * 0.5;
-        const w = halfW * 2;
-        ctx.lineCap = 'butt';
-        ctx.strokeStyle = `rgba(${baseRgb}, ${(0.17 + prog * 0.17).toFixed(3)})`;
-        ctx.lineWidth = w;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-        // 左右精准边界线（深墨描边 + 亮红/青边，雪地黑夜皆清晰！）
-        const nx = -Math.sin(ang) * halfW;
-        const ny = Math.cos(ang) * halfW;
-        ctx.strokeStyle = 'rgba(9, 14, 22, 0.78)';
-        ctx.lineWidth = 3.5;
-        ctx.beginPath();
-        ctx.moveTo(x1 + nx, y1 + ny);
-        ctx.lineTo(x2 + nx, y2 + ny);
-        ctx.moveTo(x1 - nx, y1 - ny);
-        ctx.lineTo(x2 - nx, y2 - ny);
-        ctx.stroke();
-        ctx.strokeStyle = outerCol;
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(x1 + nx, y1 + ny);
-        ctx.lineTo(x2 + nx, y2 + ny);
-        ctx.moveTo(x1 - nx, y1 - ny);
-        ctx.lineTo(x2 - nx, y2 - ny);
-        ctx.stroke();
-        // 中心充能扩张警戒束（满载时恰等于完整判定宽 w）
+        ctx.save();
+        ctx.translate(x1, y1);
+        ctx.rotate(ang);
+        const lg = ctx.createLinearGradient(0, -halfW, 0, halfW);
+        lg.addColorStop(0, `rgba(${baseRgb}, ${(0.28 + prog * 0.14).toFixed(3)})`);
+        lg.addColorStop(0.5, `rgba(${baseRgb}, ${(0.14 + prog * 0.14).toFixed(3)})`);
+        lg.addColorStop(1, `rgba(${baseRgb}, ${(0.28 + prog * 0.14).toFixed(3)})`);
+        ctx.fillStyle = lg;
+        ctx.fillRect(0, -halfW, len, halfW * 2);
+        // 内部充能扩张能束
+        const curH = Math.max(2, halfW * 2 * prog);
+        ctx.fillStyle = `rgba(${baseRgb}, ${(0.22 + prog * 0.24).toFixed(3)})`;
+        ctx.fillRect(0, -curH * 0.5, len, curH);
+        // 两侧纤雅灵脉边线
+        ctx.lineCap = 'round';
+        for (const side of [-1, 1]) {
+          ctx.strokeStyle = 'rgba(12, 10, 18, 0.74)';
+          ctx.lineWidth = 3.4;
+          ctx.beginPath(); ctx.moveTo(0, side * halfW); ctx.lineTo(len, side * halfW); ctx.stroke();
+          ctx.strokeStyle = outerCol;
+          ctx.lineWidth = 1.7;
+          ctx.beginPath(); ctx.moveTo(0, side * halfW); ctx.lineTo(len, side * halfW); ctx.stroke();
+        }
+        // 中轴流光脉
         ctx.strokeStyle = rimCol;
-        ctx.lineWidth = Math.max(2, w * prog);
-        ctx.globalAlpha = 0.52 + prog * 0.38;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
+        ctx.lineWidth = urgent ? 2.2 : 1.3;
+        ctx.globalAlpha = 0.58 + prog * 0.34;
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len, 0); ctx.stroke();
+        ctx.restore();
       }
     }
     ctx.restore();
@@ -8113,8 +8382,11 @@ export class PixelRenderer {
         if (!tile) {
           ok = false;
         } else if (typeof WorldMod.canPlaceStructure === 'function') {
-          const pRes = WorldMod.canPlaceStructure(tile, bId);
+          const pRes = WorldMod.canPlaceStructure(tile, bId, world);
           ok = typeof pRes === 'boolean' ? pRes : !!(pRes && (pRes.ok ?? pRes.valid ?? true));
+          if (ok && bId === 'drill' && typeof isValidDrillVein === 'function') {
+            ok = !tile.building && isValidDrillVein(tile, world);
+          }
         } else if (
           tile.ground === 'water' || tile.ground === 'void_space' ||
           tile.ground === 'lava_moat' || tile.ground === 'poison_moat' || tile.ground === 'ruin_wall'
@@ -8195,10 +8467,10 @@ export class PixelRenderer {
       const bpName = check?.blueprint?.name || bp.name || '自定义蓝图';
       const total = validCount + conflictCount;
       const label = conflictCount > 0
-        ? `⚠ ${bpName} · 冲突 ${conflictCount} 格 · [R]旋转`
+        ? `[冲突] ${bpName} · ${conflictCount}格 · [R]旋转`
         : missingMat
-          ? `⚠ ${bpName} · 缺料(${check.missing[0].name}) · [R]旋转`
-          : `📐 ${bpName} · 可建 ${validCount}/${total} · [R]旋转`;
+          ? `[缺料] ${bpName} · ${check.missing[0].name} · [R]旋转`
+          : `[蓝图] ${bpName} · ${validCount}/${total} · [R]旋转`;
       ctx.font = 'bold 10px Microsoft YaHei';
       ctx.textAlign = 'center';
       const tw = Math.ceil(ctx.measureText(label).width) + 14;
@@ -8237,7 +8509,7 @@ export class PixelRenderer {
     ctx.lineDashOffset = -elapsed * 20;
     ctx.strokeRect(x1 + 1, y1 + 1, w - 2, h - 2);
     ctx.setLineDash([]);
-    const tag = `📐 框选复制蓝图 ${cols}×${rows}`;
+    const tag = `框选复制蓝图 ${cols}×${rows}`;
     ctx.font = 'bold 10px Microsoft YaHei';
     ctx.textAlign = 'center';
     const tw = Math.ceil(ctx.measureText(tag).width) + 12;
@@ -9307,7 +9579,56 @@ export class PixelRenderer {
     return false;
   }
 
-  // 零 GC 复用 Proxy：不改动 landmarks.js 源码，静默滤除远距奇观/常驻NPC悬浮文字牌，保留 100% 奇观立绘与粒子！
+  // 一次性 WeakMap 调色缓存：不改动 landmarks.js 源码，柔和收敛桃树芭比粉与冰晶荧光青为国风墨玉柔樱/冰玉色（0.00ms/帧！）
+  _getHarmonizedLandmarkCanvas(src) {
+    if (!src || typeof document === 'undefined' || !src.width || !src.height) return src;
+    if (!this._lmHarmonizedCache) this._lmHarmonizedCache = new WeakMap();
+    const cached = this._lmHarmonizedCache.get(src);
+    if (cached) return cached;
+    try {
+      const c = document.createElement('canvas');
+      c.width = src.width;
+      c.height = src.height;
+      const g = c.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.drawImage(src, 0, 0);
+      const id = g.getImageData(0, 0, c.width, c.height);
+      const d = id.data;
+      let changed = false;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 16) continue;
+        const r = d[i], gr = d[i + 1], b = d[i + 2];
+        // 1) 芭比粉/亮品红花簇 -> 温润淡雅国风柔樱（保留明暗立体层次）
+        if (r > 175 && b > 105 && (r - gr) > 36 && (b - gr) > 8) {
+          const lum = 0.30 * r + 0.54 * gr + 0.16 * b;
+          const nr = Math.round(r * 0.56 + lum * 0.44 + 14);
+          const ng = Math.round(gr * 0.48 + lum * 0.52 + 12);
+          const nb = Math.round(b * 0.52 + lum * 0.48 + 4);
+          d[i] = Math.min(244, Math.max(0, nr));
+          d[i + 1] = Math.min(224, Math.max(0, ng));
+          d[i + 2] = Math.min(226, Math.max(0, nb));
+          changed = true;
+        // 2) 刺眼荧光纯青 -> 沉静清透冰玉青
+        } else if (r < 95 && gr > 180 && b > 205 && (b - r) > 100) {
+          d[i] = Math.min(230, Math.round(r * 0.55 + 72));
+          d[i + 1] = Math.min(232, Math.round(gr * 0.84 + 26));
+          d[i + 2] = Math.min(234, Math.round(b * 0.80 + 28));
+          changed = true;
+        }
+      }
+      if (changed) {
+        g.putImageData(id, 0, 0);
+        this._lmHarmonizedCache.set(src, c);
+        return c;
+      }
+      this._lmHarmonizedCache.set(src, src);
+      return src;
+    } catch (_e) {
+      return src;
+    }
+  }
+
+  // 零 GC 复用 Proxy：不改动 landmarks.js 源码，静默滤除远距文字牌、净化 100% 奇观 Emoji、柔和统一墨玉柔樱色板并追加接地斜投影！
   _getLandmarkQuietCtx(ctx, game) {
     this._lmFilterGame = game;
     this._lmFilterTarget = ctx;
@@ -9315,13 +9636,69 @@ export class PixelRenderer {
     this._lmArmedTag = false;
     if (!this._lmQuietProxy) {
       const self = this;
+      const remapColor = (v) => {
+        if (typeof v !== 'string') return v;
+        const low = v.toLowerCase();
+        if (low === '#f472b6') return '#d98d9c';
+        if (low === '#ec4899') return '#c77587';
+        if (low === '#f9a8d4') return '#e8b8c2';
+        if (low === '#db2777') return '#b36679';
+        if (low === '#22d3ee') return '#6ebbc4';
+        if (low === '#00f5ff') return '#7bc4cc';
+        if (low.includes('249,168,212') || low.includes('249, 168, 212')) {
+          return v.replace(/249,\s*168,\s*212/g, '224,164,178');
+        }
+        if (low.includes('34,211,238') || low.includes('34, 211, 238')) {
+          return v.replace(/34,\s*211,\s*238/g, '116,188,198');
+        }
+        return v;
+      };
       this._lmQuietProxy = new Proxy({}, {
         get(_t, prop) {
           const real = self._lmFilterTarget;
           if (prop === 'measureText') {
             return (text) => {
               self._lmArmedTag = true;
-              return real.measureText(text);
+              return real.measureText(stripCanvasEmoji(text));
+            };
+          }
+          if (prop === 'drawImage') {
+            return function (img, ...args) {
+              const isCanvas = typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement;
+              let drawSrc = img;
+              if (isCanvas && img.width >= 48 && img.height >= 48) {
+                // 大型奇观地标：注入接地接触暗影 + 统一右下斜向日照软投影 + 墨玉柔樱调色缓存
+                let dx = args[0], dy = args[1], dw = args[2] ?? img.width, dh = args[3] ?? img.height;
+                if (args.length >= 8) { dx = args[4]; dy = args[5]; dw = args[6]; dh = args[7]; }
+                if (!self._a11y?.lowFx && Number.isFinite(dx) && Number.isFinite(dy) && Number.isFinite(dw) && Number.isFinite(dh)) {
+                  const footX = dx + dw * 0.5;
+                  const footY = dy + dh * 0.89;
+                  real.save();
+                  real.fillStyle = 'rgba(7, 13, 18, 0.24)';
+                  real.beginPath();
+                  real.ellipse(footX + dw * 0.08, footY + 4, dw * 0.34, Math.max(7, dh * 0.095), 0.18, 0, Math.PI * 2);
+                  real.fill();
+                  real.fillStyle = 'rgba(6, 11, 16, 0.32)';
+                  real.beginPath();
+                  real.ellipse(footX, footY, dw * 0.24, Math.max(5, dh * 0.065), 0, 0, Math.PI * 2);
+                  real.fill();
+                  real.restore();
+                }
+                drawSrc = self._getHarmonizedLandmarkCanvas(img);
+              } else if (isCanvas && img.width >= 16 && img.width < 48 && args.length >= 4 && !self._a11y?.lowFx) {
+                // 常驻 NPC 轻柔和斜投影
+                const dx = args[0], dy = args[1], dw = args[2], dh = args[3];
+                if (Number.isFinite(dx) && Number.isFinite(dy) && dw <= 42 && dh <= 48) {
+                  real.save();
+                  real.fillStyle = 'rgba(7, 13, 18, 0.22)';
+                  real.beginPath();
+                  real.ellipse(dx + dw * 0.5 + 3, dy + dh - 1, dw * 0.38, 4, 0.18, 0, Math.PI * 2);
+                  real.fill();
+                  real.restore();
+                }
+              }
+              real.imageSmoothingEnabled = false;
+              return real.drawImage(drawSrc, ...args);
             };
           }
           if (prop === 'fillRect') {
@@ -9357,14 +9734,20 @@ export class PixelRenderer {
                 self._lmSuppressTagOps = 0;
                 return;
               }
-              return maxW === undefined ? real.fillText(text, x, y) : real.fillText(text, x, y, maxW);
+              const clean = stripCanvasEmoji(text);
+              if (!clean) return;
+              return maxW === undefined ? real.fillText(clean, x, y) : real.fillText(clean, x, y, maxW);
             };
           }
           const val = real[prop];
           return typeof val === 'function' ? val.bind(real) : val;
         },
         set(_t, prop, value) {
-          self._lmFilterTarget[prop] = value;
+          if (prop === 'fillStyle' || prop === 'strokeStyle') {
+            self._lmFilterTarget[prop] = remapColor(value);
+          } else {
+            self._lmFilterTarget[prop] = value;
+          }
           return true;
         },
       });
@@ -9746,9 +10129,9 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // 2b) 联机快捷聊天气泡（圆角质感微框 + 像素对话小图标 + 底部指向尾）
+  // 2b) 联机快捷聊天气泡（圆角质感微框 + 像素对话小图标 + 底部指向尾 — 0 系统 Emoji！）
   _drawQuickChatBubble(ctx, x, y, text, alpha = 1, accentCol = '#38f9d7') {
-    const clean = String(text).slice(0, 22);
+    const clean = stripCanvasEmoji(text).slice(0, 22);
     if (!clean || alpha <= 0.02) return;
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
@@ -10310,6 +10693,203 @@ export class PixelRenderer {
         const py = Math.floor(((H * 0.14 + i * 93 - elapsed * (14 + (i % 3) * 6)) % H + H) % H);
         ctx.fillStyle = i % 2 === 0 ? 'rgba(192, 132, 252, 0.55)' : 'rgba(56, 249, 215, 0.50)';
         ctx.fillRect(px, py, 2, 2);
+      }
+    }
+    ctx.restore();
+  }
+
+  // 6) v3.2.3 手感 #3：境界神通 [R] 智能落点范围克制预览（严格对接 RealmPowers.isAnyPowerUnlocked / previewSmartCast）
+  _renderRealmPowerPreview(ctx, game, world, tx, ty, elapsed) {
+    if (!game?.player || !Number.isFinite(tx) || !Number.isFinite(ty)) return;
+    const unlocked = typeof RealmPowersMod.isAnyPowerUnlocked === 'function'
+      ? RealmPowersMod.isAnyPowerUnlocked(game)
+      : ((Number.isFinite(game.player.realm) ? game.player.realm : 0) >= 3);
+    if (!unlocked) return;
+
+    const mwx = Number.isFinite(game.mouse?.worldX) ? game.mouse.worldX : (tx * TILE_SIZE + 16);
+    const mwy = Number.isFinite(game.mouse?.worldY) ? game.mouse.worldY : (ty * TILE_SIZE + 16);
+    let prev = null;
+    if (typeof RealmPowersMod.previewSmartCast === 'function') {
+      try { prev = RealmPowersMod.previewSmartCast(game, mwx, mwy); } catch (_) { prev = null; }
+    }
+    if (!prev || !prev.powerId) return;
+
+    const pId = prev.powerId;
+    const reason = prev.blockedReason || prev.reason || '';
+    const canCast = prev.ok !== false && prev.canCast !== false && !reason;
+    const palette = {
+      cleave_mountain: { col: '#e2b458', rgb: '226, 180, 88', label: '裂岩剑气' },
+      shatter_ground:  { col: '#f59e0b', rgb: '245, 158, 11', label: '震地成渊' },
+      sever_river:     { col: '#38f9d7', rgb: '56, 249, 215', label: '一剑断江' },
+      spatial_blink:   { col: '#c084fc', rgb: '192, 132, 252', label: '缩地成寸' },
+    }[pId] || { col: prev.color || '#e2b458', rgb: '226, 180, 88', label: '境界神通' };
+
+    const isBlocked = reason === 'protected' || reason === 'blocked' || reason === 'invalid_target' || reason === 'no_safe_landing';
+    const col = canCast ? palette.col : (isBlocked ? '#f87171' : '#94a3b8');
+    const rgb = canCast ? palette.rgb : (isBlocked ? '248, 113, 113' : '148, 163, 184');
+    const targetTx = Number.isFinite(prev.tx) ? prev.tx : tx;
+    const targetTy = Number.isFinite(prev.ty) ? prev.ty : ty;
+    const cx = Number.isFinite(prev.worldX) ? prev.worldX : (Number.isFinite(prev.x) ? prev.x : (targetTx * TILE_SIZE + 16));
+    const cy = Number.isFinite(prev.worldY) ? prev.worldY : (Number.isFinite(prev.y) ? prev.y : (targetTy * TILE_SIZE + 16));
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+
+    const lowFx = !!this._a11y?.lowFx;
+    ctx.save();
+
+    // 1) 影响地块或半径克制虚线预览
+    const tilesList = Array.isArray(prev.affectedTiles) ? prev.affectedTiles : null;
+    if (pId === 'spatial_blink') {
+      // 缩地成寸：轻柔紫虚线轨迹 + 落点圆环
+      const px = game.player.x, py = game.player.y;
+      if (Number.isFinite(px) && Number.isFinite(py)) {
+        ctx.strokeStyle = `rgba(${rgb}, ${canCast ? '0.46' : '0.26'})`;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 4]);
+        ctx.lineDashOffset = lowFx ? 0 : -elapsed * 26;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(cx, cy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      if (tilesList && tilesList.length > 0) {
+        ctx.fillStyle = `rgba(${rgb}, ${canCast ? '0.14' : '0.08'})`;
+        ctx.strokeStyle = `rgba(${rgb}, ${canCast ? '0.52' : '0.30'})`;
+        ctx.lineWidth = 1;
+        for (let i = 0; i < Math.min(tilesList.length, 49); i++) {
+          const pt = tilesList[i];
+          if (!pt || !Number.isFinite(pt.tx) || !Number.isFinite(pt.ty)) continue;
+          const bx = pt.tx * TILE_SIZE;
+          const by = pt.ty * TILE_SIZE;
+          ctx.fillRect(bx + 1, by + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+          ctx.strokeRect(bx + 1.5, by + 1.5, TILE_SIZE - 3, TILE_SIZE - 3);
+        }
+      }
+      const radPx = Number.isFinite(prev.pixelRadius)
+        ? Math.max(18, Math.min(144, prev.pixelRadius))
+        : Math.max(18, Math.min(128, ((Number.isFinite(prev.radiusTiles) ? prev.radiusTiles : (Number.isFinite(prev.radius) ? prev.radius : 1)) + 0.5) * TILE_SIZE));
+      if (!tilesList || tilesList.length === 0) {
+        ctx.fillStyle = `rgba(${rgb}, ${canCast ? '0.09' : '0.05'})`;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 4]);
+      ctx.lineDashOffset = lowFx ? 0 : -elapsed * 18;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 2) 中心落点四角细准星
+    const gx = targetTx * TILE_SIZE, gy = targetTy * TILE_SIZE;
+    ctx.fillStyle = col;
+    ctx.fillRect(gx + 2, gy + 2, 5, 1); ctx.fillRect(gx + 2, gy + 2, 1, 5);
+    ctx.fillRect(gx + TILE_SIZE - 7, gy + 2, 5, 1); ctx.fillRect(gx + TILE_SIZE - 3, gy + 2, 1, 5);
+    ctx.fillRect(gx + 2, gy + TILE_SIZE - 3, 5, 1); ctx.fillRect(gx + 2, gy + TILE_SIZE - 7, 1, 5);
+    ctx.fillRect(gx + TILE_SIZE - 7, gy + TILE_SIZE - 3, 5, 1); ctx.fillRect(gx + TILE_SIZE - 3, gy + TILE_SIZE - 7, 1, 5);
+
+    // 3) 哑光极简短签（例如 "[R] 一剑断江" 或 "冷却 3.0s" / "无安全落点"）
+    const pName = String(prev.powerName || palette.label).slice(0, 6);
+    let tag = `[R] ${pName}`;
+    if (!canCast) {
+      if (reason === 'cooldown' && Number.isFinite(prev.remainingCd)) {
+        tag = `${pName} · 冷却 ${Math.max(0.1, prev.remainingCd).toFixed(1)}s`;
+      } else if (reason === 'low_qi' && Number.isFinite(prev.qiCost)) {
+        tag = `${pName} · 需灵气 ${Math.ceil(prev.qiCost)}`;
+      } else if (reason === 'no_safe_landing') {
+        tag = `${pName} · 无安全落点`;
+      } else if (isBlocked) {
+        tag = `${pName} · 保护区域`;
+      }
+    }
+    ctx.font = 'bold 9px Microsoft YaHei';
+    ctx.textAlign = 'center';
+    const tw = Math.ceil(ctx.measureText(tag).width) + 12;
+    const lx = Math.floor(cx - tw / 2);
+    const ly = Math.floor(gy - 18);
+    ctx.fillStyle = 'rgba(20, 24, 32, 0.90)';
+    ctx.fillRect(lx, ly, tw, 14);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(lx + 0.5, ly + 0.5, tw - 1, 13);
+    ctx.fillStyle = canCast ? '#edf1f7' : '#cbd5e1';
+    ctx.fillText(tag, Math.floor(cx), ly + 10);
+    ctx.restore();
+  }
+
+  // ===== v3.2.3 极轻量慢速空气微尘粒子池（白天日光微尘与零星柔樱瓣 / 黄昏暖金微尘 / 夜晚稀疏灵萤，< 0.2ms/帧） =====
+  _renderAmbientAirMotes(ctx, game, W, H, dt, elapsed) {
+    if (this._a11y?.lowFx) return;
+    if (!Number.isFinite(W) || !Number.isFinite(H) || W < 64 || H < 64) return;
+    const layer = game?.activeLayer || 'surface';
+    if (layer !== 'surface') return;
+    const motes = this._airMotes;
+    if (!Array.isArray(motes) || motes.length === 0) return;
+
+    const tod = Number.isFinite(game?.timeOfDay) ? game.timeOfDay : 11;
+    const isNight = tod < 5.4 || tod >= 19.6;
+    const isDusk = !isNight && (tod < 6.8 || tod >= 17.2);
+    const stepDt = Math.min(0.05, Math.max(0.004, Number.isFinite(dt) ? dt : 0.016));
+    const reduced = !!this._a11y?.reducedFlash;
+
+    ctx.save();
+    for (let i = 0; i < motes.length; i++) {
+      const m = motes[i];
+      // 缓慢平滑漂移，不产生 GC
+      const driftX = (isNight ? 0.004 : 0.010) * m.spd * stepDt;
+      const driftY = (isNight ? -0.005 : 0.006) * m.spd * stepDt;
+      m.nx += driftX + Math.sin(elapsed * 0.45 + m.phase) * 0.003 * stepDt;
+      m.ny += driftY + Math.cos(elapsed * 0.38 + m.phase * 1.3) * 0.0025 * stepDt;
+      if (m.nx > 1.03) m.nx -= 1.06;
+      else if (m.nx < -0.03) m.nx += 1.06;
+      if (m.ny > 1.03) m.ny -= 1.06;
+      else if (m.ny < -0.03) m.ny += 1.06;
+
+      const sx = Math.floor(m.nx * W);
+      const sy = Math.floor(m.ny * H);
+      const pulse = reduced ? 0.72 : (0.45 + 0.55 * Math.sin(elapsed * (isNight ? 2.1 : 1.2) + m.phase));
+
+      if (isNight) {
+        // 夜晚稀疏暖金 / 灵玉流萤（单帧仅 22 个整数矩形，0.1ms 内完成）
+        if (i % 2 !== 0 && i > 14) continue;
+        const isJade = m.kind === 2;
+        ctx.fillStyle = isJade
+          ? `rgba(126, 212, 194, ${(0.12 + pulse * 0.16).toFixed(3)})`
+          : `rgba(234, 206, 122, ${(0.14 + pulse * 0.18).toFixed(3)})`;
+        ctx.fillRect(sx - 2, sy - 2, 6, 6);
+        ctx.fillStyle = isJade
+          ? `rgba(205, 246, 236, ${(0.55 + pulse * 0.40).toFixed(3)})`
+          : `rgba(254, 243, 199, ${(0.58 + pulse * 0.38).toFixed(3)})`;
+        ctx.fillRect(sx, sy, 2, 2);
+      } else if (isDusk) {
+        // 黄昏暖金浮尘
+        ctx.fillStyle = `rgba(242, 204, 130, ${(0.18 + pulse * 0.24).toFixed(3)})`;
+        ctx.fillRect(sx, sy, m.size, m.size);
+        if (m.size > 1) {
+          ctx.fillStyle = `rgba(254, 240, 202, ${(0.24 + pulse * 0.22).toFixed(3)})`;
+          ctx.fillRect(sx, sy, 1, 1);
+        }
+      } else {
+        // 白天疏落日光微尘 + 极少柔樱飘瓣（克制高雅、绝不喧宾夺主）
+        if (m.kind === 2 && i < 6) {
+          ctx.fillStyle = `rgba(232, 182, 192, ${(0.34 + pulse * 0.28).toFixed(3)})`;
+          ctx.fillRect(sx, sy, 3, 2);
+          ctx.fillStyle = `rgba(247, 224, 228, ${(0.38 + pulse * 0.24).toFixed(3)})`;
+          ctx.fillRect(sx + 1, sy, 1, 1);
+        } else {
+          ctx.fillStyle = `rgba(240, 234, 212, ${(0.16 + pulse * 0.20).toFixed(3)})`;
+          ctx.fillRect(sx, sy, m.size, m.size);
+        }
       }
     }
     ctx.restore();

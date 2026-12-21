@@ -372,12 +372,84 @@ function _createEmptyOrbitalShip() {
   };
 }
 
+function _getLocalOwnerPrefix(game) {
+  const raw = game?.multiplayer?.playerId || game?.mp?.playerId || game?.mp?.peerId || game?.mp?.selfId || game?.multiplayer?.peerId || '';
+  const cleaned = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
+  if (!cleaned || FORBIDDEN_KEYS.has(cleaned)) return 'local';
+  return cleaned;
+}
+
+function _extractOwnerFromVehicleId(vehId) {
+  if (typeof vehId !== 'string' || !vehId) return 'local';
+  const idx = vehId.lastIndexOf('_veh_');
+  if (idx > 0) {
+    const pfx = vehId.slice(0, idx);
+    if (pfx && !FORBIDDEN_KEYS.has(pfx)) return pfx;
+  }
+  return 'local';
+}
+
+// #28 生成带房主/玩家前缀的全局唯一载具 ID（严守 ≤48 字符，100% 兼容 Schema v5 三端校验）
+export function buildScopedVehicleId(game, seq, ownerPeerId = null) {
+  const rawOwner = (typeof ownerPeerId === 'string' && ownerPeerId.trim())
+    ? ownerPeerId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)
+    : _getLocalOwnerPrefix(game);
+  const safeOwner = (!rawOwner || FORBIDDEN_KEYS.has(rawOwner)) ? 'local' : rawOwner;
+  const safeSeq = Math.max(1, Math.floor(Number(seq) || 1));
+  return `${safeOwner}_veh_${safeSeq}`.slice(0, 48);
+}
+
+// 联机进房时将本机尚未加房主前缀的 local_veh_N / veh_N 重绑为当前联机 playerId 前缀，彻底杜绝双端同名撞车！
+export function rebindLocalVehicleOwners(game, ownerPeerId = null) {
+  if (!game) return 0;
+  const st = ensureVehiclesState(game);
+  const targetOwner = (typeof ownerPeerId === 'string' && ownerPeerId.trim())
+    ? ownerPeerId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)
+    : _getLocalOwnerPrefix(game);
+  if (!targetOwner || targetOwner === 'local' || FORBIDDEN_KEYS.has(targetOwner)) return 0;
+  let rebound = 0;
+  const usedIds = new Set(st.vehicles.map((v) => v?.id).filter(Boolean));
+  for (const v of st.vehicles) {
+    if (!v || typeof v.id !== 'string') continue;
+    const curOwner = v.ownerPeerId || _extractOwnerFromVehicleId(v.id);
+    if (curOwner !== 'local' && curOwner !== targetOwner) continue;
+    const match = v.id.match(/(?:^|_veh_)(\d+)$/) || v.id.match(/^veh_(\d+)$/);
+    const seq = match ? Number(match[1]) : st.nextVehicleSeq++;
+    let nextId = buildScopedVehicleId(game, seq, targetOwner);
+    while (nextId !== v.id && usedIds.has(nextId)) {
+      nextId = buildScopedVehicleId(game, st.nextVehicleSeq++, targetOwner);
+    }
+    if (nextId !== v.id) {
+      const oldId = v.id;
+      usedIds.delete(oldId);
+      usedIds.add(nextId);
+      v.id = nextId;
+      v.ownerPeerId = targetOwner;
+      if (st.activeVehicleId === oldId) st.activeVehicleId = nextId;
+      if (st.gunnerVehicleId === oldId) st.gunnerVehicleId = nextId;
+      if (game.player?.inVehicleId === oldId) game.player.inVehicleId = nextId;
+      if (game.player?.gunnerVehicleId === oldId) game.player.gunnerVehicleId = nextId;
+      if (st.cargoRegistry && Object.prototype.hasOwnProperty.call(st.cargoRegistry, oldId)) {
+        st.cargoRegistry[nextId] = st.cargoRegistry[oldId];
+        delete st.cargoRegistry[oldId];
+      }
+      rebound += 1;
+    } else {
+      v.ownerPeerId = targetOwner;
+    }
+  }
+  return rebound;
+}
+
 function _createFreshState() {
   const ship = _createEmptyOrbitalShip();
   recomputeOrbitalShipStats(ship);
   return {
     v: 1,
     activeVehicleId: null,
+    gunnerVehicleId: null,
+    pendingGunnerSeat: null,
+    remoteGunnerSeat: null,
     nextVehicleSeq: 1,
     vehicles: [],
     cargoRegistry: {},
@@ -821,7 +893,12 @@ export function createVehicle(game, opts = {}) {
     }
   }
 
-  const id = `veh_${st.nextVehicleSeq++}`;
+  // #28 载具 ID 强制带房主/本机前缀 (${ownerPeerId || 'local'}_veh_${seq})，彻底避免双端同时存在 veh_1 误扣弹/误射！
+  const ownerPeerId = (typeof opts.ownerPeerId === 'string' && opts.ownerPeerId.trim())
+    ? opts.ownerPeerId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)
+    : _getLocalOwnerPrefix(game);
+  const safeOwner = (!ownerPeerId || FORBIDDEN_KEYS.has(ownerPeerId)) ? 'local' : ownerPeerId;
+  const id = buildScopedVehicleId(game, st.nextVehicleSeq++, safeOwner);
   const parts = {};
   const entries = paidPlan || preset.parts
     .filter(([gx, gy, pid]) => gx < gridSize && gy < gridSize && _isValidGroundPart(pid))
@@ -853,6 +930,7 @@ export function createVehicle(game, opts = {}) {
 
   const veh = {
     id,
+    ownerPeerId: safeOwner,
     name: typeof opts.name === 'string' && opts.name.trim() ? opts.name.trim().slice(0, 20) : preset.name,
     gridSize,
     x,
@@ -1128,12 +1206,242 @@ function _isLocalGunnerPeer(game, peerId) {
   return !!localId && String(localId) === String(peerId);
 }
 
+function _isLocalVehicleAuthority(game, targetVeh, opts = {}) {
+  if (!targetVeh || !game) return false;
+  if (opts.authoritative === false || opts.isGuestPreview === true) return false;
+  const st = ensureVehiclesState(game);
+  // 若本机正在驾驶此车，必为该车唯一权威驾驶者
+  if (st.activeVehicleId && st.activeVehicleId === targetVeh.id) return true;
+  // 若本机正作为客机炮手乘坐在远端好友的车上，绝不是权威驾驶者
+  const remoteSeat = st.remoteGunnerSeat || game._gunnerVehiclePeer || null;
+  const localPeer = _getLocalOwnerPrefix(game);
+  if (remoteSeat && remoteSeat.vehicleId === targetVeh.id) {
+    const driverId = remoteSeat.driverPlayerId || remoteSeat.playerId || '';
+    if (driverId && driverId !== 'local' && driverId !== localPeer) return false;
+  }
+  const owner = targetVeh.ownerPeerId || _extractOwnerFromVehicleId(targetVeh.id);
+  if (owner === 'local' || owner === localPeer) return true;
+  return !!opts.authoritative;
+}
+
+// #27 客机申请登上远端队友副驾炮手位：仅记录待确认请求，绝不提前落座，必须等待房主/驾驶者返回 gunner_seat_ack！
+export function requestGunnerSeat(game, vehicleId, driverPlayerId = null, peerId = null, name = '') {
+  if (!game) return { ok: false, reason: 'no_game' };
+  const st = ensureVehiclesState(game);
+  const vid = typeof vehicleId === 'string' && vehicleId.trim() ? vehicleId.trim().slice(0, 48) : '';
+  if (!vid || FORBIDDEN_KEYS.has(vid)) return { ok: false, reason: 'invalid_vehicle' };
+  const pid = (typeof peerId === 'string' && peerId.trim()) ? peerId.trim().slice(0, 48) : _getLocalOwnerPrefix(game);
+  if (FORBIDDEN_KEYS.has(pid)) return { ok: false, reason: 'invalid_peer' };
+  if (st.activeVehicleId) {
+    game.toast?.('你当前正在主驾操控战车，无法申请入座他人炮手位！', 'warn');
+    return { ok: false, reason: 'already_driver' };
+  }
+  const cleanDriver = (typeof driverPlayerId === 'string' && driverPlayerId.trim() && !FORBIDDEN_KEYS.has(driverPlayerId.trim()))
+    ? driverPlayerId.trim().slice(0, 48)
+    : _extractOwnerFromVehicleId(vid);
+  const cleanName = typeof name === 'string' && name.trim()
+    ? name.trim().slice(0, 24)
+    : (game.player?.name || game.multiplayer?.nickname || '联机道友');
+
+  st.pendingGunnerSeat = {
+    vehicleId: vid,
+    driverPlayerId: cleanDriver,
+    gunnerPeerId: pid,
+    gunnerName: cleanName,
+    requestedAt: Date.now(),
+  };
+  return {
+    ok: true,
+    pending: true,
+    seated: false,
+    vehicleId: vid,
+    driverPlayerId: cleanDriver,
+    gunnerPeerId: pid,
+    gunnerName: cleanName,
+  };
+}
+
+// #27 权威驾驶者处理远端入座申请并返回可直接广播的 gunner_seat_ack 载荷
+export function handleGunnerSeatRequest(game, vehicleId, peerId, name = '', opts = {}) {
+  if (!game) return { ok: false, accepted: false, reason: 'no_game' };
+  const pid = typeof peerId === 'string' && peerId.trim() ? peerId.trim().slice(0, 48) : '';
+  if (!pid || FORBIDDEN_KEYS.has(pid)) {
+    return { ok: false, accepted: false, reason: 'invalid_peer', vehicleId: String(vehicleId || '') };
+  }
+  const res = joinVehicleAsGunner(game, vehicleId, pid, name, { ...opts, ackConfirmed: true, force: true });
+  const driverId = _getLocalOwnerPrefix(game);
+  if (!res.ok) {
+    return {
+      ok: false,
+      accepted: false,
+      reason: res.reason || 'rejected',
+      vehicleId: String(vehicleId || ''),
+      driverPlayerId: driverId,
+      gunnerPeerId: pid,
+      occupantPeerId: res.gunnerPeerId || null,
+      occupantName: res.gunnerName || null,
+    };
+  }
+  return {
+    ok: true,
+    accepted: true,
+    vehicleId: res.vehicleId,
+    driverPlayerId: driverId,
+    gunnerPeerId: res.gunnerPeerId,
+    gunnerName: res.gunnerName,
+  };
+}
+
+// #27 客机收到房主/驾驶者 gunner_seat_ack 后才真正落座或清退（彻底消除被拒后的幽灵炮手态！）
+export function applyGunnerSeatAck(game, ack) {
+  if (!game || !ack || typeof ack !== 'object') return { ok: false, seated: false, reason: 'invalid_ack' };
+  const st = ensureVehiclesState(game);
+  const pending = st.pendingGunnerSeat;
+  const vid = typeof ack.vehicleId === 'string' && ack.vehicleId.trim() ? ack.vehicleId.trim().slice(0, 48) : (pending?.vehicleId || '');
+  const localPeer = _getLocalOwnerPrefix(game);
+  const targetPeer = typeof ack.gunnerPeerId === 'string' && ack.gunnerPeerId.trim() ? ack.gunnerPeerId.trim() : localPeer;
+
+  // 若该 ack 不是发给本机的（例如广播给同房其他成员），仅用于同步本机已知载具的炮手字段
+  const isForMe = _isLocalGunnerPeer(game, targetPeer);
+  if (!isForMe) {
+    const localVeh = vid ? getVehicleById(game, vid) : null;
+    if (localVeh && ack.accepted === true && !FORBIDDEN_KEYS.has(targetPeer)) {
+      localVeh.gunnerPeerId = targetPeer;
+      localVeh.gunnerName = typeof ack.gunnerName === 'string' ? ack.gunnerName.slice(0, 24) : '联机道友';
+    }
+    return { ok: true, seated: false, remoteObserver: true };
+  }
+
+  st.pendingGunnerSeat = null;
+
+  if (ack.accepted !== true) {
+    st.remoteGunnerSeat = null;
+    st.gunnerVehicleId = null;
+    if (game.player && (!vid || game.player.gunnerVehicleId === vid)) {
+      game.player.gunnerVehicleId = null;
+    }
+    if (game._gunnerVehiclePeer && (!vid || game._gunnerVehiclePeer.vehicleId === vid)) {
+      game._gunnerVehiclePeer = null;
+    }
+    const reasonText = ack.reason === 'gunner_occupied'
+      ? `副驾炮手位已由【${ack.occupantName || '队友'}】占用`
+      : '无法入座该战车副驾炮手位';
+    game.toast?.(`⚠️ ${reasonText}`, 'warn');
+    return { ok: false, seated: false, reason: ack.reason || 'rejected', vehicleId: vid };
+  }
+
+  if (!vid || FORBIDDEN_KEYS.has(vid)) {
+    return { ok: false, seated: false, reason: 'invalid_vehicle' };
+  }
+
+  const driverId = (typeof ack.driverPlayerId === 'string' && ack.driverPlayerId.trim())
+    ? ack.driverPlayerId.trim().slice(0, 48)
+    : (pending?.driverPlayerId || _extractOwnerFromVehicleId(vid));
+  const seatInfo = {
+    vehicleId: vid,
+    driverPlayerId: driverId,
+    gunnerPeerId: localPeer,
+    gunnerName: ack.gunnerName || pending?.gunnerName || game.player?.name || '副驾炮手',
+    confirmedAt: Date.now(),
+  };
+  st.remoteGunnerSeat = seatInfo;
+  st.gunnerVehicleId = vid;
+  const mpState = game.multiplayer || game.mp || null;
+  if (mpState && typeof mpState === 'object') {
+    mpState.gunnerVehicleId = vid;
+    mpState.gunnerOwnerId = driverId || null;
+  }
+  if (game.player) {
+    if (game.player.mountId) game.player.mountId = null;
+    if (game.player.seatedAtPalace) game.player.seatedAtPalace = false;
+    game.player.gunnerVehicleId = vid;
+  }
+  game.audio?.play?.('vehicle_engine') || game.audio?.play?.('click');
+  game.toast?.('🔫 房主已确认！已入座副驾炮手位（左键 360° 瞄准，由驾驶者同步开火，按 [F] 离座）！', 'good');
+  return { ok: true, seated: true, vehicleId: vid, driverPlayerId: driverId };
+}
+
+// #27 断线/重连/队友退房时自动清理全部残留 gunnerPeerId 与远端炮手席位，立刻恢复车载自动炮塔开火！
+export function reconcileGunnerSeatsOnNetworkEvent(game, activePeerIds = null, opts = {}) {
+  if (!game) return { clearedVehicles: 0, clearedLocalRemoteSeat: false };
+  const st = ensureVehiclesState(game);
+  const localPeer = _getLocalOwnerPrefix(game);
+  const hasActiveSet = activePeerIds !== null && activePeerIds !== undefined;
+  const activeSet = hasActiveSet
+    ? new Set(Array.from(activePeerIds).map((id) => String(id)))
+    : null;
+
+  let clearedVehicles = 0;
+  for (const v of st.vehicles) {
+    if (!v || !v.gunnerPeerId) continue;
+    const gpid = String(v.gunnerPeerId);
+    const isSelf = gpid === 'local' || (localPeer !== 'local' && gpid === localPeer);
+    if (isSelf) continue;
+    if (!activeSet || !activeSet.has(gpid)) {
+      v.gunnerPeerId = null;
+      v.gunnerName = null;
+      v.gunnerFireCd = 0;
+      v.gunnerFlash = 0;
+      clearedVehicles += 1;
+    }
+  }
+
+  let clearedLocalRemoteSeat = false;
+  if (st.pendingGunnerSeat) {
+    const pendDriver = String(st.pendingGunnerSeat.driverPlayerId || '');
+    if (!activeSet || (pendDriver && pendDriver !== 'local' && pendDriver !== localPeer && !activeSet.has(pendDriver))) {
+      st.pendingGunnerSeat = null;
+    }
+  }
+
+  const remoteSeat = st.remoteGunnerSeat || game._gunnerVehiclePeer || null;
+  if (remoteSeat) {
+    const driverId = String(remoteSeat.driverPlayerId || remoteSeat.playerId || '');
+    const driverGone = !activeSet || (driverId && driverId !== 'local' && driverId !== localPeer && !activeSet.has(driverId));
+    if (driverGone && opts.clearLocalRemoteSeat !== false) {
+      const remVehId = remoteSeat.vehicleId;
+      st.remoteGunnerSeat = null;
+      if (game._gunnerVehiclePeer && game._gunnerVehiclePeer.vehicleId === remVehId) {
+        game._gunnerVehiclePeer = null;
+      }
+      if (st.gunnerVehicleId === remVehId) st.gunnerVehicleId = null;
+      if (game.player && game.player.gunnerVehicleId === remVehId) {
+        game.player.gunnerVehicleId = null;
+      }
+      const mpState = game.multiplayer || game.mp || null;
+      if (mpState && typeof mpState === 'object' && mpState.gunnerVehicleId === remVehId) {
+        mpState.gunnerVehicleId = null;
+        mpState.gunnerOwnerId = null;
+      }
+      clearedLocalRemoteSeat = true;
+    }
+  } else if (!activeSet && game.player?.gunnerVehicleId && !getVehicleById(game, game.player.gunnerVehicleId)) {
+    game.player.gunnerVehicleId = null;
+    st.gunnerVehicleId = null;
+    const mpState = game.multiplayer || game.mp || null;
+    if (mpState && typeof mpState === 'object') {
+      mpState.gunnerVehicleId = null;
+      mpState.gunnerOwnerId = null;
+    }
+    clearedLocalRemoteSeat = true;
+  }
+
+  return { clearedVehicles, clearedLocalRemoteSeat };
+}
+export const clearStaleGunnerSeats = reconcileGunnerSeatsOnNetworkEvent;
+
 // v3.2 双人同乘副驾炮手：好友/本机入座车载炮塔位，支持 360° 主动操控开火
 export function joinVehicleAsGunner(game, vehicleId = null, peerId = 'local', name = '', opts = {}) {
   if (!game) return { ok: false, reason: 'no_game' };
   const st = ensureVehiclesState(game);
   const pid = typeof peerId === 'string' && peerId.trim() ? peerId.trim().slice(0, 48) : 'local';
   const isLocal = _isLocalGunnerPeer(game, pid);
+
+  // #27 客机申请远端车炮手位时必须先走 requestGunnerSeat 等待房主 gunner_seat_ack 才落座
+  if ((opts.requireAck === true || opts.remoteDriver === true) && !opts.ackConfirmed) {
+    return requestGunnerSeat(game, vehicleId, opts.driverPlayerId || null, pid, name);
+  }
+
   const target = vehicleId
     ? getVehicleById(game, vehicleId)
     : (game.player ? findNearestVehicle(game, game.player.x, game.player.y, MAX_BOARD_DISTANCE_PX) : null);
@@ -1217,6 +1525,20 @@ export function leaveVehicleAsGunner(game, vehicleId = null, peerId = null, opts
     target = getVehicleById(game, game.player.gunnerVehicleId);
   }
   if (!target || !target.gunnerPeerId) {
+    if (st.remoteGunnerSeat && (!vehicleId || st.remoteGunnerSeat.vehicleId === vehicleId)) {
+      const remId = st.remoteGunnerSeat.vehicleId;
+      st.remoteGunnerSeat = null;
+      if (game._gunnerVehiclePeer && game._gunnerVehiclePeer.vehicleId === remId) game._gunnerVehiclePeer = null;
+      const mpState = game.multiplayer || game.mp || null;
+      if (mpState && typeof mpState === 'object' && mpState.gunnerVehicleId === remId) {
+        mpState.gunnerVehicleId = null;
+        mpState.gunnerOwnerId = null;
+      }
+      if (game.player?.gunnerVehicleId === remId) game.player.gunnerVehicleId = null;
+      if (st.gunnerVehicleId === remId) st.gunnerVehicleId = null;
+      game.audio?.play?.('click');
+      return { ok: true, left: true, remote: true, vehicleId: remId };
+    }
     if (game.player?.gunnerVehicleId && (!vehicleId || game.player.gunnerVehicleId === vehicleId)) {
       game.player.gunnerVehicleId = null;
       st.gunnerVehicleId = null;
@@ -1262,20 +1584,29 @@ export function fireVehicleGunnerShot(game, vehicleId, angle, peerId = 'local', 
   if (!targetVeh) return { ok: false, reason: 'vehicle_not_found' };
   if (targetVeh.hp <= 0) return { ok: false, reason: 'destroyed' };
 
+  // #28 客机炮手绝不可替远端战车权威生成炮弹或扣除自己本地战车弹药！所有炮弹与扣弹均由驾驶者权威执行！
+  if (!_isLocalVehicleAuthority(game, targetVeh, opts)) {
+    return { ok: false, reason: 'not_driver_authority', delegatedToDriver: true, vehicleId: targetVeh.id };
+  }
+
   recomputeVehicleStats(targetVeh);
   if ((targetVeh.stats?.turretCount || 0) <= 0) return { ok: false, reason: 'no_turret' };
   if (!Number.isFinite(Number(angle))) return { ok: false, reason: 'invalid_angle' };
   if (targetVeh.gunnerPeerId && pid && String(targetVeh.gunnerPeerId) !== pid && !opts.force) {
     return { ok: false, reason: 'not_gunner' };
   }
+  if (opts.remote && !targetVeh.gunnerPeerId && !opts.force) {
+    return { ok: false, reason: 'no_acknowledged_gunner' };
+  }
   if ((targetVeh.gunnerFireCd || 0) > 0 && !opts.ignoreCd) {
     return { ok: false, reason: 'cooldown', remaining: targetVeh.gunnerFireCd };
   }
 
+  // #28 无论本地还是远端已确认炮手开火，均由权威驾驶者统一核算并扣除驾驶者库存弹药或车载灵能（严禁客机扣弹或双端重复扣弹）
   const isRemote = !!opts.remote;
-  const hasAmmo = !isRemote && (Number(game.inv?.ammo) || 0) >= 1;
+  const hasAmmo = (Number(game.inv?.ammo) || 0) >= 1;
   const hasEnergy = targetVeh.energy >= 3;
-  if (!isRemote && !hasAmmo && !hasEnergy && !game._devGodMode) {
+  if (!hasAmmo && !hasEnergy && !game._devGodMode) {
     return { ok: false, reason: 'no_ammo_or_energy' };
   }
 
@@ -1331,7 +1662,7 @@ export function fireVehicleGunnerShot(game, vehicleId, angle, peerId = 'local', 
   targetVeh.turretAngle = aimAng;
   targetVeh.gunnerFireCd = 0.24;
   targetVeh.gunnerFlash = 0.12;
-  if (!isRemote && !game._devGodMode) {
+  if (!game._devGodMode) {
     if (hasAmmo) game.inv.ammo -= 1;
     else targetVeh.energy = Math.max(0, targetVeh.energy - 3);
   }
@@ -1348,6 +1679,8 @@ export function fireVehicleGunnerShot(game, vehicleId, angle, peerId = 'local', 
     dmg: shotDmg,
     vehicleId: targetVeh.id,
     gunnerPeerId: targetVeh.gunnerPeerId,
+    spentAmmo: !game._devGodMode && hasAmmo ? 1 : 0,
+    spentEnergy: !game._devGodMode && !hasAmmo ? 3 : 0,
   };
 }
 
@@ -1526,6 +1859,22 @@ export function updateVehicles(game, dt, inputOrCtx = {}) {
   // 1) 更新近地轨道「巡天仙舰」冷却与每日产出
   _updateOrbitalShip(game, st, clampedDt);
 
+  // #27 断线/重连/超时炮手席位自愈校验：杜绝离房队友永久锁死 gunnerPeerId 令自动炮塔停摆！
+  if (st.pendingGunnerSeat && Date.now() - (st.pendingGunnerSeat.requestedAt || 0) > 5000) {
+    st.pendingGunnerSeat = null;
+  }
+  const mpState = game.multiplayer || game.mp || null;
+  if (mpState && typeof mpState === 'object') {
+    if (!mpState.connected) {
+      reconcileGunnerSeatsOnNetworkEvent(game, null);
+    } else if (Array.isArray(mpState.remotePlayers)) {
+      const liveIds = mpState.remotePlayers.map((rp) => rp?.playerId || rp?.id).filter(Boolean);
+      reconcileGunnerSeatsOnNetworkEvent(game, liveIds);
+    } else if (mpState._remoteMap instanceof Map) {
+      reconcileGunnerSeatsOnNetworkEvent(game, Array.from(mpState._remoteMap.keys()));
+    }
+  }
+
   // 仅在地表更新陆行战车物理与炮塔
   if (game.activeLayer && game.activeLayer !== 'surface') return;
   const world = game.worlds?.surface;
@@ -1660,14 +2009,15 @@ export function updateVehicles(game, dt, inputOrCtx = {}) {
       if (_isStrictNum(v.gunnerAimAngle)) game.player.facing = v.gunnerAimAngle;
     }
 
-    // P1-15: 质量 × 速度冲撞碾压敌人 —— 统一经 Entities.resolveVehicleRamHit 单一权威结算，杜绝 1 杀双计！
+    // P1-15 + #29: 质量 × 速度冲撞碾压敌人 —— 遍历 enemies.slice() 快照，杜绝撞死紧凑叠怪时移位漏判第 2 只！
     const speedAbs = Math.abs(v.speed);
     if (speedAbs >= 68 && enemies.length > 0) {
       const hitRad = Math.max(24, vs.footprintRadius + 10);
       const speedTiles = speedAbs / TILE_SIZE;
       const effSpeed = speedTiles * vs.ramMult;
       const ramDmg = Math.min(240, Math.max(12, Math.round(0.025 * vs.massKg * effSpeed)));
-      for (const en of enemies) {
+      const ramSnapshot = enemies.slice();
+      for (const en of ramSnapshot) {
         if (!en || en.hp <= 0 || en._deathFinalized) continue;
         const ek = String(en.id ?? `${Math.round(en.x)}_${Math.round(en.y)}`);
         if (v.ramCds[ek] > 0) continue;
@@ -2526,6 +2876,7 @@ export function hydrate(game, raw) {
   const vehicles = data.vehicles.map((v) => {
     const inst = {
       ...v,
+      ownerPeerId: _extractOwnerFromVehicleId(v.id),
       vx: 0,
       vy: 0,
       speed: 0,
@@ -2553,6 +2904,9 @@ export function hydrate(game, raw) {
   game.vehicles = {
     v: 1,
     activeVehicleId: data.activeVehicleId,
+    gunnerVehicleId: null,
+    pendingGunnerSeat: null,
+    remoteGunnerSeat: null,
     nextVehicleSeq: data.nextVehicleSeq,
     vehicles,
     cargoRegistry,

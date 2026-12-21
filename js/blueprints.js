@@ -11,7 +11,7 @@
 import { BUILDINGS, ITEMS, TILE_SIZE, resolveMineableVeinOutput } from './config.js';
 import * as World from './world.js';
 import { getTile as getWorldTile, markTileDirty, syncBuildingIndexForTile } from './world.js';
-import { ASSEMBLER_RECIPES } from './factory.js';
+import { ASSEMBLER_RECIPES, isValidDrillVein as factoryIsValidDrillVein } from './factory.js';
 
 export const MAX_BLUEPRINT_SPAN = 24;
 export const MAX_BLUEPRINT_ITEMS = 576; // 24 × 24
@@ -91,12 +91,13 @@ function _isCopyableBuilding(bId) {
 }
 
 /**
- * 权威矿脉/晶脉校验（供 blueprints.js / factory.js / game.js 100% 同源复用）：
- * 严格委托 config.js 权威注册表 resolveMineableVeinOutput，彻底无视伪装的 resource.vein 布尔标记！
- * 钻机 (drill) 仅允许架设于已注册且未枯竭的真实矿脉/晶脉上，严禁空草地、树木、杂石、草药与枯竭矿脉！
- * 同时兼容传入 tile 对象（读取 tile.resource）或直接传入 resource 对象。
+ * 权威矿脉/山体矿脉校验（#17 与 world.js / factory.js / renderer.js / game.js 100% 同源复用）：
+ * 统一委托 Factory.isValidDrillVein(tileOrRes, world)，支持真实矿脉、已凿山腹 cave_stone 与邻接山体矿脉！
  */
-export function isValidDrillVein(tileOrRes) {
+export function isValidDrillVein(tileOrRes, world = null) {
+  if (typeof factoryIsValidDrillVein === 'function') {
+    return Boolean(factoryIsValidDrillVein(tileOrRes, world));
+  }
   if (!tileOrRes || typeof tileOrRes !== 'object') return false;
   const resource = ('resource' in tileOrRes) ? tileOrRes.resource : tileOrRes;
   return resolveMineableVeinOutput(resource) !== null;
@@ -108,11 +109,11 @@ function _hasMountainRock(tile) {
   return !!(tile.rock || tile.resource?.isMountainRock);
 }
 
-function _canPlaceStructureOnTile(tile, bId) {
+function _canPlaceStructureOnTile(tile, bId, world = null) {
   if (!tile) return false;
   if (_hasMountainRock(tile)) return false;
   if (typeof World.canPlaceStructure === 'function') {
-    const res = World.canPlaceStructure(tile, bId);
+    const res = World.canPlaceStructure(tile, bId, world);
     if (res === false || (res && typeof res === 'object' && (res.ok === false || res.valid === false))) {
       return false;
     }
@@ -120,8 +121,8 @@ function _canPlaceStructureOnTile(tile, bId) {
   return true;
 }
 
-function _isRealOreVein(resource) {
-  return isValidDrillVein(resource);
+function _isRealOreVein(resource, world = null) {
+  return isValidDrillVein(resource, world);
 }
 
 export function computeBlueprintCost(items = []) {
@@ -443,7 +444,7 @@ export function validateBlueprintTile(world, game, gx, gy, bId) {
     return { ok: false, valid: false, reason: '地块已被多格巨构或星舰坠骸占位（请避让其占地范围）', tile };
   }
 
-  if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || !_canPlaceStructureOnTile(tile, bId)) {
+  if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || !_canPlaceStructureOnTile(tile, bId, world)) {
     return { ok: false, valid: false, reason: '地块被水域、岩浆、墙体、山岩或已有建筑占用', tile };
   }
 
@@ -452,8 +453,8 @@ export function validateBlueprintTile(world, game, gx, gy, bId) {
   }
 
   if (bId === 'drill') {
-    if (!isValidDrillVein(tile)) {
-      return { ok: false, valid: false, reason: '钻机必须架设于真实未枯竭矿脉/晶脉上，严禁空草地、树木与杂石', tile };
+    if (!isValidDrillVein(tile, world)) {
+      return { ok: false, valid: false, reason: '钻机必须架设于真实未枯竭矿脉、已凿山腹岩地或紧贴山体矿脉旁，严禁空草地与树林', tile };
     }
   } else if (tile.resource) {
     return { ok: false, valid: false, reason: '路径存在树木、矿石或资源阻挡', tile };
@@ -608,12 +609,12 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
       if (_hasMountainRock(tile)) {
         throw new Error(`地块(${cell.gx},${cell.gy})为未挖穿的实体山岩，不可建造`);
       }
-      if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop || !_canPlaceStructureOnTile(tile, cell.id)) {
+      if (BLOCKED_GROUNDS.has(tile.ground) || tile.ruin || tile.building || tile.crop || !_canPlaceStructureOnTile(tile, cell.id, world)) {
         throw new Error(`地块(${cell.gx},${cell.gy})已被占用或不可建造`);
       }
       if (cell.id === 'drill') {
-        if (!isValidDrillVein(tile)) {
-          throw new Error(`地块(${cell.gx},${cell.gy})缺少真实未枯竭矿脉/晶脉，无法架设钻机`);
+        if (!isValidDrillVein(tile, world)) {
+          throw new Error(`地块(${cell.gx},${cell.gy})缺少真实未枯竭矿脉/山体矿脉，无法架设钻机`);
         }
       } else if (tile.resource) {
         throw new Error(`地块(${cell.gx},${cell.gy})存在不可覆盖的资源障碍`);

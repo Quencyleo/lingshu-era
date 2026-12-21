@@ -49,6 +49,7 @@ import * as Vehicles from './vehicles.js';
 import * as Multiplayer from './multiplayer.js';
 import * as Expeditions from './expeditions.js';
 import * as RealmPowers from './realmPowers.js';
+import * as EnemyAI from './enemyAI.js';
 import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
@@ -78,6 +79,7 @@ class LingShuGame {
     this.screenShake = 0;
     this.damageVignette = 0;
     this.hitstopTimer = 0;
+    this.hitStopTimer = 0;
     this._footstepTimer = 0;
     this._prevPlayerPos = null;
     this.bossesDefeated = {};
@@ -152,6 +154,8 @@ class LingShuGame {
     this._terrainOps = TerrainOps;
     this.emitSoundWave = (x, y, radius, source = 'unknown', opts = null) =>
       ScavengeMod.emitSoundWave?.(this, x, y, radius, source, opts);
+    this.notifyTileMutation = (tx, ty, tile) =>
+      Multiplayer.broadcastTileMutation?.(this, tx, ty, tile);
     try { PassSiege.bindPassSiegeModules?.({ ecology: Ecology, traditions: Traditions }); } catch (_) {}
     try {
       RaidDirector.bindRaidDirectorModules?.({
@@ -729,8 +733,9 @@ class LingShuGame {
   }
 
   swapBackpackSlots(idxA, idxB) {
+    if (!Number.isSafeInteger(idxA) || !Number.isSafeInteger(idxB)) return false;
     if (idxA === idxB || idxA < 0 || idxB < 0) return false;
-    if (idxA >= this.backpackSlots.length || idxB >= this.backpackSlots.length) return false;
+    if (!Array.isArray(this.backpackSlots) || idxA >= this.backpackSlots.length || idxB >= this.backpackSlots.length) return false;
     const tmp = this.backpackSlots[idxA];
     this.backpackSlots[idxA] = this.backpackSlots[idxB];
     this.backpackSlots[idxB] = tmp;
@@ -792,8 +797,53 @@ class LingShuGame {
       }
       this.ui.renderHotbar();
     }
-    this.toast(`📌 已将【${def.name}】放入快捷栏 [${slotIdx === 9 ? 0 : slotIdx + 1}]！`, 'good');
+    this.toast(`已将【${def.name}】放入快捷栏 [${slotIdx === 9 ? 0 : slotIdx + 1}]`, 'good');
     return true;
+  }
+
+  // #34 统一装备武器入口：同步主武器、选中对应快捷栏并清除建造选型
+  selectAndEquipWeapon(slotOrId) {
+    if (!this.player) return { ok: false, reason: 'no_player' };
+    this.syncBackpack?.();
+    let weaponId = null;
+    let slotIdx = -1;
+    if (typeof slotOrId === 'number' && Number.isSafeInteger(slotOrId)) {
+      const entry = this.backpackSlots?.[slotOrId];
+      if (entry?.type === 'weapon') {
+        weaponId = entry.id;
+        slotIdx = slotOrId;
+      }
+    } else if (slotOrId && typeof slotOrId === 'object' && slotOrId.type === 'weapon') {
+      weaponId = slotOrId.id;
+    } else if (typeof slotOrId === 'string') {
+      weaponId = slotOrId;
+    }
+    if (!weaponId || !EQUIPMENT.weapons?.[weaponId]) return { ok: false, reason: 'invalid_weapon' };
+    if (!Array.isArray(this.ownedEquip) || !this.ownedEquip.includes(weaponId)) {
+      return { ok: false, reason: 'not_owned' };
+    }
+
+    this.player.weapon = weaponId;
+    this.clearBuildSelection?.();
+    this.buildSelection = null;
+
+    const slots = this.backpackSlots || [];
+    if (slotIdx < 0 || slots[slotIdx]?.type !== 'weapon' || slots[slotIdx]?.id !== weaponId) {
+      slotIdx = slots.findIndex(s => s?.type === 'weapon' && s.id === weaponId);
+    }
+    if (slotIdx >= 0 && slotIdx < 10) {
+      this.activeHotbar = slotIdx;
+    } else if (slotIdx >= 10) {
+      let targetHb = slots.slice(0, 10).findIndex(s => !s);
+      if (targetHb < 0) targetHb = slots.slice(0, 10).findIndex(s => s?.type === 'weapon');
+      if (targetHb < 0) targetHb = 0;
+      this.swapBackpackSlots(slotIdx, targetHb);
+      this.activeHotbar = targetHb;
+    }
+    this.audio?.play?.('click');
+    this.ui?.renderHotbar?.();
+    this.ui?.updateHud?.();
+    return { ok: true, weaponId, hotbarIdx: this.activeHotbar };
   }
 
   isUnlocked(key) {
@@ -1065,6 +1115,7 @@ class LingShuGame {
     this.screenShake = 0;
     this.damageVignette = 0;
     this.hitstopTimer = 0;
+    this.hitStopTimer = 0;
     this._footstepTimer = 0;
     this.bossesDefeated = {};
     this.factionUpgrades = {};
@@ -1154,6 +1205,7 @@ class LingShuGame {
     try { ScavengeMod.resetScavengeModState?.(this); } catch (_) { this.scavengeMod = null; }
     try { Vehicles.resetVehicles?.(this); } catch (_) { this.vehicles = null; }
     try { Expeditions.resetExpedition?.(this); } catch (_) { this.expeditions = null; }
+    try { RealmPowers.resetState?.(this); } catch (_) { this.realmPowers = null; }
     this.activeBlueprint = null;
     this.blueprintCaptureBox = null;
     this._allyDeployedWaves = {};
@@ -1301,20 +1353,71 @@ class LingShuGame {
         this.inv.iron += 24;
         this.inv.copper += 18;
         this.inv.chip = 4;
-        // 预搭一条示范迷你传送带产线在西侧矿脉
+        // #16 工程师初始钻机产线严格落盘在真实合法矿脉/山腹格（绝不放在空草地上）
         const w = this.worlds.surface;
-        const sx = w.spawnX - 6;
-        const sy = w.spawnY - 3;
-        const putDemo = (dx, dy, b) => {
-          const dt = this._getTile(w, sx + dx, sy + dy, true);
-          if (dt) { dt.building = b; this._markDirty(w, dt); }
-        };
-        putDemo(0, 0, { id: 'drill', dir: 1, hp: 220, maxHp: 220 });
-        putDemo(1, 0, { id: 'belt', dir: 1, hp: 80, maxHp: 80 });
-        putDemo(2, 0, { id: 'furnace', dir: 1, hp: 240, maxHp: 240 });
-        putDemo(3, 0, { id: 'belt', dir: 1, hp: 80, maxHp: 80 });
-        putDemo(4, 0, { id: 'collector', dir: 1, hp: 220, maxHp: 220 });
-        putDemo(1, -1, { id: 'wind_gen', dir: 1, hp: 180, maxHp: 180 });
+        let drillTile = null;
+        for (let r = 4; r <= 28 && !drillTile; r++) {
+          for (let dy = -r; dy <= r && !drillTile; dy++) {
+            for (let dx = -r; dx <= r && !drillTile; dx++) {
+              if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+              const cand = this._getTile(w, w.spawnX + dx, w.spawnY + dy, true);
+              if (!cand || cand.building || cand.resource || cand.crop || cand.ruin || cand.landmark) continue;
+              if (cand.ground === 'water' || cand.ground === 'ruin_wall' || cand.ground === 'void_space') continue;
+              if (World.hasMountainRock?.(cand) || World.hasReservedFootprint?.(cand)) continue;
+              if (Factory.isValidDrillVein?.(cand, w) && World.canPlaceStructure?.(cand, 'drill', w)) {
+                drillTile = cand;
+              }
+            }
+          }
+        }
+        if (drillTile) {
+          const sx = drillTile.x;
+          const sy = drillTile.y;
+          const canPlaceDemo = (tx, ty, bId) => {
+            const t = this._getTile(w, tx, ty, true);
+            if (!t || t.building || t.resource || t.crop || t.ruin || t.landmark) return null;
+            if (t.ground === 'water' || t.ground === 'ruin_wall' || t.ground === 'void_space') return null;
+            if (World.hasMountainRock?.(t) || World.hasReservedFootprint?.(t)) return null;
+            if (typeof World.canPlaceStructure === 'function' && !World.canPlaceStructure(t, bId, w)) return null;
+            return t;
+          };
+          drillTile.building = { id: 'drill', dir: 1, hp: 220, maxHp: 220 };
+          this._markDirty(w, drillTile);
+          const dirs = [[1, 0, 1], [-1, 0, 3], [0, 1, 2], [0, -1, 0]];
+          let placedLine = false;
+          for (const [vx, vy, dCode] of dirs) {
+            const t1 = canPlaceDemo(sx + vx, sy + vy, 'belt');
+            const t2 = canPlaceDemo(sx + vx * 2, sy + vy * 2, 'furnace');
+            const t3 = canPlaceDemo(sx + vx * 3, sy + vy * 3, 'collector');
+            if (t1 && t2 && t3) {
+              drillTile.building.dir = dCode;
+              t1.building = { id: 'belt', dir: dCode, hp: 80, maxHp: 80 };
+              t2.building = { id: 'furnace', dir: dCode, hp: 240, maxHp: 240 };
+              t3.building = { id: 'collector', dir: dCode, hp: 220, maxHp: 220 };
+              this._markDirty(w, t1); this._markDirty(w, t2); this._markDirty(w, t3);
+              placedLine = true;
+              break;
+            }
+          }
+          if (!placedLine) {
+            for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              const tColl = canPlaceDemo(sx + ox, sy + oy, 'collector');
+              if (tColl) {
+                tColl.building = { id: 'collector', dir: 1, hp: 220, maxHp: 220 };
+                this._markDirty(w, tColl);
+                break;
+              }
+            }
+          }
+          for (const [ox, oy] of [[0, -1], [0, 1], [1, -1], [-1, -1], [1, 1], [-1, 1]]) {
+            const tWind = canPlaceDemo(sx + ox, sy + oy, 'wind_gen');
+            if (tWind) {
+              tWind.building = { id: 'wind_gen', dir: 1, hp: 180, maxHp: 180 };
+              this._markDirty(w, tWind);
+              break;
+            }
+          }
+        }
       } else if (origin === 'farmer') {
         this.unlockedTechs.push('agriculture');
         this.inv.credits += 300;
@@ -1371,6 +1474,7 @@ class LingShuGame {
     this.running = true;
     this.audio.startBgm();
     this.ui.showGameHud();
+    this.ui?.renderPendingLetters?.();
     this.ui.updateHud();
     this.addLog(
       guided
@@ -1741,6 +1845,7 @@ class LingShuGame {
 
   setSpeed(spd) {
     this.speed = spd;
+    if (spd <= 0) this._cancelQHoldWheel?.();
     document.querySelectorAll('.speed-btn').forEach(b => {
       b.classList.toggle('active', Number(b.dataset.speed) === spd);
     });
@@ -2473,8 +2578,10 @@ class LingShuGame {
       } else if (e.code === 'KeyF') this._handleInteractKey();
       else if (e.code === 'KeyR') {
         if (e.repeat || this.ui?.currentModal) return;
-        const realmIdx = RealmPowers.getPlayerRealmIdx?.(this) || 0;
-        if (realmIdx >= 1 && !e.shiftKey) {
+        const unlocked = typeof RealmPowers.isAnyPowerUnlocked === 'function'
+          ? RealmPowers.isAnyPowerUnlocked(this)
+          : ((RealmPowers.getPlayerRealmIdx?.(this) || 0) >= 3);
+        if (unlocked && !e.shiftKey) {
           this.castSmartRealmPower();
         } else {
           this._handleMountKey();
@@ -3311,7 +3418,26 @@ class LingShuGame {
   }
 
   // ===== v3.2.0 极乐动作与联机共修核心操作（Hold Q 快捷轮盘 · 秘境传送阵 · 倒地救援 · 副驾炮塔） =====
+  _canUseQHoldWheel() {
+    return Boolean(
+      this.running
+      && this.speed > 0
+      && this.player
+      && !this.player.downed
+      && (this.player.hp ?? 0) > 0
+      && !this.ui?.currentModal
+      && !this.ui?.isRiftBlessingPickerOpen?.()
+      && !this.activeEvent
+      && !this.npcDialogueOpen
+      && !isPrologueActive()
+    );
+  }
+
   _startQHoldWheel() {
+    if (!this._canUseQHoldWheel()) {
+      this._cancelQHoldWheel();
+      return;
+    }
     if (!this._qHoldState) this._qHoldState = { down: false, timer: null, wheelOpened: false, token: 0 };
     const st = this._qHoldState;
     if (st.timer) { clearTimeout(st.timer); st.timer = null; }
@@ -3321,8 +3447,10 @@ class LingShuGame {
     st.timer = setTimeout(() => {
       st.timer = null;
       if (!st.down || st.token !== tok) return;
-      if (this.running && !this.ui?.currentModal && !this.ui?.isRiftBlessingPickerOpen?.() && !this.activeEvent && !this.npcDialogueOpen) {
+      if (this._canUseQHoldWheel()) {
         st.wheelOpened = !!this.ui?.openRadialWheel?.();
+      } else {
+        this._cancelQHoldWheel();
       }
     }, 150);
   }
@@ -3334,6 +3462,10 @@ class LingShuGame {
     const wasOpen = !!st.wheelOpened || !!this.ui?.radialWheelOpen;
     st.down = false;
     st.wheelOpened = false;
+    if (!this._canUseQHoldWheel()) {
+      this.ui?.closeRadialWheel?.();
+      return;
+    }
     if (wasOpen) {
       this.ui?.commitRadialWheel?.();
     } else {
@@ -3394,6 +3526,10 @@ class LingShuGame {
 
   enterOrToggleRiftExpedition(tier = 1) {
     if (!this.running || !this.player) return false;
+    if (this.player.downed || this.player.hp <= 0) {
+      this.toast('重伤濒死状态下无法进出上古秘境', 'warn');
+      return false;
+    }
     if (this.expeditions?.active) {
       Expeditions.exitRiftExpedition?.(this, 'manual');
       this.ui?.updateHud?.();
@@ -3402,25 +3538,11 @@ class LingShuGame {
     const res = Expeditions.startRiftExpedition?.(this, tier);
     if (res?.ok) {
       this.audio?.play?.('rift_portal');
-      if (this.multiplayer?.connected) {
-        if (typeof Multiplayer.broadcastRiftInvite === 'function') {
-          Multiplayer.broadcastRiftInvite(this, tier, {
-            riftId: this.expeditions?.riftId || this.expeditions?.runId || '',
-            wave: Number(this.expeditions?.wave || 1),
-          });
-        } else {
-          Multiplayer.broadcastAction?.(this, 'rift_invite', {
-            tier,
-            wave: Number(this.expeditions?.wave || 1),
-            hostName: this.player?.name || this.multiplayer?.nickname || '掌门',
-          });
-        }
-      }
       this.ui?.updateHud?.();
       return true;
     }
     if (res?.message || res?.reason) {
-      this.toast(`🌀 无法开启上古秘境：${res.message || res.reason}`, 'warn');
+      this.toast(`无法开启上古秘境：${res.message || res.reason}`, 'warn');
     }
     return false;
   }
@@ -3998,9 +4120,21 @@ class LingShuGame {
   }
 
   castSmartRealmPower(optX = null, optY = null) {
-    if (!this.running || !this.player || this.player.downed) return { ok: false, reason: 'not_ready' };
-    const realmIdx = RealmPowers.getPlayerRealmIdx?.(this) || 0;
-    if (realmIdx < 1) return { ok: false, reason: 'realm_locked' };
+    if (!this.running || !this.player || this.player.downed || (this.player.hp ?? 0) <= 0) {
+      return { ok: false, reason: 'not_ready' };
+    }
+    if (this.speed <= 0) return { ok: false, reason: 'paused' };
+    if (this.ui?.currentModal || this.ui?.isRiftBlessingPickerOpen?.() || this.activeEvent || this.npcDialogueOpen || isPrologueActive()) {
+      return { ok: false, reason: 'ui_blocked' };
+    }
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT' || activeEl.isContentEditable)) {
+      return { ok: false, reason: 'input_focused' };
+    }
+    const unlocked = typeof RealmPowers.isAnyPowerUnlocked === 'function'
+      ? RealmPowers.isAnyPowerUnlocked(this)
+      : ((RealmPowers.getPlayerRealmIdx?.(this) || 0) >= 3);
+    if (!unlocked) return { ok: false, reason: 'realm_locked' };
 
     this._updateMouseWorld?.();
     const p = this.player;
@@ -4010,6 +4144,12 @@ class LingShuGame {
     const tyW = Number.isFinite(optY)
       ? optY
       : (Number.isFinite(this.mouse?.worldY) ? this.mouse.worldY : p.y + Math.sin(p.facing || 0) * 140);
+
+    const activePowers = RealmPowers.getActiveRealmPowers?.(this) || [];
+    const byId = new Map(activePowers.map(pw => [pw.id, pw]));
+    const preview = typeof RealmPowers.previewSmartCast === 'function'
+      ? RealmPowers.previewSmartCast(this, txW, tyW)
+      : null;
 
     const world = this.getCurrentWorld?.() || this.worlds?.surface;
     const gtx = Math.floor(txW / TILE_SIZE);
@@ -4027,10 +4167,9 @@ class LingShuGame {
       }
     }
 
-    const activePowers = RealmPowers.getActiveRealmPowers?.(this) || [];
-    const byId = new Map(activePowers.map(pw => [pw.id, pw]));
     const dist = Math.hypot(txW - p.x, tyW - p.y);
     const order = [];
+    if (preview?.powerId && byId.has(preview.powerId)) order.push(preview.powerId);
     if (nearWater && byId.has('sever_river')) {
       order.push('sever_river', 'shatter_ground', 'cleave_mountain', 'spatial_blink');
     } else if (nearRock) {
@@ -4043,7 +4182,6 @@ class LingShuGame {
 
     const candidates = [...new Set(order)].filter(id => byId.has(id));
     let lastRes = { ok: false, reason: 'no_power' };
-    // 先挑当前就绪且够灵气的首选神通
     const readyFirst = candidates.filter(id => byId.get(id)?.ready);
     const tryOrder = readyFirst.length > 0 ? [...readyFirst, ...candidates.filter(id => !readyFirst.includes(id))] : candidates;
 
@@ -4058,10 +4196,11 @@ class LingShuGame {
     }
 
     if (lastRes?.reason === 'cooldown') {
-      const sec = Math.max(1, Math.ceil(Number(lastRes.remaining || 1)));
+      const sec = Math.max(1, Math.ceil(Number(lastRes.remainingCd ?? lastRes.remaining ?? 1)));
       this.toast(`境界神通调息中（${sec}s）`, 'warn');
     } else if (lastRes?.reason === 'low_qi') {
-      this.toast(`灵气不足（需 ${lastRes.need || 14} 灵气）`, 'warn');
+      const needQi = Math.ceil(Number(lastRes.qiCost ?? lastRes.need ?? 14));
+      this.toast(`灵气不足（需 ${needQi} 灵气）`, 'warn');
     }
     return lastRes;
   }
@@ -4147,74 +4286,83 @@ class LingShuGame {
         ...(typeof e.raidId === 'string' || typeof e.raidId === 'number' ? { raidId: e.raidId } : {}),
         ...(typeof e._raidTag === 'string' && e._raidTag ? { _raidTag: e._raidTag } : {}),
         ...(typeof e.netId === 'string' && e.netId ? { netId: e.netId } : (typeof e.id === 'string' && e.id ? { netId: e.id } : {})),
+        ...(typeof EnemyAI.serializeEnemyAIState === 'function' ? { aiState: EnemyAI.serializeEnemyAIState(e) } : {}),
       }));
   }
 
   _hydrateEnemies(list) {
     if (!Array.isArray(list)) return [];
     const num = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
+    const maxSpd = Number(EnemyAI.MAX_ENEMY_SPEED) || 420;
     return list
       .filter(e => e && num(e.hp, 0) > 0)
-      .map(e => ({
-        ...e,
-        x: num(e.x, 0),
-        y: num(e.y, 0),
-        hp: num(e.hp, 1),
-        maxHp: Math.max(1, num(e.maxHp, num(e.hp, 1))),
-        dmg: num(e.dmg, 12),
-        speed: num(e.speed, 65),
-        range: num(e.range, 36),
-        ranged: !!e.ranged,
-        isBoss: !!e.isBoss,
-        aggro: !!e.aggro,
-        atkCd: num(e.atkCd, 0),
-        specialCd: num(e.specialCd, 0),
-        slowTimer: num(e.slowTimer, 0),
-        burnTimer: num(e.burnTimer, 0),
-        burnDmg: num(e.burnDmg, 0),
-        hitFlash: num(e.hitFlash, 0),
-        facing: num(e.facing, 1),
-        homeX: num(e.homeX, num(e.x, 0)),
-        homeY: num(e.homeY, num(e.y, 0)),
-        kbVx: num(e.kbVx, 0),
-        kbVy: num(e.kbVy, 0),
-        moraleTimer: num(e.moraleTimer, 0),
-        phase: num(e.phase, 1),
-        enraged: !!e.enraged,
-        ...(e.isSplitChild ? { isSplitChild: true } : {}),
-        ...(e._bloodWaveTag ? { _bloodWaveTag: e._bloodWaveTag } : {}),
-        ...(num(e.shieldHp, 0) > 0 ? { shieldHp: num(e.shieldHp, 0) } : {}),
-        ...(e.isGuardian ? { isGuardian: true } : {}),
-        ...(typeof e.type === 'string' && e.type ? { type: e.type } : {}),
-        ...(typeof e.guardianId === 'string' && e.guardianId ? { guardianId: e.guardianId } : {}),
-        ...(typeof e.basinId === 'string' && e.basinId ? { basinId: e.basinId } : {}),
-        ...(typeof e.passSiegeId === 'string' && e.passSiegeId ? { passSiegeId: e.passSiegeId } : {}),
-        ...(typeof e.waveTag === 'string' && e.waveTag ? { waveTag: e.waveTag } : {}),
-        ...(typeof e._passSiegeTag === 'string' && e._passSiegeTag ? { _passSiegeTag: e._passSiegeTag } : {}),
-        ...(e.siegeWave !== undefined && e.siegeWave !== null ? { siegeWave: e.siegeWave } : {}),
-        ...(typeof e.targetPassId === 'string' && e.targetPassId ? { targetPassId: e.targetPassId } : {}),
-        ...(typeof e.encounterId === 'string' && e.encounterId ? { encounterId: e.encounterId } : {}),
-        ...(e._ngScaled ? { _ngScaled: true } : {}),
-        ...(Number.isFinite(Number(e._ngBaseHp)) ? { _ngBaseHp: Number(e._ngBaseHp) } : {}),
-        ...(Number.isFinite(Number(e._ngBaseDmg)) ? { _ngBaseDmg: Number(e._ngBaseDmg) } : {}),
-        ...(Number.isFinite(Number(e._ngBaseSpd)) ? { _ngBaseSpd: Number(e._ngBaseSpd) } : {}),
-        ...(typeof e._ngScaleSig === 'string' ? { _ngScaleSig: e._ngScaleSig } : {}),
-        ...(typeof e.aiRole === 'string' && e.aiRole ? { aiRole: e.aiRole } : {}),
-        ...(e.isArtillery ? { isArtillery: true } : {}),
-        ...(e.sapperCanDig ? { sapperCanDig: true } : {}),
-        ...(e.isSapper ? { isSapper: true } : {}),
-        ...(Number.isFinite(Number(e.artilleryCooldown)) ? { artilleryCooldown: Number(e.artilleryCooldown) } : {}),
-        ...(Number.isFinite(Number(e.artilleryCd)) ? { artilleryCd: Number(e.artilleryCd) } : {}),
-        ...(Number.isFinite(Number(e.artilleryRange)) ? { artilleryRange: Number(e.artilleryRange) } : {}),
-        ...(Number.isFinite(Number(e.digCooldown)) ? { digCooldown: Number(e.digCooldown) } : {}),
-        ...(Number.isFinite(Number(e.sapperCd)) ? { sapperCd: Number(e.sapperCd) } : {}),
-        ...(Number.isFinite(Number(e.dropPodTimer)) ? { dropPodTimer: Number(e.dropPodTimer) } : {}),
-        ...(e.isOffworld ? { isOffworld: true } : {}),
-        ...(e.offworldAct !== undefined && e.offworldAct !== null ? { offworldAct: e.offworldAct } : {}),
-        ...(typeof e.raidId === 'string' || typeof e.raidId === 'number' ? { raidId: e.raidId } : {}),
-        ...(typeof e._raidTag === 'string' && e._raidTag ? { _raidTag: e._raidTag } : {}),
-        ...(typeof e.netId === 'string' && e.netId ? { netId: e.netId } : (typeof e.id === 'string' && e.id ? { netId: e.id } : {})),
-      }));
+      .map(e => {
+        const hydrated = {
+          ...e,
+          x: num(e.x, 0),
+          y: num(e.y, 0),
+          hp: num(e.hp, 1),
+          maxHp: Math.max(1, num(e.maxHp, num(e.hp, 1))),
+          dmg: num(e.dmg, 12),
+          speed: Math.min(maxSpd, Math.max(0, num(e.speed, 65))),
+          range: num(e.range, 36),
+          ranged: !!e.ranged,
+          isBoss: !!e.isBoss,
+          aggro: !!e.aggro,
+          atkCd: num(e.atkCd, 0),
+          specialCd: num(e.specialCd, 0),
+          slowTimer: num(e.slowTimer, 0),
+          burnTimer: num(e.burnTimer, 0),
+          burnDmg: num(e.burnDmg, 0),
+          hitFlash: num(e.hitFlash, 0),
+          facing: num(e.facing, 1),
+          homeX: num(e.homeX, num(e.x, 0)),
+          homeY: num(e.homeY, num(e.y, 0)),
+          kbVx: num(e.kbVx, 0),
+          kbVy: num(e.kbVy, 0),
+          moraleTimer: num(e.moraleTimer, 0),
+          phase: num(e.phase, 1),
+          enraged: !!e.enraged,
+          ...(e.isSplitChild ? { isSplitChild: true } : {}),
+          ...(e._bloodWaveTag ? { _bloodWaveTag: e._bloodWaveTag } : {}),
+          ...(num(e.shieldHp, 0) > 0 ? { shieldHp: num(e.shieldHp, 0) } : {}),
+          ...(e.isGuardian ? { isGuardian: true } : {}),
+          ...(typeof e.type === 'string' && e.type ? { type: e.type } : {}),
+          ...(typeof e.guardianId === 'string' && e.guardianId ? { guardianId: e.guardianId } : {}),
+          ...(typeof e.basinId === 'string' && e.basinId ? { basinId: e.basinId } : {}),
+          ...(typeof e.passSiegeId === 'string' && e.passSiegeId ? { passSiegeId: e.passSiegeId } : {}),
+          ...(typeof e.waveTag === 'string' && e.waveTag ? { waveTag: e.waveTag } : {}),
+          ...(typeof e._passSiegeTag === 'string' && e._passSiegeTag ? { _passSiegeTag: e._passSiegeTag } : {}),
+          ...(e.siegeWave !== undefined && e.siegeWave !== null ? { siegeWave: e.siegeWave } : {}),
+          ...(typeof e.targetPassId === 'string' && e.targetPassId ? { targetPassId: e.targetPassId } : {}),
+          ...(typeof e.encounterId === 'string' && e.encounterId ? { encounterId: e.encounterId } : {}),
+          ...(e._ngScaled ? { _ngScaled: true } : {}),
+          ...(Number.isFinite(Number(e._ngBaseHp)) ? { _ngBaseHp: Number(e._ngBaseHp) } : {}),
+          ...(Number.isFinite(Number(e._ngBaseDmg)) ? { _ngBaseDmg: Number(e._ngBaseDmg) } : {}),
+          ...(Number.isFinite(Number(e._ngBaseSpd)) ? { _ngBaseSpd: Number(e._ngBaseSpd) } : {}),
+          ...(typeof e._ngScaleSig === 'string' ? { _ngScaleSig: e._ngScaleSig } : {}),
+          ...(typeof e.aiRole === 'string' && e.aiRole ? { aiRole: e.aiRole } : {}),
+          ...(e.isArtillery ? { isArtillery: true } : {}),
+          ...(e.sapperCanDig ? { sapperCanDig: true } : {}),
+          ...(e.isSapper ? { isSapper: true } : {}),
+          ...(Number.isFinite(Number(e.artilleryCooldown)) ? { artilleryCooldown: Number(e.artilleryCooldown) } : {}),
+          ...(Number.isFinite(Number(e.artilleryCd)) ? { artilleryCd: Number(e.artilleryCd) } : {}),
+          ...(Number.isFinite(Number(e.artilleryRange)) ? { artilleryRange: Number(e.artilleryRange) } : {}),
+          ...(Number.isFinite(Number(e.digCooldown)) ? { digCooldown: Number(e.digCooldown) } : {}),
+          ...(Number.isFinite(Number(e.sapperCd)) ? { sapperCd: Number(e.sapperCd) } : {}),
+          ...(Number.isFinite(Number(e.dropPodTimer)) ? { dropPodTimer: Number(e.dropPodTimer) } : {}),
+          ...(e.isOffworld ? { isOffworld: true } : {}),
+          ...(e.offworldAct !== undefined && e.offworldAct !== null ? { offworldAct: e.offworldAct } : {}),
+          ...(typeof e.raidId === 'string' || typeof e.raidId === 'number' ? { raidId: e.raidId } : {}),
+          ...(typeof e._raidTag === 'string' && e._raidTag ? { _raidTag: e._raidTag } : {}),
+          ...(typeof e.netId === 'string' && e.netId ? { netId: e.netId } : (typeof e.id === 'string' && e.id ? { netId: e.id } : {})),
+        };
+        if (typeof EnemyAI.restoreEnemyAIState === 'function') {
+          try { EnemyAI.restoreEnemyAIState(hydrated, e.aiState || e); } catch (_) {}
+        }
+        hydrated.speed = Math.min(maxSpd, Math.max(0, num(hydrated.speed, 65)));
+        return hydrated;
+      });
   }
 
   _parseStrictIsoDateMs(raw) {
@@ -4438,6 +4586,8 @@ class LingShuGame {
       scavengeMod: typeof ScavengeMod.serializeScavengeMod === 'function' ? ScavengeMod.serializeScavengeMod(this) : null,
       vehicles: typeof Vehicles.serializeVehicles === 'function' ? Vehicles.serializeVehicles(this) : null,
       expeditions: typeof Expeditions.serializeExpedition === 'function' ? Expeditions.serializeExpedition(this) : null,
+      realmPowers: typeof RealmPowers.serializeState === 'function' ? RealmPowers.serializeState(this) : null,
+      pendingLetters: typeof Strategy.serializePendingLetters === 'function' ? Strategy.serializePendingLetters(this) : [],
       customBlueprints: typeof Blueprints.serializeCustomBlueprints === 'function'
         ? Blueprints.serializeCustomBlueprints(this.customBlueprints)
         : (Array.isArray(this.customBlueprints) ? this.customBlueprints.slice(0, 24) : []),
@@ -5290,6 +5440,18 @@ class LingShuGame {
           return { ok: false, reason: expRes.error || expRes.reason || 'expeditions 水合预检失败' };
         }
       }
+      if (candidate?.realmPowers !== undefined && candidate?.realmPowers !== null && typeof RealmPowers.validateState === 'function') {
+        const rpRes = RealmPowers.validateState(candidate.realmPowers);
+        if (rpRes && rpRes.ok === false) {
+          return { ok: false, reason: rpRes.error || rpRes.reason || 'realmPowers 校验失败' };
+        }
+      }
+      if (candidate?.pendingLetters !== undefined && candidate?.pendingLetters !== null && typeof Strategy.validatePendingLetters === 'function') {
+        const plRes = Strategy.validatePendingLetters(candidate.pendingLetters);
+        if (plRes && plRes.ok === false) {
+          return { ok: false, reason: plRes.error || plRes.reason || 'pendingLetters 校验失败' };
+        }
+      }
       if (candidate?.starterCrates !== undefined && candidate?.starterCrates !== null && typeof Entities.hydrateStarterCrates === 'function') {
         Entities.hydrateStarterCrates(sandbox, JSON.parse(JSON.stringify(candidate.starterCrates)));
       }
@@ -5304,7 +5466,7 @@ class LingShuGame {
       'canvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui',
       'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
-      '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'multiplayer', 'openPrologueReplay',
+      '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'notifyTileMutation', 'multiplayer', 'openPrologueReplay',
       '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop', '_qHoldState',
       '_onPlayerDownedForCoop', '_onPlayerRevivedForCoop',
       'onCoopVehicleGunnerJoin', 'onCoopVehicleGunnerLeave', 'onCoopVehicleGunnerFire', 'onCoopRiftInvite',
@@ -5353,7 +5515,7 @@ class LingShuGame {
         key === 'factoryAnalytics' || key === 'cosmos' ||
         key === 'ecology' || key === 'passSiege' || key === 'sectTraditions' ||
         key === 'megastructures' || key === 'orbitalDescent' || key === 'raidDirector' ||
-        key === 'anatomy' || key === 'scavengeMod' || key === 'vehicles' || key === 'expeditions' || key === 'comboStreak'
+        key === 'anatomy' || key === 'scavengeMod' || key === 'vehicles' || key === 'expeditions' || key === 'comboStreak' || key === 'realmPowers' || key === 'pendingLetters'
       )) {
         try { props[key] = JSON.parse(JSON.stringify(val)); } catch (_) { props[key] = val; }
       } else {
@@ -5395,7 +5557,7 @@ class LingShuGame {
       'canvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui',
       'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
-      '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'multiplayer', 'openPrologueReplay',
+      '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'notifyTileMutation', 'multiplayer', 'openPrologueReplay',
       '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop', '_qHoldState',
       '_onPlayerDownedForCoop', '_onPlayerRevivedForCoop',
       'onCoopVehicleGunnerJoin', 'onCoopVehicleGunnerLeave', 'onCoopVehicleGunnerFire', 'onCoopRiftInvite',
@@ -6259,6 +6421,7 @@ class LingShuGame {
     this.screenShake = 0;
     this.damageVignette = 0;
     this.hitstopTimer = 0;
+    this.hitStopTimer = 0;
     this.bossesDefeated = { ...(data.bossesDefeated || {}) };
     this.factionUpgrades = { ...(data.factionUpgrades || {}) };
     this.dailyCommissions = data.dailyCommissions || null;
@@ -6453,6 +6616,20 @@ class LingShuGame {
         throw new Error(expRes.error || expRes.reason || '[LingShu] Invalid expeditions payload');
       }
     }
+    if (typeof RealmPowers.restoreState === 'function') {
+      if (data.realmPowers !== undefined && data.realmPowers !== null) {
+        const rpRes = RealmPowers.restoreState(this, data.realmPowers);
+        if (rpRes && rpRes.ok === false) {
+          throw new Error(rpRes.error || rpRes.reason || '[LingShu] Invalid realmPowers payload');
+        }
+      } else {
+        RealmPowers.resetState?.(this);
+      }
+    }
+    if (typeof Strategy.hydratePendingLetters === 'function') {
+      const rawLetters = data.pendingLetters ?? data.legacyDiplomacy?.pendingLetters ?? [];
+      Strategy.hydratePendingLetters(this, rawLetters);
+    }
     try { Entities.ensureRiftPortalPos?.(this); } catch (_) {}
     if (!this.riftPortalPos && this.worlds?.surface) {
       const ptx = this.worlds.surface.spawnX ?? 44;
@@ -6465,6 +6642,7 @@ class LingShuGame {
     this.running = true;
     this.audio.startBgm();
     this.ui.showGameHud();
+    this.ui?.renderPendingLetters?.();
     if (pendingA11y) {
       this.a11y = pendingA11y;
     }
@@ -6934,6 +7112,7 @@ class LingShuGame {
     this.clearBuildSelection?.();
     this.activeEvent = null;
     this.pendingLetters = [];
+    try { RealmPowers.resetState?.(this); } catch (_) { this.realmPowers = null; }
     this.running = false;
     this.speed = 1;
     document.body.classList.remove('secret-realm-active');
@@ -7149,10 +7328,18 @@ class LingShuGame {
         this.player.stealth = !!(this.keys['ShiftLeft'] || this.keys['ShiftRight']);
       }
 
-      // 重击微顿帧（hitstop）：仅衰减顿帧计时与保留渲染，爆发极致打击感！
-      const inHitstop = (this.hitstopTimer || 0) > 0;
+      // #30 暂停/弹窗/选赐福/濒死/死亡时立即取消 Q 长按轮盘
+      if ((this._qHoldState?.down || this.ui?.radialWheelOpen) && !this._canUseQHoldWheel()) {
+        this._cancelQHoldWheel();
+      }
+
+      // 重击微顿帧（hitstop）：兼容 hitstopTimer 与 hitStopTimer，仅衰减顿帧计时与保留渲染
+      const hitStopNow = Math.max(Number(this.hitstopTimer) || 0, Number(this.hitStopTimer) || 0);
+      const inHitstop = hitStopNow > 0;
       if (inHitstop) {
-        this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
+        const nextHs = Math.max(0, hitStopNow - rawDt);
+        this.hitstopTimer = nextHs;
+        this.hitStopTimer = nextHs;
       }
 
       // 跨层防御不变量：即使在暂停或调试瞬移切层时，也彻底清零预警/弹幕/垂钓残留

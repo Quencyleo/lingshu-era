@@ -79,7 +79,14 @@ function isCompletedFriendlyBuilding(b, expectedId = null) {
   return true;
 }
 
-/** 权威矿脉/山体矿脉校验（兼容旧档/地宫矿脉，v3.2.2 升级支持已凿山腹 cave_stone 与紧贴山体矿脉旁架设自动钻机！） */
+/** 校验山岩钻机储量（#18：若存在必须为正有限安全整数，拒收 0/负数/小数/字符串） */
+function _hasValidRockDrillReserves(rock) {
+  if (!rock || typeof rock !== 'object') return false;
+  if (rock.drillReserves === undefined) return true;
+  return typeof rock.drillReserves === 'number' && Number.isSafeInteger(rock.drillReserves) && rock.drillReserves > 0;
+}
+
+/** 权威矿脉/山体矿脉校验（#17 world/factory/blueprints/renderer/game 唯一同源函数！） */
 export function isValidDrillVein(tileOrRes, world = null) {
   if (!tileOrRes || typeof tileOrRes !== 'object') return false;
   if ('resource' in tileOrRes) {
@@ -94,6 +101,11 @@ export function isValidDrillVein(tileOrRes, world = null) {
     return false;
   }
   return resolveMineableVeinOutput(tileOrRes) !== null;
+}
+
+// 启动时自动向 world.js 注册唯一权威钻机矿脉判定器 (#17)
+if (typeof World.registerDrillVeinValidator === 'function') {
+  World.registerDrillVeinValidator(isValidDrillVein);
 }
 
 function _hasMountainRock(tile) {
@@ -114,13 +126,13 @@ function _canPlaceStructureOnTile(tile, bId, world = null) {
   return true;
 }
 
-/** 扫描钻机四邻未挖穿的山体矿脉/山岩（优先返回玄铁/赤铜/灵炭/灵晶四大矿脉，其次普通山岩） */
+/** 扫描钻机四邻有效未枯竭山体矿脉/山岩（#18 自动跳过非法/耗尽 drillReserves 矿源；优先玄铁/赤铜/灵炭/灵晶四大矿脉） */
 export function findAdjacentMountainRock(world, tile, oreSeamsOnly = false) {
   if (!world || !tile || !Number.isFinite(tile.x) || !Number.isFinite(tile.y)) return null;
   let plainRockFallback = null;
   for (let d = 0; d < 4; d++) {
     const adj = getWorldTile(world, tile.x + DIR_DX[d], tile.y + DIR_DY[d], false);
-    if (!adj || !_hasMountainRock(adj)) continue;
+    if (!adj || !_hasMountainRock(adj) || !_hasValidRockDrillReserves(adj.rock)) continue;
     const out = resolveMountainRockOutput(adj.rock);
     if (!out) continue;
     if (out.isOreVein) return adj;
@@ -534,6 +546,8 @@ function consumeVeinReserve(game, world, veinTile) {
   markTileDirty(world, veinTile);
   if (res.reserves <= 0) {
     veinTile.resource = null;
+    markTileDirty(world, veinTile);
+    game?.notifyTileMutation?.(veinTile.x, veinTile.y, veinTile);
     if (game.activeLayer === 'surface') {
       game.spawnFloat?.(veinTile.x * TILE_SIZE + 16, veinTile.y * TILE_SIZE - 8, '⛏️ 矿脉枯竭！', '#f97316');
     }
@@ -550,7 +564,7 @@ function consumeMountainRockDrillReserve(game, world, rockTile) {
       ? rock.reserves
       : 5;
     rock.drillReserves = Math.max(40, Math.round(baseRes * 16));
-  } else if (typeof rock.drillReserves !== 'number' || !Number.isFinite(rock.drillReserves) || rock.drillReserves <= 0) {
+  } else if (typeof rock.drillReserves !== 'number' || !Number.isSafeInteger(rock.drillReserves) || rock.drillReserves <= 0) {
     return false;
   }
   rock.drillReserves -= 1;
@@ -561,6 +575,7 @@ function consumeMountainRockDrillReserve(game, world, rockTile) {
     rockTile.ground = 'cave_stone';
     rockTile.overheadMountain = true;
     markTileDirty(world, rockTile);
+    game?.notifyTileMutation?.(rockTile.x, rockTile.y, rockTile);
     if (game.activeLayer === 'surface') {
       game.spawnFloat?.(rockTile.x * TILE_SIZE + 16, rockTile.y * TILE_SIZE - 8, '⛏️ 山体矿脉已钻穿！', '#38f9d7');
     }

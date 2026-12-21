@@ -1688,15 +1688,19 @@ function actV32RiftBlessings() {
 }
 
 function actV322RealmBreak() {
-  const g = ensureRunningGame();
-  if (!g) return null;
+  const g = getGame();
+  if (!g || !g.running || !g.player) return null;
   if (!g.tutorialDone && typeof g.skipTutorial === 'function') g.skipTutorial();
   if (g.activeLayer !== 'surface') g.activeLayer = 'surface';
+  // 清理阻断对话框，确保演示流畅零卡顿
+  g.activeEvent = null;
+  g.npcDialogueOpen = false;
+  g.ui?.closeModal?.();
 
-  // 突破至元婴化灵（REALMS[5]）：直接解锁裂岩剑气、御剑凌波踏水、震地成渊、一剑断江开谷！
-  const targetRealm = Math.min(5, Math.max(3, (REALMS?.length || 6) - 1));
+  // 精准突破至 REALMS[5] 元婴化灵（与 #08 权威阈值 3筑基/4金丹/5元婴/6化神 100% 对齐）
+  const targetRealm = 5;
   const rDef = REALMS?.[targetRealm] || { name: '元婴化灵', maxHp: 500, maxQi: 1200, reqCult: 1750 };
-  g.player.realm = Math.max(Number(g.player.realm) || 0, targetRealm);
+  g.player.realm = targetRealm;
   delete g.player.realmIdx;
   g.player.maxHp = Math.max(Number(g.player.maxHp) || 110, rDef.maxHp || 500);
   g.player.maxQi = Math.max(Number(g.player.maxQi) || 100, rDef.maxQi || 1200);
@@ -1706,15 +1710,20 @@ function actV322RealmBreak() {
   g.player.downed = false;
   g.player.downedTimer = 0;
 
-  const rpState = RealmPowersMod.ensureRealmPowerState?.(g);
-  if (rpState && rpState.cooldowns) rpState.cooldowns = {};
+  if (typeof RealmPowersMod.resetState === 'function') {
+    RealmPowersMod.resetState(g);
+  } else {
+    const rpState = RealmPowersMod.ensureRealmPowerState?.(g);
+    if (rpState && rpState.cooldowns) rpState.cooldowns = {};
+  }
 
   // 授予高阶灵剑以便配合连斩重击与 [R] 神通体验劈山/裂地/断江
   if (EQUIPMENT.weapons?.flying_sword) {
     if (!Array.isArray(g.ownedEquip)) g.ownedEquip = ['wood_sword', 'cloth_robe'];
     if (!g.ownedEquip.includes('flying_sword')) g.ownedEquip.push('flying_sword');
     if (Array.isArray(g.ownedWeapons) && !g.ownedWeapons.includes('flying_sword')) g.ownedWeapons.push('flying_sword');
-    g.player.weapon = 'flying_sword';
+    if (typeof g.selectAndEquipWeapon === 'function') g.selectAndEquipWeapon('flying_sword');
+    else g.player.weapon = 'flying_sword';
   }
 
   // 在主角周边可达空地刷出 1 支混合智能战术敌群（包抄尸傀 + 风筝枪手 + 破障重甲）

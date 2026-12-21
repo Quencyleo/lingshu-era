@@ -1,5 +1,5 @@
 // ============================================================================
-//  《灵枢纪元》v3.2.0 — Cloudflare Workers + Durable Objects 实时联机房间服
+//  《灵枢纪元》v3.2.3 — Cloudflare Workers + Durable Objects 实时联机房间服
 //  架构：Durable Object `CoopRoom` + WebSocket Hibernation API（免费额度友好）
 //  路由：
 //    - GET /health           → JSON 200 健康检查（含 CORS）
@@ -8,12 +8,12 @@
 //  能力：
 //    - 最多 8 人同房、唯一仙袍配色分配、房主选举与断线自动移交
 //    - 20Hz 状态转发（坐标/速度/朝向/动作/血量/武器/载具/倒地救援/连斩/副驾炮位/图层/昵称）
-//    - 实时事件广播（战斗/建造/采集/补给箱/倒地救援/副驾炮手/共享肉鸽秘境/世界同步）
-//    - UTF-8 真实字节上限 + 每客户端/全房滑动窗口限流 + 补给箱/秘境宝箱/地块权威持久化防重结算
+//    - 实时事件广播（战斗/建造/采集/地块变更/补给箱/倒地救援确认/副驾炮手授权/共享秘境参与者结算/世界同步）
+//    - UTF-8 真实字节上限 + 每客户端/全房滑动窗口限流 + 补给箱/秘境参与者防重结算/近期地块变更重连回放
 //    - 原生 Hibernation 心跳保活（ping/pong）与空房自动销毁存储清理
 // ============================================================================
 
-const SERVICE_VERSION = '3.2.0';
+const SERVICE_VERSION = '3.2.3';
 const MAX_PLAYERS = 8;
 const MAX_MESSAGE_BYTES = 8192;
 const STATE_MIN_INTERVAL_MS = 35; // 允许客户端 20Hz(50ms) 发送并容忍网络抖动，防洪泛
@@ -25,7 +25,9 @@ const ACTION_MAX_ROOM_WINDOW = 160;
 const CHAT_MIN_INTERVAL_MS = 400;
 const MAX_OPENED_CRATES = 64;
 const MAX_CLEARED_RIFTS = 64;
-const MAX_TILE_PATCHES = 256;
+const MAX_RIFT_RUNS = 32;
+const MAX_TILE_PATCHES = 384;
+const MAX_TILE_MUTATE_BATCH = 32;
 const EMPTY_ROOM_CLEANUP_MS = 60_000;
 
 const TEXT_ENCODER = new TextEncoder();
@@ -37,24 +39,44 @@ const ALLOWED_ACTION_KINDS = new Set([
   'enemy_hit',
   'build',
   'mine',
+  'tile_mutate',
   'crate_open',
   'loot',
   'chat_bubble',
   'world_sync',
-  // v3.2.0 联机深度共修：倒地救援 + 副驾炮手 + 共享秘境
+  // v3.2.0~v3.2.3 联机深度共修：倒地救援（含确认回执）+ 副驾炮手（含落座授权）+ 共享秘境（含参与者鉴权）
   'player_downed',
   'revive_progress',
   'revive_complete',
+  'revive_ack',
   'vehicle_gunner_join',
   'vehicle_gunner_leave',
   'vehicle_gunner_fire',
+  'gunner_seat_ack',
   'rift_invite',
+  'rift_join',
+  'rift_leave',
   'rift_wave_sync',
   'rift_boss_loot',
 ]);
 const ALLOWED_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'space', 'rift']);
 const ALLOWED_COMBAT_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'rift']);
 const ALLOWED_ANIMS = new Set(['idle', 'walk', 'attack', 'dash', 'drive', 'sneak', 'cast', 'downed']);
+const VALID_TERRAINS = new Set([
+  'grass', 'bamboo', 'sand', 'snow', 'tundra', 'mountain', 'water', 'dirt',
+  'stone', 'stone_floor', 'siege_stone', 'cave_stone', 'cavern', 'cursed',
+  'ruins_plain', 'ruin_floor', 'ruin_wall', 'courtyard', 'lava_moat',
+  'poison_moat', 'void_space', 'space_deck',
+  'glassed_crater', 'reclaimed_land', 'spirit_rift',
+]);
+const VALID_ROCK_TYPES = new Set([
+  'granite', 'slate', 'marble',
+  'iron_seam', 'copper_seam', 'coal_seam', 'crystal_seam',
+]);
+const TILE_MUTATE_BOOL_FIELDS = [
+  'overhead', 'overheadMountain', 'isMountainPass', 'subterraneanSpring', 'artificialRock',
+  'terraformed', 'isBridge', 'isCourtyard', 'tilled', 'watered', 'spiritInfused',
+];
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'toJSON', 'hasOwnProperty']);
 
 const PLAYER_COLORS = [
@@ -147,6 +169,193 @@ function optFiniteInt(raw, lo = -50000, hi = 50000) {
   return Number.isFinite(n) ? Math.round(clamp(n, lo, hi)) : null;
 }
 
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function sanitizeRockPatch(rawRock) {
+  if (rawRock === null) return { ok: true, value: null };
+  if (!isPlainObject(rawRock) || hasDangerousKeys(rawRock)) return { ok: false, value: null };
+  if (typeof rawRock.type !== 'string' || !VALID_ROCK_TYPES.has(rawRock.type)) {
+    return { ok: false, value: null };
+  }
+  const hp = Number(rawRock.hp);
+  const maxHp = Number(rawRock.maxHp);
+  if (!Number.isFinite(hp) || hp < 0 || !Number.isFinite(maxHp) || maxHp <= 0) {
+    return { ok: false, value: null };
+  }
+  const rockOut = {
+    type: rawRock.type,
+    hp: Math.round(clamp(hp, 0, 1e7)),
+    maxHp: Math.round(clamp(maxHp, 1, 1e7)),
+  };
+  if (Object.prototype.hasOwnProperty.call(rawRock, 'drillReserves') && rawRock.drillReserves !== undefined) {
+    if (typeof rawRock.drillReserves !== 'number' || !Number.isSafeInteger(rawRock.drillReserves) || rawRock.drillReserves <= 0) {
+      return { ok: false, value: null };
+    }
+    rockOut.drillReserves = Math.min(rawRock.drillReserves, 1_000_000);
+  }
+  if (Object.prototype.hasOwnProperty.call(rawRock, 'reserves') && rawRock.reserves !== undefined) {
+    const res = Number(rawRock.reserves);
+    if (!Number.isFinite(res) || res <= 0) return { ok: false, value: null };
+    rockOut.reserves = Math.round(clamp(res, 1, 1_000_000));
+  }
+  return { ok: true, value: rockOut };
+}
+
+function sanitizeResourcePatch(rawRes) {
+  if (rawRes === null) return { ok: true, value: null };
+  if (!isPlainObject(rawRes) || hasDangerousKeys(rawRes)) return { ok: false, value: null };
+  const resOut = {};
+  if (rawRes.type !== undefined) {
+    const t = sanitizeText(String(rawRes.type || ''), '', 32);
+    if (!t) return { ok: false, value: null };
+    resOut.type = t;
+  }
+  if (rawRes.id !== undefined) {
+    const rid = sanitizeText(String(rawRes.id || ''), '', 32);
+    if (rid) resOut.id = rid;
+  }
+  if (rawRes.hp !== undefined) {
+    const hp = Number(rawRes.hp);
+    if (!Number.isFinite(hp) || hp < 0) return { ok: false, value: null };
+    resOut.hp = Math.round(clamp(hp, 0, 1e7));
+  }
+  if (rawRes.maxHp !== undefined) {
+    const mhp = Number(rawRes.maxHp);
+    if (!Number.isFinite(mhp) || mhp <= 0) return { ok: false, value: null };
+    resOut.maxHp = Math.round(clamp(mhp, 1, 1e7));
+  }
+  if (rawRes.reserves !== undefined) {
+    if (typeof rawRes.reserves !== 'number' || !Number.isSafeInteger(rawRes.reserves) || rawRes.reserves <= 0) {
+      return { ok: false, value: null };
+    }
+    resOut.reserves = Math.min(rawRes.reserves, 1_000_000);
+  }
+  if (rawRes.amount !== undefined) {
+    const amt = Number(rawRes.amount);
+    if (!Number.isFinite(amt) || amt < 0) return { ok: false, value: null };
+    resOut.amount = Math.round(clamp(amt, 0, 1_000_000));
+  }
+  if (rawRes.isMountainRock !== undefined) {
+    resOut.isMountainRock = !!rawRes.isMountainRock;
+  }
+  return Object.keys(resOut).length > 0 ? { ok: true, value: resOut } : { ok: false, value: null };
+}
+
+function sanitizeTileMutationFields(src) {
+  if (!isPlainObject(src) || hasDangerousKeys(src)) return null;
+  const out = {};
+  if (Object.prototype.hasOwnProperty.call(src, 'ground') && src.ground !== undefined) {
+    if (typeof src.ground !== 'string' || !VALID_TERRAINS.has(src.ground)) return null;
+    out.ground = src.ground;
+  }
+  if (Object.prototype.hasOwnProperty.call(src, 'rock') && src.rock !== undefined) {
+    const r = sanitizeRockPatch(src.rock);
+    if (!r.ok) return null;
+    out.rock = r.value;
+  }
+  if (Object.prototype.hasOwnProperty.call(src, 'resource') && src.resource !== undefined) {
+    const r = sanitizeResourcePatch(src.resource);
+    if (!r.ok) return null;
+    out.resource = r.value;
+  }
+  if (Object.prototype.hasOwnProperty.call(src, 'minedRockType') && src.minedRockType !== undefined) {
+    if (src.minedRockType === null) {
+      out.minedRockType = null;
+    } else if (typeof src.minedRockType === 'string' && VALID_ROCK_TYPES.has(src.minedRockType)) {
+      out.minedRockType = src.minedRockType;
+    } else {
+      return null;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(src, 'drillReserves') && src.drillReserves !== undefined) {
+    if (src.drillReserves === null) {
+      out.drillReserves = null;
+    } else if (typeof src.drillReserves === 'number' && Number.isSafeInteger(src.drillReserves) && src.drillReserves > 0) {
+      out.drillReserves = Math.min(src.drillReserves, 1_000_000);
+    } else {
+      return null;
+    }
+  }
+  for (const bf of TILE_MUTATE_BOOL_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(src, bf) && src[bf] !== undefined) {
+      if (typeof src[bf] !== 'boolean') return null;
+      out[bf] = src[bf];
+    }
+  }
+  if (out.overhead !== undefined && out.overheadMountain === undefined) {
+    out.overheadMountain = out.overhead;
+  } else if (out.overheadMountain !== undefined && out.overhead === undefined) {
+    out.overhead = out.overheadMountain;
+  }
+  if (Object.prototype.hasOwnProperty.call(src, 'crop') && src.crop !== undefined) {
+    if (src.crop === null) {
+      out.crop = null;
+    } else if (isPlainObject(src.crop) && !hasDangerousKeys(src.crop)) {
+      const c = {};
+      if (src.crop.id !== undefined) c.id = sanitizeText(String(src.crop.id || ''), '', 40);
+      if (src.crop.stage !== undefined) c.stage = Math.round(safeNum(src.crop.stage, 0, 0, 20));
+      if (src.crop.maxStage !== undefined) c.maxStage = Math.round(safeNum(src.crop.maxStage, 3, 1, 20));
+      if (src.crop.days !== undefined) c.days = Number(safeNum(src.crop.days, 0, 0, 1000).toFixed(2));
+      if (src.crop.growTimer !== undefined) c.growTimer = Number(safeNum(src.crop.growTimer, 0, 0, 1e5).toFixed(2));
+      if (src.crop.watered !== undefined) c.watered = !!src.crop.watered;
+      if (c.id) out.crop = c;
+    } else {
+      return null;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(src, 'building') && src.building !== undefined) {
+    if (src.building === null) {
+      out.building = null;
+    } else if (isPlainObject(src.building) && !hasDangerousKeys(src.building)) {
+      const b = {};
+      if (src.building.id !== undefined) b.id = sanitizeText(String(src.building.id || ''), '', 40);
+      if (src.building.hp !== undefined) b.hp = Math.round(safeNum(src.building.hp, 100, 0, 1e7));
+      if (src.building.maxHp !== undefined) b.maxHp = Math.round(safeNum(src.building.maxHp, 100, 1, 1e7));
+      if (src.building.dir !== undefined) b.dir = Math.round(safeNum(src.building.dir, 0, 0, 3));
+      if (src.building.recipeIdx !== undefined) b.recipeIdx = Math.round(safeNum(src.building.recipeIdx, 0, 0, 100));
+      if (src.building.blueprint !== undefined) b.blueprint = !!src.building.blueprint;
+      if (src.building.buildProgress !== undefined) b.buildProgress = Math.round(safeNum(src.building.buildProgress, 0, 0, 100));
+      if (b.id) out.building = b;
+    } else {
+      return null;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(src, 'ruin') && src.ruin === null) {
+    out.ruin = null;
+  }
+  return out;
+}
+
+function sanitizeTileMutateEntry(raw, defaultLayer = 'surface') {
+  if (!isPlainObject(raw) || hasDangerousKeys(raw)) return null;
+  const tx = optFiniteInt(raw.tx ?? raw.x, -50000, 50000);
+  const ty = optFiniteInt(raw.ty ?? raw.y, -50000, 50000);
+  if (tx === null || ty === null) return null;
+  const layer = ALLOWED_LAYERS.has(raw.layer) ? raw.layer : defaultLayer;
+
+  let mergedFields = sanitizeTileMutationFields(raw);
+  if (!mergedFields) return null;
+  if (Object.prototype.hasOwnProperty.call(raw, 'patch') && raw.patch !== undefined) {
+    const nested = sanitizeTileMutationFields(raw.patch);
+    if (!nested) return null;
+    mergedFields = { ...mergedFields, ...nested };
+  }
+  if (Object.keys(mergedFields).length === 0) return null;
+
+  const entry = {
+    tx,
+    ty,
+    layer,
+    ...mergedFields,
+    patch: { ...mergedFields },
+  };
+  const reason = sanitizeText(String(raw.reason || raw.source || ''), '', 32);
+  if (reason) entry.reason = reason;
+  return entry;
+}
+
 function sanitizeActionPayload(kind, raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || hasDangerousKeys(raw)) return null;
   const worldSeed = optFiniteInt(raw.worldSeed ?? raw.seed, -2e9, 2e9);
@@ -231,9 +440,36 @@ function sanitizeActionPayload(kind, raw) {
       cleared: raw.cleared !== false,
       layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
     };
+    const extraFields = sanitizeTileMutationFields(raw);
+    if (!extraFields) return null;
+    Object.assign(out, extraFields);
     if (worldSeed !== null) out.worldSeed = worldSeed;
     if (worldId) out.worldId = worldId;
     return out;
+  }
+  if (kind === 'tile_mutate') {
+    const layer = ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface';
+    const reason = sanitizeText(String(raw.reason || raw.source || ''), '', 32);
+    if (Array.isArray(raw.tiles)) {
+      if (raw.tiles.length === 0 || raw.tiles.length > MAX_TILE_MUTATE_BATCH) return null;
+      const sanitizedTiles = [];
+      for (const item of raw.tiles) {
+        const entry = sanitizeTileMutateEntry(item, layer);
+        if (!entry) return null;
+        if (reason && !entry.reason) entry.reason = reason;
+        sanitizedTiles.push(entry);
+      }
+      const out = { layer, tiles: sanitizedTiles };
+      if (reason) out.reason = reason;
+      if (worldSeed !== null) out.worldSeed = worldSeed;
+      if (worldId) out.worldId = worldId;
+      return out;
+    }
+    const entry = sanitizeTileMutateEntry(raw, layer);
+    if (!entry) return null;
+    if (worldSeed !== null) entry.worldSeed = worldSeed;
+    if (worldId) entry.worldId = worldId;
+    return entry;
   }
   if (kind === 'crate_open') {
     const tx = optFiniteInt(raw.tx, -50000, 50000);
@@ -326,16 +562,47 @@ function sanitizeActionPayload(kind, raw) {
       hpRatio: Number(safeNum(raw.hpRatio, 0.5, 0.1, 1.0).toFixed(2)),
       layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
     };
+    const reviveId = sanitizeText(String(raw.reviveId || raw.requestId || ''), '', 64);
+    if (reviveId) out.reviveId = reviveId;
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'revive_ack') {
+    const rescuerPlayerId = sanitizeText(
+      String(raw.rescuerPlayerId || raw.rescuerId || raw.targetPlayerId || raw.toPlayerId || ''),
+      '',
+      64
+    );
+    const accepted = raw.accepted !== undefined
+      ? !!raw.accepted
+      : (raw.ok !== undefined ? !!raw.ok : true);
+    const out = {
+      rescuerPlayerId,
+      rescuerId: rescuerPlayerId,
+      revivedPlayerId: sanitizeText(String(raw.revivedPlayerId || ''), '', 64),
+      revivedName: sanitizeText(String(raw.revivedName || ''), '', 16),
+      accepted,
+      ok: accepted,
+      hpRatio: Number(safeNum(raw.hpRatio, 0.5, 0.1, 1.0).toFixed(2)),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    const reviveId = sanitizeText(String(raw.reviveId || raw.requestId || ''), '', 64);
+    if (reviveId) out.reviveId = reviveId;
+    const reason = sanitizeText(String(raw.reason || ''), '', 32);
+    if (reason) out.reason = reason;
+    if (raw.hp !== undefined) out.hp = Math.round(safeNum(raw.hp, 1, 0, 1e7));
+    if (raw.maxHp !== undefined) out.maxHp = Math.round(safeNum(raw.maxHp, 100, 1, 1e7));
     if (worldSeed !== null) out.worldSeed = worldSeed;
     if (worldId) out.worldId = worldId;
     return out;
   }
   if (kind === 'vehicle_gunner_join') {
-    const vehicleId = sanitizeText(String(raw.vehicleId || ''), '', 48);
+    const vehicleId = sanitizeText(String(raw.vehicleId || ''), '', 64);
     if (!vehicleId) return null;
     const out = {
       vehicleId,
-      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || ''), '', 64),
+      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || raw.ownerPeerId || ''), '', 64),
       gunnerName: sanitizeText(String(raw.gunnerName || ''), '', 16),
       layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
     };
@@ -345,8 +612,8 @@ function sanitizeActionPayload(kind, raw) {
   }
   if (kind === 'vehicle_gunner_leave') {
     const out = {
-      vehicleId: sanitizeText(String(raw.vehicleId || ''), '', 48),
-      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || ''), '', 64),
+      vehicleId: sanitizeText(String(raw.vehicleId || ''), '', 64),
+      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || raw.ownerPeerId || ''), '', 64),
       layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
     };
     if (worldSeed !== null) out.worldSeed = worldSeed;
@@ -354,11 +621,11 @@ function sanitizeActionPayload(kind, raw) {
     return out;
   }
   if (kind === 'vehicle_gunner_fire') {
-    const vehicleId = sanitizeText(String(raw.vehicleId || ''), '', 48);
+    const vehicleId = sanitizeText(String(raw.vehicleId || ''), '', 64);
     if (!vehicleId) return null;
     const out = {
       vehicleId,
-      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || ''), '', 64),
+      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || raw.ownerPeerId || ''), '', 64),
       x: Math.round(safeNum(raw.x, 0, -2e6, 2e6)),
       y: Math.round(safeNum(raw.y, 0, -2e6, 2e6)),
       vx: Math.round(safeNum(raw.vx, 0, -4000, 4000)),
@@ -372,12 +639,42 @@ function sanitizeActionPayload(kind, raw) {
     if (worldId) out.worldId = worldId;
     return out;
   }
-  if (kind === 'rift_invite') {
-    const riftId = sanitizeText(String(raw.riftId || ''), '', 48);
-    if (!riftId) return null;
+  if (kind === 'gunner_seat_ack') {
+    const vehicleId = sanitizeText(String(raw.vehicleId || ''), '', 64);
+    const gunnerPlayerId = sanitizeText(
+      String(raw.gunnerPlayerId || raw.gunnerPeerId || raw.targetPlayerId || ''),
+      '',
+      64
+    );
+    if (!vehicleId || !gunnerPlayerId) return null;
+    const accepted = raw.accepted !== undefined
+      ? !!raw.accepted
+      : (raw.ok !== undefined ? !!raw.ok : true);
     const out = {
-      riftId,
+      vehicleId,
+      gunnerPlayerId,
+      gunnerPeerId: gunnerPlayerId,
+      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || raw.ownerPeerId || ''), '', 64),
+      gunnerName: sanitizeText(String(raw.gunnerName || ''), '', 16),
+      accepted,
+      ok: accepted,
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    const reason = sanitizeText(String(raw.reason || ''), '', 32);
+    if (reason) out.reason = reason;
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'rift_invite') {
+    const runId = sanitizeText(String(raw.runId || raw.riftId || ''), '', 64);
+    if (!runId || DANGEROUS_KEYS.has(runId)) return null;
+    const out = {
+      runId,
+      riftId: runId,
       tier: Math.round(safeNum(raw.tier, 1, 1, 10)),
+      wave: Math.round(safeNum(raw.wave, 1, 0, 10)),
+      maxWaves: Math.round(safeNum(raw.maxWaves, 4, 1, 10)),
       seed: Math.round(safeNum(raw.seed, 2026, -2e9, 2e9)),
       hostName: sanitizeText(String(raw.hostName || ''), '', 16),
       layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
@@ -386,11 +683,41 @@ function sanitizeActionPayload(kind, raw) {
     if (worldId) out.worldId = worldId;
     return out;
   }
-  if (kind === 'rift_wave_sync') {
-    const riftId = sanitizeText(String(raw.riftId || ''), '', 48);
-    if (!riftId) return null;
+  if (kind === 'rift_join') {
+    const runId = sanitizeText(String(raw.runId || raw.riftId || ''), '', 64);
+    if (!runId || DANGEROUS_KEYS.has(runId)) return null;
     const out = {
-      riftId,
+      runId,
+      riftId: runId,
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'rift',
+    };
+    if (raw.tier !== undefined) out.tier = Math.round(safeNum(raw.tier, 1, 1, 10));
+    if (raw.wave !== undefined) out.wave = Math.round(safeNum(raw.wave, 1, 0, 10));
+    if (raw.seed !== undefined) out.seed = Math.round(safeNum(raw.seed, 2026, -2e9, 2e9));
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'rift_leave') {
+    const runId = sanitizeText(String(raw.runId || raw.riftId || ''), '', 64);
+    if (!runId || DANGEROUS_KEYS.has(runId)) return null;
+    const out = {
+      runId,
+      riftId: runId,
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    const reason = sanitizeText(String(raw.reason || ''), '', 32);
+    if (reason) out.reason = reason;
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'rift_wave_sync') {
+    const runId = sanitizeText(String(raw.runId || raw.riftId || ''), '', 64);
+    if (!runId || DANGEROUS_KEYS.has(runId)) return null;
+    const out = {
+      runId,
+      riftId: runId,
       tier: Math.round(safeNum(raw.tier, 1, 1, 10)),
       wave: Math.round(safeNum(raw.wave, 1, 0, 10)),
       maxWaves: Math.round(safeNum(raw.maxWaves, 4, 1, 10)),
@@ -400,15 +727,20 @@ function sanitizeActionPayload(kind, raw) {
       bossMaxHp: Math.round(safeNum(raw.bossMaxHp, 0, 0, 1e7)),
       layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
     };
+    if (raw.elapsedSec !== undefined) out.elapsedSec = Number(safeNum(raw.elapsedSec, 0, 0, 86400).toFixed(2));
+    if (raw.parSec !== undefined) out.parSec = Math.round(safeNum(raw.parSec, 180, 1, 3600));
+    if (raw.waveProgressPct !== undefined) out.waveProgressPct = Math.round(safeNum(raw.waveProgressPct, 0, 0, 100));
+    if (raw.speedBonusEligible !== undefined) out.speedBonusEligible = !!raw.speedBonusEligible;
     if (worldSeed !== null) out.worldSeed = worldSeed;
     if (worldId) out.worldId = worldId;
     return out;
   }
   if (kind === 'rift_boss_loot') {
-    const riftId = sanitizeText(String(raw.riftId || ''), '', 48);
-    if (!riftId) return null;
+    const runId = sanitizeText(String(raw.runId || raw.riftId || ''), '', 64);
+    if (!runId || DANGEROUS_KEYS.has(runId)) return null;
     const out = {
-      riftId,
+      runId,
+      riftId: runId,
       tier: Math.round(safeNum(raw.tier, 1, 1, 10)),
       bossName: sanitizeText(String(raw.bossName || '秘境魔将'), '秘境魔将', 24),
       x: Math.round(safeNum(raw.x, 0, -2e6, 2e6)),
@@ -636,6 +968,7 @@ export class CoopRoom {
       if (!Array.isArray(stored.worldMeta.openedCrates)) stored.worldMeta.openedCrates = [];
       if (!Array.isArray(stored.worldMeta.tilePatches)) stored.worldMeta.tilePatches = [];
       if (!Array.isArray(stored.worldMeta.clearedRifts)) stored.worldMeta.clearedRifts = [];
+      if (!isPlainObject(stored.worldMeta.riftRuns)) stored.worldMeta.riftRuns = {};
       if (!stored.worldMeta.worldId) {
         const rc = stored.roomCode || roomCode || 'ROOM';
         const ws = Number.isFinite(Number(stored.worldMeta.worldSeed)) ? Math.round(Number(stored.worldMeta.worldSeed)) : 2026;
@@ -661,9 +994,68 @@ export class CoopRoom {
         openedCrates: [],
         tilePatches: [],
         clearedRifts: [],
+        riftRuns: {},
       },
       createdAt: Date.now(),
     };
+  }
+
+  _upsertTilePatch(patches, record) {
+    if (!Array.isArray(patches) || !record || !record.key) return;
+    // 若为完整 tile_mutate，先移除同坐标旧 mine 补丁，确保重连回放严格按最新权威地块态收敛
+    if (record.kind === 'tile_mutate' && record.payload) {
+      const staleMineKey = `mine:${record.payload.layer}:${record.payload.tx},${record.payload.ty}`;
+      const mineIdx = patches.findIndex((p) => p && p.key === staleMineKey);
+      if (mineIdx >= 0) patches.splice(mineIdx, 1);
+    }
+    const existingIdx = patches.findIndex((p) => p && p.key === record.key);
+    if (existingIdx >= 0) {
+      patches.splice(existingIdx, 1);
+    }
+    patches.push(record);
+    while (patches.length > MAX_TILE_PATCHES) {
+      patches.shift();
+    }
+  }
+
+  _ensureRiftRun(meta, runId, defaults = {}) {
+    if (!isPlainObject(meta.worldMeta.riftRuns)) meta.worldMeta.riftRuns = {};
+    const runs = meta.worldMeta.riftRuns;
+    let run = Object.prototype.hasOwnProperty.call(runs, runId) ? runs[runId] : null;
+    const now = Date.now();
+    if (!run || !isPlainObject(run)) {
+      // 优先淘汰最旧已结算秘境，确保存储体积严格有界
+      const keys = Object.keys(runs);
+      if (keys.length >= MAX_RIFT_RUNS) {
+        keys.sort((a, b) => {
+          const ra = runs[a] || {};
+          const rb = runs[b] || {};
+          if (!!ra.settled !== !!rb.settled) return ra.settled ? -1 : 1;
+          return (ra.updatedAt || ra.createdAt || 0) - (rb.updatedAt || rb.createdAt || 0);
+        });
+        while (Object.keys(runs).length >= MAX_RIFT_RUNS && keys.length > 0) {
+          delete runs[keys.shift()];
+        }
+      }
+      run = {
+        runId,
+        hostId: defaults.hostId || '',
+        tier: defaults.tier || 1,
+        wave: defaults.wave ?? 1,
+        maxWaves: defaults.maxWaves || 4,
+        seed: defaults.seed ?? meta.worldMeta.worldSeed ?? 2026,
+        state: defaults.state || 'active',
+        participants: [],
+        settled: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      runs[runId] = run;
+    } else {
+      if (!Array.isArray(run.participants)) run.participants = [];
+      run.updatedAt = now;
+    }
+    return run;
   }
 
   async _saveRoomMeta(meta) {
@@ -907,16 +1299,35 @@ export class CoopRoom {
       att.downed = !!msg.downed;
       att.downedTimer = att.downed ? Number(safeNum(msg.downedTimer, att.downedTimer || 25, 0, 60).toFixed(2)) : 0;
       att.comboCount = Math.max(0, Math.round(safeNum(msg.comboCount, 0, 0, 9999)));
-      att.gunnerVehicleId = (typeof msg.gunnerVehicleId === 'string' && msg.gunnerVehicleId.trim())
-        ? sanitizeText(msg.gunnerVehicleId, '', 48) || null
+      const reqGunnerVeh = (typeof msg.gunnerVehicleId === 'string' && msg.gunnerVehicleId.trim())
+        ? sanitizeText(msg.gunnerVehicleId, '', 64) || null
         : null;
-      att.gunnerOwnerId = (typeof msg.gunnerOwnerId === 'string' && msg.gunnerOwnerId.trim())
+      const reqGunnerOwner = (typeof msg.gunnerOwnerId === 'string' && msg.gunnerOwnerId.trim())
         ? sanitizeText(msg.gunnerOwnerId, '', 64) || null
         : null;
+      if (reqGunnerVeh) {
+        let conflict = false;
+        for (const sock of this.ctx.getWebSockets()) {
+          if (sock === ws) continue;
+          const other = this._getAttachment(sock);
+          if (!other || !other.gunnerVehicleId) continue;
+          const sameVeh = other.gunnerVehicleId === reqGunnerVeh;
+          const sameDriver = !reqGunnerOwner || !other.gunnerOwnerId || other.gunnerOwnerId === reqGunnerOwner;
+          if (sameVeh && sameDriver) {
+            conflict = true;
+            break;
+          }
+        }
+        att.gunnerVehicleId = conflict ? null : reqGunnerVeh;
+        att.gunnerOwnerId = conflict ? null : reqGunnerOwner;
+      } else {
+        att.gunnerVehicleId = null;
+        att.gunnerOwnerId = null;
+      }
       if (msg.nickname) att.nickname = sanitizeText(String(msg.nickname), att.nickname, 16);
       if (msg.vehicle && typeof msg.vehicle === 'object' && !Array.isArray(msg.vehicle) && !hasDangerousKeys(msg.vehicle)) {
         att.vehicle = {
-          id: sanitizeText(String(msg.vehicle.id || ''), '', 32),
+          id: sanitizeText(String(msg.vehicle.id || ''), '', 64),
           angle: Number(safeNum(msg.vehicle.angle, 0, -100, 100).toFixed(2)),
           speed: Math.round(safeNum(msg.vehicle.speed, 0, -1000, 1000)),
         };
@@ -974,13 +1385,14 @@ export class CoopRoom {
       const payload = sanitizeActionPayload(actionKind, type === 'action' ? msg.payload : msg);
       if (!payload) return;
 
-      // 仅允许房主更新权威世界元数据（world_sync），保留服务端持久化的 openedCrates / tilePatches
+      // 仅允许房主更新权威世界元数据（world_sync），保留服务端持久化的 openedCrates / tilePatches / clearedRifts / riftRuns
       if (actionKind === 'world_sync') {
         const allowed = await this._withRoomMeta(att.roomCode, async (meta) => {
           if (meta.hostId !== att.playerId) return false;
           const preservedCrates = Array.isArray(meta.worldMeta.openedCrates) ? meta.worldMeta.openedCrates : [];
           const preservedPatches = Array.isArray(meta.worldMeta.tilePatches) ? meta.worldMeta.tilePatches : [];
           const preservedRifts = Array.isArray(meta.worldMeta.clearedRifts) ? meta.worldMeta.clearedRifts : [];
+          const preservedRiftRuns = isPlainObject(meta.worldMeta.riftRuns) ? meta.worldMeta.riftRuns : {};
           const nextWorldId = payload.worldId || `${att.roomCode}:${payload.worldSeed}`;
           meta.worldMeta = {
             ...meta.worldMeta,
@@ -989,6 +1401,7 @@ export class CoopRoom {
             openedCrates: preservedCrates,
             tilePatches: preservedPatches,
             clearedRifts: preservedRifts,
+            riftRuns: preservedRiftRuns,
           };
           payload.worldId = nextWorldId;
           await this._saveRoomMeta(meta);
@@ -1023,57 +1436,143 @@ export class CoopRoom {
         if (!accepted) return;
       }
 
-      // 持久化房间建造 / 采集补丁，供后加入队友收敛世界状态
+      // 持久化房间建造 / 采集 / 地形权威变更补丁，供后加入与断线重连队友完整回放收敛
       if (actionKind === 'build' || actionKind === 'mine') {
         await this._withRoomMeta(att.roomCode, async (meta) => {
           const patches = Array.isArray(meta.worldMeta.tilePatches) ? meta.worldMeta.tilePatches : [];
           const patchKey = `${actionKind}:${payload.layer}:${payload.tx},${payload.ty}`;
-          const existingIdx = patches.findIndex((p) => p && p.key === patchKey);
-          const record = { key: patchKey, kind: actionKind, payload };
-          if (existingIdx >= 0) patches[existingIdx] = record;
-          else {
-            patches.push(record);
-            if (patches.length > MAX_TILE_PATCHES) patches.shift();
+          this._upsertTilePatch(patches, { key: patchKey, kind: actionKind, payload, ts: now });
+          meta.worldMeta.tilePatches = patches;
+          await this._saveRoomMeta(meta);
+        });
+      } else if (actionKind === 'tile_mutate') {
+        await this._withRoomMeta(att.roomCode, async (meta) => {
+          const patches = Array.isArray(meta.worldMeta.tilePatches) ? meta.worldMeta.tilePatches : [];
+          const entries = Array.isArray(payload.tiles) ? payload.tiles : [payload];
+          for (const entry of entries) {
+            const patchKey = `tile_mutate:${entry.layer}:${entry.tx},${entry.ty}`;
+            this._upsertTilePatch(patches, { key: patchKey, kind: 'tile_mutate', payload: entry, ts: now });
           }
           meta.worldMeta.tilePatches = patches;
           await this._saveRoomMeta(meta);
         });
       }
 
-      // v3.2.0 联机倒地与救援状态同步
+      // v3.2.3 联机倒地与救援权威回执同步（Audit #26）
       if (actionKind === 'player_downed') {
         att.downed = payload.downed;
         att.downedTimer = payload.downed ? payload.downedTimer : 0;
         if (att.downed) att.anim = 'downed';
         this._setAttachment(ws, att);
       } else if (actionKind === 'revive_complete') {
-        const sockets = this.ctx.getWebSockets();
-        for (const sock of sockets) {
-          const targetAtt = this._getAttachment(sock);
-          if (targetAtt && targetAtt.playerId === payload.targetPlayerId) {
-            targetAtt.downed = false;
-            targetAtt.downedTimer = 0;
-            if (targetAtt.anim === 'downed') targetAtt.anim = 'idle';
-            this._setAttachment(sock, targetAtt);
-            break;
-          }
-        }
         if (!payload.rescuerName) payload.rescuerName = att.nickname;
+      } else if (actionKind === 'revive_ack') {
+        payload.revivedPlayerId = att.playerId;
+        if (!payload.revivedName) payload.revivedName = att.nickname;
+        if (payload.accepted) {
+          att.downed = false;
+          att.downedTimer = 0;
+          if (att.anim === 'downed') att.anim = 'idle';
+          this._setAttachment(ws, att);
+        }
       } else if (actionKind === 'vehicle_gunner_join') {
-        // 严控同一战车副驾炮位单人独占（若已被其他在线队友占据则静默拒收）
+        // v3.2.3 Audit #27：严控副驾炮位冲突并要求房主/驾驶者权威回执 gunner_seat_ack
         const sockets = this.ctx.getWebSockets();
+        let driverOnline = !payload.driverPlayerId;
         for (const sock of sockets) {
           if (sock === ws) continue;
           const other = this._getAttachment(sock);
-          if (!other || !other.gunnerVehicleId) continue;
+          if (!other) continue;
+          if (payload.driverPlayerId && other.playerId === payload.driverPlayerId) {
+            driverOnline = true;
+          }
+          if (!other.gunnerVehicleId) continue;
           const sameVeh = other.gunnerVehicleId === payload.vehicleId;
           const sameDriver = !payload.driverPlayerId || !other.gunnerOwnerId || other.gunnerOwnerId === payload.driverPlayerId;
-          if (sameVeh && sameDriver) return;
+          if (sameVeh && sameDriver) {
+            this._safeSend(ws, {
+              type: 'action',
+              kind: 'gunner_seat_ack',
+              playerId: payload.driverPlayerId || other.gunnerOwnerId || 'server',
+              nickname: '系统',
+              color: '#fde047',
+              payload: {
+                vehicleId: payload.vehicleId,
+                driverPlayerId: payload.driverPlayerId || other.gunnerOwnerId || '',
+                gunnerPlayerId: att.playerId,
+                gunnerPeerId: att.playerId,
+                gunnerName: payload.gunnerName || att.nickname,
+                accepted: false,
+                ok: false,
+                reason: 'seat_occupied',
+                occupiedBy: other.playerId,
+                layer: payload.layer,
+              },
+              ts: now,
+            });
+            return;
+          }
         }
-        att.gunnerVehicleId = payload.vehicleId;
-        att.gunnerOwnerId = payload.driverPlayerId || null;
+        if (!driverOnline) {
+          this._safeSend(ws, {
+            type: 'action',
+            kind: 'gunner_seat_ack',
+            playerId: payload.driverPlayerId,
+            nickname: '系统',
+            color: '#fde047',
+            payload: {
+              vehicleId: payload.vehicleId,
+              driverPlayerId: payload.driverPlayerId,
+              gunnerPlayerId: att.playerId,
+              gunnerPeerId: att.playerId,
+              gunnerName: payload.gunnerName || att.nickname,
+              accepted: false,
+              ok: false,
+              reason: 'driver_offline',
+              layer: payload.layer,
+            },
+            ts: now,
+          });
+          return;
+        }
         if (!payload.gunnerName) payload.gunnerName = att.nickname;
-        this._setAttachment(ws, att);
+      } else if (actionKind === 'gunner_seat_ack') {
+        const driverId = payload.driverPlayerId || att.playerId;
+        if (driverId !== att.playerId && !att.isHost) return;
+        payload.driverPlayerId = driverId;
+        const sockets = this.ctx.getWebSockets();
+        let targetSock = null;
+        let targetAtt = null;
+        for (const sock of sockets) {
+          const other = this._getAttachment(sock);
+          if (!other) continue;
+          if (other.playerId === payload.gunnerPlayerId) {
+            targetSock = sock;
+            targetAtt = other;
+          } else if (
+            payload.accepted &&
+            other.gunnerVehicleId === payload.vehicleId &&
+            (!other.gunnerOwnerId || other.gunnerOwnerId === driverId)
+          ) {
+            other.gunnerVehicleId = null;
+            other.gunnerOwnerId = null;
+            this._setAttachment(sock, other);
+          }
+        }
+        if (targetSock && targetAtt) {
+          if (payload.accepted) {
+            targetAtt.gunnerVehicleId = payload.vehicleId;
+            targetAtt.gunnerOwnerId = driverId;
+            if (!payload.gunnerName) payload.gunnerName = targetAtt.nickname;
+          } else if (
+            targetAtt.gunnerVehicleId === payload.vehicleId &&
+            (!targetAtt.gunnerOwnerId || targetAtt.gunnerOwnerId === driverId)
+          ) {
+            targetAtt.gunnerVehicleId = null;
+            targetAtt.gunnerOwnerId = null;
+          }
+          this._setAttachment(targetSock, targetAtt);
+        }
       } else if (actionKind === 'vehicle_gunner_leave') {
         if (!payload.vehicleId && att.gunnerVehicleId) payload.vehicleId = att.gunnerVehicleId;
         if (!payload.driverPlayerId && att.gunnerOwnerId) payload.driverPlayerId = att.gunnerOwnerId;
@@ -1082,18 +1581,151 @@ export class CoopRoom {
         this._setAttachment(ws, att);
       } else if (actionKind === 'rift_invite') {
         if (!payload.hostName) payload.hostName = att.nickname;
-      } else if (actionKind === 'rift_boss_loot') {
-        // 权威单次结算秘境 Boss 宝箱（防同局多人重复触发双倍爆装）
-        const accepted = await this._withRoomMeta(att.roomCode, async (meta) => {
+        const participants = await this._withRoomMeta(att.roomCode, async (meta) => {
+          const run = this._ensureRiftRun(meta, payload.runId, {
+            hostId: att.playerId,
+            tier: payload.tier,
+            wave: payload.wave,
+            maxWaves: payload.maxWaves,
+            seed: payload.seed,
+          });
+          if (!run.settled) {
+            run.hostId = run.hostId || att.playerId;
+            run.tier = payload.tier;
+            run.wave = payload.wave;
+            run.maxWaves = payload.maxWaves;
+            run.seed = payload.seed;
+            if (!run.participants.includes(att.playerId)) {
+              run.participants.push(att.playerId);
+            }
+          }
+          await this._saveRoomMeta(meta);
+          return [...run.participants];
+        });
+        payload.participants = participants;
+      } else if (actionKind === 'rift_join') {
+        const joinRes = await this._withRoomMeta(att.roomCode, async (meta) => {
           const cleared = Array.isArray(meta.worldMeta.clearedRifts) ? meta.worldMeta.clearedRifts : [];
-          if (cleared.includes(payload.riftId)) return false;
-          cleared.push(payload.riftId);
+          if (cleared.includes(payload.runId)) return { ok: false };
+          const existing = isPlainObject(meta.worldMeta.riftRuns) ? meta.worldMeta.riftRuns[payload.runId] : null;
+          if (existing?.settled) return { ok: false };
+          const run = this._ensureRiftRun(meta, payload.runId, {
+            hostId: existing?.hostId || meta.hostId || att.playerId,
+            tier: payload.tier ?? existing?.tier ?? 1,
+            wave: payload.wave ?? existing?.wave ?? 1,
+            seed: payload.seed ?? existing?.seed ?? meta.worldMeta.worldSeed ?? 2026,
+          });
+          if (!run.participants.includes(att.playerId)) {
+            run.participants.push(att.playerId);
+          }
+          await this._saveRoomMeta(meta);
+          return {
+            ok: true,
+            tier: run.tier,
+            wave: run.wave,
+            seed: run.seed,
+            participants: [...run.participants],
+          };
+        });
+        if (!joinRes.ok) return;
+        payload.tier = joinRes.tier;
+        payload.wave = joinRes.wave;
+        payload.seed = joinRes.seed;
+        payload.playerName = att.nickname;
+        payload.participants = joinRes.participants;
+      } else if (actionKind === 'rift_leave') {
+        const participants = await this._withRoomMeta(att.roomCode, async (meta) => {
+          const run = isPlainObject(meta.worldMeta.riftRuns) ? meta.worldMeta.riftRuns[payload.runId] : null;
+          if (!run || run.settled || !Array.isArray(run.participants)) return null;
+          const idx = run.participants.indexOf(att.playerId);
+          if (idx >= 0) {
+            run.participants.splice(idx, 1);
+            run.updatedAt = now;
+            await this._saveRoomMeta(meta);
+          }
+          return [...run.participants];
+        });
+        if (participants !== null) payload.participants = participants;
+      } else if (actionKind === 'rift_wave_sync') {
+        const participants = await this._withRoomMeta(att.roomCode, async (meta) => {
+          const run = this._ensureRiftRun(meta, payload.runId, {
+            hostId: att.playerId,
+            tier: payload.tier,
+            wave: payload.wave,
+            maxWaves: payload.maxWaves,
+          });
+          if (!run.settled) {
+            run.tier = payload.tier;
+            run.wave = payload.wave;
+            run.maxWaves = payload.maxWaves;
+            run.state = payload.state;
+            if (!run.participants.includes(att.playerId)) {
+              run.participants.push(att.playerId);
+            }
+            await this._saveRoomMeta(meta);
+          }
+          return [...run.participants];
+        });
+        payload.participants = participants;
+      } else if (actionKind === 'rift_boss_loot') {
+        // v3.2.3 Audit #24：权威按 runId 校验 participants，仅向实际参战成员结算严格一次奖励（同房旁观者绝不领奖！）
+        const settleRes = await this._withRoomMeta(att.roomCode, async (meta) => {
+          const cleared = Array.isArray(meta.worldMeta.clearedRifts) ? meta.worldMeta.clearedRifts : [];
+          if (cleared.includes(payload.runId)) return { accepted: false, participants: [] };
+          const runs = isPlainObject(meta.worldMeta.riftRuns) ? meta.worldMeta.riftRuns : {};
+          const existing = Object.prototype.hasOwnProperty.call(runs, payload.runId) ? runs[payload.runId] : null;
+          let participants;
+          if (existing && isPlainObject(existing)) {
+            if (existing.settled) return { accepted: false, participants: [] };
+            const list = Array.isArray(existing.participants) ? existing.participants : [];
+            if (!list.includes(att.playerId)) {
+              // 非该场秘境参战成员严禁触发或冒领 Boss 结算
+              return { accepted: false, participants: [] };
+            }
+            participants = Array.from(new Set(list));
+            existing.settled = true;
+            existing.settledAt = now;
+            existing.settledBy = att.playerId;
+            existing.updatedAt = now;
+          } else {
+            // 未注册邀请/参战记录的孤立结算，仅承认发起者本人，严禁向同房旁观者广播奖励
+            const soloRun = this._ensureRiftRun(meta, payload.runId, {
+              hostId: att.playerId,
+              tier: payload.tier,
+              state: 'victory',
+            });
+            soloRun.participants = [att.playerId];
+            soloRun.settled = true;
+            soloRun.settledAt = now;
+            soloRun.settledBy = att.playerId;
+            participants = [att.playerId];
+          }
+          cleared.push(payload.runId);
           if (cleared.length > MAX_CLEARED_RIFTS) cleared.shift();
           meta.worldMeta.clearedRifts = cleared;
           await this._saveRoomMeta(meta);
-          return true;
+          return { accepted: true, participants };
         });
-        if (!accepted) return;
+        if (!settleRes.accepted) return;
+        payload.participants = settleRes.participants;
+        const participantSet = new Set(settleRes.participants);
+        const lootMsg = {
+          type: 'action',
+          kind: 'rift_boss_loot',
+          playerId: att.playerId,
+          nickname: att.nickname,
+          color: att.color,
+          payload,
+          ts: now,
+        };
+        for (const sock of this.ctx.getWebSockets()) {
+          if (sock === ws) continue;
+          const peerAtt = this._getAttachment(sock);
+          if (peerAtt && participantSet.has(peerAtt.playerId)) {
+            this._safeSend(sock, lootMsg);
+          }
+        }
+        return;
       }
 
       this._broadcast({
@@ -1132,6 +1764,49 @@ export class CoopRoom {
           },
           ts: Date.now(),
         }, ws);
+      }
+      // v3.2.3 Audit #27：若断线者是载具驾驶者，自动清退该车副驾炮手，杜绝残留幽灵炮位
+      for (const sock of this.ctx.getWebSockets()) {
+        if (sock === ws) continue;
+        const other = this._getAttachment(sock);
+        if (other && other.gunnerOwnerId === att.playerId && other.gunnerVehicleId) {
+          const staleVehId = other.gunnerVehicleId;
+          other.gunnerVehicleId = null;
+          other.gunnerOwnerId = null;
+          this._setAttachment(sock, other);
+          this._safeSend(sock, {
+            type: 'action',
+            kind: 'gunner_seat_ack',
+            playerId: att.playerId,
+            nickname: att.nickname,
+            color: att.color,
+            payload: {
+              vehicleId: staleVehId,
+              driverPlayerId: att.playerId,
+              gunnerPlayerId: other.playerId,
+              gunnerPeerId: other.playerId,
+              gunnerName: other.nickname,
+              accepted: false,
+              ok: false,
+              reason: 'driver_disconnected',
+              layer: other.layer || 'surface',
+            },
+            ts: Date.now(),
+          });
+          this._broadcast({
+            type: 'action',
+            kind: 'vehicle_gunner_leave',
+            playerId: other.playerId,
+            nickname: other.nickname,
+            color: other.color,
+            payload: {
+              vehicleId: staleVehId,
+              driverPlayerId: att.playerId,
+              layer: other.layer || 'surface',
+            },
+            ts: Date.now(),
+          }, ws);
+        }
       }
       const remainCount = Math.max(0, this.ctx.getWebSockets().filter((s) => s !== ws).length);
       this._broadcast({

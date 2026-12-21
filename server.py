@@ -340,8 +340,8 @@ def _is_valid_modified_tile_patch(patch) -> bool:
     if not isinstance(patch, dict):
         return False
 
-    # MT-01 / P1-05 / v3.2.2 山体补丁与 browser world.js 100% 同源校验：
-    # rock 仅允许 None 或含 _VALID_ROCK_TYPES（含 coal_seam）白名单 type + 有限非负 hp + 有限正数 maxHp (> 0) 的纯字典
+    # MT-01 / P1-05 / v3.2.3 山体补丁与 browser world.js 100% 同源校验：
+    # rock 仅允许 None 或含 _VALID_ROCK_TYPES（含 coal_seam）白名单 type + 有限非负 hp + 有限正数 maxHp (> 0) + 可选正整数 drillReserves 的纯字典
     if "rock" in patch:
         rock = patch["rock"]
         if rock is not None:
@@ -356,6 +356,23 @@ def _is_valid_modified_tile_patch(patch) -> bool:
                 return False
             if not _is_strict_finite_num(rmax) or rmax <= 0:
                 return False
+            # #18 钻机山岩储量强校验：若存在必须为正有限安全整数（严拒 None/0/负数/小数/字符串/布尔）
+            if "drillReserves" in rock:
+                dr = rock["drillReserves"]
+                if not _is_json_int(dr) or int(dr) <= 0:
+                    return False
+
+    # #15 已采掘矿脉类型校验：若存在且非 None 必须属于 _VALID_ROCK_TYPES（与 world.js 100% 同源）
+    if "minedRockType" in patch and patch["minedRockType"] is not None:
+        mrt = patch["minedRockType"]
+        if not isinstance(mrt, str) or mrt not in _VALID_ROCK_TYPES:
+            return False
+
+    # #18 顶层可选 drillReserves 同步按正有限安全整数校验（与 world.js 100% 同源）
+    if "drillReserves" in patch and patch["drillReserves"] is not None:
+        pdr = patch["drillReserves"]
+        if not _is_json_int(pdr) or int(pdr) <= 0:
+            return False
 
     # v3.0 地形字段校验（完整涵盖 3 种永久改造地形：glassed_crater / reclaimed_land / spirit_rift）
     if "ground" in patch:
@@ -1982,7 +1999,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.2.2",
+                "version": "3.2.3",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,
                 "publicLlm": ALLOW_PUBLIC_LLM,
