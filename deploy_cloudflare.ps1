@@ -19,7 +19,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "css") | Out-Nul
 New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "js") | Out-Null
 New-Item -ItemType Directory -Force -Path $FuncDir | Out-Null
 
-# Copy exact runtime assets (index.html + style.css + all 38 core JS + favicon.ico)
+# Copy exact runtime assets (index.html + style.css + all 40 core JS + favicon.ico)
 Copy-Item (Join-Path $Root "index.html") (Join-Path $PublicDir "index.html") -Force
 Copy-Item (Join-Path $Root "css\style.css") (Join-Path $PublicDir "css\style.css") -Force
 if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
@@ -28,13 +28,13 @@ if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
 
 $CoreJs = @(
     "achievements.js","anatomy.js","audio.js","blueprints.js","bonds.js",
-    "config.js","cosmos.js","devconsole.js","ecology.js","entities.js",
-    "expeditions.js","factions.js","factory.js","feedback.js","formation.js",
-    "game.js","intro.js","kinship.js","landmarks.js","llm.js",
-    "megastructures.js","multiplayer.js","orbitalDescent.js","passSiege.js","portraits.js",
-    "raidDirector.js","realm.js","renderer.js","resonance.js","scavengeMod.js",
-    "spacebattle.js","sprites.js","strategy.js","terrainOps.js","traditions.js",
-    "ui.js","vehicles.js","world.js"
+    "config.js","cosmos.js","devconsole.js","ecology.js","enemyAI.js",
+    "entities.js","expeditions.js","factions.js","factory.js","feedback.js",
+    "formation.js","game.js","intro.js","kinship.js","landmarks.js",
+    "llm.js","megastructures.js","multiplayer.js","orbitalDescent.js","passSiege.js",
+    "portraits.js","raidDirector.js","realm.js","realmPowers.js","renderer.js",
+    "resonance.js","scavengeMod.js","spacebattle.js","sprites.js","strategy.js",
+    "terrainOps.js","traditions.js","ui.js","vehicles.js","world.js"
 )
 foreach ($f in $CoreJs) {
     $src = Join-Path $Root "js\$f"
@@ -75,7 +75,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '3.2.1', coreJsCount: 38, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '3.2.2', coreJsCount: 40, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });
@@ -105,7 +105,7 @@ export async function onRequest(context) {
 "@
 [System.IO.File]::WriteAllText((Join-Path $FuncDir "[[path]].js"), $FuncContent, $Utf8NoBom)
 
-Write-Host "[OK] Cloudflare Pages project ready: 38/38 JS modules + favicon.ico + _headers + Pages Function!"
+Write-Host "[OK] Cloudflare Pages project ready: 40/40 JS modules + favicon.ico + _headers + Pages Function!"
 if ($SkipDeploy) { exit 0 }
 
 Set-Location $CfRoot

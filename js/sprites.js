@@ -179,7 +179,6 @@ export class PixelSpriteBank {
     const alias = key === 'weapon' ? 'wood_sword'
       : key === 'pick' ? 'tool_pick'
       : key === 'hoe' ? 'tool_hoe'
-      : key === 'fish' ? 'tool_fish'
       : key;
     return this.items[alias] || this.items[key] || this.vehicleParts[key] || this.shipModules[key] || this.buildings[key] || this.props[key] || null;
   }
@@ -4322,19 +4321,59 @@ export class PixelSpriteBank {
       px(ctx, 7, 7, 2, 2, '#ffffff');
     });
 
-    // === 种子袋 (5种) ===
-    const makeSeedIcon = (col) => mk('#1a140c', (ctx) => {
-      px(ctx, 4, 4, 8, 10, '#b48a5a');
-      px(ctx, 5, 5, 6, 8, '#d4b483');
-      px(ctx, 5, 3, 6, 2, '#926c40');
-      pxEllipse(ctx, 8, 9, 2.5, 2.5, col);
-      px(ctx, 7, 8, 1, 1, '#ffffff');
+    // === 种子袋 (8种，统一折叠纸袋 + 翠芽角标，与成品作物一眼可分且每种图案/底色独一无二！) ===
+    const makeSeedIcon = (pouchBg, pouchHi, sealCol, drawEmblem) => mk('#17120c', (ctx) => {
+      // 1) 折叠锯齿顶口与麻绳扎带（一眼识别为种子袋，绝不与成品混脸）
+      px(ctx, 4, 2, 8, 2, sealCol);
+      px(ctx, 5, 2, 6, 1, pouchHi);
+      px(ctx, 4, 4, 8, 1, '#5c4024');
+      // 2) 鼓胀种子袋主身 + 高光折边
+      px(ctx, 3, 5, 10, 9, pouchBg);
+      px(ctx, 4, 5, 8, 8, pouchHi);
+      px(ctx, 3, 12, 10, 2, pouchBg);
+      px(ctx, 4, 5, 1, 8, '#f5e6cf');
+      // 3) 右上角嫩绿发芽标（种子专属视觉识别符）
+      px(ctx, 11, 2, 2, 2, '#22c55e');
+      px(ctx, 12, 1, 2, 1, '#86efac');
+      // 4) 袋面专属作物缩微纹徽
+      if (typeof drawEmblem === 'function') drawEmblem(ctx);
     });
-    this.items.seed_rice         = makeSeedIcon('#facc15');
-    this.items.seed_lingzhi      = makeSeedIcon('#ef4444');
-    this.items.seed_cyberwheat   = makeSeedIcon('#38f9d7');
-    this.items.seed_icelotus     = makeSeedIcon('#60a5fa');
-    this.items.seed_bloodginseng = makeSeedIcon('#ff4d6d');
+    // 1. 灵稻种子：暖麻袋 + 金黄稻穗
+    this.items.seed_rice = makeSeedIcon('#9e7445', '#d9ba86', '#b88e58', (ctx) => {
+      px(ctx, 6, 10, 2, 2, '#16a34a');
+      px(ctx, 7, 7, 3, 4, '#eab308');
+      px(ctx, 8, 6, 2, 3, '#facc15');
+      px(ctx, 9, 6, 1, 1, '#fef9c3');
+    });
+    // 2. 九叶芝种：宣褐袋 + 朱红金边灵芝伞
+    this.items.seed_lingzhi = makeSeedIcon('#8f6544', '#cfa97c', '#a87d56', (ctx) => {
+      px(ctx, 7, 10, 2, 2, '#7f1d1d');
+      px(ctx, 5, 7, 6, 3, '#dc2626');
+      px(ctx, 6, 6, 4, 2, '#facc15');
+      px(ctx, 7, 6, 2, 1, '#fef9c3');
+    });
+    // 3. 光伏灵麦种：青灰科技袋 + 霓虹青闪电麦芒
+    this.items.seed_cyberwheat = makeSeedIcon('#2e525c', '#4a7c88', '#38bdf8', (ctx) => {
+      px(ctx, 7, 6, 3, 2, '#38f9d7');
+      px(ctx, 6, 8, 4, 2, '#fde047');
+      px(ctx, 6, 10, 3, 2, '#38f9d7');
+      px(ctx, 8, 7, 1, 2, '#ffffff');
+    });
+    // 4. 寒冰莲种：冰素蓝袋 + 冰晶白莲瓣
+    this.items.seed_icelotus = makeSeedIcon('#3b6285', '#7cb3d9', '#bae6fd', (ctx) => {
+      px(ctx, 5, 9, 6, 2, '#0284c7');
+      px(ctx, 6, 7, 4, 3, '#e0f2fe');
+      px(ctx, 7, 6, 2, 2, '#ffffff');
+      px(ctx, 7, 9, 2, 1, '#facc15');
+    });
+    // 5. 血参种子：绛红边袋 + 赤红灵参根
+    this.items.seed_bloodginseng = makeSeedIcon('#7a323e', '#c97b84', '#e11d48', (ctx) => {
+      px(ctx, 6, 6, 4, 2, '#22c55e');
+      px(ctx, 6, 8, 4, 3, '#e11d48');
+      px(ctx, 6, 11, 1, 2, '#be123c');
+      px(ctx, 9, 11, 1, 2, '#be123c');
+      px(ctx, 7, 8, 2, 1, '#fda4af');
+    });
 
     // === 农作物收获物 (5种) ===
     this.items.rice = mk('#1a1808', (ctx) => {
@@ -4350,9 +4389,15 @@ export class PixelSpriteBank {
       px(ctx, 6, 5, 4, 1, '#ffffff');
     });
     this.items.cyberwheat = mk('#071d22', (ctx) => {
-      pxLine(ctx, 4, 13, 11, 4, '#0d9488', 2);
-      pxEllipse(ctx, 10, 5, 3.5, 3, '#38f9d7');
-      px(ctx, 9, 4, 2, 2, '#ffffff');
+      // 科技青金灵麦穗（斜向麦秆 + 双簇发光青金麦粒，一眼辨为灵麦而非符杖）
+      pxLine(ctx, 3, 13, 11, 5, '#0f766e', 2);
+      px(ctx, 8, 3, 3, 3, '#38f9d7');
+      px(ctx, 10, 4, 3, 3, '#fde047');
+      px(ctx, 6, 6, 3, 3, '#38f9d7');
+      px(ctx, 8, 7, 3, 3, '#2dd4bf');
+      px(ctx, 5, 9, 2, 2, '#facc15');
+      px(ctx, 9, 4, 2, 1, '#ffffff');
+      px(ctx, 11, 2, 2, 2, '#a5f3fc'); // 麦芒微光
     });
     this.items.icelotus = mk('#09182b', (ctx) => {
       pxEllipse(ctx, 8, 11, 6, 2.5, '#0ea5e9');
@@ -4361,9 +4406,18 @@ export class PixelSpriteBank {
       px(ctx, 7, 8, 2, 2, '#facc15');
     });
     this.items.bloodginseng = mk('#240712', (ctx) => {
-      px(ctx, 6, 9, 4, 5, '#be123c');
-      px(ctx, 4, 7, 8, 3, '#22c55e');
-      pxEllipse(ctx, 8, 5, 3.5, 2.5, '#ff4d6d');
+      // 赤血灵参（顶部三瓣翠叶 + 饱满朱红参身 + 分叉双参须，经典人参剪影！）
+      px(ctx, 4, 2, 3, 2, '#22c55e');
+      px(ctx, 7, 1, 2, 3, '#4ade80');
+      px(ctx, 9, 2, 3, 2, '#22c55e');
+      px(ctx, 6, 4, 4, 2, '#16a34a');
+      px(ctx, 5, 6, 6, 5, '#be123c');
+      px(ctx, 6, 6, 4, 4, '#f43f5e');
+      px(ctx, 6, 7, 2, 2, '#fda4af');
+      px(ctx, 4, 11, 3, 3, '#9f1239'); // 左参须
+      px(ctx, 9, 11, 3, 3, '#9f1239'); // 右参须
+      px(ctx, 5, 11, 1, 2, '#e11d48');
+      px(ctx, 10, 11, 1, 2, '#e11d48');
     });
 
     // === 食物、医疗、丹药与新扩展消耗品 ===
@@ -4384,12 +4438,31 @@ export class PixelSpriteBank {
       pxEllipse(ctx, 7, 7, 4.5, 3, '#ef4444');
       px(ctx, 10, 8, 3, 3, '#fef3c7');
     });
-    this.items.fish = mk('#0a1a2b', (ctx) => {
-      pxEllipse(ctx, 9, 8, 5, 3.5, '#38bdf8');
-      px(ctx, 2, 6, 3, 4, '#0284c7');
-      px(ctx, 11, 7, 2, 2, '#0f172a');
-      px(ctx, 6, 7, 3, 2, '#e0f2fe');
+    // 灵泉锦鲤 (fish / spirit_carp — 珠白橘红丹顶锦鲤 + 飘逸分叉尾鳍 + 灵泉水滴，绝不与钓竿混用！)
+    this.items.fish = mk('#0c1824', (ctx) => {
+      // 左侧飘逸分叉橙白尾鳍
+      px(ctx, 1, 5, 2, 3, '#fb923c');
+      px(ctx, 1, 9, 2, 3, '#fb923c');
+      px(ctx, 2, 6, 2, 5, '#fed7aa');
+      // 背鳍与胸鳍（灵泉柔蓝白半透）
+      px(ctx, 7, 3, 4, 2, '#fdba74');
+      px(ctx, 7, 11, 3, 2, '#bae6fd');
+      // 珠白锦鲤饱满鱼身
+      pxEllipse(ctx, 9, 8, 5.2, 3.6, '#f8fafc');
+      px(ctx, 5, 10, 7, 2, '#cbd5e1');
+      // 经典红白锦鲤丹顶橘斑 + 金鳞光点
+      px(ctx, 5, 6, 3, 3, '#f97316');
+      px(ctx, 9, 5, 3, 3, '#ea580c');
+      px(ctx, 10, 6, 2, 2, '#fb923c');
+      px(ctx, 7, 7, 2, 1, '#fef08a');
+      // 乌亮灵目与白高光
+      px(ctx, 12, 7, 2, 2, '#0f172a');
+      px(ctx, 12, 7, 1, 1, '#ffffff');
+      // 灵泉碧水珠点缀
+      px(ctx, 13, 3, 2, 2, '#38f9d7');
+      px(ctx, 13, 3, 1, 1, '#ffffff');
     });
+    this.items.spirit_carp = this.items.fish;
     this.items.bandage = mk('#121824', (ctx) => {
       px(ctx, 3, 4, 10, 8, '#f1f5f9');
       px(ctx, 7, 5, 2, 6, '#ef4444');
@@ -4573,9 +4646,28 @@ export class PixelSpriteBank {
     });
 
     // === v2.0 扩展种子、高阶仙植、星辰材料与极品丹茶 (16×16 HD 像素图标) ===
-    this.items.seed_peach          = makeSeedIcon('#fb7185');
-    this.items.seed_starflower     = makeSeedIcon('#60a5fa');
-    this.items.seed_quantumshroom  = makeSeedIcon('#c084fc');
+    // 6. 蟠桃仙种：粉金锦袋 + 娇嫩蟠桃纹徽
+    this.items.seed_peach = makeSeedIcon('#9e5365', '#e8b4bc', '#f43f5e', (ctx) => {
+      px(ctx, 6, 6, 4, 1, '#22c55e');
+      px(ctx, 5, 7, 6, 4, '#fb7185');
+      px(ctx, 6, 8, 4, 3, '#f43f5e');
+      px(ctx, 6, 7, 2, 2, '#fde047');
+    });
+    // 7. 星辰花种：深靛星纱袋 + 璀璨金心四芒星花（与寒冰莲种 100% 迥异！）
+    this.items.seed_starflower = makeSeedIcon('#26285e', '#4338ca', '#818cf8', (ctx) => {
+      px(ctx, 7, 6, 2, 6, '#38bdf8');
+      px(ctx, 5, 8, 6, 2, '#38bdf8');
+      px(ctx, 7, 8, 2, 2, '#facc15');
+      px(ctx, 7, 8, 1, 1, '#ffffff');
+    });
+    // 8. 量子菌孢：深紫密闭孢囊袋 + 荧光紫青菌伞
+    this.items.seed_quantumshroom = makeSeedIcon('#3b175e', '#6d28d9', '#c084fc', (ctx) => {
+      px(ctx, 7, 10, 2, 2, '#e0e7ff');
+      px(ctx, 5, 7, 6, 3, '#a855f7');
+      px(ctx, 6, 6, 4, 2, '#c084fc');
+      px(ctx, 6, 7, 1, 1, '#38f9d7');
+      px(ctx, 9, 8, 1, 1, '#ffffff');
+    });
     this.items.seed_peach_fruit    = this.items.seed_peach;
     this.items.seed_star_flower    = this.items.seed_starflower;
     this.items.seed_quantum_shroom = this.items.seed_quantumshroom;
@@ -4899,15 +4991,19 @@ export class PixelSpriteBank {
       px(ctx, 6, 9, 4, 2, '#a5f3fc');
       px(ctx, 7, 6, 2, 4, '#ffffff');
     });
-    this.items.vein_microchip = mk('#070d1e', (ctx) => {
-      px(ctx, 4, 4, 8, 8, '#1e1b4b');
-      px(ctx, 5, 5, 6, 6, '#312e81');
-      // 四侧鎏金针脚
-      for (const p0 of [5, 8, 10]) {
-        px(ctx, p0, 2, 1, 2, '#facc15'); px(ctx, p0, 12, 1, 2, '#facc15');
-        px(ctx, 2, p0, 2, 1, '#facc15'); px(ctx, 12, p0, 2, 1, '#facc15');
-      }
-      px(ctx, 6, 6, 4, 4, '#38f9d7'); // 灵脉晶芯
+    this.items.vein_microchip = mk('#061a1c', (ctx) => {
+      // 灵脉微晶芯片（八角翡翠玉晶基板 + 四向青光灵脉总线 + 鎏金角针，与普通符箓芯片一眼区分！）
+      px(ctx, 3, 4, 10, 8, '#0f766e');
+      px(ctx, 4, 3, 8, 10, '#0f766e');
+      px(ctx, 4, 4, 8, 8, '#134e4a');
+      // 十字灵脉总线
+      px(ctx, 7, 2, 2, 12, '#2dd4bf');
+      px(ctx, 2, 7, 12, 2, '#2dd4bf');
+      // 四角鎏金接口
+      px(ctx, 3, 3, 2, 2, '#facc15'); px(ctx, 11, 3, 2, 2, '#facc15');
+      px(ctx, 3, 11, 2, 2, '#facc15'); px(ctx, 11, 11, 2, 2, '#facc15');
+      // 中央菱形灵晶核
+      px(ctx, 6, 6, 4, 4, '#38f9d7');
       px(ctx, 7, 7, 2, 2, '#ffffff');
     });
 
@@ -5484,6 +5580,7 @@ export class PixelSpriteBank {
       marble:       { cap: '#9ca3aa', capHi: '#bec5cc', capLo: '#818890', cliff: '#747b84', cliffHi: '#8d949d', cliffLo: '#555b63', edge: '#343940', moss: '#5c825e', vein: null },
       iron_seam:    { cap: '#525a66', capHi: '#6c7685', capLo: '#3f4651', cliff: '#3a414c', cliffHi: '#4d5664', cliffLo: '#262b33', edge: '#171b22', moss: null, vein: ['#64748b', '#cbd5e1', '#f8fafc'] },
       copper_seam:  { cap: '#6a5d54', capHi: '#847469', capLo: '#534840', cliff: '#4b4039', cliffHi: '#605249', cliffLo: '#332b26', edge: '#211c19', moss: null, vein: ['#c2410c', '#fb923c', '#fde68a', '#2dd4bf'] },
+      coal_seam:    { cap: '#63615d', capHi: '#7d7a74', capLo: '#4e4c49', cliff: '#4b4945', cliffHi: '#5f5c57', cliffLo: '#33312e', edge: '#1b1917', moss: null, vein: ['#0a0c10', '#181d26', '#64748b', '#f59e0b'] },
       crystal_seam: { cap: '#47556b', capHi: '#60728f', capLo: '#354052', cliff: '#2f3a4d', cliffHi: '#414f68', cliffLo: '#1e2636', edge: '#131824', moss: null, vein: ['#0284c7', '#38f9d7', '#ffffff'] },
     };
 
@@ -5594,6 +5691,18 @@ export class PixelSpriteBank {
                 px(ctx, 14, 24, 3, 5, vDark);
                 px(ctx, 15, 23, 2, 5, vMid);
                 px(ctx, 15, 23, 1, 2, vHi);
+              } else if (rType === 'coal_seam') {
+                // 乌亮灵炭块状矿层（醒目漆黑炭层 + 银灰断口光泽 + 暗金灵炭微火！）
+                px(ctx, 6, 22, 7, 5, '#0a0c10');
+                px(ctx, 7, 23, 5, 3, '#181d26');
+                px(ctx, 8, 23, 2, 1, '#94a3b8');
+                px(ctx, 14, 25, 5, 4, '#0a0c10');
+                px(ctx, 15, 26, 3, 2, '#1f2633');
+                px(ctx, 16, 26, 1, 1, '#f59e0b');
+                px(ctx, 19, 21, 7, 5, '#0a0c10');
+                px(ctx, 20, 22, 5, 3, '#181d26');
+                px(ctx, 21, 22, 2, 1, '#94a3b8');
+                px(ctx, 23, 24, 1, 1, '#fb923c');
               }
             }
           }
@@ -5627,11 +5736,17 @@ export class PixelSpriteBank {
             px(ctx, 20, 9, 4, 2, pal.capHi);
           }
           if (pal.vein) {
-            const [vDark, vMid, vHi] = pal.vein;
+            const [vDark, vMid, vHi, vExtra] = pal.vein;
             const vx = 7 + iv * 4, vy = 8 + ((iv * 5) % 14);
             px(ctx, vx, vy, 5, 3, vDark);
             px(ctx, vx + 1, vy, 3, 2, vMid);
             px(ctx, vx + 2, vy, 1, 1, vHi);
+            if (rType === 'coal_seam') {
+              px(ctx, vx - 1, vy + 1, 7, 3, '#0a0c10');
+              px(ctx, vx, vy + 1, 5, 2, '#181d26');
+              px(ctx, vx + 1, vy + 1, 2, 1, '#94a3b8');
+              if (vExtra) px(ctx, vx + 4, vy + 2, 1, 1, vExtra);
+            }
           }
         });
       }

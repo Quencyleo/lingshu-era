@@ -582,11 +582,29 @@ export function updateWorldTimeAndEconomy(game, dt) {
     });
   }
 
-  // 天道叙事奇遇计时器
-  game.storytellerTimer -= dt;
-  if (game.storytellerTimer <= 0 && !game.activeEvent && game.activeLayer === 'surface') {
-    game.storytellerTimer = 68 + Math.random() * 45;
-    triggerStorytellerEvent(game);
+  // 天道叙事来信计时器（v3.2.2 零打扰节奏：Day 1–2 绝不发随机来信，Day 3+ 放宽间隔，队列已有 ≥2 封未读来信时不再堆积）
+  const storyDay = Math.max(1, Math.floor(Number(game.day) || 1));
+  const pendingQueue = getPendingLetters(game);
+  if (storyDay < MIN_AUTO_STORY_DAY) {
+    if (!Number.isFinite(game.storytellerTimer) || game.storytellerTimer < 60) {
+      game.storytellerTimer = 95;
+    }
+  } else if (
+    game.activeLayer === 'surface'
+    && !game.activeEvent
+    && !game.isBloodMoon
+    && !game.bloodMoonWave?.active
+    && !game.expeditions?.active
+  ) {
+    game.storytellerTimer = (Number.isFinite(game.storytellerTimer) ? game.storytellerTimer : 140) - dt;
+    if (game.storytellerTimer <= 0) {
+      if (pendingQueue.length >= AUTO_LETTER_SOFT_CAP) {
+        game.storytellerTimer = 75 + Math.random() * 45;
+      } else {
+        game.storytellerTimer = 165 + Math.random() * 85;
+        triggerStorytellerEvent(game, null, { auto: true });
+      }
+    }
   }
 
   // 门人心境思绪：让心情真实收敛到「基准 + 逐条思绪之和」，并结算护镖契约
@@ -1566,27 +1584,24 @@ export function updateBloodMoonWave(game, dt) {
         game.toast?.(`🏆 血月三波守城大捷！获 ${coreName}×${coreAmt}、+${spiritAmt}灵石、+${sciAmt}科研！`, 'good');
         game.addLog?.(`🏆 【血月守城凯旋战报】全歼三波血月魔尸（共斩 ${bm.kills} 只）！已颁发战利品：${rewardSummary}！`, 'gold');
 
-        // 若无其他事件弹窗，弹出大气【血月守城凯旋战报】
-        if (!game.activeEvent && typeof game.ui?.showStoryEvent === 'function') {
-          const reportEv = {
-            id: `blood_moon_report_${game.day || 1}`,
-            badge: '血月凯旋战报',
-            title: '🩸 血月三波守城大捷！',
-            desc: `全宗众志成城，成功击退来自四方的全部 3 波血月魔尸潮，累计斩妖 ${bm.kills} 只！\n\n战利品已入库：${rewardSummary}。全宗门人心境大振（+10 心情 2 日）！`,
-            choices: [
-              {
-                label: '🏆 收兵庆功，归宗休整！（全员气血 +25%）',
-                run: (g) => {
-                  for (const d of g.disciples || []) {
-                    if (d && d.hp > 0) d.hp = Math.min(d.maxHp, d.hp + Math.round(d.maxHp * 0.25));
-                  }
-                },
+        // v3.2.2：静默投递【血月守城凯旋战报】至右侧来信栏（绝不突脸锁屏打断拾取战利品）
+        const reportEv = {
+          id: `blood_moon_report_${game.day || 1}`,
+          badge: '血月凯旋战报',
+          title: '血月三波守城大捷',
+          desc: `全宗众志成城，成功击退来自四方的全部 3 波血月魔尸潮，累计斩妖 ${bm.kills} 只！\n\n战利品已入库：${rewardSummary}。全宗门人心境大振（+10 心情 2 日）！`,
+          choices: [
+            {
+              label: '收兵庆功，归宗休整（全员气血 +25%）',
+              run: (g) => {
+                for (const d of g.disciples || []) {
+                  if (d && d.hp > 0) d.hp = Math.min(d.maxHp, d.hp + Math.round(d.maxHp * 0.25));
+                }
               },
-            ],
-          };
-          game.activeEvent = reportEv;
-          game.ui.showStoryEvent(reportEv);
-        }
+            },
+          ],
+        };
+        triggerStorytellerEvent(game, reportEv, { kind: 'battle' });
       }
     }
   }
@@ -5040,26 +5055,155 @@ export const STORY_EVENTS = [
   },
 ];
 
-export function triggerStorytellerEvent(game, customEvent = null) {
+const MAX_PENDING_LETTERS = 3;
+const AUTO_LETTER_SOFT_CAP = 2;
+const MIN_AUTO_STORY_DAY = 3;
+let _pendingLetterSeq = 1;
+
+function _stripLeadingEmoji(text) {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/^[\s\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\u200D]+/gu, '')
+    .trim();
+}
+
+function _inferLetterKind(ev, explicitKind = null) {
+  if (typeof explicitKind === 'string' && explicitKind.trim()) return explicitKind.trim();
+  const id = String(ev?.id || '').toLowerCase();
+  const badge = String(ev?.badge || '');
+  if (id.includes('blood_moon') || id.includes('raid') || id.includes('ambush') || badge.includes('战报') || badge.includes('警报')) {
+    return 'battle';
+  }
+  if (id.includes('merchant') || id.includes('caravan') || id.includes('market') || id.includes('trade') || badge.includes('商')) {
+    return 'trade';
+  }
+  if (id.includes('cosmic') || id.includes('star') || id.includes('void') || badge.includes('诸天') || badge.includes('星')) {
+    return 'cosmic';
+  }
+  return 'story';
+}
+
+export function getPendingLetters(game) {
+  if (!game || typeof game !== 'object') return [];
+  if (!Array.isArray(game.pendingLetters)) game.pendingLetters = [];
+  return game.pendingLetters;
+}
+
+export function clearPendingLetters(game) {
+  if (!game || typeof game !== 'object') return;
+  game.pendingLetters = [];
+  try { game.ui?.renderPendingLetters?.(); } catch (_) {}
+}
+
+/**
+ * v3.2.2 零打扰叙事投递：
+ * - 默认将奇遇事件静默写入非阻塞 game.pendingLetters 队列（上限 3 封，每封含 { id, uid, title, kind, event, day }），
+ *   绝不直接调用 game.ui.showStoryEvent(ev) 锁屏突脸！
+ * - 自动计时触发（opts.auto === true）严守 Day 1–2 静默且队列 ≥2 封时不堆积新信；
+ * - 显式传入 { immediate: true } 时立即弹窗（供开发者台或玩家主动即刻触发使用）。
+ */
+export function triggerStorytellerEvent(game, customEvent = null, opts = {}) {
+  if (!game || typeof game !== 'object') return null;
+  const options = (opts && typeof opts === 'object') ? opts : {};
+  const queue = getPendingLetters(game);
+  const isAuto = Boolean(options.auto);
+  const day = Math.max(1, Math.floor(Number(game.day) || 1));
+
+  if (isAuto) {
+    if (day < MIN_AUTO_STORY_DAY) return null;
+    if (queue.length >= AUTO_LETTER_SOFT_CAP) return null;
+    if (game.isBloodMoon || game.bloodMoonWave?.active || game.expeditions?.active) return null;
+  }
+
   let ev = customEvent;
   if (!ev) {
     if (!Array.isArray(game._recentEventIds)) game._recentEventIds = [];
-    const eligible = STORY_EVENTS.filter(e => {
+    const pendingIds = new Set(queue.map((l) => l && l.id).filter(Boolean));
+    const eligible = STORY_EVENTS.filter((e) => {
       if (typeof e.condition !== 'function') return true;
       try { return !!e.condition(game); } catch (_) { return false; }
     });
-    const candidates = eligible.filter(e => !game._recentEventIds.includes(e.id));
-    const pool = candidates.length > 0 ? candidates : eligible;
+    if (eligible.length === 0) return null;
+    const fresh = eligible.filter((e) => !game._recentEventIds.includes(e.id) && !pendingIds.has(e.id));
+    const nonDup = eligible.filter((e) => !pendingIds.has(e.id));
+    const pool = fresh.length > 0 ? fresh : (nonDup.length > 0 ? nonDup : eligible);
     ev = pool[Math.floor(Math.random() * pool.length)];
-    if (ev.id) {
+    if (ev?.id) {
       game._recentEventIds.push(ev.id);
       if (game._recentEventIds.length > Math.min(9, STORY_EVENTS.length - 1)) {
         game._recentEventIds.shift();
       }
     }
   }
-  game.activeEvent = ev;
-  game.ui.showStoryEvent(ev);
+  if (!ev) return null;
+
+  if (options.immediate === true) {
+    game.activeEvent = ev;
+    try { game.ui?.showStoryEvent?.(ev); } catch (_) {}
+    return { ok: true, mode: 'immediate', event: ev };
+  }
+
+  // 同 ID 未读来信去重，避免右侧队列出现两封完全相同的信件
+  if (ev.id) {
+    const existing = queue.find((l) => l && l.id === ev.id);
+    if (existing) {
+      try { game.ui?.renderPendingLetters?.(); } catch (_) {}
+      return { ok: true, mode: 'queued', duplicate: true, letter: existing, event: existing.event };
+    }
+  }
+
+  while (queue.length >= MAX_PENDING_LETTERS) {
+    queue.shift();
+  }
+
+  const uid = `letter_d${day}_${_pendingLetterSeq++}`;
+  const cleanTitle = _stripLeadingEmoji(ev.title || ev.badge || '宗门来信') || '宗门来信';
+  const cleanBadge = _stripLeadingEmoji(ev.badge || '宗门密信') || '宗门密信';
+  const letter = {
+    id: ev.id || uid,
+    uid,
+    title: cleanTitle,
+    badge: cleanBadge,
+    kind: _inferLetterKind(ev, options.kind),
+    event: ev,
+    day,
+    createdAt: Number.isFinite(game.elapsed) ? Number(game.elapsed) : 0,
+  };
+  queue.push(letter);
+  try { game.ui?.renderPendingLetters?.(); } catch (_) {}
+  return { ok: true, mode: 'queued', letter, event: ev };
+}
+
+/** 玩家主动点击右侧静默信函条：移出队列并打开事件详情窗 */
+export function openPendingLetter(game, uid = null) {
+  if (!game || typeof game !== 'object') return { ok: false, reason: 'invalid_game' };
+  const queue = getPendingLetters(game);
+  if (queue.length === 0) return { ok: false, reason: 'empty' };
+  const idx = (uid !== null && uid !== undefined && uid !== '')
+    ? queue.findIndex((l) => l && (l.uid === uid || l.id === uid))
+    : 0;
+  if (idx < 0) return { ok: false, reason: 'not_found' };
+  const [letter] = queue.splice(idx, 1);
+  try { game.ui?.renderPendingLetters?.(); } catch (_) {}
+  if (letter?.event) {
+    game.activeEvent = letter.event;
+    try { game.ui?.showStoryEvent?.(letter.event); } catch (_) {}
+  }
+  return { ok: true, letter, event: letter?.event || null, remaining: queue.length };
+}
+
+/** 玩家点击右侧静默信函条「×」划掉，不弹任何窗口 */
+export function dismissPendingLetter(game, uid = null) {
+  if (!game || typeof game !== 'object') return { ok: false, reason: 'invalid_game' };
+  const queue = getPendingLetters(game);
+  if (queue.length === 0) return { ok: false, reason: 'empty' };
+  const idx = (uid !== null && uid !== undefined && uid !== '')
+    ? queue.findIndex((l) => l && (l.uid === uid || l.id === uid))
+    : 0;
+  if (idx < 0) return { ok: false, reason: 'not_found' };
+  const [dismissed] = queue.splice(idx, 1);
+  try { game.ui?.renderPendingLetters?.(); } catch (_) {}
+  return { ok: true, dismissed, remaining: queue.length };
 }
 
 // 渐进式新手引导与核心系统逐章解锁控制器

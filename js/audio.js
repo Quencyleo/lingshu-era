@@ -14,6 +14,7 @@
 //                                 vehicle_engine vehicle_ram bionic_toggle disassemble_clink silenced_shot drop_pod_boom
 //                                 loot_pop loot_magnet_pickup dash_whoosh crit_crunch coop_join
 //                                 combo_milestone blessing_pick chain_lightning frost_nova revive_chime rift_portal
+//                                 realm_cleave_mountain realm_shatter_ground realm_sever_river monster_lunge raider_horn
 //                           opts: { volume?: 0..2, pan?: -1..1, combo?: number, tier?: number }（可选）；亦提供 .playSfx(type, opts?) 别名
 //   .startBgm() / .stopBgm()
 //   .toggleMute() -> boolean muted
@@ -82,6 +83,7 @@ const TRIM = {
   disassemble_clink: 1.55, silenced_shot: 2.05, drop_pod_boom: 0.9,
   loot_pop: 2.15, loot_magnet_pickup: 2.25, dash_whoosh: 2.65, crit_crunch: 1.75, coop_join: 1.35,
   combo_milestone: 1.25, blessing_pick: 1.25, chain_lightning: 1.45, frost_nova: 1.45, revive_chime: 1.3, rift_portal: 1.15,
+  realm_cleave_mountain: 1.0, realm_shatter_ground: 0.95, realm_sever_river: 1.0, monster_lunge: 1.45, raider_horn: 1.25,
 };
 
 // 白昼：古筝和弦进行（五声度数，0 = D3）
@@ -274,6 +276,11 @@ const ALIAS = {
   frost_ring: 'frost_nova', ice_nova: 'frost_nova', freeze: 'frost_nova',
   revive: 'revive_chime', rescue: 'revive_chime', coop_revive: 'revive_chime',
   rift_enter: 'rift_portal', rift_open: 'rift_portal', expedition_start: 'rift_portal',
+  cleave_mountain: 'realm_cleave_mountain', split_mountain: 'realm_cleave_mountain',
+  shatter_ground: 'realm_shatter_ground', earth_shatter: 'realm_shatter_ground', ground_rift: 'realm_shatter_ground',
+  sever_river: 'realm_sever_river', part_water: 'realm_sever_river', evaporate_water: 'realm_sever_river',
+  lunge: 'monster_lunge', pounce: 'monster_lunge', zombie_lunge: 'monster_lunge',
+  bandit_horn: 'raider_horn', rally_horn: 'raider_horn', reinforce_horn: 'raider_horn',
 };
 // 每种音效最小触发间隔（毫秒），防止机枪式叠音爆音
 const THROTTLE = {
@@ -292,6 +299,7 @@ const THROTTLE = {
   disassemble_clink: 70, silenced_shot: 45, drop_pod_boom: 160,
   loot_pop: 26, loot_magnet_pickup: 22, dash_whoosh: 55, crit_crunch: 42, coop_join: 180,
   combo_milestone: 140, blessing_pick: 160, chain_lightning: 48, frost_nova: 75, revive_chime: 220, rift_portal: 200,
+  realm_cleave_mountain: 140, realm_shatter_ground: 160, realm_sever_river: 180, monster_lunge: 75, raider_horn: 260,
 };
 const CRITICAL = new Set([
   'achievement', 'boss', 'gong', 'warn', 'hurt', 'click',
@@ -304,6 +312,7 @@ const CRITICAL = new Set([
   'railcannon_fire', 'rocket_launch', 'drop_pod_boom',
   'crit_crunch', 'coop_join',
   'combo_milestone', 'blessing_pick', 'revive_chime', 'rift_portal',
+  'realm_cleave_mountain', 'realm_shatter_ground', 'realm_sever_river', 'raider_horn',
 ]);
 
 const R = (amt = 0.08) => 1 + (Math.random() - 0.5) * amt;
@@ -3852,5 +3861,157 @@ export class SoundEngine {
       const pan = clamp((i % 2 === 0 ? -1 : 1) * (0.48 - i * 0.06), -0.85, 0.85);
       this._chime(f, 0.022 + i * 0.002, ts, o, 0.3, pan, 0.85);
     });
+  }
+
+  // 筑基·裂岩剑气：凌厉剑气劈空 → 山体巨岩裂断轰鸣 → 立体声落石翻滚崩塌
+  _s_realm_cleave_mountain(t, v, p) {
+    const o = this._voice(v, p, 0.44, 0.22);
+    const r = R(0.06);
+    this._duck(0.55, 0.95);
+    // 1. 0.00s 裂岩剑气锋锐斩空 + 剑身清越龙吟
+    this._nz(o, { t, dur: 0.19, vol: 0.115, ftype: 'bandpass', f0: 1150 * r, fm: 4400 * r, f1: 1550, q: 1.5, atk: 0.004 });
+    [[2349.32, 0.03, 0.34], [3520.0, 0.02, 0.24], [5274.0, 0.011, 0.15]].forEach(([f, a, d]) => {
+      this._osc(o, { type: 'sine', f0: f * r, f1: f * 0.985 * r, t: t + 0.003, dur: d, vol: a, atk: 0.001 });
+    });
+    // 2. 0.04s 山崖劈裂板块重击 + 巨岩塌方轰鸣
+    const ts = t + 0.04;
+    this._osc(o, { type: 'sine', f0: 114 * r, f1: 26, t: ts, dur: 0.98, vol: 0.2, atk: 0.002 });
+    this._osc(o, { type: 'triangle', f0: 74 * r, f1: 24, t: ts, dur: 0.68, vol: 0.095, atk: 0.003 });
+    this._nz(o, { t: ts, dur: 0.85, vol: 0.125, ftype: 'lowpass', f0: 1450, f1: 140, q: 0.7, atk: 0.004 });
+    this._nz(o, { t: ts + 0.03, dur: 1.25, vol: 0.09, ftype: 'lowpass', f0: 360, f1: 68, q: 0.7, atk: 0.06, brown: true });
+    // 3. 立体声滚岩崩石连击（5 块碎岩错落砸地）
+    [
+      [0.08, -0.52, 165, 920],
+      [0.16, 0.48, 195, 1380],
+      [0.25, -0.3, 145, 1120],
+      [0.35, 0.36, 175, 1650],
+      [0.46, -0.18, 132, 840],
+    ].forEach(([off, panOff, fLow, fRock]) => {
+      const po = this._pan(o, clamp(p + panOff, -0.9, 0.9));
+      this._osc(po, { type: 'triangle', f0: fLow * r, f1: 52, t: t + off, dur: 0.095, vol: 0.065, atk: 0.001 });
+      this._nz(po, { t: t + off, dur: 0.068, vol: 0.058, ftype: 'bandpass', f0: fRock * r, q: 1.5, atk: 0.001 });
+    });
+  }
+
+  // 金丹·震地成渊：重砸大地次低频爆裂 → 放射状岩层龟裂脆响 → 灵隙地渊余震古鸣
+  _s_realm_shatter_ground(t, v, p) {
+    const o = this._voice(v, p, 0.48, 0.24);
+    const r = R(0.06);
+    this._duck(0.45, 1.15);
+    // 1. 震地重砸极低频冲击 + 岩层撕裂锯齿脉冲
+    this._osc(o, { type: 'sine', f0: 94 * r, f1: 20, t, dur: 1.35, vol: 0.22, atk: 0.002 });
+    this._osc(o, { type: 'sawtooth', f0: 148 * r, f1: 32, t, dur: 0.36, vol: 0.062, atk: 0.002, filter: { type: 'lowpass', f0: 1650, f1: 140 } });
+    this._nz(o, { t, dur: 1.15, vol: 0.135, ftype: 'bandpass', f0: 1850 * r, f1: 240, q: 0.9, atk: 0.002 });
+    this._nz(o, { t: t + 0.03, dur: 1.48, vol: 0.095, ftype: 'lowpass', f0: 260, f1: 55, q: 0.7, atk: 0.08, brown: true });
+    // 2. 四道向外放射状地面龟裂脆响 + 焦晶碎裂
+    [
+      [0.018, -0.58, 2200],
+      [0.065, 0.56, 2850],
+      [0.12, -0.34, 1750],
+      [0.185, 0.38, 3300],
+    ].forEach(([off, panOff, cf]) => {
+      const po = this._pan(o, clamp(p + panOff, -0.9, 0.9));
+      this._nz(po, { t: t + off, dur: 0.045, vol: 0.082, ftype: 'highpass', f0: cf, q: 0.9, atk: 0.001 });
+      this._osc(po, { type: 'triangle', f0: 320 * r, f1: 78, t: t + off, dur: 0.075, vol: 0.052, atk: 0.001 });
+    });
+    this._crackle(o, t + 0.02, 0.55, 0.09);
+    // 3. 金丹开渊神威铜锣与地脉共鸣
+    this._gongHit(98.0, 0.048, 1.9, t + 0.02, o);
+  }
+
+  // 元婴·一剑断江：破浪剑意横斩 → 截流空化巨震 → 漫天沸腾蒸汽啸鸣与焦床嘶嘶
+  _s_realm_sever_river(t, v, p) {
+    const o = this._voice(v, p, 0.5, 0.3);
+    const r = R(0.06);
+    this._duck(0.48, 1.25);
+    // 1. 0.00s 一剑斩江锐利剑鸣与破风弧光
+    this._nz(o, { t, dur: 0.22, vol: 0.11, ftype: 'bandpass', f0: 950 * r, fm: 4900 * r, f1: 1250, q: 1.5, atk: 0.006 });
+    this._osc(o, { type: 'sine', f0: 680 * r, f1: 2959.96 * r, glide: 0.06, t, dur: 0.16, vol: 0.042, atk: 0.002 });
+    this._osc(o, { type: 'sine', f0: 2959.96 * r, f1: 1760.0 * r, glide: 0.28, t: t + 0.05, dur: 0.42, vol: 0.024, atk: 0.004 });
+    // 2. 0.045s 断水截流重浪空化冲击
+    const tw = t + 0.045;
+    this._osc(o, { type: 'sine', f0: 118 * r, f1: 32, t: tw, dur: 0.78, vol: 0.175, atk: 0.003 });
+    this._nz(o, { t: tw, dur: 0.72, vol: 0.095, ftype: 'bandpass', f0: 340, fm: 1320, f1: 260, q: 1.2, atk: 0.02 });
+    // 3. 0.06s 宽立体声沸腾蒸汽啸鸣直冲云霄（核心辨识度！）
+    const ts = t + 0.06;
+    const pL = this._pan(o, clamp(p - 0.48, -0.9, 0.9));
+    const pR = this._pan(o, clamp(p + 0.48, -0.9, 0.9));
+    this._nz(pL, {
+      t: ts, dur: 1.52, ftype: 'bandpass', f0: 1850, fm: 6100, f1: 1350, q: 1.4,
+      env: (param, t0, d) => {
+        param.setValueAtTime(0.0001, t0);
+        param.linearRampToValueAtTime(0.115, t0 + 0.16);
+        param.linearRampToValueAtTime(0.072, t0 + 0.72);
+        param.exponentialRampToValueAtTime(0.0001, t0 + d);
+      },
+    });
+    this._nz(pR, {
+      t: ts + 0.03, dur: 1.48, ftype: 'highpass', f0: 3100, q: 0.7,
+      env: (param, t0, d) => {
+        param.setValueAtTime(0.0001, t0);
+        param.linearRampToValueAtTime(0.088, t0 + 0.18);
+        param.linearRampToValueAtTime(0.052, t0 + 0.78);
+        param.exponentialRampToValueAtTime(0.0001, t0 + d);
+      },
+    });
+    // 沸水汽化高频啸音与焦床气泡噼啪
+    this._osc(o, { type: 'sine', f0: 2349.32 * r, f1: 1479.98 * r, t: ts + 0.04, dur: 0.95, vol: 0.02, atk: 0.12 });
+    this._crackle(o, ts + 0.04, 0.95, 0.085);
+  }
+
+  // 尸傀/妖兽猛扑嘶吼：喉腔共振凶戾咆哮 + 粗砺嘶气 + 扑杀破风前摇（清晰闪避听觉信号）
+  _s_monster_lunge(t, v, p) {
+    const o = this._voice(v, p, 0.16);
+    const r = R(0.12);
+    const ctx = this.ctx;
+    // 1. 喉腔共振凶戾嘶吼（双失谐锯齿穿过上扬再压低的兽喉共振峰）
+    const formFl = ctx.createBiquadFilter();
+    formFl.type = 'bandpass';
+    formFl.Q.value = 3.2;
+    formFl.frequency.value = 760 * r;
+    formFl.frequency.setValueAtTime(760 * r, t);
+    formFl.frequency.exponentialRampToValueAtTime(1680 * r, t + 0.12);
+    formFl.frequency.exponentialRampToValueAtTime(520 * r, t + 0.36);
+    const formEnv = ctx.createGain();
+    formEnv.gain.value = 0;
+    formEnv.gain.setValueAtTime(0.0001, t);
+    formEnv.gain.linearRampToValueAtTime(0.115, t + 0.032);
+    formEnv.gain.linearRampToValueAtTime(0.082, t + 0.18);
+    formEnv.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+    formFl.connect(formEnv);
+    formEnv.connect(o);
+    [126, 132.5].forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const og = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.value = f * r;
+      osc.frequency.setValueAtTime(f * r, t);
+      osc.frequency.linearRampToValueAtTime(f * 1.65 * r, t + 0.11);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.68 * r, t + 0.37);
+      og.gain.value = i === 0 ? 0.85 : 0.65;
+      osc.connect(og);
+      og.connect(formFl);
+      osc.start(t);
+      osc.stop(t + 0.4);
+      this._track(osc);
+    });
+    // 2. 胸腔低吼爆发 + 粗砺嘶哈破风扑杀声
+    this._osc(o, { type: 'triangle', f0: 98 * r, f1: 46, t, dur: 0.24, vol: 0.095, atk: 0.008 });
+    this._nz(o, { t, dur: 0.32, vol: 0.088, ftype: 'bandpass', f0: 1450 * r, fm: 3100 * r, f1: 880, q: 1.8, atk: 0.015 });
+    this._nz(o, { t: t + 0.075, dur: 0.14, vol: 0.055, ftype: 'highpass', f0: 2500, q: 0.9, atk: 0.01 });
+  }
+
+  // 掠夺者求援号角：急促粗犷双音战号（D4 急促吹响 → F4 长鸣示警合围，带山谷回声）
+  _s_raider_horn(t, v, p) {
+    const o = this._voice(v, p, 0.42, 0.35);
+    const r = R(0.04);
+    // 第一声：短促急吹警示（D4 293.66Hz 粗犷上滑）
+    this._brass(293.66 * r, 0.058, 0.24, t, o, { atk: 0.025, rel: 0.08, scoop: true, bright: true, q: 2.6 });
+    this._nz(o, { t, dur: 0.2, vol: 0.036, ftype: 'bandpass', f0: 1150, q: 2.2, atk: 0.015 });
+    // 第二声：急升小三度求援长啸（F4 349.23Hz + 粗砺五度泛音 C5 523.25Hz，尾音略沉）
+    const t2 = t + 0.24;
+    this._brass(349.23 * r, 0.072, 0.84, t2, o, { atk: 0.04, rel: 0.28, scoop: true, fall: 0.955, bright: true, sub: true, q: 2.4 });
+    this._brass(523.25 * r, 0.028, 0.74, t2 + 0.02, o, { atk: 0.05, rel: 0.26, fall: 0.955, bright: true });
+    this._nz(o, { t: t2, dur: 0.65, vol: 0.032, ftype: 'bandpass', f0: 1380, f1: 920, q: 2.4, atk: 0.03 });
   }
 }

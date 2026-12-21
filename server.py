@@ -61,13 +61,13 @@ ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
     "achievements.js", "anatomy.js", "audio.js", "blueprints.js", "bonds.js",
-    "config.js", "cosmos.js", "devconsole.js", "ecology.js", "entities.js",
-    "expeditions.js", "factions.js", "factory.js", "feedback.js", "formation.js",
-    "game.js", "intro.js", "kinship.js", "landmarks.js", "llm.js",
-    "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js", "portraits.js",
-    "raidDirector.js", "realm.js", "renderer.js", "resonance.js", "scavengeMod.js",
-    "spacebattle.js", "sprites.js", "strategy.js", "terrainOps.js", "traditions.js",
-    "ui.js", "vehicles.js", "world.js",
+    "config.js", "cosmos.js", "devconsole.js", "ecology.js", "enemyAI.js",
+    "entities.js", "expeditions.js", "factions.js", "factory.js", "feedback.js",
+    "formation.js", "game.js", "intro.js", "kinship.js", "landmarks.js",
+    "llm.js", "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js",
+    "portraits.js", "raidDirector.js", "realm.js", "realmPowers.js", "renderer.js",
+    "resonance.js", "scavengeMod.js", "spacebattle.js", "sprites.js", "strategy.js",
+    "terrainOps.js", "traditions.js", "ui.js", "vehicles.js", "world.js",
 )
 ALLOWED_FEEDBACK_CATEGORIES = {"bug", "gameplay", "balance", "art_ui", "praise"}
 COMPRESSIBLE_EXTS = {".html", ".css", ".js", ".mjs", ".json", ".svg", ".csv", ".txt", ".xml"}
@@ -167,6 +167,10 @@ _VALID_TERRAINS = frozenset((
     "ruins_plain", "ruin_floor", "ruin_wall", "courtyard", "lava_moat",
     "poison_moat", "void_space", "space_deck",
     "glassed_crater", "reclaimed_land", "spirit_rift",
+))
+_VALID_ROCK_TYPES = frozenset((
+    "granite", "slate", "marble",
+    "iron_seam", "copper_seam", "coal_seam", "crystal_seam",
 ))
 _VALID_GUARDIAN_STATES = frozenset(("dormant", "awakened", "resolved"))
 _VALID_GUARDIAN_RESOLUTIONS = frozenset(("slay", "pact", "appease", "guide"))
@@ -336,15 +340,15 @@ def _is_valid_modified_tile_patch(patch) -> bool:
     if not isinstance(patch, dict):
         return False
 
-    # MT-01 / P1-05 山体补丁与 browser world.js 100% 同源校验：
-    # rock 仅允许 None 或含非空字符串 type + 有限非负 hp + 有限正数 maxHp (> 0) 的纯字典
+    # MT-01 / P1-05 / v3.2.2 山体补丁与 browser world.js 100% 同源校验：
+    # rock 仅允许 None 或含 _VALID_ROCK_TYPES（含 coal_seam）白名单 type + 有限非负 hp + 有限正数 maxHp (> 0) 的纯字典
     if "rock" in patch:
         rock = patch["rock"]
         if rock is not None:
             if not isinstance(rock, dict):
                 return False
             rtype = rock.get("type")
-            if not isinstance(rtype, str) or not rtype.strip():
+            if not isinstance(rtype, str) or rtype not in _VALID_ROCK_TYPES:
                 return False
             rhp = rock.get("hp")
             rmax = rock.get("maxHp")
@@ -1978,7 +1982,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.2.1",
+                "version": "3.2.2",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,
                 "publicLlm": ALLOW_PUBLIC_LLM,

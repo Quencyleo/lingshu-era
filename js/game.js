@@ -48,6 +48,7 @@ import * as ScavengeMod from './scavengeMod.js';
 import * as Vehicles from './vehicles.js';
 import * as Multiplayer from './multiplayer.js';
 import * as Expeditions from './expeditions.js';
+import * as RealmPowers from './realmPowers.js';
 import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
@@ -139,6 +140,7 @@ class LingShuGame {
     this.scavengeMod = null;
     this.vehicles = null;
     this.expeditions = null;
+    this.pendingLetters = [];
     this.comboStreak = { count: 0, timer: 0, maxTimer: 5.5, best: 0, tier: 0 };
     this.riftPortalPos = null;
     this._gunnerVehiclePeer = null;
@@ -810,30 +812,16 @@ class LingShuGame {
   onTutorialChapterComplete(ch, info = {}) {
     const newlyUnlocked = info.newlyUnlocked || ch?.unlocks || [];
     const completedAll = !!info.completedAll;
-    // 第三章搜刮废墟完成：迎来第一位逃难散修【苏清秋】正式拜入山门！
+    // 第三章搜刮废墟完成：迎来第一位逃难散修【苏清秋】直接落地入宗（零弹窗打断）
     if (ch?.id === 'ch3_ruins' && this.disciples.length === 0 && this.worlds?.surface) {
       const cx = this.worlds.surface.spawnX * TILE_SIZE + 16;
       const cy = this.worlds.surface.spawnY * TILE_SIZE + 16;
       const firstDisciple = createDisciple(cx - 38, cy + 22, 'worker', '苏清秋');
       this.disciples.push(firstDisciple);
-      this.spawnParticles(firstDisciple.x, firstDisciple.y, '#e6bc66', 18);
-      this.addLog('🌟 逃难散修【苏清秋】感念掌门恩德，正式拜入山门！宗门传承由此重续！', 'gold');
-      setTimeout(() => {
-        if (!this.running || this.npcDialogueOpen) return;
-        openNpcDialogue(this, {
-          portraitKey: 'su_qingqiu',
-          name: '苏清秋',
-          title: '青衣剑修 · 首位门人',
-          sealText: '拜师',
-          text: [
-            '「多谢掌门救济！旧世灾变之后，我一路避祸南行，见此处灵田焕彩、薪火长明，方知天下尚有正道宗门。」',
-            '「清秋愿执剑随侍左右——平日可助掌门耕植、采矿、修造殿宇；若有魔尸来犯，亦可提剑迎敌！」',
-          ],
-          choices: [
-            { label: '✦ 欢迎入宗，同兴太初基业！', style: 'primary', onClick: () => this.toast('🌟 【苏清秋】已正式加入宗门！按 [P] 可随时安排分工或交谈。', 'good') },
-          ],
-        });
-      }, 450);
+      this.spawnParticles(firstDisciple.x, firstDisciple.y, '#e2b458', 20);
+      this.effects?.push?.({ type: 'shockwave', x: firstDisciple.x, y: firstDisciple.y, radius: 72, life: 0.55, maxLife: 0.55, color: '#e2b458' });
+      this.addLog('散修【苏清秋】感念掌门恩德，正式拜入山门！', 'gold');
+      this.toast('门人【苏清秋】已入宗助阵，按 [P] 可随时安排分工。', 'good');
     }
     this.syncBackpack();
     this.ui.showUnlockBanner(ch, { newlyUnlocked, completedAll });
@@ -1072,6 +1060,7 @@ class LingShuGame {
     this.noiseLevel = 0;
     this.storytellerTimer = 55;
     this.activeEvent = null;
+    this.pendingLetters = [];
     this.hasWonderTaiji = false;
     this.screenShake = 0;
     this.damageVignette = 0;
@@ -1137,6 +1126,7 @@ class LingShuGame {
     this.scavengeMod = null;
     this.vehicles = null;
     this.expeditions = null;
+    this.pendingLetters = [];
     this.comboStreak = { count: 0, timer: 0, maxTimer: 5.5, best: 0, tier: 0 };
     this.riftPortalPos = null;
     this._gunnerVehiclePeer = null;
@@ -2481,7 +2471,15 @@ class LingShuGame {
           this.audio.play('click');
         }
       } else if (e.code === 'KeyF') this._handleInteractKey();
-      else if (e.code === 'KeyR') this._handleMountKey();
+      else if (e.code === 'KeyR') {
+        if (e.repeat || this.ui?.currentModal) return;
+        const realmIdx = RealmPowers.getPlayerRealmIdx?.(this) || 0;
+        if (realmIdx >= 1 && !e.shiftKey) {
+          this.castSmartRealmPower();
+        } else {
+          this._handleMountKey();
+        }
+      }
       else if (e.code === 'KeyQ') {
         if (!e.repeat && !this.ui?.currentModal) {
           this._startQHoldWheel();
@@ -2889,20 +2887,22 @@ class LingShuGame {
       return;
     }
     if (def.id === 'drill') {
-      const validVein = typeof Blueprints.isValidDrillVein === 'function'
-        ? Blueprints.isValidDrillVein(tile)
-        : (typeof Config.resolveMineableVeinOutput === 'function'
-          ? Config.resolveMineableVeinOutput(tile.resource) !== null
-          : false);
+      const validVein = typeof Factory.isValidDrillVein === 'function'
+        ? Factory.isValidDrillVein(tile, world)
+        : (typeof Blueprints.isValidDrillVein === 'function'
+          ? Blueprints.isValidDrillVein(tile, world)
+          : (typeof Config.resolveMineableVeinOutput === 'function'
+            ? Config.resolveMineableVeinOutput(tile.resource) !== null
+            : false));
       if (!validVein) {
-        this.toast('【自动灵脉钻机】必须架设在真实未枯竭矿脉/晶脉上（不可建在空地或树林上）！', 'warn');
+        this.toast('自动灵脉钻机需架设在已凿山腹岩地或紧贴山体矿脉旁', 'warn');
         return;
       }
     } else if (tile.resource) {
       this.toast('请先清理此处的树木或岩石后再营造！', 'warn');
       return;
     }
-    if (typeof World.canPlaceStructure === 'function' && !World.canPlaceStructure(tile, def.id)) {
+    if (typeof World.canPlaceStructure === 'function' && !World.canPlaceStructure(tile, def.id, world)) {
       this.toast('该地块不满足建造准入条件（山岩或地形受限）！', 'warn');
       return;
     }
@@ -3995,6 +3995,75 @@ class LingShuGame {
     } else {
       this.toast(`✨ 【${mounted.name}】灵兽绝技蓄力就绪！`, 'good');
     }
+  }
+
+  castSmartRealmPower(optX = null, optY = null) {
+    if (!this.running || !this.player || this.player.downed) return { ok: false, reason: 'not_ready' };
+    const realmIdx = RealmPowers.getPlayerRealmIdx?.(this) || 0;
+    if (realmIdx < 1) return { ok: false, reason: 'realm_locked' };
+
+    this._updateMouseWorld?.();
+    const p = this.player;
+    const txW = Number.isFinite(optX)
+      ? optX
+      : (Number.isFinite(this.mouse?.worldX) ? this.mouse.worldX : p.x + Math.cos(p.facing || 0) * 140);
+    const tyW = Number.isFinite(optY)
+      ? optY
+      : (Number.isFinite(this.mouse?.worldY) ? this.mouse.worldY : p.y + Math.sin(p.facing || 0) * 140);
+
+    const world = this.getCurrentWorld?.() || this.worlds?.surface;
+    const gtx = Math.floor(txW / TILE_SIZE);
+    const gty = Math.floor(tyW / TILE_SIZE);
+    let nearWater = false;
+    let nearRock = false;
+    if (world) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const t = World.getTile?.(world, gtx + dx, gty + dy, false);
+          if (!t) continue;
+          if (t.ground === 'water' || t.ground === 'river') nearWater = true;
+          if (World.hasMountainRock?.(t) || t.ground === 'ruin_wall') nearRock = true;
+        }
+      }
+    }
+
+    const activePowers = RealmPowers.getActiveRealmPowers?.(this) || [];
+    const byId = new Map(activePowers.map(pw => [pw.id, pw]));
+    const dist = Math.hypot(txW - p.x, tyW - p.y);
+    const order = [];
+    if (nearWater && byId.has('sever_river')) {
+      order.push('sever_river', 'shatter_ground', 'cleave_mountain', 'spatial_blink');
+    } else if (nearRock) {
+      if (byId.has('sever_river')) order.push('sever_river');
+      order.push('cleave_mountain', 'shatter_ground', 'spatial_blink');
+    } else {
+      if (byId.has('spatial_blink') && dist >= 160) order.push('spatial_blink');
+      order.push('shatter_ground', 'cleave_mountain', 'sever_river', 'spatial_blink');
+    }
+
+    const candidates = [...new Set(order)].filter(id => byId.has(id));
+    let lastRes = { ok: false, reason: 'no_power' };
+    // 先挑当前就绪且够灵气的首选神通
+    const readyFirst = candidates.filter(id => byId.get(id)?.ready);
+    const tryOrder = readyFirst.length > 0 ? [...readyFirst, ...candidates.filter(id => !readyFirst.includes(id))] : candidates;
+
+    for (const pid of tryOrder) {
+      const res = RealmPowers.castRealmWorldPower?.(this, pid, txW, tyW);
+      lastRes = res || lastRes;
+      if (res?.ok) {
+        this.ui?.updateHud?.();
+        return res;
+      }
+      if (res?.reason === 'low_qi') break;
+    }
+
+    if (lastRes?.reason === 'cooldown') {
+      const sec = Math.max(1, Math.ceil(Number(lastRes.remaining || 1)));
+      this.toast(`境界神通调息中（${sec}s）`, 'warn');
+    } else if (lastRes?.reason === 'low_qi') {
+      this.toast(`灵气不足（需 ${lastRes.need || 14} 灵气）`, 'warn');
+    }
+    return lastRes;
   }
 
   _handleMountKey() {
@@ -6086,6 +6155,7 @@ class LingShuGame {
     this.scavengeMod = null;
     this.vehicles = null;
     this.expeditions = null;
+    this.pendingLetters = [];
     this.comboStreak = { count: 0, timer: 0, maxTimer: 5.5, best: 0, tier: 0 };
     this.riftPortalPos = null;
     this._gunnerVehiclePeer = null;
@@ -6138,6 +6208,7 @@ class LingShuGame {
     this.weather = WEATHERS[0];
     this.isBloodMoon = false; this.bloodMoonWarning = 0; this.noiseLevel = 0;
     this.storytellerTimer = 60; this.activeEvent = null;
+    this.pendingLetters = [];
     this.power = { gen: 0, use: 0, ratio: 1 };
     this.powerLinks = [];
     this.afterimages = [];
@@ -6862,6 +6933,7 @@ class LingShuGame {
     this._cancelTransientActions?.();
     this.clearBuildSelection?.();
     this.activeEvent = null;
+    this.pendingLetters = [];
     this.running = false;
     this.speed = 1;
     document.body.classList.remove('secret-realm-active');

@@ -60,7 +60,7 @@ const CANONICAL_PASS_NAMES = {
 function getRockType(tile) {
   const r = tile?.rock;
   const raw = (typeof r === 'string' ? r : r?.type) || tile?.resource?.rockType || 'granite';
-  if (raw === 'slate' || raw === 'marble' || raw === 'iron_seam' || raw === 'copper_seam' || raw === 'crystal_seam') return raw;
+  if (raw === 'slate' || raw === 'marble' || raw === 'iron_seam' || raw === 'copper_seam' || raw === 'coal_seam' || raw === 'crystal_seam') return raw;
   return 'granite';
 }
 
@@ -76,6 +76,7 @@ const ROCK_CHIP_PALETTES = {
   marble:       { base: '#cbd5e1', hi: '#ffffff', glint: '#f8fafc' },
   iron_seam:    { base: '#64748b', hi: '#e2e8f0', glint: '#ffffff' },
   copper_seam:  { base: '#c2410c', hi: '#fdba74', glint: '#fef08a' },
+  coal_seam:    { base: '#1e293b', hi: '#475569', glint: '#fb923c' },
   crystal_seam: { base: '#06b6d4', hi: '#a5f3fc', glint: '#38f9d7' },
 };
 function isSolidWallNeighbor(tile) {
@@ -1059,8 +1060,8 @@ export class PixelRenderer {
             if (posMod(tx + ty, 2) === 0) {
               lightSources.push({ x: px + 16, y: py + 16, r: 64, color: 'rgba(56,249,215,0.16)' });
             }
-          } else if ((rType === 'iron_seam' || rType === 'copper_seam') && posMod(animFrame4 + tx + ty * 3, 6) === 0) {
-            ctx.fillStyle = rType === 'copper_seam' ? '#fde68a' : '#f1f5f9';
+          } else if ((rType === 'iron_seam' || rType === 'copper_seam' || rType === 'coal_seam') && posMod(animFrame4 + tx + ty * 3, 6) === 0) {
+            ctx.fillStyle = rType === 'copper_seam' ? '#fde68a' : (rType === 'coal_seam' ? '#f59e0b' : '#f1f5f9');
             ctx.fillRect(px + 9 + (v6 % 12), py + 8 + (v6 % 5), 2, 1);
           }
           // 挖掘进度递进式黑色裂纹 + 精巧血条
@@ -2230,14 +2231,16 @@ export class PixelRenderer {
             ctx.fillText(rLabel, hx + 16, ry + 10);
           } else if (hasMountainRock(hTile)) {
             const rt = getRockType(hTile);
-            const rLabel = rt === 'crystal_seam' ? '💎 灵晶山岩 · 可镐挖'
-              : rt === 'iron_seam' ? '⛏ 玄铁山岩 · 可镐挖'
-              : rt === 'copper_seam' ? '⛏ 赤铜山岩 · 可镐挖'
-              : rt === 'marble' ? '⛰ 汉白山岩 · 可掏洞'
-              : rt === 'slate' ? '⛰ 青玄山岩 · 可掏洞'
-              : '⛰ 花岗山岩 · 可掏洞';
+            const rLabel = rt === 'crystal_seam' ? '原灵晶脉 · 可镐挖'
+              : rt === 'iron_seam' ? '玄铁矿脉 · 可镐挖'
+              : rt === 'copper_seam' ? '赤铜矿脉 · 可镐挖'
+              : rt === 'coal_seam' ? '灵炭矿脉 · 可镐挖'
+              : rt === 'marble' ? '汉白山岩 · 可掏洞'
+              : rt === 'slate' ? '青玄山岩 · 可掏洞'
+              : '花岗山岩 · 可掏洞';
             const rBorder = rt === 'crystal_seam' ? '#38f9d7'
               : rt === 'copper_seam' ? '#fb923c'
+              : rt === 'coal_seam' ? '#f59e0b'
               : rt === 'iron_seam' ? '#cbd5e1' : '#a8a29e';
             ctx.font = 'bold 9px Microsoft YaHei';
             ctx.textAlign = 'center';
@@ -2843,8 +2846,67 @@ export class PixelRenderer {
     const mountSp = mount ? BEAST_SPECIES[mount.speciesId] : null;
     const isFlyingMount = !!(mountSp && mountSp.flying);
 
-    // 清晰像素地面阴影（冲刺时略微拉长压扁）
-    this._drawPixelShadow(ctx, p.x, p.y + (isFlyingMount ? 16 : 12), mount ? 28 : (isDashing ? 24 : 20), mount ? 8 : (isDashing ? 5 : 6));
+    // v3.2.2 金丹期+ (realmIdx >= 2) 踏水凌波【青莲踏波水纹】& 化神期+ (realmIdx >= 4 / realm >= 6) 克制【鎏金紫微威压光环】
+    const realmIdx = Number.isFinite(p.realmIdx)
+      ? Math.floor(p.realmIdx)
+      : (Number.isFinite(p.realm) ? Math.floor(p.realm) : 0);
+    const curWorldP = typeof game.getCurrentWorld === 'function' ? game.getCurrentWorld() : null;
+    const pTile = (curWorldP && Number.isFinite(p.x) && Number.isFinite(p.y))
+      ? fetchTile(curWorldP, Math.floor(p.x / TILE_SIZE), Math.floor(p.y / TILE_SIZE), false)
+      : null;
+    const isWaterWalking = !p.downed && !mount && realmIdx >= 2 && pTile?.ground === 'water';
+    const isSovereignRealm = !p.downed && (realmIdx >= 4 || (p.realm || 0) >= 6);
+
+    // 清晰像素地面阴影（踏水凌波时化作青莲水波，不绘生硬黑影）
+    if (isWaterWalking) {
+      const lowFx = !!this._a11y?.lowFx;
+      const wPh1 = (elapsed * 1.15) % 1;
+      const wPh2 = (elapsed * 1.15 + 0.5) % 1;
+      const wx0 = Math.floor(p.x);
+      const wy0 = Math.floor(p.y + 10);
+      ctx.save();
+      // 双层柔碧扩波水纹
+      for (const ph of [wPh1, wPh2]) {
+        const rx = 10 + ph * 16;
+        const ry = 4.5 + ph * 7;
+        ctx.strokeStyle = ph < 0.45
+          ? `rgba(56, 249, 215, ${((1 - ph) * 0.62).toFixed(3)})`
+          : `rgba(186, 230, 253, ${((1 - ph) * 0.48).toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(wx0, wy0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // 脚下盛放像素青莲花台（8 瓣清雅青玉莲瓣 + 淡金莲心）
+      ctx.fillStyle = 'rgba(13, 148, 136, 0.58)';
+      ctx.fillRect(wx0 - 9, wy0 - 2, 18, 4);
+      ctx.fillRect(wx0 - 6, wy0 - 4, 12, 8);
+      ctx.fillStyle = '#38f9d7';
+      ctx.fillRect(wx0 - 7, wy0 - 1, 3, 2);
+      ctx.fillRect(wx0 + 4, wy0 - 1, 3, 2);
+      ctx.fillRect(wx0 - 3, wy0 - 3, 6, 2);
+      ctx.fillRect(wx0 - 3, wy0 + 1, 6, 2);
+      ctx.fillStyle = '#a5f3fc';
+      ctx.fillRect(wx0 - 4, wy0 - 2, 8, 4);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(wx0 - 1, wy0 - 1, 2, 2);
+      // 疾行水面曳尾涟漪点
+      if (currSpd > 24 && !lowFx) {
+        const mAng = Math.atan2(kin.vy, kin.vx);
+        for (let k = 1; k <= 2; k++) {
+          const rx = Math.floor(wx0 - Math.cos(mAng) * k * 10);
+          const ry = Math.floor(wy0 - Math.sin(mAng) * k * 6);
+          ctx.strokeStyle = `rgba(186, 230, 253, ${(0.45 - k * 0.14).toFixed(2)})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(rx, ry, 7 + k * 2, 3 + k, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    } else {
+      this._drawPixelShadow(ctx, p.x, p.y + (isFlyingMount ? 16 : 12), mount ? 28 : (isDashing ? 24 : 20), mount ? 8 : (isDashing ? 5 : 6));
+    }
 
     // 120ms 顺滑连续冲刺破风流线特效
     if (isDashing && !this._a11y?.lowFx) {
@@ -2881,15 +2943,48 @@ export class PixelRenderer {
       }
     }
 
-    // 高境界修仙护体灵光环
-    if (p.realm >= 2) {
+    // 高境界修仙护体灵光环（化神期+ 升级为克制优雅的【鎏金紫微威压光环】，绝不刺眼花哨！）
+    if (isSovereignRealm) {
+      const rf = !!this._a11y?.reducedFlash;
+      const lowFx = !!this._a11y?.lowFx;
+      const sPulse = 0.5 + 0.5 * Math.sin(elapsed * (rf ? 1.5 : 2.6));
+      const rot = elapsed * 0.72;
+      ctx.save();
+      // 外层极轻紫微椭圆气环（克制低透明度，突出大能气度不抢戏）
+      ctx.strokeStyle = `rgba(192, 132, 252, ${(0.24 + sPulse * 0.12).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(Math.floor(p.x), Math.floor(p.y + 8), 21 + sPulse * 1.2, 9.5 + sPulse * 0.6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // 内层缓慢旋动鎏金断弧印环
+      ctx.strokeStyle = `rgba(226, 180, 88, ${(0.34 + sPulse * 0.16).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      for (let k = 0; k < 2; k++) {
+        const a0 = rot + k * Math.PI;
+        ctx.beginPath();
+        ctx.ellipse(Math.floor(p.x), Math.floor(p.y + 8), 16.5, 7.2, 0, a0, a0 + Math.PI * 0.62);
+        ctx.stroke();
+      }
+      // 4 粒极克制缓浮紫金星尘（低特效自动跳过）
+      if (!lowFx) {
+        for (let i = 0; i < 4; i++) {
+          const a = rot * 1.3 + (i * Math.PI) / 2;
+          const sx = Math.floor(p.x + Math.cos(a) * 18);
+          const sy = Math.floor(p.y - 6 + Math.sin(a * 0.8) * 9 - ((elapsed * 8 + i * 5) % 10));
+          ctx.globalAlpha = 0.45 + 0.15 * Math.sin(elapsed * 2.5 + i);
+          ctx.fillStyle = i % 2 === 0 ? '#e2b458' : '#c084fc';
+          ctx.fillRect(sx, sy, 2, 2);
+        }
+      }
+      ctx.restore();
+    } else if (p.realm >= 2 && !isWaterWalking) {
       const rPulse = 0.5 + 0.5 * Math.sin(elapsed * 4);
       ctx.strokeStyle = p.realm >= 5
-        ? `rgba(56, 249, 215, ${(0.55 + rPulse * 0.35).toFixed(2)})`
-        : `rgba(233, 196, 106, ${(0.5 + rPulse * 0.3).toFixed(2)})`;
-      ctx.lineWidth = 1.5;
+        ? `rgba(56, 249, 215, ${(0.45 + rPulse * 0.25).toFixed(2)})`
+        : `rgba(233, 196, 106, ${(0.42 + rPulse * 0.22).toFixed(2)})`;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(p.x, p.y + 8, 14 + rPulse * 1.5, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y + 8, 14 + rPulse * 1.4, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -3826,6 +3921,10 @@ export class PixelRenderer {
       }
     }
 
+    const isLungeWindup = (en.lungeTelegraph || 0) > 0 || !!en.lungeFlash;
+    const isFeared = !!(en.fearedByRealm || (en.fearTimer || 0) > 0 || en.moraleState === 'terrified');
+    const isStunned = (en.stunTimer || 0) > 0;
+
     if (hitF > 0) {
       ctx.save();
       ctx.translate(Math.floor(en.x), Math.floor(drawY + bob + dh));
@@ -3844,8 +3943,109 @@ export class PixelRenderer {
         ctx.fillStyle = '#fef08a';
         ctx.fillRect(hx0 - 2, hy0 - 2, 4, 4);
       }
+    } else if (isLungeWindup) {
+      // v3.2.2 智能怪物扑杀蓄力：压低俯身 + 鲜明红闪轮廓提示翻滚反杀！
+      const rf = !!this._a11y?.reducedFlash;
+      const lPulse = rf ? 0.42 : (0.35 + 0.40 * Math.abs(Math.sin(elapsed * 20)));
+      ctx.save();
+      ctx.translate(Math.floor(en.x), Math.floor(drawY + bob + dh));
+      ctx.scale(1.12, 0.87);
+      ctx.drawImage(spr, Math.floor(-dw / 2), -dh, dw, dh);
+      this._drawHitFlashSprite(ctx, spr, Math.floor(-dw / 2), -dh, dw, dh, '#ef4444', lPulse);
+      ctx.restore();
+    } else if (isFeared) {
+      // v3.2.2 化神威压惊恐畏退：微幅战栗偏移 + 淡紫金畏怯光晕！
+      const jx = Math.sin(elapsed * 28 + en.x) * 1.2;
+      ctx.drawImage(spr, Math.floor(en.x - dw / 2 + jx), Math.floor(drawY + bob), dw, dh);
     } else {
       ctx.drawImage(spr, Math.floor(en.x - dw / 2), Math.floor(drawY + bob), dw, dh);
+    }
+
+    // v3.2.2 智能怪物三类清晰战术反馈（红闪扑杀箭头 / 撞岩眩晕旋转金星 / 境界威压惊恐微光！）
+    if (isLungeWindup) {
+      const rf = !!this._a11y?.reducedFlash;
+      const maxL = Math.max(0.1, en.lungeTelegraphMax || 0.45);
+      const lProg = Math.max(0, Math.min(1, 1 - (en.lungeTelegraph || 0) / maxL));
+      const lAng = Number.isFinite(en.lungeDir) ? en.lungeDir : (Number.isFinite(en.facing) ? en.facing : 0);
+      const blink = !rf && (Math.floor(elapsed * 18) % 2 === 0);
+      ctx.save();
+      // 脚下猩红蓄力警示圈
+      ctx.strokeStyle = blink ? '#fef08a' : '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(Math.floor(en.x), Math.floor(en.y + 8), 14 + lProg * 4, 6 + lProg * 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // 沿扑杀方向伸出的锐利红金像素扑击箭头！
+      ctx.translate(Math.floor(en.x), Math.floor(en.y - 4));
+      ctx.rotate(lAng);
+      const tipX = Math.round(18 + lProg * 14);
+      ctx.fillStyle = '#090e16';
+      ctx.beginPath();
+      ctx.moveTo(tipX + 9, 0);
+      ctx.lineTo(tipX - 3, -7);
+      ctx.lineTo(tipX, -2);
+      ctx.lineTo(tipX - 9, -2);
+      ctx.lineTo(tipX - 9, 2);
+      ctx.lineTo(tipX, 2);
+      ctx.lineTo(tipX - 3, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = blink ? '#fef08a' : '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(tipX + 7, 0);
+      ctx.lineTo(tipX - 2, -5);
+      ctx.lineTo(tipX + 1, -1);
+      ctx.lineTo(tipX - 7, -1);
+      ctx.lineTo(tipX - 7, 1);
+      ctx.lineTo(tipX + 1, 1);
+      ctx.lineTo(tipX - 2, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    if (isStunned) {
+      // 撞岩自眩 / 震地眩晕：头顶 3 颗旋转金色晕眩像素星 + 淡金晕环！
+      const sx0 = Math.floor(en.x);
+      const sy0 = Math.floor(drawY + 2);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.ellipse(sx0, sy0, 12, 4.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let k = 0; k < 3; k++) {
+        const a = elapsed * 5.4 + (k * Math.PI * 2) / 3;
+        const px0 = Math.floor(sx0 + Math.cos(a) * 12);
+        const py0 = Math.floor(sy0 + Math.sin(a) * 4.2);
+        ctx.fillStyle = '#090e16';
+        ctx.fillRect(px0 - 2, py0 - 2, 5, 5);
+        ctx.fillStyle = k === 0 ? '#ffffff' : '#facc15';
+        ctx.fillRect(px0 - 2, py0, 5, 1);
+        ctx.fillRect(px0, py0 - 2, 1, 5);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(px0 - 1, py0 - 1, 3, 3);
+      }
+      ctx.restore();
+    }
+    if (isFeared) {
+      // 化神大能威压惊恐退避微光（淡紫金怯退底环 + 头侧战栗紫电小惊波）
+      const fPulse = 0.5 + 0.5 * Math.sin(elapsed * 7 + en.x * 0.05);
+      ctx.save();
+      ctx.strokeStyle = `rgba(192, 132, 252, ${(0.38 + fPulse * 0.25).toFixed(2)})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(Math.floor(en.x), Math.floor(en.y + 8), 13, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      const qx = Math.floor(en.x + (dw * 0.45));
+      const qy = Math.floor(drawY + 4 + Math.sin(elapsed * 14) * 1.5);
+      ctx.fillStyle = '#e9d5ff';
+      ctx.fillRect(qx, qy, 2, 4);
+      ctx.fillRect(qx, qy + 5, 2, 2);
+      ctx.fillStyle = '#a855f7';
+      ctx.fillRect(qx - 1, qy + 1, 1, 2);
+      ctx.restore();
     }
 
     // 六大势力攻城 Boss 前景动态特征武装与环绕神通（飞剑/齿轮雷弧/双肩重炮炉心/幽冥骷髅鬼火/八卦霓虹环/翡翠玉币）
@@ -5612,6 +5812,7 @@ export class PixelRenderer {
       const isSouthCliff = southTile && !hasMountainRock(southTile);
       if (rt === 'crystal_seam') return '#38f9d7';
       if (rt === 'copper_seam') return '#ea580c';
+      if (rt === 'coal_seam') return '#334155';
       if (rt === 'iron_seam') return '#94a3b8';
       if (rt === 'marble') return isSouthCliff ? '#6b7280' : '#9ca3af';
       if (rt === 'slate') return isSouthCliff ? '#262d38' : '#4b5563';

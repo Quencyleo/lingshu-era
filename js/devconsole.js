@@ -35,6 +35,8 @@ import * as AnatomyMod from './anatomy.js';
 import * as ScavengeModMod from './scavengeMod.js';
 import * as VehiclesMod from './vehicles.js';
 import * as ExpeditionsMod from './expeditions.js';
+import * as RealmPowersMod from './realmPowers.js';
+import * as EnemyAIMod from './enemyAI.js';
 
 const DEV_PASS = '070710';
 const SESSION_KEY = 'lingshu_dev_unlocked';
@@ -1685,6 +1687,85 @@ function actV32RiftBlessings() {
   return res;
 }
 
+function actV322RealmBreak() {
+  const g = ensureRunningGame();
+  if (!g) return null;
+  if (!g.tutorialDone && typeof g.skipTutorial === 'function') g.skipTutorial();
+  if (g.activeLayer !== 'surface') g.activeLayer = 'surface';
+
+  // 突破至元婴化灵（REALMS[5]）：直接解锁裂岩剑气、御剑凌波踏水、震地成渊、一剑断江开谷！
+  const targetRealm = Math.min(5, Math.max(3, (REALMS?.length || 6) - 1));
+  const rDef = REALMS?.[targetRealm] || { name: '元婴化灵', maxHp: 500, maxQi: 1200, reqCult: 1750 };
+  g.player.realm = Math.max(Number(g.player.realm) || 0, targetRealm);
+  delete g.player.realmIdx;
+  g.player.maxHp = Math.max(Number(g.player.maxHp) || 110, rDef.maxHp || 500);
+  g.player.maxQi = Math.max(Number(g.player.maxQi) || 100, rDef.maxQi || 1200);
+  g.player.hp = g.player.maxHp;
+  g.player.qi = g.player.maxQi;
+  g.player.cult = Math.max(Number(g.player.cult) || 0, rDef.reqCult || 1750);
+  g.player.downed = false;
+  g.player.downedTimer = 0;
+
+  const rpState = RealmPowersMod.ensureRealmPowerState?.(g);
+  if (rpState && rpState.cooldowns) rpState.cooldowns = {};
+
+  // 授予高阶灵剑以便配合连斩重击与 [R] 神通体验劈山/裂地/断江
+  if (EQUIPMENT.weapons?.flying_sword) {
+    if (!Array.isArray(g.ownedEquip)) g.ownedEquip = ['wood_sword', 'cloth_robe'];
+    if (!g.ownedEquip.includes('flying_sword')) g.ownedEquip.push('flying_sword');
+    if (Array.isArray(g.ownedWeapons) && !g.ownedWeapons.includes('flying_sword')) g.ownedWeapons.push('flying_sword');
+    g.player.weapon = 'flying_sword';
+  }
+
+  // 在主角周边可达空地刷出 1 支混合智能战术敌群（包抄尸傀 + 风筝枪手 + 破障重甲）
+  const world = g.worlds?.surface;
+  if (!g.enemies || typeof g.enemies !== 'object') g.enemies = { surface: [], cavern: [], siege: [] };
+  if (!Array.isArray(g.enemies.surface)) g.enemies.surface = [];
+  const p = g.player;
+  const squadSpecs = [
+    { typeId: 'zombie', dx: 150, dy: -48, arch: 'flanker' },
+    { typeId: 'zombie', dx: 165, dy: 52, arch: 'flanker' },
+    { typeId: 'raider', dx: 215, dy: -20, arch: 'skirmisher' },
+    { typeId: 'golem',  dx: 225, dy: 38, arch: 'charger' },
+  ];
+  let spawned = 0;
+  for (const sp of squadSpecs) {
+    let sx = p.x + sp.dx;
+    let sy = p.y + sp.dy;
+    if (world && typeof WorldMod.findReachableSpawn === 'function') {
+      const spot = WorldMod.findReachableSpawn(world, {
+        origin: { tx: Math.floor(p.x / TILE_SIZE), ty: Math.floor(p.y / TILE_SIZE) },
+        target: { tx: Math.floor(sx / TILE_SIZE), ty: Math.floor(sy / TILE_SIZE) },
+        minTiles: 3,
+        maxTiles: 9,
+        clearanceRadius: 0,
+        avoidRock: true,
+        isHostile: true,
+      });
+      if (spot && Number.isFinite(spot.tx) && Number.isFinite(spot.ty)) {
+        sx = spot.tx * TILE_SIZE + 16;
+        sy = spot.ty * TILE_SIZE + 16;
+      }
+    }
+    const en = EntitiesMod.createEnemy?.(sx, sy, sp.typeId, 1.0);
+    if (en) {
+      en.aggro = true;
+      EnemyAIMod.assignEnemyArchetype?.(en);
+      if (!en.aiArchetype) en.aiArchetype = sp.arch;
+      g.enemies.surface.push(en);
+      spawned++;
+    }
+  }
+
+  g.syncBackpack?.();
+  g.audio?.play?.('breakthrough') || g.audio?.play?.('gong');
+  g.effects?.push?.({ type: 'shockwave', x: p.x, y: p.y, radius: 180, life: 0.65, maxLife: 0.65, color: '#e2b458' });
+  g.toast?.(`[DEV] 已突破【${rDef.name}】！按 [R] 朝山/水/地施放劈山·断江·裂地，已刷出 ${spawned} 名智能战术敌群`, 'good');
+  closeDevConsole();
+  syncGameUi(g);
+  return { ok: true, realm: g.player.realm, spawned };
+}
+
 function openAuthModal() {
   injectStyles();
   if (authModalEl) {
@@ -1783,8 +1864,9 @@ function openPanel() {
       </div>
 
       <div>
-        <div class="ls-dev-group-title">第六境·极乐动作 · 肉鸽秘境 · 连斩狂热 (v3.2 联调)</div>
+        <div class="ls-dev-group-title">第六境·极乐动作 · 境界破地形 · 肉鸽秘境 (v3.2 联调)</div>
         <div class="ls-dev-grid">
+          <button class="ls-dev-btn jade full" id="lsDevBtnV322RealmBreak">⚡ 突破元婴期体验【劈山·裂地·断江】+ 智能战群</button>
           <button class="ls-dev-btn gold full" id="lsDevBtnV32RiftBlessings">⚡ 直入【上古肉鸽秘境】+ 3选1赐福 + 连斩狂热</button>
         </div>
       </div>
@@ -1887,6 +1969,7 @@ function openPanel() {
   el.querySelector('#lsDevBtnUnlock').addEventListener('click', actUnlockAll);
   el.querySelector('#lsDevBtnRes').addEventListener('click', actInjectResources);
   el.querySelector('#lsDevBtnPalace').addEventListener('click', actBuildPalaceAndPlan);
+  el.querySelector('#lsDevBtnV322RealmBreak').addEventListener('click', actV322RealmBreak);
   el.querySelector('#lsDevBtnV32RiftBlessings').addEventListener('click', actV32RiftBlessings);
   el.querySelector('#lsDevBtnV30MegaDescent').addEventListener('click', actV30MegaDescent);
   el.querySelector('#lsDevBtnV30VehicleBionics').addEventListener('click', actV30VehicleBionics);

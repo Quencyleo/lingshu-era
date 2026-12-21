@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=321" />
+  <link rel="stylesheet" href="css/style.css?v=322" />
 </head>
 <body>
   <!-- 主游戏画布 -->
@@ -165,6 +165,9 @@
       <button id="btnQuickRealm" class="quick-pill-btn realm hidden" title="踏入程序化肉鸽秘境（撤离/深入博弈，斩获秘境阵芯）">🌀 秘境</button>
     </div>
 
+    <!-- v3.2.2 右侧静默信函条（最多 3 封，零闪烁不暂停，想看再点） -->
+    <div id="pendingLetterStack" class="pending-letter-stack hidden"></div>
+
     <!-- 可折叠小地图抽屉（默认收起 hidden！） -->
     <div id="minimapDrawer" class="clock-drawer hidden">
       <canvas id="minimapCanvas" width="168" height="168"></canvas>
@@ -252,21 +255,21 @@
   <div id="modalBackdrop" class="modal-backdrop hidden">
     <div class="scroll-shell">
       <nav id="scrollFolderTabs" class="scroll-folder-tabs">
-        <button class="folder-tab" data-modal="inventory" title="随身背包与宗门仓库 [E]">🎒 背包</button>
-        <button class="folder-tab" data-modal="craft" title="炼丹锻造与装备 [I]">⚒️ 制作</button>
-        <button class="folder-tab" data-modal="build" title="营造天工与灵枢产线 [B]">🏗️ 营造</button>
-        <button class="folder-tab" data-modal="market" title="青云灵市与节气商路 [V]">💰 灵市</button>
-        <button class="folder-tab" data-modal="colony" title="宗门军团、门人与山海灵兽 [P]">👥 军团与门人</button>
-        <button class="folder-tab" data-modal="tech" title="科技、文明与修为三大演化树 [K]">🏛️ 演化三大树</button>
-        <button class="folder-tab" data-modal="worldmap" title="九州舆图与诸天星海征伐 [M]">🌌 诸天星图</button>
-        <button class="folder-tab" data-modal="oracle" title="天道灵智与本地GPT设置 [G]">🧠 天道与设置</button>
+        <button class="folder-tab" data-modal="inventory" title="随身背包 [E]">背包</button>
+        <button class="folder-tab" data-modal="craft" title="锻造与炼丹 [I]">制作</button>
+        <button class="folder-tab" data-modal="build" title="宗门营造 [B]">营造</button>
+        <button class="folder-tab" data-modal="market" title="青云灵市 [V]">灵市</button>
+        <button class="folder-tab" data-modal="colony" title="宗门门人与军团 [P]">门人</button>
+        <button class="folder-tab" data-modal="tech" title="科技、文明与修为演化树 [K]">演化</button>
+        <button class="folder-tab" data-modal="worldmap" title="九州舆图与诸天星图 [M]">星图</button>
+        <button class="folder-tab" data-modal="oracle" title="天道问策与系统设置 [G]">设置</button>
       </nav>
       <div id="modalWindow" class="modal-window">
         <div class="modal-header">
-          <h2 id="modalTitle">宗门百宝卷轴</h2>
+          <h2 id="modalTitle">宗门卷轴</h2>
           <div id="modalTabs" class="modal-tabs"></div>
           <div class="modal-header-right">
-            <button id="btnModalCodex" class="modal-codex-btn" title="查阅《万象录》玩法与快捷键 [H]">📖 万象录</button>
+            <button id="btnModalCodex" class="modal-codex-btn" title="查阅万象录与快捷键 [H]">万象录</button>
             <button id="btnCloseModal" class="modal-close" title="关闭 [Esc]">✕</button>
           </div>
         </div>
@@ -355,8 +358,8 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=321"></script>
-  <script type="module" src="js/devconsole.js?v=321"></script>
-  <script type="module" src="js/feedback.js?v=321"></script>
+  <script type="module" src="js/game.js?v=322"></script>
+  <script type="module" src="js/devconsole.js?v=322"></script>
+  <script type="module" src="js/feedback.js?v=322"></script>
 </body>
 </html>

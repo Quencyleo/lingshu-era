@@ -52,6 +52,7 @@ import * as ScavengeMod from './scavengeMod.js';
 import * as Vehicles from './vehicles.js';
 import * as Multiplayer from './multiplayer.js';
 import * as Expeditions from './expeditions.js';
+import * as RealmPowers from './realmPowers.js';
 import { playOpeningPrologue, openPrologueReplay } from './intro.js';
 
 const MODAL_LABELS = {
@@ -82,8 +83,10 @@ export class UIManager {
     this.currentTab = null;
     this.selectedSettlementId = 'qingyun';
     this.invFilter = 'all';
+    this.invSearch = '';
     this.selectedInvItem = null;
     this.selectedBackpackIdx = null;
+    this._invSwapSourceIdx = null;
     this.questCollapsed = false;
     this.minimapOpen = false;
     this.logOpen = false;
@@ -111,6 +114,7 @@ export class UIManager {
     this._lastRiftRibbonSig = '';
     this._lastRiftVictorySig = '';
     this._dismissedRiftVictoryKey = '';
+    this._lastPendingLettersSig = '';
     this._lastDownedSig = '';
     this._lastBlessingSig = '';
     this.radialWheelOpen = false;
@@ -425,7 +429,7 @@ export class UIManager {
     this.renderHotbar();
   }
 
-  // 限制同时最多展示 2 条纤细木牌提示，保持视野开阔
+  // 限制同时最多展示 2 条克制轻提示，2.2s 自动淡出，保持视野通透
   toast(msg, kind = '') {
     const box = document.getElementById('toastContainer');
     if (!box) return;
@@ -439,37 +443,103 @@ export class UIManager {
     setTimeout(() => {
       el.style.opacity = '0';
       setTimeout(() => el.remove(), 220);
-    }, 3000);
+    }, 2200);
   }
 
+  // v3.2.2 克制解锁提示：收束为单条轻提示，不再弹大横幅遮挡视野
   showUnlockBanner(ch, { newlyUnlocked = [], completedAll = false, skipped = false } = {}) {
     const el = document.getElementById('unlockBanner');
-    if (!el) return;
-    if (this._unlockBannerTimer) clearTimeout(this._unlockBannerTimer);
+    if (el) el.classList.add('hidden');
+    if (this._unlockBannerTimer) {
+      clearTimeout(this._unlockBannerTimer);
+      this._unlockBannerTimer = null;
+    }
 
     const names = ch?.unlockNames?.length
       ? ch.unlockNames.join(' · ')
       : newlyUnlocked.map(k => MODAL_LABELS[k] || k).slice(0, 4).join(' · ');
 
     if (completedAll) {
-      el.className = 'unlock-banner sandbox';
-      el.innerHTML = `
-        <div class="unlock-banner-tag">${skipped ? '✦ 自由沙盒模式已开启 ✦' : '✦ 五章宗门启蒙圆满 ✦'}</div>
-        <div class="unlock-banner-title">诸天万象 · 全面解封</div>
-        <div class="unlock-banner-sub">${skipped ? '所有宗门营造、天工灵网、演化大道与诸天星图已就绪！' : `完成【${this._esc(ch?.shortTitle || '启蒙')}】！解锁：${this._esc(names || '自由沙盒')}`}</div>
-      `;
-    } else {
-      el.className = 'unlock-banner';
-      el.innerHTML = `
-        <div class="unlock-banner-tag">✦ 启蒙突破 · 新境开启 ✦</div>
-        <div class="unlock-banner-title">${this._esc(ch?.title || '新系统已解锁')}</div>
-        <div class="unlock-banner-sub">已显现：${this._esc(names)}</div>
-      `;
+      const msg = skipped
+        ? '自由沙盒已开启 · 全系统功能就绪'
+        : `启蒙圆满 · 已解锁 ${names || '全部功能'}`;
+      this.toast(msg, 'good');
+    } else if (names) {
+      this.toast(`新功能解锁 · ${names}`, 'good');
+    } else if (ch?.title) {
+      this.toast(`阶段达成 · ${ch.title}`, 'good');
     }
-    el.classList.remove('hidden');
-    this._unlockBannerTimer = setTimeout(() => {
-      el.classList.add('hidden');
-    }, 4200);
+  }
+
+  // v3.2.2 右侧静默信函条（最多 3 条哑光胶囊，零闪烁零暂停，玩家想看再点）
+  renderPendingLetters() {
+    const g = this.game;
+    const stack = document.getElementById('pendingLetterStack');
+    if (!stack) return;
+    const raw = (g.running && Array.isArray(g.pendingLetters)) ? g.pendingLetters.slice(0, 3) : [];
+    if (raw.length === 0) {
+      if (this._lastPendingLettersSig !== '') {
+        this._lastPendingLettersSig = '';
+        stack.innerHTML = '';
+      }
+      stack.classList.add('hidden');
+      return;
+    }
+    const sig = raw.map((it, idx) => `${it?.uid || it?.id || idx}:${it?.title || it?.event?.title || ''}`).join('|');
+    if (this._lastPendingLettersSig === sig) {
+      stack.classList.remove('hidden');
+      return;
+    }
+    this._lastPendingLettersSig = sig;
+    stack.innerHTML = '';
+    for (const item of raw) {
+      if (!item) continue;
+      const uid = item.uid || item.id || '';
+      const rawTitle = String(item.title || item.event?.title || '宗门来信').replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '').trim();
+      const shortTitle = rawTitle.length > 10 ? rawTitle.slice(0, 10) : (rawTitle || '宗门来信');
+      const pill = document.createElement('div');
+      pill.className = 'pending-letter-pill';
+      pill.dataset.letterUid = uid;
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'pending-letter-open';
+      openBtn.title = `点击查阅：${rawTitle}`;
+      openBtn.innerHTML = `<span class="pending-letter-tag">信</span><span class="pending-letter-title">${this._esc(shortTitle)}</span>`;
+      openBtn.addEventListener('click', () => {
+        if (typeof Strategy.openPendingLetter === 'function') {
+          Strategy.openPendingLetter(g, uid);
+        } else {
+          const arr = Array.isArray(g.pendingLetters) ? g.pendingLetters : [];
+          const i = arr.findIndex(x => (x?.uid || x?.id) === uid);
+          const picked = i >= 0 ? arr.splice(i, 1)[0] : item;
+          if (picked?.event) this.showStoryEvent(picked.event);
+        }
+        this._lastPendingLettersSig = '';
+        this.renderPendingLetters();
+      });
+
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'pending-letter-close';
+      dismissBtn.title = '忽略此信';
+      dismissBtn.textContent = '×';
+      dismissBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (typeof Strategy.dismissPendingLetter === 'function') {
+          Strategy.dismissPendingLetter(g, uid);
+        } else if (Array.isArray(g.pendingLetters)) {
+          const i = g.pendingLetters.findIndex(x => (x?.uid || x?.id) === uid);
+          if (i >= 0) g.pendingLetters.splice(i, 1);
+        }
+        this._lastPendingLettersSig = '';
+        this.renderPendingLetters();
+      });
+
+      pill.append(openBtn, dismissBtn);
+      stack.appendChild(pill);
+    }
+    stack.classList.remove('hidden');
   }
 
   highlightUnlockedKeys(keys = []) {
@@ -760,6 +830,38 @@ export class UIManager {
     const canBreak = showRealmAndQi && p.realm < REALMS.length - 1 && p.cult >= realmDef.reqCult;
     document.getElementById('btnBreakthrough')?.classList.toggle('hidden', !canBreak);
 
+    // v3.2.2 筑基期起在右下境界条旁轻显极简哑光 [R] 境界神通小钮（Day-1 凡胎期严格隐藏）
+    const vitalDock = document.getElementById('vitalBars');
+    if (vitalDock) {
+      let rpBtn = vitalDock.querySelector('[data-action="realm-power"]');
+      if (!rpBtn) {
+        rpBtn = document.createElement('button');
+        rpBtn.type = 'button';
+        rpBtn.id = 'btnRealmPowerQuick';
+        rpBtn.dataset.action = 'realm-power';
+        rpBtn.className = 'vbars-realm-pill hidden';
+        rpBtn.style.cssText = 'background:rgba(20,24,32,0.92);border:1px solid rgba(226,180,88,0.48);color:#e2b458;border-radius:5px;padding:3px 8px;font-size:11px;font-weight:600;white-space:nowrap;cursor:pointer;';
+        rpBtn.addEventListener('click', () => g.castSmartRealmPower?.());
+        const frame = vitalDock.querySelector('.vbars-frame');
+        if (frame) vitalDock.insertBefore(rpBtn, frame);
+        else vitalDock.appendChild(rpBtn);
+      }
+      const realmIdx = RealmPowers.getPlayerRealmIdx?.(g) || 0;
+      const showRp = g.running && realmIdx >= 1;
+      rpBtn.classList.toggle('hidden', !showRp);
+      if (showRp) {
+        const actives = RealmPowers.getActiveRealmPowers?.(g) || [];
+        const readyAny = actives.some(pw => pw.ready);
+        const minCd = actives.length ? Math.min(...actives.map(pw => Number(pw.cd || 0))) : 0;
+        const label = (!readyAny && minCd > 0.1) ? `[R] 神通 ${Math.ceil(minCd)}s` : '[R] 境界神通';
+        if (rpBtn.textContent !== label) rpBtn.textContent = label;
+        rpBtn.style.borderColor = readyAny ? 'rgba(226,180,88,0.55)' : 'rgba(255,255,255,0.12)';
+        rpBtn.style.color = readyAny ? '#e2b458' : '#9aa6b8';
+        const names = (RealmPowers.getUnlockedRealmPowers?.(g) || []).map(pw => pw.name).join(' · ');
+        rpBtn.title = `按 [R] 朝鼠标方向施放境界神通（已解锁：${names || '裂岩剑气'}）`;
+      }
+    }
+
     // 3. 左上角：极简折叠目标羊皮条 + 攻城/矿洞/血月/状态微条
     this._renderQuestBox();
 
@@ -933,6 +1035,7 @@ export class UIManager {
     }
     this._updateV30HudStrips();
     this._updateV32Hud();
+    this.renderPendingLetters();
     this._updateInteractionPrompt();
     const hint = document.getElementById('contextHintBar');
     if (hint) {
@@ -1184,7 +1287,7 @@ export class UIManager {
       btn.classList.toggle('active', this.currentModal === key);
       btn.classList.toggle('just-unlocked', this._justUnlocked.has(key));
       if (key === 'tech') {
-        btn.textContent = daoEarlyOpen ? '☯️ 修为大道' : '🏛️ 演化三大树';
+        btn.textContent = daoEarlyOpen ? '修为' : '演化';
       }
     });
   }
@@ -1217,6 +1320,7 @@ export class UIManager {
     this.currentModal = name;
     this.currentTab = tab;
     this.selectedBackpackIdx = null;
+    this._invSwapSourceIdx = null;
     this._saveCenterConfirm = null;
     this._pauseConfirmTitle = false;
     // 打开卷轴时立即隐藏解锁横幅，绝不遮挡顶部标题栏
@@ -1240,6 +1344,7 @@ export class UIManager {
     this.currentModal = null;
     this.currentTab = null;
     this.selectedBackpackIdx = null;
+    this._invSwapSourceIdx = null;
     this._saveCenterConfirm = null;
     this._pauseConfirmTitle = false;
     this._lastModalRenderKey = null;
@@ -1267,24 +1372,26 @@ export class UIManager {
     const shouldResetScroll = renderKey !== this._lastModalRenderKey;
     tabsEl.innerHTML = '';
     bodyEl.innerHTML = '';
+    bodyEl.classList.remove('inv2-modal-body');
 
     if (name === 'inventory') {
-      titleEl.textContent = '🎒 随身行囊 & 宗门仓库';
+      titleEl.textContent = '随身背包';
       const tabs = [
-        ['grid', '🎒 行囊与快捷栏 (点击交换)'],
-        ['warehouse', '📦 宗门总仓库与装备槽'],
+        ['grid', '行囊'],
+        ['warehouse', '仓库与装备'],
       ];
       this.currentTab = this.currentTab || 'grid';
       this._renderTabs(tabsEl, tabs);
+      if (this.currentTab === 'grid') bodyEl.classList.add('inv2-modal-body');
       this._renderInventoryBody(bodyEl, this.currentTab);
     } else if (name === 'build') {
-      titleEl.textContent = '🏗️ 宗门营造与天工产线';
+      titleEl.textContent = '宗门营造';
       const tabs = [
-        ['factory', '⚙️ 天工灵枢产线'],
-        ['survival', '🔥 薪火与农耕'],
-        ['colony', '🏛️ 宗门殿宇'],
-        ['defense', '🛡️ 镇魔城防'],
-        ['wonder', '🌌 传世奇观'],
+        ['factory', '产线'],
+        ['survival', '农耕'],
+        ['colony', '殿宇'],
+        ['defense', '城防'],
+        ['wonder', '奇观'],
       ];
       const showMegaTab = !!(
         this.game._devGodMode
@@ -1292,18 +1399,18 @@ export class UIManager {
         || (this.game.megastructures?.structures?.length > 0)
         || (this.game.megastructures?.wrecks?.length > 0)
       );
-      if (showMegaTab) tabs.push(['mega', '🚀 巨构与移山']);
+      if (showMegaTab) tabs.push(['mega', '巨构']);
       if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'factory';
       this._renderTabs(tabsEl, tabs);
       if (this.currentTab === 'mega') this._renderMegastructuresBody(bodyEl);
       else this._renderBuildBody(bodyEl, this.currentTab);
     } else if (name === 'craft') {
-      titleEl.textContent = '⚒️ 锻造炼丹与神兵法宝';
+      titleEl.textContent = '锻造与炼丹';
       const tabs = [
-        ['recipes', '⚗️ 炼丹与工坊合成'],
-        ['weapons', '⚔️ 武器法宝'],
-        ['armors', '🛡️ 护甲饰品'],
-        ['bag', '🎒 随身服用'],
+        ['recipes', '合成'],
+        ['weapons', '武器'],
+        ['armors', '护甲'],
+        ['bag', '服用'],
       ];
       const showAnatomyTab = !!(
         this.game._devGodMode
@@ -1317,8 +1424,8 @@ export class UIManager {
         || this.game.isUnlocked('scavenge_mod')
         || (this.game.scavengeMod && Object.keys(this.game.scavengeMod.modsByEquip || {}).length > 0)
       );
-      if (showAnatomyTab) tabs.push(['anatomy', '🫀 伤病·义体·血脉']);
-      if (showModTab) tabs.push(['modding', '🔧 拆解与武器改装']);
+      if (showAnatomyTab) tabs.push(['anatomy', '义体']);
+      if (showModTab) tabs.push(['modding', '改装']);
       if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'recipes';
       this._renderTabs(tabsEl, tabs);
       if (this.currentTab === 'anatomy') this._renderAnatomyBody(bodyEl);
@@ -1326,20 +1433,20 @@ export class UIManager {
       else this._renderCraftBody(bodyEl, this.currentTab);
     } else if (name === 'tech') {
       const fullTech = this.game.isUnlocked('tech');
-      titleEl.textContent = fullTech ? '🏛️ 科技 · 文明 · 修为三大演化树' : '☯️ 修为大道树与图鉴';
+      titleEl.textContent = fullTech ? '演化树' : '修为大道';
       const tabs = fullTech
         ? [
-            ['tree', '🌳 科技演化树'],
-            ['era', '🏛️ 文明发展阶段树'],
-            ['dao', '☯️ 修为大道树'],
-            ['policies', '⚖️ 宗门国策槽'],
-            ['achievements', '🏆 宗门成就'],
-            ['bestiary', '👹 妖魔图鉴'],
+            ['tree', '科技'],
+            ['era', '文明'],
+            ['dao', '修为'],
+            ['policies', '国策'],
+            ['achievements', '成就'],
+            ['bestiary', '图鉴'],
           ]
         : [
-            ['dao', '☯️ 修为大道树'],
-            ['achievements', '🏆 宗门成就'],
-            ['bestiary', '👹 妖魔图鉴'],
+            ['dao', '修为'],
+            ['achievements', '成就'],
+            ['bestiary', '图鉴'],
           ];
       if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) {
         this.currentTab = fullTech ? 'tree' : 'dao';
@@ -1349,11 +1456,11 @@ export class UIManager {
       else if (this.currentTab === 'bestiary') this._renderBestiaryBody(bodyEl);
       else this._renderTechBody(bodyEl, this.currentTab);
     } else if (name === 'colony') {
-      titleEl.textContent = '👥 宗门军团、门人与山海灵兽';
+      titleEl.textContent = '宗门门人';
       const tabs = [
-        ['army', '⚔️ 天工军团整编'],
-        ['disciples', '👥 门人分工与交谈'],
-        ['beasts', '🐉 山海灵兽契约'],
+        ['army', '军团'],
+        ['disciples', '门人'],
+        ['beasts', '灵兽'],
       ];
       const showVehiclesTab = !!(
         this.game._devGodMode
@@ -1365,59 +1472,59 @@ export class UIManager {
         || this.game.isUnlocked('orbital_ship')
         || this.game.vehicles?.orbitalShip?.unlocked
       );
-      if (showVehiclesTab) tabs.push(['vehicles', '🚗 战车拼装车库']);
-      if (showOrbitalTab) tabs.push(['orbital', '🛸 巡天母舰船坞']);
+      if (showVehiclesTab) tabs.push(['vehicles', '战车']);
+      if (showOrbitalTab) tabs.push(['orbital', '母舰']);
       if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'army';
       this._renderTabs(tabsEl, tabs);
       if (this.currentTab === 'vehicles') this._renderVehicleGarageBody(bodyEl);
       else if (this.currentTab === 'orbital') this._renderOrbitalShipyardBody(bodyEl);
       else this._renderColonyBody(bodyEl, this.currentTab);
     } else if (name === 'worldmap') {
-      titleEl.textContent = '🗺️ 九州舆图 · 诸天星海与秘境';
+      titleEl.textContent = '九州星图';
       this._renderWorldMapBody(bodyEl);
     } else if (name === 'realm') {
-      titleEl.textContent = '🌀 程序化肉鸽秘境 · 撤离与深入博弈';
+      titleEl.textContent = '上古秘境';
       this._renderRealmPortalBody(bodyEl);
     } else if (name === 'caravan') {
-      titleEl.textContent = '🐪 来访行商车队 · 限定稀珍与高价收购';
+      titleEl.textContent = '行商车队';
       this._renderCaravanBody(bodyEl);
     } else if (name === 'market') {
-      titleEl.textContent = '💰 青云灵市（动态节气商行）';
+      titleEl.textContent = '青云灵市';
       const tabs = [
-        ['buy', '📥 采购种子与物资'],
-        ['sell', '📤 出售物资变现'],
+        ['buy', '采购'],
+        ['sell', '出售'],
       ];
       this.currentTab = this.currentTab || 'buy';
       this._renderTabs(tabsEl, tabs);
       this._renderMarketBody(bodyEl, this.currentTab);
     } else if (name === 'oracle') {
-      titleEl.textContent = '🧠 天道灵智 · 本地GPT与系统设置';
+      titleEl.textContent = '系统与设置';
       const tabs = [
-        ['chat', '✨ 问策天道灵智'],
-        ['settings', '⚙️ 系统设置、无障碍与本地GPT'],
+        ['chat', '天道问策'],
+        ['settings', '系统设置'],
       ];
       this.currentTab = this.currentTab || 'chat';
       this._renderTabs(tabsEl, tabs);
       this._renderOracleBody(bodyEl, this.currentTab);
     } else if (name === 'saves') {
-      titleEl.textContent = '💾 宗门存读档中心（6 槽位）';
+      titleEl.textContent = '存读档中心';
       this._renderSaveCenterBody(bodyEl);
     } else if (name === 'coop') {
-      titleEl.textContent = '🌐 联机共修房间（免费实时同游 · 最多 8 人）';
+      titleEl.textContent = '多人联机';
       this._renderCoopModalBody(bodyEl);
     } else if (name === 'pause') {
-      titleEl.textContent = '⚙️ 宗门系统菜单';
+      titleEl.textContent = '系统菜单';
       this._renderPauseBody(bodyEl);
     } else if (name === 'quickload') {
-      titleEl.textContent = '↺ 快速读档确认 [F8]';
+      titleEl.textContent = '快速读档';
       this._renderQuickLoadConfirmBody(bodyEl);
     } else if (name === 'codex') {
-      titleEl.textContent = '📖 万象录 · 灵域法则、妖魔图鉴与成就';
+      titleEl.textContent = '万象录';
       const tabs = [
-        ['pillars', '📚 灵域修仙与天工循环'],
-        ['controls', '⌨️ 键鼠与手柄操作'],
-        ['bestiary', '👹 妖魔图鉴'],
-        ['achievements', '🏆 宗门成就墙'],
+        ['pillars', '玩法循环'],
+        ['controls', '操作说明'],
+        ['bestiary', '妖魔图鉴'],
+        ['achievements', '宗门成就'],
       ];
       this.currentTab = this.currentTab || 'pillars';
       this._renderTabs(tabsEl, tabs);
@@ -1498,64 +1605,231 @@ export class UIManager {
     return text || '灵域珍藏物资。';
   }
 
-  // ===== [E] 随身行囊（第一行同步底部快捷栏，双点任意两格即刻交换！） & 宗门总仓库 =====
+  _getSlotInvCategory(entry) {
+    if (!entry) return 'mat';
+    if (entry.type === 'weapon' || entry.type === 'tool') return 'weapon';
+    if (entry.type === 'build') return 'mat';
+    const def = ITEMS[entry.id];
+    const cat = def?.cat || '';
+    if (cat === 'combat' || cat === 'scroll' || cat === 'mod' || cat === 'tool' || cat === 'boss') return 'weapon';
+    if (cat === 'med' || cat === 'pill') return 'med';
+    if (cat === 'seed' || cat === 'crop' || cat === 'food') return 'farm';
+    if (cat === 'bionic') return 'bionic';
+    if (cat === 'vehicle' || cat === 'orbital') return 'vehicle';
+    return 'mat';
+  }
+
+  _getInvShortName(entry, info) {
+    if (!entry) return '';
+    const SMART_SHORT = {
+      seed_rice: '灵稻种',
+      seed_lingzhi: '灵芝种',
+      seed_cyberwheat: '灵麦种',
+      seed_icelotus: '寒莲种',
+      seed_bloodginseng: '血参种',
+      seed_peach: '蟠桃种',
+      seed_starflower: '星花种',
+      seed_quantumshroom: '菌孢',
+      cyberwheat: '光伏麦',
+      bloodginseng: '赤血参',
+      quantum_shroom: '量子菌',
+      quantum_stew: '灵菌羹',
+      iced_americano_qi: '灵冰美',
+      hemostatic_bandage: '止血绷',
+      antiseptic_elixir: '解毒丹',
+      mech_repair_kit: '机甲修',
+      bionic_night_eye: '夜视瞳',
+      bionic_exo_tendon: '外骨腱',
+      bionic_em_shield: '偏转盾',
+      bionic_stealth_dampener: '消音芯',
+      bionic_neural_overclock: '超频芯',
+      bionic_dantian_cell: '核电池',
+      bionic_nano_hemostat: '止血腺',
+      bionic_portable_furnace: '便携炉',
+      mod_silencer: '消音器',
+      mod_ext_mag: '扩弹匣',
+      mod_accel_barrel: '加速管',
+      mod_rune_scope: '灵瞄具',
+      mod_qi_tassel: '聚灵穗',
+      veh_chassis: '战车架',
+      veh_engine: '灵引擎',
+      veh_armor: '装甲板',
+      veh_turret: '自动炮',
+      veh_cargo: '工坊舱',
+      rocket_module: '运载箭',
+      ship_hull: '舰桥舱',
+      warp_engine: '曲率堆',
+      orbital_lance: '光矛舱',
+      bio_dome: '空投舱',
+    };
+    if (entry.type === 'item' && SMART_SHORT[entry.id]) return SMART_SHORT[entry.id];
+    const full = String(info?.name || entry.id || '');
+    if (full.length <= 5) return full;
+    if (full.endsWith('种子')) return full.slice(0, 3) + '种';
+    if (full.endsWith('种')) return full.slice(0, 4) + '种';
+    if (full.endsWith('芯片')) return full.slice(0, 4);
+    return full.slice(0, 5);
+  }
+
+  _getInvCatLabel(catKey) {
+    const MAP = {
+      weapon: '武器与战术',
+      med: '医疗与丹药',
+      farm: '农产与食粮',
+      mat: '基础材料',
+      bionic: '灵枢义体',
+      vehicle: '载具与星舰',
+    };
+    return MAP[catKey] || '物资';
+  }
+
+  // ===== [E] 极简护眼双栏背包（左分类筛选8列网格 + 右固定268px常驻详情操作栏） =====
   _renderInventoryBody(bodyEl, tab) {
     const g = this.game;
     g.syncBackpack?.();
     const wh = this._getWarehouseStats();
 
     if (tab === 'grid') {
-      const topBar = document.createElement('div');
-      topBar.className = 'inv-filter-row';
-      const tip = document.createElement('div');
-      tip.className = 'inv-swap-tip';
-      tip.innerHTML = this.selectedBackpackIdx !== null
-        ? `✨ 已选中第 <b>${this.selectedBackpackIdx + 1}</b> 格 — <b>点击任意另一格即可交换位置</b>（亦可直接拖拽任意物品格！）`
-        : `💡 <b>第一行 (1–0) 即底部快捷栏</b>：支持<b>直接拖拽</b>或<b>双点两格交换</b>，武器/重炮/法诀卷轴/种子/工具可自由摆放在任意格！`;
+      const CATS = [
+        ['all', '全部'],
+        ['weapon', '武器'],
+        ['med', '医疗'],
+        ['farm', '农产'],
+        ['mat', '材料'],
+        ['bionic', '义体'],
+        ['vehicle', '载具'],
+      ];
+      if (!CATS.some(([k]) => k === this.invFilter)) this.invFilter = 'all';
 
-      const rightTools = document.createElement('div');
-      rightTools.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;';
+      const wrap = document.createElement('div');
+      wrap.className = 'inv2-wrap';
+
+      // 1) 顶部极简单行工具栏：7分类筛选 + 搜索框 + 整理 + 已存N种
+      const toolbar = document.createElement('div');
+      toolbar.className = 'inv2-toolbar';
+
+      const catGroup = document.createElement('div');
+      catGroup.className = 'inv2-cats';
+      const catBtns = new Map();
+      for (const [k, label] of CATS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `inv2-cat-btn ${this.invFilter === k ? 'active' : ''}`;
+        btn.dataset.cat = k;
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          this.invFilter = k;
+          for (const [ck, cb] of catBtns) cb.classList.toggle('active', ck === k);
+          refreshView();
+        });
+        catBtns.set(k, btn);
+        catGroup.appendChild(btn);
+      }
+
+      const tools = document.createElement('div');
+      tools.className = 'inv2-tools';
+
+      const searchInput = document.createElement('input');
+      searchInput.type = 'search';
+      searchInput.className = 'inv2-search';
+      searchInput.placeholder = '搜索...';
+      searchInput.value = this.invSearch || '';
+      searchInput.setAttribute('aria-label', '搜索背包物品');
+      searchInput.addEventListener('input', () => {
+        this.invSearch = searchInput.value;
+        refreshView();
+      });
+
       const sortBtn = document.createElement('button');
-      sortBtn.className = 'btn-secondary btn-sm';
-      sortBtn.textContent = '✨ 整理行囊';
+      sortBtn.type = 'button';
+      sortBtn.className = 'btn-secondary btn-sm inv2-sort-btn';
+      sortBtn.textContent = '整理';
       sortBtn.addEventListener('click', () => {
         g.sortBackpackStorage();
+        this._invSwapSourceIdx = null;
         this.selectedBackpackIdx = null;
-        this.renderModal();
+        refreshView();
       });
-      const capPill = document.createElement('div');
-      capPill.className = 'inv-capacity-pill mono';
-      capPill.textContent = `📦 库容 ${wh.totalItems}/${wh.capacity} · ${wh.uniqueTypes} 类`;
-      rightTools.append(sortBtn, capPill);
-      topBar.append(tip, rightTools);
-      bodyEl.appendChild(topBar);
 
-      const bp = g.backpackSlots || [];
-      const totalSlots = Math.max(30, Math.ceil(bp.length / 10) * 10);
+      const countEl = document.createElement('span');
+      countEl.className = 'inv2-count mono';
+
+      tools.append(searchInput, sortBtn, countEl);
+      toolbar.append(catGroup, tools);
+
+      // 2) 上方极简 1–0 快捷栏（无外层黄框套娃，仅用细底分隔线）
+      const hotbarStrip = document.createElement('div');
+      hotbarStrip.className = 'inv2-hotbar-strip';
+      const hotbarHead = document.createElement('div');
+      hotbarHead.className = 'inv2-strip-head';
+      hotbarHead.innerHTML = '<span>快捷栏 1–0</span><span class="inv2-strip-hint">拖拽可与下方行囊互换</span>';
+      const hotbarGrid = document.createElement('div');
+      hotbarGrid.className = 'inv2-hotbar-grid';
+      hotbarStrip.append(hotbarHead, hotbarGrid);
+
+      // 3) 下方双栏主体：左 8 列独立滚动网格 + 右固定 268px 常驻详情栏
+      const mainRow = document.createElement('div');
+      mainRow.className = 'inv2-main';
+      const gridPane = document.createElement('div');
+      gridPane.className = 'inv2-grid-pane';
+      const gridEl = document.createElement('div');
+      gridEl.className = 'inv2-grid';
+      gridPane.appendChild(gridEl);
+
+      const inspPane = document.createElement('aside');
+      inspPane.className = 'inv2-inspector';
+      mainRow.append(gridPane, inspPane);
+
+      wrap.append(toolbar, hotbarStrip, mainRow);
+      bodyEl.appendChild(wrap);
+
+      const moveSlotToHotbar = (fromIdx) => {
+        const slots = g.backpackSlots || [];
+        if (fromIdx < 0 || fromIdx >= slots.length || !slots[fromIdx]) return;
+        let target = -1;
+        for (let i = 0; i < 10; i++) {
+          if (!slots[i]) { target = i; break; }
+        }
+        if (target < 0) {
+          target = (g.activeHotbar >= 0 && g.activeHotbar < 10) ? g.activeHotbar : 9;
+        }
+        g.swapBackpackSlots(fromIdx, target);
+        this.selectedBackpackIdx = target;
+        this._invSwapSourceIdx = null;
+        g.audio?.play?.('click');
+        refreshView();
+      };
 
       const makeSlotEl = (idx, isHotbarRow) => {
+        const bp = g.backpackSlots || [];
         const entry = bp[idx] || null;
         const info = entry ? g.getSlotDisplayInfo(entry) : null;
-        const isSwapSel = this.selectedBackpackIdx === idx;
-        const isEquippedRow1 = isHotbarRow && g.activeHotbar === idx;
+        const isSelected = this.selectedBackpackIdx === idx;
+        const isSwapSrc = this._invSwapSourceIdx === idx;
+        const isHeld = isHotbarRow && g.activeHotbar === idx;
         const keyTxt = isHotbarRow ? (idx === 9 ? '0' : String(idx + 1)) : '';
+        const shortLbl = entry ? this._getInvShortName(entry, info) : '';
 
         const el = document.createElement('div');
-        el.className = `bp-slot ${isHotbarRow ? 'bp-row1' : ''} ${!entry ? 'empty' : ''} ${isSwapSel ? 'swap-selected' : ''} ${isEquippedRow1 ? 'active-held' : ''}`;
-        el.title = entry ? `${info?.name || entry.id}${info?.count != null ? ` ×${info.count}` : ''}（点击选中/交换）` : '空行囊格（点击可将已选中物品移入此格）';
+        el.className = `inv2-slot ${isHotbarRow ? 'is-hotbar' : ''} ${!entry ? 'empty' : ''} ${isSelected ? 'selected' : ''} ${isSwapSrc ? 'swap-src' : ''} ${isHeld ? 'held' : ''}`;
+        el.dataset.slotIdx = String(idx);
+        el.draggable = !!entry;
+        el.title = entry
+          ? `${info?.name || entry.id}${info?.count != null ? ` ×${info.count}` : ''}`
+          : (isHotbarRow ? `快捷栏 ${keyTxt}` : '空行囊格');
+
         if (entry && info) {
+          const iconClass = isHotbarRow ? 'px-icon-hotbar' : 'px-icon-inv';
           el.innerHTML = `
-            ${keyTxt ? `<span class="bp-key">${keyTxt}</span>` : ''}
-            ${info.count != null ? `<span class="bp-qty">${info.count}</span>` : ''}
-            ${this._pxIconHtml(info.iconKey, info.icon, 'px-icon-slot')}
-            <span class="bp-name">${this._esc(info.shortName)}</span>
+            ${keyTxt ? `<span class="inv2-key">${keyTxt}</span>` : ''}
+            ${info.count != null ? `<span class="inv2-qty mono">${info.count}</span>` : ''}
+            ${this._pxIconHtml(info.iconKey, info.icon, iconClass)}
+            <span class="inv2-name">${this._esc(shortLbl)}</span>
           `;
-        } else {
-          el.innerHTML = `${keyTxt ? `<span class="bp-key">${keyTxt}</span>` : ''}`;
+        } else if (keyTxt) {
+          el.innerHTML = `<span class="inv2-key">${keyTxt}</span>`;
         }
 
-        el.draggable = true;
-        el.dataset.slotIdx = String(idx);
         el.addEventListener('dragstart', (e) => {
           if (!entry) { e.preventDefault(); return; }
           e.dataTransfer.effectAllowed = 'move';
@@ -1575,179 +1849,343 @@ export class UIManager {
           const from = Number(e.dataTransfer.getData('text/plain'));
           if (!Number.isNaN(from) && from !== idx) {
             g.swapBackpackSlots(from, idx);
-            this.selectedBackpackIdx = null;
-            this.renderModal();
+            this.selectedBackpackIdx = idx;
+            this._invSwapSourceIdx = null;
+            g.audio?.play?.('click');
+            refreshView();
           }
         });
 
         el.addEventListener('click', () => {
-          if (this.selectedBackpackIdx === null) {
-            if (!entry) return;
-            this.selectedBackpackIdx = idx;
-            g.audio.play('click');
-            this.renderModal();
-          } else if (this.selectedBackpackIdx === idx) {
-            this.selectedBackpackIdx = null;
-            g.audio.play('click');
-            this.renderModal();
-          } else {
-            g.swapBackpackSlots(this.selectedBackpackIdx, idx);
-            this.selectedBackpackIdx = null;
-            this.renderModal();
+          if (this._invSwapSourceIdx !== null) {
+            if (this._invSwapSourceIdx !== idx) {
+              g.swapBackpackSlots(this._invSwapSourceIdx, idx);
+              this.selectedBackpackIdx = idx;
+            }
+            this._invSwapSourceIdx = null;
+            g.audio?.play?.('click');
+            refreshView();
+            return;
           }
+          if (!entry) return;
+          this.selectedBackpackIdx = idx;
+          g.audio?.play?.('click');
+          refreshView();
         });
+
+        if (!isHotbarRow && entry) {
+          el.addEventListener('dblclick', () => moveSlotToHotbar(idx));
+        }
+
         return el;
       };
 
-      // 第一行：快捷物品栏 (1-0) 专属高亮木框
-      const row1Wrap = document.createElement('div');
-      row1Wrap.className = 'bp-section bp-section-hotbar';
-      const row1Label = document.createElement('div');
-      row1Label.className = 'bp-section-label';
-      row1Label.innerHTML = `<span>⭐ 快捷物品栏（1–0，与底部工具栏实时同步）</span><span class="mono" style="color:var(--text-muted)">滚轮 / 数字键 1-0 切换</span>`;
-      const row1Grid = document.createElement('div');
-      row1Grid.className = 'bp-grid-10';
-      for (let i = 0; i < 10; i++) row1Grid.appendChild(makeSlotEl(i, true));
-      row1Wrap.append(row1Label, row1Grid);
-      bodyEl.appendChild(row1Wrap);
-
-      // 第二、三行及扩展行：行囊格
-      const restWrap = document.createElement('div');
-      restWrap.className = 'bp-section';
-      const restLabel = document.createElement('div');
-      restLabel.className = 'bp-section-label';
-      restLabel.innerHTML = `<span>🎒 随身行囊（点击任意格再点上方 1–0 栏即可换入快捷栏）</span>`;
-      const restGrid = document.createElement('div');
-      restGrid.className = 'bp-grid-10';
-      for (let i = 10; i < totalSlots; i++) restGrid.appendChild(makeSlotEl(i, false));
-      restWrap.append(restLabel, restGrid);
-      bodyEl.appendChild(restWrap);
-
-      // 底部精致物品检视与操作条
-      const inspIdx = this.selectedBackpackIdx !== null ? this.selectedBackpackIdx : g.activeHotbar;
-      const inspSlot = bp[inspIdx] || null;
-      const insp = document.createElement('div');
-      insp.className = 'bp-inspector-bar';
-      if (inspSlot) {
-        const info = g.getSlotDisplayInfo(inspSlot);
-        const def = inspSlot.type === 'item' ? ITEMS[inspSlot.id] : null;
-        const sellP = def ? getSellPrice(g, inspSlot.id) : 0;
-        const descText = def ? this._itemDescWithCropMeta(inspSlot.id, def) : (info?.desc || '');
-        const stats = [];
-        if (def?.cat === 'scroll') {
-          stats.push(`✨ 消耗灵气 ${def.qiCost || 25}`);
-          stats.push(`☯️ 需 ${REALMS[def.reqRealm || 0]?.name || '炼气一层'}`);
-          if (def.cd) stats.push(`⏱️ 冷却 ${def.cd}s`);
-          stats.push('📖 无限施放');
+      const renderInspector = (bp, fallbackIdx) => {
+        inspPane.innerHTML = '';
+        let inspIdx = this.selectedBackpackIdx;
+        if (inspIdx === null || !bp[inspIdx]) {
+          inspIdx = fallbackIdx;
+          if (inspIdx !== null && bp[inspIdx]) this.selectedBackpackIdx = inspIdx;
         }
-        if (def?.hp) stats.push(`❤️ +${def.hp}`);
-        if (def?.hunger) stats.push(`🍚 +${def.hunger}`);
-        if (def?.sanity) stats.push(`☯️ +${def.sanity}`);
-        if (def?.qi) stats.push(`✨ +${def.qi}`);
-        if (def?.cult) stats.push(`🔮 +${def.cult}`);
-        if (def?.cureBleed) stats.push('🩹 止血');
-        if (def?.cureInfect) stats.push('💊 驱毒');
+        const slot = (inspIdx !== null && inspIdx >= 0) ? bp[inspIdx] : null;
+        if (!slot) {
+          inspPane.innerHTML = '<div class="inv2-insp-empty">点击左侧任意物品查看详情与操作</div>';
+          return;
+        }
 
-        insp.innerHTML = `
-          <div class="inv-preview-frame">${this._pxIconHtml(info?.iconKey || inspSlot.id, info?.icon || '📦', 'px-icon-lg')}</div>
-          <div class="bp-insp-info">
-            <div class="bp-insp-head">
-              <span class="inv-insp-title">${this._esc(info?.name || inspSlot.id)}</span>
-              ${def?.cat === 'scroll' ? `<span class="badge-tag" style="color:var(--neon-cyan)">✨ 修仙法诀卷轴</span>` : info?.count != null ? `<span class="badge-tag">持有 ${info.count}</span>` : `<span class="badge-tag">随身装备/工具</span>`}
-              ${sellP > 0 ? `<span class="badge-tag">🪙 估价 ${sellP}/件</span>` : ''}
-            </div>
-            <div class="bp-insp-desc">${this._esc(descText)}</div>
-            ${stats.length ? `<div class="inv-stat-tags" style="margin-top:4px;">${stats.map(s => `<span class="inv-stat-chip">${s}</span>`).join('')}</div>` : ''}
-          </div>
-          <div class="bp-insp-actions" id="bpInspActions"></div>
-        `;
-        const actBox = insp.querySelector('#bpInspActions');
+        const info = g.getSlotDisplayInfo(slot);
+        const def = slot.type === 'item' ? ITEMS[slot.id] : null;
+        const wDef = slot.type === 'weapon' ? EQUIPMENT.weapons[slot.id] : null;
+        const sellP = def ? getSellPrice(g, slot.id) : 0;
+        const catKey = this._getSlotInvCategory(slot);
+        const catLabel = this._getInvCatLabel(catKey);
+        const descText = def ? this._itemDescWithCropMeta(slot.id, def) : (info?.desc || '随身携带物品。');
+
+        const stats = [];
+        if (wDef) {
+          const affInfo = typeof Config.getEquipAffixInfo === 'function' ? Config.getEquipAffixInfo(g, slot.id) : null;
+          const mult = Number.isFinite(Number(affInfo?.bonusMult)) ? Number(affInfo.bonusMult) : 1;
+          stats.push(`攻击 ${Math.round((wDef.dmg || 10) * mult)}`);
+          stats.push(`射程 ${wDef.range}`);
+          stats.push(wDef.ranged ? '远程' : '近战');
+        }
         if (def?.cat === 'scroll') {
-          const hintBtn = document.createElement('button');
-          hintBtn.className = 'btn-primary btn-sm';
-          hintBtn.textContent = inspIdx < 10 ? '✨ 手持此法诀' : '📌 移至快捷栏施放';
-          hintBtn.addEventListener('click', () => {
+          stats.push(`灵气 ${def.qiCost || 25}`);
+          stats.push(`境界 ${REALMS[def.reqRealm || 0]?.name || '炼气一层'}`);
+          if (def.cd) stats.push(`冷却 ${def.cd}s`);
+        }
+        if (def?.hp) stats.push(`气血 +${def.hp}`);
+        if (def?.hunger) stats.push(`饱食 +${def.hunger}`);
+        if (def?.sanity) stats.push(`道心 +${def.sanity}`);
+        if (def?.qi) stats.push(`灵气 +${def.qi}`);
+        if (def?.cult) stats.push(`修为 +${def.cult}`);
+        if (def?.cureBleed) stats.push('止血');
+        if (def?.cureInfect) stats.push('驱毒');
+        if (sellP > 0) stats.push(`估价 ${sellP} 币`);
+
+        const head = document.createElement('div');
+        head.className = 'inv2-insp-head';
+        head.innerHTML = `
+          <div class="inv2-insp-icon">${this._pxIconHtml(info?.iconKey || slot.id, info?.icon || '', 'px-icon-lg')}</div>
+          <div class="inv2-insp-titles">
+            <div class="inv2-insp-title">${this._esc(info?.name || slot.id)}</div>
+            <div class="inv2-insp-meta">${this._esc(catLabel)}${info?.count != null ? ` · 持有 ${info.count}` : ' · 装备'}</div>
+          </div>
+        `;
+        inspPane.appendChild(head);
+
+        if (stats.length) {
+          const statsRow = document.createElement('div');
+          statsRow.className = 'inv2-insp-stats';
+          statsRow.innerHTML = stats.map(s => `<span class="inv2-stat-chip mono">${this._esc(s)}</span>`).join('');
+          inspPane.appendChild(statsRow);
+        }
+
+        const descEl = document.createElement('div');
+        descEl.className = 'inv2-insp-desc';
+        descEl.textContent = descText;
+        inspPane.appendChild(descEl);
+
+        if (this._invSwapSourceIdx === inspIdx) {
+          const swapNote = document.createElement('div');
+          swapNote.className = 'inv2-swap-note';
+          swapNote.textContent = '已进入交换模式：点击任意另一格即可互换位置';
+          inspPane.appendChild(swapNote);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'inv2-actions';
+
+        // 主行动按钮：使用 / 装备 / 安装义体 / 武器改装 / 手持
+        const bionicDef = def?.cat === 'bionic'
+          ? Object.values(Anatomy.BIONIC_DEFS || {}).find(d => d.itemId === slot.id || d.id === slot.id)
+          : null;
+        const modDef = def?.cat === 'mod'
+          ? Object.values(ScavengeMod.WEAPON_MOD_DEFS || {}).find(d => d.itemId === slot.id || d.id === slot.id)
+          : null;
+        const isUsable = def && (
+          typeof g.isItemUsable === 'function'
+            ? g.isItemUsable(slot.id)
+            : Boolean(def.hunger || def.hp || def.qi || def.sanity || def.cult || def.cureBleed || def.cureInfect || def.cat === 'boss')
+        );
+
+        if (def?.cat === 'scroll') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary inv2-act-main';
+          btn.textContent = inspIdx < 10 ? '手持施放' : '装备到快捷栏';
+          btn.addEventListener('click', () => {
             if (inspIdx < 10) {
               g.selectHotbar(inspIdx);
               this.closeModal();
-              g.toast(`✨ 已手持【${def.name}】，左键点击战场方向即可施法！`, 'good');
             } else {
-              g.bindItemToHotbar(inspSlot.id, 9);
-              this.selectedBackpackIdx = null;
-              this.renderModal();
+              moveSlotToHotbar(inspIdx);
             }
           });
-          actBox.appendChild(hintBtn);
-        } else if (def && (typeof g.isItemUsable === 'function' ? g.isItemUsable(inspSlot.id) : (def.hunger || def.hp || def.qi || def.sanity || def.cult || def.cureBleed || def.cureInfect || def.cat === 'boss'))) {
-          const useBtn = document.createElement('button');
-          useBtn.className = def.cat === 'boss' ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
-          useBtn.textContent = def.cat === 'boss'
-            ? '👹 祭出召魔'
-            : inspSlot.id === 'formation_patch_box'
-              ? '🧰 启封续阵匣'
-              : inspSlot.id === 'battery'
-                ? '🔋 充能护山大阵'
-                : inspSlot.id === 'sky_lantern'
-                  ? '🏮 放飞孔明灯'
-                  : '🍽️ 立即使用';
-          useBtn.addEventListener('click', () => {
-            g.useConsumable(inspSlot.id);
-            if (def.cat === 'boss' || inspSlot.id === 'sky_lantern') this.closeModal();
-            else { this.selectedBackpackIdx = null; this.renderModal(); }
+          actions.appendChild(btn);
+        } else if (isUsable) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = def.cat === 'boss' ? 'btn-danger inv2-act-main' : 'btn-primary inv2-act-main';
+          btn.textContent = def.cat === 'boss' ? '召魔使用' : '使用';
+          btn.addEventListener('click', () => {
+            g.useConsumable(slot.id);
+            if (def.cat === 'boss' || slot.id === 'sky_lantern') this.closeModal();
+            else refreshView();
           });
-          actBox.appendChild(useBtn);
-        } else if (inspSlot.type === 'weapon') {
-          const eqBtn = document.createElement('button');
-          eqBtn.className = 'btn-primary btn-sm';
-          eqBtn.textContent = g.player.weapon === inspSlot.id ? '✓ 已手持' : '⚔️ 装备为主武器';
-          eqBtn.disabled = g.player.weapon === inspSlot.id;
-          eqBtn.addEventListener('click', () => {
-            g.player.weapon = inspSlot.id;
-            g.audio.play('click');
-            g.toast(`⚔️ 已装备主武器【${EQUIPMENT.weapons[inspSlot.id]?.name || inspSlot.id}】！`, 'good');
-            this.renderModal();
+          actions.appendChild(btn);
+        } else if (slot.type === 'weapon') {
+          const equipped = g.player.weapon === slot.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary inv2-act-main';
+          btn.textContent = equipped ? '已装备' : '装备';
+          btn.disabled = equipped;
+          btn.addEventListener('click', () => {
+            g.player.weapon = slot.id;
+            g.audio?.play?.('click');
+            g.toast?.(`已装备【${wDef?.name || slot.id}】`, 'good');
+            refreshView();
           });
-          actBox.appendChild(eqBtn);
-        } else if (inspSlot.type === 'build') {
-          const bBtn = document.createElement('button');
-          bBtn.className = 'btn-primary btn-sm';
-          bBtn.textContent = '📐 手持铺设';
-          bBtn.addEventListener('click', () => {
-            g.buildSelection = inspSlot.id;
+          actions.appendChild(btn);
+        } else if (bionicDef) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary inv2-act-main';
+          btn.textContent = '装备义体';
+          btn.addEventListener('click', () => {
+            Anatomy.installBionic?.(g, bionicDef.id);
+            refreshView();
+          });
+          actions.appendChild(btn);
+        } else if (modDef) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary inv2-act-main';
+          btn.textContent = '装备改装';
+          btn.addEventListener('click', () => {
+            ScavengeMod.installWeaponMod?.(g, g.player.weapon, modDef.id);
+            refreshView();
+          });
+          actions.appendChild(btn);
+        } else if (slot.type === 'build') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary inv2-act-main';
+          btn.textContent = '手持建造';
+          btn.addEventListener('click', () => {
+            g.buildSelection = slot.id;
             this.closeModal();
           });
-          actBox.appendChild(bBtn);
+          actions.appendChild(btn);
         }
-        if (this.selectedBackpackIdx !== null) {
-          const cancelBtn = document.createElement('button');
-          cancelBtn.className = 'btn-secondary btn-sm';
-          cancelBtn.textContent = '取消选中';
-          cancelBtn.addEventListener('click', () => { this.selectedBackpackIdx = null; this.renderModal(); });
-          actBox.appendChild(cancelBtn);
+
+        // 次级按钮行：放入快捷栏 / 拆解 / 出售
+        const subRow = document.createElement('div');
+        subRow.className = 'inv2-actions-row';
+
+        if (inspIdx >= 10) {
+          const hbBtn = document.createElement('button');
+          hbBtn.type = 'button';
+          hbBtn.className = 'btn-secondary btn-sm';
+          hbBtn.textContent = '放入快捷栏';
+          hbBtn.addEventListener('click', () => moveSlotToHotbar(inspIdx));
+          subRow.appendChild(hbBtn);
+        } else {
+          const swapBtn = document.createElement('button');
+          swapBtn.type = 'button';
+          swapBtn.className = 'btn-secondary btn-sm';
+          swapBtn.textContent = this._invSwapSourceIdx === inspIdx ? '取消交换' : '交换位置';
+          swapBtn.addEventListener('click', () => {
+            this._invSwapSourceIdx = this._invSwapSourceIdx === inspIdx ? null : inspIdx;
+            refreshView();
+          });
+          subRow.appendChild(swapBtn);
         }
-      } else {
-        insp.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">点击上方任意物品格查看详情；连续点击两个格子即可自由交换快捷栏与行囊位置！</div>`;
-      }
-      bodyEl.appendChild(insp);
+
+        const disSpec = def ? ScavengeMod.DISASSEMBLE_RECIPES?.[slot.id] : null;
+        if (disSpec && !disSpec.worldOnly && (g.inv[slot.id] || 0) >= 1) {
+          const disBtn = document.createElement('button');
+          disBtn.type = 'button';
+          disBtn.className = 'btn-secondary btn-sm';
+          disBtn.textContent = '拆解';
+          disBtn.addEventListener('click', () => {
+            ScavengeMod.disassembleTarget?.(g, { kind: 'item', itemId: slot.id }, { mode: 'manual' });
+            refreshView();
+          });
+          subRow.appendChild(disBtn);
+        }
+
+        if (def && sellP > 0 && (g.inv[slot.id] || 0) >= 1) {
+          const sellBtn = document.createElement('button');
+          sellBtn.type = 'button';
+          sellBtn.className = 'btn-secondary btn-sm';
+          sellBtn.textContent = `出售 (${sellP}币)`;
+          sellBtn.addEventListener('click', () => {
+            if ((g.inv[slot.id] || 0) < 1) return;
+            g.inv[slot.id] -= 1;
+            g.addItem('credits', sellP);
+            g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
+            g.audio?.play?.('coin');
+            evaluateTutorial(g);
+            refreshView();
+          });
+          subRow.appendChild(sellBtn);
+        }
+
+        if (subRow.childNodes.length > 0) actions.appendChild(subRow);
+        inspPane.appendChild(actions);
+      };
+
+      const refreshView = () => {
+        g.syncBackpack?.();
+        const bp = g.backpackSlots || [];
+        const freshWh = this._getWarehouseStats();
+        const q = (this.invSearch || '').trim().toLowerCase();
+
+        // 统计总持有种类（干净清晰，绝不显示误导溢出库容）
+        const activeFilter = this.invFilter || 'all';
+        hotbarGrid.innerHTML = '';
+        for (let i = 0; i < 10; i++) {
+          hotbarGrid.appendChild(makeSlotEl(i, true));
+        }
+
+        // 收集下方行囊格索引
+        const matchedIndices = [];
+        const isFiltered = activeFilter !== 'all' || q.length > 0;
+        for (let i = 10; i < bp.length; i++) {
+          const entry = bp[i];
+          if (!entry) continue;
+          const info = g.getSlotDisplayInfo(entry);
+          const cat = this._getSlotInvCategory(entry);
+          if (activeFilter !== 'all' && cat !== activeFilter) continue;
+          if (q) {
+            const hay = `${info?.name || ''} ${this._getInvShortName(entry, info)} ${ITEMS[entry.id]?.desc || ''}`.toLowerCase();
+            if (!hay.includes(q)) continue;
+          }
+          matchedIndices.push(i);
+        }
+
+        countEl.textContent = isFiltered
+          ? `筛选 ${matchedIndices.length} / 已存 ${freshWh.uniqueTypes} 种`
+          : `已存 ${freshWh.uniqueTypes} 种`;
+
+        gridEl.innerHTML = '';
+        if (matchedIndices.length === 0 && isFiltered) {
+          const emptyHint = document.createElement('div');
+          emptyHint.className = 'inv2-empty-state';
+          emptyHint.textContent = '当前分类或搜索词下暂无匹配物品';
+          gridEl.appendChild(emptyHint);
+        } else {
+          for (const idx of matchedIndices) {
+            gridEl.appendChild(makeSlotEl(idx, false));
+          }
+          // 全部浏览态末尾补齐整齐的空格（最多补到下一整行8列，供拖拽放置，绝不拉出巨长空墙）
+          if (!isFiltered) {
+            const desiredTotal = Math.max(16, Math.ceil((matchedIndices.length + 1) / 8) * 8);
+            let addedEmpty = 0;
+            const needEmpty = Math.max(0, desiredTotal - matchedIndices.length);
+            for (let i = 10; i < bp.length && addedEmpty < needEmpty; i++) {
+              if (!bp[i]) {
+                gridEl.appendChild(makeSlotEl(i, false));
+                addedEmpty++;
+              }
+            }
+          }
+        }
+
+        // 计算默认检视格（优先保留当前选中，否则选首个匹配项或当前手持快捷栏）
+        let fallbackIdx = null;
+        if (matchedIndices.length > 0) fallbackIdx = matchedIndices[0];
+        else if (bp[g.activeHotbar]) fallbackIdx = g.activeHotbar;
+        else {
+          for (let i = 0; i < bp.length; i++) {
+            if (bp[i]) { fallbackIdx = i; break; }
+          }
+        }
+        renderInspector(bp, fallbackIdx);
+        this.renderHotbar();
+      };
+
+      refreshView();
     } else {
-      // Tab 2: 宗门总仓库与当前装备槽
+      // Tab 2: 宗门仓库与当前装备槽（干净哑光版，彻底移除 25519/500 溢出条）
       const wDef = EQUIPMENT.weapons[g.player.weapon] || EQUIPMENT.weapons.wood_sword;
       const aDef = EQUIPMENT.armors[g.player.armor] || EQUIPMENT.armors.cloth_robe;
       const rDef = g.player.relic ? EQUIPMENT.relics[g.player.relic] : null;
-      const pct = Math.min(100, Math.round((wh.totalItems / Math.max(1, wh.capacity)) * 100));
       const masterUrl = getPortraitDataUrl('player');
       const curRealm = REALMS[g.player.realm] || REALMS[0];
 
       bodyEl.innerHTML = `
         <div class="panel-box" style="margin-bottom:12px;">
-          <h3>⚔️ 掌门法相与当前装备槽</h3>
+          <h3>掌门法相与当前装备</h3>
           <div class="wh-master-row">
             <div class="wh-portrait-card">
               <img class="portrait-master" src="${masterUrl}" alt="" draggable="false" />
               <div class="wh-portrait-meta">
-                <div style="font-family:var(--font-serif);font-size:15px;font-weight:700;color:var(--gold)">${this._esc(g.player.name)}</div>
-                <div style="font-size:11px;color:#e6d8be;">${this._esc(g.sectName)} · ${this._esc(curRealm.name)}</div>
-                <div style="font-size:10.5px;color:var(--neon-cyan);">❤️ ${Math.ceil(g.player.hp)}/${g.player.maxHp} · ✨ ${Math.ceil(g.player.qi)}/${g.player.maxQi}</div>
+                <div style="font-size:15px;font-weight:700;color:var(--gold)">${this._esc(g.player.name)}</div>
+                <div style="font-size:11.5px;color:var(--text-main);">${this._esc(g.sectName)} · ${this._esc(curRealm.name)}</div>
+                <div style="font-size:11px;color:var(--text-muted);" class="mono">气血 ${Math.ceil(g.player.hp)}/${g.player.maxHp} · 灵气 ${Math.ceil(g.player.qi)}/${g.player.maxQi}</div>
               </div>
             </div>
             <div class="equip-slot-grid" style="flex:1;margin-bottom:0;">
@@ -1755,23 +2193,23 @@ export class UIManager {
                 <div class="equip-slot-icon">${this._pxIconHtml(wDef.id, wDef.icon, 'px-icon-slot')}</div>
                 <div>
                   <div style="font-size:11px;color:var(--text-muted)">主武器</div>
-                  <div style="font-weight:700;color:#fff5df">${this._esc(wDef.name)}</div>
-                  <div style="font-size:11px;color:var(--gold)">攻击 ${wDef.dmg} · 射程 ${wDef.range}</div>
+                  <div style="font-weight:700;color:var(--text-main)">${this._esc(wDef.name)}</div>
+                  <div style="font-size:11px;color:var(--gold)" class="mono">攻击 ${wDef.dmg} · 射程 ${wDef.range}</div>
                 </div>
               </div>
               <div class="equip-slot-card">
                 <div class="equip-slot-icon">${this._pxIconHtml(aDef.id, aDef.icon, 'px-icon-slot')}</div>
                 <div>
                   <div style="font-size:11px;color:var(--text-muted)">护甲道袍</div>
-                  <div style="font-weight:700;color:#fff5df">${this._esc(aDef.name)}</div>
-                  <div style="font-size:11px;color:var(--neon-cyan)">防御 ${aDef.def} · 气血 +${aDef.hpBonus}</div>
+                  <div style="font-weight:700;color:var(--text-main)">${this._esc(aDef.name)}</div>
+                  <div style="font-size:11px;color:var(--neon-cyan)" class="mono">防御 ${aDef.def} · 气血 +${aDef.hpBonus}</div>
                 </div>
               </div>
               <div class="equip-slot-card">
-                <div class="equip-slot-icon">${rDef ? this._pxIconHtml(rDef.id, rDef.icon, 'px-icon-slot') : '🔮'}</div>
+                <div class="equip-slot-icon">${rDef ? this._pxIconHtml(rDef.id, rDef.icon, 'px-icon-slot') : '—'}</div>
                 <div>
                   <div style="font-size:11px;color:var(--text-muted)">法宝饰品</div>
-                  <div style="font-weight:700;color:#fff5df">${rDef ? this._esc(rDef.name) : '空置'}</div>
+                  <div style="font-weight:700;color:var(--text-main)">${rDef ? this._esc(rDef.name) : '空置'}</div>
                   <div style="font-size:11px;color:var(--text-muted)">${rDef ? this._esc(rDef.desc.slice(0, 18)) : '锻造炼丹后穿戴'}</div>
                 </div>
               </div>
@@ -1780,17 +2218,16 @@ export class UIManager {
           <div id="whEquipBtns" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"></div>
         </div>
         <div class="panel-box">
-          <h3>📦 宗门总仓库容量概况</h3>
-          <div style="display:flex;justify-content:space-between;font-size:12px;color:#e6d8be;">
-            <span>已存物资：<b>${wh.totalItems}</b> 件（共 <b>${wh.uniqueTypes}</b> 种）</span>
-            <span>库容上限：<b>${wh.capacity}</b>（基础500 + ${wh.collectors}座储物枢纽×250 + ${wh.houses}座弟子居×120）</span>
+          <h3>宗门库存概况</h3>
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12.5px;color:var(--text-main);margin-bottom:8px;">
+            <span>已存种类：<b class="mono">${wh.uniqueTypes}</b> 种（合计 <b class="mono">${wh.totalItems}</b> 件）</span>
+            <span style="color:var(--text-muted);">储物枢纽 <b class="mono">${wh.collectors}</b> 座 · 弟子居 <b class="mono">${wh.houses}</b> 座</span>
           </div>
-          <div class="warehouse-bar-track"><div class="warehouse-bar-fill" style="width:${pct}%"></div></div>
-          <p style="font-size:11.5px;color:var(--text-muted);line-height:1.6;">
-            宗门随身行囊与所有【吸灵储物枢纽】无缝互通：天工产线自动采掘冶炼的精铁、赤铜、纯化灵石与弹药将直接汇入此处。走近任意储物枢纽按 <b>F</b> 亦可随时检视库藏！
+          <p style="font-size:12px;color:var(--text-muted);line-height:1.6;">
+            随身行囊与所有吸灵储物枢纽实时互通，产线自动采集与冶炼的物资均自动入库。
           </p>
           <div style="margin-top:10px;display:flex;gap:8px;">
-            <button id="btnGoInvGrid" class="btn-primary btn-sm">🎒 返回格子栏整理与绑定快捷栏</button>
+            <button id="btnGoInvGrid" class="btn-primary btn-sm">返回行囊</button>
           </div>
         </div>
       `;
@@ -1803,7 +2240,7 @@ export class UIManager {
       if (eqBtns && g.isUnlocked('craft')) {
         const b = document.createElement('button');
         b.className = 'btn-secondary btn-sm';
-        b.textContent = '⚒️ 前往【装备炼丹 I】更换或锻造神兵';
+        b.textContent = '前往制作更换武器';
         b.addEventListener('click', () => this.openModal('craft', 'weapons'));
         eqBtns.appendChild(b);
       }
@@ -5047,7 +5484,7 @@ export class UIManager {
       const cfg = g.oracle.config;
       bodyEl.innerHTML = `
         <div class="panel-box" style="margin-bottom:12px;">
-          <h3>🔌 本地 GPT / Ollama / LM Studio 接口设置</h3>
+          <h3>本地 GPT / Ollama / LM Studio 接口设置</h3>
           <p style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
             一键选择常用 AI 预设，或手动填入任意 OpenAI 兼容接口（未启动时自动使用内置离线天道引擎，绝不卡顿）。
           </p>
@@ -5087,7 +5524,7 @@ export class UIManager {
           </div>
         </div>
         <div class="panel-box" style="margin-bottom:12px;">
-          <h3>♿ 无障碍、性能与操控偏好</h3>
+          <h3>无障碍、性能与操控偏好</h3>
           <div class="a11y-grid">
             <label class="a11y-toggle-row">
               <input id="cfgA11yFlash" type="checkbox" ${g.a11y?.reducedFlash ? 'checked' : ''} />
@@ -5116,7 +5553,7 @@ export class UIManager {
           </div>
         </div>
         <div class="panel-box">
-          <h3>💾 宗门存档、万象录与模式切换</h3>
+          <h3>宗门存档、万象录与模式切换</h3>
           <p style="font-size:11.5px;color:var(--text-muted);margin-bottom:8px;">
             系统每 2 个游戏日会自动存档一次，也可随时手动保存、查阅《万象录》或切换至自由沙盒模式。
           </p>
@@ -6958,7 +7395,7 @@ export class UIManager {
     sec1.className = 'v30-section';
     sec1.innerHTML = `
       <div class="v30-section-head">
-        <span class="v30-section-title">🫀 五部位体魄与创伤诊疗</span>
+        <span class="v30-section-title">五部位体魄与创伤诊疗</span>
         <span style="font-size:11px;color:var(--text-muted);">针对头颅/躯干/双臂/双腿/丹田对症施治，避免带伤远征</span>
       </div>
     `;
@@ -7039,7 +7476,7 @@ export class UIManager {
     const sec2Head = document.createElement('div');
     sec2Head.className = 'v30-section-head';
     sec2Head.innerHTML = `
-      <span class="v30-section-title" style="color:#a7f3d0;">🦾 赛博灵枢义体（独立开关 · 储能 & 散热）</span>
+      <span class="v30-section-title">灵枢义体（独立开关 · 储能与散热）</span>
       <div class="v29-head-pills">
         <span class="v29-pill jade">🔋 储能 ${Math.round(sum.energy)}/${Math.round(sum.maxEnergy)}</span>
         <span class="v29-pill ${sum.overheated ? 'danger' : 'sky'}">🌡️ 热量 ${Math.round(sum.heat)}/100${sum.overheated ? ' · 过热!' : ''}</span>
@@ -7122,7 +7559,7 @@ export class UIManager {
     const activeMutSet = new Set(sum.mutations.map(m => m.id));
     sec3.innerHTML = `
       <div class="v30-section-head">
-        <span class="v30-section-title" style="color:#fcd34d;">🧬 山海灵兽血脉蜕变（${activeMutSet.size}/${Anatomy.MAX_MUTATIONS || 4} · 同支互斥 · 强益伴代价）</span>
+        <span class="v30-section-title">灵兽血脉蜕变（${activeMutSet.size}/${Anatomy.MAX_MUTATIONS || 4}）</span>
       </div>
     `;
     const mGrid = document.createElement('div');
@@ -7190,7 +7627,7 @@ export class UIManager {
     const head1 = document.createElement('div');
     head1.className = 'v30-section-head';
     head1.innerHTML = `
-      <span class="v30-section-title" style="color:#a7f3d0;">🔫 当前装备改装：${this._pxIconHtml(curWepId, wepDef.icon || '⚔️', 'px-icon-sm')} ${this._esc(wepDef.name)}</span>
+      <span class="v30-section-title">当前武器改装：${this._pxIconHtml(curWepId, wepDef.icon || '', 'px-icon-sm')} ${this._esc(wepDef.name)}</span>
       <div class="v29-head-pills">
         <span class="v29-pill sky">🔊 声波 ×${(mods.noiseMult || 1).toFixed(2)}</span>
         ${mods.critBonus > 0 ? `<span class="v29-pill gold">🎯 暴击 +${Math.round(mods.critBonus * 100)}%</span>` : ''}
@@ -7267,7 +7704,7 @@ export class UIManager {
     sec2.className = 'v30-section';
     sec2.innerHTML = `
       <div class="v30-section-head">
-        <span class="v30-section-title">🔧 废料与军备颗粒拆解台（表世界已搜废墟靠近按 [F] 亦可现场拆解！）</span>
+        <span class="v30-section-title">废料与军备拆解台</span>
         <span style="font-size:11px;color:var(--text-muted);">已拆废墟/残骸总计 ${this._safeInt(sum.completedCount, 0)} 处</span>
       </div>
     `;
@@ -7328,7 +7765,7 @@ export class UIManager {
     sec1.className = 'v30-section orbital';
     sec1.innerHTML = `
       <div class="v30-section-head">
-        <span class="v30-section-title" style="color:#d8b4fe;">🚀 真多格分阶段巨构（3×3 / 5×3 实体占位 · 三阶段施工）</span>
+        <span class="v30-section-title">多格巨构蓝图</span>
         <div class="v29-head-pills">
           <span class="v29-pill jade">竣工 ${this._safeInt(sum.commissionedCount, 0)} 座</span>
           <span class="v29-pill sky">火箭升空 ${this._safeInt(sum.totalLaunches, 0)} 次</span>
@@ -7368,7 +7805,7 @@ export class UIManager {
     sec2.className = 'v30-section';
     sec2.innerHTML = `
       <div class="v30-section-head">
-        <span class="v30-section-title">🏛️ 宗门现役多格巨构总控台（${(sum.structures || []).length} 座）</span>
+        <span class="v30-section-title">宗门现役巨构总控台（${(sum.structures || []).length} 座）</span>
       </div>
     `;
     if (!sum.structures || sum.structures.length === 0) {
@@ -7535,7 +7972,7 @@ export class UIManager {
     if (sum.wrecks && sum.wrecks.length > 0) {
       const sec3 = document.createElement('div');
       sec3.className = 'v30-section';
-      sec3.innerHTML = `<div class="v30-section-head"><span class="v30-section-title" style="color:#fb923c;">🔥 燃烧星舰坠骸（${sum.wrecks.length} 处 · 三段式精密拆解）</span></div>`;
+      sec3.innerHTML = `<div class="v30-section-head"><span class="v30-section-title">星舰坠骸拆解（${sum.wrecks.length} 处）</span></div>`;
       for (const w of sum.wrecks) {
         const card = document.createElement('div');
         card.className = 'v30-mini-card';
@@ -7577,7 +8014,7 @@ export class UIManager {
     topSec.className = 'v30-section vehicle';
     const topHead = document.createElement('div');
     topHead.className = 'v30-section-head';
-    topHead.innerHTML = `<span class="v30-section-title" style="color:#a7f3d0;">🚗 陆行灵能战车 · 天工拼装车库（左键安装 · 右键/拆卸模式卸除）</span>`;
+    topHead.innerHTML = `<span class="v30-section-title">战车拼装车库（左键安装 · 右键卸除）</span>`;
     const createRow = document.createElement('div');
     createRow.className = 'v29-btn-row';
     for (const [presetKey, label] of [['starter_rig', '+ 造探索战车'], ['siege_tank', '+ 造破城重坦'], ['empty', '+ 空底盘车架']]) {
@@ -7781,7 +8218,7 @@ export class UIManager {
     if ((vs.cargoCap || 0) > 0) {
       const cargoSec = document.createElement('div');
       cargoSec.className = 'v30-section';
-      cargoSec.innerHTML = `<div class="v30-section-head"><span class="v30-section-title">📦 车载实体货箱（${Math.round(vs.cargoWeight || 0)}/${vs.cargoCap} 格）</span></div>`;
+      cargoSec.innerHTML = `<div class="v30-section-head"><span class="v30-section-title">车载货箱（${Math.round(vs.cargoWeight || 0)}/${vs.cargoCap} 格）</span></div>`;
       const cRow = document.createElement('div');
       cRow.className = 'v29-btn-row';
       const cargoItems = Object.entries(veh.cargo || {}).filter(([, q]) => q > 0);
@@ -7836,7 +8273,7 @@ export class UIManager {
     const head1 = document.createElement('div');
     head1.className = 'v30-section-head';
     head1.innerHTML = `
-      <span class="v30-section-title" style="color:#d8b4fe;">🛸 ${this._esc(ship.name)} · 近地轨道船坞 (${ship.gridW}×${ship.gridH})</span>
+      <span class="v30-section-title">${this._esc(ship.name)} · 轨道船坞 (${ship.gridW}×${ship.gridH})</span>
       <div class="v29-head-pills">
         <span class="v29-pill ${ss.isOperational ? 'jade' : 'danger'}">${ss.isOperational ? '✅ 战备启航' : '⚠️ 需舰桥+聚变堆+4模块'}</span>
         <span class="v29-pill gold">⚔️ 战力 ${this._safeInt(ss.combatPower, 0)}</span>
@@ -7973,7 +8410,7 @@ export class UIManager {
     // 驻舰门人与轨道支援 / 跨星域跃迁
     const sec2 = document.createElement('div');
     sec2.className = 'v30-section';
-    sec2.innerHTML = `<div class="v30-section-head"><span class="v30-section-title">🌌 巡天母舰驻舰执勤 · 大陆支援 · 跨星域跃迁</span></div>`;
+    sec2.innerHTML = `<div class="v30-section-head"><span class="v30-section-title">母舰执勤 · 大陆支援 · 跨星域跃迁</span></div>`;
     const supRow = document.createElement('div');
     supRow.className = 'v29-btn-row';
     for (const [act, lbl] of [['hover_support', '🛸 九州悬停护航'], ['orbital_lance', '☄️ 船首轨道光矛'], ['drop_pod', '🪂 空投战备补给舱']]) {

@@ -22,6 +22,8 @@ import * as Formation from './formation.js';
 import * as Traditions from './traditions.js';
 import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
+import * as EnemyAI from './enemyAI.js';
+import * as RealmPowers from './realmPowers.js';
 
 // 安全动态桥接流域山灵与洞府共鸣模块（零启动竞态，模块就绪后自动激活全部生态/共鸣倍率联动）
 let _ecologyMod = null;
@@ -847,7 +849,7 @@ export function createEnemy(typeId, x, y, scale = 1.0, opts = null) {
   };
   const customNetId = (typeof opts?.netId === 'string' && opts.netId.trim()) ? opts.netId.trim().slice(0, 64) : null;
   const eid = customNetId || `en_${_enemyNetSeq++}`;
-  return {
+  const en = {
     id: (typeof opts?.id === 'string' && opts.id.trim()) ? opts.id.trim().slice(0, 64) : eid,
     netId: eid,
     typeId,
@@ -890,6 +892,8 @@ export function createEnemy(typeId, x, y, scale = 1.0, opts = null) {
     kbVx: 0,
     kbVy: 0,
   };
+  EnemyAI.assignEnemyArchetype(en);
+  return en;
 }
 
 // 召唤四尊太古守护山灵实战 Boss（经 World.findReachableSpawn 确保 3×3 净空绝不刷进山岩！）
@@ -2244,9 +2248,12 @@ export function updatePlayer(game, dt) {
     }
   }
 
+  // v3.2.2 境界质变被动：金丹期+ 御剑凌波踏水无阻！
+  const canWalkWater = !p.downed && RealmPowers.canPlayerWalkOnWater(game);
+
   // 受击轻击退平滑衰减
   if ((p.kbVx || p.kbVy) && !p.seatedAtPalace) {
-    moveEntity(game.getCurrentWorld(), p, (p.kbVx || 0) * dt, (p.kbVy || 0) * dt, stats.flying);
+    moveEntity(game.getCurrentWorld(), p, (p.kbVx || 0) * dt, (p.kbVy || 0) * dt, stats.flying, false, canWalkWater);
     const decay = Math.max(0, 1 - dt * 11);
     p.kbVx *= decay;
     p.kbVy *= decay;
@@ -2283,7 +2290,7 @@ export function updatePlayer(game, dt) {
     let hitWall = false;
     for (let s = 0; s < subSteps; s++) {
       const bx = p.x, by = p.y;
-      moveEntity(curWorld, p, sdx, sdy, stats.flying);
+      moveEntity(curWorld, p, sdx, sdy, stats.flying, false, canWalkWater);
       if (Math.hypot(p.x - bx, p.y - by) < 0.25 && stepDist > 0.5) {
         hitWall = true;
         break;
@@ -2338,7 +2345,7 @@ export function updatePlayer(game, dt) {
       p.facing = Math.atan2(my, mx);
       const prevPx = p.x, prevPy = p.y;
       const moveSpeed = p.downed ? Math.max(36, stats.speed * 0.28) : stats.speed;
-      moveEntity(game.getCurrentWorld(), p, mx * moveSpeed * dt, my * moveSpeed * dt, p.downed ? false : stats.flying);
+      moveEntity(game.getCurrentWorld(), p, mx * moveSpeed * dt, my * moveSpeed * dt, p.downed ? false : stats.flying, false, canWalkWater);
       p.walkAnim += dt * (p.downed ? 3 : (p.stealth ? 6 : 10));
       if (p.stealth) {
         // 潜行步伐轻盈，更快平息噪音
@@ -2433,6 +2440,7 @@ export function updatePlayer(game, dt) {
   const curW = game.getCurrentWorld?.();
   const pFootTile = curW ? getTile(curW, Math.floor(p.x / TILE_SIZE), Math.floor(p.y / TILE_SIZE), false) : null;
   p.underMountainRoof = !!pFootTile?.overheadMountain;
+  p.onWaterWalking = !!(canWalkWater && pFootTile?.ground === 'water');
   const playerTradMods = stats.tradMods || Traditions.getTraditionModifiers(game);
   if (p.underMountainRoof) {
     p.sanity = Math.min(100, p.sanity + dt * (1.6 + (playerTradMods.caveSanityPerSec || 0)));
@@ -2475,6 +2483,7 @@ export function updatePlayer(game, dt) {
   });
   ScavengeMod.updateScavengeMod(game, dt);
   updateLootDrops(game, dt);
+  RealmPowers.updateRealmPowers(game, dt);
 
   // 黑夜黑暗心魔恐惧检查（夜视灵瞳/夜枭暗视、天人合一【unity_heaven】或端坐宗主大殿时道心常稳！）
   const hasUnityHeaven = hasDaoSkillFlag(p, 'unity_heaven');
@@ -2774,7 +2783,7 @@ export function playerAttack(game, worldX, worldY) {
     // 挥剑重心微步前压：让每一剑都带有踏步发力的厚重实体打击感（端坐/冲刺中不叠加）
     if (!p.seatedAtPalace && (p.dashTimer || 0) <= 0) {
       const stepLunge = isFinisher ? 9 : 4;
-      moveEntity(game.getCurrentWorld(), p, Math.cos(angle) * stepLunge, Math.sin(angle) * stepLunge, stats.flying);
+      moveEntity(game.getCurrentWorld(), p, Math.cos(angle) * stepLunge, Math.sin(angle) * stepLunge, stats.flying, false, RealmPowers.canPlayerWalkOnWater(game));
     }
 
     game.audio.play(isFinisher ? 'dash' : 'sword');
@@ -2822,19 +2831,14 @@ export function playerAttack(game, worldX, worldY) {
         }
       }
     }
-    // 表世界近战空挥面对山体岩壁时自动开凿山岩，助力顺畅掏山建家！
+    // 表世界近战空挥面对 2.5D 山体岩壁/矿脉时丝滑自动开凿（优先精准命中鼠标点选的邻近矿脉格，其次前向弧面探测优先矿脉！）
     if (!meleeHitEnemy && game.activeLayer === 'surface') {
       const curW = game.getCurrentWorld();
-      const probePts = [
-        [p.x + Math.cos(angle) * 32, p.y + Math.sin(angle) * 32],
-        [p.x + Math.cos(angle) * 48, p.y + Math.sin(angle) * 48],
-      ];
-      for (const [hx, hy] of probePts) {
-        const rt = getTile(curW, Math.floor(hx / TILE_SIZE), Math.floor(hy / TILE_SIZE), false);
-        if (rt?.rock) {
-          mineMountainRock(game, rt, Math.max(26, Math.round(stats.dmg * 0.9)), true);
-          break;
-        }
+      const rt = findMeleeMountainRockTarget(curW, p, worldX, worldY, angle);
+      if (rt?.rock) {
+        const isMiningTool = typeof p.weapon === 'string' && (p.weapon.includes('pick') || p.weapon.includes('axe'));
+        const rockDmg = Math.max(28, Math.round(stats.dmg * 0.95 * (isMiningTool ? 1.25 : 1.0)));
+        mineMountainRock(game, rt, rockDmg, true);
       }
     }
     // 攻城战时近战也能砍敌方城门、城墙、箭楼与敌方军营
@@ -2853,6 +2857,12 @@ export function playerAttack(game, worldX, worldY) {
     if (isFinisher && !game._oathResonanceReady && (p._oathSwordCd || 0) <= 0 && getCompletedBondOathList(game).length > 0) {
       p._oathSwordCd = 3.2;
       triggerOathSynchronizedSlash(game, angle, stats, { isBloodResonance: false });
+    }
+    // 🏔️ v3.2.2 境界质变重斩破地形：连击第 3 段重斩自动联动筑基裂岩、金丹震地成渊、元婴一剑断江！
+    if (isFinisher) {
+      const breakX = p.x + Math.cos(angle) * Math.min(w.range || 52, 48);
+      const breakY = p.y + Math.sin(angle) * Math.min(w.range || 52, 48);
+      RealmPowers.onPlayerAttackWorldBreak(game, breakX, breakY, angle, Math.round(stats.dmg * comboMult), true);
     }
     // 🗡️ 肉鸽赐福【剑气三裂 triple_blade】：近战挥剑额外释放三道青金扇形剑气！
     if (bMods.tripleBlade > 0) {
@@ -2901,6 +2911,7 @@ export function playerAttack(game, worldX, worldY) {
     if (game.activeLayer === 'siege') {
       damageHostileBuildingsInRadius(game, tx, ty, radius, Math.round(stats.dmg * siegeMult));
     }
+    RealmPowers.onPlayerAttackWorldBreak(game, tx, ty, angle, Math.round(stats.dmg), true);
   } else if (w.beam || w.id === 'railgun') {
     // 电磁轨道贯穿炮：瞬发高能贯穿离子束，连穿 6 敌与要塞城墙！
     const beamRange = w.range || 480;
@@ -3201,6 +3212,11 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
   }
 
   Anatomy.recordQiStress(game, Math.round((def.qiCost || 28) * 0.14), 'scroll');
+  if (scrollId !== 'scroll_heal_array') {
+    const sbX = Number.isFinite(worldX) ? worldX : (p.x + Math.cos(angle) * 72);
+    const sbY = Number.isFinite(worldY) ? worldY : (p.y + Math.sin(angle) * 72);
+    RealmPowers.onPlayerAttackWorldBreak(game, sbX, sbY, angle, baseDmg, true);
+  }
   if (scrollId === 'scroll_meteor' || scrollId === 'scroll_lightning' || scrollId === 'scroll_star_domain') {
     ScavengeMod.emitSoundWave(game, p.x, p.y, 440, 'explosion');
   }
@@ -4475,16 +4491,42 @@ export function updateDisciples(game, dt) {
         const acadTile = findNearestBuildingTask(world, d.x, d.y, 18, (t) => t.building?.id === 'academy' && !t.building.blueprint);
         if (acadTile) nextTask = { kind: 'research', tx: acadTile.x, ty: acadTile.y };
       }
-      // 3d. 采矿伐木与野外采集（默认不私自破坏完整天然山屏，但掌门开凿或标记的山岩会主动上前协助掘进！）
+      // 3d. 采矿伐木与野外采集（优先寻找山崖边暴露的山体矿脉 iron_seam/copper_seam/coal_seam/crystal_seam 或掌门标记/已开凿山岩，再回落林木与灵草！）
       if (!nextTask && d.jobs.mine) {
-        const resTile = findWorkTile(world, d.x, d.y, 16, (t) => {
-          if (!t.resource || t.building) return false;
-          if (t.rock || t.resource.isMountainRock) {
-            return !!(t.rock && (t.rock.markedForMine || t.rock.hp < t.rock.maxHp));
+        let bestSeamTile = null;
+        let bestSeamScore = Infinity;
+        const dcx = Math.floor(d.x / TILE_SIZE);
+        const dcy = Math.floor(d.y / TILE_SIZE);
+        const rockScanR = 20;
+        for (let dy = -rockScanR; dy <= rockScanR; dy++) {
+          for (let dx = -rockScanR; dx <= rockScanR; dx++) {
+            const t = getTile(world, dcx + dx, dcy + dy, false);
+            if (!t || t.building || !t.rock) continue;
+            const isMarked = !!(t.rock.markedForMine || t.rock.hp < t.rock.maxHp);
+            const isOreSeam = ORE_SEAM_ROCK_TYPES.has(t.rock.type);
+            if (!isMarked && !isOreSeam) continue;
+            if (!isExposedMountainTile(world, t.x, t.y)) continue;
+            const d2 = dx * dx + dy * dy;
+            // 优先协助掌门标记/已凿山岩，其次优先就近开采暴露矿脉
+            const score = d2 - (isMarked ? 80 : 0) - (isOreSeam ? 32 : 0);
+            if (score < bestSeamScore) {
+              bestSeamScore = score;
+              bestSeamTile = t;
+            }
           }
-          return true;
-        });
-        if (resTile) nextTask = { kind: 'mine', tx: resTile.x, ty: resTile.y };
+        }
+        if (bestSeamTile) {
+          nextTask = { kind: 'mine', tx: bestSeamTile.x, ty: bestSeamTile.y };
+        } else {
+          const resTile = findWorkTile(world, d.x, d.y, 16, (t) => {
+            if (!t.resource || t.building) return false;
+            if (t.rock || t.resource.isMountainRock) {
+              return !!(t.rock && (t.rock.markedForMine || t.rock.hp < t.rock.maxHp || ORE_SEAM_ROCK_TYPES.has(t.rock.type)) && isExposedMountainTile(world, t.x, t.y));
+            }
+            return true;
+          });
+          if (resTile) nextTask = { kind: 'mine', tx: resTile.x, ty: resTile.y };
+        }
       }
       // 3e. 演武桩修练
       if (!nextTask && (d.role === 'soldier' || d.jobs.guard)) {
@@ -4639,20 +4681,54 @@ export function updateDisciples(game, dt) {
       }
     } else if (curTask?.kind === 'mine') {
       const resTile = getTile(world, curTask.tx, curTask.ty, false);
-      if (resTile?.resource && !resTile.building) {
+      if ((resTile?.rock || resTile?.resource) && !resTile.building) {
         const tx = resTile.x * TILE_SIZE + 16, ty = resTile.y * TILE_SIZE + 16;
-        d.state = resTile.rock ? '开凿山岩' : (resTile.resource.forage ? '采集野果灵草' : '采伐灵材');
-        if (Math.hypot(tx - d.x, ty - d.y) > 34) {
-          stepToward(world, d, tx, ty, d.speed * dt);
-        } else if (d.workTimer <= 0) {
-          const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
-          const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
-          d.workTimer = 0.9 / (workMult * mineBoost);
-          const done = mineResourceTile(game, resTile, nearOx ? 22 : 16, false);
-          gainDiscipleXp(game, d, done ? 7 : 3);
-          if (done) d._aiTask = null;
+        if (resTile.rock) {
+          const approach = findAdjacentWalkableApproach(world, resTile.x, resTile.y, d.x, d.y);
+          if (!approach) {
+            d._aiTask = null;
+          } else {
+            const seamLabel = ORE_SEAM_ROCK_TYPES.has(resTile.rock.type)
+              ? (MOUNTAIN_ROCK_DROPS[resTile.rock.type]?.label || '山脉矿脉')
+              : '山岩';
+            d.state = `开凿${seamLabel}`;
+            if (Math.hypot(tx - d.x, ty - d.y) > 48) {
+              const step = d.speed * dt;
+              const px0 = d.x, py0 = d.y;
+              stepToward(world, d, approach.x, approach.y, step);
+              if (Math.hypot(d.x - px0, d.y - py0) < step * 0.25) {
+                const ang = Math.atan2(approach.y - d.y, approach.x - d.x);
+                const side = d._detourDir || 1;
+                moveEntity(world, d, Math.cos(ang + side * Math.PI * 0.5) * step, Math.sin(ang + side * Math.PI * 0.5) * step, false);
+                if (Math.hypot(d.x - px0, d.y - py0) < step * 0.2) {
+                  d._detourDir = -side;
+                  moveEntity(world, d, Math.cos(ang - side * Math.PI * 0.5) * step, Math.sin(ang - side * Math.PI * 0.5) * step, false);
+                }
+              }
+            } else if (d.workTimer <= 0) {
+              const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
+              const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
+              d.workTimer = 0.85 / (workMult * mineBoost);
+              const done = mineMountainRock(game, resTile, nearOx ? 26 : 18, false);
+              gainDiscipleXp(game, d, done ? 8 : 3);
+              if (done) d._aiTask = null;
+            }
+            continue;
+          }
+        } else {
+          d.state = resTile.resource.forage ? '采集野果灵草' : '采伐灵材';
+          if (Math.hypot(tx - d.x, ty - d.y) > 34) {
+            stepToward(world, d, tx, ty, d.speed * dt);
+          } else if (d.workTimer <= 0) {
+            const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
+            const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
+            d.workTimer = 0.9 / (workMult * mineBoost);
+            const done = mineResourceTile(game, resTile, nearOx ? 22 : 16, false);
+            gainDiscipleXp(game, d, done ? 7 : 3);
+            if (done) d._aiTask = null;
+          }
+          continue;
         }
-        continue;
       }
     } else if (curTask?.kind === 'dummy') {
       const dummyTile = getTile(world, curTask.tx, curTask.ty, false);
@@ -6018,7 +6094,11 @@ export function updateCombatAndEnemies(game, dt) {
         && Math.hypot(en.x - sf.centerX, en.y - sf.centerY) <= (sf.radius + 24)
         && isSectorProtectedByFormation(game, Math.atan2(en.y - sf.centerY, en.x - sf.centerX));
       const spd = en.speed * (en.slowTimer > 0 ? 0.45 : (inVoidDome ? 0.50 : 1.0)) * (en.primed ? 0.35 : 1.0) * (en.shieldUp ? 0.65 : 1.0);
-      if (en.ranged && minD < 260 && minD > 80) {
+      const canUseSmartAI = !en.isBoss && !en.isRiftBoss && !en.isGuardian
+        && !en.aiRole && !en.isSapper && !en.isArtillery
+        && !en.primed && game.activeLayer !== 'siege';
+      const hasRangedLos = (!canUseSmartAI || EnemyAI.hasLineOfSight(world, en.x, en.y, target.x, target.y));
+      if (en.ranged && minD < 260 && minD > 80 && hasRangedLos) {
         if (en.atkCd <= 0) {
           en.atkCd = en.isBoss ? (en.enraged ? 0.65 : 1.15) : 1.7;
           const ang = Math.atan2(target.y - en.y, target.x - en.x);
@@ -6112,6 +6192,28 @@ export function updateCombatAndEnemies(game, dt) {
         }
       }
 
+      // v3.2.2 生态战术智能怪物 AI 接管（flanker 侧翼包抄+红闪扑杀 / skirmisher 风筝拉扯+隔墙手雷 / charger 冲锋破障+撞岩自眩 / pack_morale 吹号求援+化神威压退避！）
+      if (canUseSmartAI) {
+        const aiRes = EnemyAI.updateSmartEnemyAI(game, en, dt, {
+          world,
+          enemies,
+          target,
+          speed: spd,
+          decrementStun: false,
+          onMeleeHit: (attacker, hitT, dmgMult = 1) => {
+            hitFriendlyTarget(game, hitT, { ...attacker, dmg: Math.max(2, Math.round((attacker.dmg || 14) * dmgMult)) }, pStats);
+          },
+          onSmashBuilding: (btx, bty) => damageFriendlyBuilding(game, btx, bty, en.dmg, en),
+        });
+        if (en.hp <= 0) {
+          enemies.splice(i, 1);
+          continue;
+        }
+        if (aiRes?.handled) {
+          continue;
+        }
+      }
+
       if (minD > ((en.aiRole === 'artillery' || en.isArtillery) ? 240 : 26)) {
         const ang = Math.atan2(target.y - en.y, target.x - en.x);
         const nx = en.x + Math.cos(ang) * spd * dt;
@@ -6150,6 +6252,16 @@ export function updateCombatAndEnemies(game, dt) {
           continue;
         }
       }
+    } else if (!en.isBoss && !en.isRiftBoss && !en.isGuardian && !en.aiRole && !en.isSapper && !en.isArtillery && game.activeLayer !== 'siege'
+      && ((en.rallyTarget && (en.rallyTarget.timer || 0) > 0) || (EnemyAI.isHighRealmAweActive(game) && Math.hypot(p.x - en.x, p.y - en.y) <= 250))) {
+      // 未仇恨态支持掠夺者号角集结与化神大能威压惊恐退避！
+      EnemyAI.updateSmartEnemyAI(game, en, dt, {
+        world,
+        enemies,
+        target: p,
+        speed: en.speed || 70,
+        decrementStun: false,
+      });
     } else if (en.investigateTarget) {
       // 真实声波调查态：未见玩家时仅循声前往声源点探查（支持发电机/枪声/爆炸声波诱敌！）
       const invT = en.investigateTarget;
@@ -7659,16 +7771,86 @@ function readStrictVeinReserves(resource) {
   return 0;
 }
 
-const MOUNTAIN_ROCK_DROPS = Object.freeze({
+const ORE_SEAM_ROCK_TYPES = new Set(['iron_seam', 'copper_seam', 'coal_seam', 'crystal_seam']);
+
+function isExposedMountainTile(world, tx, ty) {
+  if (!world) return false;
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (const [dx, dy] of dirs) {
+    const nt = getTile(world, tx + dx, ty + dy, false);
+    if (nt && !hasMountainRock(nt) && !isTileBlocked(world, tx + dx, ty + dy, false, false)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findAdjacentWalkableApproach(world, tx, ty, fromX, fromY) {
+  if (!world) return null;
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  let best = null;
+  let bestD = Infinity;
+  for (const [dx, dy] of dirs) {
+    const nx = tx + dx;
+    const ny = ty + dy;
+    const nt = getTile(world, nx, ny, false);
+    if (!nt || hasMountainRock(nt) || isTileBlocked(world, nx, ny, false, false)) continue;
+    const px = nx * TILE_SIZE + 16;
+    const py = ny * TILE_SIZE + 16;
+    const d = Math.hypot(px - fromX, py - fromY);
+    if (d < bestD) {
+      bestD = d;
+      best = { tx: nx, ty: ny, x: px, y: py };
+    }
+  }
+  return best;
+}
+
+// 2.5D 山体矿脉丝滑近身采掘目标解析（优先精准命中点击的邻近矿脉格，其次前向弧面探测优先矿脉！）
+export function findMeleeMountainRockTarget(world, player, worldX, worldY, angle) {
+  if (!world || !player) return null;
+  if (Number.isFinite(worldX) && Number.isFinite(worldY)) {
+    const ctx = Math.floor(worldX / TILE_SIZE);
+    const cty = Math.floor(worldY / TILE_SIZE);
+    const clicked = getTile(world, ctx, cty, false);
+    if (clicked?.rock) {
+      const distToCenter = Math.hypot(ctx * TILE_SIZE + 16 - player.x, cty * TILE_SIZE + 16 - player.y);
+      if (distToCenter <= 82) return clicked;
+    }
+  }
+  const probeSamples = [
+    [22, 0], [34, 0], [48, 0],
+    [30, -0.30], [30, 0.30],
+    [44, -0.28], [44, 0.28],
+  ];
+  let best = null;
+  let bestScore = Infinity;
+  for (const [dist, dAng] of probeSamples) {
+    const hx = player.x + Math.cos(angle + dAng) * dist;
+    const hy = player.y + Math.sin(angle + dAng) * dist;
+    const rt = getTile(world, Math.floor(hx / TILE_SIZE), Math.floor(hy / TILE_SIZE), false);
+    if (!rt?.rock) continue;
+    const isSeam = ORE_SEAM_ROCK_TYPES.has(rt.rock.type);
+    const score = dist + Math.abs(dAng) * 28 - (isSeam ? 18 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      best = rt;
+    }
+  }
+  return best;
+}
+
+export const MOUNTAIN_ROCK_DROPS = Object.freeze({
   granite:      { primary: 'stone',        primaryQty: 5, secondary: null,           secondaryQty: 0, chipCol: '#94a3b8', sparkCol: '#cbd5e1', sfx: 'mine_granite', hitstop: 0.018, shake: 2.0, breakShake: 4.8, disturb: 3, label: '花岗山岩' },
   slate:        { primary: 'stone',        primaryQty: 4, secondary: null,           secondaryQty: 0, chipCol: '#64748b', sparkCol: '#93c5fd', sfx: 'mine_slate',   hitstop: 0.014, shake: 1.7, breakShake: 4.2, disturb: 3, label: '青玄山岩' },
   marble:       { primary: 'stone',        primaryQty: 5, secondary: 'spirit_stone', secondaryQty: 1, secondaryChance: 0.45, chipCol: '#f1f5f9', sparkCol: '#fde68a', sfx: 'mine_granite', hitstop: 0.020, shake: 2.1, breakShake: 5.0, disturb: 4, label: '苍白玉岩' },
   iron_seam:    { primary: 'iron_ore',     primaryQty: 4, secondary: 'stone',        secondaryQty: 2, chipCol: '#d99058', sparkCol: '#fbbf24', sfx: 'mine_copper',  hitstop: 0.024, shake: 2.4, breakShake: 5.4, disturb: 4, label: '玄铁岩脉' },
   copper_seam:  { primary: 'copper_ore',   primaryQty: 4, secondary: 'stone',        secondaryQty: 2, chipCol: '#f59e0b', sparkCol: '#fde047', sfx: 'mine_copper',  hitstop: 0.022, shake: 2.2, breakShake: 5.2, disturb: 4, label: '赤铜岩脉' },
+  coal_seam:    { primary: 'coal',         primaryQty: 4, secondary: 'stone',        secondaryQty: 2, chipCol: '#334155', sparkCol: '#f97316', sfx: 'mine_slate',   hitstop: 0.021, shake: 2.2, breakShake: 5.0, disturb: 4, label: '灵炭矿脉' },
   crystal_seam: { primary: 'spirit_stone', primaryQty: 3, secondary: 'stone',        secondaryQty: 2, chipCol: '#38f9d7', sparkCol: '#c084fc', sfx: 'mine_crystal', hitstop: 0.028, shake: 2.6, breakShake: 5.8, disturb: 6, label: '灵晶岩脉' },
 });
 
-// 开凿自然山体岩块（v2.9 支柱 V 物理凿山手感：6 岩质专属碎屑/顿帧/微震/音效 + 流域生态联动 + 山腹暗泉发现 + 宗门传统增益！）
+// 开凿自然山体岩块（v2.9/v3.2.2 物理凿山手感：7 岩质含 coal_seam 灵炭矿脉专属碎屑/火星/顿帧/微震/磁吸爆装 + 流域生态联动 + 山腹暗泉发现！）
 export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
   if (!game || !tile) return false;
   const rock = tile.rock;
@@ -7682,7 +7864,10 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
 
   const world = game.getCurrentWorld();
   const rType = Object.prototype.hasOwnProperty.call(MOUNTAIN_ROCK_DROPS, rock.type) ? rock.type : 'granite';
-  const dropSpec = MOUNTAIN_ROCK_DROPS[rType];
+  const cfgSpec = CFG.MOUNTAIN_ROCK_VEIN_DEFS && Object.prototype.hasOwnProperty.call(CFG.MOUNTAIN_ROCK_VEIN_DEFS, rType)
+    ? CFG.MOUNTAIN_ROCK_VEIN_DEFS[rType]
+    : null;
+  const dropSpec = cfgSpec ? { ...MOUNTAIN_ROCK_DROPS[rType], ...cfgSpec } : MOUNTAIN_ROCK_DROPS[rType];
   const tradMods = Traditions.getTraditionModifiers(game);
 
   let effDmg = Math.max(10, Number(dmg) || 28);
@@ -7708,8 +7893,12 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
 
   const wx = tile.x * TILE_SIZE + 16;
   const wy = tile.y * TILE_SIZE + 16;
-  // 6 种岩质专属多层碎屑与金石火星粒子
+  // 7 种岩质专属多层碎屑与金石/炭火微火星粒子
   game.spawnParticles?.(wx, wy, dropSpec.chipCol, isFinalHit ? 16 : 9, { gravity: 270, vyBias: -115, rockType: rType });
+  if (rType === 'coal_seam') {
+    game.spawnParticles?.(wx, wy + 2, '#1e293b', isFinalHit ? 10 : 5, { gravity: 290, vyBias: -95, rockType: rType });
+    game.spawnParticles?.(wx, wy - 5, '#fb923c', isFinalHit ? 8 : 3, { gravity: 150, vyBias: -140, rockType: rType });
+  }
   game.spawnParticles?.(wx, wy - 4, dropSpec.sparkCol, isFinalHit ? 10 : 4, { gravity: 180, vyBias: -135, rockType: rType });
   if (byPlayer) {
     game.triggerPlayerAction?.('mine', wx, wy);
@@ -8256,11 +8445,22 @@ function stepToward(world, ent, tx, ty, step, flying = false) {
   moveEntity(world, ent, Math.cos(ang) * step, Math.sin(ang) * step, flying);
 }
 
-// MT-06 受限 ≤8px 连续分步碰撞位移（彻底杜绝 48px 击退、高速冲刺或大步长越过 1 格山壁/砖墙！）
-export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false) {
+// MT-06 受限 ≤8px 连续分步碰撞位移（杜绝穿墙穿山；v3.2.2 金丹期+ canWalkOnWater=true 仅放行纯水域踏波而行，仍 100% 实体撞山/撞墙！）
+export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false, canWalkOnWater = false) {
   if (!world || !ent || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
   const totalDist = Math.hypot(dx, dy);
   if (totalDist <= 1e-6) return;
+
+  const isMoveBlockedAt = (tx, ty) => {
+    if (!isTileBlocked(world, tx, ty, flying, isHostile)) return false;
+    if (canWalkOnWater && !flying && !isHostile) {
+      const t = getTile(world, tx, ty, false);
+      if (t && t.ground === 'water' && !hasMountainRock(t) && !t.building && !t.megaFootprint) {
+        return false;
+      }
+    }
+    return true;
+  };
 
   const steps = Math.max(1, Math.ceil(totalDist / 8));
   let stepX = dx / steps;
@@ -8271,7 +8471,7 @@ export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false
   for (let s = 0; s < steps; s++) {
     if (stepX !== 0) {
       const nx = world.isInfinite ? (ent.x + stepX) : Math.max(16, Math.min(maxX, ent.x + stepX));
-      if (!isTileBlocked(world, Math.floor(nx / TILE_SIZE), Math.floor(ent.y / TILE_SIZE), flying, isHostile)) {
+      if (!isMoveBlockedAt(Math.floor(nx / TILE_SIZE), Math.floor(ent.y / TILE_SIZE))) {
         ent.x = nx;
       } else {
         stepX = 0;
@@ -8279,7 +8479,7 @@ export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false
     }
     if (stepY !== 0) {
       const ny = world.isInfinite ? (ent.y + stepY) : Math.max(16, Math.min(maxY, ent.y + stepY));
-      if (!isTileBlocked(world, Math.floor(ent.x / TILE_SIZE), Math.floor(ny / TILE_SIZE), flying, isHostile)) {
+      if (!isMoveBlockedAt(Math.floor(ent.x / TILE_SIZE), Math.floor(ny / TILE_SIZE))) {
         ent.y = ny;
       } else {
         stepY = 0;

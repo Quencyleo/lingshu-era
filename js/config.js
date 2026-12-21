@@ -32,11 +32,11 @@ export const ITEMS = {
   credits:         { name: '灵石币', icon: '🪙', cat: 'currency', price: 1, desc: '九州通用商贸货币，用于青云灵市采购、招募门人与外交赠礼。' },
   science:         { name: '悟道科研', icon: '📘', cat: 'currency', price: 0, desc: '天工书院与废墟解析所得道悟，用于解锁科技树与晋升纪元。' },
   wood:            { name: '灵木', icon: '🪵', cat: 'mat', price: 4, desc: '伐灵竹与古松所得，用于建造篝火、弟子居、城防箭塔与基础工具。' },
-  stone:           { name: '青石', icon: '🪨', cat: 'mat', price: 5, desc: '采掘山石所得，用于修筑青砖阵法墙、熔炉、书院与矿井入口。' },
-  coal:            { name: '灵炭', icon: '⚫', cat: 'mat', price: 7, minUnlock: 'build', desc: '高能燃料，用于冶炼玄铁/赤铜矿与压制灵能弹药。' },
-  iron_ore:        { name: '玄铁原矿', icon: '⛏️', cat: 'ore', price: 8, minUnlock: 'build', desc: '未冶炼的粗铁矿，可送入熔炉或合成台锻打为【精铁锭】。' },
+  stone:           { name: '青石', icon: '🪨', cat: 'mat', price: 5, desc: '开凿山岩与矿脉所得，用于修筑青砖阵法墙、熔炉、书院与矿井入口。' },
+  coal:            { name: '灵炭', icon: '⚫', cat: 'mat', price: 7, minUnlock: 'build', desc: '凿采山体【灵炭矿脉】所得高能燃料，用于冶炼玄铁/赤铜矿与压制灵能弹药。' },
+  iron_ore:        { name: '玄铁原矿', icon: '⛏️', cat: 'ore', price: 8, minUnlock: 'build', desc: '凿采山体【玄铁岩脉】或地宫所得粗铁矿，可送入熔炉或合成台锻打为【精铁锭】。' },
   iron:            { name: '精铁锭', icon: '🔩', cat: 'mat', price: 16, minUnlock: 'build', desc: '核心工业建材，用于建造传送带、钻机、炮塔与锻造玄铁武器。' },
-  copper_ore:      { name: '赤铜原矿', icon: '🟠', cat: 'ore', price: 8, minUnlock: 'build', desc: '蕴含导电灵性的原矿，冶炼后可得【赤铜线】。' },
+  copper_ore:      { name: '赤铜原矿', icon: '🟠', cat: 'ore', price: 8, minUnlock: 'build', desc: '凿采山体【赤铜岩脉】所得导电原矿，冶炼后可得【赤铜线】。' },
   copper:          { name: '赤铜线', icon: '🧵', cat: 'mat', price: 16, minUnlock: 'build', desc: '导电灵线，用于建造发电桩、光伏八卦阵、刻蚀芯片与制弹。' },
   spirit_ore:      { name: '原灵矿', icon: '💠', cat: 'ore', price: 14, minUnlock: 'build', desc: '富含天地灵气的矿晶，提纯后可得【纯化灵石】。' },
   spirit_stone:    { name: '纯化灵石', icon: '💎', cat: 'mat', price: 28, minUnlock: 'build', desc: '修仙与天工通用能源，用于炼丹、建奇观、造灵灯与锻造神兵。' },
@@ -155,7 +155,7 @@ export const ITEMS = {
   bio_dome:          { name: '生态修炼空投舱',   icon: '🌱', cat: 'orbital', price: 310, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的生态灵田、弟子修炼与空投登陆舱，支持门人驻舰修行与空降支援！' },
 };
 
-// 权威可采掘矿脉注册表（将允许自动钻机采掘的真实矿脉/晶脉类型严格映射到 ITEMS 已注册物品 ID）
+// 权威可采掘矿脉注册表（将允许自动钻机采掘的真实矿脉/山体矿脉/晶脉类型严格映射到 ITEMS 已注册物品 ID）
 export const MINEABLE_VEIN_OUTPUTS = Object.freeze({
   iron_ore:       'iron_ore',
   copper_ore:     'copper_ore',
@@ -165,13 +165,121 @@ export const MINEABLE_VEIN_OUTPUTS = Object.freeze({
   crystal_vein:   'spirit_stone',
   spirit_crystal: 'spirit_stone',
   stone_vein:     'stone',
+  // v3.2.2 埋藏于山体内部与山崖边缘的四大原生矿脉（供自动钻机邻脉采掘与统一校验）
+  iron_seam:      'iron_ore',
+  copper_seam:    'copper_ore',
+  coal_seam:      'coal',
+  crystal_seam:   'spirit_stone',
 });
 
-// 模块启动自检：断言所有矿脉产出 ID 必然注册于 ITEMS，杜绝未登记道具导致产线与无人机吞货
+// v3.2.2 完整 7 类山体岩质与矿脉权威目录（花岗/青玄/苍白玉岩 + 玄铁/赤铜/灵炭/灵晶矿脉）
+export const MOUNTAIN_ROCK_TYPES = Object.freeze([
+  'granite',
+  'slate',
+  'marble',
+  'iron_seam',
+  'copper_seam',
+  'coal_seam',
+  'crystal_seam',
+]);
+
+export const MOUNTAIN_ROCK_VEIN_DEFS = Object.freeze({
+  granite: Object.freeze({
+    id: 'granite', name: '花岗山岩', hp: 140, reserves: 5, isOreVein: false,
+    primary: 'stone', primaryQty: 5, secondary: null, secondaryQty: 0, secondaryChance: 0,
+    chipCol: '#94a3b8', sparkCol: '#cbd5e1', sfx: 'mine_granite',
+    hitstop: 0.018, shake: 2.0, breakShake: 4.8, disturb: 3,
+    desc: '坚硬厚重的花岗山岩，凿穿可采得大量【青石】并辟出山腹洞府空间。',
+  }),
+  slate: Object.freeze({
+    id: 'slate', name: '青玄山岩', hp: 120, reserves: 4, isOreVein: false,
+    primary: 'stone', primaryQty: 4, secondary: null, secondaryQty: 0, secondaryChance: 0,
+    chipCol: '#64748b', sparkCol: '#93c5fd', sfx: 'mine_slate',
+    hitstop: 0.014, shake: 1.7, breakShake: 4.2, disturb: 3,
+    desc: '层理分明的青灰页岩山体，易于快速开凿获取【青石】。',
+  }),
+  marble: Object.freeze({
+    id: 'marble', name: '苍白玉岩', hp: 155, reserves: 5, isOreVein: false,
+    primary: 'stone', primaryQty: 5, secondary: 'spirit_stone', secondaryQty: 1, secondaryChance: 0.45,
+    chipCol: '#f1f5f9', sparkCol: '#fde68a', sfx: 'mine_granite',
+    hitstop: 0.020, shake: 2.1, breakShake: 5.0, disturb: 4,
+    desc: '温润凝灵的白玉岩壁，凿采获【青石】并有概率伴生【纯化灵石】。',
+  }),
+  iron_seam: Object.freeze({
+    id: 'iron_seam', name: '玄铁岩脉', hp: 175, reserves: 5, isOreVein: true,
+    primary: 'iron_ore', primaryQty: 4, secondary: 'stone', secondaryQty: 2, secondaryChance: 1,
+    chipCol: '#d99058', sparkCol: '#fbbf24', sfx: 'mine_copper',
+    hitstop: 0.024, shake: 2.4, breakShake: 5.4, disturb: 4,
+    desc: '嵌于山崖与山腹的致密赤褐铁矿脉，开凿稳定产出【玄铁原矿】与【青石】。',
+  }),
+  copper_seam: Object.freeze({
+    id: 'copper_seam', name: '赤铜岩脉', hp: 165, reserves: 5, isOreVein: true,
+    primary: 'copper_ore', primaryQty: 4, secondary: 'stone', secondaryQty: 2, secondaryChance: 1,
+    chipCol: '#f59e0b', sparkCol: '#fde047', sfx: 'mine_copper',
+    hitstop: 0.022, shake: 2.2, breakShake: 5.2, disturb: 4,
+    desc: '闪耀暖金铜纹的山体赤铜矿脉，开凿稳定产出【赤铜原矿】与【青石】。',
+  }),
+  coal_seam: Object.freeze({
+    id: 'coal_seam', name: '灵炭矿脉', hp: 150, reserves: 5, isOreVein: true,
+    primary: 'coal', primaryQty: 4, secondary: 'stone', secondaryQty: 2, secondaryChance: 1,
+    chipCol: '#334155', sparkCol: '#f97316', sfx: 'mine_slate',
+    hitstop: 0.020, shake: 2.1, breakShake: 5.0, disturb: 4,
+    desc: '深埋山体与崖壁的乌黑高能灵炭矿脉，开凿稳定产出【灵炭】与【青石】，亦可邻脉架设自动钻机持续开采。',
+  }),
+  crystal_seam: Object.freeze({
+    id: 'crystal_seam', name: '灵晶岩脉', hp: 200, reserves: 4, isOreVein: true,
+    primary: 'spirit_stone', primaryQty: 3, secondary: 'stone', secondaryQty: 2, secondaryChance: 1,
+    chipCol: '#38f9d7', sparkCol: '#c084fc', sfx: 'mine_crystal',
+    hitstop: 0.028, shake: 2.6, breakShake: 5.8, disturb: 6,
+    desc: '灵气结晶凝结于山腹深处的稀世晶脉，开凿产出【纯化灵石】与【青石】。',
+  }),
+});
+
+// 模块启动自检：断言所有矿脉与山岩产出 ID 必然注册于 ITEMS，杜绝未登记道具导致产线与无人机吞货
 for (const [veinType, outItemId] of Object.entries(MINEABLE_VEIN_OUTPUTS)) {
   if (!Object.prototype.hasOwnProperty.call(ITEMS, outItemId)) {
     throw new Error(`[config] MINEABLE_VEIN_OUTPUTS["${veinType}"] maps to unregistered item "${outItemId}"`);
   }
+}
+for (const [rockType, def] of Object.entries(MOUNTAIN_ROCK_VEIN_DEFS)) {
+  if (!Object.prototype.hasOwnProperty.call(ITEMS, def.primary)) {
+    throw new Error(`[config] MOUNTAIN_ROCK_VEIN_DEFS["${rockType}"].primary maps to unregistered item "${def.primary}"`);
+  }
+  if (def.secondary && !Object.prototype.hasOwnProperty.call(ITEMS, def.secondary)) {
+    throw new Error(`[config] MOUNTAIN_ROCK_VEIN_DEFS["${rockType}"].secondary maps to unregistered item "${def.secondary}"`);
+  }
+}
+
+// 权威山体矿脉产出解析函数（接受 tile.rock 对象或岩质字符串，严格校验注册表与有效储量/血量）
+export function resolveMountainRockOutput(rock) {
+  if (!rock) return null;
+  let rockType = null;
+  if (typeof rock === 'string') {
+    rockType = rock;
+  } else if (typeof rock === 'object') {
+    if (typeof rock.type !== 'string') return null;
+    if (rock.hp !== undefined && (typeof rock.hp !== 'number' || !Number.isFinite(rock.hp) || rock.hp <= 0)) {
+      return null;
+    }
+    if (rock.reserves !== undefined && (typeof rock.reserves !== 'number' || !Number.isFinite(rock.reserves) || rock.reserves <= 0)) {
+      return null;
+    }
+    rockType = rock.type;
+  } else {
+    return null;
+  }
+  if (!Object.prototype.hasOwnProperty.call(MOUNTAIN_ROCK_VEIN_DEFS, rockType)) return null;
+  const def = MOUNTAIN_ROCK_VEIN_DEFS[rockType];
+  return {
+    rockType,
+    name: def.name,
+    isOreVein: def.isOreVein,
+    primary: def.primary,
+    primaryQty: def.primaryQty,
+    secondary: def.secondary,
+    secondaryQty: def.secondaryQty,
+    secondaryChance: def.secondaryChance,
+  };
 }
 
 // P0-06 权威矿脉储量解析函数：严格要求数值型有限正数 reserves（严拒字符串 "1"/null/NaN/布尔等），
@@ -495,7 +603,7 @@ export const BUILDINGS = {
   },
   drill: {
     id: 'drill', name: '自动灵脉钻机', cat: 'factory', icon: '⚙️', solid: true, isMachine: true, powerUse: 10, noise: 12,
-    hp: 220, cost: { iron: 8, copper: 4, stone: 6 }, reqTech: 'steam_runes', desc: '建造在矿脉上！自动采矿并输出到前方传送带（按T调出口）。',
+    hp: 220, cost: { iron: 8, copper: 4, stone: 6 }, reqTech: 'steam_runes', desc: '架设于山腹岩地、紧贴山体矿脉旁或地宫矿脉上！自动开采邻脉【玄铁/赤铜/灵炭/原灵】并输出至前方传送带（按T调出口）。',
   },
   furnace: {
     id: 'furnace', name: '自动符篆熔炉', cat: 'factory', icon: '🔥', solid: true, isMachine: true, powerUse: 12, light: 120, noise: 8,

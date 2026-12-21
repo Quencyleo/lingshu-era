@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.2.1
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.2.2
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 38 个前端 ES Module，无需 Python 运行时。
+ * - 100% 兼容全部 40 个前端 ES Module，无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
  * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 38;
+const CORE_JS_MODULE_COUNT = 40;
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'prototype', 'constructor', 'toString', 'valueOf', 'toJSON']);
@@ -234,6 +234,10 @@ const VALID_TERRAINS = new Set([
   'ruins_plain', 'ruin_floor', 'ruin_wall', 'courtyard', 'lava_moat',
   'poison_moat', 'void_space', 'space_deck',
   'glassed_crater', 'reclaimed_land', 'spirit_rift',
+]);
+const VALID_ROCK_TYPES = new Set([
+  'granite', 'slate', 'marble',
+  'iron_seam', 'copper_seam', 'coal_seam', 'crystal_seam',
 ]);
 const VALID_GUARDIAN_STATES = new Set(['dormant', 'awakened', 'resolved']);
 const VALID_GUARDIAN_RESOLUTIONS = new Set(['slay', 'pact', 'appease', 'guide']);
@@ -373,12 +377,12 @@ function isValidOptionalId(v) {
 function isValidModifiedTilePatch(patch) {
   if (!isPlainObject(patch)) return false;
 
-  // MT-01 / P1-05 山体补丁与 browser world.js 100% 同源校验：
-  // rock 仅允许 null 或含非空字符串 type + 有限非负 hp + 有限正数 maxHp (> 0) 的纯对象
+  // MT-01 / P1-05 / v3.2.2 山体补丁与 browser world.js 100% 同源校验：
+  // rock 仅允许 null 或含 VALID_ROCK_TYPES（含 coal_seam）白名单 type + 有限非负 hp + 有限正数 maxHp (> 0) 的纯对象
   if ('rock' in patch && patch.rock !== undefined) {
     if (patch.rock !== null) {
       if (!isPlainObject(patch.rock)) return false;
-      if (typeof patch.rock.type !== 'string' || !patch.rock.type.trim()) return false;
+      if (typeof patch.rock.type !== 'string' || !VALID_ROCK_TYPES.has(patch.rock.type)) return false;
       if (!isStrictNonNegNumber(patch.rock.hp)) return false;
       if (!isStrictFiniteNumber(patch.rock.maxHp) || patch.rock.maxHp <= 0) return false;
     }

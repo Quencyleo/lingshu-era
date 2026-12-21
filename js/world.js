@@ -31,12 +31,22 @@ function ridgeNoise(x, y, scale, seed) {
   return n1 * n1 * 0.70 + n2 * n2 * 0.30;
 }
 
-const MOUNTAIN_ROCK_SPECS = Object.freeze({
+export const VALID_ROCK_TYPES = new Set([
+  'granite', 'slate', 'marble',
+  'iron_seam', 'copper_seam', 'coal_seam', 'crystal_seam',
+]);
+
+export const ORE_SEAM_ROCK_TYPES = new Set([
+  'iron_seam', 'copper_seam', 'coal_seam', 'crystal_seam',
+]);
+
+export const MOUNTAIN_ROCK_SPECS = Object.freeze({
   granite:      { hp: 140, reserves: 5, name: '花岗山岩' },
   slate:        { hp: 120, reserves: 4, name: '青玄山岩' },
   marble:       { hp: 155, reserves: 5, name: '苍白玉岩' },
   iron_seam:    { hp: 175, reserves: 5, name: '玄铁岩脉' },
   copper_seam:  { hp: 165, reserves: 5, name: '赤铜岩脉' },
+  coal_seam:    { hp: 150, reserves: 5, name: '灵炭矿脉' },
   crystal_seam: { hp: 200, reserves: 4, name: '灵晶岩脉' },
 });
 
@@ -77,17 +87,33 @@ export function hasReservedFootprint(tile) {
 // MT-07 唯一权威山体判定源：仅以 tile.rock 为准（严禁脱离 tile.rock 孤立判定）
 export function hasMountainRock(tile) {
   if (!tile || !tile.rock || typeof tile.rock !== 'object' || Array.isArray(tile.rock)) return false;
-  if (typeof tile.rock.type !== 'string' || tile.rock.type.length === 0) return false;
+  if (typeof tile.rock.type !== 'string' || !VALID_ROCK_TYPES.has(tile.rock.type)) return false;
   if (tile.rock.hp !== undefined && (typeof tile.rock.hp !== 'number' || !Number.isFinite(tile.rock.hp) || tile.rock.hp <= 0)) {
     return false;
   }
   return true;
 }
 
-// MT-07 权威清岩函数：原子清除 tile.rock 与 isMountainRock 兼容占位，杜绝“清了 resource 留着 rock”残缺态！
+// v3.2.2 检查目标格四邻是否存在未挖穿的山体矿脉（玄铁/赤铜/灵炭/灵晶岩脉）
+export function hasAdjacentMountainOreSeam(world, tx, ty) {
+  if (!world || !Number.isFinite(tx) || !Number.isFinite(ty)) return false;
+  const dirs = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  for (let i = 0; i < dirs.length; i++) {
+    const adj = getTile(world, tx + dirs[i][0], ty + dirs[i][1], false);
+    if (adj && hasMountainRock(adj) && ORE_SEAM_ROCK_TYPES.has(adj.rock.type)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// MT-07 权威清岩函数：原子清除 tile.rock 与 isMountainRock 兼容占位，并记录已掘矿脉类型供山腹深层钻机衔接！
 export function clearMountainRock(tile) {
   if (!tile || typeof tile !== 'object') return false;
   const had = Boolean(tile.rock || tile.resource?.isMountainRock);
+  if (tile.rock && typeof tile.rock.type === 'string' && ORE_SEAM_ROCK_TYPES.has(tile.rock.type)) {
+    tile.minedRockType = tile.rock.type;
+  }
   tile.rock = null;
   tile.artificialRock = false;
   if (tile.resource && tile.resource.isMountainRock) {
@@ -96,8 +122,8 @@ export function clearMountainRock(tile) {
   return had;
 }
 
-// MT-07 权威单格建筑准入单源判定（供 game.js / blueprints.js / factory.js 统一复用，v3.0 避让多格巨构占位）
-export function canPlaceStructure(tile, buildingId) {
+// MT-07 权威单格建筑准入单源判定（供 game.js / blueprints.js / factory.js 统一复用，v3.0 避让多格巨构占位，v3.2.2 钻机支持山腹 cave_stone 与邻山矿脉！）
+export function canPlaceStructure(tile, buildingId, world = null) {
   if (!tile || typeof tile !== 'object') return false;
   if (hasMountainRock(tile)) return false;
   if (hasReservedFootprint(tile)) return false;
@@ -105,10 +131,17 @@ export function canPlaceStructure(tile, buildingId) {
     return false;
   }
   if (buildingId === 'drill') {
-    if (!tile.resource || tile.resource.isMountainRock) return false;
-    return typeof resolveMineableVeinOutput === 'function'
-      ? resolveMineableVeinOutput(tile.resource) !== null
-      : false;
+    if (tile.resource) {
+      if (tile.resource.isMountainRock) return false;
+      return typeof resolveMineableVeinOutput === 'function'
+        ? resolveMineableVeinOutput(tile.resource) !== null
+        : false;
+    }
+    if (tile.ground === 'cave_stone') return true;
+    if (world && Number.isFinite(tile.x) && Number.isFinite(tile.y)) {
+      return hasAdjacentMountainOreSeam(world, tile.x, tile.y);
+    }
+    return false;
   }
   if (tile.resource) return false;
   return true;
@@ -308,21 +341,46 @@ function makeMountainRockResourceShim(rock) {
   };
 }
 
-function createMountainRock(tx, ty, biome, dist, seed) {
-  const seamCluster = valueNoise(tx, ty, 3.6, seed + 6151);
+function createMountainRock(tx, ty, biome, dist, seed, cx = 44, cy = 44) {
+  const dx = tx - cx;
+  const dy = ty - cy;
+  const seamCluster = valueNoise(tx, ty, 3.2, seed + 6151);
   const seamRoll = hash2d(tx, ty, seed + 6217);
   const strata = valueNoise(tx, ty, 18, seed + 4099);
 
+  // v3.2.2 全部矿石优雅埋入 2.5D 连绵山体与山崖边缘：近谷山崖（8~24 格）提高成簇可见度，确保四类矿脉一眼可见！
+  const isNearValleyCliff = dist >= 8.0 && dist <= 24.5;
+  const clusterThresh = isNearValleyCliff ? 0.50 : 0.68;
+  const rollThresh = isNearValleyCliff ? 0.24 : 0.36;
+
   let rockType = 'granite';
-  if (seamCluster > 0.76 && seamRoll > 0.42) {
-    // 山腹嵌矿脉簇：按生态与方位自然呈现玄铁/赤铜/灵晶三类富矿岩壁
+  if (seamCluster > clusterThresh && seamRoll > rollThresh) {
     const kindRoll = hash2d(Math.floor(tx / 3), Math.floor(ty / 3), seed + 6311);
-    if (biome === 'tundra' || kindRoll > 0.74 || (dist < 18 && tx > 44 && ty < 44)) {
-      rockType = 'crystal_seam';
-    } else if (kindRoll < 0.42) {
+    if (isNearValleyCliff) {
+      // 近谷四向山崖按地质带自然分簇，确保全种子开局周边山崖必见玄铁/赤铜/灵炭/灵晶全部 4 类矿脉！
+      if (dx >= 2 && dy <= -5) {
+        rockType = kindRoll < 0.78 ? 'crystal_seam' : 'copper_seam';
+      } else if (dy <= -7 && dx > -10 && dx < 3) {
+        rockType = kindRoll < 0.74 ? 'coal_seam' : 'iron_seam';
+      } else if (dx <= -8 && dy <= 0) {
+        rockType = kindRoll < 0.68 ? 'iron_seam' : 'coal_seam';
+      } else if (dx <= -8 && dy > 0) {
+        rockType = kindRoll < 0.68 ? 'copper_seam' : 'coal_seam';
+      } else {
+        rockType = kindRoll < 0.32 ? 'coal_seam' : (kindRoll < 0.60 ? 'copper_seam' : (kindRoll < 0.84 ? 'iron_seam' : 'crystal_seam'));
+      }
+    } else if (biome === 'tundra') {
+      rockType = kindRoll < 0.52 ? 'crystal_seam' : (kindRoll < 0.78 ? 'iron_seam' : 'coal_seam');
+    } else if (biome === 'cursed') {
+      rockType = kindRoll < 0.48 ? 'coal_seam' : (kindRoll < 0.80 ? 'crystal_seam' : 'iron_seam');
+    } else if (kindRoll < 0.30) {
       rockType = 'iron_seam';
-    } else {
+    } else if (kindRoll < 0.56) {
       rockType = 'copper_seam';
+    } else if (kindRoll < 0.82) {
+      rockType = 'coal_seam';
+    } else {
+      rockType = 'crystal_seam';
     }
   } else if (biome === 'tundra' || biome === 'cursed' || strata < 0.36) {
     rockType = 'slate';
@@ -610,7 +668,7 @@ function generateSurfaceTile(world, tx, ty) {
   // 连绵自然山体与天然关隘隘口（在常规零散资源前判定，确保山体厚重连片、关隘宽敞畅行！）
   const mtnEval = evaluateSurfaceMountain(seed, cx, cy, tx, ty, biome, ground, isBridge);
   if (mtnEval.isRock) {
-    const rock = createMountainRock(tx, ty, biome, dist, seed);
+    const rock = createMountainRock(tx, ty, biome, dist, seed, cx, cy);
     tile.rock = rock;
     tile.resource = makeMountainRockResourceShim(rock);
     if (biome === 'bamboo') tile.ground = 'mountain';
@@ -626,39 +684,22 @@ function generateSurfaceTile(world, tx, ty) {
     }
   }
 
-  // 随探索距离递增的丰富巨型矿脉储量（近郊 70..130，远方外域高达 300..1600+！）
-  const calcReserves = () => {
-    const base = dist <= 45
-      ? 70 + Math.floor(hash2d(tx, ty, seed + 555) * 61)
-      : 100 + Math.floor(dist * 2.5 + hash2d(tx, ty, seed + 555) * (80 + dist * 0.6));
-    return Math.min(1800, base);
-  };
-
+  // v3.2.2 表世界开阔平地彻底清空散落矿石与大石块（全部矿脉已自然埋入 2.5D 连绵山体与山崖边缘！）
+  // 草地/荒野/雪原仅保留清爽自然植被：灵竹、苍松、浆果丛与野生灵草
   if (dist > 5.2 && ground !== 'water' && !isBridge && !tile.isMountainPass) {
-    const spiritExtra = dist > 55 ? 0.014 : 0;
     if (biome === 'bamboo') {
       if (n2 > 0.72 && r > 0.45) tile.resource = { type: 'bamboo', hp: 30, maxHp: 30 };
       else if (n1 > 0.78 && r > 0.7) tile.resource = { type: 'pine', hp: 40, maxHp: 40 };
-      else if (r > 0.965 - spiritExtra) tile.resource = { type: 'spirit_ore', hp: 90, maxHp: 90, vein: true, reserves: calcReserves() };
-      else if (r > 0.945 && r <= 0.965) tile.resource = { type: 'stone', hp: 50, maxHp: 50 };
-      else if (r < 0.022) tile.resource = { type: 'iron_ore', hp: 80, maxHp: 80, vein: true, reserves: calcReserves() };
       else if (r > 0.022 && r < 0.036) tile.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
       else if (r > 0.036 && r < 0.049) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
     } else if (biome === 'mountain') {
-      if (r < 0.085) tile.resource = { type: 'iron_ore', hp: 100, maxHp: 100, vein: true, reserves: calcReserves() };
-      else if (r < 0.145) tile.resource = { type: 'copper_ore', hp: 100, maxHp: 100, vein: true, reserves: calcReserves() };
-      else if (r < 0.195) tile.resource = { type: 'coal', hp: 80, maxHp: 80, vein: true, reserves: calcReserves() };
-      else if (r < 0.25) tile.resource = { type: 'stone', hp: 70, maxHp: 70 };
-      else if (r < 0.29 + spiritExtra) tile.resource = { type: 'spirit_ore', hp: 120, maxHp: 120, vein: true, reserves: calcReserves() };
+      if (r > 0.968 && r <= 0.982) tile.resource = { type: 'pine', hp: 42, maxHp: 42 };
       else if (r > 0.982) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
     } else if (biome === 'tundra') {
       if (r < 0.09) tile.resource = { type: 'pine', hp: 45, maxHp: 45 };
-      else if (r < 0.145 + spiritExtra) tile.resource = { type: 'spirit_ore', hp: 110, maxHp: 110, vein: true, reserves: calcReserves() };
-      else if (r < 0.185) tile.resource = { type: 'stone', hp: 60, maxHp: 60 };
       else if (r > 0.978) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
     } else if (biome === 'cursed') {
-      if (r < 0.055) tile.resource = { type: 'coal', hp: 80, maxHp: 80, vein: true, reserves: calcReserves() };
-      else if (r < 0.09 + spiritExtra) tile.resource = { type: 'spirit_ore', hp: 110, maxHp: 110, vein: true, reserves: calcReserves() };
+      if (r > 0.982) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
     }
   }
 
@@ -699,8 +740,6 @@ function generateCavernTile(world, tx, ty) {
       else if (r < 0.15) tile.resource = { type: 'iron_ore', hp: 90, maxHp: 90, vein: true, reserves: cavReserves() };
       else if (r < 0.20) tile.resource = { type: 'copper_ore', hp: 90, maxHp: 90, vein: true, reserves: cavReserves() };
       else if (r < 0.24) tile.resource = { type: 'coal', hp: 70, maxHp: 70, vein: true, reserves: cavReserves() };
-    } else if (r < 0.025) {
-      tile.resource = { type: 'spirit_ore', hp: 100, maxHp: 100, vein: true, reserves: cavReserves() };
     }
   }
   return tile;
@@ -1274,7 +1313,7 @@ function isValidModifiedTilePatch(patch) {
       if (typeof r !== 'object' || Array.isArray(r) || Object.prototype.toString.call(r) !== '[object Object]') {
         return false;
       }
-      if (typeof r.type !== 'string' || r.type.length === 0) return false;
+      if (typeof r.type !== 'string' || !VALID_ROCK_TYPES.has(r.type)) return false;
       if (typeof r.hp !== 'number' || !Number.isFinite(r.hp) || r.hp < 0) return false;
       if (typeof r.maxHp !== 'number' || !Number.isFinite(r.maxHp) || r.maxHp <= 0) return false;
     }
@@ -1623,28 +1662,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     ft.ruin = null;
   }
 
-  // 3. 四类核心开局矿脉 + 青石
-  const starterVeins = [
-    [cx - 6, cy - 3, 'iron_ore'],
-    [cx - 7, cy - 3, 'iron_ore'],
-    [cx - 7, cy - 2, 'iron_ore'],
-    [cx - 6, cy + 2, 'copper_ore'],
-    [cx - 7, cy + 2, 'copper_ore'],
-    [cx - 5, cy + 2, 'coal'],
-    [cx - 5, cy + 3, 'coal'],
-    [cx + 6, cy - 4, 'spirit_ore'],
-    [cx + 7, cy - 4, 'spirit_ore'],
-    [cx + 6, cy - 3, 'spirit_ore'],
-    [cx + 5, cy + 3, 'stone'],
-    [cx + 6, cy + 3, 'stone'],
-  ];
-  for (const [vx, vy, type] of starterVeins) {
-    const t = getTile(world, vx, vy, true);
-    t.ground = 'grass';
-    t.isCourtyard = false;
-    t.ruin = null;
-    t.resource = { type, hp: 120, maxHp: 120, vein: true, reserves: 105 };
-  }
+  // 3. v3.2.2 彻底移除平地散落矿石！所有玄铁/赤铜/灵炭/灵晶矿脉均由 createMountainRock 确定性嵌于 2.5D 连绵山崖与山腹内
 
   // 4. 近郊灵竹 + 5 处浆果/野生灵草采集点
   const starterProps = [
@@ -2311,7 +2329,21 @@ const SOLID_BUILDING_IDS = new Set([
   'pass_gatehouse', 'warning_bell', 'resonance_furnace', 'memorial_stele',
 ]);
 
-// 权威单格实体阻挡判定（兼容传 tile 对象，或传 (world, tx, ty) 坐标）
+const SOLID_RESOURCE_TYPES = new Set([
+  'pine',
+  'stone',
+  'stone_vein',
+  'iron_ore',
+  'copper_ore',
+  'coal',
+  'coal_ore',
+  'spirit_ore',
+  'crystal_vein',
+  'spirit_crystal',
+  'mountain_rock',
+]);
+
+// 权威单格实体阻挡判定（兼容传 tile 对象，或传 (world, tx, ty) 坐标；v3.2.2 100% 统一山体与全部矿体实体碰撞体积！）
 export function isTileSolid(tileOrWorld, tx, ty, isHostile = false) {
   const tile = (typeof tx === 'number' && typeof ty === 'number')
     ? getTile(tileOrWorld, tx, ty, false)
@@ -2326,7 +2358,7 @@ export function isTileSolid(tileOrWorld, tx, ty, isHostile = false) {
     tile.ground === 'ruin_wall' ||
     tile.ground === 'void_space'
   ) return true;
-  if (tile.resource && (tile.resource.type === 'stone' || tile.resource.type === 'pine')) return true;
+  if (tile.resource && SOLID_RESOURCE_TYPES.has(tile.resource.type)) return true;
   if (tile.building && !tile.building.blueprint) {
     if (tile.building.id === 'auto_door') {
       return !!isHostile && !tile.building.hostile;
