@@ -388,6 +388,7 @@ function _createFreshState() {
       ramKills: 0,
       ramHits: 0,
       turretKills: 0,
+      gunnerShots: 0,
       orbitalStrikes: 0,
       dropPodsSent: 0,
     },
@@ -397,11 +398,48 @@ function _createFreshState() {
 // ---------------------------------------------------------------------
 // 四、状态初始化与统计重算
 // ---------------------------------------------------------------------
+function _attachVehicleRuntimeCompat(st, game) {
+  if (!st || typeof st !== 'object') return st;
+  if (!Object.prototype.hasOwnProperty.call(st, 'list')) {
+    try {
+      Object.defineProperty(st, 'list', {
+        get() { return this.vehicles; },
+        enumerable: false,
+        configurable: true,
+      });
+    } catch (_) {}
+  }
+  if (!Object.prototype.hasOwnProperty.call(st, 'gunnerVehicleId')) {
+    try {
+      Object.defineProperty(st, 'gunnerVehicleId', {
+        value: null,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
+    } catch (_) {
+      st.gunnerVehicleId = null;
+    }
+  }
+  if (game && typeof game === 'object') {
+    if (typeof game.onCoopVehicleGunnerJoin !== 'function') {
+      game.onCoopVehicleGunnerJoin = (vehId, peerId, name) => joinVehicleAsGunner(game, vehId, peerId, name, { force: true });
+    }
+    if (typeof game.onCoopVehicleGunnerLeave !== 'function') {
+      game.onCoopVehicleGunnerLeave = (vehId, peerId) => leaveVehicleAsGunner(game, vehId, peerId, { force: true });
+    }
+    if (typeof game.onCoopVehicleGunnerFire !== 'function') {
+      game.onCoopVehicleGunnerFire = (vehId, ang, peerId, payload) => fireVehicleGunnerShot(game, vehId, ang, peerId, { remote: true, payload });
+    }
+  }
+  return st;
+}
+
 export function ensureVehiclesState(game) {
-  if (!game || typeof game !== 'object') return _createFreshState();
+  if (!game || typeof game !== 'object') return _attachVehicleRuntimeCompat(_createFreshState(), null);
   if (!_isPlainObj(game.vehicles) || !Array.isArray(game.vehicles.vehicles)) {
     game.vehicles = _createFreshState();
-    return game.vehicles;
+    return _attachVehicleRuntimeCompat(game.vehicles, game);
   }
   const st = game.vehicles;
   if (!Number.isInteger(st.v) || st.v < 1) st.v = 1;
@@ -412,13 +450,13 @@ export function ensureVehiclesState(game) {
   if (!_isPlainObj(st.orbitalShip.orbitStock)) st.orbitalShip.orbitStock = {};
   if (!Array.isArray(st.orbitalShip.crewIds)) st.orbitalShip.crewIds = [];
   if (!_isPlainObj(st.stats)) {
-    st.stats = { vehiclesBuilt: 0, totalDrivenSec: 0, ramKills: 0, ramHits: 0, turretKills: 0, orbitalStrikes: 0, dropPodsSent: 0 };
+    st.stats = { vehiclesBuilt: 0, totalDrivenSec: 0, ramKills: 0, ramHits: 0, turretKills: 0, gunnerShots: 0, orbitalStrikes: 0, dropPodsSent: 0 };
   }
   if (!st.orbitalShip.stats) recomputeOrbitalShipStats(st.orbitalShip);
   for (const v of st.vehicles) {
     if (v && !v.stats) recomputeVehicleStats(v);
   }
-  return st;
+  return _attachVehicleRuntimeCompat(st, game);
 }
 
 export function recomputeVehicleStats(v) {
@@ -828,6 +866,12 @@ export function createVehicle(game, opts = {}) {
     maxEnergy: 160,
     lightsOn: true,
     turretsOn: true,
+    gunnerPeerId: null,
+    gunnerName: null,
+    gunnerAimAngle: _isStrictNum(opts.angle) ? opts.angle : 0,
+    turretAngle: _isStrictNum(opts.angle) ? opts.angle : 0,
+    gunnerFireCd: 0,
+    gunnerFlash: 0,
     parts,
     cargo: {},
     turretCds: {},
@@ -961,10 +1005,13 @@ export function removeVehiclePart(game, vehicleId, gx, gy, opts = {}) {
   }
 
   recomputeVehicleStats(v);
-  // 若正在驾驶且拆除了唯一驾驶座，自动安全下车
+  // 若正在驾驶且拆除了唯一驾驶座，自动安全下车；若拆除了所有炮塔，自动释放副驾炮手
   const st = ensureVehiclesState(game);
   if (st.activeVehicleId === v.id && !v.stats.hasSeat) {
     toggleBoardVehicle(game, v.id);
+  }
+  if (v.gunnerPeerId && v.stats.turretCount <= 0) {
+    leaveVehicleAsGunner(game, v.id, v.gunnerPeerId);
   }
   game?.audio?.play?.('disassemble_clink') || game?.audio?.play?.('click');
   game?.ui?.updateHud?.();
@@ -1040,6 +1087,270 @@ export function findNearestVehicle(game, x, y, maxRange = 128) {
   return best;
 }
 
+function _findSafeDismountPos(world, cur) {
+  if (!cur) return { ok: false, x: 0, y: 0 };
+  if (!world) return { ok: true, x: cur.x, y: cur.y };
+  const baseTx = Math.floor(cur.x / TILE_SIZE);
+  const baseTy = Math.floor(cur.y / TILE_SIZE);
+  // 1) 优先尝试车辆紧邻 1~2 格内的陆地安全空位
+  const ringDirs = [
+    [0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1],
+    [0, 2], [2, 0], [-2, 0], [0, -2], [2, 1], [-2, 1], [1, 2], [-1, 2],
+  ];
+  for (const [dx, dy] of ringDirs) {
+    if (!World.isTileBlocked(world, baseTx + dx, baseTy + dy, false, false)) {
+      return { ok: true, x: (baseTx + dx) * TILE_SIZE + 16, y: (baseTy + dy) * TILE_SIZE + 16 };
+    }
+  }
+  // 2) 若周边拥堵，使用规范参数调用 World.findReachableSpawn 并严限 ≤8 格
+  if (typeof World.findReachableSpawn === 'function') {
+    const sp = World.findReachableSpawn(world, {
+      origin: { x: cur.x, y: cur.y },
+      minTiles: 1,
+      maxTiles: 8,
+      isHostile: false,
+      avoidRock: true,
+    });
+    if (sp && Math.hypot(sp.tx - baseTx, sp.ty - baseTy) <= 8.5) {
+      return { ok: true, x: sp.tx * TILE_SIZE + 16, y: sp.ty * TILE_SIZE + 16 };
+    }
+  }
+  // 3) 若车辆中心格本身步行可达，原地离车
+  if (!World.isTileBlocked(world, baseTx, baseTy, false, false)) {
+    return { ok: true, x: cur.x, y: cur.y };
+  }
+  return { ok: false, x: cur.x, y: cur.y };
+}
+
+function _isLocalGunnerPeer(game, peerId) {
+  if (!peerId || peerId === 'local') return true;
+  const localId = game?.multiplayer?.playerId || game?.mp?.playerId || game?.mp?.peerId || game?.mp?.selfId || game?.multiplayer?.peerId || null;
+  return !!localId && String(localId) === String(peerId);
+}
+
+// v3.2 双人同乘副驾炮手：好友/本机入座车载炮塔位，支持 360° 主动操控开火
+export function joinVehicleAsGunner(game, vehicleId = null, peerId = 'local', name = '', opts = {}) {
+  if (!game) return { ok: false, reason: 'no_game' };
+  const st = ensureVehiclesState(game);
+  const pid = typeof peerId === 'string' && peerId.trim() ? peerId.trim().slice(0, 48) : 'local';
+  const isLocal = _isLocalGunnerPeer(game, pid);
+  const target = vehicleId
+    ? getVehicleById(game, vehicleId)
+    : (game.player ? findNearestVehicle(game, game.player.x, game.player.y, MAX_BOARD_DISTANCE_PX) : null);
+
+  if (!target) {
+    if (isLocal) game.toast?.('附近没有可入座副驾炮塔的战车！', 'warn');
+    return { ok: false, reason: 'vehicle_not_found' };
+  }
+  if (FORBIDDEN_KEYS.has(pid)) return { ok: false, reason: 'invalid_peer' };
+
+  recomputeVehicleStats(target);
+  if (target.hp <= 0) {
+    if (isLocal) game.toast?.(`【${target.name}】已损毁，无法入座炮手位！`, 'warn');
+    return { ok: false, reason: 'destroyed' };
+  }
+  if ((target.stats?.turretCount || 0) <= 0) {
+    if (isLocal) game.toast?.(`【${target.name}】未装配【车载自动炮塔】，无法入座副驾炮手位！`, 'warn');
+    return { ok: false, reason: 'no_turret' };
+  }
+  if (target.gunnerPeerId && String(target.gunnerPeerId) !== pid) {
+    if (isLocal) game.toast?.(`【${target.name}】副驾炮手位已由【${target.gunnerName || '队友'}】占用！`, 'warn');
+    return { ok: false, reason: 'gunner_occupied', gunnerPeerId: target.gunnerPeerId, gunnerName: target.gunnerName };
+  }
+  if (isLocal && st.activeVehicleId === target.id) {
+    game.toast?.('你当前正在主驾操控战车，无法同时兼任副驾炮手！', 'warn');
+    return { ok: false, reason: 'already_driver' };
+  }
+  if (isLocal && game.player && !opts.force) {
+    const distPx = Math.hypot((target.x || 0) - game.player.x, (target.y || 0) - game.player.y);
+    if (distPx > MAX_BOARD_DISTANCE_PX) {
+      game.toast?.(`距离【${target.name}】过远，请走到 4.5 格以内再入座副驾炮塔！`, 'warn');
+      return { ok: false, reason: 'too_far', distanceTiles: Number((distPx / TILE_SIZE).toFixed(1)) };
+    }
+  }
+
+  // 若该队友已在其他战车炮手位，先优雅离座
+  for (const other of st.vehicles) {
+    if (other && other.id !== target.id && other.gunnerPeerId && String(other.gunnerPeerId) === pid) {
+      other.gunnerPeerId = null;
+      other.gunnerName = null;
+      other.gunnerFireCd = 0;
+      other.gunnerFlash = 0;
+    }
+  }
+
+  const cleanName = typeof name === 'string' && name.trim()
+    ? name.trim().slice(0, 24)
+    : (isLocal ? (game.player?.name || '副驾炮手') : '联机道友');
+
+  target.gunnerPeerId = pid;
+  target.gunnerName = cleanName;
+  target.gunnerAimAngle = _isStrictNum(target.gunnerAimAngle) ? target.gunnerAimAngle : (target.angle || 0);
+  target.turretAngle = target.gunnerAimAngle;
+  target.gunnerFireCd = 0;
+  target.gunnerFlash = 0;
+
+  if (isLocal && game.player) {
+    if (game.player.mountId) game.player.mountId = null;
+    if (game.player.seatedAtPalace) game.player.seatedAtPalace = false;
+    game.player.gunnerVehicleId = target.id;
+    st.gunnerVehicleId = target.id;
+    game.player.x = target.x;
+    game.player.y = target.y;
+  }
+
+  game.audio?.play?.('vehicle_engine') || game.audio?.play?.('click');
+  game.toast?.(`🔫 【${cleanName}】已入座【${target.name}】副驾炮手位（鼠标 360° 狂扫）！`, 'good');
+  return { ok: true, vehicle: target, vehicleId: target.id, gunnerPeerId: pid, gunnerName: cleanName };
+}
+
+export function leaveVehicleAsGunner(game, vehicleId = null, peerId = null, opts = {}) {
+  if (!game) return { ok: false, reason: 'no_game' };
+  const st = ensureVehiclesState(game);
+  const pid = typeof peerId === 'string' && peerId.trim() ? peerId.trim() : null;
+
+  let target = vehicleId ? getVehicleById(game, vehicleId) : null;
+  if (!target && pid) {
+    target = st.vehicles.find((v) => v && v.gunnerPeerId && String(v.gunnerPeerId) === pid) || null;
+  }
+  if (!target && game.player?.gunnerVehicleId) {
+    target = getVehicleById(game, game.player.gunnerVehicleId);
+  }
+  if (!target || !target.gunnerPeerId) {
+    if (game.player?.gunnerVehicleId && (!vehicleId || game.player.gunnerVehicleId === vehicleId)) {
+      game.player.gunnerVehicleId = null;
+      st.gunnerVehicleId = null;
+    }
+    return { ok: false, reason: 'not_gunner' };
+  }
+  if (pid && String(target.gunnerPeerId) !== pid && !opts.force) {
+    return { ok: false, reason: 'peer_mismatch' };
+  }
+
+  const oldPeerId = target.gunnerPeerId;
+  const oldName = target.gunnerName;
+  const isLocal = _isLocalGunnerPeer(game, oldPeerId) || game.player?.gunnerVehicleId === target.id;
+
+  if (isLocal && game.player) {
+    const dis = _findSafeDismountPos(game.worlds?.surface, target);
+    if (!dis.ok && !opts.force) {
+      game.toast?.('⚠️ 附近水域/险阻无法安全离开炮手位，请等主驾靠近陆地！', 'warn');
+      return { ok: false, reason: 'no_safe_dismount' };
+    }
+    game.player.x = dis.x;
+    game.player.y = dis.y;
+    game.player.gunnerVehicleId = null;
+    st.gunnerVehicleId = null;
+  }
+
+  target.gunnerPeerId = null;
+  target.gunnerName = null;
+  target.gunnerFireCd = 0;
+  target.gunnerFlash = 0;
+  game.audio?.play?.('click');
+  if (isLocal) game.toast?.(`🚪 已离开【${target.name}】副驾炮手位`, 'good');
+  return { ok: true, left: true, vehicleId: target.id, peerId: oldPeerId, gunnerName: oldName };
+}
+
+export function fireVehicleGunnerShot(game, vehicleId, angle, peerId = 'local', opts = {}) {
+  if (!game) return { ok: false, reason: 'no_game' };
+  const st = ensureVehiclesState(game);
+  const pid = typeof peerId === 'string' && peerId.trim() ? peerId.trim() : null;
+  const targetVeh = vehicleId
+    ? getVehicleById(game, vehicleId)
+    : (pid ? st.vehicles.find((v) => v && String(v.gunnerPeerId) === pid) : null);
+  if (!targetVeh) return { ok: false, reason: 'vehicle_not_found' };
+  if (targetVeh.hp <= 0) return { ok: false, reason: 'destroyed' };
+
+  recomputeVehicleStats(targetVeh);
+  if ((targetVeh.stats?.turretCount || 0) <= 0) return { ok: false, reason: 'no_turret' };
+  if (!Number.isFinite(Number(angle))) return { ok: false, reason: 'invalid_angle' };
+  if (targetVeh.gunnerPeerId && pid && String(targetVeh.gunnerPeerId) !== pid && !opts.force) {
+    return { ok: false, reason: 'not_gunner' };
+  }
+  if ((targetVeh.gunnerFireCd || 0) > 0 && !opts.ignoreCd) {
+    return { ok: false, reason: 'cooldown', remaining: targetVeh.gunnerFireCd };
+  }
+
+  const isRemote = !!opts.remote;
+  const hasAmmo = !isRemote && (Number(game.inv?.ammo) || 0) >= 1;
+  const hasEnergy = targetVeh.energy >= 3;
+  if (!isRemote && !hasAmmo && !hasEnergy && !game._devGodMode) {
+    return { ok: false, reason: 'no_ammo_or_energy' };
+  }
+
+  const aimAng = Number(angle);
+  const worldCells = getVehicleWorldCells(targetVeh);
+  const turretCell = worldCells.find(
+    (pt) => pt.cell.hp > 0 && (pt.cell.partId === 'auto_turret' || pt.cell.roofPartId === 'auto_turret')
+  );
+  const ox = (turretCell ? turretCell.wx : targetVeh.x) + Math.cos(aimAng) * 14;
+  const oy = (turretCell ? turretCell.wy : targetVeh.y) + Math.sin(aimAng) * 14;
+
+  const tDef = GROUND_PART_DEFS.auto_turret;
+  const shotDmg = Math.round(tDef.dmg * 1.15); // 副驾手动瞄准精度伤害 +15%
+  const range = Math.max(340, tDef.range + 95);
+  const speed = 640;
+  const syntheticTarget = { x: ox + Math.cos(aimAng) * range, y: oy + Math.sin(aimAng) * range, hp: 1 };
+  const shotSpec = {
+    x: ox,
+    y: oy,
+    dmg: shotDmg,
+    range,
+    speed,
+    color: hasAmmo ? '#38f9d7' : '#fde047',
+    noiseRadius: tDef.noise,
+    kind: 'bullet',
+  };
+
+  let projectile = null;
+  if (typeof Entities.fireVehicleTurretShot === 'function') {
+    const res = Entities.fireVehicleTurretShot(game, targetVeh, syntheticTarget, shotSpec);
+    if (!res?.ok) return { ok: false, reason: 'fire_failed' };
+    projectile = res.projectile;
+  } else {
+    if (!Array.isArray(game.projectiles)) game.projectiles = [];
+    projectile = {
+      from: 'ally',
+      x: ox,
+      y: oy,
+      vx: Math.cos(aimAng) * speed,
+      vy: Math.sin(aimAng) * speed,
+      dmg: shotDmg,
+      life: range / speed,
+      color: shotSpec.color,
+      kind: 'bullet',
+      source: 'vehicle_gunner',
+    };
+    game.projectiles.push(projectile);
+    game.audio?.play?.('gun');
+  }
+  if (projectile) projectile.source = 'vehicle_gunner';
+
+  targetVeh.gunnerAimAngle = aimAng;
+  targetVeh.turretAngle = aimAng;
+  targetVeh.gunnerFireCd = 0.24;
+  targetVeh.gunnerFlash = 0.12;
+  if (!isRemote && !game._devGodMode) {
+    if (hasAmmo) game.inv.ammo -= 1;
+    else targetVeh.energy = Math.max(0, targetVeh.energy - 3);
+  }
+  st.stats.gunnerShots = (Number(st.stats.gunnerShots) || 0) + 1;
+  if (game.stats && (isRemote || (pid && pid !== 'local') || game.multiplayer?.connected || game.mp?.connected)) {
+    game.stats.coopGunnerShots = (Number(game.stats.coopGunnerShots) || 0) + 1;
+  }
+  return {
+    ok: true,
+    projectile,
+    angle: aimAng,
+    x: ox,
+    y: oy,
+    dmg: shotDmg,
+    vehicleId: targetVeh.id,
+    gunnerPeerId: targetVeh.gunnerPeerId,
+  };
+}
+
 export function toggleBoardVehicle(game, vehicleId = null, opts = {}) {
   if (!game || !game.player) return { ok: false, reason: 'no_player' };
   if (game.activeLayer && game.activeLayer !== 'surface') {
@@ -1049,64 +1360,20 @@ export function toggleBoardVehicle(game, vehicleId = null, opts = {}) {
   const st = ensureVehiclesState(game);
   const p = game.player;
 
-  // 已在车内：安全下车（P1-14：先查邻格，再向 World.findReachableSpawn 规范传 { origin, minTiles, maxTiles } 并校验 ≤8 格）
+  // 若本机玩家当前在副驾炮手位，按 F/V 优先安全离开炮手位
+  if (!st.activeVehicleId && p.gunnerVehicleId) {
+    return leaveVehicleAsGunner(game, p.gunnerVehicleId, null, opts);
+  }
+
+  // 已在车内：安全下车（P1-14：复用 _findSafeDismountPos，严限 ≤8 格防瞬移）
   if (st.activeVehicleId) {
     const cur = getVehicleById(game, st.activeVehicleId);
-    let nextX = p.x;
-    let nextY = p.y;
-    let placed = false;
-
+    const dis = cur ? _findSafeDismountPos(game.worlds?.surface, cur) : { ok: true, x: p.x, y: p.y };
+    if (cur && !dis.ok && !opts.force) {
+      game.toast?.('⚠️ 附近水域/险阻无法安全下车，请先驾车靠近陆地！', 'warn');
+      return { ok: false, reason: 'no_safe_dismount' };
+    }
     if (cur) {
-      const world = game.worlds?.surface;
-      const baseTx = Math.floor(cur.x / TILE_SIZE);
-      const baseTy = Math.floor(cur.y / TILE_SIZE);
-
-      if (world) {
-        // 1) 优先尝试车辆紧邻 1~2 格内的陆地安全空位
-        const ringDirs = [
-          [0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1],
-          [0, 2], [2, 0], [-2, 0], [0, -2], [2, 1], [-2, 1], [1, 2], [-1, 2],
-        ];
-        for (const [dx, dy] of ringDirs) {
-          if (!World.isTileBlocked(world, baseTx + dx, baseTy + dy, false, false)) {
-            nextX = (baseTx + dx) * TILE_SIZE + 16;
-            nextY = (baseTy + dy) * TILE_SIZE + 16;
-            placed = true;
-            break;
-          }
-        }
-        // 2) 若周边拥堵，使用规范参数调用 World.findReachableSpawn 并严限 ≤8 格
-        if (!placed && typeof World.findReachableSpawn === 'function') {
-          const sp = World.findReachableSpawn(world, {
-            origin: { x: cur.x, y: cur.y },
-            minTiles: 1,
-            maxTiles: 8,
-            isHostile: false,
-            avoidRock: true,
-          });
-          if (sp && Math.hypot(sp.tx - baseTx, sp.ty - baseTy) <= 8.5) {
-            nextX = sp.tx * TILE_SIZE + 16;
-            nextY = sp.ty * TILE_SIZE + 16;
-            placed = true;
-          }
-        }
-        // 3) 若车辆中心格本身步行可达，原地离车
-        if (!placed && !World.isTileBlocked(world, baseTx, baseTy, false, false)) {
-          nextX = cur.x;
-          nextY = cur.y;
-          placed = true;
-        }
-        // 4) 悬浮在水域正中且 8 格内无陆地可登岸：拒绝危险离车（除非强制离车）
-        if (!placed && !opts.force) {
-          game.toast?.('⚠️ 附近水域/险阻无法安全下车，请先驾车靠近陆地！', 'warn');
-          return { ok: false, reason: 'no_safe_dismount' };
-        }
-      } else {
-        nextX = cur.x;
-        nextY = cur.y;
-        placed = true;
-      }
-
       cur.speed *= 0.2;
       cur.vx *= 0.2;
       cur.vy *= 0.2;
@@ -1114,8 +1381,8 @@ export function toggleBoardVehicle(game, vehicleId = null, opts = {}) {
 
     st.activeVehicleId = null;
     p.inVehicleId = null;
-    if (placed) { p.x = nextX; p.y = nextY; }
-    else if (cur) { p.x = cur.x; p.y = cur.y; }
+    p.x = dis.x;
+    p.y = dis.y;
     if (cur) {
       game.toast?.(`🚪 已安全离开【${cur.name}】`, 'good');
       game.audio?.play?.('click');
@@ -1285,7 +1552,9 @@ export function updateVehicles(game, dt, inputOrCtx = {}) {
       recomputeVehicleStats(v);
     }
 
-    // 衰减冲撞冷却
+    // 衰减冲撞冷却与副驾炮手冷却
+    if (v.gunnerFireCd > 0) v.gunnerFireCd = Math.max(0, v.gunnerFireCd - clampedDt);
+    if (v.gunnerFlash > 0) v.gunnerFlash = Math.max(0, v.gunnerFlash - clampedDt);
     if (v.ramCds) {
       for (const ek of Object.keys(v.ramCds)) {
         v.ramCds[ek] -= clampedDt;
@@ -1384,6 +1653,13 @@ export function updateVehicles(game, dt, inputOrCtx = {}) {
       v.vy = Math.sin(v.angle) * v.speed;
     }
 
+    // 若本机玩家位于该车副驾炮手位，跟随战车坐标移动
+    if (game.player && game.player.gunnerVehicleId === v.id && !isActive) {
+      game.player.x = v.x;
+      game.player.y = v.y;
+      if (_isStrictNum(v.gunnerAimAngle)) game.player.facing = v.gunnerAimAngle;
+    }
+
     // P1-15: 质量 × 速度冲撞碾压敌人 —— 统一经 Entities.resolveVehicleRamHit 单一权威结算，杜绝 1 杀双计！
     const speedAbs = Math.abs(v.speed);
     if (speedAbs >= 68 && enemies.length > 0) {
@@ -1420,14 +1696,19 @@ export function updateVehicles(game, dt, inputOrCtx = {}) {
       }
     }
 
-    // P1-15: 车载自动炮塔独立索敌开火 —— 统一走 Entities.fireVehicleTurretShot 生成标准友方弹道（from:'ally'），确保弹药实扣敌血！
+    // P1-15 + v3.2: 车载自动炮塔独立索敌开火（副驾入座时首座炮塔交由副驾 360° 手动操控，无副驾或多余炮塔仍自动索敌！）
     if (v.turretsOn && vs.turretCount > 0 && enemies.length > 0 && v.hp > 0) {
       const worldCells = getVehicleWorldCells(v);
+      let skippedManualTurret = false;
       for (const pt of worldCells) {
         const isBaseT = pt.cell.partId === 'auto_turret';
         const isRoofT = pt.cell.roofPartId === 'auto_turret';
         if (!isBaseT && !isRoofT) continue;
         if (pt.cell.hp <= 0) continue;
+        if (v.gunnerPeerId && !skippedManualTurret) {
+          skippedManualTurret = true;
+          continue;
+        }
         const tKey = `${pt.cell.gx},${pt.cell.gy}`;
         v.turretCds[tKey] = Math.max(0, (v.turretCds[tKey] || 0) - clampedDt);
         if (v.turretCds[tKey] > 0) continue;
@@ -1878,9 +2159,13 @@ export function tick(game, dt, context = {}) {
 }
 
 export function reset(game) {
-  if (!game || typeof game !== 'object') return _createFreshState();
+  if (!game || typeof game !== 'object') return _attachVehicleRuntimeCompat(_createFreshState(), null);
   game.vehicles = _createFreshState();
-  if (game.player) game.player.inVehicleId = null;
+  _attachVehicleRuntimeCompat(game.vehicles, game);
+  if (game.player) {
+    game.player.inVehicleId = null;
+    game.player.gunnerVehicleId = null;
+  }
   if (Array.isArray(game.disciples)) {
     for (const d of game.disciples) {
       if (d && d.onOrbitalShip) d.onOrbitalShip = false;
@@ -1982,6 +2267,7 @@ export function serialize(game) {
       ramKills: Math.max(0, Math.floor(Number(st.stats?.ramKills) || 0)),
       ramHits: Math.max(0, Math.floor(Number(st.stats?.ramHits) || 0)),
       turretKills: Math.max(0, Math.floor(Number(st.stats?.turretKills) || 0)),
+      gunnerShots: Math.max(0, Math.floor(Number(st.stats?.gunnerShots) || 0)),
       orbitalStrikes: Math.max(0, Math.floor(Number(st.stats?.orbitalStrikes) || 0)),
       dropPodsSent: Math.max(0, Math.floor(Number(st.stats?.dropPodsSent) || 0)),
     },
@@ -2027,6 +2313,15 @@ export function validate(raw) {
     }
     if (v.lightsOn !== undefined && typeof v.lightsOn !== 'boolean') return { ok: false, error: 'vehicle.lightsOn invalid' };
     if (v.turretsOn !== undefined && typeof v.turretsOn !== 'boolean') return { ok: false, error: 'vehicle.turretsOn invalid' };
+    if (v.gunnerPeerId !== undefined && v.gunnerPeerId !== null && (typeof v.gunnerPeerId !== 'string' || v.gunnerPeerId.length > 48 || FORBIDDEN_KEYS.has(v.gunnerPeerId))) {
+      return { ok: false, error: 'vehicle.gunnerPeerId invalid' };
+    }
+    if (v.gunnerName !== undefined && v.gunnerName !== null && (typeof v.gunnerName !== 'string' || v.gunnerName.length > 32)) {
+      return { ok: false, error: 'vehicle.gunnerName invalid' };
+    }
+    if (v.gunnerAimAngle !== undefined && !_isStrictNum(v.gunnerAimAngle)) {
+      return { ok: false, error: 'vehicle.gunnerAimAngle invalid' };
+    }
     if (!_isPlainObj(v.parts)) return { ok: false, error: 'vehicle.parts must be an object' };
 
     const cleanParts = {};
@@ -2183,8 +2478,8 @@ export function validate(raw) {
     };
   }
 
-  const cleanStats = { vehiclesBuilt: 0, totalDrivenSec: 0, ramKills: 0, ramHits: 0, turretKills: 0, orbitalStrikes: 0, dropPodsSent: 0 };
-  const intStatKeys = new Set(['vehiclesBuilt', 'ramKills', 'ramHits', 'turretKills', 'orbitalStrikes', 'dropPodsSent']);
+  const cleanStats = { vehiclesBuilt: 0, totalDrivenSec: 0, ramKills: 0, ramHits: 0, turretKills: 0, gunnerShots: 0, orbitalStrikes: 0, dropPodsSent: 0 };
+  const intStatKeys = new Set(['vehiclesBuilt', 'ramKills', 'ramHits', 'turretKills', 'gunnerShots', 'orbitalStrikes', 'dropPodsSent']);
   if (raw.stats !== undefined && raw.stats !== null) {
     if (!_isPlainObj(raw.stats)) return { ok: false, error: 'vehicles.stats must be an object' };
     for (const k of Object.keys(cleanStats)) {
@@ -2235,6 +2530,12 @@ export function hydrate(game, raw) {
       vy: 0,
       speed: 0,
       steer: 0,
+      gunnerPeerId: null,
+      gunnerName: null,
+      gunnerAimAngle: v.angle || 0,
+      turretAngle: v.angle || 0,
+      gunnerFireCd: 0,
+      gunnerFlash: 0,
       turretCds: {},
       ramCds: {},
       soundTimer: 0,
@@ -2258,11 +2559,13 @@ export function hydrate(game, raw) {
     orbitalShip: ship,
     stats: { ...data.stats },
   };
+  _attachVehicleRuntimeCompat(game.vehicles, game);
 
   // 同步主角登车与门人驻舰标记
   if (game.player) {
     const active = data.activeVehicleId ? vehicles.find((v) => v.id === data.activeVehicleId) : null;
     game.player.inVehicleId = active ? active.id : null;
+    game.player.gunnerVehicleId = null;
     if (active && (!game.activeLayer || game.activeLayer === 'surface')) {
       game.player.x = active.x;
       game.player.y = active.y;

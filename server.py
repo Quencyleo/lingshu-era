@@ -62,12 +62,12 @@ ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
     "achievements.js", "anatomy.js", "audio.js", "blueprints.js", "bonds.js",
     "config.js", "cosmos.js", "devconsole.js", "ecology.js", "entities.js",
-    "factions.js", "factory.js", "feedback.js", "formation.js", "game.js",
-    "intro.js", "kinship.js", "landmarks.js", "llm.js", "megastructures.js",
-    "multiplayer.js", "orbitalDescent.js", "passSiege.js", "portraits.js", "raidDirector.js",
-    "realm.js", "renderer.js", "resonance.js", "scavengeMod.js", "spacebattle.js",
-    "sprites.js", "strategy.js", "terrainOps.js", "traditions.js", "ui.js",
-    "vehicles.js", "world.js",
+    "expeditions.js", "factions.js", "factory.js", "feedback.js", "formation.js",
+    "game.js", "intro.js", "kinship.js", "landmarks.js", "llm.js",
+    "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js", "portraits.js",
+    "raidDirector.js", "realm.js", "renderer.js", "resonance.js", "scavengeMod.js",
+    "spacebattle.js", "sprites.js", "strategy.js", "terrainOps.js", "traditions.js",
+    "ui.js", "vehicles.js", "world.js",
 )
 ALLOWED_FEEDBACK_CATEGORIES = {"bug", "gameplay", "balance", "art_ui", "praise"}
 COMPRESSIBLE_EXTS = {".html", ".css", ".js", ".mjs", ".json", ".svg", ".csv", ".txt", ".xml"}
@@ -137,7 +137,7 @@ _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_-]")
 SAVE_ARRAY_FIELDS = (
     "disciples", "beasts", "settlements", "merchants",
     "unlockedTechs", "activePolicies", "completedQuests", "claimedQuests",
-    "unlockedAreas", "bondedCompanions", "relics", "achievements", "expeditions",
+    "unlockedAreas", "bondedCompanions", "relics", "achievements",
     "unlockedSystems", "ownedEquip", "backpackSlots",
     "customBlueprints", "logisticsDrones", "sectChronicle", "sectMasterworks",
     "favoriteRecipes", "loadoutPresets",
@@ -244,13 +244,19 @@ _MEGASTRUCTURE_DEFAULT_DIMS = {
     "rocket_starport": (5, 3),
 }
 _VEHICLE_INT_STAT_KEYS = frozenset((
-    "vehiclesBuilt", "ramKills", "ramHits", "turretKills", "orbitalStrikes", "dropPodsSent",
+    "vehiclesBuilt", "ramKills", "ramHits", "turretKills", "gunnerShots", "orbitalStrikes", "dropPodsSent",
 ))
 _VALID_ORBITAL_PHASES = frozenset(("idle", "approach", "engagement", "climax", "aftermath"))
 _VALID_RAID_TACTICS = frozenset(("pass_assault", "sapper_breach", "drop_pod", "artillery_siege", "noise_horde"))
 _VALID_OFFWORLD_ACTS = frozenset(("act1_alien_probe", "act2_orbital_scout", "act3_starsea_vanguard"))
 _VALID_RAID_STATUSES = frozenset(("active", "resolved"))
 _VALID_OFFWORLD_STATUSES = frozenset(("active", "completed"))
+_VALID_EXPEDITION_PHASES = frozenset(("idle", "combat", "choosing_blessing", "victory"))
+_VALID_EXPEDITION_ORIGIN_LAYERS = frozenset(("surface", "cavern", "siege"))
+_VALID_RIFT_BLESSINGS = frozenset((
+    "chain_lightning", "triple_blade", "crit_nova", "vampiric_shield",
+    "dash_mine", "frost_ring", "gale_fury", "treasure_magnet",
+))
 
 
 def _is_safe_json_subtree(val, depth: int = 0) -> bool:
@@ -770,6 +776,15 @@ def _is_valid_vehicles_section(vh) -> bool:
                 return False
             if "turretsOn" in v and not isinstance(v["turretsOn"], bool):
                 return False
+            if "gunnerPeerId" in v and v["gunnerPeerId"] is not None:
+                gp = v["gunnerPeerId"]
+                if not isinstance(gp, str) or len(gp) > 48 or gp in _FORBIDDEN_JSON_KEYS:
+                    return False
+            if "gunnerName" in v and v["gunnerName"] is not None:
+                if not isinstance(v["gunnerName"], str) or len(v["gunnerName"]) > 32:
+                    return False
+            if "gunnerAimAngle" in v and not _is_strict_finite_num(v["gunnerAimAngle"]):
+                return False
             parts = v.get("parts")
             if not isinstance(parts, dict):
                 return False
@@ -851,7 +866,7 @@ def _is_valid_vehicles_section(vh) -> bool:
     if "stats" in vh and vh["stats"] is not None:
         if not isinstance(vh["stats"], dict):
             return False
-        for sk in ("vehiclesBuilt", "totalDrivenSec", "ramKills", "ramHits", "turretKills", "orbitalStrikes", "dropPodsSent"):
+        for sk in ("vehiclesBuilt", "totalDrivenSec", "ramKills", "ramHits", "turretKills", "gunnerShots", "orbitalStrikes", "dropPodsSent"):
             if sk in vh["stats"]:
                 if sk in _VEHICLE_INT_STAT_KEYS:
                     if not _is_strict_nonneg_int(vh["stats"][sk]):
@@ -1277,6 +1292,73 @@ def _is_valid_starter_crates_section(crates) -> bool:
     return True
 
 
+def _is_valid_expeditions_section(exp) -> bool:
+    if exp is None:
+        return True
+    if not isinstance(exp, dict) or not _is_safe_json_subtree(exp):
+        return False
+    if "v" in exp and (not _is_strict_nonneg_int(exp["v"]) or int(exp["v"]) < 1 or int(exp["v"]) > 5):
+        return False
+    if "active" in exp and not isinstance(exp["active"], bool):
+        return False
+    if "runId" in exp and (not isinstance(exp["runId"], str) or len(exp["runId"]) > 64):
+        return False
+    if "tier" in exp and (not _is_strict_nonneg_int(exp["tier"]) or int(exp["tier"]) < 1 or int(exp["tier"]) > 10):
+        return False
+    max_waves = 4
+    if "maxWaves" in exp:
+        if not _is_strict_nonneg_int(exp["maxWaves"]) or int(exp["maxWaves"]) < 1 or int(exp["maxWaves"]) > 10:
+            return False
+        max_waves = int(exp["maxWaves"])
+    if "wave" in exp and (not _is_strict_nonneg_int(exp["wave"]) or int(exp["wave"]) > max_waves):
+        return False
+    if "phase" in exp and (not isinstance(exp["phase"], str) or exp["phase"] not in _VALID_EXPEDITION_PHASES):
+        return False
+    if "elapsed" in exp and (not _is_strict_nonneg_num(exp["elapsed"]) or exp["elapsed"] > 86400):
+        return False
+    if "blessings" in exp:
+        if not isinstance(exp["blessings"], list) or len(exp["blessings"]) > 32:
+            return False
+        for bid in exp["blessings"]:
+            if not isinstance(bid, str) or bid not in _VALID_RIFT_BLESSINGS:
+                return False
+    if "pendingChoices" in exp:
+        if not isinstance(exp["pendingChoices"], list) or len(exp["pendingChoices"]) > 6:
+            return False
+        for bid in exp["pendingChoices"]:
+            if not isinstance(bid, str) or bid not in _VALID_RIFT_BLESSINGS:
+                return False
+    if "origin" in exp and exp["origin"] is not None:
+        orig = exp["origin"]
+        if not isinstance(orig, dict) or not _is_strict_finite_num(orig.get("x")) or not _is_strict_finite_num(orig.get("y")):
+            return False
+        if "layer" in orig and (not isinstance(orig["layer"], str) or orig["layer"] not in _VALID_EXPEDITION_ORIGIN_LAYERS):
+            return False
+    if "arenaCenter" in exp and exp["arenaCenter"] is not None:
+        ac = exp["arenaCenter"]
+        if not isinstance(ac, dict) or not _is_strict_finite_num(ac.get("x")) or not _is_strict_finite_num(ac.get("y")):
+            return False
+    for k, max_val in (
+        ("killsThisRun", 1_000_000_000),
+        ("riftsCleared", 1_000_000_000),
+        ("highestTier", 10),
+        ("totalRiftKills", 1_000_000_000),
+        ("totalBlessingsPicked", 1_000_000_000),
+    ):
+        if k in exp and (not _is_strict_nonneg_int(exp[k]) or int(exp[k]) > max_val):
+            return False
+    if "bestClearSec" in exp and exp["bestClearSec"] is not None:
+        if not _is_strict_nonneg_num(exp["bestClearSec"]) or exp["bestClearSec"] > 86400:
+            return False
+    if "settledRunIds" in exp:
+        if not isinstance(exp["settledRunIds"], list) or len(exp["settledRunIds"]) > 64:
+            return False
+        for s in exp["settledRunIds"]:
+            if not isinstance(s, str) or len(s) == 0 or len(s) > 64:
+                return False
+    return True
+
+
 def _is_valid_modified_tiles(mt) -> bool:
     if isinstance(mt, list):
         for row in mt:
@@ -1533,6 +1615,8 @@ def _validate_lingshu_save(obj):
         return False, "天机导演与天外事件存档段结构或数值无效 (raidDirector)"
     if "starterCrates" in obj and not _is_valid_starter_crates_section(obj["starterCrates"]):
         return False, "开局补给箱存档段结构或数值无效 (starterCrates)"
+    if "expeditions" in obj and not _is_valid_expeditions_section(obj["expeditions"]):
+        return False, "上古肉鸽秘境存档段结构或数值无效 (expeditions)"
 
     return True, ""
 
@@ -1894,7 +1978,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.1.2",
+                "version": "3.2.0",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,
                 "publicLlm": ALLOW_PUBLIC_LLM,

@@ -34,6 +34,7 @@ import * as RaidDirectorMod from './raidDirector.js';
 import * as AnatomyMod from './anatomy.js';
 import * as ScavengeModMod from './scavengeMod.js';
 import * as VehiclesMod from './vehicles.js';
+import * as ExpeditionsMod from './expeditions.js';
 
 const DEV_PASS = '070710';
 const SESSION_KEY = 'lingshu_dev_unlocked';
@@ -1641,6 +1642,49 @@ function actV30RocketOrbital() {
   g.ui?.openModal?.('colony', 'orbital', { bypassLock: true });
 }
 
+function actV32RiftBlessings() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  if (g.activeLayer !== 'surface') g.activeLayer = 'surface';
+  g.player.hp = g.player.maxHp;
+  g.player.qi = g.player.maxQi;
+  g.player.downed = false;
+  g.player.downedTimer = 0;
+
+  // 授予高爽感武器与弹药 + 激活 12 连斩灵刃激荡狂热态
+  if (EQUIPMENT.weapons?.rune_rifle) {
+    if (!Array.isArray(g.ownedEquip)) g.ownedEquip = ['wood_sword', 'cloth_robe'];
+    if (!g.ownedEquip.includes('rune_rifle')) g.ownedEquip.push('rune_rifle');
+    if (Array.isArray(g.ownedWeapons) && !g.ownedWeapons.includes('rune_rifle')) g.ownedWeapons.push('rune_rifle');
+    g.player.weapon = 'rune_rifle';
+  }
+  if ((g.inv?.ammo || 0) < 120) g.addItem?.('ammo', 120);
+  g.comboStreak = {
+    count: 12,
+    timer: 5.5,
+    maxTimer: 5.5,
+    best: Math.max(12, Number(g.comboStreak?.best) || 0),
+    tier: 2,
+  };
+
+  // 直入上古肉鸽秘境并立即弹出 3 选 1 纯图标肉鸽赐福卡！
+  const res = ExpeditionsMod.startRiftExpedition?.(g, 1, { force: true });
+  const exp = ExpeditionsMod.ensureExpeditionState?.(g);
+  if (exp && (!Array.isArray(exp.pendingChoices) || exp.pendingChoices.length === 0)) {
+    const allIds = Object.keys(ExpeditionsMod.RIFT_BLESSING_DEFS || {});
+    if (allIds.length >= 3) {
+      exp.pendingChoices = allIds.slice(0, 3);
+    }
+  }
+  g.syncBackpack?.();
+  g.audio?.play?.('rift_portal');
+  g.toast?.('🌀 [DEV] 已开启【上古肉鸽秘境】+ 12 连斩狂热 + 3 选 1 赐福卡！', 'good');
+  closeDevConsole();
+  syncGameUi(g);
+  return res;
+}
+
 function openAuthModal() {
   injectStyles();
   if (authModalEl) {
@@ -1735,6 +1779,13 @@ function openPanel() {
           <button class="ls-dev-btn gold full" id="lsDevBtnUnlock">🔓 解锁全部系统 + 全部科技 + 全装备 + 自由模式</button>
           <button class="ls-dev-btn jade full" id="lsDevBtnRes">💰 注入全物资（+9999币 / +5000科研 / +10道果 / 全道具+200）</button>
           <button class="ls-dev-btn full" id="lsDevBtnPalace">🏛️ 速建【太初宗门大殿】并登座开启统筹规划</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="ls-dev-group-title">第六境·极乐动作 · 肉鸽秘境 · 连斩狂热 (v3.2 联调)</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn gold full" id="lsDevBtnV32RiftBlessings">⚡ 直入【上古肉鸽秘境】+ 3选1赐福 + 连斩狂热</button>
         </div>
       </div>
 
@@ -1836,6 +1887,7 @@ function openPanel() {
   el.querySelector('#lsDevBtnUnlock').addEventListener('click', actUnlockAll);
   el.querySelector('#lsDevBtnRes').addEventListener('click', actInjectResources);
   el.querySelector('#lsDevBtnPalace').addEventListener('click', actBuildPalaceAndPlan);
+  el.querySelector('#lsDevBtnV32RiftBlessings').addEventListener('click', actV32RiftBlessings);
   el.querySelector('#lsDevBtnV30MegaDescent').addEventListener('click', actV30MegaDescent);
   el.querySelector('#lsDevBtnV30VehicleBionics').addEventListener('click', actV30VehicleBionics);
   el.querySelector('#lsDevBtnV30RocketOrbital').addEventListener('click', actV30RocketOrbital);

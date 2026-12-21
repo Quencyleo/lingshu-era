@@ -51,6 +51,7 @@ import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
 import * as Vehicles from './vehicles.js';
 import * as Multiplayer from './multiplayer.js';
+import * as Expeditions from './expeditions.js';
 import { playOpeningPrologue, openPrologueReplay } from './intro.js';
 
 const MODAL_LABELS = {
@@ -107,6 +108,13 @@ export class UIManager {
     this._lastOrbitalRibbonSig = '';
     this._lastRaidRibbonSig = '';
     this._lastVehicleHudSig = '';
+    this._lastRiftRibbonSig = '';
+    this._lastDownedSig = '';
+    this._lastBlessingSig = '';
+    this.radialWheelOpen = false;
+    this.radialSelectedIdx = -1;
+    this._radialSectors = [];
+    this._radialMouseHandler = null;
     this.coopChatOpen = false;
     this._coopPollTimer = null;
     this._saveCenterConfirm = null;
@@ -922,6 +930,7 @@ export class UIManager {
       }
     }
     this._updateV30HudStrips();
+    this._updateV32Hud();
     this._updateInteractionPrompt();
     const hint = document.getElementById('contextHintBar');
     if (hint) {
@@ -6442,6 +6451,377 @@ export class UIManager {
         this._lastEdictSig = '';
       }
     }
+  }
+
+  // ===== v3.2.0 第六境：上古肉鸽秘境波次条 · 纯图标 3 选 1 赐福卡 · 濒死倒计时条 · Hold Q 零文字环形轮盘 =====
+  isRiftBlessingPickerOpen() {
+    const el = document.getElementById('riftBlessingOverlay');
+    return !!(el && !el.classList.contains('hidden'));
+  }
+
+  pickRiftBlessingByIndex(idx) {
+    const g = this.game;
+    const choices = g.expeditions?.pendingChoices;
+    if (!Array.isArray(choices) || idx < 0 || idx >= choices.length) return false;
+    const raw = choices[idx];
+    const id = typeof raw === 'string' ? raw : raw?.id;
+    if (!id) return false;
+    const res = Expeditions.chooseRiftBlessing?.(g, id);
+    if (res?.ok !== false) {
+      g.audio?.play?.('blessing_pick');
+      this._lastBlessingSig = '';
+      this._lastRiftRibbonSig = '';
+      document.getElementById('riftBlessingOverlay')?.classList.add('hidden');
+      this.updateHud();
+      return true;
+    }
+    return false;
+  }
+
+  _updateV32Hud() {
+    const g = this.game;
+    const running = !!g.running;
+
+    // 1) 紧凑秘境波次进度条 (#riftWaveRibbon)
+    const riftEl = document.getElementById('riftWaveRibbon');
+    if (riftEl) {
+      const sum = running ? Expeditions.getExpeditionHudSummary?.(g) : null;
+      if (sum && sum.active) {
+        const wave = Math.max(1, Math.floor(Number(sum.wave) || 1));
+        const maxWaves = Math.max(1, Math.floor(Number(sum.maxWaves) || 4));
+        const rem = Math.max(0, Math.floor(Number(sum.remainingEnemies ?? sum.enemiesRemaining ?? 0)));
+        const blessings = Array.isArray(sum.blessings) ? sum.blessings : (Array.isArray(g.expeditions?.blessings) ? g.expeditions.blessings : []);
+        const pendingCnt = Array.isArray(g.expeditions?.pendingChoices) ? g.expeditions.pendingChoices.length : 0;
+        const pct = Math.min(100, Math.max(0, Math.round(((wave - 1 + (rem === 0 ? 1 : 0.35)) / maxWaves) * 100)));
+        const inCoop = !!g.multiplayer?.connected;
+        const sig = `rift:${wave}/${maxWaves}:${rem}:${pendingCnt}:${blessings.length}:${inCoop ? 1 : 0}`;
+        if (this._lastRiftRibbonSig !== sig) {
+          this._lastRiftRibbonSig = sig;
+          riftEl.innerHTML = '';
+          const badge = document.createElement('span');
+          badge.className = 'rift-wave-badge';
+          const statusTxt = pendingCnt > 0
+            ? '✨ 选赐福'
+            : (wave >= maxWaves ? `👹 秘境魔将 · 余 ${rem}` : `剩余 ${rem} 敌`);
+          badge.textContent = `🌀 秘境 ${wave}/${maxWaves} · ${statusTxt}`;
+          const bar = document.createElement('div');
+          bar.className = 'rift-wave-bar';
+          bar.innerHTML = `<div class="rift-wave-fill" style="width:${pct}%;"></div>`;
+          riftEl.append(badge, bar);
+
+          if (blessings.length > 0) {
+            const pips = document.createElement('span');
+            pips.className = 'rift-blessing-pips';
+            for (const bEntry of blessings.slice(0, 6)) {
+              const bid = typeof bEntry === 'string' ? bEntry : bEntry?.id;
+              const bdef = Expeditions.RIFT_BLESSING_DEFS?.[bid] || (typeof bEntry === 'object' ? bEntry : null);
+              const pip = document.createElement('span');
+              pip.className = 'rift-pip';
+              pip.textContent = bdef?.icon || '✦';
+              pip.title = `${bdef?.name || bid || '赐福'} · ${bdef?.shortDesc || bdef?.effect || bdef?.desc || ''}`;
+              pips.appendChild(pip);
+            }
+            riftEl.appendChild(pips);
+          }
+
+          if (inCoop) {
+            const invBtn = document.createElement('button');
+            invBtn.type = 'button';
+            invBtn.className = 'btn-mini btn-cyan';
+            invBtn.textContent = '🤝 邀队友';
+            invBtn.addEventListener('click', () => {
+              if (typeof Multiplayer.broadcastRiftInvite === 'function') {
+                Multiplayer.broadcastRiftInvite(g, Number(g.expeditions?.tier || 1), {
+                  riftId: g.expeditions?.riftId || g.expeditions?.runId || '',
+                  wave,
+                });
+              } else {
+                Multiplayer.broadcastAction?.(g, 'rift_invite', {
+                  tier: Number(g.expeditions?.tier || 1),
+                  wave,
+                  hostName: g.player?.name || g.multiplayer?.nickname || '掌门',
+                });
+              }
+              g.toast('🤝 已向全房好友发送上古秘境共斗邀请！', 'good');
+            });
+            riftEl.appendChild(invBtn);
+          }
+
+          const exitBtn = document.createElement('button');
+          exitBtn.type = 'button';
+          exitBtn.className = 'btn-mini btn-danger';
+          exitBtn.textContent = '退出';
+          exitBtn.addEventListener('click', () => {
+            Expeditions.exitRiftExpedition?.(g, 'manual');
+            this._lastRiftRibbonSig = '';
+            this._lastBlessingSig = '';
+            this.updateHud();
+          });
+          riftEl.appendChild(exitBtn);
+        }
+        riftEl.classList.remove('hidden');
+      } else {
+        riftEl.classList.add('hidden');
+        this._lastRiftRibbonSig = '';
+      }
+    }
+
+    // 2) 联机濒死倒地救援倒计时条 (#downedBanner)
+    const dnEl = document.getElementById('downedBanner');
+    if (dnEl) {
+      if (running && g.player?.downed) {
+        const left = Math.max(0, Number(g.player.downedTimer ?? 25));
+        const maxT = Math.max(1, Number(g.player.downedMaxTimer ?? 25));
+        const sec = Math.ceil(left);
+        const pct = Math.min(100, Math.max(0, Math.round((left / maxT) * 100)));
+        const sig = `dn:${sec}:${pct}`;
+        if (this._lastDownedSig !== sig) {
+          this._lastDownedSig = sig;
+          dnEl.innerHTML = '';
+          const row = document.createElement('div');
+          row.className = 'downed-banner-row';
+          row.innerHTML = `<span>🩸 重伤倒地 · 队友靠近按 [F] 救援 (${sec}s)</span>`;
+          const sosBtn = document.createElement('button');
+          sosBtn.type = 'button';
+          sosBtn.className = 'btn-mini btn-gold';
+          sosBtn.textContent = '🆘 呼救';
+          sosBtn.addEventListener('click', () => {
+            Multiplayer.sendChatBubble?.(g, '🆘 我倒地了！快来按 [F] 救我！');
+            g.toast('🆘 已向队友发送求救信标！', 'warn');
+          });
+          row.appendChild(sosBtn);
+          const track = document.createElement('div');
+          track.className = 'downed-bar-track';
+          track.innerHTML = `<div class="downed-bar-fill" style="width:${pct}%;"></div>`;
+          dnEl.append(row, track);
+        }
+        dnEl.classList.remove('hidden');
+      } else {
+        dnEl.classList.add('hidden');
+        this._lastDownedSig = '';
+      }
+    }
+
+    // 3) 纯图标 3 选 1 肉鸽赐福浮层 (#riftBlessingOverlay)
+    const blEl = document.getElementById('riftBlessingOverlay');
+    if (blEl) {
+      const choices = (running && g.expeditions?.active && Array.isArray(g.expeditions.pendingChoices) && g.expeditions.pendingChoices.length > 0)
+        ? g.expeditions.pendingChoices.slice(0, 3)
+        : null;
+      if (choices) {
+        const ownedCounts = Object.create(null);
+        for (const b of (g.expeditions?.blessings || [])) {
+          const bid = typeof b === 'string' ? b : b?.id;
+          if (bid) ownedCounts[bid] = (ownedCounts[bid] || 0) + 1;
+        }
+        const sig = choices.map(c => (typeof c === 'string' ? c : c?.id || '')).join('|') + ':' + (g.expeditions?.wave || 1);
+        if (this._lastBlessingSig !== sig) {
+          this._lastBlessingSig = sig;
+          blEl.innerHTML = '';
+          const head = document.createElement('div');
+          head.className = 'rift-blessing-header';
+          head.innerHTML = `
+            <div class="rift-blessing-title">✦ 秘境赐福 · 三选一 ✦</div>
+            <div class="rift-blessing-sub">点击卡片或按 [1] [2] [3] 秒选强化</div>
+          `;
+          const grid = document.createElement('div');
+          grid.className = 'rift-blessing-cards';
+          choices.forEach((rawChoice, idx) => {
+            const bid = typeof rawChoice === 'string' ? rawChoice : rawChoice?.id;
+            const def = Expeditions.RIFT_BLESSING_DEFS?.[bid] || (typeof rawChoice === 'object' ? rawChoice : null) || {};
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'rift-blessing-card';
+            card.dataset.blessingId = bid || '';
+            const shortName = String(def.name || bid || '灵枢赐福').slice(0, 6);
+            const shortFx = String(def.shortDesc || def.effect || def.summary || def.desc || '战力飙升').slice(0, 12);
+            const stacks = ownedCounts[bid] || 0;
+            card.innerHTML = `
+              <span class="rift-bless-key">[${idx + 1}]</span>
+              ${stacks > 0 ? `<span class="rift-bless-stack">已有 ×${stacks}</span>` : ''}
+              <div class="rift-bless-icon">${this._esc(def.icon || '⚡')}</div>
+              <div class="rift-bless-name">${this._esc(shortName)}</div>
+              <div class="rift-bless-effect">${this._esc(shortFx)}</div>
+            `;
+            card.addEventListener('click', () => this.pickRiftBlessingByIndex(idx));
+            grid.appendChild(card);
+          });
+          blEl.append(head, grid);
+        }
+        blEl.classList.remove('hidden');
+      } else {
+        blEl.classList.add('hidden');
+        this._lastBlessingSig = '';
+      }
+    }
+  }
+
+  getRadialWheelSectors() {
+    const g = this.game;
+    const inCoop = !!g.multiplayer?.connected;
+    const inRift = !!g.expeditions?.active;
+    const hasVeh = !!Vehicles.getActiveVehicle?.(g);
+    return [
+      { id: 'weapon', icon: '⚔️', label: '切武器', run: () => g.cycleOwnedWeapon?.() },
+      { id: 'beast', icon: '🐾', label: '兽绝技', run: () => g._handleBeastSkillKey?.() },
+      { id: 'dash', icon: '💨', label: '灵气闪', run: () => g.triggerQiDashForward?.() },
+      { id: 'overclock', icon: '⚡', label: '超频', run: () => g.triggerOverclock?.() },
+      {
+        id: 'vehicle',
+        icon: '🚗',
+        label: hasVeh ? '下战车' : '战车',
+        run: () => {
+          if (Vehicles.getActiveVehicle?.(g)) {
+            Vehicles.toggleBoardVehicle?.(g);
+            this.updateHud();
+            return;
+          }
+          const nearVeh = Vehicles.findNearestVehicle?.(g, g.player?.x || 0, g.player?.y || 0, 144);
+          if (nearVeh) {
+            Vehicles.toggleBoardVehicle?.(g, nearVeh.id);
+            this.updateHud();
+          } else {
+            this.openModal('colony', 'vehicles', { bypassLock: true });
+          }
+        },
+      },
+      {
+        id: 'rift',
+        icon: '🌀',
+        label: inRift ? '退秘境' : '刷秘境',
+        run: () => g.enterOrToggleRiftExpedition?.(),
+      },
+      {
+        id: 'sig_focus',
+        icon: '🔥',
+        label: inCoop ? '集火!' : '全军冲',
+        run: () => {
+          if (inCoop) Multiplayer.sendChatBubble?.(g, '⚔️ 集火！跟我冲！');
+          else g.setSquadOrder?.('charge');
+        },
+      },
+      {
+        id: 'sig_sos',
+        icon: '🆘',
+        label: inCoop ? '求援!' : '回宗门',
+        run: () => {
+          if (inCoop) Multiplayer.sendChatBubble?.(g, '🆘 救命！快过来支援！');
+          else g.recallToSectHome?.();
+        },
+      },
+    ];
+  }
+
+  openRadialWheel() {
+    const g = this.game;
+    if (!g.running || this.currentModal || this.isRiftBlessingPickerOpen() || g.activeEvent || g.npcDialogueOpen) {
+      return false;
+    }
+    const ov = document.getElementById('radialWheelOverlay');
+    if (!ov) return false;
+    const sectors = this.getRadialWheelSectors();
+    this._radialSectors = sectors;
+    this.radialWheelOpen = true;
+    this.radialSelectedIdx = -1;
+
+    ov.innerHTML = '';
+    const ring = document.createElement('div');
+    ring.className = 'radial-wheel-ring';
+    const center = document.createElement('div');
+    center.className = 'radial-center-badge';
+    center.id = 'radialCenterBadge';
+    center.innerHTML = `<span class="radial-center-icon">🧭</span><span class="radial-center-label">松开 Q 执行</span>`;
+    ring.appendChild(center);
+
+    const radius = 114;
+    const cx = 156, cy = 156;
+    sectors.forEach((sec, idx) => {
+      const ang = -Math.PI / 2 + idx * (Math.PI * 2 / sectors.length);
+      const sx = Math.round(cx + Math.cos(ang) * radius);
+      const sy = Math.round(cy + Math.sin(ang) * radius);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'radial-sector';
+      btn.dataset.sectorIdx = String(idx);
+      btn.dataset.sectorId = sec.id;
+      btn.style.left = `${sx}px`;
+      btn.style.top = `${sy}px`;
+      btn.innerHTML = `<span class="radial-sector-icon">${this._esc(sec.icon)}</span><span class="radial-sector-lbl">${this._esc(sec.label)}</span>`;
+      btn.addEventListener('mouseenter', () => this._setRadialSelected(idx));
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this._setRadialSelected(idx);
+        this.commitRadialWheel();
+      });
+      ring.appendChild(btn);
+    });
+    ov.appendChild(ring);
+    ov.classList.remove('hidden');
+
+    if (this._radialMouseHandler) {
+      window.removeEventListener('mousemove', this._radialMouseHandler);
+    }
+    this._radialMouseHandler = (ev) => this.updateRadialWheelHover(ev.clientX, ev.clientY);
+    window.addEventListener('mousemove', this._radialMouseHandler);
+    g.audio?.play?.('click');
+    return true;
+  }
+
+  _setRadialSelected(idx) {
+    this.radialSelectedIdx = idx;
+    const ov = document.getElementById('radialWheelOverlay');
+    if (!ov) return;
+    ov.querySelectorAll('.radial-sector').forEach((el, i) => {
+      el.classList.toggle('active', i === idx);
+    });
+    const center = ov.querySelector('.radial-center-badge');
+    if (center) {
+      const sec = idx >= 0 ? this._radialSectors[idx] : null;
+      center.innerHTML = sec
+        ? `<span class="radial-center-icon">${this._esc(sec.icon)}</span><span class="radial-center-label">${this._esc(sec.label)}</span>`
+        : `<span class="radial-center-icon">🧭</span><span class="radial-center-label">松开取消</span>`;
+    }
+  }
+
+  updateRadialWheelHover(clientX, clientY) {
+    if (!this.radialWheelOpen || !this._radialSectors.length) return;
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 34) {
+      if (this.radialSelectedIdx !== -1) this._setRadialSelected(-1);
+      return;
+    }
+    const n = this._radialSectors.length;
+    const step = (Math.PI * 2) / n;
+    let rel = Math.atan2(dy, dx) + Math.PI / 2 + step / 2;
+    while (rel < 0) rel += Math.PI * 2;
+    const idx = Math.floor(rel / step) % n;
+    if (idx !== this.radialSelectedIdx) this._setRadialSelected(idx);
+  }
+
+  commitRadialWheel() {
+    if (!this.radialWheelOpen) return false;
+    const idx = this.radialSelectedIdx;
+    const sec = (idx >= 0 && idx < this._radialSectors.length) ? this._radialSectors[idx] : null;
+    this.closeRadialWheel();
+    if (sec && typeof sec.run === 'function') {
+      try { sec.run(); } catch (_) {}
+      return true;
+    }
+    return false;
+  }
+
+  closeRadialWheel() {
+    this.radialWheelOpen = false;
+    this.radialSelectedIdx = -1;
+    if (this._radialMouseHandler) {
+      window.removeEventListener('mousemove', this._radialMouseHandler);
+      this._radialMouseHandler = null;
+    }
+    document.getElementById('radialWheelOverlay')?.classList.add('hidden');
   }
 
   // ===== [I] 伤病诊疗 · 赛博灵枢义体 · 山海血脉蜕变 =====

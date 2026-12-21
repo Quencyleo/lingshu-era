@@ -1,8 +1,9 @@
 {
   "game": "LingShu Era: Myriad Sect",
-  "version": "3.0.0",
-  "total": 32,
-  "note": "api_name 与 js/achievements.js 32 项成就 1:1 严格一致（v3.0 新增 4 项深度生存与巨构移山成就：ACH_MOBILE_RIG / ACH_CONTINENT_MEGASTRUCTURE / ACH_MOVE_MOUNTAINS / ACH_ORBITAL_SHIP），可直接逐条录入 Steamworks 后台「统计与成就 -> 成就」",
+  "version": "3.2.0",
+  "total": 34,
+  "superseded_by": "steam_achievements_34.json",
+  "note": "为兼容旧脚本保留文件名，已与 steam_achievements_34.json 及 js/achievements.js 全部 34 项成就 1:1 严格对齐（新接入请优先使用 steam_achievements_34.json）",
   "achievements": [
     {
       "index": 1,
@@ -275,7 +276,7 @@
       "tier": "gold",
       "hidden": false,
       "name_zh": "四关镇岳",
-      "description_zh": "依托山脉关隘建成镇山关楼并任命守将镇守要冲。",
+      "description_zh": "建成一座镇山关楼，或成功守御关隘（含《南关一夜》）以固山门。",
       "name_en": "Warden of the Four Passes",
       "description_en": "Construct a Mountain Pass Gatehouse and appoint a commander to defend the pass."
     },
@@ -286,7 +287,7 @@
       "tier": "gold",
       "hidden": false,
       "name_zh": "山灵缔约",
-      "description_zh": "直面苏醒的太古守护山灵，以缔约、安抚或迁引平息山河之怒。",
+      "description_zh": "在太古守护山灵苏醒后，以缔约、安抚或迁引和平化解其怒。",
       "name_en": "Covenant of the Mountain Spirit",
       "description_en": "Confront an awakened Ancient Mountain Guardian and resolve the encounter peacefully through pact, appeasement, or guidance."
     },
@@ -297,7 +298,7 @@
       "tier": "gold",
       "hidden": false,
       "name_zh": "洞天灵工",
-      "description_zh": "在亲手凿出的山腹洞府中建成地脉共鸣炉，打造灵工洞天。",
+      "description_zh": "于山腹洞府建成地脉共鸣炉，或在亲手凿出的洞府中完成破境大典。",
       "name_en": "Sanctuary in the Stone",
       "description_en": "Carve a mountain cavern sanctuary and build an active Leyline Resonance Furnace within."
     },
@@ -308,7 +309,7 @@
       "tier": "gold",
       "hidden": false,
       "name_zh": "千年宗谱",
-      "description_zh": "确立宗门传世传统，令山河与门人共同铭记太初风骨。",
+      "description_zh": "确立至少 1 条宗门传世传统，铭刻山河与门人的共同记忆。",
       "name_en": "Chronicle of a Thousand Years",
       "description_en": "Establish a lasting Sect Tradition born from the deeds and spatial memories of your disciples."
     },
@@ -355,6 +356,28 @@
       "description_zh": "经破穹发射井升空送件，在近地轨道逐格拼装建成巡天仙舰并派驻门人启航。",
       "name_en": "Celestial Sky-Cruiser",
       "description_en": "Launch orbital modules from your starport and assemble a crewed Celestial Sky-Cruiser in orbit."
+    },
+    {
+      "index": 33,
+      "api_name": "ACH_COOP_REVIVE",
+      "chapter": 4,
+      "tier": "silver",
+      "hidden": false,
+      "name_zh": "生死之交",
+      "description_zh": "在好友联机中共患难：成功拉起倒地仙友、被队友救起，或携手完成联机战车协同/秘境共斗。",
+      "name_en": "Bonded Through Peril",
+      "description_en": "Stand together in co-op: revive a downed ally, get revived by a teammate, or complete a joint vehicle/rift run."
+    },
+    {
+      "index": 34,
+      "api_name": "ACH_RIFT_CONQUEROR",
+      "chapter": 4,
+      "tier": "gold",
+      "hidden": false,
+      "name_zh": "秘境主宰",
+      "description_zh": "深入任意上古肉鸽秘境，斩破群魔与镇关魔将并成功通关凯旋。",
+      "name_en": "Rift Conqueror",
+      "description_en": "Dive into an ancient rift expedition, defeat all waves and the Rift Warden Boss, and return victorious."
     }
   ]
 }

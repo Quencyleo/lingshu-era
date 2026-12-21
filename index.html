@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=312" />
+  <link rel="stylesheet" href="css/style.css?v=320" />
 </head>
 <body>
   <!-- 主游戏画布 -->
@@ -63,7 +63,7 @@
       </div>
 
       <div class="title-controls-hint">
-        <code>WASD</code> 移动 · <code>Space</code> 闪避翻滚 · <code>左键</code> 挥剑/交互 · <code>Enter</code> 联机聊天 · <code>E</code> 卷轴
+        <code>WASD</code> 移动 · <code>Space</code> 闪避翻滚 · <code>按住Q</code> 快捷轮盘 · <code>左键</code> 挥剑/交互 · <code>E</code> 卷轴
       </div>
     </div>
     <div class="live-preview-badge">✦ 实时宗门灵域画卷 · 昼夜流转</div>
@@ -113,6 +113,8 @@
     <!-- v3.0 宇宙舰队临凡 & 天机袭击微条（仅事件触发时显现，Day-1 彻底隐藏） -->
     <div id="orbitalDescentRibbon" class="alert-ribbon orbital-alert-ribbon hidden"></div>
     <div id="raidDirectorRibbon" class="alert-ribbon raid-alert-ribbon hidden"></div>
+    <!-- v3.2 上古肉鸽秘境波次进度条（仅进入秘境时显现，Day-1 彻底隐藏） -->
+    <div id="riftWaveRibbon" class="alert-ribbon rift-wave-ribbon hidden"></div>
 
     <!-- 状态效果浮标（仅激活时显示） -->
     <div id="statusEffectsRow" class="status-effects-row"></div>
@@ -337,12 +339,21 @@
   <!-- 章节解锁 / 自由沙盒庆贺横幅 -->
   <div id="unlockBanner" class="unlock-banner hidden"></div>
 
+  <!-- v3.2 联机濒死倒地救援倒计时条（平时隐藏） -->
+  <div id="downedBanner" class="downed-banner hidden"></div>
+
+  <!-- v3.2 上古秘境 3 选 1 纯图标肉鸽赐福浮层（平时隐藏） -->
+  <div id="riftBlessingOverlay" class="rift-blessing-overlay hidden"></div>
+
+  <!-- v3.2 按住 Q 零文字 8 扇区环形快捷轮盘（平时隐藏） -->
+  <div id="radialWheelOverlay" class="radial-wheel-overlay hidden"></div>
+
   <!-- 浮动提示 Toast -->
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=312"></script>
-  <script type="module" src="js/devconsole.js?v=312"></script>
-  <script type="module" src="js/feedback.js?v=312"></script>
+  <script type="module" src="js/game.js?v=320"></script>
+  <script type="module" src="js/devconsole.js?v=320"></script>
+  <script type="module" src="js/feedback.js?v=320"></script>
 </body>
 </html>

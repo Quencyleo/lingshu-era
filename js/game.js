@@ -47,6 +47,7 @@ import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
 import * as Vehicles from './vehicles.js';
 import * as Multiplayer from './multiplayer.js';
+import * as Expeditions from './expeditions.js';
 import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
@@ -137,6 +138,12 @@ class LingShuGame {
     this.anatomy = null;
     this.scavengeMod = null;
     this.vehicles = null;
+    this.expeditions = null;
+    this.comboStreak = { count: 0, timer: 0, maxTimer: 5.5, best: 0, tier: 0 };
+    this.riftPortalPos = null;
+    this._gunnerVehiclePeer = null;
+    this._gunnerFireCd = 0;
+    this._qHoldState = { down: false, timer: null, wheelOpened: false, token: 0 };
     this.soundWaves = [];
     this.activeEdictSelection = null;
     this.activeMegaSelection = null;
@@ -196,6 +203,29 @@ class LingShuGame {
         y: Math.round(Number(en.y || 0)),
       });
     };
+    this._onPlayerDownedForCoop = (downed = true, downedTimer = 25) => {
+      if (!this.multiplayer?.connected) return;
+      Multiplayer.broadcastPlayerDowned?.(this, downed, downedTimer);
+    };
+    this._onPlayerRevivedForCoop = () => {
+      this.ui?.updateHud?.();
+    };
+    this.onCoopVehicleGunnerJoin = (vehId, peerId, gunnerName) => {
+      Vehicles.joinVehicleAsGunner?.(this, vehId, peerId, gunnerName);
+      this.ui?.updateHud?.();
+    };
+    this.onCoopVehicleGunnerLeave = (vehId, peerId) => {
+      Vehicles.leaveVehicleAsGunner?.(this, vehId, peerId);
+      this.ui?.updateHud?.();
+    };
+    this.onCoopVehicleGunnerFire = (vehId, angle, peerId) => {
+      Vehicles.fireVehicleGunnerShot?.(this, vehId, angle, peerId);
+    };
+    this.onCoopRiftInvite = (invite) => {
+      const from = invite?.fromName || invite?.hostName || '仙友';
+      this.toast(`🌀 【${from}】邀请共闯上古秘境！按住 [Q] 选「刷秘境」或靠近北侧传送阵按 [F] 立即同游！`, 'good');
+      this.ui?.updateHud?.();
+    };
     this.activeSaveSlot = 'autosave';
     this._latestSaveSlot = 'autosave';
     this._isStaticHost = false;
@@ -252,7 +282,7 @@ class LingShuGame {
   }
 
   get paused() {
-    return !this.running || this.speed === 0 || !!this.ui?.currentModal || !!this.activeEvent || !!this.npcDialogueOpen;
+    return !this.running || this.speed === 0 || !!this.ui?.currentModal || !!this.ui?.isRiftBlessingPickerOpen?.() || !!this.activeEvent || !!this.npcDialogueOpen;
   }
 
   get _inTitleScreen() {
@@ -1012,6 +1042,9 @@ class LingShuGame {
     try { Portraits.invalidateDialogueSession?.(this); } catch (_) {}
     this.npcDialogueOpen = false;
     this.ui?.closeModal?.();
+    this._cancelQHoldWheel?.();
+    this._leaveCoopVehicleGunner?.(true);
+    try { Expeditions.exitRiftExpedition?.(this, 'title'); } catch (_) {}
     if (isSpaceBattleActive(this)) endSpaceBattle(this, false);
     if (Realm?.isSecretRealmActive?.(this)) Realm.extractSecretRealm?.(this, false);
     if (isPrologueActive()) skipOpeningPrologue();
@@ -1103,6 +1136,12 @@ class LingShuGame {
     this.anatomy = null;
     this.scavengeMod = null;
     this.vehicles = null;
+    this.expeditions = null;
+    this.comboStreak = { count: 0, timer: 0, maxTimer: 5.5, best: 0, tier: 0 };
+    this.riftPortalPos = null;
+    this._gunnerVehiclePeer = null;
+    this._gunnerFireCd = 0;
+    this._cancelQHoldWheel?.();
     this.soundWaves = [];
     try { PassSiege.bindPassSiegeModules?.({ ecology: Ecology, traditions: Traditions }); } catch (_) {}
     try {
@@ -1124,6 +1163,7 @@ class LingShuGame {
     try { Anatomy.resetAnatomyState?.(this); } catch (_) { this.anatomy = null; }
     try { ScavengeMod.resetScavengeModState?.(this); } catch (_) { this.scavengeMod = null; }
     try { Vehicles.resetVehicles?.(this); } catch (_) { this.vehicles = null; }
+    try { Expeditions.resetExpedition?.(this); } catch (_) { this.expeditions = null; }
     this.activeBlueprint = null;
     this.blueprintCaptureBox = null;
     this._allyDeployedWaves = {};
@@ -1321,6 +1361,13 @@ class LingShuGame {
     try { Anatomy.ensureAnatomyState?.(this); } catch (_) {}
     try { ScavengeMod.ensureScavengeModState?.(this); } catch (_) {}
     try { Vehicles.ensureVehiclesState?.(this); } catch (_) {}
+    try { Expeditions.ensureExpeditionState?.(this); } catch (_) {}
+    try { Entities.ensureRiftPortalPos?.(this); } catch (_) {}
+    if (!this.riftPortalPos && this.worlds?.surface) {
+      const ptx = this.worlds.surface.spawnX ?? 44;
+      const pty = (this.worlds.surface.spawnY ?? 44) - 6;
+      this.riftPortalPos = { tx: ptx, ty: pty, x: ptx * TILE_SIZE + 16, y: pty * TILE_SIZE + 16 };
+    }
     this._initBackpack(guided);
     // v3.1.0 开局即战：默认手持灵剑，左键立即挥砍/砸东侧补给箱；按 [4] 切灵稻种一键播种！
     if (guided) {
@@ -2389,6 +2436,16 @@ class LingShuGame {
         return;
       }
 
+      // v3.2 3选1肉鸽赐福浮层优先响应 [1]/[2]/[3] 秒选，期间屏蔽世界按键
+      if (this.ui?.isRiftBlessingPickerOpen?.()) {
+        if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
+          e.preventDefault();
+          const idx = Number(e.code.replace('Digit', '')) - 1;
+          this.ui.pickRiftBlessingByIndex(idx);
+        }
+        return;
+      }
+
       // 叙事抉择弹窗或立绘对话激活时屏蔽游戏快捷键
       if (this.activeEvent || this.npcDialogueOpen) return;
 
@@ -2406,7 +2463,9 @@ class LingShuGame {
       if (e.code === 'Tab') { e.preventDefault(); this.toggleControlMode(); }
       else if (e.code === 'Escape') {
         e.preventDefault();
-        if (this.ui.currentModal) this.ui.closeModal();
+        if (this.ui?.radialWheelOpen) {
+          this._cancelQHoldWheel();
+        } else if (this.ui.currentModal) this.ui.closeModal();
         else if (this.buildSelection || this.activeBlueprint || this.blueprintCaptureBox || this.activeEdictSelection || this.activeMegaSelection) this.clearBuildSelection();
         else this.ui.openModal('pause', null, { bypassLock: true });
       } else if (e.code === 'KeyT') {
@@ -2423,7 +2482,11 @@ class LingShuGame {
         }
       } else if (e.code === 'KeyF') this._handleInteractKey();
       else if (e.code === 'KeyR') this._handleMountKey();
-      else if (e.code === 'KeyQ') this._handleBeastSkillKey();
+      else if (e.code === 'KeyQ') {
+        if (!e.repeat && !this.ui?.currentModal) {
+          this._startQHoldWheel();
+        }
+      }
       else if (e.code === 'KeyE') this.ui.toggleModal('inventory');
       else if (e.code === 'KeyH') this.ui.toggleModal('codex');
       else if (e.code === 'KeyB') this.ui.toggleModal('build');
@@ -2487,6 +2550,9 @@ class LingShuGame {
 
     window.addEventListener('keyup', (e) => {
       this.keys[e.code] = false;
+      if (e.code === 'KeyQ' && this._qHoldState?.down) {
+        this._releaseQHoldWheel();
+      }
       if (this.fishingMini?.active && e.code === 'Space') {
         Entities.setFishingHolding?.(this, false);
       }
@@ -2496,6 +2562,7 @@ class LingShuGame {
       this.mouse.down = false;
       this.boxSelect = null;
       this.blueprintCaptureBox = null;
+      this._cancelQHoldWheel();
       if (this.fishingMini?.active) Entities.setFishingHolding?.(this, false);
       if (this.player) this.player.stealth = false;
     });
@@ -2601,12 +2668,18 @@ class LingShuGame {
       }
 
       if (e.button === 0) {
+        if (this.ui?.radialWheelOpen || this.ui?.isRiftBlessingPickerOpen?.()) return;
         if (this.fishingMini?.active) {
           this.mouse.down = true;
           Entities.setFishingHolding?.(this, true);
           return;
         }
         this.mouse.down = true;
+        // v3.2 联机副驾炮塔 360° 鼠标狂扫！
+        if (this._gunnerVehiclePeer) {
+          this._fireCoopGunnerTurret(this.mouse.worldX, this.mouse.worldY);
+          return;
+        }
         if (this.activeEdictSelection && this.hoverTile) {
           const kind = this.activeEdictSelection;
           const res = OrbitalDescent.castTerraformingEdict?.(this, kind, this.hoverTile.tx, this.hoverTile.ty);
@@ -3237,11 +3310,251 @@ class LingShuGame {
     this._attackWithCoopSync(wx, wy);
   }
 
+  // ===== v3.2.0 极乐动作与联机共修核心操作（Hold Q 快捷轮盘 · 秘境传送阵 · 倒地救援 · 副驾炮塔） =====
+  _startQHoldWheel() {
+    if (!this._qHoldState) this._qHoldState = { down: false, timer: null, wheelOpened: false, token: 0 };
+    const st = this._qHoldState;
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+    st.down = true;
+    st.wheelOpened = false;
+    const tok = ++st.token;
+    st.timer = setTimeout(() => {
+      st.timer = null;
+      if (!st.down || st.token !== tok) return;
+      if (this.running && !this.ui?.currentModal && !this.ui?.isRiftBlessingPickerOpen?.() && !this.activeEvent && !this.npcDialogueOpen) {
+        st.wheelOpened = !!this.ui?.openRadialWheel?.();
+      }
+    }, 150);
+  }
+
+  _releaseQHoldWheel() {
+    const st = this._qHoldState;
+    if (!st) return;
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+    const wasOpen = !!st.wheelOpened || !!this.ui?.radialWheelOpen;
+    st.down = false;
+    st.wheelOpened = false;
+    if (wasOpen) {
+      this.ui?.commitRadialWheel?.();
+    } else {
+      this._handleBeastSkillKey();
+    }
+  }
+
+  _cancelQHoldWheel() {
+    const st = this._qHoldState;
+    if (st) {
+      if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+      st.down = false;
+      st.wheelOpened = false;
+      st.token = (st.token || 0) + 1;
+    }
+    this.ui?.closeRadialWheel?.();
+  }
+
+  cycleOwnedWeapon() {
+    if (!this.player) return false;
+    const owned = Array.from(new Set([
+      ...(Array.isArray(this.ownedEquip) ? this.ownedEquip : []),
+      ...(Array.isArray(this.ownedWeapons) ? this.ownedWeapons : []),
+    ])).filter((id) => id && EQUIPMENT.weapons?.[id]);
+    if (owned.length === 0) return false;
+    const curIdx = owned.indexOf(this.player.weapon);
+    const nextId = owned[(curIdx + 1) % owned.length];
+    this.player.weapon = nextId;
+    const hotIdx = (this.backpackSlots || []).findIndex((s, i) => i < 10 && s?.type === 'weapon' && s.id === nextId);
+    if (hotIdx >= 0) this.activeHotbar = hotIdx;
+    this.audio?.play?.('click');
+    const wName = EQUIPMENT.weapons[nextId]?.name || nextId;
+    this.toast(`⚔️ 已切换主兵器：【${wName}】`, 'good');
+    this.ui?.renderHotbar?.();
+    return true;
+  }
+
+  triggerQiDashForward() {
+    if (!this.running || !this.player) return false;
+    let dx = 0, dy = 0;
+    if (this.keys['KeyW'] || this.keys['ArrowUp']) dy -= 1;
+    if (this.keys['KeyS'] || this.keys['ArrowDown']) dy += 1;
+    if (this.keys['KeyA'] || this.keys['ArrowLeft']) dx -= 1;
+    if (this.keys['KeyD'] || this.keys['ArrowRight']) dx += 1;
+    const tx = (dx || dy) ? (this.player.x + dx * 140) : this.mouse.worldX;
+    const ty = (dx || dy) ? (this.player.y + dy * 140) : this.mouse.worldY;
+    const ok = !!playerQiDash(this, tx, ty);
+    if (ok) {
+      Multiplayer.broadcastAction?.(this, 'attack', {
+        angle: Math.atan2(ty - this.player.y, tx - this.player.x),
+        weapon: 'dash',
+        x: Math.round(this.player.x),
+        y: Math.round(this.player.y),
+      });
+    }
+    return ok;
+  }
+
+  enterOrToggleRiftExpedition(tier = 1) {
+    if (!this.running || !this.player) return false;
+    if (this.expeditions?.active) {
+      Expeditions.exitRiftExpedition?.(this, 'manual');
+      this.ui?.updateHud?.();
+      return true;
+    }
+    const res = Expeditions.startRiftExpedition?.(this, tier);
+    if (res?.ok) {
+      this.audio?.play?.('rift_portal');
+      if (this.multiplayer?.connected) {
+        if (typeof Multiplayer.broadcastRiftInvite === 'function') {
+          Multiplayer.broadcastRiftInvite(this, tier, {
+            riftId: this.expeditions?.riftId || this.expeditions?.runId || '',
+            wave: Number(this.expeditions?.wave || 1),
+          });
+        } else {
+          Multiplayer.broadcastAction?.(this, 'rift_invite', {
+            tier,
+            wave: Number(this.expeditions?.wave || 1),
+            hostName: this.player?.name || this.multiplayer?.nickname || '掌门',
+          });
+        }
+      }
+      this.ui?.updateHud?.();
+      return true;
+    }
+    if (res?.message || res?.reason) {
+      this.toast(`🌀 无法开启上古秘境：${res.message || res.reason}`, 'warn');
+    }
+    return false;
+  }
+
+  _joinCoopVehicleGunner(remotePeer) {
+    if (!remotePeer || !remotePeer.playerId || !remotePeer.vehicle) return false;
+    const vehId = remotePeer.vehicle.id || `veh_${remotePeer.playerId}`;
+    this._gunnerVehiclePeer = {
+      playerId: remotePeer.playerId,
+      nickname: remotePeer.nickname || '仙友',
+      vehicleId: vehId,
+    };
+    if (this.player) {
+      this.player.gunnerVehicleId = vehId;
+      this.player.x = remotePeer.x;
+      this.player.y = remotePeer.y;
+    }
+    if (typeof Multiplayer.joinRemoteVehicleGunner === 'function') {
+      Multiplayer.joinRemoteVehicleGunner(this, vehId, remotePeer.playerId);
+    } else {
+      Multiplayer.broadcastAction?.(this, 'vehicle_gunner_join', {
+        driverPlayerId: remotePeer.playerId,
+        vehicleId: vehId,
+        gunnerName: this.player?.name || this.multiplayer?.nickname || '仙友',
+      });
+    }
+    this.audio?.play?.('click');
+    this.toast(`🔫 已登上【${remotePeer.nickname || '仙友'}】副驾炮塔！左键 360° 狂扫，按 [F] 离开！`, 'good');
+    this.ui?.updateHud?.();
+    return true;
+  }
+
+  _leaveCoopVehicleGunner(silent = false) {
+    const info = this._gunnerVehiclePeer;
+    this._gunnerVehiclePeer = null;
+    if (this.player) this.player.gunnerVehicleId = null;
+    if (!info) return false;
+    if (typeof Multiplayer.leaveRemoteVehicleGunner === 'function') {
+      Multiplayer.leaveRemoteVehicleGunner(this, info.vehicleId);
+    } else {
+      Multiplayer.broadcastAction?.(this, 'vehicle_gunner_leave', {
+        driverPlayerId: info.playerId,
+        vehicleId: info.vehicleId,
+      });
+    }
+    if (!silent) {
+      this.audio?.play?.('click');
+      this.toast(`🚶 已离开【${info.nickname || '仙友'}】副驾炮塔！`, 'info');
+      this.ui?.updateHud?.();
+    }
+    return true;
+  }
+
+  _fireCoopGunnerTurret(wx, wy) {
+    if (!this._gunnerVehiclePeer || !this.player) return false;
+    if ((this._gunnerFireCd || 0) > 0) return false;
+    this._gunnerFireCd = 0.2;
+    const ang = Math.atan2(wy - this.player.y, wx - this.player.x);
+    this.player.facing = ang;
+    const info = this._gunnerVehiclePeer;
+    if (typeof Vehicles.fireVehicleGunnerShot === 'function') {
+      const localVeh = (this.vehicles?.vehicles || []).find((v) => v && v.id === info.vehicleId);
+      if (localVeh) {
+        Vehicles.fireVehicleGunnerShot(this, localVeh.id, ang, this.multiplayer?.playerId || 'local');
+      } else if (typeof Entities.fireVehicleTurretShot === 'function') {
+        Entities.fireVehicleTurretShot(this, { x: this.player.x, y: this.player.y, id: info.vehicleId }, { x: wx, y: wy, angle: ang });
+      }
+    } else if (typeof Entities.fireVehicleTurretShot === 'function') {
+      Entities.fireVehicleTurretShot(this, { x: this.player.x, y: this.player.y, id: info.vehicleId }, { x: wx, y: wy, angle: ang });
+    }
+    if (typeof Multiplayer.broadcastVehicleGunnerFire === 'function') {
+      Multiplayer.broadcastVehicleGunnerFire(this, {
+        driverPlayerId: info.playerId,
+        vehicleId: info.vehicleId,
+        angle: Number(ang.toFixed(3)),
+        x: Math.round(this.player.x),
+        y: Math.round(this.player.y),
+        tx: Math.round(wx),
+        ty: Math.round(wy),
+      });
+    } else {
+      Multiplayer.broadcastAction?.(this, 'vehicle_gunner_fire', {
+        driverPlayerId: info.playerId,
+        vehicleId: info.vehicleId,
+        angle: Number(ang.toFixed(3)),
+        x: Math.round(this.player.x),
+        y: Math.round(this.player.y),
+        tx: Math.round(wx),
+        ty: Math.round(wy),
+        layer: this.activeLayer || 'surface',
+      });
+    }
+    this.audio?.play?.('gunshot');
+    return true;
+  }
+
   getNearbyInteractables() {
     const result = { primary: null, beastSkill: null };
     if (!this.running || !this.player) return result;
     const p = this.player;
     const world = this.getCurrentWorld();
+
+    // -0.2 联机濒死队友救援最高优先级（靠近倒地好友按 [F] 瞬时拉起！）
+    if (this.multiplayer?.connected && !p.downed) {
+      const peers = Multiplayer.getRemotePlayers?.(this) || [];
+      let downedPeer = null, bestD = 115;
+      for (const rp of peers) {
+        if (!rp || !rp.downed) continue;
+        const d = Math.hypot((rp.x ?? 0) - p.x, (rp.y ?? 0) - p.y);
+        if (d < bestD) { bestD = d; downedPeer = rp; }
+      }
+      if (downedPeer) {
+        result.primary = {
+          kind: 'coop_revive',
+          key: 'F',
+          label: `救援倒地仙友【${downedPeer.nickname || '仙友'}】`,
+          target: downedPeer,
+          variant: 'merchant',
+        };
+        return result;
+      }
+    }
+
+    // -0.1 已在联机队友副驾炮塔上时，[F] 离座
+    if (this._gunnerVehiclePeer) {
+      result.primary = {
+        kind: 'coop_gunner_leave',
+        key: 'F',
+        label: `离开【${this._gunnerVehiclePeer.nickname || '仙友'}】副驾炮塔`,
+        target: this._gunnerVehiclePeer,
+        variant: 'merchant',
+      };
+      return result;
+    }
 
     // 0. 已在驾驶陆行战车时，[F] 安全下车
     const activeVeh = Vehicles.getActiveVehicle?.(this);
@@ -3256,8 +3569,28 @@ class LingShuGame {
       return result;
     }
 
+    // 0.35 联机队友正在驾驶的战车 -> [F] 登上副驾炮塔 360° 狂扫！
+    if (this.activeLayer === 'surface' && this.multiplayer?.connected) {
+      const peers = Multiplayer.getRemotePlayers?.(this) || [];
+      let vehPeer = null, bestVd = 130;
+      for (const rp of peers) {
+        if (!rp || !rp.vehicle || rp.downed) continue;
+        const d = Math.hypot((rp.x ?? 0) - p.x, (rp.y ?? 0) - p.y);
+        if (d < bestVd) { bestVd = d; vehPeer = rp; }
+      }
+      if (vehPeer) {
+        result.primary = {
+          kind: 'coop_gunner_join',
+          key: 'F',
+          label: `登上【${vehPeer.nickname || '仙友'}】副驾炮塔`,
+          target: vehPeer,
+          variant: 'merchant',
+        };
+      }
+    }
+
     // 0.5 附近可登乘的陆行灵能战车（仅地表）
-    if (this.activeLayer === 'surface') {
+    if (!result.primary && this.activeLayer === 'surface') {
       const nearVeh = Vehicles.findNearestVehicle?.(this, p.x, p.y, 118);
       if (nearVeh && nearVeh.hp > 0 && nearVeh.stats?.hasSeat) {
         result.primary = {
@@ -3265,6 +3598,20 @@ class LingShuGame {
           key: 'F',
           label: `登乘【${nearVeh.name || '陆行灵能战车'}】`,
           target: nearVeh,
+          variant: 'merchant',
+        };
+      }
+    }
+
+    // 0.55 上古肉鸽秘境传送阵（出生点北侧安全坐标，按 [F] 一键开刷！）
+    if (!result.primary && this.activeLayer === 'surface' && !this.expeditions?.active && this.riftPortalPos) {
+      const dRift = Math.hypot((this.riftPortalPos.x ?? 0) - p.x, (this.riftPortalPos.y ?? 0) - p.y);
+      if (dRift < 96) {
+        result.primary = {
+          kind: 'rift_portal',
+          key: 'F',
+          label: '踏入 上古秘境试炼（3分钟肉鸽爆装）',
+          target: this.riftPortalPos,
           variant: 'merchant',
         };
       }
@@ -3424,6 +3771,10 @@ class LingShuGame {
       this.togglePalaceThrone();
       return;
     }
+    if (this._gunnerVehiclePeer) {
+      this._leaveCoopVehicleGunner(false);
+      return;
+    }
     if (Vehicles.getActiveVehicle?.(this)) {
       Vehicles.toggleBoardVehicle?.(this);
       this.ui?.updateHud?.();
@@ -3431,7 +3782,38 @@ class LingShuGame {
     }
     const { primary } = this.getNearbyInteractables();
     if (!primary) {
-      this.toast('附近没有可交互的游商、战车、宗门大殿、星舰坠骸、废墟、成熟灵植、矿井、装配机或野生灵兽。');
+      this.toast('附近没有可交互的秘境传送阵、游商、战车、宗门大殿、星舰坠骸、废墟、成熟灵植、矿井、装配机或野生灵兽。');
+      return;
+    }
+
+    if (primary.kind === 'coop_revive') {
+      const rp = primary.target;
+      const rescuerName = this.player?.name || this.multiplayer?.nickname || '掌门';
+      if (typeof Multiplayer.broadcastReviveComplete === 'function') {
+        Multiplayer.broadcastReviveComplete(this, rp.playerId, { rescuerName });
+      } else {
+        Multiplayer.broadcastAction?.(this, 'revive_complete', {
+          targetPlayerId: rp.playerId,
+          rescuerName,
+          x: Math.round(rp.x || this.player.x),
+          y: Math.round(rp.y || this.player.y),
+        });
+      }
+      rp.downed = false;
+      rp.downedTimer = 0;
+      this.stats.coopRevives = (this.stats.coopRevives || 0) + 1;
+      this.audio?.play?.('revive_chime');
+      this.spawnParticles(rp.x ?? this.player.x, rp.y ?? this.player.y, '#69db7c', 18);
+      this.toast(`💚 已成功救援【${rp.nickname || '仙友'}】重返战场！`, 'good');
+      this.ui?.updateHud?.();
+      return;
+    }
+    if (primary.kind === 'coop_gunner_join') {
+      this._joinCoopVehicleGunner(primary.target);
+      return;
+    }
+    if (primary.kind === 'rift_portal') {
+      this.enterOrToggleRiftExpedition(1);
       return;
     }
 
@@ -3986,6 +4368,7 @@ class LingShuGame {
       anatomy: typeof Anatomy.serializeAnatomy === 'function' ? Anatomy.serializeAnatomy(this) : null,
       scavengeMod: typeof ScavengeMod.serializeScavengeMod === 'function' ? ScavengeMod.serializeScavengeMod(this) : null,
       vehicles: typeof Vehicles.serializeVehicles === 'function' ? Vehicles.serializeVehicles(this) : null,
+      expeditions: typeof Expeditions.serializeExpedition === 'function' ? Expeditions.serializeExpedition(this) : null,
       customBlueprints: typeof Blueprints.serializeCustomBlueprints === 'function'
         ? Blueprints.serializeCustomBlueprints(this.customBlueprints)
         : (Array.isArray(this.customBlueprints) ? this.customBlueprints.slice(0, 24) : []),
@@ -4430,6 +4813,7 @@ class LingShuGame {
       ['anatomy', Anatomy.validateAnatomyPayload],
       ['scavengeMod', ScavengeMod.validateScavengeModPayload],
       ['vehicles', Vehicles.validateVehicles],
+      ['expeditions', Expeditions.validateExpedition],
     ];
     const sanitizedV30 = Object.create(null);
     const isStrictSafeNonNegInt = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -4544,7 +4928,7 @@ class LingShuGame {
     // 严格校验全部进度与集合数组字段（存在且非数组直接拒绝整单）
     const STRICT_ARRAY_FIELDS = [
       'unlockedTechs', 'activePolicies', 'completedQuests', 'claimedQuests',
-      'unlockedAreas', 'bondedCompanions', 'relics', 'achievements', 'expeditions',
+      'unlockedAreas', 'bondedCompanions', 'relics', 'achievements',
       'ownedEquip', 'unlockedSystems', 'favoriteRecipes', 'sectChronicle',
       'sectMasterworks', 'merchants', 'loadoutPresets', 'backpackSlots',
       'customBlueprints', 'logisticsDrones',
@@ -4831,6 +5215,12 @@ class LingShuGame {
       if (candidate?.vehicles !== undefined && candidate?.vehicles !== null && typeof Vehicles.hydrateVehicles === 'function') {
         Vehicles.hydrateVehicles(sandbox, JSON.parse(JSON.stringify(candidate.vehicles)));
       }
+      if (candidate?.expeditions !== undefined && candidate?.expeditions !== null && typeof Expeditions.hydrateExpedition === 'function') {
+        const expRes = Expeditions.hydrateExpedition(sandbox, JSON.parse(JSON.stringify(candidate.expeditions)));
+        if (expRes && expRes.ok === false) {
+          return { ok: false, reason: expRes.error || expRes.reason || 'expeditions 水合预检失败' };
+        }
+      }
       if (candidate?.starterCrates !== undefined && candidate?.starterCrates !== null && typeof Entities.hydrateStarterCrates === 'function') {
         Entities.hydrateStarterCrates(sandbox, JSON.parse(JSON.stringify(candidate.starterCrates)));
       }
@@ -4846,7 +5236,9 @@ class LingShuGame {
       'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
       '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'multiplayer', 'openPrologueReplay',
-      '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop',
+      '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop', '_qHoldState',
+      '_onPlayerDownedForCoop', '_onPlayerRevivedForCoop',
+      'onCoopVehicleGunnerJoin', 'onCoopVehicleGunnerLeave', 'onCoopVehicleGunnerFire', 'onCoopRiftInvite',
       '_slotOpGen', '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
     ]);
     const worldPassMeta = {};
@@ -4892,7 +5284,7 @@ class LingShuGame {
         key === 'factoryAnalytics' || key === 'cosmos' ||
         key === 'ecology' || key === 'passSiege' || key === 'sectTraditions' ||
         key === 'megastructures' || key === 'orbitalDescent' || key === 'raidDirector' ||
-        key === 'anatomy' || key === 'scavengeMod' || key === 'vehicles'
+        key === 'anatomy' || key === 'scavengeMod' || key === 'vehicles' || key === 'expeditions' || key === 'comboStreak'
       )) {
         try { props[key] = JSON.parse(JSON.stringify(val)); } catch (_) { props[key] = val; }
       } else {
@@ -4903,7 +5295,8 @@ class LingShuGame {
     const domIds = [
       'titleOverlay', 'topLeftHud', 'topRightHud', 'vitalBars', 'bottomHud',
       'siegeRibbon', 'cavernRibbon', 'fishingMiniWidget', 'caravanBanner', 'festivalBanner',
-      'orbitalDescentRibbon', 'raidDirectorRibbon', 'edictQuickbar', 'vehicleHudBar',
+      'orbitalDescentRibbon', 'raidDirectorRibbon', 'riftWaveRibbon', 'downedBanner',
+      'riftBlessingOverlay', 'radialWheelOverlay', 'edictQuickbar', 'vehicleHudBar',
     ];
     if (typeof document !== 'undefined') {
       for (const id of domIds) {
@@ -4934,7 +5327,9 @@ class LingShuGame {
       'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
       '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'multiplayer', 'openPrologueReplay',
-      '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop',
+      '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop', '_qHoldState',
+      '_onPlayerDownedForCoop', '_onPlayerRevivedForCoop',
+      'onCoopVehicleGunnerJoin', 'onCoopVehicleGunnerLeave', 'onCoopVehicleGunnerFire', 'onCoopRiftInvite',
       '_slotOpGen', '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
     ]);
     // 清理失败期间可能挂载到 this 上的多余临时键
@@ -5690,6 +6085,12 @@ class LingShuGame {
     this.anatomy = null;
     this.scavengeMod = null;
     this.vehicles = null;
+    this.expeditions = null;
+    this.comboStreak = { count: 0, timer: 0, maxTimer: 5.5, best: 0, tier: 0 };
+    this.riftPortalPos = null;
+    this._gunnerVehiclePeer = null;
+    this._gunnerFireCd = 0;
+    this._qHoldState = { down: false, timer: null, wheelOpened: false, token: 0 };
     this.soundWaves = [];
     this.activeEdictSelection = null;
     this.activeMegaSelection = null;
@@ -5970,6 +6371,22 @@ class LingShuGame {
     }
     if (typeof Vehicles.hydrateVehicles === 'function') {
       Vehicles.hydrateVehicles(this, data.vehicles ?? null);
+    }
+    this.comboStreak = { count: 0, timer: 0, maxTimer: 5.5, best: 0, tier: 0 };
+    this._gunnerVehiclePeer = null;
+    this._gunnerFireCd = 0;
+    this._cancelQHoldWheel?.();
+    if (typeof Expeditions.hydrateExpedition === 'function') {
+      const expRes = Expeditions.hydrateExpedition(this, data.expeditions ?? null);
+      if (expRes && expRes.ok === false) {
+        throw new Error(expRes.error || expRes.reason || '[LingShu] Invalid expeditions payload');
+      }
+    }
+    try { Entities.ensureRiftPortalPos?.(this); } catch (_) {}
+    if (!this.riftPortalPos && this.worlds?.surface) {
+      const ptx = this.worlds.surface.spawnX ?? 44;
+      const pty = (this.worlds.surface.spawnY ?? 44) - 6;
+      this.riftPortalPos = { tx: ptx, ty: pty, x: ptx * TILE_SIZE + 16, y: pty * TILE_SIZE + 16 };
     }
     this.camera.x = this.player.x; this.camera.y = this.player.y;
     if (!this.backpackSlots) this._initBackpack(!this.tutorialDone);
@@ -6436,6 +6853,9 @@ class LingShuGame {
     try { Portraits.invalidateDialogueSession?.(this); } catch (_) {}
     this.npcDialogueOpen = false;
     this.ui?.closeModal?.();
+    this._cancelQHoldWheel?.();
+    this._leaveCoopVehicleGunner?.(true);
+    try { Expeditions.exitRiftExpedition?.(this, 'title'); } catch (_) {}
     if (isSpaceBattleActive(this)) endSpaceBattle(this, false);
     if (Realm?.isSecretRealmActive?.(this)) Realm.extractSecretRealm?.(this, false);
     if (isPrologueActive()) skipOpeningPrologue();
@@ -6448,7 +6868,8 @@ class LingShuGame {
     for (const id of [
       'topLeftHud', 'topRightHud', 'vitalBars', 'bottomHud', 'siegeRibbon', 'cavernRibbon',
       'fishingMiniWidget', 'caravanBanner', 'festivalBanner', 'unlockBanner',
-      'orbitalDescentRibbon', 'raidDirectorRibbon', 'edictQuickbar', 'vehicleHudBar', 'coopChatBar',
+      'orbitalDescentRibbon', 'raidDirectorRibbon', 'riftWaveRibbon', 'downedBanner',
+      'riftBlessingOverlay', 'radialWheelOverlay', 'edictQuickbar', 'vehicleHudBar', 'coopChatBar',
     ]) {
       document.getElementById(id)?.classList.add('hidden');
     }
@@ -6673,7 +7094,10 @@ class LingShuGame {
       }
       this._lastSimLayer = this.activeLayer;
 
-      const simDt = (this.ui.currentModal || this.activeEvent || this.npcDialogueOpen || inHitstop || isPrologueActive()) ? 0 : rawDt * this.speed;
+      const radialSlowMo = this.ui?.radialWheelOpen ? 0.25 : 1.0;
+      const simDt = (this.ui.currentModal || this.ui.isRiftBlessingPickerOpen?.() || this.activeEvent || this.npcDialogueOpen || inHitstop || isPrologueActive())
+        ? 0
+        : rawDt * this.speed * radialSlowMo;
       this.elapsed += rawDt;
 
       // 相机控制（RPG 跟随主角 / 上帝模式 WASD 自由漫游）
@@ -6711,9 +7135,11 @@ class LingShuGame {
         if (curEl) curEl.style.left = `${this.fishing.pos}%`;
       }
 
-      // 连续左键攻击或连铺传送带/神行青石砖
-      if (this.mouse.down && simDt > 0 && !this.ui.currentModal && !this.fishingMini?.active) {
-        if (this.buildSelection === 'belt' || this.buildSelection === 'stone_floor') this._placeBuildingAtHover();
+      // 连续左键攻击、副驾炮塔连射或连铺传送带/神行青石砖
+      if (this.mouse.down && simDt > 0 && !this.ui.currentModal && !this.ui.radialWheelOpen && !this.ui.isRiftBlessingPickerOpen?.() && !this.fishingMini?.active) {
+        if (this._gunnerVehiclePeer) {
+          this._fireCoopGunnerTurret(this.mouse.worldX, this.mouse.worldY);
+        } else if (this.buildSelection === 'belt' || this.buildSelection === 'stone_floor') this._placeBuildingAtHover();
         else if (!this.buildSelection && this.controlMode === 'rpg' && this.getActiveSlot()?.type === 'weapon') {
           this._attackWithCoopSync(this.mouse.worldX, this.mouse.worldY);
         }
@@ -6762,6 +7188,17 @@ class LingShuGame {
         try { Anatomy.updateAnatomy?.(this, simDt); } catch (_) {}
         try { ScavengeMod.updateScavengeMod?.(this, simDt); } catch (_) {}
         try { Vehicles.updateVehicles?.(this, simDt, { keys: this.keys, emitSoundWave: this.emitSoundWave }); } catch (_) {}
+        if (this._gunnerFireCd > 0) this._gunnerFireCd = Math.max(0, this._gunnerFireCd - simDt);
+        if (this._gunnerVehiclePeer) {
+          const driver = (Multiplayer.getRemotePlayers?.(this) || []).find((rp) => rp && rp.playerId === this._gunnerVehiclePeer.playerId && rp.vehicle);
+          if (!driver || !this.multiplayer?.connected) {
+            this._leaveCoopVehicleGunner(true);
+          } else if (this.player) {
+            this.player.x = driver.x;
+            this.player.y = driver.y;
+          }
+        }
+        try { Expeditions.updateExpedition?.(this, simDt); } catch (_) {}
         updateCombatAndEnemies(this, simDt);
         updateFactory(this, simDt);
         try { Formation.updateSectFormation?.(this, simDt); } catch (_) {}

@@ -1,5 +1,5 @@
 // ============================================================================
-//  《灵枢纪元》v3.1.1 — Cloudflare Workers + Durable Objects 实时联机房间服
+//  《灵枢纪元》v3.2.0 — Cloudflare Workers + Durable Objects 实时联机房间服
 //  架构：Durable Object `CoopRoom` + WebSocket Hibernation API（免费额度友好）
 //  路由：
 //    - GET /health           → JSON 200 健康检查（含 CORS）
@@ -7,13 +7,13 @@
 //    - GET /room/:code/info  → JSON 200 房间当前人数与房主信息（含 CORS）
 //  能力：
 //    - 最多 8 人同房、唯一仙袍配色分配、房主选举与断线自动移交
-//    - 20Hz 状态转发（坐标/速度/朝向/动作/血量/武器/载具/图层/昵称）
-//    - 实时事件广播（attack / shoot / enemy_hit / build / mine / crate_open / loot / chat_bubble / world_sync）
-//    - UTF-8 真实字节上限 + 每客户端/全房滑动窗口限流 + 补给箱/地块权威持久化防重结算
+//    - 20Hz 状态转发（坐标/速度/朝向/动作/血量/武器/载具/倒地救援/连斩/副驾炮位/图层/昵称）
+//    - 实时事件广播（战斗/建造/采集/补给箱/倒地救援/副驾炮手/共享肉鸽秘境/世界同步）
+//    - UTF-8 真实字节上限 + 每客户端/全房滑动窗口限流 + 补给箱/秘境宝箱/地块权威持久化防重结算
 //    - 原生 Hibernation 心跳保活（ping/pong）与空房自动销毁存储清理
 // ============================================================================
 
-const SERVICE_VERSION = '3.1.1';
+const SERVICE_VERSION = '3.2.0';
 const MAX_PLAYERS = 8;
 const MAX_MESSAGE_BYTES = 8192;
 const STATE_MIN_INTERVAL_MS = 35; // 允许客户端 20Hz(50ms) 发送并容忍网络抖动，防洪泛
@@ -24,6 +24,7 @@ const ACTION_MAX_PER_CLIENT_WINDOW = 30;
 const ACTION_MAX_ROOM_WINDOW = 160;
 const CHAT_MIN_INTERVAL_MS = 400;
 const MAX_OPENED_CRATES = 64;
+const MAX_CLEARED_RIFTS = 64;
 const MAX_TILE_PATCHES = 256;
 const EMPTY_ROOM_CLEANUP_MS = 60_000;
 
@@ -40,10 +41,20 @@ const ALLOWED_ACTION_KINDS = new Set([
   'loot',
   'chat_bubble',
   'world_sync',
+  // v3.2.0 联机深度共修：倒地救援 + 副驾炮手 + 共享秘境
+  'player_downed',
+  'revive_progress',
+  'revive_complete',
+  'vehicle_gunner_join',
+  'vehicle_gunner_leave',
+  'vehicle_gunner_fire',
+  'rift_invite',
+  'rift_wave_sync',
+  'rift_boss_loot',
 ]);
-const ALLOWED_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'space']);
-const ALLOWED_COMBAT_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm']);
-const ALLOWED_ANIMS = new Set(['idle', 'walk', 'attack', 'dash', 'drive', 'sneak', 'cast']);
+const ALLOWED_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'space', 'rift']);
+const ALLOWED_COMBAT_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'rift']);
+const ALLOWED_ANIMS = new Set(['idle', 'walk', 'attack', 'dash', 'drive', 'sneak', 'cast', 'downed']);
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'toJSON', 'hasOwnProperty']);
 
 const PLAYER_COLORS = [
@@ -279,6 +290,135 @@ function sanitizeActionPayload(kind, raw) {
     if (worldId) out.worldId = worldId;
     return out;
   }
+  if (kind === 'player_downed') {
+    const downed = raw.downed !== false;
+    const out = {
+      downed,
+      downedTimer: downed ? Number(safeNum(raw.downedTimer, 25, 0, 60).toFixed(2)) : 0,
+      x: Math.round(safeNum(raw.x, 0, -2e6, 2e6)),
+      y: Math.round(safeNum(raw.y, 0, -2e6, 2e6)),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'revive_progress') {
+    const targetPlayerId = sanitizeText(String(raw.targetPlayerId || raw.targetId || ''), '', 64);
+    if (!targetPlayerId) return null;
+    const out = {
+      targetPlayerId,
+      progress: Number(safeNum(raw.progress, 0, 0, 1).toFixed(3)),
+      x: Math.round(safeNum(raw.x, 0, -2e6, 2e6)),
+      y: Math.round(safeNum(raw.y, 0, -2e6, 2e6)),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'revive_complete') {
+    const targetPlayerId = sanitizeText(String(raw.targetPlayerId || raw.targetId || ''), '', 64);
+    if (!targetPlayerId) return null;
+    const out = {
+      targetPlayerId,
+      rescuerName: sanitizeText(String(raw.rescuerName || ''), '', 16),
+      hpRatio: Number(safeNum(raw.hpRatio, 0.5, 0.1, 1.0).toFixed(2)),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'vehicle_gunner_join') {
+    const vehicleId = sanitizeText(String(raw.vehicleId || ''), '', 48);
+    if (!vehicleId) return null;
+    const out = {
+      vehicleId,
+      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || ''), '', 64),
+      gunnerName: sanitizeText(String(raw.gunnerName || ''), '', 16),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'vehicle_gunner_leave') {
+    const out = {
+      vehicleId: sanitizeText(String(raw.vehicleId || ''), '', 48),
+      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || ''), '', 64),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'vehicle_gunner_fire') {
+    const vehicleId = sanitizeText(String(raw.vehicleId || ''), '', 48);
+    if (!vehicleId) return null;
+    const out = {
+      vehicleId,
+      driverPlayerId: sanitizeText(String(raw.driverPlayerId || raw.ownerPlayerId || ''), '', 64),
+      x: Math.round(safeNum(raw.x, 0, -2e6, 2e6)),
+      y: Math.round(safeNum(raw.y, 0, -2e6, 2e6)),
+      vx: Math.round(safeNum(raw.vx, 0, -4000, 4000)),
+      vy: Math.round(safeNum(raw.vy, 0, -4000, 4000)),
+      angle: Number(safeNum(raw.angle, 0, -100, 100).toFixed(3)),
+      dmg: Math.round(safeNum(raw.dmg, 24, 1, 1e5)),
+      col: sanitizeText(String(raw.col || '#fde047'), '#fde047', 20),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'rift_invite') {
+    const riftId = sanitizeText(String(raw.riftId || ''), '', 48);
+    if (!riftId) return null;
+    const out = {
+      riftId,
+      tier: Math.round(safeNum(raw.tier, 1, 1, 10)),
+      seed: Math.round(safeNum(raw.seed, 2026, -2e9, 2e9)),
+      hostName: sanitizeText(String(raw.hostName || ''), '', 16),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'rift_wave_sync') {
+    const riftId = sanitizeText(String(raw.riftId || ''), '', 48);
+    if (!riftId) return null;
+    const out = {
+      riftId,
+      tier: Math.round(safeNum(raw.tier, 1, 1, 10)),
+      wave: Math.round(safeNum(raw.wave, 1, 0, 10)),
+      maxWaves: Math.round(safeNum(raw.maxWaves, 4, 1, 10)),
+      remaining: Math.round(safeNum(raw.remaining, 0, 0, 500)),
+      state: sanitizeText(String(raw.state || 'active'), 'active', 24),
+      bossHp: Math.round(safeNum(raw.bossHp, 0, 0, 1e7)),
+      bossMaxHp: Math.round(safeNum(raw.bossMaxHp, 0, 0, 1e7)),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
+  if (kind === 'rift_boss_loot') {
+    const riftId = sanitizeText(String(raw.riftId || ''), '', 48);
+    if (!riftId) return null;
+    const out = {
+      riftId,
+      tier: Math.round(safeNum(raw.tier, 1, 1, 10)),
+      bossName: sanitizeText(String(raw.bossName || '秘境魔将'), '秘境魔将', 24),
+      x: Math.round(safeNum(raw.x, 0, -2e6, 2e6)),
+      y: Math.round(safeNum(raw.y, 0, -2e6, 2e6)),
+      layer: ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface',
+    };
+    if (worldSeed !== null) out.worldSeed = worldSeed;
+    if (worldId) out.worldId = worldId;
+    return out;
+  }
   return null;
 }
 
@@ -436,6 +576,11 @@ export class CoopRoom {
       vehicle: att.vehicle || null,
       sneaking: !!att.sneaking,
       dashing: !!att.dashing,
+      downed: !!att.downed,
+      downedTimer: Number(safeNum(att.downedTimer, 0, 0, 60).toFixed(2)),
+      comboCount: Math.max(0, Math.round(safeNum(att.comboCount, 0, 0, 9999))),
+      gunnerVehicleId: att.gunnerVehicleId || null,
+      gunnerOwnerId: att.gunnerOwnerId || null,
     };
   }
 
@@ -490,6 +635,7 @@ export class CoopRoom {
       }
       if (!Array.isArray(stored.worldMeta.openedCrates)) stored.worldMeta.openedCrates = [];
       if (!Array.isArray(stored.worldMeta.tilePatches)) stored.worldMeta.tilePatches = [];
+      if (!Array.isArray(stored.worldMeta.clearedRifts)) stored.worldMeta.clearedRifts = [];
       if (!stored.worldMeta.worldId) {
         const rc = stored.roomCode || roomCode || 'ROOM';
         const ws = Number.isFinite(Number(stored.worldMeta.worldSeed)) ? Math.round(Number(stored.worldMeta.worldSeed)) : 2026;
@@ -514,6 +660,7 @@ export class CoopRoom {
         spawnY: 44,
         openedCrates: [],
         tilePatches: [],
+        clearedRifts: [],
       },
       createdAt: Date.now(),
     };
@@ -665,6 +812,11 @@ export class CoopRoom {
       vehicle: null,
       sneaking: false,
       dashing: false,
+      downed: false,
+      downedTimer: 0,
+      comboCount: 0,
+      gunnerVehicleId: null,
+      gunnerOwnerId: null,
     };
 
     // 使用 WebSocket Hibernation API 接收并挂载持久化附件
@@ -752,6 +904,15 @@ export class CoopRoom {
       att.weapon = sanitizeText(String(msg.weapon || att.weapon || 'fist'), att.weapon || 'fist', 32);
       att.sneaking = !!msg.sneaking;
       att.dashing = !!msg.dashing;
+      att.downed = !!msg.downed;
+      att.downedTimer = att.downed ? Number(safeNum(msg.downedTimer, att.downedTimer || 25, 0, 60).toFixed(2)) : 0;
+      att.comboCount = Math.max(0, Math.round(safeNum(msg.comboCount, 0, 0, 9999)));
+      att.gunnerVehicleId = (typeof msg.gunnerVehicleId === 'string' && msg.gunnerVehicleId.trim())
+        ? sanitizeText(msg.gunnerVehicleId, '', 48) || null
+        : null;
+      att.gunnerOwnerId = (typeof msg.gunnerOwnerId === 'string' && msg.gunnerOwnerId.trim())
+        ? sanitizeText(msg.gunnerOwnerId, '', 64) || null
+        : null;
       if (msg.nickname) att.nickname = sanitizeText(String(msg.nickname), att.nickname, 16);
       if (msg.vehicle && typeof msg.vehicle === 'object' && !Array.isArray(msg.vehicle) && !hasDangerousKeys(msg.vehicle)) {
         att.vehicle = {
@@ -784,6 +945,11 @@ export class CoopRoom {
         vehicle: att.vehicle,
         sneaking: att.sneaking,
         dashing: att.dashing,
+        downed: att.downed,
+        downedTimer: att.downedTimer,
+        comboCount: att.comboCount,
+        gunnerVehicleId: att.gunnerVehicleId,
+        gunnerOwnerId: att.gunnerOwnerId,
         ts: now,
       }, ws);
       return;
@@ -814,6 +980,7 @@ export class CoopRoom {
           if (meta.hostId !== att.playerId) return false;
           const preservedCrates = Array.isArray(meta.worldMeta.openedCrates) ? meta.worldMeta.openedCrates : [];
           const preservedPatches = Array.isArray(meta.worldMeta.tilePatches) ? meta.worldMeta.tilePatches : [];
+          const preservedRifts = Array.isArray(meta.worldMeta.clearedRifts) ? meta.worldMeta.clearedRifts : [];
           const nextWorldId = payload.worldId || `${att.roomCode}:${payload.worldSeed}`;
           meta.worldMeta = {
             ...meta.worldMeta,
@@ -821,6 +988,7 @@ export class CoopRoom {
             worldId: nextWorldId,
             openedCrates: preservedCrates,
             tilePatches: preservedPatches,
+            clearedRifts: preservedRifts,
           };
           payload.worldId = nextWorldId;
           await this._saveRoomMeta(meta);
@@ -872,6 +1040,62 @@ export class CoopRoom {
         });
       }
 
+      // v3.2.0 联机倒地与救援状态同步
+      if (actionKind === 'player_downed') {
+        att.downed = payload.downed;
+        att.downedTimer = payload.downed ? payload.downedTimer : 0;
+        if (att.downed) att.anim = 'downed';
+        this._setAttachment(ws, att);
+      } else if (actionKind === 'revive_complete') {
+        const sockets = this.ctx.getWebSockets();
+        for (const sock of sockets) {
+          const targetAtt = this._getAttachment(sock);
+          if (targetAtt && targetAtt.playerId === payload.targetPlayerId) {
+            targetAtt.downed = false;
+            targetAtt.downedTimer = 0;
+            if (targetAtt.anim === 'downed') targetAtt.anim = 'idle';
+            this._setAttachment(sock, targetAtt);
+            break;
+          }
+        }
+        if (!payload.rescuerName) payload.rescuerName = att.nickname;
+      } else if (actionKind === 'vehicle_gunner_join') {
+        // 严控同一战车副驾炮位单人独占（若已被其他在线队友占据则静默拒收）
+        const sockets = this.ctx.getWebSockets();
+        for (const sock of sockets) {
+          if (sock === ws) continue;
+          const other = this._getAttachment(sock);
+          if (!other || !other.gunnerVehicleId) continue;
+          const sameVeh = other.gunnerVehicleId === payload.vehicleId;
+          const sameDriver = !payload.driverPlayerId || !other.gunnerOwnerId || other.gunnerOwnerId === payload.driverPlayerId;
+          if (sameVeh && sameDriver) return;
+        }
+        att.gunnerVehicleId = payload.vehicleId;
+        att.gunnerOwnerId = payload.driverPlayerId || null;
+        if (!payload.gunnerName) payload.gunnerName = att.nickname;
+        this._setAttachment(ws, att);
+      } else if (actionKind === 'vehicle_gunner_leave') {
+        if (!payload.vehicleId && att.gunnerVehicleId) payload.vehicleId = att.gunnerVehicleId;
+        if (!payload.driverPlayerId && att.gunnerOwnerId) payload.driverPlayerId = att.gunnerOwnerId;
+        att.gunnerVehicleId = null;
+        att.gunnerOwnerId = null;
+        this._setAttachment(ws, att);
+      } else if (actionKind === 'rift_invite') {
+        if (!payload.hostName) payload.hostName = att.nickname;
+      } else if (actionKind === 'rift_boss_loot') {
+        // 权威单次结算秘境 Boss 宝箱（防同局多人重复触发双倍爆装）
+        const accepted = await this._withRoomMeta(att.roomCode, async (meta) => {
+          const cleared = Array.isArray(meta.worldMeta.clearedRifts) ? meta.worldMeta.clearedRifts : [];
+          if (cleared.includes(payload.riftId)) return false;
+          cleared.push(payload.riftId);
+          if (cleared.length > MAX_CLEARED_RIFTS) cleared.shift();
+          meta.worldMeta.clearedRifts = cleared;
+          await this._saveRoomMeta(meta);
+          return true;
+        });
+        if (!accepted) return;
+      }
+
       this._broadcast({
         type: 'action',
         kind: actionKind,
@@ -894,6 +1118,21 @@ export class CoopRoom {
     const election = await this._withRoomMeta(roomCode, async (meta) => this._electHostIfNeeded(meta, ws));
 
     if (att?.playerId) {
+      if (att.gunnerVehicleId) {
+        this._broadcast({
+          type: 'action',
+          kind: 'vehicle_gunner_leave',
+          playerId: att.playerId,
+          nickname: att.nickname,
+          color: att.color,
+          payload: {
+            vehicleId: att.gunnerVehicleId,
+            driverPlayerId: att.gunnerOwnerId || '',
+            layer: att.layer || 'surface',
+          },
+          ts: Date.now(),
+        }, ws);
+      }
       const remainCount = Math.max(0, this.ctx.getWebSockets().filter((s) => s !== ws).length);
       this._broadcast({
         type: 'player_left',

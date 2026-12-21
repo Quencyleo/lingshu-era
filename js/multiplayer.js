@@ -1,11 +1,11 @@
 // ============================================================================
-//  《灵枢纪元》v3.1.2 — 零依赖实时联机客户端引擎 (js/multiplayer.js)
+//  《灵枢纪元》v3.2.0 — 零依赖实时联机客户端引擎 (js/multiplayer.js)
 //  - 连接免费 Cloudflare Workers + Durable Objects 联机房间服（wss://coop.liuqinci.com）
 //  - 支持一键建房 / 输入房码加入 / 邀请链接 ?room=XXXX 自动入房 / 最多 8 人同游
-//  - 20Hz 状态上报 + 60FPS 客户端平滑位置插值 + 远程队友挥剑/弹道/残影/头顶聊天气泡渲染态
+//  - 20Hz 状态上报 + 60FPS 客户端平滑位置插值 + 远程队友挥剑/弹道/残影/连斩/倒地求救/副驾炮位渲染态
+//  - 深度好友共修：濒死倒地救援 + 双人战车副驾 360° 炮手 + 共享上古肉鸽秘境邀约/波次/独立宝箱
 //  - 严格会话代次绑定（_sessionGen）+ 暂停即丢弃破坏性战斗伤害 + 读档/标题页零污染隔离
 //  - 跨房唯一世界标识（roomCode:worldSeed）+ humbleStart 对齐 + 确定性 netId 同层精准同步
-//  - 建造蓝图/竣工一致（asBlueprint）+ 采集/补给箱统一契约 + 稳健重连预算
 //  - 单人离线时 O(1) 静默早退，0 报错、0 额外开销、0 外部参考游戏名
 // ============================================================================
 
@@ -31,8 +31,8 @@ const STABLE_CONNECTION_MS = 5000;
 const MAX_DEFERRED_ACTIONS = 64;
 const MAX_PLAYERS = 8;
 
-const ALLOWED_WORLD_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm']);
-const ALLOWED_COMBAT_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm']);
+const ALLOWED_WORLD_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'rift']);
+const ALLOWED_COMBAT_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'rift']);
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'toJSON', 'hasOwnProperty']);
 
 let _globalMpSessionGen = 0;
@@ -274,6 +274,11 @@ function createEmptyMultiplayerState(game) {
     // 本机玩家头顶快捷聊天气泡（供 renderer.js 绘制）
     localChatBubble: null,
     chatHistory: [],
+    // v3.2.0 深度共修状态（副驾炮位 / 秘境邀约与波次同步 / 救援节流）
+    gunnerVehicleId: null,
+    gunnerOwnerId: null,
+    pendingRiftInvite: null,
+    activeRiftSync: null,
     rttMs: 0,
     lastError: '',
     // 内部会话代次、连接、健康计时与延迟队列控制
@@ -287,6 +292,7 @@ function createEmptyMultiplayerState(game) {
     _idleAcc: 0,
     _pingAcc: 0,
     _worldSyncAcc: 0,
+    _lastReviveProgAt: 0,
     _lastSentSig: '',
     _reconnectAttempts: 0,
     _reconnectTimer: null,
@@ -296,6 +302,7 @@ function createEmptyMultiplayerState(game) {
     _deferredWorldSync: null,
     _deferredActions: [],
     _openedCrates: new Set(),
+    _settledRiftLoot: new Set(),
     _stashedSoloState: null,
   };
 }
@@ -340,6 +347,12 @@ function upsertRemotePlayer(mp, p) {
       vehicle: p.vehicle || null,
       sneaking: !!p.sneaking,
       dashing: !!p.dashing,
+      downed: !!p.downed,
+      downedTimer: Number.isFinite(Number(p.downedTimer)) ? Math.max(0, Number(p.downedTimer)) : 0,
+      reviveProgress: 0,
+      comboCount: Math.max(0, Math.round(Number(p.comboCount || 0))),
+      gunnerVehicleId: (typeof p.gunnerVehicleId === 'string' && p.gunnerVehicleId) ? p.gunnerVehicleId : null,
+      gunnerOwnerId: (typeof p.gunnerOwnerId === 'string' && p.gunnerOwnerId) ? p.gunnerOwnerId : null,
       hitFlash: 0,
       swingTimer: 0,
       swingMaxTimer: 0.24,
@@ -386,6 +399,25 @@ function upsertRemotePlayer(mp, p) {
     if (typeof p.weapon === 'string') rp.weapon = p.weapon;
     rp.vehicle = p.vehicle || null;
     rp.sneaking = !!p.sneaking;
+    if (p.downed !== undefined) {
+      rp.downed = !!p.downed;
+      if (!rp.downed) {
+        rp.downedTimer = 0;
+        rp.reviveProgress = 0;
+      }
+    }
+    if (Number.isFinite(Number(p.downedTimer))) {
+      rp.downedTimer = rp.downed ? Math.max(0, Number(p.downedTimer)) : 0;
+    }
+    if (Number.isFinite(Number(p.comboCount))) {
+      rp.comboCount = Math.max(0, Math.round(Number(p.comboCount)));
+    }
+    if (p.gunnerVehicleId !== undefined) {
+      rp.gunnerVehicleId = (typeof p.gunnerVehicleId === 'string' && p.gunnerVehicleId) ? p.gunnerVehicleId : null;
+    }
+    if (p.gunnerOwnerId !== undefined) {
+      rp.gunnerOwnerId = (typeof p.gunnerOwnerId === 'string' && p.gunnerOwnerId) ? p.gunnerOwnerId : null;
+    }
     const wasDashing = rp.dashing;
     rp.dashing = !!p.dashing;
     if (rp.dashing && !wasDashing) {
@@ -602,6 +634,7 @@ export function initMultiplayer(game, opts = {}) {
     syncRemoteArray(mp);
   }
   if (!(mp._openedCrates instanceof Set)) mp._openedCrates = new Set();
+  if (!(mp._settledRiftLoot instanceof Set)) mp._settledRiftLoot = new Set();
   if (!Array.isArray(mp._deferredActions)) mp._deferredActions = [];
 
   if (typeof opts?.wsBase === 'string' && opts.wsBase.trim()) {
@@ -746,7 +779,20 @@ export function leaveRoom(game, opts = {}) {
   mp.worldId = '';
   mp._boundGameSessionGen = null;
   mp._boundLoadRequestSeq = null;
+  mp.gunnerVehicleId = null;
+  mp.gunnerOwnerId = null;
+  mp.pendingRiftInvite = null;
+  mp.activeRiftSync = null;
   mp._openedCrates?.clear?.();
+  mp._settledRiftLoot?.clear?.();
+  if (Array.isArray(game?.vehicles?.list)) {
+    for (const v of game.vehicles.list) {
+      if (v && v.gunnerPeerId) {
+        v.gunnerPeerId = null;
+        v.gunnerName = '';
+      }
+    }
+  }
   resetRemotePlayers(mp);
   mp.localChatBubble = null;
 
@@ -1390,6 +1436,226 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
       }
       return;
     }
+
+    // ---- v3.2.0 联机深度共修：濒死倒地与救援同步 ----
+    if (kind === 'player_downed') {
+      if (!verifyActionWorldIdentity(game, mp, payload)) return;
+      if (rp) {
+        rp.downed = payload.downed !== false;
+        rp.downedTimer = rp.downed ? Math.max(0, Number(payload.downedTimer ?? 25)) : 0;
+        rp.reviveProgress = 0;
+        if (rp.downed) rp.anim = 'downed';
+        if (Number.isFinite(Number(payload.x))) { rp.x = Number(payload.x); rp.targetX = rp.x; }
+        if (Number.isFinite(Number(payload.y))) { rp.y = Number(payload.y); rp.targetY = rp.y; }
+        if (rp.downed) {
+          playCoopSfx(game, 'coop_join', 'warn');
+          game?.toast?.(`🆘 仙友【${rp.nickname}】濒死倒地！快靠近按 [F] 救援（${Math.round(rp.downedTimer)}s）！`, 'warn');
+        }
+      }
+      return;
+    }
+
+    if (kind === 'revive_progress') {
+      if (!verifyActionWorldIdentity(game, mp, payload)) return;
+      const targetId = sanitizeText(String(payload.targetPlayerId || ''), '', 64);
+      const prog = clamp(Number(payload.progress || 0), 0, 1);
+      if (!targetId) return;
+      if (targetId === mp.playerId) {
+        if (game?.player) game.player.reviveProgress = prog;
+      } else {
+        const targetRp = mp._remoteMap?.get?.(targetId) || null;
+        if (targetRp) targetRp.reviveProgress = prog;
+      }
+      return;
+    }
+
+    if (kind === 'revive_complete') {
+      if (!verifyActionWorldIdentity(game, mp, payload)) return;
+      const targetId = sanitizeText(String(payload.targetPlayerId || ''), '', 64);
+      const rescuerName = sanitizeText(String(payload.rescuerName || msg.nickname || rp?.nickname || '仙友'), '仙友', 16);
+      const hpRatio = clamp(Number(payload.hpRatio || 0.5), 0.1, 1.0);
+      if (!targetId) return;
+      if (targetId === mp.playerId) {
+        if (typeof game?.onCoopRevived === 'function') {
+          try { game.onCoopRevived(rescuerName, payload); } catch (_) {}
+        } else if (typeof game?.revivePlayer === 'function') {
+          try { game.revivePlayer(rescuerName); } catch (_) {}
+        } else if (game?.player) {
+          game.player.downed = false;
+          game.player.downedTimer = 0;
+          game.player.reviveProgress = 0;
+          game.player.hp = Math.max(1, Math.round((Number(game.player.maxHp) || 100) * hpRatio));
+          game.player.invuln = Math.max(Number(game.player.invuln || 0), 2.0);
+        }
+        playCoopSfx(game, 'revive_chime', 'heal');
+        game?.toast?.(`💖 仙友【${rescuerName}】将你成功救起！恢复 ${Math.round(hpRatio * 100)}% 气血！`, 'good');
+        game?.unlockAchievement?.('ACH_COOP_REVIVE');
+      } else {
+        const targetRp = mp._remoteMap?.get?.(targetId) || null;
+        if (targetRp) {
+          targetRp.downed = false;
+          targetRp.downedTimer = 0;
+          targetRp.reviveProgress = 0;
+          if (targetRp.anim === 'downed') targetRp.anim = 'idle';
+        }
+        playCoopSfx(game, 'revive_chime', 'coin');
+      }
+      return;
+    }
+
+    // ---- v3.2.0 联机双人战车副驾炮手实时同步 ----
+    if (kind === 'vehicle_gunner_join') {
+      if (!verifyActionWorldIdentity(game, mp, payload)) return;
+      const vehId = sanitizeText(String(payload.vehicleId || ''), '', 48);
+      const driverId = sanitizeText(String(payload.driverPlayerId || ''), '', 64);
+      const gunnerName = sanitizeText(String(payload.gunnerName || msg.nickname || rp?.nickname || '仙友'), '仙友', 16);
+      if (!vehId) return;
+      if (rp) {
+        rp.gunnerVehicleId = vehId;
+        rp.gunnerOwnerId = driverId || null;
+      }
+      if (!driverId || driverId === mp.playerId) {
+        if (typeof game?.onCoopVehicleGunnerJoin === 'function') {
+          try { game.onCoopVehicleGunnerJoin(vehId, msg.playerId, gunnerName); } catch (_) {}
+        } else if (Array.isArray(game?.vehicles?.list)) {
+          const veh = game.vehicles.list.find((v) => v && v.id === vehId);
+          if (veh) {
+            veh.gunnerPeerId = msg.playerId;
+            veh.gunnerName = gunnerName;
+          }
+        }
+        playCoopSfx(game, 'coop_join', 'coin');
+        game?.toast?.(`🔫 仙友【${gunnerName}】已登乘你的战车副驾炮塔位！`, 'good');
+      }
+      return;
+    }
+
+    if (kind === 'vehicle_gunner_leave') {
+      const vehId = sanitizeText(String(payload.vehicleId || ''), '', 48);
+      if (rp) {
+        rp.gunnerVehicleId = null;
+        rp.gunnerOwnerId = null;
+      }
+      if (typeof game?.onCoopVehicleGunnerLeave === 'function') {
+        try { game.onCoopVehicleGunnerLeave(vehId, msg.playerId); } catch (_) {}
+      } else if (Array.isArray(game?.vehicles?.list)) {
+        for (const veh of game.vehicles.list) {
+          if (veh && (veh.gunnerPeerId === msg.playerId || (vehId && veh.id === vehId && veh.gunnerPeerId === msg.playerId))) {
+            veh.gunnerPeerId = null;
+            veh.gunnerName = '';
+          }
+        }
+      }
+      return;
+    }
+
+    if (kind === 'vehicle_gunner_fire') {
+      if (!verifyActionWorldIdentity(game, mp, payload)) return;
+      const vehId = sanitizeText(String(payload.vehicleId || ''), '', 48);
+      const driverId = sanitizeText(String(payload.driverPlayerId || ''), '', 64);
+      const ang = Number.isFinite(Number(payload.angle)) ? Number(payload.angle) : (rp?.facing ?? 0);
+      if (!vehId) return;
+      if (rp) {
+        rp.facing = ang;
+        rp.dir = angleToDir4(ang);
+        rp.shots.push({
+          x: Number.isFinite(Number(payload.x)) ? Number(payload.x) : rp.x,
+          y: Number.isFinite(Number(payload.y)) ? Number(payload.y) : rp.y,
+          vx: Number.isFinite(Number(payload.vx)) ? Number(payload.vx) : Math.cos(ang) * 640,
+          vy: Number.isFinite(Number(payload.vy)) ? Number(payload.vy) : Math.sin(ang) * 640,
+          col: typeof payload.col === 'string' ? payload.col : '#fde047',
+          life: 0.42,
+          maxLife: 0.42,
+        });
+        if (rp.shots.length > 16) rp.shots.shift();
+      }
+      if (!driverId || driverId === mp.playerId) {
+        if (Array.isArray(game?.vehicles?.list)) {
+          const veh = game.vehicles.list.find((v) => v && v.id === vehId);
+          if (veh) veh.turretAngle = ang;
+        }
+        if (typeof game?.onCoopVehicleGunnerFire === 'function') {
+          try { game.onCoopVehicleGunnerFire(vehId, ang, msg.playerId, payload); } catch (_) {}
+        }
+      }
+      return;
+    }
+
+    // ---- v3.2.0 联机共享肉鸽秘境（邀约 / 波次同步 / 全员独立宝箱） ----
+    if (kind === 'rift_invite') {
+      if (!verifyActionWorldIdentity(game, mp, payload)) return;
+      const riftId = sanitizeText(String(payload.riftId || ''), '', 48);
+      if (!riftId) return;
+      const invite = {
+        riftId,
+        tier: Math.max(1, Math.min(10, Math.round(Number(payload.tier || 1)))),
+        seed: Math.round(Number(payload.seed ?? mp.worldSeed ?? 2026)),
+        hostName: sanitizeText(String(payload.hostName || msg.nickname || rp?.nickname || '仙友'), '仙友', 16),
+        fromPlayerId: msg.playerId || '',
+        receivedAt: Date.now(),
+      };
+      mp.pendingRiftInvite = invite;
+      playCoopSfx(game, 'rift_portal', 'gong');
+      game?.toast?.(`🌀 仙友【${invite.hostName}】邀你共闯第 ${invite.tier} 阶上古肉鸽秘境！`, 'good');
+      if (typeof game?.onCoopRiftInvite === 'function') {
+        try { game.onCoopRiftInvite(invite, mp); } catch (_) {}
+      }
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        try { window.dispatchEvent(new CustomEvent('lingshu:coop-rift-invite', { detail: invite })); } catch (_) {}
+      }
+      return;
+    }
+
+    if (kind === 'rift_wave_sync') {
+      if (!verifyActionWorldIdentity(game, mp, payload)) return;
+      const riftId = sanitizeText(String(payload.riftId || ''), '', 48);
+      if (!riftId) return;
+      const syncObj = {
+        riftId,
+        tier: Math.max(1, Math.min(10, Math.round(Number(payload.tier || 1)))),
+        wave: Math.max(0, Math.round(Number(payload.wave || 1))),
+        maxWaves: Math.max(1, Math.round(Number(payload.maxWaves || 4))),
+        remaining: Math.max(0, Math.round(Number(payload.remaining || 0))),
+        state: sanitizeText(String(payload.state || 'active'), 'active', 24),
+        bossHp: Math.max(0, Math.round(Number(payload.bossHp || 0))),
+        bossMaxHp: Math.max(0, Math.round(Number(payload.bossMaxHp || 0))),
+        fromPlayerId: msg.playerId || '',
+        updatedAt: Date.now(),
+      };
+      mp.activeRiftSync = syncObj;
+      if (typeof game?.onCoopRiftWaveSync === 'function') {
+        try { game.onCoopRiftWaveSync(syncObj, mp); } catch (_) {}
+      }
+      return;
+    }
+
+    if (kind === 'rift_boss_loot') {
+      if (!verifyActionWorldIdentity(game, mp, payload)) return;
+      const riftId = sanitizeText(String(payload.riftId || ''), '', 48);
+      if (!riftId) return;
+      if (!(mp._settledRiftLoot instanceof Set)) mp._settledRiftLoot = new Set();
+      if (mp._settledRiftLoot.has(riftId)) return;
+      mp._settledRiftLoot.add(riftId);
+
+      const tier = Math.max(1, Math.min(10, Math.round(Number(payload.tier || 1))));
+      const bossName = sanitizeText(String(payload.bossName || '秘境魔将'), '秘境魔将', 24);
+      if (typeof game?.onCoopRiftBossLoot === 'function') {
+        try { game.onCoopRiftBossLoot({ ...payload, riftId, tier, bossName }, mp); } catch (_) {}
+      } else {
+        if (typeof game?.addItem === 'function') {
+          game.addItem('credits', 180 * tier);
+          game.addItem('spirit_stone', 12 * tier);
+        }
+        const px = Number.isFinite(Number(payload.x)) ? Number(payload.x) : (game?.player?.x ?? 0);
+        const py = Number.isFinite(Number(payload.y)) ? Number(payload.y) : (game?.player?.y ?? 0);
+        game?.spawnParticles?.(px, py, '#fbbf24', 24);
+      }
+      playCoopSfx(game, 'blessing_pick', 'gong');
+      game?.toast?.(`💎 联机共破【${bossName}】！专属秘境宝箱已为你爆落！`, 'good');
+      game?.unlockAchievement?.('ACH_RIFT_CONQUEROR');
+      game?.unlockAchievement?.('ACH_COOP_REVIVE');
+      return;
+    }
   } finally {
     mp._applyingRemote = false;
   }
@@ -1485,6 +1751,18 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
     if (msg.hostId) {
       mp.hostId = String(msg.hostId);
       mp.isHost = mp.hostId === mp.playerId;
+    }
+    if (msg.playerId) {
+      if (typeof game?.onCoopVehicleGunnerLeave === 'function' && gone?.gunnerVehicleId) {
+        try { game.onCoopVehicleGunnerLeave(gone.gunnerVehicleId, msg.playerId); } catch (_) {}
+      } else if (Array.isArray(game?.vehicles?.list)) {
+        for (const veh of game.vehicles.list) {
+          if (veh && veh.gunnerPeerId === msg.playerId) {
+            veh.gunnerPeerId = null;
+            veh.gunnerName = '';
+          }
+        }
+      }
     }
     if (gone) {
       game?.toast?.(`👋 仙友【${gone.nickname}】已离开联机房间`, 'info');
@@ -1591,6 +1869,7 @@ export function updateMultiplayer(game, rawDt = 0.016) {
     }
     if (rp.hitFlash > 0) rp.hitFlash = Math.max(0, rp.hitFlash - dt);
     if (rp.swingTimer > 0) rp.swingTimer = Math.max(0, rp.swingTimer - dt);
+    if (rp.downed && rp.downedTimer > 0) rp.downedTimer = Math.max(0, rp.downedTimer - dt);
 
     if (rp.chatBubble) {
       rp.chatBubble.timer -= dt;
@@ -1638,13 +1917,19 @@ export function updateMultiplayer(game, rawDt = 0.016) {
     const weapon = String(p.weapon || 'fist');
     const dashing = Number(p.dashTimer || 0) > 0;
     const sneaking = !!p.sneaking;
-    const anim = activeVeh ? 'drive'
+    const downed = !!p.downed;
+    const downedTimer = downed ? Number(clamp(Number(p.downedTimer || 0), 0, 60).toFixed(2)) : 0;
+    const comboCount = Math.max(0, Math.round(Number(game?.comboStreak?.count || 0)));
+    const gunnerVehicleId = mp.gunnerVehicleId || game?.vehicles?.gunnerVehicleId || null;
+    const gunnerOwnerId = mp.gunnerOwnerId || null;
+    const anim = downed ? 'downed'
+      : activeVeh ? 'drive'
       : dashing ? 'dash'
       : Number(p.swingTimer || 0) > 0 ? 'attack'
       : Math.hypot(vx, vy) > 10 ? 'walk'
       : sneaking ? 'sneak' : 'idle';
 
-    const sig = `${x},${y},${facing},${anim},${layer},${hp},${weapon},${dashing ? 1 : 0},${activeVeh?.id || ''}`;
+    const sig = `${x},${y},${facing},${anim},${layer},${hp},${weapon},${dashing ? 1 : 0},${downed ? 1 : 0},${comboCount},${activeVeh?.id || ''},${gunnerVehicleId || ''}`;
     if (sig !== mp._lastSentSig || mp._idleAcc >= IDLE_HEARTBEAT_INTERVAL) {
       mp._lastSentSig = sig;
       mp._idleAcc = 0;
@@ -1663,6 +1948,11 @@ export function updateMultiplayer(game, rawDt = 0.016) {
         weapon,
         sneaking,
         dashing,
+        downed,
+        downedTimer,
+        comboCount,
+        gunnerVehicleId,
+        gunnerOwnerId,
         nickname: mp.nickname,
         vehicle: activeVeh ? { id: activeVeh.id, angle: Number(activeVeh.angle || 0), speed: Number(activeVeh.speed || 0) } : null,
       });
@@ -1682,6 +1972,205 @@ export function updateMultiplayer(game, rawDt = 0.016) {
       broadcastAction(game, 'world_sync', buildHostWorldSyncPayload(game, mp));
     }
   }
+}
+
+// ============================================================================
+//  v3.2.0 联机深度共修快捷 API（倒地救援 / 双人副驾炮手 / 共享上古秘境）
+// ============================================================================
+export function broadcastPlayerDowned(game, downed = true, downedTimer = 25) {
+  const p = game?.player || {};
+  return broadcastAction(game, 'player_downed', {
+    downed: downed !== false,
+    downedTimer: downed !== false ? clamp(Number(downedTimer || 25), 0, 60) : 0,
+    x: Math.round(Number(p.x || 0)),
+    y: Math.round(Number(p.y || 0)),
+  });
+}
+
+export function broadcastReviveProgress(game, targetPlayerId, progress = 0) {
+  const mp = game?.multiplayer;
+  if (!mp || !mp.connected || !targetPlayerId) return false;
+  const now = Date.now();
+  const prog = clamp(Number(progress || 0), 0, 1);
+  if (prog < 1 && now - (mp._lastReviveProgAt || 0) < 120) return false;
+  mp._lastReviveProgAt = now;
+  const p = game?.player || {};
+  return broadcastAction(game, 'revive_progress', {
+    targetPlayerId: String(targetPlayerId),
+    progress: prog,
+    x: Math.round(Number(p.x || 0)),
+    y: Math.round(Number(p.y || 0)),
+  });
+}
+
+export function broadcastReviveComplete(game, targetPlayerId, opts = {}) {
+  const mp = game?.multiplayer;
+  if (!mp || !mp.connected || !targetPlayerId) return false;
+  const targetId = String(targetPlayerId);
+  const rescuerName = sanitizeText(String(opts?.rescuerName || mp.nickname || game?.player?.name || '仙友'), '仙友', 16);
+  const hpRatio = clamp(Number(opts?.hpRatio ?? 0.5), 0.1, 1.0);
+  const targetRp = mp._remoteMap?.get?.(targetId) || null;
+  if (targetRp) {
+    targetRp.downed = false;
+    targetRp.downedTimer = 0;
+    targetRp.reviveProgress = 0;
+    if (targetRp.anim === 'downed') targetRp.anim = 'idle';
+  }
+  const sent = broadcastAction(game, 'revive_complete', {
+    targetPlayerId: targetId,
+    rescuerName,
+    hpRatio,
+  });
+  if (sent) {
+    playCoopSfx(game, 'revive_chime', 'heal');
+    game?.unlockAchievement?.('ACH_COOP_REVIVE');
+  }
+  return sent;
+}
+
+export function getNearestDownedPeer(game, maxDist = 96) {
+  const mp = game?.multiplayer;
+  const p = game?.player;
+  if (!mp || !mp.connected || !p) return null;
+  const curLayer = game?.activeLayer || 'surface';
+  let best = null;
+  let bestD = maxDist;
+  for (const rp of mp.remotePlayers) {
+    if (!rp || !rp.downed) continue;
+    if (rp.layer && rp.layer !== curLayer) continue;
+    const d = Math.hypot(rp.x - p.x, rp.y - p.y);
+    if (d <= bestD) {
+      bestD = d;
+      best = rp;
+    }
+  }
+  return best;
+}
+
+export function joinRemoteVehicleGunner(game, vehicleId, driverPlayerId = '') {
+  const mp = game?.multiplayer;
+  const vehId = sanitizeText(String(vehicleId || ''), '', 48);
+  if (!mp || !mp.connected || !vehId) return false;
+  const driverId = sanitizeText(String(driverPlayerId || ''), '', 64);
+  mp.gunnerVehicleId = vehId;
+  mp.gunnerOwnerId = driverId || null;
+  return broadcastAction(game, 'vehicle_gunner_join', {
+    vehicleId: vehId,
+    driverPlayerId: driverId,
+    gunnerName: mp.nickname,
+  });
+}
+
+export function leaveRemoteVehicleGunner(game, vehicleId = '') {
+  const mp = game?.multiplayer;
+  if (!mp) return false;
+  const vehId = sanitizeText(String(vehicleId || mp.gunnerVehicleId || ''), '', 48);
+  const driverId = sanitizeText(String(mp.gunnerOwnerId || ''), '', 64);
+  mp.gunnerVehicleId = null;
+  mp.gunnerOwnerId = null;
+  if (!mp.connected) return false;
+  return broadcastAction(game, 'vehicle_gunner_leave', {
+    vehicleId: vehId,
+    driverPlayerId: driverId,
+  });
+}
+
+export function broadcastVehicleGunnerFire(game, payload = {}) {
+  const mp = game?.multiplayer;
+  if (!mp || !mp.connected) return false;
+  const vehId = sanitizeText(String(payload.vehicleId || mp.gunnerVehicleId || ''), '', 48);
+  if (!vehId) return false;
+  const p = game?.player || {};
+  const ang = Number.isFinite(Number(payload.angle)) ? Number(payload.angle) : Number(p.facing || 0);
+  return broadcastAction(game, 'vehicle_gunner_fire', {
+    vehicleId: vehId,
+    driverPlayerId: sanitizeText(String(payload.driverPlayerId || mp.gunnerOwnerId || ''), '', 64),
+    x: Math.round(Number(payload.x ?? p.x ?? 0)),
+    y: Math.round(Number(payload.y ?? p.y ?? 0)),
+    vx: Math.round(Number(payload.vx ?? Math.cos(ang) * 640)),
+    vy: Math.round(Number(payload.vy ?? Math.sin(ang) * 640)),
+    angle: ang,
+    dmg: Math.max(1, Math.round(Number(payload.dmg ?? 28))),
+    col: typeof payload.col === 'string' ? payload.col : '#fde047',
+  });
+}
+
+export function getNearestPeerVehicle(game, maxDist = 110) {
+  const mp = game?.multiplayer;
+  const p = game?.player;
+  if (!mp || !mp.connected || !p) return null;
+  const curLayer = game?.activeLayer || 'surface';
+  let best = null;
+  let bestD = maxDist;
+  for (const rp of mp.remotePlayers) {
+    if (!rp || !rp.vehicle || !rp.vehicle.id) continue;
+    if (rp.layer && rp.layer !== curLayer) continue;
+    const d = Math.hypot(rp.x - p.x, rp.y - p.y);
+    if (d <= bestD) {
+      bestD = d;
+      best = { peer: rp, vehicleId: rp.vehicle.id, driverPlayerId: rp.playerId, dist: d };
+    }
+  }
+  return best;
+}
+
+export function broadcastRiftInvite(game, tier = 1, opts = {}) {
+  const mp = game?.multiplayer;
+  if (!mp || !mp.connected) return false;
+  const safeTier = Math.max(1, Math.min(10, Math.round(Number(tier || 1))));
+  const riftId = sanitizeText(String(opts?.riftId || `rift_${mp.roomCode || 'r'}_${Date.now().toString(36)}`), '', 48);
+  const seed = Math.round(Number(opts?.seed ?? mp.worldSeed ?? game?.worlds?.surface?.seed ?? 2026));
+  return broadcastAction(game, 'rift_invite', {
+    riftId,
+    tier: safeTier,
+    seed,
+    hostName: mp.nickname,
+  });
+}
+
+export function broadcastRiftWaveSync(game, summary = {}) {
+  const mp = game?.multiplayer;
+  if (!mp || !mp.connected || !summary || typeof summary !== 'object') return false;
+  const riftId = sanitizeText(String(summary.riftId || mp.activeRiftSync?.riftId || ''), '', 48);
+  if (!riftId) return false;
+  return broadcastAction(game, 'rift_wave_sync', {
+    riftId,
+    tier: Math.max(1, Math.min(10, Math.round(Number(summary.tier || 1)))),
+    wave: Math.max(0, Math.round(Number(summary.wave || 1))),
+    maxWaves: Math.max(1, Math.round(Number(summary.maxWaves || 4))),
+    remaining: Math.max(0, Math.round(Number(summary.remaining || 0))),
+    state: sanitizeText(String(summary.state || 'active'), 'active', 24),
+    bossHp: Math.max(0, Math.round(Number(summary.bossHp || 0))),
+    bossMaxHp: Math.max(0, Math.round(Number(summary.bossMaxHp || 0))),
+  });
+}
+
+export function broadcastRiftBossLoot(game, payload = {}) {
+  const mp = game?.multiplayer;
+  if (!mp || !mp.connected) return false;
+  const riftId = sanitizeText(String(payload.riftId || mp.activeRiftSync?.riftId || ''), '', 48);
+  if (!riftId) return false;
+  if (!(mp._settledRiftLoot instanceof Set)) mp._settledRiftLoot = new Set();
+  mp._settledRiftLoot.add(riftId);
+  const p = game?.player || {};
+  return broadcastAction(game, 'rift_boss_loot', {
+    riftId,
+    tier: Math.max(1, Math.min(10, Math.round(Number(payload.tier || 1)))),
+    bossName: sanitizeText(String(payload.bossName || '秘境魔将'), '秘境魔将', 24),
+    x: Math.round(Number(payload.x ?? p.x ?? 0)),
+    y: Math.round(Number(payload.y ?? p.y ?? 0)),
+  });
+}
+
+export function acceptPendingRiftInvite(game) {
+  const mp = game?.multiplayer;
+  if (!mp || !mp.pendingRiftInvite) return { ok: false, reason: 'no_invite' };
+  const invite = mp.pendingRiftInvite;
+  mp.pendingRiftInvite = null;
+  if (typeof game?.startCoopRiftFromInvite === 'function') {
+    try { game.startCoopRiftFromInvite(invite); } catch (_) {}
+  }
+  return { ok: true, invite };
 }
 
 // ============================================================================
@@ -1712,6 +2201,9 @@ export function getMultiplayerStatus(game) {
       playerCount: 1,
       maxPlayers: MAX_PLAYERS,
       inviteUrl: '',
+      gunnerVehicleId: null,
+      pendingRiftInvite: null,
+      activeRiftSync: null,
       rttMs: 0,
       lastError: '',
       peers: [],
@@ -1731,6 +2223,9 @@ export function getMultiplayerStatus(game) {
     playerCount: mp.connected ? (mp.remotePlayers.length + 1) : 1,
     maxPlayers: MAX_PLAYERS,
     inviteUrl: mp.roomCode ? getInviteUrl(mp.roomCode) : '',
+    gunnerVehicleId: mp.gunnerVehicleId || null,
+    pendingRiftInvite: mp.pendingRiftInvite || null,
+    activeRiftSync: mp.activeRiftSync || null,
     rttMs: mp.rttMs || 0,
     lastError: mp.lastError || '',
     peers: mp.remotePlayers.map((rp) => ({
@@ -1741,6 +2236,11 @@ export function getMultiplayerStatus(game) {
       layer: rp.layer,
       hp: rp.hp,
       maxHp: rp.maxHp,
+      downed: !!rp.downed,
+      downedTimer: Number(rp.downedTimer || 0),
+      comboCount: Number(rp.comboCount || 0),
+      gunnerVehicleId: rp.gunnerVehicleId || null,
+      gunnerOwnerId: rp.gunnerOwnerId || null,
     })),
   };
 }

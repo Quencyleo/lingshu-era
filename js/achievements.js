@@ -1,5 +1,5 @@
 // =====================================================================
-// 《灵枢纪元》灵枢功业录 —— 32 项成就 + 万象图鉴收集引擎（独立模块）
+// 《灵枢纪元》灵枢功业录 —— 34 项成就 + 万象图鉴收集引擎（独立模块）
 // - 纯状态轮询（每 1 秒节流），零侵入：仅对 game 实例做幂等轻量钩子
 // - 解锁记录同时挂在 game.unlockedAchievements 与 game.stats.ach（随存档持久化）
 // - 自带国风金朱成就弹窗 + 奖杯墙面板 + [J] 快捷浮窗 + 桌面版 Steam 成就同步
@@ -99,6 +99,14 @@ const GLYPHS = {
     '.....cc.....', '....acca....', '...aabbaa...', '..aaabbaaa..', '.aabbccbbaa.', 'aaabbccbbaaa',
     'aabbbbbbbbaa', 'a..aaaaaa..a', '...ab..ba...', '..cc....cc..', '..c......c..', '............',
   ],
+  coop_revive: [
+    '.....cc.....', '....c..c....', '..bb....bb..', '.bbbb..bbbb.', '.bbbbbbbbbb.', '..bbbccbbb..',
+    '.a.bbccbb.a.', 'aa..bbbb..aa', '.aaa.bb.aaa.', '..aaaaaaaa..', '...aa..aa...', '............',
+  ],
+  rift_portal: [
+    '....bbbb....', '..bb.aa.bb..', '.b..aaaa..b.', '.b.aa..aa.b.', 'b.aa.cc.aa.b', 'b.a.cccc.a.b',
+    'b.a.cccc.a.b', 'b.aa.cc.aa.b', '.b.aa..aa.b.', '.b..aaaa..b.', '..bb.aa.bb..', '....bbbb....',
+  ],
   gear: [
     '.....aa.....', '..a.aaaa.a..', '.aaaaaaaaaa.', '..aaabbaaa..', '.aaab..baaa.', 'aaaab..baaaa',
     'aaaab..baaaa', '.aaab..baaa.', '..aaabbaaa..', '.aaaaaaaaaa.', '..a.aaaa.a..', '.....aa.....',
@@ -149,7 +157,7 @@ const TIERS = {
 };
 
 // ---------------------------------------------------------------------
-// 二、32 项成就定义（id 即 Steamworks API 名称）
+// 二、34 项成就定义（id 即 Steamworks API 名称）
 // ---------------------------------------------------------------------
 const CHAPTERS = [
   { id: 1, name: '壹 · 残火求生', sub: '孤身于荒原残火旁醒来，垦田、点火、垂钓' },
@@ -372,6 +380,22 @@ export const ACHIEVEMENTS = [
     lore: '三阶龙骨拔地而起，凡人之躯终铸改天换地之器。',
     reward: { credits: 800, science: 280, daoPoints: 1 },
     check: (g) => ({ cur: Math.min(1, _countContinentMegastructures(g)), target: 1 }),
+  },
+  {
+    id: 'ACH_COOP_REVIVE', name: '生死之交', chapter: 4, tier: 'silver', glyph: 'coop_revive',
+    pal: { a: '#ffe4b5', b: '#e04838', c: '#38f9d7' },
+    desc: '在好友联机中共患难：成功拉起倒地仙友、被队友救起，或携手完成联机战车协同/秘境共斗。', title: '生死同袍',
+    lore: '危难之际伸出的一只手，胜过千座灵矿万枚金丹。',
+    reward: { credits: 480, science: 120, daoPoints: 1 },
+    check: (g) => ({ cur: Math.min(1, _countCoopReviveMilestones(g)), target: 1 }),
+  },
+  {
+    id: 'ACH_RIFT_CONQUEROR', name: '秘境主宰', chapter: 4, tier: 'gold', glyph: 'rift_portal',
+    pal: { a: '#c084fc', b: '#f2c94c', c: '#38f9d7' },
+    desc: '深入任意上古肉鸽秘境，斩破群魔与镇关魔将并成功通关凯旋。', title: '秘境主宰',
+    lore: '秘境流光熄灭之时，唯余满地神兵与不灭道心。',
+    reward: { credits: 900, science: 260, daoPoints: 1 },
+    check: (g) => ({ cur: Math.min(1, _countRiftsCleared(g)), target: 1 }),
   },
   // ===== 伍 · 星海万界 =====
   {
@@ -635,6 +659,51 @@ function _checkOrbitalShip(g) {
   };
 }
 
+function _countCoopReviveMilestones(g) {
+  const fromStats = _n(g.stats?.coopRevives)
+    + _n(g.stats?.coopRevived)
+    + _n(g.stats?.coopAssists)
+    + _n(g.stats?.coopGunnerShots)
+    + _n(g.stats?.coopRiftsCleared)
+    + _n(g.stats?.ach?.coopRevives);
+  const mp = g.multiplayer || g.mp;
+  const fromMp = _n(mp?.revivesCompleted)
+    + _n(mp?.stats?.revivesCompleted)
+    + (mp?._settledRiftLoot instanceof Set ? mp._settledRiftLoot.size : 0);
+  return Math.max(fromStats, fromMp);
+}
+
+function _countRiftsCleared(g) {
+  let n = Math.max(
+    _n(g.stats?.riftsCleared),
+    _n(g.stats?.expeditionsCleared),
+    _n(g.stats?.coopRiftsCleared),
+    _n(g.stats?.ach?.riftsCleared)
+  );
+  const exp = g.expeditions;
+  if (exp && typeof exp === 'object') {
+    n = Math.max(
+      n,
+      _n(exp.riftsCleared),
+      _n(exp.totalCleared),
+      _n(exp.clearedCount),
+      _n(exp.stats?.riftsCleared),
+      _n(exp.stats?.cleared),
+      _n(exp.stats?.totalCleared)
+    );
+    if (Array.isArray(exp.clearedIds)) n = Math.max(n, exp.clearedIds.filter(Boolean).length);
+    if (Array.isArray(exp.history)) {
+      const wins = exp.history.filter((h) => h && (h.cleared === true || h.victory === true || h.status === 'cleared' || h.status === 'victory')).length;
+      n = Math.max(n, wins);
+    }
+  }
+  const mp = g.multiplayer || g.mp;
+  if (mp?._settledRiftLoot instanceof Set && mp._settledRiftLoot.size > 0) {
+    n = Math.max(n, mp._settledRiftLoot.size);
+  }
+  return n;
+}
+
 function _hasHeavyCannon(g) {
   if (g.stats?.ach?.cannon) return true;
   const has = (Array.isArray(g.ownedEquip) && g.ownedEquip.includes('heavy_cannon'))
@@ -671,7 +740,7 @@ function _ensureState(g) {
   const a = s.ach;
   if (!Array.isArray(a.unlocked)) a.unlocked = [];
   if (!a.meta || typeof a.meta !== 'object') a.meta = {};
-  for (const k of ['fish', 'bosses', 'scrollsCast', 'peakGen', 'spaceWins', 'passGatehouses', 'guardianPacts', 'mountainSanctuary', 'traditionsAdopted']) if (typeof a[k] !== 'number') a[k] = 0;
+  for (const k of ['fish', 'bosses', 'scrollsCast', 'peakGen', 'spaceWins', 'passGatehouses', 'guardianPacts', 'mountainSanctuary', 'traditionsAdopted', 'coopRevives', 'riftsCleared']) if (typeof a[k] !== 'number') a[k] = 0;
   if (!Array.isArray(a.species)) a.species = [];
   if (!Array.isArray(a.scrolls)) a.scrolls = [];
   // 外部若预先写入 game.unlockedAchievements（同一局内），合并之
@@ -684,6 +753,9 @@ function _ensureState(g) {
 
 // 幂等实例钩子：钓鱼成功 + 斩杀强敌日志嗅探（不修改任何源码文件）
 function _installHooks(g) {
+  if (typeof g.unlockAchievement !== 'function') {
+    g.unlockAchievement = (id, opts) => unlockAchievement(g, id, opts);
+  }
   if (g.__lsAchHooked) return;
   try {
     Object.defineProperty(g, '__lsAchHooked', { value: true, enumerable: false, configurable: true });
@@ -842,8 +914,41 @@ function _syncSteamAchievement(id, force = false) {
 }
 
 // ---------------------------------------------------------------------
-// 四、核心导出：评估 / 进度 / 图鉴 / 称号
+// 四、核心导出：直接解锁 / 评估 / 进度 / 图鉴 / 称号
 // ---------------------------------------------------------------------
+export function unlockAchievement(game, id, opts = {}) {
+  let g = game;
+  let achId = id;
+  let options = opts;
+  if (typeof game === 'string') {
+    achId = game;
+    options = id || {};
+    g = typeof window !== 'undefined' ? window.game : null;
+  }
+  if (!g || typeof g !== 'object' || typeof achId !== 'string') return false;
+  const ach = ACH_BY_ID[achId];
+  if (!ach) return false;
+  const a = _ensureState(g);
+  if (a.unlocked.includes(ach.id)) {
+    _syncSteamAchievement(ach.id);
+    return false;
+  }
+  a.unlocked.push(ach.id);
+  a.meta[ach.id] = { year: g.year || 1, day: g.day || 1, at: Date.now() };
+  _grantReward(g, ach.reward);
+  try { g.addLog?.(`🏅 成就达成【${ach.name}】——获封称号「${ach.title}」${_rewardText(ach.reward) ? `，${_rewardText(ach.reward)}` : ''}`, 'gold'); } catch (_) {}
+  _syncSteamAchievement(ach.id, true);
+  if (!a.titleManual) {
+    const rank = { bronze: 0, silver: 1, gold: 2, legend: 3 };
+    const best = a.unlocked.map((xid) => ACH_BY_ID[xid]).filter(Boolean)
+      .reduce((m, x) => (!m || (rank[x.tier] || 0) >= (rank[m.tier] || 0) ? x : m), null);
+    if (best) a.title = best.id;
+  }
+  _playAchievementSound(g);
+  if (!options?.silent) showAchievementToast(ach, g);
+  return true;
+}
+
 export function evaluateAchievements(game, opts = {}) {
   const g = game || (typeof window !== 'undefined' ? window.game : null);
   if (!g || !g.running || !g.player || !g.stats) return [];
@@ -1406,6 +1511,9 @@ export function startAchievementWatcher() {
   _started = true;
   setInterval(() => {
     const g = window.game;
+    if (g && typeof g.unlockAchievement !== 'function') {
+      g.unlockAchievement = (id, opts) => unlockAchievement(g, id, opts);
+    }
     const st = document.getElementById('lsachStack');
     if (st && st.childElementCount > 0) _syncStackPosition(st, g);
     if (g?.running) {
@@ -1427,7 +1535,7 @@ export function startAchievementWatcher() {
 
 if (typeof window !== 'undefined') {
   window.LingshuAchievements = {
-    ACHIEVEMENTS, evaluateAchievements, renderAchievementsPanel, getAchievementProgress, getCollectionProgress,
+    ACHIEVEMENTS, unlockAchievement, evaluateAchievements, renderAchievementsPanel, getAchievementProgress, getCollectionProgress,
     getAchievementTitle, equipAchievementTitle, getAchievementBadgeURL, showAchievementToast,
     openAchievementsOverlay, closeAchievementsOverlay, toggleAchievementsOverlay,
   };

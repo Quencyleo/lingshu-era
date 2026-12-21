@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.1.2
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.2.0
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 37 个前端 ES Module，无需 Python 运行时。
+ * - 100% 兼容全部 38 个前端 ES Module，无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
  * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
@@ -203,7 +203,7 @@ function sanitizeSlot(rawSlot) {
 const SAVE_ARRAY_FIELDS = [
   'disciples', 'beasts', 'settlements', 'merchants',
   'unlockedTechs', 'activePolicies', 'completedQuests', 'claimedQuests',
-  'unlockedAreas', 'bondedCompanions', 'relics', 'achievements', 'expeditions',
+  'unlockedAreas', 'bondedCompanions', 'relics', 'achievements',
   'unlockedSystems', 'ownedEquip', 'backpackSlots',
   'customBlueprints', 'logisticsDrones', 'sectChronicle', 'sectMasterworks',
   'favoriteRecipes', 'loadoutPresets',
@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 37;
+const CORE_JS_MODULE_COUNT = 38;
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'prototype', 'constructor', 'toString', 'valueOf', 'toJSON']);
@@ -311,13 +311,19 @@ const MEGASTRUCTURE_DEFAULT_DIMS = Object.freeze({
   rocket_starport: Object.freeze([5, 3]),
 });
 const VEHICLE_INT_STAT_KEYS = new Set([
-  'vehiclesBuilt', 'ramKills', 'ramHits', 'turretKills', 'orbitalStrikes', 'dropPodsSent',
+  'vehiclesBuilt', 'ramKills', 'ramHits', 'turretKills', 'gunnerShots', 'orbitalStrikes', 'dropPodsSent',
 ]);
 const VALID_ORBITAL_PHASES = new Set(['idle', 'approach', 'engagement', 'climax', 'aftermath']);
 const VALID_RAID_TACTICS = new Set(['pass_assault', 'sapper_breach', 'drop_pod', 'artillery_siege', 'noise_horde']);
 const VALID_OFFWORLD_ACTS = new Set(['act1_alien_probe', 'act2_orbital_scout', 'act3_starsea_vanguard']);
 const VALID_RAID_STATUSES = new Set(['active', 'resolved']);
 const VALID_OFFWORLD_STATUSES = new Set(['active', 'completed']);
+const VALID_EXPEDITION_PHASES = new Set(['idle', 'combat', 'choosing_blessing', 'victory']);
+const VALID_EXPEDITION_ORIGIN_LAYERS = new Set(['surface', 'cavern', 'siege']);
+const VALID_RIFT_BLESSINGS = new Set([
+  'chain_lightning', 'triple_blade', 'crit_nova', 'vampiric_shield',
+  'dash_mine', 'frost_ring', 'gale_fury', 'treasure_magnet',
+]);
 const CELL_KEY_RE = /^(\d+),(\d+)$/;
 
 function isSafeJsonSubtree(val, depth = 0) {
@@ -748,6 +754,9 @@ function isValidVehiclesSection(vh) {
       if (v.energy !== undefined && !isStrictNonNegNumber(v.energy)) return false;
       if (v.lightsOn !== undefined && typeof v.lightsOn !== 'boolean') return false;
       if (v.turretsOn !== undefined && typeof v.turretsOn !== 'boolean') return false;
+      if (v.gunnerPeerId !== undefined && v.gunnerPeerId !== null && (typeof v.gunnerPeerId !== 'string' || v.gunnerPeerId.length > 48 || FORBIDDEN_JSON_KEYS.has(v.gunnerPeerId))) return false;
+      if (v.gunnerName !== undefined && v.gunnerName !== null && (typeof v.gunnerName !== 'string' || v.gunnerName.length > 32)) return false;
+      if (v.gunnerAimAngle !== undefined && !isStrictFiniteNumber(v.gunnerAimAngle)) return false;
       if (!isPlainObject(v.parts)) return false;
       for (const [k, cell] of Object.entries(v.parts)) {
         const m = CELL_KEY_RE.exec(k);
@@ -812,7 +821,7 @@ function isValidVehiclesSection(vh) {
 
   if (vh.stats !== undefined && vh.stats !== null) {
     if (!isPlainObject(vh.stats)) return false;
-    for (const k of ['vehiclesBuilt', 'totalDrivenSec', 'ramKills', 'ramHits', 'turretKills', 'orbitalStrikes', 'dropPodsSent']) {
+    for (const k of ['vehiclesBuilt', 'totalDrivenSec', 'ramKills', 'ramHits', 'turretKills', 'gunnerShots', 'orbitalStrikes', 'dropPodsSent']) {
       if (vh.stats[k] !== undefined) {
         if (VEHICLE_INT_STAT_KEYS.has(k)) {
           if (!isStrictNonNegInt(vh.stats[k])) return false;
@@ -1142,6 +1151,66 @@ function isValidStarterCratesSection(crates) {
   return true;
 }
 
+/**
+ * v3.2.0 Schema v5 深层校验 expeditions 肉鸽秘境段（与 js/expeditions.js validateExpedition 100% 对齐）
+ */
+function isValidExpeditionsSection(exp) {
+  if (exp === undefined || exp === null) return true;
+  if (!isPlainObject(exp) || !isSafeJsonSubtree(exp)) return false;
+  if ('v' in exp && exp.v !== undefined && (!isStrictNonNegInt(exp.v) || exp.v < 1 || exp.v > 5)) return false;
+  if ('active' in exp && exp.active !== undefined && typeof exp.active !== 'boolean') return false;
+  if ('runId' in exp && exp.runId !== undefined && (typeof exp.runId !== 'string' || exp.runId.length > 64)) return false;
+  if ('tier' in exp && exp.tier !== undefined && (!isStrictNonNegInt(exp.tier) || exp.tier < 1 || exp.tier > 10)) return false;
+  let maxWaves = 4;
+  if ('maxWaves' in exp && exp.maxWaves !== undefined) {
+    if (!isStrictNonNegInt(exp.maxWaves) || exp.maxWaves < 1 || exp.maxWaves > 10) return false;
+    maxWaves = exp.maxWaves;
+  }
+  if ('wave' in exp && exp.wave !== undefined && (!isStrictNonNegInt(exp.wave) || exp.wave > maxWaves)) return false;
+  if ('phase' in exp && exp.phase !== undefined && (typeof exp.phase !== 'string' || !VALID_EXPEDITION_PHASES.has(exp.phase))) return false;
+  if ('elapsed' in exp && exp.elapsed !== undefined && (!isStrictNonNegNumber(exp.elapsed) || exp.elapsed > 86400)) return false;
+  if ('blessings' in exp && exp.blessings !== undefined) {
+    if (!Array.isArray(exp.blessings) || exp.blessings.length > 32) return false;
+    for (const bid of exp.blessings) {
+      if (typeof bid !== 'string' || !VALID_RIFT_BLESSINGS.has(bid)) return false;
+    }
+  }
+  if ('pendingChoices' in exp && exp.pendingChoices !== undefined) {
+    if (!Array.isArray(exp.pendingChoices) || exp.pendingChoices.length > 6) return false;
+    for (const bid of exp.pendingChoices) {
+      if (typeof bid !== 'string' || !VALID_RIFT_BLESSINGS.has(bid)) return false;
+    }
+  }
+  if ('origin' in exp && exp.origin !== undefined && exp.origin !== null) {
+    if (!isPlainObject(exp.origin) || !isStrictFiniteNumber(exp.origin.x) || !isStrictFiniteNumber(exp.origin.y)) return false;
+    if ('layer' in exp.origin && exp.origin.layer !== undefined) {
+      if (typeof exp.origin.layer !== 'string' || !VALID_EXPEDITION_ORIGIN_LAYERS.has(exp.origin.layer)) return false;
+    }
+  }
+  if ('arenaCenter' in exp && exp.arenaCenter !== undefined && exp.arenaCenter !== null) {
+    if (!isPlainObject(exp.arenaCenter) || !isStrictFiniteNumber(exp.arenaCenter.x) || !isStrictFiniteNumber(exp.arenaCenter.y)) return false;
+  }
+  for (const [k, maxVal] of [
+    ['killsThisRun', 1e9],
+    ['riftsCleared', 1e9],
+    ['highestTier', 10],
+    ['totalRiftKills', 1e9],
+    ['totalBlessingsPicked', 1e9],
+  ]) {
+    if (k in exp && exp[k] !== undefined && (!isStrictNonNegInt(exp[k]) || exp[k] > maxVal)) return false;
+  }
+  if ('bestClearSec' in exp && exp.bestClearSec !== undefined && exp.bestClearSec !== null) {
+    if (!isStrictNonNegNumber(exp.bestClearSec) || exp.bestClearSec > 86400) return false;
+  }
+  if ('settledRunIds' in exp && exp.settledRunIds !== undefined) {
+    if (!Array.isArray(exp.settledRunIds) || exp.settledRunIds.length > 64) return false;
+    for (const s of exp.settledRunIds) {
+      if (typeof s !== 'string' || s.length === 0 || s.length > 64) return false;
+    }
+  }
+  return true;
+}
+
 function isValidModifiedTiles(mt) {
   if (Array.isArray(mt)) {
     for (let i = 0; i < mt.length; i++) {
@@ -1271,6 +1340,7 @@ function isValidLingShuSave(obj) {
   if (!isValidOrbitalDescentSection(obj.orbitalDescent)) return false;
   if (!isValidRaidDirectorSection(obj.raidDirector)) return false;
   if (!isValidStarterCratesSection(obj.starterCrates)) return false;
+  if (!isValidExpeditionsSection(obj.expeditions)) return false;
 
   return true;
 }

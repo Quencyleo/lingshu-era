@@ -208,6 +208,9 @@ export class PixelRenderer {
     // v2.4 引导废墟目标缓存（低开销复用）
     this._cachedTutorialRuin = null;
     this._lastRuinScan = -10;
+    // v3.2 连斩狂热弹性缩放状态（零每帧分配）
+    this._lastComboCount = 0;
+    this._comboPopTimer = 0;
 
     // v2.5 GOTY HD-2D 活态天象与庆典粒子池（白鹤 / 漂浮云影 / 水下锦鲤 / 孔明灯 / 烟花，零每帧分配）
     this._clouds = Array.from({ length: 4 }, (_, i) => ({
@@ -1905,6 +1908,10 @@ export class PixelRenderer {
     // 1.57 v3.0 真多格分阶段巨构奇观（3×3 / 5×3）+ 3×3 星舰坠骸 + 周天护界星穹光幕 + 破穹运载火箭升空！
     if (game.activeLayer === 'surface') {
       this._renderMegastructures(ctx, game, world, elapsed, animFrame2, lightSources);
+      // 1.58 v3.2 出生点附近旋转发光【上古秘境传送阵】（常态零文字墙，靠近/悬停轻现短名！）
+      if (game.riftPortalPos || game.expeditions?.portalPos) {
+        this._renderRiftPortal(ctx, game, elapsed, lightSources);
+      }
     }
 
     // 1.6 RTS 战术行军线与攻城集火指示线（宗门模式或实时攻城战）
@@ -1933,6 +1940,11 @@ export class PixelRenderer {
     // 1.69 v3.1 发光旧世军火补给箱 + 物理爆落战利品、稀有度光柱与磁吸飞向主角星光弧线 (game.starterCrates + game.lootDrops[])
     if ((Array.isArray(game.starterCrates) && game.starterCrates.length > 0) || (Array.isArray(game.lootDrops) && game.lootDrops.length > 0)) {
       this._renderLootDrops(ctx, game, elapsed, lightSources);
+    }
+
+    // 1.695 v3.2 肉鸽赐福【闪避留雷】地面高爆灵雷实体 + 脉冲感应引爆圈 (game.dashMines[])
+    if (Array.isArray(game.dashMines) && game.dashMines.length > 0) {
+      this._renderDashMines(ctx, game, elapsed, lightSources);
     }
 
     // 1.7 主角疾风身法与 Space 灵气闪避翻滚青金残影 (game.afterimages + player.dashTrail)
@@ -2006,7 +2018,11 @@ export class PixelRenderer {
     const remotePlayers = this._getRemotePlayersList(game);
     for (const rp of remotePlayers) {
       drawables.push({ y: rp.y, kind: 'remote', obj: rp });
-      lightSources.push({ x: rp.x, y: rp.y - 4, r: 84, color: 'rgba(56,249,215,0.14)' });
+      if (rp.downed) {
+        lightSources.push({ x: rp.x, y: rp.y - 2, r: 118, color: 'rgba(239,68,68,0.28)' });
+      } else {
+        lightSources.push({ x: rp.x, y: rp.y - 4, r: 84, color: 'rgba(56,249,215,0.14)' });
+      }
     }
     // 主角
     if (p) {
@@ -2024,9 +2040,13 @@ export class PixelRenderer {
       else if (item.kind === 'enemy') this._drawEnemy(ctx, item.obj, elapsed, dt, world);
     }
 
-    // 主角微弱随身气场光（保证黑夜可见自身，但仍需点灯维系道心）
+    // 主角微弱随身气场光（保证黑夜可见自身，濒死倒地时散发红金求救辉光）
     if (p) {
-      lightSources.push({ x: p.x, y: p.y, r: p.stealth ? 68 : 98, color: 'rgba(56,249,215,0.08)' });
+      if (p.downed) {
+        lightSources.push({ x: p.x, y: p.y, r: 124, color: 'rgba(239,68,68,0.28)' });
+      } else {
+        lightSources.push({ x: p.x, y: p.y, r: p.stealth ? 68 : 98, color: 'rgba(56,249,215,0.08)' });
+      }
     }
 
     // 3. 弹道、剑气特效、闪电、冲击波、光束、粒子与飘字
@@ -2275,6 +2295,11 @@ export class PixelRenderer {
       }
     }
 
+    // 5.37 v3.2 上古秘境虚空试炼结界微光暗角（严格居于 5.45 危险预警之下，绝不遮挡红圈！）
+    if (game.activeLayer === 'rift' || game.expeditions?.active) {
+      this._renderRiftArenaAtmosphere(ctx, game, W, H, elapsed);
+    }
+
     // 5.38 v3.0 赛博义体【夜视灵瞳】翡翠夜视微光滤镜（静谧护眼，严格居于 5.45 危险预警之下！）
     if (this._isNightVisionActive(game)) {
       this._renderNightVisionOverlay(ctx, W, H, elapsed);
@@ -2322,13 +2347,18 @@ export class PixelRenderer {
       this._renderTutorialRuinPointer(ctx, game, world, cam, W, H, elapsed);
     }
 
-    // 5.85 v3.1 联机队友屏幕边缘方向指示箭头（好友离屏时永不走丢！）
-    if (remotePlayers.length > 0) {
-      this._renderCoopEdgeIndicators(ctx, remotePlayers, cam, W, H, elapsed);
-    }
+    // 5.85 v3.1 联机队友屏幕边缘方向指示箭头（移至 Layer 6.3 渲染，确保紧急 SOS 求救箭头永不被连斩框遮挡！）
 
     // 6. 屏幕顶部中央 Boss 史诗血条（绘制在光照之上，黑夜矿洞依然极度清晰！）
     this._renderBossHealthBar(ctx, currentEnemies, W, dt, elapsed);
+
+    // 6.2 v3.2 右中/右上霸气像素连斩计数器（带弹性缩放与渐隐能量条，0 遮挡！）
+    const comboActiveRect = game.comboStreak ? this._renderComboCounter(ctx, game, W, H, dt, elapsed) : null;
+
+    // 6.3 v3.1/v3.2 联机队友屏幕边缘方向指示箭头（智能避让连斩框，离屏队友与红金 SOS 求救永不遮挡、永不走丢！）
+    if (remotePlayers.length > 0) {
+      this._renderCoopEdgeIndicators(ctx, remotePlayers, cam, W, H, elapsed, comboActiveRect);
+    }
 
     // 7. 渲染实时像素小地图
     if (this.minimap && this.mctx && p) {
@@ -2924,35 +2954,122 @@ export class PixelRenderer {
       ctx.restore();
     }
 
+    // v3.2 连斩狂热【金青灵焰护体与疾行拖尾】（3 连初燃 / 10 连灵刃激荡 / 25 连剑气沸腾！）
+    const csObj = game.comboStreak;
+    const csActiveCount = (csObj && csObj.timer > 0 && csObj.count >= 3)
+      ? csObj.count
+      : ((p.comboAuraTier || 0) >= 1 ? (p.comboStreakCount || 3) : 0);
+    const csTier = !p.downed ? (csActiveCount >= 25 ? 3 : (csActiveCount >= 10 ? 2 : (csActiveCount >= 3 ? 1 : 0))) : 0;
+    if (csTier >= 1) {
+      const rf = !!this._a11y?.reducedFlash;
+      const lowFx = !!this._a11y?.lowFx;
+      const cp = 0.5 + 0.5 * Math.sin(elapsed * (rf ? 4 : (csTier >= 3 ? 13 : 9)));
+      ctx.save();
+      // 地面金青气旋环
+      ctx.strokeStyle = csTier >= 3
+        ? `rgba(250, 204, 21, ${(0.55 + cp * 0.35).toFixed(2)})`
+        : csTier >= 2
+          ? `rgba(56, 249, 215, ${(0.50 + cp * 0.32).toFixed(2)})`
+          : `rgba(251, 191, 36, ${(0.42 + cp * 0.25).toFixed(2)})`;
+      ctx.lineWidth = csTier >= 3 ? 2.4 : 1.6;
+      ctx.beginPath();
+      ctx.ellipse(Math.floor(p.x), Math.floor(p.y + 8), 16 + csTier * 2 + cp * 1.8, 7 + csTier, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      if (csTier >= 2) {
+        // 反向旋转青金双螺旋气弧
+        ctx.strokeStyle = csTier >= 3 ? 'rgba(56, 249, 215, 0.85)' : 'rgba(250, 204, 21, 0.78)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 4, 18 + csTier * 1.5, elapsed * 4.5, elapsed * 4.5 + Math.PI * 0.72);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 4, 18 + csTier * 1.5, elapsed * 4.5 + Math.PI, elapsed * 4.5 + Math.PI * 1.72);
+        ctx.stroke();
+      }
+      // 升腾像素金青灵焰舌 + 移动疾风尾焰
+      if (!lowFx) {
+        const wispCount = csTier >= 3 ? 7 : (csTier >= 2 ? 5 : 3);
+        for (let k = 0; k < wispCount; k++) {
+          const ph = ((elapsed * (2.4 + csTier * 0.65) + k / wispCount) % 1);
+          const angW = elapsed * (2.6 + csTier * 0.8) + (k * Math.PI * 2) / wispCount;
+          const wr = 11 + (1 - ph) * (5 + csTier * 2);
+          const fx = Math.floor(p.x + Math.cos(angW) * wr);
+          const fy = Math.floor(p.y + 8 - ph * (28 + csTier * 5));
+          const sz = ph < 0.45 ? 4 : (ph < 0.8 ? 3 : 2);
+          ctx.globalAlpha = Math.max(0.15, (1 - ph) * (rf ? 0.65 : 0.95));
+          ctx.fillStyle = (k % 2 === 0) ? (csTier >= 2 ? '#38f9d7' : '#facc15') : (csTier >= 3 ? '#fde047' : '#fbbf24');
+          ctx.fillRect(fx - Math.floor(sz / 2), fy - Math.floor(sz / 2), sz, sz + 1);
+          if (ph < 0.35 && csTier >= 2) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(fx, fy, 1, 2);
+          }
+        }
+        // 移动中的金青灵焰曳尾
+        if (currSpd > 38 && csTier >= 2) {
+          const mAng = Math.atan2(kin.vy, kin.vx);
+          for (let t = 1; t <= (csTier >= 3 ? 4 : 3); t++) {
+            const tx = Math.floor(p.x - Math.cos(mAng) * t * 7 + Math.sin(elapsed * 18 + t * 2) * 2.5);
+            const ty = Math.floor(p.y - 4 - Math.sin(mAng) * t * 5 - t * 1.2);
+            ctx.globalAlpha = (1 - t * 0.2) * (rf ? 0.48 : 0.80);
+            ctx.fillStyle = t % 2 === 0 ? '#38f9d7' : '#facc15';
+            ctx.fillRect(tx - 2, ty - 2, 5 - Math.floor(t / 2), 4 - Math.floor(t / 2));
+          }
+        }
+      }
+      ctx.restore();
+    }
+
     // 御剑术 / 量子诛仙剑：身周悬浮旋转飞剑阵（绘制在角色后侧半圈）
-    if (weaponDef.type === 'magic') {
+    if (weaponDef.type === 'magic' && !p.downed) {
       this._drawOrbitingFlyingSwords(ctx, p, weaponDef, elapsed);
     }
 
-    // 主角本体 (24×32 HD 高挑角色 -> 26×34 脚部精准落影 + 呼吸/急转/急停/挥剑重心微倾/受击闪红)
+    // 主角本体 (24×32 HD 高挑角色 -> 26×34 脚部精准落影 + 呼吸/急转/急停/挥剑重心微倾/受击闪红/联机濒死倒地态)
+    const isDowned = !!p.downed;
     const offsetY = (mount ? -33 + hoverY : -24 + bob) + (isStealth ? 2 : 0);
     const drawPx = p.x + leanX + hitJoltX;
     const drawPy = p.y + leanY;
 
     ctx.save();
     if (isStealth) ctx.globalAlpha = 0.74;
-    // 以脚底为锚点做物理弹性缩放与重心微倾
-    ctx.translate(Math.floor(drawPx), Math.floor(drawPy + offsetY + 34));
-    if (Math.abs(stepTilt) > 0.002) ctx.rotate(stepTilt);
-    const hSquashX = (hitFlash > 0 ? 1.12 : 1) * kin.stretchX;
-    const hSquashY = (hitFlash > 0 ? 0.90 : breatheScaleY) * kin.stretchY;
-    ctx.scale((faceLeft ? -1 : 1) * hSquashX, hSquashY);
-    ctx.drawImage(this.sprites.units.player, -13, -34, 26, 34);
-    if (hitFlash > 0) {
-      this._drawHitFlashSprite(ctx, this.sprites.units.player, -13, -34, 26, 34, '#ff4d4d', Math.min(0.85, (hitFlash / 0.22) * 0.75));
+    if (isDowned) {
+      // 联机濒死倒地：低伏地面轻抖 + 猩红闪烁轮廓
+      ctx.translate(Math.floor(drawPx), Math.floor(drawPy + 10));
+      ctx.rotate(faceLeft ? -1.08 : 1.08);
+      ctx.globalAlpha = 0.86;
+      ctx.drawImage(this.sprites.units.player, -13, -30, 26, 34);
+      const dPulse = 0.28 + 0.32 * Math.abs(Math.sin(elapsed * (this._a11y?.reducedFlash ? 3 : 6)));
+      this._drawHitFlashSprite(ctx, this.sprites.units.player, -13, -30, 26, 34, '#ef4444', dPulse);
+    } else {
+      // 以脚底为锚点做物理弹性缩放与重心微倾
+      ctx.translate(Math.floor(drawPx), Math.floor(drawPy + offsetY + 34));
+      if (Math.abs(stepTilt) > 0.002) ctx.rotate(stepTilt);
+      const hSquashX = (hitFlash > 0 ? 1.12 : 1) * kin.stretchX;
+      const hSquashY = (hitFlash > 0 ? 0.90 : breatheScaleY) * kin.stretchY;
+      ctx.scale((faceLeft ? -1 : 1) * hSquashX, hSquashY);
+      ctx.drawImage(this.sprites.units.player, -13, -34, 26, 34);
+      if (hitFlash > 0) {
+        this._drawHitFlashSprite(ctx, this.sprites.units.player, -13, -34, 26, 34, '#ff4d4d', Math.min(0.85, (hitFlash / 0.22) * 0.75));
+      }
     }
     ctx.restore();
 
+    // v3.2 本地主角联机濒死求救脉动红金信标（倒计时 + 队友救援读条）
+    if (isDowned) {
+      this._drawDownedBeacon(
+        ctx, p.x, p.y,
+        Number.isFinite(p.downedTimer) ? p.downedTimer : 25,
+        Number.isFinite(p.downedMaxTimer) ? p.downedMaxTimer : 25,
+        Number.isFinite(p.reviveProgress) ? p.reviveProgress : 0,
+        elapsed, true, false
+      );
+    }
+
     // 工具挥动动画（挖矿/砍树/耕地/播种/浇水/收割）优先替代常规持剑，避免双手重影
-    const isToolAction = act && (act.kind === 'mine' || act.kind === 'chop' || act.kind === 'hoe' || act.kind === 'plant' || act.kind === 'water' || act.kind === 'harvest');
+    const isToolAction = !isDowned && act && (act.kind === 'mine' || act.kind === 'chop' || act.kind === 'hoe' || act.kind === 'plant' || act.kind === 'water' || act.kind === 'harvest');
     if (isToolAction) {
       this._drawActionToolSwing(ctx, drawPx, drawPy + offsetY + 20, act, actProg);
-    } else if (weaponDef.type === 'melee' || weaponDef.type === 'ranged') {
+    } else if (!isDowned && (weaponDef.type === 'melee' || weaponDef.type === 'ranged')) {
       this._drawHeldWeapon(ctx, p, weaponDef, offsetY + leanY, elapsed, leanX, game);
     }
 
@@ -3736,8 +3853,9 @@ export class PixelRenderer {
       this._drawSiegeBossFrontFx(ctx, en, siegeTheme, drawY + bob, elapsed, isPhase2);
     }
 
-    // v2.6 战斗元素与战术状态视觉反馈（灼烧火苗 / 冰缓晶花 / 破甲裂纹 / 反射金盾光壁 / 妖祭护盾 / 爆傀红闪）
+    // v2.6 / v3.2 战斗元素与战术状态视觉反馈（灼烧火苗 / 冰霜冻结冰晶笼 / 冰缓晶花 / 破甲裂纹 / 反射金盾光壁 / 妖祭护盾 / 爆傀红闪）
     const isBurning = (en.burnTimer || 0) > 0;
+    const isFrozen = !!(en.frozen || (en.frozenTimer || 0) > 0 || ((en.slowTimer || 0) > 0 && (en.stunTimer || 0) > 0));
     const isSlowed = (en.slowTimer || 0) > 0;
     const isShredded = (en.shredTimer || 0) > 0;
     const isReflect = !!(en.shieldUp || (en.shieldReflectTimer || 0) > 0);
@@ -3750,7 +3868,34 @@ export class PixelRenderer {
       ctx.fillStyle = '#fde047';
       ctx.fillRect(Math.floor(en.x + 2 - f * 3), Math.floor(drawY + 6), 3, 4);
     }
-    if (isSlowed) {
+    if (isFrozen) {
+      // v3.2 肉鸽赐福【冰霜新星】寒霜晶棱冻结冰罩！
+      const fx0 = Math.floor(en.x - dw * 0.44);
+      const fy0 = Math.floor(drawY + dh * 0.22);
+      const fw = Math.max(16, Math.round(dw * 0.88));
+      const fh = Math.max(18, Math.round(dh * 0.78));
+      ctx.save();
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.34)';
+      ctx.fillRect(fx0, fy0, fw, fh);
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(fx0 + 0.5, fy0 + 0.5, fw - 1, fh - 1);
+      // 冰晶斜向切面高光与顶部冰棱尖
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(fx0 + 2, fy0 + 2, 4, 2);
+      ctx.fillRect(fx0 + 2, fy0 + 4, 2, 4);
+      ctx.fillRect(fx0 + fw - 5, fy0 + fh - 6, 3, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.floor(en.x) - 1, fy0 - 3, 3, 3);
+      ctx.fillRect(fx0 + 3, fy0 + 3, 2, 2);
+      // 环绕微冻雪花像素
+      const fa = elapsed * 3.2 + en.x * 0.05;
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(Math.floor(en.x + Math.cos(fa) * (fw * 0.58)) - 1, Math.floor(en.y - 4 + Math.sin(fa) * 7) - 1, 3, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.floor(en.x - Math.cos(fa) * (fw * 0.58)) - 1, Math.floor(en.y - 6 - Math.sin(fa) * 7) - 1, 2, 2);
+      ctx.restore();
+    } else if (isSlowed) {
       ctx.strokeStyle = 'rgba(125, 211, 252, 0.78)';
       ctx.lineWidth = 1.5;
       ctx.strokeRect(Math.floor(en.x - 11), Math.floor(en.y + 5), 22, 6);
@@ -4151,6 +4296,21 @@ export class PixelRenderer {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(2, -1, 3, 2);
         ctx.restore();
+      } else if (pr.source === 'vehicle_gunner' || pr.source === 'vehicle_turret') {
+        // v3.2 双人战车 360° 副驾炮塔高速青金曳光火线！
+        ctx.save();
+        ctx.translate(pr.x, pr.y);
+        ctx.rotate(Math.atan2(pr.vy, pr.vx));
+        const isGunner = pr.source === 'vehicle_gunner';
+        ctx.fillStyle = isGunner ? 'rgba(56, 249, 215, 0.36)' : 'rgba(250, 204, 21, 0.34)';
+        ctx.fillRect(-22, -3, 26, 6);
+        ctx.fillStyle = pr.color || (isGunner ? '#38f9d7' : '#fde047');
+        ctx.fillRect(-16, -2, 22, 4);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(-6, -1, 11, 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(1, -1, 5, 2);
+        ctx.restore();
       } else {
         // 枪弹带拖尾光痕
         ctx.save();
@@ -4305,27 +4465,210 @@ export class PixelRenderer {
           ctx.fillRect(Math.floor(Math.cos(sa) * srBase) - 2, Math.floor(Math.sin(sa) * srBase) - 2, k === 0 ? 4 : 3, k === 0 ? 4 : 3);
         }
         ctx.restore();
-      } else if (ef.type === 'lightning') {
+      } else if (ef.type === 'lightning' || ef.type === 'chain_lightning') {
+        const isChain = !!(ef.isBlessing || ef.type === 'chain_lightning');
+        const maxLife = ef.maxLife || 0.28;
+        const alpha = Math.max(0.18, Math.min(1, (ef.life ?? maxLife) / maxLife));
+        const segs = Array.isArray(ef.points) && ef.points.length >= 2
+          ? ef.points
+          : [{ x: ef.x1, y: ef.y1 }, { x: ef.x2, y: ef.y2 }];
         ctx.save();
-        const midX1 = ef.x1 + (ef.x2 - ef.x1) * 0.35 + (Math.sin(elapsed * 60 + ef.x1) * 10);
-        const midY1 = ef.y1 + (ef.y2 - ef.y1) * 0.35 + (Math.cos(elapsed * 60 + ef.y1) * 10);
-        const midX2 = ef.x1 + (ef.x2 - ef.x1) * 0.70 - (Math.sin(elapsed * 55 + ef.x2) * 10);
-        const midY2 = ef.y1 + (ef.y2 - ef.y1) * 0.70 + (Math.cos(elapsed * 55 + ef.y2) * 10);
-        // 外晕
-        ctx.strokeStyle = ef.color || '#38bdf8';
-        ctx.lineWidth = 5;
-        ctx.globalAlpha = 0.45;
-        ctx.beginPath();
-        ctx.moveTo(ef.x1, ef.y1);
-        ctx.lineTo(midX1, midY1);
-        ctx.lineTo(midX2, midY2);
-        ctx.lineTo(ef.x2, ef.y2);
-        ctx.stroke();
-        // 亮白电芯
-        ctx.strokeStyle = '#ffffff';
+        for (let si = 0; si < segs.length - 1; si++) {
+          const pA = segs[si], pB = segs[si + 1];
+          if (!pA || !pB || !Number.isFinite(pA.x) || !Number.isFinite(pB.x)) continue;
+          const dx = pB.x - pA.x, dy = pB.y - pA.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          const nx = -dy / dist, ny = dx / dist;
+          const hops = isChain ? 5 : 3;
+          const jitter = isChain ? Math.min(18, Math.max(7, dist * 0.14)) : 10;
+          const pts = [{ x: pA.x, y: pA.y }];
+          for (let h = 1; h < hops; h++) {
+            const t = h / hops;
+            const wave = Math.sin(elapsed * 58 + pA.x * 0.17 + h * 2.3 + si * 1.9);
+            const off = wave * jitter * (h % 2 === 0 ? -1 : 1);
+            pts.push({
+              x: Math.floor(pA.x + dx * t + nx * off),
+              y: Math.floor(pA.y + dy * t + ny * off),
+            });
+          }
+          pts.push({ x: pB.x, y: pB.y });
+          // 外层电弧光晕
+          ctx.strokeStyle = ef.color || (isChain ? '#38bdf8' : '#38bdf8');
+          ctx.lineWidth = isChain ? 6.5 : 5;
+          ctx.globalAlpha = alpha * (isChain ? 0.52 : 0.45);
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let h = 1; h < pts.length; h++) ctx.lineTo(pts[h].x, pts[h].y);
+          ctx.stroke();
+          // 肉鸽连锁闪电附加青玉分叉电弧 + 节点电爆像素火星！
+          if (isChain && !this._a11y?.lowFx) {
+            ctx.strokeStyle = '#38f9d7';
+            ctx.lineWidth = 3;
+            ctx.globalAlpha = alpha * 0.85;
+            ctx.stroke();
+            const mid = pts[Math.floor(pts.length / 2)];
+            ctx.strokeStyle = '#bae6fd';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(mid.x, mid.y);
+            ctx.lineTo(mid.x + nx * 13, mid.y + ny * 13);
+            ctx.stroke();
+          }
+          // 炽白电芯
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = isChain ? 2.2 : 2;
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let h = 1; h < pts.length; h++) ctx.lineTo(pts[h].x, pts[h].y);
+          ctx.stroke();
+          // 端点电花十字星芒
+          if (isChain) {
+            for (const ep of [pA, pB]) {
+              const ex = Math.floor(ep.x), ey = Math.floor(ep.y);
+              ctx.fillStyle = '#38f9d7';
+              ctx.fillRect(ex - 5, ey - 1, 10, 2);
+              ctx.fillRect(ex - 1, ey - 5, 2, 10);
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(ex - 2, ey - 2, 4, 4);
+            }
+          }
+        }
+        ctx.restore();
+      } else if (ef.type === 'crit_nova' || ef.type === 'dash_mine_blast') {
+        // v3.2 肉鸽赐福【暴击爆燃】&【闪避留雷引爆】炽焰冲击环 + 飞溅火星！
+        const maxLife = ef.maxLife || 0.44;
+        const p = 1 - Math.max(0, Math.min(1, ef.life / maxLife));
+        const a = Math.max(0, 1 - p * 0.92);
+        const rad = (ef.radius || 118) * (0.20 + 0.80 * p);
+        const rf = !!this._a11y?.reducedFlash;
+        ctx.save();
+        if (Number.isFinite(ef.x) && Number.isFinite(ef.y) && rad > 2) {
+          // 内层炽焰光晕
+          ctx.fillStyle = ef.type === 'dash_mine_blast'
+            ? `rgba(251, 146, 60, ${(a * (rf ? 0.14 : 0.26)).toFixed(3)})`
+            : `rgba(239, 68, 68, ${(a * (rf ? 0.14 : 0.24)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad * 0.88, 0, Math.PI * 2);
+          ctx.fill();
+          // 猩红外环
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = Math.max(2, 9 * (1 - p * 0.65));
+          ctx.globalAlpha = a * 0.82;
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad, 0, Math.PI * 2);
+          ctx.stroke();
+          // 炽橙中环 + 亮金内环
+          ctx.strokeStyle = ef.color || '#f97316';
+          ctx.lineWidth = Math.max(1.5, 5 * (1 - p * 0.55));
+          ctx.globalAlpha = a * 0.95;
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad * 0.86, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = a;
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad * 0.72, 0, Math.PI * 2);
+          ctx.stroke();
+          // 12 枚放射飞溅像素炽焰火花
+          if (!this._a11y?.lowFx) {
+            for (let k = 0; k < 12; k++) {
+              const sa = (k * Math.PI * 2) / 12 + p * 0.45;
+              const sr = rad * (0.78 + (k % 3) * 0.12);
+              const sx = Math.floor(ef.x + Math.cos(sa) * sr);
+              const sy = Math.floor(ef.y + Math.sin(sa) * sr);
+              ctx.fillStyle = k % 3 === 0 ? '#ffffff' : (k % 2 === 0 ? '#fde047' : '#f97316');
+              ctx.fillRect(sx - 2, sy - 2, 4, 4);
+            }
+          }
+        }
+        ctx.restore();
+      } else if (ef.type === 'frost_nova' || ef.type === 'frost_ring') {
+        // v3.2 肉鸽赐福【冰霜新星】六角玄冰晶体冻结环 + 漫射霜晶射线！
+        const maxLife = ef.maxLife || 0.46;
+        const p = 1 - Math.max(0, Math.min(1, ef.life / maxLife));
+        const a = Math.max(0, 1 - p * 0.90);
+        const rad = (ef.radius || 138) * (0.18 + 0.82 * p);
+        const rf = !!this._a11y?.reducedFlash;
+        ctx.save();
+        if (Number.isFinite(ef.x) && Number.isFinite(ef.y) && rad > 2) {
+          ctx.fillStyle = `rgba(125, 211, 252, ${(a * (rf ? 0.12 : 0.22)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad * 0.92, 0, Math.PI * 2);
+          ctx.fill();
+          // 外圈冰蓝震波环
+          ctx.strokeStyle = ef.color || '#38bdf8';
+          ctx.lineWidth = Math.max(2, 7 * (1 - p * 0.6));
+          ctx.globalAlpha = a * 0.90;
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad, 0, Math.PI * 2);
+          ctx.stroke();
+          // 旋转六角玄冰阵纹 + 6 条霜晶冰棱射线
+          const rot = p * 0.7;
+          ctx.strokeStyle = '#e0f2fe';
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = a * 0.95;
+          ctx.beginPath();
+          for (let k = 0; k < 6; k++) {
+            const ang = rot + (k * Math.PI) / 3;
+            const vx = ef.x + Math.cos(ang) * rad * 0.92;
+            const vy = ef.y + Math.sin(ang) * rad * 0.92;
+            if (k === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+          }
+          ctx.closePath();
+          ctx.stroke();
+          if (!this._a11y?.lowFx) {
+            ctx.strokeStyle = '#bae6fd';
+            ctx.lineWidth = 1.5;
+            for (let k = 0; k < 6; k++) {
+              const ang = rot + (k * Math.PI) / 3;
+              ctx.beginPath();
+              ctx.moveTo(ef.x + Math.cos(ang) * rad * 0.28, ef.y + Math.sin(ang) * rad * 0.28);
+              ctx.lineTo(ef.x + Math.cos(ang) * rad * 1.04, ef.y + Math.sin(ang) * rad * 1.04);
+              ctx.stroke();
+              const gx = Math.floor(ef.x + Math.cos(ang) * rad);
+              const gy = Math.floor(ef.y + Math.sin(ang) * rad);
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(gx - 2, gy - 2, 4, 4);
+            }
+          }
+        }
+        ctx.restore();
+      } else if (ef.type === 'downed_sos') {
+        // v3.2 联机濒死求救红金扩散环
+        const maxLife = ef.maxLife || 0.85;
+        const p = 1 - Math.max(0, Math.min(1, ef.life / maxLife));
+        const a = Math.max(0, 1 - p);
+        const rad = (ef.radius || 76) * (0.25 + 0.75 * p);
+        ctx.save();
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 4 * (1 - p * 0.5);
+        ctx.globalAlpha = a * 0.9;
+        ctx.beginPath(); ctx.arc(ef.x, ef.y, rad, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#facc15';
         ctx.lineWidth = 2;
-        ctx.globalAlpha = 1;
-        ctx.stroke();
+        ctx.globalAlpha = a;
+        ctx.beginPath(); ctx.arc(ef.x, ef.y, rad * 0.72, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      } else if (ef.type === 'revive_burst') {
+        // v3.2 联机拉起复活翡翠圣光柱 + 环状生机波纹！
+        const maxLife = ef.maxLife || 0.55;
+        const p = 1 - Math.max(0, Math.min(1, ef.life / maxLife));
+        const a = Math.max(0, 1 - p * 0.88);
+        const rad = (ef.radius || 96) * (0.25 + 0.75 * p);
+        ctx.save();
+        ctx.globalAlpha = a * 0.36;
+        ctx.fillStyle = '#4ade80';
+        const colW = Math.max(6, Math.round(28 * (1 - p * 0.6)));
+        ctx.fillRect(Math.floor(ef.x - colW / 2), Math.floor(ef.y - 110), colW, 118);
+        ctx.globalAlpha = a * 0.92;
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 4 * (1 - p * 0.5);
+        ctx.beginPath(); ctx.arc(ef.x, ef.y, rad, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(ef.x, ef.y, rad * 0.68, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       } else if (ef.type === 'ring' || ef.type === 'shockwave' || ef.type === 'wave') {
         const maxLife = ef.maxLife || 0.45;
@@ -5298,17 +5641,41 @@ export class PixelRenderer {
         mctx.fillStyle = '#fef08a';
         mctx.fillRect(vx - 2, vy - 2, 4, 4);
       }
-      // 联机队友青白菱形小地图标记
+      // 联机队友青白菱形小地图标记（濒死倒地时红金脉动告警！）
       for (const rp of this._getRemotePlayersList(game)) {
         const rx = Math.floor(toMx(rp.x / TILE_SIZE));
         const ry = Math.floor(toMy(rp.y / TILE_SIZE));
         if (!inMini(rx, ry)) continue;
-        mctx.fillStyle = '#090e16';
-        mctx.fillRect(rx - 3, ry - 3, 6, 6);
-        mctx.fillStyle = rp._auraCol || '#38f9d7';
-        mctx.fillRect(rx - 2, ry - 2, 4, 4);
-        mctx.fillStyle = '#ffffff';
-        mctx.fillRect(rx - 1, ry - 1, 2, 2);
+        if (rp.downed) {
+          const dBlink = Math.floor((game.elapsed || 0) * 5) % 2 === 0;
+          mctx.fillStyle = '#090e16';
+          mctx.fillRect(rx - 4, ry - 4, 8, 8);
+          mctx.fillStyle = dBlink ? '#ef4444' : '#facc15';
+          mctx.fillRect(rx - 3, ry - 3, 6, 6);
+          mctx.fillStyle = '#ffffff';
+          mctx.fillRect(rx - 1, ry - 1, 2, 2);
+        } else {
+          mctx.fillStyle = '#090e16';
+          mctx.fillRect(rx - 3, ry - 3, 6, 6);
+          mctx.fillStyle = rp._auraCol || '#38f9d7';
+          mctx.fillRect(rx - 2, ry - 2, 4, 4);
+          mctx.fillStyle = '#ffffff';
+          mctx.fillRect(rx - 1, ry - 1, 2, 2);
+        }
+      }
+      // v3.2 上古秘境传送阵紫青小地图地标
+      const riftPt = game.riftPortalPos || game.expeditions?.portalPos;
+      if (riftPt && riftPt.active !== false && Number.isFinite(riftPt.x) && Number.isFinite(riftPt.y)) {
+        const rmx = Math.floor(toMx(riftPt.x / TILE_SIZE));
+        const rmy = Math.floor(toMy(riftPt.y / TILE_SIZE));
+        if (inMini(rmx, rmy)) {
+          mctx.fillStyle = '#090e16';
+          mctx.fillRect(rmx - 4, rmy - 4, 8, 8);
+          mctx.fillStyle = '#a855f7';
+          mctx.fillRect(rmx - 3, rmy - 3, 6, 6);
+          mctx.fillStyle = '#38f9d7';
+          mctx.fillRect(rmx - 1, rmy - 1, 2, 2);
+        }
       }
       const ships = game.orbitalDescent?.ships || [];
       for (const sh of ships) {
@@ -7880,6 +8247,9 @@ export class PixelRenderer {
       }
       ctx.rotate(angle + Math.PI / 2);
       ctx.imageSmoothingEnabled = false;
+      const turretWorldPts = [];
+      const cosR = Math.cos(angle + Math.PI / 2);
+      const sinR = Math.sin(angle + Math.PI / 2);
       for (const c of cells) {
         const spr = this.sprites.getVehiclePartSprite ? this.sprites.getVehiclePartSprite(c.pid) : this.sprites.vehicleParts[c.pid];
         const dx = Math.floor(c.gx * cellSz - halfW);
@@ -7889,13 +8259,16 @@ export class PixelRenderer {
           const rSpr = this.sprites.getVehiclePartSprite ? this.sprites.getVehiclePartSprite(c.roof) : this.sprites.vehicleParts[c.roof];
           if (rSpr) ctx.drawImage(rSpr, dx, dy - 1, cellSz, cellSz);
         }
-        // 车载自动炮塔刚开火时的炮口炽白闪焰！
+        // 记录所有车载炮塔的精确世界坐标，供 360° 独立旋转炮管与炮手开火闪焰使用！
         const tKey = `${c.gx},${c.gy}`;
-        if ((c.pid === 'auto_turret' || c.roof === 'auto_turret') && v.turretCds && v.turretCds[tKey] > 0.48) {
-          ctx.fillStyle = '#fef08a';
-          ctx.fillRect(dx + 4, dy - 5, 8, 6);
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(dx + 6, dy - 4, 4, 4);
+        if (c.pid === 'auto_turret' || c.roof === 'auto_turret') {
+          const lx = dx + cellSz * 0.5;
+          const ly = dy + cellSz * 0.5;
+          turretWorldPts.push({
+            wx: v.x + lx * cosR - ly * sinR,
+            wy: v.y + lx * sinR + ly * cosR,
+            autoFlash: !!(v.turretCds && v.turretCds[tKey] > 0.48),
+          });
         }
       }
       // 行驶尾焰 / 灵石引擎排焰
@@ -7908,8 +8281,90 @@ export class PixelRenderer {
       }
       ctx.restore();
 
-      // 车载自动炮塔实时火线 (兼容显式 turretTracers / lastShot)
-      const tracers = Array.isArray(v.turretTracers) ? v.turretTracers : (v.lastShot ? [v.lastShot] : []);
+      // v3.2 双人战车 360° 独立副驾炮塔瞄准炮管 + 炮口闪焰 + 激光指引线！
+      const hasGunner = !!(v.gunnerPeerId || v.gunnerName);
+      const gunnerAng = Number.isFinite(v.gunnerAimAngle)
+        ? v.gunnerAimAngle
+        : (Number.isFinite(v.turretAngle)
+          ? v.turretAngle
+          : (Number.isFinite(v.gunnerAngle) ? v.gunnerAngle : angle));
+      const gunnerFlash = Math.max(0, Number(v.gunnerFlash) || 0);
+      if (turretWorldPts.length > 0) {
+        const rf = !!this._a11y?.reducedFlash;
+        for (let ti = 0; ti < turretWorldPts.length; ti++) {
+          const tp = turretWorldPts[ti];
+          const isManualTurret = hasGunner && ti === 0;
+          const tAng = isManualTurret ? gunnerAng : (Number.isFinite(v.gunnerAimAngle) && ti === 0 ? v.gunnerAimAngle : angle);
+          const isFiring = (isManualTurret && gunnerFlash > 0) || tp.autoFlash;
+
+          ctx.save();
+          ctx.translate(Math.floor(tp.wx), Math.floor(tp.wy));
+          ctx.rotate(tAng);
+          // 副驾人工操炮时绘制克制青金 360° 激光瞄准虚线
+          if (isManualTurret && !lowFx) {
+            ctx.strokeStyle = 'rgba(56, 249, 215, 0.48)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(14, 0);
+            ctx.lineTo(62, 0);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // 瞄准准星小菱点
+            ctx.fillStyle = '#38f9d7';
+            ctx.fillRect(61, -2, 3, 4);
+            ctx.fillStyle = '#fef08a';
+            ctx.fillRect(62, -1, 2, 2);
+          }
+          // 360° 独立旋转双联装像素炮塔底座与炮管
+          ctx.fillStyle = '#090e16';
+          ctx.fillRect(-5, -5, 11, 10);
+          ctx.fillRect(4, -3, 12, 6);
+          ctx.fillStyle = isManualTurret ? '#0f766e' : '#334155';
+          ctx.fillRect(-4, -4, 9, 8);
+          ctx.fillStyle = isManualTurret ? '#38f9d7' : '#94a3b8';
+          ctx.fillRect(4, -2, 11, 2);
+          ctx.fillRect(4, 1, 11, 2);
+          ctx.fillStyle = isManualTurret ? '#facc15' : '#e2e8f0';
+          ctx.fillRect(-2, -2, 4, 4);
+          // 开火瞬间炮口烈焰 + 360° 高速瞬发火线！
+          if (isFiring) {
+            const flScale = isManualTurret ? Math.min(1, gunnerFlash / 0.10) : 1;
+            const beamLen = Math.round(42 + flScale * 34);
+            if (!rf) {
+              ctx.strokeStyle = isManualTurret ? '#38f9d7' : '#fde047';
+              ctx.lineWidth = 3.5;
+              ctx.globalAlpha = 0.72 * flScale;
+              ctx.beginPath();
+              ctx.moveTo(15, 0);
+              ctx.lineTo(15 + beamLen, 0);
+              ctx.stroke();
+              ctx.strokeStyle = '#ffffff';
+              ctx.lineWidth = 1.5;
+              ctx.globalAlpha = 0.95 * flScale;
+              ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = isManualTurret ? '#38f9d7' : '#fef08a';
+            ctx.fillRect(14, -4, 8, 8);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(15, -2, 5, 4);
+            lightSources.push({
+              x: tp.wx + Math.cos(tAng) * 18,
+              y: tp.wy + Math.sin(tAng) * 18,
+              r: 95,
+              color: isManualTurret ? 'rgba(56,249,215,0.34)' : 'rgba(254,240,138,0.30)',
+            });
+          }
+          ctx.restore();
+        }
+      }
+
+      // 车载自动炮塔实时火线 (兼容显式 turretTracers / gunnerTracers / lastShot)
+      const tracers = [
+        ...(Array.isArray(v.turretTracers) ? v.turretTracers : (v.lastShot ? [v.lastShot] : [])),
+        ...(Array.isArray(v.gunnerTracers) ? v.gunnerTracers : []),
+      ];
       for (const tr of tracers) {
         if (!tr || (tr.life !== undefined && tr.life <= 0)) continue;
         const tx0 = Number.isFinite(tr.x1) ? tr.x1 : v.x;
@@ -7918,34 +8373,72 @@ export class PixelRenderer {
         const ty1 = Number.isFinite(tr.y2) ? tr.y2 : tr.ty;
         if (!Number.isFinite(tx1) || !Number.isFinite(ty1)) continue;
         ctx.save();
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = tr.color || '#fef08a';
+        ctx.lineWidth = 2.8;
         ctx.beginPath(); ctx.moveTo(tx0, ty0); ctx.lineTo(tx1, ty1); ctx.stroke();
         ctx.strokeStyle = '#38f9d7';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.2;
         ctx.beginPath(); ctx.moveTo(tx0, ty0); ctx.lineTo(tx1, ty1); ctx.stroke();
         ctx.restore();
       }
 
-      // 战车血条与靠近 [V] 登车轻提示
+      // 战车血条、副驾炮手头标与靠近交互提示
+      let topLabelY = Math.floor(v.y - halfH - 12);
       if (typeof v.hp === 'number' && typeof v.maxHp === 'number' && v.maxHp > 0 && v.hp < v.maxHp) {
-        this._drawHpBar(ctx, v.x - 18, v.y - halfH - 12, 36, v.hp / v.maxHp, '#38f9d7');
+        this._drawHpBar(ctx, v.x - 18, topLabelY, 36, v.hp / v.maxHp, '#38f9d7');
+        topLabelY -= 16;
+      }
+      // v3.2 双人战车副驾炮手头标（纯像素十字准星徽章 + 炮手昵称，零系统 Emoji！）
+      if (hasGunner) {
+        const gLabel = `炮手·${String(v.gunnerName || '道友').slice(0, 6)}`;
+        ctx.font = 'bold 9px Microsoft YaHei';
+        ctx.textAlign = 'left';
+        const gw = Math.ceil(ctx.measureText(gLabel).width) + 20;
+        const gx0 = Math.floor(v.x - gw / 2);
+        const gy0 = topLabelY - 12;
+        ctx.fillStyle = 'rgba(8, 16, 26, 0.90)';
+        ctx.fillRect(gx0, gy0, gw, 14);
+        ctx.strokeStyle = gunnerFlash > 0 ? '#facc15' : '#38f9d7';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(gx0 + 0.5, gy0 + 0.5, gw - 1, 13);
+        // 左侧 7×7 像素十字准星图标
+        const ix = gx0 + 4;
+        const iy = gy0 + 3;
+        ctx.fillStyle = '#38f9d7';
+        ctx.fillRect(ix + 1, iy, 5, 1);
+        ctx.fillRect(ix + 1, iy + 6, 5, 1);
+        ctx.fillRect(ix, iy + 1, 1, 5);
+        ctx.fillRect(ix + 6, iy + 1, 1, 5);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(ix + 3, iy + 1, 1, 5);
+        ctx.fillRect(ix + 1, iy + 3, 5, 1);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(ix + 3, iy + 3, 1, 1);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillText(gLabel, gx0 + 14, gy0 + 10);
+        ctx.textAlign = 'center';
+        topLabelY -= 16;
       }
       const p = game.player;
-      const isDriving = !!(v.occupied || v.boarded || (vRoot.activeVehicleId && vRoot.activeVehicleId === v.id) || game.player?.inVehicle);
-      if (!isDriving && p && Math.hypot(p.x - v.x, p.y - v.y) < 76) {
-        const tag = `[V] 登车驾驶 · ${v.name || '灵能战车'}`;
+      const isLocalDriver = !!(vRoot.activeVehicleId && vRoot.activeVehicleId === v.id) || !!game.player?.inVehicle;
+      const isLocalGunner = !!(p && p.gunnerVehicleId === v.id);
+      const isOccupiedByOther = !!(v.occupied || v.boarded) && !isLocalDriver;
+      if (!isLocalDriver && !isLocalGunner && p && Math.hypot(p.x - v.x, p.y - v.y) < 76) {
+        const canGunner = isOccupiedByOther && !hasGunner && turretWorldPts.length > 0;
+        const tag = canGunner
+          ? `[F] 副驾炮塔 · ${v.name || '灵能战车'}`
+          : `[V] 登车驾驶 · ${v.name || '灵能战车'}`;
         ctx.font = 'bold 9px Microsoft YaHei';
         ctx.textAlign = 'center';
         const tw = Math.ceil(ctx.measureText(tag).width) + 10;
         const lx = Math.floor(v.x - tw / 2);
-        const ly = Math.floor(v.y - halfH - 22);
+        const ly = topLabelY - 12;
         ctx.fillStyle = 'rgba(12, 18, 28, 0.88)';
         ctx.fillRect(lx, ly, tw, 13);
-        ctx.strokeStyle = '#38f9d7';
+        ctx.strokeStyle = canGunner ? '#facc15' : '#38f9d7';
         ctx.lineWidth = 1;
         ctx.strokeRect(lx + 0.5, ly + 0.5, tw - 1, 12);
-        ctx.fillStyle = '#e0f2fe';
+        ctx.fillStyle = canGunner ? '#fef08a' : '#e0f2fe';
         ctx.fillText(tag, v.x, ly + 10);
       }
     }
@@ -8400,7 +8893,7 @@ export class PixelRenderer {
       const rp = arr[i];
       if (!rp || !Number.isFinite(rp.x) || !Number.isFinite(rp.y)) continue;
       if (rp.layer && rp.layer !== curLayer) continue;
-      if (rp.hp !== undefined && rp.hp <= 0) continue;
+      if (rp.hp !== undefined && rp.hp <= 0 && !rp.downed) continue;
       if (!rp._auraCol) {
         let h = i;
         const key = String(rp.id || rp.peerId || rp.nickname || rp.name || i);
@@ -8615,24 +9108,64 @@ export class PixelRenderer {
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // 24×32 角色精灵（26×34 清晰渲染）+ 仙袍微光描边
+    // 24×32 角色精灵（26×34 清晰渲染）+ 仙袍微光描边 / v3.2 联机濒死倒地求救态 + 高连斩灵焰
+    const isDowned = !!rp.downed;
     const drawY = Math.floor(rp.y - 24 + bob);
+
+    // 联机队友高连斩（10+）金青灵焰升腾光效
+    if (!isDowned && (rp.comboCount || 0) >= 10 && !lowFx) {
+      const rTier = rp.comboCount >= 25 ? 2 : 1;
+      for (let k = 0; k < (rTier === 2 ? 4 : 3); k++) {
+        const ph = (elapsed * 2.8 + k * 0.33) % 1;
+        const aW = elapsed * 3.1 + k * 2.1;
+        const fx = Math.floor(rp.x + Math.cos(aW) * 12);
+        const fy = Math.floor(rp.y + 6 - ph * 26);
+        ctx.fillStyle = k % 2 === 0 ? '#38f9d7' : '#facc15';
+        ctx.globalAlpha = (1 - ph) * 0.85;
+        ctx.fillRect(fx - 1, fy - 1, 3, 4);
+      }
+      ctx.globalAlpha = 1;
+    }
+
     ctx.save();
     if (rp.sneaking) ctx.globalAlpha = 0.62;
-    ctx.translate(Math.floor(rp.x), drawY + 34);
-    ctx.scale(faceLeft ? -1 : 1, 1);
-    if (spr) {
-      ctx.drawImage(spr, -13, -34, 26, 34);
-      if ((rp.hitFlash || 0) > 0) {
-        this._drawHitFlashSprite(ctx, spr, -13, -34, 26, 34, '#ffffff', Math.min(0.85, rp.hitFlash * 5));
-      } else {
-        // 胸佩/肩沿点缀专属仙袍色徽，同屏多友立分高下！
-        ctx.fillStyle = auraCol;
-        ctx.fillRect(-5, -20, 10, 2);
-        ctx.fillRect(-2, -31, 4, 2);
+    if (isDowned) {
+      ctx.translate(Math.floor(rp.x), Math.floor(rp.y + 10));
+      ctx.rotate(faceLeft ? -1.08 : 1.08);
+      ctx.globalAlpha = 0.88;
+      if (spr) {
+        ctx.drawImage(spr, -13, -30, 26, 34);
+        const dp = 0.28 + 0.32 * Math.abs(Math.sin(elapsed * (this._a11y?.reducedFlash ? 3 : 6)));
+        this._drawHitFlashSprite(ctx, spr, -13, -30, 26, 34, '#ef4444', dp);
+      }
+    } else {
+      ctx.translate(Math.floor(rp.x), drawY + 34);
+      ctx.scale(faceLeft ? -1 : 1, 1);
+      if (spr) {
+        ctx.drawImage(spr, -13, -34, 26, 34);
+        if ((rp.hitFlash || 0) > 0) {
+          this._drawHitFlashSprite(ctx, spr, -13, -34, 26, 34, '#ffffff', Math.min(0.85, rp.hitFlash * 5));
+        } else {
+          // 胸佩/肩沿点缀专属仙袍色徽，同屏多友立分高下！
+          ctx.fillStyle = auraCol;
+          ctx.fillRect(-5, -20, 10, 2);
+          ctx.fillRect(-2, -31, 4, 2);
+        }
       }
     }
     ctx.restore();
+
+    // v3.2 联机濒死队友脉动红金求救信标 + 靠近 [F] 救援提示与读条！
+    if (isDowned) {
+      const showPrompt = this._shouldShowWorldLabel(game, rp.x, rp.y, { nearTiles: 4.5, hoverTiles: 3.0 });
+      this._drawDownedBeacon(
+        ctx, rp.x, rp.y,
+        Number.isFinite(rp.downedTimer) ? rp.downedTimer : 25,
+        Number.isFinite(rp.downedMaxTimer) ? rp.downedMaxTimer : 25,
+        Number.isFinite(rp.reviveProgress) ? rp.reviveProgress : 0,
+        elapsed, false, showPrompt
+      );
+    }
 
     // 队友武器挥斩弧光 (rp.swingTimer > 0)
     if ((rp.swingTimer || 0) > 0) {
@@ -8654,32 +9187,51 @@ export class PixelRenderer {
       ctx.restore();
     }
 
-    // 队友远程弹道残光 (rp.shots[])
+    // 队友远程弹道与 360° 副驾炮塔火线残光 (rp.shots[] 兼容 x1/y1/x2/y2 及 x/y/vx/vy 两种联机结构！)
     if (Array.isArray(rp.shots) && rp.shots.length > 0 && !lowFx) {
       for (const sh of rp.shots) {
-        if (!sh || !Number.isFinite(sh.x1) || !Number.isFinite(sh.x2)) continue;
+        if (!sh) continue;
         const sa = Math.max(0, Math.min(1, (sh.life ?? 0.12) / Math.max(0.05, sh.maxLife || 0.16)));
-        ctx.strokeStyle = sh.color || auraCol;
-        ctx.globalAlpha = sa;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(sh.x1, sh.y1);
-        ctx.lineTo(sh.x2, sh.y2);
-        ctx.stroke();
+        const scol = sh.color || sh.col || auraCol;
+        if (Number.isFinite(sh.x1) && Number.isFinite(sh.x2)) {
+          ctx.strokeStyle = scol;
+          ctx.globalAlpha = sa;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(sh.x1, sh.y1);
+          ctx.lineTo(sh.x2, sh.y2);
+          ctx.stroke();
+        } else if (Number.isFinite(sh.x) && Number.isFinite(sh.y)) {
+          const angS = Math.atan2(sh.vy || 0, sh.vx || 1);
+          const len = 26;
+          ctx.strokeStyle = scol;
+          ctx.globalAlpha = sa * 0.9;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(sh.x - Math.cos(angS) * len, sh.y - Math.sin(angS) * len);
+          ctx.lineTo(sh.x + Math.cos(angS) * 8, sh.y + Math.sin(angS) * 8);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(sh.x - Math.cos(angS) * 10, sh.y - Math.sin(angS) * 10);
+          ctx.lineTo(sh.x + Math.cos(angS) * 8, sh.y + Math.sin(angS) * 8);
+          ctx.stroke();
+        }
       }
       ctx.globalAlpha = 1;
     }
 
-    // 血条（仅受伤时显示，满血清爽！）
-    if (typeof rp.hp === 'number' && typeof rp.maxHp === 'number' && rp.maxHp > 0 && rp.hp < rp.maxHp) {
+    // 血条（仅受伤且未倒地时显示，倒地态由红金 SOS 倒计时条接管防重叠！）
+    if (!isDowned && typeof rp.hp === 'number' && typeof rp.maxHp === 'number' && rp.maxHp > 0 && rp.hp < rp.maxHp) {
       this._drawHpBar(ctx, rp.x - 14, drawY - 8, 28, rp.hp / rp.maxHp, auraCol);
     }
 
-    // 精简短名标签（含房主金星点）
+    // 精简短名标签（含房主金星点；倒地态下沉脚下，完全让位给红金 SOS 信标！）
     const shortNick = String(rp.nickname || rp.name || '道友').slice(0, 7);
     ctx.font = 'bold 9px Microsoft YaHei';
     ctx.textAlign = 'center';
-    const nameY = drawY - (rp.hp < rp.maxHp ? 13 : 5);
+    const nameY = isDowned ? Math.floor(rp.y + 22) : (drawY - (rp.hp < rp.maxHp ? 13 : 5));
     ctx.fillStyle = 'rgba(6, 10, 18, 0.82)';
     ctx.fillText(shortNick, Math.floor(rp.x) + 1, nameY + 1);
     ctx.fillStyle = auraCol;
@@ -8741,8 +9293,8 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // 3) 联机队友屏幕边缘方向指示箭头（队友在视野外时贴边指路 + 距离米数！）
-  _renderCoopEdgeIndicators(ctx, remotePlayers, cam, W, H, elapsed) {
+  // 3) 联机队友屏幕边缘方向指示箭头（队友在视野外时贴边指路 + 距离米数，智能避让连斩框！）
+  _renderCoopEdgeIndicators(ctx, remotePlayers, cam, W, H, elapsed, avoidRect = null) {
     const zoom = cam?.zoom || 1.25;
     const margin = 30;
     const halfW = W / 2 - margin;
@@ -8760,35 +9312,512 @@ export class PixelRenderer {
       const ang = Math.atan2(dy, dx);
       const scale = Math.min(halfW / Math.max(1, Math.abs(dx)), halfH / Math.max(1, Math.abs(dy)));
       const ix = Math.floor(W / 2 + dx * scale);
-      const iy = Math.floor(H / 2 + dy * scale);
-      const col = rp._auraCol || rp.color || '#38f9d7';
+      let iy = Math.floor(H / 2 + dy * scale);
+      // 右缘箭头若撞入激活中的连斩框垂直区间，自动平滑避让至连斩框上方/下方！
+      if (avoidRect && ix >= avoidRect.x - 16 && iy >= avoidRect.y - 26 && iy <= avoidRect.y + avoidRect.h + 26) {
+        const midAvoid = avoidRect.y + avoidRect.h * 0.5;
+        iy = iy <= midAvoid
+          ? Math.max(36, Math.floor(avoidRect.y - 28))
+          : Math.min(H - 36, Math.floor(avoidRect.y + avoidRect.h + 28));
+      }
+      const isDowned = !!rp.downed;
+      const rf = !!this._a11y?.reducedFlash;
+      const sosBlink = isDowned && (Math.floor(elapsed * (rf ? 2.5 : 6)) % 2 === 0);
+      const col = isDowned ? (sosBlink ? '#ef4444' : '#facc15') : (rp._auraCol || rp.color || '#38f9d7');
       const distTiles = Math.round(Math.hypot(rp.x - cam.x, rp.y - cam.y) / TILE_SIZE);
-      const pulse = 0.78 + 0.22 * Math.sin(elapsed * 4.5);
+      const pulse = isDowned
+        ? (0.72 + 0.28 * Math.abs(Math.sin(elapsed * (rf ? 3 : 8))))
+        : (0.78 + 0.22 * Math.sin(elapsed * 4.5));
 
       ctx.save();
       ctx.translate(ix, iy);
       ctx.rotate(ang);
       ctx.globalAlpha = pulse;
-      // 锋利像素指向菱形箭头
+      // 锋利像素指向菱形箭头（倒地求救时放大一档并亮红金急闪）
+      const sMult = isDowned ? 1.25 : 1;
       ctx.fillStyle = '#090e16';
-      ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(-7, -7); ctx.lineTo(-4, 0); ctx.lineTo(-7, 7); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(10 * sMult, 0); ctx.lineTo(-7 * sMult, -7 * sMult); ctx.lineTo(-4 * sMult, 0); ctx.lineTo(-7 * sMult, 7 * sMult); ctx.closePath(); ctx.fill();
       ctx.fillStyle = col;
-      ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-5, -5); ctx.lineTo(-2, 0); ctx.lineTo(-5, 5); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(8 * sMult, 0); ctx.lineTo(-5 * sMult, -5 * sMult); ctx.lineTo(-2 * sMult, 0); ctx.lineTo(-5 * sMult, 5 * sMult); ctx.closePath(); ctx.fill();
       ctx.restore();
 
-      const lbl = `${String(rp.nickname || rp.name || '道友').slice(0, 4)} ${distTiles}m`;
+      const lbl = isDowned
+        ? `SOS 救援 ${distTiles}m`
+        : `${String(rp.nickname || rp.name || '道友').slice(0, 4)} ${distTiles}m`;
       ctx.font = 'bold 9px Microsoft YaHei';
       ctx.textAlign = 'center';
-      const lw = Math.ceil(ctx.measureText(lbl).width) + 14;
+      const lw = Math.ceil(ctx.measureText(lbl).width) + (isDowned ? 26 : 14);
       const lx = Math.max(8, Math.min(W - lw - 12, ix - Math.floor(lw / 2)));
       const ly = Math.max(8, Math.min(H - 18, iy + (iy < H / 2 ? 12 : -22)));
-      ctx.fillStyle = 'rgba(10, 15, 24, 0.88)';
-      ctx.fillRect(lx, ly, lw, 13);
+      ctx.fillStyle = isDowned ? 'rgba(34, 8, 12, 0.94)' : 'rgba(10, 15, 24, 0.88)';
+      ctx.fillRect(lx, ly, lw, 14);
       ctx.strokeStyle = col;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(lx + 0.5, ly + 0.5, lw - 1, 12);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(lbl, lx + Math.floor(lw / 2), ly + 10);
+      ctx.lineWidth = isDowned ? 1.5 : 1;
+      ctx.strokeRect(lx + 0.5, ly + 0.5, lw - 1, 13);
+      if (isDowned) {
+        // 左侧纯像素红十字救援徽标
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(lx + 6, ly + 3, 2, 8);
+        ctx.fillRect(lx + 3, ly + 6, 8, 2);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillText(lbl, lx + 14 + Math.floor((lw - 18) / 2), ly + 10);
+      } else {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText(lbl, lx + Math.floor(lw / 2), ly + 10);
+      }
+    }
+    ctx.restore();
+  }
+
+  // ===== v3.2.0 极乐肉鸽秘境 × 连斩狂热 × 联机濒死求救像素特效引擎 =====
+
+  // 1) 出生点附近旋转发光【上古秘境传送阵】（常态纯视觉惊艳、零文字墙，靠近/悬停轻现短名！）
+  _renderRiftPortal(ctx, game, elapsed, lightSources) {
+    const rp = game.riftPortalPos || game.expeditions?.portalPos;
+    if (!rp || rp.active === false || !Number.isFinite(rp.x) || !Number.isFinite(rp.y)) return;
+    const px = Math.floor(rp.x);
+    const py = Math.floor(rp.y);
+    const lowFx = !!this._a11y?.lowFx;
+    const rf = !!this._a11y?.reducedFlash;
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * (rf ? 2.2 : 4.2));
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+
+    // 底层青石古阵台基座阴影
+    this._drawPixelShadow(ctx, px, py + 8, 66, 36);
+
+    // 外圈古青石八卦铭文石盘（椭圆透视贴合地面）
+    ctx.fillStyle = '#181426';
+    ctx.beginPath();
+    ctx.ellipse(px, py + 2, 34, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#4c1d95';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // 顺时针旋转外圈紫青星轨环
+    const rot1 = elapsed * 0.95;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(1, 0.72);
+    for (let k = 0; k < 8; k++) {
+      const a0 = rot1 + (k * Math.PI) / 4;
+      ctx.strokeStyle = k % 2 === 0 ? '#a855f7' : '#38f9d7';
+      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = 0.65 + pulse * 0.30;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, a0, a0 + 0.48);
+      ctx.stroke();
+    }
+
+    // 逆时针旋转内圈鎏金六芒阵环
+    const rot2 = -elapsed * 1.55;
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.6;
+    ctx.globalAlpha = 0.60 + pulse * 0.32;
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const ang = rot2 + (k * Math.PI) / 3;
+      const vx = Math.cos(ang) * 21;
+      const vy = Math.sin(ang) * 21;
+      if (k === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // 中心深渊星璇传送核心
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#0d0622';
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.fill();
+    // 旋转青紫螺旋涡流臂
+    for (let arm = 0; arm < 3; arm++) {
+      const baseA = elapsed * 2.8 + (arm * Math.PI * 2) / 3;
+      ctx.strokeStyle = arm % 2 === 0 ? '#38f9d7' : '#c084fc';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 10 + (arm % 2) * 3, baseA, baseA + 1.15);
+      ctx.stroke();
+    }
+    // 耀眼青白星核
+    ctx.fillStyle = '#38f9d7';
+    ctx.fillRect(-4, -4, 8, 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-2, -2, 4, 4);
+    ctx.restore();
+
+    // 4 枚环阵悬浮上古符石柱 + 升腾紫青灵尘
+    if (!lowFx) {
+      for (let i = 0; i < 4; i++) {
+        const ang = elapsed * 0.65 + (i * Math.PI) / 2;
+        const sx = Math.floor(px + Math.cos(ang) * 33);
+        const sy = Math.floor(py + Math.sin(ang) * 22);
+        const hover = Math.floor(Math.sin(elapsed * 3.4 + i * 1.5) * 3);
+        ctx.fillStyle = 'rgba(0,0,0,0.42)';
+        ctx.fillRect(sx - 3, sy + 4, 6, 2);
+        ctx.fillStyle = '#090e16';
+        ctx.fillRect(sx - 4, sy - 10 + hover, 8, 12);
+        ctx.fillStyle = '#3b2e5a';
+        ctx.fillRect(sx - 3, sy - 9 + hover, 6, 10);
+        ctx.fillStyle = i % 2 === 0 ? '#38f9d7' : '#facc15';
+        ctx.fillRect(sx - 1, sy - 6 + hover, 2, 4);
+      }
+      for (let m = 0; m < 6; m++) {
+        const ph = (elapsed * 0.85 + m / 6) % 1;
+        const mx = Math.floor(px + Math.sin(elapsed * 2.6 + m * 1.9) * (10 * (1 - ph * 0.4)));
+        const my = Math.floor(py - 4 - ph * 34);
+        ctx.globalAlpha = Math.sin(ph * Math.PI) * 0.9;
+        ctx.fillStyle = m % 2 === 0 ? '#c084fc' : '#38f9d7';
+        ctx.fillRect(mx - 1, my - 1, 3, 3);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    lightSources.push({ x: px, y: py, r: 128 + pulse * 14, color: 'rgba(168, 85, 247, 0.24)' });
+
+    // 常态绝不浮现文字墙！仅鼠标悬停 2.5 格或主角靠近 4.5 格时轻现精简短签！
+    if (this._shouldShowWorldLabel(game, px, py, { nearTiles: 4.5, hoverTiles: 2.5 })) {
+      const p = game.player;
+      const isNear = !!(p && Math.hypot(p.x - px, p.y - py) <= 4.5 * TILE_SIZE);
+      const baseName = String(rp.label || '秘境试炼').slice(0, 8);
+      const tag = isNear ? `[F] ${baseName}` : baseName;
+      ctx.font = 'bold 10px Microsoft YaHei';
+      ctx.textAlign = 'left';
+      const tw = Math.ceil(ctx.measureText(tag).width) + 20;
+      const bx = Math.floor(px - tw / 2);
+      const by = Math.floor(py - 42);
+      ctx.fillStyle = 'rgba(16, 10, 32, 0.92)';
+      ctx.fillRect(bx, by, tw, 16);
+      ctx.strokeStyle = isNear ? '#38f9d7' : '#c084fc';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(bx + 0.5, by + 0.5, tw - 1, 15);
+      // 左侧 6×6 纯像素秘境旋涡徽标（零系统 Emoji！）
+      const ix = bx + 5, iy = by + 5;
+      ctx.fillStyle = '#c084fc';
+      ctx.fillRect(ix, iy + 1, 6, 4);
+      ctx.fillRect(ix + 1, iy, 4, 6);
+      ctx.fillStyle = '#38f9d7';
+      ctx.fillRect(ix + 1, iy + 2, 4, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(ix + 2, iy + 2, 2, 2);
+      ctx.fillStyle = isNear ? '#fef08a' : '#e9d5ff';
+      ctx.fillText(tag, bx + 14, by + 12);
+      ctx.textAlign = 'center';
+    }
+    ctx.restore();
+  }
+
+  // 2) 肉鸽赐福【闪避留雷】地面高爆灵雷实体渲染 (game.dashMines[])
+  _renderDashMines(ctx, game, elapsed, lightSources) {
+    const curLayer = game.activeLayer || 'surface';
+    const rf = !!this._a11y?.reducedFlash;
+    const lowFx = !!this._a11y?.lowFx;
+    ctx.save();
+    for (const m of game.dashMines) {
+      if (!m || !Number.isFinite(m.x) || !Number.isFinite(m.y)) continue;
+      if (m.layer && m.layer !== curLayer) continue;
+      const mx = Math.floor(m.x);
+      const my = Math.floor(m.y);
+      const armed = !!m.armed || (m.armTimer || 0) <= 0;
+      const urgent = (m.life ?? 7) < 1.8;
+      const blink = Math.floor(elapsed * (urgent ? (rf ? 5 : 14) : (rf ? 3 : 7))) % 2 === 0;
+      const tRad = m.triggerRadius || 50;
+
+      // 感应引爆虚线圈
+      if (!lowFx) {
+        ctx.strokeStyle = !armed
+          ? 'rgba(56, 249, 215, 0.36)'
+          : urgent
+            ? (blink ? 'rgba(239, 68, 68, 0.65)' : 'rgba(250, 204, 21, 0.45)')
+            : 'rgba(251, 146, 60, 0.38)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 4]);
+        ctx.lineDashOffset = -elapsed * (urgent ? 36 : 16);
+        ctx.beginPath();
+        ctx.arc(mx, my, tRad, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 贴地阴影 + 12×12 深色描边玄铜八角灵雷
+      this._drawPixelShadow(ctx, mx, my + 4, 14, 5);
+      ctx.fillStyle = '#090e16';
+      ctx.fillRect(mx - 6, my - 5, 12, 10);
+      ctx.fillRect(mx - 5, my - 6, 10, 12);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(mx - 5, my - 4, 10, 8);
+      ctx.fillRect(mx - 4, my - 5, 8, 10);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(mx - 4, my - 3, 8, 6);
+      // 四向触雷金属尖角
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(mx - 7, my - 1, 2, 2);
+      ctx.fillRect(mx + 5, my - 1, 2, 2);
+      ctx.fillRect(mx - 1, my - 7, 2, 2);
+      ctx.fillRect(mx - 1, my + 5, 2, 2);
+      // 脉动引信核心
+      ctx.fillStyle = !armed ? '#38f9d7' : (blink ? '#ef4444' : '#fef08a');
+      ctx.fillRect(mx - 2, my - 2, 4, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(mx - 1, my - 1, 2, 2);
+
+      // 剩余寿命微型环形进度条
+      const ratio = Math.max(0, Math.min(1, (m.life ?? 0) / Math.max(0.5, m.maxLife || 7.5)));
+      ctx.strokeStyle = urgent ? '#ef4444' : '#fb923c';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(mx, my, 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+      ctx.stroke();
+
+      lightSources.push({ x: mx, y: my, r: 58, color: urgent ? 'rgba(239,68,68,0.24)' : 'rgba(251,146,60,0.18)' });
+    }
+    ctx.restore();
+  }
+
+  // 3) 联机濒死倒地脉动红金求救信标（含倒计时、纯像素红十字、[F] 救援提示与拉起读条！）
+  _drawDownedBeacon(ctx, x, y, downedTimer, maxTimer, reviveProgress, elapsed, isLocal, showRevivePrompt) {
+    const px = Math.floor(x);
+    const py = Math.floor(y);
+    const rf = !!this._a11y?.reducedFlash;
+    const pulse = (elapsed * (rf ? 0.75 : 1.45)) % 1;
+    const blink = Math.floor(elapsed * (rf ? 2.5 : 6)) % 2 === 0;
+    const bleedRatio = Math.max(0, Math.min(1, downedTimer / Math.max(1, maxTimer || 25)));
+    const revProg = Math.max(0, Math.min(1, reviveProgress || 0));
+
+    ctx.save();
+    // 脉动扩散红金求救雷达双环
+    const rOuter = 16 + pulse * 30;
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 2.4 * (1 - pulse * 0.45);
+    ctx.globalAlpha = (1 - pulse) * 0.90;
+    ctx.beginPath();
+    ctx.ellipse(px, py + 4, rOuter, rOuter * 0.62, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.85;
+    ctx.strokeStyle = blink ? '#facc15' : '#ef4444';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 3]);
+    ctx.lineDashOffset = -elapsed * 22;
+    ctx.beginPath();
+    ctx.ellipse(px, py + 4, 20, 12, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+
+    // 头顶纯像素鎏金红十字救护徽章（上下轻浮；救援读条出现时微抬留出清晰呼吸间距！）
+    const crossY = py - (revProg > 0.01 ? 40 : 34) + Math.floor(Math.sin(elapsed * 5.2) * 2);
+    ctx.fillStyle = '#090e16';
+    ctx.fillRect(px - 7, crossY - 7, 14, 14);
+    ctx.fillStyle = blink ? '#facc15' : '#b91c1c';
+    ctx.fillRect(px - 6, crossY - 6, 12, 12);
+    ctx.fillStyle = '#180c12';
+    ctx.fillRect(px - 5, crossY - 5, 10, 10);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(px - 1, crossY - 4, 2, 8);
+    ctx.fillRect(px - 4, crossY - 1, 8, 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(px - 1, crossY - 1, 2, 2);
+
+    // 濒死倒计时条 (SOS 18s)
+    const barW = 46;
+    const barX = Math.floor(px - barW / 2);
+    const barY = py - 19;
+    ctx.fillStyle = 'rgba(16, 6, 10, 0.92)';
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, 7);
+    ctx.fillStyle = '#3f1116';
+    ctx.fillRect(barX, barY, barW, 5);
+    ctx.fillStyle = bleedRatio < 0.3 ? '#ef4444' : '#f59e0b';
+    ctx.fillRect(barX, barY, Math.max(1, Math.round(barW * bleedRatio)), 5);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX - 0.5, barY - 0.5, barW + 1, 6);
+
+    // 正在救援时的翠绿进度条（覆盖更醒目！）
+    if (revProg > 0.01) {
+      const rY = barY - 10;
+      ctx.fillStyle = 'rgba(8, 22, 16, 0.94)';
+      ctx.fillRect(barX - 1, rY - 1, barW + 2, 8);
+      ctx.fillStyle = '#4ade80';
+      const fillW = Math.max(2, Math.round(barW * revProg));
+      ctx.fillRect(barX, rY, fillW, 6);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(barX + fillW - 2, rY, 2, 6);
+      ctx.strokeStyle = '#86efac';
+      ctx.strokeRect(barX - 0.5, rY - 0.5, barW + 1, 7);
+    }
+
+    // 倒计时短签 / 队友靠近 [F] 救援行动签
+    const secs = Math.max(0, Math.ceil(downedTimer));
+    const pillText = revProg > 0.01
+      ? `救援中 ${Math.round(revProg * 100)}%`
+      : showRevivePrompt
+        ? `[F] 救援 · ${secs}s`
+        : (isLocal ? `SOS 求救 · ${secs}s` : `SOS · ${secs}s`);
+    ctx.font = 'bold 9px Microsoft YaHei';
+    ctx.textAlign = 'center';
+    const pw = Math.ceil(ctx.measureText(pillText).width) + 12;
+    const plx = Math.floor(px - pw / 2);
+    const ply = crossY - 22;
+    ctx.fillStyle = revProg > 0.01
+      ? 'rgba(8, 28, 18, 0.94)'
+      : (showRevivePrompt ? 'rgba(38, 10, 12, 0.95)' : 'rgba(24, 8, 12, 0.90)');
+    ctx.fillRect(plx, ply, pw, 14);
+    ctx.strokeStyle = revProg > 0.01 ? '#4ade80' : (blink ? '#facc15' : '#ef4444');
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(plx + 0.5, ply + 0.5, pw - 1, 13);
+    ctx.fillStyle = revProg > 0.01 ? '#bbf7d0' : '#fef08a';
+    ctx.fillText(pillText, px, ply + 10);
+    ctx.restore();
+  }
+
+  // 4) 右中/右上霸气像素连斩计数器（动态弹出缩放 + 渐隐能量条，严格 0 遮挡顶栏与小地图！）
+  _renderComboCounter(ctx, game, W, H, dt, elapsed) {
+    const cs = game.comboStreak;
+    if (!cs || !Number.isFinite(cs.count) || cs.count < 2 || !Number.isFinite(cs.timer) || cs.timer <= 0) {
+      this._lastComboCount = cs?.count || 0;
+      this._comboPopTimer = 0;
+      return null;
+    }
+    const safeDt = Math.max(0.004, Math.min(0.06, dt || 0.016));
+    if (cs.count > this._lastComboCount) {
+      this._comboPopTimer = 0.24;
+    }
+    this._lastComboCount = cs.count;
+    if (this._comboPopTimer > 0) {
+      this._comboPopTimer = Math.max(0, this._comboPopTimer - safeDt);
+    }
+
+    const tier = cs.count >= 25 ? 3 : (cs.count >= 10 ? 2 : (cs.count >= 3 ? 1 : 0));
+    const maxT = Math.max(0.5, cs.maxTimer || 5.5);
+    const ratio = Math.max(0, Math.min(1, cs.timer / maxT));
+    const lowFade = cs.timer < 0.85 ? Math.max(0.28, cs.timer / 0.85) : 1;
+    const rf = !!this._a11y?.reducedFlash;
+    const popFrac = this._comboPopTimer / 0.24;
+    const popScale = 1 + (rf ? 0.10 : 0.24) * Math.sin(popFrac * Math.PI);
+
+    const accent = tier >= 3 ? '#facc15' : (tier >= 2 ? '#38f9d7' : (tier >= 1 ? '#fbbf24' : '#a7f3d0'));
+    const subCol = tier >= 3 ? '#fb7185' : (tier >= 2 ? '#fde047' : '#cbd5e1');
+    const tierTitle = tier >= 3 ? '剑气沸腾' : (tier >= 2 ? '灵刃激荡' : (tier >= 1 ? '连斩初燃' : '连斩'));
+
+    // 稳妥落位：右中上区域，严格避让右上时钟栏/小地图与底栏快捷栏
+    const anchorX = W - 20;
+    const anchorY = Math.max(152, Math.min(268, Math.floor(H * 0.34)));
+
+    ctx.save();
+    ctx.globalAlpha = lowFade;
+    ctx.translate(anchorX, anchorY);
+    ctx.scale(popScale, popScale);
+    ctx.imageSmoothingEnabled = false;
+
+    const numStr = String(Math.floor(cs.count));
+    ctx.font = '900 24px Consolas, "Microsoft YaHei", monospace';
+    const numW = Math.ceil(ctx.measureText(numStr).width);
+    ctx.font = 'bold 12px Microsoft YaHei';
+    const sufStr = '连斩！';
+    const sufW = Math.ceil(ctx.measureText(sufStr).width);
+    ctx.font = 'bold 9px Microsoft YaHei';
+    const subW = tier >= 1 ? Math.ceil(ctx.measureText(tierTitle).width) : 0;
+
+    const boxW = Math.max(96, numW + sufW + 24, subW + 32);
+    const boxH = tier >= 1 ? 52 : 40;
+    const bx = -boxW;
+    const by = -Math.floor(boxH / 2);
+
+    // 暗玉切角像素底板 + 双色发光描边
+    ctx.fillStyle = 'rgba(9, 14, 24, 0.88)';
+    ctx.fillRect(bx + 2, by, boxW - 2, boxH);
+    ctx.fillRect(bx, by + 2, boxW, boxH - 4);
+    ctx.fillStyle = accent;
+    ctx.fillRect(bx, by + 2, 3, boxH - 4);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(bx + 0.5, by + 0.5, boxW - 1, boxH - 1);
+    // 左上与右下像素鎏金角钉
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(bx + 2, by + 2, 2, 2);
+    ctx.fillRect(bx + boxW - 4, by + boxH - 4, 2, 2);
+
+    // 霸气连斩大字（带 2px 硬核像素黑边投影）
+    ctx.textAlign = 'right';
+    ctx.font = '900 24px Consolas, "Microsoft YaHei", monospace';
+    const numX = -sufW - 11;
+    const numY = by + 25;
+    ctx.fillStyle = '#050810';
+    ctx.fillText(numStr, numX + 2, numY + 2);
+    ctx.fillStyle = accent;
+    ctx.fillText(numStr, numX, numY);
+
+    ctx.font = 'bold 12px Microsoft YaHei';
+    ctx.fillStyle = '#050810';
+    ctx.fillText(sufStr, -8, numY);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(sufStr, -9, numY - 1);
+
+    // 阶位短标签 + 紧贴其左侧的纯像素剑锋小徽标（零系统 Emoji，紧凑无留白！）
+    if (tier >= 1) {
+      const subY = by + 39;
+      ctx.font = 'bold 9px Microsoft YaHei';
+      ctx.fillStyle = subCol;
+      ctx.fillText(tierTitle, -9, subY);
+      const sx0 = -9 - subW - 14;
+      const sy0 = subY - 6;
+      ctx.fillStyle = accent;
+      ctx.fillRect(sx0, sy0 + 2, 8, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(sx0 + 6, sy0 + 1, 3, 4);
+      ctx.fillStyle = subCol;
+      ctx.fillRect(sx0 + 1, sy0, 2, 6);
+    }
+
+    // 底部像素衰减能量条（临近断连时轻闪提示续连！）
+    const barX = bx + 8;
+    const barY = by + boxH - 7;
+    const barW = boxW - 16;
+    ctx.fillStyle = '#141c2c';
+    ctx.fillRect(barX, barY, barW, 4);
+    const fillW = Math.max(0, Math.round(barW * ratio));
+    const urgentBlink = ratio < 0.25 && (Math.floor(elapsed * (rf ? 4 : 10)) % 2 === 0);
+    if (fillW > 0) {
+      ctx.fillStyle = urgentBlink ? '#ef4444' : accent;
+      ctx.fillRect(barX, barY, fillW, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(barX + Math.max(0, fillW - 2), barY, 2, 4);
+    }
+    ctx.restore();
+    return { x: anchorX + bx, y: anchorY + by, w: boxW, h: boxH };
+  }
+
+  // 5) 上古秘境虚空试炼结界微光暗角（严格置于 Layer 5.45 预警红圈之下！）
+  _renderRiftArenaAtmosphere(ctx, game, W, H, elapsed) {
+    if (!Number.isFinite(W) || !Number.isFinite(H) || W <= 0 || H <= 0) return;
+    const rf = !!this._a11y?.reducedFlash;
+    const lowFx = !!this._a11y?.lowFx;
+    const pulse = 0.5 + 0.5 * Math.sin(elapsed * (rf ? 1.5 : 2.8));
+    const cx = W / 2, cy = H / 2;
+    const r0 = Math.max(40, Math.min(W, H) * 0.36);
+    const r1 = Math.max(r0 + 20, Math.hypot(cx, cy));
+    if (!Number.isFinite(r0) || !Number.isFinite(r1) || r1 <= r0) return;
+
+    ctx.save();
+    const g = ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+    g.addColorStop(0, 'rgba(30, 12, 68, 0)');
+    g.addColorStop(0.76, `rgba(76, 29, 149, ${(0.08 + pulse * 0.04).toFixed(3)})`);
+    g.addColorStop(1, `rgba(15, 23, 42, ${(0.24 + pulse * 0.06).toFixed(3)})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // 边角飘浮的微弱紫青虚空像素星尘（绝不干扰画面中心视野与预警红圈！）
+    if (!lowFx) {
+      for (let i = 0; i < 8; i++) {
+        const side = i % 2 === 0 ? 1 : -1;
+        const px = side > 0 ? (18 + ((i * 37) % 86)) : (W - 24 - ((i * 41) % 86));
+        const py = Math.floor(((H * 0.14 + i * 93 - elapsed * (14 + (i % 3) * 6)) % H + H) % H);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(192, 132, 252, 0.55)' : 'rgba(56, 249, 215, 0.50)';
+        ctx.fillRect(px, py, 2, 2);
+      }
     }
     ctx.restore();
   }

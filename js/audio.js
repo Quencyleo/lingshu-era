@@ -13,7 +13,8 @@
 //                                 orbital_charge orbital_lance_impact terraforming_quake railcannon_fire rocket_launch
 //                                 vehicle_engine vehicle_ram bionic_toggle disassemble_clink silenced_shot drop_pod_boom
 //                                 loot_pop loot_magnet_pickup dash_whoosh crit_crunch coop_join
-//                           opts: { volume?: 0..2, pan?: -1..1, combo?: number }（可选）；亦提供 .playSfx(type, opts?) 别名
+//                                 combo_milestone blessing_pick chain_lightning frost_nova revive_chime rift_portal
+//                           opts: { volume?: 0..2, pan?: -1..1, combo?: number, tier?: number }（可选）；亦提供 .playSfx(type, opts?) 别名
 //   .startBgm() / .stopBgm()
 //   .toggleMute() -> boolean muted
 //   .setMood(mood, opts?)   mood: 'day' | 'night' | 'combat' | 'siege' | 'cavern' | 'space' | 'festival' | 'realm' | 'boss' | 'apex' | 'guardian' | 'cosmic_descent'（默认 'day'）
@@ -80,6 +81,7 @@ const TRIM = {
   rocket_launch: 1.3, vehicle_engine: 1.15, vehicle_ram: 1.65, bionic_toggle: 1.95,
   disassemble_clink: 1.55, silenced_shot: 2.05, drop_pod_boom: 0.9,
   loot_pop: 2.15, loot_magnet_pickup: 2.25, dash_whoosh: 2.65, crit_crunch: 1.75, coop_join: 1.35,
+  combo_milestone: 1.25, blessing_pick: 1.25, chain_lightning: 1.45, frost_nova: 1.45, revive_chime: 1.3, rift_portal: 1.15,
 };
 
 // 白昼：古筝和弦进行（五声度数，0 = D3）
@@ -266,6 +268,12 @@ const ALIAS = {
   dodge: 'dash_whoosh', roll: 'dash_whoosh', whoosh: 'dash_whoosh',
   crit: 'crit_crunch', critical: 'crit_crunch', crit_hit: 'crit_crunch',
   player_join: 'coop_join', room_join: 'coop_join', friend_join: 'coop_join',
+  streak_milestone: 'combo_milestone', kill_streak: 'combo_milestone',
+  boon_pick: 'blessing_pick', card_pick: 'blessing_pick', rift_blessing: 'blessing_pick',
+  chain_zap: 'chain_lightning', arc_lightning: 'chain_lightning',
+  frost_ring: 'frost_nova', ice_nova: 'frost_nova', freeze: 'frost_nova',
+  revive: 'revive_chime', rescue: 'revive_chime', coop_revive: 'revive_chime',
+  rift_enter: 'rift_portal', rift_open: 'rift_portal', expedition_start: 'rift_portal',
 };
 // 每种音效最小触发间隔（毫秒），防止机枪式叠音爆音
 const THROTTLE = {
@@ -283,6 +291,7 @@ const THROTTLE = {
   rocket_launch: 350, vehicle_engine: 140, vehicle_ram: 90, bionic_toggle: 75,
   disassemble_clink: 70, silenced_shot: 45, drop_pod_boom: 160,
   loot_pop: 26, loot_magnet_pickup: 22, dash_whoosh: 55, crit_crunch: 42, coop_join: 180,
+  combo_milestone: 140, blessing_pick: 160, chain_lightning: 48, frost_nova: 75, revive_chime: 220, rift_portal: 200,
 };
 const CRITICAL = new Set([
   'achievement', 'boss', 'gong', 'warn', 'hurt', 'click',
@@ -294,6 +303,7 @@ const CRITICAL = new Set([
   'orbital_charge', 'orbital_lance_impact', 'terraforming_quake',
   'railcannon_fire', 'rocket_launch', 'drop_pod_boom',
   'crit_crunch', 'coop_join',
+  'combo_milestone', 'blessing_pick', 'revive_chime', 'rift_portal',
 ]);
 
 const R = (amt = 0.08) => 1 + (Math.random() - 0.5) * amt;
@@ -3676,5 +3686,171 @@ export class SoundEngine {
     this._osc(p2, { type: 'triangle', f0: 1760.0, t: t2, dur: 0.34, vol: 0.028, atk: 0.002 });
     this._osc(p2, { type: 'sine', f0: 2349.32, t: t2 + 0.008, dur: 0.26, vol: 0.014, atk: 0.003 });
     this._nz(p2, { t: t2, dur: 0.015, vol: 0.024, ftype: 'highpass', f0: 4500, q: 0.8, atk: 0.001 });
+  }
+
+  // 连斩狂热里程碑（3/10/25 连斩热血升阶和弦）：战鼓激荡 + 英雄铜管五度齐鸣 + 剑气古筝上行刮奏
+  _s_combo_milestone(t, v, p, opts) {
+    const o = this._voice(v, p, 0.34, 0.2);
+    let tier = 2;
+    if (typeof opts === 'number') {
+      tier = opts >= 25 ? 3 : opts >= 10 ? 2 : opts >= 1 && opts <= 3 ? Math.round(opts) : 1;
+    } else if (opts && typeof opts === 'object') {
+      if (opts.tier != null && Number.isFinite(Number(opts.tier))) {
+        tier = clamp(Math.round(Number(opts.tier)), 1, 3);
+      } else {
+        const cnt = Number(opts.count != null ? opts.count : opts.combo);
+        if (Number.isFinite(cnt)) tier = cnt >= 25 ? 3 : cnt >= 10 ? 2 : 1;
+      }
+    }
+    // 1. 热血战鼓起势 + 胸腔低频脉冲
+    this._taiko(t, tier >= 3 ? 0.125 : 0.095, tier >= 3 ? 'big' : 'mid', o);
+    this._osc(o, { type: 'sine', f0: 146.83, f1: 73.42, t, dur: 0.22, vol: 0.11, atk: 0.002 });
+    // 2. 英雄升阶铜管和弦（三阶升八度并叠加金色镲片气势）
+    const root = tier >= 3 ? 293.66 : 220.0;
+    const brassChord = tier >= 3 ? [root, root * 1.25, root * 1.5, root * 2] : [root, root * 1.5];
+    brassChord.forEach((f, i) => {
+      this._brass(f, (i === 0 ? 0.052 : 0.036) * (tier >= 3 ? 1.05 : 0.92), tier >= 3 ? 0.85 : 0.65, t + i * 0.025, o, { atk: 0.03, rel: 0.32, bright: tier >= 2, scoop: i === 0 });
+    });
+    // 3. 激昂 D 大五声剑气古筝疾速上行 + 金玉清辉
+    const degs = tier >= 3 ? [10, 12, 13, 15, 17] : tier === 2 ? [10, 12, 13, 15] : [10, 13, 15];
+    degs.forEach((deg, i) => {
+      const f = pf(MAJ, deg, D3);
+      const pan = clamp(-0.42 + i * 0.22, -0.8, 0.8);
+      this._pluck(f, 0.044 + i * 0.004, 0.72, t + i * 0.038, o, pan, false);
+      this._osc(this._pan(o, pan), { type: 'sine', f0: Math.min(5400, f * 2), t: t + i * 0.038, dur: 0.28, vol: 0.018, atk: 0.002 });
+    });
+    if (tier >= 2) {
+      this._cymbal(t + 0.05, tier >= 3 ? 0.034 : 0.022, tier >= 3 ? 0.85 : 0.55, o);
+    }
+  }
+
+  // 三选一肉鸽赐福金玉圣光音：温暖圣光和弦铺底 + 立体声五声玉磬级进 + 星尘金辉
+  _s_blessing_pick(t, v, p) {
+    const o = this._voice(v, p, 0.42, 0.32);
+    // 1. 温暖庄严圣光低音与五度光晕
+    this._osc(o, { type: 'sine', f0: 146.83, t, dur: 0.82, vol: 0.075, atk: 0.03, hold: 0.16 });
+    [293.66, 440.0, 587.33].forEach((f, i) => {
+      this._osc(o, { type: 'triangle', f0: f, t: t + 0.01 * i, dur: 0.78, vol: 0.034 - i * 0.005, atk: 0.045, hold: 0.15, filter: { type: 'lowpass', f0: 2600, f1: 1100 } });
+    });
+    // 2. 五声金玉圣光级进（D5 → E5 → F#5 → A5 → D6 立体声展开）
+    [587.33, 659.25, 739.99, 880.0, 1174.66].forEach((f, i) => {
+      const ts = t + i * 0.046;
+      const pan = clamp(-0.46 + i * 0.23, -0.85, 0.85);
+      const po = this._pan(o, pan);
+      this._osc(po, { type: 'sine', f0: f, t: ts, dur: 0.58 + i * 0.08, vol: 0.048 + i * 0.004, atk: 0.002 });
+      this._osc(po, { type: 'sine', f0: f * 1.0035, t: ts, dur: 0.5 + i * 0.06, vol: 0.022, atk: 0.002 });
+      this._osc(po, { type: 'triangle', f0: Math.min(5400, f * 2), t: ts + 0.004, dur: 0.26, vol: 0.018, atk: 0.002 });
+    });
+    // 3. 顶部金玉星屑圣光尾韵
+    [2349.32, 2959.96, 3520.0].forEach((f, i) => {
+      this._osc(this._pan(o, (i - 1) * 0.4), { type: 'sine', f0: f, t: t + 0.16 + i * 0.045, dur: 0.36, vol: 0.015, atk: 0.006 });
+    });
+    this._nz(o, { t: t + 0.02, dur: 0.42, vol: 0.02, ftype: 'highpass', f0: 4600, q: 0.6, atk: 0.06 });
+  }
+
+  // 连锁闪电电弧跳跃：3 段高速跳频锐利电弧 + 高压噼啪电离桥接 + 紧致瞬态击穿
+  _s_chain_lightning(t, v, p, opts) {
+    const o = this._voice(v, p, 0.14);
+    const r = R(0.1);
+    const hops = opts && typeof opts === 'object' && Number.isFinite(Number(opts.hops || opts.bounces))
+      ? clamp(Math.round(Number(opts.hops || opts.bounces)), 1, 4)
+      : 3;
+    // 1. 瞬态击穿低频小脉冲
+    this._osc(o, { type: 'sine', f0: 230 * r, f1: 72, t, dur: 0.065, vol: 0.082, atk: 0.001 });
+    // 2. 多段左右跳跃清脆电弧（逐跳略升频，体现弹射加速感）
+    const hopPans = [-0.36, 0.32, -0.18, 0.42];
+    for (let i = 0; i < hops; i++) {
+      const th = t + i * 0.042;
+      const po = this._pan(o, clamp(p + hopPans[i % hopPans.length], -0.9, 0.9));
+      const scale = 1 + i * 0.22;
+      this._osc(po, {
+        type: 'sawtooth',
+        f0: 1950 * r * scale,
+        f1: 540 * r * scale,
+        t: th,
+        dur: 0.052,
+        vol: 0.052 * (1 - i * 0.08),
+        atk: 0.001,
+        filter: { type: 'bandpass', f0: Math.min(5600, 2600 * scale), f1: 1100, q: 2.2 },
+      });
+      this._osc(po, { type: 'square', f0: Math.min(4800, 1280 * r * scale), f1: 420 * r, t: th, dur: 0.036, vol: 0.028, atk: 0.001, filter: { type: 'highpass', f0: 1400, q: 0.8 } });
+      this._nz(po, { t: th, dur: 0.026, vol: 0.072 * (1 - i * 0.1), ftype: 'highpass', f0: 3600, q: 0.9, atk: 0.001 });
+    }
+    // 3. 贯穿跳跃的高压电离噼啪声
+    this._crackle(o, t + 0.006, 0.05 + hops * 0.045, 0.095);
+  }
+
+  // 冰霜新星冻结碎裂：极寒气旋急冻 + 冰封闷震 + 6 粒立体声琉璃冰晶清脆炸裂
+  _s_frost_nova(t, v, p) {
+    const o = this._voice(v, p, 0.34, 0.22);
+    const r = R(0.08);
+    // 1. 瞬时冰封低沉凝结 + 极寒气旋扫频
+    this._osc(o, { type: 'triangle', f0: 215 * r, f1: 58, t, dur: 0.15, vol: 0.095, atk: 0.001 });
+    this._nz(o, { t, dur: 0.28, vol: 0.095, ftype: 'bandpass', f0: 920 * r, fm: 5200, f1: 1450, q: 2.0, atk: 0.012 });
+    this._nz(o, { t: t + 0.02, dur: 0.36, vol: 0.048, ftype: 'highpass', f0: 4400, q: 0.7, atk: 0.015 });
+    // 2. 6 枚交错冰晶脆裂高频泛音簇（带双晶拍频）
+    [
+      [0.012, 2637.0, -0.52, 0.24],
+      [0.032, 3135.9, 0.48, 0.22],
+      [0.055, 3520.0, -0.28, 0.26],
+      [0.078, 4186.0, 0.34, 0.2],
+      [0.105, 4698.6, -0.42, 0.18],
+      [0.135, 5274.0, 0.52, 0.16],
+    ].forEach(([off, f, panOff, dur]) => {
+      const po = this._pan(o, clamp(p + panOff, -0.9, 0.9));
+      this._osc(po, { type: 'sine', f0: f * r, t: t + off, dur, vol: 0.028, atk: 0.001 });
+      this._osc(po, { type: 'sine', f0: Math.min(7200, f * 1.006 * r), t: t + off, dur: dur * 0.75, vol: 0.014, atk: 0.001 });
+      this._nz(po, { t: t + off, dur: 0.016, vol: 0.038, ftype: 'highpass', f0: 5200, q: 1.0, atk: 0.001 });
+    });
+    // 3. 寒霜凝寂清音余韵
+    this._osc(o, { type: 'sine', f0: 2349.32 * r, f1: 1760.0 * r, glide: 0.18, t: t + 0.03, dur: 0.42, vol: 0.022, atk: 0.01 });
+  }
+
+  // 联机救起队友温暖共振和弦：温润低音托底 + D 大九和弦心暖绽放 + 清润双玉铃归生
+  _s_revive_chime(t, v, p) {
+    const o = this._voice(v, p, 0.46, 0.28);
+    this._duck(0.68, 0.85);
+    // 1. 温暖厚实生命脉动托底（D3 + A3）
+    this._osc(o, { type: 'sine', f0: 146.83, t, dur: 1.25, vol: 0.088, atk: 0.06, hold: 0.35 });
+    this._osc(o, { type: 'sine', f0: 220.0, t: t + 0.03, dur: 1.18, vol: 0.056, atk: 0.08, hold: 0.3 });
+    // 2. D 大九温暖共振和弦（D4 / F#4 / A4 / D5 / E5 依次柔和展开）
+    [
+      [293.66, 0.044, 0.02, -0.3],
+      [369.99, 0.038, 0.07, 0.3],
+      [440.0, 0.036, 0.12, -0.18],
+      [587.33, 0.032, 0.17, 0.18],
+      [659.25, 0.024, 0.23, 0],
+    ].forEach(([f, a, off, panOff]) => {
+      const po = this._pan(o, clamp(p + panOff, -0.9, 0.9));
+      this._osc(po, { type: 'triangle', f0: f, t: t + off, dur: 1.05 - off * 0.4, vol: a, atk: 0.065, hold: 0.22, filter: { type: 'lowpass', f0: 2200, f1: 950 } });
+      this._osc(po, { type: 'sine', f0: f * 1.0025, t: t + off, dur: 0.95 - off * 0.4, vol: a * 0.6, atk: 0.07, hold: 0.2 });
+    });
+    // 3. 归生希望双玉铃高音（A5 → D6）与柔光气息
+    this._chime(880.0, 0.032, t + 0.09, o, 0.22, -0.26, 1.05);
+    this._chime(1174.66, 0.034, t + 0.22, o, 0.26, 0.28, 1.35);
+    this._nz(o, { t: t + 0.05, dur: 0.65, vol: 0.018, ftype: 'bandpass', f0: 3200, f1: 4800, q: 1.4, atk: 0.15 });
+  }
+
+  // 上古肉鸽秘境传送旋涡：双声道引力涡流扫频 + 封阵古锣启动 + 交错星尘时空碎音
+  _s_rift_portal(t, v, p) {
+    const o = this._voice(v, p, 0.5, 0.36);
+    this._duck(0.55, 0.95);
+    // 1. 深层时空引力涡流低频牵引
+    this._osc(o, { type: 'sine', f0: 56, f1: 146.83, glide: 0.48, t, dur: 1.05, vol: 0.145, atk: 0.06, hold: 0.16 });
+    this._osc(o, { type: 'sine', f0: 146.83, f1: 48, t: t + 0.48, dur: 0.72, vol: 0.115, atk: 0.04 });
+    // 2. 左右错相旋转涡流噪声与锯齿空间共鸣
+    const pL = this._pan(o, clamp(p - 0.55, -0.95, 0.95));
+    const pR = this._pan(o, clamp(p + 0.55, -0.95, 0.95));
+    this._nz(pL, { t, dur: 0.95, vol: 0.088, ftype: 'bandpass', f0: 180, fm: 1650, f1: 420, q: 2.6, atk: 0.14 });
+    this._nz(pR, { t: t + 0.06, dur: 0.92, vol: 0.082, ftype: 'bandpass', f0: 260, fm: 2250, f1: 340, q: 2.8, atk: 0.16 });
+    this._osc(pL, { type: 'sawtooth', f0: 146.83, f1: 293.66, t: t + 0.04, dur: 0.88, vol: 0.034, atk: 0.14, filter: { type: 'bandpass', f0: 320, f1: 1850, q: 2.4 } });
+    this._osc(pR, { type: 'sawtooth', f0: 148.4, f1: 296.8, t: t + 0.08, dur: 0.86, vol: 0.032, atk: 0.14, filter: { type: 'bandpass', f0: 420, f1: 2150, q: 2.4 } });
+    // 3. 古阵破界铜锣 + 旋转升维时空星芒
+    this._gongHit(110.0, 0.052, 1.85, t + 0.04, o);
+    [587.33, 739.99, 880.0, 1174.66, 1479.98].forEach((f, i) => {
+      const ts = t + 0.1 + i * 0.068;
+      const pan = clamp((i % 2 === 0 ? -1 : 1) * (0.48 - i * 0.06), -0.85, 0.85);
+      this._chime(f, 0.022 + i * 0.002, ts, o, 0.3, pan, 0.85);
+    });
   }
 }
