@@ -161,6 +161,48 @@ export function resolveDeepStrataOre(world, tile) {
   return 'stone';
 }
 
+/** 预测自动灵脉钻机在指定地块运行时的实际首个产出物（与 updateFactory 三级选源顺序 100% 一致） */
+export function predictDrillOutputItem(tile, world = null) {
+  if (!tile || typeof tile !== 'object' || _hasMountainRock(tile)) return null;
+  if (tile.resource) {
+    return resolveMineableVeinOutput(tile.resource);
+  }
+  if (world) {
+    const veinTile = findAdjacentOreVein(world, tile);
+    if (veinTile) {
+      return resolveMineableVeinOutput(veinTile.resource);
+    }
+    const rockTile = findAdjacentMountainRock(world, tile, false);
+    if (rockTile) {
+      const rockOut = resolveMountainRockOutput(rockTile.rock);
+      return rockOut?.primary || null;
+    }
+  }
+  if (tile.ground === 'cave_stone') {
+    return resolveDeepStrataOre(world, tile);
+  }
+  return null;
+}
+
+/**
+ * #16 筛出「可入熔炉冶炼」的合法钻机矿脉位（供工程师开局产线与蓝图精准选位，绝不卡炉！）：
+ * 仅当钻机在该格合法放置且实际产出物存在于 SMELT_MAP（如 iron_seam→iron_ore、copper_seam→copper_ore、spirit_ore）时返回 true；
+ * 自动排除 crystal_seam（产出 spirit_stone）、coal_seam（产出 coal）与普通石岩（产出 stone）等不可入炉矿源！
+ */
+export function isSmeltableDrillVein(tile, world = null) {
+  if (!isValidDrillVein(tile, world)) return false;
+  const outItem = predictDrillOutputItem(tile, world);
+  return Boolean(outItem && Object.hasOwn(SMELT_MAP, outItem));
+}
+
+function _resolveWorldLayer(game, world) {
+  if (world && typeof world.layer === 'string' && world.layer) return world.layer;
+  if (world && typeof world.layerType === 'string' && world.layerType) return world.layerType;
+  if (game?.worlds?.cavern && world === game.worlds.cavern) return 'cavern';
+  if (game?.worlds?.siege && world === game.worlds.siege) return 'siege';
+  return 'surface';
+}
+
 function isRealOreVein(res) {
   return isValidDrillVein(res);
 }
@@ -545,10 +587,12 @@ function consumeVeinReserve(game, world, veinTile) {
   res.reserves -= 1;
   markTileDirty(world, veinTile);
   if (res.reserves <= 0) {
+    const layer = _resolveWorldLayer(game, world);
     veinTile.resource = null;
+    veinTile._layer = layer;
     markTileDirty(world, veinTile);
-    game?.notifyTileMutation?.(veinTile.x, veinTile.y, veinTile);
-    if (game.activeLayer === 'surface') {
+    game?.notifyTileMutation?.(veinTile.x, veinTile.y, veinTile, { layer });
+    if (game.activeLayer === layer) {
       game.spawnFloat?.(veinTile.x * TILE_SIZE + 16, veinTile.y * TILE_SIZE - 8, '⛏️ 矿脉枯竭！', '#f97316');
     }
     game.addLog?.('一处自动钻机开采的矿脉已枯竭，请向外围山脉或地下矿洞铺设新产线！', 'warn');
@@ -570,13 +614,15 @@ function consumeMountainRockDrillReserve(game, world, rockTile) {
   rock.drillReserves -= 1;
   markTileDirty(world, rockTile);
   if (rock.drillReserves <= 0) {
+    const layer = _resolveWorldLayer(game, world);
     const oldType = rock.type;
     World.clearMountainRock(rockTile);
     rockTile.ground = 'cave_stone';
     rockTile.overheadMountain = true;
+    rockTile._layer = layer;
     markTileDirty(world, rockTile);
-    game?.notifyTileMutation?.(rockTile.x, rockTile.y, rockTile);
-    if (game.activeLayer === 'surface') {
+    game?.notifyTileMutation?.(rockTile.x, rockTile.y, rockTile, { layer });
+    if (game.activeLayer === layer) {
       game.spawnFloat?.(rockTile.x * TILE_SIZE + 16, rockTile.y * TILE_SIZE - 8, '⛏️ 山体矿脉已钻穿！', '#38f9d7');
     }
     game.addLog?.(`自动灵脉钻机已钻穿一格山体岩壁（${oldType}），开辟出山腹空间！`, 'info');

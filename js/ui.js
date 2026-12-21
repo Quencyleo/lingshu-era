@@ -251,8 +251,13 @@ export class UIManager {
     document.getElementById('btnToggleMode')?.addEventListener('click', () => g.toggleControlMode());
     document.getElementById('btnSiegeTactics')?.addEventListener('click', () => g.toggleControlMode());
     document.getElementById('btnBreakthrough')?.addEventListener('click', () => {
-      triggerBreakthrough(g);
-      evaluateTutorial(g);
+      if (typeof g.attemptBreakthrough === 'function') {
+        g.attemptBreakthrough();
+      } else {
+        triggerBreakthrough(g);
+        evaluateTutorial(g);
+        this.updateHud();
+      }
     });
     document.getElementById('hudRealmBadge')?.addEventListener('click', () => {
       if (!g.running || g.activeEvent) return;
@@ -713,7 +718,7 @@ export class UIManager {
           ${countStr !== '' ? `<span class="slot-count">${countStr}</span>` : ''}
         `;
       }
-      el.draggable = true;
+      el.draggable = !!slot;
       el.dataset.slotIdx = String(idx);
       el.addEventListener('dragstart', (e) => {
         if (!slot) { e.preventDefault(); return; }
@@ -735,7 +740,9 @@ export class UIManager {
         if (!raw || !/^\d+$/.test(raw)) return;
         e.preventDefault();
         const from = Number(raw);
-        if (Number.isSafeInteger(from) && from !== idx) {
+        const curBp = g.backpackSlots || [];
+        // #35 拖拽源格越界或为空格时直接拦截，严禁空格顶掉快捷栏已有道具
+        if (Number.isSafeInteger(from) && from >= 0 && from < curBp.length && curBp[from] && from !== idx) {
           g.swapBackpackSlots(from, idx);
         }
       });
@@ -751,7 +758,9 @@ export class UIManager {
 
     const season = SEASONS[g.seasonIdx] || SEASONS[0];
     const eraDef = ERAS[g.era] || ERAS[0];
-    const realmDef = REALMS[p.realm] || REALMS[0];
+    const maxRealmIdx = Math.max(0, REALMS.length - 1);
+    const safeRealmIdx = Math.max(0, Math.min(maxRealmIdx, Math.floor(Number(p.realm) || 0)));
+    const realmDef = REALMS[safeRealmIdx] || REALMS[0];
     const guided = !g.tutorialDone;
     const step = g.tutorialStep || 0;
 
@@ -822,7 +831,7 @@ export class UIManager {
     document.getElementById('btnAskOracleQuick')?.classList.toggle('hidden', !g.isUnlocked('oracle'));
 
     // 2. 右下角：极简纤细竖排像素状态管（气血 / 饱食 / 道心 / 灵气）
-    const showRealmAndQi = !guided || step >= 1 || (p.cult || 0) >= 25;
+    const showRealmAndQi = !guided || step >= 1 || (p.cult || 0) >= 25 || safeRealmIdx >= 1;
     this._setVBar('barHp', 'tubeHp', p.hp, p.maxHp, `气血 ${Math.ceil(p.hp)}/${p.maxHp}`);
     this._setVBar('barHunger', 'tubeHunger', p.hunger, 100, `饱食 ${Math.ceil(p.hunger)}%`);
     this._setVBar('barSanity', 'tubeSanity', p.sanity, 100, `道心 ${Math.ceil(p.sanity)}%`);
@@ -835,13 +844,15 @@ export class UIManager {
     if (realmEl) {
       const dp = p.daoPoints || 0;
       realmEl.textContent = dp > 0 ? `${realmDef.name}·${dp}道` : realmDef.name;
-      realmEl.title = `当前境界：${realmDef.name}（修为 ${Math.floor(p.cult)}/${realmDef.reqCult}）· 点击打开修为大道树`;
+      realmEl.title = safeRealmIdx >= maxRealmIdx
+        ? `当前境界：${realmDef.name}（已达飞升绝巅 · 修为 ${Math.floor(p.cult)}）· 点击打开修为大道树`
+        : `当前境界：${realmDef.name}（修为 ${Math.floor(p.cult)}/${realmDef.reqCult}）· 点击打开修为大道树`;
       realmEl.classList.toggle('hidden', !showRealmAndQi);
     }
-    const canBreak = showRealmAndQi && p.realm < REALMS.length - 1 && p.cult >= realmDef.reqCult;
+    const canBreak = showRealmAndQi && safeRealmIdx < maxRealmIdx && p.cult >= realmDef.reqCult;
     document.getElementById('btnBreakthrough')?.classList.toggle('hidden', !canBreak);
 
-    // v3.2.2 筑基期起在右下境界条旁轻显极简哑光 [R] 境界神通小钮（Day-1 凡胎期严格隐藏）
+    // v3.2.2 筑基期起在右下境界条旁轻显极简哑光 [R] 境界神通小钮；v3.3.0 金丹期起轻显 [V] 御剑凌波（未解锁严格隐藏）
     const vitalDock = document.getElementById('vitalBars');
     if (vitalDock) {
       let rpBtn = vitalDock.querySelector('[data-action="realm-power"]');
@@ -872,6 +883,33 @@ export class UIManager {
         rpBtn.style.color = readyAny ? '#e2b458' : '#9aa6b8';
         const names = (RealmPowers.getUnlockedRealmPowers?.(g) || []).map(pw => pw.name).join(' · ');
         rpBtn.title = `按 [R] 朝鼠标方向施放境界神通（已解锁：${names || '裂岩剑气'}）`;
+      }
+
+      let sfBtn = vitalDock.querySelector('[data-action="sword-flight"]');
+      if (!sfBtn) {
+        sfBtn = document.createElement('button');
+        sfBtn.type = 'button';
+        sfBtn.id = 'btnSwordFlightQuick';
+        sfBtn.dataset.action = 'sword-flight';
+        sfBtn.className = 'vbars-realm-pill hidden';
+        sfBtn.style.cssText = 'background:rgba(20,24,32,0.92);border:1px solid rgba(78,205,196,0.45);color:#7fe3da;border-radius:5px;padding:3px 8px;font-size:11px;font-weight:600;white-space:nowrap;cursor:pointer;';
+        sfBtn.addEventListener('click', () => g.toggleSwordFlight?.());
+        const frame = vitalDock.querySelector('.vbars-frame');
+        if (frame) vitalDock.insertBefore(sfBtn, frame);
+        else vitalDock.appendChild(sfBtn);
+      }
+      const showSf = Boolean(g.running && safeRealmIdx >= 4);
+      sfBtn.classList.toggle('hidden', !showSf);
+      if (showSf) {
+        const flying = !!p.swordFlight;
+        const sfLabel = flying ? '[V] 御剑中 · 收剑' : '[V] 御剑凌波';
+        if (sfBtn.textContent !== sfLabel) sfBtn.textContent = sfLabel;
+        sfBtn.style.background = flying ? 'rgba(28,58,64,0.94)' : 'rgba(20,24,32,0.92)';
+        sfBtn.style.borderColor = flying ? 'rgba(94,234,212,0.75)' : 'rgba(78,205,196,0.38)';
+        sfBtn.style.color = flying ? '#99f6e4' : '#7fe3da';
+        sfBtn.title = flying
+          ? '御剑凌波中（踏剑越水 · 4灵气/秒），按 [V] 收剑落地'
+          : '金丹大道：按 [V] 踏飞剑凌波越水提速（灵市改为 [Shift+V]）';
       }
     }
 
@@ -1331,6 +1369,7 @@ export class UIManager {
     }
     this.game._cancelTransientActions?.();
     this.game._cancelQHoldWheel?.();
+    this.game._resetSwordCharge?.();
     this.currentModal = name;
     this.currentTab = tab;
     this.selectedBackpackIdx = null;
@@ -1918,20 +1957,26 @@ export class UIManager {
           if (!raw || !/^\d+$/.test(raw)) return;
           e.preventDefault();
           const from = Number(raw);
-          if (Number.isSafeInteger(from) && from !== idx) {
-            g.swapBackpackSlots(from, idx);
-            this.selectedBackpackIdx = idx;
-            this._invSwapSourceIdx = null;
-            g.audio?.play?.('click');
-            refreshView();
+          const curBp = g.backpackSlots || [];
+          // #35 严禁空源或越界索引触发交换，仅在 swapBackpackSlots 真正成功后更新详情选中项
+          if (Number.isSafeInteger(from) && from >= 0 && from < curBp.length && curBp[from] && from !== idx) {
+            if (g.swapBackpackSlots(from, idx)) {
+              this.selectedBackpackIdx = idx;
+              this._invSwapSourceIdx = null;
+              g.audio?.play?.('click');
+              refreshView();
+            }
           }
         });
 
         el.addEventListener('click', () => {
           if (this._invSwapSourceIdx !== null) {
-            if (this._invSwapSourceIdx !== idx) {
-              g.swapBackpackSlots(this._invSwapSourceIdx, idx);
-              this.selectedBackpackIdx = idx;
+            const curBp = g.backpackSlots || [];
+            const src = this._invSwapSourceIdx;
+            if (Number.isSafeInteger(src) && src >= 0 && src < curBp.length && curBp[src] && src !== idx) {
+              if (g.swapBackpackSlots(src, idx)) {
+                this.selectedBackpackIdx = idx;
+              }
             }
             this._invSwapSourceIdx = null;
             g.audio?.play?.('click');
@@ -3610,9 +3655,12 @@ export class UIManager {
     } else if (tab === 'dao') {
       // Tab 3: 修为大道树（8大境界经脉链 + 3大分支9节点道果技能树）
       const p = g.player;
-      const curRealm = REALMS[p.realm] || REALMS[0];
-      const canBreak = p.realm < REALMS.length - 1 && p.cult >= curRealm.reqCult;
-      const cultPct = Math.min(100, Math.round((p.cult / Math.max(1, curRealm.reqCult)) * 100));
+      const maxRealmIdx = Math.max(0, REALMS.length - 1);
+      const safeRealmIdx = Math.max(0, Math.min(maxRealmIdx, Math.floor(Number(p.realm) || 0)));
+      const curRealm = REALMS[safeRealmIdx] || REALMS[0];
+      const isMaxRealm = safeRealmIdx >= maxRealmIdx;
+      const canBreak = !isMaxRealm && p.cult >= curRealm.reqCult;
+      const cultPct = isMaxRealm ? 100 : Math.min(100, Math.round((p.cult / Math.max(1, curRealm.reqCult)) * 100));
 
       const realmBox = document.createElement('div');
       realmBox.className = 'realm-chain-box';
@@ -3620,14 +3668,14 @@ export class UIManager {
         <div class="realm-chain-head">
           <div>
             <b style="font-family:var(--font-serif);font-size:16px;color:var(--gold)">☯️ 八重修仙境界经脉</b>
-            <span style="margin-left:10px;font-size:12px;color:var(--text-muted)">当前：<b>${curRealm.name}</b> · 修为 <b style="color:var(--purple)">${Math.floor(p.cult)}/${curRealm.reqCult}</b> (${cultPct}%)</span>
+            <span style="margin-left:10px;font-size:12px;color:var(--text-muted)">当前：<b>${curRealm.name}</b> · ${isMaxRealm ? `修为 <b style="color:var(--purple)">${Math.floor(p.cult)}</b>（飞升绝巅）` : `修为 <b style="color:var(--purple)">${Math.floor(p.cult)}/${curRealm.reqCult}</b> (${cultPct}%)`}</span>
           </div>
           <div id="daoBreakBtnWrap"></div>
         </div>
         <div class="realm-chain-track">
           ${REALMS.map((rm, idx) => `
-            <div class="realm-node ${idx < p.realm ? 'passed' : idx === p.realm ? 'current' : ''}">
-              <div class="realm-node-name">${idx < p.realm ? '✓ ' : ''}${rm.name}</div>
+            <div class="realm-node ${idx < safeRealmIdx ? 'passed' : idx === safeRealmIdx ? 'current' : ''}">
+              <div class="realm-node-name">${idx < safeRealmIdx ? '✓ ' : ''}${rm.name}</div>
               <div class="realm-node-stat">血${rm.maxHp} 攻+${rm.dmgBonus}</div>
             </div>
           `).join('')}
@@ -3637,10 +3685,14 @@ export class UIManager {
       const bBtn = document.createElement('button');
       bBtn.className = canBreak ? 'btn-primary btn-sm btn-gold' : 'btn-secondary btn-sm';
       bBtn.disabled = !canBreak;
-      bBtn.textContent = p.realm >= REALMS.length - 1 ? '✦ 已达飞升绝巅' : canBreak ? '⚡ 立即渡劫突破 (+1 道果点)' : `需 ${curRealm.reqCult} 修为渡劫`;
+      bBtn.textContent = isMaxRealm ? '已达飞升绝巅' : canBreak ? '立即渡劫突破 (+1 道果点)' : `需 ${curRealm.reqCult} 修为渡劫`;
       bBtn.addEventListener('click', () => {
-        triggerBreakthrough(g);
-        evaluateTutorial(g);
+        if (typeof g.attemptBreakthrough === 'function') {
+          g.attemptBreakthrough();
+        } else {
+          triggerBreakthrough(g);
+          evaluateTutorial(g);
+        }
         this.renderModal();
       });
       bWrap.appendChild(bBtn);
@@ -5875,6 +5927,12 @@ export class UIManager {
       bodyEl.appendChild(formRow);
     } else {
       const cfg = g.oracle.config;
+      const perf = typeof g.getPerfStats === 'function'
+        ? g.getPerfStats()
+        : { fps: 60, renderMs: 0, gpuEnabled: g.a11y?.gpuEnabled !== false, gpuActive: false, backend: 'Canvas2D' };
+      const gpuStatusText = !perf.gpuEnabled
+        ? '已关闭 · Canvas2D'
+        : (perf.gpuActive ? 'WebGL2 已启用' : 'Canvas2D 自动回退');
       bodyEl.innerHTML = `
         <div class="panel-box" style="margin-bottom:12px;">
           <h3>本地 GPT / Ollama / LM Studio 接口设置</h3>
@@ -5919,6 +5977,17 @@ export class UIManager {
         <div class="panel-box" style="margin-bottom:12px;">
           <h3>无障碍、性能与操控偏好</h3>
           <div class="a11y-grid">
+            <label class="a11y-toggle-row" style="justify-content:space-between;">
+              <span style="display:inline-flex;align-items:center;gap:8px;">
+                <input id="cfgPerfGpu" type="checkbox" ${g.a11y?.gpuEnabled !== false ? 'checked' : ''} />
+                <span>GPU 硬件加速（WebGL2 满帧引擎）</span>
+              </span>
+              <span id="gpuBackendBadge" class="badge-tag mono" style="font-size:10.5px;">${this._esc(gpuStatusText)}</span>
+            </label>
+            <label class="a11y-toggle-row">
+              <input id="cfgPerfFps" type="checkbox" ${g.a11y?.showFps ? 'checked' : ''} />
+              <span>显示极简 FPS 与渲染耗时微标（默认隐藏）</span>
+            </label>
             <label class="a11y-toggle-row">
               <input id="cfgA11yFlash" type="checkbox" ${g.a11y?.reducedFlash ? 'checked' : ''} />
               <span>减弱闪光与高频脉冲动效</span>
@@ -5941,8 +6010,8 @@ export class UIManager {
             </div>
           </div>
           <div style="margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--text-muted);">
-            <span>🎮 手柄状态：${g._gpState?.connected ? `<b style="color:var(--neon-cyan)">已连接 (${this._esc(g._gpState.name.slice(0, 32))})</b>` : '未检测到手柄（接入后自动启用左摇杆移动 + ABXY 操控）'}</span>
-            <button type="button" id="btnOpenHotkeysFromSet" class="btn-secondary btn-sm">⌨️ 打开快捷键速查 [?]</button>
+            <span>手柄状态：${g._gpState?.connected ? `<b style="color:var(--neon-cyan)">已连接 (${this._esc(g._gpState.name.slice(0, 32))})</b>` : '未检测到手柄（接入后自动启用左摇杆移动 + ABXY 操控）'}</span>
+            <button type="button" id="btnOpenHotkeysFromSet" class="btn-secondary btn-sm">打开快捷键速查 [?]</button>
           </div>
         </div>
         <div class="panel-box">
@@ -5964,7 +6033,7 @@ export class UIManager {
             <button id="btnTriggerBlood" class="btn-danger btn-sm">🩸 召唤血月尸潮试炼</button>
           </div>
           <div style="margin-top:10px;display:flex;justify-content:flex-end;">
-            <span id="btnVersionDev" style="font-size:10.5px;color:var(--text-muted);opacity:0.65;cursor:pointer;" title="灵枢纪元内核版本">灵枢纪元 v3.1 · 万象联机内核</span>
+            <span id="btnVersionDev" style="font-size:10.5px;color:var(--text-muted);opacity:0.65;cursor:pointer;" title="灵枢纪元内核版本">灵枢纪元 v3.3 · WebGL2 万象内核</span>
           </div>
         </div>
       `;
@@ -6045,6 +6114,23 @@ export class UIManager {
           testBtn.textContent = '🔌 测试连接';
         }
         g.toast(ok ? '🔌 本地 GPT 接口连通成功！' : '⚠️ 本地模型未响应，离线天道引擎已兜底就绪', ok ? 'good' : 'warn');
+      });
+      bodyEl.querySelector('#cfgPerfGpu')?.addEventListener('change', async (e) => {
+        const want = !!e.target.checked;
+        const active = await g.setGpuEnabled?.(want);
+        const badge = bodyEl.querySelector('#gpuBackendBadge');
+        if (badge) {
+          badge.textContent = !want ? '已关闭 · Canvas2D' : (active ? 'WebGL2 已启用' : 'Canvas2D 自动回退');
+        }
+        g.toast(
+          !want ? '已切换至 Canvas2D 区块渲染模式' : (active ? '已启用 WebGL2 GPU 硬件加速' : '当前环境无 WebGL2，已自动保持 Canvas2D 高速回退'),
+          'good'
+        );
+      });
+      bodyEl.querySelector('#cfgPerfFps')?.addEventListener('change', (e) => {
+        const show = !!e.target.checked;
+        g.setShowFps?.(show);
+        g.toast(show ? '已开启左下角极简帧率微标' : '已隐藏帧率微标', 'good');
       });
       bodyEl.querySelector('#cfgA11yFlash')?.addEventListener('change', (e) => {
         g.setA11yOption('reducedFlash', e.target.checked);
@@ -6586,15 +6672,20 @@ export class UIManager {
       }
       bodyEl.appendChild(grid);
     } else {
+      const realmIdx = Math.max(0, Math.floor(Number(this.game?.player?.realm) || 0));
       const rpUnlocked = typeof RealmPowers.isAnyPowerUnlocked === 'function'
         ? RealmPowers.isAnyPowerUnlocked(this.game)
-        : ((RealmPowers.getPlayerRealmIdx?.(this.game) || 0) >= 3);
+        : (realmIdx >= 3);
+      const sfUnlocked = realmIdx >= 4;
       const rKeyDesc = rpUnlocked
         ? '朝鼠标指向施放境界神通 [R]（劈山/断江/裂地/瞬步） · 坐骑骑乘/下马 [Shift+R]'
         : '召唤骑乘/下马 [R]（筑基期后 [R] 解锁境界破地形神通，[Shift+R] 骑乘）';
+      const lmbDesc = rpUnlocked
+        ? '点按智能交互/攻击 · 长按 ≥0.35s 蓄力释放筑基「青莲剑气」扫竹斩敌'
+        : '智能交互：点敌战斗 / 点树矿采伐 / 点熟田收割 / 点废墟搜刮 / 点游商交易';
       const hotkeys = [
         ['WASD / 方向键', '掌门移动 / 统筹视图漫游'],
-        ['鼠标左键', '智能交互：点敌战斗 / 点树矿采伐 / 点熟田收割 / 点废墟搜刮 / 点游商交易'],
+        ['鼠标左键', lmbDesc],
         ['鼠标右键', '剑气冲刺 / 取消建造 / 统筹视图派兵移动'],
         ['Shift (按住)', '潜行降噪：躲避魔尸侦测，触发近战偷袭暴击'],
         ['1-0 / 滚轮', '切换底部 10 格快捷栏（与背包第一行同步）；Ctrl+滚轮缩放视野'],
@@ -6602,10 +6693,11 @@ export class UIManager {
         ['F', '万象交互：大殿宝座 / 游商交易 / 搜刮废墟 / 进出矿洞 / 喂食灵兽 / 秘境传送阵'],
         ['Q (点按 / 长按)', '点按 [Q] 施放灵兽绝技 · 长按 [Q] 唤出 8 扇区慢动作快捷轮盘'],
         ['R / Shift+R', rKeyDesc],
+        ...(sfUnlocked ? [['V / Shift+V', '金丹御剑凌波 [V]（踏剑越水提速） · 打开青云灵市 [Shift+V]']] : []),
         ['T / Tab', '旋转建筑方向 [T] · 切换亲身行动 / 统筹视图 / 攻城战术框选 [Tab]'],
         ['Z / X / C', '战团军令：跟随 / 冲锋破门 / 固守防线（常规态 [C] 激活天工超频）'],
         ['B / I / K / P', '营造 / 制作 / 演化树 / 门人与军团'],
-        ['M / V / G / H / J', '星图 / 灵市 / 设置 / 万象录 / 成就墙'],
+        [sfUnlocked ? 'M / Shift+V / G / H / J' : 'M / V / G / H / J', '星图 / 灵市 / 设置 / 万象录 / 成就墙'],
         ['Space', '闪避翻滚（垂钓时收杆）'],
       ];
       const hGrid = document.createElement('div');
@@ -6904,6 +6996,32 @@ export class UIManager {
     bodyEl.appendChild(grid);
   }
 
+  // ===== v3.3.0 极简可选 FPS 与渲染后端遥测微标（默认关闭，不占主视野） =====
+  updateFpsBadge(force = false) {
+    const g = this.game;
+    const show = Boolean(g?.a11y?.showFps);
+    if (!show) {
+      if (this._fpsBadgeEl) this._fpsBadgeEl.style.display = 'none';
+      return;
+    }
+    if (!this._fpsBadgeEl) {
+      const el = document.createElement('div');
+      el.dataset.hud = 'perf-fps';
+      el.className = 'perf-fps-badge mono';
+      el.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:18;pointer-events:none;font-family:Consolas,monospace;font-size:11px;line-height:1.2;padding:3px 8px;border-radius:4px;background:rgba(20,24,32,0.84);border:1px solid rgba(255,255,255,0.10);color:#9aa6b8;letter-spacing:0.2px;';
+      document.body.appendChild(el);
+      this._fpsBadgeEl = el;
+    }
+    this._fpsBadgeEl.style.display = 'block';
+    const st = typeof g.getPerfStats === 'function'
+      ? g.getPerfStats()
+      : { fps: 60, renderMs: 0, backend: 'Canvas2D' };
+    const text = `${st.fps} FPS · ${Number(st.renderMs || 0).toFixed(1)}ms · ${st.backend}`;
+    if (force || this._fpsBadgeEl.textContent !== text) {
+      this._fpsBadgeEl.textContent = text;
+    }
+  }
+
   // ===== v2.6 按 ? 开关情境快捷键与手柄速查浮层 =====
   toggleHotkeyOverlay(forceState = null) {
     const el = document.getElementById('hotkeyOverlay');
@@ -6915,9 +7033,11 @@ export class UIManager {
     this.game.audio?.play?.('click');
     const body = document.getElementById('hotkeySheetBody');
     if (!body) return;
+    const realmIdx = Math.max(0, Math.floor(Number(this.game?.player?.realm) || 0));
     const rpUnlocked = typeof RealmPowers.isAnyPowerUnlocked === 'function'
       ? RealmPowers.isAnyPowerUnlocked(this.game)
-      : ((RealmPowers.getPlayerRealmIdx?.(this.game) || 0) >= 3);
+      : (realmIdx >= 3);
+    const sfUnlocked = realmIdx >= 4;
     const groups = [
       {
         title: '移动与视角',
@@ -6932,9 +7052,10 @@ export class UIManager {
       {
         title: '战斗 · 境界神通 · 轮盘',
         items: [
-          ['左键 / 右键', '智能攻击交互 / 剑气凌波冲刺'],
+          [rpUnlocked ? '左键 (点按/长按) · 右键' : '左键 / 右键', rpUnlocked ? '点按攻伐 · 长按 ≥0.35s 青莲剑气横斩 · 右键凌波冲刺' : '智能攻击交互 / 剑气凌波冲刺'],
           ['Q (点按 / 长按)', '点按释放灵兽绝技 · 长按唤出 8 扇区快捷轮盘'],
           [rpUnlocked ? 'R / Shift+R' : 'R', rpUnlocked ? '施放境界神通 [R]（劈山/断江/裂地） · 坐骑骑乘 [Shift+R]' : '坐骑骑乘/下马（筑基期解锁 [R] 境界神通）'],
+          ...(sfUnlocked ? [['V / Shift+V', '金丹·御剑凌波 [V]（踏剑越水提速） · 青云灵市 [Shift+V]']] : []),
           ['C (常规模式)', '激活天工超频（8秒攻速+35%·连招+50%）'],
           ['元素连招', '灼烧接雷法破甲 +40% · 回春阵接雷生护盾'],
         ],
@@ -6942,7 +7063,7 @@ export class UIManager {
       {
         title: '营造 · 卷轴 · 秘境',
         items: [
-          ['E / I / B / V', '背包 / 制作与淬炼 / 营造与产线模组 / 灵市'],
+          [sfUnlocked ? 'E / I / B / Shift+V' : 'E / I / B / V', '背包 / 制作与淬炼 / 营造与产线模组 / 灵市'],
           ['P / K / M / G', '门人军团 / 演化树 / 星图 / 设置'],
           ['F / T / Tab', '万象交互 [F] · 旋转建筑 [T] · 统筹视图 [Tab]'],
           ['H / J / ?', '万象录 [H] · 成就墙 [J] · 本快捷键浮层 [?]'],

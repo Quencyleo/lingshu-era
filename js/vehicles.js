@@ -1200,10 +1200,54 @@ function _findSafeDismountPos(world, cur) {
   return { ok: false, x: cur.x, y: cur.y };
 }
 
+const GUNNER_SEAT_ACK_TIMEOUT_MS = 5000;
+
 function _isLocalGunnerPeer(game, peerId) {
   if (!peerId || peerId === 'local') return true;
   const localId = game?.multiplayer?.playerId || game?.mp?.playerId || game?.mp?.peerId || game?.mp?.selfId || game?.multiplayer?.peerId || null;
   return !!localId && String(localId) === String(peerId);
+}
+
+// #27 统一彻底清理本机全部炮手席位引用（vehicles / player / _gunnerVehiclePeer / multiplayer），杜绝超时/拒收残留幽灵炮手态！
+export function clearLocalGunnerSeatState(game, onlyVehicleId = null) {
+  if (!game || typeof game !== 'object') return false;
+  const st = ensureVehiclesState(game);
+  const matchVid = (val) => !onlyVehicleId || !val || String(val) === String(onlyVehicleId);
+  let cleared = false;
+
+  if (st.pendingGunnerSeat && matchVid(st.pendingGunnerSeat.vehicleId)) {
+    st.pendingGunnerSeat = null;
+    cleared = true;
+  }
+  if (st.remoteGunnerSeat && matchVid(st.remoteGunnerSeat.vehicleId)) {
+    st.remoteGunnerSeat = null;
+    cleared = true;
+  }
+  if (st.gunnerVehicleId && matchVid(st.gunnerVehicleId)) {
+    st.gunnerVehicleId = null;
+    cleared = true;
+  }
+  if (game.player && matchVid(game.player.gunnerVehicleId)) {
+    if (game.player.gunnerVehicleId) cleared = true;
+    game.player.gunnerVehicleId = null;
+  }
+  if (game._gunnerVehiclePeer && matchVid(game._gunnerVehiclePeer.vehicleId)) {
+    game._gunnerVehiclePeer = null;
+    cleared = true;
+  }
+  const mpState = game.multiplayer || game.mp || null;
+  if (mpState && typeof mpState === 'object') {
+    if (mpState.pendingGunnerSeat && matchVid(mpState.pendingGunnerSeat.vehicleId)) {
+      mpState.pendingGunnerSeat = null;
+      cleared = true;
+    }
+    if (matchVid(mpState.gunnerVehicleId)) {
+      if (mpState.gunnerVehicleId || mpState.gunnerOwnerId) cleared = true;
+      mpState.gunnerVehicleId = null;
+      mpState.gunnerOwnerId = null;
+    }
+  }
+  return cleared;
 }
 
 function _isLocalVehicleAuthority(game, targetVeh, opts = {}) {
@@ -1212,11 +1256,19 @@ function _isLocalVehicleAuthority(game, targetVeh, opts = {}) {
   const st = ensureVehiclesState(game);
   // 若本机正在驾驶此车，必为该车唯一权威驾驶者
   if (st.activeVehicleId && st.activeVehicleId === targetVeh.id) return true;
-  // 若本机正作为客机炮手乘坐在远端好友的车上，绝不是权威驾驶者
-  const remoteSeat = st.remoteGunnerSeat || game._gunnerVehiclePeer || null;
+  // 若本机正作为客机炮手乘坐或待审核申请远端好友的车，绝不是权威驾驶者
   const localPeer = _getLocalOwnerPrefix(game);
-  if (remoteSeat && remoteSeat.vehicleId === targetVeh.id) {
-    const driverId = remoteSeat.driverPlayerId || remoteSeat.playerId || '';
+  const mpState = game.multiplayer || game.mp || null;
+  const remoteCandidates = [
+    st.remoteGunnerSeat,
+    game._gunnerVehiclePeer,
+    st.pendingGunnerSeat,
+    mpState?.pendingGunnerSeat,
+    mpState?.gunnerVehicleId ? { vehicleId: mpState.gunnerVehicleId, driverPlayerId: mpState.gunnerOwnerId || '' } : null,
+  ];
+  for (const rc of remoteCandidates) {
+    if (!rc || rc.vehicleId !== targetVeh.id) continue;
+    const driverId = rc.driverPlayerId || rc.playerId || '';
     if (driverId && driverId !== 'local' && driverId !== localPeer) return false;
   }
   const owner = targetVeh.ownerPeerId || _extractOwnerFromVehicleId(targetVeh.id);
@@ -1224,7 +1276,7 @@ function _isLocalVehicleAuthority(game, targetVeh, opts = {}) {
   return !!opts.authoritative;
 }
 
-// #27 客机申请登上远端队友副驾炮手位：仅记录待确认请求，绝不提前落座，必须等待房主/驾驶者返回 gunner_seat_ack！
+// #27 客机申请登上远端队友副驾炮手位：仅记录待确认请求，绝不提前落座或瞬移，必须等待房主/驾驶者返回 gunner_seat_ack！
 export function requestGunnerSeat(game, vehicleId, driverPlayerId = null, peerId = null, name = '') {
   if (!game) return { ok: false, reason: 'no_game' };
   const st = ensureVehiclesState(game);
@@ -1243,13 +1295,25 @@ export function requestGunnerSeat(game, vehicleId, driverPlayerId = null, peerId
     ? name.trim().slice(0, 24)
     : (game.player?.name || game.multiplayer?.nickname || '联机道友');
 
-  st.pendingGunnerSeat = {
+  // 申请阶段清除任何未获批残留的落座引用，确保收到正向 gunner_seat_ack 前绝对不落座！
+  clearLocalGunnerSeatState(game, vid);
+
+  const pendingObj = {
     vehicleId: vid,
     driverPlayerId: cleanDriver,
     gunnerPeerId: pid,
     gunnerName: cleanName,
     requestedAt: Date.now(),
   };
+  st.pendingGunnerSeat = pendingObj;
+  const mpState = game.multiplayer || game.mp || null;
+  if (mpState && typeof mpState === 'object') {
+    mpState.pendingGunnerSeat = {
+      vehicleId: vid,
+      driverPlayerId: cleanDriver,
+      requestedAt: pendingObj.requestedAt,
+    };
+  }
   return {
     ok: true,
     pending: true,
@@ -1313,16 +1377,14 @@ export function applyGunnerSeatAck(game, ack) {
   }
 
   st.pendingGunnerSeat = null;
+  const mpState = game.multiplayer || game.mp || null;
+  if (mpState && typeof mpState === 'object') {
+    mpState.pendingGunnerSeat = null;
+  }
 
   if (ack.accepted !== true) {
-    st.remoteGunnerSeat = null;
-    st.gunnerVehicleId = null;
-    if (game.player && (!vid || game.player.gunnerVehicleId === vid)) {
-      game.player.gunnerVehicleId = null;
-    }
-    if (game._gunnerVehiclePeer && (!vid || game._gunnerVehiclePeer.vehicleId === vid)) {
-      game._gunnerVehiclePeer = null;
-    }
+    // #27 被房主拒绝时彻底清空本机全部席位引用（含 multiplayer.gunnerVehicleId / gunnerOwnerId / pendingGunnerSeat）！
+    clearLocalGunnerSeatState(game, vid || null);
     const reasonText = ack.reason === 'gunner_occupied'
       ? `副驾炮手位已由【${ack.occupantName || '队友'}】占用`
       : '无法入座该战车副驾炮手位';
@@ -1331,6 +1393,7 @@ export function applyGunnerSeatAck(game, ack) {
   }
 
   if (!vid || FORBIDDEN_KEYS.has(vid)) {
+    clearLocalGunnerSeatState(game, null);
     return { ok: false, seated: false, reason: 'invalid_vehicle' };
   }
 
@@ -1346,11 +1409,16 @@ export function applyGunnerSeatAck(game, ack) {
   };
   st.remoteGunnerSeat = seatInfo;
   st.gunnerVehicleId = vid;
-  const mpState = game.multiplayer || game.mp || null;
   if (mpState && typeof mpState === 'object') {
     mpState.gunnerVehicleId = vid;
     mpState.gunnerOwnerId = driverId || null;
   }
+  game._gunnerVehiclePeer = {
+    vehicleId: vid,
+    playerId: driverId || null,
+    driverPlayerId: driverId || null,
+    gunnerName: seatInfo.gunnerName,
+  };
   if (game.player) {
     if (game.player.mountId) game.player.mountId = null;
     if (game.player.seatedAtPalace) game.player.seatedAtPalace = false;
@@ -1387,43 +1455,28 @@ export function reconcileGunnerSeatsOnNetworkEvent(game, activePeerIds = null, o
   }
 
   let clearedLocalRemoteSeat = false;
-  if (st.pendingGunnerSeat) {
-    const pendDriver = String(st.pendingGunnerSeat.driverPlayerId || '');
+  const mpState = game.multiplayer || game.mp || null;
+  const activePending = st.pendingGunnerSeat || mpState?.pendingGunnerSeat || null;
+  if (activePending) {
+    const pendDriver = String(activePending.driverPlayerId || '');
     if (!activeSet || (pendDriver && pendDriver !== 'local' && pendDriver !== localPeer && !activeSet.has(pendDriver))) {
       st.pendingGunnerSeat = null;
+      if (mpState && typeof mpState === 'object') mpState.pendingGunnerSeat = null;
     }
   }
 
-  const remoteSeat = st.remoteGunnerSeat || game._gunnerVehiclePeer || null;
+  const remoteSeat = st.remoteGunnerSeat
+    || game._gunnerVehiclePeer
+    || (mpState?.gunnerVehicleId ? { vehicleId: mpState.gunnerVehicleId, driverPlayerId: mpState.gunnerOwnerId || _extractOwnerFromVehicleId(mpState.gunnerVehicleId) } : null);
   if (remoteSeat) {
     const driverId = String(remoteSeat.driverPlayerId || remoteSeat.playerId || '');
     const driverGone = !activeSet || (driverId && driverId !== 'local' && driverId !== localPeer && !activeSet.has(driverId));
     if (driverGone && opts.clearLocalRemoteSeat !== false) {
-      const remVehId = remoteSeat.vehicleId;
-      st.remoteGunnerSeat = null;
-      if (game._gunnerVehiclePeer && game._gunnerVehiclePeer.vehicleId === remVehId) {
-        game._gunnerVehiclePeer = null;
-      }
-      if (st.gunnerVehicleId === remVehId) st.gunnerVehicleId = null;
-      if (game.player && game.player.gunnerVehicleId === remVehId) {
-        game.player.gunnerVehicleId = null;
-      }
-      const mpState = game.multiplayer || game.mp || null;
-      if (mpState && typeof mpState === 'object' && mpState.gunnerVehicleId === remVehId) {
-        mpState.gunnerVehicleId = null;
-        mpState.gunnerOwnerId = null;
-      }
-      clearedLocalRemoteSeat = true;
+      const remVehId = remoteSeat.vehicleId || null;
+      clearedLocalRemoteSeat = clearLocalGunnerSeatState(game, remVehId);
     }
-  } else if (!activeSet && game.player?.gunnerVehicleId && !getVehicleById(game, game.player.gunnerVehicleId)) {
-    game.player.gunnerVehicleId = null;
-    st.gunnerVehicleId = null;
-    const mpState = game.multiplayer || game.mp || null;
-    if (mpState && typeof mpState === 'object') {
-      mpState.gunnerVehicleId = null;
-      mpState.gunnerOwnerId = null;
-    }
-    clearedLocalRemoteSeat = true;
+  } else if (!activeSet && (game.player?.gunnerVehicleId || mpState?.gunnerVehicleId) && !getVehicleById(game, game.player?.gunnerVehicleId || mpState?.gunnerVehicleId)) {
+    clearedLocalRemoteSeat = clearLocalGunnerSeatState(game, null);
   }
 
   return { clearedVehicles, clearedLocalRemoteSeat };
@@ -1527,21 +1580,12 @@ export function leaveVehicleAsGunner(game, vehicleId = null, peerId = null, opts
   if (!target || !target.gunnerPeerId) {
     if (st.remoteGunnerSeat && (!vehicleId || st.remoteGunnerSeat.vehicleId === vehicleId)) {
       const remId = st.remoteGunnerSeat.vehicleId;
-      st.remoteGunnerSeat = null;
-      if (game._gunnerVehiclePeer && game._gunnerVehiclePeer.vehicleId === remId) game._gunnerVehiclePeer = null;
-      const mpState = game.multiplayer || game.mp || null;
-      if (mpState && typeof mpState === 'object' && mpState.gunnerVehicleId === remId) {
-        mpState.gunnerVehicleId = null;
-        mpState.gunnerOwnerId = null;
-      }
-      if (game.player?.gunnerVehicleId === remId) game.player.gunnerVehicleId = null;
-      if (st.gunnerVehicleId === remId) st.gunnerVehicleId = null;
+      clearLocalGunnerSeatState(game, remId);
       game.audio?.play?.('click');
       return { ok: true, left: true, remote: true, vehicleId: remId };
     }
-    if (game.player?.gunnerVehicleId && (!vehicleId || game.player.gunnerVehicleId === vehicleId)) {
-      game.player.gunnerVehicleId = null;
-      st.gunnerVehicleId = null;
+    if ((game.player?.gunnerVehicleId || game.multiplayer?.gunnerVehicleId) && (!vehicleId || game.player?.gunnerVehicleId === vehicleId || game.multiplayer?.gunnerVehicleId === vehicleId)) {
+      clearLocalGunnerSeatState(game, vehicleId || null);
     }
     return { ok: false, reason: 'not_gunner' };
   }
@@ -1592,18 +1636,26 @@ export function fireVehicleGunnerShot(game, vehicleId, angle, peerId = 'local', 
   recomputeVehicleStats(targetVeh);
   if ((targetVeh.stats?.turretCount || 0) <= 0) return { ok: false, reason: 'no_turret' };
   if (!Number.isFinite(Number(angle))) return { ok: false, reason: 'invalid_angle' };
-  if (targetVeh.gunnerPeerId && pid && String(targetVeh.gunnerPeerId) !== pid && !opts.force) {
-    return { ok: false, reason: 'not_gunner' };
-  }
-  if (opts.remote && !targetVeh.gunnerPeerId && !opts.force) {
-    return { ok: false, reason: 'no_acknowledged_gunner' };
+
+  // #28 远端炮手开火指令（无论调用方是否显式传 opts.remote）必须严格校验 targetVeh.gunnerPeerId === senderPeerId，
+  // 杜绝未获批/未入座的客机触发驾驶者开火、消耗驾驶者弹药或生成多余弹道！
+  const isRemotePeer = !!(opts.remote || (pid && !_isLocalGunnerPeer(game, pid)));
+  if (isRemotePeer && !opts.force) {
+    if (!targetVeh.gunnerPeerId) {
+      return { ok: false, reason: 'no_acknowledged_gunner', vehicleId: targetVeh.id };
+    }
+    if (!pid || String(targetVeh.gunnerPeerId) !== pid) {
+      return { ok: false, reason: 'not_gunner', vehicleId: targetVeh.id };
+    }
+  } else if (targetVeh.gunnerPeerId && pid && String(targetVeh.gunnerPeerId) !== pid && !opts.force) {
+    return { ok: false, reason: 'not_gunner', vehicleId: targetVeh.id };
   }
   if ((targetVeh.gunnerFireCd || 0) > 0 && !opts.ignoreCd) {
     return { ok: false, reason: 'cooldown', remaining: targetVeh.gunnerFireCd };
   }
 
-  // #28 无论本地还是远端已确认炮手开火，均由权威驾驶者统一核算并扣除驾驶者库存弹药或车载灵能（严禁客机扣弹或双端重复扣弹）
-  const isRemote = !!opts.remote;
+  // #28 无论本地还是远端已确认炮手开火，均由权威驾驶者统一核算并扣除驾驶者库存弹药或车载灵能（单次点击仅生成 1 发弹道！）
+  const isRemote = isRemotePeer;
   const hasAmmo = (Number(game.inv?.ammo) || 0) >= 1;
   const hasEnergy = targetVeh.energy >= 3;
   if (!hasAmmo && !hasEnergy && !game._devGodMode) {
@@ -1859,11 +1911,17 @@ export function updateVehicles(game, dt, inputOrCtx = {}) {
   // 1) 更新近地轨道「巡天仙舰」冷却与每日产出
   _updateOrbitalShip(game, st, clampedDt);
 
-  // #27 断线/重连/超时炮手席位自愈校验：杜绝离房队友永久锁死 gunnerPeerId 令自动炮塔停摆！
-  if (st.pendingGunnerSeat && Date.now() - (st.pendingGunnerSeat.requestedAt || 0) > 5000) {
-    st.pendingGunnerSeat = null;
-  }
+  // #27 断线/重连/超时炮手席位自愈校验：超时或拒收时彻底清空本机全部席位引用（gunnerVehicleId / gunnerOwnerId / pendingGunnerSeat / _gunnerVehiclePeer）！
+  const nowMs = _isStrictNum(inputOrCtx?.now) ? inputOrCtx.now : Date.now();
   const mpState = game.multiplayer || game.mp || null;
+  const vehPending = st.pendingGunnerSeat;
+  const mpPending = mpState?.pendingGunnerSeat || null;
+  const vehTimedOut = !!(vehPending && nowMs - (Number(vehPending.requestedAt) || 0) > GUNNER_SEAT_ACK_TIMEOUT_MS);
+  const mpTimedOut = !!(mpPending && nowMs - (Number(mpPending.requestedAt) || 0) > GUNNER_SEAT_ACK_TIMEOUT_MS);
+  if (vehTimedOut || mpTimedOut) {
+    const expiredVid = vehPending?.vehicleId || mpPending?.vehicleId || null;
+    clearLocalGunnerSeatState(game, expiredVid);
+  }
   if (mpState && typeof mpState === 'object') {
     if (!mpState.connected) {
       reconcileGunnerSeatsOnNetworkEvent(game, null);

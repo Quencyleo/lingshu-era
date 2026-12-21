@@ -5,8 +5,8 @@
     1. 仅打包公网部署所需的运行文件（server.py, index.html, feedback.html, css/**, js/**, assets/**, deploy/**），
        自动剔除本地 saves/、feedback/、desktop/、临时脚本与旧压缩包，并使用标准正斜杠路径确保 Linux unzip 零报错。
     2. 打包后自动读取 ZIP 校验清单，严格断言：
-       - 全部已打包文件（含 40 个核心 JS 模块）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
-       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=323，且无过期版本残留）；
+       - 全部已打包文件（含 41 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
+       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=330，且无过期版本残留）；
        - js/game.js 声明 schemaVersion: 5；
        - 无非法反斜杠路径、无泄露敏感目录。
        任一校验失败立即以非零退出码终止！
@@ -28,7 +28,7 @@ if ([string]::IsNullOrWhiteSpace($OutFile)) {
     $OutFile = Join-Path $RootDir $OutFile
 }
 
-# 若未显式指定版本，自动从工作区 index.html 解析 ?v=xxx（兜底默认 323）
+# 若未显式指定版本，自动从工作区 index.html 解析 ?v=xxx（兜底默认 330）
 if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
     $diskIndexPath = Join-Path $RootDir "index.html"
     if (Test-Path -LiteralPath $diskIndexPath -PathType Leaf) {
@@ -37,10 +37,10 @@ if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
         if ($verMatch.Success) {
             $ExpectedAssetVersion = $verMatch.Groups[1].Value
         } else {
-            $ExpectedAssetVersion = "323"
+            $ExpectedAssetVersion = "330"
         }
     } else {
-        $ExpectedAssetVersion = "323"
+        $ExpectedAssetVersion = "330"
     }
 }
 
@@ -65,6 +65,7 @@ $ExpectedCoreJsModules = @(
     "feedback.js",
     "formation.js",
     "game.js",
+    "gpuRenderer.js",
     "intro.js",
     "kinship.js",
     "landmarks.js",
@@ -88,6 +89,10 @@ $ExpectedCoreJsModules = @(
     "ui.js",
     "vehicles.js",
     "world.js"
+)
+
+$ExpectedVendorJsModules = @(
+    "vendor/pixi.min.mjs"
 )
 
 $IncludeRootFiles = @(
@@ -222,11 +227,12 @@ try {
 }
 
 # ============================================================================
-# 打包后自动解压逐文件 SHA-256 验真（字节 + 哈希 + 40 核心 JS + ?v + schemaVersion）
+# 打包后自动解压逐文件 SHA-256 验真（字节 + 哈希 + 41 核心 JS + PixiJS vendor + ?v + schemaVersion）
 # ============================================================================
 $Errors = New-Object System.Collections.Generic.List[string]
 $shaVerifiedCount = 0
 $jsVerifiedCount = 0
+$vendorVerifiedCount = 0
 
 $verifyZip = [System.IO.Compression.ZipFile]::OpenRead($OutFile)
 try {
@@ -271,7 +277,7 @@ try {
         $shaVerifiedCount++
     }
 
-    # 2. 严格校验全部 40 个核心 JS 模块存在且通过 SHA-256 校验
+    # 2. 严格校验全部 41 个核心 JS 模块及本地离线 PixiJS v8 运行时存在且通过 SHA-256 校验
     foreach ($mod in $ExpectedCoreJsModules) {
         $relKey = "js/$mod"
         $diskPath = Join-Path (Join-Path $RootDir "js") $mod
@@ -295,6 +301,31 @@ try {
             continue
         }
         $jsVerifiedCount++
+    }
+
+    foreach ($vmod in $ExpectedVendorJsModules) {
+        $relKey = "js/$vmod"
+        $diskPath = Join-Path (Join-Path $RootDir "js") ($vmod.Replace('/', '\'))
+        if (-not (Test-Path -LiteralPath $diskPath -PathType Leaf)) {
+            $Errors.Add("工作区缺失离线依赖模块: $relKey")
+            continue
+        }
+        if (-not $entryMap.ContainsKey($relKey)) {
+            $Errors.Add("ZIP 缺失离线依赖模块: $relKey")
+            continue
+        }
+        $zs = $entryMap[$relKey].Open()
+        try {
+            $zipHash = Get-StreamSha256Hex $zs
+        } finally {
+            $zs.Dispose()
+        }
+        $diskHash = Get-FileSha256Hex $diskPath
+        if ($zipHash -ne $diskHash) {
+            $Errors.Add("离线依赖模块 SHA-256 不一致 [$relKey]: ZIP=$zipHash vs 工作区=$diskHash")
+            continue
+        }
+        $vendorVerifiedCount++
     }
 
     # 3. 校验 ZIP 内 index.html 包含目标资源版本标记（且无过期版本标记残留）
@@ -344,7 +375,7 @@ Write-Host "============================================================" -Foreg
 Write-Host "  灵枢纪元：万象宗门 — 服务器发布包构建与 SHA-256 验真全绿！" -ForegroundColor Green
 Write-Host "  输出文件   : $($zipInfo.FullName)"
 Write-Host "  SHA-256    : $shaVerifiedCount / $($FilesToPack.Count) 个文件哈希 100% 一致"
-Write-Host "  核心模块   : $jsVerifiedCount / $($ExpectedCoreJsModules.Count) 个 JS 模块精确匹配"
+Write-Host "  核心模块   : $jsVerifiedCount / $($ExpectedCoreJsModules.Count) 个 JS 模块 + $vendorVerifiedCount / $($ExpectedVendorJsModules.Count) 个离线依赖精确匹配"
 Write-Host "  版本校验   : index.html ?v=$ExpectedAssetVersion | js/game.js schemaVersion: $ExpectedSchemaVersion"
 Write-Host "  压缩大小   : ${sizeKB} KB"
 Write-Host "  已自动剔除 : saves/, feedback/, desktop/, *.bat, *.ps1, *.md"

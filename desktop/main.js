@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.2.3
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.3.0
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 40 个前端 ES Module，无需 Python 运行时。
+ * - 100% 兼容全部 41 个前端 ES Module 与本地离线 PixiJS v8 WebGL2 运行时（js/vendor/pixi.min.mjs），无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
  * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
@@ -224,7 +224,8 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 40;
+const CORE_JS_MODULE_COUNT = 41;
+const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'prototype', 'constructor', 'toString', 'valueOf', 'toJSON']);
@@ -2248,6 +2249,7 @@ function startEmbeddedServer(gameRoot, savesDir) {
           game: 'LingShu Era',
           version: app.getVersion(),
           coreJsCount: CORE_JS_MODULE_COUNT,
+          vendorJsCount: VENDOR_JS_MODULES.length,
           schemaVersion: MAX_SCHEMA_VERSION,
           runtime: 'electron',
           steam: { ...steamStatus },

@@ -14,7 +14,8 @@ import * as EntitiesMod from './entities.js';
 import * as VehiclesMod from './vehicles.js';
 import * as ExpeditionsMod from './expeditions.js';
 
-const MAX_TILE_MUTATE_BATCH = 32;
+const MAX_TILE_MUTATE_BATCH = 64;
+const MAX_DEFERRED_TILE_MUTATIONS = 256;
 const TILE_MUTATE_PATCH_KEYS = Object.freeze([
   'ground', 'rock', 'resource', 'overhead', 'overheadMountain',
   'minedRockType', 'drillReserves', 'artificialRock', 'terraformed',
@@ -263,6 +264,8 @@ function clearDeferredQueues(mp) {
   mp._deferredWorldSync = null;
   if (Array.isArray(mp._deferredActions)) mp._deferredActions.length = 0;
   else mp._deferredActions = [];
+  if (Array.isArray(mp._deferredTileMutations)) mp._deferredTileMutations.length = 0;
+  else mp._deferredTileMutations = [];
 }
 
 function bumpSessionGen(game, mp) {
@@ -335,11 +338,13 @@ function createEmptyMultiplayerState(game) {
     _applyingRemote: false,
     _deferredWorldSync: null,
     _deferredActions: [],
+    _deferredTileMutations: [],
     _openedCrates: new Set(),
     _settledRiftLoot: new Set(),
     _participatedRifts: new Set(),
     _pendingRevives: new Map(),
     _riftParticipantsByRun: new Map(),
+    _riftAuthoritativeState: new Map(),
     _stashedSoloState: null,
   };
 }
@@ -684,8 +689,33 @@ export function initMultiplayer(game, opts = {}) {
   if (!(mp._participatedRifts instanceof Set)) mp._participatedRifts = new Set();
   if (!(mp._pendingRevives instanceof Map)) mp._pendingRevives = new Map();
   if (!(mp._riftParticipantsByRun instanceof Map)) mp._riftParticipantsByRun = new Map();
+  if (!(mp._riftAuthoritativeState instanceof Map)) mp._riftAuthoritativeState = new Map();
   if (mp.pendingGunnerSeat === undefined) mp.pendingGunnerSeat = null;
   if (!Array.isArray(mp._deferredActions)) mp._deferredActions = [];
+  if (!Array.isArray(mp._deferredTileMutations)) mp._deferredTileMutations = [];
+  if (!(game._settledRiftLootKeys instanceof Set)) game._settledRiftLootKeys = new Set();
+
+  // 便捷实例方法挂载（同时兼容 Multiplayer.broadcastRiftLeave(game, ...) 与 game.multiplayer.broadcastRiftLeave(game, ...)）
+  if (typeof mp.broadcastRiftLeave !== 'function') {
+    mp.broadcastRiftLeave = (gOrRunId, runIdOrReason, reason) => {
+      if (gOrRunId && typeof gOrRunId === 'object') return broadcastRiftLeave(gOrRunId, runIdOrReason, reason);
+      return broadcastRiftLeave(game, gOrRunId, runIdOrReason);
+    };
+  }
+  if (typeof mp.broadcastRiftJoin !== 'function') {
+    mp.broadcastRiftJoin = (gOrRunId, runIdOrOpts, opts) => {
+      if (gOrRunId && typeof gOrRunId === 'object') return broadcastRiftJoin(gOrRunId, runIdOrOpts, opts);
+      return broadcastRiftJoin(game, gOrRunId, runIdOrOpts);
+    };
+  }
+  if (typeof mp.broadcastTileMutation !== 'function') {
+    mp.broadcastTileMutation = (gOrTx, txOrTy, tyOrTile, tileOrOpts, opts) => {
+      if (gOrTx && typeof gOrTx === 'object' && !Array.isArray(gOrTx)) {
+        return broadcastTileMutation(gOrTx, txOrTy, tyOrTile, tileOrOpts, opts);
+      }
+      return broadcastTileMutation(game, gOrTx, txOrTy, tyOrTile, tileOrOpts);
+    };
+  }
 
   if (typeof opts?.wsBase === 'string' && opts.wsBase.trim()) {
     const candidate = opts.wsBase.trim().replace(/\/+$/, '');
@@ -722,12 +752,12 @@ export function initMultiplayer(game, opts = {}) {
     };
   }
 
-  // v3.2.3 #13：自动挂接地块权威变更回调（覆盖破岩/移山/填海/冲锋破障），防远端回放回声
+  // v3.2.3/v3.3.0 NEW P1 + #13：自动挂接地块权威变更回调（严格透传第 4 参 layer 或 opts，杜绝跨层覆盖！）
   if (typeof game.notifyTileMutation !== 'function') {
-    game.notifyTileMutation = (tx, ty, tile = null, opts = {}) => {
+    game.notifyTileMutation = (tx, ty, tile = null, optsOrLayer = {}) => {
       const st = game.multiplayer;
       if (!st || !st.connected || st._applyingRemote) return false;
-      return broadcastTileMutation(game, tx, ty, tile, opts);
+      return broadcastTileMutation(game, tx, ty, tile, optsOrLayer);
     };
   }
 
@@ -846,6 +876,7 @@ export function leaveRoom(game, opts = {}) {
   mp._participatedRifts?.clear?.();
   mp._pendingRevives?.clear?.();
   mp._riftParticipantsByRun?.clear?.();
+  mp._riftAuthoritativeState?.clear?.();
   try { VehiclesMod.reconcileGunnerSeatsOnNetworkEvent?.(game, null); } catch (_) {}
   for (const v of getLocalVehiclesArray(game)) {
     if (v && v.gunnerPeerId) {
@@ -1171,13 +1202,21 @@ function applyTileMinePatch(game, payload) {
   return false;
 }
 
+function resolveExplicitTileLayer(optsOrLayer, tile = null, fallback = 'surface') {
+  const fromOpts = (typeof optsOrLayer === 'string')
+    ? optsOrLayer
+    : (optsOrLayer && typeof optsOrLayer === 'object' ? optsOrLayer.layer : null);
+  const candidate = fromOpts || tile?._layer || tile?.layer || fallback;
+  return (typeof candidate === 'string' && ALLOWED_WORLD_LAYERS.has(candidate)) ? candidate : 'surface';
+}
+
 function buildTileMutateEntry(game, tx, ty, tile = null, layer = 'surface', reason = '') {
   const safeTx = Math.floor(Number(tx));
   const safeTy = Math.floor(Number(ty));
   if (!Number.isSafeInteger(safeTx) || !Number.isSafeInteger(safeTy)) return null;
-  const safeLayer = (typeof layer === 'string' && ALLOWED_WORLD_LAYERS.has(layer)) ? layer : 'surface';
-  const w = getWorldForLayer(game, safeLayer);
-  const tileObj = (tile && typeof tile === 'object') ? tile : WorldMod.getTile?.(w, safeTx, safeTy, false);
+  const safeLayer = resolveExplicitTileLayer(layer, tile, 'surface');
+  const w = (game?.worlds && typeof game.worlds === 'object') ? (game.worlds[safeLayer] || null) : null;
+  const tileObj = (tile && typeof tile === 'object') ? tile : (w ? WorldMod.getTile?.(w, safeTx, safeTy, false) : null);
   if (!tileObj) return null;
   const snap = typeof WorldMod.snapshotTile === 'function' ? WorldMod.snapshotTile(tileObj) : null;
   if (!snap || typeof snap !== 'object') return null;
@@ -1194,57 +1233,62 @@ function buildTileMutateEntry(game, tx, ty, tile = null, layer = 'surface', reas
   return entry;
 }
 
-// v3.2.3 #13：联机地块权威变更广播（支持单格 (game, tx, ty, tile, opts) 与批量 (game, entries, opts)）
+// v3.2.3/v3.3.0 NEW P1 + #13：联机地块权威变更广播（优先 opts.layer || tile._layer || 'surface' 严禁跨层串写，支持 >64 格自动分片不截断！）
 export function broadcastTileMutation(game, tx, ty = null, tile = null, opts = {}) {
   const mp = game?.multiplayer;
   if (!mp || !mp.connected || mp._applyingRemote) return false;
   if (Array.isArray(tx)) {
-    const batchOpts = (ty && typeof ty === 'object') ? ty : {};
-    const defaultLayer = (typeof batchOpts.layer === 'string' && ALLOWED_WORLD_LAYERS.has(batchOpts.layer))
-      ? batchOpts.layer
-      : (game?.activeLayer || 'surface');
+    const batchOpts = (typeof ty === 'string') ? { layer: ty } : ((ty && typeof ty === 'object') ? ty : {});
+    const defaultLayer = resolveExplicitTileLayer(batchOpts.layer, null, 'surface');
     const reason = sanitizeText(String(batchOpts.reason || ''), '', 32);
-    const entries = [];
+    // 按明确 layer 分组后再分片（每片 <= 64 格），彻底杜绝混层覆盖与超长截断！
+    const byLayer = new Map();
     for (const item of tx) {
       if (!item || typeof item !== 'object') continue;
+      const itemTile = item.tile || item;
+      const itemLayer = resolveExplicitTileLayer(item.layer, itemTile, defaultLayer);
       const e = buildTileMutateEntry(
         game,
         item.tx ?? item.x,
         item.ty ?? item.y,
-        item.tile || item,
-        item.layer || defaultLayer,
+        itemTile,
+        itemLayer,
         item.reason || reason
       );
-      if (e) entries.push(e);
+      if (!e) continue;
+      let bucket = byLayer.get(itemLayer);
+      if (!bucket) { bucket = []; byLayer.set(itemLayer, bucket); }
+      bucket.push(e);
     }
-    if (entries.length === 0) return false;
+    if (byLayer.size === 0) return false;
     let allOk = true;
-    for (let i = 0; i < entries.length; i += MAX_TILE_MUTATE_BATCH) {
-      const slice = entries.slice(i, i + MAX_TILE_MUTATE_BATCH);
-      const sent = broadcastAction(game, 'tile_mutate', {
-        layer: defaultLayer,
-        tiles: slice,
-        ...(reason ? { reason } : {}),
-      });
-      if (!sent) allOk = false;
+    for (const [layerKey, entries] of byLayer.entries()) {
+      for (let i = 0; i < entries.length; i += MAX_TILE_MUTATE_BATCH) {
+        const slice = entries.slice(i, i + MAX_TILE_MUTATE_BATCH);
+        const sent = broadcastAction(game, 'tile_mutate', {
+          layer: layerKey,
+          tiles: slice,
+          ...(reason ? { reason } : {}),
+        });
+        if (!sent) allOk = false;
+      }
     }
     return allOk;
   }
 
-  const safeLayer = (typeof opts?.layer === 'string' && ALLOWED_WORLD_LAYERS.has(opts.layer))
-    ? opts.layer
-    : (game?.activeLayer || 'surface');
-  const entry = buildTileMutateEntry(game, tx, ty, tile, safeLayer, opts?.reason || '');
+  const optsObj = (typeof opts === 'string') ? { layer: opts } : ((opts && typeof opts === 'object') ? opts : {});
+  const safeLayer = resolveExplicitTileLayer(optsObj.layer, tile, 'surface');
+  const entry = buildTileMutateEntry(game, tx, ty, tile, safeLayer, optsObj.reason || '');
   if (!entry) return false;
   return broadcastAction(game, 'tile_mutate', entry);
 }
 
 function applyTileMutateEntry(game, entry, defaultLayer = 'surface') {
   if (!game || !entry || typeof entry !== 'object') return false;
-  const layer = (typeof entry.layer === 'string' && ALLOWED_WORLD_LAYERS.has(entry.layer))
-    ? entry.layer
-    : (ALLOWED_WORLD_LAYERS.has(defaultLayer) ? defaultLayer : 'surface');
-  const w = getWorldForLayer(game, layer);
+  const rawLayer = (typeof entry.layer === 'string' && entry.layer) ? entry.layer : defaultLayer;
+  if (typeof rawLayer !== 'string' || !ALLOWED_WORLD_LAYERS.has(rawLayer)) return false;
+  // NEW P1 铁律：严格定向写入 game.worlds[rawLayer]，绝不回退至 activeLayer 或其他图层！
+  const w = (game.worlds && typeof game.worlds === 'object') ? (game.worlds[rawLayer] || null) : null;
   if (!w) return false;
   const rawTx = entry.tx ?? entry.x;
   const rawTy = entry.ty ?? entry.y;
@@ -1270,22 +1314,108 @@ function applyTileMutateEntry(game, entry, defaultLayer = 'surface') {
   return false;
 }
 
-function applyTileMutatePatch(game, payload) {
+function applyTileMutatePatch(game, payload, msgLayer = null) {
   if (!game || !payload || typeof payload !== 'object') return false;
-  const defaultLayer = (typeof payload.layer === 'string' && ALLOWED_WORLD_LAYERS.has(payload.layer))
+  const rawDefault = (typeof payload.layer === 'string' && payload.layer)
     ? payload.layer
-    : 'surface';
+    : ((typeof msgLayer === 'string' && msgLayer) ? msgLayer : 'surface');
+  if (!ALLOWED_WORLD_LAYERS.has(rawDefault)) return false;
   if (Array.isArray(payload.tiles)) {
     let anyApplied = false;
-    const count = Math.min(payload.tiles.length, MAX_TILE_MUTATE_BATCH);
+    const count = Math.min(payload.tiles.length, 256);
     for (let i = 0; i < count; i++) {
-      if (applyTileMutateEntry(game, payload.tiles[i], defaultLayer)) {
+      if (applyTileMutateEntry(game, payload.tiles[i], rawDefault)) {
         anyApplied = true;
       }
     }
     return anyApplied;
   }
-  return applyTileMutateEntry(game, payload, defaultLayer);
+  return applyTileMutateEntry(game, payload, rawDefault);
+}
+
+// #13 立即回放暂停期间暂存的地块变更队列（严格校验同会话代次）
+export function flushDeferredTileMutations(game) {
+  const mp = game?.multiplayer;
+  if (!mp || !Array.isArray(mp._deferredTileMutations) || mp._deferredTileMutations.length === 0) return 0;
+  const blockReason = getWorldMutationBlockReason(game);
+  if (blockReason === 'title_or_stopped' || blockReason === 'loading') {
+    mp._deferredTileMutations.length = 0;
+    return 0;
+  }
+  const queue = mp._deferredTileMutations.splice(0, mp._deferredTileMutations.length);
+  let replayed = 0;
+  const prevApplying = mp._applyingRemote;
+  mp._applyingRemote = true;
+  try {
+    for (const item of queue) {
+      if (!item || item.gen !== mp._sessionGen || !item.msg) continue;
+      const p = (item.msg.payload && typeof item.msg.payload === 'object') ? item.msg.payload : {};
+      if (!verifyActionWorldIdentity(game, mp, p)) continue;
+      if (applyTileMutatePatch(game, p, item.msg.layer || null)) {
+        replayed += 1;
+      }
+    }
+  } finally {
+    mp._applyingRemote = prevApplying;
+  }
+  return replayed;
+}
+
+// #24 共享 (runId, playerId) 秘境结算幂等键工具（与 expeditions.js 本地结算共享同一去重集合，杜绝双份奖励）
+export function makeRiftLootSettlementKey(runId, playerId = 'local') {
+  const rid = sanitizeText(String(runId || ''), '', 64);
+  if (!rid) return '';
+  const pid = sanitizeText(String(playerId || 'local'), 'local', 64) || 'local';
+  return `${rid}::${pid}`;
+}
+
+export function hasRiftLootSettled(game, runId, playerId = null) {
+  const mp = game?.multiplayer;
+  const rid = sanitizeText(String(runId || ''), '', 64);
+  if (!rid) return false;
+  const pid = sanitizeText(String(playerId || mp?.playerId || 'local'), 'local', 64) || 'local';
+  const pairKey = makeRiftLootSettlementKey(rid, pid);
+  if (mp?._settledRiftLoot instanceof Set && (mp._settledRiftLoot.has(pairKey) || mp._settledRiftLoot.has(rid))) {
+    return true;
+  }
+  if (game?._settledRiftLootKeys instanceof Set && (game._settledRiftLootKeys.has(pairKey) || game._settledRiftLootKeys.has(rid))) {
+    return true;
+  }
+  const exp = game?.expeditions;
+  if (exp && typeof exp === 'object') {
+    if (exp._settledLootKeys instanceof Set && (exp._settledLootKeys.has(pairKey) || exp._settledLootKeys.has(rid))) {
+      return true;
+    }
+    if (exp.settledLootRunId === rid || exp.lootSettledRunId === rid) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function claimRiftLootSettlement(game, runId, playerId = null) {
+  const mp = game?.multiplayer;
+  const rid = sanitizeText(String(runId || ''), '', 64);
+  if (!rid) return false;
+  const pid = sanitizeText(String(playerId || mp?.playerId || 'local'), 'local', 64) || 'local';
+  if (hasRiftLootSettled(game, rid, pid)) return false;
+  const pairKey = makeRiftLootSettlementKey(rid, pid);
+  if (mp) {
+    if (!(mp._settledRiftLoot instanceof Set)) mp._settledRiftLoot = new Set();
+    mp._settledRiftLoot.add(pairKey);
+    mp._settledRiftLoot.add(rid);
+  }
+  if (game && typeof game === 'object') {
+    if (!(game._settledRiftLootKeys instanceof Set)) game._settledRiftLootKeys = new Set();
+    game._settledRiftLootKeys.add(pairKey);
+    game._settledRiftLootKeys.add(rid);
+    if (game.expeditions && typeof game.expeditions === 'object') {
+      if (!(game.expeditions._settledLootKeys instanceof Set)) game.expeditions._settledLootKeys = new Set();
+      game.expeditions._settledLootKeys.add(pairKey);
+      game.expeditions._settledLootKeys.add(rid);
+    }
+  }
+  return true;
 }
 
 function reconcileRoomPersistentWorldState(game, mp, worldMeta) {
@@ -1502,10 +1632,21 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
 
   if (blockReason === 'paused') {
     // P0-01：暂停态下仍丢弃 enemy_hit 等破坏性战斗伤害，绝不在取消暂停后回溯扣血！
+    // #13：暂停态收到的 tile_mutate 入队 _deferredTileMutations，解停即回放绝不丢弃地形同步！
     // #26/#27：严禁丢弃 revive_complete / revive_ack / revive_progress / gunner_seat_ack / vehicle_gunner_leave 等关键握手事件！
     if (kind === 'world_sync') {
       if (!fromDeferred) {
         mp._deferredWorldSync = { gen: mp._sessionGen, msg };
+      }
+      return;
+    }
+    if (kind === 'tile_mutate') {
+      if (!fromDeferred) {
+        if (!Array.isArray(mp._deferredTileMutations)) mp._deferredTileMutations = [];
+        mp._deferredTileMutations.push({ gen: mp._sessionGen, msg });
+        if (mp._deferredTileMutations.length > MAX_DEFERRED_TILE_MUTATIONS) {
+          mp._deferredTileMutations.shift();
+        }
       }
       return;
     }
@@ -1621,7 +1762,7 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
 
     if (kind === 'tile_mutate') {
       if (!verifyActionWorldIdentity(game, mp, payload)) return;
-      applyTileMutatePatch(game, payload);
+      applyTileMutatePatch(game, payload, msg.layer || null);
       return;
     }
 
@@ -1759,35 +1900,55 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
       const rescuerId = sanitizeText(String(payload.rescuerPlayerId || payload.rescuerId || ''), '', 64);
       const revivedName = sanitizeText(String(payload.revivedName || rp?.nickname || '仙友'), '仙友', 16);
       const reviveId = sanitizeText(String(payload.reviveId || payload.requestId || ''), '', 64);
-      const accepted = payload.accepted !== undefined
-        ? !!payload.accepted
-        : (payload.ok !== undefined ? !!payload.ok : true);
+      // #26：必须显式 accepted === true（或未提供 accepted 但 ok === true），绝不将缺省/伪造/拒收当作成功！
+      const accepted = payload.accepted === true || (payload.accepted === undefined && payload.ok === true);
+      if (!revivedId) return;
+      // 发送方身份与声明的被救者必须一致（防止第三方伪造他人的复活确认）
+      if (msg.playerId && msg.playerId !== revivedId) return;
 
+      let matchedPending = false;
       if (mp._pendingRevives instanceof Map) {
-        if (reviveId) mp._pendingRevives.delete(reviveId);
-        if (revivedId) {
+        if (reviveId && mp._pendingRevives.has(reviveId)) {
+          const rec = mp._pendingRevives.get(reviveId);
+          // #26：若带有已知 reviveId，必须严格匹配其原 targetPlayerId！不匹配则整包丢弃
+          if (rec && rec.targetPlayerId && rec.targetPlayerId !== revivedId) {
+            return;
+          }
+          matchedPending = true;
+          mp._pendingRevives.delete(reviveId);
+        } else {
           for (const [k, rec] of mp._pendingRevives.entries()) {
-            if (rec && rec.targetPlayerId === revivedId) mp._pendingRevives.delete(k);
+            if (rec && rec.targetPlayerId === revivedId) {
+              matchedPending = true;
+              mp._pendingRevives.delete(k);
+            }
           }
         }
       }
 
-      if (accepted) {
-        const targetRp = revivedId ? (mp._remoteMap?.get?.(revivedId) || null) : null;
-        if (targetRp) {
-          targetRp.downed = false;
-          targetRp.downedTimer = 0;
-          targetRp.reviveProgress = 0;
-          if (targetRp.anim === 'downed') targetRp.anim = 'idle';
-          if (Number.isFinite(Number(payload.hp))) targetRp.hp = Math.max(1, Math.round(Number(payload.hp)));
+      if (!accepted) {
+        // 拒收时绝不清除远端倒地态、绝不累计救援统计或解锁成就！
+        return;
+      }
+
+      const targetRp = mp._remoteMap?.get?.(revivedId) || null;
+      if (targetRp) {
+        targetRp.downed = false;
+        targetRp.downedTimer = 0;
+        targetRp.reviveProgress = 0;
+        if (targetRp.anim === 'downed') targetRp.anim = 'idle';
+        if (Number.isFinite(Number(payload.hp))) targetRp.hp = Math.max(1, Math.round(Number(payload.hp)));
+      }
+      const isLocalRescuer = (rescuerId && rescuerId === mp.playerId) || (!rescuerId && matchedPending);
+      if (isLocalRescuer) {
+        if (game?.stats && typeof game.stats === 'object') {
+          game.stats.coopRevives = (Number(game.stats.coopRevives) || 0) + 1;
         }
-        if (!rescuerId || rescuerId === mp.playerId) {
-          playCoopSfx(game, 'revive_chime', 'heal');
-          game?.toast?.(`救援确认！仙友【${revivedName}】已重新起身参战！`, 'good');
-          game?.unlockAchievement?.('ACH_COOP_REVIVE');
-        } else {
-          playCoopSfx(game, 'revive_chime', 'coin');
-        }
+        playCoopSfx(game, 'revive_chime', 'heal');
+        game?.toast?.(`救援确认！仙友【${revivedName}】已重新起身参战！`, 'good');
+        game?.unlockAchievement?.('ACH_COOP_REVIVE');
+      } else {
+        playCoopSfx(game, 'revive_chime', 'coin');
       }
       return;
     }
@@ -1989,6 +2150,19 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
         receivedAt: Date.now(),
       };
       mp.pendingRiftInvite = invite;
+      if (!(mp._riftAuthoritativeState instanceof Map)) mp._riftAuthoritativeState = new Map();
+      const prevAuth = mp._riftAuthoritativeState.get(runId);
+      mp._riftAuthoritativeState.set(runId, {
+        runId,
+        tier: invite.tier,
+        wave: Math.max(invite.wave, Number(prevAuth?.wave || 1)),
+        maxWaves: invite.maxWaves,
+        seed: invite.seed,
+        updatedAt: Date.now(),
+      });
+      if (prevAuth && prevAuth.wave > invite.wave) {
+        invite.wave = prevAuth.wave;
+      }
       if (mp._riftParticipantsByRun instanceof Map) {
         mp._riftParticipantsByRun.set(runId, new Set(invite.participants));
       }
@@ -2015,6 +2189,26 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
         for (const pid of payload.participants) if (isSafePeerKey(pid)) set.add(pid);
       } else if (isSafePeerKey(msg.playerId)) {
         set.add(msg.playerId);
+      }
+      // #23：吸收服务端/房主随 rift_join 回传的最新权威波次，确保后加入客机绝不回退过期波次！
+      if (payload.wave !== undefined && Number.isFinite(Number(payload.wave))) {
+        const authWave = Math.max(1, Math.min(10, Math.round(Number(payload.wave))));
+        if (!(mp._riftAuthoritativeState instanceof Map)) mp._riftAuthoritativeState = new Map();
+        const prev = mp._riftAuthoritativeState.get(runId) || { runId, tier: 1, wave: 1, maxWaves: 4, seed: mp.worldSeed ?? 2026 };
+        const nextWave = Math.max(prev.wave || 1, authWave);
+        mp._riftAuthoritativeState.set(runId, {
+          ...prev,
+          ...(payload.tier !== undefined ? { tier: Math.max(1, Math.min(10, Math.round(Number(payload.tier)))) } : {}),
+          ...(payload.seed !== undefined && Number.isFinite(Number(payload.seed)) ? { seed: Math.round(Number(payload.seed)) } : {}),
+          wave: nextWave,
+          updatedAt: Date.now(),
+        });
+        if (mp.pendingRiftInvite && (mp.pendingRiftInvite.runId === runId || mp.pendingRiftInvite.riftId === runId)) {
+          mp.pendingRiftInvite.wave = Math.max(mp.pendingRiftInvite.wave || 1, nextWave);
+        }
+        if (game?.expeditions?.active && game.expeditions.runId === runId && nextWave > (Number(game.expeditions.wave) || 1)) {
+          game.expeditions.wave = nextWave;
+        }
       }
       if (rp) {
         game?.toast?.(`仙友【${rp.nickname}】已加入秘境共斗！`, 'info');
@@ -2061,6 +2255,25 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
         updatedAt: Date.now(),
       };
       mp.activeRiftSync = syncObj;
+      // #23：持续刷新房主权威波次缓存，并实时前推待接受邀请中的波次，防止客机晚点接邀时回退旧波次！
+      if (!(mp._riftAuthoritativeState instanceof Map)) mp._riftAuthoritativeState = new Map();
+      const prevAuthSync = mp._riftAuthoritativeState.get(runId);
+      const authWaveNow = Math.max(syncObj.wave || 1, Number(prevAuthSync?.wave || 1));
+      mp._riftAuthoritativeState.set(runId, {
+        runId,
+        tier: syncObj.tier,
+        wave: authWaveNow,
+        maxWaves: syncObj.maxWaves,
+        seed: syncObj.seed,
+        state: syncObj.state,
+        updatedAt: Date.now(),
+      });
+      if (mp.pendingRiftInvite && (mp.pendingRiftInvite.runId === runId || mp.pendingRiftInvite.riftId === runId)) {
+        mp.pendingRiftInvite.wave = Math.max(mp.pendingRiftInvite.wave || 1, authWaveNow);
+      }
+      if (game?.expeditions?.active && game.expeditions.runId === runId && authWaveNow > (Number(game.expeditions.wave) || 1)) {
+        game.expeditions.wave = authWaveNow;
+      }
       if (typeof game?.onCoopRiftWaveSync === 'function') {
         try { game.onCoopRiftWaveSync(syncObj, mp); } catch (_) {}
       }
@@ -2071,7 +2284,7 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
       if (!verifyActionWorldIdentity(game, mp, payload)) return;
       const runId = sanitizeText(String(payload.runId || payload.riftId || ''), '', 64);
       if (!runId) return;
-      // v3.2.3 #24：严验本机玩家真实参与了该场 runId 秘境（服务端 participants 名单 + 本地参与登记/在场校验），旁观者与半途撤离者 0 领奖！
+      // v3.2.3/v3.3.0 #24：严验本机玩家真实参与了该场 runId 秘境，并与本地结算共享 (runId, playerId) 幂等集合防双份奖励！
       const hasServerList = Array.isArray(payload.participants);
       const serverApproved = hasServerList
         ? (Boolean(mp.playerId) && payload.participants.includes(mp.playerId))
@@ -2081,9 +2294,7 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
       if (!serverApproved || !localParticipated) {
         return;
       }
-      if (!(mp._settledRiftLoot instanceof Set)) mp._settledRiftLoot = new Set();
-      if (mp._settledRiftLoot.has(runId)) return;
-      mp._settledRiftLoot.add(runId);
+      if (!claimRiftLootSettlement(game, runId, mp.playerId || 'local')) return;
 
       const tier = Math.max(1, Math.min(10, Math.round(Number(payload.tier || 1))));
       const bossName = sanitizeText(String(payload.bossName || '秘境魔将'), '秘境魔将', 24);
@@ -2304,6 +2515,9 @@ export function updateMultiplayer(game, rawDt = 0.016) {
     if (item && item.gen === mp._sessionGen && item.msg) {
       applyRemoteAction(game, mp, item.msg, true);
     }
+  }
+  if (Array.isArray(mp._deferredTileMutations) && mp._deferredTileMutations.length > 0) {
+    flushDeferredTileMutations(game);
   }
   if (Array.isArray(mp._deferredActions) && mp._deferredActions.length > 0) {
     const queue = mp._deferredActions.splice(0, mp._deferredActions.length);
@@ -2700,8 +2914,8 @@ export function broadcastRiftBossLoot(game, payload = {}) {
   if (!mp || !mp.connected) return false;
   const runId = sanitizeText(String(payload.runId || payload.riftId || mp.activeRiftSync?.runId || mp.activeRiftSync?.riftId || ''), '', 64);
   if (!runId) return false;
-  if (!(mp._settledRiftLoot instanceof Set)) mp._settledRiftLoot = new Set();
-  mp._settledRiftLoot.add(runId);
+  // #24：登记共享 (runId, playerId) 幂等结算集合，防止房主本地领完后又从广播重复领第二份！
+  claimRiftLootSettlement(game, runId, mp.playerId || 'local');
   if (!(mp._participatedRifts instanceof Set)) mp._participatedRifts = new Set();
   mp._participatedRifts.add(runId);
   const p = game?.player || {};
@@ -2723,8 +2937,28 @@ export function broadcastRiftBossLoot(game, payload = {}) {
 export function acceptPendingRiftInvite(game) {
   const mp = game?.multiplayer;
   if (!mp || !mp.pendingRiftInvite) return { ok: false, reason: 'no_invite' };
-  const invite = mp.pendingRiftInvite;
-  const runId = sanitizeText(String(invite.runId || invite.riftId || ''), '', 64);
+  const rawInvite = mp.pendingRiftInvite;
+  const runId = sanitizeText(String(rawInvite.runId || rawInvite.riftId || ''), '', 64);
+  // #23：接入房主最新权威波次（从 _riftAuthoritativeState / activeRiftSync 合并，严禁回退至过期波次！）
+  const authRec = (runId && mp._riftAuthoritativeState instanceof Map) ? mp._riftAuthoritativeState.get(runId) : null;
+  const syncRec = (runId && mp.activeRiftSync && (mp.activeRiftSync.runId === runId || mp.activeRiftSync.riftId === runId))
+    ? mp.activeRiftSync
+    : null;
+  const authWave = Math.max(
+    Math.max(1, Math.round(Number(rawInvite.wave || 1))),
+    Number(authRec?.wave || 1),
+    Number(syncRec?.wave || 1)
+  );
+  const invite = {
+    ...rawInvite,
+    runId,
+    riftId: runId,
+    tier: Math.max(1, Math.min(10, Math.round(Number(authRec?.tier ?? syncRec?.tier ?? rawInvite.tier ?? 1)))),
+    wave: authWave,
+    maxWaves: Math.max(1, Math.round(Number(authRec?.maxWaves ?? syncRec?.maxWaves ?? rawInvite.maxWaves ?? 4))),
+    seed: Math.round(Number(authRec?.seed ?? syncRec?.seed ?? rawInvite.seed ?? mp.worldSeed ?? 2026)),
+  };
+
   let joinRes = null;
   if (typeof game?.startCoopRiftFromInvite === 'function') {
     try { joinRes = game.startCoopRiftFromInvite(invite); } catch (err) { joinRes = { ok: false, reason: err?.message || 'join_error' }; }
@@ -2744,7 +2978,7 @@ export function acceptPendingRiftInvite(game) {
       seed: invite.seed,
     });
   }
-  return { ok: true, invite, runId, joinRes };
+  return { ok: true, invite, runId, wave: invite.wave, joinRes };
 }
 
 // ============================================================================

@@ -15,7 +15,8 @@
 //                                 loot_pop loot_magnet_pickup dash_whoosh crit_crunch coop_join
 //                                 combo_milestone blessing_pick chain_lightning frost_nova revive_chime rift_portal
 //                                 realm_cleave_mountain realm_shatter_ground realm_sever_river monster_lunge raider_horn
-//                           opts: { volume?: 0..2, pan?: -1..1, combo?: number, tier?: number }（可选）；亦提供 .playSfx(type, opts?) 别名
+//                                 sword_unsheath sword_flight charge_slash
+//                           opts: { volume?: 0..2, pan?: -1..1, pitch?: 0.5..2, combo?: number, tier?: number }（可选）；亦提供 .playSfx(type, opts?) 别名
 //   .startBgm() / .stopBgm()
 //   .toggleMute() -> boolean muted
 //   .setMood(mood, opts?)   mood: 'day' | 'night' | 'combat' | 'siege' | 'cavern' | 'space' | 'festival' | 'realm' | 'boss' | 'apex' | 'guardian' | 'cosmic_descent'（默认 'day'）
@@ -84,6 +85,7 @@ const TRIM = {
   loot_pop: 2.15, loot_magnet_pickup: 2.25, dash_whoosh: 2.65, crit_crunch: 1.75, coop_join: 1.35,
   combo_milestone: 1.25, blessing_pick: 1.25, chain_lightning: 1.45, frost_nova: 1.45, revive_chime: 1.3, rift_portal: 1.15,
   realm_cleave_mountain: 1.0, realm_shatter_ground: 0.95, realm_sever_river: 1.0, monster_lunge: 1.45, raider_horn: 1.25,
+  sword_unsheath: 1.35, sword_flight: 1.35, charge_slash: 1.75,
 };
 
 // 白昼：古筝和弦进行（五声度数，0 = D3）
@@ -281,6 +283,9 @@ const ALIAS = {
   sever_river: 'realm_sever_river', part_water: 'realm_sever_river', evaporate_water: 'realm_sever_river',
   lunge: 'monster_lunge', pounce: 'monster_lunge', zombie_lunge: 'monster_lunge',
   bandit_horn: 'raider_horn', rally_horn: 'raider_horn', reinforce_horn: 'raider_horn',
+  unsheath: 'sword_unsheath', sword_draw: 'sword_unsheath', draw_sword: 'sword_unsheath',
+  fly_sword: 'sword_flight', sword_glide: 'sword_flight', flying_sword_on: 'sword_flight',
+  lotus_slash: 'charge_slash', charged_slash: 'charge_slash', sword_wave: 'charge_slash',
 };
 // 每种音效最小触发间隔（毫秒），防止机枪式叠音爆音
 const THROTTLE = {
@@ -300,6 +305,7 @@ const THROTTLE = {
   loot_pop: 26, loot_magnet_pickup: 22, dash_whoosh: 55, crit_crunch: 42, coop_join: 180,
   combo_milestone: 140, blessing_pick: 160, chain_lightning: 48, frost_nova: 75, revive_chime: 220, rift_portal: 200,
   realm_cleave_mountain: 140, realm_shatter_ground: 160, realm_sever_river: 180, monster_lunge: 75, raider_horn: 260,
+  sword_unsheath: 140, sword_flight: 150, charge_slash: 95,
 };
 const CRITICAL = new Set([
   'achievement', 'boss', 'gong', 'warn', 'hurt', 'click',
@@ -313,6 +319,7 @@ const CRITICAL = new Set([
   'crit_crunch', 'coop_join',
   'combo_milestone', 'blessing_pick', 'revive_chime', 'rift_portal',
   'realm_cleave_mountain', 'realm_shatter_ground', 'realm_sever_river', 'raider_horn',
+  'sword_unsheath', 'charge_slash',
 ]);
 
 const R = (amt = 0.08) => 1 + (Math.random() - 0.5) * amt;
@@ -2457,6 +2464,13 @@ export class SoundEngine {
     return this.play(type, opts);
   }
 
+  // 解析可选递进音调倍率 opts.pitch（默认 1.0，安全钳位 0.5..2.0）
+  _pitchMult(opts) {
+    if (!opts || typeof opts !== 'object') return 1;
+    const raw = Number(opts.pitch);
+    return Number.isFinite(raw) && raw > 0 ? clamp(raw, 0.5, 2.0) : 1;
+  }
+
   // UI 点击：木珠轻叩
   _s_click(t, v, p) {
     const o = this._voice(v, p);
@@ -2465,14 +2479,15 @@ export class SoundEngine {
     this._nz(o, { t, dur: 0.02, vol: 0.02, ftype: 'highpass', f0: 4000, q: 0.7, atk: 0.001 });
   }
 
-  // 剑斩：破风啸 + 剑身金属清鸣
-  _s_sword(t, v, p) {
+  // 剑斩：破风啸 + 剑身金属清鸣（支持可选 opts.pitch）
+  _s_sword(t, v, p, opts) {
     const o = this._voice(v, p, 0.06);
-    const r = R();
-    this._nz(o, { t, dur: 0.16, vol: 0.09, ftype: 'bandpass', f0: 700 * r, fm: 3200 * r, f1: 1100, q: 1.6, atk: 0.02 });
-    this._osc(o, { type: 'sawtooth', f0: 480 * r, f1: 140, t, dur: 0.1, vol: 0.032, atk: 0.004, filter: { type: 'lowpass', f0: 2400 } });
+    const pm = this._pitchMult(opts);
+    const r = (pm !== 1 ? R(0.03) : R()) * pm;
+    this._nz(o, { t, dur: 0.16, vol: 0.09, ftype: 'bandpass', f0: clamp(700 * r, 120, 12000), fm: clamp(3200 * r, 300, 13000), f1: clamp(1100 * pm, 150, 12000), q: 1.6, atk: 0.02 });
+    this._osc(o, { type: 'sawtooth', f0: clamp(480 * r, 80, 10000), f1: clamp(140 * pm, 40, 6000), t, dur: 0.1, vol: 0.032, atk: 0.004, filter: { type: 'lowpass', f0: clamp(2400 * pm, 400, 13500) } });
     [[2630, 0.018, 0.2], [3970, 0.01, 0.13], [5210, 0.006, 0.08]].forEach(([f, a, d]) => {
-      this._osc(o, { type: 'sine', f0: f * r, t: t + 0.03, dur: d, vol: a, atk: 0.002 });
+      this._osc(o, { type: 'sine', f0: clamp(f * r, 120, 13500), t: t + 0.03, dur: d, vol: a, atk: 0.002 });
     });
   }
 
@@ -2497,14 +2512,16 @@ export class SoundEngine {
     this._nz(o, { t, dur: 0.25, vol: 0.018, ftype: 'highpass', f0: 6000, q: 0.5, atk: 0.04 });
   }
 
-  // 采矿：镐击闷响 + 晶石非谐波清鸣
-  _s_mine(t, v, p) {
+  // 采矿：镐击闷响 + 晶石非谐波清鸣（支持 opts.pitch 递升手感：如 0.85 → 1.38 越敲越脆！）
+  _s_mine(t, v, p, opts) {
     const o = this._voice(v, p, 0.15);
-    this._osc(o, { type: 'triangle', f0: 320 * R(), f1: 110, t, dur: 0.08, vol: 0.07, atk: 0.001 });
-    this._nz(o, { t, dur: 0.04, vol: 0.07, ftype: 'bandpass', f0: 3000, q: 1.5, atk: 0.001 });
-    const b = 1650 * R(0.14);
+    const pm = this._pitchMult(opts);
+    const r = (pm !== 1 ? R(0.03) : R()) * pm;
+    this._osc(o, { type: 'triangle', f0: clamp(320 * r, 80, 10000), f1: clamp(110 * pm, 40, 4000), t, dur: 0.08, vol: 0.07, atk: 0.001 });
+    this._nz(o, { t, dur: 0.04, vol: 0.07, ftype: 'bandpass', f0: clamp(3000 * pm, 600, 13000), q: 1.5, atk: 0.001 });
+    const b = 1650 * (pm !== 1 ? R(0.03) : R(0.14)) * pm;
     [[1, 0.03, 0.45], [1.51, 0.018, 0.32], [2.37, 0.012, 0.22], [3.11, 0.006, 0.15]].forEach(([m, a, d]) => {
-      this._osc(o, { type: 'sine', f0: b * m, t: t + 0.004, dur: d, vol: a, atk: 0.001 });
+      this._osc(o, { type: 'sine', f0: clamp(b * m, 120, 13500), t: t + 0.004, dur: d, vol: a, atk: 0.001 });
     });
   }
 
@@ -2517,13 +2534,14 @@ export class SoundEngine {
     this._osc(o, { type: 'sine', f0: 1760, t: t + 0.12, dur: 0.2, vol: 0.012, atk: 0.002 });
   }
 
-  // 命中：闷击 + 撕裂 + 皮肉噪声
-  _s_hit(t, v, p) {
+  // 命中：闷击 + 撕裂 + 皮肉噪声（支持可选 opts.pitch）
+  _s_hit(t, v, p, opts) {
     const o = this._voice(v, p);
-    const r = R(0.12);
-    this._osc(o, { type: 'sine', f0: 170 * r, f1: 50, t, dur: 0.14, vol: 0.1, atk: 0.001 });
-    this._osc(o, { type: 'sawtooth', f0: 160 * r, f1: 55, t, dur: 0.1, vol: 0.04, atk: 0.002, filter: { type: 'lowpass', f0: 1600, f1: 400 } });
-    this._nz(o, { t, dur: 0.07, vol: 0.08, ftype: 'bandpass', f0: 1200, f1: 400, q: 1.2, atk: 0.001 });
+    const pm = this._pitchMult(opts);
+    const r = (pm !== 1 ? R(0.04) : R(0.12)) * pm;
+    this._osc(o, { type: 'sine', f0: clamp(170 * r, 45, 4000), f1: clamp(50 * pm, 28, 1200), t, dur: 0.14, vol: 0.1, atk: 0.001 });
+    this._osc(o, { type: 'sawtooth', f0: clamp(160 * r, 45, 4000), f1: clamp(55 * pm, 28, 1200), t, dur: 0.1, vol: 0.04, atk: 0.002, filter: { type: 'lowpass', f0: clamp(1600 * pm, 300, 12000), f1: clamp(400 * pm, 120, 6000) } });
+    this._nz(o, { t, dur: 0.07, vol: 0.08, ftype: 'bandpass', f0: clamp(1200 * pm, 300, 11000), f1: clamp(400 * pm, 120, 6000), q: 1.2, atk: 0.001 });
   }
 
   // 受伤：沉闷撞击 + 喉音共鸣 + 刺痛不协和
@@ -2601,16 +2619,17 @@ export class SoundEngine {
     this._nz(o, { t: t + 0.065, dur: 0.05, vol: 0.012, ftype: 'highpass', f0: 7000, q: 0.5, atk: 0.001 });
   }
 
-  // 伐木：斧刃切入 + 木干共振 + 低频闷震 + 木屑
-  _s_chop(t, v, p) {
+  // 伐木：斧刃切入 + 木干共振 + 低频闷震 + 木屑（支持可选 opts.pitch 递升砍伐手感）
+  _s_chop(t, v, p, opts) {
     const o = this._voice(v, p, 0.1);
-    const r = R(0.12);
-    this._nz(o, { t, dur: 0.035, vol: 0.09, ftype: 'bandpass', f0: 2200 * r, q: 2.5, atk: 0.001 });
-    this._osc(o, { type: 'triangle', f0: 210 * r, f1: 175 * r, t, dur: 0.18, vol: 0.08, atk: 0.002 });
-    this._osc(o, { type: 'sine', f0: 470 * r, f1: 430 * r, t, dur: 0.12, vol: 0.045, atk: 0.002 });
-    this._osc(o, { type: 'sine', f0: 920 * r, t, dur: 0.06, vol: 0.02, atk: 0.001 });
-    this._osc(o, { type: 'sine', f0: 95, f1: 60, t, dur: 0.1, vol: 0.07, atk: 0.001 });
-    this._nz(o, { t: t + 0.02, dur: 0.06, vol: 0.02, ftype: 'highpass', f0: 3000, q: 0.6, atk: 0.003 });
+    const pm = this._pitchMult(opts);
+    const r = (pm !== 1 ? R(0.03) : R(0.12)) * pm;
+    this._nz(o, { t, dur: 0.035, vol: 0.09, ftype: 'bandpass', f0: clamp(2200 * r, 450, 12500), q: 2.5, atk: 0.001 });
+    this._osc(o, { type: 'triangle', f0: clamp(210 * r, 55, 6000), f1: clamp(175 * r, 45, 5000), t, dur: 0.18, vol: 0.08, atk: 0.002 });
+    this._osc(o, { type: 'sine', f0: clamp(470 * r, 100, 9000), f1: clamp(430 * r, 90, 8500), t, dur: 0.12, vol: 0.045, atk: 0.002 });
+    this._osc(o, { type: 'sine', f0: clamp(920 * r, 180, 12000), t, dur: 0.06, vol: 0.02, atk: 0.001 });
+    this._osc(o, { type: 'sine', f0: clamp(95 * pm, 36, 2000), f1: clamp(60 * pm, 28, 1200), t, dur: 0.1, vol: 0.07, atk: 0.001 });
+    this._nz(o, { t: t + 0.02, dur: 0.06, vol: 0.02, ftype: 'highpass', f0: clamp(3000 * pm, 900, 13000), q: 0.6, atk: 0.003 });
   }
 
   // 播种：松土轻拍 + 嫩芽灵光
@@ -3259,36 +3278,39 @@ export class SoundEngine {
     });
   }
 
-  // 凿花岗岩：厚重钝响（低频闷砸 + 沉重石屑，无金属尾鸣）
-  _s_mine_granite(t, v, p) {
+  // 凿花岗岩：厚重钝响（低频闷砸 + 沉重石屑，支持 opts.pitch 递升敲岩反馈）
+  _s_mine_granite(t, v, p, opts) {
     const o = this._voice(v, p, 0.09);
-    const r = R(0.12);
-    this._osc(o, { type: 'sine', f0: 148 * r, f1: 50, t, dur: 0.12, vol: 0.095, atk: 0.001 });
-    this._osc(o, { type: 'triangle', f0: 215 * r, f1: 82, t, dur: 0.095, vol: 0.068, atk: 0.001, filter: { type: 'lowpass', f0: 720, q: 0.8 } });
-    this._nz(o, { t, dur: 0.075, vol: 0.078, ftype: 'bandpass', f0: 680 * r, f1: 240, q: 1.1, atk: 0.001 });
-    this._nz(o, { t: t + 0.008, dur: 0.11, vol: 0.042, ftype: 'lowpass', f0: 420, f1: 140, q: 0.7, atk: 0.004, brown: true });
-    this._nz(o, { t: t + 0.02, dur: 0.028, vol: 0.026, ftype: 'bandpass', f0: 1120 * r, q: 2.0, atk: 0.001 });
+    const pm = this._pitchMult(opts);
+    const r = (pm !== 1 ? R(0.03) : R(0.12)) * pm;
+    this._osc(o, { type: 'sine', f0: clamp(148 * r, 45, 4000), f1: clamp(50 * pm, 28, 1500), t, dur: 0.12, vol: 0.095, atk: 0.001 });
+    this._osc(o, { type: 'triangle', f0: clamp(215 * r, 60, 5000), f1: clamp(82 * pm, 34, 2200), t, dur: 0.095, vol: 0.068, atk: 0.001, filter: { type: 'lowpass', f0: clamp(720 * pm, 220, 8000), q: 0.8 } });
+    this._nz(o, { t, dur: 0.075, vol: 0.078, ftype: 'bandpass', f0: clamp(680 * r, 180, 9000), f1: clamp(240 * pm, 90, 4000), q: 1.1, atk: 0.001 });
+    this._nz(o, { t: t + 0.008, dur: 0.11, vol: 0.042, ftype: 'lowpass', f0: clamp(420 * pm, 140, 5000), f1: clamp(140 * pm, 60, 2200), q: 0.7, atk: 0.004, brown: true });
+    this._nz(o, { t: t + 0.02, dur: 0.028, vol: 0.026, ftype: 'bandpass', f0: clamp(1120 * r, 300, 11000), q: 2.0, atk: 0.001 });
   }
 
-  // 凿页岩：脆裂层断（干脆片石崩裂 + 错落层片剥落声）
-  _s_mine_slate(t, v, p) {
+  // 凿页岩：脆裂层断（干脆片石崩裂 + 错落层片剥落声，支持 opts.pitch 递升）
+  _s_mine_slate(t, v, p, opts) {
     const o = this._voice(v, p, 0.12);
-    const r = R(0.14);
+    const pm = this._pitchMult(opts);
+    const r = (pm !== 1 ? R(0.03) : R(0.14)) * pm;
     // 主干脆裂
-    this._osc(o, { type: 'triangle', f0: 420 * r, f1: 175 * r, t, dur: 0.058, vol: 0.082, atk: 0.001 });
-    this._nz(o, { t, dur: 0.036, vol: 0.11, ftype: 'bandpass', f0: 2450 * r, f1: 1300, q: 1.8, atk: 0.001 });
+    this._osc(o, { type: 'triangle', f0: clamp(420 * r, 100, 9000), f1: clamp(175 * r, 60, 4500), t, dur: 0.058, vol: 0.082, atk: 0.001 });
+    this._nz(o, { t, dur: 0.036, vol: 0.11, ftype: 'bandpass', f0: clamp(2450 * r, 500, 12800), f1: clamp(1300 * pm, 300, 10000), q: 1.8, atk: 0.001 });
     // 两道错落层岩崩片声
-    this._nz(this._pan(o, clamp(p - 0.22, -0.9, 0.9)), { t: t + 0.022, dur: 0.026, vol: 0.075, ftype: 'bandpass', f0: 1850 * r, q: 2.2, atk: 0.001 });
-    this._nz(this._pan(o, clamp(p + 0.24, -0.9, 0.9)), { t: t + 0.048, dur: 0.03, vol: 0.062, ftype: 'bandpass', f0: 2950 * r, q: 2.1, atk: 0.001 });
-    this._nz(o, { t: t + 0.015, dur: 0.095, vol: 0.028, ftype: 'highpass', f0: 2100, q: 0.7, atk: 0.003 });
+    this._nz(this._pan(o, clamp(p - 0.22, -0.9, 0.9)), { t: t + 0.022, dur: 0.026, vol: 0.075, ftype: 'bandpass', f0: clamp(1850 * r, 450, 12500), q: 2.2, atk: 0.001 });
+    this._nz(this._pan(o, clamp(p + 0.24, -0.9, 0.9)), { t: t + 0.048, dur: 0.03, vol: 0.062, ftype: 'bandpass', f0: clamp(2950 * r, 650, 13000), q: 2.1, atk: 0.001 });
+    this._nz(o, { t: t + 0.015, dur: 0.095, vol: 0.028, ftype: 'highpass', f0: clamp(2100 * pm, 700, 12000), q: 0.7, atk: 0.003 });
   }
 
-  // 凿铜矿：清脆铜鸣（利落镐击 + 温润赤铜金属泛音列）
-  _s_mine_copper(t, v, p) {
+  // 凿铜矿：清脆铜鸣（利落镐击 + 温润赤铜金属泛音列，支持 opts.pitch 递升）
+  _s_mine_copper(t, v, p, opts) {
     const o = this._voice(v, p, 0.18, 0.08);
-    const r = R(0.1);
-    this._osc(o, { type: 'triangle', f0: 290 * r, f1: 112, t, dur: 0.068, vol: 0.065, atk: 0.001 });
-    this._nz(o, { t, dur: 0.025, vol: 0.072, ftype: 'highpass', f0: 3100, q: 0.8, atk: 0.001 });
+    const pm = this._pitchMult(opts);
+    const r = (pm !== 1 ? R(0.03) : R(0.1)) * pm;
+    this._osc(o, { type: 'triangle', f0: clamp(290 * r, 80, 7000), f1: clamp(112 * pm, 42, 3200), t, dur: 0.068, vol: 0.065, atk: 0.001 });
+    this._nz(o, { t, dur: 0.025, vol: 0.072, ftype: 'highpass', f0: clamp(3100 * pm, 900, 13000), q: 0.8, atk: 0.001 });
     // 清脆赤铜金属共鸣簇
     [
       [1180, 0.038, 0.38],
@@ -3296,16 +3318,18 @@ export class SoundEngine {
       [2890, 0.016, 0.21],
       [4120, 0.009, 0.14],
     ].forEach(([f, a, d]) => {
-      this._osc(o, { type: 'sine', f0: f * r, f1: f * 0.996 * r, t: t + 0.002, dur: d, vol: a, atk: 0.001 });
+      const ff = clamp(f * r, 120, 13500);
+      this._osc(o, { type: 'sine', f0: ff, f1: ff * 0.996, t: t + 0.002, dur: d, vol: a, atk: 0.001 });
     });
   }
 
-  // 凿晶脉：晶脉泛音（清透琉璃敲击 + 五声高晶泛音微光 + 碎晶跌落）
-  _s_mine_crystal(t, v, p) {
+  // 凿晶脉：晶脉泛音（清透琉璃敲击 + 五声高晶泛音微光 + 碎晶跌落，支持 opts.pitch 递升）
+  _s_mine_crystal(t, v, p, opts) {
     const o = this._voice(v, p, 0.28, 0.22);
-    const r = R(0.08);
-    this._osc(o, { type: 'sine', f0: 460 * r, f1: 190, t, dur: 0.055, vol: 0.042, atk: 0.001 });
-    this._nz(o, { t, dur: 0.02, vol: 0.048, ftype: 'highpass', f0: 4500, q: 0.8, atk: 0.001 });
+    const pm = this._pitchMult(opts);
+    const r = (pm !== 1 ? R(0.025) : R(0.08)) * pm;
+    this._osc(o, { type: 'sine', f0: clamp(460 * r, 120, 9000), f1: clamp(190 * pm, 65, 4200), t, dur: 0.055, vol: 0.042, atk: 0.001 });
+    this._nz(o, { t, dur: 0.02, vol: 0.048, ftype: 'highpass', f0: clamp(4500 * pm, 1200, 13500), q: 0.8, atk: 0.001 });
     // 晶脉空灵泛音列（带轻拍频闪耀）
     [
       [1760, 0.034, 0.58],
@@ -3314,11 +3338,11 @@ export class SoundEngine {
       [3520, 0.015, 0.34],
       [5274, 0.008, 0.22],
     ].forEach(([f, a, d]) => {
-      this._osc(o, { type: 'sine', f0: f * r, t: t + 0.003, dur: d, vol: a, atk: 0.001 });
+      this._osc(o, { type: 'sine', f0: clamp(f * r, 150, 13500), t: t + 0.003, dur: d, vol: a, atk: 0.001 });
     });
     // 两粒碎晶星光回响
-    this._osc(this._pan(o, clamp(p - 0.3, -0.9, 0.9)), { type: 'sine', f0: 3951 * r, t: t + 0.045, dur: 0.18, vol: 0.012, atk: 0.002 });
-    this._osc(this._pan(o, clamp(p + 0.3, -0.9, 0.9)), { type: 'sine', f0: 4698 * r, t: t + 0.095, dur: 0.16, vol: 0.01, atk: 0.002 });
+    this._osc(this._pan(o, clamp(p - 0.3, -0.9, 0.9)), { type: 'sine', f0: clamp(3951 * r, 240, 13500), t: t + 0.045, dur: 0.18, vol: 0.012, atk: 0.002 });
+    this._osc(this._pan(o, clamp(p + 0.3, -0.9, 0.9)), { type: 'sine', f0: clamp(4698 * r, 240, 13500), t: t + 0.095, dur: 0.16, vol: 0.01, atk: 0.002 });
   }
 
   // 凿穿山腹洞厅：落石崩塌 → 空谷幽风洞厅回声 → 清脆暗泉水滴与玉磬发现和弦
@@ -4013,5 +4037,78 @@ export class SoundEngine {
     this._brass(349.23 * r, 0.072, 0.84, t2, o, { atk: 0.04, rel: 0.28, scoop: true, fall: 0.955, bright: true, sub: true, q: 2.4 });
     this._brass(523.25 * r, 0.028, 0.74, t2 + 0.02, o, { atk: 0.05, rel: 0.26, fall: 0.955, bright: true });
     this._nz(o, { t: t2, dur: 0.65, vol: 0.032, ftype: 'bandpass', f0: 1380, f1: 920, q: 2.4, atk: 0.03 });
+  }
+
+  // 元婴断江 0.16s 清越拔剑金属颤音：玉鞘锐擦 → 护手铿然锁音 → 龙吟清越金属双频颤鸣
+  _s_sword_unsheath(t, v, p) {
+    const o = this._voice(v, p, 0.36, 0.24);
+    const r = R(0.04);
+    this._duck(0.62, 0.48);
+    // 1. 0.00..0.15s 剑刃出鞘清冽金属摩擦锐啸
+    this._nz(o, { t, dur: 0.155, vol: 0.088, ftype: 'bandpass', f0: 2150 * r, f1: 7200 * r, q: 4.2, atk: 0.012 });
+    this._nz(o, { t, dur: 0.15, vol: 0.045, ftype: 'highpass', f0: 4600, q: 0.9, atk: 0.018 });
+    this._osc(o, { type: 'sawtooth', f0: 1320 * r, f1: 4180 * r, t, dur: 0.135, vol: 0.028, atk: 0.012, filter: { type: 'highpass', f0: 2600, q: 1.2 } });
+    // 2. 0.11s 剑锷脱鞘「铿！」清脆锁音
+    this._osc(o, { type: 'triangle', f0: 2960 * r, f1: 1240 * r, t: t + 0.105, dur: 0.026, vol: 0.044, atk: 0.001 });
+    this._nz(o, { t: t + 0.105, dur: 0.018, vol: 0.052, ftype: 'highpass', f0: 5200, q: 1.0, atk: 0.001 });
+    // 3. 0.03..0.68s 清越龙吟剑身金属颤音（微拍频双泛音列营造真实钢刃颤振）
+    [
+      [1760.0, 0.044, 0.68, -0.18],
+      [1768.5, 0.032, 0.64, 0.18],
+      [2637.0, 0.03, 0.54, -0.28],
+      [2647.5, 0.02, 0.5, 0.28],
+      [3520.0, 0.018, 0.42, 0],
+      [4698.6, 0.011, 0.3, -0.22],
+      [5873.3, 0.007, 0.22, 0.22],
+    ].forEach(([f, a, d, panOff]) => {
+      const po = this._pan(o, clamp(p + panOff, -0.9, 0.9));
+      this._osc(po, { type: 'sine', f0: f * r, f1: f * 0.997 * r, t: t + 0.035, dur: d, vol: a, atk: 0.065 });
+    });
+  }
+
+  // 金丹御剑凌波清风剑鸣：飞剑出鞘腾空滑音 + 立体声山间清风掠袖 + 青玉剑身清鸣
+  _s_sword_flight(t, v, p) {
+    const o = this._voice(v, p, 0.34, 0.26);
+    const r = R(0.05);
+    // 1. 飞剑腾空御气双五度上扬共鸣（D5→A5 & A5→D6）
+    this._osc(o, { type: 'sine', f0: 587.33 * r, f1: 880.0 * r, glide: 0.22, t, dur: 0.78, vol: 0.052, atk: 0.035, hold: 0.16 });
+    this._osc(o, { type: 'sine', f0: 590.0 * r, f1: 884.0 * r, glide: 0.22, t: t + 0.01, dur: 0.72, vol: 0.024, atk: 0.04, hold: 0.14 });
+    this._osc(o, { type: 'triangle', f0: 880.0 * r, f1: 1174.66 * r, glide: 0.24, t: t + 0.03, dur: 0.68, vol: 0.028, atk: 0.04, filter: { type: 'lowpass', f0: 3600, f1: 1800 } });
+    // 2. 立体声清风掠空拂袖气流
+    const pL = this._pan(o, clamp(p - 0.36, -0.9, 0.9));
+    const pR = this._pan(o, clamp(p + 0.36, -0.9, 0.9));
+    this._nz(pL, { t, dur: 0.74, vol: 0.068, ftype: 'bandpass', f0: 460 * r, fm: 2550, f1: 1120, q: 1.7, atk: 0.07 });
+    this._nz(pR, { t: t + 0.04, dur: 0.7, vol: 0.058, ftype: 'bandpass', f0: 620 * r, fm: 2950, f1: 1320, q: 1.8, atk: 0.08 });
+    // 3. 青玉飞剑稳态轻鸣泛音
+    [
+      [1760.0, 0.026, 0.62, -0.25],
+      [2637.0, 0.018, 0.48, 0.25],
+      [3520.0, 0.01, 0.36, 0],
+    ].forEach(([f, a, d, panOff]) => {
+      this._osc(this._pan(o, clamp(p + panOff, -0.9, 0.9)), { type: 'sine', f0: f * r, t: t + 0.06, dur: d, vol: a, atk: 0.018 });
+    });
+  }
+
+  // 筑基蓄力青莲剑气破空斩：厚重气浪重斩 + 宽幅弯月裂空嘶啸 + 青莲五声剑鸣横扫立体声
+  _s_charge_slash(t, v, p) {
+    const o = this._voice(v, p, 0.3, 0.18);
+    const r = R(0.06);
+    // 1. 0.00s 剑气出刃重击气浪 + 锯齿弯月斩波
+    this._osc(o, { type: 'sine', f0: 225 * r, f1: 48, t, dur: 0.24, vol: 0.155, atk: 0.001 });
+    this._osc(o, { type: 'sawtooth', f0: 587.33 * r, f1: 196 * r, t, dur: 0.25, vol: 0.058, atk: 0.002, filter: { type: 'lowpass', f0: 3400, f1: 420 } });
+    // 2. 破空宽幅气刃撕裂噪声
+    this._nz(o, { t, dur: 0.29, vol: 0.135, ftype: 'bandpass', f0: 640 * r, fm: 3950 * r, f1: 860, q: 1.3, atk: 0.005 });
+    this._nz(o, { t, dur: 0.082, vol: 0.088, ftype: 'highpass', f0: 3100, q: 0.8, atk: 0.001 });
+    // 3. 青莲五声剑鸣自左向右横扫扇面（呼应宽幅青玉弯月剑气！）
+    [
+      [1174.66, 0.036, 0.38, 0.004, -0.45],
+      [1760.0, 0.03, 0.34, 0.022, -0.18],
+      [2349.32, 0.024, 0.3, 0.042, 0.12],
+      [3520.0, 0.016, 0.24, 0.062, 0.38],
+      [4698.6, 0.01, 0.18, 0.08, 0.52],
+    ].forEach(([f, a, d, off, panOff]) => {
+      const po = this._pan(o, clamp(p + panOff, -0.9, 0.9));
+      this._osc(po, { type: 'sine', f0: f * r, f1: f * 0.985 * r, t: t + off, dur: d, vol: a, atk: 0.002 });
+    });
   }
 }

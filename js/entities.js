@@ -33,6 +33,234 @@ function setHitStop(game, sec) {
   game.hitStopTimer = next;
 }
 
+const SWAYABLE_FLORA_TYPES = new Set([
+  'bamboo', 'pine', 'tree', 'oak', 'spirit_tree', 'berry_bush', 'wild_herb', 'wild_mushroom', 'bush',
+]);
+const FELLABLE_TREE_TYPES = new Set(['bamboo', 'pine', 'tree', 'oak', 'spirit_tree']);
+const HEARTH_BUILDING_IDS = new Set(['campfire', 'furnace', 'smelter', 'spirit_furnace']);
+const SWORD_FLIGHT_LOW_BUILDINGS = new Set([
+  'wood_wall', 'fence', 'palisade', 'wood_gate', 'bamboo_wall', 'barricade',
+  'spike_trap', 'belt', 'road', 'bridge', 'auto_door', 'lamp', 'spirit_lamp', 'campfire',
+]);
+
+// =========================================================================
+// v3.3.0 活体物理世界引擎：草木弹性拨动 / 定向倾倒树干 / 动态天气生态（灵雨自动润田 + 雷雨夜劈岩落灵石）
+// =========================================================================
+export function nudgeTileSway(game, world, x, y, vx = 0, vy = 0, strength = 1.0) {
+  if (!game || !world || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const tx = Math.floor(x / TILE_SIZE);
+  const ty = Math.floor(y / TILE_SIZE);
+  const tile = getTile(world, tx, ty, false);
+  if (!tile) return false;
+  const resType = tile.resource?.type || '';
+  const hasFlora = SWAYABLE_FLORA_TYPES.has(resType);
+  const hasCrop = Boolean(tile.crop);
+  const isGrass = !tile.building && !tile.rock && tile.ground === 'grass';
+  if (!hasFlora && !hasCrop && !isGrass) return false;
+
+  const dir = Math.abs(vx) >= 1 ? Math.sign(vx) : (Math.abs(vy) >= 1 ? Math.sign(vy) : ((tx + ty) % 2 === 0 ? 1 : -1));
+  const impulse = (hasCrop || resType === 'berry_bush' || resType === 'wild_herb' || resType === 'wild_mushroom')
+    ? 3.8
+    : (hasFlora ? 2.6 : 1.5);
+  tile._swayAngle = Number.isFinite(tile._swayAngle) ? tile._swayAngle : 0;
+  tile._swayVel = Math.max(-7.5, Math.min(7.5, (Number(tile._swayVel) || 0) + dir * impulse * strength));
+  if (!(game._swayingTiles instanceof Set)) game._swayingTiles = new Set();
+  if (game._swayingTiles.size < 96 || game._swayingTiles.has(tile)) {
+    game._swayingTiles.add(tile);
+  }
+  return true;
+}
+
+export function updateFoliageSway(game, dt) {
+  if (!game || !(game._swayingTiles instanceof Set) || game._swayingTiles.size === 0) return;
+  const safeDt = Math.max(0.001, Math.min(0.1, Number(dt) || 0.016));
+  const simStamp = typeof game.simElapsed === 'number' ? game.simElapsed : null;
+  if (simStamp !== null && game._lastSwaySimStamp === simStamp) return;
+  if (simStamp !== null) game._lastSwaySimStamp = simStamp;
+
+  for (const tile of Array.from(game._swayingTiles)) {
+    if (!tile) {
+      game._swayingTiles.delete(tile);
+      continue;
+    }
+    const ang = Number(tile._swayAngle) || 0;
+    const vel = Number(tile._swayVel) || 0;
+    const accel = -28 * ang - 6.2 * vel;
+    const nextVel = vel + accel * safeDt;
+    const nextAng = Math.max(-0.48, Math.min(0.48, ang + nextVel * safeDt));
+    if (tile._chopShake > 0) tile._chopShake = Math.max(0, tile._chopShake - safeDt);
+    if (Math.abs(nextAng) < 0.002 && Math.abs(nextVel) < 0.002 && !(tile._chopShake > 0)) {
+      tile._swayAngle = 0;
+      tile._swayVel = 0;
+      game._swayingTiles.delete(tile);
+    } else {
+      tile._swayAngle = nextAng;
+      tile._swayVel = nextVel;
+    }
+  }
+}
+
+export function updateFallingTrees(game, dt) {
+  if (!game || !Array.isArray(game.fallingTrees) || game.fallingTrees.length === 0) return;
+  const safeDt = Math.max(0.001, Math.min(0.1, Number(dt) || 0.016));
+  const simStamp = typeof game.simElapsed === 'number' ? game.simElapsed : null;
+  if (simStamp !== null && game._lastFallTreeSimStamp === simStamp) return;
+  if (simStamp !== null) game._lastFallTreeSimStamp = simStamp;
+
+  for (let i = game.fallingTrees.length - 1; i >= 0; i--) {
+    const ft = game.fallingTrees[i];
+    if (!ft) { game.fallingTrees.splice(i, 1); continue; }
+    ft.life = Math.max(0, (Number(ft.life) || 0) - safeDt);
+    const maxL = Math.max(0.1, Number(ft.maxLife) || 0.72);
+    ft.progress = Math.max(0, Math.min(1, 1 - ft.life / maxL));
+    const fallPhase = Math.min(1, ft.progress / 0.72);
+    const targetAng = Number.isFinite(ft.targetAngle) ? ft.targetAngle : (1.48 * (ft.dir || 1));
+    ft.angle = targetAng * (fallPhase * fallPhase);
+    if (fallPhase >= 1 && !ft.impactDone) {
+      ft.impactDone = true;
+      const tipX = ft.x + (ft.dir || 1) * 26;
+      const tipY = ft.y + 4;
+      game.spawnParticles?.(tipX, tipY, ft.leafColor || '#4b6c4f', 10, { gravity: 180, vyBias: -95, flutter: true });
+      game.spawnParticles?.(tipX, tipY + 2, '#c69c6d', 4, { gravity: 240, vyBias: -60 });
+      game.addScreenShake?.(1.4);
+    }
+    ft.alpha = ft.progress > 0.72 ? Math.max(0, 1 - (ft.progress - 0.72) / 0.28) : 1;
+    if (ft.life <= 0) {
+      game.fallingTrees.splice(i, 1);
+    }
+  }
+}
+
+export function triggerWildCliffLightning(game, opts = {}) {
+  if (!game || (game.activeLayer || 'surface') !== 'surface') return { ok: false, reason: 'not_surface' };
+  const world = game.worlds?.surface;
+  const p = game.player;
+  if (!world || !p) return { ok: false, reason: 'no_world_or_player' };
+
+  const rng = typeof opts.rng === 'function' ? opts.rng : Math.random;
+  const ptx = Math.floor(p.x / TILE_SIZE);
+  const pty = Math.floor(p.y / TILE_SIZE);
+  const sx = Number.isFinite(world.spawnX) ? world.spawnX : 44;
+  const sy = Number.isFinite(world.spawnY) ? world.spawnY : 44;
+
+  let chosenRock = null;
+  let chosenDropPos = null;
+  const candidates = [];
+  const scanRad = Math.max(8, Math.min(20, Math.floor(Number(opts.scanRadiusTiles) || 15)));
+  const minDistTiles = Number.isFinite(Number(opts.minDistTiles)) ? Number(opts.minDistTiles) : 4;
+
+  for (let dy = -scanRad; dy <= scanRad; dy++) {
+    for (let dx = -scanRad; dx <= scanRad; dx++) {
+      const d = Math.hypot(dx, dy);
+      if (d < minDistTiles || d > scanRad) continue;
+      const tx = ptx + dx;
+      const ty = pty + dy;
+      if (Math.hypot(tx - sx, ty - sy) <= 5.5) continue;
+      const tile = getTile(world, tx, ty, false);
+      if (!tile || !hasMountainRock(tile) || tile.overheadMountain) continue;
+      const adj = findAdjacentWalkableApproach(world, tx, ty, p.x, p.y);
+      if (adj) {
+        candidates.push({ tile, adj });
+      }
+    }
+  }
+
+  if (candidates.length === 0) return { ok: false, reason: 'no_exposed_cliff' };
+  const picked = candidates[Math.floor(Math.min(0.9999, Math.max(0, rng())) * candidates.length)];
+  chosenRock = picked.tile;
+  chosenDropPos = picked.adj;
+
+  const wx = chosenRock.x * TILE_SIZE + 16;
+  const wy = chosenRock.y * TILE_SIZE + 16;
+  const dropX = chosenDropPos.x;
+  const dropY = chosenDropPos.y;
+
+  game.effects?.push?.({
+    type: 'lightning',
+    x1: wx + (rng() - 0.5) * 28,
+    y1: wy - 280,
+    x2: wx,
+    y2: wy,
+    life: 0.36,
+    color: '#a5f3fc',
+  });
+  game.effects?.push?.({
+    type: 'shockwave',
+    x: wx,
+    y: wy,
+    radius: 78,
+    life: 0.42,
+    maxLife: 0.42,
+    color: '#38bdf8',
+  });
+  game.spawnParticles?.(wx, wy, '#38bdf8', 16, { gravity: 180, vyBias: -135 });
+  game.spawnParticles?.(wx, wy - 4, '#fde047', 10, { gravity: 210, vyBias: -145 });
+  game.audio?.play?.('lightning');
+  game.addScreenShake?.(3.4);
+
+  const orbs = spawnLootBurst(game, dropX, dropY, [['spirit_stone', 1]], { maxOrbsPerEntry: 1 });
+  for (const orb of orbs) {
+    orb.sparking = true;
+    orb.color = '#38f9d7';
+  }
+  game.spawnFloat?.(dropX, dropY - 24, '天雷淬石 · +灵石', '#7dd3fc');
+  game.addLog?.('雷雨夜天雷击中山崖，震落一枚冒着电花的天然灵石！', 'gold');
+
+  return {
+    ok: true,
+    rockTx: chosenRock.x,
+    rockTy: chosenRock.y,
+    dropX,
+    dropY,
+    orbsSpawned: orbs.length,
+  };
+}
+
+export function updateDynamicWeatherEcology(game, dt) {
+  if (!game || (game.activeLayer || 'surface') !== 'surface') return;
+  const world = game.worlds?.surface;
+  if (!world) return;
+  const safeDt = Math.max(0.001, Math.min(0.15, Number(dt) || 0.016));
+  const simStamp = typeof game.simElapsed === 'number' ? game.simElapsed : null;
+  if (simStamp !== null && game._lastWeatherEcoStamp === simStamp) return;
+  if (simStamp !== null) game._lastWeatherEcoStamp = simStamp;
+
+  const wId = String(game.weather?.id || '');
+  const isRaining = (game.weather?.rain || 0) > 0 || wId === 'rain' || wId === 'storm' || wId === 'thunder';
+  const isNight = (Number(game.timeOfDay) < 5.5 || Number(game.timeOfDay) >= 19.0);
+  const isThunderNight = (isRaining && isNight) || wId === 'storm' || wId === 'thunder';
+
+  // 1) 灵雨自动润泽户外已耕灵田（节流每 0.6s 一次，零帧耗！）
+  if (isRaining) {
+    game._rainWaterAcc = (Number(game._rainWaterAcc) || 0) + safeDt;
+    if (game._rainWaterAcc >= 0.6) {
+      game._rainWaterAcc = 0;
+      forEachTilledTile(world, (tile) => {
+        if (!tile || !tile.tilled || tile.overheadMountain) return;
+        if (!tile.watered || (tile.moisture || 0) < 0.95) {
+          tile.watered = true;
+          tile.moisture = 1.0;
+          syncCropIndexForTile(world, tile);
+        }
+      });
+    }
+  } else {
+    game._rainWaterAcc = 0;
+  }
+
+  // 2) 雷雨夜偶发天雷劈中野外山崖，震落冒电花的 bonus spirit_stone！
+  if (isThunderNight) {
+    if (!Number.isFinite(game._wildLightningCd)) {
+      game._wildLightningCd = 15 + Math.random() * 10;
+    }
+    game._wildLightningCd -= safeDt;
+    if (game._wildLightningCd <= 0) {
+      game._wildLightningCd = 18 + Math.random() * 14;
+      triggerWildCliffLightning(game);
+    }
+  }
+}
+
 // 安全动态桥接流域山灵与洞府共鸣模块（零启动竞态，模块就绪后自动激活全部生态/共鸣倍率联动）
 let _ecologyMod = null;
 import('./ecology.js')
@@ -1948,8 +2176,13 @@ export function getPlayerStats(game) {
   // v3.2.0 连斩狂热移速 (+10%~22%) & 肉鸽赐福【狂风疾步】移速加成
   if (comboMods.speedMult > 1) speed *= comboMods.speedMult;
   if (blessingMods.speedMult > 1) speed *= blessingMods.speedMult;
+  // v3.3.0 金丹大道 (realm >= 4) 御剑凌波主动滑翔提速 +42%
+  const swordFlightActive = !!(p.swordFlight && !p.downed && !p.mountId && RealmPowers.getPlayerRealmIdx(game) >= 4);
+  if (swordFlightActive) {
+    speed *= 1.42;
+  }
   // 潜行/蹲伏模式：60% 移速，大幅降低噪音与尸群侦测范围
-  if (p.stealth) {
+  if (p.stealth && !swordFlightActive) {
     speed *= 0.6;
   }
   const ocActive = (game.overclockTimer || 0) > 0;
@@ -1966,7 +2199,7 @@ export function getPlayerStats(game) {
   const flying = !!(mountSp && mountSp.flying);
   return {
     realm, weapon, armor, relic, mount, mountSp,
-    dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying,
+    dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying, swordFlight: swordFlightActive,
     critChance, critMult, atkSpeedMult, affixState, oathBuff, ngMods, mwBonus, tradMods,
     anatomyMods, weaponModStats, comboMods, blessingMods,
   };
@@ -2004,13 +2237,245 @@ export function isNearLitCampfire(game, x, y, radius = 135) {
   for (let dy = -rTiles; dy <= rTiles; dy++) {
     for (let dx = -rTiles; dx <= rTiles; dx++) {
       const tile = getTile(world, tx + dx, ty + dy, false);
-      if (tile?.building?.id === 'campfire' && !tile.building.blueprint) {
+      const bid = tile?.building?.id;
+      if (bid && HEARTH_BUILDING_IDS.has(bid) && !tile.building.blueprint) {
         const dist = Math.hypot((tx + dx) * TILE_SIZE + 16 - x, (ty + dy) * TILE_SIZE + 16 - y);
         if (dist <= radius) return true;
       }
     }
   }
   return false;
+}
+
+// v3.3.0 金丹期+ (realm >= 4) 主动御剑凌波切换：踩剑提速 + 越水越低障 + 仅耗 4 灵气/秒，蓝空自动平稳落剑！
+export function toggleSwordFlight(game, forceState = null, opts = {}) {
+  const p = game?.player;
+  if (!game || !p) return { ok: false, active: false, reason: 'no_player' };
+  if (p.downed || (typeof p.hp === 'number' && p.hp <= 0)) {
+    p.swordFlight = false;
+    p.swordFlightHeight = 0;
+    return { ok: false, active: false, reason: 'player_downed' };
+  }
+  const realmIdx = RealmPowers.getPlayerRealmIdx(game);
+  if (realmIdx < 4) {
+    p.swordFlight = false;
+    p.swordFlightHeight = 0;
+    if (!opts.silent) game.toast?.('需突破至【金丹大道】方可御剑凌波！', 'warn');
+    return { ok: false, active: false, reason: 'realm_locked', requiredRealm: 4 };
+  }
+  const drivingVehicle = !!(p.inVehicleId || game.vehicles?.activeVehicleId);
+  if (drivingVehicle || p.seatedAtPalace) {
+    p.swordFlight = false;
+    p.swordFlightHeight = 0;
+    return { ok: false, active: false, reason: drivingVehicle ? 'in_vehicle' : 'seated' };
+  }
+
+  const next = typeof forceState === 'boolean' ? forceState : !p.swordFlight;
+  if (next) {
+    if ((Number(p.qi) || 0) < 4 && !opts.free) {
+      if (!opts.silent) game.toast?.('灵气不足，无法起剑御空！', 'warn');
+      return { ok: false, active: false, reason: 'low_qi' };
+    }
+    if (p.mountId) p.mountId = null;
+    p.stealth = false;
+    p.swordFlight = true;
+    p.swordFlightHeight = 1.0;
+    if (!opts.silent) {
+      game.audio?.play?.('sword_flight');
+      game.effects?.push?.({ type: 'shockwave', x: p.x, y: p.y, radius: 58, life: 0.34, maxLife: 0.34, color: '#38f9d7' });
+      game.spawnParticles?.(p.x, p.y + 6, '#38f9d7', 14, { gravity: 110, vyBias: -90 });
+      game.spawnFloat?.(p.x, p.y - 26, '御剑凌波', '#38f9d7');
+    }
+    return { ok: true, active: true, reason: 'enabled' };
+  }
+
+  // 平稳落剑：若落点恰好位于低障碍格，自动滑落至紧邻安全格（金丹期水面视为合法安全格）
+  const wasActive = !!p.swordFlight;
+  p.swordFlight = false;
+  p.swordFlightHeight = 0;
+  const world = game.getCurrentWorld?.();
+  if (world) {
+    const curTx = Math.floor(p.x / TILE_SIZE);
+    const curTy = Math.floor(p.y / TILE_SIZE);
+    const curT = getTile(world, curTx, curTy, false);
+    const blockedOnLand = isTileBlocked(world, curTx, curTy, false, false)
+      && !(curT && curT.ground === 'water' && !hasMountainRock(curT) && !curT.building);
+    if (blockedOnLand) {
+      let landed = false;
+      for (let rad = 1; rad <= 3 && !landed; rad++) {
+        for (let dy = -rad; dy <= rad && !landed; dy++) {
+          for (let dx = -rad; dx <= rad && !landed; dx++) {
+            const ntx = curTx + dx, nty = curTy + dy;
+            const nt = getTile(world, ntx, nty, false);
+            if (!nt) continue;
+            const okTile = !isTileBlocked(world, ntx, nty, false, false)
+              || (nt.ground === 'water' && !hasMountainRock(nt) && !nt.building);
+            if (okTile) {
+              p.x = ntx * TILE_SIZE + 16;
+              p.y = nty * TILE_SIZE + 16;
+              landed = true;
+            }
+          }
+        }
+      }
+    }
+  }
+  if (wasActive && !opts.silent) {
+    game.spawnParticles?.(p.x, p.y + 8, '#bae6fd', 8, { gravity: 150, vyBias: -45 });
+    if (opts.autoLand) {
+      game.spawnFloat?.(p.x, p.y - 24, '灵气耗尽 · 平稳落剑', '#94a3b8');
+    } else {
+      game.spawnFloat?.(p.x, p.y - 24, '收剑落地', '#cbd5e1');
+    }
+  }
+  return { ok: true, active: false, reason: opts.autoLand ? 'qi_depleted' : 'disabled' };
+}
+
+// v3.3.0 筑基+ (realm >= 3) 蓄力「青莲剑气」：宽幅青玉弯月剑气，一剑扫倒成片竹林/野草 + 横斩群敌 + 38ms 顿帧！
+export function releaseChargeSwordWave(game, targetX = null, targetY = null, opts = null) {
+  const p = game?.player;
+  if (!game || !p) return { ok: false, reason: 'no_player' };
+  const heldTime = Number(p.chargeTime || 0);
+  p.chargeTime = 0;
+  p.chargeRatio = 0;
+  if (p.downed || (typeof p.hp === 'number' && p.hp <= 0)) {
+    return { ok: false, reason: 'player_downed' };
+  }
+  const realmIdx = RealmPowers.getPlayerRealmIdx(game);
+  if (realmIdx < 3) {
+    return { ok: false, reason: 'realm_locked', requiredRealm: 3 };
+  }
+  if (opts?.minChargeRequired && heldTime < 0.35) {
+    return { ok: false, reason: 'charge_too_short', heldTime };
+  }
+
+  const stats = getPlayerStats(game);
+  const wx = Number.isFinite(Number(targetX))
+    ? Number(targetX)
+    : (Number.isFinite(Number(game.mouse?.worldX)) ? Number(game.mouse.worldX) : p.x + Math.cos(p.facing || 0) * 140);
+  const wy = Number.isFinite(Number(targetY))
+    ? Number(targetY)
+    : (Number.isFinite(Number(game.mouse?.worldY)) ? Number(game.mouse.worldY) : p.y + Math.sin(p.facing || 0) * 140);
+  const angle = Math.atan2(wy - p.y, wx - p.x);
+  p.facing = angle;
+  p.atkCd = Math.max(Number(p.atkCd) || 0, 0.28);
+  p.swingTimer = 0.28;
+  p.swingAngle = angle;
+
+  const qiSpend = Math.min(Number(p.qi) || 0, 8);
+  if (qiSpend > 0) p.qi = Math.max(0, Number(p.qi) - qiSpend);
+
+  const waveRange = 178;
+  const waveHalfWidth = 68;
+  const fwdX = Math.cos(angle);
+  const fwdY = Math.sin(angle);
+  const perpX = -fwdY;
+  const perpY = fwdX;
+
+  // 1) 沿宽幅青玉弯月扫过地带：一剑扫倒成片野竹/松木/野草灌木（严守农田/作物/建筑/主殿/桥梁/关隘保护！）
+  const world = game.getCurrentWorld?.();
+  let foliageCleared = 0;
+  let grassSwished = 0;
+  if (world) {
+    const visited = new Set();
+    const CLEARABLE_WILD = new Set(['bamboo', 'pine', 'tree', 'oak', 'berry_bush', 'wild_herb', 'wild_mushroom', 'bush']);
+    for (let dist = 20; dist <= waveRange; dist += 18) {
+      for (let lat = -waveHalfWidth; lat <= waveHalfWidth; lat += 20) {
+        const sx = p.x + fwdX * dist + perpX * lat;
+        const sy = p.y + fwdY * dist + perpY * lat;
+        const tx = Math.floor(sx / TILE_SIZE);
+        const ty = Math.floor(sy / TILE_SIZE);
+        const key = `${tx},${ty}`;
+        if (visited.has(key)) continue;
+        visited.add(key);
+        const tile = getTile(world, tx, ty, false);
+        if (!tile) continue;
+        const resType = tile.resource?.type || '';
+        if (resType && CLEARABLE_WILD.has(resType) && !tile.building && !tile.rock && !tile.crop && !tile.tilled && !isTileProtectedFromDestruction(world, tx, ty)) {
+          if (mineResourceTile(game, tile, 999, true)) {
+            foliageCleared += 1;
+          }
+        } else if (nudgeTileSway(game, world, sx, sy, fwdX * 180, fwdY * 180, 1.8)) {
+          grassSwished += 1;
+        }
+      }
+    }
+  }
+
+  // 2) 横斩弧内全部敌怪（1.85× 重击暴击经权威 damageEnemy 结算）
+  const waveDmg = Math.max(36, Math.round(stats.dmg * 1.85));
+  const enemies = game.getCurrentEnemies?.() || [];
+  let enemiesHit = 0;
+  for (const en of enemies.slice()) {
+    if (!en || en.hp <= 0 || en._riftDespawnPending) continue;
+    const dx = en.x - p.x;
+    const dy = en.y - p.y;
+    const d = Math.hypot(dx, dy);
+    if (d > waveRange + 24) continue;
+    let diff = Math.abs(Math.atan2(dy, dx) - angle);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    if (diff <= 0.78 || d <= 52) {
+      damageEnemy(game, en, waveDmg, '#38f9d7', p.x, p.y, {
+        fromPlayer: true, isCrit: true, isHeavy: true, weaponId: p.weapon,
+      });
+      enemiesHit += 1;
+    }
+  }
+
+  // 3) 干脆 38ms 顿帧 + 镜头轻震 + 青莲剑气特效与飞驰月弧弹道
+  setHitStop(game, 0.038);
+  game.addScreenShake?.(5.2);
+  game.audio?.play?.('charge_slash');
+  game.effects?.push?.({
+    type: 'combo_slash',
+    x: p.x,
+    y: p.y,
+    angle,
+    range: waveRange,
+    width: waveHalfWidth * 1.8,
+    life: 0.34,
+    maxLife: 0.34,
+    color: '#38f9d7',
+    isChargeWave: true,
+  });
+  game.effects?.push?.({
+    type: 'shockwave',
+    x: p.x + fwdX * 62,
+    y: p.y + fwdY * 62,
+    radius: 86,
+    life: 0.34,
+    maxLife: 0.34,
+    color: '#69db7c',
+  });
+  if (Array.isArray(game.projectiles)) {
+    game.projectiles.push({
+      from: 'player',
+      x: p.x + fwdX * 18,
+      y: p.y + fwdY * 18,
+      vx: fwdX * 560,
+      vy: fwdY * 560,
+      dmg: Math.max(18, Math.round(stats.dmg * 0.65)),
+      pierce: 6,
+      life: 0.32,
+      color: '#38f9d7',
+      kind: 'sword',
+      isChargeWave: true,
+      weaponId: p.weapon,
+    });
+  }
+  game.spawnParticles?.(p.x + fwdX * 48, p.y + fwdY * 48, '#38f9d7', 16, { gravity: 130, vyBias: -80 });
+  game.spawnParticles?.(p.x + fwdX * 68, p.y + fwdY * 68, '#a7f3d0', 8, { gravity: 110, vyBias: -60, flutter: true });
+  game.spawnFloat?.(p.x, p.y - 32, '青莲剑气', '#38f9d7');
+
+  return {
+    ok: true,
+    angle,
+    waveDmg,
+    enemiesHit,
+    foliageCleared,
+    grassSwished,
+    hitstop: 0.038,
+  };
 }
 
 // 无限世界外域区块探索：随主角游历新区块流式激活周边区块，并按距离懒生成野外灵兽与外域敌寇（锁稳 60FPS！）
@@ -2266,12 +2731,25 @@ export function updatePlayer(game, dt) {
     }
   }
 
-  // v3.2.2 境界质变被动：金丹期+ 御剑凌波踏水无阻！
+  // v3.2.2/v3.3.0 境界质变：金丹期+ 踏水凌波 + 主动御剑凌波滑翔状态维护（仅耗 4 灵气/秒，耗尽平稳落剑）
   const canWalkWater = !p.downed && RealmPowers.canPlayerWalkOnWater(game);
+  const drivingVehicleEarly = !!(p.inVehicleId || game.vehicles?.activeVehicleId);
+  if (p.swordFlight) {
+    if (p.downed || p.seatedAtPalace || drivingVehicleEarly || RealmPowers.getPlayerRealmIdx(game) < 4) {
+      toggleSwordFlight(game, false, { silent: true });
+    } else {
+      p.qi = Math.max(0, (Number(p.qi) || 0) - 4.0 * dt);
+      p.swordFlightHeight = 1.0;
+      if (p.qi <= 0) {
+        toggleSwordFlight(game, false, { autoLand: true });
+      }
+    }
+  }
+  const isSwordFlying = !!p.swordFlight && !p.downed;
 
   // 受击轻击退平滑衰减
   if ((p.kbVx || p.kbVy) && !p.seatedAtPalace) {
-    moveEntity(game.getCurrentWorld(), p, (p.kbVx || 0) * dt, (p.kbVy || 0) * dt, stats.flying, false, canWalkWater);
+    moveEntity(game.getCurrentWorld(), p, (p.kbVx || 0) * dt, (p.kbVy || 0) * dt, stats.flying, false, canWalkWater, isSwordFlying);
     const decay = Math.max(0, 1 - dt * 11);
     p.kbVx *= decay;
     p.kbVy *= decay;
@@ -2363,7 +2841,7 @@ export function updatePlayer(game, dt) {
       p.facing = Math.atan2(my, mx);
       const prevPx = p.x, prevPy = p.y;
       const moveSpeed = p.downed ? Math.max(36, stats.speed * 0.28) : stats.speed;
-      moveEntity(game.getCurrentWorld(), p, mx * moveSpeed * dt, my * moveSpeed * dt, p.downed ? false : stats.flying, false, canWalkWater);
+      moveEntity(game.getCurrentWorld(), p, mx * moveSpeed * dt, my * moveSpeed * dt, p.downed ? false : stats.flying, false, canWalkWater, isSwordFlying);
       p.walkAnim += dt * (p.downed ? 3 : (p.stealth ? 6 : 10));
       if (p.stealth) {
         // 潜行步伐轻盈，更快平息噪音
@@ -2373,6 +2851,20 @@ export function updatePlayer(game, dt) {
       if (moved > 0.1) playerMovedOnFoot = true;
       const curWorld = game.getCurrentWorld();
       const fTile = getTile(curWorld, Math.floor(p.x / TILE_SIZE), Math.floor(p.y / TILE_SIZE), false);
+      if (moved > 0.2) {
+        nudgeTileSway(game, curWorld, p.x, p.y, mx * moveSpeed, my * moveSpeed, isSwordFlying ? 1.35 : 1.0);
+      }
+      // v3.3.0 金丹御剑凌波：掠过水面激起左右双道白浪水花尾迹，陆地滑翔拖出青玉流光
+      if (isSwordFlying && moved > 0.2) {
+        const pxSide = -my;
+        const pySide = mx;
+        if (fTile?.ground === 'water') {
+          game.spawnParticles?.(p.x + pxSide * 10 - mx * 6, p.y + pySide * 10 - my * 6 + 6, '#f8fafc', 2, { gravity: 150, vyBias: -55, size: 2 });
+          game.spawnParticles?.(p.x - pxSide * 10 - mx * 6, p.y - pySide * 10 - my * 6 + 6, '#bae6fd', 2, { gravity: 150, vyBias: -55, size: 2 });
+        } else if (Math.random() < dt * 16) {
+          game.spawnParticles?.(p.x - mx * 8, p.y - my * 8 + 8, '#38f9d7', 1, { gravity: 60, vyBias: -25, size: 2 });
+        }
+      }
 
       // 真实声波脚步传播：高速奔跑或开启外骨骼肌腱周期发出轻声波，潜行/潜行消音器压制至无声！
       p._stepWaveCd = Math.max(0, (p._stepWaveCd || 0) - dt);
@@ -2474,20 +2966,27 @@ export function updatePlayer(game, dt) {
   }
   const nearCampfire = isNearLitCampfire(game, p.x, p.y, 135);
   p.warmByFire = nearCampfire;
+  p.hearthWarmth = nearCampfire;
   if (nearCampfire && !p.downed) {
+    // v3.3.0 宗门烟火气：靠近点燃的篝火/灵炉触发柔和「烟火暖意」，缓回气血、道心与灵气！
     p.hp = Math.min(p.maxHp, p.hp + dt * 3.2);
     p.sanity = Math.min(100, p.sanity + dt * 6.5);
+    if (!isSwordFlying) {
+      p.qi = Math.min(p.maxQi, p.qi + dt * 3.5);
+    }
     if (Math.random() < dt * 2.2) {
       game.spawnParticles(p.x + (Math.random() - 0.5) * 16, p.y - 8, '#fb923c', 1);
     }
   }
 
-  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成 + 丹田与太虚灵脉倍率
-  let qiRegen = 4.2 + (stats.relic?.qiRegen || 0);
-  if (hasDaoSkillFlag(p, 'qi_breath')) qiRegen *= 1.4;
-  if (stats.oathBuff?.qiRegenMult > 1) qiRegen *= stats.oathBuff.qiRegenMult;
-  qiRegen *= (aMods.qiRegenMult || 1.0);
-  p.qi = Math.min(p.maxQi, p.qi + dt * qiRegen);
+  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成 + 丹田与太虚灵脉倍率（主动御剑期间停止自动回蓝以真实消耗 4/秒）
+  if (!isSwordFlying) {
+    let qiRegen = 4.2 + (stats.relic?.qiRegen || 0);
+    if (hasDaoSkillFlag(p, 'qi_breath')) qiRegen *= 1.4;
+    if (stats.oathBuff?.qiRegenMult > 1) qiRegen *= stats.oathBuff.qiRegenMult;
+    qiRegen *= (aMods.qiRegenMult || 1.0);
+    p.qi = Math.min(p.maxQi, p.qi + dt * qiRegen);
+  }
 
   // 五部位伤病 / 赛博义体 / 严寒冻伤 + 声波环每帧推进（内置同帧去重，与 game.loop 协同零重复扣算！）
   const isWinterSeason = (SEASONS[game.seasonIdx]?.id === 'winter') || game.seasonIdx === 3;
@@ -2502,6 +3001,9 @@ export function updatePlayer(game, dt) {
   ScavengeMod.updateScavengeMod(game, dt);
   updateLootDrops(game, dt);
   RealmPowers.updateRealmPowers(game, dt);
+  updateFoliageSway(game, dt);
+  updateFallingTrees(game, dt);
+  updateDynamicWeatherEcology(game, dt);
 
   // 黑夜黑暗心魔恐惧检查（夜视灵瞳/夜枭暗视、天人合一【unity_heaven】或端坐宗主大殿时道心常稳！）
   const hasUnityHeaven = hasDaoSkillFlag(p, 'unity_heaven');
@@ -3387,6 +3889,10 @@ export function resetTransientCombatState(game) {
   game.footprints = [];
   game.hitstopTimer = 0;
   game.hitStopTimer = 0;
+  game.swordDrawFlash = 0;
+  game.fallingTrees = [];
+  if (game._swayingTiles instanceof Set) game._swayingTiles.clear();
+  game._wildLightningCd = 16;
   game.screenShake = 0;
   game.damageVignette = 0;
   game.noiseLevel = 0;
@@ -4181,7 +4687,7 @@ export function updateDisciples(game, dt) {
   }
   const hasBedBonus = game.disciples.length <= houseCap;
   const isRaining = game.activeLayer === 'surface' && (game.weather?.rain || 0) > 0;
-  const isNight = game.activeLayer === 'surface' && (game.timeOfDay < 5.5 || game.timeOfDay >= 20);
+  const isNight = game.activeLayer === 'surface' && (game.timeOfDay < 5.5 || game.timeOfDay >= 19);
   pruneExpiredAllyReinforcements(game);
   const armyUp = getArmyUpgradeBonus(game);
 
@@ -4464,7 +4970,7 @@ export function updateDisciples(game, dt) {
         case 'dummy':
           return (d.role === 'soldier' || d.jobs.guard) && t.building?.id === 'training_dummy' && !t.building.blueprint;
         case 'campfire':
-          return isNight && t.building?.id === 'campfire' && !t.building.blueprint;
+          return isNight && t.building && HEARTH_BUILDING_IDS.has(t.building.id) && !t.building.blueprint;
         case 'roof':
           return isRaining && (t.building?.id === 'bed_house' || t.building?.id === 'sect_palace') && !t.building.blueprint;
         default:
@@ -4560,9 +5066,9 @@ export function updateDisciples(game, dt) {
         const dummyTile = findNearestBuildingTask(world, d.x, d.y, 20, (t) => t.building?.id === 'training_dummy' && !t.building.blueprint);
         if (dummyTile) nextTask = { kind: 'dummy', tx: dummyTile.x, ty: dummyTile.y };
       }
-      // 3f. 夜晚围坐篝火夜话
+      // 3f. 入夜空闲门人围坐篝火/灵炉夜话休整（宗门烟火气）
       if (!nextTask && isNight) {
-        const fireTile = findNearestBuildingTask(world, d.x, d.y, 24, (t) => t.building?.id === 'campfire' && !t.building.blueprint);
+        const fireTile = findNearestBuildingTask(world, d.x, d.y, 28, (t) => t.building && HEARTH_BUILDING_IDS.has(t.building.id) && !t.building.blueprint);
         if (fireTile) nextTask = { kind: 'campfire', tx: fireTile.x, ty: fireTile.y };
       }
       // 3g. 下雨避雨（若已在山腹石顶下则天然避雨，无需离开山洞工坊！）
@@ -4773,13 +5279,17 @@ export function updateDisciples(game, dt) {
       }
     } else if (curTask?.kind === 'campfire') {
       const fireTile = getTile(world, curTask.tx, curTask.ty, false);
-      if (fireTile?.building?.id === 'campfire') {
+      if (fireTile?.building && HEARTH_BUILDING_IDS.has(fireTile.building.id)) {
         const seatAng = (dIdx * 2.39996) % (Math.PI * 2);
         const seatX = fireTile.x * TILE_SIZE + 16 + Math.cos(seatAng) * 42;
         const seatY = fireTile.y * TILE_SIZE + 16 + Math.sin(seatAng) * 38;
         d.state = '篝火夜话';
         if (Math.hypot(seatX - d.x, seatY - d.y) > 14) {
+          const prevDx = d.x, prevDy = d.y;
           stepToward(world, d, seatX, seatY, dSpeed * 0.85 * dt);
+          if (Math.hypot(d.x - prevDx, d.y - prevDy) > 0.2) {
+            nudgeTileSway(game, world, d.x, d.y, d.x - prevDx, d.y - prevDy, 0.75);
+          }
         } else {
           d.mood = Math.min(100, d.mood + dt * 2.4);
           d.hp = Math.min(d.maxHp, d.hp + dt * 1.5);
@@ -4800,10 +5310,14 @@ export function updateDisciples(game, dt) {
       }
     }
 
-    // 空闲：在宗门核心附近巡逻
+    // 空闲：在宗门核心附近巡逻（掠过草木自然拨动摇曳）
     d.state = '宗门休整';
     if (Math.hypot(baseCx - d.x, baseCy - d.y) > 220) {
+      const prevDx = d.x, prevDy = d.y;
       stepToward(world, d, baseCx, baseCy, dSpeed * 0.7 * dt);
+      if (Math.hypot(d.x - prevDx, d.y - prevDy) > 0.2) {
+        nudgeTileSway(game, world, d.x, d.y, d.x - prevDx, d.y - prevDy, 0.7);
+      }
     }
   }
 }
@@ -4941,7 +5455,11 @@ export function updateBeasts(game, dt) {
       // 跟随主角
       const distP = Math.hypot(p.x - b.x, p.y - b.y);
       if (distP > 95 && (game.squadOrder === 'follow' || game.activeLayer === 'siege')) {
+        const prevBx = b.x, prevBy = b.y;
         stepToward(world, b, p.x, p.y, b.speed * dt, sp.flying);
+        if (!sp.flying && Math.hypot(b.x - prevBx, b.y - prevBy) > 0.2) {
+          nudgeTileSway(game, world, b.x, b.y, b.x - prevBx, b.y - prevBy, 0.85);
+        }
       }
     } else if (game.activeLayer === 'surface') {
       // 血月降临时野生温和灵兽会受惊远离主角与敌怪、向安全林地逃难！
@@ -4980,7 +5498,11 @@ export function updateBeasts(game, dt) {
           b.vx = Math.cos(a) * b.speed * 0.45;
           b.vy = Math.sin(a) * b.speed * 0.45;
         }
+        const prevBx = b.x, prevBy = b.y;
         moveEntity(world, b, b.vx * dt, b.vy * dt, sp.flying);
+        if (!sp.flying && Math.hypot(b.x - prevBx, b.y - prevBy) > 0.2) {
+          nudgeTileSway(game, world, b.x, b.y, b.vx, b.vy, 0.75);
+        }
       }
     }
   }
@@ -7966,6 +8488,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
     effDmg = Math.round(effDmg * tradMods.rockMineSpeedMult);
   }
 
+  const maxRockHp = Math.max(1, Number(rock.maxHp) || 120);
   const isFinalHit = (rock.hp - effDmg) <= 0;
   rock.hp = Math.max(0, rock.hp - effDmg);
   rock.shakeTimer = 0.28;
@@ -7976,19 +8499,24 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
     tile.resource.hitFlash = rock.hitFlash;
   }
 
+  // v3.3.0 挖山岩/矿脉线性升调音高 (0.85 -> 1.38) + 炽热金属火星飞溅
+  const depletedRatio = Math.max(0, Math.min(1, 1 - rock.hp / maxRockHp));
+  const minePitch = Number((0.85 + depletedRatio * 0.53).toFixed(3));
+
   const wx = tile.x * TILE_SIZE + 16;
   const wy = tile.y * TILE_SIZE + 16;
-  // 7 种岩质专属多层碎屑与金石/炭火微火星粒子
+  // 7 种岩质专属多层碎屑与炽热金属/炭火火星粒子
   game.spawnParticles?.(wx, wy, dropSpec.chipCol, isFinalHit ? 16 : 9, { gravity: 270, vyBias: -115, rockType: rType });
   if (rType === 'coal_seam') {
     game.spawnParticles?.(wx, wy + 2, '#1e293b', isFinalHit ? 10 : 5, { gravity: 290, vyBias: -95, rockType: rType });
     game.spawnParticles?.(wx, wy - 5, '#fb923c', isFinalHit ? 8 : 3, { gravity: 150, vyBias: -140, rockType: rType });
   }
-  game.spawnParticles?.(wx, wy - 4, dropSpec.sparkCol, isFinalHit ? 10 : 4, { gravity: 180, vyBias: -135, rockType: rType });
+  game.spawnParticles?.(wx, wy - 4, dropSpec.sparkCol, isFinalHit ? 12 : 6, { gravity: 180, vyBias: -145, rockType: rType });
+  game.spawnParticles?.(wx, wy - 6, '#fde047', isFinalHit ? 9 : 4, { gravity: 195, vyBias: -165, rockType: rType });
   if (byPlayer) {
     game.triggerPlayerAction?.('mine', wx, wy);
     game.addScreenShake?.(isFinalHit ? dropSpec.breakShake : dropSpec.shake);
-    game.audio?.play?.(dropSpec.sfx);
+    game.audio?.play?.(dropSpec.sfx, { pitch: minePitch });
     if (isFinalHit) {
       setHitStop(game, dropSpec.hitstop);
       game.audio?.play?.('cave_breakthrough');
@@ -8135,31 +8663,77 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
     return false;
   }
 
-  const isTree = t === 'bamboo' || t === 'pine' || !!res.forage;
+  const isTree = FELLABLE_TREE_TYPES.has(t) || !!res.forage;
+  const isFellableTree = FELLABLE_TREE_TYPES.has(t);
+  const maxResHp = Math.max(1, Number(res.maxHp) || (isTree ? 50 : 60));
   const isFinalHit = (res.hp - dmg) <= 0;
   res.hp -= dmg;
   res.shakeTimer = 0.26;
   res.hitFlash = 0.12;
 
   const wx = tile.x * TILE_SIZE + 16, wy = tile.y * TILE_SIZE + 16;
+  const slashDir = (byPlayer && game.player)
+    ? (Math.sign(wx - game.player.x) || Math.sign(Math.cos(game.player.facing || 0)) || 1)
+    : 1;
+  const resDepleted = Math.max(0, Math.min(1, 1 - Math.max(0, res.hp) / maxResHp));
+
+  if (isTree) {
+    tile._chopShake = 0.24;
+    tile._swayAngle = Number.isFinite(tile._swayAngle) ? tile._swayAngle : 0;
+    tile._swayVel = Math.max(-7.5, Math.min(7.5, (Number(tile._swayVel) || 0) + slashDir * 5.2));
+    if (!(game._swayingTiles instanceof Set)) game._swayingTiles = new Set();
+    game._swayingTiles.add(tile);
+  }
+
   const chipCol = isTree
-    ? (t === 'bamboo' ? '#69db7c' : t === 'berry_bush' ? '#ff6b6b' : '#4ade80')
+    ? (t === 'bamboo' ? '#69db7c' : t === 'berry_bush' ? '#ff6b6b' : '#4b6c4f')
     : (t === 'spirit_ore' || t === 'crystal_vein' || t === 'spirit_crystal' ? '#38f9d7'
       : t === 'iron_ore' ? '#d99058'
       : t === 'copper_ore' ? '#f59e0b' : '#cbd5e1');
 
-  game.spawnParticles(wx, wy, chipCol, isFinalHit ? 10 : 7, { gravity: 240, vyBias: -95, flutter: isTree });
+  game.spawnParticles(wx, wy, chipCol, isFinalHit ? 12 : 7, { gravity: 240, vyBias: -95, flutter: isTree });
+  if (isFellableTree) {
+    game.spawnParticles(wx, wy - 10, t === 'bamboo' ? '#69db7c' : '#4b6c4f', isFinalHit ? 9 : 4, { gravity: 150, vyBias: -85, flutter: true });
+  } else if (!isTree) {
+    // 露天矿石采掘迸发炽热金属火星
+    game.spawnParticles(wx, wy - 5, '#fde047', isFinalHit ? 8 : 4, { gravity: 190, vyBias: -155 });
+  }
   if (isTree && isFinalHit) {
     game.spawnParticles(wx, wy, '#c69c6d', 5, { gravity: 260, vyBias: -110 });
   }
   if (byPlayer) {
     game.triggerPlayerAction?.(isTree ? 'chop' : 'mine', wx, wy);
     game.addScreenShake?.(isFinalHit ? 3.5 : 1.6);
-    const sfxKey = res.forage ? 'harvest' : (t === 'bamboo' || t === 'pine' ? 'chop' : 'mine');
-    game.audio.play(sfxKey);
+    const sfxKey = res.forage ? 'harvest' : (isFellableTree ? 'chop' : 'mine');
+    const pitch = sfxKey === 'mine'
+      ? Number((0.85 + resDepleted * 0.53).toFixed(3))
+      : (sfxKey === 'chop' ? Number((0.92 + resDepleted * 0.36).toFixed(3)) : 1.0);
+    game.audio.play(sfxKey, { pitch });
   }
 
   if (res.hp <= 0) {
+    // v3.3.0 砍断树木/翠竹推入 game.fallingTrees 定向 0°->85° 倾倒演出！
+    if (isFellableTree) {
+      if (!Array.isArray(game.fallingTrees)) game.fallingTrees = [];
+      game.fallingTrees.push({
+        x: wx,
+        y: wy,
+        tx: tile.x,
+        ty: tile.y,
+        type: t,
+        dir: slashDir,
+        angle: 0,
+        targetAngle: 1.48 * slashDir,
+        progress: 0,
+        life: 0.72,
+        maxLife: 0.72,
+        alpha: 1,
+        impactDone: false,
+        leafColor: t === 'bamboo' ? '#69db7c' : '#4b6c4f',
+      });
+      if (game.fallingTrees.length > 24) game.fallingTrees.shift();
+      if (byPlayer) setHitStop(game, 0.024);
+    }
     if (t === 'berry_bush') {
       game.addItem('rice', 2);
       if (Math.random() < 0.65) game.addItem('seed_rice', 1);
@@ -8195,8 +8769,8 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
         game.spawnFloat(wx, wy, rareShroom ? '+1 雨后量子灵菌' : '+1 雨后灵菇 (+灵气)', '#c084fc');
       }
       tile.resource = null;
-    } else if (t === 'bamboo' || t === 'pine') {
-      const woodQty = t === 'pine' ? 5 : 4;
+    } else if (FELLABLE_TREE_TYPES.has(t)) {
+      const woodQty = (t === 'pine' || t === 'oak' || t === 'spirit_tree') ? 5 : 4;
       game.addItem('wood', woodQty);
       if (byPlayer) {
         game.spawnFloat(wx, wy, `+${woodQty} 灵木`, '#d4a373');
@@ -8530,18 +9104,30 @@ function stepToward(world, ent, tx, ty, step, flying = false) {
   moveEntity(world, ent, Math.cos(ang) * step, Math.sin(ang) * step, flying);
 }
 
-// MT-06 受限 ≤8px 连续分步碰撞位移（杜绝穿墙穿山；v3.2.2 金丹期+ canWalkOnWater=true 仅放行纯水域踏波而行，仍 100% 实体撞山/撞墙！）
-export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false, canWalkOnWater = false) {
+// MT-06 受限 ≤8px 连续分步碰撞位移（杜绝穿墙穿山；金丹期+ canWalkOnWater=true 踏波而行；v3.3.0 swordFlight=true 凌空越水越低障，仍严撞山岩与高墙！）
+export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false, canWalkOnWater = false, swordFlight = false) {
   if (!world || !ent || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
   const totalDist = Math.hypot(dx, dy);
   if (totalDist <= 1e-6) return;
 
   const isMoveBlockedAt = (tx, ty) => {
     if (!isTileBlocked(world, tx, ty, flying, isHostile)) return false;
-    if (canWalkOnWater && !flying && !isHostile) {
+    if ((canWalkOnWater || swordFlight) && !flying && !isHostile) {
       const t = getTile(world, tx, ty, false);
-      if (t && t.ground === 'water' && !hasMountainRock(t) && !t.building && !t.megaFootprint) {
+      if (!t || hasMountainRock(t) || t.ground === 'ruin_wall' || t.ground === 'void_space' || t.megaFootprint) {
+        return true;
+      }
+      if (t.ground === 'water' && !t.building) {
         return false;
+      }
+      if (swordFlight) {
+        // 凌空越过低矮障碍：草木/林竹/碎石资源与低矮木栅/地刺/传送带/灵灯，仍 100% 撞高墙与殿宇！
+        if (!t.building && t.resource && !t.resource.isMountainRock) {
+          return false;
+        }
+        if (t.building && !t.building.hostile && SWORD_FLIGHT_LOW_BUILDINGS.has(t.building.id)) {
+          return false;
+        }
       }
     }
     return true;

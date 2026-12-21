@@ -17,9 +17,10 @@ Write-Host "=== 1. Building clean Cloudflare Pages project at $CfRoot ==="
 if (Test-Path $CfRoot) { Remove-Item $CfRoot -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "css") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "js") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "js\vendor") | Out-Null
 New-Item -ItemType Directory -Force -Path $FuncDir | Out-Null
 
-# Copy exact runtime assets (index.html + style.css + all 40 core JS + favicon.ico)
+# Copy exact runtime assets (index.html + style.css + all 41 core JS + js/vendor/pixi.min.mjs + favicon.ico)
 Copy-Item (Join-Path $Root "index.html") (Join-Path $PublicDir "index.html") -Force
 Copy-Item (Join-Path $Root "css\style.css") (Join-Path $PublicDir "css\style.css") -Force
 if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
@@ -30,16 +31,26 @@ $CoreJs = @(
     "achievements.js","anatomy.js","audio.js","blueprints.js","bonds.js",
     "config.js","cosmos.js","devconsole.js","ecology.js","enemyAI.js",
     "entities.js","expeditions.js","factions.js","factory.js","feedback.js",
-    "formation.js","game.js","intro.js","kinship.js","landmarks.js",
-    "llm.js","megastructures.js","multiplayer.js","orbitalDescent.js","passSiege.js",
-    "portraits.js","raidDirector.js","realm.js","realmPowers.js","renderer.js",
-    "resonance.js","scavengeMod.js","spacebattle.js","sprites.js","strategy.js",
-    "terrainOps.js","traditions.js","ui.js","vehicles.js","world.js"
+    "formation.js","game.js","gpuRenderer.js","intro.js","kinship.js",
+    "landmarks.js","llm.js","megastructures.js","multiplayer.js","orbitalDescent.js",
+    "passSiege.js","portraits.js","raidDirector.js","realm.js","realmPowers.js",
+    "renderer.js","resonance.js","scavengeMod.js","spacebattle.js","sprites.js",
+    "strategy.js","terrainOps.js","traditions.js","ui.js","vehicles.js",
+    "world.js"
 )
 foreach ($f in $CoreJs) {
     $src = Join-Path $Root "js\$f"
     if (-not (Test-Path $src)) { throw "Missing core JS module: $src" }
     Copy-Item $src (Join-Path $PublicDir "js\$f") -Force
+}
+
+$VendorJs = @(
+    "vendor\pixi.min.mjs"
+)
+foreach ($vf in $VendorJs) {
+    $src = Join-Path $Root "js\$vf"
+    if (-not (Test-Path $src)) { throw "Missing vendor JS module: $src" }
+    Copy-Item $src (Join-Path $PublicDir "js\$vf") -Force
 }
 
 # Write _headers (UTF-8 no BOM) for optimal Cloudflare CDN caching & security
@@ -53,6 +64,10 @@ $HeadersContent = @"
 
 /js/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/js/vendor/*.mjs
+  Content-Type: application/javascript; charset=utf-8
+  Cache-Control: public, max-age=604800, immutable
 
 /css/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
@@ -75,7 +90,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '3.2.3', coreJsCount: 40, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '3.3.0', coreJsCount: 41, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });
@@ -105,7 +120,7 @@ export async function onRequest(context) {
 "@
 [System.IO.File]::WriteAllText((Join-Path $FuncDir "[[path]].js"), $FuncContent, $Utf8NoBom)
 
-Write-Host "[OK] Cloudflare Pages project ready: 40/40 JS modules + favicon.ico + _headers + Pages Function!"
+Write-Host "[OK] Cloudflare Pages project ready: 41/41 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
 if ($SkipDeploy) { exit 0 }
 
 Set-Location $CfRoot

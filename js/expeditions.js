@@ -253,6 +253,8 @@ function _createFreshState() {
     totalBlessingsPicked: 0,
     bestClearSec: null,
     settledRunIds: [],
+    _settledLootKeys: new Set(),
+    _departedRunIds: new Set(),
     _needsWaveRespawn: false,
     _pendingDespawnSweep: false,
     _inviteSentRunId: '',
@@ -771,16 +773,100 @@ export function buildRiftBossLootTable(game, tier = 1, opts = {}) {
   };
 }
 
+function _resolveRiftPlayerId(game, explicitPlayerId = null) {
+  if (typeof explicitPlayerId === 'string' && explicitPlayerId.trim()) {
+    return explicitPlayerId.trim().slice(0, 48);
+  }
+  const mpId = game?.multiplayer?.playerId || game?.mp?.playerId || game?.mp?.peerId || '';
+  if (typeof mpId === 'string' && mpId.trim()) return mpId.trim().slice(0, 48);
+  return 'local';
+}
+
+// #24 统一 (runId, playerId) 秘境领奖幂等键与早退隔离（与 multiplayer.js 共享 _settledRiftLoot 防双份领奖）
+export function getRiftSettlementKey(runId, playerId = 'local') {
+  const rid = (typeof runId === 'string' && runId.trim()) ? runId.trim().slice(0, 64) : '';
+  if (!rid) return '';
+  const pid = (typeof playerId === 'string' && playerId.trim()) ? playerId.trim().slice(0, 48) : 'local';
+  return `${rid}::${pid}`;
+}
+
+export function hasDepartedRiftRun(game, runId) {
+  const rid = (typeof runId === 'string' && runId.trim()) ? runId.trim().slice(0, 64) : '';
+  if (!rid || !game) return false;
+  const exp = game.expeditions;
+  if (exp?._departedRunIds instanceof Set && exp._departedRunIds.has(rid)) return true;
+  const mp = game.multiplayer || game.mp || null;
+  if (mp?._departedRifts instanceof Set && mp._departedRifts.has(rid)) return true;
+  return false;
+}
+
+export function hasSettledRiftLoot(game, runId, playerId = null) {
+  const rid = (typeof runId === 'string' && runId.trim()) ? runId.trim().slice(0, 64) : '';
+  if (!rid || !game) return false;
+  const pid = _resolveRiftPlayerId(game, playerId);
+  const key = getRiftSettlementKey(rid, pid);
+  const exp = game.expeditions;
+  if (exp?._settledLootKeys instanceof Set && (exp._settledLootKeys.has(key) || exp._settledLootKeys.has(rid))) {
+    return true;
+  }
+  if (Array.isArray(exp?.settledRunIds) && (exp.settledRunIds.includes(key) || exp.settledRunIds.includes(rid))) {
+    return true;
+  }
+  const mp = game.multiplayer || game.mp || null;
+  if (mp?._settledRiftLoot instanceof Set && (mp._settledRiftLoot.has(key) || mp._settledRiftLoot.has(rid))) {
+    return true;
+  }
+  if (game._settledRiftLootKeys instanceof Set && (game._settledRiftLootKeys.has(key) || game._settledRiftLootKeys.has(rid))) {
+    return true;
+  }
+  return false;
+}
+
+export function markRiftLootSettled(game, runId, playerId = null) {
+  const rid = (typeof runId === 'string' && runId.trim()) ? runId.trim().slice(0, 64) : '';
+  if (!rid || !game) return '';
+  const exp = ensureExpeditionState(game);
+  const pid = _resolveRiftPlayerId(game, playerId);
+  const key = getRiftSettlementKey(rid, pid);
+  if (!(exp._settledLootKeys instanceof Set)) exp._settledLootKeys = new Set();
+  exp._settledLootKeys.add(key);
+  exp._settledLootKeys.add(rid);
+  if (!exp.settledRunIds.includes(rid)) {
+    exp.settledRunIds.push(rid);
+    if (exp.settledRunIds.length > 50) exp.settledRunIds.shift();
+  }
+  if (!(game._settledRiftLootKeys instanceof Set)) game._settledRiftLootKeys = new Set();
+  game._settledRiftLootKeys.add(key);
+  game._settledRiftLootKeys.add(rid);
+  const mp = game.multiplayer || game.mp || null;
+  if (mp && typeof mp === 'object') {
+    if (!(mp._settledRiftLoot instanceof Set)) mp._settledRiftLoot = new Set();
+    mp._settledRiftLoot.add(key);
+    mp._settledRiftLoot.add(rid);
+  }
+  return key;
+}
+
 export function spawnRiftLootBurstForPlayer(game, tier = 1, x = null, y = null, opts = {}) {
   if (!game) return { ok: false, reason: 'no_game', drops: [] };
   const exp = ensureExpeditionState(game);
-  const runId = (typeof opts.runId === 'string' && opts.runId.trim()) ? opts.runId.trim().slice(0, 64) : '';
-  if (runId && exp.settledRunIds.includes(runId)) {
-    return { ok: false, reason: 'already_settled', runId, drops: [] };
+  const rawRunId = (typeof opts.runId === 'string' && opts.runId.trim())
+    ? opts.runId.trim()
+    : ((typeof opts.riftId === 'string' && opts.riftId.trim()) ? opts.riftId.trim() : '');
+  const runId = rawRunId ? rawRunId.slice(0, 64) : '';
+  const playerId = _resolveRiftPlayerId(game, opts.playerId);
+  const settlementKey = runId ? getRiftSettlementKey(runId, playerId) : '';
+
+  // #24 已提前离场/退秘境的参与者绝不可领取通关宝箱！
+  if (runId && hasDepartedRiftRun(game, runId)) {
+    return { ok: false, reason: 'departed_participant', runId, playerId, settlementKey, drops: [] };
+  }
+  // #24 统一按 (runId, playerId) 跨模块幂等去重，防止活跃客机既收 rift_boss_loot 又本地二次领奖！
+  if (runId && hasSettledRiftLoot(game, runId, playerId)) {
+    return { ok: false, reason: 'already_settled', alreadySettled: true, runId, playerId, settlementKey, drops: [] };
   }
   if (runId) {
-    exp.settledRunIds.push(runId);
-    if (exp.settledRunIds.length > 50) exp.settledRunIds.shift();
+    markRiftLootSettled(game, runId, playerId);
   }
 
   const bx = _isStrictFiniteNum(x) ? x : (game.player?.x ?? exp.arenaCenter?.x ?? 44 * TILE_SIZE + 16);
@@ -813,6 +899,8 @@ export function spawnRiftLootBurstForPlayer(game, tier = 1, x = null, y = null, 
   return {
     ok: true,
     runId,
+    playerId,
+    settlementKey,
     table,
     orbsSpawned: orbs.length,
     drops: table.drops,
@@ -821,6 +909,12 @@ export function spawnRiftLootBurstForPlayer(game, tier = 1, x = null, y = null, 
 
 function _completeRiftVictory(game, exp, bossPos = null, opts = {}) {
   if (!exp || exp.phase === 'victory') return false;
+  // #24 若本机已提前离场退出该场秘境，严禁再触发本地通关结算与领奖
+  if (exp.runId && hasDepartedRiftRun(game, exp.runId)) {
+    exp.active = false;
+    exp.phase = 'idle';
+    return false;
+  }
   const spec = _getTierSpec(exp.tier);
   const clearSec = Math.max(1, Math.round((exp.elapsed || 0) * 10) / 10);
   const speedBonus = clearSec <= (exp.parTime || PAR_CLEAR_SEC);
@@ -835,9 +929,11 @@ function _completeRiftVictory(game, exp, bossPos = null, opts = {}) {
   const bx = bossPos?.x ?? exp.lastBossPos?.x ?? exp.arenaCenter?.x ?? game.player?.x ?? 44 * TILE_SIZE + 16;
   const by = bossPos?.y ?? exp.lastBossPos?.y ?? exp.arenaCenter?.y ?? game.player?.y ?? 44 * TILE_SIZE + 16;
 
-  // 触发聚宝大爆装（含唯一 runId 幂等锁；此时保留本局赐福便于聚宝磁暴 2× 暴吸全地宝珠！）
+  // #24 统一按 (runId, playerId) 幂等锁结算聚宝大爆装；若客机已通过联机 rift_boss_loot 领奖则绝不双发！
+  const playerId = _resolveRiftPlayerId(game);
   const lootRes = spawnRiftLootBurstForPlayer(game, exp.tier, bx, by, {
     runId: exp.runId,
+    playerId,
     speedBonus,
   });
 
@@ -845,46 +941,53 @@ function _completeRiftVictory(game, exp, bossPos = null, opts = {}) {
   exp.phase = 'victory';
   exp.pendingChoices = [];
   exp.bossHp = 0;
-  exp.riftsCleared += 1;
-  exp.highestTier = Math.max(exp.highestTier || 0, exp.tier);
-  if (exp.bestClearSec === null || clearSec < exp.bestClearSec) {
-    exp.bestClearSec = clearSec;
+  if (!lootRes.alreadySettled) {
+    exp.riftsCleared += 1;
+    exp.highestTier = Math.max(exp.highestTier || 0, exp.tier);
+    if (exp.bestClearSec === null || clearSec < exp.bestClearSec) {
+      exp.bestClearSec = clearSec;
+    }
+    exp.lastBossLoot = lootRes.table || null;
   }
-  exp.lastBossLoot = lootRes.table || null;
   exp.victoryLootGraceTimer = VICTORY_LOOT_GRACE_SEC;
   _syncPacingMetrics(game, exp, []);
 
-  if (!game.stats || typeof game.stats !== 'object') game.stats = {};
-  game.stats.riftsCleared = Math.max((Number(game.stats.riftsCleared) || 0) + 1, exp.riftsCleared);
+  if (!lootRes.alreadySettled) {
+    if (!game.stats || typeof game.stats !== 'object') game.stats = {};
+    game.stats.riftsCleared = Math.max((Number(game.stats.riftsCleared) || 0) + 1, exp.riftsCleared);
 
-  game.audio?.play?.('blessing_pick');
-  game.audio?.play?.('gong');
-  game.addScreenShake?.(9);
-  game.unlockAchievement?.('ACH_RIFT_CONQUEROR');
+    game.audio?.play?.('blessing_pick');
+    game.audio?.play?.('gong');
+    game.addScreenShake?.(9);
+    game.unlockAchievement?.('ACH_RIFT_CONQUEROR');
 
-  const bionicName = ITEMS?.[lootRes.table?.bionicItem]?.name || lootRes.table?.bionicItem || '赛博义体';
-  const modName = ITEMS?.[lootRes.table?.modItem]?.name || lootRes.table?.modItem || '武器改装件';
-  const speedTag = speedBonus ? ` ⚡极速通关(${Math.round(clearSec)}s)` : '';
-  game.toast?.(`🏆 秘境大捷！击破【${exp.bossName || spec.bossName}】${speedTag} · 爆落 ${bionicName} + ${modName}！`, 'good');
-  game.addLog?.(`🏆 上古秘境【${spec.name}】通关！累计通关 ${game.stats.riftsCleared} 次，爆落【${bionicName}】【${modName}】与大量灵石币。`, 'gold');
+    const bionicName = ITEMS?.[lootRes.table?.bionicItem]?.name || lootRes.table?.bionicItem || '赛博义体';
+    const modName = ITEMS?.[lootRes.table?.modItem]?.name || lootRes.table?.modItem || '武器改装件';
+    const speedTag = speedBonus ? ` ⚡极速通关(${Math.round(clearSec)}s)` : '';
+    game.toast?.(`🏆 秘境大捷！击破【${exp.bossName || spec.bossName}】${speedTag} · 爆落 ${bionicName} + ${modName}！`, 'good');
+    game.addLog?.(`🏆 上古秘境【${spec.name}】通关！累计通关 ${game.stats.riftsCleared} 次，爆落【${bionicName}】【${modName}】与大量灵石币。`, 'gold');
 
-  // 联机广播全员独立宝箱
-  if (game?.multiplayer?.connected) {
-    const mp = _getMultiplayer(game);
-    const lootMsg = {
-      riftId: exp.runId,
-      tier: exp.tier,
-      bossName: exp.bossName || spec.bossName,
-      x: Math.round(bx),
-      y: Math.round(by),
-    };
-    if (typeof mp?.broadcastRiftBossLoot === 'function') {
-      try { mp.broadcastRiftBossLoot(game, lootMsg); } catch (_) {}
-    } else if (typeof mp?.broadcastAction === 'function') {
-      try { mp.broadcastAction(game, 'rift_boss_loot', lootMsg); } catch (_) {}
+    // 联机广播全员独立宝箱（含规范 runId + riftId）
+    if (game?.multiplayer?.connected) {
+      const mp = _getMultiplayer(game);
+      const lootMsg = {
+        runId: exp.runId,
+        riftId: exp.runId,
+        tier: exp.tier,
+        bossName: exp.bossName || spec.bossName,
+        x: Math.round(bx),
+        y: Math.round(by),
+      };
+      if (typeof mp?.broadcastRiftBossLoot === 'function') {
+        try { mp.broadcastRiftBossLoot(game, lootMsg); } catch (_) {}
+      } else if (typeof game.multiplayer?.broadcastRiftBossLoot === 'function') {
+        try { game.multiplayer.broadcastRiftBossLoot(game, lootMsg); } catch (_) {}
+      } else if (typeof mp?.broadcastAction === 'function') {
+        try { mp.broadcastAction(game, 'rift_boss_loot', lootMsg); } catch (_) {}
+      }
+      _emitCoopWaveSync(game, exp, true);
+      game.unlockAchievement?.('ACH_COOP_REVIVE');
     }
-    _emitCoopWaveSync(game, exp, true);
-    game.unlockAchievement?.('ACH_COOP_REVIVE');
   }
 
   game.ui?.updateHud?.();
@@ -938,6 +1041,12 @@ export function ensureExpeditionState(game) {
   if (!_isStrictSafeInt(st.totalRiftKills) || st.totalRiftKills < 0) st.totalRiftKills = 0;
   if (!_isStrictSafeInt(st.totalBlessingsPicked) || st.totalBlessingsPicked < 0) st.totalBlessingsPicked = 0;
   if (!Array.isArray(st.settledRunIds)) st.settledRunIds = [];
+  if (!(st._settledLootKeys instanceof Set)) {
+    st._settledLootKeys = new Set(st.settledRunIds);
+  }
+  if (!(st._departedRunIds instanceof Set)) {
+    st._departedRunIds = new Set();
+  }
   if (!_isStrictFiniteNum(st.victoryLootGraceTimer) || st.victoryLootGraceTimer < 0) st.victoryLootGraceTimer = 0;
   // #21 非激活秘境且无胜利宽限计时器时，彻底清零残留赐福，杜绝临时赐福变永久！
   if (!st.active && !(st.phase === 'victory' && st.victoryLootGraceTimer > 0)) {
@@ -1309,9 +1418,47 @@ export function exitRiftExpedition(game, reason = 'manual') {
 
   const exp = ensureExpeditionState(game);
   const wasActive = exp.active || exp.phase === 'victory';
+  const leavingRunId = (typeof exp.runId === 'string' && exp.runId.trim()) ? exp.runId.trim().slice(0, 64) : '';
+  const isVictoryExtract = reason === 'victory' || reason === 'extract' || exp.phase === 'victory';
+  const isEarlyDeparture = !isVictoryExtract && !!leavingRunId && (exp.active || exp.wave > 0 || exp.phase === 'combat' || exp.phase === 'choosing_blessing');
+
+  // #24 玩家提前离场/退秘境时立刻登记早退并广播 rift_leave，确保早退参与者绝不领取通关宝箱！
+  let departureBroadcast = false;
+  if (isEarlyDeparture) {
+    if (!(exp._departedRunIds instanceof Set)) exp._departedRunIds = new Set();
+    exp._departedRunIds.add(leavingRunId);
+    const mpState = game.multiplayer || game.mp || null;
+    if (mpState && typeof mpState === 'object') {
+      if (!(mpState._departedRifts instanceof Set)) mpState._departedRifts = new Set();
+      mpState._departedRifts.add(leavingRunId);
+      mpState._participatedRifts?.delete?.(leavingRunId);
+      if (mpState._riftParticipantsByRun instanceof Map && mpState.playerId) {
+        mpState._riftParticipantsByRun.get(leavingRunId)?.delete?.(mpState.playerId);
+      }
+      if (mpState.activeRiftSync && (mpState.activeRiftSync.runId === leavingRunId || mpState.activeRiftSync.riftId === leavingRunId)) {
+        mpState.activeRiftSync = null;
+      }
+    }
+    const mpMod = _getMultiplayer(game);
+    if (typeof mpMod?.broadcastRiftLeave === 'function') {
+      try { departureBroadcast = !!mpMod.broadcastRiftLeave(game, leavingRunId, reason); } catch (_) {}
+    }
+    if (!departureBroadcast && typeof game.multiplayer?.broadcastRiftLeave === 'function') {
+      try { departureBroadcast = !!game.multiplayer.broadcastRiftLeave(game, leavingRunId, reason); } catch (_) {}
+    }
+    if (!departureBroadcast && game.multiplayer?.connected && typeof mpMod?.broadcastAction === 'function') {
+      try {
+        departureBroadcast = !!mpMod.broadcastAction(game, 'rift_leave', {
+          runId: leavingRunId,
+          riftId: leavingRunId,
+          reason: String(reason || 'manual').slice(0, 32),
+        });
+      } catch (_) {}
+    }
+  }
 
   // 若已爆出战利品则先安全结清未拾取物理爆装，绝不丢货
-  if (reason === 'victory' || reason === 'extract' || exp.phase === 'victory') {
+  if (isVictoryExtract) {
     try { Entities.flushUncollectedLootDrops?.(game, { silent: true }); } catch (_) {}
   }
 
@@ -1320,6 +1467,9 @@ export function exitRiftExpedition(game, reason = 'manual') {
 
   exp.active = false;
   exp.phase = 'idle';
+  if (!isVictoryExtract) {
+    exp.runId = '';
+  }
   exp.wave = 0;
   exp.pendingChoices = [];
   exp.blessings = [];
@@ -1367,6 +1517,8 @@ export function exitRiftExpedition(game, reason = 'manual') {
     reason,
     returnedTo: safeDest,
     clearedEnemies,
+    departedRunId: isEarlyDeparture ? leavingRunId : null,
+    departureBroadcast,
   };
 }
 
@@ -1789,6 +1941,7 @@ export function hydrateExpedition(game, raw) {
   candidate.totalBlessingsPicked = d.totalBlessingsPicked;
   candidate.bestClearSec = d.bestClearSec;
   candidate.settledRunIds = [...d.settledRunIds];
+  candidate._settledLootKeys = new Set(d.settledRunIds);
 
   // 原子安装候选态
   game.expeditions = candidate;

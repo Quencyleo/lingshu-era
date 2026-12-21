@@ -21,7 +21,10 @@ import {
 } from './config.js';
 import * as World from './world.js';
 import * as TerrainOps from './terrainOps.js';
-import { damageEnemy as entitiesDamageEnemy } from './entities.js';
+import {
+  damageEnemy as entitiesDamageEnemy,
+  spawnLootBurst as entitiesSpawnLootBurst,
+} from './entities.js';
 
 const ACTIVE_COMBAT_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'rift']);
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'toJSON']);
@@ -230,6 +233,58 @@ function isTileProtected(world, tx, ty) {
 function addResourceDrop(dropsMap, itemId, qty) {
   if (!itemId || !(qty > 0)) return;
   dropsMap[itemId] = (dropsMap[itemId] || 0) + Math.max(1, Math.round(qty));
+}
+
+function spawnDriedRiverbedFish(game, changedTiles, rng = Math.random) {
+  if (!game || !Array.isArray(changedTiles) || changedTiles.length === 0) return 0;
+  let fishSpawned = 0;
+  let firstPos = null;
+  const popFishAt = (pt) => {
+    const wx = pt.tx * TILE_SIZE + 16;
+    const wy = pt.ty * TILE_SIZE + 16;
+    if (!firstPos) firstPos = { x: wx, y: wy };
+    if (typeof entitiesSpawnLootBurst === 'function') {
+      entitiesSpawnLootBurst(game, wx, wy, [['fish', 1]], { maxOrbsPerEntry: 1 });
+    } else if (Array.isArray(game.lootDrops)) {
+      game.lootDrops.push({
+        id: `fish_${pt.tx}_${pt.ty}_${Date.now()}`,
+        itemId: 'fish',
+        name: '灵泉锦鲤',
+        qty: 1,
+        x: wx,
+        y: wy,
+        z: 8,
+        vz: 185,
+        vx: (rng() - 0.5) * 90,
+        vy: (rng() - 0.5) * 90,
+        bounces: 0,
+        rarity: 'uncommon',
+        color: '#38bdf8',
+        age: 0,
+        maxAge: 45,
+        pickupDelay: 0.18,
+        layer: game.activeLayer || 'surface',
+      });
+    }
+    game.spawnParticles?.(wx, wy, '#bae6fd', 6, { gravity: 190, vyBias: -120 });
+    fishSpawned += 1;
+  };
+
+  for (const pt of changedTiles) {
+    if (!pt || !Number.isFinite(pt.tx) || !Number.isFinite(pt.ty)) continue;
+    if (rng() < 0.25) {
+      popFishAt(pt);
+    }
+  }
+  // 若一次断江蒸干 >= 4 格河床但纯随机未出鱼，保底跃出 1 尾活鲤增强生态反馈
+  if (fishSpawned === 0 && changedTiles.length >= 4) {
+    const pick = changedTiles[Math.floor(clamp(rng(), 0, 0.9999) * changedTiles.length)];
+    if (pick) popFishAt(pick);
+  }
+  if (fishSpawned > 0 && firstPos) {
+    game.spawnFloat?.(firstPos.x, firstPos.y - 22, `跃出灵泉锦鲤 ×${fishSpawned}`, '#7dd3fc');
+  }
+  return fishSpawned;
 }
 
 function settleDropsToGame(game, dropsMap, worldX, worldY) {
@@ -796,6 +851,13 @@ export function updateRealmPowers(game, rawDt = 0.016) {
   if (st.attackBreakCd > 0) {
     st.attackBreakCd = Math.max(0, st.attackBreakCd - dt);
   }
+  if ((game.swordDrawFlash || 0) > 0) {
+    const simStamp = typeof game.simElapsed === 'number' ? game.simElapsed : null;
+    if (simStamp === null || game._lastSwordDrawStamp !== simStamp) {
+      game.swordDrawFlash = Math.max(0, Number(game.swordDrawFlash) - dt);
+      if (simStamp !== null) game._lastSwordDrawStamp = simStamp;
+    }
+  }
   for (const k of Object.keys(st.cooldowns)) {
     if (st.cooldowns[k] > 0) {
       st.cooldowns[k] = Math.max(0, st.cooldowns[k] - dt);
@@ -1027,6 +1089,7 @@ export function castRealmWorldPower(game, powerId, targetX = null, targetY = nul
   let ruinWallsBroken = 0;
   let cratersCreated = 0;
   let watersReclaimed = 0;
+  let fishSpawned = 0;
   let enemiesHit = 0;
   let enemiesKilled = 0;
   let blinkPos = null;
@@ -1145,6 +1208,7 @@ export function castRealmWorldPower(game, powerId, targetX = null, targetY = nul
   else if (powerId === 'sever_river') {
     const waterRad = realmIdx >= 7 ? 3 : 2;
     const valleyRad = realmIdx >= 7 ? 3 : 2;
+    const reclaimedTiles = [];
     if (isSurface && surfaceWorld) {
       const targetHasWater = hasWaterInDisc(surfaceWorld, aim.tx, aim.ty, waterRad);
       if (targetHasWater) {
@@ -1156,6 +1220,7 @@ export function castRealmWorldPower(game, powerId, targetX = null, targetY = nul
         if (wRes1?.ok) {
           terrainChanged = true;
           watersReclaimed += Number(wRes1.reclaimedCount || wRes1.changedCount || 0);
+          if (Array.isArray(wRes1.changedTiles)) reclaimedTiles.push(...wRes1.changedTiles);
         }
         const ftx = Math.round(aim.tx + Math.cos(aim.angle) * 2);
         const fty = Math.round(aim.ty + Math.sin(aim.angle) * 2);
@@ -1168,6 +1233,7 @@ export function castRealmWorldPower(game, powerId, targetX = null, targetY = nul
           if (wRes2?.ok) {
             terrainChanged = true;
             watersReclaimed += Number(wRes2.reclaimedCount || wRes2.changedCount || 0);
+            if (Array.isArray(wRes2.changedTiles)) reclaimedTiles.push(...wRes2.changedTiles);
           }
         }
       }
@@ -1208,6 +1274,15 @@ export function castRealmWorldPower(game, powerId, targetX = null, targetY = nul
 
     if (!terrainChanged && enemiesHit === 0 && !opts.allowDryCast) {
       return makePowerResult(def, { reason: 'no_valid_target', tx: aim.tx, ty: aim.ty });
+    }
+
+    // v3.3.0 元婴拔剑蓄势银青闪光 + 剑鸣 + 干涸河床 25% 跃出活蹦乱跳灵泉锦鲤！
+    game.swordDrawFlash = Math.max(Number(game.swordDrawFlash) || 0, 0.16);
+    if (!opts.silent) {
+      playRealmSfx(game, 'sword_unsheath', 'sword');
+    }
+    if (reclaimedTiles.length > 0) {
+      fishSpawned += spawnDriedRiverbedFish(game, reclaimedTiles, rng);
     }
 
     if (watersReclaimed > 0) st.riversSevered += 1;
@@ -1319,6 +1394,8 @@ export function castRealmWorldPower(game, powerId, targetX = null, targetY = nul
     ruinWallsBroken,
     cratersCreated,
     watersReclaimed,
+    fishSpawned,
+    swordDrawFlash: Number(game.swordDrawFlash || 0),
     enemiesHit,
     enemiesKilled,
     drops,
@@ -1358,9 +1435,10 @@ export function onPlayerAttackWorldBreak(game, x, y, angle = 0, dmg = 0, isHeavy
   let ruinWallsBroken = 0;
   let cratersCreated = 0;
   let watersReclaimed = 0;
+  let fishSpawned = 0;
   let sfxKey = null;
 
-  // 1) 元婴化灵+ (realm >= 5) 重斩触水：一剑断江！（严守桥梁与关隘保护）
+  // 1) 元婴化灵+ (realm >= 5) 重斩触水：一剑断江！（严守桥梁与关隘保护 + 0.16s 拔剑蓄势 + 干涸河床跃出灵泉锦鲤！）
   if (realmIdx >= REALM_POWERS.sever_river.reqRealm && (isHeavy || dmg >= 85)) {
     const waterCenter = hasWaterInDisc(world, primaryTx, primaryTy, 1)
       ? { tx: primaryTx, ty: primaryTy }
@@ -1375,6 +1453,11 @@ export function onPlayerAttackWorldBreak(game, x, y, angle = 0, dmg = 0, isHeavy
       if (wRes?.ok) {
         watersReclaimed += Number(wRes.reclaimedCount || wRes.changedCount || 0);
         st.riversSevered += 1;
+        game.swordDrawFlash = Math.max(Number(game.swordDrawFlash) || 0, 0.16);
+        playRealmSfx(game, 'sword_unsheath', 'sword');
+        if (Array.isArray(wRes.changedTiles) && wRes.changedTiles.length > 0) {
+          fishSpawned += spawnDriedRiverbedFish(game, wRes.changedTiles, rng);
+        }
         sfxKey = 'realm_sever_river';
       }
     }
@@ -1453,6 +1536,7 @@ export function onPlayerAttackWorldBreak(game, x, y, angle = 0, dmg = 0, isHeavy
     ruinWallsBroken,
     cratersCreated,
     watersReclaimed,
+    fishSpawned,
     drops,
   };
 }

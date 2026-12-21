@@ -63,11 +63,15 @@ CORE_JS_MODULES = (
     "achievements.js", "anatomy.js", "audio.js", "blueprints.js", "bonds.js",
     "config.js", "cosmos.js", "devconsole.js", "ecology.js", "enemyAI.js",
     "entities.js", "expeditions.js", "factions.js", "factory.js", "feedback.js",
-    "formation.js", "game.js", "intro.js", "kinship.js", "landmarks.js",
-    "llm.js", "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js",
-    "portraits.js", "raidDirector.js", "realm.js", "realmPowers.js", "renderer.js",
-    "resonance.js", "scavengeMod.js", "spacebattle.js", "sprites.js", "strategy.js",
-    "terrainOps.js", "traditions.js", "ui.js", "vehicles.js", "world.js",
+    "formation.js", "game.js", "gpuRenderer.js", "intro.js", "kinship.js",
+    "landmarks.js", "llm.js", "megastructures.js", "multiplayer.js", "orbitalDescent.js",
+    "passSiege.js", "portraits.js", "raidDirector.js", "realm.js", "realmPowers.js",
+    "renderer.js", "resonance.js", "scavengeMod.js", "spacebattle.js", "sprites.js",
+    "strategy.js", "terrainOps.js", "traditions.js", "ui.js", "vehicles.js",
+    "world.js",
+)
+VENDOR_JS_MODULES = (
+    "vendor/pixi.min.mjs",
 )
 ALLOWED_FEEDBACK_CATEGORIES = {"bug", "gameplay", "balance", "art_ui", "praise"}
 COMPRESSIBLE_EXTS = {".html", ".css", ".js", ".mjs", ".json", ".svg", ".csv", ".txt", ".xml"}
@@ -1999,8 +2003,9 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.2.3",
+                "version": "3.3.0",
                 "coreJsCount": len(CORE_JS_MODULES),
+                "vendorJsCount": len(VENDOR_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,
                 "publicLlm": ALLOW_PUBLIC_LLM,
                 "feedbackEnabled": True,

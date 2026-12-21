@@ -1,5 +1,5 @@
 // ============================================================================
-//  《灵枢纪元》v3.2.3 — Cloudflare Workers + Durable Objects 实时联机房间服
+//  《灵枢纪元》v3.3.0 — Cloudflare Workers + Durable Objects 实时联机房间服
 //  架构：Durable Object `CoopRoom` + WebSocket Hibernation API（免费额度友好）
 //  路由：
 //    - GET /health           → JSON 200 健康检查（含 CORS）
@@ -13,9 +13,10 @@
 //    - 原生 Hibernation 心跳保活（ping/pong）与空房自动销毁存储清理
 // ============================================================================
 
-const SERVICE_VERSION = '3.2.3';
+const SERVICE_VERSION = '3.3.0';
 const MAX_PLAYERS = 8;
 const MAX_MESSAGE_BYTES = 8192;
+const MAX_TILE_MUTATE_MESSAGE_BYTES = 32768; // 支持 ≤64 格批量 tile_mutate，其他消息仍严守 8192 字节上限
 const STATE_MIN_INTERVAL_MS = 35; // 允许客户端 20Hz(50ms) 发送并容忍网络抖动，防洪泛
 const PING_WINDOW_MS = 10_000;
 const PING_MAX_PER_WINDOW = 6;
@@ -26,8 +27,9 @@ const CHAT_MIN_INTERVAL_MS = 400;
 const MAX_OPENED_CRATES = 64;
 const MAX_CLEARED_RIFTS = 64;
 const MAX_RIFT_RUNS = 32;
-const MAX_TILE_PATCHES = 384;
-const MAX_TILE_MUTATE_BATCH = 32;
+const MAX_TILE_PATCHES = 512;
+const MAX_TILE_PATCHES_PER_LAYER = 256;
+const MAX_TILE_MUTATE_BATCH = 64;
 const EMPTY_ROOM_CLEANUP_MS = 60_000;
 
 const TEXT_ENCODER = new TextEncoder();
@@ -61,6 +63,7 @@ const ALLOWED_ACTION_KINDS = new Set([
 ]);
 const ALLOWED_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'space', 'rift']);
 const ALLOWED_COMBAT_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'rift']);
+const ALLOWED_TILE_MUTATE_LAYERS = new Set(['surface', 'cavern']);
 const ALLOWED_ANIMS = new Set(['idle', 'walk', 'attack', 'dash', 'drive', 'sneak', 'cast', 'downed']);
 const VALID_TERRAINS = new Set([
   'grass', 'bamboo', 'sand', 'snow', 'tundra', 'mountain', 'water', 'dirt',
@@ -328,16 +331,30 @@ function sanitizeTileMutationFields(src) {
   return out;
 }
 
+function resolveStrictTileMutateLayer(rawLayer, fallbackLayer = 'surface') {
+  if (rawLayer === undefined || rawLayer === null || rawLayer === '') {
+    return ALLOWED_TILE_MUTATE_LAYERS.has(fallbackLayer) ? fallbackLayer : null;
+  }
+  if (typeof rawLayer !== 'string') return null;
+  const trimmed = rawLayer.trim();
+  return ALLOWED_TILE_MUTATE_LAYERS.has(trimmed) ? trimmed : null;
+}
+
 function sanitizeTileMutateEntry(raw, defaultLayer = 'surface') {
   if (!isPlainObject(raw) || hasDangerousKeys(raw)) return null;
   const tx = optFiniteInt(raw.tx ?? raw.x, -50000, 50000);
   const ty = optFiniteInt(raw.ty ?? raw.y, -50000, 50000);
   if (tx === null || ty === null) return null;
-  const layer = ALLOWED_LAYERS.has(raw.layer) ? raw.layer : defaultLayer;
+  const layer = resolveStrictTileMutateLayer(raw.layer, defaultLayer);
+  if (!layer) return null;
 
   let mergedFields = sanitizeTileMutationFields(raw);
   if (!mergedFields) return null;
   if (Object.prototype.hasOwnProperty.call(raw, 'patch') && raw.patch !== undefined) {
+    if (isPlainObject(raw.patch) && raw.patch.layer !== undefined) {
+      const patchLayer = resolveStrictTileMutateLayer(raw.patch.layer, layer);
+      if (!patchLayer || patchLayer !== layer) return null;
+    }
     const nested = sanitizeTileMutationFields(raw.patch);
     if (!nested) return null;
     mergedFields = { ...mergedFields, ...nested };
@@ -448,7 +465,8 @@ function sanitizeActionPayload(kind, raw) {
     return out;
   }
   if (kind === 'tile_mutate') {
-    const layer = ALLOWED_LAYERS.has(raw.layer) ? raw.layer : 'surface';
+    const layer = resolveStrictTileMutateLayer(raw.layer, 'surface');
+    if (!layer) return null;
     const reason = sanitizeText(String(raw.reason || raw.source || ''), '', 32);
     if (Array.isArray(raw.tiles)) {
       if (raw.tiles.length === 0 || raw.tiles.length > MAX_TILE_MUTATE_BATCH) return null;
@@ -967,6 +985,19 @@ export class CoopRoom {
       }
       if (!Array.isArray(stored.worldMeta.openedCrates)) stored.worldMeta.openedCrates = [];
       if (!Array.isArray(stored.worldMeta.tilePatches)) stored.worldMeta.tilePatches = [];
+      if (!isPlainObject(stored.worldMeta.tilePatchesByLayer)) {
+        stored.worldMeta.tilePatchesByLayer = { surface: [], cavern: [] };
+        for (const rec of stored.worldMeta.tilePatches) {
+          const lyr = resolveStrictTileMutateLayer(rec?.layer ?? rec?.payload?.layer, 'surface');
+          if (lyr) stored.worldMeta.tilePatchesByLayer[lyr].push(rec);
+        }
+      } else {
+        for (const lyr of ALLOWED_TILE_MUTATE_LAYERS) {
+          if (!Array.isArray(stored.worldMeta.tilePatchesByLayer[lyr])) {
+            stored.worldMeta.tilePatchesByLayer[lyr] = [];
+          }
+        }
+      }
       if (!Array.isArray(stored.worldMeta.clearedRifts)) stored.worldMeta.clearedRifts = [];
       if (!isPlainObject(stored.worldMeta.riftRuns)) stored.worldMeta.riftRuns = {};
       if (!stored.worldMeta.worldId) {
@@ -993,6 +1024,7 @@ export class CoopRoom {
         spawnY: 44,
         openedCrates: [],
         tilePatches: [],
+        tilePatchesByLayer: { surface: [], cavern: [] },
         clearedRifts: [],
         riftRuns: {},
       },
@@ -1000,22 +1032,58 @@ export class CoopRoom {
     };
   }
 
-  _upsertTilePatch(patches, record) {
-    if (!Array.isArray(patches) || !record || !record.key) return;
-    // 若为完整 tile_mutate，先移除同坐标旧 mine 补丁，确保重连回放严格按最新权威地块态收敛
+  _upsertTilePatchIntoList(list, record, maxLen) {
+    if (!Array.isArray(list) || !record || !record.key) return;
+    // 若为完整 tile_mutate，仅移除同图层同坐标旧 mine 补丁，杜绝跨层覆盖并确保重连回放严格收敛
     if (record.kind === 'tile_mutate' && record.payload) {
       const staleMineKey = `mine:${record.payload.layer}:${record.payload.tx},${record.payload.ty}`;
-      const mineIdx = patches.findIndex((p) => p && p.key === staleMineKey);
-      if (mineIdx >= 0) patches.splice(mineIdx, 1);
+      const mineIdx = list.findIndex((p) => p && p.key === staleMineKey);
+      if (mineIdx >= 0) list.splice(mineIdx, 1);
     }
-    const existingIdx = patches.findIndex((p) => p && p.key === record.key);
+    const existingIdx = list.findIndex((p) => p && p.key === record.key);
     if (existingIdx >= 0) {
-      patches.splice(existingIdx, 1);
+      list.splice(existingIdx, 1);
     }
-    patches.push(record);
-    while (patches.length > MAX_TILE_PATCHES) {
-      patches.shift();
+    list.push(record);
+    while (list.length > maxLen) {
+      list.shift();
     }
+  }
+
+  _recordTilePatch(meta, record) {
+    if (!meta?.worldMeta || !record || !record.key) return;
+    const rawLayer = record.layer || record.payload?.layer || 'surface';
+    const enriched = { ...record, layer: rawLayer };
+    if (!isPlainObject(meta.worldMeta.tilePatchesByLayer)) {
+      meta.worldMeta.tilePatchesByLayer = { surface: [], cavern: [] };
+    }
+    if (ALLOWED_TILE_MUTATE_LAYERS.has(rawLayer)) {
+      if (!Array.isArray(meta.worldMeta.tilePatchesByLayer[rawLayer])) {
+        meta.worldMeta.tilePatchesByLayer[rawLayer] = [];
+      }
+      this._upsertTilePatchIntoList(meta.worldMeta.tilePatchesByLayer[rawLayer], enriched, MAX_TILE_PATCHES_PER_LAYER);
+    }
+    // 维护全局按时间序合并的 tilePatches（同时保证 surface/cavern 独立容量互不驱逐！）
+    const merged = [];
+    for (const lyr of ALLOWED_TILE_MUTATE_LAYERS) {
+      const bucket = meta.worldMeta.tilePatchesByLayer[lyr];
+      if (Array.isArray(bucket)) merged.push(...bucket);
+    }
+    // 保留非 surface/cavern 的历史 build/mine 记录（如有）
+    if (Array.isArray(meta.worldMeta.tilePatches)) {
+      for (const oldRec of meta.worldMeta.tilePatches) {
+        const oldLyr = oldRec?.layer || oldRec?.payload?.layer || 'surface';
+        if (!ALLOWED_TILE_MUTATE_LAYERS.has(oldLyr)) {
+          merged.push(oldRec);
+        }
+      }
+    }
+    if (!ALLOWED_TILE_MUTATE_LAYERS.has(rawLayer)) {
+      this._upsertTilePatchIntoList(merged, enriched, MAX_TILE_PATCHES);
+    }
+    merged.sort((a, b) => (Number(a?.ts) || 0) - (Number(b?.ts) || 0));
+    while (merged.length > MAX_TILE_PATCHES) merged.shift();
+    meta.worldMeta.tilePatches = merged;
   }
 
   _ensureRiftRun(meta, runId, defaults = {}) {
@@ -1040,11 +1108,15 @@ export class CoopRoom {
       run = {
         runId,
         hostId: defaults.hostId || '',
+        hostName: defaults.hostName || '',
         tier: defaults.tier || 1,
         wave: defaults.wave ?? 1,
         maxWaves: defaults.maxWaves || 4,
         seed: defaults.seed ?? meta.worldMeta.worldSeed ?? 2026,
         state: defaults.state || 'active',
+        remaining: defaults.remaining ?? 0,
+        bossHp: defaults.bossHp ?? 0,
+        bossMaxHp: defaults.bossMaxHp ?? 0,
         participants: [],
         settled: false,
         createdAt: now,
@@ -1243,8 +1315,9 @@ export class CoopRoom {
 
   async webSocketMessage(ws, message) {
     if (typeof message !== 'string') return;
-    // 以真实 UTF-8 编码字节数执行上限校验（防中文/多字节字符绕过 .length 检查）
-    if (getUtf8ByteLength(message) > MAX_MESSAGE_BYTES) return;
+    // 以真实 UTF-8 编码字节数执行上限校验（tile_mutate 放宽至 32KB 支持 ≤64 格批量，其余消息仍严守 8KB）
+    const utf8Bytes = getUtf8ByteLength(message);
+    if (utf8Bytes > MAX_TILE_MUTATE_MESSAGE_BYTES) return;
 
     const att = this._getAttachment(ws);
     if (!att || !att.playerId) return;
@@ -1267,6 +1340,8 @@ export class CoopRoom {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg) || hasDangerousKeys(msg)) return;
 
     const type = String(msg.type || '');
+    const isTileMutateMsg = type === 'tile_mutate' || (type === 'action' && String(msg.kind || '') === 'tile_mutate');
+    if (!isTileMutateMsg && utf8Bytes > MAX_MESSAGE_BYTES) return;
 
     // 1) 心跳延迟测量（每客户端 10 秒最多 6 次）
     if (type === 'ping') {
@@ -1391,6 +1466,9 @@ export class CoopRoom {
           if (meta.hostId !== att.playerId) return false;
           const preservedCrates = Array.isArray(meta.worldMeta.openedCrates) ? meta.worldMeta.openedCrates : [];
           const preservedPatches = Array.isArray(meta.worldMeta.tilePatches) ? meta.worldMeta.tilePatches : [];
+          const preservedPatchesByLayer = isPlainObject(meta.worldMeta.tilePatchesByLayer)
+            ? meta.worldMeta.tilePatchesByLayer
+            : { surface: [], cavern: [] };
           const preservedRifts = Array.isArray(meta.worldMeta.clearedRifts) ? meta.worldMeta.clearedRifts : [];
           const preservedRiftRuns = isPlainObject(meta.worldMeta.riftRuns) ? meta.worldMeta.riftRuns : {};
           const nextWorldId = payload.worldId || `${att.roomCode}:${payload.worldSeed}`;
@@ -1400,6 +1478,7 @@ export class CoopRoom {
             worldId: nextWorldId,
             openedCrates: preservedCrates,
             tilePatches: preservedPatches,
+            tilePatchesByLayer: preservedPatchesByLayer,
             clearedRifts: preservedRifts,
             riftRuns: preservedRiftRuns,
           };
@@ -1436,24 +1515,27 @@ export class CoopRoom {
         if (!accepted) return;
       }
 
-      // 持久化房间建造 / 采集 / 地形权威变更补丁，供后加入与断线重连队友完整回放收敛
+      // 持久化房间建造 / 采集 / 地形权威变更补丁（按 layer 独立缓存防跨层覆盖与互相驱逐，供重连回放收敛）
       if (actionKind === 'build' || actionKind === 'mine') {
         await this._withRoomMeta(att.roomCode, async (meta) => {
-          const patches = Array.isArray(meta.worldMeta.tilePatches) ? meta.worldMeta.tilePatches : [];
           const patchKey = `${actionKind}:${payload.layer}:${payload.tx},${payload.ty}`;
-          this._upsertTilePatch(patches, { key: patchKey, kind: actionKind, payload, ts: now });
-          meta.worldMeta.tilePatches = patches;
+          this._recordTilePatch(meta, { key: patchKey, kind: actionKind, layer: payload.layer, payload, ts: now });
           await this._saveRoomMeta(meta);
         });
       } else if (actionKind === 'tile_mutate') {
         await this._withRoomMeta(att.roomCode, async (meta) => {
-          const patches = Array.isArray(meta.worldMeta.tilePatches) ? meta.worldMeta.tilePatches : [];
           const entries = Array.isArray(payload.tiles) ? payload.tiles : [payload];
-          for (const entry of entries) {
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
             const patchKey = `tile_mutate:${entry.layer}:${entry.tx},${entry.ty}`;
-            this._upsertTilePatch(patches, { key: patchKey, kind: 'tile_mutate', payload: entry, ts: now });
+            this._recordTilePatch(meta, {
+              key: patchKey,
+              kind: 'tile_mutate',
+              layer: entry.layer,
+              payload: entry,
+              ts: now + i * 0.001,
+            });
           }
-          meta.worldMeta.tilePatches = patches;
           await this._saveRoomMeta(meta);
         });
       }
@@ -1581,9 +1663,12 @@ export class CoopRoom {
         this._setAttachment(ws, att);
       } else if (actionKind === 'rift_invite') {
         if (!payload.hostName) payload.hostName = att.nickname;
-        const participants = await this._withRoomMeta(att.roomCode, async (meta) => {
+        const inviteSnap = await this._withRoomMeta(att.roomCode, async (meta) => {
+          const existed = isPlainObject(meta.worldMeta.riftRuns)
+            && Object.prototype.hasOwnProperty.call(meta.worldMeta.riftRuns, payload.runId);
           const run = this._ensureRiftRun(meta, payload.runId, {
             hostId: att.playerId,
+            hostName: payload.hostName,
             tier: payload.tier,
             wave: payload.wave,
             maxWaves: payload.maxWaves,
@@ -1591,8 +1676,9 @@ export class CoopRoom {
           });
           if (!run.settled) {
             run.hostId = run.hostId || att.playerId;
+            run.hostName = payload.hostName || run.hostName || att.nickname;
             run.tier = payload.tier;
-            run.wave = payload.wave;
+            run.wave = existed ? Math.max(Number(run.wave) || 1, payload.wave) : payload.wave;
             run.maxWaves = payload.maxWaves;
             run.seed = payload.seed;
             if (!run.participants.includes(att.playerId)) {
@@ -1600,20 +1686,26 @@ export class CoopRoom {
             }
           }
           await this._saveRoomMeta(meta);
-          return [...run.participants];
+          return { wave: run.wave, participants: [...run.participants] };
         });
-        payload.participants = participants;
+        payload.wave = inviteSnap.wave;
+        payload.participants = inviteSnap.participants;
       } else if (actionKind === 'rift_join') {
+        // v3.3.0 #23：后加入客机对齐房间权威 riftRuns[runId].wave，并立即定向回传权威最新波次给加入者！
         const joinRes = await this._withRoomMeta(att.roomCode, async (meta) => {
           const cleared = Array.isArray(meta.worldMeta.clearedRifts) ? meta.worldMeta.clearedRifts : [];
           if (cleared.includes(payload.runId)) return { ok: false };
-          const existing = isPlainObject(meta.worldMeta.riftRuns) ? meta.worldMeta.riftRuns[payload.runId] : null;
+          const existing = isPlainObject(meta.worldMeta.riftRuns) && Object.prototype.hasOwnProperty.call(meta.worldMeta.riftRuns, payload.runId)
+            ? meta.worldMeta.riftRuns[payload.runId]
+            : null;
           if (existing?.settled) return { ok: false };
           const run = this._ensureRiftRun(meta, payload.runId, {
             hostId: existing?.hostId || meta.hostId || att.playerId,
-            tier: payload.tier ?? existing?.tier ?? 1,
-            wave: payload.wave ?? existing?.wave ?? 1,
-            seed: payload.seed ?? existing?.seed ?? meta.worldMeta.worldSeed ?? 2026,
+            hostName: existing?.hostName || '',
+            tier: existing?.tier ?? payload.tier ?? 1,
+            wave: existing?.wave ?? payload.wave ?? 1,
+            maxWaves: existing?.maxWaves ?? 4,
+            seed: existing?.seed ?? payload.seed ?? meta.worldMeta.worldSeed ?? 2026,
           });
           if (!run.participants.includes(att.playerId)) {
             run.participants.push(att.playerId);
@@ -1621,18 +1713,77 @@ export class CoopRoom {
           await this._saveRoomMeta(meta);
           return {
             ok: true,
+            hostId: run.hostId || meta.hostId || 'server',
+            hostName: run.hostName || '',
             tier: run.tier,
             wave: run.wave,
+            maxWaves: run.maxWaves || 4,
             seed: run.seed,
+            state: run.state || 'active',
+            remaining: run.remaining ?? 0,
+            bossHp: run.bossHp ?? 0,
+            bossMaxHp: run.bossMaxHp ?? 0,
+            elapsedSec: run.elapsedSec,
+            parSec: run.parSec,
+            waveProgressPct: run.waveProgressPct,
+            speedBonusEligible: run.speedBonusEligible,
+            worldSeed: meta.worldMeta.worldSeed,
+            worldId: meta.worldMeta.worldId,
             participants: [...run.participants],
           };
         });
         if (!joinRes.ok) return;
         payload.tier = joinRes.tier;
         payload.wave = joinRes.wave;
+        payload.maxWaves = joinRes.maxWaves;
         payload.seed = joinRes.seed;
+        payload.state = joinRes.state;
+        payload.remaining = joinRes.remaining;
         payload.playerName = att.nickname;
         payload.participants = joinRes.participants;
+        if (payload.worldSeed === undefined && Number.isFinite(joinRes.worldSeed)) payload.worldSeed = joinRes.worldSeed;
+        if (!payload.worldId && joinRes.worldId) payload.worldId = joinRes.worldId;
+
+        // 立即向刚加入的客机 ws 单播权威波次同步包与入场确认（彻底消除后加入客机停留在旧 wave=1 的分歧！）
+        const authSyncPayload = {
+          runId: payload.runId,
+          riftId: payload.runId,
+          tier: joinRes.tier,
+          wave: joinRes.wave,
+          maxWaves: joinRes.maxWaves,
+          seed: joinRes.seed,
+          remaining: joinRes.remaining,
+          state: joinRes.state,
+          bossHp: joinRes.bossHp,
+          bossMaxHp: joinRes.bossMaxHp,
+          participants: joinRes.participants,
+          authoritative: true,
+          layer: payload.layer || 'rift',
+          ...(joinRes.elapsedSec !== undefined ? { elapsedSec: joinRes.elapsedSec } : {}),
+          ...(joinRes.parSec !== undefined ? { parSec: joinRes.parSec } : {}),
+          ...(joinRes.waveProgressPct !== undefined ? { waveProgressPct: joinRes.waveProgressPct } : {}),
+          ...(joinRes.speedBonusEligible !== undefined ? { speedBonusEligible: joinRes.speedBonusEligible } : {}),
+          ...(Number.isFinite(joinRes.worldSeed) ? { worldSeed: joinRes.worldSeed } : {}),
+          ...(joinRes.worldId ? { worldId: joinRes.worldId } : {}),
+        };
+        this._safeSend(ws, {
+          type: 'action',
+          kind: 'rift_join',
+          playerId: att.playerId,
+          nickname: att.nickname,
+          color: att.color,
+          payload: { ...payload, authoritative: true },
+          ts: now,
+        });
+        this._safeSend(ws, {
+          type: 'action',
+          kind: 'rift_wave_sync',
+          playerId: joinRes.hostId,
+          nickname: joinRes.hostName || '秘境房主',
+          color: '#38f9d7',
+          payload: authSyncPayload,
+          ts: now,
+        });
       } else if (actionKind === 'rift_leave') {
         const participants = await this._withRoomMeta(att.roomCode, async (meta) => {
           const run = isPlainObject(meta.worldMeta.riftRuns) ? meta.worldMeta.riftRuns[payload.runId] : null;
@@ -1647,26 +1798,39 @@ export class CoopRoom {
         });
         if (participants !== null) payload.participants = participants;
       } else if (actionKind === 'rift_wave_sync') {
-        const participants = await this._withRoomMeta(att.roomCode, async (meta) => {
+        const syncSnap = await this._withRoomMeta(att.roomCode, async (meta) => {
           const run = this._ensureRiftRun(meta, payload.runId, {
             hostId: att.playerId,
+            hostName: att.nickname,
             tier: payload.tier,
             wave: payload.wave,
             maxWaves: payload.maxWaves,
           });
           if (!run.settled) {
-            run.tier = payload.tier;
-            run.wave = payload.wave;
-            run.maxWaves = payload.maxWaves;
-            run.state = payload.state;
+            const isRunAuthority = !run.hostId || run.hostId === att.playerId || att.isHost;
+            if (isRunAuthority || payload.wave >= (Number(run.wave) || 0)) {
+              run.wave = payload.wave;
+              run.tier = payload.tier;
+              run.maxWaves = payload.maxWaves;
+              run.state = payload.state;
+              run.remaining = payload.remaining;
+              run.bossHp = payload.bossHp;
+              run.bossMaxHp = payload.bossMaxHp;
+              if (payload.elapsedSec !== undefined) run.elapsedSec = payload.elapsedSec;
+              if (payload.parSec !== undefined) run.parSec = payload.parSec;
+              if (payload.waveProgressPct !== undefined) run.waveProgressPct = payload.waveProgressPct;
+              if (payload.speedBonusEligible !== undefined) run.speedBonusEligible = payload.speedBonusEligible;
+            }
             if (!run.participants.includes(att.playerId)) {
               run.participants.push(att.playerId);
             }
             await this._saveRoomMeta(meta);
           }
-          return [...run.participants];
+          return { wave: run.wave, seed: run.seed, participants: [...run.participants] };
         });
-        payload.participants = participants;
+        payload.wave = syncSnap.wave;
+        if (payload.seed === undefined && Number.isFinite(syncSnap.seed)) payload.seed = syncSnap.seed;
+        payload.participants = syncSnap.participants;
       } else if (actionKind === 'rift_boss_loot') {
         // v3.2.3 Audit #24：权威按 runId 校验 participants，仅向实际参战成员结算严格一次奖励（同房旁观者绝不领奖！）
         const settleRes = await this._withRoomMeta(att.roomCode, async (meta) => {
