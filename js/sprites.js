@@ -2098,28 +2098,188 @@ export class PixelSpriteBank {
     }
     this.buildings.academy = this.buildings.academy_0;
 
-    // 6) 八卦自动灵泉 (32×32 × 2帧喷水动画)
+    // 6) 青玉洒水器 (32×32 × 2帧 — v3.4.0 温暖田园青玉莲台洒水器 + 旋转碧水细珠喷洒！)
     for (let f = 0; f < 2; f++) {
-      this.buildings[`sprinkler_${f}`] = makeOutlinedSprite(32, 32, '#0a1726', (ctx) => {
-        pxEllipse(ctx, 16, 16, 10, 10, '#334155');
-        pxEllipse(ctx, 16, 16, 8.5, 8.5, '#64748b');
-        pxEllipse(ctx, 16, 16, 7, 7, '#0284c7');
-        pxEllipse(ctx, 16, 16, 4.5, 4.5, '#38bdf8');
-        px(ctx, 14, 14, 4, 4, '#ffffff');
-        // 八卦金点
-        for (const [gx, gy] of [[15, 7], [15, 23], [7, 15], [23, 15]]) px(ctx, gx, gy, 2, 2, '#e9c46a');
+      this.buildings[`sprinkler_${f}`] = makeOutlinedSprite(32, 32, '#0c1c20', (ctx) => {
+        // 温润青石圆底座
+        pxEllipse(ctx, 16, 19, 10, 8, '#475569');
+        pxEllipse(ctx, 16, 18, 9, 7, '#7c8b99');
+        // 雕花青玉莲瓣台座
+        pxEllipse(ctx, 16, 16, 8.5, 6.8, '#1b6b63');
+        pxEllipse(ctx, 16, 15, 7.2, 5.6, '#2ec4b6');
+        pxEllipse(ctx, 16, 14, 5.2, 4.0, '#7de8d2');
+        // 四向青铜喷水嘴
+        for (const [gx, gy] of [[15, 8], [15, 22], [8, 15], [22, 15]]) {
+          px(ctx, gx, gy, 2, 2, '#d99b43');
+          px(ctx, gx, gy, 1, 1, '#fef08a');
+        }
+        // 中央灵泉晶珠喷心
+        pxEllipse(ctx, 16, 15, 3, 2.5, '#0284c7');
+        px(ctx, 15, 13, 2, 3, '#e0f2fe');
+        px(ctx, 15, 13, 1, 1, '#ffffff');
+        // 双帧交替细腻水柱与水珠
         if (f === 0) {
           px(ctx, 15, 2, 2, 5, '#7dd3fc'); px(ctx, 15, 25, 2, 5, '#7dd3fc');
           px(ctx, 2, 15, 5, 2, '#7dd3fc'); px(ctx, 25, 15, 5, 2, '#7dd3fc');
+          px(ctx, 15, 1, 1, 2, '#ffffff'); px(ctx, 29, 15, 2, 1, '#ffffff');
         } else {
           pxLine(ctx, 4, 4, 9, 9, '#bae6fd', 2);
           pxLine(ctx, 27, 4, 22, 9, '#bae6fd', 2);
           pxLine(ctx, 4, 27, 9, 22, '#bae6fd', 2);
           pxLine(ctx, 27, 27, 22, 22, '#bae6fd', 2);
+          px(ctx, 3, 3, 2, 2, '#ffffff'); px(ctx, 27, 27, 2, 2, '#ffffff');
         }
       });
     }
     this.buildings.sprinkler = this.buildings.sprinkler_0;
+
+    // 6b) 宗门出货箱 (32×32 — v3.4.0 蜂蜜原木玄铁箍翻盖大出货箱 + 金币徽印，每日午夜自动结算！)
+    this.buildings.shipping_bin = makeOutlinedSprite(32, 32, '#211308', (ctx) => {
+      // 四角稳固原木底脚
+      px(ctx, 5, 25, 4, 5, '#6e401d');
+      px(ctx, 23, 25, 4, 5, '#6e401d');
+      // 蜂蜜原木箱体与横板木纹
+      px(ctx, 4, 12, 24, 15, '#995f2e');
+      px(ctx, 5, 13, 22, 13, '#c4864b');
+      px(ctx, 5, 17, 22, 1, '#8c5527');
+      px(ctx, 5, 21, 22, 1, '#8c5527');
+      // 倾斜木质翻盖顶（带高光木棱与铰链）
+      px(ctx, 3, 6, 26, 7, '#a86b36');
+      px(ctx, 4, 7, 24, 5, '#dfa568');
+      px(ctx, 4, 7, 24, 2, '#f2c488');
+      px(ctx, 3, 12, 26, 2, '#5e3718');
+      // 两侧玄铁加固竖箍与铆钉
+      for (const sx of [6, 24]) {
+        px(ctx, sx, 6, 2, 21, '#334155');
+        px(ctx, sx, 7, 1, 19, '#64748b');
+        px(ctx, sx, 9, 1, 1, '#cbd5e1');
+        px(ctx, sx, 23, 1, 1, '#cbd5e1');
+      }
+      // 正面金铜锁扣与出货灵币徽章
+      px(ctx, 13, 12, 6, 6, '#92400e');
+      px(ctx, 14, 13, 4, 4, '#facc15');
+      px(ctx, 15, 14, 2, 2, '#fef9c3');
+      px(ctx, 15, 18, 2, 2, '#e9c46a');
+    });
+
+    // 6c) 灵泉水闸 (32×32 — v3.4.0 青石引水渠 + 蜂蜜木闸框 + 朱头拨杆，含开闸通水/关闸蓄水双态！)
+    const makeSluice = (isOpen) => makeOutlinedSprite(32, 32, '#101820', (ctx) => {
+      // 青石渠道左右护岸石墙
+      px(ctx, 3, 6, 26, 22, '#475569');
+      px(ctx, 4, 7, 24, 20, '#7c8b99');
+      px(ctx, 4, 7, 24, 2, '#cbd5e1');
+      // 中央水流石槽
+      px(ctx, 5, 12, 22, 10, '#1e3a4c');
+      if (isOpen) {
+        px(ctx, 5, 13, 22, 8, '#0284c7');
+        px(ctx, 5, 14, 22, 5, '#38bdf8');
+        // 流动白色水纹浪丝
+        px(ctx, 7, 15, 5, 1, '#e0f2fe');
+        px(ctx, 15, 17, 6, 1, '#bae6fd');
+        px(ctx, 21, 15, 4, 1, '#ffffff');
+      } else {
+        // 关闸：右侧浅滞水 + 落下木闸板截流
+        px(ctx, 5, 13, 9, 8, '#0369a1');
+        px(ctx, 6, 15, 5, 2, '#38bdf8');
+        px(ctx, 18, 13, 9, 8, '#334155');
+      }
+      // 蜂蜜原木双柱闸门架
+      px(ctx, 12, 5, 8, 22, '#6e401d');
+      px(ctx, 13, 5, 2, 22, '#b87a42');
+      px(ctx, 17, 5, 2, 22, '#995f2e');
+      if (isOpen) {
+        // 闸板升起露通水口
+        px(ctx, 13, 5, 6, 7, '#c4864b');
+        px(ctx, 13, 5, 6, 2, '#e8b578');
+        px(ctx, 13, 11, 6, 1, '#475569');
+      } else {
+        // 闸板落底封水
+        px(ctx, 13, 11, 6, 12, '#a86b36');
+        px(ctx, 14, 12, 4, 10, '#c4864b');
+        px(ctx, 13, 16, 6, 2, '#475569');
+      }
+      // 顶部手动操作拨杆（开：向右上扬；关：向左上扬，一眼分辨开关！）
+      if (isOpen) {
+        pxLine(ctx, 16, 6, 23, 2, '#64748b', 2);
+        px(ctx, 22, 1, 3, 3, '#ef4444');
+        px(ctx, 23, 1, 1, 1, '#fecaca');
+      } else {
+        pxLine(ctx, 16, 6, 9, 2, '#64748b', 2);
+        px(ctx, 7, 1, 3, 3, '#f59e0b');
+        px(ctx, 8, 1, 1, 1, '#fef08a');
+      }
+    });
+    this.buildings.spirit_sluice_open = makeSluice(true);
+    this.buildings.spirit_sluice_closed = makeSluice(false);
+    this.buildings.spirit_sluice = this.buildings.spirit_sluice_open;
+
+    // 6d) 仙酿木桶 (32×32 × 2帧 — v3.4.0 蜂蜜橡木红铜箍大酒桶 + 出酒木栓 + 醇香发酵仙雾！)
+    for (let f = 0; f < 2; f++) {
+      this.buildings[`ferment_barrel_${f}`] = makeOutlinedSprite(32, 32, '#21120a', (ctx) => {
+        // 圆润鼓腹橡木桶身（蜂蜜木色竖板拼接）
+        pxEllipse(ctx, 16, 18, 10.5, 11, '#8c5326');
+        pxEllipse(ctx, 15.5, 18, 9.2, 10, '#ba7c42');
+        px(ctx, 9, 10, 3, 16, '#dfa466'); // 左侧暖阳受光竖板
+        px(ctx, 14, 9, 1, 18, '#7c4820');
+        px(ctx, 18, 9, 1, 18, '#7c4820');
+        px(ctx, 21, 10, 2, 16, '#70401b');
+        // 顶盖椭圆木面
+        pxEllipse(ctx, 16, 9, 8.5, 3.2, '#a36835');
+        pxEllipse(ctx, 16, 8.5, 7.2, 2.2, '#e6b274');
+        px(ctx, 14, 8, 4, 2, '#7c4820'); // 顶木塞
+        // 上下两道红铜锻造桶箍 + 金色高光铆钉
+        px(ctx, 6, 12, 20, 3, '#9a3412');
+        px(ctx, 7, 12, 18, 1, '#f97316');
+        px(ctx, 8, 13, 4, 1, '#facc15');
+        px(ctx, 6, 22, 20, 3, '#9a3412');
+        px(ctx, 7, 22, 18, 1, '#ea580c');
+        px(ctx, 8, 23, 4, 1, '#facc15');
+        // 正中酒标与铜质出酒龙头
+        px(ctx, 13, 15, 6, 5, '#fef3c7');
+        px(ctx, 14, 16, 4, 3, '#b91c1c');
+        px(ctx, 15, 17, 2, 1, '#fef08a');
+        px(ctx, 15, 25, 3, 3, '#d97706');
+        px(ctx, 17, 26, 2, 2, '#facc15');
+        // 第 2 帧飘出醇香青金酿雾微泡
+        if (f === 1) {
+          px(ctx, 13, 3, 2, 2, '#a7f3d0');
+          px(ctx, 18, 2, 2, 2, '#fef08a');
+        }
+      });
+    }
+    this.buildings.ferment_barrel = this.buildings.ferment_barrel_0;
+
+    // 6e) 灵植烘干架 (32×32 — v3.4.0 竹木人字晾晒架 + 整齐铺晒的金纹赤芝与捆扎灵草！)
+    this.buildings.drying_rack = makeOutlinedSprite(32, 32, '#1f140a', (ctx) => {
+      // 四根原木斜撑脚架
+      pxLine(ctx, 6, 28, 8, 10, '#8c5529', 3);
+      pxLine(ctx, 25, 28, 23, 10, '#8c5529', 3);
+      px(ctx, 6, 12, 2, 16, '#c4864b');
+      px(ctx, 24, 12, 2, 16, '#b0723b');
+      // 两层竹编晾晒横格（下层 + 上层倾斜展面，让晒干的灵芝一目了然！）
+      px(ctx, 4, 20, 24, 5, '#b88346');
+      px(ctx, 5, 21, 22, 3, '#deb06d');
+      px(ctx, 4, 10, 24, 7, '#a87038');
+      px(ctx, 5, 11, 22, 5, '#d9a45b');
+      for (let sx = 7; sx <= 25; sx += 3) {
+        px(ctx, sx, 11, 1, 5, '#96602d');
+        px(ctx, sx, 21, 1, 3, '#96602d');
+      }
+      // 上层铺晒 3 朵饱满金纹干灵芝！
+      for (const lx of [9, 16, 23]) {
+        pxEllipse(ctx, lx, 13, 3.2, 2.2, '#991b1b');
+        pxEllipse(ctx, lx, 12.5, 2.4, 1.5, '#dc2626');
+        px(ctx, lx - 2, 12, 4, 1, '#facc15');
+        px(ctx, lx - 1, 11, 2, 1, '#fef08a');
+      }
+      // 下层垂挂晾晒的青翠干灵草束与红绳结
+      for (const hx of [9, 16, 22]) {
+        px(ctx, hx - 1, 21, 3, 2, '#dc2626'); // 红麻绳结
+        px(ctx, hx - 2, 23, 4, 4, '#2f7f38');
+        px(ctx, hx - 1, 23, 2, 4, '#65c454');
+        px(ctx, hx, 25, 1, 2, '#fde047');
+      }
+    });
 
     // 7) 地脉矿井入口 (32×32 木牌楼矿架 + 幽深石井 + 矿梯 + 矿灯)
     this.buildings.mine_shaft = makeOutlinedSprite(32, 32, '#090c12', (ctx) => {
@@ -5131,11 +5291,73 @@ export class PixelSpriteBank {
       px(ctx, 5, 4, 6, 2, '#facc15');
       pxLine(ctx, 9, 2, 13, 5, '#e9c46a', 1);
     });
-    this.items.spirit_wine = mk('#240c10', (ctx) => {
-      pxEllipse(ctx, 8, 11, 4.5, 3.5, '#b45309');
-      pxEllipse(ctx, 8, 6, 3, 2.5, '#d97706');
-      px(ctx, 7, 3, 2, 2, '#ef4444');
-      px(ctx, 6, 10, 4, 2, '#facc15');
+    // 青云灵酒（16×16 温润青瓷玉壶/酒葫芦 + 朱红流苏结 + 清辉高光！）
+    this.items.spirit_wine = mk('#0c211e', (ctx) => {
+      pxEllipse(ctx, 8, 11, 4.6, 3.6, '#1f7a6c');
+      pxEllipse(ctx, 7.5, 10.5, 3.6, 2.8, '#4cc4ab');
+      pxEllipse(ctx, 8, 6, 3.0, 2.3, '#2b9482');
+      pxEllipse(ctx, 7.5, 5.5, 2.0, 1.5, '#7de8d2');
+      px(ctx, 6, 9, 2, 3, '#d1fae5'); // 青瓷釉光
+      px(ctx, 7, 2, 2, 2, '#c4864b'); // 木塞
+      px(ctx, 6, 8, 4, 1, '#dc2626'); // 朱红葫芦腰绳
+      px(ctx, 10, 8, 2, 3, '#ef4444'); // 红穗流苏
+      px(ctx, 10, 11, 2, 1, '#facc15');
+    });
+    // 聚灵草木灰肥（16×16 粗麻灵肥布袋 + 红绳束口 + 溢出青金肥粉！）
+    this.items.fertilizer = mk('#1c140c', (ctx) => {
+      pxEllipse(ctx, 8, 10, 5.2, 4.4, '#a67c52');
+      pxEllipse(ctx, 7.5, 9.5, 4.2, 3.4, '#c9a070');
+      px(ctx, 6, 3, 4, 3, '#d8b482');
+      px(ctx, 5, 5, 6, 2, '#dc2626'); // 红布袋束带
+      px(ctx, 6, 8, 4, 4, '#64748b'); // 袋面草木灰印
+      px(ctx, 7, 9, 2, 2, '#4ade80'); // 灵芽标
+      // 袋口溢出肥粉与灵光点
+      px(ctx, 7, 2, 2, 1, '#cbd5e1');
+      px(ctx, 12, 5, 2, 2, '#86efac');
+      px(ctx, 3, 6, 1, 2, '#fde047');
+    });
+    // 金纹干芝（16×16 醇红风干灵芝伞盖 + 醒目流金生长纹！）
+    this.items.dried_lingzhi = mk('#240a0a', (ctx) => {
+      px(ctx, 6, 10, 4, 5, '#7c2d12');
+      px(ctx, 7, 10, 2, 4, '#b45309');
+      pxEllipse(ctx, 8, 8, 6.2, 3.8, '#991b1b');
+      pxEllipse(ctx, 8, 7, 5.2, 3.0, '#dc2626');
+      pxEllipse(ctx, 8, 6, 3.5, 1.8, '#f59e0b');
+      // 醒目金纹环带
+      px(ctx, 3, 7, 10, 1, '#facc15');
+      px(ctx, 5, 5, 6, 1, '#fef08a');
+      px(ctx, 7, 4, 2, 1, '#ffffff');
+    });
+    // v3.4.0 新田园建筑 16×16 清晰小图标（供营造面板与快捷栏高清显示）
+    this.items.shipping_bin = mk('#211308', (ctx) => {
+      px(ctx, 2, 5, 12, 9, '#b87a42');
+      px(ctx, 2, 3, 12, 4, '#e0a869');
+      px(ctx, 3, 4, 1, 10, '#475569');
+      px(ctx, 12, 4, 1, 10, '#475569');
+      px(ctx, 6, 7, 4, 4, '#facc15');
+      px(ctx, 7, 8, 2, 2, '#fef9c3');
+    });
+    this.items.spirit_sluice = mk('#101820', (ctx) => {
+      px(ctx, 2, 4, 12, 10, '#64748b');
+      px(ctx, 2, 7, 12, 4, '#38bdf8');
+      px(ctx, 6, 3, 4, 11, '#b87a42');
+      px(ctx, 10, 2, 3, 2, '#ef4444');
+    });
+    this.items.ferment_barrel = mk('#21120a', (ctx) => {
+      pxEllipse(ctx, 8, 9, 5.5, 5.5, '#ba7c42');
+      px(ctx, 3, 6, 10, 2, '#ea580c');
+      px(ctx, 3, 11, 10, 2, '#ea580c');
+      px(ctx, 6, 8, 4, 3, '#fef3c7');
+      px(ctx, 7, 9, 2, 1, '#b91c1c');
+    });
+    this.items.drying_rack = mk('#1f140a', (ctx) => {
+      px(ctx, 2, 4, 2, 10, '#a86b36');
+      px(ctx, 12, 4, 2, 10, '#a86b36');
+      px(ctx, 2, 5, 12, 4, '#d9a45b');
+      px(ctx, 2, 10, 12, 2, '#b88346');
+      px(ctx, 4, 5, 3, 2, '#dc2626'); px(ctx, 5, 5, 2, 1, '#facc15');
+      px(ctx, 9, 5, 3, 2, '#dc2626'); px(ctx, 10, 5, 2, 1, '#facc15');
+      px(ctx, 5, 11, 2, 3, '#4ade80'); px(ctx, 9, 11, 2, 3, '#4ade80');
     });
     this.items.iced_americano_qi = mk('#0e1520', (ctx) => {
       px(ctx, 4, 5, 8, 9, '#78350f');

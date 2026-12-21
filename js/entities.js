@@ -25,6 +25,8 @@ import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
 import * as EnemyAI from './enemyAI.js';
 import * as RealmPowers from './realmPowers.js';
+import * as Farming from './farming.js';
+import * as ColonyZones from './colonyZones.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
 
 const MAX_MOVE_STEPS = 16;
@@ -5112,11 +5114,30 @@ export function updateDisciples(game, dt) {
   pruneExpiredAllyReinforcements(game);
   const armyUp = getArmyUpgradeBonus(game);
 
+  // 兼容旧档/脚本仅设 d.jobs.mine=false 时保留 chop 禁用态（须在 stepColonyNeedsAndMood 初始化 workPriorities 之前）
+  for (const d of game.disciples || []) {
+    if (d && !d.workPriorities && d.jobs && d.jobs.mine === false && d.jobs.chop === undefined) {
+      d.jobs.chop = false;
+    }
+  }
+
+  // v3.4.0 推进全体常驻门人四维需求、思绪、心情收敛、正面灵感(>=85)、停工散心(<=18)与征召目标校验
+  const colonyStepSummary = (game.activeLayer === 'surface' && !game.paused)
+    ? ColonyZones.stepColonyNeedsAndMood(game, dt)
+    : null;
+
   for (let dIdx = 0; dIdx < game.disciples.length; dIdx++) {
     const d = game.disciples[dIdx];
     // 临时同盟援军严格仅在 surface 层活动，严禁跨层渗入洞穴/攻城/秘境！
     if (!isDiscipleActiveOnLayer(game, d)) continue;
-    if (isPermanentDisciple(d)) ensureDiscipleLifeId(d);
+    const isPermDisciple = isPermanentDisciple(d);
+    if (isPermDisciple) {
+      ensureDiscipleLifeId(d);
+      ColonyZones.ensureDisciplePriorities(d);
+    }
+    const inspMods = isPermDisciple
+      ? ColonyZones.getDiscipleInspirationModifiers(d)
+      : { active: false, craftSpeedMult: 1.0, combatDmgMult: 1.0, moveSpeedMult: 1.0 };
     d.level = d.level || 1;
     d.xp = d.xp || 0;
     const dFootTileEarly = getTile(world, Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE), false);
@@ -5169,22 +5190,25 @@ export function updateDisciples(game, dt) {
     const dTraits = Array.isArray(d.traits) ? d.traits : [];
     const hasTrait = (tid) => dTraits.some(x => (typeof x === 'string' ? x : x?.id) === tid);
 
-    // 饥饿与自动进食（灵膳神厨 spirit_chef：饱食衰减 -28%，进食额外 +12 饱食）
+    // 饥饿与自动进食（表世界常驻门人已由 ColonyZones.stepColonyNeedsAndMood 推进，不重复扣饱食，仅做仙膳/干粮紧急兜底与炼丹自愈）
     const hMult = (d.trait.hungerMult || 1) * (hasTrait('spirit_chef') ? 0.72 : 1.0);
-    d.hunger = Math.max(0, d.hunger - dt * 0.25 * hMult);
-    if (d.hunger < 30) {
+    if (!colonyStepSummary || !isPermDisciple) {
+      d.hunger = Math.max(0, d.hunger - dt * 0.25 * hMult);
+    }
+    if (d.hunger < 26) {
       const foodOrder = ['spirit_meal', 'rice', 'ration', 'meat', 'fish'];
       for (const fid of foodOrder) {
         if ((game.inv[fid] || 0) >= 1) {
           game.inv[fid] -= 1;
           d.hunger = Math.min(100, d.hunger + (hasTrait('spirit_chef') ? 67 : 55));
+          if (d.needs && typeof d.needs === 'object') d.needs.hunger = d.hunger;
           d.hp = Math.min(d.maxHp, d.hp + (hasTrait('alchemy_sage') ? 22 : 15));
           break;
         }
       }
     }
 
-    // 心情计算（大长老 +12 心情庇佑 + 宇宙遗物心境增益 + 聚财童子/佳节喜庆 + 【百家宴】/【归灯誓】传世传统）
+    // 心情计算（表世界常驻门人由 ColonyZones 思绪主导，叠加宗门传统/大长老/遗物/厢房 +45% 恢复加成！）
     const dTradMods = Traditions.getTraditionModifiers(game);
     const grandElderMood = hasSectElder(game, 'grand_elder') ? 12 : 0;
     const relicMood = getCosmicRelicModifiers(game)?.moodBonus || 0;
@@ -5192,11 +5216,21 @@ export function updateDisciples(game, dt) {
     const dFootTile = getTile(world, Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE), false);
     const onPassLine = !!(dFootTile?.isMountainPass || (game.activeLayer === 'surface' && findNearestBuildingTask(world, d.x, d.y, 7, (t) => t.building?.id === 'pass_gatehouse' && !t.building.blueprint)));
     const passMoraleBonus = (onPassLine && dTradMods.passMoraleMult > 1) ? 14 : 0;
-    const targetMood = (hasBedBonus ? 82 : 58) + (d.hunger > 40 ? 10 : -25) + (game.hasWonderTaiji ? 15 : 0) + grandElderMood + relicMood + traitMood + passMoraleBonus;
-    const clampedTargetMood = Math.max(10, Math.min(100, targetMood));
     const bedroomMoodMult = dRoomBonus.moodRegenMult || 1.0;
-    const moodDiff = clampedTargetMood - d.mood;
-    d.mood += moodDiff * dt * 0.12 * (moodDiff > 0 ? bedroomMoodMult : 1.0);
+    if (!colonyStepSummary || !isPermDisciple) {
+      const targetMood = (hasBedBonus ? 82 : 58) + (d.hunger > 40 ? 10 : -25) + (game.hasWonderTaiji ? 15 : 0) + grandElderMood + relicMood + traitMood + passMoraleBonus;
+      const clampedTargetMood = Math.max(10, Math.min(100, targetMood));
+      const moodDiff = clampedTargetMood - d.mood;
+      d.mood += moodDiff * dt * 0.12 * (moodDiff > 0 ? bedroomMoodMult : 1.0);
+    } else {
+      const extraBonusTarget = grandElderMood + relicMood + traitMood + passMoraleBonus + (game.hasWonderTaiji ? 10 : 0);
+      if (extraBonusTarget > 0 && d.mood < 100) {
+        d.mood = Math.min(100, d.mood + dt * extraBonusTarget * 0.04 * bedroomMoodMult);
+      }
+      if (dRoomBonus.inBedroom && d.mood < 96) {
+        d.mood = Math.min(100, d.mood + dt * 1.35);
+      }
+    }
     if (dTradMods.sectMoodRegenPerSec > 0) {
       d.mood = Math.min(100, d.mood + dt * dTradMods.sectMoodRegenPerSec * bedroomMoodMult);
     }
@@ -5210,7 +5244,7 @@ export function updateDisciples(game, dt) {
       d.hp = Math.min(d.maxHp, d.hp + dt * baseRegen * healTraitMult * bedroomHpMult);
     }
 
-    const dSpeed = d.speed * (isOnStoneFloor(world, d.x, d.y) ? 1.22 : 1.0);
+    const dSpeed = d.speed * (isOnStoneFloor(world, d.x, d.y) ? 1.22 : 1.0) * (inspMods.moveSpeedMult || 1.0);
 
     // 门人【顿悟】：当心情 > 88 时有几率灵光乍现，赐予宗门额外科研与修为！
     if (game.activeLayer === 'surface' && d.mood > 88 && d.inspirationCd <= 0) {
@@ -5244,10 +5278,94 @@ export function updateDisciples(game, dt) {
       ? (ownsSettlement(game, 'xuantian') ? 1.20 : 1.0) * armyUp.meleeMult
       : (ownsSettlement(game, 'chiyan') ? 1.25 : 1.0) * armyUp.rangedMult;
     const tradCombatMult = (dTradMods.combatPowerMult || 1.0) * (onPassLine && dTradMods.passMoraleMult > 1 ? 1.10 : 1.0);
-    const combatMult = (d.trait.combatMult || 1) * levelMult * warElderMult * factionCombatMult * traitCombatMult * tradCombatMult * (game.hasPolicy('martial_dao') ? 1.25 : 1) * (isSiege && game.hasTech('war_logistics') ? 1.3 : 1);
+    const combatMult = (d.trait.combatMult || 1) * levelMult * warElderMult * factionCombatMult * traitCombatMult * tradCombatMult * (inspMods.combatDmgMult || 1.0) * (game.hasPolicy('martial_dao') ? 1.25 : 1) * (isSiege && game.hasTech('war_logistics') ? 1.3 : 1);
     const atkDmg = Math.round(d.dmg * combatMult);
     const siegeMult = (d.siegeMult || (d.role === 'soldier' ? 1.25 : 1.0)) * armyUp.siegeMult;
     const unitRange = d.range || (isRangedUnit ? 145 : 44);
+    const prefCombatRange = isRangedUnit ? unitRange : Math.max(42, unitRange);
+
+    // 0a. v3.4.0 征召战术点控优先（drafted + draftOrder：精准执行右键走位/集火/驻守，绝不受日常劳作打断！）
+    if (d.drafted && d.draftOrder) {
+      d._aiTask = null;
+      d.activeZoneTask = null;
+      const ord = d.draftOrder;
+      if (ord.type === 'attack') {
+        let atkT = d._draftTargetRef;
+        if ((!atkT || atkT.hp <= 0) && ord.targetId !== null && ord.targetId !== undefined) {
+          atkT = enemies.find((e) => e && e.hp > 0 && (e.id === ord.targetId || e.netId === ord.targetId)) || null;
+          d._draftTargetRef = atkT;
+        }
+        if (atkT && atkT.hp > 0) {
+          d.state = `征召集火 ${atkT.name || '敌寇'}`;
+          ord.x = Math.round(atkT.x || 0);
+          ord.y = Math.round(atkT.y || 0);
+          const distT = Math.hypot(atkT.x - d.x, atkT.y - d.y);
+          if (distT > prefCombatRange) {
+            stepTowardWithSiegeNav(game, world, d, atkT.x, atkT.y, dSpeed * dt);
+          } else if (d.atkCd <= 0) {
+            d.atkCd = isRangedUnit ? 0.55 : 0.72;
+            gainDiscipleXp(game, d, 5);
+            if (isRangedUnit) {
+              const ang = Math.atan2(atkT.y - d.y, atkT.x - d.x);
+              game.projectiles.push({
+                from: 'ally', x: d.x, y: d.y,
+                vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
+                dmg: atkDmg, siegeMult, life: 0.75,
+                color: d.unitClass === 'mecha_guard' ? '#38f9d7' : '#facc15',
+                kind: d.unitClass === 'mecha_guard' ? 'sword' : 'bullet',
+              });
+            } else {
+              damageEnemy(game, atkT, atkDmg, '#69db7c');
+            }
+          }
+          continue;
+        }
+        d._draftTargetRef = null;
+        d.draftOrder = { type: 'hold', x: Math.round(d.x), y: Math.round(d.y) };
+      } else if (ord.type === 'move') {
+        d.state = '征召行军';
+        const distM = Math.hypot(ord.x - d.x, ord.y - d.y);
+        if (distM <= 14) {
+          d.draftOrder = { type: 'hold', x: ord.x, y: ord.y };
+          d.state = '征召待命';
+        } else {
+          stepTowardWithSiegeNav(game, world, d, ord.x, ord.y, dSpeed * dt);
+        }
+        continue;
+      }
+      // hold 驻守待命：原地警戒射程内敌寇，绝不跑去种田挖矿！
+      d.state = '征召待命';
+      const nearThreat = findNearestEnemy(enemies, d.x, d.y, Math.max(prefCombatRange, 160));
+      if (nearThreat) {
+        d.state = `征召迎敌 ${nearThreat.name || ''}`.trim();
+        const distN = Math.hypot(nearThreat.x - d.x, nearThreat.y - d.y);
+        if (distN <= prefCombatRange && d.atkCd <= 0) {
+          d.atkCd = isRangedUnit ? 0.55 : 0.72;
+          gainDiscipleXp(game, d, 5);
+          if (isRangedUnit) {
+            const ang = Math.atan2(nearThreat.y - d.y, nearThreat.x - d.x);
+            game.projectiles.push({
+              from: 'ally', x: d.x, y: d.y,
+              vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
+              dmg: atkDmg, siegeMult, life: 0.75,
+              color: d.unitClass === 'mecha_guard' ? '#38f9d7' : '#facc15',
+              kind: d.unitClass === 'mecha_guard' ? 'sword' : 'bullet',
+            });
+          } else {
+            damageEnemy(game, nearThreat, atkDmg, '#69db7c');
+          }
+        }
+      }
+      continue;
+    }
+
+    // 0b. v3.4.0 克制低心情停工散心（irritable_wander）：温和停工散步平复心境，绝不毁建筑或伤同门！
+    if (!d.drafted && d.mentalState?.active) {
+      d._aiTask = null;
+      d.activeZoneTask = null;
+      d.state = d.mentalState.name || '停工散心';
+      continue;
+    }
 
     // 0. 攻城战 RTS 集火建筑命令 (右键敌方城门/城墙/箭塔/军营) + 自动破门拆营战术！
     if (isSiege) {
@@ -5305,11 +5423,12 @@ export function updateDisciples(game, dt) {
       }
     }
 
-    // 1. 战斗 / 军团命令优先
-    const aggroRange = (isSiege || game.squadOrder === 'charge' || d.drafted) ? 560 : (d.jobs.guard ? 220 : 0);
+    // 1. 战斗 / 军团命令优先（严格尊重 1~4 级优先级表中 guard === 0 禁用停警卫）
+    const guardEnabled = isSiege || d.drafted || (d.workPriorities ? d.workPriorities.guard > 0 : (d.jobs.guard || d.role === 'soldier'));
+    const aggroRange = (isSiege || game.squadOrder === 'charge' || d.drafted) ? 560 : (guardEnabled ? 220 : 0);
     const enemy = aggroRange > 0 ? findNearestEnemy(enemies, d.x, d.y, aggroRange) : null;
 
-    if (enemy && (d.jobs.guard || d.drafted || d.role === 'soldier' || isSiege)) {
+    if (enemy && guardEnabled) {
       d.state = `激战 ${enemy.name}`;
       const dist = Math.hypot(enemy.x - d.x, enemy.y - d.y);
       const prefRange = isRangedUnit ? unitRange : Math.max(42, unitRange);
@@ -5358,7 +5477,8 @@ export function updateDisciples(game, dt) {
     const traitWorkMult = (hasTrait('artisan_master') ? 1.35 : 1.0)
       * (hasTrait('spirit_chef') ? 1.20 : 1.0)
       * (isNight && hasTrait('night_owl') ? 1.25 : 1.0);
-    const workMult = (d.trait.workMult || 1) * levelMult * traitWorkMult * (d.mood > 75 ? 1.15 : 0.85);
+    const workMult = (d.trait.workMult || 1) * levelMult * traitWorkMult * (inspMods.craftSpeedMult || 1.0) * (d.mood > 75 ? 1.15 : 0.85);
+    const prios = d.workPriorities || { guard: 3, doctor: 2, farm: 2, build: 2, mine: 2, chop: 2, craft: 2, haul: 3 };
     const baseCx = world.spawnX * TILE_SIZE + 16;
     const baseCy = world.spawnY * TILE_SIZE + 16;
     const allowAutoSow = game.tutorialDone !== false || (game.tutorialStep || 0) >= 1;
@@ -5370,8 +5490,28 @@ export function updateDisciples(game, dt) {
 
     const validateCachedTask = (task) => {
       if (!task || !task.kind) return false;
+      if (task.kind === 'zone') {
+        const zt = task.zoneTask;
+        if (!zt || !zt.jobKey || !(prios[zt.jobKey] > 0)) return false;
+        if (zt.action === 'haul_to_stockpile') {
+          return Boolean(d._haulCarrying)
+            || (Array.isArray(game.lootDrops) && game.lootDrops.some((ld) => ld && !ld.collected && ld.itemId === zt.itemId));
+        }
+        const t = getTile(world, zt.tx, zt.ty, false);
+        if (!t) return false;
+        if (zt.action === 'extinguish') return Boolean(t.burning || (Number(t.fire) || 0) > 0);
+        if (zt.action === 'construct') return Boolean(t.building?.blueprint);
+        if (zt.action === 'repair') return Boolean(t.building && !t.building.hostile && !t.building.blueprint && t.building.hp < t.building.maxHp);
+        if (zt.action === 'clean') return (Number(t.filth) || 0) > 0;
+        if (zt.action === 'harvest') return Boolean(t.crop && t.crop.growth >= t.crop.maxGrowth);
+        if (zt.action === 'water') return Boolean(t.crop && !t.watered && !t.draining);
+        if (zt.action === 'plant') return !t.crop && !t.building && !t.resource && !hasMountainRock(t);
+        if (zt.action === 'mine_rock') return hasMountainRock(t);
+        if (zt.action === 'mine_ore' || zt.action === 'chop_tree') return Boolean(t.resource && !t.building);
+        return false;
+      }
       if (task.kind === 'rescue') {
-        if (d.hp <= d.maxHp * 0.6 || d.drafted) return false;
+        if (!(prios.doctor > 0) || d.hp <= d.maxHp * 0.6 || d.drafted) return false;
         const inj = (game.disciples || []).find(o => o && o.id === task.targetId && o.hp > 0 && o.hp < o.maxHp * 0.55);
         return !!inj;
       }
@@ -5382,21 +5522,23 @@ export function updateDisciples(game, dt) {
         case 'med':
           return (d.hp < d.maxHp * 0.92 || (d.infected || 0) > 0) && t.building?.id === 'med_bed' && !t.building.blueprint;
         case 'build':
-          return d.jobs.build !== false && d.role === 'worker' && t.building?.blueprint === true;
+          return prios.build > 0 && t.building?.blueprint === true;
         case 'repair':
-          return d.jobs.repair !== false && d.role === 'worker' && t.building && !t.building.hostile && !t.building.blueprint && t.building.hp < t.building.maxHp;
+          return prios.build > 0 && t.building && !t.building.hostile && !t.building.blueprint && t.building.hp < t.building.maxHp;
         case 'farm':
-          return !!d.jobs.farm && (
+          return prios.farm > 0 && (
             (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
-            (t.tilled && !t.watered && t.crop) ||
+            (t.tilled && !t.watered && !t.draining && t.crop) ||
             (allowAutoSow && t.tilled && !t.crop && (game.inv.seed_rice || 0) > 0)
           );
         case 'research':
-          return !!d.jobs.research && d.trait.id === 'genius' && t.building?.id === 'academy' && !t.building.blueprint;
+          return prios.craft > 0 && t.building?.id === 'academy' && !t.building.blueprint;
         case 'mine':
-          return !!d.jobs.mine && !!t.resource && !t.building;
+          return prios.mine > 0 && (!!t.rock || !!t.resource) && !t.building;
+        case 'chop':
+          return prios.chop > 0 && !!t.resource && !t.building;
         case 'dummy':
-          return (d.role === 'soldier' || d.jobs.guard) && t.building?.id === 'training_dummy' && !t.building.blueprint;
+          return prios.guard > 0 && t.building?.id === 'training_dummy' && !t.building.blueprint;
         case 'campfire':
           return isNight && t.building && HEARTH_BUILDING_IDS.has(t.building.id) && !t.building.blueprint;
         case 'roof':
@@ -5405,6 +5547,24 @@ export function updateDisciples(game, dt) {
           return false;
       }
     };
+
+    // 若门人正双手搬运物品归仓，先稳妥送达储存区入库，绝不在 4Hz 换念时丢失手中物资！
+    if (d._haulCarrying) {
+      d.state = '搬运归仓';
+      const hx = Number.isFinite(d._haulCarrying.destX) ? d._haulCarrying.destX : baseCx;
+      const hy = Number.isFinite(d._haulCarrying.destY) ? d._haulCarrying.destY : baseCy;
+      if (Math.hypot(hx - d.x, hy - d.y) > 28) {
+        stepToward(world, d, hx, hy, dSpeed * dt);
+      } else {
+        game.addItem?.(d._haulCarrying.itemId, d._haulCarrying.qty);
+        game.spawnParticles?.(hx, hy - 4, '#60a5fa', 4);
+        d._haulCarrying = null;
+        gainDiscipleXp(game, d, 5);
+        d._aiTask = null;
+        d.activeZoneTask = null;
+      }
+      continue;
+    }
 
     const taskValid = validateCachedTask(d._aiTask);
     if (d._aiThinkTimer <= 0 || !taskValid) {
@@ -5416,81 +5576,115 @@ export function updateDisciples(game, dt) {
         const medTile = findNearestBuildingTask(world, d.x, d.y, 26, (t) => t.building?.id === 'med_bed' && !t.building.blueprint);
         if (medTile) nextTask = { kind: 'med', tx: medTile.x, ty: medTile.y };
       }
-      // 3.05 同门急救
-      if (!nextTask && d.hp > d.maxHp * 0.6 && !d.drafted) {
-        let injured = null, bestInjD = 320;
-        for (const other of game.disciples) {
-          if (other === d || other.hp <= 0 || other.hp >= other.maxHp * 0.40) continue;
-          const dd = Math.hypot(other.x - d.x, other.y - d.y);
-          if (dd < bestInjD) { bestInjD = dd; injured = other; }
-        }
-        if (injured) nextTask = { kind: 'rescue', targetId: injured.id };
-      }
-      // 3a. 蓝图营造施工
-      if (!nextTask && d.jobs.build !== false && d.role === 'worker') {
-        const bpTile = findNearestBuildingTask(world, d.x, d.y, 26, (t) => t.building?.blueprint === true);
-        if (bpTile) nextTask = { kind: 'build', tx: bpTile.x, ty: bpTile.y };
-      }
-      // 3b. 自动修缮受损建筑
-      if (!nextTask && d.jobs.repair !== false && d.role === 'worker') {
-        const dmgTile = findNearestBuildingTask(world, d.x, d.y, 18, (t) =>
-          t.building && !t.building.hostile && !t.building.blueprint && t.building.hp < t.building.maxHp
-        );
-        if (dmgTile) nextTask = { kind: 'repair', tx: dmgTile.x, ty: dmgTile.y };
-      }
-      // 3b2. 农耕工作（O(tilled) 空间索引！）
-      if (!nextTask && d.jobs.farm) {
-        const farmTile = findNearestTilledTask(world, d.x, d.y, 18, (t) =>
-          (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
-          (t.tilled && !t.watered && t.crop) ||
-          (allowAutoSow && t.tilled && !t.crop && (game.inv.seed_rice || 0) > 0)
-        );
-        if (farmTile) nextTask = { kind: 'farm', tx: farmTile.x, ty: farmTile.y };
-      }
-      // 3c. 书院科研
-      if (!nextTask && d.jobs.research && d.trait.id === 'genius') {
-        const acadTile = findNearestBuildingTask(world, d.x, d.y, 18, (t) => t.building?.id === 'academy' && !t.building.blueprint);
-        if (acadTile) nextTask = { kind: 'research', tx: acadTile.x, ty: acadTile.y };
-      }
-      // 3d. 采矿伐木与野外采集（优先寻找山崖边暴露的山体矿脉 iron_seam/copper_seam/coal_seam/crystal_seam 或掌门标记/已开凿山岩，再回落林木与灵草！）
-      if (!nextTask && d.jobs.mine) {
-        let bestSeamTile = null;
-        let bestSeamScore = Infinity;
-        const dcx = Math.floor(d.x / TILE_SIZE);
-        const dcy = Math.floor(d.y / TILE_SIZE);
-        const rockScanR = 20;
-        for (let dy = -rockScanR; dy <= rockScanR; dy++) {
-          for (let dx = -rockScanR; dx <= rockScanR; dx++) {
-            const t = getTile(world, dcx + dx, dcy + dy, false);
-            if (!t || t.building || !t.rock) continue;
-            const isMarked = !!(t.rock.markedForMine || t.rock.hp < t.rock.maxHp);
-            const isOreSeam = ORE_SEAM_ROCK_TYPES.has(t.rock.type);
-            if (!isMarked && !isOreSeam) continue;
-            if (!isExposedMountainTile(world, t.x, t.y)) continue;
-            const d2 = dx * dx + dy * dy;
-            // 优先协助掌门标记/已凿山岩，其次优先就近开采暴露矿脉
-            const score = d2 - (isMarked ? 80 : 0) - (isOreSeam ? 32 : 0);
-            if (score < bestSeamScore) {
-              bestSeamScore = score;
-              bestSeamTile = t;
-            }
+
+      // 3.1 v3.4.0 严格按 ColonyZones 1~4 级优先级表 + 四大划区规则统筹择务！
+      if (!nextTask) {
+        const candidates = [];
+
+        // (a) 划区任务优先入列（同优先级下优先响应玩家绘制的种植区/储存区/家园区/采伐区！）
+        const zoneTask = isPermDisciple ? ColonyZones.getNextZoneTaskForDisciple(game, d) : null;
+        if (zoneTask && zoneTask.jobKey) {
+          const skipZoneWater = zoneTask.action === 'water' && Boolean(getTile(world, zoneTask.tx, zoneTask.ty, false)?.draining);
+          if (!skipZoneWater) {
+            candidates.push({ jobKey: zoneTask.jobKey, kind: 'zone', zoneTask, tx: zoneTask.tx, ty: zoneTask.ty });
           }
         }
-        if (bestSeamTile) {
-          nextTask = { kind: 'mine', tx: bestSeamTile.x, ty: bestSeamTile.y };
-        } else {
-          const resTile = findWorkTile(world, d.x, d.y, 16, (t) => {
-            if (!t.resource || t.building) return false;
-            if (t.rock || t.resource.isMountainRock) {
-              return !!(t.rock && (t.rock.markedForMine || t.rock.hp < t.rock.maxHp || ORE_SEAM_ROCK_TYPES.has(t.rock.type)) && isExposedMountainTile(world, t.x, t.y));
+
+        // (b) 救护同门 (doctor)
+        if (prios.doctor > 0 && d.hp > d.maxHp * 0.6 && !d.drafted) {
+          let injured = null, bestInjD = 320;
+          for (const other of game.disciples) {
+            if (other === d || other.hp <= 0 || other.hp >= other.maxHp * 0.40) continue;
+            const dd = Math.hypot(other.x - d.x, other.y - d.y);
+            if (dd < bestInjD) { bestInjD = dd; injured = other; }
+          }
+          if (injured) candidates.push({ jobKey: 'doctor', kind: 'rescue', targetId: injured.id });
+        }
+
+        // (c) 蓝图施工与修缮建筑 (build)
+        if (prios.build > 0) {
+          const bpTile = findNearestBuildingTask(world, d.x, d.y, 26, (t) => t.building?.blueprint === true);
+          if (bpTile) {
+            candidates.push({ jobKey: 'build', kind: 'build', tx: bpTile.x, ty: bpTile.y });
+          } else {
+            const dmgTile = findNearestBuildingTask(world, d.x, d.y, 18, (t) =>
+              t.building && !t.building.hostile && !t.building.blueprint && t.building.hp < t.building.maxHp
+            );
+            if (dmgTile) candidates.push({ jobKey: 'build', kind: 'repair', tx: dmgTile.x, ty: dmgTile.y });
+          }
+        }
+
+        // (d) 通用灵田农耕 (farm — 尊重排水行 draining 不破坏金星灵芝！)
+        if (prios.farm > 0) {
+          const farmTile = findNearestTilledTask(world, d.x, d.y, 18, (t) =>
+            (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
+            (t.tilled && !t.watered && !t.draining && t.crop) ||
+            (allowAutoSow && t.tilled && !t.crop && (game.inv.seed_rice || 0) > 0)
+          );
+          if (farmTile) candidates.push({ jobKey: 'farm', kind: 'farm', tx: farmTile.x, ty: farmTile.y });
+        }
+
+        // (e) 书院研学 (craft)
+        if (prios.craft > 0 && (d.trait.id === 'genius' || prios.craft === 1)) {
+          const acadTile = findNearestBuildingTask(world, d.x, d.y, 18, (t) => t.building?.id === 'academy' && !t.building.blueprint);
+          if (acadTile) candidates.push({ jobKey: 'craft', kind: 'research', tx: acadTile.x, ty: acadTile.y });
+        }
+
+        // (f) 采矿凿岩 (mine)
+        if (prios.mine > 0) {
+          let bestSeamTile = null;
+          let bestSeamScore = Infinity;
+          const dcx = Math.floor(d.x / TILE_SIZE);
+          const dcy = Math.floor(d.y / TILE_SIZE);
+          const rockScanR = 20;
+          for (let dy = -rockScanR; dy <= rockScanR; dy++) {
+            for (let dx = -rockScanR; dx <= rockScanR; dx++) {
+              const t = getTile(world, dcx + dx, dcy + dy, false);
+              if (!t || t.building || !t.rock) continue;
+              const isMarked = !!(t.rock.markedForMine || t.rock.hp < t.rock.maxHp);
+              const isOreSeam = ORE_SEAM_ROCK_TYPES.has(t.rock.type);
+              if (!isMarked && !isOreSeam) continue;
+              if (!isExposedMountainTile(world, t.x, t.y)) continue;
+              const d2 = dx * dx + dy * dy;
+              const score = d2 - (isMarked ? 80 : 0) - (isOreSeam ? 32 : 0);
+              if (score < bestSeamScore) {
+                bestSeamScore = score;
+                bestSeamTile = t;
+              }
             }
-            return true;
-          });
-          if (resTile) nextTask = { kind: 'mine', tx: resTile.x, ty: resTile.y };
+          }
+          if (bestSeamTile) {
+            candidates.push({ jobKey: 'mine', kind: 'mine', tx: bestSeamTile.x, ty: bestSeamTile.y });
+          } else {
+            const oreTile = findWorkTile(world, d.x, d.y, 16, (t) => {
+              if (!t.resource || t.building) return false;
+              if (t.rock || t.resource.isMountainRock) {
+                return !!(t.rock && (t.rock.markedForMine || t.rock.hp < t.rock.maxHp || ORE_SEAM_ROCK_TYPES.has(t.rock.type)) && isExposedMountainTile(world, t.x, t.y));
+              }
+              return !FELLABLE_TREE_TYPES.has(t.resource.type) && !t.resource.forage;
+            });
+            if (oreTile) candidates.push({ jobKey: 'mine', kind: 'mine', tx: oreTile.x, ty: oreTile.y });
+          }
+        }
+
+        // (g) 伐木采竹与野果采集 (chop)
+        if (prios.chop > 0) {
+          const chopTile = findWorkTile(world, d.x, d.y, 16, (t) =>
+            Boolean(t.resource && !t.building && !t.rock && (FELLABLE_TREE_TYPES.has(t.resource.type) || t.resource.forage))
+          );
+          if (chopTile) candidates.push({ jobKey: 'chop', kind: 'chop', tx: chopTile.x, ty: chopTile.y });
+        }
+
+        // 按 1 > 2 > 3 > 4 权威优先级挑选最佳工作（同级按工种序，0 严格跳过！）
+        if (candidates.length > 0) {
+          nextTask = isPermDisciple
+            ? ColonyZones.pickHighestPriorityJob(game, d, candidates)
+            : candidates[0];
         }
       }
-      // 3e. 演武桩修练
-      if (!nextTask && (d.role === 'soldier' || d.jobs.guard)) {
+
+      // 3e. 演武桩修练（无待办生产任务时，警卫门人自动练剑）
+      if (!nextTask && prios.guard > 0 && (d.role === 'soldier' || prios.guard <= 2)) {
         const dummyTile = findNearestBuildingTask(world, d.x, d.y, 20, (t) => t.building?.id === 'training_dummy' && !t.building.blueprint);
         if (dummyTile) nextTask = { kind: 'dummy', tx: dummyTile.x, ty: dummyTile.y };
       }
@@ -5508,9 +5702,192 @@ export function updateDisciples(game, dt) {
         }
       }
       d._aiTask = nextTask || { kind: 'idle' };
+      d.activeZoneTask = nextTask?.kind === 'zone' ? nextTask.zoneTask : null;
     }
 
     const curTask = d._aiTask;
+    if (curTask?.kind === 'zone' && curTask.zoneTask) {
+      const zt = curTask.zoneTask;
+      if (zt.action === 'haul_to_stockpile') {
+        if (d._haulCarrying) {
+          d.state = '搬运归仓';
+          if (Math.hypot(zt.x - d.x, zt.y - d.y) > 28) {
+            stepToward(world, d, zt.x, zt.y, dSpeed * dt);
+          } else {
+            game.addItem?.(d._haulCarrying.itemId, d._haulCarrying.qty);
+            game.spawnParticles?.(zt.x, zt.y - 4, '#60a5fa', 4);
+            d._haulCarrying = null;
+            gainDiscipleXp(game, d, 5);
+            d._aiTask = null;
+            d.activeZoneTask = null;
+          }
+          continue;
+        }
+        const drop = (game.lootDrops || []).find((ld) => ld && !ld.collected && ld.itemId === zt.itemId);
+        if (!drop) {
+          d._aiTask = null;
+          d.activeZoneTask = null;
+        } else {
+          d.state = '搬运归仓';
+          const dropX = Number(drop.x) || zt.x;
+          const dropY = Number(drop.y) || zt.y;
+          if (Math.hypot(dropX - d.x, dropY - d.y) > 28) {
+            stepToward(world, d, dropX, dropY, dSpeed * dt);
+          } else {
+            drop.collected = true;
+            d._haulCarrying = { itemId: drop.itemId, qty: Math.max(1, Math.floor(Number(drop.qty) || 1)), destX: zt.x, destY: zt.y };
+          }
+          continue;
+        }
+      } else {
+        const zTile = getTile(world, zt.tx, zt.ty, false);
+        if (zTile) {
+          const zpx = zt.tx * TILE_SIZE + 16;
+          const zpy = zt.ty * TILE_SIZE + 16;
+          if (zt.action === 'extinguish') {
+            d.state = '家园区灭火';
+            if (Math.hypot(zpx - d.x, zpy - d.y) > 36) {
+              stepToward(world, d, zpx, zpy, dSpeed * 1.15 * dt);
+            } else if (d.workTimer <= 0) {
+              d.workTimer = 0.5 / workMult;
+              zTile.burning = false;
+              zTile.fire = 0;
+              markTileDirty(world, zTile);
+              game.spawnParticles?.(zpx, zpy, '#38bdf8', 6);
+              gainDiscipleXp(game, d, 8);
+              d._aiTask = null;
+              d.activeZoneTask = null;
+            }
+            continue;
+          } else if (zt.action === 'clean') {
+            d.state = '清扫家园';
+            if (Math.hypot(zpx - d.x, zpy - d.y) > 32) {
+              stepToward(world, d, zpx, zpy, dSpeed * dt);
+            } else if (d.workTimer <= 0) {
+              d.workTimer = 0.55 / workMult;
+              zTile.filth = 0;
+              markTileDirty(world, zTile);
+              gainDiscipleXp(game, d, 4);
+              d._aiTask = null;
+              d.activeZoneTask = null;
+            }
+            continue;
+          } else if (zt.action === 'construct' && zTile.building?.blueprint) {
+            d.state = '营造施工';
+            if (Math.hypot(zpx - d.x, zpy - d.y) > 38) {
+              stepToward(world, d, zpx, zpy, dSpeed * dt);
+            } else {
+              const b = zTile.building;
+              b.buildProgress = Math.min(100, (b.buildProgress || 0) + 28 * workMult * dt);
+              if (d.workTimer <= 0) {
+                d.workTimer = 0.55;
+                game.spawnParticles?.(zpx, zpy, '#e9c46a', 4);
+                game.audio?.play?.('mine');
+              }
+              if (b.buildProgress >= 100) {
+                completeBlueprintTile(game, zTile);
+                gainDiscipleXp(game, d, 14);
+                d._aiTask = null;
+                d.activeZoneTask = null;
+              }
+            }
+            continue;
+          } else if (zt.action === 'repair' && zTile.building && !zTile.building.hostile && !zTile.building.blueprint && zTile.building.hp < zTile.building.maxHp) {
+            d.state = '修缮建筑';
+            if (Math.hypot(zpx - d.x, zpy - d.y) > 38) {
+              stepToward(world, d, zpx, zpy, dSpeed * dt);
+            } else if (d.workTimer <= 0) {
+              d.workTimer = 0.75 / workMult;
+              const heal = Math.round(20 * workMult);
+              zTile.building.hp = Math.min(zTile.building.maxHp, zTile.building.hp + heal);
+              game.spawnParticles?.(zpx, zpy, '#38f9d7', 4);
+              game.spawnFloat?.(zpx, zpy - 10, `+${heal}`, '#38f9d7');
+              gainDiscipleXp(game, d, 8);
+              if (zTile.building.hp >= zTile.building.maxHp) {
+                d._aiTask = null;
+                d.activeZoneTask = null;
+              }
+            }
+            continue;
+          } else if (zt.action === 'harvest' || zt.action === 'water' || zt.action === 'plant') {
+            d.state = '种植区农耕';
+            if (Math.hypot(zpx - d.x, zpy - d.y) > 30) {
+              stepToward(world, d, zpx, zpy, dSpeed * dt);
+            } else if (d.workTimer <= 0) {
+              d.workTimer = 0.8 / (workMult * (d.trait.farmMult || 1));
+              if (zt.action === 'harvest' && zTile.crop && zTile.crop.growth >= zTile.crop.maxGrowth) {
+                harvestCropTile(game, zTile, d.id || 'disciple');
+                gainDiscipleXp(game, d, 8);
+              } else if (zt.action === 'water' && zTile.crop && !zTile.draining) {
+                zTile.watered = true;
+                zTile.moisture = Math.max(Number(zTile.moisture) || 0, 0.85);
+                markTileDirty(world, zTile);
+                syncCropIndexForTile(world, zTile);
+                gainDiscipleXp(game, d, 3);
+              } else if (zt.action === 'plant' && !zTile.crop && !zTile.building && !zTile.resource && !hasMountainRock(zTile)) {
+                const targetCropId = (zt.cropId && Object.hasOwn(CROPS, zt.cropId)) ? zt.cropId : 'rice';
+                const seedKey = getSeedIdForCrop(targetCropId);
+                if (!zTile.tilled) {
+                  zTile.tilled = true;
+                  if (!Number.isFinite(zTile.moisture)) zTile.moisture = 0.5;
+                  markTileDirty(world, zTile);
+                  syncCropIndexForTile(world, zTile);
+                }
+                if (seedKey && (game.inv?.[seedKey] || 0) >= 1) {
+                  const fCtx = Farming.getFarmContext(game);
+                  if (Farming.canPlant(zTile, seedKey, fCtx)) {
+                    game.inv[seedKey] -= 1;
+                    const cdef = CROPS[targetCropId];
+                    const nextCyc = (Number.isSafeInteger(zTile.cycleId) && zTile.cycleId > 0) ? zTile.cycleId : 1;
+                    zTile.cycleId = nextCyc;
+                    zTile.crop = { id: targetCropId, growth: 0, maxGrowth: cdef.growTime, cycleId: nextCyc };
+                    markTileDirty(world, zTile);
+                    syncCropIndexForTile(world, zTile);
+                    if (game.stats) game.stats.cropsPlanted = (game.stats.cropsPlanted || 0) + 1;
+                    gainDiscipleXp(game, d, 5);
+                  }
+                }
+              }
+              d._aiTask = null;
+              d.activeZoneTask = null;
+            }
+            continue;
+          } else if (zt.action === 'mine_rock' && zTile.rock) {
+            const approach = findAdjacentWalkableApproach(world, zTile.x, zTile.y, d.x, d.y);
+            if (!approach) {
+              d._aiTask = null;
+              d.activeZoneTask = null;
+            } else {
+              d.state = '采伐区开凿';
+              if (Math.hypot(zpx - d.x, zpy - d.y) > 48) {
+                stepToward(world, d, approach.x, approach.y, dSpeed * dt);
+              } else if (d.workTimer <= 0) {
+                const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
+                const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
+                d.workTimer = 0.85 / (workMult * mineBoost);
+                const done = mineMountainRock(game, zTile, nearOx ? 26 : 18, false);
+                gainDiscipleXp(game, d, done ? 8 : 3);
+                if (done) { d._aiTask = null; d.activeZoneTask = null; }
+              }
+              continue;
+            }
+          } else if ((zt.action === 'mine_ore' || zt.action === 'chop_tree') && zTile.resource && !zTile.building) {
+            d.state = zt.action === 'chop_tree' ? '采伐区伐木' : '采伐区采矿';
+            if (Math.hypot(zpx - d.x, zpy - d.y) > 34) {
+              stepToward(world, d, zpx, zpy, dSpeed * dt);
+            } else if (d.workTimer <= 0) {
+              const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
+              const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
+              d.workTimer = 0.9 / (workMult * mineBoost);
+              const done = mineResourceTile(game, zTile, nearOx ? 22 : 16, false);
+              gainDiscipleXp(game, d, done ? 7 : 3);
+              if (done) { d._aiTask = null; d.activeZoneTask = null; }
+            }
+            continue;
+          }
+        }
+      }
+    }
     if (curTask?.kind === 'med') {
       const medTile = getTile(world, curTask.tx, curTask.ty, false);
       if (medTile?.building?.id === 'med_bed') {
@@ -5598,22 +5975,26 @@ export function updateDisciples(game, dt) {
         } else if (d.workTimer <= 0) {
           d.workTimer = 0.8 / (workMult * (d.trait.farmMult || 1));
           if (farmTile.crop && farmTile.crop.growth >= farmTile.crop.maxGrowth) {
-            harvestCropTile(game, farmTile);
+            harvestCropTile(game, farmTile, d.id || 'disciple');
             syncCropIndexForTile(world, farmTile);
             gainDiscipleXp(game, d, 8);
           } else if (farmTile.tilled && !farmTile.crop && (game.inv.seed_rice || 0) > 0) {
-            game.inv.seed_rice = Math.max(0, (game.inv.seed_rice || 0) - 1);
-            const cdef = CROPS.rice;
-            farmTile.tilled = true;
-            farmTile.crop = { id: 'rice', growth: 0, maxGrowth: cdef.growTime };
+            const fCtx = Farming.getFarmContext(game);
+            if (Farming.canPlant(farmTile, 'seed_rice', fCtx)) {
+              game.inv.seed_rice = Math.max(0, (game.inv.seed_rice || 0) - 1);
+              const cdef = CROPS.rice;
+              const nextCyc = (Number.isSafeInteger(farmTile.cycleId) && farmTile.cycleId > 0) ? farmTile.cycleId : 1;
+              farmTile.tilled = true;
+              farmTile.cycleId = nextCyc;
+              farmTile.crop = { id: 'rice', growth: 0, maxGrowth: cdef.growTime, cycleId: nextCyc };
+              markTileDirty(world, farmTile);
+              syncCropIndexForTile(world, farmTile);
+              if (game.stats) game.stats.cropsPlanted = (game.stats.cropsPlanted || 0) + 1;
+              gainDiscipleXp(game, d, 5);
+            }
+          } else if (!farmTile.draining) {
             farmTile.watered = true;
-            farmTile.moisture = 1.0;
-            markTileDirty(world, farmTile);
-            syncCropIndexForTile(world, farmTile);
-            gainDiscipleXp(game, d, 5);
-          } else {
-            farmTile.watered = true;
-            farmTile.moisture = 1.0;
+            farmTile.moisture = Math.max(Number(farmTile.moisture) || 0, 0.85);
             markTileDirty(world, farmTile);
             syncCropIndexForTile(world, farmTile);
             gainDiscipleXp(game, d, 3);
@@ -5640,7 +6021,7 @@ export function updateDisciples(game, dt) {
         }
         continue;
       }
-    } else if (curTask?.kind === 'mine') {
+    } else if (curTask?.kind === 'mine' || curTask?.kind === 'chop') {
       const resTile = getTile(world, curTask.tx, curTask.ty, false);
       if ((resTile?.rock || resTile?.resource) && !resTile.building) {
         const tx = resTile.x * TILE_SIZE + 16, ty = resTile.y * TILE_SIZE + 16;
@@ -9099,42 +9480,46 @@ export function fireVehicleTurretShot(game, vehicle, target, spec = null) {
   return { ok: true, projectile: proj };
 }
 
-export function harvestCropTile(game, tile) {
-  if (!tile.crop) return false;
-  const cdef = CROPS[tile.crop.id];
+export function harvestCropTile(game, tile, actorId = 'player') {
+  if (!game || !tile || !tile.crop) return false;
+  const cropId = tile.crop.id;
+  const cdef = CROPS[cropId];
   if (!cdef || tile.crop.growth < tile.crop.maxGrowth) return false;
-  let qty = cdef.yieldMin + Math.floor(Math.random() * (cdef.yieldMax - cdef.yieldMin + 1));
-  // 丹堂长老：灵田收获额外 +25% 丰产 + 宇宙遗物丰饶加产！
-  const harvestRelic = getCosmicRelicModifiers(game);
-  if (hasSectElder(game, 'alchemy_elder') && Math.random() < 0.25) qty += 1;
-  if (harvestRelic?.cropExtraYield) qty += harvestRelic.cropExtraYield;
-  game.addItem(cdef.yieldItem, qty);
-  // 顺便有几率返还1颗对应种子形成良性循环（兼容仙桃/星辰花/量子菌种子键名）
-  const seedKey = getSeedIdForCrop(tile.crop.id);
-  if (seedKey && Math.random() < 0.55) game.addItem(seedKey, 1);
-  // 灵田 × 电网 × 修仙联动：通电八卦灵泉滋养的灵植收获时直灌 +14 修为与 +10 灵气！
+
   const isInfused = !!tile.spiritInfused;
+  const plotKey = `${tile.x},${tile.y}`;
+  const cycleId = (Number.isSafeInteger(tile.cycleId) && tile.cycleId > 0) ? tile.cycleId : 1;
+
+  // v3.4.0 严格委托 Farming.harvestOnce 原子单次收割（彻底杜绝主角/门人/无人机重复收割同一块熟地！）
+  const hRes = Farming.harvestOnce(game, plotKey, cycleId, actorId);
+  if (!hRes || !hRes.ok) return false;
+
+  const qty = hRes.quantity;
+  const quality = hRes.quality || 'normal';
+  const qualTag = quality === 'gold' ? ' · 金星' : (quality === 'silver' ? ' · 银星' : '');
+  const harvestRelic = getCosmicRelicModifiers(game);
+  // 灵田 × 电网 × 修仙联动：通电青玉灵泉滋养的灵植收获时直灌 +14 修为与 +10 灵气！
   const baseCult = isInfused ? 14 : 6;
   const festHarvestMult = game.festivalBuff?.cultMult || game.festivalBuffs?.cultMult || (game.festivalActive ? 1.5 : 1.0);
   const ngHarvestCult = (typeof getNgPlusModifiers === 'function' && getNgPlusModifiers(game)?.active) ? (getNgPlusModifiers(game).cultMult || 1.0) : 1.0;
   const mwHarvestCult = (typeof getMasterworkPassiveBonuses === 'function' ? getMasterworkPassiveBonuses(game)?.cultMult : 1.0) || 1.0;
   const cultBonus = Math.round(baseCult * (hasDaoSkillFlag(game.player, 'unity_heaven') ? 1.4 : 1.0) * (harvestRelic?.cultMult || 1.0) * festHarvestMult * ngHarvestCult * mwHarvestCult);
-  game.player.cult += cultBonus;
-  if (isInfused) {
-    game.player.qi = Math.min(game.player.maxQi, game.player.qi + 10);
-    game.spawnParticles(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, '#38f9d7', 6);
-    game.spawnFloat(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE - 14, `灵泉灌顶 +${cultBonus}修为 +10灵气`, '#38f9d7');
+  if (game.player) {
+    game.player.cult += cultBonus;
+    if (isInfused) {
+      game.player.qi = Math.min(game.player.maxQi, game.player.qi + 10);
+      game.spawnParticles?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, '#38f9d7', 6);
+      game.spawnFloat?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE - 14, `灵泉灌顶 +${cultBonus}修为 +10灵气`, '#38f9d7');
+    }
   }
   const wx = tile.x * TILE_SIZE + 16;
   const wy = tile.y * TILE_SIZE + 16;
-  game.effects.push({ type: 'crop_pop', x: wx, y: wy, item: cdef.yieldItem, life: 0.45, maxLife: 0.45 });
-  game.spawnParticles(wx, wy, '#e9c46a', 7, { gravity: 150, vyBias: -90, flutter: true });
+  game.effects?.push?.({ type: 'crop_pop', x: wx, y: wy, item: cdef.yieldItem, life: 0.45, maxLife: 0.45 });
+  game.spawnParticles?.(wx, wy, quality === 'gold' ? '#fde047' : '#e9c46a', 7, { gravity: 150, vyBias: -90, flutter: true });
   game.triggerPlayerAction?.('harvest', wx, wy);
-  game.spawnFloat(wx, tile.y * TILE_SIZE, `+${qty} ${cdef.name}`, '#69db7c');
-  game.audio.play('harvest');
+  game.spawnFloat?.(wx, tile.y * TILE_SIZE, `+${qty} ${cdef.name}${qualTag}`, quality === 'gold' ? '#fde047' : '#69db7c');
+  game.audio?.play?.('harvest');
   spawnLootBurst(game, wx, wy, [[cdef.yieldItem, qty]], { visualOnly: true, silent: true });
-  tile.crop = null;
-  tile.watered = false;
   const surfW = game.worlds?.surface || game.getCurrentWorld?.();
   if (surfW) {
     markTileDirty(surfW, tile);

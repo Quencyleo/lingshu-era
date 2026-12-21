@@ -54,6 +54,10 @@ import * as Vehicles from './vehicles.js';
 import * as Multiplayer from './multiplayer.js';
 import * as Expeditions from './expeditions.js';
 import * as RealmPowers from './realmPowers.js';
+import * as Farming from './farming.js';
+import * as FarmEconomy from './farmEconomy.js';
+import * as ColonyZones from './colonyZones.js';
+import { PlanetGlobeView } from './planetGlobe.js';
 import { playOpeningPrologue, openPrologueReplay } from './intro.js';
 
 const MODAL_LABELS = {
@@ -101,6 +105,10 @@ export class UIManager {
     this.discipleReplies = {};
     this.llmTestState = null;
     this._worldMapRaf = null;
+    this._planetGlobe = null;
+    this._worldMapViewMode = 'globe';
+    this._zoneToolbarEl = null;
+    this._lastZoneToolbarSig = '';
     this._unlockBannerTimer = null;
     this._justUnlocked = new Set();
     this._fishingMiniVisible = false;
@@ -110,8 +118,8 @@ export class UIManager {
     this.realmHardMode = false;
     this.bestiaryFilter = 'all';
     this.chronicleFilter = 'all';
-    this.passEcoCollapsed = false;
-    this.v30WorldBarCollapsed = false;
+    this.passEcoCollapsed = true;
+    this.v30WorldBarCollapsed = true;
     this.selectedVehicleId = null;
     this.selectedGroundPartId = 'armor_plate';
     this.selectedOrbitalModId = 'hull_keel';
@@ -1103,6 +1111,12 @@ export class UIManager {
         const st = Factory.FACTORY_STAMPS?.[stId];
         hint.textContent = `产线模组：${st?.name || '产线模组'}（${st?.width || 5}×${st?.height || 2}） · 左键落地 · 右键取消`;
         hint.classList.remove('hidden');
+      } else if (g.activeZoneTool) {
+        const zLbl = g.activeZoneTool === 'clear'
+          ? '清除区域'
+          : (ColonyZones.ZONE_DEFS?.[g.activeZoneTool]?.name || g.activeZoneTool);
+        hint.textContent = `划区规划【${zLbl}】· 左键拖拽框选地块落区 · 右键/Esc 退出划区`;
+        hint.classList.remove('hidden');
       } else if (g.buildSelection) {
         const bDef = BUILDINGS[g.buildSelection];
         const dirs = ['北', '东', '南', '西'];
@@ -1113,14 +1127,105 @@ export class UIManager {
         hint.textContent = '攻城战术：左键框选将士 · 右键行军或集火敌方城防 · Tab 切回亲身';
         hint.classList.remove('hidden');
       } else if (g.controlMode === 'colony') {
-        hint.textContent = '统筹视图：WASD 漫游 · 左键框选右键调遣 · F/Tab 返回亲身';
+        hint.textContent = '统筹视图：WASD 漫游 · 左键框选右键调遣 · 按 [Z] 拖拽划区 · F/Tab 返回亲身';
         hint.classList.remove('hidden');
       } else {
         hint.classList.add('hidden');
       }
     }
 
+    this._syncZoneToolbar();
     this.renderHotbar();
+  }
+
+  _destroyPlanetGlobe() {
+    if (this._planetGlobe) {
+      try { this._planetGlobe.destroy(); } catch (_) {}
+      this._planetGlobe = null;
+    }
+  }
+
+  _syncZoneToolbar() {
+    if (typeof document === 'undefined' || !document.body) return;
+    const g = this.game;
+    const shouldShow = Boolean(
+      g.running &&
+      g.activeLayer === 'surface' &&
+      !this.currentModal &&
+      !g.npcDialogueOpen &&
+      (g.controlMode === 'colony' || g.activeZoneTool || g.buildSelection)
+    );
+    if (!shouldShow) {
+      if (this._zoneToolbarEl) this._zoneToolbarEl.style.display = 'none';
+      return;
+    }
+    if (!this._zoneToolbarEl) {
+      const bar = document.createElement('div');
+      bar.className = 'zone-toolbar';
+      bar.dataset.lsZoneToolbar = '1';
+      bar.style.cssText = 'position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:48;box-shadow:0 6px 22px rgba(0,0,0,0.48);';
+      document.body.appendChild(bar);
+      this._zoneToolbarEl = bar;
+    }
+    this._zoneToolbarEl.style.display = 'flex';
+    const zoneCount = Array.isArray(g.colony?.zones) ? g.colony.zones.length : 0;
+    const sig = `${g.activeZoneTool || ''}|${g.activeZoneCropId || 'rice'}|${zoneCount}`;
+    if (sig === this._lastZoneToolbarSig) return;
+    this._lastZoneToolbarSig = sig;
+
+    const bar = this._zoneToolbarEl;
+    bar.innerHTML = '';
+    const title = document.createElement('span');
+    title.style.cssText = 'font-size:11px;font-weight:700;color:#e9c46a;margin-right:2px;white-space:nowrap;';
+    title.textContent = `📐 划区 (${zoneCount})`;
+    bar.appendChild(title);
+
+    const btns = [
+      ['growing', '🌱 种植区'],
+      ['stockpile', '📦 储存区'],
+      ['home', '🏠 家园区'],
+      ['harvest_mine', '⛏️ 采伐区'],
+      ['clear', '🧹 清除'],
+    ];
+    for (const [zk, label] of btns) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `zone-btn ${g.activeZoneTool === zk ? 'active' : ''}`;
+      btn.dataset.zone = zk;
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        g.setZoneTool(g.activeZoneTool === zk ? null : zk);
+      });
+      bar.appendChild(btn);
+    }
+
+    if (g.activeZoneTool === 'growing') {
+      const sel = document.createElement('select');
+      sel.className = 'v29-select';
+      sel.style.cssText = 'padding:3px 6px;font-size:11.5px;';
+      for (const [cid, cdef] of Object.entries(CROPS)) {
+        const opt = document.createElement('option');
+        opt.value = cid;
+        opt.textContent = `作物：${cdef.name}`;
+        if ((g.activeZoneCropId || 'rice') === cid) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => {
+        g.activeZoneCropId = sel.value || 'rice';
+        this._lastZoneToolbarSig = '';
+        this._syncZoneToolbar();
+      });
+      bar.appendChild(sel);
+    }
+
+    if (g.activeZoneTool) {
+      const exitBtn = document.createElement('button');
+      exitBtn.type = 'button';
+      exitBtn.className = 'zone-btn';
+      exitBtn.textContent = '✕ 退出';
+      exitBtn.addEventListener('click', () => g.setZoneTool(null));
+      bar.appendChild(exitBtn);
+    }
   }
 
   _resolveDynamicHint(raw) {
@@ -1390,6 +1495,7 @@ export class UIManager {
       cancelAnimationFrame(this._worldMapRaf);
       this._worldMapRaf = null;
     }
+    this._destroyPlanetGlobe();
     if (this._coopPollTimer) {
       clearInterval(this._coopPollTimer);
       this._coopPollTimer = null;
@@ -1411,6 +1517,7 @@ export class UIManager {
       cancelAnimationFrame(this._worldMapRaf);
       this._worldMapRaf = null;
     }
+    this._destroyPlanetGlobe();
     if (this._coopPollTimer) {
       clearInterval(this._coopPollTimer);
       this._coopPollTimer = null;
@@ -1542,6 +1649,9 @@ export class UIManager {
     } else if (name === 'caravan') {
       titleEl.textContent = '行商车队';
       this._renderCaravanBody(bodyEl);
+    } else if (name === 'shipping_bin') {
+      titleEl.textContent = '宗门出货箱';
+      this._renderShippingBinBody(bodyEl);
     } else if (name === 'market') {
       titleEl.textContent = '青云灵市';
       const tabs = [
@@ -2959,6 +3069,28 @@ export class UIManager {
     `;
     bodyEl.appendChild(guideStrip);
 
+    // v3.4.0 宗门划区快捷启动栏（点击直接收起弹窗在地图拖拽落区）
+    const zoneBar = document.createElement('div');
+    zoneBar.className = 'zone-toolbar';
+    zoneBar.style.marginBottom = '10px';
+    const zLbl = document.createElement('span');
+    zLbl.style.cssText = 'font-size:11.5px;font-weight:700;color:#e9c46a;margin-right:4px;';
+    zLbl.textContent = '📐 宗门拖拽划区 [Z]：';
+    zoneBar.appendChild(zLbl);
+    for (const [zk, label] of [['growing', '🌱 种植区'], ['stockpile', '📦 储存区'], ['home', '🏠 家园区'], ['harvest_mine', '⛏️ 采伐区'], ['clear', '🧹 清除区域']]) {
+      const zb = document.createElement('button');
+      zb.type = 'button';
+      zb.className = `zone-btn ${g.activeZoneTool === zk ? 'active' : ''}`;
+      zb.dataset.zone = zk;
+      zb.textContent = label;
+      zb.addEventListener('click', () => {
+        this.closeModal();
+        g.setZoneTool(zk);
+      });
+      zoneBar.appendChild(zb);
+    }
+    bodyEl.appendChild(zoneBar);
+
     const list = Object.values(BUILDINGS).filter(b => {
       if (b.hostileOnly) return false;
       if (b.minUnlock && !g._devGodMode && !g.isUnlocked(b.minUnlock)) return false;
@@ -3151,8 +3283,55 @@ export class UIManager {
         }
         const scaledCost = {};
         for (const [k, v] of Object.entries(r.in || {})) scaledCost[k] = v * qty;
-        if (!g.consumeCost(scaledCost)) { g.toast('材料不足', 'warn'); return; }
-        for (const [k, v] of Object.entries(r.out || {})) g.addItem(k, v * qty);
+        for (const [k, v] of Object.entries(scaledCost)) {
+          if ((g.inv[k] || 0) < v) { g.toast('材料不足', 'warn'); return; }
+        }
+        const isArtisanOut = Object.keys(r.out || {}).some(k => ITEMS[k]?.artisan || ITEMS[k]?.cat === 'food' || ITEMS[k]?.cat === 'pill');
+        if (isArtisanOut && typeof FarmEconomy?.recordProduction === 'function') {
+          const gradeRank = { normal: 0, silver: 1, gold: 2 };
+          const rankGrade = ['normal', 'silver', 'gold'];
+          let minCropRank = 2;
+          let sawCropInput = false;
+          let anyMarketInput = false;
+          for (const [k, v] of Object.entries(scaledCost)) {
+            if (ITEMS[k]?.cat === 'currency') {
+              g.inv[k] = (g.inv[k] || 0) - v;
+              continue;
+            }
+            const isCropIn = ITEMS[k]?.cat === 'crop' || Object.hasOwn(CROPS, k);
+            let spent = isCropIn ? FarmEconomy.consumeLedgerStock(g, k, v, { source: 'farm' }) : null;
+            if (!spent?.ok) spent = FarmEconomy.consumeLedgerStock(g, k, v);
+            if (spent?.ok) {
+              const batches = Array.isArray(spent.batches) ? spent.batches : [];
+              for (const lot of batches) {
+                if (lot.source === 'market') anyMarketInput = true;
+                if (isCropIn) {
+                  sawCropInput = true;
+                  const rk = gradeRank[lot.quality] ?? 0;
+                  if (rk < minCropRank) minCropRank = rk;
+                }
+              }
+            } else {
+              g.inv[k] = Math.max(0, (g.inv[k] || 0) - v);
+            }
+          }
+          const outQuality = sawCropInput ? (rankGrade[minCropRank] || 'normal') : 'normal';
+          const outSource = anyMarketInput ? 'market' : 'crafted';
+          for (const [k, v] of Object.entries(r.out || {})) {
+            const amount = v * qty;
+            const prod = FarmEconomy.recordProduction(g, {
+              itemId: k,
+              quantity: amount,
+              quality: outQuality,
+              source: outSource,
+            });
+            if (!prod?.ok) g.addItem(k, amount);
+          }
+          g.syncInventorySlots?.();
+        } else {
+          if (!g.consumeCost(scaledCost)) { g.toast('材料不足', 'warn'); return; }
+          for (const [k, v] of Object.entries(r.out || {})) g.addItem(k, v * qty);
+        }
         g.stats.craftsDone = (g.stats.craftsDone || 0) + qty;
         g.audio.play('harvest');
         const outTxt = Object.entries(r.out).map(([k, v]) => `${ITEMS[k]?.name || k}×${v * qty}`).join(' ');
@@ -3980,6 +4159,177 @@ export class UIManager {
       bar.append(recW, recS);
       bodyEl.appendChild(bar);
 
+      // v3.4.0 宗门拖拽划区栏 + 已划定区域快速管理（种植作物切换 / 储存区品类开关）
+      const colState = ColonyZones.ensureColonyState(g);
+      const colZones = Array.isArray(colState?.zones) ? colState.zones : [];
+      const zBar = document.createElement('div');
+      zBar.className = 'zone-toolbar';
+      zBar.style.marginBottom = '10px';
+      const zHead = document.createElement('span');
+      zHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#e9c46a;margin-right:4px;';
+      zHead.textContent = `📐 宗门划区 (${colZones.length})：`;
+      zBar.appendChild(zHead);
+      for (const [zk, label] of [['growing', '🌱 种植区'], ['stockpile', '📦 储存区'], ['home', '🏠 家园区'], ['harvest_mine', '⛏️ 采伐区'], ['clear', '🧹 清除区域']]) {
+        const zb = document.createElement('button');
+        zb.type = 'button';
+        zb.className = `zone-btn ${g.activeZoneTool === zk ? 'active' : ''}`;
+        zb.dataset.zone = zk;
+        zb.textContent = label;
+        zb.addEventListener('click', () => {
+          this.closeModal();
+          g.setZoneTool(zk);
+        });
+        zBar.appendChild(zb);
+      }
+      bodyEl.appendChild(zBar);
+
+      if (colZones.length > 0) {
+        const zList = document.createElement('div');
+        zList.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
+        for (const z of colZones.slice(0, 8)) {
+          const zDef = ColonyZones.ZONE_DEFS?.[z.kind] || {};
+          const pill = document.createElement('div');
+          pill.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:5px;background:rgba(20,25,33,0.92);border:1px solid rgba(216,174,94,0.28);font-size:11.5px;color:#e2e8f0;';
+          const nSpan = document.createElement('span');
+          nSpan.textContent = `${zDef.name || z.kind} (${z.tiles?.length || 0}格)`;
+          pill.appendChild(nSpan);
+          if (z.kind === 'growing') {
+            const cSel = document.createElement('select');
+            cSel.className = 'v29-select';
+            cSel.style.cssText = 'padding:2px 5px;font-size:11px;';
+            for (const [cid, cdef] of Object.entries(CROPS)) {
+              const opt = document.createElement('option');
+              opt.value = cid;
+              opt.textContent = cdef.name;
+              if ((z.cropId || 'rice') === cid) opt.selected = true;
+              cSel.appendChild(opt);
+            }
+            cSel.addEventListener('change', () => {
+              ColonyZones.setGrowingZoneCrop(g, z.id, cSel.value);
+              g.audio.play('click');
+              this.renderModal();
+            });
+            pill.appendChild(cSel);
+          } else if (z.kind === 'stockpile') {
+            const catRow = document.createElement('span');
+            catRow.style.cssText = 'display:inline-flex;gap:3px;flex-wrap:wrap;';
+            for (const catKey of ITEM_CATEGORY_ORDER.slice(0, 4)) {
+              const cMeta = ITEM_CATEGORY_META?.[catKey];
+              const allowed = Array.isArray(z.allowedCategories) ? z.allowedCategories.includes(catKey) : true;
+              const cb = document.createElement('button');
+              cb.type = 'button';
+              cb.className = `priority-toggle ${allowed ? 'on' : ''}`;
+              cb.style.cssText = 'font-size:10px;padding:1px 5px;';
+              cb.textContent = cMeta?.shortLabel || cMeta?.label || catKey;
+              cb.addEventListener('click', () => {
+                ColonyZones.toggleStockpileCategory(g, z.id, catKey);
+                this.renderModal();
+              });
+              catRow.appendChild(cb);
+            }
+            pill.appendChild(catRow);
+          }
+          zList.appendChild(pill);
+        }
+        bodyEl.appendChild(zList);
+      }
+
+      // v3.4.0 门人 1~4 级工作优先级总表（8 大工种色块点击循环 1→2→3→4→停用 + 一键征召）
+      const livingDisciples = g.disciples.filter(d => d && d.hp > 0);
+      if (livingDisciples.length > 0) {
+        const prioWrap = document.createElement('div');
+        prioWrap.className = 'work-prio-wrap';
+        prioWrap.style.marginBottom = '12px';
+
+        const prioHead = document.createElement('div');
+        prioHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;padding:0 4px;';
+        prioHead.innerHTML = `
+          <span style="font-size:12px;font-weight:700;color:#e9c46a;">📋 门人工作优先级总表（点击数字循环：1 最高 → 2 → 3 → 4 最低 → 停用）</span>
+          <span style="font-size:11px;color:#94a3b8;">开启「征召」后关闭面板，右键地面精准走位、右键敌寇集火！</span>
+        `;
+        prioWrap.appendChild(prioHead);
+
+        const tbl = document.createElement('table');
+        tbl.className = 'work-prio-table';
+        const thead = document.createElement('thead');
+        const hTr = document.createElement('tr');
+        const thName = document.createElement('th');
+        thName.textContent = '门人 / 心境';
+        hTr.appendChild(thName);
+        for (const jk of ColonyZones.WORK_JOB_KEYS) {
+          const jDef = ColonyZones.WORK_JOB_DEFS?.[jk] || { name: jk, desc: '' };
+          const th = document.createElement('th');
+          th.textContent = jDef.name;
+          th.title = jDef.desc || jDef.fullName || jDef.name;
+          hTr.appendChild(th);
+        }
+        const thDraft = document.createElement('th');
+        thDraft.textContent = '征召点控';
+        hTr.appendChild(thDraft);
+        thead.appendChild(hTr);
+        tbl.appendChild(thead);
+
+        const tbody = document.createElement('tbody');
+        for (const d of livingDisciples) {
+          const prios = ColonyZones.ensureDisciplePriorities(d);
+          ColonyZones.ensureDiscipleNeeds(d);
+          const tr = document.createElement('tr');
+
+          const tdName = document.createElement('td');
+          tdName.className = 'work-prio-name';
+          const moodNum = this._safeInt(Math.round(Number(d.mood) || 70), 70);
+          const moodCol = moodNum >= 70 ? '#4ade80' : (moodNum >= 35 ? '#e9c46a' : '#f87171');
+          const inspBadge = d.inspiration?.name
+            ? ` <span class="mood-badge-inspired">${this._esc(d.inspiration.name)}</span>`
+            : (d.mentalState?.name ? ` <span class="mood-badge-irritable">${this._esc(d.mentalState.name)}</span>` : '');
+          tdName.innerHTML = `${this._esc(d.name)} <span style="font-size:10.5px;color:${moodCol};font-weight:700;">心${moodNum}</span>${inspBadge}`;
+          tr.appendChild(tdName);
+
+          for (const jk of ColonyZones.WORK_JOB_KEYS) {
+            const td = document.createElement('td');
+            const lvl = Number.isInteger(prios[jk]) ? prios[jk] : 0;
+            const pBtn = document.createElement('button');
+            pBtn.type = 'button';
+            pBtn.className = `work-prio-btn prio-${lvl}`;
+            pBtn.dataset.job = jk;
+            pBtn.dataset.discipleId = String(d.id ?? '');
+            pBtn.textContent = lvl === 0 ? '—' : String(lvl);
+            const jDef = ColonyZones.WORK_JOB_DEFS?.[jk] || { name: jk };
+            pBtn.title = `${d.name} · ${jDef.fullName || jDef.name}：${lvl === 0 ? '已停用' : `第 ${lvl} 优先级`}（点击切换）`;
+            pBtn.addEventListener('click', () => {
+              const nextLvl = lvl === 0 ? 1 : (lvl >= 4 ? 0 : lvl + 1);
+              ColonyZones.setDisciplePriority(d, jk, nextLvl);
+              g.audio.play('click');
+              this.renderModal();
+            });
+            td.appendChild(pBtn);
+            tr.appendChild(td);
+          }
+
+          const tdDraft = document.createElement('td');
+          const dBtn = document.createElement('button');
+          dBtn.type = 'button';
+          dBtn.className = `draft-toggle-btn ${d.drafted ? 'drafted' : ''}`;
+          dBtn.textContent = d.drafted ? '🚩 征召中' : '征召';
+          dBtn.title = d.drafted ? '点击解除征召，恢复自动按优先级劳作' : '点击一键征召，中断劳作并听从右键走位/集火';
+          dBtn.addEventListener('click', () => {
+            const next = !d.drafted;
+            ColonyZones.setDiscipleDrafted(d, next);
+            g.audio.play('click');
+            if (next) {
+              g.toast(`🚩 已征召【${d.name}】！关闭面板后右键地面精准走位、右键敌寇集火！`, 'good');
+            }
+            this.renderModal();
+          });
+          tdDraft.appendChild(dBtn);
+          tr.appendChild(tdDraft);
+          tbody.appendChild(tr);
+        }
+        tbl.appendChild(tbody);
+        prioWrap.appendChild(tbl);
+        bodyEl.appendChild(prioWrap);
+      }
+
       const grid = document.createElement('div');
       grid.className = 'card-grid';
       for (const d of g.disciples) {
@@ -3993,10 +4343,24 @@ export class UIManager {
           : `${lvTag}${d.bg} · ${d.trait?.name || '门人'}`;
         const pKey = d.portraitKey || getPortraitKeyForDisciple(d);
         const pUrl = getPortraitDataUrl(pKey);
-        const thoughts = typeof getDiscipleMoodThoughts === 'function' ? getDiscipleMoodThoughts(g, d) : [];
-        const thoughtHtml = thoughts.slice(0, 4).map(t =>
-          `<span class="mood-chip ${t.delta >= 0 ? 'pos' : 'neg'}">${this._esc(t.label)} ${t.delta >= 0 ? `+${t.delta}` : t.delta}</span>`
-        ).join('');
+        const colNeeds = ColonyZones.ensureDiscipleNeeds(d);
+        const colThoughtEval = ColonyZones.evaluateDiscipleThoughts(g, d);
+        const colThoughts = Array.isArray(colThoughtEval?.thoughts) && colThoughtEval.thoughts.length > 0
+          ? colThoughtEval.thoughts
+          : (typeof getDiscipleMoodThoughts === 'function' ? getDiscipleMoodThoughts(g, d) : []);
+        const thoughtHtml = colThoughts.slice(0, 5).map(t => {
+          const delta = Number(t.delta ?? t.mood ?? 0);
+          return `<span class="mood-thought-item ${delta >= 0 ? 'pos' : 'neg'}">${this._esc(t.label || t.text || '')} ${delta >= 0 ? `+${delta}` : delta}</span>`;
+        }).join('');
+        const dMoodLive = this._safeInt(Math.round(Number(d.mood ?? colThoughtEval?.mood ?? 70)), 70);
+        const moodTierCls = dMoodLive >= 70 ? 'high' : (dMoodLive >= 35 ? 'mid' : 'low');
+        const nHunger = this._safeInt(Math.round(Number(colNeeds?.hunger ?? d.hunger ?? 80)), 80);
+        const nRest = this._safeInt(Math.round(Number(colNeeds?.rest ?? 80)), 80);
+        const nRec = this._safeInt(Math.round(Number(colNeeds?.recreation ?? 70)), 70);
+        const nComf = this._safeInt(Math.round(Number(colNeeds?.comfort ?? 65)), 65);
+        const stateTagHtml = d.inspiration?.name
+          ? `<span class="mood-badge-inspired">✨ ${this._esc(d.inspiration.name)}</span>`
+          : (d.mentalState?.name ? `<span class="mood-badge-irritable">☁️ ${this._esc(d.mentalState.name)}</span>` : '');
         const aff = Math.max(0, Math.min(100, Math.round(d.affinity || 0)));
         const filledHearts = Math.floor(aff / 20);
         const heartsStr = '♥'.repeat(filledHearts) + '♡'.repeat(5 - filledHearts);
@@ -4058,7 +4422,14 @@ export class UIManager {
             <span class="affinity-val">${aff}/100</span>
           </div>
           ${kinPills.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin:2px 0;">${kinPills.join('')}</div>` : ''}
-          ${thoughtHtml ? `<div class="mood-thoughts-row">${thoughtHtml}</div>` : ''}
+          <div class="mood-meter" style="margin:4px 0;">
+            <div class="mood-meter-head">
+              <span>心境 ${dMoodLive}/100 ${stateTagHtml}</span>
+              <span style="font-size:10.5px;font-weight:500;color:#94a3b8;">饱${nHunger} · 精${nRest} · 趣${nRec} · 舒${nComf}</span>
+            </div>
+            <div class="mood-bar-track"><div class="mood-bar-fill ${moodTierCls}" style="width:${Math.max(0, Math.min(100, dMoodLive))}%"></div></div>
+            ${thoughtHtml ? `<div class="mood-thought-list">${thoughtHtml}</div>` : ''}
+          </div>
         `;
         const jobsRow = document.createElement('div');
         jobsRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;';
@@ -4171,9 +4542,15 @@ export class UIManager {
         });
 
         const draftBtn = document.createElement('button');
-        draftBtn.className = d.drafted ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
-        draftBtn.textContent = d.drafted ? '解除征召' : '🚩 征召';
-        draftBtn.addEventListener('click', () => { d.drafted = !d.drafted; this.renderModal(); });
+        draftBtn.className = `draft-toggle-btn ${d.drafted ? 'drafted' : ''}`;
+        draftBtn.textContent = d.drafted ? '🚩 解除征召' : '🚩 征召';
+        draftBtn.addEventListener('click', () => {
+          const next = !d.drafted;
+          ColonyZones.setDiscipleDrafted(d, next);
+          g.audio.play('click');
+          if (next) g.toast(`🚩 已征召【${d.name}】！关闭窗口后右键走位或集火敌寇！`, 'good');
+          this.renderModal();
+        });
 
         actRow.append(talkBtn, giftBtn, draftBtn);
 
@@ -4651,6 +5028,75 @@ export class UIManager {
     scaleBar.className = 'cosmos-scale-bar';
     bodyEl.appendChild(scaleBar);
 
+    const lawsBar = document.createElement('div');
+    lawsBar.className = 'cosmic-laws-bar hidden';
+    bodyEl.appendChild(lawsBar);
+
+    // v2.8 九州动态风云横条：实时列国战线、盟约徽章、血月盟友恩情与在访外交使者委托
+    const diploStrip = document.createElement('div');
+    diploStrip.className = 'diplomacy-live-strip hidden';
+    bodyEl.appendChild(diploStrip);
+
+    // v3.4.0 高空 3D 可旋转星球大地图 + 侧栏直接置顶，打开 [M] 第一屏即刻聚焦星球与战局！
+    const layout = document.createElement('div');
+    layout.className = 'worldmap-layout';
+
+    const canvasWrap = document.createElement('div');
+    canvasWrap.className = 'globe-canvas-wrap';
+    canvasWrap.style.cssText = 'width:100%;height:460px;min-height:420px;';
+
+    const mapCanvas = document.createElement('canvas');
+    mapCanvas.id = 'worldMapCanvas';
+    mapCanvas.className = 'globe-canvas';
+    mapCanvas.width = 620;
+    mapCanvas.height = 460;
+    mapCanvas.style.cssText = 'width:100%;height:100%;max-width:none;aspect-ratio:auto;border:none;';
+    canvasWrap.appendChild(mapCanvas);
+
+    // 高空 3D 星球左上角经纬/地貌浮卡 + 右下角缩放/本宗/返回地面快捷钮
+    const globeInfoCard = document.createElement('div');
+    globeInfoCard.className = 'globe-info-card hidden';
+    canvasWrap.appendChild(globeInfoCard);
+
+    const globeControls = document.createElement('div');
+    globeControls.className = 'globe-controls hidden';
+    globeControls.style.bottom = '36px';
+    const mkGlobeBtn = (txt, title, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'globe-action-btn';
+      b.textContent = txt;
+      b.title = title;
+      b.addEventListener('click', onClick);
+      return b;
+    };
+    globeControls.append(
+      mkGlobeBtn('＋', '放大星球视角', () => { this._planetGlobe?.setZoom((this._planetGlobe.zoom || 1) * 1.18); }),
+      mkGlobeBtn('－', '缩小星球视角', () => { this._planetGlobe?.setZoom((this._planetGlobe.zoom || 1) * 0.84); }),
+      mkGlobeBtn('🎯 本宗', '镜头对准太初本宗', () => {
+        if (this._planetGlobe) this._planetGlobe.focusLonLat(this._planetGlobe._homeLon || 0, this._planetGlobe._homeLat || 24);
+      }),
+      mkGlobeBtn('🏔️ 返回地面', '返回地面方格灵域', () => { this.closeModal(); })
+    );
+    canvasWrap.appendChild(globeControls);
+    layout.appendChild(canvasWrap);
+
+    const side = document.createElement('div');
+    side.className = 'worldmap-sidebar';
+    layout.appendChild(side);
+    bodyEl.appendChild(layout);
+
+    // 次级战略面板置于主星球视口下方，且默认折叠收起，保持高视野清爽布局
+    // v2.9 紧凑可折叠「🏔️ 四关镇山河 & 流域山灵」战略面板（严格渐进隐藏，仅在九州层且已解锁相关系统时显现）
+    const passEcoWrap = document.createElement('div');
+    passEcoWrap.className = 'v29-section-box hidden';
+    bodyEl.appendChild(passEcoWrap);
+
+    // v3.0 紧凑可折叠「⚠️ 天机威胁 · 天外升维链 · 巡天母舰」战略面板（严格渐进隐藏）
+    const v30ThreatWrap = document.createElement('div');
+    v30ThreatWrap.className = 'v29-section-box hidden';
+    bodyEl.appendChild(v30ThreatWrap);
+
     // v2.6 程序化肉鸽秘境快捷入口条（筑基后或自由模式即刻显现）
     const canRealm = (g.player?.realm || 0) >= 1 || g.tutorialDone || !!g._devGodMode;
     if (canRealm) {
@@ -4723,40 +5169,86 @@ export class UIManager {
       bodyEl.appendChild(aStrip);
     }
 
-    const lawsBar = document.createElement('div');
-    lawsBar.className = 'cosmic-laws-bar hidden';
-    bodyEl.appendChild(lawsBar);
-
-    // v2.8 九州动态风云横条：实时列国战线、盟约徽章、血月盟友恩情与在访外交使者委托
-    const diploStrip = document.createElement('div');
-    diploStrip.className = 'diplomacy-live-strip hidden';
-    bodyEl.appendChild(diploStrip);
-
-    // v2.9 紧凑可折叠「🏔️ 四关镇山河 & 流域山灵」战略面板（严格渐进隐藏，仅在九州层且已解锁相关系统时显现）
-    const passEcoWrap = document.createElement('div');
-    passEcoWrap.className = 'v29-section-box hidden';
-    bodyEl.appendChild(passEcoWrap);
-
-    // v3.0 紧凑可折叠「⚠️ 天机威胁 · 天外升维链 · 巡天母舰」战略面板（严格渐进隐藏）
-    const v30ThreatWrap = document.createElement('div');
-    v30ThreatWrap.className = 'v29-section-box hidden';
-    bodyEl.appendChild(v30ThreatWrap);
-
-    const layout = document.createElement('div');
-    layout.className = 'worldmap-layout';
-
-    const mapCanvas = document.createElement('canvas');
-    mapCanvas.id = 'worldMapCanvas';
-    mapCanvas.width = 620;
-    mapCanvas.height = 560;
-    layout.appendChild(mapCanvas);
-
-    const side = document.createElement('div');
-    side.className = 'worldmap-sidebar';
-    layout.appendChild(side);
-    bodyEl.appendChild(layout);
-
     let lastElapsed = 0;
+    let lastTickMs = 0;
+
+    const updateGlobeInfoCard = (hit) => {
+      if (!this._planetGlobe || !hit || !hit.hit) {
+        globeInfoCard.classList.add('hidden');
+        return;
+      }
+      const lonTxt = `${Math.abs(hit.lon ?? 0).toFixed(1)}°${(hit.lon ?? 0) >= 0 ? 'E' : 'W'}`;
+      const latTxt = `${Math.abs(hit.lat ?? 0).toFixed(1)}°${(hit.lat ?? 0) >= 0 ? 'N' : 'S'}`;
+      if (hit.kind === 'marker') {
+        const relTxt = hit.markerKind === 'capital'
+          ? '本宗圣地 · 点击返回地面方格'
+          : (hit.node ? `势力关系 ${hit.node.relation ?? 0} · 守军 ${hit.node.garrison ?? 16}` : (hit.subtitle || '星域地标'));
+        globeInfoCard.innerHTML = `
+          <div class="globe-info-title">${this._esc(hit.name || hit.id)}</div>
+          <div class="globe-info-coords">${lonTxt} · ${latTxt}${hit.distanceKm ? ` · 距本宗 ${Math.round(hit.distanceKm)} km` : ''}</div>
+          <div>${this._esc(relTxt)}</div>
+          ${hit.biomeName ? `<div style="color:#94a3b8;margin-top:2px;">地貌：${this._esc(hit.biomeName)}${Number.isFinite(hit.tempC) ? ` · ${Math.round(hit.tempC)}°C` : ''}</div>` : ''}
+        `;
+        globeInfoCard.classList.remove('hidden');
+      } else if (hit.kind === 'surface') {
+        globeInfoCard.innerHTML = `
+          <div class="globe-info-title">${this._esc(hit.biomeName || '九州地表')}</div>
+          <div class="globe-info-coords">${lonTxt} · ${latTxt}${hit.distanceKm ? ` · 距本宗 ${Math.round(hit.distanceKm)} km` : ''}</div>
+          <div>气温：${Number.isFinite(hit.tempC) ? `${Math.round(hit.tempC)}°C` : '适宜'} · 左键拖拽 360° 旋转，滚轮缩放</div>
+        `;
+        globeInfoCard.classList.remove('hidden');
+      } else {
+        globeInfoCard.classList.add('hidden');
+      }
+    };
+
+    const syncGlobeViewMode = () => {
+      const useGlobe = (g.cosmos.viewingScale === 0 && this._worldMapViewMode === 'globe');
+      if (useGlobe) {
+        canvasWrap.style.cssText = 'width:100%;height:460px;min-height:420px;';
+        mapCanvas.style.cssText = 'width:100%;height:100%;max-width:none;aspect-ratio:auto;border:none;';
+        if (!this._planetGlobe) {
+          const globe = new PlanetGlobeView({ width: 620, height: 460 });
+          globe.init(mapCanvas, g);
+          globe.selectedMarkerId = this.selectedSettlementId;
+          globe.bindPointerEvents(mapCanvas, {
+            onReturnToGround: () => {
+              g.audio.play('click');
+              g.toast('🏔️ 已从高空星穹返回太初本宗地面灵域！', 'good');
+              this.closeModal();
+            },
+            onSettlementClick: (node, hit) => {
+              if (node?.id) {
+                this.selectedSettlementId = node.id;
+                g.audio.play('click');
+                renderSidebar();
+              }
+              updateGlobeInfoCard(hit);
+            },
+            onMarkerClick: (hit) => {
+              if (hit?.node?.id) {
+                this.selectedSettlementId = hit.node.id;
+                g.audio.play('click');
+                renderSidebar();
+              }
+              updateGlobeInfoCard(hit);
+            },
+            onHover: (hit) => updateGlobeInfoCard(hit),
+            onSurfaceClick: (hit) => updateGlobeInfoCard(hit),
+          });
+          this._planetGlobe = globe;
+        }
+        globeControls.classList.remove('hidden');
+      } else {
+        this._destroyPlanetGlobe();
+        canvasWrap.style.cssText = 'width:100%;height:auto;min-height:0;background:transparent;border:none;';
+        mapCanvas.style.cssText = '';
+        mapCanvas.width = 620;
+        mapCanvas.height = 560;
+        globeInfoCard.classList.add('hidden');
+        globeControls.classList.add('hidden');
+      }
+    };
 
     const ensureValidSelection = () => {
       const nodes = getCosmicNodes(g, g.cosmos.viewingScale);
@@ -4827,6 +5319,34 @@ export class UIManager {
         tabsWrap.appendChild(nextBtn);
       }
       scaleBar.appendChild(tabsWrap);
+
+      // 九州大陆层 (scale === 0) 提供 1 枚轻量视图切换胶囊：「3D 星球」 / 「平面舆图」
+      if (cosmos.viewingScale === 0) {
+        const modeWrap = document.createElement('div');
+        modeWrap.style.cssText = 'display:inline-flex;gap:3px;padding:2px;border-radius:5px;background:rgba(15,20,28,0.88);border:1px solid rgba(216,174,94,0.34);';
+        for (const [mv, mlbl] of [['globe', '🌍 3D 星球'], ['flat', '🗺️ 平面舆图']]) {
+          const mBtn = document.createElement('button');
+          mBtn.type = 'button';
+          mBtn.dataset.worldmapView = mv;
+          const isAct = this._worldMapViewMode === mv;
+          mBtn.className = isAct ? 'globe-action-btn' : 'btn-secondary btn-sm';
+          mBtn.style.cssText = isAct
+            ? 'padding:3px 9px;font-size:11.5px;border-color:#facc15;color:#fef08a;'
+            : 'padding:3px 9px;font-size:11.5px;border-color:transparent;background:transparent;';
+          mBtn.textContent = mlbl;
+          mBtn.addEventListener('click', () => {
+            if (this._worldMapViewMode === mv) return;
+            this._worldMapViewMode = mv;
+            g.audio.play('click');
+            syncGlobeViewMode();
+            renderScaleBar();
+            renderSidebar();
+          });
+          modeWrap.appendChild(mBtn);
+        }
+        scaleBar.appendChild(modeWrap);
+      }
+      syncGlobeViewMode();
 
       const asc = canAscendScale(g, safeMax);
       const nextMeta = getScaleMeta(safeMax + 1);
@@ -5666,6 +6186,7 @@ export class UIManager {
     };
 
     mapCanvas.addEventListener('click', (e) => {
+      if (this._planetGlobe) return;
       const rect = mapCanvas.getBoundingClientRect();
       const mx = ((e.clientX - rect.left) / rect.width) * 620;
       const my = ((e.clientY - rect.top) / rect.height) * 560;
@@ -5680,25 +6201,284 @@ export class UIManager {
     const tickMap = (nowMs) => {
       if (this.currentModal !== 'worldmap' || !mapCanvas.isConnected) {
         this._worldMapRaf = null;
+        this._destroyPlanetGlobe();
         return;
       }
+      const dt = lastTickMs > 0 ? Math.min(0.05, Math.max(0.001, (nowMs - lastTickMs) * 0.001)) : 0.016;
+      lastTickMs = nowMs;
       lastElapsed = nowMs * 0.001;
-      renderCosmicCanvas(mapCanvas, g, g.cosmos.viewingScale, this.selectedSettlementId, lastElapsed);
-      drawFactionDiplomacyOverlay(mapCanvas, lastElapsed);
+      if (this._planetGlobe && g.cosmos.viewingScale === 0 && this._worldMapViewMode === 'globe') {
+        this._planetGlobe.selectedMarkerId = this.selectedSettlementId;
+        this._planetGlobe.render(g, dt);
+      } else {
+        renderCosmicCanvas(mapCanvas, g, g.cosmos.viewingScale, this.selectedSettlementId, lastElapsed);
+        drawFactionDiplomacyOverlay(mapCanvas, lastElapsed);
+      }
       this._worldMapRaf = requestAnimationFrame(tickMap);
     };
 
     ensureValidSelection();
     renderScaleBar();
     renderSidebar();
-    renderCosmicCanvas(mapCanvas, g, g.cosmos.viewingScale, this.selectedSettlementId, 0);
-    drawFactionDiplomacyOverlay(mapCanvas, 0);
+    if (this._planetGlobe && g.cosmos.viewingScale === 0 && this._worldMapViewMode === 'globe') {
+      this._planetGlobe.render(g, 0.016);
+    } else {
+      renderCosmicCanvas(mapCanvas, g, g.cosmos.viewingScale, this.selectedSettlementId, 0);
+      drawFactionDiplomacyOverlay(mapCanvas, 0);
+    }
     this._worldMapRaf = requestAnimationFrame(tickMap);
   }
 
-  // ===== [V] 青云灵市（每日高价商行悬赏 + 全物品说明 + 16×16像素图标 + 单行按钮 + 防原地刷价） =====
+  // ===== v3.4.0 宗门出货箱（投放本宗自产/加工农产，午夜自动享银星 1.35× / 金星 1.75× 品质溢价结算） =====
+  _renderShippingBinBody(bodyEl) {
+    const g = this.game;
+    const state = FarmEconomy.ensureEconomyState(g);
+    const bin = Array.isArray(state.shippingBin) ? state.shippingBin : [];
+    const PREMIUM = { normal: 1.0, silver: 1.35, gold: 1.75 };
+
+    const topPanel = document.createElement('div');
+    topPanel.className = 'shipping-panel';
+    topPanel.style.marginBottom = '12px';
+
+    let estBase = 0;
+    let estBonus = 0;
+    for (const line of bin) {
+      const def = ITEMS[line.itemId];
+      if (!def) continue;
+      const mult = g.marketMults?.[line.itemId];
+      const unitP = Math.round(def.price * (Number.isFinite(mult) ? Math.min(1.5, Math.max(0.7, mult)) : 1));
+      const base = unitP * line.quantity;
+      const qm = PREMIUM[line.quality || 'normal'] || 1;
+      const total = Math.round(base * qm);
+      estBase += base;
+      estBonus += Math.max(0, total - base);
+    }
+
+    topPanel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <span style="font-size:13px;font-weight:700;color:#fde047;">📦 宗门出货箱 · 今日待结算队列（${bin.length} 批）</span>
+        <span style="font-size:12px;color:#86efac;">预计午夜结算：<b>${estBase + estBonus} 灵币</b>${estBonus > 0 ? `（含品质溢价 +${estBonus}）` : ''}</span>
+      </div>
+      <div style="font-size:11.5px;color:#94a3b8;margin-bottom:8px;">投入本宗自产灵稻/灵芝或仙酿/干芝，午夜自动结算灵币并享 <span class="quality-star silver">银星 1.35×</span> / <span class="quality-star gold">金星 1.75×</span> 品质溢价（灵市购入货物不可投箱套利）。</div>
+    `;
+
+    if (bin.length === 0) {
+      const emptyNote = document.createElement('div');
+      emptyNote.style.cssText = 'font-size:12px;color:#64748b;padding:6px 0;';
+      emptyNote.textContent = '出货箱暂空，请从下方选择本宗自产农货或精制加工品投入。';
+      topPanel.appendChild(emptyNote);
+    } else {
+      const qList = document.createElement('div');
+      qList.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+      bin.forEach((line, idx) => {
+        const def = ITEMS[line.itemId] || {};
+        const qBadge = line.quality === 'gold'
+          ? '<span class="quality-star gold">金星</span>'
+          : (line.quality === 'silver' ? '<span class="quality-star silver">银星</span>' : '');
+        const chip = document.createElement('div');
+        chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:5px;background:rgba(12,17,24,0.88);border:1px solid rgba(216,174,94,0.34);font-size:12px;';
+        chip.innerHTML = `${this._pxIconHtml(line.itemId, def.icon || '📦', 'px-icon-sm')} ${qBadge} <b>${this._esc(def.name || line.itemId)}</b> ×${line.quantity}`;
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'btn-secondary btn-sm';
+        rmBtn.style.cssText = 'padding:1px 6px;font-size:11px;';
+        rmBtn.textContent = '取出';
+        rmBtn.addEventListener('click', () => {
+          g.removeFromShippingBin(idx);
+          this.renderModal();
+        });
+        chip.appendChild(rmBtn);
+        qList.appendChild(chip);
+      });
+      topPanel.appendChild(qList);
+    }
+    bodyEl.appendChild(topPanel);
+
+    // 汇总本宗可投箱的自产/精制批次
+    const grouped = new Map();
+    for (const b of (state.ledger || [])) {
+      if (!b || b.quantity <= 0) continue;
+      const def = ITEMS[b.itemId];
+      if (!def || def.noSell || !(def.price > 0)) continue;
+      const shippable = b.source === 'farm' || (b.source === 'crafted' && ['food', 'pill', 'med'].includes(def.cat));
+      if (!shippable) continue;
+      const gk = `${b.itemId}:${b.quality || 'normal'}`;
+      if (!grouped.has(gk)) grouped.set(gk, { itemId: b.itemId, quality: b.quality || 'normal', total: 0 });
+      grouped.get(gk).total += b.quantity;
+    }
+
+    const stockGrid = document.createElement('div');
+    stockGrid.className = 'card-grid';
+    for (const entry of grouped.values()) {
+      const queued = bin
+        .filter(l => l && l.itemId === entry.itemId && (l.quality || 'normal') === entry.quality)
+        .reduce((a, l) => a + (l.quantity || 0), 0);
+      const avail = Math.max(0, entry.total - queued);
+      const def = ITEMS[entry.itemId];
+      const qBadge = entry.quality === 'gold'
+        ? '<span class="quality-star gold">★ 金星 (1.75×)</span>'
+        : (entry.quality === 'silver' ? '<span class="quality-star silver">★ 银星 (1.35×)</span>' : '<span class="badge-tag">普通品级</span>');
+      const card = document.createElement('div');
+      card.className = 'item-card item-card-compact';
+      card.innerHTML = `
+        <div class="item-card-head">
+          <span class="item-card-title">${this._pxIconHtml(entry.itemId, def.icon || '', 'px-icon-sm')} ${this._esc(def.name)}</span>
+          ${qBadge}
+        </div>
+        <div class="item-card-desc">可投箱自产库存：<b>${avail}</b>（总计 ${entry.total}） · 基础价 ${def.price} 灵币</div>
+      `;
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:6px;margin-top:4px;';
+      const b1 = document.createElement('button');
+      b1.type = 'button';
+      b1.className = 'btn-primary btn-sm';
+      b1.disabled = avail < 1;
+      b1.textContent = '投入 ×1';
+      b1.addEventListener('click', () => {
+        g.addToShippingBin(entry.itemId, 1, entry.quality);
+        this.renderModal();
+      });
+      const bAll = document.createElement('button');
+      bAll.type = 'button';
+      bAll.className = 'btn-secondary btn-sm';
+      bAll.disabled = avail < 1;
+      bAll.textContent = `全部投入 (${avail})`;
+      bAll.addEventListener('click', () => {
+        if (avail > 0) g.addToShippingBin(entry.itemId, avail, entry.quality);
+        this.renderModal();
+      });
+      row.append(b1, bAll);
+      card.appendChild(row);
+      stockGrid.appendChild(card);
+    }
+
+    if (grouped.size === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'inv2-empty-state';
+      empty.textContent = '暂无本宗自产的可投箱农产或精制加工品（收获灵稻/九叶灵芝，或用仙酿木桶/烘干架加工后即可投入）。';
+      bodyEl.appendChild(empty);
+    } else {
+      bodyEl.appendChild(stockGrid);
+    }
+
+    if (state.lastShipment && state.lastShipment.total > 0) {
+      const rep = document.createElement('div');
+      rep.className = 'shipping-panel';
+      rep.style.marginTop = '12px';
+      rep.innerHTML = `
+        <div style="font-size:12px;font-weight:700;color:#e9c46a;margin-bottom:4px;">📜 上日出货箱结算清单（第 ${state.lastShipment.day} 日）</div>
+        <div style="font-size:12px;color:#cbd5e1;">基础货款 ${state.lastShipment.baseCredits} 灵币 + 品质溢价 <b style="color:#fde047;">+${state.lastShipment.qualityBonus}</b> = 实收 <b style="color:#4ade80;">${state.lastShipment.total} 灵币</b></div>
+      `;
+      bodyEl.appendChild(rep);
+    }
+  }
+
+  // ===== [V] 青云灵市（今日农产合约 + 每日高价商行悬赏 + 全物品说明 + 16×16像素图标 + 单行按钮 + 防原地刷价） =====
   _renderMarketBody(bodyEl, tab) {
     const g = this.game;
+
+    // v3.4.0 今日农产合约（青云直采 · 限本宗自产/加工 · 反倒卖套利）
+    const econState = FarmEconomy.ensureEconomyState(g);
+    let farmOffers = [];
+    try {
+      farmOffers = FarmEconomy.generateDailyOffers(g, g.day || 1) || [];
+    } catch (_) {}
+    if ((!Array.isArray(farmOffers) || farmOffers.length === 0) && Array.isArray(econState?.offers)) {
+      farmOffers = econState.offers;
+    }
+    if (Array.isArray(farmOffers) && farmOffers.length > 0) {
+      const cWrap = document.createElement('div');
+      cWrap.className = 'shipping-panel';
+      cWrap.style.marginBottom = '12px';
+      const headRow = document.createElement('div');
+      headRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;';
+      const binLen = Array.isArray(econState?.shippingBin) ? econState.shippingBin.length : 0;
+      headRow.innerHTML = `
+        <span style="font-size:12.5px;font-weight:700;color:#fde047;">🌾 今日青云农产合约（二选一签约 · 仅认本宗自产/工坊加工，严禁灵市倒卖）</span>
+      `;
+      const binBtn = document.createElement('button');
+      binBtn.type = 'button';
+      binBtn.className = 'btn-secondary btn-sm';
+      binBtn.textContent = `📦 宗门出货箱 (${binLen})`;
+      binBtn.addEventListener('click', () => g.openShippingBinModal());
+      headRow.appendChild(binBtn);
+      cWrap.appendChild(headRow);
+
+      const gridC = document.createElement('div');
+      gridC.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;';
+      const statusLabels = {
+        open: '可承接',
+        accepted: '履行中',
+        settled: '已结清',
+        declined: '已婉拒',
+        expired: '已截止',
+      };
+      for (const offer of farmOffers) {
+        const quote = FarmEconomy.quoteContractProfit(g, offer.id) || { ...offer, eligibleStock: 0, secondsLeft: 0 };
+        const def = ITEMS[offer.itemId] || {};
+        const qBadge = offer.minQuality === 'gold'
+          ? '<span class="quality-star gold">限金星</span>'
+          : (offer.minQuality === 'silver' ? '<span class="quality-star silver">限银星+</span>' : '');
+        const dlTxt = offer.deadline == null
+          ? '启蒙宽限中'
+          : `第${offer.deadlineDay}日 ${String(offer.deadlineHour).padStart(2, '0')}:00（余约 ${Math.ceil(quote.secondsLeft || 0)}s）`;
+        const card = document.createElement('div');
+        card.className = 'contract-card';
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <span style="font-weight:700;color:#fef3c7;display:inline-flex;align-items:center;gap:4px;">${this._pxIconHtml(offer.itemId, def.icon || '', 'px-icon-sm')} ${this._esc(offer.title)} ×${offer.quantity} ${qBadge}</span>
+            <span class="badge-tag">${statusLabels[offer.status] || offer.status}</span>
+          </div>
+          <div style="font-size:11.5px;color:#cbd5e1;">
+            契约货款 <b style="color:#fde047;">${offer.payout} 灵币</b> · 估算净利 <b style="color:#4ade80;">+${offer.netProfit}</b>${offer.retainedFood > 0 ? ` · 留粮 +${offer.retainedFood}` : ''}
+          </div>
+          <div style="font-size:11px;color:#94a3b8;">
+            合规自产库存：<b style="color:${quote.eligibleStock >= offer.quantity ? '#4ade80' : '#f8fafc'};">${quote.eligibleStock}/${offer.quantity}</b> · 截止：${this._esc(dlTxt)}
+          </div>
+        `;
+        const actBtn = document.createElement('button');
+        actBtn.type = 'button';
+        if (offer.status === 'open' && !econState.acceptedId) {
+          actBtn.className = 'btn-primary btn-sm';
+          actBtn.textContent = `📜 承接【${offer.title}】`;
+          actBtn.addEventListener('click', () => {
+            const res = FarmEconomy.acceptContract(g, offer.id);
+            if (res?.ok) {
+              g.audio.play('coin');
+              g.toast(`📜 已承接农产合约【${offer.title}】，请按期交付本宗自产货品！`, 'good');
+            } else {
+              g.toast('当前无法承接该合约', 'warn');
+            }
+            this.renderModal();
+          });
+        } else if (offer.status === 'accepted') {
+          const canDeliver = quote.eligibleStock >= offer.quantity;
+          actBtn.className = canDeliver ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+          actBtn.disabled = !canDeliver;
+          actBtn.textContent = canDeliver
+            ? `📦 立即交付结清 (+${offer.payout}灵币)`
+            : `自产库存不足 (${quote.eligibleStock}/${offer.quantity})`;
+          actBtn.addEventListener('click', () => {
+            const res = FarmEconomy.settleContract(g, offer.id);
+            if (res?.ok) {
+              g.audio.play('gong');
+              g.toast(`🎉 农产合约【${offer.title}】交付完成，实收 +${res.credits} 灵币！`, 'good');
+            } else {
+              g.toast('合规自产库存不足，无法交付（灵市买货不计入自产批次）', 'warn');
+            }
+            this.renderModal();
+          });
+        } else {
+          actBtn.className = 'btn-secondary btn-sm';
+          actBtn.disabled = true;
+          actBtn.textContent = statusLabels[offer.status] || '已结束';
+        }
+        card.appendChild(actBtn);
+        gridC.appendChild(card);
+      }
+      cWrap.appendChild(gridC);
+      bodyEl.appendChild(cWrap);
+    }
 
     // 每日高价商行悬赏（3 笔 1.65×~2.2× 溢价收购订单）
     const commissions = typeof Strategy.getDailyCommissions === 'function' ? Strategy.getDailyCommissions(g) : [];
@@ -5809,10 +6589,16 @@ export class UIManager {
           b.addEventListener('click', () => {
             const real = Math.min(Math.floor(g.inv[id] || 0), amt);
             if (real <= 0) return;
-            g.inv[id] -= real;
-            g.addItem('credits', real * price);
-            g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
-            g.audio.play('coin');
+            if (typeof Strategy.sellMarketItem === 'function') {
+              const res = Strategy.sellMarketItem(g, id, real);
+              if (!res?.ok) return;
+              g.syncInventorySlots?.();
+            } else {
+              g.inv[id] -= real;
+              g.addItem('credits', real * price);
+              g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
+              g.audio.play('coin');
+            }
             evaluateTutorial(g);
             this.renderModal();
           });
@@ -5844,7 +6630,7 @@ export class UIManager {
       for (const entry of filteredSell) grid.appendChild(makeSellCard(entry));
     } else {
       const allBuyIds = [
-        'seed_rice', 'seed_lingzhi', 'wood', 'stone', 'bandage', 'spirit_meal',
+        'seed_rice', 'seed_lingzhi', 'fertilizer', 'wood', 'stone', 'bandage', 'spirit_meal',
         'seed_cyberwheat', 'seed_icelotus', 'seed_bloodginseng',
         'iron', 'copper', 'spirit_stone', 'ammo', 'antibiotic', 'tranq_dart', 'pill_qi'
       ];
@@ -5897,11 +6683,17 @@ export class UIManager {
           b.className = amt === 1 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
           b.textContent = `买${amt} · ${price * amt}币`;
           b.addEventListener('click', () => {
-            if ((g.inv.credits || 0) < price * amt) { g.toast('灵石币不足', 'warn'); return; }
-            g.inv.credits -= price * amt;
-            g.addItem(id, amt);
-            g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
-            g.audio.play('coin');
+            if (typeof Strategy.buyMarketItem === 'function') {
+              const res = Strategy.buyMarketItem(g, id, amt);
+              if (!res?.ok) return;
+              g.syncInventorySlots?.();
+            } else {
+              if ((g.inv.credits || 0) < price * amt) { g.toast('灵石币不足', 'warn'); return; }
+              g.inv.credits -= price * amt;
+              g.addItem(id, amt);
+              g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
+              g.audio.play('coin');
+            }
             evaluateTutorial(g);
             this.renderModal();
           });

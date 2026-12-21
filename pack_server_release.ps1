@@ -5,8 +5,8 @@
     1. 仅打包公网部署所需的运行文件（server.py, index.html, feedback.html, css/**, js/**, assets/**, deploy/**），
        自动剔除本地 saves/、feedback/、desktop/、临时脚本与旧压缩包，并使用标准正斜杠路径确保 Linux unzip 零报错。
     2. 打包后自动读取 ZIP 校验清单，严格断言：
-       - 全部已打包文件（含 41 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
-       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=331，且无过期版本残留）；
+       - 全部已打包文件（含 45 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
+       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=340，且无过期版本残留）；
        - js/game.js 声明 schemaVersion: 5；
        - 无非法反斜杠路径、无泄露敏感目录。
        任一校验失败立即以非零退出码终止！
@@ -28,7 +28,7 @@ if ([string]::IsNullOrWhiteSpace($OutFile)) {
     $OutFile = Join-Path $RootDir $OutFile
 }
 
-# 若未显式指定版本，自动从工作区 index.html 解析 ?v=xxx（兜底默认 331）
+# 若未显式指定版本，自动从工作区 index.html 解析 ?v=xxx（兜底默认 340）
 if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
     $diskIndexPath = Join-Path $RootDir "index.html"
     if (Test-Path -LiteralPath $diskIndexPath -PathType Leaf) {
@@ -37,10 +37,10 @@ if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
         if ($verMatch.Success) {
             $ExpectedAssetVersion = $verMatch.Groups[1].Value
         } else {
-            $ExpectedAssetVersion = "331"
+            $ExpectedAssetVersion = "340"
         }
     } else {
-        $ExpectedAssetVersion = "331"
+        $ExpectedAssetVersion = "340"
     }
 }
 
@@ -53,6 +53,7 @@ $ExpectedCoreJsModules = @(
     "audio.js",
     "blueprints.js",
     "bonds.js",
+    "colonyZones.js",
     "config.js",
     "cosmos.js",
     "devconsole.js",
@@ -62,6 +63,8 @@ $ExpectedCoreJsModules = @(
     "expeditions.js",
     "factions.js",
     "factory.js",
+    "farmEconomy.js",
+    "farming.js",
     "feedback.js",
     "formation.js",
     "game.js",
@@ -74,6 +77,7 @@ $ExpectedCoreJsModules = @(
     "multiplayer.js",
     "orbitalDescent.js",
     "passSiege.js",
+    "planetGlobe.js",
     "portraits.js",
     "raidDirector.js",
     "realm.js",
@@ -227,7 +231,7 @@ try {
 }
 
 # ============================================================================
-# 打包后自动解压逐文件 SHA-256 验真（字节 + 哈希 + 41 核心 JS + PixiJS vendor + ?v + schemaVersion）
+# 打包后自动解压逐文件 SHA-256 验真（字节 + 哈希 + 45 核心 JS + PixiJS vendor + ?v + schemaVersion）
 # ============================================================================
 $Errors = New-Object System.Collections.Generic.List[string]
 $shaVerifiedCount = 0
@@ -277,7 +281,7 @@ try {
         $shaVerifiedCount++
     }
 
-    # 2. 严格校验全部 41 个核心 JS 模块及本地离线 PixiJS v8 运行时存在且通过 SHA-256 校验
+    # 2. 严格校验全部 45 个核心 JS 模块及本地离线 PixiJS v8 运行时存在且通过 SHA-256 校验
     foreach ($mod in $ExpectedCoreJsModules) {
         $relKey = "js/$mod"
         $diskPath = Join-Path (Join-Path $RootDir "js") $mod

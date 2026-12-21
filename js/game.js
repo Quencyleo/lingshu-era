@@ -50,6 +50,9 @@ import * as Multiplayer from './multiplayer.js';
 import * as Expeditions from './expeditions.js';
 import * as RealmPowers from './realmPowers.js';
 import * as EnemyAI from './enemyAI.js';
+import * as Farming from './farming.js';
+import * as FarmEconomy from './farmEconomy.js';
+import * as ColonyZones from './colonyZones.js';
 import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
@@ -89,6 +92,12 @@ class LingShuGame {
     this._loopErrorState = { lastSig: null, consecutiveCount: 0, suspended: false, lastDiagnostic: null };
     this._autosaveSuspended = false;
     this._loopRecoveryEl = null;
+    this.activeZoneTool = null;
+    this.activeZoneCropId = 'rice';
+    this.zoneDrag = null;
+    this.farm = null;
+    this.farmEconomy = null;
+    this.colony = null;
     this.damageVignette = 0;
     this.hitstopTimer = 0;
     this.hitStopTimer = 0;
@@ -1139,6 +1148,8 @@ class LingShuGame {
     document.body.classList.remove('secret-realm-active');
     this.previewGame = null;
     this.buildSelection = null;
+    this.activeZoneTool = null;
+    this.zoneDrag = null;
     this.activeBlueprint = null;
     this.blueprintCaptureBox = null;
     this.activeEdictSelection = null;
@@ -1520,6 +1531,16 @@ class LingShuGame {
     try { ScavengeMod.ensureScavengeModState?.(this); } catch (_) {}
     try { Vehicles.ensureVehiclesState?.(this); } catch (_) {}
     try { Expeditions.ensureExpeditionState?.(this); } catch (_) {}
+    try {
+      this.farm = Farming.createFarmState();
+      Farming.ensureFarmState(this);
+    } catch (err) { console.error('[LingShu NewGame Farming]', err); }
+    try {
+      this.farmEconomy = FarmEconomy.createEconomyState();
+      FarmEconomy.ensureEconomyState(this);
+      FarmEconomy.generateDailyOffers(this, this.day || 1);
+    } catch (err) { console.error('[LingShu NewGame FarmEconomy]', err); }
+    try { ColonyZones.resetColonyState?.(this); } catch (err) { console.error('[LingShu NewGame ColonyZones]', err); }
     try { Entities.ensureRiftPortalPos?.(this); } catch (_) {}
     if (!this.riftPortalPos && this.worlds?.surface) {
       const ptx = this.worlds.surface.spawnX ?? 44;
@@ -2304,6 +2325,128 @@ class LingShuGame {
     this.blueprintCaptureBox = null;
     this.activeEdictSelection = null;
     this.activeMegaSelection = null;
+    this.activeZoneTool = null;
+    this.zoneDrag = null;
+  }
+
+  setZoneTool(kind = null, opts = {}) {
+    const validKinds = new Set(['growing', 'stockpile', 'home', 'harvest_mine', 'clear']);
+    const next = (typeof kind === 'string' && validKinds.has(kind)) ? kind : null;
+    this.buildSelection = null;
+    this.activeBlueprint = null;
+    this.blueprintCaptureBox = null;
+    this.activeEdictSelection = null;
+    this.activeMegaSelection = null;
+    this.boxSelect = null;
+    this.zoneDrag = null;
+    this.activeZoneTool = next;
+    if (opts && typeof opts.cropId === 'string' && Object.hasOwn(CROPS, opts.cropId)) {
+      this.activeZoneCropId = opts.cropId;
+    }
+    this.audio?.play?.('click');
+    if (next) {
+      const lbl = next === 'clear' ? '清除区域' : (ColonyZones.ZONE_DEFS?.[next]?.name || next);
+      this.toast(`📐 已开启【${lbl}】划区工具：左键拖拽框选地块落区，右键或 Esc 退出`, 'good');
+    }
+    this.ui?.updateHud?.();
+    return this.activeZoneTool;
+  }
+
+  interactSpiritSluice(tile, tx, ty) {
+    if (!tile || this.activeLayer !== 'surface') return { ok: false, reason: 'invalid_layer' };
+    const world = this.worlds?.surface;
+    const farm = Farming.ensureFarmState(this);
+    let targetRow = Number.isInteger(ty) ? ty : (Number.isInteger(tile.y) ? tile.y : Math.floor(this.player.y / TILE_SIZE));
+    if (world) {
+      let hasTilledOnRow = false;
+      for (let dx = -8; dx <= 8; dx++) {
+        const c = this._getTile(world, (tx ?? tile.x ?? 0) + dx, targetRow, false);
+        if (c?.tilled) { hasTilledOnRow = true; break; }
+      }
+      if (!hasTilledOnRow) {
+        for (const dy of [1, -1]) {
+          for (let dx = -8; dx <= 8; dx++) {
+            const c = this._getTile(world, (tx ?? tile.x ?? 0) + dx, targetRow + dy, false);
+            if (c?.tilled) { targetRow = targetRow + dy; hasTilledOnRow = true; break; }
+          }
+          if (hasTilledOnRow) break;
+        }
+      }
+    }
+    const isCurrentlyOpen = farm.sluiceTarget === targetRow;
+    const res = Farming.setSluiceTarget(this, targetRow, { drain: isCurrentlyOpen });
+    if (!res?.ok) {
+      this.toast(res?.reason === 'host_only' ? '联机模式仅房主可拨动灵泉水闸！' : '当前无法切换灵泉水闸状态', 'warn');
+      return res;
+    }
+    const nowOpen = res.sluiceTarget === targetRow;
+    if (tile.building) tile.building.sluiceOpen = nowOpen;
+    if (world) this._markDirty(world, tile);
+    const cx = (tx ?? tile.x ?? 0) * TILE_SIZE + 16;
+    const cy = (ty ?? tile.y ?? 0) * TILE_SIZE + 16;
+    this.audio?.play?.('water');
+    this.spawnParticles(cx, cy, nowOpen ? '#38bdf8' : '#e9c46a', 10, { gravity: 180, vyBias: -70, size: 2 });
+    this.toast(
+      nowOpen
+        ? `🌊 灵泉水闸已【开闸引流】灌溉第 ${targetRow} 行灵田！`
+        : `🔒 灵泉水闸已【关闸排干】第 ${targetRow} 行，助九叶灵芝凝结金星上品！`,
+      'good'
+    );
+    this.ui?.updateHud?.();
+    return { ...res, rowId: targetRow, open: nowOpen };
+  }
+
+  openShippingBinModal() {
+    FarmEconomy.ensureEconomyState(this);
+    this.audio?.play?.('click');
+    this.ui?.openModal?.('shipping_bin', null, { bypassLock: true });
+  }
+
+  addToShippingBin(itemId, quantity = 1, quality = null) {
+    if (typeof itemId !== 'string' || !Object.hasOwn(ITEMS, itemId)) {
+      return { ok: false, reason: 'invalid_item' };
+    }
+    const qty = Math.floor(Number(quantity));
+    if (!Number.isSafeInteger(qty) || qty < 1) return { ok: false, reason: 'invalid_quantity' };
+    const state = FarmEconomy.ensureEconomyState(this);
+    const def = ITEMS[itemId];
+    const isShippable = !def.noSell && def.price > 0;
+    if (!isShippable) return { ok: false, reason: 'not_shippable' };
+
+    const verifiedLots = (state.ledger || []).filter(b =>
+      b && b.itemId === itemId && b.quantity > 0 &&
+      (b.source === 'farm' || (b.source === 'crafted' && ['food', 'pill', 'med'].includes(def.cat))) &&
+      (!quality || b.quality === quality)
+    );
+    const totalVerified = verifiedLots.reduce((acc, b) => acc + b.quantity, 0);
+    const alreadyQueued = (state.shippingBin || [])
+      .filter(line => line && line.itemId === itemId && (!quality || line.quality === quality || !line.quality))
+      .reduce((acc, line) => acc + (line.quantity || 0), 0);
+    const available = Math.max(0, totalVerified - alreadyQueued);
+    if (available < qty) {
+      this.toast(`可投放的自产【${def.name}】库存不足（仅本宗种植/加工产出可享出货箱品质溢价）！`, 'warn');
+      return { ok: false, reason: 'insufficient_production', available };
+    }
+    const existing = state.shippingBin.find(line => line && line.itemId === itemId && (line.quality ?? null) === (quality ?? null) && !line.batchId);
+    if (existing) {
+      existing.quantity += qty;
+    } else {
+      state.shippingBin.push({ itemId, quantity: qty, ...(quality ? { quality } : {}) });
+    }
+    this.audio?.play?.('coin');
+    const qLbl = quality === 'gold' ? '金星·' : (quality === 'silver' ? '银星·' : '');
+    this.toast(`📦 已将【${qLbl}${def.name} ×${qty}】投入宗门出货箱，午夜自动结算！`, 'good');
+    this.ui?.updateHud?.();
+    return { ok: true, itemId, quantity: qty, quality };
+  }
+
+  removeFromShippingBin(index) {
+    const state = FarmEconomy.ensureEconomyState(this);
+    if (!Array.isArray(state.shippingBin) || index < 0 || index >= state.shippingBin.length) return false;
+    state.shippingBin.splice(index, 1);
+    this.audio?.play?.('click');
+    this.ui?.updateHud?.();
+    return true;
   }
 
   selectTerraformingEdict(kind) {
@@ -2915,7 +3058,7 @@ class LingShuGame {
         if (this.ui?.radialWheelOpen) {
           this._cancelQHoldWheel();
         } else if (this.ui.currentModal) this.ui.closeModal();
-        else if (this.buildSelection || this.activeBlueprint || this.blueprintCaptureBox || this.activeEdictSelection || this.activeMegaSelection) this.clearBuildSelection();
+        else if (this.buildSelection || this.activeBlueprint || this.blueprintCaptureBox || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag) this.clearBuildSelection();
         else this.ui.openModal('pause', null, { bypassLock: true });
       } else if (e.code === 'KeyT') {
         if (this.activeBlueprint && typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__custom_bp__:')) {
@@ -2969,7 +3112,13 @@ class LingShuGame {
         }
       }
       else if (e.code === 'KeyG') this.ui.toggleModal('oracle');
-      else if (e.code === 'KeyZ') this.setSquadOrder('follow');
+      else if (e.code === 'KeyZ') {
+        if (!this.ui.currentModal && this.activeLayer === 'surface' && (this.controlMode === 'colony' || this.activeZoneTool || this.buildSelection)) {
+          this.setZoneTool(this.activeZoneTool ? null : 'growing');
+        } else {
+          this.setSquadOrder('follow');
+        }
+      }
       else if (e.code === 'KeyX') this.setSquadOrder('charge');
       else if (e.code === 'KeyC') {
         if (this.activeLayer !== 'siege' && this.controlMode !== 'colony') {
@@ -3030,6 +3179,7 @@ class LingShuGame {
       this._resetSwordCharge?.();
       this.boxSelect = null;
       this.blueprintCaptureBox = null;
+      this.zoneDrag = null;
       this._cancelQHoldWheel();
       if (this.fishingMini?.active) Entities.setFishingHolding?.(this, false);
       if (this.player) this.player.stealth = false;
@@ -3056,6 +3206,10 @@ class LingShuGame {
         this.blueprintCaptureBox.tx2 = this.hoverTile.tx;
         this.blueprintCaptureBox.ty2 = this.hoverTile.ty;
       }
+      if (this.zoneDrag && this.hoverTile) {
+        this.zoneDrag.x2 = this.hoverTile.tx;
+        this.zoneDrag.y2 = this.hoverTile.ty;
+      }
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
@@ -3072,19 +3226,51 @@ class LingShuGame {
       }
       this._updateMouseWorld();
       if (e.button === 2) {
-        if (this.buildSelection || this.activeEdictSelection || this.activeMegaSelection) {
+        if (this.buildSelection || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag) {
           this.clearBuildSelection();
           this.audio.play('click');
           this.ui?.updateHud?.();
-        } else if (this.controlMode === 'colony') {
-          // 战术/上帝模式右键：攻城态支持集火敌方要塞建筑（城门/城墙/箭楼/军营），否则派遣行军！
+          return;
+        }
+        const livingDrafted = (this.disciples || []).filter(d => d && d.hp > 0 && d.drafted);
+        if (this.controlMode === 'colony' || livingDrafted.length > 0) {
           const world = this.getCurrentWorld();
-          let targetList = this.disciples.filter(d => d.hp > 0 && d.selected);
-          if (targetList.length === 0 && this.activeLayer === 'siege') {
-            targetList = this.disciples.filter(d => d.hp > 0 && (d.role === 'soldier' || d.drafted));
+          let targetList = this.controlMode === 'colony'
+            ? this.disciples.filter(d => d && d.hp > 0 && d.selected)
+            : livingDrafted;
+          if (targetList.length === 0 && livingDrafted.length > 0) {
+            targetList = livingDrafted;
           }
-          if (targetList.length === 0) return;
+          if (targetList.length === 0 && this.activeLayer === 'siege') {
+            targetList = this.disciples.filter(d => d && d.hp > 0 && (d.role === 'soldier' || d.drafted));
+          }
+          if (targetList.length === 0) {
+            if (this.controlMode !== 'colony') playerQiDash(this, this.mouse.worldX, this.mouse.worldY);
+            return;
+          }
 
+          // 1) 右键敌怪精准集火（征召门人立即锁定攻击）
+          const curEnemies = this.getCurrentEnemies?.() || [];
+          let hitEnemy = null;
+          let hitEnemyDist = 48;
+          for (const en of curEnemies) {
+            if (!en || en.hp <= 0) continue;
+            const dEn = Math.hypot((en.x ?? 0) - this.mouse.worldX, (en.y ?? 0) - this.mouse.worldY);
+            if (dEn < hitEnemyDist) { hitEnemyDist = dEn; hitEnemy = en; }
+          }
+          if (hitEnemy) {
+            for (const d of targetList) {
+              d.focusBuilding = null;
+              ColonyZones.issueDraftAttackOrder(d, hitEnemy, { autoDraft: true });
+              d.moveTarget = { x: hitEnemy.x, y: hitEnemy.y };
+            }
+            this.audio.play('click');
+            this.spawnParticles(hitEnemy.x, hitEnemy.y, '#ef4444', 10);
+            this.toast(`🎯 征召集火：${targetList.length} 名门人锁定【${hitEnemy.name || '敌寇'}】！`, 'warn');
+            return;
+          }
+
+          // 2) 攻城态集火敌方要塞建筑
           let hostileTarget = null;
           if (this.activeLayer === 'siege' && world?.tiles && this.hoverTile) {
             const { tx, ty } = this.hoverTile;
@@ -3113,8 +3299,8 @@ class LingShuGame {
             const by = hostileTarget.ty * TILE_SIZE + 16;
             for (const d of targetList) {
               d.focusBuilding = { ...hostileTarget };
+              ColonyZones.issueDraftMoveOrder(d, bx, by, { autoDraft: true });
               d.moveTarget = { x: bx, y: by };
-              d.drafted = true;
             }
             this.audio.play('click');
             this.spawnParticles(bx, by, '#e05844', 10);
@@ -3122,12 +3308,12 @@ class LingShuGame {
           } else {
             for (const d of targetList) {
               d.focusBuilding = null;
+              ColonyZones.issueDraftMoveOrder(d, this.mouse.worldX, this.mouse.worldY, { autoDraft: true });
               d.moveTarget = { x: this.mouse.worldX, y: this.mouse.worldY };
-              d.drafted = true;
             }
             this.audio.play('click');
             this.spawnParticles(this.mouse.worldX, this.mouse.worldY, '#57c4ad', 8);
-            this.toast(`🚩 已派遣 ${targetList.length} 名门人将士前往指定阵位！`);
+            this.toast(`🚩 征召走位：已派遣 ${targetList.length} 名门人前往指定阵位！`);
           }
         } else {
           playerQiDash(this, this.mouse.worldX, this.mouse.worldY);
@@ -3165,6 +3351,16 @@ class LingShuGame {
             this.syncBackpack?.();
           }
           this.ui?.updateHud?.();
+          return;
+        }
+        if (this.activeZoneTool && this.hoverTile && this.activeLayer === 'surface') {
+          this.zoneDrag = {
+            kind: this.activeZoneTool,
+            x1: this.hoverTile.tx,
+            y1: this.hoverTile.ty,
+            x2: this.hoverTile.tx,
+            y2: this.hoverTile.ty,
+          };
           return;
         }
         if (this.buildSelection === '__capture_bp__' && this.hoverTile) {
@@ -3210,6 +3406,31 @@ class LingShuGame {
         const rect = this.canvas.getBoundingClientRect();
         Realm.handleSecretRealmMouse?.(this, 'up', e.clientX - rect.left, e.clientY - rect.top, e.button);
         return;
+      }
+      if (this.zoneDrag) {
+        const drag = this.zoneDrag;
+        this.zoneDrag = null;
+        if (this.activeLayer === 'surface') {
+          if (drag.kind === 'clear') {
+            const res = ColonyZones.removeZoneTiles(this, drag.x1, drag.y1, drag.x2, drag.y2);
+            if (res?.removedCount > 0) {
+              this.audio?.play?.('click');
+              this.toast(`🧹 已清除 ${res.removedCount} 格宗门区域规划`, 'good');
+            }
+          } else {
+            const opts = drag.kind === 'growing' ? { cropId: this.activeZoneCropId || 'rice' } : {};
+            const res = ColonyZones.addZoneRect(this, drag.kind, drag.x1, drag.y1, drag.x2, drag.y2, opts);
+            if (res?.ok) {
+              const zName = ColonyZones.ZONE_DEFS?.[drag.kind]?.name || drag.kind;
+              const cropSuffix = (drag.kind === 'growing' && CROPS[opts.cropId]) ? `（${CROPS[opts.cropId].name}）` : '';
+              this.audio?.play?.('build');
+              this.toast(`📐 已划定【${zName}${cropSuffix}】共 ${res.addedCount || res.zone?.tiles?.length || 0} 格！`, 'good');
+            } else if (res?.reason) {
+              this.toast(`划区未生效：${res.reason}`, 'warn');
+            }
+          }
+          this.ui?.updateHud?.();
+        }
       }
       if (this.blueprintCaptureBox) {
         const cap = this.blueprintCaptureBox;
@@ -3605,6 +3826,48 @@ class LingShuGame {
     const anchorTx = resolvedBld?.tx ?? tx;
     const anchorTy = resolvedBld?.ty ?? ty;
 
+    // 1a-0) 直接左键点击我方灵泉水闸 / 宗门出货箱（无需切换快捷栏即可一键开关水闸或投放自产农货）
+    if (
+      this.activeLayer === 'surface' &&
+      anchorTile?.building &&
+      !anchorTile.building.blueprint &&
+      !anchorTile.building.hostile &&
+      distTile <= 128 &&
+      (anchorTile.building.id === 'spirit_sluice' || anchorTile.building.id === 'shipping_bin')
+    ) {
+      if (anchorTile.building.id === 'spirit_sluice') {
+        this.interactSpiritSluice(anchorTile, anchorTx, anchorTy);
+      } else {
+        this.openShippingBinModal();
+      }
+      return;
+    }
+
+    // 1a-1) 聚灵草木灰肥 (fertilizer) -> 撒于已垦灵田提升银星/金星土壤肥力
+    if (slot?.type === 'item' && slot.id === 'fertilizer') {
+      if (!tile || distTile > 118) { this._toastToolHint('距离太远，请走近已垦灵田施撒草木灰肥！'); return; }
+      if (!tile.tilled) { this._toastToolHint('聚灵草木灰肥只能施于已垦灵田！'); return; }
+      const res = Farming.applyFertilizer(this, `${tx},${ty}`);
+      if (res?.ok) {
+        this._markDirty(world, tile);
+        this.audio.play('plant');
+        this.triggerPlayerAction('plant', tileCx, tileCy);
+        this.spawnParticles(tileCx, tileCy, '#fde047', 10, { gravity: 180, vyBias: -70, size: 2 });
+        const gradeLbl = res.soilQuality === 'gold' ? '金星沃土' : (res.soilQuality === 'silver' ? '银星肥田' : '普通田土');
+        this.toast(`✨ 已施撒【聚灵草木灰肥】，该地块肥力升为【${gradeLbl}】！`, 'good');
+        this.syncBackpack();
+        this.ui?.updateHud?.();
+      } else {
+        const msgMap = {
+          cannot_fertilize: '该田块已达金星最高肥力或作物已成熟，无需再施肥',
+          insufficient_stock: '行囊中已无【聚灵草木灰肥】！',
+          host_only: '联机模式仅房主可操作灵田施肥',
+        };
+        this._toastToolHint(msgMap[res?.reason] || '当前无法对该地块施撒灵肥');
+      }
+      return;
+    }
+
     // 1a) 修仙诀法卷轴
     if (slot?.type === 'item' && typeof slot.id === 'string' && (ITEMS[slot.id]?.cat === 'scroll' || slot.id.startsWith('scroll_'))) {
       if (typeof Entities.castSkillScroll === 'function') {
@@ -3689,6 +3952,8 @@ class LingShuGame {
     if (slot?.type === 'tool' && slot.id === 'tool_hoe') {
       if (!tile || distTile > 118) { this._toastToolHint('距离太远，请走近草地或灵田！'); return; }
       if (tile.tilled) {
+        tile.moisture = Math.min(1, Math.max(Number(tile.moisture) || 0, 0.78));
+        tile.lastMoisture = tile.moisture;
         tile.watered = true;
         if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
         this._markDirty(world, tile);
@@ -3698,7 +3963,9 @@ class LingShuGame {
         this.spawnParticles(tileCx, tileCy, '#57c4ad', 8, { gravity: 210, vyBias: -85, size: 2 });
       } else if (tile.ground === 'grass' && !tile.resource && !tile.building && !tile.buildingPartOf && !tile.ruin && !tile.rock) {
         tile.tilled = true;
-        tile.watered = true;
+        tile.moisture = 0;
+        tile.lastMoisture = 0;
+        tile.watered = false;
         if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
         this._markDirty(world, tile);
         this.audio.play('mine');
@@ -3712,13 +3979,14 @@ class LingShuGame {
       return;
     }
 
-    // 1g) 灵种 (cat === 'seed') -> 只能播于已垦灵田（绝不自动替锄头翻地！）
+    // 1g) 灵种 (cat === 'seed') -> 只能播于已垦灵田（绝不自动替锄头翻地，也不白送水分！）
     if (slot?.type === 'item' && ITEMS[slot.id]?.cat === 'seed') {
       if (!tile || distTile > 118) { this._toastToolHint('距离太远，请走近已垦灵田播种！'); return; }
       const seedDef = ITEMS[slot.id];
       if (tile.crop && tile.crop.growth >= tile.crop.maxGrowth) {
+        const prevH = this.stats.cropsHarvested || 0;
         if (harvestCropTile(this, tile)) {
-          this.stats.cropsHarvested = (this.stats.cropsHarvested || 0) + 1;
+          if ((this.stats.cropsHarvested || 0) === prevH) this.stats.cropsHarvested = prevH + 1;
           if (this.stats.cropsHarvested === 1) this._celebrateFirstHarvest();
           evaluateTutorial(this);
         }
@@ -3738,8 +4006,8 @@ class LingShuGame {
         if (Math.floor(this.inv[slot.id] || 0) <= 0) this.syncBackpack();
         const cdef = CROPS[seedDef.crop] || CROPS.rice;
         tile.crop = { id: seedDef.crop, growth: 0, maxGrowth: cdef.growTime };
-        tile.watered = true;
         if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
+        try { Farming.ensureFarmState(this); } catch (_) {}
         this._markDirty(world, tile);
         this.triggerPlayerAction('plant', tileCx, tileCy);
         this.effects.push({ type: 'seed_arc', x1: this.player.x, y1: this.player.y - 6, x2: tileCx, y2: tileCy, life: 0.28, maxLife: 0.28 });
@@ -3750,6 +4018,8 @@ class LingShuGame {
         evaluateTutorial(this);
         return;
       }
+      tile.moisture = Math.min(1, Math.max(Number(tile.moisture) || 0, 0.78));
+      tile.lastMoisture = tile.moisture;
       tile.watered = true;
       this._markDirty(world, tile);
       this.audio.play('water');
@@ -3814,8 +4084,9 @@ class LingShuGame {
 
     // 2. 空手或常规非消耗物资 -> 仅采摘成熟作物 / 地面野生灵果灵草 / 交互 NPC 与建筑（绝不徒手挖山砍树，绝不左键白嫖驯兽！）
     if (tile?.crop && tile.crop.growth >= tile.crop.maxGrowth && distTile <= 118) {
+      const prevH = this.stats.cropsHarvested || 0;
       if (harvestCropTile(this, tile)) {
-        this.stats.cropsHarvested = (this.stats.cropsHarvested || 0) + 1;
+        if ((this.stats.cropsHarvested || 0) === prevH) this.stats.cropsHarvested = prevH + 1;
         if (this.stats.cropsHarvested === 1) this._celebrateFirstHarvest();
         evaluateTutorial(this);
       }
@@ -4476,6 +4747,29 @@ class LingShuGame {
               variant: 'merchant',
               prio: 1.5,
             };
+          } else if (bId === 'spirit_sluice' && !bTile.building.blueprint) {
+            const stx = bAnchor?.tx ?? (ptx + dx);
+            const sty = bAnchor?.ty ?? (pty + dy);
+            const isOpen = this.farm?.sluiceTarget === sty || !!bTile.building.sluiceOpen;
+            act = {
+              kind: 'spirit_sluice',
+              key: 'F',
+              label: isOpen ? '灵泉水闸：关闸排干（培金星灵芝）' : '灵泉水闸：开闸引流灌溉',
+              target: bTile,
+              tx: stx,
+              ty: sty,
+              prio: 1.8,
+            };
+          } else if (bId === 'shipping_bin' && !bTile.building.blueprint) {
+            const binLines = Array.isArray(this.farmEconomy?.shippingBin) ? this.farmEconomy.shippingBin.length : 0;
+            act = {
+              kind: 'shipping_bin',
+              key: 'F',
+              label: binLines > 0 ? `打开宗门出货箱（已投 ${binLines} 批 · 午夜结算）` : '打开宗门出货箱（投放自产农货享品质溢价）',
+              target: bTile,
+              variant: 'merchant',
+              prio: 1.8,
+            };
           } else if (bId === 'mine_shaft') {
             act = { kind: 'mine_shaft', key: 'F', label: this.activeLayer === 'cavern' ? '返回表世界地表' : '潜入地脉矿洞', target: bTile, prio: 2 };
           } else if (bId === 'assembler') {
@@ -4763,6 +5057,14 @@ class LingShuGame {
       evaluateTutorial(this);
       return;
     }
+    if (primary.kind === 'spirit_sluice') {
+      this.interactSpiritSluice(primary.target, primary.tx, primary.ty);
+      return;
+    }
+    if (primary.kind === 'shipping_bin') {
+      this.openShippingBinModal();
+      return;
+    }
     if (primary.kind === 'mine_shaft') {
       this.toggleCavernLayer();
       return;
@@ -4783,8 +5085,9 @@ class LingShuGame {
       return;
     }
     if (primary.kind === 'crop') {
+      const prevH = this.stats.cropsHarvested || 0;
       if (harvestCropTile(this, primary.target)) {
-        this.stats.cropsHarvested = (this.stats.cropsHarvested || 0) + 1;
+        if ((this.stats.cropsHarvested || 0) === prevH) this.stats.cropsHarvested = prevH + 1;
         if (this.stats.cropsHarvested === 1) this._celebrateFirstHarvest();
         evaluateTutorial(this);
       }
@@ -5272,6 +5575,8 @@ class LingShuGame {
       },
       sectName: this.sectName, year: this.year, day: this.day, seasonIdx: this.seasonIdx,
       timeOfDay: this.timeOfDay, era: this.era,
+      weather: this.weather ? { ...this.weather } : { ...WEATHERS[0] },
+      weatherTimer: Number.isFinite(this.weatherTimer) ? this.weatherTimer : null,
       activeLayer: safeLayer,
       surfacePos: (this.surfacePos && Number.isFinite(this.surfacePos.x) && Number.isFinite(this.surfacePos.y))
         ? { x: Math.round(this.surfacePos.x), y: Math.round(this.surfacePos.y) }
@@ -5327,6 +5632,9 @@ class LingShuGame {
       scavengeMod: typeof ScavengeMod.serializeScavengeMod === 'function' ? ScavengeMod.serializeScavengeMod(this) : null,
       vehicles: typeof Vehicles.serializeVehicles === 'function' ? Vehicles.serializeVehicles(this) : null,
       expeditions: typeof Expeditions.serializeExpedition === 'function' ? Expeditions.serializeExpedition(this) : null,
+      farming: typeof Farming.serializeFarmState === 'function' ? Farming.serializeFarmState(this) : null,
+      farmEconomy: typeof FarmEconomy.serializeEconomyState === 'function' ? FarmEconomy.serializeEconomyState(this) : null,
+      colony: typeof ColonyZones.serializeColonyState === 'function' ? ColonyZones.serializeColonyState(this) : null,
       realmPowers: typeof RealmPowers.serializeState === 'function' ? RealmPowers.serializeState(this) : null,
       pendingLetters: typeof Strategy.serializePendingLetters === 'function' ? Strategy.serializePendingLetters(this) : [],
       customBlueprints: typeof Blueprints.serializeCustomBlueprints === 'function'
@@ -5796,6 +6104,9 @@ class LingShuGame {
       ['scavengeMod', ScavengeMod.validateScavengeModPayload],
       ['vehicles', Vehicles.validateVehicles],
       ['expeditions', Expeditions.validateExpedition],
+      ['farming', Farming.validateFarmState],
+      ['farmEconomy', FarmEconomy.validateEconomyState],
+      ['colony', ColonyZones.validateColonyState],
     ];
     const sanitizedV30 = Object.create(null);
     const isStrictSafeNonNegInt = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -5876,7 +6187,14 @@ class LingShuGame {
           ? (resV.sanitized ?? resV.normalized ?? resV.data ?? resV.clean ?? null)
           : null;
         if (isPlainObj(canonicalSec)) {
-          sanitizedV30[secKey] = canonicalSec;
+          if (secKey === 'colony') {
+            sanitizedV30[secKey] = {
+              ...canonicalSec,
+              disciples: isPlainObj(resV.disciples) ? resV.disciples : {},
+            };
+          } else {
+            sanitizedV30[secKey] = canonicalSec;
+          }
         }
       }
     }
@@ -6437,6 +6755,16 @@ class LingShuGame {
           return { ok: false, reason: expRes.error || expRes.reason || 'expeditions 水合预检失败' };
         }
       }
+      if (candidate?.farmEconomy !== undefined && candidate?.farmEconomy !== null && typeof FarmEconomy.hydrateEconomyState === 'function') {
+        FarmEconomy.hydrateEconomyState(sandbox, JSON.parse(JSON.stringify(candidate.farmEconomy)));
+      }
+      if (candidate?.farming !== undefined && candidate?.farming !== null && typeof Farming.hydrateFarmState === 'function') {
+        const farmSandbox = { day: sandbox.day, weather: candidate.weather || WEATHERS[0] };
+        Farming.hydrateFarmState(farmSandbox, JSON.parse(JSON.stringify(candidate.farming)));
+      }
+      if (candidate?.colony !== undefined && candidate?.colony !== null && typeof ColonyZones.hydrateColonyState === 'function') {
+        ColonyZones.hydrateColonyState(sandbox, JSON.parse(JSON.stringify(candidate.colony)));
+      }
       if (candidate?.realmPowers !== undefined && candidate?.realmPowers !== null && typeof RealmPowers.validateState === 'function') {
         const rpRes = RealmPowers.validateState(candidate.realmPowers);
         if (rpRes && rpRes.ok === false) {
@@ -6514,7 +6842,8 @@ class LingShuGame {
         key === 'factoryAnalytics' || key === 'cosmos' ||
         key === 'ecology' || key === 'passSiege' || key === 'sectTraditions' ||
         key === 'megastructures' || key === 'orbitalDescent' || key === 'raidDirector' ||
-        key === 'anatomy' || key === 'scavengeMod' || key === 'vehicles' || key === 'expeditions' || key === 'comboStreak' || key === 'realmPowers' || key === 'pendingLetters'
+        key === 'anatomy' || key === 'scavengeMod' || key === 'vehicles' || key === 'expeditions' || key === 'comboStreak' || key === 'realmPowers' || key === 'pendingLetters' ||
+        key === 'farm' || key === 'farmEconomy' || key === 'colony'
       )) {
         try { props[key] = JSON.parse(JSON.stringify(val)); } catch (_) { props[key] = val; }
       } else {
@@ -7357,6 +7686,8 @@ class LingShuGame {
     this.activeBlueprint = null;
     this.blueprintCaptureBox = null;
     this.buildSelection = null;
+    this.activeZoneTool = null;
+    this.zoneDrag = null;
     this.boxSelect = null;
     this.factionMatrix = null;
     this.allyDebts = {};
@@ -7374,7 +7705,21 @@ class LingShuGame {
     this.year = data.year || 1; this.day = data.day || 1; this.seasonIdx = data.seasonIdx || 0;
     this._lastAutoSaveDay = this.day;
     this.timeOfDay = data.timeOfDay ?? 8; this.era = data.era || 0;
-    this.weather = WEATHERS[0];
+    // 保留存档内天气状态（杜绝读档重置晴天以刷作物品质的漏洞）
+    const savedWeather = data.farming?.weather ?? data.weather;
+    let restoredWeather = WEATHERS[0];
+    if (typeof savedWeather === 'string') {
+      restoredWeather = WEATHERS.find(w => w.id === savedWeather) || WEATHERS[0];
+    } else if (savedWeather && typeof savedWeather === 'object' && !Array.isArray(savedWeather) && typeof savedWeather.id === 'string') {
+      const baseW = WEATHERS.find(w => w.id === savedWeather.id) || WEATHERS[0];
+      restoredWeather = { ...baseW, ...savedWeather };
+    }
+    this.weather = { ...restoredWeather };
+    if (typeof data.weatherTimer === 'number' && Number.isFinite(data.weatherTimer) && data.weatherTimer >= 0) {
+      this.weatherTimer = data.weatherTimer;
+    } else if (typeof data.farming?.weatherTimer === 'number' && Number.isFinite(data.farming.weatherTimer) && data.farming.weatherTimer >= 0) {
+      this.weatherTimer = data.farming.weatherTimer;
+    }
     this.isBloodMoon = false; this.bloodMoonWarning = 0; this.noiseLevel = 0;
     this.storytellerTimer = 60; this.activeEvent = null;
     this.pendingLetters = [];
@@ -7632,6 +7977,15 @@ class LingShuGame {
       if (expRes && expRes.ok === false) {
         throw new Error(expRes.error || expRes.reason || '[LingShu] Invalid expeditions payload');
       }
+    }
+    if (typeof FarmEconomy.hydrateEconomyState === 'function') {
+      FarmEconomy.hydrateEconomyState(this, data.farmEconomy ?? null);
+    }
+    if (typeof Farming.hydrateFarmState === 'function') {
+      Farming.hydrateFarmState(this, data.farming ?? null);
+    }
+    if (typeof ColonyZones.hydrateColonyState === 'function') {
+      ColonyZones.hydrateColonyState(this, data.colony ?? null);
     }
     if (typeof RealmPowers.restoreState === 'function') {
       if (data.realmPowers !== undefined && data.realmPowers !== null) {

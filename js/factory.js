@@ -12,6 +12,9 @@ import { getMasterworkPassiveBonuses } from './kinship.js';
 import * as Ecology from './ecology.js';
 import * as Resonance from './resonance.js';
 import * as Megastructures from './megastructures.js';
+import * as Farming from './farming.js';
+import * as FarmEconomy from './farmEconomy.js';
+import { getDiscipleInspirationModifiers } from './colonyZones.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
 export const DIR_DY = [-1, 0, 1, 0];
@@ -799,6 +802,10 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
       else if (def.isMachine) _outBuckets.machines.push(tile);
       else if (b.id === 'sprinkler') _outBuckets.sprinklers.push(tile);
       else if (b.id === 'alchemy_stove' || b.id === 'alchemy_hall') _outBuckets.alchemyStoves.push(tile);
+      else if (b.id === 'ferment_barrel' || b.id === 'drying_rack') {
+        if (!Array.isArray(_outBuckets.artisanStations)) _outBuckets.artisanStations = [];
+        _outBuckets.artisanStations.push(tile);
+      }
     }
   });
 
@@ -1025,6 +1032,7 @@ export function updateFactory(game, dt) {
     sprinklers: [],
     droneHubs: [],
     alchemyStoves: [],
+    artisanStations: [],
     scienceGain: 0,
     machineNoise: 0,
     hasCyberRoot: false,
@@ -1035,7 +1043,7 @@ export function updateFactory(game, dt) {
   updatePowerGrid(game, dt, buckets);
 
   const {
-    belts, machines, sprinklers, droneHubs, alchemyStoves,
+    belts, machines, sprinklers, droneHubs, alchemyStoves, artisanStations,
     scienceGain, machineNoise, hasCyberRoot, relicMods, ngMods, powerGenRaw,
   } = buckets;
   const priority = game.power.priority;
@@ -1046,7 +1054,6 @@ export function updateFactory(game, dt) {
 
   const hasAlchemyElder = hasSectElder(game, 'alchemy_elder');
   const festMods = getUnifiedFestivalMults(game);
-  const outerCrops = [];
 
   if (!(world._cropCoords instanceof Set)) {
     rebuildCropIndex(world);
@@ -1059,13 +1066,6 @@ export function updateFactory(game, dt) {
     }
     world._prevInfusedTiles.length = 0;
   }
-
-  // O(crops) 增量收集核心 0..87 之外的外域灵田（彻底消灭每帧 9,216 格全图扫描！）
-  forEachCropTile(world, (tile) => {
-    if (tile?.crop && (tile.x < 0 || tile.y < 0 || tile.x >= world.width || tile.y >= world.height)) {
-      outerCrops.push(tile);
-    }
-  });
 
   // 太极炼丹灶 / 丹房（非工业用电产线：绝不计入 stats.industrialDelivered！天工工坊室内加速 +30%）
   for (const tile of alchemyStoves) {
@@ -1084,6 +1084,121 @@ export function updateFactory(game, dt) {
       recordDelivered(game, 1, 'pill_qi', { industrial: false, source: 'alchemy_stove' });
       if (game.activeLayer === 'surface') {
         game.spawnFloat?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE, '+1 聚气丹', '#d8b4fe');
+      }
+    }
+  }
+
+  // v3.4.0 田园手作加工站（ferment_barrel 仙酿木桶 → 青云灵酒；drying_rack 灵植烘干架 → 金纹干芝）
+  // 产出走 FarmEconomy.recordProduction(..., { source: 'crafted' })，严防市场购粮套利并继承上品星级！
+  if (artisanStations.length > 0) {
+    const inspiredCrafters = Array.isArray(game.disciples)
+      ? game.disciples.filter((d) => d && d.hp > 0 && !d.dead && getDiscipleInspirationModifiers(d).craftSpeedMult > 1)
+      : [];
+    const gradeRank = { normal: 0, silver: 1, gold: 2 };
+    const rankGrade = ['normal', 'silver', 'gold'];
+
+    for (const tile of artisanStations) {
+      const b = tile.building;
+      const isBarrel = b.id === 'ferment_barrel';
+      const cycle = isBarrel ? 18.0 : 14.0;
+      const outItemId = isBarrel ? 'spirit_wine' : 'dried_lingzhi';
+      const outLabel = isBarrel ? '青云灵酒' : '金纹干芝';
+      const workshopMult = getWorkshopSpeedMult(world, tile.x, tile.y);
+      b.inWorkshop = workshopMult > 1;
+
+      // 周围 192px 内若有处于「天工灵感」态的门人，享 +40% 制作加速！
+      let inspMult = 1.0;
+      if (inspiredCrafters.length > 0) {
+        const bxPx = tile.x * TILE_SIZE + 16;
+        const byPx = tile.y * TILE_SIZE + 16;
+        for (const d of inspiredCrafters) {
+          if (Math.hypot((d.x || 0) - bxPx, (d.y || 0) - byPx) <= 192) {
+            inspMult = Math.max(inspMult, getDiscipleInspirationModifiers(d).craftSpeedMult);
+          }
+        }
+      }
+
+      if (!b.inputItem) {
+        const candidates = isBarrel
+          ? [{ itemId: 'rice', qty: 2 }, { itemId: 'peach_fruit', qty: 1 }]
+          : [{ itemId: 'lingzhi', qty: 1 }];
+        // 优先从朝向本设施的传送带取料，其次经 FarmEconomy.consumeLedgerStock 从仓库核销取料
+        for (const cand of candidates) {
+          if (cand.qty === 1) {
+            let beltLoaded = false;
+            for (let d = 0; d < 4; d++) {
+              const inTile = getTile(world, tile.x + DIR_DX[d], tile.y + DIR_DY[d]);
+              if (doesBeltPointTo(inTile, tile.x, tile.y) && inTile.beltItem && inTile.beltItem.progress >= 0.85 && inTile.beltItem.item === cand.itemId) {
+                inTile.beltItem = null;
+                b.inputItem = cand.itemId;
+                b._inputQuality = 'normal';
+                b._fromMarket = false;
+                b.timer = 0;
+                recordItemFlow(game, cand.itemId, 1, 'cons');
+                beltLoaded = true;
+                break;
+              }
+            }
+            if (beltLoaded) break;
+          }
+          if ((game.inv?.[cand.itemId] || 0) >= cand.qty) {
+            // 优先消耗已验证自产农田库存，保证自产作物酿制/烘干稳定输出 source: 'crafted'
+            let spent = FarmEconomy.consumeLedgerStock(game, cand.itemId, cand.qty, { source: 'farm' });
+            if (!spent?.ok) {
+              spent = FarmEconomy.consumeLedgerStock(game, cand.itemId, cand.qty);
+            }
+            if (spent?.ok) {
+              const batches = Array.isArray(spent.batches) ? spent.batches : [];
+              let minRank = batches.length > 0 ? 2 : 0;
+              let anyMarket = false;
+              for (const lot of batches) {
+                const r = gradeRank[lot.quality] ?? 0;
+                if (r < minRank) minRank = r;
+                if (lot.source === 'market') anyMarket = true;
+              }
+              b.inputItem = cand.itemId;
+              b._inputQuality = rankGrade[minRank] || 'normal';
+              b._fromMarket = anyMarket;
+              b.timer = 0;
+              recordItemFlow(game, cand.itemId, cand.qty, 'cons');
+              break;
+            }
+          }
+        }
+      }
+
+      if (b.inputItem) {
+        const artisanSpeed = (hasAlchemyElder ? 1.25 : 1.0) * (ngMods.factoryMult || 1) * festMods.factoryMult * workshopMult * inspMult;
+        b.timer = (b.timer || 0) + dt * artisanSpeed;
+        b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
+        b.opStatus = 'running';
+        if (b.timer >= cycle) {
+          const outQuality = b._inputQuality || 'normal';
+          const outSource = b._fromMarket ? 'market' : 'crafted';
+          b.inputItem = null;
+          b._inputQuality = 'normal';
+          b._fromMarket = false;
+          b.timer = 0;
+          b.workProgress = 0;
+          const prodRes = FarmEconomy.recordProduction(game, {
+            itemId: outItemId,
+            quantity: 1,
+            quality: outQuality,
+            source: outSource,
+          });
+          if (!prodRes?.ok) {
+            _grantItem(game, outItemId, 1);
+          }
+          recordItemFlow(game, outItemId, 1, 'prod');
+          recordDelivered(game, 1, outItemId, { industrial: false, source: b.id });
+          if (game.activeLayer === 'surface') {
+            const qTag = outQuality === 'gold' ? ' · 金星' : (outQuality === 'silver' ? ' · 银星' : '');
+            game.spawnFloat?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE - 4, `+1 ${outLabel}${qTag}`, isBarrel ? '#fbbf24' : '#e9c46a');
+          }
+        }
+      } else {
+        b.workProgress = 0;
+        b.opStatus = 'idle';
       }
     }
   }
@@ -1113,16 +1228,17 @@ export function updateFactory(game, dt) {
     game.noiseLevel = Math.min(100, Math.max(game.noiseLevel || 0, machineNoise * nMult));
   }
 
-  // 2. 八卦自动灵泉 × 灵能电网 × 修仙联动：浇灌周围 5x5 农田；电网供电 >= 50% 时赋予 spiritInfused
+  // 2. 青玉洒水器 × 灵能电网 × 修仙联动：润泽周围 3x3 灵田（尊重水闸排水行 draining，不破坏金星灵芝排干！）；供电 >= 50% 赋予 spiritInfused
   const sprinklerPowered = powerGenRaw > 0 && overallRatio >= 0.5;
+  const sprinklerRadius = Number.isSafeInteger(BUILDINGS.sprinkler?.waterRadius) ? BUILDINGS.sprinkler.waterRadius : 1;
   if (!Array.isArray(world._prevInfusedTiles)) world._prevInfusedTiles = [];
   for (const st of sprinklers) {
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
+    for (let dy = -sprinklerRadius; dy <= sprinklerRadius; dy++) {
+      for (let dx = -sprinklerRadius; dx <= sprinklerRadius; dx++) {
         const nt = getTile(world, st.x + dx, st.y + dy);
-        if (nt && nt.tilled) {
+        if (nt && nt.tilled && !nt.draining) {
           nt.watered = true;
-          nt.moisture = 1.0;
+          nt.moisture = Math.max(Number(nt.moisture) || 0, 0.85);
           syncCropIndexForTile(world, nt);
           if (sprinklerPowered) {
             nt.spiritInfused = true;
@@ -1133,24 +1249,12 @@ export function updateFactory(game, dt) {
     }
   }
 
-  // 2a. 推进大世界活态自然生态（晴日土壤蒸发 + 雨后野生灵菇萌发）
+  // 2a. 推进大世界活态自然生态（雨后野生灵菇萌发；表世界全部作物生长现统一由 Farming.stepFarm 权威推进，此处绝不重复双写！）
   updateLivingNature(world, game, dt);
 
   const oathBuff = typeof getCompanionOathBuff === 'function' ? getCompanionOathBuff(game) : null;
   const mwBonuses = typeof getMasterworkPassiveBonuses === 'function' ? getMasterworkPassiveBonuses(game) : null;
   const mwFactoryMult = _safePosMult(mwBonuses?.factorySpeedMult, 0.25, 4.0);
-
-  // 2b. 无限外域区块农作物生长推进（与 strategy.js 核心区 100% 复用权威 getEffectiveCropGrowthMult！）
-  if (outerCrops.length > 0) {
-    const cropCtx = _buildCropGrowthContext(game);
-    for (const t of outerCrops) {
-      if (cropCtx.isRain) t.watered = true;
-      const cdef = t.crop?.id && Object.hasOwn(CROPS, t.crop.id) ? CROPS[t.crop.id] : null;
-      if (!cdef) continue;
-      const effRate = getEffectiveCropGrowthMult(game, t, cropCtx);
-      t.crop.growth = Math.min(t.crop.maxGrowth, t.crop.growth + dt * effRate);
-    }
-  }
 
   // 工业加速倍率（严格依 canIndustrialRun(game) 与 industryRatio 驱动，0W/低电全链路绝对停机！并接入署名杰作与山灵缔约产线加速）
   const indRun = canIndustrialRun(game);
@@ -1849,14 +1953,16 @@ function _parseHubKey(hubKey) {
   return { tx, ty, key: `${tx},${ty}` };
 }
 
-function _settleDroneCargoOnce(game, carryItem, carryCount, deliveryId, isIndustrial, source) {
+function _settleDroneCargoOnce(game, carryItem, carryCount, deliveryId, isIndustrial, source, alreadyCredited = false) {
   if (!game || typeof carryItem !== 'string' || !carryItem) return false;
   const qty = Math.max(0, Math.floor(Number(carryCount) || 0));
   if (!Number.isFinite(qty) || qty <= 0) return false;
   const settled = _ensureSettledDroneSet(game);
   if (deliveryId && settled.has(deliveryId)) return false;
   if (deliveryId) _markDroneDeliverySettled(game, deliveryId);
-  _grantItem(game, carryItem, qty);
+  if (!alreadyCredited) {
+    _grantItem(game, carryItem, qty);
+  }
   recordDelivered(game, qty, carryItem, { industrial: !!isIndustrial, source });
   return true;
 }
@@ -1946,6 +2052,7 @@ export function serializeLogisticsDrones(game) {
   for (let i = 0; i < game.logisticsDrones.length; i++) {
     const d = game.logisticsDrones[i];
     if (!d || typeof d !== 'object') continue;
+    if (d.carryAlreadyCredited) continue;
     if (typeof d.carryItem !== 'string' || !d.carryItem || !Object.hasOwn(ITEMS, d.carryItem)) continue;
     const carryCount = Math.floor(Number(d.carryCount) || 0);
     if (!Number.isFinite(carryCount) || carryCount <= 0) continue;
@@ -2189,20 +2296,15 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
         drone.x = drone.targetX;
         drone.y = drone.targetY;
         const t = getTile(world, drone.targetTile?.tx, drone.targetTile?.ty);
-        let picked = null, qty = 1, isIndustrialPickup = false;
+        let picked = null, qty = 1, isIndustrialPickup = false, alreadyCredited = false;
         if (t && drone.targetTile?.kind === 'crop' && t.crop && t.crop.growth >= t.crop.maxGrowth) {
-          const cdef = CROPS[t.crop.id];
-          if (cdef) {
-            picked = cdef.yieldItem;
-            qty = cdef.yieldMin + Math.floor(Math.random() * (cdef.yieldMax - cdef.yieldMin + 1));
-            const directSeed = `seed_${t.crop.id}`;
-            const seedId = Object.hasOwn(ITEMS, directSeed)
-              ? directSeed
-              : (Object.entries(ITEMS).find(([, v]) => v?.crop === t.crop.id)?.[0] || null);
-            if (seedId && Math.random() < 0.55) _grantItem(game, seedId, 1);
-            t.crop = null;
-            t.watered = false;
-            markTileDirty(world, t);
+          // v3.4.0 严格经 Farming.harvestOnce 原子单次收割（彻底杜绝无人机与主角/门人重复收割同一块熟地！）
+          const cycleId = (Number.isSafeInteger(t.cycleId) && t.cycleId > 0) ? t.cycleId : 1;
+          const hRes = Farming.harvestOnce(game, `${t.x},${t.y}`, cycleId, `drone:${drone.id}`);
+          if (hRes?.ok) {
+            picked = hRes.itemId;
+            qty = hRes.quantity;
+            alreadyCredited = true; // harvestOnce 已原子写入 game.inv 与 farmEconomy 账本，回港不重复入库！
             syncCropIndexForTile(world, t);
             recordItemFlow(game, picked, qty, 'prod');
             isIndustrialPickup = false; // 农田无人机收获绝不计入 stats.industrialDelivered！
@@ -2237,6 +2339,7 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
           drone.carryItem = picked;
           drone.carryCount = qty;
           drone.carryIndustrial = isIndustrialPickup;
+          drone.carryAlreadyCredited = alreadyCredited;
           drone.deliveryId = _nextDeliveryId(drone.hubKey);
           drone.state = 'to_hub';
         } else {
@@ -2261,7 +2364,7 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
           const cQty = drone.carryCount || 1;
           const dlvId = drone.deliveryId || _nextDeliveryId(drone.hubKey);
           const source = drone.carryIndustrial ? 'drone_industry' : 'drone_crop';
-          if (_settleDroneCargoOnce(game, drone.carryItem, cQty, dlvId, !!drone.carryIndustrial, source)) {
+          if (_settleDroneCargoOnce(game, drone.carryItem, cQty, dlvId, !!drone.carryIndustrial, source, !!drone.carryAlreadyCredited)) {
             if (game.activeLayer === 'surface') {
               game.spawnFloat?.(drone.hubX, drone.hubY - 12, `灵机入库 +${cQty}`, '#38f9d7');
             }
@@ -2270,6 +2373,7 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt) {
         drone.carryItem = null;
         drone.carryCount = 0;
         drone.carryIndustrial = false;
+        drone.carryAlreadyCredited = false;
         drone.deliveryId = null;
         drone.targetTile = null;
         drone.state = 'idle';

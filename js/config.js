@@ -56,6 +56,7 @@ export const ITEMS = {
   seed_peach:      { name: '蟠桃仙种', icon: '🍑', cat: 'seed', crop: 'peach_fruit', price: 56, minUnlock: 'build', desc: '宜春夏播种（约68秒熟），收获珍稀【仙桃果】，大补气血道心并可酿蟠桃延寿露！' },
   seed_starflower: { name: '星辰花种', icon: '🌸', cat: 'seed', crop: 'star_flower', price: 72, minUnlock: 'tech', desc: '宜夏秋冬播种（约74秒熟），收获【星辰灵花】，可泡星辉悟道茶大幅增进修为！' },
   seed_quantumshroom:{ name: '量子菌孢', icon: '🍄', cat: 'seed', crop: 'quantum_shroom', price: 88, minUnlock: 'tech', desc: '四季皆宜（约62秒熟），收获高能【量子灵菌】，用于烹量子灵菌羹、造离子护盾核与虚空结晶！' },
+  fertilizer:      { name: '聚灵草木灰肥', icon: '🌿', cat: 'seed', isFertilizer: true, qualityBonus: 0.35, price: 12, desc: '聚灵草木灰与灵土精配肥料！撒在已垦灵田上可大幅提升作物收获银星/金星上品的概率。' },
 
   rice:            { name: '灵稻', icon: '🍚', cat: 'crop', price: 22, hunger: 22, sanity: 4, desc: '基础灵粮，可直接食用回饱食，也是烹制仙膳、清心茶与驯服灵鹿/蛮牛的口粮。' },
   lingzhi:         { name: '九叶灵芝', icon: '🍄', cat: 'crop', price: 44, hp: 18, cult: 24, desc: '灵山珍药，服用回血增修为；可炼聚气丹、绷带、抗生素，或喂食青鸾灵鹤。' },
@@ -84,7 +85,8 @@ export const ITEMS = {
   star_cake:       { name: '仙桃桂花糕', icon: '🥮', cat: 'food', price: 96, hunger: 68, hp: 55, sanity: 60, cult: 75, desc: '仙桃果配灵稻精制的国风宫廷点心，饱腹护心，亦是赠予门人快速升好感的雅礼！' },
   quantum_stew:    { name: '量子灵菌仙羹', icon: '🍲', cat: 'food', price: 165, hunger: 95, hp: 120, qi: 160, sanity: 65, cult: 140, minUnlock: 'tech', desc: '量子灵菌与灵泉锦鲤慢火炖制的宗门国宴，全属性巨幅回复，门人最爱的顶级佳肴！' },
   cyber_noodles:   { name: '赛博灵能泡面', icon: '🥡', cat: 'food', price: 48, hunger: 58, hp: 18, sanity: 32, qi: 45, desc: '通宵修炼与巡夜必备快餐，高额恢复饱食、道心与灵气。' },
-  spirit_wine:     { name: '青云百花灵酿', icon: '🍶', cat: 'food', price: 72, hunger: 24, sanity: 75, qi: 80, cult: 55, desc: '古法灵酿，饮后瞬间安抚心魔、暴涨灵气并精进修为，市价不菲。' },
+  spirit_wine:     { name: '青云灵酒', icon: '🍶', cat: 'food', price: 72, artisan: true, hunger: 24, sanity: 75, qi: 80, cult: 55, desc: '仙酿木桶精酿灵酒！饮用大幅安抚道心、暴涨灵气与修为，放进【宗门出货箱】更可享高价与品质溢价！' },
+  dried_lingzhi:   { name: '金纹干芝', icon: '🍄', cat: 'pill', price: 110, artisan: true, hp: 42, sanity: 28, qi: 45, cult: 68, desc: '灵植烘干架风干精制的上品干芝！既可直接服用大补气血修为或作炼丹原料，投入【宗门出货箱】更能高价售出！' },
   iced_americano_qi:{ name: '续命灵能冰美式', icon: '🧋', cat: 'food', price: 36, hunger: 18, sanity: 48, qi: 60, desc: '灵植萃取提神饮品，瞬间回蓝稳道心，夜战与赶工神器。' },
   bandage:         { name: '战术绷带', icon: '🩹', cat: 'med', price: 18, hp: 35, cureBleed: true, desc: '战地止血急救包，立即回复 35 气血并清除【流血】负面状态。' },
   antibiotic:      { name: '清毒抗生素', icon: '💊', cat: 'med', price: 45, hp: 25, cureInfect: true, minUnlock: 'colony', desc: '古今融合解毒剂，立即根治魔尸抓咬造成的【尸毒感染】并回血。' },
@@ -458,7 +460,9 @@ export const RECIPES = [
   { id: 'cook_fish_feast',   name: '清蒸灵泉锦鲤宴',   cat: 'food',   out: { spirit_meal: 3 },       in: { fish: 2, rice: 1 }, desc: '以灵泉鲜鱼入膳，一次烹出3份灵米仙膳。' },
   { id: 'cook_cyber_noodles',name: '冲泡赛博灵能泡面', cat: 'food',   out: { cyber_noodles: 2 },     in: { cyberwheat: 1, ration: 1, spirit_stone: 1 }, desc: '末世加班与通宵渡劫神物！饱腹又回灵气与道心。' },
   { id: 'brew_qi_coffee',    name: '萃取续命灵能冰美式',cat:'food',   out: { iced_americano_qi: 2 }, in: { cyberwheat: 1, lingzhi: 1 }, desc: '现代打工魂与灵植融合，瞬间提神回蓝稳道心！' },
-  { id: 'brew_spirit_wine',  name: '酿造青云百花灵酿', cat: 'food',   out: { spirit_wine: 2 },       in: { rice: 2, lingzhi: 1, icelotus: 1 }, desc: '古法灵酿，饮之大幅恢复道心、灵气并精进修为。' },
+  { id: 'brew_spirit_wine',  name: '酿造青云灵酒',     cat: 'food',   out: { spirit_wine: 2 },       in: { rice: 2, lingzhi: 1, icelotus: 1 }, desc: '古法灵酿，饮之大幅恢复道心、灵气并精进修为；亦可用仙酿木桶慢发酵量产。' },
+  { id: 'craft_fertilizer',  name: '配制聚灵草木灰肥', cat: 'seed',   out: { fertilizer: 2 },        in: { wood: 4, stone: 2 }, desc: '以灵木草木灰与细碎灵石粉配制 2 份肥料，撒于灵田大幅提高银星/金星上品产出率！' },
+  { id: 'craft_dried_lingzhi',name:'焙制金纹干芝',     cat: 'pill',   out: { dried_lingzhi: 1 },     in: { lingzhi: 2, coal: 3, wood: 2 }, desc: '炭火焙干制得上品金纹干芝（使用【灵植烘干架】自然风干仅需 1 份鲜灵芝即可增值 2.5 倍！）。' },
   { id: 'cook_tea',          name: '冲泡安神清心茶',   cat: 'food',   out: { pill_sanity: 2 },       in: { rice: 1, lingzhi: 1 }, desc: '黑夜抗心魔神器，恢复大量道心。' },
   { id: 'craft_bandage',     name: '裁制战术绷带',     cat: 'med',    out: { bandage: 2 },           in: { wood: 2, lingzhi: 1 }, desc: '立刻止血并回复气血。' },
   { id: 'craft_anti',        name: '调配清毒抗生素',   cat: 'med',    out: { antibiotic: 2 },        in: { lingzhi: 2, icelotus: 1, scrap: 1 }, desc: '根治尸毒感染的现代炼丹神药。' },
@@ -600,8 +604,29 @@ export const BUILDINGS = {
     hp: 280, cost: { wood: 20, stone: 16, spirit_stone: 4 }, scienceRate: 2.2, desc: '持续产出【悟道科研点】，门人入驻效率翻倍！',
   },
   sprinkler: {
-    id: 'sprinkler', name: '八卦自动灵泉', cat: 'farming', icon: '💧', solid: false,
-    hp: 140, cost: { iron: 6, copper: 4, spirit_stone: 2 }, reqTech: 'agriculture', desc: '自动浇灌周围 5×5 范围灵田；接入灵能电网后更可注入聚灵滋养，收获时反哺修为与灵气！',
+    id: 'sprinkler', name: '青玉洒水器', cat: 'farming', icon: '💧', solid: false, isSprinkler: true, waterRadius: 1,
+    sizeW: 1, sizeH: 1, hp: 140, cost: { iron: 6, copper: 4, spirit_stone: 2 }, reqTech: 'agriculture',
+    desc: '1×1 自动灌溉设施！每晨自动润泽周围 3×3 灵田免去手浇；接入灵能电网后更可扩大范围并注入聚灵滋养！',
+  },
+  shipping_bin: {
+    id: 'shipping_bin', name: '宗门出货箱', cat: 'farming', icon: '📦', solid: true, isShippingBin: true,
+    sizeW: 1, sizeH: 1, hp: 220, cost: { wood: 14, iron: 4 },
+    desc: '1×1 宗门出货箱！投入自产灵稻、灵芝、青云灵酒与金纹干芝，每日午夜自动结算灵石币并按银/金星品质享溢价！',
+  },
+  spirit_sluice: {
+    id: 'spirit_sluice', name: '灵泉水闸', cat: 'farming', icon: '🌊', solid: true, isSluice: true,
+    sizeW: 1, sizeH: 1, hp: 200, cost: { wood: 10, stone: 8, iron: 4 },
+    desc: '1×1 灵泉水闸！按 F 手动拨闸引流灌溉整行灵田，或关闸排干水分培育金星上品九叶灵芝！',
+  },
+  ferment_barrel: {
+    id: 'ferment_barrel', name: '仙酿木桶', cat: 'farming', icon: '🛢️', solid: true, isArtisanStation: true, isWorkshopStation: true,
+    sizeW: 1, sizeH: 1, hp: 180, cost: { wood: 16, iron: 4, stone: 4 },
+    desc: '1×1 田园精酿桶！投入普通灵稻或灵果慢发酵酿成高价【青云灵酒】，产值可达原料 3 倍！',
+  },
+  drying_rack: {
+    id: 'drying_rack', name: '灵植烘干架', cat: 'farming', icon: '🧺', solid: true, isArtisanStation: true, isWorkshopStation: true,
+    sizeW: 1, sizeH: 1, hp: 160, cost: { wood: 14, stone: 4 },
+    desc: '1×1 灵植风干架！将鲜九叶灵芝或灵草自然风干为高价【金纹干芝】，产值提升 2.5 倍！',
   },
   mine_shaft: {
     id: 'mine_shaft', name: '地脉矿井入口', cat: 'survival', icon: '🕳️', solid: false,
@@ -786,7 +811,7 @@ export const ERAS = [
 
 // 宗门天工科技树 (含 row 0..2 供可视化 SVG 节点图无交叉排布)
 export const TECHS = [
-  { id: 'agriculture',   name: '灵田水利术',   icon: '💧', era: 0, row: 0, cost: 25,  reqs: [], desc: '解锁【八卦自动灵泉】与光伏灵麦，作物生长+15%。' },
+  { id: 'agriculture',   name: '灵田水利术',   icon: '💧', era: 0, row: 0, cost: 25,  reqs: [], desc: '解锁【青玉洒水器】与光伏灵麦，作物生长+15%。' },
   { id: 'metallurgy',    name: '玄铁锻造术',   icon: '⚒️', era: 0, row: 2, cost: 35,  reqs: [], desc: '解锁【青钢玄铁剑】与高效率采矿，门人挖矿+25%。' },
   { id: 'beast_taming',  name: '山海驭兽经',   icon: '🐉', era: 1, row: 0, cost: 55,  reqs: ['agriculture'], desc: '驯服成功率+40%，灵兽战斗力与骑乘速度+25%。' },
   { id: 'alchemy_array', name: '丹鼎筑基法',   icon: '⚗️', era: 1, row: 1, cost: 60,  reqs: ['agriculture'], desc: '解锁【筑基灵丹】与【赤炎斩煞剑】，修为获取+20%。' },
@@ -1796,6 +1821,7 @@ export const ITEM_CATEGORY_MAP = Object.freeze({
   seed_peach: 'seed_crop',
   seed_starflower: 'seed_crop',
   seed_quantumshroom: 'seed_crop',
+  fertilizer: 'seed_crop',
   rice: 'seed_crop',
   lingzhi: 'seed_crop',
   cyberwheat: 'seed_crop',
@@ -1816,6 +1842,7 @@ export const ITEM_CATEGORY_MAP = Object.freeze({
   quantum_stew: 'consumable',
   cyber_noodles: 'consumable',
   spirit_wine: 'consumable',
+  dried_lingzhi: 'consumable',
   iced_americano_qi: 'consumable',
   festival_cake: 'consumable',
   bandage: 'consumable',

@@ -1328,8 +1328,10 @@ export class PixelRenderer {
           // LRU 刷新至尾部；玩家所在区块每帧即时检脏，外围块每 3 帧轮询检脏（削减 67% 哈希 CPU 开销！）
           this._terrainChunkCache.delete(cKey);
           this._terrainChunkCache.set(cKey, entry);
-          const nearPlayer = Math.abs(cx - pCx) <= 1 && Math.abs(cy - pCy) <= 1;
-          const shouldCheckSig = nearPlayer || (((cx + cy * 3 + sigTick) & 3) === 0);
+          const isOwnChunk = cx === pCx && cy === pCy;
+          const nearPlayer = !isOwnChunk && Math.abs(cx - pCx) <= 1 && Math.abs(cy - pCy) <= 1;
+          const shouldCheckSig = isOwnChunk
+            || (nearPlayer ? (((cx + cy * 3 + sigTick) % 3) === 0) : (((cx + cy * 3 + sigTick) & 7) === 0));
           if (shouldCheckSig && chunkBakeBudget > 0) {
             const sig = this._computeChunkSig(world, cx, cy, isInf, lowFx, isSnowingNow, passCount);
             if (entry.sig !== sig) {
@@ -1631,7 +1633,12 @@ export class PixelRenderer {
     // 1B.5) v3.3.1 自由围墙封闭房间/牧场氛围微光 + 四角聚灵大阵发光阵线与旋转青玉法阵纹（每帧零洪泛、零 createRadialGradient！）
     const deferredRoomLabels = this._renderMultiBlockRoomsAndArrays(
       ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, useGpu, lightSources
-    );
+    ) || [];
+
+    // 1B.6) v3.4.0 殖民地拖拽划区柔和叠加层（种植/储存/家园/采伐区：外轮廓边勾勒，低透克制不挡田园草地美感！）
+    if (game.activeLayer === 'surface') {
+      this._renderColonyZones(ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, deferredRoomLabels);
+    }
 
     // 1C) 极速动态实体瓦片遍历（仅处理含 农作物/摇晃受损山岩/资源植被/废墟/建筑/新手灵田 的地块，85%+ 纯草地空水格单次判空跳过！）
     // 外扩 2 格扫描边缘，确保 3×3 真多格宗门大殿与 44×58px 跨格古松翠竹平滑出入镜头零跳闪！
@@ -1660,8 +1667,8 @@ export class PixelRenderer {
           tile = cachedChunkTiles ? cachedChunkTiles[localYOff + (tx - cx0 * TERRAIN_CHUNK_TILES)] : null;
         }
         if (!tile) continue;
-        // 单分支瞬间跳过 85%+ 空草地/水面/道路/完好静态山岩格！
-        if (!tile.building && !tile.resource && !tile.crop && !tile.rock && !tile.ruin && !(showStarterFarmGuide && tile.tilled)) continue;
+        // 单分支瞬间跳过 85%+ 空草地/水面/道路/完好静态山岩格！（含施肥微粒格）
+        if (!tile.building && !tile.resource && !tile.crop && !tile.rock && !tile.ruin && !tile.fertilized && !(showStarterFarmGuide && tile.tilled)) continue;
 
         const px = tx * TILE_SIZE;
         const py = ty * TILE_SIZE;
@@ -1692,7 +1699,17 @@ export class PixelRenderer {
           }
         }
 
-        // 农作物（v3.3.1 5 阶段饱满清晰田园像素图 0..4 + 温暖金黄成熟光环）
+        // v3.4.0 已施聚灵草木灰肥的田垄：轻洒 4 点克制金翠灵肥细尘（绝不糊乱土面，一眼分辨已施肥！）
+        if (tile.tilled && (tile.fertilized || tile.crop?.fertilized)) {
+          ctx.fillStyle = '#fde68a';
+          ctx.fillRect(px + 5, py + 6, 2, 1);
+          ctx.fillRect(px + 22, py + 15, 2, 1);
+          ctx.fillStyle = '#86efac';
+          ctx.fillRect(px + 13, py + 23, 2, 1);
+          ctx.fillRect(px + 24, py + 25, 1, 1);
+        }
+
+        // 农作物（v3.3.1/v3.4.0 5 阶段饱满清晰田园像素图 0..4 + 温暖金黄成熟光环 + 银星/金星品质微芒！）
         if (tile.crop) {
           const ratio = tile.crop.growth / Math.max(1, tile.crop.maxGrowth || 1);
           const cropId = typeof tile.crop.id === 'string' ? tile.crop.id : 'rice';
@@ -1746,6 +1763,24 @@ export class PixelRenderer {
               ctx.fillRect(px + 14, py + 2 + sparkY, 3, 3);
               ctx.fillStyle = '#fde047';
               ctx.fillRect(px + 6, py + 6 - sparkY, 2, 2);
+            }
+            // v3.4.0 银星 / 金星高品质成熟作物：在熟穗右上角轻点一枚 5×5 像素银/金星微芒！
+            const rawQual = tile.crop.quality || tile.crop.grade || null;
+            const starCount = Number.isFinite(tile.crop.stars) ? tile.crop.stars : 0;
+            const isGoldQ = rawQual === 'gold' || rawQual === 2 || starCount >= 2 || (tile.crop.qualityScore >= 0.85);
+            const isSilverQ = !isGoldQ && (rawQual === 'silver' || rawQual === 1 || starCount === 1 || (tile.crop.qualityScore >= 0.55) || !!(tile.fertilized || tile.crop.fertilized));
+            if (isGoldQ || isSilverQ) {
+              const sx = px + 26;
+              const sy = py + 5 + Math.round(Math.sin(elapsed * 3.8 + tx * 0.7) * 0.8);
+              // 极简暗描边 + 四角像素星芒
+              ctx.fillStyle = isGoldQ ? '#3b2406' : '#1e293b';
+              ctx.fillRect(sx - 3, sy - 1, 7, 3);
+              ctx.fillRect(sx - 1, sy - 3, 3, 7);
+              ctx.fillStyle = isGoldQ ? '#facc15' : '#cbd5e1';
+              ctx.fillRect(sx - 2, sy, 5, 1);
+              ctx.fillRect(sx, sy - 2, 1, 5);
+              ctx.fillStyle = isGoldQ ? '#fef9c3' : '#ffffff';
+              ctx.fillRect(sx, sy, 1, 1);
             }
           }
         }
@@ -2171,6 +2206,14 @@ export class PixelRenderer {
               bSpr = this.sprites.walls?.[`wood_fence_${fwMask}`] || this.sprites.buildings.wood_fence;
             } else if (b.id === 'array_pillar') {
               bSpr = this.sprites.buildings[`array_pillar_${animFrame4}`] || this.sprites.buildings.array_pillar;
+            } else if (b.id === 'spirit_sluice') {
+              const sluiceOpen = !(b.closed || b.open === false);
+              bSpr = sluiceOpen
+                ? (this.sprites.buildings.spirit_sluice_open || this.sprites.buildings.spirit_sluice)
+                : (this.sprites.buildings.spirit_sluice_closed || this.sprites.buildings.spirit_sluice);
+            } else if (b.id === 'ferment_barrel') {
+              const brewing = !!(b.inputItem || b.brewing || (b.workProgress || 0) > 0.01);
+              bSpr = this.sprites.buildings[`ferment_barrel_${brewing ? animFrame2 : 0}`] || this.sprites.buildings.ferment_barrel;
             } else if (b.id === 'alchemy_hall') {
               bSpr = this.sprites.buildings[`alchemy_hall_${animFrame2}`] || this.sprites.buildings.alchemy_hall;
             } else if (b.id === 'spirit_arena') {
@@ -2375,6 +2418,45 @@ export class PixelRenderer {
                 }
               }
               lightSources.push({ x: px + 16, y: py + 16, r: 86, color: 'rgba(255,204,112,0.24)' });
+            }
+
+            // v3.4.0 灵泉水闸开闸水流向指示 + 仙酿木桶/烘干架加工进度条
+            if (b.id === 'spirit_sluice') {
+              const sluiceOpen = !(b.closed || b.open === false);
+              const sd = b.dir ?? 1;
+              const sdx = DIR_DX[sd] ?? 1;
+              const sdy = DIR_DY[sd] ?? 0;
+              if (sluiceOpen && !lowFx) {
+                // 清晰流动碧水波纹与方向导流箭，一眼识别引流灌溉走向！
+                const shift = posMod(Math.floor(elapsed * 22), 14);
+                ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
+                for (let k = 0; k < 3; k++) {
+                  const stepD = 6 + ((shift + k * 5) % 16);
+                  const wx0 = Math.floor(px + 16 + sdx * (stepD - 4));
+                  const wy0 = Math.floor(py + 16 + sdy * (stepD - 4));
+                  ctx.fillRect(wx0 - 1, wy0 - 1, 3, 2);
+                }
+                const ax = Math.floor(px + 14 + sdx * 12);
+                const ay = Math.floor(py + 14 + sdy * 12);
+                ctx.fillStyle = '#0c2334';
+                ctx.fillRect(ax - 1, ay - 1, 6, 6);
+                ctx.fillStyle = '#7dd3fc';
+                ctx.fillRect(ax, ay, 4, 4);
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(ax + 1, ay + 1, 2, 2);
+              }
+            } else if (b.id === 'ferment_barrel' || b.id === 'drying_rack') {
+              const artProg = Number.isFinite(b.workProgress) ? b.workProgress
+                : (Number.isFinite(b.progress) ? b.progress : 0);
+              if (artProg > 0.02 && artProg < 1) {
+                this._drawPixelProgressBar(ctx, px + 3, py + TILE_SIZE - 6, TILE_SIZE - 6, artProg, b.id === 'ferment_barrel' ? '#f59e0b' : '#4ade80');
+              } else if (b.readyOutput || artProg >= 1) {
+                const rBob = Math.floor(Math.sin(elapsed * 5 + tx) * 1.5);
+                ctx.fillStyle = '#fef08a';
+                ctx.fillRect(px + 14, py - 2 + rBob, 4, 4);
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(px + 15, py - 1 + rBob, 2, 2);
+              }
             }
 
             // 护山阵基灵柱：通电聚灵脚环与夜色青金光晕
@@ -2837,9 +2919,10 @@ export class PixelRenderer {
       this._renderOrbitalDescentWorldFx(ctx, game, world, elapsed, W, H, cam, lightSources);
     }
 
-    // 4. 建造/规划/自定义蓝图态下才在光标附近浮现克制淡金辅助网格 + 悬停预览（平时画面 100% 无缝零网格线！）
+    // 4. 建造/规划/划区/自定义蓝图态下才在光标附近浮现克制淡金辅助网格 + 悬停预览（平时画面 100% 无缝零网格线！）
+    const activeZoneDrag = game.zoneDrag || game.colonyZoneDrag || game.colony?.dragPreview || null;
     const activeBp = game.activeBlueprint || game.customBlueprint || game.blueprintPreview || game.selectedBlueprint || (game.buildSelection && typeof game.buildSelection === 'object' ? game.buildSelection : null);
-    const inBuildOrPlanMode = !!(game.buildSelection || activeBp || game.blueprintCaptureBox || game.blueprintDrag || game.controlMode === 'colony');
+    const inBuildOrPlanMode = !!(game.buildSelection || activeBp || game.blueprintCaptureBox || game.blueprintDrag || activeZoneDrag || game.activeZoneTool || game.controlMode === 'colony');
     if (inBuildOrPlanMode && game.hoverTile && game.activeLayer !== 'siege') {
       const htx = game.hoverTile.tx, hty = game.hoverTile.ty;
       const gRad = activeBp ? 7 : 5;
@@ -2855,6 +2938,9 @@ export class PixelRenderer {
         }
       }
       ctx.restore();
+    }
+    if (activeZoneDrag && game.activeLayer === 'surface') {
+      this._renderZoneDragPreview(ctx, activeZoneDrag, elapsed);
     }
     if (game.hoverTile && game.activeLayer !== 'siege') {
       const { tx, ty } = game.hoverTile;
@@ -3613,12 +3699,23 @@ export class PixelRenderer {
         ? Math.sin(elapsed * 2.05 + tx * 0.52 + ty * 0.34) * (0.026 + (0.5 + 0.5 * Math.sin(elapsed * 0.65 + tx * 0.18)) * 0.028)
         : 0;
       const swayAng = Math.max(-0.48, Math.min(0.48, windAng + physSway));
-      ctx.save();
-      if (canopyAlpha < 1) ctx.globalAlpha = canopyAlpha;
-      ctx.translate(px + 16, py + TILE_SIZE);
-      ctx.rotate(swayAng);
-      ctx.drawImage(rSpr, dx - (px + 16), dy - (py + TILE_SIZE), w, h);
-      ctx.restore();
+      if (Math.abs(swayAng) < 0.014) {
+        if (canopyAlpha < 1) {
+          ctx.save();
+          ctx.globalAlpha = canopyAlpha;
+          ctx.drawImage(rSpr, dx, dy, w, h);
+          ctx.restore();
+        } else {
+          ctx.drawImage(rSpr, dx, dy, w, h);
+        }
+      } else {
+        ctx.save();
+        if (canopyAlpha < 1) ctx.globalAlpha = canopyAlpha;
+        ctx.translate(px + 16, py + TILE_SIZE);
+        ctx.rotate(swayAng);
+        ctx.drawImage(rSpr, dx - (px + 16), dy - (py + TILE_SIZE), w, h);
+        ctx.restore();
+      }
     } else if (canopyAlpha < 1) {
       ctx.save();
       ctx.globalAlpha = canopyAlpha;
@@ -3865,6 +3962,217 @@ export class PixelRenderer {
     }
 
     return labels;
+  }
+
+  // ===== v3.4.0 殖民地拖拽划区柔和叠加渲染（外轮廓边勾勒，低透克制绝不破坏田园草地美感！）=====
+  _renderColonyZones(ctx, game, world, minTx, maxTx, minTy, maxTy, elapsed, deferredLabels) {
+    const zones = game.colony?.zones;
+    if (!Array.isArray(zones) || zones.length === 0) return;
+
+    const inColonyFocus = !!(game.controlMode === 'colony' || game.activeZoneTool || game.zoneDrag || game.colonyZoneDrag || game.buildSelection);
+    const alphaScale = inColonyFocus ? 1.0 : 0.58;
+    const htx = game.hoverTile ? game.hoverTile.tx : -999999;
+    const hty = game.hoverTile ? game.hoverTile.ty : -999999;
+
+    const STYLE_MAP = {
+      growing:      { fill: '74, 222, 128',  fillA: 0.10, stroke: '74, 222, 128',  strokeA: 0.62, label: '种植区', borderHex: '#4ade80', fg: '#dcfce7', dash: null },
+      stockpile:    { fill: '245, 180, 74',  fillA: 0.09, stroke: '245, 180, 74',  strokeA: 0.66, label: '储存区', borderHex: '#f5b44a', fg: '#fef3c7', dash: [4, 3] },
+      home:         { fill: '125, 211, 252', fillA: 0.045,stroke: '125, 211, 252', strokeA: 0.44, label: '家园区', borderHex: '#7dd3fc', fg: '#e0f2fe', dash: null },
+      harvest_mine: { fill: '234, 108, 72',  fillA: 0.09, stroke: '234, 108, 72',  strokeA: 0.64, label: '采伐区', borderHex: '#ea6c48', fg: '#ffedd5', dash: null },
+    };
+
+    ctx.save();
+    for (let zi = 0; zi < zones.length; zi++) {
+      const z = zones[zi];
+      if (!z || !Array.isArray(z.tiles) || z.tiles.length === 0) continue;
+      const st = STYLE_MAP[z.kind] || STYLE_MAP.growing;
+
+      // 零GC 几何与外轮廓边缓存（仅当区域格数或首尾格变更时重建一次，稳态每帧 0 字符串分配、0 parseInt！）
+      const nTiles = z.tiles.length;
+      const sig = `${nTiles}|${z.tiles[0]}|${z.tiles[nTiles - 1]}`;
+      let geo = z._renderGeoCache;
+      if (!geo || geo.sig !== sig) {
+        let tSet = z._tileSet instanceof Set && z._tileSet.size === nTiles ? z._tileSet : null;
+        if (!tSet) {
+          tSet = new Set();
+          for (let k = 0; k < nTiles; k++) {
+            const entry = z.tiles[k];
+            if (typeof entry === 'string') tSet.add(entry);
+            else if (entry && Number.isFinite(entry.tx) && Number.isFinite(entry.ty)) tSet.add(`${entry.tx},${entry.ty}`);
+            else if (entry && Number.isFinite(entry.x) && Number.isFinite(entry.y)) tSet.add(`${entry.x},${entry.y}`);
+          }
+          z._tileSet = tSet;
+        }
+        const coords = new Int32Array(nTiles * 2);
+        const edgeMask = new Uint8Array(nTiles);
+        let count = 0;
+        let bMinX = 0x7fffffff, bMaxX = -0x7fffffff, bMinY = 0x7fffffff, bMaxY = -0x7fffffff;
+        let tlX = 0x7fffffff, tlY = 0x7fffffff;
+        for (let k = 0; k < nTiles; k++) {
+          const raw = z.tiles[k];
+          let tx, ty;
+          if (typeof raw === 'string') {
+            const comma = raw.indexOf(',');
+            if (comma <= 0) continue;
+            tx = parseInt(raw.slice(0, comma), 10);
+            ty = parseInt(raw.slice(comma + 1), 10);
+          } else if (raw && typeof raw === 'object') {
+            tx = raw.tx ?? raw.x;
+            ty = raw.ty ?? raw.y;
+          } else {
+            continue;
+          }
+          if (!Number.isFinite(tx) || !Number.isFinite(ty)) continue;
+          coords[count * 2] = tx;
+          coords[count * 2 + 1] = ty;
+          let m = 0;
+          if (!tSet.has(`${tx},${ty - 1}`)) m |= 1;
+          if (!tSet.has(`${tx},${ty + 1}`)) m |= 2;
+          if (!tSet.has(`${tx - 1},${ty}`)) m |= 4;
+          if (!tSet.has(`${tx + 1},${ty}`)) m |= 8;
+          edgeMask[count] = m;
+          count++;
+          if (tx < bMinX) bMinX = tx;
+          if (tx > bMaxX) bMaxX = tx;
+          if (ty < bMinY) bMinY = ty;
+          if (ty > bMaxY) bMaxY = ty;
+          if (ty < tlY || (ty === tlY && tx < tlX)) { tlX = tx; tlY = ty; }
+        }
+        geo = { sig, coords, edgeMask, count, bMinX, bMaxX, bMinY, bMaxY, tlX, tlY };
+        z._renderGeoCache = geo;
+      }
+
+      if (geo.count === 0 || geo.bMaxX < minTx - 1 || geo.bMinX > maxTx + 1 || geo.bMaxY < minTy - 1 || geo.bMinY > maxTy + 1) continue;
+
+      const coords = geo.coords;
+      const edgeMask = geo.edgeMask;
+      const topLeftTx = geo.tlX;
+      const topLeftTy = geo.tlY;
+      const hovered = (z._tileSet instanceof Set) && z._tileSet.has(`${htx},${hty}`);
+
+      // 1) 柔和低透明底色 + 采伐区克制斜纹
+      ctx.fillStyle = `rgba(${st.fill}, ${(st.fillA * alphaScale).toFixed(3)})`;
+      for (let i = 0; i < geo.count; i++) {
+        const tx = coords[i * 2], ty = coords[i * 2 + 1];
+        if (tx < minTx - 1 || tx > maxTx + 1 || ty < minTy - 1 || ty > maxTy + 1) continue;
+        ctx.fillRect(tx * TILE_SIZE + 1, ty * TILE_SIZE + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+      }
+      if (z.kind === 'harvest_mine') {
+        ctx.strokeStyle = `rgba(${st.stroke}, ${(0.24 * alphaScale).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let i = 0; i < geo.count; i++) {
+          const tx = coords[i * 2], ty = coords[i * 2 + 1];
+          if (tx < minTx - 1 || tx > maxTx + 1 || ty < minTy - 1 || ty > maxTy + 1) continue;
+          const px0 = tx * TILE_SIZE, py0 = ty * TILE_SIZE;
+          ctx.moveTo(px0 + 4, py0 + 16); ctx.lineTo(px0 + 16, py0 + 4);
+          ctx.moveTo(px0 + 14, py0 + 28); ctx.lineTo(px0 + 28, py0 + 14);
+        }
+        ctx.stroke();
+      }
+
+      // 2) 仅沿区域外边界连续勾边（无丑陋内部棋盘格！）
+      ctx.strokeStyle = `rgba(${st.stroke}, ${(st.strokeA * (hovered ? 1.15 : alphaScale)).toFixed(3)})`;
+      ctx.lineWidth = hovered ? 1.8 : 1.3;
+      if (st.dash) ctx.setLineDash(st.dash);
+      else ctx.setLineDash([]);
+      ctx.beginPath();
+      for (let i = 0; i < geo.count; i++) {
+        const m = edgeMask[i];
+        if (m === 0) continue;
+        const tx = coords[i * 2], ty = coords[i * 2 + 1];
+        if (tx < minTx - 1 || tx > maxTx + 1 || ty < minTy - 1 || ty > maxTy + 1) continue;
+        const px0 = tx * TILE_SIZE, py0 = ty * TILE_SIZE;
+        if (m & 1) { ctx.moveTo(px0 + 0.5, py0 + 1.5); ctx.lineTo(px0 + TILE_SIZE - 0.5, py0 + 1.5); }
+        if (m & 2) { ctx.moveTo(px0 + 0.5, py0 + TILE_SIZE - 1.5); ctx.lineTo(px0 + TILE_SIZE - 0.5, py0 + TILE_SIZE - 1.5); }
+        if (m & 4) { ctx.moveTo(px0 + 1.5, py0 + 0.5); ctx.lineTo(px0 + 1.5, py0 + TILE_SIZE - 0.5); }
+        if (m & 8) { ctx.moveTo(px0 + TILE_SIZE - 1.5, py0 + 0.5); ctx.lineTo(px0 + TILE_SIZE - 1.5, py0 + TILE_SIZE - 0.5); }
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 3) 种植区左上角精巧像素嫩芽徽章（0 Emoji！）
+      if (z.kind === 'growing' && topLeftTx >= minTx - 1 && topLeftTx <= maxTx + 1 && topLeftTy >= minTy - 1 && topLeftTy <= maxTy + 1) {
+        const bx = topLeftTx * TILE_SIZE + 4;
+        const by = topLeftTy * TILE_SIZE + 4;
+        ctx.fillStyle = 'rgba(18, 32, 22, 0.78)';
+        ctx.fillRect(bx - 1, by - 1, 9, 9);
+        ctx.fillStyle = '#4ade80';
+        ctx.fillRect(bx + 3, by + 3, 1, 4);
+        ctx.fillRect(bx + 1, by + 2, 2, 2);
+        ctx.fillRect(bx + 4, by + 1, 2, 2);
+        ctx.fillStyle = '#bef264';
+        ctx.fillRect(bx + 4, by + 1, 1, 1);
+      }
+
+      // 4) 悬停或统筹模式下的简洁区域名牌（纯中文，0 Emoji！）
+      if (deferredLabels && (hovered || (inColonyFocus && z.kind !== 'home'))) {
+        const cropLabel = (z.kind === 'growing' && z.cropId && CROPS[z.cropId]?.name) ? `·${stripCanvasEmoji(CROPS[z.cropId].name)}` : '';
+        const zName = stripCanvasEmoji(z.name || st.label);
+        deferredLabels.push({
+          x: topLeftTx * TILE_SIZE + 28,
+          y: topLeftTy * TILE_SIZE - 14,
+          text: `${zName}${cropLabel} (${z.tiles.length}格)`,
+          border: st.borderHex,
+          fg: st.fg,
+        });
+      }
+    }
+    ctx.restore();
+  }
+
+  // ===== v3.4.0 拖拽划区实时矩形与格数预览（如「种植区 4×3」）=====
+  _renderZoneDragPreview(ctx, drag, elapsed) {
+    const x1 = drag.x1 ?? drag.startTx;
+    const y1 = drag.y1 ?? drag.startTy;
+    const x2 = drag.x2 ?? drag.endTx ?? x1;
+    const y2 = drag.y2 ?? drag.endTy ?? y1;
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
+
+    const minX = Math.min(Math.floor(x1), Math.floor(x2));
+    const maxX = Math.max(Math.floor(x1), Math.floor(x2));
+    const minY = Math.min(Math.floor(y1), Math.floor(y2));
+    const maxY = Math.max(Math.floor(y1), Math.floor(y2));
+    const cols = maxX - minX + 1;
+    const rows = maxY - minY + 1;
+    const rx = minX * TILE_SIZE;
+    const ry = minY * TILE_SIZE;
+    const rw = cols * TILE_SIZE;
+    const rh = rows * TILE_SIZE;
+
+    const kind = drag.kind || 'growing';
+    const PAL = {
+      growing:      { fill: 'rgba(74, 222, 128, 0.24)',  stroke: '#4ade80', label: '种植区' },
+      stockpile:    { fill: 'rgba(245, 180, 74, 0.24)',  stroke: '#f5b44a', label: '储存区' },
+      home:         { fill: 'rgba(125, 211, 252, 0.20)', stroke: '#7dd3fc', label: '家园区' },
+      harvest_mine: { fill: 'rgba(234, 108, 72, 0.24)',  stroke: '#ea6c48', label: '采伐区' },
+      clear:        { fill: 'rgba(239, 68, 68, 0.24)',   stroke: '#f87171', label: '清除区域' },
+    }[kind] || { fill: 'rgba(74, 222, 128, 0.24)', stroke: '#4ade80', label: '划区' };
+
+    ctx.save();
+    ctx.fillStyle = PAL.fill;
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.strokeStyle = PAL.stroke;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 3]);
+    ctx.lineDashOffset = -elapsed * 16;
+    ctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
+    ctx.setLineDash([]);
+
+    const tag = `${PAL.label} ${cols}×${rows}`;
+    ctx.font = 'bold 10px Microsoft YaHei';
+    ctx.textAlign = 'center';
+    const tw = Math.ceil(ctx.measureText(tag).width) + 12;
+    const tx0 = Math.floor(rx + rw * 0.5 - tw * 0.5);
+    const ty0 = ry - 18;
+    ctx.fillStyle = 'rgba(18, 22, 24, 0.92)';
+    ctx.fillRect(tx0, ty0, tw, 14);
+    ctx.strokeStyle = PAL.stroke;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(tx0 + 0.5, ty0 + 0.5, tw - 1, 13);
+    ctx.fillStyle = '#fefce8';
+    ctx.fillText(tag, Math.floor(rx + rw * 0.5), ty0 + 11);
+    ctx.restore();
   }
 
   _renderDeferredRoomLabels(ctx, labels) {
@@ -5028,18 +5336,81 @@ export class PixelRenderer {
     const dh = isRam ? 34 : 34;
     const drawY = Math.floor(d.y - (isRam ? 22 : 24) + bob);
 
-    if (d.selected || d.drafted) {
-      const col = d.drafted ? '#f97316' : '#38f9d7';
-      ctx.strokeStyle = col;
+    // v3.4.0 门人征召态（d.drafted）：脚下清晰青玉战术选圈 + 右键走位/集火目标指引虚线！
+    if (d.drafted) {
+      const dp = 0.5 + 0.5 * Math.sin(elapsed * 4.5 + d.x * 0.03);
+      ctx.save();
+      ctx.strokeStyle = `rgba(56, 249, 215, ${(0.72 + dp * 0.26).toFixed(3)})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(Math.floor(d.x), Math.floor(d.y + 10), 15, 6.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // 四向战术刻度点
+      ctx.fillStyle = '#a5f3fc';
+      ctx.fillRect(Math.floor(d.x - 16), Math.floor(d.y + 9), 3, 2);
+      ctx.fillRect(Math.floor(d.x + 14), Math.floor(d.y + 9), 3, 2);
+      ctx.fillRect(Math.floor(d.x - 1), Math.floor(d.y + 3), 2, 2);
+      ctx.fillRect(Math.floor(d.x - 1), Math.floor(d.y + 16), 2, 2);
+      // 征召走位 / 集火目标虚线指引
+      const ord = d.draftOrder;
+      const tgt = d._draftTargetRef;
+      const ox = (ord?.type === 'attack' && tgt && Number.isFinite(tgt.x)) ? tgt.x : ord?.x;
+      const oy = (ord?.type === 'attack' && tgt && Number.isFinite(tgt.y)) ? tgt.y : ord?.y;
+      if (ord && (ord.type === 'move' || ord.type === 'attack') && Number.isFinite(ox) && Number.isFinite(oy) && Math.hypot(ox - d.x, oy - d.y) > 12) {
+        const isAtk = ord.type === 'attack';
+        ctx.strokeStyle = isAtk ? 'rgba(248, 113, 113, 0.82)' : 'rgba(56, 249, 215, 0.78)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.lineDashOffset = -elapsed * 18;
+        ctx.beginPath();
+        ctx.moveTo(Math.floor(d.x), Math.floor(d.y + 6));
+        ctx.lineTo(Math.floor(ox), Math.floor(oy));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // 目标落点标记
+        ctx.strokeStyle = isAtk ? '#f87171' : '#38f9d7';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(Math.floor(ox), Math.floor(oy), isAtk ? 7 : 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (d.selected) {
+      ctx.strokeStyle = '#38f9d7';
       ctx.lineWidth = 1.5;
       ctx.strokeRect(Math.floor(d.x - dw / 2 - 1), drawY, dw + 2, dh + 1);
     }
 
-    // 顿悟 / 高心情灵光微闪
-    if (d.mood > 88 || d.inspired) {
-      const p = 0.5 + 0.5 * Math.sin(elapsed * 5 + d.y);
-      ctx.fillStyle = `rgba(233, 196, 106, ${(0.18 + p * 0.25).toFixed(2)})`;
-      ctx.fillRect(Math.floor(d.x - 2), Math.floor(d.y - 30 - p * 3), 3, 3);
+    // v3.4.0 高心情正面灵感（天工灵感 / 剑意悟道）：头顶飘起柔和暖金星光缕！
+    const hasInspiration = !!(d.inspiration?.active || d.inspired || d.mood > 88);
+    if (hasInspiration) {
+      const strongInsp = !!(d.inspiration?.active || d.inspired);
+      const starCount = strongInsp ? 3 : 1;
+      for (let k = 0; k < starCount; k++) {
+        const ph = (elapsed * 1.3 + k * 0.34 + (d.x || 0) * 0.02) % 1;
+        const sx = Math.floor(d.x + Math.sin(elapsed * 3.8 + k * 2.1) * (strongInsp ? 8 : 3));
+        const sy = Math.floor(drawY - 4 - ph * (strongInsp ? 16 : 8));
+        ctx.fillStyle = k === 0 ? '#fef08a' : '#facc15';
+        ctx.fillRect(sx - 1, sy, 3, 1);
+        ctx.fillRect(sx, sy - 1, 1, 3);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+    } else if (d.mentalState?.active || (Number.isFinite(d.mood) && d.mood <= 18)) {
+      // 低心情烦躁 / 停工散心：克制纯中文短签（0 系统 Emoji，置于姓名之上绝不重叠！）
+      const mText = d.mentalState?.active ? '散心' : '烦躁';
+      const mpW = 24;
+      const mx0 = Math.floor(d.x - mpW * 0.5);
+      const my0 = Math.floor(drawY - (d.hp < d.maxHp ? 28 : 24));
+      ctx.fillStyle = 'rgba(36, 18, 16, 0.88)';
+      ctx.fillRect(mx0, my0, mpW, 12);
+      ctx.strokeStyle = d.mentalState?.active ? '#f59e0b' : '#f87171';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(mx0 + 0.5, my0 + 0.5, mpW - 1, 11);
+      ctx.font = 'bold 8.5px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText(mText, Math.floor(d.x), my0 + 9);
     }
 
     // 攻城冲车与火枪兵根据移动/目标方向左右翻转 + 受击挤压闪白
@@ -7567,6 +7938,10 @@ export class PixelRenderer {
         : bRefId === 'array_pillar' ? '#38f9d7'
         : bRefId === 'wood_fence' ? '#a66b3d'
         : bRefId === 'feeding_trough' ? '#eab308'
+        : bRefId === 'shipping_bin' ? '#d99b43'
+        : bRefId === 'spirit_sluice' ? '#38bdf8'
+        : bRefId === 'ferment_barrel' ? '#ea580c'
+        : bRefId === 'drying_rack' ? '#c4864b'
         : bRefId === 'pass_gatehouse' ? '#86efac'
         : bRefId === 'warning_bell' ? '#fde047'
         : bRefId === 'resonance_furnace' ? '#fb923c'
@@ -11204,7 +11579,7 @@ export class PixelRenderer {
     }
   }
 
-  // 零 GC 复用 Proxy：不改动 landmarks.js 源码，静默滤除远距文字牌、净化 100% 奇观 Emoji、柔和统一墨玉柔樱色板并追加接地斜投影！
+  // 零 GC 单态直调封装器（彻底移除慢速 JS Proxy 陷阱！直接以纯对象方法+getter/setter 让 V8 满速内联，静默滤除远距文字牌/Emoji/径向渐变并柔和统一色板！）
   _getLandmarkQuietCtx(ctx, game) {
     this._lmFilterGame = game;
     this._lmFilterTarget = ctx;
@@ -11212,154 +11587,174 @@ export class PixelRenderer {
     this._lmArmedTag = false;
     if (!this._lmQuietProxy) {
       const self = this;
+      const colorCache = Object.create(null);
       const remapColor = (v) => {
         if (typeof v !== 'string') return v;
+        const hit = colorCache[v];
+        if (hit !== undefined) return hit;
         const low = v.toLowerCase();
-        if (low === '#f472b6') return '#d98d9c';
-        if (low === '#ec4899') return '#c77587';
-        if (low === '#f9a8d4') return '#e8b8c2';
-        if (low === '#db2777') return '#b36679';
-        if (low === '#22d3ee') return '#6ebbc4';
-        if (low === '#00f5ff') return '#7bc4cc';
-        if (low.includes('249,168,212') || low.includes('249, 168, 212')) {
-          return v.replace(/249,\s*168,\s*212/g, '224,164,178');
+        let out = v;
+        if (low === '#f472b6') out = '#d98d9c';
+        else if (low === '#ec4899') out = '#c77587';
+        else if (low === '#f9a8d4') out = '#e8b8c2';
+        else if (low === '#db2777') out = '#b36679';
+        else if (low === '#22d3ee') out = '#6ebbc4';
+        else if (low === '#00f5ff') out = '#7bc4cc';
+        else if (low.includes('249,168,212') || low.includes('249, 168, 212')) {
+          out = v.replace(/249,\s*168,\s*212/g, '224,164,178');
+        } else if (low.includes('34,211,238') || low.includes('34, 211, 238')) {
+          out = v.replace(/34,\s*211,\s*238/g, '116,188,198');
         }
-        if (low.includes('34,211,238') || low.includes('34, 211, 238')) {
-          return v.replace(/34,\s*211,\s*238/g, '116,188,198');
-        }
-        return v;
+        colorCache[v] = out;
+        return out;
       };
-      this._lmQuietProxy = new Proxy({}, {
-        get(_t, prop) {
+      const wrapper = {
+        get fillStyle() { return self._lmFilterTarget.fillStyle; },
+        set fillStyle(value) {
+          if (value === self._lmGradStub) {
+            self._lmPendingGlow = true;
+            return;
+          }
+          self._lmPendingGlow = false;
+          self._lmFilterTarget.fillStyle = remapColor(value);
+        },
+        get strokeStyle() { return self._lmFilterTarget.strokeStyle; },
+        set strokeStyle(value) { self._lmFilterTarget.strokeStyle = remapColor(value); },
+        get globalAlpha() { return self._lmFilterTarget.globalAlpha; },
+        set globalAlpha(v) { self._lmFilterTarget.globalAlpha = v; },
+        get lineWidth() { return self._lmFilterTarget.lineWidth; },
+        set lineWidth(v) { self._lmFilterTarget.lineWidth = v; },
+        get font() { return self._lmFilterTarget.font; },
+        set font(v) { self._lmFilterTarget.font = v; },
+        get textAlign() { return self._lmFilterTarget.textAlign; },
+        set textAlign(v) { self._lmFilterTarget.textAlign = v; },
+        get textBaseline() { return self._lmFilterTarget.textBaseline; },
+        set textBaseline(v) { self._lmFilterTarget.textBaseline = v; },
+        get imageSmoothingEnabled() { return self._lmFilterTarget.imageSmoothingEnabled; },
+        set imageSmoothingEnabled(v) { self._lmFilterTarget.imageSmoothingEnabled = v; },
+        get globalCompositeOperation() { return self._lmFilterTarget.globalCompositeOperation; },
+        set globalCompositeOperation(v) { self._lmFilterTarget.globalCompositeOperation = v; },
+        get shadowBlur() { return self._lmFilterTarget.shadowBlur; },
+        set shadowBlur(v) { self._lmFilterTarget.shadowBlur = v; },
+        get shadowColor() { return self._lmFilterTarget.shadowColor; },
+        set shadowColor(v) { self._lmFilterTarget.shadowColor = v; },
+
+        createRadialGradient(x0, y0, _r0, _x1, _y1, r1) {
+          const stub = self._lmGradStub;
+          stub.x = x0;
+          stub.y = y0;
+          stub.r = r1;
+          stub.col = '';
+          stub.alpha = 0.25;
+          return stub;
+        },
+        createLinearGradient(x0, y0, x1, y1) { return self._lmFilterTarget.createLinearGradient(x0, y0, x1, y1); },
+        measureText(text) {
+          self._lmArmedTag = true;
+          return self._lmFilterTarget.measureText(stripCanvasEmoji(text));
+        },
+        drawImage(img, ...args) {
           const real = self._lmFilterTarget;
-          if (prop === 'createRadialGradient') {
-            return (x0, y0, _r0, _x1, _y1, r1) => {
-              const stub = self._lmGradStub;
-              stub.x = x0;
-              stub.y = y0;
-              stub.r = r1;
-              stub.col = '';
-              stub.alpha = 0.25;
-              return stub;
-            };
-          }
-          if (prop === 'measureText') {
-            return (text) => {
-              self._lmArmedTag = true;
-              return real.measureText(stripCanvasEmoji(text));
-            };
-          }
-          if (prop === 'drawImage') {
-            return function (img, ...args) {
-              const isCanvas = typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement;
-              let drawSrc = img;
-              if (isCanvas && img.width >= 48 && img.height >= 48) {
-                // 大型奇观地标：注入接地接触暗影 + 统一右下斜向日照软投影 + 墨玉柔樱纯 GPU 调色缓存
-                let dx = args[0], dy = args[1], dw = args[2] ?? img.width, dh = args[3] ?? img.height;
-                if (args.length >= 8) { dx = args[4]; dy = args[5]; dw = args[6]; dh = args[7]; }
-                if (!self._a11y?.lowFx && Number.isFinite(dx) && Number.isFinite(dy) && Number.isFinite(dw) && Number.isFinite(dh)) {
-                  const footX = dx + dw * 0.5;
-                  const footY = dy + dh * 0.89;
-                  if (self._gpuActiveThisFrame && self.gpu) {
-                    self.gpu.pushShadow(footX + dw * 0.08, footY + 4, dw * 0.34, Math.max(7, dh * 0.095), 0.28, { rotation: 0.18 });
-                    self.gpu.pushShadow(footX, footY, dw * 0.24, Math.max(5, dh * 0.065), 0.36);
-                  } else {
-                    real.save();
-                    real.fillStyle = 'rgba(7, 13, 18, 0.24)';
-                    real.beginPath();
-                    real.ellipse(footX + dw * 0.08, footY + 4, dw * 0.34, Math.max(7, dh * 0.095), 0.18, 0, Math.PI * 2);
-                    real.fill();
-                    real.fillStyle = 'rgba(6, 11, 16, 0.32)';
-                    real.beginPath();
-                    real.ellipse(footX, footY, dw * 0.24, Math.max(5, dh * 0.065), 0, 0, Math.PI * 2);
-                    real.fill();
-                    real.restore();
-                  }
-                }
-                drawSrc = self._getHarmonizedLandmarkCanvas(img);
-              } else if (isCanvas && img.width >= 16 && img.width < 48 && args.length >= 4 && !self._a11y?.lowFx) {
-                const dx = args[0], dy = args[1], dw = args[2], dh = args[3];
-                if (Number.isFinite(dx) && Number.isFinite(dy) && dw <= 42 && dh <= 48) {
-                  if (self._gpuActiveThisFrame && self.gpu) {
-                    self.gpu.pushShadow(dx + dw * 0.5 + 3, dy + dh - 1, dw * 0.38, 4, 0.26, { rotation: 0.18 });
-                  } else {
-                    real.save();
-                    real.fillStyle = 'rgba(7, 13, 18, 0.22)';
-                    real.beginPath();
-                    real.ellipse(dx + dw * 0.5 + 3, dy + dh - 1, dw * 0.38, 4, 0.18, 0, Math.PI * 2);
-                    real.fill();
-                    real.restore();
-                  }
-                }
+          const isCanvas = typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement;
+          let drawSrc = img;
+          if (isCanvas && img.width >= 48 && img.height >= 48) {
+            let dx = args[0], dy = args[1], dw = args[2] ?? img.width, dh = args[3] ?? img.height;
+            if (args.length >= 8) { dx = args[4]; dy = args[5]; dw = args[6]; dh = args[7]; }
+            if (!self._a11y?.lowFx && Number.isFinite(dx) && Number.isFinite(dy) && Number.isFinite(dw) && Number.isFinite(dh)) {
+              const footX = dx + dw * 0.5;
+              const footY = dy + dh * 0.89;
+              if (self._gpuActiveThisFrame && self.gpu) {
+                self.gpu.pushShadow(footX + dw * 0.08, footY + 4, dw * 0.34, Math.max(7, dh * 0.095), 0.28, { rotation: 0.18 });
+                self.gpu.pushShadow(footX, footY, dw * 0.24, Math.max(5, dh * 0.065), 0.36);
+              } else {
+                real.save();
+                real.fillStyle = 'rgba(7, 13, 18, 0.24)';
+                real.beginPath();
+                real.ellipse(footX + dw * 0.08, footY + 4, dw * 0.34, Math.max(7, dh * 0.095), 0.18, 0, Math.PI * 2);
+                real.fill();
+                real.fillStyle = 'rgba(6, 11, 16, 0.32)';
+                real.beginPath();
+                real.ellipse(footX, footY, dw * 0.24, Math.max(5, dh * 0.065), 0, 0, Math.PI * 2);
+                real.fill();
+                real.restore();
               }
-              real.imageSmoothingEnabled = false;
-              return real.drawImage(drawSrc, ...args);
-            };
-          }
-          if (prop === 'fillRect') {
-            return (x, y, w, h) => {
-              if (self._lmPendingGlow) {
-                self._lmPendingGlow = false;
-                const st = self._lmGradStub;
-                const info = self._pickLightGlowInfo(st.col);
-                self._drawGlowTex(real, info.key, st.x, st.y, st.r, Math.min(0.65, st.alpha));
-                return;
-              }
-              if (self._lmArmedTag && h === 13) {
-                self._lmArmedTag = false;
-                const cx = x + w * 0.5;
-                const cy = y + 48;
-                if (!self._shouldShowWorldLabel(self._lmFilterGame, cx, cy, { nearTiles: 4.5, hoverTiles: 2.5, allowBuild: true })) {
-                  self._lmSuppressTagOps = 4; // 跳过后续 strokeRect + 2角花 + fillText
-                  return;
-                }
-              } else if (self._lmSuppressTagOps > 0) {
-                self._lmSuppressTagOps--;
-                return;
-              }
-              return real.fillRect(x, y, w, h);
-            };
-          }
-          if (prop === 'strokeRect') {
-            return (x, y, w, h) => {
-              if (self._lmSuppressTagOps > 0) {
-                self._lmSuppressTagOps--;
-                return;
-              }
-              return real.strokeRect(x, y, w, h);
-            };
-          }
-          if (prop === 'fillText') {
-            return (text, x, y, maxW) => {
-              self._lmArmedTag = false;
-              if (self._lmSuppressTagOps > 0) {
-                self._lmSuppressTagOps = 0;
-                return;
-              }
-              const clean = stripCanvasEmoji(text);
-              if (!clean) return;
-              return maxW === undefined ? real.fillText(clean, x, y) : real.fillText(clean, x, y, maxW);
-            };
-          }
-          const val = real[prop];
-          return typeof val === 'function' ? val.bind(real) : val;
-        },
-        set(_t, prop, value) {
-          if (prop === 'fillStyle') {
-            if (value === self._lmGradStub) {
-              self._lmPendingGlow = true;
-              return true;
             }
-            self._lmPendingGlow = false;
-            self._lmFilterTarget.fillStyle = remapColor(value);
-          } else if (prop === 'strokeStyle') {
-            self._lmFilterTarget.strokeStyle = remapColor(value);
-          } else {
-            self._lmFilterTarget[prop] = value;
+            drawSrc = self._getHarmonizedLandmarkCanvas(img);
+          } else if (isCanvas && img.width >= 16 && img.width < 48 && args.length >= 4 && !self._a11y?.lowFx) {
+            const dx = args[0], dy = args[1], dw = args[2], dh = args[3];
+            if (Number.isFinite(dx) && Number.isFinite(dy) && dw <= 42 && dh <= 48) {
+              if (self._gpuActiveThisFrame && self.gpu) {
+                self.gpu.pushShadow(dx + dw * 0.5 + 3, dy + dh - 1, dw * 0.38, 4, 0.26, { rotation: 0.18 });
+              } else {
+                real.save();
+                real.fillStyle = 'rgba(7, 13, 18, 0.22)';
+                real.beginPath();
+                real.ellipse(dx + dw * 0.5 + 3, dy + dh - 1, dw * 0.38, 4, 0.18, 0, Math.PI * 2);
+                real.fill();
+                real.restore();
+              }
+            }
           }
-          return true;
+          real.imageSmoothingEnabled = false;
+          return real.drawImage(drawSrc, ...args);
         },
-      });
+        fillRect(x, y, w, h) {
+          const real = self._lmFilterTarget;
+          if (self._lmPendingGlow) {
+            self._lmPendingGlow = false;
+            const st = self._lmGradStub;
+            const info = self._pickLightGlowInfo(st.col);
+            self._drawGlowTex(real, info.key, st.x, st.y, st.r, Math.min(0.65, st.alpha));
+            return;
+          }
+          if (self._lmArmedTag && h === 13) {
+            self._lmArmedTag = false;
+            const cx = x + w * 0.5;
+            const cy = y + 48;
+            if (!self._shouldShowWorldLabel(self._lmFilterGame, cx, cy, { nearTiles: 4.5, hoverTiles: 2.5, allowBuild: true })) {
+              self._lmSuppressTagOps = 4;
+              return;
+            }
+          } else if (self._lmSuppressTagOps > 0) {
+            self._lmSuppressTagOps--;
+            return;
+          }
+          return real.fillRect(x, y, w, h);
+        },
+        strokeRect(x, y, w, h) {
+          if (self._lmSuppressTagOps > 0) {
+            self._lmSuppressTagOps--;
+            return;
+          }
+          return self._lmFilterTarget.strokeRect(x, y, w, h);
+        },
+        fillText(text, x, y, maxW) {
+          self._lmArmedTag = false;
+          if (self._lmSuppressTagOps > 0) {
+            self._lmSuppressTagOps = 0;
+            return;
+          }
+          const clean = stripCanvasEmoji(text);
+          if (!clean) return;
+          const real = self._lmFilterTarget;
+          return maxW === undefined ? real.fillText(clean, x, y) : real.fillText(clean, x, y, maxW);
+        },
+        save() { self._lmFilterTarget.save(); },
+        restore() { self._lmFilterTarget.restore(); },
+        translate(x, y) { self._lmFilterTarget.translate(x, y); },
+        rotate(a) { self._lmFilterTarget.rotate(a); },
+        scale(x, y) { self._lmFilterTarget.scale(x, y); },
+        beginPath() { self._lmFilterTarget.beginPath(); },
+        closePath() { self._lmFilterTarget.closePath(); },
+        moveTo(x, y) { self._lmFilterTarget.moveTo(x, y); },
+        lineTo(x, y) { self._lmFilterTarget.lineTo(x, y); },
+        arc(x, y, r, s, e, ccw) { self._lmFilterTarget.arc(x, y, r, s, e, ccw); },
+        ellipse(x, y, rx, ry, rot, s, e, ccw) { self._lmFilterTarget.ellipse(x, y, rx, ry, rot, s, e, ccw); },
+        fill() { self._lmFilterTarget.fill(); },
+        stroke() { self._lmFilterTarget.stroke(); },
+        setLineDash(seg) { self._lmFilterTarget.setLineDash(seg); },
+      };
+      this._lmQuietProxy = wrapper;
     }
     return this._lmQuietProxy;
   }

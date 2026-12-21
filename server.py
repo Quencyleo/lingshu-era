@@ -61,14 +61,14 @@ ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
     "achievements.js", "anatomy.js", "audio.js", "blueprints.js", "bonds.js",
-    "config.js", "cosmos.js", "devconsole.js", "ecology.js", "enemyAI.js",
-    "entities.js", "expeditions.js", "factions.js", "factory.js", "feedback.js",
-    "formation.js", "game.js", "gpuRenderer.js", "intro.js", "kinship.js",
-    "landmarks.js", "llm.js", "megastructures.js", "multiplayer.js", "orbitalDescent.js",
-    "passSiege.js", "portraits.js", "raidDirector.js", "realm.js", "realmPowers.js",
-    "renderer.js", "resonance.js", "scavengeMod.js", "spacebattle.js", "sprites.js",
-    "strategy.js", "terrainOps.js", "traditions.js", "ui.js", "vehicles.js",
-    "world.js",
+    "colonyZones.js", "config.js", "cosmos.js", "devconsole.js", "ecology.js",
+    "enemyAI.js", "entities.js", "expeditions.js", "factions.js", "factory.js",
+    "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "game.js",
+    "gpuRenderer.js", "intro.js", "kinship.js", "landmarks.js", "llm.js",
+    "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js", "planetGlobe.js",
+    "portraits.js", "raidDirector.js", "realm.js", "realmPowers.js", "renderer.js",
+    "resonance.js", "scavengeMod.js", "spacebattle.js", "sprites.js", "strategy.js",
+    "terrainOps.js", "traditions.js", "ui.js", "vehicles.js", "world.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -265,6 +265,95 @@ _VALID_RIFT_BLESSINGS = frozenset((
     "chain_lightning", "triple_blade", "crit_nova", "vampiric_shield",
     "dash_mine", "frost_ring", "gale_fury", "treasure_magnet",
 ))
+
+# v3.4.0 Schema v5：farming / farmEconomy / colony 三端同源白名单常量
+_FARM_STEP = 0.5
+_FARM_WET_THRESHOLD = 0.45
+_FARM_LINGZHI_ESTABLISH = 12
+_VALID_FARM_GRADES = frozenset(("normal", "silver", "gold"))
+_FARM_CROP_GROW_TIME = {
+    "rice": 24,
+    "lingzhi": 24,
+    "cyberwheat": 42,
+    "icelotus": 52,
+    "bloodginseng": 64,
+    "peach_fruit": 68,
+    "star_flower": 74,
+    "quantum_shroom": 62,
+}
+_FARM_OBJECT_PROTO_KEYS = frozenset((
+    "constructor", "__defineGetter__", "__defineSetter__", "hasOwnProperty",
+    "__lookupGetter__", "__lookupSetter__", "isPrototypeOf", "propertyIsEnumerable",
+    "toString", "valueOf", "__proto__", "toLocaleString",
+))
+_FARM_ECO_PREMIUM = {"normal": 100, "silver": 135, "gold": 175}
+_VALID_FARM_ECO_SOURCES = frozenset(("farm", "crafted", "market", "legacy"))
+_VALID_FARM_ECO_OFFER_STATUSES = frozenset(("open", "accepted", "declined", "expired", "settled"))
+_VALID_NON_CURRENCY_ITEMS = frozenset((
+    "alloy_plate", "ammo", "antibiotic", "antiseptic_elixir", "bandage", "battery",
+    "bio_dome", "bionic_dantian_cell", "bionic_em_shield", "bionic_exo_tendon",
+    "bionic_nano_hemostat", "bionic_neural_overclock", "bionic_night_eye",
+    "bionic_portable_furnace", "bionic_stealth_dampener", "bloodginseng", "bone_splint",
+    "boss_talisman", "chip", "circuit_board", "coal", "copper", "copper_ore",
+    "copper_wire", "cyber_noodles", "cyberwheat", "dragon_koi", "dragon_pill",
+    "dragon_scale", "dried_lingzhi", "fertilizer", "festival_cake", "fish",
+    "formation_patch_box", "guardian_essence", "hemostatic_bandage", "iced_americano_qi",
+    "icelotus", "iron", "iron_ore", "jade_incense", "lingzhi", "meat", "mech_core",
+    "mech_repair_kit", "meridian_salve", "mod_accel_barrel", "mod_ext_mag",
+    "mod_qi_tassel", "mod_rune_scope", "mod_silencer", "mountain_charm", "orbital_lance",
+    "peach_elixir", "peach_fruit", "pill_foundation", "pill_nine_turn", "pill_qi",
+    "pill_sanity", "power_cell", "quantum_shroom", "quantum_stew", "ration",
+    "realm_core", "resonance_core", "rice", "rocket_module", "scrap", "scroll_fireball",
+    "scroll_heal_array", "scroll_lightning", "scroll_meteor", "scroll_star_domain",
+    "scroll_sword_rain", "seed_bloodginseng", "seed_cyberwheat", "seed_icelotus",
+    "seed_lingzhi", "seed_peach", "seed_quantumshroom", "seed_rice", "seed_starflower",
+    "servo_motor", "shield_core", "ship_hull", "siege_kit", "sky_lantern",
+    "spirit_jerky", "spirit_meal", "spirit_ore", "spirit_stone", "spirit_wine",
+    "star_cake", "star_flower", "star_tea", "steel_bearing", "stone", "tranq_dart",
+    "veh_armor", "veh_cargo", "veh_chassis", "veh_engine", "veh_turret",
+    "vein_microchip", "void_crystal", "void_pearl", "void_tonic", "war_gear",
+    "warp_engine", "wood",
+))
+_VALID_RECIPE_OUTPUT_ITEMS = frozenset((
+    "alloy_plate", "ammo", "antibiotic", "antiseptic_elixir", "bandage", "battery",
+    "bio_dome", "bionic_dantian_cell", "bionic_em_shield", "bionic_exo_tendon",
+    "bionic_nano_hemostat", "bionic_neural_overclock", "bionic_night_eye",
+    "bionic_portable_furnace", "bionic_stealth_dampener", "bone_splint", "boss_talisman",
+    "chip", "circuit_board", "copper", "copper_wire", "cyber_noodles", "dragon_pill",
+    "dried_lingzhi", "fertilizer", "formation_patch_box", "hemostatic_bandage",
+    "iced_americano_qi", "iron", "jade_incense", "mech_core", "mech_repair_kit",
+    "meridian_salve", "mod_accel_barrel", "mod_ext_mag", "mod_qi_tassel",
+    "mod_rune_scope", "mod_silencer", "mountain_charm", "orbital_lance", "peach_elixir",
+    "pill_foundation", "pill_nine_turn", "pill_qi", "pill_sanity", "power_cell",
+    "quantum_stew", "resonance_core", "rocket_module", "science", "scroll_fireball",
+    "scroll_heal_array", "scroll_lightning", "scroll_meteor", "scroll_star_domain",
+    "scroll_sword_rain", "seed_peach", "seed_quantumshroom", "seed_starflower",
+    "servo_motor", "shield_core", "ship_hull", "siege_kit", "spirit_jerky",
+    "spirit_meal", "spirit_stone", "spirit_wine", "star_cake", "star_tea",
+    "steel_bearing", "tranq_dart", "veh_armor", "veh_cargo", "veh_chassis",
+    "veh_engine", "veh_turret", "vein_microchip", "void_crystal", "void_tonic",
+    "war_gear", "warp_engine",
+))
+_FARM_ECO_ORDERS = {
+    "cook": {"title": "食堂·鲜灵稻", "itemId": "rice", "quantity": 4, "payout": 120, "recipeId": None, "minQuality": "normal"},
+    "alchemy": {"title": "丹房·上品九叶芝", "itemId": "lingzhi", "quantity": 3, "payout": 210, "recipeId": None, "minQuality": "silver"},
+    "kitchen": {"title": "行商·灵米仙膳", "itemId": "spirit_meal", "quantity": 4, "payout": 240, "recipeId": "cook_meal", "minQuality": "normal"},
+    "bakery": {"title": "茶楼·仙桃桂花糕", "itemId": "star_cake", "quantity": 2, "payout": 280, "recipeId": "cook_star_cake", "minQuality": "normal"},
+    "brewery": {"title": "酒坊·青云灵酒", "itemId": "spirit_wine", "quantity": 2, "payout": 240, "recipeId": "brew_spirit_wine", "minQuality": "normal"},
+    "drying": {"title": "药铺·金纹干芝", "itemId": "dried_lingzhi", "quantity": 2, "payout": 320, "recipeId": "craft_dried_lingzhi", "minQuality": "normal"},
+    "canteen": {"title": "驿站·灵能泡面", "itemId": "cyber_noodles", "quantity": 4, "payout": 280, "recipeId": "cook_cyber_noodles", "minQuality": "normal"},
+}
+_VALID_COLONY_ZONE_KINDS = frozenset(("growing", "stockpile", "home", "harvest_mine"))
+_VALID_COLONY_WORK_JOBS = frozenset(("guard", "doctor", "farm", "build", "mine", "chop", "craft", "haul"))
+_VALID_COLONY_ITEM_CATEGORIES = frozenset((
+    "weapon_tool", "seed_crop", "consumable", "ore_material",
+    "industry_war", "scroll_talisman", "bionic_vehicle", "relic_special",
+))
+_VALID_COLONY_INSPIRATIONS = frozenset(("craft_inspiration", "combat_inspiration"))
+_VALID_COLONY_MENTAL_STATES = frozenset(("irritable_wander",))
+_COLONY_NEED_KEYS = ("hunger", "rest", "recreation", "comfort")
+_COLONY_DRAFT_ORDER_TYPES = frozenset(("hold", "move", "attack"))
+_COLONY_TILE_KEY_RE = re.compile(r"\A(-?[0-9]+),(-?[0-9]+)\Z", re.ASCII)
 
 
 def _is_safe_json_subtree(val, depth: int = 0) -> bool:
@@ -1403,6 +1492,522 @@ def _is_valid_expeditions_section(exp) -> bool:
     return True
 
 
+def _is_strict_pos_int(val) -> bool:
+    return _is_json_int(val) and int(val) > 0
+
+
+def _is_valid_farm_row(r) -> bool:
+    return _is_json_int(r) or (isinstance(r, str) and 0 < len(r) <= 80)
+
+
+def _is_valid_farm_plot(p) -> bool:
+    if not isinstance(p, dict) or p.get("tilled") is not True:
+        return False
+    if not _is_valid_farm_row(p.get("rowId")) or not _is_strict_pos_int(p.get("cycleId")):
+        return False
+    moisture = p.get("moisture")
+    if not _is_strict_nonneg_num(moisture) or moisture > 1:
+        return False
+    watered = p.get("watered")
+    if not isinstance(watered, bool) or watered != (moisture >= _FARM_WET_THRESHOLD):
+        return False
+    if not isinstance(p.get("draining"), bool):
+        return False
+    sq = p.get("soilQuality")
+    if not isinstance(sq, str) or sq not in _VALID_FARM_GRADES:
+        return False
+    if "plotRemainder" in p and (not _is_strict_nonneg_num(p["plotRemainder"]) or p["plotRemainder"] >= _FARM_STEP):
+        return False
+    if "overheadMountain" in p and not isinstance(p["overheadMountain"], bool):
+        return False
+    if "spiritInfused" in p and not isinstance(p["spiritInfused"], bool):
+        return False
+    if "x" in p and not _is_json_int(p["x"]):
+        return False
+    if "y" in p and not _is_json_int(p["y"]):
+        return False
+    if "crop" not in p:
+        return False
+    c = p["crop"]
+    if c is None:
+        return True
+    if not isinstance(c, dict):
+        return False
+    cid = c.get("id")
+    if not isinstance(cid, str) or cid not in _FARM_CROP_GROW_TIME:
+        return False
+    if not _is_json_int(c.get("cycleId")) or int(c["cycleId"]) != int(p["cycleId"]):
+        return False
+    expected_max = _FARM_CROP_GROW_TIME[cid]
+    if not _is_json_int(c.get("maxGrowth")) or int(c["maxGrowth"]) != expected_max:
+        return False
+    growth = c.get("growth")
+    if not _is_strict_nonneg_num(growth) or growth > expected_max:
+        return False
+    excess_wet = c.get("excessWet")
+    if not _is_strict_nonneg_num(excess_wet) or not _is_strict_nonneg_num(c.get("dryStress")):
+        return False
+    cq = c.get("quality")
+    if not isinstance(cq, str) or cq not in _VALID_FARM_GRADES:
+        return False
+    expected_stage = (
+        "ripe" if growth >= expected_max
+        else ("growing" if cid != "lingzhi" else ("drying" if growth >= _FARM_LINGZHI_ESTABLISH else "establishing"))
+    )
+    if c.get("stage") != expected_stage:
+        return False
+    return excess_wet == 0 or (cid == "lingzhi" and growth >= _FARM_LINGZHI_ESTABLISH)
+
+
+def _is_valid_farming_section(farm) -> bool:
+    """v3.4.0 Schema v5 深层校验 farming 灵泉耕作段（与 js/farming.js validateFarmState 100% 对齐）"""
+    if farm is None:
+        return True
+    if not isinstance(farm, dict) or not _is_safe_json_subtree(farm):
+        return False
+    if not _is_json_int(farm.get("version")) or int(farm["version"]) != 1:
+        return False
+    plots = farm.get("plots")
+    if not isinstance(plots, dict):
+        return False
+    acc = farm.get("accumulator")
+    if not _is_strict_nonneg_num(acc) or acc >= _FARM_STEP:
+        return False
+    if not _is_strict_nonneg_int(farm.get("ticks")):
+        return False
+    if not isinstance(farm.get("tutorialPlanted"), bool):
+        return False
+    if "sluiceTarget" not in farm:
+        return False
+    sluice_target = farm["sluiceTarget"]
+    if sluice_target is not None and not _is_valid_farm_row(sluice_target):
+        return False
+    drained_rows = farm.get("drainedRows")
+    if not isinstance(drained_rows, list):
+        return False
+    for r in drained_rows:
+        if not _is_valid_farm_row(r):
+            return False
+        if sluice_target is not None and (isinstance(r, str) == isinstance(sluice_target, str)) and r == sluice_target:
+            return False
+    if not isinstance(farm.get("autoDrain"), bool) or not isinstance(farm.get("timerUnlocked"), bool):
+        return False
+    if "pendingSwitch" not in farm:
+        return False
+    timer = farm["pendingSwitch"]
+    if timer is not None:
+        if not farm["timerUnlocked"] or not isinstance(timer, dict):
+            return False
+        if not _is_strict_pos_int(timer.get("ticks")) or not isinstance(timer.get("drain"), bool):
+            return False
+        if "rowId" not in timer:
+            return False
+        if timer["rowId"] is None:
+            if timer["drain"]:
+                return False
+        elif not _is_valid_farm_row(timer["rowId"]):
+            return False
+    weather = farm.get("weather")
+    if not isinstance(weather, dict):
+        return False
+    wid = weather.get("id")
+    if not isinstance(wid, str) or len(wid) == 0:
+        return False
+    if "rain" in weather and weather["rain"] is not None:
+        if not _is_strict_nonneg_num(weather["rain"]) or weather["rain"] > 1:
+            return False
+    for wv in weather.values():
+        if not (isinstance(wv, (str, bool)) or _is_strict_finite_num(wv)):
+            return False
+    if "weatherTimer" not in farm:
+        return False
+    if farm["weatherTimer"] is not None and not _is_strict_nonneg_num(farm["weatherTimer"]):
+        return False
+    for key, p in plots.items():
+        if not isinstance(key, str) or len(key) == 0 or len(key) > 120 or key in _FARM_OBJECT_PROTO_KEYS:
+            return False
+        if not _is_valid_farm_plot(p):
+            return False
+    return True
+
+
+def _is_valid_eco_id(v) -> bool:
+    return isinstance(v, str) and 0 < len(v) <= 160
+
+
+def _is_valid_eco_day(n) -> bool:
+    return _is_strict_pos_int(n) and int(n) <= 1_000_000
+
+
+def _is_valid_eco_item(v) -> bool:
+    return _is_valid_eco_id(v) and v in _VALID_NON_CURRENCY_ITEMS
+
+
+def _is_valid_eco_grade(v) -> bool:
+    return isinstance(v, str) and v in _FARM_ECO_PREMIUM
+
+
+def _is_valid_eco_batch(b) -> bool:
+    if not isinstance(b, dict):
+        return False
+    if (
+        not _is_valid_eco_item(b.get("itemId"))
+        or not _is_strict_pos_int(b.get("quantity"))
+        or not _is_valid_eco_id(b.get("batchId"))
+        or not _is_valid_eco_grade(b.get("quality"))
+    ):
+        return False
+    src = b.get("source")
+    if not isinstance(src, str) or src not in _VALID_FARM_ECO_SOURCES:
+        return False
+    if src == "farm" and b["itemId"] not in _FARM_CROP_GROW_TIME:
+        return False
+    if src == "crafted" and b["itemId"] not in _VALID_RECIPE_OUTPUT_ITEMS:
+        return False
+    hd = b.get("harvestedDay")
+    if src == "legacy":
+        return _is_json_int(hd) and int(hd) == 0 and b["quality"] == "normal"
+    return _is_valid_eco_day(hd)
+
+
+def _is_valid_eco_selection(line) -> bool:
+    if not isinstance(line, dict):
+        return False
+    if not _is_valid_eco_item(line.get("itemId")) or not _is_strict_pos_int(line.get("quantity")):
+        return False
+    if line.get("quality") is not None and not _is_valid_eco_grade(line["quality"]):
+        return False
+    if line.get("batchId") is not None and not _is_valid_eco_id(line["batchId"]):
+        return False
+    return True
+
+
+def _is_valid_eco_offer(o, day: int) -> bool:
+    if not isinstance(o, dict):
+        return False
+    okey = o.get("key")
+    if not _is_valid_eco_id(okey) or okey not in _FARM_ECO_ORDERS:
+        return False
+    spec = _FARM_ECO_ORDERS[okey]
+    if not _is_json_int(o.get("day")) or int(o["day"]) != day:
+        return False
+    if o.get("id") != f"qingyun:{day}:{okey}":
+        return False
+    if o.get("itemId") != spec["itemId"]:
+        return False
+    if not _is_json_int(o.get("quantity")) or int(o["quantity"]) != spec["quantity"]:
+        return False
+    if not _is_json_int(o.get("payout")) or int(o["payout"]) != spec["payout"]:
+        return False
+    if o.get("title") != spec["title"]:
+        return False
+    expected_source = "crafted" if spec["recipeId"] is not None else "farm"
+    if o.get("source") != expected_source:
+        return False
+    if spec["recipeId"] is None:
+        if "recipeId" in o:
+            return False
+    elif o.get("recipeId") != spec["recipeId"]:
+        return False
+    if o.get("minQuality") != spec["minQuality"]:
+        return False
+    if (
+        not _is_strict_nonneg_int(o.get("seedCost"))
+        or not _is_strict_nonneg_int(o.get("otherCost"))
+        or not _is_strict_nonneg_int(o.get("retainedFood"))
+    ):
+        return False
+    if not _is_json_int(o.get("netProfit")) or int(o["netProfit"]) != spec["payout"] - int(o["seedCost"]) - int(o["otherCost"]):
+        return False
+    status = o.get("status")
+    if not isinstance(status, str) or status not in _VALID_FARM_ECO_OFFER_STATUSES:
+        return False
+    tut = o.get("tutorial")
+    if not isinstance(tut, bool):
+        return False
+    if tut and (day != 1 or okey != "cook"):
+        return False
+    if "deadline" not in o:
+        return False
+    dl = o["deadline"]
+    if dl is None:
+        return tut and ("deadlineDay" in o and o["deadlineDay"] is None) and ("deadlineHour" in o and o["deadlineHour"] is None)
+    if not _is_strict_finite_num(dl):
+        return False
+    d_day = o.get("deadlineDay")
+    d_hour = o.get("deadlineHour")
+    if not _is_valid_eco_day(d_day) or not _is_strict_finite_num(d_hour):
+        return False
+    if int(d_day) != math.floor(dl / 24) + 1:
+        return False
+    if d_hour != (dl % 24):
+        return False
+    if tut:
+        return dl >= 18
+    return dl == (day - 1) * 24 + 18
+
+
+def _is_valid_eco_shipment(s, day: int) -> bool:
+    if day == 0:
+        return s is None
+    if not isinstance(s, dict):
+        return False
+    if not _is_json_int(s.get("day")) or int(s["day"]) != day:
+        return False
+    items = s.get("items")
+    if not isinstance(items, list):
+        return False
+    base = 0
+    bonus = 0
+    for line in items:
+        if not _is_valid_eco_selection(line):
+            return False
+        q = line.get("quality")
+        if not _is_valid_eco_grade(q) or not _is_strict_pos_int(line.get("unitPrice")):
+            return False
+        qty = int(line["quantity"])
+        unit_p = int(line["unitPrice"])
+        exp_base = unit_p * qty
+        if not _is_strict_finite_num(line.get("baseCredits")) or line["baseCredits"] != exp_base:
+            return False
+        scaled = exp_base * _FARM_ECO_PREMIUM[q] + 50
+        exp_total = (scaled // 100) if scaled <= _MAX_SAFE_INT else math.floor((float(exp_base) * _FARM_ECO_PREMIUM[q] + 50.0) / 100.0)
+        if not _is_strict_finite_num(line.get("total")) or line["total"] != exp_total:
+            return False
+        exp_bonus = exp_total - exp_base
+        if not _is_strict_finite_num(line.get("qualityBonus")) or line["qualityBonus"] != exp_bonus:
+            return False
+        base += exp_base
+        bonus += exp_bonus
+    if not _is_strict_nonneg_int(s.get("total")):
+        return False
+    if not _is_strict_finite_num(s.get("baseCredits")) or not _is_strict_finite_num(s.get("qualityBonus")):
+        return False
+    return s["baseCredits"] == base and s["qualityBonus"] == bonus and int(s["total"]) == base + bonus
+
+
+def _is_valid_farm_economy_section(eco) -> bool:
+    """v3.4.0 Schema v5 深层校验 farmEconomy 青云农产商贸段（与 js/farmEconomy.js validateEconomyState 100% 对齐）"""
+    if eco is None:
+        return True
+    if not isinstance(eco, dict) or not _is_safe_json_subtree(eco):
+        return False
+    if not _is_json_int(eco.get("version")) or int(eco["version"]) != 1:
+        return False
+    if not _is_strict_pos_int(eco.get("nextBatch")):
+        return False
+    ledger = eco.get("ledger")
+    offers = eco.get("offers")
+    shipping_bin = eco.get("shippingBin")
+    if not isinstance(ledger, list) or not isinstance(offers, list) or not isinstance(shipping_bin, list):
+        return False
+    seen_ids = set()
+    totals = {}
+    for b in ledger:
+        if not _is_valid_eco_batch(b) or b["batchId"] in seen_ids:
+            return False
+        seen_ids.add(b["batchId"])
+        n = totals.get(b["itemId"], 0) + int(b["quantity"])
+        if n <= 0 or n > _MAX_SAFE_INT:
+            return False
+        totals[b["itemId"]] = n
+    if "offerDay" not in eco or "acceptedId" not in eco or "lastShippingDay" not in eco or "lastShipment" not in eco:
+        return False
+    raw_offer_day = eco["offerDay"]
+    if not ((_is_json_int(raw_offer_day) and int(raw_offer_day) == 0) or _is_valid_eco_day(raw_offer_day)):
+        return False
+    offer_day = int(raw_offer_day)
+    if len(offers) != (2 if offer_day else 0):
+        return False
+    offer_ids = set()
+    for o in offers:
+        if not _is_valid_eco_offer(o, offer_day):
+            return False
+        offer_ids.add(o["id"])
+    if len(offer_ids) != len(offers):
+        return False
+    accepted_id = eco["acceptedId"]
+    if accepted_id is not None and (not isinstance(accepted_id, str) or accepted_id not in offer_ids):
+        return False
+    for o in offers:
+        st = o["status"]
+        if accepted_id is None:
+            if st not in ("open", "expired"):
+                return False
+        elif o["id"] == accepted_id:
+            if st not in ("accepted", "settled", "expired"):
+                return False
+        elif st != "declined":
+            return False
+    raw_ship_day = eco["lastShippingDay"]
+    if not ((_is_json_int(raw_ship_day) and int(raw_ship_day) == 0) or _is_valid_eco_day(raw_ship_day)):
+        return False
+    ship_day = int(raw_ship_day)
+    for line in shipping_bin:
+        if not _is_valid_eco_selection(line):
+            return False
+    return _is_valid_eco_shipment(eco["lastShipment"], ship_day)
+
+
+def _is_valid_colony_section(raw) -> bool:
+    """v3.4.0 Schema v5 深层校验 colony 宗门划区/工种优先级/心境征召段（与 js/colonyZones.js validateColonyState 100% 对齐）"""
+    if raw is None:
+        return True
+    if not isinstance(raw, dict) or not _is_safe_json_subtree(raw):
+        return False
+    if "colony" in raw:
+        if not isinstance(raw["colony"], dict):
+            return False
+        src = raw["colony"]
+    else:
+        src = raw
+
+    if "v" in src and (not _is_strict_pos_int(src["v"]) or int(src["v"]) > 5):
+        return False
+    if "nextZoneSeq" in src and (not _is_strict_pos_int(src["nextZoneSeq"]) or int(src["nextZoneSeq"]) > 10_000_000):
+        return False
+
+    if "zones" in src:
+        zones = src["zones"]
+        if not isinstance(zones, list) or len(zones) > 64:
+            return False
+        seen_zone_ids = set()
+        total_tiles = 0
+        for z in zones:
+            if not isinstance(z, dict):
+                return False
+            zid = z.get("id")
+            if not isinstance(zid, str) or not zid.strip() or len(zid) > 64 or zid in seen_zone_ids:
+                return False
+            seen_zone_ids.add(zid)
+            zkind = z.get("kind")
+            if not isinstance(zkind, str) or zkind not in _VALID_COLONY_ZONE_KINDS:
+                return False
+            if "name" in z and (not isinstance(z["name"], str) or len(z["name"]) > 64):
+                return False
+            if "createdDay" in z and (not _is_strict_pos_int(z["createdDay"]) or int(z["createdDay"]) > 1_000_000):
+                return False
+            tiles = z.get("tiles")
+            if not isinstance(tiles, list) or len(tiles) > 1024:
+                return False
+            local_seen = set()
+            for tk in tiles:
+                if not isinstance(tk, str):
+                    return False
+                m = _COLONY_TILE_KEY_RE.match(tk)
+                if not m:
+                    return False
+                try:
+                    tx = int(m.group(1))
+                    ty = int(m.group(2))
+                except ValueError:
+                    return False
+                if abs(tx) > 100_000 or abs(ty) > 100_000:
+                    return False
+                local_seen.add(f"{tx},{ty}")
+            total_tiles += len(local_seen)
+            if total_tiles > 4096:
+                return False
+            if zkind == "growing":
+                if "cropId" in z and (not isinstance(z["cropId"], str) or z["cropId"] not in _FARM_CROP_GROW_TIME):
+                    return False
+            elif zkind == "stockpile":
+                if "allowedCategories" in z:
+                    cats = z["allowedCategories"]
+                    if not isinstance(cats, list) or len(cats) > len(_VALID_COLONY_ITEM_CATEGORIES):
+                        return False
+                    for c in cats:
+                        if not isinstance(c, str) or c not in _VALID_COLONY_ITEM_CATEGORIES:
+                            return False
+
+    if "disciples" in src:
+        disciples = src["disciples"]
+        if not isinstance(disciples, dict) or len(disciples) > 128:
+            return False
+        for did, entry in disciples.items():
+            if not isinstance(did, str) or len(did) == 0 or len(did) > 64 or did in _FORBIDDEN_JSON_KEYS:
+                return False
+            if not isinstance(entry, dict):
+                return False
+
+            if "workPriorities" in entry and entry["workPriorities"] is not None:
+                wp = entry["workPriorities"]
+                if not isinstance(wp, dict):
+                    return False
+                for jk, lv in wp.items():
+                    if jk not in _VALID_COLONY_WORK_JOBS or not _is_strict_nonneg_int(lv) or int(lv) > 4:
+                        return False
+
+            if "needs" in entry and entry["needs"] is not None:
+                needs = entry["needs"]
+                if not isinstance(needs, dict):
+                    return False
+                for nk in _COLONY_NEED_KEYS:
+                    if nk in needs:
+                        nv = needs[nk]
+                        if not _is_strict_finite_num(nv) or nv < 0 or nv > 100:
+                            return False
+
+            if "mood" in entry and (not _is_strict_finite_num(entry["mood"]) or entry["mood"] < 0 or entry["mood"] > 100):
+                return False
+            if "drafted" in entry and not isinstance(entry["drafted"], bool):
+                return False
+
+            if "draftOrder" in entry and entry["draftOrder"] is not None:
+                ord_obj = entry["draftOrder"]
+                if not isinstance(ord_obj, dict):
+                    return False
+                ot = ord_obj.get("type")
+                if not isinstance(ot, str) or ot not in _COLONY_DRAFT_ORDER_TYPES:
+                    return False
+                if not _is_strict_finite_num(ord_obj.get("x")) or not _is_strict_finite_num(ord_obj.get("y")):
+                    return False
+                if ot == "attack" and "targetId" in ord_obj and ord_obj["targetId"] is not None:
+                    tid = ord_obj["targetId"]
+                    if not isinstance(tid, str) and not _is_strict_nonneg_int(tid):
+                        return False
+
+            if "inspiration" in entry and entry["inspiration"] is not None:
+                ins = entry["inspiration"]
+                if (
+                    not isinstance(ins, dict)
+                    or not isinstance(ins.get("active"), bool)
+                    or not isinstance(ins.get("id"), str)
+                    or ins["id"] not in _VALID_COLONY_INSPIRATIONS
+                    or not _is_strict_finite_num(ins.get("timer"))
+                    or ins["timer"] < 0
+                    or ins["timer"] > 600
+                ):
+                    return False
+
+            if "mentalState" in entry and entry["mentalState"] is not None:
+                ms = entry["mentalState"]
+                if (
+                    not isinstance(ms, dict)
+                    or not isinstance(ms.get("active"), bool)
+                    or not isinstance(ms.get("id"), str)
+                    or ms["id"] not in _VALID_COLONY_MENTAL_STATES
+                    or not _is_strict_finite_num(ms.get("timer"))
+                    or ms["timer"] < 0
+                    or ms["timer"] > 300
+                ):
+                    return False
+
+            for cd_key in ("inspirationCd", "mentalBreakCd", "catharsisTimer"):
+                if cd_key in entry and (not _is_strict_finite_num(entry[cd_key]) or entry[cd_key] < 0 or entry[cd_key] > 3600):
+                    return False
+
+            if "thoughts" in entry:
+                thoughts = entry["thoughts"]
+                if not isinstance(thoughts, list) or len(thoughts) > 24:
+                    return False
+                for th in thoughts:
+                    if not isinstance(th, dict) or not isinstance(th.get("label"), str) or not _is_strict_finite_num(th.get("delta")):
+                        return False
+
+    return True
+
+
 def _is_valid_modified_tiles(mt) -> bool:
     if isinstance(mt, list):
         for row in mt:
@@ -1576,7 +2181,7 @@ def _validate_lingshu_save(obj):
     if not isinstance(obj, dict):
         return False, "存档根结构无效（必须为对象）"
 
-    # P0-01 拒绝不受支持的高版本或非法 schemaVersion（仅允许 1..4 整数）
+    # P0-01 拒绝不受支持的高版本或非法 schemaVersion（仅允许 1..5 整数）
     if "schemaVersion" in obj and obj["schemaVersion"] is not None:
         sv = obj["schemaVersion"]
         if not _is_json_int(sv) or int(sv) < 1 or int(sv) > _MAX_SCHEMA_VERSION:
@@ -1661,6 +2266,12 @@ def _validate_lingshu_save(obj):
         return False, "开局补给箱存档段结构或数值无效 (starterCrates)"
     if "expeditions" in obj and not _is_valid_expeditions_section(obj["expeditions"]):
         return False, "上古肉鸽秘境存档段结构或数值无效 (expeditions)"
+    if "farming" in obj and not _is_valid_farming_section(obj["farming"]):
+        return False, "灵泉耕作与水利存档段结构或数值无效 (farming)"
+    if "farmEconomy" in obj and not _is_valid_farm_economy_section(obj["farmEconomy"]):
+        return False, "青云农产商贸存档段结构或数值无效 (farmEconomy)"
+    if "colony" in obj and not _is_valid_colony_section(obj["colony"]):
+        return False, "宗门划区与心境征召存档段结构或数值无效 (colony)"
 
     return True, ""
 
@@ -2022,7 +2633,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.3.1",
+                "version": "3.4.0",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "vendorJsCount": len(VENDOR_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,

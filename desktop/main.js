@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.3.1
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.4.0
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 41 个前端 ES Module 与本地离线 PixiJS v8 WebGL2 运行时（js/vendor/pixi.min.mjs），无需 Python 运行时。
+ * - 100% 兼容全部 45 个前端 ES Module 与本地离线 PixiJS v8 WebGL2 运行时（js/vendor/pixi.min.mjs），无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
  * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 41;
+const CORE_JS_MODULE_COUNT = 45;
 const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
@@ -330,6 +330,91 @@ const VALID_RIFT_BLESSINGS = new Set([
   'dash_mine', 'frost_ring', 'gale_fury', 'treasure_magnet',
 ]);
 const CELL_KEY_RE = /^(\d+),(\d+)$/;
+
+// v3.4.0 Schema v5：farming / farmEconomy / colony 三端同源白名单常量
+const FARM_STEP = 0.5;
+const FARM_WET_THRESHOLD = 0.45;
+const FARM_LINGZHI_ESTABLISH = 12;
+const VALID_FARM_GRADES = new Set(['normal', 'silver', 'gold']);
+const FARM_CROP_GROW_TIME = Object.freeze({
+  rice: 24,
+  lingzhi: 24,
+  cyberwheat: 42,
+  icelotus: 52,
+  bloodginseng: 64,
+  peach_fruit: 68,
+  star_flower: 74,
+  quantum_shroom: 62,
+});
+const FARM_OBJECT_PROTO_KEYS = new Set(Object.getOwnPropertyNames(Object.prototype));
+const FARM_ECO_PREMIUM = Object.freeze({ normal: 100, silver: 135, gold: 175 });
+const VALID_FARM_ECO_SOURCES = new Set(['farm', 'crafted', 'market', 'legacy']);
+const VALID_FARM_ECO_OFFER_STATUSES = new Set(['open', 'accepted', 'declined', 'expired', 'settled']);
+const VALID_NON_CURRENCY_ITEMS = new Set([
+  'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'bandage', 'battery',
+  'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon',
+  'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye',
+  'bionic_portable_furnace', 'bionic_stealth_dampener', 'bloodginseng', 'bone_splint',
+  'boss_talisman', 'chip', 'circuit_board', 'coal', 'copper', 'copper_ore',
+  'copper_wire', 'cyber_noodles', 'cyberwheat', 'dragon_koi', 'dragon_pill',
+  'dragon_scale', 'dried_lingzhi', 'fertilizer', 'festival_cake', 'fish',
+  'formation_patch_box', 'guardian_essence', 'hemostatic_bandage', 'iced_americano_qi',
+  'icelotus', 'iron', 'iron_ore', 'jade_incense', 'lingzhi', 'meat', 'mech_core',
+  'mech_repair_kit', 'meridian_salve', 'mod_accel_barrel', 'mod_ext_mag',
+  'mod_qi_tassel', 'mod_rune_scope', 'mod_silencer', 'mountain_charm', 'orbital_lance',
+  'peach_elixir', 'peach_fruit', 'pill_foundation', 'pill_nine_turn', 'pill_qi',
+  'pill_sanity', 'power_cell', 'quantum_shroom', 'quantum_stew', 'ration',
+  'realm_core', 'resonance_core', 'rice', 'rocket_module', 'scrap', 'scroll_fireball',
+  'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain',
+  'scroll_sword_rain', 'seed_bloodginseng', 'seed_cyberwheat', 'seed_icelotus',
+  'seed_lingzhi', 'seed_peach', 'seed_quantumshroom', 'seed_rice', 'seed_starflower',
+  'servo_motor', 'shield_core', 'ship_hull', 'siege_kit', 'sky_lantern',
+  'spirit_jerky', 'spirit_meal', 'spirit_ore', 'spirit_stone', 'spirit_wine',
+  'star_cake', 'star_flower', 'star_tea', 'steel_bearing', 'stone', 'tranq_dart',
+  'veh_armor', 'veh_cargo', 'veh_chassis', 'veh_engine', 'veh_turret',
+  'vein_microchip', 'void_crystal', 'void_pearl', 'void_tonic', 'war_gear',
+  'warp_engine', 'wood',
+]);
+const VALID_RECIPE_OUTPUT_ITEMS = new Set([
+  'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'bandage', 'battery',
+  'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon',
+  'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye',
+  'bionic_portable_furnace', 'bionic_stealth_dampener', 'bone_splint', 'boss_talisman',
+  'chip', 'circuit_board', 'copper', 'copper_wire', 'cyber_noodles', 'dragon_pill',
+  'dried_lingzhi', 'fertilizer', 'formation_patch_box', 'hemostatic_bandage',
+  'iced_americano_qi', 'iron', 'jade_incense', 'mech_core', 'mech_repair_kit',
+  'meridian_salve', 'mod_accel_barrel', 'mod_ext_mag', 'mod_qi_tassel',
+  'mod_rune_scope', 'mod_silencer', 'mountain_charm', 'orbital_lance', 'peach_elixir',
+  'pill_foundation', 'pill_nine_turn', 'pill_qi', 'pill_sanity', 'power_cell',
+  'quantum_stew', 'resonance_core', 'rocket_module', 'science', 'scroll_fireball',
+  'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain',
+  'scroll_sword_rain', 'seed_peach', 'seed_quantumshroom', 'seed_starflower',
+  'servo_motor', 'shield_core', 'ship_hull', 'siege_kit', 'spirit_jerky',
+  'spirit_meal', 'spirit_stone', 'spirit_wine', 'star_cake', 'star_tea',
+  'steel_bearing', 'tranq_dart', 'veh_armor', 'veh_cargo', 'veh_chassis',
+  'veh_engine', 'veh_turret', 'vein_microchip', 'void_crystal', 'void_tonic',
+  'war_gear', 'warp_engine',
+]);
+const FARM_ECO_ORDERS = Object.freeze({
+  cook: Object.freeze({ title: '食堂·鲜灵稻', itemId: 'rice', quantity: 4, payout: 120 }),
+  alchemy: Object.freeze({ title: '丹房·上品九叶芝', itemId: 'lingzhi', quantity: 3, payout: 210, minQuality: 'silver' }),
+  kitchen: Object.freeze({ title: '行商·灵米仙膳', itemId: 'spirit_meal', quantity: 4, payout: 240, recipeId: 'cook_meal' }),
+  bakery: Object.freeze({ title: '茶楼·仙桃桂花糕', itemId: 'star_cake', quantity: 2, payout: 280, recipeId: 'cook_star_cake' }),
+  brewery: Object.freeze({ title: '酒坊·青云灵酒', itemId: 'spirit_wine', quantity: 2, payout: 240, recipeId: 'brew_spirit_wine' }),
+  drying: Object.freeze({ title: '药铺·金纹干芝', itemId: 'dried_lingzhi', quantity: 2, payout: 320, recipeId: 'craft_dried_lingzhi' }),
+  canteen: Object.freeze({ title: '驿站·灵能泡面', itemId: 'cyber_noodles', quantity: 4, payout: 280, recipeId: 'cook_cyber_noodles' }),
+});
+const VALID_COLONY_ZONE_KINDS = new Set(['growing', 'stockpile', 'home', 'harvest_mine']);
+const VALID_COLONY_WORK_JOBS = new Set(['guard', 'doctor', 'farm', 'build', 'mine', 'chop', 'craft', 'haul']);
+const VALID_COLONY_ITEM_CATEGORIES = new Set([
+  'weapon_tool', 'seed_crop', 'consumable', 'ore_material',
+  'industry_war', 'scroll_talisman', 'bionic_vehicle', 'relic_special',
+]);
+const VALID_COLONY_INSPIRATIONS = new Set(['craft_inspiration', 'combat_inspiration']);
+const VALID_COLONY_MENTAL_STATES = new Set(['irritable_wander']);
+const COLONY_NEED_KEYS = Object.freeze(['hunger', 'rest', 'recreation', 'comfort']);
+const COLONY_DRAFT_ORDER_TYPES = new Set(['hold', 'move', 'attack']);
+const COLONY_TILE_KEY_RE = /^(-?\d+),(-?\d+)$/;
 
 function isSafeJsonSubtree(val, depth = 0) {
   if (depth > 16) return false;
@@ -1250,6 +1335,412 @@ function isValidExpeditionsSection(exp) {
   return true;
 }
 
+function isStrictPosInt(v) {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+}
+
+function isValidFarmRow(r) {
+  return (typeof r === 'number' && Number.isSafeInteger(r)) || (typeof r === 'string' && r.length > 0 && r.length <= 80);
+}
+
+function isValidFarmPlot(p) {
+  if (
+    !isPlainObject(p) ||
+    p.tilled !== true ||
+    !isValidFarmRow(p.rowId) ||
+    !isStrictPosInt(p.cycleId) ||
+    !isStrictNonNegNumber(p.moisture) ||
+    p.moisture > 1 ||
+    p.watered !== (p.moisture >= FARM_WET_THRESHOLD) ||
+    typeof p.draining !== 'boolean' ||
+    typeof p.soilQuality !== 'string' ||
+    !VALID_FARM_GRADES.has(p.soilQuality) ||
+    (p.plotRemainder !== undefined && (!isStrictNonNegNumber(p.plotRemainder) || p.plotRemainder >= FARM_STEP)) ||
+    (p.overheadMountain !== undefined && typeof p.overheadMountain !== 'boolean') ||
+    (p.spiritInfused !== undefined && typeof p.spiritInfused !== 'boolean') ||
+    (p.x !== undefined && (typeof p.x !== 'number' || !Number.isSafeInteger(p.x))) ||
+    (p.y !== undefined && (typeof p.y !== 'number' || !Number.isSafeInteger(p.y)))
+  ) {
+    return false;
+  }
+  const c = p.crop;
+  if (c === null) return true;
+  if (!isPlainObject(c) || typeof c.id !== 'string' || !Object.prototype.hasOwnProperty.call(FARM_CROP_GROW_TIME, c.id)) {
+    return false;
+  }
+  const expectedMax = FARM_CROP_GROW_TIME[c.id];
+  if (
+    c.cycleId !== p.cycleId ||
+    c.maxGrowth !== expectedMax ||
+    !isStrictNonNegNumber(c.growth) ||
+    c.growth > c.maxGrowth ||
+    !isStrictNonNegNumber(c.excessWet) ||
+    !isStrictNonNegNumber(c.dryStress) ||
+    typeof c.quality !== 'string' ||
+    !VALID_FARM_GRADES.has(c.quality)
+  ) {
+    return false;
+  }
+  const expectedStage = c.growth >= c.maxGrowth
+    ? 'ripe'
+    : (c.id !== 'lingzhi' ? 'growing' : (c.growth >= FARM_LINGZHI_ESTABLISH ? 'drying' : 'establishing'));
+  if (c.stage !== expectedStage) return false;
+  return c.excessWet === 0 || (c.id === 'lingzhi' && c.growth >= FARM_LINGZHI_ESTABLISH);
+}
+
+/**
+ * v3.4.0 Schema v5 深层校验 farming 灵泉耕作段（与 js/farming.js validateFarmState 100% 对齐）
+ */
+function isValidFarmingSection(farm) {
+  if (farm === undefined || farm === null) return true;
+  if (!isPlainObject(farm) || !isSafeJsonSubtree(farm)) return false;
+  if (
+    farm.version !== 1 ||
+    !isPlainObject(farm.plots) ||
+    !isStrictNonNegNumber(farm.accumulator) ||
+    farm.accumulator >= FARM_STEP ||
+    !isStrictNonNegInt(farm.ticks) ||
+    typeof farm.tutorialPlanted !== 'boolean'
+  ) {
+    return false;
+  }
+  const { sluiceTarget, drainedRows, pendingSwitch: timer, weather } = farm;
+  if (
+    (sluiceTarget !== null && !isValidFarmRow(sluiceTarget)) ||
+    !Array.isArray(drainedRows) ||
+    !drainedRows.every(isValidFarmRow) ||
+    drainedRows.includes(sluiceTarget) ||
+    typeof farm.autoDrain !== 'boolean' ||
+    typeof farm.timerUnlocked !== 'boolean' ||
+    (timer !== null && (
+      !farm.timerUnlocked ||
+      !isPlainObject(timer) ||
+      !isStrictPosInt(timer.ticks) ||
+      typeof timer.drain !== 'boolean' ||
+      (timer.rowId === null ? timer.drain : !isValidFarmRow(timer.rowId))
+    ))
+  ) {
+    return false;
+  }
+  if (
+    !isPlainObject(weather) ||
+    typeof weather.id !== 'string' ||
+    !weather.id.length ||
+    (weather.rain != null && (!isStrictNonNegNumber(weather.rain) || weather.rain > 1)) ||
+    !Object.values(weather).every(v => typeof v === 'string' || typeof v === 'boolean' || isStrictFiniteNumber(v)) ||
+    (farm.weatherTimer !== null && !isStrictNonNegNumber(farm.weatherTimer))
+  ) {
+    return false;
+  }
+  for (const [key, p] of Object.entries(farm.plots)) {
+    if (!key || key.length > 120 || FARM_OBJECT_PROTO_KEYS.has(key) || !isValidFarmPlot(p)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidEcoId(v) {
+  return typeof v === 'string' && v.length > 0 && v.length <= 160;
+}
+
+function isValidEcoDay(n) {
+  return isStrictPosInt(n) && n <= 1000000;
+}
+
+function isValidEcoItem(v) {
+  return isValidEcoId(v) && VALID_NON_CURRENCY_ITEMS.has(v);
+}
+
+function isValidEcoGrade(v) {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(FARM_ECO_PREMIUM, v);
+}
+
+function isValidEcoBatch(b) {
+  if (
+    !isPlainObject(b) ||
+    !isValidEcoItem(b.itemId) ||
+    !isStrictPosInt(b.quantity) ||
+    !isValidEcoId(b.batchId) ||
+    !isValidEcoGrade(b.quality) ||
+    typeof b.source !== 'string' ||
+    !VALID_FARM_ECO_SOURCES.has(b.source)
+  ) {
+    return false;
+  }
+  if (b.source === 'farm' && !Object.prototype.hasOwnProperty.call(FARM_CROP_GROW_TIME, b.itemId)) return false;
+  if (b.source === 'crafted' && !VALID_RECIPE_OUTPUT_ITEMS.has(b.itemId)) return false;
+  return b.source === 'legacy'
+    ? (b.harvestedDay === 0 && b.quality === 'normal')
+    : isValidEcoDay(b.harvestedDay);
+}
+
+function isValidEcoSelection(line) {
+  return (
+    isPlainObject(line) &&
+    isValidEcoItem(line.itemId) &&
+    isStrictPosInt(line.quantity) &&
+    (line.quality == null || isValidEcoGrade(line.quality)) &&
+    (line.batchId == null || isValidEcoId(line.batchId))
+  );
+}
+
+function isValidEcoOffer(o, day) {
+  if (!isPlainObject(o) || !isValidEcoId(o.key) || !Object.prototype.hasOwnProperty.call(FARM_ECO_ORDERS, o.key)) {
+    return false;
+  }
+  const spec = FARM_ECO_ORDERS[o.key];
+  if (
+    o.day !== day ||
+    o.id !== 'qingyun:' + day + ':' + o.key ||
+    o.itemId !== spec.itemId ||
+    o.quantity !== spec.quantity ||
+    o.payout !== spec.payout ||
+    o.title !== spec.title ||
+    o.source !== (spec.recipeId ? 'crafted' : 'farm') ||
+    o.recipeId !== spec.recipeId ||
+    o.minQuality !== (spec.minQuality ?? 'normal') ||
+    !isStrictNonNegInt(o.seedCost) ||
+    !isStrictNonNegInt(o.otherCost) ||
+    o.netProfit !== o.payout - o.seedCost - o.otherCost ||
+    !isStrictNonNegInt(o.retainedFood) ||
+    typeof o.status !== 'string' ||
+    !VALID_FARM_ECO_OFFER_STATUSES.has(o.status) ||
+    typeof o.tutorial !== 'boolean' ||
+    (o.tutorial && (o.day !== 1 || o.key !== 'cook'))
+  ) {
+    return false;
+  }
+  if (o.deadline === null) {
+    return o.tutorial && o.deadlineDay === null && o.deadlineHour === null;
+  }
+  return (
+    isStrictFiniteNumber(o.deadline) &&
+    isValidEcoDay(o.deadlineDay) &&
+    o.deadlineDay === Math.floor(o.deadline / 24) + 1 &&
+    o.deadlineHour === o.deadline % 24 &&
+    (o.tutorial ? o.deadline >= 18 : o.deadline === (day - 1) * 24 + 18)
+  );
+}
+
+function isValidEcoShipment(s, day) {
+  if (!day) return s === null;
+  if (!isPlainObject(s) || s.day !== day || !Array.isArray(s.items)) return false;
+  let base = 0;
+  let bonus = 0;
+  for (const line of s.items) {
+    if (
+      !isValidEcoSelection(line) ||
+      !isValidEcoGrade(line.quality) ||
+      !isStrictPosInt(line.unitPrice) ||
+      line.baseCredits !== line.unitPrice * line.quantity ||
+      line.total !== Math.floor((line.baseCredits * FARM_ECO_PREMIUM[line.quality] + 50) / 100) ||
+      line.qualityBonus !== line.total - line.baseCredits
+    ) {
+      return false;
+    }
+    base += line.baseCredits;
+    bonus += line.qualityBonus;
+  }
+  return isStrictNonNegInt(s.total) && s.baseCredits === base && s.qualityBonus === bonus && s.total === base + bonus;
+}
+
+/**
+ * v3.4.0 Schema v5 深层校验 farmEconomy 青云农产商贸段（与 js/farmEconomy.js validateEconomyState 100% 对齐）
+ */
+function isValidFarmEconomySection(eco) {
+  if (eco === undefined || eco === null) return true;
+  if (!isPlainObject(eco) || !isSafeJsonSubtree(eco)) return false;
+  if (
+    eco.version !== 1 ||
+    !isStrictPosInt(eco.nextBatch) ||
+    !Array.isArray(eco.ledger) ||
+    !Array.isArray(eco.offers) ||
+    !Array.isArray(eco.shippingBin)
+  ) {
+    return false;
+  }
+  const ids = new Set();
+  const totals = new Map();
+  for (const b of eco.ledger) {
+    if (!isValidEcoBatch(b) || ids.has(b.batchId)) return false;
+    ids.add(b.batchId);
+    const n = (totals.get(b.itemId) ?? 0) + b.quantity;
+    if (!isStrictPosInt(n)) return false;
+    totals.set(b.itemId, n);
+  }
+  const { offers, offerDay, acceptedId, lastShippingDay } = eco;
+  if (
+    !(offerDay === 0 || isValidEcoDay(offerDay)) ||
+    offers.length !== (offerDay ? 2 : 0) ||
+    !offers.every(o => isValidEcoOffer(o, offerDay)) ||
+    new Set(offers.map(o => o.id)).size !== offers.length ||
+    (acceptedId !== null && !offers.some(o => o.id === acceptedId)) ||
+    offers.some(o => (
+      acceptedId === null
+        ? (o.status !== 'open' && o.status !== 'expired')
+        : (o.id === acceptedId
+          ? (o.status !== 'accepted' && o.status !== 'settled' && o.status !== 'expired')
+          : o.status !== 'declined')
+    ))
+  ) {
+    return false;
+  }
+  if (
+    !(lastShippingDay === 0 || isValidEcoDay(lastShippingDay)) ||
+    !eco.shippingBin.every(isValidEcoSelection) ||
+    !isValidEcoShipment(eco.lastShipment, lastShippingDay)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * v3.4.0 Schema v5 深层校验 colony 宗门划区/工种优先级/心境征召段（与 js/colonyZones.js validateColonyState 100% 对齐）
+ */
+function isValidColonySection(raw) {
+  if (raw === undefined || raw === null) return true;
+  if (!isPlainObject(raw) || !isSafeJsonSubtree(raw)) return false;
+
+  let src = raw;
+  if (raw.colony !== undefined) {
+    if (!isPlainObject(raw.colony)) return false;
+    src = raw.colony;
+  }
+
+  if (src.v !== undefined && (!isStrictPosInt(src.v) || src.v > 5)) return false;
+  if (src.nextZoneSeq !== undefined && (!isStrictPosInt(src.nextZoneSeq) || src.nextZoneSeq > 1e7)) return false;
+
+  if (src.zones !== undefined) {
+    if (!Array.isArray(src.zones) || src.zones.length > 64) return false;
+    const seenZoneIds = new Set();
+    let totalTiles = 0;
+    for (const z of src.zones) {
+      if (!isPlainObject(z)) return false;
+      if (typeof z.id !== 'string' || !z.id.trim() || z.id.length > 64 || seenZoneIds.has(z.id)) return false;
+      seenZoneIds.add(z.id);
+      if (typeof z.kind !== 'string' || !VALID_COLONY_ZONE_KINDS.has(z.kind)) return false;
+      if (z.name !== undefined && (typeof z.name !== 'string' || z.name.length > 64)) return false;
+      if (z.createdDay !== undefined && (!isStrictPosInt(z.createdDay) || z.createdDay > 1e6)) return false;
+      if (!Array.isArray(z.tiles) || z.tiles.length > 1024) return false;
+      const localSeen = new Set();
+      for (const tk of z.tiles) {
+        if (typeof tk !== 'string') return false;
+        const m = COLONY_TILE_KEY_RE.exec(tk);
+        if (!m) return false;
+        const tx = Number(m[1]);
+        const ty = Number(m[2]);
+        if (!Number.isSafeInteger(tx) || !Number.isSafeInteger(ty) || Math.abs(tx) > 100000 || Math.abs(ty) > 100000) {
+          return false;
+        }
+        localSeen.add(`${tx},${ty}`);
+      }
+      totalTiles += localSeen.size;
+      if (totalTiles > 4096) return false;
+      if (z.kind === 'growing') {
+        if (z.cropId !== undefined && (typeof z.cropId !== 'string' || !Object.prototype.hasOwnProperty.call(FARM_CROP_GROW_TIME, z.cropId))) {
+          return false;
+        }
+      } else if (z.kind === 'stockpile') {
+        if (z.allowedCategories !== undefined) {
+          if (!Array.isArray(z.allowedCategories) || z.allowedCategories.length > VALID_COLONY_ITEM_CATEGORIES.size) {
+            return false;
+          }
+          for (const c of z.allowedCategories) {
+            if (typeof c !== 'string' || !VALID_COLONY_ITEM_CATEGORIES.has(c)) return false;
+          }
+        }
+      }
+    }
+  }
+
+  if (src.disciples !== undefined) {
+    if (!isPlainObject(src.disciples)) return false;
+    const dKeys = Object.keys(src.disciples);
+    if (dKeys.length > 128) return false;
+    for (const did of dKeys) {
+      if (!did || did.length > 64 || FORBIDDEN_JSON_KEYS.has(did)) return false;
+      const entry = src.disciples[did];
+      if (!isPlainObject(entry)) return false;
+
+      if (entry.workPriorities !== undefined && entry.workPriorities !== null) {
+        if (!isPlainObject(entry.workPriorities)) return false;
+        for (const [jk, lv] of Object.entries(entry.workPriorities)) {
+          if (!VALID_COLONY_WORK_JOBS.has(jk) || !isStrictNonNegInt(lv) || lv > 4) return false;
+        }
+      }
+
+      if (entry.needs !== undefined && entry.needs !== null) {
+        if (!isPlainObject(entry.needs)) return false;
+        for (const nk of COLONY_NEED_KEYS) {
+          if (entry.needs[nk] !== undefined) {
+            const nv = entry.needs[nk];
+            if (!isStrictFiniteNumber(nv) || nv < 0 || nv > 100) return false;
+          }
+        }
+      }
+
+      if (entry.mood !== undefined && (!isStrictFiniteNumber(entry.mood) || entry.mood < 0 || entry.mood > 100)) return false;
+      if (entry.drafted !== undefined && typeof entry.drafted !== 'boolean') return false;
+
+      if (entry.draftOrder !== undefined && entry.draftOrder !== null) {
+        const ord = entry.draftOrder;
+        if (!isPlainObject(ord) || typeof ord.type !== 'string' || !COLONY_DRAFT_ORDER_TYPES.has(ord.type)) return false;
+        if (!isStrictFiniteNumber(ord.x) || !isStrictFiniteNumber(ord.y)) return false;
+        if (ord.type === 'attack' && ord.targetId !== undefined && ord.targetId !== null) {
+          if (typeof ord.targetId !== 'string' && !isStrictNonNegInt(ord.targetId)) return false;
+        }
+      }
+
+      if (entry.inspiration !== undefined && entry.inspiration !== null) {
+        const ins = entry.inspiration;
+        if (
+          !isPlainObject(ins) ||
+          typeof ins.active !== 'boolean' ||
+          typeof ins.id !== 'string' ||
+          !VALID_COLONY_INSPIRATIONS.has(ins.id) ||
+          !isStrictFiniteNumber(ins.timer) ||
+          ins.timer < 0 ||
+          ins.timer > 600
+        ) {
+          return false;
+        }
+      }
+
+      if (entry.mentalState !== undefined && entry.mentalState !== null) {
+        const ms = entry.mentalState;
+        if (
+          !isPlainObject(ms) ||
+          typeof ms.active !== 'boolean' ||
+          typeof ms.id !== 'string' ||
+          !VALID_COLONY_MENTAL_STATES.has(ms.id) ||
+          !isStrictFiniteNumber(ms.timer) ||
+          ms.timer < 0 ||
+          ms.timer > 300
+        ) {
+          return false;
+        }
+      }
+
+      for (const cdKey of ['inspirationCd', 'mentalBreakCd', 'catharsisTimer']) {
+        if (entry[cdKey] !== undefined && (!isStrictFiniteNumber(entry[cdKey]) || entry[cdKey] < 0 || entry[cdKey] > 3600)) {
+          return false;
+        }
+      }
+
+      if (entry.thoughts !== undefined) {
+        if (!Array.isArray(entry.thoughts) || entry.thoughts.length > 24) return false;
+        for (const th of entry.thoughts) {
+          if (!isPlainObject(th) || typeof th.label !== 'string' || !isStrictFiniteNumber(th.delta)) return false;
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
 function isValidModifiedTiles(mt) {
   if (Array.isArray(mt)) {
     for (let i = 0; i < mt.length; i++) {
@@ -1316,7 +1807,7 @@ function isValidWorldShape(w) {
 function isValidLingShuSave(obj) {
   if (!isPlainObject(obj)) return false;
 
-  // P0-01 拒绝不受支持的高版本或非法 schemaVersion（仅允许 1..4 整数）
+  // P0-01 拒绝不受支持的高版本或非法 schemaVersion（仅允许 1..5 整数）
   if (obj.schemaVersion !== undefined && obj.schemaVersion !== null) {
     if (typeof obj.schemaVersion !== 'number' || !Number.isInteger(obj.schemaVersion) || obj.schemaVersion < 1 || obj.schemaVersion > MAX_SCHEMA_VERSION) {
       return false;
@@ -1380,6 +1871,9 @@ function isValidLingShuSave(obj) {
   if (!isValidRaidDirectorSection(obj.raidDirector)) return false;
   if (!isValidStarterCratesSection(obj.starterCrates)) return false;
   if (!isValidExpeditionsSection(obj.expeditions)) return false;
+  if (!isValidFarmingSection(obj.farming)) return false;
+  if (!isValidFarmEconomySection(obj.farmEconomy)) return false;
+  if (!isValidColonySection(obj.colony)) return false;
 
   return true;
 }

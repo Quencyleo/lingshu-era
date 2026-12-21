@@ -8,6 +8,8 @@ import * as WorldMod from './world.js';
 import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic, getCosmicRelicModifiers, getNgPlusModifiers } from './cosmos.js';
 import * as Kinship from './kinship.js';
 import * as FactoryMod from './factory.js';
+import * as Farming from './farming.js';
+import * as FarmEconomy from './farmEconomy.js';
 import * as PassSiegeMod from './passSiege.js';
 import * as TraditionsMod from './traditions.js';
 import { getCompanionOathBuff } from './bonds.js';
@@ -266,6 +268,109 @@ export function getBuyPrice(game, itemId) {
   return Math.max(2, Math.round(def.price * (game?.marketMults?.[itemId] || 1) * 1.25));
 }
 
+function _recordMarketLedgerGain(game, itemId, qty) {
+  const n = Math.floor(Number(qty) || 0);
+  if (n <= 0) return { ok: false, reason: 'invalid_qty' };
+  const def = ITEMS[itemId];
+  if (def && def.cat !== 'currency') {
+    const res = FarmEconomy.recordProduction(game, {
+      itemId,
+      quantity: n,
+      quality: 'normal',
+      source: 'market',
+      harvestedDay: Math.max(1, Math.floor(Number(game?.day) || 1)),
+    });
+    if (res?.ok) return res;
+  }
+  game.addItem?.(itemId, n);
+  return { ok: true, fallback: true };
+}
+
+function _consumeMarketLedgerStock(game, itemId, qty) {
+  const n = Math.floor(Number(qty) || 0);
+  if (n <= 0) return { ok: false, reason: 'invalid_qty' };
+  const def = ITEMS[itemId];
+  if (def && def.cat !== 'currency') {
+    const res = FarmEconomy.consumeLedgerStock(game, itemId, n);
+    if (res?.ok) return res;
+  }
+  const have = Math.floor(Number(game?.inv?.[itemId]) || 0);
+  if (have < n) return { ok: false, reason: 'insufficient_stock' };
+  game.inv[itemId] = have - n;
+  return { ok: true, fallback: true };
+}
+
+function _notifyShippingSettlement(game, shipRes) {
+  if (!game || !shipRes || !shipRes.ok) return false;
+  const day = shipRes.day;
+  if (Number.isSafeInteger(day) && game._lastNotifiedShippingDay === day) return false;
+  if (Number.isSafeInteger(day)) game._lastNotifiedShippingDay = day;
+  if (!(shipRes.total > 0) || !Array.isArray(shipRes.items) || shipRes.items.length === 0) return false;
+  const itemDesc = shipRes.items.map((line) => {
+    const name = ITEMS[line.itemId]?.name || line.itemId;
+    const tag = line.quality === 'gold' ? '(金星)' : (line.quality === 'silver' ? '(银星)' : '');
+    return `${name}${tag}×${line.quantity}`;
+  }).join('、');
+  const bonusTxt = shipRes.qualityBonus > 0 ? `（含品质溢价 +${shipRes.qualityBonus}）` : '';
+  game.audio?.play?.('coin');
+  game.toast?.(`宗门出货箱午夜结算：+${shipRes.total} 灵币${bonusTxt}！`, 'good');
+  game.addLog?.(`【宗门出货箱结算】第 ${day} 日售出 ${itemDesc}，实收 +${shipRes.total} 灵币（基础 ${shipRes.baseCredits} + 溢价 ${shipRes.qualityBonus}）。`, 'gold');
+  return true;
+}
+
+/** v3.4.0 青云灵市权威购入入口：登记 source: 'market' 账本批次，彻底封死市场买入倒卖交付农产合约套利！ */
+export function buyMarketItem(game, itemId, qty = 1) {
+  if (!game || typeof itemId !== 'string' || !Object.hasOwn(ITEMS, itemId)) {
+    return { ok: false, reason: 'invalid_item' };
+  }
+  const n = Math.floor(Number(qty) || 0);
+  if (!Number.isSafeInteger(n) || n <= 0) return { ok: false, reason: 'invalid_qty' };
+  const def = ITEMS[itemId];
+  const unitPrice = getBuyPrice(game, itemId);
+  const totalCost = unitPrice * n;
+  const credits = Math.floor(Number(game.inv?.credits) || 0);
+  if (credits < totalCost) {
+    game.toast?.(`灵石币不足：需要 ${totalCost} 灵币（当前 ${credits}）`, 'warn');
+    return { ok: false, reason: 'insufficient_credits', totalCost };
+  }
+  game.inv.credits = credits - totalCost;
+  const rec = _recordMarketLedgerGain(game, itemId, n);
+  if (!rec?.ok) {
+    game.inv.credits = credits;
+    return rec;
+  }
+  if (!game.stats) game.stats = {};
+  game.stats.marketTrades = (game.stats.marketTrades || 0) + 1;
+  game.audio?.play?.('coin');
+  game.toast?.(`购入【${def.name}】×${n}（-${totalCost} 灵币）`, 'good');
+  return { ok: true, itemId, quantity: n, unitPrice, totalCost, source: 'market' };
+}
+
+/** v3.4.0 青云灵市权威售出入口：经 FarmEconomy.consumeLedgerStock 同步核销批次库存，杜绝账实分离套利！ */
+export function sellMarketItem(game, itemId, qty = 1) {
+  if (!game || typeof itemId !== 'string' || !Object.hasOwn(ITEMS, itemId)) {
+    return { ok: false, reason: 'invalid_item' };
+  }
+  const n = Math.floor(Number(qty) || 0);
+  if (!Number.isSafeInteger(n) || n <= 0) return { ok: false, reason: 'invalid_qty' };
+  const def = ITEMS[itemId];
+  if (def.noSell || !def.price) return { ok: false, reason: 'not_sellable' };
+  const unitPrice = getSellPrice(game, itemId);
+  if (unitPrice <= 0) return { ok: false, reason: 'not_sellable' };
+  const spent = _consumeMarketLedgerStock(game, itemId, n);
+  if (!spent?.ok) {
+    game.toast?.(`库存不足，无法出售【${def.name}】×${n}`, 'warn');
+    return spent;
+  }
+  const earned = unitPrice * n;
+  game.addItem?.('credits', earned);
+  if (!game.stats) game.stats = {};
+  game.stats.marketTrades = (game.stats.marketTrades || 0) + 1;
+  game.audio?.play?.('coin');
+  game.toast?.(`售出【${def.name}】×${n}（+${earned} 灵币）`, 'good');
+  return { ok: true, itemId, quantity: n, unitPrice, earned };
+}
+
 // ======================================================================
 // 每日青云灵市高价悬赏订单（3 笔限量 1.65×~2.20× 加工溢价单，替代原地刷价套利）
 // ======================================================================
@@ -479,7 +584,12 @@ export function completeCommission(game, id) {
     return { ok: false, msg };
   }
 
-  game.inv[order.itemId] -= order.qty;
+  const spentOrder = _consumeMarketLedgerStock(game, order.itemId, order.qty);
+  if (!spentOrder?.ok) {
+    const msg = `物资不足：需要 ${order.itemName} ×${order.qty}（当前 ${have}）`;
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
   game.addItem('credits', order.rewardCredits);
   game.addItem('science', order.rewardScience);
   order.completed = true;
@@ -553,6 +663,14 @@ export function updateWorldTimeAndEconomy(game, dt) {
     addSectMemory(game, '熬过血月尸潮，劫后余生', 6, 1.5, 'blood_survived');
   }
 
+  // 每日 06:00 晨钟：自动派发今日青云灵市农产合约并清理过期合约
+  if (prevHour < 6 && game.timeOfDay >= 6) {
+    try {
+      FarmEconomy.expireContracts(game, game.day);
+      FarmEconomy.generateDailyOffers(game, game.day);
+    } catch (_) {}
+  }
+
   // 跨日结算
   if (game.timeOfDay >= 24) {
     game.timeOfDay -= 24;
@@ -574,66 +692,14 @@ export function updateWorldTimeAndEconomy(game, dt) {
   // 四季仙侠佳节状态同步与孔明灯漂浮动画更新
   syncFestivalState(game, dt);
 
-  // 灵田作物生长：优先利用 world._cropCoords 增量 O(crops) 迭代，并与 factory.js 100% 共用唯一权威倍率入口 getEffectiveCropGrowthMult
-  const world = game.worlds.surface;
-  if (world) {
-    const isRain = (game.weather?.rain || 0) > 0;
-    const useFactoryCropRate = typeof FactoryMod.getEffectiveCropGrowthMult === 'function';
-    let fallbackGrowMult = 1;
-    const fallbackSeason = SEASONS[game.seasonIdx] || SEASONS[0];
-    let fallbackStags = null;
-    if (!useFactoryCropRate) {
-      const eraDef = ERAS[game.era];
-      fallbackGrowMult = fallbackSeason.cropMult || 1;
-      if (eraDef?.cropBonus) fallbackGrowMult *= (1 + eraDef.cropBonus);
-      if (game.hasTech?.('agriculture')) fallbackGrowMult *= 1.15;
-      if (game.hasPolicy?.('farming_first')) fallbackGrowMult *= 1.35;
-      try {
-        const rm = getCosmicRelicModifiers(game);
-        if (rm?.cropMult && rm.cropMult > 1) fallbackGrowMult *= rm.cropMult;
-      } catch (_) {}
-      const ngCropMult = Number(ngMods?.cropGrowthMult ?? ngMods?.cropMult ?? 1);
-      if (Number.isFinite(ngCropMult) && ngCropMult > 0 && ngCropMult !== 1) {
-        fallbackGrowMult *= ngCropMult;
-      }
-      const festMult = getFestivalMultipliers(game);
-      if (festMult.cropMult > 1) fallbackGrowMult *= festMult.cropMult;
-      try {
-        const oathBuff = typeof getCompanionOathBuff === 'function' ? getCompanionOathBuff(game) : null;
-        if (oathBuff?.cropMult > 1) fallbackGrowMult *= oathBuff.cropMult;
-      } catch (_) {}
-      fallbackStags = (game.beasts || []).filter(b => b && b.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
+  // v3.4.0 表世界全部农作物（核心区+外域区块）统一收归权威田园引擎 Farming.stepFarm 推进，彻底消灭重复双写！
+  if (game.worlds?.surface) {
+    const prevShipDay = game.farmEconomy?.lastShippingDay || 0;
+    Farming.stepFarm(game, dt);
+    const curShipment = game.farmEconomy?.lastShipment;
+    if (curShipment && (game.farmEconomy?.lastShippingDay || 0) > prevShipDay) {
+      _notifyShippingSettlement(game, { ok: true, ...curShipment });
     }
-
-    forEachSurfaceCrop(game, (t, tx, ty) => {
-      // 无限世界的外域作物由 factory.js 推进，此处仅推进核心区避免重复加速
-      if (world.isInfinite && (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height)) return;
-      if (isRain) t.watered = true;
-      const cdef = CROPS[t.crop.id];
-      if (!cdef) return;
-      let rate;
-      if (useFactoryCropRate) {
-        const tileArg = (typeof t.x === 'number' && typeof t.y === 'number') ? t : { ...t, x: tx, y: ty };
-        rate = FactoryMod.getEffectiveCropGrowthMult(game, tileArg);
-      } else {
-        const inSeason = cdef.seasons.includes(fallbackSeason.id) ? 1.0 : 0.45;
-        const waterBoost = t.watered ? 1.4 : 0.45;
-        const infusedBoost = t.spiritInfused ? 1.35 : 1.0;
-        let stagBoost = 1.0;
-        if (fallbackStags && fallbackStags.length > 0) {
-          const cx = tx * TILE_SIZE + 16;
-          const cy = ty * TILE_SIZE + 16;
-          for (const st of fallbackStags) {
-            if (Math.hypot(st.x - cx, st.y - cy) <= 140) {
-              stagBoost = 1.5;
-              break;
-            }
-          }
-        }
-        rate = fallbackGrowMult * inSeason * waterBoost * infusedBoost * stagBoost;
-      }
-      t.crop.growth = Math.min(t.crop.maxGrowth, t.crop.growth + dt * rate);
-    });
   }
 
   // 天道叙事来信计时器（v3.2.3 零打扰 + 战斗免打扰：Day 1–2 绝不发随机来信，激战中暂停倒计时，Day 3+ 放宽间隔且队列 ≥2 封时不堆积）
@@ -991,9 +1057,17 @@ function onNewDay(game) {
     else game.weather = WEATHERS[0];
   }
 
-  // 刷新灵市物价与每日 3 笔高价商行悬赏订单
+  // 刷新灵市物价、每日 3 笔高价商行悬赏订单、农产合约过期/刷新与午夜出货箱自动结算
   refreshMarketPrices(game);
   try { refreshDailyCommissions(game, true); } catch (_) {}
+  try {
+    const shipRes = FarmEconomy.processShippingBin(game, 'midnight');
+    _notifyShippingSettlement(game, shipRes);
+    FarmEconomy.expireContracts(game, game.day);
+    if ((game.timeOfDay ?? 0) >= 6) {
+      FarmEconomy.generateDailyOffers(game, game.day);
+    }
+  } catch (_) {}
 
   // 每5天刷新被搜刮过的现代废墟物资点
   if (game.day > 1 && game.day % 5 === 0) {
@@ -2573,7 +2647,12 @@ export function fulfillCaravanBuyback(game) {
     game.toast?.(msg, 'warn');
     return { ok: false, msg };
   }
-  game.inv[bb.itemId] -= bb.qty;
+  const spentBb = _consumeMarketLedgerStock(game, bb.itemId, bb.qty);
+  if (!spentBb?.ok) {
+    const msg = `交货不足：需要 ${bb.itemName} ×${bb.qty}（当前 ${have}）`;
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
   game.addItem?.('credits', bb.rewardCredits);
   game.addItem?.('science', bb.rewardScience);
   bb.completed = true;
@@ -2616,7 +2695,7 @@ export function buyCaravanOffer(game, offerId) {
     return { ok: false, msg };
   }
   game.inv.credits -= offer.price;
-  game.addItem?.(offer.itemId, offer.qty);
+  _recordMarketLedgerGain(game, offer.itemId, offer.qty);
   offer.bought = true;
   offer.stock = 0;
   if (!game.stats) game.stats = {};
@@ -4347,6 +4426,7 @@ export const STORY_EVENTS = [
                 if (t.crop) {
                   t.watered = true;
                   t.crop.growth = Math.min(t.crop.maxGrowth, t.crop.growth + t.crop.maxGrowth * 0.65);
+                  if (t.crop.growth >= t.crop.maxGrowth) t.crop.stage = 'ripe';
                 }
               }
             }
@@ -4829,6 +4909,7 @@ export const STORY_EVENTS = [
               t.watered = true;
               t.spiritInfused = true;
               t.crop.growth = Math.min(t.crop.maxGrowth, t.crop.growth + t.crop.maxGrowth * 0.5);
+              if (t.crop.growth >= t.crop.maxGrowth) t.crop.stage = 'ripe';
               n++;
             }
           });
