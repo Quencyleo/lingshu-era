@@ -19,3 +19,11 @@ cloudflare_site/
 cloudflare_deploy/
 
 qa_shots/
+
+# Wrangler / 本地部署与密钥文件（严禁入库）
+.wrangler/
+coop_worker/.wrangler/
+.env
+*.env
+.dev.vars
+一键部署到Cloudflare.bat
