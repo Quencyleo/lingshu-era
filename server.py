@@ -10,10 +10,12 @@ Production-Ready Multi-User Playtest Server (Zero External Dependencies)
 import argparse
 import csv
 import gzip
+import hashlib
 import hmac
 import http.server
 import io
 import json
+import math
 import mimetypes
 import os
 import re
@@ -90,6 +92,234 @@ _STATIC_GZIP_CACHE = {}                 # (rel_path, mtime_ns, size) -> bytes
 _MAX_GZIP_CACHE_ITEMS = 96
 
 _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_-]")
+
+SAVE_ARRAY_FIELDS = (
+    "disciples", "beasts", "settlements", "merchants",
+    "unlockedTechs", "activePolicies", "completedQuests", "claimedQuests",
+    "unlockedAreas", "bondedCompanions", "relics", "achievements", "expeditions",
+    "unlockedSystems", "ownedEquip", "backpackSlots",
+    "customBlueprints", "logisticsDrones", "sectChronicle", "sectMasterworks",
+    "favoriteRecipes", "loadoutPresets",
+)
+
+
+def _is_finite_number(val) -> bool:
+    if isinstance(val, bool) or val is None:
+        return False
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return False
+    return num == num and num not in (float("inf"), float("-inf"))
+
+
+_COORD_KEY_RE = re.compile(r"\A-?[0-9]+,-?[0-9]+\Z", re.ASCII)
+_MAX_SAFE_INT = 9007199254740991
+
+
+def _is_json_int(val) -> bool:
+    """与 JS Number.isSafeInteger 100% 等价：接受精确整值（含 JSON 1.0），严拒 bool/1.5/NaN/Inf/字符串"""
+    if isinstance(val, bool):
+        return False
+    if isinstance(val, int):
+        return -_MAX_SAFE_INT <= val <= _MAX_SAFE_INT
+    if isinstance(val, float):
+        return math.isfinite(val) and val.is_integer() and -_MAX_SAFE_INT <= val <= _MAX_SAFE_INT
+    return False
+
+
+def _is_valid_modified_tile_coord_key(key) -> bool:
+    if not isinstance(key, str) or not _COORD_KEY_RE.match(key):
+        return False
+    x_str, y_str = key.split(",", 1)
+    try:
+        x, y = int(x_str), int(y_str)
+    except ValueError:
+        return False
+    return -_MAX_SAFE_INT <= x <= _MAX_SAFE_INT and -_MAX_SAFE_INT <= y <= _MAX_SAFE_INT
+
+
+def _is_valid_modified_tiles(mt) -> bool:
+    if isinstance(mt, list):
+        for row in mt:
+            if (
+                not isinstance(row, list)
+                or len(row) < 3
+                or not _is_json_int(row[0])
+                or not _is_json_int(row[1])
+                or not isinstance(row[2], dict)
+            ):
+                return False
+        return True
+    if isinstance(mt, dict):
+        for key, val in mt.items():
+            if not _is_valid_modified_tile_coord_key(key):
+                return False
+            if not isinstance(val, dict):
+                return False
+        return True
+    return False
+
+
+def _canonical_save_hash(save_obj) -> str:
+    canon = json.dumps(save_obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canon).hexdigest()
+
+
+def _extract_save_order_stamp(save_obj):
+    """提取存档单调版本戳 (ts_ms, rev)：解析 ISO-8601 / 正数 epoch ms / 纯数字毫秒串 与可选整数 meta.saveRev"""
+    meta = save_obj.get("meta") if isinstance(save_obj, dict) else None
+    if not isinstance(meta, dict):
+        return None, None
+
+    ts_ms = None
+    raw_ts = meta.get("savedAt")
+    if isinstance(raw_ts, str) and raw_ts.strip():
+        iso = raw_ts.strip()
+        if iso.isascii() and iso.isdigit():
+            num = float(iso)
+            if math.isfinite(num) and num > 0:
+                ts_ms = num
+        else:
+            try:
+                if iso.endswith(("Z", "z")):
+                    iso = iso[:-1] + "+00:00"
+                dt = datetime.fromisoformat(iso)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                ms = dt.timestamp() * 1000.0
+                if math.isfinite(ms) and ms > 0:
+                    ts_ms = ms
+            except ValueError:
+                ts_ms = None
+    elif not isinstance(raw_ts, bool) and isinstance(raw_ts, (int, float)) and math.isfinite(raw_ts) and raw_ts > 0:
+        ts_ms = float(raw_ts)
+
+    rev = None
+    raw_rev = meta.get("saveRev")
+    if _is_json_int(raw_rev):
+        rev = int(raw_rev)
+
+    return ts_ms, rev
+
+
+def _evaluate_save_order_decision(existing_obj, incoming_obj):
+    """
+    统一判定写入顺序策略，返回 (status, error_code):
+    - ("accept", "")
+    - ("idempotent", "")
+    - ("reject", "missing_order_metadata" | "stale_save_rejected" | "equal_stamp_conflict")
+    """
+    cur_ts, cur_rev = _extract_save_order_stamp(existing_obj)
+    inc_ts, inc_rev = _extract_save_order_stamp(incoming_obj)
+    cur_has_ts = cur_ts is not None and cur_ts > 0
+    inc_has_ts = inc_ts is not None and inc_ts > 0
+
+    if cur_has_ts:
+        if not inc_has_ts:
+            return "reject", "missing_order_metadata"
+        if inc_ts < cur_ts:
+            return "reject", "stale_save_rejected"
+        if inc_ts > cur_ts:
+            return "accept", ""
+        c_rev = cur_rev if cur_rev is not None else 0
+        i_rev = inc_rev if inc_rev is not None else 0
+        if i_rev < c_rev:
+            return "reject", "stale_save_rejected"
+        if i_rev > c_rev:
+            return "accept", ""
+        if _canonical_save_hash(existing_obj) == _canonical_save_hash(incoming_obj):
+            return "idempotent", ""
+        return "reject", "equal_stamp_conflict"
+
+    if inc_has_ts:
+        return "accept", ""
+    if cur_rev is not None and inc_rev is not None:
+        if inc_rev < cur_rev:
+            return "reject", "stale_save_rejected"
+        if inc_rev > cur_rev:
+            return "accept", ""
+        if _canonical_save_hash(existing_obj) == _canonical_save_hash(incoming_obj):
+            return "idempotent", ""
+        return "reject", "equal_stamp_conflict"
+    return "accept", ""
+
+
+def _is_stale_save(existing_obj, incoming_obj) -> bool:
+    status, _ = _evaluate_save_order_decision(existing_obj, incoming_obj)
+    return status == "reject"
+
+
+def _is_valid_world_shape(w) -> bool:
+    if not isinstance(w, dict):
+        return False
+
+    # 1. 只要存在 tiles 字段（即使与 isInfinite / chunks 共存），必须为非空列表（严拒 tiles: []）
+    if "tiles" in w:
+        if not isinstance(w["tiles"], list) or len(w["tiles"]) == 0:
+            return False
+    # 2. 只要存在 modifiedTiles 字段，严拒 None 并逐项校验 [int x, int y, dict patch] 或 { k: dict }
+    if "modifiedTiles" in w:
+        if not _is_valid_modified_tiles(w["modifiedTiles"]):
+            return False
+    # 3. 只要存在 chunks 字段，必须为字典对象
+    if "chunks" in w and not isinstance(w["chunks"], dict):
+        return False
+
+    if isinstance(w.get("chunks"), dict):
+        return True
+    if isinstance(w.get("tiles"), list) and len(w["tiles"]) > 0:
+        return True
+    if w.get("isInfinite") is True and (
+        isinstance(w.get("modifiedTiles"), (list, dict))
+        or (not isinstance(w.get("seed"), bool) and isinstance(w.get("seed"), (int, float)) and _is_finite_number(w.get("seed")))
+    ):
+        return True
+    return False
+
+
+def _validate_lingshu_save(obj):
+    """
+    严格校验《灵枢纪元》存档结构完整性（与浏览器端及 desktop/main.js 100% 对齐），
+    防止畸形载荷通过 POST /api/save 覆盖服务器有效存档。
+    """
+    if not isinstance(obj, dict):
+        return False, "存档根结构无效（必须为对象）"
+    player = obj.get("player")
+    if not isinstance(player, dict):
+        return False, "缺少有效主角数据 (player)"
+    worlds = obj.get("worlds")
+    if not isinstance(worlds, dict):
+        return False, "缺少有效世界容器 (worlds)"
+    if not _is_valid_world_shape(worlds.get("surface")):
+        return False, "表世界地图结构无效 (worlds.surface)"
+    cavern = worlds.get("cavern")
+    if cavern is not None and not _is_valid_world_shape(cavern):
+        return False, "洞穴地图结构无效 (worlds.cavern)"
+
+    for field in SAVE_ARRAY_FIELDS:
+        if field in obj and not isinstance(obj[field], list):
+            return False, f"存档集合字段格式无效 ({field} 必须为数组)"
+
+    if "enemies" in obj and obj["enemies"] is not None:
+        enemies = obj["enemies"]
+        if not isinstance(enemies, dict):
+            return False, "敌怪容器格式无效 (enemies)"
+        if "surface" in enemies and not isinstance(enemies["surface"], list):
+            return False, "表世界敌怪列表无效 (enemies.surface)"
+        if "cavern" in enemies and not isinstance(enemies["cavern"], list):
+            return False, "洞穴敌怪列表无效 (enemies.cavern)"
+
+    if "inv" in obj and not isinstance(obj["inv"], dict):
+        return False, "库存对象格式无效 (inv)"
+    if "inv" in player and not isinstance(player["inv"], dict):
+        return False, "主角库存对象格式无效 (player.inv)"
+    if "inventory" in player and not isinstance(player["inventory"], dict):
+        return False, "主角行囊对象格式无效 (player.inventory)"
+    if "stats" in obj and obj["stats"] is not None and not isinstance(obj["stats"], dict):
+        return False, "统计对象格式无效 (stats)"
+
+    return True, ""
 
 
 def _sanitize_token(raw: str, max_len: int, default: str = "") -> str:
@@ -410,7 +640,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "2.3.0",
+                "version": "2.8.8",
                 "publicLlm": ALLOW_PUBLIC_LLM,
                 "feedbackEnabled": True,
             }, allow_gzip=False)
@@ -543,26 +773,102 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                     self._send_json(400, {"ok": False, "error": "Missing X-Player-Id header"})
                     return
                 body = self._read_json(MAX_SAVE_BYTES)
+                if not isinstance(body, dict):
+                    self._send_json(400, {"ok": False, "error": "Invalid save request body"})
+                    return
+                save_data = body.get("data")
+                valid_ok, valid_err = _validate_lingshu_save(save_data)
+                if not valid_ok:
+                    self._send_json(400, {"ok": False, "error": f"拒绝写入畸形存档: {valid_err}"})
+                    return
                 slot = _sanitize_token(body.get("slot", "autosave"), 40, "autosave")
                 save_path = save_dir / f"{slot}.json"
 
-                with _SAVE_LOCK:
-                    if not save_path.exists():
-                        existing = [f for f in save_dir.glob("*.json") if f.is_file()]
-                        if len(existing) >= MAX_SLOTS_PER_PLAYER:
-                            self._send_json(400, {"ok": False, "error": "存档槽数量已达上限"})
-                            return
-                    payload_text = json.dumps(body.get("data", {}), ensure_ascii=False)
-                    if len(payload_text.encode("utf-8")) > MAX_SAVE_BYTES:
-                        self._send_json(413, {"ok": False, "error": "存档体积超过 5MB 上限"})
-                        return
-                    tmp_path = save_dir / f".{slot}.{os.getpid()}.{threading.get_ident()}.tmp"
-                    tmp_path.write_text(payload_text, encoding="utf-8")
-                    os.replace(tmp_path, save_path)
+                # 阶段 1（锁内纯本地决策与原子落盘，零网络 I/O）：确保断连异常绝不可能从 409/500 滑落写盘
+                decision = "commit"
+                resp_code = 200
+                resp_payload = None
 
-                self._send_json(200, {"ok": True, "slot": slot, "isolated": bool(pid)})
+                with _SAVE_LOCK:
+                    existing_bytes = None
+                    file_exists = False
+                    try:
+                        existing_bytes = save_path.read_bytes()
+                        file_exists = True
+                    except FileNotFoundError:
+                        file_exists = False
+                    except OSError as io_exc:
+                        # P0-B：操作型 I/O 读错（PermissionError/EIO/EACCES/EBUSY 等非 ENOENT）严禁降级为“无主档”，立即中止！
+                        decision = "read_error"
+                        resp_code = 500
+                        resp_payload = {"ok": False, "error": "primary_read_error", "detail": str(io_exc)}
+
+                    if decision == "commit":
+                        if file_exists:
+                            existing_obj = None
+                            try:
+                                existing_obj = json.loads(existing_bytes.decode("utf-8"))
+                            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                                existing_obj = None
+                            if existing_obj is not None:
+                                existing_ok, _ = _validate_lingshu_save(existing_obj)
+                                if existing_ok:
+                                    order_status, order_err = _evaluate_save_order_decision(existing_obj, save_data)
+                                    if order_status == "reject":
+                                        decision = "stale"
+                                        resp_code = 409
+                                        resp_payload = {
+                                            "ok": False,
+                                            "stale": True,
+                                            "error": order_err,
+                                        }
+                                    elif order_status == "idempotent":
+                                        decision = "idempotent"
+                                        resp_code = 200
+                                        resp_payload = {
+                                            "ok": True,
+                                            "idempotent": True,
+                                            "localSaved": True,
+                                            "slot": slot,
+                                            "isolated": bool(pid),
+                                        }
+                        else:
+                            existing = [f for f in save_dir.glob("*.json") if f.is_file()]
+                            if len(existing) >= MAX_SLOTS_PER_PLAYER:
+                                decision = "slot_limit"
+                                resp_code = 400
+                                resp_payload = {"ok": False, "error": "存档槽数量已达上限"}
+
+                    if decision == "commit":
+                        payload_text = json.dumps(save_data, ensure_ascii=False)
+                        if len(payload_text.encode("utf-8")) > MAX_SAVE_BYTES:
+                            decision = "too_large"
+                            resp_code = 413
+                            resp_payload = {"ok": False, "error": "存档体积超过 5MB 上限"}
+                        else:
+                            tmp_path = save_dir / f".{slot}.{os.getpid()}.{threading.get_ident()}.tmp"
+                            tmp_path.write_text(payload_text, encoding="utf-8")
+                            os.replace(tmp_path, save_path)
+                            resp_code = 200
+                            resp_payload = {
+                                "ok": True,
+                                "idempotent": False,
+                                "localSaved": True,
+                                "slot": slot,
+                                "isolated": bool(pid),
+                            }
+
+                # 阶段 2（完全脱离锁与写盘逻辑后独立回包；断连异常绝不触发二次 500 或回写）
+                try:
+                    self._send_json(resp_code, resp_payload)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
             except OverflowError:
                 self._send_json(413, {"ok": False, "error": "存档体积超过 5MB 上限"})
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+                self._send_json(400, {"ok": False, "error": f"无效的 JSON 请求体: {exc}"})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
             return
@@ -638,6 +944,8 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                 })
             except OverflowError:
                 self._send_json(413, {"ok": False, "error": "反馈内容超过 32KB 限制，请精简后再提交。"})
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+                self._send_json(400, {"ok": False, "error": f"无效的 JSON 请求体: {exc}"})
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": f"保存反馈失败: {exc}"})
             return
@@ -720,6 +1028,8 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True, "content": content})
             except OverflowError:
                 self._send_json(413, {"ok": False, "error": "请求体积过大"})
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+                self._send_json(400, {"ok": False, "error": f"无效的 JSON 请求体: {exc}"})
             except urllib.error.HTTPError as exc:
                 err_body = exc.read().decode("utf-8", errors="replace")[:200]
                 self._send_json(exc.code, {"ok": False, "error": f"模型服务返回 HTTP {exc.code}: {err_body}"})

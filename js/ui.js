@@ -36,6 +36,9 @@ import * as World from './world.js';
 import * as Realm from './realm.js';
 import * as Bonds from './bonds.js';
 import * as SpaceBattle from './spacebattle.js';
+import * as Formation from './formation.js';
+import * as Kinship from './kinship.js';
+import * as Blueprints from './blueprints.js';
 import { playOpeningPrologue } from './intro.js';
 
 const MODAL_LABELS = {
@@ -78,6 +81,9 @@ export class UIManager {
     this.recipeFavOnly = false;
     this.realmHardMode = false;
     this.bestiaryFilter = 'all';
+    this.chronicleFilter = 'all';
+    this._logBuffer = [];
+    this._lastModalRenderKey = null;
     this._bindStaticElements();
   }
 
@@ -221,6 +227,18 @@ export class UIManager {
       if (e.target.id === 'modalBackdrop') this.closeModal();
     });
 
+    // v2.8 右侧宗门日志/编年史抽屉 5 维筛选标签（全部 / 编年 / 战果 / 人物 / 起因）
+    document.querySelectorAll('#chronicleFilterRow .chr-filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.chronicleFilter = btn.dataset.chr || 'all';
+        document.querySelectorAll('#chronicleFilterRow .chr-filter-btn').forEach(b => {
+          b.classList.toggle('active', b === btn);
+        });
+        g.audio?.play?.('click');
+        this.renderLogDrawer();
+      });
+    });
+
     document.getElementById('btnReelFish')?.addEventListener('click', () => g.attemptReelFish());
 
     // 四季仙侠佳节顶部朱红横幅点击 -> 打开佳节立绘祈愿/赐福剧情
@@ -284,15 +302,22 @@ export class UIManager {
     document.getElementById('logDrawer')?.classList.toggle('hidden', !this.logOpen);
     document.getElementById('btnToggleMinimap')?.classList.toggle('active', this.minimapOpen);
     document.getElementById('btnToggleLog')?.classList.toggle('active', this.logOpen);
+    if (this.logOpen) this.renderLogDrawer();
   }
 
   // ===== 16×16 高清像素图标渲染助手 =====
   _pxIconHtml(key, fallbackEmoji = '', cls = 'px-icon') {
+    const safeCls = this._esc(cls || 'px-icon');
     const url = this.game.sprites?.getItemDataUrl?.(key);
     if (url) {
-      return `<img class="${cls}" src="${url}" alt="" draggable="false" />`;
+      return `<img class="${safeCls}" src="${url}" alt="" draggable="false" />`;
     }
-    return `<span>${fallbackEmoji}</span>`;
+    return `<span>${this._esc(fallbackEmoji)}</span>`;
+  }
+
+  _safeInt(val, fallback = 1) {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : fallback;
   }
 
   _esc(str) {
@@ -368,17 +393,130 @@ export class UIManager {
     }, 3600);
   }
 
-  addLogEntry(msg, kind = '') {
+  _classifyChronicleEntry(entry) {
+    const raw = `${entry?.category || ''} ${entry?.tag || ''} ${entry?.title || ''} ${entry?.text || ''} ${entry?.cause || ''} ${entry?.outcome || ''}`.toLowerCase();
+    const tags = new Set();
+    if (/war|siege|blood|combat|raid|battle|victory|征伐|宣战|停战|围城|血月|攻城|破城|战果|大捷|击杀|驰援|煞/.test(raw)) {
+      tags.add('war');
+    }
+    if (/kinship|masterwork|bond|disciple|mentor|fallen|同门|师徒|传艺|杰作|共铸|拜师|羁绊|誓约|长老|门人|遗愿|挚友/.test(raw)) {
+      tags.add('people');
+    }
+    if (/diplomacy|envoy|alliance|trade|festival|tech|era|formation|cause|起因|使者|通商|结盟|调停|佳节|科技|护山|大阵|奇观|飞升|轮回/.test(raw)) {
+      tags.add('cause');
+    }
+    if (entry?.actors?.length > 0) tags.add('people');
+    if (entry?.cause) tags.add('cause');
+    if (entry?.outcome) tags.add('war');
+    return tags;
+  }
+
+  renderLogDrawer() {
     const list = document.getElementById('eventLogList');
     if (!list) return;
-    const el = document.createElement('div');
-    el.className = `log-entry ${kind}`;
-    const hh = String(Math.floor(this.game.timeOfDay)).padStart(2, '0');
-    const mm = String(Math.floor((this.game.timeOfDay % 1) * 60)).padStart(2, '0');
-    el.textContent = `[D${this.game.day} ${hh}:${mm}] ${msg}`;
-    list.prepend(el);
-    const maxLogs = this.game.tutorialDone ? 10 : 4;
-    while (list.children.length > maxLogs) list.lastChild.remove();
+    const g = this.game;
+    const filter = this.chronicleFilter || 'all';
+    const chronicles = Array.isArray(g.sectChronicle) ? g.sectChronicle : [];
+    const logs = Array.isArray(this._logBuffer) ? this._logBuffer : [];
+
+    list.innerHTML = '';
+
+    const CHRONICLE_TAG_LABELS = {
+      battle: '⚔️ 战事战果',
+      war: '⚔️ 列国战火',
+      siege: '🏰 攻城略地',
+      blood: '🩸 血月魔潮',
+      combat: '⚔️ 交锋战报',
+      raid: '⚔️ 敌袭警报',
+      bond: '💗 同门羁绊',
+      kinship: '🤝 同门春秋',
+      mentor: '🎓 师徒传艺',
+      masterwork: '✨ 传世杰作',
+      fallen: '🕯️ 英烈铭记',
+      diplomacy: '🌐 九州外交',
+      envoy: '📜 外交使者',
+      alliance: '🛡️ 列国盟约',
+      trade: '💰 商路风云',
+      festival: '🏮 佳节盛典',
+      formation: '☯️ 护山大阵',
+      milestone: '🏆 宗门里程碑',
+      tech: '📘 天工演化',
+      era: '🏛️ 纪元跃迁',
+      realm: '🌀 秘境奇遇',
+      cosmos: '🌌 诸天征程',
+      chronicle: '📜 宗门编年',
+      event: '📜 宗门轶事',
+      good: '✦ 宗门喜讯',
+      gold: '✦ 盛世史册',
+      warn: '⚠️ 宗门急报',
+    };
+
+    const makeChronicleNode = (ch) => {
+      const tags = this._classifyChronicleEntry(ch);
+      const cls = tags.has('war') ? 'war' : tags.has('people') ? 'people' : 'cause';
+      const el = document.createElement('div');
+      el.className = `chronicle-entry ${cls}`;
+      const yr = this._safeInt(ch.year, this._safeInt(g.year, 1));
+      const dy = this._safeInt(ch.day, 1);
+      const rawKey = String(ch.tag || ch.category || '').trim().toLowerCase();
+      const mappedTag = CHRONICLE_TAG_LABELS[rawKey]
+        || (ch.tag && /[\u4e00-\u9fa5]/.test(String(ch.tag)) ? String(ch.tag) : '📜 宗门编年');
+      const headTag = ch.title
+        ? (ch.icon ? `${ch.icon} ${ch.title}` : ch.title)
+        : (ch.icon ? `${ch.icon} ${mappedTag.replace(/^[^\u4e00-\u9fa5]+\s*/, '')}` : mappedTag);
+      const metaBits = [];
+      if (ch.cause) metaBits.push(`起因:${ch.cause}`);
+      if (Array.isArray(ch.actors) && ch.actors.length) metaBits.push(`人物:${ch.actors.join('·')}`);
+      if (ch.outcome) metaBits.push(`战果:${ch.outcome}`);
+      el.innerHTML = `
+        <div class="chr-meta"><span>${this._esc(headTag)}</span><span>第${yr}年·D${dy}${ch.season ? `·${this._esc(ch.season)}` : ''}</span></div>
+        <div>${this._esc(ch.text || ch.title || '')}</div>
+        ${metaBits.length ? `<div style="font-size:10px;color:#b8aa90;margin-top:2px;">${this._esc(metaBits.join(' ｜ '))}</div>` : ''}
+      `;
+      return el;
+    };
+
+    const makeLogNode = (it) => {
+      const el = document.createElement('div');
+      el.className = `log-entry ${it.kind || ''}`;
+      el.textContent = `[D${it.day} ${it.hh}:${it.mm}] ${it.msg}`;
+      return el;
+    };
+
+    if (filter === 'all') {
+      const topChron = chronicles.slice(0, 6);
+      for (const ch of topChron) list.appendChild(makeChronicleNode(ch));
+      const maxLogs = g.tutorialDone ? 12 : 5;
+      for (const it of logs.slice(0, maxLogs)) list.appendChild(makeLogNode(it));
+    } else if (filter === 'chronicle') {
+      for (const ch of chronicles.slice(0, 30)) list.appendChild(makeChronicleNode(ch));
+    } else {
+      const matchedChron = chronicles.filter(ch => this._classifyChronicleEntry(ch).has(filter));
+      for (const ch of matchedChron.slice(0, 24)) list.appendChild(makeChronicleNode(ch));
+      if (matchedChron.length < 6) {
+        const matchedLogs = logs.filter(it => this._classifyChronicleEntry({ text: it.msg, tag: it.kind }).has(filter));
+        for (const it of matchedLogs.slice(0, 8)) list.appendChild(makeLogNode(it));
+      }
+    }
+
+    if (list.children.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'font-size:11px;color:var(--text-muted);padding:6px 2px;';
+      empty.textContent = filter === 'all'
+        ? '宗门初立，尚无卷宗记载。开荒、建阵、外交与同门传艺皆将载入编年史。'
+        : '此分类下暂无宗门编年史记载（列国宣战、同门师徒杰作、佳节外交与护山破阵将自动铭刻）。';
+      list.appendChild(empty);
+    }
+  }
+
+  addLogEntry(msg, kind = '') {
+    const g = this.game;
+    const hh = String(Math.floor(g.timeOfDay || 0)).padStart(2, '0');
+    const mm = String(Math.floor(((g.timeOfDay || 0) % 1) * 60)).padStart(2, '0');
+    if (!Array.isArray(this._logBuffer)) this._logBuffer = [];
+    this._logBuffer.unshift({ day: g.day || 1, hh, mm, msg, kind, ts: Date.now() });
+    if (this._logBuffer.length > 40) this._logBuffer.length = 40;
+    this.renderLogDrawer();
   }
 
   renderHotbar() {
@@ -949,9 +1087,11 @@ export class UIManager {
       cancelAnimationFrame(this._worldMapRaf);
       this._worldMapRaf = null;
     }
+    try { Portraits.stopAllShowcasePortraits?.(); } catch (_) {}
     this.currentModal = null;
     this.currentTab = null;
     this.selectedBackpackIdx = null;
+    this._lastModalRenderKey = null;
     document.getElementById('modalBackdrop')?.classList.add('hidden');
     document.getElementById('toastContainer')?.classList.remove('modal-active');
   }
@@ -961,12 +1101,15 @@ export class UIManager {
       cancelAnimationFrame(this._worldMapRaf);
       this._worldMapRaf = null;
     }
+    try { Portraits.stopAllShowcasePortraits?.(); } catch (_) {}
     const name = this.currentModal;
     if (!name) return;
     this._renderFolderTabs();
     const titleEl = document.getElementById('modalTitle');
     const tabsEl = document.getElementById('modalTabs');
     const bodyEl = document.getElementById('modalBody');
+    const renderKey = `${name}:${this.currentTab || ''}`;
+    const shouldResetScroll = renderKey !== this._lastModalRenderKey;
     tabsEl.innerHTML = '';
     bodyEl.innerHTML = '';
 
@@ -1077,6 +1220,11 @@ export class UIManager {
       else if (this.currentTab === 'bestiary') this._renderBestiaryBody(bodyEl);
       else this._renderCodexBody(bodyEl, this.currentTab);
     }
+    const finalRenderKey = `${name}:${this.currentTab || ''}`;
+    if (shouldResetScroll || finalRenderKey !== this._lastModalRenderKey) {
+      bodyEl.scrollTop = 0;
+    }
+    this._lastModalRenderKey = finalRenderKey;
   }
 
   _renderTabs(tabsEl, tabs) {
@@ -1325,13 +1473,21 @@ export class UIManager {
             }
           });
           actBox.appendChild(hintBtn);
-        } else if (def && (def.hunger || def.hp || def.qi || def.sanity || def.cult || def.cureBleed || def.cureInfect || def.cat === 'boss')) {
+        } else if (def && (typeof g.isItemUsable === 'function' ? g.isItemUsable(inspSlot.id) : (def.hunger || def.hp || def.qi || def.sanity || def.cult || def.cureBleed || def.cureInfect || def.cat === 'boss'))) {
           const useBtn = document.createElement('button');
           useBtn.className = def.cat === 'boss' ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
-          useBtn.textContent = def.cat === 'boss' ? '👹 祭出召魔' : '🍽️ 立即使用';
+          useBtn.textContent = def.cat === 'boss'
+            ? '👹 祭出召魔'
+            : inspSlot.id === 'formation_patch_box'
+              ? '🧰 启封续阵匣'
+              : inspSlot.id === 'battery'
+                ? '🔋 充能护山大阵'
+                : inspSlot.id === 'sky_lantern'
+                  ? '🏮 放飞孔明灯'
+                  : '🍽️ 立即使用';
           useBtn.addEventListener('click', () => {
             g.useConsumable(inspSlot.id);
-            if (def.cat === 'boss') this.closeModal();
+            if (def.cat === 'boss' || inspSlot.id === 'sky_lantern') this.closeModal();
             else { this.selectedBackpackIdx = null; this.renderModal(); }
           });
           actBox.appendChild(useBtn);
@@ -1449,6 +1605,288 @@ export class UIManager {
     }
   }
 
+  _togglePowerPriority() {
+    const g = this.game;
+    const next = g.powerPriority === 'formation' ? 'industry' : 'formation';
+    if (typeof g.setPowerPriority === 'function') {
+      g.setPowerPriority(next);
+    } else {
+      if (typeof Factory.setPowerPriority === 'function') Factory.setPowerPriority(g, next);
+      if (typeof Formation.setPowerPriority === 'function') Formation.setPowerPriority(g, next);
+      try { Factory.updatePowerGrid?.(g); } catch (_) {}
+      try { Formation.evaluateSectFormation?.(g, false); } catch (_) {}
+    }
+    this.renderModal();
+  }
+
+  _createFormationControlBox() {
+    const g = this.game;
+    const sf = typeof Formation.evaluateSectFormation === 'function'
+      ? Formation.evaluateSectFormation(g, false)
+      : (Formation.ensureSectFormation?.(g) || null);
+    if (!sf) return null;
+
+    const doctrines = Formation.FORMATION_DOCTRINES || {};
+    const curDoc = doctrines[sf.doctrine] || Object.values(doctrines)[0] || { icon: '☯️', name: '八卦阵', color: '#38f9d7' };
+    const pct = sf.maxShield > 0 ? Math.max(0, Math.min(100, (sf.shield / sf.maxShield) * 100)) : 0;
+    const breachNames = (sf.breachedSectors || []).map(s => Formation.SECTOR_NAMES?.[s] || `方位${s}`);
+    const isFormPrio = g.powerPriority === 'formation';
+    const battQty = Math.floor(g.inv?.battery || 0);
+    const patchQty = Math.floor(g.inv?.formation_patch_box || 0);
+    const coreQty = Math.floor(g.inv?.realm_core || 0);
+
+    const box = document.createElement('div');
+    box.className = 'formation-control-box';
+    box.innerHTML = `
+      <div class="formation-head">
+        <div>
+          <span style="font-weight:700;color:#d8b4fe;font-size:12.5px;">☯️ 宗门物理护山大阵 · ${this._esc(sf.tierName || '未成阵')}</span>
+          <span class="badge-tag" style="margin-left:6px;border-color:${curDoc.color};color:${curDoc.color}">${curDoc.icon} ${this._esc(curDoc.name)}</span>
+          ${sf.active && !sf.powered ? '<span class="badge-tag" style="margin-left:4px;border-color:#f87171;color:#fca5a5;">⚡ 电力不足</span>' : ''}
+          ${breachNames.length > 0 ? `<span class="badge-tag" style="margin-left:4px;border-color:#ef4444;color:#fecaca;">⚠️ 缺口：${this._esc(breachNames.join('、'))}</span>` : ''}
+        </div>
+        <div style="font-size:11px;color:var(--text-muted);">
+          灵柱 <b style="color:var(--gold)">${sf.pillarCount || 0}</b> 根 · 耗电 <b>${sf.powerReq || 0}kW</b> · 累计挡伤 <b style="color:var(--neon-cyan)">${Math.round(sf.totalBlocked || 0)}</b>
+        </div>
+      </div>
+      <div class="formation-shield-track" title="护山阵盾：${Math.round(sf.shield || 0)} / ${Math.round(sf.maxShield || 0)}（多余电力自动充能）">
+        <div class="formation-shield-fill" style="width:${pct.toFixed(1)}%;background:linear-gradient(90deg, ${curDoc.color}, #38f9d7);"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#d8d0c4;gap:8px;flex-wrap:wrap;">
+        <span>🛡️ 阵盾 <b>${Math.round(sf.shield || 0)}</b> / ${Math.round(sf.maxShield || 0)} ${sf.rechargeRate > 0 ? `<span style="color:#6ee7b7">(+${sf.rechargeRate.toFixed(1)}/s)</span>` : ''}</span>
+        <span style="color:var(--text-muted);">${sf.active ? this._esc(curDoc.desc || '') : '绕宗门大殿布设 ≥4 根【护山阵基灵柱】（相邻 ≤14 格）即可成四正小阵，≥8 根成八方八卦大阵！'}</span>
+      </div>
+    `;
+
+    // 3 种阵型切换按钮（耗 1 秘境阵芯解锁，已解锁免费互切）
+    const docRow = document.createElement('div');
+    docRow.className = 'formation-actions-row';
+    const docLbl = document.createElement('span');
+    docLbl.style.cssText = 'font-size:11px;color:#c4b5fd;font-weight:700;align-self:center;';
+    docLbl.textContent = `阵型切换(阵芯:${coreQty})：`;
+    docRow.appendChild(docLbl);
+
+    for (const doc of Object.values(doctrines)) {
+      const unlocked = Array.isArray(sf.unlockedDoctrines) && sf.unlockedDoctrines.includes(doc.id);
+      const isCur = sf.doctrine === doc.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `formation-doctrine-btn ${isCur ? 'active' : ''}`;
+      btn.title = `${doc.name}：${doc.desc}${unlocked ? '\n（已掌握，免费切换）' : '\n（首次启用需消耗 1 枚秘境阵芯）'}`;
+      btn.textContent = `${doc.icon} ${doc.shortName || doc.name}${isCur ? ' ✓' : unlocked ? '' : ' (1芯)'}`;
+      btn.addEventListener('click', () => {
+        Formation.upgradeFormationDoctrine?.(g, doc.id);
+        this.renderModal();
+      });
+      docRow.appendChild(btn);
+    }
+    box.appendChild(docRow);
+
+    // 紧急电池充能 / 续阵匣瞬修 / 配电优先级切换
+    const opsRow = document.createElement('div');
+    opsRow.className = 'formation-actions-row';
+
+    const battBtn = document.createElement('button');
+    battBtn.type = 'button';
+    battBtn.className = 'btn-secondary btn-sm';
+    battBtn.textContent = `🔋 电池紧急充能 (${battQty})`;
+    battBtn.title = '燃烧 1~2 颗聚灵电池立即为护山阵盾补充 220~440 护盾值';
+    battBtn.addEventListener('click', () => {
+      Formation.emergencyBatteryCharge?.(g);
+      g.syncBackpack?.();
+      this.renderModal();
+    });
+
+    const patchBtn = document.createElement('button');
+    patchBtn.type = 'button';
+    patchBtn.className = patchQty > 0 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+    patchBtn.textContent = `🧰 续阵匣瞬修 (${patchQty})`;
+    patchBtn.title = '消耗 1 只同门发明【续阵匣】：瞬间修复全部受损灵柱、重构已毁断柱并回复 45% 阵盾！';
+    patchBtn.addEventListener('click', () => {
+      const res = Formation.useFormationPatchBox?.(g);
+      if (res?.ok) g.syncBackpack?.();
+      this.renderModal();
+    });
+
+    const prioBtn = document.createElement('button');
+    prioBtn.type = 'button';
+    prioBtn.className = isFormPrio ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+    prioBtn.textContent = isFormPrio ? '⚡ 配电：☯️ 护山优先 (切换)' : '⚡ 配电：⚙️ 工业优先 (切换)';
+    prioBtn.title = '电力吃紧时切换分配策略：护山优先保大阵与炮塔，工业优先保钻机/熔炉/装配机';
+    prioBtn.addEventListener('click', () => this._togglePowerPriority());
+
+    opsRow.append(battBtn, patchBtn, prioBtn);
+    box.appendChild(opsRow);
+    return box;
+  }
+
+  _createFactoryAnalyticsPanel() {
+    const g = this.game;
+    const an = typeof Factory.getFactoryAnalytics === 'function' ? Factory.getFactoryAnalytics(g) : null;
+    if (!an) return null;
+
+    const panel = document.createElement('div');
+    panel.className = 'analytics-panel';
+
+    const indPct = Math.round((an.industryRatio ?? 1) * 100);
+    const defPct = Math.round((an.defenseRatio ?? 1) * 100);
+    const cnt = an.counts || { running: 0, idle: 0, no_power: 0, no_ore: 0, jammed: 0, total: 0 };
+    const isFormPrio = (an.priority || g.powerPriority) === 'formation';
+
+    const head = document.createElement('div');
+    head.className = 'formation-head';
+    head.innerHTML = `
+      <span style="font-size:12px;font-weight:700;color:#7de8d2;">
+        📊 ${an.windowSec || 60}秒天工产销分析
+        <span style="font-weight:400;color:var(--text-muted);font-size:11px;margin-left:6px;">
+          运转 ${cnt.running} · 待机 ${cnt.idle} · 工业供电 ${indPct}% · 护山供电 ${defPct}%
+        </span>
+      </span>
+    `;
+    const prioBtn = document.createElement('button');
+    prioBtn.type = 'button';
+    prioBtn.className = isFormPrio ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+    prioBtn.style.cssText = 'font-size:10.5px;padding:3px 8px;';
+    prioBtn.textContent = isFormPrio ? '⚡ 配电：护山优先' : '⚡ 配电：工业优先';
+    prioBtn.title = '点击切换电网配电优先级（工业优先 vs 护山优先）';
+    prioBtn.addEventListener('click', () => this._togglePowerPriority());
+    head.appendChild(prioBtn);
+    panel.appendChild(head);
+
+    const items = Array.isArray(an.items) ? an.items.slice(0, 8) : [];
+    if (items.length > 0) {
+      const rateGrid = document.createElement('div');
+      rateGrid.className = 'analytics-rate-grid';
+      for (const row of items) {
+        const chip = document.createElement('div');
+        chip.className = 'analytics-rate-chip analytics-item-pill';
+        chip.title = `${row.name}：60秒内产出 ${row.produced60 || 0} / 消耗 ${row.consumed60 || 0} / 入库 ${row.delivered60 || 0}`;
+        chip.innerHTML = `
+          <span>${this._pxIconHtml(row.id, row.icon || '📦', 'px-icon-sm')} ${this._esc(row.name)}</span>
+          <span style="display:inline-flex;gap:4px;white-space:nowrap;">
+            <span class="analytics-prod">+${row.prodPerMin}/分</span>
+            ${row.consPerMin > 0 ? `<span class="analytics-cons">-${row.consPerMin}</span>` : ''}
+          </span>
+        `;
+        rateGrid.appendChild(chip);
+      }
+      panel.appendChild(rateGrid);
+    } else {
+      const hint = document.createElement('div');
+      hint.style.cssText = 'font-size:11px;color:var(--text-muted);margin-bottom:4px;';
+      hint.textContent = '产线投运后将实时统计最近 60 秒各工业品的每分钟产出/消耗与瓶颈诊断。';
+      panel.appendChild(hint);
+    }
+
+    const bns = Array.isArray(an.bottlenecks) ? an.bottlenecks : [];
+    const bnRow = document.createElement('div');
+    bnRow.className = 'bottleneck-list';
+    if (bns.length > 0) {
+      const lbl = document.createElement('span');
+      lbl.style.cssText = 'font-size:11px;color:#fca5a5;font-weight:700;align-self:center;';
+      lbl.textContent = `🚨 瓶颈 (${bns.length}) 一键定位：`;
+      bnRow.appendChild(lbl);
+      const stLabels = { no_power: '缺电', no_ore: '无矿', jammed: '堵塞' };
+      for (const bn of bns.slice(0, 8)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `bottleneck-jump-btn ${bn.status === 'jammed' ? 'jammed' : bn.status === 'no_ore' ? 'no_ore' : ''}`;
+        const stTxt = stLabels[bn.status] || bn.status;
+        btn.textContent = `🎯 ${bn.icon || '⚙️'}${bn.name}(${bn.tx},${bn.ty})·${stTxt}`;
+        btn.title = `${bn.reason}\n点击关闭面板并立即将镜头定位至该建筑！`;
+        btn.addEventListener('click', () => {
+          this.closeModal();
+          g.panCameraToTile?.(bn.tx, bn.ty, `${bn.name}·${stTxt}`);
+        });
+        bnRow.appendChild(btn);
+      }
+    } else if (cnt.total > 0) {
+      bnRow.innerHTML = `<span style="font-size:11px;color:#6ee7b7;">✓ 全线 ${cnt.total} 台工业机器运转通畅，当前零缺电/缺矿/堵塞瓶颈！</span>`;
+    }
+    panel.appendChild(bnRow);
+    return panel;
+  }
+
+  _createCustomBlueprintsBar() {
+    const g = this.game;
+    const bar = document.createElement('div');
+    bar.className = 'custom-bp-bar';
+
+    const lbl = document.createElement('span');
+    lbl.style.cssText = 'font-size:11.5px;font-weight:700;color:#fde68a;';
+    lbl.textContent = '📐 自定义蓝图：';
+    bar.appendChild(lbl);
+
+    const capBtn = document.createElement('button');
+    capBtn.type = 'button';
+    capBtn.className = 'btn-primary btn-sm';
+    capBtn.style.cssText = 'font-size:11px;padding:3px 8px;';
+    capBtn.textContent = '✂️ 框选复制产线';
+    capBtn.title = '在地图上按住左键拖拽框选一段已建产线，自动清洗库存并收藏为可旋转蓝图！';
+    capBtn.addEventListener('click', () => {
+      this.closeModal();
+      g.startBlueprintCaptureMode?.();
+    });
+    bar.appendChild(capBtn);
+
+    const savedList = Array.isArray(g.customBlueprints) ? g.customBlueprints : [];
+    lbl.textContent = `📐 自定义蓝图 (${savedList.length})：`;
+    if (savedList.length === 0) {
+      const empty = document.createElement('span');
+      empty.style.cssText = 'font-size:11px;color:var(--text-muted);';
+      empty.textContent = '尚无收藏蓝图（框选复制现有产线后支持按 T 90°旋转并一键批量铺设）';
+      bar.appendChild(empty);
+    } else {
+      const listWrap = document.createElement('div');
+      listWrap.className = 'custom-bp-list';
+      for (const bp of savedList) {
+        if (!bp || typeof bp !== 'object') continue;
+        const chip = document.createElement('div');
+        chip.className = 'custom-bp-chip';
+        const bpW = this._safeInt(bp.width, 1);
+        const bpH = this._safeInt(bp.height, 1);
+        const costTxt = Object.entries(bp.totalCost || {}).map(([k, v]) => `${ITEMS[k]?.name || k}×${this._safeInt(v, 0)}`).join(' ');
+        const placeBtn = document.createElement('button');
+        placeBtn.type = 'button';
+        placeBtn.textContent = `${bp.icon || '📐'} ${bp.name || '自定义产线'} (${bpW}×${bpH})`;
+        placeBtn.title = `点击铺设（含 ${bp.items?.length || 0} 座建筑，铺设中按 T 顺时针旋转 90°）\n总建材：${costTxt}`;
+        placeBtn.addEventListener('click', () => {
+          this.closeModal();
+          g.selectCustomBlueprint?.(bp);
+        });
+
+        const rotBtn = document.createElement('button');
+        rotBtn.type = 'button';
+        rotBtn.textContent = '↻';
+        rotBtn.title = '将此收藏蓝图顺时针旋转 90° 并保存';
+        rotBtn.addEventListener('click', () => {
+          const rot = Blueprints.rotateBlueprint?.(bp);
+          if (rot) {
+            Blueprints.saveCustomBlueprint?.(g, rot);
+            g.audio?.play?.('click');
+            this.renderModal();
+          }
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = '✕';
+        delBtn.style.color = '#fca5a5';
+        delBtn.title = `删除蓝图【${bp.name || '自定义产线'}】`;
+        delBtn.addEventListener('click', () => {
+          Blueprints.deleteCustomBlueprint?.(g, bp.id);
+          g.audio?.play?.('click');
+          this.renderModal();
+        });
+
+        chip.append(placeBtn, rotBtn, delBtn);
+        listWrap.appendChild(chip);
+      }
+      bar.appendChild(listWrap);
+    }
+    return bar;
+  }
+
   _renderBuildBody(bodyEl, tab) {
     const g = this.game;
     const tp = g.factoryThroughput || { itemsPerMin: 0, deliveredPerMin: 0, beltMovesPerMin: 0, activeMachines: 0, droneCount: 0 };
@@ -1484,6 +1922,19 @@ export class UIManager {
       bodyEl.appendChild(tpBar);
     }
 
+    // v2.8 城防页签顶部：护山大阵总控面板（阵型切换 / 电池充能 / 续阵匣 / 配电优先级）
+    if (tab === 'defense') {
+      const fBox = this._createFormationControlBox();
+      if (fBox) bodyEl.appendChild(fBox);
+    }
+
+    // v2.8 天工产线页签：60 秒产销分析与瓶颈一键跳转 + 自定义蓝图复制/旋转/收藏
+    if (tab === 'factory') {
+      const anPanel = this._createFactoryAnalyticsPanel();
+      if (anPanel) bodyEl.appendChild(anPanel);
+      bodyEl.appendChild(this._createCustomBlueprintsBar());
+    }
+
     // v2.5 一键产线蓝图模组（天工灵枢产线页签顶部紧凑 3 键快捷条）
     const stampsList = Object.values(Factory.FACTORY_STAMPS || {});
     if (tab === 'factory' && stampsList.length > 0) {
@@ -1511,6 +1962,8 @@ export class UIManager {
             g.toast(`🔒 请先在【演化三大树 K】研究科技【${reqName}】，即可一键铺设【${st.name}】！`, 'warn');
             return;
           }
+          g.activeBlueprint = null;
+          g.blueprintCaptureBox = null;
           g.buildSelection = `__stamp__:${st.id}`;
           this.closeModal();
           g.audio.play('click');
@@ -1532,11 +1985,13 @@ export class UIManager {
     );
     const bar = document.createElement('div');
     bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;';
-    bar.innerHTML = `<span style="color:var(--text-muted);font-size:12px;">选定建筑后在地图左键放置，按 <b>T</b> 旋转传送带/机器出口方向，<b>右键</b>退出建造。</span>`;
+    bar.innerHTML = `<span style="color:var(--text-muted);font-size:12px;">选定建筑后在地图左键放置，按 <b>T</b> 旋转传送带/机器/蓝图方向，<b>右键</b>退出建造。</span>`;
     const demBtn = document.createElement('button');
     demBtn.className = 'btn-danger btn-sm';
     demBtn.textContent = '🔨 拆除建筑';
     demBtn.addEventListener('click', () => {
+      g.activeBlueprint = null;
+      g.blueprintCaptureBox = null;
       g.buildSelection = '__demolish__';
       this.closeModal();
       g.toast('已进入拆除模式：左键点击我方建筑拆除并返还一半材料', 'warn');
@@ -1568,6 +2023,8 @@ export class UIManager {
         btn.className = 'btn-primary btn-sm';
         btn.textContent = '📐 选定营造';
         btn.addEventListener('click', () => {
+          g.activeBlueprint = null;
+          g.blueprintCaptureBox = null;
           g.buildSelection = b.id;
           this.closeModal();
           g.toast(`已选择营造【${b.name}】，左键点击空地放置，按 T 旋转方向`);
@@ -1939,10 +2396,12 @@ export class UIManager {
       }
     } else if (tab === 'bag') {
       const usable = Object.entries(ITEMS).filter(([id, def]) =>
-        (g.inv[id] || 0) >= 1 && (def.hunger || def.hp || def.qi || def.sanity || def.cult || def.moodAll || def.cureBleed || def.cureInfect || def.cat === 'boss')
+        (g.inv[id] || 0) >= 1 && (typeof g.isItemUsable === 'function'
+          ? g.isItemUsable(id)
+          : (def.hunger || def.hp || def.qi || def.sanity || def.cult || def.moodAll || def.cureBleed || def.cureInfect || def.cat === 'boss' || id === 'formation_patch_box' || id === 'battery'))
       );
       if (usable.length === 0) {
-        bodyEl.innerHTML = '<p style="color:var(--text-muted)">暂无可直接服用的食物、丹药或召魔符。</p>';
+        bodyEl.innerHTML = '<p style="color:var(--text-muted)">暂无可直接服用的食物、丹药、续阵匣、聚灵电池或召魔符。</p>';
         return;
       }
       for (const [id, def] of usable) {
@@ -1958,13 +2417,23 @@ export class UIManager {
         if (def.cureBleed) effs.push('止血');
         if (def.cureInfect) effs.push('根治尸毒');
         if (def.cat === 'boss') effs.push('在附近召唤【青铜古煞王】');
+        if (id === 'formation_patch_box') effs.push('瞬修受损/断阵灵柱并回复 45% 护山阵盾');
+        if (id === 'battery') effs.push('燃烧 1~2 颗立即为护山大阵补充 220~440 阵盾');
         card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">${this._pxIconHtml(id, def.icon, 'px-icon')} ${def.name}</span><span class="badge-tag">库存 ${Math.floor(g.inv[id])}</span></div>
-          <div class="item-card-desc">${effs.join(' · ')}</div>
+          <div class="item-card-head"><span class="item-card-title">${this._pxIconHtml(id, def.icon, 'px-icon')} ${this._esc(def.name)}</span><span class="badge-tag">库存 ${Math.floor(g.inv[id])}</span></div>
+          <div class="item-card-desc">${this._esc(effs.join(' · '))}</div>
         `;
         const btn = document.createElement('button');
         btn.className = def.cat === 'boss' ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
-        btn.textContent = def.cat === 'boss' ? '👹 祭出召唤魔主！' : id === 'sky_lantern' ? '🏮 放飞祈福孔明灯' : '🍽️ 服用 / 使用';
+        btn.textContent = def.cat === 'boss'
+          ? '👹 祭出召唤魔主！'
+          : id === 'sky_lantern'
+            ? '🏮 放飞祈福孔明灯'
+            : id === 'formation_patch_box'
+              ? '🧰 启封续阵匣瞬修大阵'
+              : id === 'battery'
+                ? '🔋 紧急为护山大阵充能'
+                : '🍽️ 服用 / 使用';
         btn.addEventListener('click', () => {
           g.useConsumable(id);
           if (def.cat === 'boss' || id === 'sky_lantern') this.closeModal(); else this.renderModal();
@@ -2499,15 +2968,38 @@ export class UIManager {
             }).join('')
           : '';
 
+        const kinRel = typeof Kinship.getDiscipleRelationships === 'function'
+          ? Kinship.getDiscipleRelationships(g, d.id)
+          : null;
+        const kinPills = [];
+        if (kinRel?.mentor) {
+          kinPills.push(`<span class="kin-rel-pill mentor" title="师徒传艺：获得额外修炼经验与技艺传承">🎓 师尊：${this._esc(kinRel.mentor.mentorName)}</span>`);
+        }
+        if (kinRel?.apprentices?.length > 0) {
+          const appNames = kinRel.apprentices.slice(0, 2).map(a => a.apprenticeName).join('、');
+          kinPills.push(`<span class="kin-rel-pill mentor">📜 授业：${this._esc(appNames)}</span>`);
+        }
+        for (const f of (kinRel?.friends || []).filter(x => (x.friendship || 0) >= 18).slice(0, 2)) {
+          kinPills.push(`<span class="kin-rel-pill" title="共同互动 ${this._safeInt(f.interactions, 0)} 次">${this._esc(f.tier?.icon || '🤝')} ${this._esc(f.partnerName)} ${this._safeInt(Math.round(f.friendship || 0), 0)}</span>`);
+        }
+        if (kinRel?.memorials?.length > 0) {
+          kinPills.push(`<span class="kin-rel-pill" style="border-color:#94a3b8;color:#cbd5e1;">🕯️ 遗愿×${this._safeInt(kinRel.memorials.length, 0)}</span>`);
+        }
+
+        const dHp = this._safeInt(Math.ceil(Number(d.hp) || 0), 0);
+        const dMaxHp = this._safeInt(Math.ceil(Number(d.maxHp) || 100), 100);
+        const dHunger = this._safeInt(Math.ceil(Number(d.hunger) || 0), 0);
+        const dMood = this._safeInt(Math.ceil(Number(d.mood) || 0), 0);
+
         card.innerHTML = `
           <div class="disciple-card-top">
-            <img class="portrait-thumb" src="${pUrl}" alt="" draggable="false" />
+            <img class="portrait-thumb" data-animated-portrait="${this._esc(pKey)}" src="${pUrl}" alt="" draggable="false" />
             <div style="flex:1;min-width:0;">
               <div class="item-card-head">
                 <span class="item-card-title">${this._esc(d.name)} ${oathBadgeHtml}</span>
-                ${elderDef ? `<span class="elder-badge" title="${this._esc(elderDef.desc)}">${elderDef.icon} ${this._esc(elderDef.name)}</span>` : `<span class="badge-tag">${this._esc(titleBadge)}</span>`}
+                ${elderDef ? `<span class="elder-badge" title="${this._esc(elderDef.desc)}">${this._esc(elderDef.icon)} ${this._esc(elderDef.name)}</span>` : `<span class="badge-tag">${this._esc(titleBadge)}</span>`}
               </div>
-              <div class="item-card-desc">状态：${this._esc(d.state)} | ❤️ ${Math.ceil(d.hp)}/${d.maxHp} | 🍚 ${Math.ceil(d.hunger)}% | 😊 ${Math.ceil(d.mood)}</div>
+              <div class="item-card-desc">状态：${this._esc(d.state)} | ❤️ ${dHp}/${dMaxHp} | 🍚 ${dHunger}% | 😊 ${dMood}</div>
               ${traitHtml ? `<div class="trait-chips-row">${traitHtml}</div>` : ''}
             </div>
           </div>
@@ -2515,6 +3007,7 @@ export class UIManager {
             <span>羁绊好感 <span class="affinity-hearts">${heartsStr}</span></span>
             <span class="affinity-val">${aff}/100</span>
           </div>
+          ${kinPills.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin:2px 0;">${kinPills.join('')}</div>` : ''}
           ${thoughtHtml ? `<div class="mood-thoughts-row">${thoughtHtml}</div>` : ''}
         `;
         const jobsRow = document.createElement('div');
@@ -2694,6 +3187,13 @@ export class UIManager {
         grid.appendChild(card);
       }
       bodyEl.appendChild(grid);
+
+      // v2.8 灵动微表情动画立绘（无痛升级门人名录中的 64×64 头像，弹窗关闭自动停 RAF）
+      try { Portraits.animateShowcasePortraits?.(grid); } catch (_) {}
+
+      // v2.8 「🤝 同门关系网、师承谱与署名传奇杰作」展示区
+      const kinSec = this._createKinshipSection();
+      if (kinSec) bodyEl.appendChild(kinSec);
     } else {
       const top = document.createElement('div');
       top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;flex-wrap:wrap;';
@@ -2717,15 +3217,19 @@ export class UIManager {
 
       const grid = document.createElement('div');
       grid.className = 'card-grid';
-      const tamed = g.beasts.filter(b => b.tamed && b.hp > 0);
+      const tamed = (Array.isArray(g.beasts) ? g.beasts : []).filter(b => b && typeof b === 'object' && b.tamed && Number(b.hp) > 0);
       for (const b of tamed) {
-        const sp = BEAST_SPECIES[b.speciesId];
+        const sp = BEAST_SPECIES[b.speciesId] || { icon: '🐾', role: '山海灵兽', flying: false, rideSpeed: 120 };
         const ridden = g.player.mountId === b.id;
+        const bHp = this._safeInt(Math.ceil(Number(b.hp) || 0), 0);
+        const bMaxHp = this._safeInt(Math.ceil(Number(b.maxHp) || bHp || 100), 100);
+        const bDmg = this._safeInt(Math.round(Number(b.dmg) || 0), 0);
+        const bSpd = this._safeInt(sp.rideSpeed, 120);
         const card = document.createElement('div');
         card.className = `item-card ${ridden ? 'active-card' : 'unlocked'}`;
         card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">${sp.icon} ${b.name}</span><span class="badge-tag">${sp.flying ? '可御空飞行' : '陆行坐骑'}</span></div>
-          <div class="item-card-desc">${sp.role} | 气血 ${Math.ceil(b.hp)}/${b.maxHp} | 攻 ${b.dmg} | 骑速 ${sp.rideSpeed}</div>
+          <div class="item-card-head"><span class="item-card-title">${this._esc(sp.icon || '🐾')} ${this._esc(b.name || '灵兽')}</span><span class="badge-tag">${sp.flying ? '可御空飞行' : '陆行坐骑'}</span></div>
+          <div class="item-card-desc">${this._esc(sp.role || '山海灵兽')} | 气血 ${bHp}/${bMaxHp} | 攻 ${bDmg} | 骑速 ${bSpd}</div>
         `;
         const btn = document.createElement('button');
         btn.className = ridden ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
@@ -2750,6 +3254,109 @@ export class UIManager {
       }
       bodyEl.appendChild(grid);
     }
+  }
+
+  _createKinshipSection() {
+    const g = this.game;
+    const st = typeof Kinship.ensureKinshipState === 'function' ? Kinship.ensureKinshipState(g) : null;
+    if (!st) return null;
+    const masterworks = typeof Kinship.getSectMasterworks === 'function' ? Kinship.getSectMasterworks(g) : [];
+    const pairs = Object.values(st.pairs || {})
+      .filter(p => p && (p.friendship || 0) >= 20)
+      .sort((a, b) => (b.friendship || 0) - (a.friendship || 0));
+    const mentors = Object.values(st.mentors || {}).filter(Boolean);
+    const memorials = Array.isArray(st.memorials) ? st.memorials : [];
+
+    const sec = document.createElement('div');
+    sec.className = 'kinship-section';
+
+    const head = document.createElement('div');
+    head.className = 'formation-head';
+    head.innerHTML = `
+      <span style="font-size:12.5px;font-weight:700;color:#7de8d2;">
+        🤝 同门关系网、师承谱与署名传奇杰作
+        <span style="font-weight:400;font-size:11px;color:var(--text-muted);margin-left:6px;">
+          师徒 ${mentors.length} 组 · 知交 ${pairs.length} 对 · 传世杰作 ${masterworks.length} 件
+        </span>
+      </span>
+    `;
+    const forgeBtn = document.createElement('button');
+    forgeBtn.type = 'button';
+    forgeBtn.className = 'btn-secondary btn-sm';
+    forgeBtn.style.cssText = 'font-size:11px;padding:3px 9px;border-color:var(--gold);color:#fde68a;';
+    forgeBtn.textContent = '⚒️ 邀同门挚友共铸杰作';
+    forgeBtn.title = '当两位存活门人友情 ≥60 且含巧匠/高阶门人，备齐精铁/灵石/芯片即可合铸署名传奇杰作（如续阵匣、灵脉聚能芯、青锋斩煞剑）！';
+    forgeBtn.addEventListener('click', () => {
+      const res = Kinship.triggerMasterworkCreation?.(g, !!g._devGodMode ? { force: true } : false);
+      if (res && !res.ok) {
+        if (res.reason === 'cooldown') {
+          g.toast(`⏳ 同门巧匠仍在沉淀灵感，还需冷却 ${this._safeInt(res.remaining, 1)} 秒方可再次共铸！`, 'warn');
+        } else if (res.reason === 'no_close_friends') {
+          g.toast('🤝 尚无友情 ≥60 的同门挚友（门人同场施工、围炉夜话、演武切磋与搀扶急救会自然加深友情！）', 'warn');
+        } else if (res.reason === 'not_enough_disciples') {
+          g.toast('需至少 2 名存活门人方可共铸同门杰作！', 'warn');
+        }
+      }
+      this.renderModal();
+    });
+    head.appendChild(forgeBtn);
+    sec.appendChild(head);
+
+    if (mentors.length > 0 || pairs.length > 0 || memorials.length > 0) {
+      const relBar = document.createElement('div');
+      relBar.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;';
+      for (const m of mentors.slice(0, 6)) {
+        const sp = document.createElement('span');
+        sp.className = 'kin-rel-pill mentor';
+        sp.textContent = `🎓 ${m.mentorName} ⟶ 授业 ⟶ ${m.apprenticeName} (传艺×${m.lessons || 1})`;
+        relBar.appendChild(sp);
+      }
+      for (const p of pairs.slice(0, 6)) {
+        const sp = document.createElement('span');
+        sp.className = 'kin-rel-pill';
+        sp.title = p.sharedMemories?.length ? `共同记忆：${p.sharedMemories.map(x => x.label || x.text).slice(0, 3).join('、')}` : '同门情谊';
+        sp.textContent = `${p.tier?.icon || '🤝'} ${p.aName} × ${p.bName} · ${p.tier?.name || '同门'} (${Math.round(p.friendship || 0)})`;
+        relBar.appendChild(sp);
+      }
+      for (const mem of memorials.slice(0, 3)) {
+        const sp = document.createElement('span');
+        sp.className = 'kin-rel-pill';
+        sp.style.cssText = 'border-color:#94a3b8;color:#cbd5e1;';
+        sp.textContent = `🕯️ ${mem.mournerName} 铭记故友 ${mem.fallenName} 遗愿`;
+        relBar.appendChild(sp);
+      }
+      sec.appendChild(relBar);
+    }
+
+    if (masterworks.length > 0) {
+      const mwGrid = document.createElement('div');
+      mwGrid.className = 'kinship-grid';
+      for (const mw of masterworks.slice(0, 12)) {
+        const creators = Array.isArray(mw.creators) ? mw.creators.map(c => c.name).join(' × ') : '宗门巧匠';
+        const mwYear = this._safeInt(mw.year, 1);
+        const mwDay = this._safeInt(mw.day, 1);
+        const mwFriend = this._safeInt(mw.friendshipAtCreation, 60);
+        const card = document.createElement('div');
+        card.className = 'masterwork-card';
+        card.innerHTML = `
+          <div class="item-card-head">
+            <span style="font-weight:700;color:#fde68a;font-size:12px;">${this._pxIconHtml(mw.itemId, mw.icon || '✨', 'px-icon-sm')} ${this._esc(mw.name || mw.baseName)}</span>
+            <span class="badge-tag">第${mwYear}年·D${mwDay}</span>
+          </div>
+          <div style="font-size:10.5px;color:#7de8d2;margin:2px 0;">👥 署名：${this._esc(creators)} · 默契 ${mwFriend}</div>
+          <div style="font-size:11px;color:#dfd4c2;line-height:1.45;">${this._esc(mw.story || '')}</div>
+          <div style="font-size:10.5px;color:#fbbf24;margin-top:3px;">✦ ${this._esc(mw.effectDesc || '')}</div>
+        `;
+        mwGrid.appendChild(card);
+      }
+      sec.appendChild(mwGrid);
+    } else {
+      const tip = document.createElement('div');
+      tip.style.cssText = 'font-size:11px;color:var(--text-muted);line-height:1.5;';
+      tip.textContent = '门人围炉夜话、演武切磋、同场施工与急救搀扶会真实累计友情与师徒传艺；当挚友（友情≥60）与天工巧匠灵感迸发时，将消耗精铁/灵石/芯片共铸带署名与来历故事的传奇杰作（如续阵匣、灵脉聚能芯、青锋斩煞剑）！';
+      sec.appendChild(tip);
+    }
+    return sec;
   }
 
   // ===== [M] 无限嵌套星图：九州大陆 → 沧澜灵星 → 太初星系 → 紫微星河 → 鸿蒙星海 → 大千宇宙 → 第N重多元宇宙∞ =====
@@ -2836,6 +3443,11 @@ export class UIManager {
     const lawsBar = document.createElement('div');
     lawsBar.className = 'cosmic-laws-bar hidden';
     bodyEl.appendChild(lawsBar);
+
+    // v2.8 九州动态风云横条：实时列国战线、盟约徽章、血月盟友恩情与在访外交使者委托
+    const diploStrip = document.createElement('div');
+    diploStrip.className = 'diplomacy-live-strip hidden';
+    bodyEl.appendChild(diploStrip);
 
     const layout = document.createElement('div');
     layout.className = 'worldmap-layout';
@@ -2944,6 +3556,165 @@ export class UIManager {
       } else {
         lawsBar.classList.add('hidden');
       }
+
+      renderDiplomacyStrip();
+    };
+
+    const renderDiplomacyStrip = () => {
+      if (g.cosmos.viewingScale !== 0) {
+        diploStrip.classList.add('hidden');
+        return;
+      }
+      const wars = typeof Factions.getFactionWars === 'function' ? Factions.getFactionWars(g) : [];
+      const allies = typeof Factions.getFactionAlliances === 'function' ? Factions.getFactionAlliances(g, { includeTrade: true }) : [];
+      const envoy = typeof Factions.getActiveEnvoy === 'function' ? Factions.getActiveEnvoy(g) : (g.factionEnvoy?.active ? g.factionEnvoy : null);
+      const debts = Object.entries(g.allyDebts || {}).filter(([, v]) => Number(v) > 0);
+
+      if (wars.length === 0 && allies.length === 0 && debts.length === 0 && !envoy) {
+        diploStrip.classList.add('hidden');
+        return;
+      }
+      diploStrip.classList.remove('hidden');
+      diploStrip.innerHTML = '';
+
+      const badges = document.createElement('div');
+      badges.className = 'diplomacy-badges';
+      const title = document.createElement('span');
+      title.style.cssText = 'font-size:11.5px;font-weight:700;color:var(--gold);align-self:center;';
+      title.textContent = '🌐 九州风云：';
+      badges.appendChild(title);
+
+      for (const w of wars.slice(0, 4)) {
+        const sp = document.createElement('span');
+        sp.className = 'war-pill';
+        sp.title = `开战于第 ${w.sinceDay || 1} 日 · 每日真实消耗双方城防驻军并推高特产物价`;
+        sp.textContent = `⚔️ ${w.nameA} × ${w.nameB} (交战中)`;
+        badges.appendChild(sp);
+      }
+      for (const al of allies.slice(0, 4)) {
+        const sp = document.createElement('span');
+        sp.className = 'ally-pill';
+        sp.title = al.status === 'allied' ? '攻守同盟' : '通商协定';
+        sp.textContent = `${al.status === 'allied' ? '🛡️' : '🤝'} ${al.nameA}·${al.nameB}`;
+        badges.appendChild(sp);
+      }
+      for (const [fid, cnt] of debts.slice(0, 4)) {
+        const prof = Factions.FACTION_PROFILES?.[fid];
+        const sp = document.createElement('span');
+        sp.className = 'ally-pill';
+        sp.style.cssText = 'border-color:var(--gold);color:#fde68a;background:rgba(245,158,11,0.16);';
+        sp.title = `血月攻城时【${prof?.name || fid}】将真派援军兵团进场帮掌门打怪守家！`;
+        sp.textContent = `🛡️ 驰援恩情·${prof?.name || fid}×${cnt}`;
+        badges.appendChild(sp);
+      }
+      diploStrip.appendChild(badges);
+
+      if (envoy) {
+        const evBar = document.createElement('div');
+        evBar.className = 'envoy-bar';
+        const pUrl = envoy.portraitKey ? getPortraitDataUrl(envoy.portraitKey) : '';
+        const left = document.createElement('div');
+        left.style.cssText = 'display:flex;align-items:center;gap:8px;flex:1;min-width:220px;';
+        const expDay = this._safeInt(envoy.expiresDay, this._safeInt(g.day, 1));
+        left.innerHTML = `
+          ${pUrl ? `<img class="portrait-thumb" style="width:36px;height:36px;" src="${pUrl}" alt="" draggable="false" />` : ''}
+          <div>
+            <div style="font-size:12px;font-weight:700;color:#fde68a;">${this._esc(envoy.title || '外交使者来访')} <span style="font-size:10.5px;color:var(--text-muted);font-weight:400;">(${this._esc(envoy.senderName || '')} · 第${expDay}日前回复)</span></div>
+            <div style="font-size:11px;color:#dfd4c2;margin-top:1px;">${this._esc(envoy.desc || '')}</div>
+          </div>
+        `;
+        evBar.appendChild(left);
+
+        const acts = document.createElement('div');
+        acts.style.cssText = 'display:flex;gap:5px;flex-wrap:wrap;';
+        for (const ch of (envoy.choices || [])) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = ch.style === 'gold' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+          b.style.cssText = 'font-size:10.5px;padding:3px 8px;';
+          b.textContent = ch.label;
+          b.addEventListener('click', () => {
+            Factions.respondToEnvoy?.(g, ch.id);
+            renderDiplomacyStrip();
+            renderSidebar();
+          });
+          acts.appendChild(b);
+        }
+        evBar.appendChild(acts);
+        diploStrip.appendChild(evBar);
+      }
+    };
+
+    const drawFactionDiplomacyOverlay = (canvas, elapsed) => {
+      if (g.cosmos.viewingScale !== 0) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const wars = typeof Factions.getFactionWars === 'function' ? Factions.getFactionWars(g) : [];
+      const allies = typeof Factions.getFactionAlliances === 'function' ? Factions.getFactionAlliances(g, { includeTrade: false }) : [];
+      ctx.save();
+
+      // 列国同盟翠绿柔光弧线
+      for (const al of allies) {
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.52)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 5]);
+        ctx.lineDashOffset = elapsed * 10;
+        ctx.beginPath();
+        ctx.moveTo(al.x1, al.y1);
+        ctx.lineTo(al.x2, al.y2);
+        ctx.stroke();
+      }
+
+      // 列国实时战线流动猩红虚线 + 交战脉冲徽记
+      for (const w of wars) {
+        const pulse = 0.65 + 0.35 * Math.sin(elapsed * 5.2);
+        ctx.strokeStyle = `rgba(248, 113, 113, ${pulse.toFixed(2)})`;
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([7, 5]);
+        ctx.lineDashOffset = -elapsed * 22;
+        ctx.beginPath();
+        ctx.moveTo(w.x1, w.y1);
+        ctx.lineTo(w.x2, w.y2);
+        ctx.stroke();
+
+        const mx = (w.x1 + w.x2) * 0.5;
+        const my = (w.y1 + w.y2) * 0.5;
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(42, 10, 12, 0.90)';
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(mx, my, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fecaca';
+        ctx.font = 'bold 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('⚔', mx, my + 0.5);
+      }
+
+      // 盟友驰援恩情城池角标
+      ctx.setLineDash([]);
+      const settlements = Array.isArray(g.settlements) ? g.settlements : [];
+      for (const st of settlements) {
+        if (!st || st.faction === 'player') continue;
+        const origFid = Factions.getOriginalFaction?.(st) || st.faction;
+        const debt = Number(g.allyDebts?.[origFid] || 0);
+        if (debt > 0) {
+          ctx.fillStyle = 'rgba(22, 16, 8, 0.88)';
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 1;
+          ctx.fillRect(st.x + 14, st.y - 24, 38, 14);
+          ctx.strokeRect(st.x + 14, st.y - 24, 38, 14);
+          ctx.fillStyle = '#fde68a';
+          ctx.font = 'bold 9.5px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`援×${debt}`, st.x + 33, st.y - 17);
+        }
+      }
+      ctx.restore();
     };
 
     const renderSidebar = () => {
@@ -3265,6 +4036,7 @@ export class UIManager {
       }
       lastElapsed = nowMs * 0.001;
       renderCosmicCanvas(mapCanvas, g, g.cosmos.viewingScale, this.selectedSettlementId, lastElapsed);
+      drawFactionDiplomacyOverlay(mapCanvas, lastElapsed);
       this._worldMapRaf = requestAnimationFrame(tickMap);
     };
 
@@ -3272,6 +4044,7 @@ export class UIManager {
     renderScaleBar();
     renderSidebar();
     renderCosmicCanvas(mapCanvas, g, g.cosmos.viewingScale, this.selectedSettlementId, 0);
+    drawFactionDiplomacyOverlay(mapCanvas, 0);
     this._worldMapRaf = requestAnimationFrame(tickMap);
   }
 
@@ -3333,7 +4106,7 @@ export class UIManager {
 
     if (tab === 'sell') {
       const sellable = Object.entries(ITEMS).filter(([id, def]) =>
-        def.price > 0 && def.cat !== 'currency' && Math.floor(g.inv[id] || 0) >= 1
+        def.price > 0 && !def.noSell && def.cat !== 'currency' && Math.floor(g.inv[id] || 0) >= 1
       );
       if (sellable.length === 0) {
         bodyEl.innerHTML = '<p style="color:var(--text-muted)">暂无可出售物资。快去耕种灵田、采伐灵材或探索旧世废墟吧！</p>';

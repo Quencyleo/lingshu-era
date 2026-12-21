@@ -398,6 +398,7 @@ export function getNgPlusModifiers(game) {
     lawId: null,
     lawDef: null,
     playerSpeedMult: 1,
+    speedMult: 1,
     hullMult: 1,
     hpMult: 1,
     dmgMult: 1,
@@ -423,11 +424,17 @@ export function getNgPlusModifiers(game) {
     enemyDmgMult: 1,
     enemySpeedMult: 1,
     warPowerMult: 0,
+    starterRealmCores: 0,
     twinTitans: false,
+    rawEffects: {},
   };
   if (!st.active || !st.carriedLawId) return base;
   const lawDef = NG_PLUS_LAWS[st.carriedLawId];
   const ef = lawDef?.effects || {};
+  const cycleHpScale = 1 + (st.cycle - 1) * 0.18;
+  const bossHpMult = (Number.isFinite(ef.bossHpMult) && ef.bossHpMult > 0)
+    ? Number((ef.bossHpMult * cycleHpScale).toFixed(2))
+    : st.enemyHpMult;
   return {
     ...base,
     active: true,
@@ -435,6 +442,7 @@ export function getNgPlusModifiers(game) {
     lawId: st.carriedLawId,
     lawDef,
     playerSpeedMult: ef.playerSpeedMult || ef.speedMult || 1,
+    speedMult: ef.speedMult || ef.playerSpeedMult || 1,
     hullMult: ef.hullMult || 1,
     hpMult: ef.hpMult || 1,
     dmgMult: ef.dmgMult || 1,
@@ -455,12 +463,14 @@ export function getNgPlusModifiers(game) {
     wormholeRateMult: ef.wormholeRateMult || 1,
     sanityDrainMult: ef.sanityDrainMult || 1,
     incomingDmgMult: ef.incomingDmgMult || 1,
-    bossHpMult: ef.bossHpMult || st.enemyHpMult,
+    bossHpMult,
     enemyHpMult: st.enemyHpMult,
     enemyDmgMult: st.enemyDmgMult,
     enemySpeedMult: ef.enemySpeedMult || 1,
     warPowerMult: ef.warPowerMult || 0,
+    starterRealmCores: ef.starterRealmCores || 0,
     twinTitans: !!ef.twinTitans,
+    rawEffects: { ...ef },
   };
 }
 

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%231c1510'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23e6bc66' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%2357c4ad'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23e6bc66'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=270" />
+  <link rel="stylesheet" href="css/style.css?v=288" />
 </head>
 <body>
   <!-- 主游戏画布 -->
@@ -165,11 +165,18 @@
       </div>
     </div>
 
-    <!-- 可折叠宗门纪事抽屉（默认收起 hidden！） -->
+    <!-- 可折叠宗门纪事与编年史抽屉（默认收起 hidden！） -->
     <div id="logDrawer" class="clock-drawer log-drawer hidden">
       <div class="drawer-head">
-        <span>📰 宗门纪事</span>
+        <span>📰 宗门纪事 · 编年史</span>
         <button id="btnAskOracleQuick" class="btn-mini btn-cyan hidden" title="咨询天道灵智">✨ 天机</button>
+      </div>
+      <div id="chronicleFilterRow" class="chronicle-filter-row">
+        <button type="button" class="chr-filter-btn active" data-chr="all">全部</button>
+        <button type="button" class="chr-filter-btn" data-chr="chronicle">编年</button>
+        <button type="button" class="chr-filter-btn" data-chr="war">战果</button>
+        <button type="button" class="chr-filter-btn" data-chr="people">人物</button>
+        <button type="button" class="chr-filter-btn" data-chr="cause">起因</button>
       </div>
       <div id="eventLogList" class="event-log-list"></div>
     </div>
@@ -309,8 +316,8 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=270"></script>
-  <script type="module" src="js/devconsole.js?v=270"></script>
-  <script type="module" src="js/feedback.js?v=270"></script>
+  <script type="module" src="js/game.js?v=288"></script>
+  <script type="module" src="js/devconsole.js?v=288"></script>
+  <script type="module" src="js/feedback.js?v=288"></script>
 </body>
 </html>

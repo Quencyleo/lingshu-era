@@ -1,0 +1,22 @@
+"DepotBuildConfig"
+{
+	// 将 <YOUR_DEPOT_ID> 替换为你在 Steamworks 后台配置的 Windows x64 DepotID
+	"DepotID" "<YOUR_DEPOT_ID>"
+
+	// 指向 `cd desktop && npm run build:steam` 生成的散装可执行目录（含 LingShuEra.exe 与 resources/game/）
+	"ContentRoot" "..\desktop\dist\win-unpacked"
+
+	"FileMapping"
+	{
+		"LocalPath" "*"
+		"DepotPath" "."
+		"recursive" "1"
+	}
+
+	// 自动剔除调试符号、测试 AppID 声明与临时备份文件，避免审核被打回
+	"FileExclusion" "*.pdb"
+	"FileExclusion" "*.map"
+	"FileExclusion" "*.bak"
+	"FileExclusion" "*.tmp"
+	"FileExclusion" "steam_appid.txt"
+}

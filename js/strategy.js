@@ -5,13 +5,19 @@ import {
 } from './config.js';
 import { createDisciple, createEnemy, createBeast, createMerchant } from './entities.js';
 import * as WorldMod from './world.js';
-import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic, getCosmicRelicModifiers } from './cosmos.js';
+import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic, getCosmicRelicModifiers, getNgPlusModifiers } from './cosmos.js';
+import * as Kinship from './kinship.js';
+import * as FactoryMod from './factory.js';
+import { getCompanionOathBuff } from './bonds.js';
 import { openNpcDialogue } from './portraits.js';
 import {
   getOwnedFactionBonuses, collectFactionSpecialtyTribute, getFactionRaidPlan, getFactionProfile,
+  initFactionDiplomacy, simulateDailyFactionWorld, stepFactionDiplomacyDaily,
+  isCityIndependent, cleanupInvalidFactionWars,
+  deployAllyBloodMoonReinforcements, cleanupAllyReinforcements,
 } from './factions.js';
 
-// 九州六大势力档案、循环委托与三级军械改造：一并由 strategy.js 转出，便于 UI 直接引用
+// 九州六大势力档案、循环委托、三级军械改造与动态列国风云：一并由 strategy.js 转出，便于 UI 直接引用
 export {
   FACTION_PROFILES, getFactionProfile, getOwnedFactionBonuses, triggerFactionTalk,
   executeFactionSpecialAction, canExecuteFactionSpecialAction, collectFactionSpecialtyTribute,
@@ -19,7 +25,32 @@ export {
   UPGRADE_TIER_NAMES, FACTION_CONTRACTS, FACTION_UPGRADE_TREES, ARMY_DOCTRINES,
   ensureFactionUpgrades, getFactionContract, completeFactionContract,
   getFactionUpgradeInfo, upgradeFactionOrdnance, selectArmyDoctrine, getArmyUpgradeModifiers,
+  initFactionDiplomacy, simulateDailyFactionWorld, stepFactionDiplomacyDaily,
+  isCityIndependent, cleanupInvalidFactionWars,
+  getFactionWars, getFactionAlliances,
+  getActiveEnvoy, respondToEnvoy, deployAllyBloodMoonReinforcements, cleanupAllyReinforcements,
 } from './factions.js';
+
+function safeNgPlusMods(game) {
+  try {
+    return typeof getNgPlusModifiers === 'function' ? (getNgPlusModifiers(game) || {}) : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+/** 严格过滤常驻宗门门人，彻底排除血月临时盟友援军（P0-10） */
+function isPermanentSectDisciple(d) {
+  if (typeof Kinship.isPermanentDisciple === 'function') return Kinship.isPermanentDisciple(d);
+  return !!(d && typeof d === 'object' && !d._isAllyReinforcement && !d.isAllyReinforcement && !d._temporaryAlly);
+}
+
+/** 供地面与 UI 查询的当前有效道心消耗倍率（叠加 NG+ 永夜轮回等全局法则） */
+export function getEffectiveSanityDrainMult(game) {
+  const ng = safeNgPlusMods(game);
+  const v = Number(ng?.sanityDrainMult);
+  return Number.isFinite(v) && v > 0 ? Math.max(0.25, Math.min(3.0, v)) : 1;
+}
 
 function clampWorldCoord(world, x, y) {
   const minX = 2 * TILE_SIZE;
@@ -63,7 +94,7 @@ export const MARKET_BUYABLE_ITEMS = [
 
 export function getSellPrice(game, itemId) {
   const def = ITEMS[itemId];
-  if (!def || !def.price) return 0;
+  if (!def || !def.price || def.noSell) return 0;
   let p = def.price * (game?.marketMults?.[itemId] || 1);
   const eraDef = ERAS[game?.era];
   if (eraDef?.sellBonus) p *= (1 + eraDef.sellBonus);
@@ -74,6 +105,12 @@ export function getSellPrice(game, itemId) {
     const fb = getOwnedFactionBonuses(game);
     if (fb.sellMult) p *= (1 + fb.sellMult);
   } catch (_) {}
+  // P0-12：轮回 NG+ 商贸收益倍率（必须在 0.95× 买价防套利封顶之前乘入，确保绝无买进卖出套利漏洞！）
+  const ng = safeNgPlusMods(game);
+  const ngTradeMult = Number(ng?.tradeMult ?? ng?.tributeMult ?? 1);
+  if (Number.isFinite(ngTradeMult) && ngTradeMult > 0 && ngTradeMult !== 1) {
+    p *= ngTradeMult;
+  }
   let finalPrice = Math.max(1, Math.round(p));
   // 修复 P0-3：凡是在灵市有有效买价的商品，卖出价严格封顶为买价的 95%，彻底杜绝同市场原地买进卖出刷钱套利
   if (def.price > 0 && def.cat !== 'currency') {
@@ -158,6 +195,10 @@ function buildDailyCommissionsForDay(game, day) {
     const fb = getOwnedFactionBonuses(game);
     if (fb.sellMult) bonusMult *= (1 + fb.sellMult * 0.75);
   } catch (_) {}
+  const ngTrade = Number(safeNgPlusMods(game)?.tradeMult ?? safeNgPlusMods(game)?.tributeMult ?? 1);
+  if (Number.isFinite(ngTrade) && ngTrade > 0 && ngTrade !== 1) {
+    bonusMult *= ngTrade;
+  }
 
   for (let slot = 0; slot < 3; slot++) {
     const rawPool = COMMISSION_POOLS[slot] || COMMISSION_POOLS[0];
@@ -286,11 +327,15 @@ export function updateWorldTimeAndEconomy(game, dt) {
   const prevHour = game.timeOfDay;
   game.timeOfDay += dt * 0.25;
 
-  // 日落血月检测 (每4日夜间爆发三波递进血月魔尸潮)
-  const isBloodNightDay = game.day > 1 && game.day % 4 === 0;
+  // 日落血月检测 (常规每 4 日；若轮回 NG+ 血月节奏倍率 ≥ 1.3 则加快至每 3 日夜间爆发)
+  const ngMods = safeNgPlusMods(game);
+  const ngPace = clampNum(Number(ngMods?.bloodMoonPaceMult ?? ngMods?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
+  const bloodInterval = ngPace >= 1.3 ? 3 : 4;
+  const isBloodNightDay = game.day > 1 && game.day % bloodInterval === 0;
   if (isBloodNightDay && prevHour < 18 && game.timeOfDay >= 18 && !game.bloodMoonWave?.active) {
-    game.bloodMoonWarning = 20;
-    game.addLog('🩸 血月异象浮现！20秒后【三波血月魔尸潮】将从四方轮番冲击宗门防线！', 'warn');
+    const warnSec = Math.max(10, Math.round(20 / ngPace));
+    game.bloodMoonWarning = warnSec;
+    game.addLog(`🩸 血月异象浮现！${warnSec}秒后【三波血月魔尸潮】将从四方轮番冲击宗门防线！`, 'warn');
     game.toast('🩸 血月将至！快加固防线、启动炮塔或备好弹药！', 'warn');
   }
   if (game.bloodMoonWarning > 0) {
@@ -300,13 +345,23 @@ export function updateWorldTimeAndEconomy(game, dt) {
       startBloodMoonSiege(game);
     }
   }
-  // 三波预警血月守城主更新循环（10s 来袭方位倒计时 → 刷波 → 计数清场 → 三波凯旋战报）
+  // 三波预警血月守城主更新循环（来袭方位倒计时 → 刷波 → 计数清场 → 三波凯旋战报）
   updateBloodMoonWave(game, dt);
+
+  // P0-12：轮回 NG+ 血月心魔压迫（黑夜黑暗消耗已由 entities.js 乘入 sanityDrainMult，此处仅叠加血月额外侵蚀避免重复扣减）
+  const ngSanityMult = getEffectiveSanityDrainMult(game);
+  if (ngSanityMult > 1 && dt > 0 && game.player && !game.hasWonderTaiji && !hasDaoSkill(game, 'unity_heaven')) {
+    const p = game.player;
+    if (game.isBloodMoon && !p.seatedAtPalace) {
+      p.sanity = Math.max(0, (p.sanity ?? 100) - dt * 1.4 * (ngSanityMult - 1));
+    }
+  }
 
   // 黎明退散（若三波守城仍在进行中则不强行打断，避免白天调试或加时激战被误清）
   if (game.isBloodMoon && prevHour < 6 && game.timeOfDay >= 6 && !game.bloodMoonWave?.active) {
     game.isBloodMoon = false;
     game.weather = WEATHERS[0];
+    try { cleanupAllyReinforcements(game); } catch (_) {}
     game.addLog('☀️ 黎明破晓，血月退散，宗门成功熬过尸潮！', 'good');
     addSectMemory(game, '熬过血月尸潮，劫后余生', 6, 1.5, 'blood_survived');
   }
@@ -332,25 +387,36 @@ export function updateWorldTimeAndEconomy(game, dt) {
   // 四季仙侠佳节状态同步与孔明灯漂浮动画更新
   syncFestivalState(game, dt);
 
-  // 灵田作物生长：优先利用 world._cropCoords 增量 O(crops) 迭代，彻底消灭每帧全图扫描
+  // 灵田作物生长：优先利用 world._cropCoords 增量 O(crops) 迭代，并与 factory.js 100% 共用唯一权威倍率入口 getEffectiveCropGrowthMult
   const world = game.worlds.surface;
   if (world) {
-    const season = SEASONS[game.seasonIdx];
-    const eraDef = ERAS[game.era];
-    const isRain = game.weather.rain > 0;
-    let growMult = season.cropMult;
-    if (eraDef?.cropBonus) growMult *= (1 + eraDef.cropBonus);
-    if (game.hasTech('agriculture')) growMult *= 1.15;
-    if (game.hasPolicy('farming_first')) growMult *= 1.35;
-    const festMult = getFestivalMultipliers(game);
-    if (festMult.cropMult > 1) growMult *= festMult.cropMult;
-    try {
-      const rm = getCosmicRelicModifiers(game);
-      if (rm?.cropMult && rm.cropMult > 1) growMult *= rm.cropMult;
-    } catch (_) {}
-
-    // 驯服的九色灵鹿散发 140px 灵泉滋养光环，加速周围灵田生长 +50%
-    const tamedStags = (game.beasts || []).filter(b => b.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
+    const isRain = (game.weather?.rain || 0) > 0;
+    const useFactoryCropRate = typeof FactoryMod.getEffectiveCropGrowthMult === 'function';
+    let fallbackGrowMult = 1;
+    const fallbackSeason = SEASONS[game.seasonIdx] || SEASONS[0];
+    let fallbackStags = null;
+    if (!useFactoryCropRate) {
+      const eraDef = ERAS[game.era];
+      fallbackGrowMult = fallbackSeason.cropMult || 1;
+      if (eraDef?.cropBonus) fallbackGrowMult *= (1 + eraDef.cropBonus);
+      if (game.hasTech?.('agriculture')) fallbackGrowMult *= 1.15;
+      if (game.hasPolicy?.('farming_first')) fallbackGrowMult *= 1.35;
+      try {
+        const rm = getCosmicRelicModifiers(game);
+        if (rm?.cropMult && rm.cropMult > 1) fallbackGrowMult *= rm.cropMult;
+      } catch (_) {}
+      const ngCropMult = Number(ngMods?.cropGrowthMult ?? ngMods?.cropMult ?? 1);
+      if (Number.isFinite(ngCropMult) && ngCropMult > 0 && ngCropMult !== 1) {
+        fallbackGrowMult *= ngCropMult;
+      }
+      const festMult = getFestivalMultipliers(game);
+      if (festMult.cropMult > 1) fallbackGrowMult *= festMult.cropMult;
+      try {
+        const oathBuff = typeof getCompanionOathBuff === 'function' ? getCompanionOathBuff(game) : null;
+        if (oathBuff?.cropMult > 1) fallbackGrowMult *= oathBuff.cropMult;
+      } catch (_) {}
+      fallbackStags = (game.beasts || []).filter(b => b && b.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
+    }
 
     forEachSurfaceCrop(game, (t, tx, ty) => {
       // 无限世界的外域作物由 factory.js 推进，此处仅推进核心区避免重复加速
@@ -358,24 +424,28 @@ export function updateWorldTimeAndEconomy(game, dt) {
       if (isRain) t.watered = true;
       const cdef = CROPS[t.crop.id];
       if (!cdef) return;
-      const inSeason = cdef.seasons.includes(season.id) ? 1.0 : 0.45;
-      const waterBoost = t.watered ? 1.4 : 0.45;
-      const infusedBoost = t.spiritInfused ? 1.35 : 1.0;
-      let stagBoost = 1.0;
-      if (tamedStags.length > 0) {
-        const cx = tx * TILE_SIZE + 16;
-        const cy = ty * TILE_SIZE + 16;
-        for (const st of tamedStags) {
-          if (Math.hypot(st.x - cx, st.y - cy) <= 140) {
-            stagBoost = 1.5;
-            break;
+      let rate;
+      if (useFactoryCropRate) {
+        const tileArg = (typeof t.x === 'number' && typeof t.y === 'number') ? t : { ...t, x: tx, y: ty };
+        rate = FactoryMod.getEffectiveCropGrowthMult(game, tileArg);
+      } else {
+        const inSeason = cdef.seasons.includes(fallbackSeason.id) ? 1.0 : 0.45;
+        const waterBoost = t.watered ? 1.4 : 0.45;
+        const infusedBoost = t.spiritInfused ? 1.35 : 1.0;
+        let stagBoost = 1.0;
+        if (fallbackStags && fallbackStags.length > 0) {
+          const cx = tx * TILE_SIZE + 16;
+          const cy = ty * TILE_SIZE + 16;
+          for (const st of fallbackStags) {
+            if (Math.hypot(st.x - cx, st.y - cy) <= 140) {
+              stagBoost = 1.5;
+              break;
+            }
           }
         }
+        rate = fallbackGrowMult * inSeason * waterBoost * infusedBoost * stagBoost;
       }
-      t.crop.growth = Math.min(
-        t.crop.maxGrowth,
-        t.crop.growth + dt * growMult * inSeason * waterBoost * infusedBoost * stagBoost
-      );
+      t.crop.growth = Math.min(t.crop.maxGrowth, t.crop.growth + dt * rate);
     });
   }
 
@@ -444,14 +514,150 @@ export function refreshLootedRuins(game) {
   return refreshed;
 }
 
-// 九州活世界外交：敌对势力派劫掠队偷袭 + 友好/结盟城池派遣商队赠礼
-export function processLivingWorldDiplomacy(game) {
-  const world = game.worlds?.surface;
-  if (!world || !Array.isArray(game.settlements)) return;
+function sanitizeOptionalDay(v) {
+  if (typeof v !== 'number') return null;
+  if (!Number.isFinite(v) || v < 1) return null;
+  return Math.floor(v);
+}
 
-  // 1. 友好/盟友城池 (relation >= 70, 非本宗) 定期派遣贸易商队赠礼
-  const friendlyCities = game.settlements.filter(s => s.faction !== 'player' && (s.relation || 0) >= 70);
+function sanitizeSectMemories(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const m of list) {
+    if (!m || typeof m !== 'object' || Array.isArray(m)) continue;
+    const label = typeof m.label === 'string' ? m.label.trim().slice(0, 80) : '';
+    const rawId = typeof m.id === 'string' && m.id.trim() ? m.id.trim().slice(0, 80) : label;
+    if (!label || !rawId || rawId === '__proto__' || rawId === 'constructor' || rawId === 'prototype') continue;
+    if (typeof m.delta !== 'number' || !Number.isFinite(m.delta)) continue;
+    const delta = Math.max(-50, Math.min(50, Math.round(m.delta)));
+    if (delta === 0) continue;
+    if (typeof m.until !== 'number' || !Number.isFinite(m.until) || m.until <= 0) continue;
+    if (seen.has(rawId)) continue;
+    seen.add(rawId);
+    out.push({ id: rawId, label, delta, until: m.until });
+    if (out.length >= 14) break;
+  }
+  return out;
+}
+
+/**
+ * 复位旧外交与策略层跨槽瞬态时间戳/宗门集体记忆/缓存（P0-13 / P1-06）：
+ * 在切换存档槽位、导入存档、开新局或 NG+ 轮回转生前调用，彻底隔离 A/B 槽位状态。
+ */
+export function resetLegacyDiplomacyState(game) {
+  if (!game || typeof game !== 'object') return null;
+  game._lastLivingWorldDiploDay = null;
+  game._lastRaidDay = null;
+  game._nextCaravanDay = null;
+  game._announcedFestivalKey = null;
+  game._forcedFestival = null;
+  game._forcedFestivalDay = null;
+  game._cosmicTradeTreaty = null;
+  game._escortContract = null;
+  game._oathResonanceReady = false;
+  game._oathResonanceTimer = 0;
+  game._oathResonanceNames = null;
+  game._moodEnvCache = null;
+  game._fengshuiCache = null;
+  game._moodTick = 0;
+  game._bondEvalTick = 0;
+  game._recentEventIds = [];
+  game.sectMemories = [];
+  game.cosmicForesight = null;
+  game.sectFengshui = null;
+  return {
+    lastLivingWorldDiploDay: null,
+    lastRaidDay: null,
+    nextCaravanDay: null,
+    announcedFestivalKey: null,
+    cosmicTradeTreaty: null,
+    sectMemories: [],
+  };
+}
+
+/**
+ * 序列化旧外交同日防重、劫掠冷却时间戳与宗门集体记忆（Schema v4 持久化），保证存读档同日绝不二次发钱/劫掠且记忆不串槽
+ */
+export function serializeLegacyDiplomacyState(game) {
+  if (!game || typeof game !== 'object') {
+    return {
+      lastLivingWorldDiploDay: null,
+      lastRaidDay: null,
+      nextCaravanDay: null,
+      announcedFestivalKey: null,
+      cosmicTradeTreaty: null,
+      sectMemories: [],
+    };
+  }
+  const treaty = game._cosmicTradeTreaty;
+  const cleanTreaty = (
+    treaty && typeof treaty === 'object' && !Array.isArray(treaty) &&
+    Number.isFinite(Number(treaty.daily)) && Number(treaty.daily) >= 0 &&
+    Number.isFinite(Number(treaty.daysLeft)) && Number(treaty.daysLeft) > 0
+  )
+    ? { daily: Math.floor(Number(treaty.daily)), daysLeft: Math.min(30, Math.floor(Number(treaty.daysLeft))) }
+    : null;
+  return {
+    lastLivingWorldDiploDay: sanitizeOptionalDay(game._lastLivingWorldDiploDay),
+    lastRaidDay: sanitizeOptionalDay(game._lastRaidDay),
+    nextCaravanDay: sanitizeOptionalDay(game._nextCaravanDay),
+    announcedFestivalKey: (typeof game._announcedFestivalKey === 'string' && game._announcedFestivalKey.length > 0 && game._announcedFestivalKey.length <= 64)
+      ? game._announcedFestivalKey
+      : null,
+    cosmicTradeTreaty: cleanTreaty,
+    sectMemories: sanitizeSectMemories(game.sectMemories),
+  };
+}
+
+/**
+ * 从存档快照水合旧外交与策略层时间戳及宗门集体记忆：先全量清零复位再校验写入，缺失字段/旧档默认 null/[] 绝不沿用上一槽位残留
+ */
+export function hydrateLegacyDiplomacyState(game, data = null) {
+  if (!game || typeof game !== 'object') return null;
+  resetLegacyDiplomacyState(game);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return serializeLegacyDiplomacyState(game);
+  }
+  const src = (data.legacyDiplomacy && typeof data.legacyDiplomacy === 'object' && !Array.isArray(data.legacyDiplomacy))
+    ? data.legacyDiplomacy
+    : data;
+
+  game._lastLivingWorldDiploDay = sanitizeOptionalDay(src.lastLivingWorldDiploDay ?? src._lastLivingWorldDiploDay);
+  game._lastRaidDay = sanitizeOptionalDay(src.lastRaidDay ?? src._lastRaidDay);
+  game._nextCaravanDay = sanitizeOptionalDay(src.nextCaravanDay ?? src._nextCaravanDay);
+  const festKey = src.announcedFestivalKey ?? src._announcedFestivalKey;
+  game._announcedFestivalKey = (typeof festKey === 'string' && festKey.length > 0 && festKey.length <= 64) ? festKey : null;
+  const treaty = src.cosmicTradeTreaty ?? src._cosmicTradeTreaty;
+  if (treaty && typeof treaty === 'object' && !Array.isArray(treaty)) {
+    const daily = Number(treaty.daily);
+    const daysLeft = Number(treaty.daysLeft);
+    if (Number.isFinite(daily) && daily >= 0 && Number.isFinite(daysLeft) && daysLeft > 0) {
+      game._cosmicTradeTreaty = { daily: Math.floor(daily), daysLeft: Math.min(30, Math.floor(daysLeft)) };
+    }
+  }
+  game.sectMemories = sanitizeSectMemories(src.sectMemories ?? data.sectMemories);
+  return serializeLegacyDiplomacyState(game);
+}
+
+// 九州活世界外交：敌对势力派劫掠队偷袭 + 友好/结盟城池派遣商队赠礼（P1-06：严格仅限独立城池 + 同日幂等）
+export function processLivingWorldDiplomacy(game, opts = {}) {
+  const world = game?.worlds?.surface;
+  if (!world || !Array.isArray(game.settlements)) return { skipped: true, gifted: false, raided: false };
+  const day = Math.max(1, Math.floor(game.day || 1));
+  const forceStep = !!(opts?.forceStep || opts?.force);
+  if (!forceStep && Number.isFinite(game._lastLivingWorldDiploDay) && game._lastLivingWorldDiploDay === day) {
+    return { skipped: true, gifted: false, raided: false };
+  }
+  game._lastLivingWorldDiploDay = day;
+
+  let gifted = false;
+  let raided = false;
+
+  // 1. 友好/盟友独立城池 (isCityIndependent && relation >= 70) 定期派遣贸易商队赠礼
+  const friendlyCities = game.settlements.filter(s => isCityIndependent(s) && (s.relation || 0) >= 70);
   if (friendlyCities.length > 0 && (game.day % 2 === 0 || Math.random() < 0.55)) {
+    gifted = true;
     const st = friendlyCities[Math.floor(Math.random() * friendlyCities.length)];
     const factionName = FACTIONS[st.faction]?.name || st.faction;
     const creditGift = 75 + Math.floor(Math.random() * 55) + game.era * 15;
@@ -490,21 +696,23 @@ export function processLivingWorldDiplomacy(game) {
     game.addLog(`🐪 九州商路：【${factionName}·${st.name}】(关系 ${st.relation}) 派来友好商队赠礼：+${creditGift} 灵石币，${extraTxt}！`, 'gold');
   }
 
-  // 2. 敌对城池 (relation < -50, 未被攻占) 偶尔派出劫掠队袭扰本宗（避开前2日与血月日）
-  const hostileCities = game.settlements.filter(s => s.faction !== 'player' && (s.relation || 0) < -50);
-  const daysSinceRaid = game.day - (game._lastRaidDay || 0);
-  const isBloodDay = game.day % 4 === 0;
+  // 2. 敌对独立城池 (isCityIndependent && relation < -50，排除已附庸/归附城池) 偶尔派出劫掠队袭扰本宗（避开前2日与血月日）
+  const hostileCities = game.settlements.filter(s => isCityIndependent(s) && (s.relation || 0) < -50);
+  const daysSinceRaid = Number.isFinite(game._lastRaidDay) ? (day - game._lastRaidDay) : Infinity;
+  const ngDiploPace = clampNum(Number(safeNgPlusMods(game)?.bloodMoonPaceMult ?? safeNgPlusMods(game)?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
+  const isBloodDay = day % (ngDiploPace >= 1.3 ? 3 : 4) === 0;
   if (
     hostileCities.length > 0 &&
-    game.day >= 3 &&
+    day >= 3 &&
     !game.isBloodMoon &&
     !isBloodDay &&
     daysSinceRaid >= 2 &&
     Math.random() < 0.45
   ) {
+    raided = true;
     const st = hostileCities[Math.floor(Math.random() * hostileCities.length)];
     const factionName = FACTIONS[st.faction]?.name || st.faction;
-    game._lastRaidDay = game.day;
+    game._lastRaidDay = day;
 
     const plan = getFactionRaidPlan(game, st);
     const count = plan.kinds.length;
@@ -528,6 +736,7 @@ export function processLivingWorldDiplomacy(game) {
     game.toast(`⚔️ 敌对劫掠！【${st.name}】${plan.flavor ? '：' + plan.flavor : `派出 ${count} 名劫匪偷袭宗门`}！`, 'warn');
     game.addLog(`⚔️ 九州军情：敌对势力【${factionName}·${st.name}】(关系 ${st.relation}) ${leader ? leader + '下令，' : ''}${count} 人劫掠队突袭山门！${plan.profile ? '（' + plan.profile.fightStyle + '）' : ''}攻占该城或遣使赠礼可根除袭扰！`, 'warn');
   }
+  return { skipped: false, gifted, raided };
 }
 
 function onNewDay(game) {
@@ -583,6 +792,10 @@ function onNewDay(game) {
     if (eraDef?.taxBonus) taxTotal = Math.round(taxTotal * (1 + eraDef.taxBonus));
     if (game.hasTech('war_logistics')) taxTotal = Math.round(taxTotal * 1.3);
     if (game.hasPolicy('mercantile')) taxTotal = Math.round(taxTotal * 1.4);
+    const ngTribMult = Number(safeNgPlusMods(game)?.tributeMult ?? safeNgPlusMods(game)?.tradeMult ?? 1);
+    if (Number.isFinite(ngTribMult) && ngTribMult > 0 && ngTribMult !== 1) {
+      taxTotal = Math.round(taxTotal * ngTribMult);
+    }
     game.addItem('credits', taxTotal);
     game.addItem('science', sciTribute);
     game.audio?.play('coin');
@@ -597,6 +810,15 @@ function onNewDay(game) {
 
   // 九州活世界外交事件（友好商队赠礼 + 敌对势力劫掠）
   processLivingWorldDiplomacy(game);
+
+  // 九州动态风云：六大势力 15 组双边关系每日演化、城际宣战/停战/复兴与外交使者派遣
+  try { simulateDailyFactionWorld(game); } catch (_) {}
+  if (!game.isBloodMoon && !game.bloodMoonWave?.active) {
+    try { cleanupAllyReinforcements(game); } catch (_) {}
+  } else {
+    // P0-10：跨日即使血月尚未结束，也按期清理已过期或阵亡的临时盟友援军，杜绝永久滞留
+    try { cleanupAllyReinforcements(game, { expiredOnly: true }); } catch (_) {}
+  }
 
   // 四大伙伴羁绊每日自然增长
   try { tickCompanionAffinityDaily(game); } catch (_) {}
@@ -615,7 +837,7 @@ function onNewDay(game) {
   syncFestivalState(game, 0);
 
   // 每 3~5 日造访宗门广场的实体行商车队
-  if (typeof game._nextCaravanDay !== 'number') {
+  if (!Number.isFinite(game._nextCaravanDay)) {
     game._nextCaravanDay = Math.max(3, (game.day || 1) + 2);
   }
   if (game.day >= game._nextCaravanDay && !game.isBloodMoon) {
@@ -751,7 +973,9 @@ function spawnSingleBloodMoonWave(game, bm) {
   const cy = w.spawnY * TILE_SIZE + 16;
   const baseCount = Math.min(18, 5 + Math.floor((game.day || 4) * 0.9));
   const waveFactor = bm.wave === 1 ? 0.75 : (bm.wave === 2 ? 0.95 : 1.15);
-  let waveCount = Math.max(3, Math.round(baseCount * waveFactor));
+  const ngPace = clampNum(Number(safeNgPlusMods(game)?.bloodMoonPaceMult ?? safeNgPlusMods(game)?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
+  const paceCountMult = ngPace > 1 ? Math.min(1.25, 1 + (ngPace - 1) * 0.4) : 1;
+  let waveCount = Math.max(3, Math.round(baseCount * waveFactor * paceCountMult));
 
   // 攻陷白骨尸煞坛【拔除血月灾源】：尸潮规模永久减半
   let purged = false;
@@ -950,24 +1174,32 @@ export function triggerBloodMoonOathRescue(game, bm = null) {
   return { triggered: true, oaths, acts };
 }
 
-/** 启动三波预警血月守城（默认第 1 波 10s 来袭方位倒计时 + wave_horn；immediateFirstWave=true 则立即刷出第 1 波） */
-export function startBloodMoonSiege(game, { immediateFirstWave = false } = {}) {
+/** 启动三波预警血月守城（默认第 1 波按 NG+ 节奏 5~10s 来袭方位倒计时 + wave_horn；immediateFirstWave=true 则立即刷出第 1 波） */
+export function startBloodMoonSiege(game, { immediateFirstWave = false, waveKey = null } = {}) {
   if (!game) return null;
   game.isBloodMoon = true;
   game.bloodMoonWarning = 0;
   const bloodWeather = WEATHERS.find(w => w.id === 'blood');
   if (bloodWeather) game.weather = bloodWeather;
 
+  const ngPace = clampNum(Number(safeNgPlusMods(game)?.bloodMoonPaceMult ?? safeNgPlusMods(game)?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
+  const prepSecs = Math.max(5, Math.round(10 / ngPace));
+  const siegeId = typeof waveKey === 'string' && waveKey
+    ? waveKey
+    : `bm_d${game.day || 4}_${Math.floor(Math.random() * 1e5)}`;
+
   const dir = pickBloodMoonDir(null);
   const bm = {
     active: true,
+    siegeId,
     wave: 1,
     totalWaves: 3,
     phase: 'prep',
     dirKey: dir.key,
     dirName: dir.name,
     dirAngle: dir.angle,
-    prepTimer: immediateFirstWave ? 0 : 10,
+    prepTimer: immediateFirstWave ? 0 : prepSecs,
+    prepDuration: prepSecs,
     waveTag: '',
     spawnedCount: 0,
     remaining: 0,
@@ -979,13 +1211,30 @@ export function startBloodMoonSiege(game, { immediateFirstWave = false } = {}) {
   game.bloodMoonWave = bm;
 
   try { game.audio?.play?.('wave_horn'); } catch (_) { game.audio?.play?.('warn'); }
+  // P0-10：调用自带按 waveKey 幂等防重锁的盟友驰援入口，重复调用绝不双刷/双扣恩情
+  try { deployAllyBloodMoonReinforcements(game, bm.siegeId); } catch (_) {}
   if (immediateFirstWave) {
     spawnSingleBloodMoonWave(game, bm);
   } else {
-    game.toast?.(`📯 【血月第 1/3 波】${dir.name}尸潮来袭 · 10 秒倒计时！`, 'warn');
-    game.addLog?.(`📯 血月战号吹响！【第 1/3 波】${dir.name}尸潮将于 10 秒后抵近山门，快布防迎敌！`, 'warn');
+    game.toast?.(`📯 【血月第 1/3 波】${dir.name}尸潮来袭 · ${prepSecs} 秒倒计时！`, 'warn');
+    game.addLog?.(`📯 血月战号吹响！【第 1/3 波】${dir.name}尸潮将于 ${prepSecs} 秒后抵近山门，快布防迎敌！`, 'warn');
   }
   return bm;
+}
+
+/** 取消或提前终止当前血月攻城，并立即礼送清理全部临时盟友援军 */
+export function cancelBloodMoonSiege(game) {
+  if (!game) return { ok: false, removedReinforcements: 0 };
+  if (game.bloodMoonWave) {
+    game.bloodMoonWave.active = false;
+    game.bloodMoonWave.phase = 'cancelled';
+  }
+  game.isBloodMoon = false;
+  game.bloodMoonWarning = 0;
+  if (WEATHERS?.[0]) game.weather = WEATHERS[0];
+  let removed = 0;
+  try { removed = cleanupAllyReinforcements(game); } catch (_) {}
+  return { ok: true, removedReinforcements: removed };
 }
 
 /** 每帧推进三波血月守城状态（倒计时 → 刷波 → 清场晋级 → 3/3 全歼凯旋战报） */
@@ -1051,14 +1300,17 @@ export function updateBloodMoonWave(game, dt) {
         const prevWave = bm.wave;
         bm.wave += 1;
         const nextDir = pickBloodMoonDir(bm.dirKey);
+        const ngPaceNext = clampNum(Number(safeNgPlusMods(game)?.bloodMoonPaceMult ?? safeNgPlusMods(game)?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
+        const nextPrepSecs = Math.max(5, Math.round(10 / ngPaceNext));
         bm.dirKey = nextDir.key;
         bm.dirName = nextDir.name;
         bm.dirAngle = nextDir.angle;
         bm.phase = 'prep';
-        bm.prepTimer = 10;
+        bm.prepTimer = nextPrepSecs;
+        bm.prepDuration = nextPrepSecs;
         try { game.audio?.play?.('wave_horn'); } catch (_) { game.audio?.play?.('warn'); }
-        game.toast?.(`📯 第 ${prevWave} 波全歼！【第 ${bm.wave}/${bm.totalWaves} 波】${nextDir.name}尸潮来袭 · 10 秒！`, 'warn');
-        game.addLog?.(`📯 血月第 ${prevWave} 波击退！战号再鸣，【第 ${bm.wave}/${bm.totalWaves} 波】将于 10 秒后自【${nextDir.name}】强攻！`, 'warn');
+        game.toast?.(`📯 第 ${prevWave} 波全歼！【第 ${bm.wave}/${bm.totalWaves} 波】${nextDir.name}尸潮来袭 · ${nextPrepSecs} 秒！`, 'warn');
+        game.addLog?.(`📯 血月第 ${prevWave} 波击退！战号再鸣，【第 ${bm.wave}/${bm.totalWaves} 波】将于 ${nextPrepSecs} 秒后自【${nextDir.name}】强攻！`, 'warn');
       } else if (!bm.rewardsClaimed) {
         // 3/3 全歼：血月守城凯旋战报！
         bm.active = false;
@@ -1066,6 +1318,7 @@ export function updateBloodMoonWave(game, dt) {
         bm.rewardsClaimed = true;
         game.isBloodMoon = false;
         game.weather = WEATHERS[0];
+        try { cleanupAllyReinforcements(game); } catch (_) {}
 
         const era = game.era || 0;
         const coreKey = ITEMS.realm_core ? 'realm_core' : (ITEMS.mech_core ? 'mech_core' : 'spirit_stone');
@@ -1343,10 +1596,10 @@ export function addDiscipleMemory(game, disciple, label, delta, days = 2, id = n
   return mem;
 }
 
-// 扫描地表宗门环境（1 秒缓存，避免每帧全图遍历）
+// 扫描地表宗门环境（1 秒缓存，避免每帧全图遍历；仅计入常驻门人，排除血月临时援军）
 function getMoodEnvironment(game) {
   const now = Date.now();
-  const discCount = Array.isArray(game?.disciples) ? game.disciples.length : 0;
+  const discCount = Array.isArray(game?.disciples) ? game.disciples.filter(isPermanentSectDisciple).length : 0;
   const cached = game?._moodEnvCache;
   if (cached && now - cached.at < 1000 && cached.discCount === discCount) return cached;
 
@@ -1400,8 +1653,9 @@ export function getDiscipleMoodThoughts(game, disciple) {
   const deepIds = new Set(deepTraits.map(t => t.id));
   const baseSanityMult = typeof d.trait?.sanityMult === 'number' ? d.trait.sanityMult : 1;
   const deepSanityMult = deepTraits.reduce((m, t) => Math.min(m, t.effects?.sanityMult ?? 1), 1);
-  const fearMult = Math.min(baseSanityMult, deepSanityMult);
-  const fear = (v) => Math.min(-1, Math.round(v * fearMult)); // 道心如铁 / 铁血战魂 / 夜行灵猫 不易惊惧
+  const ngSanityMult = getEffectiveSanityDrainMult(game);
+  const fearMult = Math.min(baseSanityMult, deepSanityMult) * ngSanityMult;
+  const fear = (v) => Math.min(-1, Math.round(v * fearMult)); // 道心如铁 / 铁血战魂 / 夜行灵猫 不易惊惧；NG+ 永夜轮回加剧惊惧
   const state = String(d.state || '');
 
   // 1. 饮食
@@ -1571,10 +1825,11 @@ export function updateDiscipleMoodThoughts(game, dt) {
       game.sectMemories = game.sectMemories.filter(m => m && m.until > nowAbs);
     }
     for (const d of game.disciples) {
+      if (!isPermanentSectDisciple(d)) continue;
       if (Array.isArray(d.memories) && d.memories.length) {
         d.memories = d.memories.filter(m => m && m.until > nowAbs);
       }
-      // 同门陨落：全宗哀悼
+      // 同门陨落：全宗哀悼（临时盟友援军战死不触发本宗痛失同门）
       if (d.hp <= 0 && !d._mourned && typeof d._moodDesired === 'number') {
         d._mourned = true;
         addSectMemory(game, `痛失同门【${d.name || '无名弟子'}】`, -10, 2, `mourn_${d.id || d.name}`);
@@ -1588,9 +1843,10 @@ export function updateDiscipleMoodThoughts(game, dt) {
   }
 
   const env = getMoodEnvironment(game);
-  const hasBedBonus = game.disciples.length <= env.houseCap;
+  const permCount = game.disciples.filter(isPermanentSectDisciple).length;
+  const hasBedBonus = permCount <= env.houseCap;
   for (const d of game.disciples) {
-    if (!(d.hp > 0)) continue;
+    if (!isPermanentSectDisciple(d) || !(d.hp > 0)) continue;
     ensureDiscipleTraits(d);
     if (refresh || typeof d._moodDesired !== 'number') {
       const sum = getDiscipleMoodThoughts(game, d).reduce((acc, t) => acc + t.delta, 0);
@@ -1604,23 +1860,48 @@ export function updateDiscipleMoodThoughts(game, dt) {
 }
 
 // ======================================================================
-// 宗门活态编年史（记录佳节庆典、福星奇缘、羁绊突破与纪元大事，上限 40 条）
+// 宗门活态编年史（P1-10：全部路由至 kinship.appendSectChronicle 权威 80 条上限入口）
 // ======================================================================
-export function addSectChronicle(game, text, tag = 'event') {
+let _strategyChronicleSeq = 1;
+
+export function addSectChronicle(game, text, tag = 'event', meta = null) {
   if (!game || !text) return null;
-  if (!Array.isArray(game.sectChronicle)) game.sectChronicle = [];
   const seasonName = SEASONS[game.seasonIdx || 0]?.name || '春·清明';
-  const entry = {
-    year: game.year || 1,
-    day: game.day || 1,
-    season: seasonName,
-    tag,
-    text,
-    ts: Date.now(),
+  const catMap = {
+    battle: 'battle',
+    war: 'war',
+    bond: 'bond',
+    festival: 'festival',
+    diplomacy: 'diplomacy',
+    trade: 'diplomacy',
+    trait: 'kinship',
+    event: 'milestone',
   };
-  game.sectChronicle.unshift(entry);
-  if (game.sectChronicle.length > 40) game.sectChronicle.length = 40;
-  return entry;
+  const category = meta?.category || catMap[tag] || 'milestone';
+  const day = Math.max(1, Math.floor(game.day || 1));
+  const year = Math.max(1, Math.floor(game.year || 1));
+  const entry = {
+    id: meta?.id || `ch_str_${category}_${day}_${Date.now().toString(36)}_${_strategyChronicleSeq++}`,
+    year,
+    day,
+    season: seasonName,
+    category,
+    tag,
+    icon: meta?.icon,
+    title: meta?.title,
+    text,
+    actors: Array.isArray(meta?.actors) ? meta.actors : [],
+    cause: meta?.cause,
+    outcome: meta?.outcome,
+  };
+  if (typeof Kinship.appendSectChronicle === 'function') {
+    return Kinship.appendSectChronicle(game, entry);
+  }
+  if (!Array.isArray(game.sectChronicle)) game.sectChronicle = [];
+  const fallback = { ...entry, ts: Date.now() };
+  game.sectChronicle.unshift(fallback);
+  if (game.sectChronicle.length > 80) game.sectChronicle.length = 80;
+  return fallback;
 }
 
 export function getSectChronicle(game) {
@@ -1894,7 +2175,9 @@ export function spawnVisitingCaravan(game, force = false) {
   const bbSpec = buybackPool[Math.floor(Math.random() * buybackPool.length)] || { itemId: 'rice', qty: 6 };
   const bbDef = ITEMS[bbSpec.itemId];
   const bbMult = +(1.95 + Math.random() * 0.40).toFixed(2);
-  const rewardCredits = Math.max(80, Math.round((bbDef.price || 25) * bbSpec.qty * bbMult * buybackBoost));
+  const ngCaravanTrade = Number(safeNgPlusMods(game)?.tradeMult ?? safeNgPlusMods(game)?.tributeMult ?? 1);
+  const tradeMult = Number.isFinite(ngCaravanTrade) && ngCaravanTrade > 0 ? ngCaravanTrade : 1;
+  const rewardCredits = Math.max(80, Math.round((bbDef.price || 25) * bbSpec.qty * bbMult * buybackBoost * tradeMult));
   const buybackModPct = Math.round((buybackBoost - 1) * 100);
   const buybackModLabel = buybackModPct > 0
     ? `含风水【${fs.grade}】溢价 +${buybackModPct}%`
@@ -2291,9 +2574,9 @@ export function claimFestivalBlessing(game) {
   game.addItem?.(lanternKey, 3);
   game.addItem?.(cakeKey, 2);
 
-  // 全宗门心情 +25、掌门修为 +60、道心与灵气回充
+  // 全宗常驻门人心情 +25、掌门修为 +60、道心与灵气回充（排除阵亡与临时援军）
   for (const d of game.disciples || []) {
-    if (d && d.hp > 0) {
+    if (isPermanentSectDisciple(d) && d.hp > 0) {
       d.mood = Math.min(100, (d.mood ?? 80) + 25);
       d.hunger = Math.min(100, (d.hunger ?? 80) + 20);
     }
@@ -2339,7 +2622,7 @@ export function useSkyLantern(game) {
   if (!game) return { ok: false, reason: '无效状态。' };
   launchSkyLanterns(game, 5, 2);
   for (const d of game.disciples || []) {
-    if (d && d.hp > 0) d.mood = Math.min(100, (d.mood ?? 80) + 8);
+    if (isPermanentSectDisciple(d) && d.hp > 0) d.mood = Math.min(100, (d.mood ?? 80) + 8);
   }
   if (game.player) {
     game.player.sanity = Math.min(100, (game.player.sanity ?? 100) + 25);
@@ -2628,7 +2911,7 @@ function tickDiscipleTraitDaily(game) {
   const era = game.era || 0;
 
   for (const d of game.disciples) {
-    if (!d || d.hp <= 0) continue;
+    if (!isPermanentSectDisciple(d) || d.hp <= 0) continue;
     const defs = ensureDiscipleTraits(d);
     for (const t of defs) {
       const ef = t.effects || {};
@@ -3877,7 +4160,7 @@ export const STORY_EVENTS = [
       {
         label: '派工程门人逐柜拆解（稳妥：+4 电池，+3 芯片，+12 赤铜线；有电工/芯片出身门人则翻倍）',
         run: (g) => {
-          const expert = (g.disciples || []).find(d => d.hp > 0 && (d.bg === '国企电工班长' || d.bg === '前芯片工程师' || d.bg === '老牌钳工'));
+          const expert = (g.disciples || []).find(d => isPermanentSectDisciple(d) && d.hp > 0 && (d.bg === '国企电工班长' || d.bg === '前芯片工程师' || d.bg === '老牌钳工'));
           const mult = expert ? 2 : 1;
           g.addItem('battery', 4 * mult);
           g.addItem('chip', 3 * mult);
@@ -4156,8 +4439,12 @@ export const STORY_EVENTS = [
         label: '让门人轮流泡泉淬体（全体门人 +30 经验、心情回满，「灵泉沐浴」+8 心情 2 日）',
         run: (g) => {
           for (const d of g.disciples) {
-            if (d.hp > 0) {
-              d.xp = (d.xp || 0) + 30;
+            if (isPermanentSectDisciple(d) && d.hp > 0) {
+              if (typeof Kinship.grantDiscipleXp === 'function') {
+                Kinship.grantDiscipleXp(d, 30, g);
+              } else {
+                d.xp = (d.xp || 0) + 30;
+              }
               d.mood = 100;
               d.hp = d.maxHp;
             }
@@ -4438,8 +4725,7 @@ export function isSystemUnlocked(game, key) {
   return Array.isArray(game.unlockedSystems) && game.unlockedSystems.includes(key);
 }
 
-// 防卡关教学工业材料兜底（按需补齐缺口，杜绝软锁，亦不可无限刷资源）
-const RELIEF_TARGET_MATS = { wood: 24, stone: 18, iron: 18, copper: 10 };
+// 防卡关教学工业材料兜底（按缺失建筑动态核算缺口，杜绝软锁亦不可刷资源）
 const RELIEF_MAX_CLAIMS = 3;
 
 function isIndustryChapterDef(ch) {
@@ -4447,12 +4733,14 @@ function isIndustryChapterDef(ch) {
   return ch.id === 'ch5_industry' || ch.id === 'ch4_industry' || String(ch.id).includes('industry');
 }
 
-/** 扫描工业革命闭环教学 4 步进度（太初宗门大殿/统筹 + 灵脉钻机 + 符能传送带 + 首件工业成品入库） */
+/** 扫描工业革命闭环教学 4 步进度（太初宗门大殿/统筹 + 灵脉钻机 + 符能传送带 + 严密绑定真实工业产线入库凭证 stats.industrialDelivered >= 1） */
 export function getIndustryTutorialStatus(game) {
   const stats = game?.stats || {};
   let hasPalace = !!stats.palaceSeated || !!game?.player?.seatedAtPalace || (stats.blueprintsCompleted || 0) >= 1;
   let drillCount = 0;
   let beltCount = 0;
+  let powerCount = 0;
+  let collectorCount = 0;
   forEachSurfaceBuilding(game, (t) => {
     const b = t?.building;
     if (!b || b.hostile) return;
@@ -4460,20 +4748,23 @@ export function getIndustryTutorialStatus(game) {
     if (!b.blueprint) {
       if (b.id === 'drill') drillCount++;
       if (b.id === 'belt' || b.id === 'splitter' || b.id === 'drone_hub') beltCount++;
+      if (b.id === 'wind_gen' || b.id === 'solar_bagua' || b.id === 'spirit_reactor' || b.id === 'wonder_taiji') powerCount++;
+      if (b.id === 'collector' || b.id === 'furnace' || b.id === 'drone_hub') collectorCount++;
     }
   });
   const hasDrill = drillCount >= 1;
   const hasBelt = beltCount >= 1;
-  const deliveredCount = stats.factoryDelivered || 0;
-  const hasDelivered = deliveredCount >= 1
-    || (game?.factoryThroughput?.deliveredPerMin || 0) > 0
-    || ((game?.factoryThroughput?.itemsPerMin || 0) > 0 && hasDrill && hasBelt);
+  const hasPower = powerCount >= 1 || (game?.power?.gen || 0) >= 10;
+  const hasCollector = collectorCount >= 1;
+  // P0-08：严格绑定真实通电工业产线入库凭证 stats.industrialDelivered（丹炉炼丹与农田无人机绝不计入！）
+  const deliveredCount = Math.max(0, Math.floor(stats.industrialDelivered || 0));
+  const hasDelivered = deliveredCount >= 1;
 
   const substeps = [
     { id: 'palace', label: '建成太初宗门大殿或门人统筹施工', done: hasPalace },
     { id: 'drill', label: '在矿脉架设自动灵脉钻机', done: hasDrill },
     { id: 'belt', label: '铺设符能传送带', done: hasBelt },
-    { id: 'delivered', label: '实际工业产出/入库 ≥ 1 件成品', done: hasDelivered },
+    { id: 'delivered', label: `产线真实入库成品（${Math.min(1, deliveredCount)}/1）`, done: hasDelivered },
   ];
   const stepsDone = substeps.filter(s => s.done).length;
   const ch = TUTORIAL_CHAPTERS[game?.tutorialStep ?? -1];
@@ -4482,9 +4773,13 @@ export function getIndustryTutorialStatus(game) {
     hasPalace,
     hasDrill,
     hasBelt,
+    hasPower,
+    hasCollector,
     hasDelivered,
     drillCount,
     beltCount,
+    powerCount,
+    collectorCount,
     deliveredCount,
     stepsDone,
     total: 4,
@@ -4493,21 +4788,51 @@ export function getIndustryTutorialStatus(game) {
   };
 }
 
-/** 检测玩家在工业教学阶段是否缺料、能否领取防卡关教学补给包 */
+/** 检测玩家在工业教学阶段缺失哪些闭环建筑，并按缺失建筑动态核算材料与科研缺口 */
 export function canClaimTutorialReliefKit(game) {
-  if (!game || game.tutorialDone) return { canClaim: false, reason: '启蒙引导已全部完成。', missing: {} };
+  if (!game || game.tutorialDone) return { canClaim: false, reason: '启蒙引导已全部完成。', missing: {}, missingBuildings: [] };
   const ch = TUTORIAL_CHAPTERS[game.tutorialStep];
   if (!isIndustryChapterDef(ch)) {
-    return { canClaim: false, reason: '仅在天工工业教学章节开放防卡关器材补给。', missing: {} };
+    return { canClaim: false, reason: '仅在天工工业教学章节开放防卡关器材补给。', missing: {}, missingBuildings: [] };
   }
   const claims = game.stats?.tutorialReliefClaims || 0;
   if (claims >= RELIEF_MAX_CLAIMS) {
-    return { canClaim: false, reason: '教学器材补给包已达领取上限（3 次）。', missing: {} };
+    return { canClaim: false, reason: '教学器材补给包已达领取上限（3 次）。', missing: {}, missingBuildings: [] };
   }
+
+  const ind = getIndustryTutorialStatus(game);
+  const required = {};
+  const missingBuildings = [];
+  const addCost = (cost, mult = 1) => {
+    for (const [k, v] of Object.entries(cost || {})) {
+      if (v > 0) required[k] = (required[k] || 0) + v * mult;
+    }
+  };
+  if (!ind.hasPalace) {
+    missingBuildings.push('太初宗门大殿');
+    addCost(BUILDINGS.sect_palace?.cost || { wood: 28, stone: 24, iron: 8 }, 1);
+  }
+  if (!ind.hasDrill) {
+    missingBuildings.push('自动灵脉钻机');
+    addCost(BUILDINGS.drill?.cost || { iron: 8, copper: 4, stone: 6 }, 1);
+  }
+  if (!ind.hasBelt) {
+    missingBuildings.push('符能传送带×3');
+    addCost(BUILDINGS.belt?.cost || { iron: 1, wood: 1 }, 3);
+  }
+  if (!ind.hasPower) {
+    missingBuildings.push('风雷符车电桩');
+    addCost(BUILDINGS.wind_gen?.cost || { wood: 12, iron: 6, copper: 6 }, 1);
+  }
+  if (!ind.hasCollector) {
+    missingBuildings.push('吸灵储物枢纽');
+    addCost(BUILDINGS.collector?.cost || { wood: 10, iron: 6 }, 1);
+  }
+
   const missing = {};
-  for (const [id, minQty] of Object.entries(RELIEF_TARGET_MATS)) {
+  for (const [id, needQty] of Object.entries(required)) {
     const have = Math.floor(game.inv?.[id] || 0);
-    if (have < minQty) missing[id] = minQty - have;
+    if (have < needQty) missing[id] = needQty - have;
   }
   const unlocked = game.unlockedTechs || [];
   if (!unlocked.includes('steam_runes')) {
@@ -4515,19 +4840,23 @@ export function canClaimTutorialReliefKit(game) {
     const haveSci = Math.floor(game.inv?.science || 0);
     if (haveSci < needSci) missing.science = needSci - haveSci;
   }
+
   const hasShortfall = Object.keys(missing).length > 0;
   if (!hasShortfall) {
-    return { canClaim: false, reason: '当前工业材料与科研已充足，可直接建造钻机与传送带！', missing: {} };
+    const reason = missingBuildings.length === 0
+      ? '核心工业建筑已齐备，请接通电力与传送带出口等待首件成品自动入库！'
+      : '当前工业材料与科研已充足，可直接建造缺失产线建筑！';
+    return { canClaim: false, reason, missing: {}, missingBuildings };
   }
-  return { canClaim: true, reason: '', missing, claimsLeft: RELIEF_MAX_CLAIMS - claims };
+  return { canClaim: true, reason: '', missing, missingBuildings, claimsLeft: RELIEF_MAX_CLAIMS - claims };
 }
 
-/** 防卡关兜底：在工业教学缺料时免费补齐 1 台教学钻机 + 3 段传送带 + 电桩与木石缺口 */
+/** 防卡关兜底：按当前缺失的工业教学建筑动态补齐精确材料与科研缺口 */
 export function claimTutorialReliefKit(game) {
   const check = canClaimTutorialReliefKit(game);
   if (!check.canClaim) {
     game?.toast?.(`🧰 ${check.reason}`, 'warn');
-    return { ok: false, reason: check.reason, granted: {} };
+    return { ok: false, reason: check.reason, granted: {}, missingBuildings: check.missingBuildings || [] };
   }
   if (!game.stats) game.stats = {};
   game.stats.tutorialReliefClaims = (game.stats.tutorialReliefClaims || 0) + 1;
@@ -4542,10 +4871,17 @@ export function claimTutorialReliefKit(game) {
     parts.push(`+${amt} ${name}`);
   }
   game.audio?.play('coin');
-  const msg = `🧰 已领取天工教学器材补给（1 台钻机 + 3 段传送带 + 启动木石缺口）：${parts.join('、')}！`;
+  const bldTxt = check.missingBuildings?.length ? `针对缺失【${check.missingBuildings.join('、')}】` : '天工教学补给';
+  const msg = `🧰 已领取教学器材补给（${bldTxt}）：${parts.join('、')}！`;
   game.toast?.(msg, 'good');
   game.addLog?.(msg, 'gold');
-  return { ok: true, granted, msg, claimsLeft: RELIEF_MAX_CLAIMS - game.stats.tutorialReliefClaims };
+  return {
+    ok: true,
+    granted,
+    missingBuildings: check.missingBuildings || [],
+    msg,
+    claimsLeft: RELIEF_MAX_CLAIMS - game.stats.tutorialReliefClaims,
+  };
 }
 
 export function evaluateTutorial(game) {
@@ -4700,23 +5036,31 @@ export function evaluateQuests(game) {
   }
 }
 
-// 九州自动推演攻城（也可选择亲自率军破阵！）
+// 九州自动推演攻城（也可选择亲自率军破阵！仅计常驻战兵排除血月临时援军，接入 NG+ 攻城与敌军倍率，攻克后即时清理失效列国战争）
 export function autoResolveSiege(game, settlement) {
-  if (settlement.faction === 'player') return;
-  const soldiers = game.disciples.filter(d => d.hp > 0 && (d.role === 'soldier' || d.drafted)).length;
-  const beasts = game.beasts.filter(b => b.tamed && b.hp > 0).length;
-  const ourPower = 10 + game.player.realm * 5 + soldiers * 4 + beasts * 5 + (game.hasTech('war_logistics') ? 8 : 0);
-  const enemyPower = settlement.garrison * 1.4;
+  if (!settlement || settlement.faction === 'player') return false;
+  const soldiers = (game.disciples || []).filter(d => isPermanentSectDisciple(d) && d.hp > 0 && (d.role === 'soldier' || d.drafted)).length;
+  const beasts = (game.beasts || []).filter(b => b && b.tamed && b.hp > 0).length;
+  const ng = safeNgPlusMods(game);
+  const ngSiegeMult = Number(ng?.siegeDmgMult ?? ng?.heavyDmgMult ?? ng?.dmgMult ?? 1);
+  const ngEnemyHpMult = Number(ng?.enemyHpMult ?? 1);
+  const baseOur = 10 + (game.player?.realm || 0) * 5 + soldiers * 4 + beasts * 5 + (game.hasTech?.('war_logistics') ? 8 : 0);
+  const ourPower = baseOur * (Number.isFinite(ngSiegeMult) && ngSiegeMult > 0 ? ngSiegeMult : 1);
+  const enemyPower = (settlement.garrison || 10) * 1.4 * (Number.isFinite(ngEnemyHpMult) && ngEnemyHpMult > 0 ? ngEnemyHpMult : 1);
   if (ourPower >= enemyPower) {
     settlement.faction = 'player';
+    settlement.subjugatedBy = null;
     settlement.relation = 100;
     settlement.color = '#38f9d7';
-    game.addItem('credits', settlement.tax * 3);
-    game.addItem('spirit_stone', 12);
-    game.audio?.play('gong');
-    game.toast(`🚩 大捷！我军一举攻克【${settlement.name}】！`, 'good');
-    game.addLog(`九州战报：我军奇袭攻克【${settlement.name}】，从此每日进贡灵税！`, 'gold');
+    try { cleanupInvalidFactionWars(game); } catch (_) {}
+    game.addItem?.('credits', (settlement.tax || 20) * 3);
+    game.addItem?.('spirit_stone', 12);
+    game.audio?.play?.('gong');
+    game.toast?.(`🚩 大捷！我军一举攻克【${settlement.name}】！`, 'good');
+    game.addLog?.(`九州战报：我军奇袭攻克【${settlement.name}】，从此每日进贡灵税！`, 'gold');
+    return true;
   } else {
-    game.toast(`兵力不足（我方战力 ${Math.round(ourPower)} vs 守军 ${Math.round(enemyPower)}），建议亲自下场攻城或招募更多战兵！`, 'warn');
+    game.toast?.(`兵力不足（我方战力 ${Math.round(ourPower)} vs 守军 ${Math.round(enemyPower)}），建议亲自下场攻城或招募更多战兵！`, 'warn');
+    return false;
   }
 }

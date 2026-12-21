@@ -1,5 +1,5 @@
 // 无限 16×16 区块流式世界引擎：表世界无限生态 + 多格可入室旧世建筑 + 山海奇观 + 地下古墓地宫 + 深空/封闭要塞攻城地图
-import { MAP_W, MAP_H, TILE_SIZE, BIOMES } from './config.js';
+import { MAP_W, MAP_H, TILE_SIZE, BIOMES, BUILDINGS } from './config.js';
 import { generateWorldLandmarks } from './landmarks.js';
 
 export const CHUNK_SIZE = 16;
@@ -22,6 +22,209 @@ function valueNoise(x, y, scale, seed) {
   const c = hash2d(x0, y0 + 1, seed);
   const d = hash2d(x0 + 1, y0 + 1, seed);
   return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+}
+
+// 2D 分形脊线噪声（Ridge Noise）：构筑厚重连绵的自然山脊与峡谷格局，杜绝散点碎石感
+function ridgeNoise(x, y, scale, seed) {
+  const n1 = 1 - Math.abs(valueNoise(x, y, scale, seed) * 2 - 1);
+  const n2 = 1 - Math.abs(valueNoise(x, y, scale * 0.46, seed + 701) * 2 - 1);
+  return n1 * n1 * 0.70 + n2 * n2 * 0.30;
+}
+
+const MOUNTAIN_ROCK_SPECS = Object.freeze({
+  granite:      { hp: 140, reserves: 5, name: '花岗山岩' },
+  slate:        { hp: 120, reserves: 4, name: '青玄山岩' },
+  marble:       { hp: 155, reserves: 5, name: '苍白玉岩' },
+  iron_seam:    { hp: 175, reserves: 5, name: '玄铁岩脉' },
+  copper_seam:  { hp: 165, reserves: 5, name: '赤铜岩脉' },
+  crystal_seam: { hp: 200, reserves: 4, name: '灵晶岩脉' },
+});
+
+const CORE_LANDMARK_PREFS = [
+  [-9, -9], [-16, 8], [8, 6], [19, -9], [-6, -21], [-22, -4], [6, 22],
+];
+
+function makeMountainRockResourceShim(rock) {
+  if (!rock) return null;
+  return {
+    type: 'mountain_rock',
+    rockType: rock.type,
+    isMountainRock: true,
+    hp: rock.hp,
+    maxHp: rock.maxHp,
+    shakeTimer: rock.shakeTimer || 0,
+    hitFlash: rock.hitFlash || 0,
+  };
+}
+
+function createMountainRock(tx, ty, biome, dist, seed) {
+  const seamCluster = valueNoise(tx, ty, 3.6, seed + 6151);
+  const seamRoll = hash2d(tx, ty, seed + 6217);
+  const strata = valueNoise(tx, ty, 18, seed + 4099);
+
+  let rockType = 'granite';
+  if (seamCluster > 0.76 && seamRoll > 0.42) {
+    // 山腹嵌矿脉簇：按生态与方位自然呈现玄铁/赤铜/灵晶三类富矿岩壁
+    const kindRoll = hash2d(Math.floor(tx / 3), Math.floor(ty / 3), seed + 6311);
+    if (biome === 'tundra' || kindRoll > 0.74 || (dist < 18 && tx > 44 && ty < 44)) {
+      rockType = 'crystal_seam';
+    } else if (kindRoll < 0.42) {
+      rockType = 'iron_seam';
+    } else {
+      rockType = 'copper_seam';
+    }
+  } else if (biome === 'tundra' || biome === 'cursed' || strata < 0.36) {
+    rockType = 'slate';
+  } else if (strata > 0.80) {
+    rockType = 'marble';
+  } else {
+    rockType = 'granite';
+  }
+
+  const spec = MOUNTAIN_ROCK_SPECS[rockType] || MOUNTAIN_ROCK_SPECS.granite;
+  const rock = {
+    type: rockType,
+    hp: spec.hp,
+    maxHp: spec.hp,
+    reserves: spec.reserves,
+    shakeTimer: 0,
+    hitFlash: 0,
+    markedForMine: false,
+  };
+  return rock;
+}
+
+// 评估地表坐标的自然连绵山脉与 4 大天然关隘隘口 + 外域防封死峡谷主干道
+function evaluateSurfaceMountain(seed, cx, cy, tx, ty, biome, ground, isBridge) {
+  if (ground === 'water' || isBridge) return { isRock: false, isPass: false, onPassCenter: false };
+  const dx = tx - cx;
+  const dy = ty - cy;
+  const dist = Math.hypot(dx, dy);
+
+  // 1. 蜿蜒灵河两岸保留洁净河岸走廊（绝不把河岸堵死）
+  if (Math.abs(dx) < 30 && Math.abs(dy) < 22) {
+    const ry = cy + 6.5 + Math.sin(dx * 0.14) * 2.6;
+    if (Math.abs(ty - ry) < 2.5) return { isRock: false, isPass: false, onPassCenter: false };
+  } else if (dist > 46 && biome !== 'ruins') {
+    const rNoise = valueNoise(tx, ty, 28, seed + 9001);
+    if (Math.abs(rNoise - 0.5) < 0.055) return { isRock: false, isPass: false, onPassCenter: false };
+  }
+
+  // 2. 开局宗门谷地、初始遗迹群与 7 大山海奇观保底空旷（绝不压盖关键区域！）
+  const vEdge = (valueNoise(tx, ty, 8, seed + 1013) - 0.5) * 2.2;
+  if (dx >= -9.2 && dx <= 9.5 && dy >= -6.5 && dy <= 5.5 && Math.abs(dx) < 9.0 + vEdge) {
+    return { isRock: false, isPass: false, onPassCenter: false };
+  }
+  if (dx >= 8 && dx <= 24 && dy >= -6 && dy <= 7) {
+    return { isRock: false, isPass: false, onPassCenter: false };
+  }
+  if (biome === 'ruins' && dx >= 17 && dx <= 43 && dy >= -33 && dy <= 7) {
+    return { isRock: false, isPass: false, onPassCenter: false };
+  }
+  for (let i = 0; i < CORE_LANDMARK_PREFS.length; i++) {
+    const [lx, ly] = CORE_LANDMARK_PREFS[i];
+    if (Math.hypot(dx - lx, dy - ly) < 4.4) {
+      return { isRock: false, isPass: false, onPassCenter: false };
+    }
+  }
+
+  // 3. 雕刻 4 条核心天然战略关隘隘口（宽 4~6 格）+ 外域 38 格周期防封死峡谷干道
+  let inPass = false;
+  let onPassCenter = false;
+
+  // 北关隘口（连宗门大殿 → 北境寒玉奇观与外域）
+  if (dy >= -44 && dy <= -6) {
+    const dN = Math.abs(dx - Math.sin(dy * 0.20) * 1.8);
+    if (dN < 2.5) { inPass = true; if (dN < 0.75) onPassCenter = true; }
+  }
+  if (dy >= -24 && dy <= -17 && dx >= -8.5 && dx <= 2.0) inPass = true;
+
+  // 西峡铁关（连宗门西门 → 赤炎炼炉 & 上古剑冢）
+  if (dx >= -44 && dx <= -7) {
+    const dW = Math.abs(dy - (-1.0 + Math.sin(dx * 0.18) * 1.6));
+    if (dW < 2.5) { inPass = true; if (dW < 0.75) onPassCenter = true; }
+  }
+  if (dy >= -1 && dy <= 10) {
+    const dSw = Math.abs(dx - (-14.5 - (dy - 1) * 0.22));
+    if (dSw < 2.5) { inPass = true; if (dSw < 0.75) onPassCenter = true; }
+  }
+
+  // 东路废墟大峡（连东门 → 现代遗迹区）
+  if (dx >= 7 && dx <= 44 && dy >= -5.5 && dy <= 5.5) {
+    inPass = true;
+    if (Math.abs(dy) < 0.75) onPassCenter = true;
+  }
+
+  // 南渡河谷关口（连灵泉石桥 → 幽冥古碑与南疆外域）
+  if (dy >= 9 && dy <= 44) {
+    const dS = Math.abs(dx - (1.0 + Math.sin((dy - 10) * 0.18) * 2.1));
+    if (dS < 2.6) { inPass = true; if (dS < 0.75) onPassCenter = true; }
+  }
+  if (dy >= 18 && dy <= 25 && dx >= 0 && dx <= 8) inPass = true;
+
+  // 外域无限区块：沿有机曲折 38 格主干网络雕刻峡谷通路，保证绝无封闭死岛！
+  if (dist > 36) {
+    const relX = dx + Math.sin(dy * 0.085) * 4.0;
+    const relY = dy + Math.sin(dx * 0.085) * 4.0;
+    const modNS = ((relX % 38) + 38) % 38;
+    const modEW = ((relY % 38) + 38) % 38;
+    const dHwyNS = Math.min(modNS, 38 - modNS);
+    const dHwyEW = Math.min(modEW, 38 - modEW);
+    if (dHwyNS < 2.6 || dHwyEW < 2.6) {
+      inPass = true;
+      if (dHwyNS < 0.7 || dHwyEW < 0.7) onPassCenter = true;
+    }
+  }
+
+  // 4. 域扭曲分形脊线噪声 + 核心半环抱战略山屏
+  const wx = tx + (valueNoise(tx, ty, 19, seed + 191) - 0.5) * 9.0;
+  const wy = ty + (valueNoise(tx, ty, 19, seed + 383) - 0.5) * 9.0;
+  const rVal = ridgeNoise(wx, wy, 16, seed + 5051);
+  const blob = valueNoise(wx, wy, 12, seed + 7717);
+  const baseMtn = rVal * 0.62 + blob * 0.38;
+
+  let ring = 0;
+  if (dist >= 9.0 && dist <= 37) {
+    // 西岭玄山主脉（紧邻初始铁铜矿外侧，天然适合掏山建家！）
+    if (dx <= -9.2 && dy >= -27 && dy <= 25) {
+      const dW = Math.abs(dx - (-20.0));
+      ring = Math.max(ring, Math.max(0, 1 - dW / 16.0) * 0.62);
+    }
+    // 西峡口两侧绝壁肩部微强化（视野内即可望见厚重立体山壁）
+    if (dx >= -14.5 && dx <= -9.5 && ((dy >= -8 && dy <= -3.5) || (dy >= 2 && dy <= 5.5))) {
+      ring = Math.max(ring, 0.58);
+    }
+    // 北屏山脉（护佑宗门大殿北侧）
+    if (dy <= -8.2 && dx >= -26 && dx <= 16) {
+      const dN = Math.abs(dy - (-18.5));
+      ring = Math.max(ring, Math.max(0, 1 - dN / 15.0) * 0.62);
+    }
+    // 东北悬崖山肩（初始灵矿北侧天然晶岩绝壁）
+    if (dx >= 4 && dx <= 15 && dy >= -16 && dy <= -6.8) {
+      ring = Math.max(ring, 0.58);
+    }
+    // 南疆夹江双峰（灵河以南西南/东南山岬，锁死南渡峡口）
+    if (dy >= 11.2 && dx >= -28 && dx <= 28) {
+      const dS = Math.abs(dy - 21.5);
+      ring = Math.max(ring, Math.max(0, 1 - dS / 14.5) * 0.54);
+    }
+    const innerFade = Math.min(1, Math.max(0, (dist - 8.6) / 2.2));
+    const outerFade = Math.min(1, Math.max(0, (38.0 - dist) / 5.5));
+    ring *= innerFade * outerFade;
+  }
+
+  let outerBoost = 0;
+  if (dist > 30) {
+    const t = Math.min(1, (dist - 30) / 10);
+    const bBias = biome === 'mountain' ? 0.22 : (biome === 'tundra' ? 0.13 : 0.04);
+    outerBoost = t * (0.10 + bBias);
+  }
+
+  const isRockZone = (baseMtn + ring + outerBoost) > 0.68 && biome !== 'ruins';
+  if (inPass) {
+    return { isRock: false, isPass: isRockZone, onPassCenter: isRockZone && onPassCenter };
+  }
+  return { isRock: isRockZone, isPass: false, onPassCenter: false };
 }
 
 const RUIN_SHELVES = {
@@ -141,14 +344,36 @@ function generateSurfaceTile(world, tx, ty) {
     variant: Math.floor(r * 3),
     isBridge,
     isCourtyard: false,
+    isMountainPass: false,
+    overheadMountain: false,
     tilled: false,
     watered: false,
     crop: null,
+    rock: null,
     resource: null,
     ruin: null,
     building: null,
     beltItem: null,
   };
+
+  // 连绵自然山体与天然关隘隘口（在常规零散资源前判定，确保山体厚重连片、关隘宽敞畅行！）
+  const mtnEval = evaluateSurfaceMountain(seed, cx, cy, tx, ty, biome, ground, isBridge);
+  if (mtnEval.isRock) {
+    const rock = createMountainRock(tx, ty, biome, dist, seed);
+    tile.rock = rock;
+    tile.resource = makeMountainRockResourceShim(rock);
+    if (biome === 'bamboo') tile.ground = 'mountain';
+    return tile;
+  }
+  if (mtnEval.isPass) {
+    tile.isMountainPass = true;
+    // 关隘古道铺设自然风化石阶/山道，一眼辨识战略要冲
+    if (mtnEval.onPassCenter && hash2d(tx, ty, seed + 8111) > 0.34) {
+      tile.ground = 'siege_stone';
+    } else if (tile.ground === 'grass') {
+      tile.ground = 'mountain';
+    }
+  }
 
   // 随探索距离递增的丰富巨型矿脉储量（近郊 70..130，远方外域高达 300..1600+！）
   const calcReserves = () => {
@@ -158,7 +383,7 @@ function generateSurfaceTile(world, tx, ty) {
     return Math.min(1800, base);
   };
 
-  if (dist > 5.2 && ground !== 'water' && !isBridge) {
+  if (dist > 5.2 && ground !== 'water' && !isBridge && !tile.isMountainPass) {
     const spiritExtra = dist > 55 ? 0.014 : 0;
     if (biome === 'bamboo') {
       if (n2 > 0.72 && r > 0.45) tile.resource = { type: 'bamboo', hp: 30, maxHp: 30 };
@@ -233,11 +458,11 @@ function generateCavernTile(world, tx, ty) {
 // 在单个外域区块内安全雕筑一座 5×4 可入室现代废墟建筑（绝不跨区块裁剪！）
 function stampOuterChunkRuin(chunk, world) {
   const bx = 5, by = 5, bw = 5, bh = 4;
-  // 确保区块内部该区域没有水域
+  // 确保区块内部该区域没有水域或山体岩壁
   for (let dy = -1; dy <= bh; dy++) {
     for (let dx = -1; dx <= bw; dx++) {
       const t = chunk.tiles[(by + dy) * CHUNK_SIZE + (bx + dx)];
-      if (!t || t.ground === 'water' || t.building) return;
+      if (!t || t.ground === 'water' || t.building || t.rock) return;
     }
   }
   const h = hash2d(chunk.cx, chunk.cy, world.seed + 7777);
@@ -284,7 +509,7 @@ function stampOuterTreasureShrine(chunk, world, dist) {
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       const t = chunk.tiles[(cyL + dy) * CHUNK_SIZE + (cxL + dx)];
-      if (!t || t.ground === 'water' || t.building) return;
+      if (!t || t.ground === 'water' || t.building || t.rock) return;
     }
   }
   for (let dy = -1; dy <= 1; dy++) {
@@ -351,18 +576,24 @@ export function ensureChunk(world, cx, cy) {
     chunk.entitiesSpawned = true;
   }
   world.chunks.set(key, chunk);
-  // 若新生成的区块含外域神龛金箱等建筑或耕地作物，自动纳入 60FPS 空间索引
+  // 若新生成的区块含外域神龛金箱等建筑或耕地作物，自动纳入 60FPS 空间索引（仅电网/灵柱/大殿建筑标脏）
   const hasBldIdx = world._buildingCoords instanceof Set;
   const hasCropIdx = world._cropCoords instanceof Set;
   const hasTilledIdx = world._tilledCoords instanceof Set;
   if (hasBldIdx || hasCropIdx || hasTilledIdx) {
+    if (hasBldIdx && !(world._buildingIdByCoord instanceof Map)) {
+      world._buildingIdByCoord = new Map();
+    }
     for (let i = 0; i < tiles.length; i++) {
       const t = tiles[i];
       if (!t) continue;
       const k = `${t.x},${t.y}`;
       if (hasBldIdx && t.building) {
+        const sig = t.building.blueprint ? `${t.building.id}:bp` : t.building.id;
         world._buildingCoords.add(k);
-        world._powerGridDirty = true;
+        world._buildingIdByCoord.set(k, sig);
+        if (isPowerOrFormationBuildingId(t.building.id)) world._powerGridDirty = true;
+        if (isFormationBuildingId(t.building.id)) world._formationDirty = true;
       }
       if (hasCropIdx && t.crop) {
         world._cropCoords.add(k);
@@ -396,29 +627,77 @@ export function getTile(world, tx, ty, create = true) {
   return chunk.tiles[ly * CHUNK_SIZE + lx] || null;
 }
 
-// 60FPS 建筑空间索引同步助手（支持无限/有限地图增量增删与电网脏标记）
+const POWER_FORMATION_EXTRA_IDS = new Set([
+  'spirit_pillar', 'sect_palace', 'sprinkler', 'drone_hub', 'academy',
+  'alchemy_stove', 'wonder_taiji', 'wonder_stargate', 'arrow_turret',
+  'tesla_turret', 'wind_gen', 'solar_bagua', 'spirit_reactor',
+  'drill', 'furnace', 'assembler', 'collector', 'belt', 'splitter',
+]);
+
+function stripBlueprintSuffix(sig) {
+  if (typeof sig !== 'string') return '';
+  return sig.endsWith(':bp') ? sig.slice(0, -3) : sig;
+}
+
+function isPowerOrFormationBuildingId(sigOrId) {
+  const id = stripBlueprintSuffix(sigOrId);
+  if (!id) return false;
+  if (POWER_FORMATION_EXTRA_IDS.has(id)) return true;
+  const def = BUILDINGS?.[id];
+  return !!(def && (def.powerGen || def.powerUse || def.isMachine || def.scienceRate));
+}
+
+function isFormationBuildingId(sigOrId) {
+  const id = stripBlueprintSuffix(sigOrId);
+  return id === 'spirit_pillar' || id === 'sect_palace';
+}
+
+// 60FPS 建筑空间索引同步助手（精准隔离电网脏标记：农田播种/浇水/收获不再误置 _powerGridDirty！）
 export function syncBuildingIndexForTile(world, tile) {
   if (!world || !tile) return;
   if (!(world._buildingCoords instanceof Set)) {
     world._buildingCoords = new Set();
   }
+  if (!(world._buildingIdByCoord instanceof Map)) {
+    world._buildingIdByCoord = new Map();
+  }
   const k = `${tile.x},${tile.y}`;
-  if (tile.building) {
+  const prevSig = world._buildingIdByCoord.get(k) || null;
+  const nextSig = tile.building
+    ? (tile.building.blueprint ? `${tile.building.id}:bp` : tile.building.id)
+    : null;
+  if (nextSig) {
     world._buildingCoords.add(k);
+    world._buildingIdByCoord.set(k, nextSig);
   } else {
     world._buildingCoords.delete(k);
+    world._buildingIdByCoord.delete(k);
   }
-  world._powerGridDirty = true;
+  if (prevSig !== nextSig) {
+    if (isPowerOrFormationBuildingId(prevSig) || isPowerOrFormationBuildingId(nextSig)) {
+      world._powerGridDirty = true;
+    }
+    if (isFormationBuildingId(prevSig) || isFormationBuildingId(nextSig)) {
+      world._formationDirty = true;
+    }
+  }
 }
 
 export function rebuildBuildingIndex(world) {
   if (!world) return;
   const set = new Set();
+  const idMap = new Map();
   forEachLoadedTile(world, (t) => {
-    if (t?.building) set.add(`${t.x},${t.y}`);
+    if (t?.building) {
+      const k = `${t.x},${t.y}`;
+      set.add(k);
+      idMap.set(k, t.building.blueprint ? `${t.building.id}:bp` : t.building.id);
+    }
   });
   world._buildingCoords = set;
+  world._buildingIdByCoord = idMap;
   world._powerGridDirty = true;
+  world._formationDirty = true;
 }
 
 export function forEachBuildingTile(world, fn) {
@@ -432,7 +711,11 @@ export function forEachBuildingTile(world, fn) {
     const ty = Number(key.slice(comma + 1));
     const tile = getTile(world, tx, ty, false);
     if (!tile?.building) {
+      const prevSig = world._buildingIdByCoord?.get(key) || null;
       world._buildingCoords.delete(key);
+      world._buildingIdByCoord?.delete(key);
+      if (isPowerOrFormationBuildingId(prevSig)) world._powerGridDirty = true;
+      if (isFormationBuildingId(prevSig)) world._formationDirty = true;
       continue;
     }
     fn(tile);
@@ -528,8 +811,10 @@ export function markTileDirty(world, tileOrTx, maybeTy) {
   if (tileObj) {
     syncBuildingIndexForTile(world, tileObj);
     syncCropIndexForTile(world, tileObj);
-  } else {
-    world._powerGridDirty = true;
+  } else if (world._buildingCoords?.has(`${tx},${ty}`)) {
+    const prevSig = world._buildingIdByCoord?.get(`${tx},${ty}`) || null;
+    if (isPowerOrFormationBuildingId(prevSig)) world._powerGridDirty = true;
+    if (isFormationBuildingId(prevSig)) world._formationDirty = true;
   }
   if (!world.isInfinite) return;
   world.modifiedKeys.add(`${tx},${ty}`);
@@ -647,6 +932,7 @@ export function serializeWorld(world) {
       tilled: !!t.tilled,
       watered: !!t.watered,
       crop: t.crop || null,
+      rock: t.rock || null,
       resource: t.resource || null,
       ruin: t.ruin || null,
       building: t.building || null,
@@ -654,6 +940,8 @@ export function serializeWorld(world) {
       isCourtyard: !!t.isCourtyard,
       isBridge: !!t.isBridge,
     };
+    if (t.overheadMountain) patch.overheadMountain = true;
+    if (t.isMountainPass) patch.isMountainPass = true;
     if (t.ruinBuilding) patch.ruinBuilding = t.ruinBuilding;
     if (t.spiritInfused) patch.spiritInfused = true;
     if (t.landmark) patch.landmark = t.landmark;
@@ -669,9 +957,9 @@ export function serializeWorld(world) {
       if (t) packTile(t);
     }
   }
-  // 2. 兜底扫描所有已加载区块中带建筑、作物、耕地、传送带物品、已搜刮废墟的格子
+  // 2. 兜底扫描所有已加载区块中带建筑、作物、耕地、传送带物品、已搜刮废墟、掏山洞厅或受损山岩的格子
   forEachLoadedTile(world, (t) => {
-    if (t.building || t.crop || t.tilled || t.beltItem || t.ruin?.looted) {
+    if (t.building || t.crop || t.tilled || t.beltItem || t.ruin?.looted || t.overheadMountain || (t.rock && t.rock.hp < t.rock.maxHp)) {
       packTile(t);
     }
   });
@@ -703,8 +991,62 @@ export function serializeWorld(world) {
   };
 }
 
+const MODIFIED_TILE_COORD_KEY_RE = /^-?\d+,-?\d+$/;
+
+// P0-14 权威坐标键校验：仅放行严格整数坐标串 /^-?\d+,-?\d+$/ 且解析值为安全整数（单源供 world.js 与 game.js 复用）
+export function isValidModifiedTileCoordKey(key) {
+  if (typeof key !== 'string' || !MODIFIED_TILE_COORD_KEY_RE.test(key)) return false;
+  const comma = key.indexOf(',');
+  const x = Number(key.slice(0, comma));
+  const y = Number(key.slice(comma + 1));
+  return Number.isSafeInteger(x) && Number.isSafeInteger(y);
+}
+
+// P0-14 权威 modifiedTiles 容器校验：支持元组数组 [int x, int y, plainObj] 或严格整数坐标字典 { "x,y": plainObj }
+export function isValidModifiedTilesContainer(mt) {
+  if (!mt || typeof mt !== 'object') return false;
+  if (Array.isArray(mt)) {
+    for (const row of mt) {
+      if (!Array.isArray(row) || row.length < 3) return false;
+      if (typeof row[0] !== 'number' || !Number.isSafeInteger(row[0])) return false;
+      if (typeof row[1] !== 'number' || !Number.isSafeInteger(row[1])) return false;
+      const patch = row[2];
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+          || Object.prototype.toString.call(patch) !== '[object Object]') {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (Object.prototype.toString.call(mt) !== '[object Object]') return false;
+  for (const [key, patch] of Object.entries(mt)) {
+    if (!isValidModifiedTileCoordKey(key)) return false;
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+        || Object.prototype.toString.call(patch) !== '[object Object]') {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function hydrateWorld(data) {
   if (!data) return null;
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('[world] Invalid serialized world payload: expected plain object');
+  }
+
+  // P0-14：严格前置校验 tiles、chunks 与 modifiedTiles 结构，显式抛出异常绝不静默丢弃建筑！
+  if (data.tiles !== undefined) {
+    if (!Array.isArray(data.tiles) || data.tiles.length === 0) {
+      throw new Error('[world] Invalid tiles payload: expected non-empty array');
+    }
+  }
+  if (data.chunks !== undefined && (data.chunks === null || typeof data.chunks !== 'object' || Array.isArray(data.chunks))) {
+    throw new Error('[world] Invalid chunks payload: expected plain object');
+  }
+  if (data.modifiedTiles !== undefined && !isValidModifiedTilesContainer(data.modifiedTiles)) {
+    throw new Error('[world] Invalid modifiedTiles: expected valid tuple array or coord-keyed plain object');
+  }
 
   // 兼容旧版非无限 88×88 存档：自动无缝升级为无限流式世界并 100% 保留旧地图全部格子！
   if (!data.isInfinite && Array.isArray(data.tiles)) {
@@ -772,15 +1114,34 @@ export function hydrateWorld(data) {
     }
   }
 
+  const applyTilePatch = (t, patch) => {
+    if (!t || !patch) return;
+    Object.assign(t, patch);
+    // 兼容旧版 v4 存档（未含 patch.rock）：若旧档在此格建过房/耕地/庭院/桥/废墟，则自动清除新生成的默认山岩；
+    // 若新档已显式挖穿山岩（patch.rock === null），同步清理兼容资源占位！
+    if (patch.rock === null) {
+      t.rock = null;
+      if (t.resource?.isMountainRock) t.resource = null;
+    } else if (patch.rock === undefined && t.rock && (patch.building || patch.tilled || patch.crop || patch.ruin || patch.isCourtyard || patch.isBridge || patch.overheadMountain || patch.ground === 'cave_stone')) {
+      t.rock = null;
+      if (t.resource?.isMountainRock) t.resource = null;
+    } else if (t.rock && (!t.resource || !t.resource.isMountainRock)) {
+      t.resource = makeMountainRockResourceShim(t.rock);
+    }
+    markTileDirty(world, t);
+  };
+
   if (Array.isArray(data.modifiedTiles)) {
     for (const entry of data.modifiedTiles) {
-      if (!Array.isArray(entry) || entry.length < 3) continue;
       const [tx, ty, patch] = entry;
-      const t = getTile(world, tx, ty, true);
-      if (t && patch) {
-        Object.assign(t, patch);
-        markTileDirty(world, t);
-      }
+      applyTilePatch(getTile(world, tx, ty, true), patch);
+    }
+  } else if (data.modifiedTiles && typeof data.modifiedTiles === 'object') {
+    for (const [key, patch] of Object.entries(data.modifiedTiles)) {
+      const comma = key.indexOf(',');
+      const tx = Number(key.slice(0, comma));
+      const ty = Number(key.slice(comma + 1));
+      applyTilePatch(getTile(world, tx, ty, true), patch);
     }
   }
   rebuildBuildingIndex(world);
@@ -826,6 +1187,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     for (let x = cx - 7; x <= cx + 8; x++) {
       const t = getTile(world, x, y, true);
       if (!t || t.ground === 'water') continue;
+      t.rock = null;
       t.resource = null;
       t.ruin = null;
     }
@@ -838,6 +1200,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     t.ground = 'siege_stone';
     t.isCourtyard = true;
     if (bridge) t.isBridge = true;
+    t.rock = null;
     t.resource = null;
     t.ruin = null;
   };
@@ -940,7 +1303,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
         if (!t) return false;
         if (t.ground === 'water' || t.isBridge || t.building) return false;
         if (t.ground === 'ruin_wall' || t.ground === 'ruin_floor') return false;
-        if (!forceClear && t.isCourtyard) return false;
+        if (!forceClear && (t.isCourtyard || t.rock)) return false;
       }
     }
 
@@ -951,6 +1314,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
         if (x < x0 || x >= x0 + w || y < y0 || y >= y0 + h) {
           pt.ground = 'ruins_plain';
           pt.biome = 'ruins';
+          pt.rock = null;
           if (pt.resource && !pt.resource.vein) pt.resource = null;
         }
       }
@@ -971,6 +1335,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
         t.isCourtyard = false;
         t.tilled = false;
         t.crop = null;
+        t.rock = null;
         t.resource = null;
         t.ruin = null;
         t.ruinBuilding = null;
@@ -1036,6 +1401,19 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
   if (!options?.skipLandmarks) {
     try {
       generateWorldLandmarks(world);
+      // 奇观周边 3×3 观景平台保底清除任何山岩占位，确保 100% 畅通可拜访
+      for (const lm of (world.landmarks || [])) {
+        if (!Number.isFinite(lm?.tx) || !Number.isFinite(lm?.ty)) continue;
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const lt = getTile(world, lm.tx + dx, lm.ty + dy, false);
+            if (lt?.rock) {
+              lt.rock = null;
+              if (lt.resource?.isMountainRock) lt.resource = null;
+            }
+          }
+        }
+      }
     } catch (_) {
       world.landmarks = world.landmarks || [];
     }
@@ -1082,7 +1460,7 @@ export function regrowWildNature(world, count = null) {
     if (Math.hypot(tx - cx, ty - cy) < 7) continue;
     const t = getTile(world, tx, ty, false);
     if (!t || (t.ground !== 'grass' && t.ground !== 'tundra')) continue;
-    if (t.tilled || t.crop || t.resource || t.ruin || t.building || t.isCourtyard || t.isBridge || t.landmark) continue;
+    if (t.rock || t.overheadMountain || t.isMountainPass || t.tilled || t.crop || t.resource || t.ruin || t.building || t.isCourtyard || t.isBridge || t.landmark) continue;
     if (hasNearbyBuilding(tx, ty)) continue;
 
     if (t.biome === 'tundra') {
@@ -1124,7 +1502,7 @@ export function spawnAfterRainMushrooms(world, count = null) {
     const tx = Math.round(cx + Math.cos(ang) * rad);
     const ty = Math.round(cy + Math.sin(ang) * rad);
     const t = getTile(world, tx, ty, false);
-    if (!t || t.ground !== 'grass' || t.resource || t.building || t.ruin || t.tilled || t.isCourtyard || t.isBridge || t.landmark) continue;
+    if (!t || t.ground !== 'grass' || t.rock || t.overheadMountain || t.resource || t.building || t.ruin || t.tilled || t.isCourtyard || t.isBridge || t.landmark) continue;
 
     // 偏好林木、水畔或庭院外缘草地，视觉自然错落
     let nearEdge = false;
@@ -1551,33 +1929,45 @@ export function createSiegeWorld(settlement) {
   return siegeWorld;
 }
 
+const SOLID_BUILDING_IDS = new Set([
+  'sect_palace', 'bed_house', 'alchemy_stove', 'academy', 'brick_wall', 'fortress_gate', 'enemy_barracks',
+  'arrow_turret', 'tesla_turret', 'drill', 'furnace', 'assembler', 'collector',
+  'wind_gen', 'spirit_reactor', 'wonder_taiji', 'wonder_stargate',
+  'drone_hub', 'training_dummy', 'tomb_chest', 'spirit_pillar',
+]);
+
+// 权威单格实体阻挡判定（兼容传 tile 对象，或传 (world, tx, ty) 坐标）
+export function isTileSolid(tileOrWorld, tx, ty, isHostile = false) {
+  const tile = (typeof tx === 'number' && typeof ty === 'number')
+    ? getTile(tileOrWorld, tx, ty, false)
+    : tileOrWorld;
+  if (!tile) return true;
+  if (tile.rock || tile.resource?.isMountainRock) return true;
+  if (
+    tile.ground === 'water' ||
+    tile.ground === 'lava_moat' ||
+    tile.ground === 'poison_moat' ||
+    tile.ground === 'ruin_wall' ||
+    tile.ground === 'void_space'
+  ) return true;
+  if (tile.resource && (tile.resource.type === 'stone' || tile.resource.type === 'pine')) return true;
+  if (tile.building && !tile.building.blueprint) {
+    if (tile.building.id === 'auto_door') {
+      return !!isHostile && !tile.building.hostile;
+    }
+    if (SOLID_BUILDING_IDS.has(tile.building.id)) return true;
+  }
+  return false;
+}
+
 export function isTileBlocked(world, tx, ty, flying = false, isHostile = false) {
   if (!world) return true;
   if (!world.isInfinite && (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height)) return true;
   // 无限世界中：友方单位走近边界时自动流式生成新区块；敌对单位不无限向外生成新区块以锁稳 60FPS
   const tile = getTile(world, tx, ty, world.isInfinite ? !isHostile : false);
   if (!tile) return true;
-  if (!flying && (
-    tile.ground === 'water' ||
-    tile.ground === 'lava_moat' ||
-    tile.ground === 'poison_moat' ||
-    tile.ground === 'ruin_wall' ||
-    tile.ground === 'void_space'
-  )) return true;
-  if (!flying && tile.resource && (tile.resource.type === 'stone' || tile.resource.type === 'pine')) return true;
-  if (!flying && tile.building && !tile.building.blueprint) {
-    if (tile.building.id === 'auto_door') {
-      return !!isHostile && !tile.building.hostile;
-    }
-    const solidIds = [
-      'sect_palace', 'bed_house', 'alchemy_stove', 'academy', 'brick_wall', 'fortress_gate', 'enemy_barracks',
-      'arrow_turret', 'tesla_turret', 'drill', 'furnace', 'assembler', 'collector',
-      'wind_gen', 'spirit_reactor', 'wonder_taiji', 'wonder_stargate',
-      'drone_hub', 'training_dummy', 'tomb_chest',
-    ];
-    if (solidIds.includes(tile.building.id)) return true;
-  }
-  return false;
+  if (flying) return false;
+  return isTileSolid(tile, undefined, undefined, isHostile);
 }
 
 export function getBiomeName(world, tx, ty) {

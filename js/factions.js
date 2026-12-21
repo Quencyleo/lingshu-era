@@ -1,8 +1,9 @@
 // 九州六大势力档案：领袖立绘与性格、外交专属行动、征服永久加成、每日特产朝贡、劫掠战法与攻城主题
 // 每一方势力的长相、谈吐、奖励与打法都各不相同。
-import { INITIAL_SETTLEMENTS, FACTIONS, ITEMS, TILE_SIZE, ENEMY_TYPES } from './config.js';
-import { createEnemy } from './entities.js';
+import { INITIAL_SETTLEMENTS, FACTIONS, ITEMS, TILE_SIZE, ENEMY_TYPES, SEASONS } from './config.js';
+import { createEnemy, createDisciple } from './entities.js';
 import { openNpcDialogue, PORTRAIT_KEYS } from './portraits.js';
+import * as Kinship from './kinship.js';
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
@@ -1054,4 +1055,887 @@ export function getArmyUpgradeModifiers(game) {
     totalTierCount,
     summaryTags,
   };
+}
+
+// ======================================================================
+// 九州动态风云：六大势力 15 组双边关系矩阵、城际宣战围城、外交使者、盟友恩情与血月援军
+// 持久化于 game.factionMatrix / game.allyDebts / game.factionEnvoy（兼容 Schema v4）
+// ======================================================================
+const INITIAL_PAIR_RELATIONS = {
+  'merchant|mojia':    { rel: 42,  status: 'trade' },
+  'merchant|sword':    { rel: 24,  status: 'peace' },
+  'corp|merchant':     { rel: -12, status: 'peace' },
+  'merchant|undead':   { rel: -65, status: 'peace' },
+  'merchant|tianting': { rel: -18, status: 'peace' },
+  'mojia|sword':       { rel: 18,  status: 'peace' },
+  'corp|sword':        { rel: -28, status: 'peace' },
+  'sword|undead':      { rel: -72, status: 'war'   },
+  'sword|tianting':    { rel: -30, status: 'peace' },
+  'corp|mojia':        { rel: -35, status: 'peace' },
+  'mojia|undead':      { rel: -62, status: 'peace' },
+  'mojia|tianting':    { rel: 15,  status: 'peace' },
+  'corp|undead':       { rel: -48, status: 'peace' },
+  'corp|tianting':     { rel: -22, status: 'peace' },
+  'tianting|undead':   { rel: -55, status: 'peace' },
+};
+
+const FACTION_MARKET_GOODS = {
+  merchant: ['rice', 'spirit_meal', 'spirit_wine', 'seed_rice'],
+  sword:    ['iron', 'spirit_stone', 'pill_qi'],
+  mojia:    ['chip', 'copper', 'battery', 'alloy_plate'],
+  corp:     ['ammo', 'war_gear', 'siege_kit', 'coal'],
+  undead:   ['bloodginseng', 'antibiotic', 'bandage'],
+  tianting: ['chip', 'battery', 'mech_core', 'shield_core'],
+};
+
+const ALLY_REINFORCEMENT_SPEC = {
+  merchant: { title: '青云援军·重甲镖师', hp: 175, dmg: 26, ranged: false, range: 46, speed: 112, callout: '青云商会重甲镖师奉沈掌柜之命驰援山门！' },
+  sword:    { title: '玄天援军·青冥剑卫', hp: 165, dmg: 34, ranged: false, range: 52, speed: 126, callout: '剑尊有令，玄天剑卫特来替掌门斩尽血月妖邪！' },
+  mojia:    { title: '墨家援军·天工机甲卫', hp: 230, dmg: 30, ranged: true,  range: 200, speed: 102, callout: '墨家兼爱非攻，机关援军已抵山门助阵！' },
+  corp:     { title: '赤炎援军·重火枪营', hp: 160, dmg: 36, ranged: true,  range: 220, speed: 110, callout: '霍董说了，欠兄弟的人情拿炮火还！开火！' },
+  undead:   { title: '幽冥援军·血契尸将', hp: 220, dmg: 32, ranged: false, range: 48, speed: 116, callout: '冥骨老祖践诺派兵，这群杂碎交给我们撕碎！' },
+  tianting: { title: '南天援军·星穹机卫', hp: 245, dmg: 38, ranged: true,  range: 230, speed: 118, callout: '南天盟约协议触发：星穹机卫接管防线支援！' },
+};
+
+function canonicalPairKey(a, b) {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+function diplomacyHashRand(game, salt = 0) {
+  const seed = Number(game?.worldSeed || game?.worlds?.surface?.seed || 202607);
+  const day = Number(game?.day || 1);
+  let h = (seed ^ Math.imul(day + 17, 2654435761) ^ Math.imul(salt + 31, 2246822519)) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 2246822507) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 3266489917) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+let _factionChronicleSeq = 1;
+
+function recordFactionChronicle(game, text, tag = 'diplomacy', meta = null) {
+  if (!game || !text) return;
+  const season = SEASONS[game.seasonIdx || 0]?.name || '春·清明';
+  const day = Math.max(1, Math.floor(game.day || 1));
+  const entry = {
+    id: meta?.id || `ch_fac_${tag}_${day}_${Date.now().toString(36)}_${_factionChronicleSeq++}`,
+    category: tag === 'war' || tag === 'battle' ? 'battle' : 'diplomacy',
+    tag,
+    icon: tag === 'war' ? '⚔️' : (tag === 'battle' ? '🚩' : '🌐'),
+    title: meta?.title || (tag === 'war' ? '九州战事' : (tag === 'battle' ? '盟友驰援' : '列国风云')),
+    text,
+    actors: Array.isArray(meta?.actors) ? meta.actors : [],
+    cause: meta?.cause || '九州列国演进',
+    outcome: meta?.outcome || '',
+    season,
+  };
+  if (typeof Kinship.appendSectChronicle === 'function') {
+    Kinship.appendSectChronicle(game, entry);
+    return;
+  }
+  if (!Array.isArray(game.sectChronicle)) game.sectChronicle = [];
+  const year = Math.max(1, Math.floor(game.year || 1));
+  game.sectChronicle.unshift({
+    year,
+    day,
+    ...entry,
+    ts: Date.now(),
+  });
+  if (game.sectChronicle.length > 80) game.sectChronicle.length = 80;
+}
+
+function nudgeFactionMarket(game, fid, deltaMult) {
+  if (!game?.marketMults) return;
+  const goods = FACTION_MARKET_GOODS[fid] || [];
+  for (const id of goods) {
+    if (!ITEMS[id]) continue;
+    const prev = game.marketMults[id] || 1;
+    game.marketMults[id] = +clamp(prev + deltaMult, 0.70, 1.65).toFixed(2);
+  }
+}
+
+/** 初始化或恢复九州六大势力 15 组双边关系矩阵与盟友恩情表（100% 兼容旧档与 Schema v4） */
+export function initFactionDiplomacy(game) {
+  if (!game) return null;
+  if (!game.factionMatrix || typeof game.factionMatrix !== 'object') {
+    game.factionMatrix = {};
+  }
+  const mat = game.factionMatrix;
+  for (let i = 0; i < ALL_FACTION_IDS.length; i++) {
+    for (let j = i + 1; j < ALL_FACTION_IDS.length; j++) {
+      const a = ALL_FACTION_IDS[i];
+      const b = ALL_FACTION_IDS[j];
+      const key = canonicalPairKey(a, b);
+      const [first, second] = a < b ? [a, b] : [b, a];
+      const initDef = INITIAL_PAIR_RELATIONS[key] || { rel: 0, status: 'peace' };
+      if (!mat[key] || typeof mat[key] !== 'object') {
+        mat[key] = {
+          a: first,
+          b: second,
+          relation: initDef.rel,
+          status: initDef.status,
+          sinceDay: 1,
+          siegePressure: 0,
+        };
+      } else {
+        mat[key].a = first;
+        mat[key].b = second;
+        if (typeof mat[key].relation !== 'number') mat[key].relation = initDef.rel;
+        if (!['peace', 'trade', 'allied', 'war'].includes(mat[key].status)) mat[key].status = initDef.status;
+        if (typeof mat[key].sinceDay !== 'number') mat[key].sinceDay = 1;
+        if (typeof mat[key].siegePressure !== 'number') mat[key].siegePressure = 0;
+      }
+    }
+  }
+
+  if (!game.allyDebts || typeof game.allyDebts !== 'object') {
+    game.allyDebts = {};
+  }
+  for (const fid of ALL_FACTION_IDS) {
+    const v = Number(game.allyDebts[fid]);
+    game.allyDebts[fid] = Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  }
+
+  if (!game._factionDiploMeta || typeof game._factionDiploMeta !== 'object') {
+    game._factionDiploMeta = {
+      lastSimDay: 0,
+      nextEnvoyDay: Math.max(3, (game.day || 1) + 2),
+    };
+  }
+  return { factionMatrix: mat, allyDebts: game.allyDebts };
+}
+
+function getSettlementByFactionId(game, fid) {
+  return findSettlementForFaction(game, fid);
+}
+
+export function isCityIndependent(st) {
+  return !!st && st.faction !== 'player' && !st.subjugatedBy;
+}
+
+/** 立即清理涉及已归附玩家或已附庸势力的无效战争/盟约状态，确保在战计数始终准确 */
+export function cleanupInvalidFactionWars(game) {
+  if (!game?.factionMatrix) return 0;
+  let cleaned = 0;
+  for (const rec of Object.values(game.factionMatrix)) {
+    if (!rec) continue;
+    const stA = getSettlementByFactionId(game, rec.a);
+    const stB = getSettlementByFactionId(game, rec.b);
+    if (!isCityIndependent(stA) || !isCityIndependent(stB)) {
+      if (rec.status !== 'peace' || (rec.siegePressure || 0) > 0) {
+        rec.status = 'peace';
+        rec.siegePressure = 0;
+        cleaned++;
+      }
+    }
+  }
+  return cleaned;
+}
+
+function enrichPairRecord(game, key, rec) {
+  const pA = FACTION_PROFILES[rec.a];
+  const pB = FACTION_PROFILES[rec.b];
+  const stA = getSettlementByFactionId(game, rec.a);
+  const stB = getSettlementByFactionId(game, rec.b);
+  return {
+    pairKey: key,
+    a: rec.a,
+    b: rec.b,
+    nameA: pA?.name || rec.a,
+    nameB: pB?.name || rec.b,
+    iconA: pA?.icon || '⚔️',
+    iconB: pB?.icon || '⚔️',
+    colorA: pA?.color || '#ef4444',
+    colorB: pB?.color || '#ef4444',
+    cityA: stA,
+    cityB: stB,
+    x1: stA?.x ?? 200,
+    y1: stA?.y ?? 200,
+    x2: stB?.x ?? 350,
+    y2: stB?.y ?? 350,
+    relation: rec.relation,
+    status: rec.status,
+    sinceDay: rec.sinceDay,
+    siegePressure: rec.siegePressure || 0,
+    label: rec.status === 'war'
+      ? `${pA?.name || rec.a} ⚔️ ${pB?.name || rec.b}`
+      : `${pA?.name || rec.a} 🤝 ${pB?.name || rec.b}`,
+  };
+}
+
+/** 返回当前所有进行中的列国战争（含坐标供 [M] 星图绘制红虚线战线） */
+export function getFactionWars(game) {
+  if (!game) return [];
+  initFactionDiplomacy(game);
+  cleanupInvalidFactionWars(game);
+  const out = [];
+  for (const [key, rec] of Object.entries(game.factionMatrix)) {
+    if (!rec || rec.status !== 'war') continue;
+    const stA = getSettlementByFactionId(game, rec.a);
+    const stB = getSettlementByFactionId(game, rec.b);
+    if (!isCityIndependent(stA) || !isCityIndependent(stB)) continue;
+    out.push(enrichPairRecord(game, key, rec));
+  }
+  return out;
+}
+
+/** 返回当前所有列国盟约（默认 status==='allied'，传 { includeTrade: true } 可含通商协定） */
+export function getFactionAlliances(game, { includeTrade = false } = {}) {
+  if (!game) return [];
+  initFactionDiplomacy(game);
+  cleanupInvalidFactionWars(game);
+  const out = [];
+  for (const [key, rec] of Object.entries(game.factionMatrix)) {
+    if (!rec) continue;
+    const ok = rec.status === 'allied' || (includeTrade && rec.status === 'trade');
+    if (!ok) continue;
+    const stA = getSettlementByFactionId(game, rec.a);
+    const stB = getSettlementByFactionId(game, rec.b);
+    if (!isCityIndependent(stA) || !isCityIndependent(stB)) continue;
+    out.push(enrichPairRecord(game, key, rec));
+  }
+  return out;
+}
+
+/** 获取当前有效外交使者委托（同步兼容 game.activeEnvoy 与 game.factionEnvoy；过期则自动清空） */
+export function getActiveEnvoy(game) {
+  const ev = game?.factionEnvoy || game?.activeEnvoy;
+  if (!ev || !ev.active) {
+    if (game) { game.factionEnvoy = null; game.activeEnvoy = null; }
+    return null;
+  }
+  if ((game.day || 1) > (ev.expiresDay || 99999)) {
+    ev.active = false;
+    game.factionEnvoy = null;
+    game.activeEnvoy = null;
+    return null;
+  }
+  game.factionEnvoy = ev;
+  game.activeEnvoy = ev;
+  return ev;
+}
+
+function buildDiplomaticEnvoy(game, salt = 0) {
+  const wars = getFactionWars(game);
+  const independent = ALL_FACTION_IDS.filter(fid => isCityIndependent(getSettlementByFactionId(game, fid)));
+  if (independent.length === 0) return null;
+
+  const r = diplomacyHashRand(game, 700 + salt);
+  let kind = 'military_aid';
+  if (wars.length > 0 && r < 0.42) kind = 'mediate_peace';
+  else if (r < 0.72) kind = 'military_aid';
+  else kind = 'covert_sabotage';
+
+  // 居中调停使者（需存在进行中的列国战争）
+  if (kind === 'mediate_peace' && wars.length > 0) {
+    const w = wars[Math.floor(diplomacyHashRand(game, 711 + salt) * wars.length)];
+    const senderFid = w.a;
+    const pA = FACTION_PROFILES[w.a];
+    const pB = FACTION_PROFILES[w.b];
+    return {
+      id: `envoy_d${game.day || 1}_med_${w.pairKey}`,
+      active: true,
+      kind: 'mediate_peace',
+      factionId: senderFid,
+      targetFactionId: w.b,
+      pairKey: w.pairKey,
+      day: game.day || 1,
+      expiresDay: (game.day || 1) + 2,
+      senderName: `${pA.name}·和平使节`,
+      portraitKey: portraitFor(pA),
+      title: `🕊️ 居中调停：${pA.name} × ${pB.name}`,
+      desc: `连年战火波及商路，${pA.name}使者恳请太初掌门出面调停与【${pB.name}】的战事（或择一方站队）。`,
+      choices: [
+        {
+          id: 'mediate',
+          label: '🕊️ 出面调停停火（耗 80 灵币或元婴免资：停战、双方关系 +14、获盟友恩情 +1）',
+          style: 'gold',
+        },
+        {
+          id: 'back_sender',
+          label: `⚔️ 力挺【${pA.name}】（耗 6 精铁：${pA.name}关系 +18 且恩情 +1，${pB.name}关系 -12）`,
+          style: 'primary',
+        },
+        {
+          id: 'neutral',
+          label: '📜 礼貌谢绝、坐山观虎斗（+35 悟道科研）',
+          style: 'ghost',
+        },
+      ],
+    };
+  }
+
+  // 选出派遣使者的势力（优先参战方或非极度敌对势力）
+  const senderPool = wars.length > 0
+    ? [wars[0].a, wars[0].b]
+    : independent.filter(fid => (getSettlementByFactionId(game, fid)?.relation || 0) >= -60);
+  const pool = senderPool.length > 0 ? senderPool : independent;
+  const senderFid = pool[Math.floor(diplomacyHashRand(game, 722 + salt) * pool.length)];
+  const p = FACTION_PROFILES[senderFid];
+
+  if (kind === 'covert_sabotage') {
+    const rivals = independent.filter(f => f !== senderFid);
+    const rivalFid = rivals.length > 0
+      ? rivals.sort((x, y) => (game.factionMatrix[canonicalPairKey(senderFid, x)]?.relation || 0) - (game.factionMatrix[canonicalPairKey(senderFid, y)]?.relation || 0))[0]
+      : null;
+    if (rivalFid) {
+      const pR = FACTION_PROFILES[rivalFid];
+      return {
+        id: `envoy_d${game.day || 1}_sab_${senderFid}_${rivalFid}`,
+        active: true,
+        kind: 'covert_sabotage',
+        factionId: senderFid,
+        targetFactionId: rivalFid,
+        pairKey: canonicalPairKey(senderFid, rivalFid),
+        day: game.day || 1,
+        expiresDay: (game.day || 1) + 2,
+        senderName: `${p.name}·密使`,
+        portraitKey: portraitFor(p),
+        title: `🗡️ 秘使密谋：削弱【${pR.name}】`,
+        desc: `${p.name}密使深夜造访，愿以重酬与盟友血誓请贵宗暗中破坏【${pR.name}】的后勤补给线！`,
+        choices: [
+          {
+            id: 'accept',
+            label: `🗡️ 暗中破坏（耗 2 符篆芯片或 90 灵币：${pR.name}守军 -5，${p.name}关系 +18、恩情 +1、+65 科研）`,
+            style: 'primary',
+          },
+          {
+            id: 'expose',
+            label: `📜 密告【${pR.name}】换重谢（${pR.name}关系 +16、+120 灵币，${p.name}关系 -10）`,
+            style: 'gold',
+          },
+          {
+            id: 'decline',
+            label: '🙅 婉拒涉险（无损）',
+            style: 'ghost',
+          },
+        ],
+      };
+    }
+  }
+
+  // 默认：军需援助使者
+  return {
+    id: `envoy_d${game.day || 1}_aid_${senderFid}`,
+    active: true,
+    kind: 'military_aid',
+    factionId: senderFid,
+    targetFactionId: null,
+    pairKey: null,
+    day: game.day || 1,
+    expiresDay: (game.day || 1) + 2,
+    senderName: `${p.name}·外交特使`,
+    portraitKey: portraitFor(p),
+    title: `🛡️ 急求军援：${p.name}`,
+    desc: `${p.name}特使快马抵达山门：“前线军需吃紧，恳请太初掌门援助 8 精铁锭（或 100 灵币）！他日贵宗若逢血月大劫，我部必派精锐兵团死战相报！”`,
+    choices: [
+      {
+        id: 'accept',
+        label: `🤝 慷慨军援（耗 8 精铁或 100 灵币：关系 +18、盟友恩情 +1【血月派兵驰援】、+45 科研）`,
+        style: 'gold',
+      },
+      {
+        id: 'sell_high',
+        label: `🪙 趁机高价出售军火（耗 6 精铁：立即入账 +185 灵币、关系 +5）`,
+        style: 'primary',
+      },
+      {
+        id: 'decline',
+        label: '🙅 婉言谢绝（关系 -4）',
+        style: 'ghost',
+      },
+    ],
+  };
+}
+
+/** 每日推演九州列国动态风云：同日幂等（仅 opts.forceStep/force 允许单日强推），含双边演化/降级通道/宣战围城/复兴/使者 */
+export function simulateDailyFactionWorld(game, opts = {}) {
+  if (!game) return { skipped: true, events: [], wars: [], alliances: [], envoy: null };
+  initFactionDiplomacy(game);
+  const day = game.day || 1;
+  const meta = game._factionDiploMeta;
+  const events = [];
+  const forceStep = !!(opts.forceStep || opts.force || opts.forceWar || opts.forceEnvoy);
+
+  // P1-06：严格同日幂等戳，防止同日重复调用导致驻军与物价被反复扣除；仅 opts.forceStep 允许开发者单日强推
+  if (!forceStep && meta.lastSimDay === day) {
+    cleanupInvalidFactionWars(game);
+    return {
+      skipped: true,
+      events: [],
+      wars: getFactionWars(game),
+      alliances: getFactionAlliances(game),
+      envoy: getActiveEnvoy(game),
+    };
+  }
+  if (meta.lastSimDay === day) {
+    meta.sameDayStep = (meta.sameDayStep || 0) + 1;
+  } else {
+    meta.lastSimDay = day;
+    meta.sameDayStep = 0;
+  }
+  const simDay = day + (meta.sameDayStep || 0);
+
+  // 先清理任何因玩家攻占或他国附庸而失效的旧战争，保证在战计数 100% 准确
+  cleanupInvalidFactionWars(game);
+
+  // 1. 被灭/附庸势力的复兴契机（保留原势力委托与和平统一路线，绝不永久消失）
+  for (const fid of ALL_FACTION_IDS) {
+    const st = getSettlementByFactionId(game, fid);
+    if (!st || st.faction === 'player') continue;
+    if (st.subjugatedBy && (simDay - (st.fallenDay || 0)) >= 4) {
+      if (diplomacyHashRand(game, 90 + ALL_FACTION_IDS.indexOf(fid) + (meta.sameDayStep || 0)) < 0.35) {
+        const p = FACTION_PROFILES[fid];
+        const former = FACTION_PROFILES[st.subjugatedBy];
+        st.subjugatedBy = null;
+        st.fallenDay = null;
+        st.faction = fid;
+        st.garrison = Math.max(12, Math.round((st.garrison || 8) + 6));
+        const txt = `🔥【九州复兴】${p.name}旧部于${st.name}重举义旗，摆脱${former?.name || '外敌'}控制！`;
+        events.push(txt);
+        game.addLog?.(txt, 'gold');
+        recordFactionChronicle(game, txt, 'diplomacy', { actors: [p.name, st.name], outcome: '势力复国' });
+      }
+    }
+  }
+
+  // 2. 遍历 15 组双边关系矩阵：消耗交战驻军、波动特产物价、演化与降级（allied ⇄ trade ⇄ peace ⇄ war）
+  const pairEntries = Object.entries(game.factionMatrix);
+  let activeWars = pairEntries.filter(([, r]) => {
+    if (!r || r.status !== 'war') return false;
+    return isCityIndependent(getSettlementByFactionId(game, r.a)) && isCityIndependent(getSettlementByFactionId(game, r.b));
+  }).length;
+  let saltIdx = 1;
+
+  for (const [key, rec] of pairEntries) {
+    saltIdx++;
+    if (!rec) continue;
+    const stA = getSettlementByFactionId(game, rec.a);
+    const stB = getSettlementByFactionId(game, rec.b);
+    const pA = FACTION_PROFILES[rec.a];
+    const pB = FACTION_PROFILES[rec.b];
+    if (!isCityIndependent(stA) || !isCityIndependent(stB)) {
+      if (rec.status !== 'peace' || rec.siegePressure > 0) {
+        rec.status = 'peace';
+        rec.siegePressure = 0;
+      }
+      continue;
+    }
+
+    const roll = diplomacyHashRand(game, saltIdx * 17 + (meta.sameDayStep || 0) * 53);
+
+    if (rec.status === 'war') {
+      // 真实城际战争消耗：双方驻军下降 + 对应特产物价上扬
+      const lossA = 1 + Math.floor(diplomacyHashRand(game, saltIdx * 23 + (meta.sameDayStep || 0) * 7) * 3);
+      const lossB = 1 + Math.floor(diplomacyHashRand(game, saltIdx * 29 + (meta.sameDayStep || 0) * 11) * 3);
+      stA.garrison = Math.max(4, (stA.garrison || 12) - lossA);
+      stB.garrison = Math.max(4, (stB.garrison || 12) - lossB);
+      rec.siegePressure = (rec.siegePressure || 0) + 1;
+      nudgeFactionMarket(game, rec.a, 0.12);
+      nudgeFactionMarket(game, rec.b, 0.12);
+
+      // 决胜或停战判定
+      if ((stA.garrison <= 5 || stB.garrison <= 5) && rec.siegePressure >= 3) {
+        if (roll < 0.55) {
+          // 停战休兵
+          rec.status = 'peace';
+          rec.relation = -35;
+          rec.siegePressure = 0;
+          rec.sinceDay = day;
+          activeWars = Math.max(0, activeWars - 1);
+          const txt = `🕊️【列国停战】${pA.name}与${pB.name}鏖战数日精疲力竭，签署停战协定，战地物价回稳。`;
+          events.push(txt);
+          game.addLog?.(txt, 'good');
+          recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: '停战休兵' });
+        } else {
+          // 胜方攻破城防令其短暂附庸（保留原势力委托与复兴机会），并立即清理涉及败方的全部无效战争！
+          const aWins = stA.garrison >= stB.garrison;
+          const loserSt = aWins ? stB : stA;
+          const winnerP = aWins ? pA : pB;
+          const loserP = aWins ? pB : pA;
+          loserSt.subjugatedBy = winnerP.id;
+          loserSt.fallenDay = day;
+          loserSt.garrison = 10;
+          rec.status = 'peace';
+          rec.relation = -45;
+          rec.siegePressure = 0;
+          rec.sinceDay = day;
+          cleanupInvalidFactionWars(game);
+          activeWars = pairEntries.filter(([, r]) => r && r.status === 'war' && isCityIndependent(getSettlementByFactionId(game, r.a)) && isCityIndependent(getSettlementByFactionId(game, r.b))).length;
+          const txt = `🚩【城际易手】${winnerP.name}奇袭重创${loserP.name}（${loserSt.name}暂时臣服，静待复兴契机）！`;
+          events.push(txt);
+          game.addLog?.(txt, 'warn');
+          recordFactionChronicle(game, txt, 'war', { actors: [winnerP.name, loserP.name], outcome: `${loserSt.name}附庸` });
+        }
+      }
+    } else {
+      // 和平期缓慢自然恢复驻军 & 关系波动
+      if (roll < 0.35) {
+        if (stA.garrison < 36) stA.garrison += 1;
+        if (stB.garrison < 36) stB.garrison += 1;
+      }
+      const drift = Math.round((roll - 0.5) * 16);
+      rec.relation = clamp(rec.relation + drift, -100, 100);
+
+      if (rec.status === 'trade' && roll < 0.4) {
+        nudgeFactionMarket(game, rec.a, -0.05);
+        nudgeFactionMarket(game, rec.b, -0.05);
+      }
+
+      // P1-06：完整双边关系升级与恶化降级通道（allied → trade → peace → war）
+      if (rec.status === 'allied' && rec.relation < 55) {
+        rec.status = rec.relation >= 25 ? 'trade' : 'peace';
+        rec.sinceDay = day;
+        const nextLabel = rec.status === 'trade' ? '通商协定' : '普通和平';
+        const txt = `📉【盟约松动】${pA.name}与${pB.name}交情降温，攻守同盟降格为${nextLabel}。`;
+        events.push(txt);
+        game.addLog?.(txt, 'warn');
+        recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: `降格为${nextLabel}` });
+      } else if (rec.status === 'trade' && rec.relation < 25) {
+        rec.status = 'peace';
+        rec.sinceDay = day;
+        const txt = `📉【商约中止】${pA.name}与${pB.name}互信下滑，双边通商协定中止。`;
+        events.push(txt);
+        recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: '商约中止' });
+      }
+
+      if (rec.relation >= 68 && rec.status !== 'allied') {
+        rec.status = 'allied';
+        rec.sinceDay = day;
+        const txt = `🤝【列国结盟】${pA.name}与${pB.name}正式缔结攻守同盟，九州格局再变！`;
+        events.push(txt);
+        game.addLog?.(txt, 'gold');
+        recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: '缔结同盟' });
+      } else if (rec.relation >= 40 && rec.status === 'peace') {
+        rec.status = 'trade';
+        rec.sinceDay = day;
+        const txt = `🐪【九州通商】${pA.name}与${pB.name}打通商路，两地特产物价略降。`;
+        events.push(txt);
+        recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: '通商协定' });
+      } else if (rec.relation <= -66 && activeWars < 2) {
+        rec.status = 'war';
+        rec.sinceDay = day;
+        rec.siegePressure = 1;
+        activeWars++;
+        nudgeFactionMarket(game, rec.a, 0.14);
+        nudgeFactionMarket(game, rec.b, 0.14);
+        const txt = `⚔️【九州宣战】${pA.name}与${pB.name}爆发全面战争！两城驻军持续损耗，军需特产物价飙升！`;
+        events.push(txt);
+        game.addLog?.(txt, 'warn');
+        recordFactionChronicle(game, txt, 'war', { actors: [pA.name, pB.name], outcome: '全面宣战' });
+      }
+    }
+  }
+
+  // 调试或剧情强推：确保至少产生一场新宣战（挑选关系最差的和平对手）
+  if (opts.forceWar) {
+    const candidates = pairEntries
+      .filter(([, r]) => r && r.status !== 'war' && isCityIndependent(getSettlementByFactionId(game, r.a)) && isCityIndependent(getSettlementByFactionId(game, r.b)))
+      .sort((x, y) => x[1].relation - y[1].relation);
+    if (candidates.length > 0) {
+      const [, rec] = candidates[0];
+      rec.status = 'war';
+      rec.relation = Math.min(rec.relation, -75);
+      rec.sinceDay = day;
+      rec.siegePressure = 1;
+      const pA = FACTION_PROFILES[rec.a];
+      const pB = FACTION_PROFILES[rec.b];
+      nudgeFactionMarket(game, rec.a, 0.16);
+      nudgeFactionMarket(game, rec.b, 0.16);
+      const txt = `⚔️【九州宣战】风云突变！${pA.name}向${pB.name}正式宣战，战火席卷九州！`;
+      events.push(txt);
+      game.addLog?.(txt, 'warn');
+      game.toast?.(txt, 'warn');
+      recordFactionChronicle(game, txt, 'war');
+    }
+  }
+
+  // 3. 每 3~6 日派遣外交使者提出真实委托
+  getActiveEnvoy(game);
+  if (opts.forceEnvoy || (!game.factionEnvoy && simDay >= (meta.nextEnvoyDay || 3))) {
+    const envoy = buildDiplomaticEnvoy(game, (opts.forceEnvoy ? 99 : 0) + (meta.sameDayStep || 0) * 13);
+    if (envoy) {
+      game.factionEnvoy = envoy;
+      game.activeEnvoy = envoy;
+      meta.nextEnvoyDay = simDay + 3 + Math.floor(diplomacyHashRand(game, 808 + (meta.sameDayStep || 0)) * 4);
+      events.push(`📨【外交使者】${envoy.title}`);
+      game.toast?.(`📨 外交使者抵达：${envoy.title}（打开九州星图 [M] 回应）`, 'good');
+      game.addLog?.(`📨 九州外交使者：${envoy.senderName}呈上国书——${envoy.desc}`, 'gold');
+    }
+  }
+
+  return {
+    skipped: false,
+    events,
+    wars: getFactionWars(game),
+    alliances: getFactionAlliances(game),
+    envoy: getActiveEnvoy(game),
+  };
+}
+
+/** 同名导出别名：供外部统一调用每日列国推演 */
+export const stepFactionDiplomacyDaily = simulateDailyFactionWorld;
+
+/** 回应当前外交使者委托（choice 可传按钮索引 0/1/2 或选项 id 字符串），写入盟友恩情 game.allyDebts */
+export function respondToEnvoy(game, choice = 0) {
+  if (!game) return { ok: false, msg: '无效状态。' };
+  initFactionDiplomacy(game);
+  const ev = getActiveEnvoy(game);
+  if (!ev) {
+    const msg = '当前暂无在访的九州外交使者。';
+    game.toast?.(msg, 'warn');
+    return { ok: false, msg };
+  }
+  const picked = typeof choice === 'number'
+    ? ev.choices[choice]
+    : ev.choices.find(c => c.id === choice);
+  if (!picked) {
+    return { ok: false, msg: '无效的外交抉择。' };
+  }
+
+  const fid = ev.factionId;
+  const p = FACTION_PROFILES[fid];
+  const st = getSettlementByFactionId(game, fid);
+  const targetFid = ev.targetFactionId;
+  const pT = targetFid ? FACTION_PROFILES[targetFid] : null;
+  const stT = targetFid ? getSettlementByFactionId(game, targetFid) : null;
+  let msg = '';
+  let debtGained = 0;
+
+  if (ev.kind === 'military_aid') {
+    if (picked.id === 'accept') {
+      if ((game.inv?.iron || 0) >= 8) {
+        game.inv.iron -= 8;
+      } else if ((game.inv?.credits || 0) >= 100) {
+        game.inv.credits -= 100;
+      } else {
+        const failMsg = '军援物资不足（需 8 精铁锭或 100 灵石币）！';
+        game.toast?.(failMsg, 'warn');
+        return { ok: false, msg: failMsg };
+      }
+      addRel(st, 18);
+      game.allyDebts[fid] = (game.allyDebts[fid] || 0) + 1;
+      debtGained = 1;
+      game.addItem?.('science', 45);
+      msg = `🤝 慷慨军援【${p.name}】！关系 +18、悟道科研 +45，【${p.name}】立誓血月必派精锐驰援（恩情 ${game.allyDebts[fid]}）！`;
+      recordFactionChronicle(game, `向${p.name}提供前线军援，结下血月驰援盟约恩情。`, 'diplomacy');
+    } else if (picked.id === 'sell_high') {
+      if ((game.inv?.iron || 0) < 6) {
+        const failMsg = '精铁锭不足 6，无法高价出售军火！';
+        game.toast?.(failMsg, 'warn');
+        return { ok: false, msg: failMsg };
+      }
+      game.inv.iron -= 6;
+      game.addItem?.('credits', 185);
+      addRel(st, 5);
+      msg = `🪙 高价向【${p.name}】售出军火：+185 灵石币、关系 +5！`;
+    } else {
+      addRel(st, -4);
+      msg = `🙅 婉拒了【${p.name}】的军援请求（关系 -4）。`;
+    }
+  } else if (ev.kind === 'covert_sabotage') {
+    if (picked.id === 'accept') {
+      if ((game.inv?.chip || 0) >= 2) {
+        game.inv.chip -= 2;
+      } else if ((game.inv?.credits || 0) >= 90) {
+        game.inv.credits -= 90;
+      } else {
+        const failMsg = '行动资源不足（需 2 符篆芯片或 90 灵石币）！';
+        game.toast?.(failMsg, 'warn');
+        return { ok: false, msg: failMsg };
+      }
+      if (stT && stT.faction !== 'player') {
+        stT.garrison = Math.max(4, (stT.garrison || 12) - 5);
+        addRel(stT, -12);
+      }
+      addRel(st, 18);
+      game.allyDebts[fid] = (game.allyDebts[fid] || 0) + 1;
+      debtGained = 1;
+      game.addItem?.('science', 65);
+      msg = `🗡️ 暗中削弱【${pT?.name || '敌国'}】守军 -5！【${p.name}】关系 +18、恩情 +1、+65 科研！`;
+      recordFactionChronicle(game, `应${p.name}密使所托破坏${pT?.name || '敌国'}后勤，换取盟友血月驰援恩情。`, 'diplomacy');
+    } else if (picked.id === 'expose') {
+      addRel(st, -10);
+      if (stT) addRel(stT, 16);
+      game.addItem?.('credits', 120);
+      msg = `📜 向【${pT?.name || '对方'}】揭发密谋！获赠 +120 灵币、关系 +16（${p.name}关系 -10）。`;
+    } else {
+      msg = `🙅 婉拒涉险，【${p.name}】密使悄然退去。`;
+    }
+  } else if (ev.kind === 'mediate_peace') {
+    const rec = ev.pairKey ? game.factionMatrix[ev.pairKey] : null;
+    if (picked.id === 'mediate') {
+      const freeByRealm = (game.player?.realm || 0) >= 5;
+      if (!freeByRealm) {
+        if ((game.inv?.credits || 0) < 80) {
+          const failMsg = '斡旋经费不足（需 80 灵石币，元婴期起免费调停）！';
+          game.toast?.(failMsg, 'warn');
+          return { ok: false, msg: failMsg };
+        }
+        game.inv.credits -= 80;
+      }
+      if (rec) {
+        rec.status = 'peace';
+        rec.relation = Math.max(-15, rec.relation + 55);
+        rec.siegePressure = 0;
+        rec.sinceDay = game.day || 1;
+      }
+      addRel(st, 14);
+      if (stT) addRel(stT, 14);
+      game.allyDebts[fid] = (game.allyDebts[fid] || 0) + 1;
+      debtGained = 1;
+      if (!game.stats) game.stats = {};
+      game.stats.sectReputation = (game.stats.sectReputation || 0) + 20;
+      msg = `🕊️ 居中调停功成！【${p.name}】与【${pT?.name || '对方'}】即刻停火，双方关系 +14，【${p.name}】铭记恩情 +1！`;
+      recordFactionChronicle(game, `掌门出面调停${p.name}与${pT?.name || '对方'}战事，九州交口称赞！`, 'diplomacy');
+    } else if (picked.id === 'back_sender') {
+      if ((game.inv?.iron || 0) < 6) {
+        const failMsg = '精铁锭不足 6，无法力挺出兵！';
+        game.toast?.(failMsg, 'warn');
+        return { ok: false, msg: failMsg };
+      }
+      game.inv.iron -= 6;
+      addRel(st, 18);
+      if (stT) addRel(stT, -12);
+      game.allyDebts[fid] = (game.allyDebts[fid] || 0) + 1;
+      debtGained = 1;
+      msg = `⚔️ 力挺【${p.name}】！关系 +18、恩情 +1（${pT?.name || '对方'}关系 -12）。`;
+    } else {
+      game.addItem?.('science', 35);
+      msg = '📜 保持中立观望局势，参悟兵法得 +35 悟道科研。';
+    }
+  }
+
+  ev.active = false;
+  game.factionEnvoy = null;
+  game.activeEnvoy = null;
+  game.audio?.play?.(debtGained > 0 ? 'gong' : 'coin');
+  game.toast?.(msg, 'good');
+  game.addLog?.(msg, 'gold');
+  return { ok: true, msg, debtGained, factionId: fid };
+}
+
+/**
+ * 血月攻城时，曾获援助的盟友派遣实体援军兵团进场帮玩家守家！（自带按 waveKey 幂等防重锁，绝不重复发兵或双扣 allyDebts）
+ * waveKeyOrBm 可传入字符串波次键（如 'bm_d4_w1'）或 game.bloodMoonWave 对象。
+ */
+export function deployAllyBloodMoonReinforcements(game, waveKeyOrBm = null) {
+  if (!game || !Array.isArray(game.disciples)) return { deployed: 0, factions: [], waveKey: '' };
+  initFactionDiplomacy(game);
+  const w = game.worlds?.surface;
+  if (!w) return { deployed: 0, factions: [], waveKey: '' };
+
+  const bm = (waveKeyOrBm && typeof waveKeyOrBm === 'object') ? waveKeyOrBm : game.bloodMoonWave;
+  const waveKey = typeof waveKeyOrBm === 'string' && waveKeyOrBm
+    ? waveKeyOrBm
+    : (bm?.siegeId || bm?.waveTag || `bm_d${bm?.day || game.day || 1}`);
+
+  // P0-10：函数自身维护按波次 waveKey 幂等防重锁（兼容 Set 与可序列化普通对象）
+  if (!game._allyDeployedWaves || typeof game._allyDeployedWaves !== 'object') {
+    game._allyDeployedWaves = {};
+  }
+  const already = game._allyDeployedWaves instanceof Set
+    ? game._allyDeployedWaves.has(waveKey)
+    : !!game._allyDeployedWaves[waveKey];
+  if (already) {
+    return { deployed: 0, factions: [], alreadyDeployed: true, waveKey };
+  }
+
+  const candidates = ALL_FACTION_IDS.filter(fid => (game.allyDebts[fid] || 0) >= 1);
+  if (candidates.length === 0) return { deployed: 0, factions: [], waveKey };
+
+  // 立即加锁后再扣恩情并派兵，杜绝任何重入双扣
+  if (game._allyDeployedWaves instanceof Set) {
+    game._allyDeployedWaves.add(waveKey);
+  } else {
+    game._allyDeployedWaves[waveKey] = true;
+    const keys = Object.keys(game._allyDeployedWaves);
+    if (keys.length > 24) delete game._allyDeployedWaves[keys[0]];
+  }
+
+  const chosen = candidates.slice(0, 2);
+  const cx = (w.spawnX ?? 44) * TILE_SIZE + 16;
+  const cy = (w.spawnY ?? 44) * TILE_SIZE + 16;
+  const dirAngle = bm?.dirAngle ?? 0;
+  let deployed = 0;
+  const deployedFactions = [];
+
+  for (let fIdx = 0; fIdx < chosen.length; fIdx++) {
+    const fid = chosen[fIdx];
+    const p = FACTION_PROFILES[fid];
+    const spec = ALLY_REINFORCEMENT_SPEC[fid] || ALLY_REINFORCEMENT_SPEC.merchant;
+    game.allyDebts[fid] = Math.max(0, (game.allyDebts[fid] || 0) - 1);
+    deployedFactions.push(p.name);
+
+    for (let i = 0; i < 3; i++) {
+      const ang = dirAngle + (fIdx === 0 ? -0.45 : 0.45) + (i - 1) * 0.25;
+      const dist = 130 + i * 24;
+      const x = cx + Math.cos(ang) * dist;
+      const y = cy + Math.sin(ang) * dist;
+      const d = createDisciple(x, y, 'soldier', `${spec.title}${i + 1}`);
+      d.layer = 'surface';
+      d.bg = p.name;
+      d.maxHp = spec.hp;
+      d.hp = spec.hp;
+      d.dmg = spec.dmg;
+      d.ranged = spec.ranged;
+      d.range = spec.range;
+      d.speed = spec.speed;
+      d.drafted = true;
+      d.mood = 100;
+      d.hunger = 100;
+      d._isAllyReinforcement = true;
+      d._allyFaction = fid;
+      d._allyWaveId = waveKey;
+      d._allyExpiresDay = (game.day || 1) + 1;
+      if (i === 0) d.bubble = { text: spec.callout.slice(0, 28), timer: 6.5 };
+      game.disciples.push(d);
+      deployed++;
+    }
+  }
+
+  if (deployed > 0) {
+    game.audio?.play?.('gong');
+    const names = deployedFactions.join('、');
+    const txt = `🚩【盟友驰援】曾受贵宗大恩的【${names}】派遣 ${deployed} 名精锐援军直赴山门，共抗血月魔尸潮！`;
+    game.toast?.(txt, 'good');
+    game.addLog?.(txt, 'gold');
+    recordFactionChronicle(game, `${names}践诺派 ${deployed} 名援军驰援血月守城！`, 'battle', { actors: deployedFactions, outcome: `援军 ${deployed} 人参战` });
+  }
+  return { deployed, factions: deployedFactions, waveKey };
+}
+
+/** 血月结束、取消或跨日过期后，礼送临时盟友援军归建并清理全部引用 */
+export function cleanupAllyReinforcements(game, { expiredOnly = false } = {}) {
+  if (!Array.isArray(game?.disciples)) return 0;
+  const day = game.day || 1;
+  const before = game.disciples.length;
+  const removedIds = new Set();
+  game.disciples = game.disciples.filter((d) => {
+    const isTemp = !!(d && (d._isAllyReinforcement || d.isAllyReinforcement || d._temporaryAlly));
+    if (!isTemp) return true;
+    const expired = (d.hp <= 0) || day >= (d._allyExpiresDay || 0);
+    const shouldRemove = !expiredOnly || expired;
+    if (shouldRemove) {
+      if (d.id != null) removedIds.add(String(d.id));
+      if (d.lifeId != null) removedIds.add(String(d.lifeId));
+    }
+    return !shouldRemove;
+  });
+  const removed = before - game.disciples.length;
+  if (removed > 0) {
+    // P0-10：按 '|' 精确分段匹配清理临时援军社交键，杜绝子串 includes 误删（如 d_102 绝不误删 d_1020|peer）
+    if (game.sectKinship?.pairs && removedIds.size > 0) {
+      for (const pk of Object.keys(game.sectKinship.pairs)) {
+        const parts = pk.split('|');
+        if (parts.some(seg => removedIds.has(seg))) {
+          delete game.sectKinship.pairs[pk];
+        }
+      }
+    }
+    game.addLog?.(`🚩 九州盟友援军（${removed} 人）抱拳辞行凯旋归建，宗门上下相送十里！`, 'good');
+  }
+  return removed;
 }

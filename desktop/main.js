@@ -1,14 +1,14 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v2.7.0
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v2.8.8
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 22 个前端 ES Module，无需 Python 运行时。
+ * - 100% 兼容全部 25 个前端 ES Module，无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
- * - 发售级存档可靠性：fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏自动恢复。
+ * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
  * - 标准存档目录: app.getPath('userData')/saves (Windows: %APPDATA%\LingShuEra\saves)
  */
 
@@ -200,24 +200,119 @@ function sanitizeSlot(rawSlot) {
   return cleaned || 'autosave';
 }
 
+const SAVE_ARRAY_FIELDS = [
+  'disciples', 'beasts', 'settlements', 'merchants',
+  'unlockedTechs', 'activePolicies', 'completedQuests', 'claimedQuests',
+  'unlockedAreas', 'bondedCompanions', 'relics', 'achievements', 'expeditions',
+  'unlockedSystems', 'ownedEquip', 'backpackSlots',
+  'customBlueprints', 'logisticsDrones', 'sectChronicle', 'sectMasterworks',
+  'favoriteRecipes', 'loadoutPresets',
+];
+
+function isPlainObject(v) {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+}
+
+const COORD_KEY_RE = /^-?\d+,-?\d+$/;
+
+function isValidModifiedTileCoordKey(key) {
+  if (typeof key !== 'string' || !COORD_KEY_RE.test(key)) return false;
+  const idx = key.indexOf(',');
+  const x = Number(key.slice(0, idx));
+  const y = Number(key.slice(idx + 1));
+  return Number.isSafeInteger(x) && Number.isSafeInteger(y);
+}
+
+function isValidModifiedTiles(mt) {
+  if (Array.isArray(mt)) {
+    for (let i = 0; i < mt.length; i++) {
+      const row = mt[i];
+      if (
+        !Array.isArray(row) ||
+        row.length < 3 ||
+        !Number.isSafeInteger(row[0]) ||
+        !Number.isSafeInteger(row[1]) ||
+        !isPlainObject(row[2])
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (isPlainObject(mt)) {
+    for (const [key, val] of Object.entries(mt)) {
+      if (!isValidModifiedTileCoordKey(key)) return false;
+      if (!isPlainObject(val)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function isValidWorldShape(w) {
+  if (!isPlainObject(w)) return false;
+
+  // 1. 只要存在 tiles 字段（即使与 isInfinite / chunks 共存），一律必须为非空数组（严拒 tiles: []）
+  if ('tiles' in w && w.tiles !== undefined) {
+    if (!Array.isArray(w.tiles) || w.tiles.length === 0) {
+      return false;
+    }
+  }
+  // 2. 只要存在 modifiedTiles 字段，严拒 null 并逐项校验 [int x, int y, plainObject patch] 或 { k: plainObject }
+  if ('modifiedTiles' in w && w.modifiedTiles !== undefined) {
+    if (!isValidModifiedTiles(w.modifiedTiles)) {
+      return false;
+    }
+  }
+  // 3. 只要存在 chunks 字段，必须为纯字典对象
+  if ('chunks' in w && w.chunks !== undefined && !isPlainObject(w.chunks)) {
+    return false;
+  }
+
+  return Boolean(
+    isPlainObject(w.chunks) ||
+    (Array.isArray(w.tiles) && w.tiles.length > 0) ||
+    (w.isInfinite === true && (
+      Array.isArray(w.modifiedTiles) ||
+      isPlainObject(w.modifiedTiles) ||
+      (typeof w.seed === 'number' && Number.isFinite(w.seed))
+    ))
+  );
+}
+
 /**
- * 严格校验《灵枢纪元》存档对象完整性（拒绝空对象 {} 或缺少 player / worlds.surface 的残缺档）
+ * 严格校验《灵枢纪元》存档对象完整性（与浏览器端 _validateAndSanitizeSaveData 及 server.py 100% 对齐）：
+ * - 严拒空对象 {}、非法 worlds.surface（拒 [] / {} / 空 tiles / 畸形 modifiedTiles / 非对象 chunks）
+ * - 严拒畸形集合（disciples/beasts/enemies/settlements/unlockedTechs 等）
+ * - 严拒非纯对象 inv / player.inv / player.inventory，确保畸形主档绝不通过校验、绝不覆盖有效 .bak
  */
 function isValidLingShuSave(obj) {
-  return Boolean(
-    obj &&
-    typeof obj === 'object' &&
-    !Array.isArray(obj) &&
-    obj.player &&
-    typeof obj.player === 'object' &&
-    !Array.isArray(obj.player) &&
-    obj.worlds &&
-    typeof obj.worlds === 'object' &&
-    !Array.isArray(obj.worlds) &&
-    obj.worlds.surface &&
-    typeof obj.worlds.surface === 'object' &&
-    !Array.isArray(obj.worlds.surface)
-  );
+  if (!isPlainObject(obj)) return false;
+  if (!isPlainObject(obj.player)) return false;
+  if (!isPlainObject(obj.worlds)) return false;
+  if (!isValidWorldShape(obj.worlds.surface)) return false;
+  if (obj.worlds.cavern !== undefined && obj.worlds.cavern !== null) {
+    if (!isValidWorldShape(obj.worlds.cavern)) return false;
+  }
+
+  for (const field of SAVE_ARRAY_FIELDS) {
+    if (obj[field] !== undefined && !Array.isArray(obj[field])) {
+      return false;
+    }
+  }
+
+  if (obj.enemies !== undefined && obj.enemies !== null) {
+    if (!isPlainObject(obj.enemies)) return false;
+    if (obj.enemies.surface !== undefined && !Array.isArray(obj.enemies.surface)) return false;
+    if (obj.enemies.cavern !== undefined && !Array.isArray(obj.enemies.cavern)) return false;
+  }
+
+  if (obj.inv !== undefined && !isPlainObject(obj.inv)) return false;
+  if (obj.player.inv !== undefined && !isPlainObject(obj.player.inv)) return false;
+  if (obj.player.inventory !== undefined && !isPlainObject(obj.player.inventory)) return false;
+  if (obj.stats !== undefined && obj.stats !== null && !isPlainObject(obj.stats)) return false;
+
+  return true;
 }
 
 /**
@@ -271,12 +366,165 @@ function atomicWriteTextFile(targetPath, textContent) {
 }
 
 /**
- * 可选：同步写入 Steam Cloud（当启用 steamworks.js 时自动生效）
+ * 统一规范 Steam Cloud 存档文件名：lingshu_<slot>.json
+ * 兼容传入 "autosave"、"autosave.json" 或 "lingshu_autosave.json"
  */
-function syncSaveToSteamCloud(slot, jsonText) {
-  if (!steamClient?.cloud) return false;
+function normalizeCloudSaveFilename(slotOrFilename) {
+  const base = path.basename(String(slotOrFilename || 'autosave')).trim();
+  const withoutExt = base.toLowerCase().endsWith('.json') ? base.slice(0, -5) : base;
+  const withoutPrefix = withoutExt.toLowerCase().startsWith('lingshu_')
+    ? withoutExt.slice('lingshu_'.length)
+    : withoutExt;
+  const slot = sanitizeSlot(withoutPrefix);
+  return {
+    slot,
+    canonical: `lingshu_${slot}.json`,
+    legacy: `${slot}.json`,
+  };
+}
+
+/**
+ * 规范化 JSON 键序用于同戳幂等/异体冲突精确判定
+ */
+function canonicalizeJsonValue(val) {
+  if (Array.isArray(val)) return val.map(canonicalizeJsonValue);
+  if (isPlainObject(val)) {
+    const sorted = {};
+    for (const k of Object.keys(val).sort()) {
+      if (val[k] !== undefined) sorted[k] = canonicalizeJsonValue(val[k]);
+    }
+    return sorted;
+  }
+  return val;
+}
+
+function areSavesCanonicallyEqual(aObj, bObj) {
   try {
-    return Boolean(steamClient.cloud.writeFile(`${slot}.json`, jsonText));
+    return JSON.stringify(canonicalizeJsonValue(aObj)) === JSON.stringify(canonicalizeJsonValue(bObj));
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * 提取存档单调版本戳 (tsMs, rev)：解析 ISO-8601 / 正数 epoch ms / 纯数字毫秒串 与可选整数 meta.saveRev
+ */
+function extractSaveOrderStamp(saveObj) {
+  const meta = isPlainObject(saveObj?.meta) ? saveObj.meta : null;
+  let tsMs = null;
+  let rev = null;
+  if (meta) {
+    if (typeof meta.savedAt === 'string' && meta.savedAt.trim()) {
+      const trimmed = meta.savedAt.trim();
+      if (/^\d+$/.test(trimmed)) {
+        const num = Number(trimmed);
+        if (Number.isFinite(num) && num > 0) tsMs = num;
+      } else {
+        const parsed = Date.parse(trimmed);
+        if (Number.isFinite(parsed) && parsed > 0) tsMs = parsed;
+      }
+    } else if (typeof meta.savedAt === 'number' && Number.isFinite(meta.savedAt) && meta.savedAt > 0) {
+      tsMs = meta.savedAt;
+    }
+    if (typeof meta.saveRev === 'number' && Number.isSafeInteger(meta.saveRev)) {
+      rev = meta.saveRev;
+    }
+  }
+  return { tsMs, rev };
+}
+
+/**
+ * 比较两份有效存档的新旧：>0 表示 a 更新，<0 表示 b 更新，0 表示同戳或不可比
+ */
+function compareSaveOrder(aObj, bObj) {
+  const a = extractSaveOrderStamp(aObj);
+  const b = extractSaveOrderStamp(bObj);
+  const aHasTs = a.tsMs !== null && a.tsMs > 0;
+  const bHasTs = b.tsMs !== null && b.tsMs > 0;
+  if (aHasTs && bHasTs) {
+    if (a.tsMs !== b.tsMs) return a.tsMs - b.tsMs;
+    return (a.rev ?? 0) - (b.rev ?? 0);
+  }
+  if (aHasTs !== bHasTs) return aHasTs ? 1 : -1;
+  if (a.rev !== null && b.rev !== null) return a.rev - b.rev;
+  return 0;
+}
+
+/**
+ * 统一判定写入顺序策略（accept | idempotent | reject）：
+ * - 当现有已提交版本带有效戳 (ts > 0) 时：
+ *   1. 新载荷无戳或不可解析 (ts <= 0) -> reject ('missing_order_metadata')
+ *   2. 严格更旧 -> reject ('stale_save_rejected')
+ *   3. 同戳同 rev：规范内容一致 -> idempotent（免二次写盘/免轮转/免二次写云）；内容不一致 -> reject ('equal_stamp_conflict')
+ *   4. 严格更新 -> accept
+ */
+function evaluateSaveOrderDecision(existingObj, incomingObj) {
+  const cur = extractSaveOrderStamp(existingObj);
+  const inc = extractSaveOrderStamp(incomingObj);
+  const curHasTs = cur.tsMs !== null && cur.tsMs > 0;
+  const incHasTs = inc.tsMs !== null && inc.tsMs > 0;
+
+  if (curHasTs) {
+    if (!incHasTs) {
+      return { status: 'reject', code: 409, error: 'missing_order_metadata' };
+    }
+    if (inc.tsMs < cur.tsMs) {
+      return { status: 'reject', code: 409, error: 'stale_save_rejected' };
+    }
+    if (inc.tsMs > cur.tsMs) {
+      return { status: 'accept' };
+    }
+    const curRev = cur.rev ?? 0;
+    const incRev = inc.rev ?? 0;
+    if (incRev < curRev) {
+      return { status: 'reject', code: 409, error: 'stale_save_rejected' };
+    }
+    if (incRev > curRev) {
+      return { status: 'accept' };
+    }
+    if (areSavesCanonicallyEqual(existingObj, incomingObj)) {
+      return { status: 'idempotent' };
+    }
+    return { status: 'reject', code: 409, error: 'equal_stamp_conflict' };
+  }
+
+  if (incHasTs) {
+    return { status: 'accept' };
+  }
+  if (cur.rev !== null && inc.rev !== null) {
+    if (inc.rev < cur.rev) return { status: 'reject', code: 409, error: 'stale_save_rejected' };
+    if (inc.rev > cur.rev) return { status: 'accept' };
+    return areSavesCanonicallyEqual(existingObj, incomingObj)
+      ? { status: 'idempotent' }
+      : { status: 'reject', code: 409, error: 'equal_stamp_conflict' };
+  }
+  return { status: 'accept' };
+}
+
+function isStaleSave(existingObj, incomingObj) {
+  return evaluateSaveOrderDecision(existingObj, incomingObj).status === 'reject';
+}
+
+/**
+ * 可选：同步写入 Steam Cloud（统一写入 lingshu_<slot>.json；支持同戳幂等跳过二次写云与防旧档/异体覆写）
+ */
+function syncSaveToSteamCloud(slotOrFilename, jsonText) {
+  if (!steamClient?.cloud) return false;
+  const text = String(jsonText ?? '');
+  const incomingParsed = parseValidSaveText(text);
+  if (!incomingParsed) return false;
+  try {
+    const { slot, canonical } = normalizeCloudSaveFilename(slotOrFilename);
+    const existingCloudRaw = readSaveFromSteamCloudStrict(slot);
+    if (existingCloudRaw !== null) {
+      const existingCloudParsed = parseValidSaveText(existingCloudRaw);
+      if (existingCloudParsed) {
+        const decision = evaluateSaveOrderDecision(existingCloudParsed, incomingParsed);
+        if (decision.status === 'reject') return false;
+        if (decision.status === 'idempotent') return true; // 云端已含同一版本，零二次写云
+      }
+    }
+    return Boolean(steamClient.cloud.writeFile(canonical, text));
   } catch (err) {
     console.warn('[SteamCloud] 写入失败:', err.message);
     return false;
@@ -284,16 +532,28 @@ function syncSaveToSteamCloud(slot, jsonText) {
 }
 
 /**
- * 可选：尝试从 Steam Cloud 拉取存档
+ * 严格读取 Steam Cloud 存档（读取 I/O 异常向上抛出供调用方按 fail-closed 中止）
  */
-function readSaveFromSteamCloud(slot) {
+function readSaveFromSteamCloudStrict(slotOrFilename) {
   if (!steamClient?.cloud) return null;
-  try {
-    const filename = `${slot}.json`;
+  const { canonical, legacy } = normalizeCloudSaveFilename(slotOrFilename);
+  const candidates = canonical === legacy ? [canonical] : [canonical, legacy];
+  for (const filename of candidates) {
     if (steamClient.cloud.fileExists(filename)) {
       const content = steamClient.cloud.readFile(filename);
       return Buffer.isBuffer(content) ? content.toString('utf8') : String(content);
     }
+  }
+  return null;
+}
+
+/**
+ * 可选：尝试从 Steam Cloud 拉取存档（优先读 lingshu_<slot>.json，兼容旧版 <slot>.json）
+ */
+function readSaveFromSteamCloud(slotOrFilename) {
+  if (!steamClient?.cloud) return null;
+  try {
+    return readSaveFromSteamCloudStrict(slotOrFilename);
   } catch (err) {
     console.warn('[SteamCloud] 读取失败:', err.message);
   }
@@ -301,7 +561,71 @@ function readSaveFromSteamCloud(slot) {
 }
 
 /**
- * 原子写入存档并在覆盖前把上一份有效主存档滚动备份为 <slot>.json.bak
+ * 读取磁盘主存档并严格区分 3 种状态：
+ * (1) ENOENT 不存在 -> { exists: false, raw: null, parsed: null }
+ * (2) 文件存在且读出字节 -> { exists: true, raw, parsed: 合法对象或 null(损坏) }
+ * (3) 非 ENOENT 操作型 I/O 异常 (EACCES/EPERM/EBUSY/EIO 等) -> 抛出 PRIMARY_READ_ERROR (HTTP 500)
+ */
+function readPrimarySaveStrict(savePath) {
+  try {
+    const rawBuf = fs.readFileSync(savePath);
+    const raw = Buffer.isBuffer(rawBuf) ? rawBuf.toString('utf8') : String(rawBuf);
+    const parsed = parseValidSaveText(raw);
+    return { exists: true, raw, parsed };
+  } catch (readErr) {
+    if (readErr && readErr.code === 'ENOENT') {
+      return { exists: false, raw: null, parsed: null };
+    }
+    const ioErr = new Error('primary_read_error');
+    ioErr.code = 'PRIMARY_READ_ERROR';
+    ioErr.statusCode = 500;
+    ioErr.cause = readErr;
+    throw ioErr;
+  }
+}
+
+/**
+ * P0-C: Steam IPC cloudWrite 统一守护入口（验真 + 同时比对磁盘主档与现有 Steam 云档：支持幂等零重写、拒无戳、拒同戳异体与旧档）
+ */
+function writeSteamCloudGuarded(savesDir, filename, content) {
+  if (!steamClient?.cloud || !filename || typeof content !== 'string') return false;
+  const incomingParsed = parseValidSaveText(content);
+  if (!incomingParsed) return false;
+
+  const { slot, canonical } = normalizeCloudSaveFilename(filename);
+
+  // 1. 比对磁盘主档（若发生非 ENOENT 操作型 I/O 错误直接 fail-closed 拒绝写云）
+  try {
+    const diskState = readPrimarySaveStrict(path.join(savesDir, `${slot}.json`));
+    if (diskState.parsed) {
+      const diskDecision = evaluateSaveOrderDecision(diskState.parsed, incomingParsed);
+      if (diskDecision.status === 'reject') return false;
+    }
+  } catch (err) {
+    console.warn('[SteamCloud] 磁盘主档读取异常，已中止云同步:', err.message);
+    return false;
+  }
+
+  // 2. 比对现有 Steam 云档（幂等直接返回 true 零二次写云；无戳/旧档/异体冲突一律返回 false）
+  try {
+    const existingCloudRaw = readSaveFromSteamCloudStrict(slot);
+    if (existingCloudRaw !== null) {
+      const existingCloudParsed = parseValidSaveText(existingCloudRaw);
+      if (existingCloudParsed) {
+        const cloudDecision = evaluateSaveOrderDecision(existingCloudParsed, incomingParsed);
+        if (cloudDecision.status === 'reject') return false;
+        if (cloudDecision.status === 'idempotent') return true;
+      }
+    }
+    return Boolean(steamClient.cloud.writeFile(canonical, content));
+  } catch (err) {
+    console.warn('[SteamCloud] 云存档写入失败:', err.message);
+    return false;
+  }
+}
+
+/**
+ * 原子写入存档并在覆盖前校验单调顺序锁 + 幂等去重 + 把上一份有效主存档滚动备份为 <slot>.json.bak
  */
 function writeSaveWithBackup(savesDir, slot, dataObj) {
   if (!isValidLingShuSave(dataObj)) {
@@ -320,82 +644,133 @@ function writeSaveWithBackup(savesDir, slot, dataObj) {
 
   const savePath = path.join(savesDir, `${slot}.json`);
   const bakPath = path.join(savesDir, `${slot}.json.bak`);
-  let backedUp = false;
+  const { canonical: cloudFilename } = normalizeCloudSaveFilename(slot);
 
+  // P0-B 严格区分 ENOENT / 字节损坏 / 操作型 I/O 异常；读盘 I/O 异常直接抛出 500 中止，绝不改动主档、.bak 或 Steam 云
+  const primary = readPrimarySaveStrict(savePath);
+  const existingRaw = primary.raw;
+  const existingParsed = primary.parsed;
+
+  // P0-C 接收端单调顺序锁 + 幂等同戳判定 + 无戳拒写 + 同戳异体拒写
+  if (existingParsed) {
+    const decision = evaluateSaveOrderDecision(existingParsed, dataObj);
+    if (decision.status === 'reject') {
+      return {
+        ok: false,
+        stale: true,
+        slot,
+        localSaved: false,
+        backedUp: false,
+        steamSynced: false,
+        error: decision.error,
+      };
+    }
+    if (decision.status === 'idempotent') {
+      // 同戳同体幂等重试：不再二次写盘、不再轮转 .bak；若 Steam 云已含同一版本亦不二次写云
+      const steamSynced = Boolean(syncSaveToSteamCloud(slot, jsonText));
+      return {
+        ok: true,
+        idempotent: true,
+        stale: false,
+        slot,
+        localSaved: true,
+        backedUp: false,
+        steamSynced,
+        cloudFilename,
+      };
+    }
+  }
+
+  let backedUp = false;
   // 仅当现有主存档严格通过 isValidLingShuSave 时才覆盖 .bak，绝不用 {} 或坏档污染有效备份
-  if (fs.existsSync(savePath)) {
+  if (existingParsed && existingRaw !== null) {
     try {
-      const existingRaw = fs.readFileSync(savePath, 'utf8');
-      if (parseValidSaveText(existingRaw)) {
-        atomicWriteTextFile(bakPath, existingRaw);
-        backedUp = true;
-      }
+      atomicWriteTextFile(bakPath, existingRaw);
+      backedUp = true;
     } catch (err) {
       console.warn('[SaveBackup] 生成 .bak 备份跳过:', err.message);
     }
   }
 
   atomicWriteTextFile(savePath, jsonText);
-  const steamSynced = syncSaveToSteamCloud(slot, jsonText);
-  return { slot, backedUp, steamSynced };
+  const steamSynced = Boolean(syncSaveToSteamCloud(slot, jsonText));
+  return { ok: true, idempotent: false, stale: false, slot, localSaved: true, backedUp, steamSynced, cloudFilename };
 }
 
 /**
- * 读取存档（主存档损坏时自动隔离现场并按 .bak -> Steam Cloud 顺序无损恢复）
+ * 读取存档（复用 readPrimarySaveStrict 防 I/O 错降级 + 主档/备份与 Steam Cloud 严格择新恢复）
  */
 function loadSaveWithRecovery(savesDir, slot) {
   fs.mkdirSync(savesDir, { recursive: true });
   const savePath = path.join(savesDir, `${slot}.json`);
   const bakPath = path.join(savesDir, `${slot}.json.bak`);
 
-  // 1. 优先读取主存档
-  let primaryCorrupted = false;
-  if (fs.existsSync(savePath)) {
-    try {
-      const raw = fs.readFileSync(savePath, 'utf8');
-      const parsed = parseValidSaveText(raw);
-      if (parsed) {
-        return { ok: true, data: parsed, recoveredFrom: null };
-      }
-      primaryCorrupted = true;
-    } catch (_) {
-      primaryCorrupted = true;
-    }
+  // 1. P0-B 复用 readPrimarySaveStrict：操作型 I/O 异常立即返回 500 primary_read_error，绝不移走主档/恢复旧 .bak/改动云端
+  let primary;
+  try {
+    primary = readPrimarySaveStrict(savePath);
+  } catch (ioErr) {
+    return { ok: false, status: 500, error: 'primary_read_error' };
+  }
 
-    if (primaryCorrupted) {
-      // 保留损坏现场供排查，防止二次覆盖
+  let primaryCorrupted = false;
+  let localCandidate = null;
+
+  if (primary.exists && primary.parsed) {
+    localCandidate = { data: primary.parsed, raw: primary.raw, source: 'main' };
+  } else {
+    if (primary.exists && !primary.parsed) {
+      primaryCorrupted = true;
       const corruptPath = path.join(savesDir, `${slot}.json.corrupt.${Date.now()}`);
       try {
         fs.renameSync(savePath, corruptPath);
       } catch (_) {}
-      console.warn(`[SaveRecovery] 主存档 ${slot}.json 损坏，已隔离至 ${path.basename(corruptPath)}，尝试从 .bak 恢复...`);
+      console.warn(`[SaveRecovery] 主存档 ${slot}.json 损坏，已隔离至 ${path.basename(corruptPath)}，尝试从 .bak / Steam Cloud 恢复...`);
     }
-  }
 
-  // 2. 尝试从 .bak 滚动备份自动恢复
-  if (fs.existsSync(bakPath)) {
-    try {
-      const bakRaw = fs.readFileSync(bakPath, 'utf8');
-      const bakParsed = parseValidSaveText(bakRaw);
-      if (bakParsed) {
-        atomicWriteTextFile(savePath, bakRaw);
-        console.log(`[SaveRecovery] 已成功从 ${slot}.json.bak 自动恢复存档！`);
-        return { ok: true, data: bakParsed, recoveredFrom: 'backup' };
+    // 仅当主档缺失(ENOENT)或内容损坏时才读取 .bak 滚动备份
+    if (fs.existsSync(bakPath)) {
+      try {
+        const bakRaw = fs.readFileSync(bakPath, 'utf8');
+        const bakParsed = parseValidSaveText(bakRaw);
+        if (bakParsed) {
+          localCandidate = { data: bakParsed, raw: bakRaw, source: 'backup' };
+        }
+      } catch (err) {
+        console.warn('[SaveRecovery] .bak 读取跳过:', err.message);
       }
-    } catch (err) {
-      console.warn('[SaveRecovery] .bak 恢复失败:', err.message);
     }
   }
 
-  // 3. 尝试从 Steam Cloud 恢复
+  // 2. P0-D 即使本地主档有效，亦同步读取有效 Steam Cloud 副本并按 (savedAt, saveRev) 择新
+  let cloudCandidate = null;
   const cloudRaw = readSaveFromSteamCloud(slot);
   if (cloudRaw) {
     const cloudParsed = parseValidSaveText(cloudRaw);
     if (cloudParsed) {
-      atomicWriteTextFile(savePath, cloudRaw);
-      console.log(`[SaveRecovery] 已成功从 Steam Cloud 恢复存档 ${slot}.json！`);
-      return { ok: true, data: cloudParsed, recoveredFrom: 'steam-cloud' };
+      cloudCandidate = { data: cloudParsed, raw: cloudRaw, source: 'steam-cloud' };
     }
+  }
+
+  // 3. 择新返回（若 Steam Cloud 严格更新，直接返回 Steam Cloud 并同步落地磁盘）
+  if (cloudCandidate && (!localCandidate || compareSaveOrder(cloudCandidate.data, localCandidate.data) > 0)) {
+    if (localCandidate && localCandidate.source === 'main' && localCandidate.raw) {
+      try {
+        atomicWriteTextFile(bakPath, localCandidate.raw);
+      } catch (_) {}
+    }
+    atomicWriteTextFile(savePath, cloudCandidate.raw);
+    console.log(`[SaveRecovery] 已选中更新的 Steam Cloud 存档 ${slot}.json！`);
+    return { ok: true, data: cloudCandidate.data, recoveredFrom: 'steam-cloud' };
+  }
+
+  if (localCandidate) {
+    if (localCandidate.source === 'backup') {
+      atomicWriteTextFile(savePath, localCandidate.raw);
+      console.log(`[SaveRecovery] 已成功从 ${slot}.json.bak 自动恢复存档！`);
+      return { ok: true, data: localCandidate.data, recoveredFrom: 'backup' };
+    }
+    return { ok: true, data: localCandidate.data, recoveredFrom: null };
   }
 
   if (primaryCorrupted) {
@@ -496,7 +871,9 @@ function readJsonBody(req) {
     req.on('data', (chunk) => {
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
-        reject(new Error('Request body too large'));
+        const err = new Error('Request body too large');
+        err.statusCode = 413;
+        reject(err);
         req.destroy();
         return;
       }
@@ -507,7 +884,9 @@ function readJsonBody(req) {
         const raw = chunks.length ? Buffer.concat(chunks).toString('utf8') : '{}';
         resolve(JSON.parse(raw));
       } catch (err) {
-        reject(new Error(`Invalid JSON body: ${err.message}`));
+        const parseErr = new Error(`Invalid JSON body: ${err.message}`);
+        parseErr.statusCode = 400;
+        reject(parseErr);
       }
     });
     req.on('error', reject);
@@ -667,14 +1046,14 @@ function startEmbeddedServer(gameRoot, savesDir) {
         return;
       }
 
-      // ---- API: 读取存档 (/api/load/:slot) — 损坏自动从 .bak / Steam Cloud 恢复 ----
+      // ---- API: 读取存档 (/api/load/:slot) — 严格 I/O 保护 + .bak / Steam Cloud 择新恢复 ----
       if (method === 'GET' && pathname.startsWith('/api/load/')) {
         const rawSlot = pathname.slice('/api/load/'.length);
         const slot = sanitizeSlot(rawSlot);
         const result = loadSaveWithRecovery(savesDir, slot);
 
         if (!result.ok) {
-          sendJson(res, result.status || 404, { error: result.error });
+          sendJson(res, result.status || 404, { ok: false, error: result.error });
           return;
         }
 
@@ -685,15 +1064,34 @@ function startEmbeddedServer(gameRoot, savesDir) {
         return;
       }
 
-      // ---- API: 写入存档 (/api/save) — 严格校验 + fsync 原子写 + 自动滚动 .bak 备份 ----
+      // ---- API: 写入存档 (/api/save) — 严格校验 + 单调顺序锁 + 幂等去重 + fsync 原子写 + 自动滚动 .bak 备份 ----
       if (method === 'POST' && pathname === '/api/save') {
         try {
           const body = await readJsonBody(req);
           const slot = sanitizeSlot(body.slot);
           const outcome = writeSaveWithBackup(savesDir, slot, body.data);
-          sendJson(res, 200, { ok: true, ...outcome });
+          if (outcome.stale) {
+            sendJson(res, 409, {
+              ok: false,
+              stale: true,
+              localSaved: false,
+              steamSynced: false,
+              slot: outcome.slot,
+              error: outcome.error || 'stale_save_rejected',
+            });
+            return;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            idempotent: Boolean(outcome.idempotent),
+            localSaved: true,
+            steamSynced: Boolean(outcome.steamSynced),
+            slot: outcome.slot,
+            backedUp: Boolean(outcome.backedUp),
+            cloudFilename: outcome.cloudFilename,
+          });
         } catch (err) {
-          sendJson(res, err.statusCode || 500, { ok: false, error: err.message });
+          sendJson(res, err.statusCode || 500, { ok: false, localSaved: false, steamSynced: false, error: err.message });
         }
         return;
       }
@@ -989,25 +1387,12 @@ function registerIpcHandlers(savesDir) {
 
   ipcMain.handle('steam:cloud-write', (_event, filename, content) => {
     if (!steamClient?.cloud || !filename) return false;
-    try {
-      return Boolean(steamClient.cloud.writeFile(String(filename), String(content)));
-    } catch (err) {
-      console.warn('[Steamworks] 云存档写入失败:', filename, err.message);
-      return false;
-    }
+    return writeSteamCloudGuarded(savesDir, filename, String(content ?? ''));
   });
 
   ipcMain.handle('steam:cloud-read', (_event, filename) => {
     if (!steamClient?.cloud || !filename) return null;
-    try {
-      const name = String(filename);
-      if (!steamClient.cloud.fileExists(name)) return null;
-      const buf = steamClient.cloud.readFile(name);
-      return Buffer.isBuffer(buf) ? buf.toString('utf8') : String(buf);
-    } catch (err) {
-      console.warn('[Steamworks] 云存档读取失败:', filename, err.message);
-      return null;
-    }
+    return readSaveFromSteamCloud(filename);
   });
 }
 

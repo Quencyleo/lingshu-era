@@ -2,7 +2,7 @@
 // 100% 独立自包含模块：自带古风样式与密码校验，对普通玩家完全不可见
 
 import {
-  ITEMS, EQUIPMENT, TECHS, ERAS, REALMS, DAO_SKILLS,
+  ITEMS, BUILDINGS, EQUIPMENT, TECHS, ERAS, REALMS, DAO_SKILLS,
   ARMY_UNITS, SKILL_SCROLLS, TUTORIAL_CHAPTERS, WEATHERS, TILE_SIZE,
   REFORGE_RARITIES, EQUIP_AFFIXES, rollEquipmentAffix
 } from './config.js';
@@ -14,6 +14,9 @@ import {
   ensureCosmicState, getScaleMeta, getCosmicNodes, ascendToNextScale,
   rollCosmicRelicChoices, getNgPlusState
 } from './cosmos.js';
+import {
+  evaluateSectFormation, ensureSectFormation, FORMATION_DOCTRINES
+} from './formation.js';
 import * as SpaceMod from './spacebattle.js';
 import {
   startSpaceBattle, smiteSpaceBattle, isSpaceBattleActive
@@ -705,13 +708,15 @@ function updatePanelStatus() {
 
   const ng = getNgPlusState(g);
   const ngStr = ng.active ? ` · <b>${ng.title}</b>` : (g.stats?.apexTrialCleared ? ' · <b>已破万界归源</b>' : '');
+  const sf = ensureSectFormation(g);
+  const formStr = sf.active ? `☯️ ${sf.tierName} (${Math.round(sf.shield)}/${sf.maxShield})` : `未成阵(${sf.pillarCount}柱)`;
 
   if (statusEl) {
     statusEl.innerHTML = [
       `掌门：<b>${g.player.name}</b>（${realmName}） · 纪元：<b>${eraName.split('·')[1] || eraName}</b>`,
       `最高星域：<b>${scaleMeta.icon} ${scaleMeta.name}</b> · 门人：<b>${aliveArmy}</b> · 灵兽：<b>${tamedBeasts}</b>`,
-      `神兵淬炼：<b>${wTag}</b> · 第 <b>${g.day || 1}</b> 日${g.festivalActive ? ' 🏮佳节中' : ''}${ngStr}`,
-      `模式：<b>${g.tutorialDone ? '自由沙盒' : `引导第${(g.tutorialStep || 0) + 1}章`}</b> · 无敌：<b>${g._devGodMode ? '开启中' : '关闭'}</b>`,
+      `神兵淬炼：<b>${wTag}</b> · 护山大阵：<b>${formStr}</b>`,
+      `第 <b>${g.day || 1}</b> 日${g.festivalActive ? ' 🏮佳节中' : ''}${ngStr} · 模式：<b>${g.tutorialDone ? '自由沙盒' : `引导第${(g.tutorialStep || 0) + 1}章`}</b> · 无敌：<b>${g._devGodMode ? '开启中' : '关闭'}</b>`,
     ].join('<br/>');
   }
   if (godBtn) {
@@ -1050,6 +1055,153 @@ async function actReplayOpeningPrologue() {
   g.toast?.('🎬 电影感开场序章模块尚未就绪，请稍后重试！', 'warn');
 }
 
+function actBuildEightTrigramFormation() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  g.activeLayer = 'surface';
+  g.unlockedSystems = Array.from(new Set([...(g.unlockedSystems || []), 'build', 'tech', 'colony']));
+  if (!Array.isArray(g.unlockedTechs)) g.unlockedTechs = [];
+  for (const tid of ['steam_runes', 'alchemy_array', 'electric_qi']) {
+    if (!g.unlockedTechs.includes(tid)) g.unlockedTechs.push(tid);
+  }
+
+  const w = g.worlds?.surface;
+  if (!w) return;
+  const palaceTile = ensureSectPalaceBuilt(g);
+  const cx = Number.isFinite(palaceTile?.x) ? palaceTile.x : (w.spawnX || 44);
+  const cy = Number.isFinite(palaceTile?.y) ? palaceTile.y : (w.spawnY || 44);
+  const ptx = Math.floor((g.player?.x || cx * TILE_SIZE) / TILE_SIZE);
+  const pty = Math.floor((g.player?.y || cy * TILE_SIZE) / TILE_SIZE);
+
+  const getTile = (tx, ty) => (typeof w.getTile === 'function' ? w.getTile(tx, ty) : w.tiles?.[ty]?.[tx]);
+  const pillarHp = BUILDINGS.spirit_pillar?.hp || 460;
+  const reactorHp = BUILDINGS.spirit_reactor?.hp || 450;
+
+  let placedPillars = 0;
+  for (let i = 0; i < 8; i++) {
+    const ang = (i * Math.PI) / 4;
+    let placed = false;
+    for (const rad of [7, 8, 6, 9]) {
+      for (const jitter of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const tx = Math.round(cx + Math.cos(ang) * rad) + jitter[0];
+        const ty = Math.round(cy + Math.sin(ang) * rad) + jitter[1];
+        if (tx === cx && ty === cy) continue;
+        if (tx === ptx && ty === pty) continue;
+        const t = getTile(tx, ty);
+        if (!t || t.terrain === 'water' || t.terrain === 'void_space') continue;
+        if (t.building?.id === 'sect_palace' || t.building?.id === 'spirit_pillar') {
+          if (t.building.id === 'spirit_pillar') { placed = true; placedPillars++; break; }
+          continue;
+        }
+        t.resource = null;
+        t.crop = null;
+        t.building = { id: 'spirit_pillar', dir: 0, hp: pillarHp, maxHp: pillarHp };
+        w._buildingCoords?.add?.(`${tx},${ty}`);
+        w.markTileDirty?.(tx, ty);
+        placed = true;
+        placedPillars++;
+        break;
+      }
+      if (placed) break;
+    }
+  }
+
+  // 在大殿旁放置 1 座聚灵核聚变炉 (+180kW) 确保八方护山大阵满电运转并高速充能
+  if ((g.power?.gen || 0) < 120) {
+    const offsets = [[2, -2], [-2, -2], [3, 0], [-3, 0], [2, 2], [-2, 2]];
+    for (const [dx, dy] of offsets) {
+      const tx = cx + dx;
+      const ty = cy + dy;
+      if (tx === ptx && ty === pty) continue;
+      const t = getTile(tx, ty);
+      if (!t || t.building || t.terrain === 'water' || t.terrain === 'void_space') continue;
+      t.resource = null;
+      t.crop = null;
+      t.building = { id: 'spirit_reactor', dir: 0, hp: reactorHp, maxHp: reactorHp };
+      w._buildingCoords?.add?.(`${tx},${ty}`);
+      w.markTileDirty?.(tx, ty);
+      break;
+    }
+    g.power = { ...(g.power || {}), gen: Math.max(180, g.power?.gen || 0), use: Math.max(32, g.power?.use || 0), ratio: 1 };
+  }
+  w._powerGridDirty = true;
+
+  if (ITEMS.realm_core && (g.inv?.realm_core || 0) < 3) g.addItem?.('realm_core', 3);
+  if (ITEMS.battery && (g.inv?.battery || 0) < 12) g.addItem?.('battery', 12);
+  if (ITEMS.formation_patch_box && (g.inv?.formation_patch_box || 0) < 2) g.addItem?.('formation_patch_box', 2);
+
+  const sf = evaluateSectFormation(g, true);
+  sf.lostPillars = [];
+  sf.breachedSectors = [];
+  if (sf.active) {
+    sf.powered = true;
+    sf.powerRatio = 1;
+    sf.shield = sf.maxShield;
+    sf.status = 'active';
+  }
+  if (g.player) {
+    g.player.x = cx * TILE_SIZE + 16;
+    g.player.y = (cy + 2) * TILE_SIZE + 16;
+    g.camera.x = g.player.x;
+    g.camera.y = g.player.y;
+  }
+  const docName = FORMATION_DOCTRINES[sf.doctrine]?.name || '雷击反制阵';
+  g.audio?.play?.('formation_hum');
+  g.toast?.(`☯️ [DEV] 已围绕大殿筑起 ${placedPillars} 根灵柱，激活【${sf.tierName}·${docName}】（护盾 ${Math.round(sf.shield)}/${sf.maxShield}）！`, 'good');
+  g.addLog?.(`☯️ 【开发者调试】八方八卦护山大阵已满电启阵，并补足秘境阵芯/电池/续阵匣！`, 'gold');
+  closeDevConsole();
+  syncGameUi(g);
+}
+
+async function actSimulateDiplomacyAndMasterwork() {
+  const g = ensureRunningGame();
+  if (!g) return;
+  g._devUnlocked = true;
+  if ((g.inv?.iron || 0) < 30) g.addItem?.('iron', 30);
+  if ((g.inv?.spirit_stone || 0) < 20) g.addItem?.('spirit_stone', 20);
+  if ((g.inv?.chip || 0) < 10) g.addItem?.('chip', 10);
+
+  let warCount = 0;
+  let envoyActive = false;
+  try {
+    const FactionsMod = await import('./factions.js');
+    FactionsMod.initFactionDiplomacy?.(g);
+    FactionsMod.simulateDailyFactionWorld?.(g, { forceWar: true, forceEnvoy: true });
+    const wars = FactionsMod.getFactionWars?.(g) || [];
+    warCount = wars.length;
+    envoyActive = !!(FactionsMod.getActiveEnvoy?.(g) || g.factionEnvoy);
+  } catch (err) {
+    console.warn('[DevConsole] diplomacy simulation failed:', err);
+  }
+
+  let masterworkName = '';
+  try {
+    const KinshipMod = await import('./kinship.js');
+    // 确保至少有 2 名存活门人用于缔结挚友与联手研发杰作
+    if ((g.disciples || []).filter(d => d && d.hp > 0).length < 2) {
+      const w = g.worlds?.surface;
+      const bx = (w?.spawnX || 44) * TILE_SIZE + 16;
+      const by = (w?.spawnY || 44) * TILE_SIZE + 48;
+      while ((g.disciples || []).filter(d => d && d.hp > 0).length < 2) {
+        g.disciples.push(EntitiesMod.createDisciple(bx + Math.random() * 48 - 24, by, 'worker'));
+      }
+    }
+    KinshipMod.ensureKinshipState?.(g);
+    const mw = KinshipMod.triggerMasterworkCreation?.(g, true);
+    masterworkName = mw?.name || mw?.title || '';
+  } catch (err) {
+    console.warn('[DevConsole] kinship masterwork trigger failed:', err);
+  }
+
+  g.audio?.play?.('gong');
+  g.toast?.(
+    `⚔️ [DEV] 九州风云推演完成（列国激战 ${warCount} 处${envoyActive ? ' · 外交使者已抵山门' : ''}）${masterworkName ? ` · 诞生署名杰作【${masterworkName}】！` : '！'}`,
+    'good'
+  );
+  syncGameUi(g);
+}
+
 function actLaunchSpaceBattle() {
   const g = ensureRunningGame();
   if (!g) return;
@@ -1222,6 +1374,14 @@ function openPanel() {
       </div>
 
       <div>
+        <div class="ls-dev-group-title">护山大阵・九州风云・同门杰作</div>
+        <div class="ls-dev-grid">
+          <button class="ls-dev-btn jade full" id="lsDevBtnBuildFormation">☯️ 一键筑起八方八卦护山大阵</button>
+          <button class="ls-dev-btn gold full" id="lsDevBtnWorldDiplomacyKinship">⚔️ 推演九州列国宣战与同门杰作</button>
+        </div>
+      </div>
+
+      <div>
         <div class="ls-dev-group-title">终章叙事・归源试炼・开场序章</div>
         <div class="ls-dev-grid">
           <button class="ls-dev-btn gold full" id="lsDevBtnBondClimax">💃 触发苏清秋城头剑舞终章</button>
@@ -1294,6 +1454,8 @@ function openPanel() {
   el.querySelector('#lsDevBtnUnlock').addEventListener('click', actUnlockAll);
   el.querySelector('#lsDevBtnRes').addEventListener('click', actInjectResources);
   el.querySelector('#lsDevBtnPalace').addEventListener('click', actBuildPalaceAndPlan);
+  el.querySelector('#lsDevBtnBuildFormation').addEventListener('click', actBuildEightTrigramFormation);
+  el.querySelector('#lsDevBtnWorldDiplomacyKinship').addEventListener('click', actSimulateDiplomacyAndMasterwork);
   el.querySelector('#lsDevBtnBondClimax').addEventListener('click', actTriggerBondClimax);
   el.querySelector('#lsDevBtnApexTrial').addEventListener('click', actLaunchApexTrial);
   el.querySelector('#lsDevBtnReplayIntro').addEventListener('click', actReplayOpeningPrologue);

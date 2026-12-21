@@ -31,9 +31,14 @@ import {
 } from './spacebattle.js';
 import * as SpaceBattle from './spacebattle.js';
 import * as Realm from './realm.js';
+import * as Factions from './factions.js';
+import * as Formation from './formation.js';
+import * as Kinship from './kinship.js';
+import * as Blueprints from './blueprints.js';
 import { playOpeningPrologue, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
+import * as Portraits from './portraits.js';
 import { LocalLLMOracle } from './llm.js';
 import { UIManager } from './ui.js';
 
@@ -68,6 +73,10 @@ class LingShuGame {
     this.festivalBlessingDay = 0;
     this.festivalReforgeLuck = 0;
     this.sectChronicle = [];
+    if (this.ui) {
+      this.ui._logBuffer = [];
+      this.ui.discipleReplies = {};
+    }
     this.skyLanterns = [];
     this.telegraphs = [];
     this.fishingMini = null;
@@ -91,15 +100,38 @@ class LingShuGame {
     this.sectMemories = [];
     this.bloodMoonWave = null;
     this.sectFengshui = null;
+    this.sectFormation = null;
+    this.powerPriority = 'industry';
+    this.factionMatrix = null;
+    this.allyDebts = {};
+    this.factionEnvoy = null;
+    this.activeEnvoy = null;
+    this._factionDiploMeta = null;
+    this.sectKinship = null;
+    this.sectMasterworks = [];
+    this.customBlueprints = [];
+    this.factoryAnalytics = null;
+    this.activeBlueprint = null;
+    this.blueprintCaptureBox = null;
     this.ngPlus = null;
     this._wasInSecretRealm = false;
     this.a11y = this._loadA11yFromStorage();
     this._gpState = { connected: false, name: '', prevButtons: [], stickKeys: new Set() };
     this._lastWeatherAmbience = null;
     this._lastAudioMood = null;
+    this._lastBossPhase = 1;
+    this._allyDeployedWaves = {};
+    this._settledDroneDeliveries = new Set();
     this._lastAutoSaveDay = 1;
     this._saving = false;
     this._pendingSave = null;
+    this._pendingSavesBySlot = new Map();
+    this._inFlightSaveAborts = new Map();
+    this._saveSessionId = 1;
+    this._slotCommittedSession = Object.create(null);
+    this._lastSaveTsMs = 0;
+    this._lastSaveRev = 0;
+    this._pendingA11yCommitRef = null;
     this.merchants = [];
     this.powerLinks = [];
     this.afterimages = [];
@@ -653,7 +685,36 @@ class LingShuGame {
     }
   }
 
+  _advanceSaveSession(committedSlot = null) {
+    const nextSession = (this._saveSessionId || 0) + 1;
+    this._saveSessionId = nextSession;
+    if (!this._slotCommittedSession) this._slotCommittedSession = Object.create(null);
+    if (committedSlot && typeof committedSlot === 'string') {
+      this._slotCommittedSession[committedSlot] = Math.max(this._slotCommittedSession[committedSlot] || 0, nextSession);
+      if (this._pendingSavesBySlot instanceof Map) {
+        const queued = this._pendingSavesBySlot.get(committedSlot);
+        if (queued && (queued.sessionId || 0) < nextSession) {
+          this._pendingSavesBySlot.delete(committedSlot);
+        }
+        this._pendingSave = this._pendingSavesBySlot.size > 0
+          ? this._pendingSavesBySlot.values().next().value
+          : null;
+      }
+      if (this._inFlightSaveAborts instanceof Map) {
+        const aborts = this._inFlightSaveAborts.get(committedSlot);
+        if (aborts) {
+          for (const ctrl of aborts) {
+            try { ctrl.abort(); } catch (_) {}
+          }
+          aborts.clear();
+        }
+      }
+    }
+    return nextSession;
+  }
+
   startNewGame({ sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null }) {
+    this._advanceSaveSession('autosave');
     if (isSpaceBattleActive(this)) endSpaceBattle(this, false);
     if (Realm?.isSecretRealmActive?.(this)) Realm.extractSecretRealm?.(this, false);
     if (isPrologueActive()) skipOpeningPrologue();
@@ -690,6 +751,10 @@ class LingShuGame {
     this.festivalBlessingDay = 0;
     this.festivalReforgeLuck = 0;
     this.sectChronicle = [];
+    if (this.ui) {
+      this.ui._logBuffer = [];
+      this.ui.discipleReplies = {};
+    }
     this.skyLanterns = [];
     this.telegraphs = [];
     this.fishingMini = null;
@@ -713,6 +778,28 @@ class LingShuGame {
     this.sectMemories = [];
     this.bloodMoonWave = null;
     this.sectFengshui = null;
+    this.sectFormation = null;
+    this.powerPriority = 'industry';
+    this.factionMatrix = null;
+    this.allyDebts = {};
+    this.factionEnvoy = null;
+    this.activeEnvoy = null;
+    this._factionDiploMeta = null;
+    this.sectKinship = null;
+    this.sectMasterworks = [];
+    this.customBlueprints = [];
+    this.factoryAnalytics = null;
+    try { Factory.resetFactoryAnalytics?.(this); } catch (_) {}
+    this.activeBlueprint = null;
+    this.blueprintCaptureBox = null;
+    this._allyDeployedWaves = {};
+    this._settledDroneDeliveries = new Set();
+    this._lastLivingWorldDiploDay = null;
+    this._lastRaidDay = null;
+    try { Entities.resetTransientCombatState?.(this); } catch (err) { console.error('[LingShu ResetCombat]', err); }
+    try { Strategy.resetLegacyDiplomacyState?.(this); } catch (err) { console.error('[LingShu ResetLegacyDiplo]', err); }
+    this._lastBossPhase = 1;
+    try { this.audio?.setBossPhase?.(1); } catch (_) {}
     this._wasInSecretRealm = false;
     this._forcedFestival = null;
     this._announcedFestivalKey = null;
@@ -881,6 +968,10 @@ class LingShuGame {
     }
 
     spawnInitialEcosystem(this);
+    try { Entities.resetTransientCombatState?.(this); } catch (err) { console.error('[LingShu NewGame ResetCombat]', err); }
+    try { Factions.initFactionDiplomacy?.(this); } catch (_) {}
+    try { Kinship.ensureKinshipState?.(this); } catch (_) {}
+    try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
     this._initBackpack(guided);
     // 黄金前 30 秒：启蒙引导档开局自动手持【灵稻种】，一键左键点亮耕地即可播种！
     if (guided) {
@@ -957,6 +1048,9 @@ class LingShuGame {
       loadoutPresets: Array.isArray(this.loadoutPresets) ? this.loadoutPresets.slice(0, 3) : [null, null, null],
       favoriteRecipes: Array.isArray(this.favoriteRecipes) ? [...this.favoriteRecipes] : [],
       realmBestDepth: Number(this.realmBestDepth || 0),
+      customBlueprints: typeof Blueprints.sanitizeCustomBlueprints === 'function'
+        ? Blueprints.sanitizeCustomBlueprints(this.customBlueprints)
+        : (Array.isArray(this.customBlueprints) ? JSON.parse(JSON.stringify(this.customBlueprints)).slice(0, 24) : []),
     };
     this.startNewGame({
       sectName: savedMeta.sectName,
@@ -970,6 +1064,9 @@ class LingShuGame {
     this.loadoutPresets = savedMeta.loadoutPresets;
     this.favoriteRecipes = savedMeta.favoriteRecipes;
     this.realmBestDepth = savedMeta.realmBestDepth;
+    this.customBlueprints = typeof Blueprints.sanitizeCustomBlueprints === 'function'
+      ? Blueprints.sanitizeCustomBlueprints(savedMeta.customBlueprints)
+      : savedMeta.customBlueprints;
     this._cosmicTradeTreaty = null;
     this.tradeTreaties = {};
     this.visitingCaravan = null;
@@ -1376,6 +1473,8 @@ class LingShuGame {
   selectHotbar(idx) {
     if (idx < 0 || idx >= 10) return;
     this.activeHotbar = idx;
+    this.activeBlueprint = null;
+    this.blueprintCaptureBox = null;
     const slot = this.backpackSlots?.[idx] || null;
     if (slot?.type === 'weapon' && EQUIPMENT.weapons[slot.id] && this.ownedEquip?.includes(slot.id)) {
       this.player.weapon = slot.id;
@@ -1387,6 +1486,92 @@ class LingShuGame {
     }
     this.audio.play('click');
     this.ui.renderHotbar();
+  }
+
+  clearBuildSelection() {
+    this.buildSelection = null;
+    this.activeBlueprint = null;
+    this.blueprintCaptureBox = null;
+  }
+
+  selectCustomBlueprint(bpOrId) {
+    const bp = typeof bpOrId === 'string'
+      ? (this.customBlueprints || []).find(b => b && b.id === bpOrId)
+      : bpOrId;
+    if (!bp || !Array.isArray(bp.items) || bp.items.length === 0) {
+      this.toast('无效的自定义产线蓝图！', 'warn');
+      return false;
+    }
+    this.blueprintCaptureBox = null;
+    this.activeBlueprint = JSON.parse(JSON.stringify(bp));
+    this.buildSelection = `__custom_bp__:${bp.id}`;
+    this.audio.play('click');
+    this.toast(`📐 已选定蓝图【${bp.name}】(${bp.width}×${bp.height})：左键落地，按 [T] 顺时针旋转 90°，右键退出`, 'good');
+    return true;
+  }
+
+  startBlueprintCaptureMode() {
+    if (this.activeLayer !== 'surface') {
+      this.toast('仅可在表世界宗门领地框选复制产线蓝图！', 'warn');
+      return false;
+    }
+    this.activeBlueprint = null;
+    this.blueprintCaptureBox = null;
+    this.buildSelection = '__capture_bp__';
+    this.audio.play('click');
+    this.toast('✂️ 蓝图框选复制：在地图上按住左键拖拽框选现有产线，松开即刻收藏（右键/Esc 退出）！', 'good');
+    return true;
+  }
+
+  panCameraToTile(tx, ty, label = '') {
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) return false;
+    if (this.activeLayer === 'siege') {
+      this.toast('攻城战中无法切回表世界查看产线瓶颈！', 'warn');
+      return false;
+    }
+    if (this.activeLayer === 'cavern') {
+      // 规范退回表世界流程，清理矿洞弹幕/预警并还原地表坐标，严禁直接改写图层字符串
+      this.toggleCavernLayer();
+    }
+    if (this.activeLayer !== 'surface') {
+      this.toast('请先返回表世界宗门领地后再定位产线瓶颈！', 'warn');
+      return false;
+    }
+    const wx = Math.floor(tx) * TILE_SIZE + 16;
+    const wy = Math.floor(ty) * TILE_SIZE + 16;
+    if (this.controlMode !== 'colony') {
+      this.controlMode = 'colony';
+      if (this.player) this.player.seatedAtPalace = false;
+    }
+    this.camera.x = wx;
+    this.camera.y = wy;
+    this.camera.zoom = Math.max(1.35, Math.min(1.85, this.camera.zoom || 1.5));
+    this.audio.play('click');
+    this.spawnParticles(wx, wy, '#fde047', 14);
+    this.spawnFloat(wx, wy - 14, label ? `🎯 ${label}` : `🎯 定位 (${tx},${ty})`, '#fde047');
+    this.toast(`📍 已定位至 ${label || `(${tx},${ty})`}（已切至统筹视角，按 Tab 可随时回到掌门视角）`, 'good');
+    this.ui?.updateHud?.();
+    return true;
+  }
+
+  setPowerPriority(priority = 'industry') {
+    const next = priority === 'formation' ? 'formation' : 'industry';
+    if (typeof Factory.setPowerPriority === 'function') Factory.setPowerPriority(this, next);
+    if (typeof Formation.setPowerPriority === 'function') {
+      Formation.setPowerPriority(this, next);
+    } else {
+      this.powerPriority = next;
+      this.audio?.play?.('click');
+      this.toast(next === 'formation' ? '⚡ 配电策略已切换：☯️ 护山优先' : '⚡ 配电策略已切换：⚙️ 工业优先', 'good');
+    }
+    // 即使在暂停态也立即重算权威电网分配与护山阵盾供电率
+    try {
+      if (typeof Factory.updatePowerGrid === 'function') Factory.updatePowerGrid(this);
+      else Factory.updateFactory?.(this, 0);
+    } catch (err) { console.error('[LingShu PowerGrid]', err); }
+    try { Formation.evaluateSectFormation?.(this, false); } catch (err) { console.error('[LingShu Formation]', err); }
+    this.ui?.updateHud?.();
+    return next;
   }
 
   toggleCavernLayer() {
@@ -1428,6 +1613,11 @@ class LingShuGame {
   _cancelTransientActions() {
     this.mouse.down = false;
     this.boxSelect = null;
+    this.blueprintCaptureBox = null;
+    this.activeBlueprint = null;
+    if (this.buildSelection === '__capture_bp__' || (typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__custom_bp__:'))) {
+      this.buildSelection = null;
+    }
     if (this.fishing.active) {
       this.fishing.active = false;
       document.getElementById('fishingWidget')?.classList.add('hidden');
@@ -1475,11 +1665,11 @@ class LingShuGame {
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
 
-    // 调集我方战兵与驯服灵兽入场（按近战破城前排 + 远程火力后排整队！）
+    // 调集我方常驻战兵与驯服灵兽入场（严禁带入血月临时同盟援军 _isAllyReinforcement！）
     let frontIdx = 0;
     let backIdx = 0;
     for (const d of this.disciples) {
-      if (d.hp > 0 && (d.role === 'soldier' || d.drafted)) {
+      if (d && d.hp > 0 && !d._isAllyReinforcement && (d.role === 'soldier' || d.drafted)) {
         d.preX = d.x; d.preY = d.y;
         d.focusBuilding = null;
         d.moveTarget = null;
@@ -1547,6 +1737,8 @@ class LingShuGame {
     this.camera.y = this.player.y;
     this.telegraphs = [];
     this.projectiles = [];
+    this._lastBossPhase = 1;
+    try { this.audio?.setBossPhase?.(1); } catch (_) {}
 
     for (const d of this.disciples) {
       d.focusBuilding = null;
@@ -1575,10 +1767,42 @@ class LingShuGame {
     }
   }
 
+  isItemUsable(id) {
+    if (!id || typeof id !== 'string') return false;
+    if (id === 'formation_patch_box' || id === 'battery') return true;
+    const def = Object.hasOwn(ITEMS, id) ? ITEMS[id] : null;
+    if (!def) return false;
+    return !!(def.hunger || def.hp || def.qi || def.sanity || def.cult || def.moodAll || def.cureBleed || def.cureInfect || def.cat === 'boss');
+  }
+
   useConsumable(id) {
+    if (id === 'formation_patch_box') {
+      if (typeof Formation.useFormationPatchBox === 'function') {
+        const res = Formation.useFormationPatchBox(this);
+        if (res?.ok) {
+          this.syncBackpack();
+          this.ui?.updateHud?.();
+        }
+        return !!res?.ok;
+      }
+      this.toast('护山大阵修补模块未就绪！', 'warn');
+      return false;
+    }
+    if (id === 'battery') {
+      if (typeof Formation.emergencyBatteryCharge === 'function') {
+        const res = Formation.emergencyBatteryCharge(this);
+        if (res?.ok) {
+          this.syncBackpack();
+          this.ui?.updateHud?.();
+        }
+        return !!res?.ok;
+      }
+      this.toast('护山大阵紧急充能模块未就绪！', 'warn');
+      return false;
+    }
     if ((this.inv[id] || 0) < 1) {
       this.toast(`库存中没有【${ITEMS[id]?.name || id}】！`, 'warn');
-      return;
+      return false;
     }
     const def = ITEMS[id];
     const p = this.player;
@@ -1733,10 +1957,19 @@ class LingShuGame {
       if (e.code === 'Tab') { e.preventDefault(); this.toggleControlMode(); }
       else if (e.code === 'Escape') {
         if (this.ui.currentModal) this.ui.closeModal();
-        else this.buildSelection = null;
+        else this.clearBuildSelection();
       } else if (e.code === 'KeyT') {
-        this.buildDir = (this.buildDir + 1) % 4;
-        this.audio.play('click');
+        if (this.activeBlueprint && typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__custom_bp__:')) {
+          const rotated = Blueprints.rotateBlueprint?.(this.activeBlueprint);
+          if (rotated) {
+            this.activeBlueprint = rotated;
+            this.audio.play('click');
+            this.toast(`↻ 蓝图【${rotated.name}】已顺时针旋转 90°（${rotated.width}×${rotated.height}）`, 'good');
+          }
+        } else {
+          this.buildDir = (this.buildDir + 1) % 4;
+          this.audio.play('click');
+        }
       } else if (e.code === 'KeyF') this._handleInteractKey();
       else if (e.code === 'KeyR') this._handleMountKey();
       else if (e.code === 'KeyQ') this._handleBeastSkillKey();
@@ -1786,6 +2019,7 @@ class LingShuGame {
       this.keys = {};
       this.mouse.down = false;
       this.boxSelect = null;
+      this.blueprintCaptureBox = null;
       if (this.fishingMini?.active) Entities.setFishingHolding?.(this, false);
       if (this.player) this.player.stealth = false;
     });
@@ -1807,6 +2041,10 @@ class LingShuGame {
         this.boxSelect.x2 = this.mouse.worldX;
         this.boxSelect.y2 = this.mouse.worldY;
       }
+      if (this.blueprintCaptureBox && this.hoverTile) {
+        this.blueprintCaptureBox.tx2 = this.hoverTile.tx;
+        this.blueprintCaptureBox.ty2 = this.hoverTile.ty;
+      }
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
@@ -1824,7 +2062,7 @@ class LingShuGame {
       this._updateMouseWorld();
       if (e.button === 2) {
         if (this.buildSelection) {
-          this.buildSelection = null;
+          this.clearBuildSelection();
           this.audio.play('click');
         } else if (this.controlMode === 'colony') {
           // 战术/上帝模式右键：攻城态支持集火敌方要塞建筑（城门/城墙/箭楼/军营），否则派遣行军！
@@ -1892,7 +2130,15 @@ class LingShuGame {
           return;
         }
         this.mouse.down = true;
-        if (this.buildSelection) {
+        if (this.buildSelection === '__capture_bp__' && this.hoverTile) {
+          this.blueprintCaptureBox = {
+            tx1: this.hoverTile.tx,
+            ty1: this.hoverTile.ty,
+            tx2: this.hoverTile.tx,
+            ty2: this.hoverTile.ty,
+            isTileCoord: true,
+          };
+        } else if (this.buildSelection) {
           this._placeBuildingAtHover();
         } else if (this.controlMode === 'colony') {
           this.boxSelect = { x1: this.mouse.worldX, y1: this.mouse.worldY, x2: this.mouse.worldX, y2: this.mouse.worldY };
@@ -1916,6 +2162,19 @@ class LingShuGame {
         const rect = this.canvas.getBoundingClientRect();
         Realm.handleSecretRealmMouse?.(this, 'up', e.clientX - rect.left, e.clientY - rect.top, e.button);
         return;
+      }
+      if (this.blueprintCaptureBox) {
+        const cap = this.blueprintCaptureBox;
+        this.blueprintCaptureBox = null;
+        const world = this.worlds?.surface;
+        const seq = (this.customBlueprints?.length || 0) + 1;
+        const bp = Blueprints.captureBlueprintRect?.(world, cap.tx1, cap.ty1, cap.tx2, cap.ty2, `天工产线 #${seq}`);
+        if (bp) {
+          const saved = Blueprints.saveCustomBlueprint?.(this, bp) || bp;
+          this.selectCustomBlueprint(saved);
+        } else {
+          this.toast('选区内未发现可复制的产线建筑（唯一奇观/大殿/矿井不可复制）！', 'warn');
+        }
       }
       if (this.boxSelect) {
         const minX = Math.min(this.boxSelect.x1, this.boxSelect.x2);
@@ -1962,17 +2221,43 @@ class LingShuGame {
     const tile = this._getTile(world, tx, ty, true);
     if (!tile) return;
 
+    if (this.buildSelection === '__capture_bp__') return;
+
     if (this.buildSelection === '__demolish__') {
       if (tile.building && !tile.building.hostile) {
-        const def = BUILDINGS[tile.building.id];
+        const removedId = tile.building.id;
+        const def = BUILDINGS[removedId];
         if (def?.cost) {
           for (const [k, v] of Object.entries(def.cost)) this.addItem(k, Math.max(1, Math.floor(v / 2)));
         }
         tile.building = null;
         tile.beltItem = null;
         this._markDirty(world, tile);
+        if (removedId === 'spirit_pillar') {
+          try { Formation.markPillarDemolished?.(this, tx, ty); } catch (_) {}
+          try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
+        } else if (removedId === 'sect_palace') {
+          try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
+        }
         this.audio.play('mine');
         this.spawnParticles(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#94a3b8', 6);
+      }
+      return;
+    }
+
+    if (typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__custom_bp__:')) {
+      const bpId = this.buildSelection.slice('__custom_bp__:'.length);
+      const bp = this.activeBlueprint || (this.customBlueprints || []).find(b => b && b.id === bpId);
+      if (bp && typeof Blueprints.placeCustomBlueprint === 'function') {
+        const res = Blueprints.placeCustomBlueprint(this, bp, tx, ty);
+        if (res?.ok) {
+          this.syncBackpack?.();
+          evaluateTutorial(this);
+          try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
+          this.ui?.updateHud?.();
+        }
+      } else {
+        this.toast('自定义产线蓝图引擎未就绪！', 'warn');
       }
       return;
     }
@@ -1995,12 +2280,29 @@ class LingShuGame {
 
     const def = BUILDINGS[this.buildSelection];
     if (!def) return;
-    if (tile.ground === 'water' || tile.ground === 'void_space' || tile.ground === 'ruin_wall' || tile.ruin || tile.building) {
+    if (
+      tile.ground === 'water' || tile.ground === 'lava_moat' || tile.ground === 'poison_moat' ||
+      tile.ground === 'void_space' || tile.ground === 'ruin_wall' || tile.ruin || tile.building
+    ) {
       this.toast('该地块不可建造（已被占用或为水域/墙体）！', 'warn');
       return;
     }
-    if (tile.resource && def.id !== 'drill') {
-      this.toast('请先清理此处的树木或岩石（钻机可直接架设在矿脉上）！', 'warn');
+    if (tile.crop) {
+      this.toast('请先收获或清理此处的灵田作物后再营造！', 'warn');
+      return;
+    }
+    if (def.id === 'drill') {
+      const validVein = typeof Blueprints.isValidDrillVein === 'function'
+        ? Blueprints.isValidDrillVein(tile)
+        : (typeof Config.resolveMineableVeinOutput === 'function'
+          ? Config.resolveMineableVeinOutput(tile.resource) !== null
+          : false);
+      if (!validVein) {
+        this.toast('【自动灵脉钻机】必须架设在真实未枯竭矿脉/晶脉上（不可建在空地或树林上）！', 'warn');
+        return;
+      }
+    } else if (tile.resource) {
+      this.toast('请先清理此处的树木或岩石后再营造！', 'warn');
       return;
     }
     if (def.unique) {
@@ -2047,6 +2349,10 @@ class LingShuGame {
       this.spawnFloat(tx * TILE_SIZE + 16, ty * TILE_SIZE, '📐 蓝图待建', '#7de8d2');
     }
     evaluateTutorial(this);
+
+    if (def.id === 'spirit_pillar' || def.id === 'sect_palace') {
+      try { Formation.evaluateSectFormation?.(this, true); } catch (_) {}
+    }
 
     if (def.id === 'sect_palace' && !asBlueprint) {
       this.audio.play('gong');
@@ -2107,14 +2413,10 @@ class LingShuGame {
       return;
     }
 
-    // 手持可服用食物/医药/灵丹/召魔符 -> 直接服用或祭出
-    if (slot?.type === 'item') {
-      const def = ITEMS[slot.id];
-      const isConsumable = def && !!(def.hunger || def.hp || def.qi || def.sanity || def.cult || def.cureBleed || def.cureInfect || def.cat === 'boss');
-      if (isConsumable) {
-        this.useConsumable(slot.id);
-        return;
-      }
+    // 手持可服用食物/医药/灵丹/召魔符/续阵匣/聚灵电池 -> 统一分发使用
+    if (slot?.type === 'item' && this.isItemUsable(slot.id)) {
+      this.useConsumable(slot.id);
+      return;
     }
 
     // 若手持种子且点击的是可播种的耕地/空草地，优先直接翻土播种
@@ -2670,6 +2972,11 @@ class LingShuGame {
         ...(e._bloodWaveTag ? { _bloodWaveTag: e._bloodWaveTag } : {}),
         ...(e.shieldHp > 0 ? { shieldHp: Math.ceil(num(e.shieldHp, 0)) } : {}),
         ...(e._escortTag ? { _escortTag: e._escortTag } : {}),
+        ...(e._ngScaled ? { _ngScaled: true } : {}),
+        ...(Number.isFinite(e._ngBaseHp) ? { _ngBaseHp: e._ngBaseHp } : {}),
+        ...(Number.isFinite(e._ngBaseDmg) ? { _ngBaseDmg: e._ngBaseDmg } : {}),
+        ...(Number.isFinite(e._ngBaseSpd) ? { _ngBaseSpd: e._ngBaseSpd } : {}),
+        ...(typeof e._ngScaleSig === 'string' ? { _ngScaleSig: e._ngScaleSig } : {}),
       }));
   }
 
@@ -2707,7 +3014,65 @@ class LingShuGame {
         ...(e.isSplitChild ? { isSplitChild: true } : {}),
         ...(e._bloodWaveTag ? { _bloodWaveTag: e._bloodWaveTag } : {}),
         ...(num(e.shieldHp, 0) > 0 ? { shieldHp: num(e.shieldHp, 0) } : {}),
+        ...(e._ngScaled ? { _ngScaled: true } : {}),
+        ...(Number.isFinite(Number(e._ngBaseHp)) ? { _ngBaseHp: Number(e._ngBaseHp) } : {}),
+        ...(Number.isFinite(Number(e._ngBaseDmg)) ? { _ngBaseDmg: Number(e._ngBaseDmg) } : {}),
+        ...(Number.isFinite(Number(e._ngBaseSpd)) ? { _ngBaseSpd: Number(e._ngBaseSpd) } : {}),
+        ...(typeof e._ngScaleSig === 'string' ? { _ngScaleSig: e._ngScaleSig } : {}),
       }));
+  }
+
+  _nextSaveMetaStamp() {
+    const now = Date.now();
+    const prevMs = Number.isFinite(this._lastSaveTsMs) ? this._lastSaveTsMs : 0;
+    const nextMs = now > prevMs ? now : prevMs + 1;
+    this._lastSaveTsMs = nextMs;
+    this._lastSaveRev = (Number.isFinite(this._lastSaveRev) ? this._lastSaveRev : 0) + 1;
+    return {
+      savedAt: new Date(nextMs).toISOString(),
+      savedAtMs: nextMs,
+      saveRev: this._lastSaveRev,
+    };
+  }
+
+  parseSaveOrderStamp(data) {
+    const meta = (data && typeof data === 'object' && data.meta && typeof data.meta === 'object') ? data.meta : null;
+    const rawTs = meta?.savedAt ?? meta?.savedAtMs;
+    let tsMs = 0;
+    if (typeof rawTs === 'number') {
+      if (Number.isFinite(rawTs) && rawTs > 0) tsMs = Math.trunc(rawTs);
+    } else if (typeof rawTs === 'string') {
+      const trimmed = rawTs.trim();
+      if (/^\d{10,16}$/.test(trimmed)) {
+        const n = Number(trimmed);
+        if (Number.isFinite(n) && n > 0) tsMs = Math.trunc(n);
+      } else if (trimmed) {
+        const parsed = Date.parse(trimmed);
+        if (Number.isFinite(parsed) && parsed > 0) tsMs = parsed;
+      }
+    }
+    const rawRev = meta?.saveRev;
+    const rev = (typeof rawRev === 'number' && Number.isSafeInteger(rawRev) && rawRev > 0) ? rawRev : 0;
+    return { tsMs, rev };
+  }
+
+  _compareSaveOrder(a, b) {
+    const sa = this.parseSaveOrderStamp(a);
+    const sb = this.parseSaveOrderStamp(b);
+    if (sa.tsMs !== sb.tsMs) return sa.tsMs > sb.tsMs ? 1 : -1;
+    if (sa.rev !== sb.rev) return sa.rev > sb.rev ? 1 : -1;
+    return 0;
+  }
+
+  _observeSaveMetaStamp(data) {
+    if (!data || typeof data !== 'object') return;
+    const { tsMs, rev } = this.parseSaveOrderStamp(data);
+    if (tsMs > (this._lastSaveTsMs || 0)) {
+      this._lastSaveTsMs = tsMs;
+    }
+    if (rev > (this._lastSaveRev || 0)) {
+      this._lastSaveRev = rev;
+    }
   }
 
   buildSavePayload() {
@@ -2715,13 +3080,16 @@ class LingShuGame {
     const savePlayer = this.activeLayer === 'siege' && this.preSiegePos
       ? { ...this.player, x: this.preSiegePos.x, y: this.preSiegePos.y }
       : this.player;
+    const stamp = this._nextSaveMetaStamp();
     return {
-      schemaVersion: 3,
+      schemaVersion: 4,
       meta: {
-        schemaVersion: 3,
+        schemaVersion: 4,
         sectName: this.sectName, day: this.day, era: this.era,
         activeLayer: safeLayer,
-        playerId: this.getPlayerId(), savedAt: new Date().toISOString(),
+        playerId: this.getPlayerId(),
+        savedAt: stamp.savedAt,
+        saveRev: stamp.saveRev,
       },
       sectName: this.sectName, year: this.year, day: this.day, seasonIdx: this.seasonIdx,
       timeOfDay: this.timeOfDay, era: this.era,
@@ -2729,7 +3097,8 @@ class LingShuGame {
       surfacePos: (this.surfacePos && Number.isFinite(this.surfacePos.x) && Number.isFinite(this.surfacePos.y))
         ? { x: Math.round(this.surfacePos.x), y: Math.round(this.surfacePos.y) }
         : null,
-      inv: this.inv, ownedEquip: this.ownedEquip, backpackSlots: this.backpackSlots,
+      inv: this.inv, ownedEquip: this.ownedEquip,
+      backpackSlots: Array.isArray(this.backpackSlots) ? this.backpackSlots : [],
       unlockedTechs: this.unlockedTechs,
       activePolicies: this.activePolicies, completedQuests: this.completedQuests,
       stats: {
@@ -2750,7 +3119,32 @@ class LingShuGame {
       festivalBuff: this.festivalBuff || null,
       festivalBlessingDay: this.festivalBlessingDay || 0,
       festivalReforgeLuck: this.festivalReforgeLuck || 0,
-      sectChronicle: Array.isArray(this.sectChronicle) ? this.sectChronicle.slice(-40) : [],
+      sectChronicle: Array.isArray(this.sectChronicle) ? this.sectChronicle.slice(0, 80) : [],
+      sectFormation: typeof Formation.serializeSectFormation === 'function' ? Formation.serializeSectFormation(this) : (this.sectFormation || null),
+      powerPriority: this.powerPriority === 'formation' ? 'formation' : 'industry',
+      factionMatrix: this.factionMatrix || null,
+      allyDebts: this.allyDebts || {},
+      factionEnvoy: this.factionEnvoy || this.activeEnvoy || null,
+      _factionDiploMeta: this._factionDiploMeta || null,
+      legacyDiplomacy: typeof Strategy.serializeLegacyDiplomacyState === 'function'
+        ? Strategy.serializeLegacyDiplomacyState(this)
+        : {
+            lastLivingWorldDiploDay: Number.isFinite(Number(this._lastLivingWorldDiploDay)) ? Number(this._lastLivingWorldDiploDay) : null,
+            lastRaidDay: Number.isFinite(Number(this._lastRaidDay)) ? Number(this._lastRaidDay) : null,
+          },
+      _lastLivingWorldDiploDay: Number.isFinite(Number(this._lastLivingWorldDiploDay)) ? Number(this._lastLivingWorldDiploDay) : null,
+      _lastRaidDay: Number.isFinite(Number(this._lastRaidDay)) ? Number(this._lastRaidDay) : null,
+      sectMemories: Array.isArray(this.sectMemories) ? this.sectMemories.slice(-30) : [],
+      _allyDeployedWaves: this._allyDeployedWaves || {},
+      sectKinship: this.sectKinship || null,
+      sectMasterworks: Array.isArray(this.sectMasterworks) ? this.sectMasterworks.slice(0, 36) : [],
+      customBlueprints: typeof Blueprints.serializeCustomBlueprints === 'function'
+        ? Blueprints.serializeCustomBlueprints(this.customBlueprints)
+        : (Array.isArray(this.customBlueprints) ? this.customBlueprints.slice(0, 24) : []),
+      logisticsDrones: typeof Factory.serializeLogisticsDrones === 'function' ? Factory.serializeLogisticsDrones(this) : [],
+      _settledDroneDeliveries: this._settledDroneDeliveries instanceof Set
+        ? Array.from(this._settledDroneDeliveries).slice(-256)
+        : (Array.isArray(this._settledDroneDeliveries) ? this._settledDroneDeliveries.slice(-256) : []),
       bestiaryKills: this.bestiaryKills || {},
       loadoutPresets: Array.isArray(this.loadoutPresets) ? this.loadoutPresets.slice(0, 3) : [null, null, null],
       favoriteRecipes: Array.isArray(this.favoriteRecipes) ? [...this.favoriteRecipes] : [],
@@ -2810,115 +3204,717 @@ class LingShuGame {
     }
   }
 
-  importSaveJson(jsonText) {
-    try {
-      const data = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
-      if (!data || !data.player || !data.worlds?.surface) {
-        this.toast('存档格式无效，请选择正确的灵枢纪元 JSON 存档文件！', 'warn');
+  _validateAndSanitizeSaveData(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, reason: '存档根结构无效' };
+    }
+    if (!raw.player || typeof raw.player !== 'object' || Array.isArray(raw.player)) {
+      return { ok: false, reason: '缺少有效主角数据 (player)' };
+    }
+    if (!raw.worlds || typeof raw.worlds !== 'object' || Array.isArray(raw.worlds)) {
+      return { ok: false, reason: '缺少有效世界容器 (worlds)' };
+    }
+    const isPlainObj = (v) => !!(v && typeof v === 'object' && !Array.isArray(v));
+    const isValidCoordKeyFallback = (key) => {
+      if (typeof key !== 'string' || !/^-?\d+,-?\d+$/.test(key)) return false;
+      const [xs, ys] = key.split(',');
+      const x = Number(xs), y = Number(ys);
+      return Number.isSafeInteger(x) && Number.isSafeInteger(y);
+    };
+    const isValidModifiedTiles = (mt) => {
+      if (typeof World.isValidModifiedTilesContainer === 'function') {
+        return World.isValidModifiedTilesContainer(mt);
+      }
+      if (Array.isArray(mt)) {
+        for (let i = 0; i < mt.length; i++) {
+          const row = mt[i];
+          if (
+            !Array.isArray(row) ||
+            row.length < 3 ||
+            typeof row[0] !== 'number' || !Number.isSafeInteger(row[0]) ||
+            typeof row[1] !== 'number' || !Number.isSafeInteger(row[1]) ||
+            !isPlainObj(row[2])
+          ) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (isPlainObj(mt)) {
+        for (const [k, val] of Object.entries(mt)) {
+          if (!isValidCoordKeyFallback(k) || !isPlainObj(val)) return false;
+        }
+        return true;
+      }
+      return false;
+    };
+    const isValidWorldShape = (w) => {
+      if (!isPlainObj(w)) return false;
+      // 1. 只要存在 tiles 字段（即使与 isInfinite / chunks 共存），一律强制要求非空数组（严拒 tiles: [] / tiles: null）
+      if ('tiles' in w && w.tiles !== undefined) {
+        if (!Array.isArray(w.tiles) || w.tiles.length === 0) return false;
+      }
+      // 2. 只要存在 modifiedTiles 字段，严拒 null 并逐项校验 [int x, int y, plainObj patch] 或 { k: plainObj }
+      if ('modifiedTiles' in w && w.modifiedTiles !== undefined) {
+        if (!isValidModifiedTiles(w.modifiedTiles)) return false;
+      }
+      // 3. 只要存在 chunks 字段，必须为非数组纯对象（严拒 chunks: null / chunks: []）
+      if ('chunks' in w && w.chunks !== undefined && !isPlainObj(w.chunks)) {
         return false;
       }
+      return Boolean(
+        isPlainObj(w.chunks) ||
+        (Array.isArray(w.tiles) && w.tiles.length > 0) ||
+        (w.isInfinite === true && (
+          Array.isArray(w.modifiedTiles) ||
+          isPlainObj(w.modifiedTiles) ||
+          (typeof w.seed === 'number' && Number.isFinite(w.seed))
+        ))
+      );
+    };
+    if (!isValidWorldShape(raw.worlds.surface)) {
+      return { ok: false, reason: '表世界地图结构无效 (worlds.surface 须为含 chunks/tiles/infinite 数据的对象)' };
+    }
+    if (raw.worlds.cavern !== undefined && raw.worlds.cavern !== null) {
+      if (!isValidWorldShape(raw.worlds.cavern)) {
+        return { ok: false, reason: '洞穴世界地图结构无效 (worlds.cavern)' };
+      }
+    }
+    // 严格拒绝非数组原始值污染核心集合（如 beasts: 42 / disciples: 123 / enemies: "bad"）
+    if (raw.disciples !== undefined && !Array.isArray(raw.disciples)) {
+      return { ok: false, reason: '门人列表格式无效 (disciples 必须为数组)' };
+    }
+    if (raw.beasts !== undefined && !Array.isArray(raw.beasts)) {
+      return { ok: false, reason: '灵兽列表格式无效 (beasts 必须为数组)' };
+    }
+    if (raw.settlements !== undefined && !Array.isArray(raw.settlements)) {
+      return { ok: false, reason: '城池列表格式无效 (settlements 必须为数组)' };
+    }
+    if (raw.enemies !== undefined && raw.enemies !== null) {
+      if (typeof raw.enemies !== 'object' || Array.isArray(raw.enemies)) {
+        return { ok: false, reason: '敌怪容器格式无效 (enemies)' };
+      }
+      if (raw.enemies.surface !== undefined && !Array.isArray(raw.enemies.surface)) {
+        return { ok: false, reason: '表世界敌怪列表无效 (enemies.surface)' };
+      }
+      if (raw.enemies.cavern !== undefined && !Array.isArray(raw.enemies.cavern)) {
+        return { ok: false, reason: '洞穴敌怪列表无效 (enemies.cavern)' };
+      }
+    }
+    if (raw.inv !== undefined && !isPlainObj(raw.inv)) {
+      return { ok: false, reason: '库存对象格式无效 (inv)' };
+    }
+    if (raw.player.inv !== undefined && !isPlainObj(raw.player.inv)) {
+      return { ok: false, reason: '主角库存格式无效 (player.inv)' };
+    }
+    if (raw.player.inventory !== undefined && !isPlainObj(raw.player.inventory)) {
+      return { ok: false, reason: '主角行囊格式无效 (player.inventory)' };
+    }
+    if (raw.stats !== undefined && raw.stats !== null && !isPlainObj(raw.stats)) {
+      return { ok: false, reason: '统计对象格式无效 (stats)' };
+    }
+    // 严格校验全部进度与集合数组字段（存在且非数组直接拒绝整单）
+    const STRICT_ARRAY_FIELDS = [
+      'unlockedTechs', 'activePolicies', 'completedQuests', 'claimedQuests',
+      'unlockedAreas', 'bondedCompanions', 'relics', 'achievements', 'expeditions',
+      'ownedEquip', 'unlockedSystems', 'favoriteRecipes', 'sectChronicle',
+      'sectMasterworks', 'merchants', 'loadoutPresets', 'backpackSlots',
+      'customBlueprints', 'logisticsDrones',
+    ];
+    for (const field of STRICT_ARRAY_FIELDS) {
+      if (raw[field] !== undefined && !Array.isArray(raw[field])) {
+        return { ok: false, reason: `存档集合字段格式无效 (${field} 必须为数组)` };
+      }
+    }
+    const num = (v, fb, min = -Infinity, max = Infinity) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fb;
+    };
+    const int = (v, fb, min = 0, max = 1e9) => Math.floor(num(v, fb, min, max));
+    const str = (v, fb = '', maxLen = 120) => {
+      if (typeof v !== 'string') return fb;
+      return v.trim().slice(0, maxLen) || fb;
+    };
+    const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+    let candidate;
+    try {
+      candidate = JSON.parse(JSON.stringify(raw));
+    } catch (_) {
+      return { ok: false, reason: '存档包含不可序列化结构' };
+    }
+
+    candidate.sectName = str(candidate.sectName, '太初天工宗', 24);
+    candidate.year = int(candidate.year, 1, 1, 99999);
+    candidate.day = int(candidate.day, 1, 1, 999999);
+    candidate.seasonIdx = int(candidate.seasonIdx, 0, 0, 3);
+    candidate.timeOfDay = num(candidate.timeOfDay, 8, 0, 24);
+    candidate.era = int(candidate.era, 0, 0, 20);
+    candidate.activeLayer = candidate.activeLayer === 'cavern' ? 'cavern' : 'surface';
+    candidate.powerPriority = candidate.powerPriority === 'formation' ? 'formation' : 'industry';
+
+    // 清洗主角核心数值防 NaN/Infinity 污染
+    const p = candidate.player;
+    p.name = str(p.name, '林玄机', 16);
+    p.x = num(p.x, 44 * TILE_SIZE + 16, -1e6, 1e6);
+    p.y = num(p.y, 44 * TILE_SIZE + 16, -1e6, 1e6);
+    p.maxHp = num(p.maxHp, 100, 10, 1e7);
+    p.hp = num(p.hp, p.maxHp, 1, p.maxHp);
+    p.maxQi = num(p.maxQi, 100, 10, 1e7);
+    p.qi = num(p.qi, p.maxQi, 0, p.maxQi);
+    p.hunger = num(p.hunger, 100, 0, 100);
+    p.sanity = num(p.sanity, 100, 0, 100);
+    p.realm = int(p.realm, 0, 0, 30);
+    p.cult = num(p.cult, 0, 0, 1e12);
+
+    // 清洗库存（屏蔽原型链键与非严格正整数值：拒绝 true / "2" / 1.5 / [2] / NaN / Infinity / 负值）
+    const cleanInv = {};
+    if (candidate.inv && typeof candidate.inv === 'object' && !Array.isArray(candidate.inv)) {
+      for (const [k, v] of Object.entries(candidate.inv)) {
+        if (BAD_KEYS.has(k) || typeof k !== 'string' || k.length > 48) continue;
+        if (typeof v === 'number' && Number.isInteger(v) && v > 0) {
+          cleanInv[k] = Math.min(1e9, v);
+        }
+      }
+    }
+    candidate.inv = cleanInv;
+
+    // 清洗编年史（上限 80 条，强制日期数字规范化）
+    if (Array.isArray(candidate.sectChronicle)) {
+      candidate.sectChronicle = candidate.sectChronicle
+        .filter(e => e && typeof e === 'object')
+        .slice(0, 80)
+        .map(e => ({
+          ...e,
+          year: int(e.year, candidate.year, 1, 99999),
+          day: int(e.day, candidate.day, 1, 999999),
+          season: str(e.season, '', 16),
+          tag: str(e.tag, '', 32),
+          category: str(e.category, '', 32),
+          icon: str(e.icon, '', 6),
+          title: str(e.title, '', 64),
+          text: str(e.text, '', 260),
+          cause: str(e.cause, '', 48),
+          outcome: str(e.outcome, '', 48),
+          actors: Array.isArray(e.actors) ? e.actors.slice(0, 6).map(a => str(a, '', 24)).filter(Boolean) : [],
+        }));
+    } else {
+      candidate.sectChronicle = [];
+    }
+
+    // 清洗署名传奇杰作（上限 36 件）
+    if (Array.isArray(candidate.sectMasterworks)) {
+      candidate.sectMasterworks = candidate.sectMasterworks
+        .filter(mw => mw && typeof mw === 'object')
+        .slice(0, 36)
+        .map((mw, idx) => ({
+          ...mw,
+          id: str(mw.id, `mw_${idx + 1}`, 48),
+          name: str(mw.name || mw.baseName, '宗门杰作', 64),
+          baseName: str(mw.baseName, '宗门杰作', 48),
+          icon: str(mw.icon, '✨', 6),
+          itemId: typeof mw.itemId === 'string' && Object.hasOwn(ITEMS, mw.itemId) ? mw.itemId : '',
+          year: int(mw.year, candidate.year, 1, 99999),
+          day: int(mw.day, candidate.day, 1, 999999),
+          friendshipAtCreation: int(mw.friendshipAtCreation, 60, 0, 100),
+          story: str(mw.story, '', 300),
+          effectDesc: str(mw.effectDesc, '', 140),
+          creators: Array.isArray(mw.creators)
+            ? mw.creators.slice(0, 4).filter(c => c && typeof c === 'object').map(c => ({
+                id: c.id ?? '',
+                name: str(c.name, '门人', 24),
+                role: str(c.role, 'worker', 16),
+                traitName: str(c.traitName, '门人', 24),
+              }))
+            : [],
+        }));
+    } else {
+      candidate.sectMasterworks = [];
+    }
+
+    // 清洗自定义蓝图（统一复用 Blueprints.sanitizeCustomBlueprints，严守 UTF-8 ≤ 120,000 字节与 24×24/576 格硬限）
+    if (typeof Blueprints.sanitizeCustomBlueprints === 'function') {
+      candidate.customBlueprints = Blueprints.sanitizeCustomBlueprints(candidate.customBlueprints);
+    } else {
+      const cleanBps = [];
+      const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+      const utf8Bytes = (s) => (encoder ? encoder.encode(s).length : unescape(encodeURIComponent(s)).length);
+      if (Array.isArray(candidate.customBlueprints)) {
+        let totalBytes = 2;
+        for (const rawBp of candidate.customBlueprints.slice(0, 24)) {
+          if (!rawBp || typeof rawBp !== 'object' || !Array.isArray(rawBp.items)) continue;
+          const safeItems = [];
+          const seen = new Set();
+          let maxX = 0, maxY = 0;
+          for (const it of rawBp.items.slice(0, 576)) {
+            if (!it || typeof it !== 'object' || typeof it.id !== 'string' || !Object.hasOwn(BUILDINGS, it.id)) continue;
+            const bdef = BUILDINGS[it.id];
+            if (!bdef || bdef.hostileOnly || bdef.unique) continue;
+            const dx = int(it.dx, -1, 0, 23);
+            const dy = int(it.dy, -1, 0, 23);
+            if (dx < 0 || dy < 0) continue;
+            const k = `${dx},${dy}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            if (dx > maxX) maxX = dx;
+            if (dy > maxY) maxY = dy;
+            safeItems.push({
+              dx, dy, id: it.id,
+              dir: (((int(it.dir, 1, -8, 8)) % 4) + 4) % 4,
+              ...(it.id === 'assembler' ? { recipeIdx: int(it.recipeIdx, 0, 0, 32) } : {}),
+            });
+          }
+          if (safeItems.length === 0) continue;
+          const cost = typeof Blueprints.computeBlueprintCost === 'function'
+            ? Blueprints.computeBlueprintCost(safeItems)
+            : {};
+          const bp = {
+            id: str(rawBp.id, `bp_${cleanBps.length + 1}`, 48),
+            name: str(rawBp.name, '自定义产线', 24),
+            icon: str(rawBp.icon, '📐', 4),
+            width: Math.min(24, maxX + 1),
+            height: Math.min(24, maxY + 1),
+            rotation: (((int(rawBp.rotation, 0, -8, 8)) % 4) + 4) % 4,
+            items: safeItems,
+            totalCost: cost,
+            createdAt: int(rawBp.createdAt, Date.now(), 0, 9e15),
+          };
+          const bLen = utf8Bytes(JSON.stringify(bp)) + (cleanBps.length > 0 ? 1 : 0);
+          if (totalBytes + bLen > 120000) break;
+          totalBytes += bLen;
+          cleanBps.push(bp);
+        }
+      }
+      candidate.customBlueprints = cleanBps;
+    }
+
+    // 清洗在途物流无人机（删除 64 条硬截断，完整保留 carryIndustrial 并统一委托 Factory.sanitizeLogisticsDrones）
+    if (typeof Factory.sanitizeLogisticsDrones === 'function') {
+      candidate.logisticsDrones = Factory.sanitizeLogisticsDrones(candidate.logisticsDrones);
+    } else if (Array.isArray(candidate.logisticsDrones)) {
+      candidate.logisticsDrones = candidate.logisticsDrones
+        .filter(d => d && typeof d === 'object')
+        .slice(0, 512)
+        .map(d => ({
+          hubKey: str(d.hubKey, '', 32),
+          carryItem: typeof d.carryItem === 'string' && Object.hasOwn(ITEMS, d.carryItem) ? d.carryItem : null,
+          carryCount: int(d.carryCount, 1, 0, 999),
+          carryIndustrial: !!d.carryIndustrial,
+          deliveryId: str(d.deliveryId, '', 64),
+          x: num(d.x, p.x, -1e6, 1e6),
+          y: num(d.y, p.y, -1e6, 1e6),
+        }));
+    } else {
+      candidate.logisticsDrones = [];
+    }
+
+    if (Array.isArray(candidate._settledDroneDeliveries)) {
+      candidate._settledDroneDeliveries = candidate._settledDroneDeliveries
+        .filter(id => typeof id === 'string' && id.length > 0 && id.length <= 64)
+        .slice(-256);
+    } else {
+      candidate._settledDroneDeliveries = [];
+    }
+
+    if (Array.isArray(candidate.disciples)) {
+      candidate.disciples = candidate.disciples.filter(d => d && typeof d === 'object').slice(0, 120);
+    }
+    if (Array.isArray(candidate.beasts)) {
+      candidate.beasts = candidate.beasts.filter(b => b && typeof b === 'object').slice(0, 80);
+    }
+    if (Array.isArray(candidate.settlements)) {
+      candidate.settlements = candidate.settlements.filter(s => s && typeof s === 'object').slice(0, 32);
+    }
+
+    return { ok: true, data: candidate };
+  }
+
+  _captureRuntimeRollbackSnapshot() {
+    const SKIP_KEYS = new Set([
+      'canvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui',
+      'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
+      '_inFlightSaveAborts', '_saveSessionId', '_slotCommittedSession',
+      '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
+    ]);
+    const props = {};
+    for (const key of Object.keys(this)) {
+      if (SKIP_KEYS.has(key)) continue;
+      const val = this[key];
+      if (key === 'worlds' && val && typeof val === 'object') {
+        props[key] = { ...val };
+      } else if (key === 'enemies' && val && typeof val === 'object') {
+        props[key] = {
+          surface: Array.isArray(val.surface) ? [...val.surface] : [],
+          cavern: Array.isArray(val.cavern) ? [...val.cavern] : [],
+          siege: Array.isArray(val.siege) ? [...val.siege] : [],
+        };
+      } else if (val instanceof Set) {
+        props[key] = new Set(val);
+      } else if (Array.isArray(val)) {
+        props[key] = [...val];
+      } else if (val && typeof val === 'object' && (
+        key === 'player' || key === 'inv' || key === 'stats' || key === 'camera' ||
+        key === 'preSiegePos' || key === 'surfacePos' || key === 'power' ||
+        key === 'allyDebts' || key === '_allyDeployedWaves' || key === 'bossesDefeated' ||
+        key === 'factionUpgrades' || key === 'equipAffixes' || key === 'festivalClaimed' ||
+        key === 'festivalWishClaimed' || key === 'bestiaryKills' || key === 'tutorialProgress' ||
+        key === 'ngPlus' || key === 'bloodMoonWave' || key === 'marketMults' || key === 'a11y'
+      )) {
+        try { props[key] = JSON.parse(JSON.stringify(val)); } catch (_) { props[key] = { ...val }; }
+      } else if (val && typeof val === 'object' && (
+        key === 'sectFormation' || key === 'sectKinship' || key === 'factionMatrix' ||
+        key === 'factoryAnalytics' || key === 'cosmos'
+      )) {
+        try { props[key] = JSON.parse(JSON.stringify(val)); } catch (_) { props[key] = val; }
+      } else {
+        props[key] = val;
+      }
+    }
+    const domHidden = {};
+    const domIds = [
+      'titleOverlay', 'topLeftHud', 'topRightHud', 'vitalBars', 'bottomHud',
+      'siegeRibbon', 'cavernRibbon', 'fishingMiniWidget', 'caravanBanner', 'festivalBanner',
+    ];
+    if (typeof document !== 'undefined') {
+      for (const id of domIds) {
+        const el = document.getElementById(id);
+        if (el) domHidden[id] = el.classList.contains('hidden');
+      }
+    }
+    let prevA11yRaw = null;
+    try { prevA11yRaw = localStorage.getItem('lingshu_a11y'); } catch (_) {}
+    return {
+      props,
+      bodyClassName: typeof document !== 'undefined' ? document.body.className : '',
+      docElFontScale: typeof document !== 'undefined' ? document.documentElement?.dataset?.fontScale : undefined,
+      docElFontSize: typeof document !== 'undefined' ? (document.documentElement?.style?.fontSize ?? '') : '',
+      prevA11yRaw,
+      didCommitA11yStorage: false,
+      domHidden,
+      uiLogBuffer: Array.isArray(this.ui?._logBuffer) ? [...this.ui._logBuffer] : [],
+      uiDiscipleReplies: this.ui?.discipleReplies ? { ...this.ui.discipleReplies } : {},
+    };
+  }
+
+  _restoreRuntimeRollbackSnapshot(snap) {
+    if (!snap || !snap.props) return;
+    const SKIP_KEYS = new Set([
+      'canvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui',
+      'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
+      '_inFlightSaveAborts', '_saveSessionId', '_slotCommittedSession',
+      '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
+    ]);
+    // 清理失败期间可能挂载到 this 上的多余临时键
+    for (const key of Object.keys(this)) {
+      if (SKIP_KEYS.has(key)) continue;
+      if (!Object.hasOwn(snap.props, key)) delete this[key];
+    }
+    for (const [key, val] of Object.entries(snap.props)) {
+      this[key] = val;
+    }
+    if (this.ui) {
+      this.ui._logBuffer = Array.isArray(snap.uiLogBuffer) ? [...snap.uiLogBuffer] : [];
+      this.ui.discipleReplies = snap.uiDiscipleReplies ? { ...snap.uiDiscipleReplies } : {};
+    }
+    // P0-14：仅当 _applySaveData 确实执行过 lingshu_a11y 写盘时才回滚 localStorage，确保所有失败回滚路径对 lingshu_a11y 写盘调用严格为 0 次！
+    if (snap.didCommitA11yStorage === true) {
       try {
-        localStorage.setItem('lingshu_save_autosave', JSON.stringify(data));
+        if (typeof snap.prevA11yRaw === 'string') {
+          localStorage.setItem('lingshu_a11y', snap.prevA11yRaw);
+        } else {
+          localStorage.removeItem('lingshu_a11y');
+        }
       } catch (_) {}
-      this._applySaveData(data, '导入存档');
+    }
+    if (typeof document !== 'undefined') {
+      document.body.className = snap.bodyClassName || '';
+      if (document.documentElement) {
+        if (snap.docElFontScale === undefined) delete document.documentElement.dataset.fontScale;
+        else document.documentElement.dataset.fontScale = snap.docElFontScale;
+        document.documentElement.style.fontSize = snap.docElFontSize ?? '';
+      }
+      for (const [id, isHidden] of Object.entries(snap.domHidden || {})) {
+        document.getElementById(id)?.classList.toggle('hidden', !!isHidden);
+      }
+    }
+    if (this.running) {
+      try { this.ui?.updateHud?.(); } catch (_) {}
+    }
+  }
+
+  importSaveJson(jsonText) {
+    try {
+      const parsed = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
+      const check = this._validateAndSanitizeSaveData(parsed);
+      if (!check.ok) {
+        this.toast(`存档校验未通过（已保留当前进度）：${check.reason}`, 'warn');
+        return false;
+      }
+      // 完整运行态事务快照：即使处于攻城/秘境/太空战且异常发生在 showGameHud() / applyA11ySettings() / toast() 晚期，仍 100% 完整回滚原图层与活态，且对 lingshu_a11y 严格零写盘！
+      const rollbackSnap = this._captureRuntimeRollbackSnapshot();
+      const isolatedCandidate = JSON.parse(JSON.stringify(check.data));
+      this._pendingA11yCommitRef = rollbackSnap;
+      try {
+        this._applySaveData(isolatedCandidate, '导入存档');
+      } catch (applyErr) {
+        console.error('[LingShu ImportSave Rollback]', applyErr);
+        if (rollbackSnap) {
+          try { this._restoreRuntimeRollbackSnapshot(rollbackSnap); } catch (rbErr) { console.error('[LingShu Rollback Error]', rbErr); }
+        }
+        try { this.toast(`导入存档应用失败（已完整保留当前状态）：${applyErr?.message || '数据不兼容'}`, 'warn'); } catch (_) {}
+        return false;
+      } finally {
+        this._pendingA11yCommitRef = null;
+      }
+      // 仅在校验与水合均成功后，推进 autosave 槽会话围栏（清除旧会话排队与在途请求）并从最新活态重新生成纯净存档写入自动存档
+      this._advanceSaveSession('autosave');
+      try {
+        const cleanPostHydrate = this.buildSavePayload();
+        localStorage.setItem('lingshu_save_autosave', JSON.stringify(cleanPostHydrate));
+      } catch (_) {}
       return true;
     } catch (err) {
-      this.toast(`解析存档 JSON 失败：${err?.message || '文件损坏'}`, 'warn');
+      try { this.toast(`解析存档 JSON 失败（原档未受影响）：${err?.message || '文件损坏'}`, 'warn'); } catch (_) {}
       return false;
     }
   }
 
   async saveGame(slot = 'autosave', opts = {}) {
-    if (!this.running) return;
+    const hasFrozenJson = !!(opts && typeof opts._frozenJson === 'string');
+    const hasFrozenPayload = !!(opts && opts._frozenPayload && typeof opts._frozenPayload === 'object');
+    const hasFrozen = hasFrozenJson || hasFrozenPayload;
+    if (!this.running && !hasFrozen) return;
+    if (!this._pendingSavesBySlot) this._pendingSavesBySlot = new Map();
+    if (!this._inFlightSaveAborts) this._inFlightSaveAborts = new Map();
+    if (!this._slotCommittedSession) this._slotCommittedSession = Object.create(null);
+
+    const saveSessionId = (opts && Number.isFinite(Number(opts._sessionId)))
+      ? Number(opts._sessionId)
+      : (this._saveSessionId || 1);
+    const isStale = () => saveSessionId < (this._slotCommittedSession[slot] || 0);
+    if (isStale()) return;
+
+    // P0-13：单一不可变 JSON 字节流，仅在开写/入队时序列化一次，严禁后续对活态对象二次 JSON.stringify！
+    const serialized = hasFrozenJson
+      ? opts._frozenJson
+      : JSON.stringify(hasFrozenPayload ? opts._frozenPayload : this.buildSavePayload());
+
     if (this._saving) {
-      // 严禁静默丢弃：排入待写队列，当前写入完成后立即补写最新进度（保障 NG+ 轮回与秘境暂存 100% 必达）
-      this._pendingSave = { slot, opts: { ...(opts || {}) } };
+      // 按槽位独立排队（Slot B 绝不覆盖待刷盘的 Slot A），同时丢弃过期会话请求
+      if (isStale()) return;
+      const entry = {
+        slot,
+        opts: { ...(opts || {}) },
+        payloadJson: serialized,
+        sessionId: saveSessionId,
+      };
+      this._pendingSavesBySlot.set(slot, entry);
+      this._pendingSave = entry;
       return;
     }
     this._saving = true;
     try {
-      const payload = this.buildSavePayload();
-      const serialized = JSON.stringify(payload);
+      if (isStale()) return;
       let savedLocal = false;
-      let savedCloud = false;
+      let steamSynced = false;
+      let serverSaved = false;
+      let staleRejected = false;
       try {
-        // 自动滚动备份上一份有效存档，防意外断电/损坏丢档
+        // 自动滚动备份上一份严格合法的存档，畸形主档绝不晋升覆盖有效 _backup
         const primaryKey = `lingshu_save_${slot}`;
         const prevRaw = localStorage.getItem(primaryKey);
         if (prevRaw) {
           try {
             const prevParsed = JSON.parse(prevRaw);
-            if (prevParsed && prevParsed.player && prevParsed.worlds?.surface) {
+            if (this._validateAndSanitizeSaveData(prevParsed).ok) {
               localStorage.setItem(`${primaryKey}_backup`, prevRaw);
             }
           } catch (_) {}
         }
+        if (isStale()) return;
         localStorage.setItem(primaryKey, serialized);
+        this._slotCommittedSession[slot] = Math.max(this._slotCommittedSession[slot] || 0, saveSessionId);
         savedLocal = true;
       } catch (_) {}
-      try {
-        if (typeof window.lingshuDesktop?.cloud?.write === 'function') {
-          const okDesk = await window.lingshuDesktop.cloud.write(`lingshu_${slot}.json`, serialized);
-          if (okDesk) savedCloud = true;
+
+      if (isStale()) return;
+      // P0-C：以有序 HTTP POST /api/save 为唯一权威提交通道；仅将 fetch() 自身置于独立紧致 try/catch，严禁前置异常/SecurityError/SyntaxError/AbortError/HTTP响应触发 steam.cloudWrite 兜底！
+      let networkTransportError = false;
+      let res = null;
+      let fetchOpts = null;
+      const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+      if (abortCtrl) {
+        let aborts = this._inFlightSaveAborts.get(slot);
+        if (!aborts) {
+          aborts = new Set();
+          this._inFlightSaveAborts.set(slot, aborts);
         }
-      } catch (_) {}
+        aborts.add(abortCtrl);
+      }
       try {
-        const res = await fetch('/api/save', {
+        fetchOpts = {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'X-Player-Id': this.getPlayerId(),
           },
-          body: JSON.stringify({ slot, data: payload }),
-        });
-        if (res.ok) savedCloud = true;
-      } catch (_) {}
-      if (!savedLocal && !savedCloud) {
-        this.toast('⚠️ 存档写入失败（本地与云端均未成功），请尽快在设置页导出存档 JSON！', 'warn');
+          body: `{"slot":${JSON.stringify(slot)},"data":${serialized}}`,
+          ...(abortCtrl ? { signal: abortCtrl.signal } : {}),
+        };
+      } catch (prepErr) {
+        console.error('[LingShu Save Request Prep]', prepErr);
+      }
+
+      if (fetchOpts) {
+        try {
+          res = await fetch('/api/save', fetchOpts);
+        } catch (fetchErr) {
+          // 严格限定仅真实网络传输型 TypeError（排除 AbortError / SecurityError / SyntaxError 及一切非 TypeError 异常）才允许走桌面 IPC 兜底
+          const errName = fetchErr?.name || '';
+          const isTransportTypeError =
+            (fetchErr instanceof TypeError || errName === 'TypeError') &&
+            errName !== 'AbortError' &&
+            errName !== 'SecurityError' &&
+            errName !== 'SyntaxError';
+          if (isTransportTypeError && !(abortCtrl?.signal?.aborted)) {
+            networkTransportError = true;
+          }
+        } finally {
+          if (abortCtrl) {
+            this._inFlightSaveAborts.get(slot)?.delete(abortCtrl);
+          }
+        }
+      } else if (abortCtrl) {
+        this._inFlightSaveAborts.get(slot)?.delete(abortCtrl);
+      }
+
+      if (res) {
+        if (isStale()) return;
+        if (res.status === 409) {
+          const body = await res.json().catch(() => null);
+          if (
+            !body ||
+            body.stale === true ||
+            body.error === 'stale_save_rejected' ||
+            body.error === 'equal_stamp_conflict' ||
+            body.error === 'missing_order_metadata'
+          ) {
+            staleRejected = true;
+          }
+        } else if (res.ok) {
+          const body = await res.json().catch(() => null);
+          if (isStale()) return;
+          this._slotCommittedSession[slot] = Math.max(this._slotCommittedSession[slot] || 0, saveSessionId);
+          if (body && typeof body === 'object') {
+            if (body.localSaved) savedLocal = true;
+            if (body.steamSynced === true) steamSynced = true;
+            else if (body.ok !== false && !('steamSynced' in body)) serverSaved = true;
+          } else {
+            serverSaved = true;
+          }
+        }
+      }
+
+      // 仅当 fetch() 本身抛出真实网络传输型 TypeError 时才走桌面 IPC 兜底（0 前置误触发、0 SecurityError/AbortError 误触发、0 HTTP 200/400/409/500 重复写！）
+      if (networkTransportError && !res && !staleRejected && !isStale() && !(abortCtrl?.signal?.aborted)) {
+        try {
+          const deskWrite = window.lingshuDesktop?.steam?.cloudWrite || window.lingshuDesktop?.cloud?.write;
+          if (typeof deskWrite === 'function') {
+            const okDesk = await deskWrite(`lingshu_${slot}.json`, serialized);
+            if (isStale()) return;
+            if (okDesk && typeof okDesk === 'object' && okDesk.stale === true) {
+              staleRejected = true;
+            } else if (okDesk === true || okDesk?.ok === true || okDesk?.steamSynced === true) {
+              this._slotCommittedSession[slot] = Math.max(this._slotCommittedSession[slot] || 0, saveSessionId);
+              steamSynced = true;
+            }
+          }
+        } catch (err) {
+          console.error('[LingShu Desktop Cloud Write]', err);
+        }
+      }
+
+      if (isStale() || staleRejected) return;
+      if (!savedLocal && !steamSynced && !serverSaved) {
+        if (!opts.silent && saveSessionId === this._saveSessionId) {
+          this.toast('⚠️ 存档写入失败（本地与云端均未成功），请尽快在设置页导出存档 JSON！', 'warn');
+        }
         return;
       }
-      if (!opts.auto) this.audio.play('click');
-      const suffix = (!savedCloud && savedLocal) ? '（仅本机缓存，联网后自动同步）' : '';
-      this.toast(opts.auto ? `💾 自动存档完成（第 ${this.day} 日）${suffix}` : `💾 宗门进度已保存！${suffix}`, 'good');
+      if (!opts.silent && saveSessionId === this._saveSessionId) {
+        if (!opts.auto) this.audio.play('click');
+        const suffix = steamSynced
+          ? '（已同步云存档）'
+          : serverSaved
+            ? '（已保存至本机与服务端）'
+            : '（仅本机存档，未同步云端）';
+        this.toast(opts.auto ? `💾 自动存档完成（第 ${this.day} 日）${suffix}` : `💾 宗门进度已保存！${suffix}`, 'good');
+      }
     } finally {
       this._saving = false;
-      if (this._pendingSave && this.running) {
-        const next = this._pendingSave;
+      let next = null;
+      if (this._pendingSavesBySlot instanceof Map && this._pendingSavesBySlot.size > 0) {
+        for (const [qSlot, qEntry] of Array.from(this._pendingSavesBySlot.entries())) {
+          this._pendingSavesBySlot.delete(qSlot);
+          if ((qEntry.sessionId || 0) < (this._slotCommittedSession[qSlot] || 0)) {
+            continue;
+          }
+          next = qEntry;
+          break;
+        }
+        this._pendingSave = this._pendingSavesBySlot.size > 0
+          ? this._pendingSavesBySlot.values().next().value
+          : null;
+      } else {
         this._pendingSave = null;
-        this.saveGame(next.slot, next.opts);
+      }
+      if (next) {
+        this.saveGame(next.slot, {
+          ...(next.opts || {}),
+          _frozenJson: next.payloadJson,
+          _sessionId: next.sessionId,
+        });
       }
     }
   }
 
   async loadGame(slot = 'autosave') {
-    const isValid = (d) => !!(d && d.player && d.worlds?.surface);
-    const getTs = (d) => {
-      const t = Date.parse(d?.meta?.savedAt || '');
-      return Number.isFinite(t) ? t : 0;
-    };
-    let cloudData = null;
+    const isValid = (d) => this._validateAndSanitizeSaveData(d).ok;
+    // P0-D：全量收集全部 3 份独立有效副本（1. HTTP 磁盘/服务端 2. 桌面 Steam 云 3. 浏览器 localStorage+滚动备份），严禁因 HTTP 返回旧主档而跳过读取 Steam 云！
+    let httpData = null;
+    let httpReadError = false;
+    let steamData = null;
     let localData = null;
     let recoveredFromBackup = false;
-    try {
-      const res = await fetch(`/api/load/${slot}`, {
-        headers: { 'X-Player-Id': this.getPlayerId() },
-      });
-      if (res.ok) {
-        const parsed = await res.json();
-        if (isValid(parsed)) cloudData = parsed;
-      }
-    } catch (_) {}
-    if (!cloudData) {
+
+    const readHttp = (async () => {
       try {
-        if (typeof window.lingshuDesktop?.cloud?.read === 'function') {
-          const deskRaw = await window.lingshuDesktop.cloud.read(`lingshu_${slot}.json`);
-          if (deskRaw) {
-            const parsed = typeof deskRaw === 'string' ? JSON.parse(deskRaw) : deskRaw;
-            if (isValid(parsed)) cloudData = parsed;
-          }
+        const res = await fetch(`/api/load/${slot}`, {
+          headers: { 'X-Player-Id': this.getPlayerId() },
+        });
+        if (res.status >= 500) {
+          httpReadError = true;
+        } else if (res.ok) {
+          const parsed = await res.json();
+          if (isValid(parsed)) httpData = parsed;
         }
       } catch (_) {}
-    }
+    })();
+
+    const deskRead = window.lingshuDesktop?.steam?.cloudRead || window.lingshuDesktop?.cloud?.read;
+    const readSteam = (async () => {
+      if (typeof deskRead !== 'function') return;
+      try {
+        const deskRaw = await deskRead(`lingshu_${slot}.json`);
+        if (deskRaw) {
+          const parsed = typeof deskRaw === 'string' ? JSON.parse(deskRaw) : deskRaw;
+          if (isValid(parsed)) steamData = parsed;
+        }
+      } catch (err) {
+        console.error('[LingShu Desktop Cloud Read]', err);
+      }
+    })();
+
     try {
       const raw = localStorage.getItem(`lingshu_save_${slot}`);
       if (raw) {
@@ -2926,56 +3922,144 @@ class LingShuGame {
         if (isValid(parsed)) localData = parsed;
       }
     } catch (_) {}
-    // 主存档损坏或解析失败时，自动回滚至滚动备份槽
-    if (!localData) {
-      try {
-        const bakRaw = localStorage.getItem(`lingshu_save_${slot}_backup`);
-        if (bakRaw) {
-          const parsed = JSON.parse(bakRaw);
-          if (isValid(parsed)) {
-            localData = parsed;
-            recoveredFromBackup = true;
-          }
+    // 主存档损坏/缺失，或滚动备份槽存在更晚顺序戳的有效存档时，使用更新的合法备份
+    try {
+      const bakRaw = localStorage.getItem(`lingshu_save_${slot}_backup`);
+      if (bakRaw) {
+        const parsed = JSON.parse(bakRaw);
+        if (isValid(parsed) && (!localData || this._compareSaveOrder(parsed, localData) > 0)) {
+          localData = parsed;
+          recoveredFromBackup = true;
         }
-      } catch (_) {}
-    }
-
-    let data = null;
-    let localNewer = false;
-    if (cloudData && localData) {
-      if (getTs(localData) > getTs(cloudData)) {
-        data = localData;
-        localNewer = true;
-      } else {
-        data = cloudData;
       }
-    } else {
-      data = localData || cloudData;
-      localNewer = !!localData && !cloudData;
+    } catch (_) {}
+
+    await Promise.all([readHttp, readSteam]);
+
+    // 使用各副本原始 (savedAt, saveRev) 跨三端全量择新（同戳保持 steam/http/local 确定性优先级）
+    const candidates = [];
+    if (steamData) candidates.push({ source: 'steam', data: steamData, fromBackup: false });
+    if (httpData) candidates.push({ source: 'http', data: httpData, fromBackup: false });
+    if (localData) candidates.push({ source: 'local', data: localData, fromBackup: recoveredFromBackup });
+
+    let winner = null;
+    for (const cand of candidates) {
+      if (!winner || this._compareSaveOrder(cand.data, winner.data) > 0) {
+        winner = cand;
+      }
     }
 
-    if (!data) {
+    if (!winner) {
       this.toast('未找到有效存档文件！', 'warn');
       return;
     }
-    if (localNewer) {
-      // 断线期间本地产生的新进度优先载入，并静默补传回云端
-      try {
-        fetch('/api/save', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Player-Id': this.getPlayerId() },
-          body: JSON.stringify({ slot, data }),
-        }).catch(() => {});
-      } catch (_) {}
+    const data = winner.data;
+    // 先严格校验胜出存档合法性，再套用完整运行态事务回滚边界水合与同步（严禁失败毁攻城态或上传非法档！）
+    const check = this._validateAndSanitizeSaveData(data);
+    if (!check.ok) {
+      this.toast(`读取存档失败（存档结构受损）：${check.reason}`, 'warn');
+      return false;
     }
-    this._applySaveData(data, recoveredFromBackup ? '从自动备份恢复' : '读取存档');
+    const prevSettledCount = Array.isArray(data._settledDroneDeliveries) ? data._settledDroneDeliveries.length : 0;
+    const rollbackSnap = this._captureRuntimeRollbackSnapshot();
+    const isolatedCandidate = JSON.parse(JSON.stringify(check.data));
+    this._pendingA11yCommitRef = rollbackSnap;
+    try {
+      this._applySaveData(isolatedCandidate, winner.fromBackup ? '从自动备份恢复' : '读取存档');
+    } catch (applyErr) {
+      console.error('[LingShu LoadGame Rollback]', applyErr);
+      if (rollbackSnap) {
+        try { this._restoreRuntimeRollbackSnapshot(rollbackSnap); } catch (rbErr) { console.error('[LingShu LoadGame Rollback Error]', rbErr); }
+      }
+      try { this.toast(`读取存档应用失败（已完整保留当前状态）：${applyErr?.message || '数据不兼容'}`, 'warn'); } catch (_) {}
+      return false;
+    } finally {
+      this._pendingA11yCommitRef = null;
+    }
+    this._advanceSaveSession(slot);
+
+    // 仅当任一副本严格落后于已水合的胜出者时才回写追平，且优先保留胜出者原始有效顺序戳与进度（严禁给落后副本刷戳覆盖更新云档！）
+    const localLagging = !localData || this._compareSaveOrder(data, localData) > 0 || (winner.source === 'local' && winner.fromBackup);
+    const httpLagging = !httpReadError && (!httpData || this._compareSaveOrder(data, httpData) > 0);
+    const steamLagging = typeof deskRead === 'function' && (!steamData || this._compareSaveOrder(data, steamData) > 0);
+
+    if (localLagging || httpLagging || steamLagging) {
+      const dronesSettledDuringHydrate =
+        Array.isArray(data.logisticsDrones) &&
+        data.logisticsDrones.length > 0 &&
+        (this._settledDroneDeliveries?.size || 0) > prevSettledCount;
+      const syncJson = dronesSettledDuringHydrate
+        ? JSON.stringify(this.buildSavePayload())
+        : JSON.stringify(data);
+      if (httpLagging || steamLagging) {
+        // 经统一有序保存通道追平服务端/磁盘/本地（保留胜出者进度与有效顺序戳，409 静默处理）
+        try {
+          this.saveGame(slot, { auto: true, silent: true, _frozenJson: syncJson }).catch(() => {});
+        } catch (_) {}
+      } else if (localLagging) {
+        // 仅本地浏览器副本落后（磁盘与 Steam 云均已是最新胜出者）：直接静默追平 localStorage，0 次多余网络/IPC 写！
+        try {
+          const primaryKey = `lingshu_save_${slot}`;
+          const prevRaw = localStorage.getItem(primaryKey);
+          if (prevRaw) {
+            try {
+              const prevParsed = JSON.parse(prevRaw);
+              if (this._validateAndSanitizeSaveData(prevParsed).ok) {
+                localStorage.setItem(`${primaryKey}_backup`, prevRaw);
+              }
+            } catch (_) {}
+          }
+          localStorage.setItem(primaryKey, syncJson);
+        } catch (_) {}
+      }
+    }
+    return true;
   }
 
   _applySaveData(data, actionLabel = '读取存档') {
-    if (isSpaceBattleActive(this)) endSpaceBattle(this, false);
-    if (Realm?.isSecretRealmActive?.(this)) Realm.extractSecretRealm?.(this, false);
+    // 暂存旧太空战/秘境引用，待新档完整水合与 showGameHud() 均无异常后再安全卸载，确保失败回滚 100% 不毁现场！
+    const prevSpaceBattle = isSpaceBattleActive(this) ? this.spaceBattle : null;
+    const prevSecretRealm = Realm?.isSecretRealmActive?.(this) ? this.secretRealm : null;
+    this.spaceBattle = null;
+    this.secretRealm = null;
     document.body.classList.remove('secret-realm-active');
+    this.ui?.closeModal?.();
+    if (this.ui) {
+      this.ui._logBuffer = [];
+      this.ui.discipleReplies = {};
+    }
+    try { Portraits.stopAllShowcasePortraits?.(); } catch (_) {}
+
+    // P0-13 & P1-06：彻底清零全部跨槽可变运行态、瞬态战斗窗与旧外交时间戳，防止上一存档残留污染新档
     this.previewGame = null;
+    this.sectFormation = null;
+    this.sectKinship = null;
+    this.sectMasterworks = [];
+    this.customBlueprints = [];
+    this.factoryAnalytics = null;
+    try { Factory.resetFactoryAnalytics?.(this); } catch (err) { console.error('[LingShu ResetAnalytics]', err); }
+    try { Entities.resetTransientCombatState?.(this); } catch (err) { console.error('[LingShu ResetCombat]', err); }
+    try { Strategy.resetLegacyDiplomacyState?.(this); } catch (err) { console.error('[LingShu ResetLegacyDiplo]', err); }
+    this._lastLivingWorldDiploDay = null;
+    this._lastRaidDay = null;
+    this.sectMemories = [];
+    this.logisticsDrones = [];
+    this.activeBlueprint = null;
+    this.blueprintCaptureBox = null;
+    this.buildSelection = null;
+    this.boxSelect = null;
+    this.factionMatrix = null;
+    this.allyDebts = {};
+    this.factionEnvoy = null;
+    this.activeEnvoy = null;
+    this._factionDiploMeta = null;
+    this._allyDeployedWaves = (data._allyDeployedWaves && typeof data._allyDeployedWaves === 'object') ? { ...data._allyDeployedWaves } : {};
+    this._settledDroneDeliveries = Array.isArray(data._settledDroneDeliveries)
+      ? new Set(data._settledDroneDeliveries.filter(x => typeof x === 'string' && x.length > 0 && x.length <= 64).slice(-256))
+      : new Set();
+    this._lastBossPhase = 1;
+    try { this.audio?.setBossPhase?.(1); } catch (_) {}
+
     this.sectName = data.sectName || '太初天工宗';
     this.year = data.year || 1; this.day = data.day || 1; this.seasonIdx = data.seasonIdx || 0;
     this._lastAutoSaveDay = this.day;
@@ -2989,8 +4073,9 @@ class LingShuGame {
     this._afterimagesDecayedByLoop = true;
     this.logisticsDrones = [];
     this.factoryThroughput = { itemsPerMin: 0, activeMachines: 0, droneCount: 0 };
-    this.inv = data.inv || {}; this.ownedEquip = data.ownedEquip || ['wood_sword', 'cloth_robe'];
-    this.backpackSlots = Array.isArray(data.backpackSlots) ? data.backpackSlots : null;
+    this.inv = (data.inv && typeof data.inv === 'object' && !Array.isArray(data.inv)) ? { ...data.inv } : {};
+    this.ownedEquip = Array.isArray(data.ownedEquip) ? [...data.ownedEquip] : ['wood_sword', 'cloth_robe'];
+    this.backpackSlots = Array.isArray(data.backpackSlots) ? JSON.parse(JSON.stringify(data.backpackSlots)) : null;
     this.unlockedTechs = data.unlockedTechs || []; this.activePolicies = data.activePolicies || [];
     this.completedQuests = data.completedQuests || []; this.questProgress = {};
     this.stats = {
@@ -3023,14 +4108,18 @@ class LingShuGame {
     this.settlements = data.settlements || JSON.parse(JSON.stringify(INITIAL_SETTLEMENTS));
     this.cosmos = data.cosmos || null;
     ensureCosmicState(this);
-    this.player = { beastSkillCd: 0, daoPoints: 1, daoSkills: [], ...data.player, stealth: false, seatedAtPalace: false, hitFlash: 0, actionAnim: null };
+    const safePlayerClone = (data.player && typeof data.player === 'object')
+      ? JSON.parse(JSON.stringify(data.player))
+      : {};
+    this.player = { beastSkillCd: 0, daoPoints: 1, daoSkills: [], ...safePlayerClone, stealth: false, seatedAtPalace: false, hitFlash: 0, actionAnim: null };
+    // 对新水合的主角与全局战斗瞬态执行一次彻底归零（随后再恢复存档中持久化的超频/共鸣态），彻底杜绝跨槽连招/冷却残留
+    try { Entities.resetTransientCombatState?.(this); } catch (err) { console.error('[LingShu Save ResetCombat]', err); }
     this.screenShake = 0;
     this.damageVignette = 0;
     this.hitstopTimer = 0;
     this.bossesDefeated = { ...(data.bossesDefeated || {}) };
     this.factionUpgrades = { ...(data.factionUpgrades || {}) };
     this.dailyCommissions = data.dailyCommissions || null;
-    this._escortContract = data.escortContract || data._escortContract || null;
     this.equipAffixes = { ...(data.equipAffixes || {}) };
     this.festivalClaimed = (data.festivalClaimed && typeof data.festivalClaimed === 'object' && !Array.isArray(data.festivalClaimed))
       ? { ...data.festivalClaimed } : {};
@@ -3039,27 +4128,58 @@ class LingShuGame {
     this.festivalBlessingDay = data.festivalBlessingDay || 0;
     this.festivalReforgeLuck = data.festivalReforgeLuck || 0;
     this.sectChronicle = Array.isArray(data.sectChronicle) ? [...data.sectChronicle] : [];
+    this.powerPriority = data.powerPriority === 'formation' ? 'formation' : 'industry';
+    this.factionMatrix = (data.factionMatrix && typeof data.factionMatrix === 'object')
+      ? JSON.parse(JSON.stringify(data.factionMatrix)) : null;
+    this.allyDebts = (data.allyDebts && typeof data.allyDebts === 'object') ? { ...data.allyDebts } : {};
+    this.factionEnvoy = (data.factionEnvoy && typeof data.factionEnvoy === 'object')
+      ? { ...data.factionEnvoy }
+      : ((data.activeEnvoy && typeof data.activeEnvoy === 'object') ? { ...data.activeEnvoy } : null);
+    this.activeEnvoy = this.factionEnvoy;
+    this._factionDiploMeta = (data._factionDiploMeta && typeof data._factionDiploMeta === 'object') ? { ...data._factionDiploMeta } : null;
+    this.sectKinship = (data.sectKinship && typeof data.sectKinship === 'object')
+      ? JSON.parse(JSON.stringify(data.sectKinship)) : null;
+    this.sectMasterworks = Array.isArray(data.sectMasterworks) ? [...data.sectMasterworks] : [];
+    this.customBlueprints = Array.isArray(data.customBlueprints) ? [...data.customBlueprints] : [];
+    this.factoryAnalytics = null;
+    this.activeBlueprint = null;
+    this.blueprintCaptureBox = null;
     this.bestiaryKills = (data.bestiaryKills && typeof data.bestiaryKills === 'object') ? { ...data.bestiaryKills } : {};
     this.loadoutPresets = Array.isArray(data.loadoutPresets) && data.loadoutPresets.length >= 3
       ? data.loadoutPresets.slice(0, 3) : [null, null, null];
     this.favoriteRecipes = Array.isArray(data.favoriteRecipes) ? [...data.favoriteRecipes] : [];
     this.realmBestDepth = Number.isFinite(Number(data.realmBestDepth)) ? Number(data.realmBestDepth) : 0;
+    // P0-14：无障碍设置写盘与 DOM 修改推迟到 showGameHud() 成功提交之后，确保失败导入/读档零写盘！
+    let pendingA11y = null;
     if (data.a11y && typeof data.a11y === 'object') {
-      this.a11y = {
+      pendingA11y = {
         reducedFlash: !!data.a11y.reducedFlash,
         noScreenShake: !!data.a11y.noScreenShake,
         lowFx: !!data.a11y.lowFx,
         fontScale: [100, 110, 120].includes(Number(data.a11y.fontScale)) ? Number(data.a11y.fontScale) : 100,
       };
-      try { localStorage.setItem('lingshu_a11y', JSON.stringify(this.a11y)); } catch (_) {}
     }
-    this.applyA11ySettings();
     this.overclockTimer = Math.max(0, Number.isFinite(Number(data.overclockTimer)) ? Number(data.overclockTimer) : 0);
     this.overclockCooldown = Math.max(0, Number.isFinite(Number(data.overclockCooldown)) ? Number(data.overclockCooldown) : 0);
     this.overclockHeatTimer = Math.max(0, Number.isFinite(Number(data.overclockHeatTimer)) ? Number(data.overclockHeatTimer) : 0);
     this.visitingCaravan = data.visitingCaravan || null;
-    this._cosmicTradeTreaty = data._cosmicTradeTreaty || null;
-    this._nextCaravanDay = Number.isFinite(Number(data._nextCaravanDay)) ? Number(data._nextCaravanDay) : 0;
+    try {
+      if (typeof Strategy.hydrateLegacyDiplomacyState === 'function') {
+        Strategy.hydrateLegacyDiplomacyState(this, data);
+      } else {
+        const ld = data.legacyDiplomacy;
+        const rawDiploDay = ld?.lastLivingWorldDiploDay ?? ld?._lastLivingWorldDiploDay ?? data._lastLivingWorldDiploDay;
+        const rawRaidDay = ld?.lastRaidDay ?? ld?._lastRaidDay ?? data._lastRaidDay;
+        this._lastLivingWorldDiploDay = Number.isFinite(Number(rawDiploDay)) ? Number(rawDiploDay) : null;
+        this._lastRaidDay = Number.isFinite(Number(rawRaidDay)) ? Number(rawRaidDay) : null;
+        this._cosmicTradeTreaty = data._cosmicTradeTreaty || null;
+        this._nextCaravanDay = Number.isFinite(Number(data._nextCaravanDay)) ? Number(data._nextCaravanDay) : null;
+        this.sectMemories = Array.isArray(data.sectMemories) ? JSON.parse(JSON.stringify(data.sectMemories)).slice(-30) : [];
+      }
+    } catch (err) {
+      console.error('[LingShu Save LegacyDiplomacy]', err);
+    }
+    this._escortContract = data.escortContract || data._escortContract || null;
     this._oathResonanceReady = !!data._oathResonanceReady;
     this._oathResonanceTimer = Math.max(0, Number.isFinite(Number(data._oathResonanceTimer)) ? Number(data._oathResonanceTimer) : 0);
     this._oathResonanceNames = Array.isArray(data._oathResonanceNames) ? [...data._oathResonanceNames] : [];
@@ -3080,7 +4200,6 @@ class LingShuGame {
     this._lastSimLayer = 'surface';
     this.skyLanterns = [];
     this._forcedFestival = null;
-    this._announcedFestivalKey = null;
     this._lastWeatherAmbience = null;
     this._lastAudioMood = null;
     document.getElementById('fishingMiniWidget')?.classList.add('hidden');
@@ -3094,7 +4213,7 @@ class LingShuGame {
       cavern: hydrate(data.worlds.cavern, createCavernWorld(8088)),
       siege: null,
     };
-    try { generateWorldLandmarks(this.worlds.surface); } catch (_) {}
+    try { generateWorldLandmarks(this.worlds.surface); } catch (err) { console.error('[LingShu Save Landmarks]', err); }
     const sx = (this.worlds.surface.spawnX || 44) * TILE_SIZE + 16;
     const sy = (this.worlds.surface.spawnY || 44) * TILE_SIZE + 16;
     this.merchants = (Array.isArray(data.merchants) && data.merchants.length > 0)
@@ -3106,10 +4225,30 @@ class LingShuGame {
       siege: [],
     };
     if (typeof Entities.ensureUniqueBosses === 'function') {
-      try { Entities.ensureUniqueBosses(this); } catch (_) {}
+      try { Entities.ensureUniqueBosses(this); } catch (err) { console.error('[LingShu Save Bosses]', err); }
     }
     if (typeof Entities.syncUidCounter === 'function') {
-      try { Entities.syncUidCounter(this); } catch (_) {}
+      try { Entities.syncUidCounter(this); } catch (err) { console.error('[LingShu Save UID]', err); }
+    }
+    try { Factions.initFactionDiplomacy?.(this); } catch (err) { console.error('[LingShu Save Diplomacy]', err); }
+    try { Kinship.ensureKinshipState?.(this); } catch (err) { console.error('[LingShu Save Kinship]', err); }
+    try {
+      if (data.sectFormation && typeof Formation.hydrateSectFormation === 'function') {
+        Formation.hydrateSectFormation(this, data.sectFormation);
+      } else {
+        Formation.ensureSectFormation?.(this);
+      }
+      Factory.updatePowerGrid?.(this);
+      Formation.evaluateSectFormation?.(this, true);
+    } catch (err) {
+      console.error('[LingShu Save Formation]', err);
+    }
+    try {
+      if (typeof Factory.hydrateLogisticsDrones === 'function') {
+        Factory.hydrateLogisticsDrones(this, data.logisticsDrones);
+      }
+    } catch (err) {
+      console.error('[LingShu Save Drones]', err);
     }
     this.projectiles = []; this.effects = []; this.particles = []; this.floats = [];
     this.surfacePos = (data.surfacePos && Number.isFinite(data.surfacePos.x) && Number.isFinite(data.surfacePos.y))
@@ -3124,10 +4263,33 @@ class LingShuGame {
     this.running = true;
     this.audio.startBgm();
     this.ui.showGameHud();
-    if (data.realmSnap && typeof Realm?.restoreSecretRealm === 'function') {
-      try { Realm.restoreSecretRealm(this, data.realmSnap); } catch (_) {}
+    if (pendingA11y) {
+      this.a11y = pendingA11y;
     }
+    this.applyA11ySettings();
     this.toast(`↺ 已成功${actionLabel}：【${this.sectName}】第 ${this.day} 日！`, 'good');
+    // 仅在 showGameHud / applyA11ySettings / toast 均无异常完成后，再卸载旧叠加层并在最终收尾落盘 lingshu_a11y（彻底杜绝失败导入/读档写盘！）
+    if (prevSpaceBattle) {
+      try {
+        endSpaceBattle({ spaceBattle: prevSpaceBattle, audio: this.audio }, false);
+      } catch (err) {
+        console.error('[LingShu Cleanup SpaceBattle]', err);
+      }
+    }
+    if (prevSecretRealm) {
+      try { prevSecretRealm.active = false; } catch (_) {}
+      document.body.classList.remove('secret-realm-active');
+    }
+    if (data.realmSnap && typeof Realm?.restoreSecretRealm === 'function') {
+      try { Realm.restoreSecretRealm(this, data.realmSnap); } catch (err) { console.error('[LingShu RestoreRealm]', err); }
+    }
+    this._observeSaveMetaStamp(data);
+    if (pendingA11y) {
+      try {
+        localStorage.setItem('lingshu_a11y', JSON.stringify(this.a11y));
+        if (this._pendingA11yCommitRef) this._pendingA11yCommitRef.didCommitA11yStorage = true;
+      } catch (_) {}
+    }
   }
 
   // ===== 基础手柄轮询支持（左摇杆移动 + A交互/攻击 + B冲刺 + X菜单 + Y绝技/超频 + LB/RB切格 + Start暂停） =====
@@ -3415,9 +4577,11 @@ class LingShuGame {
         }
 
         updateDisciples(this, simDt);
+        try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
         updateBeasts(this, simDt);
         updateCombatAndEnemies(this, simDt);
         updateFactory(this, simDt);
+        try { Formation.updateSectFormation?.(this, simDt); } catch (_) {}
         updateWorldTimeAndEconomy(this, simDt);
         evaluateUltimateQuest(this);
 
@@ -3485,24 +4649,44 @@ class LingShuGame {
             this.audio.setWeatherAmbience(ambId);
           }
         }
-        // 动态语境自适应古风配乐切换（昼/夜/佳节/矿洞/战斗/攻城）
+        // 动态语境自适应古风配乐切换（昼/夜/佳节/矿洞/战斗/Boss三阶段/攻城Boss三阶段）
         if (typeof this.audio?.setMood === 'function') {
           let mood = 'day';
+          let landBossPhase = 1;
+          const curEn = this.getCurrentEnemies();
           if (this.activeLayer === 'siege') {
             mood = 'siege';
-          } else if (this.isBloodMoon) {
-            mood = 'combat';
+            const siegeBoss = curEn.find(e => e && e.hp > 0 && e.isBoss);
+            if (siegeBoss) {
+              const hpRatio = (Number(siegeBoss.maxHp) > 0) ? (Number(siegeBoss.hp) / Number(siegeBoss.maxHp)) : 1;
+              landBossPhase = hpRatio > 0.66 ? 1 : (hpRatio > 0.33 ? 2 : 3);
+            }
           } else {
-            const curEn = this.getCurrentEnemies();
-            const hasCombat = curEn.some(e => e && e.hp > 0 && (e.isBoss || (e.aggro && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 340)));
-            if (hasCombat) mood = 'combat';
-            else if (this.activeLayer === 'cavern') mood = 'cavern';
-            else if (this.activeLayer === 'surface' && (Strategy.getActiveFestival?.(this) || this.festivalActive)) mood = 'festival';
-            else if (this.timeOfDay < 6 || this.timeOfDay >= 19.5) mood = 'night';
+            const activeBoss = curEn.find(e => e && e.hp > 0 && e.isBoss && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 560);
+            if (activeBoss) {
+              mood = 'boss';
+              const hpRatio = (Number(activeBoss.maxHp) > 0) ? (Number(activeBoss.hp) / Number(activeBoss.maxHp)) : 1;
+              landBossPhase = hpRatio > 0.66 ? 1 : (hpRatio > 0.33 ? 2 : 3);
+            } else if (this.isBloodMoon) {
+              mood = 'combat';
+            } else {
+              const hasCombat = curEn.some(e => e && e.hp > 0 && (e.aggro && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 340));
+              if (hasCombat) mood = 'combat';
+              else if (this.activeLayer === 'cavern') mood = 'cavern';
+              else if (this.activeLayer === 'surface' && (Strategy.getActiveFestival?.(this) || this.festivalActive)) mood = 'festival';
+              else if (this.timeOfDay < 6 || this.timeOfDay >= 19.5) mood = 'night';
+            }
           }
           if (this._lastAudioMood !== mood) {
             this._lastAudioMood = mood;
             this.audio.setMood(mood);
+          }
+          if (typeof this.audio?.setBossPhase === 'function') {
+            const targetPhase = (mood === 'boss' || mood === 'siege') ? landBossPhase : 1;
+            if (this._lastBossPhase !== targetPhase) {
+              this._lastBossPhase = targetPhase;
+              this.audio.setBossPhase(targetPhase);
+            }
           }
         }
       }

@@ -4255,7 +4255,11 @@ button:active {
 
 /* ----- 成就弹窗 (.lsach-stack) 零遮挡避让规则（全部等权 (0,1,0)，按书写先后无冲突层叠） ----- */
 :where(body:has(#toastContainer .toast):not(:has(#modalBackdrop:not(.hidden))):not(:has(#eventModalBackdrop:not(.hidden))):not(:has(#hotkeyOverlay:not(.hidden))):not(:has(#festivalBanner:not(.hidden))):not(:has(#caravanBanner:not(.hidden))):not(.space-battle-active):not(.secret-realm-active)) .lsach-stack:where(:not(.boss-avoid):not(.boss-avoid-deep)) {
-  top: 64px !important;
+  top: auto !important;
+  left: auto !important;
+  right: 18px !important;
+  bottom: 168px !important;
+  transform: none !important;
 }
 
 :where(body.space-battle-active, body:has(.sb-boss-wrap:not(.hidden))) .lsach-stack {
@@ -4268,11 +4272,14 @@ button:active {
 
 body.space-battle-active #toastContainer,
 body:has(.sb-boss-wrap:not(.hidden)) #toastContainer {
-  top: auto !important;
-  left: 16px !important;
-  bottom: 94px !important;
+  top: 236px !important;
+  left: 14px !important;
+  bottom: auto !important;
+  right: auto !important;
   transform: none !important;
+  transition: none !important;
   align-items: flex-start !important;
+  max-width: 296px;
 }
 
 :where(body:has(#modalBackdrop:not(.hidden)), body:has(#eventModalBackdrop:not(.hidden)), body:has(#hotkeyOverlay:not(.hidden))) .lsach-stack {
@@ -4865,6 +4872,14 @@ body:has(.sb-boss-wrap:not(.hidden)) .lsach-stack {
   left: auto !important;
   right: 18px !important;
   bottom: 162px !important;
+  transform: none !important;
+}
+
+body:has(#lsxdNpcDialogue.open) .lsach-stack {
+  top: auto !important;
+  left: auto !important;
+  right: 18px !important;
+  bottom: 278px !important;
   transform: none !important;
 }
 
@@ -5690,4 +5705,320 @@ body.a11y-reduced-flash .just-unlocked {
 .ngplus-law-card:hover {
   border-color: #fde047;
   box-shadow: 0 0 12px rgba(253, 224, 71, 0.35);
+}
+
+/* ==========================================================================
+   v2.8 GOTY：物理护山大阵总控 · 60秒产销分析 · 自定义蓝图 · 同门杰作 · 九州动态风云 · 编年史
+   ========================================================================== */
+
+/* ----- 右侧折叠纪事抽屉：编年史筛选条 ----- */
+.chronicle-filter-row {
+  display: flex;
+  gap: 3px;
+  padding: 0 0 6px;
+  border-bottom: 1px solid rgba(168, 134, 84, 0.25);
+  margin-bottom: 5px;
+}
+
+.chr-filter-btn {
+  flex: 1;
+  padding: 2px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(168, 134, 84, 0.3);
+  color: #cbbba0;
+  white-space: nowrap;
+}
+
+.chr-filter-btn.active {
+  background: rgba(230, 188, 102, 0.22);
+  border-color: var(--gold);
+  color: #fff6dc;
+}
+
+.chronicle-entry {
+  border-left: 2px solid var(--gold);
+  padding-left: 6px !important;
+  background: rgba(230, 188, 102, 0.07);
+}
+
+/* ----- [B] 护山八卦大阵总控面板 ----- */
+.formation-control-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  background: linear-gradient(155deg, rgba(20, 32, 46, 0.92), rgba(13, 18, 28, 0.95));
+  border: 1.5px solid rgba(56, 249, 215, 0.6);
+  border-radius: 3px;
+}
+
+.formation-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.formation-shield-track {
+  width: 100%;
+  height: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.formation-shield-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0ea5e9, #38f9d7);
+  transition: width 0.2s ease;
+}
+
+.formation-actions-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.formation-doctrine-btn {
+  padding: 4px 9px;
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(16, 24, 34, 0.88);
+  border: 1px solid rgba(125, 211, 252, 0.4);
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.formation-doctrine-btn.active {
+  background: rgba(56, 249, 215, 0.2);
+  border-color: #38f9d7;
+  color: #e6fff9;
+  box-shadow: 0 0 8px rgba(56, 249, 215, 0.35);
+}
+
+/* ----- [B] 60秒天工产销分析与瓶颈一键跳转 + 自定义蓝图栏 ----- */
+.analytics-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  background: rgba(20, 16, 13, 0.92);
+  border: 1.5px solid var(--border-bronze);
+  border-radius: 3px;
+}
+
+.analytics-rate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+  gap: 6px;
+}
+
+.analytics-rate-chip,
+.analytics-item-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  background: rgba(12, 10, 8, 0.85);
+  border: 1px solid rgba(168, 134, 84, 0.32);
+  border-radius: 2px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.analytics-rate-chip > span,
+.analytics-item-pill > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bottleneck-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bottleneck-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 2px;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(244, 63, 94, 0.55);
+  color: #fecdd3;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bottleneck-jump-btn:hover {
+  background: rgba(244, 63, 94, 0.3);
+  color: #fff;
+}
+
+.custom-bp-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  background: rgba(20, 26, 30, 0.88);
+  border: 1.5px solid rgba(56, 189, 248, 0.52);
+  border-radius: 2px;
+}
+
+.custom-bp-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  max-height: 82px;
+  overflow-y: auto;
+  padding-top: 2px;
+}
+
+.custom-bp-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(12, 18, 24, 0.9);
+}
+
+.custom-bp-chip button {
+  border: none;
+  background: transparent;
+  color: #dbeafe;
+  font-size: 11px;
+  padding: 3px 7px;
+  white-space: nowrap;
+}
+
+.custom-bp-chip button:hover {
+  background: rgba(56, 189, 248, 0.22);
+  color: #fff;
+}
+
+/* ----- [P] 同门关系网、师承谱与署名传奇杰作 ----- */
+.kinship-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: 12px;
+  background: linear-gradient(160deg, rgba(32, 23, 18, 0.92), rgba(16, 12, 10, 0.95));
+  border: 1.5px solid var(--border-gold);
+  border-radius: 3px;
+}
+
+.kinship-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.masterwork-card {
+  background: linear-gradient(155deg, rgba(54, 38, 16, 0.88), rgba(22, 15, 11, 0.95));
+  border: 1.5px solid #f59e0b;
+  border-radius: 3px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: inset 0 0 12px rgba(245, 158, 11, 0.16);
+}
+
+.kin-rel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.kin-rel-pill.mentor {
+  background: rgba(250, 204, 21, 0.16);
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+}
+
+.disciple-card-top .item-card-head {
+  flex-wrap: wrap;
+  gap: 3px 6px;
+}
+
+.disciple-card-top .item-card-title {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ----- [M] 九州列国战线盟约条与外交使者委托卡片 ----- */
+.diplomacy-live-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 9px;
+  margin-bottom: 6px;
+  background: linear-gradient(90deg, rgba(42, 22, 20, 0.9), rgba(20, 32, 34, 0.92));
+  border: 1.5px solid var(--border-bronze);
+  border-radius: 3px;
+}
+
+.diplomacy-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  font-size: 11px;
+}
+
+.war-pill {
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+  font-weight: 700;
+}
+
+.ally-pill {
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: rgba(52, 211, 153, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.6);
+  color: #a7f3d0;
+  font-weight: 700;
+}
+
+.envoy-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 9px;
+  background: rgba(230, 188, 102, 0.12);
+  border: 1px solid var(--gold);
+  border-radius: 2px;
 }

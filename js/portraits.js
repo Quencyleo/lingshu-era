@@ -3,6 +3,7 @@
 // 零外部美术依赖，零 index.html / style.css 改动：对话框自带作用域样式，首次调用时挂载到 document.body。
 
 import { CROPS } from './config.js';
+import { grantDiscipleXp } from './kinship.js';
 
 const S = 64;          // 立绘逻辑分辨率
 const AX = 31.5;       // 左右对称轴
@@ -1484,6 +1485,643 @@ export function getPortraitDataUrl(key) {
 /** 预热全部立绘缓存。 */
 export function preloadPortraits() { PORTRAIT_KEYS.forEach(k => getPortraitDataUrl(k)); }
 
+// ───────────────────────── 64×64 灵动微表情动画引擎 ─────────────────────────
+export const PORTRAIT_MOODS = ['neutral', 'joy', 'sad', 'angry', 'battle', 'blush'];
+
+const PORTRAIT_ANIM_SPEC = {
+  player:        { skin: SKIN.warm, lash: '#100c1c', brow: '#090a14', eyeY: 29, mouthY: 38, eyeType: 'male' },
+  su_qingqiu:    { skin: SKIN.fair, lash: '#1a1222', brow: '#3a3044', eyeY: 29, mouthY: 38, eyeType: 'fem' },
+  taixu_fairy:   { skin: SKIN.fair, lash: '#2a1438', brow: '#64588a', eyeY: 29, mouthY: 38, eyeType: 'fem' },
+  lin_shuang:    { skin: SKIN.fair, lash: '#1a1018', brow: '#38344a', eyeY: 29, mouthY: 38, eyeType: 'fem' },
+  shen_wanshan:  { skin: SKIN.warm, lash: '#2a1410', brow: '#1e161a', eyeY: 30, mouthY: 41, eyeType: 'smile' },
+  chen_mobai:    { skin: SKIN.warm, lash: '#1a1014', brow: '#1e161c', eyeY: 29, mouthY: 38, eyeType: 'male' },
+  gu_changfeng:  { skin: SKIN.tan,  lash: '#0c0a10', brow: '#100e16', eyeY: 29, mouthY: 38, eyeType: 'sharp' },
+  elder:         { skin: SKIN.rosy, lash: '#3a2622', brow: '#eeeef2', eyeY: 29, mouthY: 38, eyeType: 'kind', hasBeard: true },
+  boss_lord:     { skin: SKIN.pale, lash: '#0a0408', brow: '#0a0610', eyeY: 29, mouthY: 38, eyeType: 'slit', glowEye: '#ff3a26' },
+  dugu_lingxiao: { skin: SKIN.fair, lash: '#14203c', brow: '#384e78', eyeY: 29, mouthY: 38, eyeType: 'sharp' },
+  mo_hengtian:   { skin: SKIN.warm, lash: '#1a1210', brow: '#585254', eyeY: 29, mouthY: 39, eyeType: 'male', monocleRight: true },
+  huo_tieshan:   { skin: SKIN.tan,  lash: '#1a1010', brow: '#5a5a64', eyeY: 29, mouthY: 39, eyeType: 'sharp', cyberLeftEye: true, hasCigar: true },
+  minggu_laozu:  { skin: { hi: '#e2e8da', b: '#c6cebe', md: '#99a292', dk: '#5e6658', blush: '#7a5a8a' }, lash: '#0a0410', brow: '#2a1a36', eyeY: 29, mouthY: 38, eyeType: 'slit', glowEye: '#5effa8' },
+  taiyi_zero:    { skin: { hi: '#fff0b0', b: '#e8b840', md: '#b47820', dk: '#78440e', blush: '#ffd060' }, lash: '#78440e', brow: '#78440e', eyeY: 29, mouthY: 39, isMask: true },
+};
+
+function normalizeMood(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const s = raw.trim().toLowerCase();
+  if (PORTRAIT_MOODS.includes(s)) return s;
+  const map = {
+    happy: 'joy', smile: 'joy', cheerful: 'joy', festive: 'joy',
+    cry: 'sad', sorrow: 'sad', melancholy: 'sad', mourn: 'sad',
+    mad: 'angry', rage: 'angry', furious: 'angry', hostile: 'angry',
+    combat: 'battle', fight: 'battle', fierce: 'battle', war: 'battle', serious: 'battle',
+    shy: 'blush', love: 'blush', romance: 'blush', affectionate: 'blush',
+  };
+  return Object.hasOwn(map, s) ? map[s] : null;
+}
+
+/** 根据显式情感标签或中文修仙对话语境自动推断 5 种动态微表情（neutral/joy/sad/angry/battle/blush）。 */
+export function detectPortraitMood(text, opts = {}) {
+  const explicit = normalizeMood(opts?.emotion || opts?.mood || opts?.expression);
+  if (explicit) return explicit;
+  const t = String(text || '');
+  const title = String(opts?.title || '') + ' ' + String(opts?.actBadge || '');
+  const full = `${title} ${t}`;
+
+  // 1. 桃花微醺红晕（道侣/仙侣/心动/耳尖红/同心结）
+  if (/眼眶泛红|耳尖.{0,4}红|红透|微醺|害羞|脸红|心动|道侣|仙侣|额头抵在|勾住你的小指|桃花为媒|同心结|青丝同心|与君余生|寸步不离|共赴往后余生|红了眼眶/.test(full)) {
+    return 'blush';
+  }
+  // 2. 剑眉怒纹（斥责/敌意/挑衅/暴怒）
+  if (/放肆|狂妄|找死|休想|滚开|可恶|背叛|震怒|血债|挑衅|肥羊|灭门|敢尔|大逆不道|受死/.test(full)) {
+    return 'angry';
+  }
+  // 3. 凌厉战意金瞳（剑舞/出鞘/论剑/决战/血月/斩妖）
+  if (/秋水出鞘|剑舞|剑锋|论剑|切磋|一决高下|战意|迎战|血月|总攻|攻城|斩碎|胆寒|破界|星主|杀敌|讨伐|拔剑|三百回合|超频|出鞘/.test(full)) {
+    return 'battle';
+  }
+  // 4. 垂眉微泪光（追忆旧世废墟/孤守/寂寞/遗憾/逝去）
+  if (/躲了三十七天|不敢出声|崩塌那夜|万木俱焚|旧世已灭|孤守|寂寞|哭了|遗憾|难过|悲伤|逝去|灰烬里|残骸|失速脱轨|没能等到|叹了口气/.test(full)) {
+    return 'sad';
+  }
+  // 5. 弯眼笑意与绯红（欢笑/丰收/佳节/团圆/喝彩/喜气）
+  if (opts?.festivalTheme || /哈哈|笑了|欢颜|笑语|笑得|丰收|喜气|团圆|干杯|痛快|恭贺|拜早年|好彩头|吉运|笑意|满仓|长明灯已点亮|点灯/.test(full)) {
+    return 'joy';
+  }
+  return 'neutral';
+}
+
+function px(ctx, x, y, color, a = 1) {
+  if (!color || a <= 0) return;
+  const ix = Math.round(x), iy = Math.round(y);
+  if (ix < 0 || iy < 0 || ix >= S || iy >= S) return;
+  ctx.globalAlpha = a;
+  ctx.fillStyle = color;
+  ctx.fillRect(ix, iy, 1, 1);
+}
+function pxSym(ctx, x, y, color, a = 1) {
+  px(ctx, x, y, color, a);
+  px(ctx, 63 - x, y, color, a);
+}
+function fillSkinRect(ctx, x0, y0, w, h, sk, mirror = true) {
+  const paint = (rx, ry) => {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const xx = rx + i;
+      const col = xx >= 40 ? sk.md : sk.b;
+      px(ctx, xx, ry + j, col, 1);
+    }
+  };
+  paint(x0, y0);
+  if (mirror) paint(64 - x0 - w, y0);
+}
+function redrawMoMonocle(ctx, dy = 0) {
+  const BR = ramp('#c08a3a', '#3a1a08', '#fff0c0');
+  const cx = 36.5, cy = 30.5 + dy;
+  for (let y = Math.floor(cy - 4); y <= Math.ceil(cy + 4); y++) {
+    for (let x = Math.floor(cx - 4); x <= Math.ceil(cx + 4); x++) {
+      const u = (x - cx) / 3.9, v = (y - cy) / 3.7, r = u * u + v * v;
+      if (r > 1) continue;
+      if (r > 0.6) px(ctx, x, y, u + v < -0.4 ? BR.hi : u + v > 0.5 ? BR.dk : BR.b, 1);
+      else px(ctx, x, y, '#7ff0ff', 0.22);
+    }
+  }
+  px(ctx, 35, 29 + dy, '#ffffff', 0.95);
+  px(ctx, 41, 30 + dy, BR.hi, 1);
+  px(ctx, 41, 31 + dy, BR.dk, 1);
+}
+
+/**
+ * 将 64×64 灵动微表情动画帧绘制到指定 2D Canvas 上下文（零污染底层缓存）。
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {string} key 立绘 key
+ * @param {{ mood?: string, blink?: number, talkPhase?: number, breath?: number, time?: number, lowFx?: boolean }} [anim]
+ */
+export function renderPortraitFrame(ctx, key, anim = {}) {
+  if (!ctx) return;
+  const k = resolveKey(key);
+  const base = getPortraitCanvas(k);
+  if (!base) return;
+  const spec = PORTRAIT_ANIM_SPEC[k] || PORTRAIT_ANIM_SPEC.su_qingqiu;
+  const sk = spec.skin;
+  const mood = normalizeMood(anim.mood) || 'neutral';
+  const blink = Number(anim.blink) || 0; // 0: 睁眼, 0.5: 半闭, 1: 闭眼
+  const talk = Number(anim.talkPhase) || 0; // 0: 闭口, 1: 微张, 2: 张口
+  const t = Number(anim.time) || 0;
+  const lowFx = Boolean(anim.lowFx);
+
+  // 1) 绘制基础 64×64 像素立绘 + 细腻 1px 呼吸起伏（胸肩先微抬，巅峰轻抬头部，无 1px 黑缝）
+  const breath = Number.isFinite(anim.breath) ? anim.breath : Math.sin(t * 2.05);
+  const chestUp = (!lowFx && breath > 0.38) ? 1 : 0;
+  const headUp = (!lowFx && breath > 0.78) ? 1 : 0;
+  const dy = -headUp;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, S, S);
+  // 背景与头颈
+  ctx.drawImage(base, 0, 0, S, 46, 0, dy, S, 46);
+  if (dy < 0) ctx.drawImage(base, 0, 0, S, 1, 0, 0, S, 1);
+  // 颈部衔接带（防止 headUp 与 chestUp 相差 1px 时出现缝隙）
+  ctx.drawImage(base, 0, 45, S, 2, 0, 45 - chestUp, S, 2);
+  // 胸肩衣襟区
+  ctx.drawImage(base, 0, 46, S, S - 46, 0, 46 - chestUp, S, S - 46);
+  if (chestUp > 0) ctx.drawImage(base, 0, S - 1, S, 1, 0, S - 1, S, 1);
+
+  const E = spec.eyeY + dy;
+  const my = spec.mouthY + dy;
+
+  // 2) 太一零号（黄金全息帝尊面具）专属动态视窗与微表情
+  if (spec.isMask) {
+    const pulse = 0.55 + 0.45 * Math.sin(t * 5.2);
+    if (blink >= 0.8) {
+      for (let x = 23; x <= 29; x++) { pxSym(ctx, x, E + 1, sk.dk, 1); pxSym(ctx, x, E + 2, sk.md, 1); }
+      for (let x = 24; x <= 28; x++) pxSym(ctx, x, E + 1, '#a8fcff', 0.9);
+    } else if (mood === 'joy') {
+      for (let x = 23; x <= 29; x++) { pxSym(ctx, x, E + 1, sk.dk, 0.9); pxSym(ctx, x, E + 2, sk.b, 0.9); }
+      for (const [x, y] of [[24, E + 2], [25, E + 1], [26, E + 1], [27, E + 1], [28, E + 1], [29, E + 2]]) pxSym(ctx, x, y, '#7ffcff', 1);
+    } else if (mood === 'battle' || mood === 'angry') {
+      const col = mood === 'battle' ? '#ffe066' : '#ff5848';
+      for (let x = 23; x <= 29; x++) pxSym(ctx, x, E + 1, col, 1);
+      pxSym(ctx, 26, E + 1, '#ffffff', 1);
+      pxSym(ctx, 27, E + 1, '#ffffff', 1);
+      px(ctx, 31, 22 + dy, col, 1); px(ctx, 32, 22 + dy, col, 1);
+    } else if (mood === 'sad') {
+      pxSym(ctx, 25, E + 2, '#9ee8ff', 0.9); pxSym(ctx, 24, E + 3, '#5ff8ff', 0.55 + 0.35 * pulse);
+    } else if (mood === 'blush') {
+      for (let x = 23; x <= 27; x++) pxSym(ctx, x, E + 5, '#ff8eb0', 0.35);
+      pxSym(ctx, 26, E + 1, '#ffffff', 1);
+    }
+    if (talk > 0) {
+      const glowA = talk === 2 ? 0.95 : 0.65;
+      for (let x = 30; x <= 33; x++) px(ctx, x, my, '#7ffcff', glowA);
+      px(ctx, 31, 22 + dy, '#ffffff', glowA); px(ctx, 32, 22 + dy, '#ffffff', glowA);
+      for (let y = 33; y <= 36; y++) pxSym(ctx, 25, y + dy, '#9ffeff', glowA);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // 3) 生物双眸：动态微表情 + 自然眨眼
+  const skipLeft = Boolean(spec.cyberLeftEye);
+  const paintEyeMask = (clearLeft, clearRight) => {
+    if (clearLeft && !skipLeft) {
+      fillSkinRect(ctx, 24, E, 6, 5, sk, false);
+      if (spec.eyeType === 'fem') px(ctx, 23, E - 1, sk.b, 1);
+    }
+    if (clearRight) {
+      fillSkinRect(ctx, 34, E, 6, 5, sk, false);
+      if (spec.eyeType === 'fem') px(ctx, 40, E - 1, sk.md, 1);
+    }
+  };
+
+  if (blink >= 0.85) {
+    if (spec.eyeType === 'smile') {
+      // 沈万山：原本已是笑眼，眨眼做亲切眯眼微动
+      fillSkinRect(ctx, 23, E + 1, 7, 3, sk, true);
+      for (const [x, y] of [[24, E + 2], [25, E + 1], [26, E + 1], [27, E + 1], [28, E + 2]]) pxSym(ctx, x, y, spec.lash, 1);
+    } else {
+      paintEyeMask(true, true);
+      const drawClosed = (left) => {
+        const pts = [[24, E + 2], [25, E + 3], [26, E + 3], [27, E + 3], [28, E + 3], [29, E + 2]];
+        for (const [x, y] of pts) {
+          const rx = left ? x : 63 - x;
+          px(ctx, rx, y, spec.lash, 1);
+          if (y === E + 3) px(ctx, rx, y - 1, sk.md, 0.55);
+        }
+      };
+      if (!skipLeft) drawClosed(true);
+      drawClosed(false);
+    }
+    if (skipLeft) {
+      // 霍铁山左侧红光义眼眨眼时激光微暗脉冲
+      px(ctx, 25, E + 1, '#9a1418', 1); px(ctx, 26, E + 1, '#ff4040', 0.85);
+    }
+  } else if (blink >= 0.35 && spec.eyeType !== 'smile') {
+    // 25ms 半闭过渡帧，让眨眼如手绘逐帧般丝滑
+    if (!skipLeft) {
+      fillSkinRect(ctx, 24, E, 6, 2, sk, false);
+      for (let x = 24; x <= 29; x++) px(ctx, x, E + 2, spec.lash, 1);
+    }
+    fillSkinRect(ctx, 34, E, 6, 2, sk, false);
+    for (let x = 34; x <= 39; x++) px(ctx, x, E + 2, spec.lash, 1);
+  } else {
+    // 睁眼状态叠加 5 种动态微表情
+    if (mood === 'joy') {
+      if (spec.eyeType !== 'smile') {
+        paintEyeMask(true, true);
+        const arc = [[24, E + 2], [25, E + 1], [26, E + 1], [27, E + 1], [28, E + 1], [29, E + 2]];
+        for (const [x, y] of arc) {
+          if (!skipLeft) px(ctx, x, y, spec.lash, 1);
+          px(ctx, 63 - x, y, spec.lash, 1);
+        }
+        // 笑眼卧蚕高光
+        if (!skipLeft) { px(ctx, 25, E + 3, sk.hi, 0.7); px(ctx, 26, E + 3, sk.hi, 0.7); }
+        px(ctx, 37, E + 3, sk.hi, 0.7); px(ctx, 38, E + 3, sk.hi, 0.7);
+      }
+      // 温暖笑意绯红
+      for (const [x, y, a] of [[23, E + 5, 0.45], [24, E + 5, 0.6], [25, E + 5, 0.6], [26, E + 5, 0.45], [24, E + 6, 0.4], [25, E + 6, 0.4]]) {
+        pxSym(ctx, x, y, sk.blush, a);
+      }
+      if (!lowFx) {
+        const spA = 0.55 + 0.45 * Math.sin(t * 5.0);
+        px(ctx, 13, 15 + dy, '#fff6c8', spA);
+        px(ctx, 12, 15 + dy, '#ffd97d', spA * 0.65); px(ctx, 14, 15 + dy, '#ffd97d', spA * 0.65);
+        px(ctx, 13, 14 + dy, '#ffd97d', spA * 0.65); px(ctx, 13, 16 + dy, '#ffd97d', spA * 0.65);
+      }
+    } else if (mood === 'sad') {
+      // 垂眉微蹙（内抬外垂）
+      const sadBrow = [[24, E - 3], [25, E - 3], [26, E - 4], [27, E - 4], [28, E - 5], [29, E - 5]];
+      for (const [x, y] of sadBrow) pxSym(ctx, x, y, spec.brow, 0.85);
+      // 眼眶微泪光 + 晶莹泪珠闪烁
+      const tearPulse = 0.65 + 0.35 * Math.sin(t * 3.4);
+      const tearPts = [[25, E + 3, '#c8f0ff', 0.85], [26, E + 3, '#ffffff', tearPulse], [27, E + 3, '#8ad8ff', 0.8], [28, E + 3, '#c8f0ff', 0.65]];
+      for (const [x, y, col, a] of tearPts) {
+        if (!skipLeft) px(ctx, x, y, col, a);
+        px(ctx, 63 - x, y, col, a);
+      }
+      const dropY = E + 4 + (Math.floor(t * 1.4) % 2);
+      if (!skipLeft) px(ctx, 24, dropY, '#dff8ff', 0.72 * tearPulse);
+      px(ctx, 39, dropY, '#dff8ff', 0.72 * tearPulse);
+    } else if (mood === 'angry') {
+      // 剑眉怒纹 + 眉心折痕
+      const angryBrow = [[23, E - 5], [24, E - 4], [25, E - 4], [26, E - 3], [27, E - 3], [28, E - 2], [29, E - 1]];
+      for (const [x, y] of angryBrow) pxSym(ctx, x, y, spec.brow, 0.95);
+      px(ctx, 30, E - 2, sk.md, 0.7); px(ctx, 33, E - 2, sk.md, 0.7);
+      px(ctx, 31, E - 2, sk.dk, 0.75); px(ctx, 32, E - 2, sk.dk, 0.75);
+      // 上眼睑压低 1px 显威压怒视
+      if (spec.eyeType !== 'smile') {
+        for (let x = 24; x <= 29; x++) {
+          if (!skipLeft) px(ctx, x, E + 1, spec.lash, 0.92);
+          px(ctx, 63 - x, E + 1, spec.lash, 0.92);
+        }
+      }
+      // 额侧细腻像素怒纹（脉动微红金）
+      if (!lowFx) {
+        const va = 0.75 + 0.25 * Math.sin(t * 7.5);
+        for (const [dx, dy2] of [[0, 0], [1, 1], [3, 0], [2, 1], [0, 3], [1, 2], [3, 3], [2, 2]]) {
+          px(ctx, 13 + dx, 14 + dy + dy2, '#e83848', va);
+        }
+      }
+    } else if (mood === 'battle') {
+      // 凌厉剑眉 + 战意金瞳（双目泛起锐利金芒与星点高光）
+      const battleBrow = [[23, E - 5], [24, E - 4], [25, E - 4], [26, E - 3], [27, E - 3], [28, E - 2], [29, E - 2]];
+      for (const [x, y] of battleBrow) pxSym(ctx, x, y, spec.brow, 0.92);
+      const aura = 0.7 + 0.3 * Math.sin(t * 6.5);
+      if (spec.eyeType !== 'smile') {
+        const paintGoldEye = (left) => {
+          const sx = (x) => (left ? x : 63 - x);
+          for (let x = 24; x <= 29; x++) px(ctx, sx(x), E, spec.lash, 0.95);
+          px(ctx, sx(25), E + 1, '#ffd040', 0.95); px(ctx, sx(26), E + 1, '#fff6a8', 1); px(ctx, sx(27), E + 1, '#ffaa18', 0.95);
+          px(ctx, sx(25), E + 2, '#ffaa18', 0.95); px(ctx, sx(26), E + 2, '#ffffff', 1); px(ctx, sx(27), E + 2, '#ffe066', 1);
+          px(ctx, sx(26), E + 3, '#ffd040', 0.85); px(ctx, sx(27), E + 3, '#ff9810', 0.75);
+          if (!lowFx) {
+            px(ctx, sx(24), E + 2, '#ffe066', 0.45 * aura);
+            px(ctx, sx(28), E + 2, '#ffe066', 0.45 * aura);
+          }
+        };
+        if (!skipLeft) paintGoldEye(true);
+        paintGoldEye(false);
+      }
+      // 飘升战意剑芒金星粒子
+      if (!lowFx) {
+        for (let i = 0; i < 3; i++) {
+          const sy = ((54 - ((t * 24 + i * 19) % 44)) | 0);
+          const sx = i === 0 ? 7 : i === 1 ? 56 : 11;
+          px(ctx, sx, sy, i === 1 ? '#7ff4ff' : '#ffe066', 0.85);
+          px(ctx, sx, sy + 1, i === 1 ? '#38bdf8' : '#ffaa22', 0.45);
+        }
+      }
+    } else if (mood === 'blush') {
+      // 桃花微醺红晕：双颊暖粉渐层 + 经典像素红晕斜纹 + 眸中星辉 + 飘落桃花瓣
+      for (let y = E + 5; y <= E + 7; y++) {
+        for (let x = 22; x <= 27; x++) {
+          const edge = (x === 22 || x === 27 || y === E + 7);
+          pxSym(ctx, x, y, '#ff6e8e', edge ? 0.28 : 0.48);
+        }
+      }
+      // 经典 1px 斜线羞涩红晕纹 ///
+      for (const [x, y] of [[23, E + 6], [24, E + 5], [25, E + 6], [26, E + 5]]) {
+        pxSym(ctx, x, y, '#ff4c78', 0.68);
+      }
+      px(ctx, 31, E + 5, '#ff7a98', 0.32); px(ctx, 32, E + 5, '#ff7a98', 0.32);
+      // 眸中水润星辉高光
+      const starA = 0.72 + 0.28 * Math.sin(t * 4.2);
+      if (spec.eyeType !== 'smile') {
+        if (!skipLeft) { px(ctx, 25, E + 1, '#ffffff', 1); px(ctx, 28, E + 2, '#ffe4f2', starA); }
+        px(ctx, 38, E + 1, '#ffffff', 1); px(ctx, 35, E + 2, '#ffe4f2', starA);
+      }
+      // 飘浮像素桃花瓣
+      if (!lowFx) {
+        const p1y = (6 + Math.floor((t * 7) % 36));
+        const p1x = 9 + Math.round(Math.sin(t * 2.1) * 2);
+        px(ctx, p1x, p1y, '#ffb3cc', 0.9); px(ctx, p1x + 1, p1y, '#ffe4f0', 0.85);
+        const p2y = (14 + Math.floor((t * 5.5 + 18) % 34));
+        const p2x = 53 + Math.round(Math.cos(t * 1.9) * 2);
+        px(ctx, p2x, p2y, '#ff9ec2', 0.85); px(ctx, p2x - 1, p2y + 1, '#ffdce8', 0.8);
+      }
+    }
+  }
+
+  // 墨衡天右侧青铜单片镜覆层回绘（保证眨眼与微表情永不抹去镜框与镜片反光）
+  if (spec.monocleRight) redrawMoMonocle(ctx, dy);
+
+  // 4) 台词口型动画与微表情嘴型
+  const lipDk = mix(sk.dk, '#481020', 0.5);
+  const mouthIn = k === 'minggu_laozu' ? '#3a2234' : '#7a2232';
+  const mouthHi = k === 'minggu_laozu' ? '#6a4864' : '#c85868';
+  if (spec.hasBeard) {
+    // 天机老道：白须掩口，说话时胡须下方微露开口动效
+    if (talk > 0) {
+      px(ctx, 31, my, '#4a2626', talk === 2 ? 0.85 : 0.55);
+      px(ctx, 32, my, '#4a2626', talk === 2 ? 0.85 : 0.55);
+      if (talk === 2) { px(ctx, 31, my + 1, '#7a3a3a', 0.65); px(ctx, 32, my + 1, '#7a3a3a', 0.65); }
+    }
+  } else if (talk > 0) {
+    // 打字机同步口型：先抹平局部嘴周肤色再绘微张/张口
+    for (let x = 30; x <= 33; x++) { px(ctx, x, my, sk.b, 1); px(ctx, x, my + 1, sk.b, 1); }
+    if (talk === 1) {
+      px(ctx, 30, my, lipDk, 0.65); px(ctx, 33, my, lipDk, 0.65);
+      px(ctx, 31, my, mouthIn, 0.95); px(ctx, 32, my, mouthIn, 0.95);
+      px(ctx, 31, my + 1, mouthHi, 0.65); px(ctx, 32, my + 1, mouthHi, 0.65);
+    } else {
+      px(ctx, 30, my, lipDk, 0.85); px(ctx, 33, my, lipDk, 0.85);
+      px(ctx, 31, my, mouthIn, 1); px(ctx, 32, my, mouthIn, 1);
+      px(ctx, 31, my + 1, mouthHi, 0.92); px(ctx, 32, my + 1, mouthHi, 0.92);
+      px(ctx, 30, my + 1, lipDk, 0.5); px(ctx, 33, my + 1, lipDk, 0.5);
+    }
+    if (spec.hasCigar) {
+      // 霍铁山开口时雪茄火头炽亮脉动
+      px(ctx, 43, 42 + dy, '#ff6818', 1);
+      px(ctx, 44, 42 + dy, '#fff2a8', 1);
+    }
+  } else if (mood === 'joy' && spec.eyeType !== 'smile') {
+    for (let x = 30; x <= 33; x++) { px(ctx, x, my, sk.b, 1); px(ctx, x, my + 1, sk.b, 1); }
+    px(ctx, 30, my - 1, lipDk, 0.85); px(ctx, 33, my - 1, lipDk, 0.85);
+    px(ctx, 31, my, lipDk, 0.95); px(ctx, 32, my, lipDk, 0.95);
+    px(ctx, 31, my + 1, mouthHi, 0.55); px(ctx, 32, my + 1, mouthHi, 0.55);
+  } else if (mood === 'sad') {
+    for (let x = 30; x <= 33; x++) { px(ctx, x, my, sk.b, 1); px(ctx, x, my + 1, sk.b, 1); }
+    px(ctx, 31, my, lipDk, 0.85); px(ctx, 32, my, lipDk, 0.85);
+    px(ctx, 30, my + 1, lipDk, 0.55); px(ctx, 33, my + 1, lipDk, 0.55);
+  } else if (mood === 'angry') {
+    for (let x = 30; x <= 33; x++) px(ctx, x, my, lipDk, 0.95);
+  } else if (mood === 'battle') {
+    px(ctx, 30, my, lipDk, 0.7); px(ctx, 31, my, lipDk, 0.95); px(ctx, 32, my, lipDk, 0.95); px(ctx, 33, my - 1, lipDk, 0.95);
+  } else if (mood === 'blush') {
+    px(ctx, 31, my, mix(sk.dk, '#d0385c', 0.55), 0.95); px(ctx, 32, my, mix(sk.dk, '#d0385c', 0.55), 0.95);
+    px(ctx, 33, my - 1, mix(sk.dk, '#d0385c', 0.45), 0.65);
+  }
+
+  ctx.restore();
+}
+
+// ─── 单共享 RAF 调度器 + WeakMap 防重复挂载 + 可见性/后台自动休眠 ───
+const _mountedCanvases = new WeakMap();
+const _activeShowcaseEntries = new Set();
+let _sharedShowcaseRafId = 0;
+let _visListenerBound = false;
+
+function _nowMs() {
+  return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+}
+
+function _isCanvasVisible(canvas) {
+  if (!canvas || !canvas.isConnected) return false;
+  if (typeof document !== 'undefined' && document.hidden) return false;
+  if (canvas.offsetParent !== null) return true;
+  // fixed 定位元素 offsetParent 也为 null，额外校验 display/visibility 与包围盒
+  try {
+    if (typeof getComputedStyle === 'function') {
+      const cs = getComputedStyle(canvas);
+      if (cs && cs.position === 'fixed' && cs.display !== 'none' && cs.visibility !== 'hidden') {
+        const r = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+        return !r || (r.width > 0 && r.height > 0);
+      }
+    }
+  } catch (_) { /* 静默 */ }
+  return false;
+}
+
+function _stopSharedShowcaseRaf() {
+  if (_sharedShowcaseRafId && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(_sharedShowcaseRafId);
+  }
+  _sharedShowcaseRafId = 0;
+}
+
+function _removeShowcaseEntry(entry) {
+  if (!entry) return;
+  entry.stopped = true;
+  _activeShowcaseEntries.delete(entry);
+  if (entry.canvas) {
+    _mountedCanvases.delete(entry.canvas);
+    try { delete entry.canvas.dataset.portraitMounted; } catch (_) {}
+  }
+  if (_activeShowcaseEntries.size === 0) _stopSharedShowcaseRaf();
+}
+
+function _sharedShowcaseTick(now) {
+  _sharedShowcaseRafId = 0;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const ts = now || _nowMs();
+  for (const entry of [..._activeShowcaseEntries]) {
+    if (entry.stopped) {
+      _activeShowcaseEntries.delete(entry);
+      continue;
+    }
+    if (entry.autoDisconnect && !_isCanvasVisible(entry.canvas)) {
+      _removeShowcaseEntry(entry);
+      continue;
+    }
+    entry.paint(ts);
+  }
+  if (_activeShowcaseEntries.size > 0 && typeof requestAnimationFrame === 'function') {
+    _sharedShowcaseRafId = requestAnimationFrame(_sharedShowcaseTick);
+  }
+}
+
+function _scheduleSharedShowcaseRaf() {
+  if (_sharedShowcaseRafId || _activeShowcaseEntries.size === 0) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof requestAnimationFrame === 'function') {
+    _sharedShowcaseRafId = requestAnimationFrame(_sharedShowcaseTick);
+  }
+}
+
+function _ensureVisibilityListener() {
+  if (_visListenerBound || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+  _visListenerBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      _stopSharedShowcaseRaf();
+      stopPortraitAnim();
+    } else {
+      if (_activeShowcaseEntries.size > 0) _scheduleSharedShowcaseRaf();
+      if (state && !state.rafId) startPortraitAnim();
+    }
+  });
+}
+
+/**
+ * 停止并清理全部（或指定容器内）展示窗动画立绘，确保关闭 `[P]`/`[M]` 弹窗后残留 RAF 严格为 0。
+ * @param {ParentNode|null} [root] 可选容器；不传则清空全部活跃展示窗立绘
+ */
+export function stopAllShowcasePortraits(root = null) {
+  if (!root) {
+    for (const entry of [..._activeShowcaseEntries]) _removeShowcaseEntry(entry);
+    _activeShowcaseEntries.clear();
+    _stopSharedShowcaseRaf();
+    return 0;
+  }
+  for (const entry of [..._activeShowcaseEntries]) {
+    const inside = !entry.canvas || !entry.canvas.isConnected || (typeof root.contains === 'function' && root.contains(entry.canvas));
+    if (inside) _removeShowcaseEntry(entry);
+  }
+  if (_activeShowcaseEntries.size === 0) _stopSharedShowcaseRaf();
+  return _activeShowcaseEntries.size;
+}
+
+/** 查询当前共享调度器中活跃的展示窗动画立绘数量（供自检与性能监控）。 */
+export function getActiveShowcasePortraitCount() {
+  return _activeShowcaseEntries.size;
+}
+
+/**
+ * 为任意展示窗 `<canvas>` / `<img>` / 容器挂载实时 64×64 灵动动画立绘。
+ * 使用 WeakMap 绑定 Canvas 严格防重复挂载，统一走单共享 RAF 调度器；画布脱离 DOM、隐藏或标签页后台时自动停止/暂停。
+ */
+export function mountAnimatedPortrait(target, key, opts = {}) {
+  if (!target || typeof document === 'undefined') return null;
+  _ensureVisibilityListener();
+
+  let canvas = target;
+  if (target.tagName !== 'CANVAS') {
+    if (target.tagName !== 'IMG' && target.firstElementChild?.tagName === 'CANVAS') {
+      const prev = _mountedCanvases.get(target.firstElementChild);
+      if (prev) _removeShowcaseEntry(prev);
+    }
+    canvas = document.createElement('canvas');
+    canvas.width = S;
+    canvas.height = S;
+    canvas.style.imageRendering = 'pixelated';
+    if (target.tagName === 'IMG') {
+      canvas.className = target.className;
+      if (target.style.cssText) canvas.style.cssText = target.style.cssText;
+      canvas.style.imageRendering = 'pixelated';
+      if (target.width && !canvas.style.width) canvas.style.width = `${target.width}px`;
+      if (target.height && !canvas.style.height) canvas.style.height = `${target.height}px`;
+      if (target.dataset?.animatedPortrait) canvas.dataset.animatedPortrait = target.dataset.animatedPortrait;
+      if (target.dataset?.portraitMood) canvas.dataset.portraitMood = target.dataset.portraitMood;
+      canvas.setAttribute('aria-label', target.alt || '立绘');
+      target.parentNode?.replaceChild(canvas, target);
+    } else {
+      target.innerHTML = '';
+      target.appendChild(canvas);
+    }
+  } else {
+    // WeakMap 严格防重复挂载：若同一 canvas 已绑定，直接原地更新参数并复用唯一句柄
+    const existing = _mountedCanvases.get(canvas);
+    if (existing && !existing.stopped) {
+      existing.key = resolveKey(key);
+      if (canvas.dataset?.animatedPortrait) canvas.dataset.animatedPortrait = existing.key;
+      if (opts.mood !== undefined || opts.emotion !== undefined) {
+        existing.mood = normalizeMood(opts.mood || opts.emotion) || 'neutral';
+      }
+      if (opts.talking !== undefined) existing.talking = Boolean(opts.talking);
+      if (opts.lowFx !== undefined) existing.lowFx = Boolean(opts.lowFx);
+      existing.paint(_nowMs());
+      _activeShowcaseEntries.add(existing);
+      _scheduleSharedShowcaseRaf();
+      return existing.handle;
+    }
+    canvas.width = S;
+    canvas.height = S;
+    canvas.style.imageRendering = 'pixelated';
+  }
+
+  const ctx = canvas.getContext('2d');
+  const startMs = _nowMs();
+  const entry = {
+    canvas,
+    ctx,
+    key: resolveKey(key),
+    mood: normalizeMood(opts.mood || opts.emotion) || 'neutral',
+    talking: Boolean(opts.talking),
+    lowFx: Boolean(opts.lowFx),
+    autoDisconnect: opts.autoDisconnect !== false,
+    stopped: false,
+    startMs,
+    nextBlinkMs: startMs + 3000 + Math.random() * 2000, // 3~5 秒自然眨眼间隔
+    blinkEndMs: 0,
+    paint(now) {
+      const t = (now - entry.startMs) / 1000;
+      let blink = 0;
+      if (now >= entry.nextBlinkMs && entry.blinkEndMs === 0) {
+        entry.blinkEndMs = now + 170; // 25ms 半闭 + 120ms 全闭 + 25ms 半开
+      }
+      if (entry.blinkEndMs > 0) {
+        const elapsed = now - (entry.blinkEndMs - 170);
+        if (elapsed >= 170) {
+          entry.blinkEndMs = 0;
+          entry.nextBlinkMs = now + 3000 + Math.random() * 2000;
+          blink = 0;
+        } else if (elapsed < 25 || elapsed > 145) {
+          blink = 0.5;
+        } else {
+          blink = 1;
+        }
+      }
+      const talkPhase = entry.talking ? ([1, 2, 1, 0][Math.floor(now / 90) % 4]) : 0;
+      renderPortraitFrame(entry.ctx, entry.key, { mood: entry.mood, blink, talkPhase, time: t, lowFx: entry.lowFx });
+      canvas.dataset.portraitKey = entry.key;
+      canvas.dataset.mood = entry.mood;
+      canvas.dataset.blinking = blink >= 0.85 ? '1' : '0';
+      canvas.dataset.talking = talkPhase > 0 ? '1' : '0';
+    },
+    handle: null,
+  };
+
+  entry.handle = {
+    canvas,
+    setKey(nextKey) {
+      entry.key = resolveKey(nextKey);
+      if (canvas.dataset?.animatedPortrait) canvas.dataset.animatedPortrait = entry.key;
+      entry.paint(_nowMs());
+    },
+    setMood(nextMood) { entry.mood = normalizeMood(nextMood) || 'neutral'; entry.paint(_nowMs()); },
+    setTalking(flag) { entry.talking = Boolean(flag); entry.paint(_nowMs()); },
+    setLowFx(flag) { entry.lowFx = Boolean(flag); entry.paint(_nowMs()); },
+    renderNow() { entry.paint(_nowMs()); },
+    stop() { _removeShowcaseEntry(entry); },
+  };
+
+  _mountedCanvases.set(canvas, entry);
+  canvas.dataset.portraitMounted = '1';
+  entry.paint(startMs);
+  _activeShowcaseEntries.add(entry);
+  _scheduleSharedShowcaseRaf();
+  return entry.handle;
+}
+
+/** 扫描容器内带有 `data-animated-portrait="key"` 的立绘元素并自动升级为实时动画立绘（WeakMap 去重，绝不重复挂载）。 */
+export function animateShowcasePortraits(root = document, opts = {}) {
+  if (!root || typeof root.querySelectorAll !== 'function') return [];
+  const handles = [];
+  root.querySelectorAll('[data-animated-portrait]').forEach((el) => {
+    if (el.tagName === 'CANVAS') {
+      const existing = _mountedCanvases.get(el);
+      if (existing && !existing.stopped) {
+        handles.push(existing.handle);
+        return;
+      }
+    }
+    const key = el.dataset.animatedPortrait;
+    const mood = el.dataset.portraitMood || opts.mood || 'neutral';
+    const h = mountAnimatedPortrait(el, key, { ...opts, mood });
+    if (h) handles.push(h);
+  });
+  return handles;
+}
+
 // ───────────────────────── 门人 → 立绘映射 ─────────────────────────
 const EXACT_KEYS = {
   '苏清秋': 'su_qingqiu', '林霜': 'lin_shuang', '云渺': 'taixu_fairy', '云霓': 'taixu_fairy', '太虚仙子': 'taixu_fairy',
@@ -1535,8 +2173,7 @@ const DLG_CSS = `
 .lsxd-frame{position:relative;width:140px;height:140px;padding:4px;background:linear-gradient(135deg,#ffe08a 0%,#c4882e 30%,#7a4a14 52%,#e8b852 74%,#8a5a1a 100%);
  box-shadow:inset 0 0 0 2px #3a230c,0 0 0 2px #1a0d06,0 4px 0 #120804,0 0 18px rgba(255,200,100,.18);}
 .lsxd-frame::before{content:"";position:absolute;inset:-6px;border:2px dashed rgba(226,178,78,.55);pointer-events:none;}
-.lsxd-frame img{display:block;width:128px;height:128px;margin:2px;image-rendering:pixelated;image-rendering:crisp-edges;border:0;outline:2px solid #2a170b;background:#1a100a;animation:lsxdBob 2.4s steps(2) infinite;}
-@keyframes lsxdBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1px)}}
+.lsxd-frame img,.lsxd-frame canvas.lsxd-portrait{display:block;width:128px;height:128px;margin:2px;image-rendering:pixelated;image-rendering:crisp-edges;border:0;outline:2px solid #2a170b;background:#1a100a;}
 .lsxd-seal{position:absolute;right:-10px;top:96px;writing-mode:vertical-rl;background:#b3262a;color:#fff1de;font-weight:900;font-size:15px;letter-spacing:3px;padding:7px 4px;border:2px solid #6e1014;box-shadow:inset 0 0 0 2px #e65a4e,0 3px 0 rgba(0,0,0,.45);transform:rotate(-4deg);text-shadow:0 1px 0 #6e1014;line-height:1;}
 .lsxd-plate{font-size:12px;color:#f6dca0;background:linear-gradient(#2a170b,#1a0d06);border:1px solid #c08c3e;padding:2px 10px;letter-spacing:2px;max-width:150px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .lsxd-main{position:relative;display:flex;flex-direction:column;min-height:184px;padding:12px 18px 26px;
@@ -1576,7 +2213,7 @@ const DLG_CSS = `
  box-shadow:inset 0 0 0 2px #fff4dc,inset 0 0 26px rgba(145,78,108,.22),0 3px 0 #10091c;}
 .lsxd-box.lsxd-bond .lsxd-title{background:#52224a;border-color:#f2c97d;color:#fff3dc;}
 .lsxd-box.lsxd-bond .lsxd-seal{background:#b82c4e;border-color:#681028;box-shadow:inset 0 0 0 2px #f27a98,0 3px 0 rgba(0,0,0,.45);}
-@media (max-width:680px){.lsxd-box{grid-template-columns:1fr;gap:10px;}.lsxd-left{flex-direction:row;}.lsxd-frame{width:108px;height:108px;}.lsxd-frame img{width:96px;height:96px;}.lsxd-seal{position:static;transform:none;}.lsxd-text{font-size:15px;}}
+@media (max-width:680px){.lsxd-box{grid-template-columns:1fr;gap:10px;}.lsxd-left{flex-direction:row;}.lsxd-frame{width:108px;height:108px;}.lsxd-frame img,.lsxd-frame canvas.lsxd-portrait{width:96px;height:96px;}.lsxd-seal{position:static;transform:none;}.lsxd-text{font-size:15px;}}
 `;
 
 let dlg = null;
@@ -1600,7 +2237,7 @@ function ensureDom() {
     <div class="lsxd-box">
       <button class="lsxd-close" title="关闭 (ESC)" aria-label="关闭">✕</button>
       <div class="lsxd-left">
-        <div class="lsxd-frame"><img class="lsxd-portrait" alt="立绘" width="128" height="128"></div>
+        <div class="lsxd-frame"><canvas class="lsxd-portrait" width="64" height="64" aria-label="立绘"></canvas></div>
         <div class="lsxd-seal"></div>
         <div class="lsxd-plate"></div>
       </div>
@@ -1613,7 +2250,9 @@ function ensureDom() {
     </div>`;
   document.body.appendChild(root);
   dlg = {
-    root, box: root.querySelector('.lsxd-box'), img: root.querySelector('.lsxd-portrait'), seal: root.querySelector('.lsxd-seal'),
+    root, box: root.querySelector('.lsxd-box'), canvas: root.querySelector('.lsxd-portrait'), img: root.querySelector('.lsxd-portrait'),
+    ctx: root.querySelector('.lsxd-portrait').getContext('2d'),
+    seal: root.querySelector('.lsxd-seal'),
     plate: root.querySelector('.lsxd-plate'), name: root.querySelector('.lsxd-name'), title: root.querySelector('.lsxd-title'),
     act: root.querySelector('.lsxd-act'),
     text: root.querySelector('.lsxd-text'), choices: root.querySelector('.lsxd-choices'), close: root.querySelector('.lsxd-close'),
@@ -1643,21 +2282,104 @@ function onKey(e) {
 
 function clearTimer() { if (state && state.timer) { clearInterval(state.timer); state.timer = null; } }
 
+function stopPortraitAnim() {
+  if (state && state.rafId) {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(state.rafId);
+    state.rafId = 0;
+  }
+}
+
+function paintDialoguePortrait(now) {
+  if (!state || !dlg?.ctx) return;
+  const t = (now - state.animStart) / 1000;
+  let blink = 0;
+  if (now >= state.nextBlinkAt && state.blinkEndAt === 0) {
+    state.blinkEndAt = now + 170; // 25ms 半闭 + 120ms 全闭 + 25ms 半开
+  }
+  if (state.blinkEndAt > 0) {
+    const elapsed = now - (state.blinkEndAt - 170);
+    if (elapsed >= 170) {
+      state.blinkEndAt = 0;
+      state.nextBlinkAt = now + 3000 + Math.random() * 2000;
+      blink = 0;
+    } else if (elapsed < 25 || elapsed > 145) {
+      blink = 0.5;
+    } else {
+      blink = 1;
+    }
+  }
+  const activeTalk = Boolean(state.typing && !state.talkPaused);
+  const talkPhase = activeTalk ? ([1, 2, 1, 0][Math.floor(now / 85) % 4]) : 0;
+  const lowFx = Boolean(state.game?.a11y?.lowFx || state.game?.a11y?.reducedFlash);
+  renderPortraitFrame(dlg.ctx, state.key, { mood: state.mood, blink, talkPhase, time: t, lowFx });
+  if (dlg.canvas) {
+    dlg.canvas.dataset.portraitKey = state.key;
+    dlg.canvas.dataset.mood = state.mood;
+    dlg.canvas.dataset.blinking = blink >= 0.85 ? '1' : '0';
+    dlg.canvas.dataset.talking = talkPhase > 0 ? '1' : '0';
+  }
+}
+
+function startPortraitAnim() {
+  stopPortraitAnim();
+  if (!state) return;
+  _ensureVisibilityListener();
+  const now0 = _nowMs();
+  if (!state.animStart) state.animStart = now0;
+  if (!state.nextBlinkAt) state.nextBlinkAt = now0 + 3000 + Math.random() * 2000;
+  state.blinkEndAt = 0;
+  paintDialoguePortrait(now0);
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const loop = (now) => {
+    if (!state) return;
+    if (typeof document !== 'undefined' && document.hidden) { state.rafId = 0; return; }
+    paintDialoguePortrait(now || _nowMs());
+    if (typeof requestAnimationFrame === 'function') state.rafId = requestAnimationFrame(loop);
+  };
+  if (typeof requestAnimationFrame === 'function') state.rafId = requestAnimationFrame(loop);
+}
+
+function updateMoodForCurrentPage() {
+  if (!state) return;
+  const txt = String(state.pages[state.idx] ?? '');
+  const perPage = Array.isArray(state.opts?.emotions) ? state.opts.emotions[state.idx] : null;
+  const pageOpts = perPage ? { ...state.opts, emotion: perPage } : state.opts;
+  state.mood = state.forcedMood || detectPortraitMood(txt, pageOpts);
+  paintDialoguePortrait(typeof performance !== 'undefined' ? performance.now() : Date.now());
+}
+
+/** 运行时手动切换当前打开对话框的动态微表情。 */
+export function setDialogueMood(mood) {
+  if (!state) return;
+  state.forcedMood = normalizeMood(mood);
+  updateMoodForCurrentPage();
+}
+
 function typePage() {
   clearTimer();
   const txt = String(state.pages[state.idx] ?? '');
   state.typing = true;
+  state.talkPaused = false;
   state.shown = 0;
+  updateMoodForCurrentPage();
   dlg.choices.innerHTML = '';
   dlg.text.textContent = '';
   let hold = 0;
   state.timer = setInterval(() => {
     if (!state) return;
-    if (hold > 0) { hold--; return; }
+    if (hold > 0) {
+      hold--;
+      state.talkPaused = true;
+      return;
+    }
+    state.talkPaused = false;
     state.shown++;
     const ch = txt[state.shown - 1];
     dlg.text.textContent = txt.slice(0, state.shown);
-    if ('，。！？；：…—、'.includes(ch)) hold = ch === '，' || ch === '、' ? 3 : 6;
+    if ('，。！？；：…—、'.includes(ch)) {
+      hold = ch === '，' || ch === '、' ? 3 : 6;
+      state.talkPaused = true;
+    }
     if (state.shown >= txt.length) finishPage();
   }, state.speed);
 }
@@ -1667,7 +2389,9 @@ function finishPage() {
   clearTimer();
   const txt = String(state.pages[state.idx] ?? '');
   state.typing = false;
+  state.talkPaused = true;
   dlg.text.textContent = txt;
+  paintDialoguePortrait(typeof performance !== 'undefined' ? performance.now() : Date.now());
   const last = state.idx >= state.pages.length - 1;
   if (!last) {
     const caret = document.createElement('span');
@@ -1725,23 +2449,24 @@ function dismiss() {
 const api = {
   close: () => closeNpcDialogue(),
   setText: (t) => { if (!state) return; state.pages = Array.isArray(t) ? t : [String(t)]; state.idx = 0; typePage(); },
+  setMood: (m) => setDialogueMood(m),
   isOpen: () => !!state,
 };
 
 /**
  * 打开 NPC 立绘对话框。
- * opts = { portraitKey, name, title, sealText, text (string | string[] 多页), choices: [{ label, style, onClick, keepOpen, disabled, hint }], onClose, speed, disciple }
+ * opts = { portraitKey, name, title, sealText, text (string | string[] 多页), choices: [{ label, style, onClick, keepOpen, disabled, hint }], onClose, speed, disciple, emotion, emotions }
  */
 export function openNpcDialogue(game, opts = {}) {
   if (!ensureDom()) return null;
   clearTimer();
+  stopPortraitAnim();
   const key = resolveKey(opts.portraitKey || (opts.disciple ? getPortraitKeyForDisciple(opts.disciple) : 'su_qingqiu'));
   const meta = PORTRAIT_META[key] || {};
   const name = opts.name || meta.name || '无名氏';
   const title = opts.title ?? meta.title ?? '';
   const seal = String(opts.sealText || meta.seal || name.slice(0, 2)).slice(0, 4);
-  dlg.img.src = getPortraitDataUrl(key);
-  dlg.img.alt = name;
+  dlg.canvas.setAttribute('aria-label', name);
   dlg.name.textContent = name;
   dlg.title.textContent = title;
   dlg.title.style.display = title ? '' : 'none';
@@ -1753,7 +2478,14 @@ export function openNpcDialogue(game, opts = {}) {
   dlg.seal.textContent = seal;
   dlg.plate.textContent = name;
   const pages = (Array.isArray(opts.text) ? opts.text : [opts.text ?? '……']).map(t => String(t ?? ''));
-  state = { game, opts, pages: pages.length ? pages : ['……'], idx: 0, typing: false, timer: null, shown: 0, speed: Math.max(8, opts.speed || 26) };
+  state = {
+    game, opts, key,
+    pages: pages.length ? pages : ['……'],
+    idx: 0, typing: false, talkPaused: false, timer: null, shown: 0,
+    speed: Math.max(8, opts.speed || 26),
+    mood: 'neutral', forcedMood: normalizeMood(opts.emotion || opts.mood || opts.expression),
+    rafId: 0, animStart: 0, nextBlinkAt: 0, blinkEndAt: 0,
+  };
   dlg.root.classList.add('open');
   dlg.box.classList.toggle('lsxd-festival', !!opts.festivalTheme);
   dlg.box.classList.toggle('lsxd-bond', !!opts.bondTheme);
@@ -1761,6 +2493,7 @@ export function openNpcDialogue(game, opts = {}) {
   void dlg.box.offsetWidth;
   dlg.box.style.animation = '';
   if (game) game.npcDialogueOpen = true;
+  startPortraitAnim();
   typePage();
   return api;
 }
@@ -1770,6 +2503,7 @@ export function closeNpcDialogue() {
   if (!dlg) return;
   const game = state?.game;
   clearTimer();
+  stopPortraitAnim();
   state = null;
   dlg.root.classList.remove('open');
   dlg.box.classList.remove('lsxd-festival');
@@ -2216,17 +2950,17 @@ function applyFestivalWish(game, script, wish, claimKey) {
       game.player.hunger = 100;
     }
   }
-  // 3. 门人心情、补给与历练
+  // 3. 门人心情、补给与历练（严格跳过已阵亡门人与临时盟友援军，杜绝死而复生或误刷加成）
   const dMood = wish.discipleMood || 25;
   if (Array.isArray(game?.disciples)) {
     for (const d of game.disciples) {
-      if (!d) continue;
+      if (!d || d.dead || (typeof d.hp === 'number' && d.hp <= 0) || d._isAllyReinforcement) continue;
       d.mood = Math.min(100, (d.mood ?? 80) + dMood);
       if (wish.discipleMood) {
         d.hunger = 100;
         d.hp = d.maxHp || d.hp || 100;
       }
-      if (wish.discipleXp) d.xp = (d.xp || 0) + wish.discipleXp;
+      if (wish.discipleXp) grantDiscipleXp(d, wish.discipleXp, game);
     }
   }
   // 4. 灵田即时催熟（按 CROPS[id].growTime 真实推进 65%）

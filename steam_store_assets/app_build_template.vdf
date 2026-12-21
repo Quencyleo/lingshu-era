@@ -1,0 +1,17 @@
+"AppBuild"
+{
+	// 将 <YOUR_APP_ID> 替换为你在 Steamworks 后台支付保证金后获得的正式数字 AppID
+	"AppID" "<YOUR_APP_ID>"
+	"Desc" "LingShu Era: Myriad Sect v2.8.8 Windows x64"
+	"BuildOutput" ".\output\"
+	"ContentRoot" "."
+	"SetLive" ""
+	"Preview" "0"
+	"Local" ""
+
+	"Depots"
+	{
+		// 将 <YOUR_DEPOT_ID> 替换为你的 Windows x64 DepotID（通常为 AppID + 1）
+		"<YOUR_DEPOT_ID>" "depot_build_template.vdf"
+	}
+}

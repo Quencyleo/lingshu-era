@@ -5,6 +5,7 @@
 // spacebattle.js (三阶归宗伙伴星舰支援) 与 achievements.js (ACH_BOND_OATH)。
 
 import { openNpcDialogue, launchFestivalLanterns } from './portraits.js';
+import * as Kinship from './kinship.js';
 
 const BOND_KEYS = ['su_qingqiu', 'lin_shuang', 'taixu_fairy', 'shen_wanshan'];
 
@@ -511,9 +512,23 @@ function finalizeBondOath(game, def, chosen, isReplay) {
       game.toast?.(`✨ 羁绊终章圆满！已与【${def.name}】缔结【${chosen.oathTitle}】！`, 'good');
       game.addLog?.(`💍 【${def.ceremonyName}】第 ${c.year} 年第 ${c.day} 日，掌门与${def.name}缔结【${chosen.oathTitle}】！获赐：${rw.rewardText}`, 'gold');
       game.spawnFloat?.(game.player?.x ?? 704, (game.player?.y ?? 704) - 34, `✨ ${chosen.oathTitle} ✨`, '#ffd97d');
-      if (Array.isArray(game.sectChronicle)) {
-        game.sectChronicle.unshift({ day: c.day, year: c.year, tag: 'bond', text: `【${def.ceremonyName}】掌门与${def.name}缔结【${chosen.oathTitle}】，山门灯火彻夜长明。` });
-        if (game.sectChronicle.length > 40) game.sectChronicle.length = 40;
+      const bondEntry = {
+        id: `ch_bond_${def.key}_${c.day}_${Date.now().toString(36)}`,
+        category: 'bond',
+        tag: 'bond',
+        icon: '💍',
+        title: def.ceremonyName,
+        text: `【${def.ceremonyName}】掌门与${def.name}缔结【${chosen.oathTitle}】，山门灯火彻夜长明。`,
+        actors: [game.player?.name || '掌门', def.name],
+        cause: '月下羁绊终章',
+        outcome: chosen.oathTitle,
+      };
+      if (typeof Kinship.appendSectChronicle === 'function') {
+        Kinship.appendSectChronicle(game, bondEntry);
+      } else {
+        if (!Array.isArray(game.sectChronicle)) game.sectChronicle = [];
+        game.sectChronicle.unshift({ id: `ch_bond_${c.day}_${game.sectChronicle.length + 1}`, day: c.day, year: c.year, ...bondEntry });
+        if (game.sectChronicle.length > 80) game.sectChronicle.length = 80;
       }
       game.checkAchievements?.();
       game.ui?.refreshAll?.();

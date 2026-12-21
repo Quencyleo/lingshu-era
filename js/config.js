@@ -70,7 +70,8 @@ export const ITEMS = {
   dragon_scale:    { name: '玄晶龙鳞', icon: '🐉', cat: 'mat', price: 240, minUnlock: 'tech', desc: '地脉玄晶古龙王掉落的稀世护鳞，可炼制逆天【玄晶化龙丹】与星际巨构！' },
   void_crystal:    { name: '虚空结晶', icon: '🔮', cat: 'tech', price: 280, minUnlock: 'tech', desc: '上古地宫金箱与诸天战场凝聚的高维晶石，建造【降维律令炮】与萃取虚空灵液核心！' },
   shield_core:     { name: '离子护盾核', icon: '🛡️', cat: 'tech', price: 195, hp: 180, qi: 180, sanity: 40, cureBleed: true, cureInfect: true, minUnlock: 'tech', desc: '高能灵能护盾核心，急用可瞬间大幅回血回蓝并清除异常状态，亦为高端天工组件！' },
-  realm_core:      { name: '秘境阵芯', icon: '💠', cat: 'tech', price: 320, minUnlock: 'tech', desc: '程序化秘境与三波血月守城产出的高维阵法奇珍！可用于量产超频聚灵电池、凝炼九霄神雷诀或高阶法宝淬炼！' },
+  realm_core:          { name: '秘境阵芯', icon: '💠', cat: 'tech', price: 320, minUnlock: 'tech', desc: '程序化秘境与三波血月守城产出的高维阵法奇珍！可用于升级护山大阵阵型、量产超频电池、凝炼九霄神雷诀或高阶法宝淬炼！' },
+  formation_patch_box: { name: '续阵匣',   icon: '🧰', cat: 'tool', price: 120, noSell: true, minUnlock: 'tech', desc: '同门巧匠研制的传奇护阵奇器（宗门秘藏非卖品）！使用可瞬时修补受损或断裂的护山阵基灵柱，并立即回复 45% 护山大阵阵盾！' },
 
   ration:          { name: '末世罐头', icon: '🥫', cat: 'food', price: 15, hunger: 36, hp: 6, desc: '旧世便利店封存口粮，即开即食大幅回饱食，也可与光伏灵麦冲泡赛博泡面。' },
   meat:            { name: '异兽鲜肉', icon: '🥩', cat: 'food', price: 18, hunger: 30, hp: 8, desc: '鲜美兽肉，可与灵稻烹制【灵米仙膳】，也是驯服【雷霆白虎】的偏好食物。' },
@@ -107,6 +108,56 @@ export const ITEMS = {
   scroll_meteor:     { name: '天外陨星大阵', icon: '☄️', cat: 'scroll', price: 480, qiCost: 220, reqRealm: 4, cd: 5.5, minUnlock: 'tech', desc: '金丹期可御：耗 220 灵气召唤天外巨型陨星（240大范围伤），专砸封闭城门与镇界妖王！' },
   scroll_star_domain:{ name: '诛仙破界剑域', icon: '🌌', cat: 'scroll', price: 720, qiCost: 380, reqRealm: 5, cd: 7.5, minUnlock: 'tech', desc: '元婴期可御：耗 380 灵气展开 16 道全屏破界剑阵（180×16伤），横扫诸天战场！' },
 };
+
+// 权威可采掘矿脉注册表（将允许自动钻机采掘的真实矿脉/晶脉类型严格映射到 ITEMS 已注册物品 ID）
+export const MINEABLE_VEIN_OUTPUTS = Object.freeze({
+  iron_ore:       'iron_ore',
+  copper_ore:     'copper_ore',
+  spirit_ore:     'spirit_ore',
+  coal:           'coal',
+  coal_ore:       'coal',
+  crystal_vein:   'spirit_stone',
+  spirit_crystal: 'spirit_stone',
+  stone_vein:     'stone',
+});
+
+// 模块启动自检：断言所有矿脉产出 ID 必然注册于 ITEMS，杜绝未登记道具导致产线与无人机吞货
+for (const [veinType, outItemId] of Object.entries(MINEABLE_VEIN_OUTPUTS)) {
+  if (!Object.prototype.hasOwnProperty.call(ITEMS, outItemId)) {
+    throw new Error(`[config] MINEABLE_VEIN_OUTPUTS["${veinType}"] maps to unregistered item "${outItemId}"`);
+  }
+}
+
+// P0-06 权威矿脉储量解析函数：严格要求数值型有限正数 reserves（严拒字符串 "1"/null/NaN/布尔等），
+// 仅当 reserves === undefined（兼容旧档）时按数值型有限正数 hp 兜底
+export function getMineableVeinReserves(resource) {
+  if (!resource || typeof resource !== 'object') return 0;
+  if (typeof resource.type !== 'string') return 0;
+  if (!Object.prototype.hasOwnProperty.call(MINEABLE_VEIN_OUTPUTS, resource.type)) return 0;
+
+  if (resource.reserves !== undefined) {
+    if (typeof resource.reserves !== 'number' || !Number.isFinite(resource.reserves) || resource.reserves <= 0) {
+      return 0;
+    }
+    return resource.reserves;
+  }
+
+  if (resource.hp !== undefined) {
+    if (typeof resource.hp !== 'number' || !Number.isFinite(resource.hp) || resource.hp <= 0) {
+      return 0;
+    }
+    return Math.max(1, Math.floor(resource.hp));
+  }
+
+  return 0;
+}
+
+// P0-06 & P0-07 权威矿脉解析函数：严格仅凭注册表与 getMineableVeinReserves 判定，彻底无视伪装/畸形的 resource.vein 布尔标记
+export function resolveMineableVeinOutput(resource) {
+  if (getMineableVeinReserves(resource) <= 0) return null;
+  const outItemId = MINEABLE_VEIN_OUTPUTS[resource.type];
+  return Object.prototype.hasOwnProperty.call(ITEMS, outItemId) ? outItemId : null;
+}
 
 // 修仙功法卷轴表（装备至快捷栏后可消耗灵气重复施放，绝不消耗卷轴本体）
 export const SKILL_SCROLLS = {
@@ -231,6 +282,7 @@ export const RECIPES = [
   { id: 'study_void_pearl',        name: '参悟沧海灵珠',       cat: 'tech',   out: { science: 120, spirit_stone: 6 }, in: { void_pearl: 1 }, desc: '灵识解析深水秘宝【沧海灵珠】，顿悟 +120 悟道科研并凝出 6 块纯化灵石！' },
   { id: 'craft_overclock_battery', name: '阵芯量产·超频电池组', cat: 'tech',   out: { battery: 8, chip: 2 },         in: { realm_core: 1, copper: 4, spirit_stone: 2 }, desc: '拆解 1 枚【秘境阵芯】瞬产 8 颗聚灵电池与 2 枚符篆芯片，为【⚡ 天工超频】与雷电塔源源供能！' },
   { id: 'craft_realm_scroll',      name: '阵芯凝炼·九霄神雷诀', cat: 'scroll', out: { scroll_lightning: 1, spirit_stone: 6 }, in: { realm_core: 1, iron: 4, copper: 4 }, desc: '以【秘境阵芯】凝炼高阶卷轴【九霄神雷诀】并溢散灵石，搭配灼烧极易触发🔥+⚡雷火爆燃连招！' },
+  { id: 'craft_formation_patch',   name: '装配·护山续阵匣',     cat: 'tech',   out: { formation_patch_box: 1 },      in: { iron: 4, chip: 2, spirit_stone: 4, battery: 1 }, reqTech: 'electric_qi', desc: '仿制同门巧匠的护山救急奇器：血月破阵危急时瞬修断裂灵柱并回复 45% 大阵护盾！' },
 ];
 
 // 建造与天工自动化设施目录
@@ -305,6 +357,11 @@ export const BUILDINGS = {
   tesla_turret: {
     id: 'tesla_turret', name: '九霄雷电炮塔', cat: 'defense', icon: '⚡', solid: true, light: 160, powerUse: 18,
     hp: 380, range: 320, dmg: 52, fireRate: 0.75, cost: { iron: 16, copper: 12, chip: 4, spirit_stone: 6 }, reqTech: 'electric_qi', desc: '消耗电力释放连锁落雷，血月尸潮终结者！',
+  },
+  spirit_pillar: {
+    id: 'spirit_pillar', name: '护山阵基灵柱', cat: 'defense', icon: '☯️', solid: true, light: 180, powerUse: 4,
+    hp: 460, cost: { stone: 16, iron: 8, spirit_stone: 4, chip: 2 }, reqTech: 'electric_qi',
+    desc: '围绕【太初宗门大殿】布设闭合环路（相邻灵柱间距≤14格）：4根起「四正护山小阵」，8根成「八方八卦护山大阵」，联动电网张开实体护盾穹顶！',
   },
   fortress_gate: {
     id: 'fortress_gate', name: '朱漆包铁城门', cat: 'defense', icon: '🚪', solid: true,
@@ -423,7 +480,7 @@ export const TECHS = [
   { id: 'steam_runes',   name: '天工蒸汽符学', icon: '⚙️', era: 2, row: 1, cost: 90,  reqs: ['metallurgy'], desc: '解锁【自动灵脉钻机、熔炉、风雷电桩、霓虹灯、符篆枪、战术道服】。' },
   { id: 'fortification', name: '墨家守城术',   icon: '🧱', era: 2, row: 2, cost: 85,  reqs: ['metallurgy'], desc: '全体城墙与炮塔耐久+50%，解锁精锐城防兵种。' },
   { id: 'modern_med',    name: '赛博本草医学', icon: '💊', era: 3, row: 0, cost: 130, reqs: ['alchemy_array'], desc: '尸毒抗性大幅提高，门人与主角自然回血翻倍。' },
-  { id: 'electric_qi',   name: '灵能微电子学', icon: '⚡', era: 3, row: 1, cost: 150, reqs: ['steam_runes', 'alchemy_array'], desc: '解锁【天工装配机、光伏八卦阵、九霄雷电塔、符篆芯片、灵能步枪、太极奇观】。' },
+  { id: 'electric_qi',   name: '灵能微电子学', icon: '⚡', era: 3, row: 1, cost: 150, reqs: ['steam_runes', 'alchemy_array'], desc: '解锁【护山阵基灵柱、天工装配机、光伏八卦阵、九霄雷电塔、符篆芯片、灵能步枪、太极奇观】。' },
   { id: 'war_logistics', name: '九州征伐兵法', icon: '🚩', era: 3, row: 2, cost: 140, reqs: ['fortification'], desc: '大地图行军速度+35%，攻城战全军伤害+30%，领地税收+30%。' },
   { id: 'mecha_beasts',  name: '机械山海工程', icon: '🤖', era: 4, row: 0, cost: 220, reqs: ['electric_qi', 'beast_taming'], desc: '允许锻造并召唤传说坐骑【机甲麒麟】！' },
   { id: 'cyber_xianxia', name: '赛博修仙飞升论',icon:'🌌', era: 4, row: 2, cost: 240, reqs: ['electric_qi', 'war_logistics'], desc: '解锁【天工机甲核、聚灵核聚变炉、赛博仙尊机甲、御剑阵、八卦无人机】。' },

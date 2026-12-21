@@ -15,6 +15,7 @@
 
 import * as CosmosMod from './cosmos.js';
 import * as FactionsMod from './factions.js';
+import * as WorldMod from './world.js';
 
 const {
   getScaleMeta,
@@ -114,26 +115,94 @@ function resolveCosmicLayerLaws(game, scaleIndex) {
     gravity_well: false,
     golden_ether: false,
   };
-  // 直接从每条 law.effects 严格聚合生效倍率（确保星图描述与太空实战 100% 一致）
+  // 直接从每条 law.effects 及 NG+ 轮回法则严格聚合全部收益与代价倍率（严防携带法则与层法则重复叠加）
   const effects = {
     shieldMult: 1.0,
     hullMult: 1.0,
     speedMult: 1.0,
+    playerSpeedMult: 1.0,
+    enemySpeedMult: 1.0,
+    enemyHpMult: 1.0,
+    bossHpMult: 1.0,
+    enemyDmgMult: 1.0,
+    incomingDmgMult: 1.0,
     dmgMult: 1.0,
     heavyDmgMult: 1.0,
     cdMult: 1.0,
+    dashCdMult: 1.0,
+    critBonus: 0,
     shieldRegenMult: 1.0,
     wormholeRateMult: 1.0,
     reinforceDiscount: 1.0,
     tributeMult: 1.0,
+    lootMult: 1.0,
+    sciMult: 1.0,
     rewardMult: 1.0,
     twinTitans: false,
+    ngPlusActive: false,
+    ngPlusCycle: 0,
+    ngPlusLawId: null,
+    ngPlusTitle: '',
   };
+
+  // 读取 NG+ 轮回法则权威聚合倍率（getNgPlusModifiers）
+  let ngMods = null;
+  try {
+    if (typeof CosmosMod.getNgPlusModifiers === 'function') {
+      const m = CosmosMod.getNgPlusModifiers(game);
+      if (m && m.active && m.lawId) ngMods = m;
+    }
+  } catch (_) {}
+
+  if (ngMods) {
+    effects.ngPlusActive = true;
+    effects.ngPlusCycle = ngMods.cycle || 1;
+    effects.ngPlusLawId = ngMods.lawId;
+    effects.ngPlusTitle = ngMods.lawDef?.title || ngMods.lawDef?.name || ngMods.lawId;
+
+    if (Number.isFinite(ngMods.shieldMult) && ngMods.shieldMult > 0) effects.shieldMult *= ngMods.shieldMult;
+    if (Number.isFinite(ngMods.hullMult) && ngMods.hullMult > 0) effects.hullMult *= ngMods.hullMult;
+    if (Number.isFinite(ngMods.playerSpeedMult) && ngMods.playerSpeedMult > 0) {
+      effects.playerSpeedMult *= ngMods.playerSpeedMult;
+      effects.speedMult *= ngMods.playerSpeedMult;
+    }
+    if (Number.isFinite(ngMods.enemySpeedMult) && ngMods.enemySpeedMult > 0) effects.enemySpeedMult *= ngMods.enemySpeedMult;
+    if (Number.isFinite(ngMods.enemyHpMult) && ngMods.enemyHpMult > 0) effects.enemyHpMult *= ngMods.enemyHpMult;
+    if (Number.isFinite(ngMods.bossHpMult) && ngMods.bossHpMult > 0) effects.bossHpMult *= ngMods.bossHpMult;
+    if (Number.isFinite(ngMods.enemyDmgMult) && ngMods.enemyDmgMult > 0) effects.enemyDmgMult *= ngMods.enemyDmgMult;
+    if (Number.isFinite(ngMods.incomingDmgMult) && ngMods.incomingDmgMult > 0) effects.incomingDmgMult *= ngMods.incomingDmgMult;
+    if (Number.isFinite(ngMods.dmgMult) && ngMods.dmgMult > 0) effects.dmgMult *= ngMods.dmgMult;
+    if (Number.isFinite(ngMods.heavyDmgMult) && ngMods.heavyDmgMult > 0) effects.heavyDmgMult *= ngMods.heavyDmgMult;
+    if (Number.isFinite(ngMods.cdMult) && ngMods.cdMult > 0) effects.cdMult *= ngMods.cdMult;
+    if (Number.isFinite(ngMods.dashCdMult) && ngMods.dashCdMult > 0) effects.dashCdMult *= ngMods.dashCdMult;
+    if (Number.isFinite(ngMods.critBonus) && ngMods.critBonus > 0) effects.critBonus += ngMods.critBonus;
+    if (Number.isFinite(ngMods.wormholeRateMult) && ngMods.wormholeRateMult > 0) effects.wormholeRateMult *= ngMods.wormholeRateMult;
+    if (Number.isFinite(ngMods.reinforceDiscount) && ngMods.reinforceDiscount > 0) {
+      effects.reinforceDiscount = Math.min(effects.reinforceDiscount, ngMods.reinforceDiscount);
+    }
+    if (Number.isFinite(ngMods.tributeMult) && ngMods.tributeMult > 0) effects.tributeMult *= ngMods.tributeMult;
+    if (Number.isFinite(ngMods.lootMult) && ngMods.lootMult > 0) effects.lootMult *= ngMods.lootMult;
+    if (Number.isFinite(ngMods.sciMult) && ngMods.sciMult > 0) effects.sciMult *= ngMods.sciMult;
+    if (ngMods.twinTitans) effects.twinTitans = true;
+    if (ngMods.lawId in flags) flags[ngMods.lawId] = true;
+
+    list.push({
+      id: ngMods.lawId,
+      icon: ngMods.lawDef?.icon || '✦',
+      name: `轮回·${effects.ngPlusTitle}(第${effects.ngPlusCycle}世)`,
+      desc: `${ngMods.lawDef?.boon || ''} ${ngMods.lawDef?.curse || ''}`.trim(),
+      fromNgPlus: true,
+      effects: { ...(ngMods.lawDef?.effects || {}) },
+    });
+  }
 
   if (Array.isArray(raw)) {
     for (const item of raw) {
       const id = typeof item === 'string' ? item : (item?.id || item?.key || '');
       if (!id) continue;
+      // 若该法则已由 NG+ 轮回权威倍率生效，跳过重复乘算以防双倍叠加！
+      if (ngMods && id === ngMods.lawId) continue;
+
       const preset = catalog[id] || KNOWN_COSMIC_LAWS[id];
       const ef = (typeof item === 'object' && item?.effects) ? item.effects : (preset?.effects || {});
       list.push({
@@ -146,11 +215,24 @@ function resolveCosmicLayerLaws(game, scaleIndex) {
       if (id in flags) flags[id] = true;
 
       if (Number.isFinite(ef.shieldMult) && ef.shieldMult > 0) effects.shieldMult *= ef.shieldMult;
-      if (Number.isFinite(ef.hullMult) && ef.hullMult > 0) effects.hullMult *= ef.hullMult;
-      if (Number.isFinite(ef.speedMult) && ef.speedMult > 0) effects.speedMult *= ef.speedMult;
+      if (Number.isFinite(ef.hullMult) && ef.hullMult > 0) {
+        // 非 NG+ 层法则（如护盾失效·双方舰体装甲 +25%）仅在此统一折算一次至敌我三端，杜绝 NG+ 敌方双乘
+        effects.hullMult *= ef.hullMult;
+        if (!Number.isFinite(ef.enemyHpMult)) effects.enemyHpMult *= ef.hullMult;
+        if (!Number.isFinite(ef.bossHpMult)) effects.bossHpMult *= ef.hullMult;
+      }
+      if (Number.isFinite(ef.enemyHpMult) && ef.enemyHpMult > 0) effects.enemyHpMult *= ef.enemyHpMult;
+      if (Number.isFinite(ef.bossHpMult) && ef.bossHpMult > 0) effects.bossHpMult *= ef.bossHpMult;
+      if (Number.isFinite(ef.speedMult) && ef.speedMult > 0) {
+        effects.speedMult *= ef.speedMult;
+        effects.playerSpeedMult *= ef.speedMult;
+        effects.enemySpeedMult *= ef.speedMult;
+      }
       if (Number.isFinite(ef.dmgMult) && ef.dmgMult > 0) effects.dmgMult *= ef.dmgMult;
       if (Number.isFinite(ef.heavyDmgMult) && ef.heavyDmgMult > 0) effects.heavyDmgMult *= ef.heavyDmgMult;
       if (Number.isFinite(ef.cdMult) && ef.cdMult > 0) effects.cdMult *= ef.cdMult;
+      if (Number.isFinite(ef.dashCdMult) && ef.dashCdMult > 0) effects.dashCdMult *= ef.dashCdMult;
+      if (Number.isFinite(ef.critBonus) && ef.critBonus > 0) effects.critBonus += ef.critBonus;
       if (Number.isFinite(ef.shieldRegenMult) && ef.shieldRegenMult > 0) effects.shieldRegenMult *= ef.shieldRegenMult;
       if (Number.isFinite(ef.wormholeRateMult) && ef.wormholeRateMult > 0) effects.wormholeRateMult *= ef.wormholeRateMult;
       if (Number.isFinite(ef.reinforceDiscount) && ef.reinforceDiscount > 0) {
@@ -259,6 +341,7 @@ function resolveFactionUpgrades(game) {
     shieldRegenBonus: 0,
     hpMult: 1.0,
     atkSpeedMult: 1.0,
+    critBonus: 0,
     dmgReduction: 0,
     lifesteal: 0,
     lootBonus: 0,
@@ -280,6 +363,7 @@ function resolveFactionUpgrades(game) {
       out.shieldRegenBonus = Number(ext.shieldRegenBonus) || 0;
       out.hpMult = 1 + (Number(ext.hpBonus) || 0);
       out.atkSpeedMult = 1 + (Number(ext.atkSpeedBonus) || 0);
+      out.critBonus = clamp(Number(ext.critBonus) || 0, 0, 0.65);
       out.dmgReduction = clamp(Number(ext.dmgReduction) || 0, 0, 0.45);
       out.lifesteal = clamp(Number(ext.lifesteal) || 0, 0, 0.45);
       out.lootBonus = Number(ext.lootBonus) || 0;
@@ -856,6 +940,347 @@ function buildEmberCottageSprite() {
     px(ctx, gx, 50, 2, 2, '#fef08a');
   }
   return c;
+}
+
+// 8d) v2.8.1 归宗终战：全量扫描表世界定位宗门大殿锚心 + 地标优先 + 空间均匀采样，绘制高亮暖金「真实宗门剪影」像素投影！
+function buildPlayerSectSilhouette(game) {
+  const world = game?.worlds?.surface;
+  if (!world) return null;
+
+  const readTileAt = (tx, ty) => {
+    if (typeof world.getTile === 'function') return world.getTile(tx, ty, false);
+    if (world.chunks && typeof WorldMod.getTile === 'function') {
+      return WorldMod.getTile(world, tx, ty, false);
+    }
+    if (world.chunks) {
+      const cx = Math.floor(tx / 16), cy = Math.floor(ty / 16);
+      const ch = world.chunks.get ? world.chunks.get(`${cx},${cy}`) : world.chunks[`${cx},${cy}`];
+      if (!ch) return null;
+      const lx = ((tx % 16) + 16) % 16;
+      const ly = ((ty % 16) + 16) % 16;
+      return ch.rows?.[ly]?.[lx] || ch.tiles?.[ly * 16 + lx] || null;
+    }
+    return world.tiles?.[ty]?.[tx] || null;
+  };
+
+  const isCompletedFriendlyBuilding = (b) => (
+    !!b && !b.blueprint && !b.isBlueprint && !b.hostile && !(Number.isFinite(b.hp) && b.hp <= 0)
+  );
+  const getAnchorRank = (id) => (
+    id === 'sect_palace' ? 4
+      : id === 'wonder_taiji' ? 3
+      : id === 'wonder_stargate' ? 2
+      : id === 'campfire' ? 1
+      : 0
+  );
+  const uniformSpatialSample = (arr, maxCount) => {
+    if (arr.length <= maxCount) return arr;
+    const sorted = [...arr].sort((a, b) => {
+      const bandA = Math.floor(a.ty / 2);
+      const bandB = Math.floor(b.ty / 2);
+      if (bandA !== bandB) return bandA - bandB;
+      return a.tx - b.tx;
+    });
+    const out = [];
+    for (let i = 0; i < maxCount; i++) {
+      out.push(sorted[Math.floor((i * sorted.length) / maxCount)]);
+    }
+    return out;
+  };
+
+  // 全量扫描真实已竣工友方建筑（绝不提前截断，确保大型宗门必定准确定位 sect_palace 锚心！）
+  const rawBuildings = [];
+  let anchorBld = null;
+  let bestAnchorRank = 0;
+
+  if (world._buildingCoords instanceof Set && world._buildingCoords.size > 0) {
+    for (const key of world._buildingCoords) {
+      const parts = String(key).split(',');
+      const tx = Number(parts[0]), ty = Number(parts[1]);
+      if (!Number.isFinite(tx) || !Number.isFinite(ty)) continue;
+      const tile = readTileAt(tx, ty);
+      const b = tile?.building;
+      if (!isCompletedFriendlyBuilding(b)) continue;
+      const id = b.id || b.type || 'wall';
+      const rec = { tx, ty, id };
+      rawBuildings.push(rec);
+      const rank = getAnchorRank(id);
+      if (rank > bestAnchorRank) {
+        bestAnchorRank = rank;
+        anchorBld = rec;
+      }
+    }
+  } else if (Array.isArray(world.tiles)) {
+    const sx = Math.round(world.spawnX || 44);
+    const sy = Math.round(world.spawnY || 44);
+    for (let ty = sy - 36; ty <= sy + 36; ty++) {
+      for (let tx = sx - 36; tx <= sx + 36; tx++) {
+        const b = readTileAt(tx, ty)?.building;
+        if (!isCompletedFriendlyBuilding(b)) continue;
+        const id = b.id || b.type || 'wall';
+        const rec = { tx, ty, id };
+        rawBuildings.push(rec);
+        const rank = getAnchorRank(id);
+        if (rank > bestAnchorRank) {
+          bestAnchorRank = rank;
+          anchorBld = rec;
+        }
+      }
+    }
+  }
+
+  // 至少建有 2 座真实已竣工建筑才生成玩家专属宗门剪影，否则优雅回退经典草庐残火
+  if (rawBuildings.length < 2) return null;
+
+  const cxTile = anchorBld ? anchorBld.tx : Math.round(world.spawnX || 44);
+  const cyTile = anchorBld ? anchorBld.ty : Math.round(world.spawnY || 44);
+
+  let inWindow = rawBuildings.filter((b) => Math.abs(b.tx - cxTile) <= 28 && Math.abs(b.ty - cyTile) <= 24);
+  if (inWindow.length < 2) {
+    inWindow = rawBuildings.filter((b) => Math.abs(b.tx - cxTile) <= 48 && Math.abs(b.ty - cyTile) <= 40);
+  }
+  if (inWindow.length < 2) inWindow = rawBuildings;
+
+  // P0-11: 先永久锁定 1 号席给宗门主殿 sect_palace，再锁唯一奇观（太极塔/星门/初始篝火）与最多 8 根方位均匀的代表灵柱，
+  // 仅对剩余预算（至 180）按三层做空间均匀采样，确保 500 建筑含 183+ 高优地标时仍 100% 绘出主殿与完整八卦灵柱！
+  const MAX_BUILDINGS = 180;
+  const locked = [];
+  const lockedKeys = new Set();
+  const lockBuilding = (b) => {
+    if (!b || locked.length >= MAX_BUILDINGS) return false;
+    const k = `${b.tx},${b.ty}`;
+    if (lockedKeys.has(k)) return false;
+    lockedKeys.add(k);
+    locked.push(b);
+    return true;
+  };
+
+  // 1) 永久锁定 1 号席给 sect_palace 主殿（优先锚心主殿）
+  const palaceAnchor = (anchorBld && anchorBld.id === 'sect_palace')
+    ? anchorBld
+    : inWindow.find((b) => b.id === 'sect_palace');
+  if (palaceAnchor) lockBuilding(palaceAnchor);
+
+  // 2) 锁定唯一奇观（太极聚灵塔 / 飞升星门）与初始残火篝火/锚心
+  const firstTaiji = inWindow.find((b) => b.id === 'wonder_taiji');
+  const firstStargate = inWindow.find((b) => b.id === 'wonder_stargate');
+  const firstCampfire = inWindow.find((b) => b.id === 'campfire');
+  if (firstTaiji) lockBuilding(firstTaiji);
+  if (firstStargate) lockBuilding(firstStargate);
+  if (firstCampfire) lockBuilding(firstCampfire);
+  if (anchorBld) lockBuilding(anchorBld);
+
+  // 3) 按方位角均匀锁定最多 8 根代表护山阵基灵柱（保证完整八卦连阵必绘）
+  const allPillars = inWindow.filter((b) => b.id === 'spirit_pillar');
+  if (allPillars.length > 0) {
+    const byAngle = allPillars
+      .map((p) => ({ b: p, ang: Math.atan2(p.ty - cyTile, p.tx - cxTile) }))
+      .sort((a, b) => a.ang - b.ang);
+    const keepPillars = Math.min(8, byAngle.length);
+    for (let i = 0; i < keepPillars; i++) {
+      lockBuilding(byAngle[Math.floor((i * byAngle.length) / keepPillars)].b);
+    }
+  }
+
+  // 4) 剩余预算按「其余地标 > 殿宇工业炮台 > 传送带城墙」三层空间均匀采样
+  const LANDMARK_IDS = new Set(['sect_palace', 'wonder_taiji', 'wonder_stargate', 'spirit_pillar', 'campfire']);
+  const KEY_BLD_RE = /^(bed_house|barracks|academy|med_bed|spirit_lamp)$|furnace|smelter|assembler|spirit_reactor|alchemy_stove|alchemy_furnace|drone_hub|collector|storage_hub|drill|wind_gen|solar_bagua|sprinkler|mine_shaft|turret|gate|auto_door/;
+  const tier1Rest = [];
+  const tier2 = [];
+  const tier3 = [];
+  for (const b of inWindow) {
+    if (lockedKeys.has(`${b.tx},${b.ty}`)) continue;
+    if (LANDMARK_IDS.has(b.id)) tier1Rest.push(b);
+    else if (KEY_BLD_RE.test(b.id)) tier2.push(b);
+    else tier3.push(b);
+  }
+
+  let buildings = [...locked];
+  if (buildings.length < MAX_BUILDINGS && tier1Rest.length > 0) {
+    buildings = buildings.concat(uniformSpatialSample(tier1Rest, MAX_BUILDINGS - buildings.length));
+  }
+  if (buildings.length < MAX_BUILDINGS && tier2.length > 0) {
+    buildings = buildings.concat(uniformSpatialSample(tier2, MAX_BUILDINGS - buildings.length));
+  }
+  if (buildings.length < MAX_BUILDINGS && tier3.length > 0) {
+    buildings = buildings.concat(uniformSpatialSample(tier3, MAX_BUILDINGS - buildings.length));
+  }
+  if (buildings.length < 2) return null;
+
+  // 全量收集视窗内真实灵田 _cropCoords 并空间均匀采样（上限 120 畦）
+  const rawCrops = [];
+  if (world._cropCoords instanceof Set && world._cropCoords.size > 0) {
+    for (const key of world._cropCoords) {
+      const parts = String(key).split(',');
+      const tx = Number(parts[0]), ty = Number(parts[1]);
+      if (!Number.isFinite(tx) || !Number.isFinite(ty)) continue;
+      if (Math.abs(tx - cxTile) <= 28 && Math.abs(ty - cyTile) <= 24) {
+        const tile = readTileAt(tx, ty);
+        if (tile?.crop) rawCrops.push({ tx, ty });
+      }
+    }
+  }
+  const crops = uniformSpatialSample(rawCrops, 120);
+
+  // 计算紧凑包围盒并映射至 280×156 暖金像素星穹画幅
+  let minX = cxTile, maxX = cxTile, minY = cyTile, maxY = cyTile;
+  for (const b of buildings) {
+    if (b.tx < minX) minX = b.tx;
+    if (b.tx > maxX) maxX = b.tx;
+    if (b.ty < minY) minY = b.ty;
+    if (b.ty > maxY) maxY = b.ty;
+  }
+  for (const cr of crops) {
+    if (cr.tx < minX) minX = cr.tx;
+    if (cr.tx > maxX) maxX = cr.tx;
+    if (cr.ty < minY) minY = cr.ty;
+    if (cr.ty > maxY) maxY = cr.ty;
+  }
+
+  const W = 280, H = 156;
+  const { c, ctx } = makeOffscreen(W, H);
+
+  // 浮空仙宗灵脉基座轮廓（高亮碧金光沿，深空星云下清晰耀眼）
+  for (let y = 112; y < 146; y++) {
+    const dy = y - 112;
+    const hw = Math.round(120 - dy * 2.8);
+    if (hw <= 6) break;
+    px(ctx, 140 - hw, y, hw * 2, 1, dy < 4 ? '#14b8a6' : dy < 13 ? '#1e3a5f' : '#0f172a');
+    if (dy === 0) px(ctx, 140 - hw + 2, y, Math.max(4, hw * 2 - 4), 1, '#fef08a');
+    else if (dy <= 2) px(ctx, 140 - hw + 3, y, Math.max(4, hw * 2 - 6), 1, '#5eead4');
+  }
+
+  const spanX = Math.max(10, maxX - minX + 2);
+  const spanY = Math.max(8, maxY - minY + 2);
+  const scaleX = Math.min(8.5, 212 / spanX);
+  const scaleY = Math.min(4.2, 62 / spanY);
+  const midX = (minX + maxX) * 0.5;
+  const midY = (minY + maxY) * 0.5;
+  const toScreen = (tx, ty) => ({
+    sx: Math.round(140 + (tx - midX) * scaleX),
+    sy: Math.round(86 + (ty - midY) * scaleY),
+  });
+
+  // 1) 若玩家筑有 >=4 根护山阵基灵柱，绘制双层亮金八卦连阵光链！
+  const pillars = buildings.filter((b) => b.id === 'spirit_pillar');
+  if (pillars.length >= 4) {
+    const sortedP = pillars
+      .map((p) => ({ ...p, ...toScreen(p.tx, p.ty), ang: Math.atan2(p.ty - cyTile, p.tx - cxTile) }))
+      .sort((a, b) => a.ang - b.ang);
+    ctx.save();
+    ctx.beginPath();
+    sortedP.forEach((p, idx) => {
+      if (idx === 0) ctx.moveTo(p.sx, p.sy - 6);
+      else ctx.lineTo(p.sx, p.sy - 6);
+    });
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.50)';
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2) 绘制玩家真实灵田金色稻穗（增亮穗尖金辉）
+  for (const cr of crops) {
+    const { sx, sy } = toScreen(cr.tx, cr.ty);
+    px(ctx, sx - 2, sy, 4, 2, '#92400e');
+    px(ctx, sx - 1, sy - 3, 2, 3, '#4ade80');
+    px(ctx, sx - 1, sy - 5, 2, 2, '#fde047');
+    px(ctx, sx, sy - 6, 1, 1, '#fef9c3');
+  }
+
+  // 3) 按纵深排序逐一绘制玩家真实宗门建筑高亮暖金像素剪影！
+  const sortedBlds = [...buildings].sort((a, b) => a.ty - b.ty);
+  for (const b of sortedBlds) {
+    const { sx, sy } = toScreen(b.tx, b.ty);
+    const id = b.id;
+    if (id === 'sect_palace') {
+      // 宏伟重檐飞角【太初宗门大殿】璀璨金色圣影
+      px(ctx, sx - 15, sy - 10, 30, 12, '#b45309');
+      px(ctx, sx - 13, sy - 9, 26, 10, '#f59e0b');
+      px(ctx, sx - 18, sy - 13, 36, 4, '#fde047');
+      px(ctx, sx - 18, sy - 14, 36, 1, '#fef9c3');
+      px(ctx, sx - 12, sy - 19, 24, 6, '#fbbf24');
+      px(ctx, sx - 15, sy - 20, 30, 3, '#fef08a');
+      px(ctx, sx - 14, sy - 21, 28, 1, '#ffffff');
+      px(ctx, sx - 4, sy - 24, 8, 4, '#fef08a');
+      px(ctx, sx - 1, sy - 28, 2, 4, '#ffffff');
+      px(ctx, sx - 4, sy - 6, 8, 7, '#fef08a');
+      px(ctx, sx - 2, sy - 5, 4, 5, '#ffffff');
+    } else if (id === 'wonder_taiji') {
+      // 拔地而起【太极聚灵塔】
+      px(ctx, sx - 7, sy - 6, 14, 8, '#0d9488');
+      px(ctx, sx - 9, sy - 8, 18, 2, '#fde047');
+      px(ctx, sx - 5, sy - 15, 10, 7, '#14b8a6');
+      px(ctx, sx - 7, sy - 17, 14, 2, '#fef08a');
+      px(ctx, sx - 3, sy - 23, 6, 6, '#5eead4');
+      px(ctx, sx - 2, sy - 28, 4, 5, '#fef08a');
+      px(ctx, sx - 1, sy - 31, 2, 3, '#ffffff');
+    } else if (id === 'wonder_stargate') {
+      // 飞升星门环形圣影
+      ctx.save();
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(sx, sy - 12, 10, 0, TWO_PI);
+      ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(sx, sy - 12, 6, 0, TWO_PI);
+      ctx.stroke();
+      ctx.restore();
+      px(ctx, sx - 8, sy - 2, 16, 4, '#94a3b8');
+      px(ctx, sx - 7, sy - 3, 14, 1, '#fef08a');
+    } else if (id === 'spirit_pillar') {
+      // 护山阵基灵柱
+      px(ctx, sx - 3, sy - 10, 6, 11, '#0891b2');
+      px(ctx, sx - 2, sy - 13, 4, 4, '#5eead4');
+      px(ctx, sx - 1, sy - 17, 2, 4, '#fef9c3');
+    } else if (id === 'campfire') {
+      // 最初的聚灵篝火残火
+      px(ctx, sx - 4, sy - 1, 8, 3, '#94a3b8');
+      px(ctx, sx - 3, sy - 5, 6, 5, '#fb923c');
+      px(ctx, sx - 2, sy - 8, 4, 5, '#fde047');
+      px(ctx, sx - 1, sy - 10, 2, 4, '#ffffff');
+    } else if (id === 'spirit_lamp') {
+      px(ctx, sx - 1, sy - 8, 2, 9, '#b45309');
+      px(ctx, sx - 2, sy - 11, 4, 4, '#fef08a');
+      px(ctx, sx - 1, sy - 10, 2, 2, '#ffffff');
+    } else if (id === 'bed_house' || id === 'barracks' || id === 'academy' || id === 'med_bed') {
+      px(ctx, sx - 6, sy - 7, 12, 8, '#d97706');
+      px(ctx, sx - 8, sy - 10, 16, 3, '#fde047');
+      px(ctx, sx - 7, sy - 11, 14, 1, '#fef9c3');
+      px(ctx, sx - 2, sy - 5, 4, 4, '#fef08a');
+    } else if (/furnace|smelter|assembler|spirit_reactor|alchemy_stove|alchemy_furnace|drone_hub|collector|storage_hub|drill|wind_gen|solar_bagua|sprinkler|mine_shaft/.test(id)) {
+      // 天工工业产线塔楼与反应炉剪影
+      px(ctx, sx - 4, sy - 9, 8, 10, '#475569');
+      px(ctx, sx - 3, sy - 12, 6, 4, (id === 'spirit_reactor' || id === 'collector') ? '#5eead4' : '#fbbf24');
+      px(ctx, sx - 1, sy - 15, 2, 3, '#fef9c3');
+    } else if (/turret|gate|wall|auto_door/.test(id)) {
+      px(ctx, sx - 3, sy - 6, 6, 7, '#94a3b8');
+      if (/turret/.test(id)) px(ctx, sx - 1, sy - 10, 2, 4, '#7dd3fc');
+      else px(ctx, sx - 3, sy - 7, 6, 1, '#fef08a');
+    } else {
+      // 传送带 / 青石路 / 电桩极简灵脉光点
+      px(ctx, sx - 1, sy - 1, 3, 2, 'rgba(94, 234, 212, 0.85)');
+    }
+  }
+
+  return {
+    canvas: c,
+    buildingCount: buildings.length,
+    totalBuildingCount: inWindow.length,
+    cropCount: crops.length,
+    totalCropCount: rawCrops.length,
+    pillarCount: pillars.length,
+    anchorId: anchorBld ? anchorBld.id : 'spawn',
+    hasSectPalace: buildings.some((b) => b.id === 'sect_palace'),
+    sectName: game?.sectName || '太初天工宗',
+  };
 }
 
 // 9) 巨型 140×140 轨道戴森泰坦 / 多元虚空星穹母舰主体（像素级精绘多层巨舰）
@@ -2204,10 +2629,20 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
   game._cancelTransientActions?.();
   game.ui?.closeModal?.();
 
-  // 计算玩家真实地面战力与宇宙巨构加成
+  // P0-10: 太空舰队编成与门人战力加成严格排除临时血月同盟援军（_isAllyReinforcement）与阵亡门人
+  const permanentDisciples = (Array.isArray(game.disciples) ? game.disciples : [])
+    .filter((d) => d && d.hp > 0 && !d.dead && !d._isAllyReinforcement);
+  const soldiers = permanentDisciples.filter((d) => d.role === 'soldier' || d.drafted).length;
+  const workers = permanentDisciples.filter((d) => d.role !== 'soldier' && !d.drafted).length;
+
+  // 计算玩家真实地面战力与宇宙巨构加成（战力评估同步使用过滤后的常驻门人列表，防止临时援军撑高火力）
   let cosmicPowerTotal = 320;
   try {
-    const cp = calculateCosmicPower(game);
+    ensureCosmicState(game);
+    const cpGame = Object.create(game, {
+      disciples: { value: permanentDisciples, enumerable: true, configurable: true },
+    });
+    const cp = calculateCosmicPower(cpGame);
     if (cp && Number.isFinite(cp.total)) cosmicPowerTotal = Math.max(120, cp.total);
   } catch (_) {}
 
@@ -2216,9 +2651,6 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
     megaCounts = getCosmicMegastructureCounts(game);
   } catch (_) {}
 
-  const disciples = Array.isArray(game.disciples) ? game.disciples : [];
-  const soldiers = disciples.filter((d) => d && d.hp > 0 && (d.role === 'soldier' || d.drafted)).length;
-  const workers = disciples.filter((d) => d && d.hp > 0 && d.role !== 'soldier' && !d.drafted).length;
   const tamedBeasts = (Array.isArray(game.beasts) ? game.beasts : []).filter((b) => b && b.tamed && b.hp > 0);
   const hasMechaQilin = tamedBeasts.some((b) => b.speciesId === 'mecha_qilin');
   const realm = Number(game.player?.realm || 0);
@@ -2271,7 +2703,7 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
   const bossX = ARENA_W * 0.66;
   const bossY = ARENA_H * 0.5;
 
-  const baseDashCd = (activeDoctrine === 'sword_vanguard' ? 1.54 : 2.2) * relicMods.dashCdMult;
+  const baseDashCd = (activeDoctrine === 'sword_vanguard' ? 1.54 : 2.2) * relicMods.dashCdMult * (lawEf.dashCdMult || 1.0);
   const baseQCd = (activeDoctrine === 'siege_artillery' ? 9.0 : 12.0) * (1 - (factionMods.spaceBeamCdReduce || 0));
 
   const flagship = {
@@ -2315,9 +2747,9 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
     },
   };
 
-  // 巨型 140×140 轨道戴森泰坦 / 终极试炼「太初归源星主」 Boss（同步应用敌我双向护盾/舰体法则倍率）
+  // 巨型 140×140 轨道戴森泰坦 / 终极试炼「太初归源星主」 Boss（仅乘 bossHpMult，绝不与玩家 hullMult 重复叠加）
   const apexHpMult = isApexTrial ? 1.42 : 1.0;
-  const bossHp = Math.round((9200 + Math.min(8000, garrison * 6.5)) * scaleDiff * hullLawMult * apexHpMult);
+  const bossHp = Math.round((9200 + Math.min(8000, garrison * 6.5)) * scaleDiff * (lawEf.bossHpMult || 1.0) * apexHpMult);
   const bossShield = Math.round(bossHp * (isApexTrial ? 0.40 : 0.44) * shieldLawMult);
   const spireMaxHp = Math.round(bossHp * 0.082);
 
@@ -2469,6 +2901,7 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
       crystals: [],
       crystalsBroken: false,
       emberReveal: 0,
+      sectSilhouette: buildPlayerSectSilhouette(game),
       companionQueue: [],
       companionShips: [],
       companionBuffTimer: 0,
@@ -2543,6 +2976,8 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
     _sfxThrottle: {},
     victorySeq: null,
     defeatSeq: null,
+    _hushFollowupTimer: 0,
+    _hushFollowupDone: false,
     hudRefs: null,
     _cleanupListeners: null,
   };
@@ -2588,14 +3023,24 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
 
   game.spaceBattle = sb;
   if (typeof game.audio?.setMood === 'function') {
-    game.audio.setMood('space');
-    if (typeof game.audio.getMood === 'function' && game.audio.getMood() !== 'space') {
-      game.audio.setMood('siege');
-      game._lastAudioMood = 'siege';
+    const preferredMood = isApexTrial ? 'apex' : 'space';
+    game.audio.setMood(preferredMood);
+    const curMood = typeof game.audio.getMood === 'function' ? game.audio.getMood() : preferredMood;
+    if (curMood !== preferredMood) {
+      game.audio.setMood('space');
+      const cur2 = typeof game.audio.getMood === 'function' ? game.audio.getMood() : 'space';
+      if (cur2 !== 'space') {
+        game.audio.setMood('siege');
+        game._lastAudioMood = 'siege';
+      } else {
+        game._lastAudioMood = 'space';
+      }
     } else {
-      game._lastAudioMood = 'space';
+      game._lastAudioMood = preferredMood;
     }
   }
+  // P1-12: 所有太空 Boss 战开场统一确定性复位音乐阶段为 1
+  game.audio?.setBossPhase?.(1);
   game.audio?.play?.('boss');
   game.audio?.play?.('gong');
 
@@ -2622,7 +3067,7 @@ function createAlliedShip(sb, kind, x, y, slotIdx = 0, elite = false) {
   const shLaw = (lawEf.shieldMult || 1.0)
     * (1 + (sb.factorySupply?.shieldBonus || 0))
     * (sb.factionMods?.shieldMult || 1);
-  const spdLaw = lawEf.speedMult || 1.0;
+  const spdLaw = lawEf.playerSpeedMult || lawEf.speedMult || 1.0;
   const hpMult = (1 + (sb.scaleIndex - 2) * 0.22) * (sb.relicMods?.allyStatMult || 1) * hullLaw * (elite ? 1.45 : 1.0);
   const shMult = (1 + (sb.scaleIndex - 2) * 0.22) * shLaw * (elite ? 1.45 : 1.0);
   const presets = {
@@ -2660,8 +3105,10 @@ function createAlliedShip(sb, kind, x, y, slotIdx = 0, elite = false) {
 
 function createEnemyShip(sb, kind, x, y) {
   const lawEf = sb.cosmicLaws?.effects || {};
-  const sc = sb.scaleDiff * (lawEf.hullMult || 1.0);
-  const spdLaw = lawEf.speedMult || 1.0;
+  // 敌舰仅应用 enemyHpMult（非 NG+ 对称 hullMult 已在 resolveCosmicLayerLaws 折算入 enemyHpMult，NG+ 严防双乘！）
+  const sc = sb.scaleDiff * (lawEf.enemyHpMult || 1.0);
+  const spdLaw = lawEf.enemySpeedMult || lawEf.speedMult || 1.0;
+  const dmgLaw = lawEf.enemyDmgMult || 1.0;
   const presets = {
     fighter:  { hp: 145, spd: 285, turn: 5.2, r: 9, fireCd: 1.15, dmg: 16, range: 430 },
     corvette: { hp: 340, spd: 205, turn: 3.6, r: 12, fireCd: 1.75, dmg: 30, range: 540 },
@@ -2682,7 +3129,7 @@ function createEnemyShip(sb, kind, x, y) {
     turn: p.turn,
     fireCd: 0.6 + Math.random() * p.fireCd,
     baseFireCd: p.fireCd,
-    dmg: Math.round(p.dmg * (1 + (sb.scaleIndex - 2) * 0.25)),
+    dmg: Math.round(p.dmg * (1 + (sb.scaleIndex - 2) * 0.25) * dmgLaw),
     range: p.range,
     orbitDir: Math.random() > 0.5 ? 1 : -1,
     orbitPhase: Math.random() * TWO_PI,
@@ -2730,7 +3177,8 @@ export function setSpaceBattleDoctrine(game, doctrineId) {
 
   const f = sb.flagship;
   const relicDash = sb.relicMods?.dashCdMult || 1;
-  f.dashMaxCd = (doctrineId === 'sword_vanguard' ? 1.54 : 2.2) * relicDash;
+  const lawDash = sb.cosmicLaws?.effects?.dashCdMult || 1;
+  f.dashMaxCd = (doctrineId === 'sword_vanguard' ? 1.54 : 2.2) * relicDash * lawDash;
   f.dashCd = Math.min(f.dashCd, f.dashMaxCd);
   f.qMaxCd = (doctrineId === 'siege_artillery' ? 9.0 : 12.0) * (1 - (sb.factionMods?.spaceBeamCdReduce || 0));
   f.qCd = Math.min(f.qCd, f.qMaxCd);
@@ -3258,6 +3706,7 @@ export function endSpaceBattle(game, victory = false) {
   game.spaceBattle = null;
   game.activeLayer = sb.prevLayer || 'surface';
   game._lastAudioMood = null;
+  game.audio?.setBossPhase?.(1);
   game.audio?.setMood?.(game.activeLayer === 'cavern' ? 'cavern' : 'day');
 
   const node = sb.targetNode;
@@ -3271,13 +3720,14 @@ export function endSpaceBattle(game, victory = false) {
     const lawEf = sb.cosmicLaws?.effects || {};
     const lootMult = (sb.relicMods?.lootMult || 1)
       * (1 + (sb.factionMods?.lootBonus || 0))
-      * (lawEf.tributeMult || 1.0);
-    const twinRewardMult = lawEf.rewardMult || 1.0;
+      * (lawEf.tributeMult || 1.0)
+      * (lawEf.lootMult || 1.0);
+    const twinRewardMult = (lawEf.rewardMult || 1.0) * (lawEf.sciMult || 1.0);
     const creditReward = Math.round(Math.max(480, Math.round((node.tax || 120) * 5)) * lootMult);
     const spiritReward = Math.round(Math.max(36, Math.round((node.spiritTax || 20) * 2.6 + s * 20)) * lootMult);
     const sciReward = Math.round(Math.max(95, Math.round((node.sciTax || 45) * 3.6 + s * 58)) * lootMult * twinRewardMult);
     const mechReward = Math.max(2, Math.min(12, s * 2));
-    const voidReward = Math.max(1, Math.round(Math.min(8, s - 1) * twinRewardMult));
+    const voidReward = Math.max(1, Math.round(Math.min(8, s - 1) * (lawEf.rewardMult || 1.0)));
     const alloyReward = Math.max(4, s * 3);
 
     game.addItem?.('credits', creditReward);
@@ -3407,6 +3857,14 @@ export function updateSpaceBattle(game, rawDt = 0.016) {
   // 3. 胜利超新星演出 或 撤离演出
   if (sb.victorySeq) {
     sb.victorySeq.timer += realDt;
+    // P1-13: 终极试炼静默期（0.60s）过后平滑跟进仪式铜锣（skipDuck: true 严禁打断凯旋礼赞和弦）
+    if (sb._hushFollowupTimer > 0) {
+      sb._hushFollowupTimer -= realDt;
+      if (sb._hushFollowupTimer <= 0 && !sb._hushFollowupDone) {
+        sb._hushFollowupDone = true;
+        game.audio?.play?.('gong', { skipDuck: true, volume: 0.72 });
+      }
+    }
     // 连续二次链式爆炸火花
     if (sb.victorySeq.timer < 1.35 && Math.random() < realDt * 14) {
       const ang = Math.random() * TWO_PI;
@@ -3572,6 +4030,7 @@ function updateApexTrial(game, sb, dt) {
   // 触发 二阶·道法（<= 66% HP）：星主逆转宇宙法则，唤出 3 枚逆转法则晶核汲能回充！
   if (ax.stage === 1 && hpRatio <= 0.66) {
     ax.stage = 2;
+    boss.phase = Math.max(boss.phase || 1, 2);
     ax.loadoutLocked = true;
     const crystalNames = ['逆转·灵盾律晶', '逆转·时空律晶', '逆转·毁灭律晶'];
     const crystalHp = Math.round(boss.maxHp * 0.095);
@@ -3602,6 +4061,7 @@ function updateApexTrial(game, sb, dt) {
       timer: 4.0,
     };
     spawnFloatText(sb, boss.x, boss.y - 104, '⚡ 二阶·道法：三枚逆转律晶降临！', '#e879f9', 1.8);
+    game.audio?.setBossPhase?.(2);
     game.audio?.play?.('boss');
     game.audio?.play?.('lightning');
     syncHud(game, sb, true);
@@ -3653,6 +4113,7 @@ function updateApexTrial(game, sb, dt) {
       line: '最初的荒原草庐与残火映彻星穹——宗门誓约伙伴正撕裂星海驰援掌门！',
       timer: 3.6,
     };
+    game.audio?.setBossPhase?.(3);
     game.audio?.play?.('gong');
 
     // 读取 game.stats.bonds 构筑切入救场伙伴队列（已缔结誓约伙伴悉数登场，若尚无誓约则由苏清秋与云渺代表宗门同袍响应残火）
@@ -3827,10 +4288,23 @@ function triggerApexCompanionRescue(game, sb, comp) {
   syncHud(game, sb, true);
 }
 
-function damageLawCrystal(game, sb, cr, rawDmg, fromSkill = false) {
+function getSpaceCritChance(sb) {
+  return clamp((sb?.cosmicLaws?.effects?.critBonus || 0) + (sb?.factionMods?.critBonus || 0), 0, 0.85);
+}
+
+function rollSpaceCrit(sb, rawDmg) {
+  const chance = getSpaceCritChance(sb);
+  if (chance > 0 && Math.random() < chance) {
+    return { dmg: Math.round(rawDmg * 1.6), isCrit: true };
+  }
+  return { dmg: rawDmg, isCrit: false };
+}
+
+function damageLawCrystal(game, sb, cr, rawDmg, fromSkill = false, critOpts = null) {
   if (!cr || cr.hp <= 0) return;
+  const rolled = critOpts?.critRolled ? { dmg: rawDmg, isCrit: !!critOpts.isCrit } : rollSpaceCrit(sb, rawDmg);
   // 流派技能 [Q]/[E]/[F] 对逆转法则晶核造成 2.2 倍破法伤害！
-  const dmg = Math.round(rawDmg * (fromSkill ? 2.2 : 1.0));
+  const dmg = Math.round(rolled.dmg * (fromSkill ? 2.2 : 1.0));
   cr.hp -= dmg;
   cr.hitFlash = 0.18;
   if (cr.hp <= 0) {
@@ -3860,8 +4334,8 @@ function damageLawCrystal(game, sb, cr, rawDmg, fromSkill = false) {
       playSfxThrottled(game, sb, 'cannon', 0.05);
     }
     syncHud(game, sb, true);
-  } else if (Math.random() < 0.35) {
-    spawnFloatText(sb, cr.x, cr.y - 18, `${fromSkill ? '⚡' : ''}-${dmg}`, fromSkill ? '#fde047' : '#e879f9', 0.72);
+  } else if (rolled.isCrit || Math.random() < 0.35) {
+    spawnFloatText(sb, cr.x, cr.y - 18, `${rolled.isCrit ? '💥' : fromSkill ? '⚡' : ''}-${dmg}`, (rolled.isCrit || fromSkill) ? '#fde047' : '#e879f9', rolled.isCrit ? 0.88 : 0.72);
   }
 }
 
@@ -3999,9 +4473,9 @@ function updateFlagship(game, sb, dt) {
     }
   }
 
-  // 360° 零重力牛顿惯性推进（WASD + 手柄左摇杆无缝融合；御剑突袭机动 +30% + law.effects.speedMult）
+  // 360° 零重力牛顿惯性推进（WASD + 手柄左摇杆无缝融合；御剑突袭机动 +30% + law.effects.playerSpeedMult）
   const mobMult = (sb.doctrine === 'sword_vanguard' ? 1.30 : 1.0)
-    * (lawEf.speedMult || 1.0);
+    * (lawEf.playerSpeedMult || lawEf.speedMult || 1.0);
   const k = game?.keys || {};
   let ax = Number(sb.gpMoveX || 0);
   let ay = Number(sb.gpMoveY || 0);
@@ -4077,7 +4551,10 @@ function updateFlagship(game, sb, dt) {
 function fireFlagshipSalvo(game, sb) {
   const f = sb.flagship;
   if (!f || f.fireCd > 0 || sb.victorySeq || sb.defeatSeq) return;
-  f.fireCd = 0.12;
+  // 接入超频星云 cdMult 与军械攻速加成（默认 0.12s，nebula_overcharge 下为 0.09s）
+  const lawCdMult = clamp(sb.cosmicLaws?.effects?.cdMult || 1.0, 0.5, 1.5);
+  const atkSpdMult = clamp(sb.factionMods?.atkSpeedMult || 1.0, 0.6, 2.5);
+  f.fireCd = Number(((0.12 * lawCdMult) / atkSpdMult).toFixed(4));
   f.shotCounter++;
 
   const cos = Math.cos(f.angle), sin = Math.sin(f.angle);
@@ -4091,12 +4568,13 @@ function fireFlagshipSalvo(game, sb) {
   const boltDmg = Math.round(44 * sb.dmgScale * vanguardMult * siegeRailMult * apexDmgMult);
   const boltCol = sb.doctrine === 'siege_artillery' ? '#fde047' : (f.vanguardBuff > 0 ? '#e879f9' : '#38f9d7');
 
-  // 左右舷双联磁轨青冥炮弹
+  // 左右舷双联磁轨青冥炮弹（接入虫洞伏击 / 势力全局暴击率，单次判定严防二次暴击）
   for (const sgn of [-1, 1]) {
     const mx = f.x + cos * 20 + pxSide * 10 * sgn;
     const my = f.y + sin * 20 + pySide * 10 * sgn;
     const spread = (Math.random() - 0.5) * 0.035;
     const a = f.angle + spread;
+    const rolled = rollSpaceCrit(sb, boltDmg);
     sb.projectiles.push({
       team: 'ally',
       kind: 'railgun',
@@ -4106,10 +4584,12 @@ function fireFlagshipSalvo(game, sb) {
       vx: Math.cos(a) * 980,
       vy: Math.sin(a) * 980,
       angle: a,
-      dmg: boltDmg,
+      dmg: rolled.dmg,
+      isCrit: rolled.isCrit,
+      critRolled: true,
       life: 1.45,
-      col: boltCol,
-      r: 4,
+      col: rolled.isCrit ? '#fef08a' : boltCol,
+      r: rolled.isCrit ? 5 : 4,
     });
   }
 
@@ -4121,6 +4601,7 @@ function fireFlagshipSalvo(game, sb) {
     );
     for (const sgn of [-1, 1]) {
       const a = f.angle + 0.38 * sgn;
+      const swRolled = rollSpaceCrit(sb, swBoltDmg);
       sb.projectiles.push({
         team: 'ally',
         kind: 'sword_bolt',
@@ -4131,11 +4612,13 @@ function fireFlagshipSalvo(game, sb) {
         vy: Math.sin(a) * 520,
         angle: a,
         spd: 680,
-        dmg: swBoltDmg,
+        dmg: swRolled.dmg,
+        isCrit: swRolled.isCrit,
+        critRolled: true,
         life: 2.3,
         homing: true,
-        col: '#fde047',
-        r: 4,
+        col: swRolled.isCrit ? '#ffffff' : '#fde047',
+        r: swRolled.isCrit ? 5 : 4,
       });
     }
     playSfxThrottled(game, sb, 'sword', 0.16, { volume: 0.48 });
@@ -4542,13 +5025,29 @@ function updateBoss(game, sb, dt) {
   if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dt);
   if (boss.shieldFlash > 0) boss.shieldFlash = Math.max(0, boss.shieldFlash - dt);
 
-  // 二阶段狂暴切换（55% 血量以下）
-  if (boss.phase === 1 && boss.hp <= boss.maxHp * 0.55) {
+  // P1-12: 常规太空泰坦 Boss 阶段演进（二阶段 <=55% / 三阶段 <=25%），同步显式驱动 audio.setBossPhase(2|3)
+  if (!sb.apexTrial) {
+    if (boss.phase < 2 && boss.hp <= boss.maxHp * 0.55) {
+      boss.phase = 2;
+      sb.screenShake = game?.a11y?.noScreenShake ? 0 : Math.max(sb.screenShake, 10);
+      spawnShockwave(sb, boss.x, boss.y, 40, 420, '#f43f5e', 0.75, 6);
+      spawnFloatText(sb, boss.x, boss.y - 92, '🔥 泰坦核心超载 · 二阶段狂暴！', '#fda4af', 1.6);
+      game.audio?.setBossPhase?.(2);
+      game.audio?.play?.('boss');
+    }
+    if (boss.phase < 3 && boss.hp <= boss.maxHp * 0.25) {
+      boss.phase = 3;
+      sb.screenShake = game?.a11y?.noScreenShake ? 0 : Math.max(sb.screenShake, 12);
+      spawnShockwave(sb, boss.x, boss.y, 48, 520, '#fde047', 0.85, 7);
+      spawnFloatText(sb, boss.x, boss.y - 108, '⚡ 泰坦终焉临界 · 三阶段决战！', '#fde047', 1.75);
+      game.audio?.setBossPhase?.(3);
+      game.audio?.play?.('boss');
+    }
+  } else if (boss.phase === 1 && boss.hp <= boss.maxHp * 0.55) {
     boss.phase = 2;
-    sb.screenShake = Math.max(sb.screenShake, 10);
+    sb.screenShake = game?.a11y?.noScreenShake ? 0 : Math.max(sb.screenShake, 10);
     spawnShockwave(sb, boss.x, boss.y, 40, 420, '#f43f5e', 0.75, 6);
     spawnFloatText(sb, boss.x, boss.y - 92, '🔥 泰坦核心超载 · 二阶段狂暴！', '#fda4af', 1.6);
-    game.audio?.play?.('boss');
   }
 
   // 泰坦缓慢在星域中威严巡航悬浮
@@ -4597,7 +5096,8 @@ function updateBoss(game, sb, dt) {
       sp.chargeGlow = 1.0;
       const distF = Math.hypot(f.x - sp.x, f.y - sp.y);
       if (distF < 1350) {
-        const dmg = Math.round((sp.kind === 'plasma' ? 28 : 38) * (1 + (sb.scaleIndex - 2) * 0.24));
+        const enemyDmgMult = sb.cosmicLaws?.effects?.enemyDmgMult || 1.0;
+        const dmg = Math.round((sp.kind === 'plasma' ? 28 : 38) * (1 + (sb.scaleIndex - 2) * 0.24) * enemyDmgMult);
         if (sp.kind === 'plasma') {
           for (const spread of [-0.14, 0, 0.14]) {
             const a = sp.aimAngle + spread;
@@ -4627,7 +5127,7 @@ function updateBoss(game, sb, dt) {
     boss.ringCd = boss.phase >= 2 ? 3.2 : 4.4;
     boss.ringSpiralOffset += 0.38;
     const count = (boss.phase >= 2 ? 16 : 12) + Math.floor(liveSpires * 0.8);
-    const dmg = Math.round(24 * (1 + (sb.scaleIndex - 2) * 0.22));
+    const dmg = Math.round(24 * (1 + (sb.scaleIndex - 2) * 0.22) * (sb.cosmicLaws?.effects?.enemyDmgMult || 1.0));
     for (let i = 0; i < count; i++) {
       // 保留一对导航缺口方便走位
       if (i % 7 === 0) continue;
@@ -4723,15 +5223,16 @@ function updateBoss(game, sb, dt) {
       dr.tickAcc = 0;
       // 命中玩家旗舰（右键曲率瞬移的无敌帧可直接穿越！）
       const flagR = 20 + f.radius;
+      const rayEnemyDmg = sb.cosmicLaws?.effects?.enemyDmgMult || 1.0;
       if (pointToSegmentDistSq(f.x, f.y, boss.x, boss.y, x2, y2) <= flagR * flagR) {
-        damageFlagship(game, sb, Math.round(52 * (1 + (sb.scaleIndex - 2) * 0.22)));
+        damageFlagship(game, sb, Math.round(52 * (1 + (sb.scaleIndex - 2) * 0.22) * rayEnemyDmg));
       }
       // 命中友军战舰
       for (let i = sb.allies.length - 1; i >= 0; i--) {
         const al = sb.allies[i];
         const ar = 18 + al.radius;
         if (pointToSegmentDistSq(al.x, al.y, boss.x, boss.y, x2, y2) <= ar * ar) {
-          damageAlliedShip(sb, al, Math.round(36 * (1 + (sb.scaleIndex - 2) * 0.2)));
+          damageAlliedShip(sb, al, Math.round(36 * (1 + (sb.scaleIndex - 2) * 0.2) * rayEnemyDmg));
         }
       }
     }
@@ -4805,21 +5306,23 @@ function updateSubTitan(game, sb, dt) {
   }
 }
 
-function damageSubTitan(game, sb, rawDmg, col = '#fde047') {
+function damageSubTitan(game, sb, rawDmg, col = '#fde047', critOpts = null) {
   const st = sb.subTitan;
   if (!st || st.hp <= 0) return;
+  const rolled = critOpts?.critRolled ? { dmg: rawDmg, isCrit: !!critOpts.isCrit } : rollSpaceCrit(sb, rawDmg);
   const siegeMult = (sb.doctrine === 'siege_artillery' ? 1.40 : 1.0) * (sb.factionMods?.siegeMult || 1.0);
   if (st.shield > 1) {
-    const shDmg = Math.round(rawDmg * siegeMult);
+    const shDmg = Math.round(rolled.dmg * siegeMult);
     st.shield = Math.max(0, st.shield - shDmg);
     st.shieldFlash = 0.45;
+    if (rolled.isCrit) spawnFloatText(sb, st.x, st.y - 38, `🛡️💥-${shDmg}`, '#fde047', 0.85);
     if (st.shield <= 0) {
       spawnShockwave(sb, st.x, st.y, 44, 150, '#38bdf8', 0.42, 4);
       spawnFloatText(sb, st.x, st.y - 54, '💠 副泰坦护盾击碎！', '#67e8f9', 1.2);
     }
     return;
   }
-  const dmg = Math.round(rawDmg * (sb.factionMods?.siegeMult || 1.0));
+  const dmg = Math.round(rolled.dmg * (sb.factionMods?.siegeMult || 1.0));
   st.hp -= dmg;
   st.hitFlash = 0.16;
   applyFactionLifesteal(sb, dmg);
@@ -4841,8 +5344,8 @@ function damageSubTitan(game, sb, rawDmg, col = '#fde047') {
       spawnFloatText(sb, st.x, st.y - 60, `💥 护卫副泰坦击毁！连锁重创主泰坦 -${chainDmg}`, '#fde047', 1.8);
     }
     playSpaceSfx(game, sb, 'supernova', 'orbital', 0.05);
-  } else if (Math.random() < 0.25) {
-    spawnFloatText(sb, st.x, st.y - 34, `-${dmg}`, col, 0.7);
+  } else if (rolled.isCrit || Math.random() < 0.25) {
+    spawnFloatText(sb, st.x, st.y - 34, rolled.isCrit ? `💥-${dmg}` : `-${dmg}`, rolled.isCrit ? '#fde047' : col, rolled.isCrit ? 0.9 : 0.7);
   }
 }
 
@@ -4914,12 +5417,13 @@ function updateProjectiles(game, sb, dt) {
     let hit = false;
 
     if (p.team === 'ally') {
+      const pCrit = p.critRolled ? { isCrit: !!p.isCrit, critRolled: true } : null;
       // 命中敌方护航星舰
       for (let j = sb.enemies.length - 1; j >= 0; j--) {
         const en = sb.enemies[j];
         const hr = p.r + en.radius;
         if (distSq(p.x, p.y, en.x, en.y) <= hr * hr) {
-          damageEnemyShip(game, sb, en, p.dmg, p.col);
+          damageEnemyShip(game, sb, en, p.dmg, p.col, pCrit);
           hit = true;
           break;
         }
@@ -4931,7 +5435,7 @@ function updateProjectiles(game, sb, dt) {
           const hr = p.r + cr.radius;
           if (distSq(p.x, p.y, cr.x, cr.y) <= hr * hr) {
             const isSkillShot = !!(p.fromSkill || p.kind === 'alpha_laser' || p.kind === 'torpedo');
-            damageLawCrystal(game, sb, cr, p.dmg, isSkillShot);
+            damageLawCrystal(game, sb, cr, p.dmg, isSkillShot, pCrit);
             hit = true;
             break;
           }
@@ -4942,7 +5446,7 @@ function updateProjectiles(game, sb, dt) {
         const st = sb.subTitan;
         const stR = p.r + (st.shield > 1 ? st.shieldRadius : st.radius);
         if (distSq(p.x, p.y, st.x, st.y) <= stR * stR) {
-          damageSubTitan(game, sb, p.dmg, p.col);
+          damageSubTitan(game, sb, p.dmg, p.col, pCrit);
           hit = true;
         }
       }
@@ -4952,7 +5456,7 @@ function updateProjectiles(game, sb, dt) {
           if (sp.hp <= 0) continue;
           const hr = p.r + 14;
           if (distSq(p.x, p.y, sp.x, sp.y) <= hr * hr) {
-            damageBossSpire(game, sb, sp, p.dmg, p.col);
+            damageBossSpire(game, sb, sp, p.dmg, p.col, pCrit);
             hit = true;
             break;
           }
@@ -4963,7 +5467,7 @@ function updateProjectiles(game, sb, dt) {
         const bRadius = boss.shield > 1 ? boss.shieldRadius : boss.radius;
         const hr = p.r + bRadius;
         if (distSq(p.x, p.y, boss.x, boss.y) <= hr * hr) {
-          damageBoss(game, sb, p.dmg, Math.atan2(p.y - boss.y, p.x - boss.x), p.col, false);
+          damageBoss(game, sb, p.dmg, Math.atan2(p.y - boss.y, p.x - boss.x), p.col, false, pCrit);
           hit = true;
         }
       }
@@ -5119,7 +5623,7 @@ function damageFlagship(game, sb, rawDmg) {
     return;
   }
 
-  let dmg = rawDmg;
+  let dmg = Math.round(rawDmg * (sb.cosmicLaws?.effects?.incomingDmgMult || 1.0));
   if (sb.factionMods?.dmgReduction > 0) dmg = Math.round(dmg * (1 - sb.factionMods.dmgReduction));
   if (f.overchargeTimer > 0) dmg = Math.round(dmg * 0.45);
   f.shieldRegenDelay = 3.2;
@@ -5172,8 +5676,10 @@ function damageAlliedShip(sb, ship, dmg) {
   }
 }
 
-function damageEnemyShip(game, sb, en, dmg, col = '#fde047') {
-  en.hp -= dmg;
+function damageEnemyShip(game, sb, en, dmg, col = '#fde047', critOpts = null) {
+  const rolled = critOpts?.critRolled ? { dmg, isCrit: !!critOpts.isCrit } : rollSpaceCrit(sb, dmg);
+  const finalDmg = rolled.dmg;
+  en.hp -= finalDmg;
   en.hitFlash = 0.16;
   if (en.hp <= 0) {
     const idx = sb.enemies.indexOf(en);
@@ -5195,19 +5701,20 @@ function damageEnemyShip(game, sb, en, dmg, col = '#fde047') {
     }
     applyFactionLifesteal(sb, en.maxHp * 0.15);
     playSfxThrottled(game, sb, 'hit', 0.08, { volume: big ? 0.8 : 0.45 });
-  } else if (Math.random() < 0.25) {
-    spawnFloatText(sb, en.x, en.y - 14, `-${dmg}`, col, 0.65);
+  } else if (rolled.isCrit || Math.random() < 0.25) {
+    spawnFloatText(sb, en.x, en.y - 14, rolled.isCrit ? `💥-${finalDmg}` : `-${finalDmg}`, rolled.isCrit ? '#fde047' : col, rolled.isCrit ? 0.85 : 0.65);
   }
 }
 
-function damageBossSpire(game, sb, sp, dmg, col = '#fde047') {
+function damageBossSpire(game, sb, sp, dmg, col = '#fde047', critOpts = null) {
   if (sp.hp <= 0) return;
   const boss = sb.boss;
+  const rolled = critOpts?.critRolled ? { dmg, isCrit: !!critOpts.isCrit } : rollSpaceCrit(sb, dmg);
   // 重炮破盾流派（塔尖伤害 +40%）+ 势力破城军械改造 + 工厂虚空结晶破甲
   const spireBonus = (sb.doctrine === 'siege_artillery' ? 1.40 : 1.0)
     * (sb.factionMods?.siegeMult || 1.0)
     * (1 + (sb.factorySupply?.penBonus || 0) * 0.5);
-  const boosted = Math.round(dmg * spireBonus);
+  const boosted = Math.round(rolled.dmg * spireBonus);
   // 若泰坦行星护盾仍在，炮塔只承受 68% 穿透伤害，同时分流削弱行星护盾
   let actual = boosted;
   if (boss.shield > 1) {
@@ -5232,27 +5739,37 @@ function damageBossSpire(game, sb, sp, dmg, col = '#fde047') {
     spawnShipDebris(sb, sp.x, sp.y, 10, '#f97316');
     spawnFloatText(sb, sp.x, sp.y - 22, `💥 轨道炮塔摧毁！核心震荡 -${bonusCoreDmg}`, '#fde047', 1.45);
     playSfxThrottled(game, sb, 'cannon', 0.05);
-  } else if (Math.random() < 0.2) {
-    spawnFloatText(sb, sp.x, sp.y - 16, `-${actual}`, col, 0.65);
+  } else if (rolled.isCrit || Math.random() < 0.2) {
+    spawnFloatText(sb, sp.x, sp.y - 16, rolled.isCrit ? `💥-${actual}` : `-${actual}`, rolled.isCrit ? '#fde047' : col, rolled.isCrit ? 0.85 : 0.65);
   }
 }
 
-function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false) {
+function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false, critOpts = null) {
   const boss = sb.boss;
   if (!boss || boss.hp <= 0 || sb.victorySeq) return;
+  const rolled = critOpts?.critRolled ? { dmg, isCrit: !!critOpts.isCrit } : rollSpaceCrit(sb, dmg);
+  const isCrit = rolled.isCrit;
+  const baseDmg = rolled.dmg;
 
   if (boss.shield > 1) {
     // 重炮破盾流派破盾伤害 +40% + 势力破城改造 + 工厂虚空结晶破甲
     const shMult = (sb.doctrine === 'siege_artillery' ? 1.40 : 1.0)
       * (sb.factionMods?.siegeMult || 1.0)
       * (1 + (sb.factorySupply?.penBonus || 0) * 0.5);
-    const shDmg = Math.round(dmg * shMult);
+    const shDmg = Math.round(baseDmg * shMult);
     boss.shield -= shDmg;
     boss.shieldFlash = Math.min(1.0, boss.shieldFlash + 0.38);
     boss.shieldHitAngle = impactAngle;
     if (isHeavy) playSpaceSfx(game, sb, 'shield_hit', 'hit', 0.12, { volume: 0.55 });
-    if (isHeavy || Math.random() < 0.24) {
-      spawnFloatText(sb, boss.x + Math.cos(impactAngle) * 76, boss.y + Math.sin(impactAngle) * 76, `🛡️-${shDmg}`, '#67e8f9', 0.72);
+    if (isCrit || isHeavy || Math.random() < 0.24) {
+      spawnFloatText(
+        sb,
+        boss.x + Math.cos(impactAngle) * 76,
+        boss.y + Math.sin(impactAngle) * 76,
+        isCrit ? `🛡️💥-${shDmg}` : `🛡️-${shDmg}`,
+        isCrit ? '#fde047' : '#67e8f9',
+        isCrit ? 0.88 : 0.72
+      );
     }
     if (boss.shield <= 0) {
       boss.shield = 0;
@@ -5280,14 +5797,23 @@ function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false
     return;
   }
 
-  // 终极试炼二阶·道法：逆转法则晶核未全数击碎前，星主本体享受 55% 虚空减伤
+  // 终极试炼二阶·道法：逆转法则晶核未全数击碎前，星主本体享受 55% 虚空减伤；暴击已在入口单次结算
   const crystalGuard = (sb.apex?.stage === 2 && !sb.apex.crystalsBroken && sb.apex.crystals.some((c) => c.hp > 0)) ? 0.45 : 1.0;
-  const coreDmg = Math.round(dmg * (sb.factionMods?.siegeMult || 1.0) * (1 + (sb.factorySupply?.penBonus || 0) * 0.35) * crystalGuard);
+  const coreDmg = Math.round(
+    baseDmg * (sb.factionMods?.siegeMult || 1.0) * (1 + (sb.factorySupply?.penBonus || 0) * 0.35) * crystalGuard
+  );
   boss.hp -= coreDmg;
   boss.hitFlash = 0.14;
   if (isHeavy) applyFactionLifesteal(sb, coreDmg);
-  if (isHeavy || Math.random() < 0.28) {
-    spawnFloatText(sb, boss.x + (Math.random() - 0.5) * 60, boss.y - 40 + (Math.random() - 0.5) * 35, `-${coreDmg}`, col, 0.8);
+  if (isCrit || isHeavy || Math.random() < 0.28) {
+    spawnFloatText(
+      sb,
+      boss.x + (Math.random() - 0.5) * 60,
+      boss.y - 40 + (Math.random() - 0.5) * 35,
+      isCrit ? `💥-${coreDmg}` : `-${coreDmg}`,
+      isCrit ? '#fde047' : col,
+      isCrit ? 0.95 : 0.8
+    );
   }
   if (isHeavy) playSfxThrottled(game, sb, 'hit', 0.09, { volume: 0.75 });
 
@@ -5346,9 +5872,16 @@ function triggerBossSupernova(game, sb) {
   sb.wormholes.length = 0;
   sb.projectiles = sb.projectiles.filter((p) => p.team === 'ally');
 
-  playSpaceSfx(game, sb, 'supernova', 'orbital', 0.02);
-  game.audio?.play?.('meteor');
-  game.audio?.play?.('gong');
+  if (sb.apexTrial) {
+    // P1-13: 终极试炼触发戏剧性 0.60s 绝对静默 + 凯旋礼赞，严禁同帧触发 meteor/gong 打断静默窗！
+    playSpaceSfx(game, sb, 'boss_victory_hush', 'supernova', 0.02);
+    sb._hushFollowupTimer = 0.68;
+    sb._hushFollowupDone = false;
+  } else {
+    playSpaceSfx(game, sb, 'supernova', 'orbital', 0.02);
+    game.audio?.play?.('meteor');
+    game.audio?.play?.('gong');
+  }
 }
 
 // ============================================================================
@@ -5497,7 +6030,7 @@ export function renderSpaceBattle(ctx, canvas, game) {
 
   // 3. 3 层视差闪烁像素星空 + 终极试炼三阶·归宗「宗门残火与草庐」深空投影
   renderParallaxStarfield(ctx, W, H, sb);
-  renderApexEmberBackdrop(ctx, W, H, sb);
+  renderApexEmberBackdrop(ctx, W, H, sb, game);
 
   // 4. 进入世界坐标（含屏幕震动偏移，尊重 game.a11y.noScreenShake 无障碍开关）
   const shakeAmt = game?.a11y?.noScreenShake ? 0 : sb.screenShake;
@@ -5841,47 +6374,88 @@ function renderEnemyFleet(ctx, sb) {
   }
 }
 
-function renderApexEmberBackdrop(ctx, W, H, sb) {
+function renderApexEmberBackdrop(ctx, W, H, sb, game = null) {
   if (!sb.apexTrial || !sb.apex || sb.apex.emberReveal <= 0.01) return;
-  const spr = SPRITE_CACHE.ember_cottage;
+  const sectSil = sb.apex.sectSilhouette;
+  const spr = sectSil?.canvas || SPRITE_CACHE.ember_cottage;
   if (!spr) return;
   const alpha = sb.apex.emberReveal;
   const cx = Math.round(W * 0.5);
-  const cy = Math.round(H * 0.47);
-  const drawW = 360;
-  const drawH = 220;
+  const cy = Math.round(H * 0.45);
+  // P0-11: 小视口按比例缩放居中，避免与顶部 Boss 血条或底部技能条碰撞
+  const baseW = sectSil ? 448 : 360;
+  const baseH = sectSil ? 250 : 220;
+  const fitScale = Math.min(1, (W * 0.72) / baseW, (H * 0.44) / baseH);
+  const drawW = Math.max(160, Math.round(baseW * fitScale));
+  const drawH = Math.max(90, Math.round(baseH * fitScale));
+  const haloR = Math.round(Math.max(drawW, drawH) * 0.72);
+  const reducedFlash = !!game?.a11y?.reducedFlash;
 
   ctx.save();
-  // 柔和暖金星海圣光圆晕（将最初的残火与草庐映照于万界深空中央）
-  const rad = ctx.createRadialGradient(cx, cy, 24, cx, cy, 240);
-  rad.addColorStop(0, `rgba(253, 224, 71, ${(0.24 * alpha).toFixed(2)})`);
-  rad.addColorStop(0.55, `rgba(45, 212, 191, ${(0.11 * alpha).toFixed(2)})`);
+  // 深蓝柔暗垫底 + 亮暖金星海圣光圆晕（#208 §1：高对比度凸显玩家真实宗门轮廓）
+  const rad = ctx.createRadialGradient(cx, cy, Math.max(18, Math.round(haloR * 0.09)), cx, cy, haloR);
+  rad.addColorStop(0, `rgba(254, 240, 138, ${((reducedFlash ? 0.22 : 0.36) * alpha).toFixed(2)})`);
+  rad.addColorStop(0.42, `rgba(45, 212, 191, ${((reducedFlash ? 0.10 : 0.18) * alpha).toFixed(2)})`);
+  rad.addColorStop(0.75, `rgba(2, 6, 23, ${(0.34 * alpha).toFixed(2)})`);
   rad.addColorStop(1, 'rgba(2, 6, 23, 0)');
   ctx.fillStyle = rad;
   ctx.beginPath();
-  ctx.arc(cx, cy, 240, 0, TWO_PI);
+  ctx.arc(cx, cy, haloR, 0, TWO_PI);
   ctx.fill();
 
+  ctx.save();
   ctx.imageSmoothingEnabled = false;
-  ctx.globalAlpha = 0.62 * alpha;
+  ctx.globalAlpha = (sectSil ? 0.90 : 0.82) * alpha;
+  if (!reducedFlash) {
+    ctx.shadowColor = 'rgba(254, 240, 138, 0.58)';
+    ctx.shadowBlur = 12;
+  }
   ctx.drawImage(spr, Math.round(cx - drawW * 0.5), Math.round(cy - drawH * 0.5), drawW, drawH);
+  ctx.restore();
 
   // 袅袅升腾的暖金残火火星
-  ctx.globalAlpha = 0.78 * alpha;
-  for (let i = 0; i < 16; i++) {
+  ctx.globalAlpha = 0.86 * alpha;
+  for (let i = 0; i < 18; i++) {
     const phase = (sb.elapsed * 0.45 + i * 0.19) % 1;
-    const ex = cx + Math.sin(sb.elapsed * 1.4 + i * 2.1) * 76 + (i - 8) * 5;
-    const ey = cy + 36 - phase * 150;
-    ctx.fillStyle = i % 2 === 0 ? '#fde047' : '#fb923c';
+    const ex = cx + Math.sin(sb.elapsed * 1.4 + i * 2.1) * (drawW * 0.22) + (i - 9) * (drawW * 0.013);
+    const ey = cy + drawH * 0.18 - phase * (drawH * 0.68);
+    ctx.fillStyle = i % 2 === 0 ? '#fef08a' : '#fb923c';
     ctx.fillRect(Math.round(ex), Math.round(ey), 2, 2);
   }
 
-  // 苍穹诗句浮刻
-  ctx.globalAlpha = 0.72 * alpha;
-  ctx.font = 'bold 13px "Microsoft YaHei", system-ui, sans-serif';
+  // 苍穹诗句高亮金底绶带浮刻（#208 §1：深空星云下清晰锐利，小屏自适应不遮挡技能栏）
+  const dispBldCount = sectSil ? (sectSil.totalBuildingCount || sectSil.buildingCount) : 0;
+  const dispCropCount = sectSil ? (sectSil.totalCropCount || sectSil.cropCount) : 0;
+  const caption = sectSil
+    ? `「 ${sectSil.sectName} · ${dispBldCount}座殿宇${dispCropCount > 0 ? `与${dispCropCount}畦灵田` : ''}映彻星穹 · 归宗一战 」`
+    : '「 旧世已灭，残火长明 · 归宗一战 」';
+  const fontSize = fitScale < 0.82 ? 12 : 14;
+  ctx.font = `bold ${fontSize}px "Microsoft YaHei", system-ui, sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#fef08a';
-  ctx.fillText('「 旧世已灭，残火长明 · 归宗一战 」', cx, cy + 114);
+  ctx.textBaseline = 'middle';
+  const capY = Math.min(H - 96, Math.round(cy + drawH * 0.5 + 18));
+  const textW = Math.min(W - 48, Math.ceil(ctx.measureText(caption).width));
+  const pillW = textW + 28;
+  const pillH = fontSize + 12;
+  const pillX = Math.round(cx - pillW * 0.5);
+  const pillY = Math.round(capY - pillH * 0.5);
+
+  ctx.globalAlpha = 0.94 * alpha;
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.76)';
+  ctx.fillRect(pillX, pillY, pillW, pillH);
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(pillX + 0.5, pillY + 0.5, pillW - 1, pillH - 1);
+
+  ctx.globalAlpha = 0.98 * alpha;
+  ctx.fillStyle = '#020617';
+  ctx.fillText(caption, cx + 1, capY + 1, W - 64);
+  if (!reducedFlash) {
+    ctx.shadowColor = 'rgba(250, 204, 21, 0.65)';
+    ctx.shadowBlur = 8;
+  }
+  ctx.fillStyle = '#fef9c3';
+  ctx.fillText(caption, cx, capY, W - 64);
   ctx.restore();
 }
 
