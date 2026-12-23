@@ -1,5 +1,11 @@
 // Non-modal map controls. Keep the map and simulation owned by the game loop.
 import { BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGORY_ORDER, TECHS, TILE_SIZE, getItemCategory } from './config.js';
+import { ARTISAN_MACHINE_RULES, PASTORAL_BUILDINGS } from './pastoralCatalog.js';
+import {
+  SPRINKLER_INTERVAL_SEC, SPRINKLER_RADII,
+  collectArtisanMachine, getArtisanMachineStatus, getSprinklerCoveredCoords,
+  isArtisanBuilding, loadArtisanMachine, resolveArtisanRecipe,
+} from './artisanMachines.js';
 import { getBuildingAnchorTile, getTile, markTileDirty } from './world.js';
 import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
 import { forecastHarvest } from './farming.js';
@@ -35,6 +41,9 @@ const FUNCTIONS = [
 const MOOD = ['#be3648', '#d8932c', '#788aa3', '#24b78a'];
 const NEEDS = { hunger: '饱食', rest: '精力', recreation: '雅趣', comfort: '舒适' };
 const DIR = ['北', '东', '南', '西'];
+const SPRINKLER_LABELS = { sprinkler_basic: '十字 4 格', sprinkler_quality: '3×3（8 格）', sprinkler_jade: '5×5（24 格）' };
+const QUALITY_CN = { silver: '银星', gold: '金星' };
+const isPastoralFieldDevice = id => Object.hasOwn(SPRINKLER_RADII, id) || id === 'scarecrow_ward';
 const number = value => Math.max(0, Math.floor(Number(value) || 0));
 const percent = n => Math.round(Math.max(0, Math.min(1, n || 0)) * 100);
 const fmt = n => String(Number((Number(n) || 0).toFixed(2)));
@@ -569,6 +578,14 @@ export class ColonyHudController {
           setMachineFeedMode(b, modes[(modes.indexOf(b.production?.feedMode || 'hybrid') + 1) % modes.length]);
         }));
       }
+      if (isArtisanBuilding(b.id)) {
+        if (!ARTISAN_MACHINE_RULES[b.id]?.passive) {
+          ui.artisanLoad = action('投入原料', () => this.loadPastoralMachine(sel), 'primary');
+          ui.artisanLoad.dataset.artisanAction = 'load';
+        }
+        ui.artisanCollect = action('收取成品', () => this.collectPastoralMachine(sel), 'primary');
+        ui.artisanCollect.dataset.artisanAction = 'collect';
+      }
       if (isIndustrial(BUILDINGS[b.id] || b)) {
         action('旋转', () => this.editMachine(sel, () => { b.dir = ((b.dir ?? 1) + 1) % 4; }));
         ui.overlay = action('物流视图 F3', () => this.toggleLogisticsOverlay());
@@ -637,6 +654,95 @@ export class ColonyHudController {
     this.update();
   }
 
+  pickArtisanInput(buildingId) {
+    const g = this.game;
+    if (!g || !isArtisanBuilding(buildingId) || ARTISAN_MACHINE_RULES[buildingId]?.passive) return null;
+    const inv = g.inv || {};
+    const valid = id => typeof id === 'string' && number(inv[id]) >= 1 && !!resolveArtisanRecipe(buildingId, id);
+    const bp = Array.isArray(g.backpackSlots) ? g.backpackSlots : [];
+    const held = bp[g.activeHotbar ?? 0];
+    if (held?.type === 'item' && valid(held.id)) return held.id;
+    for (const slot of bp) {
+      if (slot?.type === 'item' && valid(slot.id)) return slot.id;
+    }
+    for (const [id, qty] of Object.entries(inv)) {
+      if (number(qty) >= 1 && valid(id)) return id;
+    }
+    return null;
+  }
+
+  hasFlowerNearBeeHouse(world, tx, ty, rules) {
+    const r = rules?.flowerRadius || 5;
+    const flowers = rules?.flowerCropIds || [];
+    if (!world || !flowers.length) return false;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const crop = worldTile(world, tx + dx, ty + dy)?.crop;
+        if (crop && !crop.withered && flowers.includes(crop.id)) return true;
+      }
+    }
+    return false;
+  }
+
+  loadPastoralMachine(sel) {
+    const g = this.game, b = sel?.ref;
+    if (!b || !isArtisanBuilding(b.id) || layer(g) !== 'surface') return false;
+    const st = getArtisanMachineStatus(g, sel.tx, sel.ty);
+    if (!st) {
+      g.toast?.('该工坊设施尚未竣工。', 'warn');
+      return false;
+    }
+    if (st.state !== 'idle') {
+      g.toast?.('当前状态【' + st.label + '】，暂不可投入原料。', 'warn');
+      return false;
+    }
+    const inputId = this.pickArtisanInput(b.id);
+    if (!inputId) {
+      g.toast?.('背包暂无适用原料（支持：' + (st.acceptedHint || '对应农牧物产') + '）', 'warn');
+      return false;
+    }
+    const res = loadArtisanMachine(g, sel.tx, sel.ty, inputId);
+    if (res?.ok) {
+      g.audio?.play?.('build');
+      g.toast?.('已投入【' + itemName(inputId) + '】，约 ' + Math.max(1, Math.ceil(res.duration)) + ' 秒后产出【' + itemName(res.outputId) + '】×' + res.outputCount, 'good');
+      g.ui?.renderHotbar?.();
+      g.ui?.updateHud?.();
+    } else {
+      const msg = res?.reason === 'host_only' ? '联机客机暂不可操作田园工坊。'
+        : res?.reason === 'machine_busy' ? '工坊正在加工中，请稍候。'
+        : res?.reason === 'insufficient_stock' ? '原料库存不足。'
+        : '当前无法投入该原料。';
+      g.toast?.(msg, 'warn');
+    }
+    delete this.lastSig.inspector;
+    this.update();
+    return !!res?.ok;
+  }
+
+  collectPastoralMachine(sel) {
+    const g = this.game, b = sel?.ref;
+    if (!b || !isArtisanBuilding(b.id) || layer(g) !== 'surface') return false;
+    const res = collectArtisanMachine(g, sel.tx, sel.ty);
+    if (res?.ok) {
+      const stats = g.stats ?? (g.stats = {});
+      const disc = stats.pastoralDiscovered ?? (stats.pastoralDiscovered = {});
+      disc[res.itemId] = true;
+      const qTag = QUALITY_CN[res.quality] ? '（' + QUALITY_CN[res.quality] + '）' : '';
+      g.audio?.play?.('harvest');
+      g.toast?.('收取成品【' + itemName(res.itemId) + '】' + qTag + '×' + res.count + '！', 'good');
+      g.ui?.renderHotbar?.();
+      g.ui?.updateHud?.();
+    } else {
+      const msg = res?.reason === 'host_only' ? '联机客机暂不可收取工坊成品。'
+        : res?.reason === 'not_ready' ? '成品尚未加工完成。'
+        : '当前暂无可收取的成品。';
+      g.toast?.(msg, 'warn');
+    }
+    delete this.lastSig.inspector;
+    this.update();
+    return !!res?.ok;
+  }
+
   row(name, value, progress) {
     const ui = this.inspectorUI;
     let row = ui.rows[name];
@@ -649,6 +755,28 @@ export class ColonyHudController {
     }
     label(row.text, value);
     if (row.fill) row.fill.style.width = percent(progress) + '%';
+  }
+
+  previewRow(name, itemId, value) {
+    const ui = this.inspectorUI;
+    let row = ui.rows[name];
+    if (!row) {
+      const el = element(ui.body, 'ch-insp-row');
+      el.style.cssText = 'min-height:18px;padding:1px 5px;flex-shrink:0';
+      element(el, 'ch-insp-label', name);
+      const val = element(el, 'ch-insp-val');
+      val.style.cssText = 'display:inline-flex;align-items:center;justify-content:flex-end;gap:4px';
+      const ico = element(val, '', null, 'span');
+      ico.style.cssText = 'display:inline-flex;align-items:center;flex-shrink:0';
+      const text = element(val, '', '', 'span');
+      row = ui.rows[name] = { ico, text, itemId: null };
+    }
+    if (row.itemId !== (itemId || null)) {
+      row.itemId = itemId || null;
+      row.ico.replaceChildren();
+      if (itemId) this.sprite(row.ico, itemId, 14);
+    }
+    label(row.text, value);
   }
 
   renderInspector() {
@@ -695,40 +823,144 @@ export class ColonyHudController {
       ui.draft.classList.toggle('drafted', !!d.drafted);
     } else if (kind === 'building') {
       const def = BUILDINGS[d.id] || d;
-      const diag = getMachineDiagnostics(g, world, tile);
-      const { status, statusLabel, recipe, progress, powerActual, powerNeed, readyOutput, inputBins, outputDir, targetName, throughputPerMin } = diag;
-      const p = d.production;
-      const mode = FEED_LABELS[p?.feedMode || 'hybrid'];
-      const next = d.id === 'assembler' ? getAssemblerRecipe(d.recipeIdx) : null;
-      const percentDone = percent(progress);
-      const active = p?.activeJob?.inputs || {};
-      const needs = recipe?.inputs || {};
-      const keys = new Set([...Object.keys(active), ...Object.keys(inputBins), ...Object.keys(needs)]);
-      const inputs = [...keys].map(id => {
-        const held = (active[id] || 0) + (inputBins[id] || 0);
-        return itemName(id) + ' ' + held + (needs[id] ? '/' + needs[id] : '');
-      }).join('、') || (d.inputItem ? itemName(d.inputItem) : '空');
-      const outputs = readyOutput ? itemName(readyOutput.item) + '×' + readyOutput.count : '空';
       const name = def.name || (d.id === 'warehouse_grand' ? '宗门巨仓' : d.id);
-      const nextLabel = next && recipe && recipe.id !== next.id ? ' · 已选 ' + next.label : '';
-      if (!this.changed('inspector', [hp, status, mode, recipe?.label, nextLabel, percentDone, powerActual, inputs, outputs,
-        outputDir, targetName, throughputPerMin, this.state.logisticsOverlay, d.blueprint, d.buildProgress].join('|'))) return;
-      header(name, location + ' · 耐久 ' + hp, d.blueprint ? '施工中' : d.hostile ? '敌方' : statusLabel, d.hostile ? 'critical' : status);
-      if (isIndustrial(def)) {
-        this.row('配方', (recipe?.label || (d.blueprint ? '施工' : '待命')) + nextLabel + '  ' + percentDone + '%', progress);
-        this.row('供电', fmt(powerActual) + ' / ' + fmt(powerNeed) + ' kW' + (def.powerGen ? ' · 发电 +' + def.powerGen + ' kW' : '') + (ui.feed ? ' · ' + mode + '供料' : ''));
-        this.row('原料 / 成品', inputs + ' / ' + outputs);
-        this.row('输出', DIR[outputDir] + ' → ' + targetName + ' · ' + throughputPerMin + '/分');
-        ui.overlay?.classList.toggle('active', this.state.logisticsOverlay);
-        if (ui.survey) {
-          show(ui.survey, !recipe && !d.blueprint);
-          if (recipe) ui.plan?.remove();
+      if (isArtisanBuilding(d.id) && !d.hostile) {
+        const st = getArtisanMachineStatus(g, tx, ty);
+        const rules = ARTISAN_MACHINE_RULES[d.id] || {};
+        const candidateId = (!d.blueprint && st?.state === 'idle' && !rules.passive) ? this.pickArtisanInput(d.id) : null;
+        const candRecipe = candidateId ? resolveArtisanRecipe(d.id, candidateId) : null;
+        const beeFlower = d.id === 'bee_house' && !d.blueprint ? this.hasFlowerNearBeeHouse(world, tx, ty, rules) : false;
+        const sigParts = [
+          hp, d.blueprint, d.buildProgress, st?.state, st?.label, st?.inputName, st?.outputName,
+          percent(st?.progress), Math.ceil(st?.remainingSec || 0),
+          d.artisan?.outputId, d.artisan?.outputCount, d.artisan?.quality,
+          candidateId, number(g.inv?.[candidateId]), g.activeHotbar, beeFlower,
+          g.seasonIdx, g.weather?.id || g.weather,
+        ];
+        if (!this.changed('inspector', sigParts.join('|'))) return;
+        const pillState = d.blueprint ? 'idle'
+          : st?.state === 'ready' ? 'ok'
+          : st?.state === 'working' ? 'running'
+          : st?.state === 'dormant' ? 'warn' : 'idle';
+        header(name, location + ' · 耐久 ' + hp, d.blueprint ? '施工中' : (st?.label || '待命'), pillState);
+        if (ui._artisanBlueprintMode !== !!d.blueprint) {
+          ui._artisanBlueprintMode = !!d.blueprint;
+          ui.body.replaceChildren();
+          ui.rows = {};
+        }
+        if (d.blueprint || !st) {
+          this.row('施工状态', d.blueprint ? '施工中 ' + percent(d.buildProgress) + '%' : '待竣工', d.blueprint ? (d.buildProgress || 0) : 0);
+          this.row('用途', def.desc || '田园工坊设施');
+        } else {
+          const progText = st.state === 'ready'
+            ? '已完成 100% · 可收取'
+            : st.state === 'working'
+              ? percent(st.progress) + '% · 余 ' + Math.max(1, Math.ceil(st.remainingSec)) + '秒'
+              : st.state === 'dormant'
+                ? (d.id === 'bee_house' ? '冬季休眠（春夏秋采蜜）' : '等待灵雨/雷暴蓄电')
+                : (candidateId ? '待投料 · 可投 ' + itemName(candidateId) : '待投料 · 背包暂无适用料');
+          this.row('加工进度', progText, st.progress);
+          let previewId = null;
+          let previewText = '投入适用原料后显示成品';
+          if (d.artisan?.outputId) {
+            previewId = d.artisan.outputId;
+            const qTag = QUALITY_CN[d.artisan.quality] ? '（' + QUALITY_CN[d.artisan.quality] + '）' : '';
+            previewText = (st.inputName ? st.inputName + ' → ' : '') + (st.outputName || itemName(previewId)) + qTag + ' ×' + (d.artisan.outputCount || 1);
+          } else if (rules.passive) {
+            previewId = d.id === 'bee_house' ? (beeFlower ? rules.flowerOut : rules.defaultOut) : rules.out;
+            previewText = itemName(previewId) + ' ×' + (rules.qty || 1) + (d.id === 'bee_house' && beeFlower ? '（灵花升级）' : '');
+          } else if (candRecipe) {
+            previewId = candRecipe.outputId;
+            previewText = '预计 ' + itemName(candidateId) + ' → ' + itemName(previewId) + ' ×' + candRecipe.outputCount + '（' + Math.ceil(candRecipe.duration) + '秒）';
+          }
+          this.previewRow('成品预览', previewId, previewText);
+          this.row(rules.passive ? '运行条件' : '适用原料', st.acceptedHint || def.desc || '投入农牧物产');
+          if (def.powerGen) this.row('电网输出', '稳定发电 +' + def.powerGen + ' kW');
+        }
+        if (ui.artisanLoad) {
+          const canLoad = !d.blueprint && st?.state === 'idle';
+          ui.artisanLoad.disabled = !canLoad;
+          ui.artisanLoad.classList.toggle('primary', canLoad && !!candidateId);
+          ui.artisanLoad.title = candidateId
+            ? clean('一键投入【' + itemName(candidateId) + '】')
+            : clean('适用原料：' + (st?.acceptedHint || ''));
+        }
+        if (ui.artisanCollect) {
+          const canCollect = !d.blueprint && st?.state === 'ready';
+          ui.artisanCollect.disabled = !canCollect;
+          ui.artisanCollect.classList.toggle('active', canCollect);
+          ui.artisanCollect.classList.toggle('primary', canCollect);
+        }
+      } else if (isPastoralFieldDevice(d.id) && !d.hostile) {
+        if (Object.hasOwn(SPRINKLER_RADII, d.id)) {
+          const coords = getSprinklerCoveredCoords(tx, ty, d.id);
+          let tilledCount = 0, wateredCount = 0;
+          for (const [cx, cy] of coords) {
+            const plot = worldTile(world, cx, cy);
+            if (!plot || (!plot.tilled && !plot.crop)) continue;
+            tilledCount++;
+            if (plot.watered || (plot.moisture || 0) >= 0.5) wateredCount++;
+          }
+          const clock = g.farm ?? g;
+          const elapsed = Number.isFinite(clock?.sprinklerElapsed) ? clock.sprinklerElapsed : 0;
+          const nextSec = Math.max(0, Math.ceil(SPRINKLER_INTERVAL_SEC - elapsed));
+          if (!this.changed('inspector', [hp, d.blueprint, d.buildProgress, tilledCount, wateredCount, nextSec].join('|'))) return;
+          header(name, location + ' · 耐久 ' + hp, d.blueprint ? '施工中' : '自动灌溉', d.blueprint ? 'idle' : 'ok');
+          this.row('灌溉范围', (SPRINKLER_LABELS[d.id] || (coords.length + ' 格')) + ' · 覆盖灵田 ' + tilledCount + '/' + coords.length + ' 格');
+          this.row('喷灌周期', d.blueprint ? '竣工后生效' : ('约 ' + nextSec + ' 秒后润泽（破晓全灌）'), d.blueprint ? 0 : Math.min(1, elapsed / SPRINKLER_INTERVAL_SEC));
+          this.row('润湿状态', tilledCount ? ('已润湿 ' + wateredCount + '/' + tilledCount + ' 格') : '周边暂未开垦灵田');
+          this.row('用途', def.desc || '自动灌溉周边灵田');
+        } else {
+          const r = PASTORAL_BUILDINGS.scarecrow_ward?.wardRadius || 8;
+          let protectedCrops = 0;
+          for (let dy = -r; dy <= r; dy++) {
+            for (let dx = -r; dx <= r; dx++) {
+              const crop = worldTile(world, tx + dx, ty + dy)?.crop;
+              if (crop && !crop.withered) protectedCrops++;
+            }
+          }
+          if (!this.changed('inspector', [hp, d.blueprint, d.buildProgress, protectedCrops].join('|'))) return;
+          header(name, location + ' · 耐久 ' + hp, d.blueprint ? '施工中' : '镇田护禾', d.blueprint ? 'idle' : 'ok');
+          this.row('镇护范围', '半径 ' + r + ' 格（' + (r * 2 + 1) + '×' + (r * 2 + 1) + '）');
+          this.row('庇护灵植', protectedCrops + ' 株 · 成熟收获额外 +1 份');
+          this.row('耐久', hp, d.hp / (d.maxHp || def.hp || 150));
+          this.row('用途', def.desc || '驱散鸟兽并提升田产');
         }
       } else {
-        this.row('耐久', hp, d.hp / (d.maxHp || def.hp || 100));
-        if (powerNeed) this.row('供电', fmt(powerActual) + ' / ' + powerNeed + ' kW');
-        if (def.dmg) this.row('伤害 / 射程', def.dmg + ' / ' + def.range);
-        this.row('用途', def.desc || '宗门设施');
+        const diag = getMachineDiagnostics(g, world, tile);
+        const { status, statusLabel, recipe, progress, powerActual, powerNeed, readyOutput, inputBins, outputDir, targetName, throughputPerMin } = diag;
+        const p = d.production;
+        const mode = FEED_LABELS[p?.feedMode || 'hybrid'];
+        const next = d.id === 'assembler' ? getAssemblerRecipe(d.recipeIdx) : null;
+        const percentDone = percent(progress);
+        const active = p?.activeJob?.inputs || {};
+        const needs = recipe?.inputs || {};
+        const keys = new Set([...Object.keys(active), ...Object.keys(inputBins), ...Object.keys(needs)]);
+        const inputs = [...keys].map(id => {
+          const held = (active[id] || 0) + (inputBins[id] || 0);
+          return itemName(id) + ' ' + held + (needs[id] ? '/' + needs[id] : '');
+        }).join('、') || (d.inputItem ? itemName(d.inputItem) : '空');
+        const outputs = readyOutput ? itemName(readyOutput.item) + '×' + readyOutput.count : '空';
+        const nextLabel = next && recipe && recipe.id !== next.id ? ' · 已选 ' + next.label : '';
+        if (!this.changed('inspector', [hp, status, mode, recipe?.label, nextLabel, percentDone, powerActual, inputs, outputs,
+          outputDir, targetName, throughputPerMin, this.state.logisticsOverlay, d.blueprint, d.buildProgress].join('|'))) return;
+        header(name, location + ' · 耐久 ' + hp, d.blueprint ? '施工中' : d.hostile ? '敌方' : statusLabel, d.hostile ? 'critical' : status);
+        if (isIndustrial(def)) {
+          this.row('配方', (recipe?.label || (d.blueprint ? '施工' : '待命')) + nextLabel + '  ' + percentDone + '%', progress);
+          this.row('供电', fmt(powerActual) + ' / ' + fmt(powerNeed) + ' kW' + (def.powerGen ? ' · 发电 +' + def.powerGen + ' kW' : '') + (ui.feed ? ' · ' + mode + '供料' : ''));
+          this.row('原料 / 成品', inputs + ' / ' + outputs);
+          this.row('输出', DIR[outputDir] + ' → ' + targetName + ' · ' + throughputPerMin + '/分');
+          ui.overlay?.classList.toggle('active', this.state.logisticsOverlay);
+          if (ui.survey) {
+            show(ui.survey, !recipe && !d.blueprint);
+            if (recipe) ui.plan?.remove();
+          }
+        } else {
+          this.row('耐久', hp, d.hp / (d.maxHp || def.hp || 100));
+          if (powerNeed) this.row('供电', fmt(powerActual) + ' / ' + powerNeed + ' kW');
+          if (def.dmg) this.row('伤害 / 射程', def.dmg + ' / ' + def.range);
+          this.row('用途', def.desc || '宗门设施');
+        }
       }
     } else if (kind === 'crop' || kind === 'tile') {
       const crop = kind === 'crop' ? d : tile?.crop;

@@ -63,6 +63,11 @@ import { PlanetGlobeView } from './planetGlobe.js';
 import { playOpeningPrologue, openPrologueReplay } from './intro.js';
 import { getUiIconHtml, hydrateUiIcons, hasUiIcon } from './uiIcons.js';
 import * as Armory from './armory.js';
+import {
+  PASTORAL_ITEMS, PASTORAL_CROPS, PASTORAL_BUILDINGS,
+  GEODE_LOOT_TABLES, PASTORAL_DISH_BUFFS,
+} from './pastoralCatalog.js';
+import * as ArtisanMachines from './artisanMachines.js';
 
 const MODAL_LABELS = {
   inventory: '随身背包与宗门仓库 [E]',
@@ -98,6 +103,9 @@ export class UIManager {
     this.warehouseSearch = '';
     this.marketBuyFilter = 'all';
     this.marketSellFilter = 'all';
+    this.marketShowAllSeasonSeeds = false;
+    this.pastoralCodexGroup = 'all';
+    this.pastoralCodexOwnedOnly = false;
     this.craftRecipeFilter = 'all';
     this.invDrawerOpen = false;
     this.selectedInvItem = null;
@@ -1286,6 +1294,16 @@ export class UIManager {
     if (p.warmByFire || p.nearCampfire) tags.push(`<span class="effect-tag warm">${this._uiIco('sun', 11)} 暖意</span>`);
     if ((p.shield || 0) > 0) tags.push(`<span class="effect-tag buff">${this._uiIco('shield', 11)} 盾${Math.ceil(p.shield)}</span>`);
     if ((p.speedBuffTimer || 0) > 0) tags.push(`<span class="effect-tag buff">${this._uiIco('play_2x', 11)} 加速</span>`);
+    if (Array.isArray(p.pastoralBuffs) && p.pastoralBuffs.length > 0) {
+      const nowSim = Number.isFinite(g.farm?.ticks)
+        ? g.farm.ticks * 0.5 + (g.farm.accumulator ?? 0)
+        : (g.elapsed ?? (((g.day ?? 1) - 1) * 24 + (g.timeOfDay ?? 0)) * 4);
+      for (const pb of p.pastoralBuffs) {
+        if (!pb || !(pb.expiresAt > nowSim)) continue;
+        const rem = Math.max(1, Math.ceil(pb.expiresAt - nowSim));
+        tags.push(`<span class="effect-tag buff">${this._uiIco('food', 11)} ${this._esc(pb.name || '仙膳')} ${rem}s</span>`);
+      }
+    }
     if (p.bleeding > 0) tags.push(`<span class="effect-tag">${this._uiIco('hp', 11)} 流血</span>`);
     if (p.infected > 0) tags.push(`<span class="effect-tag">${this._uiIco('warning', 11)} 尸毒</span>`);
     if (Array.isArray(g.anatomy?.conditions)) {
@@ -2004,6 +2022,7 @@ export class UIManager {
       const tabs = [
         ['pillars', '玩法循环'],
         ['controls', '操作说明'],
+        ['pastoral', '山海物产图鉴'],
         ['bestiary', '妖魔图鉴'],
         ['achievements', '宗门成就'],
       ];
@@ -2011,6 +2030,7 @@ export class UIManager {
       this._renderTabs(tabsEl, tabs);
       if (this.currentTab === 'achievements') renderAchievementsPanel(bodyEl, this.game);
       else if (this.currentTab === 'bestiary') this._renderBestiaryBody(bodyEl);
+      else if (this.currentTab === 'pastoral') this._renderPastoralCodexBody(bodyEl);
       else this._renderCodexBody(bodyEl, this.currentTab);
     }
     const finalRenderKey = `${name}:${this.currentTab || ''}`;
@@ -2475,6 +2495,10 @@ export class UIManager {
         if (def?.cult) statChips.push({ text: `修为 +${def.cult}`, color: '#e2b458' });
         if (def?.cureBleed) statChips.push({ text: '止血' });
         if (def?.cureInfect) statChips.push({ text: '驱毒' });
+        const isGeode = Boolean(def && (def.isGeode || Object.hasOwn(GEODE_LOOT_TABLES, slot.id)));
+        const pastoralBuffDef = (def && Object.hasOwn(PASTORAL_DISH_BUFFS, slot.id)) ? PASTORAL_DISH_BUFFS[slot.id] : null;
+        if (isGeode) statChips.push({ text: '可敲开晶簇', color: '#3eb89a' });
+        if (pastoralBuffDef) statChips.push({ text: `仙膳·${pastoralBuffDef.name} (${pastoralBuffDef.durationSec}s)`, color: '#3eb89a' });
         if (sellP > 0) statChips.push({ text: `估价 ${sellP} 币` });
 
         if (statChips.length) {
@@ -2525,6 +2549,54 @@ export class UIManager {
             } else {
               moveSlotToHotbar(inspIdx);
             }
+          });
+          actions.appendChild(btn);
+        } else if (isGeode) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary inv2-act-main';
+          btn.dataset.action = 'crack-geode';
+          btn.textContent = '砸开晶簇';
+          btn.disabled = Math.floor(g.inv?.[slot.id] || 0) < 1;
+          btn.addEventListener('click', () => {
+            const res = ArtisanMachines.crackGeode(g, slot.id);
+            if (res?.ok) {
+              const lootName = ITEMS[res.itemId]?.name || res.itemId;
+              const rareTag = res.isRare ? '【稀世古物】' : '';
+              g.audio?.play?.(res.isRare ? 'gong' : 'coin');
+              g.toast?.(`砸开【${def.name}】，收获${rareTag}【${lootName}】×${res.count}！`, 'good');
+              this.updateHud();
+            } else {
+              const msg = res?.reason === 'host_only' ? '联机客机暂不可敲开晶簇'
+                : res?.reason === 'insufficient_stock' ? '晶簇库存不足'
+                : '当前无法砸开该晶簇';
+              g.toast?.(msg, 'warn');
+            }
+            refreshView();
+          });
+          actions.appendChild(btn);
+        } else if (pastoralBuffDef) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary inv2-act-main';
+          btn.dataset.action = 'consume-dish';
+          btn.textContent = '享用仙膳';
+          btn.disabled = Math.floor(g.inv?.[slot.id] || 0) < 1;
+          btn.addEventListener('click', () => {
+            const res = ArtisanMachines.consumePastoralDish(g, slot.id);
+            if (res?.ok) {
+              const bDef = res.buff || pastoralBuffDef;
+              const dur = Math.round(bDef?.durationSec || 0);
+              g.audio?.play?.('harvest');
+              g.toast?.(`享用【${def.name}】，获得增益【${bDef?.name || '仙膳祝福'}】（${dur}秒）！`, 'good');
+              this.updateHud();
+            } else {
+              const msg = res?.reason === 'host_only' ? '联机客机暂不可直接享用'
+                : res?.reason === 'insufficient_stock' ? '仙膳库存不足'
+                : '当前无法享用该仙膳';
+              g.toast?.(msg, 'warn');
+            }
+            refreshView();
           });
           actions.appendChild(btn);
         } else if (isUsable) {
@@ -3954,6 +4026,11 @@ export class UIManager {
         if (def.cat === 'boss') effs.push('在附近召唤【青铜古煞王】');
         if (id === 'formation_patch_box') effs.push('瞬修受损/断阵灵柱并回复 45% 护山阵盾');
         if (id === 'battery') effs.push('燃烧 1~2 颗立即为护山大阵补充 220~440 阵盾');
+        const isPastoralDishItem = Object.hasOwn(PASTORAL_DISH_BUFFS, id);
+        if (isPastoralDishItem) {
+          const pb = PASTORAL_DISH_BUFFS[id];
+          effs.push(`增益·${pb.name}(${pb.durationSec}s)`);
+        }
         card.innerHTML = `
           <div class="item-card-head"><span class="item-card-title">${this._pxIconHtml(id, def.icon, 'px-icon')} ${this._esc(def.name)}</span><span class="badge-tag">库存 ${Math.floor(g.inv[id])}</span></div>
           <div class="item-card-desc">${this._esc(effs.join(' · '))}</div>
@@ -3968,8 +4045,23 @@ export class UIManager {
               ? '启封续阵匣瞬修大阵'
               : id === 'battery'
                 ? '紧急为护山大阵充能'
-                : '服用 / 使用';
+                : isPastoralDishItem
+                  ? '享用仙膳'
+                  : '服用 / 使用';
         btn.addEventListener('click', () => {
+          if (isPastoralDishItem) {
+            const res = ArtisanMachines.consumePastoralDish(g, id);
+            if (res?.ok) {
+              const bDef = res.buff || PASTORAL_DISH_BUFFS[id];
+              g.audio?.play?.('harvest');
+              g.toast?.(`享用【${def.name}】，获得增益【${bDef?.name || '仙膳祝福'}】（${Math.round(bDef?.durationSec || 0)}秒）！`, 'good');
+              this.updateHud();
+            } else {
+              g.toast?.(res?.reason === 'host_only' ? '联机客机暂不可直接享用' : '当前无法享用该仙膳', 'warn');
+            }
+            this.renderModal();
+            return;
+          }
           g.useConsumable(id);
           if (def.cat === 'boss' || id === 'sky_lantern') this.closeModal(); else this.renderModal();
         });
@@ -7047,6 +7139,16 @@ export class UIManager {
       bodyEl.appendChild(strip);
     }
 
+    const curSeasonObj = SEASONS[Math.max(0, Math.min(SEASONS.length - 1, Math.floor(Number(g.seasonIdx) || 0)))] || SEASONS[0];
+    const curSeasonId = curSeasonObj?.id || 'spring';
+    const curSeasonName = curSeasonObj?.name || '春·清明';
+    const getSeedSeasons = (id) => {
+      const d = ITEMS[id];
+      if (!d || d.cat !== 'seed' || !d.crop || !CROPS[d.crop]) return null;
+      return Array.isArray(d.seasons) && d.seasons.length ? d.seasons : (CROPS[d.crop]?.seasons || []);
+    };
+    const isSeedInSeason = (seasons) => !seasons || seasons.length === 0 || seasons.length >= 4 || seasons.includes(curSeasonId);
+
     const buildMarketTable = (mode, entries) => {
       const wrap = document.createElement('div');
       wrap.className = 'work-prio-wrap';
@@ -7057,7 +7159,7 @@ export class UIManager {
       tbl.innerHTML = `
         <thead>
           <tr>
-            <th style="text-align:left;width:180px;">物品名称</th>
+            <th style="text-align:left;width:210px;">物品名称</th>
             <th style="text-align:left;">实用说明</th>
             <th style="text-align:right;width:64px;">持有</th>
             <th style="text-align:right;width:96px;">${mode === 'sell' ? '收购行情' : '单价'}</th>
@@ -7076,15 +7178,36 @@ export class UIManager {
         const trend = mult >= 1.12 ? '高' : (mult <= 0.88 ? '低' : '平');
         const trendCol = mult >= 1.12 ? '#3eb89a' : (mult <= 0.88 ? '#d9534f' : '#98a4b7');
         const fullDesc = this._cleanUiText(this._itemDescWithCropMeta(id, def));
+        const seedSeasons = getSeedSeasons(id);
+        const isCropSeed = Array.isArray(seedSeasons);
         const tr = document.createElement('tr');
+        tr.dataset.itemId = id;
+        tr.dataset.isSeed = isCropSeed ? '1' : '0';
         tr.title = `${def.name}：${fullDesc}`;
+
+        let seedBadgesHtml = '';
+        if (mode === 'buy' && isCropSeed) {
+          const allYear = seedSeasons.length === 0 || seedSeasons.length >= 4;
+          const inSeason = isSeedInSeason(seedSeasons);
+          const sTxt = allYear ? '全季' : seedSeasons.map(s => SEASON_CN[s] || s).join('/');
+          const badgeStyle = allYear
+            ? 'border:1px solid #2b6b5d;background:#132622;color:#3eb89a;'
+            : inSeason
+              ? 'border:1px solid #2b6b5d;background:#132622;color:#7be3c7;'
+              : 'border:1px solid #5a4626;background:#261e12;color:#d4a652;';
+          seedBadgesHtml += `<span style="font-size:10px;padding:0 4px;line-height:1.4;border-radius:2px;white-space:nowrap;${badgeStyle}">${inSeason ? sTxt : `非当季·${sTxt}`}</span>`;
+          if (CROPS[def.crop]?.regrowTime) {
+            seedBadgesHtml += '<span style="font-size:10px;padding:0 4px;line-height:1.4;border-radius:2px;white-space:nowrap;border:1px solid #3c4657;background:#171d26;color:#9fd0fc;">复收</span>';
+          }
+        }
 
         const tdName = document.createElement('td');
         tdName.style.cssText = 'text-align:left;padding:3px 7px;white-space:normal;word-break:break-word;';
         tdName.innerHTML = `
-          <div style="display:flex;align-items:center;gap:5px;font-weight:700;color:#e6ebf2;">
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-weight:700;color:#e6ebf2;">
             ${this._pxIconHtml(id, '', 'px-icon-sm')}
             <span>${this._esc(def.name)}</span>
+            ${seedBadgesHtml}
           </div>
         `;
 
@@ -7212,18 +7335,72 @@ export class UIManager {
       }
       bodyEl.appendChild(buildMarketTable('sell', filteredSell));
     } else {
-      const allBuyIds = [
-        'seed_rice', 'seed_lingzhi', 'fertilizer', 'wood', 'stone', 'bandage', 'spirit_meal',
-        'seed_cyberwheat', 'seed_icelotus', 'seed_bloodginseng',
-        'iron', 'copper', 'spirit_stone', 'ammo', 'antibiotic', 'tranq_dart', 'pill_qi'
+      const legacySeeds = [
+        'seed_rice', 'seed_lingzhi', 'seed_cyberwheat', 'seed_icelotus',
+        'seed_bloodginseng', 'seed_peach', 'seed_starflower', 'seed_quantumshroom',
       ];
-      const visibleBuyIds = allBuyIds.filter(id => {
+      const pastoralSeeds = Object.keys(PASTORAL_ITEMS).filter(id => {
+        const d = PASTORAL_ITEMS[id];
+        return d?.cat === 'seed' && d.crop && CROPS[d.crop] && !legacySeeds.includes(id);
+      });
+      const allBuyIds = [
+        ...legacySeeds,
+        ...pastoralSeeds,
+        'fertilizer', 'fert_speed', 'fert_quality', 'fert_retain',
+        'wood', 'stone', 'bandage', 'spirit_meal',
+        'iron', 'copper', 'spirit_stone', 'ammo', 'antibiotic', 'tranq_dart', 'pill_qi',
+      ];
+      const fullAccess = !!(g.tutorialDone || g._devGodMode || g.sandbox || g.gameMode === 'sandbox');
+      const unlockedBuyIds = allBuyIds.filter(id => {
         const def = ITEMS[id];
         if (!def) return false;
-        if (g.tutorialDone) return true;
+        if (fullAccess) return true;
         if (def.minUnlock) return g.isUnlocked(def.minUnlock);
         return true;
       });
+      let unlockedSeedCount = 0;
+      let inSeasonSeedCount = 0;
+      for (const id of unlockedBuyIds) {
+        const ss = getSeedSeasons(id);
+        if (!Array.isArray(ss)) continue;
+        unlockedSeedCount++;
+        if (isSeedInSeason(ss)) inSeasonSeedCount++;
+      }
+      const visibleBuyIds = unlockedBuyIds.filter(id => {
+        const ss = getSeedSeasons(id);
+        if (!Array.isArray(ss)) return true;
+        if (this.marketShowAllSeasonSeeds) return true;
+        return isSeedInSeason(ss);
+      });
+
+      const seedBar = document.createElement('div');
+      seedBar.dataset.marketSeedBar = '1';
+      seedBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:5px 9px;margin-bottom:8px;background:#1a2029;border:1px solid #3c4657;border-radius:2px;font-size:11.5px;';
+      const seedInfo = document.createElement('div');
+      seedInfo.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;color:#cbd5e1;';
+      seedInfo.innerHTML = `
+        ${this._uiIco(curSeasonId, 13)}
+        <span>当季轮换：<b style="color:#e6ebf2;">${this._esc(curSeasonName)}</b></span>
+        <span class="mono" style="color:#98a4b7;font-variant-numeric:tabular-nums;">${this.marketShowAllSeasonSeeds ? `已显示全季种子 ${unlockedSeedCount} 种` : `当季/全季可种 ${inSeasonSeedCount}/${unlockedSeedCount} 种`}</span>
+      `;
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.dataset.marketSeedToggle = '1';
+      toggleBtn.className = this.marketShowAllSeasonSeeds ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
+      toggleBtn.style.cssText = 'height:24px;padding:0 9px;font-size:11px;white-space:nowrap;';
+      toggleBtn.setAttribute('aria-pressed', String(!this.marketShowAllSeasonSeeds));
+      toggleBtn.textContent = this.marketShowAllSeasonSeeds ? '显示全季种子' : '仅当季种子';
+      toggleBtn.title = this.marketShowAllSeasonSeeds
+        ? '当前展示全部已解锁季节种子，点击切回仅当季种子'
+        : '当前仅展示本季可种与全季种子，点击切换为显示全季种子';
+      toggleBtn.addEventListener('click', () => {
+        this.marketShowAllSeasonSeeds = !this.marketShowAllSeasonSeeds;
+        g.audio?.play?.('click');
+        this.renderModal();
+      });
+      seedBar.append(seedInfo, toggleBtn);
+      bodyEl.appendChild(seedBar);
+
       const countsByCat = Object.create(null);
       for (const k of ITEM_CATEGORY_ORDER) countsByCat[k] = 0;
       for (const id of visibleBuyIds) {
@@ -8215,6 +8392,197 @@ export class UIManager {
       grid.appendChild(card);
     }
     bodyEl.appendChild(grid);
+  }
+
+  // ===== v3.7.0 万象录 · 山海物产图鉴（139 项原创物产 7 大分组 + 16×16 专属像素图标 + 已拥有进度） =====
+  _renderPastoralCodexBody(bodyEl) {
+    const g = this.game;
+    const inv = g.inv || {};
+    const discoveredMap = g.stats?.pastoralDiscovered || {};
+    const ledgerSet = new Set();
+    for (const lot of g.farmEconomy?.ledger || []) if (lot?.itemId) ledgerSet.add(lot.itemId);
+    for (const lot of g.farmEconomy?.shippingBin || []) if (lot?.itemId) ledgerSet.add(lot.itemId);
+
+    const isOwned = (id) => Math.floor(inv[id] || 0) > 0 || Boolean(discoveredMap[id]) || ledgerSet.has(id);
+
+    const groups = [
+      { id: 'crop', label: '作物', title: '四季作物、灵种与灵肥', color: '#64b357', ids: [] },
+      { id: 'forage', label: '采集', title: '四季山野采集与树蜜', color: '#3eb89a', ids: [] },
+      { id: 'ranch', label: '牧场', title: '牧场灵禽灵畜物产', color: '#e0a038', ids: [] },
+      { id: 'artisan', label: '工坊', title: '工坊精加工品', color: '#d4a652', ids: [] },
+      { id: 'fish', label: '灵鱼', title: '四季全水域灵鱼与水产', color: '#5a9be0', ids: [] },
+      { id: 'gem_relic', label: '宝石古物', title: '地脉宝石、晶簇与上古古物', color: '#a572cf', ids: [] },
+      { id: 'dish', label: '仙膳', title: '田园仙膳增益料理', color: '#d9534f', ids: [] },
+    ];
+    const byId = Object.fromEntries(groups.map(gr => [gr.id, gr]));
+    const ranchSet = new Set([
+      'spirit_egg', 'gold_spirit_egg', 'duck_egg', 'duck_feather',
+      'spirit_milk', 'large_spirit_milk', 'goat_milk', 'spirit_wool',
+      'rabbit_foot', 'fish_roe',
+    ]);
+    const cropIds = [];
+    const fertIds = [];
+    const seedIds = [];
+    for (const id of Object.keys(PASTORAL_ITEMS)) {
+      if (Object.hasOwn(PASTORAL_CROPS, id)) cropIds.push(id);
+      else if (id.startsWith('fert_')) fertIds.push(id);
+      else if (id.startsWith('seed_')) seedIds.push(id);
+      else if (ranchSet.has(id)) byId.ranch.ids.push(id);
+      else if (id.startsWith('artisan_')) byId.artisan.ids.push(id);
+      else if (id.startsWith('fish_')) byId.fish.ids.push(id);
+      else if (id.startsWith('gem_') || id.startsWith('geode_') || id.startsWith('relic_')) byId.gem_relic.ids.push(id);
+      else if (id.startsWith('dish_')) byId.dish.ids.push(id);
+      else byId.forage.ids.push(id);
+    }
+    byId.crop.ids.push(...cropIds, ...fertIds, ...seedIds);
+
+    const allIds = groups.flatMap(gr => gr.ids);
+    const totalOwned = allIds.filter(isOwned).length;
+    const totalPct = allIds.length ? Math.round((totalOwned / allIds.length) * 100) : 0;
+
+    if (this.pastoralCodexGroup !== 'all' && !byId[this.pastoralCodexGroup]) {
+      this.pastoralCodexGroup = 'all';
+    }
+
+    const headerBox = document.createElement('div');
+    headerBox.dataset.pastoralCodexHeader = '1';
+    headerBox.style.cssText = 'padding:9px 11px;margin-bottom:8px;background:#1a2029;border:1px solid #3c4657;border-radius:2px;';
+    headerBox.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#e6ebf2;">
+          ${this._uiIco('crop', 14)}
+          <span>山海田园物产大全</span>
+          <span class="mono" style="color:#d4a652;font-variant-numeric:tabular-nums;">已拥有 ${totalOwned}/${allIds.length}（${totalPct}%）</span>
+        </div>
+        <div style="display:inline-flex;align-items:center;gap:6px;">
+          <span style="font-size:11px;color:#98a4b7;">涵盖四季复收作物、山林采集、牧场、工坊精酿、垂钓、晶簇古物与仙膳</span>
+        </div>
+      </div>
+      <div style="height:4px;margin-top:6px;background:#0e1218;border:1px solid #2b3342;overflow:hidden;">
+        <div style="height:100%;width:${totalPct}%;background:#3eb89a;"></div>
+      </div>
+    `;
+    bodyEl.appendChild(headerBox);
+
+    const filterRow = document.createElement('div');
+    filterRow.className = 'recipe-filter-bar';
+    filterRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
+    const groupBtns = document.createElement('div');
+    groupBtns.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;';
+
+    const makeFilterBtn = (gid, labelTxt, countTxt) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.pastoralGroupBtn = gid;
+      btn.className = `btn-sm ${this.pastoralCodexGroup === gid ? 'btn-primary' : 'btn-secondary'}`;
+      btn.style.cssText = 'height:24px;padding:0 8px;font-size:11px;font-variant-numeric:tabular-nums;';
+      btn.textContent = `${labelTxt} ${countTxt}`;
+      btn.addEventListener('click', () => {
+        this.pastoralCodexGroup = gid;
+        g.audio?.play?.('click');
+        this.renderModal();
+      });
+      return btn;
+    };
+    groupBtns.appendChild(makeFilterBtn('all', '全部', `${totalOwned}/${allIds.length}`));
+    for (const gr of groups) {
+      const ownedInGr = gr.ids.filter(isOwned).length;
+      groupBtns.appendChild(makeFilterBtn(gr.id, gr.label, `${ownedInGr}/${gr.ids.length}`));
+    }
+
+    const ownedToggle = document.createElement('button');
+    ownedToggle.type = 'button';
+    ownedToggle.dataset.pastoralOwnedToggle = '1';
+    ownedToggle.className = `btn-sm ${this.pastoralCodexOwnedOnly ? 'btn-primary' : 'btn-secondary'}`;
+    ownedToggle.style.cssText = 'height:24px;padding:0 8px;font-size:11px;white-space:nowrap;';
+    ownedToggle.textContent = this.pastoralCodexOwnedOnly ? '仅看已拥有' : '显示全部';
+    ownedToggle.addEventListener('click', () => {
+      this.pastoralCodexOwnedOnly = !this.pastoralCodexOwnedOnly;
+      g.audio?.play?.('click');
+      this.renderModal();
+    });
+
+    filterRow.append(groupBtns, ownedToggle);
+    bodyEl.appendChild(filterRow);
+
+    const visibleGroups = this.pastoralCodexGroup === 'all' ? groups : [byId[this.pastoralCodexGroup]];
+    let renderedCards = 0;
+
+    for (const gr of visibleGroups) {
+      const ownedInGr = gr.ids.filter(isOwned).length;
+      const list = this.pastoralCodexOwnedOnly ? gr.ids.filter(isOwned) : gr.ids;
+      if (list.length === 0) continue;
+
+      const sec = document.createElement('section');
+      sec.className = 'inv-group-section';
+      sec.dataset.pastoralGroup = gr.id;
+      const hdr = document.createElement('div');
+      hdr.className = 'inv-group-header';
+      hdr.style.setProperty('--cat-color', gr.color);
+      hdr.innerHTML = `<span>${this._esc(gr.label)} · ${this._esc(gr.title)}</span><span class="inv-group-count mono">已拥有 ${ownedInGr}/${gr.ids.length}</span>`;
+      sec.appendChild(hdr);
+
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:6px;margin-bottom:10px;';
+
+      for (const id of list) {
+        const def = PASTORAL_ITEMS[id] || ITEMS[id];
+        if (!def) continue;
+        renderedCards++;
+        const qty = Math.floor(inv[id] || 0);
+        const owned = isOwned(id);
+        const cropDef = PASTORAL_CROPS[id] || (def.crop ? PASTORAL_CROPS[def.crop] : null);
+        const seasons = Array.isArray(def.seasons) && def.seasons.length
+          ? def.seasons
+          : (cropDef?.seasons || null);
+        const buffDef = Object.hasOwn(PASTORAL_DISH_BUFFS, id) ? PASTORAL_DISH_BUFFS[id] : null;
+        const isGeode = Boolean(def.isGeode || Object.hasOwn(GEODE_LOOT_TABLES, id));
+
+        const chips = [];
+        if (def.price > 0) chips.push(`<span style="color:#d4a652;">${def.price}币</span>`);
+        if (seasons && seasons.length) {
+          chips.push(`<span style="color:#7be3c7;">${seasons.length >= 4 ? '全季' : seasons.map(s => SEASON_CN[s] || s).join('/')}</span>`);
+        }
+        if (cropDef?.regrowTime) chips.push('<span style="color:#9fd0fc;">复收</span>');
+        if (buffDef) chips.push(`<span style="color:#3eb89a;">${this._esc(buffDef.name)} ${buffDef.durationSec}s</span>`);
+        if (isGeode) chips.push('<span style="color:#c4b5fd;">背包砸开</span>');
+
+        const statusBadge = qty > 0
+          ? `<span class="mono" style="font-size:10.5px;padding:1px 5px;background:#132b24;border:1px solid #2e7a67;color:#7be3c7;border-radius:2px;white-space:nowrap;">持有 ×${qty}</span>`
+          : owned
+            ? '<span style="font-size:10.5px;padding:1px 5px;background:#2a2214;border:1px solid #755b2b;color:#e6c47a;border-radius:2px;white-space:nowrap;">已收录</span>'
+            : '<span style="font-size:10.5px;padding:1px 5px;background:#151922;border:1px solid #2e3645;color:#6e7a8d;border-radius:2px;white-space:nowrap;">未获取</span>';
+
+        const card = document.createElement('div');
+        card.dataset.pastoralItem = id;
+        card.style.cssText = `padding:7px 8px;background:${owned ? '#1d232e' : '#161b23'};border:1px solid ${owned ? '#4a576d' : '#2c3442'};border-radius:2px;display:flex;flex-direction:column;gap:4px;`;
+        card.innerHTML = `
+          <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+            <div style="width:24px;height:24px;flex:0 0 24px;display:flex;align-items:center;justify-content:center;background:#10141b;border:1px solid ${owned ? '#475163' : '#262d3a'};border-radius:2px;">
+              ${this._pxIconHtml(id, '', 'px-icon')}
+            </div>
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;">
+                <b style="font-size:12px;color:${owned ? '#e6ebf2' : '#aeb8c9'};line-height:1.25;word-break:break-word;">${this._esc(def.name)}</b>
+                ${statusBadge}
+              </div>
+              ${chips.length ? `<div class="mono" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;font-size:10.5px;font-variant-numeric:tabular-nums;">${chips.join('')}</div>` : ''}
+            </div>
+          </div>
+          <div style="font-size:11px;color:#98a4b7;line-height:1.4;word-break:break-word;">${this._esc(this._cleanUiText(def.desc || '山海田园物产。'))}</div>
+        `;
+        grid.appendChild(card);
+      }
+      sec.appendChild(grid);
+      bodyEl.appendChild(sec);
+    }
+
+    if (renderedCards === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'inv2-empty-state';
+      empty.textContent = '当前筛选条件下暂未拥有对应物产，切换「显示全部」可浏览完整图鉴。';
+      bodyEl.appendChild(empty);
+    }
   }
 
   // ===== v2.6 程序化肉鸽秘境三主题入口窗口 =====
@@ -10969,7 +11337,7 @@ export class UIManager {
       item.style.cssText = `padding:6px 8px;border-radius:6px;font-size:11px;border:1px solid ${known ? 'rgba(74,222,128,0.35)' : 'rgba(148,163,184,0.18)'};background:rgba(15,23,42,0.52);`;
       const outName = ITEMS[fm.outItem]?.name || fm.outItem;
       item.innerHTML = known
-        ? `<div style="color:#4ade80;font-weight:700;">✓ ${this._esc(fm.name)} → ${this._esc(outName)}×${fm.outQty}</div><div style="color:#94a3b8;">${this._esc(fm.hint)}</div>`
+        ? `<div style="color:#4ade80;font-weight:700;">[已悟] ${this._esc(fm.name)} → ${this._esc(outName)}×${fm.outQty}</div><div style="color:#94a3b8;">${this._esc(fm.hint)}</div>`
         : `<div style="color:#e6bc66;">? 未发现丹方（产出：${this._esc(outName)}）</div><div style="color:#94a3b8;">口诀：${this._esc(fm.hint)}</div>`;
       cList.appendChild(item);
     }
@@ -11060,7 +11428,7 @@ export class UIManager {
     if (g.player?.relic) owned.add(g.player.relic);
     for (const fDef of Object.values(SandboxFusion.FUSED_RELIC_DEFS)) {
       const done = sf.fusedRelics.includes(fDef.id);
-      const reqNames = fDef.requires.map(rid => `${EQUIPMENT.relics[rid]?.name || rid}${owned.has(rid) ? '✓' : '✗'}`).join(' + ');
+      const reqNames = fDef.requires.map(rid => `${EQUIPMENT.relics[rid]?.name || rid}${owned.has(rid) ? '(已有)' : '(缺)'}`).join(' + ');
       const hasAll = fDef.requires.every(rid => owned.has(rid));
       const rc = document.createElement('div');
       rc.className = `item-card ${done ? 'unlocked' : ''}`;
@@ -11253,7 +11621,7 @@ export class UIManager {
         sb.className = `btn-sm ${isDone ? 'btn-secondary' : (have >= slot.qty ? 'btn-primary' : 'btn-secondary')}`;
         sb.disabled = isDone || have < slot.qty;
         sb.style.cssText = 'text-align:left;padding:5px 7px;font-size:11px;';
-        sb.innerHTML = `${this._pxIconHtml(slot.itemId, ITEMS[slot.itemId]?.icon || '', 'px-icon')} ${this._esc(ITEMS[slot.itemId]?.name || slot.itemId)} ${isDone ? '✓' : `${have}/${slot.qty}`}`;
+        sb.innerHTML = `${this._pxIconHtml(slot.itemId, ITEMS[slot.itemId]?.icon || '', 'px-icon')} ${this._esc(ITEMS[slot.itemId]?.name || slot.itemId)} ${isDone ? '已供奉' : `${have}/${slot.qty}`}`;
         sb.addEventListener('click', () => {
           const res = SandboxFusion.submitOfferingSlot(g, bundle.id, slot.itemId);
           if (!res?.ok) g.toast('库存不足，尚未满足该项供奉数量', 'warn');

@@ -60,12 +60,12 @@ FEEDBACK_MAX_PER_WINDOW = 10            # Max 10 feedback posts per 10 min per I
 ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
-    "achievements.js", "anatomy.js", "armory.js", "audio.js", "blueprints.js", "bonds.js",
+    "achievements.js", "anatomy.js", "armory.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js",
     "colonyHud.js", "colonyZones.js", "config.js", "cosmos.js", "devconsole.js", "ecology.js",
     "enemyAI.js", "entities.js", "expeditions.js", "factions.js", "factory.js",
     "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "game.js",
     "gpuRenderer.js", "intro.js", "kinship.js", "landmarks.js", "llm.js", "logisticsOverlay.js",
-    "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js", "planetGlobe.js",
+    "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "planetGlobe.js",
     "portraits.js", "raidDirector.js", "realm.js", "realmPowers.js", "renderer.js",
     "resonance.js", "sandboxFusion.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "strategy.js",
     "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "world.js",
@@ -266,21 +266,52 @@ _VALID_RIFT_BLESSINGS = frozenset((
     "dash_mine", "frost_ring", "gale_fury", "treasure_magnet",
 ))
 
-# v3.4.0 Schema v5：farming / farmEconomy / colony 三端同源白名单常量
+# v3.7.0 Schema v5：farming / farmEconomy / colony 三端同源白名单常量（32 作物 / 253 非货币物品 / 117 配方产出）
 _FARM_STEP = 0.5
 _FARM_WET_THRESHOLD = 0.45
 _FARM_LINGZHI_ESTABLISH = 12
+_FARM_SPRINKLER_INTERVAL_SEC = 6
 _VALID_FARM_GRADES = frozenset(("normal", "silver", "gold"))
+_VALID_FARM_FERT_TYPES = frozenset(("basic", "speed", "quality", "retain"))
 _FARM_CROP_GROW_TIME = {
-    "rice": 24,
-    "lingzhi": 24,
-    "cyberwheat": 42,
-    "icelotus": 52,
+    "ancient_immortal_fruit": 96,
+    "autumn_bokchoy": 26,
     "bloodginseng": 64,
+    "cauliflower_jade": 56,
+    "crimson_tomato": 42,
+    "cyberwheat": 42,
+    "flame_pepper": 36,
+    "frost_cranberry": 46,
+    "frost_plum": 48,
+    "golden_corn": 52,
+    "green_bean": 38,
+    "honey_yam": 44,
+    "icelotus": 52,
+    "jade_garlic": 28,
+    "jade_pumpkin": 60,
+    "lingzhi": 24,
     "peach_fruit": 68,
-    "star_flower": 74,
+    "purple_eggplant": 36,
     "quantum_shroom": 62,
+    "rice": 24,
+    "spirit_tea_leaf": 46,
+    "spring_berry": 44,
+    "spring_potato": 34,
+    "star_blueberry": 50,
+    "star_flower": 74,
+    "sun_flower": 40,
+    "sun_melon": 58,
+    "sweet_gem_berry": 92,
+    "turnip_jade": 26,
+    "violet_grape": 44,
+    "void_starfruit": 78,
+    "winter_root": 36,
 }
+_FARM_REGROW_CROPS = frozenset((
+    "ancient_immortal_fruit", "crimson_tomato", "flame_pepper", "frost_cranberry",
+    "frost_plum", "golden_corn", "green_bean", "purple_eggplant",
+    "spirit_tea_leaf", "spring_berry", "star_blueberry", "violet_grape",
+))
 _FARM_OBJECT_PROTO_KEYS = frozenset((
     "constructor", "__defineGetter__", "__defineSetter__", "hasOwnProperty",
     "__lookupGetter__", "__lookupSetter__", "isPrototypeOf", "propertyIsEnumerable",
@@ -290,51 +321,71 @@ _FARM_ECO_PREMIUM = {"normal": 100, "silver": 135, "gold": 175}
 _VALID_FARM_ECO_SOURCES = frozenset(("farm", "crafted", "market", "legacy"))
 _VALID_FARM_ECO_OFFER_STATUSES = frozenset(("open", "accepted", "declined", "expired", "settled"))
 _VALID_NON_CURRENCY_ITEMS = frozenset((
-    "alloy_plate", "ammo", "antibiotic", "antiseptic_elixir", "army_armor", "army_rifle",
-    "bandage", "battery",
-    "bio_dome", "bionic_dantian_cell", "bionic_em_shield", "bionic_exo_tendon",
-    "bionic_nano_hemostat", "bionic_neural_overclock", "bionic_night_eye",
-    "bionic_portable_furnace", "bionic_stealth_dampener", "bloodginseng", "bone_splint",
-    "boss_talisman", "chip", "circuit_board", "coal", "copper", "copper_ore",
-    "copper_wire", "cyber_noodles", "cyberwheat", "dragon_koi", "dragon_pill",
-    "dragon_scale", "dried_lingzhi", "fertilizer", "festival_cake", "fish",
-    "formation_patch_box", "guardian_essence", "hemostatic_bandage", "iced_americano_qi",
-    "icelotus", "iron", "iron_ore", "jade_incense", "lingzhi", "meat", "mech_core",
-    "mech_repair_kit", "meridian_salve", "mod_accel_barrel", "mod_ext_mag",
-    "mod_qi_tassel", "mod_rune_scope", "mod_silencer", "mountain_charm", "orbital_lance",
-    "peach_elixir", "peach_fruit", "pill_foundation", "pill_nine_turn", "pill_qi",
-    "pill_sanity", "power_cell", "quantum_shroom", "quantum_stew", "ration",
-    "realm_core", "resonance_core", "rice", "rocket_module", "scrap", "scroll_fireball",
-    "scroll_heal_array", "scroll_lightning", "scroll_meteor", "scroll_star_domain",
-    "scroll_sword_rain", "seed_bloodginseng", "seed_cyberwheat", "seed_icelotus",
-    "seed_lingzhi", "seed_peach", "seed_quantumshroom", "seed_rice", "seed_starflower",
-    "servo_motor", "shield_core", "ship_hull", "siege_cannon_crate", "siege_kit", "siege_ram_crate", "sky_lantern",
-    "spirit_jerky", "spirit_meal", "spirit_ore", "spirit_stone", "spirit_wine",
-    "star_cake", "star_flower", "star_tea", "steel_bearing", "stone", "tranq_dart",
-    "veh_armor", "veh_cargo", "veh_chassis", "veh_engine", "veh_turret",
-    "vein_microchip", "void_crystal", "void_pearl", "void_tonic", "war_gear",
-    "warp_engine", "wood",
+    "alloy_plate", "ammo", "ancient_immortal_fruit", "antibiotic", "antiseptic_elixir", "army_armor",
+    "army_rifle", "artisan_aged_wine", "artisan_caviar", "artisan_cheese", "artisan_cloth", "artisan_coffee",
+    "artisan_dried_fruit", "artisan_duck_mayo", "artisan_flower_honey", "artisan_fruit_wine", "artisan_goat_cheese", "artisan_green_tea",
+    "artisan_jam", "artisan_juice", "artisan_mayo", "artisan_pickles", "artisan_truffle_oil", "autumn_bokchoy",
+    "bandage", "battery", "bio_dome", "bionic_dantian_cell", "bionic_em_shield", "bionic_exo_tendon",
+    "bionic_nano_hemostat", "bionic_neural_overclock", "bionic_night_eye", "bionic_portable_furnace", "bionic_stealth_dampener", "bloodginseng",
+    "bone_splint", "boss_talisman", "cauliflower_jade", "chip", "cicada_shell", "circuit_board",
+    "coal", "copper", "copper_ore", "copper_wire", "crimson_tomato", "crystal_winter_berry",
+    "cyber_noodles", "cyberwheat", "dish_berry_cake", "dish_cheese_potato", "dish_fried_egg", "dish_fruit_pie",
+    "dish_ginger_tea", "dish_glazed_yam", "dish_lavish_feast", "dish_pumpkin_stew", "dish_seafood_platter", "dish_steamed_fish",
+    "dish_truffle_risotto", "dish_veggie_soup", "dragon_koi", "dragon_pill", "dragon_scale", "dried_lingzhi",
+    "duck_egg", "duck_feather", "fert_quality", "fert_retain", "fert_speed", "fertilizer",
+    "festival_cake", "fish", "fish_bass", "fish_carp", "fish_catfish", "fish_clam",
+    "fish_crab", "fish_crucian", "fish_eel", "fish_legend_dragon", "fish_lobster", "fish_puffer",
+    "fish_roe", "fish_salmon", "fish_sea_cucumber", "fish_shrimp", "fish_sturgeon", "fish_swordfish",
+    "fish_tuna", "flame_pepper", "formation_patch_box", "frost_cranberry", "frost_plum", "gem_amethyst",
+    "gem_aquamarine", "gem_diamond", "gem_emerald", "gem_ruby", "gem_topaz", "geode_earth",
+    "geode_frozen", "geode_magma", "geode_omni", "goat_milk", "gold_spirit_egg", "golden_corn",
+    "green_bean", "guardian_essence", "hemostatic_bandage", "honey_yam", "iced_americano_qi", "icelotus",
+    "iron", "iron_ore", "jade_garlic", "jade_incense", "jade_pumpkin", "large_spirit_milk",
+    "lingzhi", "maple_syrup", "meat", "mech_core", "mech_repair_kit", "meridian_salve",
+    "mod_accel_barrel", "mod_ext_mag", "mod_qi_tassel", "mod_rune_scope", "mod_silencer", "mountain_charm",
+    "oak_resin", "orbital_lance", "peach_elixir", "peach_fruit", "pill_foundation", "pill_nine_turn",
+    "pill_qi", "pill_sanity", "pine_tar", "power_cell", "purple_eggplant", "quantum_shroom",
+    "quantum_stew", "rabbit_foot", "ration", "realm_core", "relic_ancient_bone", "relic_ancient_seed_fossil",
+    "relic_bronze_mirror", "relic_dynasty_coin", "relic_gold_seal", "relic_jade_pendant", "relic_scroll_shard", "relic_star_compass",
+    "resonance_core", "rice", "rocket_module", "scrap", "scroll_fireball", "scroll_heal_array",
+    "scroll_lightning", "scroll_meteor", "scroll_star_domain", "scroll_sword_rain", "seed_ancient_immortal_fruit", "seed_autumn_bokchoy",
+    "seed_bloodginseng", "seed_cauliflower_jade", "seed_crimson_tomato", "seed_cyberwheat", "seed_flame_pepper", "seed_frost_cranberry",
+    "seed_frost_plum", "seed_golden_corn", "seed_green_bean", "seed_honey_yam", "seed_icelotus", "seed_jade_garlic",
+    "seed_jade_pumpkin", "seed_lingzhi", "seed_peach", "seed_purple_eggplant", "seed_quantumshroom", "seed_rice",
+    "seed_spirit_tea_leaf", "seed_spring_berry", "seed_spring_potato", "seed_star_blueberry", "seed_starflower", "seed_sun_flower",
+    "seed_sun_melon", "seed_sweet_gem_berry", "seed_turnip_jade", "seed_violet_grape", "seed_void_starfruit", "seed_winter_root",
+    "servo_motor", "shield_core", "ship_hull", "siege_cannon_crate", "siege_kit", "siege_ram_crate",
+    "sky_lantern", "snow_yam", "spirit_egg", "spirit_jerky", "spirit_meal", "spirit_milk",
+    "spirit_ore", "spirit_stone", "spirit_tea_leaf", "spirit_wine", "spirit_wool", "spring_berry",
+    "spring_potato", "star_blueberry", "star_cake", "star_flower", "star_tea", "steel_bearing",
+    "stone", "summer_lotus_seed", "sun_flower", "sun_melon", "sweet_gem_berry", "tranq_dart",
+    "tree_sap", "turnip_jade", "veh_armor", "veh_cargo", "veh_chassis", "veh_engine",
+    "veh_turret", "vein_microchip", "violet_grape", "void_crystal", "void_pearl", "void_starfruit",
+    "void_tonic", "war_gear", "warp_engine", "wild_bamboo_shoot", "wild_chanterelle", "wild_hazelnut",
+    "wild_honey", "wild_leek", "wild_morel", "wild_plum_berry", "wild_truffle", "winter_root",
+    "wood",
 ))
 _VALID_RECIPE_OUTPUT_ITEMS = frozenset((
     "alloy_plate", "ammo", "antibiotic", "antiseptic_elixir", "army_armor", "army_rifle",
-    "bandage", "battery",
-    "bio_dome", "bionic_dantian_cell", "bionic_em_shield", "bionic_exo_tendon",
-    "bionic_nano_hemostat", "bionic_neural_overclock", "bionic_night_eye",
-    "bionic_portable_furnace", "bionic_stealth_dampener", "bone_splint", "boss_talisman",
-    "chip", "circuit_board", "copper", "copper_wire", "cyber_noodles", "dragon_pill",
-    "dried_lingzhi", "fertilizer", "formation_patch_box", "hemostatic_bandage",
-    "iced_americano_qi", "iron", "jade_incense", "mech_core", "mech_repair_kit",
-    "meridian_salve", "mod_accel_barrel", "mod_ext_mag", "mod_qi_tassel",
-    "mod_rune_scope", "mod_silencer", "mountain_charm", "orbital_lance", "peach_elixir",
-    "pill_foundation", "pill_nine_turn", "pill_qi", "pill_sanity", "power_cell",
-    "quantum_stew", "resonance_core", "rocket_module", "science", "scroll_fireball",
-    "scroll_heal_array", "scroll_lightning", "scroll_meteor", "scroll_star_domain",
-    "scroll_sword_rain", "seed_peach", "seed_quantumshroom", "seed_starflower",
-    "servo_motor", "shield_core", "ship_hull", "siege_cannon_crate", "siege_kit", "siege_ram_crate", "spirit_jerky",
-    "spirit_meal", "spirit_stone", "spirit_wine", "star_cake", "star_tea",
-    "steel_bearing", "tranq_dart", "veh_armor", "veh_cargo", "veh_chassis",
-    "veh_engine", "veh_turret", "vein_microchip", "void_crystal", "void_tonic",
-    "war_gear", "warp_engine",
+    "artisan_aged_wine", "artisan_caviar", "artisan_cheese", "artisan_cloth", "artisan_coffee", "artisan_dried_fruit",
+    "artisan_duck_mayo", "artisan_flower_honey", "artisan_fruit_wine", "artisan_goat_cheese", "artisan_green_tea", "artisan_jam",
+    "artisan_juice", "artisan_mayo", "artisan_pickles", "artisan_truffle_oil", "bandage", "battery",
+    "bio_dome", "bionic_dantian_cell", "bionic_em_shield", "bionic_exo_tendon", "bionic_nano_hemostat", "bionic_neural_overclock",
+    "bionic_night_eye", "bionic_portable_furnace", "bionic_stealth_dampener", "bone_splint", "boss_talisman", "chip",
+    "circuit_board", "copper", "copper_wire", "cyber_noodles", "dish_berry_cake", "dish_cheese_potato",
+    "dish_fried_egg", "dish_fruit_pie", "dish_ginger_tea", "dish_glazed_yam", "dish_lavish_feast", "dish_pumpkin_stew",
+    "dish_seafood_platter", "dish_steamed_fish", "dish_truffle_risotto", "dish_veggie_soup", "dragon_pill", "dried_lingzhi",
+    "fert_quality", "fert_retain", "fert_speed", "fertilizer", "formation_patch_box", "hemostatic_bandage",
+    "iced_americano_qi", "iron", "jade_incense", "mech_core", "mech_repair_kit", "meridian_salve",
+    "mod_accel_barrel", "mod_ext_mag", "mod_qi_tassel", "mod_rune_scope", "mod_silencer", "mountain_charm",
+    "orbital_lance", "peach_elixir", "pill_foundation", "pill_nine_turn", "pill_qi", "pill_sanity",
+    "power_cell", "quantum_stew", "resonance_core", "rocket_module", "science", "scroll_fireball",
+    "scroll_heal_array", "scroll_lightning", "scroll_meteor", "scroll_star_domain", "scroll_sword_rain", "seed_ancient_immortal_fruit",
+    "seed_peach", "seed_quantumshroom", "seed_starflower", "servo_motor", "shield_core", "ship_hull",
+    "siege_cannon_crate", "siege_kit", "siege_ram_crate", "spirit_jerky", "spirit_meal", "spirit_stone",
+    "spirit_wine", "star_cake", "star_tea", "steel_bearing", "tranq_dart", "veh_armor",
+    "veh_cargo", "veh_chassis", "veh_engine", "veh_turret", "vein_microchip", "void_crystal",
+    "void_tonic", "war_gear", "warp_engine",
 ))
 _FARM_ECO_ORDERS = {
     "cook": {"title": "食堂·鲜灵稻", "itemId": "rice", "quantity": 4, "payout": 120, "recipeId": None, "minQuality": "normal"},
@@ -1518,6 +1569,16 @@ def _is_valid_farm_plot(p) -> bool:
     sq = p.get("soilQuality")
     if not isinstance(sq, str) or sq not in _VALID_FARM_GRADES:
         return False
+    if "fertType" in p and (not isinstance(p["fertType"], str) or p["fertType"] not in _VALID_FARM_FERT_TYPES):
+        return False
+    if "fertilized" in p:
+        expected_fert = "fertType" in p
+        if not isinstance(p["fertilized"], bool) or p["fertilized"] != expected_fert:
+            return False
+    if "indoors" in p and not isinstance(p["indoors"], bool):
+        return False
+    if "allSeason" in p and not isinstance(p["allSeason"], bool):
+        return False
     if "plotRemainder" in p and (not _is_strict_nonneg_num(p["plotRemainder"]) or p["plotRemainder"] >= _FARM_STEP):
         return False
     if "overheadMountain" in p and not isinstance(p["overheadMountain"], bool):
@@ -1546,6 +1607,9 @@ def _is_valid_farm_plot(p) -> bool:
     growth = c.get("growth")
     if not _is_strict_nonneg_num(growth) or growth > expected_max:
         return False
+    if "regrowing" in c:
+        if c["regrowing"] is not True or cid not in _FARM_REGROW_CROPS or not (growth < expected_max):
+            return False
     excess_wet = c.get("excessWet")
     if not _is_strict_nonneg_num(excess_wet) or not _is_strict_nonneg_num(c.get("dryStress")):
         return False
@@ -1562,7 +1626,7 @@ def _is_valid_farm_plot(p) -> bool:
 
 
 def _is_valid_farming_section(farm) -> bool:
-    """v3.4.0 Schema v5 深层校验 farming 灵泉耕作段（与 js/farming.js validateFarmState 100% 对齐）"""
+    """v3.7.0 Schema v5 深层校验 farming 灵泉耕作段（与 js/farming.js validateFarmState 100% 对齐）"""
     if farm is None:
         return True
     if not isinstance(farm, dict) or not _is_safe_json_subtree(farm):
@@ -1576,6 +1640,8 @@ def _is_valid_farming_section(farm) -> bool:
     if not _is_strict_nonneg_num(acc) or acc >= _FARM_STEP:
         return False
     if not _is_strict_nonneg_int(farm.get("ticks")):
+        return False
+    if "sprinklerElapsed" in farm and (not _is_strict_nonneg_num(farm["sprinklerElapsed"]) or farm["sprinklerElapsed"] >= _FARM_SPRINKLER_INTERVAL_SEC):
         return False
     if not isinstance(farm.get("tutorialPlanted"), bool):
         return False
@@ -2711,7 +2777,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.6.2",
+                "version": "3.7.0",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "vendorJsCount": len(VENDOR_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,

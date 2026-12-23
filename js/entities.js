@@ -32,6 +32,7 @@ import * as ScavengeMod from './scavengeMod.js';
 import * as EnemyAI from './enemyAI.js';
 import * as RealmPowers from './realmPowers.js';
 import * as Farming from './farming.js';
+import * as ArtisanMachines from './artisanMachines.js';
 import { consumeLedgerStock } from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
@@ -2681,6 +2682,7 @@ export function getPlayerStats(game) {
   const comboMods = getComboStreakModifiers(game);
   const blessingMods = getSafeExpeditionBlessingMods(game);
   const fusionMods = SandboxFusion.getFusionStatModifiers(game);
+  const pastoralMods = ArtisanMachines.getActivePastoralBuffModifiers(game);
   if ((weapon.type === 'melee' || weapon.type === 'magic') && ownsSettlement(game, 'xuantian')) dmg *= 1.20;
   if ((weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) && ownsSettlement(game, 'chiyan')) dmg *= 1.25;
   if (weapon.type === 'melee' || weapon.type === 'magic') {
@@ -2712,7 +2714,7 @@ export function getPlayerStats(game) {
   if (armyBonus.hpMult > 1) maxHp = Math.round(maxHp * armyBonus.hpMult);
   if (ngMods?.active && ngMods.hpMult && ngMods.hpMult !== 1) maxHp = Math.max(40, Math.round(maxHp * ngMods.hpMult));
   const maxQi = realm.maxQi;
-  let def = Math.round(armor.def * affixState.armorMult) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0);
+  let def = Math.round(armor.def * affixState.armorMult) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0) + (pastoralMods.defBonus || 0);
   if (hasSectElder(game, 'war_elder')) def = Math.round(def * 1.2);
   if (anatomyMods.defMult !== 1) def = Math.max(0, Math.round(def * anatomyMods.defMult));
   if (fusionMods.defMult !== 1) def = Math.max(0, Math.round(def * fusionMods.defMult));
@@ -2742,6 +2744,7 @@ export function getPlayerStats(game) {
   // v3.2.0 连斩狂热移速 (+10%~22%) & 肉鸽赐福【狂风疾步】移速加成
   if (comboMods.speedMult > 1) speed *= comboMods.speedMult;
   if (blessingMods.speedMult > 1) speed *= blessingMods.speedMult;
+  if (pastoralMods.speedMult && pastoralMods.speedMult !== 1) speed *= pastoralMods.speedMult;
   // v3.3.0 金丹大道 (realm >= 4) 御剑凌波主动滑翔提速 +42%
   const swordFlightActive = !!(p.swordFlight && !p.downed && !p.mountId && RealmPowers.getPlayerRealmIdx(game) >= 4);
   if (swordFlightActive) {
@@ -2767,7 +2770,7 @@ export function getPlayerStats(game) {
     realm, weapon, armor, relic, mount, mountSp,
     dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying, swordFlight: swordFlightActive,
     critChance, critMult, atkSpeedMult, affixState, oathBuff, ngMods, mwBonus, tradMods,
-    anatomyMods, weaponModStats, comboMods, blessingMods, fusionMods,
+    anatomyMods, weaponModStats, comboMods, blessingMods, fusionMods, pastoralMods,
   };
 }
 
@@ -7371,23 +7374,54 @@ export function updateTelegraphs(game, dt) {
 // 高上头技巧垂钓小游戏引擎 (startFishingMinigame / updateFishingMinigame / setFishingHolding)
 // 坐标系：0 = 底部，1 = 顶部；按住左键/空格绿玉浮标槽顺滑上浮，松开重力下落！
 // =========================================================================
+function lookupSeasonalFishDifficulty(seasonIdx, fishId) {
+  const sId = SEASONS[seasonIdx]?.id || 'spring';
+  const pools = [CFG.SEASONAL_FISH_POOL?.[sId], CFG.SEASONAL_FISH_POOL?.crab_pot];
+  for (const pool of pools) {
+    if (!Array.isArray(pool)) continue;
+    const hit = pool.find(row => row?.id === fishId);
+    if (hit) return Number(hit.difficulty) || 1;
+  }
+  return 1;
+}
+
 export function startFishingMinigame(game) {
   if (!game) return null;
   const hasLucky = Array.isArray(game.disciples) && game.disciples.some(
     d => d.hp > 0 && Array.isArray(d.traits) && d.traits.some(t => (typeof t === 'string' ? t : t?.id) === 'lucky_seeker')
   );
-  const luckBonus = (game.festivalActive ? 0.12 : 0) + (hasLucky ? 0.08 : 0) + ((game.player?.realm || 0) * 0.02);
+  const pastoralMods = ArtisanMachines.getActivePastoralBuffModifiers(game);
+  const fishBonus = Math.max(0, Number(pastoralMods?.fishBonus) || 0);
+  const luckBonus = (game.festivalActive ? 0.12 : 0) + (hasLucky ? 0.08 : 0) + ((game.player?.realm || 0) * 0.02) + fishBonus * 0.25;
   const roll = Math.random();
   let catchSpec;
-  if (roll < 0.08 + luckBonus * 0.5 && CFG.ITEMS?.void_pearl) {
-    catchSpec = { fishId: 'void_pearl', fishName: '沧海灵珠', rarity: 'epic', diff: 0.78, barH: 0.22 };
-  } else if (roll < 0.24 + luckBonus && CFG.ITEMS?.dragon_koi) {
-    catchSpec = { fishId: 'dragon_koi', fishName: '锦鲤灵龙', rarity: 'rare', diff: 0.62, barH: 0.24 };
-  } else if (roll < 0.56) {
-    catchSpec = { fishId: 'fish', fishName: '碧玉灵鲫', rarity: 'uncommon', diff: 0.42, barH: 0.26, bonusCount: 2 };
+  if (roll < 0.05 + luckBonus * 0.25 && CFG.ITEMS?.void_pearl) {
+    catchSpec = { fishId: 'void_pearl', fishName: CFG.ITEMS.void_pearl.name || '沧海灵珠', rarity: 'epic', diff: 0.76, barH: 0.22 };
   } else {
-    catchSpec = { fishId: 'fish', fishName: '灵泉锦鲤', rarity: 'common', diff: 0.26, barH: 0.28, bonusCount: 1 };
+    const seasonalFishId = ArtisanMachines.rollSeasonalFish(game.seasonIdx ?? 0, game.weather, game.timeOfDay);
+    if (seasonalFishId && Object.hasOwn(CFG.ITEMS || {}, seasonalFishId)) {
+      const diffLv = lookupSeasonalFishDifficulty(game.seasonIdx ?? 0, seasonalFishId);
+      const rarity = diffLv >= 5 ? 'epic' : (diffLv >= 4 ? 'rare' : (diffLv >= 2 ? 'uncommon' : 'common'));
+      const diff = diffLv >= 5 ? 0.74 : (diffLv === 4 ? 0.58 : (diffLv === 3 ? 0.45 : (diffLv === 2 ? 0.34 : 0.25)));
+      const barH = diffLv >= 5 ? 0.23 : (diffLv === 4 ? 0.25 : (diffLv === 3 ? 0.27 : (diffLv === 2 ? 0.28 : 0.30)));
+      catchSpec = {
+        fishId: seasonalFishId,
+        fishName: CFG.ITEMS[seasonalFishId].name || seasonalFishId,
+        rarity,
+        diff,
+        barH,
+        bonusCount: 1,
+      };
+    } else if (roll < 0.24 + luckBonus && CFG.ITEMS?.dragon_koi) {
+      catchSpec = { fishId: 'dragon_koi', fishName: '锦鲤灵龙', rarity: 'rare', diff: 0.62, barH: 0.24 };
+    } else if (roll < 0.56) {
+      catchSpec = { fishId: 'fish', fishName: '碧玉灵鲫', rarity: 'uncommon', diff: 0.42, barH: 0.26, bonusCount: 2 };
+    } else {
+      catchSpec = { fishId: 'fish', fishName: '灵泉锦鲤', rarity: 'common', diff: 0.26, barH: 0.28, bonusCount: 1 };
+    }
   }
+
+  const effectiveBarH = Math.min(0.46, catchSpec.barH + fishBonus * 0.22);
 
   game.fishingMini = {
     active: true,
@@ -7396,8 +7430,8 @@ export function startFishingMinigame(game) {
     fishVel: 0,
     fishTarget: 0.55,
     fishMoveCd: 0.7,
-    barY: 0.37,
-    barH: catchSpec.barH,
+    barY: Math.max(0.05, 0.5 - effectiveBarH * 0.5),
+    barH: effectiveBarH,
     barVel: 0,
     progress: 0.25,
     perfect: true,
@@ -7408,6 +7442,7 @@ export function startFishingMinigame(game) {
     fishId: catchSpec.fishId,
     fishName: catchSpec.fishName,
     bonusCount: catchSpec.bonusCount || 1,
+    fishBonus,
   };
   game.audio?.play?.('fish_bite');
   game.spawnFloat?.(game.player.x, game.player.y - 26, `咬钩！【${catchSpec.fishName}】`, '#38bdf8');
@@ -7455,11 +7490,12 @@ export function updateFishingMinigame(game, dt) {
   fm.fishVel *= Math.pow(0.18, dt);
   fm.fishY = Math.max(0.05, Math.min(0.95, fm.fishY + fm.fishVel * dt));
 
-  // 3. 捕获进度条与【完美垂钓】判定
+  // 3. 捕获进度条与【完美垂钓】判定（仙膳垂钓增益加速收竿）
+  const fishBonus = Math.max(0, Number(fm.fishBonus ?? ArtisanMachines.getActivePastoralBuffModifiers(game)?.fishBonus) || 0);
   const inZone = fm.fishY >= fm.barY - 0.035 && fm.fishY <= fm.barY + fm.barH + 0.035;
   fm.inZone = inZone;
   if (inZone) {
-    fm.progress = Math.min(1, fm.progress + dt * 0.27);
+    fm.progress = Math.min(1, fm.progress + dt * 0.27 * (1 + fishBonus * 0.6));
   } else {
     if (fm.graceTimer <= 0) {
       fm.perfect = false;
@@ -7471,14 +7507,31 @@ export function updateFishingMinigame(game, dt) {
     fm.active = false;
     const baseQty = fm.bonusCount || 1;
     const qty = fm.perfect ? baseQty * 2 : baseQty;
-    const giveId = CFG.ITEMS?.[fm.fishId] ? fm.fishId : 'fish';
+    let resolvedId = fm.fishId;
+    if (!resolvedId || resolvedId === 'fish' || !Object.hasOwn(CFG.ITEMS || {}, resolvedId)) {
+      const rolledSeasonal = ArtisanMachines.rollSeasonalFish(game.seasonIdx ?? 0, game.weather, game.timeOfDay);
+      if (rolledSeasonal && Object.hasOwn(CFG.ITEMS || {}, rolledSeasonal)) {
+        resolvedId = rolledSeasonal;
+      }
+    }
+    const giveId = Object.hasOwn(CFG.ITEMS || {}, resolvedId) ? resolvedId : 'fish';
+    const fishDisplayName = CFG.ITEMS?.[giveId]?.name || fm.fishName || '灵鱼';
     game.addItem?.(giveId, qty);
     if (!game.stats || typeof game.stats !== 'object') game.stats = {};
     game.stats.fishCaught = (game.stats.fishCaught || 0) + qty;
+    (game.stats.pastoralDiscovered ??= {})[giveId] = true;
     const cultGain = Math.round((fm.perfect ? 26 : 12) * (game.festivalActive ? 1.5 : 1.0));
     if (game.player) game.player.cult += cultGain;
 
     let extraTxt = '';
+    let gotRoe = false;
+    const roeChance = Math.min(0.85, (fm.perfect ? 0.45 : 0.24) + (fm.rarity === 'epic' ? 0.25 : fm.rarity === 'rare' ? 0.14 : 0) + fishBonus * 0.25);
+    if (Object.hasOwn(CFG.ITEMS || {}, 'fish_roe') && Math.random() < roeChance) {
+      game.addItem?.('fish_roe', 1);
+      game.stats.pastoralDiscovered.fish_roe = true;
+      gotRoe = true;
+      extraTxt += ' · 附获【灵鱼珍籽】×1';
+    }
     if (fm.perfect) {
       game.audio?.play?.('fish_perfect');
       if (Math.random() < 0.40) {
@@ -7486,25 +7539,26 @@ export function updateFishingMinigame(game, dt) {
           ? (CFG.ITEMS?.dragon_koi ? 'dragon_koi' : 'spirit_stone')
           : (CFG.ITEMS?.void_pearl ? 'void_pearl' : 'spirit_stone');
         game.addItem?.(bonusId, 1);
-        extraTxt = ` · 额外爆出【${CFG.ITEMS?.[bonusId]?.name || bonusId}】×1`;
+        game.stats.pastoralDiscovered[bonusId] = true;
+        extraTxt += ` · 额外爆出【${CFG.ITEMS?.[bonusId]?.name || bonusId}】×1`;
       }
       game.spawnParticles?.(game.player.x, game.player.y - 12, '#fde047', 16, { gravity: 150, vyBias: -100 });
-      game.spawnFloat?.(game.player.x, game.player.y - 30, `完美垂钓！+${qty} ${fm.fishName}`, '#fde047');
-      game.toast?.(`✨ 完美垂钓！双倍斩获【${fm.fishName}】×${qty}（+${cultGain}修为${extraTxt}）！`, 'good');
+      game.spawnFloat?.(game.player.x, game.player.y - 30, `完美垂钓！+${qty} ${fishDisplayName}`, '#fde047');
+      game.toast?.(`完美垂钓！双倍斩获【${fishDisplayName}】×${qty}（+${cultGain}修为${extraTxt}）！`, 'good');
     } else {
       game.audio?.play?.('harvest');
       game.spawnParticles?.(game.player.x, game.player.y - 10, '#38bdf8', 10);
-      game.spawnFloat?.(game.player.x, game.player.y - 26, `+${qty} ${fm.fishName}`, '#38f9d7');
-      game.toast?.(`🎣 钓获【${fm.fishName}】×${qty}（+${cultGain}修为）！`, 'good');
+      game.spawnFloat?.(game.player.x, game.player.y - 26, `+${qty} ${fishDisplayName}`, '#38f9d7');
+      game.toast?.(`钓获【${fishDisplayName}】×${qty}（+${cultGain}修为${extraTxt}）！`, 'good');
     }
-    return { done: true, won: true, perfect: fm.perfect, fishId: giveId, fishName: fm.fishName, qty };
+    return { done: true, won: true, perfect: fm.perfect, fishId: giveId, fishName: fishDisplayName, qty, gotRoe };
   }
 
   if (fm.progress <= 0) {
     fm.active = false;
     game.audio?.play?.('hurt');
     game.spawnFloat?.(game.player.x, game.player.y - 24, '灵鱼脱钩了...', '#94a3b8');
-    game.toast?.(`🐟 【${fm.fishName}】挣脱游走了，按住左键/空格稳住浮标再试一次！`, 'warn');
+    game.toast?.(`【${fm.fishName}】挣脱游走了，按住左键/空格稳住浮标再试一次！`, 'warn');
     return { done: true, won: false, fishName: fm.fishName };
   }
 
@@ -10088,6 +10142,32 @@ export const MOUNTAIN_ROCK_DROPS = Object.freeze({
   crystal_seam: { primary: 'spirit_stone', primaryQty: 3, secondary: 'stone',        secondaryQty: 2, chipCol: '#38f9d7', sparkCol: '#c084fc', sfx: 'mine_crystal', hitstop: 0.028, shake: 2.6, breakShake: 5.8, disturb: 6, label: '灵晶岩脉' },
 });
 
+// v3.7.0 采矿晶簇掉落判定（按地层、生态与季节区分地脉/寒冰/熔岩/万象四类晶簇）
+function rollMiningGeodeDrop(game, tile, rockOrVeinType, rng = Math.random) {
+  if (!game || !tile) return null;
+  const isDeepOrCrystal = game.activeLayer === 'cavern'
+    || rockOrVeinType === 'crystal_seam'
+    || rockOrVeinType === 'spirit_crystal'
+    || rockOrVeinType === 'crystal_vein'
+    || rockOrVeinType === 'spirit_ore'
+    || tile.biome === 'cursed'
+    || tile.biome === 'volcano';
+  const isCold = tile.biome === 'tundra'
+    || tile.ground === 'snow'
+    || SEASONS[game.seasonIdx]?.id === 'winter';
+  const baseChance = isDeepOrCrystal ? 0.22 : (rockOrVeinType === 'stone' ? 0.10 : 0.16);
+  if (rng() >= baseChance) return null;
+  let geodeId;
+  if (isDeepOrCrystal) {
+    geodeId = rng() < 0.25 ? 'geode_omni' : 'geode_magma';
+  } else if (isCold) {
+    geodeId = rng() < 0.12 ? 'geode_omni' : 'geode_frozen';
+  } else {
+    geodeId = rng() < 0.08 ? 'geode_omni' : 'geode_earth';
+  }
+  return Object.hasOwn(CFG.ITEMS || {}, geodeId) ? geodeId : null;
+}
+
 // 开凿自然山体岩块（v2.9/v3.2.2 物理凿山手感：7 岩质含 coal_seam 灵炭矿脉专属碎屑/火星/顿帧/微震/磁吸爆装 + 流域生态联动 + 山腹暗泉发现！）
 export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = null) {
   if (!game || !tile) return false;
@@ -10107,13 +10187,15 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
     : null;
   const dropSpec = cfgSpec ? { ...MOUNTAIN_ROCK_DROPS[rType], ...cfgSpec } : MOUNTAIN_ROCK_DROPS[rType];
   const tradMods = Traditions.getTraditionModifiers(game);
+  const pastoralMineMult = 1 + Math.max(0, Number(ArtisanMachines.getActivePastoralBuffModifiers(game)?.mineBonus) || 0);
 
   let effDmg = Math.max(10, Number(dmg) || 28);
   if (byPlayer) {
     rock.markedForMine = true;
     const toolBoost = (game.hasTech?.('metallurgy') ? 1.25 : 1.0)
       * (1 + Math.min(0.6, (game.player?.realm || 0) * 0.1))
-      * SandboxFusion.getToolPowerMultiplier(game, 'tool_pick');
+      * SandboxFusion.getToolPowerMultiplier(game, 'tool_pick')
+      * pastoralMineMult;
     effDmg = Math.round(effDmg * toolBoost);
   }
   if (tradMods.rockMineSpeedMult > 1) {
@@ -10180,6 +10262,13 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
       game.addItem?.(dropSpec.secondary, secQty);
       rockBurst.push([dropSpec.secondary, secQty]);
       floatParts.push(`+${secQty} ${CFG.ITEMS[dropSpec.secondary]?.name || dropSpec.secondary}`);
+    }
+    // v3.7.0 开凿山岩概率掉落对应生态/地层灵矿晶簇
+    const geodeDrop = rollMiningGeodeDrop(game, tile, rType);
+    if (geodeDrop) {
+      game.addItem?.(geodeDrop, 1);
+      rockBurst.push([geodeDrop, 1]);
+      floatParts.push(`+1 ${CFG.ITEMS[geodeDrop]?.name || geodeDrop}`);
     }
     if (byPlayer && rockBurst.length > 0) {
       spawnLootBurst(game, wx, wy, rockBurst, { visualOnly: true });
@@ -10300,8 +10389,11 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
 
   const isTree = FELLABLE_TREE_TYPES.has(t) || !!res.forage;
   const isFellableTree = FELLABLE_TREE_TYPES.has(t);
+  const pastoralMineMult = !isTree
+    ? (1 + Math.max(0, Number(ArtisanMachines.getActivePastoralBuffModifiers(game)?.mineBonus) || 0))
+    : 1;
   const effResDmg = byPlayer
-    ? Math.max(10, Math.round((Number(dmg) || 22) * SandboxFusion.getToolPowerMultiplier(game, isTree ? 'tool_axe' : 'tool_pick')))
+    ? Math.max(10, Math.round((Number(dmg) || 22) * SandboxFusion.getToolPowerMultiplier(game, isTree ? 'tool_axe' : 'tool_pick') * pastoralMineMult))
     : dmg;
   const maxResHp = Math.max(1, Number(res.maxHp) || (isTree ? 50 : 60));
   const isFinalHit = (res.hp - effResDmg) <= 0;
@@ -10376,24 +10468,32 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
     if (t === 'berry_bush') {
       game.addItem('rice', 2);
       if (Math.random() < 0.65) game.addItem('seed_rice', 1);
+      const sfId = Math.random() < 0.72 ? ArtisanMachines.rollSeasonalForage(game.seasonIdx ?? 0) : null;
+      const sfValid = sfId && Object.hasOwn(CFG.ITEMS || {}, sfId);
+      if (sfValid) game.addItem(sfId, 1);
       if (byPlayer) {
         const hBoost = hasDaoSkillFlag(game.player, 'herb_master') ? 11 : 8;
         game.player.hunger = Math.min(100, game.player.hunger + hBoost);
-        game.spawnFloat(wx, wy, '+2 灵果稻 (+饱食)', '#ff6b6b');
+        const sfTxt = sfValid ? ` · +1 ${CFG.ITEMS[sfId].name}` : '';
+        game.spawnFloat(wx, wy, `+2 灵果稻${sfTxt}`, '#ff6b6b');
       }
       tile.resource = null;
     } else if (t === 'wild_herb') {
+      const sfId = Math.random() < 0.72 ? ArtisanMachines.rollSeasonalForage(game.seasonIdx ?? 0) : null;
+      const sfValid = sfId && Object.hasOwn(CFG.ITEMS || {}, sfId);
+      if (sfValid) game.addItem(sfId, 1);
+      const sfTxt = sfValid ? ` · +1 ${CFG.ITEMS[sfId].name}` : '';
       if (tile.biome === 'tundra') {
         game.addItem('icelotus', 1);
         if (Math.random() < 0.5) game.addItem('seed_icelotus', 1);
-        if (byPlayer) game.spawnFloat(wx, wy, '+1 野生寒冰莲', '#7ad7f0');
+        if (byPlayer) game.spawnFloat(wx, wy, `+1 野生寒冰莲${sfTxt}`, '#7ad7f0');
       } else {
         game.addItem('lingzhi', 1);
         if (Math.random() < 0.6) game.addItem('seed_lingzhi', 1);
         if (byPlayer) {
           const cBoost = Math.round(8 * (hasDaoSkillFlag(game.player, 'unity_heaven') ? 1.4 : 1.0) * (hasDaoSkillFlag(game.player, 'herb_master') ? 1.35 : 1.0));
           game.player.cult += cBoost;
-          game.spawnFloat(wx, wy, '+1 九叶灵芝 (+修为)', '#69db7c');
+          game.spawnFloat(wx, wy, `+1 九叶灵芝${sfTxt}`, '#69db7c');
         }
       }
       tile.resource = null;
@@ -10401,29 +10501,50 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       const rareShroom = (game.era || 0) >= 2 && Math.random() < 0.35 && CFG.ITEMS?.quantum_shroom;
       game.addItem(rareShroom ? 'quantum_shroom' : 'lingzhi', 1);
       if (Math.random() < 0.45) game.addItem(rareShroom ? 'seed_quantumshroom' : 'seed_lingzhi', 1);
+      const sfId = Math.random() < 0.72 ? ArtisanMachines.rollSeasonalForage(game.seasonIdx ?? 0) : null;
+      const sfValid = sfId && Object.hasOwn(CFG.ITEMS || {}, sfId);
+      if (sfValid) game.addItem(sfId, 1);
       if (byPlayer) {
         const cBoost = Math.round(8 * (hasDaoSkillFlag(game.player, 'unity_heaven') ? 1.4 : 1.0));
         game.player.cult += cBoost;
         game.player.qi = Math.min(game.player.maxQi, game.player.qi + 12);
-        game.spawnFloat(wx, wy, rareShroom ? '+1 雨后量子灵菌' : '+1 雨后灵菇 (+灵气)', '#c084fc');
+        const sfTxt = sfValid ? ` · +1 ${CFG.ITEMS[sfId].name}` : '';
+        game.spawnFloat(wx, wy, `${rareShroom ? '+1 雨后量子灵菌' : '+1 雨后灵菇'}${sfTxt}`, '#c084fc');
       }
       tile.resource = null;
     } else if (FELLABLE_TREE_TYPES.has(t)) {
       const woodQty = (t === 'pine' || t === 'oak' || t === 'spirit_tree') ? 5 : 4;
       game.addItem('wood', woodQty);
+      const tapId = CFG.SEASONAL_FORAGE_POOL?.tree_tap?.[t]?.id;
+      const gotTap = tapId && Object.hasOwn(CFG.ITEMS || {}, tapId) && Math.random() < 0.24;
+      if (gotTap) game.addItem(tapId, 1);
       if (byPlayer) {
-        if (sweep) sweep.add('wood', woodQty);
-        else game.spawnFloat(wx, wy, `+${woodQty} 灵木`, '#d4a373');
-        spawnLootBurst(game, wx, wy, [['wood', woodQty]], { visualOnly: true });
+        if (sweep) {
+          sweep.add('wood', woodQty);
+          if (gotTap) sweep.add(tapId, 1);
+        } else {
+          const tapTxt = gotTap ? ` · +1 ${CFG.ITEMS[tapId].name}` : '';
+          game.spawnFloat(wx, wy, `+${woodQty} 灵木${tapTxt}`, '#d4a373');
+        }
+        const treeLoot = gotTap ? [['wood', woodQty], [tapId, 1]] : [['wood', woodQty]];
+        spawnLootBurst(game, wx, wy, treeLoot, { visualOnly: true });
         SandboxFusion.onToolActionSuccess(game, 'tool_axe', 'wood', wx, wy);
       }
       tile.resource = null;
     } else if (t === 'stone') {
       game.addItem('stone', 4);
+      const geodeDrop = rollMiningGeodeDrop(game, tile, 'stone');
+      if (geodeDrop) game.addItem(geodeDrop, 1);
       if (byPlayer) {
-        if (sweep) sweep.add('stone', 4);
-        else game.spawnFloat(wx, wy, '+4 青石', '#cbd5e1');
-        spawnLootBurst(game, wx, wy, [['stone', 4]], { visualOnly: true });
+        if (sweep) {
+          sweep.add('stone', 4);
+          if (geodeDrop) sweep.add(geodeDrop, 1);
+        } else {
+          const gTxt = geodeDrop ? ` · +1 ${CFG.ITEMS[geodeDrop].name}` : '';
+          game.spawnFloat(wx, wy, `+4 青石${gTxt}`, geodeDrop ? '#c084fc' : '#cbd5e1');
+        }
+        const stoneLoot = geodeDrop ? [['stone', 4], [geodeDrop, 1]] : [['stone', 4]];
+        spawnLootBurst(game, wx, wy, stoneLoot, { visualOnly: true });
       }
       tile.resource = null;
     } else if (preVeinOutput) {
@@ -10438,11 +10559,19 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       }
       const depleted = nextReserves <= 0 || (!res.vein && res.reserves === undefined);
       game.addItem(preVeinOutput, yieldAmt);
+      const geodeDrop = rollMiningGeodeDrop(game, tile, t);
+      if (geodeDrop) game.addItem(geodeDrop, 1);
       if (byPlayer) {
         const outLabel = CFG.ITEMS?.[preVeinOutput]?.name || '矿石';
-        if (sweep) sweep.add(preVeinOutput, yieldAmt);
-        else game.spawnFloat(wx, wy, `+${yieldAmt} ${outLabel}`, '#38f9d7');
-        spawnLootBurst(game, wx, wy, [[preVeinOutput, yieldAmt]], { visualOnly: true });
+        if (sweep) {
+          sweep.add(preVeinOutput, yieldAmt);
+          if (geodeDrop) sweep.add(geodeDrop, 1);
+        } else {
+          const gTxt = geodeDrop ? ` · +1 ${CFG.ITEMS[geodeDrop].name}` : '';
+          game.spawnFloat(wx, wy, `+${yieldAmt} ${outLabel}${gTxt}`, geodeDrop ? '#c084fc' : '#38f9d7');
+        }
+        const veinLoot = geodeDrop ? [[preVeinOutput, yieldAmt], [geodeDrop, 1]] : [[preVeinOutput, yieldAmt]];
+        spawnLootBurst(game, wx, wy, veinLoot, { visualOnly: true });
       }
       if (depleted) {
         tile.resource = null;

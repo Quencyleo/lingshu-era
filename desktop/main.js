@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.5.0
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.7.0
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 51 个前端 ES Module、2 份样式表（css/style.css + css/colony_hud.css）与本地离线 PixiJS v8 WebGL2 运行时（js/vendor/pixi.min.mjs），无需 Python 运行时。
+ * - 100% 兼容全部 55 个前端 ES Module、2 份样式表（css/style.css + css/colony_hud.css）与本地离线 PixiJS v8 WebGL2 运行时（js/vendor/pixi.min.mjs），无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
  * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 52;
+const CORE_JS_MODULE_COUNT = 55;
 const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
@@ -331,69 +331,122 @@ const VALID_RIFT_BLESSINGS = new Set([
 ]);
 const CELL_KEY_RE = /^(\d+),(\d+)$/;
 
-// v3.4.0 Schema v5：farming / farmEconomy / colony 三端同源白名单常量
+// v3.7.0 Schema v5：farming / farmEconomy / colony 三端同源白名单常量（32 作物 / 253 非货币物品 / 117 配方产出）
 const FARM_STEP = 0.5;
 const FARM_WET_THRESHOLD = 0.45;
 const FARM_LINGZHI_ESTABLISH = 12;
+const FARM_SPRINKLER_INTERVAL_SEC = 6;
 const VALID_FARM_GRADES = new Set(['normal', 'silver', 'gold']);
+const VALID_FARM_FERT_TYPES = new Set(['basic', 'speed', 'quality', 'retain']);
 const FARM_CROP_GROW_TIME = Object.freeze({
-  rice: 24,
-  lingzhi: 24,
-  cyberwheat: 42,
-  icelotus: 52,
+  ancient_immortal_fruit: 96,
+  autumn_bokchoy: 26,
   bloodginseng: 64,
+  cauliflower_jade: 56,
+  crimson_tomato: 42,
+  cyberwheat: 42,
+  flame_pepper: 36,
+  frost_cranberry: 46,
+  frost_plum: 48,
+  golden_corn: 52,
+  green_bean: 38,
+  honey_yam: 44,
+  icelotus: 52,
+  jade_garlic: 28,
+  jade_pumpkin: 60,
+  lingzhi: 24,
   peach_fruit: 68,
-  star_flower: 74,
+  purple_eggplant: 36,
   quantum_shroom: 62,
+  rice: 24,
+  spirit_tea_leaf: 46,
+  spring_berry: 44,
+  spring_potato: 34,
+  star_blueberry: 50,
+  star_flower: 74,
+  sun_flower: 40,
+  sun_melon: 58,
+  sweet_gem_berry: 92,
+  turnip_jade: 26,
+  violet_grape: 44,
+  void_starfruit: 78,
+  winter_root: 36,
 });
+const FARM_REGROW_CROPS = new Set([
+  'ancient_immortal_fruit', 'crimson_tomato', 'flame_pepper', 'frost_cranberry',
+  'frost_plum', 'golden_corn', 'green_bean', 'purple_eggplant',
+  'spirit_tea_leaf', 'spring_berry', 'star_blueberry', 'violet_grape',
+]);
 const FARM_OBJECT_PROTO_KEYS = new Set(Object.getOwnPropertyNames(Object.prototype));
 const FARM_ECO_PREMIUM = Object.freeze({ normal: 100, silver: 135, gold: 175 });
 const VALID_FARM_ECO_SOURCES = new Set(['farm', 'crafted', 'market', 'legacy']);
 const VALID_FARM_ECO_OFFER_STATUSES = new Set(['open', 'accepted', 'declined', 'expired', 'settled']);
 const VALID_NON_CURRENCY_ITEMS = new Set([
-  'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'army_armor', 'army_rifle',
+  'alloy_plate', 'ammo', 'ancient_immortal_fruit', 'antibiotic', 'antiseptic_elixir', 'army_armor',
+  'army_rifle', 'artisan_aged_wine', 'artisan_caviar', 'artisan_cheese', 'artisan_cloth', 'artisan_coffee',
+  'artisan_dried_fruit', 'artisan_duck_mayo', 'artisan_flower_honey', 'artisan_fruit_wine', 'artisan_goat_cheese', 'artisan_green_tea',
+  'artisan_jam', 'artisan_juice', 'artisan_mayo', 'artisan_pickles', 'artisan_truffle_oil', 'autumn_bokchoy',
   'bandage', 'battery', 'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon',
-  'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye',
-  'bionic_portable_furnace', 'bionic_stealth_dampener', 'bloodginseng', 'bone_splint',
-  'boss_talisman', 'chip', 'circuit_board', 'coal', 'copper', 'copper_ore',
-  'copper_wire', 'cyber_noodles', 'cyberwheat', 'dragon_koi', 'dragon_pill',
-  'dragon_scale', 'dried_lingzhi', 'fertilizer', 'festival_cake', 'fish',
-  'formation_patch_box', 'guardian_essence', 'hemostatic_bandage', 'iced_americano_qi',
-  'icelotus', 'iron', 'iron_ore', 'jade_incense', 'lingzhi', 'meat', 'mech_core',
-  'mech_repair_kit', 'meridian_salve', 'mod_accel_barrel', 'mod_ext_mag',
-  'mod_qi_tassel', 'mod_rune_scope', 'mod_silencer', 'mountain_charm', 'orbital_lance',
-  'peach_elixir', 'peach_fruit', 'pill_foundation', 'pill_nine_turn', 'pill_qi',
-  'pill_sanity', 'power_cell', 'quantum_shroom', 'quantum_stew', 'ration',
-  'realm_core', 'resonance_core', 'rice', 'rocket_module', 'scrap', 'scroll_fireball',
-  'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain',
-  'scroll_sword_rain', 'seed_bloodginseng', 'seed_cyberwheat', 'seed_icelotus',
-  'seed_lingzhi', 'seed_peach', 'seed_quantumshroom', 'seed_rice', 'seed_starflower',
+  'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye', 'bionic_portable_furnace', 'bionic_stealth_dampener', 'bloodginseng',
+  'bone_splint', 'boss_talisman', 'cauliflower_jade', 'chip', 'cicada_shell', 'circuit_board',
+  'coal', 'copper', 'copper_ore', 'copper_wire', 'crimson_tomato', 'crystal_winter_berry',
+  'cyber_noodles', 'cyberwheat', 'dish_berry_cake', 'dish_cheese_potato', 'dish_fried_egg', 'dish_fruit_pie',
+  'dish_ginger_tea', 'dish_glazed_yam', 'dish_lavish_feast', 'dish_pumpkin_stew', 'dish_seafood_platter', 'dish_steamed_fish',
+  'dish_truffle_risotto', 'dish_veggie_soup', 'dragon_koi', 'dragon_pill', 'dragon_scale', 'dried_lingzhi',
+  'duck_egg', 'duck_feather', 'fert_quality', 'fert_retain', 'fert_speed', 'fertilizer',
+  'festival_cake', 'fish', 'fish_bass', 'fish_carp', 'fish_catfish', 'fish_clam',
+  'fish_crab', 'fish_crucian', 'fish_eel', 'fish_legend_dragon', 'fish_lobster', 'fish_puffer',
+  'fish_roe', 'fish_salmon', 'fish_sea_cucumber', 'fish_shrimp', 'fish_sturgeon', 'fish_swordfish',
+  'fish_tuna', 'flame_pepper', 'formation_patch_box', 'frost_cranberry', 'frost_plum', 'gem_amethyst',
+  'gem_aquamarine', 'gem_diamond', 'gem_emerald', 'gem_ruby', 'gem_topaz', 'geode_earth',
+  'geode_frozen', 'geode_magma', 'geode_omni', 'goat_milk', 'gold_spirit_egg', 'golden_corn',
+  'green_bean', 'guardian_essence', 'hemostatic_bandage', 'honey_yam', 'iced_americano_qi', 'icelotus',
+  'iron', 'iron_ore', 'jade_garlic', 'jade_incense', 'jade_pumpkin', 'large_spirit_milk',
+  'lingzhi', 'maple_syrup', 'meat', 'mech_core', 'mech_repair_kit', 'meridian_salve',
+  'mod_accel_barrel', 'mod_ext_mag', 'mod_qi_tassel', 'mod_rune_scope', 'mod_silencer', 'mountain_charm',
+  'oak_resin', 'orbital_lance', 'peach_elixir', 'peach_fruit', 'pill_foundation', 'pill_nine_turn',
+  'pill_qi', 'pill_sanity', 'pine_tar', 'power_cell', 'purple_eggplant', 'quantum_shroom',
+  'quantum_stew', 'rabbit_foot', 'ration', 'realm_core', 'relic_ancient_bone', 'relic_ancient_seed_fossil',
+  'relic_bronze_mirror', 'relic_dynasty_coin', 'relic_gold_seal', 'relic_jade_pendant', 'relic_scroll_shard', 'relic_star_compass',
+  'resonance_core', 'rice', 'rocket_module', 'scrap', 'scroll_fireball', 'scroll_heal_array',
+  'scroll_lightning', 'scroll_meteor', 'scroll_star_domain', 'scroll_sword_rain', 'seed_ancient_immortal_fruit', 'seed_autumn_bokchoy',
+  'seed_bloodginseng', 'seed_cauliflower_jade', 'seed_crimson_tomato', 'seed_cyberwheat', 'seed_flame_pepper', 'seed_frost_cranberry',
+  'seed_frost_plum', 'seed_golden_corn', 'seed_green_bean', 'seed_honey_yam', 'seed_icelotus', 'seed_jade_garlic',
+  'seed_jade_pumpkin', 'seed_lingzhi', 'seed_peach', 'seed_purple_eggplant', 'seed_quantumshroom', 'seed_rice',
+  'seed_spirit_tea_leaf', 'seed_spring_berry', 'seed_spring_potato', 'seed_star_blueberry', 'seed_starflower', 'seed_sun_flower',
+  'seed_sun_melon', 'seed_sweet_gem_berry', 'seed_turnip_jade', 'seed_violet_grape', 'seed_void_starfruit', 'seed_winter_root',
   'servo_motor', 'shield_core', 'ship_hull', 'siege_cannon_crate', 'siege_kit', 'siege_ram_crate',
-  'sky_lantern', 'spirit_jerky', 'spirit_meal', 'spirit_ore', 'spirit_stone', 'spirit_wine',
-  'star_cake', 'star_flower', 'star_tea', 'steel_bearing', 'stone', 'tranq_dart',
-  'veh_armor', 'veh_cargo', 'veh_chassis', 'veh_engine', 'veh_turret',
-  'vein_microchip', 'void_crystal', 'void_pearl', 'void_tonic', 'war_gear',
-  'warp_engine', 'wood',
+  'sky_lantern', 'snow_yam', 'spirit_egg', 'spirit_jerky', 'spirit_meal', 'spirit_milk',
+  'spirit_ore', 'spirit_stone', 'spirit_tea_leaf', 'spirit_wine', 'spirit_wool', 'spring_berry',
+  'spring_potato', 'star_blueberry', 'star_cake', 'star_flower', 'star_tea', 'steel_bearing',
+  'stone', 'summer_lotus_seed', 'sun_flower', 'sun_melon', 'sweet_gem_berry', 'tranq_dart',
+  'tree_sap', 'turnip_jade', 'veh_armor', 'veh_cargo', 'veh_chassis', 'veh_engine',
+  'veh_turret', 'vein_microchip', 'violet_grape', 'void_crystal', 'void_pearl', 'void_starfruit',
+  'void_tonic', 'war_gear', 'warp_engine', 'wild_bamboo_shoot', 'wild_chanterelle', 'wild_hazelnut',
+  'wild_honey', 'wild_leek', 'wild_morel', 'wild_plum_berry', 'wild_truffle', 'winter_root',
+  'wood',
 ]);
 const VALID_RECIPE_OUTPUT_ITEMS = new Set([
   'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'army_armor', 'army_rifle',
-  'bandage', 'battery', 'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon',
-  'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye',
-  'bionic_portable_furnace', 'bionic_stealth_dampener', 'bone_splint', 'boss_talisman',
-  'chip', 'circuit_board', 'copper', 'copper_wire', 'cyber_noodles', 'dragon_pill',
-  'dried_lingzhi', 'fertilizer', 'formation_patch_box', 'hemostatic_bandage',
-  'iced_americano_qi', 'iron', 'jade_incense', 'mech_core', 'mech_repair_kit',
-  'meridian_salve', 'mod_accel_barrel', 'mod_ext_mag', 'mod_qi_tassel',
-  'mod_rune_scope', 'mod_silencer', 'mountain_charm', 'orbital_lance', 'peach_elixir',
-  'pill_foundation', 'pill_nine_turn', 'pill_qi', 'pill_sanity', 'power_cell',
-  'quantum_stew', 'resonance_core', 'rocket_module', 'science', 'scroll_fireball',
-  'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain',
-  'scroll_sword_rain', 'seed_peach', 'seed_quantumshroom', 'seed_starflower',
-  'servo_motor', 'shield_core', 'ship_hull', 'siege_cannon_crate', 'siege_kit', 'siege_ram_crate',
-  'spirit_jerky', 'spirit_meal', 'spirit_stone', 'spirit_wine', 'star_cake', 'star_tea',
-  'steel_bearing', 'tranq_dart', 'veh_armor', 'veh_cargo', 'veh_chassis',
-  'veh_engine', 'veh_turret', 'vein_microchip', 'void_crystal', 'void_tonic',
-  'war_gear', 'warp_engine',
+  'artisan_aged_wine', 'artisan_caviar', 'artisan_cheese', 'artisan_cloth', 'artisan_coffee', 'artisan_dried_fruit',
+  'artisan_duck_mayo', 'artisan_flower_honey', 'artisan_fruit_wine', 'artisan_goat_cheese', 'artisan_green_tea', 'artisan_jam',
+  'artisan_juice', 'artisan_mayo', 'artisan_pickles', 'artisan_truffle_oil', 'bandage', 'battery',
+  'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon', 'bionic_nano_hemostat', 'bionic_neural_overclock',
+  'bionic_night_eye', 'bionic_portable_furnace', 'bionic_stealth_dampener', 'bone_splint', 'boss_talisman', 'chip',
+  'circuit_board', 'copper', 'copper_wire', 'cyber_noodles', 'dish_berry_cake', 'dish_cheese_potato',
+  'dish_fried_egg', 'dish_fruit_pie', 'dish_ginger_tea', 'dish_glazed_yam', 'dish_lavish_feast', 'dish_pumpkin_stew',
+  'dish_seafood_platter', 'dish_steamed_fish', 'dish_truffle_risotto', 'dish_veggie_soup', 'dragon_pill', 'dried_lingzhi',
+  'fert_quality', 'fert_retain', 'fert_speed', 'fertilizer', 'formation_patch_box', 'hemostatic_bandage',
+  'iced_americano_qi', 'iron', 'jade_incense', 'mech_core', 'mech_repair_kit', 'meridian_salve',
+  'mod_accel_barrel', 'mod_ext_mag', 'mod_qi_tassel', 'mod_rune_scope', 'mod_silencer', 'mountain_charm',
+  'orbital_lance', 'peach_elixir', 'pill_foundation', 'pill_nine_turn', 'pill_qi', 'pill_sanity',
+  'power_cell', 'quantum_stew', 'resonance_core', 'rocket_module', 'science', 'scroll_fireball',
+  'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain', 'scroll_sword_rain', 'seed_ancient_immortal_fruit',
+  'seed_peach', 'seed_quantumshroom', 'seed_starflower', 'servo_motor', 'shield_core', 'ship_hull',
+  'siege_cannon_crate', 'siege_kit', 'siege_ram_crate', 'spirit_jerky', 'spirit_meal', 'spirit_stone',
+  'spirit_wine', 'star_cake', 'star_tea', 'steel_bearing', 'tranq_dart', 'veh_armor',
+  'veh_cargo', 'veh_chassis', 'veh_engine', 'veh_turret', 'vein_microchip', 'void_crystal',
+  'void_tonic', 'war_gear', 'warp_engine',
 ]);
 const FARM_ECO_ORDERS = Object.freeze({
   cook: Object.freeze({ title: '食堂·鲜灵稻', itemId: 'rice', quantity: 4, payout: 120 }),
@@ -1355,6 +1408,10 @@ function isValidFarmPlot(p) {
     typeof p.draining !== 'boolean' ||
     typeof p.soilQuality !== 'string' ||
     !VALID_FARM_GRADES.has(p.soilQuality) ||
+    (p.fertType !== undefined && (typeof p.fertType !== 'string' || !VALID_FARM_FERT_TYPES.has(p.fertType))) ||
+    (p.fertilized !== undefined && p.fertilized !== Boolean(p.fertType)) ||
+    (p.indoors !== undefined && typeof p.indoors !== 'boolean') ||
+    (p.allSeason !== undefined && typeof p.allSeason !== 'boolean') ||
     (p.plotRemainder !== undefined && (!isStrictNonNegNumber(p.plotRemainder) || p.plotRemainder >= FARM_STEP)) ||
     (p.overheadMountain !== undefined && typeof p.overheadMountain !== 'boolean') ||
     (p.spiritInfused !== undefined && typeof p.spiritInfused !== 'boolean') ||
@@ -1374,6 +1431,7 @@ function isValidFarmPlot(p) {
     c.maxGrowth !== expectedMax ||
     !isStrictNonNegNumber(c.growth) ||
     c.growth > c.maxGrowth ||
+    (c.regrowing !== undefined && !(c.regrowing === true && FARM_REGROW_CROPS.has(c.id) && c.growth < c.maxGrowth)) ||
     !isStrictNonNegNumber(c.excessWet) ||
     !isStrictNonNegNumber(c.dryStress) ||
     typeof c.quality !== 'string' ||
@@ -1389,7 +1447,7 @@ function isValidFarmPlot(p) {
 }
 
 /**
- * v3.4.0 Schema v5 深层校验 farming 灵泉耕作段（与 js/farming.js validateFarmState 100% 对齐）
+ * v3.7.0 Schema v5 深层校验 farming 灵泉耕作段（与 js/farming.js validateFarmState 100% 对齐）
  */
 function isValidFarmingSection(farm) {
   if (farm === undefined || farm === null) return true;
@@ -1400,6 +1458,7 @@ function isValidFarmingSection(farm) {
     !isStrictNonNegNumber(farm.accumulator) ||
     farm.accumulator >= FARM_STEP ||
     !isStrictNonNegInt(farm.ticks) ||
+    (farm.sprinklerElapsed !== undefined && (!isStrictNonNegNumber(farm.sprinklerElapsed) || farm.sprinklerElapsed >= FARM_SPRINKLER_INTERVAL_SEC)) ||
     typeof farm.tutorialPlanted !== 'boolean'
   ) {
     return false;

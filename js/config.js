@@ -1,4 +1,29 @@
 // 灵枢纪元：万象宗门 — 核心配置数据表 (灵脉耕植 · 旧世遗珍 · 天工灵网 · 山海契约 · 诸天飞升)
+import {
+  PASTORAL_ITEMS,
+  PASTORAL_CROPS,
+  PASTORAL_BUILDINGS,
+  PASTORAL_RECIPES,
+  PASTORAL_ITEM_CATEGORY_MAP,
+  ARTISAN_MACHINE_RULES,
+  GEODE_LOOT_TABLES,
+  SEASONAL_FISH_POOL,
+  SEASONAL_FORAGE_POOL,
+  PASTORAL_DISH_BUFFS,
+} from './pastoralCatalog.js';
+
+export {
+  PASTORAL_ITEMS,
+  PASTORAL_CROPS,
+  PASTORAL_BUILDINGS,
+  PASTORAL_RECIPES,
+  PASTORAL_ITEM_CATEGORY_MAP,
+  ARTISAN_MACHINE_RULES,
+  GEODE_LOOT_TABLES,
+  SEASONAL_FISH_POOL,
+  SEASONAL_FORAGE_POOL,
+  PASTORAL_DISH_BUFFS,
+};
 
 export const TILE_SIZE = 32; // 像素渲染放大倍率为 2x (16x16 逻辑像素绘制为 32x32 屏幕像素)
 export const MAP_W = 88;
@@ -159,6 +184,8 @@ export const ITEMS = {
   warp_engine:       { name: '曲率引擎聚变堆',   icon: '⚛️', cat: 'orbital', price: 420, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的曲率跃迁引擎与聚变能源堆，驱动母舰跨星域跃迁！' },
   orbital_lance:     { name: '轨道光矛护盾舱',   icon: '☄️', cat: 'orbital', price: 460, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的船首轨道光矛与星穹护盾舱，威慑深空并悬停支援大陆！' },
   bio_dome:          { name: '生态修炼空投舱',   icon: '🌱', cat: 'orbital', price: 310, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的生态灵田、弟子修炼与空投登陆舱，支持门人驻舰修行与空降支援！' },
+  // === v3.7.0 《山海田园物产大全》139 项原创田园物产（来自 js/pastoralCatalog.js） ===
+  ...PASTORAL_ITEMS,
 };
 
 // 权威可采掘矿脉注册表（将允许自动钻机采掘的真实矿脉/山体矿脉/晶脉类型严格映射到 ITEMS 已注册物品 ID）
@@ -364,6 +391,8 @@ export const CROPS = {
   peach_fruit:   { id: 'peach_fruit',   name: '仙桃果',   growTime: 68, yieldItem: 'peach_fruit',    yieldMin: 2, yieldMax: 3, seasons: ['spring','summer'], color: '#fb7185' },
   star_flower:   { id: 'star_flower',   name: '星辰灵花', growTime: 74, yieldItem: 'star_flower',    yieldMin: 1, yieldMax: 3, seasons: ['summer','autumn','winter'], color: '#c084fc' },
   quantum_shroom:{ id: 'quantum_shroom',name: '量子灵菌', growTime: 62, yieldItem: 'quantum_shroom', yieldMin: 2, yieldMax: 3, seasons: ['spring','summer','autumn','winter'], color: '#38f9d7' },
+  // === v3.7.0 24 种四季复收田园新作物（来自 js/pastoralCatalog.js） ===
+  ...PASTORAL_CROPS,
 };
 
 // 专精采集工具表（严格工具专精：矿镐专采山岩矿脉、伐木斧专砍古松翠竹、灵锄专垦灵田、钓竿专司垂钓）
@@ -553,6 +582,8 @@ export const RECIPES = [
   { id: 'craft_warp_engine',       name: '铸舰·曲率引擎聚变堆',   cat: 'tech', out: { warp_engine: 1 },              in: { mech_core: 2, void_crystal: 1, power_cell: 3 }, reqTech: 'cyber_xianxia', minUnlock: 'orbital_ship', desc: '制造曲率跃迁引擎与聚变堆，赋予母舰跨星域跃迁伟力！' },
   { id: 'craft_orbital_lance',     name: '铸舰·轨道光矛护盾舱',   cat: 'tech', out: { orbital_lance: 1 },            in: { shield_core: 2, void_crystal: 1, vein_microchip: 2 }, reqTech: 'cyber_xianxia', minUnlock: 'orbital_ship', desc: '制造船首轨道光矛与星穹护盾舱，威慑诸天并悬停支援大陆！' },
   { id: 'craft_bio_dome',          name: '铸舰·生态修炼空投舱',   cat: 'tech', out: { bio_dome: 1 },                 in: { alloy_plate: 3, resonance_core: 1, spirit_stone: 6 }, reqTech: 'cyber_xianxia', minUnlock: 'orbital_ship', desc: '制造母舰生态灵田、弟子修炼与空投登陆舱，让活体门人随舰征战星海！' },
+  // === v3.7.0 山海田园灵肥、太古化石复育、12 道仙膳与工坊手工配方 ===
+  ...PASTORAL_RECIPES,
 ];
 
 // 建造与天工自动化设施目录
@@ -777,6 +808,8 @@ export const BUILDINGS = {
     hp: 2000, cost: { iron: 100, spirit_stone: 80, chip: 25, mech_core: 4 }, reqTech: 'star_ascension', unique: true,
     desc: '【终极奇观】建成后开启赛博修仙星海纪元，达成文明飞升胜利！',
   },
+  // === v3.7.0 10 台田园工坊神器建筑（来自 js/pastoralCatalog.js） ===
+  ...PASTORAL_BUILDINGS,
 };
 
 // 宗门演进：六大纪元（附时代专属加成与里程碑赠礼）
@@ -1957,6 +1990,8 @@ export const ITEM_CATEGORY_MAP = Object.freeze({
   realm_core: 'relic_special',
   guardian_essence: 'relic_special',
   void_pearl: 'relic_special',
+  // === v3.7.0 山海田园 139 项新物品 1:1 归类映射 ===
+  ...PASTORAL_ITEM_CATEGORY_MAP,
 });
 
 // 跨模块 ID 快捷索引（涵盖 anatomy 义体 ID、scavengeMod 改装件 ID、vehicles 网格部件角色、核心采集工具）

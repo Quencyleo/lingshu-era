@@ -2,11 +2,15 @@
 // Without a world, farm.plots is a dictionary of the same tile records. Use
 // "x,y" or "surface:x,y" for commands. Time is in simulation seconds.
 import { CROPS, ERAS, ITEMS, SEASONS, TILE_SIZE, WEATHERS } from './config.js';
-import { forEachTilledTile, getTile, markTileDirty } from './world.js';
+import { forEachTilledTile, getRoomAtTile, getTile, markTileDirty } from './world.js';
 import {
   consumeLedgerStock, expireContracts, generateDailyOffers, processShippingBin, recordProduction,
 } from './farmEconomy.js';
 import { getFusionStatModifiers, isBundleComplete, isStewarding, RICE_FLOOR } from './sandboxFusion.js';
+import {
+  getPastoralFarmEffects, SPRINKLER_INTERVAL_SEC, updateArtisanMachines,
+  updatePastureAnimalProducts, updateSprinklersAndScarecrows,
+} from './artisanMachines.js';
 
 const STEP = 0.5;
 const EPS = 1e-9;
@@ -18,6 +22,11 @@ const NEED = {
   rice: 0.60, lingzhi: 0.50, cyberwheat: 0.40, icelotus: 0.65,
   bloodginseng: 0.35, peach_fruit: 0.45, star_flower: 0.40, quantum_shroom: 0.50,
 };
+for (const [id, { cropGroup }] of Object.entries(CROPS)) {
+  NEED[id] ??= cropGroup === 'fruit' ? 0.55 : ['root', 'grain', 'flower'].includes(cropGroup) ? 0.40 : WET;
+}
+const FERT_TYPES = { fertilizer: 'basic', fert_speed: 'speed', fert_quality: 'quality', fert_retain: 'retain' };
+const VALID_FERT_TYPES = new Set(Object.values(FERT_TYPES));
 const GRADES = ['normal', 'silver', 'gold'];
 const VALUE = { normal: 1, silver: 1.35, gold: 1.75 };
 const owners = new WeakMap();
@@ -33,8 +42,16 @@ const clamp = n => Math.min(1, Math.max(0, n));
 const fail = reason => ({ ok: false, reason });
 const surface = game => game.worlds?.surface;
 const rowOf = p => p.rowId ?? p.y ?? 0;
+const seasonOf = game => SEASONS[game.seasonIdx] ??
+  SEASONS.find(s => s.id === (game.season?.id ?? game.season)) ?? SEASONS[0];
 const totalTime = id => id === 'rice' || id === 'lingzhi' ? 24 : CROPS[id].growTime;
 const drying = c => c.id === 'lingzhi' && c.growth >= ESTABLISH && c.growth < c.maxGrowth;
+
+function inSeason(def, season, plot, world) {
+  return !season || def.seasons.includes(season) || def.allSeason || plot.allSeason ||
+    plot.indoors || plot.indoor || plot.greenhouse || plot.overheadMountain ||
+    !!getRoomAtTile(world, plot.x, plot.y)?.sheltered;
+}
 
 export function createFarmState() {
   return {
@@ -172,21 +189,22 @@ function lockedRow(game) {
 
 export function getFarmContext(game) {
   const farm = ensureFarmState(game);
-  const season = SEASONS[game.seasonIdx ?? 0] ?? SEASONS[0];
+  const season = seasonOf(game);
   const weather = weatherOf(game, farm);
   const tech = game.hasTech?.('agriculture') ?? game.unlockedTechs?.includes('agriculture');
   const policy = game.hasPolicy?.('farming_first') ?? game.activePolicies?.includes('farming_first');
   const festival = game.festivalBuff?.day === game.day ? game.festivalBuff?.cropMult : 1;
   const fusionCropMult = getFusionStatModifiers(game).cropGrowthMult || 1;
   const hasPastoralBundle = isBundleComplete(game, 'pastoral');
+  const pastoral = getPastoralFarmEffects(game);
   const growthMult = (1 + (ERAS[game.era]?.cropBonus ?? 0)) * (tech ? 1.15 : 1) *
-    (policy ? 1.35 : 1) * (Number.isFinite(festival) && festival > 0 ? festival : 1) * fusionCropMult;
+    (policy ? 1.35 : 1) * (Number.isFinite(festival) && festival > 0 ? festival : 1) * fusionCropMult * pastoral.speedMult;
   const rates = Object.create(null);
   for (const id in CROPS) rates[id] = growthRate(id, season, growthMult, hasPastoralBundle);
   const stags = (game.beasts || []).filter(b => b?.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
   return {
     season, weather, rain: clamp(weather.rain ?? (weather.id === 'rain' ? 1 : 0)),
-    growthMult, rates, stags, inv: game.inv, host: host(game), accumulator: farm.accumulator,
+    growthMult, rates, stags, extraYield: pastoral.extraYield, inv: game.inv, host: host(game), accumulator: farm.accumulator,
     sluiceTarget: farm.sluiceTarget, drainedRows: farm.drainedRows,
     autoDrain: farm.autoDrain, pendingSwitch: farm.pendingSwitch, timerCost: TIMER_COST,
     lockedRow: lockedRow(game),
@@ -201,7 +219,7 @@ export function canPlant(plot, seedId, context = {}) {
       typeof seedId !== 'string' || !Object.hasOwn(ITEMS, seedId)) return false;
   const id = ITEMS[seedId].crop;
   const season = context.season?.id ?? context.season;
-  return known(id) && (!season || CROPS[id].seasons.includes(season)) &&
+  return known(id) && inSeason(CROPS[id], season, plot, context.world) &&
     (!context.inv || context.inv[seedId] >= 1);
 }
 
@@ -217,8 +235,7 @@ export function discipleSeed(game, plot, cropId, till = false) {
   const saving = stock === 0 && cropId === 'rice' && isStewarding(game) && game.inv.rice >= RICE_FLOOR + 2;
   if (!saving && stock < 1) return null;
   const candidate = till && !plot.tilled ? { ...plot, tilled: true } : plot;
-  const season = SEASONS[game.seasonIdx ?? 0] || SEASONS[0];
-  if (!canPlant(candidate, seed, { season, lockedRow: lockedRow(game) })) return null;
+  if (!canPlant(candidate, seed, { season: seasonOf(game), world: surface(game), lockedRow: lockedRow(game) })) return null;
   return saving ? 'rice' : seed;
 }
 
@@ -292,9 +309,9 @@ function stagNearby(p, stags) {
 function quality(p, c) {
   // Fertility buys tolerance to short dry spells. It never masks waterlogging.
   const stressed = c.dryStress - Math.max(0, GRADES.indexOf(p.soilQuality)) * 4;
-  if (c.excessWet >= 12 || stressed > 10) return 'normal';
-  if (c.excessWet > GRACE || stressed > 3) return 'silver';
-  return 'gold';
+  const dryGrade = stressed > 10 ? 0 : stressed > 3 ? 1 : 2;
+  const wetGrade = c.excessWet >= 12 ? 0 : c.excessWet > GRACE ? 1 : 2;
+  return GRADES[Math.min(wetGrade, dryGrade + (p.fertType === 'quality' ? 1 : 0))];
 }
 
 export function getPlotQualityGrade(plot) {
@@ -306,9 +323,12 @@ export function getPlotQualityGrade(plot) {
 
 function explain(p) {
   const c = p.crop;
-  if (!c) return '空田可施草木灰肥，每级增加四秒耐旱时间。';
   const reason = [];
+  if (p.fertType === 'speed') reason.push('速生催芽肥使生长加快25%');
+  if (p.fertType === 'quality') reason.push('上品蕴灵肥可抵消一档缺水造成的降级');
+  if (p.fertType === 'retain') reason.push('锁水玉壤肥使水分蒸发减半');
   if (p.soilQuality !== 'normal') reason.push('草木灰肥增加耐旱时间' + GRADES.indexOf(p.soilQuality) * 4 + '秒');
+  if (!c) return reason.length ? reason.join('，') + '。' : '空田可施草木灰肥，每级增加四秒耐旱时间。';
   if (c.dryStress > 0) reason.push('缺水停长' + c.dryStress + '秒');
   if (c.excessWet > GRACE) reason.push('结芝后积水' + c.excessWet + '秒，超过六秒宽限');
   if (c.quality === 'gold') reason.push(c.id === 'lingzhi' && c.stage === 'ripe' ? '排水及时，足干十二秒' : '水分适宜');
@@ -316,11 +336,11 @@ function explain(p) {
   return reason.length ? reason.join('，') + '。' : '保留原有收成品级。';
 }
 
-function yieldFor(c) {
-  if (c.id === 'rice') return 2;
-  if (c.id === 'lingzhi') return 1;
+function yieldFor(p, c, extraYield) {
   const def = CROPS[c.id];
-  return Math.min(def.yieldMax, def.yieldMin + GRADES.indexOf(c.quality));
+  const base = c.id === 'rice' ? 2 : c.id === 'lingzhi' ? 1 :
+    Math.min(def.yieldMax, def.yieldMin + GRADES.indexOf(c.quality));
+  return base + (extraYield?.(p, base) ?? 0);
 }
 
 // Integrate a single fixed interval. Count only time wholly inside a valid
@@ -336,7 +356,8 @@ function advance(p, ctx) {
   const before = protectedRow && Number.isFinite(p.lastMoisture) ? p.lastMoisture : p.moisture;
   const rain = p.overheadMountain ? 0 : (ctx.rain ?? ctx.weather?.rain ?? 0);
   // 稻田蓄水：手浇至 78% 可维持 12 秒；显式排水和灵芝干燥仍走原速。
-  const loss = c?.id === 'rice' && !protectedRow ? 0.015 : 0.08;
+  const evaporation = c?.id === 'rice' && !protectedRow ? 0.015 : 0.08;
+  const loss = p.fertType === 'retain' && !protectedRow ? evaporation * 0.5 : evaporation;
   const rate = irrigated ? 0.25 * (stagNearby(p, ctx.stags) ? 1.5 : 1) : -loss;
   // Quantization avoids a floating point wobble at exactly 45%, 50% or 60%.
   const after = Math.round(clamp(before + STEP * (rate + 0.16 * rain)) * 1e9) / 1e9;
@@ -355,10 +376,14 @@ function advance(p, ctx) {
     c.dryStress += STEP;
     waiting = 'fill';
   } else {
-    const rate = ctx.rates?.[c.id] ?? growthRate(c.id, ctx.season, ctx.growthMult ?? 1);
+    // Regrowth has its own seasonal interval. Preserve technology, policies
+    // and fertilizer bonuses without applying the initial season boost twice.
+    const rate = c.regrowing ? (ctx.growthMult ?? ctx.rates?.[c.id] ?? 1) :
+      ctx.rates?.[c.id] ?? growthRate(c.id, ctx.season, ctx.growthMult ?? 1);
     const limit = c.id === 'lingzhi' ? ESTABLISH : c.maxGrowth;
-    c.growth = Math.min(limit, c.growth + STEP * rate);
+    c.growth = Math.min(limit, c.growth + STEP * rate * (p.fertType === 'speed' ? 1.25 : 1));
     if (limit - c.growth < EPS) c.growth = limit;
+    if (c.regrowing && c.growth === c.maxGrowth) delete c.regrowing;
   }
   if (waiting) c.quality = quality(p, c);
   else c.stage = stage(c);
@@ -409,6 +434,9 @@ function tick(game, farm) {
   farm.weather = { ...ctx.weather };
   farm.weatherTimer = game.weatherTimer ?? null;
   farm.ticks++;
+  updateSprinklersAndScarecrows(game, STEP);
+  updateArtisanMachines(game, STEP);
+  updatePastureAnimalProducts(game, STEP);
 }
 
 function tradeClock(game) {
@@ -426,6 +454,10 @@ export function stepFarm(game, dt) {
   const farm = ensureFarmState(game);
   const steps = accumulate(farm, 'accumulator', dt);
   for (let i = 0; i < steps; i++) tick(game, farm);
+  // Strategy advances the clock before calling stepFarm (four seconds per hour).
+  if (game.timeOfDay >= 6 && game.timeOfDay - dt / 4 < 6) {
+    updateSprinklersAndScarecrows(game, 0, { forceDawn: true });
+  }
   if (steps) tradeClock(game);
   return steps;
 }
@@ -510,21 +542,36 @@ export function forecastHarvest(plot, context = {}) {
     excessWet: c.excessWet, graceRemaining: Math.max(0, GRACE - c.excessWet),
     seconds: remaining(current.seconds), stalled: current.stalled, plannedSeconds: remaining(plan.seconds), goldPlan,
     fillSeconds: plan.fillSeconds, drainSeconds: plan.drainSeconds,
-    projectedQuality: plan.quality, quantity: yieldFor({ ...c, quality: plan.quality }),
+    projectedQuality: plan.quality, quantity: yieldFor(p, { ...c, quality: plan.quality }, context.extraYield),
   };
 }
 
-// Spend one ash fertilizer per soil tier. The benefit lasts one crop.
-// A grade already lost to excess water cannot be bought back.
-export function applyFertilizer(game, plotKey) {
+function setFertilizer(p, type) {
+  if (type) {
+    p.fertType = type;
+    p.fertilized = true;
+  } else {
+    delete p.fertType;
+    delete p.fertilized;
+  }
+}
+
+// Ash still raises the soil one tier per application. Only one specialty
+// fertilizer is active at a time. Its benefit lasts for the life of the plant.
+export function applyFertilizer(game, plotKey, fertId = 'fertilizer') {
   if (!host(game)) return fail('host_only');
+  if (typeof fertId !== 'string' || !Object.hasOwn(FERT_TYPES, fertId)) return fail('invalid_fertilizer');
   const p = lookup(game, ensureFarmState(game), plotKey);
-  if (!prepare(p) || p.soilQuality === 'gold' || p.crop?.stage === 'ripe') return fail('cannot_fertilize');
-  const previous = p.soilQuality;
-  p.soilQuality = GRADES[GRADES.indexOf(previous) + 1];
-  const spent = consumeLedgerStock(game, 'fertilizer', 1);
+  const type = FERT_TYPES[fertId];
+  if (!prepare(p) || p.crop?.stage === 'ripe' ||
+      (type === 'basic' ? p.soilQuality === 'gold' : p.fertType === type)) return fail('cannot_fertilize');
+  const previous = p.soilQuality, oldType = p.fertType;
+  if (type === 'basic') p.soilQuality = GRADES[GRADES.indexOf(previous) + 1];
+  setFertilizer(p, type);
+  const spent = consumeLedgerStock(game, fertId, 1);
   if (!spent.ok) {
     p.soilQuality = previous;
+    setFertilizer(p, oldType);
     return spent;
   }
   if (p.crop) p.crop.quality = quality(p, p.crop);
@@ -532,8 +579,8 @@ export function applyFertilizer(game, plotKey) {
   return { ok: true, soilQuality: p.soilQuality, quality: getPlotQualityGrade(p) };
 }
 
-// Compare the exact planting cycle, then remove the crop BEFORE inventory
-// observers can re-enter. No random yields, refunds or actor-specific paths.
+// Retire the claimed cycle BEFORE inventory observers can re-enter. Keep
+// the old crop untouched for the payout and for rollback on a rejected batch.
 export function harvestOnce(game, plotKey, cycleId, actorId) {
   if (!host(game)) return fail('host_only');
   if (!positive(cycleId) || !positive(cycleId + 1) || !validRow(actorId)) return fail('invalid_claim');
@@ -544,18 +591,29 @@ export function harvestOnce(game, plotKey, cycleId, actorId) {
   if (c.stage !== 'ripe') return fail('not_ripe');
   const key = Number.isInteger(p.x) && Number.isInteger(p.y) ? p.x + ',' + p.y : plotKey.replace(/^surface:/, '');
   const qualityReason = explain(p);
-  const soil = p.soilQuality;
-  p.crop = null;
+  const soil = p.soilQuality, fertType = p.fertType;
+  const def = CROPS[c.id];
+  const quantity = yieldFor(p, c, getPastoralFarmEffects(game).extraYield);
   p.cycleId++;
-  p.soilQuality = 'normal';
+  if (def.regrowTime > 0 && inSeason(def, seasonOf(game).id, p, surface(game))) {
+    p.crop = {
+      ...c, growth: Math.max(0, c.maxGrowth - def.regrowTime), cycleId: p.cycleId,
+      regrowing: true, stage: 'growing', dryStress: 0, excessWet: 0, quality: 'gold',
+    };
+  } else {
+    p.crop = null;
+    p.soilQuality = 'normal';
+    setFertilizer(p, null);
+  }
   const batch = recordProduction(game, {
-    itemId: CROPS[c.id].yieldItem, quantity: yieldFor(c), quality: c.quality, source: 'farm',
+    itemId: def.yieldItem, quantity, quality: c.quality, source: 'farm',
     harvestedDay: game.day ?? 1, batchId: 'surface:' + key + ':' + cycleId,
   });
   if (!batch.ok) {
     p.crop = c;
     p.cycleId = cycleId;
     p.soilQuality = soil;
+    setFertilizer(p, fertType);
     return batch;
   }
   if (surface(game)) markTileDirty(surface(game), p);
@@ -583,6 +641,10 @@ function snapshotPlot(plot) {
   if (p.plotRemainder) data.plotRemainder = Math.round(p.plotRemainder * 1e12) / 1e12;
   if (p.overheadMountain) data.overheadMountain = true;
   if (p.spiritInfused) data.spiritInfused = true;
+  if (p.indoors || p.indoor || p.greenhouse) data.indoors = true;
+  if (p.allSeason) data.allSeason = true;
+  if (p.fertType) setFertilizer(data, p.fertType);
+  if (c?.regrowing) data.crop.regrowing = true;
   return data;
 }
 
@@ -595,6 +657,7 @@ export function serializeFarmState(game) {
   });
   return {
     version: 1, ticks: farm.ticks, accumulator: Math.round(farm.accumulator * 1e12) / 1e12, plots,
+    ...(farm.sprinklerElapsed ? { sprinklerElapsed: farm.sprinklerElapsed } : {}),
     sluiceTarget: farm.sluiceTarget, drainedRows: [...farm.drainedRows], autoDrain: farm.autoDrain,
     timerUnlocked: farm.timerUnlocked, pendingSwitch: farm.pendingSwitch && { ...farm.pendingSwitch },
     tutorialPlanted: farm.tutorialPlanted, weather: { ...weatherOf(game, farm) },
@@ -606,6 +669,10 @@ function validPlot(p) {
   if (!object(p) || p.tilled !== true || !validRow(p.rowId) || !positive(p.cycleId) ||
       !nonnegative(p.moisture) || p.moisture > 1 || p.watered !== (p.moisture >= WET) ||
       typeof p.draining !== 'boolean' || !GRADES.includes(p.soilQuality) ||
+      (p.fertType !== undefined && !VALID_FERT_TYPES.has(p.fertType)) ||
+      (p.fertilized !== undefined && p.fertilized !== !!p.fertType) ||
+      (p.indoors !== undefined && typeof p.indoors !== 'boolean') ||
+      (p.allSeason !== undefined && typeof p.allSeason !== 'boolean') ||
       (p.plotRemainder !== undefined && (!nonnegative(p.plotRemainder) || p.plotRemainder >= STEP)) ||
       (p.overheadMountain !== undefined && typeof p.overheadMountain !== 'boolean') ||
       (p.spiritInfused !== undefined && typeof p.spiritInfused !== 'boolean') ||
@@ -614,6 +681,7 @@ function validPlot(p) {
   }
   const c = p.crop;
   return c === null || (object(c) && known(c.id) && c.cycleId === p.cycleId &&
+    (c.regrowing === undefined || (c.regrowing === true && CROPS[c.id].regrowTime > 0 && c.growth < c.maxGrowth)) &&
     c.maxGrowth === totalTime(c.id) && nonnegative(c.growth) && c.growth <= c.maxGrowth &&
     nonnegative(c.excessWet) && nonnegative(c.dryStress) && GRADES.includes(c.quality) &&
     c.stage === stage(c) && (c.excessWet === 0 || (c.id === 'lingzhi' && c.growth >= ESTABLISH)));
@@ -623,6 +691,8 @@ export function validateFarmState(data) {
   if (data == null) return { ok: true, isLegacy: true };
   if (!object(data) || data.version !== 1 || !object(data.plots) ||
       !nonnegative(data.accumulator) || data.accumulator >= STEP || !Number.isSafeInteger(data.ticks) ||
+      (data.sprinklerElapsed !== undefined && (!nonnegative(data.sprinklerElapsed) ||
+        data.sprinklerElapsed >= SPRINKLER_INTERVAL_SEC)) ||
       data.ticks < 0 || typeof data.tutorialPlanted !== 'boolean') return fail('invalid_farm');
   const { sluiceTarget, drainedRows, pendingSwitch: timer, weather } = data;
   if ((sluiceTarget !== null && !validRow(sluiceTarget)) || !Array.isArray(drainedRows) ||
@@ -670,8 +740,11 @@ export function hydrateFarmState(game, data) {
     tile.draining = p.draining;
     if (p.plotRemainder || tile.plotRemainder) tile.plotRemainder = p.plotRemainder ?? 0;
     if (p.spiritInfused || tile.spiritInfused) tile.spiritInfused = !!p.spiritInfused;
+    if (p.indoors) tile.indoors = true;
+    if (p.allSeason) tile.allSeason = true;
     tile.cycleId = p.cycleId;
     tile.soilQuality = p.soilQuality;
+    setFertilizer(tile, p.fertType);
     tile.crop = p.crop;
     if (w) markTileDirty(w, tile);
   }

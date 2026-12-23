@@ -1,7 +1,8 @@
 // 灵枢纪元：万象宗门 — 主游戏引擎入口与输入/存档/状态循环
 import {
   TILE_SIZE, ITEMS, CROPS, BUILDINGS, EQUIPMENT, WEATHERS, REALMS,
-  INITIAL_SETTLEMENTS, BEAST_SPECIES, TUTORIAL_CHAPTERS
+  INITIAL_SETTLEMENTS, BEAST_SPECIES, TUTORIAL_CHAPTERS,
+  ARTISAN_MACHINE_RULES, GEODE_LOOT_TABLES, PASTORAL_DISH_BUFFS
 } from './config.js';
 import * as Config from './config.js';
 import { PixelSpriteBank } from './sprites.js';
@@ -51,6 +52,7 @@ import * as Expeditions from './expeditions.js';
 import * as RealmPowers from './realmPowers.js';
 import * as EnemyAI from './enemyAI.js';
 import * as Farming from './farming.js';
+import * as ArtisanMachines from './artisanMachines.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
@@ -1796,6 +1798,9 @@ class LingShuGame {
     const prev = Math.floor(this.inv[id] || 0);
     this.inv[id] = (this.inv[id] || 0) + amt;
     const next = Math.floor(this.inv[id] || 0);
+    if (amt > 0 && typeof id === 'string' && id && this.stats && typeof this.stats === 'object') {
+      (this.stats.pastoralDiscovered ??= {})[id] = true;
+    }
     if (amt > 0 && SandboxFusion.PERISHABLE_ITEMS?.includes(id)) {
       SandboxFusion.blendFreshnessOnGain?.(this, id, amt);
     }
@@ -2528,6 +2533,90 @@ class LingShuGame {
     this.ui?.openModal?.('shipping_bin', null, { bypassLock: true });
   }
 
+  interactArtisanMachine(tile, tx, ty) {
+    if (this.activeLayer !== 'surface' || !tile?.building || tile.building.blueprint || tile.building.hostile) {
+      return { ok: false, reason: 'invalid_machine' };
+    }
+    const b = tile.building;
+    if (!ArtisanMachines.isArtisanBuilding(b.id)) {
+      return { ok: false, reason: 'invalid_machine' };
+    }
+    const world = this.worlds?.surface;
+    const targetTx = Number.isInteger(tx) ? tx : tile.x;
+    const targetTy = Number.isInteger(ty) ? ty : tile.y;
+    const bName = BUILDINGS[b.id]?.name || b.id;
+    const wx = targetTx * TILE_SIZE + 16;
+    const wy = targetTy * TILE_SIZE + 16;
+
+    // 1) 成品已就绪：直接一键收取
+    if (b.artisan?.ready) {
+      const res = ArtisanMachines.collectArtisanMachine(this, targetTx, targetTy);
+      if (res?.ok) {
+        const outName = ITEMS[res.itemId]?.name || res.itemId;
+        const qualPrefix = res.quality === 'gold' ? '金星·' : (res.quality === 'silver' ? '银星·' : '');
+        if (this.stats && typeof this.stats === 'object') {
+          (this.stats.pastoralDiscovered ??= {})[res.itemId] = true;
+        }
+        this.audio?.play?.('harvest');
+        this.triggerPlayerAction?.('plant', wx, wy);
+        this.spawnParticles?.(wx, wy - 6, res.quality === 'gold' ? '#fde047' : '#38f9d7', 10, { gravity: 170, vyBias: -85, size: 2 });
+        this.spawnFloat?.(wx, wy - 16, `+${res.count} ${qualPrefix}${outName}`, res.quality === 'gold' ? '#fde047' : '#38f9d7');
+        this.toast?.(`已收取【${bName}】产出的【${qualPrefix}${outName}】×${res.count}`, 'good');
+        if (world) this.notifyTileMutation?.(targetTx, targetTy, tile, { layer: 'surface' });
+        this.ui?.renderHotbar?.();
+        this.ui?.updateHud?.();
+        return { ok: true, action: 'collect', ...res };
+      }
+      this._toastToolHint(res?.reason === 'host_only' ? '联机模式仅房主可收取工坊成品' : `当前无法收取【${bName}】成品`);
+      return { ok: false, action: 'collect_failed', reason: res?.reason };
+    }
+
+    // 2) 空闲工坊：若快捷栏手持有效原料，立即投料加工
+    const rule = ARTISAN_MACHINE_RULES?.[b.id];
+    const slot = this.getActiveSlot?.();
+    if (!b.artisan?.inputId && !b.artisan?.ready) {
+      if (!rule?.passive && slot?.type === 'item' && typeof slot.id === 'string' && slot.id) {
+        const res = ArtisanMachines.loadArtisanMachine(this, targetTx, targetTy, slot.id);
+        if (res?.ok) {
+          const inName = ITEMS[slot.id]?.name || slot.id;
+          const outName = ITEMS[res.outputId]?.name || res.outputId;
+          this.audio?.play?.('plant');
+          this.triggerPlayerAction?.('plant', wx, wy);
+          this.spawnParticles?.(wx, wy - 4, '#38f9d7', 8, { gravity: 160, vyBias: -65, size: 2 });
+          this.spawnFloat?.(wx, wy - 14, `投入${inName} -> ${outName}`, '#80e9de');
+          this.toast?.(`已向【${bName}】投入【${inName}】，正在加工【${outName}】（约 ${Math.ceil(res.duration)} 秒）`, 'good');
+          if (world) this.notifyTileMutation?.(targetTx, targetTy, tile, { layer: 'surface' });
+          this.ui?.renderHotbar?.();
+          this.ui?.updateHud?.();
+          return { ok: true, action: 'load', ...res };
+        }
+        const st = ArtisanMachines.getArtisanMachineStatus(this, targetTx, targetTy);
+        if (res?.reason === 'host_only') {
+          this._toastToolHint('联机模式仅房主可操作工坊投料');
+        } else if (res?.reason === 'insufficient_stock') {
+          this._toastToolHint(`行囊中已无【${ITEMS[slot.id]?.name || slot.id}】可投入`);
+        } else {
+          this._toastToolHint(`【${bName}】暂不接收【${ITEMS[slot.id]?.name || slot.id}】，可投入：${st?.acceptedHint || '对应农牧原料'}`);
+        }
+        return { ok: false, action: 'load_rejected', reason: res?.reason, status: st };
+      }
+      const st = ArtisanMachines.getArtisanMachineStatus(this, targetTx, targetTy);
+      if (st?.state === 'working') {
+        this._toastToolHint(`【${bName}】正在产制【${st.outputName || '成品'}】（${Math.round((st.progress || 0) * 100)}%，剩余约 ${Math.ceil(st.remainingSec || 0)} 秒）`);
+      } else if (st?.state === 'dormant') {
+        this._toastToolHint(`【${bName}】当前休眠中：${st.acceptedHint || ''}`);
+      } else {
+        this._toastToolHint(`【${bName}】空闲待投料，手持以下原料左键点击即可投入：${st?.acceptedHint || '对应农牧原料'}`);
+      }
+      return { ok: false, action: 'status', status: st };
+    }
+
+    // 3) 加工中状态提示
+    const st = ArtisanMachines.getArtisanMachineStatus(this, targetTx, targetTy);
+    this._toastToolHint(`【${bName}】正在加工【${st?.outputName || '成品'}】（${Math.round((st?.progress || 0) * 100)}%，剩余约 ${Math.ceil(st?.remainingSec || 0)} 秒）`);
+    return { ok: false, action: 'working', status: st };
+  }
+
   addToShippingBin(itemId, quantity = 1, quality = null) {
     if (typeof itemId !== 'string' || !Object.hasOwn(ITEMS, itemId)) {
       return { ok: false, reason: 'invalid_item' };
@@ -2938,6 +3027,8 @@ class LingShuGame {
   isItemUsable(id) {
     if (!id || typeof id !== 'string') return false;
     if (id === 'formation_patch_box' || id === 'battery') return true;
+    if (Object.hasOwn(GEODE_LOOT_TABLES || {}, id)) return true;
+    if (Object.hasOwn(PASTORAL_DISH_BUFFS || {}, id)) return true;
     if (this._isAnatomyTraumaMedicine(id)) return true;
     const def = Object.hasOwn(ITEMS, id) ? ITEMS[id] : null;
     if (!def) return false;
@@ -2967,6 +3058,54 @@ class LingShuGame {
         return !!res?.ok;
       }
       this.toast('护山大阵紧急充能模块未就绪！', 'warn');
+      return false;
+    }
+    // v3.7.0 快捷栏/背包直接开凿四类灵矿晶簇 (geode_earth / geode_frozen / geode_magma / geode_omni)
+    if (typeof id === 'string' && Object.hasOwn(GEODE_LOOT_TABLES || {}, id)) {
+      const res = ArtisanMachines.crackGeode(this, id);
+      if (res?.ok) {
+        const geodeName = ITEMS[id]?.name || id;
+        const outName = ITEMS[res.itemId]?.name || res.itemId;
+        this.audio?.play?.(res.isRare ? 'achievement' : 'mine');
+        if (this.player) {
+          this.spawnParticles?.(this.player.x, this.player.y - 10, res.isRare ? '#fde047' : '#38f9d7', res.isRare ? 16 : 10, { gravity: 180, vyBias: -95, size: 2 });
+          this.spawnFloat?.(this.player.x, this.player.y - 24, `开簇得【${outName}】×${res.count}`, res.isRare ? '#fde047' : '#38f9d7');
+        }
+        this.toast?.(`${res.isRare ? '珍奇现世！' : ''}敲开【${geodeName}】，获得【${outName}】×${res.count}！`, 'good');
+        this.ui?.renderHotbar?.();
+        this.ui?.updateHud?.();
+        return true;
+      }
+      const geodeMsg = {
+        host_only: '联机模式仅房主可开凿晶簇',
+        insufficient_stock: `行囊中已无【${ITEMS[id]?.name || id}】！`,
+      };
+      this.toast?.(geodeMsg[res?.reason] || `当前无法敲开【${ITEMS[id]?.name || id}】`, 'warn');
+      return false;
+    }
+    // v3.7.0 快捷栏/背包直接品尝 12 道田园仙膳与灵茶（统一经权威 consumePastoralDish 扣库存并挂持续增益）
+    if (typeof id === 'string' && Object.hasOwn(PASTORAL_DISH_BUFFS || {}, id)) {
+      const res = ArtisanMachines.consumePastoralDish(this, id);
+      if (res?.ok) {
+        const itemDef = ITEMS[id];
+        const buffDef = PASTORAL_DISH_BUFFS[id];
+        this.audio?.play?.('harvest');
+        if (this.player) {
+          this.spawnParticles?.(this.player.x, this.player.y - 8, '#fde047', 10, { gravity: 150, vyBias: -75, size: 2 });
+          this.spawnFloat?.(this.player.x, this.player.y - 24, `仙膳增益·${buffDef?.name || itemDef?.name || id}`, '#fde047');
+        }
+        const durTxt = buffDef?.durationSec ? `（持续 ${buffDef.durationSec} 秒）` : '';
+        const feastTxt = id === 'dish_lavish_feast' ? '，周边八格内门人心情同步大增' : '';
+        this.toast?.(`品尝【${itemDef?.name || id}】，获得【${buffDef?.name || '仙膳增益'}】${durTxt}${feastTxt}！`, 'good');
+        this.ui?.renderHotbar?.();
+        this.ui?.updateHud?.();
+        return true;
+      }
+      const dishMsg = {
+        host_only: '联机模式仅房主可分发品尝仙膳',
+        insufficient_stock: `行囊中已无【${ITEMS[id]?.name || id}】！`,
+      };
+      this.toast?.(dishMsg[res?.reason] || `当前无法食用【${ITEMS[id]?.name || id}】`, 'warn');
       return false;
     }
     if ((this.inv[id] || 0) < 1) {
@@ -3119,24 +3258,36 @@ class LingShuGame {
     if (!this.fishing.active) return;
     const f = this.fishing;
     f.active = false;
-    document.getElementById('fishingWidget').classList.add('hidden');
+    document.getElementById('fishingWidget')?.classList.add('hidden');
     if (f.pos >= f.zoneStart && f.pos <= f.zoneStart + f.zoneWidth) {
+      const fishBonus = ArtisanMachines.getActivePastoralBuffModifiers(this)?.fishBonus || 0;
+      const seasonalFishId = ArtisanMachines.rollSeasonalFish(this.seasonIdx ?? 0, this.weather, this.timeOfDay);
+      const giveFish = (seasonalFishId && Object.hasOwn(ITEMS, seasonalFishId)) ? seasonalFishId : 'fish';
+      const fishName = ITEMS[giveFish]?.name || '灵泉锦鲤';
       const r = Math.random();
-      if (r < 0.65) {
-        this.addItem('fish', 2);
-        this.toast('🎣 钓上 2 条肥美的【灵泉锦鲤】！', 'good');
-      } else if (r < 0.88) {
+      if (r < 0.72) {
+        this.addItem(giveFish, 1);
+        let roeTxt = '';
+        if (Object.hasOwn(ITEMS, 'fish_roe') && Math.random() < Math.min(0.75, 0.25 + fishBonus * 0.25)) {
+          this.addItem('fish_roe', 1);
+          roeTxt = '，并附获【灵鱼珍籽】×1';
+        }
+        this.toast(`钓获当季鲜鱼【${fishName}】×1${roeTxt}！`, 'good');
+      } else if (r < 0.90) {
         this.addItem('spirit_stone', 2);
-        this.addItem('fish', 1);
-        this.toast('🎣 钓起沉底宝箱：+2 纯化灵石 +1 灵泉锦鲤！', 'good');
+        this.addItem(giveFish, 1);
+        this.toast(`钓起沉底宝箱：获得【纯化灵石】×2 与【${fishName}】×1！`, 'good');
       } else {
         this.addItem('battery', 1);
         this.addItem('scrap', 3);
-        this.toast('🎣 从河底捞出旧时代【聚灵电池】与废料！', 'good');
+        this.toast('从河底捞出旧时代【聚灵电池】×1 与废料×3！', 'good');
+      }
+      if (this.stats && typeof this.stats === 'object') {
+        this.stats.fishCaught = (this.stats.fishCaught || 0) + 1;
       }
       this.audio.play('harvest');
     } else {
-      this.toast('🐟 鱼儿脱钩跑啦！再试一次！', 'warn');
+      this.toast('灵鱼脱钩游走了，请再试一次！', 'warn');
     }
   }
 
@@ -3590,9 +3741,10 @@ class LingShuGame {
           const sel = combatStrike ? null : this.colonyHud?.selectAtWorld(this.mouse.worldX, this.mouse.worldY, true);
           if (sel?.kind === 'disciple' || sel?.kind === 'siegeUnit') return;
           if (sel?.kind === 'building' && !sel.ref.hostile) {
-            // 检视机器不能误切配方。保留手工敲蓝图、开闸和开宝箱等直接交互。
+            // 检视机器不能误切配方。保留手工敲蓝图、开闸、工坊投料收货和开宝箱等直接交互。
             if ((sel.ref.blueprint && (slot?.type === 'tool' || !slot)) ||
-                ['spirit_sluice', 'tomb_chest', 'shipping_bin', 'alchemy_stove', 'alchemy_hall'].includes(sel.ref.id)) this._useActiveHotbar();
+                ['spirit_sluice', 'tomb_chest', 'shipping_bin', 'alchemy_stove', 'alchemy_hall'].includes(sel.ref.id) ||
+                ArtisanMachines.isArtisanBuilding(sel.ref.id)) this._useActiveHotbar();
             return;
           }
           if (sel?.kind === 'crop' && slot?.type === 'weapon') return;
@@ -4070,46 +4222,60 @@ class LingShuGame {
     const anchorTx = resolvedBld?.tx ?? tx;
     const anchorTy = resolvedBld?.ty ?? ty;
 
-    // 1a-0) 直接左键点击我方灵泉水闸 / 宗门出货箱 / 炼丹灶（无需切快捷键，直接直达水闸/出货箱/百味丹鼎）
+    // 1a-0) 直接左键点击我方灵泉水闸 / 宗门出货箱 / 炼丹灶 / 田园工坊机器（一键投料或收取成品）
     if (
       this.activeLayer === 'surface' &&
       anchorTile?.building &&
       !anchorTile.building.blueprint &&
       !anchorTile.building.hostile &&
       distTile <= 128 &&
-      (anchorTile.building.id === 'spirit_sluice' || anchorTile.building.id === 'shipping_bin' || anchorTile.building.id === 'alchemy_stove' || anchorTile.building.id === 'alchemy_hall')
+      (anchorTile.building.id === 'spirit_sluice' || anchorTile.building.id === 'shipping_bin' || anchorTile.building.id === 'alchemy_stove' || anchorTile.building.id === 'alchemy_hall' || ArtisanMachines.isArtisanBuilding(anchorTile.building.id))
     ) {
       if (anchorTile.building.id === 'spirit_sluice') {
         this.interactSpiritSluice(anchorTile, anchorTx, anchorTy);
       } else if (anchorTile.building.id === 'shipping_bin') {
         this.openShippingBinModal();
+      } else if (ArtisanMachines.isArtisanBuilding(anchorTile.building.id)) {
+        this.interactArtisanMachine(anchorTile, anchorTx, anchorTy);
       } else {
         this.ui?.openModal?.('craft', 'alchemy_pot', { bypassLock: true });
       }
       return;
     }
 
-    // 1a-1) 聚灵草木灰肥 (fertilizer) -> 撒于已垦灵田提升银星/金星土壤肥力
-    if (slot?.type === 'item' && slot.id === 'fertilizer') {
-      if (!tile || distTile > 118) { this._toastToolHint('距离太远，请走近已垦灵田施撒草木灰肥！'); return; }
-      if (!tile.tilled) { this._toastToolHint('聚灵草木灰肥只能施于已垦灵田！'); return; }
-      const res = Farming.applyFertilizer(this, `${tx},${ty}`);
+    // 1a-1) 四类灵肥 (fertilizer / fert_speed / fert_quality / fert_retain) -> 撒于已垦灵田增肥催生保水提质
+    const FERT_ITEM_META = {
+      fertilizer: { color: '#fde047', effect: (res) => `该地块肥力升为【${res.soilQuality === 'gold' ? '金星沃土' : (res.soilQuality === 'silver' ? '银星肥田' : '普通田土')}】` },
+      fert_speed: { color: '#4ade80', effect: () => '该地块作物生长速度提升 25%' },
+      fert_quality: { color: '#facc15', effect: () => '抵消一档缺水降级并大幅提高银/金星收获率' },
+      fert_retain: { color: '#38bdf8', effect: () => '水分蒸发减半，锁水更持久' },
+    };
+    if (slot?.type === 'item' && Object.hasOwn(FERT_ITEM_META, slot.id)) {
+      const fertName = ITEMS[slot.id]?.name || '灵肥';
+      if (!tile || distTile > 118) { this._toastToolHint(`距离太远，请走近已垦灵田施撒【${fertName}】！`); return; }
+      if (!tile.tilled) { this._toastToolHint(`【${fertName}】只能施于已垦灵田！`); return; }
+      const res = Farming.applyFertilizer(this, `${tx},${ty}`, slot.id);
       if (res?.ok) {
         this._markDirty(world, tile);
+        this.notifyTileMutation?.(tx, ty, tile, { layer: 'surface' });
         this.audio.play('plant');
         this.triggerPlayerAction('plant', tileCx, tileCy);
-        this.spawnParticles(tileCx, tileCy, '#fde047', 10, { gravity: 180, vyBias: -70, size: 2 });
-        const gradeLbl = res.soilQuality === 'gold' ? '金星沃土' : (res.soilQuality === 'silver' ? '银星肥田' : '普通田土');
-        this.toast(`✨ 已施撒【聚灵草木灰肥】，该地块肥力升为【${gradeLbl}】！`, 'good');
+        const meta = FERT_ITEM_META[slot.id];
+        this.spawnParticles(tileCx, tileCy, meta.color, 10, { gravity: 180, vyBias: -70, size: 2 });
+        this.spawnFloat(tileCx, tileCy - 12, `已施【${fertName}】`, meta.color);
+        this.toast(`已施撒【${fertName}】，${meta.effect(res)}！`, 'good');
         this.syncBackpack();
+        this.ui?.renderHotbar?.();
         this.ui?.updateHud?.();
       } else {
         const msgMap = {
-          cannot_fertilize: '该田块已达金星最高肥力或作物已成熟，无需再施肥',
-          insufficient_stock: '行囊中已无【聚灵草木灰肥】！',
+          cannot_fertilize: slot.id === 'fertilizer'
+            ? '该田块已达金星最高肥力或作物已成熟，无需再施肥'
+            : `该田块已施用【${fertName}】或作物已成熟，无需重复施肥`,
+          insufficient_stock: `行囊中已无【${fertName}】！`,
           host_only: '联机模式仅房主可操作灵田施肥',
         };
-        this._toastToolHint(msgMap[res?.reason] || '当前无法对该地块施撒灵肥');
+        this._toastToolHint(msgMap[res?.reason] || `当前无法对该地块施撒【${fertName}】`);
       }
       return;
     }
@@ -5037,6 +5203,25 @@ class LingShuGame {
               variant: 'merchant',
               prio: 1.8,
             };
+          } else if (ArtisanMachines.isArtisanBuilding(bId) && !bTile.building.blueprint) {
+            const atx = bAnchor?.tx ?? (ptx + dx);
+            const aty = bAnchor?.ty ?? (pty + dy);
+            const st = ArtisanMachines.getArtisanMachineStatus(this, atx, aty);
+            const bName = BUILDINGS[bId]?.name || bId;
+            const artLbl = st?.state === 'ready'
+              ? `收取【${bName}】成品：${st.outputName || '工坊良品'}`
+              : st?.state === 'working'
+                ? `${bName} 加工中（${Math.round((st.progress || 0) * 100)}%）`
+                : `操作【${bName}】（手持原料投料）`;
+            act = {
+              kind: 'artisan_machine',
+              key: 'F',
+              label: artLbl,
+              target: bTile,
+              tx: atx,
+              ty: aty,
+              prio: st?.state === 'ready' ? 1.75 : 2.1,
+            };
           } else if (bId === 'mine_shaft') {
             act = { kind: 'mine_shaft', key: 'F', label: this.activeLayer === 'cavern' ? '返回表世界地表' : '潜入地脉矿洞', target: bTile, prio: 2 };
           } else if (bId === 'assembler') {
@@ -5333,6 +5518,10 @@ class LingShuGame {
     }
     if (primary.kind === 'shipping_bin') {
       this.openShippingBinModal();
+      return;
+    }
+    if (primary.kind === 'artisan_machine') {
+      this.interactArtisanMachine(primary.target, primary.tx, primary.ty);
       return;
     }
     if (primary.kind === 'mine_shaft') {
@@ -9384,7 +9573,14 @@ class LingShuGame {
         try { OrbitalDescent.updateOrbitalDescent?.(this, simDt); } catch (_) {}
         try { RaidDirector.updateRaidDirector?.(this, simDt); } catch (_) {}
         try { SandboxFusion.updateSandboxFusion?.(this, simDt); } catch (_) {}
+        const prevSimDay = this.day;
         updateWorldTimeAndEconomy(this, simDt);
+        const isNewDawnDay = this.day !== prevSimDay;
+        try {
+          ArtisanMachines.updateArtisanMachines(this, simDt);
+          ArtisanMachines.updateSprinklersAndScarecrows(this, simDt, isNewDawnDay ? { forceDawn: true } : undefined);
+          ArtisanMachines.updatePastureAnimalProducts(this, simDt);
+        } catch (_) {}
         evaluateUltimateQuest(this);
 
         // 每 2 个游戏日自动存档一次（围城使用返程投影，客机隔离世界和异常熔断期间禁止写入）

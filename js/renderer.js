@@ -17,6 +17,19 @@ import {
 } from './logisticsOverlay.js';
 
 const POWER_GEN_IDS = new Set(['wind_gen', 'solar_bagua', 'spirit_reactor', 'wonder_taiji']);
+const SPRINKLER_PULSE_MAX_R = Object.freeze({
+  sprinkler_basic: TILE_SIZE * 1.15,
+  sprinkler_quality: TILE_SIZE * 1.55,
+  sprinkler_jade: TILE_SIZE * 2.55,
+});
+const ARTISAN_PROGRESS_COLORS = Object.freeze({
+  artisan_keg: '#f59e0b',
+  artisan_jar: '#fb7185',
+  artisan_press: '#facc15',
+  bee_house: '#fbbf24',
+  lightning_collector: '#38bdf8',
+  seed_extractor: '#4ade80',
+});
 const FEMALE_DISCIPLE_RE = /苏清秋|白芷柔|叶轻眉|唐小棠|程灵素|林霜|柳如烟|花映雪|江月白|云霓|沈璃|谢清欢|青瑶|墨璃|苏婉儿|颜如玉|霓裳|云渺/;
 const CANVAS_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu;
 
@@ -1710,28 +1723,31 @@ export class PixelRenderer {
           }
         }
 
-        // v3.4.0 已施聚灵草木灰肥的田垄：轻洒 4 点克制金翠灵肥细尘（绝不糊乱土面，一眼分辨已施肥！）
-        if (tile.tilled && (tile.fertilized || tile.crop?.fertilized)) {
-          ctx.fillStyle = '#fde68a';
+        // v3.4.0 / v3.7.0 已施四类灵肥的田垄：克制 4 点像素灵肥微尘（按基础/催芽/蕴灵/锁水分色，一眼分辨！）
+        if (tile.tilled && (tile.fertilized || tile.fertType || tile.crop?.fertilized)) {
+          const ft = tile.fertType || 'basic';
+          ctx.fillStyle = ft === 'retain' ? '#38bdf8' : (ft === 'speed' ? '#4ade80' : (ft === 'quality' ? '#facc15' : '#fde68a'));
           ctx.fillRect(px + 5, py + 6, 2, 1);
           ctx.fillRect(px + 22, py + 15, 2, 1);
-          ctx.fillStyle = '#86efac';
+          ctx.fillStyle = ft === 'retain' ? '#bae6fd' : (ft === 'speed' ? '#fbbf24' : (ft === 'quality' ? '#fef08a' : '#86efac'));
           ctx.fillRect(px + 13, py + 23, 2, 1);
           ctx.fillRect(px + 24, py + 25, 1, 1);
         }
 
-        // 农作物（v3.3.1/v3.4.0 5 阶段饱满清晰田园像素图 0..4 + 温暖金黄成熟光环 + 银星/金星品质微芒！）
+        // 农作物（v3.7.0 全 32 种作物 5 阶段生长贴图 0..4 + 复收作物 regrowing 锁定茂盛阶段 3 + 银星/金星品质微芒）
         if (tile.crop) {
           const ratio = tile.crop.growth / Math.max(1, tile.crop.maxGrowth || 1);
           const cropId = typeof tile.crop.id === 'string' ? tile.crop.id : 'rice';
           const hasStage4 = Boolean(this.sprites.crops[`${cropId}_4`]);
           const maxStage = hasStage4 ? 4 : 3;
-          const stage = ratio >= 1
+          const baseStage = ratio >= 1
             ? maxStage
             : (maxStage === 4
               ? (ratio >= 0.72 ? 3 : ratio >= 0.44 ? 2 : ratio >= 0.16 ? 1 : 0)
               : (ratio >= 0.65 ? 2 : ratio >= 0.3 ? 1 : 0));
-          const isRipe = stage >= maxStage;
+          const regrowFloor = maxStage === 4 ? 3 : Math.max(1, maxStage - 1);
+          const stage = (tile.crop.regrowing && ratio < 1) ? Math.max(regrowFloor, baseStage) : baseStage;
+          const isRipe = ratio >= 1 || stage >= maxStage;
           const cropColor = CROPS[cropId]?.color || '#facc15';
           const cSpr = this.sprites.crops[`${cropId}_${stage}`]
             || (this.sprites.getCropSprite ? this.sprites.getCropSprite(cropId, stage, cropColor) : null);
@@ -2474,6 +2490,102 @@ export class PixelRenderer {
                 ctx.fillRect(px + 14, py - 2 + rBob, 4, 4);
                 ctx.fillStyle = '#ffffff';
                 ctx.fillRect(px + 15, py - 1 + rBob, 2, 2);
+              }
+            } else if (Object.hasOwn(SPRINKLER_PULSE_MAX_R, b.id)) {
+              // v3.7.0 三阶灵泉洒水器喷水脉冲水雾波纹与四向/八向细水珠（纯矢量与像素块，零径向渐变）
+              const pulseAt = Number(b.lastWaterPulseAt);
+              const pulseAge = Number.isFinite(pulseAt) ? (elapsed - pulseAt) : -1;
+              if (pulseAge >= 0 && pulseAge <= 1.6) {
+                const pt = Math.min(1, pulseAge / 1.6);
+                const fade = Math.max(0, 1 - pt);
+                const maxR = SPRINKLER_PULSE_MAX_R[b.id];
+                const isJade = b.id === 'sprinkler_jade';
+                const r1 = 6 + pt * maxR;
+                ctx.save();
+                ctx.strokeStyle = isJade
+                  ? `rgba(56, 249, 215, ${(fade * 0.72).toFixed(3)})`
+                  : `rgba(103, 232, 249, ${(fade * 0.70).toFixed(3)})`;
+                ctx.lineWidth = isJade ? 1.8 : 1.4;
+                ctx.beginPath();
+                ctx.arc(px + 16, py + 16, r1, 0, Math.PI * 2);
+                ctx.stroke();
+                if (pt > 0.22) {
+                  const r2 = 4 + (pt - 0.22) * maxR * 0.96;
+                  ctx.strokeStyle = `rgba(186, 230, 253, ${(fade * 0.46).toFixed(3)})`;
+                  ctx.lineWidth = 1;
+                  ctx.beginPath();
+                  ctx.arc(px + 16, py + 16, r2, 0, Math.PI * 2);
+                  ctx.stroke();
+                }
+                if (!lowFx) {
+                  const rays = b.id === 'sprinkler_basic' ? 4 : 8;
+                  const dropR = 5 + pt * maxR * 0.88;
+                  ctx.fillStyle = isJade
+                    ? `rgba(167, 243, 208, ${(fade * 0.85).toFixed(3)})`
+                    : `rgba(186, 230, 253, ${(fade * 0.85).toFixed(3)})`;
+                  for (let ri = 0; ri < rays; ri++) {
+                    const ang = (ri * Math.PI * 2) / rays + (rays === 4 ? 0 : Math.PI / 8);
+                    const dx = Math.round(px + 15 + Math.cos(ang) * dropR);
+                    const dy = Math.round(py + 15 + Math.sin(ang) * dropR - Math.sin(pt * Math.PI) * 3);
+                    ctx.fillRect(dx, dy, 2, 2);
+                  }
+                }
+                ctx.restore();
+              }
+            } else if (b.id === 'scarecrow_ward' && !lowFx) {
+              // 镇田灵偶：护田符箓微芒
+              const wp = Math.floor(Math.sin(elapsed * 3.4 + tx * 0.7 + ty) * 1.4);
+              ctx.fillStyle = '#fde047';
+              ctx.fillRect(px + 15, py + 5 + wp, 2, 2);
+            } else if (Object.hasOwn(ARTISAN_PROGRESS_COLORS, b.id)) {
+              // v3.7.0 六大田园工坊加工进度条与成品上浮像素气泡（直接绘制 16×16 真实物品贴图，零 Emoji）
+              const job = b.artisan;
+              if (job?.ready) {
+                const bx = px + 6;
+                const by = Math.floor(py - 22 + Math.sin(elapsed * 4.2 + tx * 0.7 + ty * 0.9) * 2.2);
+                const isGoldOut = job.quality === 'gold';
+                const isSilverOut = job.quality === 'silver';
+                ctx.fillStyle = 'rgba(18, 15, 22, 0.92)';
+                ctx.fillRect(bx, by, 20, 20);
+                ctx.strokeStyle = isGoldOut ? '#facc15' : (isSilverOut ? '#cbd5e1' : '#e9c46a');
+                ctx.lineWidth = 1;
+                ctx.strokeRect(bx + 0.5, by + 0.5, 19, 19);
+                // 气泡底部像素小尖角
+                ctx.fillStyle = 'rgba(18, 15, 22, 0.92)';
+                ctx.fillRect(bx + 8, by + 20, 4, 2);
+                ctx.fillStyle = isGoldOut ? '#facc15' : '#e9c46a';
+                ctx.fillRect(bx + 9, by + 22, 2, 1);
+                const outSpr = job.outputId ? this.sprites.items?.[job.outputId] : null;
+                if (outSpr) {
+                  ctx.drawImage(outSpr, bx + 2, by + 2, 16, 16);
+                } else {
+                  ctx.fillStyle = '#fde047';
+                  ctx.fillRect(bx + 7, by + 7, 6, 6);
+                }
+                if (isGoldOut || isSilverOut) {
+                  ctx.fillStyle = isGoldOut ? '#facc15' : '#e2e8f0';
+                  ctx.fillRect(bx + 15, by + 2, 3, 3);
+                  ctx.fillStyle = '#ffffff';
+                  ctx.fillRect(bx + 16, by + 3, 1, 1);
+                }
+              } else if (job && Number.isFinite(job.duration) && job.duration > 0 && Number.isFinite(job.progress) && job.progress > 0) {
+                const artProg = Math.max(0, Math.min(1, job.progress / job.duration));
+                this._drawPixelProgressBar(ctx, px + 3, py + TILE_SIZE - 6, TILE_SIZE - 6, artProg, ARTISAN_PROGRESS_COLORS[b.id]);
+                if (!lowFx) {
+                  if (b.id === 'bee_house') {
+                    const bAng = elapsed * 3.8 + tx;
+                    const beeX = Math.round(px + 16 + Math.cos(bAng) * 9);
+                    const beeY = Math.round(py + 9 + Math.sin(bAng * 1.6) * 4);
+                    ctx.fillStyle = '#facc15';
+                    ctx.fillRect(beeX, beeY, 2, 2);
+                  } else if (b.id === 'lightning_collector' && animFrame2 === 0) {
+                    ctx.fillStyle = '#7dd3fc';
+                    ctx.fillRect(px + 15, py + 2, 2, 4);
+                  } else if (posMod(Math.floor(elapsed * 5) + tx + ty, 3) === 0) {
+                    ctx.fillStyle = ARTISAN_PROGRESS_COLORS[b.id];
+                    ctx.fillRect(px + 14 + posMod(tx + animFrame4, 4), py + 4 - posMod(Math.floor(elapsed * 8), 5), 2, 2);
+                  }
+                }
               }
             }
 
