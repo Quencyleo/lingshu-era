@@ -4,7 +4,7 @@ import { getBuildingAnchorTile, getTile, markTileDirty } from './world.js';
 import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
 import { forecastHarvest } from './farming.js';
 import { canUseFactory as factoryAvailable, cycleMachineRecipe, FACTORY_STAMPS, getAssemblerRecipe,
-  getMachineDiagnostics, salvageFactoryBuilding, setMachineFeedMode } from './factory.js';
+  getMachineDiagnostics, moveDryDrill, surveyDryDrill, salvageFactoryBuilding, setMachineFeedMode } from './factory.js';
 import { computeBlueprintCost, rotateBlueprint } from './blueprints.js';
 import { setDiscipleDrafted, setGrowingZoneCrop, toggleStockpileCategory, ZONE_DEFS } from './colonyZones.js';
 import { cycleStockpilePriority, getFusionStatModifiers, getStockpilePriority, STOCKPILE_PRIORITY_LABELS } from './sandboxFusion.js';
@@ -13,6 +13,15 @@ import { issueOrder } from './siegeOrders.js';
 
 export function canUseFactory(game) {
   return factoryAvailable(game);
+}
+
+// 门人恰好站在灶上时，灶心留给开炉，外围仍能点选门人。交战、远程与规划选人不受影响。
+export function prefersStoveCenter(g, tile, wx, wy) {
+  if (g.controlMode !== 'rpg' || g.activeLayer !== 'surface' || !tile?.building ||
+      tile.building.hostile || tile.building.blueprint ||
+      !['alchemy_stove', 'alchemy_hall'].includes(tile.building.id)) return false;
+  const x = (tile.x + 0.5) * TILE_SIZE, y = (tile.y + 0.5) * TILE_SIZE;
+  return Math.hypot(wx - x, wy - y) <= TILE_SIZE / 4 && Math.hypot(g.player.x - x, g.player.y - y) <= 128;
 }
 
 const CATEGORIES = { basic: '基础营造', farming: '农田灵植', factory: '天工产线', defense: '防御军工', zones: '划区统筹', blueprints: '蓝图' };
@@ -273,7 +282,7 @@ export class ColonyHudController {
     return true;
   }
 
-  selectAtWorld(wx, wy) {
+  selectAtWorld(wx, wy, primaryClick = false) {
     const g = this.game, world = currentWorld(g);
     if (!Number.isFinite(wx) || !Number.isFinite(wy)) return this.clearSelection();
     const tx = Math.floor(wx / TILE_SIZE), ty = Math.floor(wy / TILE_SIZE);
@@ -290,8 +299,10 @@ export class ColonyHudController {
     for (const unit of g.siegeUnits || []) test(unit, 'siegeUnit');
     const enemies = g.getCurrentEnemies?.() || (Array.isArray(g.enemies) ? g.enemies : g.enemies?.[layer(g)]);
     for (const enemy of enemies || []) test(enemy, 'enemy');
-    if (nearest) return this.selectEntity(nearest);
     const tile = worldTile(world, tx, ty);
+    if (nearest && !(primaryClick && nearest.kind === 'disciple' && prefersStoveCenter(g, tile, wx, wy))) {
+      return this.selectEntity(nearest);
+    }
     if (!tile) return this.clearSelection();
     const anchor = getBuildingAnchorTile(world, tile);
     if (anchor?.building) return this.selectEntity({ kind: 'building', ref: anchor.building, tx: anchor.x, ty: anchor.y });
@@ -525,6 +536,30 @@ export class ColonyHudController {
         else g.ui?.openModal?.('colony', 'disciples');
       });
     } else if (kind === 'building' && !b.hostile && layer(g) !== 'siege') {
+      if (b.id === 'drill') {
+        ui.survey = action('勘脉', () => {
+          const plan = surveyDryDrill(g, sel.tx, sel.ty);
+          if (!plan.ok) { g.toast?.(plan.reason, 'warn'); return; }
+          if (plan.drill !== b) return;
+          ui.plan?.remove();
+          const box = ui.plan = element(body, 'ch-drill-plan');
+          element(box, '', itemName(plan.ore) + '（' + plan.tile.x + '，' + plan.tile.y + '）→ ' + plan.dest
+            + ' · 续带 ' + plan.belts.length + ' 段');
+          const cost = Object.entries(plan.cost).map(([k, n]) => itemName(k) + '×' + n).join('、');
+          element(box, '', cost ? '耗 ' + cost : '直连旧线 · 免添料');
+          button(box, 'ch-btn sm', '迁机接线', () => {
+            const moved = moveDryDrill(g, plan);
+            if (!moved.ok) {
+              box.remove();
+              g.toast?.(moved.reason, 'warn');
+              return;
+            }
+            this.selectEntity({ kind: 'building', ref: moved.tile });
+            g.syncBackpack?.();
+            g.toast?.('迁机完毕 · 请查看供电与首批出矿', 'good');
+          });
+        });
+      }
       if (b.id === 'assembler') {
         action('切换配方', () => this.editMachine(sel, () => cycleMachineRecipe(b, 1)));
       }
@@ -685,6 +720,10 @@ export class ColonyHudController {
         this.row('原料 / 成品', inputs + ' / ' + outputs);
         this.row('输出', DIR[outputDir] + ' → ' + targetName + ' · ' + throughputPerMin + '/分');
         ui.overlay?.classList.toggle('active', this.state.logisticsOverlay);
+        if (ui.survey) {
+          show(ui.survey, !recipe && !d.blueprint);
+          if (recipe) ui.plan?.remove();
+        }
       } else {
         this.row('耐久', hp, d.hp / (d.maxHp || def.hp || 100));
         if (powerNeed) this.row('供电', fmt(powerActual) + ' / ' + powerNeed + ' kW');

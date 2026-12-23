@@ -11,6 +11,8 @@ import {
   getBuildingAnchorTile, removeMultiTileBuilding, recomputeMultiBlockStructures,
   SAFE_ZONE_RADIUS_TILES, getSafeZoneCenter, isInSafeZone
 } from './world.js';
+import { withdrawInvadingProbeOnRescue } from './raidDirector.js';
+import { concedeBreachedPassOnRescue } from './passSiege.js';
 import { openNpcDialogue } from './portraits.js';
 import { getCosmicRelicModifiers, getNgPlusModifiers } from './cosmos.js';
 import { getArmyUpgradeModifiers, cleanupAllyReinforcements } from './factions.js';
@@ -30,6 +32,7 @@ import * as ScavengeMod from './scavengeMod.js';
 import * as EnemyAI from './enemyAI.js';
 import * as RealmPowers from './realmPowers.js';
 import * as Farming from './farming.js';
+import { consumeLedgerStock } from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
@@ -1155,13 +1158,6 @@ function isOnStoneFloor(world, x, y) {
   const t = getTile(world, tx, ty, false);
   if (!t) return false;
   return t.ground === 'stone_floor' || (t.building?.id === 'stone_floor' && !t.building.blueprint);
-}
-
-function getSeedIdForCrop(cropId) {
-  const direct = `seed_${cropId}`;
-  if (CFG.ITEMS?.[direct]) return direct;
-  const found = Object.entries(CFG.ITEMS || {}).find(([, v]) => v?.crop === cropId);
-  return found ? found[0] : null;
 }
 
 function countCosmicMegastructure(game, megaId) {
@@ -2320,7 +2316,7 @@ const SAFE_ZONE_WILD_PUSH_MARGIN_TILES = 4;
  */
 export function isDailyWildEnemy(en, game = null) {
   if (!en || typeof en !== 'object') return false;
-  if (game?.isBloodMoon) return false;
+  // 月潮只放行有事件标记的敌军；野兽不会因异象无端越过护山界。
   if (
     en.isRaid ||
     en.waveTag ||
@@ -3687,6 +3683,10 @@ export function updatePlayer(game, dt) {
 
   // 主角阵亡复活保护（联机倒地等待救援期间不提前回城；单人或倒地超时均安全送回宗门篝火复活，若身处肉鸽秘境则先安全撤离！）
   if (!p.downed && (defeated || downedTimedOut || p.hp <= 0)) {
+    // 先按受围瞬间结算护身与费用，再让越关者撤出；不可因当帧清场反而多扣钱。
+    const rescue = getRescueTerms(game);
+    concedeBreachedPassOnRescue(game);
+    withdrawInvadingProbeOnRescue(game);
     p.downed = false;
     p.downedTimer = 0;
     p.reviveProgress = 0;
@@ -3706,7 +3706,6 @@ export function updatePlayer(game, dt) {
     p.y = w.spawnY * TILE_SIZE + 16;
     p.kbVx = p.kbVy = 0;
     p.hp = Math.round(p.maxHp * 0.75);
-    const rescue = getRescueTerms(game);
     p.invuln = Math.max(p.invuln || 0, rescue.seconds);
     p.hunger = Math.max(55, p.hunger);
     p.sanity = Math.max(60, p.sanity);
@@ -5446,6 +5445,7 @@ export function updateDisciples(game, dt) {
     ? ColonyZones.stepColonyNeedsAndMood(game, dt)
     : null;
 
+  const watch = SandboxFusion.getNightWatch(game);
   for (let dIdx = 0; dIdx < game.disciples.length; dIdx++) {
     const d = game.disciples[dIdx];
     // 临时同盟援军严格仅在 surface 层活动，严禁跨层渗入洞穴/攻城/秘境！
@@ -5517,8 +5517,7 @@ export function updateDisciples(game, dt) {
     if (d.hunger < 26) {
       const foodOrder = ['spirit_meal', 'rice', 'ration', 'meat', 'fish'];
       for (const fid of foodOrder) {
-        if ((game.inv[fid] || 0) >= 1) {
-          game.inv[fid] -= 1;
+        if ((game.inv[fid] || 0) >= 1 && consumeLedgerStock(game, fid, 1).ok) {
           d.hunger = Math.min(100, d.hunger + (hasTrait('spirit_chef') ? 67 : 55));
           if (d.needs && typeof d.needs === 'object') d.needs.hunger = d.hunger;
           d.hp = Math.min(d.maxHp, d.hp + (hasTrait('alchemy_sage') ? 22 : 15));
@@ -5658,6 +5657,18 @@ export function updateDisciples(game, dt) {
       continue;
     }
 
+    if (SandboxFusion.shouldRegroupWorker(game, d)) {
+      // 在原有自然疗伤期间退向内院，敌人不主动追杀入院伤员，流弹和范围技仍照常结算。
+      if (d._aiTask) {
+        SandboxFusion.releaseOwnerReservations(game, d.id);
+        d._aiTask = d.activeZoneTask = null;
+      }
+      if (d.state !== '退守调息') game.addLog?.(d.name + ' 负伤退守，气血恢复至六成半后归班。', 'note');
+      d.state = '退守调息';
+      const hx = (world.spawnX - 4) * TILE_SIZE + 16, hy = (world.spawnY + 3) * TILE_SIZE + 16;
+      if (Math.hypot(hx - d.x, hy - d.y) > 42) stepToDuty(game, world, d, hx, hy, dSpeed * dt);
+      continue;
+    }
     const order = d.activeOrder;
     const focus = order?.kind === 'focus' && order.target?.targetType === 'enemy' ? order.target : null;
     const squadMember = isSiege || d.drafted || d.role === 'soldier';
@@ -5716,7 +5727,15 @@ export function updateDisciples(game, dt) {
     const prios = d.workPriorities || { guard: 3, doctor: 2, farm: 2, build: 2, mine: 2, chop: 2, craft: 2, haul: 3 };
     const baseCx = world.spawnX * TILE_SIZE + 16;
     const baseCy = world.spawnY * TILE_SIZE + 16;
-    const allowAutoSow = game.tutorialDone !== false || (game.tutorialStep || 0) >= 1;
+    if (d === watch) {
+      if (d._aiTask) {
+        SandboxFusion.releaseOwnerReservations(game, d.id);
+        d._aiTask = d.activeZoneTask = null;
+      }
+      d.state = game.timeOfDay >= 18 ? '上夜巡守' : '下夜巡守';
+      if (Math.hypot(d.x - baseCx, d.y - baseCy) > 70) stepToDuty(game, world, d, baseCx, baseCy, dSpeed * dt);
+      continue;
+    }
 
     if (typeof d._aiThinkTimer !== 'number') {
       d._aiThinkTimer = (dIdx * 0.037) % 0.25;
@@ -5740,7 +5759,8 @@ export function updateDisciples(game, dt) {
         if (zt.action === 'clean') return (Number(t.filth) || 0) > 0;
         if (zt.action === 'harvest') return Boolean(t.crop && t.crop.growth >= t.crop.maxGrowth);
         if (zt.action === 'water') return Boolean(t.crop && !t.watered && !t.draining);
-        if (zt.action === 'plant') return !t.crop && !t.building && !t.resource && !hasMountainRock(t);
+        if (zt.action === 'plant') return !!Farming.discipleSeed(game, t, zt.cropId, true)
+          && ColonyZones.getZoneAtTile(game, t.x, t.y, 'growing')?.cropId === zt.cropId;
         if (zt.action === 'mine_rock') return hasMountainRock(t);
         if (zt.action === 'mine_ore' || zt.action === 'chop_tree') return Boolean(t.resource && !t.building);
         return false;
@@ -5750,7 +5770,7 @@ export function updateDisciples(game, dt) {
         const inj = (game.disciples || []).find(o => o && o.id === task.targetId && o.hp > 0 && o.hp < o.maxHp * 0.55);
         return !!inj;
       }
-      if (task.kind === 'idle') return false;
+      if (task.kind === 'idle') return true; // 空闲也遵守错峰决策间隔，避免每帧无效寻矿。
       const t = getTile(world, task.tx, task.ty, false);
       if (!t) return false;
       switch (task.kind) {
@@ -5764,7 +5784,8 @@ export function updateDisciples(game, dt) {
           return prios.farm > 0 && (
             (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
             (t.tilled && !t.watered && !t.draining && t.crop) ||
-            (allowAutoSow && t.tilled && !t.crop && (game.inv.seed_rice || 0) > 0)
+            (t.tilled && !t.crop && !ColonyZones.getZoneAtTile(game, t.x, t.y, 'growing')
+              && Farming.discipleSeed(game, t, 'rice'))
           );
         case 'research':
           return prios.craft > 0 && t.building?.id === 'academy' && !t.building.blueprint;
@@ -5859,7 +5880,8 @@ export function updateDisciples(game, dt) {
             !SandboxFusion.isTargetReservedByOther(game, d.id, SandboxFusion.makeTaskTargetKey('farm', t.x, t.y)) && (
               (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
               (t.tilled && !t.watered && !t.draining && t.crop) ||
-              (allowAutoSow && t.tilled && !t.crop && (game.inv.seed_rice || 0) > 0)
+              (t.tilled && !t.crop && !ColonyZones.getZoneAtTile(game, t.x, t.y, 'growing')
+              && Farming.discipleSeed(game, t, 'rice'))
             )
           );
           if (farmTile) candidates.push({ jobKey: 'farm', kind: 'farm', tx: farmTile.x, ty: farmTile.y });
@@ -6060,7 +6082,7 @@ export function updateDisciples(game, dt) {
           } else if (zt.action === 'harvest' || zt.action === 'water' || zt.action === 'plant') {
             d.state = '种植区农耕';
             if (Math.hypot(zpx - d.x, zpy - d.y) > 30) {
-              stepToward(world, d, zpx, zpy, dSpeed * dt);
+              stepToDuty(game, world, d, zpx, zpy, dSpeed * dt);
             } else if (d.workTimer <= 0) {
               d.workTimer = 0.8 / (workMult * (d.trait.farmMult || 1));
               if (zt.action === 'harvest' && zTile.crop && zTile.crop.growth >= zTile.crop.maxGrowth) {
@@ -6073,28 +6095,7 @@ export function updateDisciples(game, dt) {
                 syncCropIndexForTile(world, zTile);
                 gainDiscipleXp(game, d, 3);
               } else if (zt.action === 'plant' && !zTile.crop && !zTile.building && !zTile.resource && !hasMountainRock(zTile)) {
-                const targetCropId = (zt.cropId && Object.hasOwn(CROPS, zt.cropId)) ? zt.cropId : 'rice';
-                const seedKey = getSeedIdForCrop(targetCropId);
-                if (!zTile.tilled) {
-                  zTile.tilled = true;
-                  if (!Number.isFinite(zTile.moisture)) zTile.moisture = 0.5;
-                  markTileDirty(world, zTile);
-                  syncCropIndexForTile(world, zTile);
-                }
-                if (seedKey && (game.inv?.[seedKey] || 0) >= 1) {
-                  const fCtx = Farming.getFarmContext(game);
-                  if (Farming.canPlant(zTile, seedKey, fCtx)) {
-                    game.inv[seedKey] -= 1;
-                    const cdef = CROPS[targetCropId];
-                    const nextCyc = (Number.isSafeInteger(zTile.cycleId) && zTile.cycleId > 0) ? zTile.cycleId : 1;
-                    zTile.cycleId = nextCyc;
-                    zTile.crop = { id: targetCropId, growth: 0, maxGrowth: cdef.growTime, cycleId: nextCyc };
-                    markTileDirty(world, zTile);
-                    syncCropIndexForTile(world, zTile);
-                    if (game.stats) game.stats.cropsPlanted = (game.stats.cropsPlanted || 0) + 1;
-                    gainDiscipleXp(game, d, 5);
-                  }
-                }
+                if (Farming.sowByDisciple(game, zTile, zt.cropId, true)) gainDiscipleXp(game, d, 5);
               }
               d._aiTask = null;
               d.activeZoneTask = null;
@@ -6219,27 +6220,15 @@ export function updateDisciples(game, dt) {
         const tx = farmTile.x * TILE_SIZE + 16, ty = farmTile.y * TILE_SIZE + 16;
         d.state = '打理灵田';
         if (Math.hypot(tx - d.x, ty - d.y) > 28) {
-          stepToward(world, d, tx, ty, d.speed * dt);
+          stepToDuty(game, world, d, tx, ty, d.speed * dt);
         } else if (d.workTimer <= 0) {
           d.workTimer = 0.8 / (workMult * (d.trait.farmMult || 1));
           if (farmTile.crop && farmTile.crop.growth >= farmTile.crop.maxGrowth) {
             harvestCropTile(game, farmTile, d.id || 'disciple');
             syncCropIndexForTile(world, farmTile);
             gainDiscipleXp(game, d, 8);
-          } else if (farmTile.tilled && !farmTile.crop && (game.inv.seed_rice || 0) > 0) {
-            const fCtx = Farming.getFarmContext(game);
-            if (Farming.canPlant(farmTile, 'seed_rice', fCtx)) {
-              game.inv.seed_rice = Math.max(0, (game.inv.seed_rice || 0) - 1);
-              const cdef = CROPS.rice;
-              const nextCyc = (Number.isSafeInteger(farmTile.cycleId) && farmTile.cycleId > 0) ? farmTile.cycleId : 1;
-              farmTile.tilled = true;
-              farmTile.cycleId = nextCyc;
-              farmTile.crop = { id: 'rice', growth: 0, maxGrowth: cdef.growTime, cycleId: nextCyc };
-              markTileDirty(world, farmTile);
-              syncCropIndexForTile(world, farmTile);
-              if (game.stats) game.stats.cropsPlanted = (game.stats.cropsPlanted || 0) + 1;
-              gainDiscipleXp(game, d, 5);
-            }
+          } else if (farmTile.tilled && !farmTile.crop) {
+            if (Farming.sowByDisciple(game, farmTile, 'rice')) gainDiscipleXp(game, d, 5);
           } else if (!farmTile.draining) {
             farmTile.watered = true;
             farmTile.moisture = Math.max(Number(farmTile.moisture) || 0, 0.85);
@@ -7660,6 +7649,24 @@ export function initializeSiegeGarrison(game, world, enemies) {
   }
 }
 
+// 地表妖王与山灵守境，不参与全图索敌。八格内圈可主动撤回，外圈有两格追击迟滞。
+// 保留本体、生命和遭遇归属；既不改动关隘 / 秘境首领，也不重新生成掉落。
+export function isTerritorialBoss(en) {
+  return !!(en?.isBoss && (en.typeId === 'boss_deerclops' || en.isGuardian)
+    && !en.passSiegeId && !en._passSiegeTag && !en.siegeTheme && !en._bloodWaveTag
+    && !en._bloodMoonWaveTag && !en.isRiftEnemy && !en.isRiftBoss && !en.raidId && !en.isRaid);
+}
+
+// 血条与顶部通知使用相同的可见判定。剧情、裂隙及其他层的首领维持原表现。
+export function showsBossBar(game, en) {
+  return !!(en?.isBoss && en.hp > 0 && (game?.activeLayer !== 'surface' || en.aggro || !isTerritorialBoss(en)));
+}
+
+export function canPursueOutsideGate(en, target, center) {
+  return Math.hypot(target.x - center.x, target.y - center.y) > 8 * TILE_SIZE
+    && Math.hypot(target.x - en.x, target.y - en.y) < (en.aggro ? 12 : 10) * TILE_SIZE;
+}
+
 // 敌人、尸潮、炮塔、弹道更新
 export function updateCombatAndEnemies(game, dt) {
   const world = game.getCurrentWorld();
@@ -7990,17 +7997,30 @@ export function updateCombatAndEnemies(game, dt) {
     // v3.5.0 宗门安全区边界柔和折返：日常野怪接近安全区结界（<= 24.5 格）自动脱战并沿背离宗门核心方向柔和折返野区
     const wildGuarded = isSurfaceSafeLayer && isDailyWildEnemy(en, game);
     let distCorePx = Infinity;
-    if (wildGuarded && safeCtr) {
+    const territorial = isSurfaceSafeLayer && isTerritorialBoss(en);
+    const disengaged = territorial && !canPursueOutsideGate(en, p, safeCtr);
+    if (disengaged) {
+      if (en.aggro && Math.hypot(en.x - safeCtr.x, en.y - safeCtr.y) < 14 * TILE_SIZE) {
+        game.spawnFloat?.(en.x, en.y - 35, '退守山外', '#91d9c2');
+      }
+      en.aggro = false;
+      en.targetBeastId = en.investigateTarget = en.rallyTarget = null;
+      en.atkCd = Math.max(en.atkCd, 0.65);
+      en.specialCd = Math.max(en.specialCd, 1.8);
+    }
+    if ((wildGuarded || disengaged) && safeCtr) {
+      const boundary = disengaged ? 14 * TILE_SIZE : safeBoundaryPx;
+      const clearRadius = disengaged ? 15 * TILE_SIZE : safeRetreatClearPx;
       const dxCore = en.x - safeCtr.x;
       const dyCore = en.y - safeCtr.y;
       distCorePx = Math.hypot(dxCore, dyCore);
-      const inRetreatHysteresis = (en._safeZoneRetreatTimer || 0) > 0 && distCorePx < safeRetreatClearPx;
-      if (distCorePx <= safeBoundaryPx || inRetreatHysteresis) {
+      const inRetreatHysteresis = (en._safeZoneRetreatTimer || 0) > 0 && distCorePx < clearRadius;
+      if (distCorePx <= boundary || inRetreatHysteresis) {
         en.aggro = false;
         en.targetBeastId = null;
         en.investigateTarget = null;
         en.rallyTarget = null;
-        if (distCorePx <= safeBoundaryPx) {
+        if (distCorePx <= boundary) {
           en._safeZoneRetreatTimer = Math.max(en._safeZoneRetreatTimer || 0, 1.4);
         } else {
           en._safeZoneRetreatTimer = Math.max(0, (en._safeZoneRetreatTimer || 0) - dt);
@@ -8008,7 +8028,7 @@ export function updateCombatAndEnemies(game, dt) {
         const outAng = distCorePx > 1e-3
           ? Math.atan2(dyCore, dxCore)
           : (Number.isFinite(en.facing) ? en.facing : 0);
-        const retreatSpd = Math.max(48, (en.speed || 64) * (distCorePx <= safeBoundaryPx ? 0.95 : 0.78));
+        const retreatSpd = Math.max(48, (en.speed || 64) * (distCorePx <= boundary ? 0.95 : 0.78));
         en.facing = outAng;
         en.vx = Math.cos(outAng) * retreatSpd;
         en.vy = Math.sin(outAng) * retreatSpd;
@@ -8035,16 +8055,27 @@ export function updateCombatAndEnemies(game, dt) {
       }
     }
 
+    if (disengaged) {
+      en.vx = en.vy = 0;
+      EnemyAI.tickEnemyFearState?.(en, dt);
+      continue;
+    }
+
     // 选择实际追击目标，保护奖励只认锁定的那一只灵兽。
     let target = p;
     let minD = Math.hypot(p.x - en.x, p.y - en.y);
     for (const d of game.disciples) {
       if (!isDiscipleActiveOnLayer(game, d)) continue;
       const dist = Math.hypot(d.x - en.x, d.y - en.y);
-      if (dist < minD) { minD = dist; target = d; }
+      if (dist >= minD || (territorial && !canPursueOutsideGate(en, d, safeCtr))) continue;
+      if (safeCtr && SandboxFusion.shouldRegroupWorker(game, d)
+          && Math.hypot(d.x - safeCtr.x, d.y - safeCtr.y) <= 8 * TILE_SIZE) continue;
+      minD = dist;
+      target = d;
     }
     for (const b of game.beasts) {
       if (!b || b.hp <= 0 || p.mountId === b.id) continue;
+      if (territorial && !canPursueOutsideGate(en, b, safeCtr)) continue;
       if (game.activeLayer === 'siege' && !isSiegeParticipant(game, b)) continue;
       if (b.tamed) {
         const dist = Math.hypot(b.x - en.x, b.y - en.y);
@@ -10717,6 +10748,60 @@ export function traceProjectileSegment(world, fromX, fromY, toX, toY, opts = nul
     return { hit: true, blocked: true, x: fromX, y: fromY, tx: endTx, ty: endTy, tile: endTile, reason: endReason, t: 1 };
   }
   return { hit: false, blocked: false, x: toX, y: toY, tx: endTx, ty: endTy, tile: endTile, reason: null, t: 1 };
+}
+
+// 门人内务仅在迎面撞墙时小范围绕行；逐格走回原碰撞器，禁止穿殿、跨水或探路生块。
+const dutyPaths = new WeakMap();
+const dutyDirs = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+
+function findDutyPath(world, sx, sy, gx, gy) {
+  const queue = [{ x: sx, y: sy }], seen = new Set([sx + ',' + sy]);
+  for (let i = 0; i < queue.length && i < 256; i++) {
+    const prev = queue[i];
+    for (const [dx, dy] of dutyDirs) {
+      const x = prev.x + dx, y = prev.y + dy, key = x + ',' + y;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (isTileBlocked(world, x, y, false, false, false)) continue;
+      const next = { x, y, prev };
+      // 远处的田只需先绕开眼前的障碍，随后恢复直行。
+      if ((x === gx && y === gy) || Math.hypot(x - gx, y - gy) < Math.hypot(sx - gx, sy - gy) - 3) {
+        const path = [];
+        for (let node = next; node.prev; node = node.prev) path.push(node);
+        return path;
+      }
+      queue.push(next);
+    }
+  }
+  return [];
+}
+
+export function stepToDuty(game, world, d, tx, ty, step) {
+  const now = game.elapsed, dist = Math.hypot(tx - d.x, ty - d.y);
+  if (!(dist > 0) || !(step > 0)) return;
+  const cell = n => Math.floor(n / TILE_SIZE);
+  let route = dutyPaths.get(d);
+  if (route && (route.world !== world || route.tx !== tx || route.ty !== ty)) route = null;
+  if (!route?.path.length && !(route?.retryAt > now)) {
+    const a = Math.min(1, (step + 12) / dist);
+    if (isTileBlocked(world, cell(d.x + (tx - d.x) * a), cell(d.y + (ty - d.y) * a), false, false, false)) {
+      const path = findDutyPath(world, cell(d.x), cell(d.y), cell(tx), cell(ty));
+      route = { world, tx, ty, path, retryAt: now + 0.5 };
+      dutyPaths.set(d, route);
+    }
+  }
+  if (route?.path.length) {
+    const { x, y } = route.path.at(-1);
+    const px = (x + 0.5) * TILE_SIZE, py = (y + 0.5) * TILE_SIZE;
+    const left = Math.hypot(px - d.x, py - d.y);
+    if (left <= TILE_SIZE * 2 && !isTileBlocked(world, x, y, false, false, false)) {
+      stepToward(world, d, px, py, Math.min(step, left));
+      if (left <= step + 0.01) route.path.pop();
+      return;
+    }
+    route.path.length = 0;
+  }
+  stepToward(world, d, tx, ty, Math.min(step, dist));
 }
 
 function stepToward(world, ent, tx, ty, step, flying = false) {

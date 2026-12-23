@@ -1584,3 +1584,19 @@ body:has(#chInspectorCard:not(.hidden)) #interactionPrompt {
   animation: none;
   max-width: 34vw;
 }
+
+/* 复产先勘后迁；预览留在原检视卡，不占画布点击区。 */
+#chInspectorCard:has(.ch-drill-plan) { height: 258px !important; }
+.ch-drill-plan {
+  order: 5;
+  border-left: 2px solid var(--ch-gold);
+  padding: 5px 6px;
+  background: #24252a;
+  font-size: 11px;
+  line-height: 1.65;
+  color: #e4ce9a;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+.ch-drill-plan button { grid-column: 2; grid-row: 1 / span 2; }

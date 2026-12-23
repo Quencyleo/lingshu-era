@@ -6,7 +6,7 @@ import { forEachTilledTile, getTile, markTileDirty } from './world.js';
 import {
   consumeLedgerStock, expireContracts, generateDailyOffers, processShippingBin, recordProduction,
 } from './farmEconomy.js';
-import { getFusionStatModifiers, isBundleComplete } from './sandboxFusion.js';
+import { getFusionStatModifiers, isBundleComplete, isStewarding, RICE_FLOOR } from './sandboxFusion.js';
 
 const STEP = 0.5;
 const EPS = 1e-9;
@@ -165,6 +165,11 @@ function growthRate(id, season, mult, hasPastoralBundle = false) {
   return id === 'rice' || id === 'lingzhi' ? mult : mult * (season?.cropMult ?? 1);
 }
 
+function lockedRow(game) {
+  const world = surface(game);
+  return world?.humbleStart && game.day === 1 && !game.stats?.cropsHarvested ? world.spawnY + 3 : null;
+}
+
 export function getFarmContext(game) {
   const farm = ensureFarmState(game);
   const season = SEASONS[game.seasonIdx ?? 0] ?? SEASONS[0];
@@ -184,8 +189,7 @@ export function getFarmContext(game) {
     growthMult, rates, stags, inv: game.inv, host: host(game), accumulator: farm.accumulator,
     sluiceTarget: farm.sluiceTarget, drainedRows: farm.drainedRows,
     autoDrain: farm.autoDrain, pendingSwitch: farm.pendingSwitch, timerCost: TIMER_COST,
-    lockedRow: surface(game)?.humbleStart && game.day === 1 && !game.stats?.cropsHarvested
-      ? surface(game).spawnY + 3 : null,
+    lockedRow: lockedRow(game),
   };
 }
 
@@ -199,6 +203,39 @@ export function canPlant(plot, seedId, context = {}) {
   const season = context.season?.id ?? context.season;
   return known(id) && (!season || CROPS[id].seasons.includes(season)) &&
     (!context.inv || context.inv[seedId] >= 1);
+}
+
+const cropSeeds = new Map(Object.entries(ITEMS).filter(([, def]) => def.crop).map(([id, def]) => [def.crop, id]));
+
+// 分区与普通耕地共用。选址不改地、不复制种子；真正落种前再核销一次。
+// 托管且无稻种时，用两份余粮就地留种，不产生可重复领取的额外背包物品。
+export function discipleSeed(game, plot, cropId, till = false) {
+  if (!plot || !host(game) || (game.tutorialDone === false && !(game.tutorialStep >= 1))) return null;
+  const seed = cropSeeds.get(cropId);
+  if (!seed) return null;
+  const stock = game.inv?.[seed] || 0;
+  const saving = stock === 0 && cropId === 'rice' && isStewarding(game) && game.inv.rice >= RICE_FLOOR + 2;
+  if (!saving && stock < 1) return null;
+  const candidate = till && !plot.tilled ? { ...plot, tilled: true } : plot;
+  const season = SEASONS[game.seasonIdx ?? 0] || SEASONS[0];
+  if (!canPlant(candidate, seed, { season, lockedRow: lockedRow(game) })) return null;
+  return saving ? 'rice' : seed;
+}
+
+export function sowByDisciple(game, tile, cropId, till = false) {
+  const world = surface(game);
+  if (!world || getTile(world, tile.x, tile.y, false) !== tile) return false;
+  const item = discipleSeed(game, tile, cropId, till);
+  if (!item || !consumeLedgerStock(game, item, item === 'rice' ? 2 : 1).ok) return false;
+  if (!Number.isFinite(tile.moisture)) tile.moisture = 0.5;
+  tile.tilled = true;
+  const cycleId = positive(tile.cycleId) ? tile.cycleId : 1;
+  tile.cycleId = cycleId;
+  tile.crop = { id: cropId, growth: 0, maxGrowth: CROPS[cropId].growTime, cycleId };
+  markTileDirty(world, tile);
+  if (game.stats) game.stats.cropsPlanted = (game.stats.cropsPlanted || 0) + 1;
+  if (item === 'rice') game.addLog?.('内务 · 留灵稻两份，续种一畦', 'note');
+  return true;
 }
 
 function divert(farm, rowId, drain) {

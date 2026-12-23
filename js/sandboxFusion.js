@@ -529,6 +529,7 @@ export function resetSandboxFusionState(game) {
   game.sandboxFusion = createSandboxFusionState();
   _reservationsByGame.delete(game);
   _resonanceCacheByGame.delete(game);
+  _tickStateByGame.delete(game);
   return game.sandboxFusion;
 }
 
@@ -638,6 +639,7 @@ export function hydrateSandboxFusion(game, raw) {
   }
   _reservationsByGame.delete(game);
   _resonanceCacheByGame.delete(game);
+  _tickStateByGame.delete(game);
   return ensureSandboxFusionState(game);
 }
 
@@ -799,12 +801,58 @@ export function removeWorkBill(game, billId) {
   return { ok: true };
 }
 
+// 只对本次入世授权。水合换掉 sandboxFusion 对象时，自动撤回托管，绝不改写旧档优先级。
+const stewarded = new WeakSet();
+export function isStewarding(game) {
+  return isHostAuthority(game) && stewarded.has(game.sandboxFusion);
+}
+
+export function setStewardship(game, enabled) {
+  if (!isHostAuthority(game)) return false;
+  const state = ensureSandboxFusionState(game);
+  if (enabled) stewarded.add(state);
+  else stewarded.delete(state);
+  game.addLog?.(enabled ? '已托付内务 · 留种、备膳、轮值，读档后收回。' : '已收回内务 · 原有工单照常执行。', 'note');
+  return true;
+}
+
+export const RICE_FLOOR = 6;
+// 自动退养只适用于未领军令的常驻工匠；不改生命、军械或受击结算。
+export function shouldRegroupWorker(game, d) {
+  return d?.role === 'worker' && d.hp > 0 && d.hp < d.maxHp * 0.65
+    && !d.drafted && !d.activeOrder && !d.moveTarget && !d.holdPosition
+    && !d._isAllyReinforcement && !d.isAllyReinforcement && !d._temporaryAlly
+    && !d.away && !d.onExpedition && !d._haulCarrying
+    && game.activeLayer === 'surface' && isStewarding(game);
+}
+
+function availableResident(d) {
+  return d && !d.dead && d.hp > 0 && !d.drafted && !d._isAllyReinforcement && !d.isAllyReinforcement
+    && !d._temporaryAlly && !d.away && !d.onExpedition && (!d.layer || d.layer === 'surface')
+    && !d.mentalState?.active && !d.activeOrder && !d.moveTarget && !d.holdPosition
+    && !d._haulCarrying && !d.downed && !(d.infected > 0) && !(d.hp < d.maxHp * 0.65);
+}
+
+// 日落和子夜各换一次岗。按常驻次序轮值，不征召、不写军令，受伤/离队时自动换人。
+export function getNightWatch(game) {
+  if (!isStewarding(game) || game.activeLayer !== 'surface') return null;
+  const h = game.timeOfDay;
+  if (!(h >= 18 || h < 6)) return null;
+  const eligible = (game.disciples || []).filter(d => availableResident(d)
+    && (d.workPriorities?.guard ?? (d.jobs?.guard ? 1 : 0)) > 0
+    && !(d.role === 'soldier' && game.squadOrder === 'follow'));
+  if (!eligible.length) return null;
+  const shift = (game.day - 1) * 2 + (h < 6 ? 0 : 1);
+  return eligible[shift % eligible.length];
+}
+
 function hasActiveWorkshopAndCrafter(game) {
   const disciples = Array.isArray(game?.disciples) ? game.disciples : [];
   let crafters = 0;
+  const watch = getNightWatch(game);
   for (const d of disciples) {
-    if (!d || d.dead || !(Number(d.hp) > 0) || d.drafted || d._isAllyReinforcement) continue;
-    const craftPrio = Number(d.workPriorities?.craft ?? 3);
+    if (!availableResident(d) || d === watch || d.state?.startsWith?.('激战')) continue;
+    const craftPrio = Number(d.workPriorities?.craft ?? (d.jobs?.craft === false ? 0 : 3));
     if (craftPrio > 0) crafters++;
   }
   if (crafters <= 0) return { ready: false, crafters: 0, hasStation: false };
@@ -903,10 +951,23 @@ export function craftRecipe(game, recipeId, qty = 1) {
   return { ok: true, critDouble, outMult, protoRes };
 }
 
+// 玩家手开的膳食工单（包括暂停中的）优先，不另起隐形工单。只用剩余工位。
+function mealOrder(game, st) {
+  if (!isStewarding(game) || game.activeLayer !== 'surface' || (game.inv?.spirit_meal || 0) >= 4) return null;
+  if (st.bills.some(b => (b.recipeId === 'cook_meal' || b.recipeId === 'cook_fish_feast')
+      && (b.mode === 'until' || b.remaining > 0))) return null;
+  for (const recipeId of ['cook_meal', 'cook_fish_feast']) {
+    const recipe = RECIPES.find(r => r.id === recipeId);
+    if (recipe && Object.entries(recipe.in).every(([k, n]) =>
+      (game.inv[k] || 0) >= n + (k === 'rice' ? RICE_FLOOR : 0))) return recipeId;
+  }
+  return null;
+}
+
 function tickWorkBills(game) {
   if (!isHostAuthority(game)) return 0;
   const st = ensureSandboxFusionState(game);
-  if (!st.bills.length) return 0;
+  if (!st.bills.length && !isStewarding(game)) return 0;
   const workshop = hasActiveWorkshopAndCrafter(game);
   if (!workshop.ready) return 0;
 
@@ -943,8 +1004,19 @@ function tickWorkBills(game) {
       const outQty = (recipe.out[primaryOut] || 1) * res.outMult;
       game.addLog?.(
         `[宗门工单] 门人按单炼成 ${outName}×${outQty}${res.critDouble ? '（百工双成暴击！）' : ''}`,
-        'good'
+        'note'
       );
+    }
+  }
+  if (executed < maxPerTick) {
+    const recipeId = mealOrder(game, st);
+    if (recipeId) {
+      const res = craftRecipe(game, recipeId);
+      if (res.ok) {
+        const n = RECIPES.find(r => r.id === recipeId).out.spirit_meal * res.outMult;
+        game.addLog?.('内务 · 灶房补制灵米仙膳 ×' + n, 'note');
+        executed++;
+      }
     }
   }
   return executed;

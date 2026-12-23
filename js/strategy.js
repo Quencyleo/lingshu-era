@@ -3,7 +3,8 @@ import {
   SEASONS, WEATHERS, CROPS, ITEMS, TECHS, ERAS, POLICIES,
   QUESTS, TUTORIAL_CHAPTERS, DAO_SKILLS, TILE_SIZE, BUILDINGS, BEAST_SPECIES, FACTIONS, ENEMY_TYPES
 } from './config.js';
-import { createDisciple, createEnemy, createBeast, createMerchant } from './entities.js';
+import { createDisciple, createEnemy, createBeast, createMerchant, isTerritorialBoss } from './entities.js';
+import { isRegrouping, markLateRelief, bloodMoonDue } from './raidDirector.js';
 import * as WorldMod from './world.js';
 import { collectCosmicTribute, calculateCosmicPower, getCosmicNodes, peacefulAnnexCosmic, getCosmicRelicModifiers, getNgPlusModifiers, commitCapture as _commitCaptureBase } from './cosmos.js';
 import * as Kinship from './kinship.js';
@@ -155,6 +156,11 @@ function resolveReachableSpawn(world, opts = {}) {
 export function trySpawnWinterBoss(game) {
   const w = game?.worlds?.surface;
   if (!w || !Array.isArray(game?.enemies?.surface)) return { spawned: false, deferred: true, reason: 'no_world' };
+  // 未讨伐的妖王只驻守本境；下一个冬季不叠加第二只。
+  if (game.enemies.surface.some(e => e?.typeId === 'boss_deerclops' && e.hp > 0 && isTerritorialBoss(e))) {
+    game._pendingWinterBoss = false;
+    return { spawned: false, deferred: false, reason: 'already_alive' };
+  }
   const sx = (w.spawnX ?? 44) * TILE_SIZE + 16;
   const sy = (w.spawnY ?? 44) * TILE_SIZE + 16;
   const sectCenter = { x: sx, y: sy };
@@ -193,8 +199,8 @@ export function trySpawnWinterBoss(game) {
   const boss = createEnemy('boss_deerclops', pt.x, pt.y);
   game.enemies.surface.push(boss);
   game.audio?.play?.('boss');
-  game.addLog?.('❄️ 寒冬咆哮！【Boss·昆仑独眼妖王】踏破风雪现身宗门外围！', 'warn');
-  game.toast?.('❄️ 冬季Boss【昆仑独眼妖王】已降临宗门外围雪原！', 'warn');
+  game.addLog?.('昆仑独眼妖王现于雪原（' + pt.tx + '，' + pt.ty + '）。退至山门八格之内，可避其追击。', 'warn');
+  game.toast?.('独眼妖王现身雪原 · 退回山门内圈可脱战', 'warn');
   return { spawned: true, deferred: false, boss, point: pt };
 }
 
@@ -301,6 +307,11 @@ function _consumeMarketLedgerStock(game, itemId, qty) {
   return { ok: true, fallback: true };
 }
 
+function recordRoutine(game, headline, detail) {
+  if (!game.tutorialDone && game.day < 4) game.toast?.(headline, 'good');
+  game.addLog?.(detail, 'note');
+}
+
 function _notifyShippingSettlement(game, shipRes) {
   if (!game || !shipRes || !shipRes.ok) return false;
   const day = shipRes.day;
@@ -314,8 +325,8 @@ function _notifyShippingSettlement(game, shipRes) {
   }).join('、');
   const bonusTxt = shipRes.qualityBonus > 0 ? `（含品质溢价 +${shipRes.qualityBonus}）` : '';
   game.audio?.play?.('coin');
-  game.toast?.(`宗门出货箱午夜结算：+${shipRes.total} 灵币${bonusTxt}！`, 'good');
-  game.addLog?.(`【宗门出货箱结算】第 ${day} 日售出 ${itemDesc}，实收 +${shipRes.total} 灵币（基础 ${shipRes.baseCredits} + 溢价 ${shipRes.qualityBonus}）。`, 'gold');
+  recordRoutine(game, `宗门出货箱午夜结算：+${shipRes.total} 灵币${bonusTxt}！`,
+    `【宗门出货箱结算】第 ${day} 日售出 ${itemDesc}，实收 +${shipRes.total} 灵币（基础 ${shipRes.baseCredits} + 溢价 ${shipRes.qualityBonus}）。`);
   return true;
 }
 
@@ -628,13 +639,13 @@ export function updateWorldTimeAndEconomy(game, dt) {
   // 日落血月检测 (常规每 4 日；若轮回 NG+ 血月节奏倍率 ≥ 1.3 则加快至每 3 日夜间爆发)
   const ngMods = safeNgPlusMods(game);
   const ngPace = clampNum(Number(ngMods?.bloodMoonPaceMult ?? ngMods?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
-  const bloodInterval = ngPace >= 1.3 ? 3 : 4;
-  const isBloodNightDay = game.day > 1 && game.day % bloodInterval === 0;
+  const isBloodNightDay = bloodMoonDue(game.day, ngPace);
   if (isBloodNightDay && prevHour < 18 && game.timeOfDay >= 18 && !game.bloodMoonWave?.active) {
-    const warnSec = Math.max(10, Math.round(20 / ngPace));
+    // 常规夜长 48 秒：预警 12、首波准备 6、两次转向各 4，留 22 秒交战。
+    const warnSec = Math.max(8, Math.round(12 / ngPace));
     game.bloodMoonWarning = warnSec;
-    game.addLog(`🩸 血月异象浮现！${warnSec}秒后【三波血月魔尸潮】将从四方轮番冲击宗门防线！`, 'warn');
-    game.toast('🩸 血月将至！快加固防线、启动炮塔或备好弹药！', 'warn');
+    game.addLog(`血月异象浮现！${warnSec}秒后【三波血月魔尸潮】将从四方轮番冲击宗门防线！`, 'warn');
+    game.toast('血月将至 · 卯时退潮，三波全歼方有战赏', 'warn');
   }
   if (game.bloodMoonWarning > 0) {
     game.bloodMoonWarning -= dt;
@@ -655,7 +666,7 @@ export function updateWorldTimeAndEconomy(game, dt) {
     }
   }
 
-  // 黎明退散（若三波守城仍在进行中则不强行打断，避免白天调试或加时激战被误清）
+  // 无波次信息的旧档仍可在破晓时恢复常态。
   if (game.isBloodMoon && prevHour < 6 && game.timeOfDay >= 6 && !game.bloodMoonWave?.active) {
     game.isBloodMoon = false;
     game.weather = WEATHERS[0];
@@ -768,8 +779,7 @@ export function refreshLootedRuins(game) {
   }
 
   if (refreshed > 0) {
-    game.addLog?.(`📦 末世物资循环：东侧现代废墟街区重新刷新了 ${refreshed} 处可搜刮建筑！`, 'good');
-    game.toast?.(`📦 废墟补给刷新！${refreshed} 处现代废墟可再次按 F 搜刮！`, 'good');
+    recordRoutine(game, '废墟补给已至', '东侧旧墟有 ' + refreshed + ' 处可再探取 · 靠近按 F');
   }
   return refreshed;
 }
@@ -967,19 +977,19 @@ export function processLivingWorldDiplomacy(game, opts = {}) {
     }
 
     game.audio?.play('coin');
-    game.toast(`🐪 友好商队！【${st.name}】赠礼 +${creditGift} 灵币与特产！`, 'good');
-    game.addLog(`🐪 九州商路：【${factionName}·${st.name}】(关系 ${st.relation}) 派来友好商队赠礼：+${creditGift} 灵石币，${extraTxt}！`, 'gold');
+    recordRoutine(game, `友好商队！【${st.name}】赠礼 +${creditGift} 灵币与特产！`,
+      `九州商路：【${factionName}·${st.name}】(关系 ${st.relation}) 派来友好商队赠礼：+${creditGift} 灵石币，${extraTxt}！`);
   }
 
   // 2. 敌对独立城池 (isCityIndependent && relation < -50，排除已附庸/归附城池) 偶尔派出劫掠队袭扰本宗（避开前2日与血月日）
   const hostileCities = game.settlements.filter(s => isCityIndependent(s) && (s.relation || 0) < -50);
   const daysSinceRaid = Number.isFinite(game._lastRaidDay) ? (day - game._lastRaidDay) : Infinity;
   const ngDiploPace = clampNum(Number(safeNgPlusMods(game)?.bloodMoonPaceMult ?? safeNgPlusMods(game)?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
-  const isBloodDay = day % (ngDiploPace >= 1.3 ? 3 : 4) === 0;
+  const isBloodDay = bloodMoonDue(day, ngDiploPace);
   if (
     hostileCities.length > 0 &&
     day >= 3 &&
-    !game.isBloodMoon &&
+    !game.isBloodMoon && !isRegrouping(game) &&
     !isBloodDay &&
     daysSinceRaid >= 2 &&
     Math.random() < 0.45
@@ -1037,8 +1047,8 @@ function onNewDay(game) {
     game.seasonIdx = (game.seasonIdx + 1) % SEASONS.length;
     if (game.seasonIdx === 0) game.year += 1;
     const s = SEASONS[game.seasonIdx];
-    game.toast(`🗓️ 节气更迭：进入【${s.name}】！`, 'good');
-    game.addLog(`节气轮回进入【${s.name}】，青云灵市物价随之波动。`, 'gold');
+    recordRoutine(game, `节气更迭：进入【${s.name}】！`,
+      `节气轮回进入【${s.name}】，青云灵市物价随之波动。`);
 
     // 冬季触发寒冬Boss【昆仑独眼妖王】（MT-02：统一经 World.findReachableSpawn 解析无山岩可达点，绝不写死坐标刷进山岩）
     if (s.id === 'winter' && game.day >= 9) {
@@ -1113,7 +1123,11 @@ function onNewDay(game) {
   const diploRes = processLivingWorldDiplomacy(game);
 
   // P1-11：四关常规多阶段攻关（北/西/东/南完整 scout → warning → muster → assault）接入每日推进循环（严格遵守活跃/修缮/血月/冷却守卫）
-  if (!diploRes?.raided && typeof PassSiegeMod.maybeTriggerScheduledPassSiege === 'function') {
+  const pace = safeNgPlusMods(game);
+  const reservedNight = bloodMoonDue(game.day, pace?.bloodMoonPaceMult ?? pace?.wormholeRateMult ?? 1);
+  if (!reservedNight && !diploRes?.raided && !isRegrouping(game)
+      && !game.raidDirector?.activeRaid && !game.raidDirector?.activeOffworld
+      && typeof PassSiegeMod.maybeTriggerScheduledPassSiege === 'function') {
     try {
       const hostileCities = (game.settlements || []).filter((st) => isCityIndependent(st) && (st.relation || 0) < -30);
       let preferredPassId = null;
@@ -1548,7 +1562,7 @@ export function startBloodMoonSiege(game, { immediateFirstWave = false, waveKey 
   if (bloodWeather) game.weather = bloodWeather;
 
   const ngPace = clampNum(Number(safeNgPlusMods(game)?.bloodMoonPaceMult ?? safeNgPlusMods(game)?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
-  const prepSecs = Math.max(5, Math.round(10 / ngPace));
+  const prepSecs = Math.max(4, Math.round(6 / ngPace));
   const siegeId = typeof waveKey === 'string' && waveKey
     ? waveKey
     : `bm_d${game.day || 4}_${Math.floor(Math.random() * 1e5)}`;
@@ -1606,6 +1620,34 @@ export function cancelBloodMoonSiege(game) {
 export function updateBloodMoonWave(game, dt) {
   const bm = game?.bloodMoonWave;
   if (!bm || !bm.active || !(dt > 0)) return;
+
+  // 只回收本场带标记的活敌（包括分裂子体）。不走死亡链，不把退潮算作清场；
+  // 在下一波生成/誓约驰援之前处理，旧档即使跨过多个黎明也只结算一次。
+  const nights = Number.isSafeInteger(bm.day) ? game.day - bm.day
+    : (game.timeOfDay >= 6 && game.timeOfDay < 18 ? 1 : 0);
+  if (nights > 1 || (nights === 1 && game.timeOfDay >= 6)) {
+    const surface = game.enemies?.surface || [];
+    const tag = bm.waveTag;
+    let withdrawn = 0;
+    if (typeof tag === 'string' && tag) {
+      for (let i = surface.length - 1; i >= 0; i--) {
+        const e = surface[i];
+        if (e?.hp > 0 && (e._bloodMoonWaveTag === tag || e._bloodWaveTag === tag)) {
+          surface.splice(i, 1);
+          withdrawn++;
+        }
+      }
+    }
+    // 恰在破晓前清完最后一波，仍让下方原有结算发一次奖。
+    if (withdrawn || !tag || bm.phase !== 'fighting' || bm.wave !== bm.totalWaves || nights > 1) {
+      cancelBloodMoonSiege(game);
+      if (nights > 1 || game.timeOfDay >= 12 || !Number.isSafeInteger(bm.day)) markLateRelief(game);
+      bm.remaining = 0;
+      game.addLog?.('卯时退潮 · 残敌退去 ' + withdrawn + '，未全歼三波，不计战赏。', 'gold');
+      game.toast?.('血月已退 · 可整军补给', 'good');
+      return;
+    }
+  }
 
   if (bm.phase === 'prep') {
     bm.prepTimer = Math.max(0, (bm.prepTimer || 0) - dt);
@@ -1667,7 +1709,7 @@ export function updateBloodMoonWave(game, dt) {
         bm.wave += 1;
         const nextDir = pickBloodMoonDir(bm.dirKey);
         const ngPaceNext = clampNum(Number(safeNgPlusMods(game)?.bloodMoonPaceMult ?? safeNgPlusMods(game)?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
-        const nextPrepSecs = Math.max(5, Math.round(10 / ngPaceNext));
+        const nextPrepSecs = Math.max(3, Math.round(4 / ngPaceNext));
         bm.dirKey = nextDir.key;
         bm.dirName = nextDir.name;
         bm.dirAngle = nextDir.angle;
@@ -2605,8 +2647,8 @@ export function spawnVisitingCaravan(game, force = false) {
 
   game.audio?.play?.('coin');
   addSectChronicle(game, `【${theme.name}】携 3 件稀珍与高价收购单造访宗门广场（风水评级：${fs.grade}）。`, 'trade');
-  game.toast?.(`🐪 【${theme.name}】造访宗门广场（停驻至 ${departHour}:00），携 3 件限定奇珍与高价收购单！`, 'good');
-  game.addLog?.(`🐪 实体行商车队：【${theme.name}】(${theme.leaderName}) 已抵达宗门广场，带来 ${offers.map(o => o.itemName).join('、')} 并高价收购 ${bbDef.name}！`, 'gold');
+  recordRoutine(game, `【${theme.name}】造访宗门广场（停驻至 ${departHour}:00），携 3 件限定奇珍与高价收购单！`,
+    `实体行商车队：【${theme.name}】(${theme.leaderName}) 已抵达宗门广场，带来 ${offers.map(o => o.itemName).join('、')} 并高价收购 ${bbDef.name}！`);
   return game.visitingCaravan;
 }
 
@@ -2884,8 +2926,8 @@ export function syncFestivalState(game, dt = 0) {
     addSectMemory(game, `共庆${active.name}`, 10, 1, `fest_day_${active.id}`);
     addSectChronicle(game, `第 ${active.year} 年宗门迎来【${active.name}】——${active.tagline}`, 'festival');
     launchSkyLanterns(game, 6, 2);
-    game.toast?.(`${active.icon} 今日恰逢【${active.name}】！点击顶部佳节横幅参与庆典领赐福、放飞孔明灯！`, 'good');
-    game.addLog?.(`${active.icon} 仙侠佳节：【${active.name}】启幕！${active.desc}`, 'gold');
+    recordRoutine(game, `${active.icon} 今日恰逢【${active.name}】！点击顶部佳节横幅参与庆典领赐福、放飞孔明灯！`,
+      `${active.icon} 仙侠佳节：【${active.name}】启幕！${active.desc}`);
   }
 
   if (Array.isArray(game.skyLanterns) && game.skyLanterns.length > 0 && dt > 0) {
@@ -3760,8 +3802,8 @@ export function claimCompanionBondReward(game, discipleOrKey, tierAt = null) {
   const s = bondState(game);
   s.claimed[key] = Array.from(new Set([...(s.claimed[key] || []), q.at]));
   game.audio?.play('achievement');
-  game.toast?.(`💞 羁绊任务【${q.title}】完成！${c.name}：${q.rewardText}`, 'good');
-  game.addLog?.(`💞 与【${c.name}】的羁绊任务「${q.title}」圆满达成，获得：${q.rewardText}！`, 'gold');
+  game.toast?.(`羁绊任务【${q.title}】完成！${c.name}：${q.rewardText}`, 'good');
+  game.addLog?.(`与【${c.name}】的羁绊任务「${q.title}」圆满达成，获得：${q.rewardText}！`, 'gold');
   return true;
 }
 
@@ -3898,8 +3940,8 @@ export function evaluateCompanionBonds(game) {
       if (aff >= t.at && !notified.includes(t.at)) {
         notified.push(t.at);
         game.audio?.play('gong');
-        game.toast?.(`💞 与【${c.name}】的羁绊加深！解锁专属剧情「${t.name}」（好感 ${t.at}）`, 'good');
-        game.addLog?.(`💞 羁绊：与【${c.name}】好感达到 ${t.at}，解锁专属剧情「${t.name}」与羁绊任务「${t.quest.title}」——${t.quest.desc}。`, 'gold');
+        recordRoutine(game, `与【${c.name}】的羁绊加深！解锁专属剧情「${t.name}」（好感 ${t.at}）`,
+          `羁绊：与【${c.name}】好感达到 ${t.at}，解锁专属剧情「${t.name}」与羁绊任务「${t.quest.title}」——${t.quest.desc}。`);
       }
     }
     const qn = s.questNotified[key] || (s.questNotified[key] = []);
@@ -5487,6 +5529,7 @@ export function isPlayerInIntenseCombat(game, opts = {}) {
   for (const e of enemies) {
     if (!e || !(Number(e.hp) > 0) || !Number.isFinite(e.x) || !Number.isFinite(e.y)) continue;
     const dist = Math.hypot(e.x - p.x, e.y - p.y);
+    if (layer === 'surface' && isTerritorialBoss(e) && !e.aggro) continue;
     if (e.isBoss && dist <= bossRadius) return true;
     if (dist <= closeRadius && (e.aggro || (e.lungeTelegraph || 0) > 0 || (e.chargeTimer || 0) > 0)) return true;
     if (dist <= radius) {
@@ -6484,8 +6527,8 @@ export function evaluateQuests(game) {
         game.addItem(itemId, cnt);
       }
       game.audio?.play('gong');
-      game.toast(`🎉 达成目标【${q.title}】！已发放丰厚奖励！`, 'good');
-      game.addLog(`完成纪元目标【${q.title}】，宗门声望大涨！`, 'gold');
+      recordRoutine(game, `达成目标【${q.title}】！已发放丰厚奖励！`,
+        `完成纪元目标【${q.title}】，宗门声望大涨！`);
     }
   }
 }

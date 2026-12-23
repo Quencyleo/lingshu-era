@@ -16,6 +16,8 @@ import {
   getItemCategory,
 } from './config.js';
 import * as WorldMod from './world.js';
+import { discipleSeed } from './farming.js';
+import { consumeLedgerStock } from './farmEconomy.js';
 import {
   getStockpilePriority,
   isTargetReservedByOther,
@@ -147,7 +149,7 @@ const MAX_COORD = 100000;
 
 const CHOPPABLE_RESOURCE_TYPES = new Set(['pine', 'oak', 'bamboo', 'berry_bush', 'wild_herb']);
 const MINEABLE_RESOURCE_TYPES = new Set(['stone', 'iron_ore', 'copper_ore', 'coal', 'spirit_ore', 'spirit_crystal', 'crystal_vein']);
-const EDIBLE_FOOD_ORDER = Object.freeze(['cooked_rice', 'spirit_stew', 'canned_food', 'berry', 'rice', 'fish']);
+const EDIBLE_FOOD_ORDER = Object.freeze(['spirit_meal', 'cooked_rice', 'spirit_stew', 'canned_food', 'berry', 'rice', 'fish']);
 
 // ============================================================================
 // 1. 通用工具函数
@@ -742,7 +744,7 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
   const consider = (task) => {
     const lvl = prios[task.jobKey] || 0;
     if (lvl <= 0) return;
-    const rKey = task.reserveKey || makeTaskTargetKey(task.action || task.jobKey, task.tx ?? 0, task.ty ?? 0);
+    const rKey = task.reserveKey || makeTaskTargetKey(task.jobKey === 'farm' ? 'farm' : task.action || task.jobKey, task.tx ?? 0, task.ty ?? 0);
     if (!opts.ignoreReservations && isTargetReservedByOther(game, ownerId, rKey)) return;
     const ord = WORK_JOB_KEYS.indexOf(task.jobKey);
     const zRank = Number.isFinite(task.zonePriority) ? task.zonePriority : 2;
@@ -803,7 +805,7 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
           const maxG = Number(tile.crop.maxGrowth) || 100;
           if ((Number(tile.crop.growth) || 0) >= maxG) {
             consider({ jobKey: 'farm', action: 'harvest', kind: 'growing', zoneId: zone.id, cropId: tile.crop.id || targetCropId, tx: pt.tx, ty: pt.ty, x: wx, y: wy });
-          } else if (!tile.watered) {
+          } else if (!tile.watered && !tile.draining) {
             consider({ jobKey: 'farm', action: 'water', kind: 'growing', zoneId: zone.id, cropId: tile.crop.id || targetCropId, tx: pt.tx, ty: pt.ty, x: wx, y: wy });
           }
         } else {
@@ -814,7 +816,7 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
             || tile.ground === 'lava_moat'
             || tile.ground === 'void_space'
             || tile.ground === 'ruin_wall';
-          if (!blocked) {
+          if (!blocked && discipleSeed(game, tile, targetCropId, true)) {
             consider({ jobKey: 'farm', action: 'plant', kind: 'growing', zoneId: zone.id, cropId: targetCropId, tx: pt.tx, ty: pt.ty, x: wx, y: wy });
           }
         }
@@ -1084,9 +1086,8 @@ function tryFeedDiscipleFromStock(game, d) {
   if (!game?.inv || typeof game.inv !== 'object') return false;
   for (const itemId of EDIBLE_FOOD_ORDER) {
     const have = Math.floor(Number(game.inv[itemId]) || 0);
-    if (have > 0) {
-      game.inv[itemId] = have - 1;
-      d.needs.hunger = clamp(d.needs.hunger + 48, 0, 100);
+    if (have > 0 && consumeLedgerStock(game, itemId, 1).ok) {
+      d.needs.hunger = clamp(d.needs.hunger + (itemId === 'spirit_meal' ? ITEMS.spirit_meal.hunger : 48), 0, 100);
       d.hunger = d.needs.hunger;
       return true;
     }
@@ -1119,7 +1120,7 @@ export function stepColonyNeedsAndMood(game, dt, opts = {}) {
   };
 
   for (const d of game.disciples || []) {
-    if (!isPermanentLivingDisciple(d)) continue;
+    if (!isPermanentLivingDisciple(d) || d.away || d.onExpedition || (d.layer && d.layer !== 'surface')) continue;
     summary.updated++;
 
     ensureDisciplePriorities(d);

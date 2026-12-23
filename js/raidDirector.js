@@ -3,6 +3,7 @@
 // 严格遵循 World.findReachableSpawn（0 刷入山岩）、非地表暂停、不孤儿化四关攻防与 Schema v5 原子水合回滚。
 
 import { TILE_SIZE, BUILDINGS, ITEMS, ENEMY_TYPES, SEASONS } from './config.js';
+import { getNgPlusModifiers } from './cosmos.js';
 import * as WorldMod from './world.js';
 import { createEnemy } from './entities.js';
 import * as PassSiegeMod from './passSiege.js';
@@ -591,7 +592,10 @@ export function triggerRaid(game, tactic = 'auto', opts = {}) {
   if (st.activeRaid && st.activeRaid.status === 'active' && !opts.force) {
     return { ok: false, reason: 'raid_already_active', raid: st.activeRaid };
   }
-  if (!opts.force && (game.isBloodMoon || game.bloodMoonWave?.active)) {
+  if (!opts.force && game.passSiege?.activeSiege) return { ok: false, reason: 'pass_siege_active' };
+  if (!opts.force && st.activeOffworld) return { ok: false, reason: 'offworld_event_active' };
+  if (!opts.force && isRegrouping(game)) return { ok: false, reason: 'regrouping' };
+  if (!opts.force && (game.isBloodMoon || game.bloodMoonWave?.active || game.bloodMoonWarning > 0)) {
     return { ok: false, reason: 'blood_moon_active' };
   }
 
@@ -1668,6 +1672,27 @@ function stepArtillerySiege(game, st, raid, aliveList, dt) {
   }
 }
 
+// 试探山门未被击破则撤走本队；保留第一幕，下次再战。不走死亡掉落和胜利结算。
+function withdrawProbe(game, st) {
+  despawnRaidEnemies(game, st.activeOffworld.tag);
+  st.activeOffworld = null;
+  st.lastOffworldResolveDay = game.day;
+  game.addLog?.('天外斥候已撤离，未能截获探器。整顿山防，来日再战。', 'warn');
+}
+
+export function withdrawInvadingProbeOnRescue(game) {
+  const st = game.raidDirector, probe = st?.activeOffworld;
+  if (game.activeLayer !== 'surface' || game.day > 10 || !probe?.tag ||
+      probe.actId !== 'act1_alien_probe' || probe.status !== 'active') return false;
+  const home = getSectCenterPx(game);
+  const inside = game.enemies?.surface?.some(e => e?.hp > 0 &&
+    (e.waveTag === probe.tag || e._raidTag === probe.tag) &&
+    Math.hypot(e.x - home.x, e.y - home.y) <= 8 * TILE_SIZE);
+  if (!inside) return false;
+  withdrawProbe(game, st);
+  return true;
+}
+
 function stepActiveOffworld(game, st, dt) {
   const ev = st.activeOffworld;
   if (!ev || ev.status !== 'active') return;
@@ -1680,6 +1705,8 @@ function stepActiveOffworld(game, st, dt) {
   if (ev.actId === 'act1_alien_probe') {
     if (ev.spawnedCount > 0 && alive.length === 0) {
       resolveOffworldAct(game, 'act1_alien_probe');
+    } else if (ev.elapsed >= 36 && ev.tag) {
+      withdrawProbe(game, st);
     }
     return;
   }
@@ -1755,6 +1782,34 @@ function stepActiveOffworld(game, st, dt) {
   }
 }
 
+// 六时退潮，午时再开战事；普通存读直接由原波次日推算，不写额外计时字段。
+// 滞留数日的旧档在解围当刻另留六个游戏小时，按模拟时钟而非墙钟计时。
+const lateReliefUntil = new WeakMap();
+export function markLateRelief(game) {
+  if (game.bloodMoonWave) lateReliefUntil.set(game.bloodMoonWave, game.day * 24 + game.timeOfDay + 6);
+}
+
+export function bloodMoonDue(day, pace) {
+  return day > 1 && day % (pace >= 1.3 ? 3 : 4) === 0;
+}
+
+export function isRegrouping(game) {
+  // 前十日共用已有的战报日期：一个自动战事之后至少空出次日，不让四个调度器各自排队压营。
+  if (game?.day <= 10) {
+    const rd = game.raidDirector;
+    const latest = Math.max(game._lastRaidDay || 0, rd?.lastRaidDay || 0,
+      game.passSiege?.lastAutoSiegeDay || 0, rd?.lastOffworldResolveDay || 0);
+    if (latest > 0 && game.day - latest < 2) return true;
+    const mods = getNgPlusModifiers(game);
+    if (bloodMoonDue(game.day, mods?.bloodMoonPaceMult ?? mods?.wormholeRateMult ?? 1)) return true;
+  }
+  const bm = game?.bloodMoonWave;
+  if (!bm || bm.active || (bm.phase !== 'cancelled' && bm.phase !== 'victory')) return false;
+  const now = game.day * 24 + game.timeOfDay;
+  const age = now - Number(bm.day) * 24;
+  return (age >= 0 && age < 36) || now < (lateReliefUntil.get(bm) || 0);
+}
+
 /** 每帧推进天机叙事导演（声波衰减 / 活跃袭击 / 天外三幕链 / 每日自动威胁调度） */
 export function updateRaidDirector(game, dt) {
   if (!game || !Number.isFinite(dt) || dt <= 0) return null;
@@ -1797,9 +1852,9 @@ export function updateRaidDirector(game, dt) {
 
     if (raid.delegatedPassSiegeTag) {
       const ps = game.passSiege?.activeSiege;
-      if (!ps || ps.tag !== raid.delegatedPassSiegeTag) {
-        const won = (game.passSiege?.passes?.[raid.passId]?.victories || 0) > 0;
-        if (won) st.totalRaidsDefeated++;
+      // 只认本场战报，不能把此关往年的大捷当作今天失守后的胜绩。
+      if (!ps || ps.tag !== raid.delegatedPassSiegeTag || ps.phase === 'rebuild') {
+        if (ps?.tag === raid.delegatedPassSiegeTag && ps.outcome === 'victory') st.totalRaidsDefeated++;
         raid.status = 'resolved';
         st.activeRaid = null;
       }
@@ -1825,7 +1880,7 @@ export function updateRaidDirector(game, dt) {
         }
         if (alive === 0) {
           resolveActiveRaid(game, 'victory');
-        } else if (raid.elapsed >= 120) {
+        } else if (raid.elapsed >= ((raid.day || game.day) <= 10 ? 36 : 120)) {
           resolveActiveRaid(game, 'timeout');
         }
       }
@@ -1844,7 +1899,8 @@ export function updateRaidDirector(game, dt) {
     const summary = getThreatSummary(game);
     const day = Math.max(1, Math.floor(Number(game.day) || 1));
 
-    if (!summary.graceActive && !game.isBloodMoon && !game.bloodMoonWave?.active) {
+    if (!summary.graceActive && !game.isBloodMoon && !game.bloodMoonWave?.active
+        && !(game.bloodMoonWarning > 0) && !isRegrouping(game)) {
       // 自动推进三幕天外升维链（不与活跃袭击重叠，且相邻两幕自动触发至少间隔 1 日让玩家从容消化战果）
       const offworldCooldownOk = !Number.isInteger(st.lastOffworldResolveDay) || day > st.lastOffworldResolveDay;
       if (offworldCooldownOk && !st.activeOffworld && !st.activeRaid && !game.passSiege?.activeSiege && summary.nextOffworldAct) {
@@ -1858,7 +1914,7 @@ export function updateRaidDirector(game, dt) {
       const sliceBusy = game.passSiege?.southPassSlice?.status === 'awaiting_choice' || game.passSiege?.southPassSlice?.status === 'combat';
       if (
         !st.activeRaid
-        && !st.activeOffworld
+        && !st.activeOffworld && offworldCooldownOk
         && !game.passSiege?.activeSiege
         && !sliceBusy
         && summary.unlockedTactics.length > 0

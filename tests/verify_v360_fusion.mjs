@@ -460,3 +460,369 @@ console.log('[PASS] 17. Safe return, siege protection, hostile range and capped 
   assert.equal(prefersWeaponStrike(scene, 10, 0), true);
 }
 console.log('[PASS] 18. Sword input over workstations, nearby enemies, distant targets and cooldown');
+
+
+// v3.6.2：保留三波全歼判定，同时回收跨日旧档（只认本场标记）。
+const Strategy = await import(repoJs('strategy.js'));
+const Raids = await import(repoJs('raidDirector.js'));
+const E = await import(repoJs('entities.js'));
+const Factory = await import(repoJs('factory.js'));
+{
+  const m = makeMockGame();
+  Object.assign(m, { day: 5, timeOfDay: 5.99, isBloodMoon: true, enemies: { surface: [] } });
+  const outsider = { hp: 100, waveTag: 'other' };
+  const bm = m.bloodMoonWave = { active: true, day: 4, wave: 1, totalWaves: 3, phase: 'fighting',
+    waveTag: 'night_4', kills: 3, remaining: 2, rewardsClaimed: false };
+  const before = { ...m.inv };
+  m.enemies.surface.push({ hp: 1, _bloodWaveTag: bm.waveTag }, outsider,
+    { hp: 5, isSplitChild: true, _bloodMoonWaveTag: bm.waveTag });
+  Strategy.updateBloodMoonWave(m, 0.2);
+  assert(bm.active);
+  m.timeOfDay = 6;
+  Strategy.updateBloodMoonWave(m, 0.2);
+  assert.deepEqual(m.enemies.surface, [outsider]);
+  assert.deepEqual(m.inv, before);
+  assert(!bm.active && !bm.rewardsClaimed && !m.isBloodMoon && bm.kills === 3);
+  assert.equal(Raids.triggerRaid(m).reason, 'regrouping');
+  m.timeOfDay = 12;
+  assert(!Raids.isRegrouping(m));
+  Object.assign(bm, { active: true, phase: 'prep', prepTimer: 0, waveTag: '' });
+  m.day = 10;
+  Strategy.updateBloodMoonWave(m, 0.2);
+  assert(!bm.active && Raids.isRegrouping(m));
+  assert.deepEqual(m.enemies.surface, [outsider]);
+  m.timeOfDay = 18;
+  assert(!Raids.isRegrouping(m));
+  Object.assign(bm, { active: true, day: 9, phase: 'fighting', wave: 3, waveTag: 'last',
+    remaining: 1, _oathRescueTriggered: true });
+  m.timeOfDay = 6;
+  Strategy.updateBloodMoonWave(m, 0.2);
+  assert(bm.rewardsClaimed && m.stats.bloodMoonClears === 1);
+  const credits = m.inv.credits;
+  assert(credits > before.credits);
+  Strategy.updateBloodMoonWave(m, 0.2);
+  assert.equal(m.inv.credits, credits);
+}
+console.log('[PASS] 19. Dawn, stale saves, split children, regroup window and one-time victory');
+{
+  const m = makeMockGame();
+  const c = World.getSafeZoneCenter(m.worlds.surface);
+  const boss = E.createEnemy('boss_deerclops', c.x + 15 * 32, c.y);
+  m.enemies = { surface: [boss] };
+  assert.equal(Strategy.trySpawnWinterBoss(m).reason, 'already_alive');
+  assert(E.isTerritorialBoss(boss));
+  assert(!E.isTerritorialBoss({ ...boss, passSiegeId: 'east' }));
+  assert(E.isDailyWildEnemy(E.createEnemy('zombie', 1, 1), { isBloodMoon: true }));
+  assert(!E.isDailyWildEnemy({ _bloodWaveTag: 'n' }));
+  const can = dx => E.canPursueOutsideGate(boss, { x: c.x + dx * 32, y: c.y }, c);
+  assert(!can(8) && can(9) && !can(26));
+  boss.aggro = true;
+  assert(can(26) && !can(28) && !can(8));
+  const raid = Raids.updateRaidDirector(m, 0.01);
+  const scout = { waveTag: 'scout', hp: 42 };
+  m.enemies.surface.push(scout);
+  raid.activeOffworld = { actId: 'act1_alien_probe', status: 'active', elapsed: 35.9,
+    tag: 'scout', spawnedCount: 1, remaining: 1 };
+  const old = { ...m.inv };
+  Raids.updateRaidDirector(m, 0.2);
+  assert(!raid.activeOffworld && !raid.completedActs.length && !m.enemies.surface.includes(scout));
+  assert.deepEqual(m.enemies.surface, [boss]);
+  assert.deepEqual(m.inv, old);
+}
+console.log('[PASS] 20. Guardian leash, winter uniqueness, intact wild boundary and scout withdrawal');
+
+function lineTest() {
+  const m = makeMockGame(), w = m.worlds.surface = grid();
+  for (const row of w.tiles) for (const t of row) t.resource = null;
+  const [s, out, dest] = w.tiles[10].slice(9, 12);
+  s.building = { id: 'drill', hp: 127, maxHp: 220, dir: 1 };
+  out.building = { id: 'belt', hp: 80, dir: 1 };
+  out.beltItem = { item: 'iron_ore', progress: 0.4, count: 1 };
+  dest.building = { id: 'collector', hp: 220 };
+  const target = w.tiles[7][10];
+  target.resource = { type: 'copper_ore', reserves: 3 };
+  return { m, w, s, out, dest, target, survey: () => Factory.surveyDryDrill(m, s.x, s.y) };
+}
+{
+  const { m, w, s, out, target, survey } = lineTest();
+  const before = structuredClone(w.tiles), inv = { ...m.inv }, original = s.building;
+  const plan = survey();
+  assert(plan.ok && plan.belts.length === 2 && plan.tile === target, plan.reason);
+  assert.deepEqual(w.tiles, before);
+  assert.deepEqual(m.inv, inv);
+  m.inv.wood = 1;
+  assert(!Factory.moveDryDrill(m, plan).ok);
+  assert.equal(m.inv.iron, inv.iron);
+  m.inv.wood = inv.wood;
+  w.tiles[9][10].tilled = true;
+  assert(!Factory.moveDryDrill(m, plan).ok);
+  w.tiles[9][10].tilled = false;
+  assert.deepEqual(m.inv, inv);
+  assert.equal(s.building, original);
+  m.isHost = false;
+  assert(!Factory.moveDryDrill(m, plan).ok);
+  m.isHost = true;
+  assert(Factory.moveDryDrill(m, plan).ok);
+  assert(!Factory.moveDryDrill(m, plan).ok);
+  assert(!s.building && target.building === original && original.hp === 127);
+  assert.equal(m.inv.iron, inv.iron - 2);
+  assert.equal(m.inv.wood, inv.wood - 2);
+  assert.deepEqual(out.beltItem, before[10][10].beltItem);
+  assert.equal(target.resource.reserves, 3);
+  assert.deepEqual(w.tiles.slice(7, 10).map(row => row[10].building.dir), [2,2,2]);
+}
+console.log('[PASS] 21. Dry drill preview, stale plan, precise belt cost, in-transit cargo and replay');
+{
+  const { m, s, out, dest, target, survey } = lineTest();
+  m.unlockedTechs = [];
+  assert(!survey().ok);
+  m.unlockedTechs.push('steam_runes');
+  s.building.readyOutput = { item: 'coal', count: 1 };
+  assert(!survey().ok);
+  delete s.building.readyOutput;
+  out.building.dir = 3;
+  assert(!survey().ok);
+  out.building.dir = 1;
+  dest.building.id = 'furnace';
+  assert(survey().ok);
+  target.resource.type = 'coal';
+  assert(!survey().ok);
+  target.resource.type = 'iron_ore';
+  dest.building.production = { feedMode: 'warehouse' };
+  assert(!survey().ok);
+  dest.building.id = 'collector';
+  target.resource.reserves = 0;
+  assert(!survey().ok);
+  s.resource = { type: 'iron_ore', reserves: 1 };
+  assert(!survey().ok);
+}
+console.log('[PASS] 22. Reject blocked output, reversed belts, incompatible furnace and exhausted sites');
+{
+  const m = makeMockGame();
+  m.inv.seed_rice = 0;
+  m.inv.rice = 8;
+  const w = m.worlds.surface, t = World.getTile(w, w.spawnX + 3, w.spawnY + 3, true);
+  Object.assign(t, { tilled: true, resource: null, rock: null, crop: null, building: null, ruin: null, ground: 'grass' });
+  assert(!Farming.sowByDisciple(m, t, 'rice'));
+  assert(SF.setStewardship(m, true));
+  m.seasonIdx = 3;
+  assert(!Farming.sowByDisciple(m, t, 'rice'));
+  m.seasonIdx = 0;
+  assert(Farming.sowByDisciple(m, t, 'rice'));
+  assert(!Farming.sowByDisciple(m, t, 'rice'));
+  assert.equal(m.inv.rice, 6);
+  t.crop = null;
+  assert(!Farming.sowByDisciple(m, t, 'rice'));
+  FarmEco.recordProduction(m, { itemId: 'seed_rice', quantity: 1, source: 'market' });
+  assert(Farming.sowByDisciple(m, t, 'rice'));
+  assert.equal(m.inv.rice, 6);
+  assert.equal(m.inv.seed_rice, 0);
+  assert(!m.farmEconomy.ledger.some(b => b.itemId === 'seed_rice'));
+  const saved = SF.serializeSandboxFusion(m);
+  SF.hydrateSandboxFusion(m, saved);
+  assert(!SF.isStewarding(m));
+  m.isHost = false;
+  assert(!SF.setStewardship(m, true));
+}
+console.log('[PASS] 23. Opt-in seed saving, six-rice floor, season, one charge, host and reload');
+{
+  const m = makeMockGame(), [a,b] = m.disciples;
+  Object.assign(m.inv, { rice: 8, spirit_meal: 0, meat: 1 });
+  SF.setStewardship(m, true);
+  const bill = SF.addWorkBill(m, 'cook_meal', { mode: 'until', target: 2 }).bill;
+  SF.updateWorkBill(m, bill.id, { enabled: false });
+  SF.updateSandboxFusion(m, 5);
+  assert.equal(m.inv.rice, 8);
+  SF.removeWorkBill(m, bill.id);
+  a.drafted = true; b.away = true;
+  SF.updateSandboxFusion(m, 5);
+  assert.equal(m.inv.rice, 8);
+  a.drafted = false; b.away = false;
+  SF.updateSandboxFusion(m, 5);
+  assert.equal(m.inv.rice, 6);
+  assert.equal(m.inv.meat, 0);
+  assert.equal(m.inv.spirit_meal, 2);
+  SF.updateSandboxFusion(m, 5);
+  assert.equal(m.inv.rice, 6);
+  assert.equal(m.inv.fish, 10);
+  m.inv.rice = 7;
+  SF.updateSandboxFusion(m, 5);
+  assert.equal(m.inv.rice, 6);
+  assert.equal(m.inv.fish, 8);
+  assert.equal(m.inv.spirit_meal, 5);
+  a.needs = { hunger: 20 };
+  CZ.stepColonyNeedsAndMood(m, 0.2);
+  assert.equal(m.inv.spirit_meal, 4);
+  assert.equal(m.farmEconomy.ledger.filter(l => l.itemId === 'spirit_meal').reduce((n,l) => n + l.quantity, 0), 4);
+  assert.equal(SF.getNightWatch(m), null);
+  m.timeOfDay = 18;
+  const watch = SF.getNightWatch(m);
+  assert(watch);
+  m.day++; m.timeOfDay = 0;
+  assert.notEqual(SF.getNightWatch(m), watch);
+  a.workPriorities.guard = 0; b._haulCarrying = { itemId: 'rice' };
+  assert.equal(SF.getNightWatch(m), null);
+}
+console.log('[PASS] 24. Meals, timed shift handoff, manual locks, hauling, consumption and reserve');
+
+{
+  const m = makeMockGame(), [a, b] = m.disciples;
+  Object.assign(a, { role: 'worker', hp: 25 });
+  assert(!SF.shouldRegroupWorker(m, a));
+  SF.setStewardship(m, true);
+  assert(SF.shouldRegroupWorker(m, a));
+  a.drafted = true;
+  assert(!SF.shouldRegroupWorker(m, a));
+  a.drafted = false;
+  a.hp = 65;
+  assert(!SF.shouldRegroupWorker(m, a));
+  const w = m.worlds.surface;
+  const x = w.spawnX + 4, y = w.spawnY + 4;
+  const t = World.getTile(w, x, y, true);
+  Object.assign(t, { tilled: true, resource: null, crop: null, rock: null, building: null, ground: 'grass', ruin: null });
+  const zone = CZ.addZoneRect(m, 'growing', x, y, x, y, { cropId: 'lingzhi' });
+  assert(zone.ok);
+  m.inv.seed_rice = 2;
+  m.inv.seed_lingzhi = 0;
+  assert(!CZ.getNextZoneTaskForDisciple(m, a));
+  m.inv.seed_lingzhi = 1;
+  const task = CZ.getNextZoneTaskForDisciple(m, a);
+  assert.equal(task?.cropId, 'lingzhi');
+  assert.equal(task?.reserveKey, SF.makeTaskTargetKey('farm', x, y));
+  assert(!CZ.getNextZoneTaskForDisciple(m, b));
+  assert(Farming.sowByDisciple(m, t, 'lingzhi', true));
+  assert.equal(t.crop.id, 'lingzhi');
+  assert.equal(m.inv.seed_rice, 2);
+  assert.equal(m.inv.seed_lingzhi, 0);
+}
+console.log('[PASS] 25. Injured worker stand-down, specific seed, zone and plot share one lock');
+
+{
+  // 实机复现：大殿占据 3×3，门人原先在正北墙边沿反复直走。
+  const m = makeMockGame(), w = m.worlds.surface, d = m.disciples[0];
+  const sx = w.spawnX, sy = w.spawnY;
+  for (let x = -4; x <= 4; x++) for (let y = -5; y <= 5; y++) {
+    const t = World.getTile(w, sx + x, sy + y, true);
+    Object.assign(t, { resource: null, rock: null, building: null, buildingPartOf: null, ruin: null,
+      ground: Math.abs(x) <= 1 && Math.abs(y) <= 1 ? 'ruin_wall' : 'grass' });
+  }
+  const gx = (sx + 0.5) * 32, gy = (sy + 3.5) * 32;
+  d.x = gx; d.y = (sy - 1.1) * 32;
+  let detour = false;
+  for (let i = 0; i < 100 && Math.hypot(d.x - gx, d.y - gy) > 28; i++) {
+    m.elapsed += 0.05;
+    E.stepToDuty(m, w, d, gx, gy, 5);
+    if (Math.abs(d.x - gx) > 48) detour = true;
+    assert(!World.isTileBlocked(w, Math.floor(d.x / 32), Math.floor(d.y / 32), false, false, false));
+  }
+  assert(detour && Math.hypot(d.x - gx, d.y - gy) <= 28);
+}
+console.log('[PASS] 26. Duty path rounds a 3x3 obstruction without passing through it');
+
+{
+  const Pass = await import(repoJs('passSiege.js'));
+  const m = makeMockGame();
+  m.day = 5;
+  const gate = Pass.resetPassSiegeState(m);
+  const r = Raids.ensureRaidDirectorState(m);
+  const siege = gate.activeSiege = { passId: 'west', day: 5, phase: 'assault', remaining: 1, tag: 'pass-west', kills: 0 };
+  gate.passes.west.victories = 1; // 往年的捷报不应让本次失守被导演记功。
+  r.activeRaid = { status: 'active', delegatedPassSiegeTag: siege.tag, passId: 'west', day: 5, tactic: 'pass_assault' };
+  const before = { ...m.inv };
+  const soldier = { hp: 97, waveTag: siege.tag, x: m.player.x + 141, y: m.player.y };
+  const other = { hp: 9, waveTag: 'else', x: m.player.x, y: m.player.y };
+  m.enemies = { surface: [soldier, other] };
+  assert(!Pass.concedeBreachedPassOnRescue(m));
+  soldier.x = m.player.x;
+  siege.isSouthPassSlice = true;
+  assert(!Pass.concedeBreachedPassOnRescue(m));
+  siege.isSouthPassSlice = false;
+  siege.day = 11;
+  assert(!Pass.concedeBreachedPassOnRescue(m));
+  siege.day = m.day;
+  assert(Pass.concedeBreachedPassOnRescue(m));
+  assert(!Pass.concedeBreachedPassOnRescue(m));
+  assert.equal(gate.passes.west.breaches, 1);
+  assert.equal(gate.passes.west.rebuildingUntilDay, 6);
+  assert.equal(siege.outcome, 'breach');
+  assert.equal(soldier.hp, 97);
+  assert.deepEqual(m.enemies.surface, [other]);
+  assert.deepEqual(m.inv, before);
+  Raids.updateRaidDirector(m, 0.15);
+  assert(!r.activeRaid && !r.totalRaidsDefeated);
+}
+console.log('[PASS] 27. Early breach needs penetration and rescue, no unrelated removal or historic victory');
+
+{
+  const m = makeMockGame(), r = Raids.ensureRaidDirectorState(m);
+  m.day = 5;
+  assert(!Raids.isRegrouping(m));
+  r.lastRaidDay = 5;
+  m.day = 6;
+  assert(Raids.isRegrouping(m));
+  m.day = 7;
+  assert(!Raids.isRegrouping(m));
+  m.day = 8;
+  assert(Raids.isRegrouping(m));
+  m.day = 9;
+  assert(!Raids.isRegrouping(m));
+  r.lastOffworldResolveDay = 9;
+  m.day = 10;
+  assert(Raids.isRegrouping(m));
+  m.day = 11;
+  m.passSiege = { lastAutoSiegeDay: 10 };
+  assert(!Raids.isRegrouping(m));
+  assert(Raids.bloodMoonDue(6, 1.3) && !Raids.bloodMoonDue(6, 1));
+}
+console.log('[PASS] 28. Automatic threats respect moon nights and recovery days across schedulers');
+
+{
+  const m = makeMockGame(), e = { isBoss: true, typeId: 'boss_deerclops', hp: 20, aggro: false };
+  assert(!E.showsBossBar(m, e));
+  assert(E.showsBossBar(m, { ...e, aggro: true }));
+  assert(E.showsBossBar(m, { ...e, isRiftBoss: true }));
+  assert(!E.showsBossBar(m, { ...e, aggro: true, hp: 0 }));
+  m.activeLayer = 'cavern';
+  assert(E.showsBossBar(m, e));
+}
+console.log('[PASS] 29. Boss bars and HUD reservations agree across retreat, rifts and layers');
+
+{
+  const { prefersStoveCenter } = await import(repoJs('colonyHud.js'));
+  const m = makeMockGame(), t = { x: 45, y: 44, building: { id: 'alchemy_stove' } };
+  const x = 45.5 * 32, y = 44.5 * 32;
+  Object.assign(m.player, { x: x - 32, y });
+  m.controlMode = 'rpg';
+  assert(prefersStoveCenter(m, t, x, y));
+  assert(!prefersStoveCenter(m, t, x + 12, y));
+  m.controlMode = 'colony';
+  assert(!prefersStoveCenter(m, t, x, y));
+  m.controlMode = 'rpg';
+  t.building.blueprint = true;
+  assert(!prefersStoveCenter(m, t, x, y));
+  t.building.blueprint = false;
+  m.player.x = x - 129;
+  assert(!prefersStoveCenter(m, t, x, y));
+}
+console.log('[PASS] 30. Stove center vs overlapping worker, edge selection, blueprints and range');
+
+{
+  const m = makeMockGame(), rd = Raids.ensureRaidDirectorState(m);
+  m.day = 9;
+  const probe = rd.activeOffworld = { tag: 'q9', actId: 'act1_alien_probe', status: 'active', day: 9 };
+  const scout = { waveTag: 'q9', hp: 80, x: m.player.x + 257, y: m.player.y };
+  const unrelated = { waveTag: 'q8', hp: 15, x: m.player.x, y: m.player.y };
+  m.enemies = { surface: [scout, unrelated] };
+  const stock = { ...m.inv };
+  assert(!Raids.withdrawInvadingProbeOnRescue(m));
+  scout.x = m.player.x;
+  probe.actId = 'act2_orbital_scout';
+  assert(!Raids.withdrawInvadingProbeOnRescue(m));
+  probe.actId = 'act1_alien_probe';
+  assert(Raids.withdrawInvadingProbeOnRescue(m));
+  assert(!Raids.withdrawInvadingProbeOnRescue(m));
+  assert.deepEqual(m.enemies.surface, [unrelated]);
+  assert.deepEqual(m.inv, stock);
+  assert(!rd.activeOffworld && rd.lastOffworldResolveDay === 9 && !rd.completedActs.length);
+}
+console.log('[PASS] 31. Early rescue clears the invading probe only, no skip, loot or repeat');

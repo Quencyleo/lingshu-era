@@ -725,7 +725,7 @@ function consumeVeinReserve(game, world, veinTile) {
     if (game.activeLayer === layer) {
       game.spawnFloat?.(veinTile.x * TILE_SIZE + 16, veinTile.y * TILE_SIZE - 8, '矿脉枯竭！', '#f97316');
     }
-    game.addLog?.('一处自动钻机开采的矿脉已枯竭，请向外围山脉或地下矿洞铺设新产线！', 'warn');
+    game.addLog?.('矿脉耗尽（' + veinTile.x + '，' + veinTile.y + '）· 钻机将探取邻脉。', 'note');
   }
   return true;
 }
@@ -1659,9 +1659,14 @@ export function updateFactory(game, dt, snapshot = null) {
         b.timer = 0;
         b.workProgress = 0;
         b.opStatus = 'no_ore';
+        if (!reportedDry.has(b)) {
+          reportedDry.add(b);
+          game.ui?.reportDryDrill?.(tile);
+        }
         continue;
       }
 
+      reportedDry.delete(b);
       const dxPx = tile.x * TILE_SIZE + 16, dyPx = tile.y * TILE_SIZE + 16;
       const nearOx = tamedOxen.some((ox) => Math.hypot(ox.x - dxPx, ox.y - dyPx) <= 180);
       const drillEcoRate = ecoMiningMult < 1.0 ? ecoMiningMult : 1.0;
@@ -1988,6 +1993,129 @@ export function getMachineDiagnostics(game, tx, ty) {
     powerNeed, powerActual, inputBins, readyOutput: ready && { ...ready }, outputDir: dir,
     targetName: target ? BUILDINGS[target.id]?.name || (target.id === 'warehouse_grand' ? '宗门巨仓' : target.id) : '未连接',
     throughputPerMin: throughput(game, b) };
+}
+
+// 只在掌门点「勘脉」和确认时进行反向寻路。保留旧出口、原带货物与仓储归属。
+// 直带可弯折；分流器、装配配方与军械线路须手工排线，不能以“附近有仓”假定可通。
+const reportedDry = new WeakSet();
+function drillLineEnd(world, source) {
+  let tile = source;
+  const seen = new Set();
+  for (let n = 0; n < 64; n++) {
+    const dir = direction(tile.building);
+    tile = getTile(world, tile.x + DIR_DX[dir], tile.y + DIR_DY[dir]);
+    if (!isCompletedFriendlyBuilding(tile?.building) || seen.has(tile)) break;
+    seen.add(tile);
+    const b = tile.building;
+    if (STORAGE_IDS.has(b.id) && b.id !== 'armory') return { smelt: false, name: '入仓' };
+    if (direction(b) === (dir + 2) % 4) break;
+    if (b.id === 'furnace' || b.id === 'resonance_furnace') {
+      return b.production?.feedMode === 'warehouse' ? null : { smelt: true, name: '入炉' };
+    }
+    if (b.id !== 'belt') break;
+  }
+  return null;
+}
+
+const cannotMove = reason => ({ ok: false, reason });
+export function surveyDryDrill(game, tx, ty) {
+  const world = game?.worlds?.surface;
+  if (!world || game.activeLayer !== 'surface') return cannotMove('请回到地表勘脉');
+  if (game.isHost === false || game._isCoopIsolatedWorld || game._inCoopIsolatedWorld ||
+      (game.multiplayer?.connected && !game.multiplayer.isHost)) return cannotMove('请由宗主迁机');
+  const source = getTile(world, tx, ty);
+  const drill = source?.building;
+  if (!isCompletedFriendlyBuilding(drill, 'drill') || isMultiTileSubPart(drill, tx, ty)
+      || drill.bWidth > 1 || drill.bHeight > 1) return cannotMove('原机已变更');
+  if (!game._devGodMode && !game.hasTech?.(BUILDINGS.drill.reqTech)) return cannotMove('需先参悟蒸汽符文');
+  if (predictDrillOutputItem(source, world)) return cannotMove('此处仍有矿可采');
+  if (drill.readyOutput || drill.production?.readyOutput || drill.production?.activeJob || source.beltItem ||
+      drill.hasMat || drill.inputItem || Object.values(drill.production?.inputBins || {}).some(Boolean)) {
+    return cannotMove('请先疏通旧线，送走机内余料');
+  }
+  const end = drillLineEnd(world, source);
+  if (!end) return cannotMove('请先将旧出口用单向带接到仓或收料熔炉');
+  const dir = direction(drill);
+  const outlet = getTile(world, tx + DIR_DX[dir], ty + DIR_DY[dir]);
+  const queue = [{ tile: outlet, depth: 0, prev: null }];
+  const seen = new Set([outlet]);
+  const occupied = new Set([game.player, ...(game.disciples || []), ...(game.beasts || [])]
+    .filter(Boolean).map(unit => Math.floor(unit.x / TILE_SIZE) + ',' + Math.floor(unit.y / TILE_SIZE)));
+  for (let i = 0; i < queue.length; i++) {
+    const prev = queue[i];
+    for (let d = 0; d < 4; d++) {
+      if (i === 0 && !STORAGE_IDS.has(outlet.building.id) && (d + 2) % 4 === direction(outlet.building)) continue;
+      const tile = getTile(world, prev.tile.x - DIR_DX[d], prev.tile.y - DIR_DY[d]);
+      if (!tile || seen.has(tile) || tile.beltItem || tile.tilled || tile.buildingPartOf) continue;
+      seen.add(tile);
+      const cell = tile === source ? { ...tile, building: null } : tile;
+      if (tile !== source && !occupied.has(tile.x + ',' + tile.y) && World.canPlaceStructure(cell, 'drill', world)) {
+        const ore = predictDrillOutputItem(tile, world);
+        if (ore && (!end.smelt || Object.hasOwn(SMELT_MAP, ore))) {
+          const belts = [];
+          for (let p = prev; p.prev; p = p.prev) belts.push({ tile: p.tile, dir: p.dir });
+          const cost = {};
+          if (belts.length) for (const [k, v] of Object.entries(BUILDINGS.belt.cost)) cost[k] = v * belts.length;
+          const route = [[tile.x, tile.y, d], ...belts.map(b => [b.tile.x, b.tile.y, b.dir])];
+          return { ok: true, source, drill, tile, dir: d, belts, ore, cost, dest: end.name,
+            signature: JSON.stringify([tx, ty, dir, ore, end.name, route]) };
+        }
+      }
+      if (prev.depth < 16 && World.canPlaceStructure(cell, 'belt', world)) {
+        queue.push({ tile, dir: d, depth: prev.depth + 1, prev });
+      }
+    }
+  }
+  return cannotMove('十六段内未寻到通路 · 清障或在新矿旁另建枢纽');
+}
+
+export function moveDryDrill(game, preview) {
+  if (!preview?.ok) return cannotMove('请先勘脉');
+  const plan = surveyDryDrill(game, preview.source.x, preview.source.y);
+  if (!plan.ok) return plan;
+  if (plan.drill !== preview.drill || plan.tile !== preview.tile || plan.signature !== preview.signature) {
+    return cannotMove('地形或走线已变，请重新勘脉');
+  }
+  const { source, drill, tile, dir, belts, cost } = plan;
+  const lacking = Object.entries(cost).filter(([k, n]) => (game.inv?.[k] || 0) < n);
+  if (lacking.length) return cannotMove(lacking.map(([k, n]) => ITEMS[k].name + '缺' + (n - (game.inv?.[k] || 0))).join(' · '));
+
+  // 同步小事务：先暂置无货的实体并同步空间索引，账本最后扣费。失败只撤销本次铺设，
+  // 不调用拆除返料，不克隆钻机、在途物或矿藏。网络通知在成功后发送。
+  const world = game.worlds.surface;
+  const cells = new Set([source, tile, ...belts.map(b => b.tile)]);
+  const before = Array.from(cells, t => [t, t.building, t.bWidth, t.bHeight]);
+  const oldDir = drill.dir;
+  let paid = false;
+  try {
+    source.building = null;
+    delete source.bWidth;
+    delete source.bHeight;
+    tile.building = drill;
+    drill.dir = dir;
+    for (const b of belts) {
+      b.tile.building = { id: 'belt', dir: b.dir, hp: BUILDINGS.belt.hp, maxHp: BUILDINGS.belt.hp };
+    }
+    for (const t of cells) markTileDirty(world, t);
+    paid = !belts.length || FarmEconomy.exchangeStock(game, cost).ok;
+  } finally {
+    if (!paid) {
+      drill.dir = oldDir;
+      for (const [t, building, w, h] of before) {
+        t.building = building;
+        if (w != null) t.bWidth = w;
+        if (h != null) t.bHeight = h;
+        markTileDirty(world, t);
+      }
+    }
+  }
+  if (!paid) return cannotMove('仓储核销失败，原线未动');
+  reportedDry.delete(drill);
+  drill.opStatus = 'idle';
+  drill.timer = drill.workProgress = 0;
+  for (const t of cells) game.notifyTileMutation?.(t.x, t.y, t, { layer: 'surface' });
+  game.addLog?.('钻机迁至（' + tile.x + '，' + tile.y + '），续接符带 ' + belts.length + ' 段。', 'good');
+  return plan;
 }
 
 // Invoke before removing the anchor. Construction costs stay with the existing

@@ -37,10 +37,10 @@ if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
         if ($verMatch.Success) {
             $ExpectedAssetVersion = $verMatch.Groups[1].Value
         } else {
-            $ExpectedAssetVersion = "361"
+            $ExpectedAssetVersion = "362"
         }
     } else {
-        $ExpectedAssetVersion = "361"
+        $ExpectedAssetVersion = "362"
     }
 }
 

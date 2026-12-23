@@ -260,7 +260,10 @@ export class UIManager {
     });
     document.getElementById('btnToggleLog')?.addEventListener('click', () => {
       this.logOpen = !this.logOpen;
-      if (this.logOpen) this.minimapOpen = false;
+      if (this.logOpen) {
+        this.minimapOpen = false;
+        if (document.getElementById('btnToggleLog')?.classList.contains('has-notes')) this.chronicleFilter = 'note';
+      }
       this._syncDrawers();
       g.audio.play('click');
     });
@@ -353,9 +356,6 @@ export class UIManager {
     document.querySelectorAll('#chronicleFilterRow .chr-filter-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         this.chronicleFilter = btn.dataset.chr || 'all';
-        document.querySelectorAll('#chronicleFilterRow .chr-filter-btn').forEach(b => {
-          b.classList.toggle('active', b === btn);
-        });
         g.audio?.play?.('click');
         this.renderLogDrawer();
       });
@@ -468,6 +468,8 @@ export class UIManager {
     document.getElementById('bottomHud')?.classList.remove('hidden');
     this.minimapOpen = false;
     this.logOpen = false;
+    this.chronicleFilter = 'all';
+    this.markNotes(false);
     this._syncDrawers();
     const goldIc = document.getElementById('hudGoldIcon');
     if (goldIc) goldIc.innerHTML = this._pxIconHtml('credits', '', 'px-icon-sm');
@@ -651,11 +653,49 @@ export class UIManager {
     return tags;
   }
 
+  markNotes(unread) {
+    const btn = document.getElementById('btnToggleLog');
+    if (!btn) return;
+    btn.classList.toggle('has-notes', unread);
+    btn.title = unread ? '宗门纪事 · 有新宗务' : '展开/收起宗门纪事';
+    btn.setAttribute('aria-label', btn.title);
+  }
+
+  reportDryDrill(tile) {
+    const location = { tx: tile.x, ty: tile.y };
+    this.addLogEntry('钻机停转（' + tile.x + '，' + tile.y + '）· 点此检视，再勘脉接线', 'note', location);
+    // 多机同时耗尽仍只占一卷，展开可分别定位；过期后仍留在宗务簿。
+    const title = '钻机停转 · 勘脉复工';
+    if (!this._scrolls?.some(item => item.title === title)) {
+      this.showMilestone(title, () => {
+        this.chronicleFilter = 'note';
+        this.logOpen = true;
+        this.minimapOpen = false;
+        this._syncDrawers();
+      });
+    }
+  }
+
+  inspectDryDrill({ tx, ty }) {
+    const g = this.game;
+    if (g.activeLayer !== 'surface') return this.toast('请回到地表再检视', 'warn');
+    const tile = World.getTile(g.worlds.surface, tx, ty, false);
+    if (tile?.building?.id !== 'drill') return this.toast('原址已无钻机');
+    this.logOpen = false;
+    this._syncDrawers();
+    g.colonyHud?.selectEntity({ kind: 'building', ref: tile });
+  }
+
   renderLogDrawer() {
+    if (!this.logOpen) return;
     const list = document.getElementById('eventLogList');
     if (!list) return;
     const g = this.game;
     const filter = this.chronicleFilter || 'all';
+    document.querySelectorAll('#chronicleFilterRow .chr-filter-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.chr === filter);
+    });
+    if (filter === 'note') this.markNotes(false);
     const chronicles = Array.isArray(g.sectChronicle) ? g.sectChronicle : [];
     const logs = Array.isArray(this._logBuffer) ? this._logBuffer : [];
 
@@ -717,13 +757,20 @@ export class UIManager {
     };
 
     const makeLogNode = (it) => {
-      const el = document.createElement('div');
+      const el = document.createElement(it.location ? 'button' : 'div');
+      if (it.location) {
+        el.type = 'button';
+        el.onclick = () => this.inspectDryDrill(it.location);
+      }
       el.className = `log-entry ${it.kind || ''}`;
       el.textContent = `[D${it.day} ${it.hh}:${it.mm}] ${it.msg}`;
+      if (it.times > 1) el.textContent += ' · 共' + it.times + '次';
       return el;
     };
 
-    if (filter === 'all') {
+    if (filter === 'note') {
+      for (const it of logs) if (it.kind === 'note') list.appendChild(makeLogNode(it));
+    } else if (filter === 'all') {
       const topChron = chronicles.slice(0, 6);
       for (const ch of topChron) list.appendChild(makeChronicleNode(ch));
       const maxLogs = g.tutorialDone ? 12 : 5;
@@ -742,19 +789,26 @@ export class UIManager {
     if (list.children.length === 0) {
       const empty = document.createElement('div');
       empty.style.cssText = 'font-size:11px;color:var(--text-muted);padding:6px 2px;';
-      empty.textContent = filter === 'all'
+      empty.textContent = filter === 'note' ? '暂无宗务。收成、工单、商路与缺矿消息将汇入此卷。' : filter === 'all'
         ? '宗门初立，尚无卷宗记载。开荒、建阵、外交与同门传艺皆将载入编年史。'
         : '此分类下暂无宗门编年史记载（列国宣战、同门师徒杰作、佳节外交与护山破阵将自动铭刻）。';
       list.appendChild(empty);
     }
   }
 
-  addLogEntry(msg, kind = '') {
+  addLogEntry(msg, kind = '', location = null) {
     const g = this.game;
     const hh = String(Math.floor(g.timeOfDay || 0)).padStart(2, '0');
     const mm = String(Math.floor(((g.timeOfDay || 0) % 1) * 60)).padStart(2, '0');
     if (!Array.isArray(this._logBuffer)) this._logBuffer = [];
-    this._logBuffer.unshift({ day: g.day || 1, hh, mm, msg, kind, ts: Date.now() });
+    msg = this._cleanUiText(msg);
+    let times = 1;
+    if (kind === 'note') {
+      const idx = this._logBuffer.findIndex(it => it.kind === kind && it.day === g.day && it.msg === msg);
+      if (idx >= 0) times += this._logBuffer.splice(idx, 1)[0].times || 1;
+      if (!this.logOpen || this.chronicleFilter !== 'note') this.markNotes(true);
+    }
+    this._logBuffer.unshift({ day: g.day || 1, hh, mm, msg, kind, location, times, ts: Date.now() });
     if (this._logBuffer.length > 40) this._logBuffer.length = 40;
     this.renderLogDrawer();
   }
@@ -1188,7 +1242,7 @@ export class UIManager {
           if (cdEl) cdEl.textContent = `${bmw.dirName || '四方'}来袭 · ${Math.max(0, Math.ceil(bmw.prepTimer || 0))}s`;
         } else {
           if (lblEl) lblEl.innerHTML = `${this._uiIco('order_charge', 12)} <b>血月第 ${bmw.wave || 1}/${bmw.totalWaves || 3} 波激战</b>`;
-          if (cdEl) cdEl.textContent = `残敌 ${bmw.remaining || 0} · 斩杀 ${bmw.kills || 0}`;
+          if (cdEl) cdEl.textContent = `余 ${bmw.remaining || 0} · 六时退潮`;
         }
       } else if (g.bloodMoonWarning > 0 || g.isBloodMoon) {
         bmEl.classList.remove('hidden');
@@ -1250,7 +1304,7 @@ export class UIManager {
     // Boss血条避让 + 四季仙侠佳节条 + 来访行商车队条
     let bosses = 0;
     for (const e of g.getCurrentEnemies()) {
-      if (e?.isBoss && e.hp > 0 && ++bosses === 2) break;
+      if (Entities.showsBossBar(g, e) && ++bosses === 2) break;
     }
     const hasBoss = bosses > 0;
     const toasts = document.getElementById('toastContainer');
@@ -11042,6 +11096,32 @@ export class UIManager {
     const sf = SandboxFusion.ensureSandboxFusionState(g);
     const wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
+
+    const onDuty = SandboxFusion.isStewarding(g);
+    const watch = SandboxFusion.getNightWatch(g);
+    const plan = document.createElement('section');
+    plan.className = 'sect-duty';
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.id = 'btnSectDuty';
+    toggle.className = onDuty ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
+    toggle.setAttribute('aria-pressed', String(onDuty));
+    toggle.textContent = onDuty ? '收回内务' : '托付内务';
+    toggle.onclick = () => {
+      if (!SandboxFusion.setStewardship(g, !onDuty)) return g.toast('内务须由宗主亲授', 'warn');
+      this.renderModal();
+    };
+    const title = document.createElement('strong');
+    const night = g.timeOfDay >= 18 || g.timeOfDay < 6;
+    title.textContent = '内务轮值 · ' + (!onDuty ? '待授命' : watch ? '当值：' + watch.name : night ? '暂无可值守门人' : '日间务农');
+    const guide = document.createElement('div');
+    guide.textContent = '缺稻种时以两份灵稻续种一畦；有工位与肉或鱼时，仙膳不足四份则补一炉。'
+      + '两项均留六份灵稻。日落、子夜换岗，负伤工匠退养，遵从禁工与征召。读档后收回。';
+    const stock = document.createElement('small');
+    stock.textContent = '现存 · 灵稻 ' + (g.inv.rice || 0) + '　稻种 ' + (g.inv.seed_rice || 0) + '　仙膳 ' + (g.inv.spirit_meal || 0)
+      + '　另有膳食工单时以工单为准';
+    plan.append(toggle, title, guide, stock);
+    wrap.appendChild(plan);
 
     // 快捷新增工单条
     const addBar = document.createElement('div');

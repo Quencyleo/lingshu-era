@@ -144,7 +144,8 @@ function despawnPassSiegeEnemies(game, tag, passId = null) {
 /** v3.5.0 结算攻关波次存活敌军归属：retreat 退兵统一移除；breach 突破正式移交为地表自由劫匪并剥离全部旧波次标签 */
 function settlePassSiegeWaveEnemies(game, siege, mode = 'retreat') {
   if (!siege || !Array.isArray(game?.enemies?.surface)) return 0;
-  if (mode === 'retreat') {
+  // 前十日普通攻关告破后袭军携掠撤离，保留关损而不是留一群无期限追杀的散兵。
+  if (mode === 'retreat' || (siege.day <= 10 && !siege.isSouthPassSlice)) {
     const removed = despawnPassSiegeEnemies(game, siege.tag);
     siege.remaining = 0;
     return removed;
@@ -1286,6 +1287,16 @@ function finalizeSouthPassHoldOpenVictory(game, siege = null) {
     spiritStone: spirit,
     msg: outcomeSummary,
   };
+}
+
+// 山门腹地失守且掌门被救回：沿用常规失守结算，绝不计为守关大捷或掉落。
+export function concedeBreachedPassOnRescue(game) {
+  const siege = game.passSiege?.activeSiege;
+  if (game.activeLayer !== 'surface' || siege?.phase !== 'assault' || siege.isSouthPassSlice || !(siege.day <= 10)) return false;
+  const { sect } = getPassAnchorsPx(game, siege.passId);
+  if (!game.enemies?.surface?.some(e => e?.hp > 0 && isEnemyOfSiege(e, siege)
+      && Math.hypot(e.x - sect.x, e.y - sect.y) < 140)) return false;
+  return resolveActivePassSiege(game, 'breach').ok;
 }
 
 /** 结束当前活跃攻关（'retreat' 守关大捷 / 'breach' 关隘失守）并进入战后重建 */

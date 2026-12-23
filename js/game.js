@@ -3587,7 +3587,7 @@ class LingShuGame {
           const slot = this.getActiveSlot();
           // 敌人与丹灶、作物或门人重叠时优先出剑；交战中不可误开工坊。
           const combatStrike = slot?.type === 'weapon' && Entities.prefersWeaponStrike(this, this.mouse.worldX, this.mouse.worldY);
-          const sel = combatStrike ? null : this.colonyHud?.selectAtWorld(this.mouse.worldX, this.mouse.worldY);
+          const sel = combatStrike ? null : this.colonyHud?.selectAtWorld(this.mouse.worldX, this.mouse.worldY, true);
           if (sel?.kind === 'disciple' || sel?.kind === 'siegeUnit') return;
           if (sel?.kind === 'building' && !sel.ref.hostile) {
             // 检视机器不能误切配方。保留手工敲蓝图、开闸和开宝箱等直接交互。
@@ -9489,14 +9489,12 @@ class LingShuGame {
               landBossPhase = 2;
             }
           } else {
-            const activeGuardian = curEn.find(e => e && e.hp > 0 && (e.isGuardian || (typeof e.typeId === 'string' && e.typeId.startsWith('guardian_'))) && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 760);
-            const activeBoss = !activeGuardian ? curEn.find(e => e && e.hp > 0 && e.isBoss && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 560) : null;
-            if (activeGuardian || (this.activeLayer === 'surface' && this.ecology?.activeEncounter)) {
+            const activeGuardian = curEn.find(e => e && e.hp > 0 && e.aggro && (e.isGuardian || (typeof e.typeId === 'string' && e.typeId.startsWith('guardian_'))) && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 760);
+            const activeBoss = !activeGuardian ? curEn.find(e => e && e.hp > 0 && e.isBoss && (e.aggro || !Entities.isTerritorialBoss(e)) && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 560) : null;
+            if (activeGuardian) {
               mood = 'guardian';
-              if (activeGuardian) {
-                const hpRatio = (Number(activeGuardian.maxHp) > 0) ? (Number(activeGuardian.hp) / Number(activeGuardian.maxHp)) : 1;
-                landBossPhase = hpRatio > 0.66 ? 1 : (hpRatio > 0.33 ? 2 : 3);
-              }
+              const hpRatio = (Number(activeGuardian.maxHp) > 0) ? (Number(activeGuardian.hp) / Number(activeGuardian.maxHp)) : 1;
+              landBossPhase = hpRatio > 0.66 ? 1 : (hpRatio > 0.33 ? 2 : 3);
             } else if (activeBoss) {
               mood = 'boss';
               const hpRatio = (Number(activeBoss.maxHp) > 0) ? (Number(activeBoss.hp) / Number(activeBoss.maxHp)) : 1;

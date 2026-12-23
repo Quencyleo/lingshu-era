@@ -1,6 +1,7 @@
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
 import { TILE_SIZE, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, getBuildingFootprint } from './config.js';
 import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
+import { showsBossBar } from './entities.js';
 import { drawLandmarks } from './landmarks.js';
 import * as FormationMod from './formation.js';
 import * as BlueprintsMod from './blueprints.js';
@@ -7808,7 +7809,7 @@ export class PixelRenderer {
 
   // ===== 屏幕顶部中央 史诗 Boss 血条 =====
   _renderBossHealthBar(ctx, enemies, W, dt, elapsed, game = null) {
-    const bosses = (enemies || []).filter(en => en && en.isBoss && en.hp > 0);
+    const bosses = (enemies || []).filter(en => showsBossBar(game, en));
     if (bosses.length === 0) return;
 
     // 优先展示首个/主 Boss（若同屏多 Boss 则顺次叠放最多 2 条）
