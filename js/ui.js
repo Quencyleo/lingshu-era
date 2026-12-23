@@ -70,6 +70,7 @@ import {
 import * as ArtisanMachines from './artisanMachines.js';
 
 const MODAL_LABELS = {
+  profile: '角色与个人属性 [U]',
   inventory: '随身背包与宗门仓库 [E]',
   build: '营造天工 [B]',
   craft: '装备炼丹 [I]',
@@ -289,7 +290,16 @@ export class UIManager {
     });
     document.getElementById('hudRealmBadge')?.addEventListener('click', () => {
       if (!g.running || g.activeEvent) return;
-      this.openModal('tech', 'dao', { bypassLock: true });
+      this.openModal('profile', null, { bypassLock: true });
+    });
+    // v3.7.1 [U] 角色 · 个人属性（启蒙首日即可打开；输入框内不拦截）
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'KeyU' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (!g.running || g.activeEvent) return;
+      e.preventDefault();
+      this.toggleModal('profile', null, { bypassLock: true });
     });
     document.getElementById('btnSkipTutorial')?.addEventListener('click', () => g.skipTutorial());
     document.getElementById('btnRecallHome')?.addEventListener('click', () => g.recallToSectHome());
@@ -875,9 +885,18 @@ export class UIManager {
           }
         });
         el.addEventListener('click', () => g.selectHotbar(idx));
+        el.addEventListener('mouseenter', () => this._showHotbarTip(idx, true));
+        el.addEventListener('mouseleave', () => this._hideHotbarTip());
         container.appendChild(el);
         this._hotbarNodes.push({ el, keySpan, iconSpan, nameSpan, countSpan, lastIconKey: '' });
       }
+    }
+
+    // v3.7.1 格内不再塞道具名：切换选中时在快捷栏正上方浮现一行克制名称提示
+    if (this._hotbarTipActive !== g.activeHotbar) {
+      const firstPaint = this._hotbarTipActive === undefined;
+      this._hotbarTipActive = g.activeHotbar;
+      if (!firstPaint && Number.isInteger(g.activeHotbar)) this._showHotbarTip(g.activeHotbar, false);
     }
 
     for (let idx = 0; idx < 10; idx++) {
@@ -923,6 +942,49 @@ export class UIManager {
         countSpan.style.display = countStr !== '' ? '' : 'none';
       }
     }
+  }
+
+  _ensureHotbarTip() {
+    const wrap = document.querySelector('#bottomHud .bottom-toolbar-wrap');
+    if (!wrap) return null;
+    let tip = document.getElementById('hotbarNameTip');
+    if (!tip || tip.parentElement !== wrap) {
+      tip?.remove();
+      tip = document.createElement('div');
+      tip.id = 'hotbarNameTip';
+      tip.className = 'hotbar-name-tip';
+      tip.setAttribute('aria-live', 'polite');
+      wrap.appendChild(tip);
+    }
+    return tip;
+  }
+
+  _showHotbarTip(idx, fromHover = false) {
+    const g = this.game;
+    const tip = this._ensureHotbarTip();
+    const slotEl = this._hotbarNodes?.[idx]?.el;
+    if (!tip || !slotEl) return;
+    const slot = g.backpackSlots?.[idx] || null;
+    const info = slot ? g.getSlotDisplayInfo?.(slot) : null;
+    const name = slot ? String(info?.name || slot.id || '') : '';
+    clearTimeout(this._hotbarTipTimer);
+    if (!name) { tip.classList.remove('show'); return; }
+    const cnt = (info && info.count !== null && info.count !== undefined && Number(info.count) > 1) ? ` × ${info.count}` : '';
+    tip.textContent = `${this._cleanUiText(name)}${cnt}`;
+    const wrapRect = tip.parentElement.getBoundingClientRect();
+    const r = slotEl.getBoundingClientRect();
+    tip.style.left = `${Math.round(r.left - wrapRect.left + r.width / 2)}px`;
+    tip.classList.add('show');
+    this._hotbarTipHover = !!fromHover;
+    if (!fromHover) {
+      this._hotbarTipTimer = setTimeout(() => { if (!this._hotbarTipHover) tip.classList.remove('show'); }, 1600);
+    }
+  }
+
+  _hideHotbarTip() {
+    this._hotbarTipHover = false;
+    clearTimeout(this._hotbarTipTimer);
+    document.getElementById('hotbarNameTip')?.classList.remove('show');
   }
 
   updateHud() {
@@ -1027,7 +1089,8 @@ export class UIManager {
         zoneBadgeEl.dataset.zoneSig = zKey;
         zoneBadgeEl.className = `hud-zone-badge ${zCls}`;
         zoneBadgeEl.title = zTip;
-        zoneBadgeEl.innerHTML = `${this._uiIco(zIcon, 11)}<span>${zLabel}</span>`;
+        zoneBadgeEl.dataset.zoneIcon = zIcon;
+        zoneBadgeEl.innerHTML = `<span>${zLabel}</span>`;
       }
       if (g.running && g.activeLayer === 'surface') {
         const prev = this._lastZoneTierKey;
@@ -1081,7 +1144,8 @@ export class UIManager {
 
     const pwrPill = document.getElementById('hudPowerPill');
     if (pwrPill) {
-      const showPwr = g.isUnlocked('tech') || (g.power?.gen || 0) > 0 || (g.power?.use || 0) > 0;
+      // v3.7.1 发电与耗电均为 0 时自动隐藏，避免无意义的 0/0kW 噪音
+      const showPwr = (g.power?.gen || 0) > 0 || (g.power?.use || 0) > 0;
       pwrPill.classList.toggle('hidden', !showPwr);
       if (showPwr) {
         const pTxt = `${g.power.gen}/${g.power.use}kW`;
@@ -1748,7 +1812,7 @@ export class UIManager {
     const daoEarlyOpen = !g.isUnlocked('tech') && (g.tutorialStep >= 1 || (g.player?.cult || 0) >= 25);
     document.querySelectorAll('.folder-tab').forEach(btn => {
       const key = btn.dataset.modal;
-      const unlocked = key === 'inventory' || g.isUnlocked(key) || (key === 'tech' && daoEarlyOpen);
+      const unlocked = key === 'inventory' || key === 'profile' || g.isUnlocked(key) || (key === 'tech' && daoEarlyOpen);
       btn.classList.toggle('tab-locked-hidden', !unlocked);
       btn.classList.toggle('active', this.currentModal === key);
       btn.classList.toggle('just-unlocked', this._justUnlocked.has(key));
@@ -1779,6 +1843,7 @@ export class UIManager {
     if (this.game.activeEvent) return;
     if (this.hotkeyOverlayOpen) this.toggleHotkeyOverlay(false);
     const alwaysFree = name === 'inventory'
+      || name === 'profile'
       || name === 'codex'
       || name === 'realm'
       || name === 'caravan'
@@ -1987,6 +2052,10 @@ export class UIManager {
     } else if (name === 'shipping_bin') {
       titleEl.textContent = '宗门出货箱';
       this._renderShippingBinBody(bodyEl);
+    } else if (name === 'profile') {
+      titleEl.textContent = '角色 · 个人属性';
+      this.currentTab = null;
+      this._renderProfileBody(bodyEl);
     } else if (name === 'market') {
       titleEl.textContent = '青云灵市';
       const tabs = [
@@ -6977,6 +7046,7 @@ export class UIManager {
   // ===== [V] 青云灵市（今日农产合约 + 每日高价商行悬赏 + 全物品说明 + 16×16像素图标 + 单行按钮 + 防原地刷价） =====
   _renderMarketBody(bodyEl, tab) {
     const g = this.game;
+    const extrasMark = bodyEl.childElementCount;
 
     // v3.4.0 今日农产合约（青云直采 · 限本宗自产/加工 · 反倒卖套利）
     const econState = FarmEconomy.ensureEconomyState(g);
@@ -7139,6 +7209,40 @@ export class UIManager {
       bodyEl.appendChild(strip);
     }
 
+    // v3.7.1 合约与悬赏收折为一行摘要（按需展开），把视野还给主清单
+    {
+      const extraEls = Array.from(bodyEl.children).slice(extrasMark);
+      if (extraEls.length > 0) {
+        const offerCnt = Array.isArray(farmOffers) ? farmOffers.length : 0;
+        const commList = Array.isArray(commissions) ? commissions : [];
+        const commReady = commList.filter(c => {
+          if (!c || c.completed || c.done || typeof c.itemId !== 'string') return false;
+          const need = Number.isSafeInteger(c.qty ?? c.amount) && (c.qty ?? c.amount) >= 1 ? (c.qty ?? c.amount) : 1;
+          return Math.floor(g.inv[c.itemId] || 0) >= need;
+        }).length;
+        const fold = document.createElement('div');
+        fold.className = `cz-fold${this.marketExtrasOpen ? ' open' : ''}`;
+        fold.dataset.marketExtras = '1';
+        const head = document.createElement('button');
+        head.type = 'button';
+        head.className = 'cz-fold-head';
+        const parts = [];
+        if (offerCnt) parts.push(`今日农产合约 <b>${offerCnt}</b> 份`);
+        if (commList.length) parts.push(`商行悬赏 <b>${commList.length}</b> 笔${commReady ? `<span class="cz-fold-ready"> · ${commReady} 笔可交付</span>` : ''}`);
+        head.innerHTML = `<span>${parts.join('<span class="cz-fold-sep">·</span>') || '今日合约与悬赏'}</span><span class="cz-fold-toggle">${this.marketExtrasOpen ? '收起' : '展开'}</span>`;
+        head.addEventListener('click', () => {
+          this.marketExtrasOpen = !this.marketExtrasOpen;
+          g.audio?.play?.('click');
+          this.renderModal();
+        });
+        const foldBody = document.createElement('div');
+        foldBody.className = 'cz-fold-body';
+        for (const el of extraEls) foldBody.appendChild(el);
+        fold.append(head, foldBody);
+        bodyEl.appendChild(fold);
+      }
+    }
+
     const curSeasonObj = SEASONS[Math.max(0, Math.min(SEASONS.length - 1, Math.floor(Number(g.seasonIdx) || 0)))] || SEASONS[0];
     const curSeasonId = curSeasonObj?.id || 'spring';
     const curSeasonName = curSeasonObj?.name || '春·清明';
@@ -7149,147 +7253,195 @@ export class UIManager {
     };
     const isSeedInSeason = (seasons) => !seasons || seasons.length === 0 || seasons.length >= 4 || seasons.includes(curSeasonId);
 
-    const buildMarketTable = (mode, entries) => {
-      const wrap = document.createElement('div');
-      wrap.className = 'work-prio-wrap';
-      wrap.style.marginBottom = '10px';
-      const tbl = document.createElement('table');
-      tbl.className = 'work-prio-table';
-      tbl.dataset.marketTable = mode;
-      tbl.innerHTML = `
-        <thead>
-          <tr>
-            <th style="text-align:left;width:210px;">物品名称</th>
-            <th style="text-align:left;">实用说明</th>
-            <th style="text-align:right;width:64px;">持有</th>
-            <th style="text-align:right;width:96px;">${mode === 'sell' ? '收购行情' : '单价'}</th>
-            <th style="text-align:right;width:${mode === 'sell' ? '190px' : '168px'};">交易操作</th>
-          </tr>
-        </thead>
-      `;
-      const tbody = document.createElement('tbody');
-      for (const item of entries) {
-        const id = Array.isArray(item) ? item[0] : item;
-        const def = Array.isArray(item) ? item[1] : ITEMS[id];
-        if (!def) continue;
+    // v3.7.1 极简 Master-Detail 灵市：左侧单行清单（38px）+ 右侧固定详情卡
+    const seasonLabel = (ss) => (!ss || ss.length === 0 || ss.length >= 4) ? '全季' : ss.map(s => SEASON_CN[s] || s).join('/');
+    const keepScroll = () => {
+      const st = bodyEl.scrollTop;
+      this.renderModal();
+      bodyEl.scrollTop = st;
+    };
+    const doTrade = (mode, id, amt) => {
+      const price = mode === 'sell' ? getSellPrice(g, id) : getBuyPrice(g, id);
+      if (mode === 'sell') {
+        const real = Math.min(Math.floor(g.inv[id] || 0), amt);
+        if (real <= 0) return;
+        if (typeof Strategy.sellMarketItem === 'function') {
+          const res = Strategy.sellMarketItem(g, id, real);
+          if (!res?.ok) return;
+          g.syncInventorySlots?.();
+        } else {
+          g.inv[id] -= real;
+          g.addItem('credits', real * price);
+          g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
+          g.audio.play('coin');
+        }
+      } else {
+        if (amt <= 0) return;
+        if (typeof Strategy.buyMarketItem === 'function') {
+          const res = Strategy.buyMarketItem(g, id, amt);
+          if (!res?.ok) return;
+          g.syncInventorySlots?.();
+        } else {
+          if ((g.inv.credits || 0) < price * amt) { g.toast('灵石币不足', 'warn'); return; }
+          g.inv.credits -= price * amt;
+          g.addItem(id, amt);
+          g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
+          g.audio.play('coin');
+        }
+      }
+      this.marketSelectedId = id;
+      evaluateTutorial(g);
+      keepScroll();
+    };
+
+    const buildMarketMasterDetail = (mode, groups) => {
+      const allIds = groups.flatMap(gr => gr.ids);
+      const shell = document.createElement('div');
+      shell.className = 'cz-md';
+      shell.dataset.marketMd = mode;
+
+      const list = document.createElement('div');
+      list.className = 'cz-md-list';
+      list.dataset.marketTable = mode;
+      const head = document.createElement('div');
+      head.className = 'cz-row cz-row-head';
+      head.innerHTML = `<span></span><span>物品</span><span class="num">持有</span><span class="num">${mode === 'sell' ? '收购价' : '单价'}</span><span></span>`;
+      list.appendChild(head);
+
+      const detail = document.createElement('aside');
+      detail.className = 'cz-md-detail cz-detail';
+      detail.dataset.marketDetail = mode;
+
+      if (!this.marketSelectedId || !allIds.includes(this.marketSelectedId)) this.marketSelectedId = allIds[0] || null;
+      const rowEls = new Map();
+
+      const renderDetail = (id) => {
+        const def = ITEMS[id];
+        if (!def) { detail.innerHTML = '<div class="cz-empty">将鼠标移到左侧物品上查看详情</div>'; return; }
         const qty = Math.floor(g.inv[id] || 0);
         const price = mode === 'sell' ? getSellPrice(g, id) : getBuyPrice(g, id);
-        const mult = g.marketMults[id] || 1;
-        const trend = mult >= 1.12 ? '高' : (mult <= 0.88 ? '低' : '平');
-        const trendCol = mult >= 1.12 ? '#3eb89a' : (mult <= 0.88 ? '#d9534f' : '#98a4b7');
-        const fullDesc = this._cleanUiText(this._itemDescWithCropMeta(id, def));
+        const catMeta = ITEM_CATEGORY_META[getItemCategory(id)];
         const seedSeasons = getSeedSeasons(id);
-        const isCropSeed = Array.isArray(seedSeasons);
-        const tr = document.createElement('tr');
-        tr.dataset.itemId = id;
-        tr.dataset.isSeed = isCropSeed ? '1' : '0';
-        tr.title = `${def.name}：${fullDesc}`;
-
-        let seedBadgesHtml = '';
-        if (mode === 'buy' && isCropSeed) {
-          const allYear = seedSeasons.length === 0 || seedSeasons.length >= 4;
-          const inSeason = isSeedInSeason(seedSeasons);
-          const sTxt = allYear ? '全季' : seedSeasons.map(s => SEASON_CN[s] || s).join('/');
-          const badgeStyle = allYear
-            ? 'border:1px solid #2b6b5d;background:#132622;color:#3eb89a;'
-            : inSeason
-              ? 'border:1px solid #2b6b5d;background:#132622;color:#7be3c7;'
-              : 'border:1px solid #5a4626;background:#261e12;color:#d4a652;';
-          seedBadgesHtml += `<span style="font-size:10px;padding:0 4px;line-height:1.4;border-radius:2px;white-space:nowrap;${badgeStyle}">${inSeason ? sTxt : `非当季·${sTxt}`}</span>`;
-          if (CROPS[def.crop]?.regrowTime) {
-            seedBadgesHtml += '<span style="font-size:10px;padding:0 4px;line-height:1.4;border-radius:2px;white-space:nowrap;border:1px solid #3c4657;background:#171d26;color:#9fd0fc;">复收</span>';
-          }
-        }
-
-        const tdName = document.createElement('td');
-        tdName.style.cssText = 'text-align:left;padding:3px 7px;white-space:normal;word-break:break-word;';
-        tdName.innerHTML = `
-          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-weight:700;color:#e6ebf2;">
-            ${this._pxIconHtml(id, '', 'px-icon-sm')}
-            <span>${this._esc(def.name)}</span>
-            ${seedBadgesHtml}
-          </div>
-        `;
-
-        const tdDesc = document.createElement('td');
-        tdDesc.style.cssText = 'text-align:left;padding:3px 7px;font-size:11px;color:#98a4b7;line-height:1.35;white-space:normal;word-break:break-word;';
-        tdDesc.textContent = fullDesc;
-
-        const tdQty = document.createElement('td');
-        tdQty.className = 'mono';
-        tdQty.style.cssText = `text-align:right;padding:3px 7px;font-variant-numeric:tabular-nums;font-weight:700;color:${qty > 0 ? '#e6ebf2' : '#6e7a8d'};`;
-        tdQty.textContent = String(qty);
-
-        const tdPrice = document.createElement('td');
-        tdPrice.className = 'mono';
-        tdPrice.style.cssText = 'text-align:right;padding:3px 7px;font-variant-numeric:tabular-nums;white-space:nowrap;';
-        tdPrice.innerHTML = mode === 'sell'
-          ? `<span style="color:${trendCol};font-size:10px;margin-right:4px;">[${trend}]</span><b style="color:#d4a652;">${price}币</b>`
-          : `<b style="color:#d4a652;">${price}币</b>`;
-
-        const tdAct = document.createElement('td');
-        tdAct.style.cssText = 'text-align:right;padding:3px 6px;white-space:nowrap;';
-        const btnWrap = document.createElement('div');
-        btnWrap.style.cssText = 'display:inline-flex;gap:4px;justify-content:flex-end;';
-
+        const crop = Array.isArray(seedSeasons) ? CROPS[def.crop] : null;
+        const rows = [];
+        rows.push([mode === 'sell' ? '收购价' : '单价', `${price}<small> 币</small>`]);
+        rows.push(['持有', String(qty)]);
         if (mode === 'sell') {
-          for (const [amt, txt] of [[1, '卖1'], [5, '卖5'], [qty, '全卖']]) {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = amt === 1 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
-            b.style.cssText = 'height:24px;padding:0 7px;font-size:11px;font-variant-numeric:tabular-nums;';
-            b.textContent = txt;
-            b.addEventListener('click', () => {
-              const real = Math.min(Math.floor(g.inv[id] || 0), amt);
-              if (real <= 0) return;
-              if (typeof Strategy.sellMarketItem === 'function') {
-                const res = Strategy.sellMarketItem(g, id, real);
-                if (!res?.ok) return;
-                g.syncInventorySlots?.();
-              } else {
-                g.inv[id] -= real;
-                g.addItem('credits', real * price);
-                g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
-                g.audio.play('coin');
-              }
-              evaluateTutorial(g);
-              this.renderModal();
-            });
-            btnWrap.appendChild(b);
-          }
-        } else {
-          for (const amt of [1, 5]) {
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = amt === 1 ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
-            b.style.cssText = 'height:24px;padding:0 7px;font-size:11px;font-variant-numeric:tabular-nums;';
-            b.textContent = `买${amt} (${price * amt}币)`;
-            b.addEventListener('click', () => {
-              if (typeof Strategy.buyMarketItem === 'function') {
-                const res = Strategy.buyMarketItem(g, id, amt);
-                if (!res?.ok) return;
-                g.syncInventorySlots?.();
-              } else {
-                if ((g.inv.credits || 0) < price * amt) { g.toast('灵石币不足', 'warn'); return; }
-                g.inv.credits -= price * amt;
-                g.addItem(id, amt);
-                g.stats.marketTrades = (g.stats.marketTrades || 0) + 1;
-                g.audio.play('coin');
-              }
-              evaluateTutorial(g);
-              this.renderModal();
-            });
-            btnWrap.appendChild(b);
-          }
+          const mult = g.marketMults[id] || 1;
+          const trend = mult >= 1.12 ? '<span class="good">偏高</span>' : (mult <= 0.88 ? '<span class="bad">偏低</span>' : '平稳');
+          rows.push(['今日行情', trend]);
         }
-        tdAct.appendChild(btnWrap);
-        tr.append(tdName, tdDesc, tdQty, tdPrice, tdAct);
-        tbody.appendChild(tr);
+        if (crop) {
+          const yieldDef = ITEMS[crop.yieldItem];
+          const est = yieldDef ? getSellPrice(g, crop.yieldItem) : 0;
+          const inSeason = isSeedInSeason(seedSeasons);
+          rows.push(['适种季节', `${seasonLabel(seedSeasons)}${inSeason ? '' : '<small class="bad"> · 非当季</small>'}`]);
+          if (Number(crop.growTime) > 0) rows.push(['成熟时间', `约 ${Math.round(crop.growTime)} 秒`]);
+          rows.push(['单株产量', `${crop.yieldMin}~${crop.yieldMax} 份${this._esc(yieldDef?.name || crop.name || '')}`]);
+          if (est > 0) rows.push(['产物估值', `约 ${est}<small> 币/份</small>`]);
+          if (crop.regrowTime) rows.push(['复收', `采后每 ${Math.round(crop.regrowTime)} 秒再熟`]);
+        }
+        const desc = this._cleanUiText(def.desc || '') || this._cleanUiText(this._itemDescWithCropMeta(id, def));
+        detail.innerHTML = `
+          <div class="cz-detail-hero">
+            <div class="cz-detail-icon">${this._pxIconHtml(id, '', 'px-icon-lg')}</div>
+            <div class="cz-detail-title">
+              <div class="cz-detail-name">${this._esc(def.name)}</div>
+              <div class="cz-detail-sub">${this._esc(catMeta?.label || '物资')}${crop ? ` · ${seasonLabel(seedSeasons)}` : ''}</div>
+            </div>
+          </div>
+          <p class="cz-detail-desc">${this._esc(desc)}</p>
+          <div class="cz-kv">${rows.map(([k, v]) => `<div class="cz-kv-row"><span class="cz-k">${k}</span><span class="cz-v">${v}</span></div>`).join('')}</div>
+          <div class="cz-detail-actions"></div>
+        `;
+        const acts = detail.querySelector('.cz-detail-actions');
+        const opts = mode === 'sell'
+          ? [[1, `出售 1 · ${price} 币`, true], [5, '出售 5', false], [qty, `全部 ${qty}`, false]]
+          : [[1, `购买 1 · ${price} 币`, true], [5, `购买 5 · ${price * 5}`, false], [10, `购买 10 · ${price * 10}`, false]];
+        for (const [amt, txt, main] of opts) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = main ? 'cz-btn main' : 'cz-btn';
+          b.textContent = txt;
+          if (mode === 'sell' && qty < 1) b.disabled = true;
+          if (mode === 'buy' && (g.inv.credits || 0) < price * amt) b.disabled = true;
+          b.addEventListener('click', () => doTrade(mode, id, amt));
+          acts.appendChild(b);
+        }
+      };
+
+      const select = (id) => {
+        rowEls.get(this.marketSelectedId)?.classList.remove('selected');
+        this.marketSelectedId = id;
+        rowEls.get(id)?.classList.add('selected');
+        renderDetail(id);
+      };
+
+      for (const gr of groups) {
+        if (gr.ids.length === 0) continue;
+        if (gr.label) {
+          const lbl = document.createElement('div');
+          lbl.className = 'cz-group-label';
+          lbl.innerHTML = `<span>${this._esc(gr.label)}</span><span class="cz-group-count">${gr.ids.length}</span>`;
+          list.appendChild(lbl);
+        }
+        for (const id of gr.ids) {
+          const def = ITEMS[id];
+          if (!def) continue;
+          const qty = Math.floor(g.inv[id] || 0);
+          const price = mode === 'sell' ? getSellPrice(g, id) : getBuyPrice(g, id);
+          const seedSeasons = getSeedSeasons(id);
+          const isCropSeed = Array.isArray(seedSeasons);
+          let sub = '';
+          if (mode === 'buy' && isCropSeed) {
+            const inSeason = isSeedInSeason(seedSeasons);
+            sub = `${inSeason ? '' : '非当季 · '}${seasonLabel(seedSeasons)}${CROPS[def.crop]?.regrowTime ? ' · 复收' : ''}`;
+          } else if (mode === 'sell') {
+            const mult = g.marketMults[id] || 1;
+            if (mult >= 1.12) sub = '<span class="good">行情偏高</span>';
+            else if (mult <= 0.88) sub = '<span class="bad">行情偏低</span>';
+          }
+          const row = document.createElement('div');
+          row.className = `cz-row${id === this.marketSelectedId ? ' selected' : ''}${isCropSeed && !isSeedInSeason(seedSeasons) ? ' off-season' : ''}`;
+          row.dataset.itemId = id;
+          row.dataset.marketRow = id;
+          row.dataset.isSeed = isCropSeed ? '1' : '0';
+          row.tabIndex = 0;
+          row.innerHTML = `
+            <span class="cz-row-ico">${this._pxIconHtml(id, '', 'px-icon')}</span>
+            <span class="cz-row-name"><b>${this._esc(def.name)}</b>${sub ? `<small>${sub}</small>` : ''}</span>
+            <span class="cz-row-qty num${qty > 0 ? '' : ' zero'}">${qty}</span>
+            <span class="cz-row-price num">${price}<small>币</small></span>
+            <span class="cz-row-act"></span>
+          `;
+          const act = row.querySelector('.cz-row-act');
+          const quick = mode === 'sell' ? [[1, '卖1'], [5, '卖5']] : [[1, '买1'], [5, '买5']];
+          for (const [amt, txt] of quick) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'cz-btn sm';
+            b.textContent = txt;
+            b.title = mode === 'sell' ? `出售 ${amt} 件 · ${price * amt} 币` : `购买 ${amt} 件 · ${price * amt} 币`;
+            if (mode === 'sell' && qty < 1) b.disabled = true;
+            b.addEventListener('click', (e) => { e.stopPropagation(); doTrade(mode, id, amt); });
+            act.appendChild(b);
+          }
+          row.addEventListener('mouseenter', () => renderDetail(id));
+          row.addEventListener('click', () => select(id));
+          row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(id); } });
+          rowEls.set(id, row);
+          list.appendChild(row);
+        }
       }
-      tbl.appendChild(tbody);
-      wrap.appendChild(tbl);
-      return wrap;
+      list.addEventListener('mouseleave', () => renderDetail(this.marketSelectedId));
+      renderDetail(this.marketSelectedId);
+      shell.append(list, detail);
+      return shell;
     };
+
+    // 顶部单行工具条：分类筛选（左）+ 当季信息与切换（右）
+    const toolbar = document.createElement('div');
+    toolbar.className = 'cz-toolbar';
 
     if (tab === 'sell') {
       const sellable = Object.entries(ITEMS).filter(([id, def]) =>
@@ -7313,27 +7465,14 @@ export class UIManager {
         g.audio?.play?.('click');
         this.renderModal();
       });
-      catBar.style.marginBottom = '8px';
-      bodyEl.appendChild(catBar);
+      toolbar.appendChild(catBar);
+      bodyEl.appendChild(toolbar);
 
-      const filteredSell = sellable.filter(([id]) => this.marketSellFilter === 'all' || getItemCategory(id) === this.marketSellFilter);
-      if (this.marketSellFilter === 'all') {
-        for (const catId of ITEM_CATEGORY_ORDER) {
-          const list = filteredSell.filter(([id]) => getItemCategory(id) === catId);
-          if (list.length === 0) continue;
-          const meta = ITEM_CATEGORY_META[catId];
-          const sec = document.createElement('section');
-          sec.className = 'inv-group-section';
-          const hdr = document.createElement('div');
-          hdr.className = 'inv-group-header';
-          hdr.style.setProperty('--cat-color', meta.color);
-          hdr.innerHTML = `<span>${this._esc(meta.label)}</span><span class="inv-group-count">${list.length}</span>`;
-          sec.append(hdr, buildMarketTable('sell', list));
-          bodyEl.appendChild(sec);
-        }
-        return;
-      }
-      bodyEl.appendChild(buildMarketTable('sell', filteredSell));
+      const filteredSell = sellable.map(([id]) => id).filter(id => this.marketSellFilter === 'all' || getItemCategory(id) === this.marketSellFilter);
+      const groups = this.marketSellFilter === 'all'
+        ? ITEM_CATEGORY_ORDER.map(catId => ({ label: ITEM_CATEGORY_META[catId]?.label || catId, ids: filteredSell.filter(id => getItemCategory(id) === catId) }))
+        : [{ label: null, ids: filteredSell }];
+      bodyEl.appendChild(buildMarketMasterDetail('sell', groups));
     } else {
       const legacySeeds = [
         'seed_rice', 'seed_lingzhi', 'seed_cyberwheat', 'seed_icelotus',
@@ -7373,34 +7512,6 @@ export class UIManager {
         return isSeedInSeason(ss);
       });
 
-      const seedBar = document.createElement('div');
-      seedBar.dataset.marketSeedBar = '1';
-      seedBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:5px 9px;margin-bottom:8px;background:#1a2029;border:1px solid #3c4657;border-radius:2px;font-size:11.5px;';
-      const seedInfo = document.createElement('div');
-      seedInfo.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;color:#cbd5e1;';
-      seedInfo.innerHTML = `
-        ${this._uiIco(curSeasonId, 13)}
-        <span>当季轮换：<b style="color:#e6ebf2;">${this._esc(curSeasonName)}</b></span>
-        <span class="mono" style="color:#98a4b7;font-variant-numeric:tabular-nums;">${this.marketShowAllSeasonSeeds ? `已显示全季种子 ${unlockedSeedCount} 种` : `当季/全季可种 ${inSeasonSeedCount}/${unlockedSeedCount} 种`}</span>
-      `;
-      const toggleBtn = document.createElement('button');
-      toggleBtn.type = 'button';
-      toggleBtn.dataset.marketSeedToggle = '1';
-      toggleBtn.className = this.marketShowAllSeasonSeeds ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
-      toggleBtn.style.cssText = 'height:24px;padding:0 9px;font-size:11px;white-space:nowrap;';
-      toggleBtn.setAttribute('aria-pressed', String(!this.marketShowAllSeasonSeeds));
-      toggleBtn.textContent = this.marketShowAllSeasonSeeds ? '显示全季种子' : '仅当季种子';
-      toggleBtn.title = this.marketShowAllSeasonSeeds
-        ? '当前展示全部已解锁季节种子，点击切回仅当季种子'
-        : '当前仅展示本季可种与全季种子，点击切换为显示全季种子';
-      toggleBtn.addEventListener('click', () => {
-        this.marketShowAllSeasonSeeds = !this.marketShowAllSeasonSeeds;
-        g.audio?.play?.('click');
-        this.renderModal();
-      });
-      seedBar.append(seedInfo, toggleBtn);
-      bodyEl.appendChild(seedBar);
-
       const countsByCat = Object.create(null);
       for (const k of ITEM_CATEGORY_ORDER) countsByCat[k] = 0;
       for (const id of visibleBuyIds) {
@@ -7415,27 +7526,400 @@ export class UIManager {
         g.audio?.play?.('click');
         this.renderModal();
       });
-      catBar.style.marginBottom = '8px';
-      bodyEl.appendChild(catBar);
+
+      const seedBar = document.createElement('div');
+      seedBar.className = 'cz-toolbar-aside';
+      seedBar.dataset.marketSeedBar = '1';
+      const seedInfo = document.createElement('span');
+      seedInfo.className = 'cz-muted';
+      seedInfo.textContent = this.marketShowAllSeasonSeeds
+        ? `${curSeasonName} · 全季种子 ${unlockedSeedCount} 种`
+        : `${curSeasonName} · 当季 ${inSeasonSeedCount}/${unlockedSeedCount} 种`;
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.dataset.marketSeedToggle = '1';
+      toggleBtn.className = 'cz-btn sm';
+      toggleBtn.setAttribute('aria-pressed', String(!this.marketShowAllSeasonSeeds));
+      toggleBtn.textContent = this.marketShowAllSeasonSeeds ? '显示全季种子' : '仅当季种子';
+      toggleBtn.title = this.marketShowAllSeasonSeeds
+        ? '当前展示全部已解锁季节种子，点击切回仅当季种子'
+        : '当前仅展示本季可种与全季种子，点击切换为显示全季种子';
+      toggleBtn.addEventListener('click', () => {
+        this.marketShowAllSeasonSeeds = !this.marketShowAllSeasonSeeds;
+        g.audio?.play?.('click');
+        this.renderModal();
+      });
+      seedBar.append(seedInfo, toggleBtn);
+      toolbar.append(catBar, seedBar);
+      bodyEl.appendChild(toolbar);
 
       const filteredBuy = visibleBuyIds.filter(id => this.marketBuyFilter === 'all' || getItemCategory(id) === this.marketBuyFilter);
-      if (this.marketBuyFilter === 'all') {
-        for (const catId of ITEM_CATEGORY_ORDER) {
-          const list = filteredBuy.filter(id => getItemCategory(id) === catId);
-          if (list.length === 0) continue;
-          const meta = ITEM_CATEGORY_META[catId];
-          const sec = document.createElement('section');
-          sec.className = 'inv-group-section';
-          const hdr = document.createElement('div');
-          hdr.className = 'inv-group-header';
-          hdr.style.setProperty('--cat-color', meta.color);
-          hdr.innerHTML = `<span>${this._esc(meta.label)}</span><span class="inv-group-count">${list.length}</span>`;
-          sec.append(hdr, buildMarketTable('buy', list));
-          bodyEl.appendChild(sec);
-        }
-        return;
+      const groups = this.marketBuyFilter === 'all'
+        ? ITEM_CATEGORY_ORDER.map(catId => ({ label: ITEM_CATEGORY_META[catId]?.label || catId, ids: filteredBuy.filter(id => getItemCategory(id) === catId) }))
+        : [{ label: null, ids: filteredBuy }];
+      bodyEl.appendChild(buildMarketMasterDetail('buy', groups));
+    }
+  }
+
+  // ===== [U] 角色 · 个人属性（两栏：掌门风采/穿戴装备/灵器工具 | 四维状态/核心属性/生效增益/道技） =====
+  _renderProfileBody(bodyEl) {
+    if (!bodyEl) return;
+    const g = this.game;
+    const p = g?.player;
+    if (!p) {
+      bodyEl.innerHTML = '<div class="cz-empty">尚未入世，暂无个人属性</div>';
+      return;
+    }
+    let st = null;
+    try { st = Entities.getPlayerStats(g); } catch (_) { st = null; }
+    const fus = st?.fusionMods || this._profSafe(() => SandboxFusion.getFusionStatModifiers(g), {}) || {};
+    const past = st?.pastoralMods || this._profSafe(() => ArtisanMachines.getActivePastoralBuffModifiers(g), {}) || {};
+
+    const left = this._profHeroHtml(g, p) + this._profEquipHtml(g, p, st) + this._profToolsHtml(g);
+    const right = this._profVitalsHtml(g, p, st, fus)
+      + this._profStatsHtml(g, p, st, fus, past)
+      + this._profBuffsHtml(g, p)
+      + this._profSkillsHtml(p);
+
+    bodyEl.innerHTML = `
+      <div class="cz-split">
+        <div class="cz-col-left">${left}</div>
+        <div class="cz-col-right">${right}</div>
+      </div>`;
+
+    bodyEl.querySelectorAll('[data-prof-act]').forEach((el) => {
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        this._profAction(el.getAttribute('data-prof-act'));
+      });
+    });
+  }
+
+  _profSafe(fn, fallback = null) {
+    try {
+      const v = fn();
+      return v === undefined ? fallback : v;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  _profNum(v, digits = 0) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '0';
+    return digits > 0 ? n.toFixed(digits) : String(Math.round(n));
+  }
+
+  _profPct(cur, max) {
+    const c = Number(cur), m = Number(max);
+    if (!Number.isFinite(c) || !Number.isFinite(m) || m <= 0) return 0;
+    return Math.max(0, Math.min(100, Math.round((c / m) * 100)));
+  }
+
+  _profRealmInfo(p) {
+    const maxIdx = Math.max(0, (REALMS?.length || 1) - 1);
+    const idx = Math.max(0, Math.min(maxIdx, Math.floor(Number(p?.realm) || 0)));
+    const realm = REALMS?.[idx] || REALMS?.[0] || { name: '凡胎初醒', reqCult: 80 };
+    const isMax = idx >= maxIdx;
+    const cult = Math.max(0, Number(p?.cult) || 0);
+    const req = Math.max(1, Number(realm.reqCult) || 1);
+    return { idx, maxIdx, realm, isMax, cult, req, canBreak: !isMax && cult >= req, pct: isMax ? 100 : this._profPct(cult, req) };
+  }
+
+  _profHeroHtml(g, p) {
+    const ri = this._profRealmInfo(p);
+    const url = this._profSafe(() => getPortraitDataUrl('player'), '');
+    const portrait = url
+      ? `<img class="cz-hero-portrait-img" src="${this._esc(url)}" alt="" draggable="false" />`
+      : this._pxIconHtml('player', '', 'px-icon-lg');
+    const cultTxt = ri.isMax ? `${Math.floor(ri.cult)}` : `${Math.floor(ri.cult)} / ${ri.req}`;
+    let action = '';
+    if (ri.isMax) action = '<span class="cz-tag">已达飞升绝巅</span>';
+    else if (ri.canBreak) action = '<button class="cz-btn main" data-prof-act="breakthrough">渡劫突破</button>';
+    else action = `<span class="cz-muted">距突破 ${Math.max(0, Math.ceil(ri.req - ri.cult))}</span>`;
+    return `
+      <div class="cz-card">
+        <div class="cz-hero">
+          <div class="cz-hero-portrait">${portrait}</div>
+          <div>
+            <div class="cz-hero-name">${this._esc(this._cleanUiText(p.name || '掌门'))}</div>
+            <div class="cz-hero-sub">${this._esc(this._cleanUiText(g.sectName || '无名宗门'))} · ${this._esc(ri.realm.name)}</div>
+            <div class="cz-hero-sub">第 ${ri.idx + 1} / ${ri.maxIdx + 1} 重境界</div>
+          </div>
+        </div>
+        <div class="cz-kv">
+          <div class="cz-kv-row"><span class="cz-k">修为</span><span class="cz-v">${cultTxt}</span></div>
+        </div>
+        <div class="cz-bar xp"><i style="width:${ri.pct}%"></i></div>
+        <div class="cz-kv">
+          <div class="cz-kv-row"><span class="cz-k">道果点 ${Math.max(0, Math.floor(Number(p.daoPoints) || 0))}</span><span class="cz-v">${action}</span></div>
+        </div>
+      </div>`;
+  }
+
+  _profRelicEffectText(eff) {
+    if (!eff) return '';
+    const parts = [];
+    if (eff.qiRegen) parts.push(`回灵 +${this._profNum(eff.qiRegen, 1)}/s`);
+    if (eff.cultMult && eff.cultMult !== 1) parts.push(`修为 +${Math.round((eff.cultMult - 1) * 100)}%`);
+    if (eff.speedMult && eff.speedMult !== 1) parts.push(`移速 +${Math.round((eff.speedMult - 1) * 100)}%`);
+    if (eff.defBonus) parts.push(`护甲 +${this._profNum(eff.defBonus)}`);
+    if (eff.sanityRegen) parts.push(`道心 +${this._profNum(eff.sanityRegen, 1)}/s`);
+    if (eff.infectResist) parts.push(`抗毒 ${Math.round(eff.infectResist * 100)}%`);
+    if (eff.critBonus) parts.push(`暴击 +${Math.round(eff.critBonus * 100)}%`);
+    if (eff.autoZap) parts.push('自动雷击');
+    return parts.slice(0, 3).join(' · ');
+  }
+
+  _profSlotHtml(label, iconKey, name, meta, act, empty = false) {
+    return `
+      <div class="cz-slot-row" data-prof-act="${this._esc(act)}" title="${this._esc(label)}">
+        <div class="cz-slot${empty ? ' empty' : ''}">${empty ? '' : this._pxIconHtml(iconKey, '', 'px-icon-lg')}</div>
+        <div>
+          <div class="cz-slot-name">${this._esc(this._cleanUiText(name))}</div>
+          <div class="cz-slot-meta">${this._esc(label)}${meta ? ' · ' + this._esc(meta) : ''}</div>
+        </div>
+      </div>`;
+  }
+
+  _profEquipHtml(g, p, st) {
+    const W = EQUIPMENT?.weapons || {};
+    const A = EQUIPMENT?.armors || {};
+    const R = EQUIPMENT?.relics || {};
+    const wDef = st?.weapon || W[p.weapon] || W.wood_sword || null;
+    const aDef = st?.armor || A[p.armor] || A.cloth_robe || null;
+    const rDef = p.relic ? (R[p.relic] || null) : null;
+    const wm = wDef ? this._profSafe(() => this._getWeaponMetrics(wDef.id), null) : null;
+    const rows = [];
+
+    rows.push(wDef
+      ? this._profSlotHtml('主武器', wDef.id, wDef.name || wDef.id,
+        wm ? `${wm.typeLabel} · 伤害 ${wm.dmg} · 秒伤 ${wm.dps}` : `伤害 ${this._profNum(wDef.dmg)}`, 'equip')
+      : this._profSlotHtml('主武器', '', '未装备', '', 'equip', true));
+
+    rows.push(aDef
+      ? this._profSlotHtml('护甲', aDef.id, aDef.name || aDef.id,
+        `防御 ${this._profNum(aDef.def)} · 气血 +${this._profNum(aDef.hpBonus)}`, 'equip')
+      : this._profSlotHtml('护甲', '', '未装备', '', 'equip', true));
+
+    rows.push(rDef
+      ? this._profSlotHtml('本命法宝', rDef.id, rDef.name || rDef.id, this._profRelicEffectText(rDef), 'equip')
+      : this._profSlotHtml('本命法宝', '', '未佩戴', '', 'equip', true));
+
+    const FR = SandboxFusion?.FUSED_RELIC_DEFS || {};
+    const fusedIds = (Array.isArray(g.sandboxFusion?.fusedRelics) ? g.sandboxFusion.fusedRelics : []).filter((id) => FR[id]);
+    if (fusedIds.length) {
+      const best = FR[fusedIds[fusedIds.length - 1]];
+      const extra = fusedIds.length > 1 ? ` 等 ${fusedIds.length} 件` : '';
+      rows.push(this._profSlotHtml('合炼法宝', best.id, `${best.name}${extra}`, this._profRelicEffectText(best.effects), 'fusion'));
+    } else {
+      rows.push(this._profSlotHtml('合炼法宝', '', '尚未合炼', '', 'fusion', true));
+    }
+
+    return `
+      <div class="cz-card">
+        <div class="cz-card-title">当前穿戴<span class="cz-card-aside">点击换装</span></div>
+        ${rows.join('')}
+      </div>`;
+  }
+
+  _profToolsHtml(g) {
+    const order = ['tool_pick', 'tool_axe', 'tool_hoe'];
+    const fallbackNames = { tool_pick: '矿镐', tool_axe: '伐木斧', tool_hoe: '灵锄' };
+    const TT = SandboxFusion?.TOOL_TIER_DEFS || {};
+    const rows = order.map((id) => {
+      const tier = this._profSafe(() => SandboxFusion.getToolTier(g, id), 1) || 1;
+      const rune = this._profSafe(() => SandboxFusion.getToolRune(g, id), null);
+      const name = this._profSafe(() => SandboxFusion.getToolDisplayName(g, id), fallbackNames[id]) || fallbackNames[id];
+      const shape = TT[tier]?.shapeLabel || '';
+      return `
+        <div class="cz-slot-row" data-prof-act="tools">
+          <div class="cz-slot">${this._pxIconHtml(id, '', 'px-icon-lg')}</div>
+          <div>
+            <div class="cz-slot-name">${this._esc(this._cleanUiText(name))}</div>
+            <div class="cz-slot-meta">${this._esc(shape)}${rune ? ' · ' + this._esc(rune.name) : ' · 未铭刻灵纹'}</div>
+          </div>
+          <span class="cz-v">T${tier}</span>
+        </div>`;
+    });
+    return `
+      <div class="cz-card">
+        <div class="cz-card-title">灵器工具</div>
+        ${rows.join('')}
+      </div>`;
+  }
+
+  // 与 entities.js 主角灵气回复公式同源（4.2 基础 + 法宝/合炼回灵 + qi_breath + 誓约 + 聚灵大阵 + 义体倍率）
+  _profQiRegen(g, p, st, fus) {
+    let r = 4.2 + Math.max(Number(st?.relic?.qiRegen) || 0, Number(fus?.qiRegenBonus) || 0);
+    if (Array.isArray(p.daoSkills) && p.daoSkills.includes('qi_breath')) r *= 1.4;
+    if (Number(st?.oathBuff?.qiRegenMult) > 1) r *= st.oathBuff.qiRegenMult;
+    if (Number(p.spiritArrayCultMult) > 1) r *= 1.5;
+    const am = Number(st?.anatomyMods?.qiRegenMult);
+    if (Number.isFinite(am) && am > 0) r *= am;
+    return r;
+  }
+
+  _profVitalsHtml(g, p, st, fus) {
+    const maxHp = Number(p.maxHp) || Number(st?.maxHp) || 100;
+    const maxQi = Number(p.maxQi) || Number(st?.maxQi) || 100;
+    const maxHunger = Number(p.maxHunger) || 100;
+    const maxSanity = Number(p.maxSanity) || 100;
+    const qiRegen = this._profQiRegen(g, p, st, fus);
+    const vitals = [
+      ['气血', 'hp', p.hp, maxHp, ''],
+      ['灵气', 'qi', p.qi, maxQi, `+${this._profNum(qiRegen, 1)}/s`],
+      ['饱食', 'food', p.hunger, maxHunger, ''],
+      ['道心', 'mind', p.sanity, maxSanity, ''],
+    ];
+    const html = vitals.map(([label, cls, cur, max, extra]) => {
+      const pct = this._profPct(cur, max);
+      const risk = pct < 25 ? ' bad' : '';
+      const curTxt = Math.max(0, Math.ceil(Number(cur) || 0));
+      return `
+        <div class="cz-kv-row">
+          <span class="cz-k">${label}${extra ? ` <span class="cz-muted">${extra}</span>` : ''}</span>
+          <span class="cz-v${risk}">${curTxt} / ${Math.round(max)}</span>
+        </div>
+        <div class="cz-bar ${cls}"><i style="width:${pct}%"></i></div>`;
+    }).join('');
+    return `
+      <div class="cz-card">
+        <div class="cz-card-title">生存状态</div>
+        <div class="cz-kv">${html}</div>
+      </div>`;
+  }
+
+  // 与 entities.js 修为获取乘区同源（法宝/合炼 cultMult 取大 × 天人合一 × 聚灵阵科技 × 灵脉共鸣国策 × 太极 × 佳节 × 轮回 × 传世名器 × 聚灵大阵）
+  _profCultMult(g, p, st, fus) {
+    let m = Math.max(Number(st?.relic?.cultMult) || 1, Number(fus?.cultMult) || 1);
+    if (Array.isArray(p.daoSkills) && p.daoSkills.includes('unity_heaven')) m *= 1.4;
+    if (this._profSafe(() => g.hasTech?.('alchemy_array'), false)) m *= 1.2;
+    if (this._profSafe(() => g.hasPolicy?.('dao_resonance'), false)) m *= 1.45;
+    if (g.hasWonderTaiji) m *= 1.5;
+    const fest = Number(g.festivalBuff?.cultMult) || (g.festivalActive ? 1.5 : 1);
+    if (fest > 1) m *= fest;
+    if (st?.ngMods?.active && Number(st.ngMods.cultMult) > 0) m *= st.ngMods.cultMult;
+    if (Number(st?.mwBonus?.cultMult) > 0) m *= st.mwBonus.cultMult;
+    if (Number(p.spiritArrayCultMult) > 1) m *= p.spiritArrayCultMult;
+    return m;
+  }
+
+  _profStatsHtml(g, p, st, fus, past) {
+    const ri = this._profRealmInfo(p);
+    const wDmg = Number(st?.dmg) || Number(EQUIPMENT?.weapons?.[p.weapon]?.dmg) || 0;
+    const crit = Number(st?.critChance) || 0.08;
+    const critMult = Number(st?.critMult) || 1.55;
+    const def = Number(st?.def) || 0;
+    const speed = Number(st?.speed) || (155 + (Number(ri.realm.speedBonus) || 0));
+    const cultMult = this._profCultMult(g, p, st, fus);
+    const pickPow = Number(this._profSafe(() => SandboxFusion.getToolPowerMultiplier(g, 'tool_pick'), 1)) || 1;
+    const mineMult = pickPow * (1 + (Number(past?.mineBonus) || 0));
+    const farmPct = Math.round((((Number(fus?.cropGrowthMult) || 1) - 1) + (Number(past?.farmBonus) || 0)) * 100);
+    const fishPct = Math.round((Number(past?.fishBonus) || 0) * 100);
+    const row = (k, v, cls = '') => `<div class="cz-kv-row"><span class="cz-k">${k}</span><span class="cz-v${cls ? ' ' + cls : ''}">${v}</span></div>`;
+    const rows = [
+      row('攻击力', this._profNum(wDmg)),
+      row('暴击率 / 暴伤', `${Math.round(crit * 100)}% / ×${this._profNum(critMult, 2)}`),
+      row('防御 / 减伤', `${this._profNum(def)} / -${Math.round(def * 0.45)}`),
+      row('移动速度', this._profNum(speed), speed > 155 * 1.15 ? 'good' : (speed < 155 * 0.8 ? 'bad' : '')),
+      row('修炼倍率', `×${this._profNum(cultMult, 2)}`, cultMult > 1.001 ? 'good' : ''),
+      row('采矿效率', `×${this._profNum(mineMult, 2)}`, mineMult > 1.001 ? 'good' : ''),
+      row('耕作收获', `${farmPct >= 0 ? '+' : ''}${farmPct}%`, farmPct > 0 ? 'good' : ''),
+      row('垂钓加成', `${fishPct >= 0 ? '+' : ''}${fishPct}%`, fishPct > 0 ? 'good' : ''),
+    ];
+    return `
+      <div class="cz-card">
+        <div class="cz-card-title">核心属性</div>
+        <div class="cz-kv cols2">${rows.join('')}</div>
+      </div>`;
+  }
+
+  // 与 artisanMachines.js 私有 simSeconds() 及 HUD 状态条同源的仙膳计时基准
+  _profSimNow(g) {
+    if (Number.isFinite(g?.farm?.ticks)) return g.farm.ticks * 0.5 + (g.farm.accumulator ?? 0);
+    return g?.elapsed ?? (((g?.day ?? 1) - 1) * 24 + (g?.timeOfDay ?? 0)) * 4;
+  }
+
+  _profBuffsHtml(g, p) {
+    const rows = [];
+    const row = (k, v, cls = '') => rows.push(`<div class="cz-kv-row"><span class="cz-k">${this._esc(k)}</span><span class="cz-v${cls ? ' ' + cls : ''}">${this._esc(v)}</span></div>`);
+
+    // 仙膳限时增益（倒计时）
+    if (Array.isArray(p.pastoralBuffs)) {
+      const now = this._profSimNow(g);
+      for (const b of p.pastoralBuffs) {
+        if (!b || !(Number(b.expiresAt) > now)) continue;
+        const dishName = PASTORAL_DISH_BUFFS?.[b.id]?.name || b.name || '仙膳';
+        row(`仙膳 · ${this._cleanUiText(dishName)}`, `${Math.max(1, Math.ceil(b.expiresAt - now))}s`);
       }
-      bodyEl.appendChild(buildMarketTable('buy', filteredBuy));
+    }
+    if ((Number(p.speedBuffTimer) || 0) > 0) row('灵鹿疾行', `${Math.ceil(p.speedBuffTimer)}s`);
+    if ((Number(g.overclockTimer) || 0) > 0) row('天工超频', `${Math.ceil(g.overclockTimer)}s`);
+    if ((Number(p.shield) || 0) > 0) row('护体灵盾', `${Math.ceil(p.shield)}`);
+
+    // 环境灵脉共鸣
+    const res = this._profSafe(() => SandboxFusion.getActiveTileResonance(g), null);
+    if (res?.name) row(this._cleanUiText(res.name), '环境');
+
+    // 殿堂 / 大阵 / 国策 / 佳节被动
+    if (Number(p.spiritArrayCultMult) > 1) row('聚灵大阵', `修为 ×${this._profNum(p.spiritArrayCultMult, 2)}`);
+    if (g.hasWonderTaiji) row('太极聚灵', '修为 ×1.50');
+    if (p.seatedAtPalace) row('宗主宝座', '静修');
+    const festActive = this._profSafe(() => (typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(g) : null), null) || g.festivalActive;
+    if (festActive || g.festivalBuff) row('佳节吉运', '×1.50');
+    if (this._profSafe(() => g.hasPolicy?.('martial_dao'), false)) row('国策 · 全民尚武', '攻击 ×1.25');
+    if (this._profSafe(() => g.hasPolicy?.('dao_resonance'), false)) row('国策 · 灵脉共鸣', '修为 ×1.45');
+    const bundles = this._profSafe(() => SandboxFusion.getCompletedBundleIds(g), []) || [];
+    if (Array.isArray(bundles) && bundles.length) row('万象供奉', `${bundles.length} 殿圆满`);
+
+    // 风险态（真实风险才标 bad）
+    if (p.sanity != null && Number(p.sanity) < 45) row('心魔淬锋', '暴击 +8%', 'bad');
+    if ((Number(p.bleeding) || 0) > 0) row('流血', '持续掉血', 'bad');
+    if ((Number(p.infected) || 0) > 0) row('尸毒', '侵蚀中', 'bad');
+
+    return `
+      <div class="cz-card">
+        <div class="cz-card-title">生效增益</div>
+        ${rows.length ? `<div class="cz-kv">${rows.join('')}</div>` : '<div class="cz-empty">当前没有生效的增益</div>'}
+      </div>`;
+  }
+
+  _profSkillsHtml(p) {
+    const learned = Array.isArray(p.daoSkills) ? p.daoSkills : [];
+    const defs = Array.isArray(DAO_SKILLS) ? DAO_SKILLS : [];
+    const rows = learned
+      .map((id) => defs.find((s) => s?.id === id))
+      .filter(Boolean)
+      .map((s) => `<div class="cz-kv-row"><span class="cz-k">${this._esc(this._cleanUiText(s.name))}</span><span class="cz-v cz-muted">${this._esc(this._cleanUiText(s.branchName || ''))}</span></div>`);
+    return `
+      <div class="cz-card">
+        <div class="cz-card-title">已领悟道技<span class="cz-card-aside">${rows.length} / ${defs.length}</span></div>
+        ${rows.length ? `<div class="cz-kv">${rows.join('')}</div>` : '<div class="cz-empty">尚未领悟道技</div>'}
+        <button class="cz-btn sm" data-prof-act="dao">查看修为演化树</button>
+      </div>`;
+  }
+
+  _profAction(act) {
+    const g = this.game;
+    if (!g) return;
+    if (act === 'breakthrough') {
+      const ri = this._profRealmInfo(g.player);
+      if (!ri.canBreak) return;
+      if (typeof g.attemptBreakthrough === 'function') {
+        g.attemptBreakthrough();
+      } else {
+        triggerBreakthrough(g);
+        this._profSafe(() => evaluateTutorial(g));
+      }
+      this.renderModal();
+    } else if (act === 'equip') {
+      this.openModal('inventory', 'warehouse');
+    } else if (act === 'fusion' || act === 'tools') {
+      if (this._profSafe(() => g.isUnlocked?.('craft'), false)) this.openModal('craft', 'tools_fusion');
+      else this.openModal('inventory', 'warehouse');
+    } else if (act === 'dao') {
+      this.openModal('tech', 'dao', { bypassLock: true });
     }
   }
 
@@ -8444,39 +8928,30 @@ export class UIManager {
       this.pastoralCodexGroup = 'all';
     }
 
+    // v3.7.1 极简收藏网格（52×52 像素格）+ 右侧固定详情卡
     const headerBox = document.createElement('div');
+    headerBox.className = 'cz-codex-head';
     headerBox.dataset.pastoralCodexHeader = '1';
-    headerBox.style.cssText = 'padding:9px 11px;margin-bottom:8px;background:#1a2029;border:1px solid #3c4657;border-radius:2px;';
     headerBox.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-        <div style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#e6ebf2;">
-          ${this._uiIco('crop', 14)}
-          <span>山海田园物产大全</span>
-          <span class="mono" style="color:#d4a652;font-variant-numeric:tabular-nums;">已拥有 ${totalOwned}/${allIds.length}（${totalPct}%）</span>
-        </div>
-        <div style="display:inline-flex;align-items:center;gap:6px;">
-          <span style="font-size:11px;color:#98a4b7;">涵盖四季复收作物、山林采集、牧场、工坊精酿、垂钓、晶簇古物与仙膳</span>
-        </div>
+      <div class="cz-codex-head-row">
+        <span class="cz-codex-title">山海田园物产大全</span>
+        <span class="cz-codex-count num">已拥有 ${totalOwned} / ${allIds.length}<small> · ${totalPct}%</small></span>
       </div>
-      <div style="height:4px;margin-top:6px;background:#0e1218;border:1px solid #2b3342;overflow:hidden;">
-        <div style="height:100%;width:${totalPct}%;background:#3eb89a;"></div>
-      </div>
+      <div class="cz-bar xp"><i style="width:${totalPct}%"></i></div>
     `;
     bodyEl.appendChild(headerBox);
 
     const filterRow = document.createElement('div');
-    filterRow.className = 'recipe-filter-bar';
-    filterRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
+    filterRow.className = 'cz-toolbar';
     const groupBtns = document.createElement('div');
-    groupBtns.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;';
+    groupBtns.className = 'cz-seg';
 
     const makeFilterBtn = (gid, labelTxt, countTxt) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.dataset.pastoralGroupBtn = gid;
-      btn.className = `btn-sm ${this.pastoralCodexGroup === gid ? 'btn-primary' : 'btn-secondary'}`;
-      btn.style.cssText = 'height:24px;padding:0 8px;font-size:11px;font-variant-numeric:tabular-nums;';
-      btn.textContent = `${labelTxt} ${countTxt}`;
+      btn.className = `cz-seg-btn${this.pastoralCodexGroup === gid ? ' active' : ''}`;
+      btn.innerHTML = `${this._esc(labelTxt)}<small>${this._esc(countTxt)}</small>`;
       btn.addEventListener('click', () => {
         this.pastoralCodexGroup = gid;
         g.audio?.play?.('click');
@@ -8493,96 +8968,132 @@ export class UIManager {
     const ownedToggle = document.createElement('button');
     ownedToggle.type = 'button';
     ownedToggle.dataset.pastoralOwnedToggle = '1';
-    ownedToggle.className = `btn-sm ${this.pastoralCodexOwnedOnly ? 'btn-primary' : 'btn-secondary'}`;
-    ownedToggle.style.cssText = 'height:24px;padding:0 8px;font-size:11px;white-space:nowrap;';
+    ownedToggle.className = 'cz-btn sm';
+    ownedToggle.setAttribute('aria-pressed', String(!!this.pastoralCodexOwnedOnly));
     ownedToggle.textContent = this.pastoralCodexOwnedOnly ? '仅看已拥有' : '显示全部';
     ownedToggle.addEventListener('click', () => {
       this.pastoralCodexOwnedOnly = !this.pastoralCodexOwnedOnly;
       g.audio?.play?.('click');
       this.renderModal();
     });
-
     filterRow.append(groupBtns, ownedToggle);
     bodyEl.appendChild(filterRow);
 
     const visibleGroups = this.pastoralCodexGroup === 'all' ? groups : [byId[this.pastoralCodexGroup]];
-    let renderedCards = 0;
+    const visibleIds = visibleGroups.flatMap(gr => (this.pastoralCodexOwnedOnly ? gr.ids.filter(isOwned) : gr.ids));
+    if (visibleIds.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'inv2-empty-state';
+      empty.textContent = '当前筛选条件下暂未拥有对应物产，切换「显示全部」可浏览完整图鉴。';
+      bodyEl.appendChild(empty);
+      return;
+    }
+    if (!this.pastoralCodexSelected || !visibleIds.includes(this.pastoralCodexSelected)) {
+      this.pastoralCodexSelected = visibleIds.find(isOwned) || visibleIds[0];
+    }
+
+    const groupOf = (id) => groups.find(gr => gr.ids.includes(id)) || null;
+    const sourceOf = (id, gr) => {
+      if (id.startsWith('seed_')) return '青云灵市采购，或作物留种';
+      if (id.startsWith('fert_')) return '青云灵市采购，或工坊调配';
+      if (id.startsWith('geode_')) return '矿洞开采掉落，背包中砸开得宝石古物';
+      if (id.startsWith('gem_')) return '矿洞开采，或砸开晶簇';
+      if (id.startsWith('relic_')) return '砸开晶簇、挖掘遗迹';
+      switch (gr?.id) {
+        case 'crop': return '播种灵田，成熟后收获';
+        case 'forage': return '四季山野采集';
+        case 'ranch': return '牧场饲养灵禽灵畜';
+        case 'artisan': return '投入工坊机器精加工';
+        case 'fish': return '水域垂钓';
+        case 'dish': return '灶台烹饪仙膳';
+        default: return '游历山海获取';
+      }
+    };
+
+    const shell = document.createElement('div');
+    shell.className = 'cz-md cz-md-codex';
+    const gridCol = document.createElement('div');
+    gridCol.className = 'cz-md-list cz-codex-grid-col';
+    const detail = document.createElement('aside');
+    detail.className = 'cz-md-detail cz-detail';
+    detail.dataset.pastoralDetail = '1';
+    const cellEls = new Map();
+
+    const renderDetail = (id) => {
+      const def = PASTORAL_ITEMS[id] || ITEMS[id];
+      if (!def) { detail.innerHTML = '<div class="cz-empty">将鼠标移到左侧图标上查看详情</div>'; return; }
+      const gr = groupOf(id);
+      const qty = Math.floor(inv[id] || 0);
+      const owned = isOwned(id);
+      const cropDef = PASTORAL_CROPS[id] || (def.crop ? PASTORAL_CROPS[def.crop] : null);
+      const seasons = Array.isArray(def.seasons) && def.seasons.length ? def.seasons : (cropDef?.seasons || null);
+      const buffDef = Object.hasOwn(PASTORAL_DISH_BUFFS, id) ? PASTORAL_DISH_BUFFS[id] : null;
+      const isGeode = Boolean(def.isGeode || Object.hasOwn(GEODE_LOOT_TABLES, id));
+      const rows = [];
+      rows.push(['状态', qty > 0 ? `持有 ${qty}` : owned ? '已收录' : '<span class="cz-muted">未获取</span>']);
+      if (def.price > 0) rows.push(['估值', `${def.price}<small> 币</small>`]);
+      if (seasons && seasons.length) rows.push(['季节', seasons.length >= 4 ? '全季' : seasons.map(s => SEASON_CN[s] || s).join('/')]);
+      if (cropDef?.regrowTime) rows.push(['复收', `采后每 ${Math.round(cropDef.regrowTime)} 秒再熟`]);
+      if (buffDef) rows.push(['食用增益', `${this._esc(buffDef.name)} · ${buffDef.durationSec} 秒`]);
+      if (isGeode) rows.push(['用法', '在背包中砸开']);
+      rows.push(['获取', sourceOf(id, gr)]);
+      detail.innerHTML = `
+        <div class="cz-detail-hero">
+          <div class="cz-detail-icon${owned ? '' : ' unowned'}">${this._pxIconHtml(id, '', 'px-icon-lg')}</div>
+          <div class="cz-detail-title">
+            <div class="cz-detail-name">${this._esc(def.name)}</div>
+            <div class="cz-detail-sub">${this._esc(gr ? `${gr.label} · ${gr.title}` : '山海物产')}</div>
+          </div>
+        </div>
+        <p class="cz-detail-desc">${this._esc(this._cleanUiText(def.desc || '山海田园物产。'))}</p>
+        <div class="cz-kv">${rows.map(([k, v]) => `<div class="cz-kv-row"><span class="cz-k">${k}</span><span class="cz-v">${v}</span></div>`).join('')}</div>
+      `;
+    };
+    const select = (id) => {
+      cellEls.get(this.pastoralCodexSelected)?.classList.remove('selected');
+      this.pastoralCodexSelected = id;
+      cellEls.get(id)?.classList.add('selected');
+      renderDetail(id);
+    };
 
     for (const gr of visibleGroups) {
       const ownedInGr = gr.ids.filter(isOwned).length;
       const list = this.pastoralCodexOwnedOnly ? gr.ids.filter(isOwned) : gr.ids;
       if (list.length === 0) continue;
-
       const sec = document.createElement('section');
-      sec.className = 'inv-group-section';
+      sec.className = 'cz-codex-sec';
       sec.dataset.pastoralGroup = gr.id;
-      const hdr = document.createElement('div');
-      hdr.className = 'inv-group-header';
-      hdr.style.setProperty('--cat-color', gr.color);
-      hdr.innerHTML = `<span>${this._esc(gr.label)} · ${this._esc(gr.title)}</span><span class="inv-group-count mono">已拥有 ${ownedInGr}/${gr.ids.length}</span>`;
-      sec.appendChild(hdr);
-
+      const lbl = document.createElement('div');
+      lbl.className = 'cz-group-label';
+      lbl.innerHTML = `<span>${this._esc(gr.label)}<small> · ${this._esc(gr.title)}</small></span><span class="cz-group-count">${ownedInGr}/${gr.ids.length}</span>`;
+      sec.appendChild(lbl);
       const grid = document.createElement('div');
-      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:6px;margin-bottom:10px;';
-
+      grid.className = 'cz-icon-grid';
       for (const id of list) {
         const def = PASTORAL_ITEMS[id] || ITEMS[id];
         if (!def) continue;
-        renderedCards++;
         const qty = Math.floor(inv[id] || 0);
         const owned = isOwned(id);
-        const cropDef = PASTORAL_CROPS[id] || (def.crop ? PASTORAL_CROPS[def.crop] : null);
-        const seasons = Array.isArray(def.seasons) && def.seasons.length
-          ? def.seasons
-          : (cropDef?.seasons || null);
-        const buffDef = Object.hasOwn(PASTORAL_DISH_BUFFS, id) ? PASTORAL_DISH_BUFFS[id] : null;
-        const isGeode = Boolean(def.isGeode || Object.hasOwn(GEODE_LOOT_TABLES, id));
-
-        const chips = [];
-        if (def.price > 0) chips.push(`<span style="color:#d4a652;">${def.price}币</span>`);
-        if (seasons && seasons.length) {
-          chips.push(`<span style="color:#7be3c7;">${seasons.length >= 4 ? '全季' : seasons.map(s => SEASON_CN[s] || s).join('/')}</span>`);
-        }
-        if (cropDef?.regrowTime) chips.push('<span style="color:#9fd0fc;">复收</span>');
-        if (buffDef) chips.push(`<span style="color:#3eb89a;">${this._esc(buffDef.name)} ${buffDef.durationSec}s</span>`);
-        if (isGeode) chips.push('<span style="color:#c4b5fd;">背包砸开</span>');
-
-        const statusBadge = qty > 0
-          ? `<span class="mono" style="font-size:10.5px;padding:1px 5px;background:#132b24;border:1px solid #2e7a67;color:#7be3c7;border-radius:2px;white-space:nowrap;">持有 ×${qty}</span>`
-          : owned
-            ? '<span style="font-size:10.5px;padding:1px 5px;background:#2a2214;border:1px solid #755b2b;color:#e6c47a;border-radius:2px;white-space:nowrap;">已收录</span>'
-            : '<span style="font-size:10.5px;padding:1px 5px;background:#151922;border:1px solid #2e3645;color:#6e7a8d;border-radius:2px;white-space:nowrap;">未获取</span>';
-
-        const card = document.createElement('div');
-        card.dataset.pastoralItem = id;
-        card.style.cssText = `padding:7px 8px;background:${owned ? '#1d232e' : '#161b23'};border:1px solid ${owned ? '#4a576d' : '#2c3442'};border-radius:2px;display:flex;flex-direction:column;gap:4px;`;
-        card.innerHTML = `
-          <div style="display:flex;align-items:center;gap:7px;min-width:0;">
-            <div style="width:24px;height:24px;flex:0 0 24px;display:flex;align-items:center;justify-content:center;background:#10141b;border:1px solid ${owned ? '#475163' : '#262d3a'};border-radius:2px;">
-              ${this._pxIconHtml(id, '', 'px-icon')}
-            </div>
-            <div style="flex:1;min-width:0;">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;">
-                <b style="font-size:12px;color:${owned ? '#e6ebf2' : '#aeb8c9'};line-height:1.25;word-break:break-word;">${this._esc(def.name)}</b>
-                ${statusBadge}
-              </div>
-              ${chips.length ? `<div class="mono" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;font-size:10.5px;font-variant-numeric:tabular-nums;">${chips.join('')}</div>` : ''}
-            </div>
-          </div>
-          <div style="font-size:11px;color:#98a4b7;line-height:1.4;word-break:break-word;">${this._esc(this._cleanUiText(def.desc || '山海田园物产。'))}</div>
-        `;
-        grid.appendChild(card);
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = `cz-icon-cell${owned ? '' : ' unowned'}${id === this.pastoralCodexSelected ? ' selected' : ''}`;
+        cell.dataset.pastoralItem = id;
+        cell.title = def.name;
+        cell.setAttribute('aria-label', def.name);
+        cell.innerHTML = `${this._pxIconHtml(id, '', 'px-icon')}${qty > 0 ? `<span class="cz-icon-qty num">${qty > 999 ? '999+' : qty}</span>` : ''}`;
+        cell.addEventListener('mouseenter', () => renderDetail(id));
+        cell.addEventListener('focus', () => renderDetail(id));
+        cell.addEventListener('click', () => select(id));
+        cellEls.set(id, cell);
+        grid.appendChild(cell);
       }
       sec.appendChild(grid);
-      bodyEl.appendChild(sec);
+      gridCol.appendChild(sec);
     }
-
-    if (renderedCards === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'inv2-empty-state';
-      empty.textContent = '当前筛选条件下暂未拥有对应物产，切换「显示全部」可浏览完整图鉴。';
-      bodyEl.appendChild(empty);
-    }
+    gridCol.addEventListener('mouseleave', () => renderDetail(this.pastoralCodexSelected));
+    renderDetail(this.pastoralCodexSelected);
+    shell.append(gridCol, detail);
+    bodyEl.appendChild(shell);
   }
 
   // ===== v2.6 程序化肉鸽秘境三主题入口窗口 =====

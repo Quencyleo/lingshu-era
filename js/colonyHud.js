@@ -214,9 +214,9 @@ export class ColonyHudController {
     this.inspector.style.height = '200px';
     this.drawer = widget('chArchitectDrawer', 'ch-architect-drawer ch-panel', '营造与划区');
     this.functions = widget('chFunctionBar', 'ch-function-bar ch-panel', '宗门功能');
-    this.resonancePill = element(root, 'ch-panel hidden', '', 'div');
+    this.resonancePill = element(root, 'ch-reso-pill hidden', '', 'div');
     this.resonancePill.id = 'chResonancePill';
-    this.resonancePill.style.cssText = 'position:fixed;right:10px;bottom:52px;z-index:32;pointer-events:none;padding:3px 9px;font-size:11px;display:flex;align-items:center;gap:6px;white-space:nowrap;';
+    this.resonancePill.style.cssText = 'position:fixed;right:10px;bottom:52px;z-index:32;pointer-events:none;display:flex;align-items:center;gap:6px;white-space:nowrap;';
     this.widgets.push(this.resonancePill);
     this.mountResources();
     this.mountDrawer();
@@ -511,12 +511,11 @@ export class ColonyHudController {
     close.setAttribute('aria-label', '关闭检视');
     this.icon(close, 'close');
     const body = element(this.inspector, 'ch-insp-body');
-    body.style.cssText = 'gap:3px;padding:4px 8px';
+    body.style.cssText = 'gap:0;padding:6px 12px';
     const foot = element(this.inspector, 'ch-insp-actions');
     const ui = this.inspectorUI = { title, sub, status, body, bars: {}, rows: {} };
     const action = (text, fn, cls = '') => {
       const btn = button(foot, 'ch-btn sm ' + cls, text, fn);
-      btn.style.cssText = 'min-width:0;padding:0 4px;font-size:11px';
       return btn;
     };
     const locate = () => this.center(sel);
@@ -1430,9 +1429,9 @@ export class ColonyHudController {
     show(this.resonancePill, visible);
     if (!visible) return;
     const parts = [];
-    if (res) parts.push(`<span style="color:${res.color};font-weight:700;">${res.name}</span>`);
-    if (lowSan) parts.push('<span style="color:#c084fc;font-weight:700;">心魔淬锋 (+8%暴击/+25%暴伤)</span>');
-    this.resonancePill.innerHTML = parts.join('<span style="color:#64748b;"> · </span>');
+    if (res) parts.push(`<span class="ch-reso-name">${res.name}</span>`);
+    if (lowSan) parts.push('<span class="ch-reso-name warn">心魔淬锋 · 暴击 +8% · 暴伤 +25%</span>');
+    this.resonancePill.innerHTML = parts.join('<span class="ch-reso-sep"> · </span>');
   }
 
   // Union of clipped widget rectangles, in CSS pixels. Only requested by QA.

@@ -1,7 +1,7 @@
 {
   "name": "lingshu-era",
   "productName": "LingShuEra",
-  "version": "3.7.0",
+  "version": "3.7.1",
   "private": true,
   "description": "灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.7.0 — Desktop & Steam Electron Build",
   "main": "main.js",

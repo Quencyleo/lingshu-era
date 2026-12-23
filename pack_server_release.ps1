@@ -6,7 +6,7 @@
        自动剔除本地 saves/、feedback/、desktop/、临时脚本与旧压缩包，并使用标准正斜杠路径确保 Linux unzip 零报错。
     2. 打包后自动读取 ZIP 校验清单，严格断言：
        - 全部已打包文件（含 2 份核心样式表 + 55 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
-       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=370，且无过期版本残留）；
+       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=371，且无过期版本残留）；
        - js/game.js 声明 schemaVersion: 5；
        - 无非法反斜杠路径、无泄露敏感目录。
        任一校验失败立即以非零退出码终止！

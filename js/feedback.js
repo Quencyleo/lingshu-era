@@ -164,48 +164,52 @@ function injectStyles() {
   const style = document.createElement('style');
   style.id = 'lingshu-feedback-styles';
   style.textContent = `
+    /* v3.7.1 局内静默小按钮：无边框、低不透明度，悬停才显现 */
     .ls-fb-pill {
       position: fixed;
-      top: 12px;
-      right: 242px;
+      top: 10px;
+      right: 276px;
       z-index: 9500;
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      border: 1px solid rgba(216, 174, 94, 0.52);
-      background: rgba(24, 18, 13, 0.72);
-      backdrop-filter: blur(4px);
-      color: #ebd9b4;
+      gap: 4px;
+      padding: 4px 8px;
+      border-radius: 3px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #9499a3;
       font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.4px;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.3px;
       cursor: pointer;
-      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.42);
-      opacity: 0.80;
-      transition: opacity 0.18s ease, transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+      box-shadow: none;
+      opacity: 0.42;
+      transition: opacity 0.18s ease, border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
       user-select: none;
     }
+    .ls-fb-pill svg { filter: grayscale(1); opacity: 0.8; }
     .ls-fb-pill.on-title {
       top: 14px;
       right: 16px;
-      opacity: 0.90;
+      padding: 5px 11px;
+      border-color: rgba(255, 255, 255, 0.10);
+      background: rgba(21, 23, 26, 0.72);
+      color: #c9c6be;
+      opacity: 0.85;
     }
     .ls-fb-pill:hover {
       opacity: 1;
-      transform: translateY(-1px);
-      border-color: #e6bc66;
-      background: rgba(38, 28, 19, 0.94);
-      color: #fff3d6;
+      border-color: rgba(255, 255, 255, 0.12);
+      background: rgba(28, 31, 36, 0.92);
+      color: #e7e4dc;
     }
     .ls-fb-pill .ls-fb-err-dot {
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      background: #e05a47;
-      box-shadow: 0 0 6px #e05a47;
+      background: #b85d56;
+      box-shadow: none;
       display: none;
     }
     .ls-fb-pill.has-err .ls-fb-err-dot {
