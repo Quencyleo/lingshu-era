@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 51;
+const CORE_JS_MODULE_COUNT = 52;
 const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
@@ -1873,7 +1873,52 @@ function isValidLingShuSave(obj) {
   if (!isValidExpeditionsSection(obj.expeditions)) return false;
   if (!isValidFarmingSection(obj.farming)) return false;
   if (!isValidFarmEconomySection(obj.farmEconomy)) return false;
+function isValidSandboxFusionSection(raw) {
+  if (raw === undefined || raw === null) return true;
+  if (!isPlainObject(raw)) return false;
+  if (raw.version !== 1) return false;
+  if (!isPlainObject(raw.toolTiers) || !isPlainObject(raw.toolRunes)) return false;
+  for (const tid of ['tool_hoe', 'tool_pick', 'tool_axe']) {
+    const tv = raw.toolTiers[tid];
+    if (!Number.isSafeInteger(tv) || tv < 1 || tv > 3) return false;
+    const rv = raw.toolRunes[tid];
+    if (rv !== null && !['fortune', 'efficiency', 'mending'].includes(rv)) return false;
+  }
+  if (!isPlainObject(raw.stockpilePriorities)) return false;
+  for (const [zid, pr] of Object.entries(raw.stockpilePriorities)) {
+    if (typeof zid !== 'string' || !zid.length || zid.length > 64 || !Number.isSafeInteger(pr) || pr < 1 || pr > 4) return false;
+  }
+  if (!Array.isArray(raw.bills) || raw.bills.length > 24) return false;
+  for (const b of raw.bills) {
+    if (!isPlainObject(b) || typeof b.id !== 'string' || typeof b.recipeId !== 'string') return false;
+    if (b.mode !== 'until' && b.mode !== 'count') return false;
+    if (!Number.isSafeInteger(b.target) || b.target < 1 || b.target > 9999) return false;
+    if (!Number.isSafeInteger(b.remaining) || b.remaining < 0 || b.remaining > 9999) return false;
+    if (typeof b.enabled !== 'boolean') return false;
+  }
+  if (!isPlainObject(raw.bundles)) return false;
+  for (const [bid, arr] of Object.entries(raw.bundles)) {
+    if (!['pastoral', 'river', 'artisan', 'alchemy', 'tech', 'combat'].includes(bid)) return false;
+    if (!Array.isArray(arr) || arr.length > 8 || !arr.every(s => typeof s === 'string' && s.length > 0 && s.length <= 64)) return false;
+  }
+  if (!Array.isArray(raw.fusedRelics) || raw.fusedRelics.length > 8) return false;
+  if (!raw.fusedRelics.every(id => ['azure_gale_pendant', 'pure_bagua_seal', 'myriad_armillary'].includes(id))) return false;
+  for (const [k, lim] of [['discoveredPotFormulas', 64], ['prototypedRecipes', 256], ['prototypedBuildings', 256]]) {
+    const arr = raw[k];
+    if (!Array.isArray(arr) || arr.length > lim || !arr.every(s => typeof s === 'string' && s.length > 0 && s.length <= 80)) return false;
+  }
+  if (!isPlainObject(raw.freshness)) return false;
+  const validPerish = new Set(['meat', 'fish', 'rice', 'peach_fruit', 'spirit_meal', 'star_cake', 'cyber_noodles']);
+  for (const [fk, fv] of Object.entries(raw.freshness)) {
+    if (!validPerish.has(fk) || typeof fv !== 'number' || !Number.isFinite(fv) || fv < 0 || fv > 100) return false;
+  }
+  if (!Number.isSafeInteger(raw.lastFreshnessDay) || raw.lastFreshnessDay < 1 || raw.lastFreshnessDay > 1000000) return false;
+  if (typeof raw.waystoneCd !== 'number' || !Number.isFinite(raw.waystoneCd) || raw.waystoneCd < 0 || raw.waystoneCd > 600) return false;
+  return true;
+}
+
   if (!isValidColonySection(obj.colony)) return false;
+  if (!isValidSandboxFusionSection(obj.sandboxFusion)) return false;
 
   return true;
 }

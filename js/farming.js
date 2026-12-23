@@ -6,6 +6,7 @@ import { forEachTilledTile, getTile, markTileDirty } from './world.js';
 import {
   consumeLedgerStock, expireContracts, generateDailyOffers, processShippingBin, recordProduction,
 } from './farmEconomy.js';
+import { getFusionStatModifiers, isBundleComplete } from './sandboxFusion.js';
 
 const STEP = 0.5;
 const EPS = 1e-9;
@@ -156,9 +157,9 @@ export function ensureFarmState(game) {
   return farm;
 }
 
-function growthRate(id, season, mult) {
+function growthRate(id, season, mult, hasPastoralBundle = false) {
   const name = season?.id ?? season;
-  if (name && !CROPS[id].seasons.includes(name)) return mult * 0.45;
+  if (name && !CROPS[id].seasons.includes(name)) return mult * (hasPastoralBundle ? 0.80 : 0.45);
   // The opening pair use the explicit spring timings, without the old
   // seasonal speedup. Other varieties retain their catalog season bonus.
   return id === 'rice' || id === 'lingzhi' ? mult : mult * (season?.cropMult ?? 1);
@@ -171,10 +172,12 @@ export function getFarmContext(game) {
   const tech = game.hasTech?.('agriculture') ?? game.unlockedTechs?.includes('agriculture');
   const policy = game.hasPolicy?.('farming_first') ?? game.activePolicies?.includes('farming_first');
   const festival = game.festivalBuff?.day === game.day ? game.festivalBuff?.cropMult : 1;
+  const fusionCropMult = getFusionStatModifiers(game).cropGrowthMult || 1;
+  const hasPastoralBundle = isBundleComplete(game, 'pastoral');
   const growthMult = (1 + (ERAS[game.era]?.cropBonus ?? 0)) * (tech ? 1.15 : 1) *
-    (policy ? 1.35 : 1) * (Number.isFinite(festival) && festival > 0 ? festival : 1);
+    (policy ? 1.35 : 1) * (Number.isFinite(festival) && festival > 0 ? festival : 1) * fusionCropMult;
   const rates = Object.create(null);
-  for (const id in CROPS) rates[id] = growthRate(id, season, growthMult);
+  for (const id in CROPS) rates[id] = growthRate(id, season, growthMult, hasPastoralBundle);
   const stags = (game.beasts || []).filter(b => b?.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
   return {
     season, weather, rain: clamp(weather.rain ?? (weather.id === 'rain' ? 1 : 0)),

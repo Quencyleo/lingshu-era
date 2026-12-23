@@ -6,6 +6,7 @@ import * as FormationMod from './formation.js';
 import * as BlueprintsMod from './blueprints.js';
 import * as WorldMod from './world.js';
 import * as RealmPowersMod from './realmPowers.js';
+import { getToolSweepOffsets, getToolTier, UPGRADEABLE_TOOLS } from './sandboxFusion.js';
 import { GpuWorldRenderer } from './gpuRenderer.js';
 import {
   renderLogisticsOverlay,
@@ -3115,6 +3116,29 @@ export class PixelRenderer {
             ctx.fillRect(hx + 13 + DIR_DX[d] * 10, hy + 13 + DIR_DY[d] * 10, 6, 6);
           }
         } else {
+          // v3.6.0 持有淬炼至玄铁(1×3)/紫金(3×3)的灵锄/矿镐/伐木斧时，实时在地图上高亮全部范围作用地块！
+          const activeSlot = typeof game.getActiveSlot === 'function' ? game.getActiveSlot() : null;
+          if (activeSlot?.type === 'tool' && UPGRADEABLE_TOOLS.includes(activeSlot.id) && getToolTier(game, activeSlot.id) > 1 && game.player) {
+            const offsets = getToolSweepOffsets(game, activeSlot.id, game.player.x, game.player.y, tx, ty);
+            const distOk = Math.hypot(hx + 16 - game.player.x, hy + 16 - game.player.y) <= 124;
+            const strokeCol = distOk
+              ? (activeSlot.id === 'tool_hoe' ? 'rgba(74, 222, 128, 0.85)' : activeSlot.id === 'tool_axe' ? 'rgba(251, 191, 36, 0.85)' : 'rgba(56, 189, 248, 0.85)')
+              : 'rgba(248, 113, 113, 0.45)';
+            const fillCol = distOk
+              ? (activeSlot.id === 'tool_hoe' ? 'rgba(74, 222, 128, 0.14)' : activeSlot.id === 'tool_axe' ? 'rgba(251, 191, 36, 0.14)' : 'rgba(56, 189, 248, 0.14)')
+              : 'rgba(248, 113, 113, 0.08)';
+            ctx.save();
+            ctx.lineWidth = 1.5;
+            for (const [ox, oy] of offsets) {
+              const cx = (tx + ox) * TILE_SIZE;
+              const cy = (ty + oy) * TILE_SIZE;
+              ctx.fillStyle = fillCol;
+              ctx.fillRect(cx + 1, cy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+              ctx.strokeStyle = strokeCol;
+              ctx.strokeRect(cx + 1, cy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+            }
+            ctx.restore();
+          }
           // 非建造态取消整格方框线：仅对可交互目标（灵田/矿脉/山岩/建筑/废墟）轻绘四角极细金角标！
           const hTile = fetchTile(world, tx, ty, false);
           if (hTile && (hTile.crop || hTile.tilled || hTile.building || hTile.resource || hTile.ruin || hasMountainRock(hTile))) {

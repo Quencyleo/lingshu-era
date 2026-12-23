@@ -67,7 +67,7 @@ CORE_JS_MODULES = (
     "gpuRenderer.js", "intro.js", "kinship.js", "landmarks.js", "llm.js", "logisticsOverlay.js",
     "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js", "planetGlobe.js",
     "portraits.js", "raidDirector.js", "realm.js", "realmPowers.js", "renderer.js",
-    "resonance.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "strategy.js",
+    "resonance.js", "sandboxFusion.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "strategy.js",
     "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "world.js",
 )
 VENDOR_JS_MODULES = (
@@ -2175,6 +2175,80 @@ def _is_valid_world_shape(w) -> bool:
     return False
 
 
+def _is_valid_sandbox_fusion_section(raw):
+    """v3.6.0 Schema v5 深层校验 sandboxFusion 五象融合存档段（与 js/sandboxFusion.js validateSandboxFusionPayload 100% 对齐）"""
+    if raw is None:
+        return True
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("version") != 1:
+        return False
+    tiers = raw.get("toolTiers")
+    runes = raw.get("toolRunes")
+    if not isinstance(tiers, dict) or not isinstance(runes, dict):
+        return False
+    for tid in ("tool_hoe", "tool_pick", "tool_axe"):
+        tv = tiers.get(tid)
+        if not _is_json_int(tv) or int(tv) < 1 or int(tv) > 3:
+            return False
+        rv = runes.get(tid)
+        if rv is not None and rv not in ("fortune", "efficiency", "mending"):
+            return False
+    sp = raw.get("stockpilePriorities")
+    if not isinstance(sp, dict):
+        return False
+    for zid, pr in sp.items():
+        if not isinstance(zid, str) or not (1 <= len(zid) <= 64) or not _is_json_int(pr) or not (1 <= int(pr) <= 4):
+            return False
+    bills = raw.get("bills")
+    if not isinstance(bills, list) or len(bills) > 24:
+        return False
+    for b in bills:
+        if not isinstance(b, dict):
+            return False
+        if not isinstance(b.get("id"), str) or not isinstance(b.get("recipeId"), str):
+            return False
+        if b.get("mode") not in ("until", "count"):
+            return False
+        if not _is_json_int(b.get("target")) or not (1 <= int(b["target"]) <= 9999):
+            return False
+        if not _is_json_int(b.get("remaining")) or not (0 <= int(b["remaining"]) <= 9999):
+            return False
+        if not isinstance(b.get("enabled"), bool):
+            return False
+    bundles = raw.get("bundles")
+    if not isinstance(bundles, dict):
+        return False
+    for bid, arr in bundles.items():
+        if bid not in ("pastoral", "river", "artisan", "alchemy", "tech", "combat"):
+            return False
+        if not isinstance(arr, list) or len(arr) > 8 or not all(isinstance(x, str) and 1 <= len(x) <= 64 for x in arr):
+            return False
+    fused = raw.get("fusedRelics")
+    if not isinstance(fused, list) or len(fused) > 8:
+        return False
+    if not all(x in ("azure_gale_pendant", "pure_bagua_seal", "myriad_armillary") for x in fused):
+        return False
+    for key, lim in (("discoveredPotFormulas", 64), ("prototypedRecipes", 256), ("prototypedBuildings", 256)):
+        arr = raw.get(key)
+        if not isinstance(arr, list) or len(arr) > lim or not all(isinstance(x, str) and 1 <= len(x) <= 80 for x in arr):
+            return False
+    fresh = raw.get("freshness")
+    if not isinstance(fresh, dict):
+        return False
+    valid_perish = {"meat", "fish", "rice", "peach_fruit", "spirit_meal", "star_cake", "cyber_noodles"}
+    for fk, fv in fresh.items():
+        if fk not in valid_perish or isinstance(fv, bool) or not isinstance(fv, (int, float)) or not (0 <= float(fv) <= 100):
+            return False
+    lfd = raw.get("lastFreshnessDay")
+    if not _is_json_int(lfd) or not (1 <= int(lfd) <= 1000000):
+        return False
+    wcd = raw.get("waystoneCd")
+    if isinstance(wcd, bool) or not isinstance(wcd, (int, float)) or not (0 <= float(wcd) <= 600):
+        return False
+    return True
+
+
 def _validate_lingshu_save(obj):
     """
     严格校验《灵枢纪元》存档结构完整性（与浏览器端及 desktop/main.js 100% 对齐），
@@ -2274,6 +2348,8 @@ def _validate_lingshu_save(obj):
         return False, "青云农产商贸存档段结构或数值无效 (farmEconomy)"
     if "colony" in obj and not _is_valid_colony_section(obj["colony"]):
         return False, "宗门划区与心境征召存档段结构或数值无效 (colony)"
+    if "sandboxFusion" in obj and not _is_valid_sandbox_fusion_section(obj["sandboxFusion"]):
+        return False, "五象融合系统存档段结构或数值无效 (sandboxFusion)"
 
     return True, ""
 
@@ -2635,7 +2711,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "3.5.0",
+                "version": "3.6.0",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "vendorJsCount": len(VENDOR_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,

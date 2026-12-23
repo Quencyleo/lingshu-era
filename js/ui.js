@@ -57,6 +57,7 @@ import * as RealmPowers from './realmPowers.js';
 import * as Farming from './farming.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
+import * as SandboxFusion from './sandboxFusion.js';
 import { PlanetGlobeView } from './planetGlobe.js';
 import { playOpeningPrologue, openPrologueReplay } from './intro.js';
 import { getUiIconHtml, hydrateUiIcons, hasUiIcon } from './uiIcons.js';
@@ -1334,6 +1335,7 @@ export class UIManager {
       g.activeLayer === 'surface' &&
       !this.currentModal &&
       !g.npcDialogueOpen &&
+      !this.colonyHud?.state?.architectOpen &&
       (g.controlMode === 'colony' || g.activeZoneTool || g.buildSelection)
     );
     if (!shouldShow) {
@@ -1765,6 +1767,9 @@ export class UIManager {
       titleEl.textContent = '锻造与炼丹';
       const tabs = [
         ['recipes', '合成'],
+        ['alchemy_pot', '百味丹鼎'],
+        ['tools_fusion', '淬炼熔合'],
+        ['work_bills', '宗门工单'],
         ['weapons', '武器'],
         ['armors', '护甲'],
         ['bag', '服用'],
@@ -1787,6 +1792,9 @@ export class UIManager {
       this._renderTabs(tabsEl, tabs);
       if (this.currentTab === 'anatomy') this._renderAnatomyBody(bodyEl);
       else if (this.currentTab === 'modding') this._renderScavengeModBody(bodyEl);
+      else if (this.currentTab === 'alchemy_pot') this._renderAlchemyPotBody(bodyEl);
+      else if (this.currentTab === 'tools_fusion') this._renderToolAndRelicFusionBody(bodyEl);
+      else if (this.currentTab === 'work_bills') this._renderWorkBillsBody(bodyEl);
       else this._renderCraftBody(bodyEl, this.currentTab);
     } else if (name === 'tech') {
       const fullTech = this.game.isUnlocked('tech');
@@ -1796,12 +1804,14 @@ export class UIManager {
             ['tree', '科技'],
             ['era', '文明'],
             ['dao', '修为'],
+            ['bundles', '万象供奉'],
             ['policies', '国策'],
             ['achievements', '成就'],
             ['bestiary', '图鉴'],
           ]
         : [
             ['dao', '修为'],
+            ['bundles', '万象供奉'],
             ['achievements', '成就'],
             ['bestiary', '图鉴'],
           ];
@@ -1811,6 +1821,7 @@ export class UIManager {
       this._renderTabs(tabsEl, tabs);
       if (this.currentTab === 'achievements') renderAchievementsPanel(bodyEl, this.game);
       else if (this.currentTab === 'bestiary') this._renderBestiaryBody(bodyEl);
+      else if (this.currentTab === 'bundles') this._renderOfferingBundlesBody(bodyEl);
       else this._renderTechBody(bodyEl, this.currentTab);
     } else if (name === 'colony') {
       titleEl.textContent = '宗门门人';
@@ -2098,6 +2109,18 @@ export class UIManager {
         refreshView();
       });
 
+      const quickStackBtn = document.createElement('button');
+      quickStackBtn.type = 'button';
+      quickStackBtn.className = 'btn-secondary btn-sm inv2-sort-btn';
+      quickStackBtn.title = '一键收入当前层散落地面掉落物并按 8 大类整理行囊';
+      quickStackBtn.textContent = '扫掠归仓';
+      quickStackBtn.addEventListener('click', () => {
+        SandboxFusion.quickStackNearbyLoot(g);
+        this._invSwapSourceIdx = null;
+        this.selectedBackpackIdx = null;
+        refreshView();
+      });
+
       const drawerBtn = document.createElement('button');
       drawerBtn.type = 'button';
       drawerBtn.className = 'inv2-drawer-toggle';
@@ -2110,7 +2133,7 @@ export class UIManager {
       const countEl = document.createElement('span');
       countEl.className = 'inv2-count mono';
 
-      tools.append(searchInput, sortBtn, drawerBtn, countEl);
+      tools.append(searchInput, sortBtn, quickStackBtn, drawerBtn, countEl);
       toolbar.append(catBarHost, tools);
 
       // 2) 上方极简 1–0 快捷栏（仅细底分隔线，支持专用 MIME 拖拽互换）
@@ -2508,6 +2531,85 @@ export class UIManager {
 
         if (subRow.childNodes.length > 0) actions.appendChild(subRow);
         inspPane.appendChild(actions);
+
+        // v3.6.0 灵粮保鲜度显示 + 天工问材逆向用途反查
+        if (slot.type === 'item' && def) {
+          const sf = SandboxFusion.ensureSandboxFusionState(g);
+          if (SandboxFusion.PERISHABLE_ITEMS.includes(slot.id)) {
+            const fresh = sf.freshness?.[slot.id] ?? 100;
+            const freshCol = fresh >= 60 ? '#4ade80' : (fresh >= 30 ? '#fbbf24' : '#fb7185');
+            const fBox = document.createElement('div');
+            fBox.style.cssText = 'margin-top:8px;padding:6px 8px;border:1px solid rgba(148,163,184,0.22);border-radius:6px;background:rgba(15,23,42,0.45);font-size:11px;display:flex;align-items:center;justify-content:space-between;gap:6px;';
+            fBox.innerHTML = `<span>保鲜度 <b class="mono" style="color:${freshCol}">${fresh}%</b></span>`;
+            const compBtn = document.createElement('button');
+            compBtn.type = 'button';
+            compBtn.className = 'btn-secondary btn-sm';
+            compBtn.textContent = '沤肥(+2)';
+            compBtn.disabled = (g.inv[slot.id] || 0) < 1;
+            compBtn.addEventListener('click', () => {
+              SandboxFusion.compostPerishableItem(g, slot.id, 1);
+              refreshView();
+            });
+            fBox.appendChild(compBtn);
+            inspPane.appendChild(fBox);
+          }
+
+          const usage = SandboxFusion.lookupItemUsages(slot.id);
+          const hasAny = usage.recipes.length || usage.buildings.length || usage.equipment.length || usage.bundles.length || usage.potTags;
+          if (hasAny) {
+            const uBox = document.createElement('div');
+            uBox.style.cssText = 'margin-top:6px;padding:6px 8px;border:1px solid rgba(212,166,82,0.28);border-radius:6px;background:rgba(20,25,35,0.58);font-size:11px;line-height:1.45;';
+            const headRow = document.createElement('div');
+            headRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;margin-bottom:4px;';
+            headRow.innerHTML = '<span style="font-weight:700;color:#e6bc66;">天工问材 · 可用于</span>';
+            const jumpRow = document.createElement('div');
+            jumpRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:3px;';
+            if (usage.recipes.length) {
+              const jb = document.createElement('button');
+              jb.type = 'button'; jb.className = 'btn-secondary btn-sm'; jb.style.padding = '2px 6px'; jb.textContent = '合成';
+              jb.addEventListener('click', () => this.openModal('craft', 'recipes'));
+              jumpRow.appendChild(jb);
+            }
+            if (usage.potTags) {
+              const pb = document.createElement('button');
+              pb.type = 'button'; pb.className = 'btn-secondary btn-sm'; pb.style.padding = '2px 6px'; pb.textContent = '丹鼎';
+              pb.addEventListener('click', () => this.openModal('craft', 'alchemy_pot'));
+              jumpRow.appendChild(pb);
+            }
+            if (usage.bundles.length) {
+              const bb = document.createElement('button');
+              bb.type = 'button'; bb.className = 'btn-secondary btn-sm'; bb.style.padding = '2px 6px'; bb.textContent = '供奉';
+              bb.addEventListener('click', () => this.openModal('tech', 'bundles'));
+              jumpRow.appendChild(bb);
+            }
+            if (jumpRow.childNodes.length) headRow.appendChild(jumpRow);
+            uBox.appendChild(headRow);
+
+            const bodyDiv = document.createElement('div');
+            let html = '';
+            if (usage.bundles.length) {
+              html += `<div style="color:#4ade80;">供奉：${usage.bundles.map(b => `${this._esc(b.bundleName)}(×${b.qty})`).join('、')}</div>`;
+            }
+            if (usage.recipes.length) {
+              html += `<div style="color:#cbd5e1;">合成：${usage.recipes.slice(0, 3).map(r => this._esc(r.name)).join('、')}${usage.recipes.length > 3 ? ` 等${usage.recipes.length}项` : ''}</div>`;
+            }
+            if (usage.buildings.length) {
+              html += `<div style="color:#93c5fd;">营造：${usage.buildings.slice(0, 3).map(b => this._esc(b.name)).join('、')}${usage.buildings.length > 3 ? ` 等${usage.buildings.length}项` : ''}</div>`;
+            }
+            if (usage.equipment.length) {
+              html += `<div style="color:#fca5a5;">锻兵：${usage.equipment.slice(0, 3).map(eq => this._esc(eq.name)).join('、')}</div>`;
+            }
+            if (usage.potTags) {
+              const tLabels = Object.entries(usage.potTags)
+                .map(([k, v]) => `${SandboxFusion.ALCHEMY_TAG_LABELS?.[k] || k} ${v}`)
+                .join(' · ');
+              html += `<div style="color:#c084fc;">丹鼎灵性：${this._esc(tLabels)}</div>`;
+            }
+            bodyDiv.innerHTML = html;
+            uBox.appendChild(bodyDiv);
+            inspPane.appendChild(uBox);
+          }
+        }
         syncDrawerClass();
       };
 
@@ -3481,10 +3583,25 @@ export class UIManager {
           if (!g.consumeCost(scaledCost)) { g.toast('材料不足', 'warn'); return; }
           for (const [k, v] of Object.entries(r.out || {})) g.addItem(k, v * qty);
         }
+        const fusionMods = SandboxFusion.getFusionStatModifiers(g);
+        const critDouble = fusionMods.craftCritChance > 0 && Math.random() < fusionMods.craftCritChance;
+        const craftMult = critDouble ? 2 : 1;
+        if (critDouble) {
+          for (const [k, v] of Object.entries(r.out || {})) {
+            const extraAmt = v * qty;
+            if (isArtisanOut && typeof FarmEconomy?.recordProduction === 'function') {
+              const extraProd = FarmEconomy.recordProduction(g, { itemId: k, quantity: extraAmt, quality: 'silver', source: 'crafted' });
+              if (!extraProd?.ok) g.addItem(k, extraAmt);
+            } else {
+              g.addItem(k, extraAmt);
+            }
+          }
+        }
+        const protoRes = SandboxFusion.recordPrototypeDiscovery(g, 'recipe', r.id, r.name);
         g.stats.craftsDone = (g.stats.craftsDone || 0) + qty;
         g.audio.play('harvest');
-        const outTxt = Object.entries(r.out).map(([k, v]) => `${ITEMS[k]?.name || k}×${v * qty}`).join(' ');
-        g.toast(`炼制完成 (×${qty})：${outTxt}`, 'good');
+        const outTxt = Object.entries(r.out).map(([k, v]) => `${ITEMS[k]?.name || k}×${v * qty * craftMult}`).join(' ');
+        g.toast(`炼制完成 (×${qty})${critDouble ? '【百工双成暴击！】' : ''}：${outTxt}${protoRes?.discovered ? ' · 首次顿悟 +10科研/+12道心' : ''}`, 'good');
         evaluateTutorial(g);
         this.renderModal();
       };
@@ -5328,6 +5445,32 @@ export class UIManager {
     const diploStrip = document.createElement('div');
     diploStrip.className = 'diplomacy-live-strip hidden';
     bodyEl.appendChild(diploStrip);
+
+    // v3.6.0 灵脉锚点缩地传送网 & 当前环境砖块共鸣条
+    const waystones = SandboxFusion.getSpiritWaystones(g);
+    const sfState = SandboxFusion.ensureSandboxFusionState(g);
+    const fMods = SandboxFusion.getFusionStatModifiers(g);
+    if (waystones.length > 0) {
+      const wsStrip = document.createElement('div');
+      wsStrip.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;margin-bottom:8px;border:1px solid rgba(56,249,215,0.28);border-radius:8px;background:rgba(12,24,34,0.68);font-size:12px;';
+      const cdTxt = fMods.zeroTeleportCd ? '零冷却' : (sfState.waystoneCd > 0 ? `冷却 ${Math.ceil(sfState.waystoneCd)}s` : '就绪');
+      const resTag = fMods.resonance ? `<span style="color:${fMods.resonance.color};margin-left:6px;">[当前共鸣: ${this._esc(fMods.resonance.name)}]</span>` : '';
+      wsStrip.innerHTML = `<span style="font-weight:700;color:#38f9d7;">灵脉锚点传送 (${cdTxt})</span>${resTag}`;
+      for (const ws of waystones.slice(0, 8)) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn-secondary btn-sm';
+        b.disabled = !fMods.zeroTeleportCd && sfState.waystoneCd > 0;
+        b.textContent = ws.name;
+        b.addEventListener('click', () => {
+          const res = SandboxFusion.teleportToWaystone(g, ws.id);
+          if (res?.ok) this.closeModal();
+          else g.toast(res?.reason === 'cooldown' ? `灵脉回充中（剩余 ${res.secondsLeft}s）` : '当前战斗或秘境中不可传送', 'warn');
+        });
+        wsStrip.appendChild(b);
+      }
+      bodyEl.appendChild(wsStrip);
+    }
 
     // v3.4.0 高空 3D 可旋转星球大地图 + 侧栏直接置顶，打开 [M] 第一屏即刻聚焦星球与战局！
     const layout = document.createElement('div');
@@ -10583,5 +10726,465 @@ export class UIManager {
         if (st?.connected || st?.connecting || st?.reconnecting) draw();
       }
     }, 650);
+  }
+
+  // ============================================================================
+  // v3.6.0 五象融合专属交互面板：百味丹鼎 / 淬炼熔合 / 宗门工单 / 万象供奉
+  // ============================================================================
+
+  _renderAlchemyPotBody(bodyEl) {
+    const g = this.game;
+    const sf = SandboxFusion.ensureSandboxFusionState(g);
+    if (!Array.isArray(this._alchemyPotSlots) || this._alchemyPotSlots.length !== 4) {
+      this._alchemyPotSlots = [null, null, null, null];
+    }
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
+
+    // 1) 四格自由投料丹鼎区
+    const potCard = document.createElement('div');
+    potCard.style.cssText = 'padding:12px;border:1px solid rgba(212,166,82,0.35);border-radius:10px;background:rgba(20,25,36,0.72);';
+    const filled = this._alchemyPotSlots.filter(Boolean);
+    const evalRes = filled.length === 4 ? SandboxFusion.evaluateAlchemyPot(this._alchemyPotSlots) : null;
+    const tagSummary = (() => {
+      const acc = {};
+      for (const id of filled) {
+        for (const [k, v] of Object.entries(SandboxFusion.ALCHEMY_INGREDIENT_TAGS[id] || {})) {
+          acc[k] = Number(((acc[k] || 0) + v).toFixed(1));
+        }
+      }
+      const mapLbl = { grain: '谷物', herb: '草药', meat: '兽肉', fish: '鱼鲜', spirit: '灵韵', sweet: '甜果', cold: '寒冰', rare: '稀世', fuel: '炭火', inedible: '杂物' };
+      const parts = Object.entries(acc).filter(([k]) => mapLbl[k]).map(([k, v]) => `${mapLbl[k]} ${v}`);
+      return parts.length ? parts.join(' · ') : '请点击下方已有灵材装入 4 格丹鼎';
+    })();
+
+    potCard.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <b style="color:#e6bc66;font-size:14px;">天工百味丹鼎（四格自由配伍 · 已解锁图谱 ${sf.discoveredPotFormulas.length}/${SandboxFusion.ALCHEMY_POT_FORMULAS.length}）</b>
+        <span style="font-size:11px;color:#94a3b8;">任意 4 份灵材按灵性标签求值成丹</span>
+      </div>
+      <div style="font-size:12px;color:#38f9d7;margin-bottom:8px;">当前灵性配比：${this._esc(tagSummary)}</div>
+    `;
+
+    const slotRow = document.createElement('div');
+    slotRow.style.cssText = 'display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px;';
+    for (let i = 0; i < 4; i++) {
+      const sid = this._alchemyPotSlots[i];
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.className = 'btn-secondary';
+      sb.style.cssText = 'padding:10px 6px;min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;';
+      if (sid && ITEMS[sid]) {
+        sb.innerHTML = `<span>${this._pxIconHtml(sid, ITEMS[sid].icon || '', 'px-icon')} ${this._esc(ITEMS[sid].name)}</span><small style="color:#94a3b8;font-size:10px;">点击取出</small>`;
+      } else {
+        sb.innerHTML = `<span style="color:#64748b;">鼎位 ${i + 1}（空）</span>`;
+      }
+      sb.addEventListener('click', () => {
+        this._alchemyPotSlots[i] = null;
+        this.renderModal();
+      });
+      slotRow.appendChild(sb);
+    }
+    potCard.appendChild(slotRow);
+
+    const actionRow = document.createElement('div');
+    actionRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+    const previewEl = document.createElement('div');
+    previewEl.style.cssText = 'font-size:12px;color:#e2e8f0;';
+    if (evalRes?.ok && evalRes.formula) {
+      const outName = ITEMS[evalRes.formula.outItem]?.name || evalRes.formula.outItem;
+      previewEl.innerHTML = `推演结果：<b style="color:#4ade80;">${this._esc(evalRes.formula.name)}</b> → ${this._esc(outName)}×${evalRes.formula.outQty}`;
+    } else {
+      previewEl.textContent = `还需投入 ${4 - filled.length} 份灵材方可开火炼鼎`;
+    }
+    const btnGroup = document.createElement('div');
+    btnGroup.style.cssText = 'display:flex;gap:6px;';
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button'; clearBtn.className = 'btn-secondary btn-sm'; clearBtn.textContent = '清空鼎位';
+    clearBtn.addEventListener('click', () => { this._alchemyPotSlots = [null, null, null, null]; this.renderModal(); });
+    const repeatBtn = document.createElement('button');
+    repeatBtn.type = 'button'; repeatBtn.className = 'btn-secondary btn-sm'; repeatBtn.textContent = '重装上炉';
+    repeatBtn.disabled = !Array.isArray(this._lastAlchemyPotSlots) || this._lastAlchemyPotSlots.length !== 4;
+    repeatBtn.addEventListener('click', () => {
+      if (!Array.isArray(this._lastAlchemyPotSlots)) return;
+      const counts = {};
+      const next = [null, null, null, null];
+      for (let i = 0; i < 4; i++) {
+        const id = this._lastAlchemyPotSlots[i];
+        if (!id) continue;
+        counts[id] = (counts[id] || 0) + 1;
+        if ((g.inv?.[id] || 0) >= counts[id]) next[i] = id;
+      }
+      this._alchemyPotSlots = next;
+      this.renderModal();
+    });
+    const brewBtn = document.createElement('button');
+    brewBtn.type = 'button'; brewBtn.className = 'btn-primary btn-sm'; brewBtn.textContent = '开火炼鼎';
+    brewBtn.disabled = filled.length < 4;
+    brewBtn.addEventListener('click', () => {
+      const snapshot = [...this._alchemyPotSlots];
+      const res = SandboxFusion.brewAlchemyPot(g, snapshot);
+      if (res?.ok) {
+        this._lastAlchemyPotSlots = snapshot;
+        // 成丹后清空鼎位，保证上方原料数与下方保鲜库存 100% 同步零偏差；可点「重装上炉」一键续炼
+        this._alchemyPotSlots = [null, null, null, null];
+        this.renderModal();
+      } else {
+        g.toast('库存不足，请调整鼎位配料', 'warn');
+      }
+    });
+    btnGroup.append(clearBtn, repeatBtn, brewBtn);
+    actionRow.append(previewEl, btnGroup);
+    potCard.appendChild(actionRow);
+
+    // 可投料食材网格
+    const ingGrid = document.createElement('div');
+    ingGrid.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.18);';
+    const usedCounts = {};
+    for (const sid of filled) usedCounts[sid] = (usedCounts[sid] || 0) + 1;
+    for (const id of Object.keys(SandboxFusion.ALCHEMY_INGREDIENT_TAGS)) {
+      const have = Math.floor(Number(g.inv?.[id]) || 0);
+      const avail = have - (usedCounts[id] || 0);
+      if (have <= 0) continue;
+      const ib = document.createElement('button');
+      ib.type = 'button';
+      ib.className = 'btn-secondary btn-sm';
+      ib.disabled = avail <= 0 || filled.length >= 4;
+      ib.innerHTML = `${this._pxIconHtml(id, ITEMS[id]?.icon || '', 'px-icon')} ${this._esc(ITEMS[id]?.name || id)} <span class="mono">(${avail})</span>`;
+      ib.addEventListener('click', () => {
+        const emptyIdx = this._alchemyPotSlots.indexOf(null);
+        if (emptyIdx >= 0) {
+          this._alchemyPotSlots[emptyIdx] = id;
+          this.renderModal();
+        }
+      });
+      ingGrid.appendChild(ib);
+    }
+    if (!ingGrid.childNodes.length) {
+      ingGrid.innerHTML = '<span style="font-size:12px;color:#94a3b8;">当前仓库暂无可用灵材，请先收获灵稻、采集灵芝或狩猎/垂钓。</span>';
+    }
+    potCard.appendChild(ingGrid);
+    wrap.appendChild(potCard);
+
+    // 2) 灵粮保鲜与堆肥还田面板
+    const coldOn = SandboxFusion.hasColdPreservationFacility(g);
+    const freshCard = document.createElement('div');
+    freshCard.style.cssText = 'padding:12px;border:1px solid rgba(74,222,128,0.28);border-radius:10px;background:rgba(16,28,26,0.65);';
+    freshCard.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <b style="color:#4ade80;font-size:13px;">灵粮保鲜与堆肥还田</b>
+        <span style="font-size:11px;color:${coldOn ? '#38f9d7' : '#fbbf24'};">${coldOn ? '已建保鲜仓储/丹坊（衰减速 -60%）' : '建议建造仙酿桶/烘干架/总库减缓衰减'}</span>
+      </div>
+    `;
+    const fGrid = document.createElement('div');
+    fGrid.className = 'card-grid';
+    for (const pid of SandboxFusion.PERISHABLE_ITEMS) {
+      const stock = Math.floor(Number(g.inv?.[pid]) || 0);
+      const fresh = sf.freshness?.[pid] ?? 100;
+      const col = fresh >= 60 ? '#4ade80' : (fresh >= 30 ? '#fbbf24' : '#fb7185');
+      const fc = document.createElement('div');
+      fc.className = 'item-card item-card-compact';
+      fc.innerHTML = `
+        <div class="item-card-head">
+          <span class="item-card-title">${this._pxIconHtml(pid, ITEMS[pid]?.icon || '', 'px-icon')} ${this._esc(ITEMS[pid]?.name || pid)}</span>
+          <span class="mono" style="color:${col};font-size:12px;">鲜度 ${fresh}%</span>
+        </div>
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">库存：${stock} 份 · 低鲜余粮将自动转肥不浪费</div>
+      `;
+      const cb = document.createElement('button');
+      cb.type = 'button'; cb.className = 'btn-secondary btn-sm';
+      cb.textContent = '手沤草木灰肥 (+2肥 · 鲜度+25%)';
+      cb.disabled = stock < 1;
+      cb.addEventListener('click', () => { SandboxFusion.compostPerishableItem(g, pid, 1); this.renderModal(); });
+      fc.appendChild(cb);
+      fGrid.appendChild(fc);
+    }
+    freshCard.appendChild(fGrid);
+    wrap.appendChild(freshCard);
+
+    // 3) 丹鼎秘录图谱（已解锁显示成丹，未解锁显示配伍口诀）
+    const codexCard = document.createElement('div');
+    codexCard.style.cssText = 'padding:10px 12px;border:1px solid rgba(192,132,252,0.28);border-radius:10px;background:rgba(20,18,32,0.62);';
+    codexCard.innerHTML = `<div style="font-weight:700;color:#c084fc;font-size:13px;margin-bottom:6px;">丹鼎秘录图谱 (${sf.discoveredPotFormulas.length}/${SandboxFusion.ALCHEMY_POT_FORMULAS.length})</div>`;
+    const cList = document.createElement('div');
+    cList.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px;';
+    for (const fm of SandboxFusion.ALCHEMY_POT_FORMULAS) {
+      const known = sf.discoveredPotFormulas.includes(fm.id);
+      const item = document.createElement('div');
+      item.style.cssText = `padding:6px 8px;border-radius:6px;font-size:11px;border:1px solid ${known ? 'rgba(74,222,128,0.35)' : 'rgba(148,163,184,0.18)'};background:rgba(15,23,42,0.52);`;
+      const outName = ITEMS[fm.outItem]?.name || fm.outItem;
+      item.innerHTML = known
+        ? `<div style="color:#4ade80;font-weight:700;">✓ ${this._esc(fm.name)} → ${this._esc(outName)}×${fm.outQty}</div><div style="color:#94a3b8;">${this._esc(fm.hint)}</div>`
+        : `<div style="color:#e6bc66;">? 未发现丹方（产出：${this._esc(outName)}）</div><div style="color:#94a3b8;">口诀：${this._esc(fm.hint)}</div>`;
+      cList.appendChild(item);
+    }
+    codexCard.appendChild(cList);
+    wrap.appendChild(codexCard);
+
+    bodyEl.appendChild(wrap);
+  }
+
+  _renderToolAndRelicFusionBody(bodyEl) {
+    const g = this.game;
+    const sf = SandboxFusion.ensureSandboxFusionState(g);
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:14px;';
+
+    // 1) 工具淬炼阶梯 (青铜 1×1 → 玄铁 1×3 → 紫金灵器 3×3) + 三大灵纹附魔
+    const toolSec = document.createElement('div');
+    toolSec.innerHTML = '<div style="font-weight:700;color:#e6bc66;margin-bottom:8px;">灵器工具淬炼（解锁 1×3 / 3×3 范围挥击）与灵纹铭刻</div>';
+    const tGrid = document.createElement('div');
+    tGrid.className = 'card-grid';
+    for (const tid of SandboxFusion.UPGRADEABLE_TOOLS) {
+      const tier = SandboxFusion.getToolTier(g, tid);
+      const curDef = SandboxFusion.TOOL_TIER_DEFS[tier];
+      const nextDef = SandboxFusion.TOOL_TIER_DEFS[tier + 1] || null;
+      const curRune = SandboxFusion.getToolRune(g, tid);
+      const card = document.createElement('div');
+      card.className = 'item-card';
+      card.innerHTML = `
+        <div class="item-card-head">
+          <span class="item-card-title">${this._esc(SandboxFusion.getToolDisplayName(g, tid))}</span>
+          <span class="mono" style="color:#38f9d7;font-size:11px;">T${tier} · ${this._esc(curDef.shapeLabel)}</span>
+        </div>
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">${this._esc(curDef.desc)}${curRune ? ` · 已铭刻【${this._esc(curRune.name)}】` : ''}</div>
+      `;
+      if (nextDef) {
+        const costDiv = document.createElement('div');
+        costDiv.className = 'cost-row';
+        costDiv.innerHTML = this._costHtmlRich(nextDef.cost);
+        const upBtn = document.createElement('button');
+        upBtn.type = 'button'; upBtn.className = 'btn-primary btn-sm';
+        upBtn.textContent = `淬炼升阶 → ${nextDef.prefix} (${nextDef.shapeLabel})`;
+        upBtn.addEventListener('click', () => {
+          const res = SandboxFusion.upgradeToolTier(g, tid);
+          if (!res?.ok) g.toast('淬炼材料或灵石币不足', 'warn');
+          this.renderModal();
+        });
+        card.append(costDiv, upBtn);
+      } else {
+        card.insertAdjacentHTML('beforeend', '<div style="font-size:11px;color:#4ade80;margin-bottom:6px;">已臻【紫金灵器 3×3】巅峰！</div>');
+      }
+
+      const runeRow = document.createElement('div');
+      runeRow.style.cssText = 'display:flex;flex-direction:column;gap:5px;margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.16);';
+      for (const rDef of Object.values(SandboxFusion.TOOL_RUNE_DEFS)) {
+        const active = curRune?.id === rDef.id;
+        const costTxt = Object.entries(rDef.cost).map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`).join(' · ');
+        const rLine = document.createElement('div');
+        rLine.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;';
+        const infoSpan = document.createElement('span');
+        infoSpan.style.color = active ? '#4ade80' : '#cbd5e1';
+        infoSpan.innerHTML = `<b style="color:${rDef.color};">${this._esc(rDef.name)}</b> <span style="color:#94a3b8;">(${this._esc(costTxt)})</span>`;
+        const rb = document.createElement('button');
+        rb.type = 'button';
+        rb.className = `btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`;
+        rb.disabled = active;
+        rb.title = rDef.desc;
+        rb.textContent = active ? '已铭刻' : `刻·${rDef.shortName}`;
+        rb.addEventListener('click', () => {
+          const res = SandboxFusion.engraveToolRune(g, tid, rDef.id);
+          if (!res?.ok) g.toast(`铭刻【${rDef.name}】材料不足（需 ${costTxt}）`, 'warn');
+          this.renderModal();
+        });
+        rLine.append(infoSpan, rb);
+        runeRow.appendChild(rLine);
+      }
+      card.appendChild(runeRow);
+      tGrid.appendChild(card);
+    }
+    toolSec.appendChild(tGrid);
+    wrap.appendChild(toolSec);
+
+    // 2) 法宝工坊熔合（多法宝复合圣器）
+    const relSec = document.createElement('div');
+    relSec.innerHTML = '<div style="font-weight:700;color:#c084fc;margin-bottom:8px;">天工法宝熔合（合炼已拥有法宝，永久常驻多词条且不占法宝槽）</div>';
+    const rGrid = document.createElement('div');
+    rGrid.className = 'card-grid';
+    const owned = new Set(Array.isArray(g.ownedEquip) ? g.ownedEquip : []);
+    if (g.player?.relic) owned.add(g.player.relic);
+    for (const fDef of Object.values(SandboxFusion.FUSED_RELIC_DEFS)) {
+      const done = sf.fusedRelics.includes(fDef.id);
+      const reqNames = fDef.requires.map(rid => `${EQUIPMENT.relics[rid]?.name || rid}${owned.has(rid) ? '✓' : '✗'}`).join(' + ');
+      const hasAll = fDef.requires.every(rid => owned.has(rid));
+      const rc = document.createElement('div');
+      rc.className = `item-card ${done ? 'unlocked' : ''}`;
+      rc.innerHTML = `
+        <div class="item-card-head">
+          <span class="item-card-title">${this._esc(fDef.name)}</span>
+          <span style="font-size:11px;color:${done ? '#4ade80' : '#94a3b8'};">${done ? '已常驻生效' : '可合炼'}</span>
+        </div>
+        <div style="font-size:11px;color:#cbd5e1;margin-bottom:4px;">需要法宝：${this._esc(reqNames)}</div>
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">${this._esc(fDef.desc)}</div>
+        <div class="cost-row">${this._costHtmlRich(fDef.cost)}</div>
+      `;
+      const fb = document.createElement('button');
+      fb.type = 'button';
+      fb.className = done ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
+      fb.disabled = done || !hasAll;
+      fb.textContent = done ? '已合炼大成' : (hasAll ? '立即合炼圣器' : '缺少前置法宝');
+      fb.addEventListener('click', () => {
+        const res = SandboxFusion.fuseRelic(g, fDef.id);
+        if (!res?.ok) g.toast('合炼材料或前置法宝不足', 'warn');
+        this.renderModal();
+      });
+      rc.appendChild(fb);
+      rGrid.appendChild(rc);
+    }
+    relSec.appendChild(rGrid);
+    wrap.appendChild(relSec);
+    bodyEl.appendChild(wrap);
+  }
+
+  _renderWorkBillsBody(bodyEl) {
+    const g = this.game;
+    const sf = SandboxFusion.ensureSandboxFusionState(g);
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
+
+    // 快捷新增工单条
+    const addBar = document.createElement('div');
+    addBar.style.cssText = 'padding:10px 12px;border:1px solid rgba(96,165,250,0.32);border-radius:8px;background:rgba(15,23,42,0.68);display:flex;flex-wrap:wrap;align-items:center;gap:8px;';
+    const sel = document.createElement('select');
+    sel.style.cssText = 'flex:1;min-width:180px;padding:5px 8px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;';
+    const unlockedRecipes = RECIPES.filter(r => {
+      if (r.reqTech && !g.hasTech?.(r.reqTech) && !g._devGodMode) return false;
+      if (r.minUnlock && !g.isUnlocked?.(r.minUnlock) && !g._devGodMode) return false;
+      if (String(r.id || '').startsWith('study_')) return false;
+      const outKeys = Object.keys(r.out || {});
+      return outKeys.length > 0 && outKeys.every(k => ITEMS[k]?.cat !== 'currency');
+    });
+    for (const r of unlockedRecipes) {
+      const opt = document.createElement('option');
+      opt.value = r.id;
+      const outId = Object.keys(r.out || {}).find(k => ITEMS[k]?.cat !== 'currency') || Object.keys(r.out || {})[0];
+      opt.textContent = `${r.name} → ${ITEMS[outId]?.name || outId}（库存 ${Math.floor(g.inv?.[outId] || 0)}）`;
+      sel.appendChild(opt);
+    }
+    const modeSel = document.createElement('select');
+    modeSel.style.cssText = 'padding:5px 8px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;';
+    modeSel.innerHTML = '<option value="until">维持库存至</option><option value="count">限量炼制次数</option>';
+    const qtyInput = document.createElement('input');
+    qtyInput.type = 'number'; qtyInput.min = '1'; qtyInput.max = '999'; qtyInput.value = '12';
+    qtyInput.style.cssText = 'width:70px;padding:5px 6px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;';
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button'; addBtn.className = 'btn-primary btn-sm'; addBtn.textContent = '+ 添加工单';
+    addBtn.addEventListener('click', () => {
+      const res = SandboxFusion.addWorkBill(g, sel.value, { mode: modeSel.value, target: Number(qtyInput.value) || 10 });
+      if (res?.ok) { g.toast('已下达宗门自动排产工单！', 'good'); this.renderModal(); }
+      else g.toast('工单数量已达上限或配方未解锁', 'warn');
+    });
+    addBar.append(sel, modeSel, qtyInput, addBtn);
+    wrap.appendChild(addBar);
+
+    const hint = document.createElement('div');
+    hint.style.cssText = 'font-size:11px;color:#94a3b8;';
+    hint.textContent = `机制说明：宗门内有非征召且「炼造」优先级 > 0 的门人及丹灶/熔炉/装配机/大殿时，每 5 秒自动按单补足库存（已累计完成 ${sf.stats?.billsFulfilled || 0} 次工单）。`;
+    wrap.appendChild(hint);
+
+    if (sf.bills.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'inv2-empty-state';
+      empty.textContent = '暂无生效工单。点击上方添加，例如「维持 灵米仙膳 库存至 12」或「维持 灵能弹药 库存至 60」！';
+      wrap.appendChild(empty);
+    } else {
+      const list = document.createElement('div');
+      list.className = 'card-grid';
+      for (const bill of sf.bills) {
+        const recipe = RECIPES.find(r => r.id === bill.recipeId);
+        const outId = recipe ? (Object.keys(recipe.out || {}).find(k => ITEMS[k]?.cat !== 'currency') || Object.keys(recipe.out || {})[0]) : '';
+        const curStock = Math.floor(Number(g.inv?.[outId]) || 0);
+        const stDiag = SandboxFusion.getWorkBillStatus(g, bill);
+        const card = document.createElement('div');
+        card.className = `item-card item-card-compact ${bill.enabled ? 'unlocked' : ''}`;
+        card.innerHTML = `
+          <div class="item-card-head">
+            <span class="item-card-title">${this._esc(recipe?.name || bill.recipeId)}</span>
+            <span class="mono" style="font-size:11px;color:${stDiag.color};">${this._esc(stDiag.text)}</span>
+          </div>
+          <div style="font-size:11px;color:#cbd5e1;margin-bottom:6px;">
+            ${bill.mode === 'until' ? `策略：维持【${this._esc(ITEMS[outId]?.name || outId)}】库存至 <b>${bill.target}</b>（当前 ${curStock}）` : `策略：限量炼制（剩余 ${bill.remaining}/${bill.target} 次）`}
+          </div>
+        `;
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:5px;';
+        const minus = document.createElement('button');
+        minus.type = 'button'; minus.className = 'btn-secondary btn-sm'; minus.textContent = '-2';
+        minus.addEventListener('click', () => { SandboxFusion.updateWorkBill(g, bill.id, { target: Math.max(1, bill.target - 2) }); this.renderModal(); });
+        const plus = document.createElement('button');
+        plus.type = 'button'; plus.className = 'btn-secondary btn-sm'; plus.textContent = '+2';
+        plus.addEventListener('click', () => { SandboxFusion.updateWorkBill(g, bill.id, { target: bill.target + 2 }); this.renderModal(); });
+        const tog = document.createElement('button');
+        tog.type = 'button'; tog.className = 'btn-secondary btn-sm'; tog.textContent = bill.enabled ? '暂停' : '启用';
+        tog.addEventListener('click', () => { SandboxFusion.updateWorkBill(g, bill.id, { enabled: !bill.enabled }); this.renderModal(); });
+        const del = document.createElement('button');
+        del.type = 'button'; del.className = 'btn-danger btn-sm'; del.textContent = '删除';
+        del.addEventListener('click', () => { SandboxFusion.removeWorkBill(g, bill.id); this.renderModal(); });
+        row.append(minus, plus, tog, del);
+        card.appendChild(row);
+        list.appendChild(card);
+      }
+      wrap.appendChild(list);
+    }
+    bodyEl.appendChild(wrap);
+  }
+
+  _renderOfferingBundlesBody(bodyEl) {
+    const g = this.game;
+    const sf = SandboxFusion.ensureSandboxFusionState(g);
+    const doneCount = SandboxFusion.getCompletedBundleIds(g).length;
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
+
+    const header = document.createElement('div');
+    header.style.cssText = 'padding:10px 12px;border:1px solid rgba(212,166,82,0.35);border-radius:8px;background:rgba(20,24,34,0.72);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;';
+    header.innerHTML = `
+      <div>
+        <b style="color:#e6bc66;font-size:14px;">万象宗门供奉册 · 六殿复兴（${doneCount} / ${SandboxFusion.OFFERING_BUNDLES.length} 殿圆满）</b>
+        <div style="font-size:11px;color:#94a3b8;">每殿供齐 4 项即可永久激活对应宗门灵脉奇效，六殿全兴再享全属性 +8%！</div>
+      </div>
+    `;
+    wrap.appendChild(header);
+
+    const grid = document.createElement('div');
+    grid.className = 'card-grid';
+    for (const bundle of SandboxFusion.OFFERING_BUNDLES) {
+      const submitted = new Set(Array.isArray(sf.bundles[bundle.id]) ? sf.bundles[bundle.id] : []);
+      const complete = bundle.slots.every(s => submitted.has(s.itemId));
+      const card = document.createElement('div');
+      card.className = `item-card ${complete ? 'unlocked' : ''}`;
+      card.style.borderColor = complete ? bundle.color : '';
+      card.innerHTML = `
+        <div class="item-card-head">
+          <span class="item-card-title" style="color:${bundle.color};">${this._esc(bundle.name)}</span>
+          <span class="mono" style="font-size:11px;color:${complete ? '#4ade80' : '#cbd5e1'};">${submitted.size}/${bundle.slots.length}${complete ? ' 圆满' : ''}</span>
+        </div>
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">${this._esc(bundle.desc)}</div>
+        <div style="font-size:11px;color:#e6bc66;margin-bottom:8px;">殿堂奇效：${this._esc(bundle.rewardTitle)}</div>
+      `;
+      const sList = document.createElement('div');
+      sList.style.cssText = 'display:grid;grid-template-columns:repeat(2,1fr);gap:5px;';
+      for (const slot of bundle.slots) {
+        const isDone = submitted.has(slot.itemId);
+        const have = Math.floor(Number(g.inv?.[slot.itemId]) || 0);
+        const sb = document.createElement('button');
+        sb.type = 'button';
+        sb.className = `btn-sm ${isDone ? 'btn-secondary' : (have >= slot.qty ? 'btn-primary' : 'btn-secondary')}`;
+        sb.disabled = isDone || have < slot.qty;
+        sb.style.cssText = 'text-align:left;padding:5px 7px;font-size:11px;';
+        sb.innerHTML = `${this._pxIconHtml(slot.itemId, ITEMS[slot.itemId]?.icon || '', 'px-icon')} ${this._esc(ITEMS[slot.itemId]?.name || slot.itemId)} ${isDone ? '✓' : `${have}/${slot.qty}`}`;
+        sb.addEventListener('click', () => {
+          const res = SandboxFusion.submitOfferingSlot(g, bundle.id, slot.itemId);
+          if (!res?.ok) g.toast('库存不足，尚未满足该项供奉数量', 'warn');
+          this.renderModal();
+        });
+        sList.appendChild(sb);
+      }
+      card.appendChild(sList);
+      grid.appendChild(card);
+    }
+    wrap.appendChild(grid);
+    bodyEl.appendChild(wrap);
   }
 }

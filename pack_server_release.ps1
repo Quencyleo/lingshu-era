@@ -37,10 +37,10 @@ if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
         if ($verMatch.Success) {
             $ExpectedAssetVersion = $verMatch.Groups[1].Value
         } else {
-            $ExpectedAssetVersion = "350"
+            $ExpectedAssetVersion = "360"
         }
     } else {
-        $ExpectedAssetVersion = "350"
+        $ExpectedAssetVersion = "360"
     }
 }
 
@@ -92,6 +92,7 @@ $ExpectedCoreJsModules = @(
     "realmPowers.js",
     "renderer.js",
     "resonance.js",
+    "sandboxFusion.js",
     "scavengeMod.js",
     "siegeOrders.js",
     "spacebattle.js",

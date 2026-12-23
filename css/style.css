@@ -946,6 +946,24 @@ button:active {
   max-width: 98vw;
 }
 
+/* 中等及笔记本分辨率下左对齐快捷栏，彻底避免与右下 #chFunctionBar 互相遮挡！ */
+@media (max-width: 1720px) {
+  #bottomHud {
+    left: 12px;
+    bottom: 8px;
+    transform: none;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 1180px) {
+  #bottomHud .hotbar-slot,
+  #bottomHud .bottom-toolbar-wrap .hotbar-slot {
+    width: 38px;
+    height: 38px;
+  }
+}
+
 /* 浮动上下文交互提示条（古风木牌+金键帽） */
 .interaction-prompt {
   display: flex;
@@ -1569,13 +1587,13 @@ button:active {
   box-shadow: 0 0 8px #57c4ad;
 }
 
-/* Toast 提示（最多同时2条纤细木牌，z-index: 160 始终清晰可见于弹窗与标题层之上） */
+/* Toast 提示（最多同时2条纤细木牌，避开顶部常驻门人头像条，z-index: 220 稳居弹窗之上） */
 .toast-container {
   position: fixed;
-  top: 12px;
+  top: 86px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 160;
+  z-index: 220;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1585,11 +1603,12 @@ button:active {
 }
 
 .toast-container.boss-active {
-  top: 96px;
+  top: 108px;
 }
 
 .toast-container.modal-active {
-  top: 8px;
+  top: 14px;
+  z-index: 240;
 }
 
 .toast-container.modal-active .toast {

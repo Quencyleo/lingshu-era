@@ -31,6 +31,7 @@ import * as EnemyAI from './enemyAI.js';
 import * as RealmPowers from './realmPowers.js';
 import * as Farming from './farming.js';
 import * as ColonyZones from './colonyZones.js';
+import * as SandboxFusion from './sandboxFusion.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
 
 const MAX_MOVE_STEPS = 16;
@@ -2683,6 +2684,7 @@ export function getPlayerStats(game) {
   const weaponModStats = ScavengeMod.getWeaponModModifiers(game, weapon.id);
   const comboMods = getComboStreakModifiers(game);
   const blessingMods = getSafeExpeditionBlessingMods(game);
+  const fusionMods = SandboxFusion.getFusionStatModifiers(game);
   if ((weapon.type === 'melee' || weapon.type === 'magic') && ownsSettlement(game, 'xuantian')) dmg *= 1.20;
   if ((weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) && ownsSettlement(game, 'chiyan')) dmg *= 1.25;
   if (weapon.type === 'melee' || weapon.type === 'magic') {
@@ -2707,17 +2709,20 @@ export function getPlayerStats(game) {
   if (game.hasPolicy('martial_dao')) dmg *= 1.25;
   if (hasSectElder(game, 'war_elder')) dmg *= 1.2;
   if (game.activeLayer === 'siege' && game.hasTech('war_logistics')) dmg *= 1.3;
+  if (fusionMods.dmgMult !== 1) dmg *= fusionMods.dmgMult;
 
   let maxHp = realm.maxHp + Math.round(armor.hpBonus * affixState.armorMult) + (oathBuff?.maxHpBonus || 0) + (mwBonus?.maxHpBonus || 0);
   if (hasDaoSkillFlag(p, 'longevity_body')) maxHp = Math.round(maxHp * 1.25);
   if (armyBonus.hpMult > 1) maxHp = Math.round(maxHp * armyBonus.hpMult);
   if (ngMods?.active && ngMods.hpMult && ngMods.hpMult !== 1) maxHp = Math.max(40, Math.round(maxHp * ngMods.hpMult));
   const maxQi = realm.maxQi;
-  let def = Math.round(armor.def * affixState.armorMult) + (relic?.defBonus || 0);
+  let def = Math.round(armor.def * affixState.armorMult) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0);
   if (hasSectElder(game, 'war_elder')) def = Math.round(def * 1.2);
   if (anatomyMods.defMult !== 1) def = Math.max(0, Math.round(def * anatomyMods.defMult));
+  if (fusionMods.defMult !== 1) def = Math.max(0, Math.round(def * fusionMods.defMult));
   let speed = 155 + realm.speedBonus;
-  if (relic?.speedMult) speed *= relic.speedMult;
+  const effRelicSpeed = Math.max(relic?.speedMult || 1, fusionMods.speedMult || 1);
+  if (effRelicSpeed !== 1) speed *= effRelicSpeed;
   if (mountSp) {
     speed = mountSp.rideSpeed * (game.hasTech('beast_taming') ? 1.25 : 1.0);
   } else if (anatomyMods.speedMult !== 1) {
@@ -2758,15 +2763,15 @@ export function getPlayerStats(game) {
       nearSteleCrit = tradMods.steleCritBonus;
     }
   }
-  const critChance = Math.min(0.95, Math.max(0.02, 0.08 + (armyBonus.critBonus || 0) + (oathBuff?.critBonus || 0) + nearSteleCrit + (ngMods?.active ? (ngMods.critBonus || 0) : 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0) + (anatomyMods.critDelta || 0) + (weaponModStats.critBonus || 0) + (comboMods.critBonus || 0)));
-  const critMult = affixState.activeAffixes.has('crit_fury') ? 2.2 : 1.55;
+  const critChance = Math.min(0.95, Math.max(0.02, 0.08 + (armyBonus.critBonus || 0) + (oathBuff?.critBonus || 0) + nearSteleCrit + (ngMods?.active ? (ngMods.critBonus || 0) : 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0) + (anatomyMods.critDelta || 0) + (weaponModStats.critBonus || 0) + (comboMods.critBonus || 0) + (fusionMods.critBonus || 0)));
+  const critMult = (affixState.activeAffixes.has('crit_fury') ? 2.2 : 1.55) + (fusionMods.critMultBonus || 0);
   const atkSpeedMult = (armyBonus.atkSpeedMult || 1.0) * (affixState.activeAffixes.has('swift_wind') ? 1.28 : 1.0) * (ocActive ? 1.35 : 1.0) * (anatomyMods.atkSpeedMult || 1.0) * (blessingMods.atkSpeedMult || 1.0);
   const flying = !!(mountSp && mountSp.flying);
   return {
     realm, weapon, armor, relic, mount, mountSp,
     dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying, swordFlight: swordFlightActive,
     critChance, critMult, atkSpeedMult, affixState, oathBuff, ngMods, mwBonus, tradMods,
-    anatomyMods, weaponModStats, comboMods, blessingMods,
+    anatomyMods, weaponModStats, comboMods, blessingMods, fusionMods,
   };
 }
 
@@ -3570,9 +3575,9 @@ export function updatePlayer(game, dt) {
   // 记录是否高速奔行，供野生和平灵兽 skittishRadius 警觉判定
   p._movingFast = Boolean(playerMovedOnFoot && !p.stealth && (isSwordFlying || (p.speedBuffTimer || 0) > 0 || (p.swiftWindTimer || 0) > 0 || !!p.mountId));
 
-  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成 + 丹田与太虚灵脉倍率 + 四柱聚灵大阵 (1.5×)
+  // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成 + 丹田与太虚灵脉倍率 + 四柱聚灵大阵 (1.5×) + 五象融合圣器
   if (!isSwordFlying) {
-    let qiRegen = 4.2 + (stats.relic?.qiRegen || 0);
+    let qiRegen = 4.2 + Math.max(stats.relic?.qiRegen || 0, stats.fusionMods?.qiRegenBonus || 0);
     if (hasDaoSkillFlag(p, 'qi_breath')) qiRegen *= 1.4;
     if (stats.oathBuff?.qiRegenMult > 1) qiRegen *= stats.oathBuff.qiRegenMult;
     if (activeSpiritArray) qiRegen *= 1.5;
@@ -3583,9 +3588,10 @@ export function updatePlayer(game, dt) {
   // 五部位伤病 / 赛博义体 / 严寒冻伤 + 声波环每帧推进（内置同帧去重，与 game.loop 协同零重复扣算！）
   const isWinterSeason = (SEASONS[game.seasonIdx]?.id === 'winter') || game.seasonIdx === 3;
   const isColdTile = pFootTile?.ground === 'tundra' || (isWinterSeason && game.activeLayer === 'surface' && pFootTile?.ground !== 'ruin_floor');
+  const furnaceWarm = Boolean(stats.fusionMods?.resonance?.warmth);
   Anatomy.updateAnatomy(game, dt, {
-    nearWarmth: nearCampfire || p.underMountainRoof || drivingVehicle,
-    coldEnv: isColdTile && !nearCampfire && !p.underMountainRoof && !drivingVehicle,
+    nearWarmth: nearCampfire || p.underMountainRoof || drivingVehicle || furnaceWarm,
+    coldEnv: isColdTile && !nearCampfire && !p.underMountainRoof && !drivingVehicle && !furnaceWarm,
     moving: playerMovedOnFoot,
     stealth: !!p.stealth,
     underMountainRoof: !!p.underMountainRoof,
@@ -3628,7 +3634,7 @@ export function updatePlayer(game, dt) {
     }
   } else {
     p.darkTimer = 0;
-    const sRegen = (game.hasWonderTaiji ? 5.0 : 1.8) + (hasUnityHeaven ? 3.0 : 0) + (stats.relic?.sanityRegen || 0);
+    const sRegen = (game.hasWonderTaiji ? 5.0 : 1.8) + (hasUnityHeaven ? 3.0 : 0) + Math.max(stats.relic?.sanityRegen || 0, stats.fusionMods?.sanityRegenBonus || 0);
     p.sanity = Math.min(100, p.sanity + dt * sRegen);
   }
 
@@ -3647,8 +3653,8 @@ export function updatePlayer(game, dt) {
     }
   }
 
-  // 八卦护盾无人机自动雷击最近敌人
-  if (stats.relic?.autoZap && !p.downed) {
+  // 八卦护盾无人机 / 融合圣器自动雷击最近敌人
+  if ((stats.relic?.autoZap || stats.fusionMods?.autoZap) && !p.downed) {
     p.droneCd = (p.droneCd || 0) - dt;
     if (p.droneCd <= 0) {
       const nearest = findNearestEnemy(game.getCurrentEnemies(), p.x, p.y, 210);
@@ -5810,25 +5816,31 @@ export function updateDisciples(game, dt) {
           if (injured) candidates.push({ jobKey: 'doctor', kind: 'rescue', targetId: injured.id });
         }
 
-        // (c) 蓝图施工与修缮建筑 (build)
+        // (c) 蓝图施工与修缮建筑 (build，遵循原子预定锁防多名门人扎堆)
         if (prios.build > 0) {
-          const bpTile = findNearestBuildingTask(world, d.x, d.y, 26, (t) => t.building?.blueprint === true);
+          const bpTile = findNearestBuildingTask(world, d.x, d.y, 26, (t) =>
+            t.building?.blueprint === true
+            && !SandboxFusion.isTargetReservedByOther(game, d.id, SandboxFusion.makeTaskTargetKey('build', t.x, t.y))
+          );
           if (bpTile) {
             candidates.push({ jobKey: 'build', kind: 'build', tx: bpTile.x, ty: bpTile.y });
           } else {
             const dmgTile = findNearestBuildingTask(world, d.x, d.y, 18, (t) =>
               t.building && !t.building.hostile && !t.building.blueprint && t.building.hp < t.building.maxHp
+              && !SandboxFusion.isTargetReservedByOther(game, d.id, SandboxFusion.makeTaskTargetKey('repair', t.x, t.y))
             );
             if (dmgTile) candidates.push({ jobKey: 'build', kind: 'repair', tx: dmgTile.x, ty: dmgTile.y });
           }
         }
 
-        // (d) 通用灵田农耕 (farm — 尊重排水行 draining 不破坏金星灵芝！)
+        // (d) 通用灵田农耕 (farm — 尊重排水行 draining 与原子预定锁)
         if (prios.farm > 0) {
           const farmTile = findNearestTilledTask(world, d.x, d.y, 18, (t) =>
-            (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
-            (t.tilled && !t.watered && !t.draining && t.crop) ||
-            (allowAutoSow && t.tilled && !t.crop && (game.inv.seed_rice || 0) > 0)
+            !SandboxFusion.isTargetReservedByOther(game, d.id, SandboxFusion.makeTaskTargetKey('farm', t.x, t.y)) && (
+              (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
+              (t.tilled && !t.watered && !t.draining && t.crop) ||
+              (allowAutoSow && t.tilled && !t.crop && (game.inv.seed_rice || 0) > 0)
+            )
           );
           if (farmTile) candidates.push({ jobKey: 'farm', kind: 'farm', tx: farmTile.x, ty: farmTile.y });
         }
@@ -5912,6 +5924,13 @@ export function updateDisciples(game, dt) {
       }
       d._aiTask = nextTask || { kind: 'idle' };
       d.activeZoneTask = nextTask?.kind === 'zone' ? nextTask.zoneTask : null;
+      if (isPermDisciple) {
+        if (nextTask && nextTask.kind !== 'idle' && nextTask.kind !== 'zone' && Number.isFinite(nextTask.tx) && Number.isFinite(nextTask.ty)) {
+          SandboxFusion.reserveTaskTarget(game, d.id, SandboxFusion.makeTaskTargetKey(nextTask.kind, nextTask.tx, nextTask.ty), 10);
+        } else if (!nextTask) {
+          SandboxFusion.releaseOwnerReservations(game, d.id);
+        }
+      }
     }
 
     const curTask = d._aiTask;
@@ -9224,7 +9243,9 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
   }
   let cultGain = def?.cult || 12;
   const stats = getPlayerStats(game);
-  if (stats.relic?.cultMult) cultGain *= stats.relic.cultMult;
+  const effRelicCult = Math.max(stats.relic?.cultMult || 1, stats.fusionMods?.cultMult || 1);
+  if (effRelicCult > 1) cultGain *= effRelicCult;
+  try { SandboxFusion.onEnemyKilledInFusion?.(game, enemy); } catch (_) {}
   if (game.hasTech?.('alchemy_array')) cultGain *= 1.2;
   if (game.hasPolicy?.('dao_resonance')) cultGain *= 1.45;
   if (game.hasWonderTaiji) cultGain *= 1.5;
@@ -10023,7 +10044,8 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
   if (byPlayer) {
     rock.markedForMine = true;
     const toolBoost = (game.hasTech?.('metallurgy') ? 1.25 : 1.0)
-      * (1 + Math.min(0.6, (game.player?.realm || 0) * 0.1));
+      * (1 + Math.min(0.6, (game.player?.realm || 0) * 0.1))
+      * SandboxFusion.getToolPowerMultiplier(game, 'tool_pick');
     effDmg = Math.round(effDmg * toolBoost);
   }
   if (tradMods.rockMineSpeedMult > 1) {
@@ -10093,6 +10115,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
     }
     if (byPlayer && rockBurst.length > 0) {
       spawnLootBurst(game, wx, wy, rockBurst, { visualOnly: true });
+      SandboxFusion.onToolActionSuccess(game, 'tool_pick', dropSpec.primary, wx, wy);
     }
 
     // 挖穿山体：原子清理山岩占位，转为平滑山洞岩地 + 天然山顶遮蔽，支持直接在山腹内建殿宇、工坊与防线！
@@ -10207,9 +10230,12 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
 
   const isTree = FELLABLE_TREE_TYPES.has(t) || !!res.forage;
   const isFellableTree = FELLABLE_TREE_TYPES.has(t);
+  const effResDmg = byPlayer
+    ? Math.max(10, Math.round((Number(dmg) || 22) * SandboxFusion.getToolPowerMultiplier(game, isTree ? 'tool_axe' : 'tool_pick')))
+    : dmg;
   const maxResHp = Math.max(1, Number(res.maxHp) || (isTree ? 50 : 60));
-  const isFinalHit = (res.hp - dmg) <= 0;
-  res.hp -= dmg;
+  const isFinalHit = (res.hp - effResDmg) <= 0;
+  res.hp -= effResDmg;
   res.shakeTimer = 0.26;
   res.hitFlash = 0.12;
 
@@ -10317,6 +10343,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
       if (byPlayer) {
         game.spawnFloat(wx, wy, `+${woodQty} 灵木`, '#d4a373');
         spawnLootBurst(game, wx, wy, [['wood', woodQty]], { visualOnly: true });
+        SandboxFusion.onToolActionSuccess(game, 'tool_axe', 'wood', wx, wy);
       }
       tile.resource = null;
     } else if (t === 'stone') {

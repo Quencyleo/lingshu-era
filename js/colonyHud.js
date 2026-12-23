@@ -7,6 +7,7 @@ import { canUseFactory as factoryAvailable, cycleMachineRecipe, FACTORY_STAMPS, 
   getMachineDiagnostics, salvageFactoryBuilding, setMachineFeedMode } from './factory.js';
 import { computeBlueprintCost, rotateBlueprint } from './blueprints.js';
 import { setDiscipleDrafted, setGrowingZoneCrop, toggleStockpileCategory, ZONE_DEFS } from './colonyZones.js';
+import { cycleStockpilePriority, getFusionStatModifiers, getStockpilePriority, STOCKPILE_PRIORITY_LABELS } from './sandboxFusion.js';
 import { hasOperationalArmory, issueLoadout } from './armory.js';
 import { issueOrder } from './siegeOrders.js';
 
@@ -187,6 +188,10 @@ export class ColonyHudController {
     this.inspector.style.height = '200px';
     this.drawer = widget('chArchitectDrawer', 'ch-architect-drawer ch-panel', '营造与划区');
     this.functions = widget('chFunctionBar', 'ch-function-bar ch-panel', '宗门功能');
+    this.resonancePill = element(root, 'ch-panel hidden', '', 'div');
+    this.resonancePill.id = 'chResonancePill';
+    this.resonancePill.style.cssText = 'position:fixed;right:10px;bottom:52px;z-index:32;pointer-events:none;padding:3px 9px;font-size:11px;display:flex;align-items:center;gap:6px;white-space:nowrap;';
+    this.widgets.push(this.resonancePill);
     this.mountResources();
     this.mountDrawer();
     this.mountFunctions();
@@ -692,7 +697,15 @@ export class ColonyHudController {
         this.row('预计产量', itemName(def.yieldItem) + ' × ' + (forecast?.quantity ?? (def.yieldMin + '–' + def.yieldMax)));
         this.row('田间管理', forecast?.nextAction || (growth >= 100 ? '收获' : '等待生长'));
       } else {
-        this.row('地表', { grass: '草地', sand: '沙地', water: '水面', cave_stone: '山腹岩地', dirt: '泥土' }[tile?.ground] || tile?.ground || '未知');
+        const GROUND_LABELS = {
+          grass: '青草地', sand: '沙洲', water: '灵泉水', cave_stone: '山腹岩地', dirt: '沃土',
+          mountain: '山岩地', bamboo: '翠竹林', snow: '雪原', tundra: '寒霜冻土', stone: '石地',
+          stone_floor: '神行青砖', road: '宗门青道', courtyard: '宗门庭院', ruins_plain: '旧世荒原',
+          ruin_floor: '废墟地砖', ruin_wall: '废墟残垣', cursed: '煞气荒地', siege_stone: '城关青石',
+          lava_moat: '熔岩护城河', poison_moat: '瘴毒壕沟', void_space: '星海虚空', space_deck: '仙舰甲板',
+          cavern: '地下矿洞', reclaimed_land: '填海灵土', spirit_rift: '地脉裂隙',
+        };
+        this.row('地表', GROUND_LABELS[tile?.ground] || tile?.ground || '未知');
         this.row('资源', tile?.resource?.name || itemName(tile?.resource?.item) || '无');
         this.row('储量', tile?.resource?.reserves ?? '无');
       }
@@ -816,9 +829,19 @@ export class ColonyHudController {
       if (zone?.kind === 'growing') setGrowingZoneCrop(g, zone.id, e.target.value);
       this.update();
     });
+    this.cropRow = this.cropSelect.parentElement;
     for (const [id, crop] of Object.entries(CROPS)) element(this.cropSelect, '', crop.name, 'option').value = id;
-    element(this.zones, 'ch-arch-desc', '储存区允许收纳');
-    const filters = element(this.zones, 'ch-stockpile-filters');
+    this.stockpileSection = element(this.zones, 'ch-stockpile-section');
+    element(this.stockpileSection, 'ch-arch-desc', '储存区允许收纳');
+    this.stockpilePrioBtn = button(this.stockpileSection, 'ch-btn sm', '储存优先级：普通 (2)', () => {
+      const zone = this.currentZone();
+      if (zone?.kind === 'stockpile') {
+        cycleStockpilePriority(this.game, zone.id);
+        this.update();
+      }
+    });
+    this.stockpilePrioBtn.style.marginBottom = '4px';
+    const filters = element(this.stockpileSection, 'ch-stockpile-filters');
     filters.style.cssText = 'display:grid;gap:3px;grid-template-columns:repeat(3,minmax(0,1fr))';
     this.filters = {};
     for (const cat of ITEM_CATEGORY_ORDER) {
@@ -864,7 +887,9 @@ export class ColonyHudController {
       this.zoneSelect.replaceChildren();
       element(this.zoneSelect, '', '新划区域', 'option').value = '';
       for (const z of zones) {
-        const text = ZONE_DEFS[z.kind].name + ' ' + z.id + ' · ' + (z.tiles?.length || 0) + '格';
+        const numMatch = String(z.id || '').match(/(\d+)$/);
+        const shortId = numMatch ? `#${numMatch[1]}` : `#${zones.indexOf(z) + 1}`;
+        const text = `${ZONE_DEFS[z.kind].name} ${shortId} · ${z.tiles?.length || 0}格`;
         element(this.zoneSelect, '', text, 'option').value = z.id;
       }
       if (!this.currentZone()) this.zoneId = '';
@@ -873,7 +898,15 @@ export class ColonyHudController {
     const allowed = z?.kind === 'stockpile' ? z.allowedCategories : g.activeStockpileCategories;
     const crop = z?.kind === 'growing' ? z.cropId : g.activeZoneCropId;
     const key = z?.kind || g.activeZoneTool;
-    if (!this.changed('zones', [this.zoneId, key, crop, (allowed || ITEM_CATEGORY_ORDER).join('/')].join('|'))) return;
+    const spPrio = z?.kind === 'stockpile' ? getStockpilePriority(g, z.id) : 2;
+    if (!this.changed('zones', [this.zoneId, key, crop, spPrio, (allowed || ITEM_CATEGORY_ORDER).join('/')].join('|'))) return;
+    if (this.cropRow) show(this.cropRow, key === 'growing' || !key);
+    if (this.stockpileSection) show(this.stockpileSection, key === 'stockpile' || !key);
+    if (this.stockpilePrioBtn) {
+      const isStock = z?.kind === 'stockpile';
+      this.stockpilePrioBtn.disabled = !isStock;
+      label(this.stockpilePrioBtn, isStock ? `储存优先级：${STOCKPILE_PRIORITY_LABELS[spPrio] || '普通'} (${spPrio})` : '选中已有储存区可调优先级');
+    }
     this.zoneSelect.value = this.zoneId || '';
     this.cropSelect.value = crop || 'rice';
     for (const [kind, b] of Object.entries(kinds)) b.classList.toggle('active', key === kind);
@@ -1101,6 +1134,24 @@ export class ColonyHudController {
     this.renderInspector();
     this.renderDrawer();
     this.renderFunctions();
+    this.renderResonancePill();
+  }
+
+  renderResonancePill() {
+    if (!this.resonancePill) return;
+    const g = this.game;
+    const mods = getFusionStatModifiers(g);
+    const res = mods?.resonance || null;
+    const lowSan = Boolean(mods?.lowSanityEdge);
+    const visible = Boolean((res || lowSan) && g.running !== false && !g.ui?.currentModal && layer(g) !== 'siege');
+    const sig = `${visible ? 1 : 0}|${res?.id || ''}|${lowSan ? 1 : 0}`;
+    if (!this.changed('resonancePill', sig)) return;
+    show(this.resonancePill, visible);
+    if (!visible) return;
+    const parts = [];
+    if (res) parts.push(`<span style="color:${res.color};font-weight:700;">${res.name}</span>`);
+    if (lowSan) parts.push('<span style="color:#c084fc;font-weight:700;">心魔淬锋 (+8%暴击/+25%暴伤)</span>');
+    this.resonancePill.innerHTML = parts.join('<span style="color:#64748b;"> · </span>');
   }
 
   // Union of clipped widget rectangles, in CSS pixels. Only requested by QA.

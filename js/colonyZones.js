@@ -16,6 +16,12 @@ import {
   getItemCategory,
 } from './config.js';
 import * as WorldMod from './world.js';
+import {
+  getStockpilePriority,
+  isTargetReservedByOther,
+  makeTaskTargetKey,
+  reserveTaskTarget,
+} from './sandboxFusion.js';
 
 // ============================================================================
 // 0. 常量、区域定义、8 大工种与状态表（100% 原创国风仙侠 × 天工设定）
@@ -726,25 +732,32 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
   const dx0 = Number.isFinite(disciple.x) ? disciple.x : 0;
   const dy0 = Number.isFinite(disciple.y) ? disciple.y : 0;
 
+  const ownerId = disciple.id ?? disciple.name ?? 'disciple';
   let bestTask = null;
   let bestPrio = 99;
   let bestOrder = 99;
+  let bestZoneRank = -1;
   let bestDist = Infinity;
 
   const consider = (task) => {
     const lvl = prios[task.jobKey] || 0;
     if (lvl <= 0) return;
+    const rKey = task.reserveKey || makeTaskTargetKey(task.action || task.jobKey, task.tx ?? 0, task.ty ?? 0);
+    if (!opts.ignoreReservations && isTargetReservedByOther(game, ownerId, rKey)) return;
     const ord = WORK_JOB_KEYS.indexOf(task.jobKey);
+    const zRank = Number.isFinite(task.zonePriority) ? task.zonePriority : 2;
     const dist = Math.hypot((task.x ?? 0) - dx0, (task.y ?? 0) - dy0);
     if (
       lvl < bestPrio
       || (lvl === bestPrio && ord < bestOrder)
-      || (lvl === bestPrio && ord === bestOrder && dist < bestDist)
+      || (lvl === bestPrio && ord === bestOrder && zRank > bestZoneRank)
+      || (lvl === bestPrio && ord === bestOrder && zRank === bestZoneRank && dist < bestDist)
     ) {
       bestPrio = lvl;
       bestOrder = ord;
+      bestZoneRank = zRank;
       bestDist = dist;
-      bestTask = { ...task, priority: lvl, dist: Math.round(dist) };
+      bestTask = { ...task, reserveKey: rKey, priority: lvl, dist: Math.round(dist) };
     }
   };
 
@@ -845,26 +858,32 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
       continue;
     }
 
-    // 4) 储存区：将地上散落且匹配勾选品类的掉落物搬运入库（haul）
+    // 4) 储存区：将地上散落且匹配勾选品类的掉落物搬运入库（haul，按 1~4 储存区优先级梯度排序）
     if (zone.kind === 'stockpile' && prios.haul > 0 && Array.isArray(game.lootDrops) && game.lootDrops.length > 0) {
       const anchor = parseTileKey(zone.tiles[0]);
       if (!anchor) continue;
       const destX = anchor.tx * TILE_SIZE + 16;
       const destY = anchor.ty * TILE_SIZE + 16;
-      for (const drop of game.lootDrops) {
+      const zonePriority = getStockpilePriority(game, zone.id);
+      for (let dIdx = 0; dIdx < game.lootDrops.length; dIdx++) {
+        const drop = game.lootDrops[dIdx];
         if (!drop || drop.collected || !drop.itemId) continue;
         if (drop.layer && drop.layer !== 'surface') continue;
         if (!isItemAllowedInStockpile(zone, drop.itemId)) continue;
         const dtx = Math.floor((Number(drop.x) || 0) / TILE_SIZE);
         const dty = Math.floor((Number(drop.y) || 0) / TILE_SIZE);
-        // 若掉落物已在允许该品类的储存区内则无需重复搬运
+        // 若掉落物已在允许该品类且优先级不低于目标的储存区内则无需重复搬运
         const existingStock = getZoneAtTile(game, dtx, dty, 'stockpile');
-        if (existingStock && isItemAllowedInStockpile(existingStock, drop.itemId)) continue;
+        if (existingStock && isItemAllowedInStockpile(existingStock, drop.itemId)
+            && getStockpilePriority(game, existingStock.id) >= zonePriority) continue;
+        const dropKey = drop.id != null ? String(drop.id) : `${drop.itemId}_${Math.round(drop.x || 0)}_${Math.round(drop.y || 0)}_${dIdx}`;
         consider({
           jobKey: 'haul',
           action: 'haul_to_stockpile',
           kind: 'stockpile',
           zoneId: zone.id,
+          zonePriority,
+          reserveKey: makeTaskTargetKey('haul', dtx, dty, dropKey),
           itemId: drop.itemId,
           qty: Math.max(1, Math.floor(Number(drop.qty) || 1)),
           fromX: Number(drop.x) || destX,
@@ -878,6 +897,9 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
     }
   }
 
+  if (bestTask && !opts.peekOnly && !opts.ignoreReservations && bestTask.reserveKey) {
+    reserveTaskTarget(game, ownerId, bestTask.reserveKey, 12);
+  }
   return bestTask;
 }
 

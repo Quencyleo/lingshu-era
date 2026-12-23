@@ -53,6 +53,7 @@ import * as EnemyAI from './enemyAI.js';
 import * as Farming from './farming.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
+import * as SandboxFusion from './sandboxFusion.js';
 import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
@@ -159,6 +160,7 @@ class LingShuGame {
     this.farm = null;
     this.farmEconomy = null;
     this.colony = null;
+    this.sandboxFusion = null;
     this.damageVignette = 0;
     this.hitstopTimer = 0;
     this.hitStopTimer = 0;
@@ -731,13 +733,19 @@ class LingShuGame {
         shortName: cfgTool.shortName || cfgTool.name || fallbackMeta.shortName,
         desc: cfgTool.desc || fallbackMeta.desc,
       } : fallbackMeta;
+      const isUpgradable = SandboxFusion.UPGRADEABLE_TOOLS?.includes(slot.id);
+      const tier = isUpgradable ? SandboxFusion.getToolTier(this, slot.id) : 1;
+      const rune = isUpgradable ? SandboxFusion.getToolRune(this, slot.id) : null;
+      const displayName = isUpgradable ? SandboxFusion.getToolDisplayName(this, slot.id) : meta.name;
+      const tierTag = isUpgradable ? ` · [${SandboxFusion.TOOL_TIER_DEFS[tier]?.shapeLabel || '1×1'}]` : '';
+      const runeTag = rune ? ` · 〔${rune.name}〕` : '';
       return {
         iconKey: slot.id,
         icon: meta.icon,
-        name: meta.name,
-        shortName: meta.shortName,
+        name: displayName,
+        shortName: isUpgradable && (tier > 1 || rune) ? displayName : meta.shortName,
         count: null,
-        desc: meta.desc,
+        desc: `${meta.desc}${tierTag}${runeTag}`,
         kind: slot.id === 'tool_hoe' ? 'hoe' : slot.id === 'tool_fish' ? 'fish' : slot.id === 'tool_axe' ? 'axe' : 'pick',
       };
     }
@@ -1341,6 +1349,7 @@ class LingShuGame {
     try { Vehicles.resetVehicles?.(this); } catch (_) { this.vehicles = null; }
     try { Expeditions.resetExpedition?.(this); } catch (_) { this.expeditions = null; }
     try { RealmPowers.resetState?.(this); } catch (_) { this.realmPowers = null; }
+    try { SandboxFusion.resetSandboxFusionState?.(this); } catch (_) { this.sandboxFusion = null; }
     this.activeBlueprint = null;
     this.blueprintCaptureBox = null;
     this._allyDeployedWaves = {};
@@ -1617,6 +1626,7 @@ class LingShuGame {
       FarmEconomy.generateDailyOffers(this, this.day || 1);
     } catch (err) { console.error('[LingShu NewGame FarmEconomy]', err); }
     try { ColonyZones.resetColonyState?.(this); } catch (err) { console.error('[LingShu NewGame ColonyZones]', err); }
+    try { SandboxFusion.resetSandboxFusionState?.(this); } catch (err) { console.error('[LingShu NewGame SandboxFusion]', err); }
     try { Entities.ensureRiftPortalPos?.(this); } catch (_) {}
     if (!this.riftPortalPos && this.worlds?.surface) {
       const ptx = this.worlds.surface.spawnX ?? 44;
@@ -1785,6 +1795,9 @@ class LingShuGame {
     const prev = Math.floor(this.inv[id] || 0);
     this.inv[id] = (this.inv[id] || 0) + amt;
     const next = Math.floor(this.inv[id] || 0);
+    if (amt > 0 && SandboxFusion.PERISHABLE_ITEMS?.includes(id)) {
+      SandboxFusion.blendFreshnessOnGain?.(this, id, amt);
+    }
     if ((prev <= 0 && next > 0) || (prev > 0 && next <= 0)) {
       this.syncBackpack();
     }
@@ -3023,7 +3036,8 @@ class LingShuGame {
       }
       return;
     }
-    const herbMult = (Array.isArray(p.daoSkills) && p.daoSkills.includes('herb_master')) ? 1.35 : 1.0;
+    const alchemyBundleMult = SandboxFusion.getFusionStatModifiers?.(this)?.consumableMult || 1.0;
+    const herbMult = ((Array.isArray(p.daoSkills) && p.daoSkills.includes('herb_master')) ? 1.35 : 1.0) * alchemyBundleMult;
     if (def.hp) p.hp = Math.min(p.maxHp, p.hp + Math.round(def.hp * herbMult));
     if (def.hunger) p.hunger = Math.min(100, p.hunger + Math.round(def.hunger * herbMult));
     if (def.sanity) p.sanity = Math.min(100, p.sanity + Math.round(def.sanity * herbMult));
@@ -3590,6 +3604,10 @@ class LingShuGame {
             if (res?.ok) {
               const zName = ColonyZones.ZONE_DEFS?.[drag.kind]?.name || drag.kind;
               const cropSuffix = (drag.kind === 'growing' && CROPS[opts.cropId]) ? `（${CROPS[opts.cropId].name}）` : '';
+              if (this.colonyHud && res.zone?.id) {
+                this.colonyHud.zoneId = String(res.zone.id);
+                this.colonyHud.update?.();
+              }
               this.audio?.play?.('build');
               this.toast(`📐 已划定【${zName}${cropSuffix}】共 ${res.addedCount || res.zone?.tiles?.length || 0} 格！`, 'good');
             } else if (res?.reason) {
@@ -3909,6 +3927,9 @@ class LingShuGame {
       }
     }
     this.stats.buildingsPlaced = (this.stats.buildingsPlaced || 0) + 1;
+    if (!asBlueprint) {
+      try { SandboxFusion.recordPrototypeDiscovery?.(this, 'building', def.id, def.name); } catch (_) {}
+    }
     Multiplayer.broadcastAction?.(this, 'build', {
       tx, ty,
       bId: def.id,
@@ -4007,19 +4028,21 @@ class LingShuGame {
     const anchorTx = resolvedBld?.tx ?? tx;
     const anchorTy = resolvedBld?.ty ?? ty;
 
-    // 1a-0) 直接左键点击我方灵泉水闸 / 宗门出货箱（无需切换快捷栏即可一键开关水闸或投放自产农货）
+    // 1a-0) 直接左键点击我方灵泉水闸 / 宗门出货箱 / 炼丹灶（无需切快捷键，直接直达水闸/出货箱/百味丹鼎）
     if (
       this.activeLayer === 'surface' &&
       anchorTile?.building &&
       !anchorTile.building.blueprint &&
       !anchorTile.building.hostile &&
       distTile <= 128 &&
-      (anchorTile.building.id === 'spirit_sluice' || anchorTile.building.id === 'shipping_bin')
+      (anchorTile.building.id === 'spirit_sluice' || anchorTile.building.id === 'shipping_bin' || anchorTile.building.id === 'alchemy_stove' || anchorTile.building.id === 'alchemy_hall')
     ) {
       if (anchorTile.building.id === 'spirit_sluice') {
         this.interactSpiritSluice(anchorTile, anchorTx, anchorTy);
-      } else {
+      } else if (anchorTile.building.id === 'shipping_bin') {
         this.openShippingBinModal();
+      } else {
+        this.ui?.openModal?.('craft', 'alchemy_pot', { bypassLock: true });
       }
       return;
     }
@@ -4091,7 +4114,19 @@ class LingShuGame {
         return;
       }
       if (resClass.isRock) {
-        this._mineTileAndSync(world, tile, 34);
+        const offsets = SandboxFusion.getToolSweepOffsets(this, 'tool_pick', this.player.x, this.player.y, tx, ty);
+        let hitAny = false;
+        for (const [ox, oy] of offsets) {
+          const st = (ox === 0 && oy === 0) ? tile : this._getTile(world, tx + ox, ty + oy, false);
+          if (!st) continue;
+          if ((ox === 0 && oy === 0) || this._classifyResourceTile(st).isRock) {
+            this._mineTileAndSync(world, st, 34);
+            hitAny = true;
+          }
+        }
+        if (hitAny && offsets.length > 1) {
+          this.effects.push({ type: 'shockwave', x: tileCx, y: tileCy, radius: offsets.length >= 9 ? 54 : 36, life: 0.22, maxLife: 0.22, color: '#fbbf24' });
+        }
         return;
       }
       if (anchorTile?.building?.blueprint && !anchorTile.building.hostile) {
@@ -4117,7 +4152,19 @@ class LingShuGame {
         return;
       }
       if (resClass.isWood) {
-        this._mineTileAndSync(world, tile, 34);
+        const offsets = SandboxFusion.getToolSweepOffsets(this, 'tool_axe', this.player.x, this.player.y, tx, ty);
+        let hitAny = false;
+        for (const [ox, oy] of offsets) {
+          const st = (ox === 0 && oy === 0) ? tile : this._getTile(world, tx + ox, ty + oy, false);
+          if (!st) continue;
+          if ((ox === 0 && oy === 0) || this._classifyResourceTile(st).isWood) {
+            this._mineTileAndSync(world, st, 34);
+            hitAny = true;
+          }
+        }
+        if (hitAny && offsets.length > 1) {
+          this.effects.push({ type: 'shockwave', x: tileCx, y: tileCy, radius: offsets.length >= 9 ? 54 : 36, life: 0.22, maxLife: 0.22, color: '#4ade80' });
+        }
         return;
       }
       if (anchorTile?.building?.blueprint && !anchorTile.building.hostile) {
@@ -4129,31 +4176,48 @@ class LingShuGame {
       return;
     }
 
-    // 1f) 开垦灵锄 (tool_hoe) -> 只能翻地开田与浇灌已垦灵田
+    // 1f) 开垦灵锄 (tool_hoe) -> 支持青铜 1×1 → 玄铁 1×3 → 紫金 3×3 范围翻地开田与浇灌！
     if (slot?.type === 'tool' && slot.id === 'tool_hoe') {
       if (!tile || distTile > 118) { this._toastToolHint('距离太远，请走近草地或灵田！'); return; }
+      const offsets = SandboxFusion.getToolSweepOffsets(this, 'tool_hoe', this.player.x, this.player.y, tx, ty);
       if (tile.tilled) {
-        tile.moisture = Math.min(1, Math.max(Number(tile.moisture) || 0, 0.78));
-        tile.lastMoisture = tile.moisture;
-        tile.watered = true;
-        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
-        this._markDirty(world, tile);
+        let wateredCount = 0;
+        for (const [ox, oy] of offsets) {
+          const st = (ox === 0 && oy === 0) ? tile : this._getTile(world, tx + ox, ty + oy, false);
+          if (!st || !st.tilled) continue;
+          st.moisture = Math.min(1, Math.max(Number(st.moisture) || 0, 0.78));
+          st.lastMoisture = st.moisture;
+          st.watered = true;
+          if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, st);
+          this._markDirty(world, st);
+          wateredCount++;
+        }
         this.audio.play('water');
         this.triggerPlayerAction('water', tileCx, tileCy);
         this.effects.push({ type: 'water_splash', x: tileCx, y: tileCy, life: 0.30, maxLife: 0.30 });
-        this.spawnParticles(tileCx, tileCy, '#57c4ad', 8, { gravity: 210, vyBias: -85, size: 2 });
+        this.spawnParticles(tileCx, tileCy, '#57c4ad', Math.min(18, 6 + wateredCount * 2), { gravity: 210, vyBias: -85, size: 2 });
+        if (wateredCount > 1) this.spawnFloat(tileCx, tileCy - 12, `灵锄润田 ×${wateredCount}`, '#38bdf8');
+        SandboxFusion.onToolActionSuccess(this, 'tool_hoe', null, tileCx, tileCy);
       } else if (tile.ground === 'grass' && !tile.resource && !tile.building && !tile.buildingPartOf && !tile.ruin && !tile.rock) {
-        tile.tilled = true;
-        tile.moisture = 0;
-        tile.lastMoisture = 0;
-        tile.watered = false;
-        if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, tile);
-        this._markDirty(world, tile);
+        let tilledCount = 0;
+        for (const [ox, oy] of offsets) {
+          const st = (ox === 0 && oy === 0) ? tile : this._getTile(world, tx + ox, ty + oy, true);
+          if (!st || st.tilled || st.ground !== 'grass' || st.resource || st.building || st.buildingPartOf || st.ruin || st.rock) continue;
+          st.tilled = true;
+          st.moisture = 0;
+          st.lastMoisture = 0;
+          st.watered = false;
+          if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, st);
+          this._markDirty(world, st);
+          tilledCount++;
+        }
         this.audio.play('mine');
         this.triggerPlayerAction('hoe', tileCx, tileCy);
-        this.addScreenShake(1.4);
-        this.spawnParticles(tileCx, tileCy, '#8c5e35', 8, { gravity: 250, vyBias: -95, size: 3 });
+        this.addScreenShake(tilledCount > 1 ? 2.2 : 1.4);
+        this.spawnParticles(tileCx, tileCy, '#8c5e35', Math.min(20, 6 + tilledCount * 2), { gravity: 250, vyBias: -95, size: 3 });
         this.spawnParticles(tileCx, tileCy, '#659e4c', 4, { gravity: 160, vyBias: -70, flutter: true, size: 2 });
+        if (tilledCount > 1) this.spawnFloat(tileCx, tileCy - 12, `灵锄开垦 ×${tilledCount}`, '#4ade80');
+        SandboxFusion.onToolActionSuccess(this, 'tool_hoe', null, tileCx, tileCy);
       } else {
         this._toastToolHint('开垦灵锄只能翻垦空旷草地为灵田，或浇灌已垦灵田');
       }
@@ -4456,6 +4520,10 @@ class LingShuGame {
     }
     if (!anchorTile.building.blueprint) {
       this._refreshMultiBlockStructures(world, { announceNew: true });
+      try {
+        const bId = anchorTile.building.id;
+        SandboxFusion.recordPrototypeDiscovery?.(this, 'building', bId, BUILDINGS[bId]?.name || bId);
+      } catch (_) {}
     }
   }
 
@@ -5830,6 +5898,7 @@ class LingShuGame {
       farming: typeof Farming.serializeFarmState === 'function' ? Farming.serializeFarmState(this) : null,
       farmEconomy: typeof FarmEconomy.serializeEconomyState === 'function' ? FarmEconomy.serializeEconomyState(this) : null,
       colony: ColonyZones.serializeColonyState(colonyView),
+      sandboxFusion: typeof SandboxFusion.serializeSandboxFusion === 'function' ? SandboxFusion.serializeSandboxFusion(this) : null,
       realmPowers: typeof RealmPowers.serializeState === 'function' ? RealmPowers.serializeState(this) : null,
       pendingLetters: typeof Strategy.serializePendingLetters === 'function' ? Strategy.serializePendingLetters(this) : [],
       customBlueprints: typeof Blueprints.serializeCustomBlueprints === 'function'
@@ -6303,6 +6372,7 @@ class LingShuGame {
       ['farming', Farming.validateFarmState],
       ['farmEconomy', FarmEconomy.validateEconomyState],
       ['colony', ColonyZones.validateColonyState],
+      ['sandboxFusion', SandboxFusion.validateSandboxFusionPayload],
     ];
     const sanitizedV30 = Object.create(null);
     const isStrictSafeNonNegInt = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -6960,6 +7030,9 @@ class LingShuGame {
       }
       if (candidate?.colony !== undefined && candidate?.colony !== null && typeof ColonyZones.hydrateColonyState === 'function') {
         ColonyZones.hydrateColonyState(sandbox, JSON.parse(JSON.stringify(candidate.colony)));
+      }
+      if (candidate?.sandboxFusion !== undefined && candidate?.sandboxFusion !== null && typeof SandboxFusion.hydrateSandboxFusion === 'function') {
+        SandboxFusion.hydrateSandboxFusion(sandbox, JSON.parse(JSON.stringify(candidate.sandboxFusion)));
       }
       if (candidate?.realmPowers !== undefined && candidate?.realmPowers !== null && typeof RealmPowers.validateState === 'function') {
         const rpRes = RealmPowers.validateState(candidate.realmPowers);
@@ -8188,6 +8261,9 @@ class LingShuGame {
     if (typeof ColonyZones.hydrateColonyState === 'function') {
       ColonyZones.hydrateColonyState(this, data.colony ?? null);
     }
+    if (typeof SandboxFusion.hydrateSandboxFusion === 'function') {
+      SandboxFusion.hydrateSandboxFusion(this, data.sandboxFusion ?? null);
+    }
     // 旧档的殖民地数据也会恢复征召指令，待其加载后再清除残留战场目标。
     for (const unit of [...this.disciples, ...this.beasts]) {
       if (Number.isFinite(unit.preX) && Number.isFinite(unit.preY)) {
@@ -8693,6 +8769,7 @@ class LingShuGame {
     this.activeEvent = null;
     this.pendingLetters = [];
     try { RealmPowers.resetState?.(this); } catch (_) { this.realmPowers = null; }
+    try { SandboxFusion.resetSandboxFusionState?.(this); } catch (_) { this.sandboxFusion = null; }
     if (this.activeLayer === 'siege') this.exitSiege(false);
     this.running = false;
     this.speed = 1;
@@ -9283,6 +9360,7 @@ class LingShuGame {
         try { Megastructures.updateMegastructures?.(this, simDt); } catch (_) {}
         try { OrbitalDescent.updateOrbitalDescent?.(this, simDt); } catch (_) {}
         try { RaidDirector.updateRaidDirector?.(this, simDt); } catch (_) {}
+        try { SandboxFusion.updateSandboxFusion?.(this, simDt); } catch (_) {}
         updateWorldTimeAndEconomy(this, simDt);
         evaluateUltimateQuest(this);
 

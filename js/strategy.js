@@ -12,6 +12,7 @@ import * as Farming from './farming.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as PassSiegeMod from './passSiege.js';
 import * as TraditionsMod from './traditions.js';
+import * as SandboxFusion from './sandboxFusion.js';
 import { getCompanionOathBuff } from './bonds.js';
 import { openNpcDialogue } from './portraits.js';
 import {
@@ -1068,6 +1069,7 @@ function onNewDay(game) {
       FarmEconomy.generateDailyOffers(game, game.day);
     }
   } catch (_) {}
+  try { SandboxFusion.onNewDayFusion?.(game); } catch (_) {}
 
   // 每5天刷新被搜刮过的现代废墟物资点
   if (game.day > 1 && game.day % 5 === 0) {

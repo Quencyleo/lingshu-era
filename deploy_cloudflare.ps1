@@ -36,7 +36,7 @@ $CoreJs = @(
     "gpuRenderer.js","intro.js","kinship.js","landmarks.js","llm.js","logisticsOverlay.js",
     "megastructures.js","multiplayer.js","orbitalDescent.js","passSiege.js","planetGlobe.js",
     "portraits.js","raidDirector.js","realm.js","realmPowers.js","renderer.js",
-    "resonance.js","scavengeMod.js","siegeOrders.js","spacebattle.js","sprites.js","strategy.js",
+    "resonance.js","sandboxFusion.js","scavengeMod.js","siegeOrders.js","spacebattle.js","sprites.js","strategy.js",
     "tacticalBar.js","terrainOps.js","traditions.js","ui.js","uiIcons.js","vehicles.js","world.js"
 )
 foreach ($f in $CoreJs) {
@@ -91,7 +91,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '3.5.0', coreJsCount: 51, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '3.6.0', coreJsCount: 52, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });
@@ -121,7 +121,7 @@ export async function onRequest(context) {
 "@
 [System.IO.File]::WriteAllText((Join-Path $FuncDir "[[path]].js"), $FuncContent, $Utf8NoBom)
 
-Write-Host "[OK] Cloudflare Pages project ready: 45/45 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
+Write-Host "[OK] Cloudflare Pages project ready: 52/52 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
 if ($SkipDeploy) { exit 0 }
 
 Set-Location $CfRoot
