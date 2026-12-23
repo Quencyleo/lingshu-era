@@ -5,8 +5,8 @@
     1. 仅打包公网部署所需的运行文件（server.py, index.html, feedback.html, css/**, js/**, assets/**, deploy/**），
        自动剔除本地 saves/、feedback/、desktop/、临时脚本与旧压缩包，并使用标准正斜杠路径确保 Linux unzip 零报错。
     2. 打包后自动读取 ZIP 校验清单，严格断言：
-       - 全部已打包文件（含 2 份核心样式表 + 55 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
-       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=371，且无过期版本残留）；
+       - 全部已打包文件（含 2 份核心样式表 + 59 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
+       - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=380，且无过期版本残留）；
        - js/game.js 声明 schemaVersion: 5；
        - 无非法反斜杠路径、无泄露敏感目录。
        任一校验失败立即以非零退出码终止！
@@ -28,7 +28,7 @@ if ([string]::IsNullOrWhiteSpace($OutFile)) {
     $OutFile = Join-Path $RootDir $OutFile
 }
 
-# 若未显式指定版本，自动从工作区 index.html 解析 ?v=xxx（兜底默认 370）
+# 若未显式指定版本，自动从工作区 index.html 解析 ?v=xxx（兜底默认 380）
 if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
     $diskIndexPath = Join-Path $RootDir "index.html"
     if (Test-Path -LiteralPath $diskIndexPath -PathType Leaf) {
@@ -37,10 +37,10 @@ if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
         if ($verMatch.Success) {
             $ExpectedAssetVersion = $verMatch.Groups[1].Value
         } else {
-            $ExpectedAssetVersion = "370"
+            $ExpectedAssetVersion = "380"
         }
     } else {
-        $ExpectedAssetVersion = "370"
+        $ExpectedAssetVersion = "380"
     }
 }
 
@@ -60,6 +60,7 @@ $ExpectedCoreJsModules = @(
     "audio.js",
     "blueprints.js",
     "bonds.js",
+    "bossPatterns.js",
     "colonyHud.js",
     "colonyZones.js",
     "config.js",
@@ -91,6 +92,9 @@ $ExpectedCoreJsModules = @(
     "planetGlobe.js",
     "portraits.js",
     "raidDirector.js",
+    "ranchCatalog.js",
+    "ranchSprites.js",
+    "ranching.js",
     "realm.js",
     "realmPowers.js",
     "renderer.js",

@@ -1,6 +1,7 @@
 // 程序化 HD 像素风艺术精灵库 (32×32 地形/建筑/作物/灵兽 · 24×32 精致角色 · 40×40 现代废墟 · 48×48 Boss/奇观 · 16×16 道具图标)
 // 全纯代码离屏 Canvas 生成，imageSmoothingEnabled = false，启动缓存 60FPS 零开销！
 import { registerPastoralSprites } from './pastoralSprites.js';
+import { registerRanchSprites } from './ranchSprites.js';
 
 function makeSprite(w, h, drawFn) {
   const c = document.createElement('canvas');
@@ -148,6 +149,7 @@ export class PixelSpriteBank {
     this.buildings = {};
     this.crops = {};
     this.units = {};
+    this.beasts = {};
     this.items = {};
     this.fx = {};
     this.megastructures = {};
@@ -170,6 +172,16 @@ export class PixelSpriteBank {
     this._buildUnits();
     this._buildItems();
     registerPastoralSprites(this, {
+      makeSprite,
+      makeOutlinedSprite,
+      px,
+      pxLine,
+      pxEllipse,
+      pxRing,
+      drawGrid,
+      hashPx,
+    });
+    registerRanchSprites(this, {
       makeSprite,
       makeOutlinedSprite,
       px,

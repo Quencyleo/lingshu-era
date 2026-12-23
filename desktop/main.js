@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.7.0
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v3.8.0
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
- * - 100% 兼容全部 55 个前端 ES Module、2 份样式表（css/style.css + css/colony_hud.css）与本地离线 PixiJS v8 WebGL2 运行时（js/vendor/pixi.min.mjs），无需 Python 运行时。
+ * - 100% 兼容全部 59 个前端 ES Module、2 份样式表（css/style.css + css/colony_hud.css）与本地离线 PixiJS v8 WebGL2 运行时（js/vendor/pixi.min.mjs），无需 Python 运行时。
  * - 动态安全加载 steamworks.js（优先读环境变量 STEAM_APP_ID / steam_appid.txt / Steam 客户端注入）；
  *   装有 SDK 且 Steam 在线时激活 Overlay/成就/云存档；未安装或离线时零报错优雅降级本地模式。
  * - 发售级存档可靠性：严格完整性校验 + fsync 刷盘 + 临时文件原子替换 + 自动滚动 .bak 备份 + 损坏/换机云档自动恢复。
@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 55;
+const CORE_JS_MODULE_COUNT = 59;
 const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
@@ -331,7 +331,7 @@ const VALID_RIFT_BLESSINGS = new Set([
 ]);
 const CELL_KEY_RE = /^(\d+),(\d+)$/;
 
-// v3.7.0 Schema v5：farming / farmEconomy / colony 三端同源白名单常量（32 作物 / 253 非货币物品 / 117 配方产出）
+// v3.8.0 Schema v5：farming / farmEconomy / colony 三端同源白名单常量（32 作物 / 262 非货币物品 / 121 配方产出）
 const FARM_STEP = 0.5;
 const FARM_WET_THRESHOLD = 0.45;
 const FARM_LINGZHI_ESTABLISH = 12;
@@ -386,45 +386,46 @@ const VALID_NON_CURRENCY_ITEMS = new Set([
   'army_rifle', 'artisan_aged_wine', 'artisan_caviar', 'artisan_cheese', 'artisan_cloth', 'artisan_coffee',
   'artisan_dried_fruit', 'artisan_duck_mayo', 'artisan_flower_honey', 'artisan_fruit_wine', 'artisan_goat_cheese', 'artisan_green_tea',
   'artisan_jam', 'artisan_juice', 'artisan_mayo', 'artisan_pickles', 'artisan_truffle_oil', 'autumn_bokchoy',
-  'bandage', 'battery', 'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon',
-  'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye', 'bionic_portable_furnace', 'bionic_stealth_dampener', 'bloodginseng',
-  'bone_splint', 'boss_talisman', 'cauliflower_jade', 'chip', 'cicada_shell', 'circuit_board',
-  'coal', 'copper', 'copper_ore', 'copper_wire', 'crimson_tomato', 'crystal_winter_berry',
-  'cyber_noodles', 'cyberwheat', 'dish_berry_cake', 'dish_cheese_potato', 'dish_fried_egg', 'dish_fruit_pie',
-  'dish_ginger_tea', 'dish_glazed_yam', 'dish_lavish_feast', 'dish_pumpkin_stew', 'dish_seafood_platter', 'dish_steamed_fish',
-  'dish_truffle_risotto', 'dish_veggie_soup', 'dragon_koi', 'dragon_pill', 'dragon_scale', 'dried_lingzhi',
-  'duck_egg', 'duck_feather', 'fert_quality', 'fert_retain', 'fert_speed', 'fertilizer',
-  'festival_cake', 'fish', 'fish_bass', 'fish_carp', 'fish_catfish', 'fish_clam',
-  'fish_crab', 'fish_crucian', 'fish_eel', 'fish_legend_dragon', 'fish_lobster', 'fish_puffer',
-  'fish_roe', 'fish_salmon', 'fish_sea_cucumber', 'fish_shrimp', 'fish_sturgeon', 'fish_swordfish',
-  'fish_tuna', 'flame_pepper', 'formation_patch_box', 'frost_cranberry', 'frost_plum', 'gem_amethyst',
-  'gem_aquamarine', 'gem_diamond', 'gem_emerald', 'gem_ruby', 'gem_topaz', 'geode_earth',
-  'geode_frozen', 'geode_magma', 'geode_omni', 'goat_milk', 'gold_spirit_egg', 'golden_corn',
-  'green_bean', 'guardian_essence', 'hemostatic_bandage', 'honey_yam', 'iced_americano_qi', 'icelotus',
-  'iron', 'iron_ore', 'jade_garlic', 'jade_incense', 'jade_pumpkin', 'large_spirit_milk',
-  'lingzhi', 'maple_syrup', 'meat', 'mech_core', 'mech_repair_kit', 'meridian_salve',
-  'mod_accel_barrel', 'mod_ext_mag', 'mod_qi_tassel', 'mod_rune_scope', 'mod_silencer', 'mountain_charm',
-  'oak_resin', 'orbital_lance', 'peach_elixir', 'peach_fruit', 'pill_foundation', 'pill_nine_turn',
-  'pill_qi', 'pill_sanity', 'pine_tar', 'power_cell', 'purple_eggplant', 'quantum_shroom',
-  'quantum_stew', 'rabbit_foot', 'ration', 'realm_core', 'relic_ancient_bone', 'relic_ancient_seed_fossil',
-  'relic_bronze_mirror', 'relic_dynasty_coin', 'relic_gold_seal', 'relic_jade_pendant', 'relic_scroll_shard', 'relic_star_compass',
-  'resonance_core', 'rice', 'rocket_module', 'scrap', 'scroll_fireball', 'scroll_heal_array',
-  'scroll_lightning', 'scroll_meteor', 'scroll_star_domain', 'scroll_sword_rain', 'seed_ancient_immortal_fruit', 'seed_autumn_bokchoy',
-  'seed_bloodginseng', 'seed_cauliflower_jade', 'seed_crimson_tomato', 'seed_cyberwheat', 'seed_flame_pepper', 'seed_frost_cranberry',
-  'seed_frost_plum', 'seed_golden_corn', 'seed_green_bean', 'seed_honey_yam', 'seed_icelotus', 'seed_jade_garlic',
-  'seed_jade_pumpkin', 'seed_lingzhi', 'seed_peach', 'seed_purple_eggplant', 'seed_quantumshroom', 'seed_rice',
-  'seed_spirit_tea_leaf', 'seed_spring_berry', 'seed_spring_potato', 'seed_star_blueberry', 'seed_starflower', 'seed_sun_flower',
-  'seed_sun_melon', 'seed_sweet_gem_berry', 'seed_turnip_jade', 'seed_violet_grape', 'seed_void_starfruit', 'seed_winter_root',
-  'servo_motor', 'shield_core', 'ship_hull', 'siege_cannon_crate', 'siege_kit', 'siege_ram_crate',
-  'sky_lantern', 'snow_yam', 'spirit_egg', 'spirit_jerky', 'spirit_meal', 'spirit_milk',
-  'spirit_ore', 'spirit_stone', 'spirit_tea_leaf', 'spirit_wine', 'spirit_wool', 'spring_berry',
-  'spring_potato', 'star_blueberry', 'star_cake', 'star_flower', 'star_tea', 'steel_bearing',
-  'stone', 'summer_lotus_seed', 'sun_flower', 'sun_melon', 'sweet_gem_berry', 'tranq_dart',
-  'tree_sap', 'turnip_jade', 'veh_armor', 'veh_cargo', 'veh_chassis', 'veh_engine',
-  'veh_turret', 'vein_microchip', 'violet_grape', 'void_crystal', 'void_pearl', 'void_starfruit',
-  'void_tonic', 'war_gear', 'warp_engine', 'wild_bamboo_shoot', 'wild_chanterelle', 'wild_hazelnut',
-  'wild_honey', 'wild_leek', 'wild_morel', 'wild_plum_berry', 'wild_truffle', 'winter_root',
-  'wood',
+  'bandage', 'battery', 'beast_bone', 'beast_leather', 'bio_dome', 'bionic_dantian_cell',
+  'bionic_em_shield', 'bionic_exo_tendon', 'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye', 'bionic_portable_furnace',
+  'bionic_stealth_dampener', 'bloodginseng', 'bone_splint', 'boss_core_bronze', 'boss_core_dragon', 'boss_core_frost',
+  'boss_summon_bronze', 'boss_summon_dragon', 'boss_summon_frost', 'boss_talisman', 'cauliflower_jade', 'chip',
+  'cicada_shell', 'circuit_board', 'coal', 'copper', 'copper_ore', 'copper_wire',
+  'crimson_tomato', 'crystal_winter_berry', 'cyber_noodles', 'cyberwheat', 'dish_berry_cake', 'dish_cheese_potato',
+  'dish_fried_egg', 'dish_fruit_pie', 'dish_ginger_tea', 'dish_glazed_yam', 'dish_lavish_feast', 'dish_pumpkin_stew',
+  'dish_seafood_platter', 'dish_steamed_fish', 'dish_truffle_risotto', 'dish_veggie_soup', 'dragon_koi', 'dragon_pill',
+  'dragon_scale', 'dried_lingzhi', 'duck_egg', 'duck_feather', 'fert_quality', 'fert_retain',
+  'fert_speed', 'fertilizer', 'festival_cake', 'fish', 'fish_bass', 'fish_carp',
+  'fish_catfish', 'fish_clam', 'fish_crab', 'fish_crucian', 'fish_eel', 'fish_legend_dragon',
+  'fish_lobster', 'fish_puffer', 'fish_roe', 'fish_salmon', 'fish_sea_cucumber', 'fish_shrimp',
+  'fish_sturgeon', 'fish_swordfish', 'fish_tuna', 'flame_pepper', 'formation_patch_box', 'frost_cranberry',
+  'frost_plum', 'gem_amethyst', 'gem_aquamarine', 'gem_diamond', 'gem_emerald', 'gem_ruby',
+  'gem_topaz', 'geode_earth', 'geode_frozen', 'geode_magma', 'geode_omni', 'goat_milk',
+  'gold_spirit_egg', 'golden_corn', 'green_bean', 'guardian_essence', 'hay_bundle', 'hemostatic_bandage',
+  'honey_yam', 'iced_americano_qi', 'icelotus', 'iron', 'iron_ore', 'jade_garlic',
+  'jade_incense', 'jade_pumpkin', 'large_spirit_milk', 'lingzhi', 'maple_syrup', 'meat',
+  'mech_core', 'mech_repair_kit', 'meridian_salve', 'mod_accel_barrel', 'mod_ext_mag', 'mod_qi_tassel',
+  'mod_rune_scope', 'mod_silencer', 'mountain_charm', 'oak_resin', 'orbital_lance', 'peach_elixir',
+  'peach_fruit', 'pill_foundation', 'pill_nine_turn', 'pill_qi', 'pill_sanity', 'pine_tar',
+  'power_cell', 'purple_eggplant', 'quantum_shroom', 'quantum_stew', 'rabbit_foot', 'ration',
+  'realm_core', 'relic_ancient_bone', 'relic_ancient_seed_fossil', 'relic_bronze_mirror', 'relic_dynasty_coin', 'relic_gold_seal',
+  'relic_jade_pendant', 'relic_scroll_shard', 'relic_star_compass', 'resonance_core', 'rice', 'rocket_module',
+  'scrap', 'scroll_fireball', 'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain',
+  'scroll_sword_rain', 'seed_ancient_immortal_fruit', 'seed_autumn_bokchoy', 'seed_bloodginseng', 'seed_cauliflower_jade', 'seed_crimson_tomato',
+  'seed_cyberwheat', 'seed_flame_pepper', 'seed_frost_cranberry', 'seed_frost_plum', 'seed_golden_corn', 'seed_green_bean',
+  'seed_honey_yam', 'seed_icelotus', 'seed_jade_garlic', 'seed_jade_pumpkin', 'seed_lingzhi', 'seed_peach',
+  'seed_purple_eggplant', 'seed_quantumshroom', 'seed_rice', 'seed_spirit_tea_leaf', 'seed_spring_berry', 'seed_spring_potato',
+  'seed_star_blueberry', 'seed_starflower', 'seed_sun_flower', 'seed_sun_melon', 'seed_sweet_gem_berry', 'seed_turnip_jade',
+  'seed_violet_grape', 'seed_void_starfruit', 'seed_winter_root', 'servo_motor', 'shield_core', 'ship_hull',
+  'siege_cannon_crate', 'siege_kit', 'siege_ram_crate', 'sky_lantern', 'snow_yam', 'spirit_egg',
+  'spirit_jerky', 'spirit_meal', 'spirit_milk', 'spirit_ore', 'spirit_stone', 'spirit_tea_leaf',
+  'spirit_wine', 'spirit_wool', 'spring_berry', 'spring_potato', 'star_blueberry', 'star_cake',
+  'star_flower', 'star_tea', 'steel_bearing', 'stone', 'summer_lotus_seed', 'sun_flower',
+  'sun_melon', 'sweet_gem_berry', 'tranq_dart', 'tree_sap', 'turnip_jade', 'veh_armor',
+  'veh_cargo', 'veh_chassis', 'veh_engine', 'veh_turret', 'vein_microchip', 'violet_grape',
+  'void_crystal', 'void_pearl', 'void_starfruit', 'void_tonic', 'war_gear', 'warp_engine',
+  'wild_bamboo_shoot', 'wild_chanterelle', 'wild_hazelnut', 'wild_honey', 'wild_leek', 'wild_morel',
+  'wild_plum_berry', 'wild_truffle', 'winter_root', 'wood',
 ]);
 const VALID_RECIPE_OUTPUT_ITEMS = new Set([
   'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'army_armor', 'army_rifle',
@@ -432,21 +433,22 @@ const VALID_RECIPE_OUTPUT_ITEMS = new Set([
   'artisan_duck_mayo', 'artisan_flower_honey', 'artisan_fruit_wine', 'artisan_goat_cheese', 'artisan_green_tea', 'artisan_jam',
   'artisan_juice', 'artisan_mayo', 'artisan_pickles', 'artisan_truffle_oil', 'bandage', 'battery',
   'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield', 'bionic_exo_tendon', 'bionic_nano_hemostat', 'bionic_neural_overclock',
-  'bionic_night_eye', 'bionic_portable_furnace', 'bionic_stealth_dampener', 'bone_splint', 'boss_talisman', 'chip',
-  'circuit_board', 'copper', 'copper_wire', 'cyber_noodles', 'dish_berry_cake', 'dish_cheese_potato',
-  'dish_fried_egg', 'dish_fruit_pie', 'dish_ginger_tea', 'dish_glazed_yam', 'dish_lavish_feast', 'dish_pumpkin_stew',
-  'dish_seafood_platter', 'dish_steamed_fish', 'dish_truffle_risotto', 'dish_veggie_soup', 'dragon_pill', 'dried_lingzhi',
-  'fert_quality', 'fert_retain', 'fert_speed', 'fertilizer', 'formation_patch_box', 'hemostatic_bandage',
-  'iced_americano_qi', 'iron', 'jade_incense', 'mech_core', 'mech_repair_kit', 'meridian_salve',
-  'mod_accel_barrel', 'mod_ext_mag', 'mod_qi_tassel', 'mod_rune_scope', 'mod_silencer', 'mountain_charm',
-  'orbital_lance', 'peach_elixir', 'pill_foundation', 'pill_nine_turn', 'pill_qi', 'pill_sanity',
-  'power_cell', 'quantum_stew', 'resonance_core', 'rocket_module', 'science', 'scroll_fireball',
-  'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain', 'scroll_sword_rain', 'seed_ancient_immortal_fruit',
-  'seed_peach', 'seed_quantumshroom', 'seed_starflower', 'servo_motor', 'shield_core', 'ship_hull',
-  'siege_cannon_crate', 'siege_kit', 'siege_ram_crate', 'spirit_jerky', 'spirit_meal', 'spirit_stone',
-  'spirit_wine', 'star_cake', 'star_tea', 'steel_bearing', 'tranq_dart', 'veh_armor',
-  'veh_cargo', 'veh_chassis', 'veh_engine', 'veh_turret', 'vein_microchip', 'void_crystal',
-  'void_tonic', 'war_gear', 'warp_engine',
+  'bionic_night_eye', 'bionic_portable_furnace', 'bionic_stealth_dampener', 'bone_splint', 'boss_summon_bronze', 'boss_summon_dragon',
+  'boss_summon_frost', 'boss_talisman', 'chip', 'circuit_board', 'copper', 'copper_wire',
+  'cyber_noodles', 'dish_berry_cake', 'dish_cheese_potato', 'dish_fried_egg', 'dish_fruit_pie', 'dish_ginger_tea',
+  'dish_glazed_yam', 'dish_lavish_feast', 'dish_pumpkin_stew', 'dish_seafood_platter', 'dish_steamed_fish', 'dish_truffle_risotto',
+  'dish_veggie_soup', 'dragon_pill', 'dried_lingzhi', 'fert_quality', 'fert_retain', 'fert_speed',
+  'fertilizer', 'formation_patch_box', 'hay_bundle', 'hemostatic_bandage', 'iced_americano_qi', 'iron',
+  'jade_incense', 'mech_core', 'mech_repair_kit', 'meridian_salve', 'mod_accel_barrel', 'mod_ext_mag',
+  'mod_qi_tassel', 'mod_rune_scope', 'mod_silencer', 'mountain_charm', 'orbital_lance', 'peach_elixir',
+  'pill_foundation', 'pill_nine_turn', 'pill_qi', 'pill_sanity', 'power_cell', 'quantum_stew',
+  'resonance_core', 'rocket_module', 'science', 'scroll_fireball', 'scroll_heal_array', 'scroll_lightning',
+  'scroll_meteor', 'scroll_star_domain', 'scroll_sword_rain', 'seed_ancient_immortal_fruit', 'seed_peach', 'seed_quantumshroom',
+  'seed_starflower', 'servo_motor', 'shield_core', 'ship_hull', 'siege_cannon_crate', 'siege_kit',
+  'siege_ram_crate', 'spirit_jerky', 'spirit_meal', 'spirit_stone', 'spirit_wine', 'star_cake',
+  'star_tea', 'steel_bearing', 'tranq_dart', 'veh_armor', 'veh_cargo', 'veh_chassis',
+  'veh_engine', 'veh_turret', 'vein_microchip', 'void_crystal', 'void_tonic', 'war_gear',
+  'warp_engine',
 ]);
 const FARM_ECO_ORDERS = Object.freeze({
   cook: Object.freeze({ title: '食堂·鲜灵稻', itemId: 'rice', quantity: 4, payout: 120 }),

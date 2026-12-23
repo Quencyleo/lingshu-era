@@ -1,5 +1,6 @@
 // Non-modal map controls. Keep the map and simulation owned by the game loop.
-import { BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGORY_ORDER, TECHS, TILE_SIZE, getItemCategory } from './config.js';
+import { BEAST_SPECIES, BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGORY_ORDER, TECHS, TILE_SIZE, getItemCategory } from './config.js';
+import * as Ranching from './ranching.js';
 import { ARTISAN_MACHINE_RULES, PASTORAL_BUILDINGS } from './pastoralCatalog.js';
 import {
   SPRINKLER_INTERVAL_SEC, SPRINKLER_RADII,
@@ -49,6 +50,17 @@ const percent = n => Math.round(Math.max(0, Math.min(1, n || 0)) * 100);
 const fmt = n => String(Number((Number(n) || 0).toFixed(2)));
 const clean = s => String(s ?? '').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '');
 const itemName = id => ITEMS[id]?.name || id;
+const speciesOf = b => b?.speciesId || b?.species || '';
+const lootText = list => (Array.isArray(list) ? list : []).map(l => {
+  const id = Array.isArray(l) ? l[0] : (l?.id || l?.item);
+  const q = Array.isArray(l) ? l[1] : (l?.qty ?? l?.count ?? 1);
+  return id ? itemName(id) + '×' + q : '';
+}).filter(Boolean).join(' · ');
+const penAnimalIds = () => {
+  const src = Ranching.PEN_ANIMAL_SPECIES;
+  const ids = Array.isArray(src) ? src : (src && typeof src === 'object' ? Object.keys(src) : []);
+  return (ids.length ? ids : Object.keys(BEAST_SPECIES).filter(id => BEAST_SPECIES[id]?.penAnimal)).filter(id => Object.hasOwn(BEAST_SPECIES, id));
+};
 const isEngine = d => d?.isSiegeEngine || d?.unitClass === 'siege_ram' || d?.unitClass === 'siege_cannon';
 const living = d => d && d.hp > 0 && !d.dead && !d._isAllyReinforcement && !d.isAllyReinforcement;
 const resident = d => living(d) && !isEngine(d) && !d.temporary && !d.isTemporary && !d.away && !d.onExpedition && d.isResident !== false;
@@ -162,6 +174,56 @@ export class ColonyHudController {
     const url = this.spriteUrls.get(id);
     if (url) picture(parent, url, size);
     else this.icon(parent, BUILDINGS[id]?.uiIcon || ITEMS[id]?.uiIcon || id, size);
+  }
+
+  unitSprite(parent, key, size = 28) {
+    const cacheKey = 'unit:' + key;
+    if (!this.spriteUrls.has(cacheKey)) {
+      let url = null;
+      try { url = this.game.sprites?.getUnitDataUrl?.(key) || null; } catch { url = null; }
+      if (url) this.spriteUrls.set(cacheKey, url);
+    }
+    const url = this.spriteUrls.get(cacheKey);
+    if (url) picture(parent, url, size);
+    else this.icon(parent, 'beast', size);
+  }
+
+  // v3.8.0 狩猎 / 驯服 / 屠宰 / 牧场物种切换（均通过 ranching.js 单账本接口）
+  refreshInspector() {
+    delete this.lastSig.inspector;
+    this.update();
+  }
+
+  toggleHunt(b) {
+    if (typeof Ranching.toggleMarkForHunt !== 'function') return;
+    Ranching.toggleMarkForHunt(this.game, b);
+    this.refreshInspector();
+  }
+
+  tameBeast(b) {
+    const g = this.game;
+    if (typeof g.ui?.tameBeastFromInspector === 'function') g.ui.tameBeastFromInspector(b);
+    this.refreshInspector();
+  }
+
+  slaughter(b) {
+    const g = this.game;
+    if (typeof Ranching.slaughterBeast !== 'function') return;
+    const res = Ranching.slaughterBeast(g, b, { source: 'inspector' });
+    if (res && res.ok === false) g.toast?.('当前无法屠宰该牲畜', 'warn');
+    g.syncInventorySlots?.();
+    if (!(g.beasts || []).includes(b) || b.dead || b.hp <= 0) this.clearSelection();
+    else this.refreshInspector();
+  }
+
+  togglePenSpecies(tx, ty, sid) {
+    if (typeof Ranching.togglePenSpecies !== 'function') return;
+    Ranching.togglePenSpecies(this.game, tx, ty, sid);
+    this.refreshInspector();
+  }
+
+  penInfo(tx, ty) {
+    try { return typeof Ranching.getPenInfoAt === 'function' ? Ranching.getPenInfoAt(this.game, tx, ty) : null; } catch { return null; }
   }
 
   portrait(parent, d, size) {
@@ -306,6 +368,7 @@ export class ColonyHudController {
     };
     for (const d of g.disciples || []) if (this.onMap(d)) test(d, isEngine(d) ? 'siegeUnit' : 'disciple');
     for (const unit of g.siegeUnits || []) test(unit, 'siegeUnit');
+    if (layer(g) === 'surface') for (const b of g.beasts || []) if (b && !b.away && !b.onExpedition && b.id !== g.player?.mountId) test(b, 'beast');
     const enemies = g.getCurrentEnemies?.() || (Array.isArray(g.enemies) ? g.enemies : g.enemies?.[layer(g)]);
     for (const enemy of enemies || []) test(enemy, 'enemy');
     const tile = worldTile(world, tx, ty);
@@ -329,7 +392,7 @@ export class ColonyHudController {
     if (!sel?.ref) return this.clearSelection();
     const { kind } = sel;
     const ref = kind === 'building' ? sel.ref.building || sel.ref : kind === 'crop' ? sel.ref.crop || sel.ref : sel.ref;
-    const unit = ['disciple', 'enemy', 'siegeUnit'].includes(kind);
+    const unit = ['disciple', 'enemy', 'siegeUnit', 'beast'].includes(kind);
     const tx = sel.tx ?? (unit ? Math.floor(ref.x / TILE_SIZE) : sel.ref.x);
     const ty = sel.ty ?? (unit ? Math.floor(ref.y / TILE_SIZE) : sel.ref.y);
     this.selectionLayer = layer(this.game);
@@ -354,7 +417,7 @@ export class ColonyHudController {
   center(sel) {
     const g = this.game;
     if (!sel || !g.camera) return;
-    const unit = ['disciple', 'enemy', 'siegeUnit'].includes(sel.kind);
+    const unit = ['disciple', 'enemy', 'siegeUnit', 'beast'].includes(sel.kind);
     const x = unit ? sel.ref.x : (sel.tx + 0.5) * TILE_SIZE;
     const y = unit ? sel.ref.y : (sel.ty + 0.5) * TILE_SIZE;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -502,6 +565,7 @@ export class ColonyHudController {
     const left = element(head, 'ch-insp-head-left');
     const icon = element(left, 'ch-insp-icon');
     if (kind === 'disciple') this.portrait(icon, b, 28);
+    else if (kind === 'beast') this.unitSprite(icon, speciesOf(b), 28);
     else this.sprite(icon, kind === 'crop' ? CROPS[b.id]?.yieldItem : b.id || kind, 28);
     const titles = element(left, 'ch-insp-title-wrap');
     const right = element(head, 'ch-insp-head-right');
@@ -590,6 +654,18 @@ export class ColonyHudController {
         ui.overlay = action('物流视图 F3', () => this.toggleLogisticsOverlay());
       } else action('定位', locate);
       action('拆除', () => this.demolish(sel), 'danger');
+    } else if (kind === 'beast') {
+      ui.beastTamed = !!b.tamed;
+      if (!b.tamed) {
+        ui.hunt = action('标记狩猎', () => this.toggleHunt(b), 'primary');
+        ui.hunt.dataset.ranchAction = 'hunt';
+        ui.tame = action('安抚驯服', () => this.tameBeast(b));
+        ui.tame.dataset.ranchAction = 'tame';
+      } else if (BEAST_SPECIES[speciesOf(b)]?.penAnimal) {
+        ui.slaughter = action('屠宰', () => this.slaughter(b), 'danger');
+        ui.slaughter.dataset.ranchAction = 'slaughter';
+      }
+      action('定位', locate);
     } else {
       action('定位', locate);
       if (kind === 'enemy') action('集火', () => order('focus', { enemyId: b.id, enemy: b }));
@@ -787,6 +863,7 @@ export class ColonyHudController {
     const stale = layer(g) !== this.selectionLayer ||
       (kind === 'building' && tile && tile.building !== d) || (kind === 'crop' && tile && tile.crop !== d) ||
       (kind === 'tile' && tile && tile !== d) || (kind === 'disciple' && (!resident(d) || !g.disciples?.includes(d))) ||
+      (kind === 'beast' && !(g.beasts || []).includes(d)) ||
       d.dead || d.hp <= 0;
     if (stale) {
       this.state.selectedEntity = null;
@@ -823,6 +900,41 @@ export class ColonyHudController {
     } else if (kind === 'building') {
       const def = BUILDINGS[d.id] || d;
       const name = def.name || (d.id === 'warehouse_grand' ? '宗门巨仓' : d.id);
+      if (d.id === 'pen_marker' && !d.hostile) {
+        // v3.8.0 宗门畜牧牌：围栏闭合 / 草料供需 / 放养 / 允许物种
+        const info = d.blueprint ? null : this.penInfo(tx, ty);
+        const allowed = Array.isArray(info?.allowedSpecies) ? info.allowedSpecies
+          : (Array.isArray(d.allowedSpecies) ? d.allowedSpecies : penAnimalIds());
+        const area = Math.max(0, Math.floor(Number(info?.tileCount ?? info?.area ?? info?.tiles?.length) || 0));
+        const demand = Number(info?.nutritionDemand) || 0, supply = Number(info?.nutritionSupply) || 0;
+        const occ = Array.isArray(info?.occupants) ? info.occupants.length : number(info?.occupants);
+        const troughs = Array.isArray(info?.troughs) ? info.troughs.length : (Array.isArray(info?.troughCoords) ? info.troughCoords.length : 0);
+        if (!this.changed('inspector', [hp, d.blueprint, d.buildProgress, !!info?.enclosed, area, info?.grassTiles, fmt(demand), fmt(supply), occ, troughs, allowed.join(',')].join('|'))) return;
+        const short = info?.enclosed && demand > supply + 0.001;
+        header(name, location + ' · 耐久 ' + hp, d.blueprint ? '施工中' : info?.enclosed ? (short ? '草料不足' : '闭合围栏') : '围栏未闭合',
+          d.blueprint ? 'idle' : info?.enclosed ? (short ? 'warn' : 'ok') : 'warn');
+        this.row('围栏', d.blueprint ? '竣工后自动识别' : info?.enclosed ? ('闭合 · ' + area + ' 格（青草 ' + number(info?.grassTiles) + '）') : '未闭合 · 请用木制牧栏围合');
+        this.row('草料 需求 / 供给', fmt(demand) + ' / ' + fmt(supply), demand > 0 ? Math.min(1, supply / demand) : (supply > 0 ? 1 : 0));
+        this.row('放养', occ + ' 头' + (troughs ? ' · 草料槽 ' + troughs : ''));
+        if (!ui.penChips) {
+          const box = element(ui.body, 'ch-pen-species');
+          element(box, 'ch-pen-species-label', '允许放养');
+          const chips = element(box, 'ch-pen-chips');
+          ui.penChips = {};
+          for (const sid of penAnimalIds()) {
+            const chip = button(chips, 'ch-chip', BEAST_SPECIES[sid]?.name || sid, () => this.togglePenSpecies(tx, ty, sid));
+            chip.dataset.penSpecies = sid;
+            ui.penChips[sid] = chip;
+          }
+        }
+        for (const [sid, chip] of Object.entries(ui.penChips)) {
+          const on = allowed.includes(sid);
+          chip.classList.toggle('active', on);
+          chip.setAttribute('aria-pressed', String(on));
+          chip.disabled = !!d.blueprint || !info;
+        }
+        return;
+      }
       if (isArtisanBuilding(d.id) && !d.hostile) {
         const st = getArtisanMachineStatus(g, tx, ty);
         const rules = ARTISAN_MACHINE_RULES[d.id] || {};
@@ -987,6 +1099,54 @@ export class ColonyHudController {
         this.row('地表', GROUND_LABELS[tile?.ground] || tile?.ground || '未知');
         this.row('资源', tile?.resource?.name || itemName(tile?.resource?.item) || '无');
         this.row('储量', tile?.resource?.reserves ?? '无');
+      }
+    } else if (kind === 'beast') {
+      if (ui.beastTamed !== !!d.tamed) {
+        this.mountInspector(sel);
+        return this.renderInspector();
+      }
+      const sid = speciesOf(d), sp = BEAST_SPECIES[sid] || {};
+      const sexTxt = d.sex === 'F' ? '母' : d.sex === 'M' ? '公' : '';
+      const juvenile = d.ageStage === 'juvenile';
+      const ageTxt = juvenile ? '幼崽' : '成年';
+      const maxHp = d.maxHp || sp.hp || 100;
+      const layoutKey = [d.tamed ? 1 : 0, juvenile ? 1 : 0, d.sex === 'F' && Number(d.pregnantProgress) > 0 ? 1 : 0, sp.productId && !juvenile ? 1 : 0].join('');
+      if (ui.beastLayout !== layoutKey) {
+        ui.beastLayout = layoutKey;
+        ui.body.replaceChildren();
+        ui.rows = {};
+      }
+      if (!d.tamed) {
+        const sig = [hp, d.markedForHunt, d.hostileRevenge, sexTxt, juvenile, number(d.tameProgress ?? d.tame), d.knockedOut].join('|');
+        if (!this.changed('inspector', sig)) return;
+        header(d.name || sp.name || '野生灵兽', '野生 · ' + [sp.name, sexTxt, ageTxt].filter(Boolean).join(' · '),
+          d.hostileRevenge ? '反扑中' : d.markedForHunt ? '已标记狩猎' : d.knockedOut ? '晕厥' : '野生',
+          d.hostileRevenge ? 'critical' : d.markedForHunt ? 'warn' : 'idle');
+        this.row('气血', hp, d.hp / maxHp);
+        this.row('狩猎所得', lootText(sp.huntLoot) || '—');
+        this.row('脾性', Number(sp.revengeChance) > 0 ? '受击 ' + Math.round(sp.revengeChance * 100) + '% 反扑' : '温顺 · 受惊逃散');
+        this.row('驯服偏好', (sp.food ? itemName(sp.food) : '—') + (sp.tameMode === 'knockout' ? ' · 需先击晕' : ''));
+        if (ui.hunt) {
+          label(ui.hunt, d.markedForHunt ? '取消狩猎' : '标记狩猎');
+          ui.hunt.classList.toggle('primary', !d.markedForHunt);
+          ui.hunt.setAttribute('aria-pressed', String(!!d.markedForHunt));
+        }
+      } else {
+        const pct = v => percent(Number(v) || 0);
+        const pen = d.penMarkerKey ? (() => { const [px, py] = String(d.penMarkerKey).split(',').map(Number); return this.penInfo(px, py); })() : null;
+        const pregnant = d.sex === 'F' && Number(d.pregnantProgress) > 0;
+        const sig = [hp, sexTxt, juvenile, pct(d.growthProgress), pct(d.pregnantProgress), pct(d.productProgress), number(d.hunger), d.penMarkerKey, pen?.enclosed].join('|');
+        if (!this.changed('inspector', sig)) return;
+        const hungry = Number(d.hunger) < 25;
+        header(d.name || sp.name || '灵兽', [sp.name, sexTxt, ageTxt].filter(Boolean).join(' · '),
+          hungry ? '饥饿' : pregnant ? '怀孕中' : juvenile ? '成长中' : (sp.productId && pct(d.productProgress) >= 100 ? '可产出' : '已驯服'),
+          hungry ? 'warn' : 'ok');
+        this.row('气血', hp, d.hp / maxHp);
+        if (juvenile) this.row('成长', pct(d.growthProgress) + '%', Number(d.growthProgress) || 0);
+        if (pregnant) this.row('怀孕', pct(d.pregnantProgress) + '%', Number(d.pregnantProgress) || 0);
+        if (sp.productId && !juvenile) this.row('产出 · ' + itemName(sp.productId), pct(d.productProgress) + '%', Number(d.productProgress) || 0);
+        this.row('饱食', number(d.hunger) + ' / 100', (Number(d.hunger) || 0) / 100);
+        this.row('牧场', pen ? (pen.enclosed ? '闭合牧场 · ' + number(pen.tileCount ?? pen.area ?? pen.tiles?.length) + ' 格' : '围栏未闭合') : (sp.penAnimal ? '未入栏' : '随行灵兽'));
       }
     } else {
       const target = d.activeOrder?.target || d.focusBuilding || d.target || d.draftOrder;

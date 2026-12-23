@@ -56,6 +56,8 @@ import * as ArtisanMachines from './artisanMachines.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
+import * as Ranching from './ranching.js';
+import * as BossPatterns from './bossPatterns.js';
 import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
@@ -126,6 +128,7 @@ function siegeSpawnSlots(world) {
 
 class LingShuGame {
   constructor() {
+    Ranching.ensureRanchState(this);
     this.canvas = document.getElementById('gameCanvas');
     this.gpuCanvas = document.getElementById('gpuCanvas');
     this.minimapCanvas = document.getElementById('minimapCanvas');
@@ -1479,6 +1482,8 @@ class LingShuGame {
       createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'),
     ];
     this.beasts = [];
+    this.ranch = null;
+    Ranching.ensureRanchState(this);
     this.squadOrder = 'follow';
     this.preSiegePos = this.siegeBattleId = this.lastTacticalOrder = null;
     this.tacticalBar?.setPendingTargetMode(null);
@@ -1746,6 +1751,7 @@ class LingShuGame {
       this.toast('攻城战中无法缩地回宗，请点击【鸣金收兵】撤回本宗！', 'warn');
       return;
     }
+    const mirror = EQUIPMENT.relics[this.player.relic]?.recallEnabled === true;
     this._cancelTransientActions();
     this.afterimages = [];
     this.telegraphs = [];
@@ -1759,11 +1765,17 @@ class LingShuGame {
     this.spawnParticles(this.player.x, this.player.y, '#57c4ad', 14);
     this.player.x = homeX;
     this.player.y = homeY;
+    if (mirror) {
+      // 归宗镜落点立即定身，不继承野外击退、冲刺或未释放的蓄力，也不扣灵气。
+      this.player.kbVx = this.player.kbVy = this.player.dashTimer = this.player.attackBuffer = 0;
+      this.spawnFloat(homeX, homeY - 26, '缩地归宗', '#8ce8db');
+    }
     this.camera.x = homeX;
     this.camera.y = homeY;
     // 将骑乘或跟随状态下的灵兽与征召护卫一并带回宗门广场
     for (const b of (this.beasts || [])) {
-      if (b && b.tamed && b.hp > 0 && (b.id === this.player.mountId || this.squadOrder === 'follow')) {
+      if (b && b.tamed && b.hp > 0 && !b.away && !b.onExpedition && !BEAST_SPECIES[b.speciesId]?.penAnimal &&
+          (b.id === this.player.mountId || this.squadOrder === 'follow')) {
         b.x = homeX + (Math.random() - 0.5) * 36;
         b.y = homeY + 18 + (Math.random() - 0.5) * 24;
       }
@@ -1778,8 +1790,13 @@ class LingShuGame {
     this.spawnParticles(homeX, homeY, '#e6bc66', 18);
     this.spawnParticles(homeX, homeY, '#57c4ad', 12);
     this.audio.play('magic');
-    this.toast('🏠 缩地成寸，已返回宗门广场！', 'good');
+    this.toast(mirror ? '归宗镜已将你送回宗门广场。' : '缩地成寸，已返回宗门广场！', 'good');
     this.ui.updateHud();
+    return true;
+  }
+
+  damagePlayer(damage, { source } = {}) {
+    Entities.damagePlayerFromBoss(this, source, damage);
   }
 
   getCurrentEnemies() {
@@ -1794,9 +1811,15 @@ class LingShuGame {
     return this.activePolicies.includes(id);
   }
 
-  addItem(id, amt) {
+  addItem(id, amt, opts = null) {
     const prev = Math.floor(this.inv[id] || 0);
-    this.inv[id] = (this.inv[id] || 0) + amt;
+    if (opts?.ranchLoot) {
+      // 猎获和屠宰只记一次库存与批次，不生成农产合约凭据。
+      const batch = FarmEconomy.recordProduction(this, { itemId: id, quantity: amt, source: 'legacy' });
+      if (!batch.ok) return false;
+    } else {
+      this.inv[id] = (this.inv[id] || 0) + amt;
+    }
     const next = Math.floor(this.inv[id] || 0);
     if (amt > 0 && typeof id === 'string' && id && this.stats && typeof this.stats === 'object') {
       (this.stats.pastoralDiscovered ??= {})[id] = true;
@@ -1804,7 +1827,7 @@ class LingShuGame {
     if (amt > 0 && SandboxFusion.PERISHABLE_ITEMS?.includes(id)) {
       SandboxFusion.blendFreshnessOnGain?.(this, id, amt);
     }
-    if ((prev <= 0 && next > 0) || (prev > 0 && next <= 0)) {
+    if (!opts?.ranchLoot && ((prev <= 0 && next > 0) || (prev > 0 && next <= 0))) {
       this.syncBackpack();
     }
   }
@@ -2913,7 +2936,8 @@ class LingShuGame {
 
     const slots = siegeSpawnSlots(sw);
     sw.returnUnits = new Map();
-    const beasts = this.beasts.filter(b => b?.tamed && b.hp > 0 && !b.dead && !b.away && !b.onExpedition);
+    const beasts = this.beasts.filter(b => b?.tamed && b.hp > 0 && !b.dead && !b.away && !b.onExpedition &&
+      !BEAST_SPECIES[b.speciesId]?.penAnimal);
     for (const unit of [...army, ...beasts]) {
       const slot = slots[sw.returnUnits.size];
       if (!slot) break;
@@ -3036,6 +3060,19 @@ class LingShuGame {
   }
 
   useConsumable(id) {
+    if (Object.hasOwn(Config.BOSS_SUMMON_SPECS, id)) {
+      if (!Ranching.isRanchHost(this)) {
+        this.toast('联机时请由房主使用召唤祭器。', 'warn');
+        return false;
+      }
+      const result = BossPatterns.summonBossByItem(this, id, { createEnemy });
+      if (result.ok) {
+        this.syncBackpack();
+        this.ui?.renderHotbar?.();
+        this.ui?.updateHud?.();
+      }
+      return result.ok;
+    }
     if (id === 'formation_patch_box') {
       if (typeof Formation.useFormationPatchBox === 'function') {
         const res = Formation.useFormationPatchBox(this);
@@ -3505,6 +3542,9 @@ class LingShuGame {
           this.buildDir = (this.buildDir + 1) % 4;
           this.audio.play('click');
         }
+      } else if (e.code === 'Home' && EQUIPMENT.relics[this.player?.relic]?.recallEnabled) {
+        e.preventDefault();
+        if (!e.repeat) this.recallToSectHome();
       } else if (e.code === 'KeyF') this._handleInteractKey();
       else if (e.code === 'KeyR') {
         if (e.repeat || this.ui?.currentModal) return;
@@ -5326,7 +5366,7 @@ class LingShuGame {
 
     // 4. 山海灵兽绝技 [Q] 状态检测（骑乘中或拥有已驯服灵兽）
     const activeBeast = (p.mountId && this.beasts.find(b => b.id === p.mountId && b.tamed && b.hp > 0))
-      || this.beasts.find(b => b.tamed && b.hp > 0);
+      || this.beasts.find(b => b.tamed && b.hp > 0 && !BEAST_SPECIES[b.speciesId]?.penAnimal);
     if (activeBeast) {
       const sp = BEAST_SPECIES[activeBeast.speciesId];
       const cd = Math.max(0, p.beastSkillCd || 0, activeBeast.skillCd || 0);
@@ -5582,7 +5622,7 @@ class LingShuGame {
     }
     const mounted = this.player.mountId
       ? this.beasts.find(b => b.id === this.player.mountId && b.tamed && b.hp > 0)
-      : this.beasts.find(b => b.tamed && b.hp > 0);
+      : this.beasts.find(b => b.tamed && b.hp > 0 && !BEAST_SPECIES[b.speciesId]?.penAnimal);
     if (!mounted) {
       this.toast('尚未驯服山海灵兽！靠近野生灵兽按 F 喂食或用麻醉镖驯服后可按 Q 施展绝技', 'warn');
     } else {
@@ -5684,8 +5724,9 @@ class LingShuGame {
       this.toast('已下马！');
       return;
     }
-    const near = this.beasts.find(b => b.tamed && b.hp > 0 && Math.hypot(b.x - p.x, b.y - p.y) < 220)
-      || this.beasts.find(b => b.tamed && b.hp > 0);
+    const rideable = b => b.tamed && b.hp > 0 && !b.away && !b.onExpedition && BEAST_SPECIES[b.speciesId]?.rideable !== false;
+    const near = this.beasts.find(b => rideable(b) && Math.hypot(b.x - p.x, b.y - p.y) < 220)
+      || this.beasts.find(rideable);
     if (!near) {
       this.toast('尚未拥有驯服灵兽！在野外靠近灵鹿/蛮牛/白虎/青鸾按 F 喂食或用麻醉镖驯服', 'warn');
       return;
@@ -5718,6 +5759,8 @@ class LingShuGame {
         kbVx: num(e.kbVx, 0), kbVy: num(e.kbVy, 0),
         moraleTimer: num(e.moraleTimer, 0),
         phase: num(e.phase, 1), enraged: !!e.enraged,
+        ...(e.summonedByItem ? { summonedByItem: e.summonedByItem } : {}),
+        ...(e.isBoss ? { staggerTimer: num(e.staggerTimer), phaseInvulnTimer: num(e.phaseInvulnTimer) } : {}),
         scale: num(e.scale, 1),
         drops: e.drops, exp: e.exp, cult: e.cult,
         aiType: e.aiType, bossKey: e.bossKey,
@@ -5821,6 +5864,10 @@ class LingShuGame {
           moraleTimer: num(e.moraleTimer, 0),
           phase: num(e.phase, 1),
           enraged: !!e.enraged,
+          ...(e.isBoss && Config.BOSS_SUMMON_SPECS[e.summonedByItem]?.bossId === cleanTypeId
+            ? { summonedByItem: e.summonedByItem, fromEvent: true, guaranteedCoreDrop: Config.BOSS_SUMMON_SPECS[e.summonedByItem].coreItemId } : {}),
+          ...(e.isBoss ? { staggerTimer: Math.max(0, Math.min(2.5, num(e.staggerTimer))),
+            phaseInvulnTimer: Math.max(0, Math.min(0.65, num(e.phaseInvulnTimer))) } : {}),
           investigateTarget: cleanInvestigate,
           rallyTarget: cleanRally,
           ...(e.isSplitChild ? { isSplitChild: true } : {}),
@@ -5864,6 +5911,10 @@ class LingShuGame {
         hydrated.investigateTarget = sanitizePointTarget(hydrated.investigateTarget, true);
         hydrated.rallyTarget = sanitizePointTarget(hydrated.rallyTarget, false);
         hydrated.speed = Math.min(maxSpd, Math.max(0, num(hydrated.speed, 65)));
+        if (hydrated.isBoss) {
+          delete hydrated.bossPattern;
+          BossPatterns.initBossPatternState(hydrated);
+        }
         return hydrated;
       });
   }
@@ -6024,7 +6075,12 @@ class LingShuGame {
       return copy;
     };
     const disciples = inSiege ? this.disciples.map(project) : this.disciples;
-    const beasts = inSiege ? this.beasts.map(project) : this.beasts;
+    const beasts = this.beasts.map(b => {
+      // 反扑目标可能是门人或掌门，只保存其标识，避免把整个运行期对象图写入存档。
+      const { revengeTarget, ...saved } = inSiege ? project(b) : b;
+      if (saved.hostileRevenge && revengeTarget && revengeTarget !== this.player) saved.revengeTargetId = revengeTarget.id;
+      return saved;
+    });
     const colonyView = inSiege ? Object.assign(Object.create(this), { disciples, activeLayer: safeLayer }) : this;
     const stamp = this._nextSaveMetaStamp();
     return {
@@ -6060,6 +6116,7 @@ class LingShuGame {
       activePolicies: this.activePolicies, completedQuests: this.completedQuests,
       stats: {
         ...(this.stats || {}),
+        ...Ranching.serializeRanchStats(this),
         bonds: (this.stats?.bonds && typeof this.stats.bonds === 'object') ? { ...this.stats.bonds } : {},
         apexTrialCleared: !!this.stats?.apexTrialCleared,
       },
@@ -7020,7 +7077,8 @@ class LingShuGame {
       candidate.beasts = [];
     }
     if (p.mountId !== undefined && p.mountId !== null) {
-      const hasValidMount = candidate.beasts.some(b => b.id === p.mountId && b.tamed && b.hp > 0);
+      const hasValidMount = candidate.beasts.some(b => b.id === p.mountId && b.tamed && b.hp > 0 &&
+        BEAST_SPECIES[b.speciesId]?.rideable !== false);
       if (!hasValidMount) p.mountId = null;
     }
 
@@ -8348,6 +8406,15 @@ class LingShuGame {
     this.festivalActive = typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(this) : null;
     this.disciples = data.disciples || [];
     this.beasts = data.beasts || [];
+    this.ranch = null;
+    Ranching.ensureRanchState(this);
+    for (const b of this.beasts) {
+      Ranching.initBeastRanchFields(b);
+      b.revengeTarget = b.hostileRevenge
+        ? (this.disciples.find(d => d.id != null && d.id === b.revengeTargetId) ?? this.player) : null;
+      delete b.revengeTargetId;
+      b.penMarkerKey = null;
+    }
     this.squadOrder = ['follow', 'hold', 'charge'].includes(data.squadOrder) ? data.squadOrder : 'follow';
     this.preSiegePos = this.siegeBattleId = this.lastTacticalOrder = null;
     this.tacticalBar?.setPendingTargetMode(null);
@@ -8361,6 +8428,7 @@ class LingShuGame {
     };
     this.humbleStart = Boolean(this.worlds?.surface?.humbleStart);
     try { generateWorldLandmarks(this.worlds.surface); } catch (err) { console.error('[LingShu Save Landmarks]', err); }
+    Ranching.computePenEnclosures(this, this.worlds.surface);
     const sx = (this.worlds.surface.spawnX || 44) * TILE_SIZE + 16;
     const sy = (this.worlds.surface.spawnY || 44) * TILE_SIZE + 16;
     const validMerchants = Array.isArray(data.merchants)
@@ -9546,6 +9614,7 @@ class LingShuGame {
           this._footstepTimer = 0.14;
         }
 
+        Ranching.updateRanching(this, simDt);
         updateDisciples(this, simDt);
         try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
         updateBeasts(this, simDt);
@@ -9579,7 +9648,6 @@ class LingShuGame {
         try {
           ArtisanMachines.updateArtisanMachines(this, simDt);
           ArtisanMachines.updateSprinklersAndScarecrows(this, simDt, isNewDawnDay ? { forceDawn: true } : undefined);
-          ArtisanMachines.updatePastureAnimalProducts(this, simDt);
         } catch (_) {}
         evaluateUltimateQuest(this);
 

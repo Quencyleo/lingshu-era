@@ -11,6 +11,16 @@ import {
   SEASONAL_FORAGE_POOL,
   PASTORAL_DISH_BUFFS,
 } from './pastoralCatalog.js';
+import {
+  RANCH_ITEMS,
+  RANCH_ITEM_CATEGORY_MAP,
+  RANCH_SPECIES,
+  LEGACY_BEAST_RANCH_EXT,
+  RANCH_RELICS,
+  RANCH_BUILDINGS,
+  RANCH_RECIPES,
+  BOSS_SUMMON_SPECS,
+} from './ranchCatalog.js';
 
 export {
   PASTORAL_ITEMS,
@@ -23,6 +33,14 @@ export {
   SEASONAL_FISH_POOL,
   SEASONAL_FORAGE_POOL,
   PASTORAL_DISH_BUFFS,
+  RANCH_ITEMS,
+  RANCH_ITEM_CATEGORY_MAP,
+  RANCH_SPECIES,
+  LEGACY_BEAST_RANCH_EXT,
+  RANCH_RELICS,
+  RANCH_BUILDINGS,
+  RANCH_RECIPES,
+  BOSS_SUMMON_SPECS,
 };
 
 export const TILE_SIZE = 32; // 像素渲染放大倍率为 2x (16x16 逻辑像素绘制为 32x32 屏幕像素)
@@ -186,6 +204,8 @@ export const ITEMS = {
   bio_dome:          { name: '生态修炼空投舱',   icon: '🌱', cat: 'orbital', price: 310, minUnlock: 'orbital_ship',   desc: '【巡天母舰组件】可装填运载火箭入轨的生态灵田、弟子修炼与空投登陆舱，支持门人驻舰修行与空降支援！' },
   // === v3.7.0 《山海田园物产大全》139 项原创田园物产（来自 js/pastoralCatalog.js） ===
   ...PASTORAL_ITEMS,
+  // === v3.8.0 《山海狩猎 · 围栏畜牧 · 生态 Boss 战》9 项新物品（来自 js/ranchCatalog.js） ===
+  ...RANCH_ITEMS,
 };
 
 // 权威可采掘矿脉注册表（将允许自动钻机采掘的真实矿脉/山体矿脉/晶脉类型严格映射到 ITEMS 已注册物品 ID）
@@ -476,6 +496,8 @@ export const EQUIPMENT = {
     wind_wheels:  { id: 'wind_wheels',  name: '风火加速轮',   icon: '🔥', speedMult: 1.35, cost: { copper: 10, spirit_stone: 10 }, reqTech: 'steam_runes', desc: '移速大幅提升，踏风而行。' },
     gas_mask:     { id: 'gas_mask',     name: '防尸毒面罩',   icon: '😷', infectResist: 0.9, sanityRegen: 1.5, cost: { scrap: 12, coal: 6 }, desc: '免疫90%尸毒感染，稳定道心。' },
     drone_shield: { id: 'drone_shield', name: '八卦护盾机',   icon: '🛸', defBonus: 15, autoZap: true, cost: { chip: 8, battery: 6, spirit_stone: 16 }, reqTech: 'cyber_xianxia', desc: '浮空八卦无人机自动雷击近身敌寇！' },
+    // === v3.8.0 3 件 Boss 魂核锻造动作饰品（来自 js/ranchCatalog.js） ===
+    ...RANCH_RELICS,
   }
 };
 
@@ -584,6 +606,8 @@ export const RECIPES = [
   { id: 'craft_bio_dome',          name: '铸舰·生态修炼空投舱',   cat: 'tech', out: { bio_dome: 1 },                 in: { alloy_plate: 3, resonance_core: 1, spirit_stone: 6 }, reqTech: 'cyber_xianxia', minUnlock: 'orbital_ship', desc: '制造母舰生态灵田、弟子修炼与空投登陆舱，让活体门人随舰征战星海！' },
   // === v3.7.0 山海田园灵肥、太古化石复育、12 道仙膳与工坊手工配方 ===
   ...PASTORAL_RECIPES,
+  // === v3.8.0 狩猎畜牧、牧草骨粉与 Boss 主动召唤配方 ===
+  ...RANCH_RECIPES,
 ];
 
 // 建造与天工自动化设施目录
@@ -810,6 +834,8 @@ export const BUILDINGS = {
   },
   // === v3.7.0 10 台田园工坊神器建筑（来自 js/pastoralCatalog.js） ===
   ...PASTORAL_BUILDINGS,
+  // === v3.8.0 3 座围栏畜牧建筑（来自 js/ranchCatalog.js） ===
+  ...RANCH_BUILDINGS,
 };
 
 // 宗门演进：六大纪元（附时代专属加成与里程碑赠礼）
@@ -918,14 +944,15 @@ export const REALMS = [
   { name: '赛博飞升', reqCult: 9999, maxHp: 1100,maxQi: 2800, dmgBonus: 175, speedBonus: 80 },
 ];
 
-// 山海灵兽图鉴（v3.3.1 双轨生态驯兽：peaceful 轻步投喂信任 vs knockout 麻醉击晕驯服）
+// 山海灵兽图鉴（v3.3.1 双轨生态驯兽 + v3.8.0 7 种围栏畜牧动物与狩猎掉落扩展）
 export const BEAST_SPECIES = {
-  spirit_stag:   { id: 'spirit_stag',   name: '九色灵鹿',   icon: '🦌', hp: 110, dmg: 12, speed: 145, rideSpeed: 235, food: 'rice',         favFood: 'rice',         premiumFood: 'lingzhi',         tameMode: 'peaceful', maxTorpor: 100, skittishRadius: 155, tameReq: 100, role: '采集与高速坐骑', color: '#7ee8fa' },
-  armored_ox:    { id: 'armored_ox',    name: '玄铁蛮牛',   icon: '🐃', hp: 220, dmg: 24, speed: 95,  rideSpeed: 185, food: 'rice',         favFood: 'rice',         premiumFood: 'spirit_meal',     tameMode: 'knockout', maxTorpor: 140, skittishRadius: 0,   tameReq: 140, role: '自动采矿与重装坦克', color: '#9ea7b8' },
-  thunder_tiger: { id: 'thunder_tiger', name: '雷霆白虎',   icon: '🐅', hp: 260, dmg: 42, speed: 138, rideSpeed: 245, food: 'meat',         favFood: 'meat',         premiumFood: 'spirit_jerky',    tameMode: 'knockout', maxTorpor: 155, skittishRadius: 0,   tameReq: 180, role: '迅猛战宠与护卫', color: '#f8e5b0' },
-  azure_phoenix: { id: 'azure_phoenix', name: '青鸾灵鹤',   icon: '🦚', hp: 180, dmg: 30, speed: 155, rideSpeed: 285, food: 'lingzhi',      favFood: 'lingzhi',      premiumFood: 'pill_foundation', tameMode: 'knockout', maxTorpor: 165, skittishRadius: 0,   tameReq: 200, role: '御空飞行(无视水域)', color: '#38f9d7', flying: true },
-  xuanwu:        { id: 'xuanwu',        name: '玄武岩龟',   icon: '🐢', hp: 460, dmg: 32, speed: 75,  rideSpeed: 155, food: 'fish',         favFood: 'fish',         premiumFood: 'lingzhi',         tameMode: 'peaceful', maxTorpor: 150, skittishRadius: 110, tameReq: 220, role: '移动堡垒与攻城撞锤', color: '#5fa886' },
-  mecha_qilin:   { id: 'mecha_qilin',   name: '机甲麒麟',   icon: '🐉', hp: 650, dmg: 78, speed: 155, rideSpeed: 310, food: 'spirit_stone', favFood: 'spirit_stone', premiumFood: 'pill_foundation', tameMode: 'knockout', maxTorpor: 180, skittishRadius: 0,   tameReq: 100, role: '赛博传说神兽', color: '#e9c46a', flying: true },
+  spirit_stag:   { id: 'spirit_stag',   name: '九色灵鹿',   icon: '🦌', hp: 110, dmg: 12, speed: 145, rideSpeed: 235, food: 'rice',         favFood: 'rice',         premiumFood: 'lingzhi',         tameMode: 'peaceful', maxTorpor: 100, skittishRadius: 155, tameReq: 100, role: '采集与高速坐骑', color: '#7ee8fa', ...LEGACY_BEAST_RANCH_EXT.spirit_stag },
+  armored_ox:    { id: 'armored_ox',    name: '玄铁蛮牛',   icon: '🐃', hp: 220, dmg: 24, speed: 95,  rideSpeed: 185, food: 'rice',         favFood: 'rice',         premiumFood: 'spirit_meal',     tameMode: 'knockout', maxTorpor: 140, skittishRadius: 0,   tameReq: 140, role: '自动采矿与重装坦克', color: '#9ea7b8', ...LEGACY_BEAST_RANCH_EXT.armored_ox },
+  thunder_tiger: { id: 'thunder_tiger', name: '雷霆白虎',   icon: '🐅', hp: 260, dmg: 42, speed: 138, rideSpeed: 245, food: 'meat',         favFood: 'meat',         premiumFood: 'spirit_jerky',    tameMode: 'knockout', maxTorpor: 155, skittishRadius: 0,   tameReq: 180, role: '迅猛战宠与护卫', color: '#f8e5b0', ...LEGACY_BEAST_RANCH_EXT.thunder_tiger },
+  azure_phoenix: { id: 'azure_phoenix', name: '青鸾灵鹤',   icon: '🦚', hp: 180, dmg: 30, speed: 155, rideSpeed: 285, food: 'lingzhi',      favFood: 'lingzhi',      premiumFood: 'pill_foundation', tameMode: 'knockout', maxTorpor: 165, skittishRadius: 0,   tameReq: 200, role: '御空飞行(无视水域)', color: '#38f9d7', flying: true, ...LEGACY_BEAST_RANCH_EXT.azure_phoenix },
+  xuanwu:        { id: 'xuanwu',        name: '玄武岩龟',   icon: '🐢', hp: 460, dmg: 32, speed: 75,  rideSpeed: 155, food: 'fish',         favFood: 'fish',         premiumFood: 'lingzhi',         tameMode: 'peaceful', maxTorpor: 150, skittishRadius: 110, tameReq: 220, role: '移动堡垒与攻城撞锤', color: '#5fa886', ...LEGACY_BEAST_RANCH_EXT.xuanwu },
+  mecha_qilin:   { id: 'mecha_qilin',   name: '机甲麒麟',   icon: '🐉', hp: 650, dmg: 78, speed: 155, rideSpeed: 310, food: 'spirit_stone', favFood: 'spirit_stone', premiumFood: 'pill_foundation', tameMode: 'knockout', maxTorpor: 180, skittishRadius: 0,   tameReq: 100, role: '赛博传说神兽', color: '#e9c46a', flying: true, ...LEGACY_BEAST_RANCH_EXT.mecha_qilin },
+  ...RANCH_SPECIES,
 };
 
 // 妖魔敌寇与镇守大将
@@ -941,10 +968,10 @@ export const ENEMY_TYPES = {
   volatile_golem:  { id: 'volatile_golem',  name: '赤煞爆傀',     hp: 155, dmg: 30, speed: 96,  cult: 42, behavior: 'volatile_explode', explodeDmg: 68, explodeRadius: 96, loot: [['coal', 3], ['iron_ore', 3], ['credits', 26]], color: '#f97316' },
   shadow_splitter: { id: 'shadow_splitter', name: '裂影魔魅',     hp: 135, dmg: 24, speed: 118, cult: 48, behavior: 'shadow_split', splitCount: 2, loot: [['spirit_stone', 3], ['credits', 34], ['scrap', 2]], color: '#a855f7' },
   // 季节/召唤 Boss
-  boss_bronze:  { id: 'boss_bronze',  name: '【Boss】青铜古煞王', hp: 1100, dmg: 38, speed: 84, cult: 260, isBoss: true, ranged: true, loot: [['spirit_stone', 24], ['credits', 320], ['chip', 4], ['pill_foundation', 1]], color: '#2ec4b6' },
-  boss_deerclops:{id: 'boss_deerclops',name:'【Boss】昆仑独眼妖王',hp: 1500, dmg: 46, speed: 90, cult: 360, isBoss: true, ranged: true, loot: [['spirit_stone', 32], ['credits', 450], ['icelotus', 6], ['mech_core', 1]], color: '#90e0ef' },
+  boss_bronze:  { id: 'boss_bronze',  name: '【Boss】青铜古煞王', hp: 1100, dmg: 38, speed: 84, cult: 260, isBoss: true, ranged: true, loot: [['boss_core_bronze', 1], ['spirit_stone', 24], ['credits', 320], ['chip', 4], ['pill_foundation', 1]], color: '#2ec4b6' },
+  boss_deerclops:{id: 'boss_deerclops',name:'【Boss】昆仑独眼妖王',hp: 1500, dmg: 46, speed: 90, cult: 360, isBoss: true, ranged: true, loot: [['boss_core_frost', 1], ['spirit_stone', 32], ['credits', 450], ['icelotus', 6], ['mech_core', 1]], color: '#90e0ef' },
   boss_lord:           { id: 'boss_lord',           name: '【城主】宗门镇守大将',   hp: 680,  dmg: 34, speed: 96, cult: 200, isBoss: true, ranged: true, loot: [['credits', 260], ['spirit_stone', 15], ['iron', 12]], color: '#e9c46a' },
-  boss_crystal_dragon: { id: 'boss_crystal_dragon', name: '【地宫古主】地脉玄晶古龙王', hp: 2200, dmg: 52, speed: 88, cult: 520, isBoss: true, ranged: true, loot: [['dragon_scale', 3], ['scroll_meteor', 1], ['spirit_stone', 45], ['credits', 680], ['void_crystal', 1]], color: '#38bdf8' },
+  boss_crystal_dragon: { id: 'boss_crystal_dragon', name: '【地宫古主】地脉玄晶古龙王', hp: 2200, dmg: 52, speed: 88, cult: 520, isBoss: true, ranged: true, loot: [['boss_core_dragon', 1], ['dragon_scale', 3], ['scroll_meteor', 1], ['spirit_stone', 45], ['credits', 680], ['void_crystal', 1]], color: '#38bdf8' },
   boss_cosmic_deity:   { id: 'boss_cosmic_deity',   name: '【诸天主宰】虚空星穹帝君',   hp: 2800, dmg: 64, speed: 94, cult: 750, isBoss: true, ranged: true, loot: [['void_crystal', 3], ['dragon_scale', 2], ['mech_core', 2], ['spirit_stone', 65], ['credits', 950]], color: '#c084fc' },
 };
 
@@ -1992,6 +2019,8 @@ export const ITEM_CATEGORY_MAP = Object.freeze({
   void_pearl: 'relic_special',
   // === v3.7.0 山海田园 139 项新物品 1:1 归类映射 ===
   ...PASTORAL_ITEM_CATEGORY_MAP,
+  // === v3.8.0 山海狩猎与畜牧 9 项新物品 1:1 归类映射 ===
+  ...RANCH_ITEM_CATEGORY_MAP,
 });
 
 // 跨模块 ID 快捷索引（涵盖 anatomy 义体 ID、scavengeMod 改装件 ID、vehicles 网格部件角色、核心采集工具）

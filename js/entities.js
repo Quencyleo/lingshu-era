@@ -36,6 +36,8 @@ import * as ArtisanMachines from './artisanMachines.js';
 import { consumeLedgerStock } from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
+import * as Ranching from './ranching.js';
+import * as BossPatterns from './bossPatterns.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
 
 const MAX_MOVE_STEPS = 16;
@@ -1277,7 +1279,7 @@ export function ensureUniqueBosses(game) {
 
   if (game.bossesDefeated.crystal_dragon || game.bossesDefeated.boss_crystal_dragon) {
     game.bossesDefeated.crystal_dragon = true;
-    game.enemies.cavern = game.enemies.cavern.filter(e => e && e.typeId !== 'boss_crystal_dragon');
+    game.enemies.cavern = game.enemies.cavern.filter(e => e && (e.typeId !== 'boss_crystal_dragon' || e.summonedByItem));
     return false;
   }
 
@@ -1409,7 +1411,7 @@ export function createMerchant(x, y, name = '青云游商·沈万山') {
 export function createBeast(speciesId, x, y, tamed = false) {
   const sp = BEAST_SPECIES[speciesId];
   const spec = getBeastTameSpec(speciesId);
-  return {
+  const b = {
     id: nextId('b'),
     speciesId,
     name: sp.name,
@@ -1443,6 +1445,7 @@ export function createBeast(speciesId, x, y, tamed = false) {
     vx: 0, vy: 0,
     mode: 'guard', // 'guard' | 'gather'
   };
+  return Ranching.initBeastRanchFields(b);
 }
 
 const FALLBACK_TACTICAL_ENEMIES = {
@@ -1548,6 +1551,7 @@ export function createEnemy(typeId, x, y, scale = 1.0, opts = null) {
     kbVy: 0,
   };
   EnemyAI.assignEnemyArchetype(en);
+  if (en.isBoss) BossPatterns.initBossPatternState(en);
   return en;
 }
 
@@ -2470,6 +2474,34 @@ export function spawnRandomWildEnemy(game, opts = {}) {
   return en;
 }
 
+// 在已加载的山谷中成对择地；同种雌雄相邻，野猪只落在安全区外。
+function spawnWildPair(game, world, speciesId, tx, ty, radius = 6) {
+  const boar = speciesId === 'wild_boar';
+  const spots = [];
+  for (let r = 0; r <= radius; r++) {
+    for (let y = ty - r; y <= ty + r; y++) {
+      for (let x = tx - r; x <= tx + r; x++) {
+        if (Math.max(Math.abs(x - tx), Math.abs(y - ty)) !== r) continue;
+        const t = getTile(world, x, y, false);
+        if (!t || t.resource || t.crop || t.building || t.buildingPartOf || t.tilled || t.isCourtyard ||
+            isTileBlocked(world, x, y, false, false, false)) continue;
+        if (boar ? isInSafeZone(world, x, y, true) : !['grass', 'meadow', 'forest_floor'].includes(t.ground)) continue;
+        const px = (x + 0.5) * TILE_SIZE, py = (y + 0.5) * TILE_SIZE;
+        if (game.beasts.some(b => Math.hypot(px - b.x, py - b.y) < TILE_SIZE)) continue;
+        spots.push({ x: px, y: py });
+        if (spots.length < 2) continue;
+        for (const [index, pos] of spots.entries()) {
+          const b = createBeast(speciesId, pos.x, pos.y);
+          b.sex = index === 0 ? 'M' : 'F';
+          game.beasts.push(b);
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function spawnInitialEcosystem(game) {
   const w = game.worlds.surface;
   const cx = w.spawnX * TILE_SIZE + 16;
@@ -2521,6 +2553,15 @@ export function spawnInitialEcosystem(game) {
     if (resolved) {
       game.beasts.push(createBeast(sp, resolved.x, resolved.y, false));
     }
+  }
+
+  const herds = [
+    ['spirit_chicken', 7, 5], ['spirit_duck', -8, 6], ['wild_rabbit', -10, -6],
+    ['spirit_sheep', 11, -8], ['spirit_cow', -14, 3], ['spirit_goat', 5, 14],
+    ['wild_boar', 26, 6],
+  ];
+  for (const [id, dx, dy] of herds) {
+    spawnWildPair(game, w, id, w.spawnX + dx, w.spawnY + dy, 10);
   }
 
   // 在宗门安全区之外的旧世街区和荒原刷出初始游荡魔尸与劫修（严格避开安全区半径 24 格内，确保开局 100% 安心种田，且保持同种确定性！）
@@ -2664,7 +2705,7 @@ export function getPlayerStats(game) {
   const armor = EQUIPMENT.armors[p.armor] || EQUIPMENT.armors.cloth_robe;
   const relic = p.relic ? EQUIPMENT.relics[p.relic] : null;
   const mount = p.mountId ? game.beasts.find(b => b.id === p.mountId && b.tamed) : null;
-  const mountSp = mount ? BEAST_SPECIES[mount.speciesId] : null;
+  const mountSp = mount && BEAST_SPECIES[mount.speciesId]?.rideable !== false ? BEAST_SPECIES[mount.speciesId] : null;
 
   const affixState = getPlayerAffixState(game);
   let dmg = weapon.dmg * affixState.weaponMult + realm.dmgBonus;
@@ -2768,6 +2809,8 @@ export function getPlayerStats(game) {
   const flying = !!(mountSp && mountSp.flying);
   return {
     realm, weapon, armor, relic, mount, mountSp,
+    dashCdMult: relic?.dashCdMult ?? 1, mineBonus: relic?.mineBonus ?? 0,
+    qiRegen: 4.2 + Math.max(relic?.qiRegen || 0, fusionMods.qiRegenBonus || 0),
     dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying, swordFlight: swordFlightActive,
     critChance, critMult, atkSpeedMult, affixState, oathBuff, ngMods, mwBonus, tradMods,
     anatomyMods, weaponModStats, comboMods, blessingMods, fusionMods, pastoralMods,
@@ -2964,7 +3007,7 @@ export function releaseChargeSwordWave(game, targetX = null, targetY = null, opt
 
   // 2) 横斩弧内全部敌怪（1.85× 重击暴击经权威 damageEnemy 结算）
   const waveDmg = Math.max(36, Math.round(stats.dmg * 1.85));
-  const enemies = game.getCurrentEnemies?.() || [];
+  const enemies = playerTargets(game);
   let enemiesHit = 0;
   for (const en of enemies.slice()) {
     if (!en || en.hp <= 0 || en._riftDespawnPending) continue;
@@ -3104,7 +3147,9 @@ function populateOuterChunksNearPlayer(game) {
           }
         }
         const wildBeasts = game.beasts.filter(b => !b.tamed && b.hp > 0).length;
-        if (wildBeasts < 18 && Math.random() < 0.35) {
+        if (wildBeasts < 36 && game.beasts.length < 76 && Math.random() < 0.35) {
+          const herd = Ranching.PEN_ANIMAL_SPECIES[Math.floor(Math.random() * Ranching.PEN_ANIMAL_SPECIES.length)];
+          if (Math.random() < 0.65 && spawnWildPair(game, world, herd, midTx, midTy)) continue;
           const spot = findOpenInChunk();
           if (spot) {
             const bMap = {
@@ -3595,7 +3640,7 @@ export function updatePlayer(game, dt) {
 
   // 灵气回复 + 聚灵玉佩 + 丹道长生【qi_breath】(+40%) + 伙伴誓约加成 + 丹田与太虚灵脉倍率 + 四柱聚灵大阵 (1.5×) + 五象融合圣器
   if (!isSwordFlying) {
-    let qiRegen = 4.2 + Math.max(stats.relic?.qiRegen || 0, stats.fusionMods?.qiRegenBonus || 0);
+  let qiRegen = stats.qiRegen;
     if (hasDaoSkillFlag(p, 'qi_breath')) qiRegen *= 1.4;
     if (stats.oathBuff?.qiRegenMult > 1) qiRegen *= stats.oathBuff.qiRegenMult;
     if (activeSpiritArray) qiRegen *= 1.5;
@@ -3797,7 +3842,7 @@ function triggerOathSynchronizedSlash(game, angle, stats, opts = {}) {
   }
 
   // 前方 210px 宽幅扇形瞬间斩击判定
-  const enemies = game.getCurrentEnemies?.() || [];
+  const enemies = playerTargets(game);
   const coneRadius = isBloodResonance ? 240 : 200;
   for (const en of enemies) {
     if (!en || en.hp <= 0) continue;
@@ -3835,6 +3880,17 @@ function triggerOathSynchronizedSlash(game, angle, stats, opts = {}) {
     : `同心合剑·${leadName}！`;
   game.spawnFloat?.(p.x, p.y - 38, label, '#fb7185');
   return true;
+}
+
+function isWildTarget(b) {
+  return !!b && !b.tamed && !b.dead && b.hp > 0 && !b.away && !b.onExpedition;
+}
+
+// 击杀会立刻移除实体。以独立列表结算一次挥击或范围法术，避免跳过相邻目标。
+function playerTargets(game) {
+  const enemies = game.getCurrentEnemies?.() ?? [];
+  if (game.activeLayer !== 'surface' || !game.beasts?.length || !Ranching.isRanchHost(game)) return enemies;
+  return enemies.concat(game.beasts.filter(isWildTarget));
 }
 
 export function playerAttack(game, worldX, worldY) {
@@ -3947,7 +4003,7 @@ export function playerAttack(game, worldX, worldY) {
     }
 
     let meleeHitEnemy = false;
-    const enemies = game.getCurrentEnemies();
+    const enemies = playerTargets(game);
     for (const en of enemies) {
       const d = Math.hypot(en.x - p.x, en.y - p.y);
       if (d <= hitRange) {
@@ -3967,7 +4023,7 @@ export function playerAttack(game, worldX, worldY) {
             en.kbVx = (en.kbVx || 0) + Math.cos(kbAng) * (en.isBoss ? 60 : 140);
             en.kbVy = (en.kbVy || 0) + Math.sin(kbAng) * (en.isBoss ? 60 : 140);
           }
-          if (w.id === 'flame_blade') en.burnTimer = 4;
+          if (w.id === 'flame_blade' && !en.speciesId) en.burnTimer = 4;
         }
       }
     }
@@ -4051,11 +4107,11 @@ export function playerAttack(game, worldX, worldY) {
     game.effects.push({ type: 'shockwave', x: tx, y: ty, radius, life: 0.55, maxLife: 0.55, color: '#38f9d7' });
     game.effects.push({ type: 'shockwave', x: tx, y: ty, radius: radius * 0.65, life: 0.4, maxLife: 0.4, color: '#ffffff' });
     game.spawnParticles(tx, ty, '#38f9d7', 28);
-    for (const en of game.getCurrentEnemies()) {
+    for (const en of playerTargets(game)) {
       if (en.hp > 0 && Math.hypot(en.x - tx, en.y - ty) <= radius) {
         const cr = rollCrit();
         damageEnemy(game, en, Math.round(stats.dmg * cr.mult), cr.hitCrit ? '#f59e0b' : '#38f9d7', tx, ty, { fromPlayer: true, isHeavy: true, isCrit: cr.hitCrit });
-        en.burnTimer = Math.max(en.burnTimer, 4.0);
+        if (!en.speciesId) en.burnTimer = Math.max(en.burnTimer, 4.0);
       }
     }
     if (game.activeLayer === 'siege') {
@@ -4077,7 +4133,7 @@ export function playerAttack(game, worldX, worldY) {
     game.spawnParticles(p.x + Math.cos(angle) * 20, p.y + Math.sin(angle) * 20, '#38f9d7', 10);
     let hits = 0;
     const maxPierce = w.pierce || 6;
-    for (const en of game.getCurrentEnemies()) {
+    for (const en of playerTargets(game)) {
       if (en.hp <= 0 || hits >= maxPierce) continue;
       const rx = en.x - p.x, ry = en.y - p.y;
       const proj = rx * Math.cos(angle) + ry * Math.sin(angle);
@@ -4226,7 +4282,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     * (ownsSettlement(game, 'xuantian') ? 1.20 : 1.0)
     * ocSkillMult;
   const baseDmg = Math.round((def.dmg || 60) * realmMult);
-  const enemies = game.getCurrentEnemies();
+  const enemies = playerTargets(game);
   const scrollAffixSnap = Array.from(getPlayerAffixState(game).activeAffixes);
 
   if (scrollId === 'scroll_fireball') {
@@ -4329,7 +4385,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     for (const en of enemies) {
       if (en.hp > 0 && Math.hypot(en.x - mx, en.y - my) <= rad) {
         damageEnemy(game, en, baseDmg, '#fb923c', mx, my, { fromPlayer: true, isHeavy: true, affixSnap: scrollAffixSnap });
-        en.burnTimer = Math.max(en.burnTimer, 5.0);
+        if (!en.speciesId) en.burnTimer = Math.max(en.burnTimer, 5.0);
       }
     }
     if (game.activeLayer === 'siege') {
@@ -4394,7 +4450,7 @@ function triggerFireLightningCombo(game, centerEn, baseDmg) {
   game.spawnParticles?.(cx, cy, '#38bdf8', 12, { gravity: 180, vyBias: -90 });
   game.spawnFloat?.(cx, cy - 32, '雷火爆燃·破甲！', '#fb923c');
 
-  for (const en of game.getCurrentEnemies()) {
+  for (const en of playerTargets(game)) {
     if (en.hp > 0 && Math.hypot(en.x - cx, en.y - cy) <= radius) {
       en.shredTimer = Math.max(en.shredTimer || 0, 6.0);
       damageEnemy(game, en, bonusDmg, '#fb923c', cx, cy, { fromPlayer: true, isHeavy: true, isCombo: true });
@@ -4621,7 +4677,7 @@ export function playerQiDash(game, worldX, worldY) {
   const bMods = stats.blessingMods || getSafeExpeditionBlessingMods(game);
   const ngDashCd = stats.ngMods?.active ? (stats.ngMods.dashCdMult || stats.ngMods.cdMult || 1.0) : 1.0;
   // v3.1/v3.2 爽利无敌帧闪避翻滚：0.85s 短冷却（受狂风疾步加速）+ 0.36s 无敌帧 + player.dashTrail 残影队列！
-  p.dashCd = Math.max(0.30, 0.85 * ngDashCd * (bMods.dashCdMult || 1.0));
+  p.dashCd = Math.max(0.30, 0.85 * ngDashCd * (bMods.dashCdMult || 1.0) * stats.dashCdMult);
   p.qi -= 10;
   const angle = Math.atan2(worldY - p.y, worldX - p.x);
   p.facing = angle;
@@ -4752,7 +4808,7 @@ export function triggerBeastSkill(game) {
   if (!beast) {
     let bestD = Infinity;
     for (const b of game.beasts) {
-      if (!b.tamed || b.hp <= 0) continue;
+      if (!b.tamed || b.hp <= 0 || BEAST_SPECIES[b.speciesId]?.penAnimal) continue;
       const d = Math.hypot(b.x - p.x, b.y - p.y);
       if (d < bestD) { bestD = d; beast = b; }
     }
@@ -5391,12 +5447,13 @@ function attackDiscipleEnemy(game, d, enemy, ranged, dmg, siegeMult) {
   d.atkCd = d.reloadSec || (ranged ? 0.55 : 0.72);
   gainDiscipleXp(game, d, 5);
   if (!ranged) {
-    damageEnemy(game, enemy, dmg, '#69db7c');
+    if (enemy.speciesId) Ranching.damageWildBeast(game, enemy, dmg, d);
+    else damageEnemy(game, enemy, dmg, '#69db7c');
     return;
   }
   const ang = Math.atan2(enemy.y - d.y, enemy.x - d.x);
   game.projectiles.push({
-    from: 'ally', x: d.x, y: d.y,
+    from: 'ally', x: d.x, y: d.y, attacker: d,
     vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
     dmg, siegeMult, life: Math.max(0.75, (d.range || 0) / 440 + 0.05),
     color: d.unitClass === 'mecha_guard' ? '#38f9d7' : '#facc15',
@@ -5697,6 +5754,26 @@ export function updateDisciples(game, dt) {
       }
       continue;
     }
+    // 常规战斗、征召和搬运优先；只有空闲的警卫或搬运门人才执行猎令。
+    if (game.activeLayer === 'surface' && !hold && !follow && !order && Ranching.isRanchHost(game) &&
+        Ranching.availableForAnimalWork(d, 'guard') && !Ranching.isRoping(d)) {
+      let wild = null, nearest = 360;
+      for (const b of game.beasts || []) {
+        if (!isWildTarget(b) || (!b.markedForHunt && !b.hostileRevenge)) continue;
+        const distance = Math.hypot(d.x - b.x, d.y - b.y);
+        if (distance < nearest) { wild = b; nearest = distance; }
+      }
+      if (wild) {
+        d.state = '狩猎 ' + wild.name;
+        if (nearest <= prefCombatRange && !traceProjectileSegment(world, d.x, d.y, wild.x, wild.y).hit) {
+          attackDiscipleEnemy(game, d, wild, isRangedUnit, atkDmg, siegeMult);
+        } else {
+          stepToDuty(game, world, d, wild.x, wild.y, dSpeed * dt);
+        }
+        continue;
+      }
+    }
+    if (Ranching.isRoping(d) && !d.drafted && !order && !d.moveTarget) continue;
     if (hold) {
       d.state = '坚守阵位';
       continue;
@@ -6372,17 +6449,79 @@ export function updateDisciples(game, dt) {
 }
 
 // 山海灵兽更新（含九色灵鹿灵泉光环、玄铁蛮牛矿业共鸣与辅助采集）
+const smallWildPrey = new Set(['wild_rabbit', 'spirit_chicken', 'spirit_duck']);
+const predationTargets = new WeakMap();
+
+function stepPredator(game, world, b, dt) {
+  if (b.speciesId !== 'thunder_tiger' && b.speciesId !== 'wild_boar') return false;
+  if (b.fleeTimer > 0 || b.eatTimer > 0 || b.enragedTimer > 0 || game.isBloodMoon ||
+      isInSafeZone(world, b.x, b.y) || !Ranching.isRanchHost(game)) return false;
+  b.preyCd = Math.max(0, (b.preyCd || 0) - dt);
+  let prey = predationTargets.get(b);
+  if (!prey && b.preyCd <= 0) {
+    b.preyCd = 6 + Math.random() * 9;
+    let nearest = 220;
+    for (const candidate of game.beasts) {
+      if (!isWildTarget(candidate) || !smallWildPrey.has(candidate.speciesId) ||
+          isInSafeZone(world, candidate.x, candidate.y)) continue;
+      const dist = Math.hypot(b.x - candidate.x, b.y - candidate.y);
+      if (dist < nearest) { nearest = dist; prey = candidate; }
+    }
+    if (prey) predationTargets.set(b, prey);
+  }
+  if (!prey) return false;
+  const distance = Math.hypot(prey.x - b.x, prey.y - b.y);
+  if (!isWildTarget(prey) || isInSafeZone(world, prey.x, prey.y) || distance > 280 ||
+      b.preyCd <= 0 || Math.hypot(b.x - b.homeX, b.y - b.homeY) > 250) {
+    predationTargets.delete(b);
+    return false;
+  }
+  if (distance > 30) {
+    stepToward(world, b, prey.x, prey.y, b.speed * dt * 1.15);
+  } else if (b.atkCd <= 0) {
+    b.atkCd = 1.1;
+    Ranching.damageWildBeast(game, prey, b.dmg, b, { predation: true });
+  }
+  return true;
+}
+
+function stepRevenge(game, world, b, dt) {
+  b.revengeTimer = Math.max(0, b.revengeTimer - dt);
+  if (!b.revengeTimer || b.knockedOut) {
+    b.hostileRevenge = false;
+    b.revengeTarget = null;
+    b.revengeTimer = 0;
+    return false;
+  }
+  let target = b.revengeTarget;
+  if (!target || target.dead || target.downed || !(target.hp > 0) || target.away || target.onExpedition ||
+      (target.layer && target.layer !== 'surface')) target = game.player;
+  if (!target || target.downed || target.hp <= 0) return true;
+  b.panicked = false;
+  const dist = Math.hypot(target.x - b.x, target.y - b.y);
+  if (dist > 31) {
+    stepToward(world, b, target.x, target.y, Math.min(dist, b.speed * dt * 1.2), BEAST_SPECIES[b.speciesId].flying);
+  } else if (b.atkCd <= 0) {
+    b.atkCd = 1.05;
+    hitFriendlyTarget(game, target, { x: b.x, y: b.y, dmg: b.dmg, name: b.name, typeId: 'beast_wild' }, getPlayerStats(game));
+  }
+  return true;
+}
+
 export function updateBeasts(game, dt) {
   const world = game.getCurrentWorld();
   const enemies = game.getCurrentEnemies();
   const p = game.player;
 
-  for (const b of game.beasts) {
-    if (!b || b.hp <= 0 || typeof b.speciesId !== 'string' || !Object.hasOwn(BEAST_SPECIES, b.speciesId)) continue;
+  // 捕食可能移除列表中的另一只动物。
+  for (const b of game.beasts.slice()) {
+    if (!b || b.dead || b.hp <= 0 || b.away || b.onExpedition || typeof b.speciesId !== 'string' || !Object.hasOwn(BEAST_SPECIES, b.speciesId)) continue;
     if (game.activeLayer === 'siege' && !isSiegeParticipant(game, b)) continue;
     const sp = BEAST_SPECIES[b.speciesId];
-    b.atkCd = Math.max(0, b.atkCd - dt);
-    b.gatherCd = Math.max(0, b.gatherCd - dt);
+    if (sp.penAnimal && (game.activeLayer !== 'surface' || !Ranching.isRanchHost(game))) continue;
+    b.atkCd = Math.max(0, (b.atkCd || 0) - dt);
+    b.gatherCd = Math.max(0, (b.gatherCd || 0) - dt);
+    b.hitFlash = Math.max(0, (b.hitFlash || 0) - dt);
     b.skillCd = Math.max(0, (b.skillCd || 0) - dt);
     b.waterCd = Math.max(0, (b.waterCd || 0) - dt);
     b.panicFloatCd = Math.max(0, (b.panicFloatCd || 0) - dt);
@@ -6397,6 +6536,19 @@ export function updateBeasts(game, dt) {
 
     if (b.tamed) {
       b.hp = Math.min(b.maxHp, b.hp + dt * 1.5);
+      if (sp.penAnimal) {
+        if (Ranching.isRoping(b)) continue;
+        b.wanderTimer = (b.wanderTimer || 0) - dt;
+        if (b.wanderTimer <= 0) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = b.speed * 0.23;
+          b.vx = Math.cos(angle) * speed;
+          b.vy = Math.sin(angle) * speed;
+          b.wanderTimer = 1.2 + Math.random() * 2.8;
+        }
+        moveEntity(world, b, b.vx * dt, b.vy * dt);
+        continue;
+      }
 
       // 九色灵鹿被动【灵泉生机光环 (140px)】：自动润泽周围灵田（配合 strategy.js +50% 增速）并疗愈门人与掌门！
       if (game.activeLayer === 'surface' && b.speciesId === 'spirit_stag') {
@@ -6539,6 +6691,8 @@ export function updateBeasts(game, dt) {
         b.enragedTimer = Math.max(0, b.enragedTimer - dt);
       }
 
+      if (b.hostileRevenge && Ranching.isRanchHost(game) && stepRevenge(game, world, b, dt)) continue;
+
       // 分支 1：已麻醉击晕倒地（knockedOut）— 眩晕值缓慢衰减、引诱游荡妖魔来袭、归零即苏醒暴怒！
       if (b.knockedOut) {
         b.vx = 0;
@@ -6575,6 +6729,7 @@ export function updateBeasts(game, dt) {
       if (b.torpor > 0) {
         b.torpor = Math.max(0, b.torpor - dt * 2.8);
       }
+      if (stepPredator(game, world, b, dt)) continue;
 
       // 和平灵兽警觉判定：主角在 skittishRadius 内冲刺 / 高噪音 / 飞速逼近（非潜行）立即受惊逃跑！
       const distP = Math.hypot(p.x - b.x, p.y - b.y);
@@ -6756,6 +6911,9 @@ function completeBeastTaming(game, beast) {
   }
 
   beast.tamed = true;
+  beast.markedForHunt = beast.hostileRevenge = false;
+  beast.revengeTimer = 0;
+  beast.revengeTarget = null;
   beast.tameProgress = beast.tameReq;
   beast.knockedOut = false;
   beast.torpor = 0;
@@ -6919,84 +7077,14 @@ export function feedOrTameBeast(game, beast, amount = 45, viaFood = true, opts =
   };
 }
 
+// 命中阈值即切换，避免同帧的多发弹道穿透转场；倍率和预警只由招式引擎结算。
 function checkBossPhase2(game, en) {
-  if (!en.isBoss || en.enraged || en.hp <= 0 || en.hp > en.maxHp * 0.5) return;
-  en.enraged = true;
-  en.phase = 2;
-  en.speed = Math.round(en.speed * 1.28);
-  en.dmg = Math.round(en.dmg * 1.2);
-  en.atkCd = 0.25;
-  en.specialCd = 1.4;
-  en.telegraphCd = 1.1;
-
-  // 金红狂暴冲击波 + 12发可躲避灵球环（地宫古龙王触发专属【古龙怒啸】击退波与冰晶十字弹幕！）
-  const isDragon = en.typeId === 'boss_crystal_dragon';
-  game.effects.push({ type: 'shockwave', x: en.x, y: en.y, radius: isDragon ? 225 : 195, life: 0.65, maxLife: 0.65, color: isDragon ? '#38bdf8' : '#ff4d6d' });
-  game.effects.push({ type: 'shockwave', x: en.x, y: en.y, radius: 135, life: 0.48, maxLife: 0.48, color: isDragon ? '#e0f2fe' : '#e9c46a' });
-  game.spawnParticles(en.x, en.y, isDragon ? '#38bdf8' : '#ff4d6d', 24);
-  game.spawnParticles(en.x, en.y, isDragon ? '#ffffff' : '#e9c46a', 18);
-  game.addScreenShake?.(8.5);
-  game.spawnFloat(en.x, en.y - 38, isDragon ? '古龙怒啸·二阶段觉醒！' : '二阶段觉醒！', isDragon ? '#38bdf8' : '#ff4d6d');
-
-  // 专属二阶段咆哮台词气泡
-  const roarMap = {
-    boss_crystal_dragon: '吼——！寒晶龙威·古龙怒啸！',
-    sword: '万剑归宗！尝尝玄天剑意！',
-    mojia: '天工机关·过载雷霆启动！',
-    corp: '熔炉全开！把他们轰成灰烬！',
-    undead: '血月降世！白骨万尸苏醒！',
-    tianting: '天道清除协议 · 二阶觉醒！',
-    merchant: '重金之下必有死士！金轮镇压！',
-  };
-  en.bubble = {
-    text: roarMap[en.typeId] || roarMap[en.siegeTheme] || '休想再进一步！真身觉醒！',
-    timer: 4.2,
-  };
-
-  if (isDragon) {
-    // 古龙怒啸强力击退附近我方单位，同时爆发 8 向急速冰晶十字弹幕！
-    const pushTarget = (ent) => {
-      if (!ent || ent.hp <= 0) return;
-      const d = Math.hypot(ent.x - en.x, ent.y - en.y);
-      if (d < 220 && d > 1) {
-        const a = Math.atan2(ent.y - en.y, ent.x - en.x);
-        ent.kbVx = (ent.kbVx || 0) + Math.cos(a) * 260;
-        ent.kbVy = (ent.kbVy || 0) + Math.sin(a) * 260;
-      }
-    };
-    pushTarget(game.player);
-    for (const d of (game.disciples || [])) if (isDiscipleActiveOnLayer(game, d)) pushTarget(d);
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2;
-      for (let tier = 0; tier < 2; tier++) {
-        const spd = tier === 0 ? 250 : 180;
-        game.projectiles.push({
-          from: 'enemy', x: en.x, y: en.y, sourceEnemy: en,
-          vx: Math.cos(a) * spd, vy: Math.sin(a) * spd,
-          dmg: Math.round(en.dmg * 0.72), life: 1.7,
-          color: tier === 0 ? '#38bdf8' : '#e0f2fe',
-          kind: 'sword',
-        });
-      }
-    }
-  } else {
-    for (let k = 0; k < 12; k++) {
-      const a = (k / 12) * Math.PI * 2;
-      game.projectiles.push({
-        from: 'enemy',
-        x: en.x, y: en.y, sourceEnemy: en,
-        vx: Math.cos(a) * 195,
-        vy: Math.sin(a) * 195,
-        dmg: Math.round(en.dmg * 0.7),
-        life: 1.5,
-        color: en.siegeTheme === 'sword' ? '#38bdf8'
-          : en.siegeTheme === 'undead' ? (k % 2 === 0 ? '#a855f7' : '#84cc16')
-            : en.siegeTheme === 'mojia' ? '#22d3ee'
-              : (k % 2 === 0 ? '#e9c46a' : '#ff4d6d'),
-        kind: en.siegeTheme === 'sword' ? 'sword' : 'orb',
-      });
-    }
-  }
+  if (!en.isBoss || en.phase >= 2 || en.hp <= 0) return;
+  const config = BossPatterns.BOSS_PATTERN_CONFIGS[en.typeId] ?? BossPatterns.BOSS_PATTERN_CONFIGS.boss_bronze;
+  if (en.hp >= en.maxHp * config.phase2Threshold) return;
+  const result = BossPatterns.updateBossPattern(game, en, null, 0);
+  if (result.event !== 'phase2_triggered') return;
+  en.stunTimer = en.vulnerableTimer = 0;
 
   // 白骨尸煞坛尸皇二阶段狂暴：额外召唤 2 只狂奔魔尸亲卫扑杀！
   if (en.siegeTheme === 'undead' && game.activeLayer === 'siege') {
@@ -7010,9 +7098,6 @@ function checkBossPhase2(game, en) {
     game.spawnFloat(en.x, en.y - 56, '唤起白骨亲卫！', '#a855f7');
   }
 
-  game.audio?.play?.('boss_phase2');
-  game.toast(`🔥 二阶段觉醒！【${en.name}】血量跌破 50%，注意躲避地面红金预警招式！`, 'warn');
-  game.addLog(`【二阶段觉醒】${en.name} 释放震天威压进入狂暴形态，请走位躲避预警大招！`, 'warn');
 }
 
 // =========================================================================
@@ -7902,6 +7987,7 @@ export function updateCombatAndEnemies(game, dt) {
     }
     let smartAiRan = false;
     scaleEnemyForNgPlus(game, en);
+    if (en.isBoss) BossPatterns.initBossPatternState(en);
     // 空降突袭舱落地前倒计时：未触地期间免疫伤害，触地瞬间引爆震荡波并扩散声波！
     if ((en.dropPodTimer || 0) > 0) {
       en.dropPodTimer = Math.max(0, en.dropPodTimer - dt);
@@ -8011,7 +8097,7 @@ export function updateCombatAndEnemies(game, dt) {
     }
     if (en.burnTimer > 0) {
       en.burnTimer -= dt;
-      en.hp -= dt * 12;
+      en.hp -= dt * 12 * (en.isBoss ? BossPatterns.getBossDamageMultiplier(en) : 1);
       checkBossPhase2(game, en);
       if (en.hp <= 0) {
         finalizeEnemyDeath(game, en);
@@ -8020,6 +8106,14 @@ export function updateCombatAndEnemies(game, dt) {
       }
     }
     en.slowTimer = Math.max(0, en.slowTimer - dt);
+    // 冲锋破防同时写入通用眩晕和招式计时，必须在同一帧衰减。
+    if (en.isBoss && (BossPatterns.isBossStaggered(en) || BossPatterns.isBossInvulnerable(en))) {
+      BossPatterns.updateBossPattern(game, en, null, dt);
+      en.stunTimer = Math.max(0, (en.stunTimer || 0) - dt);
+      en.vulnerableTimer = en.bossPattern.staggerTimer;
+      en.vx = en.vy = 0;
+      continue;
+    }
     if ((en.stunTimer || 0) > 0) {
       en.stunTimer = Math.max(0, en.stunTimer - dt);
       if ((en.vulnerableTimer || 0) > 0) {
@@ -8039,7 +8133,7 @@ export function updateCombatAndEnemies(game, dt) {
     const curTile = getTile(world, etx, ety, false);
     if (curTile?.building?.id === 'spike_trap' && !curTile.building.blueprint) {
       en.slowTimer = 0.6;
-      en.hp -= dt * 22;
+      en.hp -= dt * 22 * (en.isBoss ? BossPatterns.getBossDamageMultiplier(en) : 1);
       checkBossPhase2(game, en);
       if (en.hp <= 0) {
         finalizeEnemyDeath(game, en);
@@ -8128,7 +8222,8 @@ export function updateCombatAndEnemies(game, dt) {
       target = d;
     }
     for (const b of game.beasts) {
-      if (!b || b.hp <= 0 || p.mountId === b.id) continue;
+      if (!b || b.hp <= 0 || p.mountId === b.id || b.away || b.onExpedition) continue;
+      if (game.activeLayer !== 'surface' && BEAST_SPECIES[b.speciesId]?.penAnimal) continue;
       if (territorial && !canPursueOutsideGate(en, b, safeCtr)) continue;
       if (game.activeLayer === 'siege' && !isSiegeParticipant(game, b)) continue;
       if (b.tamed) {
@@ -8166,6 +8261,10 @@ export function updateCombatAndEnemies(game, dt) {
     en.targetBeastId = en.aggro && target.speciesId ? target.id : null;
     if (en.targetBeastId && target.protectionTrustCd > 0) target.protectionTrustCd = PROTECTION_RESET_SECONDS;
     if (en.aggro) {
+      if (en.isBoss && BossPatterns.updateBossPattern(game, en, target, dt).handled) {
+        en.vx = en.vy = 0;
+        continue;
+      }
       en.facing = Math.atan2(target.y - en.y, target.x - en.x);
       en.vx = Math.cos(en.facing) * (en.speed || 60);
       en.vy = Math.sin(en.facing) * (en.speed || 60);
@@ -8278,43 +8377,6 @@ export function updateCombatAndEnemies(game, dt) {
               kind: pKind,
             });
           }
-        }
-      }
-
-      // Boss 环形灵能弹幕大招（按势力主题差异化弹幕色彩/形态，二阶段狂暴更快更猛！）
-      if (en.isBoss && en.specialCd <= 0 && minD < 390) {
-        en.specialCd = en.enraged ? 2.8 : 4.5;
-        en.barrageSpin = (en.barrageSpin || 0) + 0.35;
-        const bullets = en.enraged ? 14 : 10;
-        const orbSpd = en.enraged ? 255 : 220;
-        for (let k = 0; k < bullets; k++) {
-          const a = en.barrageSpin + (k / bullets) * Math.PI * 2;
-          const bCol = en.siegeTheme === 'sword' ? (k % 2 === 0 ? '#38bdf8' : '#e0f2fe')
-            : en.siegeTheme === 'mojia' ? (k % 2 === 0 ? '#22d3ee' : '#a78bfa')
-              : en.siegeTheme === 'corp' ? (k % 2 === 0 ? '#f97316' : '#ef4444')
-                : en.siegeTheme === 'undead' ? (k % 2 === 0 ? '#a855f7' : '#84cc16')
-                  : en.siegeTheme === 'tianting' ? (k % 2 === 0 ? '#38f9d7' : '#fde047')
-                    : en.siegeTheme === 'merchant' ? (k % 2 === 0 ? '#e9c46a' : '#f59e0b')
-                      : ((en.enraged && k % 2 === 0) ? '#e9c46a' : '#ff4d6d');
-          game.projectiles.push({
-            from: 'enemy', x: en.x, y: en.y, sourceEnemy: en,
-            vx: Math.cos(a) * orbSpd, vy: Math.sin(a) * orbSpd,
-            dmg: Math.round(en.dmg * 0.75), life: 1.55,
-            color: bCol,
-            kind: en.siegeTheme === 'sword' ? 'sword' : 'orb',
-          });
-        }
-        if (en.enraged) {
-          game.effects.push({ type: 'shockwave', x: en.x, y: en.y, radius: 110, life: 0.35, maxLife: 0.35, color: en.projColor || '#e9c46a' });
-        }
-      }
-
-      // Boss 地面可躲避预警绝技（寒晶吐息 / 落晶陨星 / 剑雨圈 / 十字雷柱 / 熔岩重炮 / 尸煞毒爆 / 星穹射线）
-      if (en.isBoss && minD < 440) {
-        en.telegraphCd = (en.telegraphCd ?? 2.6) - dt;
-        if (en.telegraphCd <= 0) {
-          en.telegraphCd = en.enraged ? 2.7 : 4.2;
-          spawnBossTelegraph(game, en, target);
         }
       }
 
@@ -8497,7 +8559,7 @@ export function updateCombatAndEnemies(game, dt) {
       let bestBeast = null;
       let bestHit = null;
       for (const b of game.beasts) {
-        if (game.activeLayer === 'siege' || b.tamed || b.hp <= 0) continue;
+        if (game.activeLayer !== 'surface' || b.tamed || b.hp <= 0) continue;
         const h = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, b.x, b.y, 22);
         if (h && (!bestHit || h.t < bestHit.t)) {
           bestHit = h;
@@ -8516,6 +8578,14 @@ export function updateCombatAndEnemies(game, dt) {
         if (en.hp <= 0) continue;
         const h = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, en.x, en.y, en.isBoss ? 26 : 18);
         if (h) hitCandidates.push({ en, hit: h });
+      }
+      if (game.activeLayer === 'surface' && Ranching.isRanchHost(game) &&
+          (pr.from === 'player' || pr.fromPlayer || pr.attacker)) {
+        for (const b of game.beasts || []) {
+          if (!isWildTarget(b) || pr.hitBeasts?.has(b)) continue;
+          const h = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, b.x, b.y, 17);
+          if (h) hitCandidates.push({ en: b, hit: h });
+        }
       }
       if (hitCandidates.length > 1) {
         hitCandidates.sort((a, b) => a.hit.t - b.hit.t);
@@ -8549,6 +8619,13 @@ export function updateCombatAndEnemies(game, dt) {
           triggerSplashExplosion(game, pr);
           consumedByEntity = true;
           break;
+        }
+        if (en.speciesId) {
+          Ranching.damageWildBeast(game, en, pr.dmg, pr.attacker ?? p);
+          if (!(pr.pierce > 0)) { consumedByEntity = true; break; }
+          (pr.hitBeasts ??= new Set()).add(en);
+          pr.pierce--;
+          continue;
         }
         damageEnemy(game, en, pr.dmg, pr.color, pr.x, pr.y, {
           fromPlayer: pr.from === 'player',
@@ -8896,10 +8973,10 @@ function triggerSplashExplosion(game, pr) {
   game.spawnParticles(pr.x, pr.y, pr.color || '#f97316', 16);
   game.audio?.play?.('cannon');
   ScavengeMod.emitSoundWave(game, pr.x, pr.y, Math.max(360, Math.round(r * 4.8)), 'explosion');
-  for (const en of game.getCurrentEnemies()) {
+  for (const en of playerTargets(game)) {
     if (en.hp > 0 && Math.hypot(en.x - pr.x, en.y - pr.y) <= r) {
       damageEnemy(game, en, pr.dmg, pr.color || '#fb923c', pr.x, pr.y, { fromPlayer: pr.from === 'player', isHeavy: true, isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
-      if (pr.burn) en.burnTimer = Math.max(en.burnTimer, pr.burn);
+      if (pr.burn && !en.speciesId) en.burnTimer = Math.max(en.burnTimer, pr.burn);
     }
   }
   if (game.activeLayer === 'siege') {
@@ -9128,6 +9205,10 @@ function damageHostileBuildingNear(game, x, y, dmg, hitAnchors = null) {
   const ty = Math.floor(y / TILE_SIZE);
   const tile = getTile(world, tx, ty, false);
   return damageHostileBuildingTile(game, tile, dmg, hitAnchors);
+}
+
+export function damagePlayerFromBoss(game, source, dmg) {
+  hitFriendlyTarget(game, game.player, { ...source, dmg }, getPlayerStats(game));
 }
 
 function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
@@ -9433,6 +9514,9 @@ export function prefersWeaponStrike(game, wx, wy) {
   const p = game.player;
   const since = game.elapsed - nearbyStrikeAt.get(p);
   if ((since >= 0 && since < 0.5) || p.atkCd > 0) return true;
+  if (game.activeLayer === 'surface' && Ranching.isRanchHost(game) && game.beasts?.some(b =>
+    isWildTarget(b) && ((b.x - wx) ** 2 + (b.y - wy) ** 2 <= TILE_SIZE ** 2 ||
+      (b.hostileRevenge && (b.x - p.x) ** 2 + (b.y - p.y) ** 2 <= (4 * TILE_SIZE) ** 2)))) return true;
   return game.getCurrentEnemies().some(e => e?.hp > 0 && (
     (e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= (4 * TILE_SIZE) ** 2 ||
     (e.x - wx) ** 2 + (e.y - wy) ** 2 <= TILE_SIZE ** 2
@@ -9442,6 +9526,10 @@ export function prefersWeaponStrike(game, wx, wy) {
 export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, srcY = null, opts = null) {
   if (!enemy || !Number.isFinite(enemy.hp) || enemy.hp <= 0 || !Number.isFinite(dmg) ||
       enemy._riftDespawnPending || (enemy.dropPodTimer || 0) > 0) return;
+  if (enemy.speciesId || enemy.species) {
+    return Ranching.damageWildBeast(game, enemy, dmg, opts?.attacker ?? game.player);
+  }
+  if (enemy.isBoss && BossPatterns.isBossInvulnerable(enemy)) return;
   // 玩家飞行子弹命中时优先读取发射瞬间的词条快照 affixSnap，杜绝飞行中切武器继承新词条！
   const activeAffixes = opts?.fromPlayer
     ? (Array.isArray(opts.affixSnap) ? new Set(opts.affixSnap) : getPlayerAffixState(game).activeAffixes)
@@ -9455,9 +9543,9 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if ((enemy.shredTimer || 0) > 0) {
     finalDmg = Math.round(finalDmg * 1.40);
   }
-  const vulnMult = (typeof EnemyAI.getDamageMultiplier === 'function')
-    ? EnemyAI.getDamageMultiplier(enemy)
-    : ((enemy.vulnerableTimer || 0) > 0 ? 1.5 : 1.0);
+  const vulnMult = enemy.isBoss
+    ? BossPatterns.getBossDamageMultiplier(enemy)
+    : EnemyAI.getDamageMultiplier(enemy);
   const isArmorBreak = vulnMult > 1.0;
   if (isArmorBreak) {
     finalDmg = Math.round(finalDmg * vulnMult);
@@ -10169,6 +10257,12 @@ function rollMiningGeodeDrop(game, tile, rockOrVeinType, rng = Math.random) {
 }
 
 // 开凿自然山体岩块（v2.9/v3.2.2 物理凿山手感：7 岩质含 coal_seam 灵炭矿脉专属碎屑/火星/顿帧/微震/磁吸爆装 + 流域生态联动 + 山腹暗泉发现！）
+function playerMiningMultiplier(game) {
+  const bonus = EQUIPMENT.relics[game.player?.relic]?.mineBonus ?? 0;
+  const meal = ArtisanMachines.getActivePastoralBuffModifiers(game)?.mineBonus ?? 0;
+  return (1 + bonus) * (1 + Math.max(0, meal));
+}
+
 export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = null) {
   if (!game || !tile) return false;
   const rock = tile.rock;
@@ -10176,6 +10270,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
     if (tile.resource?.isMountainRock) {
       tile.resource = null;
       markTileDirty(game.getCurrentWorld(), tile);
+      Ranching.onPenTerrainCleared(game, game.getCurrentWorld(), tile);
     }
     return false;
   }
@@ -10187,7 +10282,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
     : null;
   const dropSpec = cfgSpec ? { ...MOUNTAIN_ROCK_DROPS[rType], ...cfgSpec } : MOUNTAIN_ROCK_DROPS[rType];
   const tradMods = Traditions.getTraditionModifiers(game);
-  const pastoralMineMult = 1 + Math.max(0, Number(ArtisanMachines.getActivePastoralBuffModifiers(game)?.mineBonus) || 0);
+  const pastoralMineMult = playerMiningMultiplier(game);
 
   let effDmg = Math.max(10, Number(dmg) || 28);
   if (byPlayer) {
@@ -10277,6 +10372,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
 
     // 挖穿山体：原子清理山岩占位，转为平滑山洞岩地 + 天然山顶遮蔽，支持直接在山腹内建殿宇、工坊与防线！
     clearMountainRock(tile);
+    Ranching.onPenTerrainCleared(game, world, tile);
     tile.ground = 'cave_stone';
     tile.overheadMountain = true;
     tile.isCourtyard = false;
@@ -10389,9 +10485,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
 
   const isTree = FELLABLE_TREE_TYPES.has(t) || !!res.forage;
   const isFellableTree = FELLABLE_TREE_TYPES.has(t);
-  const pastoralMineMult = !isTree
-    ? (1 + Math.max(0, Number(ArtisanMachines.getActivePastoralBuffModifiers(game)?.mineBonus) || 0))
-    : 1;
+  const pastoralMineMult = isTree ? 1 : playerMiningMultiplier(game);
   const effResDmg = byPlayer
     ? Math.max(10, Math.round((Number(dmg) || 22) * SandboxFusion.getToolPowerMultiplier(game, isTree ? 'tool_axe' : 'tool_pick') * pastoralMineMult))
     : dmg;
@@ -10588,6 +10682,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       tile.resource = null;
     }
     markTileDirty(game.getCurrentWorld(), tile);
+    if (!tile.resource) Ranching.onPenTerrainCleared(game, game.getCurrentWorld(), tile);
     return true;
   }
   return false;
@@ -10949,6 +11044,7 @@ export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false
   // 自主灵兽只能活动在已加载区块。飞行可越障，但不能越过未加载边界；骑乘时由掌门移动。
   const allowGenerate = !ent.speciesId;
   const isMoveBlockedAt = (tx, ty) => {
+    if (ent.speciesId && Ranching.blocksAnimalAt(world, ent, tx, ty)) return true;
     if (!isTileBlocked(world, tx, ty, flying, isHostile, allowGenerate)) return false;
     if ((canWalkOnWater || swordFlight) && !flying && !isHostile) {
       const t = getTile(world, tx, ty, false);

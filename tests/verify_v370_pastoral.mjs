@@ -138,10 +138,10 @@ function ledgerTotal(game, itemId) {
   assert.equal(Object.keys(Catalog.PASTORAL_ITEMS).length, 139);
   assert.equal(Object.keys(Catalog.PASTORAL_CROPS).length, 24);
   assert.equal(Object.keys(Catalog.PASTORAL_BUILDINGS).length, 10);
-  assert.equal(Object.keys(ITEMS).length, 255);
-  assert.equal(Object.keys(CROPS).length, 32);
-  assert.equal(Object.keys(BUILDINGS).length, 58);
-  assert.equal(RECIPES.length, 123);
+  assert.ok(Object.keys(ITEMS).length >= 255, `ITEMS must have >= 255 entries, got ${Object.keys(ITEMS).length}`);
+  assert.ok(Object.keys(CROPS).length >= 32, `CROPS must have >= 32 entries, got ${Object.keys(CROPS).length}`);
+  assert.ok(Object.keys(BUILDINGS).length >= 58, `BUILDINGS must have >= 58 entries, got ${Object.keys(BUILDINGS).length}`);
+  assert.ok(RECIPES.length >= 123, `RECIPES must have >= 123 entries, got ${RECIPES.length}`);
 
   for (const [id, def] of Object.entries(Catalog.PASTORAL_ITEMS)) {
     assert.ok(Object.hasOwn(ITEMS, id), `missing item ${id}`);

@@ -3140,3 +3140,103 @@ body #clockPlaque .clock-coop-btn,
 body #clockPlaque .clock-save-btn,
 body #clockPlaque .clock-menu-btn { flex: 0 0 20px; width: 20px; max-width: 20px; padding: 0 !important; overflow: hidden; }
 body #clockPlaque #btnOpenScrollTop { display: none !important; }
+
+/* ---------------------------------------------------------------------------
+   v3.8.0 围栏畜牧 · 狩猎 · 首领召唤（延续沉静墨炭）
+   --------------------------------------------------------------------------- */
+.cz-card + .cz-card,
+.cz-card + .cz-fold { margin-top: 12px; }
+.cz-btn.cz-btn-danger { color: #b9847e; }
+.cz-btn.cz-btn-danger:hover:not(:disabled) { background: rgba(184, 93, 86, 0.14); border-color: rgba(184, 93, 86, 0.42); color: #e2aaa4; }
+
+/* 牧场概览行 */
+.cz-ranch-pen-row {
+  display: grid;
+  grid-template-columns: 84px 92px 168px 110px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  height: 38px;
+  border-top: 1px solid var(--cz-line-soft);
+  font-size: 12.5px;
+}
+.cz-card-title + .cz-ranch-pen-row { border-top: none; }
+.cz-ranch-pen-name { color: var(--cz-text); font-weight: 500; }
+.cz-ranch-pen-row b { color: var(--cz-text); font-weight: 500; }
+.cz-ranch-pen-row b.bad { color: #c98a83; }
+.cz-ranch-pen-state { font-size: 11.5px; color: var(--cz-text2); }
+.cz-ranch-pen-state::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 6px 1px 0; border-radius: 50%; background: currentColor; vertical-align: middle; }
+.cz-ranch-pen-state.ok { color: var(--cz-good); }
+.cz-ranch-pen-state.warn { color: var(--cz-warn); }
+.cz-ranch-pen-state.bad { color: #c98a83; }
+
+/* 自动屠宰上限表 */
+.cz-lim-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 96px 118px 118px 118px;
+  align-items: center;
+  column-gap: 12px;
+  height: 38px;
+  border-top: 1px solid var(--cz-line-soft);
+  font-size: 12.5px;
+  color: var(--cz-text);
+}
+.cz-lim-row.cz-lim-head { height: 28px; border-top: none; border-bottom: 1px solid var(--cz-line); color: var(--cz-text3); font-size: 11px; }
+.cz-lim-row.cz-lim-head + .cz-lim-row { border-top: none; }
+.cz-lim-row.empty .cz-lim-name,
+.cz-lim-row.empty .cz-lim-counts { color: var(--cz-text3); }
+.cz-lim-row .num { text-align: right; }
+.cz-lim-counts { color: var(--cz-text-soft); }
+.cz-step {
+  display: inline-grid;
+  grid-template-columns: 24px minmax(0, 1fr) 24px;
+  align-items: center;
+  height: 26px;
+  border: 1px solid var(--cz-line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.cz-step button {
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--cz-text2);
+  font-family: var(--cz-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+.cz-step button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); color: var(--cz-text); }
+.cz-step button:disabled { opacity: 0.35; cursor: default; }
+.cz-step .cz-step-val { color: var(--cz-accent); border-inline: 1px solid var(--cz-line-soft); font-size: 11.5px; }
+.cz-step.unlimited .cz-step-val { color: var(--cz-text3); opacity: 1; }
+
+/* 已驯服动物行 */
+.cz-row.cz-beast-row { grid-template-columns: 24px minmax(0, 1fr) 84px 140px 96px auto; cursor: default; }
+.cz-row.cz-beast-row .cz-row-act { opacity: 1; }
+.cz-row.cz-beast-row .cz-muted { font-size: 12px; white-space: nowrap; }
+.cz-ranch-tamed .cz-card-title + .cz-row { box-shadow: none; }
+.cz-ranch-pens .cz-row-ico img,
+.cz-ranch-limits .cz-row-ico img,
+.cz-ranch-tamed .cz-row-ico img { width: 20px; height: 20px; image-rendering: pixelated; }
+
+/* 检视卡：畜牧牌允许物种芯片 */
+body .ch-pen-species { padding: 9px 0 4px; display: flex; flex-direction: column; gap: 7px; }
+body .ch-pen-species-label { color: var(--cz-text2); font-size: 11.5px; }
+body .ch-pen-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+body .ch-chip {
+  height: 22px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid var(--cz-line);
+  border-radius: 11px;
+  color: var(--cz-text3);
+  font-size: 11px;
+  cursor: pointer;
+}
+body .ch-chip:hover:not(:disabled) { color: var(--cz-text); border-color: rgba(255, 255, 255, 0.16); }
+body .ch-chip.active { background: var(--cz-accent-soft); border-color: var(--cz-accent-line); color: var(--cz-accent); }
+body .ch-chip:disabled { opacity: 0.4; cursor: default; }
+body #chInspectorCard:has(.ch-pen-species) { max-height: min(400px, calc(100vh - 200px)); }
+
+/* 背包：首领召唤主按钮 */
+body .inv2-actions .cz-btn.main.inv2-act-main { width: 100%; height: 36px; }

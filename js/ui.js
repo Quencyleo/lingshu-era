@@ -68,6 +68,8 @@ import {
   GEODE_LOOT_TABLES, PASTORAL_DISH_BUFFS,
 } from './pastoralCatalog.js';
 import * as ArtisanMachines from './artisanMachines.js';
+import * as BossPatterns from './bossPatterns.js';
+import * as Ranching from './ranching.js';
 
 const MODAL_LABELS = {
   profile: '角色与个人属性 [U]',
@@ -985,6 +987,25 @@ export class UIManager {
     this._hotbarTipHover = false;
     clearTimeout(this._hotbarTipTimer);
     document.getElementById('hotbarNameTip')?.classList.remove('show');
+  }
+
+  // v3.8.0 检视卡「安抚驯服」：与 F 键喂食同一入口（需靠近，优先使用手持食物）
+  tameBeastFromInspector(b) {
+    const g = this.game;
+    const p = g.player;
+    if (!b || b.tamed || !(Number(b.hp) > 0) || !p) return { ok: false, reason: 'invalid' };
+    if (Math.hypot((b.x || 0) - p.x, (b.y || 0) - p.y) > 120) {
+      g.toast?.(`请先靠近【${b.name || BEAST_SPECIES[b.speciesId || b.species]?.name || '灵兽'}】再安抚驯服`, 'warn');
+      return { ok: false, reason: 'too_far' };
+    }
+    const slot = g.getActiveSlot?.();
+    const foodId = (slot?.type === 'item' && typeof slot.id === 'string') ? slot.id : null;
+    const res = typeof Entities.feedOrTameBeast === 'function'
+      ? Entities.feedOrTameBeast(g, b, 50, true, foodId ? { foodId } : {})
+      : { ok: false, reason: 'unavailable' };
+    evaluateTutorial(g);
+    g.syncInventorySlots?.();
+    return res;
   }
 
   updateHud() {
@@ -2666,6 +2687,27 @@ export class UIManager {
               g.toast?.(msg, 'warn');
             }
             refreshView();
+          });
+          actions.appendChild(btn);
+        } else if (/^boss_summon_/.test(slot.id) && Object.hasOwn(BossPatterns.BOSS_SUMMON_MAP || {}, slot.id)) {
+          // v3.8.0 首领召唤物：唯一铜金主按钮（宗门安全区内温和拦截且不消耗）
+          const spec = BossPatterns.BOSS_SUMMON_MAP[slot.id];
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'cz-btn main inv2-act-main';
+          btn.dataset.action = 'summon-boss';
+          btn.textContent = '召唤首领';
+          btn.title = `在荒野或地脉矿洞使用【${spec?.itemName || def?.name || ''}】召唤首领；宗门安全区内不会消耗`;
+          btn.disabled = Math.floor(g.inv?.[slot.id] || 0) < 1;
+          btn.addEventListener('click', () => {
+            const res = BossPatterns.summonBossByItem(g, slot.id);
+            g.syncInventorySlots?.();
+            if (res?.ok) {
+              this.updateHud();
+              this.closeModal();
+            } else {
+              refreshView();
+            }
           });
           actions.appendChild(btn);
         } else if (isUsable) {
@@ -5245,64 +5287,254 @@ export class UIManager {
       const tradSec = this._createTraditionsSection();
       if (tradSec) bodyEl.appendChild(tradSec);
     } else {
-      const top = document.createElement('div');
-      top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px;flex-wrap:wrap;';
-      top.innerHTML = `<span style="font-size:12px;color:var(--text-muted)">靠近野生灵兽按 <b>F</b> 喂食或用 <b>镇魂麻醉镖</b> 即可结契驯服！按 <b>R</b> 骑乘、按 <b>Q</b> 施展山海灵兽绝技。</span>`;
-      const qilinBtn = document.createElement('button');
-      qilinBtn.className = 'btn-primary btn-sm';
-      qilinBtn.textContent = '锻造机甲麒麟 (机械山海+1机甲核+20灵石)';
-      qilinBtn.addEventListener('click', () => {
-        if (!g.hasTech('mecha_beasts')) { g.toast('请先研究【机械山海工程】科技！', 'warn'); return; }
-        if (!g.consumeCost({ mech_core: 1, spirit_stone: 20 })) { g.toast('需要 1 天工机甲核 + 20 纯化灵石！', 'warn'); return; }
-        const b = createBeast('mecha_qilin', g.player.x + 30, g.player.y, true);
-        g.beasts.push(b);
-        g.stats.tamedCount += 1;
-        g.audio.play('tame');
-        g.toast('传说神兽【机甲麒麟】降临宗门！按 R 御空，按 Q 释放等离子光束！', 'good');
-        evaluateTutorial(g);
-        this.renderModal();
-      });
-      top.appendChild(qilinBtn);
-      bodyEl.appendChild(top);
+      // v3.8.0 灵兽 · 围栏畜牧（沉静墨炭：牧场概览 / 自动屠宰上限表 / 已驯服动物 / 山海图鉴）
+      if (typeof Ranching.ensureRanchState === 'function') {
+        try { Ranching.ensureRanchState(g); } catch (_) {}
+      }
+      const speciesOf = (b) => b?.speciesId || b?.species || '';
+      const spName = (id) => BEAST_SPECIES[id]?.name || id || '灵兽';
+      const beastIco = (id) => {
+        const url = this.game.sprites?.getUnitDataUrl?.(id);
+        return url ? `<img class="px-icon" src="${url}" alt="" draggable="false" />` : this._uiIco('beast', 16);
+      };
+      const penAnimalIds = (() => {
+        const fromMod = Array.isArray(Ranching.PEN_ANIMAL_SPECIES) ? Ranching.PEN_ANIMAL_SPECIES
+          : (Ranching.PEN_ANIMAL_SPECIES && typeof Ranching.PEN_ANIMAL_SPECIES === 'object' ? Object.keys(Ranching.PEN_ANIMAL_SPECIES) : null);
+        const ids = (fromMod && fromMod.length ? fromMod : Object.keys(BEAST_SPECIES).filter(id => BEAST_SPECIES[id]?.penAnimal));
+        return ids.filter(id => Object.hasOwn(BEAST_SPECIES, id));
+      })();
+      const allBeasts = (Array.isArray(g.beasts) ? g.beasts : []).filter(b => b && typeof b === 'object' && Number(b.hp) > 0 && !b.dead);
+      const tamed = allBeasts.filter(b => b.tamed);
+      const keepScroll = () => { const st = bodyEl.scrollTop; this.renderModal(); bodyEl.scrollTop = st; };
 
-      const grid = document.createElement('div');
-      grid.className = 'card-grid';
-      const tamed = (Array.isArray(g.beasts) ? g.beasts : []).filter(b => b && typeof b === 'object' && b.tamed && Number(b.hp) > 0);
-      for (const b of tamed) {
-        const sp = BEAST_SPECIES[b.speciesId] || { icon: '', role: '山海灵兽', flying: false, rideSpeed: 120 };
-        const ridden = g.player.mountId === b.id;
-        const bHp = this._safeInt(Math.ceil(Number(b.hp) || 0), 0);
-        const bMaxHp = this._safeInt(Math.ceil(Number(b.maxHp) || bHp || 100), 100);
-        const bDmg = this._safeInt(Math.round(Number(b.dmg) || 0), 0);
-        const bSpd = this._safeInt(sp.rideSpeed, 120);
-        const card = document.createElement('div');
-        card.className = `item-card ${ridden ? 'active-card' : 'unlocked'}`;
-        card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">${this._esc(b.name || '灵兽')}</span><span class="badge-tag">${sp.flying ? '可御空飞行' : '陆行坐骑'}</span></div>
-          <div class="item-card-desc">${this._esc(sp.role || '山海灵兽')} | 气血 ${bHp}/${bMaxHp} | 攻 ${bDmg} | 骑速 ${bSpd}</div>
-        `;
-        const btn = document.createElement('button');
-        btn.className = ridden ? 'btn-danger btn-sm' : 'btn-primary btn-sm';
-        btn.textContent = ridden ? '下马' : '召唤并骑乘';
-        btn.addEventListener('click', () => {
-          g.player.mountId = ridden ? null : b.id;
-          b.x = g.player.x; b.y = g.player.y;
-          this.closeModal();
+      const head = document.createElement('div');
+      head.className = 'cz-toolbar';
+      head.innerHTML = `<span class="cz-muted">靠近野生灵兽按 F 喂食结契 · 野兽可在检视卡中标记狩猎 · 宗门畜牧牌插入闭合牧栏即成牧场</span>`;
+      if (g.hasTech?.('mecha_beasts') || g._devGodMode) {
+        const qilinBtn = document.createElement('button');
+        qilinBtn.type = 'button';
+        qilinBtn.className = 'cz-btn sm';
+        qilinBtn.textContent = '锻造机甲麒麟';
+        qilinBtn.title = '消耗 1 天工机甲核 + 20 纯化灵石';
+        qilinBtn.addEventListener('click', () => {
+          if (!g.hasTech('mecha_beasts')) { g.toast('请先研究【机械山海工程】科技！', 'warn'); return; }
+          if (!g.consumeCost({ mech_core: 1, spirit_stone: 20 })) { g.toast('需要 1 天工机甲核 + 20 纯化灵石！', 'warn'); return; }
+          const b = createBeast('mecha_qilin', g.player.x + 30, g.player.y, true);
+          g.beasts.push(b);
+          g.stats.tamedCount += 1;
+          g.audio.play('tame');
+          g.toast('传说神兽【机甲麒麟】降临宗门！按 R 御空，按 Q 释放等离子光束！', 'good');
+          evaluateTutorial(g);
+          this.renderModal();
         });
-        card.appendChild(btn);
-        grid.appendChild(card);
+        head.appendChild(qilinBtn);
       }
+      bodyEl.appendChild(head);
 
-      for (const sp of Object.values(BEAST_SPECIES)) {
-        const card = document.createElement('div');
-        card.className = 'item-card';
-        card.innerHTML = `
-          <div class="item-card-head"><span class="item-card-title">野生·${sp.name}</span><span class="badge-tag">山海图鉴</span></div>
-          <div class="item-card-desc">${sp.role}<br/>偏好食物：<b>${ITEMS[sp.food]?.name || sp.food}</b> | 气血 ${sp.hp} · 攻 ${sp.dmg}</div>
-        `;
-        grid.appendChild(card);
+      // 1. 牧场概览
+      if (typeof Ranching.computePenEnclosures === 'function' && g.worlds?.surface) {
+        try { Ranching.computePenEnclosures(g, g.worlds.surface); } catch (_) {}
       }
-      bodyEl.appendChild(grid);
+      const pens = Array.isArray(g.ranch?.pens) ? g.ranch.pens : [];
+      const penCard = document.createElement('section');
+      penCard.className = 'cz-card cz-ranch-pens';
+      penCard.dataset.ranchPens = '1';
+      penCard.innerHTML = `<div class="cz-card-title">宗门牧场<span class="cz-card-aside">${pens.length} 处</span></div>`;
+      if (pens.length === 0) {
+        penCard.insertAdjacentHTML('beforeend', '<div class="cz-empty">尚无牧场：用木制牧栏围出闭合区域，再在其中插下宗门畜牧牌</div>');
+      } else {
+        pens.forEach((pen, i) => {
+          const occ = Array.isArray(pen?.occupants) ? pen.occupants.length : Math.max(0, Math.floor(Number(pen?.occupants) || 0));
+          const demand = Number(pen?.nutritionDemand) || 0;
+          const supply = Number(pen?.nutritionSupply) || 0;
+          const short = pen?.enclosed && demand > supply + 0.001;
+          const row = document.createElement('div');
+          row.className = 'cz-ranch-pen-row';
+          row.dataset.penKey = String(pen?.key ?? `${pen?.tx},${pen?.ty}`);
+          row.innerHTML = `
+            <span class="cz-ranch-pen-name">牧场 #${i + 1}</span>
+            <span class="cz-muted">${pen?.enclosed ? `${Math.max(0, Math.floor(Number(pen?.tileCount ?? pen?.area ?? pen?.tiles?.length) || 0))} 格` : '围栏未闭合'}</span>
+            <span class="cz-muted">草料 <b class="num${short ? ' bad' : ''}">${demand.toFixed(1)} / ${supply.toFixed(1)}</b></span>
+            <span class="cz-muted">放养 <b class="num">${occ}</b> 头</span>
+            <span class="cz-ranch-pen-state ${pen?.enclosed ? (short ? 'warn' : 'ok') : 'bad'}">${pen?.enclosed ? (short ? '草料不足' : '运转良好') : '待闭合'}</span>
+          `;
+          const loc = document.createElement('button');
+          loc.type = 'button';
+          loc.className = 'cz-btn sm';
+          loc.textContent = '查看';
+          loc.title = '关闭卷轴并在检视卡中查看该畜牧牌';
+          loc.addEventListener('click', () => {
+            const w = g.worlds?.surface;
+            const t = w && typeof World.getTile === 'function' ? World.getTile(w, pen.tx, pen.ty, false) : null;
+            this.closeModal();
+            if (t?.building && g.colonyHud?.selectEntity) {
+              g.colonyHud.selectEntity({ kind: 'building', ref: t.building, tx: pen.tx, ty: pen.ty });
+              g.colonyHud.center?.(g.colonyHud.state?.selectedEntity);
+            }
+          });
+          row.appendChild(loc);
+          penCard.appendChild(row);
+        });
+      }
+      bodyEl.appendChild(penCard);
+
+      // 2. 自动屠宰上限表
+      const limits = (g.ranch?.autoSlaughter && typeof g.ranch.autoSlaughter === 'object') ? g.ranch.autoSlaughter : {};
+      const canSetLimit = typeof Ranching.setAutoSlaughterLimit === 'function';
+      const limCard = document.createElement('section');
+      limCard.className = 'cz-card cz-ranch-limits';
+      limCard.dataset.ranchLimits = '1';
+      limCard.innerHTML = `
+        <div class="cz-card-title">自动屠宰上限<span class="cz-card-aside">超出上限的牲畜由门人自动宰杀 · 点数值恢复不限</span></div>
+        <div class="cz-lim-row cz-lim-head">
+          <span></span><span>物种</span><span class="num">公 / 母 / 幼</span><span>成年公上限</span><span>成年母上限</span><span>幼崽上限</span>
+        </div>
+      `;
+      const FIELDS = [['adultM', 'M'], ['adultF', 'F'], ['juvenile', 'J']];
+      for (const sid of penAnimalIds) {
+        const mine = tamed.filter(b => speciesOf(b) === sid);
+        const cM = mine.filter(b => b.ageStage !== 'juvenile' && b.sex === 'M').length;
+        const cF = mine.filter(b => b.ageStage !== 'juvenile' && b.sex === 'F').length;
+        const cJ = mine.filter(b => b.ageStage === 'juvenile').length;
+        const counts = { adultM: cM, adultF: cF, juvenile: cJ };
+        const row = document.createElement('div');
+        row.className = `cz-lim-row${mine.length ? '' : ' empty'}`;
+        row.dataset.ranchSpecies = sid;
+        row.innerHTML = `
+          <span class="cz-row-ico">${beastIco(sid)}</span>
+          <span class="cz-lim-name">${this._esc(spName(sid))}</span>
+          <span class="num cz-lim-counts">${cM} / ${cF} / ${cJ}</span>
+        `;
+        for (const [field] of FIELDS) {
+          const raw = limits?.[sid]?.[field];
+          const val = (raw === null || raw === undefined || !Number.isFinite(Number(raw))) ? null : Math.max(0, Math.min(50, Math.floor(Number(raw))));
+          const step = document.createElement('span');
+          step.className = `cz-step${val === null ? ' unlimited' : ''}`;
+          const set = (next) => {
+            if (!canSetLimit) { g.toast?.('畜牧模块尚未就绪', 'warn'); return; }
+            Ranching.setAutoSlaughterLimit(g, sid, field, next);
+            g.audio?.play?.('click');
+            keepScroll();
+          };
+          const minus = document.createElement('button');
+          minus.type = 'button';
+          minus.textContent = '-';
+          minus.title = '降低上限';
+          minus.disabled = !canSetLimit || val === 0;
+          minus.addEventListener('click', () => set(val === null ? Math.max(0, counts[field]) : Math.max(0, val - 1)));
+          const valBtn = document.createElement('button');
+          valBtn.type = 'button';
+          valBtn.className = 'cz-step-val num';
+          valBtn.textContent = val === null ? '不限' : String(val);
+          valBtn.title = '恢复不限';
+          valBtn.disabled = !canSetLimit || val === null;
+          valBtn.addEventListener('click', () => set(null));
+          const plus = document.createElement('button');
+          plus.type = 'button';
+          plus.textContent = '+';
+          plus.title = '提高上限';
+          plus.disabled = !canSetLimit || val === null;
+          plus.addEventListener('click', () => set(val >= 50 ? null : val + 1));
+          step.append(minus, valBtn, plus);
+          row.appendChild(step);
+        }
+        limCard.appendChild(row);
+      }
+      bodyEl.appendChild(limCard);
+
+      // 3. 已驯服动物
+      const tameCard = document.createElement('section');
+      tameCard.className = 'cz-card cz-ranch-tamed';
+      tameCard.dataset.ranchTamed = '1';
+      tameCard.innerHTML = `<div class="cz-card-title">已驯服动物<span class="cz-card-aside">${tamed.length} 头</span></div>`;
+      if (tamed.length === 0) {
+        tameCard.insertAdjacentHTML('beforeend', '<div class="cz-empty">尚未驯服任何灵兽或家畜</div>');
+      }
+      const penIndex = new Map(pens.map((p, i) => [String(p?.key ?? `${p?.tx},${p?.ty}`), i + 1]));
+      for (const b of tamed) {
+        const sid = speciesOf(b);
+        const sp = BEAST_SPECIES[sid] || {};
+        const ridden = g.player?.mountId === b.id;
+        const isPen = !!sp.penAnimal;
+        const juvenile = b.ageStage === 'juvenile';
+        const sexTxt = b.sex === 'F' ? '母' : b.sex === 'M' ? '公' : '—';
+        const pct = (v) => Math.round(Math.max(0, Math.min(1, Number(v) || 0)) * 100);
+        let stateTxt = '';
+        if (juvenile) stateTxt = `成长 ${pct(b.growthProgress)}%`;
+        else if (b.sex === 'F' && Number(b.pregnantProgress) > 0) stateTxt = `怀孕 ${pct(b.pregnantProgress)}%`;
+        else if (sp.productId && Number.isFinite(Number(b.productProgress))) stateTxt = `${ITEMS[sp.productId]?.name || '产出'} ${pct(b.productProgress)}%`;
+        else stateTxt = isPen ? '待产' : (sp.flying ? '可御空' : '陆行坐骑');
+        const penNo = b.penMarkerKey ? penIndex.get(String(b.penMarkerKey)) : null;
+        const row = document.createElement('div');
+        row.className = `cz-row cz-beast-row${ridden ? ' selected' : ''}`;
+        row.dataset.beastId = String(b.id ?? '');
+        row.innerHTML = `
+          <span class="cz-row-ico">${beastIco(sid)}</span>
+          <span class="cz-row-name"><b>${this._esc(b.name || spName(sid))}</b><small>${this._esc(spName(sid))}</small></span>
+          <span class="cz-muted">${sexTxt} · ${juvenile ? '幼崽' : '成年'}</span>
+          <span class="cz-muted">${this._esc(stateTxt)}</span>
+          <span class="cz-muted">${penNo ? `牧场 #${penNo}` : (isPen ? '未入栏' : `气血 ${Math.ceil(Number(b.hp) || 0)}`)}</span>
+          <span class="cz-row-act"></span>
+        `;
+        const act = row.querySelector('.cz-row-act');
+        if ((!isPen && sp.rideable !== false) || Number(sp.rideSpeed) > 0) {
+          const rb = document.createElement('button');
+          rb.type = 'button';
+          rb.className = 'cz-btn sm';
+          rb.textContent = ridden ? '下马' : '骑乘';
+          rb.addEventListener('click', () => {
+            g.player.mountId = ridden ? null : b.id;
+            b.x = g.player.x; b.y = g.player.y;
+            this.closeModal();
+          });
+          act.appendChild(rb);
+        }
+        if (isPen && typeof Ranching.slaughterBeast === 'function') {
+          const sb = document.createElement('button');
+          sb.type = 'button';
+          sb.className = 'cz-btn sm cz-btn-danger';
+          sb.textContent = '屠宰';
+          sb.title = `宰杀【${b.name || spName(sid)}】获取肉、皮、骨`;
+          sb.addEventListener('click', () => {
+            const res = Ranching.slaughterBeast(g, b, { source: 'ui' });
+            if (res && res.ok === false && res.reason) g.toast?.('当前无法屠宰该牲畜', 'warn');
+            g.syncInventorySlots?.();
+            keepScroll();
+          });
+          act.appendChild(sb);
+        }
+        tameCard.appendChild(row);
+      }
+      bodyEl.appendChild(tameCard);
+
+      // 4. 山海灵兽图鉴（默认收起）
+      const fold = document.createElement('div');
+      fold.className = `cz-fold${this.beastCodexOpen ? ' open' : ''}`;
+      const fHead = document.createElement('button');
+      fHead.type = 'button';
+      fHead.className = 'cz-fold-head';
+      fHead.innerHTML = `<span>山海灵兽图鉴 <b>${Object.keys(BEAST_SPECIES).length}</b> 种</span><span class="cz-fold-toggle">${this.beastCodexOpen ? '收起' : '展开'}</span>`;
+      fHead.addEventListener('click', () => { this.beastCodexOpen = !this.beastCodexOpen; keepScroll(); });
+      const fBody = document.createElement('div');
+      fBody.className = 'cz-fold-body';
+      const grid = document.createElement('div');
+      grid.className = 'cz-icon-grid';
+      for (const [sid, sp] of Object.entries(BEAST_SPECIES)) {
+        const cell = document.createElement('div');
+        cell.className = 'cz-icon-cell';
+        cell.dataset.beastSpecies = sid;
+        const loot = Array.isArray(sp.huntLoot) ? sp.huntLoot.map(l => {
+          const lid = Array.isArray(l) ? l[0] : (l?.id || l?.item);
+          const lq = Array.isArray(l) ? l[1] : (l?.qty ?? l?.count ?? 1);
+          return lid ? `${ITEMS[lid]?.name || lid}×${lq}` : '';
+        }).filter(Boolean).join('、') : '';
+        cell.title = `${sp.name} · ${sp.role || '山海灵兽'}\n偏好食物：${ITEMS[sp.food]?.name || sp.food || '—'} · 气血 ${sp.hp ?? '—'} · 攻 ${sp.dmg ?? '—'}${loot ? `\n狩猎所得：${loot}` : ''}`;
+        cell.innerHTML = beastIco(sid);
+        grid.appendChild(cell);
+      }
+      fBody.appendChild(grid);
+      fold.append(fHead, fBody);
+      bodyEl.appendChild(fold);
     }
   }
 

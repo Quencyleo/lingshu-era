@@ -1,0 +1,565 @@
+// 山海狩猎与围栏畜牧。地形索引、牵引任务和实体引用只在运行期保留。
+import { BEAST_SPECIES, BUILDINGS, SEASONS, TILE_SIZE } from './config.js';
+import { getTile, isTileSolid, markTileDirty } from './world.js';
+import { consumeLedgerStock, ensureEconomyState, recordProduction } from './farmEconomy.js';
+import { updatePastureAnimalProducts } from './artisanMachines.js';
+import { createBeast, stepToDuty } from './entities.js';
+
+export const PEN_ANIMAL_SPECIES = Object.freeze(Object.keys(BEAST_SPECIES).filter(id => BEAST_SPECIES[id].penAnimal));
+export const MAX_PEN_TILES = 256;
+const PEN_CAP = 18;
+const DAY_SECONDS = 96;
+const DAILY_LIMIT = 12;
+const GRASS = new Set(['grass', 'meadow', 'forest_floor']);
+const FORBIDDEN = new Set(['water', 'deep_water', 'lava', 'lava_moat', 'poison_moat', 'cliff', 'void_space', 'ruin_wall']);
+const GRAZING = { spring: 0.45, summer: 0.50, autumn: 0.35, winter: 0 };
+const DIRECTIONS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+const BUCKETS = ['adultM', 'adultF', 'juvenile'];
+const caches = new WeakMap();
+const ropes = new WeakMap();
+const fail = reason => ({ ok: false, reason });
+const validSpecies = id => typeof id === 'string' && Object.hasOwn(BEAST_SPECIES, id);
+const living = b => b && b.hp > 0 && !b.dead && !b.away && !b.onExpedition;
+const complete = b => b && !b.blueprint && b.completed !== false && (b.hp == null || b.hp > 0);
+const worldOf = g => g.worlds?.surface ?? g.world ?? g.getCurrentWorld?.();
+const seasonOf = g => SEASONS[g.seasonIdx ?? g.season]?.id ?? g.season?.id ?? g.season ?? 'spring';
+const tileKey = b => Math.floor(b.x / TILE_SIZE) + ',' + Math.floor(b.y / TILE_SIZE);
+const limitOK = n => n === null || (Number.isInteger(n) && n >= 0 && n <= 50);
+const bounded = (n, max, fallback = 0) => Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : fallback;
+export const isRanchHost = g => !!g && g.isHost !== false && !g._isCoopIsolatedWorld && !g._inCoopIsolatedWorld &&
+  (!g.multiplayer?.connected || g.multiplayer.isHost === true);
+
+function cleanLimits(source) {
+  const result = {};
+  for (const id of Object.keys(BEAST_SPECIES)) {
+    const row = source?.[id];
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    for (const field of BUCKETS) {
+      if (limitOK(row[field])) (result[id] ??= {})[field] = row[field];
+    }
+  }
+  return result;
+}
+
+export function ensureRanchState(game) {
+  if (game.ranch?.version === 1 && caches.has(game.ranch)) return game.ranch;
+  const stats = { hunted: 0, slaughtered: 0, bred: 0, productsCollected: 0 };
+  const saved = game.ranch?.stats ?? game.stats?.ranchStats;
+  for (const key of Object.keys(stats)) {
+    if (Number.isSafeInteger(saved?.[key]) && saved[key] >= 0) stats[key] = saved[key];
+  }
+  const autoSlaughter = cleanLimits(game.ranch?.autoSlaughter ?? game.stats?.ranchAutoSlaughter);
+  game.ranch = { version: 1, autoSlaughter, pens: [], stats };
+  caches.set(game.ranch, { byTile: new Map(), byMarker: new Map(), jobs: [], ropeCd: 0, slaughterCd: 4 });
+  return game.ranch;
+}
+
+export function serializeRanchStats(game) {
+  const ranch = ensureRanchState(game);
+  return { ranchAutoSlaughter: cleanLimits(ranch.autoSlaughter), ranchStats: { ...ranch.stats } };
+}
+
+export function initBeastRanchFields(beast, opts = {}) {
+  const id = beast.speciesId ?? beast.species;
+  if (validSpecies(id)) beast.speciesId = id;
+  const sex = opts.sex ?? beast.sex;
+  beast.sex = sex === 'F' || sex === 'M' ? sex : (Math.random() < 0.5 ? 'F' : 'M');
+  const previousGrowth = beast.ageStage === 'juvenile' && beast.growthProgress < 1 ? beast.growthProgress : 0;
+  beast.ageStage = (opts.ageStage ?? beast.ageStage) === 'juvenile' ? 'juvenile' : 'adult';
+  const adult = beast.ageStage === 'adult';
+  beast.growthProgress = adult ? 1 : bounded(opts.growthProgress, 0.99, bounded(previousGrowth, 1));
+  beast.pregnantProgress = adult && beast.sex === 'F' ? bounded(opts.pregnantProgress ?? beast.pregnantProgress, 1) : 0;
+  beast.productProgress = adult ? bounded(opts.productProgress ?? beast.productProgress, 1) : 0;
+  beast.hunger = bounded(opts.hunger ?? beast.hunger, 100, 100);
+  beast.markedForHunt = !beast.tamed && (opts.markedForHunt ?? beast.markedForHunt) === true;
+  beast.revengeTimer = !beast.tamed ? bounded(opts.revengeTimer ?? beast.revengeTimer, 24) : 0;
+  beast.hostileRevenge = beast.revengeTimer > 0 && (opts.hostileRevenge ?? beast.hostileRevenge) === true;
+  if (!beast.hostileRevenge) beast.revengeTimer = 0;
+  beast.penMarkerKey = typeof (opts.penMarkerKey ?? beast.penMarkerKey) === 'string'
+    ? (opts.penMarkerKey ?? beast.penMarkerKey) : null;
+  return beast;
+}
+
+function allowed(marker) {
+  if (!Array.isArray(marker.allowedSpecies)) return [...PEN_ANIMAL_SPECIES];
+  return PEN_ANIMAL_SPECIES.filter(id => marker.allowedSpecies.includes(id));
+}
+
+function barrier(tile) {
+  const b = tile.building;
+  return tile.cliff || tile.isCliff || FORBIDDEN.has(tile.ground) ||
+    (complete(b) && (BUILDINGS[b.id]?.blocksAnimals || BUILDINGS[b.id]?.isFence ||
+      /(^|_)(wall|gate|door|gatehouse)$/.test(b.id)));
+}
+
+// moveEntity 在每个小步检查，野兽也不能跨栏。门人牵引由独立的带领任务处理。
+export function blocksAnimalAt(world, beast, tx, ty) {
+  const tile = getTile(world, tx, ty, false);
+  if (!tile) return true;
+  if (complete(tile.building) && BUILDINGS[tile.building.id]?.blocksAnimals) return true;
+  return !!(beast.tamed && beast.penMarkerKey && barrier(tile));
+}
+
+function floodPen(world, origin, season) {
+  const key = origin.x + ',' + origin.y;
+  const pen = {
+    key, markerKey: key, tx: origin.x, ty: origin.y, marker: origin.building,
+    enclosed: true, tiles: [], tileKeys: new Set(), boundary: [], grassTiles: 0,
+    troughs: [], troughTiles: [], occupants: [], allowedSpecies: allowed(origin.building),
+    nutritionSupply: 0, nutritionDemand: 0,
+  };
+  const seen = new Set([key]);
+  const queue = [origin];
+  for (let i = 0; i < queue.length; i++) {
+    const t = queue[i];
+    pen.tiles.push({ x: t.x, y: t.y, tx: t.x, ty: t.y });
+    pen.tileKeys.add(t.x + ',' + t.y);
+    if (GRASS.has(t.ground)) pen.grassTiles++;
+    if (complete(t.building) && !t.building.hostile && t.building.id === 'feed_trough') {
+      pen.troughs.push(t.building);
+      pen.troughTiles.push(t);
+    }
+    for (const [dx, dy] of DIRECTIONS) {
+      const x = t.x + dx, y = t.y + dy, k = x + ',' + y;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const next = getTile(world, x, y, false);
+      if (!next) {
+        pen.enclosed = false;
+      } else if (barrier(next) || (next.building?.id !== 'pen_marker' && isTileSolid(world, x, y))) {
+        pen.boundary.push({ x, y, tx: x, ty: y });
+      } else if (queue.length >= MAX_PEN_TILES) {
+        pen.enclosed = false;
+      } else {
+        queue.push(next);
+      }
+    }
+  }
+  pen.area = pen.tiles.length;
+  pen.grassSupply = pen.enclosed ? pen.grassTiles * (GRAZING[season] ?? GRAZING.spring) : 0;
+  return pen;
+}
+
+function storedFeed(trough) {
+  return bounded(trough.feedBuffer, BUILDINGS.feed_trough.feedCapacity);
+}
+
+function countOccupants(game, ranch, cache) {
+  for (const pen of ranch.pens) {
+    pen.occupants.length = 0;
+    pen.nutritionDemand = 0;
+    pen.nutritionSupply = pen.grassSupply;
+    if (pen.enclosed) for (const trough of pen.troughs) pen.nutritionSupply += storedFeed(trough);
+  }
+  const host = isRanchHost(game);
+  for (const b of game.beasts || []) {
+    if (!b?.tamed) continue;
+    const pen = living(b) && !isRidden(game, b) && !b._siegeDeployed && cache.byTile.get(tileKey(b));
+    if (host) b.penMarkerKey = pen?.key ?? null;
+    if (!pen) continue;
+    pen.occupants.push(b);
+    pen.nutritionDemand += BEAST_SPECIES[b.speciesId ?? b.species]?.nutritionNeed ?? 0;
+  }
+}
+
+export function computePenEnclosures(game, world = worldOf(game)) {
+  const ranch = ensureRanchState(game);
+  const cache = caches.get(ranch);
+  const season = seasonOf(game);
+  cache.byMarker.clear();
+  cache.byTile.clear();
+  cache.boundaryKeys = new Set();
+  ranch.pens = [];
+  for (const key of world?._buildingCoords ?? []) {
+    const comma = key.indexOf(',');
+    const tile = getTile(world, Number(key.slice(0, comma)), Number(key.slice(comma + 1)), false);
+    const marker = tile?.building;
+    if (marker?.id !== 'pen_marker' || !complete(marker) || marker.hostile) continue;
+    // 同一片草场的多块牌共用一次结算，避免重复投料和繁殖。
+    const shared = cache.byTile.get(key);
+    if (shared) {
+      cache.byMarker.set(key, shared);
+      continue;
+    }
+    const pen = floodPen(world, tile, season);
+    ranch.pens.push(pen);
+    cache.byMarker.set(key, pen);
+    for (const t of pen.boundary) cache.boundaryKeys.add(t.x + ',' + t.y);
+    if (pen.enclosed) for (const k of pen.tileKeys) cache.byTile.set(k, pen);
+  }
+  Object.assign(cache, { world, season, version: world?._buildingVersion, chunks: world?.chunks?.size,
+    indexSize: world?._buildingCoords?.size, terrain: world?._terrainVersion });
+  countOccupants(game, ranch, cache);
+  return ranch.pens;
+}
+
+// 天然边界被采掉时建筑版本不会改变。仅在挖通现有围栏的边界后重新扫描。
+export function onPenTerrainCleared(game, world, tile) {
+  const cache = caches.get(game.ranch);
+  if (cache?.world === world && cache?.boundaryKeys?.has(tile.x + ',' + tile.y)) cache.world = null;
+}
+
+function ensurePens(game, world, cache) {
+  if (cache.world !== world || cache.season !== seasonOf(game) || cache.version !== world?._buildingVersion ||
+      cache.chunks !== world?.chunks?.size || cache.indexSize !== world?._buildingCoords?.size ||
+      cache.terrain !== world?._terrainVersion) {
+    computePenEnclosures(game, world);
+  }
+}
+
+export function getPenInfoAt(game, tx, ty) {
+  const cache = caches.get(ensureRanchState(game));
+  ensurePens(game, worldOf(game), cache);
+  const key = tx + ',' + ty;
+  return cache.byMarker.get(key) ?? cache.byTile.get(key) ?? null;
+}
+
+export function togglePenSpecies(game, tx, ty, speciesId) {
+  if (!isRanchHost(game)) return fail('host_only');
+  if (!PEN_ANIMAL_SPECIES.includes(speciesId)) return fail('invalid_species');
+  const pen = getPenInfoAt(game, tx, ty);
+  if (!pen) return fail('no_pen');
+  const enabled = !pen.allowedSpecies.includes(speciesId);
+  pen.allowedSpecies = enabled ? [...pen.allowedSpecies, speciesId] : pen.allowedSpecies.filter(id => id !== speciesId);
+  pen.marker.allowedSpecies = [...pen.allowedSpecies];
+  caches.get(game.ranch).ropeCd = 0;
+  markTileDirty(worldOf(game), pen.tx, pen.ty);
+  return { ok: true, allowed: enabled, allowedSpecies: pen.allowedSpecies };
+}
+
+export function setAutoSlaughterLimit(game, speciesId, field, value) {
+  if (!isRanchHost(game)) return fail('host_only');
+  if (!validSpecies(speciesId)) return fail('invalid_species');
+  if (!BUCKETS.includes(field) || !limitOK(value)) return fail('invalid_limit');
+  const row = ensureRanchState(game).autoSlaughter[speciesId] ??= {};
+  row[field] = value;
+  return { ok: true, value };
+}
+
+function findBeast(game, ref) {
+  if (ref == null) return null;
+  return game.beasts?.find(b => b && (b === ref || b.id === ref));
+}
+
+function isRidden(game, b) {
+  return b.ridden || (b.id != null && game.player?.mountId === b.id);
+}
+
+export function toggleMarkForHunt(game, beastOrId) {
+  if (!isRanchHost(game)) return fail('host_only');
+  const b = findBeast(game, beastOrId);
+  if (!living(b) || b.tamed) return fail('not_wild');
+  b.markedForHunt = !b.markedForHunt;
+  return { ok: true, marked: b.markedForHunt };
+}
+
+function removeBeast(game, b) {
+  b.hp = 0;
+  b.dead = true;
+  b.markedForHunt = b.hostileRevenge = false;
+  b.revengeTarget = null;
+  b.revengeTimer = 0;
+  const index = game.beasts.indexOf(b);
+  if (index >= 0) game.beasts.splice(index, 1);
+  if (b.id != null && game.player?.mountId === b.id) game.player.mountId = null;
+  const pen = caches.get(game.ranch)?.byMarker.get(b.penMarkerKey);
+  if (pen) {
+    const i = pen.occupants.indexOf(b);
+    if (i >= 0) {
+      pen.occupants.splice(i, 1);
+      pen.nutritionDemand = Math.max(0, pen.nutritionDemand - BEAST_SPECIES[b.speciesId ?? b.species].nutritionNeed);
+    }
+  }
+  b.penMarkerKey = null;
+}
+
+function collectYield(game, b, drops) {
+  const loot = [];
+  for (const [id, qty] of drops || []) {
+    const n = b.ageStage === 'juvenile' ? Math.floor(qty * 0.5) : qty;
+    if (n <= 0) continue;
+    const credited = typeof game.addItem === 'function'
+      ? game.addItem(id, n, { ranchLoot: true }) !== false
+      : recordProduction(game, { itemId: id, quantity: n, source: 'legacy' }).ok;
+    if (credited) loot.push([id, n]);
+  }
+  return loot;
+}
+
+function enrage(game, beast, attacker) {
+  beast.hostileRevenge = true;
+  beast.revengeTimer = 24;
+  beast.revengeTarget = attacker ?? game.player;
+  beast.fleeTimer = beast.eatTimer = 0;
+  beast.panicked = false;
+  game.spawnFloat?.(beast.x, beast.y - 30, '反扑!', '#dc143c');
+}
+
+export function damageWildBeast(game, beast, rawDmg, attacker, opts = {}) {
+  if (beast?.tamed) return fail('tamed_protected');
+  if (!isRanchHost(game)) return fail('host_only');
+  const id = beast?.speciesId ?? beast?.species;
+  if (!living(beast) || !validSpecies(id) || !game.beasts?.includes(beast)) return fail('not_wild');
+  if (!Number.isFinite(rawDmg) || rawDmg <= 0 || !Number.isFinite(beast.hp)) return fail('invalid_damage');
+  const sp = BEAST_SPECIES[id];
+  const damage = Math.min(beast.hp, rawDmg);
+  beast.hp -= damage;
+  beast.hitFlash = 0.16;
+  game.spawnFloat?.(beast.x, beast.y - 14, '-' + Math.ceil(damage), '#ff8787');
+  if (beast.hp <= 0) {
+    removeBeast(game, beast);
+    if (opts.predation) return { ok: true, killed: true, loot: [] };
+    ensureRanchState(game).stats.hunted++;
+    const loot = collectYield(game, beast, sp.huntLoot);
+    return { ok: true, killed: true, loot };
+  }
+  if (!beast.knockedOut && !beast.hostileRevenge) {
+    const revenge = !opts.predation && (opts.forceRevenge ?? (Math.random() < sp.revengeChance));
+    if (revenge) {
+      enrage(game, beast, attacker);
+      let alerted = 0;
+      for (const other of game.beasts) {
+        if (other === beast || !living(other) || other.tamed || other.knockedOut || other.hostileRevenge ||
+            (other.speciesId ?? other.species) !== id || Math.hypot(other.x - beast.x, other.y - beast.y) > 180) continue;
+        enrage(game, other, attacker);
+        if (++alerted === 2) break;
+      }
+    } else {
+      beast.eatTimer = 0;
+      beast.fleeTimer = 6;
+      beast._fleeFromX = attacker?.x ?? game.player?.x;
+      beast._fleeFromY = attacker?.y ?? game.player?.y;
+    }
+  }
+  return { ok: true, killed: false, revenge: !!beast.hostileRevenge };
+}
+
+export function slaughterBeast(game, beastOrId, { auto = false } = {}) {
+  if (!isRanchHost(game)) return fail('host_only');
+  const b = findBeast(game, beastOrId);
+  if (!living(b) || b.tamed !== true || b._siegeDeployed) return fail('not_tamed');
+  const id = b.speciesId ?? b.species;
+  if (!validSpecies(id)) return fail('invalid_species');
+  const sp = BEAST_SPECIES[id];
+  removeBeast(game, b);
+  ensureRanchState(game).stats.slaughtered++;
+  const loot = collectYield(game, b, sp.slaughterYield ?? sp.huntLoot);
+  game.spawnFloat?.(b.x, b.y - 18, auto ? '按限额入库' : '屠宰入库', '#c4ae8c');
+  return { ok: true, loot };
+}
+
+function enforceLimits(game, ranch) {
+  for (const [id, limits] of Object.entries(ranch.autoSlaughter)) {
+    if (!validSpecies(id)) continue;
+    const groups = { adultM: [], adultF: [], juvenile: [] };
+    for (const b of game.beasts || []) {
+      if (!living(b) || !b.tamed || b._siegeDeployed || b.speciesId !== id) continue;
+      groups[b.ageStage === 'juvenile' ? 'juvenile' : b.sex === 'M' ? 'adultM' : 'adultF'].push(b);
+    }
+    const priority = b => (isRidden(game, b) ? 2 : 0) + (b.pregnantProgress > 0 ? 1 : 0);
+    for (const bucket of BUCKETS) {
+      const limit = limits?.[bucket], group = groups[bucket];
+      if (limit == null || !limitOK(limit) || group.length <= limit) continue;
+      group.sort((a, b) => priority(a) - priority(b));
+      for (let i = 0; i < group.length - limit; i++) slaughterBeast(game, group[i], { auto: true });
+    }
+  }
+}
+
+function feedPen(game, world, pen, dt) {
+  if (!pen.enclosed || !pen.occupants.length) return;
+  const deficit = Math.max(0, pen.nutritionDemand - pen.grassSupply);
+  let consumption = deficit * dt / DAY_SECONDS;
+  for (const tile of pen.troughTiles) {
+    const trough = tile.building;
+    let buffer = storedFeed(trough);
+    if (pen.nutritionSupply < pen.nutritionDemand && buffer + 8 <= BUILDINGS.feed_trough.feedCapacity) {
+      const item = game.inv?.hay_bundle >= 1 ? 'hay_bundle' : game.inv?.rice > 12 ? 'rice' : null;
+      if (item && consumeLedgerStock(game, item, 1).ok) {
+        buffer += 8;
+        pen.nutritionSupply += 8;
+      }
+    }
+    const spent = Math.min(consumption, buffer);
+    consumption -= spent;
+    buffer -= spent;
+    pen.nutritionSupply -= spent;
+    if (buffer !== trough.feedBuffer) {
+      trough.feedBuffer = buffer;
+      markTileDirty(world, tile);
+    }
+  }
+  const hungerChange = consumption > 0 ? -consumption * DAY_SECONDS / pen.nutritionDemand : 2 * dt;
+  for (const b of pen.occupants) {
+    b.hunger = bounded(b.hunger + hungerChange, 100);
+  }
+}
+
+// 旧田园系统也会在跨日帧派发物产。预先结算其中的兽舍，活体一律由下方的生长时钟结算。
+function beginProductDay(game, world, dt) {
+  const stats = game.stats ??= {};
+  const day = (game.day ?? 1) + ((game.timeOfDay ?? 0) + dt * 24 / DAY_SECONDS >= 24 ? 1 : 0);
+  if (stats.ranchProductDay >= day && Number.isInteger(stats.ranchProductsToday) &&
+      stats.ranchProductsToday >= 0 && stats.ranchProductsToday <= DAILY_LIMIT) return;
+  let count = 0;
+  if (stats.lastPastureDay === day) {
+    // 旧档当天已发过物产，无法反推份数，下一日再开放额度。
+    count = DAILY_LIMIT;
+  } else if (world?._buildingCoords?.size) {
+    const view = { stats, day, world, beasts: [], inv: game.inv ??= {}, farmEconomy: ensureEconomyState(game) };
+    count = updatePastureAnimalProducts(view, dt);
+    if (count) game.syncBackpack?.();
+  }
+  stats.lastPastureDay = stats.ranchProductDay = day;
+  stats.ranchProductsToday = count;
+}
+
+function collectProduct(game, ranch, b, sp, dt) {
+  if (!sp.productId || b.hunger <= 0) return;
+  b.productProgress = Math.min(1, b.productProgress + dt / 95);
+  if (b.productProgress < 1 - 1e-9 || game.stats.ranchProductsToday >= DAILY_LIMIT) return;
+  // 畜产品不冒充种植收成，不生成可重复交付的合约凭据。
+  if (!recordProduction(game, { itemId: sp.productId, quantity: 1, source: 'legacy' }).ok) return;
+  b.productProgress = 0;
+  game.stats.ranchProductsToday++;
+  ranch.stats.productsCollected++;
+  (game.stats.pastoralDiscovered ??= {})[sp.productId] = true;
+  game.spawnFloat?.(b.x, b.y - 18, '收获 +1', '#abe6a6');
+}
+
+function breed(game, ranch, pen, dt) {
+  if (!pen.enclosed || pen.occupants.length >= PEN_CAP) return;
+  const males = new Set();
+  for (const b of pen.occupants) {
+    if (b.sex === 'M' && b.ageStage === 'adult' && b.hunger > 0) males.add(b.speciesId);
+  }
+  for (const b of pen.occupants) {
+    if (b.sex !== 'F' || b.ageStage !== 'adult' || b.hunger <= 0 || !males.has(b.speciesId) ||
+        !pen.allowedSpecies.includes(b.speciesId)) continue;
+    b.pregnantProgress = Math.min(1, b.pregnantProgress + dt / 150);
+    if (b.pregnantProgress < 1 - 1e-9) continue;
+    // 浏览器 v5 读取至多 80 只，满额时保留待产进度。
+    if (game.beasts.length >= 80) return;
+    const child = createBeast(b.speciesId, b.x, b.y, true);
+    initBeastRanchFields(child, { ageStage: 'juvenile', growthProgress: 0, penMarkerKey: pen.key });
+    b.pregnantProgress = 0;
+    game.beasts.push(child);
+    pen.occupants.push(child);
+    pen.nutritionDemand += BEAST_SPECIES[child.speciesId].nutritionNeed;
+    ranch.stats.bred++;
+    game.spawnFloat?.(b.x, b.y - 28, '幼崽降生', '#f5db94');
+    if (pen.occupants.length >= PEN_CAP) break;
+  }
+}
+
+export function isRoping(unit) {
+  return ropes.has(unit);
+}
+
+export function availableForAnimalWork(d, job) {
+  if (!living(d) || d.drafted || d.activeOrder || d.moveTarget || d.holdPosition || d._haulCarrying ||
+      d.activeZoneTask || d.mentalState?.active || d._siegeDeployed || (d.layer && d.layer !== 'surface') ||
+      (d._aiTask && d._aiTask.kind !== 'idle') || (d.maxHp && d.hp < d.maxHp * 0.65)) return false;
+  const priorities = d.workPriorities ?? d.jobs;
+  return priorities ? priorities[job] > 0 || priorities.haul > 0 : d.job === job || d.job === 'haul';
+}
+
+function assignRopes(game, ranch, cache) {
+  if (!ranch.pens.some(p => p.enclosed && p.occupants.length < PEN_CAP)) return;
+  for (const d of game.disciples ?? []) {
+    if (!availableForAnimalWork(d, 'farm') || isRoping(d) || d.state?.startsWith('狩猎')) continue;
+    let best = null, distance = TILE_SIZE * 26;
+    for (const b of game.beasts || []) {
+      if (!living(b) || !b.tamed || b._siegeDeployed || isRidden(game, b) || isRoping(b) ||
+          !BEAST_SPECIES[b.speciesId]?.penAnimal || cache.byMarker.get(b.penMarkerKey)?.allowedSpecies.includes(b.speciesId)) continue;
+      const dist = Math.hypot(b.x - d.x, b.y - d.y);
+      if (dist >= distance) continue;
+      for (const pen of ranch.pens) {
+        if (!pen.enclosed || !pen.allowedSpecies.includes(b.speciesId) ||
+            pen.occupants.length + cache.jobs.filter(j => j.key === pen.key).length >= PEN_CAP) continue;
+        const dest = pen.tiles.find(t => !isTileSolid(cache.world, t.x, t.y));
+        if (!dest) continue;
+        best = { d, b, key: pen.key, x: (dest.x + 0.5) * TILE_SIZE, y: (dest.y + 0.5) * TILE_SIZE, ttl: 36 };
+        distance = dist;
+        break;
+      }
+    }
+    if (!best) continue;
+    cache.jobs.push(best);
+    ropes.set(d, best);
+    ropes.set(best.b, best);
+  }
+}
+
+function stepRopes(game, world, ranch, cache, dt) {
+  const surface = !game.activeLayer || game.activeLayer === 'surface';
+  cache.ropeCd -= dt;
+  if (surface && cache.ropeCd <= 0) {
+    cache.ropeCd = 3;
+    assignRopes(game, ranch, cache);
+  }
+  for (let i = cache.jobs.length - 1; i >= 0; i--) {
+    const job = cache.jobs[i], { d, b, key, x, y } = job;
+    const pen = cache.byMarker.get(key);
+    job.ttl -= dt;
+    if (surface && job.ttl > 0 && availableForAnimalWork(d, 'farm') && living(b) && b.tamed &&
+        !isRidden(game, b) && pen?.enclosed && pen.allowedSpecies.includes(b.speciesId) &&
+        pen.tileKeys.has(tileKey(job)) && pen.occupants.length < PEN_CAP && !d.state?.startsWith('激战')) {
+      if (!job.leading && Math.hypot(b.x - d.x, b.y - d.y) <= 30) job.leading = true;
+      d.state = job.leading ? '牵引入栏' : '前往牵引';
+      stepToDuty(game, world, d, job.leading ? x : b.x, job.leading ? y : b.y, Math.min(96, (d.speed || 80) * dt));
+      if (!job.leading) continue;
+      // 只有随门人带领的牲畜可以随其越过牧栏，途中不再独立寻路。
+      b.x = d.x;
+      b.y = d.y;
+      if (cache.byTile.get(tileKey(b)) !== pen) continue;
+      b.homeX = b.x;
+      b.homeY = b.y;
+      b.penMarkerKey = key;
+      game.spawnFloat?.(b.x, b.y - 18, '归栏', '#a3d9af');
+    }
+    ropes.delete(d);
+    ropes.delete(b);
+    cache.jobs.splice(i, 1);
+  }
+}
+
+export function updateRanching(game, dt) {
+  if (!isRanchHost(game) || !Number.isFinite(dt) || dt <= 0) return;
+  const ranch = ensureRanchState(game), cache = caches.get(ranch);
+  const world = worldOf(game);
+  ensurePens(game, world, cache);
+  for (const b of game.beasts || []) {
+    if (b && (!b.sex || !b.ageStage || !Number.isFinite(b.hunger))) initBeastRanchFields(b);
+  }
+  if (cache.jobs.length || ranch.pens.length) stepRopes(game, world, ranch, cache, dt);
+  countOccupants(game, ranch, cache);
+  for (const pen of ranch.pens) feedPen(game, world, pen, dt);
+  beginProductDay(game, world, dt);
+  for (const b of game.beasts || []) {
+    if (!living(b) || b._siegeDeployed) continue;
+    const sp = BEAST_SPECIES[b.speciesId];
+    if (!sp) continue;
+    if (b.tamed && sp.penAnimal && !b.penMarkerKey) {
+      const t = world && getTile(world, Math.floor(b.x / TILE_SIZE), Math.floor(b.y / TILE_SIZE), false);
+      const grazing = cache.season !== 'winter' && GRASS.has(t?.ground);
+      b.hunger = bounded(b.hunger + (grazing ? 2 : -1) * dt, 100);
+    }
+    if (b.ageStage === 'juvenile') {
+      b.growthProgress = Math.min(1, b.growthProgress + dt / 120);
+      if (b.growthProgress >= 1 - 1e-9) {
+        b.ageStage = 'adult';
+        b.growthProgress = 1;
+        game.spawnFloat?.(b.x, b.y - 18, '长成', '#e6d39c');
+      }
+      continue;
+    }
+    if (b.tamed) collectProduct(game, ranch, b, sp, dt);
+  }
+  for (const pen of ranch.pens) breed(game, ranch, pen, dt);
+  cache.slaughterCd -= dt;
+  if (cache.slaughterCd <= 1e-9) {
+    cache.slaughterCd = 4;
+    enforceLimits(game, ranch);
+  }
+}
