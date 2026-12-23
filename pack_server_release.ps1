@@ -5,7 +5,7 @@
     1. 仅打包公网部署所需的运行文件（server.py, index.html, feedback.html, css/**, js/**, assets/**, deploy/**），
        自动剔除本地 saves/、feedback/、desktop/、临时脚本与旧压缩包，并使用标准正斜杠路径确保 Linux unzip 零报错。
     2. 打包后自动读取 ZIP 校验清单，严格断言：
-       - 全部已打包文件（含 2 份核心样式表 + 51 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
+       - 全部已打包文件（含 2 份核心样式表 + 52 个核心 JS 模块 + 本地离线 PixiJS v8 vendor）逐一解压计算 SHA-256 哈希与工作区源文件 100% 字节级一致；
        - index.html 已包含目标资源版本标记（自动从 index.html 解析或默认 ?v=350，且无过期版本残留）；
        - js/game.js 声明 schemaVersion: 5；
        - 无非法反斜杠路径、无泄露敏感目录。
@@ -37,10 +37,10 @@ if ([string]::IsNullOrWhiteSpace($ExpectedAssetVersion)) {
         if ($verMatch.Success) {
             $ExpectedAssetVersion = $verMatch.Groups[1].Value
         } else {
-            $ExpectedAssetVersion = "360"
+            $ExpectedAssetVersion = "361"
         }
     } else {
-        $ExpectedAssetVersion = "360"
+        $ExpectedAssetVersion = "361"
     }
 }
 
@@ -243,7 +243,7 @@ try {
 }
 
 # ============================================================================
-# 打包后自动解压逐文件 SHA-256 验真（字节 + 哈希 + 2 CSS + 51 核心 JS + PixiJS vendor + ?v + schemaVersion）
+# 打包后自动解压逐文件 SHA-256 验真（字节 + 哈希 + 2 CSS + 52 核心 JS + PixiJS vendor + ?v + schemaVersion）
 # ============================================================================
 $Errors = New-Object System.Collections.Generic.List[string]
 $shaVerifiedCount = 0
@@ -294,7 +294,7 @@ try {
         $shaVerifiedCount++
     }
 
-    # 2. 严格校验全部 2 份核心样式表、51 个核心 JS 模块及本地离线 PixiJS v8 运行时存在且通过 SHA-256 校验
+    # 2. 严格校验全部 2 份核心样式表、52 个核心 JS 模块及本地离线 PixiJS v8 运行时存在且通过 SHA-256 校验
     foreach ($cssFile in $ExpectedCssFiles) {
         $relKey = "css/$cssFile"
         $diskPath = Join-Path (Join-Path $RootDir "css") $cssFile

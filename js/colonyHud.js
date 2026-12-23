@@ -184,6 +184,14 @@ export class ColonyHudController {
     this.bar = widget('chColonistBar', 'ch-colonist-bar', '常驻门人');
     this.bar.style.justifyContent = 'safe center';
     this.tree = widget('chResourceTree', 'ch-resource-tree ch-panel collapsed', '宗门物资');
+    // 任务、状态、折跃微条随章节换行；仅在左上区域尺寸改变时避让。
+    const left = document.getElementById('topLeftHud');
+    if (left && typeof ResizeObserver === 'function') {
+      this.leftObserver = new ResizeObserver(() => {
+        if (left.offsetHeight) this.tree.style.top = Math.ceil(left.getBoundingClientRect().bottom + 5) + 'px';
+      });
+      this.leftObserver.observe(left);
+    }
     this.inspector = widget('chInspectorCard', 'ch-inspector-card ch-panel', '检视');
     this.inspector.style.height = '200px';
     this.drawer = widget('chArchitectDrawer', 'ch-architect-drawer ch-panel', '营造与划区');
@@ -202,6 +210,7 @@ export class ColonyHudController {
 
   destroy() {
     if (!this.root) return;
+    this.leftObserver?.disconnect();
     window.removeEventListener('keydown', this.onKey, true);
     for (const el of this.widgets) el.remove();
     if (this.ownsRoot && !this.root.childElementCount) this.root.remove();
@@ -1082,6 +1091,7 @@ export class ColonyHudController {
         else this.game.ui?.openModal?.(key);
       });
       btn.dataset.action = key;
+      if (shortcut) btn.title = name + ' [' + shortcut + ']';
       this.icon(btn, key, 13);
       element(btn, '', name, 'span');
       if (shortcut) element(btn, '', '[' + shortcut + ']', 'kbd');

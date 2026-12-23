@@ -1562,3 +1562,25 @@ body:has(#bloodMoonAlert:not(.hidden)) #chResourceTree {
   border: 1px solid var(--ch-red);
   color: #f6a8a5;
 }
+
+
+/* 1024 屏八项同时解锁时保留文字与图标，键位移至悬停说明。 */
+@media (max-width: 1199px) {
+  #chFunctionBar .ch-fn-btn { gap: 3px; padding-inline: 5px; }
+  #chFunctionBar kbd { display: none; }
+  #chFunctionBar { max-width: calc(100vw - 500px); }
+}
+@media (max-width: 960px) {
+  #chFunctionBar { max-width: calc(100vw - 20px); bottom: 72px; }
+}
+#chResonancePill { right: 104px !important; }
+body:has(#chArchitectDrawer:not(.hidden)) #interactionPrompt,
+body:has(#chArchitectDrawer:not(.hidden)) #contextHintBar { display: none; }
+body:has(#chInspectorCard:not(.hidden)) #interactionPrompt {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 66px;
+  animation: none;
+  max-width: 34vw;
+}

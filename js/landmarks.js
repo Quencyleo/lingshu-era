@@ -2294,7 +2294,7 @@ function ensureUltimateState(game) {
   if (w && _boundWorlds && !_boundWorlds.has(w)) {
     _boundWorlds.add(w);
     game.ultimateVictory = !!st.victory;
-    game.eternalFreeEra = !!st.eternal;
+    game.eternalFreeEra = !!st.eternal || (game.ultimateVictory && st.stage >= ULTIMATE_STAGES.length);
   }
   if (game.ultimateVictory && !st.victory) st.victory = true;
   if (game.eternalFreeEra && !st.eternal) st.eternal = true;
@@ -2505,15 +2505,14 @@ const FAIRY_SPEAKER = { portraitKey: 'taixu_fairy', name: '太虚仙子·云渺'
 function _announceStage(game, stage, nextStage) {
   const rw = rewardText(stage.reward);
   playSfx(game, 'gong');
-  game.toast?.(`${stage.icon} 终极大道 · 第${stage.idx}重【${stage.name}】达成！${rw}`, 'good');
-  game.addLog?.(`${stage.icon} 「${ULTIMATE_TITLE}」第${stage.idx}重天【${stage.name}】圆满：${stage.lore}（${rw}）`, 'gold');
-  const nextHint = nextStage ? `<br><br>下一重天：<b>${nextStage.icon}【${nextStage.name}】</b>——${nextStage.desc}。` : '';
-  openDialogue(game, {
+  game.addLog?.(`「${ULTIMATE_TITLE}」第${stage.idx}重天【${stage.name}】圆满：${stage.lore}（${rw}）`, 'gold');
+  const nextHint = nextStage ? `<br><br>下一重天：<b>【${nextStage.name}】</b>——${nextStage.desc}。` : '';
+  game.ui?.showMilestone?.(`大道${stage.idx}重 · ${stage.name}`, () => openDialogue(game, {
     ...FAIRY_SPEAKER,
     title: `终极大道 · 第${stage.idx}重天`,
-    text: `${stage.icon}【${stage.name}】<br>${stage.lore}<br><br>天道馈赠：${rw}${nextHint}`,
+    text: `【${stage.name}】<br>${stage.lore}<br><br>天道馈赠：${rw}${nextHint}`,
     choices: [{ label: '继续前行', style: 'primary', onClick: () => closeDialogue() }],
-  });
+  }));
 }
 
 function _crownVictory(game) {
@@ -2525,19 +2524,14 @@ function _crownVictory(game) {
   const name = game.player?.name || '掌门';
   const sect = game.sectName || '本宗';
   const rw = rewardText(ULTIMATE_STAGES[5].reward);
-  game.toast?.('👑 加冕：多元宇宙之主！「永恒自由纪元」已开启！', 'good');
-  game.addLog?.(`👑 万界同贺：${sect}掌门 ${name} 征服外部位面，加冕【多元宇宙之主】！（${rw}）`, 'gold');
+  // 加冕立即生效，关闭或错过卷轴均不影响结局与存档。
+  game.eternalFreeEra = true;
+  game.ultimateQuest.eternal = true;
+  game.addLog?.(`万界同贺：${sect}掌门 ${name} 征服外部位面，加冕【多元宇宙之主】！（${rw}）`, 'gold');
   const p = game.player;
   if (p && Number.isFinite(p.x)) {
     try { for (const c of ['#facc15', '#c084fc', '#38f9d7', '#f9a8d4']) game.spawnParticles?.(p.x, p.y, c, 18); } catch (_) {}
   }
-  const unlockEternal = () => {
-    game.eternalFreeEra = true;
-    if (game.ultimateQuest) game.ultimateQuest.eternal = true;
-    game.toast?.('🌌「永恒自由纪元」开启：再无终章，诸界任君纵横！', 'good');
-    game.addLog?.('🌌 永恒自由纪元元年：天地无疆，岁月无尽，大道由你书写。', 'gold');
-    try { game.ui?.updateHud?.(); } catch (_) {}
-  };
   const recap = () => {
     const s = game.stats || {};
     const ms = game.cosmos?.maxScale || 0;
@@ -2545,24 +2539,24 @@ function _crownVictory(game) {
       ...FAIRY_SPEAKER,
       title: '回望来路',
       text: `第 ${game.year || 1} 年 · 第 ${game.day || 1} 日<br>门人 ${(game.disciples || []).length} 位 · 斩敌 ${s.kills || 0} · 收获灵植 ${s.cropsHarvested || 0} · 探访奇观 ${s.landmarksDiscovered || 0} 处<br>疆域：第 ${Math.max(0, ms - 5)} 重多元宇宙<br><br>从一簇残火到万界王座，每一步，我都看着。`,
-      choices: [{ label: '🌌 开启永恒自由纪元', style: 'gold', onClick: () => { unlockEternal(); closeDialogue(); } }],
+      choices: [{ label: '再赴山河', style: 'gold', onClick: closeDialogue }],
     });
   };
-  openDialogue(game, {
+  game.ui?.showMilestone?.('加冕 · 万界归心', () => openDialogue(game, {
     ...FAIRY_SPEAKER,
-    title: '👑 加冕：多元宇宙之主！',
+    title: '加冕：多元宇宙之主！',
     sealText: '加冕',
     text: `从荒原上的一簇残火，到万重宇宙的星辰王座——${name}，你做到了。<br>九州、星海、大千、多元……诸界的灯火，今夜皆为你而明。<br>自此再无疆界，再无终章。天地任你纵横，岁月任你书写。<br><br>天道加冕之礼：${rw}`,
     choices: [
-      { label: '🌌 开启「永恒自由纪元」', style: 'gold', auto: true, onClick: () => { unlockEternal(); closeDialogue(); } },
-      { label: '📜 回望来路', style: 'secondary', onClick: chain(recap) },
+      { label: '畅游永恒自由纪元', style: 'gold', onClick: closeDialogue },
+      { label: '回望来路', style: 'secondary', onClick: chain(recap) },
     ],
-  });
+  }));
 }
 
 /**
  * 评估终极主线进度（建议每 0.5~1 秒或每次 HUD 刷新调用；内部自带 0.5s 节流，可传 {force:true}）。
- * 按顺序推进六重天；完成第 6 重时设置 game.ultimateVictory = true、鸣钟并弹出加冕对话。
+ * 按顺序推进六重天；完成第 6 重时设置 game.ultimateVictory = true、鸣钟并投递加冕卷轴。
  * 首次在已有存档上调用时会静默补记已满足的阶段（避免重复发奖）。
  * @returns {object} getUltimateQuestStatus(game) 快照 + { newlyCompleted: string[] }
  */
@@ -2608,9 +2602,7 @@ export function evaluateUltimateQuest(game, opts = {}) {
   if (!inGuidedCh1 && !inCh1Grace && st.emberDeferredNotice) {
     st.emberDeferredNotice = false;
     const next = ULTIMATE_STAGES[st.stage];
-    const nextHint = next ? `，下一重【${next.icon} ${next.name}】已悄然开启` : '';
-    game.toast?.(`🔥 终极大道第 1 重【残火初醒】已圆满${nextHint}！`, 'good');
-    game.addLog?.(`🔥 「${ULTIMATE_TITLE}」第 1 重天【残火初醒】随启蒙首章自然显化${nextHint}。`, 'gold');
+    _announceStage(game, ULTIMATE_STAGES[0], next);
   }
 
   // 仅在"旧存档首次接入"时静默补记（新开局第 1 日不补记，保证首阶段正常发奖）
@@ -2633,7 +2625,7 @@ export function evaluateUltimateQuest(game, opts = {}) {
     if (stage.id === 'ember' && (inGuidedCh1 || inCh1Grace)) {
       st.emberDeferredNotice = true;
       const rw = rewardText(stage.reward);
-      game.addLog?.(`🔥 「${ULTIMATE_TITLE}」第 1 重【残火初醒】悄然点亮（${rw}），待首章完成后自然衔接。`, 'gold');
+      game.addLog?.(`「${ULTIMATE_TITLE}」第 1 重【残火初醒】悄然点亮（${rw}），待首章完成后自然衔接。`, 'gold');
       break;
     }
     const next = ULTIMATE_STAGES[st.stage];
@@ -2643,6 +2635,7 @@ export function evaluateUltimateQuest(game, opts = {}) {
   if (catchUp && st.stage >= ULTIMATE_STAGES.length && !game.ultimateVictory) {
     game.ultimateVictory = true; // 旧档已满足全部条件：静默加冕
     st.victory = true;
+    game.eternalFreeEra = st.eternal = true;
   }
   const snap = getUltimateQuestStatus(game);
   st._cachedStatus = snap;

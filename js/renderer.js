@@ -6,7 +6,7 @@ import * as FormationMod from './formation.js';
 import * as BlueprintsMod from './blueprints.js';
 import * as WorldMod from './world.js';
 import * as RealmPowersMod from './realmPowers.js';
-import { getToolSweepOffsets, getToolTier, UPGRADEABLE_TOOLS } from './sandboxFusion.js';
+import { getToolSweepOffsets, getToolTier, resolveHarvestTarget, TOOL_REACH, UPGRADEABLE_TOOLS } from './sandboxFusion.js';
 import { GpuWorldRenderer } from './gpuRenderer.js';
 import {
   renderLogisticsOverlay,
@@ -3116,11 +3116,13 @@ export class PixelRenderer {
             ctx.fillRect(hx + 13 + DIR_DX[d] * 10, hy + 13 + DIR_DY[d] * 10, 6, 6);
           }
         } else {
-          // v3.6.0 持有淬炼至玄铁(1×3)/紫金(3×3)的灵锄/矿镐/伐木斧时，实时在地图上高亮全部范围作用地块！
-          const activeSlot = typeof game.getActiveSlot === 'function' ? game.getActiveSlot() : null;
-          if (activeSlot?.type === 'tool' && UPGRADEABLE_TOOLS.includes(activeSlot.id) && getToolTier(game, activeSlot.id) > 1 && game.player) {
-            const offsets = getToolSweepOffsets(game, activeSlot.id, game.player.x, game.player.y, tx, ty);
-            const distOk = Math.hypot(hx + 16 - game.player.x, hy + 16 - game.player.y) <= 124;
+          const activeSlot = game.getActiveSlot?.();
+          if (activeSlot?.type === 'tool' && UPGRADEABLE_TOOLS.includes(activeSlot.id) && game.player && game.controlMode === 'rpg' && !game.activeZoneTool) {
+            const hoe = activeSlot.id === 'tool_hoe';
+            const aim = hoe ? null : resolveHarvestTarget(world, game.player, activeSlot.id, tx, ty, game.mouse);
+            const ax = aim?.x ?? tx, ay = aim?.y ?? ty;
+            const offsets = getToolSweepOffsets(game, activeSlot.id, game.player.x, game.player.y, ax, ay);
+            const distOk = hoe ? Math.hypot(hx + 16 - game.player.x, hy + 16 - game.player.y) <= TOOL_REACH : !!aim;
             const strokeCol = distOk
               ? (activeSlot.id === 'tool_hoe' ? 'rgba(74, 222, 128, 0.85)' : activeSlot.id === 'tool_axe' ? 'rgba(251, 191, 36, 0.85)' : 'rgba(56, 189, 248, 0.85)')
               : 'rgba(248, 113, 113, 0.45)';
@@ -3130,8 +3132,10 @@ export class PixelRenderer {
             ctx.save();
             ctx.lineWidth = 1.5;
             for (const [ox, oy] of offsets) {
-              const cx = (tx + ox) * TILE_SIZE;
-              const cy = (ty + oy) * TILE_SIZE;
+              const cx = (ax + ox) * TILE_SIZE;
+              const cy = (ay + oy) * TILE_SIZE;
+              if (offsets.length === 1 && !aim) continue;
+              if (!hoe && (ox || oy) && Math.hypot(cx + 16 - game.player.x, cy + 16 - game.player.y) > TOOL_REACH) continue;
               ctx.fillStyle = fillCol;
               ctx.fillRect(cx + 1, cy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
               ctx.strokeStyle = strokeCol;
@@ -5269,7 +5273,7 @@ export class PixelRenderer {
     // 工具挥动动画（挖矿/砍树/耕地/播种/浇水/收割）优先替代常规持剑，避免双手重影
     const isToolAction = !isDowned && act && (act.kind === 'mine' || act.kind === 'chop' || act.kind === 'hoe' || act.kind === 'plant' || act.kind === 'water' || act.kind === 'harvest');
     if (isToolAction) {
-      this._drawActionToolSwing(ctx, drawPx, drawPy + offsetY + 20, act, actProg);
+      this._drawActionToolSwing(ctx, drawPx, drawPy + offsetY + 20, act, actProg, game);
     } else if (!isDowned && (weaponDef.type === 'melee' || weaponDef.type === 'ranged')) {
       this._drawHeldWeapon(ctx, p, weaponDef, offsetY + leanY, elapsed, leanX, game);
     }
@@ -5320,7 +5324,7 @@ export class PixelRenderer {
   }
 
   // ===== 挖矿 / 砍树 / 耕地 / 农事动作挥击弧线特效 =====
-  _drawActionToolSwing(ctx, hx, hy, act, prog) {
+  _drawActionToolSwing(ctx, hx, hy, act, prog, game) {
     const ang = act.angle || 0;
     const facingLeft = Math.cos(ang) < 0;
     const ease = 1 - Math.pow(1 - Math.max(0, Math.min(1, prog)), 2.2);
@@ -5329,7 +5333,9 @@ export class PixelRenderer {
     ctx.translate(Math.floor(hx), Math.floor(hy));
 
     if (act.kind === 'mine' || act.kind === 'chop' || act.kind === 'hoe') {
-      const spr = act.kind === 'hoe' ? this.sprites.items.tool_hoe : this.sprites.items.tool_pick;
+      const id = act.kind === 'hoe' ? 'tool_hoe' : act.kind === 'chop' ? 'tool_axe' : 'tool_pick';
+      const tier = getToolTier(game, id);
+      const spr = this.sprites.items[id + '_t' + tier] || this.sprites.items[id];
       // 干脆利落的下劈挥弧：-1.10 rad -> +0.95 rad
       const sweep = -1.10 + ease * 2.05;
       const swingAng = facingLeft ? (ang - sweep) : (ang + sweep);
@@ -5338,14 +5344,21 @@ export class PixelRenderer {
       if (prog > 0.14 && prog < 0.75) {
         const trailAlpha = Math.sin(((prog - 0.14) / 0.61) * Math.PI) * 0.72;
         ctx.save();
-        ctx.strokeStyle = act.kind === 'hoe' ? '#fde047' : '#e0f2fe';
+        ctx.strokeStyle = tier === 3 ? '#ba88ff' : tier === 2 ? '#a9dcff' : act.kind === 'hoe' ? '#fde047' : '#e0f2fe';
         ctx.lineWidth = 3;
         ctx.globalAlpha = trailAlpha;
         ctx.beginPath();
         const a0 = facingLeft ? swingAng : swingAng - 0.85;
         const a1 = facingLeft ? swingAng + 0.85 : swingAng;
-        ctx.arc(0, 0, 17, a0, a1);
+        ctx.arc(0, 0, 15 + tier * 2, a0, a1);
         ctx.stroke();
+        if (tier === 3 && !game.a11y?.lowFx) {
+          ctx.strokeStyle = '#f8d781';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(0, 0, 25, a0, a1);
+          ctx.stroke();
+        }
         ctx.restore();
       }
 

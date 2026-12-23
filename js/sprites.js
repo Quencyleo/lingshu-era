@@ -5171,6 +5171,34 @@ export class PixelSpriteBank {
       px(ctx, 8, 2, 4, 1, '#ffffff');
       px(ctx, 12, 4, 2, 4, '#94a3b8');
     });
+    // 升阶图标仅为贴图键，不引入背包物品或额外存档 ID。
+    for (const [tier, body, edge, gem] of [[2, '#456584', '#bde7fa', '#eaf9ff'], [3, '#8052b4', '#fad278', '#fdf0cc']]) {
+      for (const id of ['tool_pick', 'tool_axe', 'tool_hoe']) {
+        this.items[id + '_t' + tier] = mk('#101421', (ctx) => {
+          pxLine(ctx, 2, 13, 11, 4, body, 2);
+          pxLine(ctx, 3, 12, 10, 5, edge, 1);
+          if (id === 'tool_axe') {
+            px(ctx, 7, 2, 6, 5, body);
+            px(ctx, 10, 5, 4, 5, body);
+            px(ctx, 12, 3, 2, 2, edge);
+            px(ctx, 13, 5, 2, 4, edge);
+            px(ctx, 11, 9, 3, 2, edge);
+          } else {
+            px(ctx, 6, 2, 7, 3, body);
+            px(ctx, 7, 2, 5, 1, edge);
+            px(ctx, 11, 4, 2, 5, body);
+            px(ctx, 12, 5, 1, 4, edge);
+            if (id === 'tool_pick') {
+              px(ctx, 3, 3, 4, 2, edge);
+              px(ctx, 2, 5, 2, 1, gem);
+              px(ctx, 11, 9, 2, 3, edge);
+            }
+          }
+          px(ctx, 9, 4, 2, 2, gem);
+          px(ctx, 3, 12, 2, 2, body);
+        });
+      }
+    }
     this.items.tool_fish = mk('#0c1522', (ctx) => {
       pxLine(ctx, 2, 13, 11, 3, '#b45309', 2);
       pxLine(ctx, 12, 4, 12, 11, '#bae6fd', 1);

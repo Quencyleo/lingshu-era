@@ -162,6 +162,8 @@ export const ITEMS = {
 };
 
 // 权威可采掘矿脉注册表（将允许自动钻机采掘的真实矿脉/山体矿脉/晶脉类型严格映射到 ITEMS 已注册物品 ID）
+export const FELLABLE_TREE_TYPES = new Set(['bamboo', 'pine', 'tree', 'oak', 'spirit_tree']);
+
 export const MINEABLE_VEIN_OUTPUTS = Object.freeze({
   iron_ore:       'iron_ore',
   copper_ore:     'copper_ore',
@@ -1540,7 +1542,7 @@ export const TUTORIAL_CHAPTERS = [
     title: '第一章 · 初入灵域：开垦灵田',
     shortTitle: '开垦灵田',
     goalText: '在发光湿润灵田种下 3 块灵稻或灵植',
-    hint: '已自动手持【灵稻种子】，直接点击东南侧发光湿润灵田即可播种 3 块灵稻！',
+    hint: '按 [5] 选灵稻种子，点东南灵田播种三格；按 [4] 持锄润田。',
     target: 3,
     unlocks: ['market', 'craft'],
     unlockNames: ['青云灵市 [V]', '装备炼丹 [I]'],
@@ -1552,7 +1554,7 @@ export const TUTORIAL_CHAPTERS = [
     title: '第二章 · 星火商道：初试买卖与炼丹',
     shortTitle: '商道炼丹',
     goalText: '在青云灵市完成交易/悬赏，或合成 1 件道具',
-    hint: '收获灵稻后打开【青云灵市 V】出售或交付悬赏订单，或在【装备炼丹 I】合成 1 件道具！',
+    hint: '按 [I] 用灵木与青石炼制草木灰肥，或按 [V] 交易。灵稻缺水时持锄再浇。',
     target: 1,
     unlocks: ['build', 'tool_fish'],
     unlockNames: ['营造天工 [B]', '灵泉垂钓（灵钓竿）'],
@@ -1576,7 +1578,7 @@ export const TUTORIAL_CHAPTERS = [
     title: '第四章 · 驭兽破境：驯服灵兽或渡劫突破',
     shortTitle: '驭兽突破',
     goalText: '驯服 1 只山海灵兽，或完成 1 次渡劫突破',
-    hint: '靠近野外灵兽按 F 喂食或使用快捷栏【镇魂麻醉镖】驯服（按 R 骑乘），或攒足修为点击右下角「渡劫突破」！',
+    hint: '按 [B] 建大殿，近殿按 [F] 登座修炼，修为满后点右下角「渡劫突破」；也可喂食驯服灵兽。',
     target: 1,
     unlocks: ['tech', 'cavern', 'tool_belt'],
     unlockNames: ['演化三大树 [K]', '地脉矿洞地宫', '符能传送带'],
@@ -1588,7 +1590,7 @@ export const TUTORIAL_CHAPTERS = [
     title: '第五章 · 天工兴邦：大殿统筹与自动产线',
     shortTitle: '天工产线',
     goalText: '建宗门大殿/钻机与传送带，实现首件成品入库',
-    hint: '建造【太初宗门大殿】登座让门人自动施工蓝图，在西侧矿脉放【自动灵脉钻机】接【符能传送带】与【吸灵储物枢纽】，成功自动入库至少 1 件工业成品！（缺料可在营造栏领防卡关教学器材）',
+    hint: '建大殿，按 [K] 研习玄铁锻造术、天工蒸汽符学。西侧矿脉建钻机，顺箭头接传送带与储物枢纽，建风雷符车供电。',
     target: 4,
     unlocks: ['worldmap', 'oracle', 'sandbox'],
     unlockNames: ['诸天星图 [M]', '天道智脑 [G]', '完全自由沙盒模式'],

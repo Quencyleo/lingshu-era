@@ -31,6 +31,7 @@ import {
   canExecuteFactionSpecialAction, executeFactionSpecialAction
 } from './factions.js';
 import * as Factions from './factions.js';
+import { cavernFoldTarget } from './world.js';
 import { getUltimateQuestStatus } from './landmarks.js';
 import { renderAchievementsPanel } from './achievements.js';
 import * as World from './world.js';
@@ -282,6 +283,7 @@ export class UIManager {
     document.getElementById('btnSkipTutorial')?.addEventListener('click', () => g.skipTutorial());
     document.getElementById('btnRecallHome')?.addEventListener('click', () => g.recallToSectHome());
     document.getElementById('btnSwitchLayer')?.addEventListener('click', () => g.toggleCavernLayer());
+    document.getElementById('btnFoldCavern')?.addEventListener('click', () => g.toggleCavernLayer(true));
     document.getElementById('btnExitCavern')?.addEventListener('click', () => g.toggleCavernLayer());
     document.getElementById('btnRetreatSiege')?.addEventListener('click', () => g.exitSiege(false));
     document.getElementById('btnAskOracleQuick')?.addEventListener('click', () => this.openModal('oracle'));
@@ -516,7 +518,43 @@ export class UIManager {
     }
   }
 
-  // v3.2.2 右侧静默信函条（最多 3 条哑光胶囊，零闪烁零暂停，玩家想看再点）
+  // 会话内的演出队列与三封持久化事件信函分离，晋阶不挤掉待处理的选择事件。
+  clearMilestones() {
+    this._scrolls = [];
+    const el = document.getElementById('milestoneScroll');
+    if (el) { el.classList.add('hidden'); el.onclick = null; }
+  }
+
+  showMilestone(title, read) {
+    this._scrolls ??= [];
+    this._scrolls.push({ title, read });
+    this._renderMilestone();
+  }
+
+  _renderMilestone() {
+    const el = document.getElementById('milestoneScroll');
+    const queue = this._scrolls;
+    if (!el || !queue?.length) return;
+    const now = this.game.elapsed || 0;
+    if (queue[0].until <= now) queue.shift();
+    if (!queue.length) { this.clearMilestones(); return; }
+    const item = queue[0];
+    if (item.until && item.count === queue.length) return;
+    item.until ??= now + 9;
+    item.count = queue.length;
+    el.querySelector('b').textContent = item.title;
+    el.querySelector('small').textContent = item.count > 1 ? '余' + (item.count - 1) + '卷' : '详阅';
+    el.classList.remove('hidden');
+    el.onclick = () => {
+      if (this.game.npcDialogueOpen || this.game.activeEvent || queue[0] !== item) return;
+      queue.shift();
+      el.blur();
+      if (queue.length) this._renderMilestone();
+      else this.clearMilestones();
+      item.read();
+    };
+  }
+
   renderPendingLetters() {
     const g = this.game;
     const stack = document.getElementById('pendingLetterStack');
@@ -1125,6 +1163,17 @@ export class UIManager {
       }
     }
 
+    this._renderMilestone();
+    if (g.activeLayer === 'cavern') {
+      const aim = cavernFoldTarget(g);
+      const coords = document.getElementById('cavernCoords');
+      const fold = document.getElementById('btnFoldCavern');
+      const target = aim?.landing || aim;
+      const label = aim ? `地宫 ${aim.x},${aim.y} → 地表 ${target.tx},${target.ty}` +
+        (aim.unknown ? ' 附近' : !aim.landing ? ' 受阻' : (target.tx !== aim.tx || target.ty !== aim.ty) ? ' 避障' : '') : '地脉未定，请循原路返回';
+      if (coords && coords.textContent !== label) coords.textContent = label;
+      if (fold) fold.disabled = !aim?.unknown && !aim?.landing;
+    }
     document.getElementById('cavernRibbon')?.classList.toggle('hidden', g.activeLayer !== 'cavern');
 
     const bmEl = document.getElementById('bloodMoonAlert');
@@ -1199,8 +1248,14 @@ export class UIManager {
     if (g.hasWonderTaiji) tags.push(`<span class="effect-tag buff">${this._uiIco('formation', 11)} 太极聚灵</span>`);
 
     // Boss血条避让 + 四季仙侠佳节条 + 来访行商车队条
-    const hasBoss = g.getCurrentEnemies().some(e => e && e.isBoss && e.hp > 0);
-    document.getElementById('toastContainer')?.classList.toggle('boss-active', hasBoss);
+    let bosses = 0;
+    for (const e of g.getCurrentEnemies()) {
+      if (e?.isBoss && e.hp > 0 && ++bosses === 2) break;
+    }
+    const hasBoss = bosses > 0;
+    const toasts = document.getElementById('toastContainer');
+    toasts?.classList.toggle('boss-active', hasBoss);
+    toasts?.classList.toggle('boss-pair', bosses > 1);
 
     const activeFest = (typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(g) : null) || g.festivalActive;
     const showFestBanner = !!(activeFest && g.activeLayer === 'surface' && !hasBoss && !this.currentModal && !g.activeEvent && !g.npcDialogueOpen && !g.spaceBattle?.active && !this.hotkeyOverlayOpen);
@@ -1336,6 +1391,7 @@ export class UIManager {
       !this.currentModal &&
       !g.npcDialogueOpen &&
       !this.colonyHud?.state?.architectOpen &&
+      !this.colonyHud?.state?.selectedEntity &&
       (g.controlMode === 'colony' || g.activeZoneTool || g.buildSelection)
     );
     if (!shouldShow) {
@@ -1448,8 +1504,8 @@ export class UIManager {
       if (chIdx === 0 && prog.cur < 3) {
         const seedK = typeof g.getHotbarKeyLabelFor === 'function'
           ? g.getHotbarKeyLabelFor(s => s.type === 'item' && s.id === 'seed_rice')
-          : '[4]';
-        hintText = `东侧砸开补给箱爆神枪 · 或按 ${seedK} 播 3 格灵稻`;
+          : '[5]';
+        hintText = `按 ${seedK} 点东南灵田三格播种，再持灵锄浇水。东侧另有补给箱。`;
       }
 
       const reliefChk = typeof Strategy.canClaimTutorialReliefKit === 'function'
@@ -3532,73 +3588,12 @@ export class UIManager {
           g.toast('材料不足，请查看红色缺料项', 'warn');
           return;
         }
-        const scaledCost = {};
-        for (const [k, v] of Object.entries(r.in || {})) scaledCost[k] = v * qty;
-        for (const [k, v] of Object.entries(scaledCost)) {
-          if ((g.inv[k] || 0) < v) { g.toast('材料不足', 'warn'); return; }
+        const result = SandboxFusion.craftRecipe(g, r.id, qty);
+        if (!result.ok) {
+          g.toast(result.reason === 'host_only' ? '请由掌门主持炼制' : '未能成炉，材料已保留', 'warn');
+          return;
         }
-        const isArtisanOut = Object.keys(r.out || {}).some(k => ITEMS[k]?.artisan || ITEMS[k]?.cat === 'food' || ITEMS[k]?.cat === 'pill');
-        if (isArtisanOut && typeof FarmEconomy?.recordProduction === 'function') {
-          const gradeRank = { normal: 0, silver: 1, gold: 2 };
-          const rankGrade = ['normal', 'silver', 'gold'];
-          let minCropRank = 2;
-          let sawCropInput = false;
-          let anyMarketInput = false;
-          for (const [k, v] of Object.entries(scaledCost)) {
-            if (ITEMS[k]?.cat === 'currency') {
-              g.inv[k] = (g.inv[k] || 0) - v;
-              continue;
-            }
-            const isCropIn = ITEMS[k]?.cat === 'crop' || Object.hasOwn(CROPS, k);
-            let spent = isCropIn ? FarmEconomy.consumeLedgerStock(g, k, v, { source: 'farm' }) : null;
-            if (!spent?.ok) spent = FarmEconomy.consumeLedgerStock(g, k, v);
-            if (spent?.ok) {
-              const batches = Array.isArray(spent.batches) ? spent.batches : [];
-              for (const lot of batches) {
-                if (lot.source === 'market') anyMarketInput = true;
-                if (isCropIn) {
-                  sawCropInput = true;
-                  const rk = gradeRank[lot.quality] ?? 0;
-                  if (rk < minCropRank) minCropRank = rk;
-                }
-              }
-            } else {
-              g.inv[k] = Math.max(0, (g.inv[k] || 0) - v);
-            }
-          }
-          const outQuality = sawCropInput ? (rankGrade[minCropRank] || 'normal') : 'normal';
-          const outSource = anyMarketInput ? 'market' : 'crafted';
-          for (const [k, v] of Object.entries(r.out || {})) {
-            const amount = v * qty;
-            const prod = FarmEconomy.recordProduction(g, {
-              itemId: k,
-              quantity: amount,
-              quality: outQuality,
-              source: outSource,
-            });
-            if (!prod?.ok) g.addItem(k, amount);
-          }
-          g.syncInventorySlots?.();
-        } else {
-          if (!g.consumeCost(scaledCost)) { g.toast('材料不足', 'warn'); return; }
-          for (const [k, v] of Object.entries(r.out || {})) g.addItem(k, v * qty);
-        }
-        const fusionMods = SandboxFusion.getFusionStatModifiers(g);
-        const critDouble = fusionMods.craftCritChance > 0 && Math.random() < fusionMods.craftCritChance;
-        const craftMult = critDouble ? 2 : 1;
-        if (critDouble) {
-          for (const [k, v] of Object.entries(r.out || {})) {
-            const extraAmt = v * qty;
-            if (isArtisanOut && typeof FarmEconomy?.recordProduction === 'function') {
-              const extraProd = FarmEconomy.recordProduction(g, { itemId: k, quantity: extraAmt, quality: 'silver', source: 'crafted' });
-              if (!extraProd?.ok) g.addItem(k, extraAmt);
-            } else {
-              g.addItem(k, extraAmt);
-            }
-          }
-        }
-        const protoRes = SandboxFusion.recordPrototypeDiscovery(g, 'recipe', r.id, r.name);
-        g.stats.craftsDone = (g.stats.craftsDone || 0) + qty;
+        const { critDouble, outMult: craftMult, protoRes } = result;
         g.audio.play('harvest');
         const outTxt = Object.entries(r.out).map(([k, v]) => `${ITEMS[k]?.name || k}×${v * qty * craftMult}`).join(' ');
         g.toast(`炼制完成 (×${qty})${critDouble ? '【百工双成暴击！】' : ''}：${outTxt}${protoRes?.discovered ? ' · 首次顿悟 +10科研/+12道心' : ''}`, 'good');
@@ -5478,7 +5473,7 @@ export class UIManager {
 
     const canvasWrap = document.createElement('div');
     canvasWrap.className = 'globe-canvas-wrap';
-    canvasWrap.style.cssText = 'width:100%;height:460px;min-height:420px;';
+    canvasWrap.style.cssText = 'width:100%;height:100%;min-height:0;';
 
     const mapCanvas = document.createElement('canvas');
     mapCanvas.id = 'worldMapCanvas';
@@ -5519,6 +5514,8 @@ export class UIManager {
 
     const side = document.createElement('div');
     side.className = 'worldmap-sidebar';
+    side.tabIndex = 0;
+    side.setAttribute('aria-label', '势力详情与外交');
     layout.appendChild(side);
     bodyEl.appendChild(layout);
 
@@ -5661,7 +5658,9 @@ export class UIManager {
     const syncGlobeViewMode = () => {
       const useGlobe = (g.cosmos.viewingScale === 0 && this._worldMapViewMode === 'globe');
       if (useGlobe) {
-        canvasWrap.style.cssText = 'width:100%;height:460px;min-height:420px;';
+        canvasWrap.style.cssText = 'width:100%;height:100%;min-height:0;';
+        mapCanvas.width = 620;
+        mapCanvas.height = 460;
         mapCanvas.style.cssText = 'width:100%;height:100%;max-width:none;aspect-ratio:auto;border:none;';
         if (!this._planetGlobe) {
           const globe = new PlanetGlobeView({ width: 620, height: 460 });
@@ -5697,8 +5696,8 @@ export class UIManager {
         globeControls.classList.remove('hidden');
       } else {
         this._destroyPlanetGlobe();
-        canvasWrap.style.cssText = 'width:100%;height:auto;min-height:0;background:transparent;border:none;';
-        mapCanvas.style.cssText = '';
+        canvasWrap.style.cssText = 'width:100%;height:100%;min-height:0;display:grid;place-items:center;background:transparent;border:none;';
+        mapCanvas.style.cssText = 'width:auto;height:100%;max-width:100%;';
         mapCanvas.width = 620;
         mapCanvas.height = 560;
         globeInfoCard.classList.add('hidden');
@@ -10826,6 +10825,7 @@ export class UIManager {
       const snapshot = [...this._alchemyPotSlots];
       const res = SandboxFusion.brewAlchemyPot(g, snapshot);
       if (res?.ok) {
+        evaluateTutorial(g);
         this._lastAlchemyPotSlots = snapshot;
         // 成丹后清空鼎位，保证上方原料数与下方保鲜库存 100% 同步零偏差；可点「重装上炉」一键续炼
         this._alchemyPotSlots = [null, null, null, null];
@@ -10874,7 +10874,7 @@ export class UIManager {
     freshCard.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <b style="color:#4ade80;font-size:13px;">灵粮保鲜与堆肥还田</b>
-        <span style="font-size:11px;color:${coldOn ? '#38f9d7' : '#fbbf24'};">${coldOn ? '已建保鲜仓储/丹坊（衰减速 -60%）' : '建议建造仙酿桶/烘干架/总库减缓衰减'}</span>
+        <span style="font-size:11px;color:${coldOn ? '#38f9d7' : '#fbbf24'};">${coldOn ? '已建保鲜仓储/丹坊（衰减速 -60%）' : '建仙酿木桶、灵植烘干架或宗门巨仓可保鲜'}</span>
       </div>
     `;
     const fGrid = document.createElement('div');

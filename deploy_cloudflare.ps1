@@ -20,7 +20,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "js") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "js\vendor") | Out-Null
 New-Item -ItemType Directory -Force -Path $FuncDir | Out-Null
 
-# Copy exact runtime assets (index.html + style.css + colony_hud.css + all 51 core JS + js/vendor/pixi.min.mjs + favicon.ico)
+# Copy exact runtime assets (index.html + style.css + colony_hud.css + all 52 core JS + js/vendor/pixi.min.mjs + favicon.ico)
 Copy-Item (Join-Path $Root "index.html") (Join-Path $PublicDir "index.html") -Force
 Copy-Item (Join-Path $Root "css\style.css") (Join-Path $PublicDir "css\style.css") -Force
 Copy-Item (Join-Path $Root "css\colony_hud.css") (Join-Path $PublicDir "css\colony_hud.css") -Force
@@ -91,7 +91,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '3.6.0', coreJsCount: 52, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '3.6.1', coreJsCount: 52, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });

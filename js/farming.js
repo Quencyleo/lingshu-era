@@ -298,7 +298,9 @@ function advance(p, ctx) {
   const irrigated = open || (!protectedRow && p.spiritInfused);
   const before = protectedRow && Number.isFinite(p.lastMoisture) ? p.lastMoisture : p.moisture;
   const rain = p.overheadMountain ? 0 : (ctx.rain ?? ctx.weather?.rain ?? 0);
-  const rate = irrigated ? 0.25 * (stagNearby(p, ctx.stags) ? 1.5 : 1) : -0.08;
+  // 稻田蓄水：手浇至 78% 可维持 12 秒；显式排水和灵芝干燥仍走原速。
+  const loss = c?.id === 'rice' && !protectedRow ? 0.015 : 0.08;
+  const rate = irrigated ? 0.25 * (stagNearby(p, ctx.stags) ? 1.5 : 1) : -loss;
   // Quantization avoids a floating point wobble at exactly 45%, 50% or 60%.
   const after = Math.round(clamp(before + STEP * (rate + 0.16 * rain)) * 1e9) / 1e9;
   p.lastMoisture = p.moisture = after;

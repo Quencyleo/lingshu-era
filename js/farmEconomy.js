@@ -185,6 +185,57 @@ export function consumeLedgerStock(game, itemId, quantity, filter = {}) {
   return used ? commit(game, state, ledger, used, 0) : fail('insufficient_stock');
 }
 
+// 多料同炉：保留受影响库存格与批次表的撤销记录。所有增减仍经原账本，
+// 中途不回调 UI；任一材料/产物失败（含溢出）均不交付半炉。
+export function exchangeStock(game, inputs, outputs = {}, { quality = null } = {}) {
+  if (!host(game)) return fail('host_only');
+  if (!object(inputs) || !object(outputs)) return fail('invalid_recipe');
+  const spent = Object.entries(inputs), gains = Object.entries(outputs);
+  if (!spent.length || [...spent, ...gains].some(([k, n]) => !Object.hasOwn(ITEMS, k) || !positive(n))) return fail('invalid_recipe');
+  if (spent.some(([k, n]) => !count(game.inv?.[k]) || game.inv[k] < n)) return fail('insufficient_stock');
+  const state = ensureEconomyState(game);
+  const before = new Map([...spent, ...gains].map(([k]) => [k, game.inv[k]]));
+  const next = state.nextBatch;
+  const ledger = state.ledger.map(lot => ({ ...lot }));
+  const tx = { inv: game.inv, farmEconomy: state, day: game.day };
+  let committed = false;
+  let source = 'crafted', grade = null;
+  try {
+    for (const [k, n] of spent) {
+      if (ITEMS[k].cat === 'currency') { game.inv[k] -= n; continue; }
+      const own = crop(k) && consumeLedgerStock(tx, k, n, { source: 'farm' });
+      const result = own?.ok ? own : consumeLedgerStock(tx, k, n);
+      if (!result.ok) return result;
+      for (const lot of result.batches) {
+        if (lot.source === 'market') source = 'market';
+        if (crop(k) && (!grade || PREMIUM[lot.quality] < PREMIUM[grade])) grade = lot.quality;
+      }
+    }
+    for (const [k, n] of gains) {
+      if (ITEMS[k].cat === 'currency') {
+        const total = (game.inv[k] ?? 0) + n;
+        if (!positive(total)) return fail('inventory_overflow');
+        game.inv[k] = total;
+      } else {
+        const result = recordProduction(tx, { itemId: k, quantity: n, quality: quality ?? grade ?? 'normal', source });
+        if (!result.ok) return result;
+      }
+    }
+    committed = true;
+  } finally {
+    if (!committed) {
+      state.nextBatch = next;
+      state.ledger = ledger;
+      for (const [k, n] of before) {
+        if (n === undefined) delete game.inv[k];
+        else game.inv[k] = n;
+      }
+    }
+  }
+  refresh(game);
+  return { ok: true, source };
+}
+
 function price(game, key, buying) {
   const mult = game.marketMults?.[key];
   const base = ITEMS[key].price * (Number.isFinite(mult) ? Math.min(1.5, Math.max(0.7, mult)) : 1);

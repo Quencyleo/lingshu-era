@@ -740,10 +740,10 @@ class LingShuGame {
       const tierTag = isUpgradable ? ` · [${SandboxFusion.TOOL_TIER_DEFS[tier]?.shapeLabel || '1×1'}]` : '';
       const runeTag = rune ? ` · 〔${rune.name}〕` : '';
       return {
-        iconKey: slot.id,
+        iconKey: tier > 1 ? slot.id + '_t' + tier : slot.id,
         icon: meta.icon,
         name: displayName,
-        shortName: isUpgradable && (tier > 1 || rune) ? displayName : meta.shortName,
+        shortName: tier > 1 ? SandboxFusion.TOOL_TIER_DEFS[tier].prefix.slice(0, 2) + meta.shortName.slice(-1) : meta.shortName,
         count: null,
         desc: `${meta.desc}${tierTag}${runeTag}`,
         kind: slot.id === 'tool_hoe' ? 'hoe' : slot.id === 'tool_fish' ? 'fish' : slot.id === 'tool_axe' ? 'axe' : 'pick',
@@ -755,7 +755,7 @@ class LingShuGame {
         iconKey: slot.id,
         icon: b?.icon || '➡️',
         name: b?.name || '传送带',
-        shortName: b?.name || '传送带',
+        shortName: slot.id === 'belt' ? '传送带' : b?.name || '传送带',
         count: null,
         desc: b?.desc || '手持后左键直接在地图铺设，按 T 旋转方向。',
         kind: 'build',
@@ -1215,6 +1215,7 @@ class LingShuGame {
     this._advanceSaveSession('autosave');
     try { Portraits.closeDialogue?.(this); } catch (_) {}
     try { Portraits.invalidateDialogueSession?.(this); } catch (_) {}
+    this.ui?.clearMilestones?.();
     this._clearLoopRecoveryState?.();
     this.npcDialogueOpen = false;
     this.ui?.closeModal?.();
@@ -1634,7 +1635,7 @@ class LingShuGame {
       this.riftPortalPos = { tx: ptx, ty: pty, x: ptx * TILE_SIZE + 16, y: pty * TILE_SIZE + 16 };
     }
     this._initBackpack(guided);
-    // v3.1.0 开局即战：默认手持灵剑，左键立即挥砍/砸东侧补给箱；按 [4] 切灵稻种一键播种！
+    // v3.1.0 开局即战：默认手持灵剑，左键立即挥砍/砸东侧补给箱；按 [5] 切灵稻种一键播种！
     if (guided) {
       const wepIdx = this.backpackSlots.findIndex((s, i) => i < 10 && s?.type === 'weapon');
       if (wepIdx >= 0) this.activeHotbar = wepIdx;
@@ -2332,10 +2333,30 @@ class LingShuGame {
     this.toast(`🚩 军令：${labels[order]}`);
   }
 
+  _leaveThrone() {
+    const p = this.player;
+    if (!p?.seatedAtPalace) return;
+    p.seatedAtPalace = false;
+    const world = this.worlds.surface;
+    const x = Math.floor(p.x / TILE_SIZE), y = Math.floor(p.y / TILE_SIZE);
+    if (!World.isTileBlockedNoGen(world, x, y)) return;
+    // 宝座在实体大殿内部；起身时优先落在南侧台阶，不能将玩家锁在建筑碰撞格。
+    for (let r = 1; r <= 3; r++) {
+      for (let dy = r; dy >= -r; dy--) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || World.isTileBlockedNoGen(world, x + dx, y + dy)) continue;
+          p.x = (x + dx + 0.5) * TILE_SIZE;
+          p.y = (y + dy + 0.5) * TILE_SIZE;
+          return;
+        }
+      }
+    }
+  }
+
   togglePalaceThrone(tile, tx, ty) {
     if (!this.running || !this.player || this.activeLayer !== 'surface') return;
     if (this.player.seatedAtPalace) {
-      this.player.seatedAtPalace = false;
+      this._leaveThrone();
       this.controlMode = 'rpg';
       this.audio.play('click');
       this.toast('⚔️ 掌门起身下座，亲身踏入灵域！');
@@ -2382,7 +2403,7 @@ class LingShuGame {
     }
     this.controlMode = this.controlMode === 'rpg' ? 'colony' : 'rpg';
     if (this.controlMode === 'rpg' && this.player) {
-      this.player.seatedAtPalace = false;
+      this._leaveThrone();
     }
     this.audio.play('click');
     if (this.activeLayer === 'siege') {
@@ -2666,11 +2687,16 @@ class LingShuGame {
     return next;
   }
 
-  toggleCavernLayer() {
+  toggleCavernLayer(fold = false) {
     if (!this.running || !this.worlds?.cavern || !this.worlds?.surface) return;
     if (this.activeLayer === 'surface' && !this.requireUnlocked('cavern', '地脉幽邃矿洞')) return;
     if (this.activeLayer === 'siege') {
       this.toast('攻城战中无法进入矿洞！', 'warn');
+      return;
+    }
+    const landing = fold === true && World.cavernFoldTarget(this, true)?.landing;
+    if (fold === true && !landing) {
+      this.toast('地脉受阻，请移步再试，或沿原路回返。', 'warn');
       return;
     }
     this._cancelTransientActions();
@@ -2687,18 +2713,22 @@ class LingShuGame {
       this.player.y = cw.spawnY * TILE_SIZE + 16;
       this.camera.x = this.player.x;
       this.camera.y = this.player.y;
-      this.toast('⛏️ 已潜入【地脉幽邃矿洞】！这里遍布稀有灵矿与地脉傀儡，注意随身火光！', 'good');
+      this.toast('地宫一格，地表四格。可循原路，亦可借地脉折跃。', 'good');
     } else {
       this.activeLayer = 'surface';
       this._lastSimLayer = 'surface';
-      if (this.surfacePos) {
+      if (landing) {
+        this.player.x = landing.tx * TILE_SIZE + TILE_SIZE / 2;
+        this.player.y = landing.ty * TILE_SIZE + TILE_SIZE / 2;
+      } else if (this.surfacePos) {
         this.player.x = this.surfacePos.x;
         this.player.y = this.surfacePos.y;
       }
       this.camera.x = this.player.x;
       this.camera.y = this.player.y;
-      this.toast('☀️ 已返回表世界地表！', 'good');
+      this.toast(landing ? `地脉折跃 · 地表（${landing.tx}，${landing.ty}）` : '已循原路返回地表。', 'good');
     }
+    this.ui?.updateHud?.();
     this.audio.play('click');
   }
 
@@ -3019,8 +3049,17 @@ class LingShuGame {
       return true;
     }
 
-    this.inv[id] -= 1;
-    if (Math.floor(this.inv[id] || 0) <= 0) this.syncBackpack();
+    // 服食当刻同步核销农货批次，防止同类补货后沿用旧凭证。
+    if (def.hunger) {
+      const used = FarmEconomy.consumeLedgerStock(this, id, 1);
+      if (!used.ok) {
+        this.toast(used.reason === 'host_only' ? '请由掌门分发灵粮' : '灵粮不足，本次未服用', 'warn');
+        return false;
+      }
+    } else {
+      this.inv[id] -= 1;
+      if (Math.floor(this.inv[id] || 0) <= 0) this.syncBackpack();
+    }
     if (id === 'sky_lantern') {
       if (typeof Strategy.useSkyLantern === 'function') {
         Strategy.useSkyLantern(this);
@@ -3545,23 +3584,26 @@ class LingShuGame {
         } else if (this.controlMode === 'colony') {
           this.boxSelect = { x1: this.mouse.worldX, y1: this.mouse.worldY, x2: this.mouse.worldX, y2: this.mouse.worldY };
         } else {
-          const sel = this.colonyHud?.selectAtWorld(this.mouse.worldX, this.mouse.worldY);
+          const slot = this.getActiveSlot();
+          // 敌人与丹灶、作物或门人重叠时优先出剑；交战中不可误开工坊。
+          const combatStrike = slot?.type === 'weapon' && Entities.prefersWeaponStrike(this, this.mouse.worldX, this.mouse.worldY);
+          const sel = combatStrike ? null : this.colonyHud?.selectAtWorld(this.mouse.worldX, this.mouse.worldY);
           if (sel?.kind === 'disciple' || sel?.kind === 'siegeUnit') return;
           if (sel?.kind === 'building' && !sel.ref.hostile) {
             // 检视机器不能误切配方。保留手工敲蓝图、开闸和开宝箱等直接交互。
-            const slot = this.getActiveSlot();
             if ((sel.ref.blueprint && (slot?.type === 'tool' || !slot)) ||
-                ['spirit_sluice', 'tomb_chest'].includes(sel.ref.id)) this._useActiveHotbar();
+                ['spirit_sluice', 'tomb_chest', 'shipping_bin', 'alchemy_stove', 'alchemy_hall'].includes(sel.ref.id)) this._useActiveHotbar();
             return;
           }
-          if (sel?.kind === 'crop' && this.getActiveSlot()?.type === 'weapon') return;
+          if (sel?.kind === 'crop' && slot?.type === 'weapon') return;
           this.mouse.down = true;
           if (this._canChargeSwordWave()) {
             this._leftChargeArmed = true;
             this.player.chargeTime = 0;
             this.player.chargeRatio = 0;
           }
-          this._useActiveHotbar();
+          if (combatStrike) this._attackWithCoopSync(this.mouse.worldX, this.mouse.worldY);
+          else this._useActiveHotbar();
         }
       }
     });
@@ -4101,78 +4143,46 @@ class LingShuGame {
       return;
     }
 
-    // 1d) 青铜矿镐 (tool_pick) -> 只能开采山岩/矿脉/敲蓝图石构；敲树/竹仅弹轻提示，绝不扣树血！
-    if (slot?.type === 'tool' && slot.id === 'tool_pick') {
-      if (!tile || distTile > 118) {
-        this._toastToolHint('距离太远，请走近矿石或山岩后再开采');
-        return;
-      }
-      if (resClass.isWood) {
-        this.audio?.play?.('click');
-        this.triggerPlayerAction('mine', tileCx, tileCy);
-        this._toastToolHint('青铜矿镐无法伐木，请切【青铜伐木斧】砍树');
-        return;
-      }
-      if (resClass.isRock) {
-        const offsets = SandboxFusion.getToolSweepOffsets(this, 'tool_pick', this.player.x, this.player.y, tx, ty);
-        let hitAny = false;
-        for (const [ox, oy] of offsets) {
-          const st = (ox === 0 && oy === 0) ? tile : this._getTile(world, tx + ox, ty + oy, false);
-          if (!st) continue;
-          if ((ox === 0 && oy === 0) || this._classifyResourceTile(st).isRock) {
-            this._mineTileAndSync(world, st, 34);
-            hitAny = true;
-          }
-        }
-        if (hitAny && offsets.length > 1) {
-          this.effects.push({ type: 'shockwave', x: tileCx, y: tileCy, radius: offsets.length >= 9 ? 54 : 36, life: 0.22, maxLife: 0.22, color: '#fbbf24' });
-        }
-        return;
-      }
+    // 先定一次中心，再按阶位展开；范围内每格至多结算一次，绝不二次吸附。
+    if (slot?.type === 'tool' && (slot.id === 'tool_pick' || slot.id === 'tool_axe')) {
       if (anchorTile?.building?.blueprint && !anchorTile.building.hostile) {
-        this._hammerBlueprintAt(world, anchorTile, tileCx, anchorTy);
+        if (distTile <= SandboxFusion.TOOL_REACH) this._hammerBlueprintAt(world, anchorTile, tileCx, anchorTy);
+        else this._toastToolHint('请走近蓝图再落锤');
         return;
       }
-      this.triggerPlayerAction('mine', tileCx, tileCy);
-      this._toastToolHint('青铜矿镐专用于开采山岩矿脉与凿石');
-      return;
-    }
-
-    // 1e) 青铜伐木斧 (tool_axe) -> 只能砍伐古松/翠竹/敲蓝图木构；敲山岩矿脉叮当弹开，绝不扣矿血！
-    if (slot?.type === 'tool' && slot.id === 'tool_axe') {
-      if (!tile || distTile > 118) {
-        this._toastToolHint('距离太远，请走近林木或翠竹后再砍伐');
-        return;
-      }
-      if (resClass.isRock) {
-        this.audio?.play?.('mine', { pitch: 1.38 });
-        this.triggerPlayerAction('mine', tileCx, tileCy);
-        this.spawnParticles(tileCx, tileCy, '#fde047', 4, { gravity: 220, vyBias: -80, size: 2 });
-        this._toastToolHint('青铜伐木斧弹开了山岩！请切【青铜矿镐】采矿');
-        return;
-      }
-      if (resClass.isWood) {
-        const offsets = SandboxFusion.getToolSweepOffsets(this, 'tool_axe', this.player.x, this.player.y, tx, ty);
-        let hitAny = false;
-        for (const [ox, oy] of offsets) {
-          const st = (ox === 0 && oy === 0) ? tile : this._getTile(world, tx + ox, ty + oy, false);
-          if (!st) continue;
-          if ((ox === 0 && oy === 0) || this._classifyResourceTile(st).isWood) {
-            this._mineTileAndSync(world, st, 34);
-            hitAny = true;
-          }
-        }
-        if (hitAny && offsets.length > 1) {
-          this.effects.push({ type: 'shockwave', x: tileCx, y: tileCy, radius: offsets.length >= 9 ? 54 : 36, life: 0.22, maxLife: 0.22, color: '#4ade80' });
+      const axe = slot.id === 'tool_axe';
+      const target = SandboxFusion.resolveHarvestTarget(world, this.player, slot.id, tx, ty, this.mouse);
+      if (!target) {
+        if (distTile > SandboxFusion.TOOL_REACH) {
+          this._toastToolHint(axe ? '请走近林木再挥斧' : '请走近矿脉再落镐');
+        } else {
+          this.triggerPlayerAction(axe ? 'chop' : 'mine', tileCx, tileCy);
+          if (!this.a11y?.lowFx) this.spawnParticles(wx, wy, '#acb8ad', 3, { gravity: 160, size: 1 });
+          if (axe ? resClass.isRock : resClass.isWood) this._toastToolHint(axe ? '山石坚凝，宜用矿镐' : '林木茂密，宜用伐木斧');
         }
         return;
       }
-      if (anchorTile?.building?.blueprint && !anchorTile.building.hostile) {
-        this._hammerBlueprintAt(world, anchorTile, tileCx, anchorTy);
-        return;
+      const offsets = SandboxFusion.getToolSweepOffsets(this, slot.id, this.player.x, this.player.y, target.x, target.y);
+      // 临时合并飘字；不存档、不回写库存，采掘与联机广播仍逐格执行。
+      const sweep = offsets.length > 1 ? {
+        center: target, depleted: 0, gains: new Map(),
+        add(id, n) { this.gains.set(id, (this.gains.get(id) || 0) + n); },
+      } : null;
+      for (const [ox, oy] of offsets) {
+        const st = this._getTile(world, target.x + ox, target.y + oy, false);
+        if (!SandboxFusion.canHarvestTile(st, slot.id)) continue;
+        if (Math.hypot(st.x * TILE_SIZE + 16 - this.player.x, st.y * TILE_SIZE + 16 - this.player.y) > SandboxFusion.TOOL_REACH) continue;
+        this._mineTileAndSync(world, st, 34, sweep);
       }
-      this.triggerPlayerAction('mine', tileCx, tileCy);
-      this._toastToolHint('青铜伐木斧专用于砍伐古松与翠竹');
+      const cx = target.x * TILE_SIZE + 16, cy = target.y * TILE_SIZE + 16;
+      if (sweep?.gains.size) {
+        const labels = Array.from(sweep.gains, ([id, n]) => '+' + n + ' ' + ITEMS[id].name);
+        for (let i = 0; i < labels.length; i += 2) {
+          this.spawnFloat(cx, cy - 26 - i * 10, labels.slice(i, i + 2).join(' · '), axe ? '#e8c79a' : '#80e9de');
+        }
+        if (sweep.depleted) this.addLog('本次采尽矿脉 ' + sweep.depleted + ' 处，可往山腹或地宫寻矿。', 'warn');
+      }
+      this._toolSparks(slot.id, cx, cy);
       return;
     }
 
@@ -4213,6 +4223,7 @@ class LingShuGame {
         }
         this.audio.play('mine');
         this.triggerPlayerAction('hoe', tileCx, tileCy);
+        this._toolSparks(slot.id, tileCx, tileCy);
         this.addScreenShake(tilledCount > 1 ? 2.2 : 1.4);
         this.spawnParticles(tileCx, tileCy, '#8c5e35', Math.min(20, 6 + tilledCount * 2), { gravity: 250, vyBias: -95, size: 3 });
         this.spawnParticles(tileCx, tileCy, '#659e4c', 4, { gravity: 160, vyBias: -70, flutter: true, size: 2 });
@@ -4435,6 +4446,14 @@ class LingShuGame {
   }
 
   // ===== v3.3.1 工具专精分类、多格建筑锚点解析与自由成房成阵庆祝 =====
+  _toolSparks(id, x, y) {
+    const tier = SandboxFusion.getToolTier(this, id);
+    if (tier < 2 || this.a11y?.lowFx || this.particles.length >= 120) return;
+    const opts = { gravity: 185, vyBias: -70, size: 2 };
+    this.spawnParticles(x, y, tier === 3 ? '#ba88ff' : '#a9dcff', 5, opts);
+    if (tier === 3) this.spawnParticles(x, y, '#f8d781', 4, opts);
+  }
+
   _toastToolHint(msg) {
     const now = performance.now();
     if (now - (this._lastToolHintAt || 0) < 900) return;
@@ -4461,8 +4480,7 @@ class LingShuGame {
     );
     const isWood = Boolean(
       r && !isForage && !isRock && (
-        Entities.FELLABLE_TREE_TYPES?.has?.(rt)
-        || rt === 'bamboo' || rt === 'pine' || rt === 'tree' || rt === 'oak' || rt === 'spirit_tree'
+        Config.FELLABLE_TREE_TYPES.has(rt)
         || rt === 'peach_tree' || rt === 'wood' || rt === 'dead_tree' || rt === 'log'
       )
     );
@@ -4481,13 +4499,13 @@ class LingShuGame {
     return null;
   }
 
-  _mineTileAndSync(world, tile, dmg = 34) {
+  _mineTileAndSync(world, tile, dmg = 34, sweep = null) {
     if (!tile) return;
     const worldLayer = world?.layerType || world?.layer || this.activeLayer || 'surface';
     const resKind = tile.resource?.isMountainRock ? 'rock' : (tile.resource?.type || 'resource');
     const hadRock = !!(tile.rock || tile.resource?.isMountainRock);
     const prevGround = tile.ground;
-    mineResourceTile(this, tile, dmg, true);
+    mineResourceTile(this, tile, dmg, true, sweep);
     if (!tile.resource || (hadRock && !tile.rock) || tile.ground !== prevGround) {
       if (typeof this.notifyTileMutation === 'function') {
         this.notifyTileMutation(tile.x, tile.y, tile, { layer: worldLayer });
@@ -4962,7 +4980,7 @@ class LingShuGame {
     }
 
     // 2. 周围 2 格内的废墟、地脉矿井、装配机、成熟灵植
-    if (!result.primary && world && world.tiles) {
+    if ((!result.primary || result.primary.kind === 'merchant') && world?.tiles) {
       const ptx = Math.floor(p.x / TILE_SIZE);
       const pty = Math.floor(p.y / TILE_SIZE);
       let bestTileAct = null;
@@ -5039,7 +5057,10 @@ class LingShuGame {
           }
         }
       }
-      if (bestTileAct) result.primary = bestTileAct;
+      // 殿前一格内优先登座，避免游商路过时截走教学中的 F 键。
+      if (bestTileAct && (!result.primary || (bestTileAct.kind === 'sect_palace' && bestDist <= bestTileAct.prio * 1000 + TILE_SIZE * 1.6))) {
+        result.primary = bestTileAct;
+      }
     }
 
     // 3. 附近野生山海灵兽（v3.3.1 双轨生态驯兽精准状态提示）
@@ -8293,6 +8314,7 @@ class LingShuGame {
     this.camera.x = this.player.x; this.camera.y = this.player.y;
     if (!this.backpackSlots) this._initBackpack(!this.tutorialDone);
     else this.syncBackpack();
+    this.ui?.clearMilestones?.();
     this._clearLoopRecoveryState?.();
     this.running = true;
     this.audio.startBgm();
@@ -8755,6 +8777,7 @@ class LingShuGame {
     this._loadRequestSeq = (this._loadRequestSeq || 0) + 1;
     try { Portraits.closeDialogue?.(this); } catch (_) {}
     try { Portraits.invalidateDialogueSession?.(this); } catch (_) {}
+    this.ui?.clearMilestones?.();
     this._clearLoopRecoveryState?.();
     this.npcDialogueOpen = false;
     this.ui?.closeModal?.();

@@ -3693,6 +3693,35 @@ export function isTileBlocked(world, tx, ty, flying = false, isHostile = false, 
   return isTileSolid(world, tx, ty, isHostile);
 }
 
+// 井口为局部原点。地宫每走一格，落点沿同一方向平移四格。
+// 预览绝不生成区块；仅在玩家确认折跃时加载目标与相邻两圈。
+export function cavernFoldTarget(game, generate = false) {
+  const { surface, cavern } = game.worlds || {};
+  const origin = game.surfacePos, p = game.player;
+  if (game.activeLayer !== 'cavern' || !surface || !cavern || !origin || !p ||
+      ![origin.x, origin.y, p.x, p.y, cavern.spawnX, cavern.spawnY].every(Number.isFinite)) return null;
+  const x = Math.floor(p.x / TILE_SIZE), y = Math.floor(p.y / TILE_SIZE);
+  const tx = Math.floor(origin.x / TILE_SIZE) + (x - cavern.spawnX) * 4;
+  const ty = Math.floor(origin.y / TILE_SIZE) + (y - cavern.spawnY) * 4;
+  if (![tx, ty].every(Number.isSafeInteger)) return null;
+  const aim = { x, y, tx, ty, landing: null };
+  for (let r = 0; r <= 2; r++) {
+    for (let j = -r; j <= r; j++) {
+      for (let i = -r; i <= r; i++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+        const t = getTile(surface, tx + i, ty + j, generate);
+        if (!t && !generate && surface.isInfinite) return { ...aim, unknown: true };
+        if (!t || t.building || t.buildingPartOf || t.ruin || t.resource || t.crop ||
+            isTileBlocked(surface, tx + i, ty + j, false, false, false)) continue;
+        const open = [[0, 1], [1, 0], [-1, 0], [0, -1]].some(([dx, dy]) =>
+          !isTileBlocked(surface, tx + i + dx, ty + j + dy, false, false, generate));
+        if (open) return { ...aim, landing: { tx: tx + i, ty: ty + j } };
+      }
+    }
+  }
+  return aim;
+}
+
 // P0 零生块碰撞查询独立导出（供野生灵兽等自主单位防血月长距离奔逃无限撑爆区块！）
 export function isTileBlockedNoGen(world, tx, ty, flying = false, isHostile = false) {
   return isTileBlocked(world, tx, ty, flying, isHostile, false);

@@ -49,7 +49,7 @@ function setHitStop(game, sec) {
 const SWAYABLE_FLORA_TYPES = new Set([
   'bamboo', 'pine', 'tree', 'oak', 'spirit_tree', 'berry_bush', 'wild_herb', 'wild_mushroom', 'bush',
 ]);
-const FELLABLE_TREE_TYPES = new Set(['bamboo', 'pine', 'tree', 'oak', 'spirit_tree']);
+const FELLABLE_TREE_TYPES = CFG.FELLABLE_TREE_TYPES;
 const HEARTH_BUILDING_IDS = new Set(['campfire', 'furnace', 'smelter', 'spirit_furnace']);
 const SWORD_FLIGHT_LOW_BUILDINGS = new Set([
   'wood_wall', 'fence', 'palisade', 'wood_gate', 'bamboo_wall', 'barricade',
@@ -3139,8 +3139,21 @@ function activeAttackItemId(game) {
   return slot?.id ?? null;
 }
 
+// 只在重伤回宗时查询出生点，保护受围困的掌门，不改变日常远行的代价。
+export function getRescueTerms(game) {
+  const w = game.worlds.surface;
+  const x = (w.spawnX + 0.5) * TILE_SIZE, y = (w.spawnY + 0.5) * TILE_SIZE;
+  const besieged = !!(game.isBloodMoon || game.bloodMoonWave?.active ||
+    game.enemies?.surface?.some(e => e?.hp > 0 && (e.x - x) ** 2 + (e.y - y) ** 2 <= (8 * TILE_SIZE) ** 2));
+  const coins = Math.max(0, Math.floor(game.inv.credits || 0));
+  return { seconds: besieged ? 8 : 2, cost: Math.min(35, besieged ? Math.floor(coins / 20) : coins) };
+}
+
 export function updatePlayer(game, dt) {
   const p = game.player;
+  // 上一帧的致命伤不能被流血、饥饿的非致死下限或篝火回血抹掉。
+  // 联机倒地仍须等救援计时归零，不能提前传回出生点。
+  const defeated = !p.downed && p.hp <= 0;
 
   // 潜行/蹲伏支持（按住 Shift 键触发，同时兼容外部直接设置 p.stealth）
   if (game.keys) {
@@ -3529,7 +3542,13 @@ export function updatePlayer(game, dt) {
   // 生存指标衰减（接入山海血脉饥饿倍率与躯干自然回血倍率；联机濒死倒地等待救援期间暂缓自愈/流血扣死）
   const aMods = stats.anatomyMods || Anatomy.getAnatomyModifiers(game);
   if (!p.downed) {
+    const hungerBefore = p.hunger;
     p.hunger = Math.max(0, p.hunger - dt * 0.52 * (aMods.hungerRateMult || 1.0));
+    // 仅在越过饥饿线时提示，不替掌门动用库存，也不抢战斗输入。
+    if (hungerBefore > 25 && p.hunger <= 25) {
+      const hint = game.inv?.spirit_meal >= 1 ? '可用灵米仙膳' : game.inv?.rice >= 1 ? '灵稻亦可充饥' : '请及时寻粮';
+      game.toast?.('腹中空空 · ' + hint + '〔I → 服用〕', 'warn');
+    }
     if (p.hunger <= 0) {
       p.hp = Math.max(1, p.hp - dt * 2.5);
     } else if (p.hunger > 65 && p.hp > 0) {
@@ -3667,7 +3686,7 @@ export function updatePlayer(game, dt) {
   }
 
   // 主角阵亡复活保护（联机倒地等待救援期间不提前回城；单人或倒地超时均安全送回宗门篝火复活，若身处肉鸽秘境则先安全撤离！）
-  if (p.hp <= 0 && (!p.downed || downedTimedOut)) {
+  if (!p.downed && (defeated || downedTimedOut || p.hp <= 0)) {
     p.downed = false;
     p.downedTimer = 0;
     p.reviveProgress = 0;
@@ -3685,8 +3704,10 @@ export function updatePlayer(game, dt) {
     game.activeLayer = 'surface';
     p.x = w.spawnX * TILE_SIZE + 16;
     p.y = w.spawnY * TILE_SIZE + 16;
+    p.kbVx = p.kbVy = 0;
     p.hp = Math.round(p.maxHp * 0.75);
-    p.invuln = Math.max(p.invuln || 0, 2.0);
+    const rescue = getRescueTerms(game);
+    p.invuln = Math.max(p.invuln || 0, rescue.seconds);
     p.hunger = Math.max(55, p.hunger);
     p.sanity = Math.max(60, p.sanity);
     p.bleeding = 0;
@@ -3703,9 +3724,8 @@ export function updatePlayer(game, dt) {
     p.dashVx = 0;
     p.dashVy = 0;
     p.attackBuffer = 0;
-    const lost = Math.min(game.inv.credits || 0, 35);
-    game.inv.credits = (game.inv.credits || 0) - lost;
-    game.toast(`重伤昏迷！门人将你救回宗门疗伤（耗费 ${lost} 灵石币）`, 'warn');
+    game.inv.credits = (game.inv.credits || 0) - rescue.cost;
+    game.toast(`门人将你救回宗门 · 护身 ${rescue.seconds} 息 · 疗伤耗费 ${rescue.cost} 灵币`, 'warn');
     game.addLog(`掌门重伤被救回宗门休养，所幸保住道基。`, 'warn');
   }
 }
@@ -9087,7 +9107,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
         return;
       }
     }
-    game.player.hp -= realDmg;
+    game.player.hp = Math.max(0, game.player.hp - realDmg);
     game.player.invuln = 0.25;
     game.player.hitFlash = 0.22;
     game.damageVignette = 0.48;
@@ -9321,6 +9341,19 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
   }
 }
 
+// 门人可能在按下鼠标的前一帧击退或斩杀目标。短暂保留出剑意图，
+// 避免原本瞄准敌人的一次点击落到身后的丹灶；换档换角色即失效。
+const nearbyStrikeAt = new WeakMap();
+export function prefersWeaponStrike(game, wx, wy) {
+  const p = game.player;
+  const since = game.elapsed - nearbyStrikeAt.get(p);
+  if ((since >= 0 && since < 0.5) || p.atkCd > 0) return true;
+  return game.getCurrentEnemies().some(e => e?.hp > 0 && (
+    (e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= (4 * TILE_SIZE) ** 2 ||
+    (e.x - wx) ** 2 + (e.y - wy) ** 2 <= TILE_SIZE ** 2
+  ));
+}
+
 export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, srcY = null, opts = null) {
   if (!enemy || !Number.isFinite(enemy.hp) || enemy.hp <= 0 || !Number.isFinite(dmg) ||
       enemy._riftDespawnPending || (enemy.dropPodTimer || 0) > 0) return;
@@ -9363,6 +9396,10 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if (!Number.isFinite(finalDmg)) return;
   const hpBefore = enemy.hp;
   enemy.hp -= finalDmg;
+  if (game.player && finalDmg > 0 &&
+      (enemy.x - game.player.x) ** 2 + (enemy.y - game.player.y) ** 2 <= (5 * TILE_SIZE) ** 2) {
+    nearbyStrikeAt.set(game.player, game.elapsed);
+  }
   enemy.aggro = true;
   enemy.hitFlash = 0.14;
   enemy.hitFlashTimer = 0.14;
@@ -10021,7 +10058,7 @@ export const MOUNTAIN_ROCK_DROPS = Object.freeze({
 });
 
 // 开凿自然山体岩块（v2.9/v3.2.2 物理凿山手感：7 岩质含 coal_seam 灵炭矿脉专属碎屑/火星/顿帧/微震/磁吸爆装 + 流域生态联动 + 山腹暗泉发现！）
-export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
+export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = null) {
   if (!game || !tile) return false;
   const rock = tile.rock;
   if (!rock) {
@@ -10077,7 +10114,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
   }
   game.spawnParticles?.(wx, wy - 4, dropSpec.sparkCol, isFinalHit ? 12 : 6, { gravity: 180, vyBias: -145, rockType: rType });
   game.spawnParticles?.(wx, wy - 6, '#fde047', isFinalHit ? 9 : 4, { gravity: 195, vyBias: -165, rockType: rType });
-  if (byPlayer) {
+  if (byPlayer && (!sweep || tile === sweep.center)) {
     game.triggerPlayerAction?.('mine', wx, wy);
     game.addScreenShake?.(isFinalHit ? dropSpec.breakShake : dropSpec.shake);
     game.audio?.play?.(dropSpec.sfx, { pitch: minePitch });
@@ -10201,7 +10238,9 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
 
     markTileDirty(world, tile);
     if (byPlayer && floatParts.length > 0) {
-      game.spawnFloat?.(wx, wy - 8, floatParts.join(' '), dropSpec.chipCol);
+      if (sweep) {
+        for (const [id, qty] of rockBurst) sweep.add(id, qty);
+      } else game.spawnFloat?.(wx, wy - 8, floatParts.join(' '), dropSpec.chipCol);
     }
     return true;
   }
@@ -10210,10 +10249,10 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true) {
   return false;
 }
 
-export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
+export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = null) {
   if (!tile) return false;
   if (tile.rock || tile.resource?.isMountainRock) {
-    return mineMountainRock(game, tile, dmg, byPlayer);
+    return mineMountainRock(game, tile, dmg, byPlayer, sweep);
   }
   if (!tile.resource) return false;
   const res = tile.resource;
@@ -10259,17 +10298,18 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
       : t === 'iron_ore' ? '#d99058'
       : t === 'copper_ore' ? '#f59e0b' : '#cbd5e1');
 
-  game.spawnParticles(wx, wy, chipCol, isFinalHit ? 12 : 7, { gravity: 240, vyBias: -95, flutter: isTree });
-  if (isFellableTree) {
+  const edge = sweep && tile !== sweep.center;
+  game.spawnParticles(wx, wy, chipCol, edge ? 3 : isFinalHit ? 12 : 7, { gravity: 240, vyBias: -95, flutter: isTree });
+  if (!edge && isFellableTree) {
     game.spawnParticles(wx, wy - 10, t === 'bamboo' ? '#69db7c' : '#4b6c4f', isFinalHit ? 9 : 4, { gravity: 150, vyBias: -85, flutter: true });
-  } else if (!isTree) {
+  } else if (!edge && !isTree) {
     // 露天矿石采掘迸发炽热金属火星
     game.spawnParticles(wx, wy - 5, '#fde047', isFinalHit ? 8 : 4, { gravity: 190, vyBias: -155 });
   }
-  if (isTree && isFinalHit) {
+  if (!edge && isTree && isFinalHit) {
     game.spawnParticles(wx, wy, '#c69c6d', 5, { gravity: 260, vyBias: -110 });
   }
-  if (byPlayer) {
+  if (byPlayer && !edge) {
     game.triggerPlayerAction?.(isTree ? 'chop' : 'mine', wx, wy);
     game.addScreenShake?.(isFinalHit ? 3.5 : 1.6);
     const sfxKey = res.forage ? 'harvest' : (isFellableTree ? 'chop' : 'mine');
@@ -10341,7 +10381,8 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
       const woodQty = (t === 'pine' || t === 'oak' || t === 'spirit_tree') ? 5 : 4;
       game.addItem('wood', woodQty);
       if (byPlayer) {
-        game.spawnFloat(wx, wy, `+${woodQty} 灵木`, '#d4a373');
+        if (sweep) sweep.add('wood', woodQty);
+        else game.spawnFloat(wx, wy, `+${woodQty} 灵木`, '#d4a373');
         spawnLootBurst(game, wx, wy, [['wood', woodQty]], { visualOnly: true });
         SandboxFusion.onToolActionSuccess(game, 'tool_axe', 'wood', wx, wy);
       }
@@ -10349,7 +10390,8 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
     } else if (t === 'stone') {
       game.addItem('stone', 4);
       if (byPlayer) {
-        game.spawnFloat(wx, wy, '+4 青石', '#cbd5e1');
+        if (sweep) sweep.add('stone', 4);
+        else game.spawnFloat(wx, wy, '+4 青石', '#cbd5e1');
         spawnLootBurst(game, wx, wy, [['stone', 4]], { visualOnly: true });
       }
       tile.resource = null;
@@ -10367,15 +10409,17 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true) {
       game.addItem(preVeinOutput, yieldAmt);
       if (byPlayer) {
         const outLabel = CFG.ITEMS?.[preVeinOutput]?.name || '矿石';
-        game.spawnFloat(wx, wy, `+${yieldAmt} ${outLabel}`, '#38f9d7');
+        if (sweep) sweep.add(preVeinOutput, yieldAmt);
+        else game.spawnFloat(wx, wy, `+${yieldAmt} ${outLabel}`, '#38f9d7');
         spawnLootBurst(game, wx, wy, [[preVeinOutput, yieldAmt]], { visualOnly: true });
       }
       if (depleted) {
         tile.resource = null;
-        if (byPlayer || game.activeLayer === 'surface') {
-          game.spawnFloat(wx, wy - 12, '矿脉枯竭！', '#f97316');
+        if (sweep) sweep.depleted++;
+        else {
+          if (byPlayer || game.activeLayer === 'surface') game.spawnFloat(wx, wy - 12, '矿脉枯竭！', '#f97316');
+          game.addLog('一处灵矿矿脉已开采枯竭，请向外围山脉或地下矿洞拓展采集！', 'warn');
         }
-        game.addLog('一处灵矿矿脉已开采枯竭，请向外围山脉或地下矿洞拓展采集！', 'warn');
       } else {
         res.hp = res.maxHp || 60;
       }

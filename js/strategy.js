@@ -1775,7 +1775,7 @@ export function researchTech(game, techId) {
     } else {
       game.addItem('credits', 120 * newEra);
     }
-    game.toast(`🌟 文明飞跃！宗门迈入【${eraDef.name}】！${eraDef.bonus || ''}`, 'good');
+    notifyMilestoneOrNarration(game, { id: 'era_' + newEra, title: '宗门 · ' + eraDef.name, desc: '宗门迈入【' + eraDef.name + '】。' + (eraDef.bonus || '') });
     game.addLog(`史诗里程碑：${game.sectName} 正式迈入【${eraDef.name}】！${eraDef.bonus || ''}`, 'gold');
   }
   return true;
@@ -5512,7 +5512,7 @@ function _flushDeferredMilestones(game) {
       } catch (_) {}
     } else if (item.type === 'milestone_letter') {
       const ev = _buildMilestoneNoticeEvent(item.payload || {});
-      triggerStorytellerEvent(game, ev, { kind: 'milestone', templateId: 'milestone_notice', payload: ev.payload });
+      notifyMilestoneOrNarration(game, ev.payload);
       flushed++;
     }
   }
@@ -5537,12 +5537,19 @@ export function notifyMilestoneOrNarration(game, notice = {}, opts = {}) {
     }
     return { ok: true, mode: 'deferred_combat', event: ev };
   }
-  const wantImmediate = Boolean(opts.immediate) && !inCombat;
+  // 自动通知不能抢占键盘；仅在主动展卷后显示详情，奖励由触发处结算。
+  if (game.ui?.showMilestone) {
+    game.ui.showMilestone(ev.title, () => {
+      game.activeEvent = ev;
+      game.ui.showStoryEvent(ev);
+    });
+    return { ok: true, mode: 'scroll', event: ev };
+  }
   return triggerStorytellerEvent(game, ev, {
     kind: 'milestone',
     templateId: 'milestone_notice',
     payload: ev.payload,
-    immediate: wantImmediate,
+    immediate: false,
   });
 }
 

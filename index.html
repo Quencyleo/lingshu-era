@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>灵枢纪元：万象宗门</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%23171b22'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%23d4a652' stroke-width='1.5'/%3E%3Cpath d='M8 3 L12 8 L8 13 L4 8 Z' fill='%233eb89a'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23d4a652'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=360" />
-  <link rel="stylesheet" href="css/colony_hud.css?v=360" />
+  <link rel="stylesheet" href="css/style.css?v=361" />
+  <link rel="stylesheet" href="css/colony_hud.css?v=361" />
 </head>
 <body>
   <!-- 主游戏画布（z-index:1 透明叠于 WebGL2 GPU 层之上，保障鼠标交互与 Canvas2D 优雅回退） -->
@@ -127,12 +127,14 @@
     <div id="cavernRibbon" class="cavern-ribbon hidden">
       <span>
         <span class="ui-ico ui-ico-xs" data-ui-icon="cavern" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 13 L10 6 M8 3 L13 8" stroke="#d4a652" stroke-width="1.8"/></svg></span>
-        地脉幽邃矿洞
+        地脉 1:4
       </span>
       <button id="btnExitCavern" class="btn-mini btn-gold">
         <span class="ui-ico ui-ico-xs" data-ui-icon="sun" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="6" y="6" width="4" height="4" fill="#d4a652"/><path d="M8 2 V4 M8 12 V14 M2 8 H4 M12 8 H14" stroke="#d4a652" stroke-width="1.5"/></svg></span>
-        返回地表
+        原路返回
       </button>
+      <button id="btnFoldCavern" class="btn-mini btn-gold">折跃</button>
+      <div id="cavernCoords" class="mono"></div>
     </div>
 
     <!-- 血月警报与三波守城倒计时微条（平时隐藏） -->
@@ -231,6 +233,9 @@
     </div>
 
     <!-- v3.2.2 右侧静默信函条（最多 3 封，零闪烁不暂停，想看再点） -->
+    <button type="button" id="milestoneScroll" class="hidden" title="展卷详阅">
+      <span>卷</span><b></b><small></small>
+    </button>
     <div id="pendingLetterStack" class="pending-letter-stack hidden"></div>
 
     <!-- 可折叠小地图抽屉（默认收起 hidden！） -->
@@ -462,8 +467,8 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <!-- ES Module 入口 -->
-  <script type="module" src="js/game.js?v=360"></script>
-  <script type="module" src="js/devconsole.js?v=360"></script>
-  <script type="module" src="js/feedback.js?v=360"></script>
+  <script type="module" src="js/game.js?v=361"></script>
+  <script type="module" src="js/devconsole.js?v=361"></script>
+  <script type="module" src="js/feedback.js?v=361"></script>
 </body>
 </html>

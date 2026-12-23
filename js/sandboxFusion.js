@@ -21,7 +21,7 @@ import {
   BUILDINGS,
   EQUIPMENT,
   SEASONS,
-  TOOLS,
+  TOOLS, resolveMineableVeinOutput, FELLABLE_TREE_TYPES,
 } from './config.js';
 import * as WorldMod from './world.js';
 import * as FarmEconomy from './farmEconomy.js';
@@ -90,7 +90,7 @@ export const TOOL_TIER_DEFS = Object.freeze({
     prefix: '玄铁',
     shapeLabel: '三连 (1×3)',
     powerMult: 1.35,
-    cost: Object.freeze({ iron: 8, stone: 6, credits: 120 }),
+    cost: Object.freeze({ iron: 6, stone: 4, credits: 100 }),
     desc: '蓄势横扫面向前方 1×3 三连地块，效率与威力跃升！',
   }),
   3: Object.freeze({
@@ -142,7 +142,7 @@ export const OFFERING_BUNDLES = Object.freeze([
     rewardTitle: '四季灵韵 (+25% 灵植生长 · 减缓反季衰减)',
     desc: '献上耕植与精酿成果，复苏宗门百谷地脉。',
     slots: Object.freeze([
-      Object.freeze({ itemId: 'rice', qty: 8 }),
+      Object.freeze({ itemId: 'rice', qty: 6 }),
       Object.freeze({ itemId: 'lingzhi', qty: 4 }),
       Object.freeze({ itemId: 'spirit_wine', qty: 2 }),
       Object.freeze({ itemId: 'dried_lingzhi', qty: 2 }),
@@ -171,7 +171,7 @@ export const OFFERING_BUNDLES = Object.freeze([
       Object.freeze({ itemId: 'iron', qty: 12 }),
       Object.freeze({ itemId: 'copper', qty: 10 }),
       Object.freeze({ itemId: 'spirit_stone', qty: 8 }),
-      Object.freeze({ itemId: 'alloy_plate', qty: 3 }),
+      Object.freeze({ itemId: 'alloy_plate', qty: 2 }),
     ]),
   }),
   Object.freeze({
@@ -332,8 +332,8 @@ export const ALCHEMY_POT_FORMULAS = Object.freeze([
     priority: 66,
     outItem: 'spirit_wine',
     outQty: 2,
-    hint: '谷物 ≥ 1.0 且 灵韵 ≥ 1.2 且 (草药 ≥ 1.0 或 甜果 ≥ 1.0)',
-    match: (t) => t.inedible === 0 && t.meat === 0 && t.grain >= 1.0 && t.spirit >= 1.2 && (t.herb >= 1.0 || t.sweet >= 1.0),
+    hint: '谷物 ≥ 1.0 且 灵韵 ≥ 1.0 且 (草药 ≥ 1.0 或 甜果 ≥ 1.0)（无肉/无杂物）',
+    match: (t) => t.inedible === 0 && t.meat === 0 && t.grain >= 1.0 && t.spirit >= 1.0 && (t.herb >= 1.0 || t.sweet >= 1.0),
   }),
   Object.freeze({
     id: 'pot_pill_qi',
@@ -442,7 +442,7 @@ const WAYSTONE_BUILDING_IDS = new Set([
   'watchtower',
   'mine_shaft',
   'academy',
-  'warehouse_grand',
+  'grand_warehouse', 'warehouse_grand',
   'spirit_reactor',
   'resonance_furnace',
   'wonder_taiji',
@@ -883,68 +883,24 @@ export const ALCHEMY_TAG_LABELS = Object.freeze({
   inedible: '杂物',
 });
 
-function executeRecipeAtomic(game, recipe, { allowCrit = true, recordProto = true } = {}) {
-  if (!recipe || !game?.inv) return { ok: false, reason: 'invalid_recipe' };
-  for (const [k, v] of Object.entries(recipe.in || {})) {
-    if ((game.inv[k] || 0) < v) return { ok: false, reason: 'insufficient_input' };
-  }
-  const mods = getFusionStatModifiers(game);
-  const critDouble = allowCrit && mods.craftCritChance > 0 && Math.random() < mods.craftCritChance;
+// 手工与工单共享批次来源；双成只放大产量，不改变市购原料的凭证。
+export function craftRecipe(game, recipeId, qty = 1) {
+  const recipe = RECIPES.find(r => r.id === recipeId);
+  if (!recipe || !Number.isSafeInteger(qty) || qty < 1) return { ok: false, reason: 'invalid_recipe' };
+  if (!isHostAuthority(game)) return { ok: false, reason: 'host_only' };
+  if (recipe.reqTech && !game.hasTech?.(recipe.reqTech) && !game._devGodMode) return { ok: false, reason: 'locked' };
+  const chance = getFusionStatModifiers(game).craftCritChance;
+  const critDouble = chance > 0 && Math.random() < chance;
   const outMult = critDouble ? 2 : 1;
-
-  const isArtisanOut = Object.keys(recipe.out || {}).some(k => ITEMS[k]?.artisan || ITEMS[k]?.cat === 'food' || ITEMS[k]?.cat === 'pill');
-  if (isArtisanOut && typeof FarmEconomy.recordProduction === 'function') {
-    const gradeRank = { normal: 0, silver: 1, gold: 2 };
-    const rankGrade = ['normal', 'silver', 'gold'];
-    let minRank = 2;
-    let sawCrop = false;
-    let anyMarket = false;
-    for (const [k, v] of Object.entries(recipe.in || {})) {
-      if (ITEMS[k]?.cat === 'currency') {
-        game.inv[k] = Math.max(0, (game.inv[k] || 0) - v);
-        continue;
-      }
-      const isCrop = ITEMS[k]?.cat === 'crop' || Object.hasOwn(CROPS, k);
-      let spent = isCrop ? FarmEconomy.consumeLedgerStock(game, k, v, { source: 'farm' }) : null;
-      if (!spent?.ok) spent = FarmEconomy.consumeLedgerStock(game, k, v);
-      if (spent?.ok) {
-        for (const lot of (spent.batches || [])) {
-          if (lot.source === 'market') anyMarket = true;
-          if (isCrop) {
-            sawCrop = true;
-            minRank = Math.min(minRank, gradeRank[lot.quality] ?? 0);
-          }
-        }
-      } else {
-        game.inv[k] = Math.max(0, (game.inv[k] || 0) - v);
-      }
-    }
-    const outQuality = sawCrop ? (rankGrade[minRank] || 'normal') : 'normal';
-    const outSource = anyMarket ? 'market' : 'crafted';
-    for (const [k, v] of Object.entries(recipe.out || {})) {
-      const amount = v * outMult;
-      const prod = FarmEconomy.recordProduction(game, {
-        itemId: k, quantity: amount, quality: outQuality, source: outSource,
-      });
-      if (!prod?.ok) game.addItem?.(k, amount);
-    }
-  } else {
-    if (typeof game.consumeCost === 'function') {
-      if (!game.consumeCost(recipe.in || {})) return { ok: false, reason: 'insufficient_input' };
-    } else {
-      for (const [k, v] of Object.entries(recipe.in || {})) {
-        game.inv[k] = Math.max(0, (game.inv[k] || 0) - v);
-      }
-    }
-    for (const [k, v] of Object.entries(recipe.out || {})) {
-      game.addItem?.(k, v * outMult);
-    }
-  }
-  game.stats = game.stats || {};
-  game.stats.craftsDone = (game.stats.craftsDone || 0) + 1;
-  if (recordProto) recordPrototypeDiscovery(game, 'recipe', recipe.id, recipe.name);
-  game.syncBackpack?.();
-  return { ok: true, critDouble, outMult };
+  const scale = (dict, n) => Object.fromEntries(Object.entries(dict).map(([k, v]) => [k, v * n]));
+  const gains = scale(recipe.out, qty * outMult);
+  const result = FarmEconomy.exchangeStock(game, scale(recipe.in, qty), gains);
+  if (!result.ok) return result;
+  for (const [id, n] of Object.entries(gains)) blendFreshnessOnGain(game, id, n);
+  game.stats ??= {};
+  game.stats.craftsDone = (game.stats.craftsDone || 0) + qty;
+  const protoRes = recordPrototypeDiscovery(game, 'recipe', recipe.id, recipe.name);
+  return { ok: true, critDouble, outMult, protoRes };
 }
 
 function tickWorkBills(game) {
@@ -975,7 +931,7 @@ function tickWorkBills(game) {
       }
     }
 
-    const res = executeRecipeAtomic(game, recipe, { allowCrit: true, recordProto: true });
+    const res = craftRecipe(game, recipe.id);
     if (res.ok) {
       executed++;
       st.stats.billsFulfilled = (st.stats.billsFulfilled || 0) + 1;
@@ -999,13 +955,11 @@ function tickWorkBills(game) {
 // ============================================================================
 
 export function getToolTier(game, toolId) {
-  const st = ensureSandboxFusionState(game);
-  return clamp(Math.floor(Number(st.toolTiers?.[toolId]) || 1), 1, 3);
+  return clamp(Math.floor(Number(game?.sandboxFusion?.toolTiers?.[toolId]) || 1), 1, 3);
 }
 
 export function getToolRune(game, toolId) {
-  const st = ensureSandboxFusionState(game);
-  const r = st.toolRunes?.[toolId];
+  const r = game?.sandboxFusion?.toolRunes?.[toolId];
   return (r && Object.prototype.hasOwnProperty.call(TOOL_RUNE_DEFS, r)) ? TOOL_RUNE_DEFS[r] : null;
 }
 
@@ -1026,14 +980,7 @@ export function upgradeToolTier(game, toolId) {
   if (cur >= 3) return { ok: false, reason: 'max_tier' };
   const nextDef = TOOL_TIER_DEFS[cur + 1];
   if (!nextDef?.cost) return { ok: false, reason: 'invalid_tier' };
-  if (typeof game.consumeCost === 'function') {
-    if (!game.consumeCost(nextDef.cost)) return { ok: false, reason: 'insufficient_cost' };
-  } else {
-    for (const [k, v] of Object.entries(nextDef.cost)) {
-      if ((game.inv?.[k] || 0) < v) return { ok: false, reason: 'insufficient_cost' };
-    }
-    for (const [k, v] of Object.entries(nextDef.cost)) game.inv[k] -= v;
-  }
+  if (!FarmEconomy.exchangeStock(game, nextDef.cost).ok) return { ok: false, reason: 'insufficient_cost' };
   st.toolTiers[toolId] = cur + 1;
   game.audio?.play?.('harvest');
   game.syncBackpack?.();
@@ -1048,18 +995,43 @@ export function engraveToolRune(game, toolId, runeId) {
   if (!rune) return { ok: false, reason: 'invalid_rune' };
   const st = ensureSandboxFusionState(game);
   if (st.toolRunes[toolId] === runeId) return { ok: false, reason: 'already_engraved' };
-  if (typeof game.consumeCost === 'function') {
-    if (!game.consumeCost(rune.cost)) return { ok: false, reason: 'insufficient_cost' };
-  } else {
-    for (const [k, v] of Object.entries(rune.cost)) {
-      if ((game.inv?.[k] || 0) < v) return { ok: false, reason: 'insufficient_cost' };
-    }
-    for (const [k, v] of Object.entries(rune.cost)) game.inv[k] -= v;
-  }
+  if (!FarmEconomy.exchangeStock(game, rune.cost).ok) return { ok: false, reason: 'insufficient_cost' };
   st.toolRunes[toolId] = runeId;
   game.audio?.play?.('harvest');
   game.toast?.(`铭刻成功！【${getToolDisplayName(game, toolId)}】已获得【${rune.name}】！`, 'good');
   return { ok: true, toolId, runeId };
+}
+
+// 仅探测已加载的九格；预览与落锤共用同一坐标、距离和矿脉储量判定。
+export const TOOL_REACH = 118;
+export function canHarvestTile(tile, tool) {
+  if (!tile || tile.building || tile.buildingPartOf || tile.ruin || tile.crop) return false;
+  if (tile.rock) return tool === 'tool_pick' && WorldMod.hasMountainRock(tile);
+  const r = tile.resource;
+  if (!r || r.forage || r.isMountainRock || !Number.isFinite(r.hp) || r.hp <= 0) return false;
+  if (tool === 'tool_axe') return FELLABLE_TREE_TYPES.has(r.type);
+  return tool === 'tool_pick' && (r.type === 'stone' || !!resolveMineableVeinOutput(r));
+}
+
+export function resolveHarvestTarget(world, player, tool, tx, ty, mouse = {}) {
+  const center = WorldMod.getTile(world, tx, ty, false);
+  if (!center || center.building || center.buildingPartOf || center.ruin || center.crop) return null;
+  const half = TILE_SIZE / 2;
+  const mx = Number.isFinite(mouse.worldX) ? mouse.worldX : tx * TILE_SIZE + half;
+  const my = Number.isFinite(mouse.worldY) ? mouse.worldY : ty * TILE_SIZE + half;
+  let best = null, distance = Infinity;
+  for (let y = ty - 1; y <= ty + 1; y++) {
+    for (let x = tx - 1; x <= tx + 1; x++) {
+      const t = WorldMod.getTile(world, x, y, false);
+      if (!canHarvestTile(t, tool)) continue;
+      const cx = x * TILE_SIZE + half, cy = y * TILE_SIZE + half;
+      if ((cx - player.x) ** 2 + (cy - player.y) ** 2 > TOOL_REACH ** 2) continue;
+      if (t === center) return t;
+      const d = (cx - mx) ** 2 + (cy - my) ** 2;
+      if (d < distance) { best = t; distance = d; }
+    }
+  }
+  return best;
 }
 
 /**
@@ -1124,9 +1096,8 @@ export function onToolActionSuccess(game, toolId, bonusItemId = null, fxX = null
 export function isBundleComplete(game, bundleId) {
   const def = OFFERING_BUNDLE_MAP.get(bundleId);
   if (!def) return false;
-  const st = ensureSandboxFusionState(game);
-  const done = new Set(Array.isArray(st.bundles[bundleId]) ? st.bundles[bundleId] : []);
-  return def.slots.every(s => done.has(s.itemId));
+  const done = game?.sandboxFusion?.bundles?.[bundleId];
+  return Array.isArray(done) && def.slots.every(s => done.includes(s.itemId));
 }
 
 export function getCompletedBundleIds(game) {
@@ -1148,15 +1119,8 @@ export function submitOfferingSlot(game, bundleId, itemId) {
   if (done.includes(itemId)) return { ok: false, reason: 'already_submitted' };
   if ((game.inv?.[itemId] || 0) < slot.qty) return { ok: false, reason: 'insufficient_stock' };
 
-  // 单账本原子扣减（优先走 FarmEconomy.consumeLedgerStock，失败兜底 consumeCost）
-  let consumed = FarmEconomy.consumeLedgerStock?.(game, itemId, slot.qty);
-  if (!consumed?.ok) {
-    if (typeof game.consumeCost === 'function') {
-      if (!game.consumeCost({ [itemId]: slot.qty })) return { ok: false, reason: 'insufficient_stock' };
-    } else {
-      game.inv[itemId] -= slot.qty;
-    }
-  }
+  const consumed = FarmEconomy.consumeLedgerStock(game, itemId, slot.qty);
+  if (!consumed.ok) return consumed;
   done.push(itemId);
   st.bundles[bundleId] = done;
   game.addItem?.('science', 18);
@@ -1220,28 +1184,14 @@ export function brewAlchemyPot(game, slotItemIds) {
     if ((game.inv?.[k] || 0) < v) return { ok: false, reason: 'insufficient_stock', missing: k };
   }
 
-  // 单账本原子扣料
-  let anyMarket = false;
-  for (const [k, v] of Object.entries(needMap)) {
-    const spent = FarmEconomy.consumeLedgerStock?.(game, k, v);
-    if (spent?.ok) {
-      if ((spent.batches || []).some(b => b.source === 'market')) anyMarket = true;
-    } else {
-      game.inv[k] = Math.max(0, (game.inv[k] || 0) - v);
-    }
-  }
-
   const f = evalRes.formula;
   const mods = getFusionStatModifiers(game);
   const critDouble = mods.craftCritChance > 0 && Math.random() < mods.craftCritChance;
   const outQty = f.outQty * (critDouble ? 2 : 1);
-  const prod = FarmEconomy.recordProduction?.(game, {
-    itemId: f.outItem,
-    quantity: outQty,
+  const prod = FarmEconomy.exchangeStock(game, needMap, { [f.outItem]: outQty }, {
     quality: critDouble ? 'silver' : 'normal',
-    source: anyMarket ? 'market' : 'crafted',
   });
-  if (!prod?.ok) game.addItem?.(f.outItem, outQty);
+  if (!prod.ok) return prod;
 
   const st = ensureSandboxFusionState(game);
   st.stats.potCrafts = (st.stats.potCrafts || 0) + 1;
@@ -1252,10 +1202,7 @@ export function brewAlchemyPot(game, slotItemIds) {
     game.addItem?.('science', 15);
     if (game.player) game.player.sanity = Math.min(100, (game.player.sanity || 0) + 12);
   }
-  // 刚出锅的鲜膳刷新该品类的保鲜度
-  if (PERISHABLE_ITEMS.includes(f.outItem)) {
-    st.freshness[f.outItem] = 100;
-  }
+  blendFreshnessOnGain(game, f.outItem, outQty);
   game.stats = game.stats || {};
   game.stats.craftsDone = (game.stats.craftsDone || 0) + 1;
   game.audio?.play?.('harvest');
@@ -1275,7 +1222,7 @@ export function brewAlchemyPot(game, slotItemIds) {
 export function hasColdPreservationFacility(game) {
   const sw = game?.worlds?.surface;
   if (!sw?._buildingCoords) return false;
-  const coldIds = new Set(['warehouse_grand', 'ferment_barrel', 'drying_rack', 'alchemy_hall']);
+  const coldIds = new Set(['grand_warehouse', 'warehouse_grand', 'ferment_barrel', 'drying_rack', 'alchemy_hall']);
   for (const key of sw._buildingCoords) {
     const [tx, ty] = key.split(',').map(Number);
     const b = WorldMod.getTile?.(sw, tx, ty, false)?.building;
@@ -1292,10 +1239,9 @@ export function compostPerishableItem(game, itemId, qty = 1) {
   const amount = Math.max(1, Math.floor(Number(qty) || 1));
   if ((game.inv?.[itemId] || 0) < amount) return { ok: false, reason: 'insufficient_stock' };
 
-  const spent = FarmEconomy.consumeLedgerStock?.(game, itemId, amount);
-  if (!spent?.ok) game.inv[itemId] = Math.max(0, (game.inv[itemId] || 0) - amount);
   const fertGain = amount * 2;
-  game.addItem?.('fertilizer', fertGain);
+  const spent = FarmEconomy.exchangeStock(game, { [itemId]: amount }, { fertilizer: fertGain });
+  if (!spent.ok) return spent;
   const st = ensureSandboxFusionState(game);
   st.freshness[itemId] = Math.min(100, (st.freshness[itemId] ?? 100) + 25);
   st.stats.compostProduced = (st.stats.compostProduced || 0) + fertGain;
@@ -1331,17 +1277,16 @@ export function onNewDayFusion(game) {
     // 克制温和：仅当鲜度跌破 25 且存粮 > 3 时，转化 1~2 份为草木灰肥并把余粮鲜度拨回 68%
     if (nextF < 25 && stock > 3) {
       const spoilQty = Math.min(2, stock - 2);
-      const spent = FarmEconomy.consumeLedgerStock?.(game, id, spoilQty);
-      if (!spent?.ok) game.inv[id] = Math.max(0, game.inv[id] - spoilQty);
       const fert = spoilQty;
-      game.addItem?.('fertilizer', fert);
+      const spent = FarmEconomy.exchangeStock(game, { [id]: spoilQty }, { fertilizer: fert });
+      if (!spent.ok) continue;
       totalComposted += fert;
       st.freshness[id] = 68;
       st.stats.compostProduced = (st.stats.compostProduced || 0) + fert;
     }
   }
   if (totalComposted > 0) {
-    game.addLog?.(`[灵粮保鲜] ${totalComposted} 份陈旧余粮自动沤制为【聚灵草木灰肥 ×${totalComposted}】，建造仙酿桶/烘干架/大库可大幅保鲜！`, 'gold');
+    game.addLog?.(`[灵粮保鲜] ${totalComposted} 份陈旧余粮自动沤制为【聚灵草木灰肥 ×${totalComposted}】，建造仙酿木桶、灵植烘干架或宗门巨仓可大幅保鲜！`, 'gold');
   }
 
   // 灵泉渔获殿圆满奖励：每晨自动润泽宗门核心周边 12 格内所有已垦灵田！
@@ -1507,7 +1452,7 @@ export function getActiveTileResonance(game, forceRefresh = false) {
 }
 
 export function getFusionStatModifiers(game) {
-  const st = ensureSandboxFusionState(game);
+  const st = game?.sandboxFusion;
   let dmgMult = 1.0;
   let defBonus = 0;
   let defMult = 1.0;
@@ -1547,7 +1492,7 @@ export function getFusionStatModifiers(game) {
   }
 
   // 2) 法宝合炼圣器（每帧干净重算，零残留）
-  for (const fid of st.fusedRelics) {
+  for (const fid of st?.fusedRelics || []) {
     const eff = FUSED_RELIC_DEFS[fid]?.effects;
     if (!eff) continue;
     if (eff.qiRegen) qiRegenBonus = Math.max(qiRegenBonus, eff.qiRegen);
