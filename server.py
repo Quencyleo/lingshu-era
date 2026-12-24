@@ -62,7 +62,6 @@ ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
     "achievements.js", "anatomy.js", "armory.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js", "bossPatterns.js",
     "colonyHud.js", "colonyZones.js", "config.js", "cosmos.js", "devconsole.js", "dwarfFortress.js", "ecology.js",
-    "cc0AtlasLoader.js",
     "enemyAI.js", "entities.js", "expeditions.js", "factions.js", "factory.js",
     "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js",
     "gpuRenderer.js", "intro.js", "kinship.js", "landmarks.js", "llm.js", "logisticsOverlay.js",

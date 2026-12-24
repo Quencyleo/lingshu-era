@@ -61,7 +61,6 @@ $ExpectedCoreJsModules = @(
     "blueprints.js",
     "bonds.js",
     "bossPatterns.js",
-    "cc0AtlasLoader.js",
     "colonyHud.js",
     "colonyZones.js",
     "config.js",

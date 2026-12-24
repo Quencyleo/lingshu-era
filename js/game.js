@@ -137,12 +137,6 @@ class LingShuGame {
     this.sprites = new PixelSpriteBank();
     this.audio = new SoundEngine();
     this.renderer = new PixelRenderer(this.canvas, this.minimapCanvas, this.sprites);
-    this.sprites.onCc0Ready(() => {
-      this.renderer?.invalidateAllTerrainChunks?.();
-      this.colonyHud?.spriteUrls?.clear?.();
-      this.ui?.renderHotbar?.();
-      this.ui?.updateHud?.();
-    });
     this.oracle = new LocalLLMOracle();
     this.logisticsOverlay = false;
     this.colonyHud = new ColonyHudController(this, {

@@ -3,7 +3,6 @@
 import { registerPastoralSprites } from './pastoralSprites.js';
 import { registerRanchSprites } from './ranchSprites.js';
 import { registerFortressSprites } from './fortressSprites.js';
-import { loadCc0SpritesIntoBank } from './cc0AtlasLoader.js';
 
 function makeSprite(w, h, drawFn) {
   const c = document.createElement('canvas');
@@ -160,24 +159,7 @@ export class PixelSpriteBank {
     this.shipModules = {};
     this._itemDataUrls = {};
     this._unitDataUrls = {};
-    this._cc0Callbacks = [];
-    this.cc0Loaded = false;
     this._buildAll();
-    this.cc0Promise = loadCc0SpritesIntoBank(this, () => {
-      for (const fn of this._cc0Callbacks) {
-        try { fn(this); } catch (_) {}
-      }
-      this._cc0Callbacks.length = 0;
-    });
-  }
-
-  onCc0Ready(cb) {
-    if (typeof cb !== 'function') return;
-    if (this.cc0Loaded) {
-      try { cb(this); } catch (_) {}
-    } else {
-      this._cc0Callbacks.push(cb);
-    }
   }
 
   _buildAll() {
