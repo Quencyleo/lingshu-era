@@ -39,6 +39,7 @@ import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as DwarfFortress from './dwarfFortress.js';
+import * as LivingWorld from './livingWorld.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
 
 const MAX_MOVE_STEPS = 16;
@@ -4238,6 +4239,10 @@ export function playerAttack(game, worldX, worldY) {
     }
   }
 
+  // v4.0.0 境界左键招式觉醒：每突破 1 重境界，左键普通攻击永久叠加 1 道可见实机招式（剑气波/双翼刃/落雷/碎岩罡/追踪飞剑/紫霄雷链/量子星爆）
+  if (typeof LivingWorld.triggerRealmLeftClickEvolutions === 'function') {
+    LivingWorld.triggerRealmLeftClickEvolutions(game, worldX, worldY, angle, stats.dmg);
+  }
   // ⚔️ 血月誓约共鸣态 (game._oathResonanceReady)：掌门挥剑/出招即刻引动双剑合璧金红破军剑气！
   if (game._oathResonanceReady && (p._oathResonancePulseCd || 0) <= 0) {
     p._oathResonancePulseCd = 1.8;
@@ -5073,8 +5078,10 @@ export function triggerBreakthrough(game) {
   game.effects.push({ type: 'lightning', x1: p.x, y1: p.y - 260, x2: p.x, y2: p.y, life: 0.65, color: '#e9c46a' });
   game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 150, life: 0.5, maxLife: 0.5, color: '#e9c46a' });
   game.spawnParticles(p.x, p.y, '#e9c46a', 28);
-  game.toast(`⚡ 天劫降临！突破至【${next.name}】！获 +1 道果点（按 K 点亮修为大道树）！`, 'good');
-  game.addLog(`九霄惊雷劈落，掌门成功渡劫突破至【${next.name}】，感悟大道获 +1 道果点！`, 'gold');
+  const evo = LivingWorld.REALM_LEFT_CLICK_EVOLUTIONS?.[p.realm] || null;
+  const evoMsg = evo ? ` 左键觉醒新招【${evo.name}】！` : '';
+  game.toast(`天劫降临！突破至【${next.name}】！${evoMsg}获 +1 道果点（按 K 点亮大道树）！`, 'good');
+  game.addLog(`九霄惊雷劈落，掌门突破至【${next.name}】${evo ? `，左键攻击永久觉醒【${evo.name}】` : ''}！`, 'gold');
 }
 
 function gainDiscipleXp(game, d, amount) {

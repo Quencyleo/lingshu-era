@@ -59,6 +59,7 @@ import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as DwarfFortress from './dwarfFortress.js';
+import * as LivingWorld from './livingWorld.js';
 import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
@@ -1494,6 +1495,8 @@ class LingShuGame {
     this._syncSquadOrderUi();
     if (this.tacticalBar) this.tacticalBar.selectedUnitIds = null;
     this.enemies = { surface: [], cavern: [], cavern_z2: [], cavern_z3: [], siege: [] };
+    this.townNpcs = [];
+    LivingWorld.stampTownsAndEcology(this);
     this.projectiles = [];
     this.effects = [];
     this.particles = [];
@@ -5472,6 +5475,9 @@ class LingShuGame {
       this.ui?.updateHud?.();
       return;
     }
+    if (LivingWorld.interactNearestTownNpc?.(this)) {
+      return;
+    }
     const { primary } = this.getNearbyInteractables();
     if (!primary) {
       this.toast('附近没有可交互的秘境传送阵、游商、战车、宗门大殿、星舰坠骸、废墟、成熟灵植、矿井、装配机或野生灵兽。');
@@ -8629,6 +8635,7 @@ class LingShuGame {
     if (typeof DwarfFortress.hydrateFortressState === 'function') {
       DwarfFortress.hydrateFortressState(this);
     }
+    try { LivingWorld.stampTownsAndEcology?.(this); } catch (_) {}
     // 旧档的殖民地数据也会恢复征召指令，待其加载后再清除残留战场目标。
     for (const unit of [...this.disciples, ...this.beasts]) {
       if (Number.isFinite(unit.preX) && Number.isFinite(unit.preY)) {
@@ -9703,6 +9710,7 @@ class LingShuGame {
 
         Ranching.updateRanching(this, simDt);
         try { DwarfFortress.updateFortress?.(this, simDt); } catch (_) {}
+        try { LivingWorld.updateLivingWorld?.(this, simDt); } catch (_) {}
         updateDisciples(this, simDt);
         try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
         updateBeasts(this, simDt);

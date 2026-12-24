@@ -71,6 +71,7 @@ import * as ArtisanMachines from './artisanMachines.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as Ranching from './ranching.js';
 import * as DwarfFortress from './dwarfFortress.js';
+import * as LivingWorld from './livingWorld.js';
 
 const MODAL_LABELS = {
   profile: '角色与个人属性 [U]',
@@ -8087,10 +8088,22 @@ export class UIManager {
         </div>
         <div class="cz-bar ${cls}"><i style="width:${pct}%"></i></div>`;
     }).join('');
+    const curRealm = Math.max(0, Math.floor(Number(p.realm) || 0));
+    const evoRows = (LivingWorld.REALM_LEFT_CLICK_EVOLUTIONS || []).filter(e => e.realm > 0 && e.realm <= curRealm + 1).map(e => {
+      const unlocked = e.realm <= curRealm;
+      return `<div class="cz-kv-row" style="align-items:flex-start;gap:8px;opacity:${unlocked ? '1' : '0.52'};">
+        <span class="cz-k" style="color:${unlocked ? '#c8a464' : '#9ca3af'};white-space:nowrap;">${unlocked ? '已觉醒' : '下境预览'} · ${this._esc(e.name)}</span>
+        <span class="cz-v" style="font-size:11px;text-align:right;font-weight:400;color:#d1d5db;">${this._esc(e.desc)}</span>
+      </div>`;
+    }).join('');
     return `
       <div class="cz-card">
         <div class="cz-card-title">生存状态</div>
         <div class="cz-kv">${html}</div>
+      </div>
+      <div class="cz-card">
+        <div class="cz-card-title">左键境界招式觉醒（每破一境叠加一招）</div>
+        <div class="cz-kv">${evoRows}</div>
       </div>`;
   }
 

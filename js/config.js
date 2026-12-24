@@ -996,6 +996,21 @@ export const ENEMY_TYPES = {
   boss_crystal_dragon: { id: 'boss_crystal_dragon', name: '【地宫古主】地脉玄晶古龙王', hp: 2200, dmg: 52, speed: 88, cult: 520, isBoss: true, ranged: true, loot: [['boss_core_dragon', 1], ['dragon_scale', 3], ['scroll_meteor', 1], ['spirit_stone', 45], ['credits', 680], ['void_crystal', 1]], color: '#38bdf8' },
   boss_cosmic_deity:   { id: 'boss_cosmic_deity',   name: '【诸天主宰】虚空星穹帝君',   hp: 2800, dmg: 64, speed: 94, cult: 750, isBoss: true, ranged: true, loot: [['void_crystal', 3], ['dragon_scale', 2], ['mech_core', 2], ['spirit_stone', 65], ['credits', 950]], color: '#c084fc' },
   ...FORTRESS_ENEMIES,
+  titan_mountain_ape: {
+    id: 'titan_mountain_ape', name: '移山巨猿·镇岳霸王', isBoss: true, isColossalTitan: true,
+    hp: 9500, dmg: 68, speed: 78, range: 58, cult: 650,
+    loot: [['boss_core_bronze', 2], ['iron', 25], ['spirit_stone', 20], ['credits', 1600]],
+  },
+  titan_sea_leviathan: {
+    id: 'titan_sea_leviathan', name: '跨海沧龙·镇海玄鲸', isBoss: true, isColossalTitan: true,
+    hp: 11000, dmg: 76, speed: 92, range: 64, cult: 780,
+    loot: [['boss_core_frost', 2], ['dragon_scale', 6], ['spirit_stone', 25], ['credits', 2000]],
+  },
+  titan_magma_colossus: {
+    id: 'titan_magma_colossus', name: '焚天熔岩巨像·地火泰坦', isBoss: true, isColossalTitan: true,
+    hp: 13500, dmg: 88, speed: 68, range: 62, cult: 950,
+    loot: [['boss_core_dragon', 2], ['adamantine_ore', 8], ['void_crystal', 6], ['credits', 2600]],
+  },
 };
 
 // 万象录 · 妖魔敌寇图鉴（背景志异・弱点攻略・掉落清单・危险评级 1~5 星）

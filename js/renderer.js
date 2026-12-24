@@ -3052,6 +3052,14 @@ export class PixelRenderer {
         lightSources.push({ x: m.x, y: m.y - 6, r: 78, color: 'rgba(233,196,106,0.18)' });
       }
     }
+    // v4.0.0 聚落与城池友好 NPC（可对话 / 交易 / 疗伤 / 招人 / 打探巨兽坐标）
+    if (game.activeLayer === 'surface' && Array.isArray(game.townNpcs)) {
+      for (const npc of game.townNpcs) {
+        if (!npc || !Number.isFinite(npc.x) || !Number.isFinite(npc.y)) continue;
+        drawables.push({ y: npc.y, kind: 'merchant', obj: { x: npc.x, y: npc.y, name: npc.name || '镇民' } });
+        if (npc.isLeader) lightSources.push({ x: npc.x, y: npc.y - 6, r: 72, color: 'rgba(233,196,106,0.16)' });
+      }
+    }
     if (game.activeLayer === 'surface' && game.visitingCaravan?.active && typeof game.visitingCaravan.x === 'number') {
       const cv = game.visitingCaravan;
       const dupM = Array.isArray(game.merchants) && game.merchants.some(m => m && Math.hypot(m.x - cv.x, m.y - cv.y) < 12);
@@ -6521,14 +6529,15 @@ export class PixelRenderer {
     }
     const isTactical32 = !isBoss && !isGuardian && spr && spr.width >= 32;
     const isSplitMini = !!(en.isSplitChild || en.isMini || en.splitChild);
-    const dw = isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 26;
-    const dh = isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 34;
-    const drawY = Math.floor(en.y - (isGuardian ? 38 : isBoss ? 34 : isSplitMini ? 16 : 24));
+    const isColossal = !!(en.isColossalTitan || (typeof en.typeId === 'string' && en.typeId.startsWith('titan_')));
+    const dw = isColossal ? (en.sizePx || 116) : isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 26;
+    const dh = isColossal ? (en.sizePx || 116) : isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 34;
+    const drawY = Math.floor(en.y - (isColossal ? Math.round(dh * 0.64) : isGuardian ? 38 : isBoss ? 34 : isSplitMini ? 16 : 24));
     const isPhase2 = (isBoss || isGuardian) && (en.enraged || en.phase >= 2 || en.hp <= en.maxHp * 0.5);
     const bob = Math.sin(elapsed * ((isBoss || isGuardian) ? 4.2 : 7) + en.x * 0.05) * ((isBoss || isGuardian) ? 2 : 1.2);
 
     // 地面像素阴影
-    this._drawPixelShadow(ctx, en.x, en.y + (isGuardian ? 24 : isBoss ? 22 : 11), isGuardian ? 48 : isBoss ? 42 : 20, isGuardian ? 12 : isBoss ? 11 : 6);
+    this._drawPixelShadow(ctx, en.x, en.y + (isColossal ? 36 : isGuardian ? 24 : isBoss ? 22 : 11), isColossal ? 92 : isGuardian ? 48 : isBoss ? 42 : 20, isColossal ? 24 : isGuardian ? 12 : isBoss ? 11 : 6);
 
     // Boss & 太古守护山灵底层专属神威光环（支持四大山灵 + 六大势力攻城主题 + 玄晶古龙 + 虚空帝君）
     if (isBoss || isGuardian) {
@@ -8906,6 +8915,35 @@ export class PixelRenderer {
       }
     }
 
+    // v4.0.0 五大实体聚落城市（明金城标）与三尊撞山跨海巨兽（赤红脉冲大标）小地图坐标
+    if (game.activeLayer === 'surface' && Array.isArray(world.towns)) {
+      for (const tw of world.towns) {
+        const tmx = Math.floor(toMx(tw.cx));
+        const tmy = Math.floor(toMy(tw.cy));
+        if (!inMini(tmx, tmy)) continue;
+        mctx.fillStyle = '#090e16';
+        mctx.fillRect(tmx - 4, tmy - 4, 8, 8);
+        mctx.fillStyle = '#e9c46a';
+        mctx.fillRect(tmx - 3, tmy - 3, 6, 6);
+        mctx.fillStyle = '#38f9d7';
+        mctx.fillRect(tmx - 1, tmy - 1, 2, 2);
+      }
+    }
+    if (game.activeLayer === 'surface') {
+      for (const en of (game.enemies?.surface || [])) {
+        if (!en || en.hp <= 0 || !en.isColossalTitan) continue;
+        const bmx = Math.floor(toMx(en.x / TILE_SIZE));
+        const bmy = Math.floor(toMy(en.y / TILE_SIZE));
+        if (!inMini(bmx, bmy)) continue;
+        const blink = Math.floor((game.elapsed || 0) * 4) % 2 === 0;
+        mctx.fillStyle = '#090e16';
+        mctx.fillRect(bmx - 5, bmy - 5, 10, 10);
+        mctx.fillStyle = blink ? '#ef4444' : '#f97316';
+        mctx.fillRect(bmx - 4, bmy - 4, 8, 8);
+        mctx.fillStyle = '#fef08a';
+        mctx.fillRect(bmx - 1, bmy - 1, 2, 2);
+      }
+    }
     // 灵兽、游商、敌人、Boss、门人、物流无人机、主角点
     for (const b of (game.beasts || [])) {
       if (b.hp <= 0) continue;
