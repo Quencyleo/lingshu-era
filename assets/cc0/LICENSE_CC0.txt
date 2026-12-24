@@ -10,7 +10,6 @@ and cleared for commercial distribution (including Steam and Web):
    - atlas_industrial.png (Pixel Platformer Industrial Expansion)
    - atlas_food.png (Pixel Platformer Food Expansion)
    - atlas_scifi_struct.png (RTS Sci-fi Structures)
-   - ships/*.png (Space Shooter Remastered & Space Shooter Extension)
 
 2. Ninja Adventure Asset Pack by Pixel-Boy (https://github.com/pixel-boy/NinjaAdventure) - License: CC0 1.0 Universal
    - ninja_floor.png
