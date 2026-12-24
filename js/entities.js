@@ -38,6 +38,7 @@ import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
+import * as DwarfFortress from './dwarfFortress.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
 
 const MAX_MOVE_STEPS = 16;
@@ -2724,6 +2725,8 @@ export function getPlayerStats(game) {
   const blessingMods = getSafeExpeditionBlessingMods(game);
   const fusionMods = SandboxFusion.getFusionStatModifiers(game);
   const pastoralMods = ArtisanMachines.getActivePastoralBuffModifiers(game);
+  const artifactMods = DwarfFortress.getArtifactPassiveBonuses(game);
+  if (artifactMods?.atkBonus > 0) dmg += artifactMods.atkBonus;
   if ((weapon.type === 'melee' || weapon.type === 'magic') && ownsSettlement(game, 'xuantian')) dmg *= 1.20;
   if ((weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) && ownsSettlement(game, 'chiyan')) dmg *= 1.25;
   if (weapon.type === 'melee' || weapon.type === 'magic') {
@@ -2755,7 +2758,7 @@ export function getPlayerStats(game) {
   if (armyBonus.hpMult > 1) maxHp = Math.round(maxHp * armyBonus.hpMult);
   if (ngMods?.active && ngMods.hpMult && ngMods.hpMult !== 1) maxHp = Math.max(40, Math.round(maxHp * ngMods.hpMult));
   const maxQi = realm.maxQi;
-  let def = Math.round(armor.def * affixState.armorMult) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0) + (pastoralMods.defBonus || 0);
+  let def = Math.round(armor.def * affixState.armorMult) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0) + (pastoralMods.defBonus || 0) + (artifactMods?.defBonus || 0);
   if (hasSectElder(game, 'war_elder')) def = Math.round(def * 1.2);
   if (anatomyMods.defMult !== 1) def = Math.max(0, Math.round(def * anatomyMods.defMult));
   if (fusionMods.defMult !== 1) def = Math.max(0, Math.round(def * fusionMods.defMult));

@@ -3653,10 +3653,26 @@ export function isTileSolid(tileOrWorld, tx, ty, isHostile = false) {
     ? getTile(tileOrWorld, tx, ty, false)
     : tileOrWorld;
   if (!tile) return true;
+  // v3.9.0 升降吊桥权威判定：放下时可通行（即使跨越水域/岩浆），收起时彻底封道阻挡
+  const rawBld = tile.building && !tile.building.blueprint ? tile.building : null;
+  let partAnchorBld = null;
+  if (hasBuildingPart(tile)) {
+    const part = tile.buildingPartOf;
+    if (hasWorld) {
+      const anchor = getTile(tileOrWorld, part.ox, part.oy, false);
+      if (anchor?.building && !anchor.building.blueprint) partAnchorBld = anchor.building;
+    } else if (part.id === 'drawbridge') {
+      partAnchorBld = { id: 'drawbridge', raised: Boolean(part.raised) };
+    }
+  }
+  const activeBridge = rawBld?.id === 'drawbridge' ? rawBld : (partAnchorBld?.id === 'drawbridge' ? partAnchorBld : null);
+  if (activeBridge) return Boolean(activeBridge.raised);
+  if (rawBld?.id === 'auto_door' && rawBld.lockedClosed) return true;
   if (hasMountainRock(tile)) return true;
   if (hasReservedFootprint(tile) && tile.megaFootprint.solid !== false) return true;
   if (
     tile.ground === 'water' ||
+    tile.ground === 'lava' ||
     tile.ground === 'lava_moat' ||
     tile.ground === 'poison_moat' ||
     tile.ground === 'ruin_wall' ||

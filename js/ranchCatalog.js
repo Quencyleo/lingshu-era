@@ -2,21 +2,33 @@
 // 100% 原创国风命名、零系统 Emoji、零外部参考名，严格通过反套利定价与 8 大品类契约。
 
 // ============================================================================
-// 1. 9 项新增狩猎 / 畜牧 / Boss 魂核与主动召唤物（RANCH_ITEMS）
+// 1. 狩猎、畜牧、Boss 魂核与召唤物（RANCH_ITEMS）
 // ============================================================================
 export const RANCH_ITEMS = {
-  // --- 狩猎 / 畜牧基础 (3) ---
+  // --- 狩猎 / 畜牧基础 ---
   beast_leather: {
-    name: '灵兽皮革', icon: '皮', uiIcon: 'ore', cat: 'mat', price: 16,
-    desc: '狩猎或牧场屠宰所得柔韧兽皮，用于缝制制式玄铁军备、行军干粮囊与踏云疾风履等动作饰品。',
+    name: '兽皮', icon: '皮', uiIcon: 'ore', cat: 'mat', price: 16,
+    desc: '在屠宰台剥下的整张兽皮。可缝制护甲内衬、行军干粮囊，也能用来做踏云疾风履。',
   },
   beast_bone: {
-    name: '灵兽坚骨', icon: '骨', uiIcon: 'ore', cat: 'mat', price: 14,
-    desc: '富含灵钙的野生灵兽硬骨，可研磨为速生/蕴灵田园灵肥，亦为炼制 Boss 召唤祭器之主材。',
+    name: '兽骨', icon: '骨', uiIcon: 'ore', cat: 'mat', price: 14,
+    desc: '分解中型或大型兽尸得到的硬骨。磨成骨粉可配制肥料，完整的兽骨可用来雕刻玄冰祭角。',
   },
   hay_bundle: {
-    name: '干牧草束', icon: '草', uiIcon: 'crop', cat: 'crop', price: 10, isFeed: true, nutritionValue: 1.5,
-    desc: '捆扎晾干的香甜灵牧草，投入【木制草料槽】可在寒冬或高密度围栏内稳定维持牲畜饱腹与繁殖。',
+    name: '干草束', icon: '草', uiIcon: 'crop', cat: 'crop', price: 10, isFeed: true, nutritionValue: 1.5,
+    desc: '晒干扎紧的草料。冬天或牧场缺草时，放进【草料槽】给牲畜补食。',
+  },
+  carcass_small: {
+    name: '小型兽尸', icon: '小', uiIcon: 'beast', cat: 'mat', price: 110,
+    desc: '家鸡、绿头鸭、山兔等小型猎物的尸体，需带回【屠宰台】分解为鲜肉、羽毛或兽皮。',
+  },
+  carcass_medium: {
+    name: '中型兽尸', icon: '中', uiIcon: 'beast', cat: 'mat', price: 125,
+    desc: '野猪、绵羊、山羊、鹿等中型猎物的尸体，带回【屠宰台】分解为大量鲜肉、兽皮与兽骨。',
+  },
+  carcass_large: {
+    name: '大型兽尸', icon: '大', uiIcon: 'beast', cat: 'mat', price: 210,
+    desc: '奶牛、蛮牛、白虎、巨兽等大型猎物的尸体，带回【屠宰台】分解为丰厚鲜肉、厚兽皮与坚骨。',
   },
 
   // --- Boss 魂核 (3) ---
@@ -55,12 +67,15 @@ export const RANCH_ITEMS = {
 };
 
 // ============================================================================
-// 2. 9 项新增物品 1:1 归类表（RANCH_ITEM_CATEGORY_MAP）
+// 2. 物品归类表（RANCH_ITEM_CATEGORY_MAP）
 // ============================================================================
 export const RANCH_ITEM_CATEGORY_MAP = Object.freeze({
   beast_leather: 'ore_material',
   beast_bone: 'ore_material',
   hay_bundle: 'seed_crop',
+  carcass_small: 'ore_material',
+  carcass_medium: 'ore_material',
+  carcass_large: 'ore_material',
   boss_core_bronze: 'relic_special',
   boss_core_frost: 'relic_special',
   boss_core_dragon: 'relic_special',
@@ -72,9 +87,20 @@ export const RANCH_ITEM_CATEGORY_MAP = Object.freeze({
 // ============================================================================
 // 3. 7 种新增野生 / 畜牧动物（RANCH_SPECIES）+ 原有 6 种神兽狩猎/畜牧扩展字段
 // ============================================================================
+// 屠宰台和配方共用同一份产量表。狩猎与牧场只产出整具兽尸。
+export const CARCASS_BUTCHER_YIELDS = Object.freeze({
+  carcass_small: Object.freeze({ meat: 2, beast_leather: 1, duck_feather: 1 }),
+  carcass_medium: Object.freeze({ meat: 4, beast_leather: 2, beast_bone: 1 }),
+  carcass_large: Object.freeze({ meat: 6, beast_leather: 4, beast_bone: 2 }),
+});
+
+function carcassDrops(carcassType) {
+  return { carcassType, huntLoot: [[carcassType, 1]], slaughterYield: [[carcassType, 1]] };
+}
+
 export const RANCH_SPECIES = {
   spirit_chicken: {
-    id: 'spirit_chicken', name: '青云灵鸡', icon: '鸡',
+    id: 'spirit_chicken', name: '家鸡', icon: '鸡',
     hp: 45, dmg: 4, speed: 88, rideSpeed: 0, rideable: false,
     food: 'rice', favFood: 'rice', premiumFood: 'golden_corn',
     tameMode: 'peaceful', maxTorpor: 60, skittishRadius: 95, tameReq: 40,
@@ -82,11 +108,10 @@ export const RANCH_SPECIES = {
     diet: 'herbivore', penAnimal: true, revengeChance: 0, nutritionNeed: 0.25,
     productId: 'spirit_egg', rareProductId: 'gold_spirit_egg', productCycleSec: 95,
     breedCycleDays: 3, offspringMax: 2,
-    huntLoot: [['meat', 1], ['duck_feather', 1]],
-    slaughterYield: [['meat', 1], ['duck_feather', 1]],
+    ...carcassDrops('carcass_small'),
   },
   spirit_duck: {
-    id: 'spirit_duck', name: '碧波青鸭', icon: '鸭',
+    id: 'spirit_duck', name: '绿头鸭', icon: '鸭',
     hp: 55, dmg: 5, speed: 92, rideSpeed: 0, rideable: false,
     food: 'rice', favFood: 'rice', premiumFood: 'fish_shrimp',
     tameMode: 'peaceful', maxTorpor: 65, skittishRadius: 95, tameReq: 45,
@@ -94,11 +119,10 @@ export const RANCH_SPECIES = {
     diet: 'herbivore', penAnimal: true, revengeChance: 0, nutritionNeed: 0.3,
     productId: 'duck_egg', rareProductId: 'duck_feather', productCycleSec: 105,
     breedCycleDays: 3, offspringMax: 2,
-    huntLoot: [['meat', 1], ['duck_feather', 2]],
-    slaughterYield: [['meat', 1], ['duck_feather', 2]],
+    ...carcassDrops('carcass_small'),
   },
   wild_rabbit: {
-    id: 'wild_rabbit', name: '山林玉兔', icon: '兔',
+    id: 'wild_rabbit', name: '山兔', icon: '兔',
     hp: 40, dmg: 4, speed: 138, rideSpeed: 0, rideable: false,
     food: 'turnip_jade', favFood: 'turnip_jade', premiumFood: 'spring_berry',
     tameMode: 'peaceful', maxTorpor: 55, skittishRadius: 150, tameReq: 55,
@@ -106,11 +130,10 @@ export const RANCH_SPECIES = {
     diet: 'herbivore', penAnimal: true, revengeChance: 0, nutritionNeed: 0.25,
     productId: 'rabbit_foot', rareProductId: 'rabbit_foot', productCycleSec: 150,
     breedCycleDays: 3, offspringMax: 2,
-    huntLoot: [['meat', 1], ['beast_leather', 1], ['rabbit_foot', 1]],
-    slaughterYield: [['meat', 1], ['beast_leather', 1], ['rabbit_foot', 1]],
+    ...carcassDrops('carcass_small'),
   },
   wild_boar: {
-    id: 'wild_boar', name: '黑鬃玄猪', icon: '猪',
+    id: 'wild_boar', name: '黑毛野猪', icon: '猪',
     hp: 135, dmg: 18, speed: 112, rideSpeed: 0, rideable: false,
     food: 'spring_potato', favFood: 'spring_potato', premiumFood: 'honey_yam',
     tameMode: 'knockout', maxTorpor: 110, skittishRadius: 0, tameReq: 90,
@@ -118,11 +141,10 @@ export const RANCH_SPECIES = {
     diet: 'omnivore', penAnimal: true, revengeChance: 0.45, nutritionNeed: 0.6,
     productId: 'wild_truffle', rareProductId: 'wild_truffle', productCycleSec: 145,
     breedCycleDays: 4, offspringMax: 2,
-    huntLoot: [['meat', 3], ['beast_leather', 2], ['beast_bone', 1]],
-    slaughterYield: [['meat', 3], ['beast_leather', 2], ['beast_bone', 1]],
+    ...carcassDrops('carcass_medium'),
   },
   spirit_sheep: {
-    id: 'spirit_sheep', name: '雪绒灵羊', icon: '羊',
+    id: 'spirit_sheep', name: '绵羊', icon: '羊',
     hp: 95, dmg: 8, speed: 86, rideSpeed: 0, rideable: false,
     food: 'hay_bundle', favFood: 'hay_bundle', premiumFood: 'rice',
     tameMode: 'peaceful', maxTorpor: 85, skittishRadius: 105, tameReq: 65,
@@ -130,11 +152,10 @@ export const RANCH_SPECIES = {
     diet: 'herbivore', penAnimal: true, revengeChance: 0, nutritionNeed: 0.5,
     productId: 'spirit_wool', rareProductId: 'spirit_wool', productCycleSec: 120, shearable: true,
     breedCycleDays: 4, offspringMax: 1,
-    huntLoot: [['meat', 2], ['beast_leather', 1], ['spirit_wool', 2]],
-    slaughterYield: [['meat', 2], ['beast_leather', 1], ['spirit_wool', 2]],
+    ...carcassDrops('carcass_medium'),
   },
   spirit_cow: {
-    id: 'spirit_cow', name: '青崖灵牛', icon: '牛',
+    id: 'spirit_cow', name: '奶牛', icon: '牛',
     hp: 165, dmg: 14, speed: 78, rideSpeed: 0, rideable: false,
     food: 'hay_bundle', favFood: 'hay_bundle', premiumFood: 'golden_corn',
     tameMode: 'peaceful', maxTorpor: 115, skittishRadius: 85, tameReq: 85,
@@ -142,11 +163,10 @@ export const RANCH_SPECIES = {
     diet: 'herbivore', penAnimal: true, revengeChance: 0.15, nutritionNeed: 0.85,
     productId: 'spirit_milk', rareProductId: 'large_spirit_milk', productCycleSec: 115, milkable: true,
     breedCycleDays: 5, offspringMax: 1,
-    huntLoot: [['meat', 4], ['beast_leather', 3], ['beast_bone', 2]],
-    slaughterYield: [['meat', 4], ['beast_leather', 3], ['beast_bone', 2]],
+    ...carcassDrops('carcass_large'),
   },
   spirit_goat: {
-    id: 'spirit_goat', name: '仙山白羊', icon: '羊',
+    id: 'spirit_goat', name: '山羊', icon: '羊',
     hp: 115, dmg: 12, speed: 98, rideSpeed: 0, rideable: false,
     food: 'hay_bundle', favFood: 'hay_bundle', premiumFood: 'autumn_bokchoy',
     tameMode: 'peaceful', maxTorpor: 95, skittishRadius: 100, tameReq: 75,
@@ -154,34 +174,33 @@ export const RANCH_SPECIES = {
     diet: 'herbivore', penAnimal: true, revengeChance: 0.10, nutritionNeed: 0.55,
     productId: 'goat_milk', rareProductId: 'goat_milk', productCycleSec: 125, milkable: true,
     breedCycleDays: 4, offspringMax: 1,
-    huntLoot: [['meat', 3], ['beast_leather', 2], ['beast_bone', 1]],
-    slaughterYield: [['meat', 3], ['beast_leather', 2], ['beast_bone', 1]],
+    ...carcassDrops('carcass_medium'),
   },
 };
 
 export const LEGACY_BEAST_RANCH_EXT = Object.freeze({
   spirit_stag: Object.freeze({
-    huntLoot: [['meat', 2], ['beast_leather', 2], ['beast_bone', 1]],
+    ...carcassDrops('carcass_medium'),
     revengeChance: 0.05, penAnimal: false, nutritionNeed: 0.65, productId: 'goat_milk',
   }),
   armored_ox: Object.freeze({
-    huntLoot: [['meat', 4], ['beast_leather', 3], ['beast_bone', 2]],
+    ...carcassDrops('carcass_large'),
     revengeChance: 0.65, penAnimal: false, nutritionNeed: 0.95, productId: 'spirit_milk',
   }),
   thunder_tiger: Object.freeze({
-    huntLoot: [['meat', 3], ['beast_leather', 3], ['beast_bone', 2]],
+    ...carcassDrops('carcass_large'),
     revengeChance: 0.90, penAnimal: false, nutritionNeed: 0.90, productId: 'spirit_wool',
   }),
   azure_phoenix: Object.freeze({
-    huntLoot: [['meat', 2], ['duck_feather', 3], ['spirit_stone', 1]],
+    ...carcassDrops('carcass_large'),
     revengeChance: 0.55, penAnimal: false, nutritionNeed: 0.70, productId: 'spirit_egg',
   }),
   xuanwu: Object.freeze({
-    huntLoot: [['meat', 3], ['beast_bone', 3], ['stone', 4]],
+    ...carcassDrops('carcass_large'),
     revengeChance: 0.40, penAnimal: false, nutritionNeed: 0.85, productId: 'duck_egg',
   }),
   mecha_qilin: Object.freeze({
-    huntLoot: [['iron', 4], ['spirit_stone', 3], ['beast_bone', 2]],
+    ...carcassDrops('carcass_large'),
     revengeChance: 0.95, penAnimal: false, nutritionNeed: 1.0, productId: 'wild_truffle',
   }),
 });
@@ -194,7 +213,7 @@ export const RANCH_RELICS = {
     id: 'cloud_boots', name: '踏云疾风履', icon: '履', uiIcon: 'speed',
     speedMult: 1.32, dashCdMult: 0.75,
     cost: { boss_core_bronze: 1, beast_leather: 6, spirit_stone: 6 },
-    desc: '青铜古煞魂核配灵兽皮革锻造的身法灵履：移速 +32%，灵气冲刺冷却缩减 25%！',
+    desc: '将青铜古煞魂核嵌入兽皮制成的灵履。移速 +32%，灵气冲刺冷却缩减 25%。',
   },
   return_mirror: {
     id: 'return_mirror', name: '缩地归宗镜', icon: '镜', uiIcon: 'relic',
@@ -211,26 +230,32 @@ export const RANCH_RELICS = {
 };
 
 // ============================================================================
-// 5. 3 座围栏畜牧建筑（RANCH_BUILDINGS，均为 1×1，归入 cat: 'farming'）
+// 5. 牧场与屠宰设施（RANCH_BUILDINGS）
 // ============================================================================
 export const RANCH_BUILDINGS = {
   ranch_fence: {
     id: 'ranch_fence', name: '木制牧栏', cat: 'farming', icon: '栏', uiIcon: 'build',
     solid: false, blocksAnimals: true, isFence: true, isRanchFence: true,
     sizeW: 1, sizeH: 1, hp: 140, cost: { wood: 2 },
-    desc: '1×1 轻便原木牧栏：阻挡围栏内放养牲畜越界出逃，掌门与门人可自由跨栏进出照料！',
+    desc: '用木栏围出牧场。牲畜无法越栏，掌门和门人可以自由出入。',
   },
   pen_marker: {
-    id: 'pen_marker', name: '宗门畜牧牌', cat: 'farming', icon: '牌', uiIcon: 'beast',
+    id: 'pen_marker', name: '牧场标志牌', cat: 'farming', icon: '牌', uiIcon: 'beast',
     solid: true, isPenMarker: true, isPastureStation: true,
     sizeW: 1, sizeH: 1, hp: 160, cost: { wood: 6, stone: 2 },
-    desc: '1×1 围栏畜牧核心标牌：立于闭合牧栏内自动识别牧场面积、草料承载力、放养物种与自动屠宰上限！',
+    desc: '立在围好的牧场内，查看面积和草料供应，选择放养种类并设置自动屠宰上限。',
   },
   feed_trough: {
-    id: 'feed_trough', name: '木制草料槽', cat: 'farming', icon: '槽', uiIcon: 'crop',
+    id: 'feed_trough', name: '草料槽', cat: 'farming', icon: '槽', uiIcon: 'crop',
     solid: false, isFeedTrough: true, isTrough: true, isPastureStation: true, feedCapacity: 24,
     sizeW: 1, sizeH: 1, hp: 140, cost: { wood: 8, iron: 1 },
-    desc: '1×1 围栏自动草料槽：自动储存干牧草束与灵稻，在寒冬无草或高密度放养时持续维持围栏牲畜饱腹！',
+    desc: '可存放干草束和稻谷。牧草不够时，牲畜会来槽边进食。',
+  },
+  butcher_table: {
+    id: 'butcher_table', name: '屠宰台', cat: 'farming', icon: '屠', uiIcon: 'craft',
+    solid: true, isButcherTable: true, sizeW: 2, sizeH: 1, hp: 220,
+    cost: { wood: 10, iron: 4, stone: 4 },
+    desc: '专业屠宰分解工作台：将狩猎或牧场得到的兽尸分解为鲜肉、兽皮、兽骨与羽绒，空闲工匠门人也会自动处理积压兽尸。',
   },
 };
 
@@ -239,24 +264,39 @@ export const RANCH_BUILDINGS = {
 // ============================================================================
 export const RANCH_RECIPES = [
   {
-    id: 'craft_hay_bundle', name: '捆扎·干牧草束', cat: 'seed',
+    id: 'butcher_small', name: '分解·小型兽尸', cat: 'food', station: 'butcher_table',
+    in: { carcass_small: 1 }, out: CARCASS_BUTCHER_YIELDS.carcass_small,
+    desc: '在【屠宰台】解开猎物包，分出鲜肉、兽皮和鸭羽。',
+  },
+  {
+    id: 'butcher_medium', name: '分解·中型兽尸', cat: 'food', station: 'butcher_table',
+    in: { carcass_medium: 1 }, out: CARCASS_BUTCHER_YIELDS.carcass_medium,
+    desc: '在【屠宰台】剥下兽皮，分切鲜肉，留下可磨成骨粉的兽骨。',
+  },
+  {
+    id: 'butcher_large', name: '分解·大型兽尸', cat: 'food', station: 'butcher_table',
+    in: { carcass_large: 1 }, out: CARCASS_BUTCHER_YIELDS.carcass_large,
+    desc: '在【屠宰台】分割大型猎物，收取大批鲜肉、兽皮和兽骨。',
+  },
+  {
+    id: 'craft_hay_bundle', name: '捆扎·干草束', cat: 'seed',
     out: { hay_bundle: 2 }, in: { rice: 1, wood: 1 },
-    desc: '以灵稻秸秆与灵木绳捆扎 2 份干牧草束，投入木制草料槽可供牧场牲畜越冬果腹。',
+    desc: '用树皮绳把晒干的稻秆扎成 2 束，存进草料槽给牲畜过冬。',
   },
   {
-    id: 'craft_bone_speed_fert', name: '研磨·骨粉速生肥', cat: 'seed',
+    id: 'craft_bone_speed_fert', name: '骨粉配肥·速生肥料', cat: 'seed',
     out: { fert_speed: 1 }, in: { beast_bone: 2, wood: 2 },
-    desc: '将狩猎所得灵兽坚骨磨成骨粉配木灰，制得 1 份速生催芽肥，令灵田作物生长加快 25%。',
+    desc: '把兽骨磨成粉，拌入木灰制成 1 份速生肥料。作物生长速度提高 25%。',
   },
   {
-    id: 'craft_bone_quality_fert', name: '精配·骨髓蕴灵肥', cat: 'seed',
+    id: 'craft_bone_quality_fert', name: '骨粉配肥·优质肥料', cat: 'seed',
     out: { fert_quality: 1 }, in: { beast_bone: 2, tree_sap: 1 },
-    desc: '以灵兽坚骨髓配灵木树液调和 1 份上品蕴灵肥，抵消一档缺水降级并提升银/金星收获率。',
+    desc: '用树液调和骨粉，制成 1 份优质肥料。可抵消一档缺水降级，提高银星和金星收获率。',
   },
   {
     id: 'craft_leather_armor_gear', name: '缝制·兽皮精制军备', cat: 'combat',
     out: { war_gear: 1 }, in: { beast_leather: 2, iron: 1 },
-    desc: '以柔韧灵兽皮革为衬、精铁为甲片缝制制式玄铁军备，变猎获为宗门战备！',
+    desc: '将精铁甲片缝在柔韧的兽皮衬里上，制成一套制式玄铁军备。',
   },
   {
     id: 'craft_leather_ration_pack', name: '备制·兽皮行军肉干囊', cat: 'food',

@@ -169,7 +169,7 @@ function getTerrainKind(tile) {
 }
 
 function getSunShadowVec(game) {
-  if (game.activeLayer === 'cavern' || game.activeLayer === 'siege') {
+  if (game.activeLayer === 'cavern' || game.activeLayer === 'cavern_z2' || game.activeLayer === 'cavern_z3' || game.activeLayer === 'siege') {
     return { dx: 2, dy: 2, alpha: 0.24 };
   }
   const h = game.timeOfDay ?? 12;
@@ -192,6 +192,7 @@ const GROUND_CODE = Object.assign(Object.create(null), {
   tundra: 12, cavern: 13, siege_stone: 14, lava_moat: 15,
   poison_moat: 16, void_space: 17, glassed_crater: 18,
   reclaimed_land: 19, spirit_rift: 20, space_deck: 21,
+  fungus_floor: 22, lava: 23, basalt: 24, magma_tile: 25,
 });
 
 const ROCK_CODE = Object.assign(Object.create(null), {
@@ -847,6 +848,7 @@ export class PixelRenderer {
           if (t.overheadMountain) code |= 1024;
           if (t.isMountainPass) code |= 2048;
           if (t.ruinBuilding) code |= 4096;
+          if (t.engraving || t.engraved) code |= 65536;
           const b = t.building;
           if (b && !b.blueprint && WALL_CONNECT_IDS.has(b.id)) code |= 8192;
           if (hasMountainRock(t)) {
@@ -1078,11 +1080,20 @@ export class PixelRenderer {
             } else if (tile.ground === 'spirit_rift') {
               gSpr = this.sprites.tiles[`spirit_rift_${tHash % 4}`] || this.sprites.tiles.spirit_rift;
               entry.specialTiles.push({ tx, ty, kind: 'spirit_rift' });
+            } else if (tile.ground === 'fungus_floor') {
+              gSpr = this.sprites.tiles.fungus_floor || this.sprites.tiles.cave_stone;
+            } else if (tile.ground === 'lava' || tile.ground === 'magma_tile') {
+              gSpr = this.sprites.tiles.magma_tile || this.sprites.tiles.lava || this.sprites.tiles.lava_moat;
+            } else if (tile.ground === 'basalt') {
+              gSpr = this.sprites.tiles.basalt || this.sprites.tiles.cave_stone;
             } else {
               gSpr = this.sprites.tiles[tile.ground] || this.sprites.tiles.grass_0;
             }
           }
           if (gSpr) cctx.drawImage(gSpr, px, py, TILE_SIZE, TILE_SIZE);
+          if ((tile.engraving || tile.engraved) && this.sprites.tiles.engraved_overlay) {
+            cctx.drawImage(this.sprites.tiles.engraved_overlay, px, py, TILE_SIZE, TILE_SIZE);
+          }
 
           // 4 大天然峡谷关隘静态踏石烘焙（零每帧字符串！）
           const pKey = packTileCoord(tx, ty);
@@ -1216,12 +1227,28 @@ export class PixelRenderer {
     }
   }
 
+  invalidateAllTerrainChunks() {
+    this._terrainChunkCache?.clear?.();
+    this._terrainChunkWorldCounts?.clear?.();
+    if (this.gpu && typeof this.gpu.clear === 'function') {
+      try { this.gpu.clear(); } catch (_) {}
+    }
+  }
+
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const bw = Math.max(1, Math.round(w * dpr));
+    const bh = Math.max(1, Math.round(h * dpr));
+    this._viewW = w;
+    this._viewH = h;
+    this._dpr = dpr;
+    if (this.canvas.width !== bw || this.canvas.height !== bh) {
+      this.canvas.width = bw;
+      this.canvas.height = bh;
+      this.canvas.style.width = `${w}px`;
+      this.canvas.style.height = `${h}px`;
       this.lightCanvas.width = Math.max(1, Math.floor(w / 2));
       this.lightCanvas.height = Math.max(1, Math.floor(h / 2));
       if (this.gpu && this.gpu.isActive()) {
@@ -1235,8 +1262,10 @@ export class PixelRenderer {
   render(game, dt = 0.016) {
     this.resize();
     const ctx = this.ctx;
-    const W = this.canvas.width;
-    const H = this.canvas.height;
+    const dpr = this._dpr || 1;
+    const W = this._viewW || window.innerWidth;
+    const H = this._viewH || window.innerHeight;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
     const world = game && typeof game.getCurrentWorld === 'function'
@@ -2256,6 +2285,33 @@ export class PixelRenderer {
             } else if (b.id === 'armory') {
               bSpr = this.sprites.buildings?.armory
                 || (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite('armory', animFrame4, false) : null);
+            } else if (b.id === 'drawbridge') {
+              bSpr = b.raised
+                ? (this.sprites.buildings.drawbridge_raised || this.sprites.buildings.drawbridge)
+                : this.sprites.buildings.drawbridge;
+            } else if (b.id === 'mech_lever') {
+              bSpr = b.pulled
+                ? (this.sprites.buildings.mech_lever_on || this.sprites.buildings.mech_lever)
+                : this.sprites.buildings.mech_lever;
+              const links = Array.isArray(b.linkedTargets) ? b.linkedTargets : (b.linkedTarget ? [b.linkedTarget] : []);
+              const isSelectedLever = game.colonyHud?.state?.selectedEntity?.ref === b || (game.hoverTile?.tx === tx && game.hoverTile?.ty === ty);
+              if (links.length > 0 && isSelectedLever) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(200, 164, 100, 0.72)';
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash([4, 3]);
+                for (const lt of links) {
+                  if (!lt || !Number.isFinite(lt.tx) || !Number.isFinite(lt.ty)) continue;
+                  ctx.beginPath();
+                  ctx.moveTo(centerX, centerY);
+                  ctx.lineTo((lt.tx + 0.5) * TILE_SIZE, (lt.ty + 0.5) * TILE_SIZE);
+                  ctx.stroke();
+                }
+                ctx.restore();
+              }
+            } else if (b.id === 'magma_smelter' || b.id === 'magma_forge') {
+              bSpr = this.sprites.buildings[b.id];
+              lightSources.push({ x: centerX, y: centerY, r: b.id === 'magma_forge' ? 115 : 85, color: 'rgba(249,115,22,0.22)' });
             } else if (b.id === 'stone_floor') {
               bSpr = this.sprites.tiles[`stone_floor_${v6}`] || this.sprites.tiles.stone_floor || this.sprites.buildings.stone_floor;
             } else if (this.sprites.getBuildingSprite) {
@@ -5848,6 +5904,19 @@ export class PixelRenderer {
     const dh = 34;
     const drawY = Math.floor(d.y - ((isRam || isCannon) ? 22 : 24) + bob);
 
+    // v3.9.0 奇思异境灵感金辉（极简呼吸光点，醒目不花哨）
+    if (d.strangeMood && !this._a11y?.lowFx) {
+      const sp = 0.5 + 0.5 * Math.sin(elapsed * 5.2 + d.x * 0.05);
+      ctx.save();
+      ctx.strokeStyle = `rgba(200, 164, 100, ${(0.55 + sp * 0.4).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(Math.floor(d.x), Math.floor(drawY - 6), 5 + sp * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#fde68a';
+      ctx.fillRect(Math.floor(d.x) - 1, Math.floor(drawY - 7), 3, 3);
+      ctx.restore();
+    }
     // v3.4.0/v3.5.0 门人征召态（d.drafted）：脚下清晰青玉战术选圈（命令连线已统一交由 Layer 3.95 renderTacticalOrderLines 防双绘）
     if (d.drafted) {
       const dp = 0.5 + 0.5 * Math.sin(elapsed * 4.5 + d.x * 0.03);
@@ -12694,13 +12763,16 @@ export class PixelRenderer {
         }
       }
 
-      // 16×16 真实像素战利品图标 + 稀有度发光底座
-      ctx.fillStyle = `rgba(${st.rgb}, 0.32)`;
-      ctx.fillRect(ix - 8, iy - 14, 16, 16);
+      // 16×16 真实像素战利品图标 + 稀有度发光底座（猎物尸体略大以突出地面搬运辨识度）
       const itemKey = dr.itemId || dr.item || dr.key || 'spirit_stone';
+      const isCarcassDrop = Boolean(dr.isCarcass || String(itemKey).startsWith('carcass_'));
+      const iconSz = isCarcassDrop ? 20 : 16;
+      const halfSz = iconSz >> 1;
+      ctx.fillStyle = isCarcassDrop ? 'rgba(200, 164, 100, 0.24)' : `rgba(${st.rgb}, 0.32)`;
+      ctx.fillRect(ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
       const spr = this.sprites.getItemSprite ? this.sprites.getItemSprite(itemKey) : this.sprites.items?.[itemKey];
       if (spr) {
-        ctx.drawImage(spr, ix - 8, iy - 14, 16, 16);
+        ctx.drawImage(spr, ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
       } else {
         ctx.fillStyle = '#090e16'; ctx.fillRect(ix - 5, iy - 11, 10, 10);
         ctx.fillStyle = col; ctx.fillRect(ix - 4, iy - 10, 8, 8);

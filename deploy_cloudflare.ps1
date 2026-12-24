@@ -30,9 +30,9 @@ if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
 
 $CoreJs = @(
     "achievements.js","anatomy.js","armory.js","artisanMachines.js","audio.js","blueprints.js","bonds.js","bossPatterns.js",
-    "colonyHud.js","colonyZones.js","config.js","cosmos.js","devconsole.js","ecology.js",
+    "cc0AtlasLoader.js","colonyHud.js","colonyZones.js","config.js","cosmos.js","devconsole.js","dwarfFortress.js","ecology.js",
     "enemyAI.js","entities.js","expeditions.js","factions.js","factory.js",
-    "farmEconomy.js","farming.js","feedback.js","formation.js","game.js",
+    "farmEconomy.js","farming.js","feedback.js","formation.js","fortressCatalog.js","fortressSprites.js","game.js",
     "gpuRenderer.js","intro.js","kinship.js","landmarks.js","llm.js","logisticsOverlay.js",
     "megastructures.js","multiplayer.js","orbitalDescent.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js","planetGlobe.js",
     "portraits.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js","realm.js","realmPowers.js","renderer.js",
@@ -52,6 +52,11 @@ foreach ($vf in $VendorJs) {
     $src = Join-Path $Root "js\$vf"
     if (-not (Test-Path $src)) { throw "Missing vendor JS module: $src" }
     Copy-Item $src (Join-Path $PublicDir "js\$vf") -Force
+}
+
+if (Test-Path (Join-Path $Root "assets\cc0")) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "assets\cc0") | Out-Null
+    Copy-Item (Join-Path $Root "assets\cc0\*") (Join-Path $PublicDir "assets\cc0\") -Force
 }
 
 # Write _headers (UTF-8 no BOM) for optimal Cloudflare CDN caching & security
@@ -91,7 +96,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '3.8.0', coreJsCount: 59, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '3.9.0', coreJsCount: 63, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });

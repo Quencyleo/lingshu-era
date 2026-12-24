@@ -70,6 +70,7 @@ import {
 import * as ArtisanMachines from './artisanMachines.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as Ranching from './ranching.js';
+import * as DwarfFortress from './dwarfFortress.js';
 
 const MODAL_LABELS = {
   profile: '角色与个人属性 [U]',
@@ -2114,6 +2115,7 @@ export class UIManager {
         ['controls', '操作说明'],
         ['pastoral', '山海物产图鉴'],
         ['bestiary', '妖魔图鉴'],
+        ['chronicle', '传世编年'],
         ['achievements', '宗门成就'],
       ];
       this.currentTab = this.currentTab || 'pillars';
@@ -2121,6 +2123,7 @@ export class UIManager {
       if (this.currentTab === 'achievements') renderAchievementsPanel(bodyEl, this.game);
       else if (this.currentTab === 'bestiary') this._renderBestiaryBody(bodyEl);
       else if (this.currentTab === 'pastoral') this._renderPastoralCodexBody(bodyEl);
+      else if (this.currentTab === 'chronicle') this._renderFortressChronicleBody(bodyEl);
       else this._renderCodexBody(bodyEl, this.currentTab);
     }
     const finalRenderKey = `${name}:${this.currentTab || ''}`;
@@ -2586,8 +2589,12 @@ export class UIManager {
         if (def?.cureBleed) statChips.push({ text: '止血' });
         if (def?.cureInfect) statChips.push({ text: '驱毒' });
         const isGeode = Boolean(def && (def.isGeode || Object.hasOwn(GEODE_LOOT_TABLES, slot.id)));
+        const isCarcass = Boolean(def && (def.isCarcass || String(slot.id).startsWith('carcass_')));
+        const isTrappedCage = slot.id === 'trapped_cage';
         const pastoralBuffDef = (def && Object.hasOwn(PASTORAL_DISH_BUFFS, slot.id)) ? PASTORAL_DISH_BUFFS[slot.id] : null;
         if (isGeode) statChips.push({ text: '可敲开晶簇', color: '#3eb89a' });
+        if (isCarcass) statChips.push({ text: '需屠宰台分解', color: '#c8a464' });
+        if (isTrappedCage) statChips.push({ text: '活捉异兽铁笼', color: '#c8a464' });
         if (pastoralBuffDef) statChips.push({ text: `仙膳·${pastoralBuffDef.name} (${pastoralBuffDef.durationSec}s)`, color: '#3eb89a' });
         if (sellP > 0) statChips.push({ text: `估价 ${sellP} 币` });
 
@@ -2641,6 +2648,63 @@ export class UIManager {
             }
           });
           actions.appendChild(btn);
+        } else if (isCarcass) {
+          const hasTable = Ranching.hasCompletedButcherTable ? Ranching.hasCompletedButcherTable(g) : false;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary inv2-act-main';
+          btn.dataset.action = 'butcher-carcass';
+          btn.textContent = hasTable ? '在屠宰台分解' : '需先建造屠宰台';
+          btn.disabled = !hasTable || Math.floor(g.inv?.[slot.id] || 0) < 1;
+          btn.addEventListener('click', () => {
+            const res = Ranching.butcherCarcass(g, slot.id);
+            if (res?.ok) {
+              g.audio?.play?.('craft');
+              g.syncBackpack?.();
+              this.renderHotbar();
+              this.updateHud();
+            } else {
+              g.toast?.(res?.reason === 'no_butcher_table' ? '请先在营地建造【屠宰台】再分解猎物尸体' : '当前无法分解该尸体', 'warn');
+            }
+            refreshView();
+          });
+          actions.appendChild(btn);
+        } else if (isTrappedCage) {
+          const btnRansom = document.createElement('button');
+          btnRansom.type = 'button';
+          btnRansom.className = 'btn-primary inv2-act-main';
+          btnRansom.dataset.action = 'cage-ransom';
+          btnRansom.textContent = '遣返收赎';
+          btnRansom.disabled = Math.floor(g.inv?.[slot.id] || 0) < 1;
+          btnRansom.addEventListener('click', () => {
+            const res = DwarfFortress.releaseCagedCreature(g, 'ransom');
+            if (res?.ok) {
+              g.audio?.play?.('coin');
+              this.updateHud();
+            } else {
+              g.toast?.('当前无法开启捕兽铁笼', 'warn');
+            }
+            refreshView();
+          });
+          actions.appendChild(btnRansom);
+
+          const btnTame = document.createElement('button');
+          btnTame.type = 'button';
+          btnTame.className = 'btn-secondary';
+          btnTame.dataset.action = 'cage-tame';
+          btnTame.textContent = '驯化入宗';
+          btnTame.disabled = Math.floor(g.inv?.[slot.id] || 0) < 1;
+          btnTame.addEventListener('click', () => {
+            const res = DwarfFortress.releaseCagedCreature(g, 'tame');
+            if (res?.ok) {
+              g.audio?.play?.('gong');
+              this.updateHud();
+            } else {
+              g.toast?.('当前无法驯化笼中异兽', 'warn');
+            }
+            refreshView();
+          });
+          actions.appendChild(btnTame);
         } else if (isGeode) {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -3588,6 +3652,10 @@ export class UIManager {
     if (tab === 'colony' || tab === 'survival') {
       const fsCard = this._createFengshuiCard();
       if (fsCard) bodyEl.appendChild(fsCard);
+
+      // v3.9.0 宗门要职与敕令（极简墨灰面板，零彩虹边框与零Emoji）
+      const fortressCard = this._createNoblesMandatesCard();
+      if (fortressCard) bodyEl.appendChild(fortressCard);
     }
 
     const surfW = g.worlds?.surface;
@@ -4727,6 +4795,10 @@ export class UIManager {
     } else if (tab === 'disciples') {
       const fsCard = this._createFengshuiCard();
       if (fsCard) bodyEl.appendChild(fsCard);
+
+      // v3.9.0 宗门要职与敕令（极简墨灰面板，零彩虹边框与零Emoji）
+      const fortressCard = this._createNoblesMandatesCard();
+      if (fortressCard) bodyEl.appendChild(fortressCard);
 
       // v2.7 四大核心伙伴羁绊终章与誓约总览条（苏清秋/林霜/云渺/沈万山）
       const climaxList = Object.values(Bonds?.BOND_CLIMAXES || {});
@@ -8894,6 +8966,207 @@ export class UIManager {
         bodyEl.innerHTML = '<div style="padding:16px;color:#fca5a5;">读取存档槽位失败，请点击关闭后重试。</div>';
       }
     });
+  }
+
+  _createNoblesMandatesCard() {
+    const g = this.game;
+    const fState = DwarfFortress.ensureFortressState(g);
+    const livingDisciples = (g.disciples || []).filter(d => d && d.hp > 0 && !d.dead && !d.temporary && !d.isTemporary);
+    const wrap = document.createElement('div');
+    wrap.className = 'fortress-nobles-card';
+    wrap.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 14px;margin-bottom:12px;';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;';
+    head.innerHTML = `
+      <span style="font-size:13px;font-weight:700;color:#e5e7eb;letter-spacing:0.4px;">宗门要职与敕令</span>
+      <span style="font-size:11px;color:#9ca3af;">任命要职可享商贸/军备/工坊常驻增益，并定期颁布限期敕令</span>
+    `;
+    wrap.appendChild(head);
+
+    const roleGrid = document.createElement('div');
+    roleGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-bottom:10px;';
+    for (const [roleId, rDef] of Object.entries(DwarfFortress.NOBLE_ROLE_DEFS || {})) {
+      const assignedId = fState.nobles?.[roleId] ?? null;
+      const box = document.createElement('div');
+      box.style.cssText = 'background:#1c1f24;border:1px solid #2d323b;border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:5px;';
+      const titleRow = document.createElement('div');
+      titleRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px;';
+      titleRow.innerHTML = `<b style="font-size:12px;color:#c8a464;">${this._esc(rDef.name)}</b><span style="font-size:10.5px;color:#9ca3af;">${this._esc(rDef.desc || '')}</span>`;
+      box.appendChild(titleRow);
+
+      const sel = document.createElement('select');
+      sel.style.cssText = 'background:#111317;color:#e5e7eb;border:1px solid #353b45;border-radius:4px;padding:4px 6px;font-size:11.5px;';
+      const optNone = document.createElement('option');
+      optNone.value = '';
+      optNone.textContent = '空缺（未任命）';
+      sel.appendChild(optNone);
+      for (const d of livingDisciples) {
+        const opt = document.createElement('option');
+        opt.value = String(d.id);
+        opt.textContent = d.name || String(d.id);
+        if (String(assignedId) === String(d.id)) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => {
+        const chosen = sel.value || null;
+        const res = DwarfFortress.appointNoble(g, roleId, chosen);
+        if (res?.ok) {
+          g.audio?.play?.('click');
+          this.renderModal();
+        } else {
+          g.toast?.('当前无法调整该要职', 'warn');
+        }
+      });
+      box.appendChild(sel);
+      roleGrid.appendChild(box);
+    }
+    wrap.appendChild(roleGrid);
+
+    const mandates = Array.isArray(fState.mandates) ? fState.mandates.filter(m => m && m.status === 'active') : [];
+    const mRow = document.createElement('div');
+    mRow.style.cssText = 'display:flex;flex-direction:column;gap:6px;border-top:1px solid #262a31;padding-top:8px;';
+    if (mandates.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:#9ca3af;';
+      empty.innerHTML = '<span>当前暂无进行中的要职敕令</span>';
+      const activeRoles = Object.entries(fState.nobles || {}).filter(([, did]) => did != null);
+      if (activeRoles.length > 0) {
+        const issueBtn = document.createElement('button');
+        issueBtn.type = 'button';
+        issueBtn.className = 'btn-secondary btn-sm';
+        issueBtn.textContent = '颁布一项新敕令';
+        issueBtn.addEventListener('click', () => {
+          const res = DwarfFortress.issueNobleMandate(g, activeRoles[0][0]);
+          if (res?.ok) g.audio?.play?.('click');
+          this.renderModal();
+        });
+        empty.appendChild(issueBtn);
+      }
+      mRow.appendChild(empty);
+    } else {
+      for (const m of mandates) {
+        const itemName = ITEMS[m.itemId]?.name || m.itemId;
+        const owned = Math.floor(g.inv?.[m.itemId] || 0);
+        const line = document.createElement('div');
+        line.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;background:#1c1f24;border:1px solid #2d323b;border-radius:6px;padding:6px 10px;font-size:11.5px;';
+        const left = document.createElement('span');
+        left.style.color = '#d1d5db';
+        left.textContent = `【${DwarfFortress.NOBLE_ROLE_DEFS?.[m.roleId]?.name || m.roleId}敕令】备齐 ${itemName} × ${m.qty}（当前持有 ${owned} · 期限第 ${m.dueDay} 日）`;
+        line.appendChild(left);
+        const doneBtn = document.createElement('button');
+        doneBtn.type = 'button';
+        doneBtn.className = 'btn-primary btn-sm';
+        doneBtn.textContent = '交付结令';
+        doneBtn.disabled = owned < m.qty && (m.produced || 0) < m.qty;
+        doneBtn.addEventListener('click', () => {
+          const res = DwarfFortress.completeNobleMandate(g, m.id);
+          if (res?.ok) {
+            g.audio?.play?.('gong');
+            this.updateHud();
+            this.renderModal();
+          } else {
+            g.toast?.('物资尚未达标，暂不可结令', 'warn');
+          }
+        });
+        line.appendChild(doneBtn);
+        mRow.appendChild(line);
+      }
+    }
+    wrap.appendChild(mRow);
+    return wrap;
+  }
+
+  _renderFortressChronicleBody(bodyEl) {
+    const g = this.game;
+    const fState = DwarfFortress.ensureFortressState(g);
+    const bonuses = DwarfFortress.getArtifactPassiveBonuses(g);
+    const artifacts = Array.isArray(fState.artifacts) ? fState.artifacts : [];
+    const chronicle = Array.isArray(fState.chronicle) ? [...fState.chronicle].reverse() : [];
+
+    const deepestZ = Math.min(
+      0,
+      Number(fState.activeDepth || 0),
+      ...(fState.depths?.cavern_z3 || g.worlds?.cavern_z3 ? [-3] : []),
+      ...(fState.depths?.cavern_z2 || g.worlds?.cavern_z2 ? [-2] : []),
+      ...(fState.stairs?.cavern ? [-1] : []),
+    );
+    const summary = document.createElement('div');
+    summary.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;';
+    summary.innerHTML = `
+      <div>
+        <div style="font-size:14px;font-weight:700;color:#e5e7eb;">传世神物馆与宗门编年史</div>
+        <div style="font-size:11.5px;color:#9ca3af;margin-top:2px;">已最深抵达 Z${deepestZ} 层 · 收藏传世绝品 <b style="color:#c8a464;">${artifacts.length}</b> 件 · 历史纪事 <b style="color:#e5e7eb;">${chronicle.length}</b> 条</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px;color:#d1d5db;">
+        <span style="background:#1c1f24;border:1px solid #2e333c;border-radius:4px;padding:3px 8px;">攻击 +${bonuses.atkBonus || 0}</span>
+        <span style="background:#1c1f24;border:1px solid #2e333c;border-radius:4px;padding:3px 8px;">防御 +${bonuses.defBonus || 0}</span>
+        <span style="background:#1c1f24;border:1px solid #2e333c;border-radius:4px;padding:3px 8px;">锻造 +${Math.round(((bonuses.craftMult || 1) - 1) * 100)}%</span>
+        <span style="background:#1c1f24;border:1px solid #2e333c;border-radius:4px;padding:3px 8px;">心情 +${bonuses.moodBonus || 0}</span>
+      </div>
+    `;
+    bodyEl.appendChild(summary);
+
+    const artTitle = document.createElement('div');
+    artTitle.style.cssText = 'font-size:12.5px;font-weight:700;color:#c8a464;margin:6px 0 8px;letter-spacing:0.4px;';
+    artTitle.textContent = '传世绝品陈列';
+    bodyEl.appendChild(artTitle);
+
+    if (artifacts.length === 0) {
+      const emptyArt = document.createElement('div');
+      emptyArt.style.cssText = 'background:#15171a;border:1px solid #262a31;border-radius:6px;padding:14px;color:#9ca3af;font-size:12px;margin-bottom:14px;';
+      emptyArt.textContent = '尚未诞生传世绝品。当宗门门人进入【奇思异境】灵感状态，并在右下检视卡交付其索求材料后，将锻造出一件刻录真实存档历史的独一无二绝品。';
+      bodyEl.appendChild(emptyArt);
+    } else {
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px;margin-bottom:16px;';
+      for (const art of artifacts) {
+        const card = document.createElement('div');
+        card.style.cssText = 'background:#1c1f24;border:1px solid #353028;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;';
+        const BONUS_NAMES = { atk: '攻击', def: '防御', craft: '锻造', mood: '心情', cult: '修为' };
+        const bLbl = art.bonusType === 'craft' || art.bonusType === 'cult'
+          ? `${BONUS_NAMES[art.bonusType] || '增益'} +${Math.round((art.bonusValue || 0) * 100)}%`
+          : `${BONUS_NAMES[art.bonusType] || '增益'} +${art.bonusValue || 0}`;
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
+            <span style="font-size:13.5px;font-weight:700;color:#c8a464;">${this._esc(art.name)}</span>
+            <span style="font-size:11px;color:#9ca3af;">第 ${art.forgedDay || art.day || 1} 日 · ${this._esc(art.creatorName || '宗门匠师')}</span>
+          </div>
+          <div style="font-size:11.5px;color:#d1d5db;line-height:1.55;">${this._esc(art.inscription || art.engraving || '铭刻着宗门创业之初的峥嵘岁月。')}</div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:#9ca3af;border-top:1px solid #2a2e36;padding-top:6px;">
+            <span>材质：${this._esc(art.materialSummary || '精金秘材')}</span>
+            <span style="color:#c8a464;">${this._esc(bLbl)} · 估值 ${art.value || 1200} 币</span>
+          </div>
+        `;
+        grid.appendChild(card);
+      }
+      bodyEl.appendChild(grid);
+    }
+
+    const logTitle = document.createElement('div');
+    logTitle.style.cssText = 'font-size:12.5px;font-weight:700;color:#e5e7eb;margin:6px 0 8px;letter-spacing:0.4px;';
+    logTitle.textContent = '宗门编年纪事';
+    bodyEl.appendChild(logTitle);
+
+    const logList = document.createElement('div');
+    logList.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
+    if (chronicle.length === 0) {
+      const emptyLog = document.createElement('div');
+      emptyLog.style.cssText = 'background:#15171a;border:1px solid #262a31;border-radius:6px;padding:12px;color:#9ca3af;font-size:12px;';
+      emptyLog.textContent = '暂无编年纪事。探索地下 Z-1 至 Z-3 岩层、雕刻历史浮雕、铸造绝品或触发要职敕令后，所有重要节点都将自动载入史册。';
+      logList.appendChild(emptyLog);
+    } else {
+      for (const ev of chronicle.slice(0, 40)) {
+        const row = document.createElement('div');
+        row.style.cssText = 'background:#15171a;border:1px solid #252930;border-radius:6px;padding:8px 12px;display:flex;gap:10px;align-items:baseline;font-size:12px;';
+        row.innerHTML = `
+          <span class="mono" style="color:#c8a464;flex-shrink:0;font-size:11px;">第 ${ev.day || 1} 日 · Z${ev.zLevel ?? 0}</span>
+          <span style="color:#d1d5db;line-height:1.45;">${this._esc(ev.text || '')}</span>
+        `;
+        logList.appendChild(row);
+      }
+    }
+    bodyEl.appendChild(logList);
   }
 
   // ===== [H] 万象录（纯原创世界观循环指南，绝无外部游戏名） =====

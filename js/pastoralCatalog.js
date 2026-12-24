@@ -7,108 +7,108 @@
 export const PASTORAL_CROPS = {
   // === 春季作物 (6) ===
   turnip_jade: {
-    id: 'turnip_jade', name: '灵玉萝卜', seedId: 'seed_turnip_jade',
+    id: 'turnip_jade', name: '白萝卜', seedId: 'seed_turnip_jade',
     seasons: ['spring'], growTime: 26, yieldItem: 'turnip_jade', yieldMin: 2, yieldMax: 3,
     color: '#c7f0d2', cropGroup: 'veg',
   },
   green_bean: {
-    id: 'green_bean', name: '青云架豆', seedId: 'seed_green_bean',
+    id: 'green_bean', name: '四季豆', seedId: 'seed_green_bean',
     seasons: ['spring'], growTime: 38, regrowTime: 18, yieldItem: 'green_bean', yieldMin: 2, yieldMax: 4,
     color: '#4ea854', cropGroup: 'veg',
   },
   cauliflower_jade: {
-    id: 'cauliflower_jade', name: '碧玉花椰菜', seedId: 'seed_cauliflower_jade',
+    id: 'cauliflower_jade', name: '花椰菜', seedId: 'seed_cauliflower_jade',
     seasons: ['spring'], growTime: 56, yieldItem: 'cauliflower_jade', yieldMin: 1, yieldMax: 2,
     color: '#e6f5dc', cropGroup: 'veg',
   },
   spring_berry: {
-    id: 'spring_berry', name: '朱露草莓', seedId: 'seed_spring_berry',
+    id: 'spring_berry', name: '草莓', seedId: 'seed_spring_berry',
     seasons: ['spring'], growTime: 44, regrowTime: 22, yieldItem: 'spring_berry', yieldMin: 2, yieldMax: 3,
     color: '#e64965', cropGroup: 'fruit',
   },
   spring_potato: {
-    id: 'spring_potato', name: '玉兰春薯', seedId: 'seed_spring_potato',
+    id: 'spring_potato', name: '土豆', seedId: 'seed_spring_potato',
     seasons: ['spring'], growTime: 34, yieldItem: 'spring_potato', yieldMin: 2, yieldMax: 4,
     color: '#cfa36e', cropGroup: 'veg',
   },
   jade_garlic: {
-    id: 'jade_garlic', name: '青灵香蒜', seedId: 'seed_jade_garlic',
+    id: 'jade_garlic', name: '大蒜', seedId: 'seed_jade_garlic',
     seasons: ['spring'], growTime: 28, yieldItem: 'jade_garlic', yieldMin: 2, yieldMax: 3,
     color: '#efe7d6', cropGroup: 'veg',
   },
 
   // === 夏季作物 (6) ===
   sun_melon: {
-    id: 'sun_melon', name: '玄阳甜瓜', seedId: 'seed_sun_melon',
+    id: 'sun_melon', name: '甜瓜', seedId: 'seed_sun_melon',
     seasons: ['summer'], growTime: 58, yieldItem: 'sun_melon', yieldMin: 1, yieldMax: 2,
     color: '#f79c84', cropGroup: 'fruit',
   },
   flame_pepper: {
-    id: 'flame_pepper', name: '赤焰灵椒', seedId: 'seed_flame_pepper',
+    id: 'flame_pepper', name: '红辣椒', seedId: 'seed_flame_pepper',
     seasons: ['summer'], growTime: 36, regrowTime: 18, yieldItem: 'flame_pepper', yieldMin: 2, yieldMax: 4,
     color: '#e8453c', cropGroup: 'veg',
   },
   star_blueberry: {
-    id: 'star_blueberry', name: '星露蓝莓', seedId: 'seed_star_blueberry',
+    id: 'star_blueberry', name: '蓝莓', seedId: 'seed_star_blueberry',
     seasons: ['summer'], growTime: 50, regrowTime: 20, yieldItem: 'star_blueberry', yieldMin: 3, yieldMax: 5,
     color: '#5b82e8', cropGroup: 'fruit',
   },
   golden_corn: {
-    id: 'golden_corn', name: '金穗灵玉蜀黍', seedId: 'seed_golden_corn',
+    id: 'golden_corn', name: '玉米', seedId: 'seed_golden_corn',
     seasons: ['summer', 'autumn'], growTime: 52, regrowTime: 22, yieldItem: 'golden_corn', yieldMin: 2, yieldMax: 4,
     color: '#f2c94c', cropGroup: 'grain',
   },
   crimson_tomato: {
-    id: 'crimson_tomato', name: '赤炎番茄', seedId: 'seed_crimson_tomato',
+    id: 'crimson_tomato', name: '番茄', seedId: 'seed_crimson_tomato',
     seasons: ['summer'], growTime: 42, regrowTime: 18, yieldItem: 'crimson_tomato', yieldMin: 2, yieldMax: 4,
     color: '#e03e3e', cropGroup: 'veg',
   },
   sun_flower: {
-    id: 'sun_flower', name: '金阳灵葵', seedId: 'seed_sun_flower',
+    id: 'sun_flower', name: '向日葵', seedId: 'seed_sun_flower',
     seasons: ['summer', 'autumn'], growTime: 40, yieldItem: 'sun_flower', yieldMin: 1, yieldMax: 2,
     color: '#f5b82e', cropGroup: 'flower',
   },
 
   // === 秋季作物 (6) ===
   jade_pumpkin: {
-    id: 'jade_pumpkin', name: '碧玉金瓜', seedId: 'seed_jade_pumpkin',
+    id: 'jade_pumpkin', name: '南瓜', seedId: 'seed_jade_pumpkin',
     seasons: ['autumn'], growTime: 60, yieldItem: 'jade_pumpkin', yieldMin: 1, yieldMax: 2,
     color: '#e67e22', cropGroup: 'veg',
   },
   purple_eggplant: {
-    id: 'purple_eggplant', name: '玉露紫茄', seedId: 'seed_purple_eggplant',
+    id: 'purple_eggplant', name: '紫茄', seedId: 'seed_purple_eggplant',
     seasons: ['autumn'], growTime: 36, regrowTime: 20, yieldItem: 'purple_eggplant', yieldMin: 2, yieldMax: 3,
     color: '#8854c0', cropGroup: 'veg',
   },
   frost_cranberry: {
-    id: 'frost_cranberry', name: '霜红蔓越莓', seedId: 'seed_frost_cranberry',
+    id: 'frost_cranberry', name: '蔓越莓', seedId: 'seed_frost_cranberry',
     seasons: ['autumn'], growTime: 46, regrowTime: 20, yieldItem: 'frost_cranberry', yieldMin: 3, yieldMax: 5,
     color: '#c92a49', cropGroup: 'fruit',
   },
   violet_grape: {
-    id: 'violet_grape', name: '紫藤仙葡萄', seedId: 'seed_violet_grape',
+    id: 'violet_grape', name: '葡萄', seedId: 'seed_violet_grape',
     seasons: ['autumn'], growTime: 44, regrowTime: 18, yieldItem: 'violet_grape', yieldMin: 2, yieldMax: 4,
     color: '#9b59b6', cropGroup: 'fruit',
   },
   honey_yam: {
-    id: 'honey_yam', name: '金桂蜜薯', seedId: 'seed_honey_yam',
+    id: 'honey_yam', name: '红薯', seedId: 'seed_honey_yam',
     seasons: ['autumn'], growTime: 44, yieldItem: 'honey_yam', yieldMin: 2, yieldMax: 3,
     color: '#c47451', cropGroup: 'veg',
   },
   autumn_bokchoy: {
-    id: 'autumn_bokchoy', name: '翠玉灵菘', seedId: 'seed_autumn_bokchoy',
+    id: 'autumn_bokchoy', name: '小白菜', seedId: 'seed_autumn_bokchoy',
     seasons: ['autumn'], growTime: 26, yieldItem: 'autumn_bokchoy', yieldMin: 2, yieldMax: 4,
     color: '#6ec47e', cropGroup: 'veg',
   },
 
   // === 冬季与奇珍作物 (6) ===
   winter_root: {
-    id: 'winter_root', name: '冰晶冬根', seedId: 'seed_winter_root',
+    id: 'winter_root', name: '冬根', seedId: 'seed_winter_root',
     seasons: ['winter'], growTime: 36, yieldItem: 'winter_root', yieldMin: 2, yieldMax: 3,
     color: '#8ecae6', cropGroup: 'veg',
   },
   frost_plum: {
-    id: 'frost_plum', name: '霜雪灵梅', seedId: 'seed_frost_plum',
+    id: 'frost_plum', name: '冬梅', seedId: 'seed_frost_plum',
     seasons: ['winter', 'spring'], growTime: 48, regrowTime: 24, yieldItem: 'frost_plum', yieldMin: 2, yieldMax: 3,
     color: '#f284b6', cropGroup: 'fruit',
   },
@@ -123,12 +123,12 @@ export const PASTORAL_CROPS = {
     color: '#f9d65c', cropGroup: 'fruit',
   },
   spirit_tea_leaf: {
-    id: 'spirit_tea_leaf', name: '云雾灵茶', seedId: 'seed_spirit_tea_leaf',
+    id: 'spirit_tea_leaf', name: '山茶嫩叶', seedId: 'seed_spirit_tea_leaf',
     seasons: ['spring', 'summer', 'autumn'], growTime: 46, regrowTime: 16, yieldItem: 'spirit_tea_leaf', yieldMin: 2, yieldMax: 4,
     color: '#52b788', cropGroup: 'tea',
   },
   sweet_gem_berry: {
-    id: 'sweet_gem_berry', name: '七彩灵晶果', seedId: 'seed_sweet_gem_berry',
+    id: 'sweet_gem_berry', name: '七彩晶果', seedId: 'seed_sweet_gem_berry',
     seasons: ['autumn'], growTime: 92, yieldItem: 'sweet_gem_berry', yieldMin: 1, yieldMax: 1,
     color: '#e76f9a', cropGroup: 'fruit',
   },
@@ -142,452 +142,452 @@ export const PASTORAL_CROPS = {
 export const PASTORAL_ITEMS = {
   // --- 24 项四季新种子 ---
   seed_turnip_jade: {
-    name: '灵玉萝卜种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'turnip_jade', seasons: ['spring'], price: 6,
-    desc: '春季快熟灵蔬种子（约26秒成熟），收获2~3份【灵玉萝卜】，开春周转灵币与煲汤首选。',
+    name: '白萝卜种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'turnip_jade', seasons: ['spring'], price: 6,
+    desc: '春季播种，26 秒成熟，每株可收 2～3 根白萝卜。适合开春先种一茬。',
   },
   seed_green_bean: {
-    name: '青云架豆种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'green_bean', seasons: ['spring'], price: 14,
-    desc: '春季藤架复收种子（初熟38秒，每18秒复收），一次播种可持续收获【青云架豆】。',
+    name: '四季豆种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'green_bean', seasons: ['spring'], price: 14,
+    desc: '春季播种，38 秒后可摘第一批四季豆，之后每 18 秒收一茬。',
   },
   seed_cauliflower_jade: {
-    name: '碧玉花椰菜种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'cauliflower_jade', seasons: ['spring'], price: 24,
-    desc: '春季高价大颗灵蔬种子（约56秒成熟），收获【碧玉花椰菜】，腌制或出货收益极高。',
+    name: '花椰菜种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'cauliflower_jade', seasons: ['spring'], price: 24,
+    desc: '春季播种，56 秒成熟。每株能收 1～2 颗花椰菜，可直接出售或腌制。',
   },
   seed_spring_berry: {
-    name: '朱露草莓种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'spring_berry', seasons: ['spring'], price: 26,
-    desc: '春季珍果复收种子（初熟44秒，每22秒复收），所产【朱露草莓】极宜酿果酒与制果酱。',
+    name: '草莓种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'spring_berry', seasons: ['spring'], price: 26,
+    desc: '春季播种，44 秒后采第一批果，之后每 22 秒可再摘一批草莓。',
   },
   seed_spring_potato: {
-    name: '玉兰春薯种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'spring_potato', seasons: ['spring'], price: 12,
-    desc: '春季高产根茎种子（约34秒成熟），单株可挖出2~4枚【玉兰春薯】，焗薯大餐必备主料。',
+    name: '土豆种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'spring_potato', seasons: ['spring'], price: 12,
+    desc: '春季播种，约 34 秒后就能挖出土豆，每株可收 2～4 个。',
   },
   seed_jade_garlic: {
-    name: '青灵香蒜种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'jade_garlic', seasons: ['spring'], price: 10,
-    desc: '春季辛香灵植种子（约28秒成熟），收获【青灵香蒜】，烹饪提鲜与酿清灵汁皆宜。',
+    name: '大蒜种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'jade_garlic', seasons: ['spring'], price: 10,
+    desc: '春季播种，28 秒成熟，每株可收 2～3 头大蒜。',
   },
   seed_sun_melon: {
-    name: '玄阳甜瓜种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'sun_melon', seasons: ['summer'], price: 28,
-    desc: '夏季盛果种子（约58秒成熟），结出饱满甘甜的【玄阳甜瓜】，酿制陈酿灵果酒价值惊人。',
+    name: '甜瓜种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'sun_melon', seasons: ['summer'], price: 28,
+    desc: '夏季播种，58 秒成熟，每株可收 1～2 个甜瓜。留几个烤水果派，剩下的可以酿酒。',
   },
   seed_flame_pepper: {
-    name: '赤焰灵椒种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'flame_pepper', seasons: ['summer'], price: 14,
-    desc: '夏季复收辛辣种子（初熟36秒，每18秒复收），收获【赤焰灵椒】，可腌菜或入膳提速。',
+    name: '红辣椒种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'flame_pepper', seasons: ['summer'], price: 14,
+    desc: '夏季播种，36 秒后开始结果，之后每 18 秒可摘一批红辣椒。',
   },
   seed_star_blueberry: {
-    name: '星露蓝莓种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'star_blueberry', seasons: ['summer'], price: 24,
-    desc: '夏季高产复收浆果种（初熟50秒，每20秒复收3~5枚），【星露蓝莓】是盛夏稳健摇钱树。',
+    name: '蓝莓种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'star_blueberry', seasons: ['summer'], price: 24,
+    desc: '夏季播种，50 秒后开始结果，之后每 20 秒可收 3～5 颗蓝莓。',
   },
   seed_golden_corn: {
-    name: '金穗灵玉蜀黍种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'golden_corn', seasons: ['summer', 'autumn'], price: 26,
-    desc: '跨夏秋两季复收灵谷种（初熟52秒，每22秒复收），省种省心，可持续收获【金穗灵玉蜀黍】。',
+    name: '玉米种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'golden_corn', seasons: ['summer', 'autumn'], price: 26,
+    desc: '夏秋两季都能种。52 秒后可收第一批玉米，之后每 22 秒收一茬，换季也能继续长。',
   },
   seed_crimson_tomato: {
-    name: '赤炎番茄种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'crimson_tomato', seasons: ['summer'], price: 16,
-    desc: '夏季复收果蔬种（初熟42秒，每18秒复收），【赤炎番茄】可制清灵汁、腌菜与鲜汤。',
+    name: '番茄种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'crimson_tomato', seasons: ['summer'], price: 16,
+    desc: '夏季播种，42 秒后可摘第一批番茄，之后每 18 秒收一茬。',
   },
   seed_sun_flower: {
-    name: '金阳灵葵种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'sun_flower', seasons: ['summer', 'autumn'], price: 18,
-    desc: '跨夏秋灵花种子（约40秒绽放），种在【灵花蜂箱】旁可大幅提升花蜜品质并产【金阳灵葵】。',
+    name: '向日葵种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'sun_flower', seasons: ['summer', 'autumn'], price: 18,
+    desc: '夏秋两季播种，40 秒开花。种在养蜂箱周围 5 格内，花开时蜜蜂能酿出百花蜜。',
   },
   seed_jade_pumpkin: {
-    name: '碧玉金瓜种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'jade_pumpkin', seasons: ['autumn'], price: 32,
-    desc: '秋季重磅灵瓜种子（约60秒成熟），收获【碧玉金瓜】，炖金瓜浓汤或出货皆可赚大钱。',
+    name: '南瓜种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'jade_pumpkin', seasons: ['autumn'], price: 32,
+    desc: '秋季播种，60 秒成熟，每株可收 1～2 个南瓜。入冬前记得留足生长时间。',
   },
   seed_purple_eggplant: {
-    name: '玉露紫茄种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'purple_eggplant', seasons: ['autumn'], price: 12,
-    desc: '秋季复收灵蔬种子（初熟36秒，每20秒复收），连茬产出【玉露紫茄】，适合腌坛加工。',
+    name: '紫茄种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'purple_eggplant', seasons: ['autumn'], price: 12,
+    desc: '秋季播种，36 秒后可摘第一批紫茄，之后每 20 秒收一茬。',
   },
   seed_frost_cranberry: {
-    name: '霜红蔓越莓种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'frost_cranberry', seasons: ['autumn'], price: 30,
-    desc: '秋季高产复收浆果种（初熟46秒，每20秒复收3~5枚），【霜红蔓越莓】极宜制果干与果酱。',
+    name: '蔓越莓种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'frost_cranberry', seasons: ['autumn'], price: 30,
+    desc: '秋季播种，46 秒后开始结果，之后每 20 秒可收 3～5 颗蔓越莓。',
   },
   seed_violet_grape: {
-    name: '紫藤仙葡萄种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'violet_grape', seasons: ['autumn'], price: 20,
-    desc: '秋季架藤复收灵果种（初熟44秒，每18秒复收），【紫藤仙葡萄】是酿造灵果酒的绝配。',
+    name: '葡萄种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'violet_grape', seasons: ['autumn'], price: 20,
+    desc: '秋季播种，44 秒后结出第一串葡萄，之后每 18 秒可再摘一批。',
   },
   seed_honey_yam: {
-    name: '金桂蜜薯种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'honey_yam', seasons: ['autumn'], price: 16,
-    desc: '秋季甘甜块根种子（约44秒成熟），收获【金桂蜜薯】，是烹制蜜汁金桂薯的核心食材。',
+    name: '红薯种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'honey_yam', seasons: ['autumn'], price: 16,
+    desc: '秋季播种，44 秒成熟，每株可挖出 2～3 个红薯。',
   },
   seed_autumn_bokchoy: {
-    name: '翠玉灵菘种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'autumn_bokchoy', seasons: ['autumn'], price: 10,
-    desc: '秋季速生嫩蔬种子（约26秒成熟），短周期收获2~4株【翠玉灵菘】，最宜秋末抢收。',
+    name: '小白菜种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'autumn_bokchoy', seasons: ['autumn'], price: 10,
+    desc: '秋季播种，26 秒成熟，每株可收 2～4 棵小白菜。秋末还来得及再种一茬。',
   },
   seed_winter_root: {
-    name: '冰晶冬根种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'winter_root', seasons: ['winter'], price: 14,
-    desc: '耐寒冬季灵根种子（约36秒成熟），寒冬照常生长产出【冰晶冬根】，可煮暖冬灵姜茶。',
+    name: '冬根种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'winter_root', seasons: ['winter'], price: 14,
+    desc: '冬季播种，36 秒成熟。即使地面结霜，每株也能长出 2～3 根冬根。',
   },
   seed_frost_plum: {
-    name: '霜雪灵梅种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'frost_plum', seasons: ['winter', 'spring'], price: 26,
-    desc: '冬春两季傲雪复收灵果种（初熟48秒，每24秒复收），收获清香【霜雪灵梅】并可护蜂箱酿蜜。',
+    name: '冬梅种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'frost_plum', seasons: ['winter', 'spring'], price: 26,
+    desc: '冬春两季都能种。48 秒后收第一批冬梅，之后每 24 秒可再收一次。',
   },
   seed_ancient_immortal_fruit: {
-    name: '太古仙果种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'ancient_immortal_fruit', seasons: ['spring', 'summer', 'autumn'], price: 140,
-    desc: '由太古灵种化石复原的传世仙种（初熟96秒，每36秒复收），春夏秋连结稀世【太古仙果】！',
+    name: '太古仙果种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'ancient_immortal_fruit', seasons: ['spring', 'summer', 'autumn'], price: 140,
+    desc: '由太古灵种化石复育的仙种。春、夏、秋三季生长，96 秒初熟，之后每 36 秒可采一批太古仙果。',
   },
   seed_void_starfruit: {
-    name: '虚空星果种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'void_starfruit', seasons: ['summer', 'autumn'], price: 96,
-    desc: '夏秋稀世灵果种子（约78秒成熟），结出璀璨【虚空星果】，酿酒与九珍琼宴无上主材。',
+    name: '虚空星果种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'void_starfruit', seasons: ['summer', 'autumn'], price: 96,
+    desc: '夏秋两季播种，78 秒成熟。结出的虚空星果是九珍琼宴的主料。',
   },
   seed_spirit_tea_leaf: {
-    name: '云雾灵茶种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'spirit_tea_leaf', seasons: ['spring', 'summer', 'autumn'], price: 22,
-    desc: '三季常青茶树种（初熟46秒，每16秒复收嫩芽），【云雾灵茶】投入酿酒桶可制青云玉露茶。',
+    name: '山茶嫩叶种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'spirit_tea_leaf', seasons: ['spring', 'summer', 'autumn'], price: 22,
+    desc: '春、夏、秋三季生长。46 秒后可采第一批山茶嫩叶，之后每 16 秒就能再采新芽。',
   },
   seed_sweet_gem_berry: {
-    name: '七彩灵晶果种', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'sweet_gem_berry', seasons: ['autumn'], price: 120,
-    desc: '秋季传说奇珍种子（约92秒成熟），孕育价值连城的【七彩灵晶果】，出货或供奉皆宜。',
+    name: '七彩晶果种子', icon: '种', uiIcon: 'seed', cat: 'seed', crop: 'sweet_gem_berry', seasons: ['autumn'], price: 120,
+    desc: '秋季播种，92 秒成熟。一株只结一枚七彩晶果，宜在入秋时早些种下。',
   },
 
   // --- 24 项四季新收获作物 ---
   turnip_jade: {
-    name: '灵玉萝卜', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 16, hunger: 18, hp: 6,
-    desc: '春季脆嫩灵蔬，生食清爽回饱食，可入百味蜜饯坛腌制或烹制碧玉时蔬汤。',
+    name: '白萝卜', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 16, hunger: 18, hp: 6,
+    desc: '皮薄肉脆，切片可腌成脆腌菜，也可搭配番茄和小白菜煮时蔬汤。',
   },
   green_bean: {
-    name: '青云架豆', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 18, hunger: 16, sanity: 5,
-    desc: '春藤多茬收获的清甜嫩豆，可批量榨百草清灵汁、腌菜或作日常灵粮。',
+    name: '四季豆', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 18, hunger: 16, sanity: 5,
+    desc: '嫩荚沿藤成串长出。摘下后藤蔓还能继续结豆，适合分批腌制。',
   },
   cauliflower_jade: {
-    name: '碧玉花椰菜', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 62, hunger: 34, hp: 18,
-    desc: '春季硕大饱满的碧玉灵蔬，单颗价值颇高，放入蜜饯坛或酒桶可进一步增值。',
+    name: '花椰菜', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 62, hunger: 34, hp: 18,
+    desc: '紧实的白色花球藏在绿叶里。整颗出售很值钱，掰成小朵也适合腌制。',
   },
   spring_berry: {
-    name: '朱露草莓', icon: '果', uiIcon: 'crop', cat: 'crop', price: 36, hunger: 22, sanity: 14, qi: 12,
-    desc: '春露滋养的香甜浆果，可烤制朱莓松饼、熬琥珀鲜果酱或酿造陈酿灵果酒。',
+    name: '草莓', icon: '果', uiIcon: 'crop', cat: 'crop', price: 36, hunger: 22, sanity: 14, qi: 12,
+    desc: '果肉柔软，酸甜多汁。配枫糖浆烤成草莓松饼，多余的可以熬酱或酿酒。',
   },
   spring_potato: {
-    name: '玉兰春薯', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 22, hunger: 26, hp: 8,
-    desc: '粉糯香甜的春季块茎，与玉露奶酪同焗可制成高回复的【玉露芝士焗薯】。',
+    name: '土豆', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 22, hunger: 26, hp: 8,
+    desc: '煮熟后粉糯松软，铺上奶酪就能做奶酪焗土豆。黑毛野猪也爱吃。',
   },
   jade_garlic: {
-    name: '青灵香蒜', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 20, hunger: 12, hp: 10, sanity: 6,
-    desc: '气味清烈的灵田香蒜，能去寒提味，用于烹制松露御膳饭、时蔬汤或腌制脆菜。',
+    name: '大蒜', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 20, hunger: 12, hp: 10, sanity: 6,
+    desc: '剥开就能闻到辛香。切片蒸鲈鱼，或切碎拌入松露烩饭。',
   },
   sun_melon: {
-    name: '玄阳甜瓜', icon: '果', uiIcon: 'crop', cat: 'crop', price: 78, hunger: 42, hp: 28, qi: 22,
-    desc: '盛夏聚阳而熟的硕大灵瓜，汁水丰盈，是酿造陈酿灵果酒与蜜汁仙果派的上品主果。',
+    name: '甜瓜', icon: '果', uiIcon: 'crop', cat: 'crop', price: 78, hunger: 42, hp: 28, qi: 22,
+    desc: '成熟时果皮透出一股甜香。切开就能吃，配上蔓越莓还能烤水果派。',
   },
   flame_pepper: {
-    name: '赤焰灵椒', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 20, hunger: 14, qi: 16,
-    desc: '火灵充沛的鲜红灵椒，食用生热提气，可用于酿汁、腌渍或制作驱寒暖冬茶。',
+    name: '红辣椒', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 20, hunger: 14, qi: 16,
+    desc: '一小段就够提辣。可以腌制，也可以和冬根、野花蜂蜜一起煮暖身茶。',
   },
   star_blueberry: {
-    name: '星露蓝莓', icon: '果', uiIcon: 'crop', cat: 'crop', price: 22, hunger: 16, sanity: 12, qi: 10,
-    desc: '成串晶莹的星辉浆果，单株多收，最适合成批制果干、果酱与陈酿灵果酒。',
+    name: '蓝莓', icon: '果', uiIcon: 'crop', cat: 'crop', price: 22, hunger: 16, sanity: 12, qi: 10,
+    desc: '表皮覆着一层薄薄的白霜。一次能摘好几颗，攒起来熬酱、酿酒或晒成果干。',
   },
   golden_corn: {
-    name: '金穗灵玉蜀黍', icon: '谷', uiIcon: 'crop', cat: 'crop', price: 24, hunger: 24, hp: 8,
-    desc: '夏秋连产的金黄灵谷，既可果腹喂畜，也可送入酒桶或榨油坊精加工。',
+    name: '玉米', icon: '谷', uiIcon: 'crop', cat: 'crop', price: 24, hunger: 24, hp: 8,
+    desc: '金黄饱满的谷粒。家鸡和奶牛都爱吃，也可以和榛子一起烘焙研磨。',
   },
   crimson_tomato: {
-    name: '赤炎番茄', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 22, hunger: 18, hp: 12,
-    desc: '酸甜多汁的夏季灵蔬，适宜熬制碧玉时蔬汤、鲜蔬清灵汁与腌菜。',
+    name: '番茄', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 22, hunger: 18, hp: 12,
+    desc: '皮薄汁多，酸味清爽。可用来榨汁、腌菜，或给时蔬汤添一抹红。',
   },
   sun_flower: {
-    name: '金阳灵葵', icon: '花', uiIcon: 'crop', cat: 'crop', price: 42, sanity: 22, qi: 18,
-    desc: '向日吐灵的金黄花卉，栽于【灵花蜂箱】附近可催生高价【百花仙露蜜】，亦是赠礼佳品。',
+    name: '向日葵', icon: '花', uiIcon: 'crop', cat: 'crop', price: 42, sanity: 22, qi: 18,
+    desc: '花盘金黄，蜜蜂很爱来。可在养蜂箱旁种植，也可以搭配野花蜂蜜制作百花蜜。',
   },
   jade_pumpkin: {
-    name: '碧玉金瓜', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 88, hunger: 46, hp: 26, sanity: 14,
-    desc: '深秋沉甸甸的金玉大瓜，可炖制增益满满的【金瓜浓汤】，投入蜜饯坛更能赚取高额灵币。',
+    name: '南瓜', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 88, hunger: 46, hp: 26, sanity: 14,
+    desc: '瓜肉厚实，蒸软后带着栗子香。加牛奶慢炖，可做成南瓜浓汤。',
   },
   purple_eggplant: {
-    name: '玉露紫茄', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 20, hunger: 18, hp: 10,
-    desc: '光泽紫润的秋季复收灵蔬，清润降火，宜用于腌制脆玉灵腌菜与时蔬汤。',
+    name: '紫茄', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 20, hunger: 18, hp: 10,
+    desc: '深紫色的茄皮油亮，果肉细嫩。切条放进腌制坛，能做成脆腌菜。',
   },
   frost_cranberry: {
-    name: '霜红蔓越莓', icon: '果', uiIcon: 'crop', cat: 'crop', price: 26, hunger: 16, sanity: 14,
-    desc: '秋霜凝红的高产浆果，酸甜开胃，极宜烘干成【蜜渍灵果干】或制果酱。',
+    name: '蔓越莓', icon: '果', uiIcon: 'crop', cat: 'crop', price: 26, hunger: 16, sanity: 14,
+    desc: '小巧的红果，酸味鲜明。烘成果干方便携带，做水果派时能衬出甜瓜的香气。',
   },
   violet_grape: {
-    name: '紫藤仙葡萄', icon: '果', uiIcon: 'crop', cat: 'crop', price: 28, hunger: 20, sanity: 16, qi: 14,
-    desc: '紫霞萦绕的串串仙葡，放入【聚灵酿酒桶】可酿醇香【陈酿灵果酒】，亦可晒果干。',
+    name: '葡萄', icon: '果', uiIcon: 'crop', cat: 'crop', price: 28, hunger: 20, sanity: 16, qi: 14,
+    desc: '熟透的紫葡萄挂满藤架。放进酿酒桶能酿成果酒，放上烘干架则能做成果干。',
   },
   honey_yam: {
-    name: '金桂蜜薯', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 44, hunger: 32, hp: 14, sanity: 12,
-    desc: '自带桂花甜香的秋季灵薯，配灵蜜焙制【蜜汁金桂薯】可获强力耕作祝福。',
+    name: '红薯', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 44, hunger: 32, hp: 14, sanity: 12,
+    desc: '烤熟后薯肉绵软，表皮渗出糖汁。刷上野花蜂蜜，可做成蜜烤红薯。',
   },
   autumn_bokchoy: {
-    name: '翠玉灵菘', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 24, hunger: 20, hp: 12, sanity: 8,
-    desc: '叶片如玉的秋日脆蔬，生长迅捷，适合烹制时蔬汤或腌渍成脆玉灵腌菜。',
+    name: '小白菜', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 24, hunger: 20, hp: 12, sanity: 8,
+    desc: '叶嫩梗脆，煮汤、腌菜都合适。也是山羊爱吃的青饲料。',
   },
   winter_root: {
-    name: '冰晶冬根', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 36, hunger: 24, hp: 14, qi: 20,
-    desc: '蕴含玄冰灵气的耐寒冬根，可煮【暖冬灵姜茶】御寒回灵，或制清灵汁。',
+    name: '冬根', icon: '蔬', uiIcon: 'crop', cat: 'crop', price: 36, hunger: 24, hp: 14, qi: 20,
+    desc: '冻土里挖出的块根，有淡淡的辛香。配红辣椒和野花蜂蜜，可煮成暖身茶。',
   },
   frost_plum: {
-    name: '霜雪灵梅', icon: '果', uiIcon: 'crop', cat: 'crop', price: 42, hunger: 22, sanity: 24, qi: 24,
-    desc: '傲雪绽放的幽香灵梅，冬春皆可复收，酿酒、制蜜饯或搭配仙果派俱为佳品。',
+    name: '冬梅', icon: '果', uiIcon: 'crop', cat: 'crop', price: 42, hunger: 22, sanity: 24, qi: 24,
+    desc: '雪中开花，果实带着清酸的梅香。可以酿酒，入春后开花的梅树还能为蜂箱提供花蜜。',
   },
   ancient_immortal_fruit: {
     name: '太古仙果', icon: '果', uiIcon: 'crop', cat: 'crop', price: 220, hunger: 48, hp: 80, qi: 95, sanity: 50, cult: 120,
-    desc: '自太古化石复育的无上仙果，连季复收！投入酿酒桶与窖藏可成价值连城的传世仙酿。',
+    desc: '从远古灵种中重生的仙果，能连结三季。先酿成果酒，再入桶陈化，可得百岁窖藏仙酿。',
   },
   void_starfruit: {
     name: '虚空星果', icon: '果', uiIcon: 'crop', cat: 'crop', price: 260, hunger: 52, hp: 90, qi: 120, sanity: 55, cult: 140,
-    desc: '星芒流转的五棱奇果，单果售价冠绝盛夏，更是【九珍玉液琼宴】与陈酿灵酒的极品主材。',
+    desc: '五道果棱间浮动着细碎的星光。可用来酿酒，也可入馔，做成九珍琼宴。',
   },
   spirit_tea_leaf: {
-    name: '云雾灵茶', icon: '茶', uiIcon: 'crop', cat: 'crop', price: 24, sanity: 18, qi: 22,
-    desc: '云雾山谷采摘的鲜嫩茶青，放入【聚灵酿酒桶】可快速焙泡成高价【青云玉露茶】。',
+    name: '山茶嫩叶', icon: '茶', uiIcon: 'crop', cat: 'crop', price: 24, sanity: 18, qi: 22,
+    desc: '刚采下的茶芽带着清新的草木香。放入酿酒桶，可制成回味清甘的绿茶。',
   },
   sweet_gem_berry: {
-    name: '七彩灵晶果', icon: '果', uiIcon: 'crop', cat: 'crop', price: 340, hunger: 40, hp: 100, qi: 140, sanity: 80, cult: 180,
-    desc: '如宝石般流光溢彩的秋日奇珍，是全宗门售价最高的单颗神果，出货或直服破境皆妙！',
+    name: '七彩晶果', icon: '果', uiIcon: 'crop', cat: 'crop', price: 340, hunger: 40, hp: 100, qi: 140, sanity: 80, cult: 180,
+    desc: '果实剔透如晶，转动时七色光华依次流过。秋天才有的珍品，每株只结一枚。',
   },
 
   // --- 3 种高阶田园灵肥 ---
   fert_speed: {
-    name: '速生催芽肥', icon: '肥', uiIcon: 'fertilizer', cat: 'seed', isFertilizer: true, fertType: 'speed', speedBonus: 0.25, price: 22,
-    desc: '以苍松凝脂与草木灰精配的催芽灵肥：撒入灵田可令作物生长速度提升 25%，加快抢季轮作！',
+    name: '速生肥料', icon: '肥', uiIcon: 'fertilizer', cat: 'seed', isFertilizer: true, fertType: 'speed', speedBonus: 0.25, price: 22,
+    desc: '作物生长速度提高 25%。换季前想多收一茬时尤其有用。',
   },
   fert_quality: {
-    name: '上品蕴灵肥', icon: '肥', uiIcon: 'fertilizer', cat: 'seed', isFertilizer: true, fertType: 'quality', qualityBonus: 0.55, price: 26,
-    desc: '以灵鱼珍籽与树液秘酿的上品灵肥：撒入灵田可抵消一档缺水降级并大幅提高银/金星极品农产收获率！',
+    name: '优质肥料', icon: '肥', uiIcon: 'fertilizer', cat: 'seed', isFertilizer: true, fertType: 'quality', qualityBonus: 0.55, price: 26,
+    desc: '提高收获银星和金星作物的机会，还能抵消一档因缺水造成的品质下降。',
   },
   fert_retain: {
-    name: '锁水玉壤肥', icon: '肥', uiIcon: 'fertilizer', cat: 'seed', isFertilizer: true, fertType: 'retain', evapMult: 0.5, price: 20,
-    desc: '以青石玉粉与古橡灵脂调制的保墒灵肥：撒入灵田后水分蒸发减半（保水时间翻倍），显著减少浇水频次！',
+    name: '保湿肥料', icon: '肥', uiIcon: 'fertilizer', cat: 'seed', isFertilizer: true, fertType: 'retain', evapMult: 0.5, price: 20,
+    desc: '土壤水分蒸发减半，一次浇水可令保水时间翻倍。',
   },
 
   // --- 16 种四季采集与割胶树蜜 ---
   wild_bamboo_shoot: {
-    name: '春山灵笋', icon: '采', uiIcon: 'crop', cat: 'crop', price: 18, hunger: 20, hp: 8,
-    desc: '春日雨后破土而出的鲜嫩山笋，可烹制碧玉时蔬汤、腌菜或直接充饥。',
+    name: '春笋', icon: '采', uiIcon: 'crop', cat: 'crop', price: 18, hunger: 20, hp: 8,
+    desc: '雨过后从竹林里冒出的嫩笋。切片和大蒜一起铺在鲈鱼下，清蒸时能吸足鱼汁。',
   },
   wild_leek: {
-    name: '青崖野韭', icon: '采', uiIcon: 'crop', cat: 'crop', price: 16, hunger: 16, hp: 6, sanity: 6,
-    desc: '春风吹生的清香野韭，煎制【葱香灵煎蛋】的提香妙料，亦可用于清心小炒。',
+    name: '野韭菜', icon: '采', uiIcon: 'crop', cat: 'crop', price: 16, hunger: 16, hp: 6, sanity: 6,
+    desc: '春天长在山坡上的野菜，香味比家种的更浓。切碎拌入鸡蛋，可做韭菜煎蛋。',
   },
   wild_plum_berry: {
-    name: '山野朱莓', icon: '采', uiIcon: 'crop', cat: 'crop', price: 18, hunger: 18, sanity: 10,
-    desc: '春林枝头饱满的野生朱莓，酸甜解渴，可熬制果酱、酿果酒或晒成果干。',
+    name: '野莓', icon: '采', uiIcon: 'crop', cat: 'crop', price: 18, hunger: 18, sanity: 10,
+    desc: '春天在林间采到的红色浆果。可以直接吃，也适合熬酱、酿酒或做果干。',
   },
   summer_lotus_seed: {
-    name: '碧潭莲子', icon: '采', uiIcon: 'crop', cat: 'crop', price: 26, hunger: 20, sanity: 18, qi: 16,
-    desc: '夏日清潭采得的甘醇莲子，清心降燥，适合入膳炖汤或泡制提神灵饮。',
+    name: '莲子', icon: '采', uiIcon: 'crop', cat: 'crop', price: 26, hunger: 20, sanity: 18, qi: 16,
+    desc: '夏天从莲蓬里剥出的新鲜莲子，清甜中带一点苦味。',
   },
   cicada_shell: {
-    name: '金蝉灵蜕', icon: '采', uiIcon: 'ore', cat: 'mat', price: 24,
-    desc: '盛夏古树干上拾得的澄澈蝉蜕，为灵肥调配与古法炼丹的天然药引。',
+    name: '蝉蜕', icon: '采', uiIcon: 'ore', cat: 'mat', price: 24,
+    desc: '夏日留在树干上的空壳，薄而完整，捏在手里几乎没有分量。',
   },
   wild_hazelnut: {
-    name: '秋林灵榛', icon: '采', uiIcon: 'crop', cat: 'crop', price: 24, hunger: 22, qi: 12,
-    desc: '秋日林间拾得的油润坚果，焙炒后可冲泡【提神灵焙豆浆】或制作秋日佳肴。',
+    name: '榛子', icon: '采', uiIcon: 'crop', cat: 'crop', price: 24, hunger: 22, qi: 12,
+    desc: '秋天在林下捡到的坚果。烘烤后香气更浓，可用来制作现磨咖啡。',
   },
   wild_chanterelle: {
-    name: '金伞灵菇', icon: '采', uiIcon: 'crop', cat: 'crop', price: 38, hunger: 24, hp: 16, qi: 18,
-    desc: '秋林湿润苔地上罕见的金黄色香菇，香气馥郁，可炖汤或置于烘干架风干增值。',
+    name: '鸡油菌', icon: '采', uiIcon: 'crop', cat: 'crop', price: 38, hunger: 24, hp: 16, qi: 18,
+    desc: '秋天长在湿苔上的金黄野菌，菌盖像一把小漏斗。可腌制，也可烘干。',
   },
   wild_morel: {
-    name: '紫盖羊肚菌', icon: '采', uiIcon: 'crop', cat: 'crop', price: 46, hunger: 26, hp: 20, sanity: 16,
-    desc: '春秋林麓偶遇的蜂窝状珍菌，鲜美滋补，极宜烹制高阶御膳或高价出售。',
+    name: '羊肚菌', icon: '采', uiIcon: 'crop', cat: 'crop', price: 46, hunger: 26, hp: 20, sanity: 16,
+    desc: '春秋两季偶尔能在林边找到，菌盖布满蜂窝状凹坑。烘干后香味更浓。',
   },
   wild_truffle: {
-    name: '地灵黑松露', icon: '采', uiIcon: 'crop', cat: 'crop', price: 135, hunger: 28, hp: 30, sanity: 28, cult: 35,
-    desc: '灵兽拱土或深林奇遇寻得的稀世地珍！经【乳酪榨油坊】压榨可炼成天价【地灵松露油】。',
+    name: '黑松露', icon: '采', uiIcon: 'crop', cat: 'crop', price: 135, hunger: 28, hp: 30, sanity: 28, cult: 35,
+    desc: '埋在树根附近的珍贵菌类，黑毛野猪擅长把它拱出来。放进乳酪榨油机可制成松露油。',
   },
   snow_yam: {
-    name: '寒崖雪薯', icon: '采', uiIcon: 'crop', cat: 'crop', price: 32, hunger: 28, hp: 14,
-    desc: '冬雪掩埋下的脆甜野生块根，严冬觅食充饥与熬制暖身炖菜的可靠口粮。',
+    name: '雪薯', icon: '采', uiIcon: 'crop', cat: 'crop', price: 32, hunger: 28, hp: 14,
+    desc: '藏在积雪下的野生块根，掰开后脆生生的。冬天可用来充饥或腌菜。',
   },
   crystal_winter_berry: {
     name: '冰晶冬果', icon: '采', uiIcon: 'crop', cat: 'crop', price: 34, hunger: 20, sanity: 18, qi: 22,
-    desc: '雪原枝头凝霜而熟的透明浆果，含冰灵清气，可制果酱、暖冬茶或直接回复灵气。',
+    desc: '雪原上结出的半透明浆果，入口有一丝冰凉的灵气。可酿酒、熬酱或烘干。',
   },
   tree_sap: {
-    name: '灵木树液', icon: '液', uiIcon: 'ore', cat: 'mat', price: 8,
-    desc: '伐木或割树所得的基础树液，是配制【速生催芽肥】、【上品蕴灵肥】与黏合剂的核心耗材。',
+    name: '树液', icon: '液', uiIcon: 'ore', cat: 'mat', price: 8,
+    desc: '从树干渗出的黏稠汁液。配制速生肥料、优质肥料和保湿肥料都用得上。',
   },
   oak_resin: {
-    name: '古橡灵脂', icon: '脂', uiIcon: 'ore', cat: 'mat', price: 36,
-    desc: '古树渗出的琥珀色稠厚灵脂，用于调配【锁水玉壤肥】与高级工坊桶坛封蜡。',
+    name: '橡树脂', icon: '脂', uiIcon: 'ore', cat: 'mat', price: 36,
+    desc: '橡树流出的琥珀色树脂，和碎石、树液拌在一起可做保湿肥料。',
   },
   pine_tar: {
-    name: '苍松凝脂', icon: '脂', uiIcon: 'ore', cat: 'mat', price: 30,
-    desc: '苍松古干凝结的清香松脂，是调制【速生催芽肥】与耐候灵木涂层的良材。',
+    name: '松脂', icon: '脂', uiIcon: 'ore', cat: 'mat', price: 30,
+    desc: '松树上凝结的树脂，带着清冽的松木香，是配制速生肥料的原料。',
   },
   maple_syrup: {
-    name: '红枫灵糖浆', icon: '蜜', uiIcon: 'crop', cat: 'crop', price: 48, hunger: 24, sanity: 24, qi: 20,
-    desc: '秋枫树髓浓缩而成的金红灵糖浆，甘润醇厚，可用于烘焙【朱莓松饼】与【蜜汁仙果派】。',
+    name: '枫糖浆', icon: '蜜', uiIcon: 'crop', cat: 'crop', price: 48, hunger: 24, sanity: 24, qi: 20,
+    desc: '枫树汁熬成的金红色糖浆。烤草莓松饼或水果派时淋上一勺，甜香更足。',
   },
   wild_honey: {
-    name: '百花灵蜜', icon: '蜜', uiIcon: 'crop', cat: 'crop', price: 42, hunger: 22, hp: 14, sanity: 20,
-    desc: '【灵花蜂箱】或野林蜂巢采收的清甜灵蜜，可蜜渍金桂薯、酿制花蜜酒或冲饮稳心。',
+    name: '野花蜂蜜', icon: '蜜', uiIcon: 'crop', cat: 'crop', price: 42, hunger: 22, hp: 14, sanity: 20,
+    desc: '采自林间蜂巢或养蜂箱的蜂蜜，带一点野花香。可用来烤红薯、熬果酱或煮暖身茶。',
   },
 
   // --- 10 种牧场灵禽灵畜物产 ---
   spirit_egg: {
-    name: '灵禽鲜蛋', icon: '蛋', uiIcon: 'crop', cat: 'crop', price: 24, hunger: 20, hp: 10,
-    desc: '宗门灵禽日产鲜蛋，可煎制【葱香灵煎蛋】或投入【乳酪榨油坊】制成金丝蛋黄酱。',
+    name: '鸡蛋', icon: '蛋', uiIcon: 'crop', cat: 'crop', price: 24, hunger: 20, hp: 10,
+    desc: '家鸡产下的鲜蛋。配野韭菜煎着吃，或放入乳酪榨油机制成蛋黄酱。',
   },
   gold_spirit_egg: {
-    name: '金羽灵蛋', icon: '蛋', uiIcon: 'crop', cat: 'crop', price: 68, hunger: 32, hp: 28, qi: 24,
-    desc: '高亲密度灵禽产下的流金神蛋，营养丰沛，用于加工极品蛋黄酱或九珍琼宴。',
+    name: '金壳鸡蛋', icon: '蛋', uiIcon: 'crop', cat: 'crop', price: 68, hunger: 32, hp: 28, qi: 24,
+    desc: '家鸡偶尔产下的金壳蛋。可做九珍琼宴，用乳酪榨油机加工还能得到金星蛋黄酱。',
   },
   duck_egg: {
-    name: '青羽灵鸭蛋', icon: '蛋', uiIcon: 'crop', cat: 'crop', price: 34, hunger: 24, hp: 14,
-    desc: '水畔灵鸭产下的青壳鲜蛋，蛋黄起沙油润，送入榨油坊可制成高价【青羽蛋黄酱】。',
+    name: '鸭蛋', icon: '蛋', uiIcon: 'crop', cat: 'crop', price: 34, hunger: 24, hp: 14,
+    desc: '绿头鸭产下的青壳蛋，蛋黄饱满油润。放入乳酪榨油机可做鸭蛋酱。',
   },
   duck_feather: {
-    name: '翠羽灵翎', icon: '羽', uiIcon: 'ore', cat: 'mat', price: 54,
-    desc: '青羽灵鸭蜕落的流光彩翎，轻盈聚灵，适合高价出售、门人雅礼或制符饰材。',
+    name: '鸭羽', icon: '羽', uiIcon: 'ore', cat: 'mat', price: 54,
+    desc: '绿头鸭换下的羽毛，轻巧而有光泽。分解小型兽尸也能得到，可出售或赠人。',
   },
   spirit_milk: {
-    name: '青崖灵牛乳', icon: '乳', uiIcon: 'crop', cat: 'crop', price: 32, hunger: 24, hp: 18, sanity: 10,
-    desc: '牧场灵牛产出的温润鲜乳，饮之滋养气血，投入【乳酪榨油坊】可凝练【玉露奶酪】。',
+    name: '牛奶', icon: '乳', uiIcon: 'crop', cat: 'crop', price: 32, hunger: 24, hp: 18, sanity: 10,
+    desc: '牧场挤出的鲜牛奶。可以直接喝、炖南瓜浓汤，或用乳酪榨油机压成奶酪。',
   },
   large_spirit_milk: {
-    name: '上等浓灵乳', icon: '乳', uiIcon: 'crop', cat: 'crop', price: 56, hunger: 36, hp: 30, sanity: 18,
-    desc: '高亲密度灵牛产出的双倍浓郁灵乳，加工【玉露奶酪】出成极高，亦为烘焙上品。',
+    name: '浓牛奶', icon: '乳', uiIcon: 'crop', cat: 'crop', price: 56, hunger: 36, hp: 30, sanity: 18,
+    desc: '奶牛偶尔产出的浓厚牛奶。用乳酪榨油机加工，可得到金星奶酪。',
   },
   goat_milk: {
-    name: '仙羊玉乳', icon: '乳', uiIcon: 'crop', cat: 'crop', price: 48, hunger: 30, hp: 24, qi: 22,
-    desc: '昆仑仙羊产出的醇香羊乳，经【乳酪榨油坊】凝成【仙羊琼酪】后身价倍增。',
+    name: '羊奶', icon: '乳', uiIcon: 'crop', cat: 'crop', price: 48, hunger: 30, hp: 24, qi: 22,
+    desc: '山羊产的鲜奶，味道略带咸香。用乳酪榨油机压成羊奶酪后，风味更浓。',
   },
   spirit_wool: {
-    name: '雪蚕灵绒', icon: '绒', uiIcon: 'ore', cat: 'mat', price: 64,
-    desc: '牧场灵羊与雪蚕吐出的洁白灵绒，送入工坊纺成【云锦灵绸】可高价远销九州。',
+    name: '羊毛', icon: '绒', uiIcon: 'ore', cat: 'mat', price: 64,
+    desc: '从绵羊身上剪下的卷毛。洗净梳顺后，可手工纺织或送到乳酪榨油机加工成精织毛布。',
   },
   rabbit_foot: {
-    name: '瑞兔福绒', icon: '福', uiIcon: 'star_gold', cat: 'relic', price: 145,
-    desc: '祥瑞灵兔偶落的一撮福运绒球，传闻随身可增气运，更是宗门门人皆爱的稀世吉礼！',
+    name: '兔绒', icon: '福', uiIcon: 'star_gold', cat: 'relic', price: 145,
+    desc: '从山兔身上梳下的细绒。轻软蓬松，攒成一小团就能卖个好价钱。',
   },
   fish_roe: {
-    name: '灵鱼珍籽', icon: '籽', uiIcon: 'crop', cat: 'crop', price: 46, hunger: 18, qi: 20,
-    desc: '珍稀灵鱼产出的晶莹鱼籽，投入【百味蜜饯坛】腌渍熟成即为天价【玉盏鱼籽酱】！',
+    name: '鱼籽', icon: '籽', uiIcon: 'crop', cat: 'crop', price: 46, hunger: 18, qi: 20,
+    desc: '一粒粒透亮的鱼籽。放入腌制坛可做鱼籽酱，也能搭配树液调制优质肥料。',
   },
 
   // --- 16 种精加工工坊成品 ---
   artisan_fruit_wine: {
-    name: '陈酿灵果酒', icon: '酒', uiIcon: 'food', cat: 'food', artisan: true, price: 98, hunger: 22, sanity: 65, qi: 72, cult: 45,
-    desc: '【聚灵酿酒桶】以鲜果慢酿而成的醇香果酒，饮之怡神增灵，再入桶陈化可得百岁窖藏仙酿！',
+    name: '果酒', icon: '酒', uiIcon: 'food', cat: 'food', artisan: true, price: 98, hunger: 22, sanity: 65, qi: 72, cult: 45,
+    desc: '鲜果在酿酒桶里慢慢发酵，开封时还闻得到果香。再入桶陈化，可酿成百岁窖藏仙酿。',
   },
   artisan_juice: {
-    name: '百草清灵汁', icon: '汁', uiIcon: 'food', cat: 'food', artisan: true, price: 64, hunger: 34, hp: 32, qi: 45,
-    desc: '【聚灵酿酒桶】萃取时蔬精华而成的清甜灵汁，迅速回复气血灵气，投入出货箱享工坊溢价。',
+    name: '鲜榨果汁', icon: '汁', uiIcon: 'food', cat: 'food', artisan: true, price: 64, hunger: 34, hp: 32, qi: 45,
+    desc: '在酿酒桶里用新鲜果蔬榨出的饮品，清甜解渴，能恢复气血和灵气。',
   },
   artisan_jam: {
-    name: '琥珀鲜果酱', icon: '酱', uiIcon: 'food', cat: 'food', artisan: true, price: 76, hunger: 38, sanity: 34, hp: 24,
-    desc: '【百味蜜饯坛】文火熬制的晶莹果酱，甘甜耐放，适合佐餐烘焙或出货换取可观灵石币。',
+    name: '鲜果酱', icon: '酱', uiIcon: 'food', cat: 'food', artisan: true, price: 76, hunger: 38, sanity: 34, hp: 24,
+    desc: '把鲜果放进腌制坛做成的果酱，酸甜浓稠，抹在松饼上正合适。',
   },
   artisan_pickles: {
-    name: '脆玉灵腌菜', icon: '腌', uiIcon: 'food', cat: 'food', artisan: true, price: 58, hunger: 36, hp: 22, sanity: 18,
-    desc: '【百味蜜饯坛】古法坛封的爽脆腌蔬，将平价时蔬大幅增值，出货与远征佐餐皆宜。',
+    name: '脆腌菜', icon: '腌', uiIcon: 'food', cat: 'food', artisan: true, price: 58, hunger: 36, hp: 22, sanity: 18,
+    desc: '时蔬在腌制坛里慢慢入味，咬下去还带着脆响。耐放，适合出门时带上。',
   },
   artisan_cheese: {
-    name: '玉露奶酪', icon: '酪', uiIcon: 'food', cat: 'food', artisan: true, price: 78, hunger: 48, hp: 46, sanity: 20,
-    desc: '【乳酪榨油坊】以鲜灵乳压制的浓香奶酪，极佳战地回血口粮，亦是【玉露芝士焗薯】核心原料。',
+    name: '奶酪', icon: '酪', uiIcon: 'food', cat: 'food', artisan: true, price: 78, hunger: 48, hp: 46, sanity: 20,
+    desc: '牛奶凝结后压去乳清，留下细腻的奶酪。切片铺在土豆上就能做奶酪焗土豆。',
   },
   artisan_goat_cheese: {
-    name: '仙羊琼酪', icon: '酪', uiIcon: 'food', cat: 'food', artisan: true, price: 112, hunger: 54, hp: 58, qi: 46, sanity: 30,
-    desc: '【乳酪榨油坊】以仙羊玉乳凝炼的珍稀琼酪，醇厚滋补，在青云灵市与出货箱皆备受追捧。',
+    name: '羊奶酪', icon: '酪', uiIcon: 'food', cat: 'food', artisan: true, price: 112, hunger: 54, hp: 58, qi: 46, sanity: 30,
+    desc: '用羊奶压制的奶酪，质地柔软，回味微酸。是九珍琼宴的一味主料。',
   },
   artisan_mayo: {
-    name: '金丝蛋黄酱', icon: '酱', uiIcon: 'food', cat: 'food', artisan: true, price: 62, hunger: 36, hp: 26,
-    desc: '【乳酪榨油坊】将灵禽鲜蛋打发成金黄绵密的蛋黄酱，是牧场每日稳定创收的招牌工坊货。',
+    name: '蛋黄酱', icon: '酱', uiIcon: 'food', cat: 'food', artisan: true, price: 62, hunger: 36, hp: 26,
+    desc: '用鸡蛋打出的金黄色酱汁，细腻绵密。用金壳鸡蛋在乳酪榨油机里加工，品质更高。',
   },
   artisan_duck_mayo: {
-    name: '青羽蛋黄酱', icon: '酱', uiIcon: 'food', cat: 'food', artisan: true, price: 86, hunger: 42, hp: 34, sanity: 16,
-    desc: '【乳酪榨油坊】以青羽灵鸭蛋精制的浓郁蛋黄酱，色泽金润，售价远超普通蛋黄酱。',
+    name: '鸭蛋酱', icon: '酱', uiIcon: 'food', cat: 'food', artisan: true, price: 86, hunger: 42, hp: 34, sanity: 16,
+    desc: '鸭蛋打成的浓稠酱汁，颜色更深，蛋香也比普通蛋黄酱浓。',
   },
   artisan_cloth: {
-    name: '云锦灵绸', icon: '绸', uiIcon: 'ore', cat: 'mat', artisan: true, price: 138,
-    desc: '【乳酪榨油坊】将雪蚕灵绒精纺而成的流光绸缎，质地轻柔坚韧，九州豪商高价收购的抢手货。',
+    name: '精织毛布', icon: '绸', uiIcon: 'ore', cat: 'mat', artisan: true, price: 138,
+    desc: '把梳好的羊毛纺成细线，再织成厚实平整的布匹。柔软保暖，适合整批出货。',
   },
   artisan_truffle_oil: {
-    name: '地灵松露油', icon: '油', uiIcon: 'food', cat: 'food', artisan: true, price: 245, hunger: 26, hp: 48, qi: 65, sanity: 42,
-    desc: '【乳酪榨油坊】冷榨地灵黑松露所得的顶级琼油，香气贯堂，既可烹制【松露御膳饭】亦可天价出货！',
+    name: '松露油', icon: '油', uiIcon: 'food', cat: 'food', artisan: true, price: 245, hunger: 26, hp: 48, qi: 65, sanity: 42,
+    desc: '黑松露压榨出的香油。趁米饭还热时拌入少许，就能做出香气浓郁的松露烩饭。',
   },
   artisan_caviar: {
-    name: '玉盏鱼籽酱', icon: '酱', uiIcon: 'food', cat: 'food', artisan: true, price: 168, hunger: 40, hp: 48, sanity: 45, cult: 40,
-    desc: '【百味蜜饯坛】将灵鱼珍籽低温盐渍熟成的珍馐鱼籽酱，尊贵典雅，出货箱与宴席均价值不菲。',
+    name: '鱼籽酱', icon: '酱', uiIcon: 'food', cat: 'food', artisan: true, price: 168, hunger: 40, hp: 48, sanity: 45, cult: 40,
+    desc: '鱼籽在腌制坛里盐渍熟成，颗粒饱满，入口带着淡淡的鲜咸味。',
   },
   artisan_flower_honey: {
-    name: '百花仙露蜜', icon: '蜜', uiIcon: 'food', cat: 'food', artisan: true, price: 108, hunger: 36, hp: 32, sanity: 54, qi: 56,
-    desc: '【灵花蜂箱】采撷灵葵/星花百芳酿就的仙露花蜜，比普通野蜜更香醇，大幅滋润道心与灵气。',
+    name: '百花蜜', icon: '蜜', uiIcon: 'food', cat: 'food', artisan: true, price: 108, hunger: 36, hp: 32, sanity: 54, qi: 56,
+    desc: '花期里从养蜂箱收来的蜂蜜，色泽金亮。花香比野花蜂蜜更浓，也能用来酿酒。',
   },
   artisan_green_tea: {
-    name: '青云玉露茶', icon: '茶', uiIcon: 'food', cat: 'food', artisan: true, price: 56, sanity: 52, qi: 68, hunger: 12,
-    desc: '【聚灵酿酒桶】以云雾灵茶鲜叶精泡的清茗，一口提神醒脑、瞬回灵气并稳固道心。',
+    name: '绿茶', icon: '茶', uiIcon: 'food', cat: 'food', artisan: true, price: 56, sanity: 52, qi: 68, hunger: 12,
+    desc: '用山茶嫩叶泡出的清茶，入口微涩，回味甘甜。喝下后能恢复灵气，安定道心。',
   },
   artisan_coffee: {
-    name: '提神灵焙豆浆', icon: '饮', uiIcon: 'food', cat: 'food', artisan: true, price: 66, sanity: 38, qi: 55, hunger: 24, buffId: 'artisan_coffee',
-    desc: '【聚灵酿酒桶】焙炒灵谷与秋榛精磨的浓香热饮，饮后短时显著提升奔行移速，跑图赶工利器！',
+    name: '现磨咖啡', icon: '饮', uiIcon: 'food', cat: 'food', artisan: true, price: 66, sanity: 38, qi: 55, hunger: 24, buffId: 'artisan_coffee',
+    desc: '烘香的玉米和榛子磨成的谷物咖啡。喝下后移速提高 22%，持续 150 秒。',
   },
   artisan_aged_wine: {
     name: '百岁窖藏仙酿', icon: '酿', uiIcon: 'food', cat: 'food', artisan: true, price: 240, hunger: 30, hp: 60, sanity: 95, qi: 130, cult: 135,
-    desc: '将灵果酒再入【聚灵酿酒桶】二次窖藏陈化的传世琼浆，一口修为大涨，更是宗门顶级创收极品！',
+    desc: '将果酒或青云灵酒放回酿酒桶，慢慢陈化而成。酒色如琥珀，饮后可增长修为。',
   },
   artisan_dried_fruit: {
-    name: '蜜渍灵果干', icon: '干', uiIcon: 'food', cat: 'food', artisan: true, price: 82, hunger: 44, hp: 30, sanity: 28,
-    desc: '【灵植烘干架】风干鲜果制成的甘韧果干，便携耐存且保留果香，出货箱结算稳定增值。',
+    name: '果干', icon: '干', uiIcon: 'food', cat: 'food', artisan: true, price: 82, hunger: 44, hp: 30, sanity: 28,
+    desc: '把鲜果摊在烘干架上，慢慢收干水分。果香浓，嚼起来有韧劲，适合远行。',
   },
 
   // --- 16 种四季全水域灵鱼与蟹笼水产 ---
   fish_crucian: {
-    name: '青溪灵鲫', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 22, hunger: 22, hp: 10,
-    desc: '四季灵泉河常见游鱼，肉质清鲜，可直接清蒸入膳或作基础渔获出售。',
+    name: '鲫鱼', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 22, hunger: 22, hp: 10,
+    desc: '一年四季都能钓到的小鱼，细刺多，熬出的鱼汤格外鲜。',
   },
   fish_bass: {
-    name: '碧波灵鲈', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 38, hunger: 28, hp: 16, sanity: 10,
-    desc: '春夏深潭活跃的青鳞灵鲈，鱼肉蒜瓣紧实，极宜烹制【清蒸星河鱼】。',
+    name: '鲈鱼', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 38, hunger: 28, hp: 16, sanity: 10,
+    desc: '春夏两季常见，肉质紧实，蒸熟后能分成蒜瓣状。配上大蒜和春笋可做清蒸鲈鱼。',
   },
   fish_carp: {
-    name: '金纹灵鲤', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 28, hunger: 24, hp: 12, sanity: 12,
-    desc: '鳞带淡金纹的温顺河鲤，四季易钓，喂养灵兽或日常煲汤皆为好料。',
+    name: '鲤鱼', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 28, hunger: 24, hp: 12, sanity: 12,
+    desc: '带浅金色鳞片的河鱼，四季都能钓到，适合刚学钓鱼时练手。',
   },
   fish_eel: {
-    name: '赤炎雷鳗', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 68, hunger: 32, hp: 20, qi: 34,
-    desc: '春秋雨夜出没的带电灵鳗，游速迅猛，蕴含雷火灵元，入膳可强身提速。',
+    name: '电鳗', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 68, hunger: 32, hp: 20, qi: 34,
+    desc: '春秋雨天出没，细长的身子能放电。上钩时会突然窜出去一截。',
   },
   fish_sturgeon: {
-    name: '寒潭冰鲟', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 86, hunger: 38, hp: 28, qi: 38,
-    desc: '夏冬寒潭深处潜游的大型古鲟，可产出稀世【灵鱼珍籽】以制玉盏鱼籽酱！',
+    name: '冰鲟', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 86, hunger: 38, hp: 28, qi: 38,
+    desc: '夏冬两季在深水里活动的大鱼，背上有一列坚硬的骨板。是九珍琼宴的主料之一。',
   },
   fish_salmon: {
-    name: '秋汛红鲑', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 48, hunger: 34, hp: 22, sanity: 14,
-    desc: '深秋溯流洄游的红肉灵鲑，油脂丰腴，清蒸与海味烩皆香嫩爽口。',
+    name: '红鲑', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 48, hunger: 34, hp: 22, sanity: 14,
+    desc: '秋天成群溯流而上。鱼肉橙红，油脂丰厚。',
   },
   fish_catfish: {
-    name: '深渊灵鲶', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 74, hunger: 40, hp: 26, qi: 26,
-    desc: '春秋灵雨时浮现河底的巨须灵鲶，拉力沉重，售价不俗且极富饱腹感。',
+    name: '鲶鱼', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 74, hunger: 40, hp: 26, qi: 26,
+    desc: '嘴边有长须，常在水底活动。春秋两季下雨时容易碰到，上钩后拉力很大。',
   },
   fish_puffer: {
-    name: '碧毒河豚', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 92, hunger: 16, qi: 45, cult: 30,
-    desc: '盛夏晴日偶现的奇异灵豚，经高手去毒后灵气充盈，备受丹坊与灵市青睐。',
+    name: '河豚', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 92, hunger: 16, qi: 45, cult: 30,
+    desc: '夏日晴天偶尔可见。受惊时会鼓成圆球，带有剧毒。',
   },
   fish_tuna: {
-    name: '沧溟金枪鱼', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 64, hunger: 42, hp: 30,
-    desc: '夏冬深水巡游的健硕海鱼，肉厚鲜美，是烹制【海味灵鲜烩】的主打海产。',
+    name: '金枪鱼', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 64, hunger: 42, hp: 30,
+    desc: '夏冬两季出没的深水鱼，游得快，鱼肉厚实。可与河蟹、龙虾一起做海鲜烩。',
   },
   fish_swordfish: {
-    name: '寒霜剑鱼', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 98, hunger: 44, hp: 36, qi: 42,
-    desc: '冬雪深潭中疾驰如剑的稀有灵鱼，锋锐蕴灵，既可高价出售亦宜做顶级鱼宴。',
+    name: '剑鱼', icon: '鱼', uiIcon: 'fish', cat: 'crop', price: 98, hunger: 44, hp: 36, qi: 42,
+    desc: '冬季出没，长吻像一把剑。中钩后常会猛冲，很考验收线的时机。',
   },
   fish_crab: {
-    name: '玄甲灵蟹', icon: '蟹', uiIcon: 'fish', cat: 'crop', price: 44, hunger: 26, hp: 18,
-    desc: '河岸蟹笼与浅滩常捕的铁壳灵蟹，膏满黄肥，是【海味灵鲜烩】的鲜香配料。',
+    name: '河蟹', icon: '蟹', uiIcon: 'fish', cat: 'crop', price: 44, hunger: 26, hp: 18,
+    desc: '夏季能钓到，也能用蟹笼捕获。蟹黄鲜香，适合做海鲜烩。',
   },
   fish_shrimp: {
-    name: '琥珀河虾', icon: '虾', uiIcon: 'fish', cat: 'crop', price: 30, hunger: 20, hp: 12,
-    desc: '晶莹如琥珀的灵泉鲜虾，四季浅水可捕，提鲜吊汤与烹制海鲜烩皆佳。',
+    name: '河虾', icon: '虾', uiIcon: 'fish', cat: 'crop', price: 30, hunger: 20, hp: 12,
+    desc: '浅水里的小虾，外壳薄得能透光。春天可以钓到，也会钻进蟹笼。',
   },
   fish_clam: {
-    name: '珍珠灵蚌', icon: '蚌', uiIcon: 'fish', cat: 'crop', price: 36, hunger: 18, sanity: 14,
-    desc: '栖于河沙灵脉间的老蚌，鲜美清甜，偶伴晶润珠光，可用于配制上品蕴灵肥或入膳。',
+    name: '河蚌', icon: '蚌', uiIcon: 'fish', cat: 'crop', price: 36, hunger: 18, sanity: 14,
+    desc: '藏在泥沙里的贝类，壳内泛着珠光。夏季可以钓到，也可用蟹笼捕获。',
   },
   fish_lobster: {
-    name: '赤甲龙虾', icon: '虾', uiIcon: 'fish', cat: 'crop', price: 78, hunger: 38, hp: 28, sanity: 20,
-    desc: '深水蟹笼捕获的赤红巨虾，肉质弹牙鲜甜，高价宴席与灵市硬通货。',
+    name: '龙虾', icon: '虾', uiIcon: 'fish', cat: 'crop', price: 78, hunger: 38, hp: 28, sanity: 20,
+    desc: '一对大螯很显眼，尾肉紧实有弹性。秋冬可钓，也能用蟹笼捕获，是海鲜烩的配料。',
   },
   fish_sea_cucumber: {
-    name: '紫玉灵参鱼', icon: '参', uiIcon: 'fish', cat: 'crop', price: 72, hunger: 28, hp: 34, qi: 36,
-    desc: '秋冬深水栖息的紫玉灵参，大补元气与灵脉，食之回血回蓝效果极佳。',
+    name: '海参', icon: '参', uiIcon: 'fish', cat: 'crop', price: 72, hunger: 28, hp: 34, qi: 36,
+    desc: '在水底缓慢爬行，表面布满软刺。秋冬可钓，也会落入蟹笼。',
   },
   fish_legend_dragon: {
     name: '太古云龙鱼', icon: '龙', uiIcon: 'fish', cat: 'crop', price: 420, hunger: 80, hp: 140, qi: 180, sanity: 95, cult: 240,
-    desc: '仅现于灵雨奇缘的传说鱼王！龙须跃霞，无论高价出货、宗门镇馆或直服悟道皆属绝品！',
+    desc: '传说中的鱼王，长须如龙，鳞间有云霞流转。春夏秋逢雨、冬日落雪时才有机会遇见。',
   },
 
   // --- 18 种地脉宝石、晶簇与上古古物 ---
@@ -661,57 +661,57 @@ export const PASTORAL_ITEMS = {
   },
   relic_ancient_seed_fossil: {
     name: '太古灵种化石', icon: '古', uiIcon: 'relic', cat: 'relic', price: 180, isArtifact: true,
-    desc: '封存于琥珀石层中的远古神种化石！在工作台以灵石复育即可唤醒【太古仙果种】！',
+    desc: '封在琥珀里的远古种子。用纯化灵石唤醒它，就能复育出太古仙果种子。',
   },
 
   // --- 12 道田园仙膳增益料理 ---
   dish_fried_egg: {
-    name: '葱香灵煎蛋', icon: '膳', uiIcon: 'food', cat: 'food', price: 34, hunger: 42, hp: 22, sanity: 12, buffId: 'dish_fried_egg',
-    desc: '灵禽鲜蛋佐青崖野韭现煎而成的家常美味：回饱回血，并附带【晨起精力】小幅加速增益。',
+    name: '韭菜煎蛋', icon: '膳', uiIcon: 'food', cat: 'food', price: 34, hunger: 42, hp: 22, sanity: 12, buffId: 'dish_fried_egg',
+    desc: '野韭菜切碎拌入鸡蛋，煎到边缘微焦。【晨起精力】提高移速和耕作速度。',
   },
   dish_cheese_potato: {
-    name: '玉露芝士焗薯', icon: '膳', uiIcon: 'food', cat: 'food', price: 86, hunger: 68, hp: 52, sanity: 28, buffId: 'dish_cheese_potato',
-    desc: '玉兰春薯覆满拉丝玉露奶酪慢火焗烤：饱腹感极强，并附带【厚土护体】护甲与采矿效率加成！',
+    name: '奶酪焗土豆', icon: '膳', uiIcon: 'food', cat: 'food', price: 86, hunger: 68, hp: 52, sanity: 28, buffId: 'dish_cheese_potato',
+    desc: '热土豆上铺满烤得金黄的奶酪。【厚土护体】提高防御和采矿速度。',
   },
   dish_berry_cake: {
-    name: '朱莓松饼', icon: '膳', uiIcon: 'food', cat: 'food', price: 78, hunger: 58, hp: 36, sanity: 50, qi: 32, buffId: 'dish_berry_cake',
-    desc: '朱露草莓淋上红枫灵糖浆焙成的香甜松饼：大幅安抚道心，并赋予【轻盈步履】移速增益！',
+    name: '草莓松饼', icon: '膳', uiIcon: 'food', cat: 'food', price: 78, hunger: 58, hp: 36, sanity: 50, qi: 32, buffId: 'dish_berry_cake',
+    desc: '松饼夹着酸甜的草莓，趁热淋上枫糖浆。【轻盈步履】提高移速和气运。',
   },
   dish_veggie_soup: {
-    name: '碧玉时蔬汤', icon: '膳', uiIcon: 'food', cat: 'food', price: 54, hunger: 54, hp: 40, sanity: 30, qi: 28, buffId: 'dish_veggie_soup',
-    desc: '四季嫩蔬慢火熬煮的清润浓汤：回复气血与灵气，并附带【青木润泽】农耕收益提升！',
+    name: '时蔬汤', icon: '膳', uiIcon: 'food', cat: 'food', price: 54, hunger: 54, hp: 40, sanity: 30, qi: 28, buffId: 'dish_veggie_soup',
+    desc: '番茄打底，白萝卜煮透后再下小白菜。【青木润泽】提高作物产量，加快灵气回复。',
   },
   dish_pumpkin_stew: {
-    name: '金瓜浓汤', icon: '膳', uiIcon: 'food', cat: 'food', price: 108, hunger: 76, hp: 62, sanity: 40, qi: 45, buffId: 'dish_pumpkin_stew',
-    desc: '碧玉金瓜配青崖灵牛乳熬成的金黄浓羹：暖胃补气，赋予【磐石战意】防御与气血上限增益！',
+    name: '南瓜浓汤', icon: '膳', uiIcon: 'food', cat: 'food', price: 108, hunger: 76, hp: 62, sanity: 40, qi: 45, buffId: 'dish_pumpkin_stew',
+    desc: '把炖软的南瓜压成泥，拌入牛奶小火煮稠。【磐石战意】提高防御和气血上限。',
   },
   dish_glazed_yam: {
-    name: '蜜汁金桂薯', icon: '膳', uiIcon: 'food', cat: 'food', price: 74, hunger: 62, hp: 38, sanity: 44, buffId: 'dish_glazed_yam',
-    desc: '金桂蜜薯裹上百花灵蜜焦糖炙烤：甜香四溢，赋予【丰年瑞气】耕作与采摘效率加成！',
+    name: '蜜烤红薯', icon: '膳', uiIcon: 'food', cat: 'food', price: 74, hunger: 62, hp: 38, sanity: 44, buffId: 'dish_glazed_yam',
+    desc: '红薯刷上野花蜂蜜，烤出一层焦糖脆壳。【丰年瑞气】提高耕作和采集收获量。',
   },
   dish_steamed_fish: {
-    name: '清蒸星河鱼', icon: '膳', uiIcon: 'food', cat: 'food', price: 62, hunger: 58, hp: 42, sanity: 36, qi: 40, buffId: 'dish_steamed_fish',
-    desc: '碧波灵鲈配青灵香蒜文火清蒸：鲜嫩不腻，赋予【垂纶得道】垂钓品质与灵气恢复增益！',
+    name: '清蒸鲈鱼', icon: '膳', uiIcon: 'food', cat: 'food', price: 62, hunger: 58, hp: 42, sanity: 36, qi: 40, buffId: 'dish_steamed_fish',
+    desc: '春笋垫底，鲈鱼铺上蒜片蒸熟，鱼肉嫩得一夹就散。【垂纶得道】提升垂钓表现，加快灵气回复。',
   },
   dish_truffle_risotto: {
-    name: '松露御膳饭', icon: '膳', uiIcon: 'food', cat: 'food', price: 235, hunger: 92, hp: 95, sanity: 72, qi: 90, cult: 75, buffId: 'dish_truffle_risotto',
-    desc: '地灵松露油拌香蒜灵稻慢焖的皇家御膳：全维大补，并赋予【紫气东来】高额气运与战力加成！',
+    name: '松露烩饭', icon: '膳', uiIcon: 'food', cat: 'food', price: 235, hunger: 92, hp: 95, sanity: 72, qi: 90, cult: 75, buffId: 'dish_truffle_risotto',
+    desc: '大蒜煸香后下米慢煮，出锅前拌入松露油。【紫气东来】提高气运、战斗伤害和作物产量。',
   },
   dish_fruit_pie: {
-    name: '蜜汁仙果派', icon: '膳', uiIcon: 'food', cat: 'food', price: 112, hunger: 74, hp: 56, sanity: 65, qi: 62, buffId: 'dish_fruit_pie',
-    desc: '玄阳甜瓜与霜红蔓越莓佐枫糖烘烤的金酥派：大幅稳心回灵，赋予【灵台清明】修为与气运加成！',
+    name: '水果派', icon: '膳', uiIcon: 'food', cat: 'food', price: 112, hunger: 74, hp: 56, sanity: 65, qi: 62, buffId: 'dish_fruit_pie',
+    desc: '金黄酥皮里裹着甜瓜、蔓越莓和枫糖浆。【灵台清明】提高修炼速度和气运。',
   },
   dish_ginger_tea: {
-    name: '暖冬灵姜茶', icon: '膳', uiIcon: 'food', cat: 'food', price: 66, hunger: 26, hp: 34, sanity: 58, qi: 76, buffId: 'dish_ginger_tea',
-    desc: '冰晶冬根配赤焰灵椒与灵蜜煮就的驱寒热茶：瞬回灵气道心，赋予【阳脉护寒】抗冻与回灵增益！',
+    name: '暖身茶', icon: '膳', uiIcon: 'food', cat: 'food', price: 66, hunger: 26, hp: 34, sanity: 58, qi: 76, buffId: 'dish_ginger_tea',
+    desc: '冬根和红辣椒煮出辛香，再加一勺野花蜂蜜。【阳脉护寒】抵御寒冷，加快灵气回复。',
   },
   dish_seafood_platter: {
-    name: '海味灵鲜烩', icon: '膳', uiIcon: 'food', cat: 'food', price: 158, hunger: 88, hp: 82, sanity: 58, qi: 78, buffId: 'dish_seafood_platter',
-    desc: '沧溟金枪鱼、玄甲灵蟹与赤甲龙虾烩成一鼎鲜肴：大幅补血回灵，赋予【沧海渔神】垂钓与攻防加成！',
+    name: '海鲜烩', icon: '膳', uiIcon: 'food', cat: 'food', price: 158, hunger: 88, hp: 82, sanity: 58, qi: 78, buffId: 'dish_seafood_platter',
+    desc: '金枪鱼、河蟹和龙虾同锅烩煮，汤汁鲜浓。【沧海渔神】提升垂钓表现、战斗伤害和防御。',
   },
   dish_lavish_feast: {
-    name: '九珍玉液琼宴', icon: '膳', uiIcon: 'food', cat: 'food', price: 360, hunger: 100, hp: 180, sanity: 100, qi: 180, cult: 160, buffId: 'dish_lavish_feast',
-    desc: '集虚空星果、金羽灵蛋、仙羊琼酪与寒潭冰鲟于一席的宗门国宴：状态全满并获全能仙膳长效祝福！',
+    name: '九珍琼宴', icon: '膳', uiIcon: 'food', cat: 'food', price: 360, hunger: 100, hp: 180, sanity: 100, qi: 180, cult: 160, buffId: 'dish_lavish_feast',
+    desc: '虚空星果、羊奶酪、冰鲟和金壳鸡蛋同席。享用后获【九珍仙佑】，强化身法、攻防、气运、耕作与修炼。',
   },
 };
 
@@ -721,64 +721,64 @@ export const PASTORAL_ITEMS = {
 // ============================================================================
 export const PASTORAL_BUILDINGS = {
   sprinkler_basic: {
-    id: 'sprinkler_basic', name: '青铜灵泉洒水器', cat: 'farming', icon: '洒', uiIcon: 'water',
+    id: 'sprinkler_basic', name: '基础洒水器', cat: 'farming', icon: '洒', uiIcon: 'water',
     solid: false, isSprinkler: true, sprinklerPattern: 'cross4', waterRadius: 1,
     sizeW: 1, sizeH: 1, hp: 120, cost: { iron: 2, copper: 2 },
-    desc: '1×1 入门自动灌溉器！每日清晨自动为上下左右 4 格灵田浇灌灵泉，免去手动提水辛劳。',
+    desc: '每 6 秒给上、下、左、右 4 格农田浇水，天亮时再浇一次。',
   },
   sprinkler_quality: {
-    id: 'sprinkler_quality', name: '玄铁八方洒水器', cat: 'farming', icon: '洒', uiIcon: 'water',
+    id: 'sprinkler_quality', name: '八方洒水器', cat: 'farming', icon: '洒', uiIcon: 'water',
     solid: false, isSprinkler: true, sprinklerPattern: 'square3x3', waterRadius: 1,
     sizeW: 1, sizeH: 1, hp: 160, reqTech: 'agriculture', cost: { iron: 4, copper: 3, spirit_stone: 1 },
-    desc: '1×1 进阶八方洒水器！每日清晨自动润泽周围 3×3（8 格）灵田，轻松铺设整齐大片良田！',
+    desc: '每 6 秒浇灌周围 3×3 范围内的 8 格农田，包括四个对角，天亮时再浇一次。',
   },
   sprinkler_jade: {
-    id: 'sprinkler_jade', name: '紫金九宫灵喷阵', cat: 'farming', icon: '阵', uiIcon: 'water',
+    id: 'sprinkler_jade', name: '高级广域洒水器', cat: 'farming', icon: '阵', uiIcon: 'water',
     solid: false, isSprinkler: true, sprinklerPattern: 'square5x5', waterRadius: 2,
     sizeW: 1, sizeH: 1, hp: 220, reqTech: 'alchemy_array', cost: { iron: 8, copper: 6, spirit_stone: 6 },
-    desc: '1×1 巅峰大范围灵喷阵！每日清晨自动灌溉周围 5×5（24 格）灵田并蕴养土力，大规模种田神器！',
+    desc: '每 6 秒浇灌周围 5×5 范围内的 24 格农田，天亮时再浇一次。适合成片种植。',
   },
   scarecrow_ward: {
-    id: 'scarecrow_ward', name: '镇田灵偶', cat: 'farming', icon: '偶', uiIcon: 'shield',
+    id: 'scarecrow_ward', name: '农田稻草人', cat: 'farming', icon: '偶', uiIcon: 'shield',
     solid: true, isScarecrow: true, wardRadius: 8,
     sizeW: 1, sizeH: 1, hp: 150, cost: { wood: 12, coal: 1, rice: 2 },
-    desc: '1×1 守田稻草灵偶！镇护半径 8 格灵田，彻底驱散偷啄幼苗的野鸦与田鼠，保护珍稀灵种不损！',
+    desc: '守护半径 8 格内的农田，赶走啄食幼苗的乌鸦和田鼠。',
   },
   artisan_keg: {
-    id: 'artisan_keg', name: '聚灵酿酒桶', cat: 'farming', icon: '桶', uiIcon: 'craft',
+    id: 'artisan_keg', name: '酿酒桶', cat: 'farming', icon: '桶', uiIcon: 'craft',
     solid: true, isArtisanStation: true, isWorkshopStation: true, artisanKind: 'keg',
     sizeW: 1, sizeH: 1, hp: 190, cost: { wood: 18, iron: 3, copper: 2 },
-    desc: '1×1 田园精酿神器！投入鲜果酿造【陈酿灵果酒】、时蔬制【百草清灵汁】、茶叶泡【青云玉露茶】，亦可二次窖藏仙酿！',
+    desc: '鲜果可以酿酒，蔬菜可以榨汁，山茶嫩叶可以制成绿茶。把果酒再放回桶里，还能陈化成百岁窖藏仙酿。',
   },
   artisan_jar: {
-    id: 'artisan_jar', name: '百味蜜饯坛', cat: 'farming', icon: '坛', uiIcon: 'craft',
+    id: 'artisan_jar', name: '腌制坛', cat: 'farming', icon: '坛', uiIcon: 'craft',
     solid: true, isArtisanStation: true, isWorkshopStation: true, artisanKind: 'jar',
     sizeW: 1, sizeH: 1, hp: 180, cost: { wood: 14, stone: 12, coal: 4 },
-    desc: '1×1 古法蜜饯腌坛！将鲜果熬制【琥珀鲜果酱】、时蔬腌作【脆玉灵腌菜】、灵鱼珍籽熟成【玉盏鱼籽酱】！',
+    desc: '放入鲜果做鲜果酱，放入蔬菜做脆腌菜。鱼籽在坛中盐渍 60 秒，可制成鱼籽酱。',
   },
   artisan_press: {
-    id: 'artisan_press', name: '乳酪榨油坊', cat: 'farming', icon: '榨', uiIcon: 'craft',
+    id: 'artisan_press', name: '乳酪榨油机', cat: 'farming', icon: '榨', uiIcon: 'craft',
     solid: true, isArtisanStation: true, isWorkshopStation: true, artisanKind: 'press',
     sizeW: 1, sizeH: 1, hp: 200, cost: { wood: 16, stone: 10, iron: 4, copper: 2 },
-    desc: '1×1 牧场精加工压榨台！将鲜乳压成【玉露/仙羊奶酪】、禽蛋制【蛋黄酱】、灵绒纺【云锦灵绸】、松露冷榨【松露油】！',
+    desc: '把牛奶、羊奶压成奶酪，或用黑松露榨油。还能把禽蛋打成酱、把羊毛织成布。',
   },
   bee_house: {
-    id: 'bee_house', name: '灵花蜂箱', cat: 'farming', icon: '蜂', uiIcon: 'crop',
+    id: 'bee_house', name: '养蜂箱', cat: 'farming', icon: '蜂', uiIcon: 'crop',
     solid: true, isBeeHouse: true, isArtisanStation: true, flowerRadius: 5,
     sizeW: 1, sizeH: 1, hp: 160, cost: { wood: 16, coal: 3, iron: 2 },
-    desc: '1×1 自动化养蜂木箱！春夏秋定期采收【百花灵蜜】；若半径 5 格内有盛开灵花，自动升级产出高价【百花仙露蜜】！',
+    desc: '春夏秋每 65 秒产一份野花蜂蜜。半径 5 格内有适合采蜜的花时，改产百花蜜。',
   },
   lightning_collector: {
-    id: 'lightning_collector', name: '引雷集灵柱', cat: 'farming', icon: '雷', uiIcon: 'power',
+    id: 'lightning_collector', name: '避雷集电柱', cat: 'farming', icon: '雷', uiIcon: 'power',
     solid: true, isLightningCollector: true, powerGen: 8,
     sizeW: 1, sizeH: 1, hp: 240, reqTech: 'steam_runes', cost: { iron: 6, copper: 6, spirit_stone: 3 },
-    desc: '1×1 避雷聚能铜柱！平时提供 +8 kW 稳定电网电力，灵雨雷暴天气更能引截天雷凝成【聚灵电池】并护田免遭雷劈！',
+    desc: '平时为电网提供 8 kW 电力。下雨或雷暴时还能收集电能，制成聚灵电池。',
   },
   seed_extractor: {
-    id: 'seed_extractor', name: '灵种提纯机', cat: 'farming', icon: '提', uiIcon: 'seed',
+    id: 'seed_extractor', name: '种子提取机', cat: 'farming', icon: '提', uiIcon: 'seed',
     solid: true, isSeedExtractor: true, isArtisanStation: true, isWorkshopStation: true, artisanKind: 'seed_extractor',
     sizeW: 1, sizeH: 1, hp: 200, reqTech: 'agriculture', cost: { wood: 12, iron: 6, copper: 4, spirit_stone: 2 },
-    desc: '1×1 作物育种神器！投入任意收获作物提纯出 1~3 份对应种子，更有小概率变异析出传世【太古仙果种】！',
+    desc: '放入收获的作物，30 秒后可取出 1～3 份对应种子，还有小概率得到太古仙果种子。',
   },
 };
 
@@ -954,7 +954,7 @@ export const PASTORAL_ITEM_CATEGORY_MAP = Object.freeze({
 export const ARTISAN_MACHINE_RULES = Object.freeze({
   artisan_keg: Object.freeze({
     id: 'artisan_keg',
-    name: '聚灵酿酒桶',
+    name: '酿酒桶',
     exact: Object.freeze({
       spirit_tea_leaf: { out: 'artisan_green_tea', qty: 1, timeSec: 32 },
       golden_corn: { out: 'artisan_coffee', qty: 1, timeSec: 38 },
@@ -979,7 +979,7 @@ export const ARTISAN_MACHINE_RULES = Object.freeze({
 
   artisan_jar: Object.freeze({
     id: 'artisan_jar',
-    name: '百味蜜饯坛',
+    name: '腌制坛',
     exact: Object.freeze({
       fish_roe: { out: 'artisan_caviar', qty: 1, timeSec: 60 },
       wild_plum_berry: { out: 'artisan_jam', qty: 1, timeSec: 38 },
@@ -999,7 +999,7 @@ export const ARTISAN_MACHINE_RULES = Object.freeze({
 
   artisan_press: Object.freeze({
     id: 'artisan_press',
-    name: '乳酪榨油坊',
+    name: '乳酪榨油机',
     exact: Object.freeze({
       spirit_milk: { out: 'artisan_cheese', qty: 1, timeSec: 36 },
       large_spirit_milk: { out: 'artisan_cheese', qty: 1, timeSec: 36, minQuality: 'gold' },
@@ -1015,7 +1015,7 @@ export const ARTISAN_MACHINE_RULES = Object.freeze({
 
   drying_rack: Object.freeze({
     id: 'drying_rack',
-    name: '灵植烘干架',
+    name: '烘干架',
     exact: Object.freeze({
       lingzhi: { out: 'dried_lingzhi', qty: 1, timeSec: 42 },
       wild_chanterelle: { out: 'dried_lingzhi', qty: 1, timeSec: 42 },
@@ -1031,7 +1031,7 @@ export const ARTISAN_MACHINE_RULES = Object.freeze({
 
   bee_house: Object.freeze({
     id: 'bee_house',
-    name: '灵花蜂箱',
+    name: '养蜂箱',
     passive: true,
     activeSeasons: Object.freeze(['spring', 'summer', 'autumn']),
     cycleSec: 65,
@@ -1043,7 +1043,7 @@ export const ARTISAN_MACHINE_RULES = Object.freeze({
 
   lightning_collector: Object.freeze({
     id: 'lightning_collector',
-    name: '引雷集灵柱',
+    name: '避雷集电柱',
     passive: true,
     weatherTriggers: Object.freeze(['rain', 'storm', 'thunder']),
     cycleSec: 90,
@@ -1053,7 +1053,7 @@ export const ARTISAN_MACHINE_RULES = Object.freeze({
 
   seed_extractor: Object.freeze({
     id: 'seed_extractor',
-    name: '灵种提纯机',
+    name: '种子提取机',
     cycleSec: 30,
     minSeeds: 1,
     maxSeeds: 3,
@@ -1262,7 +1262,7 @@ export const PASTORAL_DISH_BUFFS = Object.freeze({
     farmYieldMult: 1.25, qiRegenBonus: 3.5, cultMult: 1.25,
   },
   artisan_coffee: {
-    id: 'artisan_coffee', name: '灵焙疾风', durationSec: 150,
+    id: 'artisan_coffee', name: '咖啡提神', durationSec: 150,
     speedMult: 1.22,
   },
   artisan_green_tea: {

@@ -58,6 +58,7 @@ import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
+import * as DwarfFortress from './dwarfFortress.js';
 import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
@@ -129,12 +130,19 @@ function siegeSpawnSlots(world) {
 class LingShuGame {
   constructor() {
     Ranching.ensureRanchState(this);
+    DwarfFortress.ensureFortressState(this);
     this.canvas = document.getElementById('gameCanvas');
     this.gpuCanvas = document.getElementById('gpuCanvas');
     this.minimapCanvas = document.getElementById('minimapCanvas');
     this.sprites = new PixelSpriteBank();
     this.audio = new SoundEngine();
     this.renderer = new PixelRenderer(this.canvas, this.minimapCanvas, this.sprites);
+    this.sprites.onCc0Ready(() => {
+      this.renderer?.invalidateAllTerrainChunks?.();
+      this.colonyHud?.spriteUrls?.clear?.();
+      this.ui?.renderHotbar?.();
+      this.ui?.updateHud?.();
+    });
     this.oracle = new LocalLLMOracle();
     this.logisticsOverlay = false;
     this.colonyHud = new ColonyHudController(this, {
@@ -1484,12 +1492,14 @@ class LingShuGame {
     this.beasts = [];
     this.ranch = null;
     Ranching.ensureRanchState(this);
+    this.fortress = null;
+    DwarfFortress.ensureFortressState(this);
     this.squadOrder = 'follow';
     this.preSiegePos = this.siegeBattleId = this.lastTacticalOrder = null;
     this.tacticalBar?.setPendingTargetMode(null);
     this._syncSquadOrderUi();
     if (this.tacticalBar) this.tacticalBar.selectedUnitIds = null;
-    this.enemies = { surface: [], cavern: [], siege: [] };
+    this.enemies = { surface: [], cavern: [], cavern_z2: [], cavern_z3: [], siege: [] };
     this.projectiles = [];
     this.effects = [];
     this.particles = [];
@@ -3545,6 +3555,18 @@ class LingShuGame {
       } else if (e.code === 'Home' && EQUIPMENT.relics[this.player?.relic]?.recallEnabled) {
         e.preventDefault();
         if (!e.repeat) this.recallToSectHome();
+      } else if ((e.code === 'PageDown' || e.code === 'PageUp') && !this.ui?.currentModal && this.activeLayer !== 'siege') {
+        e.preventDefault();
+        if (!e.repeat) {
+          const curZ = this.activeLayer === 'surface' ? 0 : (this.activeLayer === 'cavern' ? -1 : (this.activeLayer === 'cavern_z2' ? -2 : -3));
+          const targetZ = e.code === 'PageDown' ? Math.max(-3, curZ - 1) : Math.min(0, curZ + 1);
+          if (targetZ !== curZ) {
+            const res = DwarfFortress.switchCavernDepth(this, targetZ);
+            if (!res?.ok && res?.reason) {
+              this.toast((res.reason === 'stair_required' || res.reason === 'stairs_required') ? '需在本层建造【旋转楼梯】方可继续深入地底！' : '当前无法切换地层深度', 'warn');
+            }
+          }
+        }
       } else if (e.code === 'KeyF') this._handleInteractKey();
       else if (e.code === 'KeyR') {
         if (e.repeat || this.ui?.currentModal) return;
@@ -3900,7 +3922,8 @@ class LingShuGame {
   }
 
   _updateMouseWorld() {
-    const W = this.canvas.width, H = this.canvas.height;
+    const W = this.renderer?._viewW || window.innerWidth || this.canvas.width;
+    const H = this.renderer?._viewH || window.innerHeight || this.canvas.height;
     this.mouse.worldX = (this.mouse.x - W / 2) / this.camera.zoom + this.camera.x;
     this.mouse.worldY = (this.mouse.y - H / 2) / this.camera.zoom + this.camera.y;
     this.hoverTile = {
@@ -4262,25 +4285,85 @@ class LingShuGame {
     const anchorTx = resolvedBld?.tx ?? tx;
     const anchorTy = resolvedBld?.ty ?? ty;
 
-    // 1a-0) 直接左键点击我方灵泉水闸 / 宗门出货箱 / 炼丹灶 / 田园工坊机器（一键投料或收取成品）
+    // 1a-0) 直接左键点击我方灵泉水闸 / 宗门出货箱 / 炼丹灶 / 田园工坊机器 / 屠宰台 / 要塞机关
     if (
-      this.activeLayer === 'surface' &&
       anchorTile?.building &&
       !anchorTile.building.blueprint &&
       !anchorTile.building.hostile &&
-      distTile <= 128 &&
-      (anchorTile.building.id === 'spirit_sluice' || anchorTile.building.id === 'shipping_bin' || anchorTile.building.id === 'alchemy_stove' || anchorTile.building.id === 'alchemy_hall' || ArtisanMachines.isArtisanBuilding(anchorTile.building.id))
+      distTile <= 128
     ) {
-      if (anchorTile.building.id === 'spirit_sluice') {
-        this.interactSpiritSluice(anchorTile, anchorTx, anchorTy);
-      } else if (anchorTile.building.id === 'shipping_bin') {
-        this.openShippingBinModal();
-      } else if (ArtisanMachines.isArtisanBuilding(anchorTile.building.id)) {
-        this.interactArtisanMachine(anchorTile, anchorTx, anchorTy);
-      } else {
-        this.ui?.openModal?.('craft', 'alchemy_pot', { bypassLock: true });
+      const bId = anchorTile.building.id;
+      if (bId === 'butcher_table') {
+        const res = Ranching.butcherCarcass(this);
+        if (res?.ok) {
+          this.audio.play('craft');
+          this.spawnParticles(tileCx, tileCy, '#f59e0b', 10, { gravity: 180, vyBias: -60, size: 2 });
+          this.syncBackpack();
+          this.ui?.renderHotbar?.();
+          this.ui?.updateHud?.();
+        } else {
+          this.colonyHud?.selectTile?.(anchorTx, anchorTy, { forceInspector: true });
+          this._toastToolHint(res?.reason === 'no_carcass' ? '背包暂无猎物尸体，击杀野兽或屠宰牲畜后会掉落尸体！' : '请在屠宰台旁整理背包再分解');
+        }
+        return;
       }
-      return;
+      if (bId === 'mech_lever') {
+        const res = DwarfFortress.pullLever(this, world, anchorTx, anchorTy);
+        if (res?.ok) {
+          this.audio.play('click');
+          this.ui?.updateHud?.();
+        } else {
+          this.colonyHud?.selectTile?.(anchorTx, anchorTy, { forceInspector: true });
+          this._toastToolHint(res?.reason === 'unlinked_lever' ? '该拉杆尚未绑定吊桥或自动门，请在右下检查卡点击「绑定附近吊桥」' : '拉动机关失败');
+        }
+        return;
+      }
+      if (bId === 'spiral_stair') {
+        const curZ = this.activeLayer === 'surface' ? 0 : (this.activeLayer === 'cavern' ? -1 : (this.activeLayer === 'cavern_z2' ? -2 : -3));
+        const nextZ = curZ > -3 ? curZ - 1 : 0;
+        const res = DwarfFortress.switchCavernDepth(this, nextZ);
+        if (res?.ok) {
+          this.audio.play('click');
+          this.ui?.updateHud?.();
+        }
+        return;
+      }
+      if (bId === 'magma_smelter' || bId === 'magma_forge' || bId === 'tavern_counter') {
+        this.colonyHud?.selectTile?.(anchorTx, anchorTy, { forceInspector: true });
+        return;
+      }
+      if (
+        this.activeLayer === 'surface' &&
+        (bId === 'spirit_sluice' || bId === 'shipping_bin' || bId === 'alchemy_stove' || bId === 'alchemy_hall' || ArtisanMachines.isArtisanBuilding(bId))
+      ) {
+        if (bId === 'spirit_sluice') {
+          this.interactSpiritSluice(anchorTile, anchorTx, anchorTy);
+        } else if (bId === 'shipping_bin') {
+          this.openShippingBinModal();
+        } else if (ArtisanMachines.isArtisanBuilding(bId)) {
+          this.interactArtisanMachine(anchorTile, anchorTx, anchorTy);
+        } else {
+          this.ui?.openModal?.('craft', 'alchemy_pot', { bypassLock: true });
+        }
+        return;
+      }
+    }
+
+    // 1a-0b) 地底深层专属资源直采（荧光菌木 / 精金矿脉）
+    if (
+      (this.activeLayer === 'cavern_z2' || this.activeLayer === 'cavern_z3') &&
+      tile?.resource &&
+      (tile.resource.type === 'fungus_tree' || tile.resource.type === 'adamantine_vein') &&
+      distTile <= 118
+    ) {
+      const hRes = DwarfFortress.harvestDepthResource(this, world, tx, ty);
+      if (hRes?.ok) {
+        this.audio.play(tile.resource ? 'mine' : 'pickup');
+        this.spawnParticles(tileCx, tileCy, tile.resource?.type === 'adamantine_vein' ? '#38f9d7' : '#a78bfa', 8, { gravity: 160, vyBias: -50, size: 2 });
+        this.syncBackpack();
+        this.ui?.updateHud?.();
+        return;
+      }
     }
 
     // 1a-1) 四类灵肥 (fertilizer / fert_speed / fert_quality / fert_retain) -> 撒于已垦灵田增肥催生保水提质
@@ -6211,6 +6294,10 @@ class LingShuGame {
         cavern: typeof World.serializeWorld === 'function' ? World.serializeWorld(this.worlds.cavern) : this.worlds.cavern,
       },
     };
+    if (typeof DwarfFortress.prepareFortressSave === 'function') {
+      DwarfFortress.prepareFortressSave(this, payload);
+    }
+    return payload;
   }
 
   exportSaveJson() {
@@ -7732,6 +7819,9 @@ class LingShuGame {
         const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
         if (res.status === 404 || res.status === 405) {
           this._isStaticHost = true;
+        } else if (res.status === 400) {
+          const errBody = await res.json().catch(() => null);
+          console.warn('[LingShu Save 400]', slot, errBody?.error || errBody || 'bad_request');
         } else if (res.status === 409) {
           const body = await res.json().catch(() => null);
           if (
@@ -8541,6 +8631,9 @@ class LingShuGame {
     }
     if (typeof SandboxFusion.hydrateSandboxFusion === 'function') {
       SandboxFusion.hydrateSandboxFusion(this, data.sandboxFusion ?? null);
+    }
+    if (typeof DwarfFortress.hydrateFortressState === 'function') {
+      DwarfFortress.hydrateFortressState(this);
     }
     // 旧档的殖民地数据也会恢复征召指令，待其加载后再清除残留战场目标。
     for (const unit of [...this.disciples, ...this.beasts]) {
@@ -9615,6 +9708,7 @@ class LingShuGame {
         }
 
         Ranching.updateRanching(this, simDt);
+        try { DwarfFortress.updateFortress?.(this, simDt); } catch (_) {}
         updateDisciples(this, simDt);
         try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
         updateBeasts(this, simDt);

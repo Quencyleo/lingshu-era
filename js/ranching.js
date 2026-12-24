@@ -1,9 +1,12 @@
 // 山海狩猎与围栏畜牧。地形索引、牵引任务和实体引用只在运行期保留。
-import { BEAST_SPECIES, BUILDINGS, SEASONS, TILE_SIZE } from './config.js';
+import { BEAST_SPECIES, BUILDINGS, ITEMS, SEASONS, TILE_SIZE } from './config.js';
+import { CARCASS_BUTCHER_YIELDS } from './ranchCatalog.js';
 import { getTile, isTileSolid, markTileDirty } from './world.js';
-import { consumeLedgerStock, ensureEconomyState, recordProduction } from './farmEconomy.js';
+import { consumeLedgerStock, ensureEconomyState, exchangeStock, recordProduction } from './farmEconomy.js';
 import { updatePastureAnimalProducts } from './artisanMachines.js';
 import { createBeast, stepToDuty } from './entities.js';
+
+export const CARCASS_IDS = Object.freeze(['carcass_large', 'carcass_medium', 'carcass_small']);
 
 export const PEN_ANIMAL_SPECIES = Object.freeze(Object.keys(BEAST_SPECIES).filter(id => BEAST_SPECIES[id].penAnimal));
 export const MAX_PEN_TILES = 256;
@@ -273,6 +276,103 @@ function removeBeast(game, b) {
   b.penMarkerKey = null;
 }
 
+function resolveCarcassId(sp) {
+  if (sp?.carcassType && CARCASS_BUTCHER_YIELDS[sp.carcassType]) return sp.carcassType;
+  return 'carcass_medium';
+}
+
+function dropCarcassAt(game, b, sp, { directInventory = false } = {}) {
+  const carcassId = resolveCarcassId(sp);
+  const qty = 1;
+  if (!directInventory && Array.isArray(game.lootDrops)) {
+    game.lootDrops.push({
+      id: `carcass_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      x: b.x,
+      y: b.y,
+      itemId: carcassId,
+      count: qty,
+      qty,
+      ttl: 360,
+      layer: b.layer || game.activeLayer || 'surface',
+      isCarcass: true,
+      speciesId: b.speciesId ?? b.species,
+    });
+    const label = ITEMS[carcassId]?.name || '兽尸';
+    game.spawnFloat?.(b.x, b.y - 20, `${label}（带回屠宰台）`, '#d6b47c');
+    return [[carcassId, qty]];
+  }
+  const credited = typeof game.addItem === 'function'
+    ? game.addItem(carcassId, qty, { ranchLoot: true }) !== false
+    : recordProduction(game, { itemId: carcassId, quantity: qty, source: 'legacy' }).ok;
+  return credited ? [[carcassId, qty]] : [];
+}
+
+export function findCompletedButcherTable(game) {
+  const world = worldOf(game);
+  if (!world?._buildingCoords) return null;
+  for (const key of world._buildingCoords) {
+    const split = key.indexOf(',');
+    const tx = Number(key.slice(0, split)), ty = Number(key.slice(split + 1));
+    const t = getTile(world, tx, ty, false);
+    if (t?.building?.id === 'butcher_table' && complete(t.building) && !t.building.isPart && !t.building.isSubTile) {
+      return { tile: t, tx, ty };
+    }
+  }
+  return null;
+}
+
+export function hasCompletedButcherTable(game) {
+  return Boolean(findCompletedButcherTable(game));
+}
+
+export function getHeldCarcassSummary(game) {
+  const counts = {};
+  let total = 0;
+  for (const id of CARCASS_IDS) {
+    const n = Math.max(0, Math.floor(Number(game?.inv?.[id]) || 0));
+    counts[id] = n;
+    total += n;
+  }
+  return { counts, total };
+}
+
+export function butcherCarcass(game, carcassId = null, opts = {}) {
+  if (!isRanchHost(game)) return fail('host_only');
+  const table = opts.bypassTable ? null : findCompletedButcherTable(game);
+  if (!opts.bypassTable && !table) return fail('no_butcher_table');
+  const chosenId = carcassId && CARCASS_BUTCHER_YIELDS[carcassId]
+    ? carcassId
+    : CARCASS_IDS.find(id => (Number(game.inv?.[id]) || 0) >= 1);
+  if (!chosenId) return fail('no_carcass');
+  if ((Number(game.inv?.[chosenId]) || 0) < 1) return fail('insufficient_carcass');
+  const yields = CARCASS_BUTCHER_YIELDS[chosenId];
+  const outputs = Object.entries(yields).map(([itemId, quantity]) => ({ itemId, quantity }));
+  const ex = exchangeStock(game, {
+    inputs: [{ itemId: chosenId, quantity: 1 }],
+    outputs,
+    source: 'crafted',
+  });
+  if (!ex.ok) {
+    // Fallback if legacy inventory lacks ledger batch
+    if (!consumeLedgerStock(game, chosenId, 1).ok) {
+      if ((Number(game.inv?.[chosenId]) || 0) < 1) return fail('consume_failed');
+      game.inv[chosenId] = Math.max(0, Math.floor(game.inv[chosenId]) - 1);
+    }
+    for (const { itemId, quantity } of outputs) {
+      if (typeof game.addItem === 'function') game.addItem(itemId, quantity, { ranchLoot: true });
+      else recordProduction(game, { itemId, quantity, source: 'crafted' });
+    }
+  }
+  const ranch = ensureRanchState(game);
+  ranch.stats.butchered = (ranch.stats.butchered || 0) + 1;
+  const fxX = opts.x ?? (table ? (table.tx + 1) * TILE_SIZE : game.player?.x ?? 0);
+  const fxY = opts.y ?? (table ? table.ty * TILE_SIZE : game.player?.y ?? 0);
+  const summary = outputs.map(o => `${ITEMS[o.itemId]?.name || o.itemId}×${o.quantity}`).join(' ');
+  game.spawnFloat?.(fxX, fxY - 18, `屠宰：${summary}`, '#cfa866');
+  game.syncBackpack?.();
+  return { ok: true, carcassId: chosenId, outputs: yields };
+}
+
 function collectYield(game, b, drops) {
   const loot = [];
   for (const [id, qty] of drops || []) {
@@ -308,10 +408,15 @@ export function damageWildBeast(game, beast, rawDmg, attacker, opts = {}) {
   game.spawnFloat?.(beast.x, beast.y - 14, '-' + Math.ceil(damage), '#ff8787');
   if (beast.hp <= 0) {
     removeBeast(game, beast);
-    if (opts.predation) return { ok: true, killed: true, loot: [] };
+    if (opts.predation) {
+      const loot = dropCarcassAt(game, beast, sp);
+      return { ok: true, killed: true, loot, carcassId: loot[0]?.[0] || null };
+    }
     ensureRanchState(game).stats.hunted++;
-    const loot = collectYield(game, beast, sp.huntLoot);
-    return { ok: true, killed: true, loot };
+    const loot = opts.legacyDirectDrops
+      ? collectYield(game, beast, sp.huntLoot)
+      : dropCarcassAt(game, beast, sp, { directInventory: !!opts.directInventory });
+    return { ok: true, killed: true, loot, carcassId: loot[0]?.[0] || null };
   }
   if (!beast.knockedOut && !beast.hostileRevenge) {
     const revenge = !opts.predation && (opts.forceRevenge ?? (Math.random() < sp.revengeChance));
@@ -334,7 +439,7 @@ export function damageWildBeast(game, beast, rawDmg, attacker, opts = {}) {
   return { ok: true, killed: false, revenge: !!beast.hostileRevenge };
 }
 
-export function slaughterBeast(game, beastOrId, { auto = false } = {}) {
+export function slaughterBeast(game, beastOrId, { auto = false, directInventory = false, legacyDirectDrops = false } = {}) {
   if (!isRanchHost(game)) return fail('host_only');
   const b = findBeast(game, beastOrId);
   if (!living(b) || b.tamed !== true || b._siegeDeployed) return fail('not_tamed');
@@ -343,9 +448,13 @@ export function slaughterBeast(game, beastOrId, { auto = false } = {}) {
   const sp = BEAST_SPECIES[id];
   removeBeast(game, b);
   ensureRanchState(game).stats.slaughtered++;
-  const loot = collectYield(game, b, sp.slaughterYield ?? sp.huntLoot);
-  game.spawnFloat?.(b.x, b.y - 18, auto ? '按限额入库' : '屠宰入库', '#c4ae8c');
-  return { ok: true, loot };
+  const loot = legacyDirectDrops
+    ? collectYield(game, b, sp.slaughterYield ?? sp.huntLoot)
+    : dropCarcassAt(game, b, sp, { directInventory: directInventory || auto });
+  if (legacyDirectDrops) {
+    game.spawnFloat?.(b.x, b.y - 18, auto ? '按限额入库' : '屠宰入库', '#c4ae8c');
+  }
+  return { ok: true, loot, carcassId: loot[0]?.[0] || null };
 }
 
 function enforceLimits(game, ranch) {
@@ -561,5 +670,18 @@ export function updateRanching(game, dt) {
   if (cache.slaughterCd <= 1e-9) {
     cache.slaughterCd = 4;
     enforceLimits(game, ranch);
+  }
+  // 空闲工匠门人自动在屠宰台分解库存兽尸
+  cache.butcherCd = (cache.butcherCd ?? 6) - dt;
+  if (cache.butcherCd <= 1e-9) {
+    cache.butcherCd = 6;
+    const summary = getHeldCarcassSummary(game);
+    if (summary.total > 0) {
+      const table = findCompletedButcherTable(game);
+      const worker = table && (game.disciples || []).find(d => availableForAnimalWork(d, 'craft') || availableForAnimalWork(d, 'haul'));
+      if (table && worker) {
+        butcherCarcass(game, null, { x: (table.tx + 1) * TILE_SIZE, y: table.ty * TILE_SIZE });
+      }
+    }
   }
 }

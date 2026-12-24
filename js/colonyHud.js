@@ -1,6 +1,7 @@
 // Non-modal map controls. Keep the map and simulation owned by the game loop.
 import { BEAST_SPECIES, BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGORY_ORDER, TECHS, TILE_SIZE, getItemCategory } from './config.js';
 import * as Ranching from './ranching.js';
+import * as DwarfFortress from './dwarfFortress.js';
 import { ARTISAN_MACHINE_RULES, PASTORAL_BUILDINGS } from './pastoralCatalog.js';
 import {
   SPRINKLER_INTERVAL_SEC, SPRINKLER_RADII,
@@ -280,6 +281,23 @@ export class ColonyHudController {
     this.resonancePill.id = 'chResonancePill';
     this.resonancePill.style.cssText = 'position:fixed;right:10px;bottom:52px;z-index:32;pointer-events:none;display:flex;align-items:center;gap:6px;white-space:nowrap;';
     this.widgets.push(this.resonancePill);
+    this.depthBar = widget('chDepthBar', 'ch-depth-bar ch-panel', '地层深度');
+    this.depthBar.style.cssText = 'position:fixed;left:10px;bottom:56px;z-index:34;pointer-events:auto;display:flex;align-items:center;gap:4px;padding:4px 6px;';
+    this.depthButtons = {};
+    for (const [z, lbl] of [[0, '地表 Z0'], [-1, '岩穴 Z-1'], [-2, '菌林 Z-2'], [-3, '熔岩 Z-3']]) {
+      const btn = button(this.depthBar, 'ch-btn sm', lbl, () => {
+        const res = DwarfFortress.switchCavernDepth(this.game, z);
+        if (!res?.ok && res?.reason) {
+          this.game.toast?.((res.reason === 'stair_required' || res.reason === 'stairs_required') ? '需在本层建造【旋转楼梯】方可继续深入地底' : '当前无法切换该地层', 'warn');
+        } else {
+          this.game.audio?.play?.('click');
+          this.game.ui?.updateHud?.();
+        }
+        this.update();
+      });
+      btn.dataset.depthZ = String(z);
+      this.depthButtons[z] = btn;
+    }
     this.mountResources();
     this.mountDrawer();
     this.mountFunctions();
@@ -601,6 +619,19 @@ export class ColonyHudController {
       }
       ui.draft = action('征召', () => this.draft(b), 'draft-toggle-btn');
       ui.draft.dataset.discipleId = b.id ?? '';
+      if (b.strangeMood) {
+        ui.strangeMoodBtn = action('交付锻造绝品', () => {
+          const res = DwarfFortress.fulfillStrangeMood(g, b);
+          if (res?.ok) {
+            g.audio?.play?.('gong');
+            g.syncBackpack?.();
+            g.ui?.updateHud?.();
+          } else {
+            g.toast?.(res?.reason === 'insufficient_stock' ? '所需奇思材料不足，请先备齐材料' : '当前无法交付奇思材料', 'warn');
+          }
+          this.refreshInspector();
+        }, 'primary');
+      }
       action('装备军械', () => this.equip(b));
       action('定位', locate);
       action('详情', () => {
@@ -649,6 +680,91 @@ export class ColonyHudController {
         ui.artisanCollect = action('收取成品', () => this.collectPastoralMachine(sel), 'primary');
         ui.artisanCollect.dataset.artisanAction = 'collect';
       }
+      if (b.id === 'butcher_table') {
+        ui.butcherBtn = action('屠宰分解', () => {
+          const res = Ranching.butcherCarcass(g);
+          if (res?.ok) {
+            g.audio?.play?.('craft');
+            g.syncBackpack?.();
+            g.ui?.renderHotbar?.();
+            g.ui?.updateHud?.();
+          } else {
+            g.toast?.(res?.reason === 'no_carcass' ? '背包暂无猎物尸体，请先狩猎或屠宰牲畜' : '当前无法分解尸体', 'warn');
+          }
+          this.refreshInspector();
+        }, 'primary');
+        ui.butcherBtn.dataset.fortressAction = 'butcher';
+      }
+      if (b.id === 'mech_lever') {
+        ui.leverPull = action('拉动机关', () => {
+          const res = DwarfFortress.pullLever(g, currentWorld(g), sel.tx, sel.ty);
+          if (res?.ok) {
+            g.audio?.play?.('click');
+            g.ui?.updateHud?.();
+          } else {
+            g.toast?.(res?.reason === 'unlinked_lever' ? '尚未绑定目标，请先点击「绑定附近吊桥」' : '无法拉动拉杆', 'warn');
+          }
+          this.refreshInspector();
+        }, 'primary');
+        ui.leverLink = action('绑定附近吊桥', () => {
+          const w = currentWorld(g);
+          let best = null, bestD = 999;
+          for (let dy = -14; dy <= 14; dy++) {
+            for (let dx = -14; dx <= 14; dx++) {
+              const t = worldTile(w, sel.tx + dx, sel.ty + dy);
+              const tb = t?.building;
+              if (!tb || tb.blueprint || tb.hostile) continue;
+              if (tb.id !== 'drawbridge' && tb.id !== 'auto_door') continue;
+              const dd = Math.hypot(dx, dy);
+              if (dd < bestD) { bestD = dd; best = { tx: sel.tx + dx, ty: sel.ty + dy }; }
+            }
+          }
+          if (!best) {
+            g.toast?.('14 格内未发现已竣工的升降吊桥或自动门', 'warn');
+            return;
+          }
+          const res = DwarfFortress.linkLeverToTarget(g, sel.tx, sel.ty, best.tx, best.ty, layer(g));
+          if (res?.ok) {
+            g.audio?.play?.('build');
+            g.toast?.(`机械拉杆已连动至 (${best.tx}, ${best.ty})`, 'good');
+          } else {
+            g.toast?.(res?.reason === 'insufficient_stock' ? '绑定拉杆需要 1 枚【机械连杆】' : '拉杆连动失败', 'warn');
+          }
+          this.refreshInspector();
+        });
+      }
+      if (b.id === 'spiral_stair') {
+        action('下潜一层', () => {
+          const curZ = layer(g) === 'surface' ? 0 : (layer(g) === 'cavern' ? -1 : (layer(g) === 'cavern_z2' ? -2 : -3));
+          const res = DwarfFortress.switchCavernDepth(g, Math.max(-3, curZ - 1));
+          if (!res?.ok) g.toast?.('已达最深地层或需楼梯通道', 'warn');
+          else g.audio?.play?.('click');
+          this.update();
+        }, 'primary');
+        action('上行一层', () => {
+          const curZ = layer(g) === 'surface' ? 0 : (layer(g) === 'cavern' ? -1 : (layer(g) === 'cavern_z2' ? -2 : -3));
+          const res = DwarfFortress.switchCavernDepth(g, Math.min(0, curZ + 1));
+          if (res?.ok) g.audio?.play?.('click');
+          this.update();
+        });
+      }
+      if (b.id === 'magma_smelter' || b.id === 'magma_forge') {
+        const quickRecipes = b.id === 'magma_smelter'
+          ? [['炼精金锭', 'smelt_adamantine_bar'], ['炼精铁', 'smelt_iron']]
+          : [['铸机械连杆', 'craft_mechanism_gear'], ['炼精金锭', 'smelt_adamantine_bar']];
+        for (const [btnLbl, rid] of quickRecipes) {
+          action(btnLbl, () => {
+            const res = DwarfFortress.craftAtMagmaStation(g, currentWorld(g), sel.tx, sel.ty, rid, 1);
+            if (res?.ok) {
+              g.audio?.play?.('craft');
+              g.toast?.(`已排入免燃料地热队列：${btnLbl}`, 'good');
+            } else {
+              g.toast?.(res?.reason === 'magma_required' ? '请将地热炉建造在岩浆池相邻格方可免燃料运转' : '原料库存不足', 'warn');
+            }
+            this.refreshInspector();
+          }, 'primary');
+        }
+      }
       if (isIndustrial(BUILDINGS[b.id] || b)) {
         action('旋转', () => this.editMachine(sel, () => { b.dir = ((b.dir ?? 1) + 1) % 4; }));
         ui.overlay = action('物流视图 F3', () => this.toggleLogisticsOverlay());
@@ -682,6 +798,18 @@ export class ColonyHudController {
           this.openArchitect('zones');
           if (kind === 'crop') this.chooseZone('growing');
         });
+      }
+      if (kind === 'tile' && ['cavern', 'cavern_z2', 'cavern_z3'].includes(layer(g)) && !(b.engraving || b.engraved)) {
+        action('雕刻历史浮雕', () => {
+          const res = DwarfFortress.engraveTile(g, currentWorld(g), sel.tx, sel.ty);
+          if (res?.ok) {
+            g.audio?.play?.('craft');
+            g.toast?.('已在石面上刻下宗门浮雕，大厅美观度提升！', 'good');
+          } else {
+            g.toast?.('该格已雕刻或无法雕刻', 'warn');
+          }
+          this.refreshInspector();
+        }, 'primary');
       }
     }
     delete this.lastSig.inspector;
@@ -895,6 +1023,10 @@ export class ColonyHudController {
         bar.fill.style.width = percent(value / (key === 'hp' ? d.maxHp || 100 : 100)) + '%';
       }
       this.row('军械', gear);
+      if (d.strangeMood) {
+        const demands = (d.strangeMood.demands || []).map(it => `${itemName(it.itemId)} ${number(g.inv?.[it.itemId])}/${it.count ?? it.qty ?? 1}`).join(' · ');
+        this.row('奇思异境', demands || '灵感涌现中');
+      }
       label(ui.draft, d.drafted ? '解召' : '征召');
       ui.draft.classList.toggle('drafted', !!d.drafted);
     } else if (kind === 'building') {
@@ -1068,6 +1200,25 @@ export class ColonyHudController {
           }
         } else {
           this.row('耐久', hp, d.hp / (d.maxHp || def.hp || 100));
+          if (d.id === 'butcher_table') {
+            const sum = Ranching.getHeldCarcassSummary ? Ranching.getHeldCarcassSummary(g) : null;
+            const heldTxt = sum?.total > 0
+              ? Object.entries(sum.byId).filter(([, n]) => n > 0).map(([cid, n]) => `${itemName(cid)}×${n}`).join(' · ')
+              : '暂无猎物尸体';
+            this.row('待分解尸体', heldTxt);
+          } else if (d.id === 'mech_lever') {
+            const links = Array.isArray(d.linkedTargets) ? d.linkedTargets : (d.linkedTarget ? [d.linkedTarget] : []);
+            this.row('机关状态', d.pulled ? '已拉下（启动）' : '复位（待命）');
+            this.row('连动目标', links.length ? links.map(lt => `(${lt.tx}, ${lt.ty})`).join(' · ') : '未绑定');
+          } else if (d.id === 'drawbridge') {
+            this.row('桥体状态', d.raised ? '已升起（封锁通道）' : '已放下（允许通行）');
+          } else if (d.id === 'magma_smelter' || d.id === 'magma_forge') {
+            const nearMagma = DwarfFortress.isAdjacentToMagma(world, tx, ty, def.sizeW || 1, def.sizeH || 1);
+            this.row('地热供能', nearMagma ? '岩浆连通 · 免燃料 2× 速' : '未邻接岩浆池');
+            if (Array.isArray(d.magmaQueue) && d.magmaQueue.length > 0) {
+              this.row('当前队列', `${d.magmaQueue[0].recipeId}（共 ${d.magmaQueue.length} 项）`, d.magmaQueue[0].progress || 0);
+            }
+          }
           if (powerNeed) this.row('供电', fmt(powerActual) + ' / ' + powerNeed + ' kW');
           if (def.dmg) this.row('伤害 / 射程', def.dmg + ' / ' + def.range);
           this.row('用途', def.desc || '宗门设施');
@@ -1095,8 +1246,10 @@ export class ColonyHudController {
           ruin_floor: '废墟地砖', ruin_wall: '废墟残垣', cursed: '煞气荒地', siege_stone: '城关青石',
           lava_moat: '熔岩护城河', poison_moat: '瘴毒壕沟', void_space: '星海虚空', space_deck: '仙舰甲板',
           cavern: '地下矿洞', reclaimed_land: '填海灵土', spirit_rift: '地脉裂隙',
+          fungus_floor: '幽暗菌毯', lava: '炽热岩浆', magma_tile: '炽热岩浆', basalt: '深层玄武岩',
         };
         this.row('地表', GROUND_LABELS[tile?.ground] || tile?.ground || '未知');
+        if (tile?.engraving || tile?.engraved) this.row('浮雕铭文', tile.engraving || tile.engraved?.text || '历史浮雕');
         this.row('资源', tile?.resource?.name || itemName(tile?.resource?.item) || '无');
         this.row('储量', tile?.resource?.reserves ?? '无');
       }
@@ -1575,6 +1728,30 @@ export class ColonyHudController {
     this.renderDrawer();
     this.renderFunctions();
     this.renderResonancePill();
+    this.renderDepthBar();
+  }
+
+  renderDepthBar() {
+    if (!this.depthBar) return;
+    const g = this.game;
+    const curLayer = layer(g);
+    const inUnderground = curLayer === 'cavern' || curLayer === 'cavern_z2' || curLayer === 'cavern_z3';
+    const fState = DwarfFortress.ensureFortressState(g);
+    const hasStair = Boolean(
+      inUnderground
+      || (fState && ((fState.activeDepth || 0) < 0 || Object.keys(fState.stairs || {}).length > 0))
+      || (g.worlds?.surface?.buildingIndex && Array.from(g.worlds.surface.buildingIndex.values()).some(t => t?.building?.id === 'spiral_stair' && !t.building.blueprint))
+    );
+    const visible = curLayer !== 'siege' && hasStair;
+    show(this.depthBar, visible);
+    if (!visible) return;
+    const curZ = curLayer === 'surface' ? 0 : (curLayer === 'cavern' ? -1 : (curLayer === 'cavern_z2' ? -2 : -3));
+    if (!this.changed('depthBar', `${curZ}:${Object.keys(fState?.stairs || {}).length}`)) return;
+    for (const [zStr, btn] of Object.entries(this.depthButtons || {})) {
+      const z = Number(zStr);
+      btn.classList.toggle('active', z === curZ);
+      btn.setAttribute('aria-pressed', String(z === curZ));
+    }
   }
 
   renderResonancePill() {
