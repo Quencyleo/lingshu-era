@@ -405,9 +405,80 @@ export async function loadCc0SpritesIntoBank(bank, onReady = null) {
   // 清空 DataURL 缓存，让背包 / 快捷栏 / 灵市 / 图鉴自动刷出新 32×32 高清图标！
   bank._itemDataUrls = {};
   bank._unitDataUrls = {};
+  bank.ships = await loadCc0Starships();
   bank.cc0Loaded = true;
   if (typeof onReady === 'function') {
     try { onReady(bank); } catch (_) {}
   }
   return { ok: true, loadedCount };
+}
+
+// =========================================================================
+// 7. Kenney CC0 高清星际战舰与轨道母舰图集（彻底替换太空战与天穹临凡的多边形！）
+// =========================================================================
+const SHIP_SOURCES = Object.freeze({
+  // 友方星舰（原图舰首朝上 -Y，rotateDeg = +90 转为朝右 +X）
+  ally_interceptor: { src: 'assets/cc0/ships/ally_fighter_blue.png', rot: 90, w: 40, h: 48 },
+  ally_frigate:     { src: 'assets/cc0/ships/ally_frigate_blue.png', rot: 90, w: 50, h: 60 },
+  ally_cruiser:     { src: 'assets/cc0/ships/ally_cruiser_orange.png', rot: 90, w: 62, h: 72 },
+  ally_qilin:       { src: 'assets/cc0/ships/ally_flagship_green.png', rot: 90, w: 56, h: 66 },
+  // 友方巡天巨型母舰（station_21 原图竖直，rotateDeg = +90 转为横向宏伟蓝翼母舰）
+  ally_flagship:    { src: 'assets/cc0/ships/station_21.png', rot: 90, w: 120, h: 78 },
+  ally_orbital:     { src: 'assets/cc0/ships/station_21.png', rot: 90, w: 260, h: 160 },
+  // 敌方星舰（原图舰首朝下 +Y，rotateDeg = -90 转为朝右 +X，spacebattle 渲染按角度自动旋转）
+  enemy_fighter_r:  { src: 'assets/cc0/ships/enemy_red_1.png', rot: -90, w: 36, h: 40 },
+  enemy_corvette_r: { src: 'assets/cc0/ships/enemy_red_2.png', rot: -90, w: 46, h: 52 },
+  enemy_cruiser_r:  { src: 'assets/cc0/ships/ship_07.png', rot: -90, w: 72, h: 80 },
+  enemy_fighter_b:  { src: 'assets/cc0/ships/enemy_black_1.png', rot: -90, w: 36, h: 40 },
+  enemy_corvette_b: { src: 'assets/cc0/ships/enemy_black_2.png', rot: -90, w: 46, h: 52 },
+  enemy_cruiser_b:  { src: 'assets/cc0/ships/ship_04.png', rot: -90, w: 66, h: 74 },
+  enemy_cruiser_c:  { src: 'assets/cc0/ships/enemy_blue_3.png', rot: -90, w: 58, h: 64 },
+  enemy_carrier:    { src: 'assets/cc0/ships/ship_06.png', rot: -90, w: 112, h: 76 },
+  enemy_battleship: { src: 'assets/cc0/ships/ship_07.png', rot: -90, w: 150, h: 168 },
+  enemy_dreadnought:{ src: 'assets/cc0/ships/station_20.png', rot: 90, w: 260, h: 110 },
+  enemy_fortress:   { src: 'assets/cc0/ships/station_24.png', rot: 90, w: 240, h: 170 },
+});
+
+let _cachedShipsPromise = null;
+let _cachedShips = null;
+
+function buildRotatedShip(img, rotDeg, outW, outH) {
+  const c = document.createElement('canvas');
+  c.width = outW;
+  c.height = outH;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.translate(outW / 2, outH / 2);
+  ctx.rotate((rotDeg * Math.PI) / 180);
+  const drawW = (Math.abs(rotDeg) === 90) ? outH : outW;
+  const drawH = (Math.abs(rotDeg) === 90) ? outW : outH;
+  const scale = Math.min(drawW / img.width, drawH / img.height);
+  const rw = img.width * scale;
+  const rh = img.height * scale;
+  ctx.drawImage(img, -rw / 2, -rh / 2, rw, rh);
+  return c;
+}
+
+export function getCc0StarshipsSync() {
+  return _cachedShips;
+}
+
+export function loadCc0Starships() {
+  if (_cachedShips) return Promise.resolve(_cachedShips);
+  if (_cachedShipsPromise) return _cachedShipsPromise;
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return Promise.resolve(null);
+  _cachedShipsPromise = Promise.all(
+    Object.entries(SHIP_SOURCES).map(async ([key, cfg]) => {
+      const img = await loadImage(cfg.src);
+      if (!img) return [key, null];
+      return [key, buildRotatedShip(img, cfg.rot, cfg.w, cfg.h)];
+    })
+  ).then((pairs) => {
+    const map = {};
+    for (const [k, v] of pairs) if (v) map[k] = v;
+    _cachedShips = Object.keys(map).length > 0 ? map : null;
+    return _cachedShips;
+  });
+  return _cachedShipsPromise;
 }

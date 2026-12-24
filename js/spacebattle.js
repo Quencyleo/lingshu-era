@@ -16,6 +16,7 @@
 import * as CosmosMod from './cosmos.js';
 import * as FactionsMod from './factions.js';
 import * as WorldMod from './world.js';
+import { loadCc0Starships, getCc0StarshipsSync } from './cc0AtlasLoader.js';
 
 const {
   getScaleMeta,
@@ -713,7 +714,7 @@ function pointToSegmentDistSq(px, py, x1, y1, x2, y2) {
 }
 
 // ============================================================================
-//  程序化高清像素战舰 & 泰坦 & 星云离屏精灵缓存（零外部图片依赖）
+//  星舰精灵缓存（优先加载 Kenney CC0 高清星舰，离线自动程序化兜底）
 // ============================================================================
 const SPRITE_CACHE = {
   ready: false,
@@ -1752,6 +1753,30 @@ function drawPixelRing(ctx, cx, cy, rx, ry, rot, backHalf, colOuter, colMid, col
   }
 }
 
+function applyCc0ShipsToCache(ships) {
+  if (!ships) return;
+  if (ships.ally_flagship) SPRITE_CACHE.flagship = ships.ally_flagship;
+  if (ships.ally_interceptor) SPRITE_CACHE.interceptor = ships.ally_interceptor;
+  if (ships.ally_frigate) SPRITE_CACHE.frigate = ships.ally_frigate;
+  if (ships.ally_cruiser) SPRITE_CACHE.cruiser = ships.ally_cruiser;
+  if (ships.ally_qilin) SPRITE_CACHE.qilin_wing = ships.ally_qilin;
+  SPRITE_CACHE._cc0Ships = ships;
+  for (const k of Object.keys(SPRITE_CACHE.enemies)) {
+    const idx = Number(k) || 0;
+    const alt = idx % 2 === 1;
+    SPRITE_CACHE.enemies[k] = {
+      fighter: (alt ? ships.enemy_fighter_b : ships.enemy_fighter_r) || SPRITE_CACHE.enemies[k].fighter,
+      corvette: (alt ? ships.enemy_corvette_b : ships.enemy_corvette_r) || SPRITE_CACHE.enemies[k].corvette,
+      cruiser: (alt ? ships.enemy_cruiser_b : ships.enemy_cruiser_r) || SPRITE_CACHE.enemies[k].cruiser,
+    };
+  }
+  for (const k of Object.keys(SPRITE_CACHE.bosses)) {
+    const idx = Number(k) || 0;
+    const bossSpr = idx % 2 === 0 ? (ships.enemy_fortress || ships.enemy_dreadnought) : (ships.enemy_dreadnought || ships.enemy_battleship);
+    if (bossSpr) SPRITE_CACHE.bosses[k] = bossSpr;
+  }
+}
+
 function ensureSprites(theme) {
   if (!SPRITE_CACHE.ready) {
     SPRITE_CACHE.flagship = buildFlagshipSprite();
@@ -1764,10 +1789,20 @@ function ensureSprites(theme) {
     SPRITE_CACHE.law_crystal = buildLawCrystalSprite();
     SPRITE_CACHE.ember_cottage = buildEmberCottageSprite();
     SPRITE_CACHE.ready = true;
+    const syncShips = getCc0StarshipsSync();
+    if (syncShips) applyCc0ShipsToCache(syncShips);
+    else loadCc0Starships().then(s => { if (s) applyCc0ShipsToCache(s); }).catch(() => {});
   }
   const k = theme.idx;
-  if (!SPRITE_CACHE.enemies[k]) SPRITE_CACHE.enemies[k] = buildEnemySpritesForTheme(theme);
-  if (!SPRITE_CACHE.bosses[k]) SPRITE_CACHE.bosses[k] = buildBossHullSprite(theme);
+  const ships = SPRITE_CACHE._cc0Ships || getCc0StarshipsSync();
+  if (!SPRITE_CACHE.enemies[k]) {
+    SPRITE_CACHE.enemies[k] = buildEnemySpritesForTheme(theme);
+    if (ships) applyCc0ShipsToCache(ships);
+  }
+  if (!SPRITE_CACHE.bosses[k]) {
+    SPRITE_CACHE.bosses[k] = buildBossHullSprite(theme);
+    if (ships) applyCc0ShipsToCache(ships);
+  }
   if (!SPRITE_CACHE.spires[k]) SPRITE_CACHE.spires[k] = buildBossSpireSprite(theme);
   if (!SPRITE_CACHE.nebulas[k]) SPRITE_CACHE.nebulas[k] = buildNebulaBackdrop(theme);
   if (!SPRITE_CACHE.megabodies[k]) SPRITE_CACHE.megabodies[k] = buildMegabodySprite(theme);

@@ -12029,63 +12029,88 @@ export class PixelRenderer {
     const lowFx = !!this._a11y?.lowFx;
     const rf = !!this._a11y?.reducedFlash;
 
-    // 5A) 横跨半屏的遮天宇宙母舰日蚀巨影 (od.ships[])
+    // 5A) 横跨半屏的真实 CC0 高清宇宙母舰与星际战列舰临凡实景 (od.ships[])
     const ships = Array.isArray(od?.ships) ? od.ships : [];
+    const cc0Ships = this.sprites?.ships || null;
     for (const sh of ships) {
       if (!sh || (sh.hp !== undefined && sh.hp <= 0)) continue;
       const sx = Number.isFinite(sh.x) ? sh.x : cam.x;
       const sy = Number.isFinite(sh.y) ? sh.y : cam.y;
-      const sw = Math.max(180, sh.shadowWidth || sh.shadowW || sh.width || 460);
-      const shH = Math.max(90, sh.shadowHeight || sh.shadowH || sh.height || 180);
+      const sw = Math.max(160, sh.shadowWidth || sh.shadowW || sh.width || 320);
+      const shH = Math.max(96, sh.shadowHeight || sh.shadowH || sh.height || 160);
       const isFriendly = !!sh.friendly || sh.faction === 'ally' || sh.faction === 'player' || sh.isOrbitalShip;
-      const driftY = Math.sin(elapsed * 0.7 + sx * 0.01) * 6;
+      const driftY = Math.sin(elapsed * 0.75 + sx * 0.01) * 5;
+      const hitF = (sh.hitFlash || 0) > 0;
+      const shipSpr = cc0Ships
+        ? (isFriendly
+          ? (cc0Ships.ally_orbital || cc0Ships.ally_flagship)
+          : (sh.isBoss || sh.tier === 'dreadnought' || sw >= 380
+            ? (cc0Ships.enemy_dreadnought || cc0Ships.enemy_fortress)
+            : (sh.tier === 'carrier' ? cc0Ships.enemy_carrier : (cc0Ships.enemy_battleship || cc0Ships.enemy_cruiser_r))))
+        : null;
 
       ctx.save();
       ctx.translate(sx, sy + driftY);
-      // 外层半影日蚀暗幕
-      ctx.fillStyle = isFriendly ? 'rgba(6, 22, 34, 0.22)' : 'rgba(6, 8, 18, 0.34)';
+
+      // 大气层地面投影（柔和深色日蚀投影，让巨舰悬浮感扑面而来！）
+      ctx.fillStyle = isFriendly ? 'rgba(6, 20, 32, 0.24)' : 'rgba(6, 8, 18, 0.34)';
       ctx.beginPath();
-      ctx.moveTo(-sw * 0.56, 0);
-      ctx.lineTo(-sw * 0.24, -shH * 0.56);
-      ctx.lineTo(sw * 0.32, -shH * 0.44);
-      ctx.lineTo(sw * 0.58, 0);
-      ctx.lineTo(sw * 0.32, shH * 0.44);
-      ctx.lineTo(-sw * 0.24, shH * 0.56);
-      ctx.closePath();
+      ctx.ellipse(0, shH * 0.28 + 18, sw * 0.44, shH * 0.26, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // 核心遮天母舰锐利星舰剪影（受击闪白反馈！）
-      const hitF = (sh.hitFlash || 0) > 0;
-      ctx.fillStyle = hitF
-        ? 'rgba(254, 240, 138, 0.36)'
-        : (isFriendly ? 'rgba(8, 28, 42, 0.34)' : 'rgba(5, 6, 14, 0.48)');
-      ctx.beginPath();
-      ctx.moveTo(-sw * 0.48, 0);
-      ctx.lineTo(-sw * 0.18, -shH * 0.42);
-      ctx.lineTo(sw * 0.28, -shH * 0.32);
-      ctx.lineTo(sw * 0.50, 0);
-      ctx.lineTo(sw * 0.28, shH * 0.32);
-      ctx.lineTo(-sw * 0.18, shH * 0.42);
-      ctx.closePath();
-      ctx.fill();
-
+      // 护盾大气偏转光环（护盾尚存时呈现极克制冷光护罩）
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.5);
-      const edgeCol = isFriendly ? `rgba(56, 249, 215, ${(0.24 + pulse * 0.18).toFixed(3)})` : `rgba(244, 63, 94, ${(0.22 + pulse * 0.18).toFixed(3)})`;
-      ctx.strokeStyle = edgeCol;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = isFriendly ? 'rgba(56, 249, 215, 0.32)' : 'rgba(244, 63, 94, 0.32)';
-      ctx.fillRect(-sw * 0.16, -6, sw * 0.36, 12);
-      // 巨舰轻简血条与名牌（受击或作战时浮现于舰影中心）
-      if (sh.maxHp > 0) {
-        this._drawHpBar(ctx, -46, -16, 92, Math.max(0, sh.hp / sh.maxHp), isFriendly ? '#38f9d7' : '#fb7185');
-        if (sh.maxShield > 0 && sh.shield > 0) {
-          this._drawPixelProgressBar(ctx, -46, -22, 92, Math.max(0, sh.shield / sh.maxShield), '#38bdf8');
+      if (sh.maxShield > 0 && sh.shield > 0) {
+        ctx.strokeStyle = isFriendly
+          ? `rgba(56, 249, 215, ${(0.28 + pulse * 0.16).toFixed(3)})`
+          : `rgba(244, 63, 94, ${(0.26 + pulse * 0.16).toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, sw * 0.48, shH * 0.48, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 双尾焰等离子引擎喷流（舰尾后方脉冲蓝/橙喷口）
+      const thrustLen = (18 + pulse * 14);
+      ctx.fillStyle = isFriendly ? 'rgba(56, 249, 215, 0.55)' : 'rgba(251, 113, 133, 0.55)';
+      ctx.beginPath();
+      ctx.ellipse(-sw * 0.42 - thrustLen * 0.4, -shH * 0.14, thrustLen, 6, 0, 0, Math.PI * 2);
+      ctx.ellipse(-sw * 0.42 - thrustLen * 0.4, shH * 0.14, thrustLen, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (shipSpr) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        const aspect = shipSpr.width / Math.max(1, shipSpr.height);
+        const drawW = Math.min(sw * 0.88, Math.max(180, shH * aspect * 1.15));
+        const drawH = drawW / aspect;
+        ctx.drawImage(shipSpr, -drawW / 2, -drawH / 2, drawW, drawH);
+        if (hitF) {
+          ctx.globalCompositeOperation = 'source-atop';
+          ctx.fillStyle = 'rgba(254, 240, 138, 0.42)';
+          ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.globalCompositeOperation = 'source-over';
         }
-        ctx.font = 'bold 10px Microsoft YaHei';
+        ctx.imageSmoothingEnabled = false;
+      } else {
+        // 离线回退舰影
+        ctx.fillStyle = hitF ? 'rgba(254, 240, 138, 0.36)' : (isFriendly ? 'rgba(14, 46, 68, 0.62)' : 'rgba(24, 16, 30, 0.72)');
+        ctx.beginPath();
+        ctx.ellipse(0, 0, sw * 0.42, shH * 0.34, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 巨舰轻简血条与名牌
+      if (sh.maxHp > 0) {
+        const barY = -shH * 0.46 - 12;
+        this._drawHpBar(ctx, -52, barY, 104, Math.max(0, sh.hp / sh.maxHp), isFriendly ? '#38f9d7' : '#fb7185');
+        if (sh.maxShield > 0 && sh.shield > 0) {
+          this._drawPixelProgressBar(ctx, -52, barY - 6, 104, Math.max(0, sh.shield / sh.maxShield), '#38bdf8');
+        }
+        ctx.font = 'bold 11px Microsoft YaHei';
         ctx.textAlign = 'center';
         ctx.fillStyle = isFriendly ? '#a5f3fc' : '#fecdd3';
-        ctx.fillText(sh.name || (isFriendly ? '巡天仙舰' : '星海巨舰'), 0, -27);
+        ctx.fillText(sh.name || (isFriendly ? '巡天仙舰' : '星海巨舰'), 0, barY - 12);
       }
       ctx.restore();
     }

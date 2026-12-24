@@ -56,7 +56,7 @@ foreach ($vf in $VendorJs) {
 
 if (Test-Path (Join-Path $Root "assets\cc0")) {
     New-Item -ItemType Directory -Force -Path (Join-Path $PublicDir "assets\cc0") | Out-Null
-    Copy-Item (Join-Path $Root "assets\cc0\*") (Join-Path $PublicDir "assets\cc0\") -Force
+    Copy-Item (Join-Path $Root "assets\cc0\*") (Join-Path $PublicDir "assets\cc0\") -Recurse -Force
 }
 
 # Write _headers (UTF-8 no BOM) for optimal Cloudflare CDN caching & security
