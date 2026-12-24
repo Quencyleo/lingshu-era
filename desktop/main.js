@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v4.0.0
+ * 灵枢纪元：万象宗门 (LingShu Era: Myriad Sect) v5.0.0
  * Electron Main Process + Embedded Local HTTP/Save/LLM Server + Dynamic Steamworks Bridge
  *
  * 核心特性：
@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 63;
+const CORE_JS_MODULE_COUNT = 65;
 const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）

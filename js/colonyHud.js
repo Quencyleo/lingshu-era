@@ -2,6 +2,7 @@
 import { BEAST_SPECIES, BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGORY_ORDER, TECHS, TILE_SIZE, getItemCategory } from './config.js';
 import * as Ranching from './ranching.js';
 import * as DwarfFortress from './dwarfFortress.js';
+import * as ColonySim from './colonySim.js';
 import { ARTISAN_MACHINE_RULES, PASTORAL_BUILDINGS } from './pastoralCatalog.js';
 import {
   SPRINKLER_INTERVAL_SEC, SPRINKLER_RADII,
@@ -32,8 +33,8 @@ export function prefersStoveCenter(g, tile, wx, wy) {
   return Math.hypot(wx - x, wy - y) <= TILE_SIZE / 4 && Math.hypot(g.player.x - x, g.player.y - y) <= 128;
 }
 
-const CATEGORIES = { basic: '基础营造', farming: '农田灵植', factory: '天工产线', defense: '防御军工', zones: '划区统筹', blueprints: '蓝图' };
-const CATEGORY_ALIAS = { survival: 'basic', colony: 'basic', wonder: 'basic', zone: 'zones', blueprint: 'blueprints', industry: 'factory' };
+const CATEGORIES = { basic: '基础营造', farming: '农田灵植', factory: '天工产线', defense: '防御军工', orders: '指令框选', zones: '划区统筹', blueprints: '蓝图' };
+const CATEGORY_ALIAS = { survival: 'basic', colony: 'basic', wonder: 'basic', order: 'orders', zone: 'zones', blueprint: 'blueprints', industry: 'factory' };
 const GROUPS = { materials: '建材', food: '灵粮', ore: '矿材', wargear: '军械' };
 const FEED_LABELS = { hybrid: '混合', belt: '传送带', warehouse: '仓库' };
 const FUNCTIONS = [
@@ -1009,19 +1010,33 @@ export class ColonyHudController {
     const hp = number(d.hp) + '/' + number(d.maxHp || BUILDINGS[d.id]?.hp || 100);
     const location = '地块 ' + tx + ', ' + ty;
     if (kind === 'disciple') {
+      ColonySim.ensureDiscipleProfile(d);
       const mood = number(d.mood ?? 75);
       const values = { hp: number(d.hp), mood, hunger: number(d.needs?.hunger ?? d.hunger ?? 88),
         rest: number(d.needs?.rest ?? 88), recreation: number(d.needs?.recreation ?? 82), comfort: number(d.needs?.comfort ?? 70) };
       const gear = [d.loadout?.armor, d.loadout?.rifle].filter(Boolean).map(itemName).join(' · ') || '未装备';
-      const task = d.currentTask?.name || d.activeZoneTask?.name || d.state || (d.drafted ? '征召待命' : '待命');
-      const title = d.title?.name || d.title || d.bg || (d.role === 'soldier' ? '战斗门人' : '门人');
-      if (!this.changed('inspector', [d.name, title, task, gear, d.drafted, hp, ...Object.values(values)].join('|'))) return;
-      header(d.name || '门人', title + ' · ' + task, d.drafted ? '已征召' : '心情 ' + mood, d.drafted ? 'drafted' : mood < 20 ? 'critical' : mood < 40 ? 'warn' : 'ok');
+      const task = d.mentalBreak ? `精神崩溃：${d.mentalBreak.name}` : (d.currentTask?.name || d.activeZoneTask?.name || d.state || (d.drafted ? '征召待命' : '待命'));
+      const title = d.adulthood || d.title?.name || d.title || d.bg || (d.role === 'soldier' ? '战斗门人' : '门人');
+      const thoughtInfo = ColonySim.computeColonistThoughts(g, d);
+      const topSkills = ColonySim.SKILL_DEFS
+        .map(sk => ({ name: sk.name, val: d.skills?.[sk.id] || 0, p: d.passions?.[sk.id] || 0 }))
+        .sort((a, b) => (b.val + b.p * 3) - (a.val + a.p * 3))
+        .slice(0, 3)
+        .map(s => `${s.name}${s.val}${s.p === 2 ? '★★' : (s.p === 1 ? '★' : '')}`)
+        .join(' · ');
+      const traitsTxt = (d.traits || []).map(tid => ColonySim.getTraitDisplayName(tid)).join(' · ') || '无特殊性格';
+      const thoughtsTxt = (thoughtInfo.thoughts || []).slice(0, 3).map(t => `${t.label}${t.delta > 0 ? '+' : ''}${t.delta}`).join(' · ') || '心境平稳';
+      const schedMode = ColonySim.SCHEDULE_MODES[d._scheduleMode || 'anything']?.name || '自由';
+      if (!this.changed('inspector', [d.name, title, task, gear, d.drafted, hp, topSkills, traitsTxt, thoughtsTxt, schedMode, ...Object.values(values)].join('|'))) return;
+      header(d.name || '门人', title + ' · ' + task, d.mentalBreak ? d.mentalBreak.name : (d.drafted ? '已征召' : `心情 ${mood} · ${schedMode}`),
+        d.mentalBreak ? 'critical' : (d.drafted ? 'drafted' : mood < 25 ? 'critical' : mood < 45 ? 'warn' : 'ok'));
       for (const [key, value] of Object.entries(values)) {
         const bar = ui.bars[key];
         label(bar.text, key === 'hp' ? hp : value);
         bar.fill.style.width = percent(value / (key === 'hp' ? d.maxHp || 100 : 100)) + '%';
       }
+      this.row('专长 / 特性', `${topSkills}  [${traitsTxt}]`);
+      this.row('心情细目', thoughtsTxt);
       this.row('军械', gear);
       if (d.strangeMood) {
         const demands = (d.strangeMood.demands || []).map(it => `${itemName(it.itemId)} ${number(g.inv?.[it.itemId])}/${it.count ?? it.qty ?? 1}`).join(' · ');
@@ -1334,16 +1349,17 @@ export class ColonyHudController {
     s.architectOpen = true;
     s.architectCategory = cat;
     s.zoneSubMode = cat === 'zones';
-    if (s.zoneSubMode && g.buildSelection) g.clearBuildSelection?.();
+    s.orderSubMode = cat === 'orders';
+    if ((s.zoneSubMode || s.orderSubMode) && g.buildSelection) g.clearBuildSelection?.();
     this.update();
     return true;
   }
 
   closeArchitect(cancel) {
-    this.state.architectOpen = this.state.zoneSubMode = false;
+    this.state.architectOpen = this.state.zoneSubMode = this.state.orderSubMode = false;
     if (cancel) {
       if (this.game.clearBuildSelection) this.game.clearBuildSelection();
-      else this.game.buildSelection = this.game.activeZoneTool = null;
+      else this.game.buildSelection = this.game.activeZoneTool = this.game.activeOrderTool = null;
     }
     this.update();
     return false;
@@ -1352,6 +1368,7 @@ export class ColonyHudController {
   categoryAllowed(cat) {
     const g = this.game;
     if ((cat === 'factory' || cat === 'blueprints') && (layer(g) !== 'surface' || !canUseFactory(g))) return false;
+    if (cat === 'orders') return layer(g) === 'surface';
     return cat !== 'zones' || layer(g) === 'surface';
   }
 
@@ -1381,6 +1398,7 @@ export class ColonyHudController {
     this.grid = element(wrap, 'ch-arch-grid');
     this.buildButtons = new Map();
     this.mountZones(wrap);
+    this.mountOrders(wrap);
     const detail = element(this.drawer, 'ch-arch-detail');
     const head = element(detail, 'ch-arch-detail-head');
     this.detailName = element(head, 'ch-arch-detail-name');
@@ -1554,6 +1572,49 @@ export class ColonyHudController {
     this.update();
   }
 
+  mountOrders(parent) {
+    this.ordersPanel = element(parent, 'ch-zone-tools');
+    const bar = element(this.ordersPanel, 'zone-toolbar');
+    bar.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;position:static;transform:none;padding:4px';
+    this.orderButtons = {};
+    for (const [id, def] of Object.entries(ColonySim.ORDER_TOOLS)) {
+      const btn = button(bar, 'ch-btn sm', def.name, () => this.chooseOrderTool(id));
+      btn.dataset.orderTool = id;
+      btn.style.borderLeft = `3px solid ${def.color}`;
+      this.orderButtons[id] = btn;
+    }
+    this.orderClearBtn = button(this.ordersPanel, 'ch-btn sm danger', '清除当前指令工具', () => this.chooseOrderTool(null));
+    this.orderClearBtn.style.marginTop = '4px';
+    show(this.ordersPanel, false);
+  }
+
+  chooseOrderTool(toolId) {
+    const g = this.game;
+    if (layer(g) !== 'surface') return;
+    g.clearBuildSelection?.();
+    g.activeZoneTool = null;
+    g.activeOrderTool = toolId && ColonySim.ORDER_TOOLS[toolId] ? toolId : null;
+    if (g.activeOrderTool) {
+      const def = ColonySim.ORDER_TOOLS[g.activeOrderTool];
+      g.toast?.(`已启用【${def.name}】：左键在地图上拖拽框选，右键或 Esc 退出`, 'good');
+    }
+    this.update();
+  }
+
+  renderOrders() {
+    const g = this.game;
+    const active = g.activeOrderTool || null;
+    if (!this.changed('orders', String(active))) return;
+    for (const [id, btn] of Object.entries(this.orderButtons || {})) {
+      btn.classList.toggle('active', active === id);
+      btn.setAttribute('aria-pressed', String(active === id));
+    }
+    const def = active ? ColonySim.ORDER_TOOLS[active] : null;
+    label(this.detailName, def?.name || '指令框选');
+    label(this.detailBody, def?.desc || '选择采矿、砍伐、收获、狩猎、拆除或解禁指令，在地图上拖拽框选即可批量下令，门人将按优先级自动执行。');
+    label(this.detailFoot, '[左键拖拽框选]  [右键/Esc] 取消');
+  }
+
   renderDrawer() {
     const s = this.state, g = this.game;
     show(this.drawer, s.architectOpen);
@@ -1561,23 +1622,36 @@ export class ColonyHudController {
     if (!this.categoryAllowed(s.architectCategory)) {
       s.architectCategory = 'basic';
       s.zoneSubMode = false;
+      s.orderSubMode = false;
     }
     const cat = s.architectCategory;
+    s.zoneSubMode = cat === 'zones';
+    s.orderSubMode = cat === 'orders';
     for (const [key, btn] of Object.entries(this.categories)) {
       show(btn, this.categoryAllowed(key));
       btn.classList.toggle('active', cat === key);
     }
-    show(this.grid, !s.zoneSubMode);
-    show(this.search, !s.zoneSubMode);
-    show(this.zoneTitle, s.zoneSubMode);
+    const subMode = s.zoneSubMode || s.orderSubMode;
+    show(this.grid, !subMode);
+    show(this.search, !subMode);
+    show(this.zoneTitle, subMode);
     show(this.zones, s.zoneSubMode);
+    show(this.ordersPanel, s.orderSubMode);
     if (this.search.value !== s.architectSearch) this.search.value = s.architectSearch;
     if (s.zoneSubMode) {
+      label(this.zoneTitle, '拖动地图划定区域');
       delete this.lastSig.detail;
       this.renderZones();
       return;
     }
+    if (s.orderSubMode) {
+      label(this.zoneTitle, '拖动地图批量下达指令');
+      delete this.lastSig.detail;
+      this.renderOrders();
+      return;
+    }
     delete this.lastSig.zones;
+    delete this.lastSig.orders;
     const search = s.architectSearch.trim().toLowerCase();
     const list = this.catalog().filter(d => !search || (d.name + ' ' + d.id).toLowerCase().includes(search));
     const key = cat + '|' + list.map(b => b.id + '/' + b.name).join('|');

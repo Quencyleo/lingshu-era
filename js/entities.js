@@ -40,6 +40,7 @@ import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
+import * as ColonySim from './colonySim.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
 
 const MAX_MOVE_STEPS = 16;
@@ -5534,7 +5535,21 @@ export function updateDisciples(game, dt) {
     const dRoomBonus = getDiscipleRoomBonuses(world, d.x, d.y);
     d.inBedroom = dRoomBonus.inBedroom;
     d.rainHat = isRaining && !dRoomBonus.dryInRain && !dFootTileEarly?.overheadMountain;
-    d.workTimer = Math.max(0, d.workTimer - dt);
+    const csMods = isPermDisciple ? ColonySim.getColonistModifiers(d) : { workSpeedMult: 1.0, moveMult: 1.0 };
+    d.workTimer = Math.max(0, d.workTimer - dt * (csMods.workSpeedMult || 1.0));
+    if (d.mentalBreak) {
+      d.state = `崩溃·${d.mentalBreak.name}`;
+      if (!d.bubble) d.bubble = { text: '心神烦乱，实在无心干活...', timer: 3.0 };
+      const wanderAng = (game.elapsed * 0.7 + dIdx * 2.1) % (Math.PI * 2);
+      const stepDist = 28 * dt;
+      const nx = d.x + Math.cos(wanderAng) * stepDist;
+      const ny = d.y + Math.sin(wanderAng) * stepDist;
+      if (!isTileBlocked(world, Math.floor(nx / TILE_SIZE), Math.floor(ny / TILE_SIZE))) {
+        d.x = nx;
+        d.y = ny;
+      }
+      continue;
+    }
     d.inspirationCd = Math.max(0, (d.inspirationCd || 0) - dt);
     d.aidFloatCd = Math.max(0, (d.aidFloatCd || 0) - dt);
     if (d.bubble) {
@@ -7806,9 +7821,15 @@ export function isTerritorialBoss(en) {
     && !en._bloodMoonWaveTag && !en.isRiftEnemy && !en.isRiftBoss && !en.raidId && !en.isRaid);
 }
 
-// 血条与顶部通知使用相同的可见判定。剧情、裂隙及其他层的首领维持原表现。
+// 血条与顶部通知使用相同的可见判定。剧情、裂隙及其他层的首领维持原表现；巨型世界首领仅在 22 格内遇敌时显现血条。
 export function showsBossBar(game, en) {
-  return !!(en?.isBoss && en.hp > 0 && (game?.activeLayer !== 'surface' || en.aggro || !isTerritorialBoss(en)));
+  if (!en?.isBoss || en.hp <= 0) return false;
+  if (en.isColossalTitan && game?.activeLayer === 'surface') {
+    const p = game.player;
+    if (!p) return false;
+    return Math.hypot(en.x - p.x, en.y - p.y) <= 22 * TILE_SIZE;
+  }
+  return !!(game?.activeLayer !== 'surface' || en.aggro || !isTerritorialBoss(en));
 }
 
 export function canPursueOutsideGate(en, target, center) {
@@ -9810,6 +9831,17 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     if (opts?.fromPlayer && game.player && activeAffixes?.has('swift_wind')) {
       game.player.swiftWindTimer = 2.0;
       game.spawnParticles?.(game.player.x, game.player.y, '#38f9d7', 6);
+    }
+    if (enemy.isColossalTitan && enemy.typeId) {
+      game.stats ??= {};
+      game.stats.titansDefeated ??= {};
+      game.stats.titansDefeated[enemy.typeId] = true;
+      game.toast?.(`巨神【${enemy.name}】轰然倒塌！前往各聚落镇长处可领取丰厚赏金！`, 'gold');
+    }
+    if (enemy.canCapture && !enemy._captured && game.activeLayer === 'surface' && Math.random() < 0.65) {
+      enemy._captured = true;
+      ColonySim.captureDownedRaider(game, enemy);
+      return;
     }
     finalizeEnemyDeath(game, enemy, opts?.fromPlayer === true && !opts.fromRemote && !opts.fromCoop);
   }

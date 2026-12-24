@@ -3,6 +3,7 @@
 import { registerPastoralSprites } from './pastoralSprites.js';
 import { registerRanchSprites } from './ranchSprites.js';
 import { registerFortressSprites } from './fortressSprites.js';
+import { registerLivingWorldSprites } from './livingWorldSprites.js';
 
 function makeSprite(w, h, drawFn) {
   const c = document.createElement('canvas');
@@ -186,6 +187,7 @@ export class PixelSpriteBank {
     registerPastoralSprites(this, helpers);
     registerRanchSprites(this, helpers);
     registerFortressSprites(this, helpers);
+    registerLivingWorldSprites(this, helpers);
     this._buildFx();
     this._buildMegastructures();
     this._buildVehicleSprites();

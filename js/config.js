@@ -858,6 +858,15 @@ export const BUILDINGS = {
   // === v3.8.0 牧场与屠宰设施（来自 js/ranchCatalog.js） ===
   ...RANCH_BUILDINGS,
   ...FORTRESS_BUILDINGS,
+  market_stall: { id: 'market_stall', name: '集市货摊', cat: 'colony', sizeW: 2, sizeH: 1, hp: 180, solid: true, cost: { wood: 14, stone: 4 }, desc: '聚落商贩摆设瓜果药剂与粮袋的遮阳货摊。' },
+  town_gatehouse: { id: 'town_gatehouse', name: '城门楼', cat: 'defense', sizeW: 2, sizeH: 1, hp: 650, solid: false, cost: { stone: 24, wood: 10 }, desc: '聚落城池的宏阔拱门与灯笼箭楼。' },
+  harbor_boat: { id: 'harbor_boat', name: '港湾帆船', cat: 'colony', sizeW: 2, sizeH: 1, hp: 220, solid: true, cost: { wood: 24 }, desc: '停泊于商港栈桥旁的远航木帆船。' },
+  town_well: { id: 'town_well', name: '聚落古井', cat: 'survival', hp: 200, solid: true, cost: { stone: 10, wood: 4 }, desc: '城镇广场中心的清冽石砌古井。' },
+  town_banner: { id: 'town_banner', name: '城池旌旗', cat: 'colony', hp: 100, solid: false, cost: { wood: 4 }, desc: '迎风猎猎的聚落旗帜。' },
+  heater: { id: 'heater', name: '电暖器', cat: 'colony', hp: 120, solid: true, powerNeed: 10, cost: { iron: 6, copper_wire: 2 }, desc: '通电将封闭室内恒温加热至 21°C，严冬寒潮防冻必备。' },
+  cooler: { id: 'cooler', name: '制冷空调', cat: 'colony', hp: 140, solid: true, powerNeed: 12, cost: { iron: 8, copper_wire: 3 }, desc: '通电强力制冷（-22°C），封闭仓库降温至 0°C 以下即成永不腐烂冷库。' },
+  dining_table: { id: 'dining_table', name: '宗门餐桌', cat: 'colony', sizeW: 2, sizeH: 1, hp: 140, solid: true, cost: { wood: 14 }, desc: '置于室内即成食堂，消除「没有餐桌吃饭 -3」并加 +5 就餐心情。' },
+  prison_bed: { id: 'prison_bed', name: '监牢木床', cat: 'colony', hp: 130, solid: false, cost: { wood: 10, iron: 2 }, desc: '置于封闭房间即成监牢房，用于关押俘虏并由门人监护劝降入宗。' },
 };
 
 // 宗门演进：六大纪元（附时代专属加成与里程碑赠礼）

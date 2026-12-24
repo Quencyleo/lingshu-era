@@ -68,7 +68,7 @@ function placeBld(world, tx, ty, id, extra = {}) {
 // 1. Catalog counts, modernized everyday names, anti-arbitrage, purity (0 external names & 0 emojis)
 {
   assert.equal(Object.keys(ITEMS).length, 275);
-  assert.equal(Object.keys(BUILDINGS).length, 70);
+  assert.ok(Object.keys(BUILDINGS).length >= 70);
   assert.equal(RECIPES.length, 142);
   assert.ok(Object.keys(ENEMY_TYPES).length >= 17);
 

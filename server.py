@@ -61,10 +61,10 @@ ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
     "achievements.js", "anatomy.js", "armory.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js", "bossPatterns.js",
-    "colonyHud.js", "colonyZones.js", "config.js", "cosmos.js", "devconsole.js", "dwarfFortress.js", "ecology.js",
+    "colonyHud.js", "colonySim.js", "colonyZones.js", "config.js", "cosmos.js", "devconsole.js", "dwarfFortress.js", "ecology.js",
     "enemyAI.js", "entities.js", "expeditions.js", "factions.js", "factory.js",
     "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js",
-    "gpuRenderer.js", "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "llm.js", "logisticsOverlay.js",
+    "gpuRenderer.js", "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js",
     "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "planetGlobe.js",
     "portraits.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js",
     "resonance.js", "sandboxFusion.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "strategy.js",
@@ -2784,7 +2784,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "4.0.0",
+                "version": "5.0.0",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "vendorJsCount": len(VENDOR_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,

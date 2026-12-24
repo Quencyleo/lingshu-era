@@ -41,24 +41,25 @@ function makeGame(seed = 4001) {
   LivingWorld.stampTownsAndEcology(g);
   const w = g.worlds.surface;
   assert.equal(w.towns.length, 5);
-  assert.equal(g.townNpcs.length, 15, '5 towns x (1 leader + 2 citizens)');
+  assert.ok(g.townNpcs.length >= 25, '5 towns x (leader + citizens + patrolling city guards)');
+  assert.ok(g.townNpcs.some(n => n.isGuard === true), 'Patrolling city guards must exist');
   assert.equal(Object.keys(LivingWorld.ECOLOGY_BIOMES).length, 6);
   assert.equal(g.enemies.surface.filter(e => e.isColossalTitan).length, 3);
   assert.ok(ENEMY_TYPES.titan_mountain_ape && ENEMY_TYPES.titan_sea_leviathan && ENEMY_TYPES.titan_magma_colossus);
 
-  // Verify Qingyun Town is physically stamped & has real buildings
+  // Verify Qingyun Town is physically stamped & has multi-district buildings
   const qy = w.towns.find(t => t.id === 'qingyun_town');
   assert.ok(qy);
   const centerTile = World.getTile(w, qy.cx, qy.cy, false);
   assert.equal(centerTile.townId, 'qingyun_town');
-  const tavernTile = World.getTile(w, qy.cx, qy.cy - 3, false);
-  assert.equal(tavernTile.building?.id, 'tavern_counter');
+  assert.equal(centerTile.building?.id, 'town_well');
 
-  // Verify Herb Valley healer NPC fully heals player on interact
+  // Verify Herb Valley healer NPC service heals player cleanly
   const healer = g.townNpcs.find(n => n.role === 'healer');
   g.player.x = healer.x;
   g.player.y = healer.y;
   assert.equal(LivingWorld.interactNearestTownNpc(g), true);
+  assert.equal(LivingWorld.performTownHeal(g, healer).ok, true);
   assert.equal(g.player.hp, g.player.maxHp);
   assert.equal(g.player.qi, g.player.maxQi);
 }

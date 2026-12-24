@@ -30,10 +30,10 @@ if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
 
 $CoreJs = @(
     "achievements.js","anatomy.js","armory.js","artisanMachines.js","audio.js","blueprints.js","bonds.js","bossPatterns.js",
-    "colonyHud.js","colonyZones.js","config.js","cosmos.js","devconsole.js","dwarfFortress.js","ecology.js",
+    "colonyHud.js","colonySim.js","colonyZones.js","config.js","cosmos.js","devconsole.js","dwarfFortress.js","ecology.js",
     "enemyAI.js","entities.js","expeditions.js","factions.js","factory.js",
     "farmEconomy.js","farming.js","feedback.js","formation.js","fortressCatalog.js","fortressSprites.js","game.js",
-    "gpuRenderer.js","intro.js","kinship.js","landmarks.js","livingWorld.js","llm.js","logisticsOverlay.js",
+    "gpuRenderer.js","intro.js","kinship.js","landmarks.js","livingWorld.js","livingWorldSprites.js","llm.js","logisticsOverlay.js",
     "megastructures.js","multiplayer.js","orbitalDescent.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js","planetGlobe.js",
     "portraits.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js","realm.js","realmPowers.js","renderer.js",
     "resonance.js","sandboxFusion.js","scavengeMod.js","siegeOrders.js","spacebattle.js","sprites.js","strategy.js",
@@ -91,7 +91,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '4.0.0', coreJsCount: 63, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '5.0.0', coreJsCount: 65, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });

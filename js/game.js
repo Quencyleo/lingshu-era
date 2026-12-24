@@ -60,6 +60,7 @@ import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
+import * as ColonySim from './colonySim.js';
 import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
@@ -165,6 +166,8 @@ class LingShuGame {
     this.activeZoneTool = null;
     this.activeZoneCropId = 'rice';
     this.zoneDrag = null;
+    this.activeOrderTool = null;
+    this.orderDrag = null;
     this.farm = null;
     this.farmEconomy = null;
     this.colony = null;
@@ -1202,7 +1205,7 @@ class LingShuGame {
     return nextSession;
   }
 
-  startNewGame({ sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null, keepMultiplayer = false, isCoopIsolatedWorld = false, seed: explicitSeed = null }) {
+  startNewGame({ sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null, keepMultiplayer = false, isCoopIsolatedWorld = false, seed: explicitSeed = null, storyteller = null, startingColonists = null }) {
     // P0-01：开启新局前必须先切断并作废任何旧联机房间（除非显式为客机按房主 seed 重建同房隔离世界）
     if (!keepMultiplayer) {
       try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
@@ -1238,6 +1241,8 @@ class LingShuGame {
     this.buildSelection = null;
     this.activeZoneTool = null;
     this.zoneDrag = null;
+    this.activeOrderTool = null;
+    this.orderDrag = null;
     this.activeBlueprint = null;
     this.blueprintCaptureBox = null;
     this.activeEdictSelection = null;
@@ -1478,12 +1483,29 @@ class LingShuGame {
       bleeding: 0, infected: 0, inDarkness: false,
     };
 
-    // 启蒙模式孤身初醒（第3章迎首位门人苏清秋）；自由沙盒自带3位初始门人
-    this.disciples = guided ? [] : [
-      createDisciple(cx - 48, cy + 28, 'worker', '苏清秋'),
-      createDisciple(cx + 48, cy + 28, 'worker', '陈墨白'),
-      createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'),
-    ];
+    // 启蒙模式孤身初醒（第3章迎首位门人苏清秋）；自由沙盒自带3位初始门人（支持开局随机重掷的人物卡）
+    if (guided) {
+      this.disciples = [];
+    } else if (Array.isArray(startingColonists) && startingColonists.length > 0) {
+      const offsets = [[-48, 28, 'worker'], [48, 28, 'worker'], [-24, 56, 'soldier']];
+      this.disciples = startingColonists.slice(0, 3).map((cand, idx) => {
+        const [ox, oy, role] = offsets[idx % offsets.length];
+        const d = createDisciple(cx + ox, cy + oy, role, cand.name || '门人');
+        Object.assign(d, {
+          age: cand.age, childhood: cand.childhood, adulthood: cand.adulthood,
+          skills: { ...(cand.skills || {}) }, passions: { ...(cand.passions || {}) },
+          traits: [...(cand.traits || [])], schedule: [...(cand.schedule || [])],
+          workPriorities: { ...(cand.workPriorities || {}) },
+        });
+        return ColonySim.ensureDiscipleProfile(d, idx);
+      });
+    } else {
+      this.disciples = [
+        ColonySim.ensureDiscipleProfile(createDisciple(cx - 48, cy + 28, 'worker', '苏清秋'), 1),
+        ColonySim.ensureDiscipleProfile(createDisciple(cx + 48, cy + 28, 'worker', '陈墨白'), 2),
+        ColonySim.ensureDiscipleProfile(createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'), 3),
+      ];
+    }
     this.beasts = [];
     this.ranch = null;
     Ranching.ensureRanchState(this);
@@ -1497,6 +1519,11 @@ class LingShuGame {
     this.enemies = { surface: [], cavern: [], cavern_z2: [], cavern_z3: [], siege: [] };
     this.townNpcs = [];
     LivingWorld.stampTownsAndEcology(this);
+    const csInit = ColonySim.ensureColonySimState(this);
+    if (csInit && storyteller && ColonySim.STORYTELLERS[storyteller]) {
+      csInit.storyteller = storyteller;
+    }
+    ColonySim.stampAncientDanger(this);
     this.projectiles = [];
     this.effects = [];
     this.particles = [];
@@ -2485,6 +2512,8 @@ class LingShuGame {
     this.activeMegaSelection = null;
     this.activeZoneTool = null;
     this.zoneDrag = null;
+    this.activeOrderTool = null;
+    this.orderDrag = null;
   }
 
   setZoneTool(kind = null, opts = {}) {
@@ -3535,7 +3564,7 @@ class LingShuGame {
         if (this.ui?.radialWheelOpen) {
           this._cancelQHoldWheel();
         } else if (this.ui.currentModal) this.ui.closeModal();
-        else if (this.buildSelection || this.activeBlueprint || this.blueprintCaptureBox || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag) this.clearBuildSelection();
+        else if (this.buildSelection || this.activeBlueprint || this.blueprintCaptureBox || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag || this.activeOrderTool || this.orderDrag) this.clearBuildSelection();
         else this.ui.openModal('pause', null, { bypassLock: true });
       } else if (e.code === 'KeyT') {
         if (this.activeBlueprint && typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__custom_bp__:')) {
@@ -3701,6 +3730,10 @@ class LingShuGame {
         this.zoneDrag.x2 = this.hoverTile.tx;
         this.zoneDrag.y2 = this.hoverTile.ty;
       }
+      if (this.orderDrag && this.hoverTile) {
+        this.orderDrag.x2 = this.hoverTile.tx;
+        this.orderDrag.y2 = this.hoverTile.ty;
+      }
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
@@ -3728,7 +3761,7 @@ class LingShuGame {
         return;
       }
       if (e.button === 2) {
-        if (this.buildSelection || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag) {
+        if (this.buildSelection || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag || this.activeOrderTool || this.orderDrag) {
           this.clearBuildSelection();
           this.audio.play('click');
           this.ui?.updateHud?.();
@@ -3768,6 +3801,16 @@ class LingShuGame {
             this.syncBackpack?.();
           }
           this.ui?.updateHud?.();
+          return;
+        }
+        if (this.activeOrderTool && this.hoverTile && this.activeLayer === 'surface') {
+          this.orderDrag = {
+            kind: this.activeOrderTool,
+            x1: this.hoverTile.tx,
+            y1: this.hoverTile.ty,
+            x2: this.hoverTile.tx,
+            y2: this.hoverTile.ty,
+          };
           return;
         }
         if (this.activeZoneTool && this.hoverTile && this.activeLayer === 'surface') {
@@ -3838,6 +3881,19 @@ class LingShuGame {
       if (Realm?.isSecretRealmActive?.(this)) {
         const rect = this.canvas.getBoundingClientRect();
         Realm.handleSecretRealmMouse?.(this, 'up', e.clientX - rect.left, e.clientY - rect.top, e.button);
+        return;
+      }
+      if (this.orderDrag) {
+        const drag = this.orderDrag;
+        this.orderDrag = null;
+        if (this.activeLayer === 'surface') {
+          const res = ColonySim.applyBoxOrder(this, drag.kind, drag.x1, drag.y1, drag.x2, drag.y2);
+          const def = ColonySim.ORDER_TOOLS[drag.kind];
+          if (res?.ok) {
+            this.audio?.play?.('click');
+            this.toast(`已下达【${def?.name || drag.kind}】指令，共标记 ${res.count} 处目标`, res.count > 0 ? 'good' : 'warn');
+          }
+        }
         return;
       }
       if (this.zoneDrag) {
@@ -8636,6 +8692,7 @@ class LingShuGame {
       DwarfFortress.hydrateFortressState(this);
     }
     try { LivingWorld.stampTownsAndEcology?.(this); } catch (_) {}
+    try { ColonySim.ensureColonySimState?.(this); } catch (_) {}
     // 旧档的殖民地数据也会恢复征召指令，待其加载后再清除残留战场目标。
     for (const unit of [...this.disciples, ...this.beasts]) {
       if (Number.isFinite(unit.preX) && Number.isFinite(unit.preY)) {
@@ -9711,6 +9768,7 @@ class LingShuGame {
         Ranching.updateRanching(this, simDt);
         try { DwarfFortress.updateFortress?.(this, simDt); } catch (_) {}
         try { LivingWorld.updateLivingWorld?.(this, simDt); } catch (_) {}
+        try { ColonySim.updateColonySim?.(this, simDt); } catch (_) {}
         updateDisciples(this, simDt);
         try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
         updateBeasts(this, simDt);
