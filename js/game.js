@@ -136,6 +136,21 @@ class LingShuGame {
     this.canvas = document.getElementById('gameCanvas');
     this.gpuCanvas = document.getElementById('gpuCanvas');
     this.minimapCanvas = document.getElementById('minimapCanvas');
+    this.minimapCanvas?.addEventListener('click', (e) => {
+      if (!this.running || !this._minimapView) return;
+      const rect = this.minimapCanvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const rx = (e.clientX - rect.left) / rect.width;
+      const ry = (e.clientY - rect.top) / rect.height;
+      const mv = this._minimapView;
+      const tx = mv.startTx + rx * mv.spanW;
+      const ty = mv.startTy + ry * mv.spanH;
+      if (this.controlMode !== 'colony') this.controlMode = 'colony';
+      this.camera.x = tx * TILE_SIZE;
+      this.camera.y = ty * TILE_SIZE;
+      this.audio?.play?.('click');
+      this.ui?.updateHud?.();
+    });
     this.sprites = new PixelSpriteBank();
     this.audio = new SoundEngine();
     this.renderer = new PixelRenderer(this.canvas, this.minimapCanvas, this.sprites);
@@ -1495,7 +1510,8 @@ class LingShuGame {
           age: cand.age, childhood: cand.childhood, adulthood: cand.adulthood,
           skills: { ...(cand.skills || {}) }, passions: { ...(cand.passions || {}) },
           traits: [...(cand.traits || [])], schedule: [...(cand.schedule || [])],
-          workPriorities: { ...(cand.workPriorities || {}) },
+          colonyWorkPriorities: { ...(cand.workPriorities || {}) },
+          _colonySimRolled: true,
         });
         return ColonySim.ensureDiscipleProfile(d, idx);
       });

@@ -1905,7 +1905,8 @@ export function updateLootDrops(game, dt) {
         game.audio?.play?.('loot_magnet_pickup', { combo: game._lootCombo });
         game.spawnParticles?.(p.x, p.y - 6, d.color || '#38f9d7', d.rarity === 'legendary' ? 9 : 4);
         if (!d.visualOnly) {
-          game.spawnFloat?.(p.x, p.y - 22 - (pickedCount % 3) * 12, `+${d.qty} ${d.name}`, d.color || '#38f9d7');
+          const dropName = d.name || CFG.ITEMS?.[d.itemId]?.name || CFG.EQUIPMENT?.weapons?.[d.itemId]?.name || d.itemId || '物资';
+          game.spawnFloat?.(p.x, p.y - 22 - (pickedCount % 3) * 12, `+${d.qty} ${dropName}`, d.color || '#38f9d7');
         }
         game.lootDrops.splice(i, 1);
         pickedCount += 1;

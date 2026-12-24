@@ -9032,6 +9032,35 @@ export class PixelRenderer {
       }
     }
 
+    // 5 座多街区城邦金玉方标 + 3 尊撞山跨海巨神赤金菱形信标（小地图一目了然！）
+    if (game.activeLayer === 'surface') {
+      for (const town of (world.towns || [])) {
+        if (!town) continue;
+        const tx0 = Math.floor(toMx(town.cx));
+        const ty0 = Math.floor(toMy(town.cy));
+        if (!inMini(tx0, ty0)) continue;
+        mctx.fillStyle = '#0f172a';
+        mctx.fillRect(tx0 - 4, ty0 - 4, 8, 8);
+        mctx.fillStyle = '#3eb89a';
+        mctx.fillRect(tx0 - 3, ty0 - 3, 6, 6);
+        mctx.strokeStyle = '#facc15';
+        mctx.lineWidth = 1;
+        mctx.strokeRect(tx0 - 3.5, ty0 - 3.5, 7, 7);
+      }
+      for (const en of (currentEnemies || [])) {
+        if (!en?.isColossalTitan || en.hp <= 0) continue;
+        const ex0 = Math.floor(toMx(en.x / TILE_SIZE));
+        const ey0 = Math.floor(toMy(en.y / TILE_SIZE));
+        if (!inMini(ex0, ey0)) continue;
+        mctx.fillStyle = '#090e16';
+        mctx.fillRect(ex0 - 4, ey0 - 4, 8, 8);
+        mctx.fillStyle = '#ef4444';
+        mctx.fillRect(ex0 - 3, ey0 - 3, 6, 6);
+        mctx.fillStyle = '#fde047';
+        mctx.fillRect(ex0 - 1, ey0 - 1, 2, 2);
+      }
+    }
+
     // 7 大九州奇观胜景金色菱形地标点（严格过滤 null / 非法地标项！）
     if (Array.isArray(world.landmarks) && game.activeLayer === 'surface') {
       for (const lm of world.landmarks) {

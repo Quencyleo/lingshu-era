@@ -105,7 +105,7 @@ test('3. 1–4 Work Priority cycling & 24-hour Schedule painter', () => {
   const g = makeMockGame(5002);
   const d = g.disciples[0];
   ColonySim.ensureDiscipleProfile(d);
-  d.workPriorities.mine = 0;
+  d.colonyWorkPriorities.mine = 0;
   assert.equal(ColonySim.cycleWorkPriority(d, 'mine', 1), 1);
   assert.equal(ColonySim.cycleWorkPriority(d, 'mine', 1), 2);
   assert.equal(ColonySim.cycleWorkPriority(d, 'mine', 1), 3);

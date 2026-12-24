@@ -9146,7 +9146,7 @@ export class UIManager {
       for (const c of cols) {
         const td = document.createElement('td');
         td.style.cssText = 'padding:4px;text-align:center;';
-        const val = Number(d.workPriorities?.[c.id]) || 0;
+        const val = Number(d.colonyWorkPriorities?.[c.id]) || 0;
         const skLv = c.skill ? (d.skills?.[c.skill] ?? 0) : null;
         const pass = c.skill ? (d.passions?.[c.skill] ?? 0) : 0;
         const btn = document.createElement('button');

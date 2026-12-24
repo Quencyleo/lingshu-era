@@ -5484,10 +5484,13 @@ body.a11y-reduced-flash .just-unlocked {
 .title-setup-drawer {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding-top: 8px;
+  padding-right: 4px;
   border-top: 1px solid rgba(216, 174, 94, 0.28);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
+  max-height: calc(100vh - 205px);
+  overflow-y: auto;
   animation: fadeSlideUp 0.22s ease;
 }
 

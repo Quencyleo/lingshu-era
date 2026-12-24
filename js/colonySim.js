@@ -237,19 +237,22 @@ export function ensureDiscipleProfile(d, seedOffset = 0) {
     }
     d.traits = norm;
   }
+  d._colonySimRolled = true;
   if (!d.childhood) d.childhood = rolled.childhood;
   if (!d.adulthood) d.adulthood = rolled.adulthood;
   if (!Number.isFinite(d.age)) d.age = rolled.age;
   if (!Array.isArray(d.schedule) || d.schedule.length !== 24) d.schedule = [...rolled.schedule];
-  if (!d.workPriorities || typeof d.workPriorities !== 'object') {
-    d.workPriorities = { ...rolled.workPriorities };
+  // 13 列殖民事务优先级独立存于 colonyWorkPriorities，避免破坏 colonyZones.js 的 8 键 Schema v5 存档校验！
+  if (!d.colonyWorkPriorities || typeof d.colonyWorkPriorities !== 'object') {
+    d.colonyWorkPriorities = { ...rolled.workPriorities };
   } else {
     for (const col of WORK_COLUMNS) {
-      if (d.workPriorities[col.id] === undefined) {
-        d.workPriorities[col.id] = rolled.workPriorities[col.id];
+      if (d.colonyWorkPriorities[col.id] === undefined) {
+        d.colonyWorkPriorities[col.id] = rolled.workPriorities[col.id];
       }
     }
   }
+  _mirrorToLegacyWorkPriorities(d);
   if (!d.assign || typeof d.assign !== 'object') {
     d.assign = { foodPolicy: 'lavish', outfitPolicy: 'anything', medPolicy: 'herbal', hostResponse: 'fight' };
   }
@@ -259,14 +262,31 @@ export function ensureDiscipleProfile(d, seedOffset = 0) {
   return d;
 }
 
+const LEGACY_COLONY_ZONE_JOBS = new Set(['firefight', 'doctor', 'construct', 'farm', 'mine', 'chop', 'craft', 'haul', 'clean']);
+
+function _mirrorToLegacyWorkPriorities(d) {
+  if (!d || !d.colonyWorkPriorities) return;
+  if (!d.workPriorities || typeof d.workPriorities !== 'object') return;
+  // 仅同步 colonyZones 合法键并清除任何非法扩展键，确保 POST /api/save 100% HTTP 200！
+  for (const k of Object.keys(d.workPriorities)) {
+    if (!LEGACY_COLONY_ZONE_JOBS.has(k)) delete d.workPriorities[k];
+  }
+  for (const [ck, lk] of [['firefight', 'firefight'], ['doctor', 'doctor'], ['construct', 'construct'], ['grow', 'farm'], ['mine', 'mine'], ['craft', 'craft'], ['haul', 'haul'], ['clean', 'clean']]) {
+    if (d.workPriorities[lk] !== undefined && Number.isInteger(d.colonyWorkPriorities[ck])) {
+      d.workPriorities[lk] = Math.max(0, Math.min(4, d.colonyWorkPriorities[ck]));
+    }
+  }
+}
+
 export function cycleWorkPriority(d, jobId, dir = 1) {
   if (!d) return 0;
   ensureDiscipleProfile(d);
-  const cur = Number(d.workPriorities[jobId]) || 0;
+  const cur = Number(d.colonyWorkPriorities[jobId]) || 0;
   const order = [0, 1, 2, 3, 4];
   const idx = order.indexOf(cur);
   const next = order[(idx + dir + order.length) % order.length];
-  d.workPriorities[jobId] = next;
+  d.colonyWorkPriorities[jobId] = next;
+  _mirrorToLegacyWorkPriorities(d);
   return next;
 }
 
@@ -508,7 +528,8 @@ export function checkAncientDangerBreach(game) {
       id: `ancient_${Date.now()}_${idx}`,
       x: cx + (idx - 1.5) * 18,
       y: cy + 16,
-      itemId, qty, count: qty, ttl: 900, layer: 'surface', rarity: 'epic',
+      itemId, name: ITEMS[itemId]?.name || itemId, color: '#c084fc',
+      qty, count: qty, ttl: 900, layer: 'surface', rarity: 'epic',
     });
   });
   game.audio?.play?.('gong');
@@ -668,7 +689,8 @@ export function triggerStorytellerIncident(game, forcedId = null) {
     game.lootDrops ??= [];
     game.lootDrops.push({
       id: `pod_${Date.now()}`, x: (ctr.tx + 6) * TILE_SIZE, y: (ctr.ty - 4) * TILE_SIZE,
-      itemId: lootId, qty, count: qty, ttl: 600, layer: 'surface', rarity: 'rare',
+      itemId: lootId, name: ITEMS[lootId]?.name || lootId, color: '#38bdf8',
+      qty, count: qty, ttl: 600, layer: 'surface', rarity: 'rare',
     });
     text = `天降空投补给舱！宗门东北侧坠落【${ITEMS[lootId]?.name || lootId} ×${qty}】！`;
   } else if (chosen === 'escape_pod') {
