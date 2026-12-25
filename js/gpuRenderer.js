@@ -41,6 +41,7 @@ const INITIAL_POOL_CAPACITIES = Object.freeze({
   entities: 2048,
   fx: 1024,
   glow: 192,
+  emissive: 128,
 });
 
 function resolveLayerIndex(layer) {
@@ -180,6 +181,7 @@ export class GpuWorldRenderer {
 
     this.worldContainer = null;
     this.screenContainer = null;
+    this.emissiveWorldContainer = null;
     this.waterLayer = null;
     this.chunkLayer = null;
     this.groundLayer = null;
@@ -384,19 +386,27 @@ export class GpuWorldRenderer {
     ambientSprite.tint = 0x000000;
     screenContainer.addChild(ambientSprite);
 
-    stage.addChild(worldContainer, screenContainer);
+    // 3) 世界空间自发光层（挂载在 screenContainer 之上，采用 normal 混合保持高饱和宋金/青玉色度，零白爆！）
+    const emissiveWorldContainer = new PIXI.Container();
+    emissiveWorldContainer.label = 'gpu_emissive_world';
+    emissiveWorldContainer.eventMode = 'none';
+    emissiveWorldContainer.interactiveChildren = false;
+
+    stage.addChild(worldContainer, screenContainer, emissiveWorldContainer);
 
     this.worldContainer = worldContainer;
     this.screenContainer = screenContainer;
+    this.emissiveWorldContainer = emissiveWorldContainer;
     this._ambientSprite = ambientSprite;
 
-    // 3) 预分配全套零 GC 精灵对象池
+    // 4) 预分配全套零 GC 精灵对象池
     const waterPool = new SpritePool(this.waterLayer, INITIAL_POOL_CAPACITIES.water, 'normal', PIXI.Texture.EMPTY, 128, 4096);
     const groundPool = new SpritePool(this.groundLayer, INITIAL_POOL_CAPACITIES.ground, 'normal', PIXI.Texture.EMPTY, 256, 8192);
     const shadowPool = new SpritePool(this.shadowLayer, INITIAL_POOL_CAPACITIES.shadows, 'normal', this._shadowTexture, 256, 8192);
     const entityPool = new SpritePool(this.entityLayer, INITIAL_POOL_CAPACITIES.entities, 'normal', PIXI.Texture.EMPTY, 512, 16384);
     const fxPool = new SpritePool(this.fxLayer, INITIAL_POOL_CAPACITIES.fx, 'normal', PIXI.Texture.EMPTY, 512, 12288);
     const glowPool = new SpritePool(this.glowLayer, INITIAL_POOL_CAPACITIES.glow, 'add', this._glowTexture, 128, 2048);
+    const emissivePool = new SpritePool(this.emissiveWorldContainer, INITIAL_POOL_CAPACITIES.emissive, 'normal', PIXI.Texture.EMPTY, 128, 2048);
 
     this._pools = {
       water: waterPool,
@@ -405,6 +415,7 @@ export class GpuWorldRenderer {
       entities: entityPool,
       fx: fxPool,
       glow: glowPool,
+      emissive: emissivePool,
     };
     this._layerPools = [waterPool, groundPool, entityPool, fxPool];
   }
@@ -574,16 +585,24 @@ export class GpuWorldRenderer {
     this._entityNeedsSort = false;
 
     const safeZoom = (Number.isFinite(zoom) && zoom > 0) ? zoom : 1;
-    const safeCamX = Number.isFinite(camX) ? Math.floor(camX) : 0;
-    const safeCamY = Number.isFinite(camY) ? Math.floor(camY) : 0;
+    const inv = safeZoom * (this.resolution || 1);
+    const safeCamX = Number.isFinite(camX) ? (Math.round(camX * inv) / inv) : 0;
+    const safeCamY = Number.isFinite(camY) ? (Math.round(camY * inv) / inv) : 0;
     const sx = Number.isFinite(shakeX) ? Math.round(shakeX) : 0;
     const sy = Number.isFinite(shakeY) ? Math.round(shakeY) : 0;
+    const halfW = Math.floor(this.width * 0.5) + sx;
+    const halfH = Math.floor(this.height * 0.5) + sy;
 
-    // 统一世界变换：screen = floor(W/2) + shake + (world - floor(cam)) * zoom
+    // 统一设备像素对齐世界变换（同步 worldContainer 与 emissiveWorldContainer）
     const wc = this.worldContainer;
-    wc.position.set(Math.floor(this.width * 0.5) + sx, Math.floor(this.height * 0.5) + sy);
+    wc.position.set(halfW, halfH);
     wc.scale.set(safeZoom, safeZoom);
     wc.pivot.set(safeCamX, safeCamY);
+    if (this.emissiveWorldContainer) {
+      this.emissiveWorldContainer.position.set(halfW, halfH);
+      this.emissiveWorldContainer.scale.set(safeZoom, safeZoom);
+      this.emissiveWorldContainer.pivot.set(safeCamX, safeCamY);
+    }
 
     // O(1) 复位全部精灵池游标（不遍历容量，多余精灵在 endFrame 精准隐藏）
     const p = this._pools;
@@ -593,6 +612,7 @@ export class GpuWorldRenderer {
     p.entities.beginFrame();
     p.fx.beginFrame();
     p.glow.beginFrame();
+    p.emissive.beginFrame();
 
     // 交换可见区块列表：仅隐藏上帧可见的 6~12 块（避免扫描全部 48 块 LRU）
     const prev = this._prevVisibleChunkSprites;
@@ -1135,6 +1155,43 @@ export class GpuWorldRenderer {
   }
 
   /**
+   * 提交自发光像素蒙版精灵（绘制于 screenContainer 暗夜罩之上，采用 blendMode='normal' 杜绝挖空区过曝发白）。
+   */
+  pushEmissive(canvasSrc, x, y, w = 0, h = 0, alpha = 1, opts = null) {
+    if (!this._inFrame || !this.isActive() || !canvasSrc) return false;
+    const a = clamp01(alpha);
+    if (a <= 0.002) return false;
+
+    const tex = this._getOrCreateSpriteTexture(canvasSrc, opts);
+    if (!tex) return false;
+
+    const sp = this._pools.emissive.acquire();
+    if (!sp) return false;
+
+    if (sp.texture !== tex) sp.texture = tex;
+    const texW = tex.orig.width || 1;
+    const texH = tex.orig.height || 1;
+    const targetW = (w > 0) ? w : texW;
+    const targetH = (h > 0) ? h : texH;
+
+    const ax = opts && opts.anchorX !== undefined ? opts.anchorX : 0;
+    const ay = opts && opts.anchorY !== undefined ? opts.anchorY : 0;
+    if (sp.anchor.x !== ax || sp.anchor.y !== ay) sp.anchor.set(ax, ay);
+
+    sp.position.set(x, y);
+    sp.scale.set(targetW / texW, targetH / texH);
+
+    const rot = (opts && opts.rotation) || 0;
+    if (sp.rotation !== rot) sp.rotation = rot;
+    if (sp.alpha !== a) sp.alpha = a;
+
+    const tint = (opts && opts.tint !== undefined) ? this._parseTint(opts.tint) : 0xffffff;
+    if (sp.tint !== tint) sp.tint = tint;
+    if (sp.blendMode !== 'normal') sp.blendMode = 'normal';
+    return true;
+  }
+
+  /**
    * 设置全屏 GPU 昼夜/黄昏/血月氛围调色罩。
    */
   setAmbientOverlay(colorHex, alpha = 0, blendMode = 'normal') {
@@ -1168,6 +1225,7 @@ export class GpuWorldRenderer {
     p.entities.hideAll();
     p.fx.hideAll();
     p.glow.hideAll();
+    p.emissive.hideAll();
     for (let i = 0; i < this._visibleChunkSprites.length; i++) {
       this._visibleChunkSprites[i].visible = false;
     }
@@ -1197,6 +1255,7 @@ export class GpuWorldRenderer {
     p.entities.endFrame();
     p.fx.endFrame();
     p.glow.endFrame();
+    p.emissive.endFrame();
 
     // 仅当本帧存在显式 sortY/zIndex 时启用实体层排序，预排序提交零开销！
     if (this._entityNeedsSort) {
@@ -1242,8 +1301,9 @@ export class GpuWorldRenderer {
     const entityUsed = p ? p.entities.used : 0;
     const fxUsed = p ? p.fx.used : 0;
     const glowUsed = p ? p.glow.used : 0;
+    const emissiveUsed = p ? p.emissive.used : 0;
     const poolCapacity = p
-      ? (p.water.capacity + p.ground.capacity + p.shadows.capacity + p.entities.capacity + p.fx.capacity + p.glow.capacity)
+      ? (p.water.capacity + p.ground.capacity + p.shadows.capacity + p.entities.capacity + p.fx.capacity + p.glow.capacity + p.emissive.capacity)
       : 0;
 
     return {
@@ -1266,7 +1326,7 @@ export class GpuWorldRenderer {
       chunkUploadsThisFrame: this._chunkUploadsThisFrame,
       chunkUploadsTotal: this._chunkUploadsTotal,
       chunkEvictionsTotal: this._chunkEvictionsTotal,
-      spritesThisFrame: waterUsed + groundUsed + shadowUsed + entityUsed + fxUsed + glowUsed,
+      spritesThisFrame: waterUsed + groundUsed + shadowUsed + entityUsed + fxUsed + glowUsed + emissiveUsed,
       layerCounts: {
         water: waterUsed,
         ground: groundUsed,
@@ -1274,6 +1334,7 @@ export class GpuWorldRenderer {
         entities: entityUsed,
         fx: fxUsed,
         glow: glowUsed,
+        emissive: emissiveUsed,
       },
       poolCapacity,
       spriteTexturesCached: this._spriteTexturesCachedCount,
@@ -1317,6 +1378,7 @@ export class GpuWorldRenderer {
       this._pools.entities.destroy();
       this._pools.fx.destroy();
       this._pools.glow.destroy();
+      this._pools.emissive.destroy();
       this._pools = null;
       this._layerPools = null;
     }
@@ -1330,6 +1392,7 @@ export class GpuWorldRenderer {
 
     this.worldContainer = null;
     this.screenContainer = null;
+    this.emissiveWorldContainer = null;
     this.waterLayer = null;
     this.chunkLayer = null;
     this.groundLayer = null;

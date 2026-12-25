@@ -107,6 +107,20 @@ class Layer {
       this.p(k % S, (k / S) | 0, [o.d[k * 4], o.d[k * 4 + 1], o.d[k * 4 + 2]], a);
     }
   }
+  flipX() {
+    const nd = new Float32Array(S * S * 4);
+    const nt = new Uint8Array(S * S);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const sx = S - 1 - x;
+        const di = (y * S + x) * 4, si = (y * S + sx) * 4;
+        nd[di] = this.d[si]; nd[di + 1] = this.d[si + 1]; nd[di + 2] = this.d[si + 2]; nd[di + 3] = this.d[si + 3];
+        nt[y * S + x] = this.t[y * S + sx];
+      }
+    }
+    this.d = nd;
+    this.t = nt;
+  }
 }
 
 // ───────────────────────── 背景：水墨云山 ─────────────────────────
@@ -213,6 +227,9 @@ const SKIN = {
   tan: { hi: '#f4d0ae', b: '#e2b08b', md: '#c38b69', dk: '#93604b', blush: '#d4705e' },
   rosy: { hi: '#fff1e8', b: '#f9d7c3', md: '#e7ad98', dk: '#c07e70', blush: '#f06a78' },
   pale: { hi: '#f7e9e4', b: '#e9d0c8', md: '#c6a2a4', dk: '#8a687a', blush: '#c25a6c' },
+  celadon: { hi: '#e6f8f4', b: '#b9dfd8', md: '#84b5ad', dk: '#4c7e78', blush: '#68c2ba' },
+  terracotta: { hi: '#f4bcac', b: '#d98a76', md: '#ab6150', dk: '#783a2f', blush: '#e46254' },
+  bronze_mech: { hi: '#ece2d2', b: '#c6b49a', md: '#968268', dk: '#62503c', blush: '#5ce8f0' },
 };
 
 function faceW(y, f) {
@@ -1592,7 +1609,1690 @@ export const PORTRAIT_META = {
 };
 export const PORTRAIT_KEYS = Object.keys(PORTRAITS);
 
+const FEMALE_NAMES = new Set(['苏清秋', '白芷柔', '叶轻眉', '唐小棠', '程灵素', '林霜', '柳如烟', '花映雪', '江月白', '云霓', '沈璃', '谢清欢',
+  '江晚吟', '萧明月', '慕容雪', '洛云裳', '宋知微', '夏侯霜', '裴青衣', '云澈溪', '黎九歌', '南宫瑾', '云渺']);
+const FEMALE_CHARS = '柔眉棠素霜烟雪霓璃欢裳婉媛娘姝妹仙姬瑶琳莹芷兰蕙薇月吟歌溪黛蓉萍琴秋瑶舒澜月';
+
+export const PORTRAIT_DIRS = Object.freeze(['south', 'east', 'north', 'west']);
+
+function normalizePortraitDir(dir) {
+  return PORTRAIT_DIRS.includes(dir) ? dir : 'south';
+}
+
+export const APPEARANCE_SCHEMA = Object.freeze({
+  lineages: Object.freeze([
+    Object.freeze({ id: 'human',        name: '九州凡裔', tag: '五行道体，气脉均衡的正统九州修士' }),
+    Object.freeze({ id: 'fox_yaoxiu',   name: '青丘狐裔', tag: '山海灵狐双耳与蓬松白尖狐尾，身法灵动' }),
+    Object.freeze({ id: 'tiger_yaoxiu', name: '白虎战裔', tag: '庚金战魄，虎耳额间王纹与猛虎长尾' }),
+    Object.freeze({ id: 'dragon_born',  name: '苍龙灵裔', tag: '沧溟龙脉，额生玉珊瑚龙角与细鳞龙尾' }),
+    Object.freeze({ id: 'lingyu',       name: '太虚羽裔', tag: '感气仙翎，耳畔青鸾灵羽与太虚流云披帛' }),
+    Object.freeze({ id: 'xuanjia',      name: '玄面游侠', tag: '暗金兽面，玄铁饕餮半面甲与沧桑玄氅' }),
+    Object.freeze({ id: 'juxiong',      name: '昆仑巨灵', tag: '古巫金身，昆仑古巫体修金纹与北境雪狼兽裘披肩' }),
+    Object.freeze({ id: 'jiou',         name: '天工偃甲', tag: '墨家灵躯，白玉青瓷面庞与青铜齿轮八卦灵炉' }),
+  ]),
+  genders: Object.freeze([
+    Object.freeze({ id: 'female', name: '女' }),
+    Object.freeze({ id: 'male', name: '男' }),
+  ]),
+  hairStyles: Object.freeze([
+    Object.freeze({ id: 'bun',           name: '道髻木簪' }),
+    Object.freeze({ id: 'ponytail',      name: '高马尾玉簪' }),
+    Object.freeze({ id: 'crown',         name: '金玉仙冠' }),
+    Object.freeze({ id: 'long_loose',    name: '披肩长发' }),
+    Object.freeze({ id: 'twin_buns',     name: '双环仙髻' }),
+    Object.freeze({ id: 'bamboo_hat',    name: '烟雨斗笠' }),
+    Object.freeze({ id: 'hood_cowl',     name: '星渊兜帽' }),
+    Object.freeze({ id: 'goggles',       name: '天工护目镜' }),
+    Object.freeze({ id: 'helm',          name: '玄铁战冠' }),
+    Object.freeze({ id: 'feather_crest', name: '翎羽星冠' }),
+    Object.freeze({ id: 'braid_band',    name: '游侠束额辫' }),
+    Object.freeze({ id: 'shaved',        name: '净发素顶' }),
+  ]),
+  hairColors: Object.freeze([
+    Object.freeze({ id: 'ink',         name: '玄墨', hex: '#232838', shade: '#070810', hi: '#a4b8dc', spriteHex: '#1f2937' }),
+    Object.freeze({ id: 'chestnut',    name: '檀褐', hex: '#54382c', shade: '#160b07', hi: '#d6b094', spriteHex: '#4a3228' }),
+    Object.freeze({ id: 'silver',      name: '霜银', hex: '#dce2f0', shade: '#4c5478', hi: '#ffffff', spriteHex: '#e2e8f0' }),
+    Object.freeze({ id: 'azure',       name: '沧蓝', hex: '#2d5488', shade: '#081226', hi: '#9fd4ff', spriteHex: '#2563eb' }),
+    Object.freeze({ id: 'crimson',     name: '赤霞', hex: '#8c2832', shade: '#22060a', hi: '#ffb4b8', spriteHex: '#991b1b' }),
+    Object.freeze({ id: 'gold',        name: '金砂', hex: '#b88934', shade: '#362008', hi: '#fff0b4', spriteHex: '#ca8a04' }),
+    Object.freeze({ id: 'jade_green',  name: '翠竹', hex: '#246b56', shade: '#071e18', hi: '#9bf0d4', spriteHex: '#15803d' }),
+    Object.freeze({ id: 'star_violet', name: '星紫', hex: '#5b3c88', shade: '#160a2a', hi: '#e2c8ff', spriteHex: '#7e22ce' }),
+  ]),
+  skinTones: Object.freeze([
+    Object.freeze({ id: 'fair',        name: '凝脂', swatch: '#fbdccb', spriteSkin: '#fde6d2', spriteShade: '#ecc2a0' }),
+    Object.freeze({ id: 'warm',        name: '暖玉', swatch: '#f3cfb4', spriteSkin: '#f3cfa8', spriteShade: '#d4ab81' }),
+    Object.freeze({ id: 'rosy',        name: '桃花', swatch: '#f9d7c3', spriteSkin: '#fbe0d0', spriteShade: '#dfa896' }),
+    Object.freeze({ id: 'tan',         name: '麦铜', swatch: '#e2b08b', spriteSkin: '#e2b08b', spriteShade: '#c38b69' }),
+    Object.freeze({ id: 'pale',        name: '冷月', swatch: '#e9d0c8', spriteSkin: '#f1e4de', spriteShade: '#c8aeb0' }),
+    Object.freeze({ id: 'celadon',     name: '青岚', swatch: '#b9dfd8', spriteSkin: '#bfe3dc', spriteShade: '#84b5ad' }),
+    Object.freeze({ id: 'terracotta',  name: '赤砂', swatch: '#d98a76', spriteSkin: '#dc8e7a', spriteShade: '#ab6150' }),
+    Object.freeze({ id: 'bronze_mech', name: '白玉瓷', swatch: '#efe9dc', spriteSkin: '#efe9dc', spriteShade: '#cdc6b8' }),
+  ]),
+  eyeStyles: Object.freeze([
+    Object.freeze({ id: 'gentle', name: '温润' }),
+    Object.freeze({ id: 'sharp',  name: '剑眸' }),
+    Object.freeze({ id: 'kind',   name: '恬淡' }),
+    Object.freeze({ id: 'smile',  name: '笑眼' }),
+  ]),
+  eyeColors: Object.freeze([
+    Object.freeze({ id: 'obsidian', name: '墨瞳', hex: '#343c52', glint: '#e2e8f0' }),
+    Object.freeze({ id: 'jade',     name: '碧翠', hex: '#2f9e82', glint: '#a7f3d0' }),
+    Object.freeze({ id: 'amber',    name: '琥珀', hex: '#d4943a', glint: '#fef08a' }),
+    Object.freeze({ id: 'azure',    name: '苍蓝', hex: '#3f82dd', glint: '#bae6fd' }),
+    Object.freeze({ id: 'violet',   name: '紫微', hex: '#8b5cf6', glint: '#f5d0fe' }),
+    Object.freeze({ id: 'crimson',  name: '朱瞳', hex: '#d94854', glint: '#fecdd3' }),
+  ]),
+  robeColors: Object.freeze([
+    Object.freeze({
+      id: 'qingyun', name: '青云碧', swatch: '#1d7a74',
+      robe: '#267d72', shade: '#092626', hi: '#a8f4e4', trim: '#dfeee8', trimShade: '#365854',
+      bgSky: ['#102624', '#1d4640', '#38766c'], rim: '#a8f8e8',
+      sprRobe: '#19665c', sprMid: '#289688', sprDark: '#11463f', sprTrim: '#e2e8f0', sprSleeve: '#227c70',
+    }),
+    Object.freeze({
+      id: 'taichu', name: '太初玄蓝', swatch: '#1e4270',
+      robe: '#253d5c', shade: '#070c1c', hi: '#9fd4ff', trim: '#dcaa45', trimShade: '#4a1e08',
+      bgSky: ['#0d132c', '#1c2d56', '#365282'], rim: '#a8c8ff',
+      sprRobe: '#152e4f', sprMid: '#21487a', sprDark: '#0e1f36', sprTrim: '#e9c46a', sprSleeve: '#1c3d66',
+    }),
+    Object.freeze({
+      id: 'moonwhite', name: '月白霓裳', swatch: '#dce6f0',
+      robe: '#e6edf5', shade: '#3c5068', hi: '#ffffff', trim: '#4ea892', trimShade: '#0b2c2a',
+      bgSky: ['#1a2634', '#334e62', '#5c8496'], rim: '#ffffff',
+      sprRobe: '#cbd5e1', sprMid: '#f1f5f9', sprDark: '#94a3b8', sprTrim: '#3eb89a', sprSleeve: '#e2e8f0',
+    }),
+    Object.freeze({
+      id: 'crimson', name: '赤阳朱衣', swatch: '#992226',
+      robe: '#9e262b', shade: '#2c060a', hi: '#ffb298', trim: '#dcaa45', trimShade: '#4a1e08',
+      bgSky: ['#260c10', '#581a18', '#983c28'], rim: '#ffb890',
+      sprRobe: '#881b20', sprMid: '#b91c1c', sprDark: '#5c1014', sprTrim: '#e9c46a', sprSleeve: '#7f1d1d',
+    }),
+    Object.freeze({
+      id: 'violet', name: '紫霄云袍', swatch: '#583288',
+      robe: '#543284', shade: '#160a2c', hi: '#e2c6ff', trim: '#cbb8f4', trimShade: '#2c1a5c',
+      bgSky: ['#120a28', '#2a1854', '#503486'], rim: '#ecd8ff',
+      sprRobe: '#4c1d95', sprMid: '#6d28d9', sprDark: '#311068', sprTrim: '#e9d5ff', sprSleeve: '#5b21b6',
+    }),
+    Object.freeze({
+      id: 'inkgold', name: '玄夜描金', swatch: '#282d3a',
+      robe: '#292e3b', shade: '#080a12', hi: '#9aa6c0', trim: '#dcaa45', trimShade: '#4a1e08',
+      bgSky: ['#0f1218', '#1e2430', '#384254'], rim: '#ffe0a0',
+      sprRobe: '#1f2430', sprMid: '#333b4d', sprDark: '#12151d', sprTrim: '#d4a652', sprSleeve: '#282f3d',
+    }),
+    Object.freeze({
+      id: 'sand_ranger', name: '荒原游侠', swatch: '#96734d',
+      robe: '#8b6b4a', shade: '#2a1b0e', hi: '#e8cfa8', trim: '#4e3724', trimShade: '#170e07',
+      bgSky: ['#23170d', '#4f351f', '#8c653e'], rim: '#f3d9a8',
+      sprRobe: '#7c5e3e', sprMid: '#9a7752', sprDark: '#4a3520', sprTrim: '#d4a652', sprSleeve: '#6b4f33',
+    }),
+    Object.freeze({
+      id: 'star_marshal', name: '星舰白金', swatch: '#dbe4ee',
+      robe: '#dfe7f0', shade: '#374458', hi: '#ffffff', trim: '#dcaa45', trimShade: '#4a1e08',
+      bgSky: ['#0d1424', '#1d2d4a', '#3c557a'], rim: '#fff1c4',
+      sprRobe: '#cbd5e1', sprMid: '#eef3f8', sprDark: '#64748b', sprTrim: '#d4a652', sprSleeve: '#dce4ee',
+    }),
+  ]),
+  accessories: Object.freeze([
+    Object.freeze({ id: 'none',    name: '素面' }),
+    Object.freeze({ id: 'lotus',   name: '朱砂莲印' }),
+    Object.freeze({ id: 'blush',   name: '桃花绯颊' }),
+    Object.freeze({ id: 'ribbon',  name: '流云披帛' }),
+    Object.freeze({ id: 'scarf',   name: '玄色护巾' }),
+    Object.freeze({ id: 'beard',   name: '仙风长须' }),
+    Object.freeze({ id: 'monocle', name: '墨家铜镜' }),
+    Object.freeze({ id: 'scar',    name: '剑痕战疤' }),
+  ]),
+});
+
+const _APP_VALID = {
+  lineage: new Set(APPEARANCE_SCHEMA.lineages.map(x => x.id)),
+  gender: new Set(APPEARANCE_SCHEMA.genders.map(x => x.id)),
+  hairStyle: new Set(APPEARANCE_SCHEMA.hairStyles.map(x => x.id)),
+  hairColor: new Set(APPEARANCE_SCHEMA.hairColors.map(x => x.id)),
+  skinTone: new Set(APPEARANCE_SCHEMA.skinTones.map(x => x.id)),
+  eyeStyle: new Set(APPEARANCE_SCHEMA.eyeStyles.map(x => x.id)),
+  eyeColor: new Set(APPEARANCE_SCHEMA.eyeColors.map(x => x.id)),
+  robeColor: new Set(APPEARANCE_SCHEMA.robeColors.map(x => x.id)),
+  accessory: new Set(APPEARANCE_SCHEMA.accessories.map(x => x.id)),
+};
+
+export function inferGenderFromName(name) {
+  const s = String(name || '').trim();
+  if (!s) return 'female';
+  if (FEMALE_NAMES.has(s) || [...s.slice(1)].some(ch => FEMALE_CHARS.includes(ch))) return 'female';
+  return 'male';
+}
+
+export function normalizeAppearance(raw, fallbackName = '') {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const fallbackGender = inferGenderFromName(fallbackName);
+  const lineage = _APP_VALID.lineage.has(src.lineage) ? src.lineage : 'human';
+  const gender = _APP_VALID.gender.has(src.gender) ? src.gender : fallbackGender;
+  const defHair = gender === 'female' ? 'ponytail' : 'bun';
+  const defSkin = lineage === 'lingyu' ? 'celadon'
+    : (lineage === 'jiou' ? 'bronze_mech'
+      : (gender === 'female' ? 'fair' : 'warm'));
+  return {
+    lineage,
+    gender,
+    hairStyle: _APP_VALID.hairStyle.has(src.hairStyle) ? src.hairStyle : defHair,
+    hairColor: _APP_VALID.hairColor.has(src.hairColor) ? src.hairColor : 'ink',
+    skinTone: _APP_VALID.skinTone.has(src.skinTone) ? src.skinTone : defSkin,
+    eyeStyle: _APP_VALID.eyeStyle.has(src.eyeStyle) ? src.eyeStyle : 'gentle',
+    eyeColor: _APP_VALID.eyeColor.has(src.eyeColor) ? src.eyeColor : 'obsidian',
+    robeColor: _APP_VALID.robeColor.has(src.robeColor) ? src.robeColor : 'qingyun',
+    accessory: _APP_VALID.accessory.has(src.accessory) ? src.accessory : 'none',
+  };
+}
+
+const _EXOTIC_LINEAGES = ['fox_yaoxiu', 'tiger_yaoxiu', 'dragon_born', 'lingyu', 'xuanjia', 'juxiong', 'jiou'];
+
+export function rollRandomAppearance(seed = Date.now(), genderHint = null, lineageHint = null) {
+  const rnd = mulberry((Number(seed) || 1) >>> 0);
+  const pickId = arr => arr[Math.floor(rnd() * arr.length)].id;
+  const pickOf = arr => arr[Math.floor(rnd() * arr.length)];
+  const lineage = _APP_VALID.lineage.has(lineageHint)
+    ? lineageHint
+    : (rnd() < 0.55 ? 'human' : pickOf(_EXOTIC_LINEAGES));
+  const gender = _APP_VALID.gender.has(genderHint)
+    ? genderHint
+    : (rnd() < 0.5 ? 'female' : 'male');
+
+  let hairPool, colorPool, skinPool, robePool, eyeColorPool, accPool;
+  if (lineage === 'fox_yaoxiu') {
+    hairPool = gender === 'female'
+      ? ['long_loose', 'ponytail', 'twin_buns', 'crown', 'feather_crest', 'braid_band']
+      : ['long_loose', 'ponytail', 'bun', 'crown', 'braid_band', 'bamboo_hat'];
+    colorPool = ['silver', 'crimson', 'gold', 'ink', 'chestnut', 'star_violet'];
+    skinPool = ['fair', 'rosy', 'warm', 'pale'];
+    robePool = ['crimson', 'moonwhite', 'violet', 'qingyun', 'star_marshal'];
+    eyeColorPool = ['amber', 'crimson', 'violet', 'jade', 'azure'];
+    accPool = ['none', 'blush', 'lotus', 'ribbon', 'scarf', 'none'];
+  } else if (lineage === 'tiger_yaoxiu') {
+    hairPool = ['ponytail', 'braid_band', 'helm', 'bun', 'long_loose', 'bamboo_hat', 'feather_crest'];
+    colorPool = ['gold', 'silver', 'chestnut', 'ink', 'crimson'];
+    skinPool = ['warm', 'tan', 'fair', 'terracotta'];
+    robePool = ['crimson', 'sand_ranger', 'inkgold', 'taichu', 'qingyun'];
+    eyeColorPool = ['amber', 'crimson', 'jade', 'obsidian'];
+    accPool = ['none', 'scar', 'scarf', 'monocle', 'ribbon', 'none'];
+  } else if (lineage === 'dragon_born') {
+    hairPool = ['crown', 'long_loose', 'bun', 'ponytail', 'feather_crest', 'helm', 'hood_cowl'];
+    colorPool = ['jade_green', 'azure', 'silver', 'ink', 'gold', 'star_violet'];
+    skinPool = ['fair', 'pale', 'celadon', 'warm'];
+    robePool = ['taichu', 'qingyun', 'star_marshal', 'violet', 'inkgold'];
+    eyeColorPool = ['jade', 'amber', 'azure', 'crimson', 'violet'];
+    accPool = ['none', 'lotus', 'ribbon', 'scar', 'scarf', 'none'];
+  } else if (lineage === 'lingyu') {
+    hairPool = ['long_loose', 'ponytail', 'crown', 'feather_crest', 'twin_buns', 'bun', 'hood_cowl'];
+    colorPool = ['silver', 'azure', 'jade_green', 'ink', 'star_violet', 'gold'];
+    skinPool = ['fair', 'pale', 'celadon', 'fair'];
+    robePool = ['moonwhite', 'qingyun', 'violet', 'star_marshal', 'taichu'];
+    eyeColorPool = ['jade', 'azure', 'violet', 'amber'];
+    accPool = ['none', 'ribbon', 'lotus', 'blush', 'monocle', 'none'];
+  } else if (lineage === 'xuanjia') {
+    hairPool = ['ponytail', 'bun', 'bamboo_hat', 'hood_cowl', 'braid_band', 'crown', 'long_loose'];
+    colorPool = ['ink', 'silver', 'chestnut', 'azure', 'crimson'];
+    skinPool = ['warm', 'tan', 'fair', 'pale'];
+    robePool = ['inkgold', 'sand_ranger', 'taichu', 'crimson', 'qingyun'];
+    eyeColorPool = ['amber', 'azure', 'jade', 'crimson', 'obsidian'];
+    accPool = ['none', 'scarf', 'monocle', 'none'];
+  } else if (lineage === 'juxiong') {
+    hairPool = ['braid_band', 'ponytail', 'bun', 'long_loose', 'bamboo_hat', 'crown', 'helm'];
+    colorPool = ['ink', 'chestnut', 'silver', 'gold', 'crimson'];
+    skinPool = ['warm', 'tan', 'fair', 'terracotta'];
+    robePool = ['sand_ranger', 'inkgold', 'crimson', 'taichu', 'qingyun'];
+    eyeColorPool = ['amber', 'obsidian', 'jade', 'crimson'];
+    accPool = ['none', 'scar', 'scarf', 'beard', 'none'];
+  } else if (lineage === 'jiou') {
+    hairPool = ['long_loose', 'ponytail', 'bun', 'crown', 'goggles', 'braid_band', 'bamboo_hat'];
+    colorPool = ['silver', 'ink', 'azure', 'jade_green', 'gold'];
+    skinPool = ['bronze_mech', 'pale', 'bronze_mech'];
+    robePool = ['star_marshal', 'moonwhite', 'taichu', 'qingyun', 'inkgold'];
+    eyeColorPool = ['jade', 'azure', 'amber', 'violet', 'crimson'];
+    accPool = ['none', 'monocle', 'ribbon', 'scarf', 'none'];
+  } else {
+    hairPool = gender === 'female'
+      ? ['ponytail', 'long_loose', 'twin_buns', 'bun', 'crown', 'feather_crest', 'braid_band', 'bamboo_hat', 'hood_cowl', 'goggles']
+      : ['bun', 'crown', 'helm', 'long_loose', 'braid_band', 'bamboo_hat', 'hood_cowl', 'goggles', 'ponytail', 'shaved'];
+    colorPool = rnd() < 0.42 ? ['ink'] : APPEARANCE_SCHEMA.hairColors.map(x => x.id);
+    skinPool = ['fair', 'warm', 'rosy', 'tan', 'pale'];
+    robePool = APPEARANCE_SCHEMA.robeColors.map(x => x.id);
+    eyeColorPool = APPEARANCE_SCHEMA.eyeColors.map(x => x.id);
+    accPool = gender === 'female'
+      ? ['none', 'none', 'blush', 'lotus', 'ribbon', 'scarf', 'monocle', 'scar']
+      : ['none', 'none', 'scarf', 'beard', 'scar', 'monocle', 'ribbon', 'lotus'];
+  }
+
+  return normalizeAppearance({
+    lineage,
+    gender,
+    hairStyle: pickOf(hairPool),
+    hairColor: pickOf(colorPool),
+    skinTone: pickOf(skinPool),
+    eyeStyle: pickId(APPEARANCE_SCHEMA.eyeStyles),
+    eyeColor: pickOf(eyeColorPool),
+    robeColor: pickOf(robePool),
+    accessory: pickOf(accPool),
+  });
+}
+
+export function encodeAppearancePortraitKey(app) {
+  const a = normalizeAppearance(app);
+  return `app:v2:${a.lineage}|${a.gender}|${a.hairStyle}|${a.hairColor}|${a.skinTone}|${a.eyeStyle}|${a.eyeColor}|${a.robeColor}|${a.accessory}`;
+}
+
+export function decodeAppearancePortraitKey(key) {
+  if (typeof key !== 'string' || !key.startsWith('app:')) return null;
+  if (key.startsWith('app:v2:')) {
+    const parts = key.slice(7).split('|');
+    if (parts.length < 9) return null;
+    return normalizeAppearance({
+      lineage: parts[0],
+      gender: parts[1],
+      hairStyle: parts[2],
+      hairColor: parts[3],
+      skinTone: parts[4],
+      eyeStyle: parts[5],
+      eyeColor: parts[6],
+      robeColor: parts[7],
+      accessory: parts[8],
+    });
+  }
+  const parts = key.slice(4).split('|');
+  if (parts.length < 8) return null;
+  return normalizeAppearance({
+    lineage: 'human',
+    gender: parts[0],
+    hairStyle: parts[1],
+    hairColor: parts[2],
+    skinTone: parts[3],
+    eyeStyle: parts[4],
+    eyeColor: parts[5],
+    robeColor: parts[6],
+    accessory: parts[7],
+  });
+}
+
+function getAppearanceLookup(list, id) {
+  return list.find(x => x.id === id) || list[0];
+}
+
+// ───────────────────────── 8大灵裔 × 12发冠 × 8配饰 · 真四向 64×64 程序化立绘 ─────────────────────────
+function buildCustomPortraitPalettes(rawApp) {
+  const app = normalizeAppearance(rawApp);
+  const isFem = app.gender === 'female';
+  const hcDef = getAppearanceLookup(APPEARANCE_SCHEMA.hairColors, app.hairColor);
+  const ecDef = getAppearanceLookup(APPEARANCE_SCHEMA.eyeColors, app.eyeColor);
+  const rcDef = getAppearanceLookup(APPEARANCE_SCHEMA.robeColors, app.robeColor);
+  const hair = ramp(hcDef.hex, hcDef.shade, hcDef.hi);
+  const sk = SKIN[app.skinTone] || SKIN.fair;
+  const robe = ramp(rcDef.robe, rcDef.shade, rcDef.hi);
+  const trim = ramp(rcDef.trim, rcDef.trimShade, '#ffffff');
+  const inner = ramp('#f2f4f8', '#526078', '#ffffff');
+  const iron = ramp('#4a5468', '#0a0e18', '#d6e2f6');
+  const maskIron = ramp('#2b3342', '#0a0d16', '#9cb2cc');
+  const cape = ramp(mix(rcDef.robe, '#1b202d', 0.55), '#080910', mix(rcDef.trim, '#c8d4e8', 0.35));
+  const bamboo = ramp('#c89c54', '#38200a', '#fff0be');
+  const bronze = ramp('#c08a3a', '#3a1a08', '#fff0c0');
+  const tigerFur = app.hairColor === 'ink'
+    ? ramp('#d89c4a', '#3b1e08', '#fff0c4')
+    : hair;
+  const snowFur = ramp('#edeae1', '#4d5361', '#ffffff');
+  const horn = app.hairColor === 'crimson'
+    ? ramp('#dc604a', '#3c0c12', '#ffe0b4')
+    : ((app.hairColor === 'azure' || app.hairColor === 'star_violet')
+      ? ramp('#64d4f0', '#0a2e50', '#f0ffff')
+      : ramp('#5fd8a6', '#0c3e36', '#f2fff6'));
+  const feather = ramp(mix('#62e0ce', ecDef.hex, 0.18), '#114456', '#f4fffd');
+  const porcelain = { hi: '#ffffff', b: '#efe9dc', md: '#d2ccc0', dk: '#9a948a', blush: '#aadcd4' };
+  const jiouIris = ecDef.id === 'obsidian' ? '#2cc8bc' : mix(ecDef.hex, '#52f0e0', 0.25);
+  const plume = ramp(mix(rcDef.trim, ecDef.hex, 0.45), rcDef.trimShade, ecDef.glint);
+  return {
+    app, isFem, hcDef, ecDef, rcDef, hair, sk, robe, trim, inner,
+    iron, maskIron, cape, bamboo, bronze, tigerFur, snowFur, horn, feather, porcelain, jiouIris, plume,
+  };
+}
+
+// ── 通用配件工具：狐尾/虎尾/龙尾/青鸾耳羽/玄铁半面甲/雪狼裘/八卦灵炉/斗笠/柔弧兜帽/墨家铜镜 ──
+function samplePolyline(pts, step = 1.2) {
+  const out = [];
+  if (!pts || pts.length === 0) return out;
+  out.push(pts[0]);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const n = Math.max(1, Math.ceil(dist / step));
+    for (let j = 1; j <= n; j++) {
+      const t = j / n;
+      out.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]);
+    }
+  }
+  return out;
+}
+
+function drawTailCurve(L, pts, r0, r1, colFn) {
+  const dense = samplePolyline(pts, 1.1);
+  for (let i = 0; i < dense.length; i++) {
+    const k = dense.length > 1 ? i / (dense.length - 1) : 0;
+    const [cx, cy] = dense[i];
+    const r = r0 + (r1 - r0) * k;
+    L.ell(cx, cy, r, r * 0.92, (x, y, u, v) => colFn(x, y, u, v, k, i, dense.length), 1, T_ACC);
+  }
+}
+
+function drawFoxTail(L, P, pts, r0, r1) {
+  const { hair } = P;
+  const tip = mix(hair.hi, '#fff8ec', 0.72);
+  const tipMd = mix(hair.lt, '#f6e4cc', 0.55);
+  drawTailCurve(L, pts, r0, r1, (x, y, u, v, k) => {
+    if (k > 0.74) return (u + v < 0.18) ? tip : tipMd;
+    if (u + v < -0.45) return hair.hi;
+    if (u + v < 0.12) return hair.lt;
+    if (u + v > 0.55) return hair.dk;
+    return hair.b;
+  });
+}
+
+function drawTigerTail(L, P, pts, r0, r1) {
+  const fur = P.tigerFur;
+  const stripe = darken(fur.xd, 0.45);
+  drawTailCurve(L, pts, r0, r1, (x, y, u, v, k, i) => {
+    const band = Math.floor(k * 9) % 2 === 1 && k > 0.08 && k < 0.92;
+    if (band) return u + v < -0.2 ? mix(stripe, fur.md, 0.35) : stripe;
+    if (u + v < -0.35) return fur.lt;
+    if (u + v > 0.45) return fur.dk;
+    return fur.b;
+  });
+}
+
+function drawDragonTail(L, P, pts, r0, r1) {
+  const { horn } = P;
+  drawTailCurve(L, pts, r0, r1, (x, y, u, v, k, i) => {
+    if (v < -0.58 && (i % 4 < 2)) return GOLD.hi;
+    if ((x + y) % 4 === 0 && k > 0.1) return horn.md;
+    if (u + v < -0.3) return horn.lt;
+    if (u + v > 0.45) return horn.dk;
+    return horn.b;
+  });
+}
+
+function drawCustomFeatherPlume(L, x0, y0, x1, y1, arch, wMax, pal, tipCol) {
+  const steps = Math.max(12, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 1.4));
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1;
+  let nx = -dy / len, ny = dx / len;
+  if (ny > 0) { nx = -nx; ny = -ny; }
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const cx = x0 + dx * t + nx * Math.sin(t * Math.PI) * arch;
+    const cy = y0 + dy * t + ny * Math.sin(t * Math.PI) * arch;
+    const halfW = wMax * Math.sin(Math.pow(t, 0.72) * Math.PI * 0.92) + (1 - t) * 0.45;
+    for (let s = -halfW; s <= halfW; s += 0.6) {
+      let c = pal.b;
+      if (t > 0.78) c = tipCol;
+      else if (s > halfW * 0.35) c = pal.hi;
+      else if (s > -halfW * 0.15) c = t < 0.25 ? GOLD.hi : pal.lt;
+      else if (s < -halfW * 0.45) c = pal.dk;
+      else c = pal.md;
+      L.p(cx + nx * s, cy + ny * s, c, 1, T_ACC);
+    }
+    if (t > 0.08 && t < 0.76) L.p(cx, cy, t < 0.26 ? GOLD.hi : '#e8fffb', 0.85, T_ACC);
+  }
+}
+
+function drawCustomLingyuPlumes(L, F, P, dir) {
+  const { feather } = P;
+  const tipCol = '#f6fffd';
+  if (dir === 'east') {
+    drawCustomFeatherPlume(L, 27, 27, 12, 16, 2.0, 1.85, feather, tipCol);
+    drawCustomFeatherPlume(L, 26, 29, 10, 23, 1.4, 1.6, feather, tipCol);
+    drawCustomFeatherPlume(L, 25, 31, 14, 29, 0.9, 1.25, feather, tipCol);
+    L.ell(27.5, 29, 1.7, 2.2, (x, y, u, v) => (u + v < -0.3 ? GOLD.hi : u > 0.35 ? GOLD.dk : GOLD.b), 1, T_ACC);
+    L.p(28, 29, '#98fff4', 1, T_ACC);
+    sparkle(F, 12, 16, '#9ffcf0');
+    return;
+  }
+  for (const side of [-1, 1]) {
+    const bx = AX + side * 12.2;
+    drawCustomFeatherPlume(L, bx, 27, bx + side * 10.2, 15.5, 1.8, 1.8, feather, tipCol);
+    drawCustomFeatherPlume(L, bx, 29, bx + side * 11.2, 22.5, 1.3, 1.55, feather, tipCol);
+    drawCustomFeatherPlume(L, bx, 31, bx + side * 8.2, 29, 0.8, 1.2, feather, tipCol);
+    L.ell(bx, 28.5, 1.5, 2.0, (x, y, u, v) => (u + v < -0.3 ? GOLD.hi : u > 0.35 ? GOLD.dk : GOLD.b), 1, T_ACC);
+    L.p(bx - side * 0.4, 28.5, '#98fff4', 1, T_ACC);
+  }
+  sparkle(F, 10, 15, '#9ffcf0');
+  sparkle(F, 53, 15, '#9ffcf0');
+}
+
+function drawCustomXuanjiaHalfMask(L, P, dir, f = F_STD) {
+  const { maskIron } = P;
+  if (dir === 'east') {
+    for (let y = 32; y <= 42; y++) {
+      const xL = y <= 35 ? 29 + Math.floor((y - 32) * 0.5) : 31 + Math.floor((y - 35) * 0.8);
+      const xR = y === 32 ? 42 : (y === 33 ? 43 : (y === 34 ? 44 : (y <= 38 ? 42 : 41 - Math.floor((y - 38) * 0.6))));
+      for (let x = xL; x <= xR; x++) {
+        const topY = x >= 41 ? 32 : (x >= 34 ? 33.8 : 32.5);
+        if (y < topY) continue;
+        let c = y < topY + 1.15 ? (x > 36 ? GOLD.hi : GOLD.b) : (x >= xR - 1 ? maskIron.hi : (x <= xL + 1 || y >= 41 ? maskIron.xd : (x < 34 ? maskIron.dk : maskIron.b)));
+        L.p(x, y, c, 1, T_ACC);
+      }
+    }
+    for (const [x, y, c] of [[34, 36, GOLD.b], [35, 37, GOLD.hi], [37, 37, GOLD.b], [38, 36, GOLD.hi], [35, 39, GOLD.md], [37, 40, GOLD.b]]) L.p(x, y, c, 0.95, T_ACC);
+    L.line(23, 33, 29, 33, maskIron.dk, 0.95, T_ACC);
+    L.p(28, 33, GOLD.b, 1, T_ACC);
+    return;
+  }
+  for (let y = 31; y <= f.chin + 1; y++) {
+    const hw = y <= f.chin ? Math.min(f.w, faceW(y, f) + 1) : Math.max(3, faceW(f.chin, f) - 1);
+    for (let x = 32 - hw; x <= 31 + hw; x++) {
+      const ex = x - AX, ax = Math.abs(ex);
+      const topY = ax <= 2.0 ? 31 + ax * 0.8 : (ax <= 8.5 ? 33.8 - Math.max(0, ax - 7.0) * 0.9 : 32.0);
+      if (y < topY) continue;
+      let c;
+      if (y < topY + 1.15) c = ex < 2 ? GOLD.hi : GOLD.b;
+      else if (ax <= 1.2) c = ex < 0 ? maskIron.hi : maskIron.dk;
+      else if (ex < -hw + 2.2) c = maskIron.lt;
+      else if (ex > hw - 2.2 || y >= f.chin) c = maskIron.xd;
+      else if (ex > 3) c = maskIron.dk;
+      else if (ex < -3) c = maskIron.b;
+      else c = maskIron.md;
+      L.p(x, y, c, 1, T_ACC);
+    }
+  }
+  for (const [x, y, c] of [[25, 36, GOLD.hi], [26, 37, GOLD.b], [27, 37, GOLD.hi], [28, 36, GOLD.b], [26, 39, GOLD.b], [27, 40, GOLD.md], [28, 40, GOLD.hi], [30, 41, GOLD.b]]) L.s(x, y, c, 0.95, T_ACC);
+  for (let x = 29; x <= 34; x++) L.p(x, 38, '#0b0e16', 1, T_ACC);
+  L.p(31, 32, GOLD.hi, 1, T_ACC); L.p(32, 32, GOLD.b, 1, T_ACC);
+  L.s(20, 32, maskIron.dk, 0.95, T_ACC); L.s(21, 32, GOLD.md, 0.9, T_ACC);
+}
+
+function drawCustomKunlunMantle(L, P, dir) {
+  const { snowFur, bronze } = P;
+  if (dir === 'east') {
+    for (let x = 13; x <= 42; x++) {
+      const tuft = Math.round(Math.sin(x * 0.95) * 1.6 + ((x * 5) % 3) * 0.7);
+      const yTop = 43 + (x > 36 ? Math.floor((x - 36) * 0.5) : 0);
+      const yBot = 51 + tuft - (x < 17 ? (17 - x) : 0);
+      for (let y = yTop; y <= yBot; y++) L.p(x, y, y <= yTop + 1 ? snowFur.hi : (y >= yBot - 1 || x < 18 ? snowFur.md : snowFur.b), 1, T_ACC);
+    }
+    for (let y = 58; y <= 62; y++) for (let x = 18; x <= 47; x++) L.p(x, y, y === 58 ? GOLD.hi : (y === 62 ? bronze.dk : bronze.b), 1, T_ACC);
+    L.rect(36, 59, 5, 3, JADE.b, 1, T_ACC); L.p(37, 59, JADE.hi, 1, T_ACC);
+    return;
+  }
+  if (dir === 'north') {
+    for (let x = 6; x <= 57; x++) {
+      const ex = x - AX, ax = Math.abs(ex), tuft = Math.round(Math.sin(x * 0.85) * 1.8 + ((x * 7) % 3) * 0.7);
+      const yTop = 43 + Math.max(0, Math.floor((ax - 14) * 0.35)), yBot = 53 + tuft - Math.max(0, Math.floor((ax - 20) * 0.6));
+      for (let y = yTop; y <= yBot; y++) L.p(x, y, y <= yTop + 1 ? snowFur.hi : (y >= yBot - 1 || ex > 10 ? snowFur.md : snowFur.b), 1, T_ACC);
+    }
+    return;
+  }
+  for (let y = 58; y <= 62; y++) {
+    const hw = bodyHW(y - 46, 3) - 1;
+    for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) L.p(x, y, y === 58 ? GOLD.hi : (y === 62 ? bronze.dk : bronze.b), 1, T_ACC);
+  }
+  L.rect(28, 58, 8, 5, GOLD.b, 1, T_ACC); L.rect(29, 59, 6, 3, JADE.b, 1, T_ACC); L.p(30, 59, JADE.hi, 1, T_ACC);
+  for (let x = 6; x <= 57; x++) {
+    const ex = x - AX, ax = Math.abs(ex);
+    if (ax < 6.5) continue;
+    const tuft = Math.round(Math.sin(x * 0.9) * 1.8 + ((x * 5) % 3) * 0.7);
+    const yTop = 43 + Math.max(0, Math.floor((ax - 16) * 0.35)), yBot = 52 + tuft - Math.max(0, Math.floor((ax - 20) * 0.55));
+    for (let y = yTop; y <= yBot; y++) L.p(x, y, y <= yTop + 1 ? snowFur.hi : (y >= yBot - 1 || ex > 14 ? snowFur.md : snowFur.b), 1, T_ACC);
+  }
+  L.s(24, 48, GOLD.hi, 1, T_ACC); L.s(25, 48, bronze.b, 1, T_ACC);
+}
+
+function drawBraidSegment(L, hair, cx, y0, len, w = 3) {
+  for (let i = 0; i < len; i++) {
+    const y = y0 + i;
+    const phase = Math.floor(i / 3) % 2;
+    const pinch = (i % 3 === 2) ? 1 : 0;
+    const hw = Math.max(1, (w - pinch) / 2);
+    for (let x = Math.round(cx - hw); x <= Math.round(cx + hw); x++) {
+      let c = hair.b;
+      if (x < cx - hw + 0.8) c = phase ? hair.lt : hair.b;
+      else if (x > cx + hw - 0.8) c = phase ? hair.dk : hair.md;
+      else if (i % 3 === 0) c = hair.hi;
+      L.p(x, y, c, 1, T_HAIRF);
+    }
+    if (i === len - 3 || i === Math.floor(len * 0.55)) {
+      for (let x = Math.round(cx - hw); x <= Math.round(cx + hw); x++) L.p(x, y, x < cx ? GOLD.hi : GOLD.md, 1, T_ACC);
+    }
+  }
+}
+
+function drawBambooHatCone(L, P, dir) {
+  const { bamboo, trim } = P;
+  const ax = dir === 'east' ? 31 : AX;
+  const topY = 4, rimY = 18;
+  // 斗笠后垂飘带
+  if (dir === 'north') {
+    for (let i = 0; i < 22; i++) {
+      L.p(28 - Math.sin(i * 0.35) * 1.4, 20 + i, i % 3 ? trim.b : trim.lt, 0.95, T_ACC);
+      L.p(35 + Math.sin(i * 0.35 + 1) * 1.4, 20 + i, i % 3 ? trim.md : trim.b, 0.95, T_ACC);
+    }
+  } else if (dir === 'east') {
+    for (let i = 0; i < 20; i++) {
+      L.p(14 - i * 0.35 + Math.sin(i * 0.45) * 1.2, 20 + i, i % 3 ? trim.b : trim.lt, 0.92, T_ACC);
+      L.p(15 - i * 0.35 + Math.sin(i * 0.45) * 1.2, 21 + i, trim.md, 0.85, T_ACC);
+    }
+  }
+  // 斗笠暗底沿（正面与侧面压出眉梢阴影）
+  if (dir !== 'north') {
+    const hwUnder = dir === 'east' ? 20 : 21;
+    for (let x = Math.round(ax - hwUnder); x <= Math.round(ax + hwUnder); x++) {
+      L.p(x, rimY + 1, bamboo.xd, 1, T_ACC);
+      if (Math.abs(x - ax) < hwUnder - 4) L.p(x, rimY + 2, darken(bamboo.xd, 0.35), 0.72, T_ACC);
+    }
+  }
+  // 笠身编织竹纹
+  for (let y = topY; y <= rimY; y++) {
+    const k = (y - topY) / (rimY - topY);
+    const hw = Math.round(2.5 + Math.pow(k, 0.88) * 24.5);
+    const curve = y >= rimY - 2 ? (y - (rimY - 2)) : 0;
+    for (let x = Math.round(ax - hw); x <= Math.round(ax + hw); x++) {
+      const ex = (x - ax) / Math.max(1, hw);
+      let c = bamboo.b;
+      if (ex < -0.45) c = bamboo.lt;
+      else if (ex > 0.5) c = bamboo.dk;
+      else if (ex > 0.15) c = bamboo.md;
+      // 径向竹骨与同心编纹
+      const rib = Math.abs(((ex * 6 + 6) % 1) - 0.5);
+      if (rib < 0.09 && k > 0.18) c = ex > 0.1 ? bamboo.xd : bamboo.md;
+      if ((y % 3 === 0) && ((x + y) % 2 === 0)) c = ex < 0 ? bamboo.hi : bamboo.b;
+      if (y === rimY) c = ex < 0 ? bamboo.md : bamboo.xd;
+      const py = y + (Math.abs(ex) > 0.72 ? curve : 0);
+      L.p(x, py, c, 1, T_ACC);
+    }
+  }
+  // 笠顶金箍帽结
+  L.ell(ax, topY, 3.2, 1.8, (x, y, u, v) => (u + v < -0.2 ? GOLD.hi : u > 0.3 ? GOLD.dk : GOLD.b), 1, T_ACC);
+}
+
+function drawFeatherCrest(L, F, P, dir) {
+  const { plume, ecDef } = P;
+  if (dir === 'east') {
+    for (let x = 22; x <= 40; x++) {
+      const y = Math.round(17 + ((x - 31) / 10) ** 2 * 1.4);
+      L.p(x, y, x > 33 ? GOLD.hi : GOLD.b, 1, T_ACC);
+      L.p(x, y + 1, GOLD.dk, 1, T_ACC);
+    }
+    L.p(39, 17, ecDef.glint, 1, T_ACC);
+    L.p(40, 17, '#ffffff', 1, T_ACC);
+    const plumes = [
+      [35, 14, 21, 3], [33, 14, 16, 6], [30, 14, 13, 10], [27, 15, 11, 14],
+    ];
+    for (const [x0, y0, x1, y1] of plumes) {
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14;
+        const x = x0 + (x1 - x0) * t;
+        const y = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * 2.5;
+        L.p(x, y, t > 0.7 ? plume.hi : (t < 0.3 ? GOLD.b : plume.b), 1, T_ACC);
+        L.p(x, y + 1, plume.md, 1, T_ACC);
+      }
+    }
+    sparkle(F, 22, 4, ecDef.glint);
+    return;
+  }
+  // 正面或背面 5 羽扇形星冠
+  for (let x = 20; x <= 43; x++) {
+    const y = Math.round(16 + ((x - AX) / 12) ** 2 * 2);
+    L.p(x, y, x < AX ? GOLD.hi : GOLD.b, 1, T_ACC);
+    L.p(x, y + 1, GOLD.dk, 1, T_ACC);
+  }
+  L.ell(AX, 15.5, 1.8, 1.6, ecDef.hex, 1, T_ACC);
+  L.p(31, 15, '#ffffff', 1, T_ACC);
+  const fanAngles = [-1.05, -0.52, 0, 0.52, 1.05];
+  for (let fi = 0; fi < fanAngles.length; fi++) {
+    const ang = fanAngles[fi];
+    const len = fi === 2 ? 12 : (fi === 1 || fi === 3 ? 11 : 9.5);
+    for (let i = 0; i <= len; i++) {
+      const t = i / len;
+      const x = AX + Math.sin(ang) * i * 1.15;
+      const y = 14 - Math.cos(ang) * i;
+      const c = t > 0.72 ? plume.hi : (t > 0.35 ? plume.lt : (fi === 2 ? GOLD.hi : plume.b));
+      L.p(x, y, c, 1, T_ACC);
+      L.p(x + (ang < 0 ? -1 : 1), y + 0.5, plume.md, 0.92, T_ACC);
+    }
+  }
+  sparkle(F, AX, 2, ecDef.glint);
+}
+
+function drawMohistMonocleSouth(L, F, P) {
+  // 墨家铜镜（承袭墨衡天圆形古铜单片镜 + 细金耳链，零科幻方框）
+  const { bronze } = P;
+  L.ell(36.5, 30.5, 3.8, 3.6, (x, y, u, v) => {
+    const r = u * u + v * v;
+    if (r > 0.58) return u + v < -0.4 ? bronze.hi : u + v > 0.5 ? bronze.dk : bronze.b;
+    return null;
+  }, 1, T_ACC);
+  L.ell(36.5, 30.5, 2.6, 2.4, '#7ff0ff', 0.25, T_ACC);
+  L.p(35, 29, '#ffffff', 1, T_ACC);
+  L.p(36, 28, '#d8ffff', 0.65, T_ACC);
+  L.p(41, 30, bronze.hi, 1, T_ACC);
+  L.p(41, 31, bronze.dk, 1, T_ACC);
+  for (let i = 0; i < 12; i++) L.p(40 + i * 0.24 + Math.sin(i * 0.5) * 0.8, 34 + i, i % 2 ? GOLD.hi : GOLD.b, 1, T_ACC);
+  sparkle(F, 34, 28, '#c8fcff');
+}
+
+function drawMohistMonocleEast(L, F, P) {
+  const { bronze } = P;
+  L.ell(38.0, 30.3, 2.7, 3.4, (x, y, u, v) => {
+    const r = u * u + v * v;
+    if (r > 0.54) return u + v < -0.35 ? bronze.hi : u + v > 0.45 ? bronze.dk : bronze.b;
+    return null;
+  }, 1, T_ACC);
+  L.ell(38.0, 30.3, 1.8, 2.3, '#7ff0ff', 0.26, T_ACC);
+  L.p(39, 29, '#ffffff', 1, T_ACC);
+  L.p(35, 30, bronze.hi, 1, T_ACC);
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    L.p(35 - t * 7.5, 32 + Math.sin(t * Math.PI) * 3.8, i % 2 ? GOLD.hi : GOLD.b, 1, T_ACC);
+  }
+  for (let i = 0; i < 8; i++) L.p(28 + Math.sin(i * 0.4) * 0.6, 35 + i, i % 2 ? GOLD.b : GOLD.dk, 0.9, T_ACC);
+  sparkle(F, 40, 28, '#c8fcff');
+}
+
+// ── 正面（south）绘制 ──
+function drawCustomPortraitSouth(L, F, P) {
+  const { app, isFem, ecDef, rcDef, hair, sk, robe, trim, inner, iron, cape, bronze, tigerFur, horn, porcelain, jiouIris } = P;
+  const lin = app.lineage;
+  const isXuanjia = lin === 'xuanjia';
+  const isKunlun = lin === 'juxiong';
+  const isJiou = lin === 'jiou';
+  const isLingyu = lin === 'lingyu';
+  const faceSk = isJiou ? porcelain : sk;
+  const f = isKunlun
+    ? { top: 16, chin: 43, w: 12, jaw: 6, jp: 3.1, eye: 29 }
+    : (isFem ? F_STD : { top: 17, chin: 42, w: 11, jaw: 7, jp: 2.2, eye: 29 });
+
+  // 1) 背后披帛 / 披风 / 灵尾 / 柔弧兜帽后片
+  if (app.accessory === 'ribbon' || isLingyu) {
+    const rHi = isLingyu ? '#e8fffb' : mix(rcDef.trim, '#ffffff', 0.45);
+    const rMd = isLingyu ? '#7ef2e2' : mix(rcDef.trim, '#d8d0ff', 0.25);
+    const rDk = isLingyu ? '#2fa8a4' : mix(rcDef.trim, rcDef.shade, 0.4);
+    for (let x = 2; x < S - 2; x++) {
+      const y = 46 - 9.5 * Math.sin(Math.PI * (x - 2) / 59) + Math.sin(x * 0.28) * 1.2;
+      L.p(x, y, rHi, 0.92, T_ACC);
+      L.p(x, y + 1, rMd, 0.88, T_ACC);
+      L.p(x, y + 2, rDk, 0.78, T_ACC);
+    }
+  }
+  if (isXuanjia) {
+    for (let y = 42; y < S; y++) {
+      const hw = 19 + (y - 42) * 0.65;
+      for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
+        const pleat = Math.sin((x - AX) * 0.45);
+        L.p(x, y, pleat < -0.5 ? cape.dk : (x > AX ? cape.md : cape.b), 1, T_CLOTH);
+      }
+    }
+  }
+  if (lin === 'fox_yaoxiu') {
+    drawFoxTail(L, P, [[46, 61], [49, 57], [53, 52], [56, 46], [57, 40], [55, 35], [52, 33]], 5.8, 3.6);
+  } else if (lin === 'tiger_yaoxiu') {
+    drawTigerTail(L, P, [[46, 61], [50, 57], [54, 52], [56, 46], [56, 40], [53, 36]], 3.2, 2.3);
+  } else if (lin === 'dragon_born') {
+    drawDragonTail(L, P, [[46, 61], [51, 56], [55, 50], [57, 44], [55, 38], [52, 35]], 3.4, 2.0);
+  }
+  if (app.hairStyle === 'hood_cowl') {
+    const inHood = (x, y) => ((x - AX) / 17.5) ** 2 + ((y - 25.2) / 16.5) ** 2 <= 1
+      || (y >= 25 && y <= 51 && Math.abs(x - AX) <= 17.5 + (y - 25) * 0.14);
+    L.fill((x, y) => inHood(x, y) ? (Math.sin((x - AX) * 0.55) > 0.55 ? robe.xd : (x > AX ? robe.dk : robe.md)) : null, T_CLOTH);
+  }
+
+  // 2) 后发层（全八大灵裔均可保留国风发式）
+  const hasOrganicHair = app.hairStyle !== 'shaved';
+  if (hasOrganicHair) {
+    if (app.hairStyle === 'ponytail') {
+      hairBack(L, hair, (x, y) => {
+        if (y < 6 || y > 58) return false;
+        const k = (y - 6) / 52, xc = 45 + Math.sin(k * 2.8) * 5.5 + k * 2.8, w = 7.4 * (1 - k * 0.78) + 1.2;
+        return Math.abs(x - xc) <= w / 2;
+      });
+      hairBack(L, hair, longHair(12.5, 0.05, 45));
+    } else if (app.hairStyle === 'long_loose') {
+      hairBack(L, hair, longHair(13.8, 0.16, 63));
+    } else if (app.hairStyle === 'goggles') {
+      hairBack(L, hair, (x, y) => y >= 12 && y <= 41 - ((x * 3) % 2) && Math.abs(x - AX) <= 14.0 && (y > 20 || ((x - AX) / 14.4) ** 2 + ((y - 24) / 13) ** 2 <= 1));
+    } else if (app.hairStyle === 'helm') {
+      const RED = ramp('#b0242c', '#2a0408', '#ffa080');
+      for (let i = 0; i < 15; i++) {
+        L.p(44 + i, 20 + i * 0.4 + Math.sin(i * 0.7) * 1.1, i % 3 ? RED.b : RED.lt, 1, T_ACC);
+        L.p(44 + i * 0.85, 22 + i * 0.7 + Math.sin(i * 0.6 + 1) * 1.1, RED.md, 1, T_ACC);
+      }
+      hairBack(L, hair, longHair(13.0, 0.03, 41));
+    } else if (app.hairStyle === 'crown' || app.hairStyle === 'feather_crest') {
+      hairBack(L, hair, longHair(12.8, 0.11, isFem ? 60 : 54));
+    } else if (app.hairStyle === 'twin_buns') {
+      hairBack(L, hair, longHair(12.4, 0.06, 46));
+    } else {
+      hairBack(L, hair, longHair(12.6, 0.08, isFem ? 52 : 44));
+    }
+  }
+
+  // 3) 颈部与道袍身躯
+  if (isKunlun) {
+    for (let y = f.chin - 5; y <= 52; y++) for (let x = 25; x <= 38; x++) L.p(x, y, x >= 35 ? faceSk.md : faceSk.b, 1, T_NECK);
+  } else {
+    drawNeck(L, f, faceSk);
+  }
+  if (isJiou) {
+    for (let x = 28; x <= 35; x++) L.p(x, 44, GOLD.md, 0.78, T_ACC);
+  }
+
+  const bodyStyle = (app.hairStyle === 'goggles' || isJiou) ? 'mandarin' : 'cross';
+  drawBody(L, {
+    style: bodyStyle,
+    wide: isKunlun ? 3 : 0,
+    robe,
+    trim,
+    inner,
+    pattern: app.hairStyle === 'crown' || app.robeColor === 'inkgold' || app.robeColor === 'star_marshal' || isLingyu,
+  });
+
+  if (app.hairStyle === 'helm' && !isKunlun) {
+    pauldrons(L, iron, { dx: 19, top: 49, rx: 9.5, ry: 5.0 });
+  }
+  if (isXuanjia) {
+    for (let y = 45; y <= 50; y++) {
+      const hw = 13 + (y - 45) * 1.6;
+      for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
+        if (Math.abs(x - AX) < 6.5 - (y - 45) * 0.25) continue;
+        L.p(x, y, y === 45 ? cape.lt : (x > AX + 8 ? cape.dk : cape.b), 1, T_CLOTH);
+      }
+    }
+    for (const cx of [23.5, 39.5]) {
+      L.ell(cx, 50, 2.2, 2.2, (x, y, u, v) => (u + v < -0.3 ? GOLD.hi : u > 0.35 ? bronze.dk : bronze.b), 1, T_ACC);
+      L.p(cx, 50, '#fff4c4', 1, T_ACC);
+    }
+    for (let x = 26; x <= 37; x++) L.p(x, 50 + Math.round(Math.sin(((x - 26) / 11) * Math.PI) * 2.2), x % 2 ? GOLD.hi : GOLD.b, 1, T_ACC);
+  }
+  if (isKunlun) drawCustomKunlunMantle(L, P, 'south');
+  if (isJiou) {
+    L.line(21, 52, 27, 55, GOLD.b, 0.85, T_ACC);
+    L.line(42, 52, 36, 55, GOLD.md, 0.85, T_ACC);
+    gear(L, AX, 56, 4.0, bronze, 8, 1, T_ACC, 0.4);
+    L.ell(AX, 56, 2.7, 2.7, '#10242c', 1, T_ACC);
+    L.ell(AX, 56, 2.1, 2.1, jiouIris, 1, T_ACC);
+    L.ell(AX, 56, 1.1, 1.1, '#d8fffb', 1, T_ACC);
+    L.p(31, 55, '#ffffff', 1, T_ACC);
+    glow(F, AX, 56, 4.8, ecDef.glint, 0.36);
+  }
+
+  if (app.accessory === 'scarf') {
+    const SC = ramp('#282e3b', '#080a10', '#8c99b0');
+    for (let y = 43; y <= 50; y++) {
+      const hw = 10 + (y - 43) * 0.9;
+      for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
+        const stripe = y === 46 ? mix(SC.b, rcDef.trim, 0.45) : (x > AX + 4 ? SC.dk : (y === 43 ? SC.lt : SC.b));
+        L.p(x, y, stripe, 1, T_ACC);
+      }
+    }
+  }
+
+  // 4) 头部与精致国风五官（全八大灵裔统一为宋韵人面）
+  const hasTopBeastEars = lin === 'fox_yaoxiu' || lin === 'tiger_yaoxiu';
+  if (!hasTopBeastEars && (!isFem || app.hairStyle === 'helm' || app.hairStyle === 'bun' || app.hairStyle === 'shaved' || isKunlun || isXuanjia)) {
+    drawEars(L, f, faceSk);
+  }
+  if (app.hairStyle === 'shaved') {
+    L.ell(AX, 23, 11.2, 10.5, (x, y, u, v) => (u < -0.45 && v < 0 ? faceSk.hi : u > 0.45 ? faceSk.md : faceSk.b), 1, T_SKIN);
+  }
+  drawFace(L, f, faceSk);
+  neckShade(L, faceSk);
+
+  if (lin === 'tiger_yaoxiu') {
+    const st = darken(tigerFur.xd, 0.4);
+    for (let x = 29; x <= 34; x++) { L.p(x, 19, st, 0.92, T_ACC); L.p(x, 23, st, 0.92, T_ACC); }
+    for (let x = 30; x <= 33; x++) L.p(x, 21, st, 0.92, T_ACC);
+    for (let y = 19; y <= 23; y++) { L.p(31, y, st, 0.95, T_ACC); L.p(32, y, st, 0.95, T_ACC); }
+    L.s(22, 34, st, 0.75, T_ACC); L.s(23, 34, st, 0.65, T_ACC);
+    L.s(22, 36, st, 0.75, T_ACC); L.s(24, 36, st, 0.55, T_ACC);
+  } else if (lin === 'dragon_born') {
+    L.s(22, 34, horn.hi, 0.8, T_ACC); L.s(23, 35, horn.b, 0.75, T_ACC); L.s(22, 36, horn.lt, 0.7, T_ACC);
+  } else if (isLingyu) {
+    for (const [x, y, c] of [[31, 20, '#d8fffb'], [32, 20, '#88f8ee'], [30, 21, '#58e8dc'], [31, 21, '#ffffff'], [32, 21, '#a8fff6'], [33, 21, '#28b8b0'], [31, 22, '#28c8bc'], [32, 22, '#189898'], [31, 23, '#6ef8ea']]) L.p(x, y, c, 1, T_ACC);
+    glow(F, AX, 21.5, 2.8, '#6ef8ea', 0.36);
+  } else if (isKunlun) {
+    for (const [x, y, c] of [[31, 19, '#fff2a8'], [32, 19, GOLD.hi], [31, 20, GOLD.hi], [32, 20, GOLD.b], [29, 20, GOLD.hi], [34, 20, GOLD.b], [30, 21, GOLD.hi], [31, 21, '#ffffff'], [32, 21, '#fff2a8'], [33, 21, GOLD.b], [31, 22, GOLD.b], [32, 22, GOLD.md], [30, 23, GOLD.b], [31, 23, GOLD.hi], [32, 23, GOLD.b], [33, 23, GOLD.md]]) L.p(x, y, c, 0.95, T_ACC);
+    for (const [x, y, c] of [[22, 34, GOLD.hi], [23, 35, GOLD.hi], [24, 35, GOLD.b], [25, 34, GOLD.md], [23, 37, GOLD.b], [24, 37, GOLD.md], [26, 43, GOLD.b], [26, 44, GOLD.hi], [26, 45, GOLD.b], [26, 46, GOLD.md]]) L.s(x, y, c, 0.9, T_ACC);
+    glow(F, AX, 21, 2.8, '#ffd866', 0.26);
+  } else if (isJiou) {
+    for (const [x, y] of [[22, 33], [23, 35], [24, 37], [25, 39], [26, 40]]) { L.s(x, y, GOLD.b, 0.78, T_ACC); L.s(x + 1, y, '#8f897f', 0.42, T_ACC); }
+    L.p(31, 19, GOLD.hi, 1, T_ACC); L.p(32, 19, GOLD.b, 1, T_ACC);
+    L.p(31, 20, '#9ffcf0', 1, T_ACC); L.p(32, 20, '#38e8d8', 1, T_ACC);
+    L.p(31, 21, '#ffffff', 1, T_ACC); L.p(32, 21, '#6ff8ec', 1, T_ACC);
+    L.p(31, 22, '#24b8b0', 1, T_ACC); L.p(32, 22, '#188888', 1, T_ACC);
+    glow(F, AX, 21, 2.6, '#58f4e8', 0.34);
+  }
+
+  const browPts = isXuanjia ? BROW.sword
+    : (isKunlun ? BROW.thick
+      : (app.eyeStyle === 'sharp' ? BROW.sword
+        : (app.eyeStyle === 'kind' ? BROW.gentle
+          : (isFem ? BROW.fem : BROW.bold))));
+  const browCol = isFem ? mix(hair.dk, faceSk.md, 0.25) : hair.xd;
+  drawBrows(L, browPts, browCol);
+
+  const eyePat = isXuanjia ? EYE.sharp
+    : (app.eyeStyle === 'sharp' ? EYE.sharp
+      : (app.eyeStyle === 'kind' ? EYE.kind
+        : (app.eyeStyle === 'smile' ? EYE.smile
+          : (isFem ? EYE.fem : EYE.male))));
+  const lashCol = isFem ? '#1a1222' : '#100c1c';
+  drawEyes(L, eyePat, 29, eyePal(isJiou ? jiouIris : ecDef.hex, lashCol, faceSk.b));
+  if (app.eyeStyle === 'gentle' || app.eyeStyle === 'sharp' || isXuanjia || isJiou) {
+    L.s(27, 31, isXuanjia ? mix(ecDef.glint, '#ffe896', 0.45) : ecDef.glint, 0.85);
+  }
+  if (isJiou) {
+    glow(F, 26.5, 31, 3.0, '#6ef8ec', 0.24);
+    glow(F, 36.5, 31, 3.0, '#6ef8ec', 0.24);
+  }
+  if (lin === 'fox_yaoxiu') {
+    L.s(22, 29, '#c83448', 0.85, T_ACC);
+    L.s(23, 30, '#e04a5a', 0.55, T_ACC);
+  }
+  if ((app.accessory === 'blush' || isFem) && !isXuanjia) {
+    blush(L, faceSk, 29, app.accessory === 'blush' ? 0.56 : (isJiou ? 0.22 : 0.26));
+  }
+  nose(L, faceSk, isFem ? 'f' : 'm');
+  if (!isXuanjia) {
+    const mouthType = app.eyeStyle === 'smile' ? 'smile'
+      : ((app.eyeStyle === 'sharp' || isKunlun) ? (isFem ? 'smirk' : 'stern')
+        : (isFem ? 'soft' : 'smirk'));
+    mouth(L, mouthType, faceSk);
+  }
+
+  if (app.accessory === 'scar') {
+    const scCol = mix(faceSk.dk, '#9c262a', 0.62);
+    L.line(23, 24, 25, 27, scCol, 0.95, T_ACC);
+    if (!isXuanjia) { L.line(22, 33, 27, 38, scCol, 0.95, T_ACC); L.p(23, 33, faceSk.hi, 0.75, T_ACC); }
+  }
+  if (app.accessory === 'lotus') {
+    const ly = (lin === 'tiger_yaoxiu' || isKunlun || isLingyu || isJiou) ? 25 : 21;
+    for (const [x, y, c] of [[31, ly, '#ff7a80'], [32, ly, '#ff5a66'], [31, ly + 1, '#e01e3c'], [32, ly + 1, '#c8142e'], [30, ly + 2, '#e01e3c'], [33, ly + 2, '#c8142e'], [31, ly + 2, '#b01030'], [32, ly + 2, '#b01030']]) {
+      L.p(x, y, c, 1, T_ACC);
+    }
+    glow(F, 31.5, ly + 1, 2.4, '#ff4a6a', 0.32);
+  }
+  if (app.accessory === 'beard' && !isXuanjia) {
+    for (let y = 39; y < 56; y++) {
+      const hw = Math.max(1.5, 6.2 - (y - 39) * 0.24);
+      for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
+        let c = hair.b;
+        if ((x * 3 + (y >> 1)) % 4 === 0) c = hair.md;
+        if (x > AX + hw - 1.5) c = hair.dk;
+        if (x < AX - hw + 1.5) c = hair.lt;
+        L.p(x, y, c, 1, T_HAIRF);
+      }
+    }
+    for (const [yy, a, b] of [[37, 28, 35], [38, 26, 37]]) {
+      for (let x = a; x <= b; x++) L.p(x, yy, x > AX + 2 ? hair.md : hair.b, 1, T_HAIRF);
+    }
+  }
+
+  // 玄面游侠暗金玄铁半面甲
+  if (isXuanjia) drawCustomXuanjiaHalfMask(L, P, 'south', f);
+
+  // 5) 前发刘海与垂鬓
+  if (hasOrganicHair) {
+    const locks = isFem
+      ? [[21, 34, 1.2], [23.5, 30, 1.5], [26.5, 27, 1.7], [29.5, 24.5, 1.9], [32.8, 26, 1.8], [35.8, 25, 1.8], [38.8, 29, 1.6], [41.8, 33, 1.3]]
+      : [[21, 34, 1.1], [24, 29, 1.5], [27, 25, 1.8], [30, 22.5, 2.1], [34, 23, 2.1], [37, 26, 1.8], [40, 30, 1.5], [42.5, 34, 1.1]];
+    const sideLen = app.hairStyle === 'long_loose' ? 42
+      : (app.hairStyle === 'ponytail' ? 39
+        : (app.hairStyle === 'goggles' ? 37 : (isFem ? 36 : 29)));
+    const keepForeheadClear = lin === 'tiger_yaoxiu' || isKunlun || isLingyu || isJiou;
+    const frontLocks = keepForeheadClear ? locks.filter(([lx]) => lx < 27.5 || lx > 35.5) : locks;
+    hairFront(L, { pal: hair, locks: frontLocks, base: 18, sideLen });
+    castShadow(L, faceSk, hair);
+    if (app.hairStyle === 'braid_band') {
+      drawBraidSegment(L, hair, 19.5, 22, 28, 3);
+      drawBraidSegment(L, hair, 43.5, 22, 28, 3);
+    } else if (app.hairStyle === 'long_loose' || app.hairStyle === 'ponytail' || app.hairStyle === 'twin_buns' || isFem) {
+      const sLen = app.hairStyle === 'long_loose' ? 34 : 26;
+      strand(L, hair, 20, 23, sLen, -1, 2.5, 1.5);
+      strand(L, hair, 43, 23, sLen - 2, 1, 2.5, 1.4);
+    } else if (app.hairStyle === 'crown' || app.hairStyle === 'bun' || app.hairStyle === 'feather_crest') {
+      strand(L, hair, 21, 22, 20, -1, 2, 1.0);
+      strand(L, hair, 42, 22, 20, 1, 2, 1.0);
+    }
+  }
+
+  // 墨家铜镜盖在鬓发之上
+  if (app.accessory === 'monocle') {
+    drawMohistMonocleSouth(L, F, P);
+  }
+
+  // 6) 灵裔耳羽 / 墨家青铜齿轮饰 / 兽耳龙角
+  if (isLingyu && app.hairStyle !== 'hood_cowl') {
+    drawCustomLingyuPlumes(L, F, P, 'south');
+  } else if (isJiou && app.hairStyle !== 'hood_cowl' && app.hairStyle !== 'bamboo_hat') {
+    gear(L, 43, 19.5, 2.8, bronze, 8, 1, T_ACC, 0.25);
+    L.p(43, 19.5, '#7ff8ee', 1, T_ACC);
+    sparkle(F, 45, 17, '#c8fcff');
+  } else if (lin === 'fox_yaoxiu' && app.hairStyle !== 'bamboo_hat') {
+    const innerEar = mix(sk.hi, '#ffd4d0', 0.55);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i <= 11; i++) {
+        const y = 17 - i, cx = AX + side * (8.5 + i * 0.45), w = Math.max(0.6, (1 - i / 12.2) * 3.8);
+        for (let dx = -w; dx <= w; dx++) {
+          const isInner = i > 1 && i < 8 && Math.abs(dx) < w * 0.52;
+          L.p(Math.round(cx + dx), y, isInner ? innerEar : (i >= 9 ? hair.dk : (dx * side < 0 ? hair.lt : hair.b)), 1, T_ACC);
+        }
+      }
+      L.p(AX + side * 9, 15, '#fff8f0', 0.9, T_ACC);
+    }
+  } else if (lin === 'tiger_yaoxiu' && app.hairStyle !== 'bamboo_hat') {
+    const innerEar = mix(sk.hi, '#ffd8c4', 0.5);
+    const st = darken(tigerFur.xd, 0.45);
+    for (const side of [-1, 1]) {
+      const cx = AX + side * 10.5;
+      L.ell(cx, 13, 3.8, 3.6, (x, y, u, v) => (v < -0.35 && Math.abs(u) < 0.35 ? st : (u + v < -0.3 ? tigerFur.lt : (u > 0.35 ? tigerFur.dk : tigerFur.b))), 1, T_ACC);
+      L.ell(cx - side * 0.4, 13.8, 1.9, 1.9, innerEar, 1, T_ACC);
+    }
+  } else if (lin === 'dragon_born' && app.hairStyle !== 'bamboo_hat') {
+    for (const side of [-1, 1]) {
+      const bx = AX + side * 7.8;
+      L.ell(bx, 15.5, 2.2, 1.4, GOLD.b, 1, T_ACC); L.p(bx - side, 15, GOLD.hi, 1, T_ACC);
+      for (let i = 0; i <= 12; i++) {
+        const t = i / 12, x = bx + side * (t * 8.5 + Math.sin(t * Math.PI) * 2.2), y = 14.5 - i * 0.95;
+        const w = Math.max(0.6, (1 - t * 0.72) * 1.9);
+        for (let d = -w; d <= w; d++) L.p(x + d, y, d < 0 ? horn.hi : (t > 0.7 ? horn.lt : horn.b), 1, T_ACC);
+      }
+      for (let j = 0; j < 5; j++) L.p(bx + side * (5 + j * 0.25), 9 - j, j > 2 ? horn.hi : horn.lt, 1, T_ACC);
+    }
+    sparkle(F, 15, 4, horn.hi); sparkle(F, 48, 4, horn.hi);
+  }
+
+  // 7) 12种发冠与头饰
+  if (app.hairStyle === 'bamboo_hat') {
+    drawBambooHatCone(L, P, 'south');
+  } else if (app.hairStyle === 'hood_cowl') {
+    L.fill((x, y) => {
+      if (y < 8 || y > 48) return null;
+      const ex = x - AX;
+      const o = (ex / 17.6) ** 2 + ((y - 25.2) / 16.6) ** 2;
+      const i = (ex / 13.4) ** 2 + ((y - 27.6) / 14.8) ** 2;
+      if (o > 1 || i <= 1) return null;
+      if (i <= 1.15) return y < 22 ? GOLD.hi : GOLD.b;
+      return y < 14 ? robe.lt : (ex > 9 ? robe.dk : (ex < -9 ? robe.b : robe.md));
+    }, T_CLOTH);
+  } else if (app.hairStyle === 'feather_crest') {
+    drawFeatherCrest(L, F, P, 'south');
+  } else if (app.hairStyle === 'goggles') {
+    for (let x = 17; x <= 46; x++) {
+      const y = Math.round(16 + ((x - AX) / 14) ** 2 * 3);
+      L.p(x, y, '#6a4a30', 1, T_ACC); L.p(x, y + 1, '#3e2818', 1, T_ACC);
+    }
+    const GL = ramp('#2fc4dc', '#06283a', '#e8ffff');
+    for (const cx of [25.5, 37.5]) {
+      L.ell(cx, 15, 4.2, 3.6, (x, y, u, v) => (u + v < -0.5 ? bronze.hi : u + v > 0.6 ? bronze.md : bronze.b), 1, T_ACC);
+      L.ell(cx, 15, 2.7, 2.3, (x, y, u, v) => (u + v < -0.6 ? GL.hi : u + v > 0.5 ? GL.dk : GL.b), 1, T_ACC);
+      L.p(cx - 1.3, 14, '#ffffff', 1, T_ACC);
+    }
+    L.rect(30, 14, 4, 2, bronze.md, 1, T_ACC);
+    sparkle(F, 22, 13, '#ffffff');
+  } else if (app.hairStyle === 'crown') {
+    L.ell(AX, 10, 5, 3.6, (x, y, u, v) => (v < -0.4 && u < 0.3 ? hair.lt : u > 0.4 ? hair.md : hair.b), 1, T_HAIRF);
+    const rows = { 4: [30, 33], 5: [29, 34], 6: [28, 35], 7: [28, 35], 8: [28, 35], 9: [28, 35] };
+    for (const [yy, [a, b]] of Object.entries(rows)) for (let x = a; x <= b; x++) {
+      const y = +yy;
+      L.p(x, y, y === 4 ? JADE.hi : x <= 29 ? JADE.lt : x >= 34 ? JADE.md : JADE.b, 1, T_ACC);
+    }
+    L.p(31, 6, GOLD.hi, 1, T_ACC); L.p(32, 6, GOLD.b, 1, T_ACC);
+    for (let x = 27; x <= 36; x++) { L.p(x, 10, x < 31 ? GOLD.hi : GOLD.b, 1, T_ACC); L.p(x, 11, GOLD.md, 1, T_ACC); }
+    L.line(21, 8, 42, 8, GOLD.b, 1, T_ACC); L.line(22, 9, 41, 9, GOLD.dk, 1, T_ACC);
+    sparkle(F, 45, 9, '#ffe9a0');
+  } else if (app.hairStyle === 'helm') {
+    const RED = ramp('#b0242c', '#2a0408', '#ffa080');
+    L.ell(AX, 9, 4.4, 3.3, (x, y, u, v) => (v < -0.3 && u < 0.2 ? hair.lt : u > 0.4 ? hair.md : hair.b), 1, T_HAIRF);
+    for (let x = 27; x <= 36; x++) { L.p(x, 10, x < 31 ? iron.hi : iron.b, 1, T_ACC); L.p(x, 11, iron.md, 1, T_ACC); }
+    L.p(31, 5, RED.hi, 1, T_ACC); L.p(32, 5, RED.lt, 1, T_ACC);
+    L.p(31, 6, RED.lt, 1, T_ACC); L.p(32, 6, RED.b, 1, T_ACC); L.p(31, 7, RED.b, 1, T_ACC); L.p(32, 7, RED.dk, 1, T_ACC);
+    for (let x = 19; x <= 44; x++) {
+      const y = Math.round(19 + ((x - AX) / 14) ** 2 * 2);
+      L.p(x, y, x < 30 ? RED.lt : RED.b, 1, T_ACC); L.p(x, y + 1, RED.b, 1, T_ACC); L.p(x, y + 2, RED.dk, 1, T_ACC);
+    }
+    L.rect(30, 19, 4, 3, iron.b, 1, T_ACC); L.p(31, 20, GOLD.hi, 1, T_ACC); L.p(32, 20, GOLD.b, 1, T_ACC);
+  } else if (app.hairStyle === 'twin_buns') {
+    for (const side of [-1, 1]) {
+      const cx = AX + side * 14;
+      L.ell(cx, 13.5, 4.4, 4.6, (x, y, u, v) => (u * u + v * v < 0.22 ? hair.xd : (u + v < -0.35 ? hair.hi : (u > 0.35 ? hair.dk : hair.b))), 1, T_HAIRF);
+      const rx = Math.round(cx - side * 3);
+      L.rect(rx - 1, 16, 3, 2, trim.hi, 1, T_ACC);
+      for (let i = 0; i < 8; i++) L.p(rx + side * (i * 0.25), 18 + i, i % 2 ? trim.b : trim.md, 1, T_ACC);
+      L.p(rx + side * 2, 26, GOLD.hi, 1, T_ACC);
+    }
+  } else if (app.hairStyle === 'braid_band') {
+    for (let x = 19; x <= 44; x++) {
+      const y = Math.round(17 + ((x - AX) / 14) ** 2 * 2.2);
+      L.p(x, y, x < AX ? trim.hi : trim.b, 1, T_ACC);
+      L.p(x, y + 1, trim.md, 1, T_ACC);
+    }
+    L.p(31, 17, GOLD.hi, 1, T_ACC); L.p(32, 17, GOLD.b, 1, T_ACC);
+  } else if (app.hairStyle === 'bun') {
+    L.ell(AX, 10, 4.4, 3.2, (x, y, u, v) => (v < -0.35 && u < 0.25 ? hair.lt : u > 0.4 ? hair.md : hair.b), 1, T_HAIRF);
+    L.line(23, 11, 40, 8, '#a8743a', 1, T_ACC);
+    L.p(22, 11, '#f4e4bc', 1, T_ACC);
+    L.p(41, 8, JADE.lt, 1, T_ACC);
+  } else if (app.hairStyle === 'ponytail') {
+    L.rect(41, 8, 4, 3, '#3fae86', 1, T_ACC);
+    L.p(41, 8, '#9ff0cc', 1, T_ACC);
+    L.p(44, 10, '#1f6a56', 1, T_ACC);
+    L.line(34, 14, 47, 6, JADE.b, 1, T_ACC);
+    L.line(35, 15, 47, 7, JADE.dk, 1, T_ACC);
+    L.ell(48, 5, 1.4, 1.4, '#f6fbff', 1, T_ACC);
+    L.line(48, 7, 48, 10, GOLD.b, 1, T_ACC);
+    L.p(48, 11, JADE.lt, 1, T_ACC);
+    sparkle(F, 50, 4, '#c8ffe8');
+  } else if (app.hairStyle === 'long_loose') {
+    for (let x = 19; x <= 44; x++) {
+      const y = Math.round(14 + ((x - AX) / 14) ** 2 * 4);
+      if (L.T(x, y) !== T_HAIRF && L.T(x, y + 1) !== T_HAIRF) continue;
+      L.p(x, y, x < 32 ? trim.hi : trim.b, 1, T_ACC);
+      L.p(x, y + 1, trim.md, 1, T_ACC);
+    }
+    L.p(31, 14, GOLD.hi, 1, T_ACC); L.p(32, 14, GOLD.b, 1, T_ACC);
+    sparkle(F, 15, 16, rcDef.rim);
+  }
+}
+
+// ── 侧面（east：朝右；west 通过对 east 水平翻转生成）绘制 ──
+function drawBodyEast(L, P, extra = 0) {
+  const { robe, trim, inner, app } = P;
+  const top = 46;
+  const mandarin = app.hairStyle === 'goggles' || app.lineage === 'jiou';
+  for (let y = top; y < S; y++) {
+    const t = y - top;
+    const xL = Math.max(8, Math.round(23 - Math.min(11, t * 0.72) - extra));
+    const xR = Math.min(54, Math.round(36 + Math.min(11, t * 0.68) + extra));
+    for (let x = xL; x <= xR; x++) {
+      let c = robe.b;
+      if (t <= 1) c = robe.hi;
+      else if (x < xL + 2) c = robe.dk;
+      else if (x < xL + 4) c = robe.md;
+      else if (x > xR - 2) c = robe.lt;
+      // 侧身袖褶弧线
+      const sleeveC = 28 - t * 0.12;
+      if (t > 4 && Math.abs(x - sleeveC) < 1.0) c = robe.md;
+      if (t > 4 && Math.abs(x - (sleeveC - 4.5)) < 0.8) c = robe.dk;
+      // 前襟交领斜边（位于右侧胸口）
+      if (!mandarin) {
+        const collarX = xR - 3.5 - t * 0.25;
+        if (x >= collarX - 1 && x <= collarX + 1.4) {
+          c = x < collarX ? trim.hi : (x < collarX + 0.7 ? trim.b : trim.md);
+        } else if (x > collarX + 1.4 && t < 8) {
+          c = inner.b;
+        }
+      }
+      L.p(x, y, c, 1, T_CLOTH);
+    }
+  }
+  if (mandarin) {
+    for (let y = top - 2; y <= top + 1; y++) for (let x = 26; x <= 37; x++) {
+      L.p(x, y, y === top - 2 ? trim.hi : (x < 29 ? trim.md : trim.b), 1, T_CLOTH);
+    }
+  }
+}
+
+function drawFaceEast(L, sk, isFem, isBear, bearMuz) {
+  // 侧面头部轮廓（朝右 x+）
+  for (let y = 13; y <= 42; y++) {
+    let xL, xR;
+    if (y < 18) {
+      const k = (18 - y) / 5.5;
+      xL = Math.round(20 + k * k * 5.5);
+      xR = Math.round(40 - k * k * 4.5);
+    } else if (y <= 25) {
+      xL = 19;
+      xR = 40 + (y >= 24 ? 1 : 0);
+    } else if (y <= 27) {
+      // 眉骨微凸
+      xL = 19;
+      xR = 41 + (isBear ? 1 : 0);
+    } else if (y <= 30) {
+      // 眼窝微收
+      xL = 20;
+      xR = 40 + (isBear ? 1 : 0);
+    } else if (y <= 35) {
+      // 鼻梁与鼻尖
+      xL = 21 + Math.floor((y - 30) * 0.45);
+      if (isBear) {
+        xR = y <= 32 ? 44 : 47;
+      } else {
+        xR = y === 31 ? 41 : (y === 32 ? 42 : (y === 33 ? 43 : (y === 34 ? (isFem ? 43 : 44) : 42)));
+      }
+    } else if (y <= 39) {
+      // 人中与唇线
+      xL = 23 + Math.floor((y - 35) * 0.85);
+      xR = isBear ? (y <= 38 ? 46 : 44) : (y === 37 ? 42 : 41);
+    } else {
+      // 下颌与下巴
+      const k = y - 39;
+      xL = 26 + k * 2;
+      xR = (isBear ? 43 : 41) - Math.floor(k * 0.8);
+    }
+    for (let x = xL; x <= xR; x++) {
+      let c = sk.b;
+      if (x >= xR - 1 && y >= 19 && y <= 40) c = sk.hi;
+      else if (x <= xL + 2 || y >= 41) c = sk.md;
+      else if (y >= 39 && x < xR - 3) c = sk.md;
+      if (isBear && x >= 39 && y >= 31 && y <= 39) {
+        c = (y <= 32 || x >= xR - 1) ? bearMuz.hi : (y >= 38 ? bearMuz.md : bearMuz.b);
+      }
+      L.p(x, y, c, 1, T_SKIN);
+    }
+  }
+}
+
+function drawEyeEast(L, eyeStyle, ecDef, lash, sk, E = 29) {
+  const pal = eyePal(ecDef.hex, lash, sk.b);
+  if (eyeStyle === 'smile') {
+    L.p(35, E + 2, lash, 1, T_EYE); L.p(36, E + 1, lash, 1, T_EYE); L.p(37, E + 1, lash, 1, T_EYE); L.p(38, E + 1, lash, 1, T_EYE); L.p(39, E + 2, lash, 1, T_EYE);
+    return;
+  }
+  if (eyeStyle === 'kind') {
+    for (let x = 35; x <= 39; x++) L.p(x, E + 1, lash, 1, T_EYE);
+    L.p(37, E + 2, pal.D, 1, T_EYE); L.p(38, E + 2, pal.P, 1, T_EYE);
+    return;
+  }
+  // 侧面星眸（宽 4px 高 4px，睫毛向右延伸）
+  for (let x = 35; x <= 40; x++) L.p(x, E, lash, 1, T_EYE);
+  L.p(35, E + 1, pal.w, 1, T_EYE); L.p(36, E + 1, pal.w, 1, T_EYE); L.p(37, E + 1, pal.D, 1, T_EYE); L.p(38, E + 1, pal.H, 1, T_EYE); L.p(39, E + 1, pal.D, 1, T_EYE);
+  L.p(35, E + 2, pal.s, 1, T_EYE); L.p(36, E + 2, pal.I, 1, T_EYE); L.p(37, E + 2, pal.P, 1, T_EYE); L.p(38, E + 2, pal.I, 1, T_EYE); L.p(39, E + 2, pal.i, 1, T_EYE);
+  L.p(36, E + 3, pal.l, 1, T_EYE); L.p(37, E + 3, pal.g, 1, T_EYE); L.p(38, E + 3, pal.g, 1, T_EYE);
+}
+
+function drawCustomPortraitEast(L, F, P) {
+  const { app, isFem, ecDef, rcDef, hair, sk, robe, trim, iron, cape, bronze, tigerFur, horn, porcelain, jiouIris } = P;
+  const lin = app.lineage;
+  const isXuanjia = lin === 'xuanjia';
+  const isKunlun = lin === 'juxiong';
+  const isJiou = lin === 'jiou';
+  const isLingyu = lin === 'lingyu';
+  const faceSk = isJiou ? porcelain : sk;
+  const hasOrganicHair = app.hairStyle !== 'shaved';
+
+  // 1) 背后远侧尾/披帛/披风
+  if (app.accessory === 'ribbon' || isLingyu) {
+    const rHi = isLingyu ? '#e8fffb' : mix(rcDef.trim, '#ffffff', 0.45);
+    const rMd = isLingyu ? '#7ef2e2' : mix(rcDef.trim, '#d8d0ff', 0.25);
+    for (let i = 0; i <= 26; i++) {
+      const x = 4 + i * 1.0;
+      const y = 46 - Math.sin((i / 26) * Math.PI) * 10 + Math.cos(i * 0.35) * 1.2;
+      L.p(x, y, rHi, 0.92, T_ACC); L.p(x, y + 1, rMd, 0.88, T_ACC);
+    }
+  }
+  if (isXuanjia) {
+    for (let y = 44; y < S; y++) {
+      const t = y - 44, xL = Math.max(5, Math.round(18 - t * 0.65)), xR = Math.round(27 - t * 0.12);
+      for (let x = xL; x <= xR; x++) L.p(x, y, x === xL ? GOLD.md : ((x * 4 + (y >> 2)) % 6 === 0 ? cape.dk : cape.b), 1, T_CLOTH);
+    }
+  }
+  if (lin === 'fox_yaoxiu') {
+    drawFoxTail(L, P, [[20, 61], [15, 57], [11, 51], [8, 44], [7, 37], [9, 31], [13, 28]], 6.2, 3.8);
+  } else if (lin === 'tiger_yaoxiu') {
+    drawTigerTail(L, P, [[20, 61], [15, 57], [11, 51], [8, 45], [8, 39], [11, 34]], 3.4, 2.3);
+  } else if (lin === 'dragon_born') {
+    drawDragonTail(L, P, [[20, 61], [14, 56], [10, 50], [8, 43], [10, 37], [13, 34]], 3.5, 2.1);
+  }
+
+  if (app.hairStyle === 'twin_buns') L.ell(35, 11, 3.5, 3.5, (x, y, u, v) => (u + v < 0 ? hair.md : hair.dk), 1, T_HAIRB);
+  if (lin === 'fox_yaoxiu' && app.hairStyle !== 'bamboo_hat') {
+    for (let i = 0; i <= 8; i++) L.p(33 + i * 0.45, 15 - i, hair.dk, 1, T_ACC);
+    for (let i = 0; i <= 7; i++) L.p(34 + i * 0.45, 15 - i, hair.md, 1, T_ACC);
+  } else if (lin === 'dragon_born' && app.hairStyle !== 'bamboo_hat') {
+    for (let i = 0; i <= 10; i++) L.p(36 - i * 1.1, 14 - i * 0.8, horn.dk, 1, T_ACC);
+  }
+
+  // 2) 后发层
+  if (app.hairStyle === 'hood_cowl') {
+    L.fill((x, y) => {
+      if (y < 10 || y > 51) return null;
+      const inDome = ((x - 28.2) / 16.0) ** 2 + ((y - 25.0) / 15.2) ** 2 <= 1;
+      const inTail = y >= 22 && y <= 50 && x >= Math.round(13 + Math.max(0, y - 34) * 0.2) && x <= 32;
+      return (inDome || inTail) ? (x < 18 ? robe.dk : (x < 24 ? robe.md : robe.xd)) : null;
+    }, T_CLOTH);
+  } else if (hasOrganicHair) {
+    if (app.hairStyle === 'ponytail') {
+      for (let i = 0; i <= 44; i++) {
+        const k = i / 44, y = 12 + i, xc = 20 - Math.sin(k * 2.4) * 8 - k * 5, w = 7.8 * (1 - k * 0.72) + 1.4;
+        for (let x = Math.round(xc - w / 2); x <= Math.round(xc + w / 2); x++) L.p(x, y, x < xc - w * 0.25 ? hair.dk : (x > xc + w * 0.2 ? hair.lt : hair.b), 1, T_HAIRB);
+      }
+    } else if (app.hairStyle === 'long_loose' || app.hairStyle === 'crown' || app.hairStyle === 'feather_crest') {
+      const endY = app.hairStyle === 'long_loose' ? 63 : 56;
+      for (let y = 12; y <= endY; y++) {
+        const topRound = y < 22 ? Math.round(((22 - y) / 10) ** 2 * 6) : 0;
+        const flare = Math.max(0, (y - 24) * 0.14);
+        const xL = Math.round(15 + topRound - flare + Math.sin(y * 0.28) * 1.1);
+        const xR = Math.round(29 - (y < 16 ? (16 - y) : 0));
+        for (let x = xL; x <= xR; x++) L.p(x, y, x < xL + 2 ? hair.dk : ((x + (y >> 2)) % 5 === 0 ? hair.md : hair.b), 1, T_HAIRB);
+      }
+    } else if (app.hairStyle === 'helm') {
+      const RED = ramp('#b0242c', '#2a0408', '#ffa080');
+      for (let i = 0; i < 15; i++) {
+        L.p(19 - i, 19 + i * 0.45 + Math.sin(i * 0.65) * 1.3, i % 3 ? RED.lt : RED.b, 1, T_ACC);
+        L.p(19 - i * 0.85, 21 + i * 0.75 + Math.sin(i * 0.6) * 1.1, RED.md, 1, T_ACC);
+      }
+    }
+  }
+
+  // 3) 侧身颈部与衣袍
+  for (let y = 38; y <= 50; y++) for (let x = isKunlun ? 24 : 25; x <= (isKunlun ? 35 : 34); x++) L.p(x, y, x <= 27 ? faceSk.md : faceSk.b, 1, T_NECK);
+  drawBodyEast(L, P, isKunlun ? 2 : 0);
+
+  if (app.hairStyle === 'helm' && !isKunlun) L.ell(28, 52, 7.6, 4.8, (x, y, u, v) => (v < -0.45 ? iron.hi : v > 0.5 ? iron.dk : iron.b), 1, T_CLOTH);
+  if (isXuanjia) {
+    for (let y = 44; y <= 49; y++) for (let x = 21 - Math.floor((y - 44) * 0.6); x <= 38 + Math.floor((y - 44) * 0.3); x++) L.p(x, y, y === 44 ? cape.lt : cape.b, 1, T_CLOTH);
+    L.ell(37, 50, 2.3, 2.3, (x, y, u, v) => (u + v < -0.3 ? GOLD.hi : u > 0.35 ? bronze.dk : bronze.b), 1, T_ACC);
+  }
+  if (isKunlun) drawCustomKunlunMantle(L, P, 'east');
+  if (isJiou) {
+    L.ell(41, 56, 3.0, 3.8, (x, y, u, v) => (u + v < -0.3 ? bronze.hi : u > 0.35 ? bronze.dk : bronze.b), 1, T_ACC);
+    L.ell(42, 56, 1.7, 2.3, jiouIris, 1, T_ACC); L.p(43, 55, '#ffffff', 1, T_ACC);
+    glow(F, 42, 56, 4.0, ecDef.glint, 0.34);
+  }
+  if (app.accessory === 'scarf') {
+    const SC = ramp('#282e3b', '#080a10', '#8c99b0');
+    for (let y = 43; y <= 49; y++) for (let x = 22; x <= 37; x++) L.p(x, y, y === 46 ? mix(SC.b, rcDef.trim, 0.45) : (y === 43 ? SC.lt : SC.b), 1, T_ACC);
+    for (let i = 0; i < 12; i++) L.rect(21 - i, 47 + Math.round(i * 0.65), 3, 2, i % 3 ? SC.b : SC.dk, 1, T_ACC);
+  }
+
+  // 4) 侧面头颅与面容（全八大灵裔统一为宋韵精绘侧颜）
+  drawFaceEast(L, faceSk, isFem && !isKunlun, false, null);
+  for (let x = 25; x <= 34; x++) { L.p(x, 42, faceSk.dk, 1, T_NECK); L.p(x, 43, faceSk.md, 1, T_NECK); }
+  if (lin !== 'fox_yaoxiu' && lin !== 'tiger_yaoxiu') {
+    L.ell(27.5, 31.5, 2.1, 3.0, (x, y, u) => (u < -0.2 ? faceSk.md : faceSk.b), 1, T_SKIN);
+    L.p(27, 31, faceSk.dk, 0.8, T_SKIN);
+  }
+  const browCol = isFem ? mix(hair.dk, faceSk.md, 0.25) : hair.xd;
+  L.line(34, 26, 40, (app.eyeStyle === 'sharp' || isXuanjia) ? 27 : 26, browCol, 1, T_EYE);
+  if (!isFem || isKunlun) L.line(35, 25, 39, 25, browCol, 0.85, T_EYE);
+  drawEyeEast(L, isXuanjia ? 'sharp' : app.eyeStyle, isJiou ? { hex: jiouIris, glint: ecDef.glint } : ecDef, isFem ? '#1a1222' : '#100c1c', faceSk, 29);
+  if (isJiou) glow(F, 38, 30, 3.0, '#6ef8ec', 0.24);
+  if (!isXuanjia) {
+    const lipDk = mix(faceSk.dk, '#481020', 0.45);
+    L.line(38, 38, 41, app.eyeStyle === 'smile' ? 37 : 38, lipDk, 1, T_SKIN);
+  }
+  if ((app.accessory === 'blush' || isFem) && !isXuanjia) {
+    for (const [x, y, a] of [[34, 34, 0.45], [35, 34, 0.55], [36, 34, 0.4], [35, 35, 0.35]]) L.p(x, y, faceSk.blush, a * (app.accessory === 'blush' ? 1.2 : 0.6));
+  }
+  if (lin === 'tiger_yaoxiu') {
+    const st = darken(tigerFur.xd, 0.4);
+    L.line(38, 20, 40, 20, st, 0.9, T_ACC); L.line(38, 22, 40, 22, st, 0.9, T_ACC);
+    L.line(32, 34, 35, 34, st, 0.72, T_ACC); L.line(32, 36, 34, 36, st, 0.65, T_ACC);
+  } else if (lin === 'dragon_born') {
+    L.p(32, 34, horn.hi, 0.85, T_ACC); L.p(33, 35, horn.b, 0.75, T_ACC); L.p(32, 36, horn.lt, 0.7, T_ACC);
+  } else if (lin === 'fox_yaoxiu') {
+    L.p(34, 29, '#c83448', 0.85, T_ACC);
+  } else if (isLingyu) {
+    L.p(40, 21, '#ffffff', 1, T_ACC); L.p(39, 21, '#6ef8ea', 0.95, T_ACC); L.p(40, 22, '#28c8bc', 0.95, T_ACC);
+    glow(F, 40, 21.5, 2.4, '#6ef8ea', 0.34);
+  } else if (isKunlun) {
+    L.p(39, 20, GOLD.hi, 0.95, T_ACC); L.p(40, 21, '#fff0a4', 0.95, T_ACC); L.p(39, 22, GOLD.b, 0.9, T_ACC);
+    L.line(32, 34, 36, 35, GOLD.hi, 0.9, T_ACC); L.line(33, 36, 36, 36, GOLD.b, 0.8, T_ACC);
+    L.line(29, 43, 30, 46, GOLD.b, 0.85, T_ACC);
+  } else if (isJiou) {
+    for (const [x, y] of [[29, 32], [30, 34], [31, 36], [33, 38], [35, 39]]) L.p(x, y, GOLD.b, 0.78, T_ACC);
+    L.p(40, 21, '#ffffff', 1, T_ACC); L.p(39, 21, '#38e8d8', 1, T_ACC); L.p(40, 20, GOLD.hi, 0.9, T_ACC);
+  }
+  if (app.accessory === 'scar' && !isXuanjia) {
+    const scCol = mix(faceSk.dk, '#9c262a', 0.62);
+    L.line(33, 32, 38, 37, scCol, 0.95, T_ACC); L.p(34, 32, faceSk.hi, 0.75, T_ACC);
+  }
+  if (app.accessory === 'lotus') {
+    L.p(40, 21, '#ff6a76', 1, T_ACC); L.p(41, 22, '#d81a34', 1, T_ACC); L.p(40, 22, '#e0243e', 1, T_ACC);
+    glow(F, 40.5, 22, 2.2, '#ff4a6a', 0.32);
+  }
+  if (app.accessory === 'beard' && !isXuanjia) {
+    for (let y = 37; y <= 53; y++) {
+      const k = (y - 37) / 16, x0 = Math.round(35 + k * 2), x1 = Math.round(43 - k * 3.5);
+      for (let x = x0; x <= x1; x++) L.p(x, y, x === x1 ? hair.lt : (x === x0 ? hair.dk : hair.b), 1, T_HAIRF);
+    }
+  }
+  if (isXuanjia) drawCustomXuanjiaHalfMask(L, P, 'east');
+
+  // 5) 侧面头发
+  if (hasOrganicHair) {
+    for (let y = 11; y <= 39; y++) {
+      for (let x = 16; x <= 42; x++) {
+        const nx = (x - 29.0) / 13.0, ny = (y - 23.5) / 12.8;
+        if (nx * nx + ny * ny > 1) continue;
+        if ((x > 29 && y > 22) || (x > 24 && y > 32) || (x > 36 && y > 20)) continue;
+        let c = hair.b;
+        const ringY = 16.5 + (nx * nx) * 2.5;
+        if (Math.abs(y - ringY) < 0.85 && x > 21 && x < 37 && x % 4 !== 0) c = hair.hi;
+        else if (x < 20) c = hair.dk;
+        else if (y < 18 && x < 36) c = hair.lt;
+        L.p(x, y, c, 1, T_HAIRF);
+      }
+    }
+    for (const [bx, by, len] of [[35, 16, 8], [38, 17, 7], [40, 18, 6]]) {
+      for (let i = 0; i < len; i++) L.p(bx + i * 0.45, by + i, i < 2 ? hair.lt : (i === len - 1 ? hair.md : hair.b), 1, T_HAIRF);
+    }
+    if (app.hairStyle === 'braid_band') drawBraidSegment(L, hair, 22, 22, 31, 3.5);
+    else strand(L, hair, 29, 21, (app.hairStyle === 'long_loose' || app.hairStyle === 'ponytail') ? 24 : 16, -1, 2.8, 1.0);
+  }
+
+  if (app.accessory === 'monocle') drawMohistMonocleEast(L, F, P);
+
+  // 6) 灵裔耳羽 / 青铜齿轮饰 / 兽耳龙角
+  if (isLingyu && app.hairStyle !== 'hood_cowl') {
+    drawCustomLingyuPlumes(L, F, P, 'east');
+  } else if (isJiou && app.hairStyle !== 'hood_cowl' && app.hairStyle !== 'bamboo_hat') {
+    gear(L, 26.5, 22, 3.0, bronze, 8, 1, T_ACC, 0.25);
+    L.p(26.5, 22, '#7ff8ee', 1, T_ACC);
+  } else if (lin === 'fox_yaoxiu' && app.hairStyle !== 'bamboo_hat') {
+    const innerEar = mix(sk.hi, '#ffd4d0', 0.55);
+    for (let i = 0; i <= 11; i++) {
+      const y = 17 - i, cx = 29 - i * 0.28, w = Math.max(0.7, (1 - i / 12) * 3.6);
+      for (let dx = -w; dx <= w; dx++) L.p(Math.round(cx + dx), y, (dx > 0 && i > 1 && i < 8) ? innerEar : (dx < -w * 0.3 ? hair.dk : hair.b), 1, T_ACC);
+    }
+  } else if (lin === 'tiger_yaoxiu' && app.hairStyle !== 'bamboo_hat') {
+    const innerEar = mix(sk.hi, '#ffd8c4', 0.5), st = darken(tigerFur.xd, 0.45);
+    L.ell(28, 13.5, 3.8, 3.5, (x, y, u, v) => (v < -0.35 ? st : (u < 0 ? tigerFur.dk : tigerFur.lt)), 1, T_ACC);
+    L.ell(29, 14, 1.8, 1.8, innerEar, 1, T_ACC);
+  } else if (lin === 'dragon_born' && app.hairStyle !== 'bamboo_hat') {
+    L.ell(35, 16, 2.2, 1.5, GOLD.b, 1, T_ACC);
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14, x = 34.5 - t * 17.5, y = 15 - t * 10.5 - Math.sin(t * Math.PI) * 2.2, w = Math.max(0.7, (1 - t * 0.7) * 1.9);
+      for (let d = -w; d <= w; d++) L.p(x, y + d, d < 0 ? horn.hi : horn.b, 1, T_ACC);
+    }
+    for (let j = 0; j < 5; j++) L.p(26 - j * 0.4, 9 - j, horn.hi, 1, T_ACC);
+    sparkle(F, 17, 4, horn.hi);
+  }
+
+  // 7) 侧面 12 种发冠与头饰
+  if (app.hairStyle === 'bamboo_hat') {
+    drawBambooHatCone(L, P, 'east');
+  } else if (app.hairStyle === 'hood_cowl') {
+    L.fill((x, y) => {
+      if (y < 9 || y > 50) return null;
+      const drape = y > 24 ? Math.min(2.6, (y - 24) * 0.12) : 0;
+      const o = ((x - (28.0 - drape * 0.4)) / (16.2 + drape * 0.3)) ** 2 + ((y - 25.0) / 15.2) ** 2;
+      const i = ((x - 35.0) / 10.4) ** 2 + ((y - 29.0) / 11.8) ** 2;
+      if (o > 1 || i <= 1 || (x > 33 && y > 23 && y < 44)) return null;
+      if (i <= 1.22 && x >= 24) return GOLD.hi;
+      return y < 14 ? robe.lt : (x < 20 ? robe.dk : robe.b);
+    }, T_CLOTH);
+    for (let x = 27; x <= 42; x++) {
+      const y = Math.round(13 + ((x - 27) / 15) ** 1.65 * 7);
+      L.p(x, y, GOLD.hi, 1, T_CLOTH); L.p(x, y - 1, robe.lt, 1, T_CLOTH);
+    }
+  } else if (app.hairStyle === 'feather_crest') {
+    drawFeatherCrest(L, F, P, 'east');
+  } else if (app.hairStyle === 'goggles') {
+    for (let x = 17; x <= 39; x++) { const y = Math.round(17 + Math.sin((x - 17) * 0.14) * 1.2); L.p(x, y, '#6a4a30', 1, T_ACC); L.p(x, y + 1, '#3e2818', 1, T_ACC); }
+    L.rect(25, 17, 3, 2, bronze.hi, 1, T_ACC);
+    const GL = ramp('#2fc4dc', '#06283a', '#e8ffff');
+    L.ell(39.5, 16, 3.4, 3.6, (x, y, u, v) => (u + v < -0.4 ? bronze.hi : bronze.b), 1, T_ACC);
+    L.ell(40.2, 16, 2.0, 2.3, (x, y, u) => (u < 0 ? GL.b : GL.hi), 1, T_ACC);
+    L.p(41, 15, '#ffffff', 1, T_ACC);
+  } else if (app.hairStyle === 'crown') {
+    L.ell(27, 10, 4.4, 3.4, (x, y, u, v) => (v < -0.3 ? hair.lt : hair.b), 1, T_HAIRF);
+    for (let y = 5; y <= 10; y++) for (let x = 25; x <= 31; x++) L.p(x, y, y === 5 ? JADE.hi : (x >= 30 ? JADE.lt : JADE.b), 1, T_ACC);
+    L.line(21, 9, 36, 8, GOLD.hi, 1, T_ACC); L.line(21, 10, 36, 9, GOLD.dk, 1, T_ACC);
+    sparkle(F, 35, 7, '#ffe9a0');
+  } else if (app.hairStyle === 'helm') {
+    const RED = ramp('#b0242c', '#2a0408', '#ffa080');
+    L.ell(27, 9.5, 4.2, 3.2, hair.b, 1, T_HAIRF);
+    for (let x = 18; x <= 40; x++) { L.p(x, 19, RED.lt, 1, T_ACC); L.p(x, 20, RED.b, 1, T_ACC); L.p(x, 21, RED.dk, 1, T_ACC); }
+    L.rect(38, 19, 3, 3, iron.hi, 1, T_ACC); L.p(39, 20, GOLD.hi, 1, T_ACC);
+    for (let x = 24; x <= 32; x++) { L.p(x, 10, iron.hi, 1, T_ACC); L.p(x, 11, iron.md, 1, T_ACC); }
+    for (let i = 0; i < 6; i++) L.p(28 - i, 7 - (i < 2 ? 1 : 0) + Math.floor(i / 3), RED.lt, 1, T_ACC);
+  } else if (app.hairStyle === 'twin_buns') {
+    L.ell(23, 13.5, 4.4, 4.6, (x, y, u, v) => (u * u + v * v < 0.22 ? hair.xd : (u + v < -0.35 ? hair.hi : (u < -0.35 ? hair.dk : hair.b))), 1, T_HAIRF);
+    L.rect(22, 17, 3, 2, trim.hi, 1, T_ACC);
+    for (let i = 0; i < 9; i++) L.p(22 - i * 0.2, 19 + i, i % 2 ? trim.b : trim.md, 1, T_ACC);
+  } else if (app.hairStyle === 'braid_band') {
+    for (let x = 18; x <= 40; x++) { L.p(x, 18, trim.hi, 1, T_ACC); L.p(x, 19, trim.md, 1, T_ACC); }
+    for (let i = 0; i < 10; i++) L.p(17 - i, 19 + i * 0.6, i % 2 ? trim.lt : trim.b, 1, T_ACC);
+  } else if (app.hairStyle === 'bun') {
+    L.ell(25.5, 10.5, 4.4, 3.4, (x, y, u, v) => (v < -0.3 ? hair.lt : hair.b), 1, T_HAIRF);
+    L.line(18, 12, 33, 8, '#a8743a', 1, T_ACC); L.p(17, 12, '#f4e4bc', 1, T_ACC); L.p(34, 8, JADE.lt, 1, T_ACC);
+  } else if (app.hairStyle === 'ponytail') {
+    L.rect(19, 11, 4, 3, '#3fae86', 1, T_ACC); L.p(20, 11, '#9ff0cc', 1, T_ACC);
+    L.line(16, 10, 27, 15, JADE.b, 1, T_ACC); L.p(15, 9, '#ffffff', 1, T_ACC);
+  }
+}
+
+// ── 背面（north：完全无五官，展现背影/发冠/披风/尾羽/双垂灵冠）绘制 ──
+function drawBodyNorth(L, P, extra = 0) {
+  const { robe, trim, app } = P;
+  const top = 46;
+  for (let y = top; y < S; y++) {
+    const t = y - top, hw = bodyHW(t, extra);
+    for (let x = 32 - hw; x <= 31 + hw; x++) {
+      const ex = x - AX, ax = Math.abs(ex);
+      let c = robe.b;
+      if (t <= 1 && ax > 5) c = robe.hi;
+      else if (t <= 3 && ax > 6) c = robe.lt;
+      if (ex > hw - 2.5) c = robe.dk;
+      else if (ex > hw - 5) c = robe.md;
+      else if (ex < -hw + 2) c = robe.md;
+      // 背面中脊缝与肩胛衣褶
+      if (x === 31 || x === 32) c = x === 31 ? robe.md : robe.dk;
+      if (t > 5 && Math.abs(ax - (hw - 7)) < 0.6) c = ex > 0 ? robe.dk : robe.md;
+      L.p(x, y, c, 1, T_CLOTH);
+    }
+  }
+  // 后领包边（高领围脖，完全不同于正面交领开襟）
+  for (let y = top - 2; y <= top + 1; y++) {
+    const hw = 7 + (y - (top - 2));
+    for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
+      L.p(x, y, y === top - 2 ? trim.hi : (x > AX + 2 ? trim.md : trim.b), 1, T_CLOTH);
+    }
+  }
+  // 背面肩头云纹暗绣
+  if (app.robeColor === 'inkgold' || app.robeColor === 'star_marshal' || app.hairStyle === 'crown') {
+    for (const [dx, dy] of [[0, 0], [1, -1], [2, -1], [3, 0], [2, 1]]) L.s(22 + dx, 54 + dy, trim.b, 0.78, T_ACC);
+  }
+}
+
+function drawCustomPortraitNorth(L, F, P) {
+  const { app, isFem, ecDef, rcDef, hair, sk, robe, trim, iron, cape, bronze, tigerFur, horn, porcelain, jiouIris } = P;
+  const lin = app.lineage;
+  const isXuanjia = lin === 'xuanjia';
+  const isKunlun = lin === 'juxiong';
+  const isJiou = lin === 'jiou';
+  const isLingyu = lin === 'lingyu';
+  const faceSk = isJiou ? porcelain : sk;
+  const hasOrganicHair = app.hairStyle !== 'shaved';
+
+  // 1) 背后流云披帛
+  if (app.accessory === 'ribbon' || isLingyu) {
+    const rHi = isLingyu ? '#e8fffb' : mix(rcDef.trim, '#ffffff', 0.45);
+    const rMd = isLingyu ? '#7ef2e2' : mix(rcDef.trim, '#d8d0ff', 0.25);
+    for (let x = 2; x < S - 2; x++) {
+      const y = 46 - 9.5 * Math.sin(Math.PI * (x - 2) / 59) + Math.sin(x * 0.28) * 1.2;
+      L.p(x, y, rHi, 0.92, T_ACC); L.p(x, y + 1, rMd, 0.88, T_ACC);
+    }
+  }
+
+  // 2) 后颈与后背身躯
+  for (let y = 37; y <= 48; y++) for (let x = isKunlun ? 26 : 27; x <= (isKunlun ? 37 : 36); x++) L.p(x, y, x >= 34 ? faceSk.dk : faceSk.b, 1, T_NECK);
+  drawBodyNorth(L, P, isKunlun ? 3 : 0);
+
+  if (isXuanjia) {
+    for (let y = 45; y < S; y++) {
+      const t = y - 45, hw = 18 + t * 0.6;
+      for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
+        const ex = x - AX, pleat = Math.sin(ex * (0.48 - t * 0.005));
+        L.p(x, y, Math.abs(ex) > hw - 1.5 ? GOLD.md : (pleat < -0.58 ? cape.dk : (pleat < -0.1 ? cape.md : cape.b)), 1, T_CLOTH);
+      }
+    }
+    for (let y = 43; y <= 47; y++) {
+      const hw = 13 + (y - 43) * 1.4;
+      for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) L.p(x, y, y === 43 ? cape.lt : (x > AX + 4 ? cape.dk : cape.b), 1, T_CLOTH);
+    }
+  } else if (app.hairStyle === 'helm' && !isKunlun) {
+    pauldrons(L, iron, { dx: 19, top: 49, rx: 9.5, ry: 4.8 });
+  }
+  if (isKunlun) drawCustomKunlunMantle(L, P, 'north');
+  if (app.accessory === 'lotus') {
+    L.p(31, 46, '#e01e3c', 1, T_ACC); L.p(32, 46, '#ff6a76', 1, T_ACC);
+    L.p(31, 47, '#b01030', 1, T_ACC); L.p(32, 47, '#e01e3c', 1, T_ACC);
+  }
+  if (app.accessory === 'scarf') {
+    const SC = ramp('#282e3b', '#080a10', '#8c99b0');
+    for (let y = 43; y <= 49; y++) {
+      const hw = 10 + (y - 43) * 0.7;
+      for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) L.p(x, y, y === 46 ? mix(SC.b, rcDef.trim, 0.45) : (x > AX + 3 ? SC.dk : SC.b), 1, T_ACC);
+    }
+    for (let y = 49; y <= 60; y++) {
+      L.rect(27, y, 3, 1, y % 4 === 0 ? SC.md : SC.b, 1, T_ACC);
+      L.rect(34, y, 3, 1, y % 4 === 0 ? SC.dk : SC.md, 1, T_ACC);
+    }
+  }
+
+  // 3) 后脑颅廓（无任何五官！）
+  if (lin !== 'fox_yaoxiu' && lin !== 'tiger_yaoxiu') {
+    drawEars(L, { eye: 29, w: 11 }, faceSk);
+    if (app.accessory === 'monocle') {
+      L.p(19, 31, GOLD.hi, 1, T_ACC); L.p(19, 32, GOLD.b, 1, T_ACC); L.p(20, 33, GOLD.md, 0.9, T_ACC);
+    }
+  }
+  if (app.hairStyle === 'shaved') {
+    L.ell(AX, 26, 11.2, 13.8, (x, y, u, v) => (u < -0.45 && v < 0.1 ? faceSk.hi : u > 0.45 ? faceSk.md : faceSk.b), 1, T_SKIN);
+  }
+
+  // 4) 背面满铺头发与 12 种发冠
+  if (app.hairStyle === 'hood_cowl') {
+    for (let y = 9; y <= 52; y++) {
+      let hw;
+      if (y < 25) hw = Math.round(17.5 * Math.sqrt(Math.max(0.08, 1 - ((25 - y) / 16.4) ** 2)));
+      else if (y <= 40) hw = 17;
+      else { const k = (y - 40) / 12; hw = Math.max(4, Math.round(17 * Math.sqrt(Math.max(0.04, 1 - k * k * 0.92)))); }
+      for (let x = Math.ceil(AX - hw); x <= Math.floor(AX + hw); x++) {
+        const ex = x - AX, fold = Math.sin(ex * 0.5);
+        let c = robe.b;
+        if (ex < -hw + 2.5 || y < 13) c = robe.lt;
+        else if (ex > hw - 2.5) c = robe.dk;
+        else if (fold < -0.6) c = robe.dk;
+        else if (fold < -0.1) c = robe.md;
+        if (y >= 50 || (y >= 42 && Math.abs(ex) > hw - 1.3)) c = GOLD.b;
+        L.p(x, y, c, 1, T_CLOTH);
+      }
+    }
+  } else {
+    if (hasOrganicHair) {
+      const isLong = app.hairStyle === 'long_loose' || app.hairStyle === 'crown' || app.hairStyle === 'feather_crest';
+      const backEnd = isLong ? 63 : (app.hairStyle === 'goggles' ? 40 : (isFem ? 46 : 41));
+      hairBack(L, hair, longHair(13.2, isLong ? 0.16 : 0.04, backEnd, 11));
+      for (let x = 21; x <= 42; x++) {
+        const nx = (x - AX) / 12, y = Math.round(18 + nx * nx * 3);
+        if (x % 4 !== 0) L.p(x, y, hair.hi, 0.85, T_HAIRF);
+      }
+    }
+
+    if (isLingyu) {
+      drawCustomLingyuPlumes(L, F, P, 'north');
+    } else if (isJiou && app.hairStyle !== 'bamboo_hat') {
+      gear(L, 41, 19, 3.0, bronze, 8, 1, T_ACC, 0.2); L.p(41, 19, '#7ff8ee', 1, T_ACC);
+    } else if (lin === 'fox_yaoxiu' && app.hairStyle !== 'bamboo_hat') {
+      for (const side of [-1, 1]) for (let i = 0; i <= 11; i++) {
+        const y = 17 - i, cx = AX + side * (8.5 + i * 0.45), w = Math.max(0.6, (1 - i / 12.2) * 3.8);
+        for (let dx = -w; dx <= w; dx++) L.p(Math.round(cx + dx), y, i >= 9 ? hair.dk : (dx * side < 0 ? hair.lt : hair.b), 1, T_ACC);
+      }
+    } else if (lin === 'tiger_yaoxiu' && app.hairStyle !== 'bamboo_hat') {
+      const st = darken(tigerFur.xd, 0.45);
+      for (const side of [-1, 1]) L.ell(AX + side * 10.5, 13, 3.8, 3.6, (x, y, u, v) => (Math.abs(v) < 0.25 ? st : (u < 0 ? tigerFur.lt : tigerFur.dk)), 1, T_ACC);
+    } else if (lin === 'dragon_born' && app.hairStyle !== 'bamboo_hat') {
+      for (const side of [-1, 1]) {
+        const bx = AX + side * 7.8;
+        L.ell(bx, 15.5, 2.2, 1.4, GOLD.md, 1, T_ACC);
+        for (let i = 0; i <= 12; i++) {
+          const t = i / 12, x = bx + side * (t * 8.5 + Math.sin(t * Math.PI) * 2.2), y = 14.5 - i * 0.95, w = Math.max(0.6, (1 - t * 0.72) * 1.9);
+          for (let d = -w; d <= w; d++) L.p(x + d, y, d < 0 ? horn.lt : horn.md, 1, T_ACC);
+        }
+      }
+    }
+
+    if (app.hairStyle === 'bamboo_hat') {
+      drawBambooHatCone(L, P, 'north');
+    } else if (app.hairStyle === 'feather_crest') {
+      drawFeatherCrest(L, F, P, 'north');
+    } else if (app.hairStyle === 'ponytail') {
+      L.rect(28, 13, 8, 3, '#3fae86', 1, T_ACC);
+      L.line(22, 14, 41, 11, JADE.b, 1, T_ACC); L.p(42, 11, '#ffffff', 1, T_ACC);
+      for (let y = 15; y <= 60; y++) {
+        const k = (y - 15) / 45, hw = 5.6 + Math.sin(k * Math.PI) * 3.2 - k * 2.4, sway = Math.sin(k * 3.2) * 1.5;
+        for (let x = Math.round(AX + sway - hw); x <= Math.round(AX + sway + hw); x++) {
+          const ex = x - (AX + sway);
+          L.p(x, y, y === 20 && Math.abs(ex) < hw * 0.7 ? hair.hi : (ex < -hw + 2 ? hair.lt : (ex > hw - 2 ? hair.dk : hair.b)), 1, T_HAIRF);
+        }
+      }
+    } else if (app.hairStyle === 'bun') {
+      L.ell(AX, 13, 5.4, 4.4, (x, y, u, v) => (v < -0.35 ? hair.hi : (u > 0.35 ? hair.dk : hair.b)), 1, T_HAIRF);
+      L.line(21, 14, 42, 11, '#a8743a', 1, T_ACC); L.p(20, 14, '#f4e4bc', 1, T_ACC); L.p(43, 11, JADE.lt, 1, T_ACC);
+    } else if (app.hairStyle === 'crown') {
+      L.ell(AX, 11, 5.2, 3.8, hair.b, 1, T_HAIRF);
+      for (let y = 5; y <= 11; y++) for (let x = 28; x <= 35; x++) L.p(x, y, y === 5 ? JADE.hi : (x > 33 ? JADE.dk : JADE.b), 1, T_ACC);
+      L.line(21, 9, 42, 9, GOLD.b, 1, T_ACC);
+    } else if (app.hairStyle === 'twin_buns') {
+      for (const side of [-1, 1]) {
+        const cx = AX + side * 14;
+        L.ell(cx, 14, 4.6, 4.8, (x, y, u, v) => (u * u + v * v < 0.22 ? hair.xd : (u + v < -0.3 ? hair.hi : hair.b)), 1, T_HAIRF);
+        const rx = Math.round(cx - side * 2);
+        L.rect(rx - 1, 18, 3, 2, trim.hi, 1, T_ACC);
+        for (let i = 0; i < 12; i++) L.p(rx + side * (i * 0.15), 20 + i, i % 2 ? trim.b : trim.md, 1, T_ACC);
+      }
+    } else if (app.hairStyle === 'goggles') {
+      for (let x = 19; x <= 44; x++) { L.p(x, 18, '#6a4a30', 1, T_ACC); L.p(x, 19, '#3e2818', 1, T_ACC); }
+      L.rect(29, 17, 6, 4, bronze.b, 1, T_ACC); L.rect(30, 18, 4, 2, bronze.hi, 1, T_ACC);
+    } else if (app.hairStyle === 'helm') {
+      const RED = ramp('#b0242c', '#2a0408', '#ffa080');
+      for (let x = 27; x <= 36; x++) { L.p(x, 10, iron.hi, 1, T_ACC); L.p(x, 11, iron.md, 1, T_ACC); }
+      L.rect(30, 5, 4, 4, RED.b, 1, T_ACC);
+      for (let x = 19; x <= 44; x++) { L.p(x, 19, RED.lt, 1, T_ACC); L.p(x, 20, RED.b, 1, T_ACC); L.p(x, 21, RED.dk, 1, T_ACC); }
+      L.rect(30, 19, 4, 3, RED.hi, 1, T_ACC);
+      for (let i = 0; i < 18; i++) {
+        L.p(29 - i * 0.25 + Math.sin(i * 0.4) * 1.1, 22 + i, RED.b, 1, T_ACC);
+        L.p(34 + i * 0.25 + Math.sin(i * 0.4 + 1) * 1.1, 22 + i, RED.md, 1, T_ACC);
+      }
+    } else if (app.hairStyle === 'braid_band') {
+      for (let x = 19; x <= 44; x++) { L.p(x, 18, trim.b, 1, T_ACC); L.p(x, 19, trim.md, 1, T_ACC); }
+      L.rect(30, 17, 4, 3, trim.hi, 1, T_ACC);
+      drawBraidSegment(L, hair, AX, 19, 40, 4.4);
+    } else if (app.hairStyle === 'long_loose') {
+      for (let x = 20; x <= 43; x++) { L.p(x, 21, trim.b, 1, T_ACC); L.p(x, 22, trim.md, 1, T_ACC); }
+      L.rect(30, 20, 4, 3, GOLD.hi, 1, T_ACC);
+    }
+  }
+
+  // 5) 背面灵裔尾羽 / 天工八卦背炉星环
+  if (isJiou) {
+    gear(L, AX, 55, 4.6, bronze, 8, 1, T_ACC, 0.2);
+    L.ell(AX, 55, 3.0, 3.0, '#10242c', 1, T_ACC);
+    L.ell(AX, 55, 2.3, 2.3, jiouIris, 1, T_ACC);
+    L.ell(AX, 55, 1.1, 1.1, '#d8fffb', 1, T_ACC);
+    L.p(31, 54, '#ffffff', 1, T_ACC);
+    glow(F, AX, 55, 5.2, ecDef.glint, 0.38);
+  } else if (lin === 'fox_yaoxiu') {
+    drawFoxTail(L, P, [[31, 62], [36, 59], [41, 55], [44, 49], [43, 43], [38, 39], [33, 40]], 6.8, 4.2);
+  } else if (lin === 'tiger_yaoxiu') {
+    drawTigerTail(L, P, [[31, 62], [37, 60], [42, 56], [45, 51], [44, 46], [39, 44]], 3.6, 2.5);
+  } else if (lin === 'dragon_born') {
+    drawDragonTail(L, P, [[31, 62], [38, 59], [43, 54], [45, 49], [42, 44], [37, 43]], 3.8, 2.2);
+  }
+}
+
+function drawCustomDisciplePortrait(L, F, rawApp, dir = 'south') {
+  const P = buildCustomPortraitPalettes(rawApp);
+  const d = normalizePortraitDir(dir);
+  if (d === 'north') {
+    drawCustomPortraitNorth(L, F, P);
+  } else if (d === 'east' || d === 'west') {
+    drawCustomPortraitEast(L, F, P);
+  } else {
+    drawCustomPortraitSouth(L, F, P);
+  }
+}
+
 function resolveKey(key) {
+  if (typeof key === 'string' && key.startsWith('app:')) {
+    const parsed = decodeAppearancePortraitKey(key);
+    if (parsed) return encodeAppearancePortraitKey(parsed);
+  }
   if (key && PORTRAITS[key]) return key;
   const alias = { qingqiu: 'su_qingqiu', su: 'su_qingqiu', fairy: 'taixu_fairy', yunmiao: 'taixu_fairy', linshuang: 'lin_shuang', merchant: 'shen_wanshan', shen: 'shen_wanshan', chen: 'chen_mobai', scholar: 'chen_mobai', gu: 'gu_changfeng', general: 'gu_changfeng', soldier: 'gu_changfeng', boss: 'boss_lord', lord: 'boss_lord', city_lord: 'boss_lord', daoist: 'elder', old: 'elder',
     sword: 'dugu_lingxiao', xuantian: 'dugu_lingxiao', dugu: 'dugu_lingxiao', mojia: 'mo_hengtian', mo: 'mo_hengtian', corp: 'huo_tieshan', chiyan: 'huo_tieshan', huo: 'huo_tieshan',
@@ -1605,19 +3305,48 @@ function resolveKey(key) {
   return key === 'player' ? 'player' : 'su_qingqiu';
 }
 
-/** 渲染 64×64 立绘为 RGBA 像素（纯计算，无需 DOM）。 */
-export function renderPortraitRGBA(key) {
-  const k = resolveKey(key), def = PORTRAITS[k];
+/** 渲染 64×64 立绘为 RGBA 像素（纯计算，无需 DOM，支持四方向 south/east/north/west）。 */
+export function renderPortraitRGBA(key, dir = 'south') {
+  const k = resolveKey(key);
+  const d = normalizePortraitDir(dir);
+  const customApp = decodeAppearancePortraitKey(k);
   const rnd = mulberry(hashStr(k));
   const B = new Layer(), C = new Layer(), F = new Layer();
-  drawBg(B, def.bg, rnd);
-  def.draw(C, F, rnd);
-  finishChar(C, def.rim, def.rimA);
+  if (customApp) {
+    const rcDef = getAppearanceLookup(APPEARANCE_SCHEMA.robeColors, customApp.robeColor);
+    const customBg = {
+      sky: rcDef.bgSky,
+      halo: [rcDef.rim, 0.28, 25],
+      far: mix(rcDef.bgSky[1], '#0e141c', 0.35),
+      near: mix(rcDef.bgSky[0], '#06080c', 0.45),
+      mist: mix(rcDef.bgSky[2], '#eef4f8', 0.32),
+      particles: customApp.robeColor === 'crimson' ? 'embers'
+        : ((customApp.robeColor === 'violet' || customApp.robeColor === 'star_marshal' || customApp.lineage === 'lingyu' || customApp.lineage === 'jiou') ? 'stars' : 'leaves'),
+      pc: rcDef.rim,
+      count: 10,
+    };
+    drawBg(B, customBg, rnd);
+    drawCustomDisciplePortrait(C, F, customApp, d);
+    if (d === 'west') {
+      C.flipX();
+      F.flipX();
+    }
+    finishChar(C, rcDef.rim, 0.34);
+  } else {
+    const def = PORTRAITS[k];
+    drawBg(B, def.bg, rnd);
+    def.draw(C, F, rnd);
+    if (d === 'west') {
+      C.flipX();
+      F.flipX();
+    }
+    finishChar(C, def.rim, def.rimA);
+  }
   B.over(C);
   B.over(F);
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const d = Math.hypot((x - AX) / 32, (y - AX) / 32);
-    if (d > 0.95) { const q = Math.floor((d - 0.95) * 5 * 4 + bayer(x, y)) / 4; if (q > 0) B.p(x, y, '#0a0608', Math.min(0.55, q * 0.35)); }
+    const dist = Math.hypot((x - AX) / 32, (y - AX) / 32);
+    if (dist > 0.95) { const q = Math.floor((dist - 0.95) * 5 * 4 + bayer(x, y)) / 4; if (q > 0) B.p(x, y, '#0a0608', Math.min(0.55, q * 0.35)); }
   }
   const out = new Uint8ClampedArray(S * S * 4);
   for (let i = 0; i < S * S; i++) {
@@ -1628,34 +3357,56 @@ export function renderPortraitRGBA(key) {
 
 const _canvasCache = new Map();
 const _urlCache = new Map();
+const MAX_CUSTOM_PORTRAIT_CACHE = 480;
 
-/** 获取立绘离屏 64×64 canvas（缓存）。 */
-export function getPortraitCanvas(key) {
+function _evictOldCustomCache(map) {
+  let customCount = 0;
+  for (const existingKey of map.keys()) {
+    if (existingKey.startsWith('app:')) customCount++;
+  }
+  if (customCount <= MAX_CUSTOM_PORTRAIT_CACHE) return;
+  for (const existingKey of map.keys()) {
+    if (existingKey.startsWith('app:')) {
+      map.delete(existingKey);
+      customCount--;
+      if (customCount <= MAX_CUSTOM_PORTRAIT_CACHE) break;
+    }
+  }
+}
+
+/** 获取立绘离屏 64×64 canvas（缓存，按 `${k}:${dir}` 索引）。 */
+export function getPortraitCanvas(key, dir = 'south') {
   const k = resolveKey(key);
-  if (_canvasCache.has(k)) return _canvasCache.get(k);
+  const d = normalizePortraitDir(dir);
+  const ck = `${k}:${d}`;
+  if (_canvasCache.has(ck)) return _canvasCache.get(ck);
   if (typeof document === 'undefined') return null;
   const cv = document.createElement('canvas');
   cv.width = S; cv.height = S;
   const ctx = cv.getContext('2d');
   ctx.imageSmoothingEnabled = false;
   try {
-    ctx.putImageData(new ImageData(renderPortraitRGBA(k), S, S), 0, 0);
+    ctx.putImageData(new ImageData(renderPortraitRGBA(k, d), S, S), 0, 0);
   } catch (e) {
-    console.warn('[portraits] render failed', k, e);
+    console.warn('[portraits] render failed', ck, e);
     ctx.fillStyle = '#2a1a10'; ctx.fillRect(0, 0, S, S);
   }
-  _canvasCache.set(k, cv);
+  _canvasCache.set(ck, cv);
+  _evictOldCustomCache(_canvasCache);
   return cv;
 }
 
 /** 获取立绘 PNG dataURL（缓存，未知 key 回退到 su_qingqiu）。 */
-export function getPortraitDataUrl(key) {
+export function getPortraitDataUrl(key, dir = 'south') {
   const k = resolveKey(key);
-  if (_urlCache.has(k)) return _urlCache.get(k);
-  const cv = getPortraitCanvas(k);
+  const d = normalizePortraitDir(dir);
+  const ck = `${k}:${d}`;
+  if (_urlCache.has(ck)) return _urlCache.get(ck);
+  const cv = getPortraitCanvas(k, d);
   if (!cv) return '';
   const url = cv.toDataURL('image/png');
-  _urlCache.set(k, url);
+  _urlCache.set(ck, url);
+  _evictOldCustomCache(_urlCache);
   return url;
 }
 
@@ -1768,18 +3519,68 @@ function redrawMoMonocle(ctx, dy = 0) {
   px(ctx, 41, 31 + dy, BR.dk, 1);
 }
 
+function redrawMohistMonocleOverlay(ctx, dy = 0) {
+  // 墨家铜镜动态动画覆层（圆形青铜单镜，与墨衡天同源）
+  redrawMoMonocle(ctx, dy);
+}
+
 /**
  * 将 64×64 灵动微表情动画帧绘制到指定 2D Canvas 上下文（零污染底层缓存）。
  * @param {CanvasRenderingContext2D} ctx
  * @param {string} key 立绘 key
- * @param {{ mood?: string, blink?: number, talkPhase?: number, breath?: number, time?: number, lowFx?: boolean }} [anim]
+ * @param {{ mood?: string, blink?: number, talkPhase?: number, breath?: number, time?: number, lowFx?: boolean, dir?: string }} [anim]
  */
 export function renderPortraitFrame(ctx, key, anim = {}) {
   if (!ctx) return;
   const k = resolveKey(key);
-  const base = getPortraitCanvas(k);
+  const dir = normalizePortraitDir(anim.dir || 'south');
+  const base = getPortraitCanvas(k, dir);
   if (!base) return;
-  const spec = PORTRAIT_ANIM_SPEC[k] || PORTRAIT_ANIM_SPEC.su_qingqiu;
+  const customApp = decodeAppearancePortraitKey(k);
+  let spec = PORTRAIT_ANIM_SPEC[k];
+  if (!spec && customApp) {
+    const P = buildCustomPortraitPalettes(customApp);
+    const lin = customApp.lineage;
+    const isFem = customApp.gender === 'female';
+    if (lin === 'xuanjia') {
+      spec = {
+        skin: P.sk,
+        lash: '#100c1c',
+        brow: P.hair.xd,
+        eyeY: 29,
+        mouthY: 38,
+        eyeType: 'sharp',
+        hasBeard: true, // 半面甲覆盖口部，保持玄铁雕面完整
+        mohistMonocleRight: customApp.accessory === 'monocle',
+        ecDef: P.ecDef,
+      };
+    } else if (lin === 'jiou') {
+      spec = {
+        skin: P.porcelain,
+        lash: isFem ? '#1a1222' : '#100c1c',
+        brow: P.hair.dk,
+        eyeY: 29,
+        mouthY: 38,
+        eyeType: customApp.eyeStyle === 'sharp' ? 'sharp' : (customApp.eyeStyle === 'kind' ? 'kind' : (customApp.eyeStyle === 'smile' ? 'smile' : (isFem ? 'fem' : 'male'))),
+        hasBeard: false,
+        mohistMonocleRight: customApp.accessory === 'monocle',
+        ecDef: P.ecDef,
+      };
+    } else {
+      spec = {
+        skin: P.sk,
+        lash: isFem ? '#1a1222' : '#100c1c',
+        brow: P.hair.dk,
+        eyeY: 29,
+        mouthY: 38,
+        eyeType: customApp.eyeStyle === 'sharp' ? 'sharp' : (customApp.eyeStyle === 'kind' ? 'kind' : (customApp.eyeStyle === 'smile' ? 'smile' : (isFem ? 'fem' : 'male'))),
+        hasBeard: customApp.accessory === 'beard',
+        mohistMonocleRight: customApp.accessory === 'monocle',
+        ecDef: P.ecDef,
+      };
+    }
+  }
+  if (!spec) spec = PORTRAIT_ANIM_SPEC.su_qingqiu;
   const sk = spec.skin;
   const mood = normalizeMood(anim.mood) || 'neutral';
   const blink = Number(anim.blink) || 0; // 0: 睁眼, 0.5: 半闭, 1: 闭眼
@@ -1805,10 +3606,16 @@ export function renderPortraitFrame(ctx, key, anim = {}) {
   ctx.drawImage(base, 0, 46, S, S - 46, 0, 46 - chestUp, S, S - 46);
   if (chestUp > 0) ctx.drawImage(base, 0, S - 1, S, 1, 0, S - 1, S, 1);
 
+  // 非正面方向仅保留自然呼吸动画，避免正面五官叠加错位
+  if (dir !== 'south') {
+    ctx.restore();
+    return;
+  }
+
   const E = spec.eyeY + dy;
   const my = spec.mouthY + dy;
 
-  // 2) 太一零号（黄金全息帝尊面具）专属动态视窗与微表情
+  // 2a) 太一零号（全息帝尊面具）专属动态视窗
   if (spec.isMask) {
     const pulse = 0.55 + 0.45 * Math.sin(t * 5.2);
     if (blink >= 0.8) {
@@ -1834,6 +3641,34 @@ export function renderPortraitFrame(ctx, key, anim = {}) {
       for (let x = 30; x <= 33; x++) px(ctx, x, my, '#7ffcff', glowA);
       px(ctx, 31, 22 + dy, '#ffffff', glowA); px(ctx, 32, 22 + dy, '#ffffff', glowA);
       for (let y = 33; y <= 36; y++) pxSym(ctx, 25, y + dy, '#9ffeff', glowA);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // 2b) 天工偃甲旧式机关兼容（发光双目与胸核脉动）
+  if (spec.isAutomaton) {
+    const pulse = 0.6 + 0.4 * Math.sin(t * 4.8);
+    const baseOpt = mood === 'battle' ? '#ffe066' : (mood === 'angry' ? '#ff5848' : (spec.opticCol || '#3f82dd'));
+    const hiOpt = mood === 'battle' ? '#fff8c4' : (mood === 'angry' ? '#ffb8b0' : (spec.opticHi || '#bae6fd'));
+    if (blink >= 0.8) {
+      for (let y = E - 1; y <= E + 3; y++) for (let x = 23; x <= 29; x++) pxSym(ctx, x, y, '#141824', 1);
+      for (let x = 24; x <= 28; x++) pxSym(ctx, x, E + 1, hiOpt, 0.85);
+    } else if (mood === 'joy') {
+      for (let y = E - 1; y <= E + 3; y++) for (let x = 23; x <= 29; x++) pxSym(ctx, x, y, '#141824', 1);
+      for (const [x, y] of [[24, E + 2], [25, E + 1], [26, E + 1], [27, E + 1], [28, E + 2]]) pxSym(ctx, x, y, hiOpt, 1);
+    } else if (mood === 'battle' || mood === 'angry') {
+      for (let x = 24; x <= 28; x++) { pxSym(ctx, x, E, baseOpt, 1); pxSym(ctx, x, E + 1, hiOpt, 1); }
+      pxSym(ctx, 26, E + 1, '#ffffff', 1);
+    } else if (mood === 'blush') {
+      for (let x = 23; x <= 27; x++) pxSym(ctx, x, E + 5, '#ff88b0', 0.42);
+    }
+    if (spec.mohistMonocleRight) redrawMohistMonocleOverlay(ctx, dy, spec.ecDef);
+    if (talk > 0) {
+      const a = talk === 2 ? 0.95 : 0.62;
+      for (let x = 29; x <= 34; x++) px(ctx, x, my, hiOpt, a);
+      px(ctx, 31, 54 - chestUp, '#ffffff', a);
+      px(ctx, 32, 55 - chestUp, hiOpt, a * pulse);
     }
     ctx.restore();
     return;
@@ -2000,11 +3835,13 @@ export function renderPortraitFrame(ctx, key, anim = {}) {
     }
   }
 
-  // 墨衡天右侧青铜单片镜覆层回绘（保证眨眼与微表情永不抹去镜框与镜片反光）
+  // 墨衡天右侧青铜单片镜 & 墨家铜镜覆层回绘（保证眨眼与微表情永不抹去镜框与镜片反光）
   if (spec.monocleRight) redrawMoMonocle(ctx, dy);
+  if (spec.mohistMonocleRight) redrawMohistMonocleOverlay(ctx, dy);
 
   // 4) 台词口型动画与微表情嘴型
   const lipDk = mix(sk.dk, '#481020', 0.5);
+  const mouthBg = spec.mouthSkin || sk.b;
   const mouthIn = k === 'minggu_laozu' ? '#3a2234' : '#7a2232';
   const mouthHi = k === 'minggu_laozu' ? '#6a4864' : '#c85868';
   if (spec.hasBeard) {
@@ -2016,7 +3853,7 @@ export function renderPortraitFrame(ctx, key, anim = {}) {
     }
   } else if (talk > 0) {
     // 打字机同步口型：先抹平局部嘴周肤色再绘微张/张口
-    for (let x = 30; x <= 33; x++) { px(ctx, x, my, sk.b, 1); px(ctx, x, my + 1, sk.b, 1); }
+    for (let x = 30; x <= 33; x++) { px(ctx, x, my, mouthBg, 1); px(ctx, x, my + 1, mouthBg, 1); }
     if (talk === 1) {
       px(ctx, 30, my, lipDk, 0.65); px(ctx, 33, my, lipDk, 0.65);
       px(ctx, 31, my, mouthIn, 0.95); px(ctx, 32, my, mouthIn, 0.95);
@@ -2033,12 +3870,12 @@ export function renderPortraitFrame(ctx, key, anim = {}) {
       px(ctx, 44, 42 + dy, '#fff2a8', 1);
     }
   } else if (mood === 'joy' && spec.eyeType !== 'smile') {
-    for (let x = 30; x <= 33; x++) { px(ctx, x, my, sk.b, 1); px(ctx, x, my + 1, sk.b, 1); }
+    for (let x = 30; x <= 33; x++) { px(ctx, x, my, mouthBg, 1); px(ctx, x, my + 1, mouthBg, 1); }
     px(ctx, 30, my - 1, lipDk, 0.85); px(ctx, 33, my - 1, lipDk, 0.85);
     px(ctx, 31, my, lipDk, 0.95); px(ctx, 32, my, lipDk, 0.95);
     px(ctx, 31, my + 1, mouthHi, 0.55); px(ctx, 32, my + 1, mouthHi, 0.55);
   } else if (mood === 'sad') {
-    for (let x = 30; x <= 33; x++) { px(ctx, x, my, sk.b, 1); px(ctx, x, my + 1, sk.b, 1); }
+    for (let x = 30; x <= 33; x++) { px(ctx, x, my, mouthBg, 1); px(ctx, x, my + 1, mouthBg, 1); }
     px(ctx, 31, my, lipDk, 0.85); px(ctx, 32, my, lipDk, 0.85);
     px(ctx, 30, my + 1, lipDk, 0.55); px(ctx, 33, my + 1, lipDk, 0.55);
   } else if (mood === 'angry') {
@@ -2308,15 +4145,15 @@ const EXACT_KEYS = {
   '独孤凌霄': 'dugu_lingxiao', '墨衡天': 'mo_hengtian', '霍铁山': 'huo_tieshan', '冥骨老祖': 'minggu_laozu', '太一零号': 'taiyi_zero',
   '秦镇山': 'pass_veteran', '守关老将': 'pass_veteran', '洄岫灵使': 'mountain_envoy', '山灵使者': 'mountain_envoy',
 };
-const FEMALE_NAMES = new Set(['苏清秋', '白芷柔', '叶轻眉', '唐小棠', '程灵素', '林霜', '柳如烟', '花映雪', '江月白', '云霓', '沈璃', '谢清欢',
-  '江晚吟', '萧明月', '慕容雪', '洛云裳', '宋知微', '夏侯霜', '裴青衣', '云澈溪', '黎九歌', '南宫瑾', '云渺']);
-const FEMALE_CHARS = '柔眉棠素霜烟雪霓璃欢裳婉媛娘姝妹仙姬瑶琳莹芷兰蕙薇月吟歌溪黛蓉萍琴';
 
-/** 依据门人姓名 / 出身 / 职务，智能挑选最契合的立绘 key。 */
+/** 依据门人自定义外形 / 姓名 / 出身 / 职务，挑选或生成立绘 key。 */
 export function getPortraitKeyForDisciple(disciple) {
   if (!disciple) return 'su_qingqiu';
   const d = typeof disciple === 'string' ? { name: disciple } : disciple;
-  if (d.portraitKey && PORTRAITS[d.portraitKey]) return d.portraitKey;
+  if (d.appearance && typeof d.appearance === 'object') {
+    return encodeAppearancePortraitKey(normalizeAppearance(d.appearance, d.name));
+  }
+  if (d.portraitKey && (PORTRAITS[d.portraitKey] || decodeAppearancePortraitKey(d.portraitKey))) return d.portraitKey;
   const name = String(d.name || ''), bg = String(d.bg || d.background || ''), role = String(d.role || d.unitClass || '');
   if (EXACT_KEYS[name]) return EXACT_KEYS[name];
   const g = String(d.gender || '');

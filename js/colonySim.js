@@ -4,6 +4,7 @@ import { TILE_SIZE, ITEMS, BUILDINGS } from './config.js';
 import * as World from './world.js';
 import { createDisciple, createEnemy } from './entities.js';
 import * as CoreRegistry from './coreRegistry.js';
+import { APPEARANCE_SCHEMA, inferGenderFromName, normalizeAppearance, rollRandomAppearance } from './portraits.js';
 
 // =========================================================================
 // 1. 叙事者系统 (Storytellers)
@@ -81,10 +82,417 @@ export const TRAIT_DEFS = Object.freeze({
   fast_learner: { id: 'fast_learner', name: '一点就通', desc: '技能经验与科研增速 +50%', xpMult: 1.5, moodOffset: 0 },
 });
 
-const CHILDHOOD_BG = ['山村牧童', '铁匠学徒', '书院书童', '旧世孤儿', '药铺伙计', '猎户之子', '港湾水手', '工坊学徒'];
-const ADULT_BG     = ['边军斥候', '宗门执事', '机械技师', '外科医师', '农艺大师', '商队护卫', '阵法研究员', '古矿勘探员'];
-const SURNAMES     = ['林', '苏', '陈', '顾', '陆', '沈', '周', '叶', '江', '许', '韩', '白', '萧', '温'];
-const GIVEN_NAMES  = ['清秋', '墨白', '长风', '青禾', '知行', '远山', '明月', '书瑶', '铁柱', '景川', '云舒', '安澜', '玄真', '星河'];
+const FALLBACK_LINEAGES = Object.freeze([
+  Object.freeze({ id: 'human',        name: '九州凡裔', tag: '五行均衡的正统九州人族修士' }),
+  Object.freeze({ id: 'fox_yaoxiu',   name: '青丘狐裔', tag: '山海灵狐化形，身法轻灵、耳聪目明' }),
+  Object.freeze({ id: 'tiger_yaoxiu', name: '白虎战裔', tag: '西极庚金虎魄入体，气血雄浑、战意凛然' }),
+  Object.freeze({ id: 'dragon_born',  name: '苍龙灵裔', tag: '沧溟真龙余脉，额生碧玉灵角，亲和星水灵气' }),
+  Object.freeze({ id: 'lingyu',       name: '太虚羽裔', tag: '星海感气仙族，耳畔生青鸾灵翎，周身流云披帛随灵气轻扬' }),
+  Object.freeze({ id: 'xuanjia',      name: '玄面游侠', tag: '古道铁面誓修，常佩暗金饕餮半面甲与风氅，重诺寡言' }),
+  Object.freeze({ id: 'juxiong',      name: '昆仑巨灵', tag: '昆仑古巫金身体修，肩宽体伟、身披北境雪狼兽裘，力能扛鼎' }),
+  Object.freeze({ id: 'jiou',         name: '天工偃甲', tag: '墨家白玉青铜机关灵躯，胸嵌八卦灵枢炉心，算力精微' }),
+]);
+
+const LINEAGE_ID_ALIASES = Object.freeze({
+  terran_cultivator: 'human',
+});
+
+function _normalizeLineageKey(raw) {
+  const q = String(raw || '').trim();
+  if (!q) return '';
+  return LINEAGE_ID_ALIASES[q.toLowerCase()] || q;
+}
+
+export const CHILDHOOD_CATALOG = Object.freeze([
+  Object.freeze({
+    id: 'village_herder', name: '山村牧童',
+    summary: '在青原坡地放牧灵畜、照料桑麻，熟知草木荣枯与牲畜脾性。',
+    skillBonuses: Object.freeze({ plants: 2, animals: 2 }),
+  }),
+  Object.freeze({
+    id: 'smith_apprentice', name: '铁匠学徒',
+    summary: '在炉火旁拉风箱锻铁，臂力沉稳且通晓金石淬炼之法。',
+    skillBonuses: Object.freeze({ crafting: 3, melee: 1 }),
+  }),
+  Object.freeze({
+    id: 'academy_page', name: '书院书童',
+    summary: '常随先生研墨抄卷，耳濡目染下博闻强识、辞令清雅。',
+    skillBonuses: Object.freeze({ intellectual: 3, social: 2 }),
+  }),
+  Object.freeze({
+    id: 'old_world_orphan', name: '旧世孤儿',
+    summary: '在旧纪元残垣间辗转求生，眼疾手快，惯于拆解拾遗。',
+    skillBonuses: Object.freeze({ shooting: 2, mining: 2 }),
+  }),
+  Object.freeze({
+    id: 'apothecary_clerk', name: '药铺伙计',
+    summary: '在百草堂分拣药材、煎膏熬汤，深谙药理火候与外伤包扎。',
+    skillBonuses: Object.freeze({ medical: 3, cooking: 2 }),
+  }),
+  Object.freeze({
+    id: 'hunter_child', name: '猎户之子',
+    summary: '随山林老猎手挽弓踏雪，箭法凌厉，擅识兽踪。',
+    skillBonuses: Object.freeze({ shooting: 3, animals: 2 }),
+  }),
+  Object.freeze({
+    id: 'harbor_sailor', name: '港湾水手',
+    summary: '随商船往来沧溟诸港，惯于修舱绑缆、掌勺备餐。',
+    skillBonuses: Object.freeze({ construction: 2, cooking: 2 }),
+  }),
+  Object.freeze({
+    id: 'workshop_apprentice', name: '工坊学徒',
+    summary: '终日打磨齿轮与灵纹机括，构思灵巧且动手精细。',
+    skillBonuses: Object.freeze({ crafting: 2, construction: 2 }),
+  }),
+  Object.freeze({
+    id: 'qingqiu_orphan', name: '青丘遗孤',
+    summary: '在幽谷林泉间辨识百草、结交行客，通晓草木药性与人情。',
+    skillBonuses: Object.freeze({ plants: 2, social: 2 }),
+  }),
+  Object.freeze({
+    id: 'starfall_scavenger', name: '坠星拾荒童',
+    summary: '流落边陲古舰残骸带，惯于拆解星铜构件并勘寻矿脉。',
+    skillBonuses: Object.freeze({ mining: 3, crafting: 2 }),
+  }),
+  Object.freeze({
+    id: 'cauldron_acolyte', name: '丹鼎药童',
+    summary: '常在药房守炉控火、辨识灵草，熟稔药理与培植之道。',
+    skillBonuses: Object.freeze({ medical: 2, plants: 2 }),
+  }),
+  Object.freeze({
+    id: 'abyss_pearl_diver', name: '寒渊采珠童',
+    summary: '常潜入幽暗地渊采掘灵珠晶矿，体魄耐寒且精于雕琢。',
+    skillBonuses: Object.freeze({ mining: 2, artistic: 3 }),
+  }),
+  Object.freeze({
+    id: 'stargazer_acolyte', name: '观星书童',
+    summary: '随阁中长老测绘星轨与古阵图卷，思虑缜密且工于丹青。',
+    skillBonuses: Object.freeze({ intellectual: 3, artistic: 2 }),
+  }),
+  Object.freeze({
+    id: 'temple_novice', name: '古寺武僧童',
+    summary: '在深山古刹晨钟暮鼓间扎马练拳，筋骨刚健、心性沉静。',
+    skillBonuses: Object.freeze({ melee: 3, construction: 2 }),
+  }),
+  Object.freeze({
+    id: 'beast_garden_keeper', name: '灵兽苑牧童',
+    summary: '负责照料雏凤幼虎并修缮围栏，极擅体察异兽心意。',
+    skillBonuses: Object.freeze({ animals: 3, plants: 2 }),
+  }),
+  Object.freeze({
+    id: 'clockwork_ward', name: '天工机匣童',
+    summary: '在机关师膝下拆装玄铜偶匣与灵核线路，极擅器物精造。',
+    skillBonuses: Object.freeze({ crafting: 3, intellectual: 2 }),
+  }),
+]);
+
+export const ADULTHOOD_CATALOG = Object.freeze([
+  Object.freeze({
+    id: 'frontier_scout', name: '边军斥候',
+    summary: '久戍北疆烽燧，擅远距狙射与险地潜行，临危不乱。',
+    skillBonuses: Object.freeze({ shooting: 4, melee: 2 }),
+  }),
+  Object.freeze({
+    id: 'sect_steward', name: '宗门执事',
+    summary: '总揽庶务与外交调停，善统筹营建并安抚人心。',
+    skillBonuses: Object.freeze({ social: 4, construction: 2 }),
+  }),
+  Object.freeze({
+    id: 'mech_engineer', name: '机械技师',
+    summary: '专精灵能机具装配与抢修，能让陈旧产线焕然运转。',
+    skillBonuses: Object.freeze({ crafting: 4, construction: 3 }),
+  }),
+  Object.freeze({
+    id: 'field_surgeon', name: '外科医师',
+    summary: '历任军阵与医馆主刀，止血接骨与疫病防治皆手到擒来。',
+    skillBonuses: Object.freeze({ medical: 4, intellectual: 2 }),
+  }),
+  Object.freeze({
+    id: 'master_agronomist', name: '农艺大师',
+    summary: '潜心改良灵稻与寒地药圃，能令荒坡化作丰饶良田。',
+    skillBonuses: Object.freeze({ plants: 4, cooking: 2 }),
+  }),
+  Object.freeze({
+    id: 'caravan_guard', name: '商队护卫',
+    summary: '常年押运灵石货队穿越险关，兼通近身护卫与议价交涉。',
+    skillBonuses: Object.freeze({ melee: 3, social: 3 }),
+  }),
+  Object.freeze({
+    id: 'array_researcher', name: '阵法研究员',
+    summary: '钻研上古灵阵与星域秘典，擅推演科技与优化灵网。',
+    skillBonuses: Object.freeze({ intellectual: 4, artistic: 2 }),
+  }),
+  Object.freeze({
+    id: 'ancient_prospector', name: '古矿勘探员',
+    summary: '踏遍深渊矿道与断层古脉，精于掘进采矿与岩壁支护。',
+    skillBonuses: Object.freeze({ mining: 4, construction: 2 }),
+  }),
+  Object.freeze({
+    id: 'wasteland_bounty_hunter', name: '荒原赏金客',
+    summary: '独行大漠与边星险域缉拿悍匪，枪法刁钻，惯于追踪伏击。',
+    skillBonuses: Object.freeze({ shooting: 4, social: 2 }),
+  }),
+  Object.freeze({
+    id: 'starship_wright', name: '古舰修缮师',
+    summary: '常修补星海残舰的龙骨与动力舱，精于精密锻造与灵核研析。',
+    skillBonuses: Object.freeze({ crafting: 3, intellectual: 3 }),
+  }),
+  Object.freeze({
+    id: 'beast_tamer', name: '御兽灵师',
+    summary: '游历山海契约珍禽猛兽，能驯服凶兽并悉心救治灵宠。',
+    skillBonuses: Object.freeze({ animals: 4, medical: 2 }),
+  }),
+  Object.freeze({
+    id: 'talisman_engraver', name: '符箓刻印师',
+    summary: '以朱砂灵墨绘刻护山符纹，笔势遒劲，兼通匠艺美学。',
+    skillBonuses: Object.freeze({ artistic: 4, crafting: 2 }),
+  }),
+  Object.freeze({
+    id: 'alchemy_furnace_master', name: '丹道司炉',
+    summary: '执掌紫金丹炉多年，擅炼疗伤灵丹并培育高阶灵草。',
+    skillBonuses: Object.freeze({ medical: 3, plants: 3 }),
+  }),
+  Object.freeze({
+    id: 'starport_navigator', name: '星港领航员',
+    summary: '为星海商船校准航标、勘定险域，兼具远距自卫与星图学识。',
+    skillBonuses: Object.freeze({ intellectual: 3, shooting: 3 }),
+  }),
+  Object.freeze({
+    id: 'xuanjia_warden', name: '玄甲巡界卫',
+    summary: '披坚执锐巡守古道与星界关隘，近战如铁壁不动，兼擅筑垒守城。',
+    skillBonuses: Object.freeze({ melee: 4, construction: 2 }),
+  }),
+  Object.freeze({
+    id: 'spirit_chef', name: '灵膳庖厨',
+    summary: '精研灵谷珍兽入馔之道，所烹佳肴既抚心境亦养气血。',
+    skillBonuses: Object.freeze({ cooking: 4, artistic: 2 }),
+  }),
+]);
+
+export const AGE_STAGE_DEFS = Object.freeze([
+  Object.freeze({ id: 'youth',     min: 16, max: 21,  name: '少年新秀', desc: '初出茅庐，锐气锋芒正盛' }),
+  Object.freeze({ id: 'young',     min: 22, max: 35,  name: '青年中坚', desc: '年富力强，行止果决敏捷' }),
+  Object.freeze({ id: 'prime',     min: 36, max: 55,  name: '壮年砥柱', desc: '阅历沉稳，堪当宗门大任' }),
+  Object.freeze({ id: 'elder',     min: 56, max: 85,  name: '宿老沉潜', desc: '历经沧桑，处变不惊自成章法' }),
+  Object.freeze({ id: 'venerable', min: 86, max: 120, name: '鹤寿耆宿', desc: '寿元悠长，道心澄明如古松' }),
+]);
+
+const SKILL_APTITUDE = Object.freeze({
+  shooting: '远程巡防与狩猎',
+  melee: '前锋护卫与近战破阵',
+  construction: '宗门营建与城防修筑',
+  mining: '矿脉掘进与深岩开采',
+  cooking: '灵膳烹调与后勤补给',
+  plants: '灵田耕作与药草培育',
+  animals: '灵兽驯养与牧场照护',
+  crafting: '器物锻造与工坊精工',
+  artistic: '符纹雕琢与雅境营造',
+  medical: '伤病救治与丹药调理',
+  social: '外务交涉与监护劝降',
+  intellectual: '科技推演与古阵研习',
+});
+
+function _clampSkill(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(20, Math.round(n)));
+}
+
+function _isValidNumericInput(val) {
+  if (val === undefined || val === null || val === '' || typeof val === 'boolean') return false;
+  return Number.isFinite(Number(val));
+}
+
+function _clampAge(age, fallback = 26) {
+  if (!_isValidNumericInput(age)) {
+    const fb = _isValidNumericInput(fallback) ? Number(fallback) : 26;
+    return Math.max(16, Math.min(120, Math.round(fb)));
+  }
+  return Math.max(16, Math.min(120, Math.round(Number(age))));
+}
+
+function _findBackstoryExact(kind, nameOrId) {
+  const list = kind === 'adulthood' ? ADULTHOOD_CATALOG : CHILDHOOD_CATALOG;
+  const q = typeof nameOrId === 'object' && nameOrId
+    ? String(nameOrId.id || nameOrId.name || '').trim()
+    : String(nameOrId || '').trim();
+  if (!q) return null;
+  return list.find(item => item.id === q || item.name === q) || null;
+}
+
+export function getAgeStageMeta(age) {
+  const clamped = _clampAge(age, 26);
+  const stage = AGE_STAGE_DEFS.find(s => clamped >= s.min && clamped <= s.max) || AGE_STAGE_DEFS[1];
+  return { age: clamped, id: stage.id, name: stage.name, desc: stage.desc };
+}
+
+export function getBackstoryMeta(kind, nameOrId) {
+  const list = kind === 'adulthood' ? ADULTHOOD_CATALOG : CHILDHOOD_CATALOG;
+  return _findBackstoryExact(kind, nameOrId) || list[0];
+}
+
+export function recomputeColonistWorkPriorities(skills) {
+  const s = skills && typeof skills === 'object' ? skills : {};
+  return {
+    firefight: 1,
+    doctor: (Number(s.medical) || 0) >= 5 ? 2 : 3,
+    warden: (Number(s.social) || 0) >= 5 ? 2 : 0,
+    handle: (Number(s.animals) || 0) >= 5 ? 2 : 3,
+    cook: (Number(s.cooking) || 0) >= 5 ? 2 : 3,
+    hunt: (Number(s.shooting) || 0) >= 6 ? 2 : 0,
+    construct: (Number(s.construction) || 0) >= 5 ? 2 : 3,
+    grow: (Number(s.plants) || 0) >= 5 ? 2 : 3,
+    mine: (Number(s.mining) || 0) >= 5 ? 2 : 3,
+    craft: (Number(s.crafting) || 0) >= 5 ? 2 : 3,
+    haul: 3,
+    clean: 3,
+    research: (Number(s.intellectual) || 0) >= 6 ? 2 : 4,
+  };
+}
+
+const LINEAGE_ID_ORDER = Object.freeze([
+  'human', 'fox_yaoxiu', 'tiger_yaoxiu', 'dragon_born',
+  'lingyu', 'xuanjia', 'juxiong', 'jiou',
+]);
+
+function _isModularCharAppearance(app) {
+  return Boolean(app && typeof app === 'object' && Number.isInteger(app.hairIdx));
+}
+
+function _resolveLineageEntry(source) {
+  const list = Array.isArray(APPEARANCE_SCHEMA?.lineages) && APPEARANCE_SCHEMA.lineages.length >= 8
+    ? APPEARANCE_SCHEMA.lineages
+    : FALLBACK_LINEAGES;
+  if (typeof source === 'number' && Number.isInteger(source) && source >= 0 && source < list.length) {
+    return { idx: source, meta: list[source] };
+  }
+  if (typeof source === 'string' && source.trim()) {
+    const q = _normalizeLineageKey(source);
+    const idx = list.findIndex(item => item.id === q || item.name === q);
+    if (idx >= 0) return { idx, meta: list[idx] };
+  }
+  if (source && typeof source === 'object') {
+    const app = (source.appearance && typeof source.appearance === 'object') ? source.appearance : source;
+    if (_isModularCharAppearance(app) && Number.isInteger(app.lineageIdx) && app.lineageIdx >= 0 && app.lineageIdx < list.length) {
+      return { idx: app.lineageIdx, meta: list[app.lineageIdx] };
+    }
+    if (typeof app.lineage === 'string' && app.lineage.trim()) {
+      const q = _normalizeLineageKey(app.lineage);
+      const idx = list.findIndex(item => item.id === q);
+      if (idx >= 0) return { idx, meta: list[idx] };
+    }
+    if (Number.isInteger(app.lineageIdx) && app.lineageIdx >= 0 && app.lineageIdx < list.length) {
+      return { idx: app.lineageIdx, meta: list[app.lineageIdx] };
+    }
+    if (typeof source.lineage === 'string' && source.lineage.trim()) {
+      const q = _normalizeLineageKey(source.lineage);
+      const idx = list.findIndex(item => item.id === q);
+      if (idx >= 0) return { idx, meta: list[idx] };
+    }
+    if (Number.isInteger(source.lineageIdx) && source.lineageIdx >= 0 && source.lineageIdx < list.length) {
+      return { idx: source.lineageIdx, meta: list[source.lineageIdx] };
+    }
+  }
+  return { idx: 0, meta: list[0] };
+}
+
+function _getLineageMeta(source) {
+  return _resolveLineageEntry(source).meta;
+}
+
+function _cloneAndSyncAppearance(rawApp, fallbackName = '', lineageOverride = undefined) {
+  if (!rawApp || typeof rawApp !== 'object') return null;
+  if (_isModularCharAppearance(rawApp)) {
+    const copy = { ...rawApp };
+    const resolved = lineageOverride !== undefined
+      ? _resolveLineageEntry(lineageOverride)
+      : _resolveLineageEntry(copy);
+    copy.lineageIdx = resolved.idx;
+    copy.lineage = LINEAGE_ID_ORDER[resolved.idx] || resolved.meta.id || 'human';
+    return copy;
+  }
+  const patched = lineageOverride !== undefined
+    ? { ...rawApp, lineage: _resolveLineageEntry(lineageOverride).meta.id }
+    : (typeof rawApp.lineage === 'string' && LINEAGE_ID_ALIASES[rawApp.lineage.trim().toLowerCase()]
+      ? { ...rawApp, lineage: _normalizeLineageKey(rawApp.lineage) }
+      : rawApp);
+  return normalizeAppearance(patched, fallbackName);
+}
+
+function _combineBackstoryBonuses(childMeta, adultMeta) {
+  const bonuses = {};
+  for (const [k, v] of Object.entries(childMeta?.skillBonuses || {})) {
+    const n = Number(v) || 0;
+    if (n !== 0) bonuses[k] = (bonuses[k] || 0) + n;
+  }
+  for (const [k, v] of Object.entries(adultMeta?.skillBonuses || {})) {
+    const n = Number(v) || 0;
+    if (n !== 0) bonuses[k] = (bonuses[k] || 0) + n;
+  }
+  return bonuses;
+}
+
+const WIZARD_SKILL_KEYS = Object.freeze(['combat', 'farm', 'mine', 'build', 'craft', 'research']);
+
+function _hasWizardSkillKeys(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  return WIZARD_SKILL_KEYS.some(k => Object.prototype.hasOwnProperty.call(obj, k));
+}
+
+function _syncWizardSkillAliases(skills, passions = null) {
+  if (!skills || typeof skills !== 'object') return;
+  skills.combat = Math.max(_clampSkill(skills.shooting), _clampSkill(skills.melee));
+  skills.farm = _clampSkill(skills.plants);
+  skills.mine = _clampSkill(skills.mining);
+  skills.build = _clampSkill(skills.construction);
+  skills.craft = _clampSkill(skills.crafting);
+  skills.research = _clampSkill(skills.intellectual);
+  if (passions && typeof passions === 'object') {
+    passions.combat = Math.max(Number(passions.shooting) || 0, Number(passions.melee) || 0);
+    passions.farm = Number(passions.plants) || 0;
+    passions.mine = Number(passions.mining) || 0;
+    passions.build = Number(passions.construction) || 0;
+    passions.craft = Number(passions.crafting) || 0;
+    passions.research = Number(passions.intellectual) || 0;
+  }
+}
+
+const SURNAMES = [
+  '林', '苏', '陈', '顾', '陆', '沈', '周', '叶', '江', '许', '韩', '白', '萧', '温', '谢', '秦',
+  '宋', '唐', '楚', '裴', '晏', '姜', '宁', '程', '傅', '柳', '穆', '卫', '方', '殷', '季', '云',
+];
+const FEMALE_GIVEN_NAMES = [
+  '清秋', '青禾', '明月', '书瑶', '云舒', '安澜', '芷柔', '轻眉', '映雪', '晚吟', '知微', '云裳',
+  '疏影', '听兰', '素衣', '枕书', '念瑶', '青黛', '寒烟', '灵犀', '采薇', '凝霜', '佩兰', '若水',
+  '初霁', '栖霞', '拂柳', '惊鸿', '宛凝', '玉蘅', '竹韵', '望舒', '照影', '清漪', '绛雪', '南枝',
+];
+const MALE_GIVEN_NAMES = [
+  '墨白', '长风', '知行', '远山', '景川', '玄真', '星河', '铁柱', '镇岳', '承影', '凌风', '子期',
+  '青冥', '扶摇', '寒川', '怀瑾', '孤舟', '逐云', '惊蛰', '问道', '临渊', '断尘', '沧溟', '归鸿',
+  '明渊', '松鹤', '衡岳', '照夜', '清晏', '玄策', '云起', '破军', '剑心', '柏舟', '沉渊', '止戈',
+];
+const GIVEN_NAMES = [...MALE_GIVEN_NAMES, ...FEMALE_GIVEN_NAMES];
+
+export function rollRandomDiscipleName(seed = Date.now(), gender = 'female', excludeNames = null) {
+  const rng = seededRng(seed);
+  const gStr = String(gender || '').trim().toLowerCase();
+  const isMale = (gStr === 'm' || gStr === 'male' || gStr === '男');
+  const isFemale = (gStr === 'f' || gStr === 'female' || gStr === '女');
+  const pool = isMale ? MALE_GIVEN_NAMES : (isFemale ? FEMALE_GIVEN_NAMES : (rng() < 0.5 ? MALE_GIVEN_NAMES : FEMALE_GIVEN_NAMES));
+  let excludeSet = null;
+  if (excludeNames instanceof Set) excludeSet = excludeNames;
+  else if (Array.isArray(excludeNames)) excludeSet = new Set(excludeNames.filter(Boolean));
+  else if (typeof excludeNames === 'string' && excludeNames.trim()) excludeSet = new Set([excludeNames.trim()]);
+
+  let picked = '';
+  for (let tries = 0; tries < 24; tries++) {
+    const sn = SURNAMES[Math.floor(rng() * SURNAMES.length)];
+    const gn = pool[Math.floor(rng() * pool.length)];
+    picked = sn + gn;
+    if (!excludeSet || !excludeSet.has(picked)) break;
+  }
+  return picked;
+}
 
 export const SCHEDULE_MODES = Object.freeze({
   anything: { id: 'anything', name: '自由', short: '自', color: '#64748b' },
@@ -133,29 +541,305 @@ export function ensureColonySimState(game) {
 }
 
 function seededRng(seed) {
-  let s = (Number(seed) || 12345) >>> 0;
+  let h = (Number(seed) || 12345) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  let s = ((h ^ (h >>> 16)) >>> 0) || 0x9e3779b9;
   return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
 // =========================================================================
 // 4. 门人/开拓者完整人物卡生成（技能 0–20 + 热情 + 特性 + 经历 + 1-4 工作 + 24h 作息）
 // =========================================================================
+export function ensureColonistBackstoryFields(col, seed = null) {
+  if (!col || typeof col !== 'object') return col;
+  const rawSeed = _isValidNumericInput(seed)
+    ? Number(seed)
+    : (_isValidNumericInput(col.appearanceSeed)
+      ? Number(col.appearanceSeed)
+      : String(col.id || col.name || '2026').split('').reduce((a, c) => ((a * 31 + c.charCodeAt(0)) >>> 0), 2026));
+  const rng = seededRng(rawSeed);
+  const pick = arr => arr[Math.floor(rng() * arr.length)];
+
+  col.age = _clampAge(col.age, 18 + Math.floor(rng() * 44));
+
+  const childMeta = _findBackstoryExact('childhood', col.childhoodId)
+    || _findBackstoryExact('childhood', col.childhood)
+    || _findBackstoryExact('childhood', col.childhoodBg)
+    || pick(CHILDHOOD_CATALOG);
+  const adultMeta = _findBackstoryExact('adulthood', col.adulthoodId)
+    || _findBackstoryExact('adulthood', col.adulthood)
+    || _findBackstoryExact('adulthood', col.adultBg)
+    || pick(ADULTHOOD_CATALOG);
+
+  col.childhoodId = childMeta.id;
+  col.childhood = childMeta.name;
+  col.adulthoodId = adultMeta.id;
+  col.adulthood = adultMeta.name;
+
+  if (!col.skills || typeof col.skills !== 'object') col.skills = {};
+  if (!col.passions || typeof col.passions !== 'object') col.passions = {};
+
+  const wizMap = {
+    shooting: col.skills.combat,
+    melee: col.skills.combat,
+    plants: col.skills.farm,
+    animals: _isValidNumericInput(col.skills.farm) ? Math.max(1, Number(col.skills.farm) - 1) : undefined,
+    cooking: _isValidNumericInput(col.skills.farm) ? Math.max(1, Number(col.skills.farm) - 1) : undefined,
+    mining: col.skills.mine,
+    construction: col.skills.build,
+    crafting: col.skills.craft,
+    artistic: _isValidNumericInput(col.skills.craft) ? Math.max(1, Number(col.skills.craft) - 1) : undefined,
+    intellectual: col.skills.research,
+    medical: _isValidNumericInput(col.skills.research) ? Math.max(1, Number(col.skills.research) - 1) : undefined,
+    social: _isValidNumericInput(col.skills.research) ? Math.max(1, Number(col.skills.research) - 1) : undefined,
+  };
+  const wizPasMap = {
+    shooting: col.passions.combat,
+    melee: col.passions.combat,
+    plants: col.passions.farm,
+    animals: 0,
+    cooking: 0,
+    mining: col.passions.mine,
+    construction: col.passions.build,
+    crafting: col.passions.craft,
+    artistic: 0,
+    intellectual: col.passions.research,
+    medical: 0,
+    social: 0,
+  };
+
+  for (const sk of SKILL_DEFS) {
+    if (!_isValidNumericInput(col.skills[sk.id])) {
+      const mapped = wizMap[sk.id];
+      col.skills[sk.id] = _clampSkill(_isValidNumericInput(mapped) ? mapped : (2 + Math.floor(rng() * 7)));
+    }
+    if (!_isValidNumericInput(col.passions[sk.id])) {
+      const mp = wizPasMap[sk.id];
+      const pr = rng();
+      col.passions[sk.id] = _isValidNumericInput(mp) ? Math.max(0, Math.min(2, Math.round(Number(mp)))) : (pr < 0.14 ? 2 : (pr < 0.36 ? 1 : 0));
+    }
+  }
+
+  const bonuses = _combineBackstoryBonuses(childMeta, adultMeta);
+  const existingBase = (col._baseSkills && typeof col._baseSkills === 'object')
+    ? col._baseSkills
+    : ((col.baseSkills && typeof col.baseSkills === 'object') ? col.baseSkills : null);
+
+  if (!existingBase) {
+    const derived = {};
+    const applied = {};
+    for (const sk of SKILL_DEFS) {
+      const cur = _clampSkill(col.skills[sk.id]);
+      const b = Number(bonuses[sk.id]) || 0;
+      const baked = Math.min(cur, b);
+      derived[sk.id] = _clampSkill(cur - baked);
+      if (baked !== 0) applied[sk.id] = baked;
+    }
+    col._baseSkills = derived;
+    col.baseSkills = { ...derived };
+    col._appliedBackstoryBonuses = applied;
+  } else {
+    const normBase = {};
+    for (const sk of SKILL_DEFS) {
+      normBase[sk.id] = _clampSkill(existingBase[sk.id]);
+    }
+    col._baseSkills = normBase;
+    col.baseSkills = { ...normBase };
+    if (!col._appliedBackstoryBonuses || typeof col._appliedBackstoryBonuses !== 'object') {
+      col._appliedBackstoryBonuses = bonuses;
+    }
+  }
+
+  if (!col.workPriorities || typeof col.workPriorities !== 'object') {
+    col.workPriorities = recomputeColonistWorkPriorities(col.skills);
+  }
+  if (!Array.isArray(col.traits) || col.traits.length === 0) {
+    const traitKeys = Object.keys(TRAIT_DEFS);
+    const t1 = pick(traitKeys);
+    let t2 = pick(traitKeys);
+    if (t2 === t1) t2 = traitKeys[(traitKeys.indexOf(t1) + 3) % traitKeys.length];
+    col.traits = [t1, t2];
+  }
+  col.bio = composeColonistBio(col).narrative;
+  return col;
+}
+
+export function applyColonistProfileEdits(cand, patch = {}) {
+  if (!cand || typeof cand !== 'object') return cand;
+  const p = (patch && typeof patch === 'object') ? patch : {};
+  const hadWizardKeys = _hasWizardSkillKeys(cand.skills);
+
+  const existingBase = (cand._baseSkills && typeof cand._baseSkills === 'object')
+    ? cand._baseSkills
+    : ((cand.baseSkills && typeof cand.baseSkills === 'object') ? cand.baseSkills : null);
+
+  if (!existingBase) {
+    const prevChild = _findBackstoryExact('childhood', cand.childhoodId || cand.childhood);
+    const prevAdult = _findBackstoryExact('adulthood', cand.adulthoodId || cand.adulthood);
+    const prevApplied = (cand._appliedBackstoryBonuses && typeof cand._appliedBackstoryBonuses === 'object')
+      ? cand._appliedBackstoryBonuses
+      : _combineBackstoryBonuses(prevChild, prevAdult);
+    const derived = {};
+    for (const sk of SKILL_DEFS) {
+      const curVal = Number(cand.skills?.[sk.id]);
+      if (Number.isFinite(curVal)) {
+        derived[sk.id] = _clampSkill(curVal - (Number(prevApplied[sk.id]) || 0));
+      } else {
+        derived[sk.id] = 0;
+      }
+    }
+    cand._baseSkills = derived;
+    cand.baseSkills = { ...derived };
+  } else {
+    const normBase = {};
+    for (const sk of SKILL_DEFS) normBase[sk.id] = _clampSkill(existingBase[sk.id]);
+    cand._baseSkills = normBase;
+    cand.baseSkills = { ...normBase };
+  }
+
+  if (p.age !== undefined) {
+    cand.age = _clampAge(p.age, cand.age ?? 26);
+  } else {
+    cand.age = _clampAge(cand.age, 26);
+  }
+
+  const nextChildInput = p.childhoodId !== undefined ? p.childhoodId : p.childhood;
+  if (nextChildInput !== undefined) {
+    const cm = getBackstoryMeta('childhood', nextChildInput);
+    cand.childhood = cm.name;
+    cand.childhoodId = cm.id;
+  } else {
+    const cm = getBackstoryMeta('childhood', cand.childhoodId || cand.childhood);
+    cand.childhood = cm.name;
+    cand.childhoodId = cm.id;
+  }
+
+  const nextAdultInput = p.adulthoodId !== undefined ? p.adulthoodId : p.adulthood;
+  if (nextAdultInput !== undefined) {
+    const am = getBackstoryMeta('adulthood', nextAdultInput);
+    cand.adulthood = am.name;
+    cand.adulthoodId = am.id;
+  } else {
+    const am = getBackstoryMeta('adulthood', cand.adulthoodId || cand.adulthood);
+    cand.adulthood = am.name;
+    cand.adulthoodId = am.id;
+  }
+
+  const nextLineageInput = p.lineage !== undefined ? p.lineage : p.lineageIdx;
+  if (nextLineageInput !== undefined) {
+    if (cand.appearance && typeof cand.appearance === 'object') {
+      cand.appearance = _cloneAndSyncAppearance(cand.appearance, cand.name || '', nextLineageInput);
+    } else {
+      const resolved = _resolveLineageEntry(nextLineageInput);
+      cand.appearance = normalizeAppearance({ lineage: resolved.meta.id }, cand.name || '');
+    }
+    if (cand.appearance?.gender) cand.gender = cand.appearance.gender;
+  }
+
+  const childMeta = getBackstoryMeta('childhood', cand.childhoodId || cand.childhood);
+  const adultMeta = getBackstoryMeta('adulthood', cand.adulthoodId || cand.adulthood);
+  const bonuses = _combineBackstoryBonuses(childMeta, adultMeta);
+  const nextSkills = {};
+  for (const sk of SKILL_DEFS) {
+    const baseVal = Number(cand._baseSkills[sk.id]) || 0;
+    const bon = Number(bonuses[sk.id]) || 0;
+    nextSkills[sk.id] = _clampSkill(baseVal + bon);
+  }
+  if (hadWizardKeys) _syncWizardSkillAliases(nextSkills);
+  cand.skills = nextSkills;
+  cand._appliedBackstoryBonuses = bonuses;
+  cand.workPriorities = recomputeColonistWorkPriorities(nextSkills);
+  cand.bio = composeColonistBio(cand).narrative;
+  return cand;
+}
+
+export function rerollColonistBackstory(cand, seed = Date.now(), kind = 'both') {
+  if (!cand || typeof cand !== 'object') return cand;
+  const rng = seededRng(seed);
+  const pickDifferent = (catalog, catalogKind, currentVal) => {
+    const cur = getBackstoryMeta(catalogKind, currentVal);
+    const pool = catalog.filter(item => item.id !== cur.id && item.name !== cur.name);
+    const src = pool.length > 0 ? pool : catalog;
+    return src[Math.floor(rng() * src.length)];
+  };
+  const patch = {};
+  if (kind === 'childhood' || kind === 'both') {
+    const picked = pickDifferent(CHILDHOOD_CATALOG, 'childhood', cand.childhoodId || cand.childhood);
+    patch.childhood = picked.name;
+    patch.childhoodId = picked.id;
+  }
+  if (kind === 'adulthood' || kind === 'both') {
+    const picked = pickDifferent(ADULTHOOD_CATALOG, 'adulthood', cand.adulthoodId || cand.adulthood);
+    patch.adulthood = picked.name;
+    patch.adulthoodId = picked.id;
+  }
+  return applyColonistProfileEdits(cand, patch);
+}
+
+export function composeColonistBio(cand) {
+  const stage = getAgeStageMeta(cand?.age);
+  const lineageMeta = _getLineageMeta(cand);
+  const childMeta = getBackstoryMeta('childhood', cand?.childhoodId || cand?.childhood);
+  const adultMeta = getBackstoryMeta('adulthood', cand?.adulthoodId || cand?.adulthood);
+
+  const rankedSkills = SKILL_DEFS
+    .map(sk => ({
+      id: sk.id,
+      name: sk.name,
+      lv: _clampSkill(cand?.skills?.[sk.id] ?? 0),
+      passion: Number(cand?.passions?.[sk.id] ?? 0),
+    }))
+    .sort((a, b) => (b.lv - a.lv) || (b.passion - a.passion));
+
+  const top1 = rankedSkills[0] || { id: 'construction', name: '建造', lv: 0 };
+  const top2 = rankedSkills[1] || { id: 'plants', name: '种植', lv: 0 };
+  const aptitude = SKILL_APTITUDE[top1.id] || '宗门拓荒与日常执务';
+  const specialtyLine = `专精${top1.name}(${top1.lv})与${top2.name}(${top2.lv})，堪任${aptitude}。`;
+
+  const childBody = String(childMeta.summary || '').replace(/。+$/, '');
+  const adultBody = String(adultMeta.summary || '').replace(/。+$/, '');
+  const narrative = `身为${stage.name}（${stage.age}岁）的${lineageMeta.name}，早年为${childMeta.name}，${childBody}。此后历练为${adultMeta.name}，${adultBody}。`;
+
+  return {
+    stageName: stage.name,
+    lineageName: lineageMeta.name,
+    lineageTag: lineageMeta.tag,
+    childhoodName: childMeta.name,
+    adulthoodName: adultMeta.name,
+    childhoodSummary: childMeta.summary,
+    adulthoodSummary: adultMeta.summary,
+    specialtyLine,
+    narrative,
+  };
+}
+
 export function rollColonistCandidate(seed = Date.now()) {
   const rng = seededRng(seed);
   const pick = arr => arr[Math.floor(rng() * arr.length)];
   const name = pick(SURNAMES) + pick(GIVEN_NAMES);
-  const age = 19 + Math.floor(rng() * 34);
-  const childhood = pick(CHILDHOOD_BG);
-  const adulthood = pick(ADULT_BG);
+  const age = _clampAge(18 + Math.floor(rng() * 45), 26);
+  const childMeta = pick(CHILDHOOD_CATALOG);
+  const adultMeta = pick(ADULTHOOD_CATALOG);
+  const childhood = childMeta.name;
+  const adulthood = adultMeta.name;
+  const childhoodId = childMeta.id;
+  const adulthoodId = adultMeta.id;
 
+  const baseSkills = {};
   const skills = {};
   const passions = {};
+  const bonuses = _combineBackstoryBonuses(childMeta, adultMeta);
   for (const sk of SKILL_DEFS) {
     const base = Math.floor(rng() * 9) + (rng() < 0.22 ? Math.floor(rng() * 7) : 0);
-    skills[sk.id] = Math.min(18, base);
+    const clampedBase = _clampSkill(Math.min(18, base));
+    baseSkills[sk.id] = clampedBase;
+    skills[sk.id] = _clampSkill(clampedBase + (Number(bonuses[sk.id]) || 0));
     const pr = rng();
     passions[sk.id] = pr < 0.14 ? 2 : (pr < 0.38 ? 1 : 0);
   }
@@ -180,23 +864,71 @@ export function rollColonistCandidate(seed = Date.now()) {
     return 'anything';
   });
 
-  const workPriorities = {
-    firefight: 1,
-    doctor: skills.medical >= 5 ? 2 : 3,
-    warden: skills.social >= 5 ? 2 : 0,
-    handle: skills.animals >= 5 ? 2 : 3,
-    cook: skills.cooking >= 5 ? 2 : 3,
-    hunt: skills.shooting >= 6 ? 2 : 0,
-    construct: skills.construction >= 5 ? 2 : 3,
-    grow: skills.plants >= 5 ? 2 : 3,
-    mine: skills.mining >= 5 ? 2 : 3,
-    craft: skills.crafting >= 5 ? 2 : 3,
-    haul: 3,
-    clean: 3,
-    research: skills.intellectual >= 6 ? 2 : 4,
-  };
+  const workPriorities = recomputeColonistWorkPriorities(skills);
 
-  return { name, age, childhood, adulthood, skills, passions, traits, schedule, workPriorities };
+  const gender = inferGenderFromName(name);
+  const appearance = rollRandomAppearance(((Number(seed) || 1) ^ 0x9e3779b9) >>> 0, gender);
+  const cand = {
+    name, gender, appearance, age,
+    childhood, childhoodId, adulthood, adulthoodId,
+    baseSkills, _baseSkills: { ...baseSkills }, _appliedBackstoryBonuses: bonuses,
+    skills, passions, traits, schedule, workPriorities,
+  };
+  cand.bio = composeColonistBio(cand).narrative;
+  return cand;
+}
+
+export function rerollColonistStats(prevCandidate, seed = Date.now()) {
+  let fresh = rollColonistCandidate(seed);
+  if (prevCandidate && typeof prevCandidate === 'object' && Array.isArray(prevCandidate.traits) && prevCandidate.traits.length > 0) {
+    const prevKey = [...prevCandidate.traits].sort().join('|');
+    const nextKey = Array.isArray(fresh.traits) ? [...fresh.traits].sort().join('|') : '';
+    if (prevKey && prevKey === nextKey) {
+      fresh = rollColonistCandidate(((Number(seed) || 1) + 0x51f27) >>> 0);
+    }
+  }
+  if (!prevCandidate || typeof prevCandidate !== 'object') return fresh;
+  const keepName = String(prevCandidate.name || fresh.name || '门人').trim().slice(0, 10) || fresh.name;
+  const keepApp = prevCandidate.appearance
+    ? _cloneAndSyncAppearance(prevCandidate.appearance, keepName)
+    : fresh.appearance;
+  const keepAge = _isValidNumericInput(prevCandidate.age)
+    ? _clampAge(prevCandidate.age, fresh.age)
+    : fresh.age;
+  const childMeta = _findBackstoryExact('childhood', prevCandidate.childhoodId || prevCandidate.childhood)
+    || getBackstoryMeta('childhood', fresh.childhoodId);
+  const adultMeta = _findBackstoryExact('adulthood', prevCandidate.adulthoodId || prevCandidate.adulthood)
+    || getBackstoryMeta('adulthood', fresh.adulthoodId);
+  const hadWizardKeys = _hasWizardSkillKeys(prevCandidate.skills);
+  const next = {
+    ...prevCandidate,
+    ...fresh,
+    name: keepName,
+    gender: keepApp?.gender || prevCandidate.gender || fresh.gender,
+    appearance: keepApp,
+    ...(prevCandidate.appearanceSeed !== undefined ? { appearanceSeed: prevCandidate.appearanceSeed } : {}),
+    ...(prevCandidate.role !== undefined ? { role: prevCandidate.role } : {}),
+    ...(prevCandidate.facingDir !== undefined ? { facingDir: prevCandidate.facingDir } : {}),
+    age: keepAge,
+    childhood: childMeta.name,
+    childhoodId: childMeta.id,
+    adulthood: adultMeta.name,
+    adulthoodId: adultMeta.id,
+    baseSkills: { ...fresh.baseSkills },
+    _baseSkills: { ...fresh.baseSkills },
+  };
+  if (hadWizardKeys) {
+    next.skills = { ...next.skills, combat: 0, farm: 0, mine: 0, build: 0, craft: 0, research: 0 };
+  }
+  applyColonistProfileEdits(next, {});
+  if (hadWizardKeys) {
+    _syncWizardSkillAliases(next.skills, next.passions);
+  }
+  return next;
+}
+
+export function rerollColonistStatsOnly(prevCandidate, seed = Date.now()) {
+  return rerollColonistStats(prevCandidate, seed);
 }
 
 const LEGACY_TRAIT_MAP = Object.freeze({
@@ -239,9 +971,13 @@ export function ensureDiscipleProfile(d, seedOffset = 0) {
     d.traits = norm;
   }
   d._colonySimRolled = true;
-  if (!d.childhood) d.childhood = rolled.childhood;
-  if (!d.adulthood) d.adulthood = rolled.adulthood;
-  if (!Number.isFinite(d.age)) d.age = rolled.age;
+  const childMeta = _findBackstoryExact('childhood', d.childhoodId || d.childhood);
+  const adultMeta = _findBackstoryExact('adulthood', d.adulthoodId || d.adulthood);
+  if (!d.childhood || typeof d.childhood !== 'string') d.childhood = childMeta ? childMeta.name : rolled.childhood;
+  if (!d.childhoodId) d.childhoodId = (childMeta || getBackstoryMeta('childhood', d.childhood)).id;
+  if (!d.adulthood || typeof d.adulthood !== 'string') d.adulthood = adultMeta ? adultMeta.name : rolled.adulthood;
+  if (!d.adulthoodId) d.adulthoodId = (adultMeta || getBackstoryMeta('adulthood', d.adulthood)).id;
+  d.age = _clampAge(d.age, rolled.age);
   if (!Array.isArray(d.schedule) || d.schedule.length !== 24) d.schedule = [...rolled.schedule];
   // 13 列殖民事务优先级独立存于 colonyWorkPriorities，避免破坏 colonyZones.js 的 8 键 Schema v5 存档校验！
   if (!d.colonyWorkPriorities || typeof d.colonyWorkPriorities !== 'object') {
@@ -259,6 +995,13 @@ export function ensureDiscipleProfile(d, seedOffset = 0) {
   }
   if (!d.healthSim || typeof d.healthSim !== 'object') {
     d.healthSim = { bleeding: 0, infection: 0, immunity: 0, tended: false };
+  }
+  if (d.appearance && typeof d.appearance === 'object') {
+    d.appearance = _cloneAndSyncAppearance(d.appearance, d.name);
+    if (d.appearance?.gender) d.gender = d.appearance.gender;
+  }
+  if (!d.bio || typeof d.bio !== 'string') {
+    d.bio = composeColonistBio(d).narrative;
   }
   return d;
 }
@@ -702,7 +1445,25 @@ function registerBuiltinStorytellerIncidents() {
       execute: (game, { day, ctr }) => {
         const cand = rollColonistCandidate(Date.now() + day * 37);
         const d = createDisciple((ctr.tx - 8) * TILE_SIZE, (ctr.ty + 5) * TILE_SIZE, 'worker', cand.name);
-        Object.assign(d, cand);
+        Object.assign(d, {
+          age: cand.age,
+          childhood: cand.childhood,
+          childhoodId: cand.childhoodId,
+          adulthood: cand.adulthood,
+          adulthoodId: cand.adulthoodId,
+          gender: cand.gender,
+          appearance: cand.appearance,
+          baseSkills: { ...cand.baseSkills },
+          _baseSkills: { ...cand.baseSkills },
+          _appliedBackstoryBonuses: { ...(cand._appliedBackstoryBonuses || {}) },
+          skills: { ...cand.skills },
+          passions: { ...cand.passions },
+          traits: [...cand.traits],
+          schedule: [...cand.schedule],
+          colonyWorkPriorities: { ...cand.workPriorities },
+          _colonySimRolled: true,
+        });
+        ensureDiscipleProfile(d);
         d.hp = Math.max(25, Math.round((d.maxHp || 100) * 0.45));
         game.disciples.push(d);
         return { text: `求救逃生舱坠落！落难旅人【${d.name}（${d.adulthood}）】请求庇护并加入宗门！`, tone: 'good' };

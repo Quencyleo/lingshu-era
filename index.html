@@ -45,68 +45,69 @@
       </div>
 
       <div id="titleSetupDrawer" class="title-setup-drawer hidden">
-        <div class="title-form-compact">
-          <label>
-            <span>宗门名号</span>
-            <input id="inputSectName" type="text" value="太初天工宗" maxlength="14" />
-          </label>
-          <label>
-            <span>掌门道号</span>
-            <input id="inputPlayerName" type="text" value="林玄机" maxlength="10" />
-          </label>
-          <label>
-            <span>天道叙事者</span>
-            <select id="selectStoryteller">
-              <option value="classic_chronicler" selected>太初编年史 · 经典均衡（按财富稳步考验）</option>
-              <option value="peaceful_keeper">青云守望者 · 温润田园（长间隔温和休闲）</option>
-              <option value="chaos_weaver">无常天道 · 混沌剧变（随机天灾与奇珍空投）</option>
-            </select>
-          </label>
-          <label id="originFieldRow" class="hidden">
-            <span>自由模式出身</span>
-            <select id="selectOrigin">
-              <option value="cultivator">隐世剑修（高武艺，开局青钢剑+筑基丹）</option>
-              <option value="engineer">前芯片架构师（开局传送带+钻机+光伏阵）</option>
-              <option value="farmer">灵植大户（开局灵稻种子+灵泉井+300灵币）</option>
-              <option value="commander">末世军团长（开局符篆步枪+精锐护卫）</option>
-            </select>
-          </label>
-        </div>
-        <div id="colonistRerollBox" class="hidden" style="margin:6px 0 8px;padding:7px 9px;background:rgba(15,20,28,0.72);border:1px solid rgba(212,166,82,0.3);border-radius:4px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-            <span style="font-size:11px;color:#d4a652;font-weight:700;">开拓先遣队（3 名随机门人）</span>
-            <button id="btnRerollColonists" type="button" class="btn-secondary btn-sm" style="padding:2px 8px;font-size:11px;">重掷门人</button>
+        <div class="title-setup-layout">
+          <div class="title-setup-left">
+            <div class="title-form-compact">
+              <label>
+                <span>宗门名号</span>
+                <input id="inputSectName" type="text" value="太初天工宗" maxlength="14" />
+              </label>
+              <label>
+                <span>掌门道号</span>
+                <input id="inputPlayerName" type="text" value="林玄机" maxlength="10" />
+              </label>
+              <label>
+                <span>天道叙事者</span>
+                <select id="selectStoryteller">
+                  <option value="classic_chronicler" selected>太初编年史 · 经典均衡（按财富稳步考验）</option>
+                  <option value="peaceful_keeper">青云守望者 · 温润田园（长间隔温和休闲）</option>
+                  <option value="chaos_weaver">无常天道 · 混沌剧变（随机天灾与奇珍空投）</option>
+                </select>
+              </label>
+              <label id="originFieldRow" class="hidden">
+                <span>自由模式出身</span>
+                <select id="selectOrigin">
+                  <option value="cultivator">隐世剑修（高武艺，开局青钢剑+筑基丹）</option>
+                  <option value="engineer">前芯片架构师（开局传送带+钻机+光伏阵）</option>
+                  <option value="farmer">灵植大户（开局灵稻种子+灵泉井+300灵币）</option>
+                  <option value="commander">末世军团长（开局符篆步枪+精锐护卫）</option>
+                </select>
+              </label>
+            </div>
+            <div class="title-mode-row">
+              <label class="mode-toggle-label">
+                <input id="checkGuidedTutorial" type="checkbox" checked />
+                <span class="mode-toggle-text">
+                  <b>启蒙漫游模式（推荐）</b>
+                  <small>从荒原残火独行起步，取消勾选切换自由沙盒</small>
+                </span>
+              </label>
+            </div>
+            <div class="title-setup-actions">
+              <button id="btnStartNew" type="button" class="btn-primary btn-lg" style="flex:1;">正式启程</button>
+              <button id="btnSwitchToWizard" type="button" class="btn-secondary btn-sm" title="切换至四步宗门初创向导">四步向导</button>
+              <button id="btnCancelSetup" type="button" class="btn-secondary btn-sm">返回</button>
+            </div>
           </div>
-          <div id="colonistRerollList" style="display:flex;flex-direction:column;gap:4px;font-size:11px;color:#cbd5e1;"></div>
+          <div id="colonistRerollBox" class="title-colonist-studio hidden">
+            <div class="colonist-studio-head">
+              <div class="colonist-studio-title">开拓先遣队</div>
+              <div class="colonist-studio-head-btns">
+                <button id="btnRandomAllAppearances" type="button" class="btn-secondary btn-sm">全队随机外形</button>
+                <button id="btnRerollColonists" type="button" class="btn-secondary btn-sm">全队重掷技能</button>
+              </div>
+            </div>
+            <div id="colonistRerollList" class="colonist-studio-body"></div>
+          </div>
         </div>
-        <div class="title-mode-row">
-          <label class="mode-toggle-label">
-            <input id="checkGuidedTutorial" type="checkbox" checked />
-            <span class="mode-toggle-text">
-              <b>启蒙漫游模式（推荐）</b>
-              <small>从荒原残火独行起步，取消勾选切换自由沙盒</small>
-            </span>
-          </label>
-        </div>
-        <div class="title-setup-actions">
-          <button id="btnStartNew" class="btn-primary btn-lg" style="flex:1;">正式启程</button>
-          <button id="btnCancelSetup" class="btn-secondary btn-sm">返回</button>
-        </div>
-      </div>
-
-      <div class="title-controls-hint">
-        <code>WASD</code> 移动 · <code>Space</code> 闪避翻滚 · <code>按住Q</code> 快捷轮盘 · <code>左键</code> 挥剑/交互 · <code>E</code> 卷轴
       </div>
     </div>
-    <!-- v3.8 灵舟坠降 · 宗门初创四步向导（剧本 / 天机难度 / 灵域种子 / 门人掷骰） -->
+    <!-- 灵舟坠降 · 宗门初创四步向导（剧本 / 天机难度 / 灵域种子 / 门人定制） -->
     <div id="colonyWizardOverlay" class="cw-panel hidden" role="dialog" aria-modal="true" aria-label="宗门初创向导">
       <div class="cw-header">
         <div class="cw-title-wrap">
           <span class="cw-seal">初创</span>
-          <div>
-            <div class="cw-title">宗门初创 · 灵舟启程</div>
-            <div class="cw-subtitle">择剧本 · 定天机 · 星球择地 · 掷门人</div>
-          </div>
+          <div class="cw-title">宗门初创 · 灵舟启程</div>
         </div>
         <div id="cwSteps" class="cw-steps">
           <button type="button" class="cw-step-btn active" data-step="0"><span>一</span>选择剧本</button>
@@ -114,7 +115,10 @@
           <button type="button" class="cw-step-btn" data-step="2"><span>三</span>星球择地</button>
           <button type="button" class="cw-step-btn" data-step="3"><span>四</span>掷骰门人</button>
         </div>
-        <button type="button" id="btnCloseColonyWizard" class="cw-close-btn" title="返回标题 [Esc]">× 返回</button>
+        <div class="cw-header-right">
+          <button type="button" id="btnOpenQuickSetup" class="cw-close-btn" title="切换至经典快速开局表单">快速开局</button>
+          <button type="button" id="btnCloseColonyWizard" class="cw-close-btn" title="返回标题 [Esc]">× 返回</button>
+        </div>
       </div>
       <div id="cwBody" class="cw-body"></div>
       <div class="cw-footer">
@@ -149,6 +153,18 @@
       </div>
     </div>
 
+    <!-- 可一键关闭的新手操作速览卡（位于左上角，自动推开物资树零重叠） -->
+    <div id="controlsLearnCard" class="controls-learn-card">
+      <div class="clc-head">
+        <span class="clc-title">上手操作速览</span>
+        <div class="clc-head-btns">
+          <button type="button" id="btnClcFull" class="clc-link-btn" title="打开完整操作与键位学习指南 [?]">全部键位</button>
+          <button type="button" id="btnClcClose" class="clc-close-btn" title="关闭速览卡（可随时点底部「指南 ?」打开）">×</button>
+        </div>
+      </div>
+      <div id="controlsLearnList" class="clc-list"></div>
+    </div>
+
     <!-- 攻城战专用战术微条（平时隐藏） -->
     <div id="siegeRibbon" class="siege-ribbon hidden">
       <div class="siege-ribbon-top">
@@ -160,9 +176,9 @@
       </div>
       <div class="siege-ribbon-cmds">
         <button id="btnSiegeTactics" class="order-btn" title="Tab 切换战术框选与亲身冲阵">[Tab] 战术框选</button>
-        <button class="order-btn" data-order="follow" title="快捷键 Z：随从跟随">[Z]跟随</button>
+        <button class="order-btn" data-order="hold" title="快捷键 Z：列阵集结">[Z]集结</button>
         <button class="order-btn active" data-order="charge" title="快捷键 X：全军冲锋破门">[X]冲锋</button>
-        <button class="order-btn" data-order="hold" title="快捷键 C：固守阵线">[C]固守</button>
+        <button class="order-btn" data-order="follow" title="快捷键 C：撤退回阵">[C]撤退</button>
       </div>
     </div>
 
@@ -235,9 +251,6 @@
           </button>
           <button id="btnToggleLog" class="clock-icon-btn" title="展开/收起宗门纪事">
             <span class="ui-ico ui-ico-xs" data-ui-icon="log" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="3" y="2" width="10" height="12" fill="none" stroke="#d0d8e4" stroke-width="1.4"/><path d="M5 5 H11 M5 8 H11 M5 11 H9" stroke="#d0d8e4" stroke-width="1.2"/></svg></span>
-          </button>
-          <button id="btnOpenScrollTop" class="clock-icon-btn" title="打开宗门百宝卷轴 [E]">
-            <span class="ui-ico ui-ico-xs" data-ui-icon="menu" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 4 H13 M3 8 H13 M3 12 H13" stroke="#e6ebf2" stroke-width="1.6"/></svg></span>
           </button>
           <button id="btnAudioToggle" class="clock-icon-btn" title="开关音效与古筝配乐">
             <span class="ui-ico ui-ico-xs" data-ui-icon="audio_on" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 6 H6 L10 3 V13 L6 10 H3 Z" fill="#3eb89a"/><path d="M12 6 V10 M14 4 V12" stroke="#3eb89a" stroke-width="1.4"/></svg></span>
@@ -384,15 +397,20 @@
     </div>
     <div id="edictQuickbar" class="edict-quickbar hidden"></div>
     <div id="vehicleHudBar" class="vehicle-hud-bar hidden"></div>
+    <div id="entryControlsGuide" class="entry-controls-guide hidden" aria-live="polite"></div>
     <div id="interactionPrompt" class="interaction-prompt hidden"></div>
     <div id="contextHintBar" class="context-hint hidden"></div>
     <div class="bottom-toolbar-wrap">
       <div class="hotbar" id="hotbarSlots">
         <!-- 1-0 槽位与背包第一行实时同步 -->
       </div>
-      <button id="btnOpenScroll" class="scroll-entry-btn" title="打开宗门百宝卷轴（背包 / 制作 / 营造 / 灵市 / 军团 / 演化树 / 星图）[E]">
+      <button id="btnOpenScroll" class="scroll-entry-btn" title="打开宗门百宝卷轴（背包 / 门人 / 制作 / 演化 / 设置）[E]">
         <span class="scroll-entry-icon ui-ico" data-ui-icon="menu" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M3 4 H13 M3 8 H13 M3 12 H13" stroke="#d4a652" stroke-width="1.6"/></svg></span>
         <kbd>E</kbd>
+      </button>
+      <button id="btnOpenGuideBar" type="button" class="guide-entry-btn" title="打开统一操作与键位学习指南 [?]">
+        <span>指南</span>
+        <kbd>?</kbd>
       </button>
     </div>
   </footer>
@@ -404,9 +422,8 @@
         <button class="folder-tab" data-modal="profile" title="掌门个人属性与装备 [U]">角色</button>
         <button class="folder-tab" data-modal="inventory" title="随身背包 [E]">背包</button>
         <button class="folder-tab" data-modal="craft" title="锻造与炼丹 [I]">制作</button>
-        <button class="folder-tab" data-modal="build" title="宗门营造 [B]">营造</button>
         <button class="folder-tab" data-modal="market" title="青云灵市 [V]">灵市</button>
-        <button class="folder-tab" data-modal="colony" title="宗门门人与军团 [P]">门人</button>
+        <button class="folder-tab" data-modal="colony" title="宗门门人与分工 [P]">门人</button>
         <button class="folder-tab" data-modal="tech" title="科技、文明与修为演化树 [K]">演化</button>
         <button class="folder-tab" data-modal="worldmap" title="九州舆图与诸天星图 [M]">星图</button>
         <button class="folder-tab" data-modal="oracle" title="天道问策与系统设置 [G]">设置</button>
@@ -416,6 +433,7 @@
           <h2 id="modalTitle">宗门卷轴</h2>
           <div id="modalTabs" class="modal-tabs"></div>
           <div class="modal-header-right">
+            <button id="btnModalUiMode" type="button" class="modal-codex-btn modal-uimode-btn" title="切换界面递进精简模式与全功能展开模式">精简递进</button>
             <button id="btnModalCodex" class="modal-codex-btn" title="查阅万象录与快捷键 [H]">万象录</button>
             <button id="btnCloseModal" class="modal-close" title="关闭 [Esc]">
               <span class="ui-ico ui-ico-xs" data-ui-icon="close" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 4 L12 12 M12 4 L4 12" stroke="#e6ebf2" stroke-width="1.6"/></svg></span>
@@ -455,7 +473,7 @@
       <div class="hotkey-sheet-head">
         <h3>
           <span class="ui-ico" data-ui-icon="help" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="8" fill="none" stroke="#d4a652" stroke-width="1.4"/><path d="M4 7 H6 M7 7 H9 M10 7 H12 M5 10 H11" stroke="#d4a652" stroke-width="1.3"/></svg></span>
-          灵枢纪元 · 情境快捷键与手柄速查
+          灵枢纪元 · 操作与键位指南
         </h3>
         <button id="btnCloseHotkeyOverlay" class="modal-close" title="关闭 [Esc / ?]">
           <span class="ui-ico ui-ico-xs" data-ui-icon="close" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 4 L12 12 M12 4 L4 12" stroke="#e6ebf2" stroke-width="1.6"/></svg></span>

@@ -301,11 +301,17 @@ export function hashSeedString(raw) {
   return (Math.abs(h) % 900000) + 10000;
 }
 
-export function rollStartingPet(scenarioId = 'crashlanded') {
+export function rollStartingPet(scenarioId = 'crashlanded', prevPet = null) {
   const sc = OPENING_SCENARIOS[scenarioId] || OPENING_SCENARIOS.crashlanded;
   if (!sc.petEnabled) return null;
-  const pick = PET_CANDIDATES[Math.floor(Math.random() * PET_CANDIDATES.length)];
-  const petName = pick.names[Math.floor(Math.random() * pick.names.length)];
+  const speciesPool = (prevPet && prevPet.speciesId && PET_CANDIDATES.length > 1)
+    ? PET_CANDIDATES.filter(p => p.speciesId !== prevPet.speciesId)
+    : PET_CANDIDATES;
+  const pick = speciesPool[Math.floor(Math.random() * speciesPool.length)] || PET_CANDIDATES[0];
+  const namePool = (prevPet && prevPet.name && pick.names.length > 1)
+    ? pick.names.filter(n => n !== prevPet.name)
+    : pick.names;
+  const petName = namePool[Math.floor(Math.random() * namePool.length)] || pick.names[0];
   return {
     speciesId: pick.speciesId,
     speciesName: pick.speciesName,

@@ -685,14 +685,21 @@ function countSectBuildings(game, anyOfIds = null) {
   let total = 0;
   let matched = 0;
   const set = Array.isArray(anyOfIds) ? new Set(anyOfIds) : null;
-  const visit = (t) => {
-    const b = t?.building;
-    if (!b || b.blueprint || b.hostile) return;
-    total += 1;
-    if (set && set.has(b.id)) matched += 1;
-  };
   for (const w of [game?.worlds?.surface, game?.worlds?.cavern]) {
     if (!w) continue;
+    const sx = Number.isFinite(w.spawnX) ? w.spawnX : 50;
+    const sy = Number.isFinite(w.spawnY) ? w.spawnY : 50;
+    const isFullContinent = (w.width || 0) >= 96 || !!w.isInfinite;
+    const visit = (t) => {
+      const b = t?.building;
+      if (!b || b.blueprint || b.hostile || b.ancient || b.id === 'tomb_chest') return;
+      if (isFullContinent && !b.playerBuilt) {
+        const dist = Math.hypot((t.x ?? sx) - sx, (t.y ?? sy) - sy);
+        if (dist > (w.wildernessStart ? 10 : 14)) return;
+      }
+      total += 1;
+      if (set && set.has(b.id)) matched += 1;
+    };
     if (typeof World.forEachBuildingTile === 'function' && w._buildingCoords) {
       World.forEachBuildingTile(w, visit);
     }

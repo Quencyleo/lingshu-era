@@ -73,7 +73,7 @@ import {
   purchaseShipWithCredits,
 } from './starportIndustry.js';
 import {
-  playOpeningPrologue, openPrologueReplay,
+  playOpeningPrologue, openPrologueReplay, isPrologueActive,
   OPENING_SCENARIOS, STORYTELLERS, DIFFICULTY_PRESETS, LANDING_SITES,
   COLONIST_SKILL_KEYS, hashSeedString, rollColonistCandidate, rollPartyForScenario, rollStartingPet,
 } from './intro.js';
@@ -114,6 +114,34 @@ const MODAL_LABELS = {
 const SEASON_CN = { spring: '春', summer: '夏', autumn: '秋', winter: '冬' };
 const ROMANS = ['Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ'];
 const SLOT_DRAG_MIME = 'application/x-lingshu-slot';
+const STUDIO_DIRS_FALLBACK = Object.freeze(['south', 'east', 'north', 'west']);
+const DIR_SHORT_LABELS = Object.freeze({ south: '正', east: '右', north: '背', west: '左' });
+const DIR_FULL_LABELS = Object.freeze({ south: '正面', east: '右侧面', north: '背面', west: '左侧面' });
+const FALLBACK_LINEAGES = Object.freeze([
+  { id: 'human',        name: '九州凡裔', tag: '五行道体' },
+  { id: 'fox_yaoxiu',   name: '青丘狐裔', tag: '山海灵狐' },
+  { id: 'tiger_yaoxiu', name: '白虎战裔', tag: '庚金战魄' },
+  { id: 'dragon_born',  name: '苍龙灵裔', tag: '沧溟龙脉' },
+  { id: 'lingyu',       name: '太虚羽裔', tag: '感气仙翎' },
+  { id: 'xuanjia',      name: '玄面游侠', tag: '暗金兽面' },
+  { id: 'juxiong',      name: '昆仑巨灵', tag: '古巫金身' },
+  { id: 'jiou',         name: '天工偃甲', tag: '墨家灵躯' },
+]);
+const UI_KEYBIND_DEFS = Object.freeze([
+  { id: 'moveUp',    label: '向上移动',     group: '移动与探索', defaultCode: 'KeyW' },
+  { id: 'moveDown',  label: '向下移动',     group: '移动与探索', defaultCode: 'KeyS' },
+  { id: 'moveLeft',  label: '向左移动',     group: '移动与探索', defaultCode: 'KeyA' },
+  { id: 'moveRight', label: '向右移动',     group: '移动与探索', defaultCode: 'KeyD' },
+  { id: 'dodge',     label: '闪避翻滚',     group: '战斗与交互', defaultCode: 'Space' },
+  { id: 'wheel',     label: '快捷轮盘/兽技', group: '战斗与交互', defaultCode: 'KeyQ' },
+  { id: 'interact',  label: '万象交互',     group: '战斗与交互', defaultCode: 'KeyF' },
+  { id: 'scroll',    label: '宗门卷轴/背包', group: '宗门卷轴与界面', defaultCode: 'KeyE' },
+  { id: 'character', label: '角色属性',     group: '宗门卷轴与界面', defaultCode: 'KeyU' },
+  { id: 'colony',    label: '门人军团',     group: '宗门卷轴与界面', defaultCode: 'KeyP' },
+  { id: 'tech',      label: '演化树',       group: '宗门卷轴与界面', defaultCode: 'KeyK' },
+  { id: 'worldmap',  label: '九州星图',     group: '宗门卷轴与界面', defaultCode: 'KeyM' },
+  { id: 'settings',  label: '系统设置',     group: '宗门卷轴与界面', defaultCode: 'KeyG' },
+]);
 
 export class UIManager {
   constructor(game) {
@@ -147,6 +175,23 @@ export class UIManager {
     this._lastZoneToolbarSig = '';
     this._unlockBannerTimer = null;
     this._justUnlocked = new Set();
+    let savedUiFull = false;
+    let savedHideClc = false;
+    try {
+      savedUiFull = localStorage.getItem('lingshu_ui_all_menus') === '1';
+      savedHideClc = localStorage.getItem('lingshu_hide_clc') === '1';
+    } catch (_) {}
+    this._uiFullMode = savedUiFull;
+    this._controlsCardDismissed = savedHideClc;
+    this._hotkeyShowAdvanced = false;
+    this._manualRevealedUiKeys = new Set();
+    this._uiMilestoneCache = { at: -1, flags: null };
+    this._seenUiMilestones = null;
+    if (this.game && typeof this.game === 'object') {
+      this.game.isUiEntryVisible = (key) => this.isUiEntryVisible(key);
+      this.game.isUiJustUnlocked = (key) => this._justUnlocked.has(key);
+      this.game.getUiBuildTier = () => this.getBasicBuildTier();
+    }
     this._fishingMiniVisible = false;
     this._lastFishingIconKey = null;
     this.hotkeyOverlayOpen = false;
@@ -185,47 +230,1275 @@ export class UIManager {
     this._hotbarSigs = [];
     this._lastZoneTierKey = null;
     this._lastZoneToastAt = 0;
+    this._selectedStartingColonistIdx = 0;
+    this._studioPreviewDir = 'south';
+    this._studioSubTab = 'appearance';
+    this._studioAnimRaf = null;
+    this._studioWalkFrame = 0;
+    this._studioWalkAcc = 0;
+    this._studioAnimLastTs = 0;
+    this._disciplePortraitDirs = {};
+    this._capturingKeybindAction = null;
+    this._entryGuideRemainingMs = 0;
+    this._entryGuideLastTick = 0;
+    this._entryGuideHoverCount = 0;
+    this._entryGuideHoverTimer = null;
+    this._customSelectClosers = [];
+    this._customSelectGlobalBound = false;
     this._bindStaticElements();
     try { hydrateUiIcons(document); } catch (_) {}
+  }
+
+  _closeAllCustomSelects(exceptWrap = null) {
+    const alive = [];
+    for (const item of this._customSelectClosers) {
+      if (!item?.wrap || !item.wrap.isConnected) continue;
+      alive.push(item);
+      if (exceptWrap && item.wrap === exceptWrap) continue;
+      item.close();
+    }
+    this._customSelectClosers = alive;
+  }
+
+  _closeAnyOpenCustomSelect() {
+    let closedAny = false;
+    const alive = [];
+    for (const item of (this._customSelectClosers || [])) {
+      if (!item?.wrap || !item.wrap.isConnected) continue;
+      alive.push(item);
+      if (item.wrap.classList.contains('is-open')) {
+        item.close();
+        closedAny = true;
+      }
+    }
+    this._customSelectClosers = alive;
+    return closedAny;
+  }
+
+  _bindCustomSelectGlobals() {
+    if (this._customSelectGlobalBound || typeof document === 'undefined') return;
+    this._customSelectGlobalBound = true;
+    document.addEventListener('click', () => this._closeAllCustomSelects(null));
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this._closeAnyOpenCustomSelect()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    }, true);
+  }
+
+  _enhanceSelectWithLsDropdown(selectOrId, opts = {}) {
+    const sel = typeof selectOrId === 'string' ? document.getElementById(selectOrId) : selectOrId;
+    if (!sel || sel.dataset.lsEnhanced === '1') return null;
+    this._bindCustomSelectGlobals();
+    sel.dataset.lsEnhanced = '1';
+    sel.classList.add('ls-native-select-sr');
+
+    const compact = !!opts.compact;
+    const swatches = opts.swatches || null;
+    const wrap = document.createElement('div');
+    wrap.className = `ls-select${compact ? ' is-compact' : ''}${opts.dropup ? ' is-dropup' : ''}`;
+    if (sel.id) wrap.dataset.forSelect = sel.id;
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'ls-select-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+
+    const menu = document.createElement('div');
+    menu.className = 'ls-select-menu hidden';
+    menu.setAttribute('role', 'listbox');
+
+    const parseLabel = (raw) => {
+      const s = String(raw || '').trim();
+      if (compact) return { main: s, sub: '' };
+      const m = /^([^（(]+)[（(]([^）)]+)[）)]$/.exec(s);
+      if (m) return { main: m[1].trim(), sub: m[2].trim() };
+      return { main: s, sub: '' };
+    };
+
+    const closeSelf = () => {
+      wrap.classList.remove('is-open');
+      menu.classList.add('hidden');
+      trigger.setAttribute('aria-expanded', 'false');
+    };
+
+    const renderTriggerAndMenu = () => {
+      const curOpt = sel.options[sel.selectedIndex] || sel.options[0];
+      const curParts = parseLabel(curOpt?.textContent || '');
+      const curSwatch = swatches ? (swatches[curOpt?.value] || curOpt?.dataset?.swatch || '') : (curOpt?.dataset?.swatch || '');
+      trigger.innerHTML = `
+        <span class="ls-select-trigger-text">
+          <span class="ls-select-main">${curSwatch ? `<span class="ls-select-swatch" style="background:${this._esc(curSwatch)}"></span>` : ''}${this._esc(curParts.main)}</span>
+          ${curParts.sub ? `<span class="ls-select-sub">${this._esc(curParts.sub)}</span>` : ''}
+        </span>
+        <svg class="ls-select-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4 L6 8.5 L10 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg>
+      `;
+      menu.innerHTML = '';
+      for (const opt of Array.from(sel.options)) {
+        const p = parseLabel(opt.textContent);
+        const optSw = swatches ? (swatches[opt.value] || opt.dataset?.swatch || '') : (opt.dataset?.swatch || '');
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = `ls-select-option ${opt.value === sel.value ? 'is-selected' : ''}`;
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', opt.value === sel.value ? 'true' : 'false');
+        item.dataset.value = opt.value;
+        item.innerHTML = `
+          <span class="ls-select-opt-mark" aria-hidden="true">◆</span>
+          <span class="ls-select-opt-body">
+            <span class="ls-select-opt-title">${optSw ? `<span class="ls-select-swatch" style="background:${this._esc(optSw)}"></span>` : ''}${this._esc(p.main)}</span>
+            ${p.sub ? `<span class="ls-select-opt-desc">${this._esc(p.sub)}</span>` : ''}
+          </span>
+        `;
+        item.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (sel.value !== opt.value) {
+            sel.value = opt.value;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          closeSelf();
+          renderTriggerAndMenu();
+          this.game.audio?.play?.('click');
+        });
+        menu.appendChild(item);
+      }
+    };
+
+    this._customSelectClosers.push({ wrap, close: closeSelf });
+
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const willOpen = menu.classList.contains('hidden');
+      this._closeAllCustomSelects(willOpen ? wrap : null);
+      if (willOpen && !opts.dropup && typeof window !== 'undefined') {
+        const rect = wrap.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        wrap.classList.toggle('is-dropup', spaceBelow < 210 && rect.top > spaceBelow);
+      }
+      wrap.classList.toggle('is-open', willOpen);
+      menu.classList.toggle('hidden', !willOpen);
+      trigger.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      this.game.audio?.play?.('click');
+    });
+
+    trigger.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeSelf();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = (sel.selectedIndex + step + sel.options.length) % sel.options.length;
+        sel.selectedIndex = nextIdx;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        renderTriggerAndMenu();
+      }
+    });
+
+    sel.addEventListener('change', renderTriggerAndMenu);
+    sel.insertAdjacentElement('afterend', wrap);
+    wrap.append(trigger, menu);
+    renderTriggerAndMenu();
+    return wrap;
+  }
+
+  _initCustomTitleSelects() {
+    this._enhanceSelectWithLsDropdown('selectStoryteller');
+    this._enhanceSelectWithLsDropdown('selectOrigin');
+  }
+
+  _getStudioDirs() {
+    return Array.isArray(CharAppearance.CHAR_DIRS) && CharAppearance.CHAR_DIRS.length === 4
+      ? CharAppearance.CHAR_DIRS
+      : STUDIO_DIRS_FALLBACK;
+  }
+
+  _getLineageCatalog() {
+    return Array.isArray(CharAppearance.LINEAGES) && CharAppearance.LINEAGES.length > 0
+      ? CharAppearance.LINEAGES
+      : FALLBACK_LINEAGES;
+  }
+
+  _resolveEntityLineageMeta(ent) {
+    const lineages = this._getLineageCatalog();
+    const ap = ent?.appearance;
+    if (ap && typeof ap === 'object') {
+      if (typeof ap.lineage === 'string') {
+        const byId = lineages.find(l => l.id === ap.lineage);
+        if (byId) return byId;
+      }
+      if (Number.isInteger(ap.lineageIdx) && lineages[ap.lineageIdx]) {
+        return lineages[ap.lineageIdx];
+      }
+    }
+    return lineages[0];
+  }
+
+  _getPortraitUrlForDir(ent, dir = 'south') {
+    try {
+      if (typeof CharAppearance.getCharacterPortraitDataUrl === 'function') {
+        CharAppearance.ensureEntityAppearance(ent);
+        const url = CharAppearance.getCharacterPortraitDataUrl(ent, { dir });
+        if (url) return url;
+      }
+    } catch (_) {}
+    try {
+      const key = ent?.portraitKey || getPortraitKeyForDisciple(ent);
+      return getPortraitDataUrl(key, dir);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  _syncLegacySixSkillsFromColonySkills(ent) {
+    if (!ent || !ent.skills || typeof ent.skills !== 'object') return;
+    const s = ent.skills;
+    if (s.melee !== undefined || s.shooting !== undefined) {
+      s.combat = Math.max(1, Math.min(20, Math.max(Number(s.melee) || 0, Number(s.shooting) || 0)));
+    }
+    if (s.plants !== undefined) s.farm = Math.max(1, Math.min(20, Number(s.plants) || 0));
+    if (s.mining !== undefined) s.mine = Math.max(1, Math.min(20, Number(s.mining) || 0));
+    if (s.construction !== undefined) s.build = Math.max(1, Math.min(20, Number(s.construction) || 0));
+    if (s.crafting !== undefined) s.craft = Math.max(1, Math.min(20, Number(s.crafting) || 0));
+    if (s.intellectual !== undefined) s.research = Math.max(1, Math.min(20, Number(s.intellectual) || 0));
+  }
+
+  _ensureStudioEntity(ent, seedHint = 1001, isPlayer = false) {
+    if (!ent || typeof ent !== 'object') return ent;
+    CharAppearance.ensureEntityAppearance(ent, isPlayer ? { isPlayer: true } : null);
+    if (typeof CharAppearance.normalizeAppearance === 'function') {
+      ent.appearance = CharAppearance.normalizeAppearance(ent.appearance);
+    }
+    if (ent.appearance && typeof ent.appearance === 'object') {
+      const lineages = this._getLineageCatalog();
+      if (!Number.isInteger(ent.appearance.lineageIdx)) {
+        const foundIdx = lineages.findIndex(l => l.id === ent.appearance.lineage);
+        ent.appearance.lineageIdx = foundIdx >= 0 ? foundIdx : 0;
+      }
+      ent.appearance.lineage = lineages[ent.appearance.lineageIdx]?.id || 'human';
+      if (ent.appearance.gender) ent.gender = ent.appearance.gender;
+    }
+    if (typeof ColonySim.ensureColonistBackstoryFields === 'function') {
+      ColonySim.ensureColonistBackstoryFields(ent, seedHint);
+    } else {
+      const clampedAge = Math.max(16, Math.min(120, Math.round(Number(ent.age) || (isPlayer ? 24 : 26))));
+      ent.age = clampedAge;
+      const cCat = Array.isArray(ColonySim.CHILDHOOD_CATALOG) ? ColonySim.CHILDHOOD_CATALOG : [];
+      const aCat = Array.isArray(ColonySim.ADULTHOOD_CATALOG) ? ColonySim.ADULTHOOD_CATALOG : [];
+      if (!ent.childhood && cCat.length) ent.childhood = cCat[Math.abs(seedHint) % cCat.length].name;
+      if (!ent.adulthood && aCat.length) ent.adulthood = aCat[Math.abs(seedHint * 3) % aCat.length].name;
+    }
+    // 补全 12 艺初始值（不覆盖已有数值）
+    const hasAll12 = ent.skills && ColonySim.SKILL_DEFS.every(sk => Number.isFinite(Number(ent.skills[sk.id])));
+    if (!hasAll12) {
+      const rolled = ColonySim.rollColonistCandidate(seedHint);
+      const legacy = ent.skills || {};
+      const nextSkills = { ...rolled.skills };
+      if (Number.isFinite(Number(legacy.combat))) { nextSkills.melee = Math.max(nextSkills.melee, Number(legacy.combat)); nextSkills.shooting = Math.max(nextSkills.shooting, Number(legacy.combat) - 1); }
+      if (Number.isFinite(Number(legacy.farm))) nextSkills.plants = Number(legacy.farm);
+      if (Number.isFinite(Number(legacy.mine))) nextSkills.mining = Number(legacy.mine);
+      if (Number.isFinite(Number(legacy.build))) nextSkills.construction = Number(legacy.build);
+      if (Number.isFinite(Number(legacy.craft))) nextSkills.crafting = Number(legacy.craft);
+      if (Number.isFinite(Number(legacy.research))) nextSkills.intellectual = Number(legacy.research);
+      ent.skills = { ...legacy, ...nextSkills };
+      ent.passions = { ...rolled.passions, ...(ent.passions || {}) };
+      if (!Array.isArray(ent.traits) || ent.traits.length === 0) ent.traits = [...rolled.traits];
+      if (typeof ColonySim.applyColonistProfileEdits === 'function') {
+        ColonySim.applyColonistProfileEdits(ent, { age: ent.age, childhood: ent.childhood, adulthood: ent.adulthood });
+      }
+    }
+    this._syncLegacySixSkillsFromColonySkills(ent);
+    if (ent.childhood && ent.adulthood) {
+      ent.bg = `${ent.childhood} · ${ent.adulthood}`;
+    }
+    return ent;
+  }
+
+  _rerollColonistStatsPreservingLook(ent, seed = Date.now(), isPlayer = false) {
+    if (!ent || typeof ent !== 'object') return ent;
+    const savedApp = ent.appearance ? { ...ent.appearance } : null;
+    const savedSeed = ent.appearanceSeed;
+    const savedName = ent.name;
+    const savedRole = ent.role;
+    const savedIsPlayer = isPlayer || !!ent.isPlayer;
+    const savedSlotIdx = ent.slotIdx;
+    const savedAge = ent.age;
+    const savedChild = ent.childhood;
+    const savedChildId = ent.childhoodId;
+    const savedAdult = ent.adulthood;
+    const savedAdultId = ent.adulthoodId;
+    const savedIncapable = ent.incapable;
+    const fn = typeof ColonySim.rerollColonistStatsOnly === 'function'
+      ? ColonySim.rerollColonistStatsOnly
+      : ColonySim.rerollColonistStats;
+    const next = typeof fn === 'function' ? fn(ent, seed) : ColonySim.rollColonistCandidate(seed);
+    Object.assign(ent, next, {
+      name: savedName || next.name,
+      role: savedRole || (savedIsPlayer ? 'player' : 'worker'),
+      ...(savedIsPlayer ? { isPlayer: true } : {}),
+      slotIdx: savedSlotIdx,
+      appearance: savedApp || next.appearance,
+      appearanceSeed: savedSeed !== undefined ? savedSeed : ent.appearanceSeed,
+      gender: savedApp?.gender || next.gender || ent.gender,
+      age: savedAge ?? next.age,
+      childhood: savedChild || next.childhood,
+      childhoodId: savedChildId || next.childhoodId,
+      adulthood: savedAdult || next.adulthood,
+      adulthoodId: savedAdultId || next.adulthoodId,
+      incapable: savedIncapable ?? ent.incapable ?? null,
+    });
+    this._ensureStudioEntity(ent, seed, savedIsPlayer);
+    return ent;
+  }
+
+  _stopStudioPreviewAnim() {
+    if (this._studioAnimRaf) {
+      cancelAnimationFrame(this._studioAnimRaf);
+      this._studioAnimRaf = null;
+    }
+    this._studioAnimLastTs = 0;
+    this._studioWalkAcc = 0;
+  }
+
+  _drawStudioPreviewSprite(canvasEl, ent, isPlayer = false, walkFrame = 0) {
+    if (!canvasEl || !canvasEl.isConnected) return false;
+    const ctx = canvasEl.getContext('2d');
+    if (!ctx) return false;
+
+    const w = canvasEl.width || 64;
+    const h = canvasEl.height || 80;
+    const dir = this._studioPreviewDir || 'south';
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, w, h);
+
+    let spr = null;
+    try {
+      CharAppearance.ensureEntityAppearance(ent);
+      spr = CharAppearance.getCharacterMapSprite(ent, walkFrame ? (walkFrame & 3) : 0, { dir, isPlayer });
+    } catch (_) {}
+
+    if (spr) {
+      ctx.drawImage(spr, 0, 0, w, h);
+    }
+    return true;
+  }
+
+  _startStudioIdleAnim(canvasEl, ent, isPlayer = false) {
+    this._stopStudioPreviewAnim();
+    this._studioWalkFrame = 0;
+    this._studioWalkAcc = 0;
+    this._studioAnimLastTs = performance.now();
+    this._drawStudioPreviewSprite(canvasEl, ent, isPlayer, 0);
+
+    const tick = (now) => {
+      if (!canvasEl || !canvasEl.isConnected) {
+        this._studioAnimRaf = null;
+        return;
+      }
+      const dt = Math.min(0.12, Math.max(0, (now - (this._studioAnimLastTs || now)) / 1000));
+      this._studioAnimLastTs = now;
+      this._studioWalkAcc += dt;
+      if (this._studioWalkAcc >= 0.24) {
+        this._studioWalkAcc -= 0.24;
+        this._studioWalkFrame = (this._studioWalkFrame + 1) & 3;
+        this._drawStudioPreviewSprite(canvasEl, ent, isPlayer, this._studioWalkFrame);
+      }
+      this._studioAnimRaf = requestAnimationFrame(tick);
+    };
+    this._studioAnimRaf = requestAnimationFrame(tick);
+  }
+
+  _mountCharacterStudio(hostEl, opts = {}) {
+    const g = this.game;
+    const ent = opts.entity;
+    if (!hostEl || !ent) return;
+    this._stopStudioPreviewAnim();
+
+    const isPlayer = !!opts.isPlayer;
+    const allowRoleToggle = !!opts.allowRoleToggle;
+    const onMutate = typeof opts.onMutate === 'function' ? opts.onMutate : (() => {});
+    const onRerollStats = typeof opts.onRerollStats === 'function' ? opts.onRerollStats : null;
+
+    this._ensureStudioEntity(ent, hashSeedString(ent.name || 'lingshu'), isPlayer);
+    const ap = ent.appearance;
+    const dirs = this._getStudioDirs();
+    if (!dirs.includes(this._studioPreviewDir)) this._studioPreviewDir = 'south';
+    const dir = this._studioPreviewDir;
+    const subTab = (this._studioSubTab === 'story' || this._studioSubTab === 'skills') ? this._studioSubTab : 'appearance';
+    this._studioSubTab = subTab;
+
+    const lineages = this._getLineageCatalog();
+    const activeLineage = this._resolveEntityLineageMeta(ent);
+    const ageMeta = typeof ColonySim.getAgeStageMeta === 'function'
+      ? ColonySim.getAgeStageMeta(ent.age ?? 24)
+      : { age: Math.max(16, Math.min(120, Math.round(Number(ent.age) || 24))), id: 'young', name: '青年中坚', desc: '' };
+    ent.age = ageMeta.age;
+
+    const bio = typeof ColonySim.composeColonistBio === 'function'
+      ? ColonySim.composeColonistBio(ent)
+      : {
+          stageName: ageMeta.name,
+          lineageName: activeLineage.name,
+          lineageTag: activeLineage.tag,
+          childhoodName: ent.childhood || '山村牧童',
+          adulthoodName: ent.adulthood || '宗门执事',
+          specialtyLine: '',
+          narrative: '',
+        };
+
+    const bigPortraitUrl = this._getPortraitUrlForDir(ent, dir);
+    const dirSegHtml = dirs.map(d =>
+      `<button type="button" class="studio-dir-seg ${d === dir ? 'is-active' : ''}" data-dir="${d}" title="${DIR_FULL_LABELS[d]}">${DIR_SHORT_LABELS[d]}</button>`
+    ).join('');
+
+    const setField = (field, idx) => {
+      if (typeof CharAppearance.setEntityAppearanceField === 'function') {
+        CharAppearance.setEntityAppearanceField(ent, field, idx);
+      } else {
+        ap[field] = idx;
+        if (field === 'lineageIdx') ap.lineage = lineages[idx]?.id || 'human';
+      }
+      if (field === 'lineageIdx' && typeof ColonySim.applyColonistProfileEdits === 'function') {
+        ColonySim.applyColonistProfileEdits(ent, { lineage: lineages[idx]?.id || 'human' });
+      }
+    };
+
+    const skillNameMap = Object.fromEntries(ColonySim.SKILL_DEFS.map(sk => [sk.id, sk.name]));
+    const formatBackstoryOpt = (it) => {
+      const bonuses = Object.entries(it.skillBonuses || {})
+        .filter(([, v]) => Number(v) > 0)
+        .map(([k, v]) => `${skillNameMap[k] || k}+${v}`)
+        .join(' ');
+      return bonuses ? `${it.name} · ${bonuses}` : it.name;
+    };
+
+    let rightTabHtml = '';
+    if (subTab === 'appearance') {
+      const bodyList = CharAppearance.BODY_TYPES || [];
+      const faceList = CharAppearance.FACE_SHAPES || [];
+      const skinList = CharAppearance.SKIN_TONES || [];
+      const hairList = CharAppearance.HAIR_STYLES || [];
+      const hairColList = CharAppearance.HAIR_COLORS || [];
+      const browList = CharAppearance.EYEBROW_STYLES || [];
+      const eyeList = CharAppearance.EYE_STYLES || [];
+      const eyeColList = CharAppearance.EYE_COLORS || [];
+      const featList = CharAppearance.FACIAL_FEATURES || [];
+      const outfitList = CharAppearance.OUTFIT_STYLES || [];
+
+      const renderIdxPills = (field, arr, curIdx) => arr.map((it, i) =>
+        `<button type="button" class="studio-pill ${i === curIdx ? 'is-active' : ''}" data-ap-field="${field}" data-ap-idx="${i}">${this._esc(it.name)}</button>`
+      ).join('');
+      const renderSwatches = (field, arr, curIdx) => {
+        const curName = arr[curIdx]?.name || '';
+        return `<div class="studio-swatch-row">${arr.map((it, i) =>
+          `<button type="button" class="studio-swatch-chip ${i === curIdx ? 'is-active' : ''}" data-ap-field="${field}" data-ap-idx="${i}" title="${this._esc(it.name)}"><i style="background:${this._esc(it.hex || it.primary || '#64748b')}"></i></button>`
+        ).join('')}<span class="studio-swatch-active-name">${this._esc(curName)}</span></div>`;
+      };
+      const renderStepSelect = (field, arr, curIdx, withSwatch = false) => `
+        <div class="studio-stepper-row">
+          <button type="button" class="studio-step-btn" data-ap-step="${field}" data-delta="-1" aria-label="上一项">
+            <svg class="studio-dir-arrow" viewBox="0 0 10 10" aria-hidden="true"><path d="M6.8 1.8 L2.6 5 L6.8 8.2 Z" fill="currentColor"/></svg>
+          </button>
+          <select class="studio-ap-select" data-ap-select="${field}">
+            ${arr.map((it, i) => `<option value="${i}" ${withSwatch && it.primary ? `data-swatch="${this._esc(it.primary)}"` : ''} ${i === curIdx ? 'selected' : ''}>${this._esc(it.name)}</option>`).join('')}
+          </select>
+          <button type="button" class="studio-step-btn" data-ap-step="${field}" data-delta="1" aria-label="下一项">
+            <svg class="studio-dir-arrow" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.2 1.8 L7.4 5 L3.2 8.2 Z" fill="currentColor"/></svg>
+          </button>
+        </div>
+      `;
+
+      const curLinIdx = lineages.findIndex(l => l.id === activeLineage.id);
+      const isFemAp = ap.gender === 'F';
+      rightTabHtml = `
+        <div class="studio-controls-list">
+          <div class="studio-ctrl-row">
+            <span class="studio-ctrl-label">性别</span>
+            <div class="studio-pill-group">
+              <button type="button" class="studio-pill ${!isFemAp ? 'is-active' : ''}" data-ap-gender="M">男修</button>
+              <button type="button" class="studio-pill ${isFemAp ? 'is-active' : ''}" data-ap-gender="F">女修</button>
+            </div>
+          </div>
+          <div class="studio-ctrl-row is-top">
+            <span class="studio-ctrl-label">灵裔</span>
+            <div class="studio-pill-group">${renderIdxPills('lineageIdx', lineages, curLinIdx >= 0 ? curLinIdx : 0)}</div>
+          </div>
+          <div class="studio-ctrl-row is-top">
+            <span class="studio-ctrl-label">体型</span>
+            <div class="studio-pill-group">${renderIdxPills('bodyIdx', bodyList, ap.bodyIdx || 0)}</div>
+          </div>
+          <div class="studio-ctrl-row is-top">
+            <span class="studio-ctrl-label">脸型</span>
+            <div class="studio-pill-group">${renderIdxPills('faceIdx', faceList, ap.faceIdx || 0)}</div>
+          </div>
+          <div class="studio-ctrl-row">
+            <span class="studio-ctrl-label">肤色</span>
+            ${renderSwatches('skinIdx', skinList, ap.skinIdx || 0)}
+          </div>
+          <div class="studio-two-col">
+            <div class="studio-ctrl-row">
+              <span class="studio-ctrl-label">发型</span>
+              ${renderStepSelect('hairIdx', hairList, ap.hairIdx || 0, false)}
+            </div>
+            <div class="studio-ctrl-row">
+              <span class="studio-ctrl-label">服饰</span>
+              ${renderStepSelect('outfitIdx', outfitList, ap.outfitIdx || 0, true)}
+            </div>
+          </div>
+          <div class="studio-ctrl-row">
+            <span class="studio-ctrl-label">发色</span>
+            ${renderSwatches('hairColIdx', hairColList, ap.hairColIdx || 0)}
+          </div>
+          <div class="studio-two-col">
+            <div class="studio-ctrl-row">
+              <span class="studio-ctrl-label">眉形</span>
+              ${renderStepSelect('browIdx', browList, ap.browIdx || 0, false)}
+            </div>
+            <div class="studio-ctrl-row">
+              <span class="studio-ctrl-label">眼眸</span>
+              ${renderStepSelect('eyeIdx', eyeList, ap.eyeIdx || 0, false)}
+            </div>
+          </div>
+          <div class="studio-two-col">
+            <div class="studio-ctrl-row">
+              <span class="studio-ctrl-label">瞳色</span>
+              ${renderSwatches('eyeColIdx', eyeColList, ap.eyeColIdx || 0)}
+            </div>
+            <div class="studio-ctrl-row">
+              <span class="studio-ctrl-label">面饰</span>
+              ${renderStepSelect('featIdx', featList, ap.featIdx || 0, false)}
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (subTab === 'story') {
+      const childCatalog = Array.isArray(ColonySim.CHILDHOOD_CATALOG) ? ColonySim.CHILDHOOD_CATALOG : [];
+      const adultCatalog = Array.isArray(ColonySim.ADULTHOOD_CATALOG) ? ColonySim.ADULTHOOD_CATALOG : [];
+      const curChild = ent.childhood || bio.childhoodName || childCatalog[0]?.name || '';
+      const curAdult = ent.adulthood || bio.adulthoodName || adultCatalog[0]?.name || '';
+      const childMeta = childCatalog.find(it => it.name === curChild || it.id === curChild) || childCatalog[0];
+      const adultMeta = adultCatalog.find(it => it.name === curAdult || it.id === curAdult) || adultCatalog[0];
+
+      const mergedBonuses = {};
+      for (const src of [childMeta?.skillBonuses, adultMeta?.skillBonuses]) {
+        if (!src) continue;
+        for (const [k, v] of Object.entries(src)) {
+          if (Number(v) > 0) mergedBonuses[k] = (mergedBonuses[k] || 0) + Number(v);
+        }
+      }
+      const bonusChipsHtml = Object.entries(mergedBonuses)
+        .map(([k, v]) => `<span class="studio-bonus-chip">${this._esc(skillNameMap[k] || k)} +${v}</span>`)
+        .join('');
+
+      rightTabHtml = `
+        <div class="studio-controls-list">
+          <div class="studio-ctrl-row">
+            <span class="studio-ctrl-label">年龄</span>
+            <div class="studio-age-row">
+              <button type="button" class="studio-step-btn" data-age-step="-1" aria-label="减龄">-</button>
+              <input type="number" class="studio-age-input" data-studio-age="1" min="16" max="120" value="${ageMeta.age}" />
+              <button type="button" class="studio-step-btn" data-age-step="1" aria-label="增龄">+</button>
+              <span class="studio-age-unit">岁</span>
+              <button type="button" class="studio-mini-btn" data-age-rand="1">随机</button>
+              <span class="studio-age-stage" title="${this._esc(ageMeta.desc || '')}">${this._esc(ageMeta.name)}</span>
+            </div>
+          </div>
+          <div class="studio-ctrl-row">
+            <span class="studio-ctrl-label">童年</span>
+            <div class="studio-select-row">
+              <select class="studio-story-sel" data-story-kind="childhood">
+                ${childCatalog.map(it => `<option value="${this._esc(it.name)}" ${it.name === curChild ? 'selected' : ''}>${this._esc(formatBackstoryOpt(it))}</option>`).join('')}
+              </select>
+              <button type="button" class="studio-mini-btn" data-story-rand="childhood">随机</button>
+            </div>
+          </div>
+          <div class="studio-ctrl-row">
+            <span class="studio-ctrl-label">成年</span>
+            <div class="studio-select-row">
+              <select class="studio-story-sel" data-story-kind="adulthood">
+                ${adultCatalog.map(it => `<option value="${this._esc(it.name)}" ${it.name === curAdult ? 'selected' : ''}>${this._esc(formatBackstoryOpt(it))}</option>`).join('')}
+              </select>
+              <button type="button" class="studio-mini-btn" data-story-rand="adulthood">随机</button>
+            </div>
+          </div>
+          ${bonusChipsHtml ? `
+          <div class="studio-ctrl-row">
+            <span class="studio-ctrl-label">加成</span>
+            <div class="studio-bonus-chips">${bonusChipsHtml}</div>
+          </div>` : ''}
+          <div class="studio-bio-card">
+            <div class="studio-bio-text">${this._esc(bio.narrative || '')}</div>
+            ${bio.specialtyLine ? `<div class="studio-bio-spec">${this._esc(bio.specialtyLine)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    } else {
+      const traitPills = [];
+      if (Array.isArray(ent.traits) && ent.traits.length > 0) {
+        for (const tid of ent.traits) {
+          const def = ColonySim.TRAIT_DEFS?.[tid] || Strategy.DISCIPLE_TRAITS?.[tid];
+          const label = def?.name || (typeof ColonySim.getTraitDisplayName === 'function' ? ColonySim.getTraitDisplayName(tid) : tid);
+          traitPills.push(`<span class="studio-trait-pill" title="${this._esc(def?.desc || '')}">${this._esc(label)}</span>`);
+        }
+      } else if (ent.trait?.name) {
+        traitPills.push(`<span class="studio-trait-pill" title="${this._esc(ent.trait.desc || '')}">${this._esc(ent.trait.name)}</span>`);
+      }
+      if (ent.quirk?.name) {
+        traitPills.push(`<span class="studio-trait-pill" title="${this._esc(ent.quirk.effect || '')}">${this._esc(ent.quirk.name)}</span>`);
+      }
+      const skillsHtml = ColonySim.SKILL_DEFS.map(sk => {
+        const val = Number(ent.skills?.[sk.id] || 0);
+        const p = Number(ent.passions?.[sk.id] || 0);
+        const stars = p === 2 ? '★★' : (p === 1 ? '★' : '');
+        const isStrong = val >= 8 || p > 0;
+        const pct = Math.max(4, Math.min(100, Math.round((val / 20) * 100)));
+        return `
+          <div class="studio-skill-cell ${isStrong ? 'is-strong' : ''}">
+            <div class="studio-skill-top">
+              <span>${this._esc(sk.name)}</span>
+              <span class="studio-skill-val">${val}${stars ? `<span class="studio-skill-stars">${stars}</span>` : ''}</span>
+            </div>
+            <div class="studio-skill-bar"><i style="width:${pct}%"></i></div>
+          </div>
+        `;
+      }).join('');
+
+      rightTabHtml = `
+        <div class="studio-skills-card">
+          <div class="studio-skills-head">
+            <div class="studio-bg-meta">
+              <span>${ageMeta.age}岁 · ${this._esc(bio.lineageName || activeLineage.name)} · ${this._esc(ent.childhood || bio.childhoodName)} → ${this._esc(ent.adulthood || bio.adulthoodName)}</span>
+              ${traitPills.join('')}
+            </div>
+            ${onRerollStats ? '<button type="button" class="studio-mini-btn" data-studio-reroll-stats="1">重掷技能</button>' : ''}
+          </div>
+          <div class="studio-skill-grid">${skillsHtml}</div>
+        </div>
+      `;
+    }
+
+    hostEl.innerHTML = `
+      <div class="studio-grid">
+        <div class="studio-preview-stage">
+          <div class="studio-showcase-card">
+            <div class="studio-showcase-stage">
+              <div class="studio-portrait-col" data-studio-cycle-dir="1" title="点击切换朝向">
+                <div class="studio-portrait-frame">
+                  <img class="studio-portrait-big" data-studio-portrait="1" src="${bigPortraitUrl}" alt="${this._esc(ent.name)}" />
+                </div>
+                <span>半身立绘</span>
+              </div>
+              <div class="studio-chibi-col" data-studio-cycle-dir="1" title="点击切换朝向">
+                <div class="studio-chibi-stage">
+                  <canvas class="studio-sprite-canvas" data-studio-sprite="1" width="64" height="80"></canvas>
+                  <div class="studio-pedestal" aria-hidden="true"></div>
+                </div>
+                <span>局内身姿</span>
+              </div>
+            </div>
+            <div class="studio-dir-segmented">${dirSegHtml}</div>
+          </div>
+          <div class="studio-identity-row">
+            <input type="text" class="studio-name-input" data-studio-name="1" maxlength="10" value="${this._esc(ent.name)}" placeholder="角色道号" />
+            <button type="button" class="studio-mini-btn" data-studio-rand-name="1">随机名</button>
+          </div>
+          <div class="studio-stage-foot">
+            ${allowRoleToggle ? `<button type="button" class="studio-role-btn ${ent.role === 'soldier' ? 'is-soldier' : ''}" data-studio-role="1">${ent.role === 'soldier' ? '护宗剑修' : '内务门人'}</button>` : ''}
+            <button type="button" class="studio-mini-btn" data-studio-rand-look="1">随机外形</button>
+          </div>
+        </div>
+        <div class="studio-config-panel">
+          <div class="studio-subtabs">
+            <button type="button" class="studio-subtab ${subTab === 'appearance' ? 'is-active' : ''}" data-studio-subtab="appearance">捏脸塑形</button>
+            <button type="button" class="studio-subtab ${subTab === 'story' ? 'is-active' : ''}" data-studio-subtab="story">生平志略</button>
+            <button type="button" class="studio-subtab ${subTab === 'skills' ? 'is-active' : ''}" data-studio-subtab="skills">技艺特质</button>
+          </div>
+          ${rightTabHtml}
+        </div>
+      </div>
+    `;
+
+    const sprCanvas = hostEl.querySelector('[data-studio-sprite]');
+    this._startStudioIdleAnim(sprCanvas, ent, isPlayer);
+
+    // 全部下拉框统一升级为暗色玄铁描金 .ls-select
+    hostEl.querySelectorAll('select.studio-ap-select, select.studio-story-sel').forEach(sel => {
+      this._enhanceSelectWithLsDropdown(sel, { compact: true });
+    });
+
+    const setPreviewDir = (nextDir) => {
+      if (!dirs.includes(nextDir)) return;
+      this._studioPreviewDir = nextDir;
+      const bigImg = hostEl.querySelector('[data-studio-portrait]');
+      if (bigImg) bigImg.src = this._getPortraitUrlForDir(ent, nextDir);
+      hostEl.querySelectorAll('.studio-dir-seg[data-dir]').forEach(el => {
+        el.classList.toggle('is-active', el.dataset.dir === nextDir);
+      });
+      this._drawStudioPreviewSprite(sprCanvas, ent, isPlayer, this._studioWalkFrame);
+      g.audio?.play?.('click');
+    };
+
+    hostEl.querySelectorAll('.studio-dir-seg[data-dir]').forEach(btn => {
+      btn.addEventListener('click', () => setPreviewDir(btn.dataset.dir));
+    });
+    hostEl.querySelectorAll('[data-studio-cycle-dir]').forEach(el => {
+      el.addEventListener('click', () => {
+        const curIdx = Math.max(0, dirs.indexOf(this._studioPreviewDir));
+        setPreviewDir(dirs[(curIdx + 1) % dirs.length]);
+      });
+    });
+
+    hostEl.querySelector('[data-studio-name]')?.addEventListener('input', (e) => {
+      const v = e.target.value.trim().slice(0, 10);
+      ent.name = v || (isPlayer ? '林玄机' : '门人');
+      if (typeof opts.onNameInput === 'function') opts.onNameInput(ent.name);
+    });
+
+    hostEl.querySelector('[data-studio-rand-name]')?.addEventListener('click', () => {
+      const genderHint = ent.appearance?.gender || ent.gender || 'M';
+      const excludeSet = new Set();
+      if (ent.name) excludeSet.add(ent.name);
+      const extraNames = typeof opts.getExcludeNames === 'function'
+        ? opts.getExcludeNames()
+        : (Array.isArray(opts.excludeNames) ? opts.excludeNames : []);
+      for (const n of extraNames) {
+        if (n) excludeSet.add(n);
+      }
+      ent.name = ColonySim.rollRandomDiscipleName(
+        Date.now() + Math.floor(Math.random() * 999999),
+        genderHint,
+        excludeSet
+      );
+      if (typeof opts.onNameInput === 'function') opts.onNameInput(ent.name);
+      g.audio?.play?.('click');
+      onMutate();
+    });
+
+    hostEl.querySelector('[data-studio-rand-look]')?.addEventListener('click', () => {
+      CharAppearance.rerollEntityAppearance(ent);
+      if (typeof CharAppearance.normalizeAppearance === 'function') {
+        ent.appearance = CharAppearance.normalizeAppearance(ent.appearance);
+      }
+      if (ent.appearance?.gender) ent.gender = ent.appearance.gender;
+      if (typeof ColonySim.applyColonistProfileEdits === 'function') {
+        ColonySim.applyColonistProfileEdits(ent, { lineage: ent.appearance?.lineage || 'human' });
+      }
+      g.audio?.play?.('click');
+      onMutate();
+    });
+
+    hostEl.querySelector('[data-studio-role]')?.addEventListener('click', () => {
+      if (ent.incapable === 'guard') {
+        g.toast?.(`${ent.name} 不喜杀伐，仅任内务门人`, 'warn');
+        return;
+      }
+      ent.role = ent.role === 'soldier' ? 'worker' : 'soldier';
+      g.audio?.play?.('click');
+      onMutate();
+    });
+
+    hostEl.querySelectorAll('[data-studio-subtab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextSub = btn.dataset.studioSubtab;
+        if (!nextSub || nextSub === this._studioSubTab) return;
+        this._studioSubTab = nextSub;
+        g.audio?.play?.('click');
+        onMutate();
+      });
+    });
+
+    hostEl.querySelectorAll('[data-ap-gender]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.apGender === 'F' ? 'F' : 'M';
+        if (typeof CharAppearance.setEntityAppearanceField === 'function') {
+          CharAppearance.setEntityAppearanceField(ent, 'gender', val);
+        } else {
+          ap.gender = val;
+        }
+        ent.gender = val;
+        g.audio?.play?.('click');
+        onMutate();
+      });
+    });
+
+    hostEl.querySelectorAll('[data-ap-field]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const field = btn.dataset.apField;
+        const idx = Number(btn.dataset.apIdx);
+        if (!field || !Number.isFinite(idx)) return;
+        setField(field, idx);
+        g.audio?.play?.('click');
+        onMutate();
+      });
+    });
+
+    hostEl.querySelectorAll('[data-ap-select]').forEach(sel => {
+      sel.addEventListener('change', (e) => {
+        const field = sel.dataset.apSelect;
+        const idx = Number(e.target.value);
+        if (!field || !Number.isFinite(idx)) return;
+        setField(field, idx);
+        g.audio?.play?.('click');
+        onMutate();
+      });
+    });
+
+    const catalogByField = {
+      hairIdx: CharAppearance.HAIR_STYLES || [],
+      outfitIdx: CharAppearance.OUTFIT_STYLES || [],
+      browIdx: CharAppearance.EYEBROW_STYLES || [],
+      eyeIdx: CharAppearance.EYE_STYLES || [],
+      featIdx: CharAppearance.FACIAL_FEATURES || [],
+    };
+    hostEl.querySelectorAll('[data-ap-step]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const field = btn.dataset.apStep;
+        const delta = Number(btn.dataset.delta) || 1;
+        const arr = catalogByField[field];
+        if (!arr || !arr.length) return;
+        const nextIdx = ((Number(ap[field]) || 0) + delta + arr.length) % arr.length;
+        setField(field, nextIdx);
+        g.audio?.play?.('click');
+        onMutate();
+      });
+    });
+
+    const applyAge = (val) => {
+      const clamped = Math.max(16, Math.min(120, Math.round(Number(val) || 24)));
+      if (typeof ColonySim.applyColonistProfileEdits === 'function') {
+        ColonySim.applyColonistProfileEdits(ent, { age: clamped });
+      } else {
+        ent.age = clamped;
+      }
+      this._syncLegacySixSkillsFromColonySkills(ent);
+      g.audio?.play?.('click');
+      onMutate();
+    };
+    hostEl.querySelectorAll('[data-age-step]').forEach(btn => {
+      btn.addEventListener('click', () => applyAge((ent.age || 24) + (Number(btn.dataset.ageStep) || 1)));
+    });
+    hostEl.querySelector('[data-age-rand]')?.addEventListener('click', () => {
+      const curAge = Number(ent.age) || 24;
+      let nextAge = curAge;
+      for (let tries = 0; tries < 12 && nextAge === curAge; tries++) {
+        nextAge = Math.random() < 0.72
+          ? (16 + Math.floor(Math.random() * 40))
+          : (56 + Math.floor(Math.random() * 65));
+      }
+      applyAge(nextAge);
+    });
+    hostEl.querySelector('[data-studio-age]')?.addEventListener('change', (e) => applyAge(e.target.value));
+
+    hostEl.querySelectorAll('[data-story-kind]').forEach(sel => {
+      sel.addEventListener('change', (e) => {
+        const kind = sel.dataset.storyKind;
+        if (typeof ColonySim.applyColonistProfileEdits === 'function') {
+          ColonySim.applyColonistProfileEdits(ent, { [kind]: e.target.value });
+        } else {
+          ent[kind] = e.target.value;
+        }
+        if (ent.childhood && ent.adulthood) ent.bg = `${ent.childhood} · ${ent.adulthood}`;
+        this._syncLegacySixSkillsFromColonySkills(ent);
+        g.audio?.play?.('click');
+        onMutate();
+      });
+    });
+
+    hostEl.querySelectorAll('[data-story-rand]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.storyRand || 'both';
+        ColonySim.rerollColonistBackstory?.(ent, Date.now() + Math.floor(Math.random() * 99999), kind);
+        if (ent.childhood && ent.adulthood) ent.bg = `${ent.childhood} · ${ent.adulthood}`;
+        this._syncLegacySixSkillsFromColonySkills(ent);
+        g.audio?.play?.('click');
+        onMutate();
+      });
+    });
+
+    hostEl.querySelector('[data-studio-reroll-stats]')?.addEventListener('click', () => {
+      if (onRerollStats) onRerollStats();
+    });
+  }
+
+  _renderTitleColonistStudio() {
+    const g = this.game;
+    const box = document.getElementById('colonistRerollList');
+    if (!box || !Array.isArray(this._rolledStartingColonists) || this._rolledStartingColonists.length === 0) return;
+
+    const list = this._rolledStartingColonists;
+    if (this._selectedStartingColonistIdx < 0 || this._selectedStartingColonistIdx >= list.length) {
+      this._selectedStartingColonistIdx = 0;
+    }
+    const activeIdx = this._selectedStartingColonistIdx;
+    const roles = ['worker', 'worker', 'soldier'];
+    const roleLabels = ['外门工匠', '外门工匠', '内门护卫'];
+    list.forEach((c, i) => {
+      if (!c.role) c.role = roles[i] || 'worker';
+      this._ensureStudioEntity(c, 500 + i * 97, false);
+    });
+    const active = list[activeIdx];
+
+    const makeTopSkillsStr = (c) => ColonySim.SKILL_DEFS
+      .map(sk => ({ name: sk.name, val: c.skills?.[sk.id] || 0, p: c.passions?.[sk.id] || 0 }))
+      .sort((a, b) => (b.val + b.p * 3) - (a.val + a.p * 3))
+      .slice(0, 2)
+      .map(s => `${s.name}${s.val}${s.p === 2 ? '★★' : (s.p === 1 ? '★' : '')}`)
+      .join(' · ');
+
+    box.innerHTML = '';
+    const tabsWrap = document.createElement('div');
+    tabsWrap.className = 'colonist-roster-tabs';
+    list.forEach((c, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `colonist-roster-tab ${idx === activeIdx ? 'is-active' : ''}`;
+      btn.dataset.cidx = String(idx);
+      const isSol = c.role === 'soldier';
+      btn.innerHTML = `
+        <img class="colonist-tab-thumb" src="${this._getPortraitUrlForDir(c, 'south')}" alt="${this._esc(c.name)}" />
+        <div class="colonist-tab-meta">
+          <div class="colonist-tab-name-row">
+            <span class="colonist-tab-name">${this._esc(c.name)}</span>
+            <span class="colonist-role-tag ${isSol ? 'soldier' : ''}">${isSol ? '护宗剑修' : (roleLabels[idx] || '门人')}</span>
+          </div>
+          <div class="colonist-tab-skills">${this._esc(makeTopSkillsStr(c))}</div>
+        </div>
+      `;
+      btn.addEventListener('click', () => {
+        this._selectedStartingColonistIdx = idx;
+        g.audio?.play?.('click');
+        this._renderTitleColonistStudio();
+      });
+      tabsWrap.appendChild(btn);
+    });
+    box.appendChild(tabsWrap);
+
+    const studioHost = document.createElement('div');
+    box.appendChild(studioHost);
+    this._mountCharacterStudio(studioHost, {
+      entity: active,
+      isPlayer: false,
+      allowRoleToggle: true,
+      getExcludeNames: () => list.map(c => c?.name).filter(Boolean),
+      onMutate: () => this._renderTitleColonistStudio(),
+      onNameInput: (newName) => {
+        const tabNameEl = tabsWrap.querySelector(`.colonist-roster-tab[data-cidx="${activeIdx}"] .colonist-tab-name`);
+        if (tabNameEl) tabNameEl.textContent = newName;
+      },
+      onRerollStats: () => {
+        this._rerollColonistStatsPreservingLook(active, Date.now() + Math.floor(Math.random() * 99999));
+        g.audio?.play?.('click');
+        this._renderTitleColonistStudio();
+      },
+    });
+  }
+
+  _getKeybindDefs() {
+    const g = this.game;
+    const raw = (typeof g.getKeybindDefs === 'function' ? g.getKeybindDefs() : null)
+      || (Array.isArray(g.KEYBIND_DEFS) ? g.KEYBIND_DEFS : null)
+      || UI_KEYBIND_DEFS;
+    return raw.map(d => ({
+      id: d.id || d.action,
+      label: d.label || d.name || d.id || d.action,
+      group: d.group || '常用快捷键',
+      defaultCode: d.defaultCode || d.code || '',
+    }));
+  }
+
+  _formatKeyCodeFallback(code) {
+    const c = String(code || '');
+    if (c.startsWith('Key')) return c.slice(3);
+    if (c.startsWith('Digit')) return c.slice(5);
+    if (c === 'Space') return 'Space';
+    return c || '?';
+  }
+
+  _getKeybindLabel(id, fallback = '') {
+    const g = this.game;
+    const aliasMap = { dodge: 'dash', wheel: 'radial', scroll: 'inventory', character: 'profile' };
+    if (typeof g.getKeybindLabel === 'function') {
+      const v = g.getKeybindLabel(id);
+      if (v) return v;
+    }
+    if (typeof g.getKeyLabelForAction === 'function') {
+      const v = g.getKeyLabelForAction(id) || (aliasMap[id] ? g.getKeyLabelForAction(aliasMap[id]) : '');
+      if (v) return v;
+    }
+    if (typeof g.getKeybindCode === 'function') {
+      const c = g.getKeybindCode(id);
+      if (c) return this._formatKeyCodeFallback(c);
+    }
+    const def = UI_KEYBIND_DEFS.find(d => d.id === id);
+    return fallback || (def ? this._formatKeyCodeFallback(def.defaultCode) : '');
+  }
+
+  _getMoveKeysSummary() {
+    const g = this.game;
+    if (typeof g.getMoveKeysSummary === 'function') return g.getMoveKeysSummary();
+    const u = this._getKeybindLabel('moveUp', 'W');
+    const l = this._getKeybindLabel('moveLeft', 'A');
+    const d = this._getKeybindLabel('moveDown', 'S');
+    const r = this._getKeybindLabel('moveRight', 'D');
+    return `${u}${l}${d}${r}`;
+  }
+
+  showEntryControlsGuide(durationMs = 7500) {
+    this._entryGuideRemainingMs = 0;
+    this._entryGuideLastTick = performance.now();
+    this.refreshKeybindDisplays();
+    this._syncControlsLearnCard();
+    this._syncEntryControlsGuide();
+  }
+
+  triggerEntryControlsGuide(durationMs = 7500) {
+    return this.showEntryControlsGuide(durationMs);
+  }
+
+  setControlsCardDismissed(dismissed, opts = {}) {
+    this._controlsCardDismissed = !!dismissed;
+    try { localStorage.setItem('lingshu_hide_clc', this._controlsCardDismissed ? '1' : '0'); } catch (_) {}
+    this._syncControlsLearnCard();
+    if (opts.toast) {
+      this.game?.toast?.(
+        this._controlsCardDismissed
+          ? '已收起操作速览卡，随时可点击底部「指南 ?」或按 [?] 查阅键位'
+          : '已在画面左上重新展开「上手操作速览」',
+        'good'
+      );
+    }
+  }
+
+  _syncControlsLearnCard() {
+    const card = document.getElementById('controlsLearnCard');
+    if (!card) return;
+    const g = this.game;
+    const show = Boolean(g?.running && !this._controlsCardDismissed && !isPrologueActive());
+    card.classList.toggle('hidden', !show);
+  }
+
+  refreshKeybindDisplays() {
+    const mv = this._getMoveKeysSummary();
+    const kDodge = this._getKeybindLabel('dodge', 'Space');
+    const kWheel = this._getKeybindLabel('wheel', 'Q');
+    const kInteract = this._getKeybindLabel('interact', 'F');
+    const kScroll = this._getKeybindLabel('scroll', 'E');
+    const kColony = this._getKeybindLabel('colony', 'P');
+
+    const scrollKbd = document.querySelector('#btnOpenScroll kbd');
+    if (scrollKbd) scrollKbd.textContent = kScroll;
+
+    const clcList = document.getElementById('controlsLearnList');
+    if (clcList) {
+      const rows = [
+        [`<kbd>${this._esc(mv)}</kbd>`, '移动角色'],
+        ['<kbd>1-5</kbd> <kbd>左键</kbd>', '切工具 · 采集/播种/战斗'],
+        [`<kbd>${this._esc(kInteract)}</kbd>`, '交谈 / 拾取 / 设施交互'],
+        [`<kbd>B</kbd> <kbd>${this._esc(kColony)}</kbd> <kbd>${this._esc(kScroll)}</kbd>`, '营造 · 门人 · 背包'],
+        [`<kbd>${this._esc(kDodge)}</kbd> <kbd>Esc</kbd>`, '闪避 · 存档与菜单'],
+      ];
+      clcList.innerHTML = rows.map(([kHtml, desc]) =>
+        `<div class="clc-row"><span class="clc-keys">${kHtml}</span><span>${this._esc(desc)}</span></div>`
+      ).join('');
+    }
+    this._syncControlsLearnCard();
+
+    const tabActionMap = {
+      profile: ['掌门个人属性与装备', 'character', 'U'],
+      inventory: ['随身背包', 'scroll', 'E'],
+      colony: ['宗门门人与分工', 'colony', 'P'],
+      tech: ['科技、文明与修为演化树', 'tech', 'K'],
+      worldmap: ['九州舆图与诸天星图', 'worldmap', 'M'],
+      oracle: ['系统设置与键位', 'settings', 'G'],
+    };
+    document.querySelectorAll('#scrollFolderTabs .folder-tab').forEach(btn => {
+      const spec = tabActionMap[btn.dataset.modal];
+      if (spec) btn.title = `${spec[0]} [${this._getKeybindLabel(spec[1], spec[2])}]`;
+    });
+
+    const guide = document.getElementById('entryControlsGuide');
+    if (guide) {
+      guide.innerHTML = `
+        <span><kbd>${this._esc(mv)}</kbd> 移动</span>
+        <span class="entry-guide-sep">·</span>
+        <span><kbd>${this._esc(kDodge)}</kbd> 闪避</span>
+        <span class="entry-guide-sep">·</span>
+        <span><kbd>${this._esc(kInteract)}</kbd> 交互</span>
+        <span class="entry-guide-sep">·</span>
+        <span><kbd>B</kbd> 营造</span>
+        <span class="entry-guide-sep">·</span>
+        <span><kbd>${this._esc(kScroll)}</kbd> 背包</span>
+        <button type="button" class="entry-guide-rebind-btn" data-open-keybinds="1">操作指南</button>
+      `;
+      guide.querySelector('[data-open-keybinds]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.game.audio?.play?.('click');
+        this.toggleHotkeyOverlay(true);
+      });
+    }
+    if (this.hotkeyOverlayOpen) {
+      this.toggleHotkeyOverlay(true);
+    }
+  }
+
+  _syncEntryControlsGuide() {
+    const g = this.game;
+    const guide = document.getElementById('entryControlsGuide');
+    if (!guide) return;
+    const now = performance.now();
+    const dt = this._entryGuideLastTick ? Math.min(250, Math.max(0, now - this._entryGuideLastTick)) : 0;
+    this._entryGuideLastTick = now;
+
+    if (!g.running || this.currentModal || isPrologueActive()) {
+      guide.classList.add('hidden');
+      guide.classList.remove('is-fading');
+      return;
+    }
+
+    const ctxHint = document.getElementById('contextHintBar');
+    const ctxBusy = ctxHint && !ctxHint.classList.contains('hidden');
+    const interEl = document.getElementById('interactionPrompt');
+    const interBusy = interEl && !interEl.classList.contains('hidden');
+    const hudDrawerBusy = Boolean(g.colonyHud?.state?.architectOpen || g.colonyHud?.state?.selectedEntity);
+    if ((ctxBusy || interBusy || hudDrawerBusy) && this._entryGuideHoverCount <= 0) {
+      guide.classList.add('hidden');
+      guide.classList.remove('is-fading');
+      return;
+    }
+
+    if (this._entryGuideRemainingMs > 0 && this._entryGuideHoverCount <= 0) {
+      this._entryGuideRemainingMs = Math.max(0, this._entryGuideRemainingMs - dt);
+    }
+
+    const hovering = this._entryGuideHoverCount > 0;
+    const active = hovering || this._entryGuideRemainingMs > 0;
+    if (!active) {
+      guide.classList.add('hidden');
+      guide.classList.remove('is-fading');
+      return;
+    }
+    guide.classList.remove('hidden');
+    guide.classList.toggle('is-fading', !hovering && this._entryGuideRemainingMs < 700);
+  }
+
+  _handleKeybindCaptureKey(e) {
+    const action = this._capturingKeybindAction;
+    if (!action) return;
+    if (e.code === 'Escape') {
+      this._capturingKeybindAction = null;
+      this.game.audio?.play?.('click');
+      if (this.currentModal === 'oracle' && this.currentTab === 'keybinds') this.renderModal();
+      return;
+    }
+    const res = this.game.setKeybind?.(action, e.code);
+    if (res && res.ok === false) {
+      this.game.toast?.(res.reason || '该按键不可绑定，请换一个按键或按 Esc 取消', 'warn');
+      return;
+    }
+    this._capturingKeybindAction = null;
+    this.game.audio?.play?.('click');
+    this.refreshKeybindDisplays();
+    const def = this._getKeybindDefs().find(d => d.id === action);
+    const lbl = this._getKeybindLabel(action, this._formatKeyCodeFallback(e.code));
+    const swapped = res?.swappedWith || res?.swapped;
+    if (swapped) {
+      const swDef = this._getKeybindDefs().find(d => d.id === swapped);
+      this.game.toast?.(`已将【${def?.label || action}】设为 ${lbl}（与【${swDef?.label || swapped}】自动互换）`, 'good');
+    } else {
+      this.game.toast?.(`已将【${def?.label || action}】设为 ${lbl}`, 'good');
+    }
+    if (this.currentModal === 'oracle' && this.currentTab === 'keybinds') this.renderModal();
   }
 
   _bindStaticElements() {
     const g = this.game;
 
-    const rerollColonistCandidates = () => {
+    this._initCustomTitleSelects();
+
+    const initColonistCandidates = () => {
       const baseSeed = Date.now() + Math.floor(Math.random() * 99999);
-      this._rolledStartingColonists = [0, 1, 2].map(i => ColonySim.rollColonistCandidate(baseSeed + i * 97));
-      const box = document.getElementById('colonistRerollList');
-      if (!box) return;
-      box.innerHTML = this._rolledStartingColonists.map(c => {
-        const top2 = ColonySim.SKILL_DEFS
-          .map(sk => ({ name: sk.name, val: c.skills[sk.id] || 0, p: c.passions[sk.id] || 0 }))
-          .sort((a, b) => (b.val + b.p * 3) - (a.val + a.p * 3))
-          .slice(0, 2)
-          .map(s => `${s.name}${s.val}${s.p === 2 ? '★★' : (s.p === 1 ? '★' : '')}`)
-          .join(' · ');
-        const traits = (c.traits || []).map(tid => ColonySim.TRAIT_DEFS[tid]?.name || tid).join('/');
-        return `<div style="display:flex;justify-content:space-between;gap:6px;padding:3px 5px;background:rgba(255,255,255,0.03);border-radius:3px;">
-          <span><b style="color:#f1f5f9;">${c.name}</b> <small style="color:#94a3b8;">${c.adulthood}</small></span>
-          <span style="color:#3eb89a;">${top2}</span>
-          <span style="color:#d4a652;">${traits}</span>
-        </div>`;
-      }).join('');
+      this._rolledStartingColonists = [0, 1, 2].map(i => {
+        const c = ColonySim.rollColonistCandidate(baseSeed + i * 97);
+        c.role = i === 2 ? 'soldier' : 'worker';
+        return this._ensureStudioEntity(c, baseSeed + i * 97, false);
+      });
+      this._selectedStartingColonistIdx = 0;
+      this._renderTitleColonistStudio();
+    };
+    const rerollColonistSkillsOnly = () => {
+      if (!Array.isArray(this._rolledStartingColonists) || this._rolledStartingColonists.length < 3) {
+        initColonistCandidates();
+        return;
+      }
+      const baseSeed = Date.now() + Math.floor(Math.random() * 99999);
+      this._rolledStartingColonists.forEach((c, i) => {
+        this._rerollColonistStatsPreservingLook(c, baseSeed + i * 97);
+      });
+      this._renderTitleColonistStudio();
+    };
+    const randomizeAllAppearances = () => {
+      if (!Array.isArray(this._rolledStartingColonists) || this._rolledStartingColonists.length < 3) {
+        initColonistCandidates();
+        return;
+      }
+      this._rolledStartingColonists.forEach((c) => {
+        CharAppearance.rerollEntityAppearance(c);
+        if (typeof CharAppearance.normalizeAppearance === 'function') {
+          c.appearance = CharAppearance.normalizeAppearance(c.appearance);
+        }
+        if (c.appearance?.gender) c.gender = c.appearance.gender;
+        if (typeof ColonySim.applyColonistProfileEdits === 'function') {
+          ColonySim.applyColonistProfileEdits(c, { lineage: c.appearance?.lineage || 'human' });
+        }
+      });
+      this._renderTitleColonistStudio();
     };
     const syncOriginVisibility = () => {
+      const drawerOpen = !document.getElementById('titleSetupDrawer')?.classList.contains('hidden');
       const guided = document.getElementById('checkGuidedTutorial')?.checked ?? true;
       document.getElementById('originFieldRow')?.classList.toggle('hidden', guided);
       document.getElementById('colonistRerollBox')?.classList.toggle('hidden', guided);
-      if (!guided && !this._rolledStartingColonists) rerollColonistCandidates();
+      document.querySelector('.title-card.title-sidebar')?.classList.toggle('is-sandbox-setup', drawerOpen && !guided);
+      if (guided || !drawerOpen) {
+        this._stopStudioPreviewAnim();
+      } else {
+        if (!this._rolledStartingColonists) initColonistCandidates();
+        else this._renderTitleColonistStudio();
+      }
     };
     syncOriginVisibility();
     document.getElementById('checkGuidedTutorial')?.addEventListener('change', syncOriginVisibility);
     document.getElementById('btnRerollColonists')?.addEventListener('click', () => {
-      rerollColonistCandidates();
+      rerollColonistSkillsOnly();
+      g.audio?.play?.('click');
+    });
+    document.getElementById('btnRandomAllAppearances')?.addEventListener('click', () => {
+      randomizeAllAppearances();
       g.audio?.play?.('click');
     });
 
     document.getElementById('btnRevealSetup')?.addEventListener('click', () => {
+      this._openColonyWizard();
+      g.audio?.play?.('click');
+    });
+
+    document.getElementById('btnOpenQuickSetup')?.addEventListener('click', () => {
+      this._closeColonyWizard();
+      document.getElementById('titleMainMenu')?.classList.add('hidden');
+      document.getElementById('titleSetupDrawer')?.classList.remove('hidden');
+      syncOriginVisibility();
+      g.audio?.play?.('click');
+    });
+
+    document.getElementById('btnSwitchToWizard')?.addEventListener('click', () => {
+      this._stopStudioPreviewAnim();
+      document.getElementById('titleSetupDrawer')?.classList.add('hidden');
+      document.getElementById('titleMainMenu')?.classList.remove('hidden');
+      document.querySelector('.title-card.title-sidebar')?.classList.remove('is-sandbox-setup');
       this._openColonyWizard();
       g.audio?.play?.('click');
     });
@@ -245,6 +1518,7 @@ export class UIManager {
     document.getElementById('btnCwNext')?.addEventListener('click', () => {
       if (!this._cwState) return;
       this._cwState.step = Math.min(3, this._cwState.step + 1);
+      this._cwState.maxStepReached = Math.max(Number(this._cwState.maxStepReached) || 0, this._cwState.step);
       this._renderColonyWizard();
       g.audio?.play?.('click');
     });
@@ -257,27 +1531,41 @@ export class UIManager {
       btn.addEventListener('click', () => {
         if (!this._cwState) return;
         const stIdx = Number(btn.dataset.step);
-        if (Number.isFinite(stIdx)) {
-          this._cwState.step = Math.max(0, Math.min(3, stIdx));
-          this._renderColonyWizard();
-          g.audio?.play?.('click');
-        }
+        const maxReached = Math.max(this._cwState.step || 0, Number(this._cwState.maxStepReached) || 0);
+        if (!Number.isFinite(stIdx) || stIdx > maxReached) return;
+        this._cwState.step = Math.max(0, Math.min(3, stIdx));
+        this._renderColonyWizard();
+        g.audio?.play?.('click');
       });
     });
 
     window.addEventListener('keydown', (e) => {
+      if (this._capturingKeybindAction) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this._handleKeybindCaptureKey(e);
+        return;
+      }
       if (e.key === 'Escape') {
+        if (this._closeAnyOpenCustomSelect()) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
         const cw = document.getElementById('colonyWizardOverlay');
         if (cw && !cw.classList.contains('hidden')) {
           e.preventDefault();
           this._closeColonyWizard();
         }
       }
-    });
+    }, true);
 
     document.getElementById('btnCancelSetup')?.addEventListener('click', () => {
+      this._stopStudioPreviewAnim();
+      this._closeAllCustomSelects(null);
       document.getElementById('titleSetupDrawer')?.classList.add('hidden');
       document.getElementById('titleMainMenu')?.classList.remove('hidden');
+      document.querySelector('.title-card.title-sidebar')?.classList.remove('is-sandbox-setup');
       g.audio?.play?.('click');
     });
 
@@ -320,6 +1608,9 @@ export class UIManager {
     });
 
     document.getElementById('btnStartNew')?.addEventListener('click', () => {
+      this._stopStudioPreviewAnim();
+      this._closeAllCustomSelects(null);
+      document.querySelector('.title-card.title-sidebar')?.classList.remove('is-sandbox-setup');
       const sect = document.getElementById('inputSectName').value.trim() || '太初天工宗';
       const pname = document.getElementById('inputPlayerName').value.trim() || '林玄机';
       const origin = document.getElementById('selectOrigin').value;
@@ -388,9 +1679,11 @@ export class UIManager {
       if (!g.running || g.activeEvent) return;
       this.openModal('profile', null, { bypassLock: true });
     });
-    // v3.7.1 [U] 角色 · 个人属性（启蒙首日即可打开；输入框内不拦截）
+    // 角色 · 个人属性快捷键（跟随自定义键位，启蒙首日即可打开；输入框内不拦截）
     window.addEventListener('keydown', (e) => {
-      if (e.code !== 'KeyU' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (this._capturingKeybindAction) return;
+      const logicalCode = typeof g.resolveLogicalKeyCode === 'function' ? g.resolveLogicalKeyCode(e.code) : e.code;
+      if (logicalCode !== 'KeyU' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       if (!g.running || g.activeEvent) return;
@@ -405,7 +1698,11 @@ export class UIManager {
     document.getElementById('btnRetreatSiege')?.addEventListener('click', () => g.exitSiege(false));
     document.getElementById('btnAskOracleQuick')?.addEventListener('click', () => this.openModal('oracle'));
     document.getElementById('btnOpenScroll')?.addEventListener('click', () => this.toggleModal('inventory'));
-    document.getElementById('btnOpenScrollTop')?.addEventListener('click', () => this.toggleModal('inventory'));
+    document.getElementById('btnModalUiMode')?.addEventListener('click', () => {
+      g.audio?.play?.('click');
+      this.setUiFullMode(!this._uiFullMode, { toast: true });
+    });
+    this._syncUiModeButton();
     document.getElementById('btnModalCodex')?.addEventListener('click', () => this.openModal('codex'));
     document.getElementById('btnSaveQuick')?.addEventListener('click', () => {
       g.audio?.play?.('click');
@@ -416,6 +1713,32 @@ export class UIManager {
       this.openModal('pause', null, { bypassLock: true });
     });
     document.getElementById('btnHotkeyHelp')?.addEventListener('click', () => this.toggleHotkeyOverlay());
+    document.getElementById('btnOpenGuideBar')?.addEventListener('click', () => this.toggleHotkeyOverlay());
+    document.getElementById('btnClcFull')?.addEventListener('click', () => this.toggleHotkeyOverlay(true));
+    document.getElementById('btnClcClose')?.addEventListener('click', () => {
+      g.audio?.play?.('click');
+      this.setControlsCardDismissed(true, { toast: true });
+    });
+    const bindGuideHover = (el) => {
+      if (!el) return;
+      el.addEventListener('mouseenter', () => {
+        if (this._entryGuideHoverTimer) { clearTimeout(this._entryGuideHoverTimer); this._entryGuideHoverTimer = null; }
+        this._entryGuideHoverCount++;
+        this.refreshKeybindDisplays();
+        this._syncEntryControlsGuide();
+      });
+      el.addEventListener('mouseleave', () => {
+        if (this._entryGuideHoverTimer) clearTimeout(this._entryGuideHoverTimer);
+        this._entryGuideHoverTimer = setTimeout(() => {
+          this._entryGuideHoverCount = Math.max(0, this._entryGuideHoverCount - 1);
+          this._syncEntryControlsGuide();
+        }, 220);
+      });
+    };
+    bindGuideHover(document.getElementById('btnHotkeyHelp'));
+    bindGuideHover(document.getElementById('btnOpenScroll'));
+    bindGuideHover(document.getElementById('entryControlsGuide'));
+    this.refreshKeybindDisplays();
     document.getElementById('btnCloseHotkeyOverlay')?.addEventListener('click', () => this.toggleHotkeyOverlay(false));
     document.getElementById('hotkeyOverlay')?.addEventListener('click', (e) => {
       if (e.target.id === 'hotkeyOverlay') this.toggleHotkeyOverlay(false);
@@ -588,6 +1911,12 @@ export class UIManager {
     const goldIc = document.getElementById('hudGoldIcon');
     if (goldIc) goldIc.innerHTML = this._pxIconHtml('credits', '', 'px-icon-sm');
     this._lastZoneTierKey = null;
+    this._manualRevealedUiKeys.clear();
+    this._seenUiMilestones = null;
+    this._uiMilestoneCache = { at: -1, flags: null };
+    this._syncUiModeButton();
+    this.refreshKeybindDisplays();
+    this._syncControlsLearnCard();
     try { hydrateUiIcons(document); } catch (_) {}
     this.renderHotbar();
   }
@@ -695,7 +2024,7 @@ export class UIManager {
       if (!item) continue;
       const uid = item.uid || item.id || '';
       const rawTitle = String(item.title || item.event?.title || '宗门来信').replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '').trim();
-      const shortTitle = rawTitle.length > 10 ? rawTitle.slice(0, 10) : (rawTitle || '宗门来信');
+      const shortTitle = rawTitle.length > 28 ? `${rawTitle.slice(0, 28)}…` : (rawTitle || '宗门来信');
       const pill = document.createElement('div');
       pill.className = 'pending-letter-pill';
       pill.dataset.letterUid = uid;
@@ -1230,12 +2559,12 @@ export class UIManager {
     if (eraEl) {
       eraEl.textContent = (eraDef.name || '').split('·').pop()?.trim() || eraDef.name;
       eraEl.title = eraDef.name;
-      eraEl.classList.toggle('hidden', !g.isUnlocked('tech'));
+      eraEl.classList.toggle('hidden', !this.isUiEntryVisible('tech'));
     }
 
     const mBtn = document.getElementById('btnToggleMode');
     if (mBtn) {
-      const canMode = g.isUnlocked('god_mode') || g.activeLayer === 'siege';
+      const canMode = g.activeLayer === 'siege' || g.controlMode === 'colony' || this.isUiEntryVisible('zones');
       mBtn.classList.toggle('hidden', !canMode);
       if (canMode) {
         const isPlan = g.controlMode === 'colony';
@@ -1259,11 +2588,12 @@ export class UIManager {
 
     const pwrPill = document.getElementById('hudPowerPill');
     if (pwrPill) {
-      // v3.7.1 发电与耗电均为 0 时自动隐藏，避免无意义的 0/0kW 噪音
-      const showPwr = (g.power?.gen || 0) > 0 || (g.power?.use || 0) > 0;
+      // 荒野开荒期隐藏工业电网，待解锁天工/电网阶段后再显现
+      const showPwr = this.isUiEntryVisible('logistics') && ((g.power?.gen || 0) > 0 || (g.power?.use || 0) > 0);
       pwrPill.classList.toggle('hidden', !showPwr);
       if (showPwr) {
-        const pTxt = `${g.power.gen}/${g.power.use}kW`;
+        const fmtKw = (v) => Number((Number(v) || 0).toFixed(1));
+        const pTxt = `${fmtKw(g.power.gen)}/${fmtKw(g.power.use)}kW`;
         if (pwrPill.dataset.pwrSig !== pTxt) {
           pwrPill.dataset.pwrSig = pTxt;
           pwrPill.innerHTML = `${this._uiIco('power', 11)}<span>${pTxt}</span>`;
@@ -1294,8 +2624,8 @@ export class UIManager {
     }
     document.getElementById('btnAskOracleQuick')?.classList.toggle('hidden', !g.isUnlocked('oracle'));
 
-    // 2. 右下角：极简纤细竖排像素状态管（气血 / 饱食 / 道心 / 灵气）
-    const showRealmAndQi = !guided || step >= 1 || (p.cult || 0) >= 25 || safeRealmIdx >= 1;
+    // 2. 右下角：极简纤细竖排像素状态管（初入荒原仅显气血/饱食/道心，吐纳灵气后渐显灵气管与境界）
+    const showRealmAndQi = this._uiFullMode || (guided && step >= 1) || (p.cult || 0) >= 25 || safeRealmIdx >= 1 || (p.daoPoints || 0) >= 2;
     this._setVBar('barHp', 'tubeHp', p.hp, p.maxHp, `气血 ${Math.ceil(p.hp)}/${p.maxHp}`);
     this._setVBar('barHunger', 'tubeHunger', p.hunger, 100, `饱食 ${Math.ceil(p.hunger)}%`);
     this._setVBar('barSanity', 'tubeSanity', p.sanity, 100, `道心 ${Math.ceil(p.sanity)}%`);
@@ -1476,13 +2806,14 @@ export class UIManager {
       }
     }
 
-    // 右上角超轻量快捷条（天工超频 / 程序化秘境，未解锁期严格隐藏）
+    // 右上角超轻量快捷条（天工超频 / 程序化秘境，严格随阶段里程碑显现）
+    this._checkUiMilestoneUnlocks();
     const qaStrip = document.getElementById('quickActionStrip');
     const ocBtn = document.getElementById('btnQuickOverclock');
     const rlBtn = document.getElementById('btnQuickRealm');
     if (qaStrip && ocBtn && rlBtn) {
-      const showOc = g.isUnlocked('tech') || (g.inv?.battery || 0) >= 1 || (g.overclockTimer || 0) > 0;
-      const showRealm = (p.realm || 0) >= 1 || g.tutorialDone || !!g._devGodMode;
+      const showOc = this.isUiEntryVisible('quick:overclock');
+      const showRealm = this.isUiEntryVisible('quick:realm');
       ocBtn.classList.toggle('hidden', !showOc);
       if (showOc) {
         const ocActive = (g.overclockTimer || 0) > 0;
@@ -1599,6 +2930,8 @@ export class UIManager {
     const coopBtn = document.getElementById('btnCoopHud');
     if (coopBtn) {
       const mpSt = Multiplayer.getMultiplayerStatus?.(g);
+      const mpActive = Boolean(mpSt?.connected || mpSt?.connecting || mpSt?.reconnecting);
+      coopBtn.classList.toggle('hidden', !this._uiFullMode && !mpActive);
       if (mpSt?.connected) {
         coopBtn.classList.add('online');
         coopBtn.textContent = `在线 ${mpSt.playerCount}人`;
@@ -1642,8 +2975,9 @@ export class UIManager {
       } else if (g.buildSelection) {
         const bDef = BUILDINGS[g.buildSelection];
         const dirs = ['北', '东', '南', '西'];
+        const rotLbl = this._getKeybindLabel?.('rotateBuild', 'T') || 'T';
         const willBp = g.controlMode === 'colony' && g.disciples.some(d => d.hp > 0 && d.role === 'worker') && g.buildSelection !== 'belt' && g.buildSelection !== '__demolish__';
-        hint.textContent = `${willBp ? '蓝图规划' : '营造'}：${bDef?.name || '拆除'} · 左键放置 · T 旋转(${dirs[g.buildDir]}) · 右键取消`;
+        hint.textContent = `${willBp ? '蓝图规划' : '营造'}：${bDef?.name || '拆除'} · 左键放置 · ${rotLbl} 旋转(${dirs[g.buildDir]}) · 右键取消`;
         hint.classList.remove('hidden');
       } else if (g.controlMode === 'colony' && g.activeLayer === 'siege') {
         hint.textContent = '攻城战术：左键框选将士 · 右键行军或集火敌方城防 · Tab 切回亲身';
@@ -1656,6 +2990,7 @@ export class UIManager {
       }
     }
 
+    this._syncEntryControlsGuide();
     this._syncZoneToolbar();
     this.renderHotbar();
     try { this.game.colonyHud?.update?.(performance.now()); } catch (_) {}
@@ -1817,6 +3152,20 @@ export class UIManager {
       }
     } else {
       skipBtn?.classList.add('hidden');
+      const placed = Number(g.stats?.buildingsPlaced || 0);
+      if (!this._uiFullMode && (Number(g.day) || 1) <= 2 && placed < 2) {
+        const pct = Math.min(100, Math.round((placed / 2) * 100));
+        if (titleEl) titleEl.textContent = '初立山门 · 起步';
+        boxEl.innerHTML = `
+          <div class="qr-line">
+            <span class="qr-text">搭建初始营地</span>
+            <span class="qr-count mono">${placed}/2</span>
+          </div>
+          <div class="qr-hint">点右下「营造 [B]」安放篝火与弟子居，或按 [1-5] 切工具伐木种稻。</div>
+          <div class="qr-track"><div class="qr-fill" style="width:${pct}%"></div></div>
+        `;
+        return;
+      }
       const ult = getUltimateQuestStatus(g);
       if (ult.victory) {
         if (titleEl) titleEl.textContent = '多元宇宙之主';
@@ -1949,6 +3298,328 @@ export class UIManager {
     if (v) v.textContent = text;
   }
 
+  // ===== 四阶段自然递进界面披露引擎（不触碰 strategy.isSystemUnlocked 底层沙盒权限） =====
+  _syncUiModeButton() {
+    const btn = document.getElementById('btnModalUiMode');
+    if (!btn) return;
+    const full = !!this._uiFullMode;
+    btn.textContent = full ? '全部展开' : '精简递进';
+    btn.classList.toggle('is-full', full);
+    btn.title = full
+      ? '当前为全功能展开模式，点击切回随进程自然递进的精简界面'
+      : '当前为精简递进模式（随宗门发展自动显现新页签），点击立即展开全部菜单';
+  }
+
+  setUiFullMode(flag, opts = {}) {
+    const next = !!flag;
+    this._uiFullMode = next;
+    try { localStorage.setItem('lingshu_ui_all_menus', next ? '1' : '0'); } catch (_) {}
+    this._uiMilestoneCache = { at: -1, flags: null };
+    this._syncUiModeButton();
+    const g = this.game;
+    if (g?.colonyHud) {
+      if (g.colonyHud.lastSig) {
+        delete g.colonyHud.lastSig.functions;
+        delete g.colonyHud.lastSig.grid;
+      }
+      g.colonyHud.update?.();
+    }
+    this._renderFolderTabs();
+    if (this.currentModal) this.renderModal();
+    if (g?.running) this.updateHud();
+    if (opts.toast) {
+      g?.toast?.(
+        next ? '已切换为「全部展开」：所有菜单与高阶页签常驻可见' : '已切换为「精简递进」：界面将随宗门发展阶段自然显现',
+        'good'
+      );
+    }
+  }
+
+  _scanUiMilestones(force = false) {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!force && this._uiMilestoneCache.flags && now - this._uiMilestoneCache.at < 800) {
+      return this._uiMilestoneCache.flags;
+    }
+    const g = this.game || {};
+    const surf = g.worlds?.surface;
+    const sx = surf?.spawnX ?? 50;
+    const sy = surf?.spawnY ?? 50;
+    const sectBldgs = new Set();
+    let sectCampOrWorkCount = 0;
+    let hasSectDefenseBldg = false;
+    let hasSectFactoryBldg = false;
+    let hasSectStove = false;
+    let hasSectForge = false;
+    let hasSectWorkstation = false;
+    let hasSectShrine = false;
+    let hasSectPrisonBed = false;
+    let hasSectRanch = false;
+
+    const DEFENSE_IDS = new Set(['wood_wall', 'stone_wall', 'brick_wall', 'wall', 'watchtower', 'turret', 'arrow_tower', 'spirit_turret', 'trap_spike', 'armory', 'barracks']);
+    const STOVE_IDS = new Set(['alchemy_stove', 'alchemy_hall']);
+    const FORGE_IDS = new Set(['forge', 'anvil', 'resonance_furnace', 'furnace']);
+    const WORKSTATION_IDS = new Set(['workbench', 'forge', 'anvil', 'alchemy_stove', 'alchemy_hall', 'loom', 'kiln', 'carpentry_bench', 'stonecutter', 'assembler', 'furnace', 'resonance_furnace', 'research_desk']);
+    const SHRINE_IDS = new Set(['offering_shrine', 'spirit_altar', 'shrine', 'sect_palace']);
+    const RANCH_IDS = new Set(['pen_marker', 'ranch_pen', 'animal_pen', 'barn', 'feeding_trough']);
+
+    const bIdx = surf?.buildingIndex;
+    if (bIdx && typeof bIdx.values === 'function') {
+      for (const tile of bIdx.values()) {
+        const b = tile?.building;
+        if (!b || b.hostile || b.ancient || b.blueprint) continue;
+        const dist = Math.hypot((tile.x ?? sx) - sx, (tile.y ?? sy) - sy);
+        if (dist > 18) continue;
+        const id = b.id || '';
+        if (!id || id === 'tomb_chest') continue;
+        sectBldgs.add(id);
+        sectCampOrWorkCount++;
+        const def = BUILDINGS[id];
+        if (DEFENSE_IDS.has(id) || def?.cat === 'defense') hasSectDefenseBldg = true;
+        if (def?.cat === 'factory' || id === 'belt' || id === 'drill' || id === 'assembler' || id === 'splitter' || id === 'wind_gen' || id === 'solar_bagua' || id === 'spirit_reactor') {
+          hasSectFactoryBldg = true;
+        }
+        if (STOVE_IDS.has(id)) hasSectStove = true;
+        if (FORGE_IDS.has(id)) hasSectForge = true;
+        if (WORKSTATION_IDS.has(id)) hasSectWorkstation = true;
+        if (SHRINE_IDS.has(id)) hasSectShrine = true;
+        if (id === 'prison_bed' || b.isPrisonBed) hasSectPrisonBed = true;
+        if (RANCH_IDS.has(id)) hasSectRanch = true;
+      }
+    }
+
+    const inv = g.inv || {};
+    const hasFactoryItemInInv = Boolean(
+      (inv.belt || 0) > 0 || (inv.drill || 0) > 0 || (inv.assembler || 0) > 0
+      || (inv.wind_gen || 0) > 0 || (inv.battery || 0) > 0 || (inv.spirit_core || 0) > 0
+    );
+    const px = Number.isFinite(g.player?.x) ? g.player.x : sx * TILE_SIZE;
+    const py = Number.isFinite(g.player?.y) ? g.player.y : sy * TILE_SIZE;
+    const distFromSpawnTiles = Math.hypot(px / TILE_SIZE - sx, py / TILE_SIZE - sy);
+    const hasTieredTool = Boolean(g.toolTiers && Object.values(g.toolTiers).some(v => Number(v) > 0));
+    const soldierCount = (g.disciples || []).filter(d => d && !d.dead && (d.hp ?? 1) > 0 && (d.role === 'soldier' || d.drafted)).length;
+    const hasTamedBeast = (g.beasts || []).some(b => b && !b.dead && (b.tamed || b.owned || b.isPet));
+    const day = Number(g.day) || 1;
+    const techCount = Array.isArray(g.unlockedTechs) ? g.unlockedTechs.length : 0;
+
+    const placedCount = Number(g.stats?.buildingsPlaced || 0);
+    const cropsPlanted = Number(g.stats?.cropsPlanted || 0);
+    const cropsHarvested = Number(g.stats?.cropsHarvested || 0);
+    const craftsDone = Number(g.stats?.craftsDone || 0);
+    const hasZone = (g.colony?.zones?.length || 0) >= 1;
+    const isLegacySect = !surf?.wildernessStart && sectCampOrWorkCount >= 2;
+
+    const stage2 = Boolean(
+      (placedCount >= 1 && (cropsPlanted >= 1 || placedCount >= 2))
+      || cropsHarvested >= 1
+      || craftsDone >= 1
+      || techCount >= 1
+      || day >= 2
+      || isLegacySect
+    );
+    const hasZoneCue = Boolean(hasZone || stage2);
+    const hasTechCue = Boolean(
+      sectBldgs.has('research_desk')
+      || sectBldgs.has('academy')
+      || sectBldgs.has('sect_palace')
+      || techCount >= 1
+      || (g.player?.cult || 0) >= 60
+      || (g.player?.daoPoints || 0) >= 2
+      || (g.player?.realm || 0) >= 1
+      || day >= 2
+    );
+    const hasDefenseCue = Boolean(
+      stage2 && (
+        (g.stats?.kills || 0) >= 1
+        || day >= 2
+        || g.isBloodMoon
+        || (g.bloodMoonWarning || 0) > 0
+        || g.hasTech?.('metallurgy')
+        || hasSectDefenseBldg
+      )
+    );
+    const hasMarketCue = Boolean(
+      day >= 3
+      || (inv.credits || 0) >= 900
+      || (g.stats?.marketTrades || 0) >= 1
+      || g.visitingCaravan?.active
+      || sectBldgs.has('market')
+      || sectBldgs.has('shipping_bin')
+      || sectBldgs.has('caravan_post')
+    );
+    const hasWorldmapCue = Boolean(
+      day >= 3
+      || techCount >= 2
+      || (g.player?.realm || 0) >= 1
+      || (g.stats?.landmarksDiscovered || 0) >= 1
+      || distFromSpawnTiles > 26
+    );
+    const hasFactoryCue = Boolean(
+      g.hasTech?.('steam_runes')
+      || g.hasTech?.('electric_qi')
+      || hasSectFactoryBldg
+      || hasFactoryItemInInv
+    );
+
+    let buildTier = 0;
+    if (techCount >= 3 || (g.player?.realm || 0) >= 2 || day >= 6) buildTier = 3;
+    else if (techCount >= 1 || placedCount >= 4 || day >= 3) buildTier = 2;
+    else if (placedCount >= 1 || isLegacySect || day >= 2) buildTier = 1;
+
+    const flags = {
+      stage2,
+      hasZoneCue,
+      hasTechCue,
+      hasDefenseCue,
+      hasMarketCue,
+      hasWorldmapCue,
+      hasFactoryCue,
+      buildTier,
+      hasStove: Boolean(hasSectStove || (day >= 2 && cropsHarvested >= 1)),
+      hasForge: Boolean(hasSectForge || g.hasTech?.('metallurgy') || hasTieredTool),
+      hasWorkstation: hasSectWorkstation,
+      hasTechUnlocked: Boolean(techCount >= 1 || sectBldgs.has('sect_palace')),
+      hasBundlesCue: Boolean(stage2 && (day >= 2 || (g.offeringBundles?.completedCount || 0) > 0 || hasSectShrine)),
+      hasBeastsCue: Boolean(hasTamedBeast || hasSectRanch),
+      hasRoomsCue: Boolean((g.stats?.colonySim?.rooms?.length || 0) > 0 || day >= 3),
+      hasPrisonersCue: Boolean((g.stats?.colonySim?.prisoners?.length || 0) > 0 || hasSectPrisonBed),
+      hasArmyCue: Boolean(soldierCount >= 2 || sectBldgs.has('armory') || sectBldgs.has('barracks') || day >= 3),
+      hasStorytellerCue: Boolean(hasMarketCue || day >= 3),
+      hasQuickRealm: Boolean((g.player?.realm || 0) >= 1),
+      hasQuickOverclock: Boolean((inv.battery || 0) >= 1 || (g.overclockTimer || 0) > 0 || g.hasTech?.('electric_qi')),
+    };
+    this._uiMilestoneCache = { at: now, flags };
+    return flags;
+  }
+
+  getBasicBuildTier() {
+    const g = this.game;
+    if (!g || this._uiFullMode || g._devGodMode || g._devUnlocked || g.devMode === true) return 3;
+    return this._scanUiMilestones().buildTier ?? 0;
+  }
+
+  _checkUiMilestoneUnlocks() {
+    const g = this.game;
+    if (!g?.running) return;
+    const f = this._scanUiMilestones();
+    const cur = {
+      stage2: f.stage2,
+      tech: f.hasTechCue,
+      defense: f.hasDefenseCue,
+      market: f.hasMarketCue,
+      worldmap: f.hasWorldmapCue,
+      factory: f.hasFactoryCue,
+    };
+    if (!this._seenUiMilestones) {
+      this._seenUiMilestones = cur;
+      return;
+    }
+    const prev = this._seenUiMilestones;
+    this._seenUiMilestones = cur;
+    if (this._uiFullMode || g._devGodMode || g._devUnlocked || g.devMode === true) return;
+
+    const pulseKeys = [];
+    let toastMsg = '';
+    if (!prev.stage2 && cur.stage2) {
+      pulseKeys.push('craft', 'zones', 'arch:farming');
+      toastMsg = '营地初成：已解锁【制作】【划区】与【农田灵植】';
+    } else if (!prev.tech && cur.tech) {
+      pulseKeys.push('tech');
+      toastMsg = '悟道启迪：已解锁【演化】修为与科技树';
+    } else if (!prev.defense && cur.defense) {
+      pulseKeys.push('arch:defense');
+      toastMsg = '山门戒备：营造抽屉已显现【防御军工】';
+    } else if (!prev.market && cur.market) {
+      pulseKeys.push('market');
+      toastMsg = '商路初通：已显现【灵市】交易入口';
+    } else if (!prev.worldmap && cur.worldmap) {
+      pulseKeys.push('worldmap');
+      toastMsg = '远游四方：已显现【星图】九州舆图';
+    } else if (!prev.factory && cur.factory) {
+      pulseKeys.push('logistics', 'arch:factory', 'arch:blueprints');
+      toastMsg = '天工初成：已显现【物流】【天工产线】与【蓝图】';
+    }
+    if (pulseKeys.length > 0) {
+      for (const k of pulseKeys) this._justUnlocked.add(k);
+      setTimeout(() => {
+        for (const k of pulseKeys) this._justUnlocked.delete(k);
+        if (g.colonyHud?.lastSig) delete g.colonyHud.lastSig.functions;
+      }, 12000);
+      if (g.colonyHud?.lastSig) {
+        delete g.colonyHud.lastSig.functions;
+        g.colonyHud.update?.();
+      }
+      if (toastMsg) g.toast?.(toastMsg, 'good');
+    }
+  }
+
+  isUiEntryVisible(key) {
+    const g = this.game;
+    if (!g) return true;
+    if (g._devGodMode || g._devUnlocked || g.devMode === true || this._uiFullMode) return true;
+    if (this._manualRevealedUiKeys.has(key)) return true;
+
+    const TOP_KEYS = new Set(['build', 'zones', 'colony', 'craft', 'market', 'tech', 'worldmap', 'logistics']);
+    if (!g.tutorialDone && TOP_KEYS.has(key) && typeof g.isUnlocked === 'function' && !g.isUnlocked(key)) {
+      return false;
+    }
+
+    if (
+      key === 'build' || key === 'orders' || key === 'basic'
+      || key === 'arch:basic' || key === 'arch:zones' || key === 'arch:orders'
+      || key === 'colony' || key === 'inventory' || key === 'profile' || key === 'oracle' || key === 'codex'
+    ) {
+      return true;
+    }
+
+    const f = this._scanUiMilestones();
+    switch (key) {
+      case 'zones':
+        return f.hasZoneCue;
+      case 'craft':
+      case 'arch:farming':
+        return f.stage2;
+      case 'tech':
+        return f.hasTechCue;
+      case 'arch:defense':
+        return f.hasDefenseCue;
+      case 'market':
+        return f.hasMarketCue;
+      case 'worldmap':
+        return f.hasWorldmapCue;
+      case 'logistics':
+      case 'arch:factory':
+      case 'arch:blueprints':
+        return f.hasFactoryCue;
+      case 'quick:realm':
+        return f.hasQuickRealm;
+      case 'quick:overclock':
+        return f.hasQuickOverclock;
+      case 'tab:craft:alchemy_pot':
+        return f.hasStove;
+      case 'tab:craft:tools_fusion':
+        return f.hasForge;
+      case 'tab:craft:work_bills':
+        return f.hasWorkstation;
+      case 'tab:tech:era':
+      case 'tab:tech:policies':
+        return f.hasTechUnlocked;
+      case 'tab:tech:bundles':
+        return f.hasBundlesCue;
+      case 'tab:colony:beasts':
+        return f.hasBeastsCue;
+      case 'tab:colony:rooms':
+        return f.hasRoomsCue;
+      case 'tab:colony:prisoners':
+        return f.hasPrisonersCue;
+      case 'tab:colony:army':
+        return f.hasArmyCue;
+      case 'tab:colony:storyteller':
+        return f.hasStorytellerCue;
+      default:
+        return true;
+    }
+  }
+
   // ===== 统一 [E] 宗门百宝卷轴管理器 =====
   _renderFolderTabs() {
     const g = this.game;
@@ -1959,12 +3630,14 @@ export class UIManager {
       || this.currentModal === 'quickload';
     document.getElementById('scrollFolderTabs')?.classList.toggle('hidden', hideFolderTabs);
     document.getElementById('btnModalCodex')?.classList.toggle('hidden', !g.running);
+    document.getElementById('btnModalUiMode')?.classList.toggle('hidden', !g.running || hideFolderTabs);
+    this._syncUiModeButton();
     if (hideFolderTabs) return;
     const daoEarlyOpen = !g.isUnlocked('tech') && (g.tutorialStep >= 1 || (g.player?.cult || 0) >= 25);
     document.querySelectorAll('.folder-tab').forEach(btn => {
       const key = btn.dataset.modal;
-      const unlocked = key === 'inventory' || key === 'profile' || g.isUnlocked(key) || (key === 'tech' && daoEarlyOpen);
-      btn.classList.toggle('tab-locked-hidden', !unlocked);
+      const visible = this.isUiEntryVisible(key) || (key === 'tech' && daoEarlyOpen);
+      btn.classList.toggle('tab-locked-hidden', !visible);
       btn.classList.toggle('active', this.currentModal === key);
       btn.classList.toggle('just-unlocked', this._justUnlocked.has(key));
       if (key === 'tech') {
@@ -2018,6 +3691,9 @@ export class UIManager {
     this.game._cancelTransientActions?.();
     this.game._cancelQHoldWheel?.();
     this.game._resetSwordCharge?.();
+    this._manualRevealedUiKeys.add(name);
+    this._justUnlocked.delete(name);
+    if (tab) this._manualRevealedUiKeys.add(`tab:${name}:${tab}`);
     this.currentModal = name;
     this.currentTab = tab;
     this.selectedBackpackIdx = null;
@@ -2049,6 +3725,7 @@ export class UIManager {
     this._invSwapSourceIdx = null;
     this._saveCenterConfirm = null;
     this._pauseConfirmTitle = false;
+    this._capturingKeybindAction = null;
     this._lastModalRenderKey = null;
     document.getElementById('modalBackdrop')?.classList.add('hidden');
     document.getElementById('toastContainer')?.classList.remove('modal-active');
@@ -2111,13 +3788,13 @@ export class UIManager {
       titleEl.textContent = '锻造与炼丹';
       const tabs = [
         ['recipes', '合成'],
-        ['alchemy_pot', '百味丹鼎'],
-        ['tools_fusion', '淬炼熔合'],
-        ['work_bills', '宗门工单'],
         ['weapons', '武器'],
         ['armors', '护甲'],
-        ['bag', '服用'],
+        ['bag', '丹药服用'],
       ];
+      if (this.isUiEntryVisible('tab:craft:alchemy_pot')) tabs.push(['alchemy_pot', '百味丹鼎']);
+      if (this.isUiEntryVisible('tab:craft:tools_fusion')) tabs.push(['tools_fusion', '淬炼熔合']);
+      if (this.isUiEntryVisible('tab:craft:work_bills')) tabs.push(['work_bills', '宗门工单']);
       const showAnatomyTab = !!(
         this.game._devGodMode
         || this.game.isUnlocked('anatomy_med')
@@ -2145,20 +3822,19 @@ export class UIManager {
       titleEl.textContent = fullTech ? '演化树' : '修为大道';
       const tabs = fullTech
         ? [
-            ['tree', '科技'],
-            ['era', '文明'],
             ['dao', '修为'],
-            ['bundles', '万象供奉'],
-            ['policies', '国策'],
-            ['achievements', '成就'],
+            ['tree', '科技'],
             ['bestiary', '图鉴'],
+            ['achievements', '成就'],
           ]
         : [
             ['dao', '修为'],
-            ['bundles', '万象供奉'],
-            ['achievements', '成就'],
             ['bestiary', '图鉴'],
+            ['achievements', '成就'],
           ];
+      if (fullTech && this.isUiEntryVisible('tab:tech:era')) tabs.splice(2, 0, ['era', '文明']);
+      if (fullTech && this.isUiEntryVisible('tab:tech:policies')) tabs.push(['policies', '国策']);
+      if (this.isUiEntryVisible('tab:tech:bundles')) tabs.push(['bundles', '万象供奉']);
       if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) {
         this.currentTab = fullTech ? 'tree' : 'dao';
       }
@@ -2168,17 +3844,17 @@ export class UIManager {
       else if (this.currentTab === 'bundles') this._renderOfferingBundlesBody(bodyEl);
       else this._renderTechBody(bodyEl, this.currentTab);
     } else if (name === 'colony') {
-      titleEl.textContent = '宗门殖民控制台';
+      titleEl.textContent = '宗门门人总览';
       const tabs = [
-        ['work', '事务 1-4'],
-        ['schedule', '作息 24h'],
-        ['rooms', '房间与室温'],
-        ['prisoners', '监牢劝降'],
-        ['storyteller', '叙事者与财富'],
         ['disciples', '门人'],
-        ['beasts', '灵兽'],
-        ['army', '军团'],
+        ['work', '分工统筹'],
+        ['schedule', '作息排班'],
       ];
+      if (this.isUiEntryVisible('tab:colony:beasts')) tabs.push(['beasts', '灵兽']);
+      if (this.isUiEntryVisible('tab:colony:rooms')) tabs.push(['rooms', '房间与室温']);
+      if (this.isUiEntryVisible('tab:colony:prisoners')) tabs.push(['prisoners', '监牢劝降']);
+      if (this.isUiEntryVisible('tab:colony:army')) tabs.push(['army', '军团']);
+      if (this.isUiEntryVisible('tab:colony:storyteller')) tabs.push(['storyteller', '天机与财富']);
       const showVehiclesTab = !!(
         this.game._devGodMode
         || this.game.isUnlocked('ground_vehicle')
@@ -2191,7 +3867,7 @@ export class UIManager {
       );
       if (showVehiclesTab) tabs.push(['vehicles', '战车']);
       if (showOrbitalTab) tabs.push(['orbital', '母舰']);
-      if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'work';
+      if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'disciples';
       this._renderTabs(tabsEl, tabs);
       if (this.currentTab === 'work') this._renderColonyWorkTab(bodyEl);
       else if (this.currentTab === 'schedule') this._renderColonyScheduleTab(bodyEl);
@@ -2232,10 +3908,11 @@ export class UIManager {
     } else if (name === 'oracle') {
       titleEl.textContent = '系统与设置';
       const tabs = [
-        ['chat', '天道问策'],
         ['settings', '系统设置'],
+        ['keybinds', '键位设置'],
+        ['chat', '天道问策'],
       ];
-      this.currentTab = this.currentTab || 'chat';
+      this.currentTab = this.currentTab || (this.game.oracle?.config?.enabled ? 'chat' : 'settings');
       this._renderTabs(tabsEl, tabs);
       this._renderOracleBody(bodyEl, this.currentTab);
     } else if (name === 'saves') {
@@ -2268,6 +3945,10 @@ export class UIManager {
       else if (this.currentTab === 'chronicle') this._renderFortressChronicleBody(bodyEl);
       else this._renderCodexBody(bodyEl, this.currentTab);
     }
+    // 统一将弹窗内残留的原生 <select> 自动升级为暗色玄铁描金 .ls-select，根除系统白底弹窗
+    bodyEl.querySelectorAll('select:not([data-ls-enhanced="1"])').forEach((sel) => {
+      this._enhanceSelectWithLsDropdown(sel, { compact: true });
+    });
     const finalRenderKey = `${name}:${this.currentTab || ''}`;
     if (shouldResetScroll || finalRenderKey !== this._lastModalRenderKey) {
       bodyEl.scrollTop = 0;
@@ -3779,7 +5460,7 @@ export class UIManager {
           <span class="throughput-pill" title="传送带与无人机搬运节拍">搬运 ${beltMoves} 次/分</span>
           <span class="throughput-pill">机器 ${tp.activeMachines || 0} 台</span>
           <span class="throughput-pill">无人机 ${tp.droneCount || 0} 架</span>
-          <span class="throughput-pill ${g.power.use > g.power.gen ? 'warn' : ''}">电网 ${g.power.gen}/${g.power.use}kW</span>
+          <span class="throughput-pill ${g.power.use > g.power.gen ? 'warn' : ''}">电网 ${Number((Number(g.power.gen) || 0).toFixed(1))}/${Number((Number(g.power.use) || 0).toFixed(1))}kW</span>
         </div>
       `;
       const reliefInfo = typeof Strategy.canClaimTutorialReliefKit === 'function'
@@ -3971,7 +5652,8 @@ export class UIManager {
           g.blueprintCaptureBox = null;
           g.buildSelection = b.id;
           this.closeModal();
-          g.toast(`已选择营造【${b.name}】${isMultiTile ? `（需 ${sizeW}×${sizeH} 空地）` : ''}，左键放置，按 T 旋转`);
+          const rotLbl = this._getKeybindLabel?.('rotateBuild', 'T') || 'T';
+          g.toast(`已选择营造【${b.name}】${isMultiTile ? `（需 ${sizeW}×${sizeH} 空地）` : ''}，左键放置，按 ${rotLbl} 旋转`);
         });
       }
       card.appendChild(btn);
@@ -5028,62 +6710,15 @@ export class UIManager {
       }
       bodyEl.appendChild(grid);
     } else if (tab === 'disciples') {
-      const fsCard = this._createFengshuiCard();
-      if (fsCard) bodyEl.appendChild(fsCard);
-
-      // v3.9.0 宗门要职与敕令（极简墨灰面板，零彩虹边框与零Emoji）
-      const fortressCard = this._createNoblesMandatesCard();
-      if (fortressCard) bodyEl.appendChild(fortressCard);
-
-      // v2.7 四大核心伙伴羁绊终章与誓约总览条（苏清秋/林霜/云渺/沈万山）
-      const climaxList = Object.values(Bonds?.BOND_CLIMAXES || {});
-      if (climaxList.length > 0) {
-        const bBar = document.createElement('div');
-        bBar.className = 'bond-companions-bar';
-        const bHead = document.createElement('span');
-        bHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#fbcfe8;margin-right:4px;';
-        bHead.textContent = '羁绊终章誓约：';
-        bBar.appendChild(bHead);
-        for (const def of climaxList) {
-          const st = typeof Bonds.getBondClimaxStatus === 'function' ? Bonds.getBondClimaxStatus(g, def.key) : null;
-          const btn = document.createElement('button');
-          if (st?.completed) {
-            const oathLbl = st.oath === 'romance' ? '道侣' : '挚友';
-            btn.className = 'btn-secondary btn-sm';
-            btn.style.cssText = 'border-color:#f9a8d4;color:#fce7f3;font-size:11px;padding:3px 8px;';
-            btn.textContent = `${oathLbl} · ${def.name}`;
-            btn.title = `已完成【${def.ceremonyName}】(${def.oathBuffSummary}) · 点击可重温终章演出`;
-            btn.addEventListener('click', () => {
-              this.closeModal();
-              Bonds.openBondClimax?.(g, def.key, { allowReplay: true });
-            });
-          } else if (st?.eligible || g._devGodMode) {
-            btn.className = 'btn-bond-climax btn-sm';
-            btn.style.cssText = 'font-size:11px;padding:3px 9px;';
-            btn.textContent = `${def.name} · 开启终章`;
-            btn.title = `【${def.ceremonyName}】已就绪！点击开启多幕羁绊终章并缔结誓约`;
-            btn.addEventListener('click', () => {
-              this.closeModal();
-              Bonds.openBondClimax?.(g, def.key);
-            });
-          } else {
-            btn.className = 'btn-secondary btn-sm';
-            btn.style.cssText = 'opacity:0.72;font-size:11px;padding:3px 8px;';
-            btn.textContent = `${def.name}`;
-            btn.title = `${def.ceremonyName}：${st?.reason || def.requirementText}`;
-            btn.addEventListener('click', () => {
-              this.closeModal();
-              Bonds.openBondClimax?.(g, def.key);
-            });
-          }
-          bBar.appendChild(btn);
-        }
-        bodyEl.appendChild(bBar);
-      }
-
       const bar = document.createElement('div');
       bar.style.cssText = 'display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap;';
       bar.innerHTML = `<span>宗门现役门人：<b class="mono">${g.disciples.filter(d => d.hp > 0).length}</b> 名</span>`;
+      const pickUniqueDiscipleName = () => {
+        const used = new Set((g.disciples || []).filter(x => x && x.hp > 0).map(x => x.name));
+        const pool = (Config.DISCIPLE_NAMES || []).filter(n => !used.has(n));
+        if (pool.length > 0) return pool[Math.floor(Math.random() * pool.length)];
+        return null;
+      };
       const recW = document.createElement('button');
       recW.className = 'btn-primary btn-sm';
       recW.innerHTML = `${this._uiIco('job_farm', 12)} 招募营建/农耕门人 (60币)`;
@@ -5091,7 +6726,7 @@ export class UIManager {
         if ((g.inv.credits || 0) < 60) { g.toast('需要 60 灵石币！', 'warn'); return; }
         g.inv.credits -= 60;
         const w = g.worlds.surface;
-        const d = createDisciple(w.spawnX * TILE_SIZE + 32, w.spawnY * TILE_SIZE + 32, 'worker');
+        const d = createDisciple(w.spawnX * TILE_SIZE + 32, w.spawnY * TILE_SIZE + 32, 'worker', pickUniqueDiscipleName());
         g.disciples.push(d);
         g.toast(`招募门人【${d.name}】(${d.bg})！`, 'good');
         this.renderModal();
@@ -5103,197 +6738,23 @@ export class UIManager {
         if ((g.inv.credits || 0) < 90) { g.toast('需要 90 灵石币！', 'warn'); return; }
         g.inv.credits -= 90;
         const w = g.worlds.surface;
-        const s = createDisciple(w.spawnX * TILE_SIZE - 32, w.spawnY * TILE_SIZE + 32, 'soldier');
+        const s = createDisciple(w.spawnX * TILE_SIZE - 32, w.spawnY * TILE_SIZE + 32, 'soldier', pickUniqueDiscipleName());
         g.disciples.push(s);
         g.toast(`招募护山战兵【${s.name}】加入战团！`, 'good');
         this.renderModal();
       });
-      bar.append(recW, recS);
+      const goWorkBtn = document.createElement('button');
+      goWorkBtn.type = 'button';
+      goWorkBtn.className = 'btn-secondary btn-sm';
+      goWorkBtn.style.marginLeft = 'auto';
+      goWorkBtn.innerHTML = `${this._uiIco('colony', 12)} 分工统筹排工`;
+      goWorkBtn.title = '切换到「分工统筹」页调节门人 1~4 级工作优先级与一键推荐分工';
+      goWorkBtn.addEventListener('click', () => {
+        g.audio?.play?.('click');
+        this.openModal('colony', 'work');
+      });
+      bar.append(recW, recS, goWorkBtn);
       bodyEl.appendChild(bar);
-
-      // v3.5.0 军械库实物快捷条（有军械库或军械库存时在门人页也可一键整编）
-      const armStock = Armory.getArmoryStock(g);
-      const armInfo = Armory.hasOperationalArmory(g);
-      if (armInfo.hasArmory || armStock.army_armor > 0 || armStock.army_rifle > 0 || armStock.siege_ram_crate > 0 || armStock.siege_cannon_crate > 0) {
-        bodyEl.appendChild(this._createArmoryPanel());
-      }
-
-      // v3.4.0 宗门拖拽划区栏 + 已划定区域快速管理（种植作物切换 / 储存区 8 大品类全量开关）
-      const colState = ColonyZones.ensureColonyState(g);
-      const colZones = Array.isArray(colState?.zones) ? colState.zones : [];
-      const zBar = document.createElement('div');
-      zBar.className = 'zone-toolbar';
-      zBar.style.marginBottom = '10px';
-      const zHead = document.createElement('span');
-      zHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#d4a652;margin-right:4px;display:inline-flex;align-items:center;gap:4px;';
-      zHead.innerHTML = `${this._uiIco('build', 12)}<span>宗门划区 (${colZones.length})：</span>`;
-      zBar.appendChild(zHead);
-      for (const [zk, ik, label] of [['growing', 'zone_growing', '种植区'], ['stockpile', 'zone_stockpile', '储存区'], ['home', 'zone_home', '家园区'], ['harvest_mine', 'zone_mine', '采伐区'], ['clear', 'zone_clear', '清除区域']]) {
-        const zb = document.createElement('button');
-        zb.type = 'button';
-        zb.className = `zone-btn ${g.activeZoneTool === zk ? 'active' : ''}`;
-        zb.dataset.zone = zk;
-        zb.innerHTML = `${this._uiIco(ik, 12)}<span>${label}</span>`;
-        zb.addEventListener('click', () => {
-          this.closeModal();
-          g.setZoneTool(zk);
-        });
-        zBar.appendChild(zb);
-      }
-      bodyEl.appendChild(zBar);
-
-      if (colZones.length > 0) {
-        const zList = document.createElement('div');
-        zList.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
-        for (const z of colZones.slice(0, 8)) {
-          const zDef = ColonyZones.ZONE_DEFS?.[z.kind] || {};
-          const pill = document.createElement('div');
-          pill.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 8px;border-radius:2px;background:#171b22;border:1px solid #475163;font-size:11.5px;color:#e6ebf2;';
-          const nSpan = document.createElement('span');
-          nSpan.textContent = `${zDef.name || z.kind} (${z.tiles?.length || 0}格)`;
-          pill.appendChild(nSpan);
-          if (z.kind === 'growing') {
-            const cSel = document.createElement('select');
-            cSel.className = 'v29-select';
-            cSel.style.cssText = 'padding:2px 5px;font-size:11px;';
-            for (const [cid, cdef] of Object.entries(CROPS)) {
-              const opt = document.createElement('option');
-              opt.value = cid;
-              opt.textContent = cdef.name;
-              if ((z.cropId || 'rice') === cid) opt.selected = true;
-              cSel.appendChild(opt);
-            }
-            cSel.addEventListener('change', () => {
-              ColonyZones.setGrowingZoneCrop(g, z.id, cSel.value);
-              g.audio.play('click');
-              this.renderModal();
-            });
-            pill.appendChild(cSel);
-          } else if (z.kind === 'stockpile') {
-            // v3.5.0 修复：展示全部 8 大物品分类（完整包含第 5 类工业军备 industry_war）
-            const catRow = document.createElement('span');
-            catRow.style.cssText = 'display:inline-flex;gap:3px;flex-wrap:wrap;';
-            for (const catKey of ITEM_CATEGORY_ORDER) {
-              const cMeta = ITEM_CATEGORY_META?.[catKey];
-              const allowed = Array.isArray(z.allowedCategories) ? z.allowedCategories.includes(catKey) : true;
-              const cb = document.createElement('button');
-              cb.type = 'button';
-              cb.className = `priority-toggle ${allowed ? 'on' : ''}`;
-              cb.dataset.stockpileCat = catKey;
-              cb.style.cssText = 'font-size:10.5px;padding:1px 6px;border-radius:1px;';
-              cb.textContent = cMeta?.label || cMeta?.shortLabel || catKey;
-              cb.addEventListener('click', () => {
-                ColonyZones.toggleStockpileCategory(g, z.id, catKey);
-                this.renderModal();
-              });
-              catRow.appendChild(cb);
-            }
-            pill.appendChild(catRow);
-          }
-          zList.appendChild(pill);
-        }
-        bodyEl.appendChild(zList);
-      }
-
-      // v3.5.0 门人 1~4 级工作优先级总表（紧凑 28-30px 表格 + 原创工种图标 + 一键征召）
-      const livingDisciples = g.disciples.filter(d => d && d.hp > 0);
-      if (livingDisciples.length > 0) {
-        const prioWrap = document.createElement('div');
-        prioWrap.className = 'work-prio-wrap';
-        prioWrap.style.marginBottom = '12px';
-
-        const prioHead = document.createElement('div');
-        prioHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:5px;padding:2px 4px;';
-        prioHead.innerHTML = `
-          <span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:#d4a652;">${this._uiIco('colony', 13)} 门人工作优先级表（1 最高 → 2 → 3 → 4 → 停用）</span>
-          <span style="font-size:11px;color:#98a4b7;">开启「征召」后关闭面板，右键地面走位或右键敌寇集火</span>
-        `;
-        prioWrap.appendChild(prioHead);
-
-        const tbl = document.createElement('table');
-        tbl.className = 'work-prio-table';
-        const thead = document.createElement('thead');
-        const hTr = document.createElement('tr');
-        const thName = document.createElement('th');
-        thName.textContent = '门人 / 心境 / 军械';
-        hTr.appendChild(thName);
-        for (const jk of ColonyZones.WORK_JOB_KEYS) {
-          const jDef = ColonyZones.WORK_JOB_DEFS?.[jk] || { name: jk, desc: '' };
-          const th = document.createElement('th');
-          th.innerHTML = `<span style="display:inline-flex;align-items:center;gap:3px;">${this._uiIco(`job_${jk}`, 12)}<span>${this._esc(jDef.name)}</span></span>`;
-          th.title = jDef.desc || jDef.fullName || jDef.name;
-          hTr.appendChild(th);
-        }
-        const thDraft = document.createElement('th');
-        thDraft.textContent = '征召点控';
-        hTr.appendChild(thDraft);
-        thead.appendChild(hTr);
-        tbl.appendChild(thead);
-
-        const tbody = document.createElement('tbody');
-        for (const d of livingDisciples) {
-          const prios = ColonyZones.ensureDisciplePriorities(d);
-          ColonyZones.ensureDiscipleNeeds(d);
-          const tr = document.createElement('tr');
-
-          const tdName = document.createElement('td');
-          tdName.className = 'work-prio-name';
-          const moodNum = this._safeInt(Math.round(Number(d.mood) || 70), 70);
-          const moodCol = moodNum >= 70 ? '#3eb89a' : (moodNum >= 35 ? '#d4a652' : '#d9534f');
-          const inspBadge = d.inspiration?.name
-            ? ` <span class="mood-badge-inspired">${this._esc(d.inspiration.name)}</span>`
-            : (d.mentalState?.name ? ` <span class="mood-badge-irritable">${this._esc(d.mentalState.name)}</span>` : '');
-          const loParts = [];
-          if (d.loadout?.armor === 'army_armor') loParts.push('甲');
-          if (d.loadout?.rifle === 'army_rifle') loParts.push(`枪(${d.loadout.ammo || 0})`);
-          const loHtml = loParts.length ? ` <span class="badge-tag mono" style="font-size:9.5px;padding:0 4px;">${loParts.join('·')}</span>` : '';
-          tdName.innerHTML = `${this._esc(d.name)} <span class="mono" style="font-size:10.5px;color:${moodCol};font-weight:700;">心${moodNum}</span>${loHtml}${inspBadge}`;
-          tr.appendChild(tdName);
-
-          for (const jk of ColonyZones.WORK_JOB_KEYS) {
-            const td = document.createElement('td');
-            const lvl = Number.isInteger(prios[jk]) ? prios[jk] : 0;
-            const pBtn = document.createElement('button');
-            pBtn.type = 'button';
-            pBtn.className = `work-prio-btn prio-${lvl}`;
-            pBtn.dataset.job = jk;
-            pBtn.dataset.discipleId = String(d.id ?? '');
-            pBtn.textContent = lvl === 0 ? '—' : String(lvl);
-            const jDef = ColonyZones.WORK_JOB_DEFS?.[jk] || { name: jk };
-            pBtn.title = `${d.name} · ${jDef.fullName || jDef.name}：${lvl === 0 ? '已停用' : `第 ${lvl} 优先级`}（点击切换）`;
-            pBtn.addEventListener('click', () => {
-              const nextLvl = lvl === 0 ? 1 : (lvl >= 4 ? 0 : lvl + 1);
-              ColonyZones.setDisciplePriority(d, jk, nextLvl);
-              g.audio.play('click');
-              this.renderModal();
-            });
-            td.appendChild(pBtn);
-            tr.appendChild(td);
-          }
-
-          const tdDraft = document.createElement('td');
-          const dBtn = document.createElement('button');
-          dBtn.type = 'button';
-          dBtn.className = `draft-toggle-btn ${d.drafted ? 'drafted' : ''}`;
-          dBtn.innerHTML = `${this._uiIco(d.drafted ? 'draft' : 'undraft', 11)}<span>${d.drafted ? '征召中' : '征召'}</span>`;
-          dBtn.title = d.drafted ? '点击解除征召，恢复自动按优先级劳作' : '点击一键征召，中断劳作并听从右键走位/集火';
-          dBtn.addEventListener('click', () => {
-            const next = !d.drafted;
-            ColonyZones.setDiscipleDrafted(d, next);
-            g.audio.play('click');
-            if (next) {
-              g.toast(`已征召【${d.name}】！关闭面板后右键地面走位、右键敌寇集火！`, 'good');
-            }
-            this.renderModal();
-          });
-          tdDraft.appendChild(dBtn);
-          tr.appendChild(tdDraft);
-          tbody.appendChild(tr);
-        }
-        tbl.appendChild(tbody);
-        prioWrap.appendChild(tbl);
-        bodyEl.appendChild(prioWrap);
-      }
 
       const grid = document.createElement('div');
       grid.className = 'card-grid';
@@ -5301,13 +6762,29 @@ export class UIManager {
         if (d.hp <= 0) continue;
         const card = document.createElement('div');
         card.className = `item-card ${d.drafted ? 'active-card' : ''}`;
-        const lvTag = d.level ? `Lv.${d.level} ` : '';
+        const lvTag = d.level ? `Lv.${d.level}` : '';
         const unitMeta = d.unitClass && ARMY_UNITS?.[d.unitClass];
+        const dKey = String(d.id ?? d.name ?? '');
+        const dirs = this._getStudioDirs();
+        const curDir = dirs.includes(this._disciplePortraitDirs[dKey]) ? this._disciplePortraitDirs[dKey] : 'south';
+        const pUrl = this._getPortraitUrlForDir(d, curDir);
+        const linMeta = d.appearance ? this._resolveEntityLineageMeta(d) : null;
+        const ageMeta = Number.isFinite(Number(d.age)) && typeof ColonySim.getAgeStageMeta === 'function'
+          ? ColonySim.getAgeStageMeta(d.age)
+          : null;
+        const storyBadge = (d.childhood || d.adulthood)
+          ? `${d.childhood || '山村牧童'} → ${d.adulthood || '宗门执事'}`
+          : '';
+        const traitTitle = d.trait?.name || '';
         const titleBadge = unitMeta
           ? `${unitMeta.name} · 破城×${unitMeta.siegeMult}`
-          : `${lvTag}${d.bg} · ${d.trait?.name || '门人'}`;
-        const pKey = d.portraitKey || getPortraitKeyForDisciple(d);
-        const pUrl = getPortraitDataUrl(pKey);
+          : (storyBadge
+              ? (traitTitle ? `${lvTag ? `${lvTag} · ` : ''}${traitTitle}` : (lvTag || '门人'))
+              : `${lvTag ? `${lvTag} ` : ''}${d.bg || ''}${traitTitle ? ` · ${traitTitle}` : ''}`);
+        const originPills = [];
+        if (linMeta) originPills.push(`<span class="disciple-lineage-pill">${this._esc(linMeta.name)}</span>`);
+        if (ageMeta) originPills.push(`<span class="disciple-age-pill">${ageMeta.age}岁 · ${this._esc(ageMeta.name)}</span>`);
+        if (storyBadge) originPills.push(`<span class="disciple-story-pill">${this._esc(storyBadge)}</span>`);
         const colNeeds = ColonyZones.ensureDiscipleNeeds(d);
         const colThoughtEval = ColonyZones.evaluateDiscipleThoughts(g, d);
         const colThoughts = Array.isArray(colThoughtEval?.thoughts) && colThoughtEval.thoughts.length > 0
@@ -5340,10 +6817,15 @@ export class UIManager {
           : [];
         const traitHtml = Array.isArray(deepTraits) && deepTraits.length > 0
           ? deepTraits.map((tr) => {
-              const obj = typeof tr === 'string' ? Strategy.DISCIPLE_TRAITS?.[tr] : tr;
-              if (!obj) return '';
-              const col = obj.color || '#fae6b8';
-              return `<span class="trait-chip" style="border-color:${col};color:${col}" title="${this._esc(obj.desc || '')}">${this._esc(obj.name)}</span>`;
+              const tid = typeof tr === 'string' ? tr : (tr?.id || tr?.name || '');
+              const colDef = ColonySim.TRAIT_DEFS?.[tid];
+              const stratDef = Strategy.DISCIPLE_TRAITS?.[tid];
+              const obj = colDef || stratDef || (typeof tr === 'object' ? tr : null);
+              if (!obj && !tid) return '';
+              const displayName = colDef?.name || stratDef?.name || (typeof ColonySim.getTraitDisplayName === 'function' ? ColonySim.getTraitDisplayName(tid) : '') || obj?.name || tid;
+              const displayDesc = colDef?.desc || stratDef?.desc || obj?.desc || '';
+              const col = obj?.color || '#fae6b8';
+              return `<span class="trait-chip" style="border-color:${col};color:${col}" title="${this._esc(displayDesc)}">${this._esc(displayName)}</span>`;
             }).join('')
           : '';
 
@@ -5375,12 +6857,15 @@ export class UIManager {
 
         card.innerHTML = `
           <div class="disciple-card-top">
-            <img class="portrait-thumb" data-animated-portrait="${this._esc(pKey)}" src="${pUrl}" alt="" draggable="false" />
+            <button type="button" class="disciple-portrait-btn" title="点击旋转朝向" aria-label="点击旋转朝向">
+              <img class="portrait-thumb" src="${pUrl}" alt="" draggable="false" />
+            </button>
             <div style="flex:1;min-width:0;">
               <div class="item-card-head">
                 <span class="item-card-title">${this._esc(d.name)} ${oathBadgeHtml}</span>
                 ${elderDef ? `<span class="elder-badge" title="${this._esc(elderDef.desc)}">${this._esc(elderDef.name)}</span>` : `<span class="badge-tag">${this._esc(titleBadge)}</span>`}
               </div>
+              ${originPills.length ? `<div class="disciple-origin-row">${originPills.join('')}</div>` : ''}
               <div class="item-card-desc">状态：${this._esc(d.state)} | ${this._uiIco('hp', 11)} ${dHp}/${dMaxHp} | ${this._uiIco('hunger', 11)} ${dHunger}% | ${this._uiIco(moodTierCls === 'high' ? 'mood_high' : (moodTierCls === 'mid' ? 'mood_mid' : 'mood_low'), 11)} ${dMood}${gearBadges.length ? ` | ${gearBadges.join(' · ')}` : ''}</div>
               ${traitHtml ? `<div class="trait-chips-row">${traitHtml}</div>` : ''}
             </div>
@@ -5399,6 +6884,15 @@ export class UIManager {
             ${thoughtHtml ? `<div class="mood-thought-list">${thoughtHtml}</div>` : ''}
           </div>
         `;
+        card.querySelector('.disciple-portrait-btn')?.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const prevDir = dirs.includes(this._disciplePortraitDirs[dKey]) ? this._disciplePortraitDirs[dKey] : 'south';
+          const nextDir = dirs[(dirs.indexOf(prevDir) + 1) % dirs.length];
+          this._disciplePortraitDirs[dKey] = nextDir;
+          const img = card.querySelector('.disciple-portrait-btn img.portrait-thumb');
+          if (img) img.src = this._getPortraitUrlForDir(d, nextDir);
+          g.audio?.play?.('click');
+        });
         const jobsRow = document.createElement('div');
         jobsRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;';
         for (const [jk, jlabel] of [['build','修造'], ['farm','农耕'], ['mine','采矿'], ['repair','修缮'], ['research','科研'], ['guard','守卫']]) {
@@ -5555,6 +7049,7 @@ export class UIManager {
           this.renderModal();
         });
         elderRow.appendChild(elderSel);
+        this._enhanceSelectWithLsDropdown(elderSel, { compact: true });
 
         if (bondKey && (bondSt?.completed || bondSt?.eligible || aff >= 90 || g._devGodMode)) {
           const climaxBtn = document.createElement('button');
@@ -5585,6 +7080,147 @@ export class UIManager {
 
       // v2.8 灵动微表情动画立绘（无痛升级门人名录中的 64×64 头像，弹窗关闭自动停 RAF）
       try { Portraits.animateShowcasePortraits?.(grid); } catch (_) {}
+
+      // 宗门拖拽划区栏（放置于门人立绘卡下方，且仅在划区解锁或已有划区时显示，首日零杂讯）
+      const colState = ColonyZones.ensureColonyState(g);
+      const colZones = Array.isArray(colState?.zones) ? colState.zones : [];
+      if (colZones.length > 0 || this.isUiEntryVisible('zones')) {
+        const zBar = document.createElement('div');
+        zBar.className = 'zone-toolbar';
+        zBar.style.margin = '12px 0 8px';
+        const zHead = document.createElement('span');
+        zHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#d4a652;margin-right:4px;display:inline-flex;align-items:center;gap:4px;';
+        zHead.innerHTML = `${this._uiIco('build', 12)}<span>宗门划区 (${colZones.length})：</span>`;
+        zBar.appendChild(zHead);
+        for (const [zk, ik, label] of [['growing', 'zone_growing', '种植区'], ['stockpile', 'zone_stockpile', '储存区'], ['home', 'zone_home', '家园区'], ['harvest_mine', 'zone_mine', '采伐区'], ['clear', 'zone_clear', '清除区域']]) {
+          const zb = document.createElement('button');
+          zb.type = 'button';
+          zb.className = `zone-btn ${g.activeZoneTool === zk ? 'active' : ''}`;
+          zb.dataset.zone = zk;
+          zb.innerHTML = `${this._uiIco(ik, 12)}<span>${label}</span>`;
+          zb.addEventListener('click', () => {
+            this.closeModal();
+            g.setZoneTool(zk);
+          });
+          zBar.appendChild(zb);
+        }
+        bodyEl.appendChild(zBar);
+
+        if (colZones.length > 0) {
+          const zList = document.createElement('div');
+          zList.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;';
+          for (const z of colZones.slice(0, 8)) {
+            const zDef = ColonyZones.ZONE_DEFS?.[z.kind] || {};
+            const pill = document.createElement('div');
+            pill.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 8px;border-radius:2px;background:#171b22;border:1px solid #475163;font-size:11.5px;color:#e6ebf2;';
+            const nSpan = document.createElement('span');
+            nSpan.textContent = `${zDef.name || z.kind} (${z.tiles?.length || 0}格)`;
+            pill.appendChild(nSpan);
+            if (z.kind === 'growing') {
+              const cSel = document.createElement('select');
+              cSel.className = 'v29-select';
+              cSel.style.cssText = 'padding:2px 5px;font-size:11px;';
+              for (const [cid, cdef] of Object.entries(CROPS)) {
+                const opt = document.createElement('option');
+                opt.value = cid;
+                opt.textContent = cdef.name;
+                if ((z.cropId || 'rice') === cid) opt.selected = true;
+                cSel.appendChild(opt);
+              }
+              cSel.addEventListener('change', () => {
+                ColonyZones.setGrowingZoneCrop(g, z.id, cSel.value);
+                g.audio.play('click');
+                this.renderModal();
+              });
+              pill.appendChild(cSel);
+            } else if (z.kind === 'stockpile') {
+              const catRow = document.createElement('span');
+              catRow.style.cssText = 'display:inline-flex;gap:3px;flex-wrap:wrap;';
+              for (const catKey of ITEM_CATEGORY_ORDER) {
+                const cMeta = ITEM_CATEGORY_META?.[catKey];
+                const allowed = Array.isArray(z.allowedCategories) ? z.allowedCategories.includes(catKey) : true;
+                const cb = document.createElement('button');
+                cb.type = 'button';
+                cb.className = `priority-toggle ${allowed ? 'on' : ''}`;
+                cb.dataset.stockpileCat = catKey;
+                cb.style.cssText = 'font-size:10.5px;padding:1px 6px;border-radius:1px;';
+                cb.textContent = cMeta?.label || cMeta?.shortLabel || catKey;
+                cb.addEventListener('click', () => {
+                  ColonyZones.toggleStockpileCategory(g, z.id, catKey);
+                  this.renderModal();
+                });
+                catRow.appendChild(cb);
+              }
+              pill.appendChild(catRow);
+            }
+            zList.appendChild(pill);
+          }
+          bodyEl.appendChild(zList);
+        }
+      }
+
+      // 宗门风水、要职敕令、羁绊终章与军械库依次置于门人卡片下方（军械库严格随军工页签解锁渐进呈现）
+      const fsCard = this._createFengshuiCard();
+      if (fsCard) {
+        fsCard.style.marginTop = '10px';
+        bodyEl.appendChild(fsCard);
+      }
+
+      const fortressCard = this._createNoblesMandatesCard();
+      if (fortressCard) bodyEl.appendChild(fortressCard);
+
+      const climaxList = Object.values(Bonds?.BOND_CLIMAXES || {});
+      if (climaxList.length > 0) {
+        const bBar = document.createElement('div');
+        bBar.className = 'bond-companions-bar';
+        const bHead = document.createElement('span');
+        bHead.style.cssText = 'font-size:11.5px;font-weight:700;color:#fbcfe8;margin-right:4px;';
+        bHead.textContent = '羁绊终章誓约：';
+        bBar.appendChild(bHead);
+        for (const def of climaxList) {
+          const st = typeof Bonds.getBondClimaxStatus === 'function' ? Bonds.getBondClimaxStatus(g, def.key) : null;
+          const btn = document.createElement('button');
+          if (st?.completed) {
+            const oathLbl = st.oath === 'romance' ? '道侣' : '挚友';
+            btn.className = 'btn-secondary btn-sm';
+            btn.style.cssText = 'border-color:#f9a8d4;color:#fce7f3;font-size:11px;padding:3px 8px;';
+            btn.textContent = `${oathLbl} · ${def.name}`;
+            btn.title = `已完成【${def.ceremonyName}】(${def.oathBuffSummary}) · 点击可重温终章演出`;
+            btn.addEventListener('click', () => {
+              this.closeModal();
+              Bonds.openBondClimax?.(g, def.key, { allowReplay: true });
+            });
+          } else if (st?.eligible || g._devGodMode) {
+            btn.className = 'btn-bond-climax btn-sm';
+            btn.style.cssText = 'font-size:11px;padding:3px 9px;';
+            btn.textContent = `${def.name} · 开启终章`;
+            btn.title = `【${def.ceremonyName}】已就绪！点击开启多幕羁绊终章并缔结誓约`;
+            btn.addEventListener('click', () => {
+              this.closeModal();
+              Bonds.openBondClimax?.(g, def.key);
+            });
+          } else {
+            btn.className = 'btn-secondary btn-sm';
+            btn.style.cssText = 'opacity:0.72;font-size:11px;padding:3px 8px;';
+            btn.textContent = `${def.name}`;
+            btn.title = `${def.ceremonyName}：${st?.reason || def.requirementText}`;
+            btn.addEventListener('click', () => {
+              this.closeModal();
+              Bonds.openBondClimax?.(g, def.key);
+            });
+          }
+          bBar.appendChild(btn);
+        }
+        bodyEl.appendChild(bBar);
+      }
+
+      if (this.isUiEntryVisible('tab:colony:army')) {
+        const armStock = Armory.getArmoryStock(g);
+        const armInfo = Armory.hasOperationalArmory(g);
+        if (armInfo.hasArmory || armStock.army_armor > 0 || armStock.army_rifle > 0 || armStock.siege_ram_crate > 0 || armStock.siege_cannon_crate > 0) {
+          bodyEl.appendChild(this._createArmoryPanel());
+        }
+      }
 
       // v2.8 「同门关系网、师承谱与署名传奇杰作」展示区
       const kinSec = this._createKinshipSection();
@@ -6256,10 +7892,15 @@ export class UIManager {
       return b;
     };
     globeControls.append(
-      mkGlobeBtn('＋', '放大星球视角', () => { this._planetGlobe?.setZoom((this._planetGlobe.zoom || 1) * 1.18); }),
-      mkGlobeBtn('－', '缩小星球视角', () => { this._planetGlobe?.setZoom((this._planetGlobe.zoom || 1) * 0.84); }),
+      mkGlobeBtn('＋', '放大星球视角（最高 6.5×）', () => { this._planetGlobe?.setZoom((this._planetGlobe.zoom || 1) * 1.32); }),
+      mkGlobeBtn('－', '缩小星球视角', () => { this._planetGlobe?.setZoom((this._planetGlobe.zoom || 1) * 0.76); }),
+      mkGlobeBtn('近景', '切换近景勘察与全景星体', () => {
+        if (!this._planetGlobe) return;
+        const nextZ = this._planetGlobe.zoom < 3.0 ? 3.8 : 1.0;
+        this._planetGlobe.focusLonLat(this._planetGlobe.viewLon, this._planetGlobe.viewLat, { zoom: nextZ });
+      }),
       mkGlobeBtn('本宗', '镜头对准太初本宗', () => {
-        if (this._planetGlobe) this._planetGlobe.focusLonLat(this._planetGlobe._homeLon || 0, this._planetGlobe._homeLat || 24);
+        if (this._planetGlobe) this._planetGlobe.focusLonLat(this._planetGlobe._homeLon || 0, this._planetGlobe._homeLat || 24, { zoom: Math.max(this._planetGlobe.zoom, 2.2) });
       }),
       mkGlobeBtn('返回地面', '返回地面方格灵域', () => { this.closeModal(); })
     );
@@ -6420,7 +8061,7 @@ export class UIManager {
         mapCanvas.height = 460;
         mapCanvas.style.cssText = 'width:100%;height:100%;max-width:none;aspect-ratio:auto;border:none;';
         if (!this._planetGlobe) {
-          const globe = new PlanetGlobeView({ width: 620, height: 460 });
+          const globe = new PlanetGlobeView({ width: 620, height: 460, maxZoom: 6.5 });
           globe.init(mapCanvas, g);
           globe.selectedMarkerId = this.selectedSettlementId;
           globe.bindPointerEvents(mapCanvas, {
@@ -8567,6 +10208,67 @@ export class UIManager {
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSend(); });
       formRow.append(input, sendBtn);
       bodyEl.appendChild(formRow);
+    } else if (tab === 'keybinds') {
+      const defs = this._getKeybindDefs();
+      const groups = [];
+      const groupMap = new Map();
+      for (const def of defs) {
+        if (!groupMap.has(def.group)) {
+          const arr = [];
+          groupMap.set(def.group, arr);
+          groups.push([def.group, arr]);
+        }
+        groupMap.get(def.group).push(def);
+      }
+      const groupsHtml = groups.map(([grpTitle, items]) => `
+        <div class="keybind-group-title">${this._esc(grpTitle)}</div>
+        <div class="keybind-grid">
+          ${items.map(def => {
+            const isCap = this._capturingKeybindAction === def.id;
+            const lbl = this._getKeybindLabel(def.id, this._formatKeyCodeFallback(def.defaultCode));
+            return `
+              <div class="keybind-row">
+                <span class="keybind-label">${this._esc(def.label)}</span>
+                <button type="button" class="keybind-btn ${isCap ? 'is-capturing' : ''}" data-kb-action="${this._esc(def.id)}">
+                  ${isCap ? '请按键... (Esc取消)' : this._esc(lbl)}
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `).join('');
+      bodyEl.innerHTML = `
+        <div class="panel-box keybind-panel">
+          <div class="keybind-head-bar">
+            <div>
+              <h3 style="margin-bottom:2px;">键盘键位自定义</h3>
+              <p style="font-size:11.5px;color:var(--text-muted);margin:0;">
+                点击键位按钮后按下新键即可生效；若与其他键位冲突将自动互换。
+              </p>
+            </div>
+            <button type="button" id="btnResetAllKeybinds" class="btn-secondary btn-sm">恢复默认键位</button>
+          </div>
+          ${groupsHtml}
+        </div>
+      `;
+      bodyEl.querySelectorAll('.keybind-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const act = btn.dataset.kbAction;
+          if (!act) return;
+          this._capturingKeybindAction = (this._capturingKeybindAction === act) ? null : act;
+          g.audio?.play?.('click');
+          this.renderModal();
+        });
+      });
+      bodyEl.querySelector('#btnResetAllKeybinds')?.addEventListener('click', () => {
+        this._capturingKeybindAction = null;
+        if (typeof g.resetKeybindsToDefault === 'function') g.resetKeybindsToDefault();
+        else if (typeof g.resetKeybinds === 'function') g.resetKeybinds();
+        this.refreshKeybindDisplays();
+        g.audio?.play?.('click');
+        g.toast?.('已恢复默认键位设置', 'good');
+        this.renderModal();
+      });
     } else {
       const cfg = g.oracle.config;
       const perf = typeof g.getPerfStats === 'function'
@@ -8642,6 +10344,10 @@ export class UIManager {
               <input id="cfgA11yLowFx" type="checkbox" ${g.a11y?.lowFx ? 'checked' : ''} />
               <span>低特效极速流畅模式（精简环境粒子）</span>
             </label>
+            <label class="a11y-toggle-row">
+              <input id="cfgUiFullMenus" type="checkbox" ${this._uiFullMode ? 'checked' : ''} />
+              <span>始终展开全部菜单与高阶页签（关闭渐进式精简界面）</span>
+            </label>
             <div class="a11y-toggle-row" style="justify-content:space-between;cursor:default;">
               <span>界面字体缩放</span>
               <div class="a11y-scale-group">
@@ -8653,7 +10359,10 @@ export class UIManager {
           </div>
           <div style="margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--text-muted);">
             <span>手柄状态：${g._gpState?.connected ? `<b style="color:var(--neon-cyan)">已连接 (${this._esc(g._gpState.name.slice(0, 32))})</b>` : '未检测到手柄（接入后自动启用左摇杆移动 + ABXY 操控）'}</span>
-            <button type="button" id="btnOpenHotkeysFromSet" class="btn-secondary btn-sm">打开快捷键速查 [?]</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" id="btnOpenKeybindsFromSet" class="btn-secondary btn-sm">键位设置</button>
+              <button type="button" id="btnOpenHotkeysFromSet" class="btn-secondary btn-sm">快捷键速查 [?]</button>
+            </div>
           </div>
         </div>
         <div class="panel-box">
@@ -8786,6 +10495,9 @@ export class UIManager {
         g.setA11yOption('lowFx', e.target.checked);
         g.toast(e.target.checked ? '已开启低特效极速流畅模式' : '已恢复全效环境粒子', 'good');
       });
+      bodyEl.querySelector('#cfgUiFullMenus')?.addEventListener('change', (e) => {
+        this.setUiFullMode(e.target.checked, { toast: true });
+      });
       bodyEl.querySelectorAll('.a11y-scale-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const sc = Number(btn.dataset.scale || 100);
@@ -8793,6 +10505,10 @@ export class UIManager {
           g.audio.play('click');
           this.renderModal();
         });
+      });
+      bodyEl.querySelector('#btnOpenKeybindsFromSet')?.addEventListener('click', () => {
+        g.audio?.play?.('click');
+        this.openModal('oracle', 'keybinds', { bypassLock: true });
       });
       bodyEl.querySelector('#btnOpenHotkeysFromSet')?.addEventListener('click', () => {
         this.closeModal();
@@ -8947,7 +10663,8 @@ export class UIManager {
       ['btnPauseQuickSave', '快速存档 [F5]', 'btn-secondary pause-menu-btn', async () => { await g.quickSaveF5(); this.renderModal(); }],
       ['btnPauseQuickLoad', '↺ 快速读档 [F8]', 'btn-secondary pause-menu-btn', () => this.openQuickLoadConfirm()],
       ['btnPauseSettings', '系统设置与本地GPT', 'btn-secondary pause-menu-btn', () => this.openModal('oracle', 'settings', { bypassLock: true })],
-      ['btnPauseHotkeys', '⌨快捷键与手柄速查 [?]', 'btn-secondary pause-menu-btn', () => { this.closeModal(); this.toggleHotkeyOverlay(true); }],
+      ['btnPauseKeybinds', '自定义键位设置', 'btn-secondary pause-menu-btn', () => this.openModal('oracle', 'keybinds', { bypassLock: true })],
+      ['btnPauseHotkeys', '快捷键与手柄速查 [?]', 'btn-secondary pause-menu-btn', () => { this.closeModal(); this.toggleHotkeyOverlay(true); }],
       ['btnPauseCodex', '万象录玩法图鉴 [H]', 'btn-secondary pause-menu-btn', () => this.openModal('codex', null, { bypassLock: true })],
       ['btnPauseFeedback', '意见反馈 / 报错', 'btn-secondary pause-menu-btn', () => {
         if (typeof window.openFeedbackModal === 'function') { this.closeModal(); window.openFeedbackModal(); }
@@ -9330,7 +11047,18 @@ export class UIManager {
 
     const info = document.createElement('div');
     info.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:10px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:#d1d5db;';
-    info.innerHTML = '<span><b style="color:#c8a464;">事务优先级矩阵（1 最高 → 4 最低 · 空为不执行）</b> · 左键切换优先级，数字旁星标代表技能热情</span><span style="color:#9ca3af;">悬停人名查看 12 项技能与特性</span>';
+    info.innerHTML = '<span><b style="color:#c8a464;">分工优先级（1 最高 → 4 最低 · 空为不执行）</b> · 左键切换优先级，星标代表门人热情</span><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="color:#9ca3af;">悬停人名查看技能与特性</span><button type="button" id="btnAutoAssignWork" class="btn-secondary btn-sm">智能推荐分工</button></div>';
+    info.querySelector('#btnAutoAssignWork')?.addEventListener('click', () => {
+      if (disciples.length === 0) return;
+      for (let i = 0; i < disciples.length; i++) {
+        const d = disciples[i];
+        d.colonyWorkPriorities = ColonySim.recomputeColonistWorkPriorities(d.skills || {});
+        ColonySim.ensureDiscipleProfile(d, i);
+      }
+      g.audio?.play?.('click');
+      g.toast?.('已按每位门人的专长与星标热情自动优化分工优先级', 'good');
+      this.renderModal();
+    });
     bodyEl.appendChild(info);
 
     if (disciples.length === 0) {
@@ -9717,6 +11445,7 @@ export class UIManager {
         }
       });
       box.appendChild(sel);
+      this._enhanceSelectWithLsDropdown(sel, { compact: true });
       roleGrid.appendChild(box);
     }
     wrap.appendChild(roleGrid);
@@ -10507,7 +12236,7 @@ export class UIManager {
     }
   }
 
-  // ===== v2.6 按 ? 开关情境快捷键与手柄速查浮层 =====
+  // ===== 统一可关闭操作与键位学习指南浮层（[?] 或点击底部「指南 ?」） =====
   toggleHotkeyOverlay(forceState = null) {
     const el = document.getElementById('hotkeyOverlay');
     if (!el) return;
@@ -10523,56 +12252,119 @@ export class UIManager {
       ? RealmPowers.isAnyPowerUnlocked(this.game)
       : (realmIdx >= 3);
     const sfUnlocked = realmIdx >= 4;
-    const groups = [
+    const mv = this._getMoveKeysSummary();
+    const kDodge = this._getKeybindLabel('dodge', 'Space');
+    const kWheel = this._getKeybindLabel('wheel', 'Q');
+    const kInteract = this._getKeybindLabel('interact', 'F');
+    const kScroll = this._getKeybindLabel('scroll', 'E');
+    const kChar = this._getKeybindLabel('character', 'U');
+    const kColony = this._getKeybindLabel('colony', 'P');
+    const kTech = this._getKeybindLabel('tech', 'K');
+    const kMap = this._getKeybindLabel('worldmap', 'M');
+    const kSet = this._getKeybindLabel('settings', 'G');
+
+    const coreGroups = [
       {
-        title: '移动与视角',
+        title: '一、移动 · 采集 · 种田（开荒必会）',
         items: [
-          ['WASD / 方向键', '掌门移动 / 统筹视图漫游'],
-          ['鼠标滚轮 / 1-0', '切换底部 10 格行囊快捷栏'],
-          ['Ctrl + 滚轮', '缩放灵域画卷视野'],
-          ['Shift (按住)', '潜行降噪 / 近战偷袭暴击'],
-          ['Space', '无敌闪避翻滚（垂钓时上浮收杆）'],
+          [`${mv} / 方向键`, '控制掌门移动'],
+          ['1 - 0 / 滚轮', '切换底部快捷栏（剑 / 矿镐 / 伐木斧 / 灵锄 / 种子）'],
+          ['鼠标左键', '使用当前手持工具砍树、采矿、开垦、播种或挥剑'],
+          [kInteract, '与门人、游商、宝箱或丹灶等设施交互'],
+          [kDodge, '闪避翻滚（垂钓时按住收杆）'],
         ],
       },
       {
-        title: '战斗 · 境界神通 · 轮盘',
+        title: '二、宗门营造与门人分工',
         items: [
-          [rpUnlocked ? '左键 (点按/长按) · 右键' : '左键 / 右键', rpUnlocked ? '严格按手持工具/武器生效 · 长按 ≥0.35s 青莲剑气横斩 · 右键冲刺' : '严格按手持工具/武器生效（矿镐采矿/伐木斧砍树/灵锄开田/武器战斗） · 右键冲刺'],
-          ['Q (点按 / 长按)', '点按释放灵兽绝技 · 长按唤出 8 扇区快捷轮盘'],
-          [rpUnlocked ? 'R / Shift+R' : 'R', rpUnlocked ? '施放境界神通 [R]（劈山/断江/裂地） · 坐骑骑乘 [Shift+R]' : '坐骑骑乘/下马（筑基期解锁 [R] 境界神通）'],
-          ...(sfUnlocked ? [['V / Shift+V', '金丹·御剑凌波 [V]（踏剑越水提速） · 青云灵市 [Shift+V]']] : []),
-          ['C (常规模式)', '激活天工超频（8秒攻速+35%·连招+50%）'],
-          ['元素连招', '灼烧接雷法破甲 +40% · 回春阵接雷生护盾'],
+          ['B', '打开 / 关闭营造面板（建篝火、弟子居、划区与框选指令）'],
+          ['R / 右键', '放置建筑时旋转朝向 [R]，右键或 [Esc] 取消放置'],
+          [kColony, '打开门人总览（查看门人状态，可一键「智能推荐分工」）'],
+          ['点击门人或建筑', '左下角弹出精巧检视小卡；点击空地自动收起，悬停看地形'],
+          ['Ctrl + 滚轮', '拉近或拉远灵域视野缩放'],
         ],
       },
       {
-        title: '营造 · 卷轴 · 秘境',
+        title: '三、背包 · 存档 · 系统',
         items: [
-          [sfUnlocked ? 'E / I / B / Shift+V' : 'E / I / B / V', '背包 / 制作与淬炼 / 营造与产线模组 / 灵市'],
-          ['P / K / M / G', '门人军团 / 演化树 / 星图 / 设置'],
-          ['F / T / Tab', '万象交互 [F] · 旋转建筑 [T] · 统筹视图 [Tab]'],
-          ['H / J / ?', '万象录 [H] · 成就墙 [J] · 本快捷键浮层 [?]'],
-          ['F5 / F8 / Esc', '快速存档 [F5] · 快速读档 [F8] · 系统与存读档菜单 [Esc]'],
-          ['Z / X / C (战时)', '战团军令：跟随 / 冲锋破门 / 固守阵线'],
+          [`${kScroll} / ${kChar}`, '打开随身背包 [E] 或掌门个人属性装备 [U]'],
+          ['F5 / F8', '快速保存 [F5] · 快速读取 [F8]'],
+          ['Esc', '关闭当前窗口，或打开暂停与存读档菜单'],
+          ['? / 底部指南钮', '随时开关本操作学习指南，所有键位均支持自定义修改'],
+        ],
+      },
+    ];
+
+    const advGroups = [
+      {
+        title: '进阶 · 战斗 · 轮盘与神通',
+        items: [
+          ['鼠标右键 / Shift', '右键疾步冲刺 · 按住 Shift 潜行降噪'],
+          [`${kWheel} (点按 / 长按)`, '点按施放灵兽绝技 · 长按唤出 8 扇区快捷轮盘'],
+          [rpUnlocked ? 'R / Shift+R' : 'R', rpUnlocked ? '施放境界神通 [R] · 坐骑骑乘 [Shift+R]' : '坐骑骑乘/下马（筑基期解锁 [R] 境界神通）'],
+          ...(sfUnlocked ? [['V / Shift+V', '金丹御剑凌波 [V] · 青云灵市 [Shift+V]']] : []),
+          ['C / F3 / Tab', '天工超频 [C] · 物流视图 [F3] · 统筹视角 [Tab]'],
+        ],
+      },
+      {
+        title: '进阶 · 卷轴直达快捷键',
+        items: [
+          [`I / V / ${kTech} / ${kMap}`, '制作 [I] · 灵市 [V] · 演化树 [K] · 九州星图 [M]'],
+          [`${kSet} / H / J`, '设置 [G] · 万象录 [H] · 成就墙 [J]'],
+          ['Z / X / C (战时)', '攻城军令：跟随 / 冲锋破门 / 固守阵线'],
         ],
       },
       {
         title: `手柄操控 (${this.game._gpState?.connected ? '已连接' : '即插即用'})`,
         items: [
-          ['左摇杆', '移动掌门（含上古秘境内走位）'],
-          ['A 键', '智能交互 / 攻击目标'],
-          ['B 键', '剑气冲刺 / 关闭当前弹窗'],
-          ['X 键 / Y 键', '打开宗门卷轴 [E] · 释放灵兽绝技 [Q]'],
-          ['LB / RB / Start', '切换快捷栏槽位 · 暂停/继续游戏'],
+          ['左摇杆', '移动角色与走位'],
+          ['A / B', '智能交互或攻击 · 冲刺或关闭窗口'],
+          ['X / Y', `打开背包卷轴 [${kScroll}] · 释放灵兽绝技 [${kWheel}]`],
+          ['LB / RB / Start', '切换快捷栏槽位 · 暂停或继续'],
         ],
       },
     ];
-    body.innerHTML = groups.map(grp => `
+
+    const renderGroup = (grp) => `
       <div class="hotkey-group">
-        <div class="hotkey-group-title">${grp.title}</div>
-        ${grp.items.map(([k, d]) => `<div class="hotkey-item"><kbd>${k}</kbd><span>${d}</span></div>`).join('')}
+        <div class="hotkey-group-title">${this._esc(grp.title)}</div>
+        ${grp.items.map(([k, d]) => `<div class="hotkey-item"><kbd>${this._esc(k)}</kbd><span>${this._esc(d)}</span></div>`).join('')}
       </div>
-    `).join('');
+    `;
+
+    const showAdv = !!this._hotkeyShowAdvanced;
+    body.innerHTML = `
+      <div class="hk-intro-banner">
+        初入灵域只需先掌握下方三组<b>核心操作</b>即可畅玩；随着宗门建设，其余高阶界面与快捷键会逐步自然显现。点击右上角 <b>×</b> 或按 <b>Esc / ?</b> 随时关闭。
+      </div>
+      <div class="hk-grid">${coreGroups.map(renderGroup).join('')}</div>
+      ${showAdv ? `<div class="hk-grid">${advGroups.map(renderGroup).join('')}</div>` : ''}
+      <div class="hotkey-sheet-foot">
+        <div class="hotkey-foot-left">
+          <button type="button" id="btnHotkeyToggleAdv" class="btn-secondary btn-sm">${showAdv ? '收起进阶与手柄键位' : '展开进阶与手柄键位'}</button>
+          <button type="button" id="btnHotkeyToggleCard" class="btn-secondary btn-sm">${this._controlsCardDismissed ? '恢复左上操作速览卡' : '隐藏左上操作速览卡'}</button>
+        </div>
+        <div class="hotkey-foot-right">
+          <button type="button" id="btnHotkeyOpenRebind" class="btn-secondary btn-sm">自定义修改键位</button>
+          <button type="button" id="btnHotkeyDone" class="btn-primary btn-sm">我知道了 · 关闭</button>
+        </div>
+      </div>
+    `;
+    body.querySelector('#btnHotkeyToggleAdv')?.addEventListener('click', () => {
+      this._hotkeyShowAdvanced = !this._hotkeyShowAdvanced;
+      this.toggleHotkeyOverlay(true);
+    });
+    body.querySelector('#btnHotkeyToggleCard')?.addEventListener('click', () => {
+      this.setControlsCardDismissed(!this._controlsCardDismissed, { toast: true });
+      this.toggleHotkeyOverlay(true);
+    });
+    body.querySelector('#btnHotkeyOpenRebind')?.addEventListener('click', () => {
+      this.toggleHotkeyOverlay(false);
+      this.openModal('oracle', 'keybinds', { bypassLock: true });
+    });
+    body.querySelector('#btnHotkeyDone')?.addEventListener('click', () => {
+      this.toggleHotkeyOverlay(false);
+    });
   }
 
   showCosmicRelicModal() {
@@ -11231,7 +13023,7 @@ export class UIManager {
             card.innerHTML = `
               <span class="rift-bless-key">[${idx + 1}]</span>
               ${stacks > 0 ? `<span class="rift-bless-stack">已有 ×${stacks}</span>` : ''}
-              <div class="rift-bless-icon">${this._esc(def.icon || '')}</div>
+              <div class="rift-bless-icon">${this._uiIco('star_gold', 20)}</div>
               <div class="rift-bless-name">${this._esc(shortName)}</div>
               <div class="rift-bless-effect">${this._esc(shortFx)}</div>
             `;
@@ -12181,7 +13973,7 @@ export class UIManager {
         cBtn.dataset.gy = String(gy);
         if (cell && def) {
           cBtn.innerHTML = `
-            <span style="font-size:15px;">${def.icon}</span>
+            <span style="display:inline-flex;align-items:center;justify-content:center;">${this._pxIconHtml(cell.partId, '', 'px-icon-sm')}</span>
             <span style="font-weight:700;line-height:1.15;">${this._esc(def.name.slice(0, 4))}</span>
             <span class="mono" style="font-size:9px;color:#93c5fd;">${Math.round((cell.hp / Math.max(1, cell.maxHp)) * 100)}%</span>
           `;
@@ -12380,7 +14172,7 @@ export class UIManager {
         cBtn.dataset.gy = String(gy);
         if (cell && def) {
           cBtn.innerHTML = `
-            <span style="font-size:15px;">${def.icon}</span>
+            <span style="display:inline-flex;align-items:center;justify-content:center;">${this._pxIconHtml(cell.moduleId, '', 'px-icon-sm')}</span>
             <span style="font-weight:700;line-height:1.15;">${this._esc(def.name.slice(0, 4))}</span>
           `;
           cBtn.title = `${def.name} (${gx},${gy})\n${def.desc}\n右键回收至轨道仓`;
@@ -13354,22 +15146,34 @@ export class UIManager {
     bodyEl.appendChild(wrap);
   }
 
-  // ===== v3.8 灵舟坠降 · 宗门初创四步向导（剧本 / 天机难度 / 3D 星球择地 / 门人掷骰） =====
+  // ===== 灵舟坠降 · 宗门初创四步向导（剧本 / 天机难度 / 3D 星球择地 / 四向门人与掌门工坊） =====
   _initColonyWizardState() {
     const defaultScenario = 'crashlanded';
     const seedText = String(Math.floor(Math.random() * 89999) + 10000);
+    const playerName = document.getElementById('inputPlayerName')?.value?.trim() || '林玄机';
+    const colonists = rollPartyForScenario(defaultScenario).map((c, i) =>
+      this._ensureStudioEntity(c, hashSeedString(seedText) + i * 131, false)
+    );
+    const playerHero = this._ensureStudioEntity(
+      { name: playerName, role: 'player', isPlayer: true, age: 24 },
+      hashSeedString(playerName) ^ 0x51a3,
+      true
+    );
     this._cwState = {
       step: 0,
+      maxStepReached: 0,
       scenario: defaultScenario,
       storyteller: 'qingyun',
       difficulty: 'standard',
       landingSite: 'qingyun_valley',
       startSeason: 0,
       sectName: document.getElementById('inputSectName')?.value?.trim() || '太初天工宗',
-      playerName: document.getElementById('inputPlayerName')?.value?.trim() || '林玄机',
+      playerName,
+      playerHero,
+      studioSelectedIdx: colonists.length > 0 ? 0 : -1,
       seedText,
       guided: false,
-      colonists: rollPartyForScenario(defaultScenario),
+      colonists,
       pet: rollStartingPet(defaultScenario),
       planetSeedNum: hashSeedString(seedText),
       planetBaked: null,
@@ -13381,7 +15185,7 @@ export class UIManager {
     this._rebakeColonyPlanet(this._cwState.planetSeedNum);
   }
 
-  _rebakeColonyPlanet(seedNum) {
+  _rebakeColonyPlanet(seedNum, opts = null) {
     const st = this._cwState;
     if (!st) return;
     const cleanSeed = (Math.floor(Number(seedNum)) || 2026) >>> 0;
@@ -13393,18 +15197,33 @@ export class UIManager {
       st.planetBaked = bakePlanetTexture(cleanSeed, []);
     }
     st.planetSpots = findPlanetLandingSpots(st.planetBaked, cleanSeed);
-    st.fengShuiIdx = 0;
-    st.selectedTile = st.planetSpots?.best || evaluatePlanetLandingTile(st.planetBaked, 0, 24, cleanSeed);
+    const spots = Array.isArray(st.planetSpots?.topSpots) ? st.planetSpots.topSpots : [];
+    if (opts?.randomizeSpot && spots.length > 0) {
+      const prevStrat = opts.prevStrategy || '';
+      const diffPool = prevStrat ? spots.filter(s => s.mapStrategy !== prevStrat) : spots;
+      const pool = diffPool.length > 0 ? diffPool : spots;
+      const picked = pool[Math.floor(Math.random() * pool.length)];
+      st.selectedTile = picked;
+      const idx = spots.indexOf(picked);
+      st.fengShuiIdx = idx >= 0 ? idx : 0;
+    } else {
+      st.fengShuiIdx = 0;
+      st.selectedTile = st.planetSpots?.best || evaluatePlanetLandingTile(st.planetBaked, 0, 24, cleanSeed);
+    }
     this._syncGlobePinToSelection(true);
   }
 
-  _syncGlobePinToSelection(focusCamera = false) {
+  _syncGlobePinToSelection(focusCamera = false, minZoom = null) {
     const st = this._cwState;
     const tile = st?.selectedTile;
     if (!tile || !this._cwGlobe || this._cwGlobe._destroyed) return;
     this._cwGlobe.setLandingPin(tile.lon, tile.lat, `${tile.biomeName} · 降落点`);
     if (focusCamera) {
-      this._cwGlobe.focusLonLat(tile.lon, tile.lat, { instant: false });
+      const opts = { instant: false };
+      if (Number.isFinite(minZoom)) {
+        opts.zoom = Math.max(this._cwGlobe.zoom || 1, minZoom);
+      }
+      this._cwGlobe.focusLonLat(tile.lon, tile.lat, opts);
     }
   }
 
@@ -13422,12 +15241,15 @@ export class UIManager {
   _openColonyWizard() {
     if (!this._cwState) this._initColonyWizardState();
     this._cwState.step = 0;
+    this._cwState.maxStepReached = 0;
     const overlay = document.getElementById('colonyWizardOverlay');
     if (overlay) overlay.classList.remove('hidden');
     this._renderColonyWizard();
   }
 
   _closeColonyWizard() {
+    this._stopStudioPreviewAnim();
+    this._closeAllCustomSelects(null);
     this._teardownColonyWizardGlobe();
     document.getElementById('colonyWizardOverlay')?.classList.add('hidden');
   }
@@ -13437,7 +15259,10 @@ export class UIManager {
     const st = this._cwState;
     if (st.scenario === scenarioId) return;
     st.scenario = scenarioId;
-    st.colonists = rollPartyForScenario(scenarioId);
+    st.colonists = rollPartyForScenario(scenarioId).map((c, i) =>
+      this._ensureStudioEntity(c, Date.now() + i * 131, false)
+    );
+    st.studioSelectedIdx = st.colonists.length > 0 ? 0 : -1;
     st.pet = rollStartingPet(scenarioId);
     this._renderColonyWizard();
   }
@@ -13451,10 +15276,18 @@ export class UIManager {
     const diff = DIFFICULTY_PRESETS[st.difficulty] || DIFFICULTY_PRESETS.standard;
     const site = LANDING_SITES[st.landingSite] || LANDING_SITES.qingyun_valley;
 
-    // 同步顶部四步页签高亮
+    // 同步顶部四步页签渐进解锁态（仅允许点选已完成步骤或当前步骤，未达步骤锁定）
+    const maxReached = Math.max(st.step || 0, Number(st.maxStepReached) || 0);
+    st.maxStepReached = maxReached;
     document.querySelectorAll('#cwSteps .cw-step-btn').forEach((btn) => {
       const idx = Number(btn.dataset.step);
+      const locked = idx > maxReached;
+      const done = idx < maxReached && idx !== st.step;
+      btn.disabled = locked;
       btn.classList.toggle('active', idx === st.step);
+      btn.classList.toggle('is-done', done);
+      btn.classList.toggle('is-locked', locked);
+      btn.title = locked ? '请先确认当前步骤并点击右下角「下一步」依次开启' : '';
     });
 
     // 同步底部摘要与按钮状态
@@ -13471,17 +15304,27 @@ export class UIManager {
     const nextBtn = document.getElementById('btnCwNext');
     const launchBtn = document.getElementById('btnCwLaunch');
     if (prevBtn) prevBtn.disabled = st.step <= 0;
-    if (nextBtn) nextBtn.classList.toggle('hidden', st.step >= 3);
+    const nextLabels = ['下一步 · 天机难度', '下一步 · 星球择地', '下一步 · 掷骰门人'];
+    if (nextBtn) {
+      nextBtn.classList.toggle('hidden', st.step >= 3);
+      nextBtn.className = `btn-primary btn-lg cw-launch-btn${st.step >= 3 ? ' hidden' : ''}`;
+      if (st.step < 3) nextBtn.textContent = nextLabels[st.step] || '下一步';
+    }
     if (launchBtn) {
+      launchBtn.classList.toggle('hidden', st.step < 3);
       launchBtn.textContent = sc.dropPodLanding
         ? '空降灵域 · 启程'
         : (sc.wildernessStart ? '踏入荒谷 · 启程' : '执掌旧宗 · 启程');
     }
 
-    // 切离第 3 步时释放 3D 星球渲染循环，杜绝后台空转
+    // 切离第 3 步时释放 3D 星球渲染循环，切离第 4 步时停止动画循环
     if (st.step !== 2) {
       this._teardownColonyWizardGlobe();
     }
+    if (st.step !== 3) {
+      this._stopStudioPreviewAnim();
+    }
+    this._closeAllCustomSelects(null);
 
     const body = document.getElementById('cwBody');
     if (!body) return;
@@ -13531,9 +15374,9 @@ export class UIManager {
         <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2b3542;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
           <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#cbd5e1;cursor:pointer;">
             <input type="checkbox" id="cwGuidedChk" ${st.guided ? 'checked' : ''} />
-            <span>开启分步启蒙任务引导（默认关闭，直接全系统自由开放）</span>
+            <span>开启分步启蒙任务引导（默认关闭）</span>
           </label>
-          <span style="font-size:11px;color:#8cb8ab;">提示：可点击上方「四 · 掷骰门人」精挑细选初始同门</span>
+          <span style="font-size:11.5px;color:#8fa0b2;">确认剧本后，点击右下角「下一步」逐项完成天机、择地与门人定制</span>
         </div>
       `;
       detail.querySelector('#cwGuidedChk')?.addEventListener('change', (e) => {
@@ -13628,7 +15471,13 @@ export class UIManager {
           <button type="button" id="btnCwNextFengShui" class="btn-primary btn-sm" style="margin-left:auto;">寻觅风水宝地</button>
         </div>
         <div class="cw-planet-canvas-wrap">
-          <canvas id="cwPlanetCanvas" class="cw-planet-canvas" width="450" height="278"></canvas>
+          <canvas id="cwPlanetCanvas" class="cw-planet-canvas" width="540" height="356"></canvas>
+          <div class="cw-globe-zoom-bar" aria-label="星球缩放控制">
+            <button type="button" id="btnCwZoomIn" class="cw-globe-zoom-btn" title="放大星球视角（支持最高 6.5× 近景勘察）">＋</button>
+            <button type="button" id="btnCwZoomOut" class="cw-globe-zoom-btn" title="缩小星球视角">－</button>
+            <button type="button" id="btnCwZoomClose" class="cw-globe-zoom-btn" title="拉近至选定降落点近景勘察">近景</button>
+            <button type="button" id="btnCwZoomReset" class="cw-globe-zoom-btn" title="还原全景星体视角">全景</button>
+          </div>
         </div>
         <div id="cwBiomeJumpRow" class="cw-biome-jump-row"></div>
         <div id="cwPlanetStatus" class="cw-planet-status">${this._esc(st.oceanNotice || '')}</div>
@@ -13663,10 +15512,15 @@ export class UIManager {
         </div>
       `;
       formBar.querySelector('#cwSectName')?.addEventListener('input', (e) => { st.sectName = e.target.value; });
-      formBar.querySelector('#cwPlayerName')?.addEventListener('input', (e) => { st.playerName = e.target.value; });
-      formBar.querySelector('#cwSeasonSel')?.addEventListener('change', (e) => {
+      formBar.querySelector('#cwPlayerName')?.addEventListener('input', (e) => {
+        st.playerName = e.target.value;
+        if (st.playerHero) st.playerHero.name = e.target.value.trim() || '林玄机';
+      });
+      const seasonSel = formBar.querySelector('#cwSeasonSel');
+      seasonSel?.addEventListener('change', (e) => {
         st.startSeason = Math.max(0, Math.min(3, Number(e.target.value) || 0));
       });
+      if (seasonSel) this._enhanceSelectWithLsDropdown(seasonSel, { compact: true });
       rightCol.appendChild(formBar);
 
       split.appendChild(leftStage);
@@ -13729,7 +15583,7 @@ export class UIManager {
               }
               st.oceanNotice = '';
               st.selectedTile = spot;
-              this._syncGlobePinToSelection(true);
+              this._syncGlobePinToSelection(true, 2.2);
               renderDossierAndJumps();
               this._updateColonyWizardSummary();
               g.audio?.play?.('click');
@@ -13744,10 +15598,11 @@ export class UIManager {
       const canvas = leftStage.querySelector('#cwPlanetCanvas');
       if (canvas) {
         const globe = new PlanetGlobeView({
-          width: 450,
-          height: 278,
-          sphereRes: 164,
-          autoRotateSpeed: 1.4,
+          width: 540,
+          height: 356,
+          sphereRes: 180,
+          maxZoom: 6.5,
+          autoRotateSpeed: 1.2,
           showDayNight: false,
           showClouds: true,
           showGrid: true,
@@ -13761,7 +15616,7 @@ export class UIManager {
           st.selectedTile = st.planetSpots.best;
         }
         globe.setLandingPin(st.selectedTile.lon, st.selectedTile.lat, `${st.selectedTile.biomeName} · 降落点`);
-        globe.focusLonLat(st.selectedTile.lon, st.selectedTile.lat, { instant: true });
+        globe.focusLonLat(st.selectedTile.lon, st.selectedTile.lat, { instant: true, zoom: 1.35 });
         globe.bindPointerEvents(canvas, {
           onSurfaceClick: (hit) => {
             if (!hit || !hit.hit) return;
@@ -13782,6 +15637,27 @@ export class UIManager {
           },
         });
         this._cwGlobe = globe;
+        leftStage.querySelector('#btnCwZoomIn')?.addEventListener('click', () => {
+          globe.setZoom(globe.zoom * 1.32);
+          g.audio?.play?.('click');
+        });
+        leftStage.querySelector('#btnCwZoomOut')?.addEventListener('click', () => {
+          globe.setZoom(globe.zoom * 0.76);
+          g.audio?.play?.('click');
+        });
+        leftStage.querySelector('#btnCwZoomClose')?.addEventListener('click', () => {
+          const targetLon = st.selectedTile?.lon ?? globe.viewLon;
+          const targetLat = st.selectedTile?.lat ?? globe.viewLat;
+          const nextZ = globe.zoom < 3.0 ? 3.8 : (globe.zoom < 5.2 ? 5.8 : 2.2);
+          globe.focusLonLat(targetLon, targetLat, { zoom: nextZ });
+          g.audio?.play?.('click');
+        });
+        leftStage.querySelector('#btnCwZoomReset')?.addEventListener('click', () => {
+          const targetLon = st.selectedTile?.lon ?? globe.viewLon;
+          const targetLat = st.selectedTile?.lat ?? globe.viewLat;
+          globe.focusLonLat(targetLon, targetLat, { zoom: 1.0 });
+          g.audio?.play?.('click');
+        });
         let lastT = performance.now();
         const tickGlobe = (now) => {
           if (!this._cwGlobe || this._cwGlobe !== globe || globe._destroyed) return;
@@ -13793,11 +15669,11 @@ export class UIManager {
         this._cwGlobeRaf = requestAnimationFrame(tickGlobe);
       }
 
-      const applySeedNow = (rawText) => {
+      const applySeedNow = (rawText, rebakeOpts = null) => {
         st.seedText = String(rawText || '').trim() || String(Math.floor(Math.random() * 89999) + 10000);
         const inp = leftStage.querySelector('#cwSeedInput');
         if (inp) inp.value = st.seedText;
-        this._rebakeColonyPlanet(hashSeedString(st.seedText));
+        this._rebakeColonyPlanet(hashSeedString(st.seedText), rebakeOpts);
         renderDossierAndJumps();
         this._updateColonyWizardSummary();
         g.audio?.play?.('click');
@@ -13811,7 +15687,12 @@ export class UIManager {
         applySeedNow(leftStage.querySelector('#cwSeedInput')?.value);
       });
       leftStage.querySelector('#btnCwRandSeed')?.addEventListener('click', () => {
-        applySeedNow(String(Math.floor(Math.random() * 89999) + 10000));
+        const prevStrat = st.selectedTile?.mapStrategy || '';
+        let nextSeed = st.seedText;
+        for (let tries = 0; tries < 8 && nextSeed === st.seedText; tries++) {
+          nextSeed = String(Math.floor(Math.random() * 89999) + 10000);
+        }
+        applySeedNow(nextSeed, { randomizeSpot: true, prevStrategy: prevStrat });
       });
       leftStage.querySelector('#btnCwNextFengShui')?.addEventListener('click', () => {
         const list = st.planetSpots?.topSpots || [];
@@ -13819,7 +15700,7 @@ export class UIManager {
         st.fengShuiIdx = (st.fengShuiIdx + 1) % list.length;
         st.oceanNotice = '';
         st.selectedTile = list[st.fengShuiIdx];
-        this._syncGlobePinToSelection(true);
+        this._syncGlobePinToSelection(true, 2.2);
         renderDossierAndJumps();
         this._updateColonyWizardSummary();
         g.audio?.play?.('click');
@@ -13829,149 +15710,148 @@ export class UIManager {
       return;
     }
 
-    // ----- 第 4 步：掷骰招募开局门人与随行灵宠 -----
-    const bar = document.createElement('div');
-    bar.className = 'cw-roster-bar';
-    const leftInfo = document.createElement('div');
-    leftInfo.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
-    leftInfo.innerHTML = `
-      <span style="font-size:13px;font-weight:700;color:#f2dc9f;">初创门人名录（${st.colonists.length} / ${sc.colonistCount}）</span>
-      <span style="font-size:11.5px;color:#93a3b4;">可改名、切换内务/剑修定位，或单人/全员重掷特质与技艺火苗（✦ 小兴 / ✦✦ 炽热）</span>
-    `;
-    bar.appendChild(leftInfo);
+    // ----- 第 4 步：四向门人与掌门定制工坊 -----
+    if (!st.playerHero) {
+      st.playerHero = this._ensureStudioEntity(
+        { name: st.playerName || '林玄机', role: 'player', isPlayer: true, age: 24 },
+        hashSeedString(st.playerName || '林玄机') ^ 0x51a3,
+        true
+      );
+    } else {
+      st.playerHero.name = (st.playerName || st.playerHero.name || '林玄机').trim() || '林玄机';
+      this._ensureStudioEntity(st.playerHero, hashSeedString(st.playerHero.name) ^ 0x51a3, true);
+    }
+    st.colonists.forEach((c, idx) => this._ensureStudioEntity(c, 800 + idx * 131, false));
+    if (st.colonists.length === 0) {
+      st.studioSelectedIdx = -1;
+    } else if (st.studioSelectedIdx < -1 || st.studioSelectedIdx >= st.colonists.length) {
+      st.studioSelectedIdx = 0;
+    }
 
-    const rightControls = document.createElement('div');
-    rightControls.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
+    const rosterBar = document.createElement('div');
+    rosterBar.className = 'cw-studio-roster-bar';
+    const pillsWrap = document.createElement('div');
+    pillsWrap.className = 'cw-studio-roster-pills';
+
+    const makeRosterPill = (idx, ent, isHero) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `cw-roster-pill ${st.studioSelectedIdx === idx ? 'is-active' : ''}`;
+      btn.dataset.studioMember = String(idx);
+      const roleText = isHero ? '掌门' : (ent.role === 'soldier' ? '剑修' : '内务');
+      const roleCls = isHero ? 'is-hero' : (ent.role === 'soldier' ? 'is-soldier' : '');
+      const prefix = isHero ? '掌门' : `门人${idx + 1}`;
+      btn.innerHTML = `
+        <img src="${this._getPortraitUrlForDir(ent, 'south')}" alt="${this._esc(ent.name)}" />
+        <span class="cw-roster-pill-name">${prefix} · <b data-pill-name="1">${this._esc(ent.name)}</b></span>
+        <span class="cw-roster-pill-role ${roleCls}">${roleText}</span>
+      `;
+      btn.addEventListener('click', () => {
+        st.studioSelectedIdx = idx;
+        g.audio?.play?.('click');
+        this._renderColonyWizard();
+      });
+      return btn;
+    };
+
+    pillsWrap.appendChild(makeRosterPill(-1, st.playerHero, true));
+    st.colonists.forEach((col, idx) => pillsWrap.appendChild(makeRosterPill(idx, col, false)));
+    rosterBar.appendChild(pillsWrap);
+
+    const actionsWrap = document.createElement('div');
+    actionsWrap.className = 'cw-studio-roster-actions';
     if (sc.petEnabled && st.pet) {
       const petBox = document.createElement('div');
       petBox.className = 'cw-pet-strip';
-      petBox.innerHTML = `<span class="cw-badge gold">随行灵宠</span><b>${this._esc(st.pet.speciesName)} · ${this._esc(st.pet.name)}</b>`;
+      petBox.innerHTML = `<span class="cw-badge gold">灵宠</span><b>${this._esc(st.pet.speciesName)} · ${this._esc(st.pet.name)}</b>`;
       const petRollBtn = document.createElement('button');
       petRollBtn.type = 'button';
       petRollBtn.className = 'btn-secondary btn-sm';
       petRollBtn.textContent = '换灵宠';
       petRollBtn.addEventListener('click', () => {
-        st.pet = rollStartingPet(st.scenario);
+        st.pet = rollStartingPet(st.scenario, st.pet);
         this._renderColonyWizard();
         g.audio?.play?.('click');
       });
       petBox.appendChild(petRollBtn);
-      rightControls.appendChild(petBox);
+      actionsWrap.appendChild(petBox);
     }
-    if (sc.colonistCount > 0) {
-      const rerollAllBtn = document.createElement('button');
-      rerollAllBtn.type = 'button';
-      rerollAllBtn.id = 'btnCwRerollAll';
-      rerollAllBtn.className = 'btn-secondary btn-sm';
-      rerollAllBtn.textContent = '全部重掷';
-      rerollAllBtn.addEventListener('click', () => {
-        st.colonists = rollPartyForScenario(st.scenario);
-        this._renderColonyWizard();
-        g.audio?.play?.('click');
-      });
-      rightControls.appendChild(rerollAllBtn);
-    }
-    bar.appendChild(rightControls);
-    body.appendChild(bar);
-
-    if (sc.colonistCount === 0) {
-      const soloCard = document.createElement('div');
-      soloCard.className = 'cw-detail-box';
-      soloCard.innerHTML = `
-        <div class="cw-detail-title">孤身掌门 · ${this._esc(st.playerName || '林玄机')}</div>
-        <div class="cw-detail-desc">当前剧本「${this._esc(sc.name)}」为单人独行开局，不携带初始门人。落地后你仍可随时招纳过路散修、营救受困同道，亲手壮大宗门！</div>
-        <ul class="cw-highlights">
-          <li>起手兵器：${this._esc(ITEMS[sc.startWeapon]?.name || sc.startWeapon)}</li>
-          <li>初始修为：${sc.startCult || 0} 点灵气感悟</li>
-          <li>随行灵宠：${st.pet ? `${this._esc(st.pet.speciesName)}「${this._esc(st.pet.name)}」` : '无（纯孤身硬核）'}</li>
-        </ul>
-      `;
-      body.appendChild(soloCard);
-      return;
-    }
-
-    const cGrid = document.createElement('div');
-    cGrid.className = 'cw-colonist-grid';
-    st.colonists.forEach((col, idx) => {
-      const card = document.createElement('div');
-      card.className = 'cw-colonist-card';
-      card.dataset.colonistIdx = String(idx);
-
-      const skillsHtml = COLONIST_SKILL_KEYS.map((sk) => {
-        const val = Math.max(1, Math.min(15, Number(col.skills?.[sk.id]) || 1));
-        const pas = Number(col.passions?.[sk.id]) || 0;
-        const pct = Math.round((val / 15) * 100);
-        const pasMark = pas >= 2 ? '✦✦' : (pas === 1 ? '✦' : '');
-        return `
-          <div class="cw-skill-row">
-            <span style="color:#a9b6c4;">${sk.label}</span>
-            <div class="cw-skill-track"><div class="cw-skill-fill ${pas >= 2 ? 'hot' : ''}" style="width:${pct}%"></div></div>
-            <span class="mono" style="text-align:right;color:#e7e1d4;">${val}</span>
-            <span class="cw-skill-pas">${pasMark}</span>
-          </div>
-        `;
-      }).join('');
-
-      CharAppearance.ensureEntityAppearance(col);
-      const modularPortraitUrl = CharAppearance.getCharacterPortraitDataUrl(col) || col.portraitUrl || '';
-      const appSummary = CharAppearance.describeCharacterAppearance(col);
-
-      card.innerHTML = `
-        <div class="cw-col-head">
-          ${modularPortraitUrl ? `<img class="cw-portrait" src="${modularPortraitUrl}" alt="${this._esc(col.name)}" style="image-rendering:pixelated;" />` : ''}
-          <div style="flex:1;min-width:0;">
-            <div class="cw-col-name-row">
-              <input type="text" class="cw-col-name-inp" maxlength="8" value="${this._esc(col.name)}" aria-label="门人姓名" />
-              <span style="font-size:11px;color:#93a3b4;">${col.age || 24}岁</span>
-              <button type="button" class="cw-col-role-btn ${col.role === 'soldier' ? 'soldier' : ''}" title="切换内务门人 / 护宗剑修">${col.role === 'soldier' ? '护宗剑修' : '内务门人'}</button>
-            </div>
-            <div style="font-size:11px;color:#9cb0c2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${this._esc(col.bg)}">${this._esc(col.bg)}</div>
-            <div style="font-size:10.5px;color:#c8a464;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;" title="${this._esc(appSummary)}">${this._esc(appSummary)}</div>
-          </div>
-        </div>
-        <div class="cw-col-traits">
-          <span class="cw-badge gold" title="${this._esc(col.trait?.desc || '')}">${this._esc(col.trait?.name || '勤勉')}</span>
-          ${col.quirk ? `<span class="cw-badge ${col.quirk.kind === 'quirk' ? 'warn' : ''}" title="${this._esc(col.quirk.effect || '')}">${this._esc(col.quirk.name)}</span>` : ''}
-          ${col.incapable === 'guard' ? '<span class="cw-badge warn">不喜杀伐</span>' : ''}
-        </div>
-        <div class="cw-skills-list">${skillsHtml}</div>
-        <div class="cw-col-foot">
-          <span>${this._esc(col.trait?.desc || '')}</span>
-          <div style="display:flex;gap:5px;">
-            <button type="button" class="btn-secondary btn-sm cw-reroll-face" title="保留属性，仅随机重塑体型、脸型、五官、发型与服饰">换容貌</button>
-            <button type="button" class="btn-secondary btn-sm cw-reroll-one">重掷此人</button>
-          </div>
-        </div>
-      `;
-
-      card.querySelector('.cw-reroll-face')?.addEventListener('click', () => {
-        CharAppearance.rerollEntityAppearance(col);
-        this._renderColonyWizard();
-        g.audio?.play?.('click');
-      });
-
-      card.querySelector('.cw-col-name-inp')?.addEventListener('input', (e) => {
-        col.name = e.target.value.trim() || col.name;
-      });
-      card.querySelector('.cw-col-role-btn')?.addEventListener('click', () => {
-        if (col.incapable === 'guard') {
-          g.toast?.(`${col.name} 性情不喜杀伐，仅可任内务门人`, 'warn');
-          return;
+    const randAllLooksBtn = document.createElement('button');
+    randAllLooksBtn.type = 'button';
+    randAllLooksBtn.id = 'btnCwRandAllLooks';
+    randAllLooksBtn.className = 'btn-secondary btn-sm';
+    randAllLooksBtn.textContent = st.colonists.length > 0 ? '全队随机外形' : '随机掌门外形';
+    randAllLooksBtn.addEventListener('click', () => {
+      const members = [st.playerHero, ...st.colonists].filter(Boolean);
+      members.forEach((m) => {
+        CharAppearance.rerollEntityAppearance(m);
+        if (typeof CharAppearance.normalizeAppearance === 'function') {
+          m.appearance = CharAppearance.normalizeAppearance(m.appearance);
         }
-        col.role = col.role === 'soldier' ? 'worker' : 'soldier';
-        this._renderColonyWizard();
-        g.audio?.play?.('click');
+        if (m.appearance?.gender) m.gender = m.appearance.gender;
+        if (typeof ColonySim.applyColonistProfileEdits === 'function') {
+          ColonySim.applyColonistProfileEdits(m, { lineage: m.appearance?.lineage || 'human' });
+        }
       });
-      card.querySelector('.cw-reroll-one')?.addEventListener('click', () => {
-        const used = new Set(st.colonists.map((c, j) => (j === idx ? '' : c.name)).filter(Boolean));
-        st.colonists[idx] = rollColonistCandidate(idx, { usedNames: used, role: col.role });
-        this._renderColonyWizard();
-        g.audio?.play?.('click');
-      });
-
-      cGrid.appendChild(card);
+      this._renderColonyWizard();
+      g.audio?.play?.('click');
     });
-    body.appendChild(cGrid);
+    actionsWrap.appendChild(randAllLooksBtn);
+
+    const rerollAllBtn = document.createElement('button');
+    rerollAllBtn.type = 'button';
+    rerollAllBtn.id = 'btnCwRerollAll';
+    rerollAllBtn.className = 'btn-secondary btn-sm';
+    rerollAllBtn.textContent = st.colonists.length > 0 ? '重掷全队技能' : '重掷掌门技能';
+    rerollAllBtn.addEventListener('click', () => {
+      const baseSeed = Date.now() + Math.floor(Math.random() * 999999);
+      if (st.playerHero) {
+        this._rerollColonistStatsPreservingLook(st.playerHero, baseSeed, true);
+      }
+      st.colonists.forEach((col, i) => this._rerollColonistStatsPreservingLook(col, baseSeed + (i + 1) * 193, false));
+      this._renderColonyWizard();
+      g.audio?.play?.('click');
+    });
+    actionsWrap.appendChild(rerollAllBtn);
+    rosterBar.appendChild(actionsWrap);
+    body.appendChild(rosterBar);
+
+    const isSelectedHero = st.studioSelectedIdx === -1;
+    const selectedEntity = isSelectedHero ? st.playerHero : st.colonists[st.studioSelectedIdx];
+    const studioHost = document.createElement('div');
+    body.appendChild(studioHost);
+    this._mountCharacterStudio(studioHost, {
+      entity: selectedEntity,
+      isPlayer: isSelectedHero,
+      allowRoleToggle: !isSelectedHero,
+      getExcludeNames: () => [st.playerHero?.name, ...st.colonists.map(c => c?.name)].filter(Boolean),
+      onMutate: () => {
+        if (isSelectedHero) {
+          st.playerName = st.playerHero.name;
+          const inpPlayer = document.getElementById('inputPlayerName');
+          if (inpPlayer) inpPlayer.value = st.playerName;
+        }
+        this._renderColonyWizard();
+      },
+      onNameInput: (newName) => {
+        if (isSelectedHero) {
+          st.playerName = newName;
+          const inpPlayer = document.getElementById('inputPlayerName');
+          if (inpPlayer) inpPlayer.value = newName;
+        }
+        const nameNode = pillsWrap.querySelector(`.cw-roster-pill[data-studio-member="${st.studioSelectedIdx}"] [data-pill-name]`);
+        if (nameNode) nameNode.textContent = newName;
+      },
+      onRerollStats: () => {
+        this._rerollColonistStatsPreservingLook(
+          selectedEntity,
+          Date.now() + Math.floor(Math.random() * 999999),
+          isSelectedHero
+        );
+        g.audio?.play?.('click');
+        this._renderColonyWizard();
+      },
+    });
   }
 
   _updateColonyWizardSummary() {
@@ -13997,7 +15877,8 @@ export class UIManager {
     if (!st) return;
     const sc = OPENING_SCENARIOS[st.scenario] || OPENING_SCENARIOS.crashlanded;
     const sectName = (st.sectName || '').trim() || '太初天工宗';
-    const playerName = (st.playerName || '').trim() || '林玄机';
+    const playerName = (st.playerHero?.name || st.playerName || '').trim() || '林玄机';
+    if (st.playerHero) st.playerHero.name = playerName;
     if (!st.selectedTile) this._rebakeColonyPlanet(hashSeedString(st.seedText));
     const tile = st.selectedTile;
     const seed = tile?.localSeed || hashSeedString(st.seedText);
@@ -14009,6 +15890,8 @@ export class UIManager {
     g.startNewGame({
       sectName,
       playerName,
+      playerAppearance: st.playerHero?.appearance ? { ...st.playerHero.appearance } : null,
+      playerProfile: st.playerHero || null,
       origin: 'cultivator',
       guided: !!st.guided,
       seed,

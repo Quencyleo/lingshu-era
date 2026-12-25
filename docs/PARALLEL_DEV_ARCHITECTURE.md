@@ -334,8 +334,10 @@ node scripts/sync_manifest.mjs
 node scripts/sync_manifest.mjs --check
 npm --prefix desktop run verify:assets
 node tests/verify_architecture_foundation.mjs
+node tests/verify_pixel_toolchain.mjs
 node tests/verify_v360_fusion.mjs
 node tests/verify_v600_full_overhaul.mjs
+node tools/pixel_workbench.mjs --lint "buildings:campfire_*,buildings:workbench,props:spirit_ore_*" --strict
 ```
 
 ### JSDoc 智能补全用法
@@ -350,3 +352,19 @@ export function inspectDiscipleMood(game, disciple) {
   // game.events.on(...) / game.player / disciple.needs 均具备完整字段提示
 }
 ```
+
+---
+
+## 六、Hi-Bit 像素美术内核与质检工作台（`js/pixelKernel.js` & `tools/pixel_workbench.mjs`）
+
+为了确保多人与多 Agent 并行绘制新建筑、灵兽、法宝图标与战斗动画时**像素密度、光影方向、描边风格与性能预算 100% 统一**，项目已沉淀标准像素工具链与工作区 Skill：
+
+- **通用 Agent 入口与美术规范**：根目录 [AGENTS.md](../AGENTS.md)、工作区技能 [.agents/skills/lingshu-pixel-art/SKILL.md](../.agents/skills/lingshu-pixel-art/SKILL.md)、完整开发手册 [PIXEL_ART_TOOLCHAIN.md](./PIXEL_ART_TOOLCHAIN.md)。
+- **核心绘图模块**：新增或精修精灵请直接复用 `js/pixelKernel.js`（8 导出：`PALETTES`、`MAT`、`ramp`、`PixelSurface`、`createSurface`、`makeHdSprite`、`applySelOutRGBA`、`blitSurfaceToCanvas`），使用模块级 `256×256` 静态复用沙盒，自动产出宋墨色相 `Sel-Out` 与稀疏夜间 `_emissiveCanvas`（`bank.items` 32×32 图标严禁开启自发光与内 `Part-AO`）。
+- **无头机械质检与 4× 昼夜联系表**：提交任何新精灵前，必须执行：
+  ```powershell
+  node tools/pixel_workbench.mjs --lint "<cat:glob>" --strict
+  node tools/pixel_workbench.mjs --sheet "<cat:glob>" --out qa_shots/check_4x.png --scale 4 --bg day,night,checker --emissive
+  node tests/verify_pixel_toolchain.mjs
+  ```
+  其中 `qa_shots/` 已纳入 `.gitignore`，仅用于本地高清放大审阅，不会污染仓库。

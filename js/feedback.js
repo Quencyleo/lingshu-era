@@ -167,21 +167,22 @@ function injectStyles() {
     /* v3.7.1 局内静默小按钮：无边框、低不透明度，悬停才显现 */
     .ls-fb-pill {
       position: fixed;
-      top: 10px;
-      right: 276px;
+      top: 12px;
+      right: 268px;
       z-index: 9500;
       display: inline-flex;
       align-items: center;
       gap: 4px;
       padding: 4px 8px;
-      border-radius: 3px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: #9499a3;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(18, 21, 27, 0.72);
+      color: #b4bac4;
       font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
       font-size: 11px;
       font-weight: 500;
       letter-spacing: 0.3px;
+      opacity: 0.80;
       cursor: pointer;
       box-shadow: none;
       opacity: 0.42;

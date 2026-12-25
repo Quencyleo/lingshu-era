@@ -50,6 +50,7 @@ import {
   updateTacticalEnemySpecials
 } from './arsenalCatalog.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
+import * as CombatAnim from './combatAnim.js';
 
 bindArsenalCombatAnims(EQUIPMENT?.weapons);
 
@@ -1402,6 +1403,11 @@ export function createMerchant(x, y, name = '青云游商·沈万山') {
     id: nextId('m'),
     name,
     title: '青云游商',
+    role: 'merchant',
+    gender: 'M',
+    age: 54,
+    lineage: 'human',
+    isMerchant: true,
     x, y,
     homeX: x,
     homeY: y,
@@ -3050,6 +3056,15 @@ export function releaseChargeSwordWave(game, targetX = null, targetY = null, opt
     : (Number.isFinite(Number(game.mouse?.worldY)) ? Number(game.mouse.worldY) : p.y + Math.sin(p.facing || 0) * 140);
   const angle = Math.atan2(wy - p.y, wx - p.x);
   p.facing = angle;
+  p.facingDir = CombatAnim.angleToCardinalDir(angle, p.facingDir || 'south');
+  CombatAnim.triggerStrike(p, {
+    angle,
+    dir: p.facingDir,
+    weaponId: p.weapon,
+    weaponType: 'melee',
+    color: '#38f9d7',
+    isHeavy: true,
+  });
   p.atkCd = Math.max(Number(p.atkCd) || 0, 0.28);
   p.swingTimer = 0.28;
   p.swingAngle = angle;
@@ -3586,6 +3601,7 @@ export function updatePlayer(game, dt) {
       const len = Math.hypot(mx, my);
       mx /= len; my /= len;
       p.facing = Math.atan2(my, mx);
+      p.facingDir = CombatAnim.angleToCardinalDir(p.facing, p.facingDir || 'south');
       const prevPx = p.x, prevPy = p.y;
       const moveSpeed = p.downed ? Math.max(36, stats.speed * 0.28) : stats.speed;
       moveEntity(game.getCurrentWorld(), p, mx * moveSpeed * dt, my * moveSpeed * dt, p.downed ? false : stats.flying, false, canWalkWater, isSwordFlying);
@@ -4065,11 +4081,21 @@ export function playerAttack(game, worldX, worldY) {
   }
 
   const isHeavyWeapon = !!(w.orbital || w.beam || w.splash || w.id === 'heavy_cannon' || w.id === 'railgun' || w.id === 'orbital_beacon');
+  p.facingDir = CombatAnim.angleToCardinalDir(angle, p.facingDir || 'south');
+  const strikeWeaponType = w.type === 'melee' ? 'melee' : (w.type === 'magic' ? 'magic' : 'ranged');
+  const isHeavyArsenal = isHeavyWeapon
+    || w.pattern === 'heavy_slam'
+    || w.pattern === 'flamethrower'
+    || w.pattern === 'rpg'
+    || w.pattern === 'singularity'
+    || w.pattern === 'sniper'
+    || w.pattern === 'mortar';
   game.triggerPlayerAction?.(w.type === 'melee' ? 'sword' : 'shoot', worldX, worldY);
   game.addScreenShake?.(isHeavyWeapon ? 6.5 : (w.type === 'ranged' ? 2.6 : 2.2));
   // v3.3.1 挥舞武器或开火声响会立刻惊动附近野生和平灵兽！
   alertNearbyPeacefulBeasts(game, p.x, p.y, w.noise ? Math.round(w.noise * 2.5) : 32, 'weapon');
 
+  let rigStrikeTriggered = false;
   if (w.pattern && executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle, {
     targets: playerTargets(game),
     rollCrit,
@@ -4081,6 +4107,15 @@ export function playerAttack(game, worldX, worldY) {
     damageHostileBuildingNear,
     damageHostileBuildingsInRadius,
   })) {
+    CombatAnim.triggerStrike(p, {
+      angle,
+      dir: p.facingDir,
+      weaponId: w.id,
+      weaponType: strikeWeaponType,
+      color: w.color,
+      isHeavy: isHeavyArsenal,
+    });
+    rigStrikeTriggered = true;
     if (w.type === 'melee') {
       const hitRange = (w.range || 72) + 20;
       if (game.activeLayer === 'surface' && Array.isArray(game.starterCrates)) {
@@ -4107,6 +4142,15 @@ export function playerAttack(game, worldX, worldY) {
     }
     p.comboTimer = 0.85;
     const isFinisher = p.comboCount === 2;
+    CombatAnim.triggerStrike(p, {
+      angle,
+      dir: p.facingDir,
+      weaponId: w.id,
+      weaponType: 'melee',
+      color: isFinisher ? '#e9c46a' : (w.id === 'flame_blade' ? '#f97316' : '#38f9d7'),
+      isHeavy: isFinisher,
+    });
+    rigStrikeTriggered = true;
     const hitRange = w.range + (isFinisher ? 34 : 16);
     const arcHalf = isFinisher ? 1.65 : 1.25;
     const comboMult = isFinisher ? 1.65 : (p.comboCount === 1 ? 1.12 : 1.0);
@@ -4358,6 +4402,17 @@ export function playerAttack(game, worldX, worldY) {
         isBlessingSplit: isExtraBlade,
       });
     }
+  }
+
+  if (!rigStrikeTriggered) {
+    CombatAnim.triggerStrike(p, {
+      angle,
+      dir: p.facingDir,
+      weaponId: w.id,
+      weaponType: strikeWeaponType,
+      color: w.color,
+      isHeavy: isHeavyWeapon,
+    });
   }
 
   // v4.0.0 境界左键招式觉醒：每突破 1 重境界，左键普通攻击永久叠加 1 道可见实机招式（剑气波/双翼刃/落雷/碎岩罡/追踪飞剑/紫霄雷链/量子星爆）
@@ -5331,7 +5386,7 @@ export function interactMerchant(game, merchant = null) {
       text: msg,
       choices: [
         {
-          label: marketOpen ? '💰 进入青云灵市交易' : '看看摊位（完成初辟灵田后全面开市）',
+          label: marketOpen ? '进入青云灵市交易' : '看看摊位（完成初辟灵田后全面开市）',
           style: 'gold',
           onClick: (g) => {
             if (marketOpen) {
@@ -5348,7 +5403,7 @@ export function interactMerchant(game, merchant = null) {
           },
         },
         {
-          label: '💬 闲聊打听行情',
+          label: '闲聊打听行情',
           style: 'primary',
           onClick: (g) => {
             openNpcDialogue(g, {
@@ -5358,7 +5413,7 @@ export function interactMerchant(game, merchant = null) {
               sealText: '青云商行',
               text: rumor,
               choices: marketOpen
-                ? [{ label: '💰 顺道进入青云灵市', style: 'gold', onClick: (gg) => gg.ui?.openModal?.('market') }, { label: '多谢掌柜告知', style: 'ghost' }]
+                ? [{ label: '顺道进入青云灵市', style: 'gold', onClick: (gg) => gg.ui?.openModal?.('market') }, { label: '多谢掌柜告知', style: 'ghost' }]
                 : [{ label: '多谢掌柜告知', style: 'ghost' }],
             });
           },
@@ -5369,7 +5424,7 @@ export function interactMerchant(game, merchant = null) {
     return true;
   }
 
-  game.toast(`🏮 ${m.name}：「${msg}」`, 'good');
+  game.toast(`${m.name}：「${msg}」`, 'good');
   if (game.ui?.openModal) {
     game.ui.openModal('market');
   }
@@ -5584,12 +5639,24 @@ function attackDiscipleEnemy(game, d, enemy, ranged, dmg, siegeMult) {
   }
   d.atkCd = d.reloadSec || (ranged ? 0.55 : 0.72);
   gainDiscipleXp(game, d, 5);
+  const ang = Math.atan2(enemy.y - d.y, enemy.x - d.x);
+  d.facing = ang;
+  d.facingDir = CombatAnim.angleToCardinalDir(ang, d.facingDir || 'south');
+  CombatAnim.triggerStrike(d, {
+    angle: ang,
+    dir: d.facingDir,
+    weaponId: d.weapon || d.unitClass,
+    weaponType: ranged ? 'ranged' : 'melee',
+  });
   if (!ranged) {
-    if (enemy.speciesId) Ranching.damageWildBeast(game, enemy, dmg, d);
-    else damageEnemy(game, enemy, dmg, '#69db7c');
+    if (enemy.speciesId) {
+      Ranching.damageWildBeast(game, enemy, dmg, d);
+      CombatAnim.triggerHurt(enemy, { fromX: d.x, fromY: d.y, isCrit: false, isHeavy: false, isShielded: false });
+    } else {
+      damageEnemy(game, enemy, dmg, '#69db7c', d.x, d.y);
+    }
     return;
   }
-  const ang = Math.atan2(enemy.y - d.y, enemy.x - d.x);
   game.projectiles.push({
     from: 'ally', x: d.x, y: d.y, attacker: d,
     vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
@@ -6662,6 +6729,7 @@ function stepRevenge(game, world, b, dt) {
     stepToward(world, b, target.x, target.y, Math.min(dist, b.speed * dt * 1.2), BEAST_SPECIES[b.speciesId].flying);
   } else if (b.atkCd <= 0) {
     b.atkCd = 1.05;
+    CombatAnim.triggerStrike(b, { angle: Math.atan2(target.y - b.y, target.x - b.x), weaponType: 'melee' });
     hitFriendlyTarget(game, target, { x: b.x, y: b.y, dmg: b.dmg, name: b.name, typeId: 'beast_wild' }, getPlayerStats(game));
   }
   return true;
@@ -6967,6 +7035,7 @@ export function updateBeasts(game, dt) {
             stepToward(world, b, p.x, p.y, b.speed * 1.18 * dt, sp.flying);
           } else if (b.atkCd <= 0) {
             b.atkCd = 1.05;
+            CombatAnim.triggerStrike(b, { angle: Math.atan2(p.y - b.y, p.x - b.x), weaponType: 'melee' });
             hitFriendlyTarget(game, p, {
               dmg: Math.max(8, Math.round((b.dmg || 20) * 0.65)),
               x: b.x,
@@ -8477,6 +8546,11 @@ export function updateCombatAndEnemies(game, dt) {
           speed: spd,
           decrementStun: false,
           onMeleeHit: (attacker, hitT, dmgMult = 1) => {
+            if (attacker && hitT) {
+              const hitAng = Math.atan2(hitT.y - attacker.y, hitT.x - attacker.x);
+              attacker.facingDir = CombatAnim.angleToCardinalDir(hitAng, attacker.facingDir || 'south');
+              CombatAnim.triggerStrike(attacker, { angle: hitAng, dir: attacker.facingDir, weaponType: 'melee', isHeavy: dmgMult > 1.1 });
+            }
             hitFriendlyTarget(game, hitT, { ...attacker, dmg: Math.max(2, Math.round((attacker.dmg || 14) * dmgMult)) }, pStats);
           },
           onSmashBuilding: (btx, bty) => damageFriendlyBuilding(game, btx, bty, en.dmg, en),
@@ -8532,6 +8606,8 @@ export function updateCombatAndEnemies(game, dt) {
         if (en.atkCd <= 0) {
           en.atkCd = en.isBoss ? (en.enraged ? 0.65 : 1.15) : 1.7;
           const ang = Math.atan2(target.y - en.y, target.x - en.x);
+          en.facingDir = CombatAnim.angleToCardinalDir(ang, en.facingDir || 'south');
+          CombatAnim.triggerStrike(en, { angle: ang, dir: en.facingDir, weaponType: 'ranged', isHeavy: !!en.isBoss });
           const spreads = (en.isBoss && en.siegeTheme === 'sword')
             ? (en.enraged ? [-0.30, -0.15, 0, 0.15, 0.30] : [-0.18, 0, 0.18])
             : (en.isBoss && en.enraged) ? [-0.22, 0, 0.22] : [0];
@@ -8627,6 +8703,9 @@ export function updateCombatAndEnemies(game, dt) {
         }
       } else if (en.atkCd <= 0) {
         en.atkCd = en.enraged ? 0.75 : 1.05;
+        const hitAng = Math.atan2(target.y - en.y, target.x - en.x);
+        en.facingDir = CombatAnim.angleToCardinalDir(hitAng, en.facingDir || 'south');
+        CombatAnim.triggerStrike(en, { angle: hitAng, dir: en.facingDir, weaponType: 'melee', isHeavy: !!en.isBoss });
         hitFriendlyTarget(game, target, en, pStats);
         if (en.hp <= 0) {
           enemies.splice(i, 1);
@@ -9393,6 +9472,11 @@ function damageHostileBuildingNear(game, x, y, dmg, hitAnchors = null) {
 }
 
 export function damagePlayerFromBoss(game, source, dmg) {
+  if (source && typeof source.x === 'number' && typeof source.y === 'number' && game?.player) {
+    const ang = Math.atan2(game.player.y - source.y, game.player.x - source.x);
+    source.facingDir = CombatAnim.angleToCardinalDir(ang, source.facingDir || 'south');
+    CombatAnim.triggerStrike(source, { angle: ang, dir: source.facingDir, weaponType: 'melee', isHeavy: true });
+  }
   hitFriendlyTarget(game, game.player, { ...source, dmg }, getPlayerStats(game));
 }
 
@@ -9410,6 +9494,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
   if (!alreadyResolved && incomingDmg > 0 && game.activeLayer === 'surface') {
     const fRes = applyFormationIntercept(game, target.x, target.y, incomingDmg, attacker, { isPillar: false, targetType });
     if (fRes.blocked) {
+      CombatAnim.triggerHurt(target, { fromX: attacker?.x, fromY: attacker?.y, isShielded: true });
       const nowSim = typeof game.simElapsed === 'number' ? game.simElapsed : (game.elapsed || 0);
       if (!target._lastFormFloatAt || (nowSim - target._lastFormFloatAt) >= 0.45) {
         target._lastFormFloatAt = nowSim;
@@ -9454,6 +9539,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
         game.spawnFloat(game.player.x, game.player.y - 24, `吸收 ${absorbed}`, '#5fa886');
       }
       if (realDmg <= 0) {
+        CombatAnim.triggerHurt(game.player, { fromX: attacker?.x, fromY: attacker?.y, isShielded: true });
         game.player.invuln = 0.2;
         return;
       }
@@ -9461,6 +9547,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
     game.player.hp = Math.max(0, game.player.hp - realDmg);
     game.player.invuln = 0.25;
     game.player.hitFlash = 0.22;
+    CombatAnim.triggerHurt(game.player, { fromX: attacker?.x, fromY: attacker?.y, isShielded: false, isHeavy: realDmg >= 25 });
     game.damageVignette = 0.48;
     game.addScreenShake?.(5.5);
     if (typeof attacker.x === 'number' && typeof attacker.y === 'number' && !game.player.seatedAtPalace) {
@@ -9493,16 +9580,22 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
     }
   } else {
     let take = incomingDmg;
+    let absorbedShield = 0;
     if ((target.shield || 0) > 0) {
       const abs = Math.min(target.shield, take);
       target.shield -= abs;
       take -= abs;
+      absorbedShield = abs;
+    }
+    if (absorbedShield > 0 && take <= 0) {
+      CombatAnim.triggerHurt(target, { fromX: attacker?.x, fromY: attacker?.y, isShielded: true });
     }
     if (take > 0) {
       const reduction = Armory.getDamageReductionForUnit(target);
       if (reduction) take = Math.max(1, Math.round(take * (1 - reduction)));
       target.hp -= take;
       target.hitFlash = 0.15;
+      CombatAnim.triggerHurt(target, { fromX: attacker?.x, fromY: attacker?.y, isShielded: false, isHeavy: take >= 25 });
       game.spawnParticles(target.x, target.y, '#ff8787', 5, { gravity: 210, vyBias: -75 });
       game.spawnFloat(target.x, target.y - 12, `-${take}`, '#ff8787');
       if (target.tamed === false && target.tameMode === 'peaceful') {
@@ -9726,7 +9819,16 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if (!enemy || !Number.isFinite(enemy.hp) || enemy.hp <= 0 || !Number.isFinite(dmg) ||
       enemy._riftDespawnPending || (enemy.dropPodTimer || 0) > 0) return;
   if (enemy.speciesId || enemy.species) {
-    return Ranching.damageWildBeast(game, enemy, dmg, opts?.attacker ?? game.player);
+    const res = Ranching.damageWildBeast(game, enemy, dmg, opts?.attacker ?? game.player);
+    CombatAnim.triggerHurt(enemy, {
+      fromX: typeof srcX === 'number' ? srcX : (opts?.attacker?.x ?? game.player?.x),
+      fromY: typeof srcY === 'number' ? srcY : (opts?.attacker?.y ?? game.player?.y),
+      isCrit: !!opts?.isCrit,
+      isHeavy: !!opts?.isHeavy,
+      isShielded: false,
+      color,
+    });
+    return res;
   }
   if (enemy.isBoss && BossPatterns.isBossInvulnerable(enemy)) return;
   if (enemy._burrowed) return;
@@ -9750,6 +9852,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if (isArmorBreak) {
     finalDmg = Math.round(finalDmg * vulnMult);
   }
+  let wasFrontShielded = false;
   if (enemy.shieldUp && !opts?.ignoreShield && !opts?.isHeavy && !activeAffixes?.has('armor_pierce') && (enemy.shredTimer || 0) <= 0 && !isArmorBreak) {
     if (enemy.behavior === 'shield_wall') {
       const atkX = typeof srcX === 'number' ? srcX : (game.player?.x ?? enemy.x);
@@ -9757,6 +9860,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
       const atkFromAng = Math.atan2(atkY - enemy.y, atkX - enemy.x);
       const frontHit = Math.cos(atkFromAng - (enemy.facing || 0)) > 0.1;
       if (frontHit) {
+        wasFrontShielded = true;
         finalDmg = Math.max(2, Math.round(finalDmg * 0.30));
         game.spawnFloat?.(enemy.x, enemy.y - 18, '铁盾格挡 -70%', '#94a3b8');
       }
@@ -9772,6 +9876,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     enemy.enemyShield = enemy.shieldHp;
     finalDmg -= absorbed;
     if (absorbed > 0 && finalDmg <= 0) {
+      CombatAnim.triggerHurt(enemy, { fromX: srcX, fromY: srcY, isShielded: true });
       game.spawnFloat?.(enemy.x, enemy.y - 16, `盾吸 ${absorbed}`, '#c084fc');
       return;
     }
@@ -9816,6 +9921,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   const isHeavyHit = !!(opts?.isCrit || opts?.isHeavy || isArmorBreak || finalDmg >= 75 || isKill);
   const ax = typeof srcX === 'number' ? srcX : (game.player?.x ?? enemy.x);
   const ay = typeof srcY === 'number' ? srcY : (game.player?.y ?? enemy.y);
+  CombatAnim.triggerHurt(enemy, { fromX: ax, fromY: ay, isCrit: !!opts?.isCrit, isHeavy: isHeavyHit, isShielded: wasFrontShielded, color });
   const kbAng = Math.atan2(enemy.y - ay, enemy.x - ax);
   const baseKb = enemy.isBoss ? 85 : 225;
   const kbMag = isHeavyHit ? baseKb * 1.50 : baseKb;
@@ -11269,6 +11375,9 @@ export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false
   const totalDist = Math.hypot(dx, dy);
   const steps = Math.ceil(totalDist / 8);
   if (totalDist <= 1e-6 || steps > MAX_MOVE_STEPS) return;
+  if (totalDist > 0.2 && !ent.stationary && !ent.isStationary && !ent.isBuilding && !ent.speciesId) {
+    ent.facingDir = CombatAnim.angleToCardinalDir(Math.atan2(dy, dx), ent.facingDir || 'south');
+  }
 
   // 自主灵兽只能活动在已加载区块。飞行可越障，但不能越过未加载边界；骑乘时由掌门移动。
   const allowGenerate = !ent.speciesId;

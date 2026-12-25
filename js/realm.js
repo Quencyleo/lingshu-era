@@ -100,13 +100,13 @@ export const REALM_THEMES = {
 };
 
 const ROOM_META = {
-  combat:   { type: 'combat',   name: '试炼战室', icon: '⚔️', color: '#f87171', hint: '清剿镇守妖傀 · 获灵材与修为' },
-  elite:    { type: 'elite',    name: '精英强敌室', icon: '👹', color: '#fb923c', hint: '击败精英强敌 · 必掉秘境阵芯' },
-  treasure: { type: 'treasure', name: '秘宝库',   icon: '💎', color: '#facc15', hint: '开启金玉秘宝箱 · 丰厚秘宝阵芯' },
-  altar:    { type: 'altar',    name: '太古祭坛', icon: '🕯️', color: '#c084fc', hint: '献祭血脉或灵币 · 换取强力祝福' },
-  puzzle:   { type: 'puzzle',   name: '五行机关室', icon: '☯️', color: '#38f9d7', hint: '金→水→木→火→土点亮符柱开宝箱' },
-  rest:     { type: 'rest',     name: '灵泉休整', icon: '♨️', color: '#4ade80', hint: '灵泉回满血蓝 · 凝结护盾+封存' },
-  boss:     { type: 'boss',     name: '秘境镇守殿', icon: '👑', color: '#f43f5e', hint: '终极 Boss 决战 · 海量秘境阵芯' },
+  combat:   { type: 'combat',   name: '试炼战室', icon: '', color: '#f87171', hint: '清剿镇守妖傀 · 获灵材与修为' },
+  elite:    { type: 'elite',    name: '精英强敌室', icon: '', color: '#fb923c', hint: '击败精英强敌 · 必掉秘境阵芯' },
+  treasure: { type: 'treasure', name: '秘宝库',   icon: '', color: '#facc15', hint: '开启金玉秘宝箱 · 丰厚秘宝阵芯' },
+  altar:    { type: 'altar',    name: '太古祭坛', icon: '', color: '#c084fc', hint: '献祭血脉或灵币 · 换取强力祝福' },
+  puzzle:   { type: 'puzzle',   name: '五行机关室', icon: '', color: '#38f9d7', hint: '金→水→木→火→土点亮符柱开宝箱' },
+  rest:     { type: 'rest',     name: '灵泉休整', icon: '', color: '#4ade80', hint: '灵泉回满血蓝 · 凝结护盾+封存' },
+  boss:     { type: 'boss',     name: '秘境镇守殿', icon: '', color: '#f43f5e', hint: '终极 Boss 决战 · 海量秘境阵芯' },
 };
 
 // 五行相生机关顺序：金 → 水 → 木 → 火 → 土
@@ -123,7 +123,7 @@ const ALTAR_BLESSINGS = [
   {
     id: 'blood_blade',
     name: '血剑焚天印',
-    icon: '🔥',
+    icon: '',
     costKind: 'hp_pct',
     costAmt: 0.20,
     costLabel: '献祭 20% 当前气血',
@@ -132,7 +132,7 @@ const ALTAR_BLESSINGS = [
   {
     id: 'thunder_core',
     name: '雷枢过载印',
-    icon: '⚡',
+    icon: '',
     costKind: 'credits',
     costAmt: 60,
     costLabel: '献祭 60 灵币',
@@ -141,7 +141,7 @@ const ALTAR_BLESSINGS = [
   {
     id: 'xuanwu_aegis',
     name: '玄武罡盾印',
-    icon: '🛡️',
+    icon: '',
     costKind: 'credits',
     costAmt: 50,
     costLabel: '献祭 50 灵币',
@@ -150,7 +150,7 @@ const ALTAR_BLESSINGS = [
   {
     id: 'wind_phantom',
     name: '御风绝影印',
-    icon: '💨',
+    icon: '',
     costKind: 'qi_pct',
     costAmt: 0.30,
     costLabel: '献祭 30% 当前灵气',
@@ -159,7 +159,7 @@ const ALTAR_BLESSINGS = [
   {
     id: 'greed_vault',
     name: '贪狼聚宝印',
-    icon: '💰',
+    icon: '',
     costKind: 'hp_pct',
     costAmt: 0.15,
     costLabel: '献祭 15% 当前气血',
@@ -168,7 +168,7 @@ const ALTAR_BLESSINGS = [
   {
     id: 'qingming_wave',
     name: '青冥剑心印',
-    icon: '🌊',
+    icon: '',
     costKind: 'credits',
     costAmt: 60,
     costLabel: '献祭 60 灵币',
@@ -211,11 +211,8 @@ function _itemLabel(id) {
   return ITEMS?.[id]?.name || SKILL_SCROLLS?.[id]?.name || id;
 }
 
-function _itemIcon(id) {
-  if (id === 'realm_core') return ITEMS?.realm_core?.icon || '💠';
-  if (id === 'credits') return '🪙';
-  if (id === 'science') return '🔬';
-  return ITEMS?.[id]?.icon || SKILL_SCROLLS?.[id]?.icon || '📦';
+function _itemIcon() {
+  return '';
 }
 
 // ============================== 确定性 PRNG ==============================
@@ -2618,14 +2615,20 @@ body.${BODY_CLASS} #topLeftHud,
 body.${BODY_CLASS} #topRightHud,
 body.${BODY_CLASS} #vitalBars,
 body.${BODY_CLASS} #bottomHud,
+body.${BODY_CLASS} #colonyHudRoot,
+body.${BODY_CLASS} #chTacticalBar,
+body.${BODY_CLASS} #chSiegeSummary,
+body.${BODY_CLASS} #controlsLearnCard,
 body.${BODY_CLASS} #siegeRibbon,
 body.${BODY_CLASS} #cavernRibbon,
 body.${BODY_CLASS} #fishingWidget,
 body.${BODY_CLASS} #fishingMiniWidget,
 body.${BODY_CLASS} #festivalBanner,
+body.${BODY_CLASS} #caravanBanner,
+body.${BODY_CLASS} #contextHintBar,
 body.${BODY_CLASS} #interactionPrompt { display:none !important; }
 
-#${HUD_DOM_ID}{position:fixed;inset:0;pointer-events:none;z-index:720;font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#f3e8d2;user-select:none}
+#${HUD_DOM_ID}{position:fixed;inset:0;pointer-events:none;z-index:48;font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#f3e8d2;user-select:none}
 #${HUD_DOM_ID} .rm-card{pointer-events:auto;background:linear-gradient(180deg,rgba(26,18,14,.92),rgba(14,10,9,.94));border:1px solid #96723b;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.55),inset 0 0 0 1px rgba(246,217,142,.12)}
 #${HUD_DOM_ID} .rm-tl{position:absolute;top:12px;left:12px;width:248px;padding:9px 11px;display:flex;flex-direction:column;gap:6px}
 #${HUD_DOM_ID} .rm-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
@@ -2751,7 +2754,7 @@ function _syncHud(game, run, full = false) {
     if (q('[data-sh-txt]')) q('[data-sh-txt]').textContent = `${Math.floor(run.shield)}`;
     if (boss && q('[data-boss-bar]')) {
       q('[data-boss-bar]').style.width = `${Math.max(0, Math.round((boss.hp / Math.max(1, boss.maxHp)) * 100))}%`;
-      if (q('[data-boss-lbl]')) q('[data-boss-lbl]').textContent = `👑 ${boss.name}${boss.enraged ? ' · 二阶段狂暴' : ''} (${Math.ceil(boss.hp)}/${boss.maxHp})`;
+      if (q('[data-boss-lbl]')) q('[data-boss-lbl]').textContent = `${boss.name}${boss.enraged ? ' · 二阶段狂暴' : ''} (${Math.ceil(boss.hp)}/${boss.maxHp})`;
     }
     if (q('[data-q-cd]')) {
       q('[data-q-cd]').textContent = run.qCd > 0 ? `[Q] 剑气波 ${run.qCd.toFixed(1)}s` : '[Q] 剑气冲击波';
@@ -2769,20 +2772,20 @@ function _syncHud(game, run, full = false) {
     const bpct = Math.max(0, Math.round((boss.hp / Math.max(1, boss.maxHp)) * 100));
     topCenterHtml = `
       <div class="rm-card rm-tc">
-        <div class="rm-boss-name" data-boss-lbl>👑 ${_esc(boss.name)}${boss.enraged ? ' · 二阶段狂暴' : ''} (${Math.ceil(boss.hp)}/${boss.maxHp})</div>
+        <div class="rm-boss-name" data-boss-lbl>${_esc(boss.name)}${boss.enraged ? ' · 二阶段狂暴' : ''} (${Math.ceil(boss.hp)}/${boss.maxHp})</div>
         <div class="rm-boss-bar"><i data-boss-bar style="width:${bpct}%"></i></div>
       </div>`;
   } else if (room?.type === 'puzzle' && !room.puzzleSolved) {
     const seqHtml = WUXING_SEQ.map((e, i) => `<span style="color:${i < run.puzzleStep ? '#86efac' : e.color};font-weight:700">${i < run.puzzleStep ? '✓' : ''}${e.char}</span>`).join(' → ');
     topCenterHtml = `
       <div class="rm-card rm-tc">
-        <div style="font-size:12px;color:#7de8d2;font-weight:700">☯️ 五行相生机关：${seqHtml}</div>
+        <div style="font-size:12px;color:#7de8d2;font-weight:700">五行相生机关：${seqHtml}</div>
         <div style="font-size:10.5px;color:#cbd5e1;margin-top:2px">点击或走近符柱按 [F] 依次点亮，解开秘宝封印</div>
       </div>`;
   }
 
   const blessHtml = run.blessings.length
-    ? `<div class="rm-bless-row">${run.blessings.map((id) => { const b = BLESSING_BY_ID[id]; return b ? `<span class="rm-chip" title="${_esc(b.desc)}">${b.icon}${_esc(b.name.slice(0, 4))}</span>` : ''; }).join('')}</div>`
+    ? `<div class="rm-bless-row">${run.blessings.map((id) => { const b = BLESSING_BY_ID[id]; return b ? `<span class="rm-chip" title="${_esc(b.desc)}">${_esc(b.name.slice(0, 4))}</span>` : ''; }).join('')}</div>`
     : '';
 
   let bottomHtml = '';
@@ -2795,10 +2798,10 @@ function _syncHud(game, run, full = false) {
     </div>`;
   } else {
     bottomHtml = `<div class="rm-card rm-bc">
-      <span class="rm-skill">⚔️ [左键] ${_esc(stats.weaponName)}</span>
+      <span class="rm-skill">[左键] ${_esc(stats.weaponName)}</span>
       <span class="rm-skill ${run.dashCd > 0 ? 'cd' : ''}" data-dash-cd>${run.dashCd > 0 ? `[右键/Shift] ${run.dashCd.toFixed(1)}s` : '[右键/Shift] 灵闪冲刺'}</span>
       <span class="rm-skill ${run.qCd > 0 ? 'cd' : ''}" data-q-cd>${run.qCd > 0 ? `[Q] 剑气波 ${run.qCd.toFixed(1)}s` : '[Q] 剑气冲击波'}</span>
-      <span class="rm-skill">🖐️ [F] 交互</span>
+      <span class="rm-skill">[F] 交互</span>
     </div>`;
   }
 
@@ -2809,13 +2812,13 @@ function _syncHud(game, run, full = false) {
     modalHtml = `
       <div class="rm-modal-wrap">
         <div class="rm-card rm-modal">
-          <div class="rm-m-title"><span>🕯️ 太古血灵祭坛 · 择一秘境祝福</span><button class="rm-btn" style="flex:0" data-close-modal>暂不献祭</button></div>
+          <div class="rm-m-title"><span>太古血灵祭坛 · 择一秘境祝福</span><button class="rm-btn" style="flex:0" data-close-modal>暂不献祭</button></div>
           <div class="rm-m-sub">祝福仅在本次秘境探险中生效，助掌门横扫深层强敌与镇守者！</div>
           <div class="rm-choices">
             ${offers.map((b, i) => `
               <button class="rm-choice" data-altar-id="${b.id}">
                 <div>
-                  <div style="font-size:13.5px;font-weight:700;color:#fde68a">[${i + 1}] ${b.icon} ${_esc(b.name)}</div>
+                  <div style="font-size:13.5px;font-weight:700;color:#fde68a">[${i + 1}] ${_esc(b.name)}</div>
                   <div style="font-size:11.5px;color:#cbd5e1;margin-top:3px">${_esc(b.desc)}</div>
                 </div>
                 <span class="rm-tag" style="white-space:nowrap">${_esc(b.costLabel)}</span>
@@ -2831,14 +2834,14 @@ function _syncHud(game, run, full = false) {
     modalHtml = `
       <div class="rm-modal-wrap">
         <div class="rm-card rm-modal">
-          <div class="rm-m-title"><span>🔒 乾坤保险囊（剩余封存机会：${run.sealCharges} 次）</span><button class="rm-btn" style="flex:0" data-close-modal>关闭</button></div>
+          <div class="rm-m-title"><span>乾坤保险囊（剩余封存机会：${run.sealCharges} 次）</span><button class="rm-btn" style="flex:0" data-close-modal>关闭</button></div>
           <div class="rm-m-sub">封存入乾坤保险囊的战利品，即使在秘境深处阵亡亦 <b>100% 完整保留</b>！未封存收益阵亡时会折损 60%。</div>
-          ${sealed.length ? `<div style="font-size:11.5px;color:#7de8d2;margin-bottom:4px">已封存奇珍（安全锁定）：</div><div class="rm-summary-grid">${sealed.map(([k, v]) => `<span class="rm-loot-pill safe">🔒 ${_itemIcon(k)}${_esc(_itemLabel(k))}×${v}</span>`).join('')}</div>` : ''}
+          ${sealed.length ? `<div style="font-size:11.5px;color:#7de8d2;margin-bottom:4px">已封存奇珍（安全锁定）：</div><div class="rm-summary-grid">${sealed.map(([k, v]) => `<span class="rm-loot-pill safe">[封存] ${_esc(_itemLabel(k))}×${v}</span>`).join('')}</div>` : ''}
           <div style="font-size:11.5px;color:#fde68a;margin-bottom:6px">当前秘境行囊（点击即可封存）：</div>
           ${unsealed.length ? `<div class="rm-choices">${unsealed.map(([k, v]) => `
             <button class="rm-choice" data-seal-id="${k}" ${run.sealCharges <= 0 ? 'disabled style="opacity:.5;cursor:not-allowed"' : ''}>
-              <span>${_itemIcon(k)} <b>${_esc(_itemLabel(k))}</b> × ${v}</span>
-              <span class="rm-tag norm">${run.sealCharges > 0 ? '🔒 点击封存' : '无剩余次数'}</span>
+              <span><b>${_esc(_itemLabel(k))}</b> × ${v}</span>
+              <span class="rm-tag norm">${run.sealCharges > 0 ? '点击封存' : '无剩余次数'}</span>
             </button>`).join('')}</div>` : '<div class="rm-m-sub">行囊暂空，击破战室或秘宝箱即可获得奇珍！</div>'}
         </div>
       </div>`;
@@ -2847,13 +2850,13 @@ function _syncHud(game, run, full = false) {
     modalHtml = `
       <div class="rm-modal-wrap">
         <div class="rm-card rm-modal">
-          <div class="rm-m-title"><span>🚪 退出秘境确认</span><button class="rm-btn" style="flex:0" data-close-modal>继续探索</button></div>
+          <div class="rm-m-title"><span>退出秘境确认</span><button class="rm-btn" style="flex:0" data-close-modal>继续探索</button></div>
           <div class="rm-m-sub">${canSafe
             ? '当前房间已清场！现在撤离将 <b>100% 安全带回全部战利品</b> 并返回宗门。'
             : '当前房间仍有敌军未清！若此刻强行突围脱离，将视作撤退失败（保险囊 100% 保留，未封存战利品折损 60%）。建议清场后再安全撤离！'}</div>
           <div class="rm-tr-btns">
             <button class="rm-btn" data-close-modal>留在秘境</button>
-            <button class="rm-btn ${canSafe ? 'gold' : 'danger'}" data-confirm-exit>${canSafe ? '🚪 安全撤离（带走全部）' : '⚠️ 强行突围脱离'}</button>
+            <button class="rm-btn ${canSafe ? 'gold' : 'danger'}" data-confirm-exit>${canSafe ? '安全撤离（带走全部）' : '强行突围脱离'}</button>
           </div>
         </div>
       </div>`;
@@ -2862,10 +2865,10 @@ function _syncHud(game, run, full = false) {
   el.innerHTML = `
     <div class="rm-card rm-tl">
       <div class="rm-head">
-        <span class="rm-title">${run.theme.icon} ${_esc(run.theme.shortName)}</span>
-        <span class="rm-tag ${run.hardMode ? '' : 'norm'}">${run.hardMode ? '🔥 困难' : `第 ${(room?.depth || 0) + 1}/${run.totalLayers} 层`}</span>
+        <span class="rm-title">${_esc(run.theme.shortName)}</span>
+        <span class="rm-tag ${run.hardMode ? '' : 'norm'}">${run.hardMode ? '困难' : `第 ${(room?.depth || 0) + 1}/${run.totalLayers} 层`}</span>
       </div>
-      <div style="font-size:11px;color:#cbd5e1">${room?.icon || ''} ${_esc(room?.name || '')}${run.hardMode ? ` · 第 ${(room?.depth || 0) + 1}/${run.totalLayers} 层` : ''}</div>
+      <div style="font-size:11px;color:#cbd5e1">${_esc(room?.name || '')}${run.hardMode ? ` · 第 ${(room?.depth || 0) + 1}/${run.totalLayers} 层` : ''}</div>
       <div class="rm-bar-row"><span class="rm-bar-k" style="color:#fda4af">气血</span><div class="rm-bar"><i data-hp-bar style="width:${hpPct}%;background:linear-gradient(90deg,#dc2626,#f87171)"></i></div><span class="rm-bar-v" data-hp-txt>${Math.ceil(run.hp)}/${run.maxHp}</span></div>
       <div class="rm-bar-row"><span class="rm-bar-k" style="color:#7dd3fc">灵气</span><div class="rm-bar"><i data-qi-bar style="width:${qiPct}%;background:linear-gradient(90deg,#0284c7,#38f9d7)"></i></div><span class="rm-bar-v" data-qi-txt>${Math.floor(run.qi)}/${run.maxQi}</span></div>
       <div class="rm-bar-row"><span class="rm-bar-k" style="color:#c4b5fd">灵盾</span><div class="rm-bar"><i data-sh-bar style="width:${shPct}%;background:linear-gradient(90deg,#7c3aed,#c084fc)"></i></div><span class="rm-bar-v" data-sh-txt>${Math.floor(run.shield)}</span></div>
@@ -2875,13 +2878,13 @@ function _syncHud(game, run, full = false) {
     <div class="rm-card rm-tr">
       ${_buildDagSvg(run)}
       <div class="rm-loot-line">
-        <span>💠 秘境阵芯 × <b>${coreCount}</b></span>
-        <span style="color:#cbd5e1">行囊 ${totalTypes} 类 · 🔒${sealedCount}</span>
+        <span>秘境阵芯 × <b>${coreCount}</b></span>
+        <span style="color:#cbd5e1">行囊 ${totalTypes} 类 · 封存 ${sealedCount}</span>
       </div>
       <div class="rm-tr-btns">
-        <button class="rm-btn ${run.sealCharges > 0 ? 'gold' : ''}" data-open-vault>🔒 保险囊${run.sealCharges > 0 ? `(${run.sealCharges})` : ''}</button>
-        <button class="rm-btn" data-save-realm title="立即将当前秘境进度与残余敌况写入自动存档">💾 暂存</button>
-        <button class="rm-btn ${room?.cleared ? 'jade' : 'danger'}" data-req-exit>${room?.cleared ? '🚪 撤离' : '脱离'}</button>
+        <button class="rm-btn ${run.sealCharges > 0 ? 'gold' : ''}" data-open-vault>保险囊${run.sealCharges > 0 ? `(${run.sealCharges})` : ''}</button>
+        <button class="rm-btn" data-save-realm title="立即将当前秘境进度与残余敌况写入自动存档">暂存</button>
+        <button class="rm-btn ${room?.cleared ? 'jade' : 'danger'}" data-req-exit>${room?.cleared ? '撤离' : '脱离'}</button>
       </div>
     </div>
     ${bottomHtml}
@@ -2947,13 +2950,13 @@ function _showSettlementOverlay(summary) {
   wrap.style.cssText = 'position:fixed;inset:0;z-index:760;background:rgba(6,4,10,.72);display:flex;align-items:center;justify-content:center;padding:16px;font-family:"Microsoft YaHei",sans-serif;color:#f3e8d2';
   const titleCol = summary.victory ? '#fde047' : (summary.safeExtract ? '#7de8d2' : '#fda4af');
   const headline = summary.victory
-    ? `👑 秘境凯旋 · 斩灭【${summary.bossName}】！`
-    : (summary.safeExtract ? '🚪 安全撤离 · 满载秘宝归宗！' : '⚠️ 秘境受创脱离 · 乾坤保险囊护宝！');
+    ? `秘境凯旋 · 斩灭【${summary.bossName}】！`
+    : (summary.safeExtract ? '安全撤离 · 满载秘宝归宗！' : '秘境受创脱离 · 乾坤保险囊护宝！');
 
-  const safePills = Object.entries(summary.sealedGranted || {}).map(([k, v]) => `<span style="font-size:12px;padding:3px 9px;border-radius:4px;background:rgba(87,196,173,.16);border:1px solid #57c4ad;color:#7de8d2">🔒 ${_itemIcon(k)}${_esc(_itemLabel(k))}×${v}</span>`);
-  const bagPills = Object.entries(summary.bagGranted || {}).map(([k, v]) => `<span style="font-size:12px;padding:3px 9px;border-radius:4px;background:rgba(250,204,21,.12);border:1px solid rgba(250,204,21,.45);color:#fef08a">${_itemIcon(k)}${_esc(_itemLabel(k))}×${v}</span>`);
+  const safePills = Object.entries(summary.sealedGranted || {}).map(([k, v]) => `<span style="font-size:12px;padding:3px 9px;border-radius:4px;background:rgba(87,196,173,.16);border:1px solid #57c4ad;color:#7de8d2">[封存] ${_esc(_itemLabel(k))}×${v}</span>`);
+  const bagPills = Object.entries(summary.bagGranted || {}).map(([k, v]) => `<span style="font-size:12px;padding:3px 9px;border-radius:4px;background:rgba(250,204,21,.12);border:1px solid rgba(250,204,21,.45);color:#fef08a">${_esc(_itemLabel(k))}×${v}</span>`);
   const allPills = [...safePills, ...bagPills];
-  if (summary.cultGranted > 0) allPills.push(`<span style="font-size:12px;padding:3px 9px;border-radius:4px;background:rgba(192,132,252,.18);border:1px solid #c084fc;color:#f3d5ff">✨ +${summary.cultGranted} 修为</span>`);
+  if (summary.cultGranted > 0) allPills.push(`<span style="font-size:12px;padding:3px 9px;border-radius:4px;background:rgba(192,132,252,.18);border:1px solid #c084fc;color:#f3d5ff">+${summary.cultGranted} 修为</span>`);
 
   wrap.innerHTML = `
     <div style="width:min(520px,94vw);background:linear-gradient(180deg,rgba(28,20,15,.97),rgba(14,10,9,.98));border:2px solid #c09348;border-radius:8px;padding:18px 20px;box-shadow:0 16px 48px rgba(0,0,0,.7)">
@@ -3289,14 +3292,14 @@ export function extractSecretRealm(game, victory = false, opts = {}) {
 
   const totalCore = (sealedGranted.realm_core || 0) + (bagGranted.realm_core || 0);
   if (victory) {
-    game.toast?.(`👑 秘境凯旋！斩灭【${run.theme.bossName}】，斩获秘境阵芯×${totalCore} 与海量奇珍！`, 'good');
-    game.addLog?.(`👑 秘境大捷：掌门通关【${run.theme.name}${run.hardMode ? '·困难' : ''}】，斩敌 ${run.kills}，收获秘境阵芯×${totalCore}、+${cultGranted} 修为！`, 'gold');
+    game.toast?.(`秘境凯旋！斩灭【${run.theme.bossName}】，斩获秘境阵芯×${totalCore} 与海量奇珍！`, 'good');
+    game.addLog?.(`秘境大捷：掌门通关【${run.theme.name}${run.hardMode ? '·困难' : ''}】，斩敌 ${run.kills}，收获秘境阵芯×${totalCore}、+${cultGranted} 修为！`, 'gold');
   } else if (safeExtract) {
-    game.toast?.(`🚪 已从【${run.theme.shortName}】安全撤离，全部战利品已入宗门库！`, 'good');
-    game.addLog?.(`🚪 秘境撤离：自【${run.theme.name}】第 ${summary.depthReached} 层满载安全归宗。`, 'gold');
+    game.toast?.(`已从【${run.theme.shortName}】安全撤离，全部战利品已入宗门库！`, 'good');
+    game.addLog?.(`秘境撤离：自【${run.theme.name}】第 ${summary.depthReached} 层满载安全归宗。`, 'gold');
   } else {
-    game.toast?.('⚠️ 秘境受创脱离！乾坤保险囊珍宝已完整保全，未封存战利品折损 60%。', 'warn');
-    game.addLog?.(`⚠️ 秘境脱离：于【${run.theme.name}】第 ${summary.depthReached} 层撤离回宗，保险囊珍宝安然无恙。`, 'warn');
+    game.toast?.('秘境受创脱离！乾坤保险囊珍宝已完整保全，未封存战利品折损 60%。', 'warn');
+    game.addLog?.(`秘境脱离：于【${run.theme.name}】第 ${summary.depthReached} 层撤离回宗，保险囊珍宝安然无恙。`, 'warn');
   }
 
   if (!opts.silent) _showSettlementOverlay(summary);

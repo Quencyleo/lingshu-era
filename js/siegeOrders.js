@@ -656,6 +656,14 @@ export function issueOrder(game, payload = {}) {
   const occupiedSlots = new Set();
   let targetSummary = '';
 
+  const localizeSiegeBuilding = (id) => {
+    if (id === 'fortress_gate') return '西城门';
+    if (id === 'enemy_barracks') return '敌方军营';
+    if (id === 'arrow_turret' || id === 'tesla_turret') return '敌方炮塔';
+    if (id === 'wood_wall' || id === 'stone_wall' || id === 'reinforced_wall') return '敌方城墙';
+    return '敌方城防';
+  };
+
   // 针对 attackBuilding / breach 提前确定目标建筑
   let buildingTarget = null;
   if (kind === 'attackBuilding') {
@@ -665,7 +673,7 @@ export function issueOrder(game, payload = {}) {
     if (!buildingTarget) {
       return { ok: false, reason: 'no_hostile_building_target', kind: rawKind, seq, battleId, affectedCount: 0, unitIds: [] };
     }
-    targetSummary = buildingTarget.id === 'fortress_gate' ? '西城门' : buildingTarget.id;
+    targetSummary = localizeSiegeBuilding(buildingTarget.id);
   }
 
   // 针对 charge：若封闭要塞尚未破口，自动锁定破口城门作为先遣目标
@@ -710,7 +718,7 @@ export function issueOrder(game, payload = {}) {
       const tile = _getWorldTile(world, Math.floor(t.tx), Math.floor(t.ty));
       if (_isHostileBuildingTile(tile)) {
         focusTarget = { targetType: 'building', tx: Math.floor(t.tx), ty: Math.floor(t.ty), buildingId: tile.building.id };
-        targetSummary = tile.building.id === 'fortress_gate' ? '西城门' : tile.building.id;
+        targetSummary = localizeSiegeBuilding(tile.building.id);
       }
     }
     if (!focusTarget && (t.enemyId || t.enemy)) {
@@ -725,7 +733,7 @@ export function issueOrder(game, payload = {}) {
       const bFallback = resolveSiegeBreachTarget(world, null);
       if (bFallback) {
         focusTarget = { targetType: 'building', tx: bFallback.tx, ty: bFallback.ty, buildingId: bFallback.id };
-        targetSummary = bFallback.id === 'fortress_gate' ? '西城门' : bFallback.id;
+        targetSummary = localizeSiegeBuilding(bFallback.id);
       }
     }
   }

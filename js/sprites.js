@@ -6,6 +6,7 @@ import { registerFortressSprites } from './fortressSprites.js';
 import { registerLivingWorldSprites } from './livingWorldSprites.js';
 import { registerHdSprites } from './hdSprites.js';
 import { registerArsenalSprites } from './arsenalCatalog.js';
+import { APPEARANCE_SCHEMA, normalizeAppearance, encodeAppearancePortraitKey } from './portraits.js';
 
 function makeSprite(w, h, drawFn) {
   const c = document.createElement('canvas');
@@ -89,9 +90,28 @@ function drawGrid(ctx, rows, palette, ox = 0, oy = 0) {
 }
 
 function parseHex(hex) {
-  const h = hex.replace('#', '');
-  const n = parseInt(h, 16);
+  const h = String(hex || '#000000').replace('#', '');
+  const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h.padEnd(6, '0');
+  const n = parseInt(full.slice(0, 6), 16) || 0;
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mixHex(hexA, hexB, t = 0.5) {
+  const [ar, ag, ab] = parseHex(hexA);
+  const [br, bg, bb] = parseHex(hexB);
+  const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  const r = clamp(ar + (br - ar) * t);
+  const g = clamp(ag + (bg - ag) * t);
+  const b = clamp(ab + (bb - ab) * t);
+  return '#' + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
+}
+
+function flipSpriteHoriz(src) {
+  return makeSprite(src.width, src.height, (ctx, w) => {
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(src, 0, 0);
+  });
 }
 
 // 1px 精准暗色外描边，让所有前景角色、灵兽、建筑、植物在地形上立体跳脱
@@ -142,6 +162,843 @@ function hashPx(x, y, s = 1) {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
+const _LINEAGE_IDS_FALLBACK = Object.freeze([
+  'human', 'fox_yaoxiu', 'tiger_yaoxiu', 'dragon_born',
+  'lingyu', 'xuanjia', 'juxiong', 'jiou',
+]);
+
+// 24×32 真四向高清修仙人形绘制器（支持 south/east/north/west 四向 + 八大灵裔 + 十二发冠 + 八类配饰）
+function makeHDHumanoid(cfg) {
+  const rawDir = cfg.dir || 'south';
+  const dir = (rawDir === 'east' || rawDir === 'north' || rawDir === 'west') ? rawDir : 'south';
+  if (dir === 'west') {
+    const eastSpr = makeHDHumanoid({ ...cfg, dir: 'east' });
+    return flipSpriteHoriz(eastSpr);
+  }
+
+  const lineage = cfg.lineage || 'human';
+  const hat = cfg.hat === 'hood' ? 'hood_cowl' : (cfg.hat || 'bun');
+  const hair = cfg.hair || '#1f2937';
+  const hairHi = mixHex(hair, '#ffffff', 0.24);
+  const hairDk = mixHex(hair, '#090d16', 0.36);
+  const skin = cfg.skin || '#f3cfa8';
+  const skinShade = cfg.skinShade || mixHex(skin, '#6b3e26', 0.24);
+  const skinHi = mixHex(skin, '#ffffff', 0.20);
+  const robe = cfg.robe || '#19665c';
+  const robeMid = cfg.robeMid || robe;
+  const robeDark = cfg.robeDark || mixHex(robe, '#0a0f18', 0.42);
+  const trim = cfg.trim || '#e2e8f0';
+  const trimHi = cfg.trimHi || '#ffffff';
+  const sleeve = cfg.sleeve || robe;
+  const eyeCol = cfg.eyeCol || '#111827';
+  const eyeGlint = cfg.eyeGlint || null;
+  const belt = cfg.belt || '#e9c46a';
+  const boot = cfg.boot || '#1e293b';
+
+  const foxFur = hair;
+  const foxFurTip = '#f8fafc';
+  const foxInner = '#fecdd3';
+  const tigerFur = (hair === '#e2e8f0' || hair === '#f1f5f9') ? '#e2e8f0' : mixHex(hair, '#d97706', 0.36);
+  const tigerStripe = '#1c1917';
+  const tigerInner = '#fde68a';
+  const dragonHorn = '#e9c46a';
+  const dragonHornHi = '#fef3c7';
+  const dragonScale = mixHex(robeMid, '#10b981', 0.36);
+  const dragonScaleDk = mixHex(dragonScale, '#061a14', 0.40);
+  // 太虚羽裔（青鸾感气仙翎与流云披帛）
+  const featherBase = '#5cdbc8';
+  const featherTip = '#f4fffd';
+  const silkRibbon = '#7ef2e2';
+  // 玄面游侠（玄铁暗金半面甲与沧桑玄氅）
+  const maskIron = '#2b3342';
+  const maskIronDk = '#151a24';
+  const maskGold = '#dcaa45';
+  const cloakCol = mixHex(robeDark, '#1a1f2c', 0.55);
+  const cloakDk = mixHex(cloakCol, '#080a10', 0.45);
+  // 昆仑巨灵（北境雪狼白裘与古巫金纹）
+  const snowFur = '#edeae1';
+  const snowFurHi = '#ffffff';
+  const snowFurMd = '#b6bac4';
+  // 天工偃甲（白玉青瓷面庞 + 墨家青铜齿轮 + 八卦灵炉）
+  const porcelain = '#efe9dc';
+  const porcelainShade = '#cdc6b8';
+  const autoBrass = '#c08a3a';
+  const autoBrassHi = '#f3d078';
+  const autoCore = '#58f8ec';
+  const faceSkin = lineage === 'jiou' ? porcelain : skin;
+  const faceShade = lineage === 'jiou' ? porcelainShade : skinShade;
+
+  const handCol = lineage === 'jiou' ? autoBrass : faceSkin;
+
+  return makeOutlinedSprite(24, 32, cfg.outline || '#0a0e18', (ctx) => {
+    if (dir === 'north') {
+      // NORTH：真正背面视图（无眼无面，展示发冠、披风、雪狼裘、仙翎、八卦背炉与灵尾）
+      if (lineage === 'lingyu') {
+        px(ctx, 2, 13, 20, 2, silkRibbon);
+        px(ctx, 2, 15, 2, 3, featherTip);
+        px(ctx, 20, 15, 2, 3, featherTip);
+      }
+
+      px(ctx, 7, 26, 4, 4, '#1e293b');
+      px(ctx, 13, 26, 4, 4, '#1e293b');
+      px(ctx, 6, 28, 5, 2, boot);
+      px(ctx, 13, 28, 5, 2, boot);
+
+      px(ctx, 6, 14, 12, 12, robe);
+      px(ctx, 8, 15, 8, 10, robeMid);
+      px(ctx, 11, 15, 2, 10, robeDark);
+      px(ctx, 7, 25, 10, 2, robeDark);
+      if (lineage === 'juxiong') {
+        px(ctx, 3, 14, 4, 8, sleeve);
+        px(ctx, 17, 14, 4, 8, sleeve);
+      } else {
+        px(ctx, 4, 14, 3, 8, sleeve);
+        px(ctx, 17, 14, 3, 8, sleeve);
+      }
+      if (lineage === 'jiou') {
+        px(ctx, 4, 17, 3, 1, autoBrass);
+        px(ctx, 17, 17, 3, 1, autoBrass);
+      }
+      px(ctx, 4, 21, 2, 2, handCol);
+      px(ctx, 18, 21, 2, 2, handCol);
+
+      px(ctx, 6, 21, 12, 2, belt);
+      px(ctx, 10, 21, 4, 3, belt);
+      px(ctx, 11, 22, 2, 3, trim);
+
+      if (cfg.pauldron && lineage !== 'juxiong' && lineage !== 'xuanjia') {
+        px(ctx, 3, 14, 4, 3, cfg.pauldron);
+        px(ctx, 17, 14, 4, 3, cfg.pauldron);
+      }
+
+      if (lineage === 'xuanjia') {
+        px(ctx, 6, 14, 12, 10, cloakDk);
+        px(ctx, 7, 15, 10, 8, cloakCol);
+        px(ctx, 6, 23, 12, 1, maskGold);
+      } else if (lineage === 'juxiong') {
+        px(ctx, 3, 13, 18, 4, snowFur);
+        px(ctx, 4, 13, 16, 1, snowFurHi);
+        px(ctx, 5, 17, 14, 1, snowFurMd);
+      }
+
+      if (cfg.backpack) {
+        px(ctx, 6, 13, 12, 10, '#b45309');
+        px(ctx, 7, 14, 10, 8, '#d97706');
+        px(ctx, 8, 15, 8, 5, '#facc15');
+        px(ctx, 10, 16, 4, 2, '#38f9d7');
+      }
+      if (cfg.ribbon && lineage !== 'lingyu') {
+        pxLine(ctx, 3, 14, 5, 23, cfg.ribbon, 2);
+        pxLine(ctx, 20, 14, 18, 23, cfg.ribbon, 2);
+        px(ctx, 5, 14, 14, 2, cfg.ribbon);
+      }
+      if (cfg.scarf) {
+        px(ctx, 7, 12, 10, 3, cfg.scarf);
+        px(ctx, 11, 15, 3, 5, cfg.scarf);
+        px(ctx, 12, 16, 1, 4, mixHex(cfg.scarf, '#ffffff', 0.22));
+      }
+
+      px(ctx, 7, 4, 10, 9, hair);
+      px(ctx, 8, 12, 8, 2, faceShade);
+
+      const drawFullBackHair = () => {
+        px(ctx, 7, 4, 10, 9, hair);
+        px(ctx, 8, 5, 8, 2, hairHi);
+        px(ctx, 7, 11, 10, 2, hairDk);
+      };
+
+      if (hat === 'crown') {
+        drawFullBackHair();
+        px(ctx, 9, 1, 6, 3, '#e9c46a');
+        px(ctx, 10, 1, 4, 1, '#fef08a');
+        px(ctx, 6, 6, 12, 10, hair);
+        px(ctx, 7, 7, 10, 2, hairHi);
+        px(ctx, 7, 14, 10, 2, hairDk);
+      } else if (hat === 'bun') {
+        drawFullBackHair();
+        px(ctx, 10, 1, 4, 3, hair);
+        px(ctx, 8, 2, 8, 1, '#d4a373');
+        px(ctx, 15, 2, 1, 1, '#fef08a');
+      } else if (hat === 'ponytail') {
+        drawFullBackHair();
+        px(ctx, 10, 3, 4, 2, '#38f9d7');
+        px(ctx, 11, 3, 2, 1, '#e9c46a');
+        px(ctx, 9, 5, 6, 12, hair);
+        px(ctx, 10, 6, 4, 2, hairHi);
+        px(ctx, 10, 16, 4, 3, hairDk);
+        px(ctx, 11, 19, 2, 1, hair);
+      } else if (hat === 'long_loose') {
+        px(ctx, 5, 3, 14, 18, hair);
+        px(ctx, 7, 6, 10, 2, hairHi);
+        px(ctx, 6, 13, 12, 2, hairHi);
+        px(ctx, 6, 19, 12, 3, hairDk);
+        px(ctx, 6, 5, 12, 1, trim);
+      } else if (hat === 'twin_buns') {
+        drawFullBackHair();
+        px(ctx, 4, 2, 3, 4, hair);
+        px(ctx, 17, 2, 3, 4, hair);
+        px(ctx, 5, 5, 2, 1, '#f43f5e');
+        px(ctx, 17, 5, 2, 1, '#f43f5e');
+        px(ctx, 5, 6, 1, 4, '#e9c46a');
+        px(ctx, 18, 6, 1, 4, '#e9c46a');
+      } else if (hat === 'bamboo_hat') {
+        px(ctx, 7, 8, 10, 6, hair);
+        px(ctx, 10, 1, 4, 2, '#f3d5a5');
+        px(ctx, 6, 3, 12, 2, '#d4a373');
+        px(ctx, 2, 5, 20, 3, '#b5834d');
+        px(ctx, 3, 6, 18, 1, '#e9c46a');
+        px(ctx, 4, 8, 16, 1, '#7c5329');
+      } else if (hat === 'hood_cowl') {
+        px(ctx, 8, 2, 8, 1, robeMid);
+        px(ctx, 6, 3, 12, 10, robe);
+        px(ctx, 7, 4, 10, 7, robeMid);
+        px(ctx, 5, 12, 14, 5, robe);
+        px(ctx, 7, 16, 10, 2, robeDark);
+        px(ctx, 6, 16, 12, 1, maskGold);
+      } else if (hat === 'goggles') {
+        drawFullBackHair();
+        px(ctx, 6, 7, 12, 2, '#92400e');
+        px(ctx, 11, 7, 2, 2, '#e9c46a');
+      } else if (hat === 'helm') {
+        px(ctx, 6, 3, 12, 7, '#94a3b8');
+        px(ctx, 7, 4, 10, 1, '#e9c46a');
+        px(ctx, 6, 10, 12, 3, '#475569');
+        px(ctx, 11, 1, 2, 11, '#ef4444');
+        px(ctx, 11, 2, 1, 8, '#fca5a5');
+      } else if (hat === 'feather_crest') {
+        drawFullBackHair();
+        px(ctx, 10, 5, 4, 2, '#e9c46a');
+        pxLine(ctx, 10, 5, 5, 1, '#f8fafc', 2);
+        pxLine(ctx, 13, 5, 18, 1, '#f8fafc', 2);
+        px(ctx, 5, 1, 2, 2, '#38f9d7');
+        px(ctx, 17, 1, 2, 2, '#38f9d7');
+      } else if (hat === 'braid_band') {
+        drawFullBackHair();
+        px(ctx, 6, 6, 12, 2, trim);
+        px(ctx, 11, 6, 2, 2, trimHi);
+        px(ctx, 8, 8, 2, 4, trim);
+        px(ctx, 14, 8, 2, 4, trim);
+        for (let by = 8; by <= 19; by += 2) {
+          px(ctx, 10, by, 4, 2, (by % 4 === 0) ? hair : hairHi);
+        }
+        px(ctx, 11, 20, 2, 1, '#e9c46a');
+      } else if (hat === 'shaved') {
+        const stub = mixHex(faceSkin, hair, 0.34);
+        px(ctx, 7, 4, 10, 8, stub);
+        px(ctx, 9, 12, 6, 2, faceShade);
+        px(ctx, 6, 8, 1, 3, faceShade);
+        px(ctx, 17, 8, 1, 3, faceShade);
+      } else if (hat === 'merchant') {
+        px(ctx, 11, 1, 2, 2, '#38f9d7');
+        px(ctx, 7, 2, 10, 4, '#b91c1c');
+        px(ctx, 5, 5, 14, 2, '#e9c46a');
+        px(ctx, 7, 7, 10, 6, hair);
+      } else if (hat === 'fairy') {
+        px(ctx, 9, 1, 6, 2, '#e9c46a');
+        px(ctx, 5, 3, 14, 19, '#e2e8f0');
+        px(ctx, 7, 6, 10, 2, '#ffffff');
+        px(ctx, 6, 18, 12, 4, '#cbd5e1');
+      } else {
+        drawFullBackHair();
+      }
+
+      if (lineage === 'fox_yaoxiu') {
+        px(ctx, 6, 2, 3, 4, foxFur); px(ctx, 7, 1, 1, 2, foxFurTip); px(ctx, 7, 3, 1, 2, hairDk);
+        px(ctx, 15, 2, 3, 4, foxFur); px(ctx, 16, 1, 1, 2, foxFurTip); px(ctx, 16, 3, 1, 2, hairDk);
+        px(ctx, 11, 21, 5, 4, foxFur);
+        px(ctx, 14, 18, 6, 6, foxFur);
+        px(ctx, 16, 15, 5, 5, foxFur);
+        px(ctx, 15, 22, 4, 2, hairDk);
+        px(ctx, 18, 14, 4, 4, foxFurTip);
+      } else if (lineage === 'tiger_yaoxiu') {
+        px(ctx, 6, 2, 3, 3, tigerStripe); px(ctx, 7, 3, 1, 1, '#f8fafc');
+        px(ctx, 15, 2, 3, 3, tigerStripe); px(ctx, 16, 3, 1, 1, '#f8fafc');
+        px(ctx, 11, 22, 4, 3, tigerFur);
+        px(ctx, 14, 21, 3, 3, tigerStripe);
+        px(ctx, 16, 19, 3, 3, tigerFur);
+        px(ctx, 18, 17, 3, 3, tigerStripe);
+        px(ctx, 19, 15, 2, 3, tigerFur);
+        px(ctx, 20, 15, 1, 1, tigerStripe);
+      } else if (lineage === 'dragon_born') {
+        px(ctx, 5, 1, 2, 4, dragonHorn); px(ctx, 7, 3, 2, 2, dragonHorn); px(ctx, 5, 1, 1, 2, dragonHornHi);
+        px(ctx, 17, 1, 2, 4, dragonHorn); px(ctx, 15, 3, 2, 2, dragonHorn); px(ctx, 18, 1, 1, 2, dragonHornHi);
+        px(ctx, 10, 22, 4, 3, dragonScale);
+        px(ctx, 13, 23, 4, 3, dragonScale);
+        px(ctx, 16, 24, 4, 3, dragonScaleDk);
+        px(ctx, 19, 23, 3, 2, dragonScale);
+        px(ctx, 12, 22, 1, 1, dragonHorn);
+        px(ctx, 15, 23, 1, 1, dragonHorn);
+        px(ctx, 18, 24, 1, 1, dragonHorn);
+        px(ctx, 21, 22, 1, 2, dragonHornHi);
+      } else if (lineage === 'lingyu' && hat !== 'hood_cowl') {
+        pxLine(ctx, 5, 8, 2, 5, featherBase, 1); px(ctx, 2, 5, 1, 1, featherTip); px(ctx, 4, 9, 2, 1, featherBase);
+        pxLine(ctx, 18, 8, 21, 5, featherBase, 1); px(ctx, 21, 5, 1, 1, featherTip); px(ctx, 18, 9, 2, 1, featherBase);
+      } else if (lineage === 'jiou') {
+        if (hat !== 'hood_cowl' && hat !== 'bamboo_hat') {
+          px(ctx, 15, 6, 3, 3, autoBrass); px(ctx, 16, 7, 1, 1, autoCore);
+        }
+        px(ctx, 9, 15, 6, 6, autoBrass);
+        px(ctx, 10, 16, 4, 4, '#10242c');
+        px(ctx, 11, 17, 2, 2, autoCore);
+        px(ctx, 11, 17, 1, 1, '#ffffff');
+      }
+      if (cfg.monocle) {
+        px(ctx, 17, 9, 1, 2, maskGold);
+      }
+      return;
+    }
+
+    if (dir === 'east') {
+      // EAST：真正右向侧面像
+      if (lineage === 'lingyu') {
+        pxLine(ctx, 2, 14, 8, 14, silkRibbon, 1);
+        px(ctx, 2, 15, 2, 2, featherTip);
+      } else if (lineage === 'fox_yaoxiu') {
+        px(ctx, 3, 18, 6, 6, foxFur);
+        px(ctx, 2, 16, 5, 5, foxFur);
+        px(ctx, 5, 22, 4, 2, hairDk);
+        px(ctx, 1, 15, 3, 4, foxFurTip);
+      } else if (lineage === 'tiger_yaoxiu') {
+        px(ctx, 6, 21, 4, 3, tigerFur);
+        px(ctx, 4, 19, 3, 3, tigerStripe);
+        px(ctx, 2, 17, 3, 3, tigerFur);
+        px(ctx, 2, 16, 2, 2, tigerStripe);
+      } else if (lineage === 'dragon_born') {
+        px(ctx, 5, 22, 5, 3, dragonScale);
+        px(ctx, 2, 21, 4, 3, dragonScaleDk);
+        px(ctx, 1, 20, 2, 2, dragonScale);
+        px(ctx, 7, 21, 1, 1, dragonHorn);
+        px(ctx, 4, 20, 1, 1, dragonHorn);
+        px(ctx, 1, 19, 1, 2, dragonHornHi);
+      } else if (lineage === 'xuanjia') {
+        px(ctx, 4, 14, 4, 10, cloakDk);
+        px(ctx, 5, 15, 3, 8, cloakCol);
+        px(ctx, 4, 23, 4, 1, maskGold);
+      }
+      if (cfg.ribbon && lineage !== 'lingyu') {
+        pxLine(ctx, 3, 15, 7, 23, cfg.ribbon, 2);
+      }
+      if (cfg.backpack) {
+        px(ctx, 4, 13, 5, 9, '#b45309');
+        px(ctx, 5, 14, 3, 7, '#facc15');
+        px(ctx, 5, 15, 2, 2, '#38f9d7');
+      }
+
+      px(ctx, 8, 26, 4, 4, '#111827');
+      px(ctx, 12, 26, 4, 4, '#1e293b');
+      px(ctx, 8, 28, 4, 2, mixHex(boot, '#000000', 0.28));
+      px(ctx, 12, 28, 5, 2, boot);
+
+      const torsoX = lineage === 'juxiong' ? 7 : 8;
+      const torsoW = lineage === 'juxiong' ? 10 : 9;
+      px(ctx, torsoX, 14, torsoW, 12, robe);
+      px(ctx, torsoX + 3, 15, torsoW - 3, 10, robeMid);
+      px(ctx, torsoX + torsoW - 2, 14, 2, 12, trim);
+      px(ctx, torsoX + torsoW - 1, 15, 1, 10, trimHi);
+      px(ctx, torsoX, 25, torsoW, 2, robeDark);
+      px(ctx, torsoX, 21, torsoW, 2, belt);
+      if (cfg.jadeBelt) px(ctx, torsoX + torsoW - 2, 21, 2, 3, '#38f9d7');
+
+      if (lineage === 'xuanjia') {
+        px(ctx, 7, 14, 10, 3, cloakCol);
+        px(ctx, 15, 15, 2, 2, maskGold);
+      } else if (lineage === 'juxiong') {
+        px(ctx, 6, 14, 11, 3, snowFur);
+        px(ctx, 7, 14, 9, 1, snowFurHi);
+        px(ctx, 7, 20, 10, 3, autoBrass);
+        px(ctx, 14, 20, 3, 3, '#56cfa2');
+      } else if (lineage === 'jiou') {
+        px(ctx, 14, 16, 3, 4, autoBrass);
+        px(ctx, 15, 17, 2, 2, autoCore);
+      }
+
+      // 全八大灵裔统一为清晰东方式侧颜
+      px(ctx, 8, 7, 9, 7, faceSkin);
+      px(ctx, 10, 13, 7, 1, faceShade);
+      if (lineage === 'tiger_yaoxiu') {
+        px(ctx, 16, 10, 3, 3, faceSkin);
+        px(ctx, 18, 10, 1, 1, '#1c1917');
+        px(ctx, 14, 11, 2, 1, tigerStripe);
+      } else {
+        px(ctx, 17, 10, 1, 2, faceSkin);
+      }
+      const sideEyeCol = lineage === 'jiou' ? '#2cc8bc' : eyeCol;
+      px(ctx, 14, 9, 2, 2, sideEyeCol);
+      if (eyeGlint || lineage === 'jiou') px(ctx, 15, 9, 1, 1, eyeGlint || '#ffffff');
+
+      if (lineage === 'lingyu') {
+        px(ctx, 16, 7, 1, 1, autoCore);
+      } else if (lineage === 'juxiong') {
+        px(ctx, 16, 7, 1, 1, maskGold);
+        px(ctx, 13, 11, 2, 1, maskGold);
+      } else if (lineage === 'jiou') {
+        px(ctx, 16, 7, 1, 1, autoCore);
+        px(ctx, 12, 12, 1, 2, maskGold);
+      } else if (lineage === 'xuanjia') {
+        px(ctx, 12, 11, 6, 3, maskIron);
+        px(ctx, 13, 13, 4, 1, maskIronDk);
+        px(ctx, 12, 11, 6, 1, maskGold);
+        px(ctx, 9, 11, 3, 1, maskIronDk);
+      }
+
+      const drawSideHairCap = () => {
+        px(ctx, 7, 4, 9, 4, hair);
+        px(ctx, 7, 7, 4, 6, hair);
+        px(ctx, 8, 5, 6, 1, hairHi);
+      };
+
+      if (hat === 'crown') {
+        drawSideHairCap();
+        px(ctx, 9, 1, 5, 3, '#e9c46a');
+        px(ctx, 11, 1, 2, 1, '#fef08a');
+        px(ctx, 5, 7, 4, 10, hair);
+      } else if (hat === 'bun') {
+        drawSideHairCap();
+        px(ctx, 7, 1, 4, 3, hair);
+        px(ctx, 5, 2, 7, 1, '#d4a373');
+      } else if (hat === 'ponytail') {
+        drawSideHairCap();
+        px(ctx, 6, 4, 3, 2, '#38f9d7');
+        px(ctx, 7, 4, 1, 1, '#e9c46a');
+        px(ctx, 2, 4, 5, 10, hair);
+        px(ctx, 3, 5, 3, 2, hairHi);
+        px(ctx, 2, 13, 3, 3, hairDk);
+      } else if (hat === 'long_loose') {
+        px(ctx, 7, 3, 10, 4, hair);
+        px(ctx, 8, 5, 9, 1, trim);
+        px(ctx, 4, 6, 6, 15, hair);
+        px(ctx, 5, 9, 4, 2, hairHi);
+        px(ctx, 4, 18, 5, 3, hairDk);
+      } else if (hat === 'twin_buns') {
+        drawSideHairCap();
+        px(ctx, 7, 2, 4, 4, hair);
+        px(ctx, 8, 5, 2, 1, '#f43f5e');
+        px(ctx, 6, 6, 2, 4, '#e9c46a');
+      } else if (hat === 'bamboo_hat') {
+        px(ctx, 7, 7, 4, 6, hair);
+        px(ctx, 10, 1, 5, 2, '#f3d5a5');
+        px(ctx, 6, 3, 13, 2, '#d4a373');
+        px(ctx, 2, 5, 20, 2, '#b5834d');
+        px(ctx, 4, 6, 17, 1, '#e9c46a');
+        px(ctx, 12, 8, 1, 6, '#7c5329');
+      } else if (hat === 'hood_cowl') {
+        px(ctx, 7, 2, 8, 1, robeMid);
+        px(ctx, 5, 3, 11, 4, robe);
+        px(ctx, 15, 5, 2, 2, maskGold);
+        px(ctx, 4, 6, 6, 10, robe);
+        px(ctx, 5, 15, 5, 1, maskGold);
+      } else if (hat === 'goggles') {
+        drawSideHairCap();
+        px(ctx, 7, 5, 9, 2, '#b45309');
+        px(ctx, 14, 4, 4, 3, '#38bdf8');
+        px(ctx, 15, 4, 2, 1, '#e0f2fe');
+      } else if (hat === 'helm') {
+        px(ctx, 6, 3, 11, 5, '#94a3b8');
+        px(ctx, 16, 6, 2, 1, '#cbd5e1');
+        px(ctx, 7, 4, 9, 1, '#e9c46a');
+        px(ctx, 6, 8, 4, 4, '#475569');
+        px(ctx, 3, 1, 8, 3, '#ef4444');
+        px(ctx, 2, 2, 3, 2, '#dc2626');
+      } else if (hat === 'feather_crest') {
+        drawSideHairCap();
+        px(ctx, 8, 5, 9, 1, '#e9c46a');
+        pxLine(ctx, 11, 5, 3, 1, '#f8fafc', 2);
+        px(ctx, 2, 1, 3, 2, '#38f9d7');
+      } else if (hat === 'braid_band') {
+        drawSideHairCap();
+        px(ctx, 7, 5, 10, 2, trim);
+        px(ctx, 6, 5, 2, 2, trimHi);
+        px(ctx, 3, 7, 3, 4, trim);
+        for (let by = 8; by <= 17; by += 2) {
+          px(ctx, 6, by, 3, 2, (by % 4 === 0) ? hair : hairHi);
+        }
+      } else if (hat === 'shaved') {
+        const stub = mixHex(faceSkin, hair, 0.34);
+        px(ctx, 7, 4, 9, 4, stub);
+        px(ctx, 10, 9, 2, 3, faceShade);
+      } else if (hat === 'merchant') {
+        px(ctx, 11, 1, 2, 2, '#38f9d7');
+        px(ctx, 7, 2, 10, 4, '#b91c1c');
+        px(ctx, 6, 5, 13, 2, '#e9c46a');
+        px(ctx, 7, 7, 4, 5, hair);
+      } else if (hat === 'fairy') {
+        px(ctx, 10, 1, 4, 2, '#e9c46a');
+        px(ctx, 7, 3, 10, 4, '#f8fafc');
+        px(ctx, 4, 6, 6, 15, '#e2e8f0');
+      } else {
+        drawSideHairCap();
+      }
+
+      if (lineage === 'fox_yaoxiu') {
+        px(ctx, 9, 1, 3, 5, foxFur);
+        px(ctx, 10, 1, 1, 1, foxFurTip);
+        px(ctx, 11, 2, 1, 3, foxInner);
+      } else if (lineage === 'tiger_yaoxiu') {
+        px(ctx, 8, 2, 3, 3, tigerFur);
+        px(ctx, 8, 2, 1, 2, tigerStripe);
+        px(ctx, 10, 3, 1, 1, tigerInner);
+      } else if (lineage === 'dragon_born') {
+        pxLine(ctx, 11, 4, 5, 1, dragonHorn, 2);
+        px(ctx, 4, 1, 2, 1, dragonHornHi);
+      } else if (lineage === 'lingyu' && hat !== 'hood_cowl') {
+        px(ctx, 10, 9, 1, 1, maskGold);
+        pxLine(ctx, 9, 9, 4, 5, featherBase, 1); px(ctx, 4, 5, 1, 1, featherTip);
+        pxLine(ctx, 9, 10, 5, 9, featherBase, 1);
+      } else if (lineage === 'jiou' && hat !== 'hood_cowl' && hat !== 'bamboo_hat') {
+        px(ctx, 9, 7, 3, 3, autoBrass); px(ctx, 10, 8, 1, 1, autoCore);
+      }
+
+      px(ctx, 10, 15, 3, 7, sleeve);
+      if (lineage === 'jiou') px(ctx, 10, 18, 3, 1, autoBrass);
+      px(ctx, 11, 21, 2, 2, handCol);
+      if (cfg.pauldron && lineage !== 'juxiong' && lineage !== 'xuanjia') {
+        px(ctx, 9, 14, 4, 3, cfg.pauldron);
+      }
+
+      if (cfg.blush && lineage !== 'xuanjia') px(ctx, 13, 11, 2, 1, '#fda4af');
+      if (cfg.lotusMark) px(ctx, 15, 7, 2, 2, '#f43f5e');
+      if (cfg.scar && lineage !== 'xuanjia') pxLine(ctx, 12, 10, 14, 12, '#9f1239', 1);
+      if (cfg.monocle) {
+        // 墨家铜镜（小圆青铜框 + 微光镜片 + 金链）
+        px(ctx, 14, 8, 3, 1, autoBrassHi); px(ctx, 14, 11, 3, 1, autoBrass);
+        px(ctx, 14, 9, 1, 2, autoBrass); px(ctx, 16, 9, 1, 2, '#a8fcff');
+        px(ctx, 12, 11, 2, 1, maskGold);
+      }
+      if (cfg.beard && lineage !== 'xuanjia' && lineage !== 'jiou') {
+        const bMain = cfg.beardColor || hair;
+        px(ctx, 13, 12, 4, 3, bMain);
+        px(ctx, 14, 14, 3, 2, bMain);
+      }
+      if (cfg.scarf) {
+        px(ctx, 8, 13, 9, 2, cfg.scarf);
+        px(ctx, 4, 14, 5, 3, cfg.scarf);
+        px(ctx, 3, 16, 3, 2, mixHex(cfg.scarf, '#ffffff', 0.18));
+      }
+      return;
+    }
+
+    // SOUTH：正面高清视图
+    if (lineage === 'lingyu') {
+      px(ctx, 2, 13, 20, 2, silkRibbon);
+      px(ctx, 2, 15, 2, 3, featherTip);
+      px(ctx, 20, 15, 2, 3, featherTip);
+    } else if (lineage === 'fox_yaoxiu') {
+      px(ctx, 17, 19, 5, 6, foxFur);
+      px(ctx, 19, 17, 3, 4, foxFurTip);
+      px(ctx, 17, 24, 4, 2, hairDk);
+    } else if (lineage === 'tiger_yaoxiu') {
+      px(ctx, 18, 20, 4, 2, tigerFur);
+      px(ctx, 19, 22, 3, 2, tigerStripe);
+      px(ctx, 18, 24, 3, 2, tigerFur);
+    } else if (lineage === 'dragon_born') {
+      px(ctx, 18, 21, 4, 4, dragonScale);
+      px(ctx, 20, 20, 2, 2, dragonHorn);
+      px(ctx, 19, 24, 3, 2, dragonScaleDk);
+    } else if (lineage === 'xuanjia') {
+      px(ctx, 3, 15, 3, 9, cloakDk);
+      px(ctx, 4, 16, 2, 7, cloakCol);
+      px(ctx, 18, 15, 3, 9, cloakDk);
+      px(ctx, 18, 16, 2, 7, cloakCol);
+    }
+
+    if (cfg.ribbon && lineage !== 'lingyu') {
+      pxLine(ctx, 2, 13, 5, 22, cfg.ribbon, 2);
+      pxLine(ctx, 21, 13, 18, 22, cfg.ribbon, 2);
+    }
+    if (cfg.backpack) {
+      px(ctx, 2, 12, 5, 10, '#d97706');
+      px(ctx, 3, 13, 3, 8, '#facc15');
+      px(ctx, 3, 14, 2, 2, '#38f9d7');
+      px(ctx, 18, 16, 4, 5, '#f59e0b');
+      px(ctx, 19, 17, 2, 3, '#fef08a');
+    }
+
+    px(ctx, 7, 26, 4, 4, '#1e293b');
+    px(ctx, 13, 26, 4, 4, '#1e293b');
+    px(ctx, 6, 28, 5, 2, boot);
+    px(ctx, 13, 28, 5, 2, boot);
+
+    px(ctx, 6, 14, 12, 12, robe);
+    px(ctx, 7, 15, 10, 10, robeMid);
+    px(ctx, 10, 14, 4, 12, trim);
+    px(ctx, 11, 15, 2, 10, trimHi);
+    if (lineage === 'juxiong') {
+      px(ctx, 3, 14, 4, 8, sleeve);
+      px(ctx, 17, 14, 4, 8, sleeve);
+    } else {
+      px(ctx, 4, 14, 3, 8, sleeve);
+      px(ctx, 17, 14, 3, 8, sleeve);
+    }
+    if (lineage === 'jiou') {
+      px(ctx, 4, 17, 3, 1, autoBrass);
+      px(ctx, 17, 17, 3, 1, autoBrass);
+    }
+    if (cfg.pauldron && lineage !== 'juxiong' && lineage !== 'xuanjia') {
+      px(ctx, 3, 14, 4, 3, cfg.pauldron);
+      px(ctx, 17, 14, 4, 3, cfg.pauldron);
+    }
+    px(ctx, 4, 21, 2, 2, handCol);
+    px(ctx, 18, 21, 2, 2, handCol);
+    px(ctx, 6, 21, 12, 2, belt);
+    if (cfg.jadeBelt) px(ctx, 11, 21, 2, 3, '#38f9d7');
+    px(ctx, 7, 25, 10, 2, robeDark);
+
+    if (lineage === 'xuanjia') {
+      px(ctx, 5, 14, 14, 3, cloakCol);
+      px(ctx, 8, 15, 2, 2, maskGold);
+      px(ctx, 14, 15, 2, 2, maskGold);
+      px(ctx, 10, 16, 4, 1, maskGold);
+    } else if (lineage === 'juxiong') {
+      px(ctx, 3, 14, 18, 3, snowFur);
+      px(ctx, 4, 14, 16, 1, snowFurHi);
+      px(ctx, 5, 17, 14, 1, snowFurMd);
+      px(ctx, 6, 20, 12, 3, autoBrass);
+      px(ctx, 10, 20, 4, 3, '#56cfa2');
+    } else if (lineage === 'jiou') {
+      px(ctx, 10, 16, 4, 4, autoBrass);
+      px(ctx, 11, 17, 2, 2, autoCore);
+      px(ctx, 11, 17, 1, 1, '#ffffff');
+    }
+
+    // 正面精致国风人面
+    px(ctx, 7, 7, 10, 7, faceSkin);
+    px(ctx, 8, 13, 8, 1, faceShade);
+    const frontEyeCol = lineage === 'jiou' ? '#2cc8bc' : eyeCol;
+    px(ctx, 8, 9, 2, 2, frontEyeCol);
+    px(ctx, 14, 9, 2, 2, frontEyeCol);
+    if (eyeGlint || lineage === 'jiou') {
+      px(ctx, 8, 9, 1, 1, eyeGlint || '#ffffff');
+      px(ctx, 14, 9, 1, 1, eyeGlint || '#ffffff');
+    }
+    if (lineage === 'tiger_yaoxiu') {
+      px(ctx, 11, 7, 2, 1, tigerStripe);
+      px(ctx, 7, 11, 2, 1, tigerStripe);
+      px(ctx, 15, 11, 2, 1, tigerStripe);
+    } else if (lineage === 'dragon_born') {
+      px(ctx, 7, 12, 1, 1, dragonScale);
+      px(ctx, 16, 12, 1, 1, dragonScale);
+    } else if (lineage === 'lingyu') {
+      px(ctx, 11, 7, 2, 1, autoCore);
+    } else if (lineage === 'juxiong') {
+      px(ctx, 11, 7, 2, 1, maskGold);
+      px(ctx, 7, 11, 1, 1, maskGold);
+      px(ctx, 16, 11, 1, 1, maskGold);
+    } else if (lineage === 'jiou') {
+      px(ctx, 11, 7, 2, 1, autoCore);
+      px(ctx, 8, 12, 1, 2, maskGold);
+      px(ctx, 15, 12, 1, 2, maskGold);
+    } else if (lineage === 'xuanjia') {
+      px(ctx, 8, 11, 8, 3, maskIron);
+      px(ctx, 9, 13, 6, 1, maskIronDk);
+      px(ctx, 8, 11, 8, 1, maskGold);
+      px(ctx, 11, 10, 2, 1, maskGold);
+    }
+
+    if (hat === 'crown') {
+      px(ctx, 10, 1, 4, 2, '#e9c46a');
+      px(ctx, 11, 1, 2, 1, '#fef08a');
+      px(ctx, 9, 3, 6, 2, hair);
+      px(ctx, 7, 4, 10, 4, hair);
+      px(ctx, 6, 6, 2, 6, hair);
+      px(ctx, 16, 6, 2, 6, hair);
+    } else if (hat === 'bun') {
+      px(ctx, 10, 2, 4, 2, hair);
+      px(ctx, 8, 2, 8, 1, '#d4a373');
+      px(ctx, 7, 4, 10, 4, hair);
+      px(ctx, 8, 5, 8, 1, hairHi);
+    } else if (hat === 'helm') {
+      px(ctx, 11, 1, 2, 3, '#ef4444');
+      px(ctx, 8, 3, 8, 2, '#e9c46a');
+      px(ctx, 6, 4, 12, 4, '#94a3b8');
+      px(ctx, 7, 5, 10, 1, '#cbd5e1');
+      px(ctx, 6, 7, 1, 4, hair);
+      px(ctx, 17, 7, 1, 4, hair);
+    } else if (hat === 'merchant') {
+      px(ctx, 11, 1, 2, 2, '#38f9d7');
+      px(ctx, 7, 2, 10, 4, '#b91c1c');
+      px(ctx, 5, 5, 14, 2, '#e9c46a');
+    } else if (hat === 'ponytail') {
+      px(ctx, 10, 1, 4, 3, hair);
+      px(ctx, 7, 2, 10, 2, '#38f9d7');
+      px(ctx, 15, 2, 2, 2, '#e9c46a');
+      px(ctx, 7, 4, 10, 4, hair);
+      px(ctx, 5, 6, 3, 9, hair);
+      px(ctx, 16, 6, 3, 9, hair);
+      px(ctx, 17, 2, 3, 8, hair);
+    } else if (hat === 'long_loose') {
+      px(ctx, 8, 2, 8, 3, hair);
+      px(ctx, 6, 4, 12, 4, hair);
+      px(ctx, 7, 5, 10, 1, trim);
+      px(ctx, 4, 6, 3, 14, hair);
+      px(ctx, 17, 6, 3, 14, hair);
+      px(ctx, 5, 8, 1, 4, hairHi);
+      px(ctx, 18, 8, 1, 4, hairHi);
+    } else if (hat === 'twin_buns') {
+      px(ctx, 7, 4, 10, 4, hair);
+      px(ctx, 4, 2, 3, 4, hair);
+      px(ctx, 17, 2, 3, 4, hair);
+      px(ctx, 5, 5, 2, 1, '#f43f5e');
+      px(ctx, 17, 5, 2, 1, '#f43f5e');
+      px(ctx, 5, 6, 1, 4, '#e9c46a');
+      px(ctx, 18, 6, 1, 4, '#e9c46a');
+    } else if (hat === 'bamboo_hat') {
+      px(ctx, 6, 7, 2, 5, hair);
+      px(ctx, 16, 7, 2, 5, hair);
+      px(ctx, 10, 1, 4, 2, '#f3d5a5');
+      px(ctx, 6, 3, 12, 2, '#d4a373');
+      px(ctx, 2, 5, 20, 2, '#b5834d');
+      px(ctx, 3, 6, 18, 1, '#e9c46a');
+      px(ctx, 5, 7, 14, 1, '#4a3219');
+    } else if (hat === 'hood_cowl') {
+      px(ctx, 8, 2, 8, 1, robeMid);
+      px(ctx, 6, 3, 12, 4, robe);
+      px(ctx, 5, 6, 2, 8, robe);
+      px(ctx, 17, 6, 2, 8, robe);
+      px(ctx, 7, 6, 10, 1, maskGold);
+    } else if (hat === 'fairy') {
+      px(ctx, 8, 1, 8, 3, '#e2e8f0');
+      px(ctx, 10, 1, 4, 2, '#e9c46a');
+      px(ctx, 6, 3, 12, 5, '#f8fafc');
+      px(ctx, 4, 6, 3, 14, '#e2e8f0');
+      px(ctx, 17, 6, 3, 14, '#e2e8f0');
+    } else if (hat === 'goggles') {
+      px(ctx, 7, 3, 10, 5, hair);
+      px(ctx, 6, 6, 2, 6, hair);
+      px(ctx, 16, 6, 2, 6, hair);
+      px(ctx, 6, 5, 12, 2, '#b45309');
+      px(ctx, 7, 4, 4, 3, '#38bdf8'); px(ctx, 8, 4, 2, 1, '#e0f2fe');
+      px(ctx, 13, 4, 4, 3, '#38bdf8'); px(ctx, 14, 4, 2, 1, '#e0f2fe');
+    } else if (hat === 'feather_crest') {
+      px(ctx, 7, 4, 10, 4, hair);
+      px(ctx, 7, 6, 10, 1, '#e9c46a');
+      pxLine(ctx, 9, 5, 5, 1, '#f8fafc', 2);
+      pxLine(ctx, 14, 5, 18, 1, '#f8fafc', 2);
+      px(ctx, 5, 1, 2, 2, '#38f9d7');
+      px(ctx, 17, 1, 2, 2, '#38f9d7');
+    } else if (hat === 'braid_band') {
+      px(ctx, 7, 3, 10, 5, hair);
+      for (let by = 7; by <= 16; by += 2) {
+        px(ctx, 5, by, 2, 2, (by % 4 === 0) ? hair : hairHi);
+      }
+      px(ctx, 5, 17, 2, 1, '#e9c46a');
+      px(ctx, 6, 5, 12, 2, trim);
+      px(ctx, 11, 5, 2, 2, trimHi);
+    } else if (hat === 'shaved') {
+      const stub = mixHex(faceSkin, hair, 0.34);
+      px(ctx, 7, 4, 10, 4, stub);
+      px(ctx, 9, 4, 5, 1, skinHi);
+      px(ctx, 6, 9, 1, 3, faceSkin);
+      px(ctx, 17, 9, 1, 3, faceSkin);
+    } else {
+      px(ctx, 7, 4, 10, 4, hair);
+      px(ctx, 8, 3, 8, 2, hair);
+    }
+
+    if (lineage === 'fox_yaoxiu') {
+      px(ctx, 6, 2, 3, 4, foxFur); px(ctx, 7, 1, 1, 1, foxFurTip); px(ctx, 7, 3, 1, 2, foxInner);
+      px(ctx, 15, 2, 3, 4, foxFur); px(ctx, 16, 1, 1, 1, foxFurTip); px(ctx, 16, 3, 1, 2, foxInner);
+    } else if (lineage === 'tiger_yaoxiu') {
+      px(ctx, 6, 2, 3, 3, tigerFur); px(ctx, 6, 2, 1, 2, tigerStripe); px(ctx, 7, 3, 1, 1, tigerInner);
+      px(ctx, 15, 2, 3, 3, tigerFur); px(ctx, 17, 2, 1, 2, tigerStripe); px(ctx, 16, 3, 1, 1, tigerInner);
+    } else if (lineage === 'dragon_born') {
+      px(ctx, 5, 1, 2, 4, dragonHorn); px(ctx, 7, 3, 2, 2, dragonHorn); px(ctx, 5, 1, 1, 2, dragonHornHi);
+      px(ctx, 17, 1, 2, 4, dragonHorn); px(ctx, 15, 3, 2, 2, dragonHorn); px(ctx, 18, 1, 1, 2, dragonHornHi);
+    } else if (lineage === 'lingyu' && hat !== 'hood_cowl') {
+      px(ctx, 5, 8, 1, 1, maskGold); pxLine(ctx, 5, 8, 2, 5, featherBase, 1); px(ctx, 2, 5, 1, 1, featherTip); px(ctx, 3, 9, 2, 1, featherBase);
+      px(ctx, 18, 8, 1, 1, maskGold); pxLine(ctx, 18, 8, 21, 5, featherBase, 1); px(ctx, 21, 5, 1, 1, featherTip); px(ctx, 19, 9, 2, 1, featherBase);
+    } else if (lineage === 'jiou' && hat !== 'hood_cowl' && hat !== 'bamboo_hat') {
+      px(ctx, 16, 5, 3, 3, autoBrass); px(ctx, 17, 6, 1, 1, autoCore);
+    }
+
+    if (cfg.blush && lineage !== 'xuanjia') {
+      px(ctx, 7, 11, 2, 1, '#fda4af');
+      px(ctx, 15, 11, 2, 1, '#fda4af');
+    }
+    if (cfg.lotusMark) {
+      px(ctx, 11, 7, 2, 2, '#f43f5e');
+      px(ctx, 11, 7, 1, 1, '#fde047');
+    }
+    if (cfg.scar && lineage !== 'xuanjia') {
+      pxLine(ctx, 14, 8, 16, 12, '#9f1239', 1);
+      px(ctx, 15, 9, 1, 1, '#fda4af');
+    }
+    if (cfg.monocle) {
+      // 墨家铜镜（小圆青铜框 + 微光镜片 + 金链）
+      px(ctx, 13, 8, 4, 1, autoBrassHi); px(ctx, 13, 11, 4, 1, autoBrass);
+      px(ctx, 13, 9, 1, 2, autoBrass); px(ctx, 16, 9, 1, 2, autoBrassHi);
+      px(ctx, 14, 9, 1, 1, '#a8fcff'); px(ctx, 15, 10, 1, 1, '#4ae0f0');
+      px(ctx, 16, 12, 1, 2, maskGold);
+    }
+    if (cfg.beard && lineage !== 'xuanjia' && lineage !== 'jiou') {
+      const bMain = cfg.beardColor || hair;
+      px(ctx, 9, 12, 6, 4, bMain);
+      px(ctx, 10, 14, 4, 3, bMain);
+    }
+    if (cfg.scarf) {
+      px(ctx, 6, 13, 12, 2, cfg.scarf);
+      px(ctx, 13, 15, 3, 4, cfg.scarf);
+      px(ctx, 14, 16, 1, 3, mixHex(cfg.scarf, '#ffffff', 0.20));
+    }
+  });
+}
+
+const _customDiscipleSpriteCache = new Map();
+const MAX_CUSTOM_SPRITE_CACHE = 480;
+
+export function getCustomDiscipleSprite(appearance, roleOrFrame = 'worker', dir = 'south') {
+  if (typeof document === 'undefined') return null;
+  const raw = (appearance && typeof appearance === 'object') ? appearance : {};
+  const app = normalizeAppearance(raw);
+  const normDir = (dir === 'east' || dir === 'north' || dir === 'west') ? dir : 'south';
+  const normRole = roleOrFrame === 'soldier' ? 'soldier' : 'worker';
+  const lineageFromIdx = Number.isInteger(raw.lineageIdx) ? _LINEAGE_IDS_FALLBACK[raw.lineageIdx] : null;
+  const lineage = app.lineage || raw.lineage || lineageFromIdx || 'human';
+  const key = `${encodeAppearancePortraitKey({ ...app, lineage })}:${normRole}:${normDir}`;
+  if (_customDiscipleSpriteCache.has(key)) return _customDiscipleSpriteCache.get(key);
+
+  const hc = APPEARANCE_SCHEMA.hairColors.find(x => x.id === app.hairColor) || APPEARANCE_SCHEMA.hairColors[0];
+  const st = APPEARANCE_SCHEMA.skinTones.find(x => x.id === app.skinTone) || APPEARANCE_SCHEMA.skinTones[0];
+  const ec = APPEARANCE_SCHEMA.eyeColors.find(x => x.id === app.eyeColor) || APPEARANCE_SCHEMA.eyeColors[0];
+  const rc = APPEARANCE_SCHEMA.robeColors.find(x => x.id === app.robeColor) || APPEARANCE_SCHEMA.robeColors[0];
+
+  const spr = makeHDHumanoid({
+    outline: '#0a1218',
+    dir: normDir,
+    lineage,
+    hat: app.hairStyle,
+    hair: hc.spriteHex,
+    skin: st.spriteSkin,
+    skinShade: st.spriteShade,
+    eyeCol: ec.hex,
+    eyeGlint: ec.glint,
+    blush: app.accessory === 'blush',
+    lotusMark: app.accessory === 'lotus',
+    ribbon: app.accessory === 'ribbon' ? rc.sprTrim : null,
+    scarf: app.accessory === 'scarf' ? '#272c38' : null,
+    beard: app.accessory === 'beard',
+    beardColor: hc.spriteHex,
+    monocle: app.accessory === 'monocle',
+    scar: app.accessory === 'scar',
+    robe: rc.sprRobe,
+    robeMid: rc.sprMid,
+    robeDark: rc.sprDark,
+    trim: rc.sprTrim,
+    trimHi: '#ffffff',
+    sleeve: rc.sprSleeve,
+    pauldron: normRole === 'soldier' ? '#d4a652' : null,
+    belt: '#e9c46a',
+    jadeBelt: app.robeColor === 'qingyun' || app.robeColor === 'moonwhite',
+    boot: '#1e293b',
+  });
+
+  _customDiscipleSpriteCache.set(key, spr);
+  if (_customDiscipleSpriteCache.size > MAX_CUSTOM_SPRITE_CACHE) {
+    const oldest = _customDiscipleSpriteCache.keys().next().value;
+    if (oldest) _customDiscipleSpriteCache.delete(oldest);
+  }
+  return spr;
+}
+
 export class PixelSpriteBank {
   constructor() {
     this.tiles = {};
@@ -162,7 +1019,22 @@ export class PixelSpriteBank {
     this.shipModules = {};
     this._itemDataUrls = {};
     this._unitDataUrls = {};
+    this._unitHumanoidConfigs = {};
+    this._directionalUnitSprites = {};
+    this.getCustomDiscipleSprite = getCustomDiscipleSprite;
     this._buildAll();
+  }
+
+  getDirectionalUnitSprite(unitKey, dir = 'south') {
+    if (!unitKey) return null;
+    const normDir = (dir === 'east' || dir === 'north' || dir === 'west') ? dir : 'south';
+    const cacheKey = `${unitKey}:${normDir}`;
+    if (this._directionalUnitSprites[cacheKey]) return this._directionalUnitSprites[cacheKey];
+    const cfg = this._unitHumanoidConfigs[unitKey];
+    if (!cfg) return this.units[unitKey] || null;
+    const spr = makeHDHumanoid({ ...cfg, dir: normDir });
+    this._directionalUnitSprites[cacheKey] = spr;
+    return spr;
   }
 
   _buildAll() {
@@ -4053,159 +4925,47 @@ export class PixelSpriteBank {
   // 5. HD 角色 (24×32 高挑精致) · 山海六大灵兽 (32×32) · 史诗 Boss (48×48)
   // =========================================================================
   _buildUnits() {
-    // 24×32 精致修仙人形基础绘制器（带高光发冠/面部双眸/叠领道袍/宽袖/玉带/战靴）
-    const makeHDHumanoid = (cfg) => makeOutlinedSprite(24, 32, cfg.outline || '#0a0e18', (ctx) => {
-      // 1) 发冠 / 帽子 / 头盔
-      if (cfg.hat === 'crown') {
-        px(ctx, 10, 1, 4, 2, '#e9c46a');
-        px(ctx, 11, 1, 2, 1, '#fef08a');
-        px(ctx, 9, 3, 6, 2, cfg.hair);
-        px(ctx, 7, 4, 10, 4, cfg.hair);
-        px(ctx, 6, 6, 2, 6, cfg.hair); // 鬓发
-        px(ctx, 16, 6, 2, 6, cfg.hair);
-      } else if (cfg.hat === 'bun') {
-        px(ctx, 10, 2, 4, 2, cfg.hair);
-        px(ctx, 9, 3, 6, 1, '#d4a373'); // 木簪
-        px(ctx, 7, 4, 10, 4, cfg.hair);
-      } else if (cfg.hat === 'helm') {
-        px(ctx, 11, 1, 2, 3, '#ef4444'); // 红缨
-        px(ctx, 8, 3, 8, 2, '#e9c46a');
-        px(ctx, 6, 4, 12, 4, '#94a3b8');
-        px(ctx, 7, 5, 10, 1, '#cbd5e1');
-      } else if (cfg.hat === 'merchant') {
-        px(ctx, 11, 1, 2, 2, '#38f9d7'); // 翡翠帽珠
-        px(ctx, 7, 2, 10, 4, '#b91c1c');
-        px(ctx, 5, 5, 14, 2, '#e9c46a'); // 员外金帽沿
-      } else if (cfg.hat === 'ponytail') {
-        // 绝美青衣女剑修高马尾 + 翡翠玉簪 + 飘逸鬓发
-        px(ctx, 10, 1, 4, 3, cfg.hair);
-        px(ctx, 7, 2, 10, 2, '#38f9d7'); // 翡翠玉簪
-        px(ctx, 15, 2, 2, 2, '#e9c46a'); // 金步摇珠
-        px(ctx, 7, 4, 10, 4, cfg.hair);
-        px(ctx, 5, 6, 3, 9, cfg.hair);   // 左侧垂发
-        px(ctx, 16, 6, 3, 9, cfg.hair);  // 右侧垂发
-        px(ctx, 17, 2, 3, 8, cfg.hair);  // 高马尾飘落
-      } else if (cfg.hat === 'fairy') {
-        // 太虚仙子银白长发 + 金步摇 + 额间朱砂莲印
-        px(ctx, 8, 1, 8, 3, '#e2e8f0');
-        px(ctx, 10, 1, 4, 2, '#e9c46a');
-        px(ctx, 6, 3, 12, 5, '#f8fafc');
-        px(ctx, 4, 6, 3, 14, '#e2e8f0'); // 飘逸银白长发
-        px(ctx, 17, 6, 3, 14, '#e2e8f0');
-      } else if (cfg.hat === 'goggles') {
-        // 旧世机甲女工匠短发 + 额挂青铜护目镜
-        px(ctx, 7, 3, 10, 5, cfg.hair);
-        px(ctx, 6, 6, 2, 6, cfg.hair);
-        px(ctx, 16, 6, 2, 6, cfg.hair);
-        px(ctx, 6, 5, 12, 2, '#b45309'); // 护目镜带
-        px(ctx, 7, 4, 4, 3, '#38bdf8'); px(ctx, 8, 4, 2, 1, '#e0f2fe');
-        px(ctx, 13, 4, 4, 3, '#38bdf8'); px(ctx, 14, 4, 2, 1, '#e0f2fe');
-      } else if (cfg.hat === 'hood') {
-        px(ctx, 7, 2, 10, 6, '#27272a');
-        px(ctx, 6, 4, 12, 5, '#18181b');
-        px(ctx, 7, 4, 10, 1, '#dc2626');
-      } else {
-        px(ctx, 7, 4, 10, 4, cfg.hair);
-        px(ctx, 8, 3, 8, 2, cfg.hair);
+    const registerDirectionalHumanoid = (key, cfg, eagerAllDirs = false) => {
+      this._unitHumanoidConfigs[key] = cfg;
+      const southSpr = this.getDirectionalUnitSprite(key, 'south');
+      this.units[key] = southSpr;
+      if (eagerAllDirs) {
+        this.getDirectionalUnitSprite(key, 'east');
+        this.getDirectionalUnitSprite(key, 'north');
+        this.getDirectionalUnitSprite(key, 'west');
       }
+      return southSpr;
+    };
 
-      // 2) 面部与清晰五官（眼白+深瞳+柔和腮影）
-      px(ctx, 7, 7, 10, 7, cfg.skin);
-      px(ctx, 8, 13, 8, 1, cfg.skinShade || '#d9ae84');
-      // 双眼
-      px(ctx, 8, 9, 2, 2, cfg.eyeCol || '#111827');
-      px(ctx, 14, 9, 2, 2, cfg.eyeCol || '#111827');
-      if (cfg.eyeGlint) {
-        px(ctx, 8, 9, 1, 1, cfg.eyeGlint);
-        px(ctx, 14, 9, 1, 1, cfg.eyeGlint);
-      }
-      if (cfg.blush) {
-        px(ctx, 7, 11, 2, 1, '#fda4af');
-        px(ctx, 15, 11, 2, 1, '#fda4af');
-      }
-      if (cfg.lotusMark) {
-        px(ctx, 11, 7, 2, 2, '#f43f5e'); // 额间朱砂莲花印
-      }
-      if (cfg.ribbon) {
-        // 仙子飘逸月白霓裳披帛
-        pxLine(ctx, 2, 13, 5, 22, cfg.ribbon, 2);
-        pxLine(ctx, 21, 13, 18, 22, cfg.ribbon, 2);
-      }
-      if (cfg.beard) {
-        px(ctx, 9, 12, 6, 3, '#475569');
-        px(ctx, 10, 13, 4, 2, '#94a3b8');
-      }
-      if (cfg.scarf) {
-        px(ctx, 7, 13, 10, 2, cfg.scarf);
-      }
-
-      // 3) 游商背后发光行囊
-      if (cfg.backpack) {
-        px(ctx, 2, 12, 5, 10, '#d97706');
-        px(ctx, 3, 13, 3, 8, '#facc15');
-        px(ctx, 3, 14, 2, 2, '#38f9d7'); // 露出的灵石光
-        px(ctx, 18, 16, 4, 5, '#f59e0b'); // 提着的小暖金灯笼
-        px(ctx, 19, 17, 2, 3, '#fef08a');
-      }
-
-      // 4) 层次分明的长袍/战甲与护肩
-      px(ctx, 6, 14, 12, 12, cfg.robe);
-      px(ctx, 7, 15, 10, 10, cfg.robeMid || cfg.robe);
-      // 交领中襟与下摆
-      px(ctx, 10, 14, 4, 12, cfg.trim);
-      px(ctx, 11, 15, 2, 10, cfg.trimHi || cfg.trim);
-      // 护肩与宽袖
-      px(ctx, 4, 14, 3, 8, cfg.sleeve || cfg.robe);
-      px(ctx, 17, 14, 3, 8, cfg.sleeve || cfg.robe);
-      if (cfg.pauldron) {
-        px(ctx, 3, 14, 4, 3, cfg.pauldron);
-        px(ctx, 17, 14, 4, 3, cfg.pauldron);
-      }
-      // 手掌
-      px(ctx, 4, 21, 2, 2, cfg.skin);
-      px(ctx, 18, 21, 2, 2, cfg.skin);
-      // 腰带与玉佩
-      px(ctx, 6, 21, 12, 2, cfg.belt || '#e9c46a');
-      if (cfg.jadeBelt) px(ctx, 11, 21, 2, 3, '#38f9d7');
-      // 袍摆阴影
-      px(ctx, 7, 25, 10, 2, cfg.robeDark || '#0f172a');
-
-      // 5) 双腿与战靴
-      px(ctx, 7, 26, 4, 4, '#1e293b');
-      px(ctx, 13, 26, 4, 4, '#1e293b');
-      px(ctx, 6, 28, 5, 2, cfg.boot || '#0f172a');
-      px(ctx, 13, 28, 5, 2, cfg.boot || '#0f172a');
-    });
-
-    // 1) 主角：国风赛博修仙掌门 (24×32)
-    this.units.player = makeHDHumanoid({
+    // 1) 主角：国风赛博修仙掌门 (24×32 真四向回退精灵)
+    registerDirectionalHumanoid('player', {
       outline: '#090d16', hat: 'crown', hair: '#111827',
       skin: '#f6d5b0', skinShade: '#ddb188', eyeCol: '#0f172a', eyeGlint: '#38f9d7',
       robe: '#152e4f', robeMid: '#1e4270', robeDark: '#0f2138',
       trim: '#e2e8f0', trimHi: '#f8fafc', sleeve: '#1a385e',
       pauldron: '#38f9d7', belt: '#e9c46a', jadeBelt: true, boot: '#1f2937',
-    });
+    }, true);
 
-    // 2) 宗门门人 (男/女弟子 24×32 + 仙子 + 旧世机甲女工匠)
-    this.units.disciple = makeHDHumanoid({
+    // 2) 宗门门人 (男/女弟子 24×32 真四向 + 仙子 + 旧世机甲女工匠)
+    registerDirectionalHumanoid('disciple', {
       outline: '#0a1617', hat: 'bun', hair: '#1f2937',
       skin: '#f3cfa8', skinShade: '#d4ab81', eyeCol: '#111827', eyeGlint: '#ffffff',
       robe: '#19665c', robeMid: '#248276', robeDark: '#124a43',
       trim: '#e2e8f0', trimHi: '#f8fafc', sleeve: '#1d7368',
       belt: '#e9c46a', boot: '#27272a',
-    });
+    }, true);
 
     // 2b) 青衣女剑修门人（苏清秋/白芷柔/叶轻眉等清丽女弟子）
-    this.units.disciple_female = makeHDHumanoid({
+    registerDirectionalHumanoid('disciple_female', {
       outline: '#0b181b', hat: 'ponytail', hair: '#18181b',
       skin: '#fde6d2', skinShade: '#ecc2a0', eyeCol: '#1e293b', eyeGlint: '#a5f3fc', blush: true,
       robe: '#1d7a74', robeMid: '#2ec4b6', robeDark: '#135753',
       trim: '#f8fafc', trimHi: '#ffffff', sleeve: '#5eead4',
       belt: '#e9c46a', jadeBelt: true, boot: '#1e293b',
-    });
+    }, true);
 
     // 2c) 太虚仙子·云渺 (银发月白霓裳仙子)
-    this.units.fairy = makeHDHumanoid({
+    registerDirectionalHumanoid('fairy', {
       outline: '#161128', hat: 'fairy', hair: '#f1f5f9',
       skin: '#fff1e6', skinShade: '#f2ccb3', eyeCol: '#7c3aed', eyeGlint: '#f5d0fe',
       blush: true, lotusMark: true, ribbon: '#a78bfa',
@@ -4215,7 +4975,7 @@ export class PixelSpriteBank {
     });
 
     // 2d) 旧世机甲女工匠·林霜 (青铜护目镜 + 赛博青金工装)
-    this.units.engineer_girl = makeHDHumanoid({
+    registerDirectionalHumanoid('engineer_girl', {
       outline: '#0d1522', hat: 'goggles', hair: '#292524',
       skin: '#fbe0c8', skinShade: '#e0b795', eyeCol: '#0f172a', eyeGlint: '#38f9d7', blush: true,
       robe: '#1e3a5f', robeMid: '#2563eb', robeDark: '#172554',
@@ -4223,14 +4983,14 @@ export class PixelSpriteBank {
       pauldron: '#e9c46a', belt: '#b45309', jadeBelt: true, boot: '#1c1917',
     });
 
-    // 3) 宗门精锐战兵 (24×32)
-    this.units.soldier = makeHDHumanoid({
+    // 3) 宗门精锐战兵 (24×32 真四向)
+    registerDirectionalHumanoid('soldier', {
       outline: '#1a0a0a', hat: 'helm', hair: '#111827',
       skin: '#f0caa2', skinShade: '#d4a67d', eyeCol: '#111827',
       robe: '#991b1b', robeMid: '#b91c1c', robeDark: '#7f1d1d',
       trim: '#e9c46a', trimHi: '#fef08a', sleeve: '#64748b',
       pauldron: '#e9c46a', belt: '#d97706', boot: '#1e293b',
-    });
+    }, true);
 
     // 3a) 玄铁剑修先锋 (24×32 — 重甲盾剑先锋，左手玄铁巨盾 + 右手青钢利剑)
     this.units.vanguard = makeOutlinedSprite(24, 32, '#100c14', (ctx) => {
@@ -4429,7 +5189,7 @@ export class PixelSpriteBank {
     });
 
     // 4) 青云游商 NPC (24×32)
-    this.units.merchant = makeHDHumanoid({
+    registerDirectionalHumanoid('merchant', {
       outline: '#1c0f08', hat: 'merchant', hair: '#334155',
       skin: '#f6d5b0', skinShade: '#dba97b', eyeCol: '#111827', beard: true,
       robe: '#b4350c', robeMid: '#d9480f', robeDark: '#7c2d12',
@@ -4438,8 +5198,8 @@ export class PixelSpriteBank {
     });
 
     // 5) 魔宗劫修 (24×32)
-    this.units.raider = makeHDHumanoid({
-      outline: '#140707', hat: 'hood', hair: '#18181b',
+    registerDirectionalHumanoid('raider', {
+      outline: '#140707', hat: 'hood_cowl', hair: '#18181b',
       skin: '#d6b496', skinShade: '#b58d6b', eyeCol: '#f97316', eyeGlint: '#fef08a',
       scarf: '#dc2626', robe: '#27272a', robeMid: '#3f3f46', robeDark: '#18181b',
       trim: '#b91c1c', trimHi: '#ef4444', sleeve: '#27272a',

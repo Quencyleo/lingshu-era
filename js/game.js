@@ -1,6 +1,6 @@
 // 灵枢纪元：万象宗门 — 主游戏引擎入口与输入/存档/状态循环
 import {
-  TILE_SIZE, ITEMS, CROPS, BUILDINGS, EQUIPMENT, WEATHERS, REALMS,
+  TILE_SIZE, DEFAULT_CAMERA_ZOOM, ITEMS, CROPS, BUILDINGS, EQUIPMENT, WEATHERS, REALMS,
   INITIAL_SETTLEMENTS, BEAST_SPECIES, TUTORIAL_CHAPTERS,
   ARTISAN_MACHINE_RULES, GEODE_LOOT_TABLES, PASTORAL_DISH_BUFFS
 } from './config.js';
@@ -68,8 +68,9 @@ import {
   rollPartyForScenario, rollStartingPet, buildOpeningChronicleNotice,
 } from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
-import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
+import { openNpcDialogue, getPortraitKeyForDisciple, normalizeAppearance } from './portraits.js';
 import * as Portraits from './portraits.js';
+import * as CharAppearance from './characterAppearance.js';
 import { LocalLLMOracle } from './llm.js';
 import { UIManager } from './ui.js';
 import { ColonyHudController } from './colonyHud.js';
@@ -86,6 +87,97 @@ const MAX_VALID_SAVE_TS_MS = Date.UTC(9999, 0, 1);
 const MAX_VALID_SAVE_REV = Number.MAX_SAFE_INTEGER - 1;
 const MAX_LEGACY_GRID_DIM = 128;
 const SAVE_SLOTS = ['autosave', 'slot1', 'slot2', 'slot3', 'slot4', 'slot5'];
+
+export const KEYBIND_DEFS = Object.freeze([
+  Object.freeze({ action: 'moveUp',       canonical: 'KeyW',  defaultCode: 'KeyW',  label: '向上移动',         group: '基础移动与身法' }),
+  Object.freeze({ action: 'moveDown',     canonical: 'KeyS',  defaultCode: 'KeyS',  label: '向下移动',         group: '基础移动与身法' }),
+  Object.freeze({ action: 'moveLeft',     canonical: 'KeyA',  defaultCode: 'KeyA',  label: '向左移动',         group: '基础移动与身法' }),
+  Object.freeze({ action: 'moveRight',    canonical: 'KeyD',  defaultCode: 'KeyD',  label: '向右移动',         group: '基础移动与身法' }),
+  Object.freeze({ action: 'dash',         canonical: 'Space', defaultCode: 'Space', label: '闪避翻滚 / 收杆',  group: '基础移动与身法' }),
+  Object.freeze({ action: 'radial',       canonical: 'KeyQ',  defaultCode: 'KeyQ',  label: '快捷轮盘 / 绝技',  group: '基础移动与身法' }),
+  Object.freeze({ action: 'interact',     canonical: 'KeyF',  defaultCode: 'KeyF',  label: '万象交互',         group: '战斗与交互' }),
+  Object.freeze({ action: 'mountSkill',   canonical: 'KeyR',  defaultCode: 'KeyR',  label: '境界神通 / 坐骑',  group: '战斗与交互' }),
+  Object.freeze({ action: 'rotateBuild',  canonical: 'KeyT',  defaultCode: 'KeyT',  label: '旋转建筑 / 蓝图',  group: '战斗与交互' }),
+  Object.freeze({ action: 'tacticalMode', canonical: 'Tab',   defaultCode: 'Tab',   label: '亲身 / 统筹切换',  group: '战斗与交互' }),
+  Object.freeze({ action: 'inventory',    canonical: 'KeyE',  defaultCode: 'KeyE',  label: '宗门卷轴 / 背包',  group: '界面与卷轴' }),
+  Object.freeze({ action: 'profile',      canonical: 'KeyU',  defaultCode: 'KeyU',  label: '掌门角色属性',     group: '界面与卷轴' }),
+  Object.freeze({ action: 'craft',        canonical: 'KeyI',  defaultCode: 'KeyI',  label: '锻造与炼丹',       group: '界面与卷轴' }),
+  Object.freeze({ action: 'build',        canonical: 'KeyB',  defaultCode: 'KeyB',  label: '宗门营造抽屉',     group: '界面与卷轴' }),
+  Object.freeze({ action: 'colony',       canonical: 'KeyP',  defaultCode: 'KeyP',  label: '门人军团面板',     group: '界面与卷轴' }),
+  Object.freeze({ action: 'tech',         canonical: 'KeyK',  defaultCode: 'KeyK',  label: '科技与修为演化',   group: '界面与卷轴' }),
+  Object.freeze({ action: 'worldmap',     canonical: 'KeyM',  defaultCode: 'KeyM',  label: '九州舆图与星图',   group: '界面与卷轴' }),
+  Object.freeze({ action: 'market',       canonical: 'KeyV',  defaultCode: 'KeyV',  label: '青云灵市 / 御剑',  group: '界面与卷轴' }),
+  Object.freeze({ action: 'codex',        canonical: 'KeyH',  defaultCode: 'KeyH',  label: '查阅万象录',       group: '界面与卷轴' }),
+  Object.freeze({ action: 'settings',     canonical: 'KeyG',  defaultCode: 'KeyG',  label: '系统与键位设置',   group: '界面与卷轴' }),
+]);
+
+const KEYBIND_ACTION_ALIASES = Object.freeze({
+  dodge: 'dash',
+  wheel: 'radial',
+  scroll: 'inventory',
+  character: 'profile',
+});
+
+const KEYBIND_RESERVED_CODES = new Set([
+  'Escape', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12',
+  'MetaLeft', 'MetaRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight',
+  'CapsLock', 'NumLock', 'ScrollLock', 'ContextMenu', 'PrintScreen', 'Pause',
+]);
+
+const VALID_FACING_DIRS = new Set(['south', 'east', 'north', 'west']);
+const LINEAGE_ID_LIST = Object.freeze([
+  'human', 'fox_yaoxiu', 'tiger_yaoxiu', 'dragon_born',
+  'lingyu', 'xuanjia', 'juxiong', 'jiou',
+]);
+
+function normalizeLineageAlias(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return s.toLowerCase() === 'terran_cultivator' ? 'human' : s;
+}
+
+function cloneSanitizedAppearance(rawApp, fallbackName = '', fallbackLineage = null) {
+  if (!rawApp || typeof rawApp !== 'object') return null;
+  const normFallback = normalizeLineageAlias(fallbackLineage);
+  if (Number.isInteger(rawApp.hairIdx)) {
+    const normalized = typeof CharAppearance.normalizeAppearance === 'function'
+      ? CharAppearance.normalizeAppearance(rawApp)
+      : { ...rawApp };
+    const copy = { ...normalized };
+    const normCopyLin = normalizeLineageAlias(copy.lineage);
+    const rawIdx = Number.isInteger(copy.lineageIdx)
+      ? copy.lineageIdx
+      : (normCopyLin ? LINEAGE_ID_LIST.indexOf(normCopyLin)
+        : (normFallback ? LINEAGE_ID_LIST.indexOf(normFallback) : 0));
+    const safeIdx = rawIdx >= 0 && rawIdx < LINEAGE_ID_LIST.length ? rawIdx : 0;
+    copy.lineageIdx = safeIdx;
+    copy.lineage = LINEAGE_ID_LIST[safeIdx];
+    return copy;
+  }
+  const merged = (normFallback && !rawApp.lineage)
+    ? { ...rawApp, lineage: normFallback }
+    : (typeof rawApp.lineage === 'string' && rawApp.lineage.trim().toLowerCase() === 'terran_cultivator'
+      ? { ...rawApp, lineage: 'human' }
+      : rawApp);
+  return normalizeAppearance(merged, fallbackName);
+}
+
+export function formatKeyCodeLabel(code) {
+  const c = String(code || '').trim();
+  if (!c) return '-';
+  if (/^Key([A-Z])$/.test(c)) return c.slice(3);
+  if (/^Digit([0-9])$/.test(c)) return c.slice(5);
+  if (/^Numpad([0-9])$/.test(c)) return `Num${c.slice(6)}`;
+  const map = {
+    Space: 'Space', Tab: 'Tab', Enter: 'Enter', Backspace: 'Bksp',
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+    ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift',
+    Backquote: '`', Minus: '-', Equal: '=',
+    BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+    Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
+  };
+  return map[c] || c;
+}
 const CHARGE_SWORD_WAVE_WEAPONS = new Set([
   'wood_sword',
   'steel_sword',
@@ -167,6 +259,17 @@ class LingShuGame {
     this.renderer = new PixelRenderer(this.canvas, this.minimapCanvas, this.sprites);
     this.oracle = new LocalLLMOracle();
     this.logisticsOverlay = false;
+    this.keys = {};
+    this._heldPhysicalKeys = new Map();
+    this.keybinds = {};
+    this._physicalToCanonical = new Map();
+    this._managedCanonicalSet = new Set(KEYBIND_DEFS.map(d => d.canonical));
+    this._loadKeybinds();
+    this.mouse = { x: 0, y: 0, worldX: 0, worldY: 0, down: false };
+    this.hoverTile = null;
+    this.boxSelect = null;
+    this.camera = { x: 0, y: 0, zoom: DEFAULT_CAMERA_ZOOM };
+
     this.colonyHud = new ColonyHudController(this, {
       resolveIcon: getUiIconHtml,
       bindKeys: false,
@@ -395,12 +498,6 @@ class LingShuGame {
     this.openPrologueReplay = () => openPrologueReplay(this, null);
     try { Multiplayer.initMultiplayer(this); } catch (_) {}
 
-    this.keys = {};
-    this.mouse = { x: 0, y: 0, worldX: 0, worldY: 0, down: false };
-    this.hoverTile = null;
-    this.boxSelect = null;
-
-    this.camera = { x: 0, y: 0, zoom: 1.5 };
     this.controlMode = 'rpg'; // 'rpg' | 'colony'
     this.activeLayer = 'surface'; // 'surface' | 'cavern' | 'siege'
     this.buildSelection = null;
@@ -424,6 +521,7 @@ class LingShuGame {
       if (!this._syncTacticalSelection()) e.stopPropagation();
     }, true);
     this._bindInputs();
+    this.ui?.refreshKeybindDisplays?.();
     this.applyA11ySettings();
     this._initGpuRenderer();
     this._checkExistingSave();
@@ -1236,6 +1334,7 @@ class LingShuGame {
     keepMultiplayer = false, isCoopIsolatedWorld = false, seed: explicitSeed = null,
     scenario = null, storyteller = null, difficulty = 'standard',
     landingSite = 'qingyun_valley', startSeason = 0, colonists = null, startingColonists = null,
+    playerAppearance = null, playerProfile = null,
     pet = null, wildernessStart = null,
     planetSeed = null, planetLon = null, planetLat = null, planetBiomeId = null,
     planetBiomeName = null, planetTempC = null, mapStrategy = null, mapStrategyName = null, coordText = null, hilliness = null,
@@ -1575,12 +1674,62 @@ class LingShuGame {
       armor: scDef?.startArmor || 'cloth_robe',
       relic: scDef?.relic || null,
       mountId: null,
-      facing: 0, walkAnim: 0,
+      facing: 0, facingDir: 'south', walkAnim: 0,
       atkCd: 0, dashCd: 0, invuln: 0,
       stealth: false, beastSkillCd: 0, seatedAtPalace: false,
       hitFlash: 0, actionAnim: null,
       bleeding: 0, infected: 0, inDarkness: false,
     };
+    const rawPlayerApp = (playerAppearance && typeof playerAppearance === 'object')
+      ? playerAppearance
+      : (playerProfile?.appearance && typeof playerProfile.appearance === 'object' ? playerProfile.appearance : null);
+    if (rawPlayerApp) {
+      const clonedPlayerApp = cloneSanitizedAppearance(rawPlayerApp, playerName, playerProfile?.lineage || null);
+      if (clonedPlayerApp) {
+        this.player.appearance = clonedPlayerApp;
+        if (clonedPlayerApp.gender) this.player.gender = clonedPlayerApp.gender;
+      }
+    }
+    if (playerProfile && typeof playerProfile === 'object') {
+      if (Number.isFinite(Number(playerProfile.appearanceSeed))) {
+        this.player.appearanceSeed = Math.floor(Number(playerProfile.appearanceSeed));
+      }
+      if (playerProfile.gender && !this.player.gender) this.player.gender = playerProfile.gender;
+      if (playerProfile.age !== undefined && playerProfile.age !== null && playerProfile.age !== '' && typeof playerProfile.age !== 'boolean' && Number.isFinite(Number(playerProfile.age))) {
+        this.player.age = Math.max(16, Math.min(120, Math.round(Number(playerProfile.age))));
+      }
+      if (typeof playerProfile.childhood === 'string' && playerProfile.childhood.trim()) {
+        this.player.childhood = playerProfile.childhood.trim().slice(0, 24);
+      }
+      if (typeof playerProfile.childhoodId === 'string' && playerProfile.childhoodId.trim()) {
+        this.player.childhoodId = playerProfile.childhoodId.trim().slice(0, 32);
+      }
+      if (typeof playerProfile.adulthood === 'string' && playerProfile.adulthood.trim()) {
+        this.player.adulthood = playerProfile.adulthood.trim().slice(0, 24);
+      }
+      if (typeof playerProfile.adulthoodId === 'string' && playerProfile.adulthoodId.trim()) {
+        this.player.adulthoodId = playerProfile.adulthoodId.trim().slice(0, 32);
+      }
+      if (typeof playerProfile.bio === 'string' && playerProfile.bio.trim()) {
+        this.player.bio = playerProfile.bio.trim().slice(0, 300);
+      } else if (playerProfile.bio && typeof playerProfile.bio === 'object' && typeof playerProfile.bio.narrative === 'string') {
+        this.player.bio = playerProfile.bio.narrative.trim().slice(0, 300);
+      } else if (this.player.childhood || this.player.adulthood) {
+        this.player.bio = ColonySim.composeColonistBio(this.player).narrative;
+      }
+      if (VALID_FACING_DIRS.has(playerProfile.facingDir)) {
+        this.player.facingDir = playerProfile.facingDir;
+      }
+      if (playerProfile.skills && typeof playerProfile.skills === 'object') {
+        this.player.skills = { ...playerProfile.skills };
+      }
+      if (playerProfile.passions && typeof playerProfile.passions === 'object') {
+        this.player.passions = { ...playerProfile.passions };
+      }
+      if (Array.isArray(playerProfile.traits) && playerProfile.traits.length > 0) {
+        this.player.traits = [...playerProfile.traits];
+      }
+    }
     if (scDef && Array.isArray(scDef.startTechs) && scDef.startTechs.length) {
       for (const tk of scDef.startTechs) {
         if (!this.unlockedTechs.includes(tk)) this.unlockedTechs.push(tk);
@@ -1588,6 +1737,52 @@ class LingShuGame {
     }
 
     // 初始门人：优先使用初创四步向导掷骰阵容（自动补全 v5.0.0 ColonySim 事务矩阵与作息表）；其次支持自由沙盒重掷人物卡与默认门人
+    const applyCustomProfileToDisciple = (d, spec) => {
+      if (!spec || typeof spec !== 'object') return d;
+      if (spec.bg && typeof spec.bg === 'string') d.bg = spec.bg;
+      if (spec.trait && typeof spec.trait === 'object') d.trait = { ...spec.trait };
+      if (spec.age !== undefined && spec.age !== null && spec.age !== '' && typeof spec.age !== 'boolean' && Number.isFinite(Number(spec.age))) {
+        d.age = Math.max(16, Math.min(120, Math.round(Number(spec.age))));
+      }
+      if (typeof spec.childhood === 'string' && spec.childhood.trim()) d.childhood = spec.childhood.trim().slice(0, 24);
+      if (typeof spec.childhoodId === 'string' && spec.childhoodId.trim()) d.childhoodId = spec.childhoodId.trim().slice(0, 32);
+      if (typeof spec.adulthood === 'string' && spec.adulthood.trim()) d.adulthood = spec.adulthood.trim().slice(0, 24);
+      if (typeof spec.adulthoodId === 'string' && spec.adulthoodId.trim()) d.adulthoodId = spec.adulthoodId.trim().slice(0, 32);
+      const clonedApp = cloneSanitizedAppearance(spec.appearance, d.name, spec.lineage || null);
+      if (clonedApp) {
+        d.appearance = clonedApp;
+        if (clonedApp.gender) d.gender = clonedApp.gender;
+      } else if (spec.gender) {
+        d.gender = spec.gender;
+      }
+      if (Number.isFinite(Number(spec.appearanceSeed))) d.appearanceSeed = Math.floor(Number(spec.appearanceSeed));
+      const baseSrc = (spec._baseSkills && typeof spec._baseSkills === 'object')
+        ? spec._baseSkills
+        : ((spec.baseSkills && typeof spec.baseSkills === 'object') ? spec.baseSkills : null);
+      if (baseSrc) {
+        d._baseSkills = { ...baseSrc };
+        d.baseSkills = { ...baseSrc };
+      }
+      if (spec._appliedBackstoryBonuses && typeof spec._appliedBackstoryBonuses === 'object') {
+        d._appliedBackstoryBonuses = { ...spec._appliedBackstoryBonuses };
+      }
+      if (spec.skills && typeof spec.skills === 'object') d.skills = { ...spec.skills };
+      if (spec.passions && typeof spec.passions === 'object') d.passions = { ...spec.passions };
+      if (Array.isArray(spec.traits) && spec.traits.length > 0) d.traits = [...spec.traits];
+      if (Array.isArray(spec.schedule) && spec.schedule.length === 24) d.schedule = [...spec.schedule];
+      if (spec.workPriorities && typeof spec.workPriorities === 'object') {
+        d.colonyWorkPriorities = { ...spec.workPriorities };
+      }
+      if (typeof spec.bio === 'string' && spec.bio.trim()) {
+        d.bio = spec.bio.trim().slice(0, 300);
+      } else if (spec.bio && typeof spec.bio === 'object' && typeof spec.bio.narrative === 'string') {
+        d.bio = spec.bio.narrative.trim().slice(0, 300);
+      }
+      if (VALID_FACING_DIRS.has(spec.facingDir)) d.facingDir = spec.facingDir;
+      d._colonySimRolled = true;
+      return d;
+    };
+
     if (scDef) {
       const partySpecs = Array.isArray(colonists)
         ? colonists.slice(0, Math.max(0, scDef.colonistCount || 0))
@@ -1599,13 +1794,7 @@ class LingShuGame {
         const [ox, oy] = podOffsets[idx % podOffsets.length];
         const role = spec?.role === 'soldier' ? 'soldier' : 'worker';
         const d = createDisciple(cx + ox, cy + oy, role, spec?.name || null);
-        if (spec?.bg) d.bg = spec.bg;
-        if (spec?.trait) d.trait = { ...spec.trait };
-        if (spec?.age) d.age = spec.age;
-        if (spec?.appearance) d.appearance = { ...spec.appearance };
-        if (spec?.appearanceSeed) d.appearanceSeed = spec.appearanceSeed;
-        if (spec?.skills) d.skills = { ...spec.skills };
-        if (spec?.passions) d.passions = { ...spec.passions };
+        applyCustomProfileToDisciple(d, spec);
         if (spec?.quirk) {
           d.quirk = { ...spec.quirk };
           if (spec.quirk.hpBonus) { d.maxHp += spec.quirk.hpBonus; d.hp = d.maxHp; }
@@ -1626,15 +1815,10 @@ class LingShuGame {
     } else if (Array.isArray(startingColonists) && startingColonists.length > 0) {
       const offsets = [[-48, 28, 'worker'], [48, 28, 'worker'], [-24, 56, 'soldier']];
       this.disciples = startingColonists.slice(0, 3).map((cand, idx) => {
-        const [ox, oy, role] = offsets[idx % offsets.length];
+        const [ox, oy, defRole] = offsets[idx % offsets.length];
+        const role = cand?.role === 'soldier' ? 'soldier' : (cand?.role === 'worker' ? 'worker' : defRole);
         const d = createDisciple(cx + ox, cy + oy, role, cand.name || '门人');
-        Object.assign(d, {
-          age: cand.age, childhood: cand.childhood, adulthood: cand.adulthood,
-          skills: { ...(cand.skills || {}) }, passions: { ...(cand.passions || {}) },
-          traits: [...(cand.traits || [])], schedule: [...(cand.schedule || [])],
-          colonyWorkPriorities: { ...(cand.workPriorities || {}) },
-          _colonySimRolled: true,
-        });
+        applyCustomProfileToDisciple(d, cand);
         return ColonySim.ensureDiscipleProfile(d, idx);
       });
     } else {
@@ -1849,7 +2033,7 @@ class LingShuGame {
 
     this.camera.x = cx;
     this.camera.y = cy;
-    this.camera.zoom = 1.5;
+    this.camera.zoom = DEFAULT_CAMERA_ZOOM;
     this.running = true;
     this.audio.startBgm();
     this.ui.showGameHud();
@@ -1865,34 +2049,41 @@ class LingShuGame {
       'gold'
     );
     if (scDef && !ngPlus) {
+      const openingToastText = scDef.dropPodLanding
+        ? `${scDef.name}！灵舱迫降青云，清点散落物资并打开【营造】安营立宗`
+        : `${scDef.name}！荒野初立，伐竹生火、开垦灵田，书写你的宗门史诗`;
       if (!skipPrologue) {
-        playOpeningPrologue(this, null, {
-          eyebrow: `✦ ${scDef.name} · ${landingLabel}${coordText ? ` (${coordText})` : ''} ✦`,
+        playOpeningPrologue(this, () => {
+          this._showEntryControlsGuide(7500);
+          this.toast(openingToastText, 'good');
+        }, {
+          eyebrow: `${scDef.name} · ${landingLabel}${coordText ? ` (${coordText})` : ''}`,
           title: `${sectName} · ${scDef.dropPodLanding ? '灵舱着陆' : '荒野初立'}`,
           subtitle: `地图策略：${mapStrategyName || siteDef.name} · 天机：${stDef.name}（${dfDef.name}）`,
           durationMs: 2400,
         });
+      } else {
+        this._showEntryControlsGuide(7500);
+        this.toast(openingToastText, 'good');
       }
       try {
         Strategy.notifyMilestoneOrNarration?.(this, buildOpeningChronicleNotice(this, this.openingConfig));
       } catch (_) {}
-      this.toast(
-        scDef.dropPodLanding
-          ? `☄️ ${scDef.name}！灵舱迫降青云，清点散落物资并打开【营造】【划区】建宗！`
-          : `✦ ${scDef.name}！荒野初立，伐竹生火、开垦灵田，书写你的宗门史诗！`,
-        'good'
-      );
     } else if (!this.tutorialDone && !ngPlus) {
       if (!skipPrologue) {
         // v3.1.0 开局 0.5s 极速直进实战（零阻塞 1.8s 水墨标题淡入，绝不弹阻塞文字墙！）
-        playOpeningPrologue(this, null);
+        playOpeningPrologue(this, () => this._showEntryControlsGuide(7500));
+      } else {
+        this._showEntryControlsGuide(7500);
       }
-      this.toast('⚔️ WASD 移动 · Space 无敌翻滚 · 东侧发光补给箱砸开爆神枪！', 'good');
+      this.toast(`✦ ${this.getMoveKeysSummary()} 移动 · ${this.getKeybindLabel('dash')} 无敌翻滚 · 东侧发光补给箱砸开爆神枪！`, 'good');
     } else if (ngPlus) {
+      this._showEntryControlsGuide(7500);
       this.toast(`✦ 轮回飞升【${ngPlus.title || `第${ngPlus.cycle}世`}】已启程！`, 'good');
       this.addLog(`✦ 轮回新纪元：${playerName}携法则开启【${ngPlus.title || `第${ngPlus.cycle}世`}】！`, 'gold');
     } else {
-      this.toast('🌌 自由畅玩模式开启！WASD 移动 · Space 无敌翻滚 · 砸开东侧补给箱爆神装！', 'good');
+      this._showEntryControlsGuide(7500);
+      this.toast(`✦ 自由畅玩模式开启！${this.getMoveKeysSummary()} 移动 · ${this.getKeybindLabel('dash')} 无敌翻滚 · 砸开东侧补给箱爆神装！`, 'good');
     }
   }
 
@@ -2241,7 +2432,15 @@ class LingShuGame {
   addLog(msg, kind = '') { this.ui.addLogEntry(msg, kind); }
 
   spawnFloat(x, y, text, color = '#fff') {
-    this.floats.push({ x, y, text, color, life: 1.1 });
+    let nextY = y;
+    for (let tries = 0; tries < 6; tries++) {
+      const collides = this.floats.some(
+        (f) => f && f.life > 0.70 && Math.abs(f.x - x) < 46 && Math.abs(f.y - nextY) < 15
+      );
+      if (!collides) break;
+      nextY -= 15;
+    }
+    this.floats.push({ x, y: nextY, text, color, life: 1.1 });
   }
 
   addScreenShake(amt) {
@@ -3141,7 +3340,7 @@ class LingShuGame {
     }
     this.camera.x = wx;
     this.camera.y = wy;
-    this.camera.zoom = Math.max(1.35, Math.min(1.85, this.camera.zoom || 1.5));
+    this.camera.zoom = Math.max(1.5, Math.min(2.3, this.camera.zoom || DEFAULT_CAMERA_ZOOM));
     this.audio.play('click');
     this.spawnParticles(wx, wy, '#fde047', 14);
     this.spawnFloat(wx, wy - 14, label ? `🎯 ${label}` : `🎯 定位 (${tx},${ty})`, '#fde047');
@@ -3350,8 +3549,8 @@ class LingShuGame {
     this.audio.play('gong');
     this.toast(
       isSpace
-        ? `🌌 深空虚空要塞突袭打响！击破星际城防与【${settlement.name}】虚空星穹帝君！`
-        : `⚔️ 攻城战打响！亲自率军击破【${settlement.name}】守军与城主！`,
+        ? `深空虚空要塞突袭打响！击破星际城防与【${settlement.name}】虚空星穹帝君！`
+        : `攻城战打响！亲自率军击破【${settlement.name}】守军与城主！`,
       'warn'
     );
   }
@@ -3397,7 +3596,7 @@ class LingShuGame {
     const py = ped.ty * TILE_SIZE + 16;
     Entities.spawnLootBurst?.(this, px, py, [['credits', 180], ['spirit_stone', 12], ['iron', 14]], { layer: 'siege' });
     this.audio?.play?.('gong');
-    this.toast(`🏆 已攻克【${st?.name || '敌方要塞'}】！城门与 3 口秘藏金箱已洞开——自由搜刮后可在顶部战果栏选择【收编分舵 / 拆毁掠夺 / 凯旋回宗】！`, 'good');
+    this.toast(`已攻克【${st?.name || '敌方要塞'}】！城门与 3 口秘藏金箱已洞开——自由搜刮后可在顶部战果栏选择【收编分舵 / 拆毁掠夺 / 凯旋回宗】！`, 'good');
     this.addLog(`征伐大捷：攻陷【${st?.name || '敌方要塞'}】！现可漫步城内开启金箱搜刮，并裁决此城命运。`, 'gold');
     this._renderSiegeVictoryBanner();
   }
@@ -3413,7 +3612,7 @@ class LingShuGame {
         st.tax = Math.round((Number(st.tax) || 60) * 1.5);
       }
       this.audio?.play?.('gong');
-      this.toast(`🏯 已将【${st?.name || '要塞'}】正式收编为本宗【朝贡分舵】（每日贡税永久 +50% 并附铁锭灵石车队）！搜刮完金箱后点击「凯旋回宗」即可返回。`, 'good');
+      this.toast(`已将【${st?.name || '要塞'}】正式收编为本宗【朝贡分舵】（每日贡税永久 +50% 并附铁锭灵石车队）！搜刮完金箱后点击「凯旋回宗」即可返回。`, 'good');
       this._renderSiegeVictoryBanner();
       return true;
     }
@@ -3426,7 +3625,7 @@ class LingShuGame {
       ], { layer: 'siege' });
       this.addScreenShake?.(6.0);
       this.audio?.play?.('cannon');
-      this.toast(`🔥 已拆解【${st?.name || '要塞'}】重甲城防！海量精铁、青石与灵币已爆出，拾取后点击「凯旋回宗」班师！`, 'warn');
+      this.toast(`已拆解【${st?.name || '要塞'}】重甲城防！海量精铁、青石与灵币已爆出，拾取后点击「凯旋回宗」班师！`, 'warn');
       this._renderSiegeVictoryBanner();
       return true;
     }
@@ -3458,7 +3657,7 @@ class LingShuGame {
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'siegeVictoryBanner';
-      bar.style.cssText = 'position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:38;display:flex;align-items:center;gap:10px;padding:8px 16px;background:linear-gradient(90deg,rgba(20,34,26,0.96),rgba(16,24,38,0.96));border:2px solid #facc15;border-radius:6px;box-shadow:0 8px 28px rgba(0,0,0,0.72);color:#fef08a;font-size:12.5px;';
+      bar.style.cssText = 'position:fixed;top:78px;left:50%;transform:translateX(-50%);z-index:38;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px;max-width:min(92vw,880px);padding:8px 16px;background:linear-gradient(90deg,rgba(20,34,26,0.96),rgba(16,24,38,0.96));border:2px solid #facc15;border-radius:6px;box-shadow:0 8px 28px rgba(0,0,0,0.72);color:#fef08a;font-size:12.5px;';
       document.body.appendChild(bar);
     }
     const stName = sw.settlement?.name || '敌方要塞';
@@ -3537,7 +3736,7 @@ class LingShuGame {
         try { recordCosmicManualVictory?.(this, Number(st.cosmicScale || 0)); } catch (_) {}
       }
       this.audio.play('gong');
-      this.toast(`🏆 凯旋归宗！【${st.name}】战果与贡税已悉数归入本宗！`, 'good');
+      this.toast(`凯旋归宗！【${st.name}】战果与贡税已悉数归入本宗！`, 'good');
       this.addLog(`征伐史诗：掌门亲率大军攻破【${st.name}】，满载战利品凯旋回宗！`, 'gold');
     } else {
       this.toast('已鸣金收兵撤回本宗休整！', 'warn');
@@ -3937,13 +4136,181 @@ class LingShuGame {
       : `🚩 征召走位：已派遣 ${units.length} 名门人前往指定阵位！`);
   }
 
+  // ===== 自定义键位系统（本地持久化 + 冲突自动互换 + 全局逻辑键码映射）=====
+  _showEntryControlsGuide(durationMs = 7500) {
+    if (typeof this.ui?.showEntryControlsGuide === 'function') {
+      this.ui.showEntryControlsGuide(durationMs);
+    } else if (typeof this.ui?.triggerEntryControlsGuide === 'function') {
+      this.ui.triggerEntryControlsGuide(durationMs);
+    }
+  }
+
+  getKeybindDefs() {
+    return KEYBIND_DEFS;
+  }
+
+  formatKeyCodeLabel(code) {
+    return formatKeyCodeLabel(code);
+  }
+
+  _resolveKeybindAction(action) {
+    if (!action) return '';
+    return KEYBIND_ACTION_ALIASES[action] || action;
+  }
+
+  _rebuildKeybindLookup() {
+    this._physicalToCanonical.clear();
+    for (const def of KEYBIND_DEFS) {
+      const phys = this.keybinds[def.action] || def.defaultCode;
+      this._physicalToCanonical.set(phys, def.canonical);
+    }
+  }
+
+  _loadKeybinds() {
+    const map = {};
+    for (const def of KEYBIND_DEFS) map[def.action] = def.defaultCode;
+    try {
+      const raw = localStorage.getItem('lingshu_keybinds');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          const normalized = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            normalized[this._resolveKeybindAction(k)] = v;
+          }
+          const used = new Set();
+          for (const def of KEYBIND_DEFS) {
+            const val = normalized[def.action];
+            if (typeof val === 'string' && val.length >= 2 && val.length <= 24 && !KEYBIND_RESERVED_CODES.has(val) && !used.has(val)) {
+              map[def.action] = val;
+              used.add(val);
+            }
+          }
+          for (const def of KEYBIND_DEFS) {
+            if (!used.has(map[def.action])) {
+              used.add(map[def.action]);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    this.keybinds = map;
+    this._rebuildKeybindLookup();
+  }
+
+  _saveKeybinds() {
+    try {
+      localStorage.setItem('lingshu_keybinds', JSON.stringify(this.keybinds));
+    } catch (_) {}
+  }
+
+  resolveLogicalKeyCode(physicalCode) {
+    if (!physicalCode) return '';
+    if (this._physicalToCanonical?.has(physicalCode)) {
+      return this._physicalToCanonical.get(physicalCode);
+    }
+    if (this._managedCanonicalSet?.has(physicalCode)) {
+      return '__unbound__';
+    }
+    return physicalCode;
+  }
+
+  getKeyCodeForAction(action) {
+    const canonicalAction = this._resolveKeybindAction(action);
+    const def = KEYBIND_DEFS.find(d => d.action === canonicalAction);
+    if (!def) return '';
+    return this.keybinds?.[canonicalAction] || def.defaultCode;
+  }
+
+  getKeybindCode(id) {
+    return this.getKeyCodeForAction(id);
+  }
+
+  getKeyLabelForAction(action) {
+    return formatKeyCodeLabel(this.getKeyCodeForAction(action));
+  }
+
+  getKeybindLabel(id) {
+    return this.getKeyLabelForAction(id);
+  }
+
+  getMoveKeysSummary() {
+    const u = this.getKeyLabelForAction('moveUp');
+    const l = this.getKeyLabelForAction('moveLeft');
+    const d = this.getKeyLabelForAction('moveDown');
+    const r = this.getKeyLabelForAction('moveRight');
+    if (u === 'W' && l === 'A' && d === 'S' && r === 'D') return 'WASD';
+    return `${u}/${l}/${d}/${r}`;
+  }
+
+  setKeybind(action, newPhysicalCode) {
+    const canonicalAction = this._resolveKeybindAction(action);
+    const def = KEYBIND_DEFS.find(d => d.action === canonicalAction);
+    if (!def) return { ok: false, reason: '未知动作' };
+    const code = String(newPhysicalCode || '').trim();
+    if (!code || KEYBIND_RESERVED_CODES.has(code)) {
+      return { ok: false, reason: '该按键为系统保留键，无法绑定' };
+    }
+    const prevCode = this.getKeyCodeForAction(canonicalAction);
+    if (prevCode === code) {
+      return { ok: true, swappedWith: null };
+    }
+    let swappedDef = null;
+    for (const other of KEYBIND_DEFS) {
+      if (other.action !== canonicalAction && this.getKeyCodeForAction(other.action) === code) {
+        this.keybinds[other.action] = prevCode;
+        swappedDef = other;
+        break;
+      }
+    }
+    this.keybinds[canonicalAction] = code;
+    this._rebuildKeybindLookup();
+    this._saveKeybinds();
+    this.keys = {};
+    this._heldPhysicalKeys?.clear?.();
+    this.ui?.refreshKeybindDisplays?.();
+    return { ok: true, swappedWith: swappedDef ? swappedDef.label : null, prevCode };
+  }
+
+  resetKeybinds() {
+    for (const def of KEYBIND_DEFS) {
+      this.keybinds[def.action] = def.defaultCode;
+    }
+    this._rebuildKeybindLookup();
+    this._saveKeybinds();
+    this.keys = {};
+    this._heldPhysicalKeys?.clear?.();
+    this.ui?.refreshKeybindDisplays?.();
+  }
+
+  resetKeybindsToDefault() {
+    this.resetKeybinds();
+  }
+
   // ===== 主键鼠交互 =====
   _bindInputs() {
+    // 捕获阶段优先处理设置界面的「自定义改键」监听，防止任何弹窗/快捷监听误触发
     window.addEventListener('keydown', (e) => {
-      if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-      this.keys[e.code] = true;
+      if (this.ui?._capturingKeybindAction) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.ui._handleKeybindCaptureKey(e);
+      }
+    }, true);
+
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+        if (e.code === 'Escape') {
+          try { document.activeElement.blur(); } catch (_) {}
+        } else {
+          return;
+        }
+      }
+      const code = this.resolveLogicalKeyCode(e.code);
+      this._heldPhysicalKeys.set(e.code, code);
+      if (code && code !== '__unbound__') this.keys[code] = true;
       if (!this.running) {
-        if (e.code === 'Escape' && this.ui?.currentModal) {
+        if (code === 'Escape' && this.ui?.currentModal) {
           e.preventDefault();
           this.ui.closeModal();
         }
@@ -3958,7 +4325,7 @@ class LingShuGame {
         return;
       }
       if (this.ui.hotkeyOverlayOpen) {
-        if (e.code === 'Escape') {
+        if (code === 'Escape') {
           e.preventDefault();
           this.ui.toggleHotkeyOverlay(false);
         }
@@ -3967,32 +4334,32 @@ class LingShuGame {
 
       // 360° 深空仙舟舰队战键位优先接管
       if (isSpaceBattleActive(this)) {
-        if (handleSpaceBattleKeyDown(this, e.code)) e.preventDefault();
+        if (handleSpaceBattleKeyDown(this, code)) e.preventDefault();
         return;
       }
 
       // v2.6 程序化肉鸽秘境独立键位路由
       if (Realm?.isSecretRealmActive?.(this)) {
-        if (Realm.handleSecretRealmKeyDown?.(this, e.code)) e.preventDefault();
+        if (Realm.handleSecretRealmKeyDown?.(this, code)) e.preventDefault();
         return;
       }
 
       // v2.5 互动垂钓竖排收杆优先接管 Space / Esc
       if (this.fishingMini?.active) {
-        if (e.code === 'Space') {
+        if (code === 'Space') {
           e.preventDefault();
           Entities.setFishingHolding?.(this, true);
           return;
         }
-        if (e.code === 'Escape') {
+        if (code === 'Escape') {
           e.preventDefault();
           this._cancelTransientActions();
-          this.toast('🎣 已收回灵泉钓竿。');
+          this.toast('✦ 已收回灵泉钓竿。');
           return;
         }
       }
 
-      if (this.fishing.active && e.code === 'Space') {
+      if (this.fishing.active && code === 'Space') {
         e.preventDefault();
         this.attemptReelFish();
         return;
@@ -4000,9 +4367,9 @@ class LingShuGame {
 
       // v3.2 3选1肉鸽赐福浮层优先响应 [1]/[2]/[3] 秒选，期间屏蔽世界按键
       if (this.ui?.isRiftBlessingPickerOpen?.()) {
-        if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
+        if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3') {
           e.preventDefault();
-          const idx = Number(e.code.replace('Digit', '')) - 1;
+          const idx = Number(code.replace('Digit', '')) - 1;
           this.ui.pickRiftBlessingByIndex(idx);
         }
         return;
@@ -4012,20 +4379,20 @@ class LingShuGame {
       if (this.activeEvent || this.npcDialogueOpen) return;
 
       if (!this.hasBlockingModal && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (e.code === 'F3') {
+        if (code === 'F3') {
           e.preventDefault();
           if (!e.repeat) this.colonyHud?.toggleLogisticsOverlay();
           return;
         }
-        if (e.code === 'Escape' && this.tacticalBar?.pendingTargetKind) {
+        if (code === 'Escape' && this.tacticalBar?.pendingTargetKind) {
           e.preventDefault();
           this.tacticalBar.setPendingTargetMode(null);
           return;
         }
-        if (this.activeLayer === 'siege' && this.tacticalBar && (e.code === 'KeyB' || e.code === 'KeyF')) {
+        if (this.activeLayer === 'siege' && this.tacticalBar && (code === 'KeyB' || code === 'KeyF')) {
           e.preventDefault();
           if (e.repeat || !this._syncTacticalSelection()) return;
-          if (e.code === 'KeyB') this.tacticalBar.handleKeyDown(this, e.code);
+          if (code === 'KeyB') this.tacticalBar.handleKeyDown(this, code);
           else {
             const kind = this.tacticalBar.pendingTargetKind === 'focus' ? null : 'focus';
             this.tacticalBar.setPendingTargetMode(kind);
@@ -4033,32 +4400,32 @@ class LingShuGame {
           }
           return;
         }
-        if (e.code === 'KeyB' || (e.code === 'KeyR' && this.buildSelection) || e.code === 'Escape') {
+        if (code === 'KeyB' || ((code === 'KeyT' || code === 'KeyR') && (this.buildSelection || this.getActiveSlot?.()?.type === 'build')) || code === 'Escape') {
           this.colonyHud?.onKey(e);
           if (e.defaultPrevented) return;
         }
       }
 
-      if (e.code === 'F5') {
+      if (code === 'F5') {
         e.preventDefault();
         if (!e.repeat) this.quickSaveF5();
         return;
       }
-      if (e.code === 'F8') {
+      if (code === 'F8') {
         e.preventDefault();
         if (!e.repeat) this.ui?.openQuickLoadConfirm?.();
         return;
       }
 
-      if (e.code === 'Tab') { e.preventDefault(); this.toggleControlMode(); }
-      else if (e.code === 'Escape') {
+      if (code === 'Tab') { e.preventDefault(); this.toggleControlMode(); }
+      else if (code === 'Escape') {
         e.preventDefault();
         if (this.ui?.radialWheelOpen) {
           this._cancelQHoldWheel();
         } else if (this.ui.currentModal) this.ui.closeModal();
         else if (this.buildSelection || this.activeBlueprint || this.blueprintCaptureBox || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag || this.activeOrderTool || this.orderDrag) this.clearBuildSelection();
         else this.ui.openModal('pause', null, { bypassLock: true });
-      } else if (e.code === 'KeyT') {
+      } else if (code === 'KeyT') {
         if (this.activeBlueprint && typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__custom_bp__:')) {
           const rotated = Blueprints.rotateBlueprint?.(this.activeBlueprint);
           if (rotated) {
@@ -4070,14 +4437,14 @@ class LingShuGame {
           this.buildDir = (this.buildDir + 1) % 4;
           this.audio.play('click');
         }
-      } else if (e.code === 'Home' && EQUIPMENT.relics[this.player?.relic]?.recallEnabled) {
+      } else if (code === 'Home' && EQUIPMENT.relics[this.player?.relic]?.recallEnabled) {
         e.preventDefault();
         if (!e.repeat) this.recallToSectHome();
-      } else if ((e.code === 'PageDown' || e.code === 'PageUp') && !this.ui?.currentModal && this.activeLayer !== 'siege') {
+      } else if ((code === 'PageDown' || code === 'PageUp') && !this.ui?.currentModal && this.activeLayer !== 'siege') {
         e.preventDefault();
         if (!e.repeat) {
           const curZ = this.activeLayer === 'surface' ? 0 : (this.activeLayer === 'cavern' ? -1 : (this.activeLayer === 'cavern_z2' ? -2 : -3));
-          const targetZ = e.code === 'PageDown' ? Math.max(-3, curZ - 1) : Math.min(0, curZ + 1);
+          const targetZ = code === 'PageDown' ? Math.max(-3, curZ - 1) : Math.min(0, curZ + 1);
           if (targetZ !== curZ) {
             const res = DwarfFortress.switchCavernDepth(this, targetZ);
             if (!res?.ok && res?.reason) {
@@ -4085,8 +4452,8 @@ class LingShuGame {
             }
           }
         }
-      } else if (e.code === 'KeyF') this._handleInteractKey();
-      else if (e.code === 'KeyR') {
+      } else if (code === 'KeyF') this._handleInteractKey();
+      else if (code === 'KeyR') {
         if (e.repeat || this.ui?.currentModal) return;
         const unlocked = typeof RealmPowers.isAnyPowerUnlocked === 'function'
           ? RealmPowers.isAnyPowerUnlocked(this)
@@ -4097,24 +4464,24 @@ class LingShuGame {
           this._handleMountKey();
         }
       }
-      else if (e.code === 'KeyQ') {
+      else if (code === 'KeyQ') {
         if (!e.repeat && !this.ui?.currentModal) {
           this._startQHoldWheel();
         }
       }
-      else if (e.code === 'KeyE') this.ui.toggleModal('inventory');
-      else if (e.code === 'KeyH') this.ui.toggleModal('codex');
-      else if (e.code === 'KeyI') this.ui.toggleModal('craft');
-      else if (e.code === 'KeyK') {
+      else if (code === 'KeyE') this.ui.toggleModal('inventory');
+      else if (code === 'KeyH') this.ui.toggleModal('codex');
+      else if (code === 'KeyI') this.ui.toggleModal('craft');
+      else if (code === 'KeyK') {
         if (!this.isUnlocked('tech') && (this.tutorialStep >= 1 || (this.player?.cult || 0) >= 25 || (this.player?.realm || 0) >= 1)) {
           this.ui.toggleModal('tech', 'dao', { bypassLock: true });
         } else {
           this.ui.toggleModal('tech');
         }
       }
-      else if (e.code === 'KeyP') this.ui.toggleModal('colony');
-      else if (e.code === 'KeyM') this.ui.toggleModal('worldmap');
-      else if (e.code === 'KeyV') {
+      else if (code === 'KeyP') this.ui.toggleModal('colony');
+      else if (code === 'KeyM') this.ui.toggleModal('worldmap');
+      else if (code === 'KeyV') {
         if (this.ui?.currentModal === 'market') {
           this.ui.closeModal();
         } else if (!this.ui?.currentModal && !this.activeEvent && !this.npcDialogueOpen && (this.player?.realm || 0) >= 4 && !e.shiftKey) {
@@ -4123,35 +4490,35 @@ class LingShuGame {
           this.ui.toggleModal('market');
         }
       }
-      else if (e.code === 'KeyG') this.ui.toggleModal('oracle');
-      else if (e.code === 'KeyZ') {
+      else if (code === 'KeyG') this.ui.toggleModal('oracle');
+      else if (code === 'KeyZ') {
         if (!this.ui.currentModal && this.activeLayer === 'surface' && (this.controlMode === 'colony' || this.activeZoneTool || this.buildSelection)) {
           this.setZoneTool(this.activeZoneTool ? null : 'growing');
         } else {
           this.setSquadOrder('follow');
         }
       }
-      else if (e.code === 'KeyX') this.setSquadOrder('charge');
-      else if (e.code === 'KeyC') {
+      else if (code === 'KeyX') this.setSquadOrder('charge');
+      else if (code === 'KeyC') {
         if (this.activeLayer !== 'siege' && this.controlMode !== 'colony') {
           this.triggerOverclock();
         } else {
           this.setSquadOrder('hold');
         }
       }
-      else if (e.code === 'Enter') {
+      else if (code === 'Enter') {
         if (!this.ui.currentModal && this.multiplayer?.connected) {
           e.preventDefault();
           this.ui?.toggleCoopChatBar?.(true);
         }
       }
-      else if (e.code === 'Space') {
+      else if (code === 'Space') {
         e.preventDefault();
         if (e.repeat || performance.now() < (this._fishingSpaceGuardUntil || 0)) return;
         if (this.speed === 0 || this.controlMode === 'colony') {
           this.setSpeed(this.speed === 0 ? 1 : 0);
         } else if (!this.ui.currentModal && this.player) {
-          // v3.1.0 Space 键丝滑无敌帧灵气翻滚（优先沿 WASD 方向，静止时朝光标方向！）
+          // v3.1.0 Space 键丝滑无敌帧灵气翻滚（优先沿移动方向，静止时朝光标方向！）
           let dx = 0, dy = 0;
           if (this.keys['KeyW'] || this.keys['ArrowUp']) dy -= 1;
           if (this.keys['KeyS'] || this.keys['ArrowDown']) dy += 1;
@@ -4169,24 +4536,29 @@ class LingShuGame {
           }
         }
       }
-      else if (e.code.startsWith('Digit')) {
-        const raw = Number(e.code.replace('Digit', ''));
+      else if (code.startsWith('Digit')) {
+        const raw = Number(code.replace('Digit', ''));
         if (raw >= 1 && raw <= 9) this.selectHotbar(raw - 1);
         else if (raw === 0) this.selectHotbar(9);
       }
     });
 
     window.addEventListener('keyup', (e) => {
-      this.keys[e.code] = false;
-      if (e.code === 'KeyQ' && this._qHoldState?.down) {
+      const held = this._heldPhysicalKeys.get(e.code);
+      this._heldPhysicalKeys.delete(e.code);
+      const code = this.resolveLogicalKeyCode(e.code);
+      if (held && held !== '__unbound__') this.keys[held] = false;
+      if (code && code !== '__unbound__') this.keys[code] = false;
+      if ((held === 'KeyQ' || code === 'KeyQ') && this._qHoldState?.down) {
         this._releaseQHoldWheel();
       }
-      if (this.fishingMini?.active && e.code === 'Space') {
+      if (this.fishingMini?.active && (held === 'Space' || code === 'Space')) {
         Entities.setFishingHolding?.(this, false);
       }
     });
     window.addEventListener('blur', () => {
       this.keys = {};
+      this._heldPhysicalKeys.clear();
       this.mouse.down = false;
       this._resetSwordCharge?.();
       this.boxSelect = null;
@@ -4332,6 +4704,7 @@ class LingShuGame {
           const slot = this.getActiveSlot();
           // 敌人与丹灶、作物或门人重叠时优先出剑；交战中不可误开工坊。
           const combatStrike = slot?.type === 'weapon' && Entities.prefersWeaponStrike(this, this.mouse.worldX, this.mouse.worldY);
+          if (combatStrike) this.colonyHud?.clearSelection?.();
           const sel = combatStrike ? null : this.colonyHud?.selectAtWorld(this.mouse.worldX, this.mouse.worldY, true);
           if (sel?.kind === 'disciple' || sel?.kind === 'siegeUnit') return;
           if (sel?.kind === 'building' && !sel.ref.hostile) {
@@ -4341,7 +4714,7 @@ class LingShuGame {
                 ArtisanMachines.isArtisanBuilding(sel.ref.id)) this._useActiveHotbar();
             return;
           }
-          if (sel?.kind === 'crop' && slot?.type === 'weapon') return;
+          if (sel?.kind === 'crop' && (slot?.type === 'weapon' || slot?.id === 'axe' || slot?.id === 'pickaxe')) return;
           this.mouse.down = true;
           if (this._canChargeSwordWave()) {
             this._leftChargeArmed = true;
@@ -4457,7 +4830,7 @@ class LingShuGame {
       if (!this.running || this.hasBlockingModal) return;
       if (e.ctrlKey || this.controlMode === 'colony') {
         const factor = e.deltaY > 0 ? 0.9 : 1.1;
-        this.camera.zoom = Math.max(0.7, Math.min(2.2, this.camera.zoom * factor));
+        this.camera.zoom = Math.max(0.7, Math.min(2.8, this.camera.zoom * factor));
       } else {
         const delta = e.deltaY > 0 ? 1 : -1;
         const nextIdx = (this.activeHotbar + delta + 10) % 10;
@@ -4696,6 +5069,7 @@ class LingShuGame {
       hp: Math.round(def.hp * hpMult),
       maxHp: Math.round(def.hp * hpMult),
       recipeIdx: 0,
+      playerBuilt: true,
       ...(sizeW > 1 || sizeH > 1 ? { bWidth: sizeW, bHeight: sizeH } : {}),
       ...(asBlueprint ? { blueprint: true, buildProgress: 0 } : {}),
     };
@@ -7533,6 +7907,44 @@ class LingShuGame {
             .map(id => id.trim())
         ))
       : [];
+    if (isPlainObj(p.appearance)) {
+      p.appearance = cloneSanitizedAppearance(p.appearance, p.name, typeof p.lineage === 'string' ? p.lineage : null);
+      if (p.appearance?.gender) p.gender = p.appearance.gender;
+    } else {
+      delete p.appearance;
+    }
+    if (p.appearanceSeed !== undefined) {
+      if (isStrictFiniteNum(p.appearanceSeed)) p.appearanceSeed = Math.floor(p.appearanceSeed);
+      else delete p.appearanceSeed;
+    }
+    if (p.age !== undefined) {
+      if (isStrictFiniteNum(p.age)) p.age = Math.max(16, Math.min(120, Math.round(p.age)));
+      else delete p.age;
+    }
+    if (p.childhood !== undefined) {
+      const ch = str(p.childhood, '', 24);
+      if (ch) p.childhood = ch; else delete p.childhood;
+    }
+    if (p.childhoodId !== undefined) {
+      const chId = str(p.childhoodId, '', 32);
+      if (chId) p.childhoodId = chId; else delete p.childhoodId;
+    }
+    if (p.adulthood !== undefined) {
+      const ad = str(p.adulthood, '', 24);
+      if (ad) p.adulthood = ad; else delete p.adulthood;
+    }
+    if (p.adulthoodId !== undefined) {
+      const adId = str(p.adulthoodId, '', 32);
+      if (adId) p.adulthoodId = adId; else delete p.adulthoodId;
+    }
+    if (p.bio !== undefined) {
+      const rawBio = typeof p.bio === 'string' ? p.bio : (isPlainObj(p.bio) && typeof p.bio.narrative === 'string' ? p.bio.narrative : '');
+      const safeBio = str(rawBio, '', 300);
+      if (safeBio) p.bio = safeBio; else delete p.bio;
+    }
+    if (p.facingDir !== undefined && !VALID_FACING_DIRS.has(p.facingDir)) {
+      p.facingDir = 'south';
+    }
 
     // 清洗库存（P1-01：允许有界有限小数 science 避免书院产出小数在存读档时归零，其余物资严格正整数，拒绝 true/"2"/1.5/[2]/NaN/负值）
     const cleanInv = {};
@@ -7739,6 +8151,52 @@ class LingShuGame {
           };
           if (cleanD.oathPartnerName !== undefined && cleanD.oathPartnerName !== null && typeof cleanD.oathPartnerName !== 'string') {
             cleanD.oathPartnerName = str(cleanD.oathPartnerName, '', 24);
+          }
+          if (d.age !== undefined) {
+            if (isStrictFiniteNum(d.age)) {
+              cleanD.age = Math.max(16, Math.min(120, Math.round(d.age)));
+            } else {
+              delete cleanD.age;
+            }
+          }
+          if (d.childhood !== undefined) {
+            const safeChildhood = str(d.childhood, '', 24);
+            if (safeChildhood) cleanD.childhood = safeChildhood;
+            else delete cleanD.childhood;
+          }
+          if (d.childhoodId !== undefined) {
+            const safeChildhoodId = str(d.childhoodId, '', 32);
+            if (safeChildhoodId) cleanD.childhoodId = safeChildhoodId;
+            else delete cleanD.childhoodId;
+          }
+          if (d.adulthood !== undefined) {
+            const safeAdulthood = str(d.adulthood, '', 24);
+            if (safeAdulthood) cleanD.adulthood = safeAdulthood;
+            else delete cleanD.adulthood;
+          }
+          if (d.adulthoodId !== undefined) {
+            const safeAdulthoodId = str(d.adulthoodId, '', 32);
+            if (safeAdulthoodId) cleanD.adulthoodId = safeAdulthoodId;
+            else delete cleanD.adulthoodId;
+          }
+          if (d.bio !== undefined) {
+            const rawBio = typeof d.bio === 'string' ? d.bio : (isPlainObj(d.bio) && typeof d.bio.narrative === 'string' ? d.bio.narrative : '');
+            const safeBio = str(rawBio, '', 300);
+            if (safeBio) cleanD.bio = safeBio;
+            else delete cleanD.bio;
+          }
+          if (d.appearanceSeed !== undefined) {
+            if (isStrictFiniteNum(d.appearanceSeed)) cleanD.appearanceSeed = Math.floor(d.appearanceSeed);
+            else delete cleanD.appearanceSeed;
+          }
+          if (isPlainObj(d.appearance)) {
+            cleanD.appearance = cloneSanitizedAppearance(d.appearance, cleanD.name, typeof d.lineage === 'string' ? d.lineage : null);
+            if (cleanD.appearance?.gender) cleanD.gender = cleanD.appearance.gender;
+          } else {
+            delete cleanD.appearance;
+          }
+          if (d.facingDir !== undefined && !VALID_FACING_DIRS.has(d.facingDir)) {
+            cleanD.facingDir = 'south';
           }
           return cleanD;
         });
@@ -8026,7 +8484,7 @@ class LingShuGame {
   _captureRuntimeRollbackSnapshot() {
     const SKIP_KEYS = new Set([
       'canvas', 'gpuCanvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui', 'colonyHud', 'tacticalBar',
-      'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
+      'events', 'keys', '_heldPhysicalKeys', 'keybinds', '_physicalToCanonical', '_managedCanonicalSet', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
       '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'notifyTileMutation', 'multiplayer', 'openPrologueReplay',
       '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop', '_qHoldState',
@@ -8120,7 +8578,7 @@ class LingShuGame {
     if (!snap || !snap.props) return;
     const SKIP_KEYS = new Set([
       'canvas', 'gpuCanvas', 'minimapCanvas', 'sprites', 'audio', 'renderer', 'oracle', 'ui', 'colonyHud', 'tacticalBar',
-      'keys', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
+      'events', 'keys', '_heldPhysicalKeys', 'keybinds', '_physicalToCanonical', '_managedCanonicalSet', 'mouse', '_saving', '_pendingSave', '_pendingSavesBySlot',
       '_inFlightSaveAborts', '_saveSessionId', '_sessionGen', '_loadRequestSeq',
       '_isStaticHost', '_slotCommittedSession', '_terrainOps', 'emitSoundWave', 'notifyTileMutation', 'multiplayer', 'openPrologueReplay',
       '_loadingSave', '_loadingSaveDepth', '_onEnemyDamagedForCoop', '_qHoldState',
@@ -9001,7 +9459,7 @@ class LingShuGame {
       target: this.tutorialDone ? 1 : (TUTORIAL_CHAPTERS[this.tutorialStep]?.target || 1),
       done: this.tutorialDone,
     };
-    this.camera.zoom = 1.5;
+    this.camera.zoom = DEFAULT_CAMERA_ZOOM;
     this.marketMults = (data.marketMults && typeof data.marketMults === 'object' && !Array.isArray(data.marketMults))
       ? { ...data.marketMults }
       : initMarketPrices();
@@ -9298,6 +9756,7 @@ class LingShuGame {
       this.a11y = pendingA11y;
     }
     this.applyA11ySettings();
+    this._showEntryControlsGuide(5500);
     this.toast(`↺ 已成功${actionLabel}：【${this.sectName}】第 ${this.day} 日！`, 'good');
     // 仅在 showGameHud / applyA11ySettings / toast 均无异常完成后，再卸载旧叠加层并在最终收尾落盘 lingshu_a11y（彻底杜绝失败导入/读档写盘！）
     if (prevSpaceBattle) {

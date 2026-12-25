@@ -1163,7 +1163,7 @@ function _injectStyle() {
 .lsach-stack.boss-avoid{top:78px}
 .lsach-stack.boss-avoid-deep{top:98px}
 .lsach-stack.bottom-right{top:auto;left:auto;right:18px;bottom:108px;transform:none;flex-direction:column-reverse}
-.lsach-toast{pointer-events:auto;cursor:pointer;position:relative;width:316px;min-height:62px;display:flex;align-items:center;gap:10px;padding:8px 38px 8px 12px;box-sizing:border-box;
+.lsach-toast{pointer-events:auto;cursor:pointer;position:relative;width:clamp(340px,30vw,480px);max-width:calc(100vw - 32px);min-height:64px;display:flex;align-items:center;gap:10px;padding:9px 40px 9px 12px;box-sizing:border-box;
  background:radial-gradient(120% 140% at 0% 0%,rgba(214,69,47,.32),transparent 55%),linear-gradient(135deg,#2c130b 0%,#160a06 58%,#22100a 100%);
  border:1px solid rgba(233,196,106,.78);border-left:4px solid #c0392b;border-radius:4px;color:#f3e6c4;overflow:hidden;
  box-shadow:0 8px 24px rgba(0,0,0,.62),0 0 0 1px rgba(0,0,0,.68),0 0 16px rgba(233,196,106,.2),inset 0 0 0 1px rgba(255,233,168,.08);
@@ -1177,7 +1177,7 @@ function _injectStyle() {
 .lsach-toast .lsach-body{flex:1;min-width:0;position:relative;z-index:1}
 .lsach-toast .lsach-kicker{font-size:10px;letter-spacing:2px;color:#e07a5f;line-height:1.2;margin-bottom:1px;text-shadow:0 0 5px rgba(214,69,47,.45)}
 .lsach-toast .lsach-name{font-size:15px;font-weight:800;letter-spacing:1.5px;line-height:1.2;background:linear-gradient(180deg,#fff4c8,#f2c94c 55%,#c98a12);-webkit-background-clip:text;background-clip:text;color:transparent;font-family:"Noto Serif SC","Source Han Serif SC","STKaiti","KaiTi",serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lsach-toast .lsach-desc{font-size:11px;color:#d9c7a7;line-height:1.3;margin-top:1px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.lsach-toast .lsach-desc{font-size:12px;color:#d9c7a7;line-height:1.42;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .lsach-toast .lsach-rw{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px}
 .lsach-toast .lsach-chip{font-size:10px;padding:2px 5px}
 .lsach-chip{display:inline-block;font-size:11px;line-height:1;padding:3px 6px;border-radius:2px;background:rgba(233,196,106,.12);border:1px solid rgba(233,196,106,.35);color:#ffe9a8;white-space:nowrap}

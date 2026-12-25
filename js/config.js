@@ -62,7 +62,10 @@ export { NOBLE_ROLES, STRANGE_MOOD_DEMAND_POOL, ARTIFACT_PREFIXES, ARTIFACT_FORM
 import { ARSENAL_WEAPONS, ARSENAL_ENEMY_TYPES } from './arsenalCatalog.js';
 import { SURFACE_AEROSPACE_BUILDINGS } from './starportIndustry.js';
 
-export const TILE_SIZE = 32; // 像素渲染放大倍率为 2x (16x16 逻辑像素绘制为 32x32 屏幕像素)
+export const TILE_SIZE = 32; // 世界物理逻辑坐标单格单位（32 逻辑单位）
+export const TILE_DISPLAY_PX = 64; // 像素风标准单格屏幕显示像素（1格 = 64×64 CSS px，高清宋韵像素基准）
+export const HD_TEXEL_SCALE = 2; // 1 世界逻辑单位 = 2 高密像素纹素（1格 = 64×64 原生高密纹素）
+export const DEFAULT_CAMERA_ZOOM = TILE_DISPLAY_PX / TILE_SIZE; // 2.0：hdScale=2 高密精灵 1:1 整数像素直出，零抽行丢点
 export const MAP_W = 88;
 export const MAP_H = 88;
 

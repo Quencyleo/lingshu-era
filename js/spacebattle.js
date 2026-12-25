@@ -40,7 +40,7 @@ export const FLEET_DOCTRINES = {
     id: 'carrier_swarm',
     key: '1',
     name: '航母蜂群',
-    icon: '🐝',
+    icon: '',
     shortDesc: '截击机 +45% · 弹幕密度拉满',
     color: '#38f9d7',
   },
@@ -48,7 +48,7 @@ export const FLEET_DOCTRINES = {
     id: 'siege_artillery',
     key: '2',
     name: '重炮破盾',
-    icon: '☄️',
+    icon: '',
     shortDesc: '歼星炮CD -25% · 破盾/炮塔伤 +40%',
     color: '#fbbf24',
   },
@@ -56,7 +56,7 @@ export const FLEET_DOCTRINES = {
     id: 'sword_vanguard',
     key: '3',
     name: '御剑突袭',
-    icon: '⚔️',
+    icon: '',
     shortDesc: '机动 +30% · 降维星剑 +12 · 瞬移增伤',
     color: '#c084fc',
   },
@@ -65,32 +65,32 @@ export const FLEET_DOCTRINES = {
 // 安全兜底法则定义（优先以 cosmos.js/config.js getCosmicLayerLaws 返回的 law.effects 为唯一权威）
 const KNOWN_COSMIC_LAWS = {
   shield_null: {
-    id: 'shield_null', icon: '🛡️', name: '灵盾衰弱',
+    id: 'shield_null', icon: '', name: '灵盾衰弱',
     desc: '本维时空排斥护盾：敌我护盾上限 -45%，但双方舰体装甲与机动速度 +25%！',
     effects: { shieldMult: 0.55, hullMult: 1.25, speedMult: 1.25 },
   },
   twin_titans: {
-    id: 'twin_titans', icon: '👾', name: '双子泰坦',
+    id: 'twin_titans', icon: '', name: '双子泰坦',
     desc: '敌方深空母舰旁额外跃迁 1 艘护卫副泰坦；击破后额外获得 1.8 倍虚空结晶与科研！',
     effects: { twinTitans: true, rewardMult: 1.8 },
   },
   wormhole_ambush: {
-    id: 'wormhole_ambush', icon: '🌀', name: '虫洞伏击',
+    id: 'wormhole_ambush', icon: '', name: '虫洞伏击',
     desc: '亚空间裂缝极度活跃：敌方虫洞增援提速 +45%，但我方 [G] 曲率紧急增援消耗减半！',
     effects: { wormholeRateMult: 1.45, reinforceDiscount: 0.5 },
   },
   nebula_overcharge: {
-    id: 'nebula_overcharge', icon: '⚡', name: '高能星云',
+    id: 'nebula_overcharge', icon: '', name: '高能星云',
     desc: '高能灵子星云充盈战场：深空主炮与降维剑域冷却 -25%，舰队全武器伤害 +30%！',
     effects: { cdMult: 0.75, dmgMult: 1.30 },
   },
   gravity_well: {
-    id: 'gravity_well', icon: '🕳️', name: '黑洞引力井',
+    id: 'gravity_well', icon: '', name: '黑洞引力井',
     desc: '强引力畸变降低战机机动 -15%，但重炮、鱼雷与歼星主炮对泰坦伤害 +35%！',
     effects: { speedMult: 0.85, heavyDmgMult: 1.35 },
   },
   golden_ether: {
-    id: 'golden_ether', icon: '✨', name: '鸿蒙灵潮',
+    id: 'golden_ether', icon: '', name: '鸿蒙灵潮',
     desc: '星海灵气充沛：本维度每日朝贡与战利品 +60%，旗舰护盾回复速度 +40%！',
     effects: { tributeMult: 1.6, shieldRegenMult: 1.4 },
   },
@@ -1795,8 +1795,17 @@ body.space-battle-active #topLeftHud,
 body.space-battle-active #topRightHud,
 body.space-battle-active #vitalBars,
 body.space-battle-active #bottomHud,
+body.space-battle-active #colonyHudRoot,
+body.space-battle-active #chTacticalBar,
+body.space-battle-active #chSiegeSummary,
+body.space-battle-active #controlsLearnCard,
 body.space-battle-active #siegeRibbon,
 body.space-battle-active #cavernRibbon,
+body.space-battle-active #festivalBanner,
+body.space-battle-active #caravanBanner,
+body.space-battle-active #fishingMiniWidget,
+body.space-battle-active #contextHintBar,
+body.space-battle-active #interactionPrompt,
 body.space-battle-active #fishingWidget {
   display: none !important;
 }
@@ -2287,15 +2296,15 @@ function mountSpaceBattleHud(game, sb) {
     </div>
     <div class="sb-panel sb-loadout-bar" id="sbApexLoadoutBar">
       <span class="sb-lo-title" id="sbLoTitle">⚙️ 一阶·天工 战略装载</span>
-      <span class="sb-lo-group">🔋护盾模组 <b id="sbLoShieldVal">3</b> <button class="sb-lo-btn" id="sbLoShieldPlus" type="button">+护盾</button></span>
-      <span class="sb-lo-group">⚛️主炮/增援 <b id="sbLoCannonVal">3</b> <button class="sb-lo-btn" id="sbLoCannonPlus" type="button">+主炮</button></span>
+      <span class="sb-lo-group">护盾模组 <b id="sbLoShieldVal">3</b> <button class="sb-lo-btn" id="sbLoShieldPlus" type="button">+护盾</button></span>
+      <span class="sb-lo-group">主炮/增援 <b id="sbLoCannonVal">3</b> <button class="sb-lo-btn" id="sbLoCannonPlus" type="button">+主炮</button></span>
       <button class="sb-lo-btn confirm" id="sbLoConfirm" type="button">✓ 锁定配置</button>
     </div>` : ''}
 
     <div class="sb-panel sb-fleet-wrap">
       <div class="sb-fleet-top">
-        <span class="sb-flag-title" id="sbFlagTitle">🚀 太初仙舟战列旗舰</span>
-        <button class="sb-retreat-btn" id="sbBtnRetreat" type="button">🚩 曲率撤离</button>
+        <span class="sb-flag-title" id="sbFlagTitle">太初仙舟战列旗舰</span>
+        <button class="sb-retreat-btn" id="sbBtnRetreat" type="button">曲率撤离</button>
       </div>
       <div class="sb-bar-track">
         <div class="sb-bar-fill sb-bar-flag-hp" id="sbFlagHpFill" style="width:100%"></div>
@@ -2314,24 +2323,24 @@ function mountSpaceBattleHud(game, sb) {
         <span id="sbGodTag"></span>
       </div>
       <button class="sb-doctrine-mini" id="sbDoctrineMini" type="button" title="点击展开/切换三大出征舰队战术流派 [1/2/3]">
-        <span id="sbDoctrineMiniText">🐝 航母蜂群</span>
+        <span id="sbDoctrineMiniText">航母蜂群</span>
         <span style="color:#fde047;font-size:10px">[1/2/3]</span>
       </button>
       <div class="sb-supply-row" id="sbSupplyRow" style="display:none"></div>
     </div>
 
     <div class="sb-panel sb-doctrine-bar" id="sbDoctrineBar">
-      <span class="sb-doc-label" id="sbDocHeader">⚔️ 出征流派</span>
+      <span class="sb-doc-label" id="sbDocHeader">出征流派</span>
       <button class="sb-doc-btn" id="sbDocCarrier" type="button" data-doc="carrier_swarm">
-        <strong>[1] 🐝 航母蜂群</strong>
+        <strong>[1] 航母蜂群</strong>
         <span>截击机 +45% · 弹幕密度拉满</span>
       </button>
       <button class="sb-doc-btn" id="sbDocSiege" type="button" data-doc="siege_artillery">
-        <strong>[2] ☄️ 重炮破盾</strong>
+        <strong>[2] 重炮破盾</strong>
         <span>歼星炮CD -25% · 破盾/塔伤 +40%</span>
       </button>
       <button class="sb-doc-btn" id="sbDocSword" type="button" data-doc="sword_vanguard">
-        <strong>[3] ⚔️ 御剑突袭</strong>
+        <strong>[3] 御剑突袭</strong>
         <span>机动 +30% · 降维星剑 +12 · 瞬移增伤</span>
       </button>
       <button class="sb-doc-fold" id="sbDocFold" type="button" title="收起流派浮条">▾</button>
@@ -2599,7 +2608,7 @@ function syncHud(game, sb, force = false) {
   }
   const aliveSpires = boss.spires.filter((sp) => sp.hp > 0).length;
 
-  h.bossName.textContent = `☠️ ${boss.name}`;
+  h.bossName.textContent = boss.name;
   h.scaleBadge.textContent = sb.theme.badge;
   h.spireCount.textContent = `轨道炮塔 ${aliveSpires}/${boss.spires.length}`;
 
@@ -2618,29 +2627,29 @@ function syncHud(game, sb, force = false) {
 
   if (sb.victorySeq) {
     h.bossWarn.textContent = sb.apexTrial
-      ? '✦ 万界归宗！太初归源星主彻底陨落，已解锁【携带法则轮回转生】！'
-      : '✨ 超新星坍缩！敌方星际泰坦已灰飞烟灭！';
+      ? '万界归宗！太初归源星主彻底陨落，已解锁【携带法则轮回转生】！'
+      : '超新星坍缩！敌方星际泰坦已灰飞烟灭！';
   } else if (sb.apexTrial && sb.apex?.stage === 2 && sb.apex.crystals.some((c) => c.hp > 0)) {
     const aliveCr = sb.apex.crystals.filter((c) => c.hp > 0).length;
-    h.bossWarn.textContent = `🔮 二阶·道法：星主逆转法则回充中！速以 [Q/E/F] 击碎 ${aliveCr} 枚逆转法则晶核！`;
+    h.bossWarn.textContent = `二阶·道法：星主逆转法则回充中！速以 [Q/E/F] 击碎 ${aliveCr} 枚逆转法则晶核！`;
   } else if (boss.deathRay.state === 'telegraph') {
-    h.bossWarn.textContent = '⚠️ 警告！绯红歼灭死光正在充能 — 右键/LT 曲率瞬移闪避！';
+    h.bossWarn.textContent = '警告！绯红歼灭死光正在充能 — 右键/LT 曲率瞬移闪避！';
   } else if (boss.deathRay.state === 'firing') {
-    h.bossWarn.textContent = '🔥 绯红死光横扫星域！保持机动绕行！';
+    h.bossWarn.textContent = '绯红死光横扫星域！保持机动绕行！';
   } else if (sb.apexTrial && sb.apex?.stage === 3) {
-    h.bossWarn.textContent = '🏮 三阶·归宗：残火长明，同袍星舰并肩切入！一举斩落太初归源星主！';
+    h.bossWarn.textContent = '三阶·归宗：残火长明，同袍星舰并肩切入！一举斩落太初归源星主！';
   } else if (sb.wormholes.some((w) => w.team === 'ally')) {
-    h.bossWarn.textContent = '🌀 蓝金曲率虫洞开启！地面工厂精英增援星舰跃迁抵达！';
+    h.bossWarn.textContent = '蓝金曲率虫洞开启！地面工厂精英增援星舰跃迁抵达！';
   } else if (sb.wormholes.some((w) => w.team !== 'ally')) {
-    h.bossWarn.textContent = '🌀 空间跃迁虫洞开启！敌方星际增援编队正在跃出！';
+    h.bossWarn.textContent = '空间跃迁虫洞开启！敌方星际增援编队正在跃出！';
   } else if (sb.dimCannonBeam && sb.dimCannonBeam.timer > 0) {
-    h.bossWarn.textContent = '☄️ 【降维律令炮】跨星域主炮打击命中！敌方护盾瓦解！';
+    h.bossWarn.textContent = '【降维律令炮】跨星域主炮打击命中！敌方护盾瓦解！';
   } else if (boss.phase >= 2) {
-    h.bossWarn.textContent = '⚡ 泰坦进入狂暴二阶段 · 弹幕密度与跃迁频率全面激增！';
+    h.bossWarn.textContent = '泰坦进入狂暴二阶段 · 弹幕密度与跃迁频率全面激增！';
   } else {
     h.bossWarn.textContent = sb.apexTrial
-      ? '⚙️ 一阶·天工：下方可调配战略装载配额（护盾 vs 主炮/增援），全力推进至 66%！'
-      : '🎯 优先摧毁6座轨道炮塔，削弱泰坦护盾再生与弹幕压制';
+      ? '一阶·天工：下方可调配战略装载配额（护盾 vs 主炮/增援），全力推进至 66%！'
+      : '优先摧毁6座轨道炮塔，削弱泰坦护盾再生与弹幕压制';
   }
 
   // 同步终极试炼三阶段指示器、战略装载条与伙伴救场切入横幅
@@ -2714,7 +2723,7 @@ function syncHud(game, sb, force = false) {
       if (fs.shieldBonus > 0) segs.push(`盾+${Math.round(fs.shieldBonus * 100)}%`);
       if (fs.fireBonus > 0) segs.push(`火+${Math.round(fs.fireBonus * 100)}%`);
       if (fs.penBonus > 0) segs.push(`破+${Math.round(fs.penBonus * 100)}%`);
-      parts.push(`🏭 工厂直供：${segs.join(' ')}`);
+      parts.push(`工厂直供：${segs.join(' ')}`);
     }
     if (sb.relicMods?.count > 0) {
       parts.push(`✦ 遗物 ×${sb.relicMods.count}`);

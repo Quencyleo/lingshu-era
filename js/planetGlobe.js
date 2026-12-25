@@ -1158,7 +1158,7 @@ export class PlanetGlobeView {
     this.dpr = 1;
     this.cx = this.width * 0.5;
     this.cy = this.height * 0.5;
-    this.baseRadius = Math.min(this.width, this.height) * 0.39;
+    this.baseRadius = Math.min(this.width, this.height) * 0.43;
 
     // 相机旋转角（度）与惯性速度
     this.viewLon = 0;
@@ -1167,7 +1167,7 @@ export class PlanetGlobeView {
     this.velLat = 0;
     this.zoom = 1.0;
     this.minZoom = Number(opts.minZoom) || 0.72;
-    this.maxZoom = Number(opts.maxZoom) || 2.35;
+    this.maxZoom = Number(opts.maxZoom) || 6.5;
 
     // 自动平滑对焦目标
     this._focusTarget = null;
@@ -1188,6 +1188,12 @@ export class PlanetGlobeView {
     this._sphereCtx = null;
     this._sphereImageData = null;
     this._sphereU32 = null;
+    this._viewCanvas = null;
+    this._viewCtx = null;
+    this._viewImageData = null;
+    this._viewU32 = null;
+    this._viewW = 0;
+    this._viewH = 0;
     this._textWidthCache = new Map();
 
     // 预烘焙大气外发光贴图（尺寸变化时重建一次，运行期 0 次 createRadialGradient！）
@@ -1287,12 +1293,37 @@ export class PlanetGlobeView {
     this._sphereU32 = new Uint32Array(s * s);
   }
 
-  _ensureHaloBuffer(radius) {
-    const r = Math.max(40, Math.round(radius));
-    if (this._haloCanvas && Math.abs(this._haloRadius - r) <= 2) return;
+  _ensureViewBuffer() {
+    const vw = Math.max(120, Math.ceil(this.width * 0.5));
+    const vh = Math.max(120, Math.ceil(this.height * 0.5));
+    if (this._viewU32 && this._viewW === vw && this._viewH === vh) return true;
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      try {
+        const c = document.createElement('canvas');
+        c.width = vw;
+        c.height = vh;
+        const ctx = c.getContext('2d');
+        if (ctx) {
+          const img = ctx.createImageData(vw, vh);
+          this._viewCanvas = c;
+          this._viewCtx = ctx;
+          this._viewImageData = img;
+          this._viewU32 = new Uint32Array(img.data.buffer);
+          this._viewW = vw;
+          this._viewH = vh;
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  _ensureHaloBuffer() {
+    if (this._haloCanvas) return;
     if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
 
-    const pad = Math.round(r * 0.28);
+    const r = 160;
+    const pad = 45;
     const size = (r + pad) * 2;
     const c = document.createElement('canvas');
     c.width = size;
@@ -1397,7 +1428,7 @@ export class PlanetGlobeView {
     this.dpr = safeDpr;
     this.cx = nw * 0.5;
     this.cy = nh * 0.5;
-    this.baseRadius = Math.min(nw, nh) * 0.385;
+    this.baseRadius = Math.min(nw, nh) * 0.43;
 
     if (this.canvas) {
       const targetW = Math.round(nw * safeDpr);
@@ -1414,6 +1445,7 @@ export class PlanetGlobeView {
 
   setZoom(nextZoom) {
     this.zoom = clamp(Number(nextZoom) || 1, this.minZoom, this.maxZoom);
+    if (this._focusTarget) this._focusTarget.zoom = null;
     return this.zoom;
   }
 
@@ -1869,7 +1901,7 @@ export class PlanetGlobeView {
 
     const onWheel = (ev) => {
       if (typeof ev.preventDefault === 'function') ev.preventDefault();
-      const factor = ev.deltaY > 0 ? 0.90 : 1.11;
+      const factor = ev.deltaY > 0 ? 0.84 : 1.19;
       this.setZoom(this.zoom * factor);
       this._idleTimer = 0;
       callbacks.onZoom?.(this.zoom);
@@ -1883,7 +1915,7 @@ export class PlanetGlobeView {
         callbacks.onReturnToGround?.(hit);
         return;
       }
-      this.focusLonLat(hit.lon, hit.lat, { zoom: Math.min(this.maxZoom, Math.max(1.45, this.zoom * 1.25)) });
+      this.focusLonLat(hit.lon, hit.lat, { zoom: Math.min(this.maxZoom, Math.max(2.0, this.zoom * 1.48)) });
       callbacks.onDoubleClick?.(hit);
     };
 
@@ -2106,6 +2138,232 @@ export class PlanetGlobeView {
     }
   }
 
+  // 高倍放大视口光栅化（zoom > ~1.1× 至 6.5×）：直绘 2× 锐利视口缓冲 + 像素斜角海岸柔化与微地貌纹理
+  _renderZoomedViewport(sunDirX, sunDirY, sunDirZ, radius) {
+    const baked = this.baked;
+    if (!baked || !this._ensureViewBuffer()) return false;
+    const outU32 = this._viewU32;
+    const vw = this._viewW;
+    const vh = this._viewH;
+    const texW = baked.width;
+    const texH = baked.height;
+    const maskW = texW - 1;
+    const albedoU32 = baked.albedoU32;
+    const biomeIds = baked.biomeIds;
+    const nightLights = baked.nightLights;
+    const clouds = baked.clouds;
+
+    const vLon = this.viewLon * DEG2RAD;
+    const vLat = this.viewLat * DEG2RAD;
+    const sinVLon = Math.sin(vLon);
+    const cosVLon = Math.cos(vLon);
+    const sinVLat = Math.sin(vLat);
+    const cosVLat = Math.cos(vLat);
+
+    const r00 = cosVLon;
+    const r01 = -sinVLat * sinVLon;
+    const r02 = cosVLat * sinVLon;
+    const r11 = cosVLat;
+    const r12 = sinVLat;
+    const r20 = -sinVLon;
+    const r21 = -sinVLat * cosVLon;
+    const r22 = cosVLat * cosVLon;
+
+    let hx = sunDirX + r02;
+    let hy = sunDirY + r12;
+    let hz = sunDirZ + r22;
+    const hLen = Math.hypot(hx, hy, hz) || 1;
+    hx /= hLen;
+    hy /= hLen;
+    hz /= hLen;
+
+    const cloudShift = Math.floor(this.cloudAngle * texW) & maskW;
+    const useClouds = this.showClouds;
+    const useDayNight = this.showDayNight;
+    const lightPulse = 0.90 + Math.sin(this._elapsed * 3.2) * 0.10;
+    const stepX = this.width / vw;
+    const stepY = this.height / vh;
+    const invR = 1 / Math.max(1, radius);
+    const cx = this.cx;
+    const cy = this.cy;
+    const seedVal = (this.seed || 2026) | 0;
+    const useMicro = this.zoom >= 1.85;
+
+    let idx = 0;
+    for (let py = 0; py < vh; py++) {
+      const ny = (cy - (py + 0.5) * stepY) * invR;
+      const ny2 = ny * ny;
+      const r01ny = r01 * ny;
+      const r11ny = r11 * ny;
+      const r21ny = r21 * ny;
+
+      for (let px = 0; px < vw; px++, idx++) {
+        const nx = ((px + 0.5) * stepX - cx) * invR;
+        const r2 = nx * nx + ny2;
+        if (r2 > 1.0) {
+          outU32[idx] = 0;
+          continue;
+        }
+        const nz = Math.sqrt(1.0 - r2);
+        const wx = r00 * nx + r01ny + r02 * nz;
+        const wy = r11ny + r12 * nz;
+        const wz = r20 * nx + r21ny + r22 * nz;
+
+        let uF = (Math.atan2(wx, wz) * INV_TWO_PI + 0.5) * texW;
+        if (uF < 0) uF += texW;
+        else if (uF >= texW) uF -= texW;
+        const wyC = wy < -1 ? -1 : (wy > 1 ? 1 : wy);
+        let vF = (0.5 - Math.asin(wyC) / Math.PI) * texH;
+        if (vF < 0) vF = 0;
+        else if (vF >= texH) vF = texH - 0.0001;
+
+        const iuBase = Math.floor(uF);
+        const ivBase = Math.floor(vF);
+        let iu = iuBase & maskW;
+        let iv = ivBase;
+
+        // 像素风 45° 斜角柔化：消除高倍放大下海岸线与地貌边界的生硬方块锯齿
+        const fu = uF - iuBase;
+        const fv = vF - ivBase;
+        const dfu = fu < 0.5 ? (0.5 - fu) : (fu - 0.5);
+        const dfv = fv < 0.5 ? (0.5 - fv) : (fv - 0.5);
+        let tIdx = iv * texW + iu;
+        if (dfu + dfv > 0.54) {
+          const iuN = (fu < 0.5 ? (iu - 1) : (iu + 1)) & maskW;
+          const ivN = fv < 0.5 ? (iv > 0 ? iv - 1 : 0) : (iv < texH - 1 ? iv + 1 : texH - 1);
+          const b0 = biomeIds[tIdx];
+          const bH = biomeIds[iv * texW + iuN];
+          const bV = biomeIds[ivN * texW + iu];
+          if (bH === bV && bH !== b0) {
+            iu = iuN;
+            tIdx = iv * texW + iuN;
+          }
+        }
+
+        const col = albedoU32[tIdx];
+        let cr = col & 255;
+        let cg = (col >>> 8) & 255;
+        let cb = (col >>> 16) & 255;
+        const bCode = biomeIds[tIdx];
+
+        if (useMicro) {
+          const mu = (uF * 4) | 0;
+          const mv = (vF * 4) | 0;
+          const mh = (Math.imul(mu, 374761393) + Math.imul(mv, 668265263) + seedVal) >>> 0;
+          const grain = ((mh ^ (mh >>> 13)) & 7) - 3.5;
+          if (bCode <= 2 || bCode === 15) {
+            const wave = grain * 1.4;
+            cr += wave * 0.7;
+            cg += wave;
+            cb += wave * 1.1;
+          } else {
+            const relief = grain * 2.1;
+            cr += relief;
+            cg += relief * 0.95;
+            cb += relief * 0.85;
+          }
+        }
+
+        const ndotl = wx * sunDirX + wy * sunDirY + wz * sunDirZ;
+        let shadeR = 1.0;
+        let shadeG = 1.0;
+        let shadeB = 1.0;
+        let nightFactor = 0;
+
+        if (useDayNight) {
+          if (ndotl >= 0.14) {
+            const d = 0.34 + ndotl * 0.70;
+            shadeR = d * 1.02;
+            shadeG = d;
+            shadeB = d * 0.96;
+          } else if (ndotl > -0.18) {
+            const t = (ndotl + 0.18) * 3.125;
+            const twilight = 4 * t * (1 - t);
+            const base = 0.15 + t * 0.32;
+            shadeR = base + twilight * 0.26;
+            shadeG = base + twilight * 0.10;
+            shadeB = base + 0.08 - twilight * 0.04;
+            nightFactor = (1 - t) * (1 - t);
+          } else {
+            shadeR = 0.14;
+            shadeG = 0.18;
+            shadeB = 0.30;
+            nightFactor = 1.0;
+          }
+        } else {
+          const d = 0.45 + (nz > 0 ? nz * 0.60 : 0);
+          shadeR = d;
+          shadeG = d;
+          shadeB = d;
+        }
+
+        let spec = 0;
+        if (ndotl > 0.04 && (bCode <= 2 || bCode === 15)) {
+          const ndoth = wx * hx + wy * hy + wz * hz;
+          if (ndoth > 0.74) {
+            const s2 = (ndoth - 0.74) * 3.846;
+            spec = s2 * s2 * s2 * 52 * ndotl;
+          }
+        }
+
+        let r = cr * shadeR + spec * 1.05;
+        let g = cg * shadeG + spec;
+        let b = cb * shadeB + spec * 0.90;
+
+        if (nightFactor > 0.05) {
+          const nl = nightLights[tIdx];
+          if (nl > 4) {
+            const glow = (nl * 0.0039215686) * nightFactor * lightPulse;
+            r += 255 * glow;
+            g += 196 * glow;
+            b += 92 * glow;
+          }
+        }
+
+        if (useClouds) {
+          const cu = (iu - cloudShift) & maskW;
+          const cVal = clouds[iv * texW + cu];
+          if (cVal > 14) {
+            const ca = cVal * (this.zoom >= 3.0 ? 0.0014 : 0.0021);
+            let cLit = 0.95;
+            if (useDayNight) {
+              cLit = ndotl * 0.85 + 0.38;
+              if (cLit < 0.18) cLit = 0.18;
+              else if (cLit > 1.04) cLit = 1.04;
+            }
+            const invCa = 1 - ca;
+            r = r * invCa + 246 * cLit * ca;
+            g = g * invCa + 249 * cLit * ca;
+            b = b * invCa + 255 * (cLit + 0.04) * ca;
+          }
+        }
+
+        const invZ = 1 - nz;
+        const rim = invZ * invZ * Math.sqrt(invZ);
+        if (rim > 0.01) {
+          let dayRim = 0.82;
+          if (useDayNight) {
+            dayRim = ndotl * 0.65 + 0.42;
+            if (dayRim < 0.14) dayRim = 0.14;
+            else if (dayRim > 0.92) dayRim = 0.92;
+          }
+          const ra = rim * 0.68 * dayRim;
+          r += 72 * ra;
+          g += 176 * ra;
+          b += 248 * ra;
+        }
+
+        const ri = r > 255 ? 255 : (r < 0 ? 0 : r | 0);
+        const gi = g > 255 ? 255 : (g < 0 ? 0 : g | 0);
+        const bi = b > 255 ? 255 : (b < 0 ? 0 : b | 0);
+        outU32[idx] = (0xff000000 | (bi << 16) | (gi << 8) | ri) >>> 0;
+      }
+    }
+
+    this._viewCtx.putImageData(this._viewImageData, 0, 0);
+    return true;
+  }
+
   // ============================================================================
   //  主渲染循环（60~120 FPS，全零系统 Emoji，纯像素/哑光国风星仪美学）
   // ============================================================================
@@ -2176,15 +2434,22 @@ export class PlanetGlobeView {
     const sunY = Math.sin(sunLatRad);
     const sunZ = Math.cos(sunLatRad) * Math.cos(sunLonRad);
 
-    // 3) 极速 3D 球面像素光栅化
-    this._renderSphereBuffer(sunX, sunY, sunZ);
+    // 3) 极速 3D 球面像素光栅化（高倍放大时自动切换 2× 锐利视口缓冲，彻底消除大块像素锯齿）
+    const ctx = this.ctx;
+    const radius = this.getCurrentRadius();
+    const useZoomedView = Boolean(ctx && radius > this.sphereRes * 0.62);
+    let drewZoomed = false;
+    if (useZoomedView) {
+      drewZoomed = this._renderZoomedViewport(sunX, sunY, sunZ, radius);
+    }
+    if (!drewZoomed) {
+      this._renderSphereBuffer(sunX, sunY, sunZ);
+    }
 
     // 4) 合成至目标 Canvas2D（无 DOM 时跳过 2D 绘制仅测光栅化性能）
-    const ctx = this.ctx;
     if (ctx) {
       const W = this.width;
       const H = this.height;
-      const radius = this.getCurrentRadius();
 
       ctx.save();
       if (this.dpr !== 1) ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -2195,16 +2460,20 @@ export class PlanetGlobeView {
       ctx.fillRect(0, 0, W, H);
       this._drawStarfield(ctx, W, H);
 
-      // 4B) 预烘焙蔚蓝大气边缘辉光（0 次每帧 createRadialGradient！）
-      this._ensureHaloBuffer(radius);
-      if (this._haloCanvas) {
-        const hs = this._haloCanvas.width;
-        ctx.drawImage(this._haloCanvas, Math.round(this.cx - hs * 0.5), Math.round(this.cy - hs * 0.5));
+      // 4B) 预烘焙蔚蓝大气边缘辉光（固定缓冲复用，零缩放重分配）
+      if (radius < Math.hypot(this.cx, this.cy) + 48) {
+        this._ensureHaloBuffer();
+        if (this._haloCanvas && this._haloRadius > 0) {
+          const hs = Math.round(radius * (this._haloCanvas.width / this._haloRadius));
+          ctx.drawImage(this._haloCanvas, Math.round(this.cx - hs * 0.5), Math.round(this.cy - hs * 0.5), hs, hs);
+        }
       }
 
       // 4C) 绘制 3D 像素星球主体（锐利像素风，零亚像素模糊）
-      if (this._sphereCanvas) {
-        ctx.imageSmoothingEnabled = false;
+      ctx.imageSmoothingEnabled = false;
+      if (drewZoomed && this._viewCanvas) {
+        ctx.drawImage(this._viewCanvas, 0, 0, W, H);
+      } else if (this._sphereCanvas) {
         const d = Math.round(radius * 2);
         ctx.drawImage(this._sphereCanvas, Math.round(this.cx - d * 0.5), Math.round(this.cy - d * 0.5), d, d);
       }
@@ -2827,6 +3096,10 @@ export class PlanetGlobeView {
     this._sphereCtx = null;
     this._sphereImageData = null;
     this._sphereU32 = null;
+    this._viewCanvas = null;
+    this._viewCtx = null;
+    this._viewImageData = null;
+    this._viewU32 = null;
     this._haloCanvas = null;
     this.baked = null;
     this.markers.length = 0;

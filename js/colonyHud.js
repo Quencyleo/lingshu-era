@@ -48,6 +48,26 @@ const NEEDS = { hunger: '饱食', rest: '精力', recreation: '雅趣', comfort:
 const DIR = ['北', '东', '南', '西'];
 const SPRINKLER_LABELS = { sprinkler_basic: '十字 4 格', sprinkler_quality: '3×3（8 格）', sprinkler_jade: '5×5（24 格）' };
 const QUALITY_CN = { silver: '银星', gold: '金星' };
+const GROUND_LABELS = Object.freeze({
+  grass: '青草地', sand: '沙洲', water: '灵泉水', cave_stone: '山腹岩地', dirt: '沃土',
+  mountain: '山岩地', bamboo: '翠竹林', snow: '雪原', tundra: '寒霜冻土', stone: '石地',
+  rich_loam: '深润黑沃土', jungle_moss: '雨林苔藓土', swamp_mud: '灵泽泥沼土',
+  savanna: '暖阳疏草地', desert_sand: '流沙金漠', red_sandstone: '丹霞赤岩地',
+  taiga_floor: '寒林松针地', glacier_ice: '太阴玄冰面', volcanic_ash: '赤煞火山灰',
+  beach_sand: '金沙海岸滩',
+  stone_floor: '神行青砖', road: '宗门青道', courtyard: '宗门庭院', ruins_plain: '旧世荒原',
+  ruin_floor: '废墟地砖', ruin_wall: '废墟残垣', cursed: '煞气荒地', siege_stone: '城关青石',
+  lava_moat: '熔岩护城河', poison_moat: '瘴毒壕沟', void_space: '星海虚空', space_deck: '仙舰甲板',
+  cavern: '地下矿洞', reclaimed_land: '填海灵土', spirit_rift: '地脉裂隙',
+  fungus_floor: '幽暗菌毯', lava: '炽热岩浆', magma_tile: '炽热岩浆', basalt: '深层玄武岩',
+});
+const STARTER_BASIC_BLDGS = new Set([
+  'campfire', 'bed_house', 'storage_chest', 'workbench', 'alchemy_stove',
+  'wood_table', 'stone_floor', 'spirit_lamp', 'well',
+]);
+const TIER2_GRAND_BLDGS = new Set([
+  'sect_palace', 'alchemy_hall', 'spiral_stair', 'monument', 'hero_monument',
+]);
 const isPastoralFieldDevice = id => Object.hasOwn(SPRINKLER_RADII, id) || id === 'scarecrow_ward';
 const number = value => Math.max(0, Math.floor(Number(value) || 0));
 const percent = n => Math.round(Math.max(0, Math.min(1, n || 0)) * 100);
@@ -230,9 +250,12 @@ export class ColonyHudController {
     try { return typeof Ranching.getPenInfoAt === 'function' ? Ranching.getPenInfoAt(this.game, tx, ty) : null; } catch { return null; }
   }
 
-  portrait(parent, d, size) {
+  portrait(parent, d, size, dirOverride = null) {
+    const dir = dirOverride || d?.facingDir || 'south';
     let url;
-    try { url = getCharacterPortraitDataUrl(d) || getPortraitDataUrl(getPortraitKeyForDisciple(d)); } catch { /* Canvas may be unavailable during startup. */ }
+    try {
+      url = getCharacterPortraitDataUrl(d, { dir }) || getPortraitDataUrl(getPortraitKeyForDisciple(d), dir);
+    } catch { /* Canvas may be unavailable during startup. */ }
     if (url) picture(parent, url, size);
     else this.icon(parent, 'colony', size);
   }
@@ -256,6 +279,7 @@ export class ColonyHudController {
       el.setAttribute('aria-label', title);
       for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu', 'wheel', 'keydown']) {
         el.addEventListener(type, e => {
+          if (type === 'keydown' && !e.target?.closest?.('input,textarea,select,[contenteditable=true]')) return;
           e.stopPropagation();
           if (type === 'contextmenu') e.preventDefault();
         });
@@ -276,15 +300,17 @@ export class ColonyHudController {
       this.leftObserver.observe(left);
     }
     this.inspector = widget('chInspectorCard', 'ch-inspector-card ch-panel', '检视');
-    this.inspector.style.height = '200px';
     this.drawer = widget('chArchitectDrawer', 'ch-architect-drawer ch-panel', '营造与划区');
     this.functions = widget('chFunctionBar', 'ch-function-bar ch-panel', '宗门功能');
+    this.hoverTileCard = element(root, 'ch-hover-tile-card hidden', '', 'div');
+    this.hoverTileCard.id = 'chHoverTileCard';
+    this.widgets.push(this.hoverTileCard);
     this.resonancePill = element(root, 'ch-reso-pill hidden', '', 'div');
     this.resonancePill.id = 'chResonancePill';
-    this.resonancePill.style.cssText = 'position:fixed;right:10px;bottom:52px;z-index:32;pointer-events:none;display:flex;align-items:center;gap:6px;white-space:nowrap;';
+    this.resonancePill.style.cssText = 'position:fixed;right:94px;bottom:86px;z-index:32;pointer-events:none;display:flex;align-items:center;gap:6px;white-space:nowrap;';
     this.widgets.push(this.resonancePill);
     this.depthBar = widget('chDepthBar', 'ch-depth-bar ch-panel', '地层深度');
-    this.depthBar.style.cssText = 'position:fixed;left:10px;bottom:56px;z-index:34;pointer-events:auto;display:flex;align-items:center;gap:4px;padding:4px 6px;';
+    this.depthBar.style.cssText = 'position:fixed;right:94px;bottom:86px;z-index:34;pointer-events:auto;display:flex;align-items:center;gap:4px;padding:4px 6px;';
     this.depthButtons = {};
     for (const [z, lbl] of [[0, '地表 Z0'], [-1, '岩穴 Z-1'], [-2, '菌林 Z-2'], [-3, '熔岩 Z-3']]) {
       const btn = button(this.depthBar, 'ch-btn sm', lbl, () => {
@@ -327,18 +353,27 @@ export class ColonyHudController {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || g.running === false ||
         g.ui?.currentModal || g.activeEvent || g.npcDialogueOpen) return;
     const edit = e.target?.closest?.('input,textarea,select,[contenteditable=true]');
-    const key = e.code || e.key;
+    const rawKey = e.code || e.key;
+    const key = (typeof g.resolveLogicalKeyCode === 'function' && e.code)
+      ? g.resolveLogicalKeyCode(e.code)
+      : rawKey;
     if (edit && (key !== 'Escape' || !this.root.contains(edit))) return;
     let handler;
     if (key === 'F3' && canUseFactory(g)) handler = () => this.toggleLogisticsOverlay();
     if (key === 'KeyB' && unlocked(g, 'build') && layer(g) !== 'siege') handler = () => this.toggleArchitect();
-    if (key === 'KeyR' && g.buildSelection) handler = () => {
+    if ((key === 'KeyT' || key === 'KeyR') && (g.buildSelection || g.getActiveSlot?.()?.type === 'build')) handler = () => {
       if (g.activeBlueprint) g.activeBlueprint = rotateBlueprint(g.activeBlueprint) || g.activeBlueprint;
       else g.buildDir = ((g.buildDir ?? 1) + 1) % 4;
+      g.audio?.play?.('click');
+      g.ui?.updateHud?.();
     };
     if (key === 'Escape') {
       if (this.state.architectOpen) handler = () => this.closeArchitect(true);
-      else if (this.state.selectedEntity && !g.buildSelection && !g.activeZoneTool) handler = () => this.clearSelection();
+      else if (this.state.selectedEntity && !g.buildSelection && !g.activeZoneTool) {
+        const inspVisible = !!(this.inspector && !this.inspector.classList.contains('hidden') && this.inspector.style.display !== 'none');
+        if (inspVisible) handler = () => this.clearSelection();
+        else this.clearSelection();
+      }
     }
     if (!handler) return;
     e.preventDefault();
@@ -398,7 +433,9 @@ export class ColonyHudController {
     if (!tile) return this.clearSelection();
     const anchor = getBuildingAnchorTile(world, tile);
     if (anchor?.building) return this.selectEntity({ kind: 'building', ref: anchor.building, tx: anchor.x, ty: anchor.y });
-    return this.selectEntity({ kind: tile.crop ? 'crop' : 'tile', ref: tile.crop || tile, tx, ty });
+    if (tile.crop) return this.selectEntity({ kind: 'crop', ref: tile.crop, tx, ty });
+    // 点击空地/地板不再弹出大检视卡遮挡视线，改由固定区域悬停微条展示地貌信息，并自动收起旧选区
+    return this.clearSelection();
   }
 
   onMap(d) {
@@ -472,22 +509,36 @@ export class ColonyHudController {
         el.addEventListener('dblclick', () => this.center(sel));
         el.addEventListener('contextmenu', e => { e.preventDefault(); this.draft(d); });
         const mood = element(el, 'ch-pawn-mood-bg');
-        this.portrait(element(el, 'ch-pawn-portrait'), d, 32);
+        const portraitBox = element(el, 'ch-pawn-portrait');
+        const initDir = d.facingDir || 'south';
+        this.portrait(portraitBox, d, 32, initDir);
         const weapon = element(el, 'ch-pawn-weapon');
         const draft = element(el, 'ch-pawn-draft-badge');
         this.icon(draft, 'draft', 12);
         const hp = element(element(el, 'ch-pawn-hp-track'), 'ch-pawn-hp-fill');
         const name = element(el, 'ch-pawn-name');
-        card = { el, mood, hp, name, weapon, draft };
+        card = { el, mood, hp, name, weapon, draft, portraitBox, dir: initDir, appSig: null };
         this.cards.set(d, card);
       }
       const ratio = percent(d.hp / (d.maxHp || 100)), mood = number(d.mood ?? 75);
       const selected = this.state.selectedEntity?.ref === d || !!d.selected;
       const weapon = d.loadout?.rifle || d.weaponId || d.weapon?.id || (d.role === 'soldier' ? 'sword' : '');
-      const sig = [ratio, mood, d.drafted, weapon, d.name, selected, d.hp, d.maxHp].join('|');
+      const dir = d.facingDir || 'south';
+      const appSig = d.appearance
+        ? `${d.appearance.lineageIdx ?? d.appearance.lineage ?? ''}:${d.appearance.hairIdx ?? d.appearance.hairStyle ?? ''}:${d.appearance.outfitIdx ?? d.appearance.robeColor ?? ''}`
+        : '';
+      const bio = ColonySim.composeColonistBio(d);
+      const ageMeta = ColonySim.getAgeStageMeta(d.age);
+      const sig = [ratio, mood, d.drafted, weapon, d.name, selected, d.hp, d.maxHp, dir, appSig, bio.lineageName, ageMeta.age].join('|');
       if (sig === card.sig) continue;
       card.sig = sig;
-      card.el.title = clean(d.name + ' · 心情 ' + mood + ' · 气血 ' + number(d.hp) + '/' + (d.maxHp || 100) + '\n单击检视 · 双击定位 · 右键征召');
+      if (card.dir !== dir || card.appSig !== appSig) {
+        card.portraitBox.replaceChildren();
+        this.portrait(card.portraitBox, d, 32, dir);
+        card.dir = dir;
+        card.appSig = appSig;
+      }
+      card.el.title = clean(`${d.name} · ${bio.lineageName} · ${ageMeta.age}岁 · 心情 ${mood} · 气血 ${number(d.hp)}/${d.maxHp || 100}\n单击检视 · 双击定位 · 右键征召`);
       card.el.classList.toggle('selected', selected);
       card.el.classList.toggle('drafted', !!d.drafted);
       card.el.setAttribute('aria-pressed', String(selected));
@@ -584,7 +635,8 @@ export class ColonyHudController {
     const head = element(this.inspector, 'ch-insp-head');
     const left = element(head, 'ch-insp-head-left');
     const icon = element(left, 'ch-insp-icon');
-    if (kind === 'disciple') this.portrait(icon, b, 28);
+    const initDir = kind === 'disciple' ? (b.facingDir || 'south') : null;
+    if (kind === 'disciple') this.portrait(icon, b, 28, initDir);
     else if (kind === 'beast') this.unitSprite(icon, speciesOf(b), 28);
     else this.sprite(icon, kind === 'crop' ? CROPS[b.id]?.yieldItem : b.id || kind, 28);
     const titles = element(left, 'ch-insp-title-wrap');
@@ -597,7 +649,7 @@ export class ColonyHudController {
     const body = element(this.inspector, 'ch-insp-body');
     body.style.cssText = 'gap:0;padding:6px 12px';
     const foot = element(this.inspector, 'ch-insp-actions');
-    const ui = this.inspectorUI = { title, sub, status, body, bars: {}, rows: {} };
+    const ui = this.inspectorUI = { title, sub, status, body, icon, portraitDir: initDir, bars: {}, rows: {} };
     const action = (text, fn, cls = '') => {
       const btn = button(foot, 'ch-btn sm ' + cls, text, fn);
       return btn;
@@ -1029,7 +1081,11 @@ export class ColonyHudController {
         rest: number(d.needs?.rest ?? 88), recreation: number(d.needs?.recreation ?? 82), comfort: number(d.needs?.comfort ?? 70) };
       const gear = [d.loadout?.armor, d.loadout?.rifle].filter(Boolean).map(itemName).join(' · ') || '未装备';
       const task = d.mentalBreak ? `精神崩溃：${d.mentalBreak.name}` : (d.currentTask?.name || d.activeZoneTask?.name || d.state || (d.drafted ? '征召待命' : '待命'));
-      const title = d.adulthood || d.title?.name || d.title || d.bg || (d.role === 'soldier' ? '战斗门人' : '门人');
+      const dir = d.facingDir || 'south';
+      const bio = ColonySim.composeColonistBio(d);
+      const ageMeta = ColonySim.getAgeStageMeta(d.age);
+      const subtitle = `${bio.lineageName} · ${ageMeta.age}岁 ${bio.stageName} · ${task}`;
+      const storyTxt = `${bio.childhoodName} → ${bio.adulthoodName}`;
       const thoughtInfo = ColonySim.computeColonistThoughts(g, d);
       const topSkills = ColonySim.SKILL_DEFS
         .map(sk => ({ name: sk.name, val: d.skills?.[sk.id] || 0, p: d.passions?.[sk.id] || 0 }))
@@ -1040,14 +1096,20 @@ export class ColonyHudController {
       const traitsTxt = (d.traits || []).map(tid => ColonySim.getTraitDisplayName(tid)).join(' · ') || '无特殊性格';
       const thoughtsTxt = (thoughtInfo.thoughts || []).slice(0, 3).map(t => `${t.label}${t.delta > 0 ? '+' : ''}${t.delta}`).join(' · ') || '心境平稳';
       const schedMode = ColonySim.SCHEDULE_MODES[d._scheduleMode || 'anything']?.name || '自由';
-      if (!this.changed('inspector', [d.name, title, task, gear, d.drafted, hp, topSkills, traitsTxt, thoughtsTxt, schedMode, ...Object.values(values)].join('|'))) return;
-      header(d.name || '门人', title + ' · ' + task, d.mentalBreak ? d.mentalBreak.name : (d.drafted ? '已征召' : `心情 ${mood} · ${schedMode}`),
+      if (!this.changed('inspector', [d.name, subtitle, storyTxt, dir, gear, d.drafted, hp, topSkills, traitsTxt, thoughtsTxt, schedMode, ...Object.values(values)].join('|'))) return;
+      if (ui.icon && ui.portraitDir !== dir) {
+        ui.icon.replaceChildren();
+        this.portrait(ui.icon, d, 28, dir);
+        ui.portraitDir = dir;
+      }
+      header(d.name || '门人', subtitle, d.mentalBreak ? d.mentalBreak.name : (d.drafted ? '已征召' : `心情 ${mood} · ${schedMode}`),
         d.mentalBreak ? 'critical' : (d.drafted ? 'drafted' : mood < 25 ? 'critical' : mood < 45 ? 'warn' : 'ok'));
       for (const [key, value] of Object.entries(values)) {
         const bar = ui.bars[key];
         label(bar.text, key === 'hp' ? hp : value);
         bar.fill.style.width = percent(value / (key === 'hp' ? d.maxHp || 100 : 100)) + '%';
       }
+      this.row('生平', storyTxt);
       this.row('专长 / 特性', `${topSkills}  [${traitsTxt}]`);
       this.row('心情细目', thoughtsTxt);
       this.row('军械', gear);
@@ -1299,19 +1361,6 @@ export class ColonyHudController {
         this.row('预计产量', itemName(def.yieldItem) + ' × ' + (forecast?.quantity ?? (def.yieldMin + '–' + def.yieldMax)));
         this.row('田间管理', forecast?.nextAction || (growth >= 100 ? '收获' : '等待生长'));
       } else {
-        const GROUND_LABELS = {
-          grass: '青草地', sand: '沙洲', water: '灵泉水', cave_stone: '山腹岩地', dirt: '沃土',
-          mountain: '山岩地', bamboo: '翠竹林', snow: '雪原', tundra: '寒霜冻土', stone: '石地',
-          rich_loam: '深润黑沃土', jungle_moss: '雨林苔藓土', swamp_mud: '灵泽泥沼土',
-          savanna: '暖阳疏草地', desert_sand: '流沙金漠', red_sandstone: '丹霞赤岩地',
-          taiga_floor: '寒林松针地', glacier_ice: '太阴玄冰面', volcanic_ash: '赤煞火山灰',
-          beach_sand: '金沙海岸滩',
-          stone_floor: '神行青砖', road: '宗门青道', courtyard: '宗门庭院', ruins_plain: '旧世荒原',
-          ruin_floor: '废墟地砖', ruin_wall: '废墟残垣', cursed: '煞气荒地', siege_stone: '城关青石',
-          lava_moat: '熔岩护城河', poison_moat: '瘴毒壕沟', void_space: '星海虚空', space_deck: '仙舰甲板',
-          cavern: '地下矿洞', reclaimed_land: '填海灵土', spirit_rift: '地脉裂隙',
-          fungus_floor: '幽暗菌毯', lava: '炽热岩浆', magma_tile: '炽热岩浆', basalt: '深层玄武岩',
-        };
         this.row('地表', GROUND_LABELS[tile?.ground] || tile?.ground || '未知');
         if (tile?.engraving || tile?.engraved) this.row('浮雕铭文', tile.engraving || tile.engraved?.text || '历史浮雕');
         this.row('资源', tile?.resource?.name || itemName(tile?.resource?.item) || '无');
@@ -1399,6 +1448,7 @@ export class ColonyHudController {
     s.architectCategory = cat;
     s.zoneSubMode = cat === 'zones';
     s.orderSubMode = cat === 'orders';
+    g.ui?._justUnlocked?.delete('arch:' + cat);
     if ((s.zoneSubMode || s.orderSubMode) && g.buildSelection) g.clearBuildSelection?.();
     this.update();
     return true;
@@ -1406,6 +1456,9 @@ export class ColonyHudController {
 
   closeArchitect(cancel) {
     this.state.architectOpen = this.state.zoneSubMode = this.state.orderSubMode = false;
+    if (typeof document !== 'undefined' && this.drawer && document.activeElement && this.drawer.contains(document.activeElement)) {
+      try { document.activeElement.blur(); } catch (_) {}
+    }
     if (cancel) {
       if (this.game.clearBuildSelection) this.game.clearBuildSelection();
       else this.game.buildSelection = this.game.activeZoneTool = this.game.activeOrderTool = null;
@@ -1417,8 +1470,12 @@ export class ColonyHudController {
   categoryAllowed(cat) {
     const g = this.game;
     if ((cat === 'factory' || cat === 'blueprints') && (layer(g) !== 'surface' || !canUseFactory(g))) return false;
-    if (cat === 'orders') return layer(g) === 'surface';
-    return cat !== 'zones' || layer(g) === 'surface';
+    if (cat === 'orders' && layer(g) !== 'surface') return false;
+    if (cat === 'zones' && layer(g) !== 'surface') return false;
+    if (typeof g.isUiEntryVisible === 'function' && (cat === 'farming' || cat === 'defense' || cat === 'factory' || cat === 'blueprints')) {
+      return g.isUiEntryVisible('arch:' + cat);
+    }
+    return true;
   }
 
   mountDrawer() {
@@ -1491,17 +1548,17 @@ export class ColonyHudController {
     this.cropRow = this.cropSelect.parentElement;
     for (const [id, crop] of Object.entries(CROPS)) element(this.cropSelect, '', crop.name, 'option').value = id;
     this.stockpileSection = element(this.zones, 'ch-stockpile-section');
-    element(this.stockpileSection, 'ch-arch-desc', '储存区允许收纳');
-    this.stockpilePrioBtn = button(this.stockpileSection, 'ch-btn sm', '储存优先级：普通 (2)', () => {
+    const spHead = element(this.stockpileSection, 'ch-stockpile-head');
+    element(spHead, 'ch-arch-desc', '储存区允许收纳');
+    this.stockpilePrioBtn = button(spHead, 'ch-btn sm', '储存优先级：普通 (2)', () => {
       const zone = this.currentZone();
       if (zone?.kind === 'stockpile') {
         cycleStockpilePriority(this.game, zone.id);
         this.update();
       }
     });
-    this.stockpilePrioBtn.style.marginBottom = '4px';
     const filters = element(this.stockpileSection, 'ch-stockpile-filters');
-    filters.style.cssText = 'display:grid;gap:3px;grid-template-columns:repeat(3,minmax(0,1fr))';
+    filters.style.cssText = 'display:grid;gap:3px;grid-template-columns:repeat(4,minmax(0,1fr))';
     this.filters = {};
     for (const cat of ITEM_CATEGORY_ORDER) {
       const b = button(filters, 'ch-btn sm', ITEM_CATEGORY_META[cat].label, () => {
@@ -1564,7 +1621,7 @@ export class ColonyHudController {
     if (this.stockpilePrioBtn) {
       const isStock = z?.kind === 'stockpile';
       this.stockpilePrioBtn.disabled = !isStock;
-      label(this.stockpilePrioBtn, isStock ? `储存优先级：${STOCKPILE_PRIORITY_LABELS[spPrio] || '普通'} (${spPrio})` : '选中已有储存区可调优先级');
+      label(this.stockpilePrioBtn, isStock ? `优先级：${STOCKPILE_PRIORITY_LABELS[spPrio] || '普通'} (${spPrio})` : '选中储存区调优先级');
     }
     this.zoneSelect.value = this.zoneId || '';
     this.cropSelect.value = crop || 'rice';
@@ -1589,9 +1646,25 @@ export class ColonyHudController {
       return entries;
     }
     const industry = layer(g) === 'surface' && canUseFactory(g);
+    const hasSearch = Boolean((this.state.architectSearch || '').trim());
+    const tier = (cat === 'basic' && !hasSearch && typeof g.getUiBuildTier === 'function')
+      ? g.getUiBuildTier()
+      : 3;
     return Object.values(BUILDINGS).filter(b => {
       if (b.hostileOnly || (b.minUnlock && !unlocked(g, b.minUnlock)) || (isIndustrial(b) && !industry)) return false;
-      return cat === 'basic' ? ['survival', 'colony', 'wonder'].includes(b.cat) : b.cat === cat;
+      if (cat === 'basic') {
+        if (!['survival', 'colony', 'wonder'].includes(b.cat)) return false;
+        if (tier < 3 && b.cat === 'wonder') return false;
+        if (tier === 0) {
+          if (STARTER_BASIC_BLDGS.has(b.id)) return true;
+          if (TIER2_GRAND_BLDGS.has(b.id) || b.id === 'mine_shaft') return false;
+          const totalCost = Object.values(b.cost || {}).reduce((s, n) => s + (Number(n) || 0), 0);
+          return b.cat === 'survival' && !b.reqTech && totalCost <= 30;
+        }
+        if (tier === 1 && TIER2_GRAND_BLDGS.has(b.id)) return false;
+        return true;
+      }
+      return b.cat === cat;
     });
   }
 
@@ -1679,6 +1752,7 @@ export class ColonyHudController {
     for (const [key, btn] of Object.entries(this.categories)) {
       show(btn, this.categoryAllowed(key));
       btn.classList.toggle('active', cat === key);
+      btn.classList.toggle('just-unlocked', Boolean(g.isUiJustUnlocked?.('arch:' + key)));
     }
     const subMode = s.zoneSubMode || s.orderSubMode;
     show(this.grid, !subMode);
@@ -1746,9 +1820,10 @@ export class ColonyHudController {
     const g = this.game;
     const cost = Object.entries(def?.cost || {}).map(([id, n]) => [id, n, number(g.inv?.[id])]);
     const needed = def && this.techNeeded(def);
-    if (!this.changed('detail', JSON.stringify([def?.id, def?.name, cost, needed]))) return;
+    const rotKey = g.ui?._getKeybindLabel?.('rotateBuild', 'T') || 'T';
+    if (!this.changed('detail', JSON.stringify([def?.id, def?.name, cost, needed, rotKey]))) return;
     label(this.detailName, def?.name || '没有匹配项');
-    label(this.detailFoot, '[R]旋转  [右键/Esc]取消');
+    label(this.detailFoot, `[${rotKey}]旋转  [右键/Esc]取消`);
     if (!def) {
       label(this.detailBody, '更换搜索词或选择其他分类。');
       return;
@@ -1790,6 +1865,7 @@ export class ColonyHudController {
     this.functionButtons = {};
     for (const [key, name, shortcut] of FUNCTIONS) {
       const btn = button(this.functions, 'ch-fn-btn', '', () => {
+        this.game.ui?._justUnlocked?.delete(key);
         if (key === 'build') this.toggleArchitect();
         else if (key === 'zones') this.toggleArchitect('zones');
         else if (key === 'logistics') this.toggleLogisticsOverlay();
@@ -1815,18 +1891,21 @@ export class ColonyHudController {
   renderFunctions() {
     const g = this.game, s = this.state;
     const access = FUNCTIONS.map(([key]) => {
-      if (key === 'logistics') return layer(g) === 'surface' && canUseFactory(g);
-      if (key === 'zones') return layer(g) === 'surface' && unlocked(g, 'build');
+      const uiVis = typeof g.isUiEntryVisible === 'function' ? g.isUiEntryVisible(key) : true;
+      if (key === 'logistics') return layer(g) === 'surface' && canUseFactory(g) && uiVis;
+      if (key === 'zones') return layer(g) === 'surface' && unlocked(g, 'build') && uiVis;
       if (key === 'build' && layer(g) === 'siege') return false;
-      return unlocked(g, key);
+      return unlocked(g, key) && uiVis;
     });
-    if (!this.changed('functions', [s.architectOpen, s.zoneSubMode, s.logisticsOverlay, ...access].join('/'))) return;
+    const pulses = FUNCTIONS.map(([key]) => Boolean(g.isUiJustUnlocked?.(key)));
+    if (!this.changed('functions', [s.architectOpen, s.zoneSubMode, s.logisticsOverlay, ...access, ...pulses].join('/'))) return;
     show(this.functions, access.some(Boolean));
     FUNCTIONS.forEach(([key], i) => {
       const btn = this.functionButtons[key];
       show(btn, access[i]);
       const active = key === 'logistics' ? s.logisticsOverlay : key === 'zones' ? s.zoneSubMode : key === 'build' && s.architectOpen && !s.zoneSubMode;
       btn.classList.toggle('active', active);
+      btn.classList.toggle('just-unlocked', pulses[i]);
       btn.setAttribute('aria-pressed', String(active));
     });
   }
@@ -1848,10 +1927,60 @@ export class ColonyHudController {
     this.renderPortraits();
     this.renderResources();
     this.renderInspector();
+    this.renderHoverTile();
     this.renderDrawer();
     this.renderFunctions();
     this.renderResonancePill();
     this.renderDepthBar();
+  }
+
+  renderHoverTile() {
+    if (!this.hoverTileCard) return;
+    const g = this.game;
+    const ht = g.hoverTile;
+    const validCoord = ht && Number.isFinite(ht.tx ?? ht.x) && Number.isFinite(ht.ty ?? ht.y);
+    const hidden = Boolean(
+      g.running === false
+      || g.ui?.currentModal
+      || g.activeEvent
+      || g.npcDialogueOpen
+      || layer(g) === 'siege'
+      || !validCoord
+    );
+    if (hidden) {
+      if (this.changed('hoverTile', 'HIDDEN')) show(this.hoverTileCard, false);
+      return;
+    }
+    const tx = ht.tx ?? ht.x;
+    const ty = ht.ty ?? ht.y;
+    const tile = worldTile(currentWorld(g), tx, ty);
+    if (!tile) {
+      if (this.changed('hoverTile', 'NONE')) show(this.hoverTileCard, false);
+      return;
+    }
+    const anchor = getBuildingAnchorTile(currentWorld(g), tile);
+    const b = anchor?.building || tile.building;
+    const parts = [GROUND_LABELS[tile.ground] || '灵域地表', `(${tx},${ty})`];
+    if (b) {
+      parts.push(BUILDINGS[b.id]?.name || b.id);
+    } else if (tile.crop) {
+      const cDef = CROPS[tile.crop.id];
+      const pct = percent(tile.crop.growth / (tile.crop.maxGrowth || cDef?.growTime || 1));
+      parts.push(`${cDef?.name || '灵植'} ${pct}%`);
+    } else if (tile.resource) {
+      const rName = tile.resource.name || itemName(tile.resource.item);
+      parts.push(tile.resource.reserves ? `${rName} ×${tile.resource.reserves}` : rName);
+    } else if (tile.tilled) {
+      const moist = percent(tile.moisture ?? (tile.watered ? 1 : 0));
+      parts.push(`灵田 · 水分 ${moist}%`);
+    } else if (tile.ground === 'stone_floor' || tile.isCourtyard) {
+      parts.push('平整步道');
+    }
+    const text = parts.join(' · ');
+    if (this.changed('hoverTile', text)) {
+      label(this.hoverTileCard, text);
+      show(this.hoverTileCard, true);
+    }
   }
 
   renderDepthBar() {

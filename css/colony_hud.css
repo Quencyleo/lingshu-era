@@ -612,9 +612,10 @@
   position: fixed;
   left: 10px;
   bottom: 72px;
-  width: 340px;
-  min-height: 176px;
-  max-height: calc(100vh - 220px);
+  width: 286px;
+  height: auto;
+  min-height: 0;
+  max-height: min(320px, calc(100vh - 230px));
   z-index: 37;
   pointer-events: auto;
   display: flex;
@@ -1363,7 +1364,7 @@ body:has(#chTacticalBar:not(.hidden)) #bottomHud .bottom-toolbar-wrap {
 .ch-siege-summary {
   position: fixed;
   left: 10px;
-  bottom: 72px;
+  bottom: 82px;
   width: 248px;
   z-index: 37;
   pointer-events: auto;
@@ -1573,7 +1574,8 @@ body:has(#bloodMoonAlert:not(.hidden)) #chResourceTree {
 @media (max-width: 960px) {
   #chFunctionBar { max-width: calc(100vw - 20px); bottom: 72px; }
 }
-#chResonancePill { right: 104px !important; }
+#chResonancePill { right: 94px !important; bottom: 86px !important; }
+body:has(#chDepthBar:not([hidden]):not(.hidden)) #chResonancePill { bottom: 126px !important; }
 body:has(#chArchitectDrawer:not(.hidden)) #interactionPrompt,
 body:has(#chArchitectDrawer:not(.hidden)) #contextHintBar { display: none; }
 body:has(#chInspectorCard:not(.hidden)) #interactionPrompt {
@@ -2094,16 +2096,18 @@ body .vtube-fill.fill-qi { background: #6a83a0; }
 body .vtube-icon { width: 10px; height: 10px; }
 body .vtube-icon svg { filter: grayscale(0.75) brightness(1.05); opacity: 0.7; }
 body .vbars-realm-pill {
-  padding: 1px 2px;
-  background: transparent;
-  border: none;
-  color: var(--cz-text2);
+  padding: 2px 6px;
+  background: rgba(20, 24, 32, 0.92);
+  border: 1px solid rgba(200, 164, 100, 0.36);
+  border-radius: 5px;
+  color: #e2d5b8;
   font-size: 10.5px;
-  font-weight: 500;
-  box-shadow: none;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  align-self: flex-end;
   cursor: pointer;
 }
-body .vbars-realm-pill:hover { background: transparent; color: var(--cz-text); }
+body .vbars-realm-pill:hover { background: rgba(30, 36, 48, 0.96); border-color: rgba(212, 166, 82, 0.65); color: #fff4d6; }
 body .vbars-break-pill {
   padding: 4px 10px;
   background: var(--cz-accent);
@@ -2271,14 +2275,20 @@ body .ch-res-resv { color: var(--cz-text3); }
    --------------------------------------------------------------------------- */
 body #chInspectorCard,
 body .ch-inspector-card {
-  width: 340px;
+  bottom: 82px;
+  width: 288px;
   height: auto !important;
   min-height: 0;
-  max-height: min(340px, calc(100vh - 220px));
+  max-height: min(312px, calc(100vh - 242px));
   background: rgba(28, 31, 36, 0.96);
   border: 1px solid var(--cz-line);
   border-radius: 7px;
   box-shadow: var(--cz-shadow);
+}
+body:has(#chInspectorCard:not([hidden]):not(.hidden)) #chSiegeSummary,
+body:has(#chArchitectDrawer:not([hidden]):not(.hidden)) #chSiegeSummary,
+body:has(#chArchitectDrawer:not([hidden]):not(.hidden)) #chTacticalBar {
+  display: none !important;
 }
 body #chInspectorCard:has(.ch-drill-plan) { height: auto !important; }
 body .ch-insp-head { padding: 12px 12px 11px 14px; gap: 10px; background: transparent; border-bottom: 1px solid var(--cz-line); }
@@ -3009,8 +3019,88 @@ body .folder-tab {
 body .folder-tab:hover { background: rgba(28, 31, 36, 0.95); color: var(--cz-text); }
 body .folder-tab.active { background: var(--cz-bg1); color: var(--cz-text); }
 
-/* 检视卡显现时交互提示条上移，为快捷栏名称提示留出呼吸空间 */
-body:has(#chInspectorCard:not(.hidden)) #interactionPrompt { bottom: 104px; }
+/* 局内全部浮条防重叠协同：快捷栏道具名、交互提示、营造提示、检视卡与反馈钮彻底分离 */
+body #bottomHud:has(#interactionPrompt:not(.hidden)) .hotbar-name-tip,
+body #bottomHud:has(#contextHintBar:not(.hidden)) .hotbar-name-tip,
+body #bottomHud:has(#entryControlsGuide:not(.hidden)) .hotbar-name-tip {
+  opacity: 0 !important;
+}
+body #bottomHud:has(#interactionPrompt:not(.hidden)) .bottom-toolbar-wrap,
+body #bottomHud:has(#contextHintBar:not(.hidden)) .bottom-toolbar-wrap,
+body #bottomHud:has(#entryControlsGuide:not(.hidden)) .bottom-toolbar-wrap {
+  margin-top: 6px;
+}
+body:has(#chArchitectDrawer:not(.hidden)) #interactionPrompt,
+body:has(#chArchitectDrawer:not(.hidden)) #entryControlsGuide,
+body:has(#chArchitectDrawer:not(.hidden)) .hotbar-name-tip {
+  display: none !important;
+}
+body:has(#chArchitectDrawer:not(.hidden)) #contextHintBar:not(.hidden) {
+  display: block !important;
+  position: fixed;
+  top: 82px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 44;
+  max-width: min(680px, calc(100vw - 520px));
+}
+body:has(#chArchitectDrawer:not(.hidden)):has(#caravanBanner:not(.hidden)) #contextHintBar:not(.hidden),
+body:has(#chArchitectDrawer:not(.hidden)):has(#festivalBanner:not(.hidden)) #contextHintBar:not(.hidden) {
+  top: 112px;
+}
+body:has(#chArchitectDrawer:not(.hidden)):has(#toastContainer.boss-active) #contextHintBar:not(.hidden) {
+  top: 132px;
+}
+body:has(#chArchitectDrawer:not(.hidden)):has(#toastContainer.boss-pair) #contextHintBar:not(.hidden) {
+  top: 184px;
+}
+body:has(#chArchitectDrawer:not(.hidden)):has(#contextHintBar:not(.hidden)) #toastContainer:not(.modal-active) {
+  top: 118px;
+}
+body:has(#chArchitectDrawer:not(.hidden)):has(#contextHintBar:not(.hidden)) #toastContainer.boss-active:not(.modal-active) {
+  top: 168px;
+}
+body:has(#chArchitectDrawer:not(.hidden)):has(#contextHintBar:not(.hidden)) #toastContainer.boss-pair:not(.modal-active) {
+  top: 220px;
+}
+body:has(#siegeVictoryBanner) #toastContainer:not(.modal-active) {
+  top: 152px;
+}
+body:has(#chTacticalBar:not([hidden]):not(.hidden)):not(:has(#chArchitectDrawer:not([hidden]):not(.hidden))) #contextHintBar:not(.hidden),
+body:has(#chTacticalBar:not([hidden]):not(.hidden)):not(:has(#chArchitectDrawer:not([hidden]):not(.hidden))) #interactionPrompt:not(.hidden) {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 168px;
+  z-index: 40;
+  max-width: min(560px, 76vw);
+}
+body.secret-realm-active #colonyHudRoot,
+body.secret-realm-active #chTacticalBar,
+body.secret-realm-active #chSiegeSummary,
+body.secret-realm-active #controlsLearnCard,
+body.space-battle-active #colonyHudRoot,
+body.space-battle-active #chTacticalBar,
+body.space-battle-active #chSiegeSummary,
+body.space-battle-active #controlsLearnCard {
+  display: none !important;
+}
+body:has(#chInspectorCard:not(.hidden)) #interactionPrompt:not(.hidden),
+body:has(#chInspectorCard:not(.hidden)) #contextHintBar:not(.hidden),
+body:has(#chInspectorCard:not(.hidden)) #entryControlsGuide:not(.hidden) {
+  position: fixed;
+  left: 306px;
+  transform: none;
+  bottom: 74px;
+  z-index: 40;
+  max-width: calc(100vw - 560px);
+}
+body:has(#modalBackdrop:not(.hidden)) .ls-fb-pill,
+body:has(#colonyWizardOverlay:not(.hidden)) .ls-fb-pill,
+body:has(#eventModalBackdrop:not(.hidden)) .ls-fb-pill,
+body:has(#hotkeyOverlay:not(.hidden)) .ls-fb-pill {
+  display: none !important;
+}
 
 /* 灵市：合约与悬赏收折为一行摘要 */
 .cz-fold { margin: 0 0 14px; border: 1px solid var(--cz-line); border-radius: 6px; background: rgba(0, 0, 0, 0.12); }
@@ -3240,3 +3330,415 @@ body #chInspectorCard:has(.ch-pen-species) { max-height: min(400px, calc(100vh -
 
 /* 背包：首领召唤主按钮 */
 body .inv2-actions .cz-btn.main.inv2-act-main { width: 100%; height: 36px; }
+
+/* 渐进式菜单布局修复：顶部卷轴页签与窗口标题栏严格分离、零重叠（1280×800 及全尺寸适配） */
+body .scroll-shell {
+  display: flex;
+  flex-direction: column;
+  width: min(1120px, 95vw);
+  max-height: 90vh;
+}
+body .scroll-folder-tabs {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 3;
+  gap: 2px;
+  padding: 0 14px;
+  margin-bottom: -1px;
+}
+body .scroll-shell .modal-window {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: min(680px, calc(88vh - 38px));
+  border-top-left-radius: 4px;
+}
+body .modal-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px 18px;
+}
+body .modal-header h2 {
+  flex: 0 0 auto;
+  margin: 0 4px 0 0;
+  white-space: nowrap;
+}
+body .modal-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+body .modal-header-right {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+body .modal-uimode-btn {
+  background: rgba(20, 24, 31, 0.92);
+  border: 1px solid rgba(212, 166, 82, 0.45);
+  color: #e6d2a4;
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+body .modal-uimode-btn:hover {
+  background: rgba(34, 41, 52, 0.96);
+  border-color: #d4a652;
+  color: #fff3d6;
+}
+body .modal-uimode-btn.is-full {
+  background: rgba(22, 54, 52, 0.92);
+  border-color: rgba(62, 184, 154, 0.72);
+  color: #9ff3dc;
+}
+body .modal-uimode-btn.is-full:hover {
+  background: rgba(28, 70, 67, 0.96);
+  border-color: #3eb89a;
+  color: #e0fff6;
+}
+body .ch-fn-btn.just-unlocked,
+body .ch-arch-cat-btn.just-unlocked {
+  border-color: #d4a652 !important;
+  color: #f6e1b2 !important;
+  box-shadow: 0 0 10px rgba(212, 166, 82, 0.55), inset 0 0 6px rgba(212, 166, 82, 0.22);
+  animation: unlockGlow 0.95s ease-in-out 4;
+}
+body.a11y-reduced-flash .ch-fn-btn.just-unlocked,
+body.a11y-reduced-flash .ch-arch-cat-btn.just-unlocked {
+  animation: none !important;
+}
+
+/* 1. 地板悬停固定微卡片 (#chHoverTileCard)：点击空地绝不弹大框，悬停即知地形坐标与物产 */
+body #chHoverTileCard.ch-hover-tile-card {
+  position: fixed;
+  right: 94px;
+  bottom: 56px;
+  z-index: 31;
+  pointer-events: none;
+  max-width: min(380px, 38vw);
+  padding: 4px 11px;
+  background: rgba(18, 21, 26, 0.88);
+  border: 1px solid var(--cz-line);
+  border-radius: 4px;
+  color: var(--cz-text2);
+  font-size: 11.5px;
+  line-height: 1.38;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.30);
+}
+body:has(#modalBackdrop:not(.hidden)) #chHoverTileCard {
+  display: none !important;
+}
+
+/* 2. 通知消息与右上信函/纪事栏随屏幕宽度自适应展开（阅读舒适零憋屈） */
+body #topRightHud {
+  width: auto !important;
+  max-width: min(520px, 44vw);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+body #clockPlaque.clock-plaque {
+  width: 252px;
+  max-width: calc(100vw - 24px);
+}
+body #milestoneScroll {
+  width: clamp(272px, 26vw, 430px);
+  max-width: calc(100vw - 28px);
+  padding: 7px 12px;
+  font-size: 12.5px;
+}
+body #pendingLetterStack {
+  width: clamp(272px, 26vw, 430px);
+  max-width: calc(100vw - 28px);
+}
+body .pending-letter-pill {
+  width: 100%;
+}
+body .pending-letter-open {
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
+body #logDrawer.clock-drawer.log-drawer {
+  width: clamp(330px, 34vw, 520px);
+  max-width: calc(100vw - 28px);
+  max-height: min(380px, 48vh);
+  padding: 10px 12px;
+}
+body #logDrawer .event-log-list {
+  max-height: min(295px, 38vh);
+}
+body #logDrawer .log-entry {
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 4px 6px;
+}
+body .toast {
+  min-width: clamp(280px, 30vw, 440px);
+  max-width: clamp(360px, 52vw, 820px);
+  padding: 8px 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: left;
+}
+body .event-modal {
+  width: clamp(480px, 52vw, 740px);
+  max-width: 92vw;
+}
+body .event-modal p {
+  font-size: 13.5px;
+  line-height: 1.72;
+}
+
+/* 3. 统一可关闭操作速览卡 (#controlsLearnCard) + 底部「指南 ?」入口 + 学习指南弹窗 */
+body .controls-learn-card {
+  width: 248px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 10px;
+  background: var(--cz-hud);
+  border: 1px solid var(--cz-line);
+  border-left: 2px solid var(--cz-accent);
+  border-radius: 5px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+body .controls-learn-card.hidden {
+  display: none !important;
+}
+body .clc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--cz-line-soft);
+}
+body .clc-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--cz-accent);
+  letter-spacing: 0.4px;
+}
+body .clc-head-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+body .clc-link-btn {
+  padding: 1px 6px;
+  background: rgba(200, 164, 100, 0.12);
+  border: 1px solid rgba(200, 164, 100, 0.38);
+  border-radius: 3px;
+  color: #f0dfb2;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+body .clc-link-btn:hover {
+  background: rgba(200, 164, 100, 0.24);
+  border-color: var(--cz-accent);
+}
+body .clc-close-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  background: transparent;
+  border: 1px solid var(--cz-line);
+  border-radius: 3px;
+  color: var(--cz-text2);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+body .clc-close-btn:hover {
+  background: rgba(184, 93, 86, 0.25);
+  border-color: #c86d65;
+  color: #fff;
+}
+body .clc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+body .clc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--cz-text-soft);
+  line-height: 1.35;
+}
+body .clc-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+body .clc-row kbd {
+  padding: 1px 5px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(200, 164, 100, 0.42);
+  border-radius: 3px;
+  color: #f4dfab;
+  font-family: var(--cz-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+body #bottomHud .guide-entry-btn {
+  width: 48px;
+  height: 48px;
+  padding: 2px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-left: 1px solid var(--cz-line);
+  border-radius: 0 5px 5px 0;
+  color: var(--cz-accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+body #bottomHud .guide-entry-btn:hover {
+  background: rgba(200, 164, 100, 0.12);
+  color: #fff3d6;
+}
+body #bottomHud .guide-entry-btn kbd {
+  background: none;
+  border: none;
+  color: var(--cz-text3);
+  font-family: var(--cz-mono);
+  font-size: 9.5px;
+}
+body .hotkey-sheet {
+  width: clamp(600px, 66vw, 900px);
+  max-width: 94vw;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+body .hotkey-sheet-head {
+  flex: 0 0 auto;
+}
+body .hotkey-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px 0;
+}
+body .hk-intro-banner {
+  padding: 9px 12px;
+  background: rgba(200, 164, 100, 0.09);
+  border: 1px solid rgba(200, 164, 100, 0.30);
+  border-radius: 5px;
+  color: #e6dac4;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+body .hk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+body .hotkey-group {
+  background: rgba(16, 19, 24, 0.85);
+  border: 1px solid var(--cz-line);
+  border-radius: 5px;
+  padding: 10px 12px;
+  gap: 7px;
+}
+body .hotkey-group-title {
+  font-size: 13px;
+  color: var(--cz-accent);
+  padding-bottom: 5px;
+}
+body .hotkey-item {
+  font-size: 12.5px;
+  line-height: 1.45;
+  gap: 10px;
+}
+body .hotkey-item kbd {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+body .hotkey-sheet-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-top: auto;
+  padding: 10px 0 14px;
+  background: var(--cz-bg1, #171b22);
+  border-top: 1px solid var(--cz-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+body .ch-zone-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+body .ch-zone-tools .ch-insp-row {
+  min-height: 25px !important;
+  gap: 6px;
+}
+body .ch-stockpile-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+body .ch-stockpile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+body .ch-stockpile-head .ch-btn.sm {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+body .ch-stockpile-filters .ch-btn.sm {
+  height: 23px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body .hotkey-foot-left,
+body .hotkey-foot-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

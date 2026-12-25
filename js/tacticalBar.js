@@ -158,9 +158,10 @@ export function computeTacticalSummary(game) {
 
   if (activeWithOrder?.activeOrder?.target?.buildingId) {
     const bid = activeWithOrder.activeOrder.target.buildingId;
-    targetLabel = bid === 'fortress_gate' ? '西城门' : (bid === 'enemy_barracks' ? '敌方兵营' : (bid === 'arrow_turret' || bid === 'tesla_turret' ? '敌方炮塔' : '敌方城防'));
+    targetLabel = bid === 'fortress_gate' ? '西城门' : (bid === 'enemy_barracks' ? '敌方军营' : (bid === 'arrow_turret' || bid === 'tesla_turret' ? '敌方炮塔' : '敌方城防'));
   } else if (lastOrd?.targetSummary) {
-    targetLabel = lastOrd.targetSummary;
+    const rawSum = lastOrd.targetSummary;
+    targetLabel = rawSum === 'enemy_barracks' ? '敌方军营' : (rawSum === 'fortress_gate' ? '西城门' : (rawSum === 'arrow_turret' || rawSum === 'tesla_turret' ? '敌方炮塔' : rawSum));
   } else if (activeLayer === 'siege' && world) {
     const bTarget = resolveSiegeBreachTarget(world, null);
     if (bTarget) targetLabel = bTarget.id === 'fortress_gate' ? '西城门' : '敌方要塞';
@@ -432,9 +433,11 @@ export class TacticalBar {
       return sum;
     }
 
+    const insp = typeof document !== 'undefined' ? document.getElementById('chInspectorCard') : null;
+    const inspVisible = Boolean(insp && !insp.hidden && !insp.classList.contains('hidden'));
     const modeTag = this.selectionMode === 'engines' ? '攻城器械组' : (this.selectionMode === 'infantry' ? '步兵战团' : '先锋战团');
     const ramStr = sum.ramCount > 0 ? `${sum.ramHp} / ${sum.ramMaxHp}` : '未部署';
-    const sig = `${modeTag}|${sum.squadCount}|${ramStr}|${sum.cannonStatus}|${sum.totalAmmo}|${sum.targetLabel}|${sum.activeOrderKind}|${this.pendingTargetKind}`;
+    const sig = `${modeTag}|${sum.squadCount}|${ramStr}|${sum.cannonStatus}|${sum.totalAmmo}|${sum.targetLabel}|${sum.activeOrderKind}|${this.pendingTargetKind}|${inspVisible}`;
     if (sig === this._lastSig) return sum;
     this._lastSig = sig;
 
@@ -443,9 +446,7 @@ export class TacticalBar {
     }
     this._syncButtonClasses();
 
-    // 若左下选中检视卡已展开，自动把战团摘要微卡上移避让防重叠
-    const insp = typeof document !== 'undefined' ? document.getElementById('chInspectorCard') : null;
-    const inspVisible = Boolean(insp && !insp.classList.contains('hidden'));
+    // 若左下选中检视卡已展开，自动标记避让防重叠
     this.summaryEl.classList.toggle('above-inspector', inspVisible);
 
     const n = this._summaryNodes;

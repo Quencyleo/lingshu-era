@@ -1369,8 +1369,8 @@ function enrichPairRecord(game, key, rec) {
     sinceDay: rec.sinceDay,
     siegePressure: rec.siegePressure || 0,
     label: rec.status === 'war'
-      ? `${pA?.name || rec.a} ⚔️ ${pB?.name || rec.b}`
-      : `${pA?.name || rec.a} 🤝 ${pB?.name || rec.b}`,
+      ? `${pA?.name || rec.a} · 交战 · ${pB?.name || rec.b}`
+      : `${pA?.name || rec.a} · 盟约 · ${pB?.name || rec.b}`,
   };
 }
 
@@ -1454,22 +1454,22 @@ function buildDiplomaticEnvoy(game, salt = 0) {
       expiresDay: (game.day || 1) + 2,
       senderName: `${pA.name}·和平使节`,
       portraitKey: portraitFor(pA),
-      title: `🕊️ 居中调停：${pA.name} × ${pB.name}`,
+      title: `居中调停：${pA.name} × ${pB.name}`,
       desc: `连年战火波及商路，${pA.name}使者恳请太初掌门出面调停与【${pB.name}】的战事（或择一方站队）。`,
       choices: [
         {
           id: 'mediate',
-          label: '🕊️ 出面调停停火（耗 80 灵币或元婴免资：停战、双方关系 +14、获盟友恩情 +1）',
+          label: '出面调停停火（耗 80 灵币或元婴免资：停战、双方关系 +14、获盟友恩情 +1）',
           style: 'gold',
         },
         {
           id: 'back_sender',
-          label: `⚔️ 力挺【${pA.name}】（耗 6 精铁：${pA.name}关系 +18 且恩情 +1，${pB.name}关系 -12）`,
+          label: `力挺【${pA.name}】（耗 6 精铁：${pA.name}关系 +18 且恩情 +1，${pB.name}关系 -12）`,
           style: 'primary',
         },
         {
           id: 'neutral',
-          label: '📜 礼貌谢绝、坐山观虎斗（+35 悟道科研）',
+          label: '礼貌谢绝、坐山观虎斗（+35 悟道科研）',
           style: 'ghost',
         },
       ],
@@ -1502,22 +1502,22 @@ function buildDiplomaticEnvoy(game, salt = 0) {
         expiresDay: (game.day || 1) + 2,
         senderName: `${p.name}·密使`,
         portraitKey: portraitFor(p),
-        title: `🗡️ 秘使密谋：削弱【${pR.name}】`,
+        title: `秘使密谋：削弱【${pR.name}】`,
         desc: `${p.name}密使深夜造访，愿以重酬与盟友血誓请贵宗暗中破坏【${pR.name}】的后勤补给线！`,
         choices: [
           {
             id: 'accept',
-            label: `🗡️ 暗中破坏（耗 2 符篆芯片或 90 灵币：${pR.name}守军 -5，${p.name}关系 +18、恩情 +1、+65 科研）`,
+            label: `暗中破坏（耗 2 符篆芯片或 90 灵币：${pR.name}守军 -5，${p.name}关系 +18、恩情 +1、+65 科研）`,
             style: 'primary',
           },
           {
             id: 'expose',
-            label: `📜 密告【${pR.name}】换重谢（${pR.name}关系 +16、+120 灵币，${p.name}关系 -10）`,
+            label: `密告【${pR.name}】换重谢（${pR.name}关系 +16、+120 灵币，${p.name}关系 -10）`,
             style: 'gold',
           },
           {
             id: 'decline',
-            label: '🙅 婉拒涉险（无损）',
+            label: '婉拒涉险（无损）',
             style: 'ghost',
           },
         ],
@@ -1537,22 +1537,22 @@ function buildDiplomaticEnvoy(game, salt = 0) {
     expiresDay: (game.day || 1) + 2,
     senderName: `${p.name}·外交特使`,
     portraitKey: portraitFor(p),
-    title: `🛡️ 急求军援：${p.name}`,
+    title: `急求军援：${p.name}`,
     desc: `${p.name}特使快马抵达山门：“前线军需吃紧，恳请太初掌门援助 8 精铁锭（或 100 灵币）！他日贵宗若逢血月大劫，我部必派精锐兵团死战相报！”`,
     choices: [
       {
         id: 'accept',
-        label: `🤝 慷慨军援（耗 8 精铁或 100 灵币：关系 +18、盟友恩情 +1【血月派兵驰援】、+45 科研）`,
+        label: `慷慨军援（耗 8 精铁或 100 灵币：关系 +18、盟友恩情 +1【血月派兵驰援】、+45 科研）`,
         style: 'gold',
       },
       {
         id: 'sell_high',
-        label: `🪙 趁机高价出售军火（耗 6 精铁：立即入账 +185 灵币、关系 +5）`,
+        label: `趁机高价出售军火（耗 6 精铁：立即入账 +185 灵币、关系 +5）`,
         style: 'primary',
       },
       {
         id: 'decline',
-        label: '🙅 婉言谢绝（关系 -4）',
+        label: '婉言谢绝（关系 -4）',
         style: 'ghost',
       },
     ],
@@ -1654,7 +1654,7 @@ export function simulateDailyFactionWorld(game, opts = {}) {
           rec.siegePressure = 0;
           rec.sinceDay = day;
           activeWars = Math.max(0, activeWars - 1);
-          const txt = `🕊️【列国停战】${pA.name}与${pB.name}鏖战数日精疲力竭，签署停战协定，战地物价回稳。`;
+          const txt = `【列国停战】${pA.name}与${pB.name}鏖战数日精疲力竭，签署停战协定，战地物价回稳。`;
           events.push(txt);
           game.addLog?.(txt, 'good');
           recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: '停战休兵' });
@@ -1705,7 +1705,7 @@ export function simulateDailyFactionWorld(game, opts = {}) {
       } else if (rec.status === 'trade' && rec.relation < 25) {
         rec.status = 'peace';
         rec.sinceDay = day;
-        const txt = `📉【商约中止】${pA.name}与${pB.name}互信下滑，双边通商协定中止。`;
+        const txt = `【商约中止】${pA.name}与${pB.name}互信下滑，双边通商协定中止。`;
         events.push(txt);
         recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: '商约中止' });
       }
@@ -1713,14 +1713,14 @@ export function simulateDailyFactionWorld(game, opts = {}) {
       if (rec.relation >= 68 && rec.status !== 'allied') {
         rec.status = 'allied';
         rec.sinceDay = day;
-        const txt = `🤝【列国结盟】${pA.name}与${pB.name}正式缔结攻守同盟，九州格局再变！`;
+        const txt = `【列国结盟】${pA.name}与${pB.name}正式缔结攻守同盟，九州格局再变！`;
         events.push(txt);
         game.addLog?.(txt, 'gold');
         recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: '缔结同盟' });
       } else if (rec.relation >= 40 && rec.status === 'peace') {
         rec.status = 'trade';
         rec.sinceDay = day;
-        const txt = `🐪【九州通商】${pA.name}与${pB.name}打通商路，两地特产物价略降。`;
+        const txt = `【九州通商】${pA.name}与${pB.name}打通商路，两地特产物价略降。`;
         events.push(txt);
         recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: '通商协定' });
       } else if (rec.relation <= -66 && activeWars < 2) {
@@ -1730,7 +1730,7 @@ export function simulateDailyFactionWorld(game, opts = {}) {
         activeWars++;
         nudgeFactionMarket(game, rec.a, 0.14);
         nudgeFactionMarket(game, rec.b, 0.14);
-        const txt = `⚔️【九州宣战】${pA.name}与${pB.name}爆发全面战争！两城驻军持续损耗，军需特产物价飙升！`;
+        const txt = `【九州宣战】${pA.name}与${pB.name}爆发全面战争！两城驻军持续损耗，军需特产物价飙升！`;
         events.push(txt);
         game.addLog?.(txt, 'warn');
         recordFactionChronicle(game, txt, 'war', { actors: [pA.name, pB.name], outcome: '全面宣战' });
@@ -1753,7 +1753,7 @@ export function simulateDailyFactionWorld(game, opts = {}) {
       const pB = FACTION_PROFILES[rec.b];
       nudgeFactionMarket(game, rec.a, 0.16);
       nudgeFactionMarket(game, rec.b, 0.16);
-      const txt = `⚔️【九州宣战】风云突变！${pA.name}向${pB.name}正式宣战，战火席卷九州！`;
+      const txt = `【九州宣战】风云突变！${pA.name}向${pB.name}正式宣战，战火席卷九州！`;
       events.push(txt);
       game.addLog?.(txt, 'warn');
       game.toast?.(txt, 'warn');
@@ -1828,7 +1828,7 @@ export function respondToEnvoy(game, choice = 0) {
       game.allyDebts[fid] = (game.allyDebts[fid] || 0) + 1;
       debtGained = 1;
       game.addItem?.('science', 45);
-      msg = `🤝 慷慨军援【${p.name}】！关系 +18、悟道科研 +45，【${p.name}】立誓血月必派精锐驰援（恩情 ${game.allyDebts[fid]}）！`;
+      msg = `慷慨军援【${p.name}】！关系 +18、悟道科研 +45，【${p.name}】立誓血月必派精锐驰援（恩情 ${game.allyDebts[fid]}）！`;
       recordFactionChronicle(game, `向${p.name}提供前线军援，结下血月驰援盟约恩情。`, 'diplomacy');
     } else if (picked.id === 'sell_high') {
       if ((game.inv?.iron || 0) < 6) {
@@ -1839,10 +1839,10 @@ export function respondToEnvoy(game, choice = 0) {
       game.inv.iron -= 6;
       game.addItem?.('credits', 185);
       addRel(st, 5);
-      msg = `🪙 高价向【${p.name}】售出军火：+185 灵石币、关系 +5！`;
+      msg = `高价向【${p.name}】售出军火：+185 灵石币、关系 +5！`;
     } else {
       addRel(st, -4);
-      msg = `🙅 婉拒了【${p.name}】的军援请求（关系 -4）。`;
+      msg = `婉拒了【${p.name}】的军援请求（关系 -4）。`;
     }
   } else if (ev.kind === 'covert_sabotage') {
     if (picked.id === 'accept') {
@@ -1863,15 +1863,15 @@ export function respondToEnvoy(game, choice = 0) {
       game.allyDebts[fid] = (game.allyDebts[fid] || 0) + 1;
       debtGained = 1;
       game.addItem?.('science', 65);
-      msg = `🗡️ 暗中削弱【${pT?.name || '敌国'}】守军 -5！【${p.name}】关系 +18、恩情 +1、+65 科研！`;
+      msg = `暗中削弱【${pT?.name || '敌国'}】守军 -5！【${p.name}】关系 +18、恩情 +1、+65 科研！`;
       recordFactionChronicle(game, `应${p.name}密使所托破坏${pT?.name || '敌国'}后勤，换取盟友血月驰援恩情。`, 'diplomacy');
     } else if (picked.id === 'expose') {
       addRel(st, -10);
       if (stT) addRel(stT, 16);
       game.addItem?.('credits', 120);
-      msg = `📜 向【${pT?.name || '对方'}】揭发密谋！获赠 +120 灵币、关系 +16（${p.name}关系 -10）。`;
+      msg = `向【${pT?.name || '对方'}】揭发密谋！获赠 +120 灵币、关系 +16（${p.name}关系 -10）。`;
     } else {
-      msg = `🙅 婉拒涉险，【${p.name}】密使悄然退去。`;
+      msg = `婉拒涉险，【${p.name}】密使悄然退去。`;
     }
   } else if (ev.kind === 'mediate_peace') {
     const rec = ev.pairKey ? game.factionMatrix[ev.pairKey] : null;
@@ -1897,7 +1897,7 @@ export function respondToEnvoy(game, choice = 0) {
       debtGained = 1;
       if (!game.stats) game.stats = {};
       game.stats.sectReputation = (game.stats.sectReputation || 0) + 20;
-      msg = `🕊️ 居中调停功成！【${p.name}】与【${pT?.name || '对方'}】即刻停火，双方关系 +14，【${p.name}】铭记恩情 +1！`;
+      msg = `居中调停功成！【${p.name}】与【${pT?.name || '对方'}】即刻停火，双方关系 +14，【${p.name}】铭记恩情 +1！`;
       recordFactionChronicle(game, `掌门出面调停${p.name}与${pT?.name || '对方'}战事，九州交口称赞！`, 'diplomacy');
     } else if (picked.id === 'back_sender') {
       if ((game.inv?.iron || 0) < 6) {
@@ -1910,10 +1910,10 @@ export function respondToEnvoy(game, choice = 0) {
       if (stT) addRel(stT, -12);
       game.allyDebts[fid] = (game.allyDebts[fid] || 0) + 1;
       debtGained = 1;
-      msg = `⚔️ 力挺【${p.name}】！关系 +18、恩情 +1（${pT?.name || '对方'}关系 -12）。`;
+      msg = `力挺【${p.name}】！关系 +18、恩情 +1（${pT?.name || '对方'}关系 -12）。`;
     } else {
       game.addItem?.('science', 35);
-      msg = '📜 保持中立观望局势，参悟兵法得 +35 悟道科研。';
+      msg = '保持中立观望局势，参悟兵法得 +35 悟道科研。';
     }
   }
 
