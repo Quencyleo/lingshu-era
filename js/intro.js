@@ -2,7 +2,415 @@
 // 默认「开始游戏」绝不锁屏、不弹长篇文字墙：直接落地地图可操作，仅在屏幕中上方轻现 1.8 秒水墨淡入标题后自动散去；
 // 同时完整保留 openPrologueReplay(game) 供玩家在标题页或设置内随时主动回看完整 12 秒电影感开场序章。
 
-import { getPortraitDataUrl } from './portraits.js';
+import { DISCIPLE_NAMES, DISCIPLE_BACKGROUNDS, DISCIPLE_TRAITS } from './config.js';
+import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
+
+// ============================================================================
+//  《灵枢纪元》v3.8 — 灵舟坠降 · 宗门初创配置（剧本 / 天机叙事官 / 灵域降落点 / 门人掷骰）
+// ============================================================================
+
+export const OPENING_SCENARIOS = Object.freeze({
+  crashlanded: Object.freeze({
+    id: 'crashlanded',
+    name: '灵舟坠降 · 三人初创',
+    tag: '推荐 · 空投白手',
+    colonistCount: 3,
+    dropPodLanding: true,
+    wildernessStart: true,
+    guidedDefault: false,
+    petEnabled: true,
+    summary: '巡天灵舟于高轨解体，你与三位门人、一只随行灵宠分乘逃生灵舱坠落灵域荒谷，身旁散落灵粮、药包与残骸补给，从零伐木起灶重建宗门。',
+    startingHighlights: ['3 位掷骰门人 + 1 只随行灵宠', '空投舱火流星坠降 + 散落补给物资', '荒野空地零建筑，纯白手起家', '随舱携精铁、灵稻种、灵粮与疗伤药'],
+    inv: Object.freeze({
+      credits: 120, science: 10,
+      wood: 34, stone: 20, coal: 6,
+      iron_ore: 0, iron: 16, copper_ore: 0, copper: 8,
+      spirit_ore: 0, spirit_stone: 4, scrap: 10, ammo: 18,
+      seed_rice: 12, seed_lingzhi: 2, seed_cyberwheat: 0,
+      rice: 10, ration: 14, meat: 4, spirit_meal: 2,
+      bandage: 5, antibiotic: 2, pill_qi: 1, tranq_dart: 2,
+    }),
+    scatterDrops: Object.freeze([
+      ['wood', 18], ['iron', 12], ['ration', 8], ['rice', 8],
+      ['seed_rice', 8], ['bandage', 4], ['spirit_stone', 3], ['scrap', 8],
+    ]),
+    weapons: Object.freeze(['wood_sword', 'steel_sword']),
+    armors: Object.freeze(['cloth_robe']),
+    startWeapon: 'steel_sword',
+    startArmor: 'cloth_robe',
+    startCult: 15,
+    startTechs: Object.freeze([]),
+    arrivalLines: Object.freeze([
+      '舱门弹开了！快清点散落灵粮和药包！',
+      '先划一片储物区，再伐竹支起篝火过夜！',
+      '山谷水脉极佳，今晚先把栖身棚屋搭起来！',
+    ]),
+  }),
+  lost_tribe: Object.freeze({
+    id: 'lost_tribe',
+    name: '残宗遗脉 · 五人拓荒',
+    tag: '人多势众 · 零科技',
+    colonistCount: 5,
+    dropPodLanding: false,
+    wildernessStart: true,
+    guidedDefault: false,
+    petEnabled: true,
+    summary: '祖山灵脉枯竭，五位同门携灵稻种与干粮徒步迁入青云荒谷。人手充裕、农耕起步迅猛，但全无旧世科技与热兵器，全凭双手开荒！',
+    startingHighlights: ['5 位掷骰门人 + 1 只随行灵宠', '徒步荒谷拓荒，零初始科技与弹药', '充裕灵稻种、灵芝种、原木与干粮', '开局即刻分工耕田、伐竹、建屋'],
+    inv: Object.freeze({
+      credits: 60, science: 0,
+      wood: 48, stone: 24, coal: 4,
+      iron_ore: 0, iron: 4, copper_ore: 0, copper: 2,
+      spirit_ore: 0, spirit_stone: 1, scrap: 0, ammo: 0,
+      seed_rice: 20, seed_lingzhi: 5, seed_cyberwheat: 0,
+      rice: 24, ration: 10, meat: 8, spirit_meal: 3,
+      bandage: 6, antibiotic: 0, pill_qi: 0, tranq_dart: 0,
+    }),
+    scatterDrops: Object.freeze([
+      ['wood', 16], ['rice', 12], ['seed_rice', 10], ['bandage', 2],
+    ]),
+    weapons: Object.freeze(['wood_sword']),
+    armors: Object.freeze(['cloth_robe']),
+    startWeapon: 'wood_sword',
+    startArmor: 'cloth_robe',
+    startCult: 10,
+    startTechs: Object.freeze([]),
+    arrivalLines: Object.freeze([
+      '终于找到灵脉未绝的山谷了，大伙动手开垦吧！',
+      '我先去水边看看灵田土质，顺手采些野果！',
+      '今晚定要把篝火和弟子居先搭出来！',
+    ]),
+  }),
+  rich_explorer: Object.freeze({
+    id: 'rich_explorer',
+    name: '孤剑仙尊 · 独行降临',
+    tag: '单骑精英 · 高配空投',
+    colonistCount: 0,
+    dropPodLanding: true,
+    wildernessStart: true,
+    guidedDefault: false,
+    petEnabled: true,
+    summary: '隐世剑修独乘玄玉仙舱降世，随身携青钢剑、符篆手枪、青玉佩、筑基丹与充沛灵币，孤身一人自建洞府、招贤纳士！',
+    startingHighlights: ['单人精英开局 + 1 只灵宠相伴', '青钢剑 + 符篆手枪 + 筑基丹 + 360 灵币', '单舱空降荒谷，高自由度独行开宗', '自带基础冶金认知与灵石储备'],
+    inv: Object.freeze({
+      credits: 360, science: 30,
+      wood: 30, stone: 22, coal: 10,
+      iron_ore: 0, iron: 22, copper_ore: 0, copper: 14,
+      spirit_ore: 0, spirit_stone: 10, scrap: 8, ammo: 48,
+      seed_rice: 10, seed_lingzhi: 4, seed_cyberwheat: 2,
+      rice: 8, ration: 16, meat: 4, spirit_meal: 4,
+      bandage: 5, antibiotic: 3, pill_qi: 2, pill_foundation: 1, tranq_dart: 4,
+    }),
+    scatterDrops: Object.freeze([
+      ['iron', 14], ['spirit_stone', 6], ['ammo', 24], ['ration', 6],
+    ]),
+    weapons: Object.freeze(['wood_sword', 'steel_sword', 'rune_pistol']),
+    armors: Object.freeze(['cloth_robe']),
+    relic: 'jade_pendant',
+    startWeapon: 'steel_sword',
+    startArmor: 'cloth_robe',
+    startCult: 70,
+    startTechs: Object.freeze(['metallurgy']),
+    arrivalLines: Object.freeze([
+      '灵舱已稳妥着陆，此地灵气充盈，正宜孤身开宗。',
+    ]),
+  }),
+  naked_brutality: Object.freeze({
+    id: 'naked_brutality',
+    name: '绝境问道 · 赤手空拳',
+    tag: '极难生存 · 铁人道心',
+    colonistCount: 0,
+    dropPodLanding: false,
+    wildernessStart: true,
+    guidedDefault: false,
+    petEnabled: false,
+    summary: '身无长物、灵囊几空，孤身一人赤手空拳苏醒于蛮荒灵谷。无门人、无灵宠、无余粮，连第一堆篝火都须亲手伐竹生火！',
+    startingHighlights: ['0 门人 · 0 灵宠 · 0 灵币极限开局', '仅携少许野果、灵稻种与布衣木剑', '全程荒野白手起家，寸土必争', '献给热衷硬核生存挑战的掌门'],
+    inv: Object.freeze({
+      credits: 0, science: 0,
+      wood: 6, stone: 4, coal: 0,
+      iron_ore: 0, iron: 0, copper_ore: 0, copper: 0,
+      spirit_ore: 0, spirit_stone: 0, scrap: 0, ammo: 0,
+      seed_rice: 4, seed_lingzhi: 0, seed_cyberwheat: 0,
+      rice: 2, ration: 0, meat: 0, spirit_meal: 0,
+      bandage: 1, antibiotic: 0, pill_qi: 0, tranq_dart: 0,
+    }),
+    scatterDrops: Object.freeze([]),
+    weapons: Object.freeze(['wood_sword']),
+    armors: Object.freeze(['cloth_robe']),
+    startWeapon: 'wood_sword',
+    startArmor: 'cloth_robe',
+    startCult: 0,
+    startTechs: Object.freeze([]),
+    arrivalLines: Object.freeze([
+      '两手空空又何妨？先伐竹觅食，活过头一晚！',
+    ]),
+  }),
+  classic_sect: Object.freeze({
+    id: 'classic_sect',
+    name: '旧宗复兴 · 经典庭院',
+    tag: '经典模式 · 预建大殿',
+    colonistCount: 3,
+    dropPodLanding: false,
+    wildernessStart: false,
+    guidedDefault: false,
+    petEnabled: false,
+    summary: '承继青云谷既有的太初大殿、石板广场、灵泉水桥与预垦灵田，携三位初始门人直接展开宗门经营与扩张。',
+    startingHighlights: ['保留完整预建太初大殿与青石庭院', '3 位掷骰门人立即上岗', '适合快速体验中后期宗门建造与征伐', '兼容原版经典沙盒节奏'],
+    inv: Object.freeze({
+      credits: 180, science: 30,
+      wood: 45, stone: 35, coal: 12,
+      iron_ore: 8, iron: 14, copper_ore: 6, copper: 10,
+      spirit_ore: 6, spirit_stone: 8, scrap: 8, ammo: 24,
+      seed_rice: 12, seed_lingzhi: 5, seed_cyberwheat: 2,
+      rice: 8, ration: 5, meat: 4, spirit_meal: 3,
+      bandage: 3, antibiotic: 2, pill_qi: 2, tranq_dart: 6,
+    }),
+    scatterDrops: Object.freeze([]),
+    weapons: Object.freeze(['wood_sword', 'steel_sword']),
+    armors: Object.freeze(['cloth_robe']),
+    startWeapon: 'steel_sword',
+    startArmor: 'cloth_robe',
+    startCult: 20,
+    startTechs: Object.freeze([]),
+    arrivalLines: Object.freeze([
+      '宗门广场已清点妥当，恭候掌门号令！',
+    ]),
+  }),
+});
+
+export const STORYTELLERS = Object.freeze({
+  qingyun: Object.freeze({
+    id: 'qingyun',
+    name: '太虚云渺',
+    epithet: '循序渐进 · 经典天机',
+    portraitKey: 'taixu_fairy',
+    graceDays: 3,
+    threatMult: 1.0,
+    eventRateMult: 1.0,
+    chaos: 0.2,
+    desc: '遵循由浅入深的经典叙事曲线：前期给足筑基休整期，随宗门财富、电力与修为稳步抬升袭击与奇遇强度。',
+  }),
+  tianji_chaos: Object.freeze({
+    id: 'tianji_chaos',
+    name: '混沌天机',
+    epithet: '变幻莫测 · 随机狂澜',
+    portraitKey: 'xuantian_elder',
+    graceDays: 1,
+    threatMult: 1.18,
+    eventRateMult: 1.4,
+    chaos: 0.85,
+    desc: '绝不按常理出牌：或许连降商队与天外奇宝，也可能在毫无征兆的晴夜突然引动突袭与异象，每局皆是孤本！',
+  }),
+  songhe_peace: Object.freeze({
+    id: 'songhe_peace',
+    name: '松鹤老仙',
+    epithet: '悠然田园 · 慢筑桃源',
+    portraitKey: 'shen_wanshan',
+    graceDays: 7,
+    threatMult: 0.55,
+    eventRateMult: 0.75,
+    chaos: 0.1,
+    desc: '长休养息、风调雨顺：前七日免受强敌惊扰，后续袭击间隔拉长且规模克制，专注种田牧畜、炼丹造园！',
+  }),
+});
+
+export const DIFFICULTY_PRESETS = Object.freeze({
+  peaceful: Object.freeze({ id: 'peaceful', name: '惬意田园', threatMult: 0.65, desc: '敌人威胁降低 35%，适合轻松种田建设' }),
+  standard: Object.freeze({ id: 'standard', name: '问心寻道', threatMult: 1.0, desc: '标准平衡体验，推荐大多数掌门选择' }),
+  strive: Object.freeze({ id: 'strive', name: '血海争锋', threatMult: 1.45, desc: '袭击更密集凶猛，考验防线与调度' }),
+  blood_iron: Object.freeze({ id: 'blood_iron', name: '天劫铁人', threatMult: 1.85, desc: '极限高压对抗，一步失误即陷绝境' }),
+});
+
+export const LANDING_SITES = Object.freeze({
+  qingyun_valley: Object.freeze({
+    id: 'qingyun_valley',
+    name: '青云灵谷',
+    biomeTag: '温带竹林河谷',
+    tempRange: '8°C ~ 28°C',
+    growSeason: '春 / 夏 / 秋（三季可耕）',
+    oreRating: '均衡（铁 / 铜 / 灵晶）',
+    difficulty: '温和 · 推荐',
+    desc: '灵泉河穿谷而过，竹林苍翠、土质松润，四季分明且周边四关山脉环护，是最理想的立宗风水宝地。',
+  }),
+  iron_highland: Object.freeze({
+    id: 'iron_highland',
+    name: '玄铁山岭',
+    biomeTag: '富矿岩脉高地',
+    tempRange: '2°C ~ 24°C',
+    growSeason: '春 / 夏（较短）',
+    oreRating: '丰沛（落地周边多露头矿脉）',
+    difficulty: '中等 · 工业向',
+    desc: '裸露花岗岩与玄铁赤铜矿石近在咫尺，开局即可迅速冶炼锻兵与攀升电力工坊，唯灵田开垦需多费心思。',
+  }),
+  jade_riverbank: Object.freeze({
+    id: 'jade_riverbank',
+    name: '碧波水乡',
+    biomeTag: '灵泉草泽水岸',
+    tempRange: '12°C ~ 30°C',
+    growSeason: '全年温润（草药浆果丰茂）',
+    oreRating: '适中（偏重渔农丹草）',
+    difficulty: '温和 · 农丹向',
+    desc: '水岸湿地密布野生灵草与浆果灌木，起手零饿肚风险，极其适合发展灵田酿酒、垂钓与炼丹宗派。',
+  }),
+});
+
+export const COLONIST_SKILL_KEYS = Object.freeze([
+  { id: 'combat', label: '武艺' },
+  { id: 'farm', label: '灵植' },
+  { id: 'mine', label: '采矿' },
+  { id: 'build', label: '营造' },
+  { id: 'craft', label: '炼制' },
+  { id: 'research', label: '悟道' },
+]);
+
+const CHILDHOOD_BGS = Object.freeze([
+  '山村牧童', '药铺学徒', '武馆杂役', '书院书童', '矿镇孤儿',
+  '灵田农家子', '船坞帮工', '道观扫地童', '铁匠铺拉风箱', '星港拾荒孩',
+]);
+
+const COLONIST_QUIRKS = Object.freeze([
+  { id: 'calm_tea', name: '嗜茶安神', effect: '道心稳固，心境 +8', kind: 'pos', moodBonus: 8 },
+  { id: 'swift_step', name: '健步如飞', effect: '移动与搬运速度 +12%', kind: 'pos', speedMult: 1.12 },
+  { id: 'frugal', name: '节俭耐饥', effect: '饱食消耗 -20%', kind: 'pos', hungerMult: 0.8 },
+  { id: 'pacifist', name: '不喜杀伐', effect: '拒绝主动警卫，但农耕/医疗更细致', kind: 'quirk', incapable: 'guard', farmBonus: 2 },
+  { id: 'heavy_hand', name: '粗手大脚', effect: '采矿 +3，但炼制略慢', kind: 'quirk', mineBonus: 3, craftPenalty: 2 },
+  { id: 'bookworm', name: '沉迷古籍', effect: '悟道 +3，略不擅农活', kind: 'quirk', researchBonus: 3, farmPenalty: 2 },
+  { id: 'tough_skin', name: '皮糙肉厚', effect: '气血上限 +25', kind: 'pos', hpBonus: 25 },
+  { id: 'sharp_eye', name: '鹰目远视', effect: '武艺 +2，擅远程警戒', kind: 'pos', combatBonus: 2 },
+]);
+
+const PET_CANDIDATES = Object.freeze([
+  { speciesId: 'spirit_stag', speciesName: '九色灵鹿', names: ['青茸', '踏云', '鹿鸣', '玉角'], roleDesc: '温顺灵骑 · 伴行采灵' },
+  { speciesId: 'spirit_sheep', speciesName: '雪绒灵羊', names: ['云团', '雪球', '绒绒', '白泽'], roleDesc: '产绒灵畜 · 牧场良伴' },
+  { speciesId: 'wild_rabbit', speciesName: '山林玉兔', names: ['月影', '跳跳', '白糯', '玉霜'], roleDesc: '轻灵萌宠 · 招财添福' },
+]);
+
+export function hashSeedString(raw) {
+  const txt = String(raw ?? '').trim();
+  if (!txt) return Math.floor(Math.random() * 89999) + 10000;
+  if (/^\d+$/.test(txt)) {
+    const n = parseInt(txt, 10);
+    return Math.max(1, Math.min(9999999, n));
+  }
+  let h = 2166136261;
+  for (let i = 0; i < txt.length; i++) {
+    h ^= txt.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (Math.abs(h) % 900000) + 10000;
+}
+
+export function rollStartingPet(scenarioId = 'crashlanded') {
+  const sc = OPENING_SCENARIOS[scenarioId] || OPENING_SCENARIOS.crashlanded;
+  if (!sc.petEnabled) return null;
+  const pick = PET_CANDIDATES[Math.floor(Math.random() * PET_CANDIDATES.length)];
+  const petName = pick.names[Math.floor(Math.random() * pick.names.length)];
+  return {
+    speciesId: pick.speciesId,
+    speciesName: pick.speciesName,
+    name: petName,
+    roleDesc: pick.roleDesc,
+  };
+}
+
+export function rollColonistCandidate(index = 0, opts = {}) {
+  const usedNames = opts.usedNames instanceof Set ? opts.usedNames : new Set();
+  const preferredRole = opts.role || (index === 2 ? 'soldier' : 'worker');
+  let name = DISCIPLE_NAMES[Math.floor(Math.random() * DISCIPLE_NAMES.length)];
+  for (let tries = 0; tries < 24 && usedNames.has(name); tries++) {
+    name = DISCIPLE_NAMES[Math.floor(Math.random() * DISCIPLE_NAMES.length)];
+  }
+  usedNames.add(name);
+
+  const trait = DISCIPLE_TRAITS[Math.floor(Math.random() * DISCIPLE_TRAITS.length)];
+  const quirk = COLONIST_QUIRKS[Math.floor(Math.random() * COLONIST_QUIRKS.length)];
+  const childhoodBg = CHILDHOOD_BGS[Math.floor(Math.random() * CHILDHOOD_BGS.length)];
+  const adultBg = DISCIPLE_BACKGROUNDS[Math.floor(Math.random() * DISCIPLE_BACKGROUNDS.length)];
+  const age = 19 + Math.floor(Math.random() * 26);
+
+  const skills = {};
+  const passions = {};
+  for (const sk of COLONIST_SKILL_KEYS) {
+    let base = 2 + Math.floor(Math.random() * 7);
+    let pas = Math.random() < 0.22 ? 1 : 0;
+    if (preferredRole === 'soldier' && sk.id === 'combat') { base += 4; pas = Math.max(pas, 1 + (Math.random() < 0.45 ? 1 : 0)); }
+    if (preferredRole === 'worker' && (sk.id === 'farm' || sk.id === 'build' || sk.id === 'mine') && Math.random() < 0.5) { base += 2; }
+    if (trait.id === 'sword_nut' && sk.id === 'combat') { base += 3; pas = 2; }
+    if (trait.id === 'green_thumb' && sk.id === 'farm') { base += 3; pas = 2; }
+    if (trait.id === 'genius' && (sk.id === 'research' || sk.id === 'craft')) { base += 3; pas = Math.max(pas, 1); }
+    if (trait.id === 'craftsman' && (sk.id === 'build' || sk.id === 'craft')) { base += 2; pas = Math.max(pas, 1); }
+    if (quirk.farmBonus && sk.id === 'farm') base += quirk.farmBonus;
+    if (quirk.farmPenalty && sk.id === 'farm') base -= quirk.farmPenalty;
+    if (quirk.mineBonus && sk.id === 'mine') base += quirk.mineBonus;
+    if (quirk.craftPenalty && sk.id === 'craft') base -= quirk.craftPenalty;
+    if (quirk.researchBonus && sk.id === 'research') base += quirk.researchBonus;
+    if (quirk.combatBonus && sk.id === 'combat') base += quirk.combatBonus;
+    skills[sk.id] = Math.max(1, Math.min(15, base));
+    passions[sk.id] = pas;
+  }
+  // 保证每人至少拥有 1 项炽热兴趣与 1 项小兴，掷骰手感鲜明
+  const sorted = [...COLONIST_SKILL_KEYS].sort((a, b) => skills[b.id] - skills[a.id]);
+  if (passions[sorted[0].id] < 2) passions[sorted[0].id] = 2;
+  if (passions[sorted[1].id] < 1) passions[sorted[1].id] = 1;
+
+  const role = (quirk.incapable === 'guard') ? 'worker' : preferredRole;
+  const candidate = {
+    slotIdx: index,
+    name,
+    age,
+    role,
+    childhoodBg,
+    adultBg,
+    bg: `${childhoodBg} · ${adultBg}`,
+    trait,
+    quirk,
+    skills,
+    passions,
+    incapable: quirk.incapable || null,
+  };
+  try {
+    candidate.portraitKey = getPortraitKeyForDisciple({ name, role, bg: adultBg, trait });
+    candidate.portraitUrl = getPortraitDataUrl(candidate.portraitKey);
+  } catch (_) {
+    candidate.portraitKey = 'su_qingqiu';
+    candidate.portraitUrl = '';
+  }
+  return candidate;
+}
+
+export function rollPartyForScenario(scenarioId = 'crashlanded') {
+  const sc = OPENING_SCENARIOS[scenarioId] || OPENING_SCENARIOS.crashlanded;
+  const count = Math.max(0, Number(sc.colonistCount) || 0);
+  const used = new Set();
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    const role = (count >= 3 && i === count - 1) ? 'soldier' : 'worker';
+    list.push(rollColonistCandidate(i, { usedNames: used, role }));
+  }
+  return list;
+}
+
+export function buildOpeningChronicleNotice(game, cfg = {}) {
+  const sc = OPENING_SCENARIOS[cfg.scenario] || OPENING_SCENARIOS.crashlanded;
+  const st = STORYTELLERS[cfg.storyteller] || STORYTELLERS.qingyun;
+  const df = DIFFICULTY_PRESETS[cfg.difficulty] || DIFFICULTY_PRESETS.standard;
+  const site = LANDING_SITES[cfg.landingSite] || LANDING_SITES.qingyun_valley;
+  const siteLabel = cfg.planetBiomeName
+    ? `${cfg.planetBiomeName}（${cfg.coordText || '星球择址'} · ${cfg.mapStrategyName || site.name}）`
+    : `${site.name}（${site.biomeTag}）`;
+  const partyNames = (game?.disciples || []).map((d) => d?.name).filter(Boolean);
+  const partyLine = partyNames.length > 0
+    ? `同行初创门人：${partyNames.join('、')}。`
+    : '孤身掌门独自启程，万象皆凭一双手开拓。';
+  return {
+    id: `opening_arrival_${sc.id}_d1`,
+    badge: `${sc.name.split(' · ')[0]} · 初创纪事`,
+    title: `${game?.sectName || '太初天工宗'} · ${sc.dropPodLanding ? '灵舱迫降灵域' : '宗门初立'}`,
+    desc: `${sc.summary}\n\n降落坐标：${siteLabel}\n天机叙事：${st.name}（${df.name}）｜星球种子：${cfg.planetSeed || cfg.seed || '随机'}\n${partyLine}\n\n开荒指引：1) 拾取散落灵舱物资与残骸补给箱；2) 打开【划区】圈定储物区与农田；3) 在【营造】中支起聚灵篝火、弟子居与灵田，安稳度过头一晚！`,
+    ackLabel: '收悉纪事，即刻开荒',
+  };
+}
 
 let activePrologue = null;
 let activeQuickBanner = null;

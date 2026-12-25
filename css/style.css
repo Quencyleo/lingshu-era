@@ -10070,3 +10070,666 @@ body.a11y-reduced-flash .just-unlocked {
 .sect-duty strong { font: bold 15px var(--font-serif); color: #ebcc8d; }
 .sect-duty button { float: right; margin-left: 12px; }
 .sect-duty small { color: #9acbb8; font-size: 11px; }
+
+/* ===== v3.8 灵舟坠降 · 宗门初创四步向导（墨玉古金风格，1280×800 零溢出） ===== */
+.cw-panel {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(1040px, 94vw);
+  max-height: min(700px, 90vh);
+  display: flex;
+  flex-direction: column;
+  background: #14191f;
+  border: 1px solid #6e5a39;
+  box-shadow: inset 0 0 0 1px #0b0e12, 0 22px 60px rgba(0, 0, 0, 0.82);
+  color: #e6e2d8;
+  z-index: 6200;
+  font-family: var(--font-cn, "Microsoft YaHei", sans-serif);
+}
+.cw-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  background: #1b212a;
+  border-bottom: 1px solid #384352;
+  flex-wrap: wrap;
+}
+.cw-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cw-seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 7px;
+  font-family: var(--font-serif, serif);
+  font-size: 12px;
+  font-weight: 700;
+  color: #f3dfb0;
+  background: #6c2421;
+  border: 1px solid #c9a050;
+}
+.cw-title {
+  font-family: var(--font-serif, serif);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #edd49b;
+}
+.cw-subtitle {
+  font-size: 11px;
+  color: #95a4b5;
+  letter-spacing: 1px;
+}
+.cw-steps {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cw-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: #a9b5c4;
+  background: #151a22;
+  border: 1px solid #323c4a;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.cw-step-btn span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  font-size: 11px;
+  color: #9fb0c2;
+  background: #232b36;
+  border: 1px solid #3c4858;
+}
+.cw-step-btn:hover {
+  border-color: #7c6742;
+  color: #efe7d4;
+}
+.cw-step-btn.active {
+  background: #24211a;
+  border-color: #cfa858;
+  color: #f4dfab;
+}
+.cw-step-btn.active span {
+  background: #9e7334;
+  border-color: #e6cc8a;
+  color: #14110b;
+  font-weight: 700;
+}
+.cw-close-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  color: #c2cad4;
+  background: #181e27;
+  border: 1px solid #3b4656;
+  cursor: pointer;
+}
+.cw-close-btn:hover {
+  border-color: #c9a050;
+  color: #f4dfab;
+}
+.cw-body {
+  flex: 1;
+  min-height: 360px;
+  overflow-y: auto;
+  padding: 14px 16px;
+  background: #13181e;
+}
+.cw-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: #1a2028;
+  border-top: 1px solid #36414f;
+  flex-wrap: wrap;
+}
+.cw-summary {
+  font-size: 12px;
+  color: #a9c7bc;
+  letter-spacing: 0.4px;
+}
+.cw-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cw-launch-btn {
+  padding: 8px 20px !important;
+  font-size: 14px !important;
+  letter-spacing: 1.5px;
+}
+
+/* Step 1: 剧本两栏布局 */
+.cw-split {
+  display: grid;
+  grid-template-columns: minmax(250px, 310px) 1fr;
+  gap: 14px;
+  align-items: start;
+}
+.cw-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cw-card-opt {
+  text-align: left;
+  padding: 10px 12px;
+  background: #181e26;
+  border: 1px solid #313b48;
+  color: #dce2ea;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.cw-card-opt:hover {
+  border-color: #7c6742;
+  background: #1e242c;
+}
+.cw-card-opt.active {
+  background: #232018;
+  border-color: #cfa858;
+  box-shadow: inset 3px 0 0 #cfa858;
+}
+.cw-card-opt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+.cw-card-opt-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f0dfb2;
+}
+.cw-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  background: #233338;
+  border: 1px solid #3e6c6b;
+  color: #9be0d0;
+}
+.cw-badge.gold {
+  background: #2c2416;
+  border-color: #9b783c;
+  color: #efd494;
+}
+.cw-badge.warn {
+  background: #2d1c1b;
+  border-color: #8c3d37;
+  color: #e9a39b;
+}
+.cw-detail-box {
+  padding: 14px 16px;
+  background: #181e26;
+  border: 1px solid #384452;
+}
+.cw-detail-title {
+  font-family: var(--font-serif, serif);
+  font-size: 18px;
+  font-weight: 700;
+  color: #f2dc9f;
+  margin-bottom: 8px;
+}
+.cw-detail-desc {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #d0d7df;
+  margin-bottom: 12px;
+}
+.cw-highlights {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 6px 12px;
+}
+.cw-highlights li {
+  font-size: 12px;
+  color: #b4d8ca;
+  padding: 5px 8px;
+  background: #141a20;
+  border-left: 2px solid #49a594;
+}
+.cw-cargo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cw-cargo-chip {
+  padding: 3px 8px;
+  font-size: 11.5px;
+  background: #151b22;
+  border: 1px solid #33404f;
+  color: #d6cbb4;
+}
+
+/* Step 2: 天机叙事官与难度 */
+.cw-story-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.cw-story-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  padding: 12px;
+  background: #181e26;
+  border: 1px solid #323d4b;
+  color: #dce2ea;
+  cursor: pointer;
+}
+.cw-story-card:hover {
+  border-color: #7c6742;
+}
+.cw-story-card.active {
+  background: #232018;
+  border-color: #cfa858;
+}
+.cw-story-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cw-portrait {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  background: #10141a;
+  border: 1px solid #596778;
+  image-rendering: pixelated;
+  object-fit: cover;
+}
+.cw-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.cw-diff-btn {
+  text-align: left;
+  padding: 9px 11px;
+  background: #181e26;
+  border: 1px solid #323d4b;
+  color: #dce2ea;
+  cursor: pointer;
+}
+.cw-diff-btn:hover { border-color: #7c6742; }
+.cw-diff-btn.active {
+  background: #242118;
+  border-color: #cfa858;
+  color: #f4dfab;
+}
+
+/* Step 3: 灵域与种子 */
+.cw-form-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  background: #181e26;
+  border: 1px solid #333f4d;
+}
+.cw-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cw-field label {
+  font-size: 11.5px;
+  color: #a9b5c4;
+}
+.cw-field input, .cw-field select {
+  padding: 6px 8px;
+  font-size: 12.5px;
+  color: #f0ebe0;
+  background: #11151b;
+  border: 1px solid #3f4b5c;
+}
+.cw-seed-row {
+  display: flex;
+  gap: 4px;
+}
+.cw-seed-row input { flex: 1; min-width: 0; }
+.cw-site-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.cw-site-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 8px 0;
+  font-size: 11.5px;
+  color: #9ec5ba;
+}
+
+/* Step 4: 掷骰招募门人 */
+.cw-roster-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  background: #181e26;
+  border: 1px solid #333f4d;
+  flex-wrap: wrap;
+}
+.cw-pet-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #d8d2c3;
+}
+.cw-colonist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 12px;
+}
+.cw-colonist-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  background: #181e26;
+  border: 1px solid #3a4654;
+}
+.cw-col-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cw-col-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.cw-col-name-inp {
+  width: 96px;
+  padding: 3px 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3dfb0;
+  background: #10141a;
+  border: 1px solid #4d5a6b;
+}
+.cw-col-role-btn {
+  padding: 2px 7px;
+  font-size: 11px;
+  background: #1f2d34;
+  border: 1px solid #48787a;
+  color: #9de2d4;
+  cursor: pointer;
+}
+.cw-col-role-btn.soldier {
+  background: #30211c;
+  border-color: #9e533e;
+  color: #f0b59c;
+}
+.cw-col-traits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.cw-skills-list {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px 10px;
+}
+.cw-skill-row {
+  display: grid;
+  grid-template-columns: 32px 1fr 22px 24px;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+}
+.cw-skill-track {
+  height: 7px;
+  background: #0f1318;
+  border: 1px solid #2d3744;
+  overflow: hidden;
+}
+.cw-skill-fill {
+  height: 100%;
+  background: #469e8e;
+}
+.cw-skill-fill.hot {
+  background: #cfa858;
+}
+.cw-skill-pas {
+  font-size: 11px;
+  color: #e6c473;
+  text-align: center;
+}
+.cw-col-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  border-top: 1px solid #2b3440;
+  font-size: 11px;
+  color: #96a4b5;
+}
+
+/* Step 3: 3D 可旋转星球择地降落与堪舆详单 */
+.cw-planet-split {
+  display: grid;
+  grid-template-columns: minmax(410px, 470px) 1fr;
+  gap: 14px;
+  align-items: stretch;
+}
+.cw-planet-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: #10151c;
+  border: 1px solid #354252;
+}
+.cw-planet-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cw-planet-toolbar label {
+  font-size: 11.5px;
+  color: #a9b5c4;
+}
+.cw-planet-toolbar input {
+  width: 106px;
+  padding: 4px 7px;
+  font-size: 12px;
+  color: #f3dfb0;
+  background: #0b0f14;
+  border: 1px solid #455264;
+}
+.cw-planet-canvas-wrap {
+  position: relative;
+  width: 100%;
+  background: #070c16;
+  border: 1px solid #2b3848;
+  overflow: hidden;
+  line-height: 0;
+}
+.cw-planet-canvas {
+  display: block;
+  width: 100%;
+  height: 278px;
+  cursor: grab;
+  touch-action: none;
+}
+.cw-planet-status {
+  font-size: 11px;
+  color: #e8b38b;
+  min-height: 14px;
+  line-height: 1.3;
+}
+.cw-biome-jump-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cw-biome-jump-head {
+  font-size: 11px;
+  color: #8fa0b2;
+}
+.cw-biome-jump-head b {
+  color: #e6cc8a;
+}
+.cw-biome-jump-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.cw-biome-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 4px;
+  font-size: 11px;
+  color: #c5d1dc;
+  background: #171f28;
+  border: 1px solid #324050;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cw-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+.cw-biome-jump-btn:hover {
+  border-color: #9e7e46;
+  color: #f3dfb0;
+}
+.cw-biome-jump-btn.active {
+  background: #242118;
+  border-color: #cfa858;
+  color: #f4dfab;
+}
+.cw-biome-jump-btn.disabled {
+  opacity: 0.42;
+}
+.cw-planet-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cw-dossier-card {
+  padding: 12px 14px;
+  background: #181e26;
+  border: 1px solid #3b4858;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.cw-dossier-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cw-dossier-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-serif, serif);
+  font-size: 17px;
+  font-weight: 700;
+  color: #f3dfb0;
+}
+.cw-swatch {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.cw-fengshui-pill {
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: #272116;
+  border: 1px solid #c9a050;
+  color: #f2dc9f;
+}
+.cw-telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 10px;
+}
+.cw-tele-cell {
+  padding: 5px 8px;
+  background: #13181f;
+  border: 1px solid #2b3542;
+  font-size: 11.5px;
+}
+.cw-tele-cell small {
+  display: block;
+  font-size: 10.5px;
+  color: #8b9bad;
+  margin-bottom: 1px;
+}
+.cw-tele-cell b {
+  color: #dce4ec;
+  font-weight: 600;
+}
+.cw-strategy-box {
+  padding: 9px 11px;
+  background: #131a21;
+  border: 1px solid #3e5b5c;
+  border-left: 3px solid #52cfbe;
+}
+.cw-strategy-head {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #8ce3d2;
+  margin-bottom: 4px;
+}
+.cw-strategy-desc {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cfd8e0;
+}
+.cw-form-bar-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  background: #181e26;
+  border: 1px solid #333f4d;
+}
+@media (max-width: 860px) {
+  .cw-split, .cw-story-grid, .cw-site-grid, .cw-form-bar, .cw-diff-grid, .cw-planet-split, .cw-form-bar-3 {
+    grid-template-columns: 1fr;
+  }
+}

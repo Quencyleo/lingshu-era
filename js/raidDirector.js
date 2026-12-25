@@ -421,7 +421,9 @@ function getTierForThreat(score) {
 function isNewcomerGraceActive(game) {
   if (!game) return true;
   const day = Math.max(1, Math.floor(Number(game.day) || 1));
-  if (day <= 3) return true;
+  const customGrace = Number(game.openingConfig?.graceDays);
+  const graceDays = Number.isFinite(customGrace) && customGrace >= 0 ? customGrace : 3;
+  if (day <= graceDays) return true;
   if (game.tutorialDone === false && (Number(game.tutorialStep) || 0) < 2) return true;
   return false;
 }
@@ -483,7 +485,9 @@ export function getThreatSummary(game) {
   const days = Math.round(Math.min(200, Math.max(0, day - 1) * 7.5));
   const noise = Math.round(Math.min(120, Math.max(Number(game.noiseLevel) || 0, st.noiseHeat || 0) * 0.8));
 
-  const rawScore = wealth + power + megastructures + cultivation + days + noise;
+  const stMult = Number(game.openingConfig?.threatMult);
+  const effectiveThreatMult = (Number.isFinite(stMult) && stMult > 0) ? stMult : 1.0;
+  const rawScore = Math.round((wealth + power + megastructures + cultivation + days + noise) * effectiveThreatMult);
   const graceActive = isNewcomerGraceActive(game);
   const score = Math.round(graceActive ? Math.min(120, rawScore * 0.25) : rawScore);
   const tierDef = getTierForThreat(score);

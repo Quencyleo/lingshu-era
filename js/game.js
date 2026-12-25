@@ -13,7 +13,7 @@ import * as World from './world.js';
 import { getAssemblerRecipe, ASSEMBLER_RECIPES } from './factory.js';
 import * as Factory from './factory.js';
 import {
-  createDisciple, createEnemy, spawnInitialEcosystem, updatePlayer,
+  createDisciple, createBeast, createEnemy, spawnInitialEcosystem, updatePlayer,
   updateDisciples, updateBeasts, updateCombatAndEnemies, playerAttack,
   playerQiDash, fireTranqDart, harvestCropTile, mineResourceTile,
   lootRuinTile, feedOrTameBeast
@@ -58,7 +58,11 @@ import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
-import { playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue } from './intro.js';
+import {
+  playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue,
+  OPENING_SCENARIOS, STORYTELLERS, DIFFICULTY_PRESETS, LANDING_SITES,
+  rollPartyForScenario, rollStartingPet, buildOpeningChronicleNotice,
+} from './intro.js';
 import { findNearestLandmark, getLandmarkPromptLabel, interactLandmark, evaluateUltimateQuest, generateWorldLandmarks } from './landmarks.js';
 import { openNpcDialogue, getPortraitKeyForDisciple } from './portraits.js';
 import * as Portraits from './portraits.js';
@@ -1199,7 +1203,14 @@ class LingShuGame {
     return nextSession;
   }
 
-  startNewGame({ sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null, keepMultiplayer = false, isCoopIsolatedWorld = false, seed: explicitSeed = null }) {
+  startNewGame({
+    sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null,
+    keepMultiplayer = false, isCoopIsolatedWorld = false, seed: explicitSeed = null,
+    scenario = null, storyteller = 'qingyun', difficulty = 'standard',
+    landingSite = 'qingyun_valley', startSeason = 0, colonists = null, pet = null, wildernessStart = null,
+    planetSeed = null, planetLon = null, planetLat = null, planetBiomeId = null,
+    planetBiomeName = null, planetTempC = null, mapStrategy = null, mapStrategyName = null, coordText = null, hilliness = null,
+  }) {
     // P0-01：开启新局前必须先切断并作废任何旧联机房间（除非显式为客机按房主 seed 重建同房隔离世界）
     if (!keepMultiplayer) {
       try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
@@ -1247,8 +1258,11 @@ class LingShuGame {
     this.year = 1;
     this.day = 1;
     this._lastAutoSaveDay = 1;
-    this.seasonIdx = 0;
+    this.seasonIdx = Math.max(0, Math.min(3, Math.floor(Number(startSeason) || 0)));
     this.timeOfDay = 8.0;
+    this.openingDropPods = [];
+    this.openingScorchMarks = [];
+    this.openingConfig = null;
     this.weather = WEATHERS[0];
     this.era = 0;
     this.isBloodMoon = false;
@@ -1414,8 +1428,16 @@ class LingShuGame {
     ensureCosmicState(this);
     this.chosenOrigin = origin;
 
-    // 初始库存（启蒙模式从荒原残火独行出发；自由沙盒则赐予完备起手资材）
-    if (guided) {
+    const scDef = (scenario && OPENING_SCENARIOS[scenario]) ? OPENING_SCENARIOS[scenario] : null;
+    const stDef = STORYTELLERS[storyteller] || STORYTELLERS.qingyun;
+    const dfDef = DIFFICULTY_PRESETS[difficulty] || DIFFICULTY_PRESETS.standard;
+    const siteDef = LANDING_SITES[landingSite] || LANDING_SITES.qingyun_valley;
+    const useWilderness = wildernessStart !== null ? !!wildernessStart : Boolean(scDef?.wildernessStart);
+
+    // 初始库存（若选择灵舟坠降/残宗遗脉等初创剧本则采用剧本专属物资；否则保持经典启蒙/自由沙盒物资）
+    if (scDef) {
+      this.inv = { ...scDef.inv };
+    } else if (guided) {
       this.inv = {
         credits: 20, science: 0,
         wood: 14, stone: 8, coal: 0,
@@ -1439,14 +1461,50 @@ class LingShuGame {
       };
     }
 
-    this.ownedEquip = ['wood_sword', 'cloth_robe'];
+    this.ownedEquip = scDef
+      ? Array.from(new Set([...(scDef.weapons || ['wood_sword']), ...(scDef.armors || ['cloth_robe'])]))
+      : ['wood_sword', 'cloth_robe'];
 
-    // 生成表世界与地脉矿洞（启蒙模式采用质朴荒原开局；客机同步时严按房主 seed 生成同地形隔离世界）
+    // 生成表世界与地脉矿洞（灵舟坠降/荒野剧本采用零预建空地；客机同步时严按房主 seed 生成同地形隔离世界）
     const seed = (typeof explicitSeed === 'number' && Number.isFinite(explicitSeed))
       ? Math.round(explicitSeed)
       : (Math.floor(Math.random() * 90000) + 1000);
+    if (scDef) {
+      this.openingConfig = {
+        scenario: scDef.id,
+        storyteller: stDef.id,
+        difficulty: dfDef.id,
+        landingSite: siteDef.id,
+        startSeason: this.seasonIdx,
+        seed,
+        planetSeed: Number.isFinite(Number(planetSeed)) ? Math.round(Number(planetSeed)) : seed,
+        planetLon: Number.isFinite(Number(planetLon)) ? Number(planetLon) : null,
+        planetLat: Number.isFinite(Number(planetLat)) ? Number(planetLat) : null,
+        planetBiomeId: planetBiomeId || null,
+        planetBiomeName: planetBiomeName || null,
+        planetTempC: Number.isFinite(Number(planetTempC)) ? Number(planetTempC) : null,
+        mapStrategy: mapStrategy || null,
+        mapStrategyName: mapStrategyName || null,
+        coordText: coordText || null,
+        hilliness: hilliness || null,
+        graceDays: stDef.graceDays,
+        threatMult: Number((stDef.threatMult * dfDef.threatMult).toFixed(2)),
+        eventRateMult: stDef.eventRateMult,
+      };
+    }
     this.worlds = {
-      surface: createSurfaceWorld(seed, { humbleStart: guided }),
+      surface: createSurfaceWorld(seed, {
+        humbleStart: guided,
+        wildernessStart: useWilderness,
+        landingSite: siteDef.id,
+        mapStrategy: mapStrategy || null,
+        hilliness: hilliness || null,
+        planetLon,
+        planetLat,
+        planetBiomeId,
+        planetBiomeName,
+        planetTempC,
+      }),
       cavern: createCavernWorld(seed + 77),
       siege: null,
     };
@@ -1460,13 +1518,13 @@ class LingShuGame {
       hp: 130, maxHp: 130,
       hunger: 100, sanity: 100,
       qi: 100, maxQi: 100,
-      cult: guided ? 0 : 20, realm: 0,
+      cult: scDef ? (scDef.startCult || 0) : (guided ? 0 : 20), realm: 0,
       daoPoints: 1,
       chargeTime: 0, chargeRatio: 0, swordFlight: false,
       daoSkills: [],
-      weapon: 'wood_sword',
-      armor: 'cloth_robe',
-      relic: null,
+      weapon: scDef?.startWeapon || 'wood_sword',
+      armor: scDef?.startArmor || 'cloth_robe',
+      relic: scDef?.relic || null,
       mountId: null,
       facing: 0, walkAnim: 0,
       atkCd: 0, dashCd: 0, invuln: 0,
@@ -1474,13 +1532,52 @@ class LingShuGame {
       hitFlash: 0, actionAnim: null,
       bleeding: 0, infected: 0, inDarkness: false,
     };
+    if (scDef && Array.isArray(scDef.startTechs) && scDef.startTechs.length) {
+      for (const tk of scDef.startTechs) {
+        if (!this.unlockedTechs.includes(tk)) this.unlockedTechs.push(tk);
+      }
+    }
 
-    // 启蒙模式孤身初醒（第3章迎首位门人苏清秋）；自由沙盒自带3位初始门人
-    this.disciples = guided ? [] : [
-      createDisciple(cx - 48, cy + 28, 'worker', '苏清秋'),
-      createDisciple(cx + 48, cy + 28, 'worker', '陈墨白'),
-      createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'),
-    ];
+    // 初始门人：若来自初创掷骰阵容，按每位门人的姓名/身世/特质/技艺精准落盘；否则沿用经典默认门人
+    if (scDef) {
+      const partySpecs = Array.isArray(colonists)
+        ? colonists.slice(0, Math.max(0, scDef.colonistCount || 0))
+        : rollPartyForScenario(scDef.id);
+      const podOffsets = [
+        [-58, 26], [56, 22], [-18, 62], [68, -28], [-64, -26],
+      ];
+      this.disciples = partySpecs.map((spec, idx) => {
+        const [ox, oy] = podOffsets[idx % podOffsets.length];
+        const role = spec?.role === 'soldier' ? 'soldier' : 'worker';
+        const d = createDisciple(cx + ox, cy + oy, role, spec?.name || null);
+        if (spec?.bg) d.bg = spec.bg;
+        if (spec?.trait) d.trait = { ...spec.trait };
+        if (spec?.age) d.age = spec.age;
+        if (spec?.skills) d.skills = { ...spec.skills };
+        if (spec?.passions) d.passions = { ...spec.passions };
+        if (spec?.quirk) {
+          d.quirk = { ...spec.quirk };
+          if (spec.quirk.hpBonus) { d.maxHp += spec.quirk.hpBonus; d.hp = d.maxHp; }
+          if (spec.quirk.speedMult) d.speed = Math.round(d.speed * spec.quirk.speedMult);
+          if (spec.quirk.moodBonus) d.mood = Math.min(100, (d.mood || 85) + spec.quirk.moodBonus);
+          if (spec.quirk.incapable === 'guard' && d.jobs) {
+            d.jobs.guard = false;
+            d.role = 'worker';
+            d.ranged = false;
+          }
+        }
+        const combatLv = Number(spec?.skills?.combat) || 0;
+        if (combatLv > 6) d.dmg += Math.round((combatLv - 6) * 1.4);
+        return d;
+      });
+    } else {
+      // 启蒙模式孤身初醒（第3章迎首位门人苏清秋）；自由沙盒自带3位初始门人
+      this.disciples = guided ? [] : [
+        createDisciple(cx - 48, cy + 28, 'worker', '苏清秋'),
+        createDisciple(cx + 48, cy + 28, 'worker', '陈墨白'),
+        createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'),
+      ];
+    }
     this.beasts = [];
     this.ranch = null;
     Ranching.ensureRanchState(this);
@@ -1498,8 +1595,8 @@ class LingShuGame {
     this.starterCrates = [];
     this.ownedWeapons = [...(this.ownedEquip || ['wood_sword'])];
 
-    // 自由沙盒模式启用出身特色开局加成
-    if (!guided) {
+    // 自由沙盒模式启用出身特色开局加成（若已选定初创剧本则以剧本配置为主）
+    if (!guided && !scDef) {
       if (origin === 'cultivator') {
         this.ownedEquip.push('steel_sword', 'jade_pendant');
         this.player.weapon = 'steel_sword';
@@ -1608,6 +1705,30 @@ class LingShuGame {
 
     try { Entities.resetEntityNetIdSeq?.(); } catch (_) {}
     spawnInitialEcosystem(this);
+    // 灵舟坠降/荒野初创剧本：生成随行灵宠 + 启动非阻塞火流星空投舱迫降与散落补给物资！
+    let openingPetEntity = null;
+    if (scDef) {
+      const petSpec = (pet === undefined || pet === null) ? (scDef.petEnabled ? rollStartingPet(scDef.id) : null) : pet;
+      if (petSpec && petSpec.speciesId && BEAST_SPECIES[petSpec.speciesId]) {
+        const pb = createBeast(petSpec.speciesId, cx - 34, cy + 44, true);
+        if (pb) {
+          pb.name = petSpec.name || pb.name;
+          this.beasts.push(pb);
+          openingPetEntity = pb;
+        }
+      }
+      if (scDef.dropPodLanding) {
+        this._launchOpeningDropPods(scDef, cx, cy, openingPetEntity);
+      } else if (Array.isArray(scDef.scatterDrops) && scDef.scatterDrops.length > 0) {
+        const half = Math.ceil(scDef.scatterDrops.length / 2);
+        Entities.spawnLootBurst?.(this, cx + 44, cy - 18, scDef.scatterDrops.slice(0, half), { maxAge: 180 });
+        Entities.spawnLootBurst?.(this, cx - 44, cy - 22, scDef.scatterDrops.slice(half), { maxAge: 180 });
+      }
+      // 荒野剧本下自动将发光补给箱重命名为「坠落灵舱残骸」并贴近迫降空地
+      if (scDef.dropPodLanding && Array.isArray(this.starterCrates) && this.starterCrates[0]) {
+        this.starterCrates[0].name = '坠落灵舱残骸';
+      }
+    }
     try { Entities.resetTransientCombatState?.(this); } catch (err) { console.error('[LingShu NewGame ResetCombat]', err); }
     try { Factions.initFactionDiplomacy?.(this); } catch (_) {}
     try { Kinship.ensureKinshipState?.(this); } catch (_) {}
@@ -1656,13 +1777,34 @@ class LingShuGame {
     this.ui.showGameHud();
     this.ui?.renderPendingLetters?.();
     this.ui.updateHud();
+    const landingLabel = planetBiomeName || siteDef.name;
     this.addLog(
-      guided
-        ? `灵枢历元年，${playerName}在残火旁初醒，重建【${sectName}】！`
-        : `【${sectName}】启程！掌门 ${playerName} 踏入灵域！`,
+      scDef
+        ? `【${sectName}】· ${scDef.name}（${stDef.name} / ${landingLabel}${coordText ? ` ${coordText}` : ''}）于灵枢历元年启程！`
+        : (guided
+          ? `灵枢历元年，${playerName}在残火旁初醒，重建【${sectName}】！`
+          : `【${sectName}】启程！掌门 ${playerName} 踏入灵域！`),
       'gold'
     );
-    if (!this.tutorialDone && !ngPlus) {
+    if (scDef && !ngPlus) {
+      if (!skipPrologue) {
+        playOpeningPrologue(this, null, {
+          eyebrow: `✦ ${scDef.name} · ${landingLabel}${coordText ? ` (${coordText})` : ''} ✦`,
+          title: `${sectName} · ${scDef.dropPodLanding ? '灵舱着陆' : '荒野初立'}`,
+          subtitle: `地图策略：${mapStrategyName || siteDef.name} · 天机：${stDef.name}（${dfDef.name}）`,
+          durationMs: 2400,
+        });
+      }
+      try {
+        Strategy.notifyMilestoneOrNarration?.(this, buildOpeningChronicleNotice(this, this.openingConfig));
+      } catch (_) {}
+      this.toast(
+        scDef.dropPodLanding
+          ? `☄️ ${scDef.name}！灵舱迫降青云，清点散落物资并打开【营造】【划区】建宗！`
+          : `✦ ${scDef.name}！荒野初立，伐竹生火、开垦灵田，书写你的宗门史诗！`,
+        'good'
+      );
+    } else if (!this.tutorialDone && !ngPlus) {
       if (!skipPrologue) {
         // v3.1.0 开局 0.5s 极速直进实战（零阻塞 1.8s 水墨标题淡入，绝不弹阻塞文字墙！）
         playOpeningPrologue(this, null);
@@ -1673,6 +1815,139 @@ class LingShuGame {
       this.addLog(`✦ 轮回新纪元：${playerName}携法则开启【${ngPlus.title || `第${ngPlus.cycle}世`}】！`, 'gold');
     } else {
       this.toast('🌌 自由畅玩模式开启！WASD 移动 · Space 无敌翻滚 · 砸开东侧补给箱爆神装！', 'good');
+    }
+  }
+
+  _launchOpeningDropPods(scDef, cx, cy, petEntity = null) {
+    this.openingDropPods = [];
+    this.openingScorchMarks = [];
+    const lines = Array.isArray(scDef?.arrivalLines) && scDef.arrivalLines.length
+      ? scDef.arrivalLines
+      : ['舱门弹开了！先清点物资支起篝火！'];
+    // 1) 掌门主舱率先呼啸着陆（0.45s 落地，不锁操作！）
+    this.openingDropPods.push({
+      kind: 'founder',
+      x: cx,
+      y: cy,
+      delay: 0.0,
+      duration: 0.48,
+      elapsed: 0,
+      landed: false,
+      shockTimer: 0,
+      label: this.player?.name || '掌门',
+    });
+    // 2) 每位掷骰门人搭乘独立逃生灵舱错峰迫降，落地瞬间弹开舱门现身并冒出开场台词！
+    (this.disciples || []).forEach((d, idx) => {
+      if (!d) return;
+      d._podLanding = true;
+      this.openingDropPods.push({
+        kind: 'disciple',
+        disciple: d,
+        line: lines[idx % lines.length],
+        x: d.x,
+        y: d.y,
+        delay: 0.25 + idx * 0.34,
+        duration: 0.82,
+        elapsed: 0,
+        landed: false,
+        shockTimer: 0,
+        label: d.name,
+      });
+    });
+    // 3) 随行灵宠灵舱
+    if (petEntity) {
+      petEntity._podLanding = true;
+      this.openingDropPods.push({
+        kind: 'pet',
+        pet: petEntity,
+        x: petEntity.x,
+        y: petEntity.y,
+        delay: 0.52,
+        duration: 0.85,
+        elapsed: 0,
+        landed: false,
+        shockTimer: 0,
+        label: petEntity.name || '随行灵宠',
+      });
+    }
+    // 4) 2~3 个物资补给舱散落空地四周，着陆后直接爆出可拾取物理物资包！
+    const drops = Array.isArray(scDef?.scatterDrops) ? scDef.scatterDrops : [];
+    const supplyOffsets = [[74, -22], [-72, -16], [16, -68]];
+    if (drops.length > 0) {
+      const podCount = Math.min(supplyOffsets.length, Math.max(1, Math.ceil(drops.length / 3)));
+      const chunkSize = Math.ceil(drops.length / podCount);
+      for (let i = 0; i < podCount; i++) {
+        const slice = drops.slice(i * chunkSize, (i + 1) * chunkSize);
+        if (!slice.length) continue;
+        const [ox, oy] = supplyOffsets[i];
+        this.openingDropPods.push({
+          kind: 'supply',
+          drops: slice,
+          x: cx + ox,
+          y: cy + oy,
+          delay: 0.65 + i * 0.32,
+          duration: 0.86,
+          elapsed: 0,
+          landed: false,
+          shockTimer: 0,
+          label: '灵舱补给',
+        });
+      }
+    }
+  }
+
+  _updateOpeningDropPods(dt) {
+    const step = Math.min(0.08, Math.max(0, Number(dt) || 0.016));
+    const pods = this.openingDropPods || [];
+    for (let i = pods.length - 1; i >= 0; i--) {
+      const pod = pods[i];
+      if (!pod) { pods.splice(i, 1); continue; }
+      pod.elapsed += step;
+      if (!pod.landed) {
+        const activeT = pod.elapsed - (pod.delay || 0);
+        if (activeT >= (pod.duration || 0.8)) {
+          pod.landed = true;
+          pod.shockTimer = 0.65;
+          this.openingScorchMarks.push({
+            x: pod.x,
+            y: pod.y,
+            kind: pod.kind,
+            smokeTimer: 16,
+            age: 0,
+          });
+          if (this.openingScorchMarks.length > 12) this.openingScorchMarks.shift();
+          this.addScreenShake?.(pod.kind === 'founder' ? 4.2 : 2.6);
+          try { this.audio?.play?.(pod.kind === 'founder' ? 'gong' : 'hit'); } catch (_) {}
+          this.spawnParticles?.(pod.x, pod.y, '#e8cf8c', 12, { gravity: 140, vyBias: -95, size: 3, speed: 1.1 });
+          this.spawnParticles?.(pod.x, pod.y, '#52cfbe', 8, { gravity: 75, vyBias: -65, size: 2, speed: 0.85 });
+          this.spawnParticles?.(pod.x, pod.y + 4, '#6b6458', 10, { gravity: 90, vyBias: -45, size: 3, speed: 0.75 });
+          if (pod.kind === 'disciple' && pod.disciple) {
+            pod.disciple._podLanding = false;
+            pod.disciple.bubble = pod.line || '舱门弹开了！';
+            pod.disciple.bubbleTimer = 6.5;
+            pod.disciple.state = '初抵整备';
+            this.spawnFloat?.(pod.x, pod.y - 22, `${pod.disciple.name} 平安着陆`, '#8ef0d8');
+          } else if (pod.kind === 'pet' && pod.pet) {
+            pod.pet._podLanding = false;
+            this.spawnFloat?.(pod.x, pod.y - 20, `${pod.pet.name} 跃出灵舱`, '#f5d493');
+          } else if (pod.kind === 'supply' && Array.isArray(pod.drops)) {
+            Entities.spawnLootBurst?.(this, pod.x, pod.y, pod.drops, { maxAge: 180 });
+            this.spawnFloat?.(pod.x, pod.y - 18, '补给舱坠落 · 物资散落', '#e8cf8c');
+          }
+        }
+      } else {
+        pod.shockTimer = Math.max(0, (pod.shockTimer || 0) - step);
+        if (pod.shockTimer <= 0) {
+          pods.splice(i, 1);
+        }
+      }
+    }
+    const marks = this.openingScorchMarks || [];
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
+      if (!m) continue;
+      m.age = (m.age || 0) + step;
+      if (m.smokeTimer > 0) m.smokeTimer = Math.max(0, m.smokeTimer - step);
     }
   }
 
@@ -4414,15 +4689,26 @@ class LingShuGame {
         this.spawnParticles(tileCx, tileCy, '#57c4ad', Math.min(18, 6 + wateredCount * 2), { gravity: 210, vyBias: -85, size: 2 });
         if (wateredCount > 1) this.spawnFloat(tileCx, tileCy - 12, `灵锄润田 ×${wateredCount}`, '#38bdf8');
         SandboxFusion.onToolActionSuccess(this, 'tool_hoe', null, tileCx, tileCy);
-      } else if (tile.ground === 'grass' && !tile.resource && !tile.building && !tile.buildingPartOf && !tile.ruin && !tile.rock) {
+      } else if (
+        (tile.ground === 'grass' || tile.ground === 'rich_loam' || tile.ground === 'jungle_moss' || tile.ground === 'swamp_mud' || tile.ground === 'savanna' || tile.ground === 'desert_sand' || tile.ground === 'red_sandstone' || tile.ground === 'taiga_floor' || tile.ground === 'beach_sand' || tile.ground === 'tundra' || tile.ground === 'mountain' || tile.ground === 'volcanic_ash' || tile.ground === 'cursed' || tile.ground === 'reclaimed_land') &&
+        !tile.resource && !tile.building && !tile.buildingPartOf && !tile.ruin && !tile.rock
+      ) {
+        const canTillGround = (g) => (
+          g === 'grass' || g === 'rich_loam' || g === 'jungle_moss' || g === 'swamp_mud' ||
+          g === 'savanna' || g === 'desert_sand' || g === 'red_sandstone' || g === 'taiga_floor' ||
+          g === 'beach_sand' || g === 'tundra' || g === 'mountain' || g === 'volcanic_ash' ||
+          g === 'cursed' || g === 'reclaimed_land'
+        );
         let tilledCount = 0;
         for (const [ox, oy] of offsets) {
           const st = (ox === 0 && oy === 0) ? tile : this._getTile(world, tx + ox, ty + oy, true);
-          if (!st || st.tilled || st.ground !== 'grass' || st.resource || st.building || st.buildingPartOf || st.ruin || st.rock) continue;
+          if (!st || st.tilled || !canTillGround(st.ground) || st.resource || st.building || st.buildingPartOf || st.ruin || st.rock) continue;
           st.tilled = true;
-          st.moisture = 0;
-          st.lastMoisture = 0;
+          const isRich = st.ground === 'rich_loam' || st.ground === 'jungle_moss' || st.ground === 'swamp_mud';
+          st.moisture = isRich ? 0.35 : 0;
+          st.lastMoisture = st.moisture;
           st.watered = false;
+          if (st.ground === 'rich_loam') st.soilQuality = 'rich';
           if (typeof World.syncCropIndexForTile === 'function') World.syncCropIndexForTile(world, st);
           this._markDirty(world, st);
           tilledCount++;
@@ -4436,7 +4722,9 @@ class LingShuGame {
         if (tilledCount > 1) this.spawnFloat(tileCx, tileCy - 12, `灵锄开垦 ×${tilledCount}`, '#4ade80');
         SandboxFusion.onToolActionSuccess(this, 'tool_hoe', null, tileCx, tileCy);
       } else {
-        this._toastToolHint('开垦灵锄只能翻垦空旷草地为灵田，或浇灌已垦灵田');
+        this._toastToolHint(tile.ground === 'glacier_ice'
+          ? '玄冰坚硬如铁，请寻觅周边雪地或填土后再开垦！'
+          : '开垦灵锄只能翻垦空旷自然地表为灵田，或浇灌已垦灵田');
       }
       return;
     }
@@ -6195,6 +6483,7 @@ class LingShuGame {
       overclockHeatTimer: Number.isFinite(Number(this.overclockHeatTimer)) ? Number(this.overclockHeatTimer) : 0,
       ultimateVictory: !!this.ultimateVictory, eternalFreeEra: !!this.eternalFreeEra,
       ultimateQuest: this.ultimateQuest || null,
+      openingConfig: this.openingConfig ? { ...this.openingConfig } : null,
       tutorialDone: this.tutorialDone, tutorialStep: this.tutorialStep, unlockedSystems: this.unlockedSystems,
       player: savePlayer, disciples, beasts,
       squadOrder: inSiege ? this.preSiegePos?.squadOrder : this.squadOrder,
@@ -8483,6 +8772,11 @@ class LingShuGame {
     try { Ecology.reconcileGuardianEncounters?.(this); } catch (_) {}
     this.projectiles = []; this.effects = []; this.particles = []; this.floats = [];
     this.lootDrops = [];
+    this.openingDropPods = [];
+    this.openingScorchMarks = [];
+    this.openingConfig = (data.openingConfig && typeof data.openingConfig === 'object' && !Array.isArray(data.openingConfig))
+      ? { ...data.openingConfig }
+      : null;
     // P1-02：完整水合未开启开局补给箱及地块 tile.supplyCrate 引用（兼容旧档缺省/null 安全置空）
     if (typeof Entities.hydrateStarterCrates === 'function') {
       Entities.hydrateStarterCrates(this, data.starterCrates ?? null);
@@ -9642,6 +9936,9 @@ class LingShuGame {
         try { OrbitalDescent.updateOrbitalDescent?.(this, simDt); } catch (_) {}
         try { RaidDirector.updateRaidDirector?.(this, simDt); } catch (_) {}
         try { SandboxFusion.updateSandboxFusion?.(this, simDt); } catch (_) {}
+        if (this.openingDropPods?.length || this.openingScorchMarks?.length) {
+          this._updateOpeningDropPods(rawDt);
+        }
         const prevSimDay = this.day;
         updateWorldTimeAndEconomy(this, simDt);
         const isNewDawnDay = this.day !== prevSimDay;

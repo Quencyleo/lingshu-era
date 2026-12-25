@@ -59,8 +59,15 @@ import * as Farming from './farming.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
-import { PlanetGlobeView } from './planetGlobe.js';
-import { playOpeningPrologue, openPrologueReplay } from './intro.js';
+import {
+  PlanetGlobeView, bakePlanetTexture, evaluatePlanetLandingTile,
+  findPlanetLandingSpots, PLANET_MAP_STRATEGIES,
+} from './planetGlobe.js';
+import {
+  playOpeningPrologue, openPrologueReplay,
+  OPENING_SCENARIOS, STORYTELLERS, DIFFICULTY_PRESETS, LANDING_SITES,
+  COLONIST_SKILL_KEYS, hashSeedString, rollColonistCandidate, rollPartyForScenario, rollStartingPet,
+} from './intro.js';
 import { getUiIconHtml, hydrateUiIcons, hasUiIcon } from './uiIcons.js';
 import * as Armory from './armory.js';
 import {
@@ -179,10 +186,53 @@ export class UIManager {
     document.getElementById('checkGuidedTutorial')?.addEventListener('change', syncOriginVisibility);
 
     document.getElementById('btnRevealSetup')?.addEventListener('click', () => {
-      document.getElementById('titleMainMenu')?.classList.add('hidden');
-      document.getElementById('titleSetupDrawer')?.classList.remove('hidden');
-      syncOriginVisibility();
+      this._openColonyWizard();
       g.audio?.play?.('click');
+    });
+
+    document.getElementById('btnCloseColonyWizard')?.addEventListener('click', () => {
+      this._closeColonyWizard();
+      g.audio?.play?.('click');
+    });
+
+    document.getElementById('btnCwPrev')?.addEventListener('click', () => {
+      if (!this._cwState) return;
+      this._cwState.step = Math.max(0, this._cwState.step - 1);
+      this._renderColonyWizard();
+      g.audio?.play?.('click');
+    });
+
+    document.getElementById('btnCwNext')?.addEventListener('click', () => {
+      if (!this._cwState) return;
+      this._cwState.step = Math.min(3, this._cwState.step + 1);
+      this._renderColonyWizard();
+      g.audio?.play?.('click');
+    });
+
+    document.getElementById('btnCwLaunch')?.addEventListener('click', () => {
+      this._launchFromColonyWizard();
+    });
+
+    document.querySelectorAll('#cwSteps .cw-step-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this._cwState) return;
+        const stIdx = Number(btn.dataset.step);
+        if (Number.isFinite(stIdx)) {
+          this._cwState.step = Math.max(0, Math.min(3, stIdx));
+          this._renderColonyWizard();
+          g.audio?.play?.('click');
+        }
+      });
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const cw = document.getElementById('colonyWizardOverlay');
+        if (cw && !cw.classList.contains('hidden')) {
+          e.preventDefault();
+          this._closeColonyWizard();
+        }
+      }
     });
 
     document.getElementById('btnCancelSetup')?.addEventListener('click', () => {
@@ -236,6 +286,8 @@ export class UIManager {
       const guided = document.getElementById('checkGuidedTutorial')?.checked ?? true;
       g.startNewGame({ sectName: sect, playerName: pname, origin, guided });
     });
+
+    this._initColonyWizardState();
 
     document.getElementById('btnContinueSave')?.addEventListener('click', () => {
       g.loadGame(g._latestSaveSlot || 'autosave');
@@ -12377,5 +12429,670 @@ export class UIManager {
     }
     wrap.appendChild(grid);
     bodyEl.appendChild(wrap);
+  }
+
+  // ===== v3.8 灵舟坠降 · 宗门初创四步向导（剧本 / 天机难度 / 3D 星球择地 / 门人掷骰） =====
+  _initColonyWizardState() {
+    const defaultScenario = 'crashlanded';
+    const seedText = String(Math.floor(Math.random() * 89999) + 10000);
+    this._cwState = {
+      step: 0,
+      scenario: defaultScenario,
+      storyteller: 'qingyun',
+      difficulty: 'standard',
+      landingSite: 'qingyun_valley',
+      startSeason: 0,
+      sectName: document.getElementById('inputSectName')?.value?.trim() || '太初天工宗',
+      playerName: document.getElementById('inputPlayerName')?.value?.trim() || '林玄机',
+      seedText,
+      guided: false,
+      colonists: rollPartyForScenario(defaultScenario),
+      pet: rollStartingPet(defaultScenario),
+      planetSeedNum: hashSeedString(seedText),
+      planetBaked: null,
+      planetSpots: null,
+      fengShuiIdx: 0,
+      selectedTile: null,
+      oceanNotice: '',
+    };
+    this._rebakeColonyPlanet(this._cwState.planetSeedNum);
+  }
+
+  _rebakeColonyPlanet(seedNum) {
+    const st = this._cwState;
+    if (!st) return;
+    const cleanSeed = (Math.floor(Number(seedNum)) || 2026) >>> 0;
+    st.planetSeedNum = cleanSeed;
+    st.oceanNotice = '';
+    if (this._cwGlobe && !this._cwGlobe._destroyed) {
+      st.planetBaked = this._cwGlobe.setPlanetSeed(cleanSeed, { clearMarkers: true });
+    } else {
+      st.planetBaked = bakePlanetTexture(cleanSeed, []);
+    }
+    st.planetSpots = findPlanetLandingSpots(st.planetBaked, cleanSeed);
+    st.fengShuiIdx = 0;
+    st.selectedTile = st.planetSpots?.best || evaluatePlanetLandingTile(st.planetBaked, 0, 24, cleanSeed);
+    this._syncGlobePinToSelection(true);
+  }
+
+  _syncGlobePinToSelection(focusCamera = false) {
+    const st = this._cwState;
+    const tile = st?.selectedTile;
+    if (!tile || !this._cwGlobe || this._cwGlobe._destroyed) return;
+    this._cwGlobe.setLandingPin(tile.lon, tile.lat, `${tile.biomeName} · 降落点`);
+    if (focusCamera) {
+      this._cwGlobe.focusLonLat(tile.lon, tile.lat, { instant: false });
+    }
+  }
+
+  _teardownColonyWizardGlobe() {
+    if (this._cwGlobeRaf) {
+      cancelAnimationFrame(this._cwGlobeRaf);
+      this._cwGlobeRaf = null;
+    }
+    if (this._cwGlobe) {
+      try { this._cwGlobe.destroy(); } catch (_) {}
+      this._cwGlobe = null;
+    }
+  }
+
+  _openColonyWizard() {
+    if (!this._cwState) this._initColonyWizardState();
+    this._cwState.step = 0;
+    const overlay = document.getElementById('colonyWizardOverlay');
+    if (overlay) overlay.classList.remove('hidden');
+    this._renderColonyWizard();
+  }
+
+  _closeColonyWizard() {
+    this._teardownColonyWizardGlobe();
+    document.getElementById('colonyWizardOverlay')?.classList.add('hidden');
+  }
+
+  _selectColonyScenario(scenarioId) {
+    if (!OPENING_SCENARIOS[scenarioId]) return;
+    const st = this._cwState;
+    if (st.scenario === scenarioId) return;
+    st.scenario = scenarioId;
+    st.colonists = rollPartyForScenario(scenarioId);
+    st.pet = rollStartingPet(scenarioId);
+    this._renderColonyWizard();
+  }
+
+  _renderColonyWizard() {
+    const g = this.game;
+    const st = this._cwState;
+    if (!st) return;
+    const sc = OPENING_SCENARIOS[st.scenario] || OPENING_SCENARIOS.crashlanded;
+    const dir = STORYTELLERS[st.storyteller] || STORYTELLERS.qingyun;
+    const diff = DIFFICULTY_PRESETS[st.difficulty] || DIFFICULTY_PRESETS.standard;
+    const site = LANDING_SITES[st.landingSite] || LANDING_SITES.qingyun_valley;
+
+    // 同步顶部四步页签高亮
+    document.querySelectorAll('#cwSteps .cw-step-btn').forEach((btn) => {
+      const idx = Number(btn.dataset.step);
+      btn.classList.toggle('active', idx === st.step);
+    });
+
+    // 同步底部摘要与按钮状态
+    const summaryEl = document.getElementById('cwSummary');
+    if (summaryEl) {
+      const partyTxt = sc.colonistCount > 0 ? `${st.colonists.length} 门人` : '独行掌门';
+      const petTxt = st.pet ? ` · 灵宠「${st.pet.name}」` : '';
+      const spotTxt = st.selectedTile
+        ? `${st.selectedTile.biomeName}(${st.selectedTile.coordText}) · ${st.selectedTile.strategy?.shortLabel || ''}`
+        : site.name;
+      summaryEl.textContent = `${sc.name.split(' · ')[0]} · ${dir.name}（${diff.name}） · ${spotTxt} · ${partyTxt}${petTxt}`;
+    }
+    const prevBtn = document.getElementById('btnCwPrev');
+    const nextBtn = document.getElementById('btnCwNext');
+    const launchBtn = document.getElementById('btnCwLaunch');
+    if (prevBtn) prevBtn.disabled = st.step <= 0;
+    if (nextBtn) nextBtn.classList.toggle('hidden', st.step >= 3);
+    if (launchBtn) {
+      launchBtn.textContent = sc.dropPodLanding
+        ? '空降灵域 · 启程'
+        : (sc.wildernessStart ? '踏入荒谷 · 启程' : '执掌旧宗 · 启程');
+    }
+
+    // 切离第 3 步时释放 3D 星球渲染循环，杜绝后台空转
+    if (st.step !== 2) {
+      this._teardownColonyWizardGlobe();
+    }
+
+    const body = document.getElementById('cwBody');
+    if (!body) return;
+    body.innerHTML = '';
+
+    // ----- 第 1 步：选择开局剧本 -----
+    if (st.step === 0) {
+      const split = document.createElement('div');
+      split.className = 'cw-split';
+
+      const list = document.createElement('div');
+      list.className = 'cw-list';
+      for (const item of Object.values(OPENING_SCENARIOS)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `cw-card-opt ${st.scenario === item.id ? 'active' : ''}`;
+        btn.dataset.scenarioId = item.id;
+        btn.innerHTML = `
+          <div class="cw-card-opt-head">
+            <span class="cw-card-opt-title">${this._esc(item.name)}</span>
+            <span class="cw-badge ${item.id === 'crashlanded' ? 'gold' : (item.id === 'naked_brutality' ? 'warn' : '')}">${this._esc(item.tag)}</span>
+          </div>
+          <div style="font-size:11.5px;color:#99a8b8;">${item.colonistCount > 0 ? `${item.colonistCount} 位可掷骰门人` : '单人独行开局'} · ${item.dropPodLanding ? '灵舱火流星坠降' : (item.wildernessStart ? '荒野白手拓荒' : '预建宗门庭院')}</div>
+        `;
+        btn.addEventListener('click', () => {
+          this._selectColonyScenario(item.id);
+          g.audio?.play?.('click');
+        });
+        list.appendChild(btn);
+      }
+
+      const detail = document.createElement('div');
+      detail.className = 'cw-detail-box';
+      const cargoKeys = ['credits', 'wood', 'stone', 'iron', 'ration', 'rice', 'seed_rice', 'bandage', 'spirit_stone', 'ammo'];
+      const cargoChips = cargoKeys
+        .filter((k) => Number(sc.inv?.[k] || 0) > 0)
+        .map((k) => `<span class="cw-cargo-chip">${this._esc(ITEMS[k]?.name || k)} ×${sc.inv[k]}</span>`)
+        .join('');
+      detail.innerHTML = `
+        <div class="cw-detail-title">${this._esc(sc.name)}</div>
+        <div class="cw-detail-desc">${this._esc(sc.summary)}</div>
+        <ul class="cw-highlights">
+          ${sc.startingHighlights.map((h) => `<li>${this._esc(h)}</li>`).join('')}
+        </ul>
+        <div style="font-size:12px;color:#a9b5c4;margin-bottom:6px;">起手物资清单（${sc.dropPodLanding ? '部分随补给舱散落空地可拾取' : '随身入库'}）：</div>
+        <div class="cw-cargo-row">${cargoChips || '<span class="cw-cargo-chip">身无长物 · 仅靠双手开荒</span>'}</div>
+        <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2b3542;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#cbd5e1;cursor:pointer;">
+            <input type="checkbox" id="cwGuidedChk" ${st.guided ? 'checked' : ''} />
+            <span>开启分步启蒙任务引导（默认关闭，直接全系统自由开放）</span>
+          </label>
+          <span style="font-size:11px;color:#8cb8ab;">提示：可点击上方「四 · 掷骰门人」精挑细选初始同门</span>
+        </div>
+      `;
+      detail.querySelector('#cwGuidedChk')?.addEventListener('change', (e) => {
+        st.guided = !!e.target.checked;
+      });
+
+      split.appendChild(list);
+      split.appendChild(detail);
+      body.appendChild(split);
+      return;
+    }
+
+    // ----- 第 2 步：天机叙事官与难度 -----
+    if (st.step === 1) {
+      const sTitle = document.createElement('div');
+      sTitle.style.cssText = 'font-size:13px;color:#e5cda0;font-weight:700;margin-bottom:8px;';
+      sTitle.textContent = '选择天机叙事官（决定奇遇频率、袭击节奏与初期保护天数）';
+      body.appendChild(sTitle);
+
+      const sGrid = document.createElement('div');
+      sGrid.className = 'cw-story-grid';
+      for (const item of Object.values(STORYTELLERS)) {
+        let pUrl = '';
+        try { pUrl = getPortraitDataUrl(item.portraitKey); } catch (_) {}
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `cw-story-card ${st.storyteller === item.id ? 'active' : ''}`;
+        card.innerHTML = `
+          <div class="cw-story-top">
+            ${pUrl ? `<img class="cw-portrait" src="${pUrl}" alt="${this._esc(item.name)}" />` : ''}
+            <div>
+              <div style="font-size:14px;font-weight:700;color:#f2dc9f;">${this._esc(item.name)}</div>
+              <div style="font-size:11px;color:#93d6c4;">${this._esc(item.epithet)}</div>
+            </div>
+          </div>
+          <div style="font-size:12px;line-height:1.6;color:#c9d2dc;">${this._esc(item.desc)}</div>
+          <div style="font-size:11px;color:#a5b4c4;margin-top:auto;">开局免扰：${item.graceDays} 日 · 威胁系数 ${Math.round(item.threatMult * 100)}%</div>
+        `;
+        card.addEventListener('click', () => {
+          st.storyteller = item.id;
+          this._renderColonyWizard();
+          g.audio?.play?.('click');
+        });
+        sGrid.appendChild(card);
+      }
+      body.appendChild(sGrid);
+
+      const dTitle = document.createElement('div');
+      dTitle.style.cssText = 'font-size:13px;color:#e5cda0;font-weight:700;margin:8px 0;';
+      dTitle.textContent = '选择威胁强度';
+      body.appendChild(dTitle);
+
+      const dGrid = document.createElement('div');
+      dGrid.className = 'cw-diff-grid';
+      for (const df of Object.values(DIFFICULTY_PRESETS)) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `cw-diff-btn ${st.difficulty === df.id ? 'active' : ''}`;
+        b.innerHTML = `
+          <div style="font-size:13px;font-weight:700;margin-bottom:4px;">${this._esc(df.name)} <span style="font-size:11px;color:#93d6c4;">${df.threatMult}×</span></div>
+          <div style="font-size:11.5px;color:#9aa8b8;line-height:1.45;">${this._esc(df.desc)}</div>
+        `;
+        b.addEventListener('click', () => {
+          st.difficulty = df.id;
+          this._renderColonyWizard();
+          g.audio?.play?.('click');
+        });
+        dGrid.appendChild(b);
+      }
+      body.appendChild(dGrid);
+      return;
+    }
+
+    // ----- 第 3 步：3D 可旋转星球择地降落（随机种子塑星 + 点选任意陆地 + 堪舆风水与差异化地图生成策略！） -----
+    if (st.step === 2) {
+      this._teardownColonyWizardGlobe();
+      if (!st.planetBaked || !st.selectedTile) {
+        this._rebakeColonyPlanet(hashSeedString(st.seedText));
+      }
+      const split = document.createElement('div');
+      split.className = 'cw-planet-split';
+
+      // 左栏：3D 立体星球画布 + 星球种子重塑 + 寻觅风水宝地 + 6 大地貌速寻条
+      const leftStage = document.createElement('div');
+      leftStage.className = 'cw-planet-stage';
+      leftStage.innerHTML = `
+        <div class="cw-planet-toolbar">
+          <label for="cwSeedInput">星球种子</label>
+          <input id="cwSeedInput" type="text" maxlength="18" value="${this._esc(st.seedText)}" />
+          <button type="button" id="btnCwApplySeed" class="btn-secondary btn-sm">重塑</button>
+          <button type="button" id="btnCwRandSeed" class="btn-secondary btn-sm">随机星球</button>
+          <button type="button" id="btnCwNextFengShui" class="btn-primary btn-sm" style="margin-left:auto;">寻觅风水宝地</button>
+        </div>
+        <div class="cw-planet-canvas-wrap">
+          <canvas id="cwPlanetCanvas" class="cw-planet-canvas" width="450" height="278"></canvas>
+        </div>
+        <div id="cwBiomeJumpRow" class="cw-biome-jump-row"></div>
+        <div id="cwPlanetStatus" class="cw-planet-status">${this._esc(st.oceanNotice || '')}</div>
+      `;
+
+      // 右栏：实时堪舆风水详单 + 本地块地图生成策略 + 宗门名号/掌门/节气
+      const rightCol = document.createElement('div');
+      rightCol.className = 'cw-planet-right';
+      const dossierWrap = document.createElement('div');
+      dossierWrap.id = 'cwPlanetDossier';
+      rightCol.appendChild(dossierWrap);
+
+      const formBar = document.createElement('div');
+      formBar.className = 'cw-form-bar-3';
+      formBar.innerHTML = `
+        <div class="cw-field">
+          <label for="cwSectName">宗门名号</label>
+          <input id="cwSectName" type="text" maxlength="14" value="${this._esc(st.sectName)}" />
+        </div>
+        <div class="cw-field">
+          <label for="cwPlayerName">掌门道号</label>
+          <input id="cwPlayerName" type="text" maxlength="10" value="${this._esc(st.playerName)}" />
+        </div>
+        <div class="cw-field">
+          <label for="cwSeasonSel">初始节气</label>
+          <select id="cwSeasonSel">
+            <option value="0" ${st.startSeason === 0 ? 'selected' : ''}>春 · 清明</option>
+            <option value="1" ${st.startSeason === 1 ? 'selected' : ''}>夏 · 芒种</option>
+            <option value="2" ${st.startSeason === 2 ? 'selected' : ''}>秋 · 白露</option>
+            <option value="3" ${st.startSeason === 3 ? 'selected' : ''}>冬 · 大雪</option>
+          </select>
+        </div>
+      `;
+      formBar.querySelector('#cwSectName')?.addEventListener('input', (e) => { st.sectName = e.target.value; });
+      formBar.querySelector('#cwPlayerName')?.addEventListener('input', (e) => { st.playerName = e.target.value; });
+      formBar.querySelector('#cwSeasonSel')?.addEventListener('change', (e) => {
+        st.startSeason = Math.max(0, Math.min(3, Number(e.target.value) || 0));
+      });
+      rightCol.appendChild(formBar);
+
+      split.appendChild(leftStage);
+      split.appendChild(rightCol);
+      body.appendChild(split);
+
+      const renderDossierAndJumps = () => {
+        const tile = st.selectedTile;
+        const strat = tile?.strategy || PLANET_MAP_STRATEGIES.bamboo_valley;
+        if (dossierWrap && tile) {
+          const waterBonus = tile.nearWater ? '临水' : '内陆';
+          const mtnBonus = tile.nearMountain ? '依山' : '开阔';
+          dossierWrap.innerHTML = `
+            <div class="cw-dossier-card">
+              <div class="cw-dossier-head">
+                <div class="cw-dossier-title">
+                  <span class="cw-swatch" style="background:${this._esc(tile.biomeColor || '#568d54')};"></span>
+                  <span>${this._esc(tile.biomeName)}</span>
+                  <span class="mono" style="font-size:11.5px;color:#93d6c4;font-weight:400;">${this._esc(tile.coordText)}</span>
+                </div>
+                <span class="cw-fengshui-pill">风水 ${tile.fengShui} · ${this._esc(tile.fengShuiGrade)}</span>
+              </div>
+              <div class="cw-telemetry-grid">
+                <div class="cw-tele-cell"><small>气候与地形起伏</small><b>${tile.tempC}°C · 海拔 ${tile.elevation}m · ${this._esc(tile.hillinessLabel || '缓丘')}（${mtnBonus}${waterBonus}）</b></div>
+                <div class="cw-tele-cell"><small>农耕生长期</small><b>${this._esc(strat.growSeason)}</b></div>
+                <div class="cw-tele-cell"><small>矿脉与灵产</small><b>${this._esc(strat.oreRating)}</b></div>
+                <div class="cw-tele-cell"><small>水文与危险评级</small><b>${this._esc(strat.waterRating || strat.dangerRating)}</b></div>
+              </div>
+              <div class="cw-strategy-box">
+                <div class="cw-strategy-head">本地块地图生成策略 · ${this._esc(strat.name)}</div>
+                <div class="cw-strategy-desc">${this._esc(strat.strategyDesc)}</div>
+                <div style="margin-top:6px;font-size:11px;color:#8fa3b5;">星球种子 <span class="mono">#${st.planetSeedNum}</span> · 地块局部种子 <span class="mono">#${tile.localSeed}</span>（分享坐标与种子可与好友复现同图）</div>
+              </div>
+            </div>
+          `;
+        }
+        const statusEl = leftStage.querySelector('#cwPlanetStatus');
+        if (statusEl) statusEl.textContent = st.oceanNotice || '';
+        const jumpRow = leftStage.querySelector('#cwBiomeJumpRow');
+        if (jumpRow) {
+          const allStrategies = Object.values(PLANET_MAP_STRATEGIES);
+          const byStrat = st.planetSpots?.byStrategy || {};
+          const foundCount = allStrategies.filter((s) => !!byStrat[s.id]).length;
+          jumpRow.innerHTML = `<div class="cw-biome-jump-head">14 地貌速寻（本星含 <b>${foundCount}/14</b> 种 · 点任意陆地也可直选）：</div>`;
+          const grid = document.createElement('div');
+          grid.className = 'cw-biome-jump-grid';
+          for (const sDef of allStrategies) {
+            const spot = byStrat[sDef.id] || null;
+            const jb = document.createElement('button');
+            jb.type = 'button';
+            jb.className = `cw-biome-jump-btn ${tile?.mapStrategy === sDef.id ? 'active' : ''} ${spot ? '' : 'disabled'}`;
+            jb.dataset.strategyId = sDef.id;
+            jb.innerHTML = `<span class="cw-dot" style="background:${this._esc(sDef.swatch || '#518753')};"></span>${this._esc(sDef.shortLabel)}`;
+            jb.title = spot ? `飞往当前星球上的「${spot.biomeName}」(${spot.coordText})` : '当前星球种子未生成该地貌，点「随机星球」可重塑';
+            jb.addEventListener('click', () => {
+              if (!spot) {
+                st.oceanNotice = `当前星球（#${st.planetSeedNum}）暂无「${sDef.shortLabel}」地块，点「随机星球」即可重塑含该地貌的新星体！`;
+                renderDossierAndJumps();
+                return;
+              }
+              st.oceanNotice = '';
+              st.selectedTile = spot;
+              this._syncGlobePinToSelection(true);
+              renderDossierAndJumps();
+              this._updateColonyWizardSummary();
+              g.audio?.play?.('click');
+            });
+            grid.appendChild(jb);
+          }
+          jumpRow.appendChild(grid);
+        }
+      };
+
+      // 挂载 3D 可旋转立体星球引擎
+      const canvas = leftStage.querySelector('#cwPlanetCanvas');
+      if (canvas) {
+        const globe = new PlanetGlobeView({
+          width: 450,
+          height: 278,
+          sphereRes: 164,
+          autoRotateSpeed: 1.4,
+          showDayNight: false,
+          showClouds: true,
+          showGrid: true,
+          landingPickerMode: true,
+        });
+        globe.init(canvas, { seed: st.planetSeedNum });
+        globe.setPlanetSeed(st.planetSeedNum, { clearMarkers: true });
+        st.planetBaked = globe.baked;
+        st.planetSpots = findPlanetLandingSpots(globe.baked, st.planetSeedNum);
+        if (!st.selectedTile || st.selectedTile.planetSeed !== st.planetSeedNum) {
+          st.selectedTile = st.planetSpots.best;
+        }
+        globe.setLandingPin(st.selectedTile.lon, st.selectedTile.lat, `${st.selectedTile.biomeName} · 降落点`);
+        globe.focusLonLat(st.selectedTile.lon, st.selectedTile.lat, { instant: true });
+        globe.bindPointerEvents(canvas, {
+          onSurfaceClick: (hit) => {
+            if (!hit || !hit.hit) return;
+            const info = evaluatePlanetLandingTile(globe.baked, hit.lon, hit.lat, st.planetSeedNum);
+            if (!info.isLand) {
+              st.oceanNotice = `此处为【${info.biomeName}】(${info.coordText})，沧溟海域无法直接建宗，请点选陆地、河谷、丘陵或雪原！`;
+              renderDossierAndJumps();
+              g.audio?.play?.('click');
+              return;
+            }
+            st.oceanNotice = '';
+            st.selectedTile = info;
+            globe.setLandingPin(info.lon, info.lat, `${info.biomeName} · 降落点`);
+            globe.focusLonLat(info.lon, info.lat, { instant: false });
+            renderDossierAndJumps();
+            this._updateColonyWizardSummary();
+            g.audio?.play?.('click');
+          },
+        });
+        this._cwGlobe = globe;
+        let lastT = performance.now();
+        const tickGlobe = (now) => {
+          if (!this._cwGlobe || this._cwGlobe !== globe || globe._destroyed) return;
+          const dt = Math.min(0.05, Math.max(0.008, (now - lastT) / 1000));
+          lastT = now;
+          try { globe.render(dt); } catch (_) {}
+          this._cwGlobeRaf = requestAnimationFrame(tickGlobe);
+        };
+        this._cwGlobeRaf = requestAnimationFrame(tickGlobe);
+      }
+
+      const applySeedNow = (rawText) => {
+        st.seedText = String(rawText || '').trim() || String(Math.floor(Math.random() * 89999) + 10000);
+        const inp = leftStage.querySelector('#cwSeedInput');
+        if (inp) inp.value = st.seedText;
+        this._rebakeColonyPlanet(hashSeedString(st.seedText));
+        renderDossierAndJumps();
+        this._updateColonyWizardSummary();
+        g.audio?.play?.('click');
+      };
+
+      leftStage.querySelector('#cwSeedInput')?.addEventListener('input', (e) => { st.seedText = e.target.value; });
+      leftStage.querySelector('#cwSeedInput')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); applySeedNow(e.target.value); }
+      });
+      leftStage.querySelector('#btnCwApplySeed')?.addEventListener('click', () => {
+        applySeedNow(leftStage.querySelector('#cwSeedInput')?.value);
+      });
+      leftStage.querySelector('#btnCwRandSeed')?.addEventListener('click', () => {
+        applySeedNow(String(Math.floor(Math.random() * 89999) + 10000));
+      });
+      leftStage.querySelector('#btnCwNextFengShui')?.addEventListener('click', () => {
+        const list = st.planetSpots?.topSpots || [];
+        if (!list.length) return;
+        st.fengShuiIdx = (st.fengShuiIdx + 1) % list.length;
+        st.oceanNotice = '';
+        st.selectedTile = list[st.fengShuiIdx];
+        this._syncGlobePinToSelection(true);
+        renderDossierAndJumps();
+        this._updateColonyWizardSummary();
+        g.audio?.play?.('click');
+      });
+
+      renderDossierAndJumps();
+      return;
+    }
+
+    // ----- 第 4 步：掷骰招募开局门人与随行灵宠 -----
+    const bar = document.createElement('div');
+    bar.className = 'cw-roster-bar';
+    const leftInfo = document.createElement('div');
+    leftInfo.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
+    leftInfo.innerHTML = `
+      <span style="font-size:13px;font-weight:700;color:#f2dc9f;">初创门人名录（${st.colonists.length} / ${sc.colonistCount}）</span>
+      <span style="font-size:11.5px;color:#93a3b4;">可改名、切换内务/剑修定位，或单人/全员重掷特质与技艺火苗（✦ 小兴 / ✦✦ 炽热）</span>
+    `;
+    bar.appendChild(leftInfo);
+
+    const rightControls = document.createElement('div');
+    rightControls.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
+    if (sc.petEnabled && st.pet) {
+      const petBox = document.createElement('div');
+      petBox.className = 'cw-pet-strip';
+      petBox.innerHTML = `<span class="cw-badge gold">随行灵宠</span><b>${this._esc(st.pet.speciesName)} · ${this._esc(st.pet.name)}</b>`;
+      const petRollBtn = document.createElement('button');
+      petRollBtn.type = 'button';
+      petRollBtn.className = 'btn-secondary btn-sm';
+      petRollBtn.textContent = '换灵宠';
+      petRollBtn.addEventListener('click', () => {
+        st.pet = rollStartingPet(st.scenario);
+        this._renderColonyWizard();
+        g.audio?.play?.('click');
+      });
+      petBox.appendChild(petRollBtn);
+      rightControls.appendChild(petBox);
+    }
+    if (sc.colonistCount > 0) {
+      const rerollAllBtn = document.createElement('button');
+      rerollAllBtn.type = 'button';
+      rerollAllBtn.id = 'btnCwRerollAll';
+      rerollAllBtn.className = 'btn-secondary btn-sm';
+      rerollAllBtn.textContent = '全部重掷';
+      rerollAllBtn.addEventListener('click', () => {
+        st.colonists = rollPartyForScenario(st.scenario);
+        this._renderColonyWizard();
+        g.audio?.play?.('click');
+      });
+      rightControls.appendChild(rerollAllBtn);
+    }
+    bar.appendChild(rightControls);
+    body.appendChild(bar);
+
+    if (sc.colonistCount === 0) {
+      const soloCard = document.createElement('div');
+      soloCard.className = 'cw-detail-box';
+      soloCard.innerHTML = `
+        <div class="cw-detail-title">孤身掌门 · ${this._esc(st.playerName || '林玄机')}</div>
+        <div class="cw-detail-desc">当前剧本「${this._esc(sc.name)}」为单人独行开局，不携带初始门人。落地后你仍可随时招纳过路散修、营救受困同道，亲手壮大宗门！</div>
+        <ul class="cw-highlights">
+          <li>起手兵器：${this._esc(ITEMS[sc.startWeapon]?.name || sc.startWeapon)}</li>
+          <li>初始修为：${sc.startCult || 0} 点灵气感悟</li>
+          <li>随行灵宠：${st.pet ? `${this._esc(st.pet.speciesName)}「${this._esc(st.pet.name)}」` : '无（纯孤身硬核）'}</li>
+        </ul>
+      `;
+      body.appendChild(soloCard);
+      return;
+    }
+
+    const cGrid = document.createElement('div');
+    cGrid.className = 'cw-colonist-grid';
+    st.colonists.forEach((col, idx) => {
+      const card = document.createElement('div');
+      card.className = 'cw-colonist-card';
+      card.dataset.colonistIdx = String(idx);
+
+      const skillsHtml = COLONIST_SKILL_KEYS.map((sk) => {
+        const val = Math.max(1, Math.min(15, Number(col.skills?.[sk.id]) || 1));
+        const pas = Number(col.passions?.[sk.id]) || 0;
+        const pct = Math.round((val / 15) * 100);
+        const pasMark = pas >= 2 ? '✦✦' : (pas === 1 ? '✦' : '');
+        return `
+          <div class="cw-skill-row">
+            <span style="color:#a9b6c4;">${sk.label}</span>
+            <div class="cw-skill-track"><div class="cw-skill-fill ${pas >= 2 ? 'hot' : ''}" style="width:${pct}%"></div></div>
+            <span class="mono" style="text-align:right;color:#e7e1d4;">${val}</span>
+            <span class="cw-skill-pas">${pasMark}</span>
+          </div>
+        `;
+      }).join('');
+
+      card.innerHTML = `
+        <div class="cw-col-head">
+          ${col.portraitUrl ? `<img class="cw-portrait" src="${col.portraitUrl}" alt="${this._esc(col.name)}" />` : ''}
+          <div style="flex:1;min-width:0;">
+            <div class="cw-col-name-row">
+              <input type="text" class="cw-col-name-inp" maxlength="8" value="${this._esc(col.name)}" aria-label="门人姓名" />
+              <span style="font-size:11px;color:#93a3b4;">${col.age || 24}岁</span>
+              <button type="button" class="cw-col-role-btn ${col.role === 'soldier' ? 'soldier' : ''}" title="切换内务门人 / 护宗剑修">${col.role === 'soldier' ? '护宗剑修' : '内务门人'}</button>
+            </div>
+            <div style="font-size:11px;color:#9cb0c2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${this._esc(col.bg)}">${this._esc(col.bg)}</div>
+          </div>
+        </div>
+        <div class="cw-col-traits">
+          <span class="cw-badge gold" title="${this._esc(col.trait?.desc || '')}">${this._esc(col.trait?.name || '勤勉')}</span>
+          ${col.quirk ? `<span class="cw-badge ${col.quirk.kind === 'quirk' ? 'warn' : ''}" title="${this._esc(col.quirk.effect || '')}">${this._esc(col.quirk.name)}</span>` : ''}
+          ${col.incapable === 'guard' ? '<span class="cw-badge warn">不喜杀伐</span>' : ''}
+        </div>
+        <div class="cw-skills-list">${skillsHtml}</div>
+        <div class="cw-col-foot">
+          <span>${this._esc(col.trait?.desc || '')}</span>
+          <button type="button" class="btn-secondary btn-sm cw-reroll-one">重掷此人</button>
+        </div>
+      `;
+
+      card.querySelector('.cw-col-name-inp')?.addEventListener('input', (e) => {
+        col.name = e.target.value.trim() || col.name;
+      });
+      card.querySelector('.cw-col-role-btn')?.addEventListener('click', () => {
+        if (col.incapable === 'guard') {
+          g.toast?.(`${col.name} 性情不喜杀伐，仅可任内务门人`, 'warn');
+          return;
+        }
+        col.role = col.role === 'soldier' ? 'worker' : 'soldier';
+        this._renderColonyWizard();
+        g.audio?.play?.('click');
+      });
+      card.querySelector('.cw-reroll-one')?.addEventListener('click', () => {
+        const used = new Set(st.colonists.map((c, j) => (j === idx ? '' : c.name)).filter(Boolean));
+        st.colonists[idx] = rollColonistCandidate(idx, { usedNames: used, role: col.role });
+        this._renderColonyWizard();
+        g.audio?.play?.('click');
+      });
+
+      cGrid.appendChild(card);
+    });
+    body.appendChild(cGrid);
+  }
+
+  _updateColonyWizardSummary() {
+    const st = this._cwState;
+    if (!st) return;
+    const sc = OPENING_SCENARIOS[st.scenario] || OPENING_SCENARIOS.crashlanded;
+    const dir = STORYTELLERS[st.storyteller] || STORYTELLERS.qingyun;
+    const diff = DIFFICULTY_PRESETS[st.difficulty] || DIFFICULTY_PRESETS.standard;
+    const summaryEl = document.getElementById('cwSummary');
+    if (summaryEl) {
+      const partyTxt = sc.colonistCount > 0 ? `${st.colonists.length} 门人` : '独行掌门';
+      const petTxt = st.pet ? ` · 灵宠「${st.pet.name}」` : '';
+      const spotTxt = st.selectedTile
+        ? `${st.selectedTile.biomeName}(${st.selectedTile.coordText}) · ${st.selectedTile.strategy?.shortLabel || ''}`
+        : '青云灵谷';
+      summaryEl.textContent = `${sc.name.split(' · ')[0]} · ${dir.name}（${diff.name}） · ${spotTxt} · ${partyTxt}${petTxt}`;
+    }
+  }
+
+  _launchFromColonyWizard() {
+    const g = this.game;
+    const st = this._cwState;
+    if (!st) return;
+    const sc = OPENING_SCENARIOS[st.scenario] || OPENING_SCENARIOS.crashlanded;
+    const sectName = (st.sectName || '').trim() || '太初天工宗';
+    const playerName = (st.playerName || '').trim() || '林玄机';
+    if (!st.selectedTile) this._rebakeColonyPlanet(hashSeedString(st.seedText));
+    const tile = st.selectedTile;
+    const seed = tile?.localSeed || hashSeedString(st.seedText);
+    const inpSect = document.getElementById('inputSectName');
+    const inpPlayer = document.getElementById('inputPlayerName');
+    if (inpSect) inpSect.value = sectName;
+    if (inpPlayer) inpPlayer.value = playerName;
+    this._closeColonyWizard();
+    g.startNewGame({
+      sectName,
+      playerName,
+      origin: 'cultivator',
+      guided: !!st.guided,
+      seed,
+      scenario: sc.id,
+      storyteller: st.storyteller,
+      difficulty: st.difficulty,
+      landingSite: st.landingSite,
+      startSeason: st.startSeason,
+      colonists: st.colonists,
+      pet: st.pet,
+      wildernessStart: sc.wildernessStart,
+      planetSeed: st.planetSeedNum,
+      planetLon: tile?.lon ?? null,
+      planetLat: tile?.lat ?? null,
+      planetBiomeId: tile?.biomeId || null,
+      planetBiomeName: tile?.biomeName || null,
+      planetTempC: tile?.tempC ?? null,
+      mapStrategy: tile?.mapStrategy || null,
+      mapStrategyName: tile?.strategy?.name || null,
+      coordText: tile?.coordText || null,
+      hilliness: tile?.hilliness || null,
+    });
   }
 }

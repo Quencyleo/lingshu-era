@@ -83,6 +83,34 @@
         <code>WASD</code> 移动 · <code>Space</code> 闪避翻滚 · <code>按住Q</code> 快捷轮盘 · <code>左键</code> 挥剑/交互 · <code>E</code> 卷轴
       </div>
     </div>
+    <!-- v3.8 灵舟坠降 · 宗门初创四步向导（剧本 / 天机难度 / 灵域种子 / 门人掷骰） -->
+    <div id="colonyWizardOverlay" class="cw-panel hidden" role="dialog" aria-modal="true" aria-label="宗门初创向导">
+      <div class="cw-header">
+        <div class="cw-title-wrap">
+          <span class="cw-seal">初创</span>
+          <div>
+            <div class="cw-title">宗门初创 · 灵舟启程</div>
+            <div class="cw-subtitle">择剧本 · 定天机 · 星球择地 · 掷门人</div>
+          </div>
+        </div>
+        <div id="cwSteps" class="cw-steps">
+          <button type="button" class="cw-step-btn active" data-step="0"><span>一</span>选择剧本</button>
+          <button type="button" class="cw-step-btn" data-step="1"><span>二</span>天机难度</button>
+          <button type="button" class="cw-step-btn" data-step="2"><span>三</span>星球择地</button>
+          <button type="button" class="cw-step-btn" data-step="3"><span>四</span>掷骰门人</button>
+        </div>
+        <button type="button" id="btnCloseColonyWizard" class="cw-close-btn" title="返回标题 [Esc]">× 返回</button>
+      </div>
+      <div id="cwBody" class="cw-body"></div>
+      <div class="cw-footer">
+        <div id="cwSummary" class="cw-summary">灵舟坠降 · 太虚云渺 · 问心寻道 · 青云灵谷</div>
+        <div class="cw-footer-actions">
+          <button type="button" id="btnCwPrev" class="btn-secondary btn-sm">上一步</button>
+          <button type="button" id="btnCwNext" class="btn-secondary btn-sm">下一步</button>
+          <button type="button" id="btnCwLaunch" class="btn-primary btn-lg cw-launch-btn">空降灵域 · 启程</button>
+        </div>
+      </div>
+    </div>
     <div class="live-preview-badge">实时宗门灵域画卷 · 昼夜流转</div>
   </div>
 

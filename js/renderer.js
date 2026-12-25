@@ -164,21 +164,31 @@ function getTerrainKind(tile) {
   if (tile.ground === 'glassed_crater') return 'glassed_crater';
   if (tile.ground === 'reclaimed_land') return 'reclaimed_land';
   if (tile.ground === 'spirit_rift') return 'spirit_rift';
+  if (tile.ground === 'rich_loam') return 'rich_loam';
+  if (tile.ground === 'jungle_moss') return 'jungle_moss';
+  if (tile.ground === 'swamp_mud') return 'swamp_mud';
+  if (tile.ground === 'savanna') return 'savanna';
+  if (tile.ground === 'desert_sand') return 'desert_sand';
+  if (tile.ground === 'red_sandstone') return 'red_sandstone';
+  if (tile.ground === 'taiga_floor') return 'taiga_floor';
+  if (tile.ground === 'glacier_ice') return 'glacier_ice';
+  if (tile.ground === 'volcanic_ash') return 'volcanic_ash';
+  if (tile.ground === 'beach_sand') return 'beach_sand';
   if (tile.ground === 'grass') return 'grass';
   return 'other';
 }
 
 function getSunShadowVec(game) {
   if (game.activeLayer === 'cavern' || game.activeLayer === 'siege') {
-    return { dx: 2, dy: 2, alpha: 0.24 };
+    return { dx: 2.5, dy: 2.5, alpha: 0.28 };
   }
   const h = game.timeOfDay ?? 12;
   if (h >= 6 && h <= 18.5) {
-    // 6:00 晨光向左偏斜 -> 12:15 正午紧贴脚下 -> 18:00 暮光向右下拉长！
-    const t = (h - 12.25) / 6.25; // -1 .. +1
-    return { dx: t * 8.5, dy: 2.5 + Math.abs(t) * 2.5, alpha: 0.28 - Math.abs(t) * 0.05 };
+    // 统一自然斜阳投影：6:00 晨光向左偏斜 -> 正午稳健向右下微偏（保持扎实接地感）-> 18:00 暮光向右舒展拉长！
+    const t = (h - 11.5) / 7.0; // 约 -0.78 .. +1.0
+    return { dx: 2.4 + t * 7.8, dy: 3.0 + Math.abs(t) * 2.2, alpha: 0.30 - Math.abs(t) * 0.04 };
   }
-  return { dx: 1.5, dy: 2.0, alpha: 0.16 };
+  return { dx: 2.0, dy: 2.4, alpha: 0.19 };
 }
 
 const TERRAIN_CHUNK_TILES = 16;
@@ -192,7 +202,16 @@ const GROUND_CODE = Object.assign(Object.create(null), {
   tundra: 12, cavern: 13, siege_stone: 14, lava_moat: 15,
   poison_moat: 16, void_space: 17, glassed_crater: 18,
   reclaimed_land: 19, spirit_rift: 20, space_deck: 21,
+  rich_loam: 22, jungle_moss: 23, swamp_mud: 24, savanna: 25,
+  desert_sand: 26, red_sandstone: 27, taiga_floor: 28,
+  glacier_ice: 29, volcanic_ash: 30, beach_sand: 31,
 });
+
+const PASS_A1_GROUNDS = new Set([
+  'grass', 'mountain', 'tundra', 'rich_loam', 'jungle_moss', 'swamp_mud',
+  'savanna', 'desert_sand', 'red_sandstone', 'taiga_floor', 'glacier_ice',
+  'volcanic_ash', 'beach_sand',
+]);
 
 const ROCK_CODE = Object.assign(Object.create(null), {
   granite: 1, slate: 2, marble: 3,
@@ -674,8 +693,8 @@ export class PixelRenderer {
       // 7) 黑夜挖空光照软圆遮罩 (destination-out)
       cutoutMask: mkRadial(128, [[0, 'rgba(0,0,0,1)'], [1, 'rgba(0,0,0,0)']], 0.15),
       // 8) 草甸宏观柔阳光斑 / 林荫冷翠暗斑（烘焙进 512px 区块，零方块台阶！）
-      sunPatch: mkRadial(128, [[0, 'rgba(228,210,136,1)'], [0.55, 'rgba(226,206,132,0.45)'], [1, 'rgba(226,206,132,0)']]),
-      shadePatch: mkRadial(128, [[0, 'rgba(16,52,46,1)'], [0.55, 'rgba(16,52,46,0.45)'], [1, 'rgba(16,52,46,0)']]),
+      sunPatch: mkRadial(128, [[0, 'rgba(235,222,174,1)'], [0.55, 'rgba(230,218,168,0.42)'], [1, 'rgba(230,218,168,0)']]),
+      shadePatch: mkRadial(128, [[0, 'rgba(15,42,42,1)'], [0.55, 'rgba(15,42,42,0.44)'], [1, 'rgba(15,42,42,0)']]),
       // 9) 战斗预警外凝内透柔光贴图（ring/circle/cone 裁剪复用，0 createRadialGradient！）
       warnAmberRim: mkRadial(128, [[0, 'rgba(180,83,9,0.28)'], [0.68, 'rgba(217,119,6,0.58)'], [1, 'rgba(245,158,11,1)']], 0.04),
       warnCrimsonRim: mkRadial(128, [[0, 'rgba(185,28,28,0.24)'], [0.68, 'rgba(205,30,45,0.58)'], [1, 'rgba(225,29,72,1)']], 0.04),
@@ -688,6 +707,7 @@ export class PixelRenderer {
       domeCrimson: mkRadial(128, [[0, 'rgba(244,63,94,0.06)'], [0.76, 'rgba(244,63,94,0.22)'], [0.95, 'rgba(244,63,94,0.68)'], [1, 'rgba(244,63,94,1)']], 0.15),
       domeCyan: mkRadial(128, [[0, 'rgba(56,189,248,0)'], [0.78, 'rgba(56,189,248,0.28)'], [0.95, 'rgba(56,249,215,0.92)'], [1, 'rgba(56,249,215,0)']], 0.55),
       // 11) 屏幕全幅暗角与深空背景（256×256，全屏绘制 0 createRadialGradient！）
+      vignetteInk: mkVignette(256, [[0, 'rgba(10,18,22,0)'], [0.64, 'rgba(10,18,22,0.09)'], [1, 'rgba(8,14,18,0.34)']]),
       vignetteRed: mkVignette(256, [[0, 'rgba(180,20,30,0)'], [0.65, 'rgba(165,18,28,0.38)'], [1, 'rgba(195,22,32,0.92)']]),
       vignetteJade: mkVignette(256, [[0, 'rgba(6,78,59,0)'], [0.72, 'rgba(6,78,59,0.16)'], [1, 'rgba(2,44,34,0.44)']]),
       vignetteRift: mkVignette(256, [[0, 'rgba(30,12,68,0)'], [0.74, 'rgba(76,29,149,0.24)'], [1, 'rgba(15,23,42,0.62)']]),
@@ -944,18 +964,16 @@ export class PixelRenderer {
         if (tile.ruinBuilding) entry.ruinBuildings.push({ tx, ty, rb: tile.ruinBuilding });
         if (tile.tilled || tile.isBridge || tile.isEnergyBridge || tile.isCourtyard) continue;
         const g = tile.ground;
-        if (g !== 'grass' && g !== 'mountain' && g !== 'tundra') continue;
+        if (!PASS_A1_GROUNDS.has(g)) continue;
         const tHash = tileHash(tx, ty);
         const gSpr = g === 'grass'
           ? (this.sprites.tiles[`grass_${tHash % 8}`] || this.sprites.tiles.grass_0)
-          : (g === 'mountain'
-            ? (this.sprites.tiles[`mountain_${tHash % 6}`] || this.sprites.tiles.mountain)
-            : (this.sprites.tiles[`tundra_${tHash % 6}`] || this.sprites.tiles.tundra));
+          : (this.sprites.tiles[`${g}_${tHash % 6}`] || this.sprites.tiles[g] || this.sprites.tiles.grass_0);
         if (gSpr) cctx.drawImage(gSpr, px, py, TILE_SIZE, TILE_SIZE);
       }
     }
 
-    // Pass B: 柔和无接缝宏观生态光影（以 64px 间距轻叠预烘焙羽化柔光贴图，彻底消灭 32×32 亮暗台阶！）
+    // Pass B: 柔和无接缝宏观生态光影（以 64px 间距轻叠预烘焙羽化柔光贴图，覆盖全部 13 种自然地表，彻底消灭 32×32 方块台阶！）
     if (!lowFx && this._glowSprites?.sunPatch && this._glowSprites?.shadePatch) {
       cctx.save();
       cctx.imageSmoothingEnabled = true;
@@ -966,25 +984,30 @@ export class PixelRenderer {
           const tile = grid[rowOff + lx + 1];
           if (!tile || tile.tilled || tile.isCourtyard || tile.isBridge || tile.isEnergyBridge || hasMountainRock(tile)) continue;
           const g = tile.ground;
-          if (g !== 'grass' && g !== 'mountain' && g !== 'tundra') continue;
+          if (!PASS_A1_GROUNDS.has(g)) continue;
           const tx = baseTx + lx;
           const mn = macroNoise2D(tx, ty);
           const mnWide = macroNoise2D(Math.floor(tx * 0.55) + 19, Math.floor(ty * 0.55) - 11);
           const shade = mn * 0.62 + mnWide * 0.38;
           const cxP = (lx + 1) * TILE_SIZE;
           const cyP = (ly + 1) * TILE_SIZE;
-          if (g === 'grass') {
+          if (g === 'grass' || g === 'rich_loam' || g === 'jungle_moss' || g === 'swamp_mud' || g === 'taiga_floor') {
             if (shade > 0.56) {
-              cctx.globalAlpha = Math.min(0.18, (shade - 0.56) * 0.42);
+              cctx.globalAlpha = Math.min(0.17, (shade - 0.56) * 0.40);
               cctx.drawImage(this._glowSprites.sunPatch, cxP - 76, cyP - 76, 152, 152);
             } else if (shade < 0.44) {
-              cctx.globalAlpha = Math.min(0.20, (0.44 - shade) * 0.46);
+              cctx.globalAlpha = Math.min(0.19, (0.44 - shade) * 0.44);
               cctx.drawImage(this._glowSprites.shadePatch, cxP - 76, cyP - 76, 152, 152);
             }
-          } else if (g === 'mountain' && shade > 0.55) {
-            cctx.globalAlpha = Math.min(0.14, (shade - 0.55) * 0.32);
-            cctx.drawImage(this._glowSprites.sunPatch, cxP - 68, cyP - 68, 136, 136);
-          } else if (g === 'tundra' && shade < 0.45) {
+          } else if (g === 'mountain' || g === 'savanna' || g === 'desert_sand' || g === 'red_sandstone' || g === 'beach_sand') {
+            if (shade > 0.55) {
+              cctx.globalAlpha = Math.min(0.14, (shade - 0.55) * 0.30);
+              cctx.drawImage(this._glowSprites.sunPatch, cxP - 68, cyP - 68, 136, 136);
+            } else if (shade < 0.43) {
+              cctx.globalAlpha = Math.min(0.13, (0.43 - shade) * 0.30);
+              cctx.drawImage(this._glowSprites.shadePatch, cxP - 68, cyP - 68, 136, 136);
+            }
+          } else if ((g === 'tundra' || g === 'glacier_ice' || g === 'volcanic_ash') && shade < 0.45) {
             cctx.globalAlpha = Math.min(0.14, (0.45 - shade) * 0.32);
             cctx.drawImage(this._glowSprites.shadePatch, cxP - 68, cyP - 68, 136, 136);
           }
@@ -1061,7 +1084,7 @@ export class PixelRenderer {
               | (sTile?.ground === 'ruin_wall' ? 4 : 0)
               | (wTile?.ground === 'ruin_wall' ? 8 : 0);
             gSpr = this.sprites.walls?.[`ruin_wall_${rwMask}`] || this.sprites.tiles.ruin_wall;
-          } else if (tile.ground !== 'grass' && tile.ground !== 'mountain' && tile.ground !== 'tundra') {
+          } else if (!PASS_A1_GROUNDS.has(tile.ground)) {
             if (tile.ground === 'cave_stone') gSpr = this.sprites.tiles[`cave_stone_${v6}`] || this.sprites.tiles.cave_stone;
             else if (tile.ground === 'stone_floor') gSpr = this.sprites.tiles[`stone_floor_${v6}`] || this.sprites.tiles.stone_floor;
             else if (tile.ground === 'ruins') gSpr = this.sprites.tiles[`ruins_${v6}`] || this.sprites.tiles.ruins;
@@ -1423,7 +1446,7 @@ export class PixelRenderer {
         const dx1 = Math.floor(originX + (entry.cx + 1) * TERRAIN_CHUNK_PX * zoom);
         const dy1 = Math.floor(originY + (entry.cy + 1) * TERRAIN_CHUNK_PX * zoom);
         if (entry.pending) {
-          ctx.fillStyle = '#629452';
+          ctx.fillStyle = '#517a54';
           ctx.fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0);
           continue;
         }
@@ -1895,16 +1918,26 @@ export class PixelRenderer {
               }
             }
             if (!lowFx && (isTallProp || rType === 'berry' || rType === 'berry_bush' || rType === 'wild_herb' || rType === 'herb' || res.vein)) {
-              const sRx = isTallProp ? (rType === 'bamboo' ? 15 : 18) : 10.5;
-              const sRy = isTallProp ? (rType === 'bamboo' ? 5.2 : 6.4) : 3.4;
-              const sxO = Math.floor(px + 17 + (sunShadow.dx > 0 ? Math.min(10, sunShadow.dx * 0.85) : 5));
-              const syO = Math.floor(py + TILE_SIZE - 2 + Math.max(2, sunShadow.dy * 0.48));
-              const sAlpha = Math.max(0.15, sunShadow.alpha * (isTallProp ? 0.86 : 0.68));
+              const sRx = isTallProp ? (rType === 'bamboo' ? 16 : 20) : 10.5;
+              const sRy = isTallProp ? (rType === 'bamboo' ? 5.8 : 7.4) : 3.6;
+              const sxO = Math.floor(px + 16 + Math.max(-10, Math.min(11, sunShadow.dx * (isTallProp ? 0.92 : 0.7))));
+              const syO = Math.floor(py + TILE_SIZE - 2 + Math.max(2, sunShadow.dy * 0.52));
+              const sAlpha = Math.max(0.16, sunShadow.alpha * (isTallProp ? 0.92 : 0.72));
               if (useGpu) {
+                if (isTallProp) {
+                  // 外层广幅林荫凉斑 + 内层树冠实影，营造立体松竹树荫层次！
+                  this.gpu.pushShadow(sxO + 1, syO + 1, sRx * 1.32, sRy * 1.28, sAlpha * 0.42, { rotation: 0.18 });
+                }
                 this.gpu.pushShadow(sxO, syO, sRx, sRy, sAlpha, { rotation: 0.22 });
               } else {
                 ctx.save();
-                ctx.fillStyle = `rgba(7, 14, 18, ${sAlpha.toFixed(2)})`;
+                if (isTallProp) {
+                  ctx.fillStyle = `rgba(10, 24, 24, ${(sAlpha * 0.36).toFixed(2)})`;
+                  ctx.beginPath();
+                  ctx.ellipse(sxO + 1, syO + 1, sRx * 1.34, sRy * 1.28, 0.18, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                ctx.fillStyle = `rgba(9, 20, 22, ${(sAlpha * 0.78).toFixed(2)})`;
                 ctx.beginPath();
                 ctx.ellipse(sxO, syO, sRx, sRy, 0.22, 0, Math.PI * 2);
                 ctx.fill();
@@ -2310,15 +2343,29 @@ export class PixelRenderer {
               const drawX = Math.floor(px + (fpW - bw) / 2);
               const drawY = Math.floor(isLegacy1x1Palace ? (py + TILE_SIZE - 52) : (footBottomY - bh));
 
-              // 建筑贴地接触阴影 (Contact AO) 与随日照时间微偏的柔和建筑投影（支持 2×2 / 3×2 / 3×3 真多格建筑！）
+              // 建筑贴地接触阴影 (Contact AO) 与柔和羽化日照斜影（彻底告别生硬黑方块，支持 2×2 / 3×2 / 3×3 多格大殿！）
               if (!isFlatFloorBuilding(b.id) && b.id !== 'brick_wall' && b.id !== 'wood_fence' && b.id !== 'ranch_fence') {
                 if (!lowFx) {
-                  ctx.fillStyle = `rgba(6, 10, 18, ${(sunShadow.alpha * 0.92).toFixed(2)})`;
-                  const shW = Math.round(Math.max(bw, fpW) * 0.88);
-                  const shH = isMultiTile ? 16 : (isPalace || bw >= 44 ? 14 : 9);
-                  const shX = Math.floor(px + (fpW - shW) / 2 + sunShadow.dx * (isMultiTile ? 0.85 : 0.72));
-                  const shY = Math.floor(footBottomY - Math.floor(shH * 0.55) + sunShadow.dy * 0.45);
-                  ctx.fillRect(shX, shY, shW, shH);
+                  const shRx = Math.round(Math.max(bw, fpW) * 0.48);
+                  const shRy = isMultiTile ? 11.5 : (isPalace || bw >= 44 ? 9.5 : 6.2);
+                  const shCx = Math.floor(px + fpW * 0.5 + sunShadow.dx * (isMultiTile ? 0.90 : 0.76));
+                  const shCy = Math.floor(footBottomY - 1 + sunShadow.dy * 0.48);
+                  const shAlpha = Math.min(0.32, sunShadow.alpha * 0.88);
+                  if (useGpu) {
+                    this.gpu.pushShadow(shCx, shCy, shRx * 1.08, shRy * 1.12, shAlpha * 0.55, { rotation: 0.08 });
+                    this.gpu.pushShadow(shCx, shCy, shRx * 0.84, shRy * 0.78, shAlpha * 0.72, { rotation: 0.06 });
+                  } else {
+                    ctx.save();
+                    ctx.fillStyle = `rgba(10, 19, 24, ${(shAlpha * 0.46).toFixed(2)})`;
+                    ctx.beginPath();
+                    ctx.ellipse(shCx, shCy, shRx * 1.08, shRy * 1.12, 0.08, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = `rgba(8, 16, 22, ${(shAlpha * 0.62).toFixed(2)})`;
+                    ctx.beginPath();
+                    ctx.ellipse(shCx, shCy, shRx * 0.82, shRy * 0.76, 0.06, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                  }
                 }
                 const aoSpr = (isMultiTile || isPalace || bw >= 44) ? aoSprites.building_48 : aoSprites.building_32;
                 if (aoSpr) {
@@ -2971,6 +3018,7 @@ export class PixelRenderer {
     const mwx = game.mouse?.worldX;
     const mwy = game.mouse?.worldY;
     for (const d of (game.disciples || [])) {
+      if (d._podLanding) continue;
       if (!isDiscipleVisibleOnLayer(d, game.activeLayer)) continue;
       livingDisciples.push(d);
       if (d.selected) selectedDiscipleCount++;
@@ -3006,7 +3054,7 @@ export class PixelRenderer {
     }
     // 山海灵兽
     for (const b of (game.beasts || [])) {
-      if (b.hp <= 0) continue;
+      if (b.hp <= 0 || b._podLanding) continue;
       if (game.activeLayer !== 'surface' && !b.tamed) continue;
       if (p && p.mountId === b.id && b.tamed) continue; // 骑乘时与主角合并渲染
       drawables.push({ y: b.y, kind: 'beast', obj: b });
@@ -3091,6 +3139,10 @@ export class PixelRenderer {
     // 3.9 v3.0 宇宙舰队临凡 × 移山填海实景特效（遮天母舰日蚀巨影 + 碎岳/蒸海擎天光矛 + 拒止巨炮对天反击 + 空投舱！）
     if (game.activeLayer === 'surface' && (game.orbitalDescent || game.raidDirector)) {
       this._renderOrbitalDescentWorldFx(ctx, game, world, elapsed, W, H, cam, lightSources);
+    }
+    // 3.92 开局灵舟坠降火流星空投舱与着陆焦痕余烟
+    if (game.activeLayer === 'surface' && (game.openingDropPods?.length || game.openingScorchMarks?.length)) {
+      this._renderOpeningDropPods(ctx, game, elapsed, lightSources);
     }
 
     // 3.95 v3.5.0 工业物流图层（[F3] 或工厂检视卡开启时绘制，关闭态 O(1) 零开销）与五令战术指令线
@@ -8236,9 +8288,19 @@ export class PixelRenderer {
       ctx.fillRect(0, 0, W, H);
     }
 
-    // 破晓晨雾 (05:15–06:45) 与 落日鎏金黄昏斜阳 (16:45–18:30)
+    // 破晓晨雾 (05:15–06:45)、白昼青绿宣纸柔光定调 (06:45–16:45) 与 落日鎏金黄昏斜阳 (16:45–18:30)
     if (layer === 'surface' && !game.isBloodMoon) {
       const h = game.timeOfDay ?? 10;
+      // 0) 白昼统一青绿宣纸柔光定调（丝般轻薄，将地表、建筑、弟子与墨玉界面凝为一体，绝不遮挡危险预警！）
+      if (!this._a11y?.lowFx && h > 6.5 && h < 17.0) {
+        const dayFade = Math.min(1, (h - 6.5) / 0.8, (17.0 - h) / 0.8);
+        const dayG = ctx.createLinearGradient(0, 0, 0, H);
+        dayG.addColorStop(0, `rgba(246, 238, 212, ${(dayFade * 0.045).toFixed(3)})`);
+        dayG.addColorStop(0.55, `rgba(220, 234, 224, ${(dayFade * 0.022).toFixed(3)})`);
+        dayG.addColorStop(1, `rgba(16, 36, 40, ${(dayFade * 0.052).toFixed(3)})`);
+        ctx.fillStyle = dayG;
+        ctx.fillRect(0, 0, W, H);
+      }
       // 1) 破晓温暖晨雾与斜射晨光
       if (h >= 5.25 && h <= 6.75) {
         const dawnP = Math.sin(((h - 5.25) / 1.5) * Math.PI);
@@ -8283,8 +8345,8 @@ export class PixelRenderer {
       lctx.globalCompositeOperation = 'source-over';
       lctx.clearRect(0, 0, lw, lh);
       lctx.fillStyle = game.isBloodMoon
-        ? `rgba(28, 6, 12, ${darkness})`
-        : `rgba(6, 10, 20, ${darkness})`;
+        ? `rgba(30, 8, 14, ${darkness})`
+        : `rgba(10, 19, 36, ${darkness})`;
       lctx.fillRect(0, 0, lw, lh);
 
       const rawCam = game.camera;
@@ -8318,18 +8380,28 @@ export class PixelRenderer {
           const sx = (ls.x - camX) * camZ + W / 2;
           const sy = (ls.y - camY) * camZ + H / 2;
           const breath = 0.92 + 0.08 * Math.sin(elapsed * 3.8 + ls.x * 0.03 + ls.y * 0.02);
-          const sr = ls.r * camZ * 0.82 * breath;
+          const sr = ls.r * camZ * 0.86 * breath;
           if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sr) || sr <= 0) continue;
           if (sx + sr < 0 || sx - sr > W || sy + sr < 0 || sy - sr > H) continue;
           const info = this._pickLightGlowInfo(ls.color);
           const gSpr = this._glowSprites?.[info.key];
           if (gSpr) {
-            ctx.globalAlpha = Math.min(0.32, info.baseA * poolBoost * breath);
+            ctx.globalAlpha = Math.min(0.36, info.baseA * 1.12 * poolBoost * breath);
             ctx.drawImage(gSpr, sx - sr, sy - sr, sr * 2, sr * 2);
           }
         }
         ctx.globalAlpha = 1;
       }
+      ctx.restore();
+      ctx.imageSmoothingEnabled = false;
+    }
+
+    // 轻柔墨韵边缘暗角收边（始终位于 Boss 危险预警层下方，低特效模式自动关闭）
+    if (!this._a11y?.lowFx && !game.isBloodMoon && this._glowSprites?.vignetteInk && (layer === 'surface' || layer === 'cavern')) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.globalAlpha = layer === 'cavern' ? 0.72 : 0.56;
+      ctx.drawImage(this._glowSprites.vignetteInk, 0, 0, W, H);
       ctx.restore();
       ctx.imageSmoothingEnabled = false;
     }
@@ -8581,9 +8653,22 @@ export class PixelRenderer {
     if (t.ground === 'water') return '#2292b5'; // 清晰亮青河道！
     // 4 大规范关隘（北/西/东/南，含东关废墟走廊）在小地图统一以清晰翠绿凸显战略通道！
     if (t.isMountainPass || isPassTile) return '#8ee06b';
-    if (t.isCourtyard || t.ground === 'courtyard' || t.ground === 'stone_path' || t.ground === 'path') return '#8b9599';
-    if (t.tilled) return t.watered ? '#6b4426' : '#b88958';
-    return BIOMES[t.biome]?.color || '#629452';
+    if (t.isCourtyard || t.ground === 'courtyard' || t.ground === 'stone_path' || t.ground === 'path') return '#7d8584';
+    if (t.tilled) return t.watered ? '#543620' : '#9e754d';
+    const gMini = {
+      rich_loam: '#3f5638',
+      jungle_moss: '#2f6549',
+      swamp_mud: '#3c5749',
+      savanna: '#9a8650',
+      desert_sand: '#cba96e',
+      red_sandstone: '#9e5d45',
+      taiga_floor: '#445848',
+      glacier_ice: '#86b8ce',
+      volcanic_ash: '#3a343b',
+      beach_sand: '#d2c094',
+    }[t.ground];
+    if (gMini) return gMini;
+    return BIOMES[t.biome]?.color || '#517a54';
   }
 
   _renderMinimap(game, world, currentEnemies) {
@@ -8867,6 +8952,7 @@ export class PixelRenderer {
       mctx.fillRect(Math.floor(mx - sz / 2), Math.floor(my - sz / 2), sz, sz);
     }
     for (const d of (game.disciples || [])) {
+      if (d._podLanding) continue;
       if (!isDiscipleVisibleOnLayer(d, game.activeLayer)) continue;
       const mx = Math.floor(toMx(d.x / TILE_SIZE));
       const my = Math.floor(toMy(d.y / TILE_SIZE));
@@ -12183,6 +12269,106 @@ export class PixelRenderer {
     }
   }
 
+  // 5F) 灵舟坠降开局：着陆焦痕、残舱碎壳与火流星逃生灵舱坠落动画！
+  _renderOpeningDropPods(ctx, game, elapsed, lightSources) {
+    const lowFx = !!this._a11y?.lowFx;
+    const marks = Array.isArray(game.openingScorchMarks) ? game.openingScorchMarks : [];
+    for (const m of marks) {
+      if (!m || !Number.isFinite(m.x) || !Number.isFinite(m.y)) continue;
+      const mx = Math.floor(m.x);
+      const my = Math.floor(m.y);
+      ctx.save();
+      // 地面焦土弹坑圆环
+      ctx.fillStyle = 'rgba(28, 22, 18, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(mx, my + 6, 16, 7.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(16, 13, 10, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(mx, my + 6, 10, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // 散落古铜青玉灵舱碎壳
+      ctx.fillStyle = '#8a6b39';
+      ctx.fillRect(mx - 10, my + 2, 5, 3);
+      ctx.fillRect(mx + 6, my + 5, 4, 3);
+      ctx.fillStyle = '#52cfbe';
+      ctx.fillRect(mx - 9, my + 3, 2, 1);
+      // 着陆后 16 秒内缓缓升腾的余烟微缕
+      if (!lowFx && m.smokeTimer > 0) {
+        const sAlpha = Math.min(0.42, (m.smokeTimer / 16) * 0.42);
+        for (let k = 0; k < 2; k++) {
+          const drift = ((elapsed * 14 + k * 15 + mx * 0.1) % 24);
+          const sw = Math.sin(elapsed * 2.2 + k * 2 + mx) * 3.5;
+          ctx.fillStyle = `rgba(210, 218, 214, ${(sAlpha * (1 - drift / 24)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(mx + sw, my - 2 - drift, 3 + drift * 0.14, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    const pods = Array.isArray(game.openingDropPods) ? game.openingDropPods : [];
+    const podSpr = this.sprites.fx?.drop_pod;
+    for (const dp of pods) {
+      if (!dp || !Number.isFinite(dp.x) || !Number.isFinite(dp.y)) continue;
+      if (dp.landed) {
+        if (!lowFx && dp.shockTimer > 0) {
+          const sf = 1 - dp.shockTimer / 0.65;
+          ctx.save();
+          ctx.strokeStyle = `rgba(232, 207, 140, ${(0.65 * (1 - sf)).toFixed(3)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(dp.x, dp.y + 6, 12 + sf * 36, 5 + sf * 15, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        continue;
+      }
+      const activeT = (dp.elapsed || 0) - (dp.delay || 0);
+      if (activeT < 0) continue;
+      const prog = Math.max(0, Math.min(1, activeT / Math.max(0.1, dp.duration || 0.8)));
+      const ease = prog * prog;
+      const curX = dp.x - (1 - ease) * 145;
+      const curY = dp.y - (1 - ease) * 460;
+      ctx.save();
+      // 落点预警柔光圈与逐渐清晰的地表影子
+      ctx.fillStyle = `rgba(12, 18, 20, ${(0.12 + ease * 0.34).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(dp.x, dp.y + 6, 6 + ease * 11, 2.5 + ease * 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(218, 178, 92, ${(0.25 + prog * 0.55).toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(dp.x, dp.y + 6, 18 - ease * 6, 8 - ease * 2.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // 高轨大气摩擦金青火流星拖尾
+      if (!lowFx) {
+        ctx.strokeStyle = 'rgba(216, 148, 56, 0.72)';
+        ctx.lineWidth = 9;
+        ctx.beginPath(); ctx.moveTo(curX - 30, curY - 96); ctx.lineTo(curX, curY); ctx.stroke();
+        ctx.strokeStyle = 'rgba(250, 224, 144, 0.90)';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(curX - 22, curY - 70); ctx.lineTo(curX, curY); ctx.stroke();
+        ctx.strokeStyle = 'rgba(98, 226, 208, 0.75)';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(curX - 12, curY - 38); ctx.lineTo(curX, curY); ctx.stroke();
+      }
+      if (podSpr) {
+        ctx.drawImage(podSpr, Math.floor(curX - 13), Math.floor(curY - 13), 26, 26);
+      } else {
+        ctx.fillStyle = '#28545b';
+        ctx.fillRect(Math.floor(curX - 7), Math.floor(curY - 9), 14, 16);
+        ctx.fillStyle = '#d4a652';
+        ctx.fillRect(Math.floor(curX - 5), Math.floor(curY - 6), 10, 4);
+        ctx.fillStyle = '#52cfbe';
+        ctx.fillRect(Math.floor(curX - 2), Math.floor(curY - 1), 4, 4);
+      }
+      ctx.restore();
+      lightSources.push({ x: curX, y: curY, r: 120, color: 'rgba(232,186,92,0.32)' });
+    }
+  }
+
   // 6) 天穹极光裂变（高轨母舰临凡或天基伟力施展时的宏大天际极光幕！严居 5.45 预警红圈之下！）
   _renderSkyAuroraFission(ctx, game, W, H, elapsed) {
     const od = game?.orbitalDescent;
@@ -12576,39 +12762,39 @@ export class PixelRenderer {
       const cy = Math.floor(cr.y);
       this._drawPixelShadow(ctx, cx, cy + 12, 28, 8);
       if (!lowFx) {
-        // 冲天金青稀世军火补给光柱，首分钟一眼锁定！
-        const bg = ctx.createLinearGradient(cx, cy + 4, cx, cy - 66);
-        bg.addColorStop(0, `rgba(250, 204, 21, ${(0.34 + pulse * 0.22).toFixed(3)})`);
-        bg.addColorStop(0.55, `rgba(56, 249, 215, ${(0.14 + pulse * 0.10).toFixed(3)})`);
-        bg.addColorStop(1, 'rgba(56, 249, 215, 0)');
+        // 温润古金青玉宝光柱，开局首分钟清晰醒目且不刺眼！
+        const bg = ctx.createLinearGradient(cx, cy + 4, cx, cy - 58);
+        bg.addColorStop(0, `rgba(218, 178, 92, ${(0.28 + pulse * 0.16).toFixed(3)})`);
+        bg.addColorStop(0.55, `rgba(79, 209, 197, ${(0.12 + pulse * 0.08).toFixed(3)})`);
+        bg.addColorStop(1, 'rgba(79, 209, 197, 0)');
         ctx.fillStyle = bg;
-        ctx.fillRect(cx - 10, cy - 66, 20, 70);
+        ctx.fillRect(cx - 9, cy - 58, 18, 62);
       }
       const cSpr = this.sprites.buildings?.tomb_chest || this.sprites.props?.ruin_hardware;
       if (cSpr) {
         ctx.drawImage(cSpr, cx - 16, cy - 18, 32, 32);
       } else {
         ctx.fillStyle = '#0f172a'; ctx.fillRect(cx - 12, cy - 10, 24, 20);
-        ctx.fillStyle = '#d97706'; ctx.fillRect(cx - 11, cy - 9, 22, 18);
-        ctx.fillStyle = '#38f9d7'; ctx.fillRect(cx - 4, cy - 3, 8, 6);
+        ctx.fillStyle = '#b08039'; ctx.fillRect(cx - 11, cy - 9, 22, 18);
+        ctx.fillStyle = '#52cfbe'; ctx.fillRect(cx - 4, cy - 3, 8, 6);
       }
       if (cr.maxHp > 0 && cr.hp < cr.maxHp) {
-        this._drawHpBar(ctx, cx - 14, cy - 24, 28, cr.hp / cr.maxHp, '#facc15');
+        this._drawHpBar(ctx, cx - 14, cy - 24, 28, cr.hp / cr.maxHp, '#d4ae5e');
       }
       if (this._shouldShowWorldLabel(game, cx, cy, { nearTiles: 4.5, hoverTiles: 2.5 })) {
         const tag = '[F/打] 军火箱';
         ctx.font = 'bold 9px Microsoft YaHei';
         ctx.textAlign = 'center';
         const tw = Math.ceil(ctx.measureText(tag).width) + 8;
-        ctx.fillStyle = 'rgba(20, 16, 10, 0.90)';
+        ctx.fillStyle = 'rgba(18, 16, 13, 0.90)';
         ctx.fillRect(cx - Math.floor(tw / 2), cy - 34, tw, 12);
-        ctx.strokeStyle = '#facc15';
+        ctx.strokeStyle = '#c9a050';
         ctx.lineWidth = 1;
         ctx.strokeRect(cx - Math.floor(tw / 2) + 0.5, cy - 33.5, tw - 1, 11);
-        ctx.fillStyle = '#fef08a';
+        ctx.fillStyle = '#f0dfa6';
         ctx.fillText(tag, cx, cy - 25);
       }
-      lightSources.push({ x: cx, y: cy, r: 108, color: 'rgba(250,204,21,0.24)' });
+      lightSources.push({ x: cx, y: cy, r: 104, color: 'rgba(222,184,102,0.22)' });
     }
 
     // 1B) 物理爆落战利品 + 稀有度光柱 + 磁吸星光弧线 (game.lootDrops[])

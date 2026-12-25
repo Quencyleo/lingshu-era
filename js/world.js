@@ -67,6 +67,8 @@ export const VALID_TERRAINS = new Set([
   'ruins_plain', 'ruin_floor', 'ruin_wall', 'courtyard', 'lava_moat',
   'poison_moat', 'void_space', 'space_deck',
   'glassed_crater', 'reclaimed_land', 'spirit_rift',
+  'rich_loam', 'jungle_moss', 'swamp_mud', 'savanna', 'desert_sand',
+  'red_sandstone', 'taiga_floor', 'glacier_ice', 'volcanic_ash', 'beach_sand',
 ]);
 
 const BLOCKED_STRUCTURE_GROUNDS = new Set([
@@ -1277,22 +1279,37 @@ function makeMountainRockResourceShim(rock) {
   };
 }
 
-function createMountainRock(tx, ty, biome, dist, seed, cx = 44, cy = 44) {
+function createMountainRock(tx, ty, biome, dist, seed, cx = 44, cy = 44, mapStrategy = null) {
   const dx = tx - cx;
   const dy = ty - cy;
   const seamCluster = valueNoise(tx, ty, 3.2, seed + 6151);
   const seamRoll = hash2d(tx, ty, seed + 6217);
   const strata = valueNoise(tx, ty, 18, seed + 4099);
 
-  // v3.2.2 全部矿石优雅埋入 2.5D 连绵山体与山崖边缘：近谷山崖（8~24 格）提高成簇可见度，确保四类矿脉一眼可见！
-  const isNearValleyCliff = dist >= 8.0 && dist <= 24.5;
-  const clusterThresh = isNearValleyCliff ? 0.50 : 0.68;
-  const rollThresh = isNearValleyCliff ? 0.24 : 0.36;
+  // v3.2.2 全部矿石优雅埋入 2.5D 连绵山体与山崖边缘；若选「峻岭富矿」或「昆仑雪原」地图策略则显著提高近崖矿脉富集度！
+  const isNearValleyCliff = dist >= 7.0 && dist <= 24.5;
+  let clusterThresh = isNearValleyCliff ? 0.50 : 0.68;
+  let rollThresh = isNearValleyCliff ? 0.24 : 0.36;
+  if (mapStrategy === 'mountain_fortress' || mapStrategy === 'volcanic_caldera') {
+    clusterThresh = isNearValleyCliff ? 0.34 : 0.54;
+    rollThresh = isNearValleyCliff ? 0.14 : 0.24;
+  } else if (mapStrategy === 'frozen_tundra' || mapStrategy === 'polar_glacier' || mapStrategy === 'red_mesa') {
+    clusterThresh = isNearValleyCliff ? 0.40 : 0.58;
+    rollThresh = isNearValleyCliff ? 0.17 : 0.28;
+  }
 
   let rockType = 'granite';
   if (seamCluster > clusterThresh && seamRoll > rollThresh) {
     const kindRoll = hash2d(Math.floor(tx / 3), Math.floor(ty / 3), seed + 6311);
-    if (isNearValleyCliff) {
+    if (mapStrategy === 'frozen_tundra' || mapStrategy === 'polar_glacier') {
+      rockType = kindRoll < 0.54 ? 'crystal_seam' : (kindRoll < 0.82 ? 'iron_seam' : 'coal_seam');
+    } else if (mapStrategy === 'volcanic_caldera') {
+      rockType = kindRoll < 0.42 ? 'coal_seam' : (kindRoll < 0.76 ? 'iron_seam' : 'crystal_seam');
+    } else if (mapStrategy === 'red_mesa') {
+      rockType = kindRoll < 0.52 ? 'copper_seam' : (kindRoll < 0.82 ? 'iron_seam' : 'coal_seam');
+    } else if (mapStrategy === 'cursed_badlands' || mapStrategy === 'cursed_ruins') {
+      rockType = kindRoll < 0.44 ? 'coal_seam' : (kindRoll < 0.78 ? 'iron_seam' : 'copper_seam');
+    } else if (isNearValleyCliff) {
       // 近谷四向山崖按地质带自然分簇，确保全种子开局周边山崖必见玄铁/赤铜/灵炭/灵晶全部 4 类矿脉！
       if (dx >= 2 && dy <= -5) {
         rockType = kindRoll < 0.78 ? 'crystal_seam' : 'copper_seam';
@@ -1339,25 +1356,36 @@ function createMountainRock(tx, ty, biome, dist, seed, cx = 44, cy = 44) {
   return rock;
 }
 
-// 评估地表坐标的自然连绵山脉与 4 大天然关隘隘口 + 外域防封死峡谷主干道
-function evaluateSurfaceMountain(seed, cx, cy, tx, ty, biome, ground, isBridge) {
-  if (ground === 'water' || isBridge) return { isRock: false, isPass: false, onPassCenter: false };
+// 评估地表坐标的自然连绵山脉与 4 大天然关隘隘口 + 外域防封死峡谷主干道（支持 14 套地貌策略 × 4 档起伏 hilliness！）
+function evaluateSurfaceMountain(seed, cx, cy, tx, ty, biome, ground, isBridge, mapStrategy = null, hilliness = null) {
+  if (ground === 'water' || ground === 'lava_moat' || isBridge) return { isRock: false, isPass: false, onPassCenter: false };
   const dx = tx - cx;
   const dy = ty - cy;
   const dist = Math.hypot(dx, dy);
 
-  // 1. 蜿蜒灵河两岸保留洁净河岸走廊（绝不把河岸堵死）
+  // 1. 蜿蜒灵河/熔岩沟/海滩走廊保留洁净岸线（绝不把水岸堵死）
   if (Math.abs(dx) < 30 && Math.abs(dy) < 22) {
     const ry = cy + 6.5 + Math.sin(dx * 0.14) * 2.6;
-    if (Math.abs(ty - ry) < 2.5) return { isRock: false, isPass: false, onPassCenter: false };
+    if (Math.abs(ty - ry) < (mapStrategy === 'jade_delta' || mapStrategy === 'jade_coast' ? 3.4 : 2.5)) return { isRock: false, isPass: false, onPassCenter: false };
+    if (mapStrategy === 'jade_delta') {
+      const ry2 = cy - 6.8 + Math.cos(dx * 0.16) * 2.0;
+      if (Math.abs(ty - ry2) < 2.6) return { isRock: false, isPass: false, onPassCenter: false };
+    }
+    if (mapStrategy === 'jade_coast' && dy >= 5) return { isRock: false, isPass: false, onPassCenter: false };
   } else if (dist > 46 && biome !== 'ruins') {
     const rNoise = valueNoise(tx, ty, 28, seed + 9001);
     if (Math.abs(rNoise - 0.5) < 0.055) return { isRock: false, isPass: false, onPassCenter: false };
   }
 
-  // 2. 开局宗门谷地、初始遗迹群与 7 大山海奇观保底空旷（绝不压盖关键区域！）
+  // 2. 开局降落谷地保底空旷（沃野/疏原/大漠/冰盖大幅拓宽视野，矿岭/丹霞/火山适度收拢成堡垒/峡谷！）
   const vEdge = (valueNoise(tx, ty, 8, seed + 1013) - 0.5) * 2.2;
-  if (dx >= -9.2 && dx <= 9.5 && dy >= -6.5 && dy <= 5.5 && Math.abs(dx) < 9.0 + vEdge) {
+  const isWideOpen = mapStrategy === 'fertile_plains' || mapStrategy === 'golden_savanna' || mapStrategy === 'crimson_desert' || mapStrategy === 'polar_glacier';
+  const isTightFort = mapStrategy === 'mountain_fortress' || mapStrategy === 'red_mesa' || mapStrategy === 'volcanic_caldera';
+  const hillDelta = hilliness === 'flat' ? 3.5 : (hilliness === 'mountainous' ? -1.4 : (hilliness === 'large_hills' ? -0.6 : 0));
+  const clearX = Math.max(6.4, (isWideOpen ? 16.5 : (isTightFort ? 7.4 : 9.2)) + (mapStrategy ? hillDelta : 0));
+  const clearYTop = Math.max(5.2, (isWideOpen ? 13.5 : (isTightFort ? 5.8 : 6.5)) + (mapStrategy ? hillDelta * 0.7 : 0));
+  const clearYBot = isWideOpen ? 11.5 : 5.5;
+  if (dx >= -clearX && dx <= clearX + 0.3 && dy >= -clearYTop && dy <= clearYBot && Math.abs(dx) < clearX - 0.2 + vEdge) {
     return { isRock: false, isPass: false, onPassCenter: false };
   }
   if (dx >= 8 && dx <= 29 && dy >= -6 && dy <= 7) {
@@ -1429,31 +1457,34 @@ function evaluateSurfaceMountain(seed, cx, cy, tx, ty, biome, ground, isBridge) 
   const baseMtn = rVal * 0.62 + blob * 0.38;
 
   let ring = 0;
-  if (dist >= 9.0 && dist <= 37) {
+  const ringMinDist = isWideOpen ? 17.5 : (isTightFort ? 7.2 : 9.0);
+  if (dist >= ringMinDist && dist <= 37) {
+    const hillBoost = hilliness === 'mountainous' ? 0.14 : (hilliness === 'large_hills' ? 0.07 : (hilliness === 'flat' ? -0.14 : 0));
+    const fortBoost = (isTightFort ? 0.20 : (isWideOpen ? -0.24 : (mapStrategy === 'jade_delta' || mapStrategy === 'jade_coast' || mapStrategy === 'emerald_swamp' ? -0.15 : 0))) + (mapStrategy ? hillBoost : 0);
     // 西岭玄山主脉（紧邻初始铁铜矿外侧，天然适合掏山建家！）
-    if (dx <= -9.2 && dy >= -27 && dy <= 25) {
+    if (dx <= -(ringMinDist + 0.2) && dy >= -27 && dy <= 25) {
       const dW = Math.abs(dx - (-20.0));
-      ring = Math.max(ring, Math.max(0, 1 - dW / 16.0) * 0.62);
+      ring = Math.max(ring, Math.max(0, 1 - dW / 16.0) * Math.max(0.16, 0.62 + fortBoost));
     }
     // 西峡口两侧绝壁肩部微强化（视野内即可望见厚重立体山壁）
-    if (dx >= -14.5 && dx <= -9.5 && ((dy >= -8 && dy <= -3.5) || (dy >= 2 && dy <= 5.5))) {
-      ring = Math.max(ring, 0.58);
+    if (dx >= -14.5 && dx <= -ringMinDist && ((dy >= -8 && dy <= -3.5) || (dy >= 2 && dy <= 5.5))) {
+      ring = Math.max(ring, Math.max(0.16, 0.58 + fortBoost));
     }
     // 北屏山脉（护佑宗门大殿北侧）
-    if (dy <= -8.2 && dx >= -26 && dx <= 16) {
+    if (dy <= -(isTightFort ? 6.6 : 8.2) && dx >= -26 && dx <= 16) {
       const dN = Math.abs(dy - (-18.5));
-      ring = Math.max(ring, Math.max(0, 1 - dN / 15.0) * 0.62);
+      ring = Math.max(ring, Math.max(0, 1 - dN / 15.0) * Math.max(0.16, 0.62 + fortBoost));
     }
     // 东北悬崖山肩（初始灵矿北侧天然晶岩绝壁）
     if (dx >= 4 && dx <= 15 && dy >= -16 && dy <= -6.8) {
-      ring = Math.max(ring, 0.58);
+      ring = Math.max(ring, Math.max(0.16, 0.58 + fortBoost));
     }
     // 南疆夹江双峰（灵河以南西南/东南山岬，锁死南渡峡口）
-    if (dy >= 11.2 && dx >= -28 && dx <= 28) {
+    if (dy >= 11.2 && dx >= -28 && dx <= 28 && mapStrategy !== 'jade_coast') {
       const dS = Math.abs(dy - 21.5);
-      ring = Math.max(ring, Math.max(0, 1 - dS / 14.5) * 0.54);
+      ring = Math.max(ring, Math.max(0, 1 - dS / 14.5) * Math.max(0.16, 0.54 + fortBoost));
     }
-    const innerFade = Math.min(1, Math.max(0, (dist - 8.6) / 2.2));
+    const innerFade = Math.min(1, Math.max(0, (dist - (ringMinDist - 0.4)) / 2.2));
     const outerFade = Math.min(1, Math.max(0, (38.0 - dist) / 5.5));
     ring *= innerFade * outerFade;
   }
@@ -1512,10 +1543,64 @@ function generateSurfaceTile(world, tx, ty) {
   const n2 = valueNoise(tx, ty, 6, seed + 99);
   const r = hash2d(tx, ty, seed + 333);
 
+  const strat = world.mapStrategy || null;
+  const hilliness = world.hilliness || null;
   let biome = 'bamboo';
   let ground = 'grass';
 
-  if (dist > 14 && dist <= 44) {
+  // 若来自 3D 星球择地，核心降落盆地 (dist <= 30) 严按 14 套差异化地貌策略生成专属高清地表！
+  if (strat === 'frozen_tundra' && dist <= 30) {
+    biome = 'tundra';
+    ground = 'tundra';
+  } else if (strat === 'polar_glacier' && dist <= 32) {
+    biome = 'tundra';
+    ground = (n1 > 0.66) ? 'tundra' : 'glacier_ice';
+  } else if (strat === 'boreal_taiga' && dist <= 30) {
+    biome = 'bamboo';
+    ground = (n2 > 0.78 && dist > 12) ? 'tundra' : 'taiga_floor';
+  } else if (strat === 'tropical_rainforest' && dist <= 30) {
+    biome = 'bamboo';
+    ground = 'jungle_moss';
+  } else if (strat === 'emerald_swamp' && dist <= 30) {
+    biome = 'bamboo';
+    ground = 'swamp_mud';
+  } else if (strat === 'golden_savanna' && dist <= 32) {
+    biome = 'bamboo';
+    ground = 'savanna';
+  } else if (strat === 'crimson_desert' && dist <= 32) {
+    biome = 'mountain';
+    ground = 'desert_sand';
+  } else if (strat === 'red_mesa' && dist <= 30) {
+    biome = 'mountain';
+    ground = (n2 > 0.76) ? 'desert_sand' : 'red_sandstone';
+  } else if (strat === 'volcanic_caldera' && dist <= 30) {
+    biome = 'mountain';
+    ground = 'volcanic_ash';
+  } else if (strat === 'mountain_fortress' && dist <= 26) {
+    biome = 'mountain';
+    ground = (n2 > 0.58 && dist <= 16) ? 'grass' : 'mountain';
+  } else if ((strat === 'cursed_badlands' || strat === 'cursed_ruins') && dist <= 28) {
+    if (dx > 9 && dy < 8) {
+      biome = 'ruins';
+      const bx = ((tx - cx) % 9 + 9) % 9;
+      const by = ((ty - cy) % 8 + 8) % 8;
+      ground = (bx === 0 || by === 0) ? 'ruins' : 'ruins_plain';
+    } else {
+      biome = n1 > 0.45 ? 'cursed' : 'mountain';
+      ground = n1 > 0.45 ? 'cursed' : 'mountain';
+    }
+  } else if (strat === 'fertile_plains' && dist <= 34) {
+    biome = 'bamboo';
+    ground = (n1 > 0.54 && n2 > 0.44) ? 'rich_loam' : 'grass';
+  } else if ((strat === 'jade_delta' || strat === 'jade_coast') && dist <= 30) {
+    biome = 'bamboo';
+    const coastLineY = cy + 3.5 + Math.sin(dx * 0.13) * 2.2;
+    if (strat === 'jade_coast' && ty >= coastLineY - 2.6 && ty <= coastLineY + 2.2) {
+      ground = 'beach_sand';
+    } else {
+      ground = 'grass';
+    }
+  } else if (dist > 14 && dist <= 44) {
     // 核心初始四方生态圈（v3.2.3 适度外推废墟/雪原/幽冥过渡线，让开局青云谷首屏保持清雅通透的青绿山水构图！）
     if (dx > 15 && dy < 8) {
       biome = 'ruins';
@@ -1557,16 +1642,75 @@ function generateSurfaceTile(world, tx, ty) {
     }
   }
 
-  // 蜿蜒灵泉河（核心段带青石大桥；外域由连续噪声自然生成江河！）
+  // 14 套专属水文/熔岩/绿洲/海岸/沼泽生成策略！
   let isBridge = false;
-  if (Math.abs(dx) < 30 && Math.abs(dy) < 22) {
-    const riverY = cy + 6.5 + Math.sin(dx * 0.14) * 2.6;
-    if (Math.abs(ty - riverY) < 1.4) {
+  if (strat === 'crimson_desert' && Math.abs(dx) < 30 && Math.abs(dy) < 22) {
+    // 赤炎大漠：无大河，唯东南近旁生一口珍贵翡翠绿洲泉（水池 + 外圈青草绿带！）
+    const dOasis = Math.hypot(dx - 5.5, dy - 4.5);
+    if (dOasis < 2.3) {
+      ground = 'water';
+    } else if (dOasis < 4.5) {
+      ground = 'grass';
+      biome = 'bamboo';
+    }
+  } else if (strat === 'polar_glacier' && Math.abs(dx) < 30 && Math.abs(dy) < 22) {
+    // 太阴冰盖：冰封海峡（零明水，全冰层通行）
+  } else if (strat === 'volcanic_caldera' && Math.abs(dx) < 30 && Math.abs(dy) < 22) {
+    // 赤煞火山：炽热熔岩沟壑（南侧熔岩裂谷配玄石跨桥，绝不封路！）
+    const lavaY = cy + 6.8 + Math.sin(dx * 0.16) * 2.2;
+    if (Math.abs(ty - lavaY) < 1.35) {
+      if (Math.abs(dx) <= 1) {
+        ground = 'siege_stone';
+        isBridge = true;
+      } else {
+        ground = 'lava_moat';
+      }
+    }
+  } else if (strat === 'jade_coast' && Math.abs(dx) < 34 && Math.abs(dy) < 26) {
+    // 金沙仙港：南侧整片碧蓝海湾 + 蜿蜒金沙滩 + 南向木栈桥！
+    const seaY = cy + 5.6 + Math.sin(dx * 0.13) * 2.2;
+    if (ty > seaY) {
+      if (Math.abs(dx) <= 1 && ty <= seaY + 5.5) {
+        ground = 'siege_stone';
+        isBridge = true;
+      } else {
+        ground = 'water';
+      }
+    }
+  } else if (strat === 'emerald_swamp' && Math.abs(dx) < 30 && Math.abs(dy) < 22) {
+    // 灵泽沼泽：经典南河 + 四周星罗棋布的有机浅水沼泽池塘（中心 5 格保持干燥着陆岛！）
+    const riverY = cy + 7.2 + Math.sin(dx * 0.14) * 2.4;
+    const bogPool = dist > 5.4 && Math.abs(dx) > 1.5 && Math.abs(dy) > 1.5 && valueNoise(tx, ty, 5.2, seed + 5153) > 0.67;
+    if (Math.abs(ty - riverY) < 1.5) {
       if (Math.abs(dx) <= 1) {
         ground = 'siege_stone';
         isBridge = true;
       } else {
         ground = 'water';
+      }
+    } else if (bogPool) {
+      ground = 'water';
+    }
+  } else if (Math.abs(dx) < 30 && Math.abs(dy) < 22) {
+    const riverY = cy + (strat === 'fertile_plains' || strat === 'golden_savanna' ? 9.5 : 6.5) + Math.sin(dx * 0.14) * 2.6;
+    const halfW = strat === 'jade_delta' ? 2.15 : (strat === 'cursed_badlands' || strat === 'cursed_ruins' || strat === 'red_mesa' ? 0.95 : 1.4);
+    if (Math.abs(ty - riverY) < halfW) {
+      if (Math.abs(dx) <= 1) {
+        ground = 'siege_stone';
+        isBridge = true;
+      } else {
+        ground = 'water';
+      }
+    }
+    if (strat === 'jade_delta' && ground !== 'water' && !isBridge) {
+      const riverY2 = cy - 6.8 + Math.cos(dx * 0.16) * 2.0;
+      if (Math.abs(ty - riverY2) < 1.35) {
+        if (Math.abs(dx) <= 1) {
+          ground = 'siege_stone';
+          isBridge = true;
+        } else {
+          ground = 'water';
+        }
       }
     }
   } else if (dist > 46 && biome !== 'ruins') {
@@ -1603,12 +1747,12 @@ function generateSurfaceTile(world, tx, ty) {
   };
 
   // 连绵自然山体与天然关隘隘口（在常规零散资源前判定，确保山体厚重连片、关隘宽敞畅行！）
-  const mtnEval = evaluateSurfaceMountain(seed, cx, cy, tx, ty, biome, ground, isBridge);
+  const mtnEval = evaluateSurfaceMountain(seed, cx, cy, tx, ty, biome, ground, isBridge, strat, hilliness);
   if (mtnEval.isRock) {
-    const rock = createMountainRock(tx, ty, biome, dist, seed, cx, cy);
+    const rock = createMountainRock(tx, ty, biome, dist, seed, cx, cy, strat);
     tile.rock = rock;
     tile.resource = makeMountainRockResourceShim(rock);
-    if (biome === 'bamboo') tile.ground = 'mountain';
+    if (biome === 'bamboo' && !strat) tile.ground = 'mountain';
     return tile;
   }
   if (mtnEval.isPass) {
@@ -1623,8 +1767,25 @@ function generateSurfaceTile(world, tx, ty) {
 
   // v3.2.2/v3.2.3 表世界开阔平地彻底清空散落矿石与大石块（全部矿脉已自然埋入 2.5D 连绵山体与山崖边缘！）
   // 草地/荒野/雪原仅保留清爽自然植被，出生核心 10.5 格留出青绿呼吸草坪，竹林按团簇点缀更有“一步一景”层次！
-  if (dist > 5.2 && ground !== 'water' && !isBridge && !tile.isMountainPass) {
-    if (biome === 'bamboo') {
+  if (dist > 5.2 && ground !== 'water' && ground !== 'lava_moat' && !isBridge && !tile.isMountainPass) {
+    if (strat === 'tropical_rainforest' && dist <= 30) {
+      if (dist > 7.5 && n2 > 0.60 && r > 0.34) tile.resource = { type: r > 0.72 ? 'pine' : 'bamboo', hp: 34, maxHp: 34 };
+      else if (r > 0.02 && r < 0.068) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+      else if (r >= 0.068 && r < 0.105) tile.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
+    } else if (strat === 'boreal_taiga' && dist <= 30) {
+      if (dist > 7.8 && n1 > 0.62 && r > 0.44) tile.resource = { type: 'pine', hp: 44, maxHp: 44 };
+      else if (r > 0.02 && r < 0.045) tile.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
+    } else if (strat === 'emerald_swamp' && dist <= 30) {
+      if (dist > 8.2 && n2 > 0.68 && r > 0.50) tile.resource = { type: 'bamboo', hp: 30, maxHp: 30 };
+      else if (r > 0.02 && r < 0.062) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+      else if (r >= 0.062 && r < 0.095) tile.resource = { type: 'wild_mushroom', hp: 12, maxHp: 12, forage: true };
+    } else if ((strat === 'crimson_desert' || strat === 'polar_glacier' || strat === 'volcanic_caldera') && dist <= 30) {
+      if (strat === 'crimson_desert' && ground === 'grass' && r < 0.25) {
+        tile.resource = { type: r < 0.14 ? 'bamboo' : 'wild_herb', hp: 20, maxHp: 20, forage: r >= 0.14 };
+      } else if (strat === 'polar_glacier' && r > 0.985) {
+        tile.resource = { type: 'pine', hp: 45, maxHp: 45 };
+      }
+    } else if (biome === 'bamboo') {
       if (dist > 10.5) {
         if (n2 > 0.72 && r > 0.48) tile.resource = { type: 'bamboo', hp: 30, maxHp: 30 };
         else if (n1 > 0.78 && r > 0.72) tile.resource = { type: 'pine', hp: 40, maxHp: 40 };
@@ -2833,6 +2994,10 @@ export function rebuildStarterCrateTileRefs(world, starterCrates) {
 
 export function createSurfaceWorld(seed = 2026, options = {}) {
   const humbleStart = !!options?.humbleStart;
+  const wildernessStart = !!options?.wildernessStart;
+  const landingSite = options?.landingSite || 'qingyun_valley';
+  const mapStrategy = options?.mapStrategy || null;
+  const hilliness = options?.hilliness || null;
   const cx = Math.floor(MAP_W / 2);
   const cy = Math.floor(MAP_H / 2);
 
@@ -2841,6 +3006,15 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     layerType: 'surface',
     seed,
     humbleStart,
+    wildernessStart,
+    landingSite,
+    mapStrategy,
+    hilliness,
+    planetLon: Number.isFinite(Number(options?.planetLon)) ? Number(options.planetLon) : null,
+    planetLat: Number.isFinite(Number(options?.planetLat)) ? Number(options.planetLat) : null,
+    planetBiomeId: options?.planetBiomeId || null,
+    planetBiomeName: options?.planetBiomeName || null,
+    planetTempC: Number.isFinite(Number(options?.planetTempC)) ? Number(options.planetTempC) : null,
     width: MAP_W,
     height: MAP_H,
     spawnX: cx,
@@ -2862,16 +3036,53 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
   }
   attachTilesProxy(world);
 
-  const getRiverY = (x) => cy + 6.5 + Math.sin((x - cx) * 0.14) * 2.6;
+  const getRiverY = (x) => cy + (mapStrategy === 'fertile_plains' || mapStrategy === 'golden_savanna' ? 9.5 : 6.5) + Math.sin((x - cx) * 0.14) * 2.6;
 
-  // 清空青云谷出生核心青绿呼吸草坪（保留灵泉河，彻底消除首屏杂物堆砌感！）
+  // 清空降落核心呼吸空地（严按 14 套星球地貌策略保留专属高清底色，零误刷绿草！）
   for (let y = cy - 7; y <= cy + 5; y++) {
     for (let x = cx - 8; x <= cx + 13; x++) {
       const t = getTile(world, x, y, true);
-      if (!t || t.ground === 'water') continue;
+      if (!t || t.ground === 'water' || t.ground === 'lava_moat') continue;
       if (Math.hypot(x - cx, y - cy) <= 13.5 && !t.rock) {
-        t.ground = 'grass';
-        t.biome = 'bamboo';
+        if (mapStrategy === 'frozen_tundra') {
+          t.ground = 'tundra'; t.biome = 'tundra';
+        } else if (mapStrategy === 'polar_glacier') {
+          t.ground = hash2d(x, y, seed + 613) > 0.68 ? 'tundra' : 'glacier_ice'; t.biome = 'tundra';
+        } else if (mapStrategy === 'boreal_taiga') {
+          t.ground = 'taiga_floor'; t.biome = 'bamboo';
+        } else if (mapStrategy === 'tropical_rainforest') {
+          t.ground = 'jungle_moss'; t.biome = 'bamboo';
+        } else if (mapStrategy === 'emerald_swamp') {
+          t.ground = 'swamp_mud'; t.biome = 'bamboo';
+        } else if (mapStrategy === 'golden_savanna') {
+          t.ground = 'savanna'; t.biome = 'bamboo';
+        } else if (mapStrategy === 'crimson_desert') {
+          const dOasis = Math.hypot((x - cx) - 5.5, (y - cy) - 4.5);
+          t.ground = dOasis < 4.5 ? 'grass' : 'desert_sand';
+          t.biome = dOasis < 4.5 ? 'bamboo' : 'mountain';
+        } else if (mapStrategy === 'red_mesa') {
+          t.ground = 'red_sandstone'; t.biome = 'mountain';
+        } else if (mapStrategy === 'volcanic_caldera') {
+          t.ground = 'volcanic_ash'; t.biome = 'mountain';
+        } else if (mapStrategy === 'jade_coast') {
+          const coastY = cy + 3.5 + Math.sin((x - cx) * 0.13) * 2.2;
+          t.ground = y >= coastY - 2.6 ? 'beach_sand' : 'grass';
+          t.biome = 'bamboo';
+        } else if (mapStrategy === 'fertile_plains') {
+          t.ground = valueNoise(x, y, 7, seed + 221) > 0.54 ? 'rich_loam' : 'grass';
+          t.biome = 'bamboo';
+        } else if (mapStrategy === 'cursed_badlands' || mapStrategy === 'cursed_ruins') {
+          const isCursed = hash2d(x, y, seed + 911) > 0.45;
+          t.ground = isCursed ? 'cursed' : 'mountain';
+          t.biome = isCursed ? 'cursed' : 'mountain';
+        } else if (mapStrategy === 'mountain_fortress') {
+          const isMtn = hash2d(x, y, seed + 733) > 0.42;
+          t.ground = isMtn ? 'mountain' : 'grass';
+          t.biome = 'mountain';
+        } else {
+          t.ground = 'grass';
+          t.biome = 'bamboo';
+        }
       }
       if (x >= cx - 7 && x <= cx + 12 && y >= cy - 6 && y <= cy + 4) {
         t.rock = null;
@@ -2881,7 +3092,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     }
   }
 
-  // 1. 青云谷中心青石小广场与克制雅致的自然石板小径
+  // 1. 青云谷中心青石小广场与自然石板小径（灵舟坠降/荒野初创模式不预建石板广场与预垦农田，保留纯天然空地与南向独木小桥！）
   const setCourtyard = (tx, ty, bridge = false) => {
     const t = getTile(world, tx, ty, true);
     if (!t) return;
@@ -2892,77 +3103,175 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     t.resource = null;
     t.ruin = null;
   };
-  if (humbleStart) {
-    setCourtyard(cx, cy);
-  } else {
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        setCourtyard(cx + dx, cy + dy);
+  if (wildernessStart) {
+    // 按地貌水文保留合理木桥/石桥（大漠绿洲与极地冰盖不强行建桥，其余水路与熔岩沟保障南北畅通！）
+    if (mapStrategy !== 'crimson_desert' && mapStrategy !== 'polar_glacier') {
+      const yStart = mapStrategy === 'jade_delta' ? cy - 10 : cy + 3;
+      const yEnd = (mapStrategy === 'fertile_plains' || mapStrategy === 'golden_savanna') ? cy + 13 : cy + 10;
+      for (let y = yStart; y <= yEnd; y++) {
+        const curT = getTile(world, cx, y, false);
+        const isLiquid = curT && (curT.ground === 'water' || curT.ground === 'lava_moat');
+        const onSouthRiver = mapStrategy !== 'jade_coast' && Math.abs(y - getRiverY(cx)) < (mapStrategy === 'jade_delta' ? 2.5 : 2.2);
+        const onNorthRiver = mapStrategy === 'jade_delta' && Math.abs(y - (cy - 6.8 + Math.cos(0) * 2.0)) < 1.8;
+        if (isLiquid || onSouthRiver || onNorthRiver) {
+          setCourtyard(cx, y, true);
+          setCourtyard(cx - 1, y, true);
+          setCourtyard(cx + 1, y, true);
+        }
       }
     }
-  }
-  for (let y = cy - 4; y <= cy - 1; y++) setCourtyard(cx, y);
-  if (!humbleStart) setCourtyard(cx - 1, cy - 4);
-  setCourtyard(cx + 1, cy - 4);
-  // 南向青石径直抵灵泉石桥
-  for (let y = cy + 1; y <= cy + 10; y++) {
-    const onRiver = Math.abs(y - getRiverY(cx)) < 2.2;
-    setCourtyard(cx, y, onRiver);
-    if (onRiver) {
-      setCourtyard(cx - 1, y, true);
-      setCourtyard(cx + 1, y, true);
+  } else {
+    if (humbleStart) {
+      setCourtyard(cx, cy);
+    } else {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          setCourtyard(cx + dx, cy + dy);
+        }
+      }
     }
-  }
-  // 西向青石小径 + 步石延伸向西岭山崖
-  for (let x = cx - 5; x <= cx - 1; x++) setCourtyard(x, cy);
-  setCourtyard(cx - 7, cy);
-  // 东向青石主径 + 雅致错落汀步石引导探访东侧旧世废墟街区（避免生硬水泥跑道）
-  for (let x = cx + 1; x <= cx + 6; x++) setCourtyard(x, cy);
-  for (const sx of [cx + 8, cx + 10, cx + 12, cx + 14]) {
-    setCourtyard(sx, cy);
-  }
+    for (let y = cy - 4; y <= cy - 1; y++) setCourtyard(cx, y);
+    if (!humbleStart) setCourtyard(cx - 1, cy - 4);
+    setCourtyard(cx + 1, cy - 4);
+    // 南向青石径直抵灵泉石桥
+    for (let y = cy + 1; y <= cy + 10; y++) {
+      const onRiver = Math.abs(y - getRiverY(cx)) < 2.2;
+      setCourtyard(cx, y, onRiver);
+      if (onRiver) {
+        setCourtyard(cx - 1, y, true);
+        setCourtyard(cx + 1, y, true);
+      }
+    }
+    // 西向青石小径 + 步石延伸向西岭山崖
+    for (let x = cx - 5; x <= cx - 1; x++) setCourtyard(x, cy);
+    setCourtyard(cx - 7, cy);
+    // 东向青石主径 + 雅致错落汀步石引导探访东侧旧世废墟街区（避免生硬水泥跑道）
+    for (let x = cx + 1; x <= cx + 6; x++) setCourtyard(x, cy);
+    for (const sx of [cx + 8, cx + 10, cx + 12, cx + 14]) {
+      setCourtyard(sx, cy);
+    }
 
-  // 2. 广场东南侧预开垦 4 块空置湿润灵田（与主石道留出 1 格青草呼吸边）
-  for (const [fx, fy] of [[cx + 2, cy + 2], [cx + 3, cy + 2], [cx + 2, cy + 3], [cx + 3, cy + 3]]) {
-    const ft = getTile(world, fx, fy, true);
-    ft.ground = 'grass';
-    ft.isCourtyard = false;
-    ft.tilled = true;
-    ft.watered = true;
-    ft.crop = null;
-    ft.resource = null;
-    ft.ruin = null;
+    // 2. 广场东南侧预开垦 4 块空置湿润灵田（与主石道留出 1 格青草呼吸边）
+    for (const [fx, fy] of [[cx + 2, cy + 2], [cx + 3, cy + 2], [cx + 2, cy + 3], [cx + 3, cy + 3]]) {
+      const ft = getTile(world, fx, fy, true);
+      ft.ground = 'grass';
+      ft.isCourtyard = false;
+      ft.tilled = true;
+      ft.watered = true;
+      ft.crop = null;
+      ft.resource = null;
+      ft.ruin = null;
+    }
   }
 
   // 3. v3.2.2 彻底移除平地散落矿石！所有玄铁/赤铜/灵炭/灵晶矿脉均由 createMountainRock 确定性嵌于 2.5D 连绵山崖与山腹内
 
-  // 4. 青云谷四周错落成团的雅致翠竹林集群 + 林缘浆果/灵草点缀（中心草坪开阔通透，一步一景！）
-  const starterProps = [
-    // 西北翠竹小簇（掩映主道西北角）
-    [cx - 6, cy - 5, 'bamboo', 30, false],
-    [cx - 5, cy - 5, 'bamboo', 30, false],
-    [cx - 6, cy - 4, 'bamboo', 30, false],
-    // 东北翠竹小簇（与东行汀步石相映）
-    [cx + 6, cy - 5, 'bamboo', 30, false],
-    [cx + 7, cy - 5, 'bamboo', 30, false],
-    [cx + 7, cy - 4, 'bamboo', 30, false],
-    // 西南临溪竹影（呼应灵泉河畔）
-    [cx - 6, cy + 3, 'bamboo', 30, false],
-    [cx - 5, cy + 4, 'bamboo', 30, false],
-    [cx - 6, cy + 4, 'bamboo', 30, false],
-    // 东南草甸边竹丛（避让东侧补给箱与灵田）
-    [cx + 5, cy + 4, 'bamboo', 30, false],
-    [cx + 6, cy + 4, 'bamboo', 30, false],
-    // 林缘自然点缀的浆果丛与野生灵草
-    [cx - 4, cy - 4, 'wild_herb', 15, true],
-    [cx + 5, cy - 4, 'berry_bush', 15, true],
-    [cx - 4, cy + 3, 'berry_bush', 15, true],
-    [cx + 4, cy + 4, 'wild_herb', 15, true],
+  // 4. 依 14 套星球地貌策略布设极具辨识度的降落区外缘植被、绿洲与露头矿脉！
+  const starterPropsByStrategy = {
+    frozen_tundra: [
+      [cx - 6, cy - 5, 'pine', 45, false], [cx - 5, cy - 4, 'pine', 45, false],
+      [cx + 6, cy - 5, 'pine', 45, false], [cx + 7, cy - 4, 'pine', 45, false],
+      [cx - 6, cy + 3, 'pine', 45, false], [cx + 5, cy + 4, 'pine', 45, false],
+      [cx - 4, cy - 4, 'spirit_ore', 55, false], [cx + 4, cy - 4, 'iron_ore', 45, false],
+      [cx - 4, cy + 3, 'wild_herb', 15, true],
+    ],
+    polar_glacier: [
+      [cx - 5, cy - 4, 'spirit_ore', 60, false], [cx + 5, cy - 4, 'spirit_ore', 60, false],
+      [cx - 4, cy + 3, 'spirit_ore', 60, false], [cx + 6, cy + 2, 'iron_ore', 48, false],
+      [cx - 6, cy - 5, 'pine', 45, false], [cx + 7, cy - 5, 'pine', 45, false],
+    ],
+    boreal_taiga: [
+      [cx - 6, cy - 5, 'pine', 44, false], [cx - 5, cy - 5, 'pine', 44, false], [cx - 6, cy - 4, 'pine', 44, false],
+      [cx + 6, cy - 5, 'pine', 44, false], [cx + 7, cy - 5, 'pine', 44, false], [cx + 7, cy - 4, 'pine', 44, false],
+      [cx - 6, cy + 3, 'pine', 44, false], [cx - 5, cy + 4, 'pine', 44, false], [cx + 5, cy + 4, 'pine', 44, false],
+      [cx - 4, cy - 3, 'iron_ore', 45, false], [cx + 4, cy - 3, 'berry_bush', 15, true], [cx - 4, cy + 2, 'wild_herb', 15, true],
+    ],
+    tropical_rainforest: [
+      [cx - 6, cy - 5, 'bamboo', 30, false], [cx - 5, cy - 5, 'spirit_tree', 55, false], [cx - 6, cy - 4, 'bamboo', 30, false],
+      [cx + 6, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 5, 'spirit_tree', 55, false], [cx + 7, cy - 4, 'bamboo', 30, false],
+      [cx - 6, cy + 3, 'pine', 40, false], [cx - 5, cy + 4, 'bamboo', 30, false], [cx + 5, cy + 4, 'bamboo', 30, false],
+      [cx - 4, cy - 4, 'wild_herb', 15, true], [cx - 3, cy - 4, 'berry_bush', 15, true], [cx + 4, cy - 4, 'wild_herb', 15, true],
+      [cx - 4, cy + 3, 'berry_bush', 15, true], [cx + 4, cy + 3, 'wild_herb', 15, true], [cx + 3, cy + 4, 'berry_bush', 15, true],
+    ],
+    emerald_swamp: [
+      [cx - 6, cy - 5, 'bamboo', 30, false], [cx + 6, cy - 5, 'bamboo', 30, false], [cx - 5, cy + 3, 'bamboo', 30, false],
+      [cx - 4, cy - 3, 'wild_herb', 15, true], [cx + 4, cy - 3, 'wild_herb', 15, true], [cx - 3, cy + 2, 'wild_mushroom', 12, true],
+      [cx + 3, cy + 2, 'wild_mushroom', 12, true], [cx + 5, cy - 1, 'berry_bush', 15, true], [cx - 5, cy - 1, 'wild_herb', 15, true],
+    ],
+    golden_savanna: [
+      [cx - 7, cy - 5, 'pine', 38, false], [cx + 7, cy - 5, 'pine', 38, false], [cx - 6, cy + 4, 'pine', 38, false],
+      [cx - 4, cy - 4, 'berry_bush', 15, true], [cx + 5, cy - 3, 'berry_bush', 15, true], [cx + 4, cy + 3, 'wild_herb', 15, true],
+    ],
+    crimson_desert: [
+      // 仅在翡翠绿洲泉周边生翠竹与灵草，大漠其余区域晒满烈日金沙与裸露矿石！
+      [cx + 3, cy + 2, 'bamboo', 30, false], [cx + 8, cy + 3, 'bamboo', 30, false],
+      [cx + 2, cy + 4, 'wild_herb', 15, true], [cx + 7, cy + 2, 'berry_bush', 15, true],
+      [cx - 6, cy - 4, 'copper_ore', 42, false], [cx - 5, cy + 2, 'iron_ore', 45, false], [cx + 5, cy - 5, 'stone', 35, false],
+    ],
+    red_mesa: [
+      [cx - 5, cy - 4, 'copper_ore', 42, false], [cx + 5, cy - 4, 'copper_ore', 42, false],
+      [cx - 6, cy + 2, 'iron_ore', 45, false], [cx + 6, cy + 2, 'stone', 35, false],
+      [cx - 4, cy - 2, 'pine', 38, false], [cx + 4, cy + 3, 'wild_herb', 15, true],
+    ],
+    volcanic_caldera: [
+      [cx - 5, cy - 4, 'coal', 42, false], [cx - 4, cy - 3, 'iron_ore', 48, false],
+      [cx + 5, cy - 4, 'coal', 42, false], [cx + 6, cy - 3, 'spirit_ore', 58, false],
+      [cx - 5, cy + 3, 'iron_ore', 48, false], [cx + 5, cy + 3, 'copper_ore', 44, false],
+    ],
+    mountain_fortress: [
+      [cx - 5, cy - 4, 'pine', 42, false], [cx + 5, cy - 4, 'pine', 42, false],
+      [cx - 5, cy - 2, 'iron_ore', 45, false], [cx - 4, cy - 2, 'coal', 38, false],
+      [cx + 5, cy - 2, 'copper_ore', 42, false], [cx + 6, cy - 2, 'iron_ore', 45, false],
+      [cx - 4, cy + 2, 'stone', 35, false], [cx + 5, cy + 3, 'spirit_ore', 55, false],
+      [cx + 4, cy + 4, 'wild_herb', 15, true],
+    ],
+    cursed_ruins: [
+      [cx - 6, cy - 4, 'pine', 40, false], [cx - 5, cy + 3, 'pine', 40, false],
+      [cx - 4, cy - 3, 'iron_ore', 42, false], [cx + 4, cy - 4, 'coal', 36, false],
+      [cx - 4, cy + 2, 'spirit_ore', 50, false], [cx + 4, cy + 4, 'wild_herb', 15, true],
+    ],
+    cursed_badlands: [
+      [cx - 6, cy - 4, 'pine', 40, false], [cx - 5, cy + 3, 'pine', 40, false],
+      [cx - 4, cy - 3, 'iron_ore', 42, false], [cx + 4, cy - 4, 'coal', 36, false],
+      [cx - 4, cy + 2, 'spirit_ore', 50, false], [cx + 4, cy + 4, 'wild_herb', 15, true],
+    ],
+    fertile_plains: [
+      [cx - 7, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 5, 'bamboo', 30, false],
+      [cx - 7, cy + 4, 'pine', 40, false], [cx + 7, cy + 4, 'pine', 40, false],
+      [cx - 4, cy - 4, 'berry_bush', 15, true], [cx + 5, cy - 4, 'berry_bush', 15, true],
+      [cx - 4, cy + 3, 'wild_herb', 15, true], [cx + 4, cy + 4, 'wild_herb', 15, true],
+    ],
+    jade_coast: [
+      [cx - 6, cy - 5, 'bamboo', 30, false], [cx - 5, cy - 5, 'bamboo', 30, false],
+      [cx + 6, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 5, 'bamboo', 30, false],
+      [cx - 4, cy - 3, 'wild_herb', 15, true], [cx + 4, cy - 3, 'berry_bush', 15, true],
+      [cx - 5, cy + 1, 'bamboo', 30, false], [cx + 5, cy + 1, 'wild_herb', 15, true],
+    ],
+  };
+  const starterProps = starterPropsByStrategy[mapStrategy] || [
+    [cx - 6, cy - 5, 'bamboo', 30, false], [cx - 5, cy - 5, 'bamboo', 30, false], [cx - 6, cy - 4, 'bamboo', 30, false],
+    [cx + 6, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 4, 'bamboo', 30, false],
+    [cx - 6, cy + 3, 'bamboo', 30, false], [cx - 5, cy + 4, 'bamboo', 30, false], [cx - 6, cy + 4, 'bamboo', 30, false],
+    [cx + 5, cy + 4, 'bamboo', 30, false], [cx + 6, cy + 4, 'bamboo', 30, false],
+    [cx - 4, cy - 4, 'wild_herb', 15, true], [cx + 5, cy - 4, 'berry_bush', 15, true],
+    [cx - 4, cy + 3, 'berry_bush', 15, true], [cx + 4, cy + 4, 'wild_herb', 15, true],
   ];
   for (const [px, py, type, hp, forage] of starterProps) {
     const t = getTile(world, px, py, true);
-    if (!t || t.ground === 'water' || t.isCourtyard || t.tilled || hasMountainRock(t)) continue;
+    if (!t || t.ground === 'water' || t.ground === 'lava_moat' || t.isCourtyard || t.tilled || hasMountainRock(t)) continue;
     t.resource = { type, hp, maxHp: hp, forage };
+  }
+  if (wildernessStart && !starterPropsByStrategy[mapStrategy]) {
+    const siteExtras = landingSite === 'iron_highland'
+      ? [[cx - 6, cy + 1, 'iron_ore', 45, false], [cx + 6, cy + 1, 'copper_ore', 40, false], [cx - 3, cy + 3, 'stone', 35, false]]
+      : (landingSite === 'jade_riverbank'
+        ? [[cx - 3, cy + 3, 'wild_herb', 15, true], [cx + 3, cy + 3, 'wild_herb', 15, true], [cx - 5, cy + 1, 'berry_bush', 15, true]]
+        : [[cx - 3, cy - 5, 'pine', 40, false], [cx + 4, cy - 5, 'pine', 40, false]]);
+    for (const [px, py, type, hp, forage] of siteExtras) {
+      const t = getTile(world, px, py, true);
+      if (!t || t.ground === 'water' || t.ground === 'lava_moat' || t.isCourtyard || t.tilled || t.resource || hasMountainRock(t)) continue;
+      t.resource = { type, hp, maxHp: hp, forage };
+    }
   }
 
   // 清理东北九色灵鹿草坪与东路废墟过渡草甸走廊
@@ -3047,10 +3356,11 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     return true;
   };
 
-  // v3.2.3 将旧世现代建筑群适度东移 5 格至东路尽头（距出生点 16~22 格），首屏保持纯粹青绿山水意境，东行即现废墟街区！
-  placeWalkInRuin(cx + 16, cy - 5, 5, 4, 'ruin_mart',     '24h灵能便利店', true);
-  placeWalkInRuin(cx + 22, cy - 5, 5, 4, 'ruin_pharm',    '同仁赛博药房',  true);
-  placeWalkInRuin(cx + 17, cy + 3, 5, 4, 'ruin_hardware', '天工五金机电铺', true);
+  // 若选「幽冥古墟 / 赤煞荒原」废土摸金地图策略，将旧世建筑群前移至空地近旁（距出生点 10~16 格），开局即临废墟街区！
+  const ruinShiftX = (mapStrategy === 'cursed_badlands' || mapStrategy === 'cursed_ruins') ? -6 : 0;
+  placeWalkInRuin(cx + 16 + ruinShiftX, cy - 5, 5, 4, 'ruin_mart',     '24h灵能便利店', true);
+  placeWalkInRuin(cx + 22 + ruinShiftX, cy - 5, 5, 4, 'ruin_pharm',    '同仁赛博药房',  true);
+  placeWalkInRuin(cx + 17 + ruinShiftX, cy + 3, 5, 4, 'ruin_hardware', '天工五金机电铺', true);
 
   const outerSpecs = [
     [cx + 29, cy - 15, 6, 5, 'ruin_lab',      '灵脉芯片研究所'],
@@ -3066,25 +3376,27 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     placeWalkInRuin(bx, by, bw, bh, kind, name, false);
   }
 
-  // 6. 开局预置建筑（舒展对称落位，留出宽裕中央广场与庭院走道；v3.3.1 自动适配 3×3 宗门主殿多格占位）
-  getTile(world, cx + 1, cy - 4, true).building = { id: 'campfire', dir: 1, hp: 100, maxHp: 100 };
-  if (!humbleStart) {
-    const palSize = getBuildingSize('sect_palace');
-    const palOx = palSize.w > 1 ? cx - Math.floor(palSize.w / 2) : cx;
-    const palOy = palSize.h > 1 ? cy - 5 - (palSize.h - 1) : cy - 5;
-    placeMultiTileBuilding(world, palOx, palOy, 'sect_palace', {
-      dir: 2, hp: 900, maxHp: 900, force: true, skipRecompute: true,
-    });
-    getTile(world, cx - 3, cy - 4, true).building = { id: 'mine_shaft', dir: 1, hp: 320, maxHp: 320 };
-    const bh = getTile(world, cx + 4, cy - 4, true);
-    bh.resource = null;
-    bh.building = { id: 'bed_house', dir: 2, hp: 260, maxHp: 260 };
-    const sl = getTile(world, cx - 2, cy - 1, true);
-    sl.resource = null;
-    sl.building = { id: 'spirit_lamp', dir: 1, hp: 120, maxHp: 120 };
-  } else {
-    const pal = getTile(world, cx, cy - 5, true);
-    pal.resource = null; pal.ruin = null;
+  // 6. 开局预置建筑（荒野初创模式零预建建筑，真正从零伐木起灶；经典模式保留舒展对称宗门广场与 3×3 主殿）
+  if (!wildernessStart) {
+    getTile(world, cx + 1, cy - 4, true).building = { id: 'campfire', dir: 1, hp: 100, maxHp: 100 };
+    if (!humbleStart) {
+      const palSize = getBuildingSize('sect_palace');
+      const palOx = palSize.w > 1 ? cx - Math.floor(palSize.w / 2) : cx;
+      const palOy = palSize.h > 1 ? cy - 5 - (palSize.h - 1) : cy - 5;
+      placeMultiTileBuilding(world, palOx, palOy, 'sect_palace', {
+        dir: 2, hp: 900, maxHp: 900, force: true, skipRecompute: true,
+      });
+      getTile(world, cx - 3, cy - 4, true).building = { id: 'mine_shaft', dir: 1, hp: 320, maxHp: 320 };
+      const bh = getTile(world, cx + 4, cy - 4, true);
+      bh.resource = null;
+      bh.building = { id: 'bed_house', dir: 2, hp: 260, maxHp: 260 };
+      const sl = getTile(world, cx - 2, cy - 1, true);
+      sl.resource = null;
+      sl.building = { id: 'spirit_lamp', dir: 1, hp: 120, maxHp: 120 };
+    } else {
+      const pal = getTile(world, cx, cy - 5, true);
+      pal.resource = null; pal.ruin = null;
+    }
   }
 
   // 7. 生成 7 大山海奇观与驻地剧情 NPC，并执行 4 大战略关隘终态清障与 60FPS 建筑空间索引

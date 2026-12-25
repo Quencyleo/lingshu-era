@@ -71,7 +71,7 @@ const GRATICULE_RINGS = (() => {
   return rings;
 })();
 
-// 地貌枚举（用于纹理烘焙、表面悬停温度/生态与距离查询）
+// 地貌枚举（22 种星球表层地貌：用于 3D 纹理烘焙、悬停堪舆与 14 套差异化因地制图策略！）
 export const GLOBE_BIOMES = Object.freeze({
   DEEP_OCEAN: 0,
   OCEAN: 1,
@@ -89,25 +89,37 @@ export const GLOBE_BIOMES = Object.freeze({
   POLAR_ICE: 13,
   BADLANDS: 14,
   RIVER: 15,
+  JUNGLE: 16,
+  SWAMP: 17,
+  TAIGA: 18,
+  MESA: 19,
+  VOLCANIC: 20,
+  CURSED_RUINS: 21,
 });
 
 const BIOME_META = Object.freeze([
   { id: 'deep_ocean',    name: '沧溟深海',   isLand: false, baseTemp: 6,   color: '#1b4568', specialty: '玄海灵潮' },
   { id: 'ocean',         name: '碧波灵海',   isLand: false, baseTemp: 14,  color: '#255f88', specialty: '深海灵鱼' },
   { id: 'coast',         name: '浅海珊瑚礁', isLand: false, baseTemp: 19,  color: '#3c89ad', specialty: '海盐与珍珠' },
-  { id: 'beach',         name: '金沙海岸',   isLand: true,  baseTemp: 23,  color: '#d8c28d', specialty: '灵沙与贝玉' },
-  { id: 'plains',        name: '青云沃野',   isLand: true,  baseTemp: 21,  color: '#679a56', specialty: '灵稻与牧草' },
-  { id: 'forest',        name: '翡翠林海',   isLand: true,  baseTemp: 17,  color: '#487942', specialty: '古松与灵芝' },
-  { id: 'bamboo_valley', name: '墨竹灵谷',   isLand: true,  baseTemp: 19,  color: '#568d54', specialty: '青冥翠竹与灵茶' },
-  { id: 'savanna',       name: '暖阳疏原',   isLand: true,  baseTemp: 27,  color: '#b4a259', specialty: '异兽牧群' },
-  { id: 'desert',        name: '赤炎大漠',   isLand: true,  baseTemp: 35,  color: '#d4b073', specialty: '赤铜与熔核砂' },
-  { id: 'highland',      name: '青石丘陵',   isLand: true,  baseTemp: 13,  color: '#7f8c5c', specialty: '玄铁矿脉' },
-  { id: 'mountain',      name: '连绵崇山',   isLand: true,  baseTemp: 4,   color: '#827c72', specialty: '花岗岩与灵晶' },
-  { id: 'snow_peak',     name: '昆仑雪峰',   isLand: true,  baseTemp: -10, color: '#e6eef3', specialty: '玄冰髓与晶脉' },
-  { id: 'tundra',        name: '北境冻原',   isLand: true,  baseTemp: -6,  color: '#9db4b2', specialty: '寒铁与冰莲' },
-  { id: 'polar_ice',     name: '极地冰盖',   isLand: true,  baseTemp: -24, color: '#ddebf2', specialty: '太阴玄冰' },
-  { id: 'badlands',      name: '赤煞荒原',   isLand: true,  baseTemp: 24,  color: '#755b52', specialty: '黑曜石与残骸' },
-  { id: 'river',         name: '大川灵河',   isLand: false, baseTemp: 18,  color: '#3f92b8', specialty: '灵泉锦鲤' },
+  { id: 'beach',         name: '金沙仙港',   isLand: true,  baseTemp: 23,  color: '#d2be8e', specialty: '灵沙与海贝' },
+  { id: 'plains',        name: '青云沃野',   isLand: true,  baseTemp: 21,  color: '#649454', specialty: '黑沃土与灵稻' },
+  { id: 'forest',        name: '翡翠林海',   isLand: true,  baseTemp: 17,  color: '#467642', specialty: '古松与灵芝' },
+  { id: 'bamboo_valley', name: '墨竹灵谷',   isLand: true,  baseTemp: 19,  color: '#518753', specialty: '青冥翠竹与灵茶' },
+  { id: 'savanna',       name: '暖阳疏原',   isLand: true,  baseTemp: 27,  color: '#a89455', specialty: '异兽牧群' },
+  { id: 'desert',        name: '赤炎大漠',   isLand: true,  baseTemp: 35,  color: '#cfa96c', specialty: '绿洲灵泉与熔砂' },
+  { id: 'highland',      name: '青石丘陵',   isLand: true,  baseTemp: 13,  color: '#788459', specialty: '玄铁与赤铜' },
+  { id: 'mountain',      name: '峻岭矿谷',   isLand: true,  baseTemp: 4,   color: '#7f786e', specialty: '花岗岩与灵晶' },
+  { id: 'snow_peak',     name: '昆仑雪峰',   isLand: true,  baseTemp: -10, color: '#dce8f0', specialty: '玄冰髓与晶脉' },
+  { id: 'tundra',        name: '北境冻原',   isLand: true,  baseTemp: -6,  color: '#9db8be', specialty: '寒铁与冰莲' },
+  { id: 'polar_ice',     name: '太阴冰盖',   isLand: true,  baseTemp: -24, color: '#8ab8ce', specialty: '太阴玄冰与灵晶' },
+  { id: 'badlands',      name: '赤煞荒原',   isLand: true,  baseTemp: 24,  color: '#755b52', specialty: '废料与黑曜石' },
+  { id: 'river',         name: '大川灵河',   isLand: false, baseTemp: 18,  color: '#3a8cae', specialty: '灵泉锦鲤' },
+  { id: 'jungle',        name: '碧瘴雨林',   isLand: true,  baseTemp: 29,  color: '#2c6848', specialty: '灵药古木与珍果' },
+  { id: 'swamp',         name: '灵泽沼泽',   isLand: true,  baseTemp: 20,  color: '#3c5e4d', specialty: '湿地灵菇与药草' },
+  { id: 'taiga',         name: '松涛寒林',   isLand: true,  baseTemp: 5,   color: '#415b48', specialty: '寒林古松与铁矿' },
+  { id: 'mesa',          name: '丹霞赤壁',   isLand: true,  baseTemp: 28,  color: '#aa6044', specialty: '赤铜与丹霞岩' },
+  { id: 'volcanic',      name: '赤煞火山',   isLand: true,  baseTemp: 38,  color: '#4c3234', specialty: '地火熔脉与玄炭' },
+  { id: 'cursed_ruins',  name: '幽冥古墟',   isLand: true,  baseTemp: 16,  color: '#524066', specialty: '旧世废墟与神装' },
 ]);
 
 const PASS_GLOBE_OFFSETS = Object.freeze([
@@ -551,69 +563,102 @@ export function bakePlanetTexture(seed = 2026, landAnchors = [], opts = {}) {
         }
         lightVal = 0; // 海面无城市灯火
       } else {
-        // 陆地：河流切割 -> 极地冻原 -> 高山雪峰 -> 温带林海/田园/沙漠/荒原
+        // 陆地：河流切割 -> 极地冰原/冻原 -> 赤煞火山/幽冥古墟 -> 热带雨林/沼泽/丹霞/大漠/疏原/寒林/竹谷/沃野（14 套地貌完整呈现！）
+        const exoticField = fbm3D(sx * 3.4 - 6.2, sy * 3.4 + 4.9, sz * 3.4 - 9.1, s + 31337, 3);
         const isRiver = riverBand < 0.0115 && elevNorm > 0.03 && elevNorm < 0.46 && effMoist > 0.38 && absLat < 0.68 && lushInfluence < 0.72;
         if (isRiver) {
           bId = GLOBE_BIOMES.RIVER;
-          r = 62 + micro * 0.3;
-          g = 148 + micro * 0.35;
-          b = 186 + micro * 0.35;
-        } else if (elevNorm > 0.76 || (elevNorm > 0.60 && absLat > 0.54)) {
+          r = 56 + micro * 0.3;
+          g = 142 + micro * 0.35;
+          b = 178 + micro * 0.35;
+        } else if (ridge > 0.76 && exoticField > 0.64 && elevNorm > 0.28 && absLat < 0.66) {
+          // 赤煞火山熔岩带（带微弱暗红熔核像素斑）
+          bId = GLOBE_BIOMES.VOLCANIC;
+          const lavaDot = detail > 0.68 ? 55 : 0;
+          r = 74 + lavaDot + micro * 0.5;
+          g = 48 + lavaDot * 0.25 + micro * 0.4;
+          b = 50 + micro * 0.4;
+        } else if (elevNorm > 0.78 || (elevNorm > 0.62 && absLat > 0.54)) {
           bId = GLOBE_BIOMES.SNOW_PEAK;
-          r = 224 + micro * 0.5;
-          g = 234 + micro * 0.5;
+          r = 220 + micro * 0.5;
+          g = 232 + micro * 0.5;
           b = 240 + micro * 0.4;
-        } else if (elevNorm > 0.52 || (ridge > 0.74 && elevNorm > 0.32 && lushInfluence < 0.35)) {
+        } else if (elevNorm > 0.54 || (ridge > 0.74 && elevNorm > 0.34 && lushInfluence < 0.35)) {
           bId = GLOBE_BIOMES.MOUNTAIN;
           const rockShade = elevNorm * 26;
-          r = 118 + rockShade + micro * 0.7;
-          g = 112 + rockShade * 0.95 + micro * 0.7;
-          b = 104 + rockShade * 0.9 + micro * 0.6;
-        } else if (absLat > polarThreshold - 0.04) {
+          r = 114 + rockShade + micro * 0.7;
+          g = 108 + rockShade * 0.95 + micro * 0.7;
+          b = 100 + rockShade * 0.9 + micro * 0.6;
+        } else if (absLat > polarThreshold - 0.05) {
           bId = GLOBE_BIOMES.TUNDRA;
-          r = 152 + micro * 0.6;
-          g = 178 + micro * 0.6;
-          b = 174 + micro * 0.5;
-        } else if (elevNorm < 0.045) {
+          r = 154 + micro * 0.6;
+          g = 182 + micro * 0.6;
+          b = 186 + micro * 0.5;
+        } else if (absLat > polarThreshold - 0.16 && effMoist > 0.44) {
+          // 亚寒带松涛寒林带
+          bId = GLOBE_BIOMES.TAIGA;
+          r = 62 + micro * 0.5;
+          g = 94 + micro * 0.55;
+          b = 72 + micro * 0.45;
+        } else if (elevNorm < 0.055) {
           bId = GLOBE_BIOMES.BEACH;
-          r = 216 + micro * 0.5;
-          g = 194 + micro * 0.5;
-          b = 141 + micro * 0.5;
-        } else if (badlandInfluence > 0.42) {
-          bId = GLOBE_BIOMES.BADLANDS;
-          r = 118 + micro * 0.6;
-          g = 88 + micro * 0.5;
-          b = 80 + micro * 0.5;
-        } else if ((absLat < 0.27 && effMoist < 0.44) || aridInfluence > 0.45) {
+          r = 208 + micro * 0.5;
+          g = 188 + micro * 0.5;
+          b = 140 + micro * 0.5;
+        } else if (badlandInfluence > 0.42 || (exoticField < 0.26 && elevNorm > 0.12 && elevNorm < 0.44 && absLat < 0.60)) {
+          // 幽冥古墟废土带
+          bId = GLOBE_BIOMES.CURSED_RUINS;
+          r = 84 + micro * 0.55;
+          g = 64 + micro * 0.5;
+          b = 104 + micro * 0.55;
+        } else if (elevNorm < 0.20 && effMoist > 0.64 && absLat > 0.16 && absLat < 0.58) {
+          // 低洼高湿灵泽沼泽
+          bId = GLOBE_BIOMES.SWAMP;
+          r = 58 + micro * 0.5;
+          g = 96 + micro * 0.55;
+          b = 78 + micro * 0.5;
+        } else if (absLat < 0.28 && effMoist > 0.57) {
+          // 赤道湿热碧瘴雨林
+          bId = GLOBE_BIOMES.JUNGLE;
+          r = 42 + micro * 0.45;
+          g = 106 + micro * 0.6;
+          b = 72 + micro * 0.45;
+        } else if (absLat < 0.36 && effMoist < 0.43 && elevNorm > 0.25) {
+          // 干旱台地丹霞赤壁
+          bId = GLOBE_BIOMES.MESA;
+          r = 172 + micro * 0.6;
+          g = 96 + micro * 0.5;
+          b = 68 + micro * 0.45;
+        } else if ((absLat < 0.30 && effMoist < 0.45) || aridInfluence > 0.45) {
           bId = GLOBE_BIOMES.DESERT;
-          r = 212 + micro * 0.65;
-          g = 176 + micro * 0.6;
-          b = 115 + micro * 0.55;
-        } else if (absLat < 0.36 && effMoist < 0.52 && lushInfluence < 0.3) {
+          r = 208 + micro * 0.65;
+          g = 172 + micro * 0.6;
+          b = 112 + micro * 0.55;
+        } else if (absLat < 0.40 && effMoist < 0.52 && lushInfluence < 0.3) {
           bId = GLOBE_BIOMES.SAVANNA;
-          r = 176 + micro * 0.6;
-          g = 162 + micro * 0.6;
-          b = 88 + micro * 0.5;
+          r = 170 + micro * 0.6;
+          g = 152 + micro * 0.55;
+          b = 84 + micro * 0.5;
         } else if (elevNorm > 0.36) {
           bId = GLOBE_BIOMES.HIGHLAND;
-          r = 122 + micro * 0.65;
-          g = 138 + micro * 0.65;
-          b = 90 + micro * 0.55;
-        } else if (effMoist > 0.62 && lushInfluence < 0.55) {
+          r = 118 + micro * 0.65;
+          g = 132 + micro * 0.65;
+          b = 88 + micro * 0.55;
+        } else if (effMoist > 0.60 && lushInfluence < 0.55) {
           bId = GLOBE_BIOMES.FOREST;
-          r = 70 + micro * 0.55;
-          g = 122 + micro * 0.65;
+          r = 68 + micro * 0.55;
+          g = 118 + micro * 0.65;
           b = 64 + micro * 0.5;
-        } else if (effMoist > 0.51 && absLat < 0.48) {
+        } else if (effMoist > 0.50 && absLat < 0.50) {
           bId = GLOBE_BIOMES.BAMBOO_VALLEY;
-          r = 84 + micro * 0.55;
-          g = 144 + micro * 0.65;
+          r = 80 + micro * 0.55;
+          g = 136 + micro * 0.65;
           b = 82 + micro * 0.5;
         } else {
-          // 温暖明快春日田园绿（与 v3.3.1 青云谷一脉相承！）
+          // 宋韵青绿沃野大平原
           bId = GLOBE_BIOMES.PLAINS;
-          r = 100 + micro * 0.6;
-          g = 152 + micro * 0.65;
+          r = 96 + micro * 0.6;
+          g = 144 + micro * 0.65;
           b = 84 + micro * 0.55;
         }
 
@@ -696,6 +741,356 @@ export function samplePlanetBiome(baked, lonDeg, latDeg) {
     color: meta.color,
     specialty: meta.specialty,
   };
+}
+
+// ============================================================================
+//  星球择地 → 14 套差异化地图生成策略 + 4 档地形起伏（平川 / 缓丘 / 峻岭 / 绝壁）
+// ============================================================================
+
+export const PLANET_MAP_STRATEGIES = Object.freeze({
+  bamboo_valley: Object.freeze({
+    id: 'bamboo_valley',
+    shortLabel: '竹谷',
+    swatch: '#518753',
+    name: '墨竹灵谷 · 青绿山水图',
+    biomeMatch: ['bamboo_valley', 'forest'],
+    growSeason: '春 / 夏 / 秋（三季稳产）',
+    oreRating: '均衡（铁 / 铜 / 灵晶）',
+    dangerRating: '温和 · 易守难攻',
+    waterRating: '灵泉穿谷 · 灌溉便捷',
+    strategyDesc: '宋韵青绿草甸与成团翠竹古松环抱，南侧蜿蜒灵泉河配木桥，浆果灵草充沛，开荒最稳健的风水福地。',
+  }),
+  fertile_plains: Object.freeze({
+    id: 'fertile_plains',
+    shortLabel: '沃野',
+    swatch: '#455c3e',
+    name: '青云沃野 · 黑土大平原',
+    biomeMatch: ['plains'],
+    growSeason: '超长丰产（天然黑沃土加速）',
+    oreRating: '偏少（山脊远推外围）',
+    dangerRating: '平缓 · 四面开阔',
+    waterRating: '南河平缓 · 耕地极广',
+    strategyDesc: '大幅外推山脊形成无遮挡大平原，并天然成片生成深润黑沃土带（开垦自带肥力加成），最适合百亩灵田与巨型产线！',
+  }),
+  tropical_rainforest: Object.freeze({
+    id: 'tropical_rainforest',
+    shortLabel: '雨林',
+    swatch: '#2c6848',
+    name: '碧瘴雨林 · 密林灵药图',
+    biomeMatch: ['jungle'],
+    growSeason: '全年恒温 · 四季丰产',
+    oreRating: '适中（林木与灵药极丰）',
+    dangerRating: '偏高 · 密林伏兵隐匿',
+    waterRating: '雨林溪泽 · 湿度充盈',
+    strategyDesc: '铺展深翡翠雨林苔土，遍生高大翠竹、灵树、珍稀灵草与浆果灌木，木材与炼丹草药取之不尽，唯视线受密林阻隔。',
+  }),
+  emerald_swamp: Object.freeze({
+    id: 'emerald_swamp',
+    shortLabel: '沼泽',
+    swatch: '#3c5e4d',
+    name: '灵泽沼泽 · 湿地沙洲图',
+    biomeMatch: ['swamp'],
+    growSeason: '春 / 夏 / 秋（灵菇药草翻倍）',
+    oreRating: '偏少（天然水泽天堑）',
+    dangerRating: '中等 · 泥沼减缓敌锋',
+    waterRating: '浅塘水洼纵横交错',
+    strategyDesc: '暗碧泥炭沼泽与成片浅水湿地池塘交织成天然岛链，干燥建筑地皮稀缺却极易卡点防守，遍地野生灵菇与药草！',
+  }),
+  golden_savanna: Object.freeze({
+    id: 'golden_savanna',
+    shortLabel: '疏原',
+    swatch: '#a89455',
+    name: '暖阳疏原 · 牧野狩猎图',
+    biomeMatch: ['savanna'],
+    growSeason: '春 / 夏 / 秋（光照炽盛）',
+    oreRating: '均衡（视野开阔少遮挡）',
+    dangerRating: '中等 · 无险可守',
+    waterRating: '浅溪水洼 · 宜牧宜猎',
+    strategyDesc: '铺展暖金枯草疏原，林木疏朗、地势辽阔平坦，非常适合圈建大型牧场围栏与野外狩猎骑射！',
+  }),
+  crimson_desert: Object.freeze({
+    id: 'crimson_desert',
+    shortLabel: '大漠',
+    swatch: '#cfa96c',
+    name: '赤炎大漠 · 绿洲孤泉图',
+    biomeMatch: ['desert'],
+    growSeason: '严苛（仅绿洲周边湿润）',
+    oreRating: '丰沛（沙下裸露矿簇）',
+    dangerRating: '偏高 · 酷暑缺木少粮',
+    waterRating: '独此一汪翡翠绿洲泉',
+    strategyDesc: '漫天丝绒风纹金沙丘陵、几乎无林木与河流，唯降落点附近藏有一口珍贵「翡翠绿洲泉」与一圈青草绿带，极具沙漠求生韵味！',
+  }),
+  red_mesa: Object.freeze({
+    id: 'red_mesa',
+    shortLabel: '丹霞',
+    swatch: '#aa6044',
+    name: '丹霞赤壁 · 峡谷岩台图',
+    biomeMatch: ['mesa'],
+    growSeason: '春 / 夏（旱地薄土）',
+    oreRating: '极丰（赤铜与玄铁富集）',
+    dangerRating: '险峻 · 峡谷巷战迷宫',
+    waterRating: '赤壁旱谷 · 浅涧穿峡',
+    strategyDesc: '整片降落区化作层状赭红丹霞砂岩台地，赤岩绝壁与平顶岩柱交错成天然迷宫峡谷，赤铜玄铁矿脉触手可及！',
+  }),
+  mountain_fortress: Object.freeze({
+    id: 'mountain_fortress',
+    shortLabel: '矿岭',
+    swatch: '#788459',
+    name: '峻岭矿谷 · 依山壁垒图',
+    biomeMatch: ['highland', 'mountain'],
+    growSeason: '春 / 夏（偏短）',
+    oreRating: '极丰（全类矿脉 +85% 密度）',
+    dangerRating: '险峻 · 天然关隘堡垒',
+    waterRating: '山涧溪流 · 极易掏山建洞',
+    strategyDesc: '环谷绝壁收拢成天然关隘堡垒，近崖玄铁/赤铜/灵炭/灵晶岩脉密度翻倍并附丰富露头矿簇，开局即可凿山建洞！',
+  }),
+  boreal_taiga: Object.freeze({
+    id: 'boreal_taiga',
+    shortLabel: '寒林',
+    swatch: '#415b48',
+    name: '松涛寒林 · 针叶林海图',
+    biomeMatch: ['taiga'],
+    growSeason: '短（春末至初秋）',
+    oreRating: '丰沛（铁矿与无穷松木）',
+    dangerRating: '中等 · 寒冬提前降临',
+    waterRating: '冷溪穿林 · 松针苔地',
+    strategyDesc: '北国松针苔地铺满大地，参天苍松连绵成海，木材与玄铁充沛、冬季偏长，呈现纯正北方针叶林开荒体验！',
+  }),
+  frozen_tundra: Object.freeze({
+    id: 'frozen_tundra',
+    shortLabel: '雪原',
+    swatch: '#9db8be',
+    name: '北境冻原 · 昆仑雪原图',
+    biomeMatch: ['tundra', 'snow_peak'],
+    growSeason: '极短（须倚篝火与室内）',
+    oreRating: '极丰（玄冰灵晶与寒铁）',
+    dangerRating: '严苛 · 低温生存考验',
+    waterRating: '冰川寒水 · 植被稀疏',
+    strategyDesc: '整片降落谷地与周遭覆盖皑皑白蓝雪原，仅零星古松与露头灵晶寒铁，食物稀缺且天寒地冻，考验御寒统筹！',
+  }),
+  polar_glacier: Object.freeze({
+    id: 'polar_glacier',
+    shortLabel: '冰盖',
+    swatch: '#8ab8ce',
+    name: '太阴冰盖 · 极地冰原图',
+    biomeMatch: ['polar_ice'],
+    growSeason: '无（玄冰不可直接翻耕）',
+    oreRating: '稀世（玄冰灵晶柱林立）',
+    dangerRating: '极难 · 绝境极寒试炼',
+    waterRating: '冰裂冰原 · 寸草不生',
+    strategyDesc: '彻骨晶蓝的太阴裂纹玄冰覆盖视野，近乎无木无土，仅余玄冰灵晶柱与薄雪带，专为极限铁人玩家打造的冰盖死地！',
+  }),
+  volcanic_caldera: Object.freeze({
+    id: 'volcanic_caldera',
+    shortLabel: '火山',
+    swatch: '#593334',
+    name: '赤煞火山 · 熔岩黑曜图',
+    biomeMatch: ['volcanic'],
+    growSeason: '极短（火山灰薄土）',
+    oreRating: '极丰（灵炭 / 玄铁 / 灵晶）',
+    dangerRating: '高危 · 炽热熔岩护城河',
+    waterRating: '地火熔岩沟壑（石桥通行）',
+    strategyDesc: '玄黑火山熔灰大地与炽热发光的岩浆沟壑纵横交错（附石桥通行），矿脉与灵炭丰饶到惊人，打造黑曜石魔宗堡垒首选！',
+  }),
+  jade_coast: Object.freeze({
+    id: 'jade_coast',
+    shortLabel: '仙港',
+    swatch: '#d2be8e',
+    name: '金沙仙港 · 碧海金滩图',
+    biomeMatch: ['beach', 'river'],
+    growSeason: '全年温润（渔农两旺）',
+    oreRating: '适中（偏重渔获与丹药）',
+    dangerRating: '安宁 · 一面环海天然屏障',
+    waterRating: '广袤碧海湾 + 细腻金滩',
+    strategyDesc: '地图南侧化作宽阔碧蓝海湾与蜿蜒金沙海岸，附木栈桥与临海翠竹灵草带，一面环海天然挡敌，垂钓建港无比惬意！',
+  }),
+  cursed_ruins: Object.freeze({
+    id: 'cursed_ruins',
+    shortLabel: '古墟',
+    swatch: '#524066',
+    name: '幽冥古墟 · 废土摸金图',
+    biomeMatch: ['cursed_ruins', 'badlands'],
+    growSeason: '偏短（幽冥荒土）',
+    oreRating: '丰沛（旧世废料 / 芯片 / 灵炭）',
+    dangerRating: '高危 · 游荡尸傀贴脸',
+    waterRating: '残城水泥广场近在咫尺',
+    strategyDesc: '降落于暗紫幽冥荒原与旧世废墟边缘，可入室搜刮的便利店/药房/五金铺大幅前移紧贴空地，开局直接打怪摸金爽翻！',
+  }),
+});
+
+export function resolveMapStrategyForBiome(biomeId) {
+  switch (biomeId) {
+    case 'polar_ice':
+      return PLANET_MAP_STRATEGIES.polar_glacier;
+    case 'tundra':
+    case 'snow_peak':
+      return PLANET_MAP_STRATEGIES.frozen_tundra;
+    case 'taiga':
+      return PLANET_MAP_STRATEGIES.boreal_taiga;
+    case 'jungle':
+      return PLANET_MAP_STRATEGIES.tropical_rainforest;
+    case 'swamp':
+      return PLANET_MAP_STRATEGIES.emerald_swamp;
+    case 'savanna':
+      return PLANET_MAP_STRATEGIES.golden_savanna;
+    case 'desert':
+      return PLANET_MAP_STRATEGIES.crimson_desert;
+    case 'mesa':
+      return PLANET_MAP_STRATEGIES.red_mesa;
+    case 'volcanic':
+      return PLANET_MAP_STRATEGIES.volcanic_caldera;
+    case 'highland':
+    case 'mountain':
+      return PLANET_MAP_STRATEGIES.mountain_fortress;
+    case 'plains':
+      return PLANET_MAP_STRATEGIES.fertile_plains;
+    case 'beach':
+    case 'river':
+      return PLANET_MAP_STRATEGIES.jade_coast;
+    case 'cursed_ruins':
+    case 'badlands':
+      return PLANET_MAP_STRATEGIES.cursed_ruins;
+    case 'bamboo_valley':
+    case 'forest':
+    default:
+      return PLANET_MAP_STRATEGIES.bamboo_valley;
+  }
+}
+
+export function resolveHillinessForElevation(elevM, biomeId) {
+  if (biomeId === 'mountain' || biomeId === 'snow_peak' || biomeId === 'volcanic' || elevM >= 3100) {
+    return { id: 'mountainous', label: '绝壁崇山' };
+  }
+  if (biomeId === 'highland' || biomeId === 'mesa' || elevM >= 2000) {
+    return { id: 'large_hills', label: '峻岭丘壑' };
+  }
+  if (elevM >= 950) {
+    return { id: 'small_hills', label: '缓丘起伏' };
+  }
+  return { id: 'flat', label: '平川坦荡' };
+}
+
+export function mixPlanetLandingSeed(planetSeed, lonDeg, latDeg) {
+  const s = (Math.floor(Number(planetSeed)) || 2026) >>> 0;
+  const ix = Math.round(wrapLon(lonDeg) * 10);
+  const iy = Math.round(clamp(Number(latDeg) || 0, -90, 90) * 10);
+  let h = Math.imul(s ^ 0x9e3779b9, 2654435761) ^ Math.imul(ix + 3600, 374761393) ^ Math.imul(iy + 1800, 668265263);
+  h = Math.imul(h ^ (h >>> 15), 2246822519);
+  h = (h ^ (h >>> 13)) >>> 0;
+  return (h % 899999) + 10000;
+}
+
+/**
+ * 评估星球上任意点击坐标的堪舆风水评分、地图生成策略与本地确定性地图种子。
+ */
+export function evaluatePlanetLandingTile(baked, lonDeg, latDeg, planetSeed = 2026) {
+  const lon = Number(wrapLon(lonDeg).toFixed(1));
+  const lat = Number(clamp(Number(latDeg) || 0, -85, 85).toFixed(1));
+  const bio = samplePlanetBiome(baked, lon, lat);
+  const strategy = resolveMapStrategyForBiome(bio.biomeId);
+  const hilliness = resolveHillinessForElevation(bio.elevation, bio.biomeId);
+
+  // 检测周边 4° 是否临水（依山傍水风水加分）与高差起伏
+  let nearWater = false;
+  let nearMountain = false;
+  if (baked?.biomeIds) {
+    const offsets = [[4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, -3]];
+    for (const [dl, da] of offsets) {
+      const nb = samplePlanetBiome(baked, lon + dl, lat + da);
+      if (!nb.isLand || nb.biomeId === 'river' || nb.biomeId === 'beach') nearWater = true;
+      if (nb.biomeId === 'mountain' || nb.biomeId === 'highland' || nb.biomeId === 'snow_peak') nearMountain = true;
+    }
+  }
+
+  let fengShui = 68;
+  if (bio.biomeId === 'bamboo_valley') fengShui += 18;
+  else if (bio.biomeId === 'plains' || bio.biomeId === 'forest') fengShui += 14;
+  else if (bio.biomeId === 'beach' || bio.biomeId === 'highland' || bio.biomeId === 'jungle') fengShui += 11;
+  else if (bio.biomeId === 'mountain' || bio.biomeId === 'savanna' || bio.biomeId === 'taiga' || bio.biomeId === 'swamp') fengShui += 8;
+  else if (bio.biomeId === 'tundra' || bio.biomeId === 'mesa' || bio.biomeId === 'cursed_ruins' || bio.biomeId === 'badlands') fengShui += 4;
+  else if (bio.biomeId === 'desert' || bio.biomeId === 'snow_peak' || bio.biomeId === 'polar_ice' || bio.biomeId === 'volcanic') fengShui -= 4;
+  if (nearWater) fengShui += 6;
+  if (nearMountain) fengShui += 5;
+  if (bio.tempC >= 12 && bio.tempC <= 24) fengShui += 4;
+  const micro = Math.floor(hash3i(Math.round(lon * 2), Math.round(lat * 2), 7, planetSeed) * 7) - 3;
+  fengShui = bio.isLand ? clamp(fengShui + micro, 52, 99) : 0;
+
+  const fengShuiGrade = !bio.isLand ? '不可降落（海域）'
+    : fengShui >= 90 ? '龙脉大吉 · 风水宝地'
+    : fengShui >= 80 ? '藏风聚气 · 上佳福地'
+    : fengShui >= 70 ? '山川稳健 · 宜居灵土'
+    : '险峻奇地 · 硬核挑战';
+
+  const latStr = `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? 'N' : 'S'}`;
+  const lonStr = `${Math.abs(lon).toFixed(1)}°${lon >= 0 ? 'E' : 'W'}`;
+
+  return {
+    lon,
+    lat,
+    coordText: `${latStr} ${lonStr}`,
+    isLand: bio.isLand,
+    biomeId: bio.biomeId,
+    biomeName: bio.biomeName,
+    biomeColor: bio.color,
+    tempC: bio.tempC,
+    elevation: bio.elevation,
+    specialty: bio.specialty,
+    nearWater,
+    nearMountain,
+    fengShui,
+    fengShuiGrade,
+    hilliness: hilliness.id,
+    hillinessLabel: hilliness.label,
+    mapStrategy: strategy.id,
+    strategy,
+    planetSeed: (Math.floor(Number(planetSeed)) || 2026) >>> 0,
+    localSeed: mixPlanetLandingSeed(planetSeed, lon, lat),
+  };
+}
+
+/**
+ * 在当前烘焙星球上确定性扫描各大地貌类型的代表性降落坐标与高风水宝地列表。
+ */
+export function findPlanetLandingSpots(baked, planetSeed = 2026) {
+  const bestByStrategy = {};
+  const topList = [];
+  if (!baked?.biomeIds) {
+    const fallback = evaluatePlanetLandingTile(baked, 0, 24, planetSeed);
+    return { best: fallback, byStrategy: { bamboo_valley: fallback }, topSpots: [fallback] };
+  }
+  const s = (Math.floor(Number(planetSeed)) || 2026) >>> 0;
+  // 细粒度全星扫描（步长 5°×6°），确保能发现火山口、沼泽、丹霞、冰盖、古墟等全部 14 类地貌！
+  for (let lat = -80; lat <= 80; lat += 5) {
+    for (let lon = -175; lon <= 175; lon += 6) {
+      const jitterLon = lon + (hash3i(lon, lat, 11, s) - 0.5) * 3;
+      const jitterLat = lat + (hash3i(lon, lat, 23, s) - 0.5) * 2.5;
+      const info = evaluatePlanetLandingTile(baked, jitterLon, jitterLat, s);
+      if (!info.isLand) continue;
+      const sid = info.mapStrategy;
+      if (!bestByStrategy[sid] || info.fengShui > bestByStrategy[sid].fengShui) {
+        bestByStrategy[sid] = info;
+      }
+      if (info.fengShui >= 78) {
+        topList.push(info);
+      }
+    }
+  }
+  topList.sort((a, b) => b.fengShui - a.fengShui);
+  // 精选彼此间隔 >= 18° 的多处代表性宝地，方便「寻觅风水宝地」逐一巡游
+  const spaced = [];
+  for (const cand of topList) {
+    if (spaced.every((p) => greatCircleDistanceKm(p.lon, p.lat, cand.lon, cand.lat) >= 1600)) {
+      spaced.push(cand);
+      if (spaced.length >= 8) break;
+    }
+  }
+  for (const item of Object.values(bestByStrategy)) {
+    if (!spaced.some((p) => p.mapStrategy === item.mapStrategy)) {
+      spaced.push(item);
+    }
+  }
+  const best = bestByStrategy.bamboo_valley || spaced[0] || Object.values(bestByStrategy)[0] || evaluatePlanetLandingTile(baked, 0, 24, s);
+  return { best, byStrategy: bestByStrategy, topSpots: spaced.length ? spaced : [best] };
 }
 
 // ============================================================================
@@ -783,6 +1178,8 @@ export class PlanetGlobeView {
     this.showGrid = opts.showGrid !== false;
     this.showClouds = opts.showClouds !== false;
     this.showDayNight = opts.showDayNight !== false;
+    this.landingPickerMode = !!opts.landingPickerMode;
+    this.landingPin = null;
 
     // 像素球离屏缓冲（152×152 高清像素球 + 双 LUT 查找表实现 < 2ms 极致 60~120 FPS！）
     this.sphereRes = Math.max(120, Math.min(256, Number(opts.sphereRes) || 152));
@@ -940,18 +1337,51 @@ export class PlanetGlobeView {
   _ensureBakedPlanet(seed) {
     if (this.baked && this.seed === seed) return;
     this.seed = seed;
-    const anchors = this.markers
-      .filter((m) => m.kind === 'capital' || m.kind === 'settlement' || m.kind === 'ruin')
-      .map((m) => ({
-        id: m.id,
-        lon: m.lon,
-        lat: m.lat,
-        kind: m.kind,
-        faction: m.faction,
-        radiusDeg: m.kind === 'capital' ? 20 : (m.kind === 'settlement' ? 14 : 8),
-        lightStrength: m.kind === 'capital' ? 1.0 : (m.kind === 'settlement' ? clamp((m.pop || 240) / 420, 0.45, 1.0) : 0.15),
-      }));
+    const anchors = this.landingPickerMode
+      ? []
+      : this.markers
+        .filter((m) => m.kind === 'capital' || m.kind === 'settlement' || m.kind === 'ruin')
+        .map((m) => ({
+          id: m.id,
+          lon: m.lon,
+          lat: m.lat,
+          kind: m.kind,
+          faction: m.faction,
+          radiusDeg: m.kind === 'capital' ? 20 : (m.kind === 'settlement' ? 14 : 8),
+          lightStrength: m.kind === 'capital' ? 1.0 : (m.kind === 'settlement' ? clamp((m.pop || 240) / 420, 0.45, 1.0) : 0.15),
+        }));
     this.baked = bakePlanetTexture(seed, anchors);
+  }
+
+  /**
+   * 按新种子即时重烘焙整颗 3D 星球（大洲、海岸、山脉、冻原、荒漠与竹谷全盘刷新）。
+   */
+  setPlanetSeed(seed, opts = {}) {
+    const cleanSeed = (Math.floor(Number(seed)) || 2026) >>> 0;
+    this.seed = null;
+    this.baked = null;
+    if (opts.clearMarkers || this.landingPickerMode) {
+      this.markers = [];
+      this.arcs = [];
+    }
+    this._buildStars(140, cleanSeed);
+    this._ensureBakedPlanet(cleanSeed);
+    return this.baked;
+  }
+
+  /**
+   * 在 3D 星球表面打下脉动古金青玉降落标靶（供开局择地高亮所选风水宝地）。
+   */
+  setLandingPin(lon, lat, label = '降落坐标') {
+    if (!Number.isFinite(Number(lon)) || !Number.isFinite(Number(lat))) {
+      this.landingPin = null;
+      return;
+    }
+    this.landingPin = {
+      lon: wrapLon(Number(lon)),
+      lat: clampLat(Number(lat)),
+      label: String(label || '降落坐标'),
+    };
   }
 
   /**
@@ -1789,6 +2219,9 @@ export class PlanetGlobeView {
 
       // 4F) 宗门、势力城池、关隘与遗迹球面标点（按深度由远及近排序）
       this._drawMarkers(ctx, radius);
+      if (this.landingPin) {
+        this._drawLandingPin(ctx, radius);
+      }
 
       // 4G) 悬停据点/经纬度信息卡与精简罗盘指引
       this._drawCompassAndHint(ctx, W, H);
@@ -1983,6 +2416,53 @@ export class PlanetGlobeView {
     ctx.restore();
   }
 
+  _drawLandingPin(ctx, radius) {
+    const pin = this.landingPin;
+    if (!pin) return;
+    const proj = projectLonLat(pin.lon, pin.lat, this.viewLon, this.viewLat, this.cx, this.cy, radius, 0.008);
+    if (!proj.visible) return;
+    const x = Math.round(proj.x);
+    const y = Math.round(proj.y);
+    const pulse = 0.5 + 0.5 * Math.sin(this._elapsed * 4.2);
+
+    ctx.save();
+    ctx.globalAlpha = proj.horizonAlpha;
+    // 外圈呼吸金环
+    ctx.strokeStyle = `rgba(232, 207, 140, ${(0.45 + pulse * 0.45).toFixed(3)})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(x, y, 10 + pulse * 5, 0, TWO_PI);
+    ctx.stroke();
+    // 十字堪舆准星
+    ctx.strokeStyle = '#62e2d0';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x - 13, y); ctx.lineTo(x - 5, y);
+    ctx.moveTo(x + 5, y);  ctx.lineTo(x + 13, y);
+    ctx.moveTo(x, y - 13); ctx.lineTo(x, y - 5);
+    ctx.moveTo(x, y + 5);  ctx.lineTo(x, y + 13);
+    ctx.stroke();
+    // 中心古金菱印
+    ctx.fillStyle = '#14110b';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#efd287';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4.5); ctx.lineTo(x + 4.5, y); ctx.lineTo(x, y + 4.5); ctx.lineTo(x - 4.5, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#52cfbe';
+    ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    if (pin.label) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      this._drawMarkerLabel(ctx, x, y + 19, pin.label, '#f7e5b4', 'rgba(18, 22, 28, 0.92)', true);
+    }
+    ctx.restore();
+  }
+
   _drawMarkers(ctx, radius) {
     const projected = this._projectedMarkers;
     projected.length = 0;
@@ -2104,6 +2584,53 @@ export class PlanetGlobeView {
     ctx.restore();
   }
 
+  _drawLandingPin(ctx, radius) {
+    const pin = this.landingPin;
+    if (!pin) return;
+    const proj = projectLonLat(pin.lon, pin.lat, this.viewLon, this.viewLat, this.cx, this.cy, radius, 0.008);
+    if (!proj.visible) return;
+    const x = Math.round(proj.x);
+    const y = Math.round(proj.y);
+    const pulse = 0.5 + 0.5 * Math.sin(this._elapsed * 4.2);
+
+    ctx.save();
+    ctx.globalAlpha = proj.horizonAlpha;
+    // 外圈呼吸金环
+    ctx.strokeStyle = `rgba(232, 207, 140, ${(0.45 + pulse * 0.45).toFixed(3)})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(x, y, 10 + pulse * 5, 0, TWO_PI);
+    ctx.stroke();
+    // 十字堪舆准星
+    ctx.strokeStyle = '#62e2d0';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x - 13, y); ctx.lineTo(x - 5, y);
+    ctx.moveTo(x + 5, y);  ctx.lineTo(x + 13, y);
+    ctx.moveTo(x, y - 13); ctx.lineTo(x, y - 5);
+    ctx.moveTo(x, y + 5);  ctx.lineTo(x, y + 13);
+    ctx.stroke();
+    // 中心古金菱印
+    ctx.fillStyle = '#14110b';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#efd287';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4.5); ctx.lineTo(x + 4.5, y); ctx.lineTo(x, y + 4.5); ctx.lineTo(x - 4.5, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#52cfbe';
+    ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    if (pin.label) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      this._drawMarkerLabel(ctx, x, y + 19, pin.label, '#f7e5b4', 'rgba(18, 22, 28, 0.92)', true);
+    }
+    ctx.restore();
+  }
+
   _measureCached(ctx, font, text) {
     const key = `${font}|${text}`;
     let w = this._textWidthCache.get(key);
@@ -2177,7 +2704,9 @@ export class PlanetGlobeView {
     ctx.fillText('北', cx, cy + 5.5);
 
     // 底部操作微提示
-    const hint = '左键拖拽 360° 旋转 · 滚轮缩放 · 点击城池查看/商队/出征 · 点击本宗返回地面';
+    const hint = this.landingPickerMode
+      ? '左键点击任意陆地择址降落 · 拖拽 360° 旋转星球 · 滚轮缩放'
+      : '左键拖拽 360° 旋转 · 滚轮缩放 · 点击城池查看/商队/出征 · 点击本宗返回地面';
     ctx.font = '10.5px "Microsoft YaHei", sans-serif';
     const hw = Math.ceil(ctx.measureText(hint).width) + 20;
     const hx = Math.round((W - hw) * 0.5);
@@ -2218,9 +2747,16 @@ export class PlanetGlobeView {
       accent = hs.biome.color || '#38bdf8';
       const lonStr = `${Math.abs(hs.lon).toFixed(1)}°${hs.lon >= 0 ? 'E' : 'W'}`;
       const latStr = `${Math.abs(hs.lat).toFixed(1)}°${hs.lat >= 0 ? 'N' : 'S'}`;
-      lines.push(`坐标：${latStr} ${lonStr} · 距本宗 ${hs.distanceLi} 里`);
-      lines.push(`气温：${hs.tempC}°C · 海拔 ${hs.elevation}m`);
-      lines.push(`物产：${hs.biome.specialty}`);
+      if (this.landingPickerMode) {
+        const strat = resolveMapStrategyForBiome(hs.biome.biomeId);
+        lines.push(`坐标：${latStr} ${lonStr} · ${hs.isLand ? '点击选定此处降落' : '海域不可直接建宗'}`);
+        lines.push(`气温：${hs.tempC}°C · 海拔 ${hs.elevation}m`);
+        lines.push(hs.isLand ? `地图策略：${strat.name}` : `海域物产：${hs.biome.specialty}`);
+      } else {
+        lines.push(`坐标：${latStr} ${lonStr} · 距本宗 ${hs.distanceLi} 里`);
+        lines.push(`气温：${hs.tempC}°C · 海拔 ${hs.elevation}m`);
+        lines.push(`物产：${hs.biome.specialty}`);
+      }
     }
 
     ctx.save();

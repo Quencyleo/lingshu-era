@@ -1091,6 +1091,10 @@ export class ColonyHudController {
         const GROUND_LABELS = {
           grass: '青草地', sand: '沙洲', water: '灵泉水', cave_stone: '山腹岩地', dirt: '沃土',
           mountain: '山岩地', bamboo: '翠竹林', snow: '雪原', tundra: '寒霜冻土', stone: '石地',
+          rich_loam: '深润黑沃土', jungle_moss: '雨林苔藓土', swamp_mud: '灵泽泥沼土',
+          savanna: '暖阳疏草地', desert_sand: '流沙金漠', red_sandstone: '丹霞赤岩地',
+          taiga_floor: '寒林松针地', glacier_ice: '太阴玄冰面', volcanic_ash: '赤煞火山灰',
+          beach_sand: '金沙海岸滩',
           stone_floor: '神行青砖', road: '宗门青道', courtyard: '宗门庭院', ruins_plain: '旧世荒原',
           ruin_floor: '废墟地砖', ruin_wall: '废墟残垣', cursed: '煞气荒地', siege_stone: '城关青石',
           lava_moat: '熔岩护城河', poison_moat: '瘴毒壕沟', void_space: '星海虚空', space_deck: '仙舰甲板',
