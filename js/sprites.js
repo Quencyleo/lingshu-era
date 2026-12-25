@@ -2,6 +2,8 @@
 // 全纯代码离屏 Canvas 生成，imageSmoothingEnabled = false，启动缓存 60FPS 零开销！
 import { registerPastoralSprites } from './pastoralSprites.js';
 import { registerRanchSprites } from './ranchSprites.js';
+import { registerFortressSprites } from './fortressSprites.js';
+import { registerLivingWorldSprites } from './livingWorldSprites.js';
 
 function makeSprite(w, h, drawFn) {
   const c = document.createElement('canvas');
@@ -150,6 +152,7 @@ export class PixelSpriteBank {
     this.crops = {};
     this.units = {};
     this.beasts = {};
+    this.enemies = {};
     this.items = {};
     this.fx = {};
     this.megastructures = {};
@@ -171,7 +174,7 @@ export class PixelSpriteBank {
     this._buildBuildings();
     this._buildUnits();
     this._buildItems();
-    registerPastoralSprites(this, {
+    const helpers = {
       makeSprite,
       makeOutlinedSprite,
       px,
@@ -180,17 +183,11 @@ export class PixelSpriteBank {
       pxRing,
       drawGrid,
       hashPx,
-    });
-    registerRanchSprites(this, {
-      makeSprite,
-      makeOutlinedSprite,
-      px,
-      pxLine,
-      pxEllipse,
-      pxRing,
-      drawGrid,
-      hashPx,
-    });
+    };
+    registerPastoralSprites(this, helpers);
+    registerRanchSprites(this, helpers);
+    registerFortressSprites(this, helpers);
+    registerLivingWorldSprites(this, helpers);
     this._buildFx();
     this._buildMegastructures();
     this._buildVehicleSprites();
@@ -5309,6 +5306,91 @@ export class PixelSpriteBank {
       px(ctx, 16, 31, 2, 2, '#38f9d7');
       px(ctx, 28, 32, 2, 2, '#67e8f9');
       px(ctx, 33, 34, 2, 2, '#38f9d7');
+    });
+
+    // === v4.0.0 三尊撞山跨海巨型世界泰坦 Boss (64×64 高密像素精灵，画布实绘 116×116) ===
+    // 1) 移山巨猿·镇岳霸王（黑曜金甲巨臂泰坦）
+    this.units.titan_mountain_ape = makeOutlinedSprite(64, 64, '#090d14', (ctx) => {
+      // 巨型双臂重拳（砸山裂石）
+      pxEllipse(ctx, 13, 40, 10, 15, '#292524');
+      pxEllipse(ctx, 51, 40, 10, 15, '#292524');
+      pxEllipse(ctx, 12, 48, 8, 7, '#57534e');
+      pxEllipse(ctx, 52, 48, 8, 7, '#57534e');
+      px(ctx, 7, 45, 10, 3, '#f59e0b');
+      px(ctx, 47, 45, 10, 3, '#f59e0b');
+      // 雄阔山岳躯干 + 鎏金石肩甲
+      pxEllipse(ctx, 32, 34, 17, 18, '#1c1917');
+      pxEllipse(ctx, 32, 32, 14, 14, '#44403c');
+      pxEllipse(ctx, 20, 22, 9, 7, '#78716c');
+      pxEllipse(ctx, 44, 22, 9, 7, '#78716c');
+      px(ctx, 15, 20, 10, 3, '#eab308');
+      px(ctx, 39, 20, 10, 3, '#eab308');
+      // 胸口裂岳熔金核心
+      pxEllipse(ctx, 32, 33, 5, 5, '#b45309');
+      pxEllipse(ctx, 32, 33, 3, 3, '#fef08a');
+      // 巨猿怒首 + 双弯曲金角 + 赤焰双瞳
+      pxEllipse(ctx, 32, 16, 10, 9, '#292524');
+      pxEllipse(ctx, 32, 18, 8, 5, '#57534e');
+      pxLine(ctx, 23, 12, 16, 5, '#facc15', 3);
+      pxLine(ctx, 41, 12, 48, 5, '#facc15', 3);
+      px(ctx, 27, 14, 3, 2, '#ef4444'); px(ctx, 28, 14, 1, 1, '#fef08a');
+      px(ctx, 34, 14, 3, 2, '#ef4444'); px(ctx, 35, 14, 1, 1, '#fef08a');
+      px(ctx, 28, 20, 8, 2, '#f5f5f4');
+      // 粗壮双腿
+      px(ctx, 21, 49, 8, 11, '#1c1917'); px(ctx, 35, 49, 8, 11, '#1c1917');
+    });
+
+    // 2) 跨海沧龙·镇海玄鲸（深蓝碧玉翼鳍巨兽）
+    this.units.titan_sea_leviathan = makeOutlinedSprite(64, 64, '#061524', (ctx) => {
+      // 巨型踏浪尾鳍与侧翼
+      pxEllipse(ctx, 14, 36, 12, 7, '#0c4a6e');
+      pxEllipse(ctx, 50, 36, 12, 7, '#0c4a6e');
+      pxLine(ctx, 8, 36, 18, 30, '#38f9d7', 2);
+      pxLine(ctx, 56, 36, 46, 30, '#38f9d7', 2);
+      // 沧龙修长厚重海兽躯干 + 背脊晶棘
+      pxEllipse(ctx, 32, 35, 16, 19, '#0369a1');
+      pxEllipse(ctx, 32, 34, 12, 15, '#0284c7');
+      pxEllipse(ctx, 32, 38, 8, 11, '#bae6fd');
+      for (let i = 0; i < 4; i++) {
+        px(ctx, 30, 12 + i * 7, 4, 4, '#38f9d7');
+        px(ctx, 31, 13 + i * 7, 2, 2, '#ffffff');
+      }
+      // 龙鲸巨首 + 珊瑚龙角 + 碧玉双目
+      pxEllipse(ctx, 32, 17, 13, 10, '#075985');
+      pxEllipse(ctx, 32, 16, 10, 7, '#0ea5e9');
+      pxLine(ctx, 22, 11, 14, 4, '#67e8f9', 2);
+      pxLine(ctx, 42, 11, 50, 4, '#67e8f9', 2);
+      px(ctx, 25, 16, 4, 2, '#fef08a'); px(ctx, 35, 16, 4, 2, '#fef08a');
+      // 浪花底纹
+      pxEllipse(ctx, 32, 54, 22, 5, '#38bdf8');
+      px(ctx, 16, 52, 32, 2, '#e0f2fe');
+    });
+
+    // 3) 焚天熔岩巨像·地火泰坦（黑曜石壳 + 炽白岩浆熔核）
+    this.units.titan_magma_colossus = makeOutlinedSprite(64, 64, '#120709', (ctx) => {
+      // 双肩火山口与巨型熔岩臂
+      pxEllipse(ctx, 12, 38, 9, 14, '#1c1917');
+      pxEllipse(ctx, 52, 38, 9, 14, '#1c1917');
+      px(ctx, 9, 32, 5, 16, '#ea580c'); px(ctx, 10, 35, 3, 10, '#fde047');
+      px(ctx, 50, 32, 5, 16, '#ea580c'); px(ctx, 51, 35, 3, 10, '#fde047');
+      // 黑曜岩泰坦胸甲 + 裂隙熔岩脉络
+      pxEllipse(ctx, 32, 33, 18, 19, '#18181b');
+      pxEllipse(ctx, 32, 33, 14, 15, '#27272a');
+      pxEllipse(ctx, 32, 32, 7, 8, '#dc2626');
+      pxEllipse(ctx, 32, 32, 4, 5, '#fb923c');
+      px(ctx, 30, 30, 4, 4, '#fef9c3');
+      pxLine(ctx, 22, 24, 32, 32, '#f97316', 2);
+      pxLine(ctx, 42, 24, 32, 32, '#f97316', 2);
+      // 火山冠头颅 + 三道炎角
+      pxEllipse(ctx, 32, 15, 10, 8, '#18181b');
+      pxLine(ctx, 24, 10, 19, 3, '#f97316', 3);
+      pxLine(ctx, 32, 9, 32, 2, '#fde047', 3);
+      pxLine(ctx, 40, 10, 45, 3, '#f97316', 3);
+      px(ctx, 26, 15, 4, 2, '#fef08a');
+      px(ctx, 34, 15, 4, 2, '#fef08a');
+      // 柱状黑曜石巨足
+      px(ctx, 20, 49, 9, 11, '#18181b'); px(ctx, 22, 54, 5, 4, '#f97316');
+      px(ctx, 35, 49, 9, 11, '#18181b'); px(ctx, 37, 54, 5, 4, '#f97316');
     });
   }
 

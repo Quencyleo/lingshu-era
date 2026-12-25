@@ -77,6 +77,9 @@ import {
 import * as ArtisanMachines from './artisanMachines.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as Ranching from './ranching.js';
+import * as DwarfFortress from './dwarfFortress.js';
+import * as LivingWorld from './livingWorld.js';
+import * as ColonySim from './colonySim.js';
 
 const MODAL_LABELS = {
   profile: '角色与个人属性 [U]',
@@ -178,12 +181,38 @@ export class UIManager {
   _bindStaticElements() {
     const g = this.game;
 
+    const rerollColonistCandidates = () => {
+      const baseSeed = Date.now() + Math.floor(Math.random() * 99999);
+      this._rolledStartingColonists = [0, 1, 2].map(i => ColonySim.rollColonistCandidate(baseSeed + i * 97));
+      const box = document.getElementById('colonistRerollList');
+      if (!box) return;
+      box.innerHTML = this._rolledStartingColonists.map(c => {
+        const top2 = ColonySim.SKILL_DEFS
+          .map(sk => ({ name: sk.name, val: c.skills[sk.id] || 0, p: c.passions[sk.id] || 0 }))
+          .sort((a, b) => (b.val + b.p * 3) - (a.val + a.p * 3))
+          .slice(0, 2)
+          .map(s => `${s.name}${s.val}${s.p === 2 ? '★★' : (s.p === 1 ? '★' : '')}`)
+          .join(' · ');
+        const traits = (c.traits || []).map(tid => ColonySim.TRAIT_DEFS[tid]?.name || tid).join('/');
+        return `<div style="display:flex;justify-content:space-between;gap:6px;padding:3px 5px;background:rgba(255,255,255,0.03);border-radius:3px;">
+          <span><b style="color:#f1f5f9;">${c.name}</b> <small style="color:#94a3b8;">${c.adulthood}</small></span>
+          <span style="color:#3eb89a;">${top2}</span>
+          <span style="color:#d4a652;">${traits}</span>
+        </div>`;
+      }).join('');
+    };
     const syncOriginVisibility = () => {
       const guided = document.getElementById('checkGuidedTutorial')?.checked ?? true;
       document.getElementById('originFieldRow')?.classList.toggle('hidden', guided);
+      document.getElementById('colonistRerollBox')?.classList.toggle('hidden', guided);
+      if (!guided && !this._rolledStartingColonists) rerollColonistCandidates();
     };
     syncOriginVisibility();
     document.getElementById('checkGuidedTutorial')?.addEventListener('change', syncOriginVisibility);
+    document.getElementById('btnRerollColonists')?.addEventListener('click', () => {
+      rerollColonistCandidates();
+      g.audio?.play?.('click');
+    });
 
     document.getElementById('btnRevealSetup')?.addEventListener('click', () => {
       this._openColonyWizard();
@@ -284,7 +313,9 @@ export class UIManager {
       const pname = document.getElementById('inputPlayerName').value.trim() || '林玄机';
       const origin = document.getElementById('selectOrigin').value;
       const guided = document.getElementById('checkGuidedTutorial')?.checked ?? true;
-      g.startNewGame({ sectName: sect, playerName: pname, origin, guided });
+      const storyteller = document.getElementById('selectStoryteller')?.value || 'classic_chronicler';
+      const startingColonists = !guided ? (this._rolledStartingColonists || null) : null;
+      g.startNewGame({ sectName: sect, playerName: pname, origin, guided, storyteller, startingColonists });
     });
 
     this._initColonyWizardState();
@@ -1089,11 +1120,11 @@ export class UIManager {
     const clockEl = document.getElementById('hudClockText');
     if (clockEl) clockEl.textContent = `${hh}:${mm}`;
     const wDef = (Array.isArray(WEATHERS) ? WEATHERS.find(w => w.id === g.weather?.id) : null) || g.weather || WEATHERS?.[0] || { name: '晴朗', tempDelta: 0 };
-    const tBase = Number.isFinite(season?.tempBase) ? season.tempBase : 18;
-    const tDelta = Number.isFinite(wDef?.tempDelta) ? wDef.tempDelta : 0;
-    const temp = Math.round(tBase + tDelta + (g.timeOfDay > 10 && g.timeOfDay < 16 ? 4 : -4));
+    const csWeather = g.stats?.colonySim;
+    const temp = Math.round(ColonySim.computeAmbientTempC(g));
+    const condTag = csWeather?.activeCondition?.name ? ` · ${csWeather.activeCondition.name}` : '';
     const weatherEl = document.getElementById('hudWeatherText');
-    if (weatherEl) weatherEl.textContent = `${wDef?.name || '晴朗'} ${temp}°C`;
+    if (weatherEl) weatherEl.textContent = `${wDef?.name || '晴朗'} ${temp}°C${condTag}`;
 
     // v3.5.0 宗门安全区 × 荒野险境地界徽标（#hudZoneBadge）+ 10s 防刷屏跨界提示
     const zoneBadgeEl = document.getElementById('hudZoneBadge');
@@ -2090,11 +2121,16 @@ export class UIManager {
       else if (this.currentTab === 'bundles') this._renderOfferingBundlesBody(bodyEl);
       else this._renderTechBody(bodyEl, this.currentTab);
     } else if (name === 'colony') {
-      titleEl.textContent = '宗门门人';
+      titleEl.textContent = '宗门殖民控制台';
       const tabs = [
-        ['army', '军团'],
+        ['work', '事务 1-4'],
+        ['schedule', '作息 24h'],
+        ['rooms', '房间与室温'],
+        ['prisoners', '监牢劝降'],
+        ['storyteller', '叙事者与财富'],
         ['disciples', '门人'],
         ['beasts', '灵兽'],
+        ['army', '军团'],
       ];
       const showVehiclesTab = !!(
         this.game._devGodMode
@@ -2108,11 +2144,19 @@ export class UIManager {
       );
       if (showVehiclesTab) tabs.push(['vehicles', '战车']);
       if (showOrbitalTab) tabs.push(['orbital', '母舰']);
-      if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'army';
+      if (!this.currentTab || !tabs.some(([id]) => id === this.currentTab)) this.currentTab = 'work';
       this._renderTabs(tabsEl, tabs);
-      if (this.currentTab === 'vehicles') this._renderVehicleGarageBody(bodyEl);
+      if (this.currentTab === 'work') this._renderColonyWorkTab(bodyEl);
+      else if (this.currentTab === 'schedule') this._renderColonyScheduleTab(bodyEl);
+      else if (this.currentTab === 'rooms') this._renderColonyRoomsTab(bodyEl);
+      else if (this.currentTab === 'prisoners') this._renderColonyPrisonersTab(bodyEl);
+      else if (this.currentTab === 'storyteller') this._renderColonyStorytellerTab(bodyEl);
+      else if (this.currentTab === 'vehicles') this._renderVehicleGarageBody(bodyEl);
       else if (this.currentTab === 'orbital') this._renderOrbitalShipyardBody(bodyEl);
       else this._renderColonyBody(bodyEl, this.currentTab);
+    } else if (name === 'town_service') {
+      titleEl.textContent = this._activeTownNpc?.townName || '聚落城邦服务';
+      this._renderTownServiceBody(bodyEl);
     } else if (name === 'worldmap') {
       titleEl.textContent = '九州星图';
       this._renderWorldMapBody(bodyEl);
@@ -2166,6 +2210,7 @@ export class UIManager {
         ['controls', '操作说明'],
         ['pastoral', '山海物产图鉴'],
         ['bestiary', '妖魔图鉴'],
+        ['chronicle', '传世编年'],
         ['achievements', '宗门成就'],
       ];
       this.currentTab = this.currentTab || 'pillars';
@@ -2173,6 +2218,7 @@ export class UIManager {
       if (this.currentTab === 'achievements') renderAchievementsPanel(bodyEl, this.game);
       else if (this.currentTab === 'bestiary') this._renderBestiaryBody(bodyEl);
       else if (this.currentTab === 'pastoral') this._renderPastoralCodexBody(bodyEl);
+      else if (this.currentTab === 'chronicle') this._renderFortressChronicleBody(bodyEl);
       else this._renderCodexBody(bodyEl, this.currentTab);
     }
     const finalRenderKey = `${name}:${this.currentTab || ''}`;
@@ -2638,8 +2684,12 @@ export class UIManager {
         if (def?.cureBleed) statChips.push({ text: '止血' });
         if (def?.cureInfect) statChips.push({ text: '驱毒' });
         const isGeode = Boolean(def && (def.isGeode || Object.hasOwn(GEODE_LOOT_TABLES, slot.id)));
+        const isCarcass = Boolean(def && (def.isCarcass || String(slot.id).startsWith('carcass_')));
+        const isTrappedCage = slot.id === 'trapped_cage';
         const pastoralBuffDef = (def && Object.hasOwn(PASTORAL_DISH_BUFFS, slot.id)) ? PASTORAL_DISH_BUFFS[slot.id] : null;
         if (isGeode) statChips.push({ text: '可敲开晶簇', color: '#3eb89a' });
+        if (isCarcass) statChips.push({ text: '需屠宰台分解', color: '#c8a464' });
+        if (isTrappedCage) statChips.push({ text: '活捉异兽铁笼', color: '#c8a464' });
         if (pastoralBuffDef) statChips.push({ text: `仙膳·${pastoralBuffDef.name} (${pastoralBuffDef.durationSec}s)`, color: '#3eb89a' });
         if (sellP > 0) statChips.push({ text: `估价 ${sellP} 币` });
 
@@ -2693,6 +2743,63 @@ export class UIManager {
             }
           });
           actions.appendChild(btn);
+        } else if (isCarcass) {
+          const hasTable = Ranching.hasCompletedButcherTable ? Ranching.hasCompletedButcherTable(g) : false;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary inv2-act-main';
+          btn.dataset.action = 'butcher-carcass';
+          btn.textContent = hasTable ? '在屠宰台分解' : '需先建造屠宰台';
+          btn.disabled = !hasTable || Math.floor(g.inv?.[slot.id] || 0) < 1;
+          btn.addEventListener('click', () => {
+            const res = Ranching.butcherCarcass(g, slot.id);
+            if (res?.ok) {
+              g.audio?.play?.('craft');
+              g.syncBackpack?.();
+              this.renderHotbar();
+              this.updateHud();
+            } else {
+              g.toast?.(res?.reason === 'no_butcher_table' ? '请先在营地建造【屠宰台】再分解猎物尸体' : '当前无法分解该尸体', 'warn');
+            }
+            refreshView();
+          });
+          actions.appendChild(btn);
+        } else if (isTrappedCage) {
+          const btnRansom = document.createElement('button');
+          btnRansom.type = 'button';
+          btnRansom.className = 'btn-primary inv2-act-main';
+          btnRansom.dataset.action = 'cage-ransom';
+          btnRansom.textContent = '遣返收赎';
+          btnRansom.disabled = Math.floor(g.inv?.[slot.id] || 0) < 1;
+          btnRansom.addEventListener('click', () => {
+            const res = DwarfFortress.releaseCagedCreature(g, 'ransom');
+            if (res?.ok) {
+              g.audio?.play?.('coin');
+              this.updateHud();
+            } else {
+              g.toast?.('当前无法开启捕兽铁笼', 'warn');
+            }
+            refreshView();
+          });
+          actions.appendChild(btnRansom);
+
+          const btnTame = document.createElement('button');
+          btnTame.type = 'button';
+          btnTame.className = 'btn-secondary';
+          btnTame.dataset.action = 'cage-tame';
+          btnTame.textContent = '驯化入宗';
+          btnTame.disabled = Math.floor(g.inv?.[slot.id] || 0) < 1;
+          btnTame.addEventListener('click', () => {
+            const res = DwarfFortress.releaseCagedCreature(g, 'tame');
+            if (res?.ok) {
+              g.audio?.play?.('gong');
+              this.updateHud();
+            } else {
+              g.toast?.('当前无法驯化笼中异兽', 'warn');
+            }
+            refreshView();
+          });
+          actions.appendChild(btnTame);
         } else if (isGeode) {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -3640,6 +3747,10 @@ export class UIManager {
     if (tab === 'colony' || tab === 'survival') {
       const fsCard = this._createFengshuiCard();
       if (fsCard) bodyEl.appendChild(fsCard);
+
+      // v3.9.0 宗门要职与敕令（极简墨灰面板，零彩虹边框与零Emoji）
+      const fortressCard = this._createNoblesMandatesCard();
+      if (fortressCard) bodyEl.appendChild(fortressCard);
     }
 
     const surfW = g.worlds?.surface;
@@ -4779,6 +4890,10 @@ export class UIManager {
     } else if (tab === 'disciples') {
       const fsCard = this._createFengshuiCard();
       if (fsCard) bodyEl.appendChild(fsCard);
+
+      // v3.9.0 宗门要职与敕令（极简墨灰面板，零彩虹边框与零Emoji）
+      const fortressCard = this._createNoblesMandatesCard();
+      if (fortressCard) bodyEl.appendChild(fortressCard);
 
       // v2.7 四大核心伙伴羁绊终章与誓约总览条（苏清秋/林霜/云渺/沈万山）
       const climaxList = Object.values(Bonds?.BOND_CLIMAXES || {});
@@ -8067,10 +8182,22 @@ export class UIManager {
         </div>
         <div class="cz-bar ${cls}"><i style="width:${pct}%"></i></div>`;
     }).join('');
+    const curRealm = Math.max(0, Math.floor(Number(p.realm) || 0));
+    const evoRows = (LivingWorld.REALM_LEFT_CLICK_EVOLUTIONS || []).filter(e => e.realm > 0 && e.realm <= curRealm + 1).map(e => {
+      const unlocked = e.realm <= curRealm;
+      return `<div class="cz-kv-row" style="align-items:flex-start;gap:8px;opacity:${unlocked ? '1' : '0.52'};">
+        <span class="cz-k" style="color:${unlocked ? '#c8a464' : '#9ca3af'};white-space:nowrap;">${unlocked ? '已觉醒' : '下境预览'} · ${this._esc(e.name)}</span>
+        <span class="cz-v" style="font-size:11px;text-align:right;font-weight:400;color:#d1d5db;">${this._esc(e.desc)}</span>
+      </div>`;
+    }).join('');
     return `
       <div class="cz-card">
         <div class="cz-card-title">生存状态</div>
         <div class="cz-kv">${html}</div>
+      </div>
+      <div class="cz-card">
+        <div class="cz-card-title">左键境界招式觉醒（每破一境叠加一招）</div>
+        <div class="cz-kv">${evoRows}</div>
       </div>`;
   }
 
@@ -8946,6 +9073,627 @@ export class UIManager {
         bodyEl.innerHTML = '<div style="padding:16px;color:#fca5a5;">读取存档槽位失败，请点击关闭后重试。</div>';
       }
     });
+  }
+
+  openTownServiceModal(npc) {
+    this._activeTownNpc = npc;
+    this.openModal('town_service', null, { bypassLock: true });
+  }
+
+  _renderTownServiceBody(bodyEl) {
+    const g = this.game;
+    const npc = this._activeTownNpc;
+    if (!npc) return;
+
+    const head = document.createElement('div');
+    head.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:14px 16px;margin-bottom:12px;';
+    head.innerHTML = `
+      <div style="font-size:15px;font-weight:700;color:#c8a464;">${this._esc(npc.townName)} · ${this._esc(npc.name)}</div>
+      <div style="font-size:12px;color:#d1d5db;margin-top:6px;line-height:1.55;">${this._esc(npc.greeting || '')}</div>
+    `;
+    bodyEl.appendChild(head);
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px;';
+    const mkCard = (title, desc, btnTxt, fn) => {
+      const c = document.createElement('div');
+      c.style.cssText = 'background:#1c1f24;border:1px solid #2e333c;border-radius:8px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;';
+      c.innerHTML = `<div><div style="font-size:13px;font-weight:700;color:#e5e7eb;">${this._esc(title)}</div><div style="font-size:11.5px;color:#9ca3af;margin-top:4px;line-height:1.45;">${this._esc(desc)}</div></div>`;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn-primary btn-sm';
+      b.textContent = btnTxt;
+      b.addEventListener('click', fn);
+      c.appendChild(b);
+      actions.appendChild(c);
+    };
+
+    mkCard('本地商铺与集市', '与聚落商贩买卖种子、粮肉、矿石、药品与军备。', '进入集市交易', () => {
+      this.openModal('market', 'buy', { bypassLock: true });
+    });
+    mkCard('休整疗伤与温泉', npc.healCost > 0 ? `耗费 ${npc.healCost} 币全满气血、灵气、道心并清除流血感染。` : '免费为你回满气血、灵气、道心并清除流血与感染。', npc.healCost > 0 ? `休整 (${npc.healCost} 币)` : '免费休整疗伤', () => {
+      LivingWorld.performTownHeal(g, npc);
+      this.renderModal();
+    });
+    mkCard(npc.recruitLabel || '招揽城中人才', `招募一位自带 12 项技能与特性的永久门人加入宗门。`, `招募 (${npc.recruitCost || 60} 币)`, () => {
+      LivingWorld.performTownRecruit(g, npc);
+      this.renderModal();
+    });
+    bodyEl.appendChild(actions);
+
+    // 巨兽悬赏与方位雷达表
+    const titans = LivingWorld.getTitanIntelSummary(g);
+    const sec = document.createElement('div');
+    sec.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 14px;';
+    sec.innerHTML = '<div style="font-size:13px;font-weight:700;color:#c8a464;margin-bottom:8px;">撞山跨海巨兽悬赏与方位斥候</div>';
+    for (const t of titans) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #242830;font-size:12px;';
+      row.innerHTML = `
+        <div>
+          <div style="color:#e5e7eb;font-weight:700;">${this._esc(t.name)} <span class="mono" style="color:#9ca3af;font-weight:400;">(${t.dir}方 ${t.distTiles} 格 · 坐标 ${t.tx},${t.ty})</span></div>
+          <div style="color:#9ca3af;font-size:11px;margin-top:2px;">${this._esc(t.desc)}</div>
+        </div>
+      `;
+      const stBtn = document.createElement('button');
+      stBtn.type = 'button';
+      stBtn.className = t.isDefeated && !t.bountyClaimed ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+      stBtn.disabled = !(t.isDefeated && !t.bountyClaimed);
+      stBtn.textContent = t.bountyClaimed ? '已领赏' : (t.isDefeated ? `领赏 +${t.bountyCredits}币` : `悬赏 ${t.bountyCredits}币`);
+      stBtn.addEventListener('click', () => {
+        LivingWorld.claimTitanBounty(g, t.id);
+        this.renderModal();
+      });
+      row.appendChild(stBtn);
+      sec.appendChild(row);
+    }
+    bodyEl.appendChild(sec);
+  }
+
+  // ===== 宗门殖民地 1–4 事务优先级矩阵 =====
+  _renderColonyWorkTab(bodyEl) {
+    const g = this.game;
+    const cols = ColonySim.WORK_COLUMNS;
+    const disciples = (g.disciples || []).filter(d => d && d.hp > 0 && !d.dead && !d.temporary);
+    for (let i = 0; i < disciples.length; i++) ColonySim.ensureDiscipleProfile(disciples[i], i);
+
+    const info = document.createElement('div');
+    info.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:10px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:#d1d5db;';
+    info.innerHTML = '<span><b style="color:#c8a464;">事务优先级矩阵（1 最高 → 4 最低 · 空为不执行）</b> · 左键切换优先级，数字旁星标代表技能热情</span><span style="color:#9ca3af;">悬停人名查看 12 项技能与特性</span>';
+    bodyEl.appendChild(info);
+
+    if (disciples.length === 0) {
+      bodyEl.innerHTML += '<div style="padding:20px;color:#9ca3af;font-size:12px;">暂无常驻门人，前往【青云镇 / 铁炉堡】或【门人】页招募后即可在此精细排工。</div>';
+      return;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'overflow-x:auto;background:#15171a;border:1px solid #2b2f36;border-radius:8px;';
+    const tbl = document.createElement('table');
+    tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:11.5px;color:#e5e7eb;';
+    const thead = document.createElement('thead');
+    thead.innerHTML = `<tr style="background:#1c1f24;border-bottom:1px solid #2d323b;">
+      <th style="text-align:left;padding:8px 10px;min-width:130px;">门人 / 心情 / 特性</th>
+      ${cols.map(c => `<th style="padding:8px 4px;text-align:center;min-width:44px;color:#c8a464;">${c.name}</th>`).join('')}
+    </tr>`;
+    tbl.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    const prioColors = { 0: '#272b33', 1: '#15803d', 2: '#b45309', 3: '#1d4ed8', 4: '#475569' };
+    for (const d of disciples) {
+      const { thoughts, breakThresh } = ColonySim.computeColonistThoughts(g, d);
+      const traitNames = (d.traits || []).map(tid => ColonySim.getTraitDisplayName(tid)).join(' · ');
+      const moodVal = Math.round(d.mood ?? 75);
+      const tr = document.createElement('tr');
+      tr.style.cssText = 'border-bottom:1px solid #23272f;';
+      const nameTd = document.createElement('td');
+      nameTd.style.cssText = 'padding:7px 10px;';
+      nameTd.title = `${d.childhood} / ${d.adulthood}\n特性：${traitNames}\n当前想法：${thoughts.map(t => `${t.label}(${t.delta > 0 ? '+' : ''}${t.delta})`).join('、')}`;
+      nameTd.innerHTML = `
+        <div style="font-weight:700;color:#f3f4f6;">${this._esc(d.name)} <span class="mono" style="font-weight:400;font-size:10.5px;color:${moodVal < breakThresh ? '#ef4444' : '#c8a464'};">心 ${moodVal}</span></div>
+        <div style="font-size:10px;color:#9ca3af;">${this._esc(traitNames)}</div>
+      `;
+      tr.appendChild(nameTd);
+
+      for (const c of cols) {
+        const td = document.createElement('td');
+        td.style.cssText = 'padding:4px;text-align:center;';
+        const val = Number(d.colonyWorkPriorities?.[c.id]) || 0;
+        const skLv = c.skill ? (d.skills?.[c.skill] ?? 0) : null;
+        const pass = c.skill ? (d.passions?.[c.skill] ?? 0) : 0;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.cssText = `width:34px;height:28px;border-radius:4px;border:1px solid #353b45;background:${prioColors[val]};color:${val ? '#fff' : '#6b7280'};font-weight:700;font-size:12px;cursor:pointer;position:relative;`;
+        btn.textContent = val ? String(val) : '—';
+        btn.title = `${d.name} · ${c.name}${skLv != null ? `（技能 ${skLv} 级${pass === 2 ? ' · 双倍痴迷' : pass === 1 ? ' · 热爱' : ''}）` : ''}`;
+        if (pass > 0) {
+          const mark = document.createElement('span');
+          mark.style.cssText = 'position:absolute;top:1px;right:2px;font-size:8px;color:#fde047;';
+          mark.textContent = pass === 2 ? '★★' : '★';
+          btn.appendChild(mark);
+        }
+        btn.addEventListener('click', () => {
+          ColonySim.cycleWorkPriority(d, c.id, 1);
+          this.renderModal();
+        });
+        td.appendChild(btn);
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    tbl.appendChild(tbody);
+    wrap.appendChild(tbl);
+    bodyEl.appendChild(wrap);
+
+    // 门人专长技能与精细心情细目总览卡片
+    const detailHead = document.createElement('div');
+    detailHead.style.cssText = 'margin:12px 0 8px;font-size:12px;font-weight:700;color:#c8a464;';
+    detailHead.textContent = '门人人物卡 · 专长技能与实时心情细目';
+    bodyEl.appendChild(detailHead);
+
+    const cardGrid = document.createElement('div');
+    cardGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:10px;';
+    for (const d of disciples) {
+      const { thoughts, breakThresh } = ColonySim.computeColonistThoughts(g, d);
+      const top4 = ColonySim.SKILL_DEFS
+        .map(sk => ({ name: sk.name, val: d.skills?.[sk.id] || 0, p: d.passions?.[sk.id] || 0 }))
+        .sort((a, b) => (b.val + b.p * 3) - (a.val + a.p * 3))
+        .slice(0, 4);
+      const traitNames = (d.traits || []).map(tid => ColonySim.getTraitDisplayName(tid)).join(' · ');
+      const card = document.createElement('div');
+      card.style.cssText = 'background:#1c1f24;border:1px solid #2c313a;border-radius:8px;padding:10px 12px;font-size:11.5px;color:#e5e7eb;';
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+          <b style="color:#f3f4f6;">${this._esc(d.name)} <span style="font-weight:400;color:#9ca3af;font-size:10.5px;">${d.age || 24}岁 · ${this._esc(d.childhood)} → ${this._esc(d.adulthood)}</span></b>
+          <span class="mono" style="color:${(d.mood ?? 75) < breakThresh ? '#ef4444' : '#3eb89a'};">心 ${Math.round(d.mood ?? 75)}</span>
+        </div>
+        <div style="font-size:10.5px;color:#d4a652;margin-bottom:6px;">特性：${this._esc(traitNames)}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:6px;">
+          ${top4.map(s => `<div style="background:#14171c;border:1px solid #262b33;border-radius:4px;padding:3px 6px;display:flex;justify-content:space-between;">
+            <span>${s.name}</span>
+            <span class="mono" style="color:${s.p > 0 ? '#fde047' : '#cbd5e1'};">${s.val}${s.p === 2 ? '★★' : (s.p === 1 ? '★' : '')}</span>
+          </div>`).join('')}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;">
+          ${thoughts.slice(0, 4).map(t => `<span style="padding:2px 6px;border-radius:3px;font-size:10px;background:${t.delta > 0 ? 'rgba(36,183,138,0.14)' : 'rgba(239,68,68,0.16)'};color:${t.delta > 0 ? '#6ee7b7' : '#fca5a5'};">${this._esc(t.label)} ${t.delta > 0 ? '+' : ''}${t.delta}</span>`).join('')}
+        </div>
+      `;
+      cardGrid.appendChild(card);
+    }
+    bodyEl.appendChild(cardGrid);
+  }
+
+  // ===== 宗门殖民地 24 小时作息排班表 =====
+  _renderColonyScheduleTab(bodyEl) {
+    const g = this.game;
+    const disciples = (g.disciples || []).filter(d => d && d.hp > 0 && !d.dead && !d.temporary);
+    for (let i = 0; i < disciples.length; i++) ColonySim.ensureDiscipleProfile(disciples[i], i);
+    this._scheduleBrush = this._scheduleBrush || 'work';
+
+    const bar = document.createElement('div');
+    bar.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:10px 14px;margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;';
+    bar.innerHTML = '<span style="color:#c8a464;font-weight:700;">排班画笔：</span>';
+    for (const m of Object.values(ColonySim.SCHEDULE_MODES)) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = this._scheduleBrush === m.id ? 'btn-primary btn-sm' : 'btn-secondary btn-sm';
+      b.textContent = `${m.name} (${m.short})`;
+      b.style.borderColor = m.color;
+      b.addEventListener('click', () => { this._scheduleBrush = m.id; this.renderModal(); });
+      bar.appendChild(b);
+    }
+    bodyEl.appendChild(bar);
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'overflow-x:auto;background:#15171a;border:1px solid #2b2f36;border-radius:8px;';
+    const tbl = document.createElement('table');
+    tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:11px;color:#e5e7eb;';
+    const curHour = Math.floor(g.timeOfDay ?? 12) % 24;
+    tbl.innerHTML = `<thead><tr style="background:#1c1f24;border-bottom:1px solid #2d323b;">
+      <th style="text-align:left;padding:7px 10px;min-width:96px;">门人</th>
+      ${Array.from({ length: 24 }, (_, h) => `<th class="mono" style="padding:5px 2px;text-align:center;color:${h === curHour ? '#fde047' : '#9ca3af'};">${h}</th>`).join('')}
+    </tr></thead>`;
+    const tbody = document.createElement('tbody');
+    for (const d of disciples) {
+      const tr = document.createElement('tr');
+      tr.style.borderBottom = '1px solid #23272f';
+      const ntd = document.createElement('td');
+      ntd.style.cssText = 'padding:6px 10px;font-weight:700;';
+      ntd.textContent = d.name;
+      tr.appendChild(ntd);
+      for (let h = 0; h < 24; h++) {
+        const mode = ColonySim.SCHEDULE_MODES[d.schedule?.[h]] || ColonySim.SCHEDULE_MODES.anything;
+        const td = document.createElement('td');
+        td.style.cssText = 'padding:2px;text-align:center;';
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.style.cssText = `width:24px;height:24px;border-radius:3px;border:1px solid ${h === curHour ? '#fde047' : '#262a33'};background:${mode.color};color:#0b0f17;font-weight:700;font-size:10px;cursor:pointer;`;
+        cell.textContent = mode.short;
+        cell.addEventListener('click', () => {
+          ColonySim.setScheduleHour(d, h, this._scheduleBrush);
+          this.renderModal();
+        });
+        td.appendChild(cell);
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    tbl.appendChild(tbody);
+    wrap.appendChild(tbl);
+    bodyEl.appendChild(wrap);
+  }
+
+  // ===== 宗门房间评分、室温与低温冷库总览 =====
+  _renderColonyRoomsTab(bodyEl) {
+    const g = this.game;
+    const cs = ColonySim.ensureColonySimState(g);
+    const rooms = ColonySim.scanRoomsAndTemperatures(g);
+    const wealth = ColonySim.computeColonyWealth(g);
+    const amb = cs?.ambientTempC ?? 21;
+
+    const head = document.createElement('div');
+    head.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;';
+    head.innerHTML = `
+      <div><b style="color:#c8a464;">室外实时气温：${amb}°C</b> · 已识别封闭房间 <b>${rooms.length}</b> 间${cs?.activeCondition ? ` · <span style="color:#f97316;">${this._esc(cs.activeCondition.name)}</span>` : ''}</div>
+      <div style="color:#9ca3af;">用墙与门围合空间放置「制冷空调」降至 0°C 以下即成【永不腐烂冷库】；放「宗门餐桌」消除没餐桌吃饭 -3 心情</div>
+    `;
+    bodyEl.appendChild(head);
+
+    if (rooms.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'background:#15171a;border:1px solid #262a31;border-radius:8px;padding:18px;color:#9ca3af;font-size:12px;margin-bottom:12px;';
+      empty.textContent = '尚未检测到封闭房间。用木墙/青砖墙与自动门围出 4 格以上室内空间并放置电暖器、制冷空调、餐桌或监牢床，系统将自动识别房间属性与室温。';
+      bodyEl.appendChild(empty);
+    } else {
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-bottom:14px;';
+      for (const r of rooms) {
+        const c = document.createElement('div');
+        c.style.cssText = `background:#1c1f24;border:1px solid ${r.isFreezer ? '#2563eb' : '#2e333c'};border-radius:8px;padding:12px;font-size:12px;`;
+        c.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <b style="color:${r.isFreezer ? '#38bdf8' : '#c8a464'};">${this._esc(r.role)}</b>
+            <span class="mono" style="color:${r.isFreezer ? '#38bdf8' : '#e5e7eb'};font-weight:700;">${r.tempC}°C</span>
+          </div>
+          <div style="color:#9ca3af;font-size:11px;margin-top:6px;">等级：${r.grade} · 面积 ${r.area} 格 · 华丽度 ${r.impressiveness} · 美观 ${r.beauty}</div>
+        `;
+        grid.appendChild(c);
+      }
+      bodyEl.appendChild(grid);
+    }
+
+    // 基地运营与殖民状态总览条
+    const freezers = rooms.filter(r => r.isFreezer).length;
+    const hasDining = rooms.some(r => r.tables > 0);
+    const prisoners = (cs?.prisoners || []).length;
+    const ordersCnt = Object.keys(cs?.orders || {}).length;
+    const stDef = ColonySim.STORYTELLERS[cs?.storyteller] || ColonySim.STORYTELLERS.classic_chronicler;
+    const summary = document.createElement('div');
+    summary.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 14px;font-size:12px;';
+    summary.innerHTML = `
+      <div><div style="color:#9ca3af;font-size:11px;">冷库保鲜 / 食堂状态</div><div style="margin-top:4px;color:#e5e7eb;">低温冷库 <b style="color:#38bdf8;">${freezers}</b> 间 · 食堂 <b style="color:${hasDining ? '#3eb89a' : '#f59e0b'};">${hasDining ? '已就绪 (+5心)' : '未建造 (-3心)'}</b></div></div>
+      <div><div style="color:#9ca3af;font-size:11px;">宗门总财富 / 叙事者</div><div style="margin-top:4px;color:#e5e7eb;"><b class="mono" style="color:#c8a464;">${wealth.total}</b> 币 · ${this._esc(stDef.name.split(' · ')[0])}</div></div>
+      <div><div style="color:#9ca3af;font-size:11px;">监牢关押 / 待执行框选指令</div><div style="margin-top:4px;color:#e5e7eb;">俘虏 <b>${prisoners}</b> 名 · 框选标记 <b>${ordersCnt}</b> 处</div></div>
+      <div><div style="color:#9ca3af;font-size:11px;">远古遗迹密室</div><div style="margin-top:4px;color:#e5e7eb;">${cs?.ancientDangerOpened ? '<span style="color:#3eb89a;">已破封探索</span>' : '<span style="color:#f5d07a;">西北方封印完好 · 慎破石墙</span>'}</div></div>
+    `;
+    bodyEl.appendChild(summary);
+  }
+
+  // ===== 宗门监牢俘虏与劝降入宗 =====
+  _renderColonyPrisonersTab(bodyEl) {
+    const g = this.game;
+    const cs = ColonySim.ensureColonySimState(g);
+    const list = cs?.prisoners || [];
+
+    const head = document.createElement('div');
+    head.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;font-size:12px;';
+    head.innerHTML = `<span style="color:#c8a464;font-weight:700;">宗门监牢与俘虏劝降（当前关押 ${list.length} 名）</span><span style="color:#9ca3af;">瓦解意志至 0 即可招降为永久门人，或释放换取赏金与势力好感</span>`;
+    bodyEl.appendChild(head);
+
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'background:#15171a;border:1px solid #262a31;border-radius:8px;padding:16px;color:#9ca3af;font-size:12px;';
+      empty.textContent = '监牢当前空置。遭遇掠夺者袭击或在「叙事者」页触发突袭后，击倒敌人即可捕获押入监牢。';
+      bodyEl.appendChild(empty);
+      return;
+    }
+
+    for (const pr of list) {
+      const row = document.createElement('div');
+      row.style.cssText = 'background:#1c1f24;border:1px solid #2e333c;border-radius:8px;padding:10px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;';
+      row.innerHTML = `
+        <div>
+          <b style="color:#e5e7eb;">${this._esc(pr.name)}</b> <span style="color:#9ca3af;">(${this._esc(pr.faction)})</span>
+          <div style="font-size:11px;color:#c8a464;margin-top:3px;">剩余意志：${pr.resistance} / ${pr.maxResistance} · 气血 ${pr.hp}/${pr.maxHp}</div>
+        </div>
+      `;
+      const btns = document.createElement('div');
+      btns.style.cssText = 'display:flex;gap:6px;';
+      const b1 = document.createElement('button');
+      b1.type = 'button'; b1.className = 'btn-primary btn-sm';
+      b1.textContent = pr.resistance > 0 ? '监护劝说' : '正式招降入宗';
+      b1.addEventListener('click', () => {
+        ColonySim.setPrisonerMode(g, pr.id, 'recruit');
+        ColonySim.wardenInteractPrisoner(g, pr.id, 8);
+        this.renderModal();
+      });
+      const b2 = document.createElement('button');
+      b2.type = 'button'; b2.className = 'btn-secondary btn-sm';
+      b2.textContent = '释放换好感 (+120币)';
+      b2.addEventListener('click', () => {
+        ColonySim.setPrisonerMode(g, pr.id, 'release');
+        ColonySim.wardenInteractPrisoner(g, pr.id, 8);
+        this.renderModal();
+      });
+      btns.appendChild(b1); btns.appendChild(b2);
+      row.appendChild(btns);
+      bodyEl.appendChild(row);
+    }
+  }
+
+  // ===== 宗门叙事者切换 + 财富统计 + 事件编年 =====
+  _renderColonyStorytellerTab(bodyEl) {
+    const g = this.game;
+    const cs = ColonySim.ensureColonySimState(g);
+    const wealth = ColonySim.computeColonyWealth(g);
+
+    const wBox = document.createElement('div');
+    wBox.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 16px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;';
+    wBox.innerHTML = `
+      <div>
+        <div style="font-size:13.5px;font-weight:700;color:#c8a464;">宗门总财富估值：${wealth.total.toLocaleString()} 币</div>
+        <div style="font-size:11.5px;color:#9ca3af;margin-top:2px;">建筑 ${wealth.buildings} · 物资 ${wealth.items} · 门人 ${wealth.colonists}${cs.activeCondition ? ` · 当前天象：【${this._esc(cs.activeCondition.name)}】` : ''}</div>
+      </div>
+    `;
+    const trigBtn = document.createElement('button');
+    trigBtn.type = 'button'; trigBtn.className = 'btn-secondary btn-sm';
+    trigBtn.textContent = '立即推演一次叙事者事件';
+    trigBtn.addEventListener('click', () => {
+      ColonySim.triggerStorytellerIncident(g);
+      this.renderModal();
+    });
+    wBox.appendChild(trigBtn);
+    bodyEl.appendChild(wBox);
+
+    const stGrid = document.createElement('div');
+    stGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-bottom:14px;';
+    for (const st of Object.values(ColonySim.STORYTELLERS)) {
+      const active = cs.storyteller === st.id;
+      const card = document.createElement('div');
+      card.style.cssText = `background:${active ? '#232018' : '#1c1f24'};border:1px solid ${active ? '#c8a464' : '#2e333c'};border-radius:8px;padding:12px;cursor:pointer;`;
+      card.innerHTML = `
+        <div style="font-size:13px;font-weight:700;color:${active ? '#fde047' : '#e5e7eb'};">${this._esc(st.name)}${active ? ' · 生效中' : ''}</div>
+        <div style="font-size:11.5px;color:#9ca3af;margin-top:5px;line-height:1.5;">${this._esc(st.desc)}</div>
+      `;
+      card.addEventListener('click', () => {
+        cs.storyteller = st.id;
+        if (g.openingConfig) {
+          const mapToOpening = { classic_chronicler: 'qingyun', peaceful_keeper: 'songhe_peace', chaos_weaver: 'tianji_chaos' };
+          if (mapToOpening[st.id]) g.openingConfig.storyteller = mapToOpening[st.id];
+        }
+        g.toast?.(`叙事者已切换为【${st.name}】`, 'good');
+        this.renderModal();
+      });
+      stGrid.appendChild(card);
+    }
+    bodyEl.appendChild(stGrid);
+
+    const logBox = document.createElement('div');
+    logBox.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 14px;';
+    logBox.innerHTML = '<div style="font-size:12.5px;font-weight:700;color:#e5e7eb;margin-bottom:8px;">殖民地财富与叙事者编年</div>';
+    const logs = [...(cs.historyLog || [])].reverse();
+    if (logs.length === 0) {
+      logBox.innerHTML += '<div style="font-size:11.5px;color:#9ca3af;">暂无叙事者记录。随天数推进或点击上方按钮可推演空投、求救舱、热浪寒潮、耀斑或突袭事件。</div>';
+    } else {
+      for (const ev of logs.slice(0, 20)) {
+        const r = document.createElement('div');
+        r.style.cssText = 'padding:6px 0;border-top:1px solid #23272f;font-size:11.5px;color:#d1d5db;';
+        r.innerHTML = `<span class="mono" style="color:#c8a464;margin-right:8px;">第${ev.day}日 · 财富${ev.wealth}</span>${this._esc(ev.event)}`;
+        logBox.appendChild(r);
+      }
+    }
+    bodyEl.appendChild(logBox);
+  }
+
+  _createNoblesMandatesCard() {
+    const g = this.game;
+    const fState = DwarfFortress.ensureFortressState(g);
+    const livingDisciples = (g.disciples || []).filter(d => d && d.hp > 0 && !d.dead && !d.temporary && !d.isTemporary);
+    const wrap = document.createElement('div');
+    wrap.className = 'fortress-nobles-card';
+    wrap.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 14px;margin-bottom:12px;';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;';
+    head.innerHTML = `
+      <span style="font-size:13px;font-weight:700;color:#e5e7eb;letter-spacing:0.4px;">宗门要职与敕令</span>
+      <span style="font-size:11px;color:#9ca3af;">任命要职可享商贸/军备/工坊常驻增益，并定期颁布限期敕令</span>
+    `;
+    wrap.appendChild(head);
+
+    const roleGrid = document.createElement('div');
+    roleGrid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-bottom:10px;';
+    for (const [roleId, rDef] of Object.entries(DwarfFortress.NOBLE_ROLE_DEFS || {})) {
+      const assignedId = fState.nobles?.[roleId] ?? null;
+      const box = document.createElement('div');
+      box.style.cssText = 'background:#1c1f24;border:1px solid #2d323b;border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:5px;';
+      const titleRow = document.createElement('div');
+      titleRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px;';
+      titleRow.innerHTML = `<b style="font-size:12px;color:#c8a464;">${this._esc(rDef.name)}</b><span style="font-size:10.5px;color:#9ca3af;">${this._esc(rDef.desc || '')}</span>`;
+      box.appendChild(titleRow);
+
+      const sel = document.createElement('select');
+      sel.style.cssText = 'background:#111317;color:#e5e7eb;border:1px solid #353b45;border-radius:4px;padding:4px 6px;font-size:11.5px;';
+      const optNone = document.createElement('option');
+      optNone.value = '';
+      optNone.textContent = '空缺（未任命）';
+      sel.appendChild(optNone);
+      for (const d of livingDisciples) {
+        const opt = document.createElement('option');
+        opt.value = String(d.id);
+        opt.textContent = d.name || String(d.id);
+        if (String(assignedId) === String(d.id)) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => {
+        const chosen = sel.value || null;
+        const res = DwarfFortress.appointNoble(g, roleId, chosen);
+        if (res?.ok) {
+          g.audio?.play?.('click');
+          this.renderModal();
+        } else {
+          g.toast?.('当前无法调整该要职', 'warn');
+        }
+      });
+      box.appendChild(sel);
+      roleGrid.appendChild(box);
+    }
+    wrap.appendChild(roleGrid);
+
+    const mandates = Array.isArray(fState.mandates) ? fState.mandates.filter(m => m && m.status === 'active') : [];
+    const mRow = document.createElement('div');
+    mRow.style.cssText = 'display:flex;flex-direction:column;gap:6px;border-top:1px solid #262a31;padding-top:8px;';
+    if (mandates.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:#9ca3af;';
+      empty.innerHTML = '<span>当前暂无进行中的要职敕令</span>';
+      const activeRoles = Object.entries(fState.nobles || {}).filter(([, did]) => did != null);
+      if (activeRoles.length > 0) {
+        const issueBtn = document.createElement('button');
+        issueBtn.type = 'button';
+        issueBtn.className = 'btn-secondary btn-sm';
+        issueBtn.textContent = '颁布一项新敕令';
+        issueBtn.addEventListener('click', () => {
+          const res = DwarfFortress.issueNobleMandate(g, activeRoles[0][0]);
+          if (res?.ok) g.audio?.play?.('click');
+          this.renderModal();
+        });
+        empty.appendChild(issueBtn);
+      }
+      mRow.appendChild(empty);
+    } else {
+      for (const m of mandates) {
+        const itemName = ITEMS[m.itemId]?.name || m.itemId;
+        const owned = Math.floor(g.inv?.[m.itemId] || 0);
+        const line = document.createElement('div');
+        line.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;background:#1c1f24;border:1px solid #2d323b;border-radius:6px;padding:6px 10px;font-size:11.5px;';
+        const left = document.createElement('span');
+        left.style.color = '#d1d5db';
+        left.textContent = `【${DwarfFortress.NOBLE_ROLE_DEFS?.[m.roleId]?.name || m.roleId}敕令】备齐 ${itemName} × ${m.qty}（当前持有 ${owned} · 期限第 ${m.dueDay} 日）`;
+        line.appendChild(left);
+        const doneBtn = document.createElement('button');
+        doneBtn.type = 'button';
+        doneBtn.className = 'btn-primary btn-sm';
+        doneBtn.textContent = '交付结令';
+        doneBtn.disabled = owned < m.qty && (m.produced || 0) < m.qty;
+        doneBtn.addEventListener('click', () => {
+          const res = DwarfFortress.completeNobleMandate(g, m.id);
+          if (res?.ok) {
+            g.audio?.play?.('gong');
+            this.updateHud();
+            this.renderModal();
+          } else {
+            g.toast?.('物资尚未达标，暂不可结令', 'warn');
+          }
+        });
+        line.appendChild(doneBtn);
+        mRow.appendChild(line);
+      }
+    }
+    wrap.appendChild(mRow);
+    return wrap;
+  }
+
+  _renderFortressChronicleBody(bodyEl) {
+    const g = this.game;
+    const fState = DwarfFortress.ensureFortressState(g);
+    const bonuses = DwarfFortress.getArtifactPassiveBonuses(g);
+    const artifacts = Array.isArray(fState.artifacts) ? fState.artifacts : [];
+    const chronicle = Array.isArray(fState.chronicle) ? [...fState.chronicle].reverse() : [];
+
+    const deepestZ = Math.min(
+      0,
+      Number(fState.activeDepth || 0),
+      ...(fState.depths?.cavern_z3 || g.worlds?.cavern_z3 ? [-3] : []),
+      ...(fState.depths?.cavern_z2 || g.worlds?.cavern_z2 ? [-2] : []),
+      ...(fState.stairs?.cavern ? [-1] : []),
+    );
+    const summary = document.createElement('div');
+    summary.style.cssText = 'background:#15171a;border:1px solid #2b2f36;border-radius:8px;padding:12px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;';
+    summary.innerHTML = `
+      <div>
+        <div style="font-size:14px;font-weight:700;color:#e5e7eb;">传世神物馆与宗门编年史</div>
+        <div style="font-size:11.5px;color:#9ca3af;margin-top:2px;">已最深抵达 Z${deepestZ} 层 · 收藏传世绝品 <b style="color:#c8a464;">${artifacts.length}</b> 件 · 历史纪事 <b style="color:#e5e7eb;">${chronicle.length}</b> 条</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px;color:#d1d5db;">
+        <span style="background:#1c1f24;border:1px solid #2e333c;border-radius:4px;padding:3px 8px;">攻击 +${bonuses.atkBonus || 0}</span>
+        <span style="background:#1c1f24;border:1px solid #2e333c;border-radius:4px;padding:3px 8px;">防御 +${bonuses.defBonus || 0}</span>
+        <span style="background:#1c1f24;border:1px solid #2e333c;border-radius:4px;padding:3px 8px;">锻造 +${Math.round(((bonuses.craftMult || 1) - 1) * 100)}%</span>
+        <span style="background:#1c1f24;border:1px solid #2e333c;border-radius:4px;padding:3px 8px;">心情 +${bonuses.moodBonus || 0}</span>
+      </div>
+    `;
+    bodyEl.appendChild(summary);
+
+    const artTitle = document.createElement('div');
+    artTitle.style.cssText = 'font-size:12.5px;font-weight:700;color:#c8a464;margin:6px 0 8px;letter-spacing:0.4px;';
+    artTitle.textContent = '传世绝品陈列';
+    bodyEl.appendChild(artTitle);
+
+    if (artifacts.length === 0) {
+      const emptyArt = document.createElement('div');
+      emptyArt.style.cssText = 'background:#15171a;border:1px solid #262a31;border-radius:6px;padding:14px;color:#9ca3af;font-size:12px;margin-bottom:14px;';
+      emptyArt.textContent = '尚未诞生传世绝品。当宗门门人进入【奇思异境】灵感状态，并在右下检视卡交付其索求材料后，将锻造出一件刻录真实存档历史的独一无二绝品。';
+      bodyEl.appendChild(emptyArt);
+    } else {
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px;margin-bottom:16px;';
+      for (const art of artifacts) {
+        const card = document.createElement('div');
+        card.style.cssText = 'background:#1c1f24;border:1px solid #353028;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;';
+        const BONUS_NAMES = { atk: '攻击', def: '防御', craft: '锻造', mood: '心情', cult: '修为' };
+        const bLbl = art.bonusType === 'craft' || art.bonusType === 'cult'
+          ? `${BONUS_NAMES[art.bonusType] || '增益'} +${Math.round((art.bonusValue || 0) * 100)}%`
+          : `${BONUS_NAMES[art.bonusType] || '增益'} +${art.bonusValue || 0}`;
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
+            <span style="font-size:13.5px;font-weight:700;color:#c8a464;">${this._esc(art.name)}</span>
+            <span style="font-size:11px;color:#9ca3af;">第 ${art.forgedDay || art.day || 1} 日 · ${this._esc(art.creatorName || '宗门匠师')}</span>
+          </div>
+          <div style="font-size:11.5px;color:#d1d5db;line-height:1.55;">${this._esc(art.inscription || art.engraving || '铭刻着宗门创业之初的峥嵘岁月。')}</div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:#9ca3af;border-top:1px solid #2a2e36;padding-top:6px;">
+            <span>材质：${this._esc(art.materialSummary || '精金秘材')}</span>
+            <span style="color:#c8a464;">${this._esc(bLbl)} · 估值 ${art.value || 1200} 币</span>
+          </div>
+        `;
+        grid.appendChild(card);
+      }
+      bodyEl.appendChild(grid);
+    }
+
+    const logTitle = document.createElement('div');
+    logTitle.style.cssText = 'font-size:12.5px;font-weight:700;color:#e5e7eb;margin:6px 0 8px;letter-spacing:0.4px;';
+    logTitle.textContent = '宗门编年纪事';
+    bodyEl.appendChild(logTitle);
+
+    const logList = document.createElement('div');
+    logList.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
+    if (chronicle.length === 0) {
+      const emptyLog = document.createElement('div');
+      emptyLog.style.cssText = 'background:#15171a;border:1px solid #262a31;border-radius:6px;padding:12px;color:#9ca3af;font-size:12px;';
+      emptyLog.textContent = '暂无编年纪事。探索地下 Z-1 至 Z-3 岩层、雕刻历史浮雕、铸造绝品或触发要职敕令后，所有重要节点都将自动载入史册。';
+      logList.appendChild(emptyLog);
+    } else {
+      for (const ev of chronicle.slice(0, 40)) {
+        const row = document.createElement('div');
+        row.style.cssText = 'background:#15171a;border:1px solid #252930;border-radius:6px;padding:8px 12px;display:flex;gap:10px;align-items:baseline;font-size:12px;';
+        row.innerHTML = `
+          <span class="mono" style="color:#c8a464;flex-shrink:0;font-size:11px;">第 ${ev.day || 1} 日 · Z${ev.zLevel ?? 0}</span>
+          <span style="color:#d1d5db;line-height:1.45;">${this._esc(ev.text || '')}</span>
+        `;
+        logList.appendChild(row);
+      }
+    }
+    bodyEl.appendChild(logList);
   }
 
   // ===== [H] 万象录（纯原创世界观循环指南，绝无外部游戏名） =====

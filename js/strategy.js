@@ -3224,6 +3224,10 @@ function hashSeed(str) {
  */
 export function ensureDiscipleTraits(disciple) {
   if (!disciple || typeof disciple !== 'object') return [];
+  // v5.0.0：保留开局重掷或殖民模拟已生成的性格特性，绝不覆盖！
+  if (disciple._colonySimRolled && Array.isArray(disciple.traits) && disciple.traits.length > 0) {
+    return disciple.traits.map(tid => DISCIPLE_TRAITS[tid] || { id: tid, name: tid, icon: '', color: '#d4a652', desc: '', effects: {}, quotes: [] });
+  }
 
   // 清洗或迁移既有 traits（兼容字符串 ID 或对象）
   let ids = [];

@@ -58,6 +58,9 @@ import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
+import * as DwarfFortress from './dwarfFortress.js';
+import * as LivingWorld from './livingWorld.js';
+import * as ColonySim from './colonySim.js';
 import {
   playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue,
   OPENING_SCENARIOS, STORYTELLERS, DIFFICULTY_PRESETS, LANDING_SITES,
@@ -133,9 +136,25 @@ function siegeSpawnSlots(world) {
 class LingShuGame {
   constructor() {
     Ranching.ensureRanchState(this);
+    DwarfFortress.ensureFortressState(this);
     this.canvas = document.getElementById('gameCanvas');
     this.gpuCanvas = document.getElementById('gpuCanvas');
     this.minimapCanvas = document.getElementById('minimapCanvas');
+    this.minimapCanvas?.addEventListener('click', (e) => {
+      if (!this.running || !this._minimapView) return;
+      const rect = this.minimapCanvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const rx = (e.clientX - rect.left) / rect.width;
+      const ry = (e.clientY - rect.top) / rect.height;
+      const mv = this._minimapView;
+      const tx = mv.startTx + rx * mv.spanW;
+      const ty = mv.startTy + ry * mv.spanH;
+      if (this.controlMode !== 'colony') this.controlMode = 'colony';
+      this.camera.x = tx * TILE_SIZE;
+      this.camera.y = ty * TILE_SIZE;
+      this.audio?.play?.('click');
+      this.ui?.updateHud?.();
+    });
     this.sprites = new PixelSpriteBank();
     this.audio = new SoundEngine();
     this.renderer = new PixelRenderer(this.canvas, this.minimapCanvas, this.sprites);
@@ -166,6 +185,8 @@ class LingShuGame {
     this.activeZoneTool = null;
     this.activeZoneCropId = 'rice';
     this.zoneDrag = null;
+    this.activeOrderTool = null;
+    this.orderDrag = null;
     this.farm = null;
     this.farmEconomy = null;
     this.colony = null;
@@ -1206,8 +1227,9 @@ class LingShuGame {
   startNewGame({
     sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null,
     keepMultiplayer = false, isCoopIsolatedWorld = false, seed: explicitSeed = null,
-    scenario = null, storyteller = 'qingyun', difficulty = 'standard',
-    landingSite = 'qingyun_valley', startSeason = 0, colonists = null, pet = null, wildernessStart = null,
+    scenario = null, storyteller = null, difficulty = 'standard',
+    landingSite = 'qingyun_valley', startSeason = 0, colonists = null, startingColonists = null,
+    pet = null, wildernessStart = null,
     planetSeed = null, planetLon = null, planetLat = null, planetBiomeId = null,
     planetBiomeName = null, planetTempC = null, mapStrategy = null, mapStrategyName = null, coordText = null, hilliness = null,
   }) {
@@ -1246,6 +1268,8 @@ class LingShuGame {
     this.buildSelection = null;
     this.activeZoneTool = null;
     this.zoneDrag = null;
+    this.activeOrderTool = null;
+    this.orderDrag = null;
     this.activeBlueprint = null;
     this.blueprintCaptureBox = null;
     this.activeEdictSelection = null;
@@ -1428,8 +1452,26 @@ class LingShuGame {
     ensureCosmicState(this);
     this.chosenOrigin = origin;
 
+    // 统一映射四步向导天机叙事者（qingyun/songhe_peace/tianji_chaos）与 v5.0.0 ColonySim 叙事者（classic_chronicler/peaceful_keeper/chaos_weaver）
+    const STORYTELLER_TO_COLONY = {
+      qingyun: 'classic_chronicler',
+      songhe_peace: 'peaceful_keeper',
+      tianji_chaos: 'chaos_weaver',
+    };
+    const COLONY_TO_STORYTELLER = {
+      classic_chronicler: 'qingyun',
+      peaceful_keeper: 'songhe_peace',
+      chaos_weaver: 'tianji_chaos',
+    };
+    const resolvedOpeningStoryteller = (storyteller && STORYTELLERS[storyteller])
+      ? storyteller
+      : (COLONY_TO_STORYTELLER[storyteller] || 'qingyun');
+    const resolvedColonyStoryteller = (storyteller && ColonySim.STORYTELLERS[storyteller])
+      ? storyteller
+      : (STORYTELLER_TO_COLONY[resolvedOpeningStoryteller] || 'classic_chronicler');
+
     const scDef = (scenario && OPENING_SCENARIOS[scenario]) ? OPENING_SCENARIOS[scenario] : null;
-    const stDef = STORYTELLERS[storyteller] || STORYTELLERS.qingyun;
+    const stDef = STORYTELLERS[resolvedOpeningStoryteller] || STORYTELLERS.qingyun;
     const dfDef = DIFFICULTY_PRESETS[difficulty] || DIFFICULTY_PRESETS.standard;
     const siteDef = LANDING_SITES[landingSite] || LANDING_SITES.qingyun_valley;
     const useWilderness = wildernessStart !== null ? !!wildernessStart : Boolean(scDef?.wildernessStart);
@@ -1538,7 +1580,7 @@ class LingShuGame {
       }
     }
 
-    // 初始门人：若来自初创掷骰阵容，按每位门人的姓名/身世/特质/技艺精准落盘；否则沿用经典默认门人
+    // 初始门人：优先使用初创四步向导掷骰阵容（自动补全 v5.0.0 ColonySim 事务矩阵与作息表）；其次支持自由沙盒重掷人物卡与默认门人
     if (scDef) {
       const partySpecs = Array.isArray(colonists)
         ? colonists.slice(0, Math.max(0, scDef.colonistCount || 0))
@@ -1568,25 +1610,49 @@ class LingShuGame {
         }
         const combatLv = Number(spec?.skills?.combat) || 0;
         if (combatLv > 6) d.dmg += Math.round((combatLv - 6) * 1.4);
-        return d;
+        return ColonySim.ensureDiscipleProfile(d, idx);
+      });
+    } else if (guided) {
+      this.disciples = [];
+    } else if (Array.isArray(startingColonists) && startingColonists.length > 0) {
+      const offsets = [[-48, 28, 'worker'], [48, 28, 'worker'], [-24, 56, 'soldier']];
+      this.disciples = startingColonists.slice(0, 3).map((cand, idx) => {
+        const [ox, oy, role] = offsets[idx % offsets.length];
+        const d = createDisciple(cx + ox, cy + oy, role, cand.name || '门人');
+        Object.assign(d, {
+          age: cand.age, childhood: cand.childhood, adulthood: cand.adulthood,
+          skills: { ...(cand.skills || {}) }, passions: { ...(cand.passions || {}) },
+          traits: [...(cand.traits || [])], schedule: [...(cand.schedule || [])],
+          colonyWorkPriorities: { ...(cand.workPriorities || {}) },
+          _colonySimRolled: true,
+        });
+        return ColonySim.ensureDiscipleProfile(d, idx);
       });
     } else {
-      // 启蒙模式孤身初醒（第3章迎首位门人苏清秋）；自由沙盒自带3位初始门人
-      this.disciples = guided ? [] : [
-        createDisciple(cx - 48, cy + 28, 'worker', '苏清秋'),
-        createDisciple(cx + 48, cy + 28, 'worker', '陈墨白'),
-        createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'),
+      this.disciples = [
+        ColonySim.ensureDiscipleProfile(createDisciple(cx - 48, cy + 28, 'worker', '苏清秋'), 1),
+        ColonySim.ensureDiscipleProfile(createDisciple(cx + 48, cy + 28, 'worker', '陈墨白'), 2),
+        ColonySim.ensureDiscipleProfile(createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'), 3),
       ];
     }
     this.beasts = [];
     this.ranch = null;
     Ranching.ensureRanchState(this);
+    this.fortress = null;
+    DwarfFortress.ensureFortressState(this);
     this.squadOrder = 'follow';
     this.preSiegePos = this.siegeBattleId = this.lastTacticalOrder = null;
     this.tacticalBar?.setPendingTargetMode(null);
     this._syncSquadOrderUi();
     if (this.tacticalBar) this.tacticalBar.selectedUnitIds = null;
-    this.enemies = { surface: [], cavern: [], siege: [] };
+    this.enemies = { surface: [], cavern: [], cavern_z2: [], cavern_z3: [], siege: [] };
+    this.townNpcs = [];
+    LivingWorld.stampTownsAndEcology(this);
+    const csInit = ColonySim.ensureColonySimState(this);
+    if (csInit && resolvedColonyStoryteller && ColonySim.STORYTELLERS[resolvedColonyStoryteller]) {
+      csInit.storyteller = resolvedColonyStoryteller;
+    }
+    ColonySim.stampAncientDanger(this);
     this.projectiles = [];
     this.effects = [];
     this.particles = [];
@@ -2753,6 +2819,8 @@ class LingShuGame {
     this.activeMegaSelection = null;
     this.activeZoneTool = null;
     this.zoneDrag = null;
+    this.activeOrderTool = null;
+    this.orderDrag = null;
   }
 
   setZoneTool(kind = null, opts = {}) {
@@ -3803,7 +3871,7 @@ class LingShuGame {
         if (this.ui?.radialWheelOpen) {
           this._cancelQHoldWheel();
         } else if (this.ui.currentModal) this.ui.closeModal();
-        else if (this.buildSelection || this.activeBlueprint || this.blueprintCaptureBox || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag) this.clearBuildSelection();
+        else if (this.buildSelection || this.activeBlueprint || this.blueprintCaptureBox || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag || this.activeOrderTool || this.orderDrag) this.clearBuildSelection();
         else this.ui.openModal('pause', null, { bypassLock: true });
       } else if (e.code === 'KeyT') {
         if (this.activeBlueprint && typeof this.buildSelection === 'string' && this.buildSelection.startsWith('__custom_bp__:')) {
@@ -3820,6 +3888,18 @@ class LingShuGame {
       } else if (e.code === 'Home' && EQUIPMENT.relics[this.player?.relic]?.recallEnabled) {
         e.preventDefault();
         if (!e.repeat) this.recallToSectHome();
+      } else if ((e.code === 'PageDown' || e.code === 'PageUp') && !this.ui?.currentModal && this.activeLayer !== 'siege') {
+        e.preventDefault();
+        if (!e.repeat) {
+          const curZ = this.activeLayer === 'surface' ? 0 : (this.activeLayer === 'cavern' ? -1 : (this.activeLayer === 'cavern_z2' ? -2 : -3));
+          const targetZ = e.code === 'PageDown' ? Math.max(-3, curZ - 1) : Math.min(0, curZ + 1);
+          if (targetZ !== curZ) {
+            const res = DwarfFortress.switchCavernDepth(this, targetZ);
+            if (!res?.ok && res?.reason) {
+              this.toast((res.reason === 'stair_required' || res.reason === 'stairs_required') ? '需在本层建造【旋转楼梯】方可继续深入地底！' : '当前无法切换地层深度', 'warn');
+            }
+          }
+        }
       } else if (e.code === 'KeyF') this._handleInteractKey();
       else if (e.code === 'KeyR') {
         if (e.repeat || this.ui?.currentModal) return;
@@ -3957,6 +4037,10 @@ class LingShuGame {
         this.zoneDrag.x2 = this.hoverTile.tx;
         this.zoneDrag.y2 = this.hoverTile.ty;
       }
+      if (this.orderDrag && this.hoverTile) {
+        this.orderDrag.x2 = this.hoverTile.tx;
+        this.orderDrag.y2 = this.hoverTile.ty;
+      }
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
@@ -3984,7 +4068,7 @@ class LingShuGame {
         return;
       }
       if (e.button === 2) {
-        if (this.buildSelection || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag) {
+        if (this.buildSelection || this.activeEdictSelection || this.activeMegaSelection || this.activeZoneTool || this.zoneDrag || this.activeOrderTool || this.orderDrag) {
           this.clearBuildSelection();
           this.audio.play('click');
           this.ui?.updateHud?.();
@@ -4024,6 +4108,16 @@ class LingShuGame {
             this.syncBackpack?.();
           }
           this.ui?.updateHud?.();
+          return;
+        }
+        if (this.activeOrderTool && this.hoverTile && this.activeLayer === 'surface') {
+          this.orderDrag = {
+            kind: this.activeOrderTool,
+            x1: this.hoverTile.tx,
+            y1: this.hoverTile.ty,
+            x2: this.hoverTile.tx,
+            y2: this.hoverTile.ty,
+          };
           return;
         }
         if (this.activeZoneTool && this.hoverTile && this.activeLayer === 'surface') {
@@ -4094,6 +4188,19 @@ class LingShuGame {
       if (Realm?.isSecretRealmActive?.(this)) {
         const rect = this.canvas.getBoundingClientRect();
         Realm.handleSecretRealmMouse?.(this, 'up', e.clientX - rect.left, e.clientY - rect.top, e.button);
+        return;
+      }
+      if (this.orderDrag) {
+        const drag = this.orderDrag;
+        this.orderDrag = null;
+        if (this.activeLayer === 'surface') {
+          const res = ColonySim.applyBoxOrder(this, drag.kind, drag.x1, drag.y1, drag.x2, drag.y2);
+          const def = ColonySim.ORDER_TOOLS[drag.kind];
+          if (res?.ok) {
+            this.audio?.play?.('click');
+            this.toast(`已下达【${def?.name || drag.kind}】指令，共标记 ${res.count} 处目标`, res.count > 0 ? 'good' : 'warn');
+          }
+        }
         return;
       }
       if (this.zoneDrag) {
@@ -4175,7 +4282,8 @@ class LingShuGame {
   }
 
   _updateMouseWorld() {
-    const W = this.canvas.width, H = this.canvas.height;
+    const W = this.renderer?._viewW || window.innerWidth || this.canvas.width;
+    const H = this.renderer?._viewH || window.innerHeight || this.canvas.height;
     this.mouse.worldX = (this.mouse.x - W / 2) / this.camera.zoom + this.camera.x;
     this.mouse.worldY = (this.mouse.y - H / 2) / this.camera.zoom + this.camera.y;
     this.hoverTile = {
@@ -4537,25 +4645,85 @@ class LingShuGame {
     const anchorTx = resolvedBld?.tx ?? tx;
     const anchorTy = resolvedBld?.ty ?? ty;
 
-    // 1a-0) 直接左键点击我方灵泉水闸 / 宗门出货箱 / 炼丹灶 / 田园工坊机器（一键投料或收取成品）
+    // 1a-0) 直接左键点击我方灵泉水闸 / 宗门出货箱 / 炼丹灶 / 田园工坊机器 / 屠宰台 / 要塞机关
     if (
-      this.activeLayer === 'surface' &&
       anchorTile?.building &&
       !anchorTile.building.blueprint &&
       !anchorTile.building.hostile &&
-      distTile <= 128 &&
-      (anchorTile.building.id === 'spirit_sluice' || anchorTile.building.id === 'shipping_bin' || anchorTile.building.id === 'alchemy_stove' || anchorTile.building.id === 'alchemy_hall' || ArtisanMachines.isArtisanBuilding(anchorTile.building.id))
+      distTile <= 128
     ) {
-      if (anchorTile.building.id === 'spirit_sluice') {
-        this.interactSpiritSluice(anchorTile, anchorTx, anchorTy);
-      } else if (anchorTile.building.id === 'shipping_bin') {
-        this.openShippingBinModal();
-      } else if (ArtisanMachines.isArtisanBuilding(anchorTile.building.id)) {
-        this.interactArtisanMachine(anchorTile, anchorTx, anchorTy);
-      } else {
-        this.ui?.openModal?.('craft', 'alchemy_pot', { bypassLock: true });
+      const bId = anchorTile.building.id;
+      if (bId === 'butcher_table') {
+        const res = Ranching.butcherCarcass(this);
+        if (res?.ok) {
+          this.audio.play('craft');
+          this.spawnParticles(tileCx, tileCy, '#f59e0b', 10, { gravity: 180, vyBias: -60, size: 2 });
+          this.syncBackpack();
+          this.ui?.renderHotbar?.();
+          this.ui?.updateHud?.();
+        } else {
+          this.colonyHud?.selectTile?.(anchorTx, anchorTy, { forceInspector: true });
+          this._toastToolHint(res?.reason === 'no_carcass' ? '背包暂无猎物尸体，击杀野兽或屠宰牲畜后会掉落尸体！' : '请在屠宰台旁整理背包再分解');
+        }
+        return;
       }
-      return;
+      if (bId === 'mech_lever') {
+        const res = DwarfFortress.pullLever(this, world, anchorTx, anchorTy);
+        if (res?.ok) {
+          this.audio.play('click');
+          this.ui?.updateHud?.();
+        } else {
+          this.colonyHud?.selectTile?.(anchorTx, anchorTy, { forceInspector: true });
+          this._toastToolHint(res?.reason === 'unlinked_lever' ? '该拉杆尚未绑定吊桥或自动门，请在右下检查卡点击「绑定附近吊桥」' : '拉动机关失败');
+        }
+        return;
+      }
+      if (bId === 'spiral_stair') {
+        const curZ = this.activeLayer === 'surface' ? 0 : (this.activeLayer === 'cavern' ? -1 : (this.activeLayer === 'cavern_z2' ? -2 : -3));
+        const nextZ = curZ > -3 ? curZ - 1 : 0;
+        const res = DwarfFortress.switchCavernDepth(this, nextZ);
+        if (res?.ok) {
+          this.audio.play('click');
+          this.ui?.updateHud?.();
+        }
+        return;
+      }
+      if (bId === 'magma_smelter' || bId === 'magma_forge' || bId === 'tavern_counter') {
+        this.colonyHud?.selectTile?.(anchorTx, anchorTy, { forceInspector: true });
+        return;
+      }
+      if (
+        this.activeLayer === 'surface' &&
+        (bId === 'spirit_sluice' || bId === 'shipping_bin' || bId === 'alchemy_stove' || bId === 'alchemy_hall' || ArtisanMachines.isArtisanBuilding(bId))
+      ) {
+        if (bId === 'spirit_sluice') {
+          this.interactSpiritSluice(anchorTile, anchorTx, anchorTy);
+        } else if (bId === 'shipping_bin') {
+          this.openShippingBinModal();
+        } else if (ArtisanMachines.isArtisanBuilding(bId)) {
+          this.interactArtisanMachine(anchorTile, anchorTx, anchorTy);
+        } else {
+          this.ui?.openModal?.('craft', 'alchemy_pot', { bypassLock: true });
+        }
+        return;
+      }
+    }
+
+    // 1a-0b) 地底深层专属资源直采（荧光菌木 / 精金矿脉）
+    if (
+      (this.activeLayer === 'cavern_z2' || this.activeLayer === 'cavern_z3') &&
+      tile?.resource &&
+      (tile.resource.type === 'fungus_tree' || tile.resource.type === 'adamantine_vein') &&
+      distTile <= 118
+    ) {
+      const hRes = DwarfFortress.harvestDepthResource(this, world, tx, ty);
+      if (hRes?.ok) {
+        this.audio.play(tile.resource ? 'mine' : 'pickup');
+        this.spawnParticles(tileCx, tileCy, tile.resource?.type === 'adamantine_vein' ? '#38f9d7' : '#a78bfa', 8, { gravity: 160, vyBias: -50, size: 2 });
+        this.syncBackpack();
+        this.ui?.updateHud?.();
+        return;
+      }
     }
 
     // 1a-1) 四类灵肥 (fertilizer / fert_speed / fert_quality / fert_retain) -> 撒于已垦灵田增肥催生保水提质
@@ -5683,6 +5851,9 @@ class LingShuGame {
       this.ui?.updateHud?.();
       return;
     }
+    if (LivingWorld.interactNearestTownNpc?.(this)) {
+      return;
+    }
     const { primary } = this.getNearbyInteractables();
     if (!primary) {
       this.toast('附近没有可交互的秘境传送阵、游商、战车、宗门大殿、星舰坠骸、废墟、成熟灵植、矿井、装配机或野生灵兽。');
@@ -6500,6 +6671,10 @@ class LingShuGame {
         cavern: typeof World.serializeWorld === 'function' ? World.serializeWorld(this.worlds.cavern) : this.worlds.cavern,
       },
     };
+    if (typeof DwarfFortress.prepareFortressSave === 'function') {
+      DwarfFortress.prepareFortressSave(this, payload);
+    }
+    return payload;
   }
 
   exportSaveJson() {
@@ -8021,6 +8196,9 @@ class LingShuGame {
         const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
         if (res.status === 404 || res.status === 405) {
           this._isStaticHost = true;
+        } else if (res.status === 400) {
+          const errBody = await res.json().catch(() => null);
+          console.warn('[LingShu Save 400]', slot, errBody?.error || errBody || 'bad_request');
         } else if (res.status === 409) {
           const body = await res.json().catch(() => null);
           if (
@@ -8836,6 +9014,11 @@ class LingShuGame {
     if (typeof SandboxFusion.hydrateSandboxFusion === 'function') {
       SandboxFusion.hydrateSandboxFusion(this, data.sandboxFusion ?? null);
     }
+    if (typeof DwarfFortress.hydrateFortressState === 'function') {
+      DwarfFortress.hydrateFortressState(this);
+    }
+    try { LivingWorld.stampTownsAndEcology?.(this); } catch (_) {}
+    try { ColonySim.ensureColonySimState?.(this); } catch (_) {}
     // 旧档的殖民地数据也会恢复征召指令，待其加载后再清除残留战场目标。
     for (const unit of [...this.disciples, ...this.beasts]) {
       if (Number.isFinite(unit.preX) && Number.isFinite(unit.preY)) {
@@ -9909,6 +10092,9 @@ class LingShuGame {
         }
 
         Ranching.updateRanching(this, simDt);
+        try { DwarfFortress.updateFortress?.(this, simDt); } catch (_) {}
+        try { LivingWorld.updateLivingWorld?.(this, simDt); } catch (_) {}
+        try { ColonySim.updateColonySim?.(this, simDt); } catch (_) {}
         updateDisciples(this, simDt);
         try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
         updateBeasts(this, simDt);

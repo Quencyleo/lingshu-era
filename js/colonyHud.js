@@ -1,6 +1,8 @@
 // Non-modal map controls. Keep the map and simulation owned by the game loop.
 import { BEAST_SPECIES, BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGORY_ORDER, TECHS, TILE_SIZE, getItemCategory } from './config.js';
 import * as Ranching from './ranching.js';
+import * as DwarfFortress from './dwarfFortress.js';
+import * as ColonySim from './colonySim.js';
 import { ARTISAN_MACHINE_RULES, PASTORAL_BUILDINGS } from './pastoralCatalog.js';
 import {
   SPRINKLER_INTERVAL_SEC, SPRINKLER_RADII,
@@ -31,8 +33,8 @@ export function prefersStoveCenter(g, tile, wx, wy) {
   return Math.hypot(wx - x, wy - y) <= TILE_SIZE / 4 && Math.hypot(g.player.x - x, g.player.y - y) <= 128;
 }
 
-const CATEGORIES = { basic: '基础营造', farming: '农田灵植', factory: '天工产线', defense: '防御军工', zones: '划区统筹', blueprints: '蓝图' };
-const CATEGORY_ALIAS = { survival: 'basic', colony: 'basic', wonder: 'basic', zone: 'zones', blueprint: 'blueprints', industry: 'factory' };
+const CATEGORIES = { basic: '基础营造', farming: '农田灵植', factory: '天工产线', defense: '防御军工', orders: '指令框选', zones: '划区统筹', blueprints: '蓝图' };
+const CATEGORY_ALIAS = { survival: 'basic', colony: 'basic', wonder: 'basic', order: 'orders', zone: 'zones', blueprint: 'blueprints', industry: 'factory' };
 const GROUPS = { materials: '建材', food: '灵粮', ore: '矿材', wargear: '军械' };
 const FEED_LABELS = { hybrid: '混合', belt: '传送带', warehouse: '仓库' };
 const FUNCTIONS = [
@@ -280,6 +282,23 @@ export class ColonyHudController {
     this.resonancePill.id = 'chResonancePill';
     this.resonancePill.style.cssText = 'position:fixed;right:10px;bottom:52px;z-index:32;pointer-events:none;display:flex;align-items:center;gap:6px;white-space:nowrap;';
     this.widgets.push(this.resonancePill);
+    this.depthBar = widget('chDepthBar', 'ch-depth-bar ch-panel', '地层深度');
+    this.depthBar.style.cssText = 'position:fixed;left:10px;bottom:56px;z-index:34;pointer-events:auto;display:flex;align-items:center;gap:4px;padding:4px 6px;';
+    this.depthButtons = {};
+    for (const [z, lbl] of [[0, '地表 Z0'], [-1, '岩穴 Z-1'], [-2, '菌林 Z-2'], [-3, '熔岩 Z-3']]) {
+      const btn = button(this.depthBar, 'ch-btn sm', lbl, () => {
+        const res = DwarfFortress.switchCavernDepth(this.game, z);
+        if (!res?.ok && res?.reason) {
+          this.game.toast?.((res.reason === 'stair_required' || res.reason === 'stairs_required') ? '需在本层建造【旋转楼梯】方可继续深入地底' : '当前无法切换该地层', 'warn');
+        } else {
+          this.game.audio?.play?.('click');
+          this.game.ui?.updateHud?.();
+        }
+        this.update();
+      });
+      btn.dataset.depthZ = String(z);
+      this.depthButtons[z] = btn;
+    }
     this.mountResources();
     this.mountDrawer();
     this.mountFunctions();
@@ -601,6 +620,19 @@ export class ColonyHudController {
       }
       ui.draft = action('征召', () => this.draft(b), 'draft-toggle-btn');
       ui.draft.dataset.discipleId = b.id ?? '';
+      if (b.strangeMood) {
+        ui.strangeMoodBtn = action('交付锻造绝品', () => {
+          const res = DwarfFortress.fulfillStrangeMood(g, b);
+          if (res?.ok) {
+            g.audio?.play?.('gong');
+            g.syncBackpack?.();
+            g.ui?.updateHud?.();
+          } else {
+            g.toast?.(res?.reason === 'insufficient_stock' ? '所需奇思材料不足，请先备齐材料' : '当前无法交付奇思材料', 'warn');
+          }
+          this.refreshInspector();
+        }, 'primary');
+      }
       action('装备军械', () => this.equip(b));
       action('定位', locate);
       action('详情', () => {
@@ -649,6 +681,91 @@ export class ColonyHudController {
         ui.artisanCollect = action('收取成品', () => this.collectPastoralMachine(sel), 'primary');
         ui.artisanCollect.dataset.artisanAction = 'collect';
       }
+      if (b.id === 'butcher_table') {
+        ui.butcherBtn = action('屠宰分解', () => {
+          const res = Ranching.butcherCarcass(g);
+          if (res?.ok) {
+            g.audio?.play?.('craft');
+            g.syncBackpack?.();
+            g.ui?.renderHotbar?.();
+            g.ui?.updateHud?.();
+          } else {
+            g.toast?.(res?.reason === 'no_carcass' ? '背包暂无猎物尸体，请先狩猎或屠宰牲畜' : '当前无法分解尸体', 'warn');
+          }
+          this.refreshInspector();
+        }, 'primary');
+        ui.butcherBtn.dataset.fortressAction = 'butcher';
+      }
+      if (b.id === 'mech_lever') {
+        ui.leverPull = action('拉动机关', () => {
+          const res = DwarfFortress.pullLever(g, currentWorld(g), sel.tx, sel.ty);
+          if (res?.ok) {
+            g.audio?.play?.('click');
+            g.ui?.updateHud?.();
+          } else {
+            g.toast?.(res?.reason === 'unlinked_lever' ? '尚未绑定目标，请先点击「绑定附近吊桥」' : '无法拉动拉杆', 'warn');
+          }
+          this.refreshInspector();
+        }, 'primary');
+        ui.leverLink = action('绑定附近吊桥', () => {
+          const w = currentWorld(g);
+          let best = null, bestD = 999;
+          for (let dy = -14; dy <= 14; dy++) {
+            for (let dx = -14; dx <= 14; dx++) {
+              const t = worldTile(w, sel.tx + dx, sel.ty + dy);
+              const tb = t?.building;
+              if (!tb || tb.blueprint || tb.hostile) continue;
+              if (tb.id !== 'drawbridge' && tb.id !== 'auto_door') continue;
+              const dd = Math.hypot(dx, dy);
+              if (dd < bestD) { bestD = dd; best = { tx: sel.tx + dx, ty: sel.ty + dy }; }
+            }
+          }
+          if (!best) {
+            g.toast?.('14 格内未发现已竣工的升降吊桥或自动门', 'warn');
+            return;
+          }
+          const res = DwarfFortress.linkLeverToTarget(g, sel.tx, sel.ty, best.tx, best.ty, layer(g));
+          if (res?.ok) {
+            g.audio?.play?.('build');
+            g.toast?.(`机械拉杆已连动至 (${best.tx}, ${best.ty})`, 'good');
+          } else {
+            g.toast?.(res?.reason === 'insufficient_stock' ? '绑定拉杆需要 1 枚【机械连杆】' : '拉杆连动失败', 'warn');
+          }
+          this.refreshInspector();
+        });
+      }
+      if (b.id === 'spiral_stair') {
+        action('下潜一层', () => {
+          const curZ = layer(g) === 'surface' ? 0 : (layer(g) === 'cavern' ? -1 : (layer(g) === 'cavern_z2' ? -2 : -3));
+          const res = DwarfFortress.switchCavernDepth(g, Math.max(-3, curZ - 1));
+          if (!res?.ok) g.toast?.('已达最深地层或需楼梯通道', 'warn');
+          else g.audio?.play?.('click');
+          this.update();
+        }, 'primary');
+        action('上行一层', () => {
+          const curZ = layer(g) === 'surface' ? 0 : (layer(g) === 'cavern' ? -1 : (layer(g) === 'cavern_z2' ? -2 : -3));
+          const res = DwarfFortress.switchCavernDepth(g, Math.min(0, curZ + 1));
+          if (res?.ok) g.audio?.play?.('click');
+          this.update();
+        });
+      }
+      if (b.id === 'magma_smelter' || b.id === 'magma_forge') {
+        const quickRecipes = b.id === 'magma_smelter'
+          ? [['炼精金锭', 'smelt_adamantine_bar'], ['炼精铁', 'smelt_iron']]
+          : [['铸机械连杆', 'craft_mechanism_gear'], ['炼精金锭', 'smelt_adamantine_bar']];
+        for (const [btnLbl, rid] of quickRecipes) {
+          action(btnLbl, () => {
+            const res = DwarfFortress.craftAtMagmaStation(g, currentWorld(g), sel.tx, sel.ty, rid, 1);
+            if (res?.ok) {
+              g.audio?.play?.('craft');
+              g.toast?.(`已排入免燃料地热队列：${btnLbl}`, 'good');
+            } else {
+              g.toast?.(res?.reason === 'magma_required' ? '请将地热炉建造在岩浆池相邻格方可免燃料运转' : '原料库存不足', 'warn');
+            }
+            this.refreshInspector();
+          }, 'primary');
+        }
+      }
       if (isIndustrial(BUILDINGS[b.id] || b)) {
         action('旋转', () => this.editMachine(sel, () => { b.dir = ((b.dir ?? 1) + 1) % 4; }));
         ui.overlay = action('物流视图 F3', () => this.toggleLogisticsOverlay());
@@ -682,6 +799,18 @@ export class ColonyHudController {
           this.openArchitect('zones');
           if (kind === 'crop') this.chooseZone('growing');
         });
+      }
+      if (kind === 'tile' && ['cavern', 'cavern_z2', 'cavern_z3'].includes(layer(g)) && !(b.engraving || b.engraved)) {
+        action('雕刻历史浮雕', () => {
+          const res = DwarfFortress.engraveTile(g, currentWorld(g), sel.tx, sel.ty);
+          if (res?.ok) {
+            g.audio?.play?.('craft');
+            g.toast?.('已在石面上刻下宗门浮雕，大厅美观度提升！', 'good');
+          } else {
+            g.toast?.('该格已雕刻或无法雕刻', 'warn');
+          }
+          this.refreshInspector();
+        }, 'primary');
       }
     }
     delete this.lastSig.inspector;
@@ -881,20 +1010,38 @@ export class ColonyHudController {
     const hp = number(d.hp) + '/' + number(d.maxHp || BUILDINGS[d.id]?.hp || 100);
     const location = '地块 ' + tx + ', ' + ty;
     if (kind === 'disciple') {
+      ColonySim.ensureDiscipleProfile(d);
       const mood = number(d.mood ?? 75);
       const values = { hp: number(d.hp), mood, hunger: number(d.needs?.hunger ?? d.hunger ?? 88),
         rest: number(d.needs?.rest ?? 88), recreation: number(d.needs?.recreation ?? 82), comfort: number(d.needs?.comfort ?? 70) };
       const gear = [d.loadout?.armor, d.loadout?.rifle].filter(Boolean).map(itemName).join(' · ') || '未装备';
-      const task = d.currentTask?.name || d.activeZoneTask?.name || d.state || (d.drafted ? '征召待命' : '待命');
-      const title = d.title?.name || d.title || d.bg || (d.role === 'soldier' ? '战斗门人' : '门人');
-      if (!this.changed('inspector', [d.name, title, task, gear, d.drafted, hp, ...Object.values(values)].join('|'))) return;
-      header(d.name || '门人', title + ' · ' + task, d.drafted ? '已征召' : '心情 ' + mood, d.drafted ? 'drafted' : mood < 20 ? 'critical' : mood < 40 ? 'warn' : 'ok');
+      const task = d.mentalBreak ? `精神崩溃：${d.mentalBreak.name}` : (d.currentTask?.name || d.activeZoneTask?.name || d.state || (d.drafted ? '征召待命' : '待命'));
+      const title = d.adulthood || d.title?.name || d.title || d.bg || (d.role === 'soldier' ? '战斗门人' : '门人');
+      const thoughtInfo = ColonySim.computeColonistThoughts(g, d);
+      const topSkills = ColonySim.SKILL_DEFS
+        .map(sk => ({ name: sk.name, val: d.skills?.[sk.id] || 0, p: d.passions?.[sk.id] || 0 }))
+        .sort((a, b) => (b.val + b.p * 3) - (a.val + a.p * 3))
+        .slice(0, 3)
+        .map(s => `${s.name}${s.val}${s.p === 2 ? '★★' : (s.p === 1 ? '★' : '')}`)
+        .join(' · ');
+      const traitsTxt = (d.traits || []).map(tid => ColonySim.getTraitDisplayName(tid)).join(' · ') || '无特殊性格';
+      const thoughtsTxt = (thoughtInfo.thoughts || []).slice(0, 3).map(t => `${t.label}${t.delta > 0 ? '+' : ''}${t.delta}`).join(' · ') || '心境平稳';
+      const schedMode = ColonySim.SCHEDULE_MODES[d._scheduleMode || 'anything']?.name || '自由';
+      if (!this.changed('inspector', [d.name, title, task, gear, d.drafted, hp, topSkills, traitsTxt, thoughtsTxt, schedMode, ...Object.values(values)].join('|'))) return;
+      header(d.name || '门人', title + ' · ' + task, d.mentalBreak ? d.mentalBreak.name : (d.drafted ? '已征召' : `心情 ${mood} · ${schedMode}`),
+        d.mentalBreak ? 'critical' : (d.drafted ? 'drafted' : mood < 25 ? 'critical' : mood < 45 ? 'warn' : 'ok'));
       for (const [key, value] of Object.entries(values)) {
         const bar = ui.bars[key];
         label(bar.text, key === 'hp' ? hp : value);
         bar.fill.style.width = percent(value / (key === 'hp' ? d.maxHp || 100 : 100)) + '%';
       }
+      this.row('专长 / 特性', `${topSkills}  [${traitsTxt}]`);
+      this.row('心情细目', thoughtsTxt);
       this.row('军械', gear);
+      if (d.strangeMood) {
+        const demands = (d.strangeMood.demands || []).map(it => `${itemName(it.itemId)} ${number(g.inv?.[it.itemId])}/${it.count ?? it.qty ?? 1}`).join(' · ');
+        this.row('奇思异境', demands || '灵感涌现中');
+      }
       label(ui.draft, d.drafted ? '解召' : '征召');
       ui.draft.classList.toggle('drafted', !!d.drafted);
     } else if (kind === 'building') {
@@ -1068,6 +1215,25 @@ export class ColonyHudController {
           }
         } else {
           this.row('耐久', hp, d.hp / (d.maxHp || def.hp || 100));
+          if (d.id === 'butcher_table') {
+            const sum = Ranching.getHeldCarcassSummary ? Ranching.getHeldCarcassSummary(g) : null;
+            const heldTxt = sum?.total > 0
+              ? Object.entries(sum.byId).filter(([, n]) => n > 0).map(([cid, n]) => `${itemName(cid)}×${n}`).join(' · ')
+              : '暂无猎物尸体';
+            this.row('待分解尸体', heldTxt);
+          } else if (d.id === 'mech_lever') {
+            const links = Array.isArray(d.linkedTargets) ? d.linkedTargets : (d.linkedTarget ? [d.linkedTarget] : []);
+            this.row('机关状态', d.pulled ? '已拉下（启动）' : '复位（待命）');
+            this.row('连动目标', links.length ? links.map(lt => `(${lt.tx}, ${lt.ty})`).join(' · ') : '未绑定');
+          } else if (d.id === 'drawbridge') {
+            this.row('桥体状态', d.raised ? '已升起（封锁通道）' : '已放下（允许通行）');
+          } else if (d.id === 'magma_smelter' || d.id === 'magma_forge') {
+            const nearMagma = DwarfFortress.isAdjacentToMagma(world, tx, ty, def.sizeW || 1, def.sizeH || 1);
+            this.row('地热供能', nearMagma ? '岩浆连通 · 免燃料 2× 速' : '未邻接岩浆池');
+            if (Array.isArray(d.magmaQueue) && d.magmaQueue.length > 0) {
+              this.row('当前队列', `${d.magmaQueue[0].recipeId}（共 ${d.magmaQueue.length} 项）`, d.magmaQueue[0].progress || 0);
+            }
+          }
           if (powerNeed) this.row('供电', fmt(powerActual) + ' / ' + powerNeed + ' kW');
           if (def.dmg) this.row('伤害 / 射程', def.dmg + ' / ' + def.range);
           this.row('用途', def.desc || '宗门设施');
@@ -1099,8 +1265,10 @@ export class ColonyHudController {
           ruin_floor: '废墟地砖', ruin_wall: '废墟残垣', cursed: '煞气荒地', siege_stone: '城关青石',
           lava_moat: '熔岩护城河', poison_moat: '瘴毒壕沟', void_space: '星海虚空', space_deck: '仙舰甲板',
           cavern: '地下矿洞', reclaimed_land: '填海灵土', spirit_rift: '地脉裂隙',
+          fungus_floor: '幽暗菌毯', lava: '炽热岩浆', magma_tile: '炽热岩浆', basalt: '深层玄武岩',
         };
         this.row('地表', GROUND_LABELS[tile?.ground] || tile?.ground || '未知');
+        if (tile?.engraving || tile?.engraved) this.row('浮雕铭文', tile.engraving || tile.engraved?.text || '历史浮雕');
         this.row('资源', tile?.resource?.name || itemName(tile?.resource?.item) || '无');
         this.row('储量', tile?.resource?.reserves ?? '无');
       }
@@ -1185,16 +1353,17 @@ export class ColonyHudController {
     s.architectOpen = true;
     s.architectCategory = cat;
     s.zoneSubMode = cat === 'zones';
-    if (s.zoneSubMode && g.buildSelection) g.clearBuildSelection?.();
+    s.orderSubMode = cat === 'orders';
+    if ((s.zoneSubMode || s.orderSubMode) && g.buildSelection) g.clearBuildSelection?.();
     this.update();
     return true;
   }
 
   closeArchitect(cancel) {
-    this.state.architectOpen = this.state.zoneSubMode = false;
+    this.state.architectOpen = this.state.zoneSubMode = this.state.orderSubMode = false;
     if (cancel) {
       if (this.game.clearBuildSelection) this.game.clearBuildSelection();
-      else this.game.buildSelection = this.game.activeZoneTool = null;
+      else this.game.buildSelection = this.game.activeZoneTool = this.game.activeOrderTool = null;
     }
     this.update();
     return false;
@@ -1203,6 +1372,7 @@ export class ColonyHudController {
   categoryAllowed(cat) {
     const g = this.game;
     if ((cat === 'factory' || cat === 'blueprints') && (layer(g) !== 'surface' || !canUseFactory(g))) return false;
+    if (cat === 'orders') return layer(g) === 'surface';
     return cat !== 'zones' || layer(g) === 'surface';
   }
 
@@ -1232,6 +1402,7 @@ export class ColonyHudController {
     this.grid = element(wrap, 'ch-arch-grid');
     this.buildButtons = new Map();
     this.mountZones(wrap);
+    this.mountOrders(wrap);
     const detail = element(this.drawer, 'ch-arch-detail');
     const head = element(detail, 'ch-arch-detail-head');
     this.detailName = element(head, 'ch-arch-detail-name');
@@ -1405,6 +1576,49 @@ export class ColonyHudController {
     this.update();
   }
 
+  mountOrders(parent) {
+    this.ordersPanel = element(parent, 'ch-zone-tools');
+    const bar = element(this.ordersPanel, 'zone-toolbar');
+    bar.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;position:static;transform:none;padding:4px';
+    this.orderButtons = {};
+    for (const [id, def] of Object.entries(ColonySim.ORDER_TOOLS)) {
+      const btn = button(bar, 'ch-btn sm', def.name, () => this.chooseOrderTool(id));
+      btn.dataset.orderTool = id;
+      btn.style.borderLeft = `3px solid ${def.color}`;
+      this.orderButtons[id] = btn;
+    }
+    this.orderClearBtn = button(this.ordersPanel, 'ch-btn sm danger', '清除当前指令工具', () => this.chooseOrderTool(null));
+    this.orderClearBtn.style.marginTop = '4px';
+    show(this.ordersPanel, false);
+  }
+
+  chooseOrderTool(toolId) {
+    const g = this.game;
+    if (layer(g) !== 'surface') return;
+    g.clearBuildSelection?.();
+    g.activeZoneTool = null;
+    g.activeOrderTool = toolId && ColonySim.ORDER_TOOLS[toolId] ? toolId : null;
+    if (g.activeOrderTool) {
+      const def = ColonySim.ORDER_TOOLS[g.activeOrderTool];
+      g.toast?.(`已启用【${def.name}】：左键在地图上拖拽框选，右键或 Esc 退出`, 'good');
+    }
+    this.update();
+  }
+
+  renderOrders() {
+    const g = this.game;
+    const active = g.activeOrderTool || null;
+    if (!this.changed('orders', String(active))) return;
+    for (const [id, btn] of Object.entries(this.orderButtons || {})) {
+      btn.classList.toggle('active', active === id);
+      btn.setAttribute('aria-pressed', String(active === id));
+    }
+    const def = active ? ColonySim.ORDER_TOOLS[active] : null;
+    label(this.detailName, def?.name || '指令框选');
+    label(this.detailBody, def?.desc || '选择采矿、砍伐、收获、狩猎、拆除或解禁指令，在地图上拖拽框选即可批量下令，门人将按优先级自动执行。');
+    label(this.detailFoot, '[左键拖拽框选]  [右键/Esc] 取消');
+  }
+
   renderDrawer() {
     const s = this.state, g = this.game;
     show(this.drawer, s.architectOpen);
@@ -1412,23 +1626,36 @@ export class ColonyHudController {
     if (!this.categoryAllowed(s.architectCategory)) {
       s.architectCategory = 'basic';
       s.zoneSubMode = false;
+      s.orderSubMode = false;
     }
     const cat = s.architectCategory;
+    s.zoneSubMode = cat === 'zones';
+    s.orderSubMode = cat === 'orders';
     for (const [key, btn] of Object.entries(this.categories)) {
       show(btn, this.categoryAllowed(key));
       btn.classList.toggle('active', cat === key);
     }
-    show(this.grid, !s.zoneSubMode);
-    show(this.search, !s.zoneSubMode);
-    show(this.zoneTitle, s.zoneSubMode);
+    const subMode = s.zoneSubMode || s.orderSubMode;
+    show(this.grid, !subMode);
+    show(this.search, !subMode);
+    show(this.zoneTitle, subMode);
     show(this.zones, s.zoneSubMode);
+    show(this.ordersPanel, s.orderSubMode);
     if (this.search.value !== s.architectSearch) this.search.value = s.architectSearch;
     if (s.zoneSubMode) {
+      label(this.zoneTitle, '拖动地图划定区域');
       delete this.lastSig.detail;
       this.renderZones();
       return;
     }
+    if (s.orderSubMode) {
+      label(this.zoneTitle, '拖动地图批量下达指令');
+      delete this.lastSig.detail;
+      this.renderOrders();
+      return;
+    }
     delete this.lastSig.zones;
+    delete this.lastSig.orders;
     const search = s.architectSearch.trim().toLowerCase();
     const list = this.catalog().filter(d => !search || (d.name + ' ' + d.id).toLowerCase().includes(search));
     const key = cat + '|' + list.map(b => b.id + '/' + b.name).join('|');
@@ -1579,6 +1806,30 @@ export class ColonyHudController {
     this.renderDrawer();
     this.renderFunctions();
     this.renderResonancePill();
+    this.renderDepthBar();
+  }
+
+  renderDepthBar() {
+    if (!this.depthBar) return;
+    const g = this.game;
+    const curLayer = layer(g);
+    const inUnderground = curLayer === 'cavern' || curLayer === 'cavern_z2' || curLayer === 'cavern_z3';
+    const fState = DwarfFortress.ensureFortressState(g);
+    const hasStair = Boolean(
+      inUnderground
+      || (fState && ((fState.activeDepth || 0) < 0 || Object.keys(fState.stairs || {}).length > 0))
+      || (g.worlds?.surface?.buildingIndex && Array.from(g.worlds.surface.buildingIndex.values()).some(t => t?.building?.id === 'spiral_stair' && !t.building.blueprint))
+    );
+    const visible = curLayer !== 'siege' && hasStair;
+    show(this.depthBar, visible);
+    if (!visible) return;
+    const curZ = curLayer === 'surface' ? 0 : (curLayer === 'cavern' ? -1 : (curLayer === 'cavern_z2' ? -2 : -3));
+    if (!this.changed('depthBar', `${curZ}:${Object.keys(fState?.stairs || {}).length}`)) return;
+    for (const [zStr, btn] of Object.entries(this.depthButtons || {})) {
+      const z = Number(zStr);
+      btn.classList.toggle('active', z === curZ);
+      btn.setAttribute('aria-pressed', String(z === curZ));
+    }
   }
 
   renderResonancePill() {

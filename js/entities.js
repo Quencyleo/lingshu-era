@@ -38,6 +38,9 @@ import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
 import * as BossPatterns from './bossPatterns.js';
+import * as DwarfFortress from './dwarfFortress.js';
+import * as LivingWorld from './livingWorld.js';
+import * as ColonySim from './colonySim.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
 
 const MAX_MOVE_STEPS = 16;
@@ -1902,7 +1905,8 @@ export function updateLootDrops(game, dt) {
         game.audio?.play?.('loot_magnet_pickup', { combo: game._lootCombo });
         game.spawnParticles?.(p.x, p.y - 6, d.color || '#38f9d7', d.rarity === 'legendary' ? 9 : 4);
         if (!d.visualOnly) {
-          game.spawnFloat?.(p.x, p.y - 22 - (pickedCount % 3) * 12, `+${d.qty} ${d.name}`, d.color || '#38f9d7');
+          const dropName = d.name || CFG.ITEMS?.[d.itemId]?.name || CFG.EQUIPMENT?.weapons?.[d.itemId]?.name || d.itemId || '物资';
+          game.spawnFloat?.(p.x, p.y - 22 - (pickedCount % 3) * 12, `+${d.qty} ${dropName}`, d.color || '#38f9d7');
         }
         game.lootDrops.splice(i, 1);
         pickedCount += 1;
@@ -2724,6 +2728,8 @@ export function getPlayerStats(game) {
   const blessingMods = getSafeExpeditionBlessingMods(game);
   const fusionMods = SandboxFusion.getFusionStatModifiers(game);
   const pastoralMods = ArtisanMachines.getActivePastoralBuffModifiers(game);
+  const artifactMods = DwarfFortress.getArtifactPassiveBonuses(game);
+  if (artifactMods?.atkBonus > 0) dmg += artifactMods.atkBonus;
   if ((weapon.type === 'melee' || weapon.type === 'magic') && ownsSettlement(game, 'xuantian')) dmg *= 1.20;
   if ((weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) && ownsSettlement(game, 'chiyan')) dmg *= 1.25;
   if (weapon.type === 'melee' || weapon.type === 'magic') {
@@ -2755,7 +2761,7 @@ export function getPlayerStats(game) {
   if (armyBonus.hpMult > 1) maxHp = Math.round(maxHp * armyBonus.hpMult);
   if (ngMods?.active && ngMods.hpMult && ngMods.hpMult !== 1) maxHp = Math.max(40, Math.round(maxHp * ngMods.hpMult));
   const maxQi = realm.maxQi;
-  let def = Math.round(armor.def * affixState.armorMult) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0) + (pastoralMods.defBonus || 0);
+  let def = Math.round(armor.def * affixState.armorMult) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0) + (pastoralMods.defBonus || 0) + (artifactMods?.defBonus || 0);
   if (hasSectElder(game, 'war_elder')) def = Math.round(def * 1.2);
   if (anatomyMods.defMult !== 1) def = Math.max(0, Math.round(def * anatomyMods.defMult));
   if (fusionMods.defMult !== 1) def = Math.max(0, Math.round(def * fusionMods.defMult));
@@ -4235,6 +4241,10 @@ export function playerAttack(game, worldX, worldY) {
     }
   }
 
+  // v4.0.0 境界左键招式觉醒：每突破 1 重境界，左键普通攻击永久叠加 1 道可见实机招式（剑气波/双翼刃/落雷/碎岩罡/追踪飞剑/紫霄雷链/量子星爆）
+  if (typeof LivingWorld.triggerRealmLeftClickEvolutions === 'function') {
+    LivingWorld.triggerRealmLeftClickEvolutions(game, worldX, worldY, angle, stats.dmg);
+  }
   // ⚔️ 血月誓约共鸣态 (game._oathResonanceReady)：掌门挥剑/出招即刻引动双剑合璧金红破军剑气！
   if (game._oathResonanceReady && (p._oathResonancePulseCd || 0) <= 0) {
     p._oathResonancePulseCd = 1.8;
@@ -5070,8 +5080,10 @@ export function triggerBreakthrough(game) {
   game.effects.push({ type: 'lightning', x1: p.x, y1: p.y - 260, x2: p.x, y2: p.y, life: 0.65, color: '#e9c46a' });
   game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 150, life: 0.5, maxLife: 0.5, color: '#e9c46a' });
   game.spawnParticles(p.x, p.y, '#e9c46a', 28);
-  game.toast(`⚡ 天劫降临！突破至【${next.name}】！获 +1 道果点（按 K 点亮修为大道树）！`, 'good');
-  game.addLog(`九霄惊雷劈落，掌门成功渡劫突破至【${next.name}】，感悟大道获 +1 道果点！`, 'gold');
+  const evo = LivingWorld.REALM_LEFT_CLICK_EVOLUTIONS?.[p.realm] || null;
+  const evoMsg = evo ? ` 左键觉醒新招【${evo.name}】！` : '';
+  game.toast(`天劫降临！突破至【${next.name}】！${evoMsg}获 +1 道果点（按 K 点亮大道树）！`, 'good');
+  game.addLog(`九霄惊雷劈落，掌门突破至【${next.name}】${evo ? `，左键攻击永久觉醒【${evo.name}】` : ''}！`, 'gold');
 }
 
 function gainDiscipleXp(game, d, amount) {
@@ -5524,7 +5536,21 @@ export function updateDisciples(game, dt) {
     const dRoomBonus = getDiscipleRoomBonuses(world, d.x, d.y);
     d.inBedroom = dRoomBonus.inBedroom;
     d.rainHat = isRaining && !dRoomBonus.dryInRain && !dFootTileEarly?.overheadMountain;
-    d.workTimer = Math.max(0, d.workTimer - dt);
+    const csMods = isPermDisciple ? ColonySim.getColonistModifiers(d) : { workSpeedMult: 1.0, moveMult: 1.0 };
+    d.workTimer = Math.max(0, d.workTimer - dt * (csMods.workSpeedMult || 1.0));
+    if (d.mentalBreak) {
+      d.state = `崩溃·${d.mentalBreak.name}`;
+      if (!d.bubble) d.bubble = { text: '心神烦乱，实在无心干活...', timer: 3.0 };
+      const wanderAng = (game.elapsed * 0.7 + dIdx * 2.1) % (Math.PI * 2);
+      const stepDist = 28 * dt;
+      const nx = d.x + Math.cos(wanderAng) * stepDist;
+      const ny = d.y + Math.sin(wanderAng) * stepDist;
+      if (!isTileBlocked(world, Math.floor(nx / TILE_SIZE), Math.floor(ny / TILE_SIZE))) {
+        d.x = nx;
+        d.y = ny;
+      }
+      continue;
+    }
     d.inspirationCd = Math.max(0, (d.inspirationCd || 0) - dt);
     d.aidFloatCd = Math.max(0, (d.aidFloatCd || 0) - dt);
     if (d.bubble) {
@@ -7796,9 +7822,15 @@ export function isTerritorialBoss(en) {
     && !en._bloodMoonWaveTag && !en.isRiftEnemy && !en.isRiftBoss && !en.raidId && !en.isRaid);
 }
 
-// 血条与顶部通知使用相同的可见判定。剧情、裂隙及其他层的首领维持原表现。
+// 血条与顶部通知使用相同的可见判定。剧情、裂隙及其他层的首领维持原表现；巨型世界首领仅在 22 格内遇敌时显现血条。
 export function showsBossBar(game, en) {
-  return !!(en?.isBoss && en.hp > 0 && (game?.activeLayer !== 'surface' || en.aggro || !isTerritorialBoss(en)));
+  if (!en?.isBoss || en.hp <= 0) return false;
+  if (en.isColossalTitan && game?.activeLayer === 'surface') {
+    const p = game.player;
+    if (!p) return false;
+    return Math.hypot(en.x - p.x, en.y - p.y) <= 22 * TILE_SIZE;
+  }
+  return !!(game?.activeLayer !== 'surface' || en.aggro || !isTerritorialBoss(en));
 }
 
 export function canPursueOutsideGate(en, target, center) {
@@ -9800,6 +9832,17 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     if (opts?.fromPlayer && game.player && activeAffixes?.has('swift_wind')) {
       game.player.swiftWindTimer = 2.0;
       game.spawnParticles?.(game.player.x, game.player.y, '#38f9d7', 6);
+    }
+    if (enemy.isColossalTitan && enemy.typeId) {
+      game.stats ??= {};
+      game.stats.titansDefeated ??= {};
+      game.stats.titansDefeated[enemy.typeId] = true;
+      game.toast?.(`巨神【${enemy.name}】轰然倒塌！前往各聚落镇长处可领取丰厚赏金！`, 'gold');
+    }
+    if (enemy.canCapture && !enemy._captured && game.activeLayer === 'surface' && Math.random() < 0.65) {
+      enemy._captured = true;
+      ColonySim.captureDownedRaider(game, enemy);
+      return;
     }
     finalizeEnemyDeath(game, enemy, opts?.fromPlayer === true && !opts.fromRemote && !opts.fromCoop);
   }

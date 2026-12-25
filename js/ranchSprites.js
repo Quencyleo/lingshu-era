@@ -517,4 +517,72 @@ export function registerRanchSprites(sprites, helpers) {
     px(ctx, 3, 12, 2, 2, '#694326');
     px(ctx, 11, 12, 2, 2, '#694326');
   });
+
+  // 4d) 兽尸三档 (carcass_small / carcass_medium / carcass_large — 16x16)
+  sprites.items.carcass_small = mk16('#241410', (ctx) => {
+    pxEllipse(ctx, 8, 9, 5.2, 3.6, '#b87654');
+    pxEllipse(ctx, 8, 8, 4.2, 2.8, '#dfa482');
+    px(ctx, 6, 6, 4, 6, '#e6d3ad'); // 麻布扎带
+    px(ctx, 7, 5, 2, 7, '#a87d4f'); // 麻绳捆结
+    px(ctx, 11, 6, 3, 2, '#f8fafc'); // 露角羽毛
+  });
+  sprites.items.carcass_medium = mk16('#26120e', (ctx) => {
+    pxEllipse(ctx, 8, 9, 6.2, 4.2, '#8b4c39');
+    pxEllipse(ctx, 8, 8, 5.2, 3.3, '#ba6d55');
+    px(ctx, 3, 7, 3, 4, '#6b3a26'); // 兽皮裹边
+    px(ctx, 10, 7, 3, 4, '#6b3a26');
+    px(ctx, 5, 6, 2, 6, '#d4a652'); // 双道猎绳
+    px(ctx, 9, 6, 2, 6, '#d4a652');
+    px(ctx, 12, 5, 2, 2, '#f5efe0'); // 骨角
+  });
+  sprites.items.carcass_large = mk16('#220f0b', (ctx) => {
+    px(ctx, 2, 4, 12, 9, '#6e3426');
+    px(ctx, 3, 5, 10, 7, '#a84f3b');
+    px(ctx, 4, 6, 8, 5, '#cf765d');
+    px(ctx, 4, 4, 2, 9, '#b88b5a'); // 粗麻捆索
+    px(ctx, 10, 4, 2, 9, '#b88b5a');
+    px(ctx, 2, 6, 2, 3, '#f5efe0'); // 粗骨端
+    px(ctx, 12, 6, 2, 3, '#f5efe0');
+    px(ctx, 6, 7, 4, 2, '#e2b99b');
+  });
+
+  // 4e) 屠宰台 (butcher_table — 64x32 + 16x16)
+  sprites.buildings.butcher_table = makeOutlinedSprite(64, 32, '#1c120b', (ctx) => {
+    // 粗实木桌腿与底横梁
+    px(ctx, 6, 20, 5, 10, '#5c381c');
+    px(ctx, 53, 20, 5, 10, '#5c381c');
+    px(ctx, 11, 24, 42, 3, '#6e4524');
+    // 厚重橡木砧板台面
+    px(ctx, 4, 10, 56, 12, '#7c4b23');
+    px(ctx, 5, 11, 54, 9, '#b88450');
+    px(ctx, 6, 12, 52, 6, '#d8aa74');
+    px(ctx, 5, 19, 54, 2, '#5c381c');
+    // 左侧木托盘 + 斩骨铁刀
+    px(ctx, 9, 13, 18, 5, '#8f5d32');
+    px(ctx, 10, 14, 16, 3, '#cfa373');
+    px(ctx, 14, 11, 10, 5, '#94a3b8'); // 铁刀刃
+    px(ctx, 14, 15, 10, 1, '#e2e8f0');
+    px(ctx, 24, 12, 5, 2, '#5c381c');  // 木刀柄
+    // 右侧卷起兽皮与鲜肉切块
+    px(ctx, 35, 12, 12, 6, '#8b4c39');
+    px(ctx, 36, 13, 10, 4, '#c47558');
+    px(ctx, 49, 13, 7, 5, '#9f4038');
+    px(ctx, 50, 14, 5, 3, '#d96b62');
+    // 后方铁挂架 + 挂钩
+    px(ctx, 7, 3, 2, 9, '#475569');
+    px(ctx, 55, 3, 2, 9, '#475569');
+    px(ctx, 7, 3, 50, 2, '#64748b');
+    px(ctx, 18, 5, 2, 4, '#94a3b8');
+    px(ctx, 32, 5, 2, 4, '#94a3b8');
+    px(ctx, 46, 5, 2, 4, '#94a3b8');
+  });
+  sprites.items.butcher_table = mk16('#1c120b', (ctx) => {
+    px(ctx, 2, 6, 12, 5, '#8c5527');
+    px(ctx, 3, 7, 10, 3, '#d8aa74');
+    px(ctx, 3, 11, 2, 3, '#5c381c');
+    px(ctx, 11, 11, 2, 3, '#5c381c');
+    px(ctx, 4, 4, 5, 3, '#cbd5e1'); // 铁刀
+    px(ctx, 9, 5, 3, 1, '#5c381c');
+    px(ctx, 9, 7, 4, 2, '#c47558');
+  });
 }
