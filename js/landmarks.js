@@ -8,6 +8,12 @@
 import { TILE_SIZE, REALMS } from './config.js';
 import { createDisciple } from './entities.js';
 import * as World from './world.js';
+import {
+  getWonderSanctuarySummary,
+  upgradeWonderSanctuary,
+  triggerWonderRite,
+  teleportToWonder,
+} from './worldDepthAndAi.js';
 
 // ============================== 立绘对话模块（安全动态加载） ==============================
 let _portraits = null;
@@ -1859,7 +1865,52 @@ function speakerOf(game, def) {
 
 function say(game, def, text, choices) {
   const sp = speakerOf(game, def);
-  return openDialogue(game, { ...sp, text, choices: choices && choices.length ? choices : [{ label: '告辞', style: 'ghost', onClick: () => closeDialogue() }] });
+  const baseChoices = Array.isArray(choices) && choices.length ? choices.slice() : [{ label: '告辞', style: 'ghost', onClick: () => closeDialogue() }];
+  let finalText = text;
+  if (game && def?.id) {
+    try {
+      const ws = getWonderSanctuarySummary(game, def.id);
+      if (ws) {
+        const extra = [];
+        if (ws.nextTier) {
+          extra.push({
+            label: `修缮圣境阵枢 · 晋升 ${ws.nextTier} 阶（需 ${ws.nextUpgradeCostText || '宗门珍材'}）`,
+            style: 'primary',
+            onClick: () => {
+              upgradeWonderSanctuary(game, def.id);
+              closeDialogue();
+            },
+          });
+        }
+        if (ws.tier >= 1) {
+          extra.push({
+            label: ws.riteReady
+              ? `发动奇观秘仪【${ws.riteName}】`
+              : `奇观秘仪【${ws.riteName}】（冷却 ${Math.ceil(ws.riteCooldown || 0)}s）`,
+            style: ws.riteReady ? 'primary' : 'ghost',
+            onClick: () => {
+              triggerWonderRite(game, def.id);
+              closeDialogue();
+            },
+          });
+          extra.push({
+            label: '灵脉传送返回【太初本宗】',
+            style: 'secondary',
+            onClick: () => {
+              teleportToWonder(game, 'sect_home');
+              closeDialogue();
+            },
+          });
+        }
+        if (extra.length > 0) {
+          const leaveIdx = baseChoices.findIndex(c => c && (c.style === 'ghost' || /告辞|离开/.test(c.label || '')));
+          if (leaveIdx >= 0) baseChoices.splice(leaveIdx, 0, ...extra);
+          else baseChoices.push(...extra);
+        }
+      }
+    } catch (_) {}
+  }
+  return openDialogue(game, { ...sp, text: finalText, choices: baseChoices });
 }
 
 const leave = (label = '告辞') => ({ label, style: 'ghost', onClick: () => closeDialogue() });

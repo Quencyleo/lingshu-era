@@ -89,6 +89,8 @@ $ExpectedCoreJsModules = @(
     "fortressSprites.js",
     "game.js",
     "gpuRenderer.js",
+    "hdBuildingsIndustry.js",
+    "hdBuildingsSect.js",
     "hdSprites.js",
     "intro.js",
     "kinship.js",
@@ -131,8 +133,10 @@ $ExpectedCoreJsModules = @(
     "uiIcons.js",
     "vehicles.js",
     "visualUiCodex.js",
+    "visualUiComplete.js",
     "visualUiOverhaul.js",
-    "world.js"
+    "world.js",
+    "worldDepthAndAi.js"
 )
 
 $ExpectedVendorJsModules = @(

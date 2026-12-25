@@ -5,6 +5,8 @@ import { registerRanchSprites } from './ranchSprites.js';
 import { registerFortressSprites } from './fortressSprites.js';
 import { registerLivingWorldSprites } from './livingWorldSprites.js';
 import { registerHdSprites } from './hdSprites.js';
+import { registerHdBuildingsSect } from './hdBuildingsSect.js';
+import { registerHdBuildingsIndustry, registerFactoryKineticBehaviors } from './hdBuildingsIndustry.js';
 import { registerArsenalSprites } from './arsenalCatalog.js';
 import { APPEARANCE_SCHEMA, normalizeAppearance, encodeAppearancePortraitKey } from './portraits.js';
 
@@ -1063,7 +1065,13 @@ export class PixelSpriteBank {
     registerFortressSprites(this, helpers);
     registerLivingWorldSprites(this, helpers);
     registerHdSprites(this);
+    registerHdBuildingsSect(this);
+    registerHdBuildingsIndustry(this);
+    registerFactoryKineticBehaviors();
     registerArsenalSprites(this);
+    if (!this.items.leather && this.items.beast_leather) {
+      this.items.leather = this.items.beast_leather;
+    }
     this._buildFx();
     this._buildMegastructures();
     this._buildVehicleSprites();

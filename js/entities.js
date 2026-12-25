@@ -43,6 +43,11 @@ import * as BossPatterns from './bossPatterns.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
+import {
+  updateWildBeastEcology,
+  updateTacticalEnemyEcology,
+  getWonderPassiveModifiers,
+} from './worldDepthAndAi.js';
 import * as ResearchSystem from './researchSystem.js';
 import * as CoreOverhaul from './coreOverhaul.js';
 import {
@@ -2804,6 +2809,8 @@ export function getPlayerStats(game) {
   const pastoralMods = ArtisanMachines.getActivePastoralBuffModifiers(game);
   const artifactMods = DwarfFortress.getArtifactPassiveBonuses(game);
   const regBuffMods = getEntityBuffModifiers(game, p);
+  const wonderMods = getWonderPassiveModifiers(game);
+  if (wonderMods?.weaponDamageMult > 1) dmg *= wonderMods.weaponDamageMult;
   if (artifactMods?.atkBonus > 0) dmg += artifactMods.atkBonus;
   if (regBuffMods.dmgBonus !== 0) dmg += regBuffMods.dmgBonus;
   if ((weapon.type === 'melee' || weapon.type === 'magic') && ownsSettlement(game, 'xuantian')) dmg *= 1.20;
@@ -7104,6 +7111,10 @@ export function updateBeasts(game, dt) {
         moveEntity(world, b, b.vx * dt, b.vy * dt, sp.flying);
       } else {
         b.panicked = false;
+        if (!inPasture) {
+          const ecoRes = updateWildBeastEcology(game, b, dt, { world });
+          if (ecoRes?.handledMove) continue;
+        }
         // 野生灵兽漫步（牧场内温顺留居牧场中心附近，其余按 homeX/homeY 优雅栖息）
         b.wanderTimer -= dt;
         if (b.wanderTimer <= 0) {
@@ -8569,8 +8580,21 @@ export function updateCombatAndEnemies(game, dt) {
 
       // v3.2.3 #01/#03：先执行智能战术 AI（先判逃跑/化神威压/眩晕/包抄/风筝），再经 canEnemyFireRanged 权威门控远程开火！
       let smartAiRes = null;
+      let tacEcoRes = null;
       if (canUseSmartAI) {
-        smartAiRes = EnemyAI.updateSmartEnemyAI(game, en, dt, {
+        tacEcoRes = updateTacticalEnemyEcology(game, en, dt, {
+          world,
+          enemies,
+          target,
+          speed: spd,
+          onSmashBuilding: (btx, bty, sDmg) => damageFriendlyBuilding(game, btx, bty, sDmg || en.dmg, en),
+          onHitTarget: (atk, hitT, sDmg) => hitFriendlyTarget(game, hitT, { ...atk, dmg: sDmg || atk.dmg || 14 }, pStats),
+        });
+        if (tacEcoRes?.handledMove) {
+          smartAiRan = true;
+          smartAiRes = { wantsFire: tacEcoRes.canFire !== false };
+        } else {
+          smartAiRes = EnemyAI.updateSmartEnemyAI(game, en, dt, {
           world,
           enemies,
           target,
@@ -8585,7 +8609,8 @@ export function updateCombatAndEnemies(game, dt) {
             hitFriendlyTarget(game, hitT, { ...attacker, dmg: Math.max(2, Math.round((attacker.dmg || 14) * dmgMult)) }, pStats);
           },
           onSmashBuilding: (btx, bty) => damageFriendlyBuilding(game, btx, bty, en.dmg, en),
-        });
+          });
+        }
         smartAiRan = true;
         if (en.hp <= 0 || en._riftDespawnPending) {
           if (en.hp <= 0 && !en._riftDespawnPending) finalizeEnemyDeath(game, en);

@@ -3,6 +3,10 @@ import { TILE_SIZE, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOM
 import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
 import { showsBossBar } from './entities.js';
 import { drawLandmarks } from './landmarks.js';
+import {
+  renderEcologyTelegraphs,
+  renderWonderSanctuaryOverlay,
+} from './worldDepthAndAi.js';
 import * as FormationMod from './formation.js';
 import * as BlueprintsMod from './blueprints.js';
 import * as WorldMod from './world.js';
@@ -3076,6 +3080,7 @@ export class PixelRenderer {
     // 1.55 九州奇观胜景与常驻故事NPC（v3.1 默认隐藏远距悬浮字，仅靠近 4.5 格/悬停 2.5 格/规划态轻现！）
     if (game.activeLayer === 'surface' && Array.isArray(world.landmarks) && world.landmarks.length > 0) {
       drawLandmarks(this._getLandmarkQuietCtx(ctx, game), world, minTx, maxTx, minTy, maxTy, elapsed, game);
+      renderWonderSanctuaryOverlay(ctx, game);
     }
 
     // 1.56 四大天然关隘城楼铭牌（v3.1 默认隐藏，仅靠近 4.5 格 / 鼠标悬停 2.5 格 / 城防建造或攻关态轻显精简短名！）
@@ -4869,6 +4874,7 @@ export class PixelRenderer {
         ctx.stroke();
       }
     }
+    try { renderEcologyTelegraphs(ctx, game); } catch (_) {}
     ctx.restore();
   }
 

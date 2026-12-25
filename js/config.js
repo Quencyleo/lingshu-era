@@ -106,6 +106,7 @@ export const ITEMS = {
   spirit_ore:      { name: '原灵矿', icon: '晶', cat: 'ore', price: 14, minUnlock: 'build', desc: '富含天地灵气的矿晶，提纯后可得【纯化灵石】。' },
   spirit_stone:    { name: '纯化灵石', icon: '灵', cat: 'mat', price: 28, minUnlock: 'build', desc: '修仙与天工通用能源，用于炼丹、建奇观、造灵灯与锻造神兵。' },
   scrap:           { name: '现代废料', icon: '机', cat: 'mat', price: 12, minUnlock: 'colony', desc: '搜刮旧世废墟所得精密零件，用于刻蚀符篆芯片、造枪械与装配机。' },
+  leather:         { name: '精选兽皮', icon: '皮', uiIcon: 'ore', cat: 'mat', price: 16, desc: '揉制坚韧的整张兽皮，用于扩容随身储物袋、缝制护甲内衬与枪械握把。' },
   chip:            { name: '符篆芯片', icon: '芯', cat: 'tech', price: 48, minUnlock: 'tech', desc: '微电子与阵法融合核心，用于九霄雷电塔、光伏阵、灵能步枪与奇观。' },
   battery:         { name: '聚灵电池', icon: '电', cat: 'tech', price: 36, minUnlock: 'tech', desc: '高密度储能单元，用于组装天工机甲核、修理包与八卦无人机。' },
   ammo:            { name: '灵能弹药', icon: '弹', cat: 'combat', price: 6, minUnlock: 'colony', desc: '符篆左轮枪与灵能突击步枪的通用弹药，可用装配机量产。' },
@@ -2089,6 +2090,7 @@ export const ITEM_CATEGORY_MAP = Object.freeze({
   realm_core: 'relic_special',
   guardian_essence: 'relic_special',
   void_pearl: 'relic_special',
+  leather: 'ore_material',
   // === v3.7.0 山海田园 139 项新物品 1:1 归类映射 ===
   ...PASTORAL_ITEM_CATEGORY_MAP,
   // === v3.8.0 狩猎与畜牧物品分类 ===

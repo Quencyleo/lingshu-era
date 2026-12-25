@@ -70,11 +70,12 @@ CORE_JS_MODULES = (
     "characterAppearance.js", "colonyHud.js", "colonySim.js", "colonyZones.js", "combatAnim.js", "config.js", "coreOverhaul.js", "coreRegistry.js", "cosmos.js",
     "devBotPeer.js", "devconsole.js", "dwarfFortress.js", "ecology.js", "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js",
     "factory.js", "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js", "gpuRenderer.js",
-    "hdSprites.js", "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js", "megastructures.js",
-    "multiplayer.js", "netAuthority.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelKernel.js", "planetGlobe.js", "portraits.js",
-    "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "researchSystem.js", "resonance.js",
-    "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "strategy.js", "tacticalBar.js",
-    "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js", "visualUiOverhaul.js", "world.js",
+    "hdBuildingsIndustry.js", "hdBuildingsSect.js", "hdSprites.js", "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js", "llm.js",
+    "logisticsOverlay.js", "megastructures.js", "multiplayer.js", "netAuthority.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelKernel.js",
+    "planetGlobe.js", "portraits.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js",
+    "researchSystem.js", "resonance.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "starportIndustry.js",
+    "strategy.js", "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js", "visualUiComplete.js",
+    "visualUiOverhaul.js", "world.js", "worldDepthAndAi.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",

@@ -63,6 +63,7 @@ import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
 import * as ResearchSystem from './researchSystem.js';
+import * as WorldDepthAndAi from './worldDepthAndAi.js';
 import * as CoreOverhaul from './coreOverhaul.js';
 import {
   playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue,
@@ -1960,6 +1961,7 @@ class LingShuGame {
     }
     ColonySim.stampAncientDanger(this);
     ResearchSystem.ensureResearchState(this);
+    WorldDepthAndAi.ensureWorldDepthState(this);
     this.coreOverhaul = null;
     CoreOverhaul.ensureCoreOverhaulState(this);
     CoreOverhaul.reconcilePocketAndStorage(this);
@@ -11310,6 +11312,7 @@ class LingShuGame {
             try { ColonySim.updateColonySim?.(this, subDt); } catch (_) {}
           }
           try { ResearchSystem.updateResearchSystem?.(this, subDt); } catch (_) {}
+          try { WorldDepthAndAi.updateWonderSanctuaries?.(this, subDt); } catch (_) {}
           try { CoreOverhaul.updateCoreOverhaul?.(this, subDt); } catch (_) {}
           if (!suppressGuestSpawns) {
             updateDisciples(this, subDt);

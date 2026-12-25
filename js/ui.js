@@ -82,6 +82,17 @@ import {
   renderGraphicalStorytellerAltar,
 } from './visualUiOverhaul.js';
 import {
+  renderGraphicalPocketAndWarehouse,
+  renderGraphicalMarketPavilion,
+  renderGraphicalColonyRoster,
+  renderGraphicalCraftSpecials,
+  renderGraphicalSaveCenter,
+  renderGraphicalTownServices,
+} from './visualUiComplete.js';
+import {
+  renderUnifiedSpaceAstrolabe,
+} from './worldDepthAndAi.js';
+import {
   renderGroundedAerospaceHubPanel,
   purchaseShipWithCredits,
 } from './starportIndustry.js';
@@ -3771,14 +3782,13 @@ export class UIManager {
     bodyEl.classList.remove('inv2-modal-body');
 
     if (name === 'inventory') {
-      titleEl.textContent = '随身背包';
+      titleEl.textContent = '随身储物袋 · 宗门仓柜';
       const tabs = [
-        ['grid', '行囊'],
-        ['warehouse', '仓库与装备'],
+        ['grid', '储物分仓'],
+        ['warehouse', '总仓与快装'],
       ];
       this.currentTab = this.currentTab || 'grid';
       this._renderTabs(tabsEl, tabs);
-      if (this.currentTab === 'grid') bodyEl.classList.add('inv2-modal-body');
       this._renderInventoryBody(bodyEl, this.currentTab);
     } else if (name === 'build') {
       titleEl.textContent = '宗门营造';
@@ -4118,6 +4128,10 @@ export class UIManager {
 
   // ===== [E] 极简护眼 8 大类分组双栏背包 + 宗门总仓库 =====
   _renderInventoryBody(bodyEl, tab) {
+    return renderGraphicalPocketAndWarehouse(this, bodyEl, tab || 'grid');
+  }
+
+  _renderInventoryBodyLegacyUnused(bodyEl, tab) {
     const g = this.game;
     g.syncBackpack?.();
     const wh = this._getWarehouseStats();
@@ -6727,6 +6741,10 @@ export class UIManager {
       renderGraphicalArmyDock(this, bodyEl);
       return;
     }
+    if (tab === 'disciples' || tab === 'beasts') {
+      renderGraphicalColonyRoster(this, bodyEl, tab);
+      return;
+    }
     if (tab === 'army_legacy_unused') {
       const soldiers = g.disciples.filter(d => d.hp > 0 && (d.role === 'soldier' || d.unitClass));
       const banner = document.createElement('div');
@@ -7911,6 +7929,10 @@ export class UIManager {
 
   // ===== [M] 无限嵌套星图：九州大陆 → 沧澜灵星 → 太初星系 → 紫微星河 → 鸿蒙星海 → 大千宇宙 → 第N重多元宇宙∞ =====
   _renderWorldMapBody(bodyEl) {
+    return renderUnifiedSpaceAstrolabe(this, bodyEl, SpaceBattle.startSpaceBattle);
+  }
+
+  _renderWorldMapBodyLegacyUnused(bodyEl) {
     const g = this.game;
     ensureCosmicState(g);
 
@@ -9352,6 +9374,10 @@ export class UIManager {
 
   // ===== [V] 青云灵市（今日农产合约 + 每日高价商行悬赏 + 全物品说明 + 16×16像素图标 + 单行按钮 + 防原地刷价） =====
   _renderMarketBody(bodyEl, tab) {
+    return renderGraphicalMarketPavilion(this, bodyEl, tab || 'buy');
+  }
+
+  _renderMarketBodyLegacyUnused(bodyEl, tab) {
     const g = this.game;
     const extrasMark = bodyEl.childElementCount;
 
@@ -10819,6 +10845,10 @@ export class UIManager {
   }
 
   _renderSaveCenterBody(bodyEl) {
+    return renderGraphicalSaveCenter(this, bodyEl);
+  }
+
+  _renderSaveCenterBodyLegacyUnused(bodyEl) {
     const g = this.game;
     const renderSeq = ++this._saveCenterRenderSeq;
     const loadingDiv = document.createElement('div');
@@ -11069,6 +11099,10 @@ export class UIManager {
   }
 
   _renderTownServiceBody(bodyEl) {
+    return renderGraphicalTownServices(this, bodyEl);
+  }
+
+  _renderTownServiceBodyLegacyUnused(bodyEl) {
     const g = this.game;
     const npc = this._activeTownNpc;
     if (!npc) return;
@@ -11384,6 +11418,10 @@ export class UIManager {
 
   // ===== 宗门监牢俘虏与劝降入宗 =====
   _renderColonyPrisonersTab(bodyEl) {
+    return renderGraphicalColonyRoster(this, bodyEl, 'prisoners');
+  }
+
+  _renderColonyPrisonersTabLegacyUnused(bodyEl) {
     const g = this.game;
     const cs = ColonySim.ensureColonySimState(g);
     const list = cs?.prisoners || [];
@@ -13318,6 +13356,10 @@ export class UIManager {
 
   // ===== [I] 伤病诊疗 · 赛博灵枢义体 · 山海血脉蜕变 =====
   _renderAnatomyBody(bodyEl) {
+    return renderGraphicalCraftSpecials(this, bodyEl, 'anatomy');
+  }
+
+  _renderAnatomyBodyLegacyUnused(bodyEl) {
     const g = this.game;
     const sum = Anatomy.getAnatomySummary?.(g);
     if (!sum) {
@@ -13543,6 +13585,10 @@ export class UIManager {
 
   // ===== [I] 废墟拆解与神兵多槽改装 =====
   _renderScavengeModBody(bodyEl) {
+    return renderGraphicalCraftSpecials(this, bodyEl, 'modding');
+  }
+
+  _renderScavengeModBodyLegacyUnused(bodyEl) {
     const g = this.game;
     const sum = ScavengeMod.getScavengeModSummary?.(g);
     if (!sum) {
@@ -15097,6 +15143,10 @@ export class UIManager {
   // ============================================================================
 
   _renderAlchemyPotBody(bodyEl) {
+    return renderGraphicalCraftSpecials(this, bodyEl, 'alchemy_pot');
+  }
+
+  _renderAlchemyPotBodyLegacyUnused(bodyEl) {
     const g = this.game;
     const sf = SandboxFusion.ensureSandboxFusionState(g);
     if (!Array.isArray(this._alchemyPotSlots) || this._alchemyPotSlots.length !== 4) {
@@ -15307,6 +15357,10 @@ export class UIManager {
   }
 
   _renderToolAndRelicFusionBody(bodyEl) {
+    return renderGraphicalCraftSpecials(this, bodyEl, 'tools_fusion');
+  }
+
+  _renderToolAndRelicFusionBodyLegacyUnused(bodyEl) {
     const g = this.game;
     const sf = SandboxFusion.ensureSandboxFusionState(g);
     const wrap = document.createElement('div');
@@ -15440,6 +15494,10 @@ export class UIManager {
   }
 
   _renderWorkBillsBody(bodyEl) {
+    return renderGraphicalCraftSpecials(this, bodyEl, 'work_bills');
+  }
+
+  _renderWorkBillsBodyLegacyUnused(bodyEl) {
     const g = this.game;
     const sf = SandboxFusion.ensureSandboxFusionState(g);
     const wrap = document.createElement('div');
