@@ -15,6 +15,106 @@ import {
   REFORGE_RARITIES,
   getEquipAffixInfo,
 } from './config.js';
+import * as CharAppearance from './characterAppearance.js';
+import * as CombatAnim from './combatAnim.js';
+import * as CoreRegistry from './coreRegistry.js';
+
+// ============================== 联机通信安全桥接（严禁静态导入 multiplayer.js 防 ESM 循环） ==============================
+function _broadcastCoopAction(game, kind, payload = {}) {
+  if (!game || !kind) return false;
+  try {
+    if (typeof game.multiplayer?.broadcastAction === 'function') {
+      return game.multiplayer.broadcastAction(game, kind, payload);
+    }
+    if (typeof game._mpBroadcastAction === 'function') {
+      return game._mpBroadcastAction(kind, payload);
+    }
+    if (typeof game._broadcastCoopAction === 'function') {
+      return game._broadcastCoopAction(kind, payload);
+    }
+    const ws = game.multiplayer?._ws;
+    if (game.multiplayer?.connected && ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({ type: 'action', kind, payload }));
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function _isCoopRealm(game, run) {
+  return !!(game?.multiplayer?.connected && run?.coop);
+}
+
+function _getRealmRemotePeers(game, run) {
+  const mp = game?.multiplayer;
+  if (!mp || !Array.isArray(mp.remotePlayers) || !run) return [];
+  const runId = run.coop?.runId || run.runId || '';
+  const joined = run.coop?.joinedPeers;
+  const out = [];
+  for (const rp of mp.remotePlayers) {
+    if (!rp || !rp.playerId) continue;
+    const onRealmLayer = rp.layer === 'realm' || rp.layer === 'secret_realm';
+    const isJoined = joined instanceof Set && joined.has(rp.playerId);
+    if (!onRealmLayer && !isJoined) continue;
+    if (runId && rp.realmRunId && rp.realmRunId !== runId) continue;
+    // 若未带 realmRunId，则要求在秘境图层或已登记加入当前 run
+    if (!onRealmLayer && !isJoined) continue;
+    out.push(rp);
+  }
+  return out;
+}
+
+function _claimRealmStepIdempotent(game, run, stepId) {
+  if (!run || !stepId) return false;
+  const pid = game?.multiplayer?.playerId || 'local';
+  const key = `${run.runId}::${stepId}::${pid}`;
+  if (run.coop?.settledSteps instanceof Set) {
+    if (run.coop.settledSteps.has(key)) return false;
+    run.coop.settledSteps.add(key);
+  }
+  if (game) {
+    if (!game.stats || typeof game.stats !== 'object') game.stats = {};
+    if (!Array.isArray(game.stats.realmClaimedSteps)) game.stats.realmClaimedSteps = [];
+    if (game.stats.realmClaimedSteps.includes(key)) return false;
+    game.stats.realmClaimedSteps.push(key);
+    if (game.stats.realmClaimedSteps.length > 120) {
+      game.stats.realmClaimedSteps = game.stats.realmClaimedSteps.slice(-120);
+    }
+  }
+  return true;
+}
+
+function _broadcastRealmSync(game, run) {
+  if (!_isCoopRealm(game, run) || !run.coop.isRunHost) return false;
+  const room = run.currentRoom;
+  const enemies = (run.enemies || [])
+    .filter((en) => en && en.hp > 0 && !en._dead)
+    .map((en) => [
+      en.id,
+      en.kind,
+      Math.round(en.x),
+      Math.round(en.y),
+      Math.round(en.hp),
+      Math.round(en.maxHp),
+      en.isBoss ? 1 : 0,
+      en.phase || 1,
+      Math.round(en.shield || 0),
+      en.shieldUp ? 1 : 0,
+    ]);
+  run.coop.lastSyncAt = Date.now();
+  return _broadcastCoopAction(game, 'realm_sync', {
+    runId: run.runId,
+    themeId: run.themeId,
+    nodeId: run.currentNodeId || run.currentRoomId,
+    floor: (room?.depth || 0) + 1,
+    cleared: !!room?.cleared,
+    puzzleStep: run.puzzleStep || 0,
+    puzzleSolved: !!room?.puzzleSolved,
+    chestOpened: !!room?.chestOpened,
+    bossDefeated: !!run.bossDefeated,
+    enemies,
+  });
+}
 
 // ============================== 常量与三大秘境主题 ==============================
 const ARENA_W = 920;
@@ -29,7 +129,7 @@ export const REALM_THEMES = {
     id: 'sword_ruin',
     name: '上古剑墟秘境',
     shortName: '上古剑墟',
-    icon: '⚔️',
+    icon: '[剑]',
     subtitle: '断剑残碑 · 寒青剑气冲霄',
     desc: '上古剑宗崩塌后残存的洞天剑冢，寒青剑气纵横，深处镇守着太古镇墟剑灵。',
     reqRealm: 1,
@@ -53,7 +153,7 @@ export const REALM_THEMES = {
     id: 'cyber_vault',
     name: '旧世天工地库',
     shortName: '天工地库',
-    icon: '⚙️',
+    icon: '[机]',
     subtitle: '琥珀电路 · 机甲守望遗迹',
     desc: '崩塌前封存的地下超级天工密钥库，霓虹电路与青铜齿轮交错，守卫森严。',
     reqRealm: 1,
@@ -77,7 +177,7 @@ export const REALM_THEMES = {
     id: 'void_rift',
     name: '星海虚空裂隙',
     shortName: '虚空裂隙',
-    icon: '🌌',
+    icon: '[渊]',
     subtitle: '紫金星渊 · 维度法则震荡',
     desc: '九州灵脉撕裂星海形成的虚空断层，星尘与雷霆共鸣，盛产秘境阵芯与沧海灵珠。',
     reqRealm: 1,
@@ -246,20 +346,21 @@ function shuffle(rand, arr) {
  * @param {string} [themeId='sword_ruin']
  * @param {boolean} [hardMode=false]
  */
-export function generateRealmRun(seed = 2026, themeId = 'sword_ruin', hardMode = false) {
+export function generateRealmRun(seed = 2026, themeId = 'sword_ruin', hardMode = false, opts = {}) {
   const rawSeed = Math.abs(Math.floor(Number(seed) || 2026)) % 9999999;
   const cleanSeed = rawSeed === 0 ? 2026 : rawSeed;
   const theme = (typeof themeId === 'string' && Object.hasOwn(REALM_THEMES, themeId)) ? REALM_THEMES[themeId] : REALM_THEMES.sword_ruin;
   const rand = createRng(cleanSeed ^ (hardMode ? 0x5A5A5A : 0x13579B));
 
-  // 分层排布（总房间数严格落在 6..9 之间，含起点战室 + 多条岔路 + 终点 Boss 殿）
+  // 分层排布（总房间数严格落在 6..9 之间，含起点战室 + 多条岔路 + 终点 Boss 殿；联机 6 层秘境锁定 preset 索引 3）
   const presets = [
     [1, 2, 1, 1, 1], // 6 房
     [1, 2, 2, 1, 1], // 7 房
     [1, 2, 2, 2, 1], // 8 房
     [1, 2, 2, 2, 1, 1], // 9 房（6 层深探）
   ];
-  const layerSizes = presets[Math.floor(rand() * presets.length)];
+  const forceSix = Boolean(opts?.forceSixFloors || opts?.coop);
+  const layerSizes = forceSix ? presets[3] : presets[Math.floor(rand() * presets.length)];
   const totalLayers = layerSizes.length;
   const bossDepth = totalLayers - 1;
 
@@ -958,7 +1059,7 @@ function _grantRoomLoot(game, run, roomType, fxX, fxY) {
   }
   if (cult > 0) {
     run.cultEarned += cult;
-    labels.push(`✨+${cult}修为`);
+    labels.push(`+${cult}修为`);
   }
   _spawnBurst(game, run, fxX, fxY, '#facc15', 18, 170);
   _spawnFloat(run, fxX, fxY - 22, labels.slice(0, 3).join(' '), '#fde68a', true);
@@ -1013,7 +1114,7 @@ function _buildRoomPortals(run, room) {
     });
   }
 
-  // 安全撤离传送阵（击败 Boss 后升级为「🏆 凯旋满载撤离」）
+  // 安全撤离传送阵（击败 Boss 后升级为「凯旋满载撤离」）
   const isBossVictory = room.type === 'boss' && room.cleared;
   portals.push({
     kind: 'extract',
@@ -1022,7 +1123,7 @@ function _buildRoomPortals(run, room) {
     y: isBossVictory ? ARENA_H / 2 - 10 : ARENA_H - WALL_T - 44,
     r: isBossVictory ? 40 : 32,
     color: '#facc15',
-    label: isBossVictory ? '🏆 凯旋撤离（满载秘宝）' : '🚪 安全撤离（带走全部战利品）',
+    label: isBossVictory ? '◆ 凯旋撤离（满载秘宝）' : '◇ 安全撤离（带走全部战利品）',
     sub: isBossVictory ? '已斩灭秘境镇守者！' : '落袋为安 · 100% 保留所得',
   });
   return portals;
@@ -1064,8 +1165,9 @@ function _hydrateSavedEnemy(run, stats, se) {
   return en;
 }
 
-function _setupRoom(game, run, room, fromRestore = false, savedSnap = null) {
+function _setupRoom(game, run, room, fromRestore = false, savedSnap = null, setupOpts = {}) {
   run.currentRoomId = room.id;
+  run.currentNodeId = room.id;
   run.currentRoom = room;
   room.visited = true;
   run.maxDepthReached = Math.max(run.maxDepthReached || 0, room.depth || 0);
@@ -1091,20 +1193,25 @@ function _setupRoom(game, run, room, fromRestore = false, savedSnap = null) {
   run.pvx = 0;
   run.pvy = 0;
   run.invuln = 0.75;
+  if (run.coopPlayerPos) {
+    run.coopPlayerPos.x = Math.round(run.px);
+    run.coopPlayerPos.y = Math.round(run.py);
+    run.coopPlayerPos.nodeId = room.id;
+  }
 
   const stats = _resolvePlayerStats(game, run);
   // 玄武罡盾祝福：每次步入新房自动补充护盾
   if (!fromRestore && stats.bless.has('xuanwu_aegis') && room.depth > 0) {
     run.shield = Math.min(run.maxShield, run.shield + 55);
-    _spawnFloat(run, run.px, run.py - 32, '🛡️ 玄武罡盾 +55', '#7dd3fc');
+    _spawnFloat(run, run.px, run.py - 32, '[盾] 玄武罡盾 +55', '#7dd3fc');
   }
 
   // 第 3 房（depth >= 2）解锁免费 1 次乾坤保险囊封存名额（每局触发一次）
   if (!run.depthSealGranted && (room.depth >= 2 || run.roomsCleared >= 2)) {
     run.depthSealGranted = true;
     run.sealCharges += 1;
-    _spawnFloat(run, run.px, run.py - 52, '🔒 乾坤保险囊已解锁（+1 封存名额）', '#fde047', true);
-    game.toast?.('🔒 深入秘境第 3 重！已获得 1 次免费【乾坤保险囊】封存机会，可锁定核心奇珍防阵亡损失！', 'good');
+    _spawnFloat(run, run.px, run.py - 52, '[锁] 乾坤保险囊已解锁（+1 封存名额）', '#fde047', true);
+    game.toast?.('[锁] 深入秘境第 3 重！已获得 1 次免费【乾坤保险囊】封存机会，可锁定核心奇珍防阵亡损失！', 'good');
   }
 
   run.pillars = _makePillars(room);
@@ -1155,31 +1262,35 @@ function _setupRoom(game, run, room, fromRestore = false, savedSnap = null) {
   if (room.type === 'combat') {
     const count = 4 + Math.min(3, room.depth) + (run.hardMode ? 1 : 0);
     const pool = ['skirmisher', 'ranger', 'shield', 'priest', 'volatile', 'splitter'];
-    for (let i = 0; i < count; i++) {
-      const kind = i === 0 ? 'skirmisher' : (i === 1 ? 'ranger' : pick(rand, pool));
-      const ex = 150 + rand() * (ARENA_W - 300);
-      const ey = 105 + rand() * (ARENA_H * 0.45);
-      run.enemies.push(_makeEnemy(run, stats, kind, ex, ey));
+    if (!setupOpts.fromCoopSync) {
+      for (let i = 0; i < count; i++) {
+        const kind = i === 0 ? 'skirmisher' : (i === 1 ? 'ranger' : pick(rand, pool));
+        const ex = 150 + rand() * (ARENA_W - 300);
+        const ey = 105 + rand() * (ARENA_H * 0.45);
+        run.enemies.push(_makeEnemy(run, stats, kind, ex, ey));
+      }
     }
-    _spawnFloat(run, ARENA_W / 2, 120, `⚔️ ${room.name} · 敌军 ${count} 名`, run.theme.accent, true);
+    _spawnFloat(run, ARENA_W / 2, 120, `[战] ${room.name} · 敌军 ${count} 名`, run.theme.accent, true);
   } else if (room.type === 'elite') {
-    run.enemies.push(_makeEnemy(run, stats, 'elite', ARENA_W / 2, 165));
-    const sup = ['shield', 'priest', 'volatile', 'splitter'];
-    const guards = run.hardMode ? 3 : 2;
-    for (let i = 0; i < guards; i++) {
-      const gx = ARENA_W * (0.28 + i * (0.44 / Math.max(1, guards - 1)));
-      run.enemies.push(_makeEnemy(run, stats, pick(rand, sup), gx, 215));
+    if (!setupOpts.fromCoopSync) {
+      run.enemies.push(_makeEnemy(run, stats, 'elite', ARENA_W / 2, 165));
+      const sup = ['shield', 'priest', 'volatile', 'splitter'];
+      const guards = run.hardMode ? 3 : 2;
+      for (let i = 0; i < guards; i++) {
+        const gx = ARENA_W * (0.28 + i * (0.44 / Math.max(1, guards - 1)));
+        run.enemies.push(_makeEnemy(run, stats, pick(rand, sup), gx, 215));
+      }
     }
-    _spawnFloat(run, ARENA_W / 2, 120, '👹 精英强敌坐镇 · 击败必掉【秘境阵芯】！', '#fb923c', true);
+    _spawnFloat(run, ARENA_W / 2, 120, '[精英] 精英强敌坐镇 · 击败必掉【秘境阵芯】！', '#fb923c', true);
   } else if (room.type === 'treasure') {
     run.chest = { x: ARENA_W / 2, y: ARENA_H / 2 - 10, opened: false };
-    _spawnFloat(run, ARENA_W / 2, ARENA_H / 2 - 64, '💎 秘宝库 · 走近按 [F] 或点击开启金玉宝箱！', '#facc15', true);
+    _spawnFloat(run, ARENA_W / 2, ARENA_H / 2 - 64, '[秘宝] 秘宝库 · 走近按 [F] 或点击开启金玉宝箱！', '#facc15', true);
   } else if (room.type === 'altar') {
     run.altar = { x: ARENA_W / 2, y: ARENA_H / 2 - 12, used: false };
     // 祭坛房同时允许跳过直接离开，也可先领祝福再走
     room.cleared = true;
     run.portals = _buildRoomPortals(run, room);
-    _spawnFloat(run, ARENA_W / 2, ARENA_H / 2 - 68, '🕯️ 太古祭坛 · 按 [F] 或点击祭坛择一秘境祝福！', '#c084fc', true);
+    _spawnFloat(run, ARENA_W / 2, ARENA_H / 2 - 68, '[祭坛] 太古祭坛 · 按 [F] 或点击祭坛择一秘境祝福！', '#c084fc', true);
   } else if (room.type === 'puzzle') {
     // 五行石柱按确定性乱序摆放在正五边形顶点，确保玩家真实按 金→水→木→火→土 解谜！
     const shuffled = shuffle(rand, WUXING_SEQ.map((e, idx) => ({ ...e, order: idx })));
@@ -1203,17 +1314,19 @@ function _setupRoom(game, run, room, fromRestore = false, savedSnap = null) {
         pl.lit = pl.order < run.puzzleStep;
       }
     }
-    _spawnFloat(run, cx, 78, '☯️ 五行相生：金 → 水 → 木 → 火 → 土', '#38f9d7', true);
+    _spawnFloat(run, cx, 78, '[五行] 五行相生：金 → 水 → 木 → 火 → 土', '#38f9d7', true);
   } else if (room.type === 'rest') {
     run.spring = { x: ARENA_W / 2, y: ARENA_H / 2 - 8, used: false };
     room.cleared = true;
     run.portals = _buildRoomPortals(run, room);
-    _spawnFloat(run, ARENA_W / 2, ARENA_H / 2 - 66, '♨️ 灵泉休整 · 按 [F] 或点击灵泉回满血蓝与护盾！', '#4ade80', true);
+    _spawnFloat(run, ARENA_W / 2, ARENA_H / 2 - 66, '[灵泉] 灵泉休整 · 按 [F] 或点击灵泉回满血蓝与护盾！', '#4ade80', true);
   } else if (room.type === 'boss') {
-    run.enemies.push(_makeBoss(run, stats));
+    if (!setupOpts.fromCoopSync) {
+      run.enemies.push(_makeBoss(run, stats));
+    }
     _playSfx(game, 'boss', 'gong');
     _shake(game, run, 8);
-    _spawnFloat(run, ARENA_W / 2, 110, `👑 镇守者苏醒：【${run.theme.bossName}】！`, '#f43f5e', true);
+    _spawnFloat(run, ARENA_W / 2, 110, `[镇守] 镇守者苏醒：【${run.theme.bossName}】！`, '#f43f5e', true);
   }
 
   _syncHud(game, run, true);
@@ -1227,15 +1340,30 @@ function _onRoomCleared(game, run, grantLoot = true, opts = {}) {
   run.telegraphs = [];
   run.projectiles = run.projectiles.filter((pr) => pr.friendly);
 
+  const isCoop = _isCoopRealm(game, run);
+  const clearStepId = `clear_${room.id}`;
   if (grantLoot && ['combat', 'elite', 'boss'].includes(room.type)) {
-    _grantRoomLoot(game, run, room.type, ARENA_W / 2, ARENA_H / 2 - 20);
+    if (!isCoop || _claimRealmStepIdempotent(game, run, clearStepId)) {
+      _grantRoomLoot(game, run, room.type, ARENA_W / 2, ARENA_H / 2 - 20);
+    }
+    if (isCoop && run.coop.isRunHost && !opts.fromCoopSync) {
+      _broadcastCoopAction(game, 'realm_loot', {
+        runId: run.runId,
+        stepId: clearStepId,
+        roomType: room.type,
+        nodeId: room.id,
+        floor: (room.depth || 0) + 1,
+        isBossClear: room.type === 'boss',
+        themeId: run.themeId,
+      });
+    }
   }
 
   // 若刚清理完第 2 间或步入第 3 间且尚未获得免费封存机会，立刻发放
   if (!run.depthSealGranted && (run.roomsCleared >= 2 || room.depth >= 2)) {
     run.depthSealGranted = true;
     run.sealCharges += 1;
-    game.toast?.('🔒 乾坤保险囊已激活！获得 1 次免费封存机会，可锁定核心战利品！', 'good');
+    game.toast?.('[锁] 乾坤保险囊已激活！获得 1 次免费封存机会，可锁定核心战利品！', 'good');
   }
 
   run.portals = _buildRoomPortals(run, room);
@@ -1244,18 +1372,35 @@ function _onRoomCleared(game, run, grantLoot = true, opts = {}) {
 
   if (room.type === 'boss') {
     run.bossDefeated = true;
-    game.toast?.(`👑 已斩灭秘境镇守者【${run.theme.bossName}】！请步入金色凯旋阵满载撤离！`, 'good');
+    game.toast?.(`[凯旋] 已斩灭秘境镇守者【${run.theme.bossName}】！请步入金色凯旋阵满载撤离！`, 'good');
   }
-  // 每次清完一个秘境房间自动触发 autosave，确保秘境中途存读档 100% 可达
-  if (!opts.skipAutoSave && typeof game?.saveGame === 'function') {
+  if (isCoop && run.coop.isRunHost && !opts.fromCoopSync) {
+    _broadcastRealmSync(game, run);
+  }
+  // 每次清完一个秘境房间自动触发 autosave，确保秘境中途存读档 100% 可达（联机客机不覆盖单人存档）
+  if (!opts.skipAutoSave && !isCoop && typeof game?.saveGame === 'function') {
     try { Promise.resolve(game.saveGame('autosave', { auto: true })).catch(() => {}); } catch (_) {}
   }
   _syncHud(game, run, true);
 }
 
 // ============================== 交互逻辑（宝箱 / 祭坛 / 五行机关 / 灵泉 / 传送门） ==============================
-function _activatePuzzlePillar(game, run, pillar) {
+function _activatePuzzlePillar(game, run, pillar, fromRemote = false) {
   if (!pillar || pillar.lit || run.currentRoom?.puzzleSolved) return;
+  const isCoop = _isCoopRealm(game, run);
+  // 联机客机触发五行符柱时上报给秘境领队，由领队权威推进并全队同步点亮！
+  if (isCoop && !run.coop.isRunHost && !fromRemote) {
+    _broadcastCoopAction(game, 'realm_puzzle', {
+      runId: run.runId,
+      nodeId: run.currentNodeId || run.currentRoomId,
+      pillarOrder: pillar.order,
+      pillarKey: pillar.key,
+    });
+    _playSfx(game, 'click');
+    _spawnBurst(game, run, pillar.x, pillar.y, pillar.color, 8, 100);
+    return;
+  }
+
   const expected = run.puzzleStep;
   if (pillar.order === expected) {
     pillar.lit = true;
@@ -1263,7 +1408,17 @@ function _activatePuzzlePillar(game, run, pillar) {
     run.puzzleStep += 1;
     _playSfx(game, 'coin', 'click');
     _spawnBurst(game, run, pillar.x, pillar.y, pillar.color, 16, 150);
-    _spawnFloat(run, pillar.x, pillar.y - 34, `✨ ${pillar.name}已亮 (${run.puzzleStep}/5)`, pillar.color, true);
+    _spawnFloat(run, pillar.x, pillar.y - 34, `◆ ${pillar.name}已亮 (${run.puzzleStep}/5)`, pillar.color, true);
+    if (isCoop && run.coop.isRunHost) {
+      _broadcastCoopAction(game, 'realm_puzzle', {
+        runId: run.runId,
+        nodeId: run.currentNodeId || run.currentRoomId,
+        pillarOrder: pillar.order,
+        pillarKey: pillar.key,
+        puzzleStep: run.puzzleStep,
+        solved: run.puzzleStep >= 5,
+      });
+    }
     if (run.puzzleStep >= 5) {
       run.currentRoom.puzzleSolved = true;
       if (run.chest) {
@@ -1273,8 +1428,24 @@ function _activatePuzzlePillar(game, run, pillar) {
       run.currentRoom.chestOpened = true;
       _playSfx(game, 'gong', 'coin');
       _shake(game, run, 6);
-      _grantRoomLoot(game, run, 'puzzle', ARENA_W / 2, ARENA_H / 2 - 12);
+      const stepId = `puzzle_${run.currentRoom.id}`;
+      if (!isCoop || _claimRealmStepIdempotent(game, run, stepId)) {
+        _grantRoomLoot(game, run, 'puzzle', ARENA_W / 2, ARENA_H / 2 - 12);
+      }
+      if (isCoop && run.coop.isRunHost) {
+        _broadcastCoopAction(game, 'realm_loot', {
+          runId: run.runId,
+          stepId,
+          roomType: 'puzzle',
+          nodeId: run.currentRoom.id,
+          floor: (run.currentRoom.depth || 0) + 1,
+          isBossClear: false,
+          themeId: run.themeId,
+        });
+      }
       _onRoomCleared(game, run, false);
+    } else if (isCoop && run.coop.isRunHost) {
+      _broadcastRealmSync(game, run);
     }
     _syncHud(game, run, true);
   } else {
@@ -1282,12 +1453,21 @@ function _activatePuzzlePillar(game, run, pillar) {
     for (const pl of run.puzzlePillars) { pl.lit = false; pl.pulse = 0; }
     run.puzzleStep = 0;
     const pen = Math.min(8, Math.max(0, run.hp - 1));
-    if (pen > 0 && !game._devGodMode) run.hp -= pen;
+    if (pen > 0 && !game._devGodMode && !fromRemote) run.hp -= pen;
     _playSfx(game, 'shield_reflect', 'hit');
     _shake(game, run, 5);
     _spawnBurst(game, run, pillar.x, pillar.y, '#ef4444', 14, 130);
     _spawnFloat(run, pillar.x, pillar.y - 34, '顺序有误！请按 金→水→木→火→土', '#fca5a5', true);
-    game.toast?.('☯️ 五行顺序有误！须按「金 → 水 → 木 → 火 → 土」相生顺序点亮符柱！', 'warn');
+    game.toast?.('[五行] 五行顺序有误！须按「金 → 水 → 木 → 火 → 土」相生顺序点亮符柱！', 'warn');
+    if (isCoop && run.coop.isRunHost) {
+      _broadcastCoopAction(game, 'realm_puzzle', {
+        runId: run.runId,
+        nodeId: run.currentNodeId || run.currentRoomId,
+        puzzleStep: 0,
+        reset: true,
+      });
+      _broadcastRealmSync(game, run);
+    }
     _syncHud(game, run, true);
   }
 }
@@ -1295,13 +1475,28 @@ function _activatePuzzlePillar(game, run, pillar) {
 function _openTreasureChest(game, run) {
   if (!run.chest || run.chest.opened) return;
   if (run.chest.locked) {
-    _spawnFloat(run, run.chest.x, run.chest.y - 30, '🔒 请先按 金→水→木→火→土 点亮五枚符柱！', '#38f9d7');
+    _spawnFloat(run, run.chest.x, run.chest.y - 30, '[锁] 请先按 金→水→木→火→土 点亮五枚符柱！', '#38f9d7');
     return;
   }
+  const isCoop = _isCoopRealm(game, run);
   run.chest.opened = true;
   run.currentRoom.chestOpened = true;
   _playSfx(game, 'coin', 'gong');
-  _grantRoomLoot(game, run, 'treasure', run.chest.x, run.chest.y);
+  const stepId = `chest_${run.currentRoom.id}`;
+  if (!isCoop || _claimRealmStepIdempotent(game, run, stepId)) {
+    _grantRoomLoot(game, run, 'treasure', run.chest.x, run.chest.y);
+  }
+  if (isCoop && run.coop.isRunHost) {
+    _broadcastCoopAction(game, 'realm_loot', {
+      runId: run.runId,
+      stepId,
+      roomType: 'treasure',
+      nodeId: run.currentRoom.id,
+      floor: (run.currentRoom.depth || 0) + 1,
+      isBossClear: false,
+      themeId: run.themeId,
+    });
+  }
   _onRoomCleared(game, run, false);
 }
 
@@ -1314,11 +1509,11 @@ function _useRestSpring(game, run) {
   run.shield = Math.min(run.maxShield, run.shield + 65);
   if (run.sealCharges === 0 && Object.keys(run.sealedItems).length === 0) {
     run.sealCharges += 1;
-    _spawnFloat(run, run.spring.x, run.spring.y - 52, '🔒 额外获 +1 保险囊封存机会！', '#fde047');
+    _spawnFloat(run, run.spring.x, run.spring.y - 52, '[锁] 额外获 +1 保险囊封存机会！', '#fde047');
   }
   _playSfx(game, 'gong', 'coin');
   _spawnBurst(game, run, run.spring.x, run.spring.y, '#4ade80', 22, 160);
-  _spawnFloat(run, run.spring.x, run.spring.y - 30, '♨️ 气血灵气全满 · +65 护体灵盾！', '#86efac', true);
+  _spawnFloat(run, run.spring.x, run.spring.y - 30, '[灵泉] 气血灵气全满 · +65 护体灵盾！', '#86efac', true);
   _syncHud(game, run, true);
 }
 
@@ -1373,8 +1568,8 @@ function _sealLootItem(game, run, itemId) {
   run.sealedItems[itemId] = (run.sealedItems[itemId] || 0) + take;
   run.sealCharges -= 1;
   _playSfx(game, 'coin', 'click');
-  _spawnFloat(run, run.px, run.py - 34, `🔒 已封存 ${_itemIcon(itemId)}${_itemLabel(itemId)}×${take}`, '#fde047', true);
-  game.toast?.(`🔒 已将【${_itemLabel(itemId)}×${take}】收入乾坤保险囊，即使阵亡亦绝不遗失！`, 'good');
+  _spawnFloat(run, run.px, run.py - 34, `[锁] 已封存 ${_itemIcon(itemId)}${_itemLabel(itemId)}×${take}`, '#fde047', true);
+  game.toast?.(`[锁] 已将【${_itemLabel(itemId)}×${take}】收入乾坤保险囊，即使阵亡亦绝不遗失！`, 'good');
   if (run.sealCharges <= 0) run.modalMode = null;
   _syncHud(game, run, true);
   return true;
@@ -1386,17 +1581,56 @@ function _enterPortal(game, run, portal) {
     extractSecretRealm(game, !!run.bossDefeated, { safeExtract: true });
     return;
   }
+  const isCoop = _isCoopRealm(game, run);
+  if (isCoop && !run.coop.isRunHost) {
+    _spawnFloat(run, run.px, run.py - 34, '[联机] 等待秘境领队开启下一层传送阵', '#7dd3fc', true);
+    game.toast?.('[联机] 等待秘境领队步入传送阵开启下一层！', 'info');
+    return;
+  }
   const target = run.rooms.find((r) => r.id === portal.targetRoomId);
   if (!target) return;
   _playSfx(game, 'realm_portal', 'gong');
   _flash(game, run, run.theme.accent, 0.28);
   _setupRoom(game, run, target, false);
+  if (isCoop && run.coop.isRunHost) {
+    _broadcastRealmSync(game, run);
+  }
 }
 
 function _interactNearest(game, run, clickX = null, clickY = null) {
+  if (run.downed) return false;
   const refX = clickX !== null ? clickX : run.px;
   const refY = clickY !== null ? clickY : run.py;
   const maxDist = clickX !== null ? 44 : 78;
+
+  // 0) 优先救援联机濒死倒地队友 [F]
+  if (_isCoopRealm(game, run)) {
+    const peers = _getRealmRemotePeers(game, run);
+    let bestPeer = null, bestPd = Math.max(maxDist + 16, 86);
+    for (const rp of peers) {
+      if (!rp.downed) continue;
+      const d = Math.hypot(refX - (rp.x || 0), refY - (rp.y || 0));
+      if (d <= bestPd) { bestPd = d; bestPeer = rp; }
+    }
+    if (bestPeer) {
+      const revId = `rev_realm_${game.multiplayer?.playerId || 'p'}_${Date.now().toString(36)}`;
+      _broadcastCoopAction(game, 'revive_complete', {
+        targetPlayerId: bestPeer.playerId,
+        reviveId: revId,
+        hpRatio: 0.5,
+        layer: 'realm',
+        runId: run.runId,
+      });
+      bestPeer.downed = false;
+      bestPeer.downedTimer = 0;
+      bestPeer.reviveProgress = 0;
+      _playSfx(game, 'coin', 'gong');
+      _spawnBurst(game, run, bestPeer.x, bestPeer.y, '#4ade80', 18, 150);
+      _spawnFloat(run, bestPeer.x, bestPeer.y - 34, `[救援] 扶起 ${bestPeer.nickname || '仙友'}！`, '#86efac', true);
+      game.toast?.(`[救援] 已扶起队友【${bestPeer.nickname || '仙友'}】！`, 'good');
+      return true;
+    }
+  }
 
   // 1) 五行机关石柱
   if (run.puzzlePillars.length && !run.currentRoom?.puzzleSolved) {
@@ -1453,16 +1687,35 @@ function _damageEnemy(game, run, stats, en, rawDmg, opts = {}) {
   if (en.shieldUp && !opts.ignoreShield && !stats.affixIds.has('armor_pierce')) {
     _playSfx(game, 'shield_reflect', 'click');
     _spawnBurst(game, run, en.x, en.y, '#fde047', 6, 90);
-    _spawnFloat(run, en.x, en.y - en.r - 10, '🛡️ 格挡', '#fde047');
+    _spawnFloat(run, en.x, en.y - en.r - 10, '[盾] 格挡', '#fde047');
     return 0;
   }
 
   let dmg = rawDmg;
   if (stats.affixIds.has('armor_pierce') && (en.isBoss || en.isElite)) dmg *= 1.35;
   if (en.shredTimer > 0) dmg *= 1.40;
-  const isCrit = !opts.noCrit && Math.random() < stats.critChance;
-  if (isCrit) dmg *= stats.critMult;
+  const isCrit = opts.isCrit !== undefined ? !!opts.isCrit : (!opts.noCrit && Math.random() < stats.critChance);
+  if (isCrit && !opts.fromRemotePeer) dmg *= stats.critMult;
   dmg = Math.max(1, Math.round(dmg));
+
+  const isCoopGuest = _isCoopRealm(game, run) && !run.coop.isRunHost && !opts.fromRemotePeer;
+  if (isCoopGuest) {
+    // 联机客机上报受击指令给秘境领队，由领队权威扣血与清场并下发 realm_sync
+    en.hitFlash = 0.14;
+    en.hp = Math.max(1, en.hp - dmg);
+    _spawnFloat(run, en.x + (Math.random() - 0.5) * 14, en.y - en.r - 6, isCrit ? `暴击 ${dmg}` : `${dmg}`, isCrit ? '#facc15' : '#ffffff', isCrit);
+    _broadcastCoopAction(game, 'enemy_hit', {
+      layer: 'realm',
+      runId: run.runId,
+      nodeId: run.currentNodeId || run.currentRoomId,
+      enemyId: en.id,
+      netId: en.id,
+      dmg,
+      isCrit,
+      isLightning: !!opts.isLightning,
+    });
+    return dmg;
+  }
 
   // 优先扣护盾
   let remain = dmg;
@@ -1481,15 +1734,15 @@ function _damageEnemy(game, run, stats, en, rawDmg, opts = {}) {
     en.y = Math.max(WALL_T + en.r, Math.min(ARENA_H - WALL_T - en.r, en.y + (opts.knockY || 0) * kMul));
   }
 
-  _spawnFloat(run, en.x + (Math.random() - 0.5) * 14, en.y - en.r - 6, isCrit ? `💥${dmg}` : `${dmg}`, isCrit ? '#facc15' : '#ffffff', isCrit);
+  _spawnFloat(run, en.x + (Math.random() - 0.5) * 14, en.y - en.r - 6, isCrit ? `暴击 ${dmg}` : `${dmg}`, opts.remoteColor || (isCrit ? '#facc15' : '#ffffff'), isCrit);
 
   // 1) 嗜血汲魂词条
-  if (!opts.isChain && stats.affixIds.has('vampiric')) {
+  if (!opts.isChain && !opts.fromRemotePeer && stats.affixIds.has('vampiric')) {
     const heal = Math.max(1, Math.round(dmg * 0.14));
     run.hp = Math.min(run.maxHp, run.hp + heal);
   }
   // 2) 灵泉回流词条
-  if (!opts.isChain && stats.affixIds.has('qi_siphon')) {
+  if (!opts.isChain && !opts.fromRemotePeer && stats.affixIds.has('qi_siphon')) {
     run.qi = Math.min(run.maxQi, run.qi + 12);
   }
   // 3) 血剑焚天印：施加灼烧
@@ -1503,7 +1756,7 @@ function _damageEnemy(game, run, stats, en, rawDmg, opts = {}) {
     }
     _spawnBurst(game, run, en.x, en.y, '#7dd3fc', 5, 80);
   }
-  // 5) 雷霆连锁词条 / 雷枢过载印 + 💥 雷火爆燃元素连招！
+  // 5) 雷霆连锁词条 / 雷枢过载印 + 雷火爆燃元素连招！
   const triggerLightning = !opts.isChain && (opts.isLightning || (
     (stats.affixIds.has('thunder_chain') || stats.bless.has('thunder_core')) && Math.random() < 0.35
   ));
@@ -1515,7 +1768,7 @@ function _damageEnemy(game, run, stats, en, rawDmg, opts = {}) {
       _playSfx(game, 'combo_detonate', 'gong');
       _shake(game, run, 5);
       _spawnBurst(game, run, en.x, en.y, '#facc15', 16, 175);
-      _spawnFloat(run, en.x, en.y - en.r - 24, '💥 雷火爆燃·破甲！', '#facc15', true);
+      _spawnFloat(run, en.x, en.y - en.r - 24, '[爆燃] 雷火爆燃·破甲！', '#facc15', true);
       for (const o of run.enemies) {
         if (o.hp > 0 && Math.hypot(o.x - en.x, o.y - en.y) <= 115) {
           o.shredTimer = Math.max(o.shredTimer || 0, 6.0);
@@ -1546,7 +1799,7 @@ function _damageEnemy(game, run, stats, en, rawDmg, opts = {}) {
     _shake(game, run, 9);
     _flash(game, run, '#f43f5e', 0.25);
     _spawnBurst(game, run, en.x, en.y, run.theme.accent, 28, 210);
-    _spawnFloat(run, en.x, en.y - 46, `🔥 ${en.name}·二阶段狂暴！`, '#f43f5e', true);
+    _spawnFloat(run, en.x, en.y - 46, `[狂暴] ${en.name}·二阶段狂暴！`, '#f43f5e', true);
     // 环形弹幕 + 召唤 2 名随从
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * Math.PI * 2;
@@ -1588,7 +1841,7 @@ function _handleEnemyDeath(game, run, stats, en) {
       _makeEnemy(run, stats, 'shadowling', en.x - 18, en.y + 8),
       _makeEnemy(run, stats, 'shadowling', en.x + 18, en.y - 8),
     );
-    _spawnFloat(run, en.x, en.y - 16, '👥 影魅分裂！', '#e879f9');
+    _spawnFloat(run, en.x, en.y - 16, '[分裂] 影魅分裂！', '#e879f9');
   }
   // 赤煞爆傀低血/死亡引爆
   if (en.isVolatile) {
@@ -1609,9 +1862,9 @@ function _explodeVolatile(game, run, en) {
 }
 
 function _damagePlayer(game, run, rawDmg) {
-  if (!run || run.invuln > 0 || run.settled) return;
+  if (!run || run.invuln > 0 || run.settled || run.downed) return;
   if (game._devGodMode) {
-    _spawnFloat(run, run.px, run.py - 26, '🛡️ 无敌', '#fde047');
+    _spawnFloat(run, run.px, run.py - 26, '[盾] 无敌', '#fde047');
     return;
   }
   const stats = _resolvePlayerStats(game, run);
@@ -1622,30 +1875,72 @@ function _damagePlayer(game, run, rawDmg) {
     const ab = Math.min(run.shield, dmg);
     run.shield -= ab;
     dmg -= ab;
-    if (ab > 0) _spawnFloat(run, run.px, run.py - 28, `🛡️-${ab}`, '#7dd3fc');
+    if (ab > 0) _spawnFloat(run, run.px, run.py - 28, `[盾]-${ab}`, '#7dd3fc');
   }
   if (dmg > 0) {
     run.hp = Math.max(0, run.hp - dmg);
     run.invuln = 0.48;
     run.hitFlash = 0.20;
+    if (game?.player) {
+      try { CombatAnim.triggerHurt(game.player, { profileId: 'standard_flinch', angle: run.facing + Math.PI }); } catch (_) {}
+    }
     _playSfx(game, 'hit', 'click');
     _shake(game, run, 5);
     _flash(game, run, '#ef4444', 0.22);
     _spawnFloat(run, run.px, run.py - 24, `-${dmg}`, '#f87171', true);
   }
   if (run.hp <= 0) {
+    // 联机秘境：若同秘境尚有存活队友，进入 20 秒濒死倒地态等待 [F] 救援，而非直接单人强制脱离！
+    if (_isCoopRealm(game, run)) {
+      const alivePeers = _getRealmRemotePeers(game, run).filter((rp) => !rp.downed && (rp.hp === undefined || rp.hp > 0));
+      if (alivePeers.length > 0) {
+        run.downed = true;
+        run.downedTimer = 20.0;
+        run.downedMaxTimer = 20.0;
+        run.hp = 1;
+        run.invuln = 0.6;
+        run.mouseDown = false;
+        if (game.player) {
+          game.player.downed = true;
+          game.player.downedTimer = 20.0;
+          game.player.downedMaxTimer = 20.0;
+        }
+        _spawnFloat(run, run.px, run.py - 36, '[濒死] 倒地求救！等待队友靠近按 [F] 救援', '#fda4af', true);
+        game.toast?.('[濒死] 掌门重伤倒地！20 秒内队友靠近按 [F] 即可扶起续战！', 'warn');
+        _syncHud(game, run, true);
+        return;
+      }
+    }
     extractSecretRealm(game, false, { safeExtract: false });
   }
 }
 
 function _firePlayerAttack(game, run) {
-  if (run.atkCd > 0) return;
+  if (run.atkCd > 0 || run.downed) return;
   const stats = _resolvePlayerStats(game, run);
   run.atkCd = stats.atkCd;
   const ang = Math.atan2(run.aimY - run.py, run.aimX - run.px);
   run.facing = ang;
+  run.facingDir = CombatAnim.angleToCardinalDir(ang, run.facingDir || 'south');
   run.swingTimer = 0.16;
   run.swingAngle = ang;
+  if (game?.player) {
+    try {
+      CombatAnim.triggerStrike(game.player, {
+        angle: ang,
+        profileId: stats.weaponDef.type === 'magic' ? 'spell_palm' : 'slash_combo',
+        color: run.theme.accent,
+      });
+    } catch (_) {}
+  }
+  if (_isCoopRealm(game, run)) {
+    _broadcastCoopAction(game, 'attack', {
+      angle: Number(ang.toFixed(2)),
+      weapon: game.player?.weapon || 'sword',
+      layer: 'realm',
+      runId: run.runId,
+    });
+  }
   _playSfx(game, 'sword', 'click');
 
   // 1) 近身扇形挥剑（手感扎实）
@@ -1688,7 +1983,7 @@ function _firePlayerAttack(game, run) {
 }
 
 function _triggerDash(game, run) {
-  if (run.dashCd > 0) return;
+  if (run.dashCd > 0 || run.downed) return;
   const stats = _resolvePlayerStats(game, run);
   run.dashCd = stats.dashCdMax;
   run.dashTimer = 0.17;
@@ -1723,7 +2018,7 @@ function _triggerDash(game, run) {
 }
 
 function _triggerShockwaveQ(game, run) {
-  if (run.qCd > 0) return;
+  if (run.qCd > 0 || run.downed) return;
   const stats = _resolvePlayerStats(game, run);
   const qiCost = 22;
   if (run.qi < qiCost && !game._devGodMode) {
@@ -1763,7 +2058,16 @@ function _triggerShockwaveQ(game, run) {
       });
     }
   }
-  _spawnFloat(run, run.px, run.py - 38, clearedBullets > 0 ? `🌊 剑气冲击波（消弹×${clearedBullets}）` : '🌊 剑气冲击波！', run.theme.accent, true);
+  if (game?.player) {
+    try {
+      CombatAnim.triggerStrike(game.player, {
+        angle: run.facing,
+        profileId: 'heavy_slam',
+        color: run.theme.accent,
+      });
+    } catch (_) {}
+  }
+  _spawnFloat(run, run.px, run.py - 38, clearedBullets > 0 ? `[剑波] 剑气冲击波（消弹×${clearedBullets}）` : '[剑波] 剑气冲击波！', run.theme.accent, true);
 }
 
 function _resolvePillarPush(x, y, r, pillars) {
@@ -1786,17 +2090,43 @@ export function updateSecretRealm(game, rawDt = 0.016) {
   if (!isSecretRealmActive(game)) return;
   const run = game.secretRealm;
   const dt = Math.min(0.05, Math.max(0.001, Number(rawDt) || 0.016));
-  // 若开启祭坛/保险囊/撤离确认弹层，同步冻结战斗、灵气回复与全部技能冷却（防暂停白嫖作弊）
+  run._lastDt = dt;
+  const isCoop = _isCoopRealm(game, run);
   const pausedByDrawer = !!run.modalMode;
-  if (pausedByDrawer) {
+  // 单人模式开启祭坛/保险囊/撤离确认弹层时冻结战斗与冷却（防暂停白嫖）；
+  // 联机模式严禁冻结实时密室模拟，仅暂停本机玩家操控输入以保持全队严格同步！
+  if (pausedByDrawer && !isCoop) {
     run.mouseDown = false;
     run._hudTick += dt;
     if (run._hudTick >= 0.25) { run._hudTick = 0; _syncHud(game, run, false); }
     return;
   }
+  const inputBlocked = pausedByDrawer || !!run.downed;
+  if (inputBlocked) run.mouseDown = false;
 
   run.elapsed += dt;
   const stats = _resolvePlayerStats(game, run);
+
+  // 联机濒死倒地倒计时（外部 multiplayer.js 收到 revive_complete 清除 game.player.downed 时立即同步起身）
+  if (run.downed) {
+    if (game.player && !game.player.downed) {
+      run.downed = false;
+      run.downedTimer = 0;
+      run.hp = Math.max(1, Math.round(run.maxHp * 0.5));
+      run.invuln = 2.0;
+      _spawnBurst(game, run, run.px, run.py, '#4ade80', 20, 150);
+      _spawnFloat(run, run.px, run.py - 34, '[救援] 重返战局！', '#86efac', true);
+    } else {
+      run.downedTimer = Math.max(0, (run.downedTimer || 0) - dt);
+      if (game.player) game.player.downedTimer = run.downedTimer;
+      if (run.downedTimer <= 0) {
+        run.downed = false;
+        if (game.player) { game.player.downed = false; game.player.downedTimer = 0; }
+        extractSecretRealm(game, false, { safeExtract: false });
+        return;
+      }
+    }
+  }
 
   // 同步外部 game.keys（防止焦点切换丢键）
   if (game.keys) {
@@ -1810,6 +2140,7 @@ export function updateSecretRealm(game, rawDt = 0.016) {
     run.hp = run.maxHp;
     run.qi = run.maxQi;
     run.shield = Math.max(run.shield, 60);
+    run.downed = false;
   }
 
   // 星辰庇佑周期护盾
@@ -1818,7 +2149,7 @@ export function updateSecretRealm(game, rawDt = 0.016) {
     if (run.starShieldTimer >= 10) {
       run.starShieldTimer = 0;
       run.shield = Math.min(run.maxShield, run.shield + 45);
-      _spawnFloat(run, run.px, run.py - 30, '✨ 星盾 +45', '#c084fc');
+      _spawnFloat(run, run.px, run.py - 30, '[星盾] 星盾 +45', '#c084fc');
     }
   }
 
@@ -1865,25 +2196,66 @@ export function updateSecretRealm(game, rawDt = 0.016) {
   }
 
   // 玩家移动 / 冲刺
-  if (run.dashTimer > 0) {
-    run.dashTimer -= dt;
-    run.afterimages.push({ x: run.px, y: run.py, life: 0.22, maxLife: 0.22 });
-    const [nx, ny] = _resolvePillarPush(run.px + run.dashVx * dt, run.py + run.dashVy * dt, 14, run.pillars);
-    run.px = nx; run.py = ny;
-  } else {
-    let mx = (run.keys.KeyD || run.keys.ArrowRight ? 1 : 0) - (run.keys.KeyA || run.keys.ArrowLeft ? 1 : 0);
-    let my = (run.keys.KeyS || run.keys.ArrowDown ? 1 : 0) - (run.keys.KeyW || run.keys.ArrowUp ? 1 : 0);
-    if (mx !== 0 || my !== 0) {
-      const len = Math.hypot(mx, my);
-      const spd = stats.speed * (run.killSpeedTimer > 0 ? 1.35 : 1.0);
-      const [nx, ny] = _resolvePillarPush(run.px + (mx / len) * spd * dt, run.py + (my / len) * spd * dt, 14, run.pillars);
+  const prevPx = run.px;
+  const prevPy = run.py;
+  run._isMoving = false;
+  if (!inputBlocked) {
+    if (run.dashTimer > 0) {
+      run.dashTimer -= dt;
+      run.afterimages.push({
+        x: run.px,
+        y: run.py,
+        dir: run.facingDir || 'south',
+        wf: run._walkFrame || 0,
+        life: 0.22,
+        maxLife: 0.22,
+      });
+      const [nx, ny] = _resolvePillarPush(run.px + run.dashVx * dt, run.py + run.dashVy * dt, 14, run.pillars);
       run.px = nx; run.py = ny;
+      run._isMoving = true;
+    } else {
+      let mx = (run.keys.KeyD || run.keys.ArrowRight ? 1 : 0) - (run.keys.KeyA || run.keys.ArrowLeft ? 1 : 0);
+      let my = (run.keys.KeyS || run.keys.ArrowDown ? 1 : 0) - (run.keys.KeyW || run.keys.ArrowUp ? 1 : 0);
+      if (mx !== 0 || my !== 0) {
+        const len = Math.hypot(mx, my);
+        const spd = stats.speed * (run.killSpeedTimer > 0 ? 1.35 : 1.0);
+        const [nx, ny] = _resolvePillarPush(run.px + (mx / len) * spd * dt, run.py + (my / len) * spd * dt, 14, run.pillars);
+        run.px = nx; run.py = ny;
+        run._isMoving = true;
+        run.walkPhase = ((run.walkPhase || 0) + dt * 4.5) % 100;
+        run._walkFrame = Math.floor(run.walkPhase * 2.4) & 3;
+        if (run.swingTimer <= 0) {
+          run.facing = Math.atan2(my, mx);
+          run.facingDir = CombatAnim.angleToCardinalDir(run.facing, run.facingDir || 'south');
+        }
+      } else {
+        run._walkFrame = 0;
+      }
+    }
+
+    if (run.mouseDown && run.atkCd <= 0) {
+      _firePlayerAttack(game, run);
     }
   }
+  run.pvx = (run.px - prevPx) / Math.max(0.001, dt);
+  run.pvy = (run.py - prevPy) / Math.max(0.001, dt);
 
-  if (run.mouseDown && run.atkCd <= 0) {
-    _firePlayerAttack(game, run);
-  }
+  // 更新本机密室坐标供 multiplayer.js 20Hz 状态上报读取（[0..920]×[0..560]）
+  run.coopPlayerPos = {
+    x: Math.round(run.px),
+    y: Math.round(run.py),
+    vx: Math.round(run.pvx),
+    vy: Math.round(run.pvy),
+    facing: Number((run.facing || 0).toFixed(2)),
+    facingDir: run.facingDir || 'south',
+    hp: Math.round(run.hp),
+    maxHp: Math.round(run.maxHp),
+    downed: !!run.downed,
+    downedTimer: Number((run.downedTimer || 0).toFixed(2)),
+    runId: run.runId,
+    nodeId: run.currentNodeId || run.currentRoomId,
+    layer: 'realm',
+  };
 
   // 地面预警圈/扇形结算（Boss 与精英重击）
   for (let i = run.telegraphs.length - 1; i >= 0; i--) {
@@ -1909,7 +2281,9 @@ export function updateSecretRealm(game, rawDt = 0.016) {
     }
   }
 
-  // 敌军 AI 与状态更新
+  // 敌军 AI 与状态更新（联机客机平滑插值领队权威同步坐标，仅领队/单人运行 AI 与刷弹）
+  const isCoopGuestSim = isCoop && !run.coop.isRunHost;
+  const smoothAlpha = 1 - Math.exp(-14 * dt);
   for (let i = run.enemies.length - 1; i >= 0; i--) {
     const en = run.enemies[i];
     if (en.hp <= 0) { run.enemies.splice(i, 1); continue; }
@@ -1919,6 +2293,15 @@ export function updateSecretRealm(game, rawDt = 0.016) {
     en.slowTimer = Math.max(0, (en.slowTimer || 0) - dt);
     en.shredTimer = Math.max(0, (en.shredTimer || 0) - dt);
 
+    if (isCoopGuestSim) {
+      if (Number.isFinite(en._netTargetX) && Number.isFinite(en._netTargetY)) {
+        en.x += (en._netTargetX - en.x) * smoothAlpha;
+        en.y += (en._netTargetY - en.y) * smoothAlpha;
+      }
+      en.facing = Math.atan2(run.py - en.y, run.px - en.x);
+      continue;
+    }
+
     // 灼烧持续扣血
     if (en.burnTimer > 0) {
       en.burnTimer -= dt;
@@ -1927,7 +2310,7 @@ export function updateSecretRealm(game, rawDt = 0.016) {
         en._burnAcc = 0;
         const bDmg = Math.max(4, Math.round(stats.baseDmg * 0.25));
         en.hp -= bDmg;
-        _spawnFloat(run, en.x, en.y - en.r - 6, `🔥${bDmg}`, '#fb923c');
+        _spawnFloat(run, en.x, en.y - en.r - 6, `[灼]${bDmg}`, '#fb923c');
         if (en.hp <= 0) { _handleEnemyDeath(game, run, stats, en); run.enemies.splice(i, 1); continue; }
       }
     }
@@ -2103,7 +2486,7 @@ export function updateSecretRealm(game, rawDt = 0.016) {
             pr.color = '#fde047';
             pr.dmg = Math.max(8, Math.round(en.dmg * 0.85));
             _playSfx(game, 'shield_reflect', 'click');
-            _spawnFloat(run, en.x, en.y - en.r - 8, '🛡️ 弹反！', '#fde047');
+            _spawnFloat(run, en.x, en.y - en.r - 8, '[盾] 弹反！', '#fde047');
             break;
           }
           _damageEnemy(game, run, stats, en, pr.dmg, { knockX: pr.vx * 0.015, knockY: pr.vy * 0.015 });
@@ -2120,10 +2503,19 @@ export function updateSecretRealm(game, rawDt = 0.016) {
     }
   }
 
-  // 检查战斗/精英/Boss 房间是否已全部清场
-  if (run.currentRoom && !run.currentRoom.cleared && ['combat', 'elite', 'boss'].includes(run.currentRoom.type)) {
+  // 检查战斗/精英/Boss 房间是否已全部清场（联机客机由领队 realm_sync 权威清场）
+  if (!isCoopGuestSim && run.currentRoom && !run.currentRoom.cleared && ['combat', 'elite', 'boss'].includes(run.currentRoom.type)) {
     if (run.enemies.length === 0) {
       _onRoomCleared(game, run, true);
+    }
+  }
+
+  // 联机秘境领队：5Hz (0.20s) 广播 realm_sync 同步当前节点、敌军状态与机关进度
+  if (isCoop && run.coop.isRunHost) {
+    run._coopSyncAcc = (run._coopSyncAcc || 0) + dt;
+    if (run._coopSyncAcc >= 0.20) {
+      run._coopSyncAcc = 0;
+      _broadcastRealmSync(game, run);
     }
   }
 
@@ -2408,7 +2800,7 @@ export function renderSecretRealm(ctx, canvas, game) {
     if (!ch.opened) {
       ctx.font = 'bold 11px Microsoft YaHei'; ctx.textAlign = 'center';
       ctx.fillStyle = ch.locked ? '#7dd3fc' : '#fde047';
-      ctx.fillText(ch.locked ? '🔒 符印封印宝箱（先破五行阵）' : '[F]/点击 开启金玉秘宝箱', ch.x, ch.y - 30);
+      ctx.fillText(ch.locked ? '[锁] 符印封印宝箱（先破五行阵）' : '[F]/点击 开启金玉秘宝箱', ch.x, ch.y - 30);
     }
   }
 
@@ -2432,33 +2824,214 @@ export function renderSecretRealm(ctx, canvas, game) {
     }
   }
 
-  // 6) 冲刺残影 & 掌门本体
-  const playerSpr = game?.sprites?.units?.player || bank?.playerFallback;
+  // 6) 冲刺残影 & 掌门本体（真四向 64×80 Q 版小人 32×40 + CombatAnim 骨骼动作，四向精灵严禁 ctx.scale(-1, 1) 镜像！）
+  const renderDt = Math.min(0.05, Math.max(0.001, run._lastDt || 0.016));
+  const localEnt = game?.player || {};
+  const pRig = CombatAnim.stepAndSampleRig(localEnt, renderDt, t);
+  const pDir = (pRig.active && pRig.facingDir)
+    ? pRig.facingDir
+    : (run.facingDir || CombatAnim.angleToCardinalDir(run.facing, 'south'));
+  const pWf = run._isMoving ? (Math.floor((run.walkPhase || 0) * 2.4) & 3) : 0;
+  const charPlayerSpr = CharAppearance.getCharacterMapSprite(localEnt, pWf, { isPlayer: true, dir: pDir });
+  const is4DirPlayer = Boolean(charPlayerSpr);
+  const playerSpr = charPlayerSpr || game?.sprites?.units?.player || bank?.playerFallback;
+  const pDrawW = is4DirPlayer ? (charPlayerSpr.drawW || 32) : 32;
+  const pDrawH = is4DirPlayer ? (charPlayerSpr.drawH || 40) : 42;
+
   for (const af of run.afterimages) {
+    const afDir = af.dir || pDir;
+    const afWf = Number.isInteger(af.wf) ? (af.wf & 3) : 0;
+    const afSpr = CharAppearance.getCharacterMapSprite(localEnt, afWf, { isPlayer: true, dir: afDir }) || playerSpr;
+    const afW = afSpr?.drawW || pDrawW;
+    const afH = afSpr?.drawH || pDrawH;
     ctx.save();
     ctx.globalAlpha = Math.max(0, (af.life / af.maxLife) * 0.48);
-    if (playerSpr) ctx.drawImage(playerSpr, Math.floor(af.x - 16), Math.floor(af.y - 28), 32, 42);
+    if (afSpr) ctx.drawImage(afSpr, Math.floor(af.x - afW * 0.5), Math.floor(af.y + 12 - afH), afW, afH);
     ctx.restore();
   }
 
-  // 掌门阴影 + 护盾光环 + 本体
+  // 6.5) 联机同秘境队友渲染（四向 64×80 Q 版自定义外貌 + CombatAnim + 专属仙袍光环 + 短名 + 濒死 [F] 救援信标）
+  const realmPeers = _isCoopRealm(game, run) ? _getRealmRemotePeers(game, run) : [];
+  for (const rp of realmPeers) {
+    const rx = Number.isFinite(Number(rp.x)) ? Math.max(WALL_T, Math.min(ARENA_W - WALL_T, Number(rp.x))) : ARENA_W / 2;
+    const ry = Number.isFinite(Number(rp.y)) ? Math.max(WALL_T, Math.min(ARENA_H - WALL_T, Number(rp.y))) : ARENA_H - WALL_T - 90;
+    const auraCol = rp._auraCol || rp.color || '#38f9d7';
+    if (rp.appearance && !Number.isInteger(rp.appearance.hairIdx)) {
+      try { rp.appearance = CharAppearance.normalizeAppearance(rp.appearance); } catch (_) {}
+    }
+    const rRig = CombatAnim.stepAndSampleRig(rp, renderDt, t);
+    const rFacing = Number.isFinite(Number(rp.facing)) ? Number(rp.facing) : 0;
+    const rDir = (rRig.active && rRig.facingDir)
+      ? rRig.facingDir
+      : (rp.facingDir || CombatAnim.angleToCardinalDir(rFacing, rp._realmDir || 'south'));
+    rp._realmDir = rDir;
+    const rMoving = Math.hypot(rp.vx || 0, rp.vy || 0) > 8;
+    const rWf = rMoving ? (Math.floor((rp.walkPhase || 0) * 1.1) & 3) : 0;
+    const rCharSpr = CharAppearance.getCharacterMapSprite(rp, rWf, { isPlayer: true, dir: rDir });
+    const rIs4Dir = Boolean(rCharSpr);
+    const rSpr = rCharSpr || bank?.playerFallback;
+    const rw = rIs4Dir ? (rCharSpr.drawW || 32) : 32;
+    const rh = rIs4Dir ? (rCharSpr.drawH || 40) : 42;
+    const rDrawX = rx + (rRig.offsetX || 0);
+    const rDrawY = ry + (rRig.offsetY || 0);
+
+    // 队友阴影与仙袍光环
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.fillRect(Math.floor(rx - 12), Math.floor(ry + 10), 24, 5);
+    ctx.save();
+    ctx.strokeStyle = auraCol;
+    ctx.globalAlpha = 0.6 + 0.25 * Math.sin(t * 3.6 + rx * 0.04);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(Math.floor(rx), Math.floor(ry + 10), 14, 5.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    if (rp.downed) {
+      ctx.translate(Math.floor(rDrawX), Math.floor(rDrawY + 10));
+      ctx.rotate(1.05);
+      ctx.globalAlpha = 0.85;
+      if (rSpr) ctx.drawImage(rSpr, Math.floor(-rw * 0.5), Math.floor(-rh * 0.88), rw, rh);
+    } else {
+      ctx.translate(Math.floor(rDrawX), Math.floor(rDrawY + 12));
+      if (Math.abs(rRig.rotation || 0) > 0.002) ctx.rotate(rRig.rotation);
+      const rsx = (rIs4Dir ? 1 : (Math.cos(rFacing) < 0 ? -1 : 1)) * (rRig.active ? (rRig.scaleX || 1) : 1);
+      const rsy = rRig.active ? (rRig.scaleY || 1) : 1;
+      ctx.scale(rsx, rsy);
+      if (rSpr) ctx.drawImage(rSpr, Math.floor(-rw * 0.5), -rh, rw, rh);
+    }
+    ctx.restore();
+
+    if (!rp.downed && rRig.vfxList && rRig.vfxList.length > 0) {
+      CombatAnim.drawRigVfxOverlay(ctx, rDrawX, rDrawY - 8, rRig, 1.0);
+    }
+
+    // 队友血条与昵称短签
+    if (!rp.downed && Number(rp.maxHp) > 0 && Number(rp.hp) < Number(rp.maxHp)) {
+      const hpRatio = Math.max(0, Math.min(1, Number(rp.hp) / Number(rp.maxHp)));
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillRect(Math.floor(rx - 14), Math.floor(ry - 36), 28, 4);
+      ctx.fillStyle = auraCol;
+      ctx.fillRect(Math.floor(rx - 13), Math.floor(ry - 35), Math.round(26 * hpRatio), 2);
+    }
+    ctx.font = 'bold 10px Microsoft YaHei';
+    ctx.textAlign = 'center';
+    const rTag = String(rp.nickname || rp.name || '仙友').slice(0, 8);
+    ctx.fillStyle = 'rgba(0,0,0,0.82)';
+    ctx.fillText(rTag, Math.floor(rx) + 1, Math.floor(ry - 39));
+    ctx.fillStyle = auraCol;
+    ctx.fillText(rTag, Math.floor(rx), Math.floor(ry - 40));
+
+    // 队友快捷聊天气泡
+    if (rp.chatBubble?.text) {
+      const msgTxt = String(rp.chatBubble.text).slice(0, 24);
+      ctx.font = 'bold 10px Microsoft YaHei';
+      const cw = Math.max(48, Math.ceil(ctx.measureText(msgTxt).width) + 14);
+      ctx.fillStyle = 'rgba(10,14,22,0.88)';
+      ctx.fillRect(Math.floor(rx - cw / 2), Math.floor(ry - 62), cw, 18);
+      ctx.strokeStyle = auraCol;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.floor(rx - cw / 2) + 0.5, Math.floor(ry - 62) + 0.5, cw - 1, 17);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(msgTxt, Math.floor(rx), Math.floor(ry - 49));
+    }
+
+    // 队友濒死倒地求救信标与 [F] 救援提示
+    if (rp.downed) {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 6);
+      const near = Math.hypot(run.px - rx, run.py - ry) <= 88;
+      ctx.save();
+      ctx.strokeStyle = near ? '#4ade80' : '#f43f5e';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(Math.floor(rx), Math.floor(ry), 22 + pulse * 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.font = 'bold 11px Microsoft YaHei';
+      ctx.textAlign = 'center';
+      const remSec = Math.ceil(Math.max(0, Number(rp.downedTimer || 20)));
+      const promptTxt = near ? `[F] 立即救援 (${remSec}s)` : `[濒死求救] ${remSec}s`;
+      ctx.fillStyle = 'rgba(0,0,0,0.85)';
+      ctx.fillText(promptTxt, Math.floor(rx) + 1, Math.floor(ry - 26));
+      ctx.fillStyle = near ? '#86efac' : '#fda4af';
+      ctx.fillText(promptTxt, Math.floor(rx), Math.floor(ry - 27));
+      ctx.restore();
+    }
+  }
+
+  // 掌门阴影 + 护盾光环 + 真四向 64×80 本体（绝不对四向精灵执行 ctx.scale(-1, 1)！）
+  const pDrawX = run.px + (pRig.offsetX || 0);
+  const pDrawY = run.py + (pRig.offsetY || 0);
   ctx.fillStyle = 'rgba(0,0,0,0.38)';
   ctx.fillRect(Math.floor(run.px - 12), Math.floor(run.py + 10), 24, 5);
-  if (run.shield > 0) {
+  if (_isCoopRealm(game, run)) {
+    const selfCol = game.multiplayer?.color || theme.accent;
+    ctx.save();
+    ctx.strokeStyle = selfCol;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(Math.floor(run.px), Math.floor(run.py + 10), 14, 5.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (run.shield > 0 && !run.downed) {
     ctx.strokeStyle = 'rgba(125,211,252,0.85)';
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(run.px, run.py - 4, 22, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.save();
-  if (run.invuln > 0 && Math.floor(t * 20) % 2 === 0) ctx.globalAlpha = 0.55;
+  if (run.invuln > 0 && !run.downed && Math.floor(t * 20) % 2 === 0) ctx.globalAlpha = 0.55;
   if (playerSpr) {
-    const flip = Math.cos(run.facing) < 0;
-    if (flip) {
-      ctx.translate(Math.floor(run.px), 0); ctx.scale(-1, 1); ctx.translate(-Math.floor(run.px), 0);
+    if (run.downed) {
+      ctx.translate(Math.floor(pDrawX), Math.floor(pDrawY + 10));
+      ctx.rotate(1.05);
+      ctx.globalAlpha = 0.85;
+      ctx.drawImage(playerSpr, Math.floor(-pDrawW * 0.5), Math.floor(-pDrawH * 0.88), pDrawW, pDrawH);
+    } else {
+      ctx.translate(Math.floor(pDrawX), Math.floor(pDrawY + 12));
+      if (Math.abs(pRig.rotation || 0) > 0.002) ctx.rotate(pRig.rotation);
+      const sx = (is4DirPlayer ? 1 : (Math.cos(run.facing) < 0 ? -1 : 1)) * (pRig.active ? (pRig.scaleX || 1) : 1);
+      const sy = pRig.active ? (pRig.scaleY || 1) : 1;
+      ctx.scale(sx, sy);
+      ctx.drawImage(playerSpr, Math.floor(-pDrawW * 0.5), -pDrawH, pDrawW, pDrawH);
     }
-    ctx.drawImage(playerSpr, Math.floor(run.px - 16), Math.floor(run.py - 28), 32, 42);
   }
   ctx.restore();
+
+  if (!run.downed && pRig.vfxList && pRig.vfxList.length > 0) {
+    CombatAnim.drawRigVfxOverlay(ctx, pDrawX, pDrawY - 8, pRig, 1.05);
+  }
+
+  // 本机联机濒死倒地求救光环与倒计时
+  if (run.downed) {
+    const pulse = 0.5 + 0.5 * Math.sin(t * 6);
+    ctx.save();
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(Math.floor(run.px), Math.floor(run.py), 24 + pulse * 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = 'bold 11px Microsoft YaHei';
+    ctx.textAlign = 'center';
+    const dTxt = `[濒死倒地] 等待队友按 [F] 救援 (${Math.ceil(run.downedTimer || 0)}s)`;
+    ctx.fillStyle = 'rgba(0,0,0,0.85)';
+    ctx.fillText(dTxt, Math.floor(run.px) + 1, Math.floor(run.py - 28));
+    ctx.fillStyle = '#fda4af';
+    ctx.fillText(dTxt, Math.floor(run.px), Math.floor(run.py - 29));
+    ctx.restore();
+  }
+
+  // 联机状态下显示本机头顶短名签
+  if (_isCoopRealm(game, run) && !run.downed) {
+    ctx.font = 'bold 10px Microsoft YaHei';
+    ctx.textAlign = 'center';
+    const myTag = String(game.multiplayer?.nickname || game.player?.name || '掌门').slice(0, 8);
+    ctx.fillStyle = 'rgba(0,0,0,0.8)';
+    ctx.fillText(myTag, Math.floor(run.px) + 1, Math.floor(run.py - 38));
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(myTag, Math.floor(run.px), Math.floor(run.py - 39));
+  }
 
   // 挥剑青光弧线
   if (run.swingTimer > 0) {
@@ -2528,11 +3101,12 @@ export function renderSecretRealm(ctx, canvas, game) {
       ctx.fillRect(Math.floor(en.x - bw / 2) + 1, by - 2, Math.max(0, Math.round((bw - 2) * Math.min(1, en.shield / Math.max(1, en.maxHp * 0.4)))), 2);
     }
     const tags = [];
-    if (en.burnTimer > 0) tags.push('🔥');
-    if (en.slowTimer > 0) tags.push('❄️');
-    if (en.shredTimer > 0) tags.push('💢');
+    if (en.burnTimer > 0) tags.push('[灼]');
+    if (en.slowTimer > 0) tags.push('[冻]');
+    if (en.shredTimer > 0) tags.push('[破]');
     if (tags.length) {
-      ctx.font = '10px Microsoft YaHei'; ctx.textAlign = 'center';
+      ctx.font = 'bold 9.5px Microsoft YaHei'; ctx.textAlign = 'center';
+      ctx.fillStyle = '#fde68a';
       ctx.fillText(tags.join(''), en.x, by - 4);
     }
   }
@@ -2614,7 +3188,6 @@ function _ensureRealmStyle() {
 body.${BODY_CLASS} #topLeftHud,
 body.${BODY_CLASS} #topRightHud,
 body.${BODY_CLASS} #vitalBars,
-body.${BODY_CLASS} #bottomHud,
 body.${BODY_CLASS} #colonyHudRoot,
 body.${BODY_CLASS} #chTacticalBar,
 body.${BODY_CLASS} #chSiegeSummary,
@@ -2626,7 +3199,21 @@ body.${BODY_CLASS} #fishingMiniWidget,
 body.${BODY_CLASS} #festivalBanner,
 body.${BODY_CLASS} #caravanBanner,
 body.${BODY_CLASS} #contextHintBar,
-body.${BODY_CLASS} #interactionPrompt { display:none !important; }
+body.${BODY_CLASS} #interactionPrompt,
+body.${BODY_CLASS} #radialWheelOverlay,
+body.${BODY_CLASS} #downedBanner,
+body.${BODY_CLASS} #riftVictoryBanner,
+body.${BODY_CLASS} #riftBlessingOverlay { display:none !important; }
+html body.${BODY_CLASS} #bottomHud {
+  display:flex !important;
+  background:transparent !important;
+  border:none !important;
+  box-shadow:none !important;
+  pointer-events:none !important;
+  z-index:62 !important;
+}
+html body.${BODY_CLASS} #bottomHud > :not(#coopChatBar) { display:none !important; }
+html body.${BODY_CLASS} #coopChatBar { z-index:65 !important; pointer-events:auto !important; }
 
 #${HUD_DOM_ID}{position:fixed;inset:0;pointer-events:none;z-index:48;font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#f3e8d2;user-select:none}
 #${HUD_DOM_ID} .rm-card{pointer-events:auto;background:linear-gradient(180deg,rgba(26,18,14,.92),rgba(14,10,9,.94));border:1px solid #96723b;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.55),inset 0 0 0 1px rgba(246,217,142,.12)}
@@ -2866,9 +3453,9 @@ function _syncHud(game, run, full = false) {
     <div class="rm-card rm-tl">
       <div class="rm-head">
         <span class="rm-title">${_esc(run.theme.shortName)}</span>
-        <span class="rm-tag ${run.hardMode ? '' : 'norm'}">${run.hardMode ? '困难' : `第 ${(room?.depth || 0) + 1}/${run.totalLayers} 层`}</span>
+        <span class="rm-tag ${run.hardMode ? '' : 'norm'}">${run.coop ? (run.coop.isRunHost ? '联机领队' : '联机协战') : (run.hardMode ? '困难' : `第 ${(room?.depth || 0) + 1}/${run.totalLayers} 层`)}</span>
       </div>
-      <div style="font-size:11px;color:#cbd5e1">${_esc(room?.name || '')}${run.hardMode ? ` · 第 ${(room?.depth || 0) + 1}/${run.totalLayers} 层` : ''}</div>
+      <div style="font-size:11px;color:#cbd5e1">${_esc(room?.name || '')}${(run.hardMode || run.coop) ? ` · 第 ${(room?.depth || 0) + 1}/${run.totalLayers} 层` : ''}</div>
       <div class="rm-bar-row"><span class="rm-bar-k" style="color:#fda4af">气血</span><div class="rm-bar"><i data-hp-bar style="width:${hpPct}%;background:linear-gradient(90deg,#dc2626,#f87171)"></i></div><span class="rm-bar-v" data-hp-txt>${Math.ceil(run.hp)}/${run.maxHp}</span></div>
       <div class="rm-bar-row"><span class="rm-bar-k" style="color:#7dd3fc">灵气</span><div class="rm-bar"><i data-qi-bar style="width:${qiPct}%;background:linear-gradient(90deg,#0284c7,#38f9d7)"></i></div><span class="rm-bar-v" data-qi-txt>${Math.floor(run.qi)}/${run.maxQi}</span></div>
       <div class="rm-bar-row"><span class="rm-bar-k" style="color:#c4b5fd">灵盾</span><div class="rm-bar"><i data-sh-bar style="width:${shPct}%;background:linear-gradient(90deg,#7c3aed,#c084fc)"></i></div><span class="rm-bar-v" data-sh-txt>${Math.floor(run.shield)}</span></div>
@@ -2903,7 +3490,7 @@ function _syncHud(game, run, full = false) {
     _playSfx(game, 'click');
     if (typeof game?.saveGame === 'function') {
       try { Promise.resolve(game.saveGame('autosave')).catch(() => {}); } catch (_) {}
-      game.toast?.('💾 已暂存当前秘境进度（含房内残余敌况与行囊），随时可安全读档续战！', 'good');
+      game.toast?.('[暂存] 已暂存当前秘境进度（含房内残余敌况与行囊），随时可安全读档续战！', 'good');
     } else {
       game.toast?.('当前环境未启用存盘接口。', 'warn');
     }
@@ -3119,15 +3706,34 @@ export function enterSecretRealm(game, themeId = 'sword_ruin', opts = {}) {
     return null;
   }
 
-  // 若先前已在秘境或存在旧局结算遮罩窗，先彻底清理
+  // 若先前已在秘境或存在旧局结算遮罩窗，先彻底清理并清空地表建造选中态
   _removeSettlementOverlay();
   _removeRealmHud();
+  try { game.clearBuildSelection?.(); } catch (_) {}
   try { game.ui?.closeModal?.(); } catch (_) {}
 
+  const isCoop = Boolean(game.multiplayer?.connected);
   const hardMode = !!(opts.hardMode && (opts.force || isHardModeUnlocked(game)));
-  const seed = Number.isFinite(opts.seed) ? opts.seed : (Math.floor(Math.random() * 899999) + 100000);
-  const graph = generateRealmRun(seed, check.theme.id, hardMode);
-  const runId = opts.runId || `realm_${Date.now().toString(36)}_${seed.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const rawSeed = Number.isFinite(Number(opts.seed))
+    ? Math.round(Number(opts.seed))
+    : (Math.floor(Math.random() * 899999) + 100000);
+  // 联机 6 层秘境锁定 preset 索引 3 ([1,2,2,2,1,1]) 确保全队严格同步 6 层 DAG！
+  const graph = generateRealmRun(rawSeed, check.theme.id, hardMode, { forceSixFloors: isCoop });
+  const roomCode = game.multiplayer?.roomCode || 'r';
+  const runId = opts.runId || (isCoop
+    ? `realm_${roomCode}_${Date.now().toString(36)}`
+    : `realm_${Date.now().toString(36)}_${graph.seed.toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
+
+  const coopState = isCoop ? {
+    runId,
+    isRunHost: !opts.fromCoopInvite,
+    hostId: opts.hostId || (opts.fromCoopInvite ? (game.multiplayer.hostId || '') : (game.multiplayer.playerId || '')),
+    themeId: graph.themeId,
+    seed: graph.seed,
+    joinedPeers: new Set(game.multiplayer.playerId ? [game.multiplayer.playerId] : []),
+    lastSyncAt: 0,
+    settledSteps: new Set(),
+  } : null;
 
   const run = {
     active: true,
@@ -3141,7 +3747,24 @@ export function enterSecretRealm(game, themeId = 'sword_ruin', opts = {}) {
     totalLayers: graph.totalLayers,
     rooms: graph.rooms,
     currentRoomId: graph.startId,
+    currentNodeId: graph.startId,
     currentRoom: graph.rooms[0],
+    coop: coopState,
+    coopPlayerPos: {
+      x: Math.round(ARENA_W / 2),
+      y: Math.round(ARENA_H - WALL_T - 108),
+      vx: 0,
+      vy: 0,
+      facing: -Math.PI / 2,
+      facingDir: 'north',
+      hp: 130,
+      maxHp: 130,
+      downed: false,
+      downedTimer: 0,
+      runId,
+      nodeId: graph.startId,
+      layer: 'realm',
+    },
     blessings: [],
     lootBag: {},
     sealedItems: {},
@@ -3155,6 +3778,15 @@ export function enterSecretRealm(game, themeId = 'sword_ruin', opts = {}) {
     elapsed: 0,
     _uid: 1,
     _hudTick: 0,
+    _coopSyncAcc: 0,
+    _lastDt: 0.016,
+    _isMoving: false,
+    _walkFrame: 0,
+    walkPhase: 0,
+    facingDir: 'north',
+    downed: false,
+    downedTimer: 0,
+    downedMaxTimer: 20,
     keys: {},
     mouseDown: false,
     aimX: ARENA_W / 2,
@@ -3184,6 +3816,8 @@ export function enterSecretRealm(game, themeId = 'sword_ruin', opts = {}) {
   run.qi = Math.min(stats.maxQi, Math.max(Math.round(stats.maxQi * 0.5), Math.round(game.player.qi || stats.maxQi)));
   run.maxShield = Math.max(160, Math.round(stats.maxHp * 0.75));
   run.shield = stats.affixIds.has('star_blessing') ? 45 : 0;
+  run.coopPlayerPos.hp = Math.round(run.hp);
+  run.coopPlayerPos.maxHp = Math.round(run.maxHp);
 
   game.secretRealm = run;
   _mountRealmHud(game, run);
@@ -3191,10 +3825,328 @@ export function enterSecretRealm(game, themeId = 'sword_ruin', opts = {}) {
   _playSfx(game, 'realm_portal', 'gong');
 
   if (!opts._skipSetup) {
-    _setupRoom(game, run, graph.rooms[0], false);
-    game.addLog?.(`🌀 掌门踏入【${graph.theme.name}${hardMode ? '·困难' : ''}】（共 ${graph.roomCount} 间密室 · 种子 #${graph.seed}）！`, 'gold');
+    const startRoom = (opts.nodeId && run.rooms.find((r) => r.id === opts.nodeId)) || graph.rooms[0];
+    _setupRoom(game, run, startRoom, false, null, { fromCoopSync: !!opts.fromCoopInvite });
+    game.addLog?.(`[秘境] 掌门踏入【${graph.theme.name}${hardMode ? '·困难' : ''}】（共 ${graph.roomCount} 间密室 · 种子 #${graph.seed}）！`, 'gold');
+    if (isCoop && !opts.fromCoopInvite) {
+      _broadcastCoopAction(game, 'realm_invite', {
+        runId: run.runId,
+        themeId: run.themeId,
+        seed: run.seed,
+        nodeId: run.currentNodeId,
+        floor: (startRoom.depth || 0) + 1,
+        hardMode: !!run.hardMode,
+        hostName: game.multiplayer.nickname || game.player?.name || '掌门',
+      });
+    }
   }
   return run;
+}
+
+export const startSecretRealm = enterSecretRealm;
+
+/**
+ * 联机客机受邀加入 6 层程序化秘境，精准对齐领队种子与当前房间节点并发送 realm_join。
+ */
+export function joinCoopSecretRealm(game, invite) {
+  if (!game || !invite || !invite.runId) return { ok: false, reason: 'invalid_invite' };
+  const themeId = (typeof invite.themeId === 'string' && Object.hasOwn(REALM_THEMES, invite.themeId))
+    ? invite.themeId
+    : 'sword_ruin';
+  const seed = Number.isFinite(Number(invite.seed)) ? Math.round(Number(invite.seed)) : 2026;
+  const run = enterSecretRealm(game, themeId, {
+    fromCoopInvite: true,
+    runId: String(invite.runId),
+    seed,
+    nodeId: invite.nodeId || undefined,
+    hardMode: !!invite.hardMode,
+    hostId: invite.hostId || invite.fromPlayerId || game.multiplayer?.hostId || '',
+    force: true,
+  });
+  if (!run) return { ok: false, reason: 'enter_failed' };
+  if (invite.nodeId && invite.nodeId !== run.currentNodeId) {
+    const targetRoom = run.rooms.find((r) => r.id === invite.nodeId);
+    if (targetRoom) {
+      _setupRoom(game, run, targetRoom, false, null, { fromCoopSync: true });
+    }
+  }
+  if (game.multiplayer?.pendingRealmInvite?.runId === run.runId) {
+    game.multiplayer.pendingRealmInvite = null;
+  }
+  _broadcastCoopAction(game, 'realm_join', {
+    runId: run.runId,
+    themeId: run.themeId,
+    seed: run.seed,
+    nodeId: run.currentNodeId,
+  });
+  game.toast?.(`[联机秘境] 已同步加入【${run.theme.name}】（6 层联机探险）！`, 'good');
+  return { ok: true, run, runId: run.runId, nodeId: run.currentNodeId };
+}
+
+/**
+ * 联机秘境入站消息总线（由 multiplayer.js 分发 realm_* 与 layer==='realm' 的 enemy_hit）。
+ */
+export function handleCoopRealmMessage(game, kind, msg = {}) {
+  if (!game || !kind) return false;
+  const payload = (msg && typeof msg.payload === 'object' && msg.payload) ? msg.payload : (msg || {});
+  const senderId = String(msg?.playerId || payload?.fromPlayerId || '');
+  const selfId = String(game.multiplayer?.playerId || '');
+
+  if (kind === 'realm_invite') {
+    if (senderId && selfId && senderId === selfId) return false;
+    if (!payload.runId) return false;
+    const theme = REALM_THEMES[payload.themeId] || REALM_THEMES.sword_ruin;
+    const hostName = String(payload.hostName || msg?.nickname || '仙友').slice(0, 16);
+    if (game.multiplayer) {
+      game.multiplayer.pendingRealmInvite = {
+        runId: String(payload.runId),
+        themeId: theme.id,
+        seed: Number.isFinite(Number(payload.seed)) ? Math.round(Number(payload.seed)) : 2026,
+        nodeId: payload.nodeId || '',
+        floor: Math.max(1, Math.round(Number(payload.floor || 1))),
+        hardMode: !!payload.hardMode,
+        hostName,
+        hostId: senderId,
+        fromPlayerId: senderId,
+        receivedAt: Date.now(),
+      };
+    }
+    if (!isSecretRealmActive(game) || game.secretRealm.runId !== payload.runId) {
+      game.toast?.(`[联机秘境] ${hostName} 开启了 6 层秘境【${theme.name}】，可立即受邀协同闯关！`, 'info');
+    }
+    return true;
+  }
+
+  const run = isSecretRealmActive(game) ? game.secretRealm : null;
+  if (!run || !run.coop) return false;
+  if (payload.runId && String(payload.runId) !== String(run.runId)) return false;
+
+  if (kind === 'realm_join') {
+    if (senderId) run.coop.joinedPeers.add(senderId);
+    if (run.coop.isRunHost && senderId !== selfId) {
+      _broadcastRealmSync(game, run);
+      game.toast?.(`[联机秘境] 队友【${String(msg?.nickname || '仙友').slice(0, 12)}】已进入秘境并肩作战！`, 'info');
+    }
+    return true;
+  }
+
+  if (kind === 'realm_leave') {
+    if (senderId) run.coop.joinedPeers.delete(senderId);
+    if (senderId && senderId === run.coop.hostId && game.multiplayer?.isHost && !run.coop.isRunHost) {
+      run.coop.isRunHost = true;
+      run.coop.hostId = selfId;
+      game.toast?.('[联机秘境] 原领队已撤离，由你接任本局秘境领队！', 'info');
+      _broadcastRealmSync(game, run);
+    }
+    return true;
+  }
+
+  if (kind === 'realm_sync') {
+    if (senderId && selfId && senderId === selfId) return false;
+    if (run.coop.isRunHost) return false;
+
+    // 1) 房间节点切换同步
+    if (payload.nodeId && payload.nodeId !== run.currentNodeId) {
+      const nextRoom = run.rooms.find((r) => r.id === payload.nodeId);
+      if (nextRoom) {
+        _playSfx(game, 'realm_portal', 'gong');
+        _flash(game, run, run.theme.accent, 0.22);
+        _setupRoom(game, run, nextRoom, false, null, { fromCoopSync: true });
+      }
+    }
+
+    // 2) 五行机关与宝箱状态同步
+    if (Number.isFinite(Number(payload.puzzleStep))) {
+      run.puzzleStep = Math.max(0, Math.min(5, Math.round(Number(payload.puzzleStep))));
+      for (const pl of run.puzzlePillars) {
+        pl.lit = pl.order < run.puzzleStep;
+      }
+    }
+    if (payload.puzzleSolved && run.currentRoom) {
+      run.currentRoom.puzzleSolved = true;
+      if (run.chest) run.chest.locked = false;
+    }
+    if (payload.chestOpened && run.currentRoom) {
+      run.currentRoom.chestOpened = true;
+      if (run.chest) { run.chest.locked = false; run.chest.opened = true; }
+    }
+
+    // 3) 敌军平滑插值同步：[id, kind, x, y, hp, maxHp, isBoss, phase, shield?, shieldUp?]
+    if (Array.isArray(payload.enemies)) {
+      const stats = _resolvePlayerStats(game, run);
+      const seenIds = new Set();
+      for (const row of payload.enemies) {
+        if (!Array.isArray(row) || row.length < 6) continue;
+        const [eid, ekind, ex, ey, ehp, emaxHp, eisBoss, ephase, eshield, eshieldUp] = row;
+        const idStr = String(eid);
+        seenIds.add(idStr);
+        let en = run.enemies.find((e) => e && e.id === idStr);
+        if (!en) {
+          en = eisBoss
+            ? _makeBoss(run, stats)
+            : _makeEnemy(run, stats, String(ekind || 'skirmisher'), Number(ex) || ARENA_W / 2, Number(ey) || 180);
+          en.id = idStr;
+          run.enemies.push(en);
+        }
+        en._netTargetX = Math.max(WALL_T, Math.min(ARENA_W - WALL_T, Number(ex) || en.x));
+        en._netTargetY = Math.max(WALL_T, Math.min(ARENA_H - WALL_T, Number(ey) || en.y));
+        if (Math.hypot(en._netTargetX - en.x, en._netTargetY - en.y) > 220) {
+          en.x = en._netTargetX;
+          en.y = en._netTargetY;
+        }
+        const newHp = Math.max(0, Math.round(Number(ehp)));
+        if (newHp < en.hp) en.hitFlash = 0.12;
+        en.hp = newHp;
+        if (Number(emaxHp) > 0) en.maxHp = Math.round(Number(emaxHp));
+        if (eisBoss) {
+          en.phase = Math.max(1, Math.round(Number(ephase || 1)));
+          en.enraged = en.phase >= 2;
+        }
+        if (eshield !== undefined) en.shield = Math.max(0, Math.round(Number(eshield || 0)));
+        if (eshieldUp !== undefined) en.shieldUp = !!eshieldUp;
+      }
+      for (let i = run.enemies.length - 1; i >= 0; i--) {
+        const en = run.enemies[i];
+        if (!en || !seenIds.has(en.id)) {
+          if (en) _spawnBurst(game, run, en.x, en.y, en.color || run.theme.accent, en.isBoss ? 28 : 10, 140);
+          run.enemies.splice(i, 1);
+        }
+      }
+    }
+
+    // 4) 清场与 Boss 击破态同步
+    if (payload.bossDefeated) run.bossDefeated = true;
+    if (payload.cleared && run.currentRoom && !run.currentRoom.cleared) {
+      _onRoomCleared(game, run, false, { skipAutoSave: true, fromCoopSync: true });
+    }
+    _syncHud(game, run, false);
+    return true;
+  }
+
+  if (kind === 'realm_puzzle') {
+    if (senderId && selfId && senderId === selfId) return false;
+    if (payload.nodeId && payload.nodeId !== run.currentNodeId) return false;
+    if (run.coop.isRunHost) {
+      const targetPillar = run.puzzlePillars.find((pl) =>
+        (payload.pillarKey && pl.key === payload.pillarKey)
+        || (Number.isInteger(payload.pillarOrder) && pl.order === payload.pillarOrder)
+      );
+      if (targetPillar) {
+        _activatePuzzlePillar(game, run, targetPillar, true);
+      }
+      return true;
+    }
+    // 客机接收领队点亮进度广播
+    if (payload.reset) {
+      for (const pl of run.puzzlePillars) { pl.lit = false; pl.pulse = 0; }
+      run.puzzleStep = 0;
+      _spawnFloat(run, ARENA_W / 2, 110, '[五行] 顺序有误，五行符柱已重置', '#fca5a5', true);
+    } else if (Number.isFinite(Number(payload.puzzleStep))) {
+      run.puzzleStep = Math.max(0, Math.min(5, Math.round(Number(payload.puzzleStep))));
+      for (const pl of run.puzzlePillars) {
+        const wasLit = pl.lit;
+        pl.lit = pl.order < run.puzzleStep;
+        if (!wasLit && pl.lit) {
+          _playSfx(game, 'coin', 'click');
+          _spawnBurst(game, run, pl.x, pl.y, pl.color, 14, 140);
+          _spawnFloat(run, pl.x, pl.y - 34, `◆ ${pl.name}已亮 (${run.puzzleStep}/5)`, pl.color, true);
+        }
+      }
+      if (payload.solved && run.currentRoom) {
+        run.currentRoom.puzzleSolved = true;
+        if (run.chest) { run.chest.locked = false; run.chest.opened = true; }
+        run.currentRoom.chestOpened = true;
+      }
+    }
+    _syncHud(game, run, true);
+    return true;
+  }
+
+  if (kind === 'realm_loot') {
+    const stepId = String(payload.stepId || `room_${payload.nodeId || run.currentNodeId}`);
+    if (_claimRealmStepIdempotent(game, run, stepId)) {
+      _grantRoomLoot(game, run, String(payload.roomType || 'combat'), ARENA_W / 2, ARENA_H / 2 - 20);
+      _playSfx(game, payload.isBossClear ? 'gong' : 'coin', 'click');
+    }
+    if (payload.isBossClear) {
+      run.bossDefeated = true;
+      if (run.currentRoom && !run.currentRoom.cleared) {
+        _onRoomCleared(game, run, false, { skipAutoSave: true, fromCoopSync: true });
+      }
+    }
+    _syncHud(game, run, true);
+    return true;
+  }
+
+  if (kind === 'enemy_hit') {
+    if (payload.layer !== 'realm' && payload.layer !== 'secret_realm') return false;
+    if (!run.coop.isRunHost) return false;
+    if (senderId && selfId && senderId === selfId) return false;
+    const eid = String(payload.enemyId || payload.netId || '');
+    const rawDmg = Math.max(0, Math.round(Number(payload.dmg || 0)));
+    if (!eid || rawDmg <= 0) return false;
+    const en = run.enemies.find((e) => e && e.hp > 0 && e.id === eid);
+    if (!en) return false;
+    const stats = _resolvePlayerStats(game, run);
+    const clampedDmg = Math.min(rawDmg, Math.max(200, Math.round(en.maxHp * 0.45)));
+    const peerColor = game.multiplayer?.remotePlayersById?.[senderId]?.color || '#38f9d7';
+    _damageEnemy(game, run, stats, en, clampedDmg, {
+      fromRemotePeer: true,
+      isCrit: !!payload.isCrit,
+      isLightning: !!payload.isLightning,
+      remoteColor: peerColor,
+    });
+    if (run.currentRoom && !run.currentRoom.cleared && ['combat', 'elite', 'boss'].includes(run.currentRoom.type) && run.enemies.every((e) => e.hp <= 0)) {
+      run.enemies = [];
+      _onRoomCleared(game, run, true);
+    } else {
+      _broadcastRealmSync(game, run);
+    }
+    return true;
+  }
+
+  if (kind === 'revive_complete' || kind === 'realm_revive') {
+    if (payload.targetPlayerId === selfId && run.downed) {
+      run.downed = false;
+      run.downedTimer = 0;
+      const ratio = Math.max(0.25, Math.min(1, Number(payload.hpRatio || 0.5)));
+      run.hp = Math.max(1, Math.round(run.maxHp * ratio));
+      run.invuln = 2.2;
+      if (game.player) {
+        game.player.downed = false;
+        game.player.downedTimer = 0;
+        game.player.reviveProgress = 0;
+      }
+      _playSfx(game, 'coin', 'gong');
+      _spawnBurst(game, run, run.px, run.py, '#4ade80', 22, 160);
+      _spawnFloat(run, run.px, run.py - 34, '[救援] 队友扶起 · 重返战局！', '#86efac', true);
+      game.toast?.('[救援] 队友已将你扶起，重返秘境战局！', 'good');
+      _syncHud(game, run, true);
+      return true;
+    }
+  }
+
+  if (kind === 'attack' && (payload.layer === 'realm' || payload.layer === 'secret_realm')) {
+    if (senderId && selfId && senderId === selfId) return false;
+    const rp = game.multiplayer?.remotePlayersById?.[senderId] || null;
+    if (rp) {
+      const ang = Number.isFinite(Number(payload.angle)) ? Number(payload.angle) : (rp.facing || 0);
+      rp.facing = ang;
+      rp.facingDir = CombatAnim.angleToCardinalDir(ang, rp._realmDir || 'south');
+      rp._realmDir = rp.facingDir;
+      try {
+        CombatAnim.triggerStrike(rp, {
+          angle: ang,
+          profileId: 'slash_combo',
+          color: rp.color || run.theme.accent,
+        });
+      } catch (_) {}
+      return true;
+    }
+    return false;
+  }
+
+  return false;
 }
 
 /**
@@ -3257,8 +4209,18 @@ export function extractSecretRealm(game, victory = false, opts = {}) {
     game.realmBestDepth = Math.max(Number(game.realmBestDepth) || 0, (run.maxDepthReached || 0) + 1);
   }
 
-  // 安全送回宗门并更新血蓝（阵亡不导致游戏失败，保留 50% 气血）
+  // 安全送回宗门并更新血蓝（阵亡不导致游戏失败，保留 50% 气血，同时清理联机倒地态与通知离队）
+  if (run.coop && game.multiplayer?.connected) {
+    _broadcastCoopAction(game, 'realm_leave', {
+      runId: run.runId,
+      victory: !!victory,
+      safeExtract,
+    });
+  }
   if (game.player) {
+    game.player.downed = false;
+    game.player.downedTimer = 0;
+    game.player.reviveProgress = 0;
     if (!safeExtract) {
       game.player.hp = Math.max(40, Math.round((game.player.maxHp || 130) * 0.5));
       game.player.invuln = 2.0;

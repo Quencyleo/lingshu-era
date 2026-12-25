@@ -8,12 +8,14 @@ Production-Ready Multi-User Playtest Server (Zero External Dependencies)
 - Built-in friend playtest feedback API (/api/feedback POST + admin GET/CSV)
 """
 import argparse
+import base64
 import csv
 import gzip
 import hashlib
 import hmac
 import http.server
 import io
+import ipaddress
 import json
 import math
 import mimetypes
@@ -23,6 +25,7 @@ import secrets
 import shutil
 import socket
 import socketserver
+import struct
 import subprocess
 import sys
 import threading
@@ -65,10 +68,10 @@ CORE_JS_MODULES = (
     "devconsole.js", "dwarfFortress.js", "ecology.js", "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js", "factory.js",
     "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js", "gpuRenderer.js", "hdSprites.js",
     "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js", "megastructures.js", "multiplayer.js",
-    "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelKernel.js", "planetGlobe.js", "portraits.js", "raidDirector.js", "ranchCatalog.js",
-    "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "resonance.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js",
-    "siegeOrders.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "strategy.js", "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js",
-    "uiIcons.js", "vehicles.js", "visualUiCodex.js", "world.js",
+    "netAuthority.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelKernel.js", "planetGlobe.js", "portraits.js", "raidDirector.js",
+    "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "resonance.js", "sandboxFusion.js", "saveMigrator.js",
+    "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "strategy.js", "tacticalBar.js", "terrainOps.js", "traditions.js",
+    "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js", "world.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -2572,6 +2575,3180 @@ def _parse_host_without_port(host_header: str) -> str:
     return host
 
 
+# ============================================================================
+#  Built-in Zero-Dependency RFC 6455 WebSocket CoopRoom (Protocol v3.5.0)
+#  100% wire-protocol parity with coop_worker/src/index.js v3.5.0
+#  Strict lock hierarchy: _COOP_ROOMS_LOCK -> room.lock -> client.send_lock
+#  Zero socket I/O inside room.lock!
+# ============================================================================
+
+COOP_SERVICE_VERSION = "3.5.0"
+COOP_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+COOP_MAX_PLAYERS = 8
+COOP_MAX_ROOMS = 64
+COOP_MAX_WS_PER_IP = 16
+COOP_MAX_WS_PER_LOOPBACK = 64
+COOP_UPGRADE_WINDOW_SEC = 10.0
+COOP_UPGRADE_MAX_PER_IP = 20
+COOP_UPGRADE_MAX_PER_LOOPBACK = 120
+COOP_EMPTY_ROOM_CLEANUP_SEC = 60.0
+COOP_WS_TIMEOUT_SEC = 45.0
+COOP_MAX_FRAGMENTS = 32
+
+COOP_MAX_MESSAGE_BYTES = 8192
+COOP_MAX_TILE_MUTATE_BYTES = 32768
+COOP_MAX_HOST_SYNC_BYTES = 65536
+COOP_MAX_SNAPSHOT_BYTES = 131072
+COOP_MAX_JSON_DEPTH = 16
+COOP_MAX_JSON_NODES = 25000
+
+COOP_STATE_MIN_INTERVAL_SEC = 0.035
+COOP_PING_WINDOW_SEC = 10.0
+COOP_PING_MAX_PER_WINDOW = 6
+COOP_ACTION_WINDOW_SEC = 2.0
+COOP_ACTION_MAX_PER_CLIENT = 35
+COOP_ACTION_MAX_ROOM = 220
+COOP_HOST_SYNC_WINDOW_SEC = 2.0
+COOP_HOST_SYNC_MAX = 40
+COOP_HOST_RPC_ACK_WINDOW_SEC = 2.0
+COOP_HOST_RPC_ACK_MAX = 120
+COOP_HOST_SNAPSHOT_WINDOW_SEC = 10.0
+COOP_HOST_SNAPSHOT_MAX = 4
+COOP_CHAT_MIN_INTERVAL_SEC = 0.4
+
+COOP_MAX_OPENED_CRATES = 64
+COOP_MAX_CLEARED_RIFTS = 64
+COOP_MAX_RIFT_RUNS = 32
+COOP_MAX_CLEARED_REALMS = 64
+COOP_MAX_REALM_RUNS = 32
+COOP_MAX_CLEARED_SPACE_BATTLES = 64
+COOP_MAX_SPACE_BATTLES = 32
+COOP_MAX_ACTIVE_DROPS = 64
+COOP_MAX_CLAIMED_DROPS = 512
+COOP_MAX_TILE_PATCHES = 4096
+COOP_MAX_TILE_PATCHES_PER_LAYER = 2048
+COOP_MAX_TILE_MUTATE_BATCH = 64
+COOP_MAX_SYNC_CHANNELS = 32
+
+_COOP_ROOM_CODE_RE = re.compile(r"\A[A-Z0-9]{3,12}\Z", re.ASCII)
+_COOP_ROOM_ROUTE_RE = re.compile(r"\A/(?:room|ws)/([^/]+)(/info)?\Z", re.IGNORECASE)
+_COOP_CMD_ID_RE = re.compile(r"\A[a-zA-Z0-9_.:-]{1,64}\Z", re.ASCII)
+_COOP_CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f<>`]")
+_COOP_SPACES_RE = re.compile(r"\s+")
+
+_COOP_DANGEROUS_KEYS = frozenset((
+    "__proto__", "constructor", "prototype", "toString", "valueOf", "toJSON", "hasOwnProperty",
+))
+_COOP_ALLOWED_ACTION_KINDS = frozenset((
+    "attack", "shoot", "enemy_hit", "build", "mine", "tile_mutate",
+    "crate_open", "loot", "chat_bubble", "world_sync",
+    "player_downed", "revive_progress", "revive_complete", "revive_ack",
+    "vehicle_gunner_join", "vehicle_gunner_leave", "vehicle_gunner_fire", "gunner_seat_ack",
+    "rift_invite", "rift_join", "rift_leave", "rift_wave_sync", "rift_boss_loot",
+    "host_snapshot", "coop_rpc_req", "coop_rpc_ack", "coop_state_sync",
+    "enemy_sync", "raid_announce", "coop_drop_spawn", "coop_drop_claim",
+    "realm_invite", "realm_join", "realm_leave", "realm_sync", "realm_puzzle", "realm_loot",
+    "space_invite", "space_join", "space_leave", "space_sync", "space_fire", "space_victory",
+))
+_COOP_HOST_ONLY_KINDS = frozenset((
+    "world_sync", "host_snapshot", "coop_rpc_ack", "coop_state_sync", "enemy_sync", "raid_announce",
+))
+_COOP_HOST_SYNC_BUCKET_KINDS = frozenset((
+    "enemy_sync", "coop_state_sync", "raid_announce",
+))
+_COOP_HOST_LARGE_SYNC_KINDS = frozenset((
+    "enemy_sync", "coop_state_sync", "realm_sync", "space_sync",
+))
+_COOP_LAYER_ALIASES = {
+    "secret_realm": "realm",
+    "space_battle": "space",
+}
+_COOP_ALLOWED_LAYERS = frozenset(("surface", "cavern", "siege", "realm", "space", "rift"))
+_COOP_ALLOWED_COMBAT_LAYERS = frozenset(("surface", "cavern", "siege", "realm", "space", "rift"))
+_COOP_ALLOWED_TILE_MUTATE_LAYERS = frozenset(("surface", "cavern"))
+_COOP_ALLOWED_ANIMS = frozenset(("idle", "walk", "attack", "dash", "drive", "sneak", "cast", "downed"))
+_COOP_ALLOWED_FACING_DIRS = frozenset(("south", "east", "north", "west"))
+_COOP_ALLOWED_SPACE_ROLES = frozenset(("flagship", "wingman", "flagship_gunner"))
+_COOP_TILE_BOOL_FIELDS = (
+    "overhead", "overheadMountain", "isMountainPass", "subterraneanSpring", "artificialRock",
+    "terraformed", "isBridge", "isCourtyard", "tilled", "watered", "spiritInfused", "draining",
+)
+_COOP_PLAYER_COLORS = (
+    "#38f9d7", "#fde047", "#f472b6", "#60a5fa",
+    "#fb923c", "#a78bfa", "#4ade80", "#fb7185",
+)
+
+_COOP_ROOMS_LOCK = threading.Lock()
+_COOP_ROOMS = {}                     # room_code -> PyCoopRoom
+_COOP_IP_CONNS = defaultdict(int)    # ip -> active ws count
+_COOP_IP_UPGRADES = defaultdict(deque)  # ip -> deque[monotonic timestamps]
+
+_RFC1918_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+
+
+def _strip_ipv4_mapped(ip_str: str) -> str:
+    s = str(ip_str or "").strip()
+    if s.lower().startswith("::ffff:"):
+        return s[7:]
+    return s
+
+
+def _is_loopback_ip(ip_str: str) -> bool:
+    s = _strip_ipv4_mapped(ip_str)
+    if s.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(s).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_rfc1918_ip(ip_str: str) -> bool:
+    s = _strip_ipv4_mapped(ip_str)
+    try:
+        addr = ipaddress.ip_address(s)
+    except ValueError:
+        return False
+    if not isinstance(addr, ipaddress.IPv4Address):
+        return False
+    return any(addr in net for net in _RFC1918_NETS)
+
+
+def _coop_now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _coop_clamp(v: float, lo: float, hi: float) -> float:
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def _coop_safe_num(v, fallback: float = 0.0, lo: float = -1e7, hi: float = 1e7) -> float:
+    if isinstance(v, bool) or v is None:
+        return fallback
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return fallback
+    if not math.isfinite(n):
+        return fallback
+    return _coop_clamp(n, lo, hi)
+
+
+def _coop_opt_int(raw, lo: int = -50000, hi: int = 50000):
+    if raw is None or isinstance(raw, bool) or raw == "":
+        return None
+    try:
+        n = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(n):
+        return None
+    return int(round(_coop_clamp(n, lo, hi)))
+
+
+def _coop_sanitize_text(raw, fallback: str = "", max_len: int = 16) -> str:
+    if not isinstance(raw, str):
+        return fallback
+    cleaned = _COOP_CTRL_CHARS_RE.sub("", raw)
+    cleaned = _COOP_SPACES_RE.sub(" ", cleaned).strip()[:max_len]
+    return cleaned if cleaned else fallback
+
+
+def _coop_normalize_room_code(raw) -> str:
+    if not isinstance(raw, str):
+        return ""
+    up = raw.strip().upper()
+    return up if _COOP_ROOM_CODE_RE.match(up) else ""
+
+
+def _coop_normalize_layer(raw, fallback="surface", allowed=_COOP_ALLOWED_LAYERS):
+    if not isinstance(raw, str):
+        return fallback
+    trimmed = raw.strip()
+    mapped = _COOP_LAYER_ALIASES.get(trimmed, trimmed)
+    return mapped if mapped in allowed else fallback
+
+
+def _coop_reject_json_constant(token: str):
+    raise ValueError(f"Forbidden JSON constant: {token}")
+
+
+def _coop_has_dangerous_keys(obj, depth: int = 0, state=None) -> bool:
+    if state is None:
+        state = [0]
+    if depth > COOP_MAX_JSON_DEPTH:
+        return True
+    if isinstance(obj, float):
+        return not math.isfinite(obj)
+    if isinstance(obj, list):
+        for item in obj:
+            state[0] += 1
+            if state[0] > COOP_MAX_JSON_NODES:
+                return True
+            if isinstance(item, (dict, list, float)) and _coop_has_dangerous_keys(item, depth + 1, state):
+                return True
+        return False
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if not isinstance(k, str) or k in _COOP_DANGEROUS_KEYS:
+                return True
+            state[0] += 1
+            if state[0] > COOP_MAX_JSON_NODES:
+                return True
+            if isinstance(v, (dict, list, float)) and _coop_has_dangerous_keys(v, depth + 1, state):
+                return True
+        return False
+    return False
+
+
+def _coop_gen_player_id() -> str:
+    return f"p_{_coop_now_ms() & 0xFFFFF:x}_{secrets.token_hex(3)}"
+
+
+def _coop_gen_drop_id() -> str:
+    return f"drop_{_coop_now_ms() & 0xFFFFFFF:x}_{secrets.token_hex(3)}"
+
+
+def _coop_sanitize_appearance(raw):
+    if not isinstance(raw, dict) or _coop_has_dangerous_keys(raw):
+        return None
+    raw_seed = raw.get("s") if "s" in raw else raw.get("seed")
+    seed_val = int(math.floor(_coop_safe_num(raw_seed, 2026, 0, 0xFFFFFFFF))) & 0xFFFFFFFF
+    g_raw = str(raw.get("g") if "g" in raw else raw.get("gender", "")).strip().upper()
+    g = "F" if g_raw in ("F", "FEMALE") else "M"
+
+    def _idx(ck: str, fk: str, default: int = 0) -> int:
+        val = raw.get(ck) if ck in raw else raw.get(fk)
+        return int(round(_coop_safe_num(val, default, 0, 64)))
+
+    return {
+        "s": seed_val,
+        "g": g,
+        "l": _idx("l", "lineageIdx", 0),
+        "b": _idx("b", "bodyIdx", 1),
+        "f": _idx("f", "faceIdx", 0),
+        "sk": _idx("sk", "skinIdx", 1),
+        "h": _idx("h", "hairIdx", 0),
+        "hc": _idx("hc", "hairColIdx", 0),
+        "br": _idx("br", "browIdx", 0),
+        "e": _idx("e", "eyeIdx", 0),
+        "ec": _idx("ec", "eyeColIdx", 0),
+        "ft": _idx("ft", "featIdx", 0),
+        "o": _idx("o", "outfitIdx", 0),
+    }
+
+
+def _coop_sanitize_building_part_of(raw):
+    if raw is None:
+        return True, None
+    if not isinstance(raw, dict) or _coop_has_dangerous_keys(raw):
+        return False, None
+    ox = _coop_opt_int(raw.get("ox"), -50000, 50000)
+    oy = _coop_opt_int(raw.get("oy"), -50000, 50000)
+    bid = _coop_sanitize_text(str(raw.get("id") or ""), "", 80)
+    if ox is None or oy is None or not bid:
+        return False, None
+    return True, {"ox": ox, "oy": oy, "id": bid}
+
+
+def _coop_sanitize_artisan_job(raw):
+    if raw is None:
+        return True, None
+    if not isinstance(raw, dict) or _coop_has_dangerous_keys(raw):
+        return False, None
+    out = {}
+    if "inputId" in raw:
+        out["inputId"] = None if raw["inputId"] is None else _coop_sanitize_text(str(raw["inputId"] or ""), "", 48)
+    if "outputId" in raw:
+        out["outputId"] = None if raw["outputId"] is None else _coop_sanitize_text(str(raw["outputId"] or ""), "", 48)
+    if "outputCount" in raw:
+        out["outputCount"] = int(round(_coop_safe_num(raw["outputCount"], 1, 1, 1000)))
+    if "progress" in raw:
+        out["progress"] = round(_coop_safe_num(raw["progress"], 0, 0, 1e6), 2)
+    if "duration" in raw:
+        out["duration"] = round(_coop_safe_num(raw["duration"], 1, 0.1, 1e6), 2)
+    if "ready" in raw:
+        out["ready"] = bool(raw["ready"])
+    if "quality" in raw:
+        q = _coop_sanitize_text(str(raw["quality"] or "normal"), "normal", 16)
+        out["quality"] = q if q in _VALID_FARM_GRADES else "normal"
+    if "inputSource" in raw:
+        out["inputSource"] = _coop_sanitize_text(str(raw["inputSource"] or ""), "", 24)
+    return True, out
+
+
+def _coop_sanitize_linked_targets(raw):
+    if not isinstance(raw, list) or len(raw) > 32:
+        return False, None
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or _coop_has_dangerous_keys(item):
+            return False, None
+        tx = _coop_opt_int(item.get("tx"), -50000, 50000)
+        ty = _coop_opt_int(item.get("ty"), -50000, 50000)
+        if tx is None or ty is None:
+            return False, None
+        entry = {"tx": tx, "ty": ty}
+        if "layer" in item:
+            entry["layer"] = _coop_sanitize_text(str(item["layer"] or "surface"), "surface", 24)
+        out.append(entry)
+    return True, out
+
+
+def _coop_sanitize_rock_patch(raw_rock):
+    if raw_rock is None:
+        return True, None
+    if not isinstance(raw_rock, dict) or _coop_has_dangerous_keys(raw_rock):
+        return False, None
+    rtype = raw_rock.get("type")
+    if not isinstance(rtype, str) or rtype not in _VALID_ROCK_TYPES:
+        return False, None
+    hp = raw_rock.get("hp")
+    max_hp = raw_rock.get("maxHp")
+    if not _is_strict_nonneg_num(hp) or not _is_strict_finite_num(max_hp) or max_hp <= 0:
+        return False, None
+    out = {
+        "type": rtype,
+        "hp": int(round(_coop_clamp(float(hp), 0, 1e7))),
+        "maxHp": int(round(_coop_clamp(float(max_hp), 1, 1e7))),
+    }
+    if "drillReserves" in raw_rock and raw_rock["drillReserves"] is not None:
+        dr = raw_rock["drillReserves"]
+        if not _is_json_int(dr) or int(dr) <= 0:
+            return False, None
+        out["drillReserves"] = min(int(dr), 1_000_000)
+    if "reserves" in raw_rock and raw_rock["reserves"] is not None:
+        res = raw_rock["reserves"]
+        if not _is_strict_finite_num(res) or res <= 0:
+            return False, None
+        out["reserves"] = int(round(_coop_clamp(float(res), 1, 1_000_000)))
+    return True, out
+
+
+def _coop_sanitize_resource_patch(raw_res):
+    if raw_res is None:
+        return True, None
+    if not isinstance(raw_res, dict) or _coop_has_dangerous_keys(raw_res):
+        return False, None
+    out = {}
+    if "type" in raw_res:
+        t = _coop_sanitize_text(str(raw_res["type"] or ""), "", 32)
+        if not t:
+            return False, None
+        out["type"] = t
+    if "id" in raw_res:
+        rid = _coop_sanitize_text(str(raw_res["id"] or ""), "", 32)
+        if rid:
+            out["id"] = rid
+    if "hp" in raw_res:
+        hp = raw_res["hp"]
+        if not _is_strict_nonneg_num(hp):
+            return False, None
+        out["hp"] = int(round(_coop_clamp(float(hp), 0, 1e7)))
+    if "maxHp" in raw_res:
+        mhp = raw_res["maxHp"]
+        if not _is_strict_finite_num(mhp) or mhp <= 0:
+            return False, None
+        out["maxHp"] = int(round(_coop_clamp(float(mhp), 1, 1e7)))
+    if "reserves" in raw_res:
+        res = raw_res["reserves"]
+        if not _is_json_int(res) or int(res) <= 0:
+            return False, None
+        out["reserves"] = min(int(res), 1_000_000)
+    if "amount" in raw_res:
+        amt = raw_res["amount"]
+        if not _is_strict_nonneg_num(amt):
+            return False, None
+        out["amount"] = int(round(_coop_clamp(float(amt), 0, 1_000_000)))
+    if "isMountainRock" in raw_res:
+        out["isMountainRock"] = bool(raw_res["isMountainRock"])
+    return (True, out) if out else (False, None)
+
+
+def _coop_sanitize_tile_fields(src):
+    if not isinstance(src, dict) or _coop_has_dangerous_keys(src):
+        return None
+    out = {}
+    if "ground" in src and src["ground"] is not None:
+        if not isinstance(src["ground"], str) or src["ground"] not in _VALID_TERRAINS:
+            return None
+        out["ground"] = src["ground"]
+    if "rock" in src:
+        ok, val = _coop_sanitize_rock_patch(src["rock"])
+        if not ok:
+            return None
+        out["rock"] = val
+    if "resource" in src:
+        ok, val = _coop_sanitize_resource_patch(src["resource"])
+        if not ok:
+            return None
+        out["resource"] = val
+    if "minedRockType" in src:
+        mrt = src["minedRockType"]
+        if mrt is None:
+            out["minedRockType"] = None
+        elif isinstance(mrt, str) and mrt in _VALID_ROCK_TYPES:
+            out["minedRockType"] = mrt
+        else:
+            return None
+    if "drillReserves" in src:
+        dr = src["drillReserves"]
+        if dr is None:
+            out["drillReserves"] = None
+        elif _is_json_int(dr) and int(dr) > 0:
+            out["drillReserves"] = min(int(dr), 1_000_000)
+        else:
+            return None
+    for bf in _COOP_TILE_BOOL_FIELDS:
+        if bf in src and src[bf] is not None:
+            if not isinstance(src[bf], bool):
+                return None
+            out[bf] = src[bf]
+    if "overhead" in out and "overheadMountain" not in out:
+        out["overheadMountain"] = out["overhead"]
+    elif "overheadMountain" in out and "overhead" not in out:
+        out["overhead"] = out["overheadMountain"]
+
+    for dk in ("bWidth", "bHeight"):
+        if dk in src:
+            if src[dk] is None:
+                out[dk] = None
+            else:
+                dv = _coop_opt_int(src[dk], 1, 8)
+                if dv is None:
+                    return None
+                out[dk] = dv
+    if "buildingPartOf" in src:
+        ok, val = _coop_sanitize_building_part_of(src["buildingPartOf"])
+        if not ok:
+            return None
+        out["buildingPartOf"] = val
+    if "moisture" in src:
+        if src["moisture"] is None:
+            out["moisture"] = None
+        elif _is_strict_nonneg_num(src["moisture"]) and float(src["moisture"]) <= 10.0:
+            out["moisture"] = round(float(src["moisture"]), 3)
+        else:
+            return None
+    if "soilQuality" in src:
+        sq = src["soilQuality"]
+        if sq is None:
+            out["soilQuality"] = None
+        elif isinstance(sq, str):
+            sq_clean = _coop_sanitize_text(sq, "", 16)
+            if sq_clean not in _VALID_FARM_GRADES:
+                return None
+            out["soilQuality"] = sq_clean
+        elif _is_strict_finite_num(sq):
+            out["soilQuality"] = round(_coop_clamp(float(sq), 0.0, 10.0), 3)
+        else:
+            return None
+    if "fertType" in src:
+        ft = src["fertType"]
+        if ft is None:
+            out["fertType"] = None
+        elif isinstance(ft, str):
+            out["fertType"] = _coop_sanitize_text(ft, "", 24) or None
+        else:
+            return None
+    if "cycleId" in src:
+        if src["cycleId"] is None:
+            out["cycleId"] = None
+        else:
+            cid = _coop_opt_int(src["cycleId"], 1, int(1e9))
+            if cid is None:
+                return None
+            out["cycleId"] = cid
+
+    if "crop" in src:
+        raw_c = src["crop"]
+        if raw_c is None:
+            out["crop"] = None
+        elif isinstance(raw_c, dict) and not _coop_has_dangerous_keys(raw_c):
+            c = {}
+            if "id" in raw_c:
+                c["id"] = _coop_sanitize_text(str(raw_c["id"] or ""), "", 40)
+            if "stage" in raw_c:
+                if isinstance(raw_c["stage"], str):
+                    c["stage"] = _coop_sanitize_text(raw_c["stage"], "", 24)
+                else:
+                    c["stage"] = int(round(_coop_safe_num(raw_c["stage"], 0, 0, 20)))
+            if "maxStage" in raw_c:
+                c["maxStage"] = int(round(_coop_safe_num(raw_c["maxStage"], 3, 1, 20)))
+            if "days" in raw_c:
+                c["days"] = round(_coop_safe_num(raw_c["days"], 0, 0, 1000), 2)
+            if "growTimer" in raw_c:
+                c["growTimer"] = round(_coop_safe_num(raw_c["growTimer"], 0, 0, 1e5), 2)
+            if "watered" in raw_c:
+                c["watered"] = bool(raw_c["watered"])
+            if "cycleId" in raw_c:
+                c["cycleId"] = int(round(_coop_safe_num(raw_c["cycleId"], 1, 1, 1e9)))
+            if "growth" in raw_c:
+                c["growth"] = round(_coop_safe_num(raw_c["growth"], 0, 0, 1e6), 2)
+            if "maxGrowth" in raw_c:
+                c["maxGrowth"] = round(_coop_safe_num(raw_c["maxGrowth"], 24, 1, 1e6), 2)
+            if "quality" in raw_c:
+                cq = _coop_sanitize_text(str(raw_c["quality"] or "normal"), "normal", 16)
+                c["quality"] = cq if cq in _VALID_FARM_GRADES else "normal"
+            if "dryStress" in raw_c:
+                c["dryStress"] = round(_coop_safe_num(raw_c["dryStress"], 0, 0, 1e5), 2)
+            if "excessWet" in raw_c:
+                c["excessWet"] = round(_coop_safe_num(raw_c["excessWet"], 0, 0, 1e5), 2)
+            if "regrowing" in raw_c:
+                c["regrowing"] = bool(raw_c["regrowing"])
+            if "withered" in raw_c:
+                c["withered"] = bool(raw_c["withered"])
+            if c.get("id"):
+                out["crop"] = c
+        else:
+            return None
+
+    if "building" in src:
+        raw_b = src["building"]
+        if raw_b is None:
+            out["building"] = None
+        elif isinstance(raw_b, dict) and not _coop_has_dangerous_keys(raw_b):
+            b = {}
+            if "id" in raw_b:
+                b["id"] = _coop_sanitize_text(str(raw_b["id"] or ""), "", 40)
+            if "hp" in raw_b:
+                b["hp"] = int(round(_coop_safe_num(raw_b["hp"], 100, 0, 1e7)))
+            if "maxHp" in raw_b:
+                b["maxHp"] = int(round(_coop_safe_num(raw_b["maxHp"], 100, 1, 1e7)))
+            if "dir" in raw_b:
+                b["dir"] = int(round(_coop_safe_num(raw_b["dir"], 0, 0, 3)))
+            if "recipeIdx" in raw_b:
+                b["recipeIdx"] = int(round(_coop_safe_num(raw_b["recipeIdx"], 0, 0, 100)))
+            if "blueprint" in raw_b:
+                b["blueprint"] = bool(raw_b["blueprint"])
+            if "buildProgress" in raw_b:
+                b["buildProgress"] = int(round(_coop_safe_num(raw_b["buildProgress"], 0, 0, 100)))
+            if "bWidth" in raw_b and raw_b["bWidth"] is not None:
+                b["bWidth"] = int(round(_coop_safe_num(raw_b["bWidth"], 1, 1, 8)))
+            if "bHeight" in raw_b and raw_b["bHeight"] is not None:
+                b["bHeight"] = int(round(_coop_safe_num(raw_b["bHeight"], 1, 1, 8)))
+            if "buildingPartOf" in raw_b:
+                ok, val = _coop_sanitize_building_part_of(raw_b["buildingPartOf"])
+                if not ok:
+                    return None
+                b["buildingPartOf"] = val
+            if "artisan" in raw_b:
+                ok, val = _coop_sanitize_artisan_job(raw_b["artisan"])
+                if not ok:
+                    return None
+                b["artisan"] = val
+            if "feedBuffer" in raw_b:
+                b["feedBuffer"] = round(_coop_safe_num(raw_b["feedBuffer"], 0, 0, 10000), 2)
+            if "allowedSpecies" in raw_b:
+                sp_list = raw_b["allowedSpecies"]
+                if not isinstance(sp_list, list) or len(sp_list) > 32:
+                    return None
+                b["allowedSpecies"] = [
+                    s for s in (_coop_sanitize_text(str(x or ""), "", 40) for x in sp_list) if s
+                ]
+            if "sluiceOpen" in raw_b:
+                b["sluiceOpen"] = bool(raw_b["sluiceOpen"])
+            if "pulled" in raw_b:
+                b["pulled"] = bool(raw_b["pulled"])
+            if "linkedTargets" in raw_b:
+                ok, val = _coop_sanitize_linked_targets(raw_b["linkedTargets"])
+                if not ok:
+                    return None
+                b["linkedTargets"] = val
+            if b.get("id"):
+                out["building"] = b
+        else:
+            return None
+
+    if "ruin" in src:
+        raw_r = src["ruin"]
+        if raw_r is None:
+            out["ruin"] = None
+        elif isinstance(raw_r, dict) and not _coop_has_dangerous_keys(raw_r):
+            rn = {}
+            if "id" in raw_r:
+                rn["id"] = _coop_sanitize_text(str(raw_r["id"] or ""), "", 40)
+            if "looted" in raw_r:
+                rn["looted"] = bool(raw_r["looted"])
+            if "cleared" in raw_r:
+                rn["cleared"] = bool(raw_r["cleared"])
+            if rn:
+                out["ruin"] = rn
+        else:
+            return None
+    if "engraving" in src:
+        out["engraving"] = None if src["engraving"] is None else _coop_sanitize_text(str(src["engraving"] or ""), "", 64)
+    if "smoothed" in src:
+        out["smoothed"] = bool(src["smoothed"])
+    if "beauty" in src:
+        out["beauty"] = int(round(_coop_safe_num(src["beauty"], 0, -100, 1000)))
+    return out
+
+
+def _coop_resolve_strict_tile_layer(raw_layer, fallback="surface"):
+    if raw_layer is None or raw_layer == "":
+        return fallback if fallback in _COOP_ALLOWED_TILE_MUTATE_LAYERS else None
+    if not isinstance(raw_layer, str):
+        return None
+    trimmed = raw_layer.strip()
+    return trimmed if trimmed in _COOP_ALLOWED_TILE_MUTATE_LAYERS else None
+
+
+def _coop_sanitize_tile_mutate_entry(raw, default_layer="surface"):
+    if not isinstance(raw, dict) or _coop_has_dangerous_keys(raw):
+        return None
+    tx = _coop_opt_int(raw.get("tx") if "tx" in raw else raw.get("x"), -50000, 50000)
+    ty = _coop_opt_int(raw.get("ty") if "ty" in raw else raw.get("y"), -50000, 50000)
+    if tx is None or ty is None:
+        return None
+    layer = _coop_resolve_strict_tile_layer(raw.get("layer"), default_layer)
+    if not layer:
+        return None
+    merged = _coop_sanitize_tile_fields(raw)
+    if merged is None:
+        return None
+    if "patch" in raw and raw["patch"] is not None:
+        p_raw = raw["patch"]
+        if isinstance(p_raw, dict) and "layer" in p_raw:
+            pl = _coop_resolve_strict_tile_layer(p_raw.get("layer"), layer)
+            if not pl or pl != layer:
+                return None
+        nested = _coop_sanitize_tile_fields(p_raw)
+        if nested is None:
+            return None
+        merged = {**merged, **nested}
+    if not merged:
+        return None
+    entry = {"tx": tx, "ty": ty, "layer": layer, **merged, "patch": dict(merged)}
+    reason = _coop_sanitize_text(str(raw.get("reason") or raw.get("source") or ""), "", 32)
+    if reason:
+        entry["reason"] = reason
+    return entry
+
+
+def _coop_sanitize_action_payload(kind: str, raw):
+    if not isinstance(raw, dict) or _coop_has_dangerous_keys(raw):
+        return None
+    world_seed = _coop_opt_int(raw.get("worldSeed") if "worldSeed" in raw else raw.get("seed"), int(-2e9), int(2e9))
+    world_id = _coop_sanitize_text(str(raw.get("worldId") or ""), "", 48)
+
+    if kind == "chat_bubble":
+        text = _coop_sanitize_text(str(raw.get("text") or ""), "", 48)
+        return {"text": text} if text else None
+    if kind == "attack":
+        return {
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "angle": round(_coop_safe_num(raw.get("angle"), 0, -100, 100), 3),
+            "weapon": _coop_sanitize_text(str(raw.get("weapon") or "sword"), "sword", 32),
+            "combo": int(round(_coop_safe_num(raw.get("combo"), 1, 0, 20))),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+    if kind == "shoot":
+        return {
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "vx": int(round(_coop_safe_num(raw.get("vx"), 0, -4000, 4000))),
+            "vy": int(round(_coop_safe_num(raw.get("vy"), 0, -4000, 4000))),
+            "angle": round(_coop_safe_num(raw.get("angle"), 0, -100, 100), 3),
+            "col": _coop_sanitize_text(str(raw.get("col") or "#38f9d7"), "#38f9d7", 20),
+            "weapon": _coop_sanitize_text(str(raw.get("weapon") or "pistol"), "pistol", 32),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+    if kind == "enemy_hit":
+        layer = _coop_normalize_layer(raw.get("layer"), None, _COOP_ALLOWED_COMBAT_LAYERS)
+        enemy_id = _coop_sanitize_text(str(raw.get("enemyId") or raw.get("netId") or ""), "", 64)
+        net_id = _coop_sanitize_text(str(raw.get("netId") or raw.get("enemyId") or ""), "", 64)
+        dmg = int(round(_coop_safe_num(raw.get("dmg"), 0, 0, 1e6)))
+        if not layer or (not enemy_id and not net_id) or dmg <= 0:
+            return None
+        out = {
+            "enemyId": enemy_id,
+            "netId": net_id,
+            "typeId": _coop_sanitize_text(str(raw.get("typeId") or ""), "", 32),
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "dmg": dmg,
+            "isCrit": bool(raw.get("isCrit")),
+            "killed": bool(raw.get("killed")),
+            "layer": layer,
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "build":
+        tx = _coop_opt_int(raw.get("tx"), -50000, 50000)
+        ty = _coop_opt_int(raw.get("ty"), -50000, 50000)
+        bid = _coop_sanitize_text(str(raw.get("buildingId") or raw.get("bId") or raw.get("id") or ""), "", 40)
+        removed = bool(raw.get("removed"))
+        if tx is None or ty is None or (not removed and not bid):
+            return None
+        out = {
+            "tx": tx,
+            "ty": ty,
+            "buildingId": bid,
+            "bId": bid,
+            "dir": int(round(_coop_safe_num(raw.get("dir"), 0, 0, 3))),
+            "removed": removed,
+            "asBlueprint": bool(raw.get("asBlueprint")),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if raw.get("bWidth") is not None:
+            out["bWidth"] = int(round(_coop_safe_num(raw.get("bWidth"), 1, 1, 8)))
+        if raw.get("bHeight") is not None:
+            out["bHeight"] = int(round(_coop_safe_num(raw.get("bHeight"), 1, 1, 8)))
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "mine":
+        tx = _coop_opt_int(raw.get("tx"), -50000, 50000)
+        ty = _coop_opt_int(raw.get("ty"), -50000, 50000)
+        if tx is None or ty is None:
+            return None
+        out = {
+            "tx": tx,
+            "ty": ty,
+            "kind": _coop_sanitize_text(str(raw.get("kind") or "resource"), "resource", 32),
+            "cleared": raw.get("cleared") is not False,
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        extra = _coop_sanitize_tile_fields(raw)
+        if extra is None:
+            return None
+        out.update(extra)
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "tile_mutate":
+        layer = _coop_resolve_strict_tile_layer(raw.get("layer"), "surface")
+        if not layer:
+            return None
+        reason = _coop_sanitize_text(str(raw.get("reason") or raw.get("source") or ""), "", 32)
+        if isinstance(raw.get("tiles"), list):
+            tiles = raw["tiles"]
+            if not tiles or len(tiles) > COOP_MAX_TILE_MUTATE_BATCH:
+                return None
+            clean_tiles = []
+            for item in tiles:
+                entry = _coop_sanitize_tile_mutate_entry(item, layer)
+                if not entry:
+                    return None
+                if reason and "reason" not in entry:
+                    entry["reason"] = reason
+                clean_tiles.append(entry)
+            out = {"layer": layer, "tiles": clean_tiles}
+            if reason:
+                out["reason"] = reason
+            if world_seed is not None:
+                out["worldSeed"] = world_seed
+            if world_id:
+                out["worldId"] = world_id
+            return out
+        entry = _coop_sanitize_tile_mutate_entry(raw, layer)
+        if not entry:
+            return None
+        if world_seed is not None:
+            entry["worldSeed"] = world_seed
+        if world_id:
+            entry["worldId"] = world_id
+        return entry
+    if kind == "crate_open":
+        tx = _coop_opt_int(raw.get("tx"), -50000, 50000)
+        ty = _coop_opt_int(raw.get("ty"), -50000, 50000)
+        cid = _coop_sanitize_text(str(raw.get("crateId") or raw.get("id") or ""), "", 48)
+        if not cid and (tx is None or ty is None):
+            return None
+        out = {
+            "tx": tx if tx is not None else 0,
+            "ty": ty if ty is not None else 0,
+            "hasCoords": tx is not None and ty is not None,
+            "crateId": cid,
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "loot":
+        tx = _coop_opt_int(raw.get("tx"), -50000, 50000)
+        ty = _coop_opt_int(raw.get("ty"), -50000, 50000)
+        out = {
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "itemId": _coop_sanitize_text(str(raw.get("itemId") or ""), "", 40),
+            "qty": int(round(_coop_safe_num(raw.get("qty"), 1, 1, 9999))),
+            "kind": _coop_sanitize_text(str(raw.get("kind") or ""), "", 32),
+            "crateId": _coop_sanitize_text(str(raw.get("crateId") or ""), "", 48),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if tx is not None and ty is not None:
+            out["tx"] = tx
+            out["ty"] = ty
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "world_sync":
+        resolved_seed = int(round(_coop_safe_num(raw.get("worldSeed") if "worldSeed" in raw else raw.get("seed"), 2026, -2e9, 2e9)))
+        out = {
+            "worldSeed": resolved_seed,
+            "day": int(round(_coop_safe_num(raw.get("day"), 1, 1, 1e6))),
+            "seasonIdx": int(round(_coop_safe_num(raw.get("seasonIdx"), 0, 0, 3))),
+            "timeOfDay": round(_coop_safe_num(raw.get("timeOfDay"), 8, 0, 24), 2),
+            "weather": _coop_sanitize_text(str(raw.get("weather") or "clear"), "clear", 24),
+            "era": int(round(_coop_safe_num(raw.get("era"), 0, 0, 10))),
+            "sectName": _coop_sanitize_text(str(raw.get("sectName") or "太初天工宗"), "太初天工宗", 24),
+            "spawnX": int(round(_coop_safe_num(raw.get("spawnX"), 44, -50000, 50000))),
+            "spawnY": int(round(_coop_safe_num(raw.get("spawnY"), 44, -50000, 50000))),
+        }
+        if "humbleStart" in raw:
+            out["humbleStart"] = bool(raw["humbleStart"])
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "host_snapshot":
+        out = {}
+        if "rev" in raw:
+            out["rev"] = int(round(_coop_safe_num(raw["rev"], 1, 0, 1e9)))
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        if "tilesSurface" in raw:
+            if not isinstance(raw["tilesSurface"], (dict, list)):
+                return None
+            out["tilesSurface"] = raw["tilesSurface"]
+        if "tilesCavern" in raw:
+            if not isinstance(raw["tilesCavern"], (dict, list)):
+                return None
+            out["tilesCavern"] = raw["tilesCavern"]
+        if "coopTreasury" in raw:
+            if not isinstance(raw["coopTreasury"], dict):
+                return None
+            out["coopTreasury"] = raw["coopTreasury"]
+        if "channels" in raw:
+            if not isinstance(raw["channels"], dict) or len(raw["channels"]) > COOP_MAX_SYNC_CHANNELS:
+                return None
+            out["channels"] = raw["channels"]
+        if "day" in raw:
+            out["day"] = int(round(_coop_safe_num(raw["day"], 1, 1, 1e6)))
+        if "seasonIdx" in raw:
+            out["seasonIdx"] = int(round(_coop_safe_num(raw["seasonIdx"], 0, 0, 3)))
+        if "timeOfDay" in raw:
+            out["timeOfDay"] = round(_coop_safe_num(raw["timeOfDay"], 8, 0, 24), 2)
+        if "weather" in raw:
+            out["weather"] = _coop_sanitize_text(str(raw["weather"] or "clear"), "clear", 24)
+        if "era" in raw:
+            out["era"] = int(round(_coop_safe_num(raw["era"], 0, 0, 10)))
+        if "sectName" in raw:
+            out["sectName"] = _coop_sanitize_text(str(raw["sectName"] or ""), "", 24)
+        if "humbleStart" in raw:
+            out["humbleStart"] = bool(raw["humbleStart"])
+        return out
+    if kind == "coop_rpc_req":
+        req_id = _coop_sanitize_text(str(raw.get("reqId") or ""), "", 64)
+        cmd_raw = str(raw.get("cmdId") or raw.get("cmd") or raw.get("commandId") or "").strip()
+        if not req_id or req_id in _COOP_DANGEROUS_KEYS or not _COOP_CMD_ID_RE.match(cmd_raw):
+            return None
+        raw_args = raw.get("args") if "args" in raw else raw.get("payload", {})
+        if not isinstance(raw_args, dict) or _coop_has_dangerous_keys(raw_args):
+            return None
+        clean_args = {
+            k: v for k, v in raw_args.items()
+            if k not in ("isHost", "authoritative") and k not in _COOP_DANGEROUS_KEYS
+        }
+        out = {"reqId": req_id, "cmdId": cmd_raw, "args": clean_args}
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "coop_rpc_ack":
+        req_id = _coop_sanitize_text(str(raw.get("reqId") or ""), "", 64)
+        if not req_id or req_id in _COOP_DANGEROUS_KEYS:
+            return None
+        target_id = _coop_sanitize_text(str(raw.get("toPlayerId") or raw.get("targetPlayerId") or ""), "", 64)
+        broadcast = bool(raw.get("broadcast"))
+        if not broadcast and not target_id:
+            return None
+        ok_val = bool(raw["ok"]) if "ok" in raw else (bool(raw["accepted"]) if "accepted" in raw else True)
+        out = {
+            "reqId": req_id,
+            "toPlayerId": target_id,
+            "targetPlayerId": target_id,
+            "ok": ok_val,
+            "accepted": ok_val,
+            "broadcast": broadcast,
+        }
+        cmd_raw = str(raw.get("cmdId") or raw.get("cmd") or raw.get("commandId") or "").strip()
+        if cmd_raw and _COOP_CMD_ID_RE.match(cmd_raw):
+            out["cmdId"] = cmd_raw
+        reason = _coop_sanitize_text(str(raw.get("reason") or ""), "", 64)
+        if reason:
+            out["reason"] = reason
+        for pk in ("result", "grantedBatches", "grantItems", "data", "patch", "treasury", "meta"):
+            if pk in raw:
+                out[pk] = raw[pk]
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "coop_state_sync":
+        out = {}
+        if "rev" in raw:
+            out["rev"] = int(round(_coop_safe_num(raw["rev"], 0, 0, 1e9)))
+        if "channel" in raw:
+            ch = _coop_sanitize_text(str(raw["channel"] or ""), "", 48)
+            if not ch or ch in _COOP_DANGEROUS_KEYS:
+                return None
+            out["channel"] = ch
+            if "data" in raw:
+                out["data"] = raw["data"]
+        if "channels" in raw:
+            if not isinstance(raw["channels"], dict) or len(raw["channels"]) > COOP_MAX_SYNC_CHANNELS:
+                return None
+            clean_ch = {}
+            for k, v in raw["channels"].items():
+                ck = _coop_sanitize_text(str(k or ""), "", 48)
+                if ck and ck not in _COOP_DANGEROUS_KEYS:
+                    clean_ch[ck] = v
+            out["channels"] = clean_ch
+        if "coopTreasury" in raw:
+            if not isinstance(raw["coopTreasury"], dict):
+                return None
+            out["coopTreasury"] = raw["coopTreasury"]
+        if not out.get("channel") and "channels" not in out and "coopTreasury" not in out:
+            return None
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "enemy_sync":
+        out = {}
+        if "seq" in raw:
+            out["seq"] = int(round(_coop_safe_num(raw["seq"], 0, 0, 1e9)))
+        if "rev" in raw:
+            out["rev"] = int(round(_coop_safe_num(raw["rev"], 0, 0, 1e9)))
+        if "layer" in raw:
+            lyr = _coop_normalize_layer(raw["layer"], None, _COOP_ALLOWED_LAYERS)
+            if not lyr:
+                return None
+            out["layer"] = lyr
+        if isinstance(raw.get("enemies"), list):
+            if len(raw["enemies"]) > 160:
+                return None
+            out["enemies"] = raw["enemies"]
+        if isinstance(raw.get("layers"), dict):
+            clean_layers = {}
+            for k, v in raw["layers"].items():
+                lyr = _coop_normalize_layer(k, None, _COOP_ALLOWED_LAYERS)
+                if not lyr or not isinstance(v, list) or len(v) > 160:
+                    return None
+                clean_layers[lyr] = v
+            out["layers"] = clean_layers
+        if "enemies" not in out and "layers" not in out:
+            return None
+        if "layer" not in out and "enemies" in out:
+            out["layer"] = "surface"
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "raid_announce":
+        out = {
+            "raidId": _coop_sanitize_text(str(raw.get("raidId") or raw.get("id") or ""), "", 64),
+            "tactic": _coop_sanitize_text(str(raw.get("tactic") or raw.get("kind") or "raid"), "raid", 32),
+            "title": _coop_sanitize_text(str(raw.get("title") or ""), "", 64),
+            "message": _coop_sanitize_text(str(raw.get("message") or ""), "", 160),
+            "phase": _coop_sanitize_text(str(raw.get("phase") or "active"), "active", 24),
+            "wave": int(round(_coop_safe_num(raw.get("wave"), 1, 0, 100))),
+            "maxWaves": int(round(_coop_safe_num(raw.get("maxWaves"), 1, 1, 100))),
+            "x": int(round(_coop_safe_num(raw.get("x") if "x" in raw else raw.get("targetX"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y") if "y" in raw else raw.get("targetY"), 0, -2e6, 2e6))),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if "severity" in raw:
+            out["severity"] = _coop_sanitize_text(str(raw.get("severity") or ""), "", 24)
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "coop_drop_spawn":
+        item_id = _coop_sanitize_text(str(raw.get("itemId") or ""), "", 64)
+        qty_raw = raw.get("qty")
+        if not item_id or not _is_json_int(qty_raw) or int(qty_raw) <= 0 or int(qty_raw) > 9999:
+            return None
+        out = {
+            "itemId": item_id,
+            "qty": int(qty_raw),
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+            "meta": None,
+        }
+        proposed = _coop_sanitize_text(str(raw.get("dropId") or ""), "", 64)
+        if proposed and proposed not in _COOP_DANGEROUS_KEYS:
+            out["dropId"] = proposed
+        if raw.get("meta") is not None:
+            if not isinstance(raw["meta"], dict) or _coop_has_dangerous_keys(raw["meta"]):
+                return None
+            out["meta"] = raw["meta"]
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "coop_drop_claim":
+        drop_id = _coop_sanitize_text(str(raw.get("dropId") or ""), "", 64)
+        if not drop_id or drop_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {"dropId": drop_id}
+        if "layer" in raw:
+            lyr = _coop_normalize_layer(raw["layer"], None, _COOP_ALLOWED_LAYERS)
+            if lyr:
+                out["layer"] = lyr
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "player_downed":
+        downed = raw.get("downed") is not False
+        out = {
+            "downed": downed,
+            "downedTimer": round(_coop_safe_num(raw.get("downedTimer"), 25, 0, 60), 2) if downed else 0,
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "revive_progress":
+        tid = _coop_sanitize_text(str(raw.get("targetPlayerId") or raw.get("targetId") or ""), "", 64)
+        if not tid:
+            return None
+        out = {
+            "targetPlayerId": tid,
+            "progress": round(_coop_safe_num(raw.get("progress"), 0, 0, 1), 3),
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "revive_complete":
+        tid = _coop_sanitize_text(str(raw.get("targetPlayerId") or raw.get("targetId") or ""), "", 64)
+        if not tid:
+            return None
+        out = {
+            "targetPlayerId": tid,
+            "rescuerName": _coop_sanitize_text(str(raw.get("rescuerName") or ""), "", 16),
+            "hpRatio": round(_coop_safe_num(raw.get("hpRatio"), 0.5, 0.1, 1.0), 2),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        rid = _coop_sanitize_text(str(raw.get("reviveId") or raw.get("requestId") or ""), "", 64)
+        if rid:
+            out["reviveId"] = rid
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "revive_ack":
+        rescuer_id = _coop_sanitize_text(
+            str(raw.get("rescuerPlayerId") or raw.get("rescuerId") or raw.get("targetPlayerId") or raw.get("toPlayerId") or ""),
+            "",
+            64,
+        )
+        accepted = bool(raw["accepted"]) if "accepted" in raw else (bool(raw["ok"]) if "ok" in raw else True)
+        out = {
+            "rescuerPlayerId": rescuer_id,
+            "rescuerId": rescuer_id,
+            "revivedPlayerId": _coop_sanitize_text(str(raw.get("revivedPlayerId") or ""), "", 64),
+            "revivedName": _coop_sanitize_text(str(raw.get("revivedName") or ""), "", 16),
+            "accepted": accepted,
+            "ok": accepted,
+            "hpRatio": round(_coop_safe_num(raw.get("hpRatio"), 0.5, 0.1, 1.0), 2),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        rid = _coop_sanitize_text(str(raw.get("reviveId") or raw.get("requestId") or ""), "", 64)
+        if rid:
+            out["reviveId"] = rid
+        reason = _coop_sanitize_text(str(raw.get("reason") or ""), "", 32)
+        if reason:
+            out["reason"] = reason
+        if "hp" in raw:
+            out["hp"] = int(round(_coop_safe_num(raw["hp"], 1, 0, 1e7)))
+        if "maxHp" in raw:
+            out["maxHp"] = int(round(_coop_safe_num(raw["maxHp"], 100, 1, 1e7)))
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "vehicle_gunner_join":
+        vid = _coop_sanitize_text(str(raw.get("vehicleId") or ""), "", 64)
+        if not vid:
+            return None
+        out = {
+            "vehicleId": vid,
+            "driverPlayerId": _coop_sanitize_text(str(raw.get("driverPlayerId") or raw.get("ownerPlayerId") or raw.get("ownerPeerId") or ""), "", 64),
+            "gunnerName": _coop_sanitize_text(str(raw.get("gunnerName") or ""), "", 16),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "vehicle_gunner_leave":
+        out = {
+            "vehicleId": _coop_sanitize_text(str(raw.get("vehicleId") or ""), "", 64),
+            "driverPlayerId": _coop_sanitize_text(str(raw.get("driverPlayerId") or raw.get("ownerPlayerId") or raw.get("ownerPeerId") or ""), "", 64),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "vehicle_gunner_fire":
+        vid = _coop_sanitize_text(str(raw.get("vehicleId") or ""), "", 64)
+        if not vid:
+            return None
+        out = {
+            "vehicleId": vid,
+            "driverPlayerId": _coop_sanitize_text(str(raw.get("driverPlayerId") or raw.get("ownerPlayerId") or raw.get("ownerPeerId") or ""), "", 64),
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "vx": int(round(_coop_safe_num(raw.get("vx"), 0, -4000, 4000))),
+            "vy": int(round(_coop_safe_num(raw.get("vy"), 0, -4000, 4000))),
+            "angle": round(_coop_safe_num(raw.get("angle"), 0, -100, 100), 3),
+            "dmg": int(round(_coop_safe_num(raw.get("dmg"), 24, 1, 1e5))),
+            "col": _coop_sanitize_text(str(raw.get("col") or "#fde047"), "#fde047", 20),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "gunner_seat_ack":
+        vid = _coop_sanitize_text(str(raw.get("vehicleId") or ""), "", 64)
+        gid = _coop_sanitize_text(str(raw.get("gunnerPlayerId") or raw.get("gunnerPeerId") or raw.get("targetPlayerId") or ""), "", 64)
+        if not vid or not gid:
+            return None
+        accepted = bool(raw["accepted"]) if "accepted" in raw else (bool(raw["ok"]) if "ok" in raw else True)
+        out = {
+            "vehicleId": vid,
+            "gunnerPlayerId": gid,
+            "gunnerPeerId": gid,
+            "driverPlayerId": _coop_sanitize_text(str(raw.get("driverPlayerId") or raw.get("ownerPlayerId") or raw.get("ownerPeerId") or ""), "", 64),
+            "gunnerName": _coop_sanitize_text(str(raw.get("gunnerName") or ""), "", 16),
+            "accepted": accepted,
+            "ok": accepted,
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        reason = _coop_sanitize_text(str(raw.get("reason") or ""), "", 32)
+        if reason:
+            out["reason"] = reason
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "rift_invite":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or raw.get("riftId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {
+            "runId": run_id,
+            "riftId": run_id,
+            "tier": int(round(_coop_safe_num(raw.get("tier"), 1, 1, 10))),
+            "wave": int(round(_coop_safe_num(raw.get("wave"), 1, 0, 10))),
+            "maxWaves": int(round(_coop_safe_num(raw.get("maxWaves"), 4, 1, 10))),
+            "seed": int(round(_coop_safe_num(raw.get("seed"), 2026, -2e9, 2e9))),
+            "hostName": _coop_sanitize_text(str(raw.get("hostName") or ""), "", 16),
+            "layer": _coop_normalize_layer(raw.get("layer"), "surface"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "rift_join":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or raw.get("riftId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {"runId": run_id, "riftId": run_id, "layer": _coop_normalize_layer(raw.get("layer"), "rift")}
+        if "tier" in raw:
+            out["tier"] = int(round(_coop_safe_num(raw["tier"], 1, 1, 10)))
+        if "wave" in raw:
+            out["wave"] = int(round(_coop_safe_num(raw["wave"], 1, 0, 10)))
+        if "seed" in raw:
+            out["seed"] = int(round(_coop_safe_num(raw["seed"], 2026, -2e9, 2e9)))
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "rift_leave":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or raw.get("riftId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {"runId": run_id, "riftId": run_id, "layer": _coop_normalize_layer(raw.get("layer"), "surface")}
+        reason = _coop_sanitize_text(str(raw.get("reason") or ""), "", 32)
+        if reason:
+            out["reason"] = reason
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "rift_wave_sync":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or raw.get("riftId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {
+            "runId": run_id,
+            "riftId": run_id,
+            "tier": int(round(_coop_safe_num(raw.get("tier"), 1, 1, 10))),
+            "wave": int(round(_coop_safe_num(raw.get("wave"), 1, 0, 10))),
+            "maxWaves": int(round(_coop_safe_num(raw.get("maxWaves"), 4, 1, 10))),
+            "remaining": int(round(_coop_safe_num(raw.get("remaining"), 0, 0, 500))),
+            "state": _coop_sanitize_text(str(raw.get("state") or "active"), "active", 24),
+            "bossHp": int(round(_coop_safe_num(raw.get("bossHp"), 0, 0, 1e7))),
+            "bossMaxHp": int(round(_coop_safe_num(raw.get("bossMaxHp"), 0, 0, 1e7))),
+            "layer": _coop_normalize_layer(raw.get("layer"), "rift"),
+        }
+        if "joinLocked" in raw:
+            out["joinLocked"] = bool(raw["joinLocked"])
+        if "elapsedSec" in raw:
+            out["elapsedSec"] = round(_coop_safe_num(raw["elapsedSec"], 0, 0, 86400), 2)
+        if "parSec" in raw:
+            out["parSec"] = int(round(_coop_safe_num(raw["parSec"], 180, 1, 3600)))
+        if "waveProgressPct" in raw:
+            out["waveProgressPct"] = int(round(_coop_safe_num(raw["waveProgressPct"], 0, 0, 100)))
+        if "speedBonusEligible" in raw:
+            out["speedBonusEligible"] = bool(raw["speedBonusEligible"])
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "rift_boss_loot":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or raw.get("riftId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {
+            "runId": run_id,
+            "riftId": run_id,
+            "tier": int(round(_coop_safe_num(raw.get("tier"), 1, 1, 10))),
+            "bossName": _coop_sanitize_text(str(raw.get("bossName") or "秘境魔将"), "秘境魔将", 24),
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "layer": _coop_normalize_layer(raw.get("layer"), "rift"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "realm_invite":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {
+            "runId": run_id,
+            "themeId": _coop_sanitize_text(str(raw.get("themeId") or "sword_tomb"), "sword_tomb", 40),
+            "seed": int(round(_coop_safe_num(raw.get("seed"), 2026, -2e9, 2e9))),
+            "nodeId": _coop_sanitize_text(str(raw.get("nodeId") or "n0"), "n0", 64),
+            "floor": int(round(_coop_safe_num(raw.get("floor"), 1, 1, 10))),
+            "maxFloors": int(round(_coop_safe_num(raw.get("maxFloors"), 6, 1, 10))),
+            "hardMode": bool(raw.get("hardMode")),
+            "hostName": _coop_sanitize_text(str(raw.get("hostName") or ""), "", 16),
+            "layer": _coop_normalize_layer(raw.get("layer"), "realm"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "realm_join":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {"runId": run_id, "layer": _coop_normalize_layer(raw.get("layer"), "realm")}
+        if "themeId" in raw:
+            out["themeId"] = _coop_sanitize_text(str(raw["themeId"] or ""), "", 40)
+        if "seed" in raw:
+            out["seed"] = int(round(_coop_safe_num(raw["seed"], 2026, -2e9, 2e9)))
+        if "nodeId" in raw:
+            out["nodeId"] = _coop_sanitize_text(str(raw["nodeId"] or ""), "", 64)
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "realm_leave":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {"runId": run_id, "layer": _coop_normalize_layer(raw.get("layer"), "surface")}
+        reason = _coop_sanitize_text(str(raw.get("reason") or ""), "", 32)
+        if reason:
+            out["reason"] = reason
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "realm_sync":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {
+            "runId": run_id,
+            "nodeId": _coop_sanitize_text(str(raw.get("nodeId") or ""), "", 64),
+            "floor": int(round(_coop_safe_num(raw.get("floor"), 1, 1, 10))),
+            "cleared": bool(raw.get("cleared")),
+            "state": _coop_sanitize_text(str(raw.get("state") or "active"), "active", 24),
+            "layer": _coop_normalize_layer(raw.get("layer"), "realm"),
+        }
+        if "joinLocked" in raw:
+            out["joinLocked"] = bool(raw["joinLocked"])
+        if "puzzleStep" in raw:
+            out["puzzleStep"] = int(round(_coop_safe_num(raw["puzzleStep"], 0, 0, 16)))
+        if "puzzleSolved" in raw:
+            out["puzzleSolved"] = bool(raw["puzzleSolved"])
+        if "chestOpened" in raw:
+            out["chestOpened"] = bool(raw["chestOpened"])
+        if "bossDefeated" in raw:
+            out["bossDefeated"] = bool(raw["bossDefeated"])
+        if isinstance(raw.get("enemies"), list):
+            if len(raw["enemies"]) > 96:
+                return None
+            out["enemies"] = raw["enemies"]
+        if isinstance(raw.get("puzzle"), dict):
+            out["puzzle"] = raw["puzzle"]
+        if "bossHp" in raw:
+            out["bossHp"] = int(round(_coop_safe_num(raw["bossHp"], 0, 0, 1e7)))
+        if "bossMaxHp" in raw:
+            out["bossMaxHp"] = int(round(_coop_safe_num(raw["bossMaxHp"], 0, 0, 1e7)))
+        if "themeId" in raw:
+            out["themeId"] = _coop_sanitize_text(str(raw["themeId"] or ""), "", 40)
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "realm_puzzle":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        p_idx = raw.get("pillarIdx") if "pillarIdx" in raw else (raw.get("stepIdx") if "stepIdx" in raw else raw.get("pillarOrder"))
+        out = {
+            "runId": run_id,
+            "nodeId": _coop_sanitize_text(str(raw.get("nodeId") or ""), "", 64),
+            "pillarIdx": int(round(_coop_safe_num(p_idx, 0, 0, 16))),
+            "element": _coop_sanitize_text(str(raw.get("element") or raw.get("pillarKey") or ""), "", 24),
+            "progress": int(round(_coop_safe_num(raw.get("progress") if "progress" in raw else raw.get("puzzleStep"), 0, 0, 16))),
+            "solved": bool(raw.get("solved")),
+            "layer": _coop_normalize_layer(raw.get("layer"), "realm"),
+        }
+        if "pillarOrder" in raw:
+            out["pillarOrder"] = int(round(_coop_safe_num(raw["pillarOrder"], 0, 0, 16)))
+        if "pillarKey" in raw:
+            out["pillarKey"] = _coop_sanitize_text(str(raw["pillarKey"] or ""), "", 24)
+        if "puzzleStep" in raw:
+            out["puzzleStep"] = int(round(_coop_safe_num(raw["puzzleStep"], 0, 0, 16)))
+        if "reset" in raw:
+            out["reset"] = bool(raw["reset"])
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "realm_loot":
+        run_id = _coop_sanitize_text(str(raw.get("runId") or ""), "", 64)
+        if not run_id or run_id in _COOP_DANGEROUS_KEYS:
+            return None
+        step_id = _coop_sanitize_text(str(raw.get("stepId") or ""), "", 48)
+        if step_id and step_id in _COOP_DANGEROUS_KEYS:
+            return None
+        is_final = bool(raw["isFinal"]) if "isFinal" in raw else (bool(raw["isBossClear"]) if "isBossClear" in raw else (not step_id))
+        out = {
+            "runId": run_id,
+            "stepId": step_id,
+            "floor": int(round(_coop_safe_num(raw.get("floor"), 1, 1, 10))),
+            "nodeId": _coop_sanitize_text(str(raw.get("nodeId") or ""), "", 64),
+            "isFinal": is_final,
+            "isBossClear": bool(raw["isBossClear"]) if "isBossClear" in raw else is_final,
+            "roomType": _coop_sanitize_text(str(raw.get("roomType") or ""), "", 24),
+            "bossName": _coop_sanitize_text(str(raw.get("bossName") or ""), "", 32),
+            "themeId": _coop_sanitize_text(str(raw.get("themeId") or ""), "", 40),
+            "layer": _coop_normalize_layer(raw.get("layer"), "realm"),
+        }
+        if "rewards" in raw:
+            out["rewards"] = raw["rewards"]
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "space_invite":
+        battle_id = _coop_sanitize_text(str(raw.get("battleId") or raw.get("runId") or ""), "", 64)
+        if not battle_id or battle_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {
+            "battleId": battle_id,
+            "runId": battle_id,
+            "scaleIndex": int(round(_coop_safe_num(raw.get("scaleIndex"), 0, 0, 10))),
+            "targetName": _coop_sanitize_text(str(raw.get("targetName") or "星域战场"), "星域战场", 40),
+            "seed": int(round(_coop_safe_num(raw.get("seed"), 2026, -2e9, 2e9))),
+            "doctrineId": _coop_sanitize_text(str(raw.get("doctrineId") or ""), "", 40),
+            "isApex": bool(raw.get("isApex")),
+            "hostName": _coop_sanitize_text(str(raw.get("hostName") or ""), "", 16),
+            "layer": _coop_normalize_layer(raw.get("layer"), "space"),
+        }
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "space_join":
+        battle_id = _coop_sanitize_text(str(raw.get("battleId") or raw.get("runId") or ""), "", 64)
+        if not battle_id or battle_id in _COOP_DANGEROUS_KEYS:
+            return None
+        role_raw = _coop_sanitize_text(str(raw.get("role") or "wingman"), "wingman", 24)
+        out = {
+            "battleId": battle_id,
+            "runId": battle_id,
+            "role": role_raw if role_raw in _COOP_ALLOWED_SPACE_ROLES else "wingman",
+            "layer": _coop_normalize_layer(raw.get("layer"), "space"),
+        }
+        if "scaleIndex" in raw:
+            out["scaleIndex"] = int(round(_coop_safe_num(raw["scaleIndex"], 0, 0, 10)))
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "space_leave":
+        battle_id = _coop_sanitize_text(str(raw.get("battleId") or raw.get("runId") or ""), "", 64)
+        if not battle_id or battle_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {"battleId": battle_id, "runId": battle_id, "layer": _coop_normalize_layer(raw.get("layer"), "surface")}
+        if "role" in raw:
+            r = _coop_sanitize_text(str(raw["role"] or ""), "", 24)
+            if r in _COOP_ALLOWED_SPACE_ROLES:
+                out["role"] = r
+        reason = _coop_sanitize_text(str(raw.get("reason") or ""), "", 32)
+        if reason:
+            out["reason"] = reason
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "space_sync":
+        battle_id = _coop_sanitize_text(str(raw.get("battleId") or raw.get("runId") or ""), "", 64)
+        if not battle_id or battle_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {
+            "battleId": battle_id,
+            "runId": battle_id,
+            "state": _coop_sanitize_text(str(raw.get("state") or "active"), "active", 24),
+            "layer": _coop_normalize_layer(raw.get("layer"), "space"),
+        }
+        if "joinLocked" in raw:
+            out["joinLocked"] = bool(raw["joinLocked"])
+        if "doctrineId" in raw:
+            out["doctrineId"] = _coop_sanitize_text(str(raw["doctrineId"] or ""), "", 40)
+        if "scaleIndex" in raw:
+            out["scaleIndex"] = int(round(_coop_safe_num(raw["scaleIndex"], 0, 0, 10)))
+        for k in ("flagship", "boss", "subTitan", "apex", "fleet", "enemies", "ships", "peers"):
+            if k in raw:
+                out[k] = raw[k]
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "space_fire":
+        battle_id = _coop_sanitize_text(str(raw.get("battleId") or raw.get("runId") or ""), "", 64)
+        if not battle_id or battle_id in _COOP_DANGEROUS_KEYS:
+            return None
+        role_raw = _coop_sanitize_text(str(raw.get("role") or "wingman"), "wingman", 24)
+        col_val = _coop_sanitize_text(str(raw.get("color") or raw.get("col") or "#38f9d7"), "#38f9d7", 20)
+        out = {
+            "battleId": battle_id,
+            "runId": battle_id,
+            "fireKind": _coop_sanitize_text(str(raw.get("fireKind") or "volley"), "volley", 32),
+            "weapon": _coop_sanitize_text(str(raw.get("weapon") or "plasma"), "plasma", 32),
+            "role": role_raw if role_raw in _COOP_ALLOWED_SPACE_ROLES else "wingman",
+            "x": int(round(_coop_safe_num(raw.get("x"), 0, -2e6, 2e6))),
+            "y": int(round(_coop_safe_num(raw.get("y"), 0, -2e6, 2e6))),
+            "vx": int(round(_coop_safe_num(raw.get("vx"), 0, -6000, 6000))),
+            "vy": int(round(_coop_safe_num(raw.get("vy"), 0, -6000, 6000))),
+            "angle": round(_coop_safe_num(raw.get("angle"), 0, -100, 100), 3),
+            "dmg": int(round(_coop_safe_num(raw.get("dmg"), 0, 0, 1e6))),
+            "targetId": _coop_sanitize_text(str(raw.get("targetId") or ""), "", 64),
+            "col": col_val,
+            "color": col_val,
+            "layer": _coop_normalize_layer(raw.get("layer"), "space"),
+        }
+        if "tx" in raw:
+            out["tx"] = int(round(_coop_safe_num(raw["tx"], 0, -2e6, 2e6)))
+        if "ty" in raw:
+            out["ty"] = int(round(_coop_safe_num(raw["ty"], 0, -2e6, 2e6)))
+        if "targetKind" in raw:
+            out["targetKind"] = _coop_sanitize_text(str(raw["targetKind"] or "boss"), "boss", 24)
+        if "pct" in raw:
+            out["pct"] = round(_coop_safe_num(raw["pct"], 0, 0, 10), 3)
+        if "shieldBoost" in raw:
+            out["shieldBoost"] = int(round(_coop_safe_num(raw["shieldBoost"], 0, 0, 1e5)))
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    if kind == "space_victory":
+        battle_id = _coop_sanitize_text(str(raw.get("battleId") or raw.get("runId") or ""), "", 64)
+        if not battle_id or battle_id in _COOP_DANGEROUS_KEYS:
+            return None
+        out = {
+            "battleId": battle_id,
+            "runId": battle_id,
+            "targetName": _coop_sanitize_text(str(raw.get("targetName") or ""), "", 40),
+            "scaleIndex": int(round(_coop_safe_num(raw.get("scaleIndex"), 0, 0, 10))),
+            "isApex": bool(raw.get("isApex")),
+            "victory": raw.get("victory") is not False,
+            "layer": _coop_normalize_layer(raw.get("layer"), "space"),
+        }
+        if "lootMult" in raw:
+            out["lootMult"] = round(_coop_safe_num(raw["lootMult"], 1, 0, 1000), 3)
+        if "twinRewardMult" in raw:
+            out["twinRewardMult"] = round(_coop_safe_num(raw["twinRewardMult"], 1, 0, 1000), 3)
+        if "rewardMult" in raw:
+            out["rewardMult"] = round(_coop_safe_num(raw["rewardMult"], 1, 0, 1000), 3)
+        if "tax" in raw:
+            out["tax"] = int(round(_coop_safe_num(raw["tax"], 0, 0, 1e7)))
+        if "spiritTax" in raw:
+            out["spiritTax"] = int(round(_coop_safe_num(raw["spiritTax"], 0, 0, 1e7)))
+        if "sciTax" in raw:
+            out["sciTax"] = int(round(_coop_safe_num(raw["sciTax"], 0, 0, 1e7)))
+        if "rewards" in raw:
+            out["rewards"] = raw["rewards"]
+        if world_seed is not None:
+            out["worldSeed"] = world_seed
+        if world_id:
+            out["worldId"] = world_id
+        return out
+    return None
+
+
+def _ws_read_exact(rfile, n: int) -> bytes:
+    """Strictly read exact n bytes from buffered self.rfile (never mix with raw sock.recv)."""
+    if n <= 0:
+        return b""
+    chunks = []
+    remaining = n
+    while remaining > 0:
+        chunk = rfile.read(remaining)
+        if not chunk:
+            raise EOFError("ws_eof")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return chunks[0] if len(chunks) == 1 else b"".join(chunks)
+
+
+def _ws_unmask(data: bytes, mask: bytes) -> bytes:
+    """C-speed big-int XOR unmasking for RFC 6455 masked client frames."""
+    n = len(data)
+    if n == 0:
+        return b""
+    full_mask = (mask * ((n // 4) + 1))[:n]
+    return (int.from_bytes(data, "big") ^ int.from_bytes(full_mask, "big")).to_bytes(n, "big")
+
+
+def _ws_encode_frame(opcode: int, payload: bytes) -> bytes:
+    """Encode an unmasked server-to-client RFC 6455 frame (FIN=1, RSV=0, MASK=0)."""
+    length = len(payload)
+    b0 = 0x80 | (opcode & 0x0F)
+    if length < 126:
+        header = bytes((b0, length))
+    elif length < 65536:
+        header = struct.pack("!BBH", b0, 126, length)
+    else:
+        header = struct.pack("!BBQ", b0, 127, length)
+    return header + payload
+
+
+def _ws_encode_text(obj) -> bytes:
+    raw = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return _ws_encode_frame(0x1, raw.encode("utf-8"))
+
+
+def _ws_encode_close(code: int = 1000, reason: str = "") -> bytes:
+    body = struct.pack("!H", code) + reason.encode("utf-8")[:123]
+    return _ws_encode_frame(0x8, body)
+
+
+class PyCoopClient:
+    """Thread-safe RFC 6455 WebSocket peer wrapper with dedicated send_lock."""
+
+    def __init__(self, sock: socket.socket, att: dict):
+        self.sock = sock
+        self.att = att
+        self.player_id = att["playerId"]
+        self.send_lock = threading.Lock()
+        self.closed = False
+
+    def force_close(self) -> None:
+        self.closed = True
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def send_frame(self, frame_bytes: bytes, *, reliable: bool = True) -> bool:
+        if self.closed:
+            return False
+        if reliable:
+            if not self.send_lock.acquire(timeout=1.5):
+                self.force_close()
+                return False
+        else:
+            if not self.send_lock.acquire(blocking=False):
+                return False
+        try:
+            if self.closed:
+                return False
+            self.sock.sendall(frame_bytes)
+            return True
+        except OSError:
+            self.force_close()
+            return False
+        finally:
+            self.send_lock.release()
+
+    def send_close(self, code: int = 1000, reason: str = "") -> None:
+        self.send_frame(_ws_encode_close(code, reason), reliable=True)
+        self.force_close()
+
+
+def _coop_default_world_meta(room_code: str) -> dict:
+    return {
+        "worldSeed": 2026,
+        "worldId": f"{room_code or 'ROOM'}:2026",
+        "humbleStart": True,
+        "day": 1,
+        "seasonIdx": 0,
+        "timeOfDay": 8,
+        "weather": "clear",
+        "era": 0,
+        "sectName": "太初天工宗",
+        "spawnX": 44,
+        "spawnY": 44,
+        "patchSeq": 0,
+        "openedCrates": [],
+        "tilePatches": [],
+        "tilePatchesByLayer": {"surface": [], "cavern": []},
+        "clearedRifts": [],
+        "riftRuns": {},
+        "clearedRealms": [],
+        "realmRuns": {},
+        "clearedSpaceBattles": [],
+        "spaceBattles": {},
+        "activeDrops": {},
+        "claimedDrops": [],
+        "channels": {},
+        "coopTreasury": {"items": {}, "logs": [], "rev": 0},
+        "latestSnapshot": None,
+    }
+
+
+def _coop_evict_empty_room(room_code: str, target_room) -> None:
+    with _COOP_ROOMS_LOCK:
+        cur = _COOP_ROOMS.get(room_code)
+        if cur is not target_room:
+            return
+        with target_room.lock:
+            if not target_room.clients:
+                target_room._cleanup_timer = None
+                _COOP_ROOMS.pop(room_code, None)
+
+
+class PyCoopRoom:
+    """In-memory Python CoopRoom implementing Protocol v3.5.0 with zero socket I/O inside self.lock."""
+
+    def __init__(self, room_code: str):
+        self.room_code = room_code
+        self.lock = threading.Lock()
+        self.clients = {}  # player_id -> PyCoopClient
+        self.meta = {
+            "roomCode": room_code,
+            "hostId": None,
+            "worldMeta": _coop_default_world_meta(room_code),
+            "createdAt": _coop_now_ms(),
+        }
+        self._last_state_at = {}
+        self._ping_windows = {}
+        self._action_windows = {}
+        self._host_sync_windows = {}
+        self._host_rpc_ack_windows = {}
+        self._host_snapshot_windows = {}
+        self._last_chat_at = {}
+        self._room_action_ts = deque()
+        self._cleanup_timer = None
+
+    @staticmethod
+    def _dispatch_deliveries(deliveries: list) -> None:
+        for client, frame_bytes, reliable in deliveries:
+            client.send_frame(frame_bytes, reliable=reliable)
+
+    def _consume_window_locked(self, bucket_map: dict, key: str, now_mono: float, window_sec: float, limit: int) -> bool:
+        if not key:
+            return False
+        q = bucket_map.get(key)
+        if q is None:
+            q = deque()
+            bucket_map[key] = q
+        cutoff = now_mono - window_sec
+        while q and q[0] <= cutoff:
+            q.popleft()
+        if len(q) >= limit:
+            return False
+        q.append(now_mono)
+        return True
+
+    def _consume_room_action_locked(self, now_mono: float) -> bool:
+        cutoff = now_mono - COOP_ACTION_WINDOW_SEC
+        q = self._room_action_ts
+        while q and q[0] <= cutoff:
+            q.popleft()
+        if len(q) >= COOP_ACTION_MAX_ROOM:
+            return False
+        q.append(now_mono)
+        return True
+
+    def _clear_client_limits_locked(self, player_id: str) -> None:
+        self._last_state_at.pop(player_id, None)
+        self._ping_windows.pop(player_id, None)
+        self._action_windows.pop(player_id, None)
+        self._host_sync_windows.pop(player_id, None)
+        self._host_rpc_ack_windows.pop(player_id, None)
+        self._host_snapshot_windows.pop(player_id, None)
+        self._last_chat_at.pop(player_id, None)
+
+    def _public_player_locked(self, att: dict) -> dict:
+        host_id = self.meta.get("hostId")
+        return {
+            "playerId": att["playerId"],
+            "nickname": att["nickname"],
+            "color": att["color"],
+            "isHost": att["playerId"] == host_id,
+            "joinedAt": att["joinedAt"],
+            "x": att["x"],
+            "y": att["y"],
+            "vx": att["vx"],
+            "vy": att["vy"],
+            "facing": att["facing"],
+            "facingDir": att.get("facingDir") if att.get("facingDir") in _COOP_ALLOWED_FACING_DIRS else "south",
+            "anim": att["anim"],
+            "layer": att["layer"],
+            "hp": att["hp"],
+            "maxHp": att["maxHp"],
+            "realm": att["realm"],
+            "weapon": att["weapon"],
+            "vehicle": att.get("vehicle"),
+            "sneaking": bool(att.get("sneaking")),
+            "dashing": bool(att.get("dashing")),
+            "downed": bool(att.get("downed")),
+            "downedTimer": round(_coop_safe_num(att.get("downedTimer"), 0, 0, 60), 2),
+            "comboCount": max(0, int(round(_coop_safe_num(att.get("comboCount"), 0, 0, 9999)))),
+            "gunnerVehicleId": att.get("gunnerVehicleId"),
+            "gunnerOwnerId": att.get("gunnerOwnerId"),
+            "ap": att.get("ap"),
+            "strikeSeq": max(0, int(round(_coop_safe_num(att.get("strikeSeq"), 0, 0, 1e9)))),
+            "strikeProfile": _coop_sanitize_text(str(att.get("strikeProfile") or ""), "", 40),
+            "hurtSeq": max(0, int(round(_coop_safe_num(att.get("hurtSeq"), 0, 0, 1e9)))),
+        }
+
+    def _pick_color_locked(self) -> str:
+        used = {c.att.get("color") for c in self.clients.values()}
+        for col in _COOP_PLAYER_COLORS:
+            if col not in used:
+                return col
+        return _COOP_PLAYER_COLORS[len(self.clients) % len(_COOP_PLAYER_COLORS)]
+
+    def _broadcast_deliveries_locked(self, obj, exclude_pid=None, *, reliable: bool = True) -> list:
+        frame = _ws_encode_text(obj)
+        return [
+            (c, frame, reliable)
+            for pid, c in self.clients.items()
+            if exclude_pid is None or pid != exclude_pid
+        ]
+
+    def _participant_deliveries_locked(self, participants: list, obj, exclude_pid=None, *, reliable: bool = True) -> list:
+        if not participants:
+            return []
+        frame = _ws_encode_text(obj)
+        pset = set(participants)
+        return [
+            (c, frame, reliable)
+            for pid, c in self.clients.items()
+            if pid in pset and (exclude_pid is None or pid != exclude_pid)
+        ]
+
+    def _upsert_patch_list(self, plist: list, record: dict, max_len: int) -> None:
+        if record.get("kind") == "tile_mutate" and isinstance(record.get("payload"), dict):
+            p = record["payload"]
+            stale_key = f"mine:{p.get('layer')}:{p.get('tx')},{p.get('ty')}"
+            plist[:] = [x for x in plist if x.get("key") != stale_key]
+        rkey = record.get("key")
+        plist[:] = [x for x in plist if x.get("key") != rkey]
+        plist.append(record)
+        if len(plist) > max_len:
+            del plist[:-max_len]
+
+    def _record_tile_patch_locked(self, record: dict) -> int:
+        wm = self.meta["worldMeta"]
+        next_seq = int(wm.get("patchSeq") or 0) + 1
+        wm["patchSeq"] = next_seq
+        raw_layer = record.get("layer") or (record.get("payload") or {}).get("layer") or "surface"
+        enriched = {**record, "layer": raw_layer, "seq": next_seq}
+        by_layer = wm.setdefault("tilePatchesByLayer", {"surface": [], "cavern": []})
+        if raw_layer in _COOP_ALLOWED_TILE_MUTATE_LAYERS:
+            bucket = by_layer.setdefault(raw_layer, [])
+            self._upsert_patch_list(bucket, enriched, COOP_MAX_TILE_PATCHES_PER_LAYER)
+        merged = []
+        for lyr in _COOP_ALLOWED_TILE_MUTATE_LAYERS:
+            merged.extend(by_layer.get(lyr, []))
+        for old_rec in wm.get("tilePatches", []):
+            old_lyr = old_rec.get("layer") or (old_rec.get("payload") or {}).get("layer") or "surface"
+            if old_lyr not in _COOP_ALLOWED_TILE_MUTATE_LAYERS:
+                merged.append(old_rec)
+        if raw_layer not in _COOP_ALLOWED_TILE_MUTATE_LAYERS:
+            self._upsert_patch_list(merged, enriched, COOP_MAX_TILE_PATCHES)
+        merged.sort(key=lambda r: (int(r.get("seq") or 0), float(r.get("ts") or 0)))
+        if len(merged) > COOP_MAX_TILE_PATCHES:
+            del merged[:-COOP_MAX_TILE_PATCHES]
+        wm["tilePatches"] = merged
+        return next_seq
+
+    @staticmethod
+    def _evict_bounded_map(map_obj: dict, max_len: int) -> None:
+        if len(map_obj) < max_len:
+            return
+        keys = sorted(
+            map_obj.keys(),
+            key=lambda k: (
+                0 if map_obj[k].get("settled") else 1,
+                map_obj[k].get("updatedAt") or map_obj[k].get("createdAt") or 0,
+            ),
+        )
+        while len(map_obj) >= max_len and keys:
+            map_obj.pop(keys.pop(0), None)
+
+    def get_role_byte_cap(self, player_id: str) -> int:
+        with self.lock:
+            return COOP_MAX_SNAPSHOT_BYTES if self.meta.get("hostId") == player_id else COOP_MAX_TILE_MUTATE_BYTES
+
+    def get_info_snapshot(self) -> dict:
+        with self.lock:
+            players = [self._public_player_locked(c.att) for c in self.clients.values()]
+            return {
+                "ok": True,
+                "roomCode": self.room_code,
+                "playerCount": len(players),
+                "maxPlayers": COOP_MAX_PLAYERS,
+                "full": len(players) >= COOP_MAX_PLAYERS,
+                "hostId": self.meta.get("hostId"),
+                "worldMeta": json.loads(json.dumps(self.meta["worldMeta"], ensure_ascii=False)),
+                "players": [
+                    {
+                        "playerId": p["playerId"],
+                        "nickname": p["nickname"],
+                        "color": p["color"],
+                        "isHost": p["isHost"],
+                    }
+                    for p in players
+                ],
+            }
+
+    def join_client(self, sock: socket.socket, qs: dict):
+        """Atomically register a new client inside room.lock; returns (client_or_None, deliveries)."""
+        now_ms = _coop_now_ms()
+        req_nick = (qs.get("nick", [""])[0] or "")
+        req_seed_raw = qs.get("seed", [None])[0]
+        req_sect = _coop_sanitize_text(qs.get("sect", [""])[0] or "", "", 24)
+        req_humble = qs.get("humble", [None])[0]
+        req_sx_raw = qs.get("sx", [None])[0]
+        req_sy_raw = qs.get("sy", [None])[0]
+        req_ap = None
+        raw_ap = qs.get("ap", [None])[0]
+        if isinstance(raw_ap, str) and len(raw_ap) <= 512:
+            try:
+                req_ap = _coop_sanitize_appearance(json.loads(raw_ap, parse_constant=_coop_reject_json_constant))
+            except Exception:
+                req_ap = None
+
+        with self.lock:
+            if len(self.clients) >= COOP_MAX_PLAYERS:
+                return None, []
+            if self._cleanup_timer is not None:
+                self._cleanup_timer.cancel()
+                self._cleanup_timer = None
+
+            pid = _coop_gen_player_id()
+            while pid in self.clients:
+                pid = _coop_gen_player_id()
+
+            wm = self.meta["worldMeta"]
+            host_alive = bool(self.meta.get("hostId") and self.meta["hostId"] in self.clients)
+            is_first = not host_alive
+            nickname = _coop_sanitize_text(req_nick, f"仙友{len(self.clients) + 1}", 16)
+            color = self._pick_color_locked()
+            sx = _coop_opt_int(req_sx_raw, -50000, 50000)
+            sy = _coop_opt_int(req_sy_raw, -50000, 50000)
+            if sx is None:
+                sx = int(wm.get("spawnX", 44))
+            if sy is None:
+                sy = int(wm.get("spawnY", 44))
+
+            if is_first:
+                self.meta["hostId"] = pid
+                parsed_seed = _coop_opt_int(req_seed_raw, int(-2e9), int(2e9))
+                if parsed_seed is not None:
+                    wm["worldSeed"] = parsed_seed
+                wm["worldId"] = f"{self.room_code}:{wm['worldSeed']}"
+                if req_humble in ("0", "false"):
+                    wm["humbleStart"] = False
+                elif req_humble in ("1", "true"):
+                    wm["humbleStart"] = True
+                if req_sect:
+                    wm["sectName"] = req_sect
+                wm["spawnX"] = sx
+                wm["spawnY"] = sy
+
+            att = {
+                "roomCode": self.room_code,
+                "playerId": pid,
+                "nickname": nickname,
+                "color": color,
+                "isHost": self.meta["hostId"] == pid,
+                "joinedAt": now_ms,
+                "x": sx * 32 + 16,
+                "y": sy * 32 + 16,
+                "vx": 0,
+                "vy": 0,
+                "facing": 0,
+                "facingDir": "south",
+                "anim": "idle",
+                "layer": "surface",
+                "hp": 100,
+                "maxHp": 100,
+                "realm": 0,
+                "weapon": "fist",
+                "vehicle": None,
+                "sneaking": False,
+                "dashing": False,
+                "downed": False,
+                "downedTimer": 0,
+                "comboCount": 0,
+                "gunnerVehicleId": None,
+                "gunnerOwnerId": None,
+                "ap": req_ap,
+                "strikeSeq": 0,
+                "strikeProfile": "",
+                "hurtSeq": 0,
+            }
+            existing_peers = [self._public_player_locked(c.att) for c in self.clients.values()]
+            client = PyCoopClient(sock, att)
+            self.clients[pid] = client
+
+            welcome_msg = {
+                "type": "welcome",
+                "roomCode": self.room_code,
+                "playerId": pid,
+                "nickname": nickname,
+                "color": color,
+                "isHost": self.meta["hostId"] == pid,
+                "hostId": self.meta["hostId"],
+                "maxPlayers": COOP_MAX_PLAYERS,
+                "worldMeta": wm,
+                "players": existing_peers,
+                "serverTime": now_ms,
+            }
+            join_msg = {
+                "type": "player_joined",
+                "player": self._public_player_locked(att),
+                "hostId": self.meta["hostId"],
+                "playerCount": len(self.clients),
+                "serverTime": now_ms,
+            }
+            deliveries = [(client, _ws_encode_text(welcome_msg), True)]
+            deliveries.extend(self._broadcast_deliveries_locked(join_msg, exclude_pid=pid, reliable=True))
+            return client, deliveries
+
+    def handle_text_message(self, client: PyCoopClient, message: str, utf8_bytes: int) -> None:
+        now_ms = _coop_now_ms()
+        now_mono = time.monotonic()
+
+        if message == "ping":
+            deliveries = []
+            with self.lock:
+                if client.player_id not in self.clients:
+                    return
+                if not self._consume_window_locked(self._ping_windows, client.player_id, now_mono, COOP_PING_WINDOW_SEC, COOP_PING_MAX_PER_WINDOW):
+                    return
+                deliveries.append((client, _ws_encode_text("pong"), True))
+            self._dispatch_deliveries(deliveries)
+            return
+
+        try:
+            msg = json.loads(message, parse_constant=_coop_reject_json_constant)
+        except Exception:
+            return
+        if not isinstance(msg, dict) or _coop_has_dangerous_keys(msg):
+            return
+
+        msg_type = str(msg.get("type") or "")
+        action_kind = str(msg.get("kind") or "") if msg_type == "action" else msg_type
+        is_tile_mutate = action_kind == "tile_mutate"
+
+        deliveries = []
+        with self.lock:
+            if client.player_id not in self.clients:
+                return
+            att = client.att
+            pid = client.player_id
+            is_host = self.meta.get("hostId") == pid
+
+            # Post-parse role-based UTF-8 byte caps
+            if action_kind == "host_snapshot":
+                if not is_host or utf8_bytes > COOP_MAX_SNAPSHOT_BYTES:
+                    return
+            elif is_host and action_kind in _COOP_HOST_LARGE_SYNC_KINDS:
+                if utf8_bytes > COOP_MAX_HOST_SYNC_BYTES:
+                    return
+            elif is_tile_mutate or (is_host and action_kind == "coop_rpc_ack"):
+                if utf8_bytes > COOP_MAX_TILE_MUTATE_BYTES:
+                    return
+            elif utf8_bytes > COOP_MAX_MESSAGE_BYTES:
+                return
+
+            # 1) JSON ping
+            if msg_type == "ping":
+                if not self._consume_window_locked(self._ping_windows, pid, now_mono, COOP_PING_WINDOW_SEC, COOP_PING_MAX_PER_WINDOW):
+                    return
+                deliveries.append((client, _ws_encode_text({
+                    "type": "pong",
+                    "ts": _coop_safe_num(msg.get("ts"), now_ms, 0, 1e15),
+                    "serverTime": now_ms,
+                }), True))
+
+            # 2) 20Hz state sync (coalescible reliable=False)
+            elif msg_type == "state":
+                last = self._last_state_at.get(pid, 0.0)
+                if now_mono - last < COOP_STATE_MIN_INTERVAL_SEC:
+                    return
+                self._last_state_at[pid] = now_mono
+
+                att["x"] = int(round(_coop_safe_num(msg.get("x"), att["x"], -2e6, 2e6)))
+                att["y"] = int(round(_coop_safe_num(msg.get("y"), att["y"], -2e6, 2e6)))
+                att["vx"] = int(round(_coop_safe_num(msg.get("vx"), 0, -2400, 2400)))
+                att["vy"] = int(round(_coop_safe_num(msg.get("vy"), 0, -2400, 2400)))
+                att["facing"] = round(_coop_safe_num(msg.get("facing"), att["facing"], -100, 100), 3)
+                fdir = msg.get("facingDir")
+                if isinstance(fdir, str) and fdir in _COOP_ALLOWED_FACING_DIRS:
+                    att["facingDir"] = fdir
+                att["anim"] = msg["anim"] if msg.get("anim") in _COOP_ALLOWED_ANIMS else "idle"
+                att["layer"] = _coop_normalize_layer(msg.get("layer"), "surface")
+                att["maxHp"] = int(round(_coop_safe_num(msg.get("maxHp"), att.get("maxHp") or 100, 1, 1e7)))
+                att["hp"] = int(round(_coop_safe_num(msg.get("hp"), att["hp"], 0, att["maxHp"])))
+                att["realm"] = int(round(_coop_safe_num(msg.get("realm"), att.get("realm") or 0, 0, 30)))
+                att["weapon"] = _coop_sanitize_text(str(msg.get("weapon") or att.get("weapon") or "fist"), att.get("weapon") or "fist", 32)
+                att["sneaking"] = bool(msg.get("sneaking"))
+                att["dashing"] = bool(msg.get("dashing"))
+                att["downed"] = bool(msg.get("downed"))
+                att["downedTimer"] = round(_coop_safe_num(msg.get("downedTimer"), att.get("downedTimer") or 25, 0, 60), 2) if att["downed"] else 0
+                att["comboCount"] = max(0, int(round(_coop_safe_num(msg.get("comboCount"), 0, 0, 9999))))
+
+                if msg.get("ap") is not None:
+                    clean_ap = _coop_sanitize_appearance(msg["ap"])
+                    if clean_ap is not None:
+                        att["ap"] = clean_ap
+                if "strikeSeq" in msg:
+                    att["strikeSeq"] = max(0, int(round(_coop_safe_num(msg["strikeSeq"], att.get("strikeSeq") or 0, 0, 1e9))))
+                if "strikeProfile" in msg:
+                    att["strikeProfile"] = _coop_sanitize_text(str(msg.get("strikeProfile") or ""), "", 40)
+                if "hurtSeq" in msg:
+                    att["hurtSeq"] = max(0, int(round(_coop_safe_num(msg["hurtSeq"], att.get("hurtSeq") or 0, 0, 1e9))))
+
+                req_gv = _coop_sanitize_text(msg["gunnerVehicleId"], "", 64) if isinstance(msg.get("gunnerVehicleId"), str) else ""
+                req_go = _coop_sanitize_text(msg["gunnerOwnerId"], "", 64) if isinstance(msg.get("gunnerOwnerId"), str) else ""
+                if req_gv:
+                    conflict = False
+                    for opid, oc in self.clients.items():
+                        if opid == pid:
+                            continue
+                        oa = oc.att
+                        if oa.get("gunnerVehicleId") == req_gv:
+                            if not req_go or not oa.get("gunnerOwnerId") or oa.get("gunnerOwnerId") == req_go:
+                                conflict = True
+                                break
+                    att["gunnerVehicleId"] = None if conflict else req_gv
+                    att["gunnerOwnerId"] = None if conflict else (req_go or None)
+                else:
+                    att["gunnerVehicleId"] = None
+                    att["gunnerOwnerId"] = None
+
+                if msg.get("nickname"):
+                    att["nickname"] = _coop_sanitize_text(str(msg["nickname"]), att["nickname"], 16)
+                veh = msg.get("vehicle")
+                if isinstance(veh, dict) and not _coop_has_dangerous_keys(veh):
+                    att["vehicle"] = {
+                        "id": _coop_sanitize_text(str(veh.get("id") or ""), "", 64),
+                        "angle": round(_coop_safe_num(veh.get("angle"), 0, -100, 100), 2),
+                        "speed": int(round(_coop_safe_num(veh.get("speed"), 0, -1000, 1000))),
+                    }
+                else:
+                    att["vehicle"] = None
+                att["isHost"] = is_host
+
+                state_out = {
+                    "type": "state",
+                    "playerId": pid,
+                    "nickname": att["nickname"],
+                    "color": att["color"],
+                    "isHost": is_host,
+                    "x": att["x"],
+                    "y": att["y"],
+                    "vx": att["vx"],
+                    "vy": att["vy"],
+                    "facing": att["facing"],
+                    "facingDir": att.get("facingDir") or "south",
+                    "anim": att["anim"],
+                    "layer": att["layer"],
+                    "hp": att["hp"],
+                    "maxHp": att["maxHp"],
+                    "realm": att["realm"],
+                    "weapon": att["weapon"],
+                    "vehicle": att["vehicle"],
+                    "sneaking": att["sneaking"],
+                    "dashing": att["dashing"],
+                    "downed": att["downed"],
+                    "downedTimer": att["downedTimer"],
+                    "comboCount": att["comboCount"],
+                    "gunnerVehicleId": att["gunnerVehicleId"],
+                    "gunnerOwnerId": att["gunnerOwnerId"],
+                    "ap": att.get("ap"),
+                    "strikeSeq": att.get("strikeSeq", 0),
+                    "strikeProfile": att.get("strikeProfile", ""),
+                    "hurtSeq": att.get("hurtSeq", 0),
+                    "ts": now_ms,
+                }
+                deliveries.extend(self._broadcast_deliveries_locked(state_out, exclude_pid=pid, reliable=False))
+
+            # 3) Actions
+            elif action_kind in _COOP_ALLOWED_ACTION_KINDS:
+                if action_kind in _COOP_HOST_ONLY_KINDS and not is_host:
+                    return
+
+                # Split rate-limit buckets
+                if action_kind == "host_snapshot":
+                    if not self._consume_window_locked(self._host_snapshot_windows, pid, now_mono, COOP_HOST_SNAPSHOT_WINDOW_SEC, COOP_HOST_SNAPSHOT_MAX):
+                        return
+                elif action_kind == "coop_rpc_ack":
+                    if not self._consume_window_locked(self._host_rpc_ack_windows, pid, now_mono, COOP_HOST_RPC_ACK_WINDOW_SEC, COOP_HOST_RPC_ACK_MAX):
+                        return
+                elif action_kind in _COOP_HOST_SYNC_BUCKET_KINDS or (is_host and action_kind in ("coop_drop_spawn", "realm_sync", "space_sync")):
+                    if not self._consume_window_locked(self._host_sync_windows, pid, now_mono, COOP_HOST_SYNC_WINDOW_SEC, COOP_HOST_SYNC_MAX):
+                        return
+                else:
+                    if not self._consume_window_locked(self._action_windows, pid, now_mono, COOP_ACTION_WINDOW_SEC, COOP_ACTION_MAX_PER_CLIENT):
+                        return
+                    if not self._consume_room_action_locked(now_mono):
+                        return
+
+                if action_kind == "chat_bubble":
+                    if now_mono - self._last_chat_at.get(pid, 0.0) < COOP_CHAT_MIN_INTERVAL_SEC:
+                        return
+                    self._last_chat_at[pid] = now_mono
+
+                raw_payload = msg.get("payload") if msg_type == "action" else msg
+                payload = _coop_sanitize_action_payload(action_kind, raw_payload)
+                if payload is None:
+                    return
+
+                deliveries = self._process_action_locked(client, is_host, action_kind, payload, now_ms)
+
+        if deliveries:
+            self._dispatch_deliveries(deliveries)
+
+    def _process_action_locked(self, client: PyCoopClient, is_host: bool, kind: str, payload: dict, now_ms: int) -> list:
+        att = client.att
+        pid = client.player_id
+        wm = self.meta["worldMeta"]
+
+        def _wrap(k: str, p: dict, sender_id=None, sender_name=None, sender_color=None) -> dict:
+            return {
+                "type": "action",
+                "kind": k,
+                "playerId": sender_id if sender_id is not None else pid,
+                "nickname": sender_name if sender_name is not None else att["nickname"],
+                "color": sender_color if sender_color is not None else att["color"],
+                "payload": p,
+                "ts": now_ms,
+            }
+
+        if kind == "enemy_sync":
+            if not is_host:
+                return []
+            return self._broadcast_deliveries_locked(_wrap(kind, payload), exclude_pid=pid, reliable=False)
+
+        if kind == "raid_announce":
+            if not is_host:
+                return []
+            return self._broadcast_deliveries_locked(_wrap(kind, payload), exclude_pid=pid, reliable=True)
+
+        if kind == "coop_state_sync":
+            if not is_host:
+                return []
+            channels = wm.setdefault("channels", {})
+            if isinstance(payload.get("coopTreasury"), dict):
+                wm["coopTreasury"] = payload["coopTreasury"]
+            if isinstance(payload.get("channels"), dict):
+                for ck, cv in payload["channels"].items():
+                    if len(channels) >= COOP_MAX_SYNC_CHANNELS and ck not in channels:
+                        continue
+                    channels[ck] = cv
+                    if ck == "coop_treasury" and isinstance(cv, dict):
+                        wm["coopTreasury"] = cv
+            if payload.get("channel") and "data" in payload:
+                ch = payload["channel"]
+                if len(channels) < COOP_MAX_SYNC_CHANNELS or ch in channels:
+                    channels[ch] = payload["data"]
+                if ch == "coop_treasury" and isinstance(payload["data"], dict):
+                    wm["coopTreasury"] = payload["data"]
+            return self._broadcast_deliveries_locked(_wrap(kind, payload), exclude_pid=pid, reliable=True)
+
+        if kind == "host_snapshot":
+            if not is_host:
+                return []
+            snap_seq = int(wm.get("patchSeq") or 0)
+            prev_rev = int((wm.get("latestSnapshot") or {}).get("rev") or 0)
+            rev = max(int(payload["rev"]), prev_rev + 1) if "rev" in payload else (prev_rev + 1)
+            wseed = payload.get("worldSeed", wm.get("worldSeed", 2026))
+            wid = payload.get("worldId") or wm.get("worldId") or f"{self.room_code}:{wseed}"
+            built = {
+                "ts": now_ms,
+                "rev": rev,
+                "patchSeq": snap_seq,
+                "snapshotPatchSeq": snap_seq,
+                "worldId": wid,
+                "worldSeed": wseed,
+                "tilesSurface": payload.get("tilesSurface", {}),
+                "tilesCavern": payload.get("tilesCavern", {}),
+                "coopTreasury": payload.get("coopTreasury", wm.get("coopTreasury")),
+                "channels": payload.get("channels", wm.get("channels")),
+            }
+            for wk in ("day", "seasonIdx", "timeOfDay", "weather", "era", "sectName", "humbleStart"):
+                if wk in payload:
+                    built[wk] = payload[wk]
+                    wm[wk] = payload[wk]
+            if isinstance(payload.get("coopTreasury"), dict):
+                wm["coopTreasury"] = payload["coopTreasury"]
+            if isinstance(payload.get("channels"), dict):
+                wm["channels"] = {**wm.get("channels", {}), **payload["channels"]}
+
+            by_layer = wm.get("tilePatchesByLayer")
+            if isinstance(by_layer, dict):
+                for lyr in _COOP_ALLOWED_TILE_MUTATE_LAYERS:
+                    if isinstance(by_layer.get(lyr), list):
+                        by_layer[lyr] = [p for p in by_layer[lyr] if int(p.get("seq") or 0) > snap_seq]
+            if isinstance(wm.get("tilePatches"), list):
+                wm["tilePatches"] = [p for p in wm["tilePatches"] if int(p.get("seq") or 0) > snap_seq]
+            wm["latestSnapshot"] = built
+            return self._broadcast_deliveries_locked(_wrap(kind, built), exclude_pid=pid, reliable=True)
+
+        if kind == "coop_rpc_req":
+            rpc_payload = {
+                "reqId": payload["reqId"],
+                "cmdId": payload["cmdId"],
+                "args": payload["args"],
+                "fromPlayerId": pid,
+                "fromNickname": att["nickname"],
+            }
+            if "worldSeed" in payload:
+                rpc_payload["worldSeed"] = payload["worldSeed"]
+            if "worldId" in payload:
+                rpc_payload["worldId"] = payload["worldId"]
+            host_client = self.clients.get(self.meta.get("hostId"))
+            if host_client is None:
+                err_msg = _wrap(
+                    "coop_rpc_ack",
+                    {
+                        "reqId": payload["reqId"],
+                        "toPlayerId": pid,
+                        "targetPlayerId": pid,
+                        "cmdId": payload["cmdId"],
+                        "ok": False,
+                        "accepted": False,
+                        "reason": "host_unavailable",
+                    },
+                    sender_id="server",
+                    sender_name="系统",
+                    sender_color="#fde047",
+                )
+                return [(client, _ws_encode_text(err_msg), True)]
+            return [(host_client, _ws_encode_text(_wrap("coop_rpc_req", rpc_payload)), True)]
+
+        if kind == "coop_rpc_ack":
+            if not is_host:
+                return []
+            ack_msg = _wrap("coop_rpc_ack", payload)
+            if payload.get("broadcast") is True:
+                return self._broadcast_deliveries_locked(ack_msg, exclude_pid=pid, reliable=True)
+            target_client = self.clients.get(payload.get("toPlayerId"))
+            if target_client is None:
+                return []
+            return [(target_client, _ws_encode_text(ack_msg), True)]
+
+        if kind == "coop_drop_spawn":
+            active_drops = wm.setdefault("activeDrops", {})
+            claimed_drops = wm.setdefault("claimedDrops", [])
+            proposed = payload.get("dropId")
+            if is_host and proposed and proposed not in active_drops and proposed not in claimed_drops:
+                drop_id = proposed
+            else:
+                drop_id = _coop_gen_drop_id()
+                while drop_id in active_drops or drop_id in claimed_drops:
+                    drop_id = _coop_gen_drop_id()
+            while len(active_drops) >= COOP_MAX_ACTIVE_DROPS:
+                oldest_k = next(iter(active_drops))
+                active_drops.pop(oldest_k, None)
+            record = {
+                "dropId": drop_id,
+                "itemId": payload["itemId"],
+                "qty": payload["qty"],
+                "meta": payload.get("meta"),
+                "x": payload["x"],
+                "y": payload["y"],
+                "layer": payload["layer"],
+                "fromPlayerId": pid,
+                "fromName": att["nickname"],
+                "worldId": payload.get("worldId") or wm.get("worldId"),
+                "createdAt": now_ms,
+            }
+            active_drops[drop_id] = record
+            return self._broadcast_deliveries_locked(_wrap("coop_drop_spawn", record), exclude_pid=None, reliable=True)
+
+        if kind == "coop_drop_claim":
+            active_drops = wm.setdefault("activeDrops", {})
+            claimed_drops = wm.setdefault("claimedDrops", [])
+            drop_id = payload["dropId"]
+            if drop_id in claimed_drops or drop_id not in active_drops:
+                rej = _wrap(
+                    "coop_drop_claim_ack",
+                    {
+                        "dropId": drop_id,
+                        "winnerPlayerId": None,
+                        "claimerId": pid,
+                        "claimerName": att["nickname"],
+                        "accepted": False,
+                        "ok": False,
+                        "reason": "already_claimed",
+                    },
+                    sender_id="server",
+                    sender_name="系统",
+                    sender_color="#fde047",
+                )
+                return [(client, _ws_encode_text(rej), True)]
+            drop = active_drops[drop_id]
+            if payload.get("layer") and drop.get("layer") and payload["layer"] != drop["layer"]:
+                rej = _wrap(
+                    "coop_drop_claim_ack",
+                    {
+                        "dropId": drop_id,
+                        "winnerPlayerId": None,
+                        "claimerId": pid,
+                        "claimerName": att["nickname"],
+                        "accepted": False,
+                        "ok": False,
+                        "reason": "layer_mismatch",
+                    },
+                    sender_id="server",
+                    sender_name="系统",
+                    sender_color="#fde047",
+                )
+                return [(client, _ws_encode_text(rej), True)]
+            active_drops.pop(drop_id, None)
+            claimed_drops.append(drop_id)
+            if len(claimed_drops) > COOP_MAX_CLAIMED_DROPS:
+                del claimed_drops[:-COOP_MAX_CLAIMED_DROPS]
+            ack = _wrap(
+                "coop_drop_claim_ack",
+                {
+                    "dropId": drop_id,
+                    "winnerPlayerId": pid,
+                    "claimerId": pid,
+                    "claimerName": att["nickname"],
+                    "accepted": True,
+                    "ok": True,
+                    "drop": drop,
+                    "itemId": drop["itemId"],
+                    "qty": drop["qty"],
+                    "layer": drop["layer"],
+                },
+                sender_id="server",
+                sender_name="系统",
+                sender_color="#38f9d7",
+            )
+            return self._broadcast_deliveries_locked(ack, exclude_pid=None, reliable=True)
+
+        if kind == "world_sync":
+            if not is_host:
+                return []
+            next_wid = payload.get("worldId") or f"{self.room_code}:{payload['worldSeed']}"
+            for wk in ("worldSeed", "day", "seasonIdx", "timeOfDay", "weather", "era", "sectName", "spawnX", "spawnY", "humbleStart"):
+                if wk in payload:
+                    wm[wk] = payload[wk]
+            wm["worldId"] = next_wid
+            payload["worldId"] = next_wid
+            return self._broadcast_deliveries_locked(_wrap(kind, payload), exclude_pid=pid, reliable=True)
+
+        if kind == "crate_open" or (kind == "loot" and (payload.get("kind") == "starter_crate" or payload.get("crateId"))):
+            opened = wm.setdefault("openedCrates", [])
+            keys = []
+            if payload.get("crateId"):
+                keys.append(f"id:{payload['crateId']}")
+            if (kind == "crate_open" and payload.get("hasCoords")) or ("tx" in payload and "ty" in payload):
+                keys.append(f"xy:{payload['tx']},{payload['ty']}")
+            if keys and any(k in opened for k in keys):
+                return []
+            for k in keys:
+                if k not in opened:
+                    opened.append(k)
+                    if len(opened) > COOP_MAX_OPENED_CRATES:
+                        opened.pop(0)
+            return self._broadcast_deliveries_locked(_wrap(kind, payload), exclude_pid=pid, reliable=True)
+
+        if kind in ("build", "mine"):
+            pkey = f"{kind}:{payload['layer']}:{payload['tx']},{payload['ty']}"
+            seq = self._record_tile_patch_locked({"key": pkey, "kind": kind, "layer": payload["layer"], "payload": payload, "ts": now_ms})
+            payload["patchSeq"] = seq
+            return self._broadcast_deliveries_locked(_wrap(kind, payload), exclude_pid=pid, reliable=True)
+
+        if kind == "tile_mutate":
+            entries = payload["tiles"] if isinstance(payload.get("tiles"), list) else [payload]
+            last_seq = int(wm.get("patchSeq") or 0)
+            for idx, entry in enumerate(entries):
+                pkey = f"tile_mutate:{entry['layer']}:{entry['tx']},{entry['ty']}"
+                last_seq = self._record_tile_patch_locked({
+                    "key": pkey,
+                    "kind": "tile_mutate",
+                    "layer": entry["layer"],
+                    "payload": entry,
+                    "ts": now_ms + idx * 0.001,
+                })
+                entry["patchSeq"] = last_seq
+            payload["patchSeq"] = last_seq
+            return self._broadcast_deliveries_locked(_wrap(kind, payload), exclude_pid=pid, reliable=True)
+
+        if kind == "player_downed":
+            att["downed"] = payload["downed"]
+            att["downedTimer"] = payload["downedTimer"] if payload["downed"] else 0
+            if att["downed"]:
+                att["anim"] = "downed"
+        elif kind == "revive_complete":
+            if not payload.get("rescuerName"):
+                payload["rescuerName"] = att["nickname"]
+        elif kind == "revive_ack":
+            payload["revivedPlayerId"] = pid
+            if not payload.get("revivedName"):
+                payload["revivedName"] = att["nickname"]
+            if payload.get("accepted"):
+                att["downed"] = False
+                att["downedTimer"] = 0
+                if att.get("anim") == "downed":
+                    att["anim"] = "idle"
+        elif kind == "vehicle_gunner_join":
+            driver_id = payload.get("driverPlayerId") or ""
+            driver_online = (not driver_id) or (driver_id in self.clients and driver_id != pid)
+            for opid, oc in self.clients.items():
+                if opid == pid:
+                    continue
+                oa = oc.att
+                if oa.get("gunnerVehicleId") == payload["vehicleId"]:
+                    if not driver_id or not oa.get("gunnerOwnerId") or oa.get("gunnerOwnerId") == driver_id:
+                        rej = _wrap(
+                            "gunner_seat_ack",
+                            {
+                                "vehicleId": payload["vehicleId"],
+                                "driverPlayerId": driver_id or oa.get("gunnerOwnerId") or "",
+                                "gunnerPlayerId": pid,
+                                "gunnerPeerId": pid,
+                                "gunnerName": payload.get("gunnerName") or att["nickname"],
+                                "accepted": False,
+                                "ok": False,
+                                "reason": "seat_occupied",
+                                "occupiedBy": opid,
+                                "layer": payload["layer"],
+                            },
+                            sender_id=driver_id or oa.get("gunnerOwnerId") or "server",
+                            sender_name="系统",
+                            sender_color="#fde047",
+                        )
+                        return [(client, _ws_encode_text(rej), True)]
+            if not driver_online:
+                rej = _wrap(
+                    "gunner_seat_ack",
+                    {
+                        "vehicleId": payload["vehicleId"],
+                        "driverPlayerId": driver_id,
+                        "gunnerPlayerId": pid,
+                        "gunnerPeerId": pid,
+                        "gunnerName": payload.get("gunnerName") or att["nickname"],
+                        "accepted": False,
+                        "ok": False,
+                        "reason": "driver_offline",
+                        "layer": payload["layer"],
+                    },
+                    sender_id=driver_id,
+                    sender_name="系统",
+                    sender_color="#fde047",
+                )
+                return [(client, _ws_encode_text(rej), True)]
+            if not payload.get("gunnerName"):
+                payload["gunnerName"] = att["nickname"]
+        elif kind == "gunner_seat_ack":
+            driver_id = payload.get("driverPlayerId") or pid
+            if driver_id != pid and not is_host:
+                return []
+            payload["driverPlayerId"] = driver_id
+            target_client = self.clients.get(payload["gunnerPlayerId"])
+            for opid, oc in self.clients.items():
+                if opid == payload["gunnerPlayerId"]:
+                    continue
+                oa = oc.att
+                if payload.get("accepted") and oa.get("gunnerVehicleId") == payload["vehicleId"]:
+                    if not oa.get("gunnerOwnerId") or oa.get("gunnerOwnerId") == driver_id:
+                        oa["gunnerVehicleId"] = None
+                        oa["gunnerOwnerId"] = None
+            if target_client is not None:
+                ta = target_client.att
+                if payload.get("accepted"):
+                    ta["gunnerVehicleId"] = payload["vehicleId"]
+                    ta["gunnerOwnerId"] = driver_id
+                    if not payload.get("gunnerName"):
+                        payload["gunnerName"] = ta["nickname"]
+                elif ta.get("gunnerVehicleId") == payload["vehicleId"] and (not ta.get("gunnerOwnerId") or ta.get("gunnerOwnerId") == driver_id):
+                    ta["gunnerVehicleId"] = None
+                    ta["gunnerOwnerId"] = None
+        elif kind == "vehicle_gunner_leave":
+            if not payload.get("vehicleId") and att.get("gunnerVehicleId"):
+                payload["vehicleId"] = att["gunnerVehicleId"]
+            if not payload.get("driverPlayerId") and att.get("gunnerOwnerId"):
+                payload["driverPlayerId"] = att["gunnerOwnerId"]
+            att["gunnerVehicleId"] = None
+            att["gunnerOwnerId"] = None
+        elif kind == "rift_invite":
+            if not payload.get("hostName"):
+                payload["hostName"] = att["nickname"]
+            runs = wm.setdefault("riftRuns", {})
+            cleared = wm.setdefault("clearedRifts", [])
+            rid = payload["runId"]
+            existing = runs.get(rid)
+            if not existing and not is_host:
+                return []
+            if existing and existing.get("hostId") and existing["hostId"] != pid and not is_host:
+                return []
+            if (existing and existing.get("settled")) or rid in cleared:
+                return []
+            if not existing:
+                self._evict_bounded_map(runs, COOP_MAX_RIFT_RUNS)
+                existing = {
+                    "runId": rid,
+                    "hostId": pid,
+                    "hostName": payload["hostName"],
+                    "tier": payload["tier"],
+                    "wave": payload["wave"],
+                    "maxWaves": payload["maxWaves"],
+                    "seed": payload["seed"],
+                    "state": "active",
+                    "joinLocked": False,
+                    "remaining": 0,
+                    "bossHp": 0,
+                    "bossMaxHp": 0,
+                    "participants": [pid],
+                    "settled": False,
+                    "createdAt": now_ms,
+                    "updatedAt": now_ms,
+                }
+                runs[rid] = existing
+            else:
+                existing["tier"] = payload["tier"]
+                existing["wave"] = max(int(existing.get("wave") or 1), payload["wave"])
+                existing["maxWaves"] = payload["maxWaves"]
+                existing["seed"] = payload["seed"]
+                existing["updatedAt"] = now_ms
+                if pid not in existing["participants"]:
+                    existing["participants"].append(pid)
+            payload["wave"] = existing["wave"]
+            payload["participants"] = list(existing["participants"])
+        elif kind == "rift_join":
+            cleared = wm.setdefault("clearedRifts", [])
+            runs = wm.setdefault("riftRuns", {})
+            rid = payload["runId"]
+            run = runs.get(rid)
+            if rid in cleared or not run or run.get("settled") or run.get("joinLocked"):
+                return []
+            if pid not in run["participants"]:
+                run["participants"].append(pid)
+                run["updatedAt"] = now_ms
+            payload.update({
+                "tier": run["tier"],
+                "wave": run["wave"],
+                "maxWaves": run.get("maxWaves", 4),
+                "seed": run["seed"],
+                "state": run.get("state", "active"),
+                "remaining": run.get("remaining", 0),
+                "playerName": att["nickname"],
+                "participants": list(run["participants"]),
+            })
+            if "worldSeed" not in payload:
+                payload["worldSeed"] = wm.get("worldSeed", 2026)
+            if not payload.get("worldId"):
+                payload["worldId"] = wm.get("worldId")
+            auth_sync = {
+                "runId": rid,
+                "riftId": rid,
+                "tier": run["tier"],
+                "wave": run["wave"],
+                "maxWaves": run.get("maxWaves", 4),
+                "seed": run["seed"],
+                "remaining": run.get("remaining", 0),
+                "state": run.get("state", "active"),
+                "bossHp": run.get("bossHp", 0),
+                "bossMaxHp": run.get("bossMaxHp", 0),
+                "participants": list(run["participants"]),
+                "authoritative": True,
+                "layer": payload.get("layer") or "rift",
+                "worldSeed": wm.get("worldSeed", 2026),
+                "worldId": wm.get("worldId"),
+            }
+            for ek in ("elapsedSec", "parSec", "waveProgressPct", "speedBonusEligible"):
+                if ek in run:
+                    auth_sync[ek] = run[ek]
+            out_d = [
+                (client, _ws_encode_text(_wrap("rift_join", {**payload, "authoritative": True})), True),
+                (client, _ws_encode_text(_wrap("rift_wave_sync", auth_sync, sender_id=run.get("hostId") or "server", sender_name=run.get("hostName") or "秘境房主", sender_color="#38f9d7")), True),
+            ]
+            out_d.extend(self._broadcast_deliveries_locked(_wrap("rift_join", payload), exclude_pid=pid, reliable=True))
+            return out_d
+        elif kind == "rift_leave":
+            run = wm.get("riftRuns", {}).get(payload["runId"])
+            if run and not run.get("settled") and pid in run.get("participants", []):
+                run["participants"].remove(pid)
+                run["updatedAt"] = now_ms
+                payload["participants"] = list(run["participants"])
+        elif kind == "rift_wave_sync":
+            run = wm.get("riftRuns", {}).get(payload["runId"])
+            if not run or run.get("settled"):
+                return []
+            if run.get("hostId") != pid and not is_host:
+                return []
+            run["wave"] = payload["wave"]
+            run["tier"] = payload["tier"]
+            run["maxWaves"] = payload["maxWaves"]
+            run["state"] = payload["state"]
+            run["remaining"] = payload["remaining"]
+            run["bossHp"] = payload["bossHp"]
+            run["bossMaxHp"] = payload["bossMaxHp"]
+            for ek in ("joinLocked", "elapsedSec", "parSec", "waveProgressPct", "speedBonusEligible"):
+                if ek in payload:
+                    run[ek] = payload[ek]
+            run["updatedAt"] = now_ms
+            if pid not in run["participants"]:
+                run["participants"].append(pid)
+            payload["participants"] = list(run["participants"])
+            if "seed" not in payload:
+                payload["seed"] = run["seed"]
+        elif kind == "rift_boss_loot":
+            cleared = wm.setdefault("clearedRifts", [])
+            rid = payload["runId"]
+            run = wm.get("riftRuns", {}).get(rid)
+            if rid in cleared or not run or run.get("settled"):
+                return []
+            if (run.get("hostId") != pid and not is_host) or pid not in run.get("participants", []):
+                return []
+            run["settled"] = True
+            run["settledAt"] = now_ms
+            run["settledBy"] = pid
+            run["updatedAt"] = now_ms
+            cleared.append(rid)
+            if len(cleared) > COOP_MAX_CLEARED_RIFTS:
+                cleared.pop(0)
+            parts = list(dict.fromkeys(run["participants"]))
+            payload["participants"] = parts
+            return self._participant_deliveries_locked(parts, _wrap("rift_boss_loot", payload), exclude_pid=pid, reliable=True)
+        elif kind == "realm_invite":
+            if not payload.get("hostName"):
+                payload["hostName"] = att["nickname"]
+            cleared = wm.setdefault("clearedRealms", [])
+            runs = wm.setdefault("realmRuns", {})
+            rid = payload["runId"]
+            if rid in cleared:
+                return []
+            run = runs.get(rid)
+            if not run:
+                if not is_host:
+                    return []
+                self._evict_bounded_map(runs, COOP_MAX_REALM_RUNS)
+                run = {
+                    "runId": rid,
+                    "hostId": pid,
+                    "hostName": payload["hostName"],
+                    "themeId": payload["themeId"],
+                    "seed": payload["seed"],
+                    "nodeId": payload["nodeId"],
+                    "floor": payload["floor"],
+                    "maxFloors": payload["maxFloors"],
+                    "hardMode": payload["hardMode"],
+                    "state": "active",
+                    "joinLocked": False,
+                    "participants": [pid],
+                    "settledSteps": [],
+                    "settled": False,
+                    "createdAt": now_ms,
+                    "updatedAt": now_ms,
+                }
+                runs[rid] = run
+            else:
+                if run.get("settled") or (run.get("hostId") != pid and not is_host):
+                    return []
+                run["themeId"] = payload["themeId"]
+                run["nodeId"] = payload["nodeId"]
+                run["floor"] = max(int(run.get("floor") or 1), payload["floor"])
+                run["updatedAt"] = now_ms
+                if pid not in run["participants"]:
+                    run["participants"].append(pid)
+            payload["participants"] = list(run["participants"])
+            payload["floor"] = run["floor"]
+            payload["nodeId"] = run["nodeId"]
+        elif kind == "realm_join":
+            cleared = wm.setdefault("clearedRealms", [])
+            rid = payload["runId"]
+            run = wm.get("realmRuns", {}).get(rid)
+            if rid in cleared or not run or run.get("settled") or run.get("joinLocked"):
+                return []
+            if pid not in run["participants"]:
+                run["participants"].append(pid)
+                run["updatedAt"] = now_ms
+            payload.update({
+                "themeId": run["themeId"],
+                "seed": run["seed"],
+                "nodeId": run["nodeId"],
+                "floor": run["floor"],
+                "maxFloors": run["maxFloors"],
+                "hardMode": bool(run.get("hardMode")),
+                "state": run.get("state", "active"),
+                "playerName": att["nickname"],
+                "participants": list(run["participants"]),
+            })
+            out_d = [(client, _ws_encode_text(_wrap("realm_join", {**payload, "authoritative": True})), True)]
+            out_d.extend(self._broadcast_deliveries_locked(_wrap("realm_join", payload), exclude_pid=pid, reliable=True))
+            return out_d
+        elif kind == "realm_leave":
+            run = wm.get("realmRuns", {}).get(payload["runId"])
+            if run and not run.get("settled") and pid in run.get("participants", []):
+                run["participants"].remove(pid)
+                run["updatedAt"] = now_ms
+                payload["participants"] = list(run["participants"])
+        elif kind == "realm_sync":
+            run = wm.get("realmRuns", {}).get(payload["runId"])
+            if not run or run.get("settled") or (run.get("hostId") != pid and not is_host):
+                return []
+            if payload.get("nodeId"):
+                run["nodeId"] = payload["nodeId"]
+            run["floor"] = payload["floor"]
+            run["state"] = payload["state"]
+            if "joinLocked" in payload:
+                run["joinLocked"] = payload["joinLocked"]
+            run["updatedAt"] = now_ms
+            payload["participants"] = list(run["participants"])
+            return self._participant_deliveries_locked(run["participants"], _wrap("realm_sync", payload), exclude_pid=pid, reliable=True)
+        elif kind == "realm_puzzle":
+            run = wm.get("realmRuns", {}).get(payload["runId"])
+            if not run or run.get("settled") or pid not in run.get("participants", []):
+                return []
+            payload["participants"] = list(run["participants"])
+            return self._participant_deliveries_locked(run["participants"], _wrap("realm_puzzle", payload), exclude_pid=pid, reliable=True)
+        elif kind == "realm_loot":
+            cleared = wm.setdefault("clearedRealms", [])
+            rid = payload["runId"]
+            run = wm.get("realmRuns", {}).get(rid)
+            if not run or run.get("settled"):
+                return []
+            if (run.get("hostId") != pid and not is_host) or pid not in run.get("participants", []):
+                return []
+            step_key = f"{rid}:{payload['stepId']}" if payload.get("stepId") else rid
+            settled_steps = run.setdefault("settledSteps", [])
+            if step_key in settled_steps or step_key in cleared:
+                return []
+            if payload.get("isFinal") and rid in cleared:
+                return []
+            settled_steps.append(step_key)
+            if len(settled_steps) > 32:
+                settled_steps.pop(0)
+            cleared.append(step_key)
+            if payload.get("isFinal"):
+                run["settled"] = True
+                run["settledAt"] = now_ms
+                run["settledBy"] = pid
+                if step_key != rid and rid not in cleared:
+                    cleared.append(rid)
+            while len(cleared) > COOP_MAX_CLEARED_REALMS:
+                cleared.pop(0)
+            run["updatedAt"] = now_ms
+            parts = list(dict.fromkeys(run["participants"]))
+            payload["participants"] = parts
+            payload["settlementKey"] = step_key
+            return self._participant_deliveries_locked(parts, _wrap("realm_loot", payload), exclude_pid=pid, reliable=True)
+        elif kind == "space_invite":
+            if not payload.get("hostName"):
+                payload["hostName"] = att["nickname"]
+            cleared = wm.setdefault("clearedSpaceBattles", [])
+            battles = wm.setdefault("spaceBattles", {})
+            bid = payload["battleId"]
+            if bid in cleared:
+                return []
+            battle = battles.get(bid)
+            if not battle:
+                if not is_host:
+                    return []
+                self._evict_bounded_map(battles, COOP_MAX_SPACE_BATTLES)
+                battle = {
+                    "battleId": bid,
+                    "hostId": pid,
+                    "hostName": payload["hostName"],
+                    "scaleIndex": payload["scaleIndex"],
+                    "targetName": payload["targetName"],
+                    "seed": payload["seed"],
+                    "doctrineId": payload["doctrineId"],
+                    "isApex": payload["isApex"],
+                    "state": "active",
+                    "joinLocked": False,
+                    "participants": [pid],
+                    "roles": {pid: "flagship"},
+                    "settled": False,
+                    "createdAt": now_ms,
+                    "updatedAt": now_ms,
+                }
+                battles[bid] = battle
+            else:
+                if battle.get("settled") or (battle.get("hostId") != pid and not is_host):
+                    return []
+                if payload.get("doctrineId"):
+                    battle["doctrineId"] = payload["doctrineId"]
+                battle["updatedAt"] = now_ms
+                if pid not in battle["participants"]:
+                    battle["participants"].append(pid)
+            payload["participants"] = list(battle["participants"])
+            payload["roles"] = dict(battle.get("roles", {}))
+        elif kind == "space_join":
+            cleared = wm.setdefault("clearedSpaceBattles", [])
+            bid = payload["battleId"]
+            battle = wm.get("spaceBattles", {}).get(bid)
+            if bid in cleared or not battle or battle.get("settled") or battle.get("joinLocked"):
+                return []
+            if pid not in battle["participants"]:
+                battle["participants"].append(pid)
+            battle.setdefault("roles", {})[pid] = payload["role"]
+            battle["updatedAt"] = now_ms
+            payload.update({
+                "scaleIndex": battle["scaleIndex"],
+                "targetName": battle["targetName"],
+                "seed": battle["seed"],
+                "doctrineId": battle["doctrineId"],
+                "isApex": bool(battle.get("isApex")),
+                "state": battle.get("state", "active"),
+                "playerName": att["nickname"],
+                "participants": list(battle["participants"]),
+                "roles": dict(battle["roles"]),
+            })
+            out_d = [(client, _ws_encode_text(_wrap("space_join", {**payload, "authoritative": True})), True)]
+            out_d.extend(self._broadcast_deliveries_locked(_wrap("space_join", payload), exclude_pid=pid, reliable=True))
+            return out_d
+        elif kind == "space_leave":
+            battle = wm.get("spaceBattles", {}).get(payload["battleId"])
+            if battle and not battle.get("settled"):
+                if pid in battle.get("participants", []):
+                    battle["participants"].remove(pid)
+                battle.get("roles", {}).pop(pid, None)
+                battle["updatedAt"] = now_ms
+                payload["participants"] = list(battle["participants"])
+        elif kind == "space_sync":
+            battle = wm.get("spaceBattles", {}).get(payload["battleId"])
+            if not battle or battle.get("settled") or (battle.get("hostId") != pid and not is_host):
+                return []
+            battle["state"] = payload["state"]
+            if "joinLocked" in payload:
+                battle["joinLocked"] = payload["joinLocked"]
+            if payload.get("doctrineId"):
+                battle["doctrineId"] = payload["doctrineId"]
+            battle["updatedAt"] = now_ms
+            payload["participants"] = list(battle["participants"])
+            return self._participant_deliveries_locked(battle["participants"], _wrap("space_sync", payload), exclude_pid=pid, reliable=True)
+        elif kind == "space_fire":
+            battle = wm.get("spaceBattles", {}).get(payload["battleId"])
+            if not battle or battle.get("settled") or pid not in battle.get("participants", []):
+                return []
+            payload["participants"] = list(battle["participants"])
+            return self._participant_deliveries_locked(battle["participants"], _wrap("space_fire", payload), exclude_pid=pid, reliable=True)
+        elif kind == "space_victory":
+            cleared = wm.setdefault("clearedSpaceBattles", [])
+            bid = payload["battleId"]
+            battle = wm.get("spaceBattles", {}).get(bid)
+            if bid in cleared or not battle or battle.get("settled"):
+                return []
+            if (battle.get("hostId") != pid and not is_host) or pid not in battle.get("participants", []):
+                return []
+            battle["settled"] = True
+            battle["settledAt"] = now_ms
+            battle["settledBy"] = pid
+            battle["updatedAt"] = now_ms
+            cleared.append(bid)
+            if len(cleared) > COOP_MAX_CLEARED_SPACE_BATTLES:
+                cleared.pop(0)
+            parts = list(dict.fromkeys(battle["participants"]))
+            payload["participants"] = parts
+            return self._participant_deliveries_locked(parts, _wrap("space_victory", payload), exclude_pid=pid, reliable=True)
+
+        return self._broadcast_deliveries_locked(_wrap(kind, payload), exclude_pid=pid, reliable=True)
+
+    def remove_client(self, client: PyCoopClient) -> None:
+        now_ms = _coop_now_ms()
+        deliveries = []
+        with self.lock:
+            pid = client.player_id
+            if self.clients.get(pid) is not client:
+                return
+            del self.clients[pid]
+            self._clear_client_limits_locked(pid)
+            att = client.att
+
+            # Host migration
+            host_changed = False
+            new_host_id = None
+            new_host_name = ""
+            if not self.clients:
+                self.meta["hostId"] = None
+                if self._cleanup_timer is not None:
+                    self._cleanup_timer.cancel()
+                t = threading.Timer(COOP_EMPTY_ROOM_CLEANUP_SEC, _coop_evict_empty_room, args=(self.room_code, self))
+                t.daemon = True
+                self._cleanup_timer = t
+                t.start()
+            elif self.meta.get("hostId") not in self.clients:
+                ordered = sorted(self.clients.values(), key=lambda c: c.att.get("joinedAt") or 0)
+                next_host = ordered[0]
+                self.meta["hostId"] = next_host.player_id
+                for c in ordered:
+                    c.att["isHost"] = c.player_id == next_host.player_id
+                host_changed = True
+                new_host_id = next_host.player_id
+                new_host_name = next_host.att["nickname"]
+            else:
+                new_host_id = self.meta.get("hostId")
+                cur_h = self.clients.get(new_host_id)
+                new_host_name = cur_h.att["nickname"] if cur_h else ""
+
+            # Clean disconnected peer from active runs & transfer run.hostId
+            wm = self.meta["worldMeta"]
+            for coll_key in ("riftRuns", "realmRuns", "spaceBattles"):
+                coll = wm.get(coll_key)
+                if not isinstance(coll, dict):
+                    continue
+                for run in coll.values():
+                    if not isinstance(run, dict) or run.get("settled"):
+                        continue
+                    parts = run.get("participants")
+                    if isinstance(parts, list) and pid in parts:
+                        parts.remove(pid)
+                    roles = run.get("roles")
+                    if isinstance(roles, dict):
+                        roles.pop(pid, None)
+                    if run.get("hostId") == pid or (host_changed and not run.get("hostId")):
+                        if isinstance(parts, list) and new_host_id and new_host_id in parts:
+                            run["hostId"] = new_host_id
+                            if new_host_name:
+                                run["hostName"] = new_host_name
+                        elif isinstance(parts, list) and parts:
+                            next_pid = parts[0]
+                            run["hostId"] = next_pid
+                            nc = self.clients.get(next_pid)
+                            if nc:
+                                run["hostName"] = nc.att["nickname"]
+                        else:
+                            run["hostId"] = new_host_id or ""
+                            if new_host_name:
+                                run["hostName"] = new_host_name
+
+            # Vehicle gunner cleanup
+            if att.get("gunnerVehicleId"):
+                deliveries.extend(self._broadcast_deliveries_locked({
+                    "type": "action",
+                    "kind": "vehicle_gunner_leave",
+                    "playerId": pid,
+                    "nickname": att["nickname"],
+                    "color": att["color"],
+                    "payload": {
+                        "vehicleId": att["gunnerVehicleId"],
+                        "driverPlayerId": att.get("gunnerOwnerId") or "",
+                        "layer": att.get("layer") or "surface",
+                    },
+                    "ts": now_ms,
+                }, reliable=True))
+
+            for other in self.clients.values():
+                oa = other.att
+                if oa.get("gunnerOwnerId") == pid and oa.get("gunnerVehicleId"):
+                    stale_vid = oa["gunnerVehicleId"]
+                    oa["gunnerVehicleId"] = None
+                    oa["gunnerOwnerId"] = None
+                    deliveries.append((other, _ws_encode_text({
+                        "type": "action",
+                        "kind": "gunner_seat_ack",
+                        "playerId": pid,
+                        "nickname": att["nickname"],
+                        "color": att["color"],
+                        "payload": {
+                            "vehicleId": stale_vid,
+                            "driverPlayerId": pid,
+                            "gunnerPlayerId": other.player_id,
+                            "gunnerPeerId": other.player_id,
+                            "gunnerName": oa["nickname"],
+                            "accepted": False,
+                            "ok": False,
+                            "reason": "driver_disconnected",
+                            "layer": oa.get("layer") or "surface",
+                        },
+                        "ts": now_ms,
+                    }), True))
+                    deliveries.extend(self._broadcast_deliveries_locked({
+                        "type": "action",
+                        "kind": "vehicle_gunner_leave",
+                        "playerId": other.player_id,
+                        "nickname": oa["nickname"],
+                        "color": oa["color"],
+                        "payload": {
+                            "vehicleId": stale_vid,
+                            "driverPlayerId": pid,
+                            "layer": oa.get("layer") or "surface",
+                        },
+                        "ts": now_ms,
+                    }, reliable=True))
+
+            deliveries.extend(self._broadcast_deliveries_locked({
+                "type": "player_left",
+                "playerId": pid,
+                "nickname": att["nickname"],
+                "hostId": new_host_id,
+                "playerCount": len(self.clients),
+                "serverTime": now_ms,
+            }, reliable=True))
+
+            if host_changed and new_host_id:
+                deliveries.extend(self._broadcast_deliveries_locked({
+                    "type": "host_changed",
+                    "hostId": new_host_id,
+                    "hostName": new_host_name,
+                    "serverTime": now_ms,
+                }, reliable=True))
+
+        if deliveries:
+            self._dispatch_deliveries(deliveries)
+
+
+def _get_coop_room_info(room_code: str) -> dict:
+    with _COOP_ROOMS_LOCK:
+        room = _COOP_ROOMS.get(room_code)
+    if room is not None:
+        return room.get_info_snapshot()
+    return {
+        "ok": True,
+        "roomCode": room_code,
+        "playerCount": 0,
+        "maxPlayers": COOP_MAX_PLAYERS,
+        "full": False,
+        "hostId": None,
+        "worldMeta": _coop_default_world_meta(room_code),
+        "players": [],
+    }
+
+
+def _acquire_coop_ws_slot(client_ip: str, room_code: str):
+    """Enforce per-IP upgrade rate-limit, per-IP connection cap, and MAX_COOP_ROOMS under _COOP_ROOMS_LOCK."""
+    now_mono = time.monotonic()
+    is_local = _is_loopback_ip(client_ip)
+    max_conns = COOP_MAX_WS_PER_LOOPBACK if is_local else COOP_MAX_WS_PER_IP
+    max_upgrades = COOP_UPGRADE_MAX_PER_LOOPBACK if is_local else COOP_UPGRADE_MAX_PER_IP
+    with _COOP_ROOMS_LOCK:
+        uq = _COOP_IP_UPGRADES[client_ip]
+        cutoff = now_mono - COOP_UPGRADE_WINDOW_SEC
+        while uq and uq[0] <= cutoff:
+            uq.popleft()
+        if len(uq) >= max_upgrades:
+            return None, 429, "UPGRADE_RATE_LIMIT", "联机连接过于频繁，请稍后再试"
+        if _COOP_IP_CONNS[client_ip] >= max_conns:
+            return None, 429, "TOO_MANY_CONNECTIONS", "当前 IP 并发联机连接数已达上限"
+        room = _COOP_ROOMS.get(room_code)
+        if room is None:
+            if len(_COOP_ROOMS) >= COOP_MAX_ROOMS:
+                return None, 503, "TOO_MANY_ROOMS", "当前联机房间数已达上限，请稍后再试"
+            room = PyCoopRoom(room_code)
+            _COOP_ROOMS[room_code] = room
+        uq.append(now_mono)
+        _COOP_IP_CONNS[client_ip] += 1
+        return room, 200, "", ""
+
+
+def _release_coop_ws_slot(client_ip: str) -> None:
+    with _COOP_ROOMS_LOCK:
+        cur = _COOP_IP_CONNS.get(client_ip, 0)
+        if cur <= 1:
+            _COOP_IP_CONNS.pop(client_ip, None)
+        else:
+            _COOP_IP_CONNS[client_ip] = cur - 1
+
+
 class LingShuHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -2607,6 +5784,281 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             return False
         return True
 
+    def _is_direct_lan_request(self) -> bool:
+        """
+        判断是否为直连局域网 RFC1918 请求（不含任何反代头）。
+        """
+        for proxy_hdr in ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP", "Forwarded"):
+            if self.headers.get(proxy_hdr):
+                return False
+        peer_ip = str(self.client_address[0] if self.client_address else "")
+        return _is_rfc1918_ip(peer_ip)
+
+    def _is_allowed_ws_origin(self) -> bool:
+        """
+        防 CSWSH 跨站 WebSocket 劫持：
+        - 允许无 Origin（Node/CLI 测试客户端与原生客户端）
+        - 允许 file:// (Origin: null) 仅当本机或局域网直连
+        - 允许同主机、回环、RFC1918 局域网与 *.liuqinci.com
+        - 拒绝任意公网陌生站点向本机/局域网房间发起 WebSocket
+        """
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return True
+        if origin.lower() == "null":
+            return self._is_true_local_request() or self._is_direct_lan_request()
+        try:
+            parsed = urllib.parse.urlsplit(origin)
+        except Exception:
+            return False
+        if parsed.scheme.lower() not in ("http", "https"):
+            return False
+        origin_host = (parsed.hostname or "").strip().lower()
+        if not origin_host:
+            return False
+        req_host = _parse_host_without_port(self.headers.get("Host", ""))
+        if req_host and origin_host == req_host:
+            return True
+        if _is_loopback_ip(origin_host) or _is_rfc1918_ip(origin_host):
+            return True
+        if origin_host == "liuqinci.com" or origin_host.endswith(".liuqinci.com"):
+            return True
+        return False
+
+    def _handle_coop_ws(self, room_code: str, qs: dict):
+        """
+        零依赖 RFC 6455 WebSocket 联机房间处理器（严格遵守 Windows 线程/缓冲/锁序不变量）：
+        - 入口与 finally 双重强制 self.close_connection = True（防 HTTP/1.1 Keep-Alive 回环）
+        - 仅通过 _ws_read_exact(self.rfile, n) 读帧（绝不混用 self.connection.recv）
+        - 101 握手后一次性设置 TCP_NODELAY=1 与 settimeout(45.0)
+        """
+        self.close_connection = True
+        client_ip = ""
+        slot_acquired = False
+        room = None
+        client = None
+        try:
+            upgrade_tokens = {
+                tok.strip().lower()
+                for tok in (self.headers.get("Upgrade") or "").split(",")
+                if tok.strip()
+            }
+            if "websocket" not in upgrade_tokens:
+                self._send_json(426, {
+                    "ok": False,
+                    "code": "UPGRADE_REQUIRED",
+                    "error": "请使用 WebSocket 连接进入联机房间",
+                }, allow_gzip=False)
+                return
+
+            conn_tokens = {
+                tok.strip().lower()
+                for tok in (self.headers.get("Connection") or "").split(",")
+                if tok.strip()
+            }
+            if "upgrade" not in conn_tokens:
+                self._send_json(400, {
+                    "ok": False,
+                    "code": "BAD_CONNECTION_HEADER",
+                    "error": "缺少有效的 Connection: Upgrade 请求头",
+                }, allow_gzip=False)
+                return
+
+            ws_ver = (self.headers.get("Sec-WebSocket-Version") or "").strip()
+            if ws_ver != "13":
+                raw_err = json.dumps({
+                    "ok": False,
+                    "code": "UNSUPPORTED_WS_VERSION",
+                    "error": "仅支持 RFC 6455 Sec-WebSocket-Version: 13",
+                }, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(
+                    426,
+                    raw_err,
+                    "application/json; charset=utf-8",
+                    extra_headers={"Sec-WebSocket-Version": "13"},
+                    allow_gzip=False,
+                )
+                return
+
+            ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+            try:
+                decoded_key = base64.b64decode(ws_key.encode("ascii"), validate=True)
+            except Exception:
+                decoded_key = b""
+            if len(decoded_key) != 16:
+                self._send_json(400, {
+                    "ok": False,
+                    "code": "INVALID_WS_KEY",
+                    "error": "Sec-WebSocket-Key 格式无效",
+                }, allow_gzip=False)
+                return
+
+            if not self._is_allowed_ws_origin():
+                self._send_json(403, {
+                    "ok": False,
+                    "code": "FORBIDDEN_ORIGIN",
+                    "error": "拒绝来自未授权来源的 WebSocket 连接",
+                }, allow_gzip=False)
+                return
+
+            client_ip = _strip_ipv4_mapped(self._get_real_client_ip())
+            room, status_code, err_code, err_msg = _acquire_coop_ws_slot(client_ip, room_code)
+            if room is None:
+                self._send_json(status_code, {
+                    "ok": False,
+                    "code": err_code,
+                    "error": err_msg,
+                }, allow_gzip=False)
+                return
+            slot_acquired = True
+
+            accept_val = base64.b64encode(
+                hashlib.sha1((ws_key + COOP_WS_GUID).encode("ascii")).digest()
+            ).decode("ascii")
+            handshake = (
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Accept: {accept_val}\r\n"
+                "\r\n"
+            ).encode("ascii")
+            self.wfile.write(handshake)
+            self.wfile.flush()
+
+            try:
+                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+            try:
+                self.connection.settimeout(COOP_WS_TIMEOUT_SEC)
+            except OSError:
+                pass
+
+            client, join_deliveries = room.join_client(self.connection, qs)
+            if client is None:
+                err_frame = _ws_encode_text({
+                    "type": "error",
+                    "code": "ROOM_FULL",
+                    "message": f"房间【{room_code}】已满（最多 {COOP_MAX_PLAYERS} 人同游）",
+                })
+                try:
+                    self.connection.sendall(err_frame + _ws_encode_close(1008, "room_full"))
+                except OSError:
+                    pass
+                return
+
+            PyCoopRoom._dispatch_deliveries(join_deliveries)
+
+            # RFC 6455 帧读取循环（仅读 self.rfile，支持分片重组、交错控制帧与空闲超时心跳探测）
+            frag_opcode = None
+            frag_chunks = []
+            frag_bytes = 0
+            frag_count = 0
+            ping_pending = False
+
+            while not client.closed:
+                try:
+                    header = _ws_read_exact(self.rfile, 2)
+                except (TimeoutError, socket.timeout):
+                    if frag_opcode is not None or ping_pending:
+                        client.send_close(1001, "idle_timeout")
+                        break
+                    ping_pending = True
+                    if not client.send_frame(_ws_encode_frame(0x9, b"hb"), reliable=True):
+                        break
+                    continue
+
+                ping_pending = False
+                h0, h1 = header[0], header[1]
+                fin = (h0 & 0x80) != 0
+                rsv = h0 & 0x70
+                opcode = h0 & 0x0F
+                masked = (h1 & 0x80) != 0
+                length = h1 & 0x7F
+
+                if rsv != 0 or not masked:
+                    client.send_close(1002, "protocol_error")
+                    break
+
+                if length == 126:
+                    length = struct.unpack("!H", _ws_read_exact(self.rfile, 2))[0]
+                elif length == 127:
+                    length = struct.unpack("!Q", _ws_read_exact(self.rfile, 8))[0]
+
+                # 控制帧（0x8 Close / 0x9 Ping / 0xA Pong）：允许在分片消息中交错出现
+                if opcode >= 0x8:
+                    if not fin or length > 125 or opcode not in (0x8, 0x9, 0xA):
+                        client.send_close(1002, "invalid_control_frame")
+                        break
+                    mask_key = _ws_read_exact(self.rfile, 4)
+                    ctrl_payload = _ws_unmask(_ws_read_exact(self.rfile, length), mask_key) if length > 0 else b""
+                    if opcode == 0x8:
+                        client.send_frame(_ws_encode_frame(0x8, ctrl_payload[:2]), reliable=True)
+                        break
+                    if opcode == 0x9:
+                        client.send_frame(_ws_encode_frame(0xA, ctrl_payload), reliable=True)
+                    continue
+
+                # 数据帧（0x0 Continuation / 0x1 Text / 0x2 Binary）
+                if opcode == 0x0:
+                    if frag_opcode is None:
+                        client.send_close(1002, "unexpected_continuation")
+                        break
+                elif opcode in (0x1, 0x2):
+                    if frag_opcode is not None:
+                        client.send_close(1002, "unterminated_fragment")
+                        break
+                else:
+                    client.send_close(1002, "unsupported_opcode")
+                    break
+
+                role_cap = room.get_role_byte_cap(client.player_id)
+                if frag_count + 1 > COOP_MAX_FRAGMENTS or frag_bytes + length > role_cap:
+                    client.send_close(1009, "message_too_big")
+                    break
+
+                mask_key = _ws_read_exact(self.rfile, 4)
+                payload_bytes = _ws_unmask(_ws_read_exact(self.rfile, length), mask_key) if length > 0 else b""
+
+                if opcode in (0x1, 0x2) and fin:
+                    if opcode == 0x1:
+                        try:
+                            text_msg = payload_bytes.decode("utf-8")
+                        except UnicodeDecodeError:
+                            client.send_close(1007, "invalid_utf8")
+                            break
+                        room.handle_text_message(client, text_msg, len(payload_bytes))
+                else:
+                    if frag_opcode is None:
+                        frag_opcode = opcode
+                    frag_chunks.append(payload_bytes)
+                    frag_bytes += len(payload_bytes)
+                    frag_count += 1
+                    if fin:
+                        full_bytes = b"".join(frag_chunks)
+                        done_op = frag_opcode
+                        frag_opcode = None
+                        frag_chunks = []
+                        frag_bytes = 0
+                        frag_count = 0
+                        if done_op == 0x1:
+                            try:
+                                text_msg = full_bytes.decode("utf-8")
+                            except UnicodeDecodeError:
+                                client.send_close(1007, "invalid_utf8")
+                                break
+                            room.handle_text_message(client, text_msg, len(full_bytes))
+        except (EOFError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout, OSError):
+            pass
+        finally:
+            self.close_connection = True
+            if client is not None:
+                client.force_close()
+                if room is not None:
+                    room.remove_client(client)
+            if slot_acquired and client_ip:
+                _release_coop_ws_slot(client_ip)
+
     def _accepts_gzip(self) -> bool:
         ae = (self.headers.get("Accept-Encoding") or "").lower()
         return "gzip" in ae
@@ -2614,7 +6066,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, HEAD, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Player-Id, X-Admin-Key")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Player-Id, X-Admin-Key, Upgrade, Authorization")
         self.send_header("X-Content-Type-Options", "nosniff")
 
     def _send_bytes(
@@ -2831,8 +6283,37 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=False)
 
-        if path == "/api/health":
+        norm_path = path.rstrip("/") or "/"
+        if norm_path in ("/api/coop/health", "/coop/health"):
             self._send_json(200, {
+                "ok": True,
+                "service": "lingshu-coop-py",
+                "version": COOP_SERVICE_VERSION,
+                "hibernation": False,
+                "maxPlayersPerRoom": COOP_MAX_PLAYERS,
+                "tickHz": 20,
+                "ts": _coop_now_ms(),
+            }, allow_gzip=False)
+            return
+
+        room_match = _COOP_ROOM_ROUTE_RE.match(norm_path)
+        if room_match:
+            room_code = _coop_normalize_room_code(urllib.parse.unquote(room_match.group(1)))
+            if not room_code:
+                self._send_json(400, {
+                    "ok": False,
+                    "code": "INVALID_ROOM",
+                    "error": "房间码需为 3~12 位字母或数字",
+                }, allow_gzip=False)
+                return
+            if room_match.group(2):
+                self._send_json(200, _get_coop_room_info(room_code), allow_gzip=False)
+                return
+            self._handle_coop_ws(room_code, qs)
+            return
+
+        if path == "/api/health":
+            health_payload = {
                 "ok": True,
                 "game": "LingShu Era",
                 "version": "5.0.0",
@@ -2841,7 +6322,18 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                 "schemaVersion": _MAX_SCHEMA_VERSION,
                 "publicLlm": ALLOW_PUBLIC_LLM,
                 "feedbackEnabled": True,
-            }, allow_gzip=False)
+                "coopEnabled": True,
+                "coopVersion": COOP_SERVICE_VERSION,
+            }
+            if self._is_true_local_request() or self._is_direct_lan_request():
+                srv_addr = getattr(self.server, "server_address", None)
+                bind_addr = str(srv_addr[0]) if srv_addr and len(srv_addr) >= 2 else ""
+                bind_port = int(srv_addr[1]) if srv_addr and len(srv_addr) >= 2 else DEFAULT_PORT
+                if bind_addr in ("0.0.0.0", "::", ""):
+                    detected_lan = _detect_lan_ip()
+                    if _is_rfc1918_ip(detected_lan):
+                        health_payload["lanOrigin"] = f"http://{detected_lan}:{bind_port}"
+            self._send_json(200, health_payload, allow_gzip=False)
             return
 
         if path == "/api/saves":

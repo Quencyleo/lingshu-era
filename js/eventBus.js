@@ -16,6 +16,8 @@ export const STANDARD_GAME_EVENTS = Object.freeze({
   BUFF_APPLIED: 'buff:applied',
   BUFF_EXPIRED: 'buff:expired',
   INCIDENT_TRIGGERED: 'incident:triggered',
+  AUTHORITY_COMMAND: 'authority:command',
+  AUTHORITY_SYNC: 'authority:sync',
 });
 
 const MAX_ERROR_LOG = 48;

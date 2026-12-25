@@ -335,6 +335,7 @@ node scripts/sync_manifest.mjs --check
 npm --prefix desktop run verify:assets
 node tests/verify_architecture_foundation.mjs
 node tests/verify_pixel_toolchain.mjs
+node tests/verify_multiplayer_authority.mjs
 node tests/verify_v360_fusion.mjs
 node tests/verify_v600_full_overhaul.mjs
 node tools/pixel_workbench.mjs --lint "buildings:campfire_*,buildings:workbench,props:spirit_ore_*" --strict
@@ -368,3 +369,62 @@ export function inspectDiscipleMood(game, disciple) {
   node tests/verify_pixel_toolchain.mjs
   ```
   其中 `qa_shots/` 已纳入 `.gitignore`，仅用于本地高清放大审阅，不会污染仓库。
+
+---
+
+## 七、单联统一开发（`CoreRegistry` 权威命令与状态同步通道）
+
+为了确保任何新玩法在**单人零开销直通**与**多人 Route-A 房主权威联机**下一次编写、双端一致，新增涉及世界变更、机器产线、库存交易或共享进度的功能时，请统一接入 `CoreRegistry.registerNetCommand` 与 `CoreRegistry.registerSyncChannel`，完整协议、双运行时 `CoopRoom` 规格与防复制不变量请参阅 [MULTIPLAYER_AUTHORITY_ARCHITECTURE.md](./MULTIPLAYER_AUTHORITY_ARCHITECTURE.md) 与工作区技能 [.agents/skills/lingshu-netcode-sync/SKILL.md](../.agents/skills/lingshu-netcode-sync/SKILL.md)。
+
+### 1. Tier-0 叶子无环依赖红线
+- `js/coreRegistry.js` 仅导入 `./eventBus.js`；**所有玩法模块只允许导入 `coreRegistry.js`，严禁导入 `multiplayer.js` 或 `netAuthority.js`**，杜绝静态 ESM 循环依赖与 TDZ 崩溃。
+- `js/netAuthority.js` 在模块加载时自动通过 `CoreRegistry.setNetTransportAdapter(...)` 挂载传输适配器：单人模式同步直通零开销，联机客机自动走 `coop_rpc_req` / `coop_rpc_ack` 分账托管回执，且原有直接传入 `{ isHost: false }` 的底层 `host_only` 单元测试契约保持 100% 不变。
+
+### 2. 15 行单联统一接入范式
+
+```js
+// js/spiritAltarLine.js（仅导入 coreRegistry.js，零 multiplayer.js 耦合）
+import * as CoreRegistry from './coreRegistry.js';
+
+CoreRegistry.registerNetCommand('altar:charge', {
+  domain: 'altar',
+  syncChannel: 'spirit_altar',
+  rateLimitMs: 120,
+  validate(_game, payload) {
+    return Number.isSafeInteger(payload?.qty) && payload.qty > 0
+      ? { ok: true }
+      : { ok: false, reason: 'invalid_quantity' };
+  },
+  // 客机前置托管扣除行囊材料；若房主拒绝/超时/迁主自动原批退还
+  prepareGuestEscrow(_game, payload) {
+    return { ok: true, items: { spirit_stone: payload.qty } };
+  },
+  executeHost(game, payload, ctx) {
+    if (!ctx.isRemoteGuest) {
+      if ((game.inv.spirit_stone || 0) < payload.qty) return { ok: false, reason: 'insufficient_stock' };
+      game.inv.spirit_stone -= payload.qty;
+    }
+    game.spiritAltarCharge = (game.spiritAltarCharge || 0) + payload.qty;
+    return { ok: true, charge: game.spiritAltarCharge };
+  },
+});
+
+CoreRegistry.registerSyncChannel('spirit_altar', {
+  intervalSec: 1.5,
+  dirtySig: (game) => String(game.spiritAltarCharge || 0),
+  serializeHost: (game) => ({ charge: game.spiritAltarCharge || 0 }),
+  hydrateGuest: (game, data) => {
+    game.spiritAltarCharge = Math.max(0, Math.floor(Number(data?.charge) || 0));
+  },
+});
+
+// UI / 快捷键调用入口（单人 / 房主 / 客机完全一致）：
+// CoreRegistry.dispatchNetCommand(game, 'altar:charge', { qty: 5 });
+```
+
+### 3. 四大分账守恒与提交校验
+- **客机输入托管**：消耗材料通过 `prepareGuestEscrow` 预扣，房主在隔离钱包中执行，失败/超时/房主迁移自动退款。
+- **房主产出导出**：客机收获/收取产出绝不落入房主背包，通过 `grantedBatches` 在 `coop_rpc_ack` 单播发给请求者。
+- **角色私有消耗品**：仙膳、晶簇、炼丹增益在房主端隔离 `game.player`，通过 `applyAck` 回写至客机本人。
+- **金库与掉落原子化**：`treasury:withdraw` 同步原子扣减并幂等防重放；地面赠礼由房间服单胜者仲裁 `coop_drop_claim`。
+- 提交任何联机或权威同步改动前，必须通过 `node tests/verify_multiplayer_authority.mjs` 与 `node scripts/sync_manifest.mjs --check`。

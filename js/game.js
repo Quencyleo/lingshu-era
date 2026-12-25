@@ -48,6 +48,7 @@ import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
 import * as Vehicles from './vehicles.js';
 import * as Multiplayer from './multiplayer.js';
+import * as NetAuthority from './netAuthority.js';
 import * as Expeditions from './expeditions.js';
 import * as RealmPowers from './realmPowers.js';
 import * as EnemyAI from './enemyAI.js';
@@ -473,7 +474,7 @@ class LingShuGame {
     };
     this.onCoopRiftInvite = (invite) => {
       const from = invite?.fromName || invite?.hostName || '仙友';
-      this.toast(`🌀 【${from}】邀请共闯上古秘境！按住 [Q] 选「刷秘境」或靠近北侧传送阵按 [F] 立即同游！`, 'good');
+      this.toast(`[秘境邀约] 【${from}】邀请共闯上古秘境！按住 [Q] 选「刷秘境」或靠近北侧传送阵按 [F] 立即同游！`, 'good');
       this.ui?.updateHud?.();
     };
     this.activeSaveSlot = 'autosave';
@@ -496,7 +497,11 @@ class LingShuGame {
     this.previewGame = null;
     this._didUrlAutoJoin = false;
     this.openPrologueReplay = () => openPrologueReplay(this, null);
+    this._coopSaveIsolated = false;
+    this.isHost = true;
+    this._suppressGuestIndependentSpawns = false;
     try { Multiplayer.initMultiplayer(this); } catch (_) {}
+    try { NetAuthority.initNetAuthority(this); } catch (_) {}
 
     this.controlMode = 'rpg'; // 'rpg' | 'colony'
     this.activeLayer = 'surface'; // 'surface' | 'cavern' | 'siege'
@@ -545,6 +550,65 @@ class LingShuGame {
     return !this.running;
   }
 
+  _loadSavedCoopAppearance() {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage?.getItem('lingshu_coop_appearance');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object') ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _extractPlayerProfileForCoop() {
+    const p = this.player;
+    const base = (this._playerProfile && typeof this._playerProfile === 'object') ? { ...this._playerProfile } : {};
+    if (p && typeof p === 'object') {
+      if (p.appearance && typeof p.appearance === 'object') base.appearance = { ...p.appearance };
+      if (p.gender) base.gender = p.gender;
+      if (Number.isFinite(Number(p.appearanceSeed))) base.appearanceSeed = Math.floor(Number(p.appearanceSeed));
+      if (Number.isFinite(Number(p.age))) base.age = Math.round(Number(p.age));
+      if (p.childhood) base.childhood = p.childhood;
+      if (p.childhoodId) base.childhoodId = p.childhoodId;
+      if (p.adulthood) base.adulthood = p.adulthood;
+      if (p.adulthoodId) base.adulthoodId = p.adulthoodId;
+      if (p.bio) base.bio = p.bio;
+      if (p.facingDir) base.facingDir = p.facingDir;
+      if (p.skills && typeof p.skills === 'object') base.skills = { ...p.skills };
+      if (p.passions && typeof p.passions === 'object') base.passions = { ...p.passions };
+      if (Array.isArray(p.traits) && p.traits.length > 0) base.traits = [...p.traits];
+    }
+    return Object.keys(base).length > 0 ? base : null;
+  }
+
+  exitCoopWorld(mp = null) {
+    const stashed = mp?._stashedSoloState || this.multiplayer?._stashedSoloState || null;
+    if (mp && '_stashedSoloState' in mp) mp._stashedSoloState = null;
+    if (this.multiplayer && '_stashedSoloState' in this.multiplayer) this.multiplayer._stashedSoloState = null;
+    if (stashed && typeof this._restoreRuntimeRollbackSnapshot === 'function') {
+      try {
+        this._restoreRuntimeRollbackSnapshot(stashed);
+      } catch (err) {
+        console.error('[LingShu exitCoopWorld rollback error]', err);
+      }
+    }
+    this._coopSaveIsolated = false;
+    this._isCoopIsolatedWorld = false;
+    this._inCoopIsolatedWorld = false;
+    this._suppressGuestIndependentSpawns = false;
+    this.isHost = true;
+    this._coopWorldSeed = null;
+    this._coopRoomCode = null;
+    this._coopWorldId = null;
+    this._coopMpSessionGen = null;
+    this.syncBackpack?.();
+    this.ui?.renderHotbar?.();
+    this.ui?.updateHud?.();
+    return { ok: true, restored: Boolean(stashed) };
+  }
+
   initCoopWorldFromHost(worldMeta = {}, mp = null) {
     return this.reconcileCoopWorldFromHost(worldMeta, mp);
   }
@@ -579,8 +643,19 @@ class LingShuGame {
       || mpGenChanged
       || humbleChanged;
 
+    const targetMp = mp || this.multiplayer;
     if (needRebuild) {
-      const nick = this.player?.name || this.multiplayer?.nickname || '御剑仙友';
+      // 若玩家正从单人档跳入联机房，先完整暂存单人运行态以便退房后无损恢复
+      if (this.running && !this._coopSaveIsolated && targetMp && !targetMp._stashedSoloState) {
+        try {
+          targetMp._stashedSoloState = this._captureRuntimeRollbackSnapshot?.() || null;
+        } catch (_) {}
+      }
+      const nick = this.player?.name || targetMp?.nickname || '御剑仙友';
+      const preservedAppearance = (this.player?.appearance && typeof this.player.appearance === 'object')
+        ? { ...this.player.appearance }
+        : this._loadSavedCoopAppearance();
+      const preservedProfile = this._extractPlayerProfileForCoop();
       this.startNewGame({
         sectName: hostSect,
         playerName: nick,
@@ -590,12 +665,17 @@ class LingShuGame {
         keepMultiplayer: true,
         isCoopIsolatedWorld: true,
         seed: targetSeed,
+        ...(preservedAppearance ? { playerAppearance: preservedAppearance } : {}),
+        ...(preservedProfile ? { playerProfile: preservedProfile } : {}),
       });
     } else {
       this._isCoopIsolatedWorld = true;
       this._inCoopIsolatedWorld = true;
       this._coopWorldSeed = targetSeed;
     }
+    this._coopSaveIsolated = true;
+    this.isHost = false;
+    this._suppressGuestIndependentSpawns = true;
     this._coopRoomCode = targetRoom || null;
     this._coopWorldId = targetWorldId;
     this._coopMpSessionGen = targetMpGen > 0 ? targetMpGen : null;
@@ -626,7 +706,7 @@ class LingShuGame {
       this.player.y = sy * TILE_SIZE + 16;
       this.camera.x = this.player.x;
       this.camera.y = this.player.y;
-      this.toast(`🌐 已按房主灵域种子 (#${targetSeed}) 初始化隔离联机世界（单人存档完全受保护）！`, 'good');
+      this.toast(`[联机] 已按房主灵域种子 (#${targetSeed}) 初始化隔离联机世界（单人存档完全受保护）！`, 'good');
     }
     this.ui?.updateHud?.();
     return { ok: true, rebuilt: needRebuild, seed: targetSeed, isolated: true };
@@ -644,6 +724,7 @@ class LingShuGame {
       if (!/^[A-Z0-9]{3,12}$/.test(rawRoom)) return false;
       this._didUrlAutoJoin = true;
       const savedNick = (qs.get('nick') || localStorage.getItem('lingshu_coop_nick') || '御剑仙友').trim().slice(0, 12) || '御剑仙友';
+      const savedAp = this._loadSavedCoopAppearance();
       if (!this.running) {
         this.startNewGame({
           sectName: '万象联机宗',
@@ -652,6 +733,7 @@ class LingShuGame {
           guided: false,
           skipPrologue: true,
           isCoopIsolatedWorld: true,
+          ...(savedAp ? { playerAppearance: savedAp } : {}),
         });
       }
       Multiplayer.checkUrlAutoJoin?.(this, { nickname: savedNick });
@@ -787,15 +869,15 @@ class LingShuGame {
     setTimeout(() => this.audio?.play?.('coin'), 110);
     setTimeout(() => this.audio?.play?.('achievement'), 230);
     if (p) {
-      this.spawnFloat(p.x, p.y - 26, '✨ 初获灵稻 · 丰收大吉！', '#fde047');
+      this.spawnFloat(p.x, p.y - 26, '初获灵稻 · 丰收大吉！', '#fde047');
       this.spawnParticles(p.x, p.y, '#e6bc66', 16, { gravity: 150, vyBias: -105, size: 3 });
     }
     const merchant = this.merchants?.[0];
     if (merchant) {
       merchant.bubble = { text: '好香的新米！快来青云灵市交高价悬赏！', timer: 6.5 };
     }
-    this.toast('🌾 初次丰收！青云游商·沈万山正在高价收购新米，按 [V] 或走近交谈即可赚取第一桶金！', 'good');
-    this.addLog('🌾 灵田初获丰收！青云游商·沈万山闻香而来，邀掌门前往青云灵市交付高价悬赏。', 'gold');
+    this.toast('初次丰收！青云游商·沈万山正在高价收购新米，按 [V] 或走近交谈即可赚取第一桶金！', 'good');
+    this.addLog('灵田初获丰收！青云游商·沈万山闻香而来，邀掌门前往青云灵市交付高价悬赏。', 'gold');
   }
 
   _initBackpack(guided = true) {
@@ -846,7 +928,7 @@ class LingShuGame {
       const traitTag = traitNotes.length ? ` · 特性：${traitNotes.join('/')}` : '';
       return {
         iconKey: slot.id,
-        icon: w?.icon || '⚔️',
+        icon: w?.icon || '剑',
         name: w?.name || '灵剑',
         shortName: w?.name || '灵剑',
         count: null,
@@ -857,11 +939,11 @@ class LingShuGame {
     if (slot.type === 'tool') {
       const cfgTool = Config.TOOLS?.[slot.id] || null;
       const fallbackMeta = {
-        tool_pick: { icon: '⛏️', name: '青铜矿镐', shortName: '矿镐', desc: '专用于开采山岩矿脉与凿石；砍树请切青铜伐木斧。' },
-        tool_axe: { icon: '🪓', name: '青铜伐木斧', shortName: '伐木斧', desc: '专用于砍伐古松翠竹与拆木构；采矿请切青铜矿镐。' },
-        tool_hoe: { icon: '🌾', name: '开垦灵锄', shortName: '灵锄', desc: '专用于开垦草地为良田，或为已翻耕田垄浇灌灵水。' },
-        tool_fish: { icon: '🎣', name: '灵泉钓竿', shortName: '灵钓竿', desc: '专用于在灵泉河畔面向水面抛竿垂钓灵鱼与旧世沉箱。' },
-      }[slot.id] || { icon: '🛠️', name: '工具', shortName: '工具', desc: '宗门随身工具。' };
+        tool_pick: { icon: '镐', name: '青铜矿镐', shortName: '矿镐', desc: '专用于开采山岩矿脉与凿石；砍树请切青铜伐木斧。' },
+        tool_axe: { icon: '斧', name: '青铜伐木斧', shortName: '伐木斧', desc: '专用于砍伐古松翠竹与拆木构；采矿请切青铜矿镐。' },
+        tool_hoe: { icon: '锄', name: '开垦灵锄', shortName: '灵锄', desc: '专用于开垦草地为良田，或为已翻耕田垄浇灌灵水。' },
+        tool_fish: { icon: '钓', name: '灵泉钓竿', shortName: '灵钓竿', desc: '专用于在灵泉河畔面向水面抛竿垂钓灵鱼与旧世沉箱。' },
+      }[slot.id] || { icon: '器', name: '工具', shortName: '工具', desc: '宗门随身工具。' };
       const meta = cfgTool ? {
         icon: cfgTool.icon || fallbackMeta.icon,
         name: cfgTool.name || fallbackMeta.name,
@@ -888,7 +970,7 @@ class LingShuGame {
       const b = BUILDINGS[slot.id] || BUILDINGS.belt;
       return {
         iconKey: slot.id,
-        icon: b?.icon || '➡️',
+        icon: b?.icon || '构',
         name: b?.name || '传送带',
         shortName: slot.id === 'belt' ? '传送带' : b?.name || '传送带',
         count: null,
@@ -902,7 +984,7 @@ class LingShuGame {
       const qty = Math.floor(this.inv?.[slot.id] || 0);
       return {
         iconKey: slot.id,
-        icon: def.icon || '📦',
+        icon: def.icon || '物',
         name: def.name,
         shortName: def.name,
         count: qty,
@@ -1049,7 +1131,7 @@ class LingShuGame {
     for (let i = 0; i < rest.length; i++) next[10 + i] = rest[i];
     this.backpackSlots = next;
     this.audio.play('click');
-    this.toast('✨ 已整理行囊格（第一行快捷栏位置保持不变）！', 'good');
+    this.toast('已整理行囊格（第一行快捷栏位置保持不变）！', 'good');
   }
 
   bindItemToHotbar(itemId, slotIdx) {
@@ -1127,7 +1209,7 @@ class LingShuGame {
     const ch = getUnlockChapterForKey(key);
     const chLabel = ch ? `【${ch.title}】` : '前置启蒙任务';
     this.audio.play('click');
-    this.toast(`🔒 ${friendlyName || '该功能'}尚未解锁！完成${chLabel}即可解锁（或点左侧「跳过引导」）`, 'warn');
+    this.toast(`[未解锁] ${friendlyName || '该功能'}尚未解锁！完成${chLabel}即可解锁（或点左侧「跳过引导」）`, 'warn');
     return false;
   }
 
@@ -1196,7 +1278,7 @@ class LingShuGame {
 
     this.syncBackpack();
     this.audio.play('gong');
-    this.addLog('🌌 已开启【自由沙盒模式】，万象系统全面显现，天地任掌门纵横！', 'gold');
+    this.addLog('已开启【自由沙盒模式】，万象系统全面显现，天地任掌门纵横！', 'gold');
     this.ui.showUnlockBanner(null, { newlyUnlocked: newly, completedAll: true, skipped: true });
     this.ui.highlightUnlockedKeys(newly);
     this.ui.updateHud();
@@ -1345,6 +1427,11 @@ class LingShuGame {
     }
     this._isCoopIsolatedWorld = !!isCoopIsolatedWorld;
     this._inCoopIsolatedWorld = !!isCoopIsolatedWorld;
+    this._coopSaveIsolated = !!isCoopIsolatedWorld;
+    this.isHost = !isCoopIsolatedWorld || Boolean(this.multiplayer?.connected && this.multiplayer?.isHost);
+    this._suppressGuestIndependentSpawns = Boolean(isCoopIsolatedWorld && !(this.multiplayer?.connected && this.multiplayer?.isHost));
+    this._playerProfile = (playerProfile && typeof playerProfile === 'object') ? { ...playerProfile } : null;
+    try { NetAuthority.initNetAuthority(this); } catch (_) {}
     this.humbleStart = !!guided;
     if (!isCoopIsolatedWorld) {
       this._coopRoomCode = null;
@@ -1966,7 +2053,9 @@ class LingShuGame {
     }
 
     try { Entities.resetEntityNetIdSeq?.(); } catch (_) {}
-    spawnInitialEcosystem(this);
+    if (!this._suppressGuestIndependentSpawns) {
+      spawnInitialEcosystem(this);
+    }
     // 灵舟坠降/荒野初创剧本：生成随行灵宠 + 启动非阻塞火流星空投舱迫降与散落补给物资！
     let openingPetEntity = null;
     if (scDef) {
@@ -2765,7 +2854,7 @@ class LingShuGame {
       this.ui?.updateHud?.();
       return !!(res && typeof res === 'object' ? res.ok : res);
     }
-    this.toast('⚡ 天工超频模块准备中，请稍候片刻！', 'warn');
+    this.toast('天工超频模块准备中，请稍候片刻！', 'warn');
     return false;
   }
 
@@ -2777,7 +2866,7 @@ class LingShuGame {
     this.fishingMini = null;
     document.getElementById('fishingMiniWidget')?.classList.add('hidden');
     if (typeof Realm?.enterSecretRealm !== 'function') {
-      this.toast('🌀 秘境古阵引擎尚未就绪，请稍候片刻！', 'warn');
+      this.toast('秘境古阵引擎尚未就绪，请稍候片刻！', 'warn');
       return null;
     }
     const res = Realm.enterSecretRealm(this, themeId, opts);
@@ -2804,7 +2893,7 @@ class LingShuGame {
     };
     this.audio.play('click');
     const wName = EQUIPMENT.weapons[this.player.weapon]?.name || '灵剑';
-    this.toast(`💾 已保存【${names[idx]}】：${wName}${scrolls.length ? ` + ${scrolls.length}道卷轴` : ''}！`, 'good');
+    this.toast(`已保存【${names[idx]}】：${wName}${scrolls.length ? ` + ${scrolls.length}道卷轴` : ''}！`, 'good');
     return true;
   }
 
@@ -2846,7 +2935,7 @@ class LingShuGame {
     this.audio.play('gong');
     this.ui?.renderHotbar?.();
     const wName = EQUIPMENT.weapons[this.player.weapon]?.name || '神兵';
-    this.toast(`⚔️ 已一键切换【${preset.name || `配装${['一', '二', '三'][idx]}`}】(${wName})！`, 'good');
+    this.toast(`已一键切换【${preset.name || `配装${['一', '二', '三'][idx]}`}】(${wName})！`, 'good');
     return true;
   }
 
@@ -2926,7 +3015,7 @@ class LingShuGame {
     this.tacticalBar?.setPendingTargetMode(null);
     this._syncSquadOrderUi();
     const labels = { follow: '全军跟随掌门！', charge: '全军冲锋杀敌！', hold: '全军固守防线！' };
-    this.toast(`🚩 军令：${labels[order]}`);
+    this.toast(`军令：${labels[order]}`);
   }
 
   _leaveThrone() {
@@ -2955,7 +3044,7 @@ class LingShuGame {
       this._leaveThrone();
       this.controlMode = 'rpg';
       this.audio.play('click');
-      this.toast('⚔️ 掌门起身下座，亲身踏入灵域！');
+      this.toast('掌门起身下座，亲身踏入灵域！');
       this.ui.updateHud();
       return;
     }
@@ -2979,7 +3068,7 @@ class LingShuGame {
     this.controlMode = 'colony';
     this.audio.play('gong');
     this.spawnParticles(this.player.x, this.player.y, '#e6bc66', 20);
-    this.addLog('🏛️ 掌门登临【太初宗门大殿】宝座，开启宗门统筹规划模式，门人将自动按蓝图施工！', 'gold');
+    this.addLog('掌门登临【太初宗门大殿】宝座，开启宗门统筹规划模式，门人将自动按蓝图施工！', 'gold');
     this.ui.showUnlockBanner(
       {
         title: '登临宗主宝座 · 统筹规划开启',
@@ -2994,7 +3083,7 @@ class LingShuGame {
   toggleControlMode() {
     if (this.activeLayer !== 'siege' && !this.isUnlocked('god_mode')) {
       this.audio.play('click');
-      this.toast('🏛️ 请先在【营造】亲手建成【太初宗门大殿】，并靠近宝座按 F 登座以开启统筹规划模式！', 'warn');
+      this.toast('请先在【营造】亲手建成【太初宗门大殿】，并靠近宝座按 F 登座以开启统筹规划模式！', 'warn');
       return;
     }
     this.controlMode = this.controlMode === 'rpg' ? 'colony' : 'rpg';
@@ -3005,15 +3094,15 @@ class LingShuGame {
     if (this.activeLayer === 'siege') {
       this.toast(
         this.controlMode === 'colony'
-          ? '🎯 已切换【攻城战术视图】：左键框选将士，右键穿插行军或集火敌方城门/兵营！'
-          : '⚔️ 已切换【亲身冲阵模式】：WASD 亲自率军破阵！',
+          ? '已切换【攻城战术视图】：左键框选将士，右键穿插行军或集火敌方城门/兵营！'
+          : '已切换【亲身冲阵模式】：WASD 亲自率军破阵！',
         'good'
       );
     } else {
       this.toast(
         this.controlMode === 'colony'
-          ? '🏛️ 已切换【宗门统筹规划模式】：划定建筑蓝图由门人自动施工，框选门人调遣！'
-          : '⚔️ 已起身回归【角色扮演模式】：WASD 亲自行动战斗'
+          ? '已切换【宗门统筹规划模式】：划定建筑蓝图由门人自动施工，框选门人调遣！'
+          : '已起身回归【角色扮演模式】：WASD 亲自行动战斗'
       );
     }
   }
@@ -3070,7 +3159,7 @@ class LingShuGame {
     this.audio?.play?.('click');
     if (next) {
       const lbl = next === 'clear' ? '清除区域' : (ColonyZones.ZONE_DEFS?.[next]?.name || next);
-      this.toast(`📐 已开启【${lbl}】划区工具：左键拖拽框选地块落区，右键或 Esc 退出`, 'good');
+      this.toast(`已开启【${lbl}】划区工具：左键拖拽框选地块落区，右键或 Esc 退出`, 'good');
     }
     this.ui?.updateHud?.();
     return this.activeZoneTool;
@@ -3098,25 +3187,39 @@ class LingShuGame {
       }
     }
     const isCurrentlyOpen = farm.sluiceTarget === targetRow;
-    const res = Farming.setSluiceTarget(this, targetRow, { drain: isCurrentlyOpen });
-    if (!res?.ok) {
-      this.toast(res?.reason === 'host_only' ? '联机模式仅房主可拨动灵泉水闸！' : '当前无法切换灵泉水闸状态', 'warn');
-      return res;
+    const isCoopGuest = Boolean(this.multiplayer?.connected && !this.multiplayer.isHost);
+    const applySluiceFeedback = (resObj) => {
+      if (!resObj?.ok) {
+        this.toast(resObj?.reason === 'host_only' ? '联机模式仅房主可拨动灵泉水闸！' : '当前无法切换灵泉水闸状态', 'warn');
+        return;
+      }
+      const nowOpen = resObj.sluiceTarget === targetRow;
+      if (tile.building) tile.building.sluiceOpen = nowOpen;
+      if (world) this._markDirty(world, tile);
+      const cx = (tx ?? tile.x ?? 0) * TILE_SIZE + 16;
+      const cy = (ty ?? tile.y ?? 0) * TILE_SIZE + 16;
+      this.audio?.play?.('water');
+      this.spawnParticles(cx, cy, nowOpen ? '#38bdf8' : '#e9c46a', 10, { gravity: 180, vyBias: -70, size: 2 });
+      this.toast(
+        nowOpen
+          ? `[水闸] 灵泉水闸已【开闸引流】灌溉第 ${targetRow} 行灵田！`
+          : `[水闸] 灵泉水闸已【关闸排干】第 ${targetRow} 行，助九叶灵芝凝结金星上品！`,
+        'good'
+      );
+      this.ui?.updateHud?.();
+    };
+    if (isCoopGuest) {
+      const rpcRes = NetAuthority.dispatchCommand(this, 'farming:set_sluice', {
+        rowId: targetRow,
+        drain: isCurrentlyOpen,
+      }, { onAck: applySluiceFeedback });
+      if (!rpcRes?.ok) applySluiceFeedback(rpcRes);
+      return rpcRes;
     }
+    const res = Farming.setSluiceTarget(this, targetRow, { drain: isCurrentlyOpen });
+    applySluiceFeedback(res);
+    if (!res?.ok) return res;
     const nowOpen = res.sluiceTarget === targetRow;
-    if (tile.building) tile.building.sluiceOpen = nowOpen;
-    if (world) this._markDirty(world, tile);
-    const cx = (tx ?? tile.x ?? 0) * TILE_SIZE + 16;
-    const cy = (ty ?? tile.y ?? 0) * TILE_SIZE + 16;
-    this.audio?.play?.('water');
-    this.spawnParticles(cx, cy, nowOpen ? '#38bdf8' : '#e9c46a', 10, { gravity: 180, vyBias: -70, size: 2 });
-    this.toast(
-      nowOpen
-        ? `🌊 灵泉水闸已【开闸引流】灌溉第 ${targetRow} 行灵田！`
-        : `🔒 灵泉水闸已【关闸排干】第 ${targetRow} 行，助九叶灵芝凝结金星上品！`,
-      'good'
-    );
-    this.ui?.updateHud?.();
     return { ...res, rowId: targetRow, open: nowOpen };
   }
 
@@ -3141,27 +3244,37 @@ class LingShuGame {
     const wx = targetTx * TILE_SIZE + 16;
     const wy = targetTy * TILE_SIZE + 16;
 
+    const isCoopGuest = Boolean(this.multiplayer?.connected && !this.multiplayer.isHost);
+
     // 1) 成品已就绪：直接一键收取
     if (b.artisan?.ready) {
-      const res = ArtisanMachines.collectArtisanMachine(this, targetTx, targetTy);
-      if (res?.ok) {
-        const outName = ITEMS[res.itemId]?.name || res.itemId;
-        const qualPrefix = res.quality === 'gold' ? '金星·' : (res.quality === 'silver' ? '银星·' : '');
-        if (this.stats && typeof this.stats === 'object') {
-          (this.stats.pastoralDiscovered ??= {})[res.itemId] = true;
+      const handleCollectRes = (res) => {
+        if (res?.ok) {
+          const outName = ITEMS[res.itemId]?.name || res.itemId;
+          const qualPrefix = res.quality === 'gold' ? '金星·' : (res.quality === 'silver' ? '银星·' : '');
+          if (this.stats && typeof this.stats === 'object') {
+            (this.stats.pastoralDiscovered ??= {})[res.itemId] = true;
+          }
+          this.audio?.play?.('harvest');
+          this.triggerPlayerAction?.('plant', wx, wy);
+          this.spawnParticles?.(wx, wy - 6, res.quality === 'gold' ? '#fde047' : '#38f9d7', 10, { gravity: 170, vyBias: -85, size: 2 });
+          this.spawnFloat?.(wx, wy - 16, `+${res.count} ${qualPrefix}${outName}`, res.quality === 'gold' ? '#fde047' : '#38f9d7');
+          this.toast?.(`已收取【${bName}】产出的【${qualPrefix}${outName}】×${res.count}`, 'good');
+          if (!isCoopGuest && world) this.notifyTileMutation?.(targetTx, targetTy, tile, { layer: 'surface' });
+          this.ui?.renderHotbar?.();
+          this.ui?.updateHud?.();
+          return { ok: true, action: 'collect', ...res };
         }
-        this.audio?.play?.('harvest');
-        this.triggerPlayerAction?.('plant', wx, wy);
-        this.spawnParticles?.(wx, wy - 6, res.quality === 'gold' ? '#fde047' : '#38f9d7', 10, { gravity: 170, vyBias: -85, size: 2 });
-        this.spawnFloat?.(wx, wy - 16, `+${res.count} ${qualPrefix}${outName}`, res.quality === 'gold' ? '#fde047' : '#38f9d7');
-        this.toast?.(`已收取【${bName}】产出的【${qualPrefix}${outName}】×${res.count}`, 'good');
-        if (world) this.notifyTileMutation?.(targetTx, targetTy, tile, { layer: 'surface' });
-        this.ui?.renderHotbar?.();
-        this.ui?.updateHud?.();
-        return { ok: true, action: 'collect', ...res };
+        this._toastToolHint(res?.reason === 'host_only' ? '联机模式仅房主可收取工坊成品' : `当前无法收取【${bName}】成品`);
+        return { ok: false, action: 'collect_failed', reason: res?.reason };
+      };
+      if (isCoopGuest) {
+        const rpcRes = NetAuthority.dispatchCommand(this, 'artisan:collect', { tx: targetTx, ty: targetTy }, { onAck: handleCollectRes });
+        if (!rpcRes?.ok) return handleCollectRes(rpcRes);
+        return { ok: true, pending: true, action: 'collect_pending', reqId: rpcRes.reqId };
       }
-      this._toastToolHint(res?.reason === 'host_only' ? '联机模式仅房主可收取工坊成品' : `当前无法收取【${bName}】成品`);
-      return { ok: false, action: 'collect_failed', reason: res?.reason };
+      const res = ArtisanMachines.collectArtisanMachine(this, targetTx, targetTy);
+      return handleCollectRes(res);
     }
 
     // 2) 空闲工坊：若快捷栏手持有效原料，立即投料加工
@@ -3169,29 +3282,38 @@ class LingShuGame {
     const slot = this.getActiveSlot?.();
     if (!b.artisan?.inputId && !b.artisan?.ready) {
       if (!rule?.passive && slot?.type === 'item' && typeof slot.id === 'string' && slot.id) {
-        const res = ArtisanMachines.loadArtisanMachine(this, targetTx, targetTy, slot.id);
-        if (res?.ok) {
-          const inName = ITEMS[slot.id]?.name || slot.id;
-          const outName = ITEMS[res.outputId]?.name || res.outputId;
-          this.audio?.play?.('plant');
-          this.triggerPlayerAction?.('plant', wx, wy);
-          this.spawnParticles?.(wx, wy - 4, '#38f9d7', 8, { gravity: 160, vyBias: -65, size: 2 });
-          this.spawnFloat?.(wx, wy - 14, `投入${inName} -> ${outName}`, '#80e9de');
-          this.toast?.(`已向【${bName}】投入【${inName}】，正在加工【${outName}】（约 ${Math.ceil(res.duration)} 秒）`, 'good');
-          if (world) this.notifyTileMutation?.(targetTx, targetTy, tile, { layer: 'surface' });
-          this.ui?.renderHotbar?.();
-          this.ui?.updateHud?.();
-          return { ok: true, action: 'load', ...res };
+        const inputId = slot.id;
+        const handleLoadRes = (res) => {
+          if (res?.ok) {
+            const inName = ITEMS[inputId]?.name || inputId;
+            const outName = ITEMS[res.outputId]?.name || res.outputId;
+            this.audio?.play?.('plant');
+            this.triggerPlayerAction?.('plant', wx, wy);
+            this.spawnParticles?.(wx, wy - 4, '#38f9d7', 8, { gravity: 160, vyBias: -65, size: 2 });
+            this.spawnFloat?.(wx, wy - 14, `投入${inName} -> ${outName}`, '#80e9de');
+            this.toast?.(`已向【${bName}】投入【${inName}】，正在加工【${outName}】（约 ${Math.ceil(res.duration)} 秒）`, 'good');
+            if (!isCoopGuest && world) this.notifyTileMutation?.(targetTx, targetTy, tile, { layer: 'surface' });
+            this.ui?.renderHotbar?.();
+            this.ui?.updateHud?.();
+            return { ok: true, action: 'load', ...res };
+          }
+          const st = ArtisanMachines.getArtisanMachineStatus(this, targetTx, targetTy);
+          if (res?.reason === 'host_only') {
+            this._toastToolHint('联机模式仅房主可操作工坊投料');
+          } else if (res?.reason === 'insufficient_stock') {
+            this._toastToolHint(`行囊中已无【${ITEMS[inputId]?.name || inputId}】可投入`);
+          } else {
+            this._toastToolHint(`【${bName}】暂不接收【${ITEMS[inputId]?.name || inputId}】，可投入：${st?.acceptedHint || '对应农牧原料'}`);
+          }
+          return { ok: false, action: 'load_rejected', reason: res?.reason, status: st };
+        };
+        if (isCoopGuest) {
+          const rpcRes = NetAuthority.dispatchCommand(this, 'artisan:load', { tx: targetTx, ty: targetTy, inputItemId: inputId }, { onAck: handleLoadRes });
+          if (!rpcRes?.ok) return handleLoadRes(rpcRes);
+          return { ok: true, pending: true, action: 'load_pending', reqId: rpcRes.reqId };
         }
-        const st = ArtisanMachines.getArtisanMachineStatus(this, targetTx, targetTy);
-        if (res?.reason === 'host_only') {
-          this._toastToolHint('联机模式仅房主可操作工坊投料');
-        } else if (res?.reason === 'insufficient_stock') {
-          this._toastToolHint(`行囊中已无【${ITEMS[slot.id]?.name || slot.id}】可投入`);
-        } else {
-          this._toastToolHint(`【${bName}】暂不接收【${ITEMS[slot.id]?.name || slot.id}】，可投入：${st?.acceptedHint || '对应农牧原料'}`);
-        }
-        return { ok: false, action: 'load_rejected', reason: res?.reason, status: st };
+        const res = ArtisanMachines.loadArtisanMachine(this, targetTx, targetTy, inputId);
+        return handleLoadRes(res);
       }
       const st = ArtisanMachines.getArtisanMachineStatus(this, targetTx, targetTy);
       if (st?.state === 'working') {
@@ -3216,8 +3338,22 @@ class LingShuGame {
     }
     const qty = Math.floor(Number(quantity));
     if (!Number.isSafeInteger(qty) || qty < 1) return { ok: false, reason: 'invalid_quantity' };
-    const state = FarmEconomy.ensureEconomyState(this);
     const def = ITEMS[itemId];
+    if (this.multiplayer?.connected && !this.multiplayer.isHost) {
+      const qLbl = quality === 'gold' ? '金星·' : (quality === 'silver' ? '银星·' : '');
+      return NetAuthority.dispatchCommand(this, 'economy:shipping_add', { itemId, quantity: qty, quality }, {
+        onAck: (ack) => {
+          if (ack?.ok) {
+            this.audio?.play?.('coin');
+            this.toast(`[出货箱] 已将【${qLbl}${def.name} ×${qty}】投入宗门出货箱，午夜自动结算！`, 'good');
+            this.ui?.updateHud?.();
+          } else {
+            this.toast(`当前无法投放【${def.name}】至宗门出货箱（${ack?.reason || '库存不足'}）`, 'warn');
+          }
+        },
+      });
+    }
+    const state = FarmEconomy.ensureEconomyState(this);
     const isShippable = !def.noSell && def.price > 0;
     if (!isShippable) return { ok: false, reason: 'not_shippable' };
 
@@ -3241,17 +3377,34 @@ class LingShuGame {
     } else {
       state.shippingBin.push({ itemId, quantity: qty, ...(quality ? { quality } : {}) });
     }
+    if (this.multiplayer?.connected && this.multiplayer.isHost) {
+      NetAuthority.markSyncChannelDirty?.(this, 'pastoral_artisan');
+    }
     this.audio?.play?.('coin');
     const qLbl = quality === 'gold' ? '金星·' : (quality === 'silver' ? '银星·' : '');
-    this.toast(`📦 已将【${qLbl}${def.name} ×${qty}】投入宗门出货箱，午夜自动结算！`, 'good');
+    this.toast(`[出货箱] 已将【${qLbl}${def.name} ×${qty}】投入宗门出货箱，午夜自动结算！`, 'good');
     this.ui?.updateHud?.();
     return { ok: true, itemId, quantity: qty, quality };
   }
 
   removeFromShippingBin(index) {
+    if (this.multiplayer?.connected && !this.multiplayer.isHost) {
+      const rpcRes = NetAuthority.dispatchCommand(this, 'economy:shipping_remove', { index }, {
+        onAck: (ack) => {
+          if (ack?.ok) {
+            this.audio?.play?.('click');
+            this.ui?.updateHud?.();
+          }
+        },
+      });
+      return !!rpcRes?.ok;
+    }
     const state = FarmEconomy.ensureEconomyState(this);
     if (!Array.isArray(state.shippingBin) || index < 0 || index >= state.shippingBin.length) return false;
     state.shippingBin.splice(index, 1);
+    if (this.multiplayer?.connected && this.multiplayer.isHost) {
+      NetAuthority.markSyncChannelDirty?.(this, 'pastoral_artisan');
+    }
     this.audio?.play?.('click');
     this.ui?.updateHud?.();
     return true;
@@ -3268,7 +3421,7 @@ class LingShuGame {
     this.clearBuildSelection();
     this.activeEdictSelection = kind;
     this.audio?.play?.('click');
-    this.toast(`${def.icon || '☄️'} 已选定天基敕令【${def.name}】：左键点击大陆目标地块施放（右键/Esc 取消）`, 'good');
+    this.toast(`[天基敕令] 已选定【${def.name}】：左键点击大陆目标地块施放（右键/Esc 取消）`, 'good');
     this.ui?.updateHud?.();
     return true;
   }
@@ -3277,14 +3430,14 @@ class LingShuGame {
     const def = Megastructures.MEGASTRUCTURE_DEFS?.[kind];
     if (!def) return false;
     if (!this._devGodMode && def.unlockKey && !this.isUnlocked(def.unlockKey)) {
-      this.toast(`🔒 【${def.name}】尚未解锁，请先推进宗门历程后再奠基！`, 'warn');
+      this.toast(`[未解锁] 【${def.name}】尚未解锁，请先推进宗门历程后再奠基！`, 'warn');
       return false;
     }
     this.clearBuildSelection();
     this.activeMegaSelection = kind;
     this.ui?.closeModal?.();
     this.audio?.play?.('click');
-    this.toast(`${def.icon || '🏗️'} 已选定多格巨构【${def.name} (${def.width}×${def.height})】：左键点击平整空地奠基（右键/Esc 取消）`, 'good');
+    this.toast(`[巨构] 已选定多格巨构【${def.name} (${def.width}×${def.height})】：左键点击平整空地奠基（右键/Esc 取消）`, 'good');
     this.ui?.updateHud?.();
     return true;
   }
@@ -3301,7 +3454,7 @@ class LingShuGame {
     this.activeBlueprint = JSON.parse(JSON.stringify(bp));
     this.buildSelection = `__custom_bp__:${bp.id}`;
     this.audio.play('click');
-    this.toast(`📐 已选定蓝图【${bp.name}】(${bp.width}×${bp.height})：左键落地，按 [T] 顺时针旋转 90°，右键退出`, 'good');
+    this.toast(`已选定蓝图【${bp.name}】(${bp.width}×${bp.height})：左键落地，按 [T] 顺时针旋转 90°，右键退出`, 'good');
     return true;
   }
 
@@ -3314,7 +3467,7 @@ class LingShuGame {
     this.blueprintCaptureBox = null;
     this.buildSelection = '__capture_bp__';
     this.audio.play('click');
-    this.toast('✂️ 蓝图框选复制：在地图上按住左键拖拽框选现有产线，松开即刻收藏（右键/Esc 退出）！', 'good');
+    this.toast('蓝图框选复制：在地图上按住左键拖拽框选现有产线，松开即刻收藏（右键/Esc 退出）！', 'good');
     return true;
   }
 
@@ -3343,8 +3496,8 @@ class LingShuGame {
     this.camera.zoom = Math.max(1.5, Math.min(2.3, this.camera.zoom || DEFAULT_CAMERA_ZOOM));
     this.audio.play('click');
     this.spawnParticles(wx, wy, '#fde047', 14);
-    this.spawnFloat(wx, wy - 14, label ? `🎯 ${label}` : `🎯 定位 (${tx},${ty})`, '#fde047');
-    this.toast(`📍 已定位至 ${label || `(${tx},${ty})`}（已切至统筹视角，按 Tab 可随时回到掌门视角）`, 'good');
+    this.spawnFloat(wx, wy - 14, label ? `${label}` : `定位 (${tx},${ty})`, '#fde047');
+    this.toast(`已定位至 ${label || `(${tx},${ty})`}（已切至统筹视角，按 Tab 可随时回到掌门视角）`, 'good');
     this.ui?.updateHud?.();
     return true;
   }
@@ -3357,7 +3510,7 @@ class LingShuGame {
     } else {
       this.powerPriority = next;
       this.audio?.play?.('click');
-      this.toast(next === 'formation' ? '⚡ 配电策略已切换：☯️ 护山优先' : '⚡ 配电策略已切换：⚙️ 工业优先', 'good');
+      this.toast(next === 'formation' ? '配电策略已切换：护山优先' : '配电策略已切换：工业优先', 'good');
     }
     // 即使在暂停态也立即重算权威电网分配与护山阵盾供电率
     try {
@@ -3821,51 +3974,72 @@ class LingShuGame {
     }
     // v3.7.0 快捷栏/背包直接开凿四类灵矿晶簇 (geode_earth / geode_frozen / geode_magma / geode_omni)
     if (typeof id === 'string' && Object.hasOwn(GEODE_LOOT_TABLES || {}, id)) {
-      const res = ArtisanMachines.crackGeode(this, id);
-      if (res?.ok) {
-        const geodeName = ITEMS[id]?.name || id;
-        const outName = ITEMS[res.itemId]?.name || res.itemId;
-        this.audio?.play?.(res.isRare ? 'achievement' : 'mine');
-        if (this.player) {
-          this.spawnParticles?.(this.player.x, this.player.y - 10, res.isRare ? '#fde047' : '#38f9d7', res.isRare ? 16 : 10, { gravity: 180, vyBias: -95, size: 2 });
-          this.spawnFloat?.(this.player.x, this.player.y - 24, `开簇得【${outName}】×${res.count}`, res.isRare ? '#fde047' : '#38f9d7');
+      const handleGeodeRes = (res) => {
+        if (res?.ok) {
+          const geodeName = ITEMS[id]?.name || id;
+          const outName = ITEMS[res.itemId]?.name || res.itemId;
+          this.audio?.play?.(res.isRare ? 'achievement' : 'mine');
+          if (this.player) {
+            this.spawnParticles?.(this.player.x, this.player.y - 10, res.isRare ? '#fde047' : '#38f9d7', res.isRare ? 16 : 10, { gravity: 180, vyBias: -95, size: 2 });
+            this.spawnFloat?.(this.player.x, this.player.y - 24, `开簇得【${outName}】×${res.count}`, res.isRare ? '#fde047' : '#38f9d7');
+          }
+          this.toast?.(`${res.isRare ? '珍奇现世！' : ''}敲开【${geodeName}】，获得【${outName}】×${res.count}！`, 'good');
+          this.ui?.renderHotbar?.();
+          this.ui?.updateHud?.();
+          return true;
         }
-        this.toast?.(`${res.isRare ? '珍奇现世！' : ''}敲开【${geodeName}】，获得【${outName}】×${res.count}！`, 'good');
-        this.ui?.renderHotbar?.();
-        this.ui?.updateHud?.();
+        const geodeMsg = {
+          host_only: '联机模式仅房主可开凿晶簇',
+          insufficient_stock: `行囊中已无【${ITEMS[id]?.name || id}】！`,
+        };
+        this.toast?.(geodeMsg[res?.reason] || `当前无法敲开【${ITEMS[id]?.name || id}】`, 'warn');
+        return false;
+      };
+      if (this.multiplayer?.connected && !this.multiplayer.isHost) {
+        const rpcRes = NetAuthority.dispatchCommand(this, 'artisan:crack_geode', { geodeId: id }, { onAck: handleGeodeRes });
+        if (!rpcRes?.ok) return handleGeodeRes(rpcRes);
         return true;
       }
-      const geodeMsg = {
-        host_only: '联机模式仅房主可开凿晶簇',
-        insufficient_stock: `行囊中已无【${ITEMS[id]?.name || id}】！`,
-      };
-      this.toast?.(geodeMsg[res?.reason] || `当前无法敲开【${ITEMS[id]?.name || id}】`, 'warn');
-      return false;
+      const res = ArtisanMachines.crackGeode(this, id);
+      return handleGeodeRes(res);
     }
     // v3.7.0 快捷栏/背包直接品尝 12 道田园仙膳与灵茶（统一经权威 consumePastoralDish 扣库存并挂持续增益）
     if (typeof id === 'string' && Object.hasOwn(PASTORAL_DISH_BUFFS || {}, id)) {
-      const res = ArtisanMachines.consumePastoralDish(this, id);
-      if (res?.ok) {
-        const itemDef = ITEMS[id];
-        const buffDef = PASTORAL_DISH_BUFFS[id];
-        this.audio?.play?.('harvest');
-        if (this.player) {
-          this.spawnParticles?.(this.player.x, this.player.y - 8, '#fde047', 10, { gravity: 150, vyBias: -75, size: 2 });
-          this.spawnFloat?.(this.player.x, this.player.y - 24, `仙膳增益·${buffDef?.name || itemDef?.name || id}`, '#fde047');
+      const handleDishRes = (res) => {
+        if (res?.ok) {
+          const itemDef = ITEMS[id];
+          const buffDef = PASTORAL_DISH_BUFFS[id];
+          this.audio?.play?.('harvest');
+          if (this.player) {
+            this.spawnParticles?.(this.player.x, this.player.y - 8, '#fde047', 10, { gravity: 150, vyBias: -75, size: 2 });
+            this.spawnFloat?.(this.player.x, this.player.y - 24, `仙膳增益·${buffDef?.name || itemDef?.name || id}`, '#fde047');
+          }
+          const durTxt = buffDef?.durationSec ? `（持续 ${buffDef.durationSec} 秒）` : '';
+          const feastTxt = id === 'dish_lavish_feast' ? '，周边八格内门人心情同步大增' : '';
+          this.toast?.(`品尝【${itemDef?.name || id}】，获得【${buffDef?.name || '仙膳增益'}】${durTxt}${feastTxt}！`, 'good');
+          this.ui?.renderHotbar?.();
+          this.ui?.updateHud?.();
+          return true;
         }
-        const durTxt = buffDef?.durationSec ? `（持续 ${buffDef.durationSec} 秒）` : '';
-        const feastTxt = id === 'dish_lavish_feast' ? '，周边八格内门人心情同步大增' : '';
-        this.toast?.(`品尝【${itemDef?.name || id}】，获得【${buffDef?.name || '仙膳增益'}】${durTxt}${feastTxt}！`, 'good');
-        this.ui?.renderHotbar?.();
-        this.ui?.updateHud?.();
+        const dishMsg = {
+          host_only: '联机模式仅房主可分发品尝仙膳',
+          insufficient_stock: `行囊中已无【${ITEMS[id]?.name || id}】！`,
+        };
+        this.toast?.(dishMsg[res?.reason] || `当前无法食用【${ITEMS[id]?.name || id}】`, 'warn');
+        return false;
+      };
+      if (this.multiplayer?.connected && !this.multiplayer.isHost) {
+        const rpcRes = NetAuthority.dispatchCommand(this, 'artisan:consume_dish', {
+          itemId: id,
+          x: this.player?.x ?? 0,
+          y: this.player?.y ?? 0,
+          layer: this.activeLayer || 'surface',
+        }, { onAck: handleDishRes });
+        if (!rpcRes?.ok) return handleDishRes(rpcRes);
         return true;
       }
-      const dishMsg = {
-        host_only: '联机模式仅房主可分发品尝仙膳',
-        insufficient_stock: `行囊中已无【${ITEMS[id]?.name || id}】！`,
-      };
-      this.toast?.(dishMsg[res?.reason] || `当前无法食用【${ITEMS[id]?.name || id}】`, 'warn');
-      return false;
+      const res = ArtisanMachines.consumePastoralDish(this, id);
+      return handleDishRes(res);
     }
     if ((this.inv[id] || 0) < 1) {
       this.toast(`库存中没有【${ITEMS[id]?.name || id}】！`, 'warn');
@@ -3891,7 +4065,7 @@ class LingShuGame {
           )
         );
         if (!hasFallbackBenefit) {
-          this.toast(`🩺 当前体魄无对应伤势，已保留【${def?.name || id}】未消耗！`, 'info');
+          this.toast(`当前体魄无对应伤势，已保留【${def?.name || id}】未消耗！`, 'info');
           return false;
         }
       } else {
@@ -3905,6 +4079,10 @@ class LingShuGame {
     }
 
     if (id === 'boss_talisman') {
+      if (this.multiplayer?.connected && !this.multiplayer.isHost) {
+        this.toast('[联机] 仅房主可祭出血煞召魔符召唤世界 Boss（已保留符箓）！', 'warn');
+        return false;
+      }
       const world = this.getCurrentWorld?.();
       let spawnPt = null;
       if (world && typeof World.findReachableSpawn === 'function') {
@@ -3933,7 +4111,7 @@ class LingShuGame {
         }
       }
       if (!spawnPt) {
-        this.toast('⚠️ 附近山岩阻隔或无可通行落点，无法召唤【青铜古煞王】！（已保留血煞召魔符）', 'warn');
+        this.toast('附近山岩阻隔或无可通行落点，无法召唤【青铜古煞王】！（已保留血煞召魔符）', 'warn');
         return false;
       }
       this.inv[id] -= 1;
@@ -3942,17 +4120,35 @@ class LingShuGame {
       en.aggro = true;
       this.getCurrentEnemies().push(en);
       this.audio.play('boss');
-      this.toast('👹 血煞冲天！【Boss·青铜古煞王】已降临战场！', 'warn');
+      this.toast('血煞冲天！【Boss·青铜古煞王】已降临战场！', 'warn');
       this.addLog('掌门祭出血煞召魔符，成功召唤上古Boss【青铜古煞王】！', 'warn');
       return true;
     }
 
-    // 服食当刻同步核销农货批次，防止同类补货后沿用旧凭证。
+    // 服食当刻同步核销农货批次，防止同类补货后沿用旧凭证；联机客机直接核销自身私有行囊与账本！
     if (def.hunger) {
-      const used = FarmEconomy.consumeLedgerStock(this, id, 1);
-      if (!used.ok) {
-        this.toast(used.reason === 'host_only' ? '请由掌门分发灵粮' : '灵粮不足，本次未服用', 'warn');
-        return false;
+      if (this.multiplayer?.connected && !this.multiplayer.isHost) {
+        if ((this.inv[id] || 0) < 1) {
+          this.toast('灵粮不足，本次未服用', 'warn');
+          return false;
+        }
+        this.inv[id] -= 1;
+        if (Array.isArray(this.farmEconomy?.ledger)) {
+          const lot = this.farmEconomy.ledger.find((b) => b && b.itemId === id && b.quantity > 0);
+          if (lot) {
+            lot.quantity -= 1;
+            if (lot.quantity <= 0) {
+              this.farmEconomy.ledger = this.farmEconomy.ledger.filter((b) => b && b.quantity > 0);
+            }
+          }
+        }
+        if (Math.floor(this.inv[id] || 0) <= 0) this.syncBackpack();
+      } else {
+        const used = FarmEconomy.consumeLedgerStock(this, id, 1);
+        if (!used.ok) {
+          this.toast(used.reason === 'host_only' ? '请由掌门分发灵粮' : '灵粮不足，本次未服用', 'warn');
+          return false;
+        }
       }
     } else {
       this.inv[id] -= 1;
@@ -3969,7 +4165,7 @@ class LingShuGame {
         }
         this.audio.play('firework');
         this.spawnParticles(p.x, p.y - 16, '#fb923c', 16, { gravity: -35, vyBias: -60, size: 3 });
-        this.toast('🏮 放飞祈福孔明灯！全宗门心情与气运提升！', 'good');
+        this.toast('放飞祈福孔明灯！全宗门心情与气运提升！', 'good');
       }
       return;
     }
@@ -4113,7 +4309,7 @@ class LingShuGame {
       this.tacticalBar?.setActiveOrder('focus');
       this.audio.play('click');
       this.spawnParticles((anchor.x + 0.5) * TILE_SIZE, (anchor.y + 0.5) * TILE_SIZE, '#e05844', 10);
-      this.toast(`🎯 集火指令：${result.affectedCount} 名将士猛攻【${BUILDINGS[anchor.building.id]?.name || '敌方工事'}】！`, 'warn');
+      this.toast(`集火指令：${result.affectedCount} 名将士猛攻【${BUILDINGS[anchor.building.id]?.name || '敌方工事'}】！`, 'warn');
       return;
     }
 
@@ -4132,8 +4328,8 @@ class LingShuGame {
     this.tacticalBar?.setActiveOrder(enemy ? 'focus' : 'rally');
     this.audio.play('click');
     this.spawnParticles(enemy?.x ?? wx, enemy?.y ?? wy, enemy ? '#ef4444' : '#57c4ad', 8);
-    this.toast(enemy ? `🎯 征召集火：${units.length} 名门人锁定【${enemy.name || '敌寇'}】！`
-      : `🚩 征召走位：已派遣 ${units.length} 名门人前往指定阵位！`);
+    this.toast(enemy ? `征召集火：${units.length} 名门人锁定【${enemy.name || '敌寇'}】！`
+      : `征召走位：已派遣 ${units.length} 名门人前往指定阵位！`);
   }
 
   // ===== 自定义键位系统（本地持久化 + 冲突自动互换 + 全局逻辑键码映射）=====
@@ -4769,7 +4965,7 @@ class LingShuGame {
             const res = ColonyZones.removeZoneTiles(this, drag.x1, drag.y1, drag.x2, drag.y2);
             if (res?.removedCount > 0) {
               this.audio?.play?.('click');
-              this.toast(`🧹 已清除 ${res.removedCount} 格宗门区域规划`, 'good');
+              this.toast(`已清除 ${res.removedCount} 格宗门区域规划`, 'good');
             }
           } else {
             const opts = this.colonyHud?.getZoneOptions?.(drag.kind)
@@ -4783,7 +4979,7 @@ class LingShuGame {
                 this.colonyHud.update?.();
               }
               this.audio?.play?.('build');
-              this.toast(`📐 已划定【${zName}${cropSuffix}】共 ${res.addedCount || res.zone?.tiles?.length || 0} 格！`, 'good');
+              this.toast(`已划定【${zName}${cropSuffix}】共 ${res.addedCount || res.zone?.tiles?.length || 0} 格！`, 'good');
             } else if (res?.reason) {
               this.toast(`划区未生效：${res.reason}`, 'warn');
             }
@@ -4981,12 +5177,12 @@ class LingShuGame {
     if (!this._devGodMode) {
       if (def.minUnlock && !this.isUnlocked(def.minUnlock)) {
         this.buildSelection = null;
-        this.toast(`🔒 【${def.name}】尚未解锁，请先推进宗门历程后再营造！`, 'warn');
+        this.toast(`[未解锁] 【${def.name}】尚未解锁，请先推进宗门历程后再营造！`, 'warn');
         return;
       }
       if (def.reqTech && !this.hasTech(def.reqTech)) {
         this.buildSelection = null;
-        this.toast(`🔒 【${def.name}】需先在科技树研习前置科技后方可营造！`, 'warn');
+        this.toast(`[未解锁] 【${def.name}】需先在科技树研习前置科技后方可营造！`, 'warn');
         return;
       }
     }
@@ -4994,7 +5190,7 @@ class LingShuGame {
       ? World.hasMountainRock(tile)
       : Boolean(tile.rock || tile.resource?.isMountainRock);
     if (tileHasRock) {
-      this.toast('⛰️ 此处为未挖穿的天然山体岩脉，请先用矿镐开凿洞厅后再营造！', 'warn');
+      this.toast('此处为未挖穿的天然山体岩脉，请先用矿镐开凿洞厅后再营造！', 'warn');
       return;
     }
     if (
@@ -5175,15 +5371,15 @@ class LingShuGame {
 
     if (def.id === 'sect_palace' && !asBlueprint) {
       this.audio.play('gong');
-      this.toast('🏛️ 【太初宗门大殿】已亲手落成！走近大殿宝座按 F 登座，即可开启统筹规划模式！', 'good');
+      this.toast('【太初宗门大殿】已亲手落成！走近大殿宝座按 F 登座，即可开启统筹规划模式！', 'good');
       this.addLog('宗门主殿【太初宗门大殿】巍然落成，走近宝座按 F 即可统御全宗蓝图施工！', 'gold');
     } else if (def.id === 'wonder_taiji') {
       this.audio.play('gong');
-      this.toast('🏯 史诗奇观【太极聚灵塔】竣工！全宗门修为与科研暴涨！', 'good');
+      this.toast('史诗奇观【太极聚灵塔】竣工！全宗门修为与科研暴涨！', 'good');
       this.addLog('世界奇观【太极聚灵塔】拔地而起，灵气贯通天地！', 'gold');
     } else if (def.id === 'wonder_stargate') {
       this.audio.play('gong');
-      this.toast('🌌 终极奇观【飞升星门】竣工！你已引领文明跨入星海飞升纪元！', 'good');
+      this.toast('终极奇观【飞升星门】竣工！你已引领文明跨入星海飞升纪元！', 'good');
       this.addLog('【终极胜利】赛博修仙文明飞升星海，万古流芳！仍可继续自由沙盒游玩。', 'gold');
     }
   }
@@ -5323,29 +5519,43 @@ class LingShuGame {
       const fertName = ITEMS[slot.id]?.name || '灵肥';
       if (!tile || distTile > 118) { this._toastToolHint(`距离太远，请走近已垦灵田施撒【${fertName}】！`); return; }
       if (!tile.tilled) { this._toastToolHint(`【${fertName}】只能施于已垦灵田！`); return; }
-      const res = Farming.applyFertilizer(this, `${tx},${ty}`, slot.id);
-      if (res?.ok) {
-        this._markDirty(world, tile);
-        this.notifyTileMutation?.(tx, ty, tile, { layer: 'surface' });
-        this.audio.play('plant');
-        this.triggerPlayerAction('plant', tileCx, tileCy);
-        const meta = FERT_ITEM_META[slot.id];
-        this.spawnParticles(tileCx, tileCy, meta.color, 10, { gravity: 180, vyBias: -70, size: 2 });
-        this.spawnFloat(tileCx, tileCy - 12, `已施【${fertName}】`, meta.color);
-        this.toast(`已施撒【${fertName}】，${meta.effect(res)}！`, 'good');
-        this.syncBackpack();
-        this.ui?.renderHotbar?.();
-        this.ui?.updateHud?.();
-      } else {
-        const msgMap = {
-          cannot_fertilize: slot.id === 'fertilizer'
-            ? '该田块已达金星最高肥力或作物已成熟，无需再施肥'
-            : `该田块已施用【${fertName}】或作物已成熟，无需重复施肥`,
-          insufficient_stock: `行囊中已无【${fertName}】！`,
-          host_only: '联机模式仅房主可操作灵田施肥',
-        };
-        this._toastToolHint(msgMap[res?.reason] || `当前无法对该地块施撒【${fertName}】`);
+      const fertId = slot.id;
+      const isCoopGuest = Boolean(this.multiplayer?.connected && !this.multiplayer.isHost);
+      const handleFertRes = (res) => {
+        if (res?.ok) {
+          if (!isCoopGuest) {
+            this._markDirty(world, tile);
+            this.notifyTileMutation?.(tx, ty, tile, { layer: 'surface' });
+          }
+          this.audio.play('plant');
+          this.triggerPlayerAction('plant', tileCx, tileCy);
+          const meta = FERT_ITEM_META[fertId];
+          this.spawnParticles(tileCx, tileCy, meta.color, 10, { gravity: 180, vyBias: -70, size: 2 });
+          this.spawnFloat(tileCx, tileCy - 12, `已施【${fertName}】`, meta.color);
+          this.toast(`已施撒【${fertName}】，${meta.effect(res)}！`, 'good');
+          this.syncBackpack();
+          this.ui?.renderHotbar?.();
+          this.ui?.updateHud?.();
+        } else {
+          const msgMap = {
+            cannot_fertilize: fertId === 'fertilizer'
+              ? '该田块已达金星最高肥力或作物已成熟，无需再施肥'
+              : `该田块已施用【${fertName}】或作物已成熟，无需重复施肥`,
+            insufficient_stock: `行囊中已无【${fertName}】！`,
+            host_only: '联机模式仅房主可操作灵田施肥',
+          };
+          this._toastToolHint(msgMap[res?.reason] || `当前无法对该地块施撒【${fertName}】`);
+        }
+      };
+      if (isCoopGuest) {
+        const rpcRes = NetAuthority.dispatchCommand(this, 'farming:fertilize', {
+          tx, ty, plotKey: `${tx},${ty}`, fertId,
+        }, { onAck: handleFertRes });
+        if (!rpcRes?.ok) handleFertRes(rpcRes);
+        return;
       }
+      const res = Farming.applyFertilizer(this, `${tx},${ty}`, fertId);
+      handleFertRes(res);
       return;
     }
 
@@ -5915,7 +6125,7 @@ class LingShuGame {
     if (hotIdx >= 0) this.activeHotbar = hotIdx;
     this.audio?.play?.('click');
     const wName = EQUIPMENT.weapons[nextId]?.name || nextId;
-    this.toast(`⚔️ 已切换主兵器：【${wName}】`, 'good');
+    this.toast(`已切换主兵器：【${wName}】`, 'good');
     this.ui?.renderHotbar?.();
     return true;
   }
@@ -6129,8 +6339,30 @@ class LingShuGame {
       return result;
     }
 
+    // 0.30 联机地面赠礼包裹（72px 内按 [F] 发起单胜者原子拾取）
+    if (!result.primary && this._netAuthority?.activeDrops instanceof Map && this._netAuthority.activeDrops.size > 0) {
+      const curLyr = this.activeLayer || 'surface';
+      let bestDrop = null, bestDropDist = 72;
+      for (const drop of this._netAuthority.activeDrops.values()) {
+        if (!drop || !Number.isFinite(drop.x) || !Number.isFinite(drop.y)) continue;
+        if (drop.layer && drop.layer !== curLyr) continue;
+        const d = Math.hypot(drop.x - p.x, drop.y - p.y);
+        if (d <= bestDropDist) { bestDropDist = d; bestDrop = drop; }
+      }
+      if (bestDrop) {
+        const itemName = ITEMS[bestDrop.itemId]?.name || bestDrop.itemId || '物资';
+        result.primary = {
+          kind: 'coop_drop',
+          key: 'F',
+          label: `拾取赠礼【${itemName} ×${bestDrop.qty}】`,
+          target: bestDrop,
+          variant: 'merchant',
+        };
+      }
+    }
+
     // 0.35 联机队友正在驾驶的战车 -> [F] 登上副驾炮塔 360° 狂扫！
-    if (this.activeLayer === 'surface' && this.multiplayer?.connected) {
+    if (!result.primary && this.activeLayer === 'surface' && this.multiplayer?.connected) {
       const peers = Multiplayer.getRemotePlayers?.(this) || [];
       let vehPeer = null, bestVd = 130;
       for (const rp of peers) {
@@ -6474,6 +6706,16 @@ class LingShuGame {
       this.ui?.updateHud?.();
       return;
     }
+    if (primary.kind === 'coop_drop') {
+      const drop = primary.target;
+      const claimRes = NetAuthority.requestClaimCoopDrop(this, drop.dropId);
+      if (claimRes?.ok && !claimRes?.pending) {
+        this.audio?.play?.('coin');
+        this.toast(`[联机赠礼] 已拾取【${ITEMS[drop.itemId]?.name || drop.itemId} ×${drop.qty}】！`, 'good');
+      }
+      this.ui?.updateHud?.();
+      return;
+    }
     if (primary.kind === 'coop_gunner_join') {
       this._joinCoopVehicleGunner(primary.target);
       return;
@@ -6526,7 +6768,7 @@ class LingShuGame {
         this.addItem('credits', 150);
         this.addItem('spirit_stone', 12);
         this.audio.play('coin');
-        this.toast('💰 开启【上古地宫金箱】获得灵石与灵币！', 'good');
+        this.toast('开启【上古地宫金箱】获得灵石与灵币！', 'good');
       }
       return;
     }
@@ -6551,13 +6793,13 @@ class LingShuGame {
         const choices = [];
         if (bondData?.present) {
           choices.push({
-            label: bondData.storyTier ? `✨ 触发全新羁绊剧情（好感 ${bondData.affinity}）` : `💗 羁绊秘话与专属任务 (${bondData.hearts})`,
+            label: bondData.storyTier ? `触发全新羁绊剧情（好感 ${bondData.affinity}）` : `羁绊秘话与专属任务 (${bondData.hearts})`,
             style: 'gold',
             onClick: () => setTimeout(() => openCompanionBondDialogue(this, d), 40),
           });
         }
         choices.push(
-          { label: '📋 打开门人分工面板', style: 'primary', onClick: () => this.ui.openModal('colony', 'disciples') },
+          { label: '打开门人分工面板', style: 'primary', onClick: () => this.ui.openModal('colony', 'disciples') },
           { label: '告辞，继续忙吧', style: 'ghost', onClick: () => {} }
         );
         openNpcDialogue(this, {
@@ -6586,7 +6828,7 @@ class LingShuGame {
       if (!this.isUnlocked('market')) {
         const ch = getUnlockChapterForKey('market');
         this.audio.play('click');
-        this.toast(`🏮 ${primary.target.name || '青云游商'}：「掌门先完成【${ch?.shortTitle || '第一章'}】，老朽的青云灵市便为你盛大开张！」`, 'warn');
+        this.toast(`${primary.target.name || '青云游商'}：「掌门先完成【${ch?.shortTitle || '第一章'}】，老朽的青云灵市便为你盛大开张！」`, 'warn');
         return;
       }
       if (typeof Entities.interactMerchant === 'function') {
@@ -6597,7 +6839,7 @@ class LingShuGame {
       const greet = m.greeting || m.greetings?.[0] || '道友留步！今日青云灵市行情大好，快来看看稀缺种子与灵石宝货！';
       this.audio.play('coin');
       this.ui.openModal('market');
-      this.toast(`🏮 ${m.name || '青云游商'}：「${greet}」`, 'good');
+      this.toast(`${m.name || '青云游商'}：「${greet}」`, 'good');
       return;
     }
     if (primary.kind === 'ruin') {
@@ -6628,7 +6870,7 @@ class LingShuGame {
       this._markDirty(this.getCurrentWorld(), primary.target);
       const rec = getAssemblerRecipe(b.recipeIdx);
       this.audio.play('click');
-      this.toast(`🏭 装配机配方已切换为：【${rec?.label || '默认'}】`, 'good');
+      this.toast(`装配机配方已切换为：【${rec?.label || '默认'}】`, 'good');
       return;
     }
     if (primary.kind === 'collector') {
@@ -6642,6 +6884,25 @@ class LingShuGame {
       return;
     }
     if (primary.kind === 'crop') {
+      if (this.multiplayer?.connected && !this.multiplayer.isHost) {
+        const ctxTx = Number.isInteger(primary.tx) ? primary.tx : primary.target?.x;
+        const ctxTy = Number.isInteger(primary.ty) ? primary.ty : primary.target?.y;
+        NetAuthority.dispatchCommand(this, 'farming:harvest', {
+          tx: ctxTx,
+          ty: ctxTy,
+          plotKey: `${ctxTx},${ctxTy}`,
+        }, {
+          onAck: (ack) => {
+            if (ack?.ok) {
+              this.audio?.play?.('harvest');
+              this.toast(`已收获【${ITEMS[ack.itemId]?.name || ack.itemId} ×${ack.quantity || 1}】！`, 'good');
+              this.ui?.renderHotbar?.();
+              this.ui?.updateHud?.();
+            }
+          },
+        });
+        return;
+      }
       const prevH = this.stats.cropsHarvested || 0;
       if (harvestCropTile(this, primary.target)) {
         if ((this.stats.cropsHarvested || 0) === prevH) this.stats.cropsHarvested = prevH + 1;
@@ -6684,7 +6945,7 @@ class LingShuGame {
     if (!mounted) {
       this.toast('尚未驯服山海灵兽！靠近野生灵兽按 F 喂食或用麻醉镖驯服后可按 Q 施展绝技', 'warn');
     } else {
-      this.toast(`✨ 【${mounted.name}】灵兽绝技蓄力就绪！`, 'good');
+      this.toast(`【${mounted.name}】灵兽绝技蓄力就绪！`, 'good');
     }
   }
 
@@ -6792,7 +7053,7 @@ class LingShuGame {
     p.mountId = near.id;
     near.x = p.x; near.y = p.y;
     this.audio.play('gong');
-    this.toast(`🐎 已骑乘【${near.name}】！`, 'good');
+    this.toast(`已骑乘【${near.name}】！`, 'good');
   }
 
   // ===== 存档与读档 (独立玩家 ID 云端隔离 + LocalStorage 双备份 + JSON 导入导出) =====
@@ -7302,7 +7563,7 @@ class LingShuGame {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       this.audio.play('click');
-      this.toast('📤 已导出宗门存档 JSON 文件，可直接备份或发送给开发者！', 'good');
+      this.toast('已导出宗门存档 JSON 文件，可直接备份或发送给开发者！', 'good');
     } catch (err) {
       this.toast(`导出存档失败：${err?.message || '未知错误'}`, 'warn');
     }
@@ -7995,7 +8256,7 @@ class LingShuGame {
           id: str(mw.id, `mw_${idx + 1}`, 48),
           name: str(mw.name || mw.baseName, '宗门杰作', 64),
           baseName: str(mw.baseName, '宗门杰作', 48),
-          icon: str(mw.icon, '✨', 6),
+          icon: str(mw.icon, '纹', 6),
           itemId: typeof mw.itemId === 'string' && Object.hasOwn(ITEMS, mw.itemId) ? mw.itemId : '',
           year: int(mw.year, candidate.year, 1, 99999),
           day: int(mw.day, candidate.day, 1, 999999),
@@ -8054,7 +8315,7 @@ class LingShuGame {
           const bp = {
             id: str(rawBp.id, `bp_${cleanBps.length + 1}`, 48),
             name: str(rawBp.name, '自定义产线', 24),
-            icon: str(rawBp.icon, '📐', 4),
+            icon: str(rawBp.icon, '图', 4),
             width: Math.min(24, maxX + 1),
             height: Math.min(24, maxY + 1),
             rotation: (((int(rawBp.rotation, 0, -8, 8)) % 4) + 4) % 4,
@@ -8346,7 +8607,7 @@ class LingShuGame {
             day: commDay,
             itemId: o.itemId,
             itemName: str(o.itemName, def.name, 48),
-            icon: str(o.icon, def.icon || '📦', 8),
+            icon: str(o.icon, def.icon || '物', 8),
             qty: rawQty,
             premiumMult,
             rewardCredits,
@@ -8744,12 +9005,12 @@ class LingShuGame {
     if (!hasFrozen && this._autosaveSuspended && opts?.auto) {
       return { ok: false, skipped: 'loop_error_suspended', reason: 'loop_error_suspended', slot };
     }
-    // P0-01 / P1-17：客机隔离联机世界不仅禁止自动存档，连手动 saveGame('autosave', { auto: false }) 与 F5 快存也严禁覆写单人 autosave / autosave_backup！
-    const isGuestCoopIsolated = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
+    // P0-01 / P1-17 / v3.5：联机隔离世界（含客机晋升新房主期间 _coopSaveIsolated）严禁覆写单人 autosave / autosave_backup！
+    const isGuestCoopIsolated = !!(this._coopSaveIsolated || this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
     if (!hasFrozen && isGuestCoopIsolated) {
       if (opts?.auto || slot === 'autosave') {
         if (!opts?.auto && !opts?.silent) {
-          this.toast('🌐 当前处于联机隔离世界，已阻止覆盖你的单人自动存档（autosave）！', 'warn');
+          this.toast('[存档保护] 当前处于联机隔离世界，已阻止覆盖你的单人自动存档（autosave）！', 'warn');
         }
         return { ok: false, skipped: 'coop_guest_isolated', blocked: 'coop_guest_isolated', reason: 'coop_guest_isolated', slot };
       }
@@ -8814,7 +9075,7 @@ class LingShuGame {
         if (localRes.status === 'stale' || localRes.status === 'conflict') {
           staleRejected = true;
           if (localRes.status === 'conflict' && !opts.silent && saveSessionId === this._saveSessionId) {
-            this.toast(`⚠️ 检测到同时间戳存档分歧，已保留原主档并将另一份副本保全至冲突槽 (lingshu_save_conflict_${slot})！`, 'warn');
+            this.toast(`[存档提示] 检测到同时间戳存档分歧，已保留原主档并将另一份副本保全至冲突槽 (lingshu_save_conflict_${slot})！`, 'warn');
           }
           return { ok: false, stale: true, reason: localRes.reason || localRes.status, slot };
         }
@@ -8950,7 +9211,7 @@ class LingShuGame {
       if (postLocalStale() || staleRejected) return { ok: false, stale: true, slot };
       if (!savedLocal && !steamSynced && !serverSaved) {
         if (!opts.silent && saveSessionId === this._saveSessionId && (this._sessionGen || 1) === saveSessionGen) {
-          this.toast('⚠️ 存档写入失败（本地与云端均未成功），请尽快在存读档中心导出存档 JSON！', 'warn');
+          this.toast('[存档异常] 存档写入失败（本地与云端均未成功），请尽快在存读档中心导出存档 JSON！', 'warn');
         }
         return { ok: false, slot, savedLocal: false, serverSaved: false, steamSynced: false };
       }
@@ -8970,8 +9231,8 @@ class LingShuGame {
               : '（已保存至本地浏览器存档，未同步云端）';
         this.toast(
           opts.auto
-            ? `💾 自动存档完成（第 ${this.day} 日）${suffix}`
-            : `💾 已保存至【${slotLbl}】！${suffix}`,
+            ? `自动存档完成（第 ${this.day} 日）${suffix}`
+            : `已保存至【${slotLbl}】！${suffix}`,
           'good'
         );
       }
@@ -9250,7 +9511,7 @@ class LingShuGame {
 
     if (conflictPreserved) {
       try {
-        this.toast(`⚠️ 检测到同时间戳存档分歧，已载入主副本并将另一份安全保留至冲突槽 (lingshu_save_conflict_${slot})！`, 'warn');
+        this.toast(`[存档提示] 检测到同时间戳存档分歧，已载入主副本并将另一份安全保留至冲突槽 (lingshu_save_conflict_${slot})！`, 'warn');
       } catch (_) {}
     }
 
@@ -9311,6 +9572,9 @@ class LingShuGame {
     try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
     this._isCoopIsolatedWorld = false;
     this._inCoopIsolatedWorld = false;
+    this._coopSaveIsolated = false;
+    this.isHost = true;
+    this._suppressGuestIndependentSpawns = false;
     this._coopWorldSeed = null;
     this._coopRoomCode = null;
     this._coopWorldId = null;
@@ -10000,7 +10264,7 @@ class LingShuGame {
     if (remoteFailed) {
       const detail = serverError || ipcError || '远端服务异常';
       this.audio?.play?.('click');
-      this.toast(`⚠️ 本地浏览器已清除【${this.getSaveSlotLabel(slot)}】，但远端删除失败（${detail}），请检查服务后重试！`, 'warn');
+      this.toast(`[存档提示] 本地浏览器已清除【${this.getSaveSlotLabel(slot)}】，但远端删除失败（${detail}），请检查服务后重试！`, 'warn');
       return {
         ok: false,
         slot,
@@ -10012,7 +10276,7 @@ class LingShuGame {
     }
 
     this.audio?.play?.('click');
-    this.toast(`🗑️ 已彻底删除【${this.getSaveSlotLabel(slot)}】及其备份与冲突副本！`, 'good');
+    this.toast(`已彻底删除【${this.getSaveSlotLabel(slot)}】及其备份与冲突副本！`, 'good');
     return { ok: true, slot, serverDeleted, ipcDeleted };
   }
 
@@ -10112,7 +10376,7 @@ class LingShuGame {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       this.audio?.play?.('click');
-      this.toast(`📤 已导出【${this.getSaveSlotLabel(slot)}】最新存档 JSON 文件！`, 'good');
+      this.toast(`已导出【${this.getSaveSlotLabel(slot)}】最新存档 JSON 文件！`, 'good');
       return true;
     } catch (err) {
       this.toast(`导出槽位存档失败：${err?.message || '未知错误'}`, 'warn');
@@ -10190,7 +10454,7 @@ class LingShuGame {
     if (switchToSlot) {
       await this.loadGame(slot);
     } else {
-      this.toast(`📥 已导入【${cleanData.sectName}】至【${this.getSaveSlotLabel(slot)}】！（当前对局未受影响）`, 'good');
+      this.toast(`已导入【${cleanData.sectName}】至【${this.getSaveSlotLabel(slot)}】！（当前对局未受影响）`, 'good');
     }
     return { ok: true, slot, sectName: cleanData.sectName, day: cleanData.day };
   }
@@ -10198,9 +10462,9 @@ class LingShuGame {
   async quickSaveF5() {
     if (!this.running || !this.player) return { ok: false, reason: 'not_running' };
     const slot = SAVE_SLOTS.includes(this.activeSaveSlot) ? this.activeSaveSlot : 'autosave';
-    const isGuestCoopIsolated = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
+    const isGuestCoopIsolated = !!(this._coopSaveIsolated || this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
     if (isGuestCoopIsolated && slot === 'autosave') {
-      this.toast('🌐 当前处于联机隔离世界，已禁止 F5 覆盖单人自动存档（autosave）！', 'warn');
+      this.toast('[存档保护] 当前处于联机隔离世界，已禁止 F5 覆盖单人自动存档（autosave）！', 'warn');
       return { ok: false, skipped: 'coop_guest_isolated', blocked: 'coop_guest_isolated', reason: 'coop_guest_isolated', slot };
     }
     return this.saveGame(slot, { auto: false });
@@ -10211,6 +10475,9 @@ class LingShuGame {
     try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
     this._isCoopIsolatedWorld = false;
     this._inCoopIsolatedWorld = false;
+    this._coopSaveIsolated = false;
+    this.isHost = true;
+    this._suppressGuestIndependentSpawns = false;
     this._coopWorldSeed = null;
     this._coopRoomCode = null;
     this._coopWorldId = null;
@@ -10432,7 +10699,7 @@ class LingShuGame {
 
     const title = document.createElement('div');
     title.style.cssText = 'font-size:18px;font-weight:700;color:#fbbf24;margin-bottom:8px;';
-    title.textContent = '⚠️ 主循环异常熔断保护已触发';
+    title.textContent = '[熔断保护] 主循环异常熔断保护已触发';
 
     const desc = document.createElement('div');
     desc.style.cssText = 'font-size:13px;line-height:1.55;color:#cbd5e1;margin-bottom:12px;';
@@ -10457,7 +10724,7 @@ class LingShuGame {
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.dataset.action = 'copy-diagnostic';
-    copyBtn.textContent = '📋 复制诊断信息';
+    copyBtn.textContent = '复制诊断信息';
     copyBtn.style.cssText = [
       'padding:8px 14px', 'border-radius:4px', 'border:1px solid #64748b',
       'background:#1e293b', 'color:#f8fafc', 'font-size:13px', 'font-weight:600', 'cursor:pointer',
@@ -10475,10 +10742,10 @@ class LingShuGame {
           document.execCommand('copy');
           ta.remove();
         }
-        statusLine.textContent = '✅ 诊断信息已复制到剪贴板。';
+        statusLine.textContent = '诊断信息已复制到剪贴板。';
         statusLine.style.color = '#38f9d7';
       } catch (_) {
-        statusLine.textContent = '⚠️ 浏览器拦截了自动复制，请手动选中上方报错信息。';
+        statusLine.textContent = '浏览器拦截了自动复制，请手动选中上方报错信息。';
         statusLine.style.color = '#fbbf24';
       }
     });
@@ -10486,7 +10753,7 @@ class LingShuGame {
     const loadBtn = document.createElement('button');
     loadBtn.type = 'button';
     loadBtn.dataset.action = 'load-last-good-save';
-    loadBtn.textContent = '🔄 读取上次安全存档';
+    loadBtn.textContent = '读取上次安全存档';
     loadBtn.style.cssText = [
       'padding:8px 16px', 'border-radius:4px', 'border:1px solid #e6bc66',
       'background:#92400e', 'color:#fef3c7', 'font-size:13px', 'font-weight:700', 'cursor:pointer',
@@ -10626,6 +10893,10 @@ class LingShuGame {
           this.canvas.height = window.innerHeight;
         }
         updateSpaceBattle(this, rawDt);
+        try {
+          Multiplayer.updateMultiplayer?.(this, rawDt);
+          NetAuthority.tickNetAuthority?.(this, rawDt);
+        } catch (_) {}
         const _r0 = performance.now();
         renderSpaceBattle(this.renderer.ctx, this.canvas, this);
         this._recordFrameMetrics(now, performance.now() - _r0);
@@ -10659,6 +10930,10 @@ class LingShuGame {
         }
         this._pollGamepad();
         Realm.updateSecretRealm?.(this, rawDt);
+        try {
+          Multiplayer.updateMultiplayer?.(this, rawDt);
+          NetAuthority.tickNetAuthority?.(this, rawDt);
+        } catch (_) {}
         const _r0 = performance.now();
         Realm.renderSecretRealm?.(this.renderer.ctx, this.canvas, this);
         this._recordFrameMetrics(now, performance.now() - _r0);
@@ -10798,13 +11073,21 @@ class LingShuGame {
           this._footstepTimer = 0.14;
         }
 
+        const suppressGuestSpawns = Boolean(
+          this._suppressGuestIndependentSpawns
+          || (this.multiplayer?.connected && !this.multiplayer?.isHost)
+        );
         Ranching.updateRanching(this, simDt);
         try { DwarfFortress.updateFortress?.(this, simDt); } catch (_) {}
-        try { LivingWorld.updateLivingWorld?.(this, simDt); } catch (_) {}
-        try { ColonySim.updateColonySim?.(this, simDt); } catch (_) {}
+        if (!suppressGuestSpawns) {
+          try { LivingWorld.updateLivingWorld?.(this, simDt); } catch (_) {}
+          try { ColonySim.updateColonySim?.(this, simDt); } catch (_) {}
+        }
         try { CoreOverhaul.updateCoreOverhaul?.(this, simDt); } catch (_) {}
-        updateDisciples(this, simDt);
-        try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
+        if (!suppressGuestSpawns) {
+          updateDisciples(this, simDt);
+          try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
+        }
         updateBeasts(this, simDt);
         try { Anatomy.updateAnatomy?.(this, simDt); } catch (_) {}
         try { ScavengeMod.updateScavengeMod?.(this, simDt); } catch (_) {}
@@ -10821,20 +11104,31 @@ class LingShuGame {
         try { Expeditions.updateExpedition?.(this, simDt); } catch (_) {}
         const power = Factory.computePowerSnapshot(this, simDt);
         updateCombatAndEnemies(this, simDt);
-        Factory.updateFactory(this, simDt, power);
+        if (!suppressGuestSpawns) {
+          Factory.updateFactory(this, simDt, power);
+        }
         // updateSectFormation 读取 game.power；战损使电网重算时使用最新快照。
         Formation.updateSectFormation(this, simDt, this.power);
         try { Ecology.updateBasinEcology?.(this, simDt); } catch (_) {}
-        try { PassSiege.updatePassSieges?.(this, simDt); } catch (_) {}
+        if (!suppressGuestSpawns) {
+          try { PassSiege.updatePassSieges?.(this, simDt); } catch (_) {}
+        }
         try { Megastructures.updateMegastructures?.(this, simDt); } catch (_) {}
-        try { OrbitalDescent.updateOrbitalDescent?.(this, simDt); } catch (_) {}
-        try { RaidDirector.updateRaidDirector?.(this, simDt); } catch (_) {}
+        if (!suppressGuestSpawns) {
+          try { OrbitalDescent.updateOrbitalDescent?.(this, simDt); } catch (_) {}
+          try { RaidDirector.updateRaidDirector?.(this, simDt); } catch (_) {}
+        }
         try { SandboxFusion.updateSandboxFusion?.(this, simDt); } catch (_) {}
         if (this.openingDropPods?.length || this.openingScorchMarks?.length) {
           this._updateOpeningDropPods(rawDt);
         }
         const prevSimDay = this.day;
-        updateWorldTimeAndEconomy(this, simDt);
+        if (!suppressGuestSpawns) {
+          updateWorldTimeAndEconomy(this, simDt);
+        } else {
+          // 客机平滑推进本地视觉昼夜时辰（权威日期/季节/血月/入侵由房主同步），严禁客机独立摇骰生成血月与敌袭
+          this.timeOfDay = ((Number(this.timeOfDay) || 8) + simDt * 0.25) % 24;
+        }
         const isNewDawnDay = this.day !== prevSimDay;
         try {
           ArtisanMachines.updateArtisanMachines(this, simDt);
@@ -10842,8 +11136,8 @@ class LingShuGame {
         } catch (_) {}
         evaluateUltimateQuest(this);
 
-        // 每 2 个游戏日自动存档一次（围城使用返程投影，客机隔离世界和异常熔断期间禁止写入）
-        const isGuestCoop = !!(this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
+        // 每 2 个游戏日自动存档一次（围城使用返程投影，客机隔离世界/晋升新房主隔离世界和异常熔断期间禁止写入）
+        const isGuestCoop = !!(this._coopSaveIsolated || this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
         if (!isGuestCoop && !this._autosaveSuspended && this.day >= (this._lastAutoSaveDay || 1) + 2) {
           this._lastAutoSaveDay = this.day;
           this.saveGame('autosave', { auto: true });
@@ -10893,7 +11187,10 @@ class LingShuGame {
         if (ft.life <= 0) this.floats.splice(i, 1);
       }
 
-      try { Multiplayer.updateMultiplayer?.(this, rawDt); } catch (_) {}
+      try {
+        Multiplayer.updateMultiplayer?.(this, rawDt);
+        NetAuthority.tickNetAuthority?.(this, rawDt);
+      } catch (_) {}
       // 若补给箱通过远程弹道/近战在 entities.js 内部爆开授武，实时同步入背包快捷栏
       if (Array.isArray(this.ownedWeapons) && this.ownedEquip && this.ownedWeapons.some(w => EQUIPMENT.weapons?.[w] && !this.ownedEquip.includes(w))) {
         this.syncBackpack();

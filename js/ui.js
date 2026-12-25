@@ -53,6 +53,7 @@ import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
 import * as Vehicles from './vehicles.js';
 import * as Multiplayer from './multiplayer.js';
+import * as NetAuthority from './netAuthority.js';
 import * as Expeditions from './expeditions.js';
 import * as RealmPowers from './realmPowers.js';
 import * as Farming from './farming.js';
@@ -2928,8 +2929,8 @@ export class UIManager {
 
     // 4. 浮动交互提示 + 联机状态钮 + v3.0 条件战况/驾驶/移山敕令条 + 建造/统筹/攻城微条
     const coopBtn = document.getElementById('btnCoopHud');
+    const mpSt = Multiplayer.getMultiplayerStatus?.(g);
     if (coopBtn) {
-      const mpSt = Multiplayer.getMultiplayerStatus?.(g);
       const mpActive = Boolean(mpSt?.connected || mpSt?.connecting || mpSt?.reconnecting);
       coopBtn.classList.toggle('hidden', !this._uiFullMode && !mpActive);
       if (mpSt?.connected) {
@@ -2947,6 +2948,7 @@ export class UIManager {
         if (this.coopChatOpen) this.toggleCoopChatBar(false);
       }
     }
+    this._updateCoopInviteBanner(mpSt);
     this._updateV30HudStrips();
     this._updateV32Hud();
     this.renderPendingLetters();
@@ -4547,16 +4549,23 @@ export class UIManager {
           btn.textContent = hasTable ? '在屠宰台分解' : '需先建造屠宰台';
           btn.disabled = !hasTable || Math.floor(g.inv?.[slot.id] || 0) < 1;
           btn.addEventListener('click', () => {
-            const res = Ranching.butcherCarcass(g, slot.id);
-            if (res?.ok) {
-              g.audio?.play?.('craft');
-              g.syncBackpack?.();
-              this.renderHotbar();
-              this.updateHud();
-            } else {
-              g.toast?.(res?.reason === 'no_butcher_table' ? '请先在营地建造【屠宰台】再分解猎物尸体' : '当前无法分解该尸体', 'warn');
+            const onRes = (res) => {
+              if (res?.ok) {
+                g.audio?.play?.('craft');
+                g.syncBackpack?.();
+                this.renderHotbar();
+                this.updateHud();
+              } else {
+                g.toast?.(res?.reason === 'no_butcher_table' ? '请先在营地建造【屠宰台】再分解猎物尸体' : '当前无法分解该尸体', 'warn');
+              }
+              refreshView();
+            };
+            if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+              const rpcRes = NetAuthority.dispatchCommand(g, 'ranching:butcher', { carcassId: slot.id }, { onAck: onRes });
+              if (!rpcRes?.ok) onRes(rpcRes);
+              return;
             }
-            refreshView();
+            onRes(Ranching.butcherCarcass(g, slot.id));
           });
           actions.appendChild(btn);
         } else if (isTrappedCage) {
@@ -4603,20 +4612,27 @@ export class UIManager {
           btn.textContent = '砸开晶簇';
           btn.disabled = Math.floor(g.inv?.[slot.id] || 0) < 1;
           btn.addEventListener('click', () => {
-            const res = ArtisanMachines.crackGeode(g, slot.id);
-            if (res?.ok) {
-              const lootName = ITEMS[res.itemId]?.name || res.itemId;
-              const rareTag = res.isRare ? '【稀世古物】' : '';
-              g.audio?.play?.(res.isRare ? 'gong' : 'coin');
-              g.toast?.(`砸开【${def.name}】，收获${rareTag}【${lootName}】×${res.count}！`, 'good');
-              this.updateHud();
-            } else {
-              const msg = res?.reason === 'host_only' ? '联机客机暂不可敲开晶簇'
-                : res?.reason === 'insufficient_stock' ? '晶簇库存不足'
-                : '当前无法砸开该晶簇';
-              g.toast?.(msg, 'warn');
+            const onRes = (res) => {
+              if (res?.ok) {
+                const lootName = ITEMS[res.itemId]?.name || res.itemId;
+                const rareTag = res.isRare ? '【稀世古物】' : '';
+                g.audio?.play?.(res.isRare ? 'gong' : 'coin');
+                g.toast?.(`砸开【${def.name}】，收获${rareTag}【${lootName}】×${res.count}！`, 'good');
+                this.updateHud();
+              } else {
+                const msg = res?.reason === 'host_only' ? '联机客机暂不可敲开晶簇'
+                  : res?.reason === 'insufficient_stock' ? '晶簇库存不足'
+                  : '当前无法砸开该晶簇';
+                g.toast?.(msg, 'warn');
+              }
+              refreshView();
+            };
+            if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+              const rpcRes = NetAuthority.dispatchCommand(g, 'artisan:crack_geode', { geodeId: slot.id }, { onAck: onRes });
+              if (!rpcRes?.ok) onRes(rpcRes);
+              return;
             }
-            refreshView();
+            onRes(ArtisanMachines.crackGeode(g, slot.id));
           });
           actions.appendChild(btn);
         } else if (pastoralBuffDef) {
@@ -4627,20 +4643,32 @@ export class UIManager {
           btn.textContent = '享用仙膳';
           btn.disabled = Math.floor(g.inv?.[slot.id] || 0) < 1;
           btn.addEventListener('click', () => {
-            const res = ArtisanMachines.consumePastoralDish(g, slot.id);
-            if (res?.ok) {
-              const bDef = res.buff || pastoralBuffDef;
-              const dur = Math.round(bDef?.durationSec || 0);
-              g.audio?.play?.('harvest');
-              g.toast?.(`享用【${def.name}】，获得增益【${bDef?.name || '仙膳祝福'}】（${dur}秒）！`, 'good');
-              this.updateHud();
-            } else {
-              const msg = res?.reason === 'host_only' ? '联机客机暂不可直接享用'
-                : res?.reason === 'insufficient_stock' ? '仙膳库存不足'
-                : '当前无法享用该仙膳';
-              g.toast?.(msg, 'warn');
+            const onRes = (res) => {
+              if (res?.ok) {
+                const bDef = res.buff || pastoralBuffDef;
+                const dur = Math.round(bDef?.durationSec || 0);
+                g.audio?.play?.('harvest');
+                g.toast?.(`享用【${def.name}】，获得增益【${bDef?.name || '仙膳祝福'}】（${dur}秒）！`, 'good');
+                this.updateHud();
+              } else {
+                const msg = res?.reason === 'host_only' ? '联机客机暂不可直接享用'
+                  : res?.reason === 'insufficient_stock' ? '仙膳库存不足'
+                  : '当前无法享用该仙膳';
+                g.toast?.(msg, 'warn');
+              }
+              refreshView();
+            };
+            if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+              const rpcRes = NetAuthority.dispatchCommand(g, 'artisan:consume_dish', {
+                itemId: slot.id,
+                x: g.player?.x ?? 0,
+                y: g.player?.y ?? 0,
+                layer: g.activeLayer || 'surface',
+              }, { onAck: onRes });
+              if (!rpcRes?.ok) onRes(rpcRes);
+              return;
             }
-            refreshView();
+            onRes(ArtisanMachines.consumePastoralDish(g, slot.id));
           });
           actions.appendChild(btn);
         } else if (/^boss_summon_/.test(slot.id) && Object.hasOwn(BossPatterns.BOSS_SUMMON_MAP || {}, slot.id)) {
@@ -4794,6 +4822,12 @@ export class UIManager {
             compBtn.textContent = '沤肥(+2)';
             compBtn.disabled = (g.inv[slot.id] || 0) < 1;
             compBtn.addEventListener('click', () => {
+              if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+                NetAuthority.dispatchCommand(g, 'fusion:compost', { itemId: slot.id, qty: 1 }, {
+                  onAck: () => refreshView(),
+                });
+                return;
+              }
               SandboxFusion.compostPerishableItem(g, slot.id, 1);
               refreshView();
             });
@@ -5784,17 +5818,24 @@ export class UIManager {
           g.toast('材料不足，请查看红色缺料项', 'warn');
           return;
         }
-        const result = SandboxFusion.craftRecipe(g, r.id, qty);
-        if (!result.ok) {
-          g.toast(result.reason === 'host_only' ? '请由掌门主持炼制' : '未能成炉，材料已保留', 'warn');
+        const onCraftRes = (result) => {
+          if (!result?.ok) {
+            g.toast(result?.reason === 'host_only' ? '请由掌门主持炼制' : '未能成炉，材料已保留', 'warn');
+            return;
+          }
+          const { critDouble, outMult: craftMult = 1, protoRes } = result;
+          g.audio.play('harvest');
+          const outTxt = Object.entries(r.out).map(([k, v]) => `${ITEMS[k]?.name || k}×${v * qty * craftMult}`).join(' ');
+          g.toast(`炼制完成 (×${qty})${critDouble ? '【百工双成暴击！】' : ''}：${outTxt}${protoRes?.discovered ? ' · 首次顿悟 +10科研/+12道心' : ''}`, 'good');
+          evaluateTutorial(g);
+          this.renderModal();
+        };
+        if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+          const rpcRes = NetAuthority.dispatchCommand(g, 'fusion:craft', { recipeId: r.id, qty, inputs: r.in }, { onAck: onCraftRes });
+          if (!rpcRes?.ok) onCraftRes(rpcRes);
           return;
         }
-        const { critDouble, outMult: craftMult, protoRes } = result;
-        g.audio.play('harvest');
-        const outTxt = Object.entries(r.out).map(([k, v]) => `${ITEMS[k]?.name || k}×${v * qty * craftMult}`).join(' ');
-        g.toast(`炼制完成 (×${qty})${critDouble ? '【百工双成暴击！】' : ''}：${outTxt}${protoRes?.discovered ? ' · 首次顿悟 +10科研/+12道心' : ''}`, 'good');
-        evaluateTutorial(g);
-        this.renderModal();
+        onCraftRes(SandboxFusion.craftRecipe(g, r.id, qty));
       };
 
       const makeRecipeCard = (r) => {
@@ -6120,16 +6161,28 @@ export class UIManager {
                   : '服用 / 使用';
         btn.addEventListener('click', () => {
           if (isPastoralDishItem) {
-            const res = ArtisanMachines.consumePastoralDish(g, id);
-            if (res?.ok) {
-              const bDef = res.buff || PASTORAL_DISH_BUFFS[id];
-              g.audio?.play?.('harvest');
-              g.toast?.(`享用【${def.name}】，获得增益【${bDef?.name || '仙膳祝福'}】（${Math.round(bDef?.durationSec || 0)}秒）！`, 'good');
-              this.updateHud();
-            } else {
-              g.toast?.(res?.reason === 'host_only' ? '联机客机暂不可直接享用' : '当前无法享用该仙膳', 'warn');
+            const onDishRes = (res) => {
+              if (res?.ok) {
+                const bDef = res.buff || PASTORAL_DISH_BUFFS[id];
+                g.audio?.play?.('harvest');
+                g.toast?.(`享用【${def.name}】，获得增益【${bDef?.name || '仙膳祝福'}】（${Math.round(bDef?.durationSec || 0)}秒）！`, 'good');
+                this.updateHud();
+              } else {
+                g.toast?.(res?.reason === 'host_only' ? '联机客机暂不可直接享用' : '当前无法享用该仙膳', 'warn');
+              }
+              this.renderModal();
+            };
+            if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+              const rpcRes = NetAuthority.dispatchCommand(g, 'artisan:consume_dish', {
+                itemId: id,
+                x: g.player?.x ?? 0,
+                y: g.player?.y ?? 0,
+                layer: g.activeLayer || 'surface',
+              }, { onAck: onDishRes });
+              if (!rpcRes?.ok) onDishRes(rpcRes);
+              return;
             }
-            this.renderModal();
+            onDishRes(ArtisanMachines.consumePastoralDish(g, id));
             return;
           }
           g.useConsumable(id);
@@ -7355,6 +7408,15 @@ export class UIManager {
           step.className = `cz-step${val === null ? ' unlimited' : ''}`;
           const set = (next) => {
             if (!canSetLimit) { g.toast?.('畜牧模块尚未就绪', 'warn'); return; }
+            if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+              NetAuthority.dispatchCommand(g, 'ranching:set_slaughter_limit', { speciesId: sid, field, value: next }, {
+                onAck: () => {
+                  g.audio?.play?.('click');
+                  keepScroll();
+                },
+              });
+              return;
+            }
             Ranching.setAutoSlaughterLimit(g, sid, field, next);
             g.audio?.play?.('click');
             keepScroll();
@@ -7744,7 +7806,7 @@ export class UIManager {
       const res = Kinship.triggerMasterworkCreation?.(g, !!g._devGodMode ? { force: true } : false);
       if (res && !res.ok) {
         if (res.reason === 'cooldown') {
-          g.toast(`⏳ 同门巧匠仍在沉淀灵感，还需冷却 ${this._safeInt(res.remaining, 1)} 秒方可再次共铸！`, 'warn');
+          g.toast(`同门巧匠仍在沉淀灵感，还需冷却 ${this._safeInt(res.remaining, 1)} 秒方可再次共铸！`, 'warn');
         } else if (res.reason === 'no_close_friends') {
           g.toast('尚无友情 ≥60 的同门挚友（门人同场施工、围炉夜话、演武切磋与搀扶急救会自然加深友情！）', 'warn');
         } else if (res.reason === 'not_enough_disciples') {
@@ -8131,7 +8193,7 @@ export class UIManager {
         const prevBtn = document.createElement('button');
         prevBtn.type = 'button';
         prevBtn.className = 'cosmos-scale-btn';
-        prevBtn.textContent = '◀';
+        prevBtn.textContent = '<';
         prevBtn.title = '上一页星域尺度';
         prevBtn.disabled = scalePage <= 0;
         prevBtn.addEventListener('click', () => {
@@ -8174,7 +8236,7 @@ export class UIManager {
         const nextBtn = document.createElement('button');
         nextBtn.type = 'button';
         nextBtn.className = 'cosmos-scale-btn';
-        nextBtn.textContent = `▶ ${scalePage + 1}/${totalPages}`;
+        nextBtn.textContent = `> ${scalePage + 1}/${totalPages}`;
         nextBtn.title = '下一页星域尺度';
         nextBtn.disabled = scalePage >= totalPages - 1;
         nextBtn.addEventListener('click', () => {
@@ -8305,7 +8367,7 @@ export class UIManager {
       const head = document.createElement('div');
       head.className = 'v29-collapse-head';
       head.innerHTML = `
-        <span class="v29-collapse-title">${this.passEcoCollapsed ? '▶' : '▼'} 四关镇山河 & 流域山灵</span>
+        <span class="v29-collapse-title">${this.passEcoCollapsed ? '[+]' : '[-]'} 四关镇山河 & 流域山灵</span>
         <div class="v29-head-pills">
           ${unlockedPass && passSummary ? `<span class="v29-pill jade">稳固关隘 ${this._safeInt(passSummary.securedCount, 0)}/4</span>` : ''}
           ${unlockedPass && passSummary?.totalDailyToll > 0 ? `<span class="v29-pill gold">关市税 +${this._safeInt(passSummary.totalDailyToll, 0)}/日</span>` : ''}
@@ -10438,7 +10500,7 @@ export class UIManager {
       testBtn?.addEventListener('click', async () => {
         syncLlmCfg();
         testBtn.disabled = true;
-        testBtn.textContent = '⏳ 测试中...';
+        testBtn.textContent = '测试中...';
         statusEl.className = 'llm-test-status';
         statusEl.textContent = '正在探测本地模型接口...';
         let ok = false, msg = '';
@@ -10650,7 +10712,7 @@ export class UIManager {
     resumeBtn.type = 'button';
     resumeBtn.id = 'btnPauseResume';
     resumeBtn.className = 'btn-primary pause-menu-btn';
-    resumeBtn.textContent = '▶ 继续宗门修行 [Esc]';
+    resumeBtn.textContent = '继续宗门修行 [Esc]';
     resumeBtn.addEventListener('click', () => {
       g.audio?.play?.('click');
       this.closeModal();
@@ -10723,7 +10785,7 @@ export class UIManager {
     const renderSeq = ++this._saveCenterRenderSeq;
     const loadingDiv = document.createElement('div');
     loadingDiv.style.cssText = 'padding:18px;text-align:center;color:var(--text-muted);font-size:12.5px;';
-    loadingDiv.textContent = '⏳ 正在读取 6 个宗门存档槽位...';
+    loadingDiv.textContent = '正在读取 6 个宗门存档槽位...';
     bodyEl.appendChild(loadingDiv);
 
     const seasonNames = ['春', '夏', '秋', '冬'];
@@ -10840,7 +10902,7 @@ export class UIManager {
             const okBtn = ev.currentTarget;
             if (okBtn) {
               okBtn.disabled = true;
-              okBtn.textContent = act === 'save' ? '⏳ 保存中...' : act === 'delete' ? '⏳ 删除中...' : '⏳ 读取中...';
+              okBtn.textContent = act === 'save' ? '保存中...' : act === 'delete' ? '删除中...' : '读取中...';
             }
             this._saveCenterConfirm = null;
             if (act === 'save') {
@@ -10873,7 +10935,7 @@ export class UIManager {
               drawSlots(slots);
             } else {
               saveBtn.disabled = true;
-              saveBtn.textContent = '⏳ 保存中...';
+              saveBtn.textContent = '保存中...';
               await g.saveGame(s.slot, { auto: false });
               this._renderSaveCenterBody(bodyEl);
             }
@@ -12130,7 +12192,7 @@ export class UIManager {
           <span style="margin-left:8px;font-size:12px;color:#a7f3d0;">领队：${this._esc(cv.leaderName || '行商特使')}</span>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <span class="throughput-pill">⏰ 停驻至 ${cv.departHour || 22}:00</span>
+          <span class="throughput-pill">停驻至 ${cv.departHour || 22}:00</span>
           <span class="throughput-pill">风水 ${this._esc(cv.fengshuiGrade || '吉')}${cv.discountPct > 0 ? ` · 享 ${cv.discountPct}% 折扣` : ''}</span>
           <span class="throughput-pill">灵币 ${Math.floor(g.inv?.credits || 0)}</span>
         </div>
@@ -12880,7 +12942,7 @@ export class UIManager {
 
           const tag = document.createElement('div');
           tag.className = 'unlock-banner-tag';
-          tag.textContent = `${tierName} · ${speedBonus ? `极速 ${clearSec}s` : `⏱ ${clearSec}s`}`;
+          tag.textContent = `${tierName} · ${speedBonus ? `极速 ${clearSec}s` : `用时 ${clearSec}s`}`;
 
           const title = document.createElement('div');
           title.className = 'unlock-banner-title';
@@ -13346,7 +13408,7 @@ export class UIManager {
         const togBtn = document.createElement('button');
         togBtn.type = 'button';
         togBtn.className = inst.active ? 'btn-secondary btn-sm' : 'btn-primary btn-sm';
-        togBtn.textContent = inst.active ? '⏸ 关闭' : '启动';
+        togBtn.textContent = inst.active ? '关闭' : '启动';
         togBtn.addEventListener('click', () => {
           Anatomy.toggleBionic?.(g, def.id);
           this.renderModal();
@@ -13645,7 +13707,7 @@ export class UIManager {
         const pipsHtml = (Megastructures.MEGA_STAGES || []).map(st => {
           const done = m.commissioned || m.stage > st.stage;
           const cur = !m.commissioned && m.stage === st.stage;
-          return `<span class="v30-stage-pip ${done ? 'done' : ''}">${done ? '√' : cur ? '▶' : '○'} ${st.stage}.${st.name}</span>`;
+          return `<span class="v30-stage-pip ${done ? 'done' : ''}">${done ? '[已]' : cur ? '[当前]' : '[待]'} ${st.stage}.${st.name}</span>`;
         }).join('');
         card.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
@@ -14338,7 +14400,7 @@ export class UIManager {
     const head = document.createElement('div');
     head.className = 'v29-collapse-head';
     head.innerHTML = `
-      <span class="v29-collapse-title">${this.v30WorldBarCollapsed ? '▶' : '▼'} 天机威胁 · 三幕天外升维链 · 巡天母舰</span>
+      <span class="v29-collapse-title">${this.v30WorldBarCollapsed ? '[+]' : '[-]'} 天机威胁 · 三幕天外升维链 · 巡天母舰</span>
       <div class="v29-head-pills">
         <span class="v29-pill" style="border-color:${this._esc(ts.tierColor || '#fbbf24')};color:${this._esc(ts.tierColor || '#fbbf24')}">威胁 ${this._safeInt(ts.score, 0)} · ${this._esc(ts.tierLabel || '平静')}</span>
         <span class="v29-pill sky">天外升维 ${completedActs.length}/3 幕</span>
@@ -14495,21 +14557,146 @@ export class UIManager {
     }
   }
 
+  _updateCoopInviteBanner(mpSt) {
+    const g = this.game;
+    const realmInv = mpSt?.connected && mpSt?.pendingRealmInvite && !Realm.isSecretRealmActive?.(g)
+      ? mpSt.pendingRealmInvite
+      : null;
+    const spaceInv = mpSt?.connected && mpSt?.pendingSpaceInvite && !SpaceBattle.isSpaceBattleActive?.(g)
+      ? mpSt.pendingSpaceInvite
+      : null;
+
+    let banner = document.getElementById('coopEndgameInviteBanner');
+    if (!realmInv && !spaceInv) {
+      if (banner) banner.classList.add('hidden');
+      this._lastCoopInviteSig = '';
+      return;
+    }
+
+    const sig = `${realmInv?.runId || ''}|${spaceInv?.battleId || ''}`;
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'coopEndgameInviteBanner';
+      banner.style.cssText = 'position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:72;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 12px;border-radius:10px;border:1px solid rgba(56,249,215,0.65);background:rgba(10,18,28,0.94);box-shadow:0 8px 24px rgba(0,0,0,0.45);color:#e2e8f0;font-size:12px;';
+      document.body.appendChild(banner);
+    }
+    banner.classList.remove('hidden');
+    if (this._lastCoopInviteSig === sig) return;
+    this._lastCoopInviteSig = sig;
+    banner.innerHTML = '';
+
+    if (realmInv) {
+      const themeName = Realm.REALM_THEMES?.[realmInv.themeId]?.name || '上古秘境';
+      const span = document.createElement('span');
+      span.innerHTML = `<b style="color:#fde68a;">[秘境邀约]</b> ${this._esc(realmInv.hostName || '仙友')} 邀请共闯 6 层【${this._esc(themeName)}】`;
+      const btnJoin = document.createElement('button');
+      btnJoin.type = 'button';
+      btnJoin.className = 'btn-primary btn-sm';
+      btnJoin.textContent = '加入 6 层上古秘境';
+      btnJoin.addEventListener('click', () => {
+        Multiplayer.acceptPendingRealmInvite?.(g);
+        this.updateHud();
+      });
+      const btnDismiss = document.createElement('button');
+      btnDismiss.type = 'button';
+      btnDismiss.className = 'btn-secondary btn-sm';
+      btnDismiss.textContent = '暂缓';
+      btnDismiss.addEventListener('click', () => {
+        if (g.multiplayer) g.multiplayer.pendingRealmInvite = null;
+        this.updateHud();
+      });
+      banner.append(span, btnJoin, btnDismiss);
+    }
+
+    if (spaceInv) {
+      const span = document.createElement('span');
+      span.innerHTML = `<b style="color:#38f9d7;">[星战邀约]</b> ${this._esc(spaceInv.hostName || '仙友')} 开启深空会战【${this._esc(spaceInv.targetName || '星域战场')}】`;
+      const btnJoin = document.createElement('button');
+      btnJoin.type = 'button';
+      btnJoin.className = 'btn-primary btn-sm';
+      btnJoin.textContent = '跃迁参战 360° 深空星舰战';
+      btnJoin.addEventListener('click', () => {
+        Multiplayer.acceptPendingSpaceInvite?.(g);
+        this.updateHud();
+      });
+      const btnDismiss = document.createElement('button');
+      btnDismiss.type = 'button';
+      btnDismiss.className = 'btn-secondary btn-sm';
+      btnDismiss.textContent = '暂缓';
+      btnDismiss.addEventListener('click', () => {
+        if (g.multiplayer) g.multiplayer.pendingSpaceInvite = null;
+        this.updateHud();
+      });
+      banner.append(span, btnJoin, btnDismiss);
+    }
+  }
+
+  _buildTitleLaunchOptions(nick = '') {
+    const cw = this._cwState || null;
+    const sectInput = document.getElementById('inputSectName')?.value?.trim() || '';
+    const nameInput = document.getElementById('inputPlayerName')?.value?.trim() || '';
+    const originInput = document.getElementById('selectOrigin')?.value || '';
+    const storytellerInput = document.getElementById('selectStoryteller')?.value || '';
+
+    const playerName = (String(nick || '').trim() || cw?.playerHero?.name || cw?.playerName || nameInput || '御剑仙友').slice(0, 14);
+    const sectName = (cw?.sectName || sectInput || '万象联机宗').slice(0, 20);
+    const origin = originInput || 'cultivator';
+    const storyteller = cw?.storyteller || storytellerInput || 'classic_chronicler';
+    const colonists = Array.isArray(cw?.colonists) && cw.colonists.length > 0
+      ? cw.colonists
+      : (Array.isArray(this._rolledStartingColonists) ? this._rolledStartingColonists : null);
+
+    let playerAppearance = null;
+    let playerProfile = null;
+    if (cw?.playerHero && typeof cw.playerHero === 'object') {
+      const hero = cw.playerHero;
+      if (hero.appearance && typeof hero.appearance === 'object') {
+        playerAppearance = { ...hero.appearance };
+      }
+      playerProfile = {
+        ...hero,
+        name: playerName,
+        ...(playerAppearance ? { appearance: { ...playerAppearance } } : {}),
+      };
+    }
+
+    if (playerAppearance) {
+      try {
+        window.localStorage?.setItem('lingshu_coop_appearance', JSON.stringify(playerAppearance));
+      } catch (_) {}
+    } else {
+      try {
+        const raw = window.localStorage?.getItem('lingshu_coop_appearance');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') playerAppearance = parsed;
+        }
+      } catch (_) {}
+    }
+
+    return {
+      sectName,
+      playerName,
+      origin,
+      guided: false,
+      skipPrologue: true,
+      storyteller,
+      ...(colonists ? { colonists, startingColonists: colonists } : {}),
+      ...(playerAppearance ? { playerAppearance } : {}),
+      ...(playerProfile ? { playerProfile } : {}),
+    };
+  }
+
   _renderCoopModalBody(bodyEl) {
     const g = this.game;
     const shell = document.createElement('div');
     shell.className = 'coop-modal-shell';
     bodyEl.appendChild(shell);
 
-    const ensureWorldStarted = (nick) => {
+    const ensureWorldStarted = (nick, extraOpts = {}) => {
       if (!g.running) {
-        g.startNewGame({
-          sectName: '万象联机宗',
-          playerName: nick || '御剑仙友',
-          origin: 'cultivator',
-          guided: false,
-          skipPrologue: true,
-        });
+        const launchOpts = this._buildTitleLaunchOptions(nick);
+        g.startNewGame({ ...launchOpts, ...extraOpts });
       }
     };
 
@@ -14518,7 +14705,7 @@ export class UIManager {
       const st = Multiplayer.getMultiplayerStatus?.(g) || { active: false, connected: false, peers: [] };
       const curNickEl = shell.querySelector('#coopNickInput');
       const curCodeEl = shell.querySelector('#coopJoinCodeInput');
-      const typedNick = curNickEl ? curNickEl.value : (st.nickname || g.player?.name || '太初掌门');
+      const typedNick = curNickEl ? curNickEl.value : (st.nickname || g.player?.name || this._cwState?.playerHero?.name || '太初掌门');
       const typedCode = curCodeEl ? curCodeEl.value : '';
       const activeId = document.activeElement?.id || '';
 
@@ -14544,10 +14731,12 @@ export class UIManager {
           </div>
           <div class="coop-invite-row">
             <input id="coopInviteUrlInput" class="coop-invite-input" type="text" readonly value="${this._esc(st.inviteUrl)}" />
-            <button type="button" id="btnCopyCoopInvite" class="btn-primary btn-sm">复制微信邀请链接</button>
+            <button type="button" id="btnCopyCoopInvite" class="btn-primary btn-sm">复制邀请链接</button>
           </div>
+          <div id="coopPendingInvitesSlot"></div>
           <div style="font-size:11.5px;color:#cbd5e1;font-weight:700;">同房仙友 (${st.playerCount}/${st.maxPlayers})</div>
           <div class="coop-peer-list" id="coopPeerList"></div>
+          <div id="coopTreasurySlot"></div>
           <div class="coop-quick-signals" id="coopModalSignals">
             <span style="font-size:11px;color:#94a3b8;">快捷信号 (游戏内按 Enter)：</span>
             <button type="button" class="coop-sig-btn" data-sig="集火！">集火！</button>
@@ -14560,6 +14749,61 @@ export class UIManager {
             <button type="button" id="btnCoopLeaveRoom" class="btn-danger btn-sm">退出房间</button>
           </div>
         `;
+
+        // 1) 终局联机邀约条 (6 层上古秘境 / 360° 深空星舰战)
+        const invSlot = card.querySelector('#coopPendingInvitesSlot');
+        if (invSlot && (st.pendingRealmInvite || st.pendingSpaceInvite)) {
+          const invBox = document.createElement('div');
+          invBox.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:8px;border:1px solid rgba(56,249,215,0.45);background:rgba(12,26,38,0.82);margin:4px 0;';
+          if (st.pendingRealmInvite) {
+            const ri = st.pendingRealmInvite;
+            const themeName = Realm.REALM_THEMES?.[ri.themeId]?.name || '上古秘境';
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+            row.innerHTML = `<span style="font-size:11.5px;color:#fde68a;">[秘境邀约] ${this._esc(ri.hostName || '仙友')} 开启 6 层【${this._esc(themeName)}】</span>`;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = 'btnCoopJoinRealmInvite';
+            btn.className = 'btn-primary btn-sm';
+            btn.textContent = '加入 6 层上古秘境';
+            btn.addEventListener('click', () => {
+              const res = Multiplayer.acceptPendingRealmInvite?.(g);
+              if (res?.ok) {
+                this.closeModal();
+                this.updateHud();
+              } else {
+                g.toast('加入秘境失败，请确认邀请仍有效', 'warn');
+              }
+            });
+            row.appendChild(btn);
+            invBox.appendChild(row);
+          }
+          if (st.pendingSpaceInvite) {
+            const si = st.pendingSpaceInvite;
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+            row.innerHTML = `<span style="font-size:11.5px;color:#38f9d7;">[星战邀约] ${this._esc(si.hostName || '仙友')} 发起深空会战【${this._esc(si.targetName || '星域战场')}】</span>`;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = 'btnCoopJoinSpaceInvite';
+            btn.className = 'btn-primary btn-sm';
+            btn.textContent = '跃迁参战 360° 深空星舰战';
+            btn.addEventListener('click', () => {
+              const res = Multiplayer.acceptPendingSpaceInvite?.(g);
+              if (res?.ok) {
+                this.closeModal();
+                this.updateHud();
+              } else {
+                g.toast('跃迁参战失败，请确认星战仍在进行', 'warn');
+              }
+            });
+            row.appendChild(btn);
+            invBox.appendChild(row);
+          }
+          invSlot.appendChild(invBox);
+        }
+
+        // 2) 同房仙友列表
         const peerList = card.querySelector('#coopPeerList');
         const selfChip = document.createElement('div');
         selfChip.className = 'coop-peer-chip';
@@ -14571,6 +14815,126 @@ export class UIManager {
           pc.innerHTML = `<span class="coop-peer-dot" style="background:${this._esc(p.color || '#fbbf24')}"></span><b>${this._esc(p.nickname)}</b><span style="font-size:10px;color:#94a3b8;">${p.isHost ? '房主' : `${Math.round(p.hp || 100)}`}</span>`;
           peerList.appendChild(pc);
         }
+
+        // 3) 宗门共修灵库 (Shared Co-op Treasury) + 原地赠予队友
+        const trSlot = card.querySelector('#coopTreasurySlot');
+        if (trSlot) {
+          const treasury = NetAuthority.ensureCoopTreasury(g);
+          const trBox = document.createElement('div');
+          trBox.style.cssText = 'padding:8px 10px;border-radius:8px;border:1px solid rgba(212,166,82,0.34);background:rgba(15,23,36,0.78);display:flex;flex-direction:column;gap:6px;';
+          const trHead = document.createElement('div');
+          trHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px;';
+          trHead.innerHTML = '<b style="font-size:12px;color:#e6bc66;">宗门共修灵库（房主权威托管 · 存取互通）</b><span style="font-size:10.5px;color:#94a3b8;">点击快速存入/取出或原地赠礼</span>';
+          trBox.appendChild(trHead);
+
+          const trEntries = Object.entries(treasury.items || {}).filter(([, q]) => Number(q) > 0);
+          const trList = document.createElement('div');
+          trList.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;';
+          if (trEntries.length === 0) {
+            trList.innerHTML = '<span style="font-size:11px;color:#94a3b8;">共修灵库暂空，可从下方背包一键存入物资供队友取用。</span>';
+          } else {
+            for (const [itemId, qty] of trEntries.slice(0, 12)) {
+              const name = ITEMS[itemId]?.name || itemId;
+              const pill = document.createElement('div');
+              pill.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border-radius:6px;background:rgba(30,41,59,0.85);border:1px solid rgba(148,163,184,0.22);font-size:11px;';
+              pill.innerHTML = `<span style="color:#fde68a;">${this._esc(name)} ×${Math.floor(qty)}</span>`;
+              const w1 = document.createElement('button');
+              w1.type = 'button';
+              w1.className = 'btn-secondary btn-sm';
+              w1.style.cssText = 'padding:1px 5px;font-size:10px;';
+              w1.textContent = '取1';
+              w1.addEventListener('click', () => {
+                NetAuthority.dispatchCommand(g, 'treasury:withdraw', { itemId, qty: 1 }, {
+                  onAck: (ack) => {
+                    if (ack?.ok) g.toast(`已从共修灵库取出【${name} ×1】`, 'good');
+                    else g.toast(`取出失败（${ack?.reason || '库存不足'}）`, 'warn');
+                    this.updateHud();
+                    draw();
+                  },
+                });
+                if (st.isHost) draw();
+              });
+              pill.appendChild(w1);
+              if (qty >= 10) {
+                const w10 = document.createElement('button');
+                w10.type = 'button';
+                w10.className = 'btn-secondary btn-sm';
+                w10.style.cssText = 'padding:1px 5px;font-size:10px;';
+                w10.textContent = '取10';
+                w10.addEventListener('click', () => {
+                  NetAuthority.dispatchCommand(g, 'treasury:withdraw', { itemId, qty: 10 }, {
+                    onAck: (ack) => {
+                      if (ack?.ok) g.toast(`已从共修灵库取出【${name} ×10】`, 'good');
+                      this.updateHud();
+                      draw();
+                    },
+                  });
+                  if (st.isHost) draw();
+                });
+                pill.appendChild(w10);
+              }
+              trList.appendChild(pill);
+            }
+          }
+          trBox.appendChild(trList);
+
+          // 快捷存入 & 原地赠予行
+          const depCandidates = Object.entries(g.inv || {})
+            .filter(([id, q]) => Math.floor(Number(q) || 0) > 0 && ITEMS[id] && id !== 'science')
+            .sort((a, b) => Number(b[1]) - Number(a[1]))
+            .slice(0, 6);
+          if (depCandidates.length > 0) {
+            const depRow = document.createElement('div');
+            depRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.16);';
+            for (const [itemId, qty] of depCandidates) {
+              const name = ITEMS[itemId]?.name || itemId;
+              const chip = document.createElement('div');
+              chip.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border-radius:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,249,215,0.22);font-size:11px;';
+              chip.innerHTML = `<span style="color:#cbd5e1;">${this._esc(name)}(${Math.floor(qty)})</span>`;
+              const dBtn = document.createElement('button');
+              dBtn.type = 'button';
+              dBtn.className = 'btn-primary btn-sm';
+              dBtn.style.cssText = 'padding:1px 5px;font-size:10px;';
+              const depQty = qty >= 10 ? 5 : 1;
+              dBtn.textContent = `存${depQty}`;
+              dBtn.addEventListener('click', () => {
+                NetAuthority.dispatchCommand(g, 'treasury:deposit', { itemId, qty: depQty }, {
+                  onAck: (ack) => {
+                    if (ack?.ok) g.toast(`已向共修灵库存入【${name} ×${depQty}】`, 'good');
+                    else g.toast(`存入失败（${ack?.reason || '库存不足'}）`, 'warn');
+                    this.updateHud();
+                    draw();
+                  },
+                });
+                if (st.isHost) draw();
+              });
+              const giftBtn = document.createElement('button');
+              giftBtn.type = 'button';
+              giftBtn.className = 'btn-secondary btn-sm';
+              giftBtn.style.cssText = 'padding:1px 5px;font-size:10px;';
+              giftBtn.textContent = '原地赠予队友';
+              giftBtn.addEventListener('click', () => {
+                const dropRes = NetAuthority.dropCoopGift(g, itemId, 1, {
+                  onAck: (ack) => {
+                    if (ack?.ok) g.toast(`已在脚下投放赠礼【${name} ×1】，队友靠近按 [F] 即可拾取！`, 'good');
+                    else g.toast(`投放赠礼失败（${ack?.reason || '库存不足'}）`, 'warn');
+                    this.updateHud();
+                    draw();
+                  },
+                });
+                if (st.isHost && dropRes?.ok) {
+                  g.toast(`已在脚下投放赠礼【${name} ×1】，队友靠近按 [F] 即可拾取！`, 'good');
+                  draw();
+                }
+              });
+              chip.append(dBtn, giftBtn);
+              depRow.appendChild(chip);
+            }
+            trBox.appendChild(depRow);
+          }
+          trSlot.appendChild(trBox);
+        }
+
         card.querySelector('#btnCopyCoopInvite')?.addEventListener('click', () => {
           this._copyTextWithFallback(st.inviteUrl);
         });
@@ -14587,10 +14951,24 @@ export class UIManager {
           draw();
         });
       } else {
+        const previewHero = this._cwState?.playerHero || null;
+        const previewPortrait = (!g.running && previewHero) ? this._getPortraitUrlForDir(previewHero, 'south') : '';
         card.innerHTML = `
           <div style="font-size:12px;color:#ccfbf1;line-height:1.45;">
-            无需注册账号，免费直连云端实时房间！建房后复制邀请链接发给微信好友，点开秒进同屏打怪、砸补给箱、建家开战车！
+            无需注册账号，免费直连联机实时房间（本地/局域网自动直连本机服，公网直连云端仙域）！建房后复制邀请链接发给好友，点开秒进同屏打怪、共修灵库、6 层秘境与深空星舰战！
           </div>
+          ${!g.running ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;border:1px solid rgba(212,166,82,0.32);background:rgba(20,25,38,0.72);">
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${previewPortrait ? `<img src="${previewPortrait}" alt="hero" style="width:32px;height:32px;border-radius:6px;border:1px solid rgba(212,166,82,0.45);image-rendering:pixelated;" />` : ''}
+              <div style="font-size:11px;color:#fde68a;line-height:1.35;">
+                <b>掌门定制形象已就绪</b>
+                <div style="color:#94a3b8;">建房或加入房间时自动携带你的四向 Q 版外观与道号</div>
+              </div>
+            </div>
+            <button type="button" id="btnCoopOpenStudio" class="btn-secondary btn-sm">先去定制形象</button>
+          </div>
+          ` : ''}
           <div class="coop-form-row">
             <span style="font-size:12px;color:#fde68a;font-weight:700;min-width:54px;">我的道号</span>
             <input id="coopNickInput" class="coop-text-input" type="text" maxlength="14" value="${this._esc(typedNick)}" placeholder="输入你的昵称" />
@@ -14607,9 +14985,18 @@ export class UIManager {
           </div>
           ${st.lastError ? `<div style="font-size:11px;color:#fca5a5;">${this._esc(st.lastError)}</div>` : ''}
         `;
+        card.querySelector('#btnCoopOpenStudio')?.addEventListener('click', () => {
+          const nickVal = (card.querySelector('#coopNickInput')?.value || '').trim();
+          if (nickVal && this._cwState) {
+            this._cwState.playerName = nickVal;
+            if (this._cwState.playerHero) this._cwState.playerHero.name = nickVal;
+          }
+          this.closeModal();
+          this._openColonyWizard({ step: 3, selectHero: true });
+        });
         card.querySelector('#btnCoopCreateRoom')?.addEventListener('click', () => {
           const nick = (card.querySelector('#coopNickInput')?.value || '').trim() || '太初掌门';
-          ensureWorldStarted(nick);
+          ensureWorldStarted(nick, { isCoopIsolatedWorld: false });
           const res = Multiplayer.createRoom?.(g, nick);
           if (res?.ok) {
             g.ui?.updateHud?.();
@@ -14623,7 +15010,7 @@ export class UIManager {
             g.toast('请输入好友分享的 6 位房间码！', 'warn');
             return;
           }
-          ensureWorldStarted(nick);
+          ensureWorldStarted(nick, { isCoopIsolatedWorld: true });
           const res = Multiplayer.joinRoom?.(g, code, nick);
           if (res?.ok) {
             g.ui?.updateHud?.();
@@ -14650,10 +15037,10 @@ export class UIManager {
         return;
       }
       const st = Multiplayer.getMultiplayerStatus?.(g);
-      const sig = `${st?.connected ? 1 : 0}:${st?.connecting ? 1 : 0}:${st?.roomCode || ''}:${st?.playerCount || 1}:${st?.isHost ? 1 : 0}:${st?.rttMs || 0}:${(st?.peers || []).map(p => p.playerId).join(',')}`;
+      const sig = `${st?.connected ? 1 : 0}:${st?.connecting ? 1 : 0}:${st?.roomCode || ''}:${st?.playerCount || 1}:${st?.isHost ? 1 : 0}:${st?.rttMs || 0}:${(st?.peers || []).map(p => p.playerId).join(',')}:${st?.coopTreasury?.rev || 0}:${st?.pendingRealmInvite?.runId || ''}:${st?.pendingSpaceInvite?.battleId || ''}`;
       if (sig !== lastSig) {
         lastSig = sig;
-        // 仅当未在输入框键入时自动重绘（连房/进人实时刷新，不打断输入）
+        // 仅当未在输入框键入时自动重绘（连房/进人/灵库变更/邀约到达实时刷新，不打断输入）
         if (st?.connected || st?.connecting || st?.reconnecting) draw();
       }
     }, 650);
@@ -14755,16 +15142,23 @@ export class UIManager {
     brewBtn.disabled = filled.length < 4;
     brewBtn.addEventListener('click', () => {
       const snapshot = [...this._alchemyPotSlots];
-      const res = SandboxFusion.brewAlchemyPot(g, snapshot);
-      if (res?.ok) {
-        evaluateTutorial(g);
-        this._lastAlchemyPotSlots = snapshot;
-        // 成丹后清空鼎位，保证上方原料数与下方保鲜库存 100% 同步零偏差；可点「重装上炉」一键续炼
-        this._alchemyPotSlots = [null, null, null, null];
-        this.renderModal();
-      } else {
-        g.toast('库存不足，请调整鼎位配料', 'warn');
+      const onBrewRes = (res) => {
+        if (res?.ok) {
+          evaluateTutorial(g);
+          this._lastAlchemyPotSlots = snapshot;
+          // 成丹后清空鼎位，保证上方原料数与下方保鲜库存 100% 同步零偏差；可点「重装上炉」一键续炼
+          this._alchemyPotSlots = [null, null, null, null];
+          this.renderModal();
+        } else {
+          g.toast('库存不足，请调整鼎位配料', 'warn');
+        }
+      };
+      if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+        const rpcRes = NetAuthority.dispatchCommand(g, 'fusion:brew_alchemy', { slotItemIds: snapshot }, { onAck: onBrewRes });
+        if (!rpcRes?.ok) onBrewRes(rpcRes);
+        return;
       }
+      onBrewRes(SandboxFusion.brewAlchemyPot(g, snapshot));
     });
     btnGroup.append(clearBtn, repeatBtn, brewBtn);
     actionRow.append(previewEl, btnGroup);
@@ -14828,7 +15222,16 @@ export class UIManager {
       cb.type = 'button'; cb.className = 'btn-secondary btn-sm';
       cb.textContent = '手沤草木灰肥 (+2肥 · 鲜度+25%)';
       cb.disabled = stock < 1;
-      cb.addEventListener('click', () => { SandboxFusion.compostPerishableItem(g, pid, 1); this.renderModal(); });
+      cb.addEventListener('click', () => {
+        if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+          NetAuthority.dispatchCommand(g, 'fusion:compost', { itemId: pid, qty: 1 }, {
+            onAck: () => this.renderModal(),
+          });
+          return;
+        }
+        SandboxFusion.compostPerishableItem(g, pid, 1);
+        this.renderModal();
+      });
       fc.appendChild(cb);
       fGrid.appendChild(fc);
     }
@@ -14890,9 +15293,16 @@ export class UIManager {
         upBtn.type = 'button'; upBtn.className = 'btn-primary btn-sm';
         upBtn.textContent = `淬炼升阶 → ${nextDef.prefix} (${nextDef.shapeLabel})`;
         upBtn.addEventListener('click', () => {
-          const res = SandboxFusion.upgradeToolTier(g, tid);
-          if (!res?.ok) g.toast('淬炼材料或灵石币不足', 'warn');
-          this.renderModal();
+          const onRes = (res) => {
+            if (!res?.ok) g.toast('淬炼材料或灵石币不足', 'warn');
+            this.renderModal();
+          };
+          if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+            const rpcRes = NetAuthority.dispatchCommand(g, 'fusion:upgrade_tool', { toolId: tid }, { onAck: onRes });
+            if (!rpcRes?.ok) onRes(rpcRes);
+            return;
+          }
+          onRes(SandboxFusion.upgradeToolTier(g, tid));
         });
         card.append(costDiv, upBtn);
       } else {
@@ -14916,9 +15326,16 @@ export class UIManager {
         rb.title = rDef.desc;
         rb.textContent = active ? '已铭刻' : `刻·${rDef.shortName}`;
         rb.addEventListener('click', () => {
-          const res = SandboxFusion.engraveToolRune(g, tid, rDef.id);
-          if (!res?.ok) g.toast(`铭刻【${rDef.name}】材料不足（需 ${costTxt}）`, 'warn');
-          this.renderModal();
+          const onRes = (res) => {
+            if (!res?.ok) g.toast(`铭刻【${rDef.name}】材料不足（需 ${costTxt}）`, 'warn');
+            this.renderModal();
+          };
+          if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+            const rpcRes = NetAuthority.dispatchCommand(g, 'fusion:engrave_rune', { toolId: tid, runeId: rDef.id }, { onAck: onRes });
+            if (!rpcRes?.ok) onRes(rpcRes);
+            return;
+          }
+          onRes(SandboxFusion.engraveToolRune(g, tid, rDef.id));
         });
         rLine.append(infoSpan, rb);
         runeRow.appendChild(rLine);
@@ -14957,9 +15374,16 @@ export class UIManager {
       fb.disabled = done || !hasAll;
       fb.textContent = done ? '已合炼大成' : (hasAll ? '立即合炼圣器' : '缺少前置法宝');
       fb.addEventListener('click', () => {
-        const res = SandboxFusion.fuseRelic(g, fDef.id);
-        if (!res?.ok) g.toast('合炼材料或前置法宝不足', 'warn');
-        this.renderModal();
+        const onRes = (res) => {
+          if (!res?.ok) g.toast('合炼材料或前置法宝不足', 'warn');
+          this.renderModal();
+        };
+        if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+          const rpcRes = NetAuthority.dispatchCommand(g, 'fusion:fuse_relic', { fusedId: fDef.id }, { onAck: onRes });
+          if (!rpcRes?.ok) onRes(rpcRes);
+          return;
+        }
+        onRes(SandboxFusion.fuseRelic(g, fDef.id));
       });
       rc.appendChild(fb);
       rGrid.appendChild(rc);
@@ -15029,9 +15453,18 @@ export class UIManager {
     const addBtn = document.createElement('button');
     addBtn.type = 'button'; addBtn.className = 'btn-primary btn-sm'; addBtn.textContent = '+ 添加工单';
     addBtn.addEventListener('click', () => {
-      const res = SandboxFusion.addWorkBill(g, sel.value, { mode: modeSel.value, target: Number(qtyInput.value) || 10 });
-      if (res?.ok) { g.toast('已下达宗门自动排产工单！', 'good'); this.renderModal(); }
-      else g.toast('工单数量已达上限或配方未解锁', 'warn');
+      const onRes = (res) => {
+        if (res?.ok) { g.toast('已下达宗门自动排产工单！', 'good'); this.renderModal(); }
+        else g.toast('工单数量已达上限或配方未解锁', 'warn');
+      };
+      if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+        const rpcRes = NetAuthority.dispatchCommand(g, 'fusion:add_bill', {
+          recipeId: sel.value, mode: modeSel.value, target: Number(qtyInput.value) || 10,
+        }, { onAck: onRes });
+        if (!rpcRes?.ok) onRes(rpcRes);
+        return;
+      }
+      onRes(SandboxFusion.addWorkBill(g, sel.value, { mode: modeSel.value, target: Number(qtyInput.value) || 10 }));
     });
     addBar.append(sel, modeSel, qtyInput, addBtn);
     wrap.appendChild(addBar);
@@ -15067,18 +15500,33 @@ export class UIManager {
         `;
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;gap:5px;';
+        const applyBillPatch = (patch) => {
+          if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+            NetAuthority.dispatchCommand(g, 'fusion:update_bill', { billId: bill.id, patch }, { onAck: () => this.renderModal() });
+            return;
+          }
+          SandboxFusion.updateWorkBill(g, bill.id, patch);
+          this.renderModal();
+        };
         const minus = document.createElement('button');
         minus.type = 'button'; minus.className = 'btn-secondary btn-sm'; minus.textContent = '-2';
-        minus.addEventListener('click', () => { SandboxFusion.updateWorkBill(g, bill.id, { target: Math.max(1, bill.target - 2) }); this.renderModal(); });
+        minus.addEventListener('click', () => applyBillPatch({ target: Math.max(1, bill.target - 2) }));
         const plus = document.createElement('button');
         plus.type = 'button'; plus.className = 'btn-secondary btn-sm'; plus.textContent = '+2';
-        plus.addEventListener('click', () => { SandboxFusion.updateWorkBill(g, bill.id, { target: bill.target + 2 }); this.renderModal(); });
+        plus.addEventListener('click', () => applyBillPatch({ target: bill.target + 2 }));
         const tog = document.createElement('button');
         tog.type = 'button'; tog.className = 'btn-secondary btn-sm'; tog.textContent = bill.enabled ? '暂停' : '启用';
-        tog.addEventListener('click', () => { SandboxFusion.updateWorkBill(g, bill.id, { enabled: !bill.enabled }); this.renderModal(); });
+        tog.addEventListener('click', () => applyBillPatch({ enabled: !bill.enabled }));
         const del = document.createElement('button');
         del.type = 'button'; del.className = 'btn-danger btn-sm'; del.textContent = '删除';
-        del.addEventListener('click', () => { SandboxFusion.removeWorkBill(g, bill.id); this.renderModal(); });
+        del.addEventListener('click', () => {
+          if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+            NetAuthority.dispatchCommand(g, 'fusion:remove_bill', { billId: bill.id }, { onAck: () => this.renderModal() });
+            return;
+          }
+          SandboxFusion.removeWorkBill(g, bill.id);
+          this.renderModal();
+        });
         row.append(minus, plus, tog, del);
         card.appendChild(row);
         list.appendChild(card);
@@ -15133,9 +15581,16 @@ export class UIManager {
         sb.style.cssText = 'text-align:left;padding:5px 7px;font-size:11px;';
         sb.innerHTML = `${this._pxIconHtml(slot.itemId, ITEMS[slot.itemId]?.icon || '', 'px-icon')} ${this._esc(ITEMS[slot.itemId]?.name || slot.itemId)} ${isDone ? '已供奉' : `${have}/${slot.qty}`}`;
         sb.addEventListener('click', () => {
-          const res = SandboxFusion.submitOfferingSlot(g, bundle.id, slot.itemId);
-          if (!res?.ok) g.toast('库存不足，尚未满足该项供奉数量', 'warn');
-          this.renderModal();
+          const onRes = (res) => {
+            if (!res?.ok) g.toast('库存不足，尚未满足该项供奉数量', 'warn');
+            this.renderModal();
+          };
+          if (g.multiplayer?.connected && !g.multiplayer.isHost) {
+            const rpcRes = NetAuthority.dispatchCommand(g, 'fusion:submit_offering', { bundleId: bundle.id, itemId: slot.itemId }, { onAck: onRes });
+            if (!rpcRes?.ok) onRes(rpcRes);
+            return;
+          }
+          onRes(SandboxFusion.submitOfferingSlot(g, bundle.id, slot.itemId));
         });
         sList.appendChild(sb);
       }
@@ -15238,16 +15693,25 @@ export class UIManager {
     }
   }
 
-  _openColonyWizard() {
+  _openColonyWizard(opts = {}) {
     if (!this._cwState) this._initColonyWizardState();
-    this._cwState.step = 0;
-    this._cwState.maxStepReached = 0;
+    const targetStep = Number.isInteger(opts?.step) ? Math.max(0, Math.min(3, opts.step)) : 0;
+    this._cwState.step = targetStep;
+    this._cwState.maxStepReached = Math.max(this._cwState.maxStepReached || 0, targetStep);
+    if (opts?.selectHero) {
+      this._cwState.studioSelectedIdx = -1;
+    }
     const overlay = document.getElementById('colonyWizardOverlay');
     if (overlay) overlay.classList.remove('hidden');
     this._renderColonyWizard();
   }
 
   _closeColonyWizard() {
+    if (this._cwState?.playerHero?.appearance && typeof this._cwState.playerHero.appearance === 'object') {
+      try {
+        window.localStorage?.setItem('lingshu_coop_appearance', JSON.stringify(this._cwState.playerHero.appearance));
+      } catch (_) {}
+    }
     this._stopStudioPreviewAnim();
     this._closeAllCustomSelects(null);
     this._teardownColonyWizardGlobe();

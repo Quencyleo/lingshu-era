@@ -16,6 +16,7 @@
 import * as CosmosMod from './cosmos.js';
 import * as FactionsMod from './factions.js';
 import * as WorldMod from './world.js';
+import * as CoreRegistry from './coreRegistry.js';
 import {
   initSpaceZoneArena,
   updateSpaceZoneObjects,
@@ -23,6 +24,167 @@ import {
   checkSpaceZoneProjectileHit,
   removeInSpaceTradeDockBar,
 } from './starportIndustry.js';
+
+// ============================================================================
+//  联机通信安全桥接（严禁静态导入 multiplayer.js 防止 ESM 循环）
+// ============================================================================
+function _broadcastCoopAction(game, kind, payload = {}) {
+  if (!game || !kind) return false;
+  try {
+    if (typeof game.multiplayer?.broadcastAction === 'function') {
+      return game.multiplayer.broadcastAction(game, kind, payload);
+    }
+    if (typeof game._mpBroadcastAction === 'function') {
+      return game._mpBroadcastAction(kind, payload);
+    }
+    if (typeof game._broadcastCoopAction === 'function') {
+      return game._broadcastCoopAction(kind, payload);
+    }
+    const ws = game.multiplayer?._ws;
+    if (game.multiplayer?.connected && ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({ type: 'action', kind, payload }));
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function _isCoopSpaceBattle(game, sb) {
+  return !!(game?.multiplayer?.connected && sb?.coop);
+}
+
+function _claimSpaceVictoryIdempotent(game, battleId) {
+  if (!game || !battleId) return true;
+  const pid = game.multiplayer?.playerId || 'local';
+  const key = `${battleId}::${pid}`;
+  if (!game.stats || typeof game.stats !== 'object') game.stats = {};
+  if (!Array.isArray(game.stats.spaceClaimedBattles)) game.stats.spaceClaimedBattles = [];
+  if (game.stats.spaceClaimedBattles.includes(key)) return false;
+  game.stats.spaceClaimedBattles.push(key);
+  if (game.stats.spaceClaimedBattles.length > 60) {
+    game.stats.spaceClaimedBattles = game.stats.spaceClaimedBattles.slice(-60);
+  }
+  return true;
+}
+
+function _broadcastSpaceSync(game, sb) {
+  if (!_isCoopSpaceBattle(game, sb) || !sb.coop.isRunHost) return false;
+  if (sb.boss?.hiddenByZone) return false;
+  const f = sb.flagship;
+  const boss = sb.boss;
+  sb.coop.lastSyncAt = Date.now();
+  return _broadcastCoopAction(game, 'space_sync', {
+    battleId: sb.coop.battleId,
+    doctrineId: sb.doctrine,
+    scaleIndex: sb.scaleIndex,
+    flagship: f ? {
+      x: Math.round(f.x),
+      y: Math.round(f.y),
+      vx: Math.round(f.vx || 0),
+      vy: Math.round(f.vy || 0),
+      angle: Number((f.angle || 0).toFixed(2)),
+      hp: Math.round(f.hp),
+      maxHp: Math.round(f.maxHp),
+      shield: Math.round(f.shield),
+      maxShield: Math.round(f.maxShield),
+    } : null,
+    boss: boss ? {
+      x: Math.round(boss.x),
+      y: Math.round(boss.y),
+      hp: Math.round(boss.hp),
+      maxHp: Math.round(boss.maxHp),
+      shield: Math.round(boss.shield),
+      maxShield: Math.round(boss.maxShield),
+      phase: boss.phase || 1,
+      rot: Number((boss.rot || 0).toFixed(2)),
+      spires: (boss.spires || []).map((sp) => Math.round(sp.hp)),
+      deathRayState: boss.deathRay?.state || 'idle',
+      deathRayAngle: Number((boss.deathRay?.angle || 0).toFixed(2)),
+    } : null,
+    subTitan: sb.subTitan ? {
+      x: Math.round(sb.subTitan.x),
+      y: Math.round(sb.subTitan.y),
+      hp: Math.round(sb.subTitan.hp),
+      maxHp: Math.round(sb.subTitan.maxHp),
+      shield: Math.round(sb.subTitan.shield),
+      maxShield: Math.round(sb.subTitan.maxShield),
+    } : null,
+    apex: sb.apex ? {
+      stage: sb.apex.stage || 1,
+      crystalsBroken: !!sb.apex.crystalsBroken,
+      crystals: (sb.apex.crystals || []).map((c) => [Math.round(c.x), Math.round(c.y), Math.round(c.hp), Math.round(c.maxHp)]),
+    } : null,
+    enemies: (sb.enemies || []).slice(0, 24).map((en) => [
+      en.kind,
+      Math.round(en.x),
+      Math.round(en.y),
+      Math.round(en.hp),
+      Math.round(en.maxHp),
+      Number((en.angle || 0).toFixed(2)),
+    ]),
+    peers: Array.from(sb.coop.remoteShips.values()).map((rs) => ({
+      playerId: rs.playerId,
+      nickname: rs.nickname,
+      color: rs.color,
+      role: rs.role,
+      x: Math.round(rs.x),
+      y: Math.round(rs.y),
+      angle: Number((rs.angle || 0).toFixed(2)),
+      hp: Math.round(rs.hp || 100),
+      maxHp: Math.round(rs.maxHp || 100),
+    })),
+  });
+}
+
+function _emitCoopSpaceFire(game, sb, firePayload = {}) {
+  if (!_isCoopSpaceBattle(game, sb)) return false;
+  const now = Date.now();
+  const isImportant = firePayload.fireKind === 'shield_overdrive'
+    || firePayload.fireKind === 'torpedo'
+    || firePayload.fireKind === 'star_beam'
+    || firePayload.fireKind === 'reinforce';
+  if (!isImportant && now - (sb.coop._lastFireBroadcastAt || 0) < 135) return false;
+  sb.coop._lastFireBroadcastAt = now;
+  const f = sb.flagship;
+  return _broadcastCoopAction(game, 'space_fire', {
+    battleId: sb.coop.battleId,
+    role: sb.coop.role || (sb.coop.isRunHost ? 'flagship' : 'wingman'),
+    x: Math.round(firePayload.x ?? f?.x ?? 0),
+    y: Math.round(firePayload.y ?? f?.y ?? 0),
+    angle: Number(Number(firePayload.angle ?? f?.angle ?? 0).toFixed(2)),
+    tx: firePayload.tx !== undefined ? Math.round(firePayload.tx) : undefined,
+    ty: firePayload.ty !== undefined ? Math.round(firePayload.ty) : undefined,
+    targetKind: firePayload.targetKind || 'boss',
+    fireKind: firePayload.fireKind || 'salvo',
+    dmg: Math.max(0, Math.round(Number(firePayload.dmg || 0))),
+    pct: firePayload.pct !== undefined ? Number(firePayload.pct) : undefined,
+    color: typeof firePayload.color === 'string' ? firePayload.color : (game.multiplayer?.color || '#38f9d7'),
+  });
+}
+
+// 注册 [G] 工厂曲率增援至 CoreRegistry 统一网络命令（若底座已支持 registerNetCommand）
+if (typeof CoreRegistry.registerNetCommand === 'function') {
+  try {
+    CoreRegistry.registerNetCommand('space:reinforce', {
+      domain: 'space',
+      allowGuest: true,
+      rateLimitMs: 400,
+      validate(game) {
+        if (!isSpaceBattleActive(game)) return { ok: false, reason: 'not_in_space_battle' };
+        const sb = game.spaceBattle;
+        if (!sb.flagship || sb.victorySeq || sb.defeatSeq || sb.flagship.gCd > 0) {
+          return { ok: false, reason: 'cooldown_or_finished' };
+        }
+        return { ok: true };
+      },
+      executeHost(game) {
+        if (!isSpaceBattleActive(game)) return { ok: false, reason: 'not_in_space_battle' };
+        const ok = triggerWarpReinforcement(game, game.spaceBattle, { fromNetCommand: true });
+        return { ok: !!ok };
+      },
+    }, { source: 'spacebattle', allowOverride: true });
+  } catch (_) {}
+}
 
 const {
   getScaleMeta,
@@ -214,7 +376,7 @@ function resolveCosmicLayerLaws(game, scaleIndex) {
       const ef = (typeof item === 'object' && item?.effects) ? item.effects : (preset?.effects || {});
       list.push({
         id,
-        icon: (typeof item === 'object' && item?.icon) || preset?.icon || '🌌',
+        icon: (typeof item === 'object' && item?.icon) || preset?.icon || '◆',
         name: (typeof item === 'object' && item?.name) || preset?.name || id,
         desc: (typeof item === 'object' && item?.desc) || preset?.desc || '高维宇宙法则生效中',
         effects: { ...ef },
@@ -1794,7 +1956,6 @@ function injectHudStyles() {
 body.space-battle-active #topLeftHud,
 body.space-battle-active #topRightHud,
 body.space-battle-active #vitalBars,
-body.space-battle-active #bottomHud,
 body.space-battle-active #colonyHudRoot,
 body.space-battle-active #chTacticalBar,
 body.space-battle-active #chSiegeSummary,
@@ -1806,9 +1967,51 @@ body.space-battle-active #caravanBanner,
 body.space-battle-active #fishingMiniWidget,
 body.space-battle-active #contextHintBar,
 body.space-battle-active #interactionPrompt,
-body.space-battle-active #fishingWidget {
+body.space-battle-active #fishingWidget,
+body.space-battle-active #radialWheelOverlay,
+body.space-battle-active #downedBanner,
+body.space-battle-active #riftVictoryBanner,
+body.space-battle-active #riftBlessingOverlay {
   display: none !important;
 }
+html body.space-battle-active #bottomHud {
+  display: flex !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
+  z-index: 62 !important;
+}
+html body.space-battle-active #bottomHud > :not(#coopChatBar) {
+  display: none !important;
+}
+html body.space-battle-active #coopChatBar {
+  z-index: 65 !important;
+  pointer-events: auto !important;
+}
+.sb-coop-role-btn {
+  margin-top: 6px;
+  width: 100%;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(94, 234, 212, 0.72);
+  background: linear-gradient(180deg, rgba(15, 118, 110, 0.90), rgba(17, 94, 89, 0.92));
+  color: #ecfeff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sb-coop-role-btn.gunner {
+  border-color: rgba(250, 204, 21, 0.8);
+  background: linear-gradient(180deg, rgba(161, 98, 7, 0.92), rgba(113, 63, 18, 0.92));
+  color: #fef9c3;
+}
+.sb-coop-role-btn:hover { filter: brightness(1.16); }
 #spaceBattleHud {
   position: fixed;
   inset: 0;
@@ -2295,7 +2498,7 @@ function mountSpaceBattleHud(game, sb) {
       <div class="sb-cutin-line" id="sbCutinLine"></div>
     </div>
     <div class="sb-panel sb-loadout-bar" id="sbApexLoadoutBar">
-      <span class="sb-lo-title" id="sbLoTitle">⚙️ 一阶·天工 战略装载</span>
+      <span class="sb-lo-title" id="sbLoTitle">[天工] 一阶·天工 战略装载</span>
       <span class="sb-lo-group">护盾模组 <b id="sbLoShieldVal">3</b> <button class="sb-lo-btn" id="sbLoShieldPlus" type="button">+护盾</button></span>
       <span class="sb-lo-group">主炮/增援 <b id="sbLoCannonVal">3</b> <button class="sb-lo-btn" id="sbLoCannonPlus" type="button">+主炮</button></span>
       <button class="sb-lo-btn confirm" id="sbLoConfirm" type="button">✓ 锁定配置</button>
@@ -2322,6 +2525,10 @@ function mountSpaceBattleHud(game, sb) {
         <span id="sbOrderLabel">阵型：全舰突击 [X]</span>
         <span id="sbGodTag"></span>
       </div>
+      <button class="sb-coop-role-btn" id="sbCoopRoleBtn" type="button" style="display:none" title="按 [Tab] 在护航仙舟僚舰与旗舰副炮灵盾官之间实时切换">
+        <span id="sbCoopRoleText">护航仙舟僚舰</span>
+        <span>[Tab] 切换僚舰/副炮官</span>
+      </button>
       <button class="sb-doctrine-mini" id="sbDoctrineMini" type="button" title="点击展开/切换三大出征舰队战术流派 [1/2/3]">
         <span id="sbDoctrineMiniText">航母蜂群</span>
         <span style="color:#fde047;font-size:10px">[1/2/3]</span>
@@ -2385,7 +2592,7 @@ function mountSpaceBattleHud(game, sb) {
       <button class="sb-skill-btn ready" id="sbSkillG" type="button" title="消耗地面工厂库存（1机甲核+2电池 或 1虚空结晶）虫洞跃迁增援4艘精英星舰并回复25%护盾">
         <span class="sb-skill-key">[G]</span>
         <span class="sb-skill-name">曲率增援</span>
-        <span class="sb-skill-cost" id="sbCostG">⚛️1🔋2 / 🔮1</span>
+        <span class="sb-skill-cost" id="sbCostG">核1 池2 / 晶1</span>
         <div class="sb-skill-cd" id="sbCdBarG" style="width:100%"></div>
         <div class="sb-skill-timer" id="sbCdTxtG" style="display:none"></div>
       </button>
@@ -2408,6 +2615,10 @@ function mountSpaceBattleHud(game, sb) {
   root.querySelector('#sbBtnRetreat')?.addEventListener('click', (e) => {
     e.stopPropagation();
     endSpaceBattle(game, false);
+  });
+  root.querySelector('#sbCoopRoleBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleCoopSpaceRole(game);
   });
   root.querySelector('#sbSkillRmb')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2475,7 +2686,7 @@ function mountSpaceBattleHud(game, sb) {
       if (sb.apex) {
         sb.apex.loadoutLocked = true;
         syncHud(game, sb, true);
-        spawnFloatText(sb, sb.flagship.x, sb.flagship.y - 44, `⚙️ 战略装载锁定（护盾×${sb.apex.shieldModules} · 主炮×${sb.apex.cannonModules}）`, '#38f9d7', 1.4);
+        spawnFloatText(sb, sb.flagship.x, sb.flagship.y - 44, `[天工] 战略装载锁定（护盾×${sb.apex.shieldModules} · 主炮×${sb.apex.cannonModules}）`, '#38f9d7', 1.4);
       }
     });
   }
@@ -2491,6 +2702,9 @@ function mountSpaceBattleHud(game, sb) {
     bossShText: root.querySelector('#sbBossShText'),
     lawsRow: root.querySelector('#sbLawsRow'),
     bossWarn: root.querySelector('#sbBossWarn'),
+    flagTitle: root.querySelector('#sbFlagTitle'),
+    coopRoleBtn: root.querySelector('#sbCoopRoleBtn'),
+    coopRoleText: root.querySelector('#sbCoopRoleText'),
     flagHpFill: root.querySelector('#sbFlagHpFill'),
     flagHpText: root.querySelector('#sbFlagHpText'),
     flagShFill: root.querySelector('#sbFlagShFill'),
@@ -2666,7 +2880,7 @@ function syncHud(game, sb, force = false) {
     if (h.apexLoadoutBar) {
       const showLo = st === 1 && !sb.apex.loadoutLocked;
       h.apexLoadoutBar.classList.toggle('hidden', !showLo);
-      if (h.loTitle) h.loTitle.textContent = `⚙️ 一阶·天工 战略配额(${sb.apex.totalModules}点)`;
+      if (h.loTitle) h.loTitle.textContent = `[天工] 一阶·天工 战略配额(${sb.apex.totalModules}点)`;
       if (h.loShieldVal) h.loShieldVal.textContent = String(sb.apex.shieldModules);
       if (h.loCannonVal) h.loCannonVal.textContent = String(sb.apex.cannonModules);
     }
@@ -2691,11 +2905,35 @@ function syncHud(game, sb, force = false) {
   const alliesAlive = sb.allies.length;
   const subAlive = sb.subTitan && sb.subTitan.hp > 0 ? 1 : 0;
   const enemiesAlive = sb.enemies.length + (boss.hp > 0 ? 1 : 0) + subAlive;
-  h.allyCnt.textContent = `友军星舰 ${alliesAlive + 1}`;
+  h.allyCnt.textContent = `友军星舰 ${alliesAlive + 1 + (sb.coop?.remoteShips?.size || 0)}`;
   h.enemyCnt.textContent = `敌方星舰 ${enemiesAlive}`;
   h.orderLabel.textContent = sb.fleetOrder === 'escort' ? '阵型：护航阵型 [Z]' : '阵型：全舰突击 [X]';
-  h.godTag.textContent = game?._devGodMode ? '🛡️ 无敌锁满' : '';
+  h.godTag.textContent = game?._devGodMode ? '[护盾] 无敌锁满' : '';
   h.zxLabel.textContent = sb.fleetOrder === 'escort' ? '当前：护航' : '当前：突击';
+
+  if (h.flagTitle) {
+    if (sb.coop && !sb.coop.isRunHost) {
+      h.flagTitle.textContent = sb.coop.role === 'flagship_gunner' ? '旗舰副炮与灵盾官' : '护航仙舟僚舰';
+    } else if (sb.coop && sb.coop.isRunHost) {
+      h.flagTitle.textContent = '太初仙舟战列旗舰 · 联机主舰';
+    } else {
+      h.flagTitle.textContent = '太初仙舟战列旗舰';
+    }
+  }
+  if (h.coopRoleBtn) {
+    const showRole = !!(sb.coop && !sb.coop.isRunHost);
+    h.coopRoleBtn.style.display = showRole ? 'flex' : 'none';
+    if (showRole) {
+      const isGunner = sb.coop.role === 'flagship_gunner';
+      h.coopRoleBtn.classList.toggle('gunner', isGunner);
+      if (h.coopRoleText) {
+        const shCd = sb.coop.shieldPulseCd || 0;
+        h.coopRoleText.textContent = isGunner
+          ? (shCd > 0.1 ? `副炮与灵盾官 ([R] ${shCd.toFixed(1)}s)` : '副炮与灵盾官 ([R] 灵盾+18%)')
+          : '护航仙舟僚舰';
+      }
+    }
+  }
 
   // 更新三大战术流派浮条与迷你入口
   const docDef = FLEET_DOCTRINES[sb.doctrine] || FLEET_DOCTRINES.carrier_swarm;
@@ -2706,8 +2944,8 @@ function syncHud(game, sb, force = false) {
     h.doctrineBar.classList.toggle('collapsed', !sb.doctrineBarOpen);
     if (h.docHeader) {
       h.docHeader.textContent = sb.elapsed < 4.5
-        ? `⚔️ 开战流派 (${Math.ceil(4.5 - sb.elapsed)}s)`
-        : '⚔️ 切换流派';
+        ? `[战术] 开战流派 (${Math.ceil(4.5 - sb.elapsed)}s)`
+        : '[战术] 切换流派';
     }
     for (const [id, btn] of Object.entries(h.docBtns || {})) {
       if (btn) btn.classList.toggle('active', sb.doctrine === id);
@@ -2726,10 +2964,10 @@ function syncHud(game, sb, force = false) {
       parts.push(`工厂直供：${segs.join(' ')}`);
     }
     if (sb.relicMods?.count > 0) {
-      parts.push(`✦ 遗物 ×${sb.relicMods.count}`);
+      parts.push(`◆ 遗物 ×${sb.relicMods.count}`);
     }
     if (sb.factionMods?.totalTiers > 0) {
-      parts.push(`⚔️ 军械改造 Lv.${sb.factionMods.totalTiers}`);
+      parts.push(`[军械] 军械改造 Lv.${sb.factionMods.totalTiers}`);
     }
     if (sb.orbitalShipMods?.active) {
       const os = sb.orbitalShipMods;
@@ -2738,7 +2976,7 @@ function syncHud(game, sb, force = false) {
       if (os.shieldBonus > 0) osegs.push(`盾+${Math.round(os.shieldBonus * 100)}%`);
       if (os.reactorCdBonus > 0) osegs.push(`堆+${Math.round(os.reactorCdBonus * 100)}%`);
       if (os.hullBonus > 0 && osegs.length < 3) osegs.push(`甲+${Math.round(os.hullBonus * 100)}%`);
-      parts.push(`🛸 ${os.shipName}${osegs.length > 0 ? `：${osegs.join(' ')}` : ''}`);
+      parts.push(`[母舰] ${os.shipName}${osegs.length > 0 ? `：${osegs.join(' ')}` : ''}`);
     }
     if (parts.length > 0) {
       h.supplyRow.style.display = 'block';
@@ -2752,7 +2990,9 @@ function syncHud(game, sb, force = false) {
   updateSkillButton(h.skillQ, h.cdBarQ, h.cdTxtQ, f.qCd, f.qMaxCd, true);
   updateSkillButton(h.skillE, h.cdBarE, h.cdTxtE, f.eCd, f.eMaxCd, true);
   updateSkillButton(h.skillF, h.cdBarF, h.cdTxtF, f.fCd, f.fMaxCd, true);
-  updateSkillButton(h.skillR, h.cdBarR, h.cdTxtR, f.rCd, f.rMaxCd, false);
+  const rCdVal = (sb.coop && !sb.coop.isRunHost && sb.coop.role === 'flagship_gunner') ? (sb.coop.shieldPulseCd || 0) : f.rCd;
+  const rMaxVal = (sb.coop && !sb.coop.isRunHost && sb.coop.role === 'flagship_gunner') ? (sb.coop.shieldPulseMaxCd || 8.0) : f.rMaxCd;
+  updateSkillButton(h.skillR, h.cdBarR, h.cdTxtR, rCdVal, rMaxVal, false);
   updateSkillButton(h.skillG, h.cdBarG, h.cdTxtG, f.gCd, f.gMaxCd, false);
   if (h.costG) {
     const inv = game?.inv || {};
@@ -2766,13 +3006,13 @@ function syncHud(game, sb, force = false) {
     } else if (sb.apex && sb.apex.freeReinforceCharges > 0) {
       h.costG.textContent = `战略免耗 ×${sb.apex.freeReinforceCharges}`;
     } else if (discounted && bt >= reqBt) {
-      h.costG.textContent = `折半 🔋${bt}/${reqBt}`;
+      h.costG.textContent = `折半 池${bt}/${reqBt}`;
     } else if (mc >= 1 && bt >= reqBt) {
-      h.costG.textContent = `⚛️${mc} 🔋${bt}`;
+      h.costG.textContent = `核${mc} 池${bt}`;
     } else if (vc >= 1) {
-      h.costG.textContent = `🔮${vc} 虚空晶`;
+      h.costG.textContent = `晶${vc} 虚空晶`;
     } else {
-      h.costG.textContent = discounted ? `缺🔋${reqBt}/🔮1` : '缺核/电池';
+      h.costG.textContent = discounted ? `缺池${reqBt}/晶1` : '缺核/电池';
     }
   }
 }
@@ -2785,12 +3025,12 @@ export function isSpaceBattleActive(game) {
 }
 
 // v2.7 终极试炼入口：「万界归源之战」（三阶段：天工 → 道法 → 归宗，严禁自动结算！）
-export function startApexTrial(game) {
+export function startApexTrial(game, opts = {}) {
   if (!game) return null;
-  const apexScale = Math.max(5, Math.floor(Number(game?.cosmos?.maxScale || 5)));
+  const apexScale = Math.max(5, Math.floor(Number(opts?.scaleIndex ?? game?.cosmos?.maxScale ?? 5)));
   const apexNode = {
-    id: 'apex_origin_throne',
-    name: '万界归源星穹王座',
+    id: opts?.battleId || 'apex_origin_throne',
+    name: opts?.targetName || '万界归源星穹王座',
     faction: 'apex_origin',
     cosmicScale: apexScale,
     scaleIndex: apexScale,
@@ -2800,7 +3040,7 @@ export function startApexTrial(game) {
     spiritTax: 520,
     isApexTrial: true,
   };
-  return startSpaceBattle(game, apexNode, apexScale, { apexTrial: true });
+  return startSpaceBattle(game, apexNode, apexScale, { ...opts, apexTrial: true });
 }
 
 export function allocateApexLoadout(game, shieldModules, cannonModules) {
@@ -2852,6 +3092,7 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
   ensureSprites(theme);
 
   game._cancelTransientActions?.();
+  try { game.clearBuildSelection?.(); } catch (_) {}
   game.ui?.closeModal?.();
 
   // P0-10: 太空舰队编成与门人战力加成严格排除临时血月同盟援军（_isAllyReinforcement）与阵亡门人
@@ -3257,6 +3498,76 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
   if (sb.spaceZoneId === 'trade_starport') {
     sb.doctrineBarOpen = false;
   }
+
+  // 联机 360° 深空仙舟舰队协作状态初始化（仅真实星海战役启用，跳过非战斗和平空域）
+  if (game.multiplayer?.connected && !sb.boss?.hiddenByZone) {
+    const isGuestJoin = !!options?.fromCoopInvite;
+    const roomCode = game.multiplayer.roomCode || 'r';
+    const battleId = String(options?.battleId || `space_${roomCode}_${Date.now().toString(36)}`);
+    const coopSeed = Math.round(Number(options?.seed ?? (Date.now() & 0xfffff)));
+    if (options?.doctrineId && FLEET_DOCTRINES[options.doctrineId]) {
+      sb.doctrine = options.doctrineId;
+      game._spaceDoctrine = options.doctrineId;
+    }
+    sb.coop = {
+      battleId,
+      isRunHost: !isGuestJoin,
+      hostId: isGuestJoin
+        ? String(options?.hostId || game.multiplayer.hostId || '')
+        : String(game.multiplayer.playerId || game.multiplayer.hostId || 'host'),
+      role: isGuestJoin ? 'wingman' : 'flagship',
+      seed: coopSeed,
+      scaleIndex: resolvedScale,
+      targetName: nodeName,
+      isApex: !!isApexTrial,
+      remoteShips: new Map(),
+      remoteBeams: [],
+      joinedPeers: new Set(game.multiplayer.playerId ? [game.multiplayer.playerId] : []),
+      lastSyncAt: 0,
+      _syncAcc: 0,
+      _lastFireBroadcastAt: 0,
+      shieldPulseCd: 0,
+      shieldPulseMaxCd: 8.0,
+      settled: false,
+      victoryBroadcasted: false,
+      hostFlagship: {
+        x: startX,
+        y: startY,
+        vx: 0,
+        vy: 0,
+        angle: 0,
+        hp: flagMaxHp,
+        maxHp: flagMaxHp,
+        shield: flagMaxShield,
+        maxShield: flagMaxShield,
+      },
+    };
+    if (isGuestJoin) {
+      sb.flagship.isCoopWingman = true;
+      sb.flagship.x = clamp(startX - 58, 120, ARENA_W - 120);
+      sb.flagship.y = clamp(startY + 78, 120, ARENA_H - 120);
+      sb.doctrineBarOpen = false;
+    }
+    sb.coopShipPos = {
+      x: Math.round(sb.flagship.x),
+      y: Math.round(sb.flagship.y),
+      angle: 0,
+      role: sb.coop.role,
+      battleId,
+      layer: 'space',
+    };
+    if (!isGuestJoin) {
+      _broadcastCoopAction(game, 'space_invite', {
+        battleId,
+        scaleIndex: resolvedScale,
+        targetName: nodeName,
+        seed: coopSeed,
+        doctrineId: sb.doctrine,
+        isApex: !!isApexTrial,
+        hostName: game.multiplayer.nickname || game.player?.name || '掌门',
+      });
+    }
+  }
   if (typeof game.audio?.setMood === 'function') {
     const preferredMood = isApexTrial ? 'apex' : 'space';
     game.audio.setMood(preferredMood);
@@ -3288,10 +3599,10 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
   const lawTxt = sb.cosmicLaws.list.length > 0 ? ` · 宇宙法则【${sb.cosmicLaws.list.map((l) => l.name).join('/')}】` : '';
   game.toast?.(
     sb.apexTrial
-      ? `🌌 终极试炼【万界归源之战】启幕！历经「天工 → 道法 → 归宗」三阶决战，亲手斩落太初归源星主！（禁止自动结算）`
+      ? `[试炼] 终极试炼【万界归源之战】启幕！历经「天工 → 道法 → 归宗」三阶决战，亲手斩落太初归源星主！（禁止自动结算）`
       : sb.spaceZoneDef && sb.boss?.hiddenByZone
         ? `仙舟编队已抵达【${sb.spaceZoneDef.name}】！${sb.spaceZoneDef.subtitle}`
-        : `🌌 仙舟舰队跃迁就位！【${sb.theme.badge} · ${docInfo.name}】迎战【${boss.name}】${lawTxt}（[1/2/3]换流派 · [G]工厂曲率增援）`,
+        : `[舰队] 仙舟舰队跃迁就位！【${sb.theme.badge} · ${docInfo.name}】迎战【${boss.name}】${lawTxt}（[1/2/3]换流派 · [G]工厂曲率增援）`,
     'info'
   );
   return sb;
@@ -3404,7 +3715,7 @@ export function setSpaceBattleDoctrine(game, doctrineId) {
     return true;
   }
   if (sb.elapsed >= 4.5 && sb.doctrineSwitchCd > 0) {
-    spawnFloatText(sb, sb.flagship.x, sb.flagship.y - 36, `⏳ 阵型重组冷却 ${sb.doctrineSwitchCd.toFixed(1)}s`, '#fbbf24', 0.9);
+    spawnFloatText(sb, sb.flagship.x, sb.flagship.y - 36, `[冷却] 阵型重组冷却 ${sb.doctrineSwitchCd.toFixed(1)}s`, '#fbbf24', 0.9);
     return false;
   }
 
@@ -3449,10 +3760,23 @@ export function triggerSpaceReinforcement(game) {
   return triggerWarpReinforcement(game, game.spaceBattle);
 }
 
-function triggerWarpReinforcement(game, sb) {
+function triggerWarpReinforcement(game, sb, opts = {}) {
   const f = sb.flagship;
   if (!f || sb.victorySeq || sb.defeatSeq) return false;
   if (f.gCd > 0) return false;
+
+  // 联机客机按 [G] 曲率增援时，通过 CoreRegistry.dispatchNetCommand('space:reinforce') 或 space_fire 上报房主协同
+  if (!opts.fromNetCommand && _isCoopSpaceBattle(game, sb) && !sb.coop.isRunHost) {
+    if (typeof CoreRegistry.dispatchNetCommand === 'function' && CoreRegistry.getNetCommand?.('space:reinforce')) {
+      CoreRegistry.dispatchNetCommand(game, 'space:reinforce', { battleId: sb.coop.battleId });
+    } else {
+      _emitCoopSpaceFire(game, sb, { fireKind: 'reinforce', x: f.x, y: f.y, angle: f.angle, dmg: 0 });
+    }
+    f.gCd = f.gMaxCd;
+    spawnFloatText(sb, f.x, f.y - 38, '[增援] 已呼叫联机曲率增援！', '#7dd3fc', 1.25);
+    syncHud(game, sb, true);
+    return true;
+  }
 
   // 消耗地面工厂库存（受终极试炼战略免耗配额与 law.effects.reinforceDiscount 折扣）
   let usedLabel = '无敌免费';
@@ -3475,18 +3799,18 @@ function triggerWarpReinforcement(game, sb) {
         if (reqMc > 0) game.addItem?.('mech_core', -reqMc);
         game.addItem?.('battery', -reqBt);
       }
-      usedLabel = reqMc > 0 ? `耗 ⚛️${reqMc} 🔋${reqBt}` : `虫洞折半 耗 🔋${reqBt}`;
+      usedLabel = reqMc > 0 ? `耗 核${reqMc} 池${reqBt}` : `虫洞折半 耗 池${reqBt}`;
     } else if (vc >= 1) {
       if (typeof game.consumeCost === 'function') {
         game.consumeCost({ void_crystal: 1 });
       } else {
         game.addItem?.('void_crystal', -1);
       }
-      usedLabel = '耗 🔮1';
+      usedLabel = '耗 晶1';
     } else {
       const needTxt = reqMc > 0 ? `【${reqMc}机甲核+${reqBt}电池】或【1虚空结晶】` : `【${reqBt}电池】或【1虚空结晶】`;
-      spawnFloatText(sb, f.x, f.y - 40, `⚠️ 曲率增援需${needTxt}`, '#fda4af', 1.5);
-      game.toast?.(`⚠️ 库存不足！地面工厂生产${needTxt}即可按 [G] 曲率增援！`, 'warn');
+      spawnFloatText(sb, f.x, f.y - 40, `[警报] 曲率增援需${needTxt}`, '#fda4af', 1.5);
+      game.toast?.(`[警报] 库存不足！地面工厂生产${needTxt}即可按 [G] 曲率增援！`, 'warn');
       playSfxThrottled(game, sb, 'warn', 0.25);
       return false;
     }
@@ -3531,7 +3855,7 @@ function triggerWarpReinforcement(game, sb) {
   spawnShockwave(sb, wx, wy, 12, 165, '#fde047', 0.45, 4);
   spawnShockwave(sb, f.x, f.y, 14, 150, '#38f9d7', 0.4, 3);
   spawnBurstParticles(sb, wx, wy, ['#38bdf8', '#fde047', '#38f9d7', '#ffffff'], 42, 260);
-  spawnFloatText(sb, f.x, f.y - 44, `🌀 曲率紧急增援(${usedLabel}) · ${shipKinds.length}艘精英星舰 +25%护盾！`, '#7dd3fc', 1.65);
+  spawnFloatText(sb, f.x, f.y - 44, `[增援] 曲率紧急增援(${usedLabel}) · ${shipKinds.length}艘精英星舰 +25%护盾！`, '#7dd3fc', 1.65);
   playSpaceSfx(game, sb, 'warp_jump', 'dash', 0.05);
   playSfxThrottled(game, sb, 'gong', 0.05);
   syncHud(game, sb, true);
@@ -3608,7 +3932,20 @@ function triggerStarBeam(game, sb) {
   f.starBeam.tickAcc = 0;
 
   spawnShockwave(sb, f.x, f.y, 130, 18, '#fde047', 0.40, 4);
-  spawnFloatText(sb, f.x, f.y - 34, '⚡ 太初歼星主炮蓄能！', '#fde047', 1.15);
+  spawnFloatText(sb, f.x, f.y - 34, '[主炮] 太初歼星主炮蓄能！', '#fde047', 1.15);
+  if (_isCoopSpaceBattle(game, sb) && !sb.coop.isRunHost) {
+    _emitCoopSpaceFire(game, sb, {
+      fireKind: 'star_beam',
+      x: f.x,
+      y: f.y,
+      angle: f.angle,
+      tx: sb.boss?.x ?? sb.mouseWorldX,
+      ty: sb.boss?.y ?? sb.mouseWorldY,
+      targetKind: 'boss',
+      dmg: Math.round(320 * sb.dmgScale),
+      color: '#fde047',
+    });
+  }
   playSfxThrottled(game, sb, 'magic', 0.05);
   return true;
 }
@@ -3669,7 +4006,7 @@ function triggerDimensionalSwordDomain(game, sb) {
     });
   }
 
-  spawnFloatText(sb, f.x, f.y - 40, `⚔️ 降维剑域 · ${swordCount}柄天罡星剑！(清弹${clearedBullets})`, '#e879f9', 1.45);
+  spawnFloatText(sb, f.x, f.y - 40, `[剑域] 降维剑域 · ${swordCount}柄天罡星剑！(清弹${clearedBullets})`, '#e879f9', 1.45);
   playSpaceSfx(game, sb, 'star_slash', 'meteor', 0.05);
   playSfxThrottled(game, sb, 'gong', 0.05);
   return true;
@@ -3749,7 +4086,20 @@ function triggerArmadaAlphaStrike(game, sb) {
     });
   }
 
-  spawnFloatText(sb, f.x, f.y - 38, `🚀 全舰齐射 · ${sb.allies.length + 1} 舰总攻！`, '#fde047', 1.4);
+  spawnFloatText(sb, f.x, f.y - 38, `[齐射] 全舰齐射 · ${sb.allies.length + 1} 舰总攻！`, '#fde047', 1.4);
+  if (_isCoopSpaceBattle(game, sb) && !sb.coop.isRunHost) {
+    _emitCoopSpaceFire(game, sb, {
+      fireKind: 'torpedo',
+      x: f.x,
+      y: f.y,
+      angle: f.angle,
+      tx: boss?.x ?? sb.mouseWorldX,
+      ty: boss?.y ?? sb.mouseWorldY,
+      targetKind: 'boss',
+      dmg: Math.round(280 * sb.dmgScale),
+      color: '#fde047',
+    });
+  }
   playSfxThrottled(game, sb, 'gong', 0.05);
   playSfxThrottled(game, sb, 'cannon', 0.05);
   return true;
@@ -3757,7 +4107,40 @@ function triggerArmadaAlphaStrike(game, sb) {
 
 function triggerShieldOvercharge(game, sb) {
   const f = sb.flagship;
-  if (!f || sb.victorySeq || sb.defeatSeq || f.rCd > 0) return false;
+  if (!f || sb.victorySeq || sb.defeatSeq) return false;
+
+  // 联机客机「旗舰副炮与灵盾官」按 [R] 触发旗舰灵盾过载脉冲（+18% 旗舰护盾 / 8 秒冷却）
+  if (_isCoopSpaceBattle(game, sb) && !sb.coop.isRunHost && sb.coop.role === 'flagship_gunner') {
+    if ((sb.coop.shieldPulseCd || 0) > 0) {
+      spawnFloatText(sb, f.x, f.y - 34, `[灵盾官] 脉冲充能 ${sb.coop.shieldPulseCd.toFixed(1)}s`, '#7dd3fc', 0.9);
+      return false;
+    }
+    sb.coop.shieldPulseCd = sb.coop.shieldPulseMaxCd || 8.0;
+    const hf = sb.coop.hostFlagship || f;
+    if (hf.maxShield > 0) {
+      hf.shield = Math.min(hf.maxShield, (hf.shield || 0) + Math.round(hf.maxShield * 0.18));
+    }
+    f.shield = Math.min(f.maxShield, f.shield + Math.round(f.maxShield * 0.18));
+    f.shieldFlash = 1.0;
+    spawnShockwave(sb, hf.x, hf.y, 24, 240, '#38f9d7', 0.50, 5);
+    spawnShockwave(sb, hf.x, hf.y, 16, 180, '#fde047', 0.38, 3);
+    spawnBurstParticles(sb, hf.x, hf.y, ['#38f9d7', '#fde047', '#ffffff'], 24, 210);
+    spawnFloatText(sb, hf.x, hf.y - 40, '[灵盾官] 旗舰护盾过载脉冲 +18%！', '#5eead4', 1.35);
+    _emitCoopSpaceFire(game, sb, {
+      fireKind: 'shield_overdrive',
+      x: hf.x,
+      y: hf.y,
+      angle: f.angle,
+      pct: 0.18,
+      dmg: 0,
+      color: '#38f9d7',
+    });
+    playSfxThrottled(game, sb, 'magic', 0.05);
+    syncHud(game, sb, true);
+    return true;
+  }
+
+  if (f.rCd > 0) return false;
 
   f.rCd = f.rMaxCd;
   f.shield = f.maxShield;
@@ -3787,7 +4170,7 @@ function triggerShieldOvercharge(game, sb) {
   }
 
   sb.screenShake = Math.max(sb.screenShake, 6);
-  spawnFloatText(sb, f.x, f.y - 34, '🛡️ 护盾过载满溢！', '#5eead4', 1.25);
+  spawnFloatText(sb, f.x, f.y - 34, '[护盾] 护盾过载满溢！', '#5eead4', 1.25);
   playSfxThrottled(game, sb, 'lightning', 0.05);
   playSfxThrottled(game, sb, 'magic', 0.05);
   return true;
@@ -3795,7 +4178,7 @@ function triggerShieldOvercharge(game, sb) {
 
 function setFleetOrder(game, sb, order) {
   sb.fleetOrder = order === 'escort' ? 'escort' : 'assault';
-  const label = sb.fleetOrder === 'escort' ? '🛡️ 舰队切换：护航阵型 [Z]' : '⚔️ 舰队切换：全舰突击 [X]';
+  const label = sb.fleetOrder === 'escort' ? '[护航] 舰队切换：护航阵型 [Z]' : '[突击] 舰队切换：全舰突击 [X]';
   spawnFloatText(sb, sb.flagship.x, sb.flagship.y - 32, label, '#fde047', 1.15);
   playSfxThrottled(game, sb, 'click', 0.05);
 }
@@ -3807,7 +4190,17 @@ export function handleSpaceBattleKeyDown(game, code) {
   if (!isSpaceBattleActive(game)) return false;
   const sb = game.spaceBattle;
 
+  if (code === 'Tab' && sb.coop && !sb.coop.isRunHost) {
+    toggleCoopSpaceRole(game);
+    return true;
+  }
+
   if (code === 'Escape') {
+    // 联机客机按 Esc 仅本机退出并发送 space_leave，严禁终止房主与其他仙友的战役！
+    if (sb.coop && !sb.coop.isRunHost) {
+      endSpaceBattle(game, !!sb.victorySeq, { guestLocalExit: true });
+      return true;
+    }
     if (sb.victorySeq) {
       endSpaceBattle(game, true);
     } else {
@@ -3924,14 +4317,14 @@ export function smiteSpaceBattle(game) {
   sb.boss.deathRay.state = 'idle';
 
   triggerBossSupernova(game, sb);
-  game.toast?.('💥 天威星陨！太初神罚瞬间湮灭敌方星际舰队与泰坦母舰！', 'good');
+  game.toast?.('[天威] 天威星陨！太初神罚瞬间湮灭敌方星际舰队与泰坦母舰！', 'good');
   return true;
 }
 
 // ============================================================================
-//  退出与结算接口
+//  退出与结算接口（支持联机按 battleId::playerId 幂等发奖与仅房主改写星域归属）
 // ============================================================================
-export function endSpaceBattle(game, victory = false) {
+export function endSpaceBattle(game, victory = false, opts = {}) {
   removeInSpaceTradeDockBar();
   removeSpaceBattleHud();
   if (!game || !game.spaceBattle) return false;
@@ -3941,14 +4334,47 @@ export function endSpaceBattle(game, victory = false) {
     try { sb._cleanupListeners(); } catch (_) {}
   }
 
+  const isCoop = _isCoopSpaceBattle(game, sb);
+  const isRunHost = !isCoop || !!sb.coop.isRunHost;
+  const battleId = sb.coop?.battleId || '';
+  const node = sb.targetNode;
+  const s = sb.scaleIndex;
+
+  // 若联机房主取得星海胜利，先向全体参战仙友广播 space_victory 结算（仅发一次）
+  if (isCoop && isRunHost && victory && !sb.coop.victoryBroadcasted && !sb.boss?.hiddenByZone) {
+    sb.coop.victoryBroadcasted = true;
+    const lawEf = sb.cosmicLaws?.effects || {};
+    const lootMult = (sb.relicMods?.lootMult || 1)
+      * (1 + (sb.factionMods?.lootBonus || 0))
+      * (lawEf.tributeMult || 1.0)
+      * (lawEf.lootMult || 1.0);
+    const twinRewardMult = (lawEf.rewardMult || 1.0) * (lawEf.sciMult || 1.0);
+    _broadcastCoopAction(game, 'space_victory', {
+      battleId,
+      scaleIndex: s,
+      targetName: node?.name || sb.coop.targetName || '深空星域',
+      isApex: !!sb.apexTrial,
+      lootMult,
+      twinRewardMult,
+      tax: Number(node?.tax || 120),
+      spiritTax: Number(node?.spiritTax || 20),
+      sciTax: Number(node?.sciTax || 45),
+      rewardMult: Number(lawEf.rewardMult || 1.0),
+    });
+  } else if (isCoop && !victory) {
+    // 非胜利退出（含客机按 Esc 局部撤出）仅发送 space_leave，绝不影响房主战役！
+    _broadcastCoopAction(game, 'space_leave', {
+      battleId,
+      role: sb.coop?.role || 'wingman',
+      reason: opts?.guestLocalExit ? 'guest_escape' : 'retreat',
+    });
+  }
+
   game.spaceBattle = null;
   game.activeLayer = sb.prevLayer || 'surface';
   game._lastAudioMood = null;
   game.audio?.setBossPhase?.(1);
   game.audio?.setMood?.(game.activeLayer === 'cavern' ? 'cavern' : 'day');
-
-  const node = sb.targetNode;
-  const s = sb.scaleIndex;
 
   if (node?.isSpaceZone && sb.boss?.hiddenByZone) {
     game.audio?.play?.('gong');
@@ -3958,42 +4384,59 @@ export function endSpaceBattle(game, victory = false) {
   }
 
   if (victory && node) {
-    node.faction = 'player';
-    node.relation = 100;
-    node.color = '#38f9d7';
+    const canClaimRewards = !isCoop || (!sb.coop.settled && _claimSpaceVictoryIdempotent(game, battleId));
+    if (sb.coop) sb.coop.settled = true;
+
+    // 仅单人或联机房主修改星域节点归属与触发宇宙遗物三选一！
+    if (isRunHost) {
+      node.faction = 'player';
+      node.relation = 100;
+      node.color = '#38f9d7';
+    }
 
     const lawEf = sb.cosmicLaws?.effects || {};
-    const lootMult = (sb.relicMods?.lootMult || 1)
-      * (1 + (sb.factionMods?.lootBonus || 0))
-      * (lawEf.tributeMult || 1.0)
-      * (lawEf.lootMult || 1.0);
-    const twinRewardMult = (lawEf.rewardMult || 1.0) * (lawEf.sciMult || 1.0);
-    const creditReward = Math.round(Math.max(480, Math.round((node.tax || 120) * 5)) * lootMult);
-    const spiritReward = Math.round(Math.max(36, Math.round((node.spiritTax || 20) * 2.6 + s * 20)) * lootMult);
-    const sciReward = Math.round(Math.max(95, Math.round((node.sciTax || 45) * 3.6 + s * 58)) * lootMult * twinRewardMult);
+    const lootMult = Number(opts?.remoteVictoryPayload?.lootMult) || (
+      (sb.relicMods?.lootMult || 1)
+        * (1 + (sb.factionMods?.lootBonus || 0))
+        * (lawEf.tributeMult || 1.0)
+        * (lawEf.lootMult || 1.0)
+    );
+    const twinRewardMult = Number(opts?.remoteVictoryPayload?.twinRewardMult) || ((lawEf.rewardMult || 1.0) * (lawEf.sciMult || 1.0));
+    const rewardMult = Number(opts?.remoteVictoryPayload?.rewardMult) || (lawEf.rewardMult || 1.0);
+    const taxVal = Number(opts?.remoteVictoryPayload?.tax ?? node.tax ?? 120);
+    const spiritTaxVal = Number(opts?.remoteVictoryPayload?.spiritTax ?? node.spiritTax ?? 20);
+    const sciTaxVal = Number(opts?.remoteVictoryPayload?.sciTax ?? node.sciTax ?? 45);
+    const creditReward = Math.round(Math.max(480, Math.round(taxVal * 5)) * lootMult);
+    const spiritReward = Math.round(Math.max(36, Math.round(spiritTaxVal * 2.6 + s * 20)) * lootMult);
+    const sciReward = Math.round(Math.max(95, Math.round(sciTaxVal * 3.6 + s * 58)) * lootMult * twinRewardMult);
     const mechReward = Math.max(2, Math.min(12, s * 2));
-    const voidReward = Math.max(1, Math.round(Math.min(8, s - 1) * (lawEf.rewardMult || 1.0)));
+    const voidReward = Math.max(1, Math.round(Math.min(8, s - 1) * rewardMult));
     const alloyReward = Math.max(4, s * 3);
 
-    game.addItem?.('credits', creditReward);
-    game.addItem?.('spirit_stone', spiritReward);
-    game.addItem?.('science', sciReward);
-    game.addItem?.('mech_core', mechReward);
-    game.addItem?.('void_crystal', voidReward);
-    game.addItem?.('alloy_plate', alloyReward);
+    if (canClaimRewards) {
+      game.addItem?.('credits', creditReward);
+      game.addItem?.('spirit_stone', spiritReward);
+      game.addItem?.('science', sciReward);
+      game.addItem?.('mech_core', mechReward);
+      game.addItem?.('void_crystal', voidReward);
+      game.addItem?.('alloy_plate', alloyReward);
 
-    // 记录星海大捷战绩（对接星海舰队司令、终极试炼万界归源成就与高维破界亲征胜绩检测）
-    game.stats = game.stats || {};
-    game.stats.spaceWins = (game.stats.spaceWins || 0) + 1;
-    game.stats.spaceWinsByScale = game.stats.spaceWinsByScale || {};
-    game.stats.spaceWinsByScale[s] = (game.stats.spaceWinsByScale[s] || 0) + 1;
-    game.stats.ach = game.stats.ach || {};
-    game.stats.ach.spaceWins = (game.stats.ach.spaceWins || 0) + 1;
-    if (sb.apexTrial) {
-      game.stats.apexTrialCleared = true;
-      game.stats.apexTrialWins = (game.stats.apexTrialWins || 0) + 1;
-      game.stats.ach.apexTrialCleared = true;
-      try { window?.lingshuDesktop?.steam?.unlockAchievement?.('ACH_APEX_TRIAL'); } catch (_) {}
+      // 记录星海大捷战绩（对接星海舰队司令 ACH_SPACE_ADMIRAL、终极试炼万界归源成就与高维破界亲征胜绩检测）
+      game.stats = game.stats || {};
+      game.stats.spaceWins = (game.stats.spaceWins || 0) + 1;
+      game.stats.spaceWinsByScale = game.stats.spaceWinsByScale || {};
+      game.stats.spaceWinsByScale[s] = (game.stats.spaceWinsByScale[s] || 0) + 1;
+      game.stats.ach = game.stats.ach || {};
+      game.stats.ach.spaceWins = (game.stats.ach.spaceWins || 0) + 1;
+      try { game.unlockAchievement?.('ACH_SPACE_ADMIRAL'); } catch (_) {}
+      try { window?.lingshuDesktop?.steam?.unlockAchievement?.('ACH_SPACE_ADMIRAL'); } catch (_) {}
+      if (sb.apexTrial) {
+        game.stats.apexTrialCleared = true;
+        game.stats.apexTrialWins = (game.stats.apexTrialWins || 0) + 1;
+        game.stats.ach.apexTrialCleared = true;
+        try { game.unlockAchievement?.('ACH_APEX_TRIAL'); } catch (_) {}
+        try { window?.lingshuDesktop?.steam?.unlockAchievement?.('ACH_APEX_TRIAL'); } catch (_) {}
+      }
     }
 
     game.audio?.play?.('achievement');
@@ -4002,51 +4445,465 @@ export function endSpaceBattle(game, victory = false) {
     const metaName = sb.scaleMeta?.shortName || '深空星域';
     game.toast?.(
       sb.apexTrial
-        ? `🏆 万界归宗大捷！亲手斩落【太初归源星主】，已解锁【ACH_APEX_TRIAL】与「✦ 携带法则轮回转生 (NG+)」！（+${creditReward}灵币 +${sciReward}科研 +${voidReward}虚空结晶）`
-        : `🏆 星海大捷！太初仙舟舰队击碎【${node.name}】泰坦母舰！缴获 +${creditReward}灵币 +${spiritReward}灵石 +${sciReward}科研 +${mechReward}机甲核 +${voidReward}虚空结晶！`,
+        ? `[凯旋] 万界归宗大捷！亲手斩落【太初归源星主】，已解锁【ACH_APEX_TRIAL】与「◆ 携带法则轮回转生 (NG+)」！（+${creditReward}灵币 +${sciReward}科研 +${voidReward}虚空结晶）`
+        : `[凯旋] 星海大捷！太初仙舟舰队击碎【${node.name}】泰坦母舰！缴获 +${creditReward}灵币 +${spiritReward}灵石 +${sciReward}科研 +${mechReward}机甲核 +${voidReward}虚空结晶！`,
       'good'
     );
     game.addLog?.(
       sb.apexTrial
-        ? `🌌 万界归宗史诗：掌门亲驾【太初仙舟战列旗舰】历经天工、道法、归宗三阶试炼，在宗门残火与同袍星光见证下斩落【太初归源星主】，解锁「✦ 携带法则轮回转生 (NG+)」！`
-        : `🌌 星际捷报：掌门亲驾【太初仙舟战列旗舰】于【${metaName}·${node.name}】击爆敌方轨道泰坦，星域归附【${game.sectName || '太初天工宗'}】！`,
+        ? `[史诗] 万界归宗史诗：掌门亲驾【太初仙舟战列旗舰】历经天工、道法、归宗三阶试炼，在宗门残火与同袍星光见证下斩落【太初归源星主】，解锁「◆ 携带法则轮回转生 (NG+)」！`
+        : `[捷报] 星际捷报：掌门亲驾【太初仙舟战列旗舰】于【${metaName}·${node.name}】击爆敌方轨道泰坦，星域归附【${game.sectName || '太初天工宗'}】！`,
       'gold'
     );
 
-    try {
-      const cosmos = ensureCosmicState(game);
-      if (typeof CosmosMod.recordCosmicManualVictory === 'function') {
-        CosmosMod.recordCosmicManualVictory(game, s);
-      }
-      if (typeof CosmosMod.rollCosmicRelicChoices === 'function' && (!Array.isArray(cosmos.pendingRelicChoices) || cosmos.pendingRelicChoices.length === 0)) {
-        CosmosMod.rollCosmicRelicChoices(game, `击破【${node.name}】轨道泰坦母舰`);
-      }
-      if (Array.isArray(cosmos.pendingRelicChoices) && cosmos.pendingRelicChoices.length > 0) {
-        game.toast?.('✦ 诸天星核共鸣！已触发【宇宙遗物 · 三选一】赐福仪式！', 'good');
-        if (typeof game.ui?.openCosmicRelicModal === 'function') {
-          game.ui.openCosmicRelicModal();
-        } else if (typeof game.ui?.showCosmicRelicModal === 'function') {
-          game.ui.showCosmicRelicModal();
-        } else if (typeof game.ui?.checkPendingRelicChoices === 'function') {
-          game.ui.checkPendingRelicChoices();
+    if (isRunHost) {
+      try {
+        const cosmos = ensureCosmicState(game);
+        if (typeof CosmosMod.recordCosmicManualVictory === 'function') {
+          CosmosMod.recordCosmicManualVictory(game, s);
         }
-        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-          window.dispatchEvent(new CustomEvent('lingshu:cosmic-relic-choices', {
-            detail: { choices: cosmos.pendingRelicChoices, scaleIndex: s, node },
-          }));
+        if (typeof CosmosMod.rollCosmicRelicChoices === 'function' && (!Array.isArray(cosmos.pendingRelicChoices) || cosmos.pendingRelicChoices.length === 0)) {
+          CosmosMod.rollCosmicRelicChoices(game, `击破【${node.name}】轨道泰坦母舰`);
         }
-      }
-      if (s === cosmos.maxScale && canAscendScale(game, s).canAscend) {
-        game.toast?.('🚀 已满足破界升维条件！打开【诸天星图】点击「🚀 破界升维」迈向更高宇宙！', 'good');
-      }
-    } catch (_) {}
+        if (Array.isArray(cosmos.pendingRelicChoices) && cosmos.pendingRelicChoices.length > 0) {
+          game.toast?.('◆ 诸天星核共鸣！已触发【宇宙遗物 · 三选一】赐福仪式！', 'good');
+          if (typeof game.ui?.openCosmicRelicModal === 'function') {
+            game.ui.openCosmicRelicModal();
+          } else if (typeof game.ui?.showCosmicRelicModal === 'function') {
+            game.ui.showCosmicRelicModal();
+          } else if (typeof game.ui?.checkPendingRelicChoices === 'function') {
+            game.ui.checkPendingRelicChoices();
+          }
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('lingshu:cosmic-relic-choices', {
+              detail: { choices: cosmos.pendingRelicChoices, scaleIndex: s, node },
+            }));
+          }
+        }
+        if (s === cosmos.maxScale && canAscendScale(game, s).canAscend) {
+          game.toast?.('[升维] 已满足破界升维条件！打开【诸天星图】点击「◆ 破界升维」迈向更高宇宙！', 'good');
+        }
+      } catch (_) {}
+    }
   } else if (!victory) {
     game.audio?.play?.('dash');
-    game.toast?.('🚀 太初仙舟已启动曲率跃迁，全舰安全撤回宗门星港休整！', 'warn');
+    game.toast?.('[撤离] 太初仙舟已启动曲率跃迁，全舰安全撤回宗门星港休整！', 'warn');
   }
 
   game.ui?.updateHud?.();
   return true;
+}
+
+// ============================================================================
+//  联机 360° 深空仙舟舰队公开接口：受邀参战 / 双角色切换 / 入站消息总线
+// ============================================================================
+export function joinCoopSpaceBattle(game, invite) {
+  if (!game || !invite || !invite.battleId) return { ok: false, reason: 'invalid_invite' };
+  const scaleIndex = Math.max(2, Math.floor(Number(invite.scaleIndex || 2)));
+  const targetName = String(invite.targetName || '联机深空星域').slice(0, 32);
+  const pseudoNode = {
+    id: String(invite.battleId),
+    name: targetName,
+    faction: 'enemy',
+    cosmicScale: scaleIndex,
+    scaleIndex,
+    garrison: 220,
+    tax: 260,
+    sciTax: 90,
+    spiritTax: 45,
+    isApexTrial: !!invite.isApex,
+  };
+  const sb = startSpaceBattle(game, pseudoNode, scaleIndex, {
+    fromCoopInvite: true,
+    battleId: String(invite.battleId),
+    seed: Number.isFinite(Number(invite.seed)) ? Math.round(Number(invite.seed)) : 2026,
+    doctrineId: invite.doctrineId,
+    apexTrial: !!invite.isApex,
+    isApex: !!invite.isApex,
+    hostId: invite.hostId || invite.fromPlayerId || game.multiplayer?.hostId || '',
+  });
+  if (!sb) return { ok: false, reason: 'start_failed' };
+  if (game.multiplayer?.pendingSpaceInvite?.battleId === sb.coop?.battleId) {
+    game.multiplayer.pendingSpaceInvite = null;
+  }
+  _broadcastCoopAction(game, 'space_join', {
+    battleId: String(invite.battleId),
+    role: 'wingman',
+    scaleIndex,
+  });
+  game.toast?.(`[联机星战] 已驾驭【护航仙舟僚舰】跃迁入场！按 [Tab] 可随时切换为旗舰副炮与灵盾官！`, 'good');
+  return { ok: true, sb, battleId: String(invite.battleId), role: 'wingman' };
+}
+
+export function toggleCoopSpaceRole(game) {
+  if (!isSpaceBattleActive(game)) return { ok: false, reason: 'not_active' };
+  const sb = game.spaceBattle;
+  if (!sb.coop || sb.coop.isRunHost) return { ok: false, reason: 'host_is_flagship' };
+  const nextRole = sb.coop.role === 'flagship_gunner' ? 'wingman' : 'flagship_gunner';
+  sb.coop.role = nextRole;
+  const f = sb.flagship;
+  const hf = sb.coop.hostFlagship;
+  if (nextRole === 'flagship_gunner' && hf) {
+    f.x = hf.x;
+    f.y = hf.y;
+    f.vx = 0;
+    f.vy = 0;
+    spawnShockwave(sb, hf.x, hf.y, 16, 110, '#fde047', 0.35, 3);
+    spawnFloatText(sb, hf.x, hf.y - 42, '[角色切换] 登舰担任：旗舰副炮与灵盾官（360°双联炮塔 + [R] 护盾过载+18%）', '#fde047', 1.5);
+  } else {
+    const baseX = hf ? hf.x : f.x;
+    const baseY = hf ? hf.y : f.y;
+    f.x = clamp(baseX - 64, 100, ARENA_W - 100);
+    f.y = clamp(baseY + 72, 100, ARENA_H - 100);
+    f.invuln = Math.max(f.invuln, 0.45);
+    spawnShockwave(sb, f.x, f.y, 14, 95, '#38f9d7', 0.35, 3);
+    spawnFloatText(sb, f.x, f.y - 42, '[角色切换] 出舱驾驭：护航仙舟僚舰（独立360°推进与齐射）', '#38f9d7', 1.45);
+  }
+  _broadcastCoopAction(game, 'space_join', {
+    battleId: sb.coop.battleId,
+    role: nextRole,
+    scaleIndex: sb.scaleIndex,
+  });
+  playSfxThrottled(game, sb, 'click', 0.05);
+  syncHud(game, sb, true);
+  return { ok: true, role: nextRole };
+}
+
+export function handleCoopSpaceMessage(game, kind, msg = {}) {
+  if (!game || !kind) return false;
+  const payload = (msg && typeof msg.payload === 'object' && msg.payload) ? msg.payload : (msg || {});
+  const senderId = String(msg?.playerId || payload?.fromPlayerId || '');
+  const selfId = String(game.multiplayer?.playerId || '');
+  const senderName = String(msg?.nickname || payload?.hostName || '仙友').slice(0, 16);
+  const senderColor = String(msg?.color || game.multiplayer?.remotePlayersById?.[senderId]?.color || payload?.color || '#38f9d7');
+
+  if (kind === 'space_invite') {
+    if (senderId && selfId && senderId === selfId) return false;
+    if (!payload.battleId) return false;
+    const inv = {
+      battleId: String(payload.battleId),
+      scaleIndex: Math.max(2, Math.floor(Number(payload.scaleIndex || 2))),
+      targetName: String(payload.targetName || '联机深空星域').slice(0, 32),
+      seed: Number.isFinite(Number(payload.seed)) ? Math.round(Number(payload.seed)) : 2026,
+      doctrineId: payload.doctrineId || 'carrier_swarm',
+      isApex: !!payload.isApex,
+      hostName: senderName,
+      hostId: senderId,
+      fromPlayerId: senderId,
+      receivedAt: Date.now(),
+    };
+    if (game.multiplayer) {
+      game.multiplayer.pendingSpaceInvite = inv;
+    }
+    if (!isSpaceBattleActive(game) || game.spaceBattle.coop?.battleId !== inv.battleId) {
+      game.toast?.(`[联机星战] ${senderName} 发起了【${inv.targetName}】360°仙舟星海大战，可受邀协同出征！`, 'info');
+    }
+    return true;
+  }
+
+  const sb = isSpaceBattleActive(game) ? game.spaceBattle : null;
+  if (!sb || !sb.coop) return false;
+  if (payload.battleId && String(payload.battleId) !== String(sb.coop.battleId)) return false;
+
+  if (kind === 'space_join') {
+    if (!senderId || senderId === selfId) return false;
+    const role = payload.role === 'flagship_gunner' ? 'flagship_gunner' : 'wingman';
+    sb.coop.joinedPeers.add(senderId);
+    const existing = sb.coop.remoteShips.get(senderId);
+    const anchorX = sb.flagship?.x || ARENA_W * 0.34;
+    const anchorY = sb.flagship?.y || ARENA_H * 0.5;
+    sb.coop.remoteShips.set(senderId, {
+      playerId: senderId,
+      nickname: senderName,
+      color: senderColor,
+      role,
+      x: existing ? existing.x : (role === 'flagship_gunner' ? anchorX : clamp(anchorX - 55, 100, ARENA_W - 100)),
+      y: existing ? existing.y : (role === 'flagship_gunner' ? anchorY : clamp(anchorY + 75, 100, ARENA_H - 100)),
+      targetX: existing ? existing.targetX : anchorX,
+      targetY: existing ? existing.targetY : anchorY,
+      angle: existing ? existing.angle : 0,
+      hp: existing ? existing.hp : 100,
+      maxHp: existing ? existing.maxHp : 100,
+      lastSeen: Date.now(),
+    });
+    if (sb.coop.isRunHost) {
+      _broadcastSpaceSync(game, sb);
+      const roleLabel = role === 'flagship_gunner' ? '旗舰副炮与灵盾官' : '护航仙舟僚舰';
+      spawnFloatText(sb, anchorX, anchorY - 48, `[协同] ${senderName} 切换为【${roleLabel}】`, senderColor, 1.35);
+    }
+    return true;
+  }
+
+  if (kind === 'space_leave') {
+    if (!senderId || senderId === selfId) return false;
+    sb.coop.joinedPeers.delete(senderId);
+    sb.coop.remoteShips.delete(senderId);
+    spawnFloatText(sb, sb.flagship.x, sb.flagship.y - 44, `[离队] ${senderName} 曲率返航`, '#94a3b8', 1.15);
+    if (senderId === sb.coop.hostId && game.multiplayer?.isHost && !sb.coop.isRunHost) {
+      sb.coop.isRunHost = true;
+      sb.coop.role = 'flagship';
+      sb.coop.hostId = selfId;
+      sb.flagship.isCoopWingman = false;
+      game.toast?.('[联机星战] 原舰队统帅已撤离，由你接任主旗舰指挥！', 'info');
+      _broadcastSpaceSync(game, sb);
+      syncHud(game, sb, true);
+    }
+    return true;
+  }
+
+  if (kind === 'space_sync') {
+    if (senderId && selfId && senderId === selfId) return false;
+    if (sb.coop.isRunHost || sb.boss?.hiddenByZone) return false;
+
+    if (payload.doctrineId && FLEET_DOCTRINES[payload.doctrineId]) {
+      sb.doctrine = payload.doctrineId;
+    }
+    if (payload.flagship && typeof payload.flagship === 'object') {
+      const pf = payload.flagship;
+      const hf = sb.coop.hostFlagship || (sb.coop.hostFlagship = {});
+      hf.targetX = Number(pf.x ?? hf.x ?? sb.flagship.x);
+      hf.targetY = Number(pf.y ?? hf.y ?? sb.flagship.y);
+      if (!Number.isFinite(hf.x) || Math.hypot(hf.targetX - hf.x, hf.targetY - hf.y) > 480) {
+        hf.x = hf.targetX;
+        hf.y = hf.targetY;
+      }
+      hf.vx = Number(pf.vx || 0);
+      hf.vy = Number(pf.vy || 0);
+      hf.angle = Number(pf.angle || 0);
+      hf.hp = Math.max(0, Number(pf.hp ?? hf.hp ?? 1000));
+      hf.maxHp = Math.max(1, Number(pf.maxHp ?? hf.maxHp ?? 1000));
+      hf.shield = Math.max(0, Number(pf.shield ?? hf.shield ?? 500));
+      hf.maxShield = Math.max(1, Number(pf.maxShield ?? hf.maxShield ?? 500));
+    }
+
+    if (payload.boss && sb.boss) {
+      const pb = payload.boss;
+      sb.boss._netTargetX = Number(pb.x ?? sb.boss.x);
+      sb.boss._netTargetY = Number(pb.y ?? sb.boss.y);
+      if (Math.hypot(sb.boss._netTargetX - sb.boss.x, sb.boss._netTargetY - sb.boss.y) > 420) {
+        sb.boss.x = sb.boss._netTargetX;
+        sb.boss.y = sb.boss._netTargetY;
+      }
+      sb.boss.hp = Math.max(0, Number(pb.hp ?? sb.boss.hp));
+      sb.boss.maxHp = Math.max(1, Number(pb.maxHp ?? sb.boss.maxHp));
+      sb.boss.shield = Math.max(0, Number(pb.shield ?? sb.boss.shield));
+      sb.boss.maxShield = Math.max(0, Number(pb.maxShield ?? sb.boss.maxShield));
+      sb.boss.phase = Math.max(1, Math.round(Number(pb.phase ?? sb.boss.phase)));
+      if (Number.isFinite(Number(pb.rot))) sb.boss.rot = Number(pb.rot);
+      if (Array.isArray(pb.spires) && Array.isArray(sb.boss.spires)) {
+        for (let i = 0; i < sb.boss.spires.length && i < pb.spires.length; i++) {
+          sb.boss.spires[i].hp = Math.max(0, Number(pb.spires[i] || 0));
+        }
+      }
+      if (pb.deathRayState && sb.boss.deathRay) {
+        sb.boss.deathRay.state = String(pb.deathRayState);
+        if (Number.isFinite(Number(pb.deathRayAngle))) sb.boss.deathRay.angle = Number(pb.deathRayAngle);
+      }
+    }
+
+    if (payload.subTitan && sb.subTitan) {
+      sb.subTitan.x = lerp(sb.subTitan.x, Number(payload.subTitan.x ?? sb.subTitan.x), 0.55);
+      sb.subTitan.y = lerp(sb.subTitan.y, Number(payload.subTitan.y ?? sb.subTitan.y), 0.55);
+      sb.subTitan.hp = Math.max(0, Number(payload.subTitan.hp ?? sb.subTitan.hp));
+      sb.subTitan.maxHp = Math.max(1, Number(payload.subTitan.maxHp ?? sb.subTitan.maxHp));
+      sb.subTitan.shield = Math.max(0, Number(payload.subTitan.shield ?? sb.subTitan.shield));
+      sb.subTitan.maxShield = Math.max(0, Number(payload.subTitan.maxShield ?? sb.subTitan.maxShield));
+    }
+
+    if (payload.apex && sb.apex) {
+      sb.apex.stage = Math.max(1, Math.round(Number(payload.apex.stage || 1)));
+      sb.apex.crystalsBroken = !!payload.apex.crystalsBroken;
+      if (Array.isArray(payload.apex.crystals)) {
+        for (let i = 0; i < sb.apex.crystals.length && i < payload.apex.crystals.length; i++) {
+          const row = payload.apex.crystals[i];
+          if (Array.isArray(row) && row.length >= 4) {
+            sb.apex.crystals[i].x = Number(row[0]);
+            sb.apex.crystals[i].y = Number(row[1]);
+            sb.apex.crystals[i].hp = Math.max(0, Number(row[2]));
+            sb.apex.crystals[i].maxHp = Math.max(1, Number(row[3]));
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(payload.enemies)) {
+      const targetLen = payload.enemies.length;
+      while (sb.enemies.length > targetLen) sb.enemies.pop();
+      for (let i = 0; i < targetLen; i++) {
+        const row = payload.enemies[i];
+        if (!Array.isArray(row) || row.length < 5) continue;
+        const [ekind, ex, ey, ehp, emaxHp, eang] = row;
+        if (!sb.enemies[i]) {
+          sb.enemies[i] = createEnemyShip(sb, String(ekind || 'fighter'), Number(ex) || ARENA_W * 0.65, Number(ey) || ARENA_H * 0.5);
+        }
+        const en = sb.enemies[i];
+        en.kind = String(ekind || en.kind);
+        en._netTargetX = Number(ex);
+        en._netTargetY = Number(ey);
+        en.hp = Math.max(0, Number(ehp));
+        en.maxHp = Math.max(1, Number(emaxHp));
+        if (Number.isFinite(Number(eang))) en.angle = Number(eang);
+      }
+    }
+
+    if (Array.isArray(payload.peers)) {
+      const activeIds = new Set();
+      for (const p of payload.peers) {
+        if (!p || !p.playerId || p.playerId === selfId) continue;
+        activeIds.add(p.playerId);
+        const old = sb.coop.remoteShips.get(p.playerId);
+        sb.coop.remoteShips.set(p.playerId, {
+          playerId: p.playerId,
+          nickname: String(p.nickname || '仙友').slice(0, 16),
+          color: p.color || '#38f9d7',
+          role: p.role === 'flagship_gunner' ? 'flagship_gunner' : 'wingman',
+          x: old ? old.x : Number(p.x || 0),
+          y: old ? old.y : Number(p.y || 0),
+          targetX: Number(p.x || 0),
+          targetY: Number(p.y || 0),
+          angle: Number(p.angle || 0),
+          hp: Number(p.hp || 100),
+          maxHp: Math.max(1, Number(p.maxHp || 100)),
+          lastSeen: Date.now(),
+        });
+      }
+      for (const pid of sb.coop.remoteShips.keys()) {
+        if (!activeIds.has(pid)) sb.coop.remoteShips.delete(pid);
+      }
+    }
+    return true;
+  }
+
+  if (kind === 'space_fire') {
+    if (senderId && selfId && senderId === selfId) return false;
+    const fireKind = String(payload.fireKind || 'salvo');
+    const fx = Number.isFinite(Number(payload.x)) ? Number(payload.x) : (sb.flagship?.x || ARENA_W * 0.34);
+    const fy = Number.isFinite(Number(payload.y)) ? Number(payload.y) : (sb.flagship?.y || ARENA_H * 0.5);
+    const fang = Number.isFinite(Number(payload.angle)) ? Number(payload.angle) : 0;
+    const col = typeof payload.color === 'string' ? payload.color : senderColor;
+    const role = payload.role === 'flagship_gunner' ? 'flagship_gunner' : 'wingman';
+
+    // 更新远端队友飞船状态以便渲染僚舰与副炮塔朝向
+    if (senderId) {
+      const rs = sb.coop.remoteShips.get(senderId) || {
+        playerId: senderId,
+        nickname: senderName,
+        color: col,
+        role,
+        x: fx,
+        y: fy,
+        targetX: fx,
+        targetY: fy,
+        angle: fang,
+        hp: 100,
+        maxHp: 100,
+      };
+      rs.role = role;
+      rs.targetX = fx;
+      rs.targetY = fy;
+      if (Math.hypot(fx - rs.x, fy - rs.y) > 420) { rs.x = fx; rs.y = fy; }
+      rs.angle = fang;
+      rs.color = col;
+      rs.lastSeen = Date.now();
+      sb.coop.remoteShips.set(senderId, rs);
+    }
+
+    if (fireKind === 'shield_overdrive') {
+      const hf = sb.coop.isRunHost ? sb.flagship : (sb.coop.hostFlagship || sb.flagship);
+      const pct = clamp(Number(payload.pct || 0.18), 0.05, 0.25);
+      if (sb.coop.isRunHost && sb.flagship) {
+        const addSh = Math.round(sb.flagship.maxShield * pct);
+        sb.flagship.shield = Math.min(sb.flagship.maxShield, sb.flagship.shield + addSh);
+        sb.flagship.shieldFlash = 1.0;
+        _broadcastSpaceSync(game, sb);
+      }
+      if (hf) {
+        spawnShockwave(sb, hf.x, hf.y, 24, 240, '#38f9d7', 0.50, 5);
+        spawnBurstParticles(sb, hf.x, hf.y, ['#38f9d7', '#fde047', '#ffffff'], 22, 190);
+        spawnFloatText(sb, hf.x, hf.y - 44, `[灵盾官] ${senderName} 旗舰护盾过载 +${Math.round(pct * 100)}%！`, '#5eead4', 1.35);
+      }
+      return true;
+    }
+
+    if (fireKind === 'reinforce' && sb.coop.isRunHost) {
+      triggerWarpReinforcement(game, sb, { fromNetCommand: true });
+      return true;
+    }
+
+    // 视觉呈现远端僚舰/副炮塔激光弧与弹道
+    const tx = Number.isFinite(Number(payload.tx)) ? Number(payload.tx) : (fx + Math.cos(fang) * 560);
+    const ty = Number.isFinite(Number(payload.ty)) ? Number(payload.ty) : (fy + Math.sin(fang) * 560);
+    if (fireKind === 'gunner_turret' || fireKind === 'star_beam') {
+      sb.coop.remoteBeams.push({
+        x1: fx,
+        y1: fy,
+        x2: tx,
+        y2: ty,
+        col,
+        width: fireKind === 'star_beam' ? 14 : 5,
+        life: fireKind === 'star_beam' ? 0.35 : 0.18,
+        maxLife: fireKind === 'star_beam' ? 0.35 : 0.18,
+      });
+    } else {
+      sb.projectiles.push({
+        team: 'ally',
+        kind: fireKind === 'torpedo' ? 'torpedo' : 'railgun',
+        fromRemoteCoop: true,
+        x: fx + Math.cos(fang) * 16,
+        y: fy + Math.sin(fang) * 16,
+        vx: Math.cos(fang) * (fireKind === 'torpedo' ? 540 : 940),
+        vy: Math.sin(fang) * (fireKind === 'torpedo' ? 540 : 940),
+        angle: fang,
+        spd: 580,
+        dmg: 0, // 远端纯视觉弹丸，权威伤害由下方房主直接结算防重复扣血！
+        life: fireKind === 'torpedo' ? 1.8 : 0.9,
+        homing: fireKind === 'torpedo',
+        col,
+        r: fireKind === 'torpedo' ? 5 : 4,
+      });
+    }
+
+    // 房主权威结算远端仙友伤害（严格校验边界并守卫 boss.hiddenByZone）
+    const rawDmg = Math.max(0, Math.round(Number(payload.dmg || 0)));
+    if (sb.coop.isRunHost && rawDmg > 0 && !sb.boss?.hiddenByZone && !sb.victorySeq) {
+      const capDmg = Math.max(180, Math.round((sb.boss?.maxHp || 10000) * 0.08));
+      const safeDmg = Math.min(rawDmg, capDmg);
+      const tKind = String(payload.targetKind || 'boss');
+      if (tKind === 'sub_titan' && sb.subTitan && sb.subTitan.hp > 0) {
+        damageSubTitan(game, sb, safeDmg, col);
+      } else if (tKind === 'crystal' && sb.apex?.crystals?.length) {
+        const cr = sb.apex.crystals.find((c) => c.hp > 0);
+        if (cr) damageLawCrystal(game, sb, cr, safeDmg, fireKind === 'star_beam');
+      } else if (tKind === 'enemy' && sb.enemies.length > 0) {
+        let bestEn = null, bestD2 = Infinity;
+        for (const en of sb.enemies) {
+          const d2 = distSq(tx, ty, en.x, en.y);
+          if (d2 < bestD2) { bestD2 = d2; bestEn = en; }
+        }
+        if (bestEn) damageEnemyShip(game, sb, bestEn, safeDmg, col);
+      } else if (sb.boss && sb.boss.hp > 0) {
+        const liveSp = tKind === 'spire' ? sb.boss.spires.find((sp) => sp.hp > 0) : null;
+        if (liveSp) {
+          damageBossSpire(game, sb, liveSp, safeDmg, col);
+        } else {
+          damageBoss(game, sb, safeDmg, Math.atan2(fy - sb.boss.y, fx - sb.boss.x), col, fireKind === 'gunner_turret' || fireKind === 'star_beam');
+        }
+      }
+    }
+    return true;
+  }
+
+  if (kind === 'space_victory') {
+    if (sb.coop.isRunHost || sb.coop.settled) return false;
+    if (sb.boss && !sb.boss.hiddenByZone) {
+      sb.boss.shield = 0;
+      sb.boss.hp = 0;
+    }
+    endSpaceBattle(game, true, { remoteVictoryPayload: payload });
+    return true;
+  }
+
+  return false;
 }
 
 // ============================================================================
@@ -4060,8 +4917,12 @@ export function updateSpaceBattle(game, rawDt = 0.016) {
   sb.elapsed += realDt;
   sb._hudTimer += realDt;
 
-  // 慢动作顿帧（Boss 超新星爆发 0.25s 电影级顿帧）
-  if (sb.hitstopTimer > 0) {
+  // 慢动作顿帧（Boss 超新星爆发 0.25s 电影级顿帧；联机模式严禁单边时间膨胀导致时钟漂移！）
+  const isCoop = _isCoopSpaceBattle(game, sb);
+  if (isCoop) {
+    sb.hitstopTimer = 0;
+    sb.timeScale = 1.0;
+  } else if (sb.hitstopTimer > 0) {
     sb.hitstopTimer = Math.max(0, sb.hitstopTimer - realDt);
     sb.timeScale = 0.14;
   } else {
@@ -4151,10 +5012,85 @@ export function updateSpaceBattle(game, rawDt = 0.016) {
 
   // 7. 更新巨型轨道戴森泰坦 Boss（若当前是非换皮实景空域如采矿带/残骸坟场/自由星港，则运行专属空域交互体！）
   updateSpaceZoneObjects(game, sb, dt);
+  const isCoopGuest = isCoop && !sb.coop.isRunHost;
   if (!sb.boss?.hiddenByZone) {
-    updateBoss(game, sb, dt);
-    updateSubTitan(game, sb, dt);
-    updateApexTrial(game, sb, dt);
+    if (isCoopGuest) {
+      // 联机客机平滑插值房主权威同步的 Boss、敌舰、主旗舰与队友僚舰
+      const sm = Math.min(1, dt * 12);
+      if (Number.isFinite(sb.boss._netTargetX) && Number.isFinite(sb.boss._netTargetY)) {
+        sb.boss.x = lerp(sb.boss.x, sb.boss._netTargetX, sm);
+        sb.boss.y = lerp(sb.boss.y, sb.boss._netTargetY, sm);
+      }
+      sb.boss.shieldRot -= dt * 0.62;
+      for (const sp of sb.boss.spires || []) {
+        const wa = sp.baseAngle + sb.boss.rot;
+        sp.x = sb.boss.x + Math.cos(wa) * 54;
+        sp.y = sb.boss.y + Math.sin(wa) * 54;
+      }
+      for (const en of sb.enemies || []) {
+        if (Number.isFinite(en._netTargetX) && Number.isFinite(en._netTargetY)) {
+          en.x = lerp(en.x, en._netTargetX, sm);
+          en.y = lerp(en.y, en._netTargetY, sm);
+        }
+      }
+    } else {
+      updateBoss(game, sb, dt);
+      updateSubTitan(game, sb, dt);
+      updateApexTrial(game, sb, dt);
+    }
+  }
+
+  // 7.5 联机深空协作状态插值、灵盾官冷却衰减、远端激光弧更新与 5Hz space_sync 广播
+  if (isCoop && sb.coop) {
+    if (sb.coop.shieldPulseCd > 0) sb.coop.shieldPulseCd = Math.max(0, sb.coop.shieldPulseCd - realDt);
+    const hf = sb.coop.hostFlagship;
+    if (isCoopGuest && hf && Number.isFinite(hf.targetX) && Number.isFinite(hf.targetY)) {
+      const hfAlpha = Math.min(1, realDt * 14);
+      hf.x = lerp(hf.x, hf.targetX, hfAlpha);
+      hf.y = lerp(hf.y, hf.targetY, hfAlpha);
+    }
+    const rsAlpha = Math.min(1, realDt * 14);
+    for (const rs of sb.coop.remoteShips.values()) {
+      if (rs.role === 'flagship_gunner') {
+        const anchor = sb.coop.isRunHost ? sb.flagship : (sb.coop.hostFlagship || sb.flagship);
+        if (anchor) { rs.x = anchor.x; rs.y = anchor.y; }
+      } else if (Number.isFinite(rs.targetX) && Number.isFinite(rs.targetY)) {
+        rs.x = lerp(rs.x, rs.targetX, rsAlpha);
+        rs.y = lerp(rs.y, rs.targetY, rsAlpha);
+      }
+    }
+    // 也从 multiplayer.remotePlayers 补充同空域队友实时位置（20Hz state 上报）
+    const remoteList = game.multiplayer?.remotePlayers;
+    if (Array.isArray(remoteList)) {
+      for (const rp of remoteList) {
+        if (!rp || !rp.playerId || (rp.layer !== 'space' && rp.layer !== 'space_battle')) continue;
+        const rs = sb.coop.remoteShips.get(rp.playerId);
+        if (rs && rs.role !== 'flagship_gunner' && Number.isFinite(rp.x) && Number.isFinite(rp.y)) {
+          rs.targetX = clamp(rp.x, 80, ARENA_W - 80);
+          rs.targetY = clamp(rp.y, 80, ARENA_H - 80);
+          if (Number.isFinite(rp.facing)) rs.angle = rp.facing;
+        }
+      }
+    }
+    for (let i = sb.coop.remoteBeams.length - 1; i >= 0; i--) {
+      sb.coop.remoteBeams[i].life -= realDt;
+      if (sb.coop.remoteBeams[i].life <= 0) sb.coop.remoteBeams.splice(i, 1);
+    }
+    sb.coopShipPos = {
+      x: Math.round(sb.flagship.x),
+      y: Math.round(sb.flagship.y),
+      angle: Number((sb.flagship.angle || 0).toFixed(2)),
+      role: sb.coop.role,
+      battleId: sb.coop.battleId,
+      layer: 'space',
+    };
+    if (sb.coop.isRunHost) {
+      sb.coop._syncAcc = (sb.coop._syncAcc || 0) + realDt;
+      if (sb.coop._syncAcc >= 0.20) {
+        sb.coop._syncAcc = 0;
+        _broadcastSpaceSync(game, sb);
+      }
+    }
   }
 
   // 8. 更新炮弹、归航鱼雷、36柄巨型星辰飞剑
@@ -4298,17 +5234,17 @@ function updateApexTrial(game, sb, dt) {
         hitFlash: 0,
       });
     }
-    sb.hitstopTimer = 0.16;
+    if (!_isCoopSpaceBattle(game, sb)) sb.hitstopTimer = 0.16;
     sb.screenShake = game?.a11y?.noScreenShake ? 0 : 11;
     sb.screenFlash = game?.a11y?.reducedFlash ? 0.18 : 0.45;
     sb.screenFlashCol = '#c084fc';
     spawnShockwave(sb, boss.x, boss.y, 30, 480, '#c084fc', 0.85, 7);
     ax.activeCutin = {
-      who: '⚡ 二阶 · 道法降临',
+      who: '[二阶] 二阶 · 道法降临',
       line: '太初归源星主逆转宇宙法则！速用 [Q/E/F] 击碎 3 枚逆转法则晶核破除虚空汲能！',
       timer: 4.0,
     };
-    spawnFloatText(sb, boss.x, boss.y - 104, '⚡ 二阶·道法：三枚逆转律晶降临！', '#e879f9', 1.8);
+    spawnFloatText(sb, boss.x, boss.y - 104, '[二阶] 二阶·道法：三枚逆转律晶降临！', '#e879f9', 1.8);
     game.audio?.setBossPhase?.(2);
     game.audio?.play?.('boss');
     game.audio?.play?.('lightning');
@@ -4351,13 +5287,13 @@ function updateApexTrial(game, sb, dt) {
     ax.crystalsBroken = true;
     for (const cr of ax.crystals) cr.hp = 0;
 
-    sb.hitstopTimer = 0.20;
+    if (!_isCoopSpaceBattle(game, sb)) sb.hitstopTimer = 0.20;
     sb.screenShake = game?.a11y?.noScreenShake ? 0 : 12;
     sb.screenFlash = game?.a11y?.reducedFlash ? 0.18 : 0.52;
     sb.screenFlashCol = '#fde047';
     spawnShockwave(sb, f.x, f.y, 24, 620, '#fde047', 0.95, 7);
     ax.activeCutin = {
-      who: '🏮 三阶 · 归宗 · 旧世已灭，残火长明',
+      who: '[三阶] 三阶 · 归宗 · 旧世已灭，残火长明',
       line: '最初的荒原草庐与残火映彻星穹——宗门誓约伙伴正撕裂星海驰援掌门！',
       timer: 3.6,
     };
@@ -4401,7 +5337,7 @@ function updateApexTrial(game, sb, dt) {
     ax.companionQueue = chosen.map((def, idx) => {
       const bondInfo = getBondRec(def);
       const isBonded = !!bondInfo?.completed;
-      const oathTag = bondInfo?.oath === 'romance' ? '💍 道侣誓约' : isBonded ? '⚔️ 生死至交' : '🏮 宗门同袍';
+      const oathTag = bondInfo?.oath === 'romance' ? '[道侣] 道侣誓约' : isBonded ? '[至交] 生死至交' : '[同袍] 宗门同袍';
       return {
         ...def,
         isBonded,
@@ -4492,7 +5428,7 @@ function triggerApexCompanionRescue(game, sb, comp) {
 
   spawnShockwave(sb, sx, sy, 16, 220, comp.color, 0.55, 5);
   spawnBurstParticles(sb, sx, sy, [comp.color, comp.trail, '#ffffff'], 34, 240);
-  spawnFloatText(sb, f.x, f.y - 46, `✨ ${comp.name}切入救场！旗舰护盾 +${Math.round(shRatio * 100)}%！`, comp.color, 1.55);
+  spawnFloatText(sb, f.x, f.y - 46, `[驰援] ${comp.name}切入救场！旗舰护盾 +${Math.round(shRatio * 100)}%！`, comp.color, 1.55);
   playSpaceSfx(game, sb, 'warp_jump', 'gong', 0.04);
 
   // 各伙伴专属破灭星光救场绝技！
@@ -4517,7 +5453,7 @@ function triggerApexCompanionRescue(game, sb, comp) {
     ax.companionBuffTimer = 6.5;
     f.invuln = Math.max(f.invuln, 2.0);
     spawnShockwave(sb, f.x, f.y, 24, 1500, '#f472b6', 0.85, 7);
-    spawnFloatText(sb, f.x, f.y - 68, '🌸 太虚花雨清空全屏弹幕 · 归宗仙光伤害 +35%！', '#f9a8d4', 1.6);
+    spawnFloatText(sb, f.x, f.y - 68, '[归宗] 太虚花雨清空全屏弹幕 · 归宗仙光伤害 +35%！', '#f9a8d4', 1.6);
   } else if (comp.skill === 'gold_armada') {
     const kinds = ['cruiser', 'frigate', 'qilin_wing', 'frigate', 'interceptor', 'interceptor'];
     for (let i = 0; i < kinds.length && sb.allies.length < 56; i++) {
@@ -4573,17 +5509,17 @@ function damageLawCrystal(game, sb, cr, rawDmg, fromSkill = false, critOpts = nu
       sb.screenFlash = game?.a11y?.reducedFlash ? 0.18 : 0.42;
       sb.screenFlashCol = '#38f9d7';
       spawnShockwave(sb, boss.x, boss.y, 40, 380, '#38f9d7', 0.75, 7);
-      spawnFloatText(sb, boss.x, boss.y - 96, `💥 三枚逆转法则晶核尽数粉碎！虚空汲能瓦解 -${shatterDmg}`, '#38f9d7', 1.85);
+      spawnFloatText(sb, boss.x, boss.y - 96, `[破晶] 三枚逆转法则晶核尽数粉碎！虚空汲能瓦解 -${shatterDmg}`, '#38f9d7', 1.85);
       playSpaceSfx(game, sb, 'supernova', 'orbital', 0.04);
     } else {
       const partDmg = Math.round(boss.maxHp * 0.035);
       boss.hp = Math.max(1, boss.hp - partDmg);
-      spawnFloatText(sb, cr.x, cr.y - 26, `💥 击碎【${cr.name}】！余 ${remain} 枚`, '#fde047', 1.45);
+      spawnFloatText(sb, cr.x, cr.y - 26, `[破晶] 击碎【${cr.name}】！余 ${remain} 枚`, '#fde047', 1.45);
       playSfxThrottled(game, sb, 'cannon', 0.05);
     }
     syncHud(game, sb, true);
   } else if (rolled.isCrit || Math.random() < 0.35) {
-    spawnFloatText(sb, cr.x, cr.y - 18, `${rolled.isCrit ? '💥' : fromSkill ? '⚡' : ''}-${dmg}`, (rolled.isCrit || fromSkill) ? '#fde047' : '#e879f9', rolled.isCrit ? 0.88 : 0.72);
+    spawnFloatText(sb, cr.x, cr.y - 18, `${rolled.isCrit ? '暴击 ' : fromSkill ? '法术 ' : ''}-${dmg}`, (rolled.isCrit || fromSkill) ? '#fde047' : '#e879f9', rolled.isCrit ? 0.88 : 0.72);
   }
 }
 
@@ -4648,10 +5584,10 @@ function updateOpeningDimCannon(game, sb, dt) {
       spawnShockwave(sb, boss.x, boss.y, 28, 360, '#fde047', 0.7, 7);
       spawnShockwave(sb, boss.x, boss.y, 18, 280, '#f43f5e', 0.55, 5);
       spawnBurstParticles(sb, boss.x, boss.y, ['#fde047', '#38bdf8', '#f43f5e', '#ffffff'], 46, 320);
-      spawnFloatText(sb, boss.x, boss.y - 84, `☄️ 降维律令炮粉碎护盾 -${shockDmg}`, '#fde047', 1.8);
+      spawnFloatText(sb, boss.x, boss.y - 84, `[律令炮] 降维律令炮粉碎护盾 -${shockDmg}`, '#fde047', 1.8);
       game.audio?.play?.('orbital');
       game.audio?.play?.('gong');
-      game.toast?.('☄️ 【降维律令炮】跨星域巨构主炮齐射！敌方泰坦行星护盾当场粉碎！', 'good');
+      game.toast?.('[律令炮] 【降维律令炮】跨星域巨构主炮齐射！敌方泰坦行星护盾当场粉碎！', 'good');
     }
   }
   if (sb.dimCannonBeam) {
@@ -4721,6 +5657,23 @@ function updateFlagship(game, sb, dt) {
       f.vx += (gdx / gd) * 145 * dt;
       f.vy += (gdy / gd) * 145 * dt;
     }
+  }
+
+  // 联机客机「旗舰副炮与灵盾官」锁定附着于房主旗舰舰体，独立360°鼠标旋转双联重炮塔！
+  const isGunnerMode = !!(sb.coop && !sb.coop.isRunHost && sb.coop.role === 'flagship_gunner');
+  if (isGunnerMode && sb.coop.hostFlagship) {
+    f.x = sb.coop.hostFlagship.x;
+    f.y = sb.coop.hostFlagship.y;
+    f.vx = sb.coop.hostFlagship.vx || 0;
+    f.vy = sb.coop.hostFlagship.vy || 0;
+    const aimAngle = Math.atan2(sb.mouseWorldY - f.y, sb.mouseWorldX - f.x);
+    f.angle = lerpAngle(f.angle, aimAngle, 16.0 * dt);
+    const holdingFire = sb.mouseDown || sb.gpFiring || (!!game.mouse?.down && !sb._mouseViaHandler);
+    if (holdingFire) {
+      fireFlagshipSalvo(game, sb);
+    }
+    updateStarBeam(game, sb, dt);
+    return;
   }
 
   // 360° 零重力牛顿惯性推进（WASD + 手柄左摇杆无缝融合；御剑突袭机动 +30% + 巡天母舰曲率引擎 + law.effects.playerSpeedMult）
@@ -4819,6 +5772,51 @@ function fireFlagshipSalvo(game, sb) {
   const boltDmg = Math.round(44 * sb.dmgScale * vanguardMult * siegeRailMult * apexDmgMult);
   const boltCol = sb.doctrine === 'siege_artillery' ? '#fde047' : (f.vanguardBuff > 0 ? '#e879f9' : '#38f9d7');
 
+  // 联机客机「旗舰副炮与灵盾官」：发射双联重型等离子/剑光炮塔射线，并上报房主权威扣血！
+  const isCoopGuest = _isCoopSpaceBattle(game, sb) && !sb.coop.isRunHost;
+  if (isCoopGuest && sb.coop.role === 'flagship_gunner') {
+    const turretDmg = Math.round(boltDmg * 1.45);
+    const tx = f.x + cos * 1150;
+    const ty = f.y + sin * 1150;
+    const beamCol = game.multiplayer?.color || '#fde047';
+    for (const sgn of [-1, 1]) {
+      const mx = f.x + cos * 14 + pxSide * 13 * sgn;
+      const my = f.y + sin * 14 + pySide * 13 * sgn;
+      sb.coop.remoteBeams.push({
+        x1: mx, y1: my, x2: tx, y2: ty,
+        col: sgn < 0 ? '#fde047' : beamCol,
+        width: 5,
+        life: 0.14,
+        maxLife: 0.14,
+      });
+      sb.projectiles.push({
+        team: 'ally',
+        kind: 'alpha_laser',
+        fromFlagship: true,
+        x: mx, y: my,
+        vx: cos * 1180, vy: sin * 1180,
+        angle: f.angle,
+        dmg: turretDmg,
+        life: 1.1,
+        col: '#fde047',
+        r: 4.5,
+      });
+    }
+    _emitCoopSpaceFire(game, sb, {
+      fireKind: 'gunner_turret',
+      x: f.x,
+      y: f.y,
+      angle: f.angle,
+      tx: sb.mouseWorldX,
+      ty: sb.mouseWorldY,
+      targetKind: 'boss',
+      dmg: turretDmg * 2,
+      color: beamCol,
+    });
+    playSpaceSfx(game, sb, 'plasma_laser', 'gun', 0.10, { volume: 0.45 });
+    return;
+  }
+
   // 左右舷双联磁轨青冥炮弹（接入虫洞伏击 / 势力全局暴击率，单次判定严防二次暴击）
   for (const sgn of [-1, 1]) {
     const mx = f.x + cos * 20 + pxSide * 10 * sgn;
@@ -4841,6 +5839,19 @@ function fireFlagshipSalvo(game, sb) {
       life: 1.45,
       col: rolled.isCrit ? '#fef08a' : boltCol,
       r: rolled.isCrit ? 5 : 4,
+    });
+  }
+  if (isCoopGuest) {
+    _emitCoopSpaceFire(game, sb, {
+      fireKind: 'salvo',
+      x: f.x,
+      y: f.y,
+      angle: f.angle,
+      tx: sb.mouseWorldX,
+      ty: sb.mouseWorldY,
+      targetKind: 'boss',
+      dmg: boltDmg * 2,
+      color: game.multiplayer?.color || '#38f9d7',
     });
   }
 
@@ -5283,7 +6294,7 @@ function updateBoss(game, sb, dt) {
       boss.phase = 2;
       sb.screenShake = game?.a11y?.noScreenShake ? 0 : Math.max(sb.screenShake, 10);
       spawnShockwave(sb, boss.x, boss.y, 40, 420, '#f43f5e', 0.75, 6);
-      spawnFloatText(sb, boss.x, boss.y - 92, '🔥 泰坦核心超载 · 二阶段狂暴！', '#fda4af', 1.6);
+      spawnFloatText(sb, boss.x, boss.y - 92, '[狂暴] 泰坦核心超载 · 二阶段狂暴！', '#fda4af', 1.6);
       game.audio?.setBossPhase?.(2);
       game.audio?.play?.('boss');
     }
@@ -5291,7 +6302,7 @@ function updateBoss(game, sb, dt) {
       boss.phase = 3;
       sb.screenShake = game?.a11y?.noScreenShake ? 0 : Math.max(sb.screenShake, 12);
       spawnShockwave(sb, boss.x, boss.y, 48, 520, '#fde047', 0.85, 7);
-      spawnFloatText(sb, boss.x, boss.y - 108, '⚡ 泰坦终焉临界 · 三阶段决战！', '#fde047', 1.75);
+      spawnFloatText(sb, boss.x, boss.y - 108, '[终焉] 泰坦终焉临界 · 三阶段决战！', '#fde047', 1.75);
       game.audio?.setBossPhase?.(3);
       game.audio?.play?.('boss');
     }
@@ -5299,7 +6310,7 @@ function updateBoss(game, sb, dt) {
     boss.phase = 2;
     sb.screenShake = game?.a11y?.noScreenShake ? 0 : Math.max(sb.screenShake, 10);
     spawnShockwave(sb, boss.x, boss.y, 40, 420, '#f43f5e', 0.75, 6);
-    spawnFloatText(sb, boss.x, boss.y - 92, '🔥 泰坦核心超载 · 二阶段狂暴！', '#fda4af', 1.6);
+    spawnFloatText(sb, boss.x, boss.y - 92, '[狂暴] 泰坦核心超载 · 二阶段狂暴！', '#fda4af', 1.6);
   }
 
   // 泰坦缓慢在星域中威严巡航悬浮
@@ -5423,7 +6434,7 @@ function updateBoss(game, sb, dt) {
         ? ['fighter', 'fighter', 'corvette', 'cruiser']
         : ['fighter', 'fighter', 'fighter', 'corvette'],
     });
-    spawnFloatText(sb, wx, wy - 44, ambushLaw ? '🌀 虫洞伏击！敌方侧翼奇袭！' : '🌀 空间跃迁虫洞开启！', '#c084fc', 1.4);
+    spawnFloatText(sb, wx, wy - 44, ambushLaw ? '[虫洞] 虫洞伏击！敌方侧翼奇袭！' : '[虫洞] 空间跃迁虫洞开启！', '#c084fc', 1.4);
     playSfxThrottled(game, sb, 'warn', 0.25);
   }
 
@@ -5440,7 +6451,7 @@ function updateBoss(game, sb, dt) {
       dr.angle = toFlag - dr.sweepDir * 0.76;
       dr.sweepRate = boss.phase >= 2 ? 0.92 : 0.76;
       playSfxThrottled(game, sb, 'warn', 0.1);
-      spawnFloatText(sb, boss.x, boss.y - 84, '⚠️ 绯红死光充能预警！', '#fda4af', 1.35);
+      spawnFloatText(sb, boss.x, boss.y - 84, '[警报] 绯红死光充能预警！', '#fda4af', 1.35);
     }
   } else if (dr.state === 'telegraph') {
     dr.timer -= dt;
@@ -5567,10 +6578,10 @@ function damageSubTitan(game, sb, rawDmg, col = '#fde047', critOpts = null) {
     const shDmg = Math.round(rolled.dmg * siegeMult);
     st.shield = Math.max(0, st.shield - shDmg);
     st.shieldFlash = 0.45;
-    if (rolled.isCrit) spawnFloatText(sb, st.x, st.y - 38, `🛡️💥-${shDmg}`, '#fde047', 0.85);
+    if (rolled.isCrit) spawnFloatText(sb, st.x, st.y - 38, `[盾暴]-${shDmg}`, '#fde047', 0.85);
     if (st.shield <= 0) {
       spawnShockwave(sb, st.x, st.y, 44, 150, '#38bdf8', 0.42, 4);
-      spawnFloatText(sb, st.x, st.y - 54, '💠 副泰坦护盾击碎！', '#67e8f9', 1.2);
+      spawnFloatText(sb, st.x, st.y - 54, '[破盾] 副泰坦护盾击碎！', '#67e8f9', 1.2);
     }
     return;
   }
@@ -5593,11 +6604,11 @@ function damageSubTitan(game, sb, rawDmg, col = '#fde047', critOpts = null) {
       sb.boss.shieldBrokenTimer = Math.max(sb.boss.shieldBrokenTimer, 12.0);
       sb.boss.hp = Math.max(1, sb.boss.hp - chainDmg);
       sb.boss.hitFlash = 0.35;
-      spawnFloatText(sb, st.x, st.y - 60, `💥 护卫副泰坦击毁！连锁重创主泰坦 -${chainDmg}`, '#fde047', 1.8);
+      spawnFloatText(sb, st.x, st.y - 60, `[击毁] 护卫副泰坦击毁！连锁重创主泰坦 -${chainDmg}`, '#fde047', 1.8);
     }
     playSpaceSfx(game, sb, 'supernova', 'orbital', 0.05);
   } else if (rolled.isCrit || Math.random() < 0.25) {
-    spawnFloatText(sb, st.x, st.y - 34, rolled.isCrit ? `💥-${dmg}` : `-${dmg}`, rolled.isCrit ? '#fde047' : col, rolled.isCrit ? 0.9 : 0.7);
+    spawnFloatText(sb, st.x, st.y - 34, rolled.isCrit ? `暴击 -${dmg}` : `-${dmg}`, rolled.isCrit ? '#fde047' : col, rolled.isCrit ? 0.9 : 0.7);
   }
 }
 
@@ -5669,6 +6680,15 @@ function updateProjectiles(game, sb, dt) {
     let hit = false;
 
     if (p.team === 'ally') {
+      if (p.fromRemoteCoop || (p.dmg || 0) <= 0) {
+        // 远端队友纯视觉弹丸：仅做命中火花，权威伤害已由房主 space_fire 统一结算！
+        if (boss && !boss.hiddenByZone && boss.hp > 0) {
+          const bRadius = boss.shield > 1 ? boss.shieldRadius : boss.radius;
+          if (distSq(p.x, p.y, boss.x, boss.y) <= (p.r + bRadius) * (p.r + bRadius)) {
+            hit = true;
+          }
+        }
+      } else {
       const pCrit = p.critRolled ? { isCrit: !!p.isCrit, critRolled: true } : null;
       // 命中敌方护航星舰
       for (let j = sb.enemies.length - 1; j >= 0; j--) {
@@ -5707,7 +6727,7 @@ function updateProjectiles(game, sb, dt) {
         }
       }
       // 命中泰坦轨道炮塔（仅在炮塔存活时优先命中）
-      if (!hit && boss.hp > 0) {
+      if (!hit && boss.hp > 0 && !boss.hiddenByZone) {
         for (const sp of boss.spires) {
           if (sp.hp <= 0) continue;
           const hr = p.r + 14;
@@ -5719,13 +6739,14 @@ function updateProjectiles(game, sb, dt) {
         }
       }
       // 命中泰坦行星护盾或本体
-      if (!hit && boss.hp > 0) {
+      if (!hit && boss.hp > 0 && !boss.hiddenByZone) {
         const bRadius = boss.shield > 1 ? boss.shieldRadius : boss.radius;
         const hr = p.r + bRadius;
         if (distSq(p.x, p.y, boss.x, boss.y) <= hr * hr) {
           damageBoss(game, sb, p.dmg, Math.atan2(p.y - boss.y, p.x - boss.x), p.col, false, pCrit);
           hit = true;
         }
+      }
       }
     } else {
       // 敌方弹幕命中玩家旗舰
@@ -5908,7 +6929,7 @@ function damageFlagship(game, sb, rawDmg) {
     spawnShockwave(sb, f.x, f.y, 16, 280, '#38f9d7', 0.8, 6);
     spawnBurstParticles(sb, f.x, f.y, ['#38f9d7', '#fde047', '#ffffff'], 40, 260);
     game.audio?.play?.('dash');
-    game.toast?.('⚠️ 旗舰护盾与主甲危急！紧急启动【太初曲率逃生跃迁】！', 'warn');
+    game.toast?.('[警报] 旗舰护盾与主甲危急！紧急启动【太初曲率逃生跃迁】！', 'warn');
   }
 }
 
@@ -5958,7 +6979,7 @@ function damageEnemyShip(game, sb, en, dmg, col = '#fde047', critOpts = null) {
     applyFactionLifesteal(sb, en.maxHp * 0.15);
     playSfxThrottled(game, sb, 'hit', 0.08, { volume: big ? 0.8 : 0.45 });
   } else if (rolled.isCrit || Math.random() < 0.25) {
-    spawnFloatText(sb, en.x, en.y - 14, rolled.isCrit ? `💥-${finalDmg}` : `-${finalDmg}`, rolled.isCrit ? '#fde047' : col, rolled.isCrit ? 0.85 : 0.65);
+    spawnFloatText(sb, en.x, en.y - 14, rolled.isCrit ? `暴击 -${finalDmg}` : `-${finalDmg}`, rolled.isCrit ? '#fde047' : col, rolled.isCrit ? 0.85 : 0.65);
   }
 }
 
@@ -5993,16 +7014,16 @@ function damageBossSpire(game, sb, sp, dmg, col = '#fde047', critOpts = null) {
     spawnShockwave(sb, sp.x, sp.y, 10, 125, '#fde047', 0.45, 4);
     spawnBurstParticles(sb, sp.x, sp.y, ['#fde047', '#f97316', '#f43f5e', '#ffffff'], 30, 260);
     spawnShipDebris(sb, sp.x, sp.y, 10, '#f97316');
-    spawnFloatText(sb, sp.x, sp.y - 22, `💥 轨道炮塔摧毁！核心震荡 -${bonusCoreDmg}`, '#fde047', 1.45);
+    spawnFloatText(sb, sp.x, sp.y - 22, `[摧毁] 轨道炮塔摧毁！核心震荡 -${bonusCoreDmg}`, '#fde047', 1.45);
     playSfxThrottled(game, sb, 'cannon', 0.05);
   } else if (rolled.isCrit || Math.random() < 0.2) {
-    spawnFloatText(sb, sp.x, sp.y - 16, rolled.isCrit ? `💥-${actual}` : `-${actual}`, rolled.isCrit ? '#fde047' : col, rolled.isCrit ? 0.85 : 0.65);
+    spawnFloatText(sb, sp.x, sp.y - 16, rolled.isCrit ? `暴击 -${actual}` : `-${actual}`, rolled.isCrit ? '#fde047' : col, rolled.isCrit ? 0.85 : 0.65);
   }
 }
 
 function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false, critOpts = null) {
   const boss = sb.boss;
-  if (!boss || boss.hp <= 0 || sb.victorySeq) return;
+  if (!boss || boss.hiddenByZone || boss.hp <= 0 || sb.victorySeq) return;
   const rolled = critOpts?.critRolled ? { dmg, isCrit: !!critOpts.isCrit } : rollSpaceCrit(sb, dmg);
   const isCrit = rolled.isCrit;
   const baseDmg = rolled.dmg;
@@ -6022,7 +7043,7 @@ function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false
         sb,
         boss.x + Math.cos(impactAngle) * 76,
         boss.y + Math.sin(impactAngle) * 76,
-        isCrit ? `🛡️💥-${shDmg}` : `🛡️-${shDmg}`,
+        isCrit ? `[盾暴]-${shDmg}` : `[盾]-${shDmg}`,
         isCrit ? '#fde047' : '#67e8f9',
         isCrit ? 0.88 : 0.72
       );
@@ -6047,7 +7068,7 @@ function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false
           col: i % 2 === 0 ? '#67e8f9' : '#ffffff',
         });
       }
-      spawnFloatText(sb, boss.x, boss.y - 96, '💠 行星护盾击碎！全舰集火母舰核心！', '#67e8f9', 1.65);
+      spawnFloatText(sb, boss.x, boss.y - 96, '[破盾] 行星护盾击碎！全舰集火母舰核心！', '#67e8f9', 1.65);
       playSfxThrottled(game, sb, 'lightning', 0.05);
     }
     return;
@@ -6058,6 +7079,15 @@ function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false
   const coreDmg = Math.round(
     baseDmg * (sb.factionMods?.siegeMult || 1.0) * (1 + (sb.factorySupply?.penBonus || 0) * 0.35) * crystalGuard
   );
+  // 联机客机本地保留 Boss 至少 1 点血量，等待房主权威下发 space_victory 再结算大捷！
+  if (_isCoopSpaceBattle(game, sb) && !sb.coop.isRunHost) {
+    boss.hp = Math.max(1, boss.hp - coreDmg);
+    boss.hitFlash = 0.14;
+    if (isCrit || isHeavy || Math.random() < 0.28) {
+      spawnFloatText(sb, boss.x + (Math.random() - 0.5) * 60, boss.y - 40 + (Math.random() - 0.5) * 35, isCrit ? `暴击 -${coreDmg}` : `-${coreDmg}`, isCrit ? '#fde047' : col, isCrit ? 0.95 : 0.8);
+    }
+    return;
+  }
   boss.hp -= coreDmg;
   boss.hitFlash = 0.14;
   if (isHeavy) applyFactionLifesteal(sb, coreDmg);
@@ -6066,7 +7096,7 @@ function damageBoss(game, sb, dmg, impactAngle, col = '#fde047', isHeavy = false
       sb,
       boss.x + (Math.random() - 0.5) * 60,
       boss.y - 40 + (Math.random() - 0.5) * 35,
-      isCrit ? `💥-${coreDmg}` : `-${coreDmg}`,
+      isCrit ? `暴击 -${coreDmg}` : `-${coreDmg}`,
       isCrit ? '#fde047' : col,
       isCrit ? 0.95 : 0.8
     );
@@ -6086,9 +7116,10 @@ function triggerBossSupernova(game, sb) {
   boss.deathRay.state = 'idle';
   sb.victorySeq = { timer: 0 };
 
-  // 0.25 秒电影级慢动作顿帧 + 耀眼白金全屏闪爆（尊重无障碍护眼弱闪与关闭震屏）
-  sb.hitstopTimer = 0.25;
-  sb.timeScale = 0.14;
+  // 联机模式禁用单边 hitstopTimer 慢动作顿帧防各端时钟漂移！
+  const isCoop = _isCoopSpaceBattle(game, sb);
+  sb.hitstopTimer = isCoop ? 0 : 0.25;
+  sb.timeScale = isCoop ? 1.0 : 0.14;
   sb.screenShake = game?.a11y?.noScreenShake ? 0 : 14;
   sb.screenFlash = game?.a11y?.reducedFlash ? 0.22 : 0.96;
   sb.screenFlashCol = '#fef9c3';
@@ -6321,7 +7352,8 @@ export function renderSpaceBattle(ctx, canvas, game) {
   renderApexCrystals(ctx, sb);
   renderApexCompanions(ctx, sb);
 
-  // 11. 玩家旗舰「太初仙舟战列旗舰」 + 旋转轨道护盾 + Q键太初歼星主炮
+  // 11. 玩家旗舰「太初仙舟战列旗舰」 + 联机队友僚舰/副炮塔激光弧 + Q键太初歼星主炮
+  renderCoopShipsAndBeams(ctx, sb);
   renderFlagship(ctx, sb);
 
   // 12. 降维律令炮开局跨维主炮光束
@@ -6760,7 +7792,7 @@ function renderApexCrystals(ctx, sb) {
     ctx.font = 'bold 10px "Microsoft YaHei", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#fef08a';
-    ctx.fillText(`🔮 ${cr.name}`, Math.round(cr.x), by - 4);
+    ctx.fillText(`◆ ${cr.name}`, Math.round(cr.x), by - 4);
   }
 }
 
@@ -6841,7 +7873,7 @@ function renderSubTitan(ctx, sb) {
   ctx.font = 'bold 10px "Microsoft YaHei", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillStyle = '#f3e8ff';
-  ctx.fillText('♊ 护卫副泰坦', Math.round(st.x), by - 4);
+  ctx.fillText('◇ 护卫副泰坦', Math.round(st.x), by - 4);
 }
 
 function renderBoss(ctx, sb) {
@@ -7031,10 +8063,145 @@ function renderBoss(ctx, sb) {
   }
 }
 
+function renderCoopShipsAndBeams(ctx, sb) {
+  const coop = sb?.coop;
+  if (!coop) return;
+
+  // 1) 若本机为联机客机，独立渲染房主主旗舰（含血盾条与呼号）
+  if (!coop.isRunHost && coop.hostFlagship && SPRITE_CACHE.flagship) {
+    const hf = coop.hostFlagship;
+    const fSpr = SPRITE_CACHE.flagship;
+    ctx.save();
+    ctx.translate(Math.round(hf.x), Math.round(hf.y));
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 34, 0, TWO_PI);
+    ctx.stroke();
+    ctx.rotate(hf.angle || 0);
+    ctx.drawImage(fSpr, -fSpr.width * 0.6, -fSpr.height * 0.6, fSpr.width * 1.2, fSpr.height * 1.2);
+    ctx.restore();
+
+    const bw = 56;
+    const bx = Math.round(hf.x - bw * 0.5);
+    const by = Math.round(hf.y - 42);
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.8)';
+    ctx.fillRect(bx, by, bw, 4);
+    ctx.fillStyle = '#34d399';
+    ctx.fillRect(bx, by, Math.round(bw * clamp((hf.hp || 1) / Math.max(1, hf.maxHp || 1), 0, 1)), 4);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(bx, by + 5, Math.round(bw * clamp((hf.shield || 0) / Math.max(1, hf.maxShield || 1), 0, 1)), 2);
+    ctx.font = 'bold 10px "Microsoft YaHei", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fde047';
+    ctx.fillText('[联机主旗舰]', Math.round(hf.x), by - 4);
+  }
+
+  // 2) 渲染全部远端联机仙友（护航仙舟僚舰 或 附着于旗舰的双联副炮塔）
+  const wingSpr = SPRITE_CACHE.cruiser || SPRITE_CACHE.qilin_wing || SPRITE_CACHE.flagship;
+  for (const rs of coop.remoteShips.values()) {
+    const col = rs.color || '#38f9d7';
+    ctx.save();
+    ctx.translate(Math.round(rs.x), Math.round(rs.y));
+    if (rs.role === 'flagship_gunner') {
+      // 双联重型等离子副炮塔（独立旋转指向炮手瞄准角）
+      ctx.rotate(rs.angle || 0);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-8, -11, 20, 22);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(-8, -11, 20, 22);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(4, -8, 18, 4);
+      ctx.fillRect(4, 4, 18, 4);
+      ctx.fillStyle = col;
+      ctx.fillRect(-3, -3, 6, 6);
+    } else {
+      // 敏捷护航仙舟僚舰 + 专属队友色光环与尾焰
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, TWO_PI);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.rotate(rs.angle || 0);
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.6;
+      ctx.fillRect(-26, -3, 10, 6);
+      ctx.globalAlpha = 1;
+      if (wingSpr) ctx.drawImage(wingSpr, -20, -16, 40, 32);
+    }
+    ctx.restore();
+
+    ctx.font = 'bold 10px "Microsoft YaHei", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    const callsign = rs.role === 'flagship_gunner' ? `[副炮官] ${rs.nickname}` : `[僚舰] ${rs.nickname}`;
+    ctx.fillStyle = 'rgba(2,6,23,0.85)';
+    ctx.fillText(callsign, Math.round(rs.x) + 1, Math.round(rs.y - (rs.role === 'flagship_gunner' ? 46 : 27)));
+    ctx.fillStyle = col;
+    ctx.fillText(callsign, Math.round(rs.x), Math.round(rs.y - (rs.role === 'flagship_gunner' ? 47 : 28)));
+  }
+
+  // 3) 渲染副炮塔重型激光弧与主炮联机光束
+  for (const bm of coop.remoteBeams || []) {
+    const fade = clamp(bm.life / Math.max(0.05, bm.maxLife || 0.16), 0, 1);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = fade * 0.55;
+    ctx.strokeStyle = bm.col || '#fde047';
+    ctx.lineWidth = (bm.width || 5) * 2.1 * fade;
+    ctx.beginPath();
+    ctx.moveTo(bm.x1, bm.y1);
+    ctx.lineTo(bm.x2, bm.y2);
+    ctx.stroke();
+
+    ctx.globalAlpha = fade;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1.5, (bm.width || 5) * 0.55 * fade);
+    ctx.beginPath();
+    ctx.moveTo(bm.x1, bm.y1);
+    ctx.lineTo(bm.x2, bm.y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function renderFlagship(ctx, sb) {
   const f = sb.flagship;
-  const spr = SPRITE_CACHE.flagship;
+  const isCoopGuest = !!(sb.coop && !sb.coop.isRunHost);
+  const isGuestGunner = isCoopGuest && sb.coop.role === 'flagship_gunner';
+  const spr = isCoopGuest && !isGuestGunner
+    ? (SPRITE_CACHE.cruiser || SPRITE_CACHE.flagship)
+    : SPRITE_CACHE.flagship;
   if (!f || !spr) return;
+
+  // 若本机为客机「旗舰副炮与灵盾官」，仅在房主旗舰甲板上绘制双联重型旋转炮塔与瞄准引线
+  if (isGuestGunner) {
+    ctx.save();
+    ctx.translate(Math.round(f.x), Math.round(f.y));
+    ctx.rotate(f.angle);
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(22, 0);
+    ctx.lineTo(420, 0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-9, -12, 22, 24);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-9, -12, 22, 24);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(6, -9, 20, 5);
+    ctx.fillRect(6, 4, 20, 5);
+    ctx.fillStyle = '#38f9d7';
+    ctx.fillRect(-3, -3, 6, 6);
+    ctx.restore();
+    return;
+  }
 
   // 先渲染 Q 键「太初歼星主炮」蓄力漩涡 / 48px 贯穿全屏金青主炮光束
   const beam = f.starBeam;
@@ -7312,6 +8479,19 @@ function renderTacticalRadar(ctx, W, H, sb) {
   ctx.fillStyle = '#34d399';
   for (const al of sb.allies) {
     ctx.fillRect(Math.round(sx(al.x)) - 1, Math.round(sy(al.y)) - 1, 2, 2);
+  }
+  // 联机队友僚舰/主旗舰雷达定位点
+  if (sb.coop) {
+    if (!sb.coop.isRunHost && sb.coop.hostFlagship) {
+      const hx = Math.round(sx(sb.coop.hostFlagship.x));
+      const hy = Math.round(sy(sb.coop.hostFlagship.y));
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(hx - 2, hy - 2, 5, 5);
+    }
+    for (const rs of sb.coop.remoteShips.values()) {
+      ctx.fillStyle = rs.color || '#67e8f9';
+      ctx.fillRect(Math.round(sx(rs.x)) - 2, Math.round(sy(rs.y)) - 2, 4, 4);
+    }
   }
   // 敌方星舰红点
   ctx.fillStyle = '#fb7185';

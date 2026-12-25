@@ -98,6 +98,7 @@ $ExpectedCoreJsModules = @(
     "logisticsOverlay.js",
     "megastructures.js",
     "multiplayer.js",
+    "netAuthority.js",
     "orbitalDescent.js",
     "passSiege.js",
     "pastoralCatalog.js",

@@ -36,11 +36,26 @@ const registries = {
   combatAnim: new Map(),
   xenotype: new Map(),
   appearance: new Map(Array.from(APPEARANCE_LAYERS, (k) => [k, new Map()])),
+  netCommand: new Map(),
+  syncChannel: new Map(),
 };
 
 const warnings = [];
 let customWarnHandler = null;
 let incidentOrderSeq = 0;
+let netTransportAdapter = null;
+
+export function setNetTransportAdapter(adapter) {
+  if (adapter !== null && adapter !== undefined && (typeof adapter !== 'object' || Array.isArray(adapter))) {
+    throw new TypeError('[CoreRegistry:netTransport] Transport adapter must be a plain object or null');
+  }
+  netTransportAdapter = adapter || null;
+  return netTransportAdapter;
+}
+
+export function getNetTransportAdapter() {
+  return netTransportAdapter;
+}
 
 function emitWarning(domain, id, message) {
   const entry = {
@@ -914,6 +929,212 @@ export function getAppearanceSchemaSummary() {
   };
 }
 
+// =========================================================================
+// 6. 单联统一权威命令与状态同步通道注册表 (Tier-0 Pure Leaf Net Registry)
+//    严格单向依赖：本模块仅依赖 ./eventBus.js，绝不静态导入 netAuthority.js 或 multiplayer.js
+// =========================================================================
+export function registerNetCommand(id, spec, opts = {}) {
+  assertValidId('netCommand', id);
+  assertPlainSpec('netCommand', id, spec);
+  if (typeof spec.executeHost !== 'function') {
+    throw new TypeError(`[CoreRegistry:netCommand] "${id}" requires an executeHost(game, payload, ctx) function`);
+  }
+  assertOptionalFn('netCommand', id, 'validate', spec.validate);
+  assertOptionalFn('netCommand', id, 'validateGuest', spec.validateGuest);
+  assertOptionalFn('netCommand', id, 'applyAck', spec.applyAck);
+  assertOptionalFn('netCommand', id, 'prepareGuestEscrow', spec.prepareGuestEscrow);
+
+  const fallbackDomain = id.includes(':') ? id.split(':')[0] : 'general';
+  const rateLimitMs = Number.isFinite(Number(spec.rateLimitMs)) && Number(spec.rateLimitMs) >= 0
+    ? Math.floor(Number(spec.rateLimitMs))
+    : 80;
+
+  return commitRegistration(
+    registries.netCommand,
+    'netCommand',
+    id,
+    {
+      executeHost: spec.executeHost,
+      validate: spec.validate || null,
+      validateGuest: spec.validateGuest || null,
+      applyAck: spec.applyAck || null,
+      prepareGuestEscrow: spec.prepareGuestEscrow || null,
+      domain: typeof spec.domain === 'string' && spec.domain.trim() ? spec.domain.trim() : fallbackDomain,
+      allowGuest: spec.allowGuest !== false,
+      rateLimitMs,
+      syncChannel: typeof spec.syncChannel === 'string' && spec.syncChannel.trim() ? spec.syncChannel.trim() : null,
+      allowWhilePaused: Boolean(spec.allowWhilePaused),
+      requiresParticipant: Boolean(spec.requiresParticipant),
+      source: spec.source || null,
+    },
+    opts
+  );
+}
+
+export function getNetCommand(id) {
+  return registries.netCommand.get(id) || null;
+}
+
+export function listNetCommands(filter = null) {
+  const all = Array.from(registries.netCommand.values());
+  if (!filter || typeof filter !== 'object') return all;
+  return all.filter((cmd) => {
+    if (filter.domain && cmd.domain !== filter.domain) return false;
+    if (filter.source && cmd.source !== filter.source) return false;
+    return true;
+  });
+}
+
+export function dispatchNetCommand(game, id, payload = {}, opts = {}) {
+  const def = registries.netCommand.get(id);
+  if (!def) {
+    return { ok: false, reason: 'unknown_command', commandId: id };
+  }
+
+  const mp = game?.multiplayer || null;
+  const isCoop = Boolean(mp?.connected);
+  const isHost = !isCoop || mp.isHost === true;
+  const ctx = {
+    commandId: id,
+    actorId: (isCoop && mp.playerId) ? String(mp.playerId) : 'local',
+    actorName: (isCoop && mp.nickname) ? String(mp.nickname) : String(game?.player?.name || '掌门'),
+    isCoop,
+    isHost,
+    isLocalSolo: !isCoop,
+    isRemoteGuest: false,
+  };
+
+  if (def.validate) {
+    try {
+      const check = def.validate(game, payload, ctx);
+      if (check === false) {
+        return { ok: false, reason: 'validation_failed' };
+      }
+      if (check && typeof check === 'object' && check.ok === false) {
+        return check;
+      }
+    } catch (err) {
+      console.error(`[CoreRegistry:netCommand] validate error for "${id}":`, err);
+      return { ok: false, reason: 'validate_error' };
+    }
+  }
+
+  if (!ctx.isCoop || (ctx.isHost && !opts?.forceRpc)) {
+    let rawRes;
+    try {
+      rawRes = def.executeHost(game, payload, ctx);
+    } catch (err) {
+      console.error(`[CoreRegistry:netCommand] executeHost error for "${id}":`, err);
+      return { ok: false, reason: 'execute_error', _mode: ctx.isCoop ? 'host' : 'solo' };
+    }
+    const mode = ctx.isCoop ? 'host' : 'solo';
+    const out = (rawRes && typeof rawRes === 'object' && !Array.isArray(rawRes))
+      ? { ok: rawRes.ok !== false, ...rawRes, _mode: mode }
+      : { ok: rawRes !== false, value: rawRes, _mode: mode };
+
+    emitGameEvent(game, STANDARD_GAME_EVENTS.AUTHORITY_COMMAND, {
+      commandId: id,
+      domain: def.domain,
+      actorId: ctx.actorId,
+      mode,
+      ok: out.ok,
+      payload,
+      result: out,
+    });
+
+    if (netTransportAdapter && typeof netTransportAdapter.onHostCommandExecuted === 'function') {
+      try {
+        netTransportAdapter.onHostCommandExecuted(game, def, payload, out, ctx);
+      } catch (err) {
+        console.error(`[CoreRegistry:netCommand] onHostCommandExecuted error for "${id}":`, err);
+      }
+    }
+    return out;
+  }
+
+  // Connected Guest (or explicit forceRpc)
+  if (!def.allowGuest) {
+    return { ok: false, reason: 'host_only' };
+  }
+  if (def.validateGuest) {
+    try {
+      const gCheck = def.validateGuest(game, payload, ctx);
+      if (gCheck === false) {
+        return { ok: false, reason: 'guest_validation_failed' };
+      }
+      if (gCheck && typeof gCheck === 'object' && gCheck.ok === false) {
+        return gCheck;
+      }
+    } catch (err) {
+      console.error(`[CoreRegistry:netCommand] validateGuest error for "${id}":`, err);
+      return { ok: false, reason: 'validate_guest_error' };
+    }
+  }
+  if (!netTransportAdapter || typeof netTransportAdapter.sendRpc !== 'function') {
+    return { ok: false, reason: 'no_transport' };
+  }
+  try {
+    return netTransportAdapter.sendRpc(game, def, payload, { ...opts, ctx });
+  } catch (err) {
+    console.error(`[CoreRegistry:netCommand] sendRpc error for "${id}":`, err);
+    return { ok: false, reason: 'transport_error' };
+  }
+}
+
+export function registerSyncChannel(id, spec, opts = {}) {
+  assertValidId('syncChannel', id);
+  assertPlainSpec('syncChannel', id, spec);
+  if (typeof spec.serializeHost !== 'function') {
+    throw new TypeError(`[CoreRegistry:syncChannel] "${id}" requires a serializeHost(game) function`);
+  }
+  const hydrateFn = typeof spec.hydrateGuest === 'function'
+    ? spec.hydrateGuest
+    : (typeof spec.applyGuest === 'function' ? spec.applyGuest : null);
+  if (!hydrateFn) {
+    throw new TypeError(`[CoreRegistry:syncChannel] "${id}" requires a hydrateGuest(game, data, meta) function`);
+  }
+  assertOptionalFn('syncChannel', id, 'dirtySig', spec.dirtySig);
+  assertOptionalFn('syncChannel', id, 'onHostMigrate', spec.onHostMigrate);
+
+  let intervalSec = 1.5;
+  if (Number.isFinite(Number(spec.intervalSec)) && Number(spec.intervalSec) > 0) {
+    intervalSec = Math.max(0.1, Number(spec.intervalSec));
+  } else if (Number.isFinite(Number(spec.hz)) && Number(spec.hz) > 0) {
+    intervalSec = Math.max(0.1, 1 / Number(spec.hz));
+  }
+
+  return commitRegistration(
+    registries.syncChannel,
+    'syncChannel',
+    id,
+    {
+      intervalSec,
+      scope: typeof spec.scope === 'string' && spec.scope.trim() ? spec.scope.trim() : 'world',
+      dirtySig: spec.dirtySig || null,
+      serializeHost: spec.serializeHost,
+      hydrateGuest: hydrateFn,
+      applyGuest: hydrateFn,
+      onHostMigrate: spec.onHostMigrate || null,
+      source: spec.source || null,
+    },
+    opts
+  );
+}
+
+export function getSyncChannel(id) {
+  return registries.syncChannel.get(id) || null;
+}
+
+export function listSyncChannels(filter = null) {
+  const all = Array.from(registries.syncChannel.values());
+  if (!filter || typeof filter !== 'object') return all;
+  return all.filter((ch) => {
+    if (filter.scope && ch.scope !== filter.scope) return false;
+    if (filter.source && ch.source !== filter.source) return false;
+    return true;
+  });
+}
+
 export function getRegistrySnapshot() {
   return {
     buildingBehaviors: registries.buildingBehavior.size,
@@ -923,6 +1144,8 @@ export function getRegistrySnapshot() {
     combatAnims: registries.combatAnim.size,
     xenotypes: registries.xenotype.size,
     appearance: getAppearanceSchemaSummary(),
+    netCommands: registries.netCommand.size,
+    syncChannels: registries.syncChannel.size,
     warningsCount: warnings.length,
   };
 }

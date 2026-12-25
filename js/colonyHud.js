@@ -21,6 +21,13 @@ import { cycleStockpilePriority, getFusionStatModifiers, getStockpilePriority, S
 import { hasOperationalArmory, issueLoadout } from './armory.js';
 import { issueOrder } from './siegeOrders.js';
 import * as CoreRegistry from './coreRegistry.js';
+import * as NetAuthority from './netAuthority.js';
+import { isSpaceBattleActive } from './spacebattle.js';
+import { isSecretRealmActive } from './realm.js';
+
+function isCoopGuest(g) {
+  return Boolean(g?.multiplayer?.connected && !g.multiplayer.isHost);
+}
 
 export function canUseFactory(game) {
   return factoryAvailable(game);
@@ -220,6 +227,12 @@ export class ColonyHudController {
 
   toggleHunt(b) {
     if (typeof Ranching.toggleMarkForHunt !== 'function') return;
+    if (isCoopGuest(this.game)) {
+      NetAuthority.dispatchCommand(this.game, 'ranching:mark_hunt', { beastId: b?.id }, {
+        onAck: () => this.refreshInspector(),
+      });
+      return;
+    }
     Ranching.toggleMarkForHunt(this.game, b);
     this.refreshInspector();
   }
@@ -233,6 +246,17 @@ export class ColonyHudController {
   slaughter(b) {
     const g = this.game;
     if (typeof Ranching.slaughterBeast !== 'function') return;
+    if (isCoopGuest(g)) {
+      NetAuthority.dispatchCommand(g, 'ranching:slaughter', { beastId: b?.id, opts: { source: 'inspector' } }, {
+        onAck: (res) => {
+          if (res && res.ok === false) g.toast?.('当前无法屠宰该牲畜', 'warn');
+          g.syncInventorySlots?.();
+          if (!(g.beasts || []).includes(b) || b.dead || b.hp <= 0) this.clearSelection();
+          else this.refreshInspector();
+        },
+      });
+      return;
+    }
     const res = Ranching.slaughterBeast(g, b, { source: 'inspector' });
     if (res && res.ok === false) g.toast?.('当前无法屠宰该牲畜', 'warn');
     g.syncInventorySlots?.();
@@ -242,6 +266,12 @@ export class ColonyHudController {
 
   togglePenSpecies(tx, ty, sid) {
     if (typeof Ranching.togglePenSpecies !== 'function') return;
+    if (isCoopGuest(this.game)) {
+      NetAuthority.dispatchCommand(this.game, 'ranching:toggle_species', { tx, ty, speciesId: sid }, {
+        onAck: () => this.refreshInspector(),
+      });
+      return;
+    }
     Ranching.togglePenSpecies(this.game, tx, ty, sid);
     this.refreshInspector();
   }
@@ -350,6 +380,7 @@ export class ColonyHudController {
 
   onKey(e) {
     const g = this.game;
+    if (isSpaceBattleActive(g) || isSecretRealmActive(g)) return;
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || g.running === false ||
         g.ui?.currentModal || g.activeEvent || g.npcDialogueOpen) return;
     const edit = e.target?.closest?.('input,textarea,select,[contenteditable=true]');
@@ -705,6 +736,26 @@ export class ColonyHudController {
           const cost = Object.entries(plan.cost).map(([k, n]) => itemName(k) + '×' + n).join('、');
           element(box, '', cost ? '耗 ' + cost : '直连旧线 · 免添料');
           button(box, 'ch-btn sm', '迁机接线', () => {
+            if (isCoopGuest(g)) {
+              NetAuthority.dispatchCommand(g, 'factory:move_drill', {
+                tx: plan.source?.x ?? sel.tx,
+                ty: plan.source?.y ?? sel.ty,
+                signature: plan.signature,
+              }, {
+                onAck: (moved) => {
+                  if (!moved?.ok) {
+                    box.remove();
+                    g.toast?.(moved?.reason || '迁机失败', 'warn');
+                    return;
+                  }
+                  box.remove();
+                  g.syncBackpack?.();
+                  g.toast?.('迁机完毕 · 请查看供电与首批出矿', 'good');
+                  this.refreshInspector();
+                },
+              });
+              return;
+            }
             const moved = moveDryDrill(g, plan);
             if (!moved.ok) {
               box.remove();
@@ -736,29 +787,43 @@ export class ColonyHudController {
       }
       if (b.id === 'butcher_table') {
         ui.butcherBtn = action('屠宰分解', () => {
-          const res = Ranching.butcherCarcass(g);
-          if (res?.ok) {
-            g.audio?.play?.('craft');
-            g.syncBackpack?.();
-            g.ui?.renderHotbar?.();
-            g.ui?.updateHud?.();
-          } else {
-            g.toast?.(res?.reason === 'no_carcass' ? '背包暂无猎物尸体，请先狩猎或屠宰牲畜' : '当前无法分解尸体', 'warn');
+          const onRes = (res) => {
+            if (res?.ok) {
+              g.audio?.play?.('craft');
+              g.syncBackpack?.();
+              g.ui?.renderHotbar?.();
+              g.ui?.updateHud?.();
+            } else {
+              g.toast?.(res?.reason === 'no_carcass' ? '背包暂无猎物尸体，请先狩猎或屠宰牲畜' : '当前无法分解尸体', 'warn');
+            }
+            this.refreshInspector();
+          };
+          if (isCoopGuest(g)) {
+            const rpcRes = NetAuthority.dispatchCommand(g, 'ranching:butcher', { x: sel.tx * TILE_SIZE, y: sel.ty * TILE_SIZE }, { onAck: onRes });
+            if (!rpcRes?.ok) onRes(rpcRes);
+            return;
           }
-          this.refreshInspector();
+          onRes(Ranching.butcherCarcass(g));
         }, 'primary');
         ui.butcherBtn.dataset.fortressAction = 'butcher';
       }
       if (b.id === 'mech_lever') {
         ui.leverPull = action('拉动机关', () => {
-          const res = DwarfFortress.pullLever(g, currentWorld(g), sel.tx, sel.ty);
-          if (res?.ok) {
-            g.audio?.play?.('click');
-            g.ui?.updateHud?.();
-          } else {
-            g.toast?.(res?.reason === 'unlinked_lever' ? '尚未绑定目标，请先点击「绑定附近吊桥」' : '无法拉动拉杆', 'warn');
+          const onRes = (res) => {
+            if (res?.ok) {
+              g.audio?.play?.('click');
+              g.ui?.updateHud?.();
+            } else {
+              g.toast?.(res?.reason === 'unlinked_lever' ? '尚未绑定目标，请先点击「绑定附近吊桥」' : '无法拉动拉杆', 'warn');
+            }
+            this.refreshInspector();
+          };
+          if (isCoopGuest(g)) {
+            const rpcRes = NetAuthority.dispatchCommand(g, 'fortress:pull_lever', { tx: sel.tx, ty: sel.ty, layer: layer(g) }, { onAck: onRes });
+            if (!rpcRes?.ok) onRes(rpcRes);
+            return;
           }
-          this.refreshInspector();
+          onRes(DwarfFortress.pullLever(g, currentWorld(g), sel.tx, sel.ty));
         }, 'primary');
         ui.leverLink = action('绑定附近吊桥', () => {
           const w = currentWorld(g);
@@ -777,14 +842,23 @@ export class ColonyHudController {
             g.toast?.('14 格内未发现已竣工的升降吊桥或自动门', 'warn');
             return;
           }
-          const res = DwarfFortress.linkLeverToTarget(g, sel.tx, sel.ty, best.tx, best.ty, layer(g));
-          if (res?.ok) {
-            g.audio?.play?.('build');
-            g.toast?.(`机械拉杆已连动至 (${best.tx}, ${best.ty})`, 'good');
-          } else {
-            g.toast?.(res?.reason === 'insufficient_stock' ? '绑定拉杆需要 1 枚【机械连杆】' : '拉杆连动失败', 'warn');
+          const onRes = (res) => {
+            if (res?.ok) {
+              g.audio?.play?.('build');
+              g.toast?.(`机械拉杆已连动至 (${best.tx}, ${best.ty})`, 'good');
+            } else {
+              g.toast?.(res?.reason === 'insufficient_stock' ? '绑定拉杆需要 1 枚【机械连杆】' : '拉杆连动失败', 'warn');
+            }
+            this.refreshInspector();
+          };
+          if (isCoopGuest(g)) {
+            const rpcRes = NetAuthority.dispatchCommand(g, 'fortress:link_lever', {
+              leverTx: sel.tx, leverTy: sel.ty, targetTx: best.tx, targetTy: best.ty, layer: layer(g),
+            }, { onAck: onRes });
+            if (!rpcRes?.ok) onRes(rpcRes);
+            return;
           }
-          this.refreshInspector();
+          onRes(DwarfFortress.linkLeverToTarget(g, sel.tx, sel.ty, best.tx, best.ty, layer(g)));
         });
       }
       if (b.id === 'spiral_stair') {
@@ -808,14 +882,23 @@ export class ColonyHudController {
           : [['铸机械连杆', 'craft_mechanism_gear'], ['炼精金锭', 'smelt_adamantine_bar']];
         for (const [btnLbl, rid] of quickRecipes) {
           action(btnLbl, () => {
-            const res = DwarfFortress.craftAtMagmaStation(g, currentWorld(g), sel.tx, sel.ty, rid, 1);
-            if (res?.ok) {
-              g.audio?.play?.('craft');
-              g.toast?.(`已排入免燃料地热队列：${btnLbl}`, 'good');
-            } else {
-              g.toast?.(res?.reason === 'magma_required' ? '请将地热炉建造在岩浆池相邻格方可免燃料运转' : '原料库存不足', 'warn');
+            const onRes = (res) => {
+              if (res?.ok) {
+                g.audio?.play?.('craft');
+                g.toast?.(`已排入免燃料地热队列：${btnLbl}`, 'good');
+              } else {
+                g.toast?.(res?.reason === 'magma_required' ? '请将地热炉建造在岩浆池相邻格方可免燃料运转' : '原料库存不足', 'warn');
+              }
+              this.refreshInspector();
+            };
+            if (isCoopGuest(g)) {
+              const rpcRes = NetAuthority.dispatchCommand(g, 'fortress:craft_magma', {
+                tx: sel.tx, ty: sel.ty, layer: layer(g), recipeId: rid, quantity: 1,
+              }, { onAck: onRes });
+              if (!rpcRes?.ok) onRes(rpcRes);
+              return;
             }
-            this.refreshInspector();
+            onRes(DwarfFortress.craftAtMagmaStation(g, currentWorld(g), sel.tx, sel.ty, rid, 1));
           }, 'primary');
         }
       }
@@ -867,14 +950,21 @@ export class ColonyHudController {
       }
       if (kind === 'tile' && ['cavern', 'cavern_z2', 'cavern_z3'].includes(layer(g)) && !(b.engraving || b.engraved)) {
         action('雕刻历史浮雕', () => {
-          const res = DwarfFortress.engraveTile(g, currentWorld(g), sel.tx, sel.ty);
-          if (res?.ok) {
-            g.audio?.play?.('craft');
-            g.toast?.('已在石面上刻下宗门浮雕，大厅美观度提升！', 'good');
-          } else {
-            g.toast?.('该格已雕刻或无法雕刻', 'warn');
+          const onRes = (res) => {
+            if (res?.ok) {
+              g.audio?.play?.('craft');
+              g.toast?.('已在石面上刻下宗门浮雕，大厅美观度提升！', 'good');
+            } else {
+              g.toast?.('该格已雕刻或无法雕刻', 'warn');
+            }
+            this.refreshInspector();
+          };
+          if (isCoopGuest(g)) {
+            const rpcRes = NetAuthority.dispatchCommand(g, 'fortress:engrave_tile', { tx: sel.tx, ty: sel.ty, layer: layer(g) }, { onAck: onRes });
+            if (!rpcRes?.ok) onRes(rpcRes);
+            return;
           }
-          this.refreshInspector();
+          onRes(DwarfFortress.engraveTile(g, currentWorld(g), sel.tx, sel.ty));
         }, 'primary');
       }
     }
@@ -970,46 +1060,60 @@ export class ColonyHudController {
       g.toast?.('背包暂无适用原料（支持：' + (st.acceptedHint || '对应农牧物产') + '）', 'warn');
       return false;
     }
-    const res = loadArtisanMachine(g, sel.tx, sel.ty, inputId);
-    if (res?.ok) {
-      g.audio?.play?.('build');
-      g.toast?.('已投入【' + itemName(inputId) + '】，约 ' + Math.max(1, Math.ceil(res.duration)) + ' 秒后产出【' + itemName(res.outputId) + '】×' + res.outputCount, 'good');
-      g.ui?.renderHotbar?.();
-      g.ui?.updateHud?.();
-    } else {
-      const msg = res?.reason === 'host_only' ? '联机客机暂不可操作田园工坊。'
-        : res?.reason === 'machine_busy' ? '工坊正在加工中，请稍候。'
-        : res?.reason === 'insufficient_stock' ? '原料库存不足。'
-        : '当前无法投入该原料。';
-      g.toast?.(msg, 'warn');
+    const handleLoadRes = (res) => {
+      if (res?.ok) {
+        g.audio?.play?.('build');
+        g.toast?.('已投入【' + itemName(inputId) + '】，约 ' + Math.max(1, Math.ceil(res.duration)) + ' 秒后产出【' + itemName(res.outputId) + '】×' + res.outputCount, 'good');
+        g.ui?.renderHotbar?.();
+        g.ui?.updateHud?.();
+      } else {
+        const msg = res?.reason === 'host_only' ? '联机客机暂不可操作田园工坊。'
+          : res?.reason === 'machine_busy' ? '工坊正在加工中，请稍候。'
+          : res?.reason === 'insufficient_stock' ? '原料库存不足。'
+          : '当前无法投入该原料。';
+        g.toast?.(msg, 'warn');
+      }
+      delete this.lastSig.inspector;
+      this.update();
+      return !!res?.ok;
+    };
+    if (isCoopGuest(g)) {
+      const rpcRes = NetAuthority.dispatchCommand(g, 'artisan:load', { tx: sel.tx, ty: sel.ty, inputItemId: inputId }, { onAck: handleLoadRes });
+      if (!rpcRes?.ok) return handleLoadRes(rpcRes);
+      return true;
     }
-    delete this.lastSig.inspector;
-    this.update();
-    return !!res?.ok;
+    return handleLoadRes(loadArtisanMachine(g, sel.tx, sel.ty, inputId));
   }
 
   collectPastoralMachine(sel) {
     const g = this.game, b = sel?.ref;
     if (!b || !isArtisanBuilding(b.id) || layer(g) !== 'surface') return false;
-    const res = collectArtisanMachine(g, sel.tx, sel.ty);
-    if (res?.ok) {
-      const stats = g.stats ?? (g.stats = {});
-      const disc = stats.pastoralDiscovered ?? (stats.pastoralDiscovered = {});
-      disc[res.itemId] = true;
-      const qTag = QUALITY_CN[res.quality] ? '（' + QUALITY_CN[res.quality] + '）' : '';
-      g.audio?.play?.('harvest');
-      g.toast?.('收取成品【' + itemName(res.itemId) + '】' + qTag + '×' + res.count + '！', 'good');
-      g.ui?.renderHotbar?.();
-      g.ui?.updateHud?.();
-    } else {
-      const msg = res?.reason === 'host_only' ? '联机客机暂不可收取工坊成品。'
-        : res?.reason === 'not_ready' ? '成品尚未加工完成。'
-        : '当前暂无可收取的成品。';
-      g.toast?.(msg, 'warn');
+    const handleCollectRes = (res) => {
+      if (res?.ok) {
+        const stats = g.stats ?? (g.stats = {});
+        const disc = stats.pastoralDiscovered ?? (stats.pastoralDiscovered = {});
+        disc[res.itemId] = true;
+        const qTag = QUALITY_CN[res.quality] ? '（' + QUALITY_CN[res.quality] + '）' : '';
+        g.audio?.play?.('harvest');
+        g.toast?.('收取成品【' + itemName(res.itemId) + '】' + qTag + '×' + res.count + '！', 'good');
+        g.ui?.renderHotbar?.();
+        g.ui?.updateHud?.();
+      } else {
+        const msg = res?.reason === 'host_only' ? '联机客机暂不可收取工坊成品。'
+          : res?.reason === 'not_ready' ? '成品尚未加工完成。'
+          : '当前暂无可收取的成品。';
+        g.toast?.(msg, 'warn');
+      }
+      delete this.lastSig.inspector;
+      this.update();
+      return !!res?.ok;
+    };
+    if (isCoopGuest(g)) {
+      const rpcRes = NetAuthority.dispatchCommand(g, 'artisan:collect', { tx: sel.tx, ty: sel.ty }, { onAck: handleCollectRes });
+      if (!rpcRes?.ok) return handleCollectRes(rpcRes);
+      return true;
     }
-    delete this.lastSig.inspector;
-    this.update();
-    return !!res?.ok;
+    return handleCollectRes(collectArtisanMachine(g, sel.tx, sel.ty));
   }
 
   row(name, value, progress) {
@@ -1553,6 +1657,12 @@ export class ColonyHudController {
     this.stockpilePrioBtn = button(spHead, 'ch-btn sm', '储存优先级：普通 (2)', () => {
       const zone = this.currentZone();
       if (zone?.kind === 'stockpile') {
+        if (isCoopGuest(this.game)) {
+          NetAuthority.dispatchCommand(this.game, 'fusion:set_stockpile_priority', { zoneId: zone.id, cycle: true }, {
+            onAck: () => this.update(),
+          });
+          return;
+        }
         cycleStockpilePriority(this.game, zone.id);
         this.update();
       }
@@ -1916,7 +2026,7 @@ export class ColonyHudController {
     if (!this.root) return;
     if (Number.isFinite(now) && now >= this.lastUpdate && now - this.lastUpdate < 80) return;
     this.lastUpdate = now;
-    if (this.game.running === false) {
+    if (this.game.running === false || isSpaceBattleActive(this.game) || isSecretRealmActive(this.game)) {
       for (const el of this.widgets) show(el, false);
       delete this.lastSig.functions;
       return;

@@ -3270,7 +3270,7 @@ export class PixelRenderer {
     for (const item of drawables) {
       if (item.kind === 'player') this._drawPlayer(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'tall_prop') this._drawTallProp(ctx, game, item, elapsed, lowFx);
-      else if (item.kind === 'remote') this._drawRemotePlayer(ctx, game, item.obj, elapsed);
+      else if (item.kind === 'remote') this._drawRemotePlayer(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'disciple') this._drawDisciple(ctx, game, item.obj, elapsed, dt, discipleUiCtx);
       else if (item.kind === 'merchant') this._drawMerchant(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'beast') this._drawBeast(ctx, game, item.obj, elapsed, dt);
@@ -10247,7 +10247,7 @@ export class PixelRenderer {
     const cx = Math.floor(W / 2 + cosA * scale);
     const cy = Math.floor(padTop + halfBoxH + sinA * scale);
 
-    const arrows = ['→', '↘', '↓', '↙', '←', '↖', '↑', '↗'];
+    const arrows = ['东', '东南', '南', '西南', '西', '西北', '北', '东北'];
     const aIdx = posMod(Math.round(ang / (Math.PI / 4)), 8);
     const label = `废墟 ${distTiles}格 ${arrows[aIdx]}`;
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4.2);
@@ -13568,6 +13568,64 @@ export class PixelRenderer {
       lightSources.push({ x: cx, y: cy, r: 104, color: 'rgba(222,184,102,0.22)' });
     }
 
+    // 1A-Coop) 联机世界地面赠礼包裹 (game._netAuthority.activeDrops)
+    const coopDrops = game._netAuthority?.activeDrops;
+    if (coopDrops instanceof Map && coopDrops.size > 0) {
+      ctx.save();
+      for (const drop of coopDrops.values()) {
+        if (!drop || !Number.isFinite(drop.x) || !Number.isFinite(drop.y)) continue;
+        if (drop.layer && drop.layer !== curLayer) continue;
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 5.2 + drop.x * 0.04);
+        const dx = Math.floor(drop.x);
+        const dy = Math.floor(drop.y);
+        const hover = Math.sin(elapsed * 4.4 + drop.y * 0.05) * 2.4;
+        this._drawPixelShadow(ctx, dx, dy + 9, 20, 6);
+        if (!lowFx) {
+          const bg = ctx.createLinearGradient(dx, dy + 4, dx, dy - 44);
+          bg.addColorStop(0, `rgba(56, 249, 215, ${(0.34 + pulse * 0.18).toFixed(3)})`);
+          bg.addColorStop(0.55, `rgba(250, 204, 21, ${(0.18 + pulse * 0.10).toFixed(3)})`);
+          bg.addColorStop(1, 'rgba(56, 249, 215, 0)');
+          ctx.fillStyle = bg;
+          ctx.fillRect(dx - 7, dy - 44, 14, 48);
+        }
+        // 像素玉锦礼匣（青玉金边 + 丝带结，0 系统 Emoji）
+        const by = Math.floor(dy - 12 - hover);
+        ctx.fillStyle = '#0c1520';
+        ctx.fillRect(dx - 9, by - 7, 18, 15);
+        ctx.fillStyle = '#0f766e';
+        ctx.fillRect(dx - 8, by - 6, 16, 13);
+        ctx.fillStyle = '#38f9d7';
+        ctx.fillRect(dx - 8, by - 6, 16, 4);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(dx - 1, by - 6, 2, 13);
+        ctx.fillRect(dx - 8, by - 1, 16, 2);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(dx - 2, by - 8, 4, 2);
+
+        const nearDist = p ? Math.hypot(p.x - drop.x, p.y - drop.y) : Infinity;
+        const showLabel = nearDist <= 72 || this._shouldShowWorldLabel(game, dx, dy, { nearTiles: 4.5, hoverTiles: 2.5 });
+        if (showLabel) {
+          const itemDef = game.ITEMS?.[drop.itemId];
+          const itemName = stripCanvasEmoji(itemDef?.name || drop.itemId || '物资').slice(0, 8);
+          const tag = nearDist <= 72
+            ? `[F] 拾取赠礼 · ${itemName} x${drop.qty}`
+            : `${itemName} x${drop.qty}`;
+          ctx.font = 'bold 9px Microsoft YaHei';
+          ctx.textAlign = 'center';
+          const tw = Math.ceil(ctx.measureText(tag).width) + 10;
+          ctx.fillStyle = 'rgba(10, 18, 26, 0.92)';
+          ctx.fillRect(dx - Math.floor(tw / 2), by - 24, tw, 13);
+          ctx.strokeStyle = nearDist <= 72 ? '#38f9d7' : '#e9c46a';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(dx - Math.floor(tw / 2) + 0.5, by - 23.5, tw - 1, 12);
+          ctx.fillStyle = nearDist <= 72 ? '#99f6e4' : '#fde68a';
+          ctx.fillText(tag, dx, by - 14);
+        }
+        lightSources.push({ x: dx, y: dy - 4, r: 86, color: 'rgba(56,249,215,0.20)' });
+      }
+      ctx.restore();
+    }
+
     // 1B) 物理爆落战利品 + 稀有度光柱 + 磁吸星光弧线 (game.lootDrops[])
     const drops = Array.isArray(game.lootDrops) ? game.lootDrops : [];
     if (drops.length === 0) return;
@@ -13693,46 +13751,91 @@ export class PixelRenderer {
     ctx.restore();
   }
 
-  // 2) 联机队友实体渲染（24×32 像素精灵 + 差异化仙袍光环 + 武器挥斩/弹道 + 闪避残影 + 精简短名 + 聊天气泡！）
-  _drawRemotePlayer(ctx, game, rp, elapsed) {
+  // 2) 联机队友实体渲染（真四向 64×80 HD Q版小人 + CombatAnim 打击受击骨架 + 持械 + 差异化光环 + 残影 + 聊天气泡！）
+  _drawRemotePlayer(ctx, game, rp, elapsed, dt = 0.016) {
     const auraCol = rp._auraCol || rp.color || '#38f9d7';
     const lowFx = !!this._a11y?.lowFx;
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0.016;
     const facing = Number.isFinite(rp.facing) ? rp.facing : 0;
     const faceLeft = Math.cos(facing) < -0.15;
-    const moving = Math.hypot(rp.vx || 0, rp.vy || 0) > 10;
+    const moving = Math.hypot(rp.vx || 0, rp.vy || 0) > 10 || rp.anim === 'walk';
     const walkPhase = Number.isFinite(rp.walkPhase) ? rp.walkPhase : (elapsed * 9);
     const bob = moving ? Math.abs(Math.sin(walkPhase)) * -2.2 : Math.sin(elapsed * 3.2 + rp.x * 0.04) * 0.8;
-    const spr = this.sprites.units.player || this.sprites.units.disciple;
+    const isDowned = !!rp.downed;
 
-    // 队友闪避青色残影队列 (rp.dashTrail[])
+    const rRig = CombatAnim.stepAndSampleRig(rp, safeDt, this._animFrameToken || elapsed);
+    const rpDir = (rRig.active && rRig.facingDir)
+      ? rRig.facingDir
+      : (rp.facingDir || CombatAnim.angleToCardinalDir(facing, 'south'));
+    const walkFrame = moving ? (Math.floor(walkPhase * 1.1) & 3) : 0;
+    const weaponDef = (rp.weapon && EQUIPMENT[rp.weapon]) ? EQUIPMENT[rp.weapon] : null;
+    const hasWeapon = !isDowned && Boolean(weaponDef && (weaponDef.type === 'melee' || weaponDef.type === 'ranged'));
+
+    const charSpr = CharAppearance.getCharacterMapSprite(rp, walkFrame, {
+      isPlayer: true,
+      dir: rpDir,
+      ...(hasWeapon ? { weaponKind: 'none' } : {}),
+    });
+    const dirFallbackSpr = !charSpr ? this.sprites.getDirectionalUnitSprite?.('player', rpDir) : null;
+    const spr = charSpr || dirFallbackSpr || this.sprites.units.player || this.sprites.units.disciple;
+    const is4Dir = Boolean(charSpr || dirFallbackSpr);
+    const rw = spr?.drawW || 32;
+    const rh = spr?.drawH || 40;
+    const rHalfW = Math.round(rw * 0.5);
+    const rFootPad = rh > 36 ? 3 : 0;
+
+    // 队友闪避青色残影队列 (rp.dashTrail[]) — 四向精灵严禁水平镜像翻转！
     if (Array.isArray(rp.dashTrail) && rp.dashTrail.length > 0 && spr) {
       for (let i = 0; i < rp.dashTrail.length; i++) {
         const dtPt = rp.dashTrail[i];
         if (!dtPt || !Number.isFinite(dtPt.x) || !Number.isFinite(dtPt.y)) continue;
         const a = Math.max(0.08, Math.min(0.65, dtPt.alpha ?? ((dtPt.life || 0.15) / Math.max(0.05, dtPt.maxLife || 0.25)) * 0.6));
+        const ptDir = dtPt.dir || rpDir;
+        const ptCharSpr = CharAppearance.getCharacterMapSprite(rp, 0, {
+          isPlayer: true,
+          dir: ptDir,
+          ...(hasWeapon ? { weaponKind: 'none' } : {}),
+        });
+        const ptDirFallback = !ptCharSpr ? this.sprites.getDirectionalUnitSprite?.('player', ptDir) : null;
+        const ptSpr = ptCharSpr || ptDirFallback || spr;
+        const ptIs4Dir = Boolean(ptCharSpr || ptDirFallback);
+        const ptW = ptSpr?.drawW || rw;
+        const ptH = ptSpr?.drawH || rh;
+        const ptHalfW = Math.round(ptW * 0.5);
+        const ptFootPad = ptH > 36 ? 3 : 0;
         ctx.save();
-        ctx.translate(Math.floor(dtPt.x), Math.floor(dtPt.y + 10));
-        ctx.scale(faceLeft ? -1 : 1, 1);
-        this._drawHitFlashSprite(ctx, spr, -13, -34, 26, 34, auraCol, a);
+        ctx.translate(snapWorldCoord(dtPt.x, ptSpr), snapWorldCoord(dtPt.y + 10, ptSpr));
+        if (!ptIs4Dir) ctx.scale(faceLeft ? -1 : 1, 1);
+        this._drawHitFlashSprite(ctx, ptSpr, -ptHalfW, -ptH + ptFootPad, ptW, ptH, auraCol, a);
         ctx.restore();
       }
     }
 
     // 地面阴影 + 差异化仙袍光环（好友身份一眼识别！）
-    this._drawPixelShadow(ctx, rp.x, rp.y + 11, 20, 6);
+    this._drawPixelShadow(ctx, rp.x, rp.y + 11, 22, 6);
     const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.6 + rp.x * 0.03);
     ctx.save();
     ctx.strokeStyle = auraCol;
     ctx.globalAlpha = 0.55 + pulse * 0.30;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.ellipse(Math.floor(rp.x), Math.floor(rp.y + 9), 13, 5.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(Math.floor(rp.x), Math.floor(rp.y + 9), 14, 5.8, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // 24×32 角色精灵（26×34 清晰渲染）+ 仙袍微光描边 / v3.2 联机濒死倒地求救态 + 高连斩灵焰
-    const isDowned = !!rp.downed;
-    const drawY = Math.floor(rp.y - 24 + bob);
+    const offsetY = -24 + bob + (rp.sneaking ? 2 : 0);
+    const drawRx = rp.x + (rRig.offsetX || 0);
+    const drawRy = rp.y + (rRig.offsetY || 0);
+    const drawY = Math.floor(drawRy + offsetY);
+    const topAnchorY = drawY - (rh > 36 ? 6 : 0);
+    const weaponShim = hasWeapon ? {
+      x: drawRx,
+      y: drawRy,
+      facing,
+      atkCd: (rp.swingTimer || 0) > 0 ? rp.swingTimer : 0,
+      comboCount: (rp.comboCount || 0) % 3,
+    } : null;
+    const drawWeaponBehind = hasWeapon && rpDir === 'north' && !(rp.swingTimer > 0);
 
     // 联机队友高连斩（10+）金青灵焰升腾光效
     if (!isDowned && (rp.comboCount || 0) >= 10 && !lowFx) {
@@ -13749,26 +13852,37 @@ export class PixelRenderer {
       ctx.globalAlpha = 1;
     }
 
+    if (drawWeaponBehind && weaponShim) {
+      this._drawHeldWeapon(ctx, weaponShim, weaponDef, offsetY, elapsed, 0, game, rpDir);
+    }
+
     ctx.save();
     if (rp.sneaking) ctx.globalAlpha = 0.62;
     if (isDowned) {
-      ctx.translate(Math.floor(rp.x), Math.floor(rp.y + 10));
+      ctx.translate(Math.floor(drawRx), Math.floor(drawRy + 10));
       ctx.rotate(faceLeft ? -1.08 : 1.08);
       ctx.globalAlpha = 0.88;
       if (spr) {
-        ctx.drawImage(spr, -13, -30, 26, 34);
+        ctx.drawImage(spr, -rHalfW, -Math.round(rh * 0.88), rw, rh);
         const dp = 0.28 + 0.32 * Math.abs(Math.sin(elapsed * (this._a11y?.reducedFlash ? 3 : 6)));
-        this._drawHitFlashSprite(ctx, spr, -13, -30, 26, 34, '#ef4444', dp);
+        this._drawHitFlashSprite(ctx, spr, -rHalfW, -Math.round(rh * 0.88), rw, rh, '#ef4444', dp);
       }
     } else {
-      ctx.translate(Math.floor(rp.x), drawY + 34);
-      ctx.scale(faceLeft ? -1 : 1, 1);
+      // 四向 HD 精灵原生含 west 朝向，严禁二次 ctx.scale(-1, 1) 镜像翻转！
+      ctx.translate(snapWorldCoord(drawRx, spr), snapWorldCoord(drawRy + offsetY + 34, spr));
+      if (Math.abs(rRig.rotation || 0) > 0.002) ctx.rotate(rRig.rotation);
+      const rawSquashX = rRig.active ? (rRig.scaleX || 1) : ((rp.hitFlash || 0) > 0 ? 1.10 : 1);
+      const rawSquashY = rRig.active ? (rRig.scaleY || 1) : ((rp.hitFlash || 0) > 0 ? 0.90 : 1);
+      const hSquashX = Math.abs(rawSquashX - 1) < 0.02 ? 1 : rawSquashX;
+      const hSquashY = Math.abs(rawSquashY - 1) < 0.02 ? 1 : rawSquashY;
+      ctx.scale((is4Dir ? 1 : (faceLeft ? -1 : 1)) * hSquashX, hSquashY);
       if (spr) {
-        ctx.drawImage(spr, -13, -34, 26, 34);
-        if ((rp.hitFlash || 0) > 0) {
-          this._drawHitFlashSprite(ctx, spr, -13, -34, 26, 34, '#ffffff', Math.min(0.85, rp.hitFlash * 5));
-        } else {
-          // 胸佩/肩沿点缀专属仙袍色徽，同屏多友立分高下！
+        ctx.drawImage(spr, -rHalfW, -rh + rFootPad, rw, rh);
+        const rFlashAlpha = Math.max((rp.hitFlash || 0) > 0 ? Math.min(0.85, rp.hitFlash * 5) : 0, rRig.flashAlpha || 0);
+        const rFlashColor = (rRig.flashAlpha || 0) > 0.01 ? (rRig.flashColor || '#ff4d4d') : '#ffffff';
+        if (rFlashAlpha > 0.02) {
+          this._drawHitFlashSprite(ctx, spr, -rHalfW, -rh + rFootPad, rw, rh, rFlashColor, Math.min(0.92, rFlashAlpha));
+        } else if (!is4Dir) {
           ctx.fillStyle = auraCol;
           ctx.fillRect(-5, -20, 10, 2);
           ctx.fillRect(-2, -31, 4, 2);
@@ -13776,6 +13890,14 @@ export class PixelRenderer {
       }
     }
     ctx.restore();
+
+    if (!isDowned && rRig.vfxList && rRig.vfxList.length > 0) {
+      CombatAnim.drawRigVfxOverlay(ctx, drawRx, drawRy + offsetY + 18, rRig, 1.0);
+    }
+
+    if (hasWeapon && !drawWeaponBehind && weaponShim) {
+      this._drawHeldWeapon(ctx, weaponShim, weaponDef, offsetY, elapsed, 0, game, rpDir);
+    }
 
     // v3.2 联机濒死队友脉动红金求救信标 + 靠近 [F] 救援提示与读条！
     if (isDowned) {
@@ -13789,8 +13911,8 @@ export class PixelRenderer {
       );
     }
 
-    // 队友武器挥斩弧光 (rp.swingTimer > 0)
-    if ((rp.swingTimer || 0) > 0) {
+    // 队友武器挥斩弧光兜底（仅当 CombatAnim 暂无活跃 VFX 时补画）
+    if ((rp.swingTimer || 0) > 0 && (!rRig.vfxList || rRig.vfxList.length === 0)) {
       const maxT = Math.max(0.08, rp.swingMaxTimer || 0.24);
       const frac = Math.max(0, Math.min(1, 1 - rp.swingTimer / maxT));
       const sAng = Number.isFinite(rp.swingAngle) ? rp.swingAngle : facing;
@@ -13846,14 +13968,14 @@ export class PixelRenderer {
 
     // 血条（仅受伤且未倒地时显示，倒地态由红金 SOS 倒计时条接管防重叠！）
     if (!isDowned && typeof rp.hp === 'number' && typeof rp.maxHp === 'number' && rp.maxHp > 0 && rp.hp < rp.maxHp) {
-      this._drawHpBar(ctx, rp.x - 14, drawY - 8, 28, rp.hp / rp.maxHp, auraCol);
+      this._drawHpBar(ctx, rp.x - 14, topAnchorY - 8, 28, rp.hp / rp.maxHp, auraCol);
     }
 
     // 精简短名标签（含房主金星点；倒地态下沉脚下，完全让位给红金 SOS 信标！）
     const shortNick = String(rp.nickname || rp.name || '道友').slice(0, 7);
     ctx.font = 'bold 9px Microsoft YaHei';
     ctx.textAlign = 'center';
-    const nameY = isDowned ? Math.floor(rp.y + 22) : (drawY - (rp.hp < rp.maxHp ? 13 : 5));
+    const nameY = isDowned ? Math.floor(rp.y + 22) : (topAnchorY - (rp.hp < rp.maxHp ? 13 : 5));
     ctx.fillStyle = 'rgba(6, 10, 18, 0.82)';
     ctx.fillText(shortNick, Math.floor(rp.x) + 1, nameY + 1);
     ctx.fillStyle = auraCol;

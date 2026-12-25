@@ -15,16 +15,30 @@ export interface ActiveBuffInstance {
 
 export interface CharacterAppearanceGenes {
   seed?: number;
-  bodyType: string;
-  faceShape: string;
-  skinTone: string;
-  hairStyle: string;
-  hairColor: string;
-  eyebrow: string;
-  eyeShape: string;
-  eyeColor: string;
-  facialMark: string;
-  outfit: string;
+  gender: 'M' | 'F';
+  lineageIdx: number;
+  lineage: string;
+  bodyIdx: number;
+  faceIdx: number;
+  skinIdx: number;
+  hairIdx: number;
+  hairColIdx: number;
+  browIdx: number;
+  eyeIdx: number;
+  eyeColIdx: number;
+  featIdx: number;
+  outfitIdx: number;
+  // 兼容旧版按名称映射字段
+  bodyType?: string;
+  faceShape?: string;
+  skinTone?: string;
+  hairStyle?: string;
+  hairColor?: string;
+  eyebrow?: string;
+  eyeShape?: string;
+  eyeColor?: string;
+  facialMark?: string;
+  outfit?: string;
   xenotypeId?: string;
 }
 
@@ -270,6 +284,28 @@ export interface StandardGameEventMap {
     text: string;
     day: number;
   };
+  'authority:command': {
+    commandId: string;
+    domain: string;
+    actorId: string;
+    mode: 'solo' | 'host' | 'guest_ack' | 'remote_host' | string;
+    ok: boolean;
+    reason?: string | null;
+    reqId?: string;
+    payload?: Record<string, unknown>;
+    result?: Record<string, unknown>;
+  };
+  'authority:sync': {
+    kind: 'state_sync' | 'enemy_sync' | 'host_snapshot' | 'drop_spawn' | 'drop_claim_ack' | 'host_migrated' | string;
+    channelIds?: string[];
+    rev?: number;
+    patchSeq?: number;
+    wasHost?: boolean;
+    isNowHost?: boolean;
+    prevHostId?: string;
+    dropId?: string;
+    accepted?: boolean;
+  };
 }
 
 export interface EventListenerOptions {
@@ -476,6 +512,166 @@ export interface XenotypeSpec {
 }
 
 // ============================================================================
+// Unified Authority Command & Sync Channel Bus (js/coreRegistry.js + js/netAuthority.js)
+// ============================================================================
+export interface NetCommandContext {
+  commandId: string;
+  actorId: string;
+  actorName: string;
+  isCoop: boolean;
+  isHost: boolean;
+  isLocalSolo?: boolean;
+  isRemoteGuest: boolean;
+  reqId?: string;
+  escrowLots?: CoopEscrowLot[];
+}
+
+export interface NetCommandResult {
+  ok: boolean;
+  reason?: string | null;
+  pending?: boolean;
+  reqId?: string;
+  _mode?: 'solo' | 'host' | 'guest' | 'remote_host' | string;
+  grantItems?: Array<{ itemId: string; qty: number; quality?: 'normal' | 'silver' | 'gold'; source?: string; batchId?: string }>;
+  grantedBatches?: CoopEscrowLot[];
+  [extraKey: string]: unknown;
+}
+
+export interface NetCommandSpec {
+  domain?: string;
+  allowGuest?: boolean;
+  rateLimitMs?: number;
+  syncChannel?: string | null;
+  allowWhilePaused?: boolean;
+  requiresParticipant?: boolean;
+  validate?: (game: LingShuGame, payload: Record<string, any>, ctx: NetCommandContext) => boolean | { ok: boolean; reason?: string; [k: string]: unknown } | void;
+  validateGuest?: (game: LingShuGame, payload: Record<string, any>, ctx: NetCommandContext) => boolean | { ok: boolean; reason?: string; [k: string]: unknown } | void;
+  prepareGuestEscrow?: (game: LingShuGame, payload: Record<string, any>, ctx: NetCommandContext) => { ok: boolean; reason?: string; items?: Record<string, number> | Array<{ itemId: string; quantity?: number; qty?: number }>; patchPayload?: Record<string, unknown> } | null;
+  executeHost: (game: LingShuGame, payload: Record<string, any>, ctx: NetCommandContext) => NetCommandResult | boolean | void;
+  applyAck?: (game: LingShuGame, result: NetCommandResult, payload: Record<string, any>, ctx: NetCommandContext) => void;
+  source?: string | null;
+}
+
+export interface NetTransportAdapter {
+  sendRpc: (game: LingShuGame, def: NetCommandSpec & { id: string }, payload: Record<string, any>, opts?: Record<string, unknown>) => NetCommandResult;
+  onHostCommandExecuted?: (game: LingShuGame, def: NetCommandSpec & { id: string }, payload: Record<string, any>, result: NetCommandResult, ctx: NetCommandContext) => void;
+}
+
+export interface SyncChannelMeta {
+  rev?: number;
+  ts?: number;
+  fromSnapshot?: boolean;
+  channelId?: string;
+}
+
+export interface SyncChannelSpec<TData = unknown> {
+  intervalSec?: number;
+  hz?: number;
+  scope?: 'world' | 'realm' | 'space' | string;
+  dirtySig?: (game: LingShuGame) => string | number | null;
+  serializeHost: (game: LingShuGame) => TData;
+  hydrateGuest: (game: LingShuGame, data: TData, meta?: SyncChannelMeta) => void;
+  applyGuest?: (game: LingShuGame, data: TData, meta?: SyncChannelMeta) => void;
+  onHostMigrate?: (game: LingShuGame, isNewHost: boolean, info?: { wasHost: boolean; prevHostId: string }) => void;
+  source?: string | null;
+}
+
+export interface CoopTreasuryLogEntry {
+  ts: number;
+  type: 'deposit' | 'withdraw';
+  actorId: string;
+  actorName: string;
+  itemId: string;
+  qty: number;
+}
+
+export interface CoopTreasuryState {
+  items: Record<string, number>;
+  logs: CoopTreasuryLogEntry[];
+  rev: number;
+}
+
+export interface CoopEscrowLot {
+  itemId: string;
+  quantity: number;
+  qty?: number;
+  quality?: 'normal' | 'silver' | 'gold';
+  source?: 'farm' | 'crafted' | 'market' | 'legacy' | string;
+  harvestedDay?: number;
+  batchId?: string;
+}
+
+export interface CoopWorldDrop {
+  dropId: string;
+  itemId: string;
+  qty: number;
+  x: number;
+  y: number;
+  layer: WorldLayerId | string;
+  fromPlayerId: string;
+  fromName: string;
+  ts?: number;
+  meta?: Record<string, unknown> | null;
+}
+
+export interface HostFullSnapshot {
+  version: 1;
+  ts: number;
+  rev: number;
+  patchSeq: number;
+  worldId: string;
+  worldSeed: number;
+  day?: number;
+  seasonIdx?: number;
+  timeOfDay?: number;
+  era?: number;
+  sectName?: string;
+  tilesSurface: Array<[number, number, Record<string, unknown>]>;
+  tilesCavern: Array<[number, number, Record<string, unknown>]>;
+  coopTreasury: CoopTreasuryState;
+  channels: Record<string, unknown>;
+}
+
+export interface NetAuthorityState {
+  pendingRpcs: Map<string, Record<string, unknown>>;
+  escrow: Map<string, { reqId: string; targetHostId: string; createdAt: number; lots: CoopEscrowLot[] }>;
+  processedRpcIds: Set<string>;
+  channelTimers: Map<string, number>;
+  channelHashes: Map<string, string>;
+  enemySyncAcc: number;
+  snapshotAcc: number;
+  snapshotRev: number;
+  dirtyChannels: Set<string>;
+  activeDrops: Map<string, CoopWorldDrop>;
+}
+
+export interface NetAuthority {
+  initNetAuthority(game: LingShuGame): NetAuthorityState;
+  isAuthoritativeHost(game: LingShuGame): boolean;
+  dispatchCommand(game: LingShuGame, id: string, payload?: Record<string, any>, opts?: Record<string, unknown>): NetCommandResult;
+  registerNetCommand(id: string, spec: NetCommandSpec, opts?: RegistrationOptions): unknown;
+  registerSyncChannel<T = unknown>(id: string, spec: SyncChannelSpec<T>, opts?: RegistrationOptions): unknown;
+  escrowGuestItems(game: LingShuGame, reqId: string, itemMap: Record<string, number> | CoopEscrowLot[]): { ok: boolean; reason?: string; lots?: CoopEscrowLot[] };
+  commitGuestEscrow(game: LingShuGame, reqId: string): boolean;
+  refundGuestEscrow(game: LingShuGame, reqId: string): boolean;
+  requestClaimCoopDrop(game: LingShuGame, dropId: string): NetCommandResult;
+  buildHostFullSnapshot(game: LingShuGame, opts?: { maxBytes?: number }): HostFullSnapshot;
+  applyGuestFullSnapshot(game: LingShuGame, snapshot: HostFullSnapshot | Record<string, unknown>): { ok: boolean; reason?: string; rev?: number; patchSeq?: number; surfaceTiles?: number; cavernTiles?: number };
+  tickEnemySync(game: LingShuGame, dt: number): boolean;
+  applyGuestEnemySync(game: LingShuGame, msgOrPayload: Record<string, unknown>): number;
+  tickGuestEnemyInterpolation(game: LingShuGame, dt: number): number;
+  handleIncomingRpcReq(game: LingShuGame, msg: Record<string, unknown>): NetCommandResult;
+  handleIncomingRpcAck(game: LingShuGame, msg: Record<string, unknown>): NetCommandResult;
+  handleIncomingStateSync(game: LingShuGame, msg: Record<string, unknown>): { ok: boolean; applied?: string[] };
+  handleIncomingEnemySync(game: LingShuGame, msg: Record<string, unknown>): number;
+  handleIncomingHostSnapshot(game: LingShuGame, msg: Record<string, unknown>): { ok: boolean; reason?: string; rev?: number; patchSeq?: number };
+  handleCoopDropSpawn(game: LingShuGame, msg: Record<string, unknown>): { ok: boolean; drop?: CoopWorldDrop };
+  handleCoopDropClaimAck(game: LingShuGame, payloadOrMsg: Record<string, unknown>): { ok: boolean; accepted?: boolean; granted?: boolean; dropId?: string };
+  onHostMigrated(game: LingShuGame, info: { wasHost: boolean; isNowHost: boolean; prevHostId?: string }): { ok: boolean; refundedCount: number; wasHost: boolean; isNowHost: boolean };
+  tickNetAuthority(game: LingShuGame, dt: number): void;
+}
+
+// ============================================================================
 // Save Migrator & Mod Loader (js/saveMigrator.js)
 // ============================================================================
 export interface SaveMeta {
@@ -573,6 +769,9 @@ export interface LingShuGame {
     cavern?: LingShuWorld | null;
     siege?: LingShuWorld | null;
   };
+  coopTreasury?: CoopTreasuryState;
+  _netAuthority?: NetAuthorityState;
+  multiplayer?: Record<string, any>;
   addItem(itemId: string, count?: number): boolean | void;
   hasTech(techId: string): boolean;
   hasPolicy(policyId: string): boolean;

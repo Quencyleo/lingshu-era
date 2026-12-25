@@ -39,7 +39,21 @@ Whenever you create or modify any sprite, building, prop, terrain tile, item/wea
 
 ---
 
-## 3. Purity Redlines & Pre-Commit Verification Gate
+## 3. Unified Solo+Multiplayer Authority & Netcode Sync (Mandatory for Gameplay & Coop Work)
+Whenever you add or modify gameplay mutations, shared colony/economy systems, inventory transactions, ground loot/gifts, remote teammate rendering, room server logic, or co-op endgame modes:
+- **Load and follow the workspace skill**: [.agents/skills/lingshu-netcode-sync/SKILL.md](.agents/skills/lingshu-netcode-sync/SKILL.md).
+- **Read the developer reference**: [docs/MULTIPLAYER_AUTHORITY_ARCHITECTURE.md](docs/MULTIPLAYER_AUTHORITY_ARCHITECTURE.md).
+- **Use `js/netAuthority.js` & `CoreRegistry` (Tier-0 Leaf DAG Rule)**:
+  - Gameplay modules MUST import ONLY `js/coreRegistry.js` (`registerNetCommand`, `registerSyncChannel`, `dispatchNetCommand`) and **NEVER** statically import `js/multiplayer.js` or `js/netAuthority.js`.
+  - Keep raw domain `host_only` guards intact for direct `{ isHost: false }` unit tests while routing interactive UI/input actions through `CoreRegistry.dispatchNetCommand` / `NetAuthority.dispatchCommand`.
+- **Core invariants**:
+  - **4 Split-Wallet Conservation Rules**: Guest escrow for world inputs (`prepareGuestEscrow`), Host isolated-wallet batch export (`grantedBatches`) for collect/harvest, actor-local `isolatePlayer` + `applyAck` for consumables/buffs, and atomic Host decrement (`processedRpcIds`) for Shared Treasury & server-arbitrated single-winner `coop_drop_claim`.
+  - **Host Migration & Save Isolation**: Preserve `game._coopSaveIsolated = true` across Guest-to-Host promotion so solo saves are never overwritten; gate simulation authority via `NetAuthority.isAuthoritativeHost(game)`; never hydrate `host_snapshot` via `game._applySaveData`.
+  - **Visual & Endgame Parity**: Sync compact 12-field `ap` on join/change-only, draw 4-dir `64x80` chibis without `ctx.scale(-1, 1)` + `CombatAnim` rig triggers, and keep `realm_*` (6-floor) and `space_*` (360-degree dual-role) settlements participant-scoped and once-only.
+
+---
+
+## 4. Purity Redlines & Pre-Commit Verification Gate
 - **Zero Emojis**: Never write Unicode pictographic emojis (`/\p{Extended_Pictographic}/u`, including stars, fire, warning, check, or cross symbols) in `js/`, `css/`, `index.html`, `types/`, `tools/`, `docs/`, or `.agents/`. Use plain text (`[PASS]`, `[FAIL]`) or geometric glyphs (`◆`, `◇`).
 - **Zero External Game/Software Names**: Never mention third-party commercial game titles, proprietary engines, or external art tools in runtime code, comments, tests, or documentation.
 - **Required verification before committing**:
@@ -47,6 +61,7 @@ Whenever you create or modify any sprite, building, prop, terrain tile, item/wea
   node scripts/sync_manifest.mjs --check
   node tests/verify_architecture_foundation.mjs
   node tests/verify_pixel_toolchain.mjs
+  node tests/verify_multiplayer_authority.mjs
   node tests/verify_v360_fusion.mjs
   node tests/verify_v600_full_overhaul.mjs
   ```
