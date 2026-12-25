@@ -14,6 +14,7 @@ import * as FarmEconomy from './farmEconomy.js';
 import * as PassSiegeMod from './passSiege.js';
 import * as TraditionsMod from './traditions.js';
 import * as SandboxFusion from './sandboxFusion.js';
+import { emitGameEvent, STANDARD_GAME_EVENTS } from './eventBus.js';
 import { getCompanionOathBuff } from './bonds.js';
 import { openNpcDialogue } from './portraits.js';
 import {
@@ -1067,6 +1068,14 @@ function onNewDay(game) {
     else if (r < 0.42) game.weather = WEATHERS.find(w => w.id === 'fog');
     else game.weather = WEATHERS[0];
   }
+
+  emitGameEvent(game, STANDARD_GAME_EVENTS.DAY_STARTED, {
+    day: game.day,
+    year: game.year,
+    seasonIdx: game.seasonIdx,
+    seasonId: s?.id || 'spring',
+    weatherId: game.weather?.id || 'clear',
+  });
 
   // 刷新灵市物价、每日 3 笔高价商行悬赏订单、农产合约过期/刷新与午夜出货箱自动结算
   refreshMarketPrices(game);

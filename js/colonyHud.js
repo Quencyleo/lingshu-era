@@ -20,6 +20,7 @@ import { setDiscipleDrafted, setGrowingZoneCrop, toggleStockpileCategory, ZONE_D
 import { cycleStockpilePriority, getFusionStatModifiers, getStockpilePriority, STOCKPILE_PRIORITY_LABELS } from './sandboxFusion.js';
 import { hasOperationalArmory, issueLoadout } from './armory.js';
 import { issueOrder } from './siegeOrders.js';
+import * as CoreRegistry from './coreRegistry.js';
 
 export function canUseFactory(game) {
   return factoryAvailable(game);
@@ -766,6 +767,18 @@ export class ColonyHudController {
           }, 'primary');
         }
       }
+      const regInspMount = CoreRegistry.getRegisteredBuildingInspectorInfo(g, b, sel);
+      if (Array.isArray(regInspMount?.actions)) {
+        for (const act of regInspMount.actions) {
+          if (!act || typeof act.label !== 'string' || typeof act.onClick !== 'function') continue;
+          const btn = action(act.label, () => {
+            act.onClick(g, b, sel);
+            this.refreshInspector();
+          }, act.tone || '');
+          if (act.id) btn.dataset.registryAction = act.id;
+          if (act.title) btn.title = act.title;
+        }
+      }
       if (isIndustrial(BUILDINGS[b.id] || b)) {
         action('旋转', () => this.editMachine(sel, () => { b.dir = ((b.dir ?? 1) + 1) % 4; }));
         ui.overlay = action('物流视图 F3', () => this.toggleLogisticsOverlay());
@@ -1185,6 +1198,38 @@ export class ColonyHudController {
           this.row('用途', def.desc || '驱散鸟兽并提升田产');
         }
       } else {
+        const regInsp = !d.hostile ? CoreRegistry.getRegisteredBuildingInspectorInfo(g, d, sel) : null;
+        if (regInsp) {
+          const regRows = Array.isArray(regInsp.rows) ? regInsp.rows : [];
+          const regSig = [
+            hp,
+            d.blueprint,
+            d.buildProgress,
+            regInsp.statusText || '',
+            regInsp.statusTone || '',
+            ...regRows.map((r) => `${r.label}:${r.value}:${r.progress ?? ''}`),
+          ].join('|');
+          if (!this.changed('inspector', regSig)) return;
+          header(
+            name,
+            location + ' · 耐久 ' + hp,
+            d.blueprint ? '施工中' : (regInsp.statusText || '运行中'),
+            d.blueprint ? 'idle' : (regInsp.statusTone || 'ok')
+          );
+          for (const r of regRows) {
+            if (r && r.label) this.row(r.label, r.value ?? '', r.progress);
+          }
+          if (def.powerUse || def.powerGen) {
+            const diag = getMachineDiagnostics(g, world, tile);
+            this.row(
+              '供电',
+              (def.powerUse ? fmt(diag.powerActual) + ' / ' + fmt(diag.powerNeed) + ' kW' : '免耗电') +
+                (def.powerGen ? ' · 发电 +' + def.powerGen + ' kW' : '')
+            );
+          }
+          this.row('用途', def.desc || '');
+          return;
+        }
         const diag = getMachineDiagnostics(g, world, tile);
         const { status, statusLabel, recipe, progress, powerActual, powerNeed, readyOutput, inputBins, outputDir, targetName, throughputPerMin } = diag;
         const p = d.production;

@@ -3,6 +3,7 @@
 import { TILE_SIZE, ITEMS, BUILDINGS } from './config.js';
 import * as World from './world.js';
 import { createDisciple, createEnemy } from './entities.js';
+import * as CoreRegistry from './coreRegistry.js';
 
 // =========================================================================
 // 1. 叙事者系统 (Storytellers)
@@ -672,66 +673,144 @@ export function computeColonyWealth(game) {
   return cs?.wealth || { total, buildings: bldVal, items: itemVal, colonists: colVal };
 }
 
+function registerBuiltinStorytellerIncidents() {
+  const builtinSpecs = [
+    {
+      id: 'cargo_pods',
+      name: '天降空投补给舱',
+      category: 'boon',
+      tone: 'good',
+      order: 1,
+      execute: (game, { day, ctr }) => {
+        const lootId = ['iron', 'spirit_stone', 'meat', 'antibiotic', 'wood'][day % 5];
+        const qty = 15 + (day % 3) * 10;
+        game.lootDrops ??= [];
+        game.lootDrops.push({
+          id: `pod_${Date.now()}`, x: (ctr.tx + 6) * TILE_SIZE, y: (ctr.ty - 4) * TILE_SIZE,
+          itemId: lootId, name: ITEMS[lootId]?.name || lootId, color: '#38bdf8',
+          qty, count: qty, ttl: 600, layer: 'surface', rarity: 'rare',
+        });
+        return { text: `天降空投补给舱！宗门东北侧坠落【${ITEMS[lootId]?.name || lootId} ×${qty}】！`, tone: 'good' };
+      },
+    },
+    {
+      id: 'escape_pod',
+      name: '求救逃生舱坠落',
+      category: 'wanderer',
+      tone: 'good',
+      order: 2,
+      execute: (game, { day, ctr }) => {
+        const cand = rollColonistCandidate(Date.now() + day * 37);
+        const d = createDisciple((ctr.tx - 8) * TILE_SIZE, (ctr.ty + 5) * TILE_SIZE, 'worker', cand.name);
+        Object.assign(d, cand);
+        d.hp = Math.max(25, Math.round((d.maxHp || 100) * 0.45));
+        game.disciples.push(d);
+        return { text: `求救逃生舱坠落！落难旅人【${d.name}（${d.adulthood}）】请求庇护并加入宗门！`, tone: 'good' };
+      },
+    },
+    {
+      id: 'heat_wave',
+      name: '酷暑热浪',
+      category: 'weather_extreme',
+      tone: 'warn',
+      order: 3,
+      execute: (_game, { day, cs }) => {
+        cs.activeCondition = { id: 'heat_wave', name: '酷暑热浪', desc: '室外气温骤升 +16°C，注意制冷空调降温！', tempOffset: 16, powerDisabled: false, endsDay: day + 2 };
+        return { text: '极端气候【酷暑热浪】降临！室外气温 +16°C，请及时开启室内制冷空调与冷库！', tone: 'warn' };
+      },
+    },
+    {
+      id: 'cold_snap',
+      name: '极寒寒潮',
+      category: 'weather_extreme',
+      tone: 'warn',
+      order: 4,
+      execute: (_game, { day, cs }) => {
+        cs.activeCondition = { id: 'cold_snap', name: '极寒寒潮', desc: '室外气温暴跌 -18°C，注意电暖器与篝火防寒！', tempOffset: -18, powerDisabled: false, endsDay: day + 2 };
+        return { text: '极端气候【极寒寒潮】袭来！室外气温骤降 -18°C，请在室内架设电暖器或篝火！', tone: 'warn' };
+      },
+    },
+    {
+      id: 'solar_flare',
+      name: '太阳耀斑',
+      category: 'anomaly',
+      tone: 'good',
+      order: 5,
+      execute: (_game, { day, cs }) => {
+        cs.activeCondition = { id: 'solar_flare', name: '太阳耀斑', desc: '强烈地磁风暴导致灵网电力暂时中断 1 日！', tempOffset: 2, powerDisabled: true, endsDay: day + 1 };
+        return { text: '天象异变【太阳耀斑】爆发！全境电子与灵能电网暂时瘫痪至明日！', tone: 'good' };
+      },
+    },
+    {
+      id: 'raider_party',
+      name: '掠夺者突袭',
+      category: 'threat',
+      tone: 'warn',
+      order: 6,
+      execute: (game, { day, cs, st, ctr }) => {
+        const count = Math.max(2, Math.min(8, Math.round((2 + (cs.wealth?.total || 1500) / 4500) * st.raidMult)));
+        game.enemies ??= {};
+        game.enemies.surface ??= [];
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 0.5 + 0.3;
+          const ex = (ctr.tx + Math.cos(ang) * 28) * TILE_SIZE;
+          const ey = (ctr.ty + Math.sin(ang) * 28) * TILE_SIZE;
+          const raider = createEnemy(i % 2 === 0 ? 'zombie' : 'dark_mage', ex, ey, 1 + Math.min(1.5, day * 0.04));
+          raider.name = `掠夺者·${['赤狼', '铁爪', '黑鸦', '沙匪'][i % 4]}`;
+          raider.canCapture = true;
+          game.enemies.surface.push(raider);
+        }
+        return {
+          text: `警报！叙事者【${st.name}】触发敌对势力突袭：${count} 名掠夺者正逼近宗门！（击倒后可押入监牢劝降）`,
+          tone: 'warn',
+        };
+      },
+    },
+    {
+      id: 'trade_caravan',
+      name: '友邦行商过境',
+      category: 'diplomacy',
+      tone: 'good',
+      order: 7,
+      execute: (game) => {
+        game.inv.credits = (game.inv.credits || 0) + 180;
+        return { text: '友邦行商车队路过宗门并缴纳过路商税 +180 币！', tone: 'good' };
+      },
+    },
+  ];
+
+  for (const spec of builtinSpecs) {
+    if (!CoreRegistry.getIncident(spec.id)) {
+      CoreRegistry.registerIncident(spec.id, spec, { source: 'colonySim' });
+    }
+  }
+}
+
+registerBuiltinStorytellerIncidents();
+
 export function triggerStorytellerIncident(game, forcedId = null) {
   const cs = ensureColonySimState(game);
   if (!cs || !game.worlds?.surface) return { ok: false };
+  registerBuiltinStorytellerIncidents();
   const st = STORYTELLERS[cs.storyteller] || STORYTELLERS.classic_chronicler;
   const day = game.day || 1;
-  const pool = ['cargo_pods', 'escape_pod', 'heat_wave', 'cold_snap', 'solar_flare', 'raider_party', 'trade_caravan'];
-  const chosen = forcedId || pool[Math.floor((day * 7 + (cs.wealth?.total || 100)) % pool.length)];
   const w = game.worlds.surface;
   const ctr = World.getSafeZoneCenter(w);
-  let text = '';
+  const res = CoreRegistry.executeRegisteredIncident(game, forcedId, {
+    cs,
+    st,
+    world: w,
+    ctr,
+    wealthTotal: cs.wealth?.total || 100,
+  });
+  if (!res?.ok) return { ok: false, reason: res?.reason || 'incident_failed' };
 
-  if (chosen === 'cargo_pods') {
-    const lootId = ['iron', 'spirit_stone', 'meat', 'antibiotic', 'wood'][day % 5];
-    const qty = 15 + (day % 3) * 10;
-    game.lootDrops ??= [];
-    game.lootDrops.push({
-      id: `pod_${Date.now()}`, x: (ctr.tx + 6) * TILE_SIZE, y: (ctr.ty - 4) * TILE_SIZE,
-      itemId: lootId, name: ITEMS[lootId]?.name || lootId, color: '#38bdf8',
-      qty, count: qty, ttl: 600, layer: 'surface', rarity: 'rare',
-    });
-    text = `天降空投补给舱！宗门东北侧坠落【${ITEMS[lootId]?.name || lootId} ×${qty}】！`;
-  } else if (chosen === 'escape_pod') {
-    const cand = rollColonistCandidate(Date.now() + day * 37);
-    const d = createDisciple((ctr.tx - 8) * TILE_SIZE, (ctr.ty + 5) * TILE_SIZE, 'worker', cand.name);
-    Object.assign(d, cand);
-    d.hp = Math.max(25, Math.round((d.maxHp || 100) * 0.45));
-    game.disciples.push(d);
-    text = `求救逃生舱坠落！落难旅人【${d.name}（${d.adulthood}）】请求庇护并加入宗门！`;
-  } else if (chosen === 'heat_wave') {
-    cs.activeCondition = { id: 'heat_wave', name: '酷暑热浪', desc: '室外气温骤升 +16°C，注意制冷空调降温！', tempOffset: 16, powerDisabled: false, endsDay: day + 2 };
-    text = '极端气候【酷暑热浪】降临！室外气温 +16°C，请及时开启室内制冷空调与冷库！';
-  } else if (chosen === 'cold_snap') {
-    cs.activeCondition = { id: 'cold_snap', name: '极寒寒潮', desc: '室外气温暴跌 -18°C，注意电暖器与篝火防寒！', tempOffset: -18, powerDisabled: false, endsDay: day + 2 };
-    text = '极端气候【极寒寒潮】袭来！室外气温骤降 -18°C，请在室内架设电暖器或篝火！';
-  } else if (chosen === 'solar_flare') {
-    cs.activeCondition = { id: 'solar_flare', name: '太阳耀斑', desc: '强烈地磁风暴导致灵网电力暂时中断 1 日！', tempOffset: 2, powerDisabled: true, endsDay: day + 1 };
-    text = '天象异变【太阳耀斑】爆发！全境电子与灵能电网暂时瘫痪至明日！';
-  } else if (chosen === 'raider_party') {
-    const count = Math.max(2, Math.min(8, Math.round((2 + (cs.wealth?.total || 1500) / 4500) * st.raidMult)));
-    game.enemies ??= {};
-    game.enemies.surface ??= [];
-    for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 0.5 + 0.3;
-      const ex = (ctr.tx + Math.cos(ang) * 28) * TILE_SIZE;
-      const ey = (ctr.ty + Math.sin(ang) * 28) * TILE_SIZE;
-      const raider = createEnemy(i % 2 === 0 ? 'zombie' : 'dark_mage', ex, ey, 1 + Math.min(1.5, day * 0.04));
-      raider.name = `掠夺者·${['赤狼', '铁爪', '黑鸦', '沙匪'][i % 4]}`;
-      raider.canCapture = true;
-      game.enemies.surface.push(raider);
-    }
-    text = `警报！叙事者【${st.name}】触发敌对势力突袭：${count} 名掠夺者正逼近宗门！（击倒后可押入监牢劝降）`;
-  } else {
-    game.inv.credits = (game.inv.credits || 0) + 180;
-    text = '友邦行商车队路过宗门并缴纳过路商税 +180 币！';
-  }
-
+  const chosen = res.id;
+  const text = res.text;
   cs.lastIncidentDay = day;
   cs.historyLog.push({ day, wealth: cs.wealth?.total || 0, colonists: game.disciples?.length || 0, event: text });
   if (cs.historyLog.length > 60) cs.historyLog.shift();
-  game.toast?.(text, chosen === 'raider_party' || chosen === 'heat_wave' || chosen === 'cold_snap' ? 'warn' : 'good');
+  game.toast?.(text, res.tone || 'good');
   game.addLog?.(text, 'gold');
   return { ok: true, id: chosen, text };
 }

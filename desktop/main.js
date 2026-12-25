@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 71;
+const CORE_JS_MODULE_COUNT = 74;
 const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
@@ -1872,6 +1872,39 @@ function isValidWorldShape(w) {
  * - 严拒畸形集合（disciples/beasts/enemies/settlements/unlockedTechs 等）
  * - 严拒非纯对象 inv / player.inv / player.inventory，确保畸形主档绝不通过校验、绝不覆盖有效 .bak
  */
+const EXT_NAMESPACE_RE = /^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/;
+
+function isValidExtSection(raw) {
+  if (raw === undefined || raw === null) return true;
+  if (!isPlainObject(raw)) return false;
+  const nsKeys = Object.getOwnPropertyNames(raw);
+  if (nsKeys.length > 64) return false;
+  const walk = (node, depth) => {
+    if (depth > 12) return false;
+    if (node === null || typeof node === 'boolean' || typeof node === 'string') return true;
+    if (typeof node === 'number') return Number.isFinite(node);
+    if (Array.isArray(node)) return node.every((el) => walk(el, depth + 1));
+    if (isPlainObject(node)) {
+      for (const k of Object.getOwnPropertyNames(node)) {
+        if (FORBIDDEN_JSON_KEYS.has(k) || !walk(node[k], depth + 1)) return false;
+      }
+      return true;
+    }
+    return false;
+  };
+  for (const ns of nsKeys) {
+    if (ns.length < 1 || ns.length > 48 || FORBIDDEN_JSON_KEYS.has(ns) || !EXT_NAMESPACE_RE.test(ns)) return false;
+    if (ns.split('.').some((part) => FORBIDDEN_JSON_KEYS.has(part))) return false;
+    if (!walk(raw[ns], 1)) return false;
+  }
+  try {
+    if (Buffer.byteLength(JSON.stringify(raw), 'utf8') > 512 * 1024) return false;
+  } catch (_) {
+    return false;
+  }
+  return true;
+}
+
 function isValidLingShuSave(obj) {
   if (!isPlainObject(obj)) return false;
 
@@ -1987,6 +2020,7 @@ function isValidSandboxFusionSection(raw) {
 
   if (!isValidColonySection(obj.colony)) return false;
   if (!isValidSandboxFusionSection(obj.sandboxFusion)) return false;
+  if (!isValidExtSection(obj.ext)) return false;
 
   return true;
 }

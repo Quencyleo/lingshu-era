@@ -33,6 +33,8 @@ import * as EnemyAI from './enemyAI.js';
 import * as RealmPowers from './realmPowers.js';
 import * as Farming from './farming.js';
 import * as ArtisanMachines from './artisanMachines.js';
+import { emitGameEvent, STANDARD_GAME_EVENTS } from './eventBus.js';
+import { tickEntityBuffs, getEntityBuffModifiers, bindArsenalCombatAnims } from './coreRegistry.js';
 import { consumeLedgerStock } from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
@@ -48,6 +50,8 @@ import {
   updateTacticalEnemySpecials
 } from './arsenalCatalog.js';
 import { isTileProtectedFromDestruction } from './terrainOps.js';
+
+bindArsenalCombatAnims(EQUIPMENT?.weapons);
 
 const MAX_MOVE_STEPS = 16;
 const MAX_TRACE_TILES = 256;
@@ -2792,7 +2796,9 @@ export function getPlayerStats(game) {
   const fusionMods = SandboxFusion.getFusionStatModifiers(game);
   const pastoralMods = ArtisanMachines.getActivePastoralBuffModifiers(game);
   const artifactMods = DwarfFortress.getArtifactPassiveBonuses(game);
+  const regBuffMods = getEntityBuffModifiers(game, p);
   if (artifactMods?.atkBonus > 0) dmg += artifactMods.atkBonus;
+  if (regBuffMods.dmgBonus !== 0) dmg += regBuffMods.dmgBonus;
   if ((weapon.type === 'melee' || weapon.type === 'magic') && ownsSettlement(game, 'xuantian')) dmg *= 1.20;
   if ((weapon.type === 'ranged' || weapon.splash || weapon.beam || weapon.orbital) && ownsSettlement(game, 'chiyan')) dmg *= 1.25;
   if (weapon.type === 'melee' || weapon.type === 'magic') {
@@ -2818,16 +2824,18 @@ export function getPlayerStats(game) {
   if (hasSectElder(game, 'war_elder')) dmg *= 1.2;
   if (game.activeLayer === 'siege' && game.hasTech('war_logistics')) dmg *= 1.3;
   if (fusionMods.dmgMult !== 1) dmg *= fusionMods.dmgMult;
+  if (regBuffMods.dmgMult !== 1) dmg *= regBuffMods.dmgMult;
 
-  let maxHp = realm.maxHp + Math.round(armor.hpBonus * affixState.armorMult) + (oathBuff?.maxHpBonus || 0) + (mwBonus?.maxHpBonus || 0);
+  let maxHp = realm.maxHp + Math.round(armor.hpBonus * affixState.armorMult) + (oathBuff?.maxHpBonus || 0) + (mwBonus?.maxHpBonus || 0) + (regBuffMods.maxHpBonus || 0);
   if (hasDaoSkillFlag(p, 'longevity_body')) maxHp = Math.round(maxHp * 1.25);
   if (armyBonus.hpMult > 1) maxHp = Math.round(maxHp * armyBonus.hpMult);
   if (ngMods?.active && ngMods.hpMult && ngMods.hpMult !== 1) maxHp = Math.max(40, Math.round(maxHp * ngMods.hpMult));
-  const maxQi = realm.maxQi;
-  let def = Math.round(armor.def * affixState.armorMult) + (weapon?.defBonus || 0) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0) + (pastoralMods.defBonus || 0) + (artifactMods?.defBonus || 0);
+  const maxQi = realm.maxQi + (regBuffMods.maxQiBonus || 0);
+  let def = Math.round(armor.def * affixState.armorMult) + (weapon?.defBonus || 0) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0) + (pastoralMods.defBonus || 0) + (artifactMods?.defBonus || 0) + (regBuffMods.defBonus || 0);
   if (hasSectElder(game, 'war_elder')) def = Math.round(def * 1.2);
   if (anatomyMods.defMult !== 1) def = Math.max(0, Math.round(def * anatomyMods.defMult));
   if (fusionMods.defMult !== 1) def = Math.max(0, Math.round(def * fusionMods.defMult));
+  if (regBuffMods.defMult !== 1) def = Math.max(0, Math.round(def * regBuffMods.defMult));
   let speed = 155 + realm.speedBonus;
   const effRelicSpeed = Math.max(relic?.speedMult || 1, fusionMods.speedMult || 1);
   if (effRelicSpeed !== 1) speed *= effRelicSpeed;
@@ -2855,6 +2863,7 @@ export function getPlayerStats(game) {
   if (comboMods.speedMult > 1) speed *= comboMods.speedMult;
   if (blessingMods.speedMult > 1) speed *= blessingMods.speedMult;
   if (pastoralMods.speedMult && pastoralMods.speedMult !== 1) speed *= pastoralMods.speedMult;
+  if (regBuffMods.speedMult !== 1) speed *= regBuffMods.speedMult;
   // v3.3.0 金丹大道 (realm >= 4) 御剑凌波主动滑翔提速 +42%
   const flightPriv = CoreOverhaul.getFlightPrivilege(game);
   const swordFlightActive = !!(p.swordFlight && !p.downed && !p.mountId && flightPriv.unlocked);
@@ -2874,17 +2883,17 @@ export function getPlayerStats(game) {
     }
   }
   const wonderCrit = game.wonderBuffs?.swordArray ? 0.12 : 0;
-  const critChance = Math.min(0.95, Math.max(0.02, 0.08 + wonderCrit + (armyBonus.critBonus || 0) + (oathBuff?.critBonus || 0) + nearSteleCrit + (ngMods?.active ? (ngMods.critBonus || 0) : 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0) + (anatomyMods.critDelta || 0) + (weaponModStats.critBonus || 0) + (comboMods.critBonus || 0) + (fusionMods.critBonus || 0)));
-  const critMult = (affixState.activeAffixes.has('crit_fury') ? 2.2 : 1.55) + (fusionMods.critMultBonus || 0);
-  const atkSpeedMult = (armyBonus.atkSpeedMult || 1.0) * (affixState.activeAffixes.has('swift_wind') ? 1.28 : 1.0) * (ocActive ? 1.35 : 1.0) * (anatomyMods.atkSpeedMult || 1.0) * (blessingMods.atkSpeedMult || 1.0);
+  const critChance = Math.min(0.95, Math.max(0.02, 0.08 + wonderCrit + (armyBonus.critBonus || 0) + (oathBuff?.critBonus || 0) + nearSteleCrit + (ngMods?.active ? (ngMods.critBonus || 0) : 0) + (affixState.activeAffixes.has('crit_fury') ? 0.22 : 0) + (ocActive ? 0.15 : 0) + (anatomyMods.critDelta || 0) + (weaponModStats.critBonus || 0) + (comboMods.critBonus || 0) + (fusionMods.critBonus || 0) + (regBuffMods.critBonus || 0)));
+  const critMult = (affixState.activeAffixes.has('crit_fury') ? 2.2 : 1.55) + (fusionMods.critMultBonus || 0) + (regBuffMods.critMultBonus || 0);
+  const atkSpeedMult = (armyBonus.atkSpeedMult || 1.0) * (affixState.activeAffixes.has('swift_wind') ? 1.28 : 1.0) * (ocActive ? 1.35 : 1.0) * (anatomyMods.atkSpeedMult || 1.0) * (blessingMods.atkSpeedMult || 1.0) * (regBuffMods.atkSpeedMult || 1.0);
   const flying = !!(mountSp && mountSp.flying);
   return {
     realm, weapon, armor, relic, mount, mountSp,
     dashCdMult: relic?.dashCdMult ?? 1, mineBonus: relic?.mineBonus ?? 0,
-    qiRegen: 4.2 + Math.max(relic?.qiRegen || 0, fusionMods.qiRegenBonus || 0),
+    qiRegen: 4.2 + Math.max(relic?.qiRegen || 0, fusionMods.qiRegenBonus || 0) + (regBuffMods.qiRegenBonus || 0),
     dmg: Math.round(dmg), maxHp, maxQi, def, speed, flying, swordFlight: swordFlightActive,
     critChance, critMult, atkSpeedMult, affixState, oathBuff, ngMods, mwBonus, tradMods,
-    anatomyMods, weaponModStats, comboMods, blessingMods, fusionMods, pastoralMods,
+    anatomyMods, weaponModStats, comboMods, blessingMods, fusionMods, pastoralMods, regBuffMods,
   };
 }
 
@@ -3292,6 +3301,9 @@ export function updatePlayer(game, dt) {
       p._shiftStealth = false;
     }
   }
+
+  // 推进经 CoreRegistry.registerBuff 注册的主角动态状态增益计时
+  tickEntityBuffs(game, p, dt);
 
   const stats = getPlayerStats(game);
   p.maxHp = stats.maxHp;
@@ -9684,6 +9696,14 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
   if (enemy.isStarterFodder) {
     spawnLootBurst(game, enemy.x, enemy.y, [['credits', 18], ['ammo', 6], ['iron', 2]], { maxOrbsPerEntry: 2 });
   }
+  emitGameEvent(game, STANDARD_GAME_EVENTS.COMBAT_KILLED, {
+    enemy,
+    typeId: enemy.typeId || null,
+    isBoss: Boolean(enemy.isBoss),
+    fromPlayer: Boolean(fromPlayer),
+    layer: game.activeLayer || 'surface',
+    totalKills: game.stats.kills,
+  });
 }
 
 // 门人可能在按下鼠标的前一帧击退或斩杀目标。短暂保留出剑意图，
@@ -9760,6 +9780,18 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if (!Number.isFinite(finalDmg)) return;
   const hpBefore = enemy.hp;
   enemy.hp -= finalDmg;
+  if (finalDmg > 0) {
+    emitGameEvent(game, STANDARD_GAME_EVENTS.COMBAT_DAMAGED, {
+      enemy,
+      amount: finalDmg,
+      hpBefore,
+      hpAfter: enemy.hp,
+      fromPlayer: Boolean(opts?.fromPlayer),
+      isCrit: Boolean(opts?.isCrit),
+      killed: enemy.hp <= 0,
+      layer: opts?.layer || game.activeLayer || 'surface',
+    });
+  }
   if (game.player && finalDmg > 0 &&
       (enemy.x - game.player.x) ** 2 + (enemy.y - game.player.y) ** 2 <= (5 * TILE_SIZE) ** 2) {
     nearbyStrikeAt.set(game.player, game.elapsed);

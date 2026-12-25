@@ -16,6 +16,7 @@ import * as Farming from './farming.js';
 import * as FarmEconomy from './farmEconomy.js';
 import { getDiscipleInspirationModifiers } from './colonyZones.js';
 import { getFactoryLubricantMultiplier } from './coreOverhaul.js';
+import * as CoreRegistry from './coreRegistry.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
 export const DIR_DY = [-1, 0, 1, 0];
@@ -795,7 +796,7 @@ function ownsSettlement(game, cityId) {
 const preparedGrids = new WeakMap();
 function newBuckets() {
   return { belts: [], machines: [], sprinklers: [], droneHubs: [], armories: [],
-    alchemyStoves: [], artisanStations: [] };
+    alchemyStoves: [], artisanStations: [], registeredBehaviors: [] };
 }
 
 export function computePowerSnapshot(game, dt = 0) {
@@ -885,6 +886,9 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
       else if (b.id === 'ferment_barrel' || b.id === 'drying_rack') {
         if (!Array.isArray(_outBuckets.artisanStations)) _outBuckets.artisanStations = [];
         _outBuckets.artisanStations.push(tile);
+      }
+      if (CoreRegistry.hasBuildingBehavior(b.id)) {
+        (_outBuckets.registeredBehaviors ??= []).push(tile);
       }
     }
   });
@@ -1820,6 +1824,15 @@ export function updateFactory(game, dt, snapshot = null) {
       if (job.work >= job.duration) {
         const [item, count] = Object.entries(job.outputs)[0];
         finishOutput(game, world, b, outTile, dir, item, count);
+      }
+    }
+  }
+
+  // 3b. 统一驱动通过 CoreRegistry.registerBuildingBehavior 注册的扩展建筑与巨构机器钩子 (onTick)
+  if (Array.isArray(buckets.registeredBehaviors) && buckets.registeredBehaviors.length > 0) {
+    for (const tile of buckets.registeredBehaviors) {
+      if (tile?.building) {
+        CoreRegistry.tickBuildingBehavior(game, world, tile, tile.building, dt, game.power);
       }
     }
   }

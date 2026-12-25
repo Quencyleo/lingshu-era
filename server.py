@@ -60,15 +60,15 @@ FEEDBACK_MAX_PER_WINDOW = 10            # Max 10 feedback posts per 10 min per I
 ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
-    "achievements.js", "anatomy.js", "armory.js", "arsenalCatalog.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js", "bossPatterns.js", "characterAppearance.js",
-    "colonyHud.js", "colonySim.js", "colonyZones.js", "config.js", "coreOverhaul.js", "cosmos.js", "devconsole.js", "dwarfFortress.js", "ecology.js",
-    "enemyAI.js", "entities.js", "expeditions.js", "factions.js", "factory.js",
-    "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js",
-    "gpuRenderer.js", "hdSprites.js", "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js",
-    "megastructures.js", "multiplayer.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "planetGlobe.js",
-    "portraits.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js",
-    "resonance.js", "sandboxFusion.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "strategy.js",
-    "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js", "world.js",
+    "achievements.js", "anatomy.js", "armory.js", "arsenalCatalog.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js", "bossPatterns.js",
+    "characterAppearance.js", "colonyHud.js", "colonySim.js", "colonyZones.js", "config.js", "coreOverhaul.js", "coreRegistry.js", "cosmos.js", "devconsole.js",
+    "dwarfFortress.js", "ecology.js", "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js", "factory.js", "farmEconomy.js",
+    "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js", "gpuRenderer.js", "hdSprites.js", "intro.js",
+    "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js", "megastructures.js", "multiplayer.js", "orbitalDescent.js",
+    "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "planetGlobe.js", "portraits.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js",
+    "realm.js", "realmPowers.js", "renderer.js", "resonance.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js",
+    "sprites.js", "starportIndustry.js", "strategy.js", "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js",
+    "visualUiCodex.js", "world.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -2324,6 +2324,53 @@ def _is_valid_sandbox_fusion_section(raw):
     return True
 
 
+_EXT_NAMESPACE_RE = re.compile(r"^[a-z0-9_]+(?:\.[a-z0-9_]+)*$")
+_FORBIDDEN_EXT_KEYS = frozenset({"__proto__", "prototype", "constructor", "toString", "valueOf", "toJSON"})
+
+
+def _is_valid_ext_section(raw) -> bool:
+    """校验受控模块与 Mod 存档扩展命名空间 (save.ext)，兼顾 Schema v5 严密安全与并行开发零冲突扩展"""
+    if raw is None:
+        return True
+    if not isinstance(raw, dict) or len(raw) > 64:
+        return False
+
+    def _walk(node, depth: int) -> bool:
+        if depth > 12:
+            return False
+        if node is None or isinstance(node, (bool, str)):
+            return True
+        if isinstance(node, (int, float)):
+            return math.isfinite(float(node))
+        if isinstance(node, list):
+            return all(_walk(el, depth + 1) for el in node)
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if not isinstance(k, str) or k in _FORBIDDEN_EXT_KEYS:
+                    return False
+                if not _walk(v, depth + 1):
+                    return False
+            return True
+        return False
+
+    for ns, payload in raw.items():
+        if not isinstance(ns, str) or len(ns) < 1 or len(ns) > 48:
+            return False
+        if ns in _FORBIDDEN_EXT_KEYS or not _EXT_NAMESPACE_RE.match(ns):
+            return False
+        if any(part in _FORBIDDEN_EXT_KEYS for part in ns.split(".")):
+            return False
+        if not _walk(payload, 1):
+            return False
+    try:
+        encoded = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > 512 * 1024:
+            return False
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 def _validate_lingshu_save(obj):
     """
     严格校验《灵枢纪元》存档结构完整性（与浏览器端及 desktop/main.js 100% 对齐），
@@ -2425,6 +2472,8 @@ def _validate_lingshu_save(obj):
         return False, "宗门划区与心境征召存档段结构或数值无效 (colony)"
     if "sandboxFusion" in obj and not _is_valid_sandbox_fusion_section(obj["sandboxFusion"]):
         return False, "五象融合系统存档段结构或数值无效 (sandboxFusion)"
+    if "ext" in obj and not _is_valid_ext_section(obj["ext"]):
+        return False, "模块化扩展与 Mod 存档段结构或命名空间无效 (ext)"
 
     return True, ""
 

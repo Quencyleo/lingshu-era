@@ -1,7 +1,7 @@
 // 《灵枢纪元》v6.0.0 Milestone 6 —— 地表至深空一体化航天工业链 & 四大非换皮实景深空航区
 // 彻底解决：
 //   1. “外太空战斗基地上得造对应产业 / 太空造星港 / 直接向别人买飞船” —— 三途径真实获取 6 型设计星舰！
-//   2. “行星级别建筑在地图上看不到、割裂感强、叠盒子” —— 3×3【星舰建造干船坞】【天梯星港基座】【行星戴森受能巨阵】真实矗立在地表地图上（干船坞内可见在建星舰舰体），且压缩空洞叠盒，聚焦【地表基地 ↔ 近地轨道星港 ↔ 本星系四大实景空域】！
+//   2. “行星级别建筑在地图上看不到、割裂感强、叠盒子” —— 3×3【星舰建造干船坞】【天梯星港基座】【行星戴森受能巨阵】真实矗立在地表地图上（干船坞内可见在建星舰舰体），且压缩空洞叠盒，聚焦【地表基地 <-> 近地轨道星港 <-> 本星系四大实景空域】！
 //   3. “几个太空图全是完全换皮” —— 四大完全不同玩法与视觉机制的太空空域：
 //        · 碎星富矿小行星带（可击碎矿石陨星 + 牵引光束吸矿 + 海盗伏击）
 //        · 古战舰残骸打捞坟场（巨型古舰残躯 + 近距打捞光束读条夺取芯片/机甲核/古护卫舰）
@@ -9,6 +9,8 @@
 //        · 天外封锁主力舰队（率领你亲手制造或购买的护航编队决战敌方轨道主力）
 
 import { ITEMS } from './config.js';
+import * as CoreRegistry from './coreRegistry.js';
+import * as SaveMigrator from './saveMigrator.js';
 
 export const SURFACE_AEROSPACE_BUILDINGS = Object.freeze({
   surface_shipyard: {
@@ -1198,3 +1200,201 @@ export function renderGroundedAerospaceHubPanel(ui, hostEl, startSpaceBattleFn) 
 
   hostEl.appendChild(panel);
 }
+
+// =========================================================================
+// 架构无损迁移示范：通过 CoreRegistry & SaveMigrator 声明式挂载三大地表航天巨构行为、Buff 与扩展存档段
+// （无需在 game.js / renderer.js / colonyHud.js / factory.js 硬塞任何专属 if-else 分支）
+// =========================================================================
+function registerStarportFoundationHooks() {
+  CoreRegistry.registerBuff('aerospace_aegis_resonance', {
+    name: '天穹星港护盾共鸣',
+    category: 'aerospace',
+    maxStacks: 3,
+    defaultDuration: 45,
+    modifiers: {
+      defBonus: 12,
+      speedMult: 1.08,
+      qiRegenBonus: 1.8,
+    },
+  }, { source: 'starportIndustry' });
+
+  CoreRegistry.registerBuildingBehavior('surface_shipyard', {
+    interactPriority: 1.65,
+    interactVariant: 'merchant',
+    onTick: (game, { building, dt, power }) => {
+      const powered = !power || power.poweredIndustry !== false || (power.ratio ?? 1) >= 0.25;
+      building.opStatus = powered ? 'running' : 'no_power';
+      building._beaconPhase = ((Number(building._beaconPhase) || 0) + dt) % 3600;
+      const summary = getFleetSummary(game);
+      building.workProgress = summary.totalShips > 0 ? 1 : 0.25;
+    },
+    getInteractPrompt: (game) => {
+      const summary = getFleetSummary(game);
+      return `打开 星舰建造干船坞（现役舰队 ${summary.totalShips} 艘 · 总装与出航）`;
+    },
+    onInteract: (game) => {
+      game.audio?.play?.('click');
+      game.ui?.openModal?.('map');
+      return true;
+    },
+    renderOverlay: (ctx, game, { centerX, py, elapsed, lowFx }) => {
+      const summary = getFleetSummary(game);
+      const pulse = 0.5 + 0.5 * Math.sin((elapsed || 0) * 3.2);
+      ctx.fillStyle = `rgba(56, 249, 215, ${(0.55 + pulse * 0.35).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(centerX, py + 6, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      if (!lowFx && summary.totalShips > 0) {
+        ctx.fillStyle = 'rgba(8, 15, 28, 0.82)';
+        ctx.fillRect(Math.round(centerX - 24), Math.round(py - 12), 48, 13);
+        ctx.strokeStyle = 'rgba(56, 249, 215, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(centerX - 24), Math.round(py - 12), 48, 13);
+        ctx.fillStyle = '#67e8f9';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`舰队 ${summary.totalShips}艘`, Math.round(centerX), Math.round(py - 2));
+      }
+    },
+    getInspectorInfo: (game, building) => {
+      const summary = getFleetSummary(game);
+      const st = ensureStarportState(game);
+      return {
+        statusText: building.blueprint ? '施工中' : `船坞就绪 · ${summary.totalShips} 艘`,
+        statusTone: building.blueprint ? 'idle' : 'ok',
+        rows: [
+          { label: '现役星舰编队', value: `${summary.totalShips} 艘（护盾 +${summary.totalShieldBonus} · 舰体 +${summary.totalHullBonus}）` },
+          { label: '太空轨道星港', value: `Lv.${st.orbitalStarportLevel} · 累计造舰 ${st.totalManufactured || 0} 艘` },
+        ],
+        actions: [
+          {
+            id: 'open_shipyard_hub',
+            label: '星舰总装与出航',
+            tone: 'primary',
+            onClick: (g) => {
+              g.audio?.play?.('click');
+              g.ui?.openModal?.('map');
+            },
+          },
+        ],
+      };
+    },
+  }, { source: 'starportIndustry' });
+
+  CoreRegistry.registerBuildingBehavior('orbital_elevator_base', {
+    interactPriority: 1.7,
+    interactVariant: 'merchant',
+    onTick: (_game, { building, dt, power }) => {
+      const powered = !power || power.poweredIndustry !== false || (power.ratio ?? 1) >= 0.25;
+      building.opStatus = powered ? 'running' : 'no_power';
+      if (powered) {
+        building.workProgress = ((Number(building.workProgress) || 0) + dt * 0.08) % 1;
+      }
+    },
+    getInteractPrompt: () => '接入 天梯星港基座（轨道零重力造舰省 25% 金属）',
+    onInteract: (game) => {
+      game.audio?.play?.('click');
+      game.ui?.openModal?.('map');
+      return true;
+    },
+    renderOverlay: (ctx, _game, { centerX, py, footBottomY, elapsed, lowFx }) => {
+      if (lowFx) return;
+      const pulse = 0.5 + 0.5 * Math.sin((elapsed || 0) * 4.0);
+      ctx.strokeStyle = `rgba(103, 232, 249, ${(0.22 + pulse * 0.26).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(centerX, footBottomY - 18);
+      ctx.lineTo(centerX, py - 22);
+      ctx.stroke();
+    },
+    getInspectorInfo: (game, building) => {
+      const st = ensureStarportState(game);
+      return {
+        statusText: building.blueprint ? '施工中' : '天梯电磁贯通',
+        statusTone: building.blueprint ? 'idle' : 'running',
+        rows: [
+          { label: '轨道造舰加成', value: '零重力组装 · 金属耗材减免 25%' },
+          { label: '当前轨道星港', value: `Lv.${st.orbitalStarportLevel}` },
+        ],
+        actions: [
+          {
+            id: 'open_orbital_port',
+            label: '打开轨道星港',
+            tone: 'primary',
+            onClick: (g) => {
+              g.audio?.play?.('click');
+              g.ui?.openModal?.('map');
+            },
+          },
+        ],
+      };
+    },
+  }, { source: 'starportIndustry' });
+
+  CoreRegistry.registerBuildingBehavior('planetary_dyson_relay', {
+    interactPriority: 1.85,
+    getInteractPrompt: (game) => (
+      CoreRegistry.hasEntityBuff(game?.player, 'aerospace_aegis_resonance')
+        ? '行星戴森受能巨阵（已激活天穹星港护盾共鸣 · 打开深空星图）'
+        : '汲取 行星戴森受能巨阵（赋予 45s 天穹护盾共鸣 + 打开星图）'
+    ),
+    onInteract: (game) => {
+      if (game?.player) {
+        CoreRegistry.applyEntityBuff(game, game.player, 'aerospace_aegis_resonance', { duration: 45 });
+        game.toast?.('行星戴森受能巨阵共鸣激活：护甲 +12、移速 +8%、回灵提升（45 秒）！', 'good');
+      }
+      game.audio?.play?.('click');
+      game.ui?.openModal?.('map');
+      return true;
+    },
+    getInspectorInfo: (_game, building) => ({
+      statusText: building.blueprint ? '施工中' : '天穹聚能 +165kW',
+      statusTone: building.blueprint ? 'idle' : 'ok',
+      rows: [
+        { label: '清洁电网直供', value: '全天候稳定输出 +165 kW' },
+        { label: '天地护盾共鸣', value: '按 [F] 为掌门附加【天穹星港护盾共鸣】并联动旗舰' },
+      ],
+      actions: [
+        {
+          id: 'open_dyson_map',
+          label: '深空航区总控',
+          tone: 'primary',
+          onClick: (g) => g.ui?.openModal?.('map'),
+        },
+      ],
+    }),
+  }, { source: 'starportIndustry' });
+
+  SaveMigrator.registerModuleState('starport_industry', {
+    version: 1,
+    defaultState: () => ({
+      orbitalStarportLevel: 0,
+      fleet: [],
+      totalManufactured: 0,
+      totalPurchased: 0,
+      zonesVisited: {},
+    }),
+    serialize: (game) => {
+      const st = ensureStarportState(game);
+      return {
+        orbitalStarportLevel: Math.max(0, Math.min(3, Math.floor(Number(st.orbitalStarportLevel) || 0))),
+        fleet: Array.isArray(st.fleet) ? st.fleet.slice(0, 24) : [],
+        totalManufactured: Math.max(0, Math.floor(Number(st.totalManufactured) || 0)),
+        totalPurchased: Math.max(0, Math.floor(Number(st.totalPurchased) || 0)),
+        zonesVisited: (st.zonesVisited && typeof st.zonesVisited === 'object') ? { ...st.zonesVisited } : {},
+      };
+    },
+    hydrate: (game, data) => {
+      const st = ensureStarportState(game);
+      // 若主存档 cosmos.starportIndustry 已有权威进度则优先保留，同时与 ext 镜像无损对齐
+      if ((st.fleet?.length || 0) === 0 && Array.isArray(data?.fleet) && data.fleet.length > 0) {
+        st.fleet = data.fleet.slice(0, 24);
+      }
+      if (!st.orbitalStarportLevel && Number.isInteger(data?.orbitalStarportLevel)) {
+        st.orbitalStarportLevel = Math.max(0, Math.min(3, data.orbitalStarportLevel));
+      }
+    },
+  }, { source: 'starportIndustry' });
+}
+
+registerStarportFoundationHooks();

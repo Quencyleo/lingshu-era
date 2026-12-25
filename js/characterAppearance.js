@@ -5,6 +5,8 @@
 //   2) 96×96 高清半身像素立绘头像（供初创掷骰卡、门人面板、检视器与城镇 NPC 共用）
 // 全离屏 Canvas LRU 缓存，60 FPS 渲染 O(1) 零每帧内存分配！
 
+import * as CoreRegistry from './coreRegistry.js';
+
 function hash32(str) {
   let h = 2166136261 >>> 0;
   const s = String(str || 'lingshu');
@@ -816,3 +818,17 @@ export function getCharacterPortraitDataUrl(entity, opts = null) {
   _portraitUrlCache.set(key, url);
   return url;
 }
+
+// 将十大模块化纸娃娃外观维度统一注册进 CoreRegistry，支持并行分支与创意工坊 Mod 动态扩充新发型/衣袍/灵裔特征
+CoreRegistry.bindAppearanceCatalog({
+  BODY_TYPES,
+  FACE_SHAPES,
+  SKIN_TONES,
+  HAIR_STYLES,
+  HAIR_COLORS,
+  EYEBROW_STYLES,
+  EYE_STYLES,
+  EYE_COLORS,
+  FACIAL_FEATURES,
+  OUTFIT_STYLES,
+});

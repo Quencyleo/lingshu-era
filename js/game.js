@@ -77,6 +77,9 @@ import { getUiIconHtml } from './uiIcons.js';
 import { TacticalBar, setTacticalIconProvider } from './tacticalBar.js';
 import * as SiegeOrders from './siegeOrders.js';
 import * as Armory from './armory.js';
+import { createEventBus, STANDARD_GAME_EVENTS } from './eventBus.js';
+import * as CoreRegistry from './coreRegistry.js';
+import * as SaveMigrator from './saveMigrator.js';
 
 const MAX_SCHEMA_VERSION = 5;
 const MAX_VALID_SAVE_TS_MS = Date.UTC(9999, 0, 1);
@@ -136,6 +139,8 @@ function siegeSpawnSlots(world) {
 
 class LingShuGame {
   constructor() {
+    this.events = createEventBus({ name: 'LingShuGame' });
+    CoreRegistry.bindAppearanceCatalog(null, Portraits);
     Ranching.ensureRanchState(this);
     DwarfFortress.ensureFortressState(this);
     CoreOverhaul.ensureCoreOverhaulState(this);
@@ -3554,6 +3559,7 @@ class LingShuGame {
 
   isItemUsable(id) {
     if (!id || typeof id !== 'string') return false;
+    if (CoreRegistry.isRegisteredUsableItem(id)) return true;
     if (id === 'formation_patch_box' || id === 'battery') return true;
     if (Object.hasOwn(GEODE_LOOT_TABLES || {}, id)) return true;
     if (Object.hasOwn(PASTORAL_DISH_BUFFS || {}, id)) return true;
@@ -3564,6 +3570,19 @@ class LingShuGame {
   }
 
   useConsumable(id) {
+    const regUse = CoreRegistry.triggerRegisteredItemUse(this, id);
+    if (regUse.handled) {
+      if (regUse.ok) {
+        this.syncBackpack?.();
+        this.ui?.renderHotbar?.();
+        this.ui?.updateHud?.();
+      } else if (regUse.message) {
+        this.toast?.(regUse.message, 'warn');
+      } else if (regUse.reason === 'insufficient_stock') {
+        this.toast?.(`库存中没有【${ITEMS[id]?.name || id}】！`, 'warn');
+      }
+      return regUse.ok;
+    }
     if (Object.hasOwn(Config.BOSS_SUMMON_SPECS, id)) {
       if (!Ranching.isRanchHost(this)) {
         this.toast('联机时请由房主使用召唤祭器。', 'warn');
@@ -4475,6 +4494,7 @@ class LingShuGame {
       const anchorX = resolved?.tx ?? tx;
       const anchorY = resolved?.ty ?? ty;
       if (anchorTile?.building && !anchorTile.building.hostile) {
+        const removedSnap = { ...anchorTile.building };
         Factory.salvageFactoryBuilding(this, anchorTile, world);
         const removedId = anchorTile.building.id;
         const def = BUILDINGS[removedId];
@@ -4527,6 +4547,18 @@ class LingShuGame {
           removed: true,
           layer: worldLayer,
         });
+        const removedPayload = {
+          buildingId: removedId,
+          building: removedSnap,
+          tx: anchorX,
+          ty: anchorY,
+          width: bW,
+          height: bH,
+          layer: worldLayer,
+          world,
+        };
+        CoreRegistry.notifyBuildingRemoved(this, removedPayload);
+        this.events?.emit(STANDARD_GAME_EVENTS.BUILDING_REMOVED, removedPayload);
       }
       return;
     }
@@ -4727,6 +4759,20 @@ class LingShuGame {
     if (asBlueprint) {
       this.spawnFloat(tx * TILE_SIZE + 16, ty * TILE_SIZE, '蓝图待建', '#7de8d2');
     }
+    const placedPayload = {
+      buildingId: def.id,
+      building: tile.building,
+      tile,
+      tx,
+      ty,
+      width: sizeW,
+      height: sizeH,
+      asBlueprint: Boolean(asBlueprint),
+      layer: worldLayer,
+      world,
+    };
+    CoreRegistry.notifyBuildingPlaced(this, placedPayload);
+    this.events?.emit(STANDARD_GAME_EVENTS.BUILDING_PLACED, placedPayload);
     evaluateTutorial(this);
 
     // v3.3.1 建墙/门/围栏/阵柱/家具后自动重算封闭房间、灵兽牧场与四角聚灵大阵
@@ -5891,6 +5937,14 @@ class LingShuGame {
             act = { kind: 'assembler', key: 'F', label: `切换装配配方 (${rec?.label || '产线'})`, target: bTile, prio: 2 };
           } else if (bId === 'storage_chest' || bId === 'collector' || bId === 'grand_warehouse') {
             act = { kind: 'collector', key: 'F', label: bId === 'storage_chest' ? '打开原木储物箱 / 归仓' : '打开宗门总仓库 (储物枢纽)', target: bTile, prio: 2 };
+          } else if (bId && CoreRegistry.hasBuildingBehavior(bId) && !bTile.building.blueprint) {
+            act = CoreRegistry.getRegisteredBuildingInteractPrompt(
+              this,
+              bTile,
+              bAnchor?.tx ?? (ptx + dx),
+              bAnchor?.ty ?? (pty + dy),
+              world
+            );
           } else if (t.crop && t.crop.growth >= t.crop.maxGrowth) {
             const cName = CROPS[t.crop.id]?.name || '成熟灵植';
             act = { kind: 'crop', key: 'F', label: `收获 ${cName}`, target: t, tx: ptx + dx, ty: pty + dy, prio: 4 };
@@ -6206,6 +6260,11 @@ class LingShuGame {
     if (primary.kind === 'collector') {
       this.audio.play('click');
       this.ui.openModal('inventory', 'warehouse');
+      return;
+    }
+    if (primary.kind === 'registered_building') {
+      CoreRegistry.triggerRegisteredBuildingInteract(this, primary.target, primary.tx, primary.ty, this.getCurrentWorld());
+      this.ui?.updateHud?.();
       return;
     }
     if (primary.kind === 'crop') {
@@ -6708,7 +6767,7 @@ class LingShuGame {
     });
     const colonyView = inSiege ? Object.assign(Object.create(this), { disciples, activeLayer: safeLayer }) : this;
     const stamp = this._nextSaveMetaStamp();
-    return {
+    const payload = {
       schemaVersion: 5,
       meta: {
         schemaVersion: 5,
@@ -6837,10 +6896,16 @@ class LingShuGame {
         surface: typeof World.serializeWorld === 'function' ? World.serializeWorld(this.worlds.surface) : this.worlds.surface,
         cavern: typeof World.serializeWorld === 'function' ? World.serializeWorld(this.worlds.cavern) : this.worlds.cavern,
       },
+      ext: SaveMigrator.serializeExtensions(this),
     };
     if (typeof DwarfFortress.prepareFortressSave === 'function') {
       DwarfFortress.prepareFortressSave(this, payload);
     }
+    this.events?.emit(STANDARD_GAME_EVENTS.SAVE_SERIALIZE, {
+      save: payload,
+      schemaVersion: payload.schemaVersion,
+      ext: payload.ext,
+    });
     return payload;
   }
 
@@ -7077,6 +7142,10 @@ class LingShuGame {
     }
     if (raw.stats !== undefined && raw.stats !== null && !isPlainObj(raw.stats)) {
       return { ok: false, reason: '统计对象格式无效 (stats)' };
+    }
+    const extCheck = SaveMigrator.validateExtSection(raw.ext);
+    if (!extCheck.ok) {
+      return { ok: false, reason: `扩展存档段格式无效 (${extCheck.reason})` };
     }
     // v2.9.1 P0-01 Schema v4 扩展段深度类型校验（与 desktop/main.js、server.py 100% 同源，严拒 {toString:0}/NaN/畸形嵌套）
     const isValidEcologySection = (eco) => {
@@ -8778,6 +8847,8 @@ class LingShuGame {
   }
 
   _applySaveData(data, actionLabel = '读取存档') {
+    const migratedSave = SaveMigrator.migrateSavePayload(data, { clone: false });
+    data = migratedSave.data;
     // P0-01：任何通过 _applySaveData 载入单人档的路径，均先切断并作废旧联机房并清除客机隔离标记！
     try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
     this._isCoopIsolatedWorld = false;
@@ -9187,6 +9258,7 @@ class LingShuGame {
     try { LivingWorld.stampTownsAndEcology?.(this); } catch (_) {}
     try { ColonySim.ensureColonySimState?.(this); } catch (_) {}
     try { CoreOverhaul.hydrateCoreOverhaul?.(this, data.coreOverhaul ?? null); } catch (_) {}
+    SaveMigrator.hydrateExtensions(this, data.ext ?? null);
     // 旧档的殖民地数据也会恢复征召指令，待其加载后再清除残留战场目标。
     for (const unit of [...this.disciples, ...this.beasts]) {
       if (Number.isFinite(unit.preX) && Number.isFinite(unit.preY)) {
@@ -9243,6 +9315,14 @@ class LingShuGame {
       try { Realm.restoreSecretRealm(this, data.realmSnap); } catch (err) { console.error('[LingShu RestoreRealm]', err); }
     }
     this._observeSaveMetaStamp(data);
+    this.events?.emit(STANDARD_GAME_EVENTS.SAVE_HYDRATE, {
+      save: data,
+      schemaVersion: data.schemaVersion || SaveMigrator.CURRENT_SAVE_SCHEMA,
+      ext: data.ext || {},
+      migrated: migratedSave.migrated,
+      stepsApplied: migratedSave.stepsApplied,
+      actionLabel,
+    });
     try { Portraits.invalidateDialogueSession?.(this); } catch (_) {}
     if (pendingA11y) {
       try {

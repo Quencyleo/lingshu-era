@@ -9,6 +9,7 @@ import * as WorldMod from './world.js';
 import * as RealmPowersMod from './realmPowers.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as CharAppearance from './characterAppearance.js';
+import * as CoreRegistry from './coreRegistry.js';
 import { getToolSweepOffsets, getToolTier, resolveHarvestTarget, TOOL_REACH, UPGRADEABLE_TOOLS } from './sandboxFusion.js';
 import { GpuWorldRenderer } from './gpuRenderer.js';
 import {
@@ -2449,6 +2450,26 @@ export class PixelRenderer {
             } else if (b.id === 'armory') {
               // v3.5.0 2×2 宗门军械库精致矢量像素兜底（绝不出现缺图黑块）
               this._drawArmoryFallback(ctx, px, py, fpW, fpH, elapsed);
+            }
+
+            if (CoreRegistry.hasBuildingBehavior(b.id)) {
+              CoreRegistry.renderRegisteredBuildingOverlay(ctx, game, {
+                world,
+                tile,
+                building: b,
+                tx,
+                ty,
+                px,
+                py,
+                fpW,
+                fpH,
+                centerX,
+                centerY,
+                footBottomY,
+                elapsed,
+                poweredOn,
+                lowFx,
+              });
             }
 
             // v2.9 镇山关楼：直连 Formation.getGatehouseDefenseState 联网关口能量护盾弧光 + 护山大阵共鸣金环 + 守将战旗！

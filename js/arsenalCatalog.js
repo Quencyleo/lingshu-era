@@ -11,6 +11,7 @@
 //                               蜂群微缩制导导弹(6枚弧线追踪) / 引力奇点坍缩炮(黑洞聚怪内爆) / 二向箔裂空刃(无视地形次元斩)
 
 import { TILE_SIZE } from './config.js';
+import * as CoreRegistry from './coreRegistry.js';
 
 export const ARSENAL_WEAPONS = Object.freeze({
   // ================= 第一纪：古武冷兵器与修仙奇兵 =================
@@ -831,3 +832,33 @@ export function registerArsenalSprites(bank) {
     if (bank.enemies) bank.enemies[eid] = spr;
   }
 }
+
+// 统一桥接 34 把四纪元武器的攻击招式与标准受击反馈至 CoreRegistry（支持未来/并行分支 combatAnim 模块扩展覆盖）
+CoreRegistry.bindArsenalCombatAnims(ARSENAL_WEAPONS);
+CoreRegistry.registerCombatAnim('hit:slash_spark', {
+  kind: 'hit_fx',
+  pattern: 'slash_spark',
+  duration: 0.16,
+  hitstop: 0.025,
+  shake: 1.8,
+  color: '#fde047',
+  source: 'arsenalCatalog',
+});
+CoreRegistry.registerCombatAnim('hit:heavy_impact', {
+  kind: 'hit_fx',
+  pattern: 'heavy_impact',
+  duration: 0.24,
+  hitstop: 0.045,
+  shake: 4.2,
+  color: '#fb923c',
+  source: 'arsenalCatalog',
+});
+CoreRegistry.registerCombatAnim('hit:plasma_burn', {
+  kind: 'hit_fx',
+  pattern: 'plasma_burn',
+  duration: 0.22,
+  hitstop: 0.02,
+  shake: 2.4,
+  color: '#38f9d7',
+  source: 'arsenalCatalog',
+});
