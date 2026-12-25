@@ -9,10 +9,12 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# Electron 桌面打包产物
+# Electron 桌面打包产物（保留 desktop/build/icon.* 供多端同步与构建）
 desktop/node_modules/
 desktop/dist/
-desktop/build/
+desktop/build/*
+!desktop/build/icon.ico
+!desktop/build/icon.png
 
 cloudflare_site/
 
