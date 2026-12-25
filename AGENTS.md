@@ -53,7 +53,14 @@ Whenever you add or modify gameplay mutations, shared colony/economy systems, in
 
 ---
 
-## 4. Purity Redlines & Pre-Commit Verification Gate
+## 4. Extensible Developer Workbench (`F9` / `js/devconsole.js` v4.0 + `js/devBotPeer.js`)
+- **Architecture & Extension Hooks (Tier-0 Leaf DAG)**: `js/devconsole.js` v4.0 provides a 6-tab developer workbench (`F9` / `Ctrl+Shift+D`, works even from the Title Screen) with 12 canonical stage presets (`S0_opening`..`S11_space_armada_apex`), 5 canvas debug overlays (`tile_grid`, `hitbox_ai`, `mountain_room`, `power_logistics`, `night_emissive`), and deterministic Bug Repro Bundle export/import (`exportDevReproBundle` / `importDevReproBundle`). Gameplay modules and Workshop Mods register custom stages, actions, and overlays declaratively via Tier-0 `CoreRegistry.registerDevPreset`, `CoreRegistry.registerDevAction`, and `CoreRegistry.registerDevOverlay` (import ONLY `js/coreRegistry.js`, never `js/devconsole.js`).
+- **Single-Screen Co-op QA**: Use `js/devBotPeer.js` (`spawnDevBotPeer`, 6 live behaviors in `DEV_BOT_MODES`, `simulateHostDisconnectMigration`, `removeAllDevBots`) to exercise real WebSocket Protocol v3.5.0 teammates and Host migration from a single screen.
+- **Zero Plaintext Passwords in Frontend JS**: NEVER hardcode plaintext developer passwords or default keys in `js/devconsole.js`, `js/devBotPeer.js`, or any frontend file. Local direct loopback auto-unlocks via `GET /api/dev/status`, while remote/proxied sessions authenticate server-side via `POST /api/dev/auth` against `LINGSHU_ADMIN_KEY` (rate-limited after 6 failures per 60s).
+
+---
+
+## 5. Purity Redlines & Pre-Commit Verification Gate
 - **Zero Emojis**: Never write Unicode pictographic emojis (`/\p{Extended_Pictographic}/u`, including stars, fire, warning, check, or cross symbols) in `js/`, `css/`, `index.html`, `types/`, `tools/`, `docs/`, or `.agents/`. Use plain text (`[PASS]`, `[FAIL]`) or geometric glyphs (`◆`, `◇`).
 - **Zero External Game/Software Names**: Never mention third-party commercial game titles, proprietary engines, or external art tools in runtime code, comments, tests, or documentation.
 - **Required verification before committing**:
@@ -62,6 +69,7 @@ Whenever you add or modify gameplay mutations, shared colony/economy systems, in
   node tests/verify_architecture_foundation.mjs
   node tests/verify_pixel_toolchain.mjs
   node tests/verify_multiplayer_authority.mjs
+  node tests/verify_dev_workbench.mjs
   node tests/verify_v360_fusion.mjs
   node tests/verify_v600_full_overhaul.mjs
   ```

@@ -3744,6 +3744,52 @@ export class PixelRenderer {
       ctx.restore();
     }
 
+    // 5.48 开发者工作台画布调试覆层（世界空间 + 稍后屏幕空间；零开销 O(1) 短路检查）
+    let activeDevOverlays = null;
+    const devOverlayFlags = game._devOverlays;
+    if (devOverlayFlags && typeof devOverlayFlags === 'object' && typeof CoreRegistry.listDevOverlays === 'function') {
+      let hasAnyDevOverlay = false;
+      for (const k in devOverlayFlags) {
+        if (devOverlayFlags[k]) {
+          hasAnyDevOverlay = true;
+          break;
+        }
+      }
+      if (hasAnyDevOverlay) {
+        const registered = CoreRegistry.listDevOverlays();
+        if (Array.isArray(registered) && registered.length > 0) {
+          activeDevOverlays = registered.filter((ov) => ov && ov.id && devOverlayFlags[ov.id]);
+        }
+      }
+    }
+    if (activeDevOverlays && activeDevOverlays.length > 0) {
+      let hasWorldOverlay = false;
+      for (let i = 0; i < activeDevOverlays.length; i++) {
+        if (typeof activeDevOverlays[i].renderWorld === 'function') {
+          hasWorldOverlay = true;
+          break;
+        }
+      }
+      if (hasWorldOverlay) {
+        const worldView = { cam, zoom, W, H, world, currentEnemies, elapsed, shakeX, shakeY };
+        ctx.save();
+        ctx.translate(Math.floor(W / 2) + shakeX, Math.floor(H / 2) + shakeY);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-Math.floor(cam.x), -Math.floor(cam.y));
+        ctx.imageSmoothingEnabled = false;
+        for (let i = 0; i < activeDevOverlays.length; i++) {
+          const ov = activeDevOverlays[i];
+          if (typeof ov.renderWorld !== 'function') continue;
+          ctx.save();
+          try {
+            ov.renderWorld(ctx, game, worldView);
+          } catch (_) {}
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+    }
+
     // 5.5 玩家受击红边血晕暗角 (game.damageVignette，尊重 reducedFlash 减弱闪光)
     if ((game.damageVignette || 0) > 0.01) {
       this._renderDamageVignette(ctx, W, H, game.damageVignette * (reducedFlash ? 0.48 : 1));
@@ -3773,6 +3819,20 @@ export class PixelRenderer {
     // 7. 渲染实时像素小地图
     if (this.minimap && this.mctx && p) {
       this._renderMinimap(game, world, currentEnemies);
+    }
+
+    // 7.5 开发者工作台画布调试覆层（屏幕空间）
+    if (activeDevOverlays && activeDevOverlays.length > 0) {
+      const screenView = { cam, zoom, W, H, world, currentEnemies, elapsed };
+      for (let i = 0; i < activeDevOverlays.length; i++) {
+        const ov = activeDevOverlays[i];
+        if (typeof ov.renderScreen !== 'function') continue;
+        ctx.save();
+        try {
+          ov.renderScreen(ctx, game, screenView);
+        } catch (_) {}
+        ctx.restore();
+      }
     }
 
     // 8. v3.3.0 提交 PixiJS v8 WebGL2 帧渲染（单次 GPU Flush！）

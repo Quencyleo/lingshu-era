@@ -18,6 +18,8 @@ export const STANDARD_GAME_EVENTS = Object.freeze({
   INCIDENT_TRIGGERED: 'incident:triggered',
   AUTHORITY_COMMAND: 'authority:command',
   AUTHORITY_SYNC: 'authority:sync',
+  DEV_PRESET_APPLIED: 'dev:preset_applied',
+  DEV_ACTION_EXECUTED: 'dev:action_executed',
 });
 
 const MAX_ERROR_LOG = 48;

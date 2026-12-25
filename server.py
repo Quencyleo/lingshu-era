@@ -59,19 +59,22 @@ MAX_LLM_BYTES = 512 * 1024              # 512 KB LLM request cap
 FEEDBACK_MIN_INTERVAL_SEC = 5.0         # Cooldown between submissions per IP
 FEEDBACK_WINDOW_SEC = 600.0             # 10-minute sliding rate-limit window
 FEEDBACK_MAX_PER_WINDOW = 10            # Max 10 feedback posts per 10 min per IP
+MAX_DEV_AUTH_BYTES = 1024               # 1 KB dev auth payload cap
+DEV_AUTH_WINDOW_SEC = 60.0              # 60-second sliding failure window
+DEV_AUTH_MAX_FAILS = 6                  # Max 6 failed dev auth attempts per 60s per IP
 
 ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
     "achievements.js", "anatomy.js", "armory.js", "arsenalCatalog.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js", "bossPatterns.js",
     "characterAppearance.js", "colonyHud.js", "colonySim.js", "colonyZones.js", "combatAnim.js", "config.js", "coreOverhaul.js", "coreRegistry.js", "cosmos.js",
-    "devconsole.js", "dwarfFortress.js", "ecology.js", "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js", "factory.js",
-    "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js", "gpuRenderer.js", "hdSprites.js",
-    "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js", "megastructures.js", "multiplayer.js",
-    "netAuthority.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelKernel.js", "planetGlobe.js", "portraits.js", "raidDirector.js",
-    "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "resonance.js", "sandboxFusion.js", "saveMigrator.js",
-    "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "strategy.js", "tacticalBar.js", "terrainOps.js", "traditions.js",
-    "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js", "world.js",
+    "devBotPeer.js", "devconsole.js", "dwarfFortress.js", "ecology.js", "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js",
+    "factory.js", "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js", "gpuRenderer.js",
+    "hdSprites.js", "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js", "megastructures.js",
+    "multiplayer.js", "netAuthority.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelKernel.js", "planetGlobe.js", "portraits.js",
+    "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "resonance.js", "sandboxFusion.js",
+    "saveMigrator.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "strategy.js", "tacticalBar.js", "terrainOps.js",
+    "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js", "world.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -136,6 +139,7 @@ _RATE_LOCK = threading.Lock()
 _CACHE_LOCK = threading.Lock()
 
 _FEEDBACK_HITS = defaultdict(deque)     # ip -> deque[float timestamps]
+_DEV_AUTH_FAILS = defaultdict(deque)    # ip -> deque[float failure timestamps]
 _STATIC_GZIP_CACHE = {}                 # (rel_path, mtime_ns, size) -> bytes
 _MAX_GZIP_CACHE_ITEMS = 96
 
@@ -2561,6 +2565,34 @@ def _check_feedback_rate_limit(client_ip: str):
             return False, "十分钟内提交次数已达上限，请稍后再试。"
         q.append(now)
         return True, ""
+
+
+def _is_dev_auth_rate_limited(client_ip: str) -> bool:
+    now = time.monotonic()
+    with _RATE_LOCK:
+        q = _DEV_AUTH_FAILS.get(client_ip)
+        if not q:
+            return False
+        while q and (now - q[0]) > DEV_AUTH_WINDOW_SEC:
+            q.popleft()
+        if not q:
+            _DEV_AUTH_FAILS.pop(client_ip, None)
+            return False
+        return len(q) >= DEV_AUTH_MAX_FAILS
+
+
+def _record_dev_auth_failure(client_ip: str) -> None:
+    now = time.monotonic()
+    with _RATE_LOCK:
+        q = _DEV_AUTH_FAILS[client_ip]
+        while q and (now - q[0]) > DEV_AUTH_WINDOW_SEC:
+            q.popleft()
+        q.append(now)
+
+
+def _clear_dev_auth_failures(client_ip: str) -> None:
+    with _RATE_LOCK:
+        _DEV_AUTH_FAILS.pop(client_ip, None)
 
 
 def _parse_host_without_port(host_header: str) -> str:
@@ -6336,6 +6368,15 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, health_payload, allow_gzip=False)
             return
 
+        if path == "/api/dev/status":
+            is_local = self._is_true_local_request()
+            self._send_json(200, {
+                "ok": True,
+                "localAutoUnlock": bool(is_local),
+                "requiresAuth": not bool(is_local),
+            }, allow_gzip=False)
+            return
+
         if path == "/api/saves":
             save_dir, _ = self._resolve_player_save_dir(create=False)
             if save_dir is None:
@@ -6475,6 +6516,68 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+
+        if path == "/api/dev/auth":
+            client_ip = _strip_ipv4_mapped(self._get_real_client_ip()) or "unknown"
+            if _is_dev_auth_rate_limited(client_ip):
+                self.close_connection = True
+                raw_429 = json.dumps({"ok": False, "error": "Too many attempts"}, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(
+                    429,
+                    raw_429,
+                    "application/json; charset=utf-8",
+                    cache_control="no-store, must-revalidate",
+                    extra_headers={"Connection": "close"},
+                    allow_gzip=False,
+                )
+                return
+            try:
+                body = self._read_json(MAX_DEV_AUTH_BYTES)
+            except OverflowError:
+                self.close_connection = True
+                raw_400 = json.dumps({"ok": False, "error": "Request body too large"}, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(
+                    400,
+                    raw_400,
+                    "application/json; charset=utf-8",
+                    cache_control="no-store, must-revalidate",
+                    extra_headers={"Connection": "close"},
+                    allow_gzip=False,
+                )
+                return
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+                self.close_connection = True
+                raw_400 = json.dumps({"ok": False, "error": "Invalid JSON body"}, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(
+                    400,
+                    raw_400,
+                    "application/json; charset=utf-8",
+                    cache_control="no-store, must-revalidate",
+                    extra_headers={"Connection": "close"},
+                    allow_gzip=False,
+                )
+                return
+            if not isinstance(body, dict):
+                self._send_json(400, {"ok": False, "error": "Invalid JSON body"}, allow_gzip=False)
+                return
+            raw_key = body.get("key", "")
+            supplied = raw_key.strip() if isinstance(raw_key, str) else ""
+            if not hmac.compare_digest(supplied.encode("utf-8"), ADMIN_KEY.encode("utf-8")):
+                _record_dev_auth_failure(client_ip)
+                self._send_json(403, {"ok": False, "error": "Invalid developer key"}, allow_gzip=False)
+                return
+            _clear_dev_auth_failures(client_ip)
+            token = hmac.new(
+                ADMIN_KEY.encode("utf-8"),
+                f"dev:{int(time.time() // 86400)}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()[:32]
+            self._send_json(200, {
+                "ok": True,
+                "unlocked": True,
+                "token": token,
+            }, allow_gzip=False)
+            return
 
         if path.startswith("/api/delete/"):
             self._handle_delete_save(path.split("/api/delete/", 1)[1])

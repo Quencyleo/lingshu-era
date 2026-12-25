@@ -306,6 +306,44 @@ export interface StandardGameEventMap {
     dropId?: string;
     accepted?: boolean;
   };
+  'dev:preset_applied': {
+    presetId: string;
+    title?: string;
+    stageCode?: string;
+    category?: string;
+    fromTitle?: boolean;
+    ok?: boolean;
+    result?: Record<string, unknown>;
+  };
+  'dev:action_executed': {
+    actionId: string;
+    tab?: string;
+    group?: string;
+    label?: string;
+    params?: Record<string, unknown>;
+    coopHostSync?: boolean;
+    ok: boolean;
+    reason?: string | null;
+    result?: Record<string, unknown>;
+  };
+}
+
+export interface StandardGameEvents {
+  readonly COMBAT_DAMAGED: 'combat:damaged';
+  readonly COMBAT_KILLED: 'combat:killed';
+  readonly BUILDING_PLACED: 'building:placed';
+  readonly BUILDING_REMOVED: 'building:removed';
+  readonly DAY_STARTED: 'day:started';
+  readonly SAVE_SERIALIZE: 'save:serialize';
+  readonly SAVE_HYDRATE: 'save:hydrate';
+  readonly ITEM_USED: 'item:used';
+  readonly BUFF_APPLIED: 'buff:applied';
+  readonly BUFF_EXPIRED: 'buff:expired';
+  readonly INCIDENT_TRIGGERED: 'incident:triggered';
+  readonly AUTHORITY_COMMAND: 'authority:command';
+  readonly AUTHORITY_SYNC: 'authority:sync';
+  readonly DEV_PRESET_APPLIED: 'dev:preset_applied';
+  readonly DEV_ACTION_EXECUTED: 'dev:action_executed';
 }
 
 export interface EventListenerOptions {
@@ -509,6 +547,287 @@ export interface XenotypeSpec {
   appearanceLocks?: Partial<CharacterAppearanceGenes>;
   statModifiers?: BuffStatModifiers & { cultMult?: number };
   innateTraits?: string[];
+}
+
+// ============================================================================
+// Extensible Developer Workbench Registry & Runtime Types
+// ============================================================================
+export interface RegistryCommitResult<TRecord = Record<string, unknown>> {
+  ok: boolean;
+  duplicate: boolean;
+  overridden?: boolean;
+  id: string;
+  record?: TRecord;
+  existing?: TRecord;
+}
+
+export interface DevPresetContext {
+  presetId?: string;
+  fromTitle?: boolean;
+  options?: Record<string, unknown>;
+  [extraKey: string]: unknown;
+}
+
+export interface DevPresetSpec {
+  title: string;
+  stageCode?: string;
+  category?: string;
+  summary?: string;
+  tags?: string[];
+  order?: number;
+  allowFromTitle?: boolean;
+  apply: (game: LingShuGame, ctx?: DevPresetContext) => Record<string, unknown> | boolean | void;
+  source?: string | null;
+}
+
+export interface RegisteredDevPreset {
+  readonly id: string;
+  readonly title: string;
+  readonly stageCode: string;
+  readonly category: string;
+  readonly summary: string;
+  readonly tags: readonly string[];
+  readonly order: number;
+  readonly seq: number;
+  readonly allowFromTitle: boolean;
+  readonly apply: (game: LingShuGame, ctx?: DevPresetContext) => Record<string, unknown> | boolean | void;
+  readonly source: string;
+  readonly overrodeSource: string | null;
+}
+
+export interface DevPresetFilter {
+  category?: string;
+  stageCode?: string;
+  tag?: string;
+  source?: string;
+  allowFromTitle?: boolean;
+}
+
+export interface DevActionParamSpec {
+  name: string;
+  label?: string;
+  type?: 'string' | 'number' | 'boolean' | 'select' | string;
+  default?: unknown;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: Array<string | { value: string | number; label: string }>;
+  placeholder?: string;
+  [extraKey: string]: unknown;
+}
+
+export interface DevActionContext {
+  actionId?: string;
+  fromTitle?: boolean;
+  viaAuthority?: boolean;
+  [extraKey: string]: unknown;
+}
+
+export interface DevActionSpec {
+  tab?: string;
+  group?: string;
+  label: string;
+  tone?: '' | 'primary' | 'good' | 'warn' | 'danger' | 'info' | string;
+  desc?: string;
+  order?: number;
+  allowFromTitle?: boolean;
+  coopHostSync?: boolean;
+  params?: DevActionParamSpec[];
+  run: (game: LingShuGame, params?: Record<string, any>, ctx?: DevActionContext) => Record<string, unknown> | boolean | void;
+  source?: string | null;
+}
+
+export interface RegisteredDevAction {
+  readonly id: string;
+  readonly tab: string;
+  readonly group: string;
+  readonly label: string;
+  readonly tone: string;
+  readonly desc: string;
+  readonly order: number;
+  readonly seq: number;
+  readonly allowFromTitle: boolean;
+  readonly coopHostSync: boolean;
+  readonly params: readonly DevActionParamSpec[];
+  readonly run: (game: LingShuGame, params?: Record<string, any>, ctx?: DevActionContext) => Record<string, unknown> | boolean | void;
+  readonly source: string;
+  readonly overrodeSource: string | null;
+}
+
+export interface DevActionFilter {
+  tab?: string;
+  group?: string;
+  source?: string;
+  allowFromTitle?: boolean;
+}
+
+export interface DevOverlayRenderContext {
+  world?: LingShuWorld;
+  camX?: number;
+  camY?: number;
+  zoom?: number;
+  viewW?: number;
+  viewH?: number;
+  elapsed?: number;
+  layer?: WorldLayerId | string;
+  [extraKey: string]: unknown;
+}
+
+export interface DevOverlaySpec {
+  label: string;
+  desc?: string;
+  defaultOn?: boolean;
+  order?: number;
+  renderWorld?: (ctx2d: CanvasRenderingContext2D, game: LingShuGame, renderCtx?: DevOverlayRenderContext) => void;
+  renderScreen?: (ctx2d: CanvasRenderingContext2D, game: LingShuGame, renderCtx?: DevOverlayRenderContext) => void;
+  source?: string | null;
+}
+
+export interface RegisteredDevOverlay {
+  readonly id: string;
+  readonly label: string;
+  readonly desc: string;
+  readonly defaultOn: boolean;
+  readonly order: number;
+  readonly seq: number;
+  readonly renderWorld: ((ctx2d: CanvasRenderingContext2D, game: LingShuGame, renderCtx?: DevOverlayRenderContext) => void) | null;
+  readonly renderScreen: ((ctx2d: CanvasRenderingContext2D, game: LingShuGame, renderCtx?: DevOverlayRenderContext) => void) | null;
+  readonly source: string;
+  readonly overrodeSource: string | null;
+}
+
+export interface DevOverlayFilter {
+  source?: string;
+  defaultOn?: boolean;
+}
+
+export interface DevBotPeerInstance {
+  id: string;
+  peerId?: string;
+  name: string;
+  role?: 'guest' | 'helper' | 'combat' | 'builder' | 'stress' | string;
+  mode?: 'local_mock' | 'ws_loopback' | 'follow' | 'patrol' | 'gather' | 'combat' | 'idle' | string;
+  connected: boolean;
+  layer?: WorldLayerId | string;
+  x: number;
+  y: number;
+  hp?: number;
+  maxHp?: number;
+  weapon?: string;
+  aiState?: string;
+  pingMs?: number;
+  lastActionAt?: number;
+  stats?: Record<string, number>;
+  disconnect?: () => void;
+  [extraKey: string]: unknown;
+}
+
+export interface DevWorkbenchState {
+  enabled: boolean;
+  open: boolean;
+  activeTab: string;
+  pinned?: boolean;
+  activePresetId?: string | null;
+  overlays: Record<string, boolean>;
+  flags: Record<string, boolean>;
+  botPeers: DevBotPeerInstance[];
+  actionHistory?: Array<{
+    actionId: string;
+    ts: number;
+    ok: boolean;
+    params?: Record<string, unknown>;
+    reason?: string | null;
+  }>;
+  presetHistory?: Array<{
+    presetId: string;
+    ts: number;
+    ok: boolean;
+  }>;
+  perf?: {
+    fps?: number;
+    frameMs?: number;
+    updateMs?: number;
+    renderMs?: number;
+    entities?: number;
+    [extraKey: string]: unknown;
+  };
+  lastError?: string | null;
+  [extraKey: string]: unknown;
+}
+
+export interface RegistrySnapshot {
+  buildingBehaviors: number;
+  itemEffects: number;
+  buffs: number;
+  incidents: number;
+  combatAnims: number;
+  xenotypes: number;
+  appearance: {
+    layers: Record<string, number>;
+    xenotypes: number;
+    estimatedCombinations: number;
+  };
+  netCommands: number;
+  syncChannels: number;
+  devPresets: number;
+  devActions: number;
+  devOverlays: number;
+  warningsCount: number;
+}
+
+export interface CoreRegistry {
+  setNetTransportAdapter(adapter: NetTransportAdapter | null): NetTransportAdapter | null;
+  getNetTransportAdapter(): NetTransportAdapter | null;
+  setRegistryWarningHandler(fn: ((entry: { domain: string; id: string; message: string; timestampMs: number }) => void) | null): void;
+  getRegistryWarnings(): Array<{ domain: string; id: string; message: string; timestampMs: number }>;
+  clearRegistryWarnings(): void;
+  unregisterEntry(domain: string, id: string): boolean;
+  registerBuildingBehavior(id: string, spec: BuildingBehaviorSpec, opts?: RegistrationOptions): RegistryCommitResult;
+  getBuildingBehavior(id: string): Record<string, any> | null;
+  hasBuildingBehavior(id: string): boolean;
+  listBuildingBehaviors(): Array<Record<string, any>>;
+  registerItemEffect(id: string, spec: ItemEffectSpec, opts?: RegistrationOptions): RegistryCommitResult;
+  getItemEffect(id: string): Record<string, any> | null;
+  isRegisteredUsableItem(id: string): boolean;
+  triggerRegisteredItemUse(game: LingShuGame, id: string, ctx?: Record<string, unknown>): { handled: boolean; ok: boolean; reason?: string; message?: string | null; result?: unknown };
+  registerBuff(id: string, spec: BuffSpec, opts?: RegistrationOptions): RegistryCommitResult;
+  getBuff(id: string): Record<string, any> | null;
+  listBuffs(): Array<Record<string, any>>;
+  applyEntityBuff(game: LingShuGame, entity: Player | Disciple | Record<string, unknown>, buffId: string, opts?: Record<string, unknown>): Record<string, any>;
+  removeEntityBuff(game: LingShuGame, entity: Player | Disciple | Record<string, unknown>, buffId: string, reason?: string): boolean;
+  hasEntityBuff(entity: Player | Disciple | Record<string, unknown>, buffId: string): boolean;
+  tickEntityBuffs(game: LingShuGame, entity: Player | Disciple | Record<string, unknown>, dt: number): void;
+  getEntityBuffModifiers(game: LingShuGame, entity: Player | Disciple | Record<string, unknown>): Required<BuffStatModifiers>;
+  registerIncident(id: string, spec: IncidentSpec, opts?: RegistrationOptions): RegistryCommitResult;
+  getIncident(id: string): Record<string, any> | null;
+  listIncidents(filter?: { category?: string; source?: string } | null): Array<Record<string, any>>;
+  executeRegisteredIncident(game: LingShuGame, forcedId?: string | null, ctx?: Record<string, unknown>): Record<string, any>;
+  registerCombatAnim(id: string, spec: CombatAnimSpec, opts?: RegistrationOptions): RegistryCommitResult;
+  getCombatAnim(id: string): Record<string, any> | null;
+  listCombatAnims(): Array<Record<string, any>>;
+  registerAppearanceOption(layer: AppearanceLayerKind, entry: { id: string; [k: string]: unknown }, opts?: RegistrationOptions): RegistryCommitResult;
+  getAppearanceOptions(layer: AppearanceLayerKind): Array<Record<string, any>>;
+  registerXenotype(id: string, spec: XenotypeSpec, opts?: RegistrationOptions): RegistryCommitResult;
+  getXenotype(id: string): Record<string, any> | null;
+  listXenotypes(): Array<Record<string, any>>;
+  getAppearanceSchemaSummary(): RegistrySnapshot['appearance'];
+  registerNetCommand(id: string, spec: NetCommandSpec, opts?: RegistrationOptions): RegistryCommitResult;
+  getNetCommand(id: string): (NetCommandSpec & { id: string }) | null;
+  listNetCommands(filter?: { domain?: string; source?: string } | null): Array<NetCommandSpec & { id: string }>;
+  dispatchNetCommand(game: LingShuGame, id: string, payload?: Record<string, any>, opts?: Record<string, unknown>): NetCommandResult;
+  registerSyncChannel<T = unknown>(id: string, spec: SyncChannelSpec<T>, opts?: RegistrationOptions): RegistryCommitResult;
+  getSyncChannel(id: string): (SyncChannelSpec & { id: string }) | null;
+  listSyncChannels(filter?: { scope?: string; source?: string } | null): Array<SyncChannelSpec & { id: string }>;
+  registerDevPreset(id: string, spec: DevPresetSpec, opts?: RegistrationOptions): RegistryCommitResult<RegisteredDevPreset>;
+  getDevPreset(id: string): RegisteredDevPreset | null;
+  listDevPresets(filter?: DevPresetFilter | null): RegisteredDevPreset[];
+  registerDevAction(id: string, spec: DevActionSpec, opts?: RegistrationOptions): RegistryCommitResult<RegisteredDevAction>;
+  getDevAction(id: string): RegisteredDevAction | null;
+  listDevActions(filter?: DevActionFilter | null): RegisteredDevAction[];
+  registerDevOverlay(id: string, spec: DevOverlaySpec, opts?: RegistrationOptions): RegistryCommitResult<RegisteredDevOverlay>;
+  getDevOverlay(id: string): RegisteredDevOverlay | null;
+  listDevOverlays(filter?: DevOverlayFilter | null): RegisteredDevOverlay[];
+  getRegistrySnapshot(): RegistrySnapshot;
 }
 
 // ============================================================================
@@ -771,6 +1090,7 @@ export interface LingShuGame {
   };
   coopTreasury?: CoopTreasuryState;
   _netAuthority?: NetAuthorityState;
+  _devWorkbench?: DevWorkbenchState;
   multiplayer?: Record<string, any>;
   addItem(itemId: string, count?: number): boolean | void;
   hasTech(techId: string): boolean;

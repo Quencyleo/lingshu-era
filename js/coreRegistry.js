@@ -38,11 +38,17 @@ const registries = {
   appearance: new Map(Array.from(APPEARANCE_LAYERS, (k) => [k, new Map()])),
   netCommand: new Map(),
   syncChannel: new Map(),
+  devPreset: new Map(),
+  devAction: new Map(),
+  devOverlay: new Map(),
 };
 
 const warnings = [];
 let customWarnHandler = null;
 let incidentOrderSeq = 0;
+let devPresetSeq = 0;
+let devActionSeq = 0;
+let devOverlaySeq = 0;
 let netTransportAdapter = null;
 
 export function setNetTransportAdapter(adapter) {
@@ -104,6 +110,12 @@ function assertOptionalFn(domain, id, fieldName, val) {
   if (val !== undefined && val !== null && typeof val !== 'function') {
     throw new TypeError(`[CoreRegistry:${domain}] Field "${fieldName}" on "${id}" must be a function`);
   }
+}
+
+function parseOrder(val, fallback = 1000) {
+  if (val === undefined || val === null || val === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 function commitRegistration(map, domain, id, normalized, opts = {}) {
@@ -1135,6 +1147,143 @@ export function listSyncChannels(filter = null) {
   });
 }
 
+// =========================================================================
+// 7. 可扩展开发者工作台注册表 (Extensible Developer Workbench Registry)
+//    纯 Tier-0 声明式扩展点：预设场景 (devPreset) / 调试指令 (devAction) / 诊断覆层 (devOverlay)
+// =========================================================================
+export function registerDevPreset(id, spec, opts = {}) {
+  assertValidId('devPreset', id);
+  assertPlainSpec('devPreset', id, spec);
+  if (typeof spec.apply !== 'function') {
+    throw new TypeError(`[CoreRegistry:devPreset] "${id}" requires an apply(game, ctx) function`);
+  }
+  const tags = Array.isArray(spec.tags)
+    ? Object.freeze(spec.tags.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.trim()))
+    : Object.freeze([]);
+  return commitRegistration(
+    registries.devPreset,
+    'devPreset',
+    id,
+    {
+      title: typeof spec.title === 'string' && spec.title.trim() ? spec.title.trim() : id,
+      stageCode: typeof spec.stageCode === 'string' ? spec.stageCode.trim() : '',
+      category: typeof spec.category === 'string' && spec.category.trim() ? spec.category.trim() : 'general',
+      summary: typeof spec.summary === 'string' ? spec.summary.trim() : '',
+      tags,
+      order: parseOrder(spec.order, 1000),
+      seq: ++devPresetSeq,
+      allowFromTitle: spec.allowFromTitle !== false,
+      apply: spec.apply,
+      source: spec.source || null,
+    },
+    opts
+  );
+}
+
+export function getDevPreset(id) {
+  return registries.devPreset.get(id) || null;
+}
+
+export function listDevPresets(filter = null) {
+  const all = Array.from(registries.devPreset.values())
+    .sort((a, b) => (a.order - b.order) || (a.seq - b.seq));
+  if (!filter || typeof filter !== 'object') return all;
+  return all.filter((entry) => {
+    if (filter.category && entry.category !== filter.category) return false;
+    if (filter.stageCode && entry.stageCode !== filter.stageCode) return false;
+    if (filter.tag && !entry.tags.includes(filter.tag)) return false;
+    if (filter.source && entry.source !== filter.source) return false;
+    if (typeof filter.allowFromTitle === 'boolean' && entry.allowFromTitle !== filter.allowFromTitle) return false;
+    return true;
+  });
+}
+
+export function registerDevAction(id, spec, opts = {}) {
+  assertValidId('devAction', id);
+  assertPlainSpec('devAction', id, spec);
+  if (typeof spec.run !== 'function') {
+    throw new TypeError(`[CoreRegistry:devAction] "${id}" requires a run(game, params, ctx) function`);
+  }
+  return commitRegistration(
+    registries.devAction,
+    'devAction',
+    id,
+    {
+      tab: typeof spec.tab === 'string' && spec.tab.trim() ? spec.tab.trim() : 'general',
+      group: typeof spec.group === 'string' && spec.group.trim() ? spec.group.trim() : 'default',
+      label: typeof spec.label === 'string' && spec.label.trim() ? spec.label.trim() : id,
+      tone: typeof spec.tone === 'string' ? spec.tone.trim() : '',
+      desc: typeof spec.desc === 'string' ? spec.desc.trim() : '',
+      order: parseOrder(spec.order, 1000),
+      seq: ++devActionSeq,
+      allowFromTitle: Boolean(spec.allowFromTitle),
+      coopHostSync: Boolean(spec.coopHostSync),
+      params: Array.isArray(spec.params) ? Object.freeze(spec.params.slice()) : Object.freeze([]),
+      run: spec.run,
+      source: spec.source || null,
+    },
+    opts
+  );
+}
+
+export function getDevAction(id) {
+  return registries.devAction.get(id) || null;
+}
+
+export function listDevActions(filter = null) {
+  const all = Array.from(registries.devAction.values())
+    .sort((a, b) => (a.order - b.order) || (a.seq - b.seq));
+  if (!filter || typeof filter !== 'object') return all;
+  return all.filter((entry) => {
+    if (filter.tab && entry.tab !== filter.tab) return false;
+    if (filter.group && entry.group !== filter.group) return false;
+    if (filter.source && entry.source !== filter.source) return false;
+    if (typeof filter.allowFromTitle === 'boolean' && entry.allowFromTitle !== filter.allowFromTitle) return false;
+    return true;
+  });
+}
+
+export function registerDevOverlay(id, spec, opts = {}) {
+  assertValidId('devOverlay', id);
+  assertPlainSpec('devOverlay', id, spec);
+  assertOptionalFn('devOverlay', id, 'renderWorld', spec.renderWorld);
+  assertOptionalFn('devOverlay', id, 'renderScreen', spec.renderScreen);
+  if (typeof spec.renderWorld !== 'function' && typeof spec.renderScreen !== 'function') {
+    throw new TypeError(`[CoreRegistry:devOverlay] "${id}" must provide at least one of renderWorld or renderScreen`);
+  }
+  return commitRegistration(
+    registries.devOverlay,
+    'devOverlay',
+    id,
+    {
+      label: typeof spec.label === 'string' && spec.label.trim() ? spec.label.trim() : id,
+      desc: typeof spec.desc === 'string' ? spec.desc.trim() : '',
+      defaultOn: Boolean(spec.defaultOn),
+      order: parseOrder(spec.order, 1000),
+      seq: ++devOverlaySeq,
+      renderWorld: spec.renderWorld || null,
+      renderScreen: spec.renderScreen || null,
+      source: spec.source || null,
+    },
+    opts
+  );
+}
+
+export function getDevOverlay(id) {
+  return registries.devOverlay.get(id) || null;
+}
+
+export function listDevOverlays(filter = null) {
+  const all = Array.from(registries.devOverlay.values())
+    .sort((a, b) => (a.order - b.order) || (a.seq - b.seq));
+  if (!filter || typeof filter !== 'object') return all;
+  return all.filter((entry) => {
+    if (filter.source && entry.source !== filter.source) return false;
+    if (typeof filter.defaultOn === 'boolean' && entry.defaultOn !== filter.defaultOn) return false;
+    return true;
+  });
+}
+
 export function getRegistrySnapshot() {
   return {
     buildingBehaviors: registries.buildingBehavior.size,
@@ -1146,6 +1295,9 @@ export function getRegistrySnapshot() {
     appearance: getAppearanceSchemaSummary(),
     netCommands: registries.netCommand.size,
     syncChannels: registries.syncChannel.size,
+    devPresets: registries.devPreset.size,
+    devActions: registries.devAction.size,
+    devOverlays: registries.devOverlay.size,
     warningsCount: warnings.length,
   };
 }

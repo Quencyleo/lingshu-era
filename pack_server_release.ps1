@@ -71,6 +71,7 @@ $ExpectedCoreJsModules = @(
     "coreOverhaul.js",
     "coreRegistry.js",
     "cosmos.js",
+    "devBotPeer.js",
     "devconsole.js",
     "dwarfFortress.js",
     "ecology.js",

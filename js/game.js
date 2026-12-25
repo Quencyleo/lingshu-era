@@ -287,6 +287,16 @@ class LingShuGame {
 
     this.running = false;
     this.speed = 1;
+    this._devTimeScale = 1.0;
+    this._devStepFrames = 0;
+    this._devOverlays = Object.create(null);
+    this._devOneHitKill = false;
+    this._devInfiniteQiAmmo = false;
+    this._devFreeBuild = false;
+    this._devAltTeleport = false;
+    this._devBrush = null;
+    this._devBrushDragging = false;
+    this._devBrushLastTileKey = null;
     this.elapsed = 0;
     this.hudTick = 0;
     this.screenShake = 0;
@@ -439,15 +449,23 @@ class LingShuGame {
     this._coopWorldId = null;
     this.humbleStart = false;
     this._onEnemyDamagedForCoop = (en, dealt, layer, meta = null) => {
+      let effectiveDealt = Number(dealt) || 0;
+      if (this._devOneHitKill && meta?.fromPlayer && en && Number(en.hp) > 0 && !this.multiplayer?._applyingRemote) {
+        const remHp = Math.max(0, Number(en.hp) || 0);
+        en.shieldHp = 0;
+        en.enemyShield = 0;
+        en.hp = 0;
+        effectiveDealt = Math.max(effectiveDealt + remHp, 999999);
+      }
       if (!this.multiplayer?.connected || this.multiplayer?._applyingRemote) return;
-      if (!en || !(Number(dealt) > 0)) return;
+      if (!en || !(effectiveDealt > 0)) return;
       const eid = (typeof en.netId === 'string' && en.netId) ? en.netId : en.id;
       if (!eid) return;
       Multiplayer.broadcastAction?.(this, 'enemy_hit', {
         enemyId: eid,
         netId: eid,
-        dmg: Math.max(1, Math.round(Number(dealt))),
-        killed: meta?.killed ?? (Number(en.hp || 0) <= 0),
+        dmg: Math.max(1, Math.round(effectiveDealt)),
+        killed: Boolean(meta?.killed) || Number(en.hp || 0) <= 0,
         isCrit: !!meta?.isCrit,
         layer: layer || this.activeLayer || 'surface',
         x: Math.round(Number(en.x || 0)),
@@ -1469,6 +1487,13 @@ class LingShuGame {
     this.activeMegaSelection = null;
     this.soundWaves = [];
     this.boxSelect = null;
+    this._devStepFrames = 0;
+    this._devBrush = null;
+    this._devBrushDragging = false;
+    this._devBrushLastTileKey = null;
+    if (!this._devOverlays || typeof this._devOverlays !== 'object') {
+      this._devOverlays = Object.create(null);
+    }
     this.buildDir = 1;
     this.ngPlus = ngPlus || null;
     this.sectName = sectName;
@@ -2473,7 +2498,7 @@ class LingShuGame {
   }
 
   canAffordBuilding(bId) {
-    if (bId === '__demolish__') return true;
+    if (bId === '__demolish__' || this._devFreeBuild) return true;
     const def = BUILDINGS[bId];
     return def ? this.canAffordCost(def.cost) : false;
   }
@@ -2770,7 +2795,9 @@ class LingShuGame {
     if (!armed || held < 0.35 || !this._canChargeSwordWave()) return { ok: false, reason: 'not_charged', held };
     this._updateMouseWorld();
     if (typeof Entities.releaseChargeSwordWave === 'function') {
-      const res = Entities.releaseChargeSwordWave(this, this.mouse.worldX, this.mouse.worldY);
+      if (this._devInfiniteQiAmmo) this._syncDevInfiniteQiAmmo(true);
+      const res = this._withDevOneHitBuff(() => Entities.releaseChargeSwordWave(this, this.mouse.worldX, this.mouse.worldY));
+      if (this._devInfiniteQiAmmo) this._syncDevInfiniteQiAmmo(true);
       this.ui?.updateHud?.();
       return (res && typeof res === 'object') ? res : { ok: Boolean(res !== false), held };
     }
@@ -2989,6 +3016,7 @@ class LingShuGame {
 
   setSpeed(spd) {
     this.speed = spd;
+    if (spd > 0) this._devStepFrames = 0;
     if (spd <= 0) {
       this._cancelQHoldWheel?.();
       this._resetSwordCharge?.();
@@ -2996,6 +3024,68 @@ class LingShuGame {
     document.querySelectorAll('.speed-btn').forEach(b => {
       b.classList.toggle('active', Number(b.dataset.speed) === spd);
     });
+  }
+
+  stepDevFrame(frames = 1) {
+    if (typeof this.setSpeed === 'function') this.setSpeed(0);
+    else this.speed = 0;
+    this._devStepFrames = Math.max(1, Math.min(30, Math.round(Number(frames) || 1)));
+    return this._devStepFrames;
+  }
+
+  _syncDevInfiniteQiAmmo(forFire = false) {
+    if (!this._devInfiniteQiAmmo || !this.player) return;
+    const maxQi = Number(this.player.maxQi);
+    if (Number.isFinite(maxQi) && maxQi > 0) {
+      this.player.qi = maxQi;
+    }
+    if (forFire && this.inv && typeof this.inv === 'object') {
+      const curAmmo = Number(this.inv.ammo) || 0;
+      if (curAmmo < 50) {
+        this.inv.ammo = Math.max(curAmmo, 50);
+      }
+    }
+    const wId = this.player.weapon;
+    if (wId && typeof ScavengeMod.getMagazineCapacity === 'function') {
+      const cap = ScavengeMod.getMagazineCapacity(this, wId);
+      if (cap > 0) {
+        const st = ScavengeMod.ensureScavengeModState?.(this);
+        if (st?.magazines) {
+          st.magazines[wId] = cap;
+        }
+      }
+    }
+  }
+
+  _withDevOneHitBuff(fn) {
+    if (!this._devOneHitKill || !this.player) return fn();
+    if (!CoreRegistry.getBuff?.('dev_one_hit_kill')) {
+      try {
+        CoreRegistry.registerBuff?.('dev_one_hit_kill', {
+          name: 'Dev One-Hit',
+          category: 'dev',
+          maxStacks: 1,
+          defaultDuration: 1,
+          modifiers: { dmgBonus: 999999 },
+          source: 'dev_workbench',
+        });
+      } catch (_) {}
+    }
+    const p = this.player;
+    const hadArray = Array.isArray(p.activeBuffs);
+    if (!hadArray) p.activeBuffs = [];
+    const prevHad = p.activeBuffs.some((b) => b && b.id === 'dev_one_hit_kill');
+    const tempEntry = !prevHad ? { id: 'dev_one_hit_kill', remaining: 1, stacks: 1 } : null;
+    if (tempEntry) p.activeBuffs.push(tempEntry);
+    try {
+      return fn();
+    } finally {
+      if (tempEntry && Array.isArray(p.activeBuffs)) {
+        const idx = p.activeBuffs.indexOf(tempEntry);
+        if (idx >= 0) p.activeBuffs.splice(idx, 1);
+        if (!hadArray && p.activeBuffs.length === 0) delete p.activeBuffs;
+      }
+    }
   }
 
   _syncSquadOrderUi() {
@@ -3429,7 +3519,7 @@ class LingShuGame {
   selectMegastructureBuild(kind) {
     const def = Megastructures.MEGASTRUCTURE_DEFS?.[kind];
     if (!def) return false;
-    if (!this._devGodMode && def.unlockKey && !this.isUnlocked(def.unlockKey)) {
+    if (!this._devGodMode && !this._devFreeBuild && def.unlockKey && !this.isUnlocked(def.unlockKey)) {
       this.toast(`[未解锁] 【${def.name}】尚未解锁，请先推进宗门历程后再奠基！`, 'warn');
       return false;
     }
@@ -4760,6 +4850,8 @@ class LingShuGame {
       this.boxSelect = null;
       this.blueprintCaptureBox = null;
       this.zoneDrag = null;
+      this._devBrushDragging = false;
+      this._devBrushLastTileKey = null;
       this._cancelQHoldWheel();
       if (this.fishingMini?.active) Entities.setFishingHolding?.(this, false);
       if (this.player) this.player.stealth = false;
@@ -4778,6 +4870,33 @@ class LingShuGame {
         return;
       }
       this._updateMouseWorld();
+      if (
+        this._devBrushDragging &&
+        this._devBrush?.active &&
+        this._devBrush.allowDrag &&
+        typeof this._devBrush.onPaint === 'function'
+      ) {
+        const btx = this.hoverTile?.tx;
+        const bty = this.hoverTile?.ty;
+        const tileKey = (btx !== undefined && bty !== undefined) ? `${btx},${bty}` : null;
+        if (tileKey && tileKey !== this._devBrushLastTileKey) {
+          this._devBrushLastTileKey = tileKey;
+          try {
+            this._devBrush.onPaint(this, {
+              tx: btx,
+              ty: bty,
+              worldX: this.mouse.worldX,
+              worldY: this.mouse.worldY,
+              button: e.button,
+              ctrlKey: e.ctrlKey,
+              shiftKey: e.shiftKey,
+              isDrag: true,
+            });
+          } catch (err) {
+            console.error('[DevBrush] drag onPaint error:', err);
+          }
+        }
+      }
       if (this.boxSelect) {
         this.boxSelect.x2 = this.mouse.worldX;
         this.boxSelect.y2 = this.mouse.worldY;
@@ -4833,6 +4952,43 @@ class LingShuGame {
 
       if (e.button === 0) {
         if (this.ui?.radialWheelOpen || this.ui?.isRiftBlessingPickerOpen?.()) return;
+        if (this._devAltTeleport && e.altKey && this.player && this.getCurrentWorld?.()) {
+          this._updateMouseWorld();
+          const tpX = this.mouse.worldX;
+          const tpY = this.mouse.worldY;
+          this.player.x = tpX;
+          this.player.y = tpY;
+          if (this.camera) {
+            this.camera.x = tpX;
+            this.camera.y = tpY;
+          }
+          this.spawnParticles?.(tpX, tpY, '#38f9d7', 16, { gravity: 90, vyBias: -55, size: 2 });
+          this.spawnParticles?.(tpX, tpY, '#fde047', 10, { gravity: 70, vyBias: -45, size: 2 });
+          this.audio?.play?.('dash');
+          return;
+        }
+        if (this._devBrush?.active && typeof this._devBrush.onPaint === 'function') {
+          this._updateMouseWorld();
+          const btx = this.hoverTile?.tx;
+          const bty = this.hoverTile?.ty;
+          this._devBrushDragging = true;
+          this._devBrushLastTileKey = (btx !== undefined && bty !== undefined) ? `${btx},${bty}` : null;
+          try {
+            this._devBrush.onPaint(this, {
+              tx: btx,
+              ty: bty,
+              worldX: this.mouse.worldX,
+              worldY: this.mouse.worldY,
+              button: e.button,
+              ctrlKey: e.ctrlKey,
+              shiftKey: e.shiftKey,
+              isDrag: false,
+            });
+          } catch (err) {
+            console.error('[DevBrush] onPaint error:', err);
+          }
+          return;
+        }
         if (this.fishingMini?.active) {
           this.mouse.down = true;
           Entities.setFishingHolding?.(this, true);
@@ -4924,6 +5080,8 @@ class LingShuGame {
     });
 
     window.addEventListener('mouseup', (e) => {
+      this._devBrushDragging = false;
+      this._devBrushLastTileKey = null;
       const wasChargeArmed = this._leftChargeArmed;
       this.mouse.down = false;
       if (e.button === 0 && wasChargeArmed) {
@@ -5174,7 +5332,8 @@ class LingShuGame {
     const def = BUILDINGS[this.buildSelection];
     if (!def) return;
     // P1-15：严格校验建筑渐进解锁门禁与前置科技，防止切档/重开后携带锁定建筑选型绕过界面直接落成
-    if (!this._devGodMode) {
+    const freeBuild = Boolean(this._devFreeBuild);
+    if (!this._devGodMode && !freeBuild) {
       if (def.minUnlock && !this.isUnlocked(def.minUnlock)) {
         this.buildSelection = null;
         this.toast(`[未解锁] 【${def.name}】尚未解锁，请先推进宗门历程后再营造！`, 'warn');
@@ -5251,14 +5410,14 @@ class LingShuGame {
         return;
       }
     }
-    if (!this.consumeCost(def.cost)) {
+    if (!freeBuild && !this.consumeCost(def.cost)) {
       this.toast('建造材料不足！', 'warn');
       return;
     }
 
     const hpMult = (def.cat === 'defense' && this.hasTech('fortification')) ? 1.5 : 1.0;
     const hasWorkers = this.disciples.some(d => d.hp > 0 && d.role === 'worker');
-    const asBlueprint = this.controlMode === 'colony' && hasWorkers && def.id !== 'belt' && def.id !== 'stone_floor';
+    const asBlueprint = !freeBuild && this.controlMode === 'colony' && hasWorkers && def.id !== 'belt' && def.id !== 'stone_floor';
     const bldData = {
       id: def.id,
       dir: this.buildDir,
@@ -5273,7 +5432,7 @@ class LingShuGame {
       const placedByWorld = World.placeMultiTileBuilding(world, tx, ty, def.id, bldData);
       if (!placedByWorld || placedByWorld.ok === false || !tile.building) {
         // 放置失败时原子退还一次建造材料并立即返回，严禁落入手动覆盖写回！
-        this._refundCost(def.cost);
+        if (!freeBuild) this._refundCost(def.cost);
         this.toast(placedByWorld?.reason || '此处空间受阻或无法落基，建造已取消并退还材料！', 'warn');
         this.ui?.updateHud?.();
         return;
@@ -5387,7 +5546,9 @@ class LingShuGame {
   _attackWithCoopSync(wx, wy) {
     if (!this.player) return;
     const prevCd = this.player.atkCd || 0;
-    playerAttack(this, wx, wy);
+    if (this._devInfiniteQiAmmo) this._syncDevInfiniteQiAmmo(true);
+    this._withDevOneHitBuff(() => playerAttack(this, wx, wy));
+    if (this._devInfiniteQiAmmo) this._syncDevInfiniteQiAmmo(true);
     // P1-18：实际扣血同步已统一挂钩于 entities.js damageEnemy -> this._onEnemyDamagedForCoop（覆盖近战与延迟远程弹道），
     // 此处仅广播挥剑/发射动画姿态，彻底杜绝近战重复扣血与远程漏同步！
     if (this.multiplayer?.connected && (this.player.atkCd || 0) > prevCd) {
@@ -7016,7 +7177,9 @@ class LingShuGame {
     const tryOrder = readyFirst.length > 0 ? [...readyFirst, ...candidates.filter(id => !readyFirst.includes(id))] : candidates;
 
     for (const pid of tryOrder) {
-      const res = RealmPowers.castRealmWorldPower?.(this, pid, txW, tyW);
+      if (this._devInfiniteQiAmmo) this._syncDevInfiniteQiAmmo(false);
+      const res = this._withDevOneHitBuff(() => RealmPowers.castRealmWorldPower?.(this, pid, txW, tyW));
+      if (this._devInfiniteQiAmmo) this._syncDevInfiniteQiAmmo(false);
       lastRes = res || lastRes;
       if (res?.ok) {
         this.ui?.updateHud?.();
@@ -8754,6 +8917,8 @@ class LingShuGame {
       '_slotOpGen', '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
       '_gpuInitDone', '_gpuInitPromise', '_perfTelemetry', '_leftChargeArmed', '_lastToolHintAt', '_lastLoopGuardLogAt',
       '_loopErrorState', '_autosaveSuspended', '_loopRecoveryEl',
+      '_devTimeScale', '_devStepFrames', '_devOverlays', '_devOneHitKill', '_devInfiniteQiAmmo',
+      '_devFreeBuild', '_devAltTeleport', '_devBrush', '_devBrushDragging', '_devBrushLastTileKey',
     ]);
     const worldPassMeta = {};
     const surfPasses = this.worlds?.surface?.passes;
@@ -8848,6 +9013,8 @@ class LingShuGame {
       '_slotOpGen', '_lastSaveTsMs', '_lastSaveRev', '_pendingA11yCommitRef',
       '_gpuInitDone', '_gpuInitPromise', '_perfTelemetry', '_leftChargeArmed', '_lastToolHintAt', '_lastLoopGuardLogAt',
       '_loopErrorState', '_autosaveSuspended', '_loopRecoveryEl',
+      '_devTimeScale', '_devStepFrames', '_devOverlays', '_devOneHitKill', '_devInfiniteQiAmmo',
+      '_devFreeBuild', '_devAltTeleport', '_devBrush', '_devBrushDragging', '_devBrushLastTileKey',
     ]);
     // 清理失败期间可能挂载到 this 上的多余临时键
     for (const key of Object.keys(this)) {
@@ -10623,7 +10790,9 @@ class LingShuGame {
             if (near.primary) this._handleInteractKey();
             else if (this.player) {
               const ang = this.player.facing || 0;
-              playerAttack(this, this.player.x + Math.cos(ang) * 90, this.player.y + Math.sin(ang) * 90);
+              if (this._devInfiniteQiAmmo) this._syncDevInfiniteQiAmmo(true);
+              this._withDevOneHitBuff(() => playerAttack(this, this.player.x + Math.cos(ang) * 90, this.player.y + Math.sin(ang) * 90));
+              if (this._devInfiniteQiAmmo) this._syncDevInfiniteQiAmmo(true);
             }
           }
           if (justPressed(3)) this._handleBeastSkillKey();
@@ -10879,6 +11048,9 @@ class LingShuGame {
     }
 
     if (this.running) {
+      const devScale = Math.max(0.05, Math.min(20, Number(this._devTimeScale) || 1.0));
+      const exclusiveDevScale = Math.max(0.1, Math.min(8, devScale));
+
       // 360° 深空仙舟星舰大战全屏独占循环（跳过地面逻辑与地面渲染，保留成就与音频系统）
       if (isSpaceBattleActive(this)) {
         this._syncGpuCanvasVisibility(true);
@@ -10892,7 +11064,7 @@ class LingShuGame {
           this.canvas.width = window.innerWidth;
           this.canvas.height = window.innerHeight;
         }
-        updateSpaceBattle(this, rawDt);
+        updateSpaceBattle(this, rawDt * exclusiveDevScale);
         try {
           Multiplayer.updateMultiplayer?.(this, rawDt);
           NetAuthority.tickNetAuthority?.(this, rawDt);
@@ -10929,7 +11101,7 @@ class LingShuGame {
           this.canvas.height = window.innerHeight;
         }
         this._pollGamepad();
-        Realm.updateSecretRealm?.(this, rawDt);
+        Realm.updateSecretRealm?.(this, rawDt * exclusiveDevScale);
         try {
           Multiplayer.updateMultiplayer?.(this, rawDt);
           NetAuthority.tickNetAuthority?.(this, rawDt);
@@ -10975,9 +11147,24 @@ class LingShuGame {
       this._lastSimLayer = this.activeLayer;
 
       const radialSlowMo = this.ui?.radialWheelOpen ? 0.25 : 1.0;
-      const simDt = (this.hasBlockingModal || this.ui.isRiftBlessingPickerOpen?.() || this.activeEvent || this.npcDialogueOpen || inHitstop || isPrologueActive())
-        ? 0
-        : rawDt * this.speed * radialSlowMo;
+      const simBlocked = Boolean(
+        this.hasBlockingModal ||
+        this.ui?.isRiftBlessingPickerOpen?.() ||
+        this.activeEvent ||
+        this.npcDialogueOpen ||
+        inHitstop ||
+        isPrologueActive()
+      );
+      let totalSimDt = 0;
+      if (!simBlocked) {
+        if (this.speed === 0 && (this._devStepFrames || 0) > 0) {
+          this._devStepFrames = Math.max(0, Math.floor(this._devStepFrames) - 1);
+          totalSimDt = 1 / 60;
+        } else {
+          totalSimDt = rawDt * this.speed * devScale * radialSlowMo;
+        }
+      }
+      const simDt = Math.min(0.05, totalSimDt);
       this.elapsed += rawDt;
 
       // 相机控制（RPG 跟随主角 / 上帝模式 WASD 自由漫游）
@@ -11050,10 +11237,16 @@ class LingShuGame {
         }
       }
 
-      if (simDt > 0) {
+      if (totalSimDt > 0) {
+        if (this._devInfiniteQiAmmo) {
+          this._syncDevInfiniteQiAmmo(Boolean((this.player?.attackBuffer || 0) > 0));
+        }
         const prevPx = this.player.x;
         const prevPy = this.player.y;
-        updatePlayer(this, simDt);
+        this._withDevOneHitBuff(() => updatePlayer(this, simDt));
+        if (this._devInfiniteQiAmmo) {
+          this._syncDevInfiniteQiAmmo(false);
+        }
 
         // 脚步扬尘微粒（每 ~0.22s 随地形色飘起轻尘）
         const movedDist = Math.hypot(this.player.x - prevPx, this.player.y - prevPy);
@@ -11077,63 +11270,81 @@ class LingShuGame {
           this._suppressGuestIndependentSpawns
           || (this.multiplayer?.connected && !this.multiplayer?.isHost)
         );
-        Ranching.updateRanching(this, simDt);
-        try { DwarfFortress.updateFortress?.(this, simDt); } catch (_) {}
-        if (!suppressGuestSpawns) {
-          try { LivingWorld.updateLivingWorld?.(this, simDt); } catch (_) {}
-          try { ColonySim.updateColonySim?.(this, simDt); } catch (_) {}
+        const stepCount = totalSimDt > 0.05 ? Math.min(10, Math.ceil(totalSimDt / 0.05)) : 1;
+        const subDt = stepCount > 1 ? Math.min(0.05, totalSimDt / stepCount) : totalSimDt;
+        for (let _simStep = 0; _simStep < stepCount; _simStep++) {
+          Ranching.updateRanching(this, subDt);
+          try { DwarfFortress.updateFortress?.(this, subDt); } catch (_) {}
+          if (!suppressGuestSpawns) {
+            try { LivingWorld.updateLivingWorld?.(this, subDt); } catch (_) {}
+            try { ColonySim.updateColonySim?.(this, subDt); } catch (_) {}
+          }
+          try { CoreOverhaul.updateCoreOverhaul?.(this, subDt); } catch (_) {}
+          if (!suppressGuestSpawns) {
+            updateDisciples(this, subDt);
+            try { Kinship.updateDiscipleKinship?.(this, subDt); } catch (_) {}
+          }
+          updateBeasts(this, subDt);
+          try { Anatomy.updateAnatomy?.(this, subDt); } catch (_) {}
+          try { ScavengeMod.updateScavengeMod?.(this, subDt); } catch (_) {}
+          try { Vehicles.updateVehicles?.(this, subDt, { keys: this.keys, emitSoundWave: this.emitSoundWave }); } catch (_) {}
+          if (this._gunnerFireCd > 0) this._gunnerFireCd = Math.max(0, this._gunnerFireCd - subDt);
+          // #27 仅当收到房主 gunner_seat_ack 后（mp.gunnerVehicleId 已确认）才同步炮手坐标；司机离席/断线立即清退
+          const confirmedSeat = this._getConfirmedGunnerSeat?.();
+          if (confirmedSeat && confirmedSeat.driver && this.player) {
+            this.player.x = confirmedSeat.driver.x;
+            this.player.y = confirmedSeat.driver.y;
+          } else if (this._gunnerVehiclePeer) {
+            this._leaveCoopVehicleGunner(true);
+          }
+          try { Expeditions.updateExpedition?.(this, subDt); } catch (_) {}
+          const power = Factory.computePowerSnapshot(this, subDt);
+          if (this._devOneHitKill && Array.isArray(this.projectiles) && this.projectiles.length > 0) {
+            for (let pi = 0; pi < this.projectiles.length; pi++) {
+              const proj = this.projectiles[pi];
+              if (proj && proj.from === 'player' && !proj.isRemote && Number(proj.dmg) < 999999) {
+                proj.dmg = 999999;
+              }
+            }
+          }
+          updateCombatAndEnemies(this, subDt);
+          if (!suppressGuestSpawns) {
+            Factory.updateFactory(this, subDt, power);
+          }
+          // updateSectFormation 读取 game.power；战损使电网重算时使用最新快照。
+          Formation.updateSectFormation(this, subDt, this.power);
+          try { Ecology.updateBasinEcology?.(this, subDt); } catch (_) {}
+          if (!suppressGuestSpawns) {
+            try { PassSiege.updatePassSieges?.(this, subDt); } catch (_) {}
+          }
+          try { Megastructures.updateMegastructures?.(this, subDt); } catch (_) {}
+          if (!suppressGuestSpawns) {
+            try { OrbitalDescent.updateOrbitalDescent?.(this, subDt); } catch (_) {}
+            try { RaidDirector.updateRaidDirector?.(this, subDt); } catch (_) {}
+          }
+          try { SandboxFusion.updateSandboxFusion?.(this, subDt); } catch (_) {}
+          const prevSimDay = this.day;
+          if (!suppressGuestSpawns) {
+            updateWorldTimeAndEconomy(this, subDt);
+          } else {
+            // 客机平滑推进本地视觉昼夜时辰（权威日期/季节/血月/入侵由房主同步），严禁客机独立摇骰生成血月与敌袭
+            this.timeOfDay = ((Number(this.timeOfDay) || 8) + subDt * 0.25) % 24;
+          }
+          const isNewDawnDay = this.day !== prevSimDay;
+          try {
+            ArtisanMachines.updateArtisanMachines(this, subDt);
+            ArtisanMachines.updateSprinklersAndScarecrows(this, subDt, isNewDawnDay ? { forceDawn: true } : undefined);
+          } catch (_) {}
+          if (
+            _simStep + 1 < stepCount &&
+            (this.hasBlockingModal || this.activeEvent || this.npcDialogueOpen || this.ui?.isRiftBlessingPickerOpen?.())
+          ) {
+            break;
+          }
         }
-        try { CoreOverhaul.updateCoreOverhaul?.(this, simDt); } catch (_) {}
-        if (!suppressGuestSpawns) {
-          updateDisciples(this, simDt);
-          try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
-        }
-        updateBeasts(this, simDt);
-        try { Anatomy.updateAnatomy?.(this, simDt); } catch (_) {}
-        try { ScavengeMod.updateScavengeMod?.(this, simDt); } catch (_) {}
-        try { Vehicles.updateVehicles?.(this, simDt, { keys: this.keys, emitSoundWave: this.emitSoundWave }); } catch (_) {}
-        if (this._gunnerFireCd > 0) this._gunnerFireCd = Math.max(0, this._gunnerFireCd - simDt);
-        // #27 仅当收到房主 gunner_seat_ack 后（mp.gunnerVehicleId 已确认）才同步炮手坐标；司机离席/断线立即清退
-        const confirmedSeat = this._getConfirmedGunnerSeat?.();
-        if (confirmedSeat && confirmedSeat.driver && this.player) {
-          this.player.x = confirmedSeat.driver.x;
-          this.player.y = confirmedSeat.driver.y;
-        } else if (this._gunnerVehiclePeer) {
-          this._leaveCoopVehicleGunner(true);
-        }
-        try { Expeditions.updateExpedition?.(this, simDt); } catch (_) {}
-        const power = Factory.computePowerSnapshot(this, simDt);
-        updateCombatAndEnemies(this, simDt);
-        if (!suppressGuestSpawns) {
-          Factory.updateFactory(this, simDt, power);
-        }
-        // updateSectFormation 读取 game.power；战损使电网重算时使用最新快照。
-        Formation.updateSectFormation(this, simDt, this.power);
-        try { Ecology.updateBasinEcology?.(this, simDt); } catch (_) {}
-        if (!suppressGuestSpawns) {
-          try { PassSiege.updatePassSieges?.(this, simDt); } catch (_) {}
-        }
-        try { Megastructures.updateMegastructures?.(this, simDt); } catch (_) {}
-        if (!suppressGuestSpawns) {
-          try { OrbitalDescent.updateOrbitalDescent?.(this, simDt); } catch (_) {}
-          try { RaidDirector.updateRaidDirector?.(this, simDt); } catch (_) {}
-        }
-        try { SandboxFusion.updateSandboxFusion?.(this, simDt); } catch (_) {}
         if (this.openingDropPods?.length || this.openingScorchMarks?.length) {
           this._updateOpeningDropPods(rawDt);
         }
-        const prevSimDay = this.day;
-        if (!suppressGuestSpawns) {
-          updateWorldTimeAndEconomy(this, simDt);
-        } else {
-          // 客机平滑推进本地视觉昼夜时辰（权威日期/季节/血月/入侵由房主同步），严禁客机独立摇骰生成血月与敌袭
-          this.timeOfDay = ((Number(this.timeOfDay) || 8) + simDt * 0.25) % 24;
-        }
-        const isNewDawnDay = this.day !== prevSimDay;
-        try {
-          ArtisanMachines.updateArtisanMachines(this, simDt);
-          ArtisanMachines.updateSprinklersAndScarecrows(this, simDt, isNewDawnDay ? { forceDawn: true } : undefined);
-        } catch (_) {}
         evaluateUltimateQuest(this);
 
         // 每 2 个游戏日自动存档一次（围城使用返程投影，客机隔离世界/晋升新房主隔离世界和异常熔断期间禁止写入）
@@ -11150,6 +11361,9 @@ class LingShuGame {
             Math.floor(this.player.x / TILE_SIZE),
             Math.floor(this.player.y / TILE_SIZE)
           );
+        }
+        if (this._devInfiniteQiAmmo) {
+          this._syncDevInfiniteQiAmmo(false);
         }
       }
 

@@ -336,6 +336,7 @@ npm --prefix desktop run verify:assets
 node tests/verify_architecture_foundation.mjs
 node tests/verify_pixel_toolchain.mjs
 node tests/verify_multiplayer_authority.mjs
+node tests/verify_dev_workbench.mjs
 node tests/verify_v360_fusion.mjs
 node tests/verify_v600_full_overhaul.mjs
 node tools/pixel_workbench.mjs --lint "buildings:campfire_*,buildings:workbench,props:spirit_ore_*" --strict
@@ -428,3 +429,59 @@ CoreRegistry.registerSyncChannel('spirit_altar', {
 - **角色私有消耗品**：仙膳、晶簇、炼丹增益在房主端隔离 `game.player`，通过 `applyAck` 回写至客机本人。
 - **金库与掉落原子化**：`treasury:withdraw` 同步原子扣减并幂等防重放；地面赠礼由房间服单胜者仲裁 `coop_drop_claim`。
 - 提交任何联机或权威同步改动前，必须通过 `node tests/verify_multiplayer_authority.mjs` 与 `node scripts/sync_manifest.mjs --check`。
+
+---
+
+## 八、可扩展全阶段开发者工作台（`F9` / `CoreRegistry.registerDev*` & `js/devBotPeer.js`）
+
+为了让全流程质检、多分支并行开发与单屏联机联调达到「一键直达任意阶段、零硬编码密钥、新模块免改工作台 UI」的工程标准，项目已落地 **6 标签页可扩展开发者工作台**（`js/devconsole.js` v4.0）与 **真实 WebSocket 联机仿真仙友引擎**（`js/devBotPeer.js`）。
+
+### 1. 六标签页工作台与服务端鉴权安全红线
+- **全局唤出与标题屏直达**：任意界面按 `F9` 或 `Ctrl+Shift+D` 即可开关工作台（`Esc` 关闭），支持在未开局的标题屏直接执行阶段预设（自动调用 `startNewGame` 建立沙盒并搭建目标阶段）。
+- **六大功能标签页**：
+  1. **阶段跃迁**：内置 `S0_opening` 至 `S11_space_armada_apex` 共 12 个全周期标准阶段预设，并自动收口所有模块通过 `CoreRegistry.registerDevPreset` 注册的自定义场景。
+  2. **世界与笔刷**：昼夜/季节/天气切换、`_devTimeScale` 时间倍速与单帧步进（`_devStepFrames`）、免费建造、Alt 瞬移及地表地形/建筑笔刷。
+  3. **战斗与秘境**：境界突破、无敌/一击必杀/无限灵力开关、洪荒词条淬炼、6 层上古秘境跳室（`jumpSecretRealmRoom`）与 360° 深空舰队战直启。
+  4. **实体与生成**：门人/灵兽/敌怪/妖王生成、全物资与装备注入、武装战车与义体装配。
+  5. **联机仿真**：接入 `js/devBotPeer.js`，单屏召出真实 WebSocket 异裔仙友并一键切换 6 种联机行为或执行房主断线自动迁移演练。
+  6. **诊断与复现**：切换 5 大内置画布调试覆层（`tile_grid`、`hitbox_ai`、`mountain_room`、`power_logistics`、`night_emissive`）、查看帧耗时与注册表快照、一键导出/导入 Bug 复现包。
+- **本机自动免密 vs 服务端 `LINGSHU_ADMIN_KEY` 鉴权**：
+  - `GET /api/dev/status`：仅当请求来自纯本机回环直连（TCP 对端为 `127.0.0.1` / `::1`、`Host` 为 `127.0.0.1` / `localhost` / `::1` 且不含 `CF-Connecting-IP` / `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 任一反代头）时，返回 `{ ok: true, localAutoUnlock: true, requiresAuth: false }` 实现本机零摩擦自动解锁；局域网或反向代理/公网访问一律返回 `localAutoUnlock: false, requiresAuth: true`。
+  - `POST /api/dev/auth`：由 `server.py` 使用 `hmac.compare_digest` 校验请求体 `{ key }` 与服务端环境变量 `LINGSHU_ADMIN_KEY`，单 IP 60 秒滑窗连续失败 6 次（`DEV_AUTH_MAX_FAILS = 6`）即触发 `HTTP 429` 限流锁止；校验通过后下发当日 HMAC `token`。
+- **零明文密钥铁律**：所有前端 JS 模块（包括 `js/devconsole.js`、`js/devBotPeer.js` 及任意业务/Mod 模块）**严禁**写入明文开发者口令或默认管理员密钥。
+
+### 2. 15 行可扩展工作台注册模板（严格遵守 Tier-0 叶子无环依赖）
+任意新玩法模块或 Steam 创意工坊 Mod **只需导入 `./coreRegistry.js`**（严禁导入 `devconsole.js` 或 `renderer.js`），即可把自定义阶段预设、调试指令与画布覆层自动接入工作台（按 `(order, seq)` 确定性排序，且 `renderer.js` 在 `game._devOverlays` 全关时以 `O(1)` 零开销短路，渲染时自动包裹 `ctx.save()/restore()` 与异常隔离）：
+
+```js
+// js/frostSectExpansion.js（仅导入 coreRegistry.js，保持 Tier-0 叶子无环 DAG 纯净度）
+import * as CoreRegistry from './coreRegistry.js';
+
+CoreRegistry.registerDevPreset('S_mod_frost_trial', {
+  title: '霜华剑域联调场', stageCode: 'MOD', category: 'combat', order: 200,
+  apply(game) { game.day = 18; game.addItem('spirit_stone', 200); return { ok: true }; },
+});
+CoreRegistry.registerDevAction('frost:spawn_vanguard', {
+  tab: 'entities', group: 'frost_mod', label: '召唤寒渊先锋', order: 210,
+  run(game) { game.addLog?.('已生成寒渊先锋试剑队列', 'info'); return { ok: true }; },
+});
+CoreRegistry.registerDevOverlay('frost_aura_grid', {
+  label: '寒渊灵脉范围', order: 220,
+  renderWorld(ctx, game) {
+    if (!game.player) return;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)'; ctx.beginPath();
+    ctx.arc(game.player.x, game.player.y, 96, 0, Math.PI * 2); ctx.stroke();
+  },
+});
+```
+
+### 3. 单屏联机联调（`js/devBotPeer.js`）与 Bug 复现包
+- **单屏真实 WebSocket 联机仿真（`js/devBotPeer.js`）**：
+  - `spawnDevBotPeer(game, opts)` 最多在同一房间建立 7 条独立 `WebSocket` 客机连接（`transport: 'ws'`，直连 `server.py` 或 Cloudflare Durable Objects；在无房服的离线 / `file:` 环境下自动回退 `synthetic` 本地注入通道），自动分配互不重复的非人族异裔外观 `ap` 并按 20Hz 遵循 Protocol v3.5.0 同步四向 `facingDir` 与动作帧。
+  - **6 种实时联机行为（`DEV_BOT_MODES`）**：`orbit_spar`（环绕试剑与敌怪扣血）、`follow_idle`（列队站位与四向立绘检视）、`downed_sos`（倒地求救与 `revive_complete` -> 权威 `revive_ack` 救援握手）、`vehicle_gunner`（双人战车副驾入座 `vehicle_gunner_join` / `gunner_seat_ack` 与 360° 炮塔开火）、`gift_and_treasury`（原子地面赠礼 `coop_drop_spawn` + 共享金库 `treasury:deposit` RPC）、`endgame_companion`（自动响应 6 层上古秘境五行机关协战与 360° 深空星战僚舰护航）。
+  - **房主断线自动迁移演练（`simulateHostDisconnectMigration`）**：创建新房间并先由临时 Bot 房主接入拿到 `isHost: true`，本地 `game` 作为客机 `joinRoom` 加入并接收测试 `host_snapshot` 与 `coopTreasury` 物资，随后 Bot 房主正常关闭连接（`1000 / dev_host_migration`）触发服务端真实 `host_changed`，一步验证客机晋升 `isHost: true` 且严格保持 `_coopSaveIsolated === true`（不污染单人主存档）。
+  - 联调结束后调用 `removeAllDevBots(game)` 原子回收所有定时器与 WebSocket 连接，零泄漏。
+- **Bug 复现包一键导出 / 导入（`exportDevReproBundle` / `importDevReproBundle`）**：
+  - 导出单份 JSON 复现包，完整封装当前 Schema v5 存档载荷（`buildSavePayload`）、镜头坐标与缩放（`camera`）、所在层级（`activeLayer`）、时间倍速（`_devTimeScale`）、调试覆层开关（`_devOverlays`）以及性能与注册表诊断元数据（`diagnostics`）。
+  - 同伴或自动化测试调用 `importDevReproBundle(game, bundleJson)` 即可 1 秒精确还原现场（含存档状态、镜头位置、层级与调试参数），大幅缩短复杂联机与终局缺陷的定位周期。
+- **回归门禁**：提交任何工作台预设、覆层、鉴权或联机 Bot 改动前，必须通过 `node tests/verify_dev_workbench.mjs`。
