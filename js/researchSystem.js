@@ -1,0 +1,478 @@
+// 实景研究台驱动科研系统 (Bench-Driven Research System)
+// 科技不再直接花费科研点一键买断：必须建造对应阶位研究台，由掌门按 [F] 亲自研习或门人入驻研习积累进度至 100% 后突破解锁！
+
+import { TILE_SIZE, TECHS, ERAS, BUILDINGS } from './config.js';
+import { getTile } from './world.js';
+import * as CoreRegistry from './coreRegistry.js';
+import * as SaveMigrator from './saveMigrator.js';
+
+export const RESEARCH_BENCH_DEFS = Object.freeze({
+  research_bench: Object.freeze({
+    id: 'research_bench',
+    name: '太初研习台',
+    tier: 1,
+    maxEra: 1,
+    speedMult: 1.0,
+    needsPower: false,
+    desc: '一阶木石研习台（免通电），支持研习第一至二纪（太初蛮荒 / 宗门农耕）基础科技。',
+  }),
+  academy: Object.freeze({
+    id: 'academy',
+    name: '天工悟道书院',
+    tier: 2,
+    maxEra: 3,
+    speedMult: 1.55,
+    needsPower: false,
+    unpoweredMult: 0.78,
+    desc: '二阶进阶书院研究台，支持研习第一至四纪（含天工蒸汽 / 灵能电气）科技，通电后速率 +55%。',
+  }),
+  hi_tech_research_bench: Object.freeze({
+    id: 'hi_tech_research_bench',
+    name: '星枢精密研究台',
+    tier: 3,
+    maxEra: 5,
+    speedMult: 2.25,
+    needsPower: true,
+    unpoweredMult: 0.25,
+    desc: '三阶灵电精密研究台，通电后支持研习全部六纪（含赛博修仙 / 星海量子大道）终极科技，速率 2.25 倍！',
+  }),
+});
+
+export const RESEARCH_BENCH_IDS = Object.freeze(Object.keys(RESEARCH_BENCH_DEFS));
+
+export function isResearchBenchId(id) {
+  return Boolean(id && Object.prototype.hasOwnProperty.call(RESEARCH_BENCH_DEFS, id));
+}
+
+export function getTechWorkTotal(tech) {
+  const cost = Number(tech?.cost) || 25;
+  return Math.max(45, Math.round(cost * 3.6));
+}
+
+export function getRequiredBenchForTech(techOrId) {
+  const tech = typeof techOrId === 'string' ? TECHS.find(t => t.id === techOrId) : techOrId;
+  const era = Math.max(0, Math.floor(Number(tech?.era) || 0));
+  if (era <= 1) return RESEARCH_BENCH_DEFS.research_bench;
+  if (era <= 3) return RESEARCH_BENCH_DEFS.academy;
+  return RESEARCH_BENCH_DEFS.hi_tech_research_bench;
+}
+
+export function ensureResearchState(game) {
+  if (!game) return null;
+  if (!game.research || typeof game.research !== 'object') {
+    game.research = {
+      activeTechId: null,
+      progress: {},
+      activeResearchers: [],
+    };
+  }
+  if (!game.research.progress || typeof game.research.progress !== 'object') {
+    game.research.progress = {};
+  }
+  if (!Array.isArray(game.research.activeResearchers)) {
+    game.research.activeResearchers = [];
+  }
+  // 若当前主攻课题已解锁，自动清空
+  if (game.research.activeTechId && Array.isArray(game.unlockedTechs) && game.unlockedTechs.includes(game.research.activeTechId)) {
+    game.research.activeTechId = null;
+  }
+  return game.research;
+}
+
+export function findBuiltResearchBenches(game, minTier = 1) {
+  const world = game?.worlds?.surface;
+  const out = [];
+  if (!world) return out;
+  const powerRatio = Number.isFinite(game?.power?.ratio) ? game.power.ratio : 1;
+  const scanTile = (t) => {
+    const b = t?.building;
+    if (!b || b.blueprint || b.hostile) return;
+    const def = RESEARCH_BENCH_DEFS[b.id];
+    if (!def || def.tier < minTier) return;
+    const powered = !def.needsPower || powerRatio >= 0.25;
+    out.push({
+      tx: t.x,
+      ty: t.y,
+      id: b.id,
+      name: def.name,
+      tier: def.tier,
+      maxEra: def.maxEra,
+      speedMult: powered ? def.speedMult : (def.unpoweredMult ?? 0.5),
+      powered,
+      tile: t,
+    });
+  };
+
+  if (world.buildingIndex && typeof world.buildingIndex.values === 'function') {
+    for (const t of world.buildingIndex.values()) scanTile(t);
+  } else if (world._buildingCoords && typeof world._buildingCoords.values === 'function') {
+    for (const key of world._buildingCoords.values()) {
+      const [xs, ys] = String(key).split(',');
+      const t = getTile(world, Number(xs), Number(ys), false);
+      if (t) scanTile(t);
+    }
+  } else if (Array.isArray(world.tiles)) {
+    for (const row of world.tiles) {
+      if (!Array.isArray(row)) continue;
+      for (const t of row) scanTile(t);
+    }
+  }
+  out.sort((a, b) => b.tier - a.tier);
+  return out;
+}
+
+export function getHighestBuiltBenchTier(game) {
+  const benches = findBuiltResearchBenches(game, 1);
+  return benches.length > 0 ? benches[0].tier : 0;
+}
+
+export function canBenchResearchTech(benchId, techOrId, game) {
+  const bench = RESEARCH_BENCH_DEFS[benchId];
+  const tech = typeof techOrId === 'string' ? TECHS.find(t => t.id === techOrId) : techOrId;
+  if (!bench || !tech) return { ok: false, reason: 'invalid' };
+  const reqBench = getRequiredBenchForTech(tech);
+  if (bench.tier < reqBench.tier) {
+    return { ok: false, reason: 'bench_tier_low', requiredBench: reqBench };
+  }
+  const powerRatio = Number.isFinite(game?.power?.ratio) ? game.power.ratio : 1;
+  if (bench.needsPower && powerRatio < 0.25) {
+    return { ok: false, reason: 'no_power', requiredBench: reqBench };
+  }
+  return { ok: true, bench, requiredBench: reqBench };
+}
+
+export function getResearchProgressInfo(game, techId) {
+  const tech = TECHS.find(t => t.id === techId);
+  if (!tech) return null;
+  const st = ensureResearchState(game);
+  const done = Boolean(game?.unlockedTechs?.includes(techId));
+  const total = getTechWorkTotal(tech);
+  const cur = done ? total : Math.min(total, Math.max(0, Number(st?.progress?.[techId]) || 0));
+  const pct = done ? 100 : Math.min(99, Math.floor((cur / Math.max(1, total)) * 100));
+  const reqBench = getRequiredBenchForTech(tech);
+  const matchingBenches = findBuiltResearchBenches(game, reqBench.tier);
+  const hasBench = matchingBenches.length > 0;
+  const hasPoweredBench = matchingBenches.some(b => b.powered);
+  const reqsMet = (tech.reqs || []).every(r => game?.unlockedTechs?.includes(r));
+  const active = !done && st?.activeTechId === techId;
+  return {
+    tech,
+    done,
+    active,
+    cur,
+    total,
+    pct,
+    reqsMet,
+    reqBench,
+    hasBench,
+    hasPoweredBench,
+    benchCount: matchingBenches.length,
+  };
+}
+
+export function selectResearchProject(game, techId, opts = null) {
+  const tech = TECHS.find(t => t.id === techId);
+  if (!tech) return { ok: false, reason: 'unknown_tech' };
+  const st = ensureResearchState(game);
+  if (game.unlockedTechs?.includes(techId)) {
+    return { ok: false, reason: 'already_unlocked' };
+  }
+  const reqsMet = (tech.reqs || []).every(r => game.unlockedTechs?.includes(r));
+  if (!reqsMet) {
+    if (!opts?.silent) game.toast?.('请先完成前置星轨课题的研习！', 'warn');
+    return { ok: false, reason: 'prereq_missing' };
+  }
+
+  // 联机客机通过 Tier-0 CoreRegistry 权威总线转发至房主
+  if (game.multiplayer?.connected && !game.multiplayer.isHost && !opts?.fromAuthority) {
+    return CoreRegistry.dispatchNetCommand(game, 'research:select', { techId });
+  }
+
+  st.activeTechId = techId;
+  if (!Number.isFinite(st.progress[techId])) st.progress[techId] = 0;
+
+  const total = getTechWorkTotal(tech);
+  if (st.progress[techId] >= total) {
+    completeResearchedTech(game, techId);
+    return { ok: true, completed: true, techId };
+  }
+
+  const reqBench = getRequiredBenchForTech(tech);
+  const benches = findBuiltResearchBenches(game, reqBench.tier);
+  if (!opts?.silent) {
+    game.audio?.play?.('click');
+    if (benches.length === 0) {
+      game.toast?.(`已设【${tech.name}】为主攻课题！请先建造【${reqBench.name}】，由掌门按 [F] 或门人入驻研习。`, 'warn');
+    } else {
+      game.toast?.(`主攻课题已切换为【${tech.name}】：门人将自动前往【${benches[0].name}】研习，掌门亦可靠近按 [F] 亲自研习！`, 'good');
+    }
+  }
+  game.ui?.updateHud?.();
+  return { ok: true, techId, hasBench: benches.length > 0, reqBench };
+}
+
+export function completeResearchedTech(game, techId) {
+  const tech = TECHS.find(t => t.id === techId);
+  if (!tech || !game) return false;
+  if (!Array.isArray(game.unlockedTechs)) game.unlockedTechs = [];
+  if (game.unlockedTechs.includes(techId)) return false;
+
+  const st = ensureResearchState(game);
+  game.unlockedTechs.push(techId);
+  st.progress[techId] = getTechWorkTotal(tech);
+  if (st.activeTechId === techId) st.activeTechId = null;
+  if (game.player?.researchingBench) game.player.researchingBench = null;
+
+  game.audio?.play?.('gong');
+  game.toast?.(`研习突破！【${tech.name}】已彻底悟透掌握！`, 'good');
+  game.addLog?.(`科研突破：宗门经研究台潜心研习，掌握了【${tech.name}】！${tech.desc}`, 'gold');
+
+  // 检查是否晋升新纪元并颁发纪元里程碑奖励
+  const count = game.unlockedTechs.length;
+  let newEra = game.era || 0;
+  for (const e of ERAS) {
+    if (count >= e.reqTechs) newEra = e.id;
+  }
+  if (newEra > (game.era || 0)) {
+    game.era = newEra;
+    const eraDef = ERAS[newEra];
+    if (eraDef?.eraReward && Object.keys(eraDef.eraReward).length > 0) {
+      for (const [k, v] of Object.entries(eraDef.eraReward)) {
+        game.addItem?.(k, v);
+      }
+    } else {
+      game.addItem?.('credits', 120 * newEra);
+    }
+    game.addLog?.(`纪元跨越：${game.sectName || '本宗'} 正式迈入【${eraDef.name}】！${eraDef.bonus || ''}`, 'gold');
+    game.toast?.(`文明晋升！宗门迈入【${eraDef.name}】！`, 'gold');
+  }
+
+  game.ui?.updateHud?.();
+  if (game.ui?.currentModal === 'tech') game.ui.renderModal?.();
+  return true;
+}
+
+export function pickNextEligibleTechForBench(game, benchId) {
+  const bench = RESEARCH_BENCH_DEFS[benchId];
+  if (!bench || !game) return null;
+  for (const t of TECHS) {
+    if (game.unlockedTechs?.includes(t.id)) continue;
+    const reqsMet = (t.reqs || []).every(r => game.unlockedTechs?.includes(r));
+    if (!reqsMet) continue;
+    if ((t.era || 0) <= bench.maxEra) return t;
+  }
+  return null;
+}
+
+export function startPlayerResearchAtBench(game, tx, ty) {
+  if (!game?.player || game.activeLayer !== 'surface') return { ok: false, reason: 'invalid_layer' };
+  const world = game.worlds?.surface;
+  const tile = getTile(world, tx, ty, false);
+  const b = tile?.building;
+  if (!b || b.blueprint || b.hostile || !isResearchBenchId(b.id)) {
+    return { ok: false, reason: 'not_bench' };
+  }
+  const st = ensureResearchState(game);
+
+  // 若已在同一座研究台研习，再按 [F] 即退出研习状态
+  if (game.player.researchingBench && game.player.researchingBench.tx === tx && game.player.researchingBench.ty === ty) {
+    stopPlayerResearch(game, true);
+    return { ok: true, stopped: true };
+  }
+
+  // 若尚未选定课题，自动选定此研究台可研习的第一项星轨课题
+  if (!st.activeTechId) {
+    const autoTech = pickNextEligibleTechForBench(game, b.id);
+    if (!autoTech) {
+      game.toast?.('当前研究台阶位下的可研课题已全部悟透，请在【演化树 K】查看更高纪元星轨！', 'warn');
+      game.ui?.openModal?.('tech', 'tree');
+      return { ok: false, reason: 'no_eligible_tech' };
+    }
+    selectResearchProject(game, autoTech.id, { silent: true });
+  }
+
+  const check = canBenchResearchTech(b.id, st.activeTechId, game);
+  if (!check.ok) {
+    const tech = TECHS.find(t => t.id === st.activeTechId);
+    if (check.reason === 'bench_tier_low') {
+      game.toast?.(`当前课题【${tech?.name || ''}】需要更高级的【${check.requiredBench.name}】方可研习！`, 'warn');
+    } else if (check.reason === 'no_power') {
+      game.toast?.(`【${RESEARCH_BENCH_DEFS[b.id].name}】尚未接入灵能电网，请先连接发电设施！`, 'warn');
+    }
+    return check;
+  }
+
+  game.player.researchingBench = {
+    tx,
+    ty,
+    benchId: b.id,
+    startedAt: game.elapsed || 0,
+    particleAccum: 0,
+  };
+  const tech = TECHS.find(t => t.id === st.activeTechId);
+  game.audio?.play?.('click');
+  game.toast?.(`掌门端坐【${RESEARCH_BENCH_DEFS[b.id].name}】开始亲自研习【${tech?.name || ''}】（移动或再按 F 结束）`, 'good');
+  game.ui?.updateHud?.();
+  return { ok: true, techId: st.activeTechId, benchId: b.id };
+}
+
+export function stopPlayerResearch(game, notify = false) {
+  if (!game?.player?.researchingBench) return false;
+  game.player.researchingBench = null;
+  if (notify) game.toast?.('已起身结束潜心研习。', 'info');
+  return true;
+}
+
+export function contributeResearchWork(game, benchId, workAmount, actor = null) {
+  if (!game || !(workAmount > 0)) return { ok: false, reason: 'zero_work' };
+  const st = ensureResearchState(game);
+  const techId = st.activeTechId;
+  if (!techId) return { ok: false, reason: 'no_active_tech' };
+  if (game.unlockedTechs?.includes(techId)) {
+    st.activeTechId = null;
+    return { ok: false, reason: 'already_unlocked' };
+  }
+  const check = canBenchResearchTech(benchId, techId, game);
+  if (!check.ok) return check;
+
+  const tech = TECHS.find(t => t.id === techId);
+  if (!tech) return { ok: false, reason: 'unknown_tech' };
+
+  const prev = Number(st.progress[techId]) || 0;
+  const total = getTechWorkTotal(tech);
+  const next = Math.min(total, prev + workAmount);
+  st.progress[techId] = next;
+
+  // 记录正在研习的活跃人员用于画布进度环与 UI 状态条（2 秒自然过期）
+  if (actor && actor.name) {
+    const now = Number(game.elapsed) || 0;
+    const existing = st.activeResearchers.find(r => r.name === actor.name);
+    if (existing) {
+      existing.tx = actor.tx;
+      existing.ty = actor.ty;
+      existing.benchId = benchId;
+      existing.rate = actor.rate || workAmount;
+      existing.until = now + 2.2;
+    } else {
+      st.activeResearchers.push({
+        name: actor.name,
+        role: actor.role || 'disciple',
+        tx: actor.tx,
+        ty: actor.ty,
+        benchId,
+        rate: actor.rate || workAmount,
+        until: now + 2.2,
+      });
+    }
+  }
+
+  if (next >= total) {
+    completeResearchedTech(game, techId);
+    return { ok: true, completed: true, progress: total, total };
+  }
+  return { ok: true, completed: false, progress: next, total };
+}
+
+export function updateResearchSystem(game, dt) {
+  if (!game || !(dt > 0)) return;
+  const st = ensureResearchState(game);
+  const now = Number(game.elapsed) || 0;
+
+  // 清理过期研习人员状态
+  if (st.activeResearchers.length > 0) {
+    st.activeResearchers = st.activeResearchers.filter(r => (r.until || 0) >= now);
+  }
+
+  // 掌门亲自潜心研习驱动
+  const rb = game.player?.researchingBench;
+  if (!rb) return;
+  if (game.activeLayer !== 'surface' || !game.player || game.player.hp <= 0) {
+    stopPlayerResearch(game, false);
+    return;
+  }
+  const world = game.worlds?.surface;
+  const tile = getTile(world, rb.tx, rb.ty, false);
+  const b = tile?.building;
+  if (!b || b.blueprint || b.hostile || !isResearchBenchId(b.id)) {
+    stopPlayerResearch(game, false);
+    return;
+  }
+  const bx = (rb.tx + 0.5) * TILE_SIZE;
+  const by = (rb.ty + 0.5) * TILE_SIZE;
+  if (Math.hypot(game.player.x - bx, game.player.y - by) > 68) {
+    stopPlayerResearch(game, false);
+    return;
+  }
+  if (!st.activeTechId) {
+    stopPlayerResearch(game, false);
+    return;
+  }
+
+  const benchDef = RESEARCH_BENCH_DEFS[b.id];
+  const powerRatio = Number.isFinite(game.power?.ratio) ? game.power.ratio : 1;
+  const benchMult = (!benchDef.needsPower || powerRatio >= 0.25) ? benchDef.speedMult : (benchDef.unpoweredMult ?? 0.3);
+  const realmMult = 1 + (Math.max(0, Number(game.player.realm) || 0) * 0.14);
+  const policyMult = game.activePolicies?.includes('dao_resonance') ? 1.35 : 1.0;
+  const daoMult = game.player.daoSkills?.includes('cyber_root') ? 1.25 : 1.0;
+  const ratePerSec = 9.5 * benchMult * realmMult * policyMult * daoMult;
+
+  const res = contributeResearchWork(game, b.id, ratePerSec * dt, {
+    name: game.player.name || '掌门',
+    role: 'player',
+    tx: rb.tx,
+    ty: rb.ty,
+    rate: ratePerSec,
+  });
+
+  if (!res.ok) {
+    stopPlayerResearch(game, false);
+    return;
+  }
+
+  rb.particleAccum = (rb.particleAccum || 0) + dt;
+  if (rb.particleAccum >= 0.55) {
+    rb.particleAccum = 0;
+    game.spawnParticles?.(bx, by - 10, '#38f9d7', 2);
+  }
+}
+
+// 注册到 SaveMigrator（存入 save.ext.research，零破坏 Schema v5！）与 CoreRegistry 联机命令总线
+SaveMigrator.registerModuleState('research', {
+  serialize(game) {
+    const st = ensureResearchState(game);
+    const cleanProgress = {};
+    for (const [k, v] of Object.entries(st?.progress || {})) {
+      if (Number.isFinite(Number(v)) && Number(v) > 0) {
+        cleanProgress[k] = Math.round(Number(v) * 10) / 10;
+      }
+    }
+    return {
+      activeTechId: st?.activeTechId || null,
+      progress: cleanProgress,
+    };
+  },
+  hydrate(game, data) {
+    const st = ensureResearchState(game);
+    if (!st || !data || typeof data !== 'object') return;
+    st.activeTechId = typeof data.activeTechId === 'string' && TECHS.some(t => t.id === data.activeTechId)
+      ? data.activeTechId
+      : null;
+    st.progress = {};
+    if (data.progress && typeof data.progress === 'object') {
+      for (const [k, v] of Object.entries(data.progress)) {
+        if (TECHS.some(t => t.id === k) && Number.isFinite(Number(v)) && Number(v) >= 0) {
+          st.progress[k] = Number(v);
+        }
+      }
+    }
+    if (st.activeTechId && game.unlockedTechs?.includes(st.activeTechId)) {
+      st.activeTechId = null;
+    }
+  },
+});
+
+CoreRegistry.registerNetCommand('research:select', {
+  executeHost(game, payload) {
+    return selectResearchProject(game, payload?.techId, { fromAuthority: true });
+  },
+});

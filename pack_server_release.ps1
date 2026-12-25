@@ -114,6 +114,7 @@ $ExpectedCoreJsModules = @(
     "realm.js",
     "realmPowers.js",
     "renderer.js",
+    "researchSystem.js",
     "resonance.js",
     "sandboxFusion.js",
     "saveMigrator.js",
@@ -130,6 +131,7 @@ $ExpectedCoreJsModules = @(
     "uiIcons.js",
     "vehicles.js",
     "visualUiCodex.js",
+    "visualUiOverhaul.js",
     "world.js"
 )
 

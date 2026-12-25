@@ -7,6 +7,7 @@ import {
 import { researchTech, evaluateTutorial, hasDaoSkill, unlockDaoSkill } from './strategy.js';
 import { triggerBreakthrough } from './entities.js';
 import * as CoreOverhaul from './coreOverhaul.js';
+import * as ResearchSystem from './researchSystem.js';
 
 const ROMAN_NUMS = ['I', 'II', 'III', 'IV', 'V', 'VI'];
 
@@ -140,32 +141,45 @@ function getTechUnlocks(techId) {
 // =========================================================================
 export function renderGraphicalTechConstellation(ui, bodyEl) {
   const g = ui.game;
+  const rState = ResearchSystem.ensureResearchState(g);
   if (!ui._selectedTechId || !TECHS.some(t => t.id === ui._selectedTechId)) {
-    const firstAvail = TECHS.find(t => !g.unlockedTechs.includes(t.id) && (t.reqs || []).every(r => g.unlockedTechs.includes(r)));
+    const firstAvail = rState?.activeTechId
+      ? TECHS.find(t => t.id === rState.activeTechId)
+      : TECHS.find(t => !g.unlockedTechs.includes(t.id) && (t.reqs || []).every(r => g.unlockedTechs.includes(r)));
     ui._selectedTechId = (firstAvail || TECHS[0])?.id || 'agriculture';
   }
 
   const curEra = ERAS[g.era] || ERAS[0];
-  const sciHave = Math.floor(g.inv.science || 0);
-  const sciIcon = getPixelDataUrl(g, 'science');
+  const builtBenches = ResearchSystem.findBuiltResearchBenches(g, 1);
+  const builtIds = new Set(builtBenches.map(b => b.id));
+  const activeInfo = rState?.activeTechId ? ResearchSystem.getResearchProgressInfo(g, rState.activeTechId) : null;
+  const activeNames = (rState?.activeResearchers || []).map(r => r.name);
 
   const wrap = document.createElement('div');
   wrap.className = 'v6-constellation-shell';
 
-  // 顶部星盘状态栏（极简图标化，零冗长段落）
+  // 顶部星盘状态栏（显示当前正在研习的课题进度 + 三阶研究台建成状态！）
   const topBar = document.createElement('div');
   topBar.className = 'v6-astrolabe-topbar';
+  const benchStatusHtml = Object.values(ResearchSystem.RESEARCH_BENCH_DEFS).map(bd => {
+    const built = builtIds.has(bd.id);
+    const bUrl = getPixelDataUrl(g, bd.id);
+    return `<span class="v6-bench-pill ${built ? 'built' : 'missing'}" title="${ui._esc(bd.desc)}">
+      ${bUrl ? `<img src="${bUrl}" alt="" draggable="false" />` : ''}
+      <span>${ui._esc(bd.name)}</span>
+      <b>${built ? '已建' : '未建'}</b>
+    </span>`;
+  }).join('');
+
   topBar.innerHTML = `
     <div class="v6-astro-era-pill">
       <span class="v6-astro-orb"></span>
       <span>当前纪元：<b>${ui._esc(curEra.name)}</b></span>
-      <span class="v6-astro-progress">${g.unlockedTechs.length} / ${TECHS.length} 星轨已点亮</span>
+      <span class="v6-astro-progress">${g.unlockedTechs.length} / ${TECHS.length} 星轨已悟透</span>
+      ${activeInfo ? `<span class="v6-astro-active-pill">研习中：<b>${ui._esc(activeInfo.tech.name)}</b> ${activeInfo.pct}%${activeNames.length ? `（${ui._esc(activeNames.join('、'))}）` : ''}</span>` : ''}
     </div>
     <div class="v6-astro-legend">
-      <span><i style="background:#facc15;box-shadow:0 0 8px #facc15"></i>已掌握</span>
-      <span><i style="background:#38f9d7;box-shadow:0 0 8px #38f9d7"></i>可点亮</span>
-      <span><i style="background:#475569"></i>待前置</span>
-      <span class="v6-sci-wallet">${sciIcon ? `<img src="${sciIcon}" alt="" />` : ''}<b>${sciHave}</b> 科研灵识</span>
+      ${benchStatusHtml}
     </div>
   `;
   wrap.appendChild(topBar);
@@ -196,14 +210,15 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
   stage.style.width = `${totalW}px`;
   stage.style.height = `${totalH}px`;
 
-  // 纪元天穹柱带
+  // 纪元天穹柱带（清晰标注每纪所需的最低研究台阶位）
   for (let e = 0; e < ERAS.length; e++) {
     const era = ERAS[e];
+    const reqB = ResearchSystem.getRequiredBenchForTech({ era: e });
     const band = document.createElement('div');
     band.className = `v6-era-band ${e === g.era ? 'current' : e < g.era ? 'passed' : ''}`;
     band.style.left = `${e * COL_W + 8}px`;
     band.style.width = `${COL_W - 8}px`;
-    band.innerHTML = `<div class="v6-era-band-title">${ROMAN_NUMS[e] || (e + 1)} · ${ui._esc(era.name.split('·')[1]?.trim() || era.name)}</div>`;
+    band.innerHTML = `<div class="v6-era-band-title">${ROMAN_NUMS[e] || (e + 1)} · ${ui._esc(era.name.split('·')[1]?.trim() || era.name)}<small class="v6-era-bench-tag">需 ${ui._esc(reqB.name)}</small></div>`;
     stage.appendChild(band);
   }
 
@@ -213,7 +228,6 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
   svg.setAttribute('class', 'v6-constellation-svg');
   svg.setAttribute('viewBox', `0 0 ${totalW} ${totalH}`);
 
-  // 固定种子点缀星辰背景，营造深邃天工星盘感
   for (let s = 0; s < 58; s++) {
     const sx = ((s * 173 + 29) % (totalW - 20)) + 10;
     const sy = ((s * 97 + 41) % (totalH - 20)) + 10;
@@ -228,6 +242,7 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
   for (const t of TECHS) {
     const to = posMap[t.id];
     const toDone = g.unlockedTechs.includes(t.id);
+    const toActive = rState?.activeTechId === t.id;
     for (const reqId of (t.reqs || [])) {
       const from = posMap[reqId];
       if (!from || !to) continue;
@@ -243,8 +258,8 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
         const glow = document.createElementNS(svgNS, 'path');
         glow.setAttribute('d', dPath);
         glow.setAttribute('fill', 'none');
-        glow.setAttribute('stroke', toDone ? 'rgba(250,204,21,0.26)' : 'rgba(56,249,215,0.25)');
-        glow.setAttribute('stroke-width', '8');
+        glow.setAttribute('stroke', toDone ? 'rgba(250,204,21,0.26)' : toActive ? 'rgba(56,249,215,0.38)' : 'rgba(56,249,215,0.20)');
+        glow.setAttribute('stroke-width', toActive ? '10' : '8');
         glow.setAttribute('stroke-linecap', 'round');
         svg.appendChild(glow);
       }
@@ -258,7 +273,7 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
         line.setAttribute('stroke-width', '3');
       } else if (fromDone) {
         line.setAttribute('stroke', '#38f9d7');
-        line.setAttribute('stroke-width', '2.6');
+        line.setAttribute('stroke-width', toActive ? '3.2' : '2.4');
         line.setAttribute('stroke-dasharray', '7,5');
         line.setAttribute('class', 'v6-conduit-flow');
       } else {
@@ -271,34 +286,58 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
   }
   stage.appendChild(svg);
 
-  // 底部图形化星轨检视舱（显示所选星辰解锁的全部高清建筑/武器像素图标与一键点亮按钮）
+  // 底部图形化星轨研习检视舱（无一键买断！必须造对应研究台并由门人/掌门亲自研习！）
   const dock = document.createElement('div');
   dock.className = 'v6-tech-inspector-dock';
 
   const renderDock = (techId) => {
-    const t = TECHS.find(x => x.id === techId) || TECHS[0];
-    if (!t) return;
-    const done = g.unlockedTechs.includes(t.id);
-    const canReq = (t.reqs || []).every(r => g.unlockedTechs.includes(r));
-    const affordable = sciHave >= (t.cost || 0);
-    const emblemKey = TECH_EMBLEM_MAP[t.id] || 'science';
-    const emblemUrl = getPixelDataUrl(g, emblemKey);
+    const info = ResearchSystem.getResearchProgressInfo(g, techId) || ResearchSystem.getResearchProgressInfo(g, TECHS[0].id);
+    if (!info) return;
+    const t = info.tech;
+    const emblemUrl = getPixelDataUrl(g, TECH_EMBLEM_MAP[t.id] || 'science');
+    const benchUrl = getPixelDataUrl(g, info.reqBench.id);
     const unlocks = getTechUnlocks(t.id);
     const reqNames = (t.reqs || []).map(rid => TECHS.find(x => x.id === rid)?.name || rid);
 
+    let actionBtnsHtml = '';
+    if (info.done) {
+      actionBtnsHtml = '<button type="button" class="btn-secondary" disabled>已悟透掌握</button>';
+    } else if (!info.reqsMet) {
+      actionBtnsHtml = '<button type="button" class="btn-secondary" disabled>前置星轨未悟透</button>';
+    } else if (info.active) {
+      if (!info.hasBench) {
+        actionBtnsHtml = `<button type="button" class="btn-primary btn-gold" id="v6BuildReqBenchBtn">去营造【${ui._esc(info.reqBench.name)}】</button>`;
+      } else {
+        actionBtnsHtml = `<button type="button" class="btn-primary btn-gold" id="v6GotoBenchStudyBtn">前往【${ui._esc(info.reqBench.name)}】亲自研习</button>`;
+      }
+    } else {
+      actionBtnsHtml = `
+        <button type="button" class="btn-primary btn-gold" id="v6SelectResearchBtn">设为主攻课题</button>
+        ${!info.hasBench ? `<button type="button" class="btn-secondary btn-sm" id="v6BuildReqBenchBtn">先去营造【${ui._esc(info.reqBench.name)}】</button>` : ''}
+      `;
+    }
+
     dock.innerHTML = `
-      <div class="v6-dock-emblem ${done ? 'done' : canReq ? 'avail' : 'locked'}">
+      <div class="v6-dock-emblem ${info.done ? 'done' : info.active ? 'active' : info.reqsMet ? 'avail' : 'locked'}">
         ${emblemUrl ? `<img src="${emblemUrl}" alt="" draggable="false" />` : `<span>${ui._esc(t.icon || '星')}</span>`}
       </div>
       <div class="v6-dock-main">
         <div class="v6-dock-title-row">
           <b>${ui._esc(t.name)}</b>
           <span class="v6-dock-era-tag">${ROMAN_NUMS[t.era] || ''} · ${ui._esc((ERAS[t.era] || ERAS[0]).name)}</span>
-          ${reqNames.length ? `<span class="v6-dock-req-tag">前置：${ui._esc(reqNames.join(' + '))}</span>` : '<span class="v6-dock-req-tag">始祖星轨</span>'}
+          <span class="v6-dock-bench-req ${info.hasBench ? 'ok' : 'lack'}">
+            ${benchUrl ? `<img src="${benchUrl}" alt="" draggable="false" />` : ''}
+            需设施：${ui._esc(info.reqBench.name)}${info.hasBench ? (info.hasPoweredBench ? '（已就绪）' : '（待通电）') : '（尚未建造）'}
+          </span>
+          ${reqNames.length ? `<span class="v6-dock-req-tag">前置：${ui._esc(reqNames.join(' + '))}</span>` : ''}
         </div>
         <div class="v6-dock-desc">${ui._esc(t.desc || '')}</div>
+        <div class="v6-dock-prog-row">
+          <div class="v6-dock-prog-track"><div class="v6-dock-prog-fill ${info.done ? 'done' : ''}" style="width:${info.pct}%"></div></div>
+          <span class="v6-dock-prog-text mono">${info.done ? '100% · 已圆满' : `${Math.floor(info.cur)} / ${info.total} 研习进度 (${info.pct}%)`}</span>
+        </div>
         <div class="v6-dock-unlock-strip">
-          ${unlocks.length > 0 ? unlocks.slice(0, 9).map(u => {
+          ${unlocks.length > 0 ? unlocks.slice(0, 8).map(u => {
             const uUrl = getPixelDataUrl(g, u.id);
             return `<span class="v6-unlock-pill" title="${ui._esc(u.kind)}：${ui._esc(u.name)}">
               ${uUrl ? `<img src="${uUrl}" alt="" draggable="false" />` : ''}
@@ -308,35 +347,60 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
         </div>
       </div>
       <div class="v6-dock-action">
-        <div class="v6-dock-cost ${done ? 'done' : affordable ? 'ok' : 'lack'}">
-          ${done ? '星轨已点亮' : `消耗 ${t.cost} 科研 (${sciHave}/${t.cost})`}
+        <div class="v6-dock-cost ${info.done ? 'done' : info.active ? 'ok' : info.hasBench ? 'ok' : 'lack'}">
+          ${info.done ? '星轨已悟透' : info.active ? (info.hasBench ? '门人研习中 · 掌门可按 [F] 加速' : '等待建造对应研究台') : '选定后需在研究台实景研习'}
         </div>
-        <button type="button" class="${!done && canReq ? 'btn-primary btn-gold' : 'btn-secondary'}" id="v6TechResearchBtn" ${done || !canReq ? 'disabled' : ''}>
-          ${done ? '已掌握' : canReq ? (affordable ? '点亮此星轨' : '科研不足') : '前置未点亮'}
-        </button>
+        ${actionBtnsHtml}
       </div>
     `;
-    const btn = dock.querySelector('#v6TechResearchBtn');
-    if (btn && !done && canReq) {
-      btn.addEventListener('click', () => {
-        if (researchTech(g, t.id)) {
-          evaluateTutorial(g);
-          ui.renderModal();
+
+    dock.querySelector('#v6SelectResearchBtn')?.addEventListener('click', () => {
+      const res = ResearchSystem.selectResearchProject(g, t.id);
+      if (res?.ok) {
+        evaluateTutorial(g);
+        ui.renderModal();
+      }
+    });
+    dock.querySelector('#v6BuildReqBenchBtn')?.addEventListener('click', () => {
+      const reqId = info.reqBench.id;
+      const bDef = BUILDINGS[reqId];
+      if (bDef?.reqTech && !g._devGodMode && !g.hasTech?.(bDef.reqTech)) {
+        const reqTName = TECHS.find(x => x.id === bDef.reqTech)?.name || bDef.reqTech;
+        g.toast?.(`需先悟透前置科技【${reqTName}】方可解锁建造【${info.reqBench.name}】！`, 'warn');
+        return;
+      }
+      g.activeBlueprint = null;
+      g.blueprintCaptureBox = null;
+      g.buildSelection = reqId;
+      ui.closeModal();
+      g.audio?.play?.('click');
+      g.toast?.(`已选定建造【${info.reqBench.name}】，左键放置在营地平地后即可由门人或掌门按 [F] 研习！`, 'good');
+    });
+    dock.querySelector('#v6GotoBenchStudyBtn')?.addEventListener('click', () => {
+      const benches = ResearchSystem.findBuiltResearchBenches(g, info.reqBench.tier);
+      if (benches.length > 0) {
+        const b0 = benches[0];
+        if (g.player && g.activeLayer === 'surface') {
+          g.player.x = (b0.tx + 0.5) * 32;
+          g.player.y = (b0.ty + 1.1) * 32;
+          if (g.camera) { g.camera.x = g.player.x; g.camera.y = g.player.y; }
+          ResearchSystem.startPlayerResearchAtBench(g, b0.tx, b0.ty);
         }
-      });
-    }
+        ui.closeModal();
+      }
+    });
   };
 
-  // 绘制每一颗圆形星辰徽章节点（以大尺寸像素图标与发光星环为核心，告别纯文字方块！）
+  // 绘制每一颗圆形星辰徽章节点（研习中的星辰带有动态 SVG 进度光环与百分比！）
   const nodeEls = new Map();
+  const ringCirc = 2 * Math.PI * 27;
   for (const t of TECHS) {
     const pos = posMap[t.id];
-    const done = g.unlockedTechs.includes(t.id);
-    const canReq = (t.reqs || []).every(r => g.unlockedTechs.includes(r));
-    const affordable = sciHave >= (t.cost || 0);
-    const stateCls = done ? 'done' : canReq ? (affordable ? 'ready' : 'available') : 'locked';
+    const info = ResearchSystem.getResearchProgressInfo(g, t.id);
+    const stateCls = info.done ? 'done' : info.active ? 'researching' : info.reqsMet ? 'available' : 'locked';
     const emblemUrl = getPixelDataUrl(g, TECH_EMBLEM_MAP[t.id] || 'science');
     const unlocks = getTechUnlocks(t.id).slice(0, 3);
+    const ringOff = (ringCirc * (1 - (info.pct || 0) / 100)).toFixed(1);
 
     const orb = document.createElement('div');
     orb.className = `v6-star-node ${stateCls} ${ui._selectedTechId === t.id ? 'selected' : ''}`;
@@ -345,9 +409,14 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
     orb.style.top = `${pos.cy - 42}px`;
     orb.innerHTML = `
       <div class="v6-star-medallion">
-        <div class="v6-star-ring"></div>
+        ${info.active || (info.pct > 0 && !info.done) ? `
+          <svg class="v6-star-prog-ring" viewBox="0 0 60 60">
+            <circle cx="30" cy="30" r="27" fill="none" stroke="rgba(56,249,215,0.22)" stroke-width="3.5"/>
+            <circle cx="30" cy="30" r="27" fill="none" stroke="#38f9d7" stroke-width="3.5" stroke-linecap="round"
+                    stroke-dasharray="${ringCirc.toFixed(1)}" stroke-dashoffset="${ringOff}" transform="rotate(-90 30 30)"/>
+          </svg>` : '<div class="v6-star-ring"></div>'}
         ${emblemUrl ? `<img class="v6-star-icon" src="${emblemUrl}" alt="" draggable="false" />` : `<span class="v6-star-glyph">${ui._esc(t.icon)}</span>`}
-        <span class="v6-star-cost-badge">${done ? '◆' : t.cost}</span>
+        <span class="v6-star-cost-badge">${info.done ? '◆' : info.active ? `${info.pct}%` : info.pct > 0 ? `${info.pct}%` : `T${info.reqBench.tier}`}</span>
       </div>
       <div class="v6-star-label">${ui._esc(t.name)}</div>
       <div class="v6-star-mini-unlocks">
@@ -365,12 +434,10 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
         el.classList.toggle('selected', id === t.id);
       }
       renderDock(t.id);
-      // 再次点击可研究节点（或直接点击已高亮的可点亮星辰）直接触发研究，操作行云流水！
-      if ((alreadySel || affordable) && !done && canReq) {
-        if (researchTech(g, t.id)) {
-          evaluateTutorial(g);
-          ui.renderModal();
-        }
+      // 再次点击可研星辰：直接设为主攻课题（绝不消耗点数秒解！）
+      if (alreadySel && !info.done && info.reqsMet && !info.active) {
+        ResearchSystem.selectResearchProject(g, t.id);
+        ui.renderModal();
       }
     });
     nodeEls.set(t.id, orb);

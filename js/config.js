@@ -691,9 +691,20 @@ export const BUILDINGS = {
     sizeW: 1, sizeH: 1, hp: 140, cost: { wood: 8, stone: 4 },
     desc: '1×1 牧场核心件！置于灵木围栏或墙体围成的封闭区域内，自动激活【灵兽牧场】（驯兽效率 +50%，灵兽安心栖息）！',
   },
+  research_bench: {
+    id: 'research_bench', name: '太初研习台', cat: 'colony', icon: '研', solid: true, isResearchBench: true, researchTier: 1,
+    sizeW: 1, sizeH: 1, hp: 200, cost: { wood: 16, stone: 10 },
+    desc: '一阶基础研究台（免通电）！在【演化树 K】选定第一至二纪课题后，可由门人入驻或掌门按 [F] 亲自潜心研习解锁科技！',
+  },
   academy: {
-    id: 'academy', name: '天工悟道书院', cat: 'colony', icon: '书', solid: true, light: 120, powerUse: 5,
-    hp: 280, cost: { wood: 20, stone: 16, spirit_stone: 4 }, scienceRate: 2.2, desc: '持续产出【悟道科研点】，门人入驻效率翻倍！',
+    id: 'academy', name: '天工悟道书院', cat: 'colony', icon: '书', solid: true, light: 120, powerUse: 5, isResearchBench: true, researchTier: 2,
+    hp: 280, cost: { wood: 20, stone: 16, spirit_stone: 4 }, scienceRate: 2.2,
+    desc: '二阶进阶书院研究台！支持研习第一至四纪（含天工蒸汽与灵能电气）科技，通电后门人及掌门研习效率提升至 1.55 倍！',
+  },
+  hi_tech_research_bench: {
+    id: 'hi_tech_research_bench', name: '星枢精密研究台', cat: 'factory', icon: '枢', solid: true, light: 140, powerUse: 18, isResearchBench: true, researchTier: 3,
+    sizeW: 1, sizeH: 1, hp: 340, reqTech: 'electric_qi', cost: { iron: 16, copper: 12, chip: 4, spirit_stone: 8 },
+    desc: '三阶灵电精密研究台！接入电网后可研习全部六纪（含赛博修仙与星海量子大道）终极科技，研习速率高达 2.25 倍！',
   },
   sprinkler: {
     id: 'sprinkler', name: '青玉洒水器', cat: 'farming', icon: '水', solid: false, isSprinkler: true, waterRadius: 1,

@@ -3,6 +3,7 @@ import { BEAST_SPECIES, BUILDINGS, CROPS, ITEMS, ITEM_CATEGORY_META, ITEM_CATEGO
 import * as Ranching from './ranching.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as ColonySim from './colonySim.js';
+import * as ResearchSystem from './researchSystem.js';
 import { ARTISAN_MACHINE_RULES, PASTORAL_BUILDINGS } from './pastoralCatalog.js';
 import {
   SPRINKLER_INTERVAL_SEC, SPRINKLER_RADII,
@@ -785,6 +786,18 @@ export class ColonyHudController {
         ui.artisanCollect = action('收取成品', () => this.collectPastoralMachine(sel), 'primary');
         ui.artisanCollect.dataset.artisanAction = 'collect';
       }
+      if (ResearchSystem.isResearchBenchId(b.id)) {
+        ui.researchSelfBtn = action('亲自潜心研习', () => {
+          const res = ResearchSystem.startPlayerResearchAtBench(g, sel.tx, sel.ty);
+          if (res?.ok) {
+            g.ui?.updateHud?.();
+          }
+          this.refreshInspector();
+        }, 'primary');
+        action('切换星轨课题', () => {
+          g.ui?.openModal?.('tech', 'tree');
+        });
+      }
       if (b.id === 'butcher_table') {
         ui.butcherBtn = action('屠宰分解', () => {
           const onRes = (res) => {
@@ -1426,7 +1439,19 @@ export class ColonyHudController {
           }
         } else {
           this.row('耐久', hp, d.hp / (d.maxHp || def.hp || 100));
-          if (d.id === 'butcher_table') {
+          if (ResearchSystem.isResearchBenchId(d.id)) {
+            const bDef = ResearchSystem.RESEARCH_BENCH_DEFS[d.id];
+            const stR = ResearchSystem.ensureResearchState(g);
+            const info = stR?.activeTechId ? ResearchSystem.getResearchProgressInfo(g, stR.activeTechId) : null;
+            this.row('研究阶位', `最高支持第 ${(bDef?.maxEra ?? 1) + 1} 纪 · 速率 ×${(bDef?.speedMult || 1).toFixed(2)}`);
+            if (info) {
+              this.row('当前课题', `${info.tech.name} (${info.pct}%)`, info.pct / 100);
+            } else {
+              this.row('当前课题', '尚未选定（点击「切换星轨课题」）');
+            }
+            const workers = (stR?.activeResearchers || []).filter(r => r.tx === tx && r.ty === ty).map(r => r.name);
+            this.row('台前研习', workers.length ? workers.join('、') : '空闲（靠近按 F 或等待门人入驻）');
+          } else if (d.id === 'butcher_table') {
             const sum = Ranching.getHeldCarcassSummary ? Ranching.getHeldCarcassSummary(g) : null;
             const heldTxt = sum?.total > 0
               ? Object.entries(sum.byId).filter(([, n]) => n > 0).map(([cid, n]) => `${itemName(cid)}×${n}`).join(' · ')

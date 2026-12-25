@@ -1,5 +1,5 @@
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
-import { TILE_SIZE, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, getBuildingFootprint } from './config.js';
+import { TILE_SIZE, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, TECHS, getBuildingFootprint } from './config.js';
 import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
 import { showsBossBar } from './entities.js';
 import { drawLandmarks } from './landmarks.js';
@@ -4835,6 +4835,38 @@ export class PixelRenderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('远古遗迹密室 · 慎破石墙', px, py - 1);
+      }
+    }
+
+    // 5) 实景研究台实时研习进度条与青玉符环（掌门或门人正在台前研习时显现）
+    const rState = game.research;
+    if (rState?.activeTechId && Array.isArray(rState.activeResearchers) && rState.activeResearchers.length > 0) {
+      const drawnBenches = new Set();
+      const tDef = TECHS.find(t => t.id === rState.activeTechId);
+      const tot = Math.max(45, Math.round((tDef?.cost || 25) * 3.6));
+      for (const act of rState.activeResearchers) {
+        if (!act || !Number.isFinite(act.tx) || !Number.isFinite(act.ty)) continue;
+        if (act.tx < minTx - 1 || act.tx > maxTx + 1 || act.ty < minTy - 1 || act.ty > maxTy + 1) continue;
+        const bk = `${act.tx},${act.ty}`;
+        if (drawnBenches.has(bk)) continue;
+        drawnBenches.add(bk);
+        const px = (act.tx + 0.5) * TILE_SIZE;
+        const py = act.ty * TILE_SIZE - 10;
+        const curProg = Number(rState.progress?.[rState.activeTechId]) || 0;
+        const pct = Math.max(0.02, Math.min(1, curProg / tot));
+        ctx.fillStyle = 'rgba(9, 15, 28, 0.88)';
+        ctx.fillRect(px - 24, py - 5, 48, 7);
+        ctx.fillStyle = '#38f9d7';
+        ctx.fillRect(px - 23, py - 4, Math.round(46 * pct), 5);
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px - 24, py - 5, 48, 7);
+        const a0 = (elapsed * 2.4) % (Math.PI * 2);
+        ctx.strokeStyle = 'rgba(56, 249, 215, 0.6)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, act.ty * TILE_SIZE + 12, 16, a0, a0 + Math.PI * 0.75);
+        ctx.stroke();
       }
     }
     ctx.restore();

@@ -43,6 +43,7 @@ import * as BossPatterns from './bossPatterns.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
+import * as ResearchSystem from './researchSystem.js';
 import * as CoreOverhaul from './coreOverhaul.js';
 import {
   executeArsenalWeaponAttack,
@@ -6094,7 +6095,7 @@ export function updateDisciples(game, dt) {
               && Farming.discipleSeed(game, t, 'rice'))
           );
         case 'research':
-          return prios.craft > 0 && t.building?.id === 'academy' && !t.building.blueprint;
+          return (prios.craft > 0 || (d.colonyWorkPriorities?.research || 0) > 0) && ResearchSystem.isResearchBenchId(t.building?.id) && !t.building.blueprint;
         case 'mine':
           return prios.mine > 0 && (!!t.rock || !!t.resource) && !t.building;
         case 'chop':
@@ -6193,9 +6194,19 @@ export function updateDisciples(game, dt) {
           if (farmTile) candidates.push({ jobKey: 'farm', kind: 'farm', tx: farmTile.x, ty: farmTile.y });
         }
 
-        // (e) 书院研学 (craft)
-        if (prios.craft > 0 && (d.trait.id === 'genius' || prios.craft === 1)) {
-          const acadTile = findNearestBuildingTask(world, d.x, d.y, 18, (t) => t.building?.id === 'academy' && !t.building.blueprint);
+        // (e) 研习台/书院潜心科研（有激活课题时优先自动寻找匹配阶位的研究台入驻研习！）
+        const wantsResearch = (d.colonyWorkPriorities?.research || 0) > 0 || (prios.craft > 0 && (d.trait?.id === 'genius' || prios.craft === 1));
+        const activeTechId = game.research?.activeTechId || null;
+        if (wantsResearch) {
+          const reqTier = activeTechId ? (ResearchSystem.getRequiredBenchForTech(activeTechId)?.tier || 1) : 1;
+          const acadTile = findNearestBuildingTask(world, d.x, d.y, 26, (t) => {
+            const bid = t.building?.id;
+            if (!bid || t.building.blueprint || t.building.hostile || !ResearchSystem.isResearchBenchId(bid)) return false;
+            const bDef = ResearchSystem.RESEARCH_BENCH_DEFS[bid];
+            if (!bDef) return false;
+            if (activeTechId) return bDef.tier >= reqTier;
+            return bid === 'academy';
+          });
           if (acadTile) candidates.push({ jobKey: 'craft', kind: 'research', tx: acadTile.x, ty: acadTile.y });
         }
 
@@ -6548,9 +6559,12 @@ export function updateDisciples(game, dt) {
       }
     } else if (curTask?.kind === 'research') {
       const acadTile = getTile(world, curTask.tx, curTask.ty, false);
-      if (acadTile?.building?.id === 'academy') {
+      if (acadTile?.building && !acadTile.building.blueprint && ResearchSystem.isResearchBenchId(acadTile.building.id)) {
+        const bId = acadTile.building.id;
         const tx = acadTile.x * TILE_SIZE + 16, ty = acadTile.y * TILE_SIZE + 36;
-        d.state = '潜心悟道科研';
+        const activeId = game.research?.activeTechId || null;
+        const activeTech = activeId ? CFG.TECHS?.find(t => t.id === activeId) : null;
+        d.state = activeTech ? `研习：${activeTech.name}` : '潜心悟道科研';
         if (Math.hypot(tx - d.x, ty - d.y) > 36) {
           stepToward(world, d, tx, ty, d.speed * dt);
         } else {
@@ -6559,7 +6573,24 @@ export function updateDisciples(game, dt) {
           const relicSciMult = getCosmicRelicModifiers(game)?.sciMult || 1.0;
           const ecoSciMult = getSafeEcoModifiers(game).sciMult;
           const caveCultMult = getCaveCultivationMult(game, d.x, d.y);
-          game.addItem('science', 1.6 * (d.trait.sciMult || 1) * levelMult * cyberSciMult * grandSciMult * relicSciMult * ecoSciMult * dt);
+          const intelLv = Number(d.skills?.intellectual ?? 6);
+          const benchDef = ResearchSystem.RESEARCH_BENCH_DEFS[bId];
+          const powerRatio = Number.isFinite(game.power?.ratio) ? game.power.ratio : 1;
+          const benchMult = (!benchDef?.needsPower || powerRatio >= 0.25) ? (benchDef?.speedMult || 1) : (benchDef?.unpoweredMult ?? 0.35);
+          const policyMult = game.activePolicies?.includes('dao_resonance') ? 1.35 : 1.0;
+          const researchRate = (4.2 + intelLv * 0.45) * (d.trait?.sciMult || 1) * levelMult * benchMult * cyberSciMult * grandSciMult * relicSciMult * ecoSciMult * policyMult;
+          if (activeId) {
+            ResearchSystem.contributeResearchWork(game, bId, researchRate * dt, {
+              name: d.name || '门人',
+              role: 'disciple',
+              tx: acadTile.x,
+              ty: acadTile.y,
+              rate: researchRate,
+            });
+          }
+          if (bId === 'academy') {
+            game.addItem('science', 1.6 * (d.trait?.sciMult || 1) * levelMult * cyberSciMult * grandSciMult * relicSciMult * ecoSciMult * dt);
+          }
           gainDiscipleXp(game, d, 3.5 * caveCultMult * dt);
         }
         continue;

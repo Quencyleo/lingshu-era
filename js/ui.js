@@ -70,6 +70,18 @@ import {
   renderIllustratedBestiaryCodex,
 } from './visualUiCodex.js';
 import {
+  renderPrestigeCharacterSheet,
+  renderGraphicalBuildVault,
+  renderGraphicalCraftForge,
+  renderGraphicalEraTimeline,
+  renderGraphicalPolicyHall,
+  renderGraphicalOfferingAltars,
+  renderGraphicalAchievementsHall,
+  renderGraphicalArmyDock,
+  renderGraphicalRoomsConstellation,
+  renderGraphicalStorytellerAltar,
+} from './visualUiOverhaul.js';
+import {
   renderGroundedAerospaceHubPanel,
   purchaseShipWithCredits,
 } from './starportIndustry.js';
@@ -3693,6 +3705,8 @@ export class UIManager {
     this.game._cancelTransientActions?.();
     this.game._cancelQHoldWheel?.();
     this.game._resetSwordCharge?.();
+    // 打开中央全屏卷轴时自动收起左下建造抽屉，杜绝双层界面叠压
+    this.game.colonyHud?.dispatch?.({ type: 'CLOSE_ARCHITECT' });
     this._manualRevealedUiKeys.add(name);
     this._justUnlocked.delete(name);
     if (tab) this._manualRevealedUiKeys.add(`tab:${name}:${tab}`);
@@ -3841,7 +3855,7 @@ export class UIManager {
         this.currentTab = fullTech ? 'tree' : 'dao';
       }
       this._renderTabs(tabsEl, tabs);
-      if (this.currentTab === 'achievements') renderAchievementsPanel(bodyEl, this.game);
+      if (this.currentTab === 'achievements') renderGraphicalAchievementsHall(this, bodyEl, this.game);
       else if (this.currentTab === 'bestiary') this._renderBestiaryBody(bodyEl);
       else if (this.currentTab === 'bundles') this._renderOfferingBundlesBody(bodyEl);
       else this._renderTechBody(bodyEl, this.currentTab);
@@ -3941,7 +3955,7 @@ export class UIManager {
       ];
       this.currentTab = this.currentTab || 'pillars';
       this._renderTabs(tabsEl, tabs);
-      if (this.currentTab === 'achievements') renderAchievementsPanel(bodyEl, this.game);
+      if (this.currentTab === 'achievements') renderGraphicalAchievementsHall(this, bodyEl, this.game);
       else if (this.currentTab === 'bestiary') this._renderBestiaryBody(bodyEl);
       else if (this.currentTab === 'pastoral') this._renderPastoralCodexBody(bodyEl);
       else if (this.currentTab === 'chronicle') this._renderFortressChronicleBody(bodyEl);
@@ -5480,6 +5494,10 @@ export class UIManager {
   }
 
   _renderBuildBody(bodyEl, tab) {
+    return renderGraphicalBuildVault(this, bodyEl, tab);
+  }
+
+  _renderBuildBodyLegacyUnused(bodyEl, tab) {
     const g = this.game;
     const tp = g.factoryThroughput || { itemsPerMin: 0, deliveredPerMin: 0, beltMovesPerMin: 0, activeMachines: 0, droneCount: 0 };
     const delivered = Math.round(tp.deliveredPerMin ?? tp.itemsPerMin ?? 0);
@@ -5749,6 +5767,10 @@ export class UIManager {
   }
 
   _renderCraftBody(bodyEl, tab) {
+    return renderGraphicalCraftForge(this, bodyEl, tab);
+  }
+
+  _renderCraftBodyLegacyUnused(bodyEl, tab) {
     const g = this.game;
     if (tab === 'weapons' || tab === 'armors') {
       bodyEl.appendChild(this._createLoadoutBar());
@@ -6206,6 +6228,14 @@ export class UIManager {
     }
     if (tab === 'dao') {
       renderGraphicalMeridianCultivation(this, bodyEl);
+      return;
+    }
+    if (tab === 'era') {
+      renderGraphicalEraTimeline(this, bodyEl);
+      return;
+    }
+    if (tab === 'policies' || tab !== 'tree_legacy_unused') {
+      renderGraphicalPolicyHall(this, bodyEl);
       return;
     }
     if (tab === 'tree_legacy_unused') {
@@ -6694,6 +6724,10 @@ export class UIManager {
   _renderColonyBody(bodyEl, tab) {
     const g = this.game;
     if (tab === 'army') {
+      renderGraphicalArmyDock(this, bodyEl);
+      return;
+    }
+    if (tab === 'army_legacy_unused') {
       const soldiers = g.disciples.filter(d => d.hp > 0 && (d.role === 'soldier' || d.unitClass));
       const banner = document.createElement('div');
       banner.className = 'tree-header-bar';
@@ -9834,8 +9868,12 @@ export class UIManager {
     }
   }
 
-  // ===== [U] 角色 · 个人属性（两栏：掌门风采/穿戴装备/灵器工具 | 四维状态/核心属性/生效增益/道技） =====
+  // ===== [U] 角色 · 个人属性（尊享 RPG 纸娃娃神殿 · 8 神槽环绕 · 综合战力 · 六维雷达） =====
   _renderProfileBody(bodyEl) {
+    return renderPrestigeCharacterSheet(this, bodyEl);
+  }
+
+  _renderProfileBodyLegacyUnused(bodyEl) {
     if (!bodyEl) return;
     const g = this.game;
     const p = g?.player;
@@ -11286,6 +11324,10 @@ export class UIManager {
 
   // ===== 宗门房间评分、室温与低温冷库总览 =====
   _renderColonyRoomsTab(bodyEl) {
+    return renderGraphicalRoomsConstellation(this, bodyEl);
+  }
+
+  _renderColonyRoomsTabLegacyUnused(bodyEl) {
     const g = this.game;
     const cs = ColonySim.ensureColonySimState(g);
     const rooms = ColonySim.scanRoomsAndTemperatures(g);
@@ -11394,6 +11436,10 @@ export class UIManager {
 
   // ===== 宗门叙事者切换 + 财富统计 + 事件编年 =====
   _renderColonyStorytellerTab(bodyEl) {
+    return renderGraphicalStorytellerAltar(this, bodyEl);
+  }
+
+  _renderColonyStorytellerTabLegacyUnused(bodyEl) {
     const g = this.game;
     const cs = ColonySim.ensureColonySimState(g);
     const wealth = ColonySim.computeColonyWealth(g);
@@ -15537,6 +15583,10 @@ export class UIManager {
   }
 
   _renderOfferingBundlesBody(bodyEl) {
+    return renderGraphicalOfferingAltars(this, bodyEl);
+  }
+
+  _renderOfferingBundlesBodyLegacyUnused(bodyEl) {
     const g = this.game;
     const sf = SandboxFusion.ensureSandboxFusionState(g);
     const doneCount = SandboxFusion.getCompletedBundleIds(g).length;

@@ -2100,5 +2100,75 @@ export function registerHdSprites(bank) {
     bank.items.tool_pick = bank.items.tool_pick_t0;
     bank.items.tool_axe = bank.items.tool_axe_t0;
     bank.items.tool_hoe = bank.items.tool_hoe_t0;
+
+    // 7) 三阶科研设施 Hi-Bit 64x72 精灵（遵循左上光照 (-0.6,-0.7)、botPad=3、零枕形阴影）
+    const TM = PALETTES.timber;
+    const ST = PALETTES.stone;
+    const BZ = PALETTES.bronze;
+    const GD = PALETTES.gold;
+    const JD = PALETTES.jade;
+    const IK = PALETTES.ink;
+    const PA = ramp('#e6d9bc', { warm: '#fff6e0', cool: '#6c5a42' });
+
+    // 一阶：太初研习台（宋式木石书案 + 展开灵图卷轴 + 砚台铜罗盘 + 书简，无自发光）
+    bank.buildings.research_bench = makeHdSprite(64, 72, 32, 36, (s) => {
+      // 底层青石地台 (part 1, botPad=3 -> y=68)
+      s.box25D(8, 53, 48, 12, 4, ST, 1, MAT.SOLID);
+      // 四柱木案腿与横枨 (part 2)
+      s.rect(11, 42, 5, 17, TM.b, 2, MAT.SOLID);
+      s.rect(11, 42, 2, 17, TM.lt, 2, MAT.SOLID);
+      s.rect(48, 42, 5, 17, TM.dk, 2, MAT.SOLID);
+      s.rect(15, 48, 34, 4, TM.md, 2, MAT.SOLID);
+      // 厚实榆木案面（左上受天光偏暖亮，右下偏暗）(part 3)
+      s.box25D(7, 30, 50, 16, 6, TM, 3, MAT.SOLID);
+      s.rect(9, 31, 44, 2, TM.hi, 3, MAT.SOLID);
+      // 展开的宣纸星图卷轴 (part 4)
+      s.rect(14, 29, 24, 12, PA.b, 4, MAT.SOLID);
+      s.rect(14, 29, 20, 4, PA.hi, 4, MAT.SOLID);
+      s.rect(14, 38, 24, 3, PA.md, 4, MAT.SOLID);
+      // 卷轴青铜轴头与星轨墨线
+      s.rect(12, 28, 3, 14, BZ.lt, 5, MAT.METAL);
+      s.rect(37, 28, 3, 14, BZ.md, 5, MAT.METAL);
+      s.line(17, 32, 26, 36, JD.md, 5, MAT.SOLID, { w: 1, pp: true });
+      s.line(26, 36, 34, 32, JD.b, 5, MAT.SOLID, { w: 1, pp: true });
+      s.rect(25, 35, 2, 2, GD.hi, 5, MAT.SPARKLE);
+      // 右侧黄铜浑仪罗盘 + 砚台书简 (part 6)
+      s.disc(46, 32, 5.2, 5.2, BZ.md, 6, MAT.METAL);
+      s.disc(45.2, 31.2, 4.0, 4.0, BZ.lt, 6, MAT.METAL);
+      s.disc(45.5, 31.5, 2.2, 2.2, JD.lt, 6, MAT.CRYSTAL);
+      s.px(44, 30, '#ffffff', 6, MAT.SPARKLE);
+      // 案前朱漆垂帘铭牌
+      s.rect(24, 44, 16, 11, PALETTES.lacquer.md, 7, MAT.SOLID);
+      s.rect(25, 44, 12, 3, PALETTES.lacquer.lt, 7, MAT.SOLID);
+      s.rect(29, 47, 6, 4, GD.lt, 7, MAT.METAL);
+    }, { profile: 'building' });
+
+    // 三阶：星枢精密研究台（玄铁精钢主控台 + 双侧仪表盘 + 悬浮青玉全息星棱，稀疏自发光）
+    const PL = ramp('#4c6a84', { warm: '#b8d7f0', cool: '#182436' });
+    bank.buildings.hi_tech_research_bench = makeHdSprite(64, 72, 32, 36, (s) => {
+      // 重型玄铁八角底座 (part 1, botPad=3 -> y=68)
+      s.box25D(6, 51, 52, 13, 4, IK, 1, MAT.METAL);
+      s.rect(8, 52, 44, 2, PL.lt, 1, MAT.METAL);
+      // 精密机箱主体与左右散热栅格 (part 2)
+      s.box25D(8, 32, 48, 24, 6, PL, 2, MAT.METAL);
+      s.rect(10, 33, 40, 3, PL.hi, 2, MAT.METAL);
+      // 左右金色铜管导管 (part 3)
+      s.rect(9, 40, 6, 12, BZ.b, 3, MAT.METAL);
+      s.rect(9, 40, 3, 12, BZ.hi, 3, MAT.METAL);
+      s.rect(49, 40, 6, 12, BZ.dk, 3, MAT.METAL);
+      // 控制台微亮屏幕与键盘区 (part 4)
+      s.rect(18, 41, 28, 9, IK.dk, 4, MAT.SOLID);
+      s.rect(20, 43, 10, 4, JD.b, 4, MAT.EMISSIVE);
+      s.rect(34, 43, 8, 2, GD.lt, 4, MAT.EMISSIVE);
+      // 中央悬浮全息青玉星棱与双轨仪环 (part 5)
+      s.box25D(22, 26, 20, 8, 3, BZ, 5, MAT.METAL);
+      s.disc(32, 17, 7.2, 9.2, JD.b, 6, MAT.CRYSTAL | MAT.EMISSIVE);
+      s.disc(31, 15.5, 5.0, 6.6, JD.lt, 6, MAT.CRYSTAL | MAT.EMISSIVE);
+      s.disc(30, 14, 2.8, 3.6, JD.hi, 6, MAT.CRYSTAL | MAT.EMISSIVE);
+      s.rect(29, 12, 2, 2, '#ffffff', 6, MAT.SPARKLE);
+      // 仪环斜弧（顶部左亮右暗）
+      s.curve(18, 22, 32, 10, 46, 22, GD.lt, { part: 7, mat: MAT.METAL, r: 1 });
+      s.curve(20, 23, 32, 28, 44, 23, BZ.b, { part: 7, mat: MAT.METAL, r: 1 });
+    }, { profile: 'building' });
   }
 }

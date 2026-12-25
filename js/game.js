@@ -62,6 +62,7 @@ import * as BossPatterns from './bossPatterns.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
+import * as ResearchSystem from './researchSystem.js';
 import * as CoreOverhaul from './coreOverhaul.js';
 import {
   playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue,
@@ -1958,6 +1959,7 @@ class LingShuGame {
       csInit.storyteller = resolvedColonyStoryteller;
     }
     ColonySim.stampAncientDanger(this);
+    ResearchSystem.ensureResearchState(this);
     this.coreOverhaul = null;
     CoreOverhaul.ensureCoreOverhaulState(this);
     CoreOverhaul.reconcilePocketAndStorage(this);
@@ -6644,6 +6646,27 @@ class LingShuGame {
             act = { kind: 'ruin', key: 'F', label: `搜刮 ${t.ruin.name || '现代废墟'}`, target: t, prio: 1 };
           } else if (t.ruin && t.ruin.looted && !t.ruin.disassembled && (this._devGodMode || this.isUnlocked('scavenge_mod'))) {
             act = { kind: 'ruin_disassemble', key: 'F', label: `精密拆解 ${t.ruin.name || '旧世废墟'} 零件`, target: t, prio: 3 };
+          } else if (ResearchSystem.isResearchBenchId(bId) && !bTile.building.blueprint) {
+            const rtx = bAnchor?.tx ?? (ptx + dx);
+            const rty = bAnchor?.ty ?? (pty + dy);
+            const isHere = p.researchingBench && p.researchingBench.tx === rtx && p.researchingBench.ty === rty;
+            const actId = this.research?.activeTechId;
+            const actTech = actId ? Config.TECHS.find(t => t.id === actId) : null;
+            const bName = ResearchSystem.RESEARCH_BENCH_DEFS[bId]?.name || '研究台';
+            act = {
+              kind: 'research_bench',
+              key: 'F',
+              label: isHere
+                ? `起身结束研习（${bName}）`
+                : actTech
+                  ? `亲自研习【${actTech.name}】（${bName}）`
+                  : `使用【${bName}】开始研习科技`,
+              target: bTile,
+              tx: rtx,
+              ty: rty,
+              variant: 'merchant',
+              prio: 1.4,
+            };
           } else if ((bId === 'sect_palace' || bId === 'palace') && !bTile.building.blueprint) {
             act = {
               kind: 'sect_palace',
@@ -6921,6 +6944,10 @@ class LingShuGame {
       return;
     }
 
+    if (primary.kind === 'research_bench') {
+      ResearchSystem.startPlayerResearchAtBench(this, primary.tx, primary.ty);
+      return;
+    }
     if (primary.kind === 'tomb_chest') {
       if (typeof Entities.lootTombChest === 'function') {
         Entities.lootTombChest(this, primary.target);
@@ -11250,6 +11277,9 @@ class LingShuGame {
 
         // 脚步扬尘微粒（每 ~0.22s 随地形色飘起轻尘）
         const movedDist = Math.hypot(this.player.x - prevPx, this.player.y - prevPy);
+        if (movedDist > 0.6 && this.player.researchingBench) {
+          ResearchSystem.stopPlayerResearch(this, false);
+        }
         if (movedDist > 0.6 && !this.player.seatedAtPalace) {
           this._footstepTimer = (this._footstepTimer || 0) + rawDt;
           if (this._footstepTimer >= 0.22) {
@@ -11279,6 +11309,7 @@ class LingShuGame {
             try { LivingWorld.updateLivingWorld?.(this, subDt); } catch (_) {}
             try { ColonySim.updateColonySim?.(this, subDt); } catch (_) {}
           }
+          try { ResearchSystem.updateResearchSystem?.(this, subDt); } catch (_) {}
           try { CoreOverhaul.updateCoreOverhaul?.(this, subDt); } catch (_) {}
           if (!suppressGuestSpawns) {
             updateDisciples(this, subDt);
