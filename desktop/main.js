@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 65;
+const CORE_JS_MODULE_COUNT = 71;
 const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
@@ -235,6 +235,10 @@ const VALID_TERRAINS = new Set([
   'ruins_plain', 'ruin_floor', 'ruin_wall', 'courtyard', 'lava_moat',
   'poison_moat', 'void_space', 'space_deck',
   'glassed_crater', 'reclaimed_land', 'spirit_rift',
+  'rich_loam', 'jungle_moss', 'swamp_mud', 'savanna', 'desert_sand',
+  'red_sandstone', 'taiga_floor', 'glacier_ice', 'volcanic_ash', 'beach_sand',
+  'meadow', 'forest_floor', 'deep_water', 'red_canyon', 'fungus_floor',
+  'lava', 'basalt', 'magma_tile', 'stone_path', 'path', 'ruins',
 ]);
 const VALID_ROCK_TYPES = new Set([
   'granite', 'slate', 'marble',
@@ -430,30 +434,28 @@ const VALID_NON_CURRENCY_ITEMS = new Set([
   'wild_truffle', 'winter_root', 'wood',
 ]);
 const VALID_RECIPE_OUTPUT_ITEMS = new Set([
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]', '[object Object]',
-  '[object Object]', '[object Object]', '[object Object]', '[object Object]',
+  'adamantine_bar', 'alloy_plate', 'ammo', 'antibiotic', 'antiseptic_elixir', 'army_armor',
+  'army_rifle', 'artisan_aged_wine', 'artisan_caviar', 'artisan_cheese', 'artisan_cloth', 'artisan_coffee',
+  'artisan_dried_fruit', 'artisan_duck_mayo', 'artisan_flower_honey', 'artisan_fruit_wine', 'artisan_goat_cheese', 'artisan_green_tea',
+  'artisan_jam', 'artisan_juice', 'artisan_mayo', 'artisan_pickles', 'artisan_truffle_oil', 'bandage',
+  'battery', 'beast_bone', 'beast_leather', 'bio_dome', 'bionic_dantian_cell', 'bionic_em_shield',
+  'bionic_exo_tendon', 'bionic_nano_hemostat', 'bionic_neural_overclock', 'bionic_night_eye', 'bionic_portable_furnace', 'bionic_stealth_dampener',
+  'bone_splint', 'boss_summon_bronze', 'boss_summon_dragon', 'boss_summon_frost', 'boss_talisman', 'chip',
+  'circuit_board', 'copper', 'copper_wire', 'cyber_noodles', 'dish_berry_cake', 'dish_cheese_potato',
+  'dish_fried_egg', 'dish_fruit_pie', 'dish_ginger_tea', 'dish_glazed_yam', 'dish_lavish_feast', 'dish_pumpkin_stew',
+  'dish_seafood_platter', 'dish_steamed_fish', 'dish_truffle_risotto', 'dish_veggie_soup', 'dragon_pill', 'dried_lingzhi',
+  'duck_feather', 'fert_quality', 'fert_retain', 'fert_speed', 'fertilizer', 'formation_patch_box',
+  'fortress_ale', 'hay_bundle', 'hemostatic_bandage', 'iced_americano_qi', 'iron', 'jade_incense',
+  'meat', 'mech_core', 'mech_repair_kit', 'mechanism_gear', 'meridian_salve', 'mod_accel_barrel',
+  'mod_ext_mag', 'mod_qi_tassel', 'mod_rune_scope', 'mod_silencer', 'mountain_charm', 'orbital_lance',
+  'peach_elixir', 'pill_foundation', 'pill_nine_turn', 'pill_qi', 'pill_sanity', 'power_cell',
+  'quantum_stew', 'resonance_core', 'rocket_module', 'scroll_fireball', 'scroll_heal_array', 'scroll_lightning',
+  'scroll_meteor', 'scroll_star_domain', 'scroll_sword_rain', 'seed_ancient_immortal_fruit', 'seed_peach', 'seed_quantumshroom',
+  'seed_starflower', 'servo_motor', 'shield_core', 'ship_hull', 'siege_cannon_crate', 'siege_kit',
+  'siege_ram_crate', 'spirit_jerky', 'spirit_meal', 'spirit_stone', 'spirit_wine', 'star_cake',
+  'star_tea', 'steel_bearing', 'tranq_dart', 'veh_armor', 'veh_cargo', 'veh_chassis',
+  'veh_engine', 'veh_turret', 'vein_microchip', 'void_crystal', 'void_tonic', 'war_gear',
+  'warp_engine', 'wood',
 ]);
 const FARM_ECO_ORDERS = Object.freeze({
   cook: Object.freeze({ title: '食堂·鲜灵稻', itemId: 'rice', quantity: 4, payout: 120 }),

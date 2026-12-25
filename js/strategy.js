@@ -1086,14 +1086,27 @@ function onNewDay(game) {
     refreshLootedRuins(game);
   }
 
-  // 九州附属城池每日朝贡税收（叠加时代/科技/国策加成）
+  // 九州附属城池每日朝贡税收（叠加时代/科技/国策加成 + 朝贡分舵车队物资）
   let taxTotal = 0;
   let sciTribute = 0;
+  let branchCount = 0;
   for (const st of game.settlements) {
     if (st.faction === 'player' && st.id !== 'capital') {
       taxTotal += st.tax;
-      sciTribute += 8;
+      sciTribute += st.outpostMode === 'tribute_branch' ? 14 : 8;
+      if (st.outpostMode === 'tribute_branch') branchCount++;
     }
+  }
+  if (branchCount > 0) {
+    game.addItem('iron', branchCount * 6, { toWarehouse: true });
+    game.addItem('spirit_stone', branchCount * 4, { toWarehouse: true });
+  }
+  if (game.wonderBuffs?.railFreight) {
+    game.addItem('iron_ore', 16, { toWarehouse: true });
+    game.addItem('copper_ore', 12, { toWarehouse: true });
+    game.addItem('scrap', 10, { toWarehouse: true });
+    game.addItem('credits', 60);
+    game.addLog('🚄 【旧世磁浮货运专线】早班货列抵港：+16 玄铁矿、+12 赤铜矿、+10 废料已入宗门仓库，+60 灵币！', 'good');
   }
   if (taxTotal > 0) {
     const eraDef = ERAS[game.era];

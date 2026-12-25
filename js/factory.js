@@ -15,6 +15,7 @@ import * as Megastructures from './megastructures.js';
 import * as Farming from './farming.js';
 import * as FarmEconomy from './farmEconomy.js';
 import { getDiscipleInspirationModifiers } from './colonyZones.js';
+import { getFactoryLubricantMultiplier } from './coreOverhaul.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
 export const DIR_DY = [-1, 0, 1, 0];
@@ -22,7 +23,7 @@ export const DIR_DY = [-1, 0, 1, 0];
 const ANALYTICS_WINDOW_SEC = 60;
 const DEFENSE_POWER_IDS = new Set(['tesla_turret', 'planetary_dome', 'orbital_railcannon']);
 const FORMATION_POWER_IDS = new Set(['spirit_pillar', 'pass_gatehouse']);
-const STORAGE_IDS = new Set(['collector', 'grand_warehouse', 'warehouse_grand', 'armory']);
+const STORAGE_IDS = new Set(['collector', 'grand_warehouse', 'warehouse_grand', 'armory', 'storage_chest']);
 const PROCESSORS = new Set(['drill', 'furnace', 'resonance_furnace', 'assembler']);
 const ARMORY_ITEMS = new Set(['war_gear', 'siege_kit', 'ammo', 'army_armor', 'army_rifle', 'siege_ram_crate', 'siege_cannon_crate']);
 const isCargo = id => typeof id === 'string' && (Object.hasOwn(ITEMS, id) || ARMORY_ITEMS.has(id));
@@ -897,7 +898,8 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
   // 征服【赛博南天门】（【南天星轨接入】）：地面灵能电网永久 +80kW！+ 宇宙遗物电网加成
   const relicMods = typeof getCosmicRelicModifiers === 'function' ? getCosmicRelicModifiers(game) : {};
   const factionPowerBonus = ownsSettlement(game, 'cybertianting') ? 80 : 0;
-  powerGen += factionPowerBonus + (relicMods?.powerBonus || 0);
+  const wonderPowerBonus = game?.wonderBuffs?.volcanoPower ? 45 : 0;
+  powerGen += factionPowerBonus + wonderPowerBonus + (relicMods?.powerBonus || 0);
   game.power.factionBonus = factionPowerBonus;
 
   // 天工赛博大道节点【cyber_root】：电网发电效率 +15% + NG+ 轮回法则发电倍率
@@ -1614,6 +1616,7 @@ export function updateFactory(game, dt, snapshot = null) {
   const indRun = canIndustrialRun(game);
   const speedMult = (indRun ? industryRatio : 0)
     * (game.hasPolicy?.('industrial_rush') ? 1.45 : 1.0)
+    * getFactoryLubricantMultiplier(game)
     * (hasSectElder(game, 'tiangong_elder') ? 1.25 : 1.0)
     * (ownsSettlement(game, 'mojia') ? 1.30 : 1.0)
     * (relicMods?.factoryMult || 1.0)

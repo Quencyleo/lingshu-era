@@ -16,6 +16,13 @@
 import * as CosmosMod from './cosmos.js';
 import * as FactionsMod from './factions.js';
 import * as WorldMod from './world.js';
+import {
+  initSpaceZoneArena,
+  updateSpaceZoneObjects,
+  renderSpaceZoneObjects,
+  checkSpaceZoneProjectileHit,
+  removeInSpaceTradeDockBar,
+} from './starportIndustry.js';
 
 const {
   getScaleMeta,
@@ -2246,7 +2253,7 @@ function mountSpaceBattleHud(game, sb) {
   const root = document.createElement('div');
   root.id = HUD_DOM_ID;
   root.innerHTML = `
-    <div class="sb-panel sb-boss-wrap">
+    <div class="sb-panel sb-boss-wrap" id="sbBossWrap" style="${sb.boss?.hiddenByZone ? 'display:none;' : ''}">
       <div class="sb-boss-head">
         <span class="sb-boss-name" id="sbBossName"></span>
         <span class="sb-boss-meta">
@@ -2566,6 +2573,30 @@ function syncHud(game, sb, force = false) {
 
   const boss = sb.boss;
   const f = sb.flagship;
+  const bossWrapEl = document.getElementById('sbBossWrap');
+  if (boss?.hiddenByZone) {
+    if (bossWrapEl) bossWrapEl.style.display = 'none';
+    let zPill = document.getElementById('sbZoneStatusPill');
+    if (!zPill && h.bossName?.parentElement?.parentElement?.parentElement) {
+      zPill = document.createElement('div');
+      zPill.id = 'sbZoneStatusPill';
+      zPill.className = 'sb-panel';
+      zPill.style.cssText = 'position:absolute;top:12px;left:286px;right:16px;width:fit-content;max-width:calc(100vw - 308px);margin:0 auto;padding:6px 14px;font-size:12px;font-weight:700;color:#fef08a;border-color:rgba(56,249,215,0.45);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      h.bossName.parentElement.parentElement.parentElement.appendChild(zPill);
+    }
+    if (zPill) {
+      if (sb.spaceZoneId === 'asteroid_belt') {
+        zPill.textContent = `碎星富矿小行星带 · 漂浮矿陨 ${(sb.asteroids || []).length} 颗（开火击碎吸矿 · 随时曲率撤离满载返航）`;
+      } else if (sb.spaceZoneId === 'derelict_graveyard') {
+        const rem = (sb.derelicts || []).filter(w => !w.salvaged).length;
+        zPill.textContent = `古战舰残骸打捞坟场 · 待打捞古舰残躯 ${rem} 处（飞近残骸自动投射打捞光束）`;
+      } else {
+        zPill.textContent = `太虚星环自由贸易母港 · 和平自由港（停泊环内自动维修 · 下方直购现成星舰）`;
+      }
+    }
+  } else if (bossWrapEl) {
+    bossWrapEl.style.display = '';
+  }
   const aliveSpires = boss.spires.filter((sp) => sp.hp > 0).length;
 
   h.bossName.textContent = `☠️ ${boss.name}`;
@@ -3212,6 +3243,11 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
   };
 
   game.spaceBattle = sb;
+  sb._endSpaceBattle = endSpaceBattle;
+  initSpaceZoneArena(game, sb, options);
+  if (sb.spaceZoneId === 'trade_starport') {
+    sb.doctrineBarOpen = false;
+  }
   if (typeof game.audio?.setMood === 'function') {
     const preferredMood = isApexTrial ? 'apex' : 'space';
     game.audio.setMood(preferredMood);
@@ -3244,8 +3280,10 @@ export function startSpaceBattle(game, targetNode, scaleIndex, options = {}) {
   game.toast?.(
     sb.apexTrial
       ? `🌌 终极试炼【万界归源之战】启幕！历经「天工 → 道法 → 归宗」三阶决战，亲手斩落太初归源星主！（禁止自动结算）`
-      : `🌌 仙舟舰队跃迁就位！【${sb.theme.badge} · ${docInfo.name}】迎战【${boss.name}】${lawTxt}（[1/2/3]换流派 · [G]工厂曲率增援）`,
-    'warn'
+      : sb.spaceZoneDef && sb.boss?.hiddenByZone
+        ? `仙舟编队已抵达【${sb.spaceZoneDef.name}】！${sb.spaceZoneDef.subtitle}`
+        : `🌌 仙舟舰队跃迁就位！【${sb.theme.badge} · ${docInfo.name}】迎战【${boss.name}】${lawTxt}（[1/2/3]换流派 · [G]工厂曲率增援）`,
+    'info'
   );
   return sb;
 }
@@ -3885,6 +3923,7 @@ export function smiteSpaceBattle(game) {
 //  退出与结算接口
 // ============================================================================
 export function endSpaceBattle(game, victory = false) {
+  removeInSpaceTradeDockBar();
   removeSpaceBattleHud();
   if (!game || !game.spaceBattle) return false;
 
@@ -3901,6 +3940,13 @@ export function endSpaceBattle(game, victory = false) {
 
   const node = sb.targetNode;
   const s = sb.scaleIndex;
+
+  if (node?.isSpaceZone && sb.boss?.hiddenByZone) {
+    game.audio?.play?.('gong');
+    game.toast?.(`星舰编队已自【${node.name}】安全返航母星地表！所获矿产与新舰均已入列！`, 'good');
+    game.ui?.updateHud?.();
+    return true;
+  }
 
   if (victory && node) {
     node.faction = 'player';
@@ -4094,10 +4140,13 @@ export function updateSpaceBattle(game, rawDt = 0.016) {
   updateWormholes(game, sb, dt);
   updateEnemyFleet(game, sb, dt);
 
-  // 7. 更新巨型轨道戴森泰坦 Boss（6座可破坏炮塔、行星护盾、螺旋弹幕、绯红横扫死光）及双子副泰坦 & 三阶终极试炼
-  updateBoss(game, sb, dt);
-  updateSubTitan(game, sb, dt);
-  updateApexTrial(game, sb, dt);
+  // 7. 更新巨型轨道戴森泰坦 Boss（若当前是非换皮实景空域如采矿带/残骸坟场/自由星港，则运行专属空域交互体！）
+  updateSpaceZoneObjects(game, sb, dt);
+  if (!sb.boss?.hiddenByZone) {
+    updateBoss(game, sb, dt);
+    updateSubTitan(game, sb, dt);
+    updateApexTrial(game, sb, dt);
+  }
 
   // 8. 更新炮弹、归航鱼雷、36柄巨型星辰飞剑
   updateProjectiles(game, sb, dt);
@@ -5622,6 +5671,10 @@ function updateProjectiles(game, sb, dt) {
           break;
         }
       }
+      // 命中富矿小行星带矿陨（击碎爆出可牵引吸取的矿石晶块！）
+      if (!hit && checkSpaceZoneProjectileHit(game, sb, p)) {
+        hit = true;
+      }
       // 命中终极试炼二阶·道法逆转法则晶核
       if (!hit && sb.apex?.crystals?.length) {
         for (const cr of sb.apex.crystals) {
@@ -6252,7 +6305,8 @@ export function renderSpaceBattle(ctx, canvas, game) {
   // 9. 敌方护航星舰
   renderEnemyFleet(ctx, sb);
 
-  // 10. 巨型 140×140 轨道戴森泰坦 Boss + 双子护卫副泰坦 + 逆转法则晶核 + 誓约伙伴星舰 + 6座轨道炮塔 + 护盾 + 绯红死光
+  // 10. 渲染四大非换皮深空实景交互体（矿石小行星/古舰残骸打捞束/旋转八角贸易星港）及轨道泰坦 Boss
+  renderSpaceZoneObjects(ctx, sb, game);
   renderSubTitan(ctx, sb);
   renderBoss(ctx, sb);
   renderApexCrystals(ctx, sb);
@@ -6783,7 +6837,7 @@ function renderSubTitan(ctx, sb) {
 
 function renderBoss(ctx, sb) {
   const boss = sb.boss;
-  if (!boss || (boss.hp <= 0 && sb.victorySeq && sb.victorySeq.timer > 0.32)) return;
+  if (!boss || boss.hiddenByZone || (boss.hp <= 0 && sb.victorySeq && sb.victorySeq.timer > 0.32)) return;
 
   const hull = SPRITE_CACHE.bosses[sb.theme.idx];
   const spireAliveSpr = SPRITE_CACHE.spires[sb.theme.idx];

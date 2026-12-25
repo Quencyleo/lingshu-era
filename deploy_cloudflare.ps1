@@ -29,15 +29,15 @@ if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
 }
 
 $CoreJs = @(
-    "achievements.js","anatomy.js","armory.js","artisanMachines.js","audio.js","blueprints.js","bonds.js","bossPatterns.js",
-    "colonyHud.js","colonySim.js","colonyZones.js","config.js","cosmos.js","devconsole.js","dwarfFortress.js","ecology.js",
+    "achievements.js","anatomy.js","armory.js","arsenalCatalog.js","artisanMachines.js","audio.js","blueprints.js","bonds.js","bossPatterns.js","characterAppearance.js",
+    "colonyHud.js","colonySim.js","colonyZones.js","config.js","coreOverhaul.js","cosmos.js","devconsole.js","dwarfFortress.js","ecology.js",
     "enemyAI.js","entities.js","expeditions.js","factions.js","factory.js",
     "farmEconomy.js","farming.js","feedback.js","formation.js","fortressCatalog.js","fortressSprites.js","game.js",
-    "gpuRenderer.js","intro.js","kinship.js","landmarks.js","livingWorld.js","livingWorldSprites.js","llm.js","logisticsOverlay.js",
+    "gpuRenderer.js","hdSprites.js","intro.js","kinship.js","landmarks.js","livingWorld.js","livingWorldSprites.js","llm.js","logisticsOverlay.js",
     "megastructures.js","multiplayer.js","orbitalDescent.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js","planetGlobe.js",
     "portraits.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js","realm.js","realmPowers.js","renderer.js",
-    "resonance.js","sandboxFusion.js","scavengeMod.js","siegeOrders.js","spacebattle.js","sprites.js","strategy.js",
-    "tacticalBar.js","terrainOps.js","traditions.js","ui.js","uiIcons.js","vehicles.js","world.js"
+    "resonance.js","sandboxFusion.js","scavengeMod.js","siegeOrders.js","spacebattle.js","sprites.js","starportIndustry.js","strategy.js",
+    "tacticalBar.js","terrainOps.js","traditions.js","ui.js","uiIcons.js","vehicles.js","visualUiCodex.js","world.js"
 )
 foreach ($f in $CoreJs) {
     $src = Join-Path $Root "js\$f"

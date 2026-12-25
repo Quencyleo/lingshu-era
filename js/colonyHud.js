@@ -11,6 +11,7 @@ import {
 } from './artisanMachines.js';
 import { getBuildingAnchorTile, getTile, markTileDirty } from './world.js';
 import { getPortraitDataUrl, getPortraitKeyForDisciple } from './portraits.js';
+import { getCharacterPortraitDataUrl } from './characterAppearance.js';
 import { forecastHarvest } from './farming.js';
 import { canUseFactory as factoryAvailable, cycleMachineRecipe, FACTORY_STAMPS, getAssemblerRecipe,
   getMachineDiagnostics, moveDryDrill, surveyDryDrill, salvageFactoryBuilding, setMachineFeedMode } from './factory.js';
@@ -229,9 +230,8 @@ export class ColonyHudController {
   }
 
   portrait(parent, d, size) {
-    const key = getPortraitKeyForDisciple(d);
     let url;
-    try { url = getPortraitDataUrl(key); } catch { /* Canvas may be unavailable during startup. */ }
+    try { url = getCharacterPortraitDataUrl(d) || getPortraitDataUrl(getPortraitKeyForDisciple(d)); } catch { /* Canvas may be unavailable during startup. */ }
     if (url) picture(parent, url, size);
     else this.icon(parent, 'colony', size);
   }

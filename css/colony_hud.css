@@ -1264,12 +1264,12 @@
 #chTacticalBar,
 .ch-tactical-bar {
   position: fixed;
-  bottom: 68px;
+  bottom: 112px;
   left: 50%;
   transform: translateX(-50%);
-  width: 456px;
+  width: 416px;
   max-width: calc(100vw - 24px);
-  height: 52px;
+  height: 50px;
   z-index: 38;
   pointer-events: auto;
   display: flex;
@@ -1463,8 +1463,8 @@ body:has(#chTacticalBar:not(.hidden)) #bottomHud .bottom-toolbar-wrap {
 
   #chTacticalBar,
   .ch-tactical-bar {
-    bottom: 68px;
-    width: 432px;
+    bottom: 112px;
+    width: 400px;
     height: 48px;
   }
 

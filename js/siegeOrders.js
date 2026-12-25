@@ -201,16 +201,19 @@ export function hasPassableFortressBreach(world) {
   const breachTiles = [];
   let reachableInteriorTiles = 0;
 
+  const iz = world.interiorZone || { minX: 20, maxX: 37, minY: 4, maxY: 25 };
+  const breachX = Number.isFinite(world.breachLineX) ? world.breachLineX : 19;
+
   while (head < tail) {
     const cx = qx[head];
     const cy = qy[head];
     head++;
 
-    // 西墙线（x = 19, y ∈ [3, 26]）或南北墙线缺口记录为真实破口
-    if (cx === 19 && cy >= 3 && cy <= 26) {
+    // 主城墙线缺口记录为真实破口
+    if (cx === breachX && cy >= 3 && cy <= 26) {
       breachTiles.push({ tx: cx, ty: cy });
     }
-    if (cx >= 20 && cx <= 37 && cy >= 4 && cy <= 25) {
+    if (cx >= iz.minX && cx <= iz.maxX && cy >= iz.minY && cy <= iz.maxY) {
       reachableInteriorTiles++;
     }
 
@@ -571,9 +574,9 @@ export function resolveSiegeBreachTarget(world, preferredTarget = null) {
     }
   }
 
-  // 优先选正中城门 (y=14) 或当前血量最低的城门
+  // 优先选最外层可达城门 (按 tx 由西向东，以完美支持双层瓮城先破外门再破内门！)
   if (gates.length > 0) {
-    gates.sort((a, b) => (a.hp - b.hp) || (Math.abs(a.ty - 14) - Math.abs(b.ty - 14)));
+    gates.sort((a, b) => (a.tx - b.tx) || (a.hp - b.hp) || (Math.abs(a.ty - 14) - Math.abs(b.ty - 14)));
     return gates[0];
   }
   if (westWalls.length > 0) {

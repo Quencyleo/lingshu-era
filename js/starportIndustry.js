@@ -1,0 +1,1200 @@
+// 《灵枢纪元》v6.0.0 Milestone 6 —— 地表至深空一体化航天工业链 & 四大非换皮实景深空航区
+// 彻底解决：
+//   1. “外太空战斗基地上得造对应产业 / 太空造星港 / 直接向别人买飞船” —— 三途径真实获取 6 型设计星舰！
+//   2. “行星级别建筑在地图上看不到、割裂感强、叠盒子” —— 3×3【星舰建造干船坞】【天梯星港基座】【行星戴森受能巨阵】真实矗立在地表地图上（干船坞内可见在建星舰舰体），且压缩空洞叠盒，聚焦【地表基地 ↔ 近地轨道星港 ↔ 本星系四大实景空域】！
+//   3. “几个太空图全是完全换皮” —— 四大完全不同玩法与视觉机制的太空空域：
+//        · 碎星富矿小行星带（可击碎矿石陨星 + 牵引光束吸矿 + 海盗伏击）
+//        · 古战舰残骸打捞坟场（巨型古舰残躯 + 近距打捞光束读条夺取芯片/机甲核/古护卫舰）
+//        · 太虚中立自由贸易星港（巨型旋转八角星环港 + 太空内直接停靠买船/修船/高价卖矿）
+//        · 天外封锁主力舰队（率领你亲手制造或购买的护航编队决战敌方轨道主力）
+
+import { ITEMS } from './config.js';
+
+export const SURFACE_AEROSPACE_BUILDINGS = Object.freeze({
+  surface_shipyard: {
+    id: 'surface_shipyard',
+    name: '星舰建造干船坞',
+    cat: 'factory',
+    icon: '坞',
+    solid: true,
+    isMachine: true,
+    sizeW: 3,
+    sizeH: 3,
+    hp: 960,
+    light: 180,
+    powerUse: 24,
+    reqTech: 'steam_runes',
+    cost: { iron: 28, copper: 18, stone: 30, wood: 20 },
+    desc: '【3×3 地表航天船坞】带龙门吊架的巨型露天星舰船坞！将基地冶炼的精铁、芯片与电池直接组装成实体星际战舰，地图上实时可见船坞内停泊的星舰舰体（按 [F] 打开星舰总装与星港航行台）。',
+  },
+  orbital_elevator_base: {
+    id: 'orbital_elevator_base',
+    name: '天梯星港基座',
+    cat: 'factory',
+    icon: '梯',
+    solid: true,
+    isMachine: true,
+    sizeW: 3,
+    sizeH: 3,
+    hp: 1250,
+    light: 240,
+    powerUse: 35,
+    reqTech: 'electric_qi',
+    cost: { iron: 42, copper: 26, chip: 8, spirit_stone: 24 },
+    desc: '【3×3 天地贯通巨构】连接地表基地与近地轨道星港的电磁天梯锚座！建成后解锁轨道星港零重力造船（省 25% 金属耗材）并每日自动接收轨道空投收益。',
+  },
+  planetary_dyson_relay: {
+    id: 'planetary_dyson_relay',
+    name: '行星戴森受能巨阵',
+    cat: 'wonder',
+    icon: '冕',
+    solid: true,
+    sizeW: 3,
+    sizeH: 3,
+    hp: 1600,
+    light: 320,
+    powerGen: 165,
+    reqTech: 'cyber_xianxia',
+    cost: { iron: 55, copper: 32, chip: 14, spirit_stone: 36, battery: 6 },
+    desc: '【3×3 行星级地表巨构】在地表直观可见的行星级天穹聚能接收环！直供 +165kW 清洁电力，并与太空戴森环产生天地可视光柱共鸣，为全宗与旗舰附加行星级护盾增幅！',
+  },
+});
+
+export const STARSHIP_BLUEPRINTS = Object.freeze({
+  swift_corvette: {
+    id: 'swift_corvette',
+    name: '青鸾级轻型护卫舰',
+    role: '高速护航 · 双联脉冲炮',
+    tier: 1,
+    hull: 420,
+    shield: 240,
+    dps: 38,
+    cargoBonus: 20,
+    miningMult: 1.0,
+    color: '#38f9d7',
+    accent: '#bae6fd',
+    surfaceCost: { iron: 24, copper: 14, spirit_stone: 8 },
+    orbitalCost: { iron: 18, copper: 10, spirit_stone: 6 },
+    buyCredits: 320,
+    desc: '灵巧迅猛的仙舟制式护卫舰，配备双联青冥脉冲炮，适合早期护航与清剿碎星带海盗。',
+  },
+  mining_barge: {
+    id: 'mining_barge',
+    name: '玄武级碎星采矿船',
+    role: '工业采掘 · 矿石产量 +100%',
+    tier: 1,
+    hull: 680,
+    shield: 320,
+    dps: 28,
+    cargoBonus: 85,
+    miningMult: 2.0,
+    color: '#facc15',
+    accent: '#fb923c',
+    surfaceCost: { iron: 30, copper: 20, battery: 2, spirit_stone: 10 },
+    orbitalCost: { iron: 22, copper: 15, battery: 2, spirit_stone: 8 },
+    buyCredits: 420,
+    desc: '搭载高能碎岩激光与宽幅牵引光束的重型工程船，在【碎星富矿小行星带】采矿收益直接翻倍！',
+  },
+  torpedo_frigate: {
+    id: 'torpedo_frigate',
+    name: '赤霄级重雷驱逐舰',
+    role: '破甲攻坚 · 追踪电浆鱼雷',
+    tier: 2,
+    hull: 760,
+    shield: 460,
+    dps: 72,
+    cargoBonus: 30,
+    miningMult: 1.0,
+    color: '#fb923c',
+    accent: '#fde047',
+    surfaceCost: { iron: 42, copper: 24, chip: 6, battery: 3 },
+    orbitalCost: { iron: 32, copper: 18, chip: 5, battery: 2 },
+    buyCredits: 680,
+    desc: '赤炎重工舰船设计局名舰，侧舷六联发射管持续倾泻反舰电浆鱼雷，专破重甲巡洋舰与炮塔。',
+  },
+  sword_cruiser: {
+    id: 'sword_cruiser',
+    name: '太阿级飞剑巡洋舰',
+    role: '剑阵制空 · 八柄星辰子剑',
+    tier: 2,
+    hull: 980,
+    shield: 720,
+    dps: 96,
+    cargoBonus: 40,
+    miningMult: 1.15,
+    color: '#38bdf8',
+    accent: '#e0f2fe',
+    surfaceCost: { iron: 54, copper: 28, chip: 8, spirit_stone: 26 },
+    orbitalCost: { iron: 40, copper: 21, chip: 6, spirit_stone: 20 },
+    buyCredits: 960,
+    desc: '融合蜀山剑匣与电磁弹射导轨的主力巡洋舰，开战释放环绕剑阵绞杀一切逼近敌机。',
+  },
+  aegis_carrier: {
+    id: 'aegis_carrier',
+    name: '昆仑级天工航母',
+    role: '舰队护盾 · 无人机蜂群母舰',
+    tier: 3,
+    hull: 1550,
+    shield: 1200,
+    dps: 125,
+    cargoBonus: 90,
+    miningMult: 1.25,
+    color: '#a855f7',
+    accent: '#38f9d7',
+    surfaceCost: { iron: 76, copper: 44, chip: 14, battery: 8, spirit_stone: 36 },
+    orbitalCost: { iron: 58, copper: 33, chip: 11, battery: 6, spirit_stone: 28 },
+    buyCredits: 1480,
+    desc: '大型双甲板星际母舰，为旗舰额外投射 +350 护盾上限并源源不断放飞自律截击无人机。',
+  },
+  dreadnought_titan: {
+    id: 'dreadnought_titan',
+    name: '祝融级歼星无畏舰',
+    role: '脊峰光矛 · 终极主力战列舰',
+    tier: 3,
+    hull: 2400,
+    shield: 1650,
+    dps: 195,
+    cargoBonus: 60,
+    miningMult: 1.0,
+    color: '#ef4444',
+    accent: '#facc15',
+    surfaceCost: { iron: 110, copper: 60, chip: 20, battery: 10, mech_core: 2, spirit_stone: 55 },
+    orbitalCost: { iron: 82, copper: 45, chip: 16, battery: 8, mech_core: 2, spirit_stone: 42 },
+    buyCredits: 2350,
+    desc: '贯通舰首的轴向聚变阳炎光矛配合浑厚玄钢装甲，一炮洞穿天外封锁主力舰阵！',
+  },
+});
+
+export const SPACE_ZONES = Object.freeze({
+  asteroid_belt: {
+    id: 'asteroid_belt',
+    name: '碎星富矿小行星带',
+    subtitle: '实景采掘 · 击碎玄铁/灵晶/虚空矿陨 · 提防碎星海盗伏击',
+    badge: '富矿采掘区',
+    color: '#facc15',
+    danger: 2,
+    noTitan: true,
+    desc: '漂浮着数十颗富含玄铁、赤铜、纯化灵石与虚空结晶的旋转矿石小行星！驾驶星舰开火击碎陨石即可由牵引光束吸入货舱，随时按 [H] 或撤离钮满载返航。',
+  },
+  derelict_graveyard: {
+    id: 'derelict_graveyard',
+    name: '古战舰残骸打捞坟场',
+    subtitle: '深空拾荒 · 靠近古仙舟残躯发射打捞光束 · 回收芯片/机甲核/失落战舰',
+    badge: '残骸打捞区',
+    color: '#38bdf8',
+    danger: 3,
+    noTitan: true,
+    desc: '上古纪元星际大战遗留的折断巨舰坟场。飞近闪烁信标的古舰黑匣与军火舱即可自动引导打捞光束，甚至能直接修复拖回无主护卫舰编入本宗舰队！',
+  },
+  trade_starport: {
+    id: 'trade_starport',
+    name: '太虚中立自由贸易星港',
+    subtitle: '和平星环港 · 停靠中央旋转八角星港直接用灵币买星舰、修船、溢价卖矿',
+    badge: '自由商港区',
+    color: '#38f9d7',
+    danger: 1,
+    noTitan: true,
+    desc: '由星海商盟运营的巨型旋转八角星环空间站！飞入中央绿光停泊环即可在太空实时打开【星港船坞集市】：无需自建产线也能直接花灵石币购买现成主力战舰！',
+  },
+  blockade_fleet: {
+    id: 'blockade_fleet',
+    name: '天外封锁主力舰队',
+    subtitle: '舰队决战 · 亲率你制造与购入的全部护航战舰迎战轨道封锁泰坦',
+    badge: '主力决战区',
+    color: '#f43f5e',
+    danger: 4,
+    noTitan: false,
+    desc: '盘踞于母星高轨的天外封锁舰队与轨道母舰！你在地表干船坞制造、轨道星港组装或商港购买的每一艘星舰，都将作为实名护航主力与你并肩作战！',
+  },
+});
+
+export function ensureStarportState(game) {
+  if (!game || typeof game !== 'object') return null;
+  if (!game.starportIndustry || typeof game.starportIndustry !== 'object') {
+    game.starportIndustry = {
+      v: 1,
+      orbitalStarportLevel: 0, // 0: 未建, 1: 近地轨道锚站, 2: 零重力造船星港, 3: 武装星环母港
+      fleet: [],               // [{ uid, blueprintId, name, origin: 'surface'|'orbital'|'purchased'|'salvaged', hp }]
+      nextShipSeq: 1,
+      activeDrydockBlueprint: 'swift_corvette',
+      totalOresMinedInSpace: 0,
+      totalWrecksSalvaged: 0,
+    };
+  }
+  const st = game.starportIndustry;
+  if (!Array.isArray(st.fleet)) st.fleet = [];
+  if (!Number.isFinite(st.orbitalStarportLevel)) st.orbitalStarportLevel = 0;
+  if (!Number.isFinite(st.nextShipSeq) || st.nextShipSeq < 1) st.nextShipSeq = st.fleet.length + 1;
+  return st;
+}
+
+export function scanSurfaceAerospaceFacilities(game) {
+  const res = {
+    shipyards: 0,
+    elevators: 0,
+    dysonRelays: 0,
+    firstShipyardTile: null,
+  };
+  const sw = game?.worlds?.surface;
+  if (!sw) return res;
+  const visit = (t) => {
+    const b = t?.building;
+    if (!b || b.blueprint || b.hostile || (b.hp !== undefined && b.hp <= 0)) return;
+    if (b.id === 'surface_shipyard') {
+      res.shipyards++;
+      if (!res.firstShipyardTile) res.firstShipyardTile = t;
+    } else if (b.id === 'orbital_elevator_base') {
+      res.elevators++;
+    } else if (b.id === 'planetary_dyson_relay') {
+      res.dysonRelays++;
+    }
+  };
+  if (sw._buildingCoords instanceof Set && sw._buildingCoords.size > 0) {
+    for (const key of sw._buildingCoords) {
+      const [tx, ty] = String(key).split(',').map(Number);
+      const row = sw.tiles?.[ty];
+      const t = row ? row[tx] : sw.chunks?.get(`${Math.floor(tx / 16)},${Math.floor(ty / 16)}`)?.tiles?.[((ty % 16) + 16) % 16]?.[((tx % 16) + 16) % 16];
+      if (t) visit(t);
+    }
+  } else if (Array.isArray(sw.tiles)) {
+    for (const row of sw.tiles) if (row) for (const t of row) visit(t);
+  }
+  return res;
+}
+
+function canAffordMap(inv, cost) {
+  for (const [k, need] of Object.entries(cost || {})) {
+    if (Math.floor(Number(inv?.[k]) || 0) < need) return false;
+  }
+  return true;
+}
+
+function deductCostMap(inv, cost) {
+  for (const [k, need] of Object.entries(cost || {})) {
+    inv[k] = Math.max(0, Math.floor(Number(inv[k]) || 0) - need);
+  }
+}
+
+function formatCostShort(cost, itemsCatalog) {
+  return Object.entries(cost || {})
+    .map(([k, v]) => `${itemsCatalog?.[k]?.name || k}×${v}`)
+    .join(' · ');
+}
+
+function registerNewShip(game, blueprintId, origin = 'surface', customLabel = '') {
+  const st = ensureStarportState(game);
+  const bp = STARSHIP_BLUEPRINTS[blueprintId];
+  if (!st || !bp) return null;
+  const seq = st.nextShipSeq++;
+  const ship = {
+    uid: `ship_${seq}`,
+    blueprintId: bp.id,
+    name: customLabel || `${bp.name.split('级')[0]}#${seq}号舰`,
+    classTitle: bp.name,
+    origin,
+    hull: bp.hull,
+    shield: bp.shield,
+    dps: bp.dps,
+  };
+  st.fleet.push(ship);
+  // 同步把当前船坞展示舰型设为最新完工星舰，使地表 3×3 干船坞内直观呈现停泊舰体！
+  st.activeDrydockBlueprint = bp.id;
+  const fac = scanSurfaceAerospaceFacilities(game);
+  if (fac.firstShipyardTile?.building) {
+    fac.firstShipyardTile.building.dockedShipId = bp.id;
+  }
+  return ship;
+}
+
+// 途径一：地表【星舰建造干船坞】工业制造
+export function manufactureShipOnSurface(game, blueprintId) {
+  const bp = STARSHIP_BLUEPRINTS[blueprintId];
+  if (!game || !bp) return { ok: false, reason: 'invalid_blueprint' };
+  const fac = scanSurfaceAerospaceFacilities(game);
+  if (fac.shipyards <= 0 && !game._devGodMode) {
+    game.toast?.('尚未在地表基地建造【星舰建造干船坞 (3×3)】！请先按 [B] 在营造菜单建造干船坞，或前往轨道星港/势力商港购舰。', 'warn');
+    return { ok: false, reason: 'no_surface_shipyard' };
+  }
+  if (!game._devGodMode && !canAffordMap(game.inv, bp.surfaceCost)) {
+    game.toast?.(`地表船坞制造【${bp.name}】材料不足（需 ${formatCostShort(bp.surfaceCost, game.ITEMS)}）！`, 'warn');
+    return { ok: false, reason: 'insufficient_materials' };
+  }
+  if (!game._devGodMode) deductCostMap(game.inv, bp.surfaceCost);
+  const ship = registerNewShip(game, blueprintId, 'surface');
+  game.audio?.play?.('gong');
+  game.toast?.(`地表干船坞总装下线！【${bp.name}】（${ship.name}）已编入本宗星际舰队！`, 'good');
+  game.addLog?.(`天工造舰：地表星舰干船坞成功建造【${bp.name}】，现已停泊入列！`, 'gold');
+  return { ok: true, ship };
+}
+
+// 升级近地轨道星港（Lv0 -> Lv1 -> Lv2 -> Lv3）
+export function getOrbitalStarportUpgradeCost(level = 0) {
+  if (level <= 0) return { iron: 26, copper: 16, spirit_stone: 14, credits: 280 };
+  if (level === 1) return { iron: 40, chip: 8, battery: 4, credits: 520 };
+  if (level === 2) return { iron: 60, chip: 14, battery: 8, spirit_stone: 30, credits: 900 };
+  return null;
+}
+
+export function upgradeOrbitalStarport(game) {
+  const st = ensureStarportState(game);
+  if (!st) return { ok: false, reason: 'no_state' };
+  if (st.orbitalStarportLevel >= 3) {
+    game.toast?.('近地轨道星港已达最高阶【三级武装星环母港】！', 'info');
+    return { ok: false, reason: 'max_level' };
+  }
+  const cost = getOrbitalStarportUpgradeCost(st.orbitalStarportLevel);
+  const fac = scanSurfaceAerospaceFacilities(game);
+  // 若地表建有【天梯星港基座】，建设轨道星港费用减免 25%！
+  const actualCost = {};
+  const mult = fac.elevators > 0 ? 0.75 : 1.0;
+  for (const [k, v] of Object.entries(cost)) actualCost[k] = Math.max(1, Math.round(v * mult));
+
+  if (!game._devGodMode && !canAffordMap(game.inv, actualCost)) {
+    game.toast?.(`扩建轨道星港物资不足！`, 'warn');
+    return { ok: false, reason: 'insufficient_materials', cost: actualCost };
+  }
+  if (!game._devGodMode) deductCostMap(game.inv, actualCost);
+  st.orbitalStarportLevel += 1;
+  const titles = ['未建', '一级近地轨道锚站', '二级零重力造船星港', '三级太虚武装星环母港'];
+  game.audio?.play?.('gong');
+  game.toast?.(`轨道工程竣工！本宗太空基地晋升为【${titles[st.orbitalStarportLevel]}】！`, 'good');
+  game.addLog?.(`星港建设：近地轨道星港扩建至 Lv.${st.orbitalStarportLevel}（${titles[st.orbitalStarportLevel]}）！`, 'gold');
+  return { ok: true, level: st.orbitalStarportLevel };
+}
+
+// 途径二：在【近地轨道星港】零重力组装星舰（省 25% 金属材料，无需占用地表空地！）
+export function assembleShipInOrbitalStarport(game, blueprintId) {
+  const st = ensureStarportState(game);
+  const bp = STARSHIP_BLUEPRINTS[blueprintId];
+  if (!st || !bp) return { ok: false, reason: 'invalid_blueprint' };
+  if (st.orbitalStarportLevel < 1 && !game._devGodMode) {
+    game.toast?.('尚未在太空建设【近地轨道星港】！请先扩建一级轨道星港后再行轨道造舰。', 'warn');
+    return { ok: false, reason: 'no_orbital_starport' };
+  }
+  if (bp.tier >= 3 && st.orbitalStarportLevel < 2 && !game._devGodMode) {
+    game.toast?.(`组装重型主力舰【${bp.name}】需将轨道星港升至 Lv.2！`, 'warn');
+    return { ok: false, reason: 'starport_level_low' };
+  }
+  if (!game._devGodMode && !canAffordMap(game.inv, bp.orbitalCost)) {
+    game.toast?.(`轨道星港组装【${bp.name}】材料不足！`, 'warn');
+    return { ok: false, reason: 'insufficient_materials' };
+  }
+  if (!game._devGodMode) deductCostMap(game.inv, bp.orbitalCost);
+  const ship = registerNewShip(game, blueprintId, 'orbital');
+  game.audio?.play?.('gong');
+  game.toast?.(`轨道星港零重力船台完工！【${bp.name}】（${ship.name}）已在近地轨道入列！`, 'good');
+  game.addLog?.(`轨道造舰：太空星港成功组装【${bp.name}】，节省 25% 金属耗材！`, 'gold');
+  return { ok: true, ship };
+}
+
+// 途径三：向友好势力船厂或【太虚中立自由贸易星港】直接用灵石币购买现成星舰！
+export function purchaseShipWithCredits(game, blueprintId, vendorName = '太虚中立星港商盟') {
+  const bp = STARSHIP_BLUEPRINTS[blueprintId];
+  if (!game || !bp) return { ok: false, reason: 'invalid_blueprint' };
+  const price = bp.buyCredits;
+  const have = Math.floor(Number(game.inv?.credits) || 0);
+  if (!game._devGodMode && have < price) {
+    game.toast?.(`向【${vendorName}】采购【${bp.name}】需 ${price} 灵石币（当前 ${have} 币）！`, 'warn');
+    return { ok: false, reason: 'insufficient_credits', price };
+  }
+  if (!game._devGodMode) game.inv.credits = Math.max(0, have - price);
+  const ship = registerNewShip(game, blueprintId, 'purchased');
+  game.audio?.play?.('coin');
+  game.toast?.(`星舰采购交付！已斥资 ${price} 灵币自【${vendorName}】购入现成【${bp.name}】（${ship.name}）！`, 'good');
+  game.addLog?.(`星际军购：自【${vendorName}】购入【${bp.name}】，即刻编入护航舰队！`, 'gold');
+  return { ok: true, ship };
+}
+
+export function getFleetSummary(game) {
+  const st = ensureStarportState(game);
+  const fac = scanSurfaceAerospaceFacilities(game);
+  let totalHullBonus = 0;
+  let totalShieldBonus = 0;
+  let totalDps = 0;
+  let miningMult = 1.0;
+  const counts = {};
+  for (const s of (st?.fleet || [])) {
+    const bp = STARSHIP_BLUEPRINTS[s.blueprintId];
+    if (!bp) continue;
+    counts[bp.id] = (counts[bp.id] || 0) + 1;
+    totalHullBonus += Math.round(bp.hull * 0.25);
+    totalShieldBonus += Math.round(bp.shield * 0.30);
+    totalDps += bp.dps;
+    if (bp.miningMult > miningMult) miningMult = bp.miningMult;
+  }
+  if (fac.dysonRelays > 0) {
+    totalShieldBonus += fac.dysonRelays * 350;
+  }
+  if ((st?.orbitalStarportLevel || 0) > 0) {
+    totalHullBonus += st.orbitalStarportLevel * 180;
+    totalShieldBonus += st.orbitalStarportLevel * 160;
+  }
+  return {
+    totalShips: st?.fleet?.length || 0,
+    orbitalStarportLevel: st?.orbitalStarportLevel || 0,
+    facilities: fac,
+    counts,
+    totalHullBonus,
+    totalShieldBonus,
+    totalDps,
+    miningMult,
+    fleet: st?.fleet || [],
+  };
+}
+
+// 绘制星舰高清像素缩略图 Canvas（供船坞 UI 与太空星港商店直接渲染真实飞船造型，绝非方框文字！）
+export function drawStarshipBlueprintCanvas(blueprintId, w = 84, h = 48) {
+  if (typeof document === 'undefined') return null;
+  const bp = STARSHIP_BLUEPRINTS[blueprintId] || STARSHIP_BLUEPRINTS.swift_corvette;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  const px = (x, y, pw, ph, col) => {
+    ctx.fillStyle = col;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(pw), Math.round(ph));
+  };
+  const cy = Math.floor(h / 2);
+
+  // 引擎尾焰
+  px(8, cy - 4, 8, 8, '#38bdf8');
+  px(12, cy - 2, 6, 4, '#ffffff');
+
+  if (blueprintId === 'mining_barge') {
+    // 宽体双颚工业采矿船 + 黄色货柜舱 + 前端采掘激光钳
+    px(16, cy - 11, 44, 22, '#475569');
+    px(20, cy - 9, 36, 18, '#64748b');
+    px(24, cy - 7, 12, 14, '#eab308');
+    px(40, cy - 7, 12, 14, '#ca8a04');
+    px(60, cy - 10, 12, 5, '#94a3b8');
+    px(60, cy + 5, 12, 5, '#94a3b8');
+    px(70, cy - 2, 8, 4, '#38f9d7');
+  } else if (blueprintId === 'dreadnought_titan') {
+    // 祝融级轴向光矛无畏舰
+    px(14, cy - 14, 54, 28, '#1e293b');
+    px(18, cy - 11, 50, 22, '#7f1d1d');
+    px(24, cy - 6, 48, 12, '#b91c1c');
+    px(26, cy - 2, 52, 4, '#facc15');
+    px(72, cy - 1, 8, 2, '#ffffff');
+    px(28, cy - 16, 16, 4, '#475569');
+    px(28, cy + 12, 16, 4, '#475569');
+  } else if (blueprintId === 'aegis_carrier') {
+    // 昆仑级双飞行甲板航母
+    px(14, cy - 15, 54, 30, '#1e1b4b');
+    px(18, cy - 13, 48, 9, '#4c1d95');
+    px(18, cy + 4, 48, 9, '#4c1d95');
+    px(22, cy - 10, 42, 3, '#38f9d7');
+    px(22, cy + 7, 42, 3, '#38f9d7');
+    px(24, cy - 4, 34, 8, '#334155');
+  } else if (blueprintId === 'sword_cruiser') {
+    // 太阿级飞剑巡洋舰（修长剑刃舰首 + 悬浮子剑翼）
+    px(16, cy - 8, 46, 16, '#0f172a');
+    px(20, cy - 6, 48, 12, '#0284c7');
+    px(26, cy - 3, 48, 6, '#7dd3fc');
+    px(70, cy - 1, 8, 2, '#ffffff');
+    px(24, cy - 14, 22, 3, '#38f9d7');
+    px(24, cy + 11, 22, 3, '#38f9d7');
+  } else if (blueprintId === 'torpedo_frigate') {
+    // 赤霄级重雷驱逐舰
+    px(16, cy - 9, 44, 18, '#334155');
+    px(20, cy - 7, 44, 14, '#c2410c');
+    px(28, cy - 12, 14, 4, '#fb923c');
+    px(28, cy + 8, 14, 4, '#fb923c');
+    px(62, cy - 3, 10, 6, '#fde047');
+  } else {
+    // 青鸾级轻型护卫舰
+    px(18, cy - 7, 38, 14, '#1e293b');
+    px(22, cy - 5, 38, 10, '#0d9488');
+    px(28, cy - 11, 12, 5, '#2dd4bf');
+    px(28, cy + 6, 12, 5, '#2dd4bf');
+    px(58, cy - 2, 12, 4, '#99f6e4');
+  }
+  return c;
+}
+
+// =========================================================================
+// 四大非换皮深空实景航区启动与实时更新/渲染引擎（直接挂载进 spacebattle.js！）
+// =========================================================================
+export function launchSpaceZone(game, zoneId, startSpaceBattleFn) {
+  const zone = SPACE_ZONES[zoneId];
+  if (!game || !zone || typeof startSpaceBattleFn !== 'function') return null;
+  const pseudoNode = {
+    id: `zone_${zone.id}`,
+    name: zone.name,
+    cosmicScale: 2,
+    scaleIndex: 2,
+    garrison: zone.id === 'blockade_fleet' ? 140 : 60,
+    spaceZoneId: zone.id,
+    isSpaceZone: true,
+  };
+  return startSpaceBattleFn(game, pseudoNode, 2, { spaceZoneId: zone.id });
+}
+
+export function initSpaceZoneArena(game, sb, options = {}) {
+  if (!game || !sb) return;
+  const zoneId = options?.spaceZoneId || sb.targetNode?.spaceZoneId || null;
+  const summary = getFleetSummary(game);
+
+  // 1) 无论进入哪片太空空域，玩家在地面干船坞制造、轨道星港组装或商港购买的每一艘星舰，均真实化为强力实名护航战舰并强化旗舰！
+  if (sb.flagship) {
+    sb.flagship.maxHp += summary.totalHullBonus;
+    sb.flagship.hp = sb.flagship.maxHp;
+    sb.flagship.maxShield += summary.totalShieldBonus;
+    sb.flagship.shield = sb.flagship.maxShield;
+  }
+  if (Array.isArray(sb.allies) && summary.fleet.length > 0) {
+    summary.fleet.slice(0, 18).forEach((ship, idx) => {
+      const bp = STARSHIP_BLUEPRINTS[ship.blueprintId] || STARSHIP_BLUEPRINTS.swift_corvette;
+      const ang = (idx / Math.max(1, Math.min(18, summary.fleet.length))) * Math.PI * 2;
+      const dist = 85 + (idx % 3) * 34;
+      const kind = bp.tier >= 3 ? 'cruiser' : bp.tier === 2 ? 'frigate' : 'interceptor';
+      sb.allies.push({
+        kind,
+        x: (sb.flagship?.x || 700) + Math.cos(ang) * dist,
+        y: (sb.flagship?.y || 700) + Math.sin(ang) * dist,
+        vx: 0, vy: 0, angle: 0,
+        hp: bp.hull, maxHp: bp.hull,
+        shield: bp.shield, maxShield: bp.shield,
+        radius: bp.tier >= 3 ? 20 : 15,
+        fireCd: 0.35 + (idx % 5) * 0.12,
+        dmg: Math.round(bp.dps * 0.55),
+        spd: bp.tier >= 3 ? 195 : 245,
+        hitFlash: 0,
+        customName: ship.name,
+        customColor: bp.color,
+        isPlayerBuiltShip: true,
+      });
+    });
+  }
+
+  if (!zoneId || !SPACE_ZONES[zoneId]) return;
+  const zone = SPACE_ZONES[zoneId];
+  sb.spaceZoneId = zoneId;
+  sb.spaceZoneDef = zone;
+  sb.zoneLootBag = {};
+  sb.miningMult = summary.miningMult || 1.0;
+
+  // 非主力决战区（小行星采矿带 / 残骸坟场 / 中立贸易星港）：彻底移除换皮泰坦 Boss 与虫洞刷怪海！
+  if (zone.noTitan) {
+    if (sb.boss) {
+      sb.boss.hp = 0;
+      sb.boss.shield = 0;
+      sb.boss.spires = [];
+      sb.boss.hiddenByZone = true;
+    }
+    sb.subTitan = null;
+    sb.wormholes = [];
+    sb.enemies = [];
+  }
+
+  const cx = sb.flagship?.x || 820;
+  const cy = sb.flagship?.y || 750;
+
+  if (zoneId === 'asteroid_belt') {
+    // 生成 28 颗可开火击碎的富矿小行星 + 零星碎星海盗巡逻艇
+    sb.theme = { ...sb.theme, bgTop: '#0d1017', bgBot: '#1c150c' };
+    sb.asteroids = [];
+    const oreTypes = [
+      { kind: 'iron', name: '富铁陨岩', itemId: 'iron_ore', qty: 5, col: '#94a3b8', coreCol: '#cbd5e1', hp: 150, r: 28 },
+      { kind: 'copper', name: '赤铜星石', itemId: 'copper_ore', qty: 5, col: '#b45309', coreCol: '#fb923c', hp: 140, r: 25 },
+      { kind: 'spirit', name: '纯灵晶核陨', itemId: 'spirit_stone', qty: 4, col: '#0284c7', coreCol: '#38f9d7', hp: 210, r: 30 },
+      { kind: 'void', name: '紫微虚空晶陨', itemId: 'void_crystal', qty: 1, col: '#6b21a8', coreCol: '#e879f9', hp: 320, r: 34 },
+    ];
+    for (let i = 0; i < 28; i++) {
+      const spec = oreTypes[i % 9 === 0 ? 3 : i % 3 === 0 ? 2 : i % 2 === 0 ? 0 : 1];
+      const ang = (i / 28) * Math.PI * 2 + (i % 3) * 0.2;
+      const dist = 170 + ((i * 97) % 680);
+      sb.asteroids.push({
+        id: `ast_${i}`,
+        ...spec,
+        maxHp: spec.hp,
+        x: Math.max(120, Math.min(2280, cx + Math.cos(ang) * dist)),
+        y: Math.max(120, Math.min(1380, cy + Math.sin(ang) * dist * 0.82)),
+        vx: ((i % 5) - 2) * 8,
+        vy: (((i * 3) % 5) - 2) * 7,
+        rot: i * 0.7,
+        rotSpd: ((i % 2 === 0 ? 1 : -1) * 0.35),
+        hitFlash: 0,
+      });
+    }
+    sb.orePickups = [];
+    sb.pirateWaveCd = 9.0;
+  } else if (zoneId === 'derelict_graveyard') {
+    // 生成 9 具巨型上古折断星舰残骸与可近距牵引打捞的黑匣军火舱
+    sb.theme = { ...sb.theme, bgTop: '#06131c', bgBot: '#0c1f2c' };
+    sb.derelicts = [];
+    const hullNames = [
+      '上古青冥巡洋舰断舰', '旧世天工科考船黑匣', '折戟护卫舰完好船体',
+      '太乙聚变动力舱残躯', '星商武装货轮金库舱', '南天无人母舰机库残骸',
+      '墨家机关雷击舰残骸', '远古星门信标中继舱', '失落军团重火器货柜',
+    ];
+    for (let i = 0; i < 9; i++) {
+      const ang = (i / 9) * Math.PI * 2 + 0.35;
+      const dist = 210 + (i % 3) * 185;
+      sb.derelicts.push({
+        id: `wreck_${i}`,
+        name: hullNames[i],
+        x: Math.max(160, Math.min(2240, cx + Math.cos(ang) * dist)),
+        y: Math.max(160, Math.min(1340, cy + Math.sin(ang) * dist * 0.8)),
+        rot: (i * 0.85) % (Math.PI * 2),
+        salvageProgress: 0,
+        salvageNeeded: 1.5,
+        salvaged: false,
+        grantsShip: i === 2, // 第 3 具残骸可直接修复拖回 1 艘免费青鸾护卫舰！
+      });
+    }
+    sb.pirateWaveCd = 7.5;
+  } else if (zoneId === 'trade_starport') {
+    // 中央巨型旋转八角自由贸易星港（零敌对泰坦，飞近即可打开太空船坞商店直购飞船/卖矿/修船！）
+    sb.theme = { ...sb.theme, bgTop: '#081426', bgBot: '#132742' };
+    sb.tradeStation = {
+      name: '太虚星环自由贸易母港',
+      x: cx + 310,
+      y: cy,
+      radius: 145,
+      rot: 0,
+      dockedModalOpen: false,
+    };
+  }
+}
+
+export function checkSpaceZoneProjectileHit(game, sb, proj) {
+  if (!sb || sb.spaceZoneId !== 'asteroid_belt' || !Array.isArray(sb.asteroids)) return false;
+  for (let i = sb.asteroids.length - 1; i >= 0; i--) {
+    const ast = sb.asteroids[i];
+    const dx = proj.x - ast.x;
+    const dy = proj.y - ast.y;
+    const r = (proj.r || 5) + ast.r;
+    if (dx * dx + dy * dy <= r * r) {
+      ast.hp -= proj.dmg || 28;
+      ast.hitFlash = 0.14;
+      if (ast.hp <= 0) {
+        sb.asteroids.splice(i, 1);
+        const mult = sb.miningMult || 1.0;
+        const qty = Math.max(1, Math.round(ast.qty * mult));
+        sb.orePickups = sb.orePickups || [];
+        sb.orePickups.push({
+          itemId: ast.itemId,
+          qty,
+          col: ast.coreCol,
+          x: ast.x,
+          y: ast.y,
+          vx: (Math.random() - 0.5) * 40,
+          vy: (Math.random() - 0.5) * 40,
+        });
+        // 巨石碎裂为 2 块小铁矿石，采掘反馈极佳！
+        if (ast.r >= 28 && sb.asteroids.length < 36) {
+          for (let s = -1; s <= 1; s += 2) {
+            sb.asteroids.push({
+              id: `${ast.id}_sub_${s}`,
+              kind: 'iron', name: '碎裂矿块', itemId: ast.itemId === 'void_crystal' ? 'spirit_stone' : ast.itemId,
+              qty: Math.max(1, Math.floor(ast.qty * 0.5)),
+              col: ast.col, coreCol: ast.coreCol,
+              hp: 65, maxHp: 65, r: 16,
+              x: ast.x + s * 18, y: ast.y - s * 12,
+              vx: s * 28, vy: -s * 22, rot: 0, rotSpd: s * 0.9, hitFlash: 0,
+            });
+          }
+        }
+        game.audio?.play?.('cannon');
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+export function updateSpaceZoneObjects(game, sb, dt) {
+  if (!game || !sb || !sb.spaceZoneId) return;
+  const f = sb.flagship;
+  if (!f) return;
+
+  // 1) 小行星带旋转漂移、牵引光束自动吸矿入仓、海盗小队袭扰
+  if (sb.spaceZoneId === 'asteroid_belt') {
+    for (const ast of (sb.asteroids || [])) {
+      ast.x += ast.vx * dt;
+      ast.y += ast.vy * dt;
+      ast.rot += ast.rotSpd * dt;
+      if (ast.hitFlash > 0) ast.hitFlash = Math.max(0, ast.hitFlash - dt);
+      if (ast.x < 90 || ast.x > 2310) ast.vx = -ast.vx;
+      if (ast.y < 90 || ast.y > 1410) ast.vy = -ast.vy;
+    }
+    for (let i = (sb.orePickups || []).length - 1; i >= 0; i--) {
+      const pk = sb.orePickups[i];
+      const d = Math.hypot(f.x - pk.x, f.y - pk.y);
+      if (d < 280) {
+        const pull = 360 * dt;
+        pk.x += ((f.x - pk.x) / Math.max(1, d)) * pull;
+        pk.y += ((f.y - pk.y) / Math.max(1, d)) * pull;
+      } else {
+        pk.x += pk.vx * dt;
+        pk.y += pk.vy * dt;
+      }
+      if (d < 34) {
+        sb.orePickups.splice(i, 1);
+        game.addItem?.(pk.itemId, pk.qty, { toWarehouse: true });
+        sb.zoneLootBag[pk.itemId] = (sb.zoneLootBag[pk.itemId] || 0) + pk.qty;
+        const st = ensureStarportState(game);
+        if (st) st.totalOresMinedInSpace = (st.totalOresMinedInSpace || 0) + pk.qty;
+        sb.floats?.push?.({ x: f.x, y: f.y - 26, text: `+${pk.qty} ${ITEMS?.[pk.itemId]?.name || pk.itemId}`, col: pk.col, life: 1.0, maxLife: 1.0 });
+        game.audio?.play?.('coin');
+      }
+    }
+  }
+
+  // 2) 古战舰残骸打捞坟场：靠近 110px 自动投射打捞光束读条！
+  if (sb.spaceZoneId === 'derelict_graveyard' && Array.isArray(sb.derelicts)) {
+    for (const wr of sb.derelicts) {
+      if (wr.salvaged) continue;
+      const d = Math.hypot(f.x - wr.x, f.y - wr.y);
+      if (d <= 115) {
+        wr.salvageProgress = Math.min(wr.salvageNeeded, (wr.salvageProgress || 0) + dt);
+        if (wr.salvageProgress >= wr.salvageNeeded) {
+          wr.salvaged = true;
+          const st = ensureStarportState(game);
+          if (st) st.totalWrecksSalvaged = (st.totalWrecksSalvaged || 0) + 1;
+          if (wr.grantsShip) {
+            const recovered = registerNewShip(game, 'swift_corvette', 'salvaged', '古仙舟遗舰·青鸾');
+            game.toast?.(`奇迹发现！成功修复并拖回古战舰【${recovered?.name || '青鸾护卫舰'}】，已永久编入本宗舰队！`, 'good');
+          } else {
+            game.addItem?.('chip', 3, { toWarehouse: true });
+            game.addItem?.('battery', 2, { toWarehouse: true });
+            game.addItem?.('iron', 10, { toWarehouse: true });
+            game.addItem?.('credits', 110);
+            if (Math.random() < 0.4) game.addItem?.('mech_core', 1, { toWarehouse: true });
+            game.toast?.(`成功打捞【${wr.name}】：获符篆芯片×3、聚灵电池×2、精铁×10、灵币+110！`, 'good');
+          }
+          game.audio?.play?.('gong');
+        }
+      } else if (wr.salvageProgress > 0) {
+        wr.salvageProgress = Math.max(0, wr.salvageProgress - dt * 0.4);
+      }
+    }
+  }
+
+  // 3) 小行星带与残骸坟场周期刷新小股海盗/拾荒无人机（绝非无聊木桩，也绝不强制打泰坦）
+  if ((sb.spaceZoneId === 'asteroid_belt' || sb.spaceZoneId === 'derelict_graveyard') && Array.isArray(sb.enemies)) {
+    sb.pirateWaveCd = (sb.pirateWaveCd || 10) - dt;
+    if (sb.pirateWaveCd <= 0 && sb.enemies.length < 6) {
+      sb.pirateWaveCd = 13.5;
+      for (let k = 0; k < 3; k++) {
+        const ang = Math.random() * Math.PI * 2;
+        sb.enemies.push({
+          kind: k === 0 ? 'frigate' : 'fighter',
+          x: Math.max(100, Math.min(2300, f.x + Math.cos(ang) * 520)),
+          y: Math.max(100, Math.min(1400, f.y + Math.sin(ang) * 420)),
+          vx: 0, vy: 0, angle: ang + Math.PI,
+          hp: k === 0 ? 220 : 110, maxHp: k === 0 ? 220 : 110,
+          radius: k === 0 ? 16 : 12,
+          spd: 185, dmg: 16, fireCd: 1.2 + k * 0.4, hitFlash: 0,
+        });
+      }
+    }
+  }
+
+  // 4) 太虚中立贸易星港旋转与靠近自动停泊条
+  if (sb.spaceZoneId === 'trade_starport' && sb.tradeStation) {
+    sb.tradeStation.rot += dt * 0.18;
+    const dist = Math.hypot(f.x - sb.tradeStation.x, f.y - sb.tradeStation.y);
+    sb.tradeStation.inDockRange = dist <= sb.tradeStation.radius + 75;
+    if (sb.tradeStation.inDockRange && f.hp < f.maxHp) {
+      f.hp = Math.min(f.maxHp, f.hp + f.maxHp * 0.15 * dt);
+      f.shield = Math.min(f.maxShield, f.shield + f.maxShield * 0.25 * dt);
+    }
+    syncInSpaceTradeDockBar(game, sb);
+  } else {
+    removeInSpaceTradeDockBar();
+  }
+}
+
+export function removeInSpaceTradeDockBar() {
+  if (typeof document !== 'undefined') {
+    document.getElementById('v6InSpaceStarportDock')?.remove();
+  }
+}
+
+function syncInSpaceTradeDockBar(game, sb) {
+  if (typeof document === 'undefined' || !sb?.tradeStation) return;
+  let dock = document.getElementById('v6InSpaceStarportDock');
+  if (!sb.active || sb.spaceZoneId !== 'trade_starport') {
+    if (dock) dock.remove();
+    return;
+  }
+  if (!dock) {
+    dock = document.createElement('div');
+    dock.id = 'v6InSpaceStarportDock';
+    dock.style.cssText = 'position:fixed;bottom:86px;left:50%;transform:translateX(-50%);z-index:46;width:min(860px,94vw);padding:10px 14px;background:linear-gradient(180deg,rgba(10,22,38,0.96),rgba(6,13,24,0.98));border:2px solid #38f9d7;border-radius:7px;box-shadow:0 10px 32px rgba(0,0,0,0.78);color:#e2e8f0;font-size:12px;';
+    document.body.appendChild(dock);
+    dock._lastCredits = -1;
+    dock._lastFleetLen = -1;
+  }
+  const credits = Math.floor(Number(game.inv?.credits) || 0);
+  const st = ensureStarportState(game);
+  const fleetLen = st?.fleet?.length || 0;
+  if (dock._lastCredits === credits && dock._lastFleetLen === fleetLen) return;
+  dock._lastCredits = credits;
+  dock._lastFleetLen = fleetLen;
+
+  const buyList = ['swift_corvette', 'mining_barge', 'torpedo_frigate', 'sword_cruiser'];
+  dock.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <div>
+        <b style="color:#38f9d7;font-size:13.5px;">太虚星环自由贸易母港 · 太空船坞直购柜台</b>
+        <span style="margin-left:8px;color:#94a3b8;">持有灵币：<b style="color:#facc15">${credits}</b> · 现役护航舰：<b style="color:#86efac">${fleetLen} 艘</b></span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="btn-secondary btn-sm" id="v6StarportSellOreBtn">溢价出售矿石 (+45%)</button>
+        <button type="button" class="btn-primary btn-sm" id="v6StarportReturnBtn">返航母星地表</button>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;" id="v6StarportShipCards"></div>
+  `;
+  const cardsHost = dock.querySelector('#v6StarportShipCards');
+  for (const bid of buyList) {
+    const bp = STARSHIP_BLUEPRINTS[bid];
+    const thumb = drawStarshipBlueprintCanvas(bid, 72, 36);
+    const url = thumb ? thumb.toDataURL() : '';
+    const card = document.createElement('div');
+    card.style.cssText = 'padding:6px 8px;background:rgba(15,28,46,0.92);border:1px solid rgba(56,189,248,0.35);border-radius:5px;display:flex;flex-direction:column;gap:3px;';
+    card.innerHTML = `
+      <div style="display:flex;align-items:center;gap:6px;">
+        ${url ? `<img src="${url}" style="width:48px;height:24px;image-rendering:pixelated;" alt="" />` : ''}
+        <b style="color:#fef08a;font-size:11.5px;">${bp.name.replace('级', '')}</b>
+      </div>
+      <div style="font-size:10px;color:#94a3b8;">血${bp.hull} · 盾${bp.shield} · 火力${bp.dps}</div>
+      <button type="button" class="${credits >= bp.buyCredits ? 'btn-primary btn-gold' : 'btn-secondary'} btn-sm" style="margin-top:2px;font-size:10.5px;">
+        直购 (${bp.buyCredits} 币)
+      </button>
+    `;
+    card.querySelector('button').onclick = () => {
+      const res = purchaseShipWithCredits(game, bid, '太虚自由贸易星港');
+      if (res.ok && Array.isArray(sb.allies)) {
+        sb.allies.push({
+          kind: bp.tier >= 2 ? 'frigate' : 'interceptor',
+          x: sb.tradeStation.x + (Math.random() - 0.5) * 90,
+          y: sb.tradeStation.y + 110,
+          vx: 0, vy: 0, angle: 0,
+          hp: bp.hull, maxHp: bp.hull, shield: bp.shield, maxShield: bp.shield,
+          radius: 15, fireCd: 0.5, dmg: bp.dps, spd: 230, hitFlash: 0,
+          customName: res.ship.name, customColor: bp.color, isPlayerBuiltShip: true,
+        });
+      }
+      dock._lastCredits = -1;
+      syncInSpaceTradeDockBar(game, sb);
+    };
+    cardsHost.appendChild(card);
+  }
+  dock.querySelector('#v6StarportSellOreBtn').onclick = () => {
+    let earned = 0;
+    for (const [oreId, unitVal] of [['iron_ore', 12], ['copper_ore', 14], ['spirit_ore', 28]]) {
+      const have = Math.floor(Number(game.inv?.[oreId]) || 0);
+      if (have > 0) {
+        const sellQty = Math.min(have, 30);
+        game.inv[oreId] -= sellQty;
+        earned += Math.round(sellQty * unitVal * 1.45);
+      }
+    }
+    if (earned > 0) {
+      game.inv.credits = (game.inv.credits || 0) + earned;
+      game.audio?.play?.('coin');
+      game.toast?.(`星港矿石期货交割完成，溢价斩获 +${earned} 灵石币！`, 'good');
+      dock._lastCredits = -1;
+      syncInSpaceTradeDockBar(game, sb);
+    } else {
+      game.toast?.('货舱内暂无可交割的原矿（可先前往【碎星富矿小行星带】采掘）！', 'info');
+    }
+  };
+  dock.querySelector('#v6StarportReturnBtn').onclick = () => {
+    removeInSpaceTradeDockBar();
+    if (typeof sb._endSpaceBattle === 'function') sb._endSpaceBattle(game, true);
+    else game.endSpaceBattle?.(true);
+  };
+}
+
+export function renderSpaceZoneObjects(ctx, sb, game) {
+  if (!ctx || !sb || !sb.spaceZoneId) return;
+  const f = sb.flagship;
+
+  // 1) 渲染富矿小行星与牵引矿石
+  if (sb.spaceZoneId === 'asteroid_belt') {
+    for (const ast of (sb.asteroids || [])) {
+      ctx.save();
+      ctx.translate(Math.round(ast.x), Math.round(ast.y));
+      ctx.rotate(ast.rot);
+      ctx.fillStyle = ast.hitFlash > 0 ? '#ffffff' : ast.col;
+      ctx.beginPath();
+      for (let v = 0; v < 8; v++) {
+        const a = (v / 8) * Math.PI * 2;
+        const rad = ast.r * (v % 2 === 0 ? 1.0 : 0.78);
+        const px = Math.cos(a) * rad, py = Math.sin(a) * rad;
+        if (v === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      // 裸露高光矿脉晶簇
+      ctx.fillStyle = ast.coreCol;
+      ctx.fillRect(-ast.r * 0.35, -ast.r * 0.25, ast.r * 0.32, ast.r * 0.32);
+      ctx.fillRect(ast.r * 0.1, ast.r * 0.08, ast.r * 0.26, ast.r * 0.26);
+      ctx.restore();
+    }
+    for (const pk of (sb.orePickups || [])) {
+      if (f && Math.hypot(f.x - pk.x, f.y - pk.y) < 280) {
+        ctx.strokeStyle = 'rgba(56,249,215,0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(f.x, f.y);
+        ctx.lineTo(pk.x, pk.y);
+        ctx.stroke();
+      }
+      ctx.fillStyle = pk.col;
+      ctx.fillRect(Math.round(pk.x - 5), Math.round(pk.y - 5), 10, 10);
+      ctx.strokeStyle = '#ffffff';
+      ctx.strokeRect(Math.round(pk.x - 5), Math.round(pk.y - 5), 10, 10);
+    }
+  }
+
+  // 2) 渲染古战舰折断残骸与青色打捞光束读条
+  if (sb.spaceZoneId === 'derelict_graveyard') {
+    for (const wr of (sb.derelicts || [])) {
+      ctx.save();
+      ctx.translate(Math.round(wr.x), Math.round(wr.y));
+      ctx.rotate(wr.rot);
+      ctx.fillStyle = wr.salvaged ? '#1e293b' : '#334155';
+      ctx.fillRect(-42, -14, 84, 28);
+      ctx.fillStyle = wr.salvaged ? '#0f172a' : (wr.grantsShip ? '#0d9488' : '#0369a1');
+      ctx.fillRect(-30, -10, 56, 20);
+      // 断裂焦痕与闪烁信标灯
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(-4, -15, 10, 30);
+      if (!wr.salvaged) {
+        const blink = 0.55 + 0.45 * Math.sin((sb.elapsed || 0) * 6);
+        ctx.fillStyle = wr.grantsShip ? `rgba(250,204,21,${blink})` : `rgba(56,249,215,${blink})`;
+        ctx.beginPath();
+        ctx.arc(16, 0, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      if (!wr.salvaged) {
+        ctx.fillStyle = wr.grantsShip ? '#fde047' : '#bae6fd';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(wr.grantsShip ? `◆ ${wr.name} (可拖回战舰!)` : wr.name, wr.x, wr.y - 26);
+
+        if (wr.salvageProgress > 0 && f) {
+          ctx.strokeStyle = '#38f9d7';
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(f.x, f.y);
+          ctx.lineTo(wr.x, wr.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const pct = Math.min(1, wr.salvageProgress / wr.salvageNeeded);
+          ctx.fillStyle = 'rgba(15,23,42,0.9)';
+          ctx.fillRect(wr.x - 36, wr.y + 24, 72, 7);
+          ctx.fillStyle = '#38f9d7';
+          ctx.fillRect(wr.x - 35, wr.y + 25, Math.round(70 * pct), 5);
+        }
+      }
+    }
+  }
+
+  // 3) 渲染太虚中立自由贸易旋转八角星环母港
+  if (sb.spaceZoneId === 'trade_starport' && sb.tradeStation) {
+    const st = sb.tradeStation;
+    ctx.save();
+    ctx.translate(Math.round(st.x), Math.round(st.y));
+    ctx.rotate(st.rot);
+    // 外层八角装甲星环 + 发光舷窗与船坞停机坪
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 22;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const px = Math.cos(a) * st.radius, py = Math.sin(a) * st.radius;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 12;
+    ctx.stroke();
+
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // 八角节点港务灯塔与太阳能翼板
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const nx = Math.cos(a) * st.radius;
+      const ny = Math.sin(a) * st.radius;
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(nx - 10, ny - 10, 20, 20);
+      ctx.fillStyle = i % 2 === 0 ? '#38f9d7' : '#fde047';
+      ctx.fillRect(nx - 4, ny - 4, 8, 8);
+    }
+
+    // 四根辐射船坞栈桥与中央星港穹顶核心
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-st.radius + 10, -11, (st.radius - 10) * 2, 22);
+    ctx.fillRect(-11, -st.radius + 10, 22, (st.radius - 10) * 2);
+    ctx.fillStyle = '#38bdf8';
+    for (let d = -st.radius + 26; d <= st.radius - 26; d += 22) {
+      ctx.fillRect(d - 3, -3, 6, 6);
+      ctx.fillRect(-3, d - 3, 6, 6);
+    }
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(0, 0, 46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f766e';
+    ctx.beginPath();
+    ctx.arc(0, 0, 36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#67e8f9';
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('太虚星环自由贸易母港（停泊环内自动维修 + 下方直购战舰）', st.x, st.y - st.radius - 22);
+  }
+
+  // 4) 为玩家亲手建造/购买的实名护航星舰绘制专属金色舰名铭牌！
+  for (const al of (sb.allies || [])) {
+    if (al.isPlayerBuiltShip && al.customName && al.hp > 0) {
+      ctx.fillStyle = al.customColor || '#67e8f9';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(al.customName, Math.round(al.x), Math.round(al.y - 18));
+    }
+  }
+}
+
+// =========================================================================
+// [M] 星图与地表干船坞共用的【天地一体化星港与四大深空实景航区总控台】 UI
+// =========================================================================
+export function renderGroundedAerospaceHubPanel(ui, hostEl, startSpaceBattleFn) {
+  const g = ui.game;
+  const summary = getFleetSummary(g);
+  const fac = summary.facilities;
+  const st = ensureStarportState(g);
+  const credits = Math.floor(Number(g.inv?.credits) || 0);
+  const starportTitles = ['未建（可立即发射锚站）', 'Lv.1 近地轨道锚站', 'Lv.2 零重力造船星港', 'Lv.3 太虚武装星环母港'];
+
+  const panel = document.createElement('div');
+  panel.className = 'v6-aerospace-hub';
+  panel.style.cssText = 'margin:8px 0 10px;padding:10px 12px;background:linear-gradient(180deg,rgba(11,20,34,0.96),rgba(7,12,22,0.98));border:1.5px solid rgba(56,249,215,0.42);border-radius:6px;display:flex;flex-direction:column;gap:10px;';
+
+  const upCost = getOrbitalStarportUpgradeCost(st.orbitalStarportLevel);
+  const upCostTxt = upCost ? formatCostShort(upCost, g.ITEMS) : '已满级';
+
+  panel.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <div>
+        <b style="color:#38f9d7;font-size:13.5px;">天地一体星际工业链 · 船坞总装与本星系四大实景空域</b>
+        <span style="margin-left:8px;font-size:11.5px;color:#cbd5e1;">
+          地表干船坞：<b style="color:${fac.shipyards > 0 ? '#4ade80' : '#f97316'}">${fac.shipyards} 座</b> ·
+          天梯基座：<b>${fac.elevators}</b> ·
+          行星受能阵：<b>${fac.dysonRelays}</b> ·
+          太空星港：<b style="color:#facc15">${starportTitles[st.orbitalStarportLevel]}</b>
+        </span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="font-size:11.5px;color:#fde68a;">现役星舰编队：<b>${summary.totalShips} 艘</b>（旗舰护盾 +${summary.totalShieldBonus} · 舰体 +${summary.totalHullBonus}）</span>
+        ${upCost ? `<button type="button" class="btn-primary btn-sm" id="v6UpgradeOrbitalPortBtn" title="需：${ui._esc(upCostTxt)}">扩建太空轨道星港 (Lv.${st.orbitalStarportLevel + 1})</button>` : ''}
+      </div>
+    </div>
+
+    <!-- 三途径造舰与购舰船台（高清像素星舰剪影 + 地表造 / 轨道星港造 / 灵币直购） -->
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;" id="v6ShipyardBlueprintsGrid"></div>
+
+    <!-- 本星系四大非换皮深空实景航区一键出航 -->
+    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;" id="v6SpaceZonesGrid"></div>
+  `;
+
+  const upBtn = panel.querySelector('#v6UpgradeOrbitalPortBtn');
+  if (upBtn) {
+    upBtn.addEventListener('click', () => {
+      upgradeOrbitalStarport(g);
+      ui.renderModal();
+    });
+  }
+
+  const bpGrid = panel.querySelector('#v6ShipyardBlueprintsGrid');
+  for (const bp of Object.values(STARSHIP_BLUEPRINTS)) {
+    const ownedCnt = summary.counts[bp.id] || 0;
+    const thumb = drawStarshipBlueprintCanvas(bp.id, 84, 44);
+    const url = thumb ? thumb.toDataURL() : '';
+    const card = document.createElement('div');
+    card.style.cssText = 'padding:8px 9px;background:rgba(15,25,42,0.92);border:1px solid rgba(148,163,184,0.28);border-radius:5px;display:flex;flex-direction:column;gap:4px;';
+    card.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;">
+        ${url ? `<img src="${url}" style="width:68px;height:36px;image-rendering:pixelated;background:#080d18;border:1px solid rgba(56,189,248,0.3);border-radius:4px;" alt="" />` : ''}
+        <div style="flex:1;min-width:0;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <b style="color:#fef08a;font-size:12px;">${ui._esc(bp.name)}</b>
+            <span class="badge-tag">${ownedCnt} 艘</span>
+          </div>
+          <div style="font-size:10.5px;color:#67e8f9;">${ui._esc(bp.role)}</div>
+          <div style="font-size:10px;color:#94a3b8;">舰体 ${bp.hull} · 护盾 ${bp.shield} · 火力 ${bp.dps}</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">
+        <button type="button" class="btn-secondary btn-sm" data-act="surface" style="flex:1;font-size:10px;padding:2px 5px;" title="需地表【星舰建造干船坞】及：${ui._esc(formatCostShort(bp.surfaceCost, g.ITEMS))}">地表坞造</button>
+        <button type="button" class="btn-secondary btn-sm" data-act="orbital" style="flex:1;font-size:10px;padding:2px 5px;" title="需【太空轨道星港】及：${ui._esc(formatCostShort(bp.orbitalCost, g.ITEMS))}（省25%金属）">轨道星港造</button>
+        <button type="button" class="${credits >= bp.buyCredits ? 'btn-primary btn-gold' : 'btn-secondary'} btn-sm" data-act="buy" style="flex:1;font-size:10px;padding:2px 5px;" title="向星港商盟直接花灵币购买现成战舰">商港买 ${bp.buyCredits}币</button>
+      </div>
+    `;
+    card.querySelector('[data-act="surface"]').onclick = () => {
+      manufactureShipOnSurface(g, bp.id);
+      ui.renderModal();
+    };
+    card.querySelector('[data-act="orbital"]').onclick = () => {
+      assembleShipInOrbitalStarport(g, bp.id);
+      ui.renderModal();
+    };
+    card.querySelector('[data-act="buy"]').onclick = () => {
+      purchaseShipWithCredits(g, bp.id, '星盟远航造船厂');
+      ui.renderModal();
+    };
+    bpGrid.appendChild(card);
+  }
+
+  const zoneGrid = panel.querySelector('#v6SpaceZonesGrid');
+  for (const zn of Object.values(SPACE_ZONES)) {
+    const zCard = document.createElement('div');
+    zCard.style.cssText = `padding:8px 10px;background:rgba(14,22,36,0.94);border:1.5px solid ${zn.color}66;border-radius:5px;display:flex;flex-direction:column;justify-content:space-between;gap:6px;`;
+    zCard.innerHTML = `
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+          <b style="color:${zn.color};font-size:12px;">${ui._esc(zn.name)}</b>
+          <span style="font-size:9.5px;padding:1px 6px;border-radius:8px;background:rgba(15,23,42,0.9);color:${zn.color};border:1px solid ${zn.color}88;">${ui._esc(zn.badge)}</span>
+        </div>
+        <div style="font-size:10.5px;color:#cbd5e1;margin-top:4px;line-height:1.4;">${ui._esc(zn.subtitle)}</div>
+      </div>
+      <button type="button" class="btn-primary btn-sm" style="width:100%;font-size:11px;">启航进入此空域</button>
+    `;
+    zCard.querySelector('button').onclick = () => {
+      ui.closeModal();
+      launchSpaceZone(g, zn.id, startSpaceBattleFn);
+    };
+    zoneGrid.appendChild(zCard);
+  }
+
+  hostEl.appendChild(panel);
+}

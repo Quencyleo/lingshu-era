@@ -254,7 +254,7 @@ export function stampTownsAndEcology(game) {
           if (t.ground !== 'water' && !t.rock) {
             t.ground = 'grass';
             if (h < 0.055) {
-              t.resource = { type: 'blossom_tree', name: '古樱桃树', hp: 45, maxHp: 45, wood: true };
+              t.resource = { type: 'blossom_tree', name: '古樱桃树', hp: 145, maxHp: 145, wood: true };
             } else if (h >= 0.055 && h < 0.085) {
               t.resource = { type: h < 0.07 ? 'berry_bush' : 'wild_herb', hp: 18, maxHp: 18, forage: true };
             }
@@ -265,7 +265,8 @@ export function stampTownsAndEcology(game) {
             t.ground = 'water'; t.rock = null; t.resource = null; t.hotSpring = true;
             World.markTileDirty(world, t);
           } else if (d <= 7.2 && !t.rock && h < 0.14) {
-            t.resource = { type: h < 0.07 ? 'hot_spring_rock' : 'blossom_tree', hp: 40, maxHp: 40 };
+            const isRock = h < 0.07;
+            t.resource = { type: isRock ? 'hot_spring_rock' : 'blossom_tree', hp: isRock ? 70 : 145, maxHp: isRock ? 70 : 145 };
             World.markTileDirty(world, t);
           }
         } else if (eco.id === 'obsidian_rift') {
@@ -273,21 +274,21 @@ export function stampTownsAndEcology(game) {
             t.ground = 'lava_moat'; t.rock = null; t.resource = null;
           } else if (!t.rock) {
             t.ground = h < 0.38 ? 'glassed_crater' : 'ruins_plain';
-            if (h > 0.945) t.resource = { type: 'obsidian_spire', name: '黑曜石晶柱', hp: 80, maxHp: 80, vein: true, item: 'iron_ore', reserves: 25 };
+            if (h > 0.945) t.resource = { type: 'obsidian_spire', name: '黑曜石晶柱', hp: 120, maxHp: 120, vein: true, item: 'iron_ore', reserves: 25 };
           }
           World.markTileDirty(world, t);
         } else if (eco.id === 'spore_mire') {
           if (d < 14 && h < 0.09 && !t.rock) {
             t.ground = 'water'; t.resource = null;
           } else if (t.ground !== 'water' && !t.rock) {
-            if (h > 0.935) t.resource = { type: 'giant_glow_shroom', name: '幽光巨伞菌', hp: 42, maxHp: 42, forage: true };
+            if (h > 0.935) t.resource = { type: 'giant_glow_shroom', name: '幽光巨伞菌', hp: 65, maxHp: 65, forage: true };
             else if (h > 0.89 && h <= 0.915) t.resource = { type: 'wild_shroom', hp: 18, maxHp: 18, forage: true };
           }
           World.markTileDirty(world, t);
         } else if (eco.id === 'frost_highlands') {
           if (t.ground !== 'water') t.ground = 'tundra';
           if (!t.rock && t.ground !== 'water' && h < 0.055) {
-            t.resource = { type: 'frost_pine', name: '寒霜古松', hp: 45, maxHp: 45, wood: true };
+            t.resource = { type: 'frost_pine', name: '寒霜古松', hp: 135, maxHp: 135, wood: true };
           }
           World.markTileDirty(world, t);
         } else if (eco.id === 'amber_coast') {
@@ -295,20 +296,20 @@ export function stampTownsAndEcology(game) {
             t.ground = 'water'; t.rock = null; t.resource = null;
           } else if (!t.rock && t.ground !== 'water') {
             t.ground = dy > 2 ? 'ruins_plain' : 'grass';
-            if (h < 0.045) t.resource = { type: 'palm_tree', name: '海岸椰棕', hp: 40, maxHp: 40, wood: true };
+            if (h < 0.045) t.resource = { type: 'palm_tree', name: '海岸椰棕', hp: 120, maxHp: 120, wood: true };
           }
           World.markTileDirty(world, t);
         }
       }
     }
 
-    // 每个生态区生成专属野生群兽（有生命的活态生态！）
-    if (game.beasts.length < 42) {
-      const herdSpec = eco.id === 'blossom_grove' ? ['spirit_stag', 'wild_rabbit']
-        : eco.id === 'spore_mire' ? ['wild_boar', 'wild_boar']
-        : eco.id === 'amber_coast' ? ['spirit_duck', 'spirit_chicken']
-        : eco.id === 'frost_highlands' ? ['spirit_sheep', 'spirit_goat']
-        : ['spirit_cow'];
+    // 外域生态区保留克制的稀缺珍兽点缀（不再满屏泛滥！）
+    if (game.beasts.length < 24) {
+      const herdSpec = eco.id === 'blossom_grove' ? ['wild_rabbit']
+        : eco.id === 'spore_mire' ? ['wild_boar']
+        : eco.id === 'amber_coast' ? ['spirit_duck']
+        : eco.id === 'frost_highlands' ? ['spirit_goat']
+        : [];
       for (let i = 0; i < herdSpec.length; i++) {
         const bx = (ecx + (i - 0.5) * 6) * TILE_SIZE + 16;
         const by = (ecy + (i % 2 === 0 ? -5 : 5)) * TILE_SIZE + 16;

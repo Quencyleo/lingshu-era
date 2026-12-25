@@ -69,6 +69,8 @@ export const VALID_TERRAINS = new Set([
   'glassed_crater', 'reclaimed_land', 'spirit_rift',
   'rich_loam', 'jungle_moss', 'swamp_mud', 'savanna', 'desert_sand',
   'red_sandstone', 'taiga_floor', 'glacier_ice', 'volcanic_ash', 'beach_sand',
+  'meadow', 'forest_floor', 'deep_water', 'red_canyon', 'fungus_floor',
+  'lava', 'basalt', 'magma_tile', 'stone_path', 'path', 'ruins',
 ]);
 
 const BLOCKED_STRUCTURE_GROUNDS = new Set([
@@ -1769,41 +1771,45 @@ function generateSurfaceTile(world, tx, ty) {
   // 草地/荒野/雪原仅保留清爽自然植被，出生核心 10.5 格留出青绿呼吸草坪，竹林按团簇点缀更有“一步一景”层次！
   if (dist > 5.2 && ground !== 'water' && ground !== 'lava_moat' && !isBridge && !tile.isMountainPass) {
     if (strat === 'tropical_rainforest' && dist <= 30) {
-      if (dist > 7.5 && n2 > 0.60 && r > 0.34) tile.resource = { type: r > 0.72 ? 'pine' : 'bamboo', hp: 34, maxHp: 34 };
-      else if (r > 0.02 && r < 0.068) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
-      else if (r >= 0.068 && r < 0.105) tile.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
+      if (dist > 7.5 && n2 > 0.60 && r > 0.34) {
+        const isBig = r > 0.72;
+        tile.resource = { type: isBig ? 'pine' : 'bamboo', hp: isBig ? 140 : 80, maxHp: isBig ? 140 : 80 };
+      }
+      else if (r > 0.02 && r < 0.068) tile.resource = { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
+      else if (r >= 0.068 && r < 0.105) tile.resource = { type: 'berry_bush', hp: 18, maxHp: 18, forage: true };
     } else if (strat === 'boreal_taiga' && dist <= 30) {
-      if (dist > 7.8 && n1 > 0.62 && r > 0.44) tile.resource = { type: 'pine', hp: 44, maxHp: 44 };
-      else if (r > 0.02 && r < 0.045) tile.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
+      if (dist > 7.8 && n1 > 0.62 && r > 0.44) tile.resource = { type: 'pine', hp: 135, maxHp: 135 };
+      else if (r > 0.02 && r < 0.045) tile.resource = { type: 'berry_bush', hp: 18, maxHp: 18, forage: true };
     } else if (strat === 'emerald_swamp' && dist <= 30) {
-      if (dist > 8.2 && n2 > 0.68 && r > 0.50) tile.resource = { type: 'bamboo', hp: 30, maxHp: 30 };
-      else if (r > 0.02 && r < 0.062) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
-      else if (r >= 0.062 && r < 0.095) tile.resource = { type: 'wild_mushroom', hp: 12, maxHp: 12, forage: true };
+      if (dist > 8.2 && n2 > 0.68 && r > 0.50) tile.resource = { type: 'bamboo', hp: 78, maxHp: 78 };
+      else if (r > 0.02 && r < 0.062) tile.resource = { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
+      else if (r >= 0.062 && r < 0.095) tile.resource = { type: 'wild_mushroom', hp: 14, maxHp: 14, forage: true };
     } else if ((strat === 'crimson_desert' || strat === 'polar_glacier' || strat === 'volcanic_caldera') && dist <= 30) {
       if (strat === 'crimson_desert' && ground === 'grass' && r < 0.25) {
-        tile.resource = { type: r < 0.14 ? 'bamboo' : 'wild_herb', hp: 20, maxHp: 20, forage: r >= 0.14 };
+        const isBam = r < 0.14;
+        tile.resource = { type: isBam ? 'bamboo' : 'wild_herb', hp: isBam ? 75 : 18, maxHp: isBam ? 75 : 18, forage: !isBam };
       } else if (strat === 'polar_glacier' && r > 0.985) {
-        tile.resource = { type: 'pine', hp: 45, maxHp: 45 };
+        tile.resource = { type: 'pine', hp: 140, maxHp: 140 };
       }
     } else if (biome === 'bamboo') {
       if (dist > 10.5) {
-        if (n2 > 0.72 && r > 0.48) tile.resource = { type: 'bamboo', hp: 30, maxHp: 30 };
-        else if (n1 > 0.78 && r > 0.72) tile.resource = { type: 'pine', hp: 40, maxHp: 40 };
-        else if (r > 0.022 && r < 0.036) tile.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
-        else if (r > 0.036 && r < 0.049) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+        if (n2 > 0.72 && r > 0.48) tile.resource = { type: 'bamboo', hp: 75, maxHp: 75 };
+        else if (n1 > 0.78 && r > 0.72) tile.resource = { type: 'pine', hp: 135, maxHp: 135 };
+        else if (r > 0.022 && r < 0.036) tile.resource = { type: 'berry_bush', hp: 18, maxHp: 18, forage: true };
+        else if (r > 0.036 && r < 0.049) tile.resource = { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
       } else if (dist > 7.8) {
         // 呼吸带外沿仅保留极克制的低矮野生浆果与灵草，不挡青绿视野
-        if (r > 0.022 && r < 0.031) tile.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
-        else if (r > 0.036 && r < 0.044) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+        if (r > 0.022 && r < 0.031) tile.resource = { type: 'berry_bush', hp: 18, maxHp: 18, forage: true };
+        else if (r > 0.036 && r < 0.044) tile.resource = { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
       }
     } else if (biome === 'mountain') {
-      if (r > 0.968 && r <= 0.982) tile.resource = { type: 'pine', hp: 42, maxHp: 42 };
-      else if (r > 0.982) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+      if (r > 0.968 && r <= 0.982) tile.resource = { type: 'pine', hp: 135, maxHp: 135 };
+      else if (r > 0.982) tile.resource = { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
     } else if (biome === 'tundra') {
-      if (r < 0.09) tile.resource = { type: 'pine', hp: 45, maxHp: 45 };
-      else if (r > 0.978) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+      if (r < 0.09) tile.resource = { type: 'pine', hp: 140, maxHp: 140 };
+      else if (r > 0.978) tile.resource = { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
     } else if (biome === 'cursed') {
-      if (r > 0.982) tile.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+      if (r > 0.982) tile.resource = { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
     }
   }
 
@@ -3399,7 +3405,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     }
   }
 
-  // 7. 生成 7 大山海奇观与驻地剧情 NPC，并执行 4 大战略关隘终态清障与 60FPS 建筑空间索引
+  // 7. 生成 7 大山海奇观、野外人造古迹建筑群与驻地剧情 NPC，并执行 4 大战略关隘终态清障与 60FPS 建筑空间索引
   if (!options?.skipLandmarks) {
     try {
       Landmarks.generateWorldLandmarks?.(world);
@@ -3407,6 +3413,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
     } catch (_) {
       world.landmarks = world.landmarks || [];
     }
+    try { stampWildManMadeStructures(world, cx, cy); } catch (_) {}
   }
   world.passes = buildWorldPasses(world);
   verifyAndEnsurePassCorridors(world);
@@ -3459,14 +3466,14 @@ export function regrowWildNature(world, count = null) {
     if (t.biome === 'tundra') {
       const isPine = Math.random() < 0.55;
       t.resource = isPine
-        ? { type: 'pine', hp: 45, maxHp: 45 }
-        : { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+        ? { type: 'pine', hp: 135, maxHp: 135 }
+        : { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
     } else {
       const r = Math.random();
-      if (r < 0.36) t.resource = { type: 'bamboo', hp: 30, maxHp: 30 };
-      else if (r < 0.56) t.resource = { type: 'pine', hp: 40, maxHp: 40 };
-      else if (r < 0.78) t.resource = { type: 'berry_bush', hp: 15, maxHp: 15, forage: true };
-      else t.resource = { type: 'wild_herb', hp: 15, maxHp: 15, forage: true };
+      if (r < 0.36) t.resource = { type: 'bamboo', hp: 75, maxHp: 75 };
+      else if (r < 0.56) t.resource = { type: 'pine', hp: 135, maxHp: 135 };
+      else if (r < 0.78) t.resource = { type: 'berry_bush', hp: 18, maxHp: 18, forage: true };
+      else t.resource = { type: 'wild_herb', hp: 18, maxHp: 18, forage: true };
     }
     markTileDirty(world, t);
     sprouted += 1;
@@ -3730,6 +3737,104 @@ function resolveSiegeTheme(settlement, isSpaceSiege) {
   return SIEGE_THEME_BY_SETTLEMENT_ID[settlement?.id] || 'merchant';
 }
 
+// v6.0.0 Milestone 5C：在荒野大地图上生成有真实建筑逻辑的人造古迹群（石拱桥驿亭、荒原旧风车农庄、边塞烽火瞭望堡、上古引水石渡槽）
+function stampWildManMadeStructures(world, cx, cy) {
+  if (!world) return;
+  const prep = (tx, ty, ground = 'stone_floor') => {
+    const t = getTile(world, tx, ty, true);
+    if (!t) return null;
+    clearMountainRock(t);
+    t.resource = null;
+    t.ruin = null;
+    t.building = null;
+    t.buildingPartOf = null;
+    t.tilled = false;
+    t.crop = null;
+    if (ground) t.ground = ground;
+    return t;
+  };
+
+  // 1) 西南古青石跨水拱桥与官道驿亭 (cx - 26, cy + 16)
+  {
+    const ox = cx - 26, oy = cy + 16;
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const isCanal = dx >= -1 && dx <= 0 && Math.abs(dy) >= 2;
+        const isBridge = Math.abs(dy) <= 1;
+        const t = prep(ox + dx, oy + dy, isCanal ? 'water' : isBridge ? 'stone_floor' : null);
+        if (t && isBridge) t.isBridge = true;
+      }
+    }
+    const l1 = prep(ox - 2, oy - 1, 'stone_floor');
+    if (l1) l1.building = { id: 'spirit_lamp', dir: 1, hp: 140, maxHp: 140 };
+    const l2 = prep(ox + 2, oy + 1, 'stone_floor');
+    if (l2) l2.building = { id: 'spirit_lamp', dir: 1, hp: 140, maxHp: 140 };
+    const chest = prep(ox + 3, oy - 1, 'stone_floor');
+    if (chest) chest.building = { id: 'tomb_chest', dir: 1, hp: 180, maxHp: 180, looted: false };
+  }
+
+  // 2) 西北荒原旧世风车农庄遗址 (cx - 24, cy - 22)
+  {
+    const ox = cx - 24, oy = cy - 22;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const edge = Math.abs(dx) === 2 || Math.abs(dy) === 2;
+        const door = dy === 2 && dx === 0;
+        const t = prep(ox + dx, oy + dy, 'stone_floor');
+        if (t && edge && !door && !(dx === 2 && dy === -2)) {
+          t.building = { id: 'stone_wall', dir: 1, hp: 220, maxHp: 220 };
+        }
+      }
+    }
+    const mill = prep(ox, oy, 'stone_floor');
+    if (mill) mill.building = { id: 'wind_gen', dir: 1, hp: 200, maxHp: 200 };
+    const stash = prep(ox - 1, oy - 1, 'stone_floor');
+    if (stash) stash.building = { id: 'storage_chest', dir: 1, hp: 220, maxHp: 220 };
+    for (let fx = 3; fx <= 5; fx++) {
+      for (let fy = -1; fy <= 1; fy++) {
+        const ft = prep(ox + fx, oy + fy, 'grass');
+        if (ft) {
+          ft.tilled = true;
+          ft.watered = true;
+          ft.crop = { id: fy === 0 ? 'cyberwheat' : 'rice', progress: 0.85, stage: 3 };
+        }
+      }
+    }
+  }
+
+  // 3) 东北边塞烽火瞭望戍堡 (cx + 24, cy - 24)
+  {
+    const ox = cx + 24, oy = cy - 24;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const edge = Math.abs(dx) === 2 || Math.abs(dy) === 2;
+        const door = dx === -2 && dy === 0;
+        const t = prep(ox + dx, oy + dy, 'siege_stone');
+        if (t && edge && !door) {
+          t.building = { id: 'brick_wall', dir: 1, hp: 260, maxHp: 260 };
+        }
+      }
+    }
+    const fire = prep(ox, oy, 'siege_stone');
+    if (fire) fire.building = { id: 'campfire', dir: 1, hp: 140, maxHp: 140 };
+    const chest = prep(ox + 1, oy - 1, 'siege_stone');
+    if (chest) chest.building = { id: 'tomb_chest', dir: 1, hp: 180, maxHp: 180, looted: false };
+  }
+
+  // 4) 东南上古引水石渡槽与灵泉圃 (cx + 22, cy + 24)
+  {
+    const ox = cx + 22, oy = cy + 24;
+    for (let dx = -4; dx <= 4; dx++) {
+      const top = prep(ox + dx, oy - 1, 'stone_floor');
+      const mid = prep(ox + dx, oy, dx === 0 ? 'stone_floor' : 'water');
+      const bot = prep(ox + dx, oy + 1, 'stone_floor');
+      if (mid && dx === 0) mid.isBridge = true;
+      if (top && Math.abs(dx) % 2 === 1) top.building = { id: 'spirit_lamp', dir: 1, hp: 120, maxHp: 120 };
+      if (bot && dx === 3) bot.building = { id: 'tomb_chest', dir: 1, hp: 180, maxHp: 180, looted: false };
+    }
+  }
+}
+
 export function createSiegeWorld(settlement) {
   const W = 44, H = 30;
   const tiles = [];
@@ -3740,182 +3845,272 @@ export function createSiegeWorld(settlement) {
   const isFloatingDeck = isSpaceSiege || siegeTheme === 'tianting';
   const scaleHpMult = isSpaceSiege ? (1 + (cosmicScale - 1) * 0.35) : 1.0;
 
-  // 六大势力专属地面攻城地形配色与生态：商镇金砖水渠 / 剑城雪崖玉阶 / 墨家青铜机关 / 赤炎焦土熔岩壕 / 白骨毒瘴腐潭 / 南天浮空霓虹甲板
-  const themeApproachGround = {
-    merchant: 'grass',
-    sword: 'tundra',
-    mojia: 'ruins_plain',
-    corp: 'mountain',
-    undead: 'cursed',
-  }[siegeTheme] || 'grass';
-
-  const themeMoatGround = siegeTheme === 'corp'
-    ? 'lava_moat'
-    : siegeTheme === 'undead'
-      ? 'poison_moat'
-      : 'water';
+  // v6.0.0 Milestone 5A：彻底终结“永远都是换皮护城河加矩形城墙”！5 大差异化地面要塞建筑拓扑 + 浮空星港甲板
+  const archetypeMap = {
+    sword: 'canyon_keep',          // 层台双桥绝谷剑关（天然峭壁峡谷 + 南北双石桥 + 阶梯内外剑坛）
+    merchant: 'harbor_bastion',    // 沧海双闸军港水寨（西北海湾码头栈桥 + 城内运河水闸 + 港务货仓）
+    corp: 'desert_citadel',        // 赤漠双层瓮城重工堡（无水护城河！外瓮城诱敌杀伤院 + 熔渣沟 + 错位双内门）
+    undead: 'catacomb_lair',       // 幽冥三岔地窟迷宫（岩体洞窟凿刻 + 中路重骨门 + 南北两条木栅暗道奇袭线）
+    mojia: 'arcane_pylon_spire',   // 墨家三才星芒机关城（八角星芒棱堡 + 城外三座独立护盾雷塔前哨台）
+  };
+  const strongholdArchetype = isFloatingDeck ? 'orbital_deck' : (archetypeMap[siegeTheme] || 'harbor_bastion');
 
   const themeBiome = {
-    space: 'cavern',
-    tianting: 'cavern',
-    merchant: 'bamboo',
-    sword: 'tundra',
-    mojia: 'ruins',
-    corp: 'mountain',
-    undead: 'cursed',
+    space: 'cavern', tianting: 'cavern', merchant: 'bamboo',
+    sword: 'tundra', mojia: 'ruins', corp: 'mountain', undead: 'cursed',
   }[siegeTheme] || 'ruins';
+
+  const baseGround = isFloatingDeck ? 'void_space'
+    : strongholdArchetype === 'canyon_keep' ? 'tundra'
+    : strongholdArchetype === 'harbor_bastion' ? 'meadow'
+    : strongholdArchetype === 'desert_citadel' ? 'desert_sand'
+    : strongholdArchetype === 'catacomb_lair' ? 'cursed'
+    : 'ruins_plain';
 
   for (let y = 0; y < H; y++) {
     const row = [];
     for (let x = 0; x < W; x++) {
-      let ground = isFloatingDeck ? 'void_space' : themeApproachGround;
-      let isBridge = false;
-      let isCourtyard = false;
-      let isEnergyBridge = false;
-
-      if (isFloatingDeck) {
-        if ((x === 16 || x === 17 || x === 18) && y >= 13 && y <= 15) {
-          ground = 'space_deck';
-          isBridge = true;
-          isEnergyBridge = true;
-        } else if (x >= 2 && x <= 15 && y >= (siegeTheme === 'tianting' ? 5 : 7) && y <= (siegeTheme === 'tianting' ? 24 : 22)) {
-          ground = 'space_deck';
-          if (y >= 13 && y <= 15 && x >= 5) isCourtyard = true;
-        } else if (x >= 19 && x <= 38 && y >= 3 && y <= 26) {
-          ground = 'space_deck';
-        }
-      } else {
-        if (x === 16 || x === 17) {
-          if (y >= 13 && y <= 15) {
-            ground = 'siege_stone';
-            isBridge = true;
-          } else {
-            ground = themeMoatGround;
-          }
-        } else if (x >= 19 && x <= 38 && y >= 3 && y <= 26) {
-          if (siegeTheme === 'merchant') {
-            ground = 'stone_floor';
-            if (y >= 13 && y <= 15 && x >= 20 && x <= 36) isCourtyard = true;
-          } else if (siegeTheme === 'sword') {
-            const isSnowCorner = (y <= 5 || y >= 24) && x >= 33;
-            ground = isSnowCorner ? 'tundra' : 'siege_stone';
-            if (!isSnowCorner) isCourtyard = true;
-          } else if (siegeTheme === 'mojia') {
-            ground = ((x + y) % 4 === 0) ? 'ruins_plain' : 'siege_stone';
-          } else if (siegeTheme === 'corp') {
-            ground = (x === 20 || x === 37 || y === 4 || y === 25) ? 'mountain' : 'siege_stone';
-          } else if (siegeTheme === 'undead') {
-            ground = (y >= 12 && y <= 16 && x >= 20 && x <= 36) ? 'siege_stone' : 'cursed';
-          } else {
-            ground = 'siege_stone';
-          }
-        } else if (y >= 13 && y <= 15 && ((x >= 5 && x <= 15) || x === 18)) {
-          if (siegeTheme === 'merchant') {
-            ground = 'stone_floor';
-          } else if (siegeTheme === 'sword') {
-            ground = 'siege_stone';
-            isCourtyard = true;
-          } else if (siegeTheme === 'undead') {
-            ground = 'ruins_plain';
-          } else {
-            ground = 'siege_stone';
-          }
-        }
-      }
-
-      const tile = {
+      row.push({
         x, y,
         biome: themeBiome,
-        ground,
+        ground: baseGround,
         variant: (x + y) % 3,
-        isBridge,
-        isEnergyBridge,
-        isCourtyard,
+        isBridge: false,
+        isEnergyBridge: false,
+        isCourtyard: false,
         tilled: false, watered: false, crop: null, resource: null, ruin: null, building: null, beltItem: null,
-      };
-      row.push(tile);
+      });
     }
     tiles.push(row);
   }
 
-  // 外围景观与特色地形点缀（不影响冲锋与桥头通道）
-  if (siegeTheme === 'merchant') {
-    for (const [rx, ry] of [[3, 4], [4, 5], [3, 24], [4, 25], [11, 4], [12, 25]]) {
-      tiles[ry][rx].resource = { type: (rx + ry) % 2 === 0 ? 'bamboo' : 'berry_bush', hp: 30, maxHp: 30 };
-    }
-  } else if (siegeTheme === 'sword') {
-    for (const [rx, ry] of [[3, 3], [6, 2], [10, 3], [13, 2], [3, 26], [7, 27], [11, 26], [13, 27]]) {
-      tiles[ry][rx].resource = { type: 'pine', hp: 40, maxHp: 40 };
-    }
-  } else if (siegeTheme === 'corp') {
-    // 城内四角熔炉岩浆池（避开主战道，增添钢铁重工熔铸氛围！）
-    tiles[5][36].ground = 'lava_moat';
-    tiles[24][36].ground = 'lava_moat';
-  }
-
   const themeWallMult = {
-    merchant: 1.0,
-    sword: 1.1,
-    mojia: 1.15,
-    corp: 1.2,
-    undead: 0.95,
-    tianting: 1.25,
-    space: 1.25,
+    merchant: 1.0, sword: 1.1, mojia: 1.15, corp: 1.2, undead: 0.95, tianting: 1.25, space: 1.25,
   }[siegeTheme] || 1.0;
-
   const wallHp = Math.round((isFloatingDeck ? 320 : 260) * scaleHpMult * themeWallMult);
   const gateHp = Math.round((isFloatingDeck ? 660 : 520) * scaleHpMult * themeWallMult);
-  const setWall = (wx, wy) => {
-    tiles[wy][wx].building = { id: 'brick_wall', dir: 1, hp: wallHp, maxHp: wallHp, hostile: true };
-  };
-  for (let y = 3; y <= 26; y++) {
-    if (y >= 13 && y <= 15) {
-      tiles[y][19].building = { id: 'fortress_gate', dir: 3, hp: gateHp, maxHp: gateHp, hostile: true };
-    } else {
-      setWall(19, y);
-    }
-    setWall(38, y);
-  }
-  for (let x = 20; x <= 37; x++) {
-    setWall(x, 3);
-    setWall(x, 26);
-  }
-
-  // 炮塔与警戒塔配置按势力差异化：墨家/南天门全雷电离子塔、赤炎外箭内电、白骨/剑城/商镇各具特色！
-  const allTesla = isFloatingDeck || siegeTheme === 'mojia' || siegeTheme === 'tianting';
-  const outerId = allTesla ? 'tesla_turret' : 'arrow_turret';
-  const outerHp = Math.round((outerId === 'tesla_turret' ? 300 : 200) * scaleHpMult);
-  tiles[11][20].building = { id: outerId, dir: 3, hp: outerHp, maxHp: outerHp, hostile: true, cd: 0.4, siegeTheme };
-  tiles[17][20].building = { id: outerId, dir: 3, hp: outerHp, maxHp: outerHp, hostile: true, cd: 0.4, siegeTheme };
-
-  const innerId = (allTesla || siegeTheme === 'corp' || garrison >= 24) ? 'tesla_turret' : 'arrow_turret';
-  const innerHp = Math.round((innerId === 'tesla_turret' ? 340 : 200) * scaleHpMult);
-  tiles[10][28].building = { id: innerId, dir: 3, hp: innerHp, maxHp: innerHp, hostile: true, cd: 0.6, siegeTheme };
-  tiles[18][28].building = { id: innerId, dir: 3, hp: innerHp, maxHp: innerHp, hostile: true, cd: 0.6, siegeTheme };
-
-  // 城内照明与势力标志物（非阻挡建筑，不卡行军路线）
-  if (siegeTheme === 'corp') {
-    tiles[12][22].building = { id: 'campfire', dir: 1, hp: 160, maxHp: 160 };
-    tiles[16][22].building = { id: 'campfire', dir: 1, hp: 160, maxHp: 160 };
-  } else if (siegeTheme === 'merchant' || siegeTheme === 'sword' || siegeTheme === 'mojia' || siegeTheme === 'tianting') {
-    tiles[12][23].building = { id: 'spirit_lamp', dir: 1, hp: 160, maxHp: 160 };
-    tiles[16][23].building = { id: 'spirit_lamp', dir: 1, hp: 160, maxHp: 160 };
-  }
-
   const barrackHp = Math.round((isFloatingDeck ? 460 : 380) * scaleHpMult);
+
+  const setWall = (wx, wy, wallId = 'brick_wall', hpMult = 1) => {
+    if (wy < 0 || wy >= H || wx < 0 || wx >= W) return;
+    const hp = Math.round(wallHp * hpMult);
+    tiles[wy][wx].resource = null;
+    tiles[wy][wx].building = { id: wallId, dir: 1, hp, maxHp: hp, hostile: true };
+  };
+  const setGate = (gx, gy, hpMult = 1) => {
+    if (gy < 0 || gy >= H || gx < 0 || gx >= W) return;
+    const hp = Math.round(gateHp * hpMult);
+    tiles[gy][gx].resource = null;
+    tiles[gy][gx].building = { id: 'fortress_gate', dir: 3, hp, maxHp: hp, hostile: true };
+  };
+  const setTurret = (tx, ty, id = 'arrow_turret') => {
+    if (ty < 0 || ty >= H || tx < 0 || tx >= W) return;
+    const hp = Math.round((id === 'tesla_turret' ? 320 : 210) * scaleHpMult);
+    tiles[ty][tx].resource = null;
+    tiles[ty][tx].building = { id, dir: 3, hp, maxHp: hp, hostile: true, cd: 0.45, siegeTheme };
+  };
+  const setRock = (rx, ry) => {
+    if (ry < 0 || ry >= H || rx < 0 || rx >= W) return;
+    tiles[ry][rx].ground = 'mountain';
+    tiles[ry][rx].resource = { type: 'mountain_rock', hp: 160, maxHp: 160 };
+  };
+
+  let interiorZone = { minX: 22, maxX: 38, minY: 5, maxY: 24 };
+  let breachLineX = 19;
+
+  if (isFloatingDeck) {
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if ((x >= 16 && x <= 18 && y >= 13 && y <= 15) || (x >= 2 && x <= 15 && y >= 6 && y <= 23) || (x >= 19 && x <= 39 && y >= 3 && y <= 26)) {
+          tiles[y][x].ground = 'space_deck';
+          if (x >= 16 && x <= 18) { tiles[y][x].isBridge = true; tiles[y][x].isEnergyBridge = true; }
+        }
+      }
+    }
+    for (let y = 3; y <= 26; y++) {
+      if (y >= 13 && y <= 15) setGate(19, y); else setWall(19, y);
+      setWall(39, y);
+    }
+    for (let x = 20; x <= 38; x++) { setWall(x, 3); setWall(x, 26); }
+    setTurret(20, 10, 'tesla_turret'); setTurret(20, 18, 'tesla_turret');
+    setTurret(29, 9, 'tesla_turret');  setTurret(29, 19, 'tesla_turret');
+  } else if (strongholdArchetype === 'canyon_keep') {
+    // ① 层台双桥绝谷剑关：中路深涧断崖不可直渡，必须走北上桥(y=7..9)或南下桥(y=20..22)攻破双涧剑门！
+    breachLineX = 19;
+    for (let y = 0; y < H; y++) {
+      for (let x = 14; x <= 17; x++) {
+        const onNorthBridge = y >= 7 && y <= 9;
+        const onSouthBridge = y >= 20 && y <= 22;
+        if (onNorthBridge || onSouthBridge) {
+          tiles[y][x].ground = 'stone_floor';
+          tiles[y][x].isBridge = true;
+        } else {
+          tiles[y][x].ground = 'water';
+        }
+      }
+      if (y <= 2 || y >= 27) {
+        for (let x = 12; x <= 41; x++) setRock(x, y);
+      }
+    }
+    // 中央孤峰峭壁把峡谷一分为二
+    for (let y = 12; y <= 17; y++) for (let x = 11; x <= 13; x++) setRock(x, y);
+    for (let y = 3; y <= 26; y++) {
+      for (let x = 19; x <= 39; x++) {
+        tiles[y][x].ground = x >= 28 ? 'stone_floor' : 'siege_stone';
+        tiles[y][x].isCourtyard = true;
+      }
+      if ((y >= 7 && y <= 9) || (y >= 20 && y <= 22)) setGate(19, y, 0.92);
+      else setWall(19, y, 'jade_wall');
+      setWall(39, y, 'jade_wall');
+    }
+    for (let x = 20; x <= 38; x++) { setWall(x, 3, 'jade_wall'); setWall(x, 26, 'jade_wall'); }
+    // 二阶内剑坛矮墙与中门
+    for (let y = 6; y <= 23; y++) {
+      if (y < 12 || y > 17) setWall(28, y, 'jade_wall', 0.8);
+    }
+    setTurret(20, 5, 'arrow_turret'); setTurret(20, 11, 'arrow_turret');
+    setTurret(20, 18, 'arrow_turret'); setTurret(20, 24, 'arrow_turret');
+    setTurret(29, 11, 'tesla_turret'); setTurret(29, 18, 'tesla_turret');
+  } else if (strongholdArchetype === 'harbor_bastion') {
+    // ② 沧海双闸军港水寨：北侧与西侧外港碧海 + 双木栈码头桥 + 城内十字运河船坞与商帮金库
+    breachLineX = 18;
+    interiorZone = { minX: 19, maxX: 38, minY: 5, maxY: 25 };
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const isHarborSea = (y <= 4 && x >= 8) || (x >= 13 && x <= 16 && !((y >= 9 && y <= 11) || (y >= 18 && y <= 20)));
+        if (isHarborSea) tiles[y][x].ground = 'water';
+        else if (x >= 13 && x <= 17 && ((y >= 9 && y <= 11) || (y >= 18 && y <= 20))) {
+          tiles[y][x].ground = 'stone_floor';
+          tiles[y][x].isBridge = true;
+        } else if (x >= 18 && x <= 39 && y >= 5 && y <= 26) {
+          // 城内横贯运河 + 南北跨河拱桥
+          const innerCanal = y === 14 && x >= 20 && x <= 35 && x !== 25 && x !== 26 && x !== 32;
+          tiles[y][x].ground = innerCanal ? 'water' : 'stone_floor';
+          if (y === 14 && !innerCanal) tiles[y][x].isBridge = true;
+          tiles[y][x].isCourtyard = !innerCanal;
+        }
+      }
+    }
+    for (let y = 5; y <= 26; y++) {
+      if ((y >= 9 && y <= 11) || (y >= 18 && y <= 20)) setGate(18, y);
+      else setWall(18, y);
+      setWall(39, y);
+    }
+    for (let x = 19; x <= 38; x++) { setWall(x, 5); setWall(x, 26); }
+    setTurret(19, 7, 'arrow_turret'); setTurret(19, 13, 'arrow_turret');
+    setTurret(19, 22, 'arrow_turret'); setTurret(29, 10, 'tesla_turret'); setTurret(29, 19, 'tesla_turret');
+    tiles[7][24].building = { id: 'storage_chest', dir: 1, hp: 240, maxHp: 240 };
+    tiles[22][24].building = { id: 'storage_chest', dir: 1, hp: 240, maxHp: 240 };
+  } else if (strongholdArchetype === 'desert_citadel') {
+    // ③ 赤漠双层瓮城重工堡：无水护城河！第一道西瓮城门(x=14) -> 瓮城交叉火力院 -> 错位南北两道内城铁门(x=23) -> 熔炉核心
+    breachLineX = 23;
+    interiorZone = { minX: 24, maxX: 38, minY: 4, maxY: 25 };
+    for (let y = 3; y <= 26; y++) {
+      for (let x = 14; x <= 39; x++) {
+        tiles[y][x].ground = x < 23 ? 'red_canyon' : 'siege_stone';
+        tiles[y][x].isCourtyard = x >= 23;
+      }
+    }
+    // 外瓮城围墙 (x=14..22, y=7..22)
+    for (let y = 7; y <= 22; y++) {
+      if (y >= 13 && y <= 15) setGate(14, y, 0.82);
+      else setWall(14, y, 'iron_wall', 0.95);
+    }
+    for (let x = 14; x <= 22; x++) { setWall(x, 7, 'iron_wall', 0.95); setWall(x, 22, 'iron_wall', 0.95); }
+    // 瓮城中央熔岩阻车壕，逼迫攻城军分流南北内门
+    for (let y = 13; y <= 16; y++) for (let x = 19; x <= 21; x++) tiles[y][x].ground = 'lava_moat';
+    // 主内城铁壁 (x=23..39, y=3..26)，南北双错位内门
+    for (let y = 3; y <= 26; y++) {
+      if ((y >= 9 && y <= 11) || (y >= 18 && y <= 20)) setGate(23, y, 0.95);
+      else setWall(23, y, 'iron_wall');
+      setWall(39, y, 'iron_wall');
+    }
+    for (let x = 24; x <= 38; x++) { setWall(x, 3, 'iron_wall'); setWall(x, 26, 'iron_wall'); }
+    setTurret(18, 9, 'arrow_turret'); setTurret(18, 20, 'arrow_turret');
+    setTurret(25, 14, 'tesla_turret'); setTurret(31, 8, 'tesla_turret'); setTurret(31, 21, 'tesla_turret');
+  } else if (strongholdArchetype === 'catacomb_lair') {
+    // ④ 幽冥三岔地窟迷宫：无方盒子城墙！天然山体岩窟凿出中路重骨门 + 北路/南路两条隐秘侧翼木栅甬道！
+    breachLineX = 18;
+    interiorZone = { minX: 21, maxX: 38, minY: 4, maxY: 25 };
+    for (let y = 0; y < H; y++) {
+      for (let x = 13; x < W; x++) {
+        const inMainHall = x >= 21 && x <= 38 && y >= 5 && y <= 24;
+        const inMidTunnel = x >= 13 && x <= 20 && y >= 13 && y <= 16;
+        const inNorthFlank = x >= 13 && x <= 22 && y >= 5 && y <= 7;
+        const inSouthFlank = x >= 13 && x <= 22 && y >= 22 && y <= 24;
+        if (inMainHall || inMidTunnel || inNorthFlank || inSouthFlank) {
+          tiles[y][x].ground = inMainHall ? 'siege_stone' : 'ruins_plain';
+        } else {
+          setRock(x, y);
+        }
+      }
+    }
+    // 窟内毒沼池点缀
+    for (const [px, py] of [[25, 9], [26, 9], [25, 20], [26, 20]]) tiles[py][px].ground = 'poison_moat';
+    // 中路正门重防 + 南北两条薄弱暗道木栅（玩家可走侧翼奇袭破栅绕后！）
+    for (let y = 13; y <= 16; y++) setGate(18, y);
+    for (let y = 5; y <= 7; y++) setWall(18, y, 'wood_wall', 0.55);
+    for (let y = 22; y <= 24; y++) setWall(18, y, 'wood_wall', 0.55);
+    setTurret(21, 12, 'arrow_turret'); setTurret(21, 17, 'arrow_turret');
+    setTurret(30, 10, 'arrow_turret'); setTurret(30, 19, 'arrow_turret');
+  } else {
+    // ⑤ 墨家三才星芒机关城 (arcane_pylon_spire)：城外 3 座护盾雷塔前哨墩 + 斜切星芒棱堡双斜门
+    breachLineX = 19;
+    interiorZone = { minX: 20, maxX: 38, minY: 4, maxY: 25 };
+    for (let y = 3; y <= 26; y++) {
+      for (let x = 19; x <= 39; x++) {
+        // 星芒切角护城壕
+        const cornerCut = (x - 19 + Math.abs(y - 14.5)) < 4;
+        tiles[y][x].ground = cornerCut ? 'water' : 'siege_stone';
+        tiles[y][x].isCourtyard = !cornerCut;
+      }
+    }
+    // 城外三才独立机关雷塔前哨墩
+    for (const [px, py] of [[12, 6], [11, 14], [12, 22]]) {
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) tiles[py + dy][px + dx].ground = 'stone_floor';
+      setTurret(px, py, 'tesla_turret');
+    }
+    for (let y = 3; y <= 26; y++) {
+      if ((y >= 11 && y <= 13) || (y >= 16 && y <= 18)) setGate(19, y);
+      else setWall(19, y);
+      setWall(39, y);
+    }
+    for (let x = 20; x <= 38; x++) { setWall(x, 3); setWall(x, 26); }
+    setTurret(21, 9, 'tesla_turret'); setTurret(21, 20, 'tesla_turret');
+    setTurret(30, 11, 'tesla_turret'); setTurret(30, 18, 'tesla_turret');
+  }
+
+  // 所有要塞统一配备：2 座敌方兵营 + 3 口可战后亲手开启搜刮的【要塞秘藏金箱】 + 中央【镇域主旗台】坐标！
   const fastUndead = siegeTheme === 'undead';
-  tiles[7][26].building  = { id: 'enemy_barracks', dir: 3, hp: barrackHp, maxHp: barrackHp, hostile: true, spawnCd: fastUndead ? 7 : 12, fastUndead, siegeTheme };
-  tiles[22][26].building = { id: 'enemy_barracks', dir: 3, hp: barrackHp, maxHp: barrackHp, hostile: true, spawnCd: fastUndead ? 9 : 15, fastUndead, siegeTheme };
+  tiles[7][27].resource = null;
+  tiles[7][27].building = { id: 'enemy_barracks', dir: 3, hp: barrackHp, maxHp: barrackHp, hostile: true, spawnCd: fastUndead ? 7 : 12, fastUndead, siegeTheme };
+  tiles[22][27].resource = null;
+  tiles[22][27].building = { id: 'enemy_barracks', dir: 3, hp: barrackHp, maxHp: barrackHp, hostile: true, spawnCd: fastUndead ? 9 : 15, fastUndead, siegeTheme };
+
+  const vaultCoords = [[35, 8], [37, 14], [35, 21]];
+  for (const [vx, vy] of vaultCoords) {
+    if (tiles[vy]?.[vx] && !tiles[vy][vx].building) {
+      tiles[vy][vx].ground = isFloatingDeck ? 'space_deck' : 'stone_floor';
+      tiles[vy][vx].resource = null;
+      tiles[vy][vx].building = { id: 'tomb_chest', dir: 3, hp: 260, maxHp: 260, looted: false };
+    }
+  }
 
   const siegeWorld = {
     isInfinite: false,
     layerType: 'siege',
     width: W, height: H, tiles,
-    spawnX: 6, spawnY: 14,
+    spawnX: 5, spawnY: 14,
     settlement,
     cosmicScale,
     isSpaceSiege,
     siegeTheme,
+    strongholdArchetype,
+    interiorZone,
+    breachLineX,
+    conquestPedestal: { tx: 34, ty: 14 },
+    victoryClaimed: false,
+    postVictoryDecision: null,
     bossType: (isSpaceSiege || siegeTheme === 'tianting') ? 'boss_cosmic_deity' : 'boss_lord',
   };
   rebuildBuildingIndex(siegeWorld);
@@ -3925,13 +4120,14 @@ export function createSiegeWorld(settlement) {
 }
 
 const SOLID_BUILDING_IDS = new Set([
-  'sect_palace', 'palace', 'bed_house', 'alchemy_stove', 'alchemy_hall', 'grand_warehouse', 'beast_pen',
+  'sect_palace', 'palace', 'bed_house', 'alchemy_stove', 'alchemy_hall', 'grand_warehouse', 'storage_chest', 'beast_pen',
   'academy', 'brick_wall', 'wood_wall', 'stone_wall', 'jade_wall', 'iron_wall', 'wood_fence',
   'array_pillar', 'fortress_gate', 'enemy_barracks',
   'arrow_turret', 'tesla_turret', 'drill', 'furnace', 'assembler', 'collector',
   'wind_gen', 'spirit_reactor', 'wonder_taiji', 'wonder_stargate',
   'drone_hub', 'training_dummy', 'tomb_chest', 'spirit_pillar',
   'pass_gatehouse', 'warning_bell', 'resonance_furnace', 'memorial_stele',
+  'surface_shipyard', 'orbital_elevator_base', 'planetary_dyson_relay',
 ]);
 
 function _isSolidBuildingId(bId, isHostile = false, hostileBuilding = false) {

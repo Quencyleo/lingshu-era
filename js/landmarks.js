@@ -1905,6 +1905,19 @@ function interactPeach(game, lm, def, first) {
   }
   const choices = [];
   if (can) choices.push({ label: '🌸 承接桃露赐福（气血/道心/+35修为）', style: 'primary', auto: true, onClick: chain(() => { bless(); }) });
+  if (!game.wonderBuffs?.springCanopy) {
+    choices.push({
+      label: '🌿 激活【灵桃护山春风阵】（全宗门人心情恒 +15 · 灵植生机勃发）',
+      style: 'gold',
+      onClick: chain(() => {
+        game.wonderBuffs = game.wonderBuffs || {};
+        game.wonderBuffs.springCanopy = true;
+        for (const d of game.disciples || []) if (typeof d.mood === 'number') d.mood = Math.min(100, d.mood + 15);
+        playSfx(game, 'gong');
+        game.toast?.('🌸 已激活奇观【灵桃护山春风阵】：全宗门人沐浴桃风，心情与农耕生机永久提升！', 'good');
+      }),
+    });
+  }
   const guide = getLandmarkExplorationGuide(game);
   if (!guide.allDiscovered) {
     choices.push({
@@ -1941,6 +1954,36 @@ function interactSword(game, lm, def, first) {
       : '「剑意需沉淀。今日已悟，明日再来。」';
   const choices = [];
   if (can) choices.push({ label: '🧘 盘膝悟剑（+55 修为 · 剑意感悟）', style: 'primary', auto: true, onClick: chain(() => { meditate(); }) });
+  if (!game.wonderBuffs?.swordArray) {
+    choices.push({
+      label: '⚔️ 共鸣【镇岳万剑古阵】（永久激活全宗暴击率 +12%）',
+      style: 'gold',
+      onClick: chain(() => {
+        game.wonderBuffs = game.wonderBuffs || {};
+        game.wonderBuffs.swordArray = true;
+        playSfx(game, 'gong');
+        game.toast?.('🗡️ 古剑齐鸣！【镇岳万剑古阵】已长驻护佑：掌门暴击率永久 +12%！', 'good');
+      }),
+    });
+  }
+  choices.push({
+    label: '🗡️ 叩碑唤请【古剑残魂】试剑切磋（高额掉落精铁与灵石）',
+    style: 'secondary',
+    onClick: chain(() => {
+      closeDialogue();
+      if (Array.isArray(game.enemies?.surface)) {
+        game.enemies.surface.push({
+          id: `sword_phantom_${Date.now()}`, netId: `sword_phantom_${Date.now()}`,
+          typeId: 'iron_halberdier', name: '镇岳古剑护法灵',
+          x: lm.x + 76, y: lm.y + 32, hp: 320, maxHp: 320, dmg: 26, def: 12, speed: 84,
+          behavior: 'shield_wall', aggro: true, phase: 1, facing: 0, vx: 0, vy: 0, atkCd: 0.5,
+          burnTimer: 0, slowTimer: 0, frostSlowTimer: 0, stunTimer: 0, hitFlash: 0, kbVx: 0, kbVy: 0,
+          fromEvent: true,
+        });
+        game.toast?.('🗡️ 【镇岳古剑护法灵】已现身碑前，请掌门出招试剑！', 'warn');
+      }
+    }),
+  });
   choices.push(leave('抱拳告退'));
   say(game, def, text, choices);
 }
@@ -2043,6 +2086,28 @@ function interactRail(game, lm, def, first) {
     }),
   });
   choices.push({
+    label: game.wonderBuffs?.railFreight ? '🚄 磁浮货运专线运转中（每日自动输运铁铜矿与灵币入库）' : '🛤️ 投入 20 精铁 + 12 赤铜修复【旧世磁浮货运专线】（每日自动送矿入仓）',
+    style: 'gold',
+    onClick: chain(() => {
+      if (game.wonderBuffs?.railFreight) {
+        game.toast?.('🚄 旧世磁浮货运专线正全速运转，每日黎明自动将矿石与灵币送达宗门仓库！', 'info');
+        return;
+      }
+      if ((game.inv?.iron || 0) < 20 || (game.inv?.copper || 0) < 12) {
+        game.toast?.('修复磁浮货运专线需 20 精铁锭与 12 赤铜锭！', 'warn');
+        return;
+      }
+      game.inv.iron -= 20;
+      game.inv.copper -= 12;
+      game.wonderBuffs = game.wonderBuffs || {};
+      game.wonderBuffs.railFreight = true;
+      lm.railRepaired = true;
+      playSfx(game, 'gong');
+      game.toast?.('🚄 【旧世磁浮货运专线】修复通车！今后每日黎明自动向宗门输送铁矿、铜矿与商贸灵币！', 'good');
+      closeDialogue();
+    }),
+  });
+  choices.push({
     label: '询问旧世往事', style: 'secondary',
     onClick: chain(() => say(game, def, '崩塌那天，整条线路的灵能读数一起爆表。列车自动制动，停在了这里。乘客都疏散了……我留下来，是因为总得有人记得这些机器是怎么运转的。', [leave('谢谢你，林霜')])),
   });
@@ -2068,6 +2133,27 @@ function interactFrost(game, lm, def, first) {
       : '晶柱今日已凝过莲花，寒光沉静，似在休憩。';
   const choices = [];
   if (can) choices.push({ label: '✋ 以灵气抚柱（+寒冰莲 · +30 修为）', style: 'primary', auto: true, onClick: chain(() => { touch(); }) });
+  choices.push({
+    label: '🌧️ 引动太阴甘霖祈雨（立即降下灵雨并自动浇透全宗灵田！）',
+    style: 'gold',
+    onClick: chain(() => {
+      game.weather = 'spirit_rain';
+      game.weatherTimer = 140;
+      const sw = game.worlds?.surface;
+      let wateredCnt = 0;
+      if (sw?._tilledCoords instanceof Set) {
+        for (const k of sw._tilledCoords) {
+          const [tx, ty] = k.split(',').map(Number);
+          const row = sw.tiles?.[ty];
+          const t = row ? row[tx] : sw.chunks?.get(`${Math.floor(tx / 16)},${Math.floor(ty / 16)}`)?.tiles?.[((ty % 16) + 16) % 16]?.[((tx % 16) + 16) % 16];
+          if (t && t.tilled) { t.watered = true; wateredCnt++; }
+        }
+      }
+      playSfx(game, 'gong');
+      game.toast?.(`🌧️ 寒玉通天，灵雨倾盆！已唤来太阴灵雨并瞬间润泽 ${wateredCnt} 块灵田！`, 'good');
+      closeDialogue();
+    }),
+  });
   choices.push(leave('离开'));
   say(game, def, text, choices);
 }
@@ -2090,6 +2176,45 @@ function interactForge(game, lm, def, first) {
       : '今日的精华已被取尽，熔金需要时间重新沉淀。';
   const choices = [];
   if (can) choices.push({ label: '⚒️ 自鼎中淘取（+6 精铁锭 · +3 纯化灵石）', style: 'primary', auto: true, onClick: chain(() => { harvest(); }) });
+  choices.push({
+    label: '🔥 借千年地火重铸当前主武器（耗 4 灵石 · 必晋〔仙品/洪荒〕神兵词条！）',
+    style: 'gold',
+    onClick: chain(() => {
+      const wid = game.player?.weapon;
+      if (!wid) return;
+      if ((game.inv?.spirit_stone || 0) < 4) {
+        game.toast?.('地火淬兵需投入 4 枚纯化灵石引燃太极炉心！', 'warn');
+        return;
+      }
+      game.inv.spirit_stone -= 4;
+      game.equipAffixes = game.equipAffixes || {};
+      const isPrim = Math.random() < 0.38;
+      const affixPool = ['thunder_chain', 'vampiric', 'armor_pierce', 'crit_fury', 'swift_wind'];
+      const pickAffix = affixPool[Math.floor(Math.random() * affixPool.length)];
+      game.equipAffixes[wid] = {
+        rarity: isPrim ? 'primordial' : 'immortal',
+        affixId: pickAffix,
+        bonusMult: isPrim ? 1.65 : 1.38,
+        rolls: (game.equipAffixes[wid]?.rolls || 0) + 1,
+      };
+      playSfx(game, 'gong');
+      game.toast?.(`🔥 太极古炉神火冲霄！当前兵器晋升【${isPrim ? '洪荒 1.65×' : '仙品 1.38×'}】并铭刻上古战斗词条！`, 'good');
+      closeDialogue();
+    }),
+  });
+  if (!game.wonderBuffs?.volcanoPower) {
+    choices.push({
+      label: '⚡ 铺设地脉导灵阵（永久为宗门无线输送 +45kW 地火灵能电力！）',
+      style: 'secondary',
+      onClick: chain(() => {
+        game.wonderBuffs = game.wonderBuffs || {};
+        game.wonderBuffs.volcanoPower = true;
+        playSfx(game, 'gong');
+        game.toast?.('⚡ 已将赤炎太极炼炉接入宗门地脉电网，全宗发电量永久 +45kW！', 'good');
+        closeDialogue();
+      }),
+    });
+  }
   choices.push(leave('离开'));
   say(game, def, text, choices);
 }

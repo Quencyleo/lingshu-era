@@ -61,6 +61,7 @@ import * as BossPatterns from './bossPatterns.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
+import * as CoreOverhaul from './coreOverhaul.js';
 import {
   playOpeningPrologue, openPrologueReplay, isPrologueActive, skipOpeningPrologue,
   OPENING_SCENARIOS, STORYTELLERS, DIFFICULTY_PRESETS, LANDING_SITES,
@@ -137,6 +138,7 @@ class LingShuGame {
   constructor() {
     Ranching.ensureRanchState(this);
     DwarfFortress.ensureFortressState(this);
+    CoreOverhaul.ensureCoreOverhaulState(this);
     this.canvas = document.getElementById('gameCanvas');
     this.gpuCanvas = document.getElementById('gpuCanvas');
     this.minimapCanvas = document.getElementById('minimapCanvas');
@@ -1595,6 +1597,8 @@ class LingShuGame {
         if (spec?.bg) d.bg = spec.bg;
         if (spec?.trait) d.trait = { ...spec.trait };
         if (spec?.age) d.age = spec.age;
+        if (spec?.appearance) d.appearance = { ...spec.appearance };
+        if (spec?.appearanceSeed) d.appearanceSeed = spec.appearanceSeed;
         if (spec?.skills) d.skills = { ...spec.skills };
         if (spec?.passions) d.passions = { ...spec.passions };
         if (spec?.quirk) {
@@ -1653,6 +1657,9 @@ class LingShuGame {
       csInit.storyteller = resolvedColonyStoryteller;
     }
     ColonySim.stampAncientDanger(this);
+    this.coreOverhaul = null;
+    CoreOverhaul.ensureCoreOverhaulState(this);
+    CoreOverhaul.reconcilePocketAndStorage(this);
     this.projectiles = [];
     this.effects = [];
     this.particles = [];
@@ -2207,6 +2214,22 @@ class LingShuGame {
       changed = true;
     }
     if (changed) this.syncBackpack?.();
+  }
+
+  depositPocketToWarehouse(opts = {}) {
+    return CoreOverhaul.depositPocketToWarehouse(this, opts);
+  }
+
+  upgradePouchTier(opts = {}) {
+    return CoreOverhaul.upgradePouchTier(this, opts);
+  }
+
+  refineIndustrialLubricant(opts = {}) {
+    return CoreOverhaul.refineIndustrialLubricant(this, opts);
+  }
+
+  getBreakthroughStatus() {
+    return CoreOverhaul.evaluateBreakthroughRequirements(this);
   }
 
   toast(msg, kind = '') { this.ui.toast(msg, kind); }
@@ -3328,10 +3351,146 @@ class LingShuGame {
     );
   }
 
+  onSiegeVictoryClaimed(capture) {
+    const sw = this.worlds?.siege;
+    if (!sw || sw.victoryClaimed) return;
+    sw.victoryClaimed = true;
+    sw.captureResult = capture;
+    const st = sw.settlement;
+
+    if (!sw._winCounted && capture?.ok && st) {
+      sw._winCounted = true;
+      this.stats.siegeWins = (this.stats.siegeWins || 0) + 1;
+      try { recordCosmicManualVictory?.(this, Number(st.cosmicScale || 0)); } catch (_) {}
+    }
+
+    // 1) 洞开全部残余城门并将城防炮塔改悬本宗战旗（hostile = false），让掌门与门人可畅行整座要塞搜刮秘藏金箱！
+    for (let y = 0; y < sw.height; y++) {
+      const row = sw.tiles?.[y];
+      if (!row) continue;
+      for (let x = 0; x < sw.width; x++) {
+        const t = row[x];
+        const b = t?.building;
+        if (!b || !b.hostile) continue;
+        if (b.id === 'fortress_gate' || b.id === 'wood_wall') {
+          t.building = null;
+        } else {
+          b.hostile = false;
+        }
+      }
+    }
+    SiegeOrders.invalidateSiegeFlowCache(sw);
+
+    // 2) 在中央镇域主旗台升起本宗胜捷纪念碑，并爆出实体战利品！
+    const ped = sw.conquestPedestal || { tx: 34, ty: 14 };
+    const pedTile = sw.tiles?.[ped.ty]?.[ped.tx];
+    if (pedTile) {
+      pedTile.resource = null;
+      pedTile.building = { id: 'memorial_stele', dir: 1, hp: 500, maxHp: 500, hostile: false, isConquestBanner: true };
+    }
+    const px = ped.tx * TILE_SIZE + 16;
+    const py = ped.ty * TILE_SIZE + 16;
+    Entities.spawnLootBurst?.(this, px, py, [['credits', 180], ['spirit_stone', 12], ['iron', 14]], { layer: 'siege' });
+    this.audio?.play?.('gong');
+    this.toast(`🏆 已攻克【${st?.name || '敌方要塞'}】！城门与 3 口秘藏金箱已洞开——自由搜刮后可在顶部战果栏选择【收编分舵 / 拆毁掠夺 / 凯旋回宗】！`, 'good');
+    this.addLog(`征伐大捷：攻陷【${st?.name || '敌方要塞'}】！现可漫步城内开启金箱搜刮，并裁决此城命运。`, 'gold');
+    this._renderSiegeVictoryBanner();
+  }
+
+  resolveSiegePostVictoryChoice(choiceId) {
+    const sw = this.worlds?.siege;
+    if (!sw || this.activeLayer !== 'siege') return false;
+    const st = sw.settlement;
+    if (choiceId === 'annex' && !sw.postVictoryDecision) {
+      sw.postVictoryDecision = 'annex';
+      if (st) {
+        st.outpostMode = 'tribute_branch';
+        st.tax = Math.round((Number(st.tax) || 60) * 1.5);
+      }
+      this.audio?.play?.('gong');
+      this.toast(`🏯 已将【${st?.name || '要塞'}】正式收编为本宗【朝贡分舵】（每日贡税永久 +50% 并附铁锭灵石车队）！搜刮完金箱后点击「凯旋回宗」即可返回。`, 'good');
+      this._renderSiegeVictoryBanner();
+      return true;
+    }
+    if (choiceId === 'raze' && !sw.postVictoryDecision) {
+      sw.postVictoryDecision = 'raze';
+      if (st) st.outpostMode = 'razed_ruin';
+      const ped = sw.conquestPedestal || { tx: 34, ty: 14 };
+      Entities.spawnLootBurst?.(this, this.player.x, this.player.y, [
+        ['iron', 45], ['stone', 70], ['spirit_stone', 18], ['credits', 360],
+      ], { layer: 'siege' });
+      this.addScreenShake?.(6.0);
+      this.audio?.play?.('cannon');
+      this.toast(`🔥 已拆解【${st?.name || '要塞'}】重甲城防！海量精铁、青石与灵币已爆出，拾取后点击「凯旋回宗」班师！`, 'warn');
+      this._renderSiegeVictoryBanner();
+      return true;
+    }
+    if (choiceId === 'extract') {
+      // 离开前将地上未拾取完的战利品安全归入宗门大库，绝不丢弃一分战果
+      if (Array.isArray(this.lootDrops)) {
+        for (let i = this.lootDrops.length - 1; i >= 0; i--) {
+          const d = this.lootDrops[i];
+          if (d && d.layer === 'siege' && !d.settled && !d.visualOnly) {
+            d.settled = true;
+            this.addItem(d.itemId, d.qty, { toWarehouse: true });
+          }
+        }
+      }
+      this.exitSiege(true, sw.captureResult || { ok: true });
+      return true;
+    }
+    return false;
+  }
+
+  _renderSiegeVictoryBanner() {
+    if (typeof document === 'undefined') return;
+    let bar = document.getElementById('siegeVictoryBanner');
+    const sw = this.worlds?.siege;
+    if (!sw || !sw.victoryClaimed || this.activeLayer !== 'siege') {
+      if (bar) bar.remove();
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'siegeVictoryBanner';
+      bar.style.cssText = 'position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:38;display:flex;align-items:center;gap:10px;padding:8px 16px;background:linear-gradient(90deg,rgba(20,34,26,0.96),rgba(16,24,38,0.96));border:2px solid #facc15;border-radius:6px;box-shadow:0 8px 28px rgba(0,0,0,0.72);color:#fef08a;font-size:12.5px;';
+      document.body.appendChild(bar);
+    }
+    const stName = sw.settlement?.name || '敌方要塞';
+    const decided = sw.postVictoryDecision;
+    const statusTxt = decided === 'annex'
+      ? `【${stName}】已设为朝贡分舵（贡税+50%）· 可继续搜刮城内金箱`
+      : decided === 'raze'
+        ? `【${stName}】城防已拆解掠夺 · 拾取战利品后随时班师`
+        : `【${stName}】已攻克！城门已开，可自由漫步开启秘藏金箱并裁决城池处置：`;
+    bar.innerHTML = `<span style="font-weight:700;">${statusTxt}</span>`;
+    if (!decided) {
+      const bAnnex = document.createElement('button');
+      bAnnex.type = 'button';
+      bAnnex.className = 'btn-primary btn-sm btn-gold';
+      bAnnex.textContent = '收编为朝贡分舵 (+50%贡税)';
+      bAnnex.onclick = () => this.resolveSiegePostVictoryChoice('annex');
+      const bRaze = document.createElement('button');
+      bRaze.type = 'button';
+      bRaze.className = 'btn-secondary btn-sm';
+      bRaze.textContent = '拆毁城防掠夺建材';
+      bRaze.onclick = () => this.resolveSiegePostVictoryChoice('raze');
+      bar.append(bAnnex, bRaze);
+    }
+    const bExit = document.createElement('button');
+    bExit.type = 'button';
+    bExit.className = 'btn-primary btn-sm';
+    bExit.textContent = '凯旋班师回宗';
+    bExit.onclick = () => this.resolveSiegePostVictoryChoice('extract');
+    bar.appendChild(bExit);
+  }
+
   exitSiege(victory, capture = null) {
     if (this.activeLayer !== 'siege') return;
-    if (victory && !capture) capture = Entities.tryCaptureSiege(this);
+    if (victory && !capture) capture = this.worlds.siege?.captureResult || Entities.tryCaptureSiege(this);
     if (victory && !capture) return;
+    const wasAlreadyCounted = !!this.worlds.siege?._winCounted;
+    if (typeof document !== 'undefined') document.getElementById('siegeVictoryBanner')?.remove();
     this._cancelTransientActions();
     this.colonyHud?.clearSelection();
     const sw = this.worlds.siege;
@@ -3368,11 +3527,13 @@ class LingShuGame {
     this.tacticalBar?.update(this);
 
     if (victory && capture.ok && st) {
-      this.stats.siegeWins = (this.stats.siegeWins || 0) + 1;
-      try { recordCosmicManualVictory?.(this, Number(st.cosmicScale || 0)); } catch (_) {}
+      if (!wasAlreadyCounted) {
+        this.stats.siegeWins = (this.stats.siegeWins || 0) + 1;
+        try { recordCosmicManualVictory?.(this, Number(st.cosmicScale || 0)); } catch (_) {}
+      }
       this.audio.play('gong');
-      this.toast(`🏆 大捷！亲征攻克【${st.name}】，斩获战利品与永久星域贡税！`, 'good');
-      this.addLog(`征伐史诗：掌门亲率大军攻破【${st.name}】，高悬【${this.sectName}】战旗！`, 'gold');
+      this.toast(`🏆 凯旋归宗！【${st.name}】战果与贡税已悉数归入本宗！`, 'good');
+      this.addLog(`征伐史诗：掌门亲率大军攻破【${st.name}】，满载战利品凯旋回宗！`, 'gold');
     } else {
       this.toast('已鸣金收兵撤回本宗休整！', 'warn');
     }
@@ -3608,9 +3769,14 @@ class LingShuGame {
     }
     if (def.cureBleed) p.bleeding = 0;
     if (def.cureInfect) p.infected = 0;
+    const mealBuff = CoreOverhaul.applyMealCultBuff(this, id);
+    CoreOverhaul.reconcilePocketAndStorage(this);
     this.audio.play('harvest');
     this.spawnParticles(p.x, p.y, '#7bc47f', 8);
-    this.toast(`已使用【${def.name}】！`, 'good');
+    const buffTxt = mealBuff
+      ? `（${mealBuff.name}：修为 ×${mealBuff.cultMult.toFixed(2)}，采伐 ×${mealBuff.workMult.toFixed(2)}，持续 ${Math.round(mealBuff.remainingSec)}s）`
+      : '';
+    this.toast(`已使用【${def.name}】！${buffTxt}`, 'good');
     return true;
   }
 
@@ -5078,7 +5244,7 @@ class LingShuGame {
         this.togglePalaceThrone(anchorTile, anchorTx, anchorTy);
         return;
       }
-      if (anchorTile.building.id === 'collector' || anchorTile.building.id === 'grand_warehouse') {
+      if (anchorTile.building.id === 'storage_chest' || anchorTile.building.id === 'collector' || anchorTile.building.id === 'grand_warehouse') {
         this.audio.play('click');
         this.ui.openModal('inventory', 'warehouse');
         return;
@@ -5723,8 +5889,8 @@ class LingShuGame {
           } else if (bId === 'assembler') {
             const rec = getAssemblerRecipe(bTile.building.recipeIdx || 0);
             act = { kind: 'assembler', key: 'F', label: `切换装配配方 (${rec?.label || '产线'})`, target: bTile, prio: 2 };
-          } else if (bId === 'collector' || bId === 'grand_warehouse') {
-            act = { kind: 'collector', key: 'F', label: '打开宗门总仓库 (储物枢纽)', target: bTile, prio: 2 };
+          } else if (bId === 'storage_chest' || bId === 'collector' || bId === 'grand_warehouse') {
+            act = { kind: 'collector', key: 'F', label: bId === 'storage_chest' ? '打开原木储物箱 / 归仓' : '打开宗门总仓库 (储物枢纽)', target: bTile, prio: 2 };
           } else if (t.crop && t.crop.growth >= t.crop.maxGrowth) {
             const cName = CROPS[t.crop.id]?.name || '成熟灵植';
             act = { kind: 'crop', key: 'F', label: `收获 ${cName}`, target: t, tx: ptx + dx, ty: pty + dy, prio: 4 };
@@ -6655,6 +6821,7 @@ class LingShuGame {
       ultimateVictory: !!this.ultimateVictory, eternalFreeEra: !!this.eternalFreeEra,
       ultimateQuest: this.ultimateQuest || null,
       openingConfig: this.openingConfig ? { ...this.openingConfig } : null,
+      coreOverhaul: CoreOverhaul.serializeCoreOverhaul(this),
       tutorialDone: this.tutorialDone, tutorialStep: this.tutorialStep, unlockedSystems: this.unlockedSystems,
       player: savePlayer, disciples, beasts,
       squadOrder: inSiege ? this.preSiegePos?.squadOrder : this.squadOrder,
@@ -9019,6 +9186,7 @@ class LingShuGame {
     }
     try { LivingWorld.stampTownsAndEcology?.(this); } catch (_) {}
     try { ColonySim.ensureColonySimState?.(this); } catch (_) {}
+    try { CoreOverhaul.hydrateCoreOverhaul?.(this, data.coreOverhaul ?? null); } catch (_) {}
     // 旧档的殖民地数据也会恢复征召指令，待其加载后再清除残留战场目标。
     for (const unit of [...this.disciples, ...this.beasts]) {
       if (Number.isFinite(unit.preX) && Number.isFinite(unit.preY)) {
@@ -10095,6 +10263,7 @@ class LingShuGame {
         try { DwarfFortress.updateFortress?.(this, simDt); } catch (_) {}
         try { LivingWorld.updateLivingWorld?.(this, simDt); } catch (_) {}
         try { ColonySim.updateColonySim?.(this, simDt); } catch (_) {}
+        try { CoreOverhaul.updateCoreOverhaul?.(this, simDt); } catch (_) {}
         updateDisciples(this, simDt);
         try { Kinship.updateDiscipleKinship?.(this, simDt); } catch (_) {}
         updateBeasts(this, simDt);

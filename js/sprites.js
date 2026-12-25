@@ -4,6 +4,8 @@ import { registerPastoralSprites } from './pastoralSprites.js';
 import { registerRanchSprites } from './ranchSprites.js';
 import { registerFortressSprites } from './fortressSprites.js';
 import { registerLivingWorldSprites } from './livingWorldSprites.js';
+import { registerHdSprites } from './hdSprites.js';
+import { registerArsenalSprites } from './arsenalCatalog.js';
 
 function makeSprite(w, h, drawFn) {
   const c = document.createElement('canvas');
@@ -188,6 +190,8 @@ export class PixelSpriteBank {
     registerRanchSprites(this, helpers);
     registerFortressSprites(this, helpers);
     registerLivingWorldSprites(this, helpers);
+    registerHdSprites(this);
+    registerArsenalSprites(this);
     this._buildFx();
     this._buildMegastructures();
     this._buildVehicleSprites();
@@ -2760,6 +2764,34 @@ export class PixelSpriteBank {
     this.buildings.assembler = this.buildings.assembler_0;
 
     // 16) 吸灵储物枢纽 (32×32 温暖蜂蜜原木金边宝库箱)
+    // 16a) 原木储物箱 (32×32 立体杉木储物箱 — 拱顶木盖、青铜包边铁带与暗影基座)
+    this.buildings.storage_chest = makeOutlinedSprite(32, 32, '#1a110a', (ctx) => {
+      // 石质防潮垫脚底座
+      px(ctx, 4, 26, 24, 3, '#4c4640');
+      px(ctx, 5, 25, 22, 2, '#696057');
+      // 箱体正面杉木横板纹理
+      px(ctx, 5, 14, 22, 12, '#7c4a25');
+      px(ctx, 6, 15, 20, 10, '#9e6234');
+      px(ctx, 6, 18, 20, 1, '#714220');
+      px(ctx, 6, 22, 20, 1, '#714220');
+      // 立体拱顶木盖（受光斜坡高光）
+      px(ctx, 4, 7, 24, 7, '#8a5228');
+      px(ctx, 5, 8, 22, 4, '#c07f47');
+      px(ctx, 6, 8, 20, 2, '#d89b60');
+      // 左右乌铁加固竖带 + 铆钉
+      px(ctx, 7, 7, 3, 19, '#3d454e');
+      px(ctx, 22, 7, 3, 19, '#3d454e');
+      px(ctx, 8, 9, 1, 1, '#9aa4b0');
+      px(ctx, 23, 9, 1, 1, '#9aa4b0');
+      px(ctx, 8, 23, 1, 1, '#9aa4b0');
+      px(ctx, 23, 23, 1, 1, '#9aa4b0');
+      // 箱盖缝隙阴线与黄铜锁扣
+      px(ctx, 4, 14, 24, 1, '#2d1c10');
+      px(ctx, 13, 12, 6, 6, '#b8893a');
+      px(ctx, 14, 13, 4, 4, '#e9c46a');
+      px(ctx, 15, 15, 2, 2, '#3a2410');
+    });
+
     this.buildings.collector = makeOutlinedSprite(32, 32, '#1a1008', (ctx) => {
       px(ctx, 4, 6, 24, 22, '#8c5528');
       px(ctx, 6, 8, 20, 18, '#c4864b');

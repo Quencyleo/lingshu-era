@@ -59,6 +59,8 @@ export {
   FORTRESS_RECIPES,
 };
 export { NOBLE_ROLES, STRANGE_MOOD_DEMAND_POOL, ARTIFACT_PREFIXES, ARTIFACT_FORMS } from './fortressCatalog.js';
+import { ARSENAL_WEAPONS, ARSENAL_ENEMY_TYPES } from './arsenalCatalog.js';
+import { SURFACE_AEROSPACE_BUILDINGS } from './starportIndustry.js';
 
 export const TILE_SIZE = 32; // 像素渲染放大倍率为 2x (16x16 逻辑像素绘制为 32x32 屏幕像素)
 export const MAP_W = 88;
@@ -228,7 +230,7 @@ export const ITEMS = {
 };
 
 // 权威可采掘矿脉注册表（将允许自动钻机采掘的真实矿脉/山体矿脉/晶脉类型严格映射到 ITEMS 已注册物品 ID）
-export const FELLABLE_TREE_TYPES = new Set(['bamboo', 'pine', 'tree', 'oak', 'spirit_tree']);
+export const FELLABLE_TREE_TYPES = new Set(['bamboo', 'pine', 'tree', 'oak', 'spirit_tree', 'blossom_tree', 'frost_pine', 'palm_tree']);
 
 export const MINEABLE_VEIN_OUTPUTS = Object.freeze({
   iron_ore:       'iron_ore',
@@ -504,6 +506,7 @@ export const EQUIPMENT = {
     heavy_cannon:  { id: 'heavy_cannon',  name: '天工单兵破城炮', icon: '炮', type: 'ranged', dmg: 95,  range: 380, cd: 0.9,  ammo: 4,        noise: 55, splash: 68,  siegeMult: 3.0, traits: [], reqTech: 'steam_runes',   cost: { siege_kit: 1, iron: 14, copper: 8 }, desc: '纯工业重火力单兵火炮（零灵气消耗），耗 4 弹药轰出范围爆破，破城 3 倍伤！' },
     railgun:       { id: 'railgun',       name: '电磁轨道贯穿炮', icon: '炮', type: 'ranged', dmg: 148, range: 480, cd: 0.75, batteryCost: 1, noise: 32, pierce: 6,   beam: true,     traits: [], reqTech: 'electric_qi',   cost: { chip: 6, battery: 4, iron: 18 }, desc: '天工电磁轨道炮（零灵气消耗），耗 1 聚灵电池瞬发贯穿高能电磁束，连穿 6 敌！' },
     orbital_beacon:{ id: 'orbital_beacon',name: '天基轨道离子信标',icon: '标',type: 'ranged', dmg: 280, range: 500, cd: 2.6,  batteryCost: 2, noise: 48, splash: 110, siegeMult: 3.5, orbital: true, traits: [], reqTech: 'cyber_xianxia', cost: { mech_core: 2, chip: 10, spirit_stone: 20 }, desc: '终极工业天基武器（零灵气消耗），耗 2 聚灵电池召唤苍穹离子光柱，3.5 倍毁城！' },
+    ...ARSENAL_WEAPONS,
   },
   armors: {
     cloth_robe:     { id: 'cloth_robe',     name: '粗布道袍',     icon: '袍', def: 4,  hpBonus: 20,  cost: { wood: 8 }, desc: '朴素宗门布袍，略有保暖。' },
@@ -815,9 +818,14 @@ export const BUILDINGS = {
     id: 'assembler', name: '天工自动装配机', cat: 'factory', icon: '厂', solid: true, isMachine: true, isWorkshopStation: true, powerUse: 20, noise: 14,
     hp: 280, cost: { iron: 14, copper: 10, scrap: 6 }, reqTech: 'electric_qi', desc: '自动将原料/精炼材料加工为【弹药/符篆芯片/聚灵电池】；置于封闭工坊内生产提速 +30%！',
   },
+  storage_chest: {
+    id: 'storage_chest', name: '原木储物箱', cat: 'basic', icon: '箱', solid: true, isStorageHall: true,
+    hp: 160, cost: { wood: 10, stone: 4 },
+    desc: '开局即可建造的坚固杉木储物箱，提供 +340 件宗门仓储容量！支持一键归仓与门人搬运入库。',
+  },
   collector: {
     id: 'collector', name: '吸灵储物枢纽', cat: 'factory', icon: '箱', solid: true, isMachine: true, isStorageHall: true,
-    hp: 220, cost: { wood: 10, iron: 6 }, desc: '将传送带送达的任意物资自动收入宗门仓库！',
+    hp: 220, cost: { wood: 10, iron: 6 }, desc: '将传送带送达的任意物资自动收入宗门仓库（+500 仓储容量）！',
   },
   grand_warehouse: {
     id: 'grand_warehouse', name: '宗门巨仓', cat: 'factory', icon: '仓', solid: true, isMachine: true, isStorageHall: true, light: 110,
@@ -867,6 +875,7 @@ export const BUILDINGS = {
   cooler: { id: 'cooler', name: '制冷空调', cat: 'colony', hp: 140, solid: true, powerNeed: 12, cost: { iron: 8, copper_wire: 3 }, desc: '通电强力制冷（-22°C），封闭仓库降温至 0°C 以下即成永不腐烂冷库。' },
   dining_table: { id: 'dining_table', name: '宗门餐桌', cat: 'colony', sizeW: 2, sizeH: 1, hp: 140, solid: true, cost: { wood: 14 }, desc: '置于室内即成食堂，消除「没有餐桌吃饭 -3」并加 +5 就餐心情。' },
   prison_bed: { id: 'prison_bed', name: '监牢木床', cat: 'colony', hp: 130, solid: false, cost: { wood: 10, iron: 2 }, desc: '置于封闭房间即成监牢房，用于关押俘虏并由门人监护劝降入宗。' },
+  ...SURFACE_AEROSPACE_BUILDINGS,
 };
 
 // 宗门演进：六大纪元（附时代专属加成与里程碑赠礼）
@@ -963,16 +972,16 @@ export const POLICIES = [
   { id: 'iron_bastion',   name: '坚壁清野',   icon: '盾', desc: '所有炮塔伤害 +35%，机器与武器噪音减少 40%。' },
 ];
 
-// 修仙境界阶梯 (破境渡劫成长线，高阶境界灵气总量跃升以驾驭高阶功法卷轴)
+// 修仙境界阶梯 (v6.0.0 十小时长线指数成长曲线：须靠灵膳倍增、炼丹破境、斩杀高阶妖首与宗门阵法共同推进！)
 export const REALMS = [
-  { name: '凡胎初醒', reqCult: 80,   maxHp: 110, maxQi: 100,  dmgBonus: 0,   speedBonus: 0 },
-  { name: '炼气初期', reqCult: 180,  maxHp: 145, maxQi: 180,  dmgBonus: 8,   speedBonus: 10 },
-  { name: '炼气圆满', reqCult: 340,  maxHp: 185, maxQi: 300,  dmgBonus: 16,  speedBonus: 18 },
-  { name: '筑基真修', reqCult: 600,  maxHp: 250, maxQi: 500,  dmgBonus: 28,  speedBonus: 28 },
-  { name: '金丹大道', reqCult: 1050, maxHp: 350, maxQi: 800,  dmgBonus: 46,  speedBonus: 38 },
-  { name: '元婴化灵', reqCult: 1750, maxHp: 500, maxQi: 1200, dmgBonus: 72,  speedBonus: 50 },
-  { name: '化神天尊', reqCult: 2800, maxHp: 720, maxQi: 1800, dmgBonus: 110, speedBonus: 62 },
-  { name: '赛博飞升', reqCult: 9999, maxHp: 1100,maxQi: 2800, dmgBonus: 175, speedBonus: 80 },
+  { name: '凡胎初醒', reqCult: 480,    maxHp: 110,  maxQi: 100,  dmgBonus: 0,   speedBonus: 0 },
+  { name: '炼气初期', reqCult: 1600,   maxHp: 145,  maxQi: 180,  dmgBonus: 8,   speedBonus: 10 },
+  { name: '炼气圆满', reqCult: 4800,   maxHp: 185,  maxQi: 300,  dmgBonus: 16,  speedBonus: 18 },
+  { name: '筑基真修', reqCult: 14500,  maxHp: 250,  maxQi: 500,  dmgBonus: 28,  speedBonus: 28 },
+  { name: '金丹大道', reqCult: 42000,  maxHp: 350,  maxQi: 800,  dmgBonus: 46,  speedBonus: 38 },
+  { name: '元婴化灵', reqCult: 120000, maxHp: 500,  maxQi: 1200, dmgBonus: 72,  speedBonus: 50 },
+  { name: '化神天尊', reqCult: 340000, maxHp: 720,  maxQi: 1800, dmgBonus: 110, speedBonus: 62 },
+  { name: '赛博飞升', reqCult: 999999, maxHp: 1100, maxQi: 2800, dmgBonus: 175, speedBonus: 80 },
 ];
 
 // 山海灵兽图鉴（v3.3.1 双轨生态驯兽 + v3.8.0 7 种围栏畜牧动物与狩猎掉落扩展）
@@ -1005,6 +1014,7 @@ export const ENEMY_TYPES = {
   boss_crystal_dragon: { id: 'boss_crystal_dragon', name: '【地宫古主】地脉玄晶古龙王', hp: 2200, dmg: 52, speed: 88, cult: 520, isBoss: true, ranged: true, loot: [['boss_core_dragon', 1], ['dragon_scale', 3], ['scroll_meteor', 1], ['spirit_stone', 45], ['credits', 680], ['void_crystal', 1]], color: '#38bdf8' },
   boss_cosmic_deity:   { id: 'boss_cosmic_deity',   name: '【诸天主宰】虚空星穹帝君',   hp: 2800, dmg: 64, speed: 94, cult: 750, isBoss: true, ranged: true, loot: [['void_crystal', 3], ['dragon_scale', 2], ['mech_core', 2], ['spirit_stone', 65], ['credits', 950]], color: '#c084fc' },
   ...FORTRESS_ENEMIES,
+  ...ARSENAL_ENEMY_TYPES,
   titan_mountain_ape: {
     id: 'titan_mountain_ape', name: '移山巨猿·镇岳霸王', isBoss: true, isColossalTitan: true,
     hp: 9500, dmg: 68, speed: 78, range: 58, cult: 650,

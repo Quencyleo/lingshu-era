@@ -64,6 +64,15 @@ import {
   findPlanetLandingSpots, PLANET_MAP_STRATEGIES,
 } from './planetGlobe.js';
 import {
+  renderGraphicalTechConstellation,
+  renderGraphicalMeridianCultivation,
+  renderIllustratedBestiaryCodex,
+} from './visualUiCodex.js';
+import {
+  renderGroundedAerospaceHubPanel,
+  purchaseShipWithCredits,
+} from './starportIndustry.js';
+import {
   playOpeningPrologue, openPrologueReplay,
   OPENING_SCENARIOS, STORYTELLERS, DIFFICULTY_PRESETS, LANDING_SITES,
   COLONIST_SKILL_KEYS, hashSeedString, rollColonistCandidate, rollPartyForScenario, rollStartingPet,
@@ -80,6 +89,8 @@ import * as Ranching from './ranching.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
+import * as CoreOverhaul from './coreOverhaul.js';
+import * as CharAppearance from './characterAppearance.js';
 
 const MODAL_LABELS = {
   profile: '角色与个人属性 [U]',
@@ -1294,20 +1305,56 @@ export class UIManager {
     }
 
     const realmEl = document.getElementById('hudRealmBadge');
+    const breakEval = CoreOverhaul.evaluateBreakthroughRequirements(g);
+    const cultBreakdown = CoreOverhaul.getCultivationSpeedBreakdown(g);
     if (realmEl) {
       const dp = p.daoPoints || 0;
       realmEl.textContent = dp > 0 ? `${realmDef.name}·${dp}道` : realmDef.name;
+      const buffNote = cultBreakdown.mealBuff ? ` · ${cultBreakdown.mealBuff.name} ×${cultBreakdown.totalMult.toFixed(2)}` : (cultBreakdown.sectMult > 1 ? ` · 宗门聚灵 ×${cultBreakdown.sectMult.toFixed(2)}` : '');
       realmEl.title = safeRealmIdx >= maxRealmIdx
         ? `当前境界：${realmDef.name}（已达飞升绝巅 · 修为 ${Math.floor(p.cult)}）· 点击打开修为大道树`
-        : `当前境界：${realmDef.name}（修为 ${Math.floor(p.cult)}/${realmDef.reqCult}）· 点击打开修为大道树`;
+        : `当前境界：${realmDef.name}（修为 ${Math.floor(p.cult)}/${realmDef.reqCult}${buffNote}）· ${breakEval.ok ? '四维已齐，可渡劫破境！' : `待补：${breakEval.missingText}`}`;
       realmEl.classList.toggle('hidden', !showRealmAndQi);
     }
-    const canBreak = showRealmAndQi && safeRealmIdx < maxRealmIdx && p.cult >= realmDef.reqCult;
+    const canBreak = showRealmAndQi && safeRealmIdx < maxRealmIdx && breakEval.ok;
     document.getElementById('btnBreakthrough')?.classList.toggle('hidden', !canBreak);
 
-    // v3.2.2 筑基期起在右下境界条旁轻显极简哑光 [R] 境界神通小钮；v3.3.0 金丹期起轻显 [V] 御剑凌波（未解锁严格隐藏）
+    // v3.2.2 筑基期起在右下境界条旁轻显极简哑光 [R] 境界神通小钮；v6.0.0 增设随身行囊微胶囊与金丹御剑穿山/化神渡虚标识
     const vitalDock = document.getElementById('vitalBars');
     if (vitalDock) {
+      let bagPill = vitalDock.querySelector('[data-action="pocket-status"]');
+      if (!bagPill) {
+        bagPill = document.createElement('button');
+        bagPill.type = 'button';
+        bagPill.id = 'btnPocketQuickPill';
+        bagPill.dataset.action = 'pocket-status';
+        bagPill.className = 'vbars-realm-pill';
+        bagPill.style.cssText = 'background:rgba(20,24,32,0.92);border:1px solid rgba(212,166,82,0.38);color:#e2d5b8;border-radius:5px;padding:2px 6px;font-size:10px;font-weight:600;white-space:nowrap;cursor:pointer;align-self:flex-end;';
+        bagPill.addEventListener('click', () => {
+          const u = CoreOverhaul.getPocketUsage(g);
+          if (u.ratio >= 0.72) {
+            const dep = CoreOverhaul.depositPocketToWarehouse(g);
+            if (!dep.ok) this.openModal('inventory', 'grid');
+          } else {
+            this.openModal('inventory', 'grid');
+          }
+        });
+        const frame = vitalDock.querySelector('.vbars-frame');
+        if (frame) vitalDock.insertBefore(bagPill, frame);
+        else vitalDock.appendChild(bagPill);
+      }
+      if (g.running) {
+        const pu = CoreOverhaul.getPocketUsage(g);
+        const whc = CoreOverhaul.getWarehouseCapacity(g);
+        const bagLabel = pu.isFull
+          ? `满 ${pu.usedSlots}/${pu.maxSlots}`
+          : `囊 ${pu.usedSlots}/${pu.maxSlots}`;
+        if (bagPill.textContent !== bagLabel) bagPill.textContent = bagLabel;
+        bagPill.style.borderColor = pu.isFull ? 'rgba(248,113,113,0.78)' : (pu.ratio >= 0.75 ? 'rgba(245,158,11,0.65)' : 'rgba(212,166,82,0.35)');
+        bagPill.style.color = pu.isFull ? '#fca5a5' : (pu.ratio >= 0.75 ? '#fcd34d' : '#d6cbb5');
+        bagPill.title = `${pu.pouchDef.name}：${pu.usedSlots}/${pu.maxSlots} 格 · 负重 ${pu.usedUnits}/${pu.maxUnits} | 宗门仓库 ${whc.usedUnits}/${whc.maxUnits}（点击查看行囊，满包时快捷归仓）`;
+      }
+      bagPill.classList.toggle('hidden', !g.running);
       let rpBtn = vitalDock.querySelector('[data-action="realm-power"]');
       if (!rpBtn) {
         rpBtn = document.createElement('button');
@@ -2251,44 +2298,35 @@ export class UIManager {
 
   _getWarehouseStats() {
     const g = this.game;
-    let collectors = 0, houses = 0;
-    const sw = g.worlds?.surface;
-    if (sw) {
-      if (typeof World.forEachLoadedTile === 'function') {
-        World.forEachLoadedTile(sw, (t) => {
-          if (t?.building?.id === 'collector') collectors++;
-          else if (t?.building?.id === 'bed_house') houses++;
-        });
-      } else if (sw.tiles) {
-        for (const row of sw.tiles) {
-          for (const t of row) {
-            if (t?.building?.id === 'collector') collectors++;
-            else if (t?.building?.id === 'bed_house') houses++;
-          }
-        }
-      }
-    }
-    const capacity = 500 + collectors * 250 + houses * 120;
-    let totalItems = 0, uniqueTypes = 0;
-    for (const [id, def] of Object.entries(ITEMS)) {
-      if (def.cat === 'currency') continue;
-      const qty = Math.floor(g.inv[id] || 0);
-      if (qty > 0) {
-        totalItems += qty;
-        uniqueTypes += 1;
-      }
-    }
-    return { collectors, houses, capacity, totalItems, uniqueTypes };
+    const wh = CoreOverhaul.getWarehouseCapacity(g);
+    const pocket = CoreOverhaul.getPocketUsage(g);
+    return {
+      chests: wh.chests,
+      collectors: wh.collectors,
+      warehouses: wh.warehouses,
+      houses: wh.houses,
+      capacity: wh.maxUnits,
+      totalItems: wh.usedUnits,
+      uniqueTypes: wh.uniqueTypes,
+      pocket,
+      wh,
+    };
   }
 
   _itemDescWithCropMeta(id, def) {
     let text = def.desc || '';
+    const purpose = CoreOverhaul.classifyItemPurpose(id);
+    if (purpose) {
+      text = `【${purpose.label}】${text}`;
+    }
     if (def.cat === 'seed' && def.crop && CROPS[def.crop]) {
       const c = CROPS[def.crop];
       const sList = (c.seasons || []).map(s => SEASON_CN[s] || s).join('/');
       const yieldItem = ITEMS[c.yieldItem];
       const sellEst = yieldItem ? getSellPrice(this.game, c.yieldItem) : 0;
-      const meta = `适种：${sList} · 收获 ${c.yieldMin}~${c.yieldMax} 份${yieldItem?.name || c.name}（约 ${sellEst}/份）`;
+      const yPurpose = CoreOverhaul.classifyItemPurpose(c.yieldItem);
+      const pTag = yPurpose ? ` · 用途：${yPurpose.label}` : '';
+      const meta = `适种：${sList} · 收获 ${c.yieldMin}~${c.yieldMax} 份${yieldItem?.name || c.name}（约 ${sellEst}/份${pTag}）`;
       text = text ? `${text}（${meta}）` : meta;
     }
     return text || '灵域珍藏物资。';
@@ -2454,6 +2492,82 @@ export class UIManager {
       tools.append(searchInput, sortBtn, quickStackBtn, drawerBtn, countEl);
       toolbar.append(catBarHost, tools);
 
+      // 1b) v6.0.0 真实行囊负重 / 宗门仓库容量 / 一键归仓 / 升级储物袋 / 工业灵油控制条
+      const logisticsBar = document.createElement('div');
+      logisticsBar.id = 'invLogisticsBar';
+      logisticsBar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin:4px 0 6px;background:rgba(16,20,27,0.86);border:1px solid rgba(212,166,82,0.28);border-radius:6px;font-size:11.5px;';
+      const renderLogisticsBar = () => {
+        const pu = CoreOverhaul.getPocketUsage(g);
+        const whc = CoreOverhaul.getWarehouseCapacity(g);
+        const stCo = CoreOverhaul.ensureCoreOverhaulState(g);
+        const slotPct = Math.min(100, Math.round((pu.usedSlots / Math.max(1, pu.maxSlots)) * 100));
+        const unitPct = Math.min(100, Math.round((pu.usedUnits / Math.max(1, pu.maxUnits)) * 100));
+        const whPct = Math.min(100, Math.round((whc.usedUnits / Math.max(1, whc.maxUnits)) * 100));
+        const pBarCol = pu.isFull ? '#ef4444' : (pu.ratio >= 0.75 ? '#f59e0b' : '#3eb89a');
+        const wBarCol = whc.isFull ? '#ef4444' : (whc.ratio >= 0.8 ? '#f59e0b' : '#60a5fa');
+        const nextP = pu.nextPouchDef;
+        const nextCostTxt = nextP ? Object.entries(nextP.cost || {}).map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`).join(' ') : '';
+        const lubSec = Math.round(stCo?.lubricantTimer || 0);
+        logisticsBar.innerHTML = `
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;">
+            <div>
+              <span style="color:#d4a652;font-weight:700;">${this._esc(pu.pouchDef.name)}</span>
+              <span style="color:#cbd5e1;margin-left:6px;">格位 <b>${pu.usedSlots}/${pu.maxSlots}</b> · 负重 <b>${pu.usedUnits}/${pu.maxUnits}</b></span>
+              <div style="width:150px;height:5px;background:#1f2937;border-radius:3px;overflow:hidden;margin-top:3px;">
+                <div style="width:${Math.max(slotPct, unitPct)}%;height:100%;background:${pBarCol};"></div>
+              </div>
+            </div>
+            <div>
+              <span style="color:#93c5fd;font-weight:700;">宗门仓储</span>
+              <span style="color:#cbd5e1;margin-left:6px;"><b>${whc.usedUnits}/${whc.maxUnits}</b>（箱×${whc.chests} 枢×${whc.collectors} 仓×${whc.warehouses}）</span>
+              <div style="width:150px;height:5px;background:#1f2937;border-radius:3px;overflow:hidden;margin-top:3px;">
+                <div style="width:${whPct}%;height:100%;background:${wBarCol};"></div>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;" class="co-log-actions"></div>
+        `;
+        const actHost = logisticsBar.querySelector('.co-log-actions');
+        const depBtn = document.createElement('button');
+        depBtn.type = 'button';
+        depBtn.className = 'btn-primary btn-sm';
+        depBtn.textContent = '一键归仓';
+        depBtn.title = '将随身大宗矿木建材与盈余作物移入宗门储物箱/仓库（保留随身丹药与少量口粮）';
+        depBtn.addEventListener('click', () => {
+          CoreOverhaul.depositPocketToWarehouse(g);
+          renderLogisticsBar();
+          refreshView();
+        });
+        actHost.appendChild(depBtn);
+
+        if (nextP) {
+          const upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = 'btn-secondary btn-sm';
+          upBtn.textContent = `进阶·${nextP.name}`;
+          upBtn.title = `扩容至 ${nextP.maxSlots}格/${nextP.maxUnits}负重，耗材：${nextCostTxt}`;
+          upBtn.addEventListener('click', () => {
+            CoreOverhaul.upgradePouchTier(g);
+            renderLogisticsBar();
+            refreshView();
+          });
+          actHost.appendChild(upBtn);
+        }
+
+        const lubBtn = document.createElement('button');
+        lubBtn.type = 'button';
+        lubBtn.className = 'btn-secondary btn-sm';
+        lubBtn.textContent = lubSec > 0 ? `机械灵油 +30% (${lubSec}s)` : '提炼机械灵油';
+        lubBtn.title = '消耗工业作物/树脂/灵炭提炼机械灵油，全宗门自动化产线速度 +30% 持续 180 秒';
+        lubBtn.addEventListener('click', () => {
+          CoreOverhaul.refineIndustrialLubricant(g);
+          renderLogisticsBar();
+          refreshView();
+        });
+        actHost.appendChild(lubBtn);
+      };
+      renderLogisticsBar();
+
       // 2) 上方极简 1–0 快捷栏（仅细底分隔线，支持专用 MIME 拖拽互换）
       const hotbarStrip = document.createElement('div');
       hotbarStrip.className = 'inv2-hotbar-strip';
@@ -2474,7 +2588,7 @@ export class UIManager {
       inspPane.className = 'inv2-inspector';
       mainRow.append(gridPane, inspPane);
 
-      wrap.append(toolbar, hotbarStrip, mainRow);
+      wrap.append(toolbar, logisticsBar, hotbarStrip, mainRow);
       bodyEl.appendChild(wrap);
 
       const syncDrawerClass = () => {
@@ -4352,6 +4466,14 @@ export class UIManager {
     const g = this.game;
 
     if (tab === 'tree') {
+      renderGraphicalTechConstellation(this, bodyEl);
+      return;
+    }
+    if (tab === 'dao') {
+      renderGraphicalMeridianCultivation(this, bodyEl);
+      return;
+    }
+    if (tab === 'tree_legacy_unused') {
       const curEra = ERAS[g.era] || ERAS[0];
       const top = document.createElement('div');
       top.className = 'tree-header-bar';
@@ -4547,19 +4669,37 @@ export class UIManager {
       const safeRealmIdx = Math.max(0, Math.min(maxRealmIdx, Math.floor(Number(p.realm) || 0)));
       const curRealm = REALMS[safeRealmIdx] || REALMS[0];
       const isMaxRealm = safeRealmIdx >= maxRealmIdx;
-      const canBreak = !isMaxRealm && p.cult >= curRealm.reqCult;
+      const breakEval = CoreOverhaul.evaluateBreakthroughRequirements(g);
+      const cultInfo = CoreOverhaul.getCultivationSpeedBreakdown(g);
+      const flightPriv = CoreOverhaul.getFlightPrivilege(g);
+      const canBreak = !isMaxRealm && breakEval.ok;
       const cultPct = isMaxRealm ? 100 : Math.min(100, Math.round((p.cult / Math.max(1, curRealm.reqCult)) * 100));
 
       const realmBox = document.createElement('div');
       realmBox.className = 'realm-chain-box';
+      const pillarHtml = (!isMaxRealm && breakEval.pillars?.length)
+        ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px;">
+            ${breakEval.pillars.map(pl => `
+              <span style="padding:3px 8px;border-radius:4px;font-size:11px;border:1px solid ${pl.ok ? 'rgba(62,184,154,0.5)' : 'rgba(245,158,11,0.45)'};background:${pl.ok ? 'rgba(20,56,46,0.55)' : 'rgba(54,36,16,0.55)'};color:${pl.ok ? '#86efac' : '#fde68a'};">
+                ${pl.ok ? '[齐] ' : '[缺] '}${this._esc(pl.label)}：<b>${this._esc(pl.detail)}</b>
+              </span>
+            `).join('')}
+          </div>
+          <div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">
+            破境解锁：<b style="color:#67e8f9;">${this._esc(breakEval.unlockPrivilege || '境界跃升')}</b>
+            · 当前修炼倍率：<b style="color:#facc15;">×${cultInfo.totalMult.toFixed(2)}</b>${cultInfo.mealBuff ? `（${this._esc(cultInfo.mealBuff.name)} 剩 ${Math.round(cultInfo.mealBuff.remainingSec)}s）` : '（食用灵膳可享 ×1.25~1.80 悟道倍率）'}
+            ${flightPriv.unlocked ? ` · 飞行特权：<b style="color:${flightPriv.color};">[V] ${flightPriv.label}（穿山越海 ×${flightPriv.speedMult.toFixed(2)}）</b>` : ''}
+          </div>`
+        : '';
       realmBox.innerHTML = `
         <div class="realm-chain-head">
           <div>
-            <b style="font-family:var(--font-serif);font-size:16px;color:var(--gold)">八重修仙境界经脉</b>
+            <b style="font-family:var(--font-serif);font-size:16px;color:var(--gold)">八重修仙境界经脉（十小时四维破境）</b>
             <span style="margin-left:10px;font-size:12px;color:var(--text-muted)">当前：<b>${curRealm.name}</b> · ${isMaxRealm ? `修为 <b style="color:var(--purple)">${Math.floor(p.cult)}</b>（飞升绝巅）` : `修为 <b style="color:var(--purple)">${Math.floor(p.cult)}/${curRealm.reqCult}</b> (${cultPct}%)`}</span>
           </div>
           <div id="daoBreakBtnWrap"></div>
         </div>
+        ${pillarHtml}
         <div class="realm-chain-track">
           ${REALMS.map((rm, idx) => `
             <div class="realm-node ${idx < safeRealmIdx ? 'passed' : idx === safeRealmIdx ? 'current' : ''}">
@@ -4573,7 +4713,7 @@ export class UIManager {
       const bBtn = document.createElement('button');
       bBtn.className = canBreak ? 'btn-primary btn-sm btn-gold' : 'btn-secondary btn-sm';
       bBtn.disabled = !canBreak;
-      bBtn.textContent = isMaxRealm ? '已达飞升绝巅' : canBreak ? '立即渡劫突破 (+1 道果点)' : `需 ${curRealm.reqCult} 修为渡劫`;
+      bBtn.textContent = isMaxRealm ? '已达飞升绝巅' : canBreak ? `立即渡劫破境 → ${breakEval.toName} (+1 道果点)` : `四维未齐（尚缺 ${breakEval.missing?.length || 1} 项）`;
       bBtn.addEventListener('click', () => {
         if (typeof g.attemptBreakthrough === 'function') {
           g.attemptBreakthrough();
@@ -6133,6 +6273,9 @@ export class UIManager {
     layout.appendChild(side);
     bodyEl.appendChild(layout);
 
+    // v6.0.0 Milestone 6: 天地一体星舰船坞 · 近地轨道星港 · 四大非换皮深空实景航区总控台（拒绝空洞叠盒子，把地表工业与深空玩法真正打通！）
+    renderGroundedAerospaceHubPanel(this, bodyEl, SpaceBattle.startSpaceBattle);
+
     // 次级战略面板置于主星球视口下方，且默认折叠收起，保持高视野清爽布局
     // v2.9 紧凑可折叠「四关镇山河 & 流域山灵」战略面板（严格渐进隐藏，仅在九州层且已解锁相关系统时显现）
     const passEcoWrap = document.createElement('div');
@@ -6357,7 +6500,9 @@ export class UIManager {
         });
         tabsWrap.appendChild(prevBtn);
       }
-      for (let s = pageStart; s <= pageEnd; s++) {
+      // v6.0.0 反空洞叠盒：默认聚焦有真实深度的三大核心层级（九州大陆 · 沧澜母星 · 太初本星系），高维远征折叠按需展开
+      const maxGrounded = this._showHighDimScales ? pageEnd : Math.min(pageEnd, 2);
+      for (let s = pageStart; s <= maxGrounded; s++) {
         const meta = getScaleMeta(s);
         const btn = document.createElement('button');
         btn.className = `cosmos-scale-btn ${cosmos.viewingScale === s ? 'active' : ''}`;
@@ -6372,6 +6517,17 @@ export class UIManager {
           renderSidebar();
         });
         tabsWrap.appendChild(btn);
+      }
+      if (safeMax > 2) {
+        const foldBtn = document.createElement('button');
+        foldBtn.type = 'button';
+        foldBtn.className = 'cosmos-scale-btn';
+        foldBtn.textContent = this._showHighDimScales ? '收起远古星海' : `展开远域 (+${safeMax - 2})`;
+        foldBtn.addEventListener('click', () => {
+          this._showHighDimScales = !this._showHighDimScales;
+          renderScaleBar();
+        });
+        tabsWrap.appendChild(foldBtn);
       }
       if (totalPages > 1) {
         const nextBtn = document.createElement('button');
@@ -7066,6 +7222,21 @@ export class UIManager {
 
         diploRow.append(talkBtn, spBtn);
         actBox.appendChild(diploRow);
+
+        // v6.0.0 向友好/商工势力船厂直接花灵石币采购现成星舰！
+        if (['qingyun', 'mojia', 'chiyan', 'cybertianting'].includes(st.id)) {
+          const buyShipBtn = document.createElement('button');
+          buyShipBtn.type = 'button';
+          buyShipBtn.className = 'btn-secondary btn-sm';
+          const shipId = st.id === 'chiyan' ? 'torpedo_frigate' : st.id === 'mojia' ? 'mining_barge' : 'swift_corvette';
+          const shipLabel = st.id === 'chiyan' ? '赤霄重雷驱逐舰 (680币)' : st.id === 'mojia' ? '玄武碎星采矿船 (420币)' : '青鸾轻型护卫舰 (320币)';
+          buyShipBtn.textContent = `向${st.name}船厂直购【${shipLabel}】`;
+          buyShipBtn.addEventListener('click', () => {
+            purchaseShipWithCredits(g, shipId, `${st.name}造船局`);
+            this.renderModal();
+          });
+          actBox.appendChild(buyShipBtn);
+        }
 
         // 势力每日循环委托 + 三级军械改造（普通 → 精制 → 传说）
         if (typeof Factions.getFactionContract === 'function') {
@@ -9835,8 +10006,12 @@ export class UIManager {
     return card;
   }
 
-  // ===== v2.6 万象录 · 妖魔图鉴（14 种敌人 32×32 像素精灵 + 志异 + 弱点 + 讨伐数） =====
+  // ===== v6.0.0 万妖录 · 图形化妖魔与首领图鉴（含动态舞台、四维属性条与完整掉落物/爆率公示） =====
   _renderBestiaryBody(bodyEl) {
+    renderIllustratedBestiaryCodex(this, bodyEl);
+  }
+
+  _renderBestiaryBodyLegacyUnused(bodyEl) {
     const g = this.game;
     const loreMap = Config.BESTIARY_LORE || {};
     const entries = Object.values(loreMap);
@@ -13737,9 +13912,13 @@ export class UIManager {
         `;
       }).join('');
 
+      CharAppearance.ensureEntityAppearance(col);
+      const modularPortraitUrl = CharAppearance.getCharacterPortraitDataUrl(col) || col.portraitUrl || '';
+      const appSummary = CharAppearance.describeCharacterAppearance(col);
+
       card.innerHTML = `
         <div class="cw-col-head">
-          ${col.portraitUrl ? `<img class="cw-portrait" src="${col.portraitUrl}" alt="${this._esc(col.name)}" />` : ''}
+          ${modularPortraitUrl ? `<img class="cw-portrait" src="${modularPortraitUrl}" alt="${this._esc(col.name)}" style="image-rendering:pixelated;" />` : ''}
           <div style="flex:1;min-width:0;">
             <div class="cw-col-name-row">
               <input type="text" class="cw-col-name-inp" maxlength="8" value="${this._esc(col.name)}" aria-label="门人姓名" />
@@ -13747,6 +13926,7 @@ export class UIManager {
               <button type="button" class="cw-col-role-btn ${col.role === 'soldier' ? 'soldier' : ''}" title="切换内务门人 / 护宗剑修">${col.role === 'soldier' ? '护宗剑修' : '内务门人'}</button>
             </div>
             <div style="font-size:11px;color:#9cb0c2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${this._esc(col.bg)}">${this._esc(col.bg)}</div>
+            <div style="font-size:10.5px;color:#c8a464;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;" title="${this._esc(appSummary)}">${this._esc(appSummary)}</div>
           </div>
         </div>
         <div class="cw-col-traits">
@@ -13757,9 +13937,18 @@ export class UIManager {
         <div class="cw-skills-list">${skillsHtml}</div>
         <div class="cw-col-foot">
           <span>${this._esc(col.trait?.desc || '')}</span>
-          <button type="button" class="btn-secondary btn-sm cw-reroll-one">重掷此人</button>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="btn-secondary btn-sm cw-reroll-face" title="保留属性，仅随机重塑体型、脸型、五官、发型与服饰">换容貌</button>
+            <button type="button" class="btn-secondary btn-sm cw-reroll-one">重掷此人</button>
+          </div>
         </div>
       `;
+
+      card.querySelector('.cw-reroll-face')?.addEventListener('click', () => {
+        CharAppearance.rerollEntityAppearance(col);
+        this._renderColonyWizard();
+        g.audio?.play?.('click');
+      });
 
       card.querySelector('.cw-col-name-inp')?.addEventListener('input', (e) => {
         col.name = e.target.value.trim() || col.name;

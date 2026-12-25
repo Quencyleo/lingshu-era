@@ -8,6 +8,7 @@ import * as BlueprintsMod from './blueprints.js';
 import * as WorldMod from './world.js';
 import * as RealmPowersMod from './realmPowers.js';
 import * as BossPatterns from './bossPatterns.js';
+import * as CharAppearance from './characterAppearance.js';
 import { getToolSweepOffsets, getToolTier, resolveHarvestTarget, TOOL_REACH, UPGRADEABLE_TOOLS } from './sandboxFusion.js';
 import { GpuWorldRenderer } from './gpuRenderer.js';
 import {
@@ -1993,8 +1994,8 @@ export class PixelRenderer {
                 py,
               });
             } else {
-              const w = rSpr.width;
-              const h = rSpr.height;
+              const w = rSpr.drawW || rSpr.width;
+              const h = rSpr.drawH || rSpr.height;
               const dx = Math.floor(px + (TILE_SIZE - w) / 2);
               const dy = Math.floor(py + TILE_SIZE - h);
               const shaking = res.shakeTimer > 0;
@@ -2151,8 +2152,8 @@ export class PixelRenderer {
               ? (this.sprites.buildings[`belt_${b.dir ?? 1}_0`] || this.sprites.buildings.belt_1_0)
               : (this.sprites.getBuildingSprite ? this.sprites.getBuildingSprite(b.id, 0, bDef?.cat === 'wonder') : this.sprites.buildings[b.id]);
             const isLegacy1x1Palace = (b.id === 'sect_palace' || b.id === 'palace') && !isMultiTile;
-            const bw = isMultiTile ? (bpSpr ? bpSpr.width : fpW) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.width : TILE_SIZE));
-            const bh = isMultiTile ? (bpSpr ? bpSpr.height : fpH) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.height : TILE_SIZE));
+            const bw = bpSpr?.drawW || (isMultiTile ? (bpSpr ? bpSpr.width : fpW) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.width : TILE_SIZE)));
+            const bh = bpSpr?.drawH || (isMultiTile ? (bpSpr ? bpSpr.height : fpH) : (isLegacy1x1Palace ? 56 : (bpSpr ? bpSpr.height : TILE_SIZE)));
             const dx = Math.floor(px + (fpW - bw) / 2);
             const dy = Math.floor(isLegacy1x1Palace ? (py + TILE_SIZE - 52) : (footBottomY - bh));
 
@@ -2398,8 +2399,8 @@ export class PixelRenderer {
             }
 
             if (bSpr) {
-              const bw = isMultiTile ? bSpr.width : (isLegacy1x1Palace ? 56 : bSpr.width);
-              const bh = isMultiTile ? bSpr.height : (isLegacy1x1Palace ? 56 : bSpr.height);
+              const bw = bSpr.drawW || (isMultiTile ? bSpr.width : (isLegacy1x1Palace ? 56 : bSpr.width));
+              const bh = bSpr.drawH || (isMultiTile ? bSpr.height : (isLegacy1x1Palace ? 56 : bSpr.height));
               const drawX = Math.floor(px + (fpW - bw) / 2);
               const drawY = Math.floor(isLegacy1x1Palace ? (py + TILE_SIZE - 52) : (footBottomY - bh));
 
@@ -3328,8 +3329,8 @@ export class PixelRenderer {
             if (pSpr) {
               ctx.save();
               ctx.globalAlpha = canBuildHere ? 0.68 : 0.42;
-              const bw = pSpr.width;
-              const bh = pSpr.height;
+              const bw = pSpr.drawW || pSpr.width;
+              const bh = pSpr.drawH || pSpr.height;
               ctx.drawImage(pSpr, Math.floor(hx + (fpW - bw) / 2), Math.floor(hy + fpH - bh), bw, bh);
               ctx.restore();
             } else if (bSelId === 'armory') {
@@ -4279,8 +4280,8 @@ export class PixelRenderer {
   _drawTallProp(ctx, game, item, elapsed, lowFx) {
     const { tile, res, rType, rSpr, tx, ty, px, py } = item;
     if (!rSpr) return;
-    const w = rSpr.width;
-    const h = rSpr.height;
+    const w = rSpr.drawW || rSpr.width;
+    const h = rSpr.drawH || rSpr.height;
     const dx = Math.floor(px + (TILE_SIZE - w) / 2);
     const dy = Math.floor(py + TILE_SIZE - h);
     const shaking = res.shakeTimer > 0;
@@ -4958,7 +4959,7 @@ export class PixelRenderer {
 
       // 3) 树干绕根部轴心 0°→85° 倾倒
       if (spr) {
-        const w = spr.width, h = spr.height;
+        const w = spr.drawW || spr.width, h = spr.drawH || spr.height;
         ctx.save();
         ctx.globalAlpha = fadeA;
         ctx.translate(Math.floor(fx), Math.floor(fy - 2));
@@ -5643,9 +5644,11 @@ export class PixelRenderer {
       const hSquashX = (hitFlash > 0 ? 1.12 : 1) * kin.stretchX;
       const hSquashY = (hitFlash > 0 ? 0.90 : breatheScaleY) * kin.stretchY;
       ctx.scale((faceLeft ? -1 : 1) * hSquashX, hSquashY);
-      ctx.drawImage(this.sprites.units.player, -13, -34, 26, 34);
+      const playerSpr = CharAppearance.getCharacterMapSprite(p, isMoving ? (Math.floor(walkAnim * 1.4) & 1) : 0, { isPlayer: true })
+        || this.sprites.units.player;
+      ctx.drawImage(playerSpr, -14, -36, 28, 36);
       if (hitFlash > 0) {
-        this._drawHitFlashSprite(ctx, this.sprites.units.player, -13, -34, 26, 34, '#ff4d4d', Math.min(0.85, (hitFlash / 0.22) * 0.75));
+        this._drawHitFlashSprite(ctx, playerSpr, -14, -36, 28, 36, '#ff4d4d', Math.min(0.85, (hitFlash / 0.22) * 0.75));
       }
     }
     ctx.restore();
@@ -6047,20 +6050,22 @@ export class PixelRenderer {
     const dNameStr = typeof d.name === 'string' ? d.name : '';
     let spr = null;
     let useCannonFallback = false;
+    const isMechanicalUnit = isRam || isCannon || isMecha;
     if (isCannon) {
       spr = this.sprites.units?.siege_cannon || null;
       if (!spr) useCannonFallback = true;
-    } else if (typeof unitCls === 'string' && unitCls && Object.prototype.hasOwnProperty.call(this.sprites.units, unitCls)) {
+    } else if (isMechanicalUnit && typeof unitCls === 'string' && Object.prototype.hasOwnProperty.call(this.sprites.units, unitCls)) {
       spr = this.sprites.units[unitCls];
-    } else if (d.role === 'soldier') spr = this.sprites.units.soldier;
-    else if (dNameStr && dNameStr.includes('林霜')) spr = this.sprites.units.engineer_girl || this.sprites.units.disciple_female;
-    else if (dNameStr && FEMALE_DISCIPLE_RE.test(dNameStr)) spr = this.sprites.units.disciple_female || this.sprites.units.disciple;
-    else spr = this.sprites.units.disciple;
+    } else {
+      const dMoving = Boolean(d.moveTarget || Math.hypot(d.vx || 0, d.vy || 0) > 4);
+      const dWalkF = dMoving ? (Math.floor((d.walkAnim || elapsed * 5.5) * 1.3) & 1) : 0;
+      spr = CharAppearance.getCharacterMapSprite(d, dWalkF) || this.sprites.units.disciple;
+    }
 
     const bob = Math.sin(elapsed * ((isRam || isCannon) ? 9 : 6) + d.x * 0.05) * ((isRam || isCannon) ? 0.6 : 1);
-    const dw = (isRam || isCannon) ? 34 : isMecha ? 30 : 26;
-    const dh = 34;
-    const drawY = Math.floor(d.y - ((isRam || isCannon) ? 22 : 24) + bob);
+    const dw = (isRam || isCannon) ? 34 : isMecha ? 30 : 28;
+    const dh = isMechanicalUnit ? 34 : 36;
+    const drawY = Math.floor(d.y - ((isRam || isCannon) ? 22 : 25) + bob);
 
     // v3.9.0 奇思异境灵感金辉（极简呼吸光点，醒目不花哨）
     if (d.strangeMood && !this._a11y?.lowFx) {
@@ -6277,7 +6282,12 @@ export class PixelRenderer {
   _drawMerchant(ctx, game, m, elapsed) {
     this._drawPixelShadow(ctx, m.x, m.y + 11, 20, 6);
     const bob = Math.sin(elapsed * 4 + m.x * 0.03) * 1.2;
-    const spr = (m.spriteKey && this.sprites.units[m.spriteKey]) || this.sprites.units.merchant || this.sprites.units.disciple;
+    const mMoving = Math.hypot(m.vx || 0, m.vy || 0) > 3;
+    const mWalkF = mMoving ? (Math.floor(elapsed * 6 + m.x * 0.05) & 1) : 0;
+    const spr = CharAppearance.getCharacterMapSprite(m, mWalkF)
+      || (m.spriteKey && this.sprites.units[m.spriteKey])
+      || this.sprites.units.merchant
+      || this.sprites.units.disciple;
 
     // 城主/游商暖金光环；巡城卫士微青盾环；普通镇民干净无光圈
     if (m.isLeader || !m.spriteKey) {
@@ -6295,7 +6305,15 @@ export class PixelRenderer {
       ctx.stroke();
     }
 
-    ctx.drawImage(spr, Math.floor(m.x - 13), Math.floor(m.y - 24 + bob), 26, 34);
+    if ((m.vx || 0) < -2) {
+      ctx.save();
+      ctx.translate(Math.floor(m.x), Math.floor(m.y - 25 + bob) + 36);
+      ctx.scale(-1, 1);
+      ctx.drawImage(spr, -14, -36, 28, 36);
+      ctx.restore();
+    } else {
+      ctx.drawImage(spr, Math.floor(m.x - 14), Math.floor(m.y - 25 + bob), 28, 36);
+    }
     // 雨天青云游商自动撑起朱砂鎏金油纸伞！
     if (game.activeLayer === 'surface' && !!game.weather?.rain) {
       this._drawOilPaperUmbrella(ctx, m.x, Math.floor(m.y - 22 + bob), 1, Math.sin(elapsed * 2.8 + m.x * 0.03) * 0.05);
@@ -13257,12 +13275,20 @@ export class PixelRenderer {
         }
       }
 
-      // 16×16 真实像素战利品图标 + 稀有度发光底座（猎物尸体略大以突出地面搬运辨识度）
+      // 16×16 ~ 18×18 真实像素战利品/伐木原木图标 + 接地轮廓与稀有度微光（伐木/矿石掉落清晰停留可见！）
       const itemKey = dr.itemId || dr.item || dr.key || 'spirit_stone';
       const isCarcassDrop = Boolean(dr.isCarcass || String(itemKey).startsWith('carcass_'));
-      const iconSz = isCarcassDrop ? 20 : 16;
+      const iconSz = isCarcassDrop ? 20 : (dr.fromHarvest ? 18 : 16);
       const halfSz = iconSz >> 1;
-      ctx.fillStyle = isCarcassDrop ? 'rgba(200, 164, 100, 0.24)' : `rgba(${st.rgb}, 0.32)`;
+      if (dr.fromHarvest && !isMag && z <= 0.5) {
+        const ringAlpha = 0.24 + 0.12 * Math.sin(elapsed * 4.2 + i);
+        ctx.strokeStyle = `rgba(233, 196, 106, ${ringAlpha.toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(ix, dr.y + 3, 9, 4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = isCarcassDrop ? 'rgba(200, 164, 100, 0.24)' : (dr.fromHarvest ? 'rgba(18, 22, 28, 0.28)' : `rgba(${st.rgb}, 0.32)`);
       ctx.fillRect(ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
       const spr = this.sprites.getItemSprite ? this.sprites.getItemSprite(itemKey) : this.sprites.items?.[itemKey];
       if (spr) {
