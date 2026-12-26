@@ -101,7 +101,7 @@ Host sync and RPC acknowledgments are isolated from standard client actions so 7
 
 ## 4. World Persistence: `host_snapshot` (128KB, `patchSeq`) & `2048`/Layer Tile Patch Replay
 
-- **Extended Tile Patch History**: Both runtimes retain up to `MAX_TILE_PATCHES_PER_LAYER = 2048` for `surface` and `cavern` (`MAX_TILE_PATCHES = 4096` total), preserving v3.7/v3.8 tile, crop, and building fields: `bWidth`, `bHeight`, `buildingPartOf`, `artisan`, `feedBuffer`, `allowedSpecies`, `sluiceOpen`, `pulled`, `linkedTargets`, `moisture`, `soilQuality`, `fertType`, `cycleId`, `draining`, `growth`, `maxGrowth`, `quality`, `dryStress`, `excessWet`, `regrowing`, `engraving`, `smoothed`, `beauty`.
+- **Extended Tile Patch History**: Both runtimes retain up to `MAX_TILE_PATCHES_PER_LAYER = 2048` for `surface`, `cavern`, `cavern_z2` and `cavern_z3` (`MAX_TILE_PATCHES = 4096` total), preserving v3.7/v3.8 tile, crop, and building fields: `bWidth`, `bHeight`, `buildingPartOf`, `artisan`, `feedBuffer`, `allowedSpecies`, `sluiceOpen`, `pulled`, `linkedTargets`, `moisture`, `soilQuality`, `fertType`, `cycleId`, `draining`, `growth`, `maxGrowth`, `quality`, `dryStress`, `excessWet`, `regrowing`, `engraving`, `smoothed`, `beauty`.
 - **Monotonic `patchSeq` Ordering**: Every persisted `build`, `mine`, and `tile_mutate` increments `worldMeta.patchSeq`. When Host pushes `host_snapshot`, the server stamps `patchSeq` / `snapshotPatchSeq`, prunes all stored `tilePatches` with `seq <= patchSeq`, persists `latestSnapshot`, and broadcasts it to peers.
 - **Compact Delta Serialization (`NetAuthority.serializeCompactModifiedTiles`)**: Omits default falsy keys and prioritizes buildings/crops/tilled tiles before terrain deltas, fitting `1,000+` modified tiles under `122KB` (`< 128KB` wire limit).
 - **Direct Isolated Hydration (`NetAuthority.applyGuestFullSnapshot`)**: Hydrates directly onto `game.worlds.surface` and `game.worlds.cavern` inside a single `_suppressMultiBlockAutoRecompute` transaction (`reconcileMultiTileBuildingsLocal -> rebuildBuildingIndex -> rebuildCropIndex -> recomputeMultiBlockStructures`), then updates `coopTreasury` and registered sync channels. It **NEVER** invokes `game._applySaveData` (which would exit co-op and clear save isolation).
@@ -112,7 +112,7 @@ Host sync and RPC acknowledgments are isolated from standard client actions so 7
 ## 5. `NetAuthority` Lifecycle, Built-in Commands, Sync Channels & Split-Wallet Conservation
 
 ### Lifecycle Across Solo, Host & Guest
-1. **Boot**: `js/netAuthority.js` auto-binds `NET_TRANSPORT_ADAPTER` to `CoreRegistry.setNetTransportAdapter` and registers all 35 built-in net commands + 4 built-in sync channels (`js/spacebattle.js` additionally registers `'space:reinforce'`). `Game` calls `NetAuthority.initNetAuthority(this)` alongside `Multiplayer.initMultiplayer(this)`.
+1. **Boot**: `js/netAuthority.js` auto-binds `NET_TRANSPORT_ADAPTER` to `CoreRegistry.setNetTransportAdapter` and registers 41 commands and four channels. The research, wonder and space modules register their commands when loaded. `Game` calls `NetAuthority.initNetAuthority(this)` alongside `Multiplayer.initMultiplayer(this)`.
 2. **Solo Mode (`!mp?.connected`)**: `CoreRegistry.dispatchNetCommand(game, id, payload)` validates and invokes `executeHost` synchronously, emitting `STANDARD_GAME_EVENTS.AUTHORITY_COMMAND` (`'authority:command'`) with `_mode: 'solo'`.
 3. **Host Mode (`mp.connected && isAuthoritativeHost(game)`)**:
    - Local calls execute synchronously (`_mode: 'host'`) and mark `def.syncChannel` dirty.
@@ -124,23 +124,33 @@ Host sync and RPC acknowledgments are isolated from standard client actions so 7
    - `tickNetAuthority(game, dt)` runs `60FPS` exponential enemy interpolation (`alpha = 1 - Math.exp(-16 * dt)`) and auto-refunds any `pendingRpcs` exceeding `RPC_TIMEOUT_MS = 8000`.
    - Divergent Guest world spawns (`RaidDirector`, `LivingWorld`, `ColonySim`, `PassSiege`, `OrbitalDescent`, `Strategy` random raids/blood moons/bosses) are suppressed while Host drives authoritative `enemy_sync` + `raid_announce`.
 
-### Built-in Net Commands (35 in `netAuthority.js` + 1 in `spacebattle.js`)
+### Net commands by domain
 - **Farming (3)**: `farming:set_sluice`, `farming:fertilize`, `farming:harvest`
-- **Ranching (6)**: `ranching:toggle_species`, `ranching:set_slaughter_limit`, `ranching:mark_hunt`, `ranching:butcher`, `ranching:damage_beast`, `ranching:slaughter`
+- **Ranching (8)**  `ranching:feed`, `ranching:tranq`, `ranching:toggle_species`, `ranching:set_slaughter_limit`, `ranching:mark_hunt`, `ranching:butcher`, `ranching:damage_beast`, `ranching:slaughter`
 - **Artisan (4)**: `artisan:load`, `artisan:collect`, `artisan:crack_geode`, `artisan:consume_dish`
 - **Sandbox Fusion (11)**: `fusion:add_bill`, `fusion:update_bill`, `fusion:remove_bill`, `fusion:set_stockpile_priority`, `fusion:craft`, `fusion:brew_alchemy`, `fusion:submit_offering`, `fusion:compost`, `fusion:upgrade_tool`, `fusion:engrave_rune`, `fusion:fuse_relic`
-- **Economy (2)**: `economy:shipping_add`, `economy:shipping_remove`
-- **Fortress & Factory (6)**: `fortress:pull_lever`, `fortress:link_lever`, `fortress:craft_magma`, `fortress:engrave_tile`, `fortress:comfort_disciple`, `factory:move_drill`
+- **Economy (4)**  `economy:accept_contract`, `economy:settle_contract`, `economy:shipping_add`, `economy:shipping_remove`
+- **Fortress & Factory (8)**  `fortress:travel`, `fortress:harvest_depth`, `fortress:pull_lever`, `fortress:link_lever`, `fortress:craft_magma`, `fortress:engrave_tile`, `fortress:comfort_disciple`, `factory:move_drill`
 - **Treasury & Drops (3)**: `treasury:deposit`, `treasury:withdraw`, `coop:drop_gift`
 - **Space Battle (1, `js/spacebattle.js`)**: `space:reinforce`
+- **Research (2)**  `research:select`, `research:bench`
+- **Wonders (4)**  `wonder:upgrade_sanctuary`, `wonder:trigger_rite`, `wonder:teleport`, `wonder:claim_trial`
 
-### Built-in Hash-Deduped Sync Channels (4)
+### Sync channels and ownership
 | Channel ID | Interval | Synced Authoritative State |
 |---|---|---|
 | `coop_treasury` | `1.0s` | Shared sect vault `items`, `rev`, last 32 audit `logs` |
-| `pastoral_artisan` | `1.5s` | `farm` sluice/drain state, `ranch` stats & auto-slaughter limits, `beastsSummary` (up to 80), `farmEconomy` offers/shipping bin (NEVER private `ledger`/`inv`), surface `artisans` machine progress (up to 64) |
-| `sandbox_fusion` | `1.5s` | Tool tiers & runes, work bills, offering bundles, fused relics, discovered alchemy formulas, stockpile priorities |
-| `fortress_state` | `2.0s` | Active depth, stairs, engravings (also synced to cavern tiles), artifacts, chronicle, captives, moods, melancholy, nobles, mandates |
+| `pastoral_artisan` | `1.5s` | `farm` sluice/drain state, `ranch` stats & auto-slaughter limits, `beastsSummary` (up to 80), offers and shipping close date, surface `artisans` machine progress (up to 64) |
+| `sandbox_fusion` | `1.5s` | Tool tiers & runes, shared work bills, offering bundles, fused relics, discovered alchemy formulas, stockpile priorities |
+| `fortress_state` | `2.0s` | Z-2 and Z-3 edits, stairs, engravings (also synced to cavern tiles), artifacts, chronicle, captives, moods, melancholy, nobles, mandates |
+| `research` | `0.5s` | Selected project, progress, unlocked techs, era and active researchers |
+| `world_depth` | `1.0s` | Sanctuary tiers, ritual cooldowns, shared effects and guardian trials |
+
+The host checks station availability, player position and power on each research tick. Guest activity expires after three simulation seconds without renewal. Teleportation, sword souls, reforging and ritual rewards apply to the initiator. A trial requires confirmed defeat before its summoner can claim it.
+
+A guest's shipping bin, ledger, freshness, waystone cooldown and current depth stay local. The host selects the closing day and verifies contract batch quality, source and harvest day. A guest's deferred work bills and magma orders use shared treasury stock for both inputs and outputs. Private orders are excluded from a successor's workload.
+
+Use `actorLocal` only for personal operations that do not mutate shared state. Host command handlers publish any new tile changes immediately. The remote replay guard applies when consuming the resulting world updates. The tests in `tests/verify_coop_progression.mjs` cover refunds, duplicate delivery, migration, deep caves and paused message handling.
 
 ### The 4 Split-Wallet Conservation Guarantees
 1. **Guest Input Escrow**: Inputs are deducted from `guestGame.inv` + `farmEconomy.ledger` into `st.escrow` before RPC transmission; Host executes inside `runWithIsolatedWallet` (never touching `hostGame.inv`, clamping untrusted/market lots to `'market'` anti-laundering). Failures/timeouts/migrations restore exact original ledger batches.
@@ -159,7 +169,8 @@ When the original Host disconnects, the server elects the earliest remaining pee
   1. Refunds and clears all `pendingRpcs` and `st.escrow` entries targeted at `prevHostId`.
   2. Notifies every sync channel's `onHostMigrate(game, isNowHost, info)`.
   3. On promotion (`!wasHost && isNowHost`): calls `EntitiesMod.syncUidCounter(game)` (preventing enemy ID collisions), recomputes pen enclosures (`Ranching.computePenEnclosures`) and multi-block structures (`WorldMod.recomputeMultiBlockStructures`), clears `channelHashes`, and immediately broadcasts `host_snapshot`, `coop_state_sync`, and `enemy_sync`.
-- **Clean Solo Restoration**: Before rebuilding a Guest co-op world from a running solo session, `game.reconcileCoopWorldFromHost` stashes `mp._stashedSoloState = this._captureRuntimeRollbackSnapshot()` (preserving `playerAppearance` and `playerProfile` across rebuilds). Leaving the room invokes `game.exitCoopWorld(mp)` to restore the solo session and clear `_coopSaveIsolated`.
+- **Clean Solo Restoration**: Before rebuilding a Guest co-op world from a running solo session, `game.reconcileCoopWorldFromHost` stashes `mp._stashedSoloState = this._captureRuntimeRollbackSnapshot()` (preserving `playerAppearance` and `playerProfile` across rebuilds). Leaving the room, a rejected join and reconnect exhaustion cancel pending requests and restore the saved world before releasing its backup. Only a successful restore clears the save guard for an isolated session. A room launched from the title screen has no prior world to restore, so its automatic slot remains protected even after leaving.
+- **Paused joins** defer room actions and host transitions until the guest world is ready. Commands return `world_not_ready` during that interval. A new host announced on reconnect starts a fresh sequence of channel and snapshot revisions.
 
 ---
 
@@ -262,4 +273,6 @@ export function temperBlade(game, bladeId) {
 ```powershell
 node scripts/sync_manifest.mjs --check
 node tests/verify_multiplayer_authority.mjs
+node tests/verify_coop_progression.mjs
+node tests/verify_release_runtime.mjs
 ```

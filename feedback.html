@@ -295,7 +295,7 @@
     <!-- 登录认证区 -->
     <section id="loginSection" class="login-box">
       <h2>🔐 输入开发者口令</h2>
-      <p>默认口令为 <code class="mono">070710</code>（可通过环境变量 <code class="mono">LINGSHU_ADMIN_KEY</code> 自定义）</p>
+      <p>使用服务端设置的 <code class="mono">LINGSHU_ADMIN_KEY</code> 登录。未配置时管理接口关闭。</p>
       <form id="loginForm">
         <input id="keyInput" class="input mono" type="password" placeholder="请输入管理口令..." autocomplete="current-password" />
         <button class="btn btn-gold" type="submit" style="width:100%;justify-content:center;margin-top:12px;">✦ 进入反馈看板</button>
@@ -387,7 +387,7 @@
     }
 
     async function fetchFeedback(key) {
-      const res = await fetch(`/api/feedback?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+      const res = await fetch('/api/feedback', { cache: 'no-store', headers: { 'X-Admin-Key': key } });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         throw new Error(data.error || `请求失败 (${res.status})`);
@@ -529,8 +529,17 @@
     document.getElementById('btnRefresh').addEventListener('click', async () => {
       try { await loadAndRender(adminKey); } catch (err) { showLogin(err.message); }
     });
-    document.getElementById('btnExportCsv').addEventListener('click', () => {
-      window.location.href = `/api/feedback?key=${encodeURIComponent(adminKey)}&format=csv`;
+    document.getElementById('btnExportCsv').addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/feedback?format=csv', { cache: 'no-store', headers: { 'X-Admin-Key': adminKey } });
+        if (!res.ok) throw new Error('导出失败，请重新登录。');
+        const url = URL.createObjectURL(await res.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'feedback.csv';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) { showLogin(err.message); }
     });
     document.getElementById('btnExportJson').addEventListener('click', () => {
       const blob = new Blob([JSON.stringify(allItems, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -548,12 +557,9 @@
       showLogin();
     });
 
-    // 支持 URL ?key=xxx 或 sessionStorage 自动登录
     (async () => {
-      const params = new URLSearchParams(window.location.search);
-      const urlKey = params.get('key');
       const savedKey = (() => { try { return sessionStorage.getItem(KEY_STORAGE) || ''; } catch (_) { return ''; } })();
-      const initKey = urlKey || savedKey;
+      const initKey = savedKey;
       if (initKey) {
         try {
           await loadAndRender(initKey);

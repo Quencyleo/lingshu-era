@@ -814,6 +814,8 @@ export interface CoreRegistry {
   registerNetCommand(id: string, spec: NetCommandSpec, opts?: RegistrationOptions): RegistryCommitResult;
   getNetCommand(id: string): (NetCommandSpec & { id: string }) | null;
   listNetCommands(filter?: { domain?: string; source?: string } | null): Array<NetCommandSpec & { id: string }>;
+  hasSimulationAuthority(game: LingShuGame): boolean;
+  matchesGuestEscrow(payload: Record<string, any>, cost: Record<string, number>): boolean;
   dispatchNetCommand(game: LingShuGame, id: string, payload?: Record<string, any>, opts?: Record<string, unknown>): NetCommandResult;
   registerSyncChannel<T = unknown>(id: string, spec: SyncChannelSpec<T>, opts?: RegistrationOptions): RegistryCommitResult;
   getSyncChannel(id: string): (SyncChannelSpec & { id: string }) | null;
@@ -857,6 +859,7 @@ export interface NetCommandResult {
 }
 
 export interface NetCommandSpec {
+  actorLocal?: boolean;
   domain?: string;
   allowGuest?: boolean;
   rateLimitMs?: number;
@@ -865,7 +868,7 @@ export interface NetCommandSpec {
   requiresParticipant?: boolean;
   validate?: (game: LingShuGame, payload: Record<string, any>, ctx: NetCommandContext) => boolean | { ok: boolean; reason?: string; [k: string]: unknown } | void;
   validateGuest?: (game: LingShuGame, payload: Record<string, any>, ctx: NetCommandContext) => boolean | { ok: boolean; reason?: string; [k: string]: unknown } | void;
-  prepareGuestEscrow?: (game: LingShuGame, payload: Record<string, any>, ctx: NetCommandContext) => { ok: boolean; reason?: string; items?: Record<string, number> | Array<{ itemId: string; quantity?: number; qty?: number }>; patchPayload?: Record<string, unknown> } | null;
+  prepareGuestEscrow?: (game: LingShuGame, payload: Record<string, any>, ctx: NetCommandContext) => { ok?: boolean; reason?: string; eligible?: (lot: Record<string, any>) => boolean; items?: Record<string, number> | Array<{ itemId: string; quantity?: number; qty?: number }>; patchPayload?: Record<string, unknown> } | null;
   executeHost: (game: LingShuGame, payload: Record<string, any>, ctx: NetCommandContext) => NetCommandResult | boolean | void;
   applyAck?: (game: LingShuGame, result: NetCommandResult, payload: Record<string, any>, ctx: NetCommandContext) => void;
   source?: string | null;

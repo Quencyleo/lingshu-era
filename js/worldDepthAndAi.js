@@ -1958,7 +1958,7 @@ export function getRestoredWonderWaypoints(game) {
   return out;
 }
 
-function executeUpgradeWonderSanctuaryHost(game, landmarkId) {
+function executeUpgradeWonderSanctuaryHost(game, landmarkId, payment = null) {
   const def = WONDER_SANCTUARIES[landmarkId];
   if (!game || !def) return { ok: false, reason: 'invalid_landmark' };
   const st = ensureWorldDepthState(game);
@@ -1968,13 +1968,18 @@ function executeUpgradeWonderSanctuaryHost(game, landmarkId) {
     return { ok: false, reason: 'max_tier', tier: 3 };
   }
   const tierSpec = def.tiers[curTier];
-  if (!game._devGodMode && !canAffordCost(game.inv, tierSpec.cost)) {
+  if (payment && (payment.tier !== curTier || !CoreRegistry.matchesGuestEscrow(payment, tierSpec.cost))) {
+    return { ok: false, reason: 'stale_upgrade' };
+  }
+  if (!payment && !game._devGodMode && !canAffordCost(game.inv, tierSpec.cost)) {
     const needTxt = formatCostText(tierSpec.cost, game.ITEMS || ITEMS);
     game.toast?.(`修缮【${def.sanctuaryTitle}】（${tierSpec.title}）材料不足，需：${needTxt}`, 'warn');
     return { ok: false, reason: 'insufficient_materials', cost: tierSpec.cost };
   }
-  if (!game._devGodMode) {
-    deductCost(game.inv, tierSpec.cost);
+  if (!payment && !game._devGodMode) {
+    if (game.consumeCost) {
+      if (!game.consumeCost(tierSpec.cost)) return { ok: false, reason: 'insufficient_materials' };
+    } else deductCost(game.inv, tierSpec.cost);
   }
   const nextTier = curTier + 1;
   st.tiers[landmarkId] = nextTier;
@@ -2028,7 +2033,7 @@ export function upgradeWonderSanctuary(game, landmarkId, opts = {}) {
   if (!game || !WONDER_SANCTUARIES[landmarkId]) {
     return { ok: false, reason: 'invalid_landmark' };
   }
-  if (opts?._directHost) {
+  if (opts?._directHost && CoreRegistry.hasSimulationAuthority(game)) {
     return executeUpgradeWonderSanctuaryHost(game, landmarkId);
   }
   return CoreRegistry.dispatchNetCommand(game, 'wonder:upgrade_sanctuary', { landmarkId });
@@ -2053,9 +2058,9 @@ function findSafePassableNear(world, centerTx, centerTy, minRad = 1, maxRad = 5)
   return { tx: centerTx, ty: centerTy + 2, x: centerTx * TILE_SIZE + 16, y: (centerTy + 2) * TILE_SIZE + 16 };
 }
 
-function spawnAncientGuardianChallenger(game, rec, tier) {
+function spawnAncientGuardianChallenger(game, rec, tier, actorId) {
   const world = game.worlds?.surface || game.getCurrentWorld?.();
-  const p = game.player;
+  const p = actorId ? game.multiplayer?.remotePlayers?.find(r => r.playerId === actorId) : game.player;
   const anchorTx = (game.activeLayer === 'surface' && p && Number.isFinite(p.x))
     ? Math.floor(p.x / TILE_SIZE)
     : rec.tx;
@@ -2143,6 +2148,7 @@ function spawnAncientGuardianChallenger(game, rec, tier) {
 
   st.activeTrials.push({
     enemyId: guardian.id,
+    actorId: actorId || (game.multiplayer?.connected ? game.multiplayer.playerId : null),
     coreId,
     cult: cultReward,
     tier,
@@ -2151,7 +2157,92 @@ function spawnAncientGuardianChallenger(game, rec, tier) {
   return guardian;
 }
 
-function executeTriggerWonderRiteHost(game, landmarkId) {
+const ORE_PRODUCTS = { iron_ore: 'iron', copper_ore: 'copper', spirit_ore: 'spirit_stone' };
+
+function forgeInputs(inv, tier) {
+  const ores = {};
+  for (const id of Object.keys(ORE_PRODUCTS)) {
+    const n = Math.min(8 + tier * 6, Math.floor(Number(inv?.[id]) || 0));
+    if (n > 0) ores[id] = n;
+  }
+  return ores;
+}
+
+function wonderRewards(id, tier, ores) {
+  switch (id) {
+    case 'peach_tree': return { peach_elixir: 1, ...(tier >= 2 ? { peach_fruit: tier - 1 } : {}) };
+    case 'sword_tomb': return { spirit_stone: 3 + tier * 2, alloy_plate: tier };
+    case 'jade_pavilion': return tier >= 2 ? { science: tier * 18 } : {};
+    case 'rail_overpass': return { chip: 3 + tier * 2, battery: 2 + tier * 2, alloy_plate: 2 + tier * 2 };
+    case 'frost_monolith': return { icelotus: 2 + tier, spirit_stone: 3 + tier * 2 };
+    case 'volcano_forge': {
+      const rewards = { iron: 4 + tier * 2, spirit_stone: 2 + tier };
+      for (const [ore, n] of Object.entries(ores)) {
+        const ingot = ORE_PRODUCTS[ore];
+        rewards[ingot] = (rewards[ingot] || 0) + n;
+      }
+      return rewards;
+    }
+    default: return {};
+  }
+}
+
+// The initiating peer owns health, buffs and equipment. Never copy these via a world snapshot.
+function applyPersonalRite(game, landmarkId, tier, cast, details, weapon) {
+  const p = game.player;
+  const st = ensureWorldDepthState(game);
+  const def = WONDER_SANCTUARIES[landmarkId];
+  if (landmarkId === 'peach_tree') {
+    if (p) {
+      p.hp = Math.max(p.hp || 100, p.maxHp || 120);
+      p.sanity = Math.max(p.sanity || 100, 100);
+      p.bleeding = false;
+      p.infected = false;
+      CoreRegistry.applyEntityBuff(game, p, 'wonder_peach_feast', { duration: def.rite.durationSec });
+    }
+    details.granted = '蟠桃延寿露x1';
+  } else if (landmarkId === 'sword_tomb') {
+    const wid = weapon || 'wood_sword';
+    const prevStacks = clamp(Math.floor(Number(st.weaponSwordSouls[wid]) || 0), 0, 3);
+    const maxAllowed = tier; // I阶+1, II阶+2, III阶+3
+    const nextStacks = Math.min(3, Math.max(prevStacks, Math.min(maxAllowed, prevStacks + 1)));
+    st.weaponSwordSouls[wid] = nextStacks;
+    // 在古坛旁凝结剑意灵晶战利品并保底入袋纯化灵石
+    syncLegacyWonderFlags(game);
+    details.weaponId = wid;
+    details.swordSoulStacks = nextStacks;
+  } else if (landmarkId === 'jade_pavilion' && p) {
+    p.qi = Math.max(p.qi || 0, p.maxQi || 100);
+    CoreRegistry.applyEntityBuff(game, p, 'wonder_spirit_rain', { duration: def.rite.durationSec });
+  } else if (landmarkId === 'frost_monolith' && p) {
+    CoreRegistry.applyEntityBuff(game, p, 'wonder_frost_aegis', { duration: def.rite.durationSec });
+  } else if (landmarkId === 'volcano_forge') {
+    st.reforgeTokens = (st.reforgeTokens || 0) + 1;
+
+    const wid = weapon;
+    if (wid) {
+      if (!game.equipAffixes || typeof game.equipAffixes !== 'object') game.equipAffixes = {};
+      const curAffix = game.equipAffixes[wid];
+      const promotePrimordial = tier >= 3;
+      const targetRarity = promotePrimordial ? 'primordial' : (tier >= 2 ? 'immortal' : 'spirit');
+      const targetMult = promotePrimordial ? 1.65 : (tier >= 2 ? 1.38 : 1.22);
+      if (!curAffix || (Number(curAffix.bonusMult) || 1) < targetMult) {
+        const affixPool = ['thunder_chain', 'vampiric', 'armor_pierce', 'crit_fury', 'swift_wind'];
+        const pickIdx = hashEntityId(wid, cast) % affixPool.length;
+        game.equipAffixes[wid] = {
+          rarity: targetRarity,
+          affixId: affixPool[pickIdx],
+          bonusMult: targetMult,
+          rolls: (curAffix?.rolls || 0) + 1,
+        };
+      }
+    }
+    details.reforgeTokens = st.reforgeTokens;
+  }
+  game.toast?.('已发动【' + def.rite.name + '】', 'good');
+}
+
+function executeTriggerWonderRiteHost(game, landmarkId, actorId = null, payment = null) {
   const def = WONDER_SANCTUARIES[landmarkId];
   if (!game || !def) return { ok: false, reason: 'invalid_landmark' };
   const st = ensureWorldDepthState(game);
@@ -2161,68 +2252,31 @@ function executeTriggerWonderRiteHost(game, landmarkId) {
     return { ok: false, reason: 'not_restored' };
   }
   const cdLeft = Number(st.riteCooldowns[landmarkId]) || 0;
-  if (cdLeft > 0.05 && !game._devGodMode) {
+  if (cdLeft > 0.05 && (actorId || !game._devGodMode)) {
     const secs = Math.ceil(cdLeft);
     game.toast?.(`秘仪【${def.rite.name}】灵脉回充中（剩余 ${secs} 秒）！`, 'warn');
     return { ok: false, reason: 'cooldown', secondsLeft: secs };
   }
 
+  const ores = landmarkId === 'volcano_forge' ? forgeInputs(actorId ? payment?.ores : game.inv, tier) : {};
+  if (actorId && (payment?.tier !== tier || !CoreRegistry.matchesGuestEscrow(payment, ores))) {
+    return { ok: false, reason: 'stale_rite' };
+  }
   st.riteCooldowns[landmarkId] = def.rite.cooldownSec;
   st.totalRitesCast = (st.totalRitesCast || 0) + 1;
   const rec = findLandmarkRecord(game, landmarkId);
-  const p = game.player;
   const details = {};
-
+  if (def.rite.durationSec > 0) st.activeRites[landmarkId] = def.rite.durationSec;
   if (landmarkId === 'peach_tree') {
-    st.activeRites.peach_tree = def.rite.durationSec;
-    grantItemSafe(game, 'peach_elixir', 1);
-    if (tier >= 2) grantItemSafe(game, 'peach_fruit', tier >= 3 ? 2 : 1);
-    if (p) {
-      p.hp = Math.max(p.hp || 100, p.maxHp || 120);
-      p.sanity = Math.max(p.sanity || 100, 100);
-      p.bleeding = false;
-      p.infected = false;
-      CoreRegistry.applyEntityBuff(game, p, 'wonder_peach_feast', { duration: def.rite.durationSec });
-    }
     for (const d of (game.disciples || [])) {
       if (!d || d.dead) continue;
       if (Number.isFinite(d.maxHp)) d.hp = d.maxHp;
       d.mood = clamp((Number(d.mood) || 75) + 18, 0, 100);
     }
-    details.granted = '蟠桃延寿露x1';
-    game.toast?.('【蟠桃盛会】开启！获赐蟠桃延寿露，全宗门人伤愈心安，240 秒内修炼灵韵 +45%！', 'good');
-  } else if (landmarkId === 'sword_tomb') {
-    const wid = p?.weapon || 'wood_sword';
-    const prevStacks = clamp(Math.floor(Number(st.weaponSwordSouls[wid]) || 0), 0, 3);
-    const maxAllowed = tier; // I阶+1, II阶+2, III阶+3
-    const nextStacks = Math.min(3, Math.max(prevStacks, Math.min(maxAllowed, prevStacks + 1)));
-    st.weaponSwordSouls[wid] = nextStacks;
-    // 在古坛旁凝结剑意灵晶战利品并保底入袋纯化灵石
-    const essenceBonus = 3 + tier * 2;
-    grantItemSafe(game, 'spirit_stone', essenceBonus);
-    if (Array.isArray(game.lootDrops) && rec) {
-      game.lootDrops.push({
-        id: `sword_intent_${Date.now()}_${tier}`,
-        itemId: 'alloy_plate',
-        qty: tier,
-        x: rec.x + 26,
-        y: rec.y + 14,
-        layer: 'surface',
-      });
-    } else {
-      grantItemSafe(game, 'alloy_plate', tier);
-    }
-    syncLegacyWonderFlags(game);
-    details.weaponId = wid;
-    details.swordSoulStacks = nextStacks;
-    game.toast?.(
-      `【剑魄淬锋】剑鸣九州！当前主武器铭刻剑魄 +${nextStacks} 层（永久增伤 +${nextStacks * 12}% · 暴击 +${nextStacks * 5}%），并凝结剑意灵晶！`,
-      'good'
-    );
   } else if (landmarkId === 'jade_pavilion') {
-    st.activeRites.jade_pavilion = def.rite.durationSec;
     const sw = game.worlds?.surface;
     let wateredTiles = 0;
+    const changes = [];
     if (sw && typeof World.forEachTilledTile === 'function') {
       World.forEachTilledTile(sw, (tile) => {
         if (!tile) return;
@@ -2232,100 +2286,34 @@ function executeTriggerWonderRiteHost(game, landmarkId) {
         if (tile.crop) tile.crop.dryStress = 0;
         World.markTileDirty?.(sw, tile);
         World.syncCropIndexForTile?.(sw, tile);
+        if (game.multiplayer?.connected) changes.push({ tx: tile.x, ty: tile.y, tile, layer: 'surface' });
         wateredTiles += 1;
       });
     }
-    if (tier >= 2) grantItemSafe(game, 'science', tier * 18);
-    if (p) {
-      p.qi = Math.max(p.qi || 0, p.maxQi || 100);
-      CoreRegistry.applyEntityBuff(game, p, 'wonder_spirit_rain', { duration: def.rite.durationSec });
-    }
+    if (changes.length) game.notifyTileMutation?.(changes, { layer: 'surface' });
     details.wateredTiles = wateredTiles;
-    game.toast?.(`【甘霖普降】灵雨泽被苍生！已润泽全宗 ${wateredTiles} 块灵田，180 秒内全宗科研速度 +40%！`, 'good');
-  } else if (landmarkId === 'rail_overpass') {
-    const chips = 3 + tier * 2;
-    const batteries = 2 + tier * 2;
-    const alloys = 2 + tier * 2;
-    grantItemSafe(game, 'chip', chips);
-    grantItemSafe(game, 'battery', batteries);
-    grantItemSafe(game, 'alloy_plate', alloys);
-    details.cargo = { chip: chips, battery: batteries, alloy_plate: alloys };
-    game.toast?.(
-      `【超导列车补给】无人磁浮货运专列进站！交付 符篆芯片x${chips} · 聚灵电池x${batteries} · 星辰合金板x${alloys}！`,
-      'good'
-    );
   } else if (landmarkId === 'frost_monolith') {
-    st.activeRites.frost_monolith = def.rite.durationSec;
-    grantItemSafe(game, 'icelotus', 2 + tier);
-    grantItemSafe(game, 'spirit_stone', 3 + tier * 2);
-    if (p) {
-      CoreRegistry.applyEntityBuff(game, p, 'wonder_frost_aegis', { duration: def.rite.durationSec });
-    }
     if (game.sectFormation && typeof game.sectFormation === 'object' && Number.isFinite(game.sectFormation.maxShield)) {
       game.sectFormation.shield = Math.min(
         game.sectFormation.maxShield,
         (Number(game.sectFormation.shield) || 0) + Math.round(game.sectFormation.maxShield * 0.35)
       );
     }
-    details.frostCrystals = 2 + tier;
-    game.toast?.(
-      `【玄冥冰封界】寒玉玄光护佑山门！获得 120 秒【寒玉护体】减伤障壁，并凝结 寒冰莲x${2 + tier}！`,
-      'good'
-    );
-  } else if (landmarkId === 'volcano_forge') {
-    const inv = game.inv || (game.inv = {});
-    const cap = 8 + tier * 6;
-    let refinedCount = 0;
-    const pairs = [
-      ['iron_ore', 'iron'],
-      ['copper_ore', 'copper'],
-      ['spirit_ore', 'spirit_stone'],
-    ];
-    for (const [oreKey, ingotKey] of pairs) {
-      const avail = Math.min(cap, Math.max(0, Math.floor(Number(inv[oreKey]) || 0)));
-      if (avail > 0) {
-        inv[oreKey] -= avail;
-        grantItemSafe(game, ingotKey, avail);
-        refinedCount += avail;
-      }
-    }
-    // 保底熔炼馈赠（行囊无原矿亦可析出高纯精铁与纯化灵石）
-    grantItemSafe(game, 'iron', 4 + tier * 2);
-    grantItemSafe(game, 'spirit_stone', 2 + tier);
-    st.reforgeTokens = (st.reforgeTokens || 0) + 1;
-
-    const wid = p?.weapon;
-    if (wid) {
-      if (!game.equipAffixes || typeof game.equipAffixes !== 'object') game.equipAffixes = {};
-      const curAffix = game.equipAffixes[wid];
-      const promotePrimordial = tier >= 3;
-      const targetRarity = promotePrimordial ? 'primordial' : (tier >= 2 ? 'immortal' : 'spirit');
-      const targetMult = promotePrimordial ? 1.65 : (tier >= 2 ? 1.38 : 1.22);
-      if (!curAffix || (Number(curAffix.bonusMult) || 1) < targetMult) {
-        const affixPool = ['thunder_chain', 'vampiric', 'armor_pierce', 'crit_fury', 'swift_wind'];
-        const pickIdx = hashEntityId(wid, st.totalRitesCast) % affixPool.length;
-        game.equipAffixes[wid] = {
-          rarity: targetRarity,
-          affixId: affixPool[pickIdx],
-          bonusMult: targetMult,
-          rolls: (curAffix?.rolls || 0) + 1,
-        };
-      }
-    }
-    details.refinedCount = refinedCount;
-    details.reforgeTokens = st.reforgeTokens;
-    game.toast?.(
-      `【地火开炉】太极母炉神火冲霄！瞬时精炼原矿 ${refinedCount} 份，获神兵重铸令并晋升主武器至灵品/仙品词条！`,
-      'good'
-    );
   } else if (landmarkId === 'abyss_stele') {
-    const guardian = spawnAncientGuardianChallenger(game, rec || { tx: 50, ty: 66 }, tier);
+    const guardian = spawnAncientGuardianChallenger(game, rec || { tx: 50, ty: 66 }, tier, actorId);
     details.guardianId = guardian.id;
     details.guardianName = guardian.name;
-    game.toast?.(
-      `【古神试炼】${guardian.name} 已在安全距离外苏醒显圣！将其击败必掉【秘境阵芯】与【首领魂核】！`,
-      'warn'
-    );
+  }
+  const rewards = wonderRewards(landmarkId, tier, ores);
+  if (!actorId) {
+    if (game.consumeCost && Object.keys(ores).length) game.consumeCost(ores);
+    else deductCost(game.inv, ores);
+    for (const [id, qty] of Object.entries(rewards)) {
+      if (landmarkId === 'sword_tomb' && id === 'alloy_plate' && Array.isArray(game.lootDrops) && rec) {
+        game.lootDrops.push({ id: 'sword_intent_' + Date.now(), itemId: id, qty, x: rec.x + 26, y: rec.y + 14, layer: 'surface' });
+      } else grantItemSafe(game, id, qty);
+    }
+    applyPersonalRite(game, landmarkId, tier, st.totalRitesCast, details, game.player?.weapon);
   }
 
   game.audio?.play?.('gong');
@@ -2346,6 +2334,10 @@ function executeTriggerWonderRiteHost(game, landmarkId) {
   return {
     ok: true,
     landmarkId,
+    tier,
+    cast: st.totalRitesCast,
+    ...(actorId ? { grantedBatches: Object.entries(rewards).map(([itemId, quantity]) =>
+      ({ itemId, quantity, quality: 'normal', source: 'legacy' })) } : {}),
     riteId: def.rite.id,
     riteName: def.rite.name,
     cooldown: def.rite.cooldownSec,
@@ -2357,16 +2349,17 @@ export function triggerWonderRite(game, landmarkId, opts = {}) {
   if (!game || !WONDER_SANCTUARIES[landmarkId]) {
     return { ok: false, reason: 'invalid_landmark' };
   }
-  if (opts?._directHost) {
+  if (opts?._directHost && CoreRegistry.hasSimulationAuthority(game)) {
     return executeTriggerWonderRiteHost(game, landmarkId);
   }
   return CoreRegistry.dispatchNetCommand(game, 'wonder:trigger_rite', { landmarkId });
 }
 
-function executeTeleportToWonderHost(game, landmarkId) {
+function executeTeleportToWonderHost(game, landmarkId, actorId = null) {
   if (!game || !game.player) return { ok: false, reason: 'no_player' };
-  const activeLayer = game.activeLayer || 'surface';
-  if (activeLayer === 'siege' || activeLayer === 'realm' || game.spaceBattle?.active) {
+  const actor = actorId && game.multiplayer?.remotePlayers?.find(r => r.playerId === actorId);
+  const activeLayer = (actorId ? actor?.layer : game.activeLayer) || 'surface';
+  if (['siege', 'realm', 'space'].includes(activeLayer) || (!actorId && game.spaceBattle?.active)) {
     game.toast?.('当前正处于激战或秘境空间，无法引导灵脉传送阵枢！', 'warn');
     return { ok: false, reason: 'in_battle' };
   }
@@ -2381,7 +2374,7 @@ function executeTeleportToWonderHost(game, landmarkId) {
 
   if (landmarkId === 'sect_home' || landmarkId === 'capital') {
     const mods = getWonderPassiveModifiers(game);
-    if (mods.restoredCount <= 0 && !game._devGodMode) {
+    if (mods.restoredCount <= 0 && (actorId || !game._devGodMode)) {
       game.toast?.('需至少将 1 座奇观修缮至初阶以上，方可贯通宗门灵脉传送网！', 'warn');
       return { ok: false, reason: 'no_restored_wonder' };
     }
@@ -2394,7 +2387,7 @@ function executeTeleportToWonderHost(game, landmarkId) {
     const def = WONDER_SANCTUARIES[landmarkId];
     if (!def) return { ok: false, reason: 'invalid_landmark' };
     const tier = st.tiers[landmarkId] || 0;
-    if (tier < 1 && !game._devGodMode) {
+    if (tier < 1 && (actorId || !game._devGodMode)) {
       game.toast?.(`【${def.name}】尚未修缮灵脉阵基（需达初阶以上方可传送）！`, 'warn');
       return { ok: false, reason: 'not_restored' };
     }
@@ -2404,6 +2397,15 @@ function executeTeleportToWonderHost(game, landmarkId) {
     destColor = def.color;
   }
 
+  const result = { ok: true, targetId: landmarkId, ...destSpot, destTitle, destColor };
+  if (!actorId) applyTeleport(game, result);
+  return result;
+}
+
+function applyTeleport(game, destSpot) {
+  const { destTitle, destColor } = destSpot;
+  if (!game.player || !Number.isFinite(destSpot.x) || !Number.isFinite(destSpot.y)) return;
+  game.player.researchingBench = null;
   if (game.activeLayer !== 'surface') {
     game.activeLayer = 'surface';
   }
@@ -2432,22 +2434,33 @@ function executeTeleportToWonderHost(game, landmarkId) {
     color: destColor,
   });
   game.toast?.(`灵脉缩地成寸！已传送抵达【${destTitle}】！`, 'good');
-  return {
-    ok: true,
-    targetId: landmarkId,
-    tx: destSpot.tx,
-    ty: destSpot.ty,
-    x: destSpot.x,
-    y: destSpot.y,
-  };
 }
 
 export function teleportToWonder(game, landmarkId, opts = {}) {
   if (!game || !landmarkId) return { ok: false, reason: 'invalid_landmark' };
-  if (opts?._directHost) {
+  if (opts?._directHost && CoreRegistry.hasSimulationAuthority(game)) {
     return executeTeleportToWonderHost(game, landmarkId);
   }
   return CoreRegistry.dispatchNetCommand(game, 'wonder:teleport', { landmarkId });
+}
+
+function finishTrialReward(game, cult) {
+  if (Number.isFinite(game.player?.cult)) {
+    game.player.cult += Math.round(cult * getWonderPassiveModifiers(game).combatCultMult);
+  }
+  game.toast?.('【古神试炼大捷】已斩灭太虚镇碑战灵，获赐【秘境阵芯】与【首领魂核】！', 'good');
+}
+
+function claimDefeatedTrial(game, st, dt) {
+  st._claimDelay = Math.max(0, (st._claimDelay || 0) - dt);
+  if (st._claimDelay > 0 || st._claimInFlight) return;
+  const tr = st.activeTrials.find(t => t.defeated && t.actorId && t.actorId === game.multiplayer?.playerId);
+  if (!tr) return;
+  st._claimDelay = 1;
+  const req = CoreRegistry.dispatchNetCommand(game, 'wonder:claim_trial', { enemyId: tr.enemyId }, {
+    onAck() { st._claimInFlight = false; },
+  });
+  st._claimInFlight = Boolean(req.pending);
 }
 
 export function updateWonderSanctuaries(game, dt) {
@@ -2513,6 +2526,10 @@ export function updateWonderSanctuaries(game, dt) {
   }
 
   // 3) 蟠桃灵根圣境：门人心情温养 + 0.5s 节流灵田生长加速
+  if (!CoreRegistry.hasSimulationAuthority(game)) {
+    if (st.activeTrials.length) claimDefeatedTrial(game, st, safeDt);
+    return mods;
+  }
   if (safeDt > 0 && mods.colonistMoodBonus > 0 && Array.isArray(game.disciples)) {
     for (let i = 0; i < game.disciples.length; i++) {
       const d = game.disciples[i];
@@ -2551,20 +2568,15 @@ export function updateWonderSanctuaries(game, dt) {
         st.activeTrials.splice(i, 1);
         continue;
       }
-      const found = surfaceEnemies.find((e) => e && e.id === tr.enemyId);
-      if (!found || (found.hp ?? 0) <= 0) {
-        tr.settled = true;
-        st.activeTrials.splice(i, 1);
-        // 若由外部未走标准掉落直接移除或刚归零，做幂等保底发放
-        if (!found || !found._deathSettled) {
-          grantItemSafe(game, 'realm_core', 1);
-          grantItemSafe(game, tr.coreId || 'boss_core_bronze', 1);
-        }
-        if (p && Number.isFinite(p.cult)) {
-          p.cult += Math.round((tr.cult || 360) * mods.combatCultMult);
-        }
-        game.toast?.('【古神试炼大捷】已斩灭太虚镇碑战灵，获赐【秘境阵芯】与【首领魂核】！', 'good');
-      }
+      const found = surfaceEnemies.find(e => e && (e.id === tr.enemyId || e.netId === tr.enemyId));
+      // A missing enemy may be outside the last sync radius during host migration.
+      if (found?.hp <= 0) tr.defeated = true;
+      if (!tr.defeated || (tr.actorId && tr.actorId !== game.multiplayer?.playerId)) continue;
+      tr.settled = true;
+      st.activeTrials.splice(i, 1);
+      grantItemSafe(game, 'realm_core', 1);
+      grantItemSafe(game, tr.coreId, 1);
+      finishTrialReward(game, tr.cult);
     }
   }
 
@@ -3602,16 +3614,48 @@ function registerWorldDepthModuleHooks() {
     domain: 'wonder',
     allowGuest: true,
     rateLimitMs: 120,
-    validate: (_game, payload) => Boolean(payload && WONDER_SANCTUARIES[payload.landmarkId]),
-    executeHost: (game, payload) => executeUpgradeWonderSanctuaryHost(game, payload.landmarkId),
+    validate: (_game, payload) => Boolean(payload && WONDER_ORDER.includes(payload.landmarkId)),
+    syncChannel: 'world_depth',
+    prepareGuestEscrow(game, { landmarkId }) {
+      const tier = ensureWorldDepthState(game).tiers[landmarkId];
+      const spec = WONDER_SANCTUARIES[landmarkId].tiers[tier];
+      return spec ? { items: spec.cost, patchPayload: { tier } } : { ok: false, reason: 'max_tier' };
+    },
+    executeHost: (game, payload, ctx) => executeUpgradeWonderSanctuaryHost(
+      game, payload.landmarkId, ctx.isRemoteGuest ? payload : null),
   }, { source: 'worldDepthAndAi', allowOverride: true });
 
   CoreRegistry.registerNetCommand('wonder:trigger_rite', {
     domain: 'wonder',
     allowGuest: true,
     rateLimitMs: 150,
-    validate: (_game, payload) => Boolean(payload && WONDER_SANCTUARIES[payload.landmarkId]),
-    executeHost: (game, payload) => executeTriggerWonderRiteHost(game, payload.landmarkId),
+    validate: (_game, payload) => Boolean(payload && WONDER_ORDER.includes(payload.landmarkId)),
+    syncChannel: 'world_depth',
+    prepareGuestEscrow(game, { landmarkId }) {
+      const tier = ensureWorldDepthState(game).tiers[landmarkId];
+      const ores = landmarkId === 'volcano_forge' ? forgeInputs(game.inv, tier) : {};
+      return { items: ores, patchPayload: { tier, ores, weapon: game.player?.weapon } };
+    },
+    executeHost: (game, payload, ctx) => executeTriggerWonderRiteHost(
+      game, payload.landmarkId, ctx.isRemoteGuest ? ctx.actorId : null, payload),
+    applyAck(game, result, payload) {
+      applyPersonalRite(game, payload.landmarkId, result.tier, result.cast, result.details || {}, payload.weapon);
+    },
+  }, { source: 'worldDepthAndAi', allowOverride: true });
+
+  CoreRegistry.registerNetCommand('wonder:claim_trial', {
+    domain: 'wonder',
+    syncChannel: 'world_depth',
+    executeHost(game, payload, ctx) {
+      const trials = ensureWorldDepthState(game).activeTrials;
+      const i = trials.findIndex(t => t.defeated && !t.settled && t.actorId === ctx.actorId && t.enemyId === payload.enemyId);
+      if (!ctx.isRemoteGuest || i < 0) return { ok: false, reason: 'no_trial_reward' };
+      const [tr] = trials.splice(i, 1);
+      return { ok: true, cult: tr.cult, grantedBatches: [
+        { itemId: 'realm_core', quantity: 1 }, { itemId: tr.coreId, quantity: 1 },
+      ] };
+    },
+    applyAck(game, result) { finishTrialReward(game, result.cult); },
   }, { source: 'worldDepthAndAi', allowOverride: true });
 
   CoreRegistry.registerNetCommand('wonder:teleport', {
@@ -3619,10 +3663,45 @@ function registerWorldDepthModuleHooks() {
     allowGuest: true,
     rateLimitMs: 150,
     validate: (_game, payload) => Boolean(
-      payload && (payload.landmarkId === 'sect_home' || payload.landmarkId === 'capital' || WONDER_SANCTUARIES[payload.landmarkId])
+      payload && (payload.landmarkId === 'sect_home' || payload.landmarkId === 'capital' || WONDER_ORDER.includes(payload.landmarkId))
     ),
-    executeHost: (game, payload) => executeTeleportToWonderHost(game, payload.landmarkId),
+    validateGuest: game => !['siege', 'realm', 'space'].includes(game.activeLayer) && !game.spaceBattle?.active,
+    executeHost: (game, payload, ctx) => executeTeleportToWonderHost(game, payload.landmarkId,
+      ctx.isRemoteGuest ? ctx.actorId : null),
+    applyAck: applyTeleport,
   }, { source: 'worldDepthAndAi', allowOverride: true });
+
+  CoreRegistry.registerSyncChannel('world_depth', {
+    intervalSec: 1,
+    serializeHost(game) {
+      const st = ensureWorldDepthState(game);
+      return {
+        tiers: { ...st.tiers }, totalRitesCast: st.totalRitesCast,
+        trialSeq: st._trialSeq, trials: st.activeTrials.slice(-64).map(t => ({ ...t })),
+        shield: game.sectFormation?.shield,
+        timers: WONDER_ORDER.map(id => [Math.ceil(st.riteCooldowns[id] * 10), Math.ceil(st.activeRites[id] * 10)]),
+      };
+    },
+    hydrateGuest(game, data) {
+      if (!data?.tiers || !Array.isArray(data.timers)) return;
+      const st = ensureWorldDepthState(game);
+      st.totalRitesCast = Math.max(0, Math.floor(data.totalRitesCast || 0));
+      if (Number.isSafeInteger(data.trialSeq)) st._trialSeq = data.trialSeq;
+      if (Array.isArray(data.trials)) st.activeTrials = data.trials.slice(-64).map(t => ({ ...t }));
+      if (game.sectFormation && Number.isFinite(data.shield)) game.sectFormation.shield = data.shield;
+      WONDER_ORDER.forEach((id, index) => {
+        const tier = st.tiers[id] = clamp(Math.floor(data.tiers[id] || 0), 0, 3);
+        st.riteCooldowns[id] = Math.max(0, data.timers[index]?.[0] || 0) / 10;
+        st.activeRites[id] = Math.max(0, data.timers[index]?.[1] || 0) / 10;
+        const lm = game.worlds?.surface?.landmarks?.find(l => l.id === id);
+        if (lm) {
+          lm.sanctuaryTier = tier;
+          if (tier) lm.discovered = true;
+        }
+      });
+      syncLegacyWonderFlags(game);
+    },
+  });
 
   SaveMigrator.registerModuleState('world_depth', {
     version: 1,

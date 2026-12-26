@@ -9,6 +9,7 @@
 //   7. Live Single-Screen Host Disconnect Migration (simulateHostDisconnectMigration)
 //   8. Strict Purity Gate (0 pictographic emojis & 0 external commercial game/engine/tool names)
 
+import { PYTHON_BIN } from './python_bin.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -38,8 +39,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
-const PREFERRED_PYTHON = 'C:\\Users\\ZhangDian\\AppData\\Local\\Python\\bin\\python.exe';
-const PYTHON_BIN = fs.existsSync(PREFERRED_PYTHON) ? PREFERRED_PYTHON : 'python';
 
 const TEST_ADMIN_KEY = 'test-dev-key-999';
 const LEGACY_PLAINTEXT_KEY = ['07', '07', '10'].join('');

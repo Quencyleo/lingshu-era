@@ -30,15 +30,15 @@ if (Test-Path (Join-Path $Root "desktop\build\icon.ico")) {
 
 $CoreJs = @(
     "achievements.js","anatomy.js","armory.js","arsenalCatalog.js","artisanMachines.js","audio.js","blueprints.js","bonds.js","bossPatterns.js",
-    "characterAppearance.js","colonyHud.js","colonySim.js","colonyZones.js","combatAnim.js","config.js","coreOverhaul.js","coreRegistry.js","cosmos.js",
-    "devBotPeer.js","devconsole.js","dwarfFortress.js","ecology.js","enemyAI.js","entities.js","eventBus.js","expeditions.js","factions.js",
-    "factory.js","farmEconomy.js","farming.js","feedback.js","formation.js","fortressCatalog.js","fortressSprites.js","game.js","gpuRenderer.js",
-    "hdBuildingsIndustry.js","hdBuildingsSect.js","hdSprites.js","intro.js","kinship.js","landmarks.js","livingWorld.js","livingWorldSprites.js","llm.js",
-    "logisticsOverlay.js","megastructures.js","multiplayer.js","netAuthority.js","orbitalDescent.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js","pixelKernel.js",
-    "planetGlobe.js","portraits.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js","realm.js","realmPowers.js","renderer.js",
-    "researchSystem.js","resonance.js","sandboxFusion.js","saveMigrator.js","scavengeMod.js","siegeOrders.js","spacebattle.js","sprites.js","starportIndustry.js",
-    "strategy.js","tacticalBar.js","terrainOps.js","traditions.js","ui.js","uiIcons.js","vehicles.js","visualUiCodex.js","visualUiComplete.js",
-    "visualUiOverhaul.js","world.js","worldDepthAndAi.js"
+    "characterAppearance.js","colonyHud.js","colonySim.js","colonyZones.js","combatAnim.js","config.js","coopProduction.js","coreOverhaul.js","coreRegistry.js",
+    "cosmos.js","devBotPeer.js","devconsole.js","dwarfFortress.js","ecology.js","enemyAI.js","entities.js","eventBus.js","expeditions.js",
+    "factions.js","factory.js","farmEconomy.js","farming.js","feedback.js","formation.js","fortressCatalog.js","fortressSprites.js","game.js",
+    "gpuRenderer.js","hdBuildingsIndustry.js","hdBuildingsSect.js","hdSprites.js","intro.js","kinship.js","landmarks.js","livingWorld.js","livingWorldSprites.js",
+    "llm.js","logisticsOverlay.js","megastructures.js","multiplayer.js","netAuthority.js","orbitalDescent.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js",
+    "pixelKernel.js","planetGlobe.js","portraits.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js","realm.js","realmPowers.js",
+    "renderer.js","researchSystem.js","resonance.js","sandboxFusion.js","saveMigrator.js","scavengeMod.js","siegeOrders.js","spacebattle.js","sprites.js",
+    "starportIndustry.js","strategy.js","tacticalBar.js","terrainOps.js","traditions.js","ui.js","uiIcons.js","vehicles.js","visualUiCodex.js",
+    "visualUiComplete.js","visualUiOverhaul.js","world.js","worldDepthAndAi.js"
 )
 foreach ($f in $CoreJs) {
     $src = Join-Path $Root "js\$f"
@@ -65,14 +65,14 @@ $HeadersContent = @"
   Cache-Control: public, max-age=60, must-revalidate
 
 /js/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+  Cache-Control: no-cache, must-revalidate
 
 /js/vendor/*.mjs
   Content-Type: application/javascript; charset=utf-8
   Cache-Control: public, max-age=604800, immutable
 
 /css/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+  Cache-Control: no-cache, must-revalidate
 "@
 [System.IO.File]::WriteAllText((Join-Path $PublicDir "_headers"), $HeadersContent, $Utf8NoBom)
 
@@ -92,7 +92,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '5.0.0', coreJsCount: 84, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '6.2.0', coreJsCount: 85, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });
@@ -107,13 +107,36 @@ export async function onRequest(context) {
     return json({ ok: true, deleted: true, staticHost: true });
   }
   if (rawPath === 'feedback' && method === 'POST') {
-    return json({
-      ok: true,
-      id: 'cf-' + Date.now(),
-      staticHost: true,
-      message: '反馈已记录（Cloudflare Pages 托管模式）',
-    });
+    const storage = context.env?.FEEDBACK;
+    if (typeof storage?.put !== 'function') {
+      return json({ ok: false, staticHost: true, error: '反馈存储未配置，请复制报告。' }, 501);
+    }
+    if (Number(request.headers.get('content-length')) > 32768) return json({ ok: false, error: '反馈过长' }, 413);
+    let data;
+    try {
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength > 32768) return json({ ok: false, error: '反馈过长' }, 413);
+      data = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      return json({ ok: false, error: '反馈格式错误' }, 400);
+    }
+    const content = typeof data?.content === 'string' ? data.content.trim() : '';
+    if (!content || content.length > 4000) return json({ ok: false, error: '请填写 1 到 4000 字的反馈' }, 400);
+    const id = 'cf-' + crypto.randomUUID();
+    const record = {
+      id, content, time: new Date().toISOString(), nickname: String(data.nickname || '').slice(0, 32),
+      category: String(data.category || 'gameplay').slice(0, 32), contact: String(data.contact || '').slice(0, 80),
+      rating: Math.max(1, Math.min(5, Math.floor(Number(data.rating) || 5))),
+      snapshot: data.snapshot && typeof data.snapshot === 'object' ? data.snapshot : {},
+    };
+    try {
+      await storage.put('feedback:' + id, JSON.stringify(record));
+    } catch {
+      return json({ ok: false, error: '反馈保存失败，请复制报告或稍后重试。' }, 503);
+    }
+    return json({ ok: true, persisted: true, id });
   }
+  if (rawPath === 'dev/auth') return json({ ok: false, error: 'disabled' }, 403);
   if (rawPath === 'llm') {
     return json({ ok: false, error: 'llm_disabled_on_public_host' }, 403);
   }
@@ -122,7 +145,7 @@ export async function onRequest(context) {
 "@
 [System.IO.File]::WriteAllText((Join-Path $FuncDir "[[path]].js"), $FuncContent, $Utf8NoBom)
 
-Write-Host "[OK] Cloudflare Pages project ready: 84/84 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
+Write-Host "[OK] Cloudflare Pages project ready: 85/85 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
 if ($SkipDeploy) { exit 0 }
 
 Set-Location $CfRoot

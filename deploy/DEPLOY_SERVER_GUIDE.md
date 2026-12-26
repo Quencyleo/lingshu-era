@@ -35,13 +35,16 @@
    mkdir -p /opt/lingshu-era && cd /opt/lingshu-era
    unzip -o lingshu-server-bundle.zip
    chmod +x deploy/deploy_linux.sh
-   sudo ./deploy/deploy_linux.sh --port 8765 --admin-key 070710
+   read -rs -p 'Admin key ' LINGSHU_ADMIN_KEY
+   export LINGSHU_ADMIN_KEY
+   sudo --preserve-env=LINGSHU_ADMIN_KEY ./deploy/deploy_linux.sh --port 8765
+   unset LINGSHU_ADMIN_KEY
    ```
    > 非 root 用户请加 `--mode nohup`：`./deploy/deploy_linux.sh --mode nohup --port 8765`
 3. 在云厂商控制台（阿里云/腾讯云/AWS）的 **安全组 / 防火墙** 放行 **TCP `8765`** 端口。
 4. 完成！
    - 好友试玩地址：`http://你的公网IP:8765/`
-   - 开发者意见看板：`http://你的公网IP:8765/feedback.html`（默认口令 `070710`）
+   - 开发者意见看板：`http://你的公网IP:8765/feedback.html`（使用环境变量中的口令）
 
 ---
 
@@ -52,7 +55,10 @@
    ```bash
    cd /www/wwwroot/lingshu-era
    chmod +x deploy/deploy_linux.sh
-   sudo ./deploy/deploy_linux.sh --port 8765 --admin-key 070710
+   read -rs -p 'Admin key ' LINGSHU_ADMIN_KEY
+   export LINGSHU_ADMIN_KEY
+   sudo --preserve-env=LINGSHU_ADMIN_KEY ./deploy/deploy_linux.sh --port 8765
+   unset LINGSHU_ADMIN_KEY
    ```
 3. 宝塔左侧「网站」→「添加站点」→ 输入你的域名（纯静态即可，无需 PHP/数据库）。
 4. 点进该站点设置 →「反向代理」→「添加反向代理」→ 目标 URL 填 `http://127.0.0.1:8765`（完整参考见 `deploy/nginx.conf`）。
@@ -69,7 +75,7 @@ cd deploy
 docker compose up -d --build
 ```
 - 存档目录 `../saves` 与意见目录 `../feedback` 已持久化挂载到宿主机，重建镜像绝不丢档。
-- 修改管理员口令：编辑 `deploy/docker-compose.yml` 中的 `LINGSHU_ADMIN_KEY` 后执行 `docker compose up -d`。
+- 修改管理员口令：在部署环境中设置 `LINGSHU_ADMIN_KEY` 后执行 `docker compose up -d`。
 - 查看日志：`docker logs -f lingshu-era-server`。
 
 ---
@@ -79,7 +85,7 @@ docker compose up -d --build
 1. 安装 Python 3.10+（勾选 Add Python to PATH）。
 2. 解压 `lingshu-server-bundle.zip`，在 PowerShell 中运行：
    ```powershell
-   $env:LINGSHU_ADMIN_KEY = "070710"
+   $env:LINGSHU_ADMIN_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Admin key' -AsSecureString)).Password
    python server.py --host 0.0.0.0 --port 8765
    ```
 3. 在 Windows 防火墙高级设置（与云安全组）中放行入站规则 **TCP 8765** 即可。
@@ -90,7 +96,15 @@ docker compose up -d --build
 
 | 场景 | 操作方法 |
 | :--- | :--- |
-| **查看好友反馈** | 打开 `http://你的网址/feedback.html`，输入口令（默认 `070710`），支持按分类/评分筛选与一键导出 CSV/JSON |
+| **查看好友反馈** | 打开 `http://你的网址/feedback.html`，输入口令（使用环境变量中的口令），支持按分类/评分筛选与一键导出 CSV/JSON |
 | **热更新游戏版本** | 重新打包覆盖 `index.html`、`css/`、`js/` 文件即可，**无需删存档**；内置 `ETag + no-cache` 会让好友刷新页面立即拿到最新版 |
 | **修改反馈看板口令** | 启动时设置环境变量 `LINGSHU_ADMIN_KEY=你的新密码`（或修改 systemd / docker-compose 配置后重启） |
 | **查看玩家独立存档** | 服务器目录 `saves/players/<player_id>/autosave.json`；好友也可在游戏内设置页点「导出存档 JSON」发给你复现问题 |
+
+
+## 反馈与管理配置
+
+未配置 `LINGSHU_ADMIN_KEY` 时，反馈收集仍可用，远程工作台与反馈看板登录关闭。本机直连可通过状态接口打开工作台。
+更新原有部署时应替换旧口令，重新生成服务配置并重启。系统服务从权限为 600 的 `/etc/lingshu-era.env` 读取口令，省略口令时保留已有配置。
+
+静态站点需为函数绑定名为 `FEEDBACK` 的独立 KV 命名空间。使用该空间的管理界面按 `feedback:` 前缀读取记录，记录与自建服务器的看板分开存储。未绑定或写入失败时页面保留输入并提供复制报告的入口。

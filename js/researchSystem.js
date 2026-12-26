@@ -184,10 +184,11 @@ export function selectResearchProject(game, techId, opts = null) {
   }
 
   // 联机客机通过 Tier-0 CoreRegistry 权威总线转发至房主
-  if (game.multiplayer?.connected && !game.multiplayer.isHost && !opts?.fromAuthority) {
+  if (!opts?.fromAuthority) {
     return CoreRegistry.dispatchNetCommand(game, 'research:select', { techId });
   }
 
+  if (!CoreRegistry.hasSimulationAuthority(game)) return { ok: false, reason: 'host_only' };
   st.activeTechId = techId;
   if (!Number.isFinite(st.progress[techId])) st.progress[techId] = 0;
 
@@ -212,6 +213,7 @@ export function selectResearchProject(game, techId, opts = null) {
 }
 
 export function completeResearchedTech(game, techId) {
+  if (!CoreRegistry.hasSimulationAuthority(game)) return false;
   const tech = TECHS.find(t => t.id === techId);
   if (!tech || !game) return false;
   if (!Array.isArray(game.unlockedTechs)) game.unlockedTechs = [];
@@ -221,6 +223,8 @@ export function completeResearchedTech(game, techId) {
   game.unlockedTechs.push(techId);
   st.progress[techId] = getTechWorkTotal(tech);
   if (st.activeTechId === techId) st.activeTechId = null;
+  st.remoteBenches?.clear();
+  st.activeResearchers = [];
   if (game.player?.researchingBench) game.player.researchingBench = null;
 
   game.audio?.play?.('gong');
@@ -281,6 +285,13 @@ export function startPlayerResearchAtBench(game, tx, ty) {
   }
 
   // 若尚未选定课题，自动选定此研究台可研习的第一项星轨课题
+  if (!CoreRegistry.hasSimulationAuthority(game)) {
+    const rb = { tx, ty, benchId: b.id, particleAccum: 0, lease: 0 };
+    game.player.researchingBench = rb;
+    const req = requestBench(game, rb);
+    if (!req.ok) game.player.researchingBench = null;
+    return req;
+  }
   if (!st.activeTechId) {
     const autoTech = pickNextEligibleTechForBench(game, b.id);
     if (!autoTech) {
@@ -319,11 +330,15 @@ export function startPlayerResearchAtBench(game, tx, ty) {
 export function stopPlayerResearch(game, notify = false) {
   if (!game?.player?.researchingBench) return false;
   game.player.researchingBench = null;
+  if (game.multiplayer?.connected && !game.multiplayer.isHost) {
+    CoreRegistry.dispatchNetCommand(game, 'research:bench', { stop: true });
+  }
   if (notify) game.toast?.('已起身结束潜心研习。', 'info');
   return true;
 }
 
 export function contributeResearchWork(game, benchId, workAmount, actor = null) {
+  if (!CoreRegistry.hasSimulationAuthority(game)) return { ok: false, reason: 'host_only' };
   if (!game || !(workAmount > 0)) return { ok: false, reason: 'zero_work' };
   const st = ensureResearchState(game);
   const techId = st.activeTechId;
@@ -384,6 +399,22 @@ export function updateResearchSystem(game, dt) {
   }
 
   // 掌门亲自潜心研习驱动
+  const authoritative = CoreRegistry.hasSimulationAuthority(game);
+  if (authoritative && st.remoteBenches?.size) {
+    for (const [id, seat] of st.remoteBenches) {
+      seat.ttl -= dt;
+      const actor = remoteResearcher(game, id, seat.tx, seat.ty);
+      if (!actor || seat.ttl <= 0 || !st.activeTechId || seat.techId !== st.activeTechId) {
+        st.remoteBenches.delete(id);
+        continue;
+      }
+      const rate = playerRate(game, actor.benchId, actor.peer);
+      const result = contributeResearchWork(game, actor.benchId, rate * dt, {
+        name: actor.peer.nickname || id, role: 'player', tx: seat.tx, ty: seat.ty, rate,
+      });
+      if (!result.ok) st.remoteBenches.delete(id);
+    }
+  }
   const rb = game.player?.researchingBench;
   if (!rb) return;
   if (game.activeLayer !== 'surface' || !game.player || game.player.hp <= 0) {
@@ -403,19 +434,18 @@ export function updateResearchSystem(game, dt) {
     stopPlayerResearch(game, false);
     return;
   }
+  if (!authoritative) {
+    if (!rb.pending && !st.activeTechId && rb.lease <= 0) return void stopPlayerResearch(game);
+    rb.lease -= dt;
+    if (!rb.pending && rb.lease <= 0 && !requestBench(game, rb).ok) stopPlayerResearch(game);
+    return;
+  }
   if (!st.activeTechId) {
     stopPlayerResearch(game, false);
     return;
   }
 
-  const benchDef = RESEARCH_BENCH_DEFS[b.id];
-  const powerRatio = Number.isFinite(game.power?.ratio) ? game.power.ratio : 1;
-  const benchMult = (!benchDef.needsPower || powerRatio >= 0.25) ? benchDef.speedMult : (benchDef.unpoweredMult ?? 0.3);
-  const realmMult = 1 + (Math.max(0, Number(game.player.realm) || 0) * 0.14);
-  const policyMult = game.activePolicies?.includes('dao_resonance') ? 1.35 : 1.0;
-  const daoMult = game.player.daoSkills?.includes('cyber_root') ? 1.25 : 1.0;
-  const ratePerSec = 9.5 * benchMult * realmMult * policyMult * daoMult;
-
+  const ratePerSec = playerRate(game, b.id, game.player);
   const res = contributeResearchWork(game, b.id, ratePerSec * dt, {
     name: game.player.name || '掌门',
     role: 'player',
@@ -471,7 +501,111 @@ SaveMigrator.registerModuleState('research', {
   },
 });
 
+function playerRate(game, benchId, player) {
+  const benchDef = RESEARCH_BENCH_DEFS[benchId];
+  const powerRatio = Number.isFinite(game.power?.ratio) ? game.power.ratio : 1;
+  const benchMult = (!benchDef.needsPower || powerRatio >= 0.25) ? benchDef.speedMult : (benchDef.unpoweredMult ?? 0.3);
+  const realmMult = 1 + (Math.max(0, Number(player.realm) || 0) * 0.14);
+  const policyMult = game.activePolicies?.includes('dao_resonance') ? 1.35 : 1.0;
+  const daoMult = player.daoSkills?.includes('cyber_root') ? 1.25 : 1.0;
+  return 9.5 * benchMult * realmMult * policyMult * daoMult;
+}
+
+function requestBench(game, rb) {
+  rb.pending = true;
+  rb.lease = 1;
+  return CoreRegistry.dispatchNetCommand(game, 'research:bench', {
+    tx: rb.tx, ty: rb.ty, techId: game.research.activeTechId,
+  }, { onAck(result) {
+    if (game.player?.researchingBench !== rb) return;
+    rb.pending = false;
+    rb.lease = 1;
+    if (!result.ok) {
+      game.player.researchingBench = null;
+      game.toast?.('研究台已失效或超出范围，请靠近后重试。', 'warn');
+    }
+  } });
+}
+
+function remoteResearcher(game, id, tx, ty) {
+  if (!Number.isSafeInteger(tx) || !Number.isSafeInteger(ty)) return null;
+  const peer = game.multiplayer?.remotePlayers?.find(p => p.playerId === id);
+  if (!peer || peer.layer !== 'surface' || !(peer.hp > 0) || peer.downed) return null;
+  const x = peer.targetX ?? peer.x, y = peer.targetY ?? peer.y;
+  if (!(Math.hypot(x - (tx + 0.5) * TILE_SIZE, y - (ty + 0.5) * TILE_SIZE) <= 68)) return null;
+  const b = getTile(game.worlds.surface, tx, ty, false)?.building;
+  if (!b || b.blueprint || b.hostile || !isResearchBenchId(b.id)) return null;
+  return { peer, benchId: b.id };
+}
+
+// Guests request a seat. Only the host clock and the live bench determine earned work.
+CoreRegistry.registerNetCommand('research:bench', {
+  syncChannel: 'research',
+  rateLimitMs: 80,
+  executeHost(game, payload, ctx) {
+    if (!ctx.isRemoteGuest) return payload.stop
+      ? { ok: stopPlayerResearch(game) }
+      : startPlayerResearchAtBench(game, payload.tx, payload.ty);
+    const st = ensureResearchState(game);
+    const seats = st.remoteBenches ??= new Map();
+    seats.delete(ctx.actorId);
+    if (payload.stop) return { ok: true };
+    const { tx, ty } = payload;
+    const actor = remoteResearcher(game, ctx.actorId, tx, ty);
+    if (!actor) return { ok: false, reason: 'invalid_bench' };
+    if (payload.techId && payload.techId !== st.activeTechId) return { ok: false, reason: 'stale_tech' };
+    const techId = st.activeTechId || pickNextEligibleTechForBench(game, actor.benchId)?.id;
+    const check = canBenchResearchTech(actor.benchId, techId, game);
+    if (!check.ok) return check;
+    if (!st.activeTechId) {
+      const selected = selectResearchProject(game, techId, { fromAuthority: true, silent: true });
+      if (!selected.ok) return selected;
+    }
+    seats.set(ctx.actorId, { tx, ty, techId, ttl: 3 });
+    return { ok: true, techId };
+  },
+});
+
+CoreRegistry.registerSyncChannel('research', {
+  intervalSec: 0.5,
+  serializeHost(game) {
+    const st = ensureResearchState(game);
+    const progress = {};
+    for (const t of TECHS) {
+      if (st.progress[t.id] > 0) progress[t.id] = Math.round(st.progress[t.id] * 100) / 100;
+    }
+    return {
+      active: st.activeTechId, progress, unlocked: [...(game.unlockedTechs || [])], era: game.era || 0,
+      workers: st.activeResearchers.slice(0, 32).map(({ name, role, tx, ty, benchId, rate }) =>
+        ({ name, role, tx, ty, benchId, rate })),
+    };
+  },
+  hydrateGuest(game, data) {
+    if (!Array.isArray(data?.unlocked) || !data.progress) return;
+    const st = ensureResearchState(game);
+    const before = st.activeTechId;
+    const unlocked = [...new Set(data.unlocked.filter(id => typeof id === 'string' && id.length <= 64))];
+    const changed = before !== data.active || JSON.stringify(game.unlockedTechs) !== JSON.stringify(unlocked);
+    game.unlockedTechs = unlocked;
+    if (ERAS.some(e => e.id === data.era)) game.era = data.era;
+    st.progress = {};
+    for (const t of TECHS) {
+      const n = data.progress[t.id];
+      if (Number.isFinite(n) && n > 0) st.progress[t.id] = Math.min(n, getTechWorkTotal(t));
+    }
+    st.activeTechId = TECHS.some(t => t.id === data.active) && !unlocked.includes(data.active) ? data.active : null;
+    st.activeResearchers = (Array.isArray(data.workers) ? data.workers : []).slice(0, 32)
+      .filter(w => w && isResearchBenchId(w.benchId))
+      .map(w => ({ ...w, until: (game.elapsed || 0) + 2.2 }));
+    if (!st.activeTechId && game.player && !game.player.researchingBench?.pending) game.player.researchingBench = null;
+    if (changed) game.ui?.updateHud?.();
+    if (game.ui?.currentModal === 'tech') game.ui.renderModal?.();
+  },
+  onHostMigrate(game) { game.research?.remoteBenches?.clear(); },
+});
+
 CoreRegistry.registerNetCommand('research:select', {
+  syncChannel: 'research',
   executeHost(game, payload) {
     return selectResearchProject(game, payload?.techId, { fromAuthority: true });
   },

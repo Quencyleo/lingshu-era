@@ -16,7 +16,7 @@ import {
   createDisciple, createBeast, createEnemy, spawnInitialEcosystem, updatePlayer,
   updateDisciples, updateBeasts, updateCombatAndEnemies, playerAttack,
   playerQiDash, fireTranqDart, harvestCropTile, mineResourceTile,
-  lootRuinTile, feedOrTameBeast
+  lootRuinTile, requestBeastFeeding
 } from './entities.js';
 import * as Entities from './entities.js';
 import {
@@ -232,7 +232,7 @@ function siegeSpawnSlots(world) {
   return slots;
 }
 
-class LingShuGame {
+export class LingShuGame {
   constructor() {
     this.events = createEventBus({ name: 'LingShuGame' });
     CoreRegistry.bindAppearanceCatalog(null, Portraits);
@@ -605,16 +605,22 @@ class LingShuGame {
 
   exitCoopWorld(mp = null) {
     const stashed = mp?._stashedSoloState || this.multiplayer?._stashedSoloState || null;
-    if (mp && '_stashedSoloState' in mp) mp._stashedSoloState = null;
-    if (this.multiplayer && '_stashedSoloState' in this.multiplayer) this.multiplayer._stashedSoloState = null;
-    if (stashed && typeof this._restoreRuntimeRollbackSnapshot === 'function') {
+    let restored = false;
+    if (stashed?.props) {
       try {
         this._restoreRuntimeRollbackSnapshot(stashed);
+        restored = true;
       } catch (err) {
         console.error('[LingShu exitCoopWorld rollback error]', err);
       }
     }
-    this._coopSaveIsolated = false;
+    if (restored) {
+      if (mp) mp._stashedSoloState = null;
+      if (this.multiplayer) this.multiplayer._stashedSoloState = null;
+      this._coopSaveIsolated = false;
+    } else if (stashed || this._isCoopIsolatedWorld || this._inCoopIsolatedWorld) {
+      this._coopSaveIsolated = true;
+    }
     this._isCoopIsolatedWorld = false;
     this._inCoopIsolatedWorld = false;
     this._suppressGuestIndependentSpawns = false;
@@ -626,7 +632,7 @@ class LingShuGame {
     this.syncBackpack?.();
     this.ui?.renderHotbar?.();
     this.ui?.updateHud?.();
-    return { ok: true, restored: Boolean(stashed) };
+    return { ok: !stashed || restored, restored };
   }
 
   initCoopWorldFromHost(worldMeta = {}, mp = null) {
@@ -1433,7 +1439,7 @@ class LingShuGame {
 
   startNewGame({
     sectName, playerName, origin, guided = true, skipPrologue = false, ngPlus = null,
-    keepMultiplayer = false, isCoopIsolatedWorld = false, seed: explicitSeed = null,
+    keepMultiplayer = false, isCoopIsolatedWorld = false, isolateCoopSave = false, seed: explicitSeed = null,
     scenario = null, storyteller = null, difficulty = 'standard',
     landingSite = 'qingyun_valley', startSeason = 0, colonists = null, startingColonists = null,
     playerAppearance = null, playerProfile = null,
@@ -1445,9 +1451,11 @@ class LingShuGame {
     if (!keepMultiplayer) {
       try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
     }
+    this._netAuthority = null;
+    this.coopTreasury = null;
     this._isCoopIsolatedWorld = !!isCoopIsolatedWorld;
     this._inCoopIsolatedWorld = !!isCoopIsolatedWorld;
-    this._coopSaveIsolated = !!isCoopIsolatedWorld;
+    this._coopSaveIsolated = !!(isCoopIsolatedWorld || isolateCoopSave);
     this.isHost = !isCoopIsolatedWorld || Boolean(this.multiplayer?.connected && this.multiplayer?.isHost);
     this._suppressGuestIndependentSpawns = Boolean(isCoopIsolatedWorld && !(this.multiplayer?.connected && this.multiplayer?.isHost));
     this._playerProfile = (playerProfile && typeof playerProfile === 'object') ? { ...playerProfile } : null;
@@ -1960,6 +1968,9 @@ class LingShuGame {
       csInit.storyteller = resolvedColonyStoryteller;
     }
     ColonySim.stampAncientDanger(this);
+    // The game instance survives title-screen restarts and co-op world changes.
+    this.research = null;
+    this.worldDepth = null;
     ResearchSystem.ensureResearchState(this);
     WorldDepthAndAi.ensureWorldDepthState(this);
     this.coreOverhaul = null;
@@ -3427,81 +3438,18 @@ class LingShuGame {
   }
 
   addToShippingBin(itemId, quantity = 1, quality = null) {
-    if (typeof itemId !== 'string' || !Object.hasOwn(ITEMS, itemId)) {
-      return { ok: false, reason: 'invalid_item' };
-    }
-    const qty = Math.floor(Number(quantity));
-    if (!Number.isSafeInteger(qty) || qty < 1) return { ok: false, reason: 'invalid_quantity' };
-    const def = ITEMS[itemId];
-    if (this.multiplayer?.connected && !this.multiplayer.isHost) {
-      const qLbl = quality === 'gold' ? '金星·' : (quality === 'silver' ? '银星·' : '');
-      return NetAuthority.dispatchCommand(this, 'economy:shipping_add', { itemId, quantity: qty, quality }, {
-        onAck: (ack) => {
-          if (ack?.ok) {
-            this.audio?.play?.('coin');
-            this.toast(`[出货箱] 已将【${qLbl}${def.name} ×${qty}】投入宗门出货箱，午夜自动结算！`, 'good');
-            this.ui?.updateHud?.();
-          } else {
-            this.toast(`当前无法投放【${def.name}】至宗门出货箱（${ack?.reason || '库存不足'}）`, 'warn');
-          }
-        },
-      });
-    }
-    const state = FarmEconomy.ensureEconomyState(this);
-    const isShippable = !def.noSell && def.price > 0;
-    if (!isShippable) return { ok: false, reason: 'not_shippable' };
-
-    const verifiedLots = (state.ledger || []).filter(b =>
-      b && b.itemId === itemId && b.quantity > 0 &&
-      (b.source === 'farm' || (b.source === 'crafted' && ['food', 'pill', 'med'].includes(def.cat))) &&
-      (!quality || b.quality === quality)
-    );
-    const totalVerified = verifiedLots.reduce((acc, b) => acc + b.quantity, 0);
-    const alreadyQueued = (state.shippingBin || [])
-      .filter(line => line && line.itemId === itemId && (!quality || line.quality === quality || !line.quality))
-      .reduce((acc, line) => acc + (line.quantity || 0), 0);
-    const available = Math.max(0, totalVerified - alreadyQueued);
-    if (available < qty) {
-      this.toast(`可投放的自产【${def.name}】库存不足（仅本宗种植/加工产出可享出货箱品质溢价）！`, 'warn');
-      return { ok: false, reason: 'insufficient_production', available };
-    }
-    const existing = state.shippingBin.find(line => line && line.itemId === itemId && (line.quality ?? null) === (quality ?? null) && !line.batchId);
-    if (existing) {
-      existing.quantity += qty;
-    } else {
-      state.shippingBin.push({ itemId, quantity: qty, ...(quality ? { quality } : {}) });
-    }
-    if (this.multiplayer?.connected && this.multiplayer.isHost) {
-      NetAuthority.markSyncChannelDirty?.(this, 'pastoral_artisan');
-    }
-    this.audio?.play?.('coin');
-    const qLbl = quality === 'gold' ? '金星·' : (quality === 'silver' ? '银星·' : '');
-    this.toast(`[出货箱] 已将【${qLbl}${def.name} ×${qty}】投入宗门出货箱，午夜自动结算！`, 'good');
-    this.ui?.updateHud?.();
-    return { ok: true, itemId, quantity: qty, quality };
+    const res = NetAuthority.dispatchCommand(this, 'economy:shipping_add', { itemId, quantity, quality });
+    if (res.ok) {
+      this.audio?.play?.('coin');
+      this.toast('已投入出货箱，午夜自动结算。', 'good');
+    } else this.toast('可出货的自产库存不足或物品不可出售。', 'warn');
+    return res;
   }
 
   removeFromShippingBin(index) {
-    if (this.multiplayer?.connected && !this.multiplayer.isHost) {
-      const rpcRes = NetAuthority.dispatchCommand(this, 'economy:shipping_remove', { index }, {
-        onAck: (ack) => {
-          if (ack?.ok) {
-            this.audio?.play?.('click');
-            this.ui?.updateHud?.();
-          }
-        },
-      });
-      return !!rpcRes?.ok;
-    }
-    const state = FarmEconomy.ensureEconomyState(this);
-    if (!Array.isArray(state.shippingBin) || index < 0 || index >= state.shippingBin.length) return false;
-    state.shippingBin.splice(index, 1);
-    if (this.multiplayer?.connected && this.multiplayer.isHost) {
-      NetAuthority.markSyncChannelDirty?.(this, 'pastoral_artisan');
-    }
-    this.audio?.play?.('click');
-    this.ui?.updateHud?.();
-    return true;
+    const res = NetAuthority.dispatchCommand(this, 'economy:shipping_remove', { index });
+    if (res.ok) this.audio?.play?.('click');
+    return res.ok;
   }
 
   selectTerraformingEdict(kind) {
@@ -4736,7 +4684,7 @@ class LingShuGame {
           const curZ = this.activeLayer === 'surface' ? 0 : (this.activeLayer === 'cavern' ? -1 : (this.activeLayer === 'cavern_z2' ? -2 : -3));
           const targetZ = code === 'PageDown' ? Math.max(-3, curZ - 1) : Math.min(0, curZ + 1);
           if (targetZ !== curZ) {
-            const res = DwarfFortress.switchCavernDepth(this, targetZ);
+            const res = DwarfFortress.requestDepthTravel(this, targetZ);
             if (!res?.ok && res?.reason) {
               this.toast((res.reason === 'stair_required' || res.reason === 'stairs_required') ? '需在本层建造【旋转楼梯】方可继续深入地底！' : '当前无法切换地层深度', 'warn');
             }
@@ -5601,7 +5549,10 @@ class LingShuGame {
     ) {
       const bId = anchorTile.building.id;
       if (bId === 'butcher_table') {
-        const res = Ranching.butcherCarcass(this);
+        const res = NetAuthority.dispatchCommand(this, 'ranching:butcher', { x: this.player.x, y: this.player.y }, {
+          onAck: result => result.ok ? this.ui?.updateHud?.() : this._toastToolHint('请确认背包中有尸体且靠近屠宰台'),
+        });
+        if (res.pending) return;
         if (res?.ok) {
           this.audio.play('craft');
           this.spawnParticles(tileCx, tileCy, '#f59e0b', 10, { gravity: 180, vyBias: -60, size: 2 });
@@ -5615,7 +5566,10 @@ class LingShuGame {
         return;
       }
       if (bId === 'mech_lever') {
-        const res = DwarfFortress.pullLever(this, world, anchorTx, anchorTy);
+        const res = NetAuthority.dispatchCommand(this, 'fortress:pull_lever', {
+          layer: this.activeLayer, tx: anchorTx, ty: anchorTy,
+        }, { onAck: result => result.ok ? this.ui?.updateHud?.() : this._toastToolHint('拉动机关失败') });
+        if (res.pending) return;
         if (res?.ok) {
           this.audio.play('click');
           this.ui?.updateHud?.();
@@ -5628,7 +5582,7 @@ class LingShuGame {
       if (bId === 'spiral_stair') {
         const curZ = this.activeLayer === 'surface' ? 0 : (this.activeLayer === 'cavern' ? -1 : (this.activeLayer === 'cavern_z2' ? -2 : -3));
         const nextZ = curZ > -3 ? curZ - 1 : 0;
-        const res = DwarfFortress.switchCavernDepth(this, nextZ);
+        const res = DwarfFortress.requestDepthTravel(this, nextZ);
         if (res?.ok) {
           this.audio.play('click');
           this.ui?.updateHud?.();
@@ -5663,7 +5617,10 @@ class LingShuGame {
       (tile.resource.type === 'fungus_tree' || tile.resource.type === 'adamantine_vein') &&
       distTile <= 118
     ) {
-      const hRes = DwarfFortress.harvestDepthResource(this, world, tx, ty);
+      const hRes = NetAuthority.dispatchCommand(this, 'fortress:harvest_depth', { layer: this.activeLayer, tx, ty }, {
+        onAck: result => result.ok ? this.ui?.updateHud?.() : this._toastToolHint('矿脉已耗尽或距离过远'),
+      });
+      if (hRes.pending) return;
       if (hRes?.ok) {
         this.audio.play(tile.resource ? 'mine' : 'pickup');
         this.spawnParticles(tileCx, tileCy, tile.resource?.type === 'adamantine_vein' ? '#38f9d7' : '#a78bfa', 8, { gravity: 160, vyBias: -50, size: 2 });
@@ -7117,7 +7074,7 @@ class LingShuGame {
     if (primary.kind === 'beast') {
       const activeSlot = this.getActiveSlot?.();
       const explicitFoodId = (activeSlot?.type === 'item' && typeof activeSlot.id === 'string') ? activeSlot.id : null;
-      feedOrTameBeast(this, primary.target, 50, true, explicitFoodId ? { foodId: explicitFoodId } : {});
+      requestBeastFeeding(this, primary.target, explicitFoodId);
       evaluateTutorial(this);
       return;
     }
@@ -8969,11 +8926,8 @@ class LingShuGame {
       if (key === 'worlds' && val && typeof val === 'object') {
         props[key] = { ...val };
       } else if (key === 'enemies' && val && typeof val === 'object') {
-        props[key] = {
-          surface: Array.isArray(val.surface) ? [...val.surface] : [],
-          cavern: Array.isArray(val.cavern) ? [...val.cavern] : [],
-          siege: Array.isArray(val.siege) ? [...val.siege] : [],
-        };
+        props[key] = Object.fromEntries(Object.entries(val).map(([layer, list]) =>
+          [layer, Array.isArray(list) ? [...list] : list]));
       } else if (val instanceof Set) {
         props[key] = new Set(val);
       } else if (Array.isArray(val)) {
@@ -9204,7 +9158,7 @@ class LingShuGame {
     // P0-01 / P1-17 / v3.5：联机隔离世界（含客机晋升新房主期间 _coopSaveIsolated）严禁覆写单人 autosave / autosave_backup！
     const isGuestCoopIsolated = !!(this._coopSaveIsolated || this._isCoopIsolatedWorld || this._inCoopIsolatedWorld || (this.multiplayer?.connected && !this.multiplayer?.isHost));
     if (!hasFrozen && isGuestCoopIsolated) {
-      if (opts?.auto || slot === 'autosave') {
+      if (opts?.auto || slot === 'autosave' || slot === 'autosave_backup') {
         if (!opts?.auto && !opts?.silent) {
           this.toast('[存档保护] 当前处于联机隔离世界，已阻止覆盖你的单人自动存档（autosave）！', 'warn');
         }
@@ -9766,6 +9720,8 @@ class LingShuGame {
     data = migratedSave.data;
     // P0-01：任何通过 _applySaveData 载入单人档的路径，均先切断并作废旧联机房并清除客机隔离标记！
     try { Multiplayer.leaveRoom?.(this, { silent: true }); } catch (_) {}
+    this._netAuthority = null;
+    this.coopTreasury = null;
     this._isCoopIsolatedWorld = false;
     this._inCoopIsolatedWorld = false;
     this._coopSaveIsolated = false;
@@ -10176,6 +10132,8 @@ class LingShuGame {
     try { LivingWorld.stampTownsAndEcology?.(this); } catch (_) {}
     try { ColonySim.ensureColonySimState?.(this); } catch (_) {}
     try { CoreOverhaul.hydrateCoreOverhaul?.(this, data.coreOverhaul ?? null); } catch (_) {}
+    this.research = null;
+    this.worldDepth = null;
     SaveMigrator.hydrateExtensions(this, data.ext ?? null);
     // 旧档的殖民地数据也会恢复征召指令，待其加载后再清除残留战场目标。
     for (const unit of [...this.disciples, ...this.beasts]) {
@@ -11300,7 +11258,7 @@ class LingShuGame {
 
         const suppressGuestSpawns = Boolean(
           this._suppressGuestIndependentSpawns
-          || (this.multiplayer?.connected && !this.multiplayer?.isHost)
+          || !NetAuthority.isAuthoritativeHost(this)
         );
         const stepCount = totalSimDt > 0.05 ? Math.min(10, Math.ceil(totalSimDt / 0.05)) : 1;
         const subDt = stepCount > 1 ? Math.min(0.05, totalSimDt / stepCount) : totalSimDt;
@@ -11526,4 +11484,4 @@ class LingShuGame {
   }
 }
 
-window.game = new LingShuGame();
+if (typeof window !== 'undefined') window.game = new LingShuGame();

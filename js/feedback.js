@@ -794,14 +794,14 @@ function ensureModal() {
         data = await res.json();
       } catch (_) {}
 
-      if (res.ok && data.ok) {
+      if (res.ok && data.ok && data.id && (!data.staticHost || data.persisted === true)) {
         contentInput.value = '';
         closeFeedbackModal();
         showFeedbackToast('感谢道友谏言，已送达开发者后台！');
         return;
       }
 
-      if (res.status === 404 || res.status === 405 || res.status === 501) {
+      if (data.staticHost || res.status === 404 || res.status === 405 || res.status === 501) {
         statusEl.className = 'ls-fb-status show info';
         statusEl.textContent = '当前环境为纯静态托管（未检测到反馈后端），可一键复制完整报告直接发给开发者：';
         fallbackRow.classList.add('show');

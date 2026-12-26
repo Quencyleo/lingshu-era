@@ -2447,9 +2447,7 @@ export class UIManager {
     }
     const slot = g.getActiveSlot?.();
     const foodId = (slot?.type === 'item' && typeof slot.id === 'string') ? slot.id : null;
-    const res = typeof Entities.feedOrTameBeast === 'function'
-      ? Entities.feedOrTameBeast(g, b, 50, true, foodId ? { foodId } : {})
-      : { ok: false, reason: 'unavailable' };
+    const res = Entities.requestBeastFeeding(g, b, foodId);
     evaluateTutorial(g);
     g.syncInventorySlots?.();
     return res;
@@ -7553,7 +7551,7 @@ export class UIManager {
           sb.textContent = '屠宰';
           sb.title = `宰杀【${b.name || spName(sid)}】获取肉、皮、骨`;
           sb.addEventListener('click', () => {
-            const res = Ranching.slaughterBeast(g, b, { source: 'ui' });
+            const res = NetAuthority.dispatchCommand(g, 'ranching:slaughter', { beastId: b.id }, { onAck: keepScroll });
             if (res && res.ok === false && res.reason) g.toast?.('当前无法屠宰该牲畜', 'warn');
             g.syncInventorySlots?.();
             keepScroll();
@@ -9452,7 +9450,13 @@ export class UIManager {
           actBtn.className = 'btn-primary btn-sm';
           actBtn.innerHTML = `${this._uiIco('contract', 12)} 承接【${this._esc(offer.title)}】`;
           actBtn.addEventListener('click', () => {
-            const res = FarmEconomy.acceptContract(g, offer.id);
+            const res = NetAuthority.dispatchCommand(g, 'economy:accept_contract', { offerId: offer.id }, {
+              onAck: reply => {
+                if (!reply.ok) g.toast('合约状态或可用库存已发生变化，请重试', 'warn');
+                if (!reply.ok && this.currentModal === 'market') this.renderModal();
+              },
+            });
+            if (res.pending) return;
             if (res?.ok) {
               g.audio.play('coin');
               g.toast(`已承接农产合约【${offer.title}】，请按期交付本宗自产货品！`, 'good');
@@ -9469,7 +9473,13 @@ export class UIManager {
             ? `${this._uiIco('shipping', 12)} 立即交付结清 (+${offer.payout}灵币)`
             : `自产库存不足 (${quote.eligibleStock}/${offer.quantity})`;
           actBtn.addEventListener('click', () => {
-            const res = FarmEconomy.settleContract(g, offer.id);
+            const res = NetAuthority.dispatchCommand(g, 'economy:settle_contract', { offerId: offer.id }, {
+              onAck: reply => {
+                if (!reply.ok) g.toast('合约状态或可用库存已发生变化，请重试', 'warn');
+                if (!reply.ok && this.currentModal === 'market') this.renderModal();
+              },
+            });
+            if (res.pending) return;
             if (res?.ok) {
               g.audio.play('gong');
               g.toast(`农产合约【${offer.title}】交付完成，实收 +${res.credits} 灵币！`, 'good');
@@ -14788,7 +14798,7 @@ export class UIManager {
     const ensureWorldStarted = (nick, extraOpts = {}) => {
       if (!g.running) {
         const launchOpts = this._buildTitleLaunchOptions(nick);
-        g.startNewGame({ ...launchOpts, ...extraOpts });
+        g.startNewGame({ ...launchOpts, ...extraOpts, isolateCoopSave: true });
       }
     };
 

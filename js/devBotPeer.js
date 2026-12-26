@@ -675,6 +675,9 @@ function emitBotTreasuryDeposit(bot, opts = {}) {
         qty: Math.max(1, Math.floor(Number(opts?.qty ?? 10))),
         fromBot: true,
       };
+  if (cmdId === 'treasury:deposit') {
+    args._escrowSummary = [{ itemId: args.itemId, quantity: args.qty, quality: 'normal', source: 'legacy', harvestedDay: 0 }];
+  }
   const reqId = makeBotReqId(bot, 'treasury');
   return sendBotAction(bot, 'coop_rpc_req', {
     reqId,

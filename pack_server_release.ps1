@@ -68,6 +68,7 @@ $ExpectedCoreJsModules = @(
     "colonyZones.js",
     "combatAnim.js",
     "config.js",
+    "coopProduction.js",
     "coreOverhaul.js",
     "coreRegistry.js",
     "cosmos.js",

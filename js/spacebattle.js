@@ -87,6 +87,8 @@ function _broadcastSpaceSync(game, sb) {
       maxHp: Math.round(f.maxHp),
       shield: Math.round(f.shield),
       maxShield: Math.round(f.maxShield),
+      freeCharges: sb.apex?.freeReinforceCharges || 0,
+      reinforceDiscount: sb.cosmicLaws?.effects?.reinforceDiscount || 1,
     } : null,
     boss: boss ? {
       x: Math.round(boss.x),
@@ -163,24 +165,52 @@ function _emitCoopSpaceFire(game, sb, firePayload = {}) {
 }
 
 // 注册 [G] 工厂曲率增援至 CoreRegistry 统一网络命令（若底座已支持 registerNetCommand）
+function reinforcementCost(sb) {
+  const discount = sb.cosmicLaws?.effects?.reinforceDiscount || 1;
+  const battery = Math.max(1, Math.round(2 * discount));
+  return discount <= 0.5 ? { battery } : { mech_core: 1, battery };
+}
+
 if (typeof CoreRegistry.registerNetCommand === 'function') {
   try {
     CoreRegistry.registerNetCommand('space:reinforce', {
       domain: 'space',
       allowGuest: true,
       rateLimitMs: 400,
-      validate(game) {
+      prepareGuestEscrow(game) {
+        const sb = game.spaceBattle;
+        if (sb.apex?.freeReinforceCharges > 0) return { patchPayload: { free: true } };
+        const cost = reinforcementCost(sb);
+        const useCrystal = !Object.entries(cost).every(([id, n]) => (game.inv?.[id] || 0) >= n);
+        return { items: useCrystal ? { void_crystal: 1 } : cost, patchPayload: { useCrystal } };
+      },
+      validate(game, payload, ctx) {
         if (!isSpaceBattleActive(game)) return { ok: false, reason: 'not_in_space_battle' };
         const sb = game.spaceBattle;
+        if (ctx.isRemoteGuest && (!sb.coop?.isRunHost || sb.coop.battleId !== payload.battleId ||
+            !sb.coop.joinedPeers?.has(ctx.actorId))) return { ok: false, reason: 'not_participant' };
         if (!sb.flagship || sb.victorySeq || sb.defeatSeq || sb.flagship.gCd > 0) {
           return { ok: false, reason: 'cooldown_or_finished' };
         }
         return { ok: true };
       },
-      executeHost(game) {
-        if (!isSpaceBattleActive(game)) return { ok: false, reason: 'not_in_space_battle' };
-        const ok = triggerWarpReinforcement(game, game.spaceBattle, { fromNetCommand: true });
-        return { ok: !!ok };
+      executeHost(game, payload, ctx) {
+        const sb = game.spaceBattle;
+        const free = Boolean(payload.free);
+        if (ctx.isRemoteGuest) {
+          const cost = free ? {} : (payload.useCrystal ? { void_crystal: 1 } : reinforcementCost(sb));
+          if ((free && !(sb.apex?.freeReinforceCharges > 0)) || !CoreRegistry.matchesGuestEscrow(payload, cost)) {
+            return { ok: false, reason: 'cost_changed' };
+          }
+        }
+        const ok = triggerWarpReinforcement(game, sb, { fromNetCommand: true, guestPaid: ctx.isRemoteGuest && !free });
+        return { ok: !!ok, charges: sb.apex?.freeReinforceCharges || 0 };
+      },
+      applyAck(game, result, payload) {
+        const sb = game.spaceBattle;
+        if (sb?.coop?.battleId !== payload.battleId || !sb.flagship) return;
+        if (sb.apex) sb.apex.freeReinforceCharges = result.charges;
+        sb.flagship.gCd = sb.flagship.gMaxCd;
       },
     }, { source: 'spacebattle', allowOverride: true });
   } catch (_) {}
@@ -3767,20 +3797,22 @@ function triggerWarpReinforcement(game, sb, opts = {}) {
 
   // 联机客机按 [G] 曲率增援时，通过 CoreRegistry.dispatchNetCommand('space:reinforce') 或 space_fire 上报房主协同
   if (!opts.fromNetCommand && _isCoopSpaceBattle(game, sb) && !sb.coop.isRunHost) {
-    if (typeof CoreRegistry.dispatchNetCommand === 'function' && CoreRegistry.getNetCommand?.('space:reinforce')) {
-      CoreRegistry.dispatchNetCommand(game, 'space:reinforce', { battleId: sb.coop.battleId });
-    } else {
-      _emitCoopSpaceFire(game, sb, { fireKind: 'reinforce', x: f.x, y: f.y, angle: f.angle, dmg: 0 });
-    }
-    f.gCd = f.gMaxCd;
-    spawnFloatText(sb, f.x, f.y - 38, '[增援] 已呼叫联机曲率增援！', '#7dd3fc', 1.25);
-    syncHud(game, sb, true);
-    return true;
+    if (sb.coop.reinforcementPending) return false;
+    const result = CoreRegistry.dispatchNetCommand(game, 'space:reinforce', { battleId: sb.coop.battleId }, {
+      onAck(ack) {
+        sb.coop.reinforcementPending = false;
+        if (!ack.ok) game.toast?.('增援未获准，预扣物资已退回。', 'warn');
+      },
+    });
+    sb.coop.reinforcementPending = !!result.pending;
+    if (!result.ok) game.toast?.('增援物资不足或暂不可用。', 'warn');
+    return result.ok;
   }
 
-  // 消耗地面工厂库存（受终极试炼战略免耗配额与 law.effects.reinforceDiscount 折扣）
   let usedLabel = '无敌免费';
-  if (!game?._devGodMode && sb.apex && sb.apex.freeReinforceCharges > 0) {
+  if (opts.guestPaid) {
+    usedLabel = '队员已支付';
+  } else if (!game?._devGodMode && sb.apex && sb.apex.freeReinforceCharges > 0) {
     sb.apex.freeReinforceCharges -= 1;
     usedLabel = `战略装载免耗(余${sb.apex.freeReinforceCharges})`;
   } else if (!game?._devGodMode) {
@@ -4661,6 +4693,8 @@ export function handleCoopSpaceMessage(game, kind, msg = {}) {
     if (payload.flagship && typeof payload.flagship === 'object') {
       const pf = payload.flagship;
       const hf = sb.coop.hostFlagship || (sb.coop.hostFlagship = {});
+      if (sb.apex && Number.isSafeInteger(pf.freeCharges)) sb.apex.freeReinforceCharges = pf.freeCharges;
+      if (sb.cosmicLaws?.effects && Number.isFinite(pf.reinforceDiscount)) sb.cosmicLaws.effects.reinforceDiscount = pf.reinforceDiscount;
       hf.targetX = Number(pf.x ?? hf.x ?? sb.flagship.x);
       hf.targetY = Number(pf.y ?? hf.y ?? sb.flagship.y);
       if (!Number.isFinite(hf.x) || Math.hypot(hf.targetX - hf.x, hf.targetY - hf.y) > 480) {
@@ -4825,10 +4859,8 @@ export function handleCoopSpaceMessage(game, kind, msg = {}) {
       return true;
     }
 
-    if (fireKind === 'reinforce' && sb.coop.isRunHost) {
-      triggerWarpReinforcement(game, sb, { fromNetCommand: true });
-      return true;
-    }
+    // Reinforcement requires a participant-scoped command and a verified payment.
+    if (fireKind === 'reinforce') return false;
 
     // 视觉呈现远端僚舰/副炮塔激光弧与弹道
     const tx = Number.isFinite(Number(payload.tx)) ? Number(payload.tx) : (fx + Math.cos(fang) * 560);

@@ -2,8 +2,8 @@
 # 灵枢纪元：万象宗门 (LingShu Era) — Linux 一键后台部署脚本 (Ubuntu/Debian/CentOS)
 # 用法示例：
 #   chmod +x deploy/deploy_linux.sh
-#   ./deploy/deploy_linux.sh                        # 默认端口 8765，口令 070710
-#   ./deploy/deploy_linux.sh --port 8765 --admin-key MySecret123
+#   ./deploy/deploy_linux.sh                        # 默认端口 8765
+#   从部署环境读取 LINGSHU_ADMIN_KEY，口令为空时禁用远程管理
 #   ./deploy/deploy_linux.sh --mode nohup           # 强制使用 nohup 后台运行（非 root 推荐）
 
 set -euo pipefail
@@ -11,7 +11,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 PORT="${LINGSHU_PORT:-8765}"
-ADMIN_KEY="${LINGSHU_ADMIN_KEY:-070710}"
+ADMIN_KEY="${LINGSHU_ADMIN_KEY:-}"
 MODE="auto" # auto | systemd | nohup
 SERVICE_NAME="lingshu-era"
 
@@ -24,7 +24,7 @@ while [[ $# -gt 0 ]]; do
     --mode|-m)
       MODE="$2"; shift 2 ;;
     -h|--help)
-      echo "用法: $0 [--port 8765] [--admin-key 070710] [--mode auto|systemd|nohup]"
+      echo "用法: $0 [--port 8765] [--admin-key KEY] [--mode auto|systemd|nohup]"
       exit 0 ;;
     *)
       echo "未知参数: $1"; exit 1 ;;
@@ -66,6 +66,16 @@ if [[ "${MODE}" == "systemd" ]]; then
     exit 1
   fi
 
+  # Keep the credential out of unit files and logs.
+  KEY_FILE="/etc/${SERVICE_NAME}.env"
+  if [[ -n "$ADMIN_KEY" ]]; then
+    if [[ "$ADMIN_KEY" == *$'\n'* || "$ADMIN_KEY" == *$'\r'* ]]; then
+      echo "[错误] 口令不能包含换行符"
+      exit 1
+    fi
+    install -m 600 /dev/null "$KEY_FILE"
+    printf 'LINGSHU_ADMIN_KEY="%s"\n' "$(printf '%s' "$ADMIN_KEY" | sed 's/[\\"]/\\&/g')" > "$KEY_FILE"
+  fi
   SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
   cat > "${SERVICE_FILE}" <<EOF
 [Unit]
@@ -77,7 +87,7 @@ Type=simple
 WorkingDirectory=${APP_DIR}
 Environment=LINGSHU_HOST=0.0.0.0
 Environment=LINGSHU_PORT=${PORT}
-Environment=LINGSHU_ADMIN_KEY=${ADMIN_KEY}
+EnvironmentFile=-${KEY_FILE}
 Environment=LINGSHU_ALLOW_PUBLIC_LLM=0
 ExecStart=${PY_BIN} ${APP_DIR}/server.py --host 0.0.0.0 --port ${PORT}
 Restart=always
@@ -142,5 +152,5 @@ echo "  - Ubuntu/Debian (ufw)     : sudo ufw allow ${PORT}/tcp"
 echo "  - CentOS/Rocky (firewalld): sudo firewall-cmd --permanent --add-port=${PORT}/tcp && sudo firewall-cmd --reload"
 echo ""
 echo "  好友试玩网址: http://${PUB_IP}:${PORT}/"
-echo "  意见反馈看板: http://${PUB_IP}:${PORT}/feedback.html  (口令: ${ADMIN_KEY})"
+echo "  意见反馈看板: http://${PUB_IP}:${PORT}/feedback.html  (使用已配置的管理员口令)"
 echo "============================================================"

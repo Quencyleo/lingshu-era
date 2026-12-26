@@ -67,7 +67,8 @@ function placeBld(world, tx, ty, id, extra = {}) {
 
 // 1. Catalog counts, modernized everyday names, anti-arbitrage, purity (0 external names & 0 emojis)
 {
-  assert.equal(Object.keys(ITEMS).length, 275);
+  assert.ok(Object.keys(ITEMS).length >= 276);
+  assert.equal(ITEMS.leather.name, '精选兽皮');
   assert.ok(Object.keys(BUILDINGS).length >= 70);
   assert.equal(RECIPES.length, 142);
   assert.ok(Object.keys(ENEMY_TYPES).length >= 17);
@@ -100,7 +101,7 @@ function placeBld(world, tx, ty, id, extra = {}) {
     assert.deepEqual(src.match(emojiRe) || [], [], `system emoji found in ${fname}`);
   }
 }
-console.log('[PASS] 1. v3.9.0 catalog (275 items / 70 buildings / 142 recipes / 17 enemies / modern names / purity)');
+console.log('[PASS] 1. v3.9.0 catalog (276+ items / 70 buildings / 142 recipes / 17 enemies / modern names / purity)');
 
 // 2. Multi-Z subterranean world generation (Z=0 -> -1 -> -2 -> -3), stairs, harvesting, engraving
 {

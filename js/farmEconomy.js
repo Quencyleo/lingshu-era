@@ -308,7 +308,9 @@ export function expireContracts(game, day = dayOf(game)) {
 
 // Safe to poll. A tutorial delivery can cross midnight and retains its slot.
 export function generateDailyOffers(game, day = dayOf(game)) {
-  if (!host(game) || !dayNumber(day)) return [];
+  if (!dayNumber(day)) return [];
+  if (!host(game)) return game?.multiplayer?.connected
+    ? (game.farmEconomy?.offers || []).map(o => ({ ...o })) : [];
   const state = ensureEconomyState(game);
   expireContracts(game, day);
   const outstanding = state.offers.some(o => o.tutorial && (o.status === 'accepted' || o.status === 'open'));
@@ -357,6 +359,10 @@ export function quoteContractProfit(game, contract) {
     secondsLeft: o.deadline == null ? 48 : Math.max(0, (o.deadline - clock(game)) * 4) };
 }
 
+export function eligibleContractLot(game, offer, lot) {
+  return eligible(lot, offer) && lot.harvestedDay <= dayOf(game);
+}
+
 export function settleContract(game, contractId) {
   if (!host(game)) return fail('host_only');
   const state = ensureEconomyState(game);
@@ -390,6 +396,16 @@ function shippable(b) {
 // or the explicit day being closed. Replaying either event never pays twice.
 export function processShippingBin(game, when = 'midnight') {
   if (!host(game)) return fail('host_only');
+  return settlePrivateBin(game, when);
+}
+
+// The host announces closed days. Each peer owns its selection, production ledger and payout.
+export function applyShippingClose(game, day) {
+  if (!game?.multiplayer?.connected || game.multiplayer.isHost || !dayNumber(day)) return fail('invalid_close');
+  return settlePrivateBin(game, day);
+}
+
+function settlePrivateBin(game, when) {
   const day = when === 'sleep' ? dayOf(game) :
     when === 'midnight' ? dayOf(game) - (hourOf(game) >= 24 ? 0 : 1) : when;
   const state = ensureEconomyState(game);

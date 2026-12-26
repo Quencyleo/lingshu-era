@@ -224,7 +224,7 @@ function isValidModifiedTileCoordKey(key) {
 }
 
 const MAX_SCHEMA_VERSION = 5;
-const CORE_JS_MODULE_COUNT = 84;
+const CORE_JS_MODULE_COUNT = 85;
 const VENDOR_JS_MODULES = ['vendor/pixi.min.mjs'];
 const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER; // 9007199254740991
 const MAX_VALID_DATE_MS = Date.UTC(9999, 0, 1); // 253370764800000 — 与浏览器/Python 100% 统一上限（保留单调余量）
@@ -2902,6 +2902,13 @@ function startEmbeddedServer(gameRoot, savesDir) {
       }
 
       // ---- API: 健康检查 ----
+      if (method === 'GET' && pathname === '/api/dev/status') {
+        const localAutoUnlock = req.socket.remoteAddress === '127.0.0.1'
+          && !req.headers.forwarded && !req.headers['x-forwarded-for'] && !req.headers['x-real-ip'];
+        sendJson(res, 200, { ok: true, localAutoUnlock });
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/health') {
         sendJson(res, 200, {
           ok: true,

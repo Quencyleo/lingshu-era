@@ -1,3 +1,5 @@
+import { dispatchNetCommand } from './coreRegistry.js';
+import { exchangeTreasuryStock } from './coopProduction.js';
 // 地心要塞。运行时地图、寻路索引和门人引用都不进存档。
 // 接入点：读档重建世界和账本后 hydrateFortressState，写档时 prepareFortressSave。
 // 所有计时均为模拟秒，建筑参数使用格坐标，单位位置使用世界像素。
@@ -284,6 +286,65 @@ function restoreDepth(game, z, saved) {
   return world;
 }
 
+// Reuse the save format for edits to seeded caves. Enemies use the separate combat channel.
+export function sharedDepthEdits(game) {
+  const out = {};
+  for (const key of LAYERS.slice(2)) {
+    const w = game.worlds?.[key];
+    if (!bases.has(w)) continue;
+    const { seed, modifiedTiles } = packDepth(w, []);
+    out[key] = { seed, modifiedTiles };
+  }
+  return out;
+}
+
+const appliedDepthEdits = new WeakMap();
+export function syncDepthEdits(game, depths) {
+  if (!game.worlds || !depths || isHost(game)) return;
+  for (const z of [-2, -3]) {
+    const key = LAYERS[-z], data = depths[key];
+    if (!Array.isArray(data?.modifiedTiles) || data.modifiedTiles.length > WIDTH * HEIGHT) continue;
+    let w = game.worlds[key];
+    if (!bases.has(w) || w.seed !== data.seed) w = restoreDepth(game, z, { seed: data.seed, enemies: [] });
+    const original = bases.get(w);
+    const next = new Map();
+    for (const entry of data.modifiedTiles) {
+      if (!Array.isArray(entry)) continue;
+      const [x, y, patch] = entry;
+      const t = tileAt(w, x, y);
+      if (t && dict(patch)) next.set(t, patch);
+    }
+    // A removed building or depleted vein must not survive the next snapshot.
+    for (const [t, old] of appliedDepthEdits.get(w) || []) {
+      const patch = next.get(t);
+      for (const field of tileFields) {
+        if (!Object.hasOwn(old, field) || (patch && Object.hasOwn(patch, field))) continue;
+        if (field === 'ground') t.ground = original[t.y][t.x][0];
+        else if (field === 'resource') t.resource = JSON.parse(original[t.y][t.x][1]);
+        else t[field] = null;
+        World.markTileDirty(w, t);
+      }
+    }
+    for (const [t, patch] of next) {
+      for (const field of tileFields) if (Object.hasOwn(patch, field)) t[field] = copy(patch[field]);
+      World.markTileDirty(w, t);
+    }
+    appliedDepthEdits.set(w, next);
+    World.rebuildBuildingIndex(w);
+    w._multiBlockDirty = true;
+  }
+  if (game.stats?.fortressState) bindState(game, game.stats.fortressState);
+}
+
+export function discardFormerHostJobs(game) {
+  for (const key of LAYERS) buildings(game.worlds?.[key], t => {
+    const b = t.building;
+    if (!['magma_smelter', 'magma_forge'].includes(b.id) || !Array.isArray(b.queue)) return;
+    if (!b.queue[0]?.shared) b.progress = 0;
+    b.queue = b.queue.filter(j => j?.shared);
+  });
+}
+
 function snapshot(game, s) {
   const z = layerZ(game.activeLayer);
   const data = { ...s, activeDepth: validZ(z) ? z : s.activeDepth, depths: {} };
@@ -442,14 +503,12 @@ function findStair(world, from, to) {
   return found;
 }
 
-export function switchCavernDepth(game, targetZ, opts = {}) {
+export function prepareDepthRoute(game, from, targetZ, bypass = false) {
   if (!isHost(game)) return fail('host_only');
   if (!validZ(targetZ) || !game.player || !game.worlds?.surface) return fail('invalid_depth');
   const s = ensureFortressState(game);
-  const from = layerZ(game.activeLayer || 'surface');
   if (!validZ(from)) return fail('busy_layer');
   const key = LAYERS[-targetZ];
-  const bypass = opts === true || opts?.bypassStair === true;
   let stair = null, returnTile = null;
   if (from !== targetZ && !bypass) {
     // A descent opens the other end of that same stair, never a free dismantlable building.
@@ -459,7 +518,7 @@ export function switchCavernDepth(game, targetZ, opts = {}) {
       const origin = tileAt(game.worlds[key], route.tx, route.ty);
       if (ready(origin?.building) && origin.building.id === 'spiral_stair') returnTile = origin;
     }
-    if (!returnTile) stair = findStair(current(game), from, targetZ);
+    if (!returnTile) stair = findStair(game.worlds[LAYERS[-from]], from, targetZ);
     if (!stair && !returnTile) return fail('stair_required');
   }
   if (targetZ === -1 && !game.worlds.cavern) game.worlds.cavern = World.createCavernWorld(Number(worldSeed(game)) + 77);
@@ -468,30 +527,54 @@ export function switchCavernDepth(game, targetZ, opts = {}) {
   if (!world) return fail('missing_world');
   game.enemies ??= {};
   game.enemies[key] ??= world.enemies || [];
+  if (targetZ < from && stair?.building.id === 'spiral_stair') {
+    s.stairs[key] = { z: from, tx: stair.x, ty: stair.y };
+  }
+  return { ok: true, from, zLevel: targetZ, layer: key, seed: world.seed, returnX: returnTile?.x, returnY: returnTile?.y };
+}
+
+export function applyDepthArrival(game, route) {
+  const { from, zLevel: targetZ, layer: key } = route;
+  if (from !== layerZ(game.activeLayer || 'surface') || !validZ(targetZ) || key !== LAYERS[-targetZ]) return fail('stale_route');
+  const s = ensureFortressState(game);
+  if (targetZ === -1 && !game.worlds.cavern) game.worlds.cavern = World.createCavernWorld(route.seed);
+  if (targetZ < -1 && !game.worlds[key]) restoreDepth(game, targetZ, { seed: route.seed, enemies: [] });
+  const world = game.worlds[key];
+  if (!world || !game.player) return fail('missing_world');
   if (from !== targetZ) {
     const p = game.player;
-    if (targetZ < from && stair?.building.id === 'spiral_stair') {
-      s.stairs[key] = { z: from, tx: stair.x, ty: stair.y };
-    }
     if (from === 0) game.surfacePos = { x: p.x, y: p.y };
     game._cancelTransientActions?.();
     for (const k of ['afterimages', 'telegraphs', 'projectiles']) if (Array.isArray(game[k])) game[k].length = 0;
     p.seatedAtPalace = false;
     const home = targetZ === 0 ? game.surfacePos : null;
-    p.x = num(home?.x, center(returnTile?.x ?? world.spawnX ?? 0));
-    p.y = num(home?.y, center(returnTile?.y ?? world.spawnY ?? 0));
+    p.x = num(home?.x, center(route.returnX ?? world.spawnX ?? 0));
+    p.y = num(home?.y, center(route.returnY ?? world.spawnY ?? 0));
     if (game.camera) { game.camera.x = p.x; game.camera.y = p.y; }
   }
   game.activeDepth = s.activeDepth = targetZ;
   game.activeLayer = game._lastSimLayer = key;
   if (from !== targetZ) {
-    describe(game, '门人循石阶抵达' + DEPTH_META[targetZ].name, 'depth', targetZ);
+    if (isHost(game)) describe(game, '门人循石阶抵达' + DEPTH_META[targetZ].name, 'depth', targetZ);
     game.ui?.updateHud?.();
   }
   return { ok: true, zLevel: targetZ, layer: key, world };
 }
 
 // ---- 石刻与室内陈设 ----
+
+export function switchCavernDepth(game, targetZ, opts = {}) {
+  if (!isHost(game)) return fail('host_only');
+  const from = layerZ(game.activeLayer || 'surface');
+  const route = prepareDepthRoute(game, from, targetZ, opts === true || opts?.bypassStair === true);
+  return route.ok ? applyDepthArrival(game, route) : route;
+}
+
+export function requestDepthTravel(game, targetZ) {
+  return dispatchNetCommand(game, 'fortress:travel', { targetZ, from: layerZ(game.activeLayer || 'surface') }, {
+    onAck(res) { if (!res.ok) game.toast?.('地层切换失败，请确认本层楼梯和当前位置。', 'warn'); },
+  });
+}
 
 function history(game, salt) {
   const s = ensureFortressState(game), stats = game.stats;
@@ -595,7 +678,7 @@ function hot(world, t) {
 }
 
 // Queue a batch. Stock is checked again and spent exactly once, when a unit finishes.
-export function craftAtMagmaStation(game, world, tx, ty, recipeId, quantity = 1) {
+export function craftAtMagmaStation(game, world, tx, ty, recipeId, quantity = 1, { shared = false } = {}) {
   if (!isHost(game)) return fail('host_only');
   const t = World.getBuildingAnchorTile(world, tileAt(world, tx, ty));
   const b = t?.building, spec = magmaRecipes.get(recipeId);
@@ -603,7 +686,11 @@ export function craftAtMagmaStation(game, world, tx, ty, recipeId, quantity = 1)
   if (!hot(world, t)) return fail('no_magma');
   if (!count(quantity) || quantity > 999 || list(b.queue).length >= 32) return fail('invalid_batch');
   if (!Array.isArray(b.queue)) b.queue = [];
-  b.queue.push({ recipeId: spec.recipeId, count: quantity });
+  const job = { recipeId: spec.recipeId, count: quantity, ...(shared ? { shared: true } : {}) };
+  if (!shared && b.queue[0]?.shared && !game.multiplayer?.connected) {
+    b.queue.unshift(job);
+    b.progress = 0;
+  } else b.queue.push(job);
   World.markTileDirty(world, t);
   return { ok: true, recipeId: spec.recipeId, count: quantity, seconds: spec.seconds / 2 };
 }
@@ -627,12 +714,14 @@ export function updateMagmaWorkshops(game, dt) {
           work = 0;
           continue;
         }
-        if (Object.entries(spec.inputs).some(([id, n]) => count(game.inv?.[id]) < n)) {
+        const stock = job.shared ? game.coopTreasury?.items : game.inv;
+        if (Object.entries(spec.inputs).some(([id, n]) => count(stock?.[id]) < n)) {
           work = Math.min(num(b.progress), spec.seconds);
           break;
         }
         if (work + 1e-9 < spec.seconds) break;
-        const result = transact(game, spec.inputs, spec.outputs, true);
+        const result = job.shared ? exchangeTreasuryStock(game, spec.inputs, spec.outputs)
+          : transact(game, spec.inputs, spec.outputs, true);
         if (!result.ok) { work = spec.seconds; break; }
         work = Math.max(0, work - spec.seconds);
         b.progress = 0;

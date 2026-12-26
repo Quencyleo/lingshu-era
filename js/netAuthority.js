@@ -17,6 +17,7 @@ import * as FarmEconomy from './farmEconomy.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as FortressMod from './dwarfFortress.js';
 import * as Factory from './factory.js';
+import { TILE_SIZE, RECIPES, ITEMS, BEAST_SPECIES } from './config.js';
 
 const FORBIDDEN_KEYS = new Set([
   '__proto__',
@@ -43,6 +44,9 @@ const ENEMY_SYNC_INTERVAL_SEC = 0.20;
 const MAX_ENEMIES_PER_LAYER = 64;
 const SNAPSHOT_HEARTBEAT_SEC = 45.0;
 const DEFAULT_MAX_SNAPSHOT_BYTES = 122000;
+const STATE_PAYLOAD_BYTES = 62000; // Leave space for the enclosing action and room metadata.
+const encoder = new TextEncoder();
+const jsonBytes = value => encoder.encode(JSON.stringify(value)).length;
 const RPC_RATE_BURST = 16;
 
 let _reqCounter = 1;
@@ -149,7 +153,7 @@ function localSimSeconds(game) {
 
 function resolveWorldByLayer(game, layer) {
   const key = sanitizeLayer(layer || game?.activeLayer || 'surface');
-  return game?.worlds?.[key] || game?.worlds?.surface || game?.getCurrentWorld?.() || null;
+  return game?.worlds?.[key] || (key === game?.activeLayer ? game?.getCurrentWorld?.() : null) || null;
 }
 
 function sendCoopAction(game, kind, payload = {}, opts = {}) {
@@ -205,12 +209,7 @@ function sendCoopAction(game, kind, payload = {}, opts = {}) {
 // 1. 权威判定与状态初始化
 // =========================================================================
 export function isAuthoritativeHost(game) {
-  if (!game || typeof game !== 'object') return false;
-  if (game.isHost === false) return false;
-  if (game.multiplayer?.connected) {
-    return game.multiplayer.isHost === true;
-  }
-  return !game._isCoopIsolatedWorld && !game._inCoopIsolatedWorld;
+  return CoreRegistry.hasSimulationAuthority(game);
 }
 
 export function ensureCoopTreasury(game) {
@@ -257,6 +256,7 @@ export function ensureNetAuthorityState(game) {
   if (!(st.pendingRpcs instanceof Map)) st.pendingRpcs = new Map();
   if (!(st.escrow instanceof Map)) st.escrow = new Map();
   if (!(st.processedRpcIds instanceof Set)) st.processedRpcIds = new Set();
+  if (!(st.receivedRevs instanceof Map)) st.receivedRevs = new Map();
   if (!(st.channelTimers instanceof Map)) st.channelTimers = new Map();
   if (!(st.channelHashes instanceof Map)) st.channelHashes = new Map();
   if (!(st.dirtyChannels instanceof Set)) st.dirtyChannels = new Set();
@@ -334,7 +334,7 @@ function normalizeEscrowSpec(itemMap) {
   return null;
 }
 
-function debitLocalInventory(game, itemId, qty) {
+function debitLocalInventory(game, itemId, qty, eligible = null) {
   if (!game || typeof game !== 'object' || !isSafeItemId(itemId) || !isPositiveSafeInt(qty)) {
     return { ok: false, reason: 'invalid_quantity' };
   }
@@ -342,6 +342,11 @@ function debitLocalInventory(game, itemId, qty) {
   const cur = Math.floor(Number(inv?.[itemId]) || 0);
   if (!Number.isSafeInteger(cur) || cur < qty) {
     return { ok: false, reason: 'insufficient_stock' };
+  }
+  if (eligible) {
+    const available = (game.farmEconomy?.ledger || []).reduce((n, lot) =>
+      n + (lot.itemId === itemId && eligible(lot) ? lot.quantity : 0), 0);
+    if (available < qty) return { ok: false, reason: 'insufficient_production' };
   }
   if (itemId === 'credits' || itemId === 'science' || !game.farmEconomy) {
     inv[itemId] = cur - qty;
@@ -364,7 +369,7 @@ function debitLocalInventory(game, itemId, qty) {
   const ledger = Array.isArray(game.farmEconomy?.ledger) ? game.farmEconomy.ledger : null;
   if (ledger) {
     const matching = ledger
-      .filter((b) => b && b.itemId === itemId && Number(b.quantity) > 0)
+      .filter((b) => b && b.itemId === itemId && Number(b.quantity) > 0 && (!eligible || eligible(b)))
       .sort((a, b) => (PREMIUM_ORDER[a.quality] ?? 0) - (PREMIUM_ORDER[b.quality] ?? 0)
         || (Number(a.harvestedDay) || 0) - (Number(b.harvestedDay) || 0));
     for (const b of matching) {
@@ -414,7 +419,8 @@ function creditLocalInventory(game, entries) {
         : Math.max(1, Math.floor(Number(entry.harvestedDay ?? game.day) || 1));
       let batchId = typeof entry.batchId === 'string' && entry.batchId ? entry.batchId : null;
       if (batchId) {
-        const existing = eco.ledger.find((b) => b && b.batchId === batchId && b.itemId === entry.itemId);
+        const existing = eco.ledger.find((b) => b && b.batchId === batchId && b.itemId === entry.itemId &&
+          b.quality === qual && b.source === src && b.harvestedDay === hDay);
         if (existing) {
           existing.quantity += qty;
           continue;
@@ -422,8 +428,8 @@ function creditLocalInventory(game, entries) {
       }
       if (!batchId || eco.ledger.some((b) => b && b.batchId === batchId)) {
         const nextSeq = Number.isSafeInteger(eco.nextBatch) && eco.nextBatch > 0 ? eco.nextBatch : 1;
-        eco.nextBatch = nextSeq + 1;
-        batchId = `coop:${nextSeq}`;
+        eco.nextBatch = nextSeq;
+        do { batchId = 'coop:' + eco.nextBatch++; } while (eco.ledger.some(b => b?.batchId === batchId));
       }
       eco.ledger.push({
         itemId: entry.itemId,
@@ -439,7 +445,7 @@ function creditLocalInventory(game, entries) {
   return credited;
 }
 
-export function escrowGuestItems(game, reqId, itemMap) {
+export function escrowGuestItems(game, reqId, itemMap, eligible = null) {
   if (!game || typeof game !== 'object' || typeof reqId !== 'string' || !reqId) {
     return { ok: false, reason: 'invalid_escrow' };
   }
@@ -467,7 +473,7 @@ export function escrowGuestItems(game, reqId, itemMap) {
 
   const allLots = [];
   for (const [itemId, needed] of totals.entries()) {
-    const res = debitLocalInventory(game, itemId, needed);
+    const res = debitLocalInventory(game, itemId, needed, eligible);
     if (!res.ok) {
       if (allLots.length > 0) creditLocalInventory(game, allLots);
       return res;
@@ -545,7 +551,7 @@ function runWithIsolatedWallet(game, escrowLots, fn, opts = {}) {
         quantity: qty,
         source: src,
         quality: qual,
-        harvestedDay: src === 'legacy' ? 0 : Math.max(1, Math.floor(Number(game.day) || 1)),
+        harvestedDay: src === 'legacy' ? 0 : Math.max(1, Math.floor(Number(rawLot.harvestedDay || game.day) || 1)),
         batchId: `escrow:${seq++}`,
       });
     }
@@ -582,6 +588,9 @@ function runWithIsolatedWallet(game, escrowLots, fn, opts = {}) {
       }
     : null;
 
+  const fusion = SandboxFusion.ensureSandboxFusionState(game);
+  const freshness = fusion.freshness;
+  fusion.freshness = { ...freshness };
   game.inv = tempInv;
   game.farmEconomy = tempEco;
   game.syncBackpack = () => {};
@@ -647,6 +656,7 @@ function runWithIsolatedWallet(game, escrowLots, fn, opts = {}) {
       dummyPlayer,
     };
   } finally {
+    fusion.freshness = freshness;
     game.inv = origInv;
     game.farmEconomy = origEco;
     game.syncBackpack = origSyncBackpack;
@@ -737,7 +747,9 @@ const NET_TRANSPORT_ADAPTER = Object.freeze({
       return { ok: false, reason: 'rate_limited' };
     }
 
+    if (st.pendingRpcs.has(reqId)) return { ok: false, reason: 'duplicate_request' };
     let wireArgs = isPlainObject(payload) ? { ...payload } : {};
+    delete wireArgs._escrowSummary;
     let escrowed = false;
     if (typeof def.prepareGuestEscrow === 'function') {
       const prep = def.prepareGuestEscrow(game, wireArgs, ctx);
@@ -748,7 +760,7 @@ const NET_TRANSPORT_ADAPTER = Object.freeze({
         wireArgs = { ...wireArgs, ...prep.patchPayload };
       }
       if (prep?.items) {
-        const escRes = escrowGuestItems(game, reqId, prep.items);
+        const escRes = escrowGuestItems(game, reqId, prep.items, prep.eligible);
         if (!escRes.ok) return escRes;
         escrowed = true;
         if (escRes.lots.length > 0 && !wireArgs.lotMeta) {
@@ -762,6 +774,7 @@ const NET_TRANSPORT_ADAPTER = Object.freeze({
           quantity: l.quantity,
           quality: l.quality || 'normal',
           source: l.source || 'legacy',
+          harvestedDay: l.harvestedDay || 0,
         }));
       }
     }
@@ -821,6 +834,7 @@ export function flushDirtySyncChannels(game, opts = {}) {
   const channels = CoreRegistry.listSyncChannels();
   const changed = {};
   const changedIds = [];
+  const sentHashes = new Map();
 
   for (const ch of channels) {
     if (!force && !st.dirtyChannels.has(ch.id)) continue;
@@ -852,20 +866,34 @@ export function flushDirtySyncChannels(game, opts = {}) {
     if (!force && st.channelHashes.get(ch.id) === hashKey) {
       continue;
     }
-    st.channelHashes.set(ch.id, hashKey);
+    sentHashes.set(ch.id, hashKey);
     changed[ch.id] = data;
     changedIds.push(ch.id);
   }
 
   if (changedIds.length === 0) return false;
-  const rev = ++st.stateSyncRev;
-  const payload = {
-    rev,
-    ts: Date.now(),
-    channels: changed,
-    ...(changed.coop_treasury ? { coopTreasury: changed.coop_treasury } : {}),
-  };
-  return sendCoopAction(game, 'coop_state_sync', payload);
+  const payloadFor = channels => ({
+    rev: st.stateSyncRev + 1, ts: Date.now(), channels,
+    ...(channels.coop_treasury ? { coopTreasury: channels.coop_treasury } : {}),
+  });
+  // A large colony must not prevent unrelated channel updates reaching the room.
+  const batches = jsonBytes(payloadFor(changed)) <= STATE_PAYLOAD_BYTES
+    ? [changed] : changedIds.map(id => ({ [id]: changed[id] }));
+  let sent = false;
+  for (const channels of batches) {
+    const payload = payloadFor(channels);
+    const ids = Object.keys(channels);
+    // Single oversized channels travel with the larger periodic snapshot.
+    if (jsonBytes(payload) > STATE_PAYLOAD_BYTES) continue;
+    if (!sendCoopAction(game, 'coop_state_sync', payload)) {
+      for (const id of ids) st.dirtyChannels.add(id);
+      continue;
+    }
+    st.stateSyncRev = payload.rev;
+    for (const id of ids) st.channelHashes.set(id, sentHashes.get(id));
+    sent = true;
+  }
+  return sent;
 }
 
 function safeJsonStringify(val) {
@@ -917,24 +945,25 @@ function resolveTileFromPayload(game, payload, defaultLayer = 'surface') {
   return { world, tile, tx, ty };
 }
 
-function normalizeEscrowLotsFromPayload(payload, fallbackItems = []) {
-  if (Array.isArray(payload?._escrowSummary) && payload._escrowSummary.length > 0) {
-    return payload._escrowSummary
-      .filter((l) => l && isSafeItemId(l.itemId) && isPositiveSafeInt(Math.floor(Number(l.quantity ?? l.qty ?? 0))))
-      .map((l) => ({
-        itemId: l.itemId,
-        quantity: Math.floor(Number(l.quantity ?? l.qty)),
-        quality: VALID_QUALITIES.has(l.quality) ? l.quality : 'normal',
-        source: VALID_SOURCES.has(l.source) ? l.source : 'legacy',
-      }));
-  }
-  return fallbackItems;
-}
-
 function registerBuiltInNetCommands() {
-  const reg = (id, spec) => CoreRegistry.registerNetCommand(id, spec, { allowOverride: false, source: 'netAuthority' });
+  // Recalculate catalog costs on the host. Missing or partial lots must never create stock.
+  const reg = (id, spec) => {
+    const executeHost = spec.executeHost;
+    if (spec.prepareGuestEscrow) {
+      spec.executeHost = (game, payload, ctx) => {
+        if (ctx.isRemoteGuest) {
+          const expected = spec.prepareGuestEscrow(game, payload, ctx);
+          if (expected?.ok === false) return expected;
+          if (!CoreRegistry.matchesGuestEscrow(payload, expected?.items || {})) {
+            return { ok: false, reason: 'escrow_mismatch' };
+          }
+        }
+        return executeHost(game, payload, ctx);
+      };
+    }
+    return CoreRegistry.registerNetCommand(id, spec, { allowOverride: false, source: 'netAuthority' });
+  };
 
-  // ----- A. 灵田农耕 (Farming) -----
   reg('farming:set_sluice', {
     domain: 'farming',
     syncChannel: 'pastoral_artisan',
@@ -945,9 +974,10 @@ function registerBuiltInNetCommands() {
       if (!validRow) return { ok: false, reason: 'invalid_sluice' };
       return { ok: true };
     },
-    prepareGuestEscrow(_game, payload) {
+    prepareGuestEscrow(game, payload) {
       const opts = isPlainObject(payload?.options) ? payload.options : payload;
       if (opts?.buyTimer === true) {
+        if (game.farm?.timerUnlocked) return { ok: false, reason: 'timer_already_unlocked' };
         return { ok: true, items: { credits: 180 } };
       }
       return null;
@@ -959,7 +989,7 @@ function registerBuiltInNetCommands() {
         : {
             ...(payload?.drain !== undefined ? { drain: Boolean(payload.drain) } : {}),
             ...(payload?.autoDrain !== undefined ? { autoDrain: Boolean(payload.autoDrain) } : {}),
-            ...(payload?.buyTimer !== undefined ? { buyTimer: Boolean(payload.buyTimer) } : {}),
+            ...(payload?.buyTimer !== undefined ? { buyTimer: payload.buyTimer === true } : {}),
             ...(payload?.delay !== undefined ? { delay: Number(payload.delay) } : {}),
           };
       if (ctx.isRemoteGuest && options.buyTimer === true) {
@@ -1173,6 +1203,43 @@ function registerBuiltInNetCommands() {
     },
   });
 
+  reg('ranching:feed', {
+    syncChannel: 'pastoral_artisan',
+    validate(game, p) {
+      const b = game.beasts?.find(b => b.id === p.beastId);
+      if (!b || !(b.hp > 0) || !!b.tamed !== !!p.tamed) return { ok: false, reason: 'stale_beast' };
+      const sp = BEAST_SPECIES[b.speciesId];
+      const spec = EntitiesMod.getBeastTameSpec(b.speciesId);
+      const allowed = b.tamed ? [sp?.food, 'rice', 'spirit_meal', 'meat', 'fish'] : [spec.favFood, spec.premiumFood];
+      return !!p.foodId && Object.hasOwn(ITEMS, p.foodId) && allowed.includes(p.foodId);
+    },
+    prepareGuestEscrow: (_g, p) => ({ items: { [p.foodId]: 1 } }),
+    executeHost(game, p, ctx) {
+      const b = game.beasts.find(b => b.id === p.beastId);
+      const cost = { [p.foodId]: 1 };
+      if (ctx.isRemoteGuest && !CoreRegistry.matchesGuestEscrow(p, cost)) return { ok: false, reason: 'missing_food' };
+      if (b.tamed) {
+        if (!ctx.isRemoteGuest && !debitLocalInventory(game, p.foodId, 1).ok) return { ok: false, reason: 'no_food' };
+        b.hp = Math.min(b.maxHp, b.hp + 45);
+        b.hunger = Math.min(100, (b.hunger ?? 70) + 35);
+        return { ok: true };
+      }
+      const feed = () => EntitiesMod.feedOrTameBeast(game, b, 50, true, { foodId: p.foodId });
+      if (!ctx.isRemoteGuest) return feed();
+      if (b.tameMode === 'knockout' && !b.knockedOut) return { ok: false, reason: 'must_knockout_first' };
+      return runWithIsolatedWallet(game, p._escrowSummary, feed, { isolatePlayer: true, actorLayer: 'surface' }).res;
+    },
+  });
+
+  reg('ranching:tranq', {
+    syncChannel: 'pastoral_artisan',
+    validate: (_g, p) => Number.isFinite(p.power) && p.power > 0 && p.power <= 1000,
+    executeHost(game, p) {
+      const b = game.beasts?.find(b => b.id === p.beastId);
+      return EntitiesMod.applyTranqTorporHit(game, b, p.power);
+    },
+  });
+
   reg('ranching:damage_beast', {
     domain: 'ranching',
     syncChannel: 'pastoral_artisan',
@@ -1191,7 +1258,10 @@ function registerBuiltInNetCommands() {
         ? (game.multiplayer?.remotePlayers?.find((rp) => rp?.playerId === ctx.actorId) || game.player)
         : (payload?.attacker || game.player);
       const opts = isPlainObject(payload?.opts) ? { ...payload.opts } : {};
-      if (ctx.isRemoteGuest && (opts.directInventory || opts.legacyDirectDrops)) {
+      if (ctx.isRemoteGuest) {
+        opts.directInventory = true;
+        opts.legacyDirectDrops = false;
+        opts.predation = false;
         const tx = runWithIsolatedWallet(game, [], () => Ranching.damageWildBeast(game, ref, dmg, attacker, opts));
         const res = tx.res;
         if (res?.ok && tx.mintedBatches.length > 0) {
@@ -1209,7 +1279,10 @@ function registerBuiltInNetCommands() {
     executeHost(game, payload, ctx) {
       const ref = payload?.beastId ?? payload?.beast;
       const opts = isPlainObject(payload?.opts) ? { ...payload.opts } : {};
-      if (ctx.isRemoteGuest && (opts.directInventory || opts.legacyDirectDrops)) {
+      if (ctx.isRemoteGuest) {
+        opts.directInventory = true;
+        opts.legacyDirectDrops = false;
+        opts.predation = false;
         const tx = runWithIsolatedWallet(game, [], () => Ranching.slaughterBeast(game, ref, opts));
         const res = tx.res;
         if (res?.ok && tx.mintedBatches.length > 0) {
@@ -1258,8 +1331,7 @@ function registerBuiltInNetCommands() {
       let res;
       if (ctx.isRemoteGuest) {
         // 防洗白强契约：未核验/市购/legacy 批次统一压为 'market' 且禁止伪装 'crafted'
-        const rawSource = payload?.lotMeta?.source;
-        const rawQuality = payload?.lotMeta?.quality;
+        const { source: rawSource, quality: rawQuality } = payload._escrowSummary[0];
         const safeSource = (rawSource === 'farm' || rawSource === 'crafted') ? rawSource : 'market';
         const safeQuality = (safeSource === 'farm' || safeSource === 'crafted') && VALID_QUALITIES.has(rawQuality)
           ? rawQuality
@@ -1437,10 +1509,11 @@ function registerBuiltInNetCommands() {
       if (!isSafeItemId(payload?.recipeId)) return { ok: false, reason: 'unknown_recipe' };
       return { ok: true };
     },
-    executeHost(game, payload) {
+    executeHost(game, payload, ctx) {
       return runAsAuthoritativeHost(game, () => SandboxFusion.addWorkBill(game, payload.recipeId, {
         mode: payload?.mode || 'until',
         target: payload?.target ?? 10,
+        shared: ctx.isRemoteGuest,
       }));
     },
   });
@@ -1452,7 +1525,10 @@ function registerBuiltInNetCommands() {
       if (typeof payload?.billId !== 'string' || !payload.billId) return { ok: false, reason: 'not_found' };
       return { ok: true };
     },
-    executeHost(game, payload) {
+    executeHost(game, payload, ctx) {
+      if (ctx.isRemoteGuest && !game.sandboxFusion?.bills?.some(b => b.id === payload.billId && b.shared)) {
+        return { ok: false, reason: 'private_bill' };
+      }
       const patch = isPlainObject(payload?.patch) ? payload.patch : {
         ...(payload?.enabled !== undefined ? { enabled: Boolean(payload.enabled) } : {}),
         ...(payload?.mode !== undefined ? { mode: payload.mode } : {}),
@@ -1469,7 +1545,10 @@ function registerBuiltInNetCommands() {
       if (typeof payload?.billId !== 'string' || !payload.billId) return { ok: false, reason: 'not_found' };
       return { ok: true };
     },
-    executeHost(game, payload) {
+    executeHost(game, payload, ctx) {
+      if (ctx.isRemoteGuest && !game.sandboxFusion?.bills?.some(b => b.id === payload.billId && b.shared)) {
+        return { ok: false, reason: 'private_bill' };
+      }
       return runAsAuthoritativeHost(game, () => SandboxFusion.removeWorkBill(game, payload.billId));
     },
   });
@@ -1502,23 +1581,20 @@ function registerBuiltInNetCommands() {
     },
     prepareGuestEscrow(game, payload) {
       const qty = payload?.qty === undefined ? 1 : Math.floor(Number(payload.qty));
-      let rawInputs = isPlainObject(payload?.inputs) ? payload.inputs : null;
-      if (!rawInputs && Array.isArray(game?.RECIPES)) {
-        const found = game.RECIPES.find((r) => r && r.id === payload.recipeId);
-        if (found && isPlainObject(found.in)) rawInputs = found.in;
-      }
+      const rawInputs = RECIPES.find(r => r.id === payload.recipeId)?.in;
       if (!rawInputs) return { ok: false, reason: 'missing_recipe_inputs' };
       const scaled = {};
       for (const [k, v] of Object.entries(rawInputs)) {
         const n = Math.floor(Number(v)) * qty;
-        if (isSafeItemId(k) && isPositiveSafeInt(n)) scaled[k] = n;
+        if (!isSafeItemId(k) || !isPositiveSafeInt(n)) return { ok: false, reason: 'invalid_quantity' };
+        scaled[k] = n;
       }
-      return { ok: true, items: scaled, patchPayload: { qty, inputs: scaled } };
+      return { ok: true, items: scaled, patchPayload: { qty } };
     },
     executeHost(game, payload, ctx) {
       const qty = payload?.qty === undefined ? 1 : Math.floor(Number(payload.qty));
       if (ctx.isRemoteGuest) {
-        const lots = normalizeEscrowLotsFromPayload(payload, []);
+        const lots = payload._escrowSummary;
         const tx = runWithIsolatedWallet(
           game,
           lots,
@@ -1561,15 +1637,7 @@ function registerBuiltInNetCommands() {
     },
     executeHost(game, payload, ctx) {
       if (ctx.isRemoteGuest) {
-        const counts = {};
-        for (const id of payload.slotItemIds) counts[id] = (counts[id] || 0) + 1;
-        const fallbackLots = Object.entries(counts).map(([itemId, quantity]) => ({
-          itemId,
-          quantity,
-          source: 'legacy',
-          quality: 'normal',
-        }));
-        const lots = normalizeEscrowLotsFromPayload(payload, fallbackLots);
+        const lots = payload._escrowSummary;
         const tx = runWithIsolatedWallet(
           game,
           lots,
@@ -1635,15 +1703,7 @@ function registerBuiltInNetCommands() {
     },
     executeHost(game, payload, ctx) {
       if (ctx.isRemoteGuest) {
-        const bundle = SandboxFusion.OFFERING_BUNDLES.find((b) => b.id === payload.bundleId);
-        const slot = bundle?.slots.find((s) => s.itemId === payload.itemId);
-        if (!slot) return { ok: false, reason: 'unknown_slot' };
-        const lots = normalizeEscrowLotsFromPayload(payload, [{
-          itemId: slot.itemId,
-          quantity: slot.qty,
-          source: 'legacy',
-          quality: 'normal',
-        }]);
+        const lots = payload._escrowSummary;
         const tx = runWithIsolatedWallet(
           game,
           lots,
@@ -1675,12 +1735,7 @@ function registerBuiltInNetCommands() {
     executeHost(game, payload, ctx) {
       const qty = payload?.qty === undefined ? 1 : Math.floor(Number(payload.qty));
       if (ctx.isRemoteGuest) {
-        const lots = normalizeEscrowLotsFromPayload(payload, [{
-          itemId: payload.itemId,
-          quantity: qty,
-          source: 'legacy',
-          quality: 'normal',
-        }]);
+        const lots = payload._escrowSummary;
         const tx = runWithIsolatedWallet(
           game,
           lots,
@@ -1697,6 +1752,10 @@ function registerBuiltInNetCommands() {
       }
       return runAsAuthoritativeHost(game, () => SandboxFusion.compostPerishableItem(game, payload.itemId, qty));
     },
+    applyAck(game, _res, { itemId }) {
+      const st = SandboxFusion.ensureSandboxFusionState(game);
+      st.freshness[itemId] = Math.min(100, (st.freshness[itemId] ?? 100) + 25);
+    },
   });
 
   reg('fusion:upgrade_tool', {
@@ -1711,20 +1770,17 @@ function registerBuiltInNetCommands() {
       if (cur >= 3) return { ok: false, reason: 'max_tier' };
       const nextDef = SandboxFusion.TOOL_TIER_DEFS[cur + 1];
       if (!nextDef?.cost) return { ok: false, reason: 'invalid_tier' };
-      return { ok: true, items: nextDef.cost };
+      return { ok: true, items: nextDef.cost, patchPayload: { tier: cur } };
     },
     executeHost(game, payload, ctx) {
       if (ctx.isRemoteGuest) {
         const cur = SandboxFusion.getToolTier(game, payload.toolId);
         const nextDef = SandboxFusion.TOOL_TIER_DEFS[cur + 1];
         if (cur >= 3 || !nextDef?.cost) return { ok: false, reason: cur >= 3 ? 'max_tier' : 'invalid_tier' };
-        const fallbackLots = Object.entries(nextDef.cost).map(([itemId, quantity]) => ({
-          itemId,
-          quantity,
-          source: 'legacy',
-          quality: 'normal',
-        }));
-        const lots = normalizeEscrowLotsFromPayload(payload, fallbackLots);
+        if (payload.tier !== cur || !CoreRegistry.matchesGuestEscrow(payload, nextDef.cost)) {
+          return { ok: false, reason: 'stale_upgrade' };
+        }
+        const lots = payload._escrowSummary;
         const tx = runWithIsolatedWallet(
           game,
           lots,
@@ -1752,14 +1808,7 @@ function registerBuiltInNetCommands() {
     },
     executeHost(game, payload, ctx) {
       if (ctx.isRemoteGuest) {
-        const rune = SandboxFusion.TOOL_RUNE_DEFS[payload.runeId];
-        const fallbackLots = Object.entries(rune.cost).map(([itemId, quantity]) => ({
-          itemId,
-          quantity,
-          source: 'legacy',
-          quality: 'normal',
-        }));
-        const lots = normalizeEscrowLotsFromPayload(payload, fallbackLots);
+        const lots = payload._escrowSummary;
         const tx = runWithIsolatedWallet(
           game,
           lots,
@@ -1780,8 +1829,9 @@ function registerBuiltInNetCommands() {
       }
       return { ok: true };
     },
-    prepareGuestEscrow(game, payload) {
+    prepareGuestEscrow(game, payload, ctx) {
       const def = SandboxFusion.FUSED_RELIC_DEFS[payload.fusedId];
+      if (ctx?.isRemoteGuest) return { items: def.cost };
       const owned = new Set(Array.isArray(game?.ownedEquip) ? game.ownedEquip : []);
       if (game?.player?.relic) owned.add(game.player.relic);
       const missing = def.requires.filter((r) => !owned.has(r));
@@ -1794,15 +1844,8 @@ function registerBuiltInNetCommands() {
     },
     executeHost(game, payload, ctx) {
       if (ctx.isRemoteGuest) {
-        const def = SandboxFusion.FUSED_RELIC_DEFS[payload.fusedId];
-        const fallbackLots = Object.entries(def.cost).map(([itemId, quantity]) => ({
-          itemId,
-          quantity,
-          source: 'legacy',
-          quality: 'normal',
-        }));
-        const lots = normalizeEscrowLotsFromPayload(payload, fallbackLots);
-        const merged = new Set(Array.isArray(game?.ownedEquip) ? game.ownedEquip : []);
+        const lots = payload._escrowSummary;
+        const merged = new Set();
         if (Array.isArray(payload?.ownedEquip)) {
           for (const eq of payload.ownedEquip) {
             if (isSafeItemId(eq)) merged.add(eq);
@@ -1812,7 +1855,7 @@ function registerBuiltInNetCommands() {
           game,
           lots,
           () => SandboxFusion.fuseRelic(game, payload.fusedId),
-          { mergedOwnedEquip: Array.from(merged) }
+          { mergedOwnedEquip: Array.from(merged), isolatePlayer: true }
         );
         return tx.res;
       }
@@ -1820,9 +1863,40 @@ function registerBuiltInNetCommands() {
     },
   });
 
+  reg('economy:accept_contract', {
+    syncChannel: 'pastoral_artisan',
+    executeHost: (game, p) => FarmEconomy.acceptContract(game, p.offerId),
+  });
+
+  reg('economy:settle_contract', {
+    syncChannel: 'pastoral_artisan',
+    prepareGuestEscrow(game, p) {
+      const o = game.farmEconomy?.offers?.find(o => o.id === p.offerId && o.status === 'accepted');
+      if (!o) return { ok: false, reason: 'not_accepted' };
+      return { items: { [o.itemId]: o.quantity }, eligible: lot => FarmEconomy.eligibleContractLot(game, o, lot) };
+    },
+    executeHost(game, p, ctx) {
+      if (!ctx.isRemoteGuest) return FarmEconomy.settleContract(game, p.offerId);
+      const state = FarmEconomy.ensureEconomyState(game);
+      const offer = state.offers.find(o => o.id === p.offerId && o.status === 'accepted');
+      if (!offer || state.acceptedId !== p.offerId ||
+          !CoreRegistry.matchesGuestEscrow(p, { [offer.itemId]: offer.quantity }) ||
+          !p._escrowSummary.every(lot => FarmEconomy.eligibleContractLot(game, offer, lot))) {
+        return { ok: false, reason: 'invalid_delivery' };
+      }
+      const { res } = runWithIsolatedWallet(game, p._escrowSummary, () => {
+        game.farmEconomy.offers = state.offers;
+        game.farmEconomy.acceptedId = state.acceptedId;
+        return FarmEconomy.settleContract(game, p.offerId);
+      });
+      if (!res.ok) return res;
+      return { ok: true, credits: res.credits, grantedBatches: [{ itemId: 'credits', quantity: res.credits }] };
+    },
+  });
+
   reg('economy:shipping_add', {
     domain: 'economy',
-    syncChannel: 'pastoral_artisan',
+    actorLocal: true,
     validate(_game, payload) {
       const qty = Math.floor(Number(payload?.quantity ?? payload?.qty ?? 1));
       const quality = payload?.quality ?? null;
@@ -1835,8 +1909,8 @@ function registerBuiltInNetCommands() {
       const itemId = payload.itemId;
       const qty = Math.floor(Number(payload?.quantity ?? payload?.qty ?? 1));
       const quality = payload?.quality ?? null;
-      const def = game?.ITEMS?.[itemId];
-      if (def && (def.noSell || !(Number(def.price) > 0))) {
+      const def = ITEMS[itemId];
+      if (!def || def.noSell || !(Number(def.price) > 0)) {
         return { ok: false, reason: 'not_shippable' };
       }
       const state = FarmEconomy.ensureEconomyState(game);
@@ -1868,7 +1942,7 @@ function registerBuiltInNetCommands() {
 
   reg('economy:shipping_remove', {
     domain: 'economy',
-    syncChannel: 'pastoral_artisan',
+    actorLocal: true,
     validate(_game, payload) {
       const idx = Math.floor(Number(payload?.index));
       if (!Number.isSafeInteger(idx) || idx < 0) return { ok: false, reason: 'invalid_index' };
@@ -1887,6 +1961,36 @@ function registerBuiltInNetCommands() {
   });
 
   // ----- E. 地心要塞机关与工业迁机 (Fortress & Factory) -----
+  reg('fortress:travel', {
+    syncChannel: 'fortress_state',
+    executeHost(game, p, ctx) {
+      if (!ctx.isRemoteGuest) return FortressMod.switchCavernDepth(game, p.targetZ);
+      const peer = game.multiplayer.remotePlayers?.find(r => r.playerId === ctx.actorId);
+      const layers = ['surface', 'cavern', 'cavern_z2', 'cavern_z3'];
+      if (!peer || !Number.isInteger(p.from) || layers[-p.from] !== peer.layer) return { ok: false, reason: 'stale_route' };
+      return FortressMod.prepareDepthRoute(game, p.from, p.targetZ);
+    },
+    applyAck: FortressMod.applyDepthArrival,
+  });
+
+  reg('fortress:harvest_depth', {
+    syncChannel: 'fortress_state',
+    validate: (_g, p) => ['cavern_z2', 'cavern_z3'].includes(p.layer) &&
+      Number.isSafeInteger(p.tx) && Number.isSafeInteger(p.ty),
+    executeHost(game, p, ctx) {
+      const world = game.worlds?.[p.layer];
+      if (!world) return { ok: false, reason: 'missing_world' };
+      const harvest = () => FortressMod.harvestDepthResource(game, world, p.tx, p.ty);
+      if (!ctx.isRemoteGuest) return harvest();
+      const peer = game.multiplayer.remotePlayers?.find(r => r.playerId === ctx.actorId);
+      if (!peer || peer.layer !== p.layer || !(peer.hp > 0) || peer.downed ||
+          !(Math.hypot((peer.targetX ?? peer.x) - (p.tx + 0.5) * TILE_SIZE,
+            (peer.targetY ?? peer.y) - (p.ty + 0.5) * TILE_SIZE) <= 118)) return { ok: false, reason: 'out_of_range' };
+      const tx = runWithIsolatedWallet(game, [], harvest);
+      return tx.res.ok ? { ...tx.res, grantedBatches: tx.mintedBatches } : tx.res;
+    },
+  });
+
   reg('fortress:pull_lever', {
     domain: 'fortress',
     syncChannel: 'fortress_state',
@@ -1954,11 +2058,11 @@ function registerBuiltInNetCommands() {
       }
       return { ok: true };
     },
-    executeHost(game, payload) {
+    executeHost(game, payload, ctx) {
       const layer = sanitizeLayer(payload?.layer || game?.activeLayer || 'surface');
       const world = resolveWorldByLayer(game, layer);
       const qty = payload?.quantity === undefined ? 1 : Math.floor(Number(payload.quantity));
-      const res = runAsAuthoritativeHost(game, () => FortressMod.craftAtMagmaStation(game, world, payload.tx, payload.ty, payload.recipeId, qty));
+      const res = runAsAuthoritativeHost(game, () => FortressMod.craftAtMagmaStation(game, world, payload.tx, payload.ty, payload.recipeId, qty, { shared: ctx.isRemoteGuest }));
       if (res?.ok && world) {
         const t = WorldMod.getTile(world, payload.tx, payload.ty, false);
         if (t) game.notifyTileMutation?.(t.x, t.y, t, { layer });
@@ -2154,7 +2258,7 @@ function registerBuiltInNetCommands() {
     },
     executeHost(game, payload, ctx) {
       const { itemId, qty } = payload;
-      let lotMeta = isPlainObject(payload?.lotMeta)
+      let lotMeta = ctx.isRemoteGuest ? payload._escrowSummary[0] : isPlainObject(payload?.lotMeta)
         ? {
             quality: VALID_QUALITIES.has(payload.lotMeta.quality) ? payload.lotMeta.quality : 'normal',
             source: VALID_SOURCES.has(payload.lotMeta.source) ? payload.lotMeta.source : 'legacy',
@@ -2282,22 +2386,6 @@ function registerBuiltInSyncChannels() {
   reg('pastoral_artisan', {
     intervalSec: 1.5,
     scope: 'world',
-    dirtySig(game) {
-      const f = game?.farm;
-      const r = game?.ranch;
-      const eco = game?.farmEconomy;
-      const sw = game?.worlds?.surface;
-      const farmPart = f
-        ? `${f.ticks || 0}:${f.sluiceTarget ?? 'n'}:${(f.drainedRows || []).join(',')}:${f.autoDrain ? 1 : 0}:${f.timerUnlocked ? 1 : 0}`
-        : 'nf';
-      const ranchPart = r
-        ? `${r.stats?.hunted || 0}:${r.stats?.slaughtered || 0}:${r.stats?.bred || 0}:${r.stats?.productsCollected || 0}:${r.stats?.butchered || 0}:${(game.beasts || []).length}`
-        : 'nr';
-      const ecoPart = eco
-        ? `${eco.offerDay || 0}:${eco.acceptedId || ''}:${(eco.shippingBin || []).length}:${eco.lastShippingDay || 0}`
-        : 'ne';
-      return `${farmPart}|${ranchPart}|${ecoPart}|${sw?._buildingVersion || 0}`;
-    },
     serializeHost(game) {
       const farm = game?.farm ? {
         ticks: Number(game.farm.ticks) || 0,
@@ -2323,6 +2411,8 @@ function registerBuiltInSyncChannels() {
             y: Math.round(Number(b.y || 0)),
             hp: Math.round(Number(b.hp || 0)),
             maxHp: Math.round(Number(b.maxHp || 1)),
+            tame: [b.tameProgress, b.tameQuality, b.tameTier, b.tameTierName, b.torpor, !!b.knockedOut,
+              b.feedCd, b.eatTimer, b.fleeTimer, b.dmg, b.speed, b.pregnantProgress, b.pendingMeal, b.ageDays],
           }))
         : [];
 
@@ -2330,11 +2420,7 @@ function registerBuiltInSyncChannels() {
         offerDay: Number(game.farmEconomy.offerDay) || 0,
         offers: Array.isArray(game.farmEconomy.offers) ? game.farmEconomy.offers.map((o) => ({ ...o })) : [],
         acceptedId: game.farmEconomy.acceptedId ?? null,
-        shippingBin: Array.isArray(game.farmEconomy.shippingBin)
-          ? game.farmEconomy.shippingBin.slice(0, 64).map((l) => ({ ...l }))
-          : [],
-        lastShippingDay: Number(game.farmEconomy.lastShippingDay) || 0,
-        lastShipment: game.farmEconomy.lastShipment ? JSON.parse(JSON.stringify(game.farmEconomy.lastShipment)) : null,
+        closedThrough: Math.max(0, (game.day || 1) - 1, game.farmEconomy.lastShippingDay || 0),
       } : null;
 
       const artisans = [];
@@ -2353,7 +2439,7 @@ function registerBuiltInSyncChannels() {
         });
       }
 
-      return { farm, ranch: ranchStats, beastsSummary, economy: eco, artisans };
+      return { farm, ranch: ranchStats, beastsSummary, fullHerd: (game.beasts?.length ?? 0) <= 80, economy: eco, artisans };
     },
     hydrateGuest(game, data) {
       if (!isPlainObject(data) || hasForbiddenKeyDeep(data)) return;
@@ -2375,15 +2461,35 @@ function registerBuiltInSyncChannels() {
           r.stats = { ...r.stats, ...data.ranch.ranchStats };
         }
       }
-      if (Array.isArray(data.beastsSummary) && Array.isArray(game.beasts)) {
+      if (Array.isArray(data.beastsSummary)) {
+        game.beasts ??= [];
+        const liveIds = new Set();
         const byId = new Map();
         for (const b of game.beasts) {
           if (b && b.id !== undefined) byId.set(b.id, b);
         }
         for (const sb of data.beastsSummary) {
           if (!isPlainObject(sb) || sb.id === undefined) continue;
-          const local = byId.get(sb.id);
-          if (!local) continue;
+          if (!Object.hasOwn(BEAST_SPECIES, sb.speciesId) || !(sb.hp > 0)) continue;
+          let local = byId.get(sb.id);
+          if (local && local.speciesId !== sb.speciesId) {
+            game.beasts.splice(game.beasts.indexOf(local), 1);
+            local = null;
+          }
+          if (!local) {
+            local = EntitiesMod.createBeast(sb.speciesId, sb.x, sb.y, sb.tamed);
+            local.id = sb.id;
+            game.beasts.push(local);
+          }
+          liveIds.add(sb.id);
+          local._netX = sb.x;
+          local._netY = sb.y;
+          local.maxHp = sb.maxHp;
+          if (Array.isArray(sb.tame)) {
+            const keys = ['tameProgress','tameQuality','tameTier','tameTierName','torpor','knockedOut',
+              'feedCd','eatTimer','fleeTimer','dmg','speed','pregnantProgress','pendingMeal','ageDays'];
+            keys.forEach((k, i) => { if (sb.tame[i] != null || k === 'pendingMeal') local[k] = sb.tame[i]; });
+          }
           local.tamed = Boolean(sb.tamed);
           local.sex = sb.sex === 'F' ? 'F' : 'M';
           local.ageStage = sb.ageStage === 'juvenile' ? 'juvenile' : 'adult';
@@ -2392,17 +2498,23 @@ function registerBuiltInSyncChannels() {
           local.penMarkerKey = typeof sb.penMarkerKey === 'string' ? sb.penMarkerKey : null;
           if (Number.isFinite(Number(sb.hp))) local.hp = Number(sb.hp);
         }
+        if (data.fullHerd === true) {
+          game.beasts = game.beasts.filter(b => liveIds.has(b.id));
+          if (game.player?.mountId && !liveIds.has(game.player.mountId)) game.player.mountId = null;
+        }
       }
       if (isPlainObject(data.economy)) {
         const eco = FarmEconomy.ensureEconomyState(game);
+        const previousOffers = JSON.stringify(eco.offers);
+        const lastClose = eco.lastShippingDay;
         eco.offerDay = Number(data.economy.offerDay) || 0;
         if (Array.isArray(data.economy.offers)) eco.offers = JSON.parse(JSON.stringify(data.economy.offers));
         eco.acceptedId = data.economy.acceptedId ?? null;
-        if (Array.isArray(data.economy.shippingBin)) {
-          eco.shippingBin = JSON.parse(JSON.stringify(data.economy.shippingBin));
+        if (data.economy.closedThrough > eco.lastShippingDay) {
+          FarmEconomy.applyShippingClose(game, data.economy.closedThrough);
         }
-        eco.lastShippingDay = Number(data.economy.lastShippingDay) || 0;
-        eco.lastShipment = data.economy.lastShipment ? JSON.parse(JSON.stringify(data.economy.lastShipment)) : null;
+        if (game.ui?.currentModal === 'market' &&
+            (lastClose !== eco.lastShippingDay || previousOffers !== JSON.stringify(eco.offers))) game.ui.renderModal?.();
       }
       if (Array.isArray(data.artisans) && game?.worlds?.surface) {
         const sw = game.worlds.surface;
@@ -2422,19 +2534,21 @@ function registerBuiltInSyncChannels() {
   reg('sandbox_fusion', {
     intervalSec: 1.5,
     scope: 'world',
-    dirtySig(game) {
-      const st = game?.sandboxFusion;
-      if (!st) return 'none';
-      const bundlesLen = Object.values(st.bundles || {}).reduce((acc, a) => acc + (Array.isArray(a) ? a.length : 0), 0);
-      return `${JSON.stringify(st.toolTiers)}|${JSON.stringify(st.toolRunes)}|${(st.bills || []).length}|${bundlesLen}|${(st.fusedRelics || []).length}|${(st.discoveredPotFormulas || []).length}|${JSON.stringify(st.stockpilePriorities || {})}`;
-    },
     serializeHost(game) {
-      return SandboxFusion.serializeSandboxFusion(game);
+      const data = SandboxFusion.serializeSandboxFusion(game);
+      data.bills = data.bills.filter(b => b.shared);
+      delete data.freshness;
+      delete data.lastFreshnessDay;
+      delete data.waystoneCd;
+      return data;
     },
     hydrateGuest(game, data) {
       if (!isPlainObject(data) || hasForbiddenKeyDeep(data)) return;
       try {
-        SandboxFusion.hydrateSandboxFusion(game, data);
+        const local = SandboxFusion.ensureSandboxFusionState(game);
+        SandboxFusion.hydrateSandboxFusion(game, {
+          ...data, freshness: local.freshness, lastFreshnessDay: local.lastFreshnessDay, waystoneCd: local.waystoneCd,
+        });
       } catch (err) {
         console.error('[NetAuthority] sandbox_fusion hydrateGuest error:', err);
       }
@@ -2445,17 +2559,16 @@ function registerBuiltInSyncChannels() {
   reg('fortress_state', {
     intervalSec: 2.0,
     scope: 'world',
-    dirtySig(game) {
-      const fs = game?.stats?.fortressState;
-      if (!fs) return 'none';
-      return `${fs.activeDepth || 0}:${fs.nextId || 1}:${(fs.artifacts || []).length}:${(fs.engravings || []).length}:${(fs.mandates || []).length}:${Object.keys(fs.nobles || {}).length}:${(fs.captives || []).length}`;
+    onHostMigrate(game, isNowHost) {
+      if (isNowHost) FortressMod.discardFormerHostJobs(game);
     },
     serializeHost(game) {
       const fs = game?.stats?.fortressState;
       if (!isPlainObject(fs)) return null;
       return {
         version: 1,
-        activeDepth: Number.isInteger(fs.activeDepth) ? fs.activeDepth : 0,
+
+        depths: FortressMod.sharedDepthEdits(game),
         nextId: Number.isSafeInteger(fs.nextId) ? fs.nextId : 1,
         stairs: isPlainObject(fs.stairs) ? JSON.parse(JSON.stringify(fs.stairs)) : {},
         engravings: Array.isArray(fs.engravings) ? fs.engravings.slice(-64) : [],
@@ -2475,8 +2588,10 @@ function registerBuiltInSyncChannels() {
       game.stats.fortressState = {
         ...prev,
         ...JSON.parse(JSON.stringify(data)),
+        activeDepth: prev.activeDepth ?? game.activeDepth ?? 0,
         depths: isPlainObject(prev.depths) ? prev.depths : {},
       };
+      FortressMod.syncDepthEdits(game, data.depths);
       const cavern = game.worlds?.cavern;
       if (cavern && Array.isArray(data.engravings)) {
         for (const entry of data.engravings) {
@@ -2791,7 +2906,7 @@ function packCompactBuilding(b) {
   if (typeof b.open === 'boolean') out.open = b.open;
   if (b.locked) out.locked = true;
   if (b.armed === false) out.armed = false;
-  if (Array.isArray(b.queue) && b.queue.length > 0) out.queue = b.queue.slice(0, 16);
+  if (Array.isArray(b.queue) && b.queue.length > 0) out.queue = b.queue.slice(0, 32);
   if (typeof b.opStatus === 'string' && b.opStatus && b.opStatus !== 'idle') out.opStatus = b.opStatus;
   return out;
 }
@@ -2959,7 +3074,7 @@ export function serializeCompactModifiedTiles(world, opts = {}) {
   const appendList = (src) => {
     for (let i = 0; i < src.length; i++) {
       const row = src[i];
-      const len = JSON.stringify(row).length + 1;
+      const len = jsonBytes(row) + 1;
       if (bytes + len > maxBytes) break;
       bytes += len;
       out.push(row);
@@ -3006,15 +3121,15 @@ export function buildHostFullSnapshot(game, opts = {}) {
     tilesCavern: [],
   };
 
-  const shellBytes = JSON.stringify(baseShell).length;
-  const remainingBudget = Math.max(8192, maxBytes - shellBytes - 512);
+  const shellBytes = jsonBytes(baseShell);
+  const remainingBudget = Math.max(0, maxBytes - shellBytes - 512);
   const cavernCap = game?.worlds?.cavern ? Math.floor(remainingBudget * 0.30) : 0;
-  baseShell.tilesCavern = game?.worlds?.cavern
+  baseShell.tilesCavern = game?.worlds?.cavern && cavernCap > 2
     ? serializeCompactModifiedTiles(game.worlds.cavern, { maxBytes: cavernCap })
     : [];
-  const actualCavernBytes = JSON.stringify(baseShell.tilesCavern).length;
-  const surfaceBudget = Math.max(4096, remainingBudget - actualCavernBytes);
-  baseShell.tilesSurface = game?.worlds?.surface
+  const actualCavernBytes = jsonBytes(baseShell.tilesCavern);
+  const surfaceBudget = remainingBudget - actualCavernBytes;
+  baseShell.tilesSurface = game?.worlds?.surface && surfaceBudget > 2
     ? serializeCompactModifiedTiles(game.worlds.surface, { maxBytes: surfaceBudget })
     : [];
 
@@ -3294,10 +3409,10 @@ export function handleIncomingRpcReq(game, msg) {
   const args = isPlainObject(payload.args)
     ? payload.args
     : (isPlainObject(payload.payload) ? payload.payload : {});
-  const fromPlayerId = cleanText(payload.fromPlayerId || msg.playerId || '', '', 64);
+  const fromPlayerId = cleanText(msg.playerId || payload.fromPlayerId || '', '', 64);
   const fromNickname = cleanText(payload.fromNickname || msg.nickname || '仙友', '仙友', 24);
 
-  if (!reqId || !cmdId) {
+  if (!reqId || !cmdId || !fromPlayerId || fromPlayerId === game.multiplayer?.playerId) {
     return { ok: false, reason: 'invalid_rpc_envelope' };
   }
   if (hasForbiddenKeyDeep(args)) {
@@ -3440,6 +3555,9 @@ export function handleIncomingRpcAck(game, msg) {
 
   const st = ensureNetAuthorityState(game);
   const pending = st.pendingRpcs.get(reqId);
+  if (pending && payload.cmdId && pending.cmdId !== payload.cmdId) {
+    return { ok: false, reason: 'wrong_command', reqId };
+  }
   if (!pending) {
     return { ok: false, reason: 'unknown_or_duplicate_ack', reqId };
   }
@@ -3461,6 +3579,9 @@ export function handleIncomingRpcAck(game, msg) {
       : (Array.isArray(payload.grantItems) ? payload.grantItems : null);
     if (grants && grants.length > 0) {
       creditLocalInventory(game, grants);
+      for (const grant of grants) {
+        SandboxFusion.blendFreshnessOnGain(game, grant.itemId, grant.quantity ?? grant.qty);
+      }
     }
     if (typeof pending.def?.applyAck === 'function') {
       try {
@@ -3524,13 +3645,16 @@ export function handleIncomingStateSync(game, msg) {
   }
 
   const applied = [];
+  const st = ensureNetAuthorityState(game);
   const meta = { rev: Number(payload.rev) || 0, ts: Number(payload.ts) || Date.now(), fromSnapshot: false };
   for (const [chId, chData] of Object.entries(channelsMap)) {
     if (FORBIDDEN_KEYS.has(chId) || chData === null || chData === undefined) continue;
     const ch = CoreRegistry.getSyncChannel(chId);
     if (!ch) continue;
     try {
+      if (meta.rev > 0 && meta.rev <= (st.receivedRevs.get(chId) || 0)) continue;
       ch.hydrateGuest(game, chData, { ...meta, channelId: chId });
+      if (meta.rev > 0) st.receivedRevs.set(chId, meta.rev);
       applied.push(chId);
     } catch (err) {
       console.error(`[NetAuthority] hydrateGuest error for channel "${chId}":`, err);
@@ -3562,7 +3686,12 @@ export function handleIncomingHostSnapshot(game, msg) {
   if (msg.playerId && mp?.hostId && msg.playerId !== mp.hostId) {
     return { ok: false, reason: 'untrusted_snapshot_sender' };
   }
-  return applyGuestFullSnapshot(game, msg);
+  const st = ensureNetAuthorityState(game);
+  const rev = Number((msg.payload || msg).rev);
+  if (rev > 0 && rev <= (st.lastHostSnapshotRev || 0)) return { ok: false, reason: 'stale_snapshot' };
+  const result = applyGuestFullSnapshot(game, msg);
+  if (result.ok && rev > 0) st.lastHostSnapshotRev = rev;
+  return result;
 }
 
 export function handleCoopDropSpawn(game, msg) {
@@ -3650,6 +3779,22 @@ export function handleCoopDropClaimAck(game, payloadOrMsg) {
   return { ok: true, accepted: true, granted, dropId, winnerPlayerId };
 }
 
+export function cancelGuestRequests(game, targetHostId = '', reason = 'room_left') {
+  const st = ensureNetAuthorityState(game);
+  let refundedCount = 0;
+  for (const [reqId, pending] of Array.from(st.pendingRpcs.entries())) {
+    if (!targetHostId || !pending.targetHostId || pending.targetHostId === targetHostId) {
+      st.pendingRpcs.delete(reqId);
+      if (refundGuestEscrow(game, reqId)) refundedCount += 1;
+      const failRes = { ok: false, reason, reqId };
+      try { pending.onAck?.(failRes); } catch (_) {}
+      try { pending.resolve?.(failRes); } catch (_) {}
+    }
+  }
+  refundedCount += refundAllGuestEscrowsForHost(game, targetHostId);
+  return refundedCount;
+}
+
 export function onHostMigrated(game, info = {}) {
   if (!game || typeof game !== 'object') {
     return { ok: false, refundedCount: 0, wasHost: false, isNowHost: false };
@@ -3660,17 +3805,9 @@ export function onHostMigrated(game, info = {}) {
   const st = ensureNetAuthorityState(game);
 
   // 1) 退还并清理指向旧房主的全部待回执托管物品与挂起 RPC
-  let refundedCount = 0;
-  for (const [reqId, pending] of Array.from(st.pendingRpcs.entries())) {
-    if (!prevHostId || !pending.targetHostId || pending.targetHostId === prevHostId) {
-      st.pendingRpcs.delete(reqId);
-      if (refundGuestEscrow(game, reqId)) refundedCount += 1;
-      const failRes = { ok: false, reason: 'host_migrated', reqId };
-      try { pending.onAck?.(failRes); } catch (_) {}
-      try { pending.resolve?.(failRes); } catch (_) {}
-    }
-  }
-  refundedCount += refundAllGuestEscrowsForHost(game, prevHostId);
+  st.receivedRevs.clear();
+  st.lastHostSnapshotRev = 0;
+  const refundedCount = cancelGuestRequests(game, prevHostId, 'host_migrated');
 
   // 2) 通知全部同步通道处理房主变更
   for (const ch of CoreRegistry.listSyncChannels()) {
@@ -3775,6 +3912,8 @@ export const BUILTIN_NET_COMMANDS = Object.freeze([
   'ranching:set_slaughter_limit',
   'ranching:mark_hunt',
   'ranching:butcher',
+  'ranching:feed',
+  'ranching:tranq',
   'ranching:damage_beast',
   'ranching:slaughter',
   'artisan:load',
@@ -3792,8 +3931,12 @@ export const BUILTIN_NET_COMMANDS = Object.freeze([
   'fusion:upgrade_tool',
   'fusion:engrave_rune',
   'fusion:fuse_relic',
+  'economy:accept_contract',
+  'economy:settle_contract',
   'economy:shipping_add',
   'economy:shipping_remove',
+  'fortress:travel',
+  'fortress:harvest_depth',
   'fortress:pull_lever',
   'fortress:link_lever',
   'fortress:craft_magma',

@@ -9,6 +9,7 @@
 //   7. SaveMigrator (v1->v5 增量前向迁移、受控 save.ext 读写与未加载 Mod 保全、server.py 后端强校验兼容、纯 JSON Mod 包加载)
 //   8. scripts/sync_manifest.mjs --check 全端白名单零漂移 + 新模块零 Emoji / 零外部游戏名纯净度强校验
 
+import { PYTHON_BIN } from './python_bin.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -528,7 +529,7 @@ test('SaveMigrator upgrades v1->v5, isolates & persists save.ext, passes server.
     'ok2, _ = server._validate_lingshu_save(bad)',
     'print(json.dumps({"okValid": ok1, "msgValid": msg1, "okInvalid": ok2}))',
   ].join('; ');
-  const pyOut = execFileSync('python', ['-c', pyScript], {
+  const pyOut = execFileSync(PYTHON_BIN, ['-c', pyScript], {
     cwd: ROOT,
     input: JSON.stringify(validSaveForPython),
     encoding: 'utf8',

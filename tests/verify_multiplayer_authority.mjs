@@ -9,6 +9,7 @@
 //   7. Live WebSocket 5Hz `enemy_sync` & 60FPS Guest Interpolation + Atomic `coop_drop_claim`
 //   8. Live WebSocket Co-op 6-Floor Secret Realm & Co-op 360-Deg Space Battle Dual-Role Settlement
 
+import { PYTHON_BIN } from './python_bin.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -28,6 +29,8 @@ import * as FarmEconomy from '../js/farmEconomy.js';
 import * as SandboxFusion from '../js/sandboxFusion.js';
 import * as NetAuthority from '../js/netAuthority.js';
 import * as RealmMod from '../js/realm.js';
+import '../js/worldDepthAndAi.js';
+import * as Research from '../js/researchSystem.js';
 import * as SpaceBattleMod from '../js/spacebattle.js';
 import { CoopRoom } from '../coop_worker/src/index.js';
 
@@ -35,8 +38,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
-const PREFERRED_PYTHON = 'C:\\Users\\ZhangDian\\AppData\\Local\\Python\\bin\\python.exe';
-const PYTHON_BIN = fs.existsSync(PREFERRED_PYTHON) ? PREFERRED_PYTHON : 'python';
 
 let passedGroups = 0;
 async function runGroup(title, fn) {
@@ -755,6 +756,15 @@ async function main() {
         await room.webSocketMessage(guestClient.server, JSON.stringify(frame));
       }
       assert.equal(hostClient.inbox.length, 0, 'Guest-sent host-only frames must be dropped by server');
+      await room.webSocketMessage(hostClient.server, JSON.stringify({
+        type: 'action', kind: 'enemy_sync', payload: { rev: 2, layers: {
+          cavern_z2: [['fungus1', 'cavern_spider', 140, 160, 0, 0, 25, 100, 1, 0, '']],
+          cavern_z3: [['magma1', 'magma_crab', 140, 160, 0, 0, 25, 100, 1, 0, '']],
+        } },
+      }));
+      const deep = guestClient.inbox.find(m => m.kind === 'enemy_sync')?.payload?.layers;
+      assert.equal(deep?.cavern_z2?.[0]?.[0], 'fungus1');
+      assert.equal(deep?.cavern_z3?.[0]?.[0], 'magma1');
 
       // Anti-spoof: coop_rpc_req always overwrites spoofed fromPlayerId & strips isHost/authoritative
       await room.webSocketMessage(guestClient.server, JSON.stringify({
@@ -1082,6 +1092,32 @@ async function main() {
       assert.equal(guestGame.inv.spirit_stone, 16, 'Guest balance must stay unchanged on overdraft');
     });
 
+    await runGroup('Live guest wonder, teleport and research state', async () => {
+      Object.assign(guestGame.inv, { iron: 30, copper: 20 });
+      const hostInv = structuredClone(hostGame.inv);
+      const hostX = hostGame.player.x;
+      const upgrade = await dispatchRpcAsync(guestGame, 'wonder:upgrade_sanctuary', { landmarkId: 'sword_tomb' });
+      assert.equal(upgrade.ok, true, JSON.stringify(upgrade));
+      await guestClient.waitFor(m => m.kind === 'coop_state_sync' && m.payload?.channels?.world_depth?.tiers?.sword_tomb === 1);
+      assert.equal(guestGame.worldDepth.tiers.sword_tomb, 1);
+      assert.equal(guestGame.inv.iron, 14);
+      assert.equal(guestGame.inv.spirit_stone, 8);
+      guestGame.player.x = 777;
+      const tp = await dispatchRpcAsync(guestGame, 'wonder:teleport', { landmarkId: 'sect_home' });
+      assert.equal(tp.ok, true, JSON.stringify(tp));
+      assert.equal(guestGame.player.x, tp.x);
+      assert.equal(hostGame.player.x, hostX);
+      assert.deepEqual(hostGame.inv, hostInv);
+      const pick = await dispatchRpcAsync(guestGame, 'research:select', { techId: 'agriculture' });
+      assert.equal(pick.ok, true, JSON.stringify(pick));
+      await guestClient.waitFor(m => m.kind === 'coop_state_sync' && m.payload?.channels?.research?.active === 'agriculture');
+      assert.equal(guestGame.research.activeTechId, 'agriculture');
+      Research.contributeResearchWork(hostGame, 'research_bench', 7);
+      NetAuthority.flushDirtySyncChannels(hostGame, { force: true });
+      await guestClient.waitFor(m => m.kind === 'coop_state_sync' && m.payload?.channels?.research?.progress?.agriculture > 0);
+      assert.ok(guestGame.research.progress.agriculture > 0);
+    });
+
     // =======================================================================
     // Group 5: Live WebSocket >300-Tile `host_snapshot` (320 Tiles) & LateJoiner
     // =======================================================================
@@ -1149,6 +1185,9 @@ async function main() {
         assert.ok(t?.tilled && t?.crop?.id === 'rice' && t?.crop?.quality === 'silver', `Tile (${tx},${ty}) must converge cleanly`);
       }
       assert.equal(lateGame.coopTreasury.items.spirit_stone, 9, 'LateJoiner Shared Treasury must converge cleanly');
+      assert.equal(lateGame.worldDepth.tiers.sword_tomb, 1);
+      assert.equal(lateGame.research.activeTechId, 'agriculture');
+      assert.equal(lateGame.research.progress.agriculture, guestGame.research.progress.agriculture);
     });
 
     // =======================================================================
@@ -1188,6 +1227,8 @@ async function main() {
       assert.equal(guestGame._coopSaveIsolated, true, '_coopSaveIsolated MUST stay true after promotion');
       assert.equal(NetAuthority.isAuthoritativeHost(guestGame), true, 'Promoted Guest must unlock isAuthoritativeHost === true');
       assert.equal(guestGame.inv.wood, 20, 'Stale escrow targeted at disconnected Host must auto-refund');
+      assert.equal(guestGame.worldDepth.tiers.sword_tomb, 1);
+      assert.ok(guestGame.research.progress.agriculture > 0);
 
       // Sync LateJoiner's hostId pointer and ensure promoted Guest executes LateJoiner's subsequent RPC!
       lateGame.multiplayer.hostId = lateHostChanged.hostId;
@@ -1214,8 +1255,10 @@ async function main() {
       mobEn.hp = 90;
       mobEn.maxHp = 120;
       guestGame.enemies.surface = [bossEn, mobEn];
+      guestGame.enemies.cavern_z2 = [Entities.createEnemy('cavern_spider', 250, 150, 1, { netId: 'deep_spider' })];
+      guestGame.enemies.cavern_z3 = [Entities.createEnemy('magma_crab', 250, 150, 1, { netId: 'deep_crab' })];
 
-      const sent1 = NetAuthority.broadcastEnemySync(guestGame);
+      const sent1 = NetAuthority.broadcastEnemySync(guestGame, { layers: ['surface', 'cavern_z2', 'cavern_z3'] });
       assert.equal(sent1, true);
       await lateClient.waitFor(
         (m) => m.type === 'action'
@@ -1224,6 +1267,8 @@ async function main() {
           && m.payload.layers.surface.length === 2
       );
       assert.equal(lateGame.enemies.surface.length, 2, 'LateJoiner must receive both synced enemies');
+      assert.equal(lateGame.enemies.cavern_z2[0].netId, 'deep_spider');
+      assert.equal(lateGame.enemies.cavern_z3[0].netId, 'deep_crab');
       const syncedBoss = lateGame.enemies.surface.find((e) => e.netId === 'boss_sync_1');
       assert.ok(syncedBoss && syncedBoss.isBoss === true && syncedBoss.hp === 800);
 
@@ -1388,6 +1433,23 @@ async function main() {
         assert.equal(t3.role, 'flagship_gunner');
 
         // Live space_fire: turret damage + Shield Overdrive (+18%)
+        const priorHostWallet = structuredClone(guestGame.inv);
+        Object.assign(lateGame.inv, { mech_core: 2, battery: 2 });
+        for (const sb of [hostSb, lateGame.spaceBattle]) {
+          if (sb.apex) sb.apex.freeReinforceCharges = 0;
+          if (sb.cosmicLaws?.effects) sb.cosmicLaws.effects.reinforceDiscount = 1;
+          sb.flagship.gCd = 0;
+        }
+        const stale = await dispatchRpcAsync(lateGame, 'space:reinforce', { battleId: 'stale' });
+        assert.equal(stale.ok, false);
+        assert.equal(lateGame.inv.battery, 2);
+        const support = await dispatchRpcAsync(lateGame, 'space:reinforce', { battleId });
+        assert.equal(support.ok, true, JSON.stringify(support));
+        assert.deepEqual(guestGame.inv, priorHostWallet);
+        assert.equal(lateGame.inv.mech_core, 1);
+        assert.equal(lateGame.inv.battery || 0, 0);
+        assert.ok(hostSb.flagship.gCd > 0);
+
         const bossHpBefore = hostSb.boss.hp + hostSb.boss.shield;
         hostSb.flagship.shield = Math.max(0, hostSb.flagship.maxShield - 200);
         const flagShieldBefore = hostSb.flagship.shield;
@@ -1446,7 +1508,7 @@ async function main() {
       }
     });
 
-    console.log(`\nALL ${passedGroups}/8 MULTIPLAYER AUTHORITY & SECURITY TEST GROUPS PASSED!`);
+    console.log(`\nALL ${passedGroups}/9 MULTIPLAYER AUTHORITY & SECURITY TEST GROUPS PASSED!`);
   } catch (err) {
     if (serverStderr) {
       console.error('[server.py stderr]\n', serverStderr);

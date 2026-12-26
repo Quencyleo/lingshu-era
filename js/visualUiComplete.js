@@ -1140,7 +1140,14 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
           b.className = 'btn-primary btn-sm';
           b.textContent = `签约承接【${offer.title}】`;
           b.addEventListener('click', () => {
-            if (FarmEconomy.acceptContract?.(g, offer.id)?.ok) { g.audio?.play?.('coin'); g.toast?.(`已承接契约【${offer.title}】`, 'good'); }
+            const result = CoreRegistry.dispatchNetCommand(g, 'economy:accept_contract', { offerId: offer.id }, {
+              onAck(reply) {
+                g.toast?.(reply.ok ? '契约已承接' : '契约已变更，请重新选择', reply.ok ? 'good' : 'warn');
+                if (!reply.ok && ui.currentModal === 'market') ui.renderModal?.();
+              },
+            });
+            if (result.pending) return;
+            if (result.ok && !result.pending) { g.audio?.play?.('coin'); g.toast?.(`已承接契约【${offer.title}】`, 'good'); }
             ui.renderModal?.();
           });
         } else if (offer.status === 'accepted') {
@@ -1149,7 +1156,13 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
           b.disabled = !ok;
           b.textContent = ok ? `交付结清 (+${offer.payout}币)` : `自产不足 (${quote.eligibleStock || 0}/${offer.quantity})`;
           b.addEventListener('click', () => {
-            const res = FarmEconomy.settleContract?.(g, offer.id);
+            const res = CoreRegistry.dispatchNetCommand(g, 'economy:settle_contract', { offerId: offer.id }, {
+              onAck(reply) {
+                g.toast?.(reply.ok ? '契约结清，入账 +' + reply.credits + ' 灵币' : '交付失败，已退还材料', reply.ok ? 'good' : 'warn');
+                if (!reply.ok && ui.currentModal === 'market') ui.renderModal?.();
+              },
+            });
+            if (res.pending) return;
             if (res?.ok) { g.audio?.play?.('gong'); g.toast?.(`契约结清，入账 +${res.credits} 灵币！`, 'good'); }
             ui.renderModal?.();
           });
@@ -2085,17 +2098,20 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
       const cands = [sp.food, 'rice', 'spirit_meal', 'meat', 'fish'].filter(Boolean);
       const fid = cands.find(k => Math.floor(Number(g.inv?.[k]) || 0) >= 1 && ITEMS[k]);
       if (!fid) { g.toast?.('缺少可投喂的灵稻、兽肉或仙膳', 'warn'); return; }
-      g.inv[fid] -= 1;
-      b.hp = Math.min(hpMax, hpCur + 45);
-      b.hunger = Math.min(100, (Number(b.hunger) || 70) + 35);
-      CoreOverhaul.reconcilePocketAndStorage(g);
-      g.audio?.play?.('harvest');
-      g.toast?.(`投喂【${ITEMS[fid].name}】，【${b.name || sp.name}】精神焕发！`, 'good');
-      ui.renderModal?.();
+      const finish = res => {
+        if (res.ok) {
+          CoreOverhaul.reconcilePocketAndStorage(g);
+          g.audio?.play?.('harvest');
+          g.toast?.('已投喂【' + ITEMS[fid].name + '】', 'good');
+        } else g.toast?.('投喂失败，请检查牲畜状态与库存。', 'warn');
+        ui.renderModal?.();
+      };
+      const res = CoreRegistry.dispatchNetCommand(g, 'ranching:feed', { beastId: b.id, foodId: fid, tamed: true }, { onAck: finish });
+      if (!res.pending) finish(res);
     });
 
     dock.querySelector('#vcSlaughterNowBtn')?.addEventListener('click', () => {
-      Ranching.slaughterBeast?.(g, b, { source: 'ui' });
+      CoreRegistry.dispatchNetCommand(g, 'ranching:slaughter', { beastId: b.id }, { onAck: () => ui.renderModal?.() });
       CoreOverhaul.reconcilePocketAndStorage(g);
       ui.renderModal?.();
     });
@@ -3402,7 +3418,7 @@ function _renderWorkBillsAstrolabe(ui, bodyEl, g) {
           () => SandboxFusion.addWorkBill(g, rec.id, { mode: modeVal, target: tgtVal }),
           (res) => {
             if (res?.ok) {
-              g.toast?.(`已下达【${rec.name}】自动排产工单！`, 'good');
+              g.toast?.(`已下达【${rec.name}】工单${res.bill?.shared ? '，原料和产物使用共享金库' : ''}`, 'good');
               if (res.bill?.id) ui._vcBillSel = { kind: 'bill', id: res.bill.id };
             } else g.toast?.('工单数量已达上限或条件未满足', 'warn');
             ui.renderModal?.();

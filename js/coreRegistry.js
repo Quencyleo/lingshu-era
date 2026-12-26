@@ -972,7 +972,9 @@ export function registerNetCommand(id, spec, opts = {}) {
       applyAck: spec.applyAck || null,
       prepareGuestEscrow: spec.prepareGuestEscrow || null,
       domain: typeof spec.domain === 'string' && spec.domain.trim() ? spec.domain.trim() : fallbackDomain,
-      allowGuest: spec.allowGuest !== false,
+      // Actor-local commands never cross the transport or accept remote execution.
+      actorLocal: spec.actorLocal === true,
+      allowGuest: !spec.actorLocal && spec.allowGuest !== false,
       rateLimitMs,
       syncChannel: typeof spec.syncChannel === 'string' && spec.syncChannel.trim() ? spec.syncChannel.trim() : null,
       allowWhilePaused: Boolean(spec.allowWhilePaused),
@@ -997,6 +999,27 @@ export function listNetCommands(filter = null) {
   });
 }
 
+// Save isolation is independent of simulation authority after a host transfer.
+export function hasSimulationAuthority(game) {
+  if (!game || typeof game !== 'object' || game.isHost === false) return false;
+  if (game.multiplayer?.connected) return game.multiplayer.isHost === true;
+  return !game._isCoopIsolatedWorld && !game._inCoopIsolatedWorld;
+}
+
+// Check the exact item totals, including split ledger lots, against a host-derived cost.
+export function matchesGuestEscrow(payload, cost) {
+  const remaining = new Map(Object.entries(cost));
+  const lots = payload?._escrowSummary ?? [];
+  if (!Array.isArray(lots)) return false;
+  for (const lot of lots) {
+    const n = remaining.get(lot?.itemId);
+    if (!n || !Number.isSafeInteger(lot.quantity) || lot.quantity <= 0 || lot.quantity > n) return false;
+    if (lot.quantity === n) remaining.delete(lot.itemId);
+    else remaining.set(lot.itemId, n - lot.quantity);
+  }
+  return remaining.size === 0;
+}
+
 export function dispatchNetCommand(game, id, payload = {}, opts = {}) {
   const def = registries.netCommand.get(id);
   if (!def) {
@@ -1005,7 +1028,9 @@ export function dispatchNetCommand(game, id, payload = {}, opts = {}) {
 
   const mp = game?.multiplayer || null;
   const isCoop = Boolean(mp?.connected);
-  const isHost = !isCoop || mp.isHost === true;
+  if (isCoop && mp._awaitingGuestWorld) return { ok: false, reason: 'world_not_ready' };
+  const isHost = hasSimulationAuthority(game);
+  if (!isHost && !isCoop) return { ok: false, reason: 'host_only' };
   const ctx = {
     commandId: id,
     actorId: (isCoop && mp.playerId) ? String(mp.playerId) : 'local',
@@ -1031,7 +1056,7 @@ export function dispatchNetCommand(game, id, payload = {}, opts = {}) {
     }
   }
 
-  if (!ctx.isCoop || (ctx.isHost && !opts?.forceRpc)) {
+  if (def.actorLocal || !ctx.isCoop || (ctx.isHost && !opts?.forceRpc)) {
     let rawRes;
     try {
       rawRes = def.executeHost(game, payload, ctx);
@@ -1039,7 +1064,7 @@ export function dispatchNetCommand(game, id, payload = {}, opts = {}) {
       console.error(`[CoreRegistry:netCommand] executeHost error for "${id}":`, err);
       return { ok: false, reason: 'execute_error', _mode: ctx.isCoop ? 'host' : 'solo' };
     }
-    const mode = ctx.isCoop ? 'host' : 'solo';
+    const mode = !ctx.isCoop ? 'solo' : (ctx.isHost ? 'host' : 'actor');
     const out = (rawRes && typeof rawRes === 'object' && !Array.isArray(rawRes))
       ? { ok: rawRes.ok !== false, ...rawRes, _mode: mode }
       : { ok: rawRes !== false, value: rawRes, _mode: mode };

@@ -135,9 +135,9 @@ const LAYER_ALIASES = Object.freeze({
   space_battle: 'space',
 });
 
-const ALLOWED_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'space', 'rift']);
-const ALLOWED_COMBAT_LAYERS = new Set(['surface', 'cavern', 'siege', 'realm', 'space', 'rift']);
-const ALLOWED_TILE_MUTATE_LAYERS = new Set(['surface', 'cavern']);
+const ALLOWED_LAYERS = new Set(['surface', 'cavern', 'cavern_z2', 'cavern_z3', 'siege', 'realm', 'space', 'rift']);
+const ALLOWED_COMBAT_LAYERS = new Set(['surface', 'cavern', 'cavern_z2', 'cavern_z3', 'siege', 'realm', 'space', 'rift']);
+const ALLOWED_TILE_MUTATE_LAYERS = new Set(['surface', 'cavern', 'cavern_z2', 'cavern_z3']);
 const ALLOWED_ANIMS = new Set(['idle', 'walk', 'attack', 'dash', 'drive', 'sneak', 'cast', 'downed']);
 const ALLOWED_FACING_DIRS = new Set(['south', 'east', 'north', 'west']);
 const ALLOWED_SPACE_ROLES = new Set(['flagship', 'wingman', 'flagship_gunner']);

@@ -119,21 +119,22 @@ test('Stroke-time L-corner pruning, MAT.SPARKLE catchlight immunity, and sparse 
 // 3. Pooled static scratch arena boot benchmark (< 35ms JS CPU for 187 representative 64x80 sprites)
 test('Pooled static scratch arena executes 187-sprite finish workload within < 35ms budget', () => {
   installHeadlessCanvasShim({ inspect: false });
-  // Warm JIT across box25D, roof25D, and fused finish()
-  for (let i = 0; i < 40; i++) {
-    const wSurf = PK.createSurface(64, 80, { pooled: true });
-    wSurf.box25D(10, 40, 44, 34, 12, PK.PALETTES.stone, 1, PK.MAT.SOLID);
-    wSurf.roof25D(6, 16, 52, 26, PK.PALETTES.timber, 2, PK.MAT.SOLID);
-    wSurf.finish({ profile: 'building' });
-  }
-  const t0 = performance.now();
-  for (let i = 0; i < 187; i++) {
-    const s = PK.createSurface(64, 80, { pooled: true });
-    s.box25D(10, 40, 44, 34, 12, PK.PALETTES.stone, 1, PK.MAT.SOLID);
-    s.roof25D(6, 16, 52, 26, PK.PALETTES.timber, 2, PK.MAT.SOLID);
-    s.finish({ profile: 'building' });
-  }
-  const elapsedMs = performance.now() - t0;
+  // Separate compilation from the pooled steady-state budget and report all runs.
+  const measureBatch = () => {
+    const t0 = performance.now();
+    for (let i = 0; i < 187; i++) {
+      const s = PK.createSurface(64, 80, { pooled: true });
+      s.box25D(10, 40, 44, 34, 12, PK.PALETTES.stone, 1, PK.MAT.SOLID);
+      s.roof25D(6, 16, 52, 26, PK.PALETTES.timber, 2, PK.MAT.SOLID);
+      s.finish({ profile: 'building' });
+    }
+    return performance.now() - t0;
+  };
+  const firstMs = measureBatch();
+  const samples = Array.from({ length: 7 }, measureBatch);
+  const elapsedMs = [...samples].sort((a, b) => a - b)[3];
+  console.log('  -> first batch ' + firstMs.toFixed(2) + ' ms, samples ' +
+    samples.map(ms => ms.toFixed(2)).join(', ') + ' ms');
   // Also verify end-to-end makeHdSprite canvas metadata output
   const sampleCanvas = PK.makeHdSprite(64, 80, 32, 40, (s) => {
     s.box25D(10, 40, 44, 34, 12, PK.PALETTES.stone, 1, PK.MAT.SOLID);
@@ -146,7 +147,7 @@ test('Pooled static scratch arena executes 187-sprite finish workload within < 3
   assert.equal(sampleCanvas.hdScale, 2);
   assert.equal(sampleCanvas._emissiveCanvas, null);
   globalThis.__LINGSHU_PIXEL_INSPECT__ = true;
-  console.log(`  -> 187-sprite pooled PixelSurface draw+finish: ${elapsedMs.toFixed(2)} ms`);
+  console.log(`  -> 187-sprite pooled PixelSurface median draw+finish: ${elapsedMs.toFixed(2)} ms`);
   assert.ok(elapsedMs < 35, `Expected 187-sprite pooled draw+finish < 35ms, got ${elapsedMs.toFixed(2)}ms`);
 });
 

@@ -345,7 +345,7 @@ export class ColonyHudController {
     this.depthButtons = {};
     for (const [z, lbl] of [[0, '地表 Z0'], [-1, '岩穴 Z-1'], [-2, '菌林 Z-2'], [-3, '熔岩 Z-3']]) {
       const btn = button(this.depthBar, 'ch-btn sm', lbl, () => {
-        const res = DwarfFortress.switchCavernDepth(this.game, z);
+        const res = DwarfFortress.requestDepthTravel(this.game, z);
         if (!res?.ok && res?.reason) {
           this.game.toast?.((res.reason === 'stair_required' || res.reason === 'stairs_required') ? '需在本层建造【旋转楼梯】方可继续深入地底' : '当前无法切换该地层', 'warn');
         } else {
@@ -877,14 +877,14 @@ export class ColonyHudController {
       if (b.id === 'spiral_stair') {
         action('下潜一层', () => {
           const curZ = layer(g) === 'surface' ? 0 : (layer(g) === 'cavern' ? -1 : (layer(g) === 'cavern_z2' ? -2 : -3));
-          const res = DwarfFortress.switchCavernDepth(g, Math.max(-3, curZ - 1));
+          const res = DwarfFortress.requestDepthTravel(g, Math.max(-3, curZ - 1));
           if (!res?.ok) g.toast?.('已达最深地层或需楼梯通道', 'warn');
           else g.audio?.play?.('click');
           this.update();
         }, 'primary');
         action('上行一层', () => {
           const curZ = layer(g) === 'surface' ? 0 : (layer(g) === 'cavern' ? -1 : (layer(g) === 'cavern_z2' ? -2 : -3));
-          const res = DwarfFortress.switchCavernDepth(g, Math.min(0, curZ + 1));
+          const res = DwarfFortress.requestDepthTravel(g, Math.min(0, curZ + 1));
           if (res?.ok) g.audio?.play?.('click');
           this.update();
         });
@@ -898,9 +898,9 @@ export class ColonyHudController {
             const onRes = (res) => {
               if (res?.ok) {
                 g.audio?.play?.('craft');
-                g.toast?.(`已排入免燃料地热队列：${btnLbl}`, 'good');
+                g.toast?.(`已排入免燃料地热队列：${btnLbl}${isCoopGuest(g) ? '，原料和产物使用共享金库' : ''}`, 'good');
               } else {
-                g.toast?.(res?.reason === 'magma_required' ? '请将地热炉建造在岩浆池相邻格方可免燃料运转' : '原料库存不足', 'warn');
+                g.toast?.(res?.reason === 'no_magma' ? '请将地热炉建造在岩浆池相邻格方可免燃料运转' : '原料库存不足', 'warn');
               }
               this.refreshInspector();
             };

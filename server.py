@@ -49,7 +49,7 @@ FEEDBACK_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_PORT = int(os.environ.get("LINGSHU_PORT", "8765"))
 DEFAULT_HOST = os.environ.get("LINGSHU_HOST", "0.0.0.0")
-ADMIN_KEY = os.environ.get("LINGSHU_ADMIN_KEY", "070710")
+ADMIN_KEY = os.environ.get("LINGSHU_ADMIN_KEY", "").strip()
 ALLOW_PUBLIC_LLM = os.environ.get("LINGSHU_ALLOW_PUBLIC_LLM", "0").strip().lower() in ("1", "true", "yes", "on")
 
 MAX_SAVE_BYTES = 5 * 1024 * 1024        # 5 MB per save slot
@@ -67,15 +67,15 @@ ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
     "achievements.js", "anatomy.js", "armory.js", "arsenalCatalog.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js", "bossPatterns.js",
-    "characterAppearance.js", "colonyHud.js", "colonySim.js", "colonyZones.js", "combatAnim.js", "config.js", "coreOverhaul.js", "coreRegistry.js", "cosmos.js",
-    "devBotPeer.js", "devconsole.js", "dwarfFortress.js", "ecology.js", "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js",
-    "factory.js", "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js", "gpuRenderer.js",
-    "hdBuildingsIndustry.js", "hdBuildingsSect.js", "hdSprites.js", "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js", "llm.js",
-    "logisticsOverlay.js", "megastructures.js", "multiplayer.js", "netAuthority.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelKernel.js",
-    "planetGlobe.js", "portraits.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js",
-    "researchSystem.js", "resonance.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "starportIndustry.js",
-    "strategy.js", "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js", "visualUiComplete.js",
-    "visualUiOverhaul.js", "world.js", "worldDepthAndAi.js",
+    "characterAppearance.js", "colonyHud.js", "colonySim.js", "colonyZones.js", "combatAnim.js", "config.js", "coopProduction.js", "coreOverhaul.js", "coreRegistry.js",
+    "cosmos.js", "devBotPeer.js", "devconsole.js", "dwarfFortress.js", "ecology.js", "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js",
+    "factions.js", "factory.js", "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js",
+    "gpuRenderer.js", "hdBuildingsIndustry.js", "hdBuildingsSect.js", "hdSprites.js", "intro.js", "kinship.js", "landmarks.js", "livingWorld.js", "livingWorldSprites.js",
+    "llm.js", "logisticsOverlay.js", "megastructures.js", "multiplayer.js", "netAuthority.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js",
+    "pixelKernel.js", "planetGlobe.js", "portraits.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js",
+    "renderer.js", "researchSystem.js", "resonance.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js",
+    "starportIndustry.js", "strategy.js", "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js",
+    "visualUiComplete.js", "visualUiOverhaul.js", "world.js", "worldDepthAndAi.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -2696,9 +2696,9 @@ _COOP_LAYER_ALIASES = {
     "secret_realm": "realm",
     "space_battle": "space",
 }
-_COOP_ALLOWED_LAYERS = frozenset(("surface", "cavern", "siege", "realm", "space", "rift"))
-_COOP_ALLOWED_COMBAT_LAYERS = frozenset(("surface", "cavern", "siege", "realm", "space", "rift"))
-_COOP_ALLOWED_TILE_MUTATE_LAYERS = frozenset(("surface", "cavern"))
+_COOP_ALLOWED_LAYERS = frozenset(("surface", "cavern", "cavern_z2", "cavern_z3", "siege", "realm", "space", "rift"))
+_COOP_ALLOWED_COMBAT_LAYERS = frozenset(("surface", "cavern", "cavern_z2", "cavern_z3", "siege", "realm", "space", "rift"))
+_COOP_ALLOWED_TILE_MUTATE_LAYERS = frozenset(("surface", "cavern", "cavern_z2", "cavern_z3"))
 _COOP_ALLOWED_ANIMS = frozenset(("idle", "walk", "attack", "dash", "drive", "sneak", "cast", "downed"))
 _COOP_ALLOWED_FACING_DIRS = frozenset(("south", "east", "north", "west"))
 _COOP_ALLOWED_SPACE_ROLES = frozenset(("flagship", "wingman", "flagship_gunner"))
@@ -6349,7 +6349,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             health_payload = {
                 "ok": True,
                 "game": "LingShu Era",
-                "version": "5.0.0",
+                "version": "6.2.0",
                 "coreJsCount": len(CORE_JS_MODULES),
                 "vendorJsCount": len(VENDOR_JS_MODULES),
                 "schemaVersion": _MAX_SCHEMA_VERSION,
@@ -6437,8 +6437,8 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/feedback":
-            supplied_key = (qs.get("key", [""])[0] or self.headers.get("X-Admin-Key") or "").strip()
-            if not hmac.compare_digest(supplied_key, ADMIN_KEY):
+            supplied_key = (self.headers.get("X-Admin-Key") or "").strip()
+            if not ADMIN_KEY or not hmac.compare_digest(supplied_key.encode("utf-8"), ADMIN_KEY.encode("utf-8")):
                 self._send_json(401, {"ok": False, "error": "管理口令错误"})
                 return
             records = _read_feedback_records()
@@ -6563,7 +6563,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                 return
             raw_key = body.get("key", "")
             supplied = raw_key.strip() if isinstance(raw_key, str) else ""
-            if not hmac.compare_digest(supplied.encode("utf-8"), ADMIN_KEY.encode("utf-8")):
+            if not ADMIN_KEY or not hmac.compare_digest(supplied.encode("utf-8"), ADMIN_KEY.encode("utf-8")):
                 _record_dev_auth_failure(client_ip)
                 self._send_json(403, {"ok": False, "error": "Invalid developer key"}, allow_gzip=False)
                 return
@@ -6721,12 +6721,14 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 body = self._read_json(MAX_FEEDBACK_BYTES)
-                content = str(body.get("content", "")).strip()
+                content = body.get("content") if isinstance(body, dict) else None
+                content = content.strip() if isinstance(content, str) else ""
                 if not content:
                     self._send_json(400, {"ok": False, "error": "请先填写具体意见或问题描述。"})
                     return
                 if len(content) > 4000:
-                    content = content[:4000]
+                    self._send_json(400, {"ok": False, "error": "反馈内容不能超过 4000 字。"})
+                    return
 
                 nickname = str(body.get("nickname", "")).strip()[:32] or "匿名道友"
                 category = str(body.get("category", "gameplay")).strip().lower()
@@ -6779,6 +6781,7 @@ class LingShuHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200, {
                     "ok": True,
                     "id": record["id"],
+                    "persisted": True,
                     "message": "感谢道友谏言，已送达开发者后台！",
                 })
             except OverflowError:

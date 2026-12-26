@@ -421,7 +421,7 @@ function clearStableTimer(mp) {
 function clearDeferredQueues(mp) {
   mp._deferredWorldSync = null;
   mp._sentFootprintCells = null;
-  mp._deferredWorldSync = null;
+  mp._awaitingGuestWorld = false;
   if (Array.isArray(mp._deferredActions)) mp._deferredActions.length = 0;
   else mp._deferredActions = [];
   if (Array.isArray(mp._deferredTileMutations)) mp._deferredTileMutations.length = 0;
@@ -513,6 +513,7 @@ function createEmptyMultiplayerState(game) {
     _manualLeave: false,
     _applyingRemote: false,
     _deferredWorldSync: null,
+    _awaitingGuestWorld: false,
     _deferredActions: [],
     _deferredTileMutations: [],
     _openedCrates: new Set(),
@@ -748,10 +749,7 @@ function scheduleReconnect(game, mp) {
     return;
   }
   if (mp._reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-    clearReconnectTimer(mp);
-    clearStableTimer(mp);
-    mp.reconnecting = false;
-    mp.active = false;
+    leaveRoom(game, { silent: true });
     mp.lastError = '联机房间重连超时，已安全切回单人游玩';
     game?.toast?.('[联机] 联机重连超时，已自动切回单人模式（存档不受影响）', 'warn');
     return;
@@ -911,8 +909,8 @@ function openRoomSocket(game, mp, roomCode, nickname) {
       mp.active = false;
       mp.reconnecting = false;
       if (code === 1008) {
+        leaveRoom(game, { silent: true });
         mp.lastError = '房间已满或被拒绝加入';
-        mp.roomCode = '';
       }
       return;
     }
@@ -985,7 +983,7 @@ export function initMultiplayer(game, opts = {}) {
 
   // v3.5.0 权威命令总线与终局直发通道（绕过 _applyingRemote，允许暂停态控制/回执帧）
   mp.sendAuthorityAction = (kind, payload = {}, sendOpts = {}) => {
-    if (!mp || !mp.connected || typeof kind !== 'string' || !kind) return false;
+    if (!mp || !mp.connected || mp._awaitingGuestWorld || typeof kind !== 'string' || !kind) return false;
     if (isGameSessionInvalidated(game, mp)) {
       leaveRoom(game, { silent: true, skipRestore: true });
       return false;
@@ -1212,7 +1210,7 @@ export function leaveRoom(game, opts = {}) {
 
   const prevCode = mp.roomCode;
   const stashed = mp._stashedSoloState;
-  mp._stashedSoloState = null;
+  const wasIsolated = Boolean(stashed || game._coopSaveIsolated || game._inCoopIsolatedWorld || game._isCoopIsolatedWorld);
 
   mp.active = false;
   mp.connected = false;
@@ -1237,10 +1235,12 @@ export function leaveRoom(game, opts = {}) {
   mp._fallbackTried = false;
   mp._wsBaseOverride = '';
   mp._appliedPatchSeq = 0;
+  mp._lastPatchSeq = 0;
   mp._appliedWelcomePatches = false;
   mp._appliedWelcomeSnapshot = false;
   mp._lastApSig = '';
-  try { NetAuthority.refundAllGuestEscrowsForHost(game, ''); } catch (_) {}
+  NetAuthority.cancelGuestRequests(game);
+  if (prevCode) game._netAuthority = null;
   mp._openedCrates?.clear?.();
   mp._settledRiftLoot?.clear?.();
   mp._participatedRifts?.clear?.();
@@ -1264,9 +1264,14 @@ export function leaveRoom(game, opts = {}) {
     && !game._loadingSave
     && !game._inTitleScreen;
 
+  let restoredSolo = false;
   if (canRestoreSolo) {
     if (typeof game.exitCoopWorld === 'function') {
-      try { game.exitCoopWorld(mp, opts); } catch (_) {}
+      try {
+        restoredSolo = game.exitCoopWorld(mp, opts)?.restored === true;
+      } catch (err) {
+        console.error('[LingShu leaveRoom]', err);
+      }
     } else if (stashed && stashed.worlds) {
       game.worlds = stashed.worlds;
       if (Number.isFinite(stashed.day)) game.day = stashed.day;
@@ -1281,12 +1286,15 @@ export function leaveRoom(game, opts = {}) {
         game.player.x = stashed.playerPos.x;
         game.player.y = stashed.playerPos.y;
       }
+      restoredSolo = true;
     }
   }
+  if (restoredSolo || !canRestoreSolo) mp._stashedSoloState = null;
+  NetAuthority.ensureNetAuthorityState(game);
   if (game && typeof game === 'object') {
     game._inCoopIsolatedWorld = false;
     game._isCoopIsolatedWorld = false;
-    game._coopSaveIsolated = false;
+    game._coopSaveIsolated = wasIsolated && !restoredSolo;
     game.isHost = true;
     game._suppressGuestIndependentSpawns = false;
     game._coopWorldId = '';
@@ -1296,7 +1304,8 @@ export function leaveRoom(game, opts = {}) {
   }
 
   if (prevCode && !opts?.silent) {
-    game?.toast?.(`[联机] 已离开联机房间【${prevCode}】，继续畅玩单人修仙！`, 'info');
+    const message = game._coopSaveIsolated ? '当前世界将保留单人存档保护' : '已回到单人模式';
+    game?.toast?.(`[联机] 已离开联机房间【${prevCode}】，${message}`, 'info');
   }
   return { ok: true, leftRoom: prevCode };
 }
@@ -1384,7 +1393,9 @@ export function broadcastAction(game, kind, payload = {}) {
     return false;
   }
   const blockReason = getWorldMutationBlockReason(game);
-  const allowWhilePaused = kind === 'chat_bubble'
+  if (typeof kind !== 'string' || !kind || (mp._awaitingGuestWorld && kind !== 'chat_bubble')) return false;
+  const allowWhilePaused = (kind === 'tile_mutate' && mp.isHost && mp._processingHostCommand)
+    || kind === 'chat_bubble'
     || kind === 'revive_ack'
     || kind === 'gunner_seat_ack'
     || kind === 'vehicle_gunner_leave'
@@ -1401,7 +1412,6 @@ export function broadcastAction(game, kind, payload = {}) {
     || kind.startsWith('space_');
   if (blockReason === 'title_or_stopped' || blockReason === 'loading') return false;
   if (blockReason === 'paused' && !allowWhilePaused) return false;
-  if (typeof kind !== 'string' || !kind) return false;
 
   const base = (payload && typeof payload === 'object') ? { ...payload } : {};
   const layer = normalizeCoopLayer(base.layer || game?.activeLayer || 'surface');
@@ -1685,7 +1695,7 @@ function getOutgoingFootprint(world, cell, x = cell.x, y = cell.y) {
 
 // 入房前就已存在的建筑也会先被本地清除，随后才逐格上报。预存其占地以同步拆除。
 function rememberExistingFootprints(game) {
-  for (const world of [game.worlds?.surface, game.worlds?.cavern]) {
+  for (const world of [game.worlds?.surface, game.worlds?.cavern, game.worlds?.cavern_z2, game.worlds?.cavern_z3]) {
     if (!world) continue;
     WorldMod.forEachBuildingTile(world, anchor => {
       const cells = getOutgoingFootprint(world, anchor);
@@ -2338,16 +2348,17 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
     }
   }
 
+  // Executing a guest request creates new authoritative changes. Suppress echoes only
+  // when replaying those changes, so the host can publish tile updates immediately.
+  if (kind === 'coop_rpc_req') {
+    if (!mp.isHost || !verifyActionWorldIdentity(game, mp, payload)) return;
+    mp._processingHostCommand = true;
+    try { NetAuthority.handleIncomingRpcReq(game, msg); }
+    finally { mp._processingHostCommand = false; }
+    return;
+  }
   mp._applyingRemote = true;
   try {
-    // ---- Protocol v3.5 统一权威总线、敌怪同步、全量快照与地面赠礼 ----
-    if (kind === 'coop_rpc_req') {
-      if (mp.isHost) {
-        try { NetAuthority.handleIncomingRpcReq(game, msg); } catch (_) {}
-      }
-      return;
-    }
-
     if (kind === 'coop_rpc_ack') {
       if (!isHostTrustedAction(mp, msg, true)) return;
       try { NetAuthority.handleIncomingRpcAck(game, msg); } catch (_) {}
@@ -3150,6 +3161,18 @@ function handleCoopHostTransition(game, mp, prevHostId, wasHost) {
   }
 }
 
+function bindRoomVehicles(game, mp) {
+  // v3.2.3 #27/#28：入房/重连即重绑本机载具房主前缀并清理过期炮手席位
+  if (mp.playerId) {
+    try { VehiclesMod.rebindLocalVehicleOwners?.(game, mp.playerId); } catch (_) {}
+  }
+  const activePeerIds = Array.from(mp._remoteMap.keys());
+  try { VehiclesMod.reconcileGunnerSeatsOnNetworkEvent?.(game, activePeerIds); } catch (_) {}
+  if (mp.gunnerOwnerId && !mp._remoteMap.has(mp.gunnerOwnerId)) {
+    clearLocalGunnerState(mp);
+  }
+}
+
 export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
   const mp = initMultiplayer(game);
   if (!msg || typeof msg !== 'object') return;
@@ -3166,7 +3189,23 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
     return;
   }
 
+  // A paused join still has the solo world in memory. Replay room actions and
+  // host transitions in order only after the welcome world has been bound.
+  if (mp._awaitingGuestWorld && (type === 'action' || type === 'player_left' || type === 'player_joined' || type === 'host_changed')) {
+    if (type === 'action' && ['move', 'attack', 'shoot', 'enemy_sync'].includes(msg.kind)) return;
+    if (mp._deferredActions.length >= MAX_DEFERRED_ACTIONS) {
+      const idx = mp._deferredActions.findIndex(entry => entry.msg.type === 'action');
+      if (idx < 0) return;
+      mp._deferredActions.splice(idx, 1);
+    }
+    mp._deferredActions.push({ gen: mp._sessionGen, msg });
+    return;
+  }
+
   if (type === 'welcome') {
+    const prevHostId = mp.hostId;
+    const wasHost = mp.isHost;
+    const prevPlayerId = mp.playerId;
     mp.connected = true;
     mp.connecting = false;
     mp.reconnecting = false;
@@ -3195,14 +3234,10 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
     }
     syncRemoteArray(mp);
 
-    // v3.2.3 #27/#28：入房/重连即重绑本机载具房主前缀并清理过期炮手席位
-    if (mp.playerId) {
-      try { VehiclesMod.rebindLocalVehicleOwners?.(game, mp.playerId); } catch (_) {}
-    }
-    const activePeerIds = Array.from(mp._remoteMap.keys());
-    try { VehiclesMod.reconcileGunnerSeatsOnNetworkEvent?.(game, activePeerIds); } catch (_) {}
-    if (mp.gunnerOwnerId && !mp._remoteMap.has(mp.gunnerOwnerId)) {
-      clearLocalGunnerState(mp);
+    if (prevHostId && (mp.hostId !== prevHostId || mp.isHost !== wasHost)) {
+      handleCoopHostTransition(game, mp, prevHostId, wasHost);
+    } else if (prevPlayerId && mp.playerId !== prevPlayerId) {
+      NetAuthority.cancelGuestRequests(game, '', 'reconnected');
     }
 
     // P1-20：仅在收到 welcome 且稳定存活满 5 秒后才重置重连重试预算
@@ -3238,10 +3273,14 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
       if (blockReason === null) {
         reconcileGuestCoopWorld(game, mp, mp.worldMeta, mp._sessionGen);
       } else if (blockReason === 'paused') {
+        mp._awaitingGuestWorld = true;
         mp._deferredWorldSync = { gen: mp._sessionGen, msg: { kind: 'world_sync', payload: mp.worldMeta } };
       }
     }
-    if (blockReason === null || blockReason === 'paused') rememberExistingFootprints(game);
+    if (!mp._awaitingGuestWorld && (blockReason === null || blockReason === 'paused')) {
+      bindRoomVehicles(game, mp);
+      rememberExistingFootprints(game);
+    }
     return;
   }
 
@@ -3334,14 +3373,7 @@ export function handleIncomingCoopMessage(game, msg, expectedGen = null) {
   if (type === 'error') {
     mp.lastError = sanitizeText(String(msg.message || msg.code || '联机异常'), '联机异常', 64);
     if (msg.code === 'ROOM_FULL' || msg.code === 'INVALID_ROOM') {
-      mp._manualLeave = true;
-      clearReconnectTimer(mp);
-      clearStableTimer(mp);
-      mp.active = false;
-      mp.connected = false;
-      mp.connecting = false;
-      mp.reconnecting = false;
-      mp.roomCode = '';
+      leaveRoom(game, { silent: true });
     }
     game?.toast?.(`[联机] ${mp.lastError}`, 'warn');
   }
@@ -3377,6 +3409,11 @@ export function updateMultiplayer(game, rawDt = 0.016) {
     mp._deferredWorldSync = null;
     if (item && item.gen === mp._sessionGen && item.msg) {
       applyRemoteAction(game, mp, item.msg, true);
+      if (mp._awaitingGuestWorld) {
+        mp._awaitingGuestWorld = false;
+        bindRoomVehicles(game, mp);
+        rememberExistingFootprints(game);
+      }
     }
   }
   if (Array.isArray(mp._deferredTileMutations) && mp._deferredTileMutations.length > 0) {
@@ -3386,7 +3423,7 @@ export function updateMultiplayer(game, rawDt = 0.016) {
     const queue = mp._deferredActions.splice(0, mp._deferredActions.length);
     for (const item of queue) {
       if (item && item.gen === mp._sessionGen && item.msg) {
-        applyRemoteAction(game, mp, item.msg, true);
+        handleIncomingCoopMessage(game, item.msg, item.gen);
       }
     }
   }

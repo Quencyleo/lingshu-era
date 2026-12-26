@@ -169,7 +169,7 @@ export function syncAllTargets(options = {}) {
     name: manifest.name || 'lingshu-era',
     productName: manifest.productName || 'LingShuEra',
     version,
-    releaseLine: manifest.releaseLine || '6.0.0',
+    releaseLine: version,
     schemaVersion,
     cssFiles,
     vendorJsModules,
@@ -202,7 +202,7 @@ export function syncAllTargets(options = {}) {
   const nextServer = serverRaw.replace(
     /CORE_JS_MODULES\s*=\s*\([\s\S]*?\)/,
     buildPythonCoreJsTuple(modules, serverEol)
-  );
+  ).replace(/("version": ")[0-9]+\.[0-9]+\.[0-9]+(",\s*\n\s*"coreJsCount")/, `$1${version}$2`);
   applyOrCheck('server.py', serverRaw, nextServer, 'CORE_JS_MODULES drift');
 
   // 3. desktop/package.json
@@ -210,6 +210,13 @@ export function syncAllTargets(options = {}) {
   const pkgEol = detectEol(pkgRaw);
   const pkg = JSON.parse(pkgRaw);
   pkg.version = version;
+  pkg.description = pkg.description.replace(/v\d+\.\d+\.\d+/, 'v' + version);
+  const lockRaw = readUtf8('desktop/package-lock.json');
+  const lock = JSON.parse(lockRaw);
+  lock.version = version;
+  lock.packages[''].version = version;
+  const nextLock = normalizeEol(JSON.stringify(lock, null, 2) + '\n', detectEol(lockRaw));
+  applyOrCheck('desktop/package-lock.json', lockRaw, nextLock, 'desktop lock version drift');
   pkg.scripts = pkg.scripts || {};
   pkg.scripts['verify:assets'] = buildVerifyAssetsScript(nextManifestObj);
   const jsExtra = pkg.build?.extraResources?.find((r) => r.to === 'game/js');
@@ -242,6 +249,10 @@ export function syncAllTargets(options = {}) {
     /\$CoreJs\s*=\s*@\([\s\S]*?\)/,
     buildPs1CompactCoreJs(modules, cfEol)
   );
+  const handler = normalizeEol(readUtf8('scripts/pages_api.mjs').trimEnd(), cfEol);
+  nextCf = nextCf.replace(/(\$FuncContent = @")\r?\n[\s\S]*?\r?\n"@/, (_, head) => head + cfEol + handler + cfEol + '"@');
+  nextCf = nextCf.replace(/Cache-Control: public, max-age=86400, stale-while-revalidate=604800/g,
+    'Cache-Control: no-cache, must-revalidate');
   nextCf = nextCf.replace(
     /version:\s*'[^']+',\s*coreJsCount:\s*\d+,\s*vendorJsCount:\s*\d+,\s*schemaVersion:\s*\d+/,
     `version: '${version}', coreJsCount: ${modules.length}, vendorJsCount: ${vendorJsModules.length}, schemaVersion: ${schemaVersion}`

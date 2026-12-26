@@ -34,7 +34,7 @@ import * as RealmPowers from './realmPowers.js';
 import * as Farming from './farming.js';
 import * as ArtisanMachines from './artisanMachines.js';
 import { emitGameEvent, STANDARD_GAME_EVENTS } from './eventBus.js';
-import { tickEntityBuffs, getEntityBuffModifiers, bindArsenalCombatAnims } from './coreRegistry.js';
+import { dispatchNetCommand, tickEntityBuffs, getEntityBuffModifiers, bindArsenalCombatAnims } from './coreRegistry.js';
 import { consumeLedgerStock } from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
@@ -6774,6 +6774,18 @@ function stepRevenge(game, world, b, dt) {
 }
 
 export function updateBeasts(game, dt) {
+  if (game.multiplayer?.connected && !game.multiplayer.isHost) {
+    for (const b of game.beasts || []) {
+      if (b.id === game.player?.mountId) {
+        b.x = game.player.x;
+        b.y = game.player.y;
+      } else if (Number.isFinite(b._netX) && Number.isFinite(b._netY)) {
+        b.x += (b._netX - b.x) * Math.min(1, dt * 6);
+        b.y += (b._netY - b.y) * Math.min(1, dt * 6);
+      }
+    }
+    return;
+  }
   const world = game.getCurrentWorld();
   const enemies = game.getCurrentEnemies();
   const p = game.player;
@@ -7221,7 +7233,24 @@ function completeBeastTaming(game, beast) {
   game.addLog?.(`神魂认主！驯服山海灵兽【${beast.name}】（${tameTierName}${bonusTag}，驯化品质 ${Math.round(quality)}%），已正式加入宗门！`, 'gold');
 }
 
+export function requestBeastFeeding(game, beast, foodId) {
+  if (!beast || beast.tamed) return { ok: false, reason: 'invalid' };
+  const spec = getBeastTameSpec(beast.speciesId);
+  const food = resolveBeastFoodFromInv(game, spec, foodId);
+  if (!food && !game.multiplayer?.connected) return feedOrTameBeast(game, beast, 50, true, { foodId });
+  if (!food) {
+    game.toast?.('缺少适合该灵兽的食物。', 'warn');
+    return { ok: false, reason: 'no_food' };
+  }
+  return dispatchNetCommand(game, 'ranching:feed', { beastId: beast.id, foodId: food.itemId, tamed: false }, {
+    onAck: res => { if (!res.ok) game.toast?.('灵兽暂时无法进食，食物已退回。', 'warn'); },
+  });
+}
+
 export function feedOrTameBeast(game, beast, amount = 45, viaFood = true, opts = {}) {
+  if (game?.isHost === false || (game?.multiplayer?.connected && !game.multiplayer.isHost)) {
+    return { ok: false, reason: 'host_only' };
+  }
   if (!game || !beast || beast.tamed || beast.hp <= 0) {
     return { ok: false, reason: 'invalid' };
   }
@@ -8877,7 +8906,9 @@ export function updateCombatAndEnemies(game, dt) {
       if (bestBeast && bestHit) {
         pr.x = bestHit.x;
         pr.y = bestHit.y;
-        applyTranqTorporHit(game, bestBeast, pr.torporPower ?? pr.tamePower ?? 40);
+        if (!pr.isRemote) dispatchNetCommand(game, 'ranching:tranq', {
+          beastId: bestBeast.id, power: pr.torporPower ?? pr.tamePower ?? 40,
+        });
         consumedByEntity = true;
       }
     } else if (isAlliedProj) {
@@ -8929,7 +8960,9 @@ export function updateCombatAndEnemies(game, dt) {
           break;
         }
         if (en.speciesId) {
-          Ranching.damageWildBeast(game, en, pr.dmg, pr.attacker ?? p);
+          if (game.multiplayer?.connected && !game.multiplayer.isHost) {
+            if (pr.from === 'player' && !pr.isRemote) dispatchNetCommand(game, 'ranching:damage_beast', { beastId: en.id, dmg: pr.dmg });
+          } else if (!pr.isRemote) Ranching.damageWildBeast(game, en, pr.dmg, pr.attacker ?? p);
           if (!(pr.pierce > 0)) { consumedByEntity = true; break; }
           (pr.hitBeasts ??= new Set()).add(en);
           pr.pierce--;
@@ -9693,6 +9726,12 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
     game.bestiaryKills[enemy.typeId] = (game.bestiaryKills[enemy.typeId] || 0) + 1;
   }
   // 战术新敌人 ④：裂影魔魅 (shadow_splitter) 阵亡分裂为 2 只高速影魅子体（继承血月波次/护镖标记防漏算提前结算！）
+  // Trial rewards are settled by the sanctuary for the player who summoned the guardian.
+  if (enemy._isWonderTrialGuardian || String(enemy.netId || enemy.id).startsWith('wonder_trial_guardian_')) {
+    const trial = game.worldDepth?.activeTrials?.find(t => t.enemyId === enemy.id || t.enemyId === enemy.netId);
+    if (trial) trial.defeated = true;
+    return;
+  }
   if (enemy.typeId === 'shadow_splitter' && !enemy.isSplitChild) {
     const curList = game.getCurrentEnemies?.();
     if (Array.isArray(curList) && curList.length < 55) {
@@ -9875,7 +9914,9 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if (!enemy || !Number.isFinite(enemy.hp) || enemy.hp <= 0 || !Number.isFinite(dmg) ||
       enemy._riftDespawnPending || (enemy.dropPodTimer || 0) > 0) return;
   if (enemy.speciesId || enemy.species) {
-    const res = Ranching.damageWildBeast(game, enemy, dmg, opts?.attacker ?? game.player);
+    const res = game.multiplayer?.connected && !game.multiplayer.isHost
+      ? dispatchNetCommand(game, 'ranching:damage_beast', { beastId: enemy.id, dmg })
+      : Ranching.damageWildBeast(game, enemy, dmg, opts?.attacker ?? game.player);
     CombatAnim.triggerHurt(enemy, {
       fromX: typeof srcX === 'number' ? srcX : (opts?.attacker?.x ?? game.player?.x),
       fromY: typeof srcY === 'number' ? srcY : (opts?.attacker?.y ?? game.player?.y),

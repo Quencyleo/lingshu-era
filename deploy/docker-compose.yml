@@ -10,7 +10,7 @@ services:
     environment:
       - LINGSHU_HOST=0.0.0.0
       - LINGSHU_PORT=8765
-      - LINGSHU_ADMIN_KEY=070710
+      - LINGSHU_ADMIN_KEY
       - LINGSHU_ALLOW_PUBLIC_LLM=0
     volumes:
       - ../saves:/app/saves

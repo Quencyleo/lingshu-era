@@ -716,21 +716,20 @@ export class PixelSurface {
     // 0) 预快照到静态 SNAP_U32 并一次性求得紧密非透明包围盒与自发光计数
     snap.set(u32, 0);
     let minX = w, maxX = -1, minY = h, maxY = -1;
+    // Only the first and last opaque texels of each row affect the bounds.
+    // Count emissive texels during shading, including when a halo precedes its source.
     let emissiveCount = 0;
     for (let y = 0; y < h; y++) {
       const row = y * w;
-      for (let x = 0; x < w; x++) {
-        const idx = row + x;
-        const v = snap[idx];
-        if (v === 0) continue;
-        if ((v >>> 24) >= 160) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-          if (allowEmissive && (matBuf[idx] & MAT.EMISSIVE)) emissiveCount++;
-        }
-      }
+      let left = 0;
+      while (left < w && (snap[row + left] >>> 24) < 160) left++;
+      if (left === w) continue;
+      let right = w - 1;
+      while (right > left && (snap[row + right] >>> 24) < 160) right--;
+      if (left < minX) minX = left;
+      if (right > maxX) maxX = right;
+      if (y < minY) minY = y;
+      maxY = y;
     }
     if (maxY < 0) {
       this._emissiveRgba = null;
@@ -751,7 +750,7 @@ export class PixelSurface {
         for (let x = ox0; x <= ox1; x++) {
           const idx = row + x;
           const v = snap[idx];
-          if (v === 0 || (v >>> 24) < 160) continue;
+          if ((v >>> 24) < 160 || snap[idx - 1] === v || snap[idx + 1] === v) continue;
           if ((matBuf[idx] & DEORPHAN_IMMUNE) !== 0) continue;
 
           // 超快路径：任意 4 邻域同色则 dInf=0 必非孤立杂点（跳过 >95% 像素）
@@ -759,7 +758,7 @@ export class PixelSurface {
           const vR = snap[idx + 1];
           const vU = snap[idx - w];
           const vD = snap[idx + w];
-          if (vL === v || vR === v || vU === v || vD === v) continue;
+          if (vU === v || vD === v) continue;
           if ((vL >>> 24) < 160 || (vR >>> 24) < 160 || (vU >>> 24) < 160 || (vD >>> 24) < 160) continue;
 
           const r = v & 255;
@@ -812,10 +811,6 @@ export class PixelSurface {
     // 仅当存在自发光像素时才分配稀疏自发光缓冲，0 浪费！
     let emBuf = null;
     let emU32 = null;
-    if (allowEmissive && emissiveCount > 0) {
-      emBuf = new Uint8ClampedArray(len * 4);
-      emU32 = new Uint32Array(emBuf.buffer);
-    }
 
     const invHm1 = h > 1 ? 1 / (h - 1) : 0;
     const groundY = maxY - 4;
@@ -844,7 +839,14 @@ export class PixelSurface {
         if (a >= 160) {
           const m = matBuf[idx];
           if (m & MAT.EMISSIVE) {
-            if (emU32) emU32[idx] = v;
+            if (allowEmissive) {
+              emissiveCount++;
+              if (!emU32) {
+                emBuf = new Uint8ClampedArray(len * 4);
+                emU32 = new Uint32Array(emBuf.buffer);
+              }
+              emU32[idx] = v;
+            }
             continue;
           }
           if ((m & (MAT.NO_OUTLINE | MAT.SPARKLE)) !== 0 || (!doPartAO && !doRim)) continue;
@@ -994,7 +996,11 @@ export class PixelSurface {
             const ab = isWarm ? 27 : 144;
             const auraU = mixU32(emHitCol, ar, ag, ab, 0.55, 165);
             u32[idx] = auraU;
-            if (emU32) {
+            if (allowEmissive) {
+              if (!emU32) {
+                emBuf = new Uint8ClampedArray(len * 4);
+                emU32 = new Uint32Array(emBuf.buffer);
+              }
               emU32[idx] = packRGBA(auraU & 255, (auraU >>> 8) & 255, (auraU >>> 16) & 255, 130);
             }
             continue;

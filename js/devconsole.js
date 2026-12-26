@@ -61,8 +61,6 @@ import * as EnemyAIMod from './enemyAI.js';
 const SESSION_UNLOCK_KEY = 'lingshu_dev_unlocked';
 const SESSION_FORCE_LOCK_KEY = 'lingshu_dev_force_lock';
 const SESSION_TOKEN_KEY = 'lingshu_dev_token';
-const OFFLINE_KEY_SALT = 'lingshu-dev-v4:';
-const OFFLINE_KEY_SHA256 = '16314dcab5d15a3238a2328523f9bdae38e7d663741c8e4bdd0ead1bea84dde5';
 const FULL_SIX_FLOOR_REALM_SEED = 100002;
 
 const WORKBENCH_TABS = Object.freeze([
@@ -198,85 +196,6 @@ function isLocalHostname() {
   return proto === 'file:' || host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
 }
 
-function constantTimeHexEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-// 纯 JS SHA-256 兜底（当 file: 或非安全上下文缺少 crypto.subtle 时仍可离线校验哈希）
-function sha256FallbackHex(inputStr) {
-  const bytes = new TextEncoder().encode(inputStr);
-  const K = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-  ];
-  const bitLen = bytes.length * 8;
-  const paddedLen = (((bytes.length + 9 + 63) >> 6) << 6);
-  const buf = new Uint8Array(paddedLen);
-  buf.set(bytes);
-  buf[bytes.length] = 0x80;
-  const view = new DataView(buf.buffer);
-  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
-  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
-
-  let h0 = 0x6a09e667;
-  let h1 = 0xbb67ae85;
-  let h2 = 0x3c6ef372;
-  let h3 = 0xa54ff53a;
-  let h4 = 0x510e527f;
-  let h5 = 0x9b05688c;
-  let h6 = 0x1f83d9ab;
-  let h7 = 0x5be0cd19;
-  const w = new Uint32Array(64);
-  const rotr = (x, n) => ((x >>> n) | (x << (32 - n))) >>> 0;
-
-  for (let off = 0; off < paddedLen; off += 64) {
-    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
-    for (let i = 16; i < 64; i++) {
-      const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
-      const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-    let a = h0; let b = h1; let c = h2; let d = h3;
-    let e = h4; let f = h5; let g = h6; let h = h7;
-    for (let i = 0; i < 64; i++) {
-      const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
-      const ch = ((e & f) ^ (~e & g)) >>> 0;
-      const temp1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
-      const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
-      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
-      const temp2 = (S0 + maj) >>> 0;
-      h = g; g = f; f = e; e = (d + temp1) >>> 0;
-      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
-    }
-    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
-  }
-  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, '0')).join('');
-}
-
-async function computeSaltedKeyDigest(val) {
-  const payload = OFFLINE_KEY_SALT + String(val ?? '');
-  try {
-    if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
-      const encoded = new TextEncoder().encode(payload);
-      const buf = await crypto.subtle.digest('SHA-256', encoded);
-      return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
-    }
-  } catch (_) {}
-  return sha256FallbackHex(payload);
-}
-
 async function probeLocalAutoUnlock() {
   if (isForceLocked()) return false;
   if (typeof fetch === 'function' && typeof location !== 'undefined' && location.protocol !== 'file:') {
@@ -295,8 +214,7 @@ async function probeLocalAutoUnlock() {
       // 后端正常应答但明确要求鉴权时，绝不越过后端策略
       return false;
     } catch (_) {
-      // 离线或无后端时回退至本地回环/file: 判定
-      return isLocalHostname() && !isForceLocked();
+      return false;
     }
   }
   return isLocalHostname() && !isForceLocked();
@@ -328,20 +246,12 @@ async function authenticateDevKey(rawKey) {
       if (res.status === 429) {
         return { ok: false, status: 429, error: '尝试过于频繁（429 限流），请 60 秒后再试！' };
       }
-      // 静态站点无 /api/dev/auth 路由 (404/405/501) 时，走离线加盐 SHA-256 校验
-      if (res.status !== 404 && res.status !== 405 && res.status !== 501) {
-        return { ok: false, status: res.status, error: `鉴权接口返回异常 (${res.status})` };
-      }
+      return { ok: false, status: res.status, error: '当前服务未启用口令鉴权。' };
     } catch (_) {
-      // 网络断开或本地静态离线环境，回退至离线加盐 SHA-256 校验
+      return { ok: false, status: 503, error: '鉴权服务暂时不可用。' };
     }
   }
-
-  const digest = await computeSaltedKeyDigest(key);
-  if (constantTimeHexEqual(digest, OFFLINE_KEY_SHA256)) {
-    return { ok: true, status: 200, offline: true, token: `offline_${digest.slice(0, 16)}` };
-  }
-  return { ok: false, status: 403, offline: true, error: '离线口令校验失败，请重新输入！' };
+  return { ok: false, status: 403, error: '请通过本机服务打开工作台。' };
 }
 
 // =========================================================================
@@ -2743,7 +2653,7 @@ function injectStyles() {
 }
 
 // =========================================================================
-// 鉴权弹窗 (服务端 /api/dev/auth + 离线加盐 SHA-256)
+// 鉴权弹窗 (服务端 /api/dev/auth)
 // =========================================================================
 function openAuthModal() {
   if (typeof document === 'undefined') return;
@@ -2762,9 +2672,9 @@ function openAuthModal() {
         <button class="ls-dev-btn sm" id="lsDevAuthClose" title="关闭">X</button>
       </div>
       <div class="ls-dev-muted" style="margin-bottom:10px;">
-        请输入开发者口令以开启全权限工作台（优先经服务端安全校验，离线时执行加盐哈希校验）：
+        请输入开发者口令以开启全权限工作台（由服务端验证）：
       </div>
-      <input id="lsDevPassInput" class="ls-dev-input ls-dev-auth-input" type="password" inputmode="numeric" maxlength="32" placeholder="输入开发者密钥..." autocomplete="off" />
+      <input id="lsDevPassInput" class="ls-dev-input ls-dev-auth-input" type="password" maxlength="256" placeholder="输入开发者密钥..." autocomplete="off" />
       <div id="lsDevAuthErr" class="ls-dev-err"></div>
       <div class="ls-dev-grid">
         <button class="ls-dev-btn gold" id="lsDevAuthSubmit">验证解锁</button>

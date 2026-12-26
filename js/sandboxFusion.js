@@ -1,3 +1,4 @@
+import { exchangeTreasuryStock } from './coopProduction.js';
 // ============================================================================
 // 《灵枢纪元：万象宗门》v3.6.0 —— 五象合一深度沙盒核心引擎 (js/sandboxFusion.js)
 // ----------------------------------------------------------------------------
@@ -603,6 +604,7 @@ export function serializeSandboxFusion(game) {
       target: clamp(Math.floor(Number(b.target) || 1), 1, 9999),
       remaining: clamp(Math.floor(Number(b.remaining) || 0), 0, 9999),
       enabled: Boolean(b.enabled),
+      ...(b.shared ? { shared: true } : {}),
     })),
     bundles: Object.fromEntries(
       Object.entries(st.bundles)
@@ -758,7 +760,7 @@ export function cycleStockpilePriority(game, zoneId) {
 // 4. 宗门工坊智能工单 (Work Bills: "维持库存至 X" 自动排产)
 // ============================================================================
 
-export function addWorkBill(game, recipeId, { mode = 'until', target = 10 } = {}) {
+export function addWorkBill(game, recipeId, { mode = 'until', target = 10, shared = false } = {}) {
   if (!isHostAuthority(game)) return { ok: false, reason: 'host_only' };
   const recipe = RECIPES.find(r => r.id === recipeId);
   if (!recipe) return { ok: false, reason: 'unknown_recipe' };
@@ -773,7 +775,8 @@ export function addWorkBill(game, recipeId, { mode = 'until', target = 10 } = {}
     recipeId,
     mode: mode === 'count' ? 'count' : 'until',
     target: safeTarget,
-    remaining: mode === 'count' ? safeTarget : safeTarget,
+    remaining: safeTarget,
+    ...(shared ? { shared: true } : {}),
     enabled: true,
   };
   st.bills.push(bill);
@@ -781,6 +784,7 @@ export function addWorkBill(game, recipeId, { mode = 'until', target = 10 } = {}
 }
 
 export function updateWorkBill(game, billId, patch = {}) {
+  if (!isHostAuthority(game)) return { ok: false, reason: 'host_only' };
   const st = ensureSandboxFusionState(game);
   const bill = st.bills.find(b => b.id === billId);
   if (!bill) return { ok: false, reason: 'not_found' };
@@ -794,6 +798,7 @@ export function updateWorkBill(game, billId, patch = {}) {
 }
 
 export function removeWorkBill(game, billId) {
+  if (!isHostAuthority(game)) return { ok: false, reason: 'host_only' };
   const st = ensureSandboxFusionState(game);
   const idx = st.bills.findIndex(b => b.id === billId);
   if (idx < 0) return { ok: false, reason: 'not_found' };
@@ -882,7 +887,8 @@ export function getWorkBillStatus(game, bill) {
     return { state: 'locked', text: '停滞：需先研发前置科技', color: '#fbbf24' };
   }
   const primaryOut = Object.keys(recipe.out || {})[0];
-  const curStock = Math.floor(Number(game?.inv?.[primaryOut]) || 0);
+  const stock = bill.shared ? game?.coopTreasury?.items : game?.inv;
+  const curStock = Math.floor(Number(stock?.[primaryOut]) || 0);
   if (bill.mode === 'until' && curStock >= bill.target) {
     return { state: 'satisfied', text: `已达标 (${curStock}/${bill.target})`, color: '#4ade80' };
   }
@@ -898,7 +904,7 @@ export function getWorkBillStatus(game, bill) {
   }
   const missing = [];
   for (const [k, v] of Object.entries(recipe.in || {})) {
-    const have = Math.floor(Number(game?.inv?.[k]) || 0);
+    const have = Math.floor(Number(stock?.[k]) || 0);
     if (have < v) missing.push(`${ITEMS[k]?.name || k}缺${v - have}`);
   }
   if (missing.length > 0) {
@@ -983,7 +989,8 @@ function tickWorkBills(game) {
     if (!primaryOut) continue;
 
     if (bill.mode === 'until') {
-      const curStock = Math.floor(Number(game.inv?.[primaryOut]) || 0);
+      const stock = bill.shared ? game.coopTreasury?.items : game.inv;
+      const curStock = Math.floor(Number(stock?.[primaryOut]) || 0);
       if (curStock >= bill.target) continue;
     } else if (bill.mode === 'count') {
       if (bill.remaining <= 0) {
@@ -992,7 +999,7 @@ function tickWorkBills(game) {
       }
     }
 
-    const res = craftRecipe(game, recipe.id);
+    const res = bill.shared ? exchangeTreasuryStock(game, recipe.in, recipe.out) : craftRecipe(game, recipe.id);
     if (res.ok) {
       executed++;
       st.stats.billsFulfilled = (st.stats.billsFulfilled || 0) + 1;

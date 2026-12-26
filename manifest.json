@@ -1,8 +1,8 @@
 {
   "name": "lingshu-era",
   "productName": "LingShuEra",
-  "version": "5.0.0",
-  "releaseLine": "6.0.0",
+  "version": "6.2.0",
+  "releaseLine": "6.2.0",
   "schemaVersion": 5,
   "cssFiles": [
     "style.css",
@@ -27,6 +27,7 @@
     "colonyZones.js",
     "combatAnim.js",
     "config.js",
+    "coopProduction.js",
     "coreOverhaul.js",
     "coreRegistry.js",
     "cosmos.js",
