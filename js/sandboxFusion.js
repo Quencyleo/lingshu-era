@@ -1,6 +1,6 @@
-import { registerNetCommand } from './coreRegistry.js';
+import { registerNetCommand, hasSimulationAuthority } from './coreRegistry.js';
 import { receiveToPocket, storedUnits, isPlayerNearStorage, getPocketUsage, settleFieldSpend,
-  canPocketAccept, reconcilePocketAndStorage } from './coreOverhaul.js';
+  canPocketAccept, reconcilePocketAndStorage, warehouseCounts } from './coreOverhaul.js';
 import { exchangeTreasuryStock } from './coopProduction.js';
 // ============================================================================
 // 《灵枢纪元：万象宗门》v3.6.0 —— 五象合一深度沙盒核心引擎 (js/sandboxFusion.js)
@@ -913,6 +913,9 @@ export function getWorkBillStatus(game, bill) {
   if (missing.length > 0) {
     return { state: 'no_input', text: `${bill.shared ? '公库' : '仓库'}待料：${missing.slice(0, 3).join('、')}`, color: '#fbbf24' };
   }
+  if (!bill.shared && recipeSupply(game,true).plan(recipe,1).reason === 'warehouse_full') {
+    return { state:'warehouse_full', text:'仓容不足，请先腾出成品空间', color:'#fbbf24' };
+  }
   const progress = (_tickStateByGame.get(game)?.billAccum || 0) / 5;
   return { state: 'running', text: '排产就绪（约 5 秒内自动成单）', color: '#38f9d7', progress };
 }
@@ -941,19 +944,89 @@ export const ALCHEMY_TAG_LABELS = Object.freeze({
   inedible: '杂物',
 });
 
-// 手工与工单共享批次来源；双成只放大产量，不改变市购原料的凭证。
-export function craftRecipe(game, recipeId, qty = 1) {
+// 批量制作按消耗后的格数与净负重预检。工单始终取仓，野外手作始终取行囊。
+const physical = id => ITEMS[id]?.cat !== 'currency';
+const scaleRecipe = (dict, n) => Object.fromEntries(Object.entries(dict).map(([k, v]) => [k, v * n]));
+function recipeSupply(game, bill) {
+  const usage = game.coreOverhaul ? getPocketUsage(game) : null;
+  const field = !!usage && !bill && !isPlayerNearStorage(game).ok;
+  const pack = game.coreOverhaul?.pocket || {};
+  const store = usage && !field ? warehouseCounts(game) : null;
+  const available = id => !physical(id) ? game.inv?.[id] || 0 :
+    field ? pack[id] || 0 : bill ? storedUnits(game,id) : game.inv?.[id] || 0;
+  function plan(recipe, qty) {
+    if (!recipe || !Number.isSafeInteger(qty) || qty < 1) return { ok:false, reason:'invalid_recipe' };
+    const inputs = scaleRecipe(recipe.in, qty);
+    let released = 0, slots = 0, added = 0;
+    for (const [id,n] of Object.entries(inputs)) {
+      if (!Number.isSafeInteger(n) || n < 1 || available(id) < n) return { ok:false, reason:'insufficient_stock', missing:id };
+      if (!physical(id)) continue;
+      released += field ? n : Math.min(n, storedUnits(game,id));
+      if (field && pack[id] === n) slots--;
+    }
+    for (const [id,n] of Object.entries(recipe.out)) {
+      if (!Number.isSafeInteger(n*qty)) return { ok:false, reason:'invalid_quantity' };
+      if (!physical(id)) continue;
+      added += n*qty;
+      if (field && (pack[id] || 0) <= (inputs[id] || 0)) slots++;
+    }
+    if (field && usage.usedSlots + slots > usage.maxSlots) return { ok:false, reason:'slots_full' };
+    const room = field ? usage.maxUnits - usage.usedUnits : store ? Math.max(0,store.maxUnits-store.usedUnits) : Infinity;
+    if (added > room + released) return { ok:false, reason:field ? 'weight_full' : 'warehouse_full' };
+    return { ok:true, field, inputs, doubleFits:added*2 <= room + released };
+  }
+  return { plan, available, field };
+}
+
+export function planRecipe(game, recipeId, qty = 1) {
+  return recipeSupply(game,false).plan(RECIPES.find(r => r.id === recipeId),qty);
+}
+
+// 一次打开配方页只扫描一次仓点。整批用完某种原料可以腾出格位，单次反而可能放不下。
+export function recipePreview(game) {
+  const supply = recipeSupply(game,false);
+  const maxBatch = recipe => {
+    let n = 999;
+    for (const [id,cost] of Object.entries(recipe.in)) n = Math.min(n, Math.floor(supply.available(id)/cost));
+    while (n > 0 && !supply.plan(recipe,n).ok) n--;
+    return n;
+  };
+  return { ...supply, maxBatch };
+}
+
+// 此时产物已经计入总账与批次，不能再次 addItem。
+export function placeRecipeYield(game, gains, field) {
+  if (!game.coreOverhaul) return;
+  const pack = game.coreOverhaul.pocket;
+  if (field) for (const [id,n] of Object.entries(gains)) {
+    if (physical(id)) pack[id] = (pack[id] || 0) + n;
+  }
+  reconcilePocketAndStorage(game);
+}
+
+export function craftRecipe(game, recipeId, qty = 1, allowDouble = true) {
+  return makeRecipe(game, recipeId, qty, false, allowDouble);
+}
+
+function makeRecipe(game, recipeId, qty = 1, bill = false, allowDouble = true) {
   const recipe = RECIPES.find(r => r.id === recipeId);
   if (!recipe || !Number.isSafeInteger(qty) || qty < 1) return { ok: false, reason: 'invalid_recipe' };
-  if (!isHostAuthority(game)) return { ok: false, reason: 'host_only' };
+  if (!hasSimulationAuthority(game)) return { ok: false, reason: 'host_only' };
   if (recipe.reqTech && !game.hasTech?.(recipe.reqTech) && !game._devGodMode) return { ok: false, reason: 'locked' };
+  const plan = recipeSupply(game,bill).plan(recipe,qty);
+  if (!plan.ok) return plan;
   const chance = getFusionStatModifiers(game).craftCritChance;
-  const critDouble = chance > 0 && Math.random() < chance;
+  const critDouble = allowDouble && plan.doubleFits && chance > 0 && Math.random() < chance;
   const outMult = critDouble ? 2 : 1;
-  const scale = (dict, n) => Object.fromEntries(Object.entries(dict).map(([k, v]) => [k, v * n]));
-  const gains = scale(recipe.out, qty * outMult);
-  const result = FarmEconomy.exchangeStock(game, scale(recipe.in, qty), gains);
+  const gains = scaleRecipe(recipe.out, qty * outMult);
+  const wallet = { inv:game.inv, farmEconomy:FarmEconomy.ensureEconomyState(game), day:game.day };
+  const result = FarmEconomy.exchangeStock(wallet, plan.inputs, gains);
   if (!result.ok) return result;
+  if (plan.field) for (const [id,n] of Object.entries(plan.inputs)) {
+    if (physical(id)) game.coreOverhaul.pocket[id] -= n;
+  }
+  placeRecipeYield(game, gains, plan.field);
+  game.syncBackpack?.();
   for (const [id, n] of Object.entries(gains)) blendFreshnessOnGain(game, id, n);
   game.stats ??= {};
   game.stats.craftsDone = (game.stats.craftsDone || 0) + qty;
@@ -1011,7 +1084,7 @@ function tickWorkBills(game) {
     }
 
     if (!bill.shared && Object.entries(recipe.in).some(([id, n]) => billStock(game,id)<n)) continue;
-    const res = bill.shared ? exchangeTreasuryStock(game, recipe.in, recipe.out) : craftRecipe(game, recipe.id);
+    const res = bill.shared ? exchangeTreasuryStock(game, recipe.in, recipe.out) : makeRecipe(game, recipe.id, 1, true);
     if (res.ok) {
       executed++;
       st.stats.billsFulfilled = (st.stats.billsFulfilled || 0) + 1;
@@ -1030,7 +1103,7 @@ function tickWorkBills(game) {
   if (executed < maxPerTick) {
     const recipeId = mealOrder(game, st);
     if (recipeId) {
-      const res = craftRecipe(game, recipeId);
+      const res = makeRecipe(game, recipeId, 1, true);
       if (res.ok) {
         const n = RECIPES.find(r => r.id === recipeId).out.spirit_meal * res.outMult;
         game.addLog?.('内务 · 灶房补制灵米仙膳 ×' + n, 'note');

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { LingShuGame } from '../js/game.js';
 import { LocalLLMOracle } from '../js/llm.js';
+import { createOpeningDisciple } from '../js/colonySim.js';
 import { claimCompanionBondReward, getCompanionBondDialogue, openCompanionBondDialogue } from '../js/strategy.js';
 
 function room(isHost=true) {
-  const d={name:'苏清秋',hp:80,mood:59,affinity:32,dmg:13};
+  const d=Object.assign(createOpeningDisciple(48,48,'su_qingqiu'),{hp:80,mood:59,affinity:32,dmg:13});
   const g={running:true,day:2,stats:{kills:31},worlds:{surface:{}},player:{},disciples:[d],
     multiplayer:{connected:true,isHost,roomCode:'a'},audio:{play(){}},toasts:[],inv:{},oracle:new LocalLLMOracle(),
     getNearbyInteractables:()=>({primary:{kind:'disciple',target:d}}),
@@ -64,6 +65,7 @@ for (const solo of [true,false]) {
   assert.equal(d.mood,63);
   const claim=getCompanionBondDialogue(g,d).choices.find(c=>c.label.includes('领取羁绊'));
   const attack=d.dmg;
+  assert.equal(attack,13,'chat does not change founder attack');
   assert.equal(claim.onClick(g),true);
   assert.equal(claim.onClick(g),false);
   assert.equal(d.dmg,attack+6);
@@ -71,3 +73,16 @@ for (const solo of [true,false]) {
   assert.equal(g.inv.scroll_sword_rain,1);
 }
 console.log('[PASS] Solo and host conversations keep cooldowns and grant a single quest reward');
+
+{
+  const {g}=room();
+  const old={name:'苏清秋',hp:80,mood:59,affinity:32,dmg:13};
+  g.disciples=[old];
+  g.oracle.config.enabled=false;
+  await g.oracle.talkToDisciple(g,old);
+  const attack=old.dmg;
+  assert(old._deepTraitsApplied);
+  old._lastChatAt=0;
+  await g.oracle.talkToDisciple(g,old);
+  assert.equal(old.dmg,attack,'legacy traits are applied once');
+}

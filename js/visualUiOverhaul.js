@@ -197,11 +197,11 @@ function armoryFilter(ui, game, entries, shell, nodes, stage, selectedKey, rende
   activate(ui._armoryView||'all');
 }
 
-function costPillsHtml(ui, g, costObj) {
+function costPillsHtml(ui, g, costObj, available = null) {
   const entries = Object.entries(costObj || {});
   if (entries.length === 0) return '<span class="v6-unlock-pill">免耗材</span>';
   return entries.map(([k, v]) => {
-    const have = Math.floor(Number(g.inv?.[k]) || 0);
+    const have = available ? available(k) : Math.floor(Number(g.inv?.[k]) || 0);
     const ok = have >= v;
     const u = pxUrl(g, k);
     const nm = ITEMS[k]?.name || k;
@@ -885,13 +885,16 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
 
   if (tab === 'recipes') {
     const favSet = new Set(Array.isArray(g.favoriteRecipes) ? g.favoriteRecipes : []);
-    const maxBatchOf = (r) => {
-      const entries = Object.entries(r.in || {});
-      if (entries.length === 0) return 1;
-      let m = 999;
-      for (const [k, v] of entries) m = Math.min(m, Math.floor((g.inv?.[k] || 0) / Math.max(1, v)));
-      return Math.max(0, m);
+    const supply = SandboxFusion.recipePreview(g);
+    const maximum = new Map();
+    const maxBatchOf = r => {
+      if (!maximum.has(r)) maximum.set(r,supply.maxBatch(r));
+      return maximum.get(r);
     };
+    const recipeReason = reason => ({
+      slots_full:'行囊缺空格', weight_full:'行囊超重', warehouse_full:'仓容不足', craft_pending:'上批成品正在交付',
+      host_only:'请由掌门主持炼制', insufficient_stock:supply.field ? '随身原料不足' : '原料不足',
+    })[reason] || '未能成炉，材料已保留';
     const visibleRecipes = RECIPES.filter(r => !(r.minUnlock && !g._devGodMode && !g.isUnlocked?.(r.minUnlock)));
     if (ui.craftRecipeFilter !== 'all' && !ITEM_CATEGORY_ORDER.includes(ui.craftRecipeFilter)) ui.craftRecipeFilter = 'all';
 
@@ -942,7 +945,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
       const qty = Math.max(1, Math.min(times, maxBatchOf(r)));
       if (qty < 1 || maxBatchOf(r) < 1) { g.toast?.('材料不足，请查看红色缺料项', 'warn'); return; }
       const onRes = (result) => {
-        if (!result?.ok) { g.toast?.(result?.reason === 'host_only' ? '请由掌门主持炼制' : '未能成炉，材料已保留', 'warn'); return; }
+        if (!result?.ok) { g.toast?.(recipeReason(result?.reason), 'warn'); return; }
         const { critDouble, outMult = 1 } = result;
         g.audio?.play?.('harvest');
         const outTxt = Object.entries(r.out).map(([k, v]) => `${ITEMS[k]?.name || k}×${v * qty * outMult}`).join(' ');
@@ -955,7 +958,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
         if (!rpc?.ok) onRes(rpc);
         return;
       }
-      onRes(SandboxFusion.craftRecipe(g, r.id, qty));
+      onRes(CoreRegistry.dispatchNetCommand(g, 'fusion:craft', { recipeId:r.id, qty }));
     };
 
     const stage = document.createElement('div');
@@ -985,15 +988,15 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
             <button type="button" class="btn-secondary btn-sm" id="v6RecFavBtn" style="padding:1px 7px;font-size:10.5px;">${isFav ? '已收藏' : '收藏置顶'}</button>
           </div>
           <div class="v6-dock-desc">${ui._esc(r.desc || ITEMS[firstOut]?.desc || '')}</div>
-          <div class="v6-dock-unlock-strip">${costPillsHtml(ui, g, r.in)}</div>
+          <div class="v6-dock-unlock-strip">${costPillsHtml(ui, g, r.in, supply.available)}</div>
         </div>
         <div class="v6-dock-action">
           <div class="v6-dock-cost ${locked ? 'lack' : maxC > 0 ? 'ok' : 'lack'}">
-            ${locked ? `需科技：${ui._esc(reqName)}` : maxC > 0 ? `最多可炼制 ${maxC} 炉` : '原料不足'}
+            ${locked ? `需科技：${ui._esc(reqName)}` : maxC > 0 ? `${supply.field ? '随身' : '入仓'} · 最多 ${maxC} 炉` : recipeReason(supply.plan(r,1).reason)}
           </div>
           <div style="display:flex;gap:5px;">
-            <button type="button" class="btn-primary btn-gold btn-sm" id="v6Craft1" ${maxC < 1 ? 'disabled' : ''}>炼制 ×1</button>
-            <button type="button" class="btn-secondary btn-sm" id="v6Craft5" ${maxC < 5 ? 'disabled' : ''}>×5</button>
+            <button type="button" class="btn-primary btn-gold btn-sm" id="v6Craft1" ${maxC < 1 || !supply.plan(r,1).ok ? 'disabled' : ''}>炼制 ×1</button>
+            <button type="button" class="btn-secondary btn-sm" id="v6Craft5" ${maxC < 5 || !supply.plan(r,5).ok ? 'disabled' : ''}>×5</button>
             <button type="button" class="btn-secondary btn-sm" id="v6CraftAll" ${maxC < 1 ? 'disabled' : ''}>全部(${maxC})</button>
           </div>
         </div>

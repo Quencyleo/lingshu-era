@@ -189,14 +189,14 @@ export const POUCH_TIERS = Object.freeze([
     desc: '随身基础行囊，最多携带 16 种物资（总负重 180 件）。超出物资将留于地面，须建储物箱归仓或派门人搬运。',
   }),
   Object.freeze({
-    tier: 1, id: 'pouch_silk', name: '灵丝储物袋', maxSlots: 24, maxUnits: 480,
+    tier: 1, id: 'pouch_silk', name: '灵丝储物袋', maxSlots: 20, maxUnits: 240,
     cost: Object.freeze({ wood: 14, leather: 6, spirit_stone: 4 }),
-    desc: '以兽皮与灵丝缝制的初阶储物袋，扩容至 24 格 / 480 件负重。',
+    desc: '以兽皮与灵丝缝制的初阶储物袋，扩容至 20 格 / 240 件负重。',
   }),
   Object.freeze({
-    tier: 2, id: 'pouch_qiankun', name: '玄纹乾坤囊', maxSlots: 30, maxUnits: 640,
+    tier: 2, id: 'pouch_qiankun', name: '玄纹乾坤囊', maxSlots: 28, maxUnits: 480,
     cost: Object.freeze({ iron: 16, leather: 12, spirit_stone: 14 }),
-    desc: '铭刻缩地阵纹的乾坤法囊，扩容至 30 格 / 640 件负重。',
+    desc: '铭刻缩地阵纹的乾坤法囊，扩容至 28 格 / 480 件负重。',
   }),
   Object.freeze({
     tier: 3, id: 'pouch_xumi', name: '太虚须弥戒', maxSlots: 36, maxUnits: 860,
@@ -274,8 +274,16 @@ export function getPouchDef(game) {
   return POUCH_TIERS[Math.max(0, Math.min(POUCH_TIERS.length - 1, tier))] || POUCH_TIERS[0];
 }
 
+function returnPriority(id) {
+  const cat = ITEMS[id]?.cat;
+  if (cat === 'med' || cat === 'pill') return 0;
+  if (cat === 'food') return 1;
+  if (id === 'ammo' || id === 'tranq_dart') return 2;
+  return 3;
+}
+
 // 同步双账本守恒：确保 pocket[id] + stored[id] === Math.floor(game.inv[id] || 0)
-export function reconcilePocketAndStorage(game) {
+export function reconcilePocketAndStorage(game, restoring = false) {
   if (!game?.inv) return;
   const st = ensureCoreOverhaulState(game);
   const pouch = getPouchDef(game);
@@ -285,8 +293,12 @@ export function reconcilePocketAndStorage(game) {
     ...Object.keys(st.stored),
   ]);
 
-  let slots = 0, units = 0;
-  for (const id of seen) {
+  // 旧档的灵丝袋和乾坤囊容量更大。远行中载入时先保留原本随身的药食和弹药，
+  // 超量部分记入仓库，即使仓满也不截断总库存。常规整理不重排随身物资。
+  const recovering = restoring === true && (st.pouchTier === 1 || st.pouchTier === 2);
+  const order = recovering ? [...seen].sort((a,b) => returnPriority(a) - returnPriority(b)) : seen;
+  let slots = 0, units = 0, returned = 0;
+  for (const id of order) {
     const total = Math.max(0, Math.floor(Number(game.inv[id]) || 0));
     if (!total || isWeightlessItem(id)) {
       delete st.pocket[id];
@@ -296,6 +308,7 @@ export function reconcilePocketAndStorage(game) {
     // 新增仓货不得自动补进远行行囊。旧存档超出的份额只转存，不丢弃。
     const carried = slots < pouch.maxSlots ? Math.max(0, Math.min(
       total, pouch.maxUnits - units, Math.floor(Number(st.pocket[id]) || 0))) : 0;
+    if (recovering) returned += Math.max(0, Math.min(total, Math.floor(Number(st.pocket[id]) || 0)) - carried);
     if (carried > 0) {
       st.pocket[id] = carried;
       slots++;
@@ -304,6 +317,7 @@ export function reconcilePocketAndStorage(game) {
     if (total > carried) st.stored[id] = total - carried;
     else delete st.stored[id];
   }
+  if (returned) game.addLog?.(`行囊容量调整，超出的 ${returned} 件物资已归仓。回营或在箱柜旁可取用。`, 'note');
 }
 
 // 开局以职业分发的现有物资装包一次。后续出发前由玩家自己取舍。
@@ -1281,6 +1295,6 @@ export function hydrateCoreOverhaul(game, saved) {
   if (saved.stats && typeof saved.stats === 'object') {
     st.stats = { ...st.stats, ...saved.stats };
   }
-  reconcilePocketAndStorage(game);
+  reconcilePocketAndStorage(game, true);
   return st;
 }

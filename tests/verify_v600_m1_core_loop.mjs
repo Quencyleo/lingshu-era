@@ -178,12 +178,12 @@ function makeMockGame() {
   assert.equal(g.inv.stone, 12);
   assert.equal(g.lootDrops.length, 0);
 
-  // 升级至灵丝储物袋（24格 / 480负重）
+  // 升级至灵丝储物袋（20格 / 240负重）
   g.inv.wood = 200; g.inv.leather = 10; g.inv.spirit_stone = 10;
   const up = CoreOverhaul.upgradePouchTier(g, { silent: true });
   assert.equal(up.ok, true);
-  assert.equal(CoreOverhaul.getPocketUsage(g).maxSlots, 24);
-  assert.equal(CoreOverhaul.getPocketUsage(g).maxUnits, 480);
+  assert.equal(CoreOverhaul.getPocketUsage(g).maxSlots, 20);
+  assert.equal(CoreOverhaul.getPocketUsage(g).maxUnits, 240);
   console.log('[PASS] 3. Real backpack cap, ground-drop stay, storage_chest, quick-stack, hauler & pouch upgrade');
 }
 

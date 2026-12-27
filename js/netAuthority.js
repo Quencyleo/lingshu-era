@@ -1640,8 +1640,18 @@ function registerBuiltInNetCommands() {
       }
       return { ok: true };
     },
-    prepareGuestEscrow(game, payload) {
+    prepareGuestEscrow(game, payload, ctx) {
       const qty = payload?.qty === undefined ? 1 : Math.floor(Number(payload.qty));
+      if (!ctx?.isRemoteGuest) {
+        // 托管已扣原料但尚未收到成品，避免第二单重复占用同一份空位。
+        for (const pending of game._netAuthority?.pendingRpcs?.values() || []) {
+          if (pending.cmdId === 'fusion:craft') return { ok:false, reason:'craft_pending' };
+        }
+        const plan = SandboxFusion.planRecipe(game,payload.recipeId,qty);
+        if (!plan.ok) return plan;
+        return { ok:true, items:plan.inputs, fieldCost:true,
+          patchPayload:{ qty, packYield:plan.field, doubleFits:plan.doubleFits } };
+      }
       const rawInputs = RECIPES.find(r => r.id === payload.recipeId)?.in;
       if (!rawInputs) return { ok: false, reason: 'missing_recipe_inputs' };
       const scaled = {};
@@ -1659,11 +1669,23 @@ function registerBuiltInNetCommands() {
         const tx = runWithIsolatedWallet(
           game,
           lots,
-          () => SandboxFusion.craftRecipe(game, payload.recipeId, qty),
+          () => {
+            const actor = Object.create(game);
+            actor.coreOverhaul = null;
+            actor.stats = game.stats ||= {};
+            return SandboxFusion.craftRecipe(actor, payload.recipeId, qty, payload.doubleFits === true);
+          },
           { isolatePlayer: true }
         );
         const res = tx.res;
         if (res?.ok) {
+          // 货币没有批次，仍需返还给实际制作者。
+          for (const [itemId,n] of Object.entries(RECIPES.find(r => r.id === payload.recipeId).out)) {
+            if (ITEMS[itemId]?.cat === 'currency') {
+              const quantity = n * qty * res.outMult;
+              tx.mintedBatches.push({ itemId, quantity, qty:quantity, quality:'normal', source:'legacy' });
+            }
+          }
           return {
             ...res,
             grantItems: tx.mintedBatches,
@@ -1674,7 +1696,15 @@ function registerBuiltInNetCommands() {
       }
       return runAsAuthoritativeHost(game, () => SandboxFusion.craftRecipe(game, payload.recipeId, qty));
     },
-    applyAck(game, result) {
+    applyAck(game, result, payload) {
+      if (result?.ok) {
+        const recipe = RECIPES.find(r => r.id === payload.recipeId);
+        if (recipe) {
+          const count = payload.qty * (result.outMult === 2 ? 2 : 1);
+          const gains = Object.fromEntries(Object.entries(recipe.out).map(([id,n]) => [id,n*count]));
+          SandboxFusion.placeRecipeYield(game,gains,payload.packYield === true);
+        }
+      }
       if (result?.ok && result?.protoRes?.discovered && game?.player) {
         game.player.sanity = Math.min(100, (game.player.sanity || 0) + 12);
       }
