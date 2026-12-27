@@ -11142,13 +11142,134 @@ body.a11y-reduced-flash .just-unlocked {
 .v6-dock-cost.lack { color: #f97316; }
 
 /* ----- 周天经脉与丹田四维阵盘 ----- */
-.v6-meridian-shell { display: flex; flex-direction: column; gap: 10px; }
-.v6-meridian-upper { display: grid; grid-template-columns: 330px 1fr; gap: 10px; }
-.v6-meridian-figure-card, .v6-dantian-array-card, .v6-dao-constellation-card {
-  padding: 10px 12px;
-  background: radial-gradient(circle at 50% 25%, rgba(16, 29, 48, 0.95), rgba(8, 13, 23, 0.97));
-  border: 1.5px solid rgba(201, 160, 80, 0.42);
-  border-radius: 5px;
+.v6-meridian-shell {
+  --dao-paper: #e5d6b3;
+  --dao-jade: #8de3cc;
+  --dao-divider: 1px solid #b09d7747;
+  color: #baccce;
+  background: radial-gradient(ellipse 31% 56% at 18% 28%, #204347 0%, #14262e99 55%, transparent),
+    linear-gradient(140deg,#102229,#101a23 63%,#0b141a);
+  padding: 12px 20px 4px;
+  border-block: var(--dao-divider);
+}
+.dao-lake { display: grid; grid-template-columns: minmax(310px,34%) minmax(0,1fr); align-items: center; gap: 20px; }
+.dao-lake img { object-fit: contain; image-rendering: pixelated; }
+.dao-mandala { display: grid; place-items: center; }
+.dao-wheel { position: relative; width: clamp(238px,31vh,292px); aspect-ratio: 1; }
+.dao-stars, .dao-wheel::before, .dao-wheel::after, .dao-moon {
+  position: absolute; border-radius: 50%; pointer-events: none;
+}
+.dao-stars {
+  inset: 3%;
+  background: repeating-conic-gradient(from 1deg, #ffdc937a 0deg 1deg, transparent 1deg 5deg);
+  mask-image: radial-gradient(closest-side,transparent 81%,#000 81%,#000 98%,transparent 98%);
+}
+.dao-wheel::before, .dao-wheel::after { content: ""; inset: 6%; border: 1px solid #c6a46499; }
+.dao-wheel::after {
+  inset: 13%; border-color: #96c7ae70;
+  box-shadow: inset 0 0 34px #74e8c342, 0 0 20px #37686880;
+}
+.dao-moon {
+  inset: 21%;
+  display: grid; place-items: center;
+  background: conic-gradient(from 215deg,#ecc679 0 var(--progress),#536766 var(--progress) 100%);
+  box-shadow: 0 0 0 6px #0f232a,0 0 0 7px #968867,0 0 24px #a5c6b769;
+}
+.dao-moon img { width: 94%; height: 94%; border-radius: inherit; }
+.dao-lotus { position: absolute; width: 68%; top: 61%; left: 16%; z-index: 1; pointer-events: none; }
+.dao-step {
+  position: absolute; z-index: 2;
+  width: 34px; height: 34px; transform: translate(-50%,-50%);
+  border-radius: 50%; padding: 0;
+  color: #bfd4d2; background: radial-gradient(ellipse at 37% 26%,#35545b,#0e1b24 80%);
+  box-shadow: 0 0 0 3px #122730, inset 1px 1px 4px #9cbfb13b;
+  border: 1px solid #769098; cursor: pointer;
+  font: 700 17px/1 serif;
+}
+.dao-step.past { color: var(--dao-jade); border-color: #6ab299; }
+.dao-step.current { background: linear-gradient(#ffe6a3,#c19454); border-color: #ffdc95; color: #32231c; box-shadow: 0 0 20px #f1cd85a3; }
+.dao-step:hover, .dao-step:focus-visible, .dao-step[aria-pressed=true] { outline: 1px solid #ffe2a0; outline-offset: 3px; }
+.dao-preview { display: grid; gap: 4px; text-align: center; line-height: 1.45; font-size: 12px; }
+.dao-preview b { font: 700 19px serif; letter-spacing: 4px; color: var(--dao-paper); }
+.dao-preview small { color: var(--dao-jade); font-size: 12px; }
+.dao-study { padding: 6px 4px 4px 0; min-width: 0; font-size: 13px; }
+.dao-stage, .dao-counter, .dao-rate, .dao-formula, .dao-price, .dao-ingredient, .dao-slots, .dao-dose, .dao-need, .dao-path {
+  display: flex; gap: 9px; align-items: center;
+}
+.dao-stage h3 { font: 700 25px/1.2 serif; letter-spacing: 2px; margin: 0 auto 0 0; color: #fae3ae; }
+.dao-stage h3 small { font: 400 13px sans-serif; letter-spacing: 0; margin-left: 16px; color: #9ebabb; }
+.dao-counter { gap: 4px; color: #abbbbd; font-variant-numeric: tabular-nums; margin-right: 4px; }
+.dao-counter b { color: #f4dc97; font-size: 18px; }
+.dao-study button {
+  background: linear-gradient(#477d74,#2d554f);
+  border: 1px solid #75ac99; color: #edfffb; font-size: 13px;
+  border-radius: 4px; padding: 5px 12px; white-space: nowrap; cursor: pointer;
+}
+.dao-study button:hover:enabled { filter: brightness(1.22); }
+.dao-study .dao-advance:enabled { color: #281706; background: linear-gradient(#ffe3a1,#c89b56); border-color: #f8d37a; font-weight: 700; }
+.dao-study button:disabled { color: #a6b6bd; border-color: #41545d; background: #22333c; cursor: default; }
+.dao-meter, .dao-path i { display: block; height: 6px; border-radius: 6px; background: #334750; }
+.dao-meter { position: relative; margin: 11px 0 8px; cursor: help; }
+.dao-meter span {
+  position: absolute; top: 50%; width: 8px; height: 8px;
+  transform: translate(-50%,-50%) rotate(45deg);
+  background: #455e69; border: 1px solid #91a9b1; box-shadow: 0 0 0 1px #101e25;
+}
+.dao-meter .met { background: #f6d491; border-color: #ffebb0; }
+.dao-meter i, .dao-path i::after {
+  content: ""; display: block; width: var(--progress); height: 100%; border-radius: inherit;
+  background: linear-gradient(90deg,#4ead99,#9beac7 94%,#ffeea7);
+}
+.dao-req { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px 18px; }
+.dao-need { color: #c3c9ce; font-size: 12px; min-height: 28px; }
+.dao-need img, .dao-ingredient img, .dao-path img { width: 26px; height: 26px; }
+.dao-need b { margin-left: auto; color: #ffac8f; white-space: nowrap; }
+.dao-need.met b { color: var(--dao-jade); }
+.dao-rate { border-top: var(--dao-divider); margin-top: 10px; padding: 10px 0 8px; }
+.dao-rate b { color: var(--dao-paper); font-size: 15px; }
+.dao-rate strong { color: var(--dao-jade); }
+.dao-rate > span { margin-left: auto; font-size: 12px; color: #a4c5c5; }
+.dao-paths { display: grid; grid-template-columns: repeat(4,1fr); gap: 18px; }
+.dao-path { color: var(--lane); gap: 6px; cursor: help; }
+.dao-path span { flex: 1; min-width: 30px; }
+.dao-path small { font-size: 11px; color: #b7caca; }
+.dao-path i { height: 4px; margin-top: 4px; }
+.dao-path i::after { width: var(--time); background: var(--lane); }
+.dao-advice { color: #99b8ba; font-size: 12px; margin-top: 8px; }
+.dao-kitchen .dao-rate { white-space: nowrap; }
+.dao-kitchen select.dao-herb { max-width: 196px; flex: 0 1 196px; min-width: 144px; height: 32px; font-size: 13px; font-family: inherit; color: #ffeac3; padding: 4px 22px 4px 9px; border: 1px solid #4d676b; border-radius: 3px; background: #1b323c; }
+.dao-slots { gap: 4px; }
+.dao-dose { background: #24464a; justify-content: center; border-radius: 50%; border: 1px solid #899e8c; width: 27px; height: 27px; }
+.dao-dose.empty { opacity: .55; background: #101b23; border-style: dashed; }
+.dao-dose img { width: 22px; height: 22px; }
+.dao-recipe { white-space: nowrap; font-size: 12px; margin-right: auto; }
+.dao-recipe b { font-size: 15px; }
+.dao-recipe small { font-size: 12px; margin-top: 2px; display: block; color: #a2b9bc; }
+.dao-price { gap: 10px; }
+.dao-ingredient { gap: 2px; font-size: 13px; font-weight: 700; color: #ace6ce; }
+.dao-kitchen .dao-rate b { flex-shrink: 0; }
+.dao-ingredient.short { color: #fba68b; }
+.v6-dao-constellation-card { margin-top: 10px; padding-top: 9px; border-top: var(--dao-divider); }
+@media (max-height: 740px) and (min-width: 1041px) {
+  .dao-study .dao-rate { margin-top: 6px; padding: 6px 0; }
+  .dao-need { min-height: 24px; }
+  .dao-need img { width: 22px; height: 22px; }
+  .dao-preview { gap: 2px; }
+  .dao-wheel { width: 230px; }
+  .v6-dao-constellation-card { margin-top: 6px; padding-top: 6px; }
+}
+@media (max-width: 1040px) {
+  .dao-lake { grid-template-columns: minmax(0,1fr); }
+  .dao-mandala { display: flex; justify-content: space-evenly; gap: 15px; }
+  .dao-wheel { width: 218px; flex-shrink: 0; }
+}
+@media (max-width: 700px) {
+  .dao-mandala { display: grid; }
+  .dao-req { grid-template-columns: 1fr; }
+  .dao-paths { grid-template-columns: repeat(2,1fr); }
+  .dao-formula, .dao-stage, .dao-rate, .dao-price { flex-wrap: wrap; }
+  .dao-lake { gap: 10px; }
+  .v6-meridian-shell { padding-inline: 10px; }
 }
 .v6-meridian-card-title {
   display: flex;
@@ -11160,7 +11281,7 @@ body.a11y-reduced-flash .just-unlocked {
   color: #fde68a;
   margin-bottom: 6px;
 }
-.v6-cult-rate-pill, .v6-flight-badge, .v6-dao-pts-pill {
+.v6-dao-pts-pill {
   font-size: 11px;
   font-weight: 600;
   padding: 2px 8px;
@@ -11169,92 +11290,9 @@ body.a11y-reduced-flash .just-unlocked {
   border: 1px solid rgba(56, 249, 215, 0.4);
   color: #a5f3fc;
 }
-.v6-flight-badge.unlocked {
-  background: rgba(245, 158, 11, 0.22);
-  border-color: #facc15;
-  color: #fef08a;
-}
-.v6-meridian-svg { width: 100%; height: 276px; display: block; }
-.v6-chakra-preview-strip {
-  padding: 6px 8px;
-  background: rgba(15, 23, 42, 0.82);
-  border: 1px solid rgba(125, 211, 252, 0.24);
-  border-radius: 4px;
-  font-size: 11.5px;
-}
-.v6-chakra-stat-chips {
-  display: flex;
-  gap: 10px;
-  margin-top: 4px;
-  font-size: 11px;
-  color: #cbd5e1;
-}
-.v6-chakra-stat-chips b { color: #38f9d7; }
-
-.v6-dantian-core-hero {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 10px;
-  background: rgba(12, 20, 34, 0.78);
-  border: 1px solid rgba(56, 249, 215, 0.22);
-  border-radius: 5px;
-  margin-bottom: 10px;
-}
-.v6-dantian-orb-wrap { position: relative; width: 102px; height: 102px; flex-shrink: 0; }
-.v6-dantian-orb-text {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-.v6-dantian-orb-text b { font-size: 18px; color: #fef08a; }
-.v6-dantian-orb-text small { font-size: 10.5px; color: #67e8f9; }
-.v6-dantian-cult-num { font-size: 13px; color: #e2e8f0; }
-.v6-dantian-cult-num b { color: #facc15; font-size: 15px; }
-.v6-dantian-next-priv { font-size: 11.5px; color: #94a3b8; margin-top: 3px; }
-.v6-dantian-next-priv b { color: #67e8f9; }
-
-.v6-pillars-four-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-.v6-pillar-ring-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 8px 6px;
-  background: rgba(15, 23, 42, 0.75);
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  border-radius: 5px;
-}
-.v6-pillar-ring-card.ok {
-  border-color: rgba(56, 249, 215, 0.55);
-  background: rgba(13, 42, 46, 0.55);
-}
-.v6-pillar-svg-wrap { position: relative; width: 68px; height: 68px; }
-.v6-pillar-center-ico {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.v6-pillar-center-ico img { width: 26px; height: 26px; object-fit: contain; image-rendering: pixelated; }
-.v6-pillar-title { font-size: 11.5px; font-weight: 700; color: #fef08a; margin-top: 4px; }
-.v6-pillar-detail { font-size: 10.5px; color: #cbd5e1; margin-top: 2px; line-height: 1.3; }
-
 .v6-dao-tracks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.v6-dao-track {
-  padding: 8px 10px;
-  background: rgba(13, 20, 34, 0.8);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: 4px;
-}
+.v6-dao-track { padding: 4px 12px; }
+.v6-dao-track + .v6-dao-track { border-left: var(--dao-divider); }
 .v6-dao-track-head {
   display: flex;
   align-items: center;
@@ -11283,28 +11321,18 @@ body.a11y-reduced-flash .just-unlocked {
   padding: 2px;
 }
 .v6-dao-medallion.owned {
-  border-color: #facc15;
-  background: radial-gradient(circle, rgba(250, 204, 21, 0.24), #120e05);
-  color: #fef08a;
-  box-shadow: 0 0 12px rgba(250, 204, 21, 0.38);
+  border-color: #d6b775; color: #f7de93;
+  background: radial-gradient(ellipse at 35% 35%,#544229,#1c1c20);
 }
 .v6-dao-medallion.avail {
-  border-color: #38f9d7;
-  box-shadow: 0 0 10px rgba(56, 249, 215, 0.4);
-  color: #67e8f9;
+  border-color: #7ecfbc; color: #a2e7ce;
+  background: radial-gradient(ellipse at 35% 35%,#23544e,#121d26);
 }
+.v6-dao-medallion:hover { border-color: #efdbb3; }
 .v6-dao-orb-glyph { font-size: 14px; font-weight: 800; }
 .v6-dao-orb-name { font-size: 10px; font-weight: 700; white-space: nowrap; }
 .v6-dao-medallion small { font-size: 9px; opacity: 0.85; }
-.v6-dao-hint-bar {
-  margin-top: 8px;
-  padding: 6px 10px;
-  background: rgba(15, 23, 42, 0.88);
-  border: 1px solid rgba(201, 160, 80, 0.3);
-  border-radius: 4px;
-  font-size: 11.5px;
-  color: #e2e8f0;
-}
+.v6-dao-hint-bar { padding: 7px 10px; color: #a9c4c6; font-size: 12px; }
 
 /* ----- 《万妖录》怪物与 Boss 掉落公示图鉴 ----- */
 .v6-bestiary-shell { display: flex; flex-direction: column; gap: 8px; }
@@ -11484,7 +11512,7 @@ body.a11y-reduced-flash .just-unlocked {
 .v6-drop-prob-fill { height: 100%; border-radius: 3px; }
 
 @media (max-width: 960px) {
-  .v6-meridian-upper, .v6-dao-tracks, .v6-bestiary-split, .v6-drops-list {
+  .v6-dao-tracks, .v6-bestiary-split, .v6-drops-list {
     grid-template-columns: 1fr;
   }
   .v6-pillars-four-grid {

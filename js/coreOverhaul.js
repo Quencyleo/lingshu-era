@@ -4,9 +4,11 @@
 // 3) 真实个人行囊格位与负重上限（16→24→34→48格）+ 箱子/仓库容量 + 一键归仓 + 门人搬运地物
 // 4) 作物四大刚需用途矩阵（灵膳修炼倍率 / 炼丹破境灵草 / 工业灵油润滑 / 茶酒士气商贸）
 
-import { ITEMS, REALMS, BUILDINGS, TILE_SIZE } from './config.js';
+import { ITEMS, REALMS, ENEMY_TYPES, BUILDINGS, TILE_SIZE } from './config.js';
 import * as World from './world.js';
 import { registerNetCommand } from './coreRegistry.js';
+import { ensureEconomyState, exchangeStock } from './farmEconomy.js';
+import { tickPractice, prepareInfusion, cultivationUse } from './cultivationPath.js';
 
 // =========================================================================
 // 1. 十小时长线修仙境界门槛与四维破境定义
@@ -20,7 +22,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
     unlockPrivilege: '解锁基础法诀与灵泉引气',
     flavor: '凡胎初醒须先食灵谷以养气血，方能引天地灵气入体。',
     items: Object.freeze([
-      Object.freeze({ anyOf: ['spirit_meal', 'cooked_meat', 'rice'], qty: 2, label: '灵膳 / 熟肉 / 灵稻 ×2' }),
+      Object.freeze({ anyOf: ['rice', 'spirit_meal', 'spirit_jerky'], qty: 2, label: '灵稻 / 灵膳 / 灵脯 ×2' }),
     ]),
     building: null,
     minBuildings: 0,
@@ -66,7 +68,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
     items: Object.freeze([
       Object.freeze({ id: 'pill_foundation', qty: 2, label: '筑基灵丹 ×2' }),
       Object.freeze({
-        anyOf: ['boss_core_bronze', 'boss_core_frost', 'boss_core_magma', 'boss_core_void', 'realm_core'],
+        anyOf: ['boss_core_bronze', 'boss_core_frost', 'boss_core_dragon', 'realm_core'],
         qty: 1,
         label: '首领核心或秘境核心 ×1',
       }),
@@ -85,7 +87,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
     items: Object.freeze([
       Object.freeze({ anyOf: ['pill_nine_turn', 'peach_elixir', 'star_tea'], qty: 1, label: '九转金丹 / 蟠桃露 / 星辉茶 ×1' }),
       Object.freeze({
-        anyOf: ['boss_core_bronze', 'boss_core_frost', 'boss_core_magma', 'boss_core_void', 'realm_core'],
+        anyOf: ['boss_core_bronze', 'boss_core_frost', 'boss_core_dragon', 'realm_core'],
         qty: 2,
         label: '首领或秘境核心 ×2',
       }),
@@ -772,9 +774,8 @@ function countSectBuildings(game, anyOfIds = null) {
 }
 
 function getAvailableForReq(game, req) {
-  const inv = game?.inv || {};
   if (req.id) {
-    const have = Math.floor(Number(inv[req.id]) || 0);
+    const have = accessibleUnits(game, req.id);
     return { have, need: req.qty, ok: have >= req.qty, chosenId: req.id };
   }
   if (Array.isArray(req.anyOf)) {
@@ -782,7 +783,7 @@ function getAvailableForReq(game, req) {
     let bestId = req.anyOf[0];
     let bestQty = -1;
     for (const id of req.anyOf) {
-      const q = Math.floor(Number(inv[id]) || 0);
+      const q = accessibleUnits(game, id);
       total += q;
       if (q > bestQty) {
         bestQty = q;
@@ -884,43 +885,67 @@ export function evaluateBreakthroughRequirements(game) {
   };
 }
 
-export function consumeBreakthroughItems(game, evalResult = null) {
-  const ev = evalResult || evaluateBreakthroughRequirements(game);
-  if (!ev.ok) return false;
-  const inv = game?.inv;
-  if (!inv) return false;
-  for (const pil of ev.pillars) {
-    if (pil.kind !== 'item' || !pil.req) continue;
-    let remain = pil.req.qty;
-    if (pil.req.id) {
-      inv[pil.req.id] = Math.max(0, Math.floor(inv[pil.req.id] || 0) - remain);
-    } else if (Array.isArray(pil.req.anyOf)) {
-      for (const id of pil.req.anyOf) {
-        if (remain <= 0) break;
-        const have = Math.floor(inv[id] || 0);
-        if (have <= 0) continue;
-        const take = Math.min(have, remain);
-        inv[id] = have - take;
-        remain -= take;
-      }
-    }
-  }
+// 只传递掌门的库存和批次表，个人处方不会接触公库或改变世界。
+export function spendPersonalGoods(game, cost) {
+  if (!game?.inv || !cost) return false;
+  const pairs = Object.entries(cost);
+  if (!pairs.length || pairs.some(([id, n]) => !Object.hasOwn(ITEMS, id) ||
+      !Number.isSafeInteger(n) || n < 1 || accessibleUnits(game, id) < n)) return false;
+  const near = isPlayerNearStorage(game).ok;
+  const before = pairs.map(([id]) => [id, game.inv[id], game.coreOverhaul?.pocket?.[id] || 0]);
+  const wallet = { inv: game.inv, day: game.day || 1, farmEconomy: ensureEconomyState(game) };
+  if (!exchangeStock(wallet, cost).ok) return false;
+  if (!near) for (const [id, total, carried] of before) settleFieldSpend(game, id, total, carried);
   reconcilePocketAndStorage(game);
   game.syncBackpack?.();
   return true;
 }
 
+export function consumeBreakthroughItems(game, evalResult = null) {
+  // 按当前境界重新报价，旧面板与连点不能重复突破。
+  if (evalResult && (!evalResult.ok || evalResult.realmIdx !== game?.player?.realm)) return false;
+  const ev = evaluateBreakthroughRequirements(game);
+  if (!ev.ok) return false;
+  const cost = {};
+  for (const pil of ev.pillars) {
+    if (pil.kind !== 'item' || !pil.req) continue;
+    let remain = pil.req.qty;
+    for (const id of pil.req.anyOf || [pil.req.id]) {
+      const take = Math.min(remain, accessibleUnits(game, id) - (cost[id] || 0));
+      if (take > 0) { cost[id] = (cost[id] || 0) + take; remain -= take; }
+      if (!remain) break;
+    }
+    if (remain) return false;
+  }
+  return spendPersonalGoods(game, cost);
+}
+
+registerNetCommand('cultivation:brew', {
+  actorLocal: true,
+  executeHost: (game, input) => prepareInfusion(game, input, spendPersonalGoods),
+});
+registerNetCommand('cultivation:advance', {
+  actorLocal: true,
+  executeHost: (game, { realm }) => realm === game.player?.realm ? game._advanceRealm() : { ok: false, reason: 'state_changed' },
+});
+registerNetCommand('factory:lubricate', {
+  actorLocal: true,
+  executeHost: (game, input) => refineIndustrialLubricant(game, { sourceId: input.sourceId }),
+});
+
 // 敌怪境界阶梯推算 + 跨阶刷怪收益衰减 + 灵膳/阵法修为倍率
 export function inferEnemyTier(enemy) {
   if (!enemy) return 0;
-  if (enemy.isTitan || String(enemy.type || '').startsWith('titan_')) return 6;
-  if (enemy.isBoss || String(enemy.type || '').startsWith('boss_')) {
+  const type = enemy.typeId || enemy.type || '';
+  const template = ENEMY_TYPES[type];
+  if (enemy.isTitan || String(type).startsWith('titan_')) return 6;
+  if (enemy.isBoss || template?.isBoss || String(type).startsWith('boss_')) {
     const hp = Number(enemy.maxHp) || 1000;
     if (hp >= 3500) return 5;
     if (hp >= 2000) return 4;
     return 3;
   }
-  const hp = Number(enemy.maxHp) || 65;
+  const hp = Number(template?.hp || enemy.maxHp) || 65;
   if (hp >= 420) return 3;
   if (hp >= 180) return 2;
   if (hp >= 95) return 1;
@@ -954,8 +979,15 @@ export function scaleCombatCultGain(game, enemy, rawCult) {
   else if (gap >= 3) { tierMult = 0.10; diminished = true; }
 
   const { totalMult } = getCultivationSpeedBreakdown(game);
-  const gain = Math.max(1, Math.round(base * tierMult * totalMult));
-  return { gain, mult: Number((tierMult * totalMult).toFixed(2)), diminished, enemyTier: eTier };
+  const def = ENEMY_TYPES[enemy?.typeId || enemy?.type];
+  const peak = enemy?.isBoss || enemy?.isTitan || def?.isBoss || eTier >= 4;
+  // 高倍区间逐渐收敛，低阶怪的基础身份不受血月加血影响。
+  const natural = Math.max(1, Number(def?.cult) || base);
+  const rawMult = base / natural * totalMult;
+  const bounded = rawMult <= 1.7 ? rawMult : 1.7 + 1.1 * Math.tanh((rawMult - 1.7) / 1.1);
+  const ceiling = Math.max(5, REALMS[Math.min(6, pRealm)].reqCult * (peak ? 0.12 : 0.026));
+  const gain = Math.max(1, Math.round(Math.min(ceiling, natural * tierMult * bounded * (peak ? 1 : 0.76))));
+  return { gain, mult: Number((gain / base).toFixed(2)), diminished, enemyTier: eTier };
 }
 
 // =========================================================================
@@ -969,16 +1001,12 @@ export const CROP_PURPOSE_META = Object.freeze({
 });
 
 const INDUSTRIAL_FEED_IDS = new Set([
-  'bamboo_shoot', 'pine_resin', 'oak_resin', 'maple_syrup', 'wild_truffle',
-  'cotton', 'flax', 'hemp', 'soybean', 'sunflower', 'oil_seed', 'sugar_cane',
+  'pine_tar', 'oak_resin', 'tree_sap', 'sun_flower', 'cyberwheat', 'golden_corn', 'green_bean',
+  'maple_syrup', 'wild_truffle', 'wild_bamboo_shoot',
 ]);
-const BREAKTHROUGH_HERB_IDS = new Set([
-  'lingzhi', 'icelotus', 'bloodginseng', 'quantum_shroom', 'fire_lotus',
-  'star_orchid', 'moon_blossom', 'thunder_herb', 'frost_berry', 'void_lotus',
-]);
+const BREAKTHROUGH_HERB_IDS = new Set(['lingzhi', 'icelotus', 'bloodginseng', 'quantum_shroom', 'star_flower']);
 const MEAL_CULT_BUFFS = Object.freeze({
   rice: { cultMult: 1.25, workMult: 1.12, sec: 240, name: '灵稻滋养' },
-  cooked_meat: { cultMult: 1.30, workMult: 1.18, sec: 300, name: '炙肉壮气' },
   spirit_meal: { cultMult: 1.50, workMult: 1.25, sec: 420, name: '灵膳悟道' },
   spirit_jerky: { cultMult: 1.38, workMult: 1.20, sec: 360, name: '灵脯固本' },
   pill_foundation: { cultMult: 1.65, workMult: 1.20, sec: 480, name: '筑基药力' },
@@ -1014,7 +1042,7 @@ export function applyMealCultBuff(game, itemId) {
   const st = ensureCoreOverhaulState(game);
   const def = ITEMS[itemId];
   const preset = MEAL_CULT_BUFFS[itemId] || (
-    def && (def.cat === 'food' || def.cat === 'dish') && (def.hunger || 0) >= 12
+    def && (def.cat === 'food' || def.cat === 'dish' || cultivationUse(itemId)) && (def.hunger || 0) >= 12
       ? {
           cultMult: Number((1.22 + Math.min(0.45, (def.hunger || 15) / 140)).toFixed(2)),
           workMult: 1.15,
@@ -1045,13 +1073,15 @@ export function applyMealCultBuff(game, itemId) {
 // 工业作物/树脂/油料一键提炼【机械灵油】：全宗门自动化产线速度 +30% 持续 180 秒！
 export function refineIndustrialLubricant(game, opts = {}) {
   const st = ensureCoreOverhaulState(game);
-  const inv = game?.inv || {};
-  const candidates = [...INDUSTRIAL_FEED_IDS, 'coal', 'wood'];
+  if (st.lubricantTimer >= 540) return { ok: false, reason: 'full' };
+  const sources = [...INDUSTRIAL_FEED_IDS, 'coal', 'wood'];
+  if (opts.sourceId && !sources.includes(opts.sourceId)) return { ok: false, reason: 'bad_feed' };
+  const candidates = opts.sourceId ? [opts.sourceId] : sources;
   let chosen = null;
   let need = 4;
   for (const id of candidates) {
     const req = id === 'wood' ? 12 : (id === 'coal' ? 6 : 3);
-    if (Math.floor(inv[id] || 0) >= req) {
+    if (accessibleUnits(game, id) >= req) {
       chosen = id;
       need = req;
       break;
@@ -1061,8 +1091,7 @@ export function refineIndustrialLubricant(game, opts = {}) {
     if (!opts.silent) game.toast?.('缺少工业作物/树脂（3份）或灵炭（6份），无法提炼机械灵油！', 'warn');
     return { ok: false, reason: 'missing_feed' };
   }
-  inv[chosen] -= need;
-  reconcilePocketAndStorage(game);
+  if (!spendPersonalGoods(game, { [chosen]: need })) return { ok: false, reason: 'missing_feed' };
   st.lubricantTimer = Math.min(540, (st.lubricantTimer || 0) + 180);
   st.stats.lubricantsCrafted = (st.stats.lubricantsCrafted || 0) + 1;
   if (!opts.silent) {
@@ -1087,6 +1116,7 @@ export function getFactoryLubricantMultiplier(game) {
 export function updateCoreOverhaul(game, dt) {
   if (!game || !(dt > 0)) return;
   const st = ensureCoreOverhaulState(game);
+  tickPractice(game, dt, getCultivationSpeedBreakdown);
   if (st.mealBuff && st.mealBuff.remainingSec > 0) {
     st.mealBuff.remainingSec = Math.max(0, st.mealBuff.remainingSec - dt);
     if (st.mealBuff.remainingSec <= 0) st.mealBuff = null;

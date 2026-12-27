@@ -97,7 +97,53 @@ export function commandInsignia(key) {
   return cache.get(id);
 }
 
+// 星莲承露。外瓣按左右展开，受光始终从左上落下，瓣脉留单像素亮线。
+function makeLotusThrone() {
+  const rose = ramp('#eb908e'), pale = ramp('#f5b1a2'), plum = ramp('#ad5571');
+  return art(188, 76, s => {
+    function petal(tx, ty, x, y, w, p, part) {
+      const dx = tx - x, dy = ty - y;
+      const len = Math.hypot(dx, dy);
+      const nx = -dy / len, ny = dx / len;
+      const pt = (a, v) => [Math.round(x + dx * a + w * nx * v), Math.round(y + dy * a + w * ny * v)];
+      const l = [...pt(0, 0), ...pt(.25, -.8), ...pt(.47, -1), ...pt(.66, -.87), ...pt(.83, -.44), tx, ty];
+      const r = [...pt(.82, .38), ...pt(.61, .9), ...pt(.39, .94), ...pt(.19, .64), x, y];
+      face(s, [...l, ...r], p.md, part, MAT.ORGANIC);
+      face(s, [...l, ...pt(.68, -.19), ...pt(.25, .02)], p.b, part, MAT.ORGANIC);
+      face(s, [tx, ty, ...r.slice(0, 6), ...pt(.23, .3), ...pt(.52, .24)], dx > 0 ? p.lt : p.b, part, MAT.ORGANIC);
+      stroke(s, l.slice(4), dx < 0 ? p.lt : p.hi, 1, part);
+      stroke(s, [tx, ty, ...pt(.82, .38), ...pt(.61, .9)], dx < 0 ? p.hi : p.lt, 1, part);
+      stroke(s, [tx, ty, ...pt(.64, -.12), ...pt(.4, -.05)], p.lt, 1, part);
+    }
+    s.disc(94, 54, 58, 11, bronze.md, 2, metal);
+    s.disc(94, 53, 58, 8, gold.b, 2, metal);
+    for (const dir of [-1, 1]) {
+      const x = n => 94 + dir * n;
+      for (let k = 0; k < 3; k++) {
+        petal(x(90 - 17 * k), 49 + k * 8, x(6), 55, 8, k === 2 ? bronze : jade, 4 + k);
+        petal(x(81 - 15 * k), 19 - 7 * k, x(20 - 4 * k), 55, 10, k % 2 ? rose : plum, 8 + k);
+      }
+      petal(x(83), 37, x(12), 58, 10, rose, 11);
+      petal(x(61), 25, x(13), 59, 12, pale, 12);
+      petal(x(45), 20, x(4), 60, 11, rose, 13);
+      petal(x(31), 16, x(5), 57, 12, pale, 14);
+    }
+    petal(94, 12, 94, 61, 14, pale, 15);
+    for (const dir of [-1, 1]) {
+      for (let i = 0; i < 5; i++) {
+        const x = 94 + dir * (15 + i * 8), y = 61 - i * 2;
+        s.disc(x, y, 3, 2, gold.md, 16, metal);
+        s.disc(x - 1, y - 1, 2, 1, gold.lt, 16, metal);
+      }
+    }
+    gem(s, 94, 57, 13, gold, 18, false);
+    gem(s, 94, 56, 9, jade, 19, false);
+    gem(s, 92, 53, 4, ice, 19, false);
+  });
+}
+
 export function registerCommandArt(bank) {
+  if (bank.props) bank.props.dao_lotus = makeLotusThrone();
   if (!bank.items) return;
   for (const [k, id] of Object.entries(COMMAND_INSIGNIA)) bank.items['order_' + id] = commandInsignia(k);
 }

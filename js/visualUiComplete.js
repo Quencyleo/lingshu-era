@@ -15,6 +15,7 @@ import {
 } from './config.js';
 import * as CoreRegistry from './coreRegistry.js';
 import * as CoreOverhaul from './coreOverhaul.js';
+import { cultivationUse } from './cultivationPath.js';
 import * as ColonySim from './colonySim.js';
 import * as CharAppearance from './characterAppearance.js';
 import * as SandboxFusion from './sandboxFusion.js';
@@ -244,7 +245,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     ui.renderModal?.();
   });
   topBar.querySelector('#vcLubricantBtn')?.addEventListener('click', () => {
-    CoreOverhaul.refineIndustrialLubricant(g);
+    CoreRegistry.dispatchNetCommand(g, 'factory:lubricate', {});
     ui.renderModal?.();
   });
   topBar.querySelector('#vcSweepLootBtn')?.addEventListener('click', () => {
@@ -803,6 +804,12 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
         else equipItemToHotbar('item', id);
       });
     }
+
+    const mix = cultivationUse(id);
+    if (mix && g.player.realm < 7) addBtn('调制' + mix.name, 'btn-secondary', () => {
+      ui._infusionCrop = id;
+      ui.openModal('tech', 'dao', { bypassLock: true });
+    });
 
     // 专属使用/交互动作（完整保留原 _renderInventoryBody 所有特殊道具机制！）
     if (isDish && totalQty > 0) {

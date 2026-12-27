@@ -2019,6 +2019,7 @@ export class LingShuGame {
     ResearchSystem.ensureResearchState(this);
     WorldDepthAndAi.ensureWorldDepthState(this);
     this.coreOverhaul = null;
+    this.cultivationPath = null;
     CoreOverhaul.ensureCoreOverhaulState(this);
     CoreOverhaul.packStartingSupplies(this);
     this.projectiles = [];
@@ -2605,7 +2606,7 @@ export class LingShuGame {
   }
 
   refineIndustrialLubricant(opts = {}) {
-    return CoreOverhaul.refineIndustrialLubricant(this, opts);
+    return CoreRegistry.dispatchNetCommand(this, 'factory:lubricate', { sourceId: opts.sourceId });
   }
 
   getBreakthroughStatus() {
@@ -2908,6 +2909,10 @@ export class LingShuGame {
   }
 
   attemptBreakthrough() {
+    return CoreRegistry.dispatchNetCommand(this, 'cultivation:advance', { realm: this.player?.realm });
+  }
+
+  _advanceRealm() {
     const p = this.player;
     if (!this.running || !p) return { ok: false, reason: 'not_running' };
     const maxRealmIdx = Math.max(0, REALMS.length - 1);
@@ -4113,6 +4118,7 @@ export class LingShuGame {
         if (res?.ok) {
           const itemDef = ITEMS[id];
           const buffDef = PASTORAL_DISH_BUFFS[id];
+          CoreOverhaul.applyMealCultBuff(this, id);
           this.audio?.play?.('harvest');
           if (this.player) {
             this.spawnParticles?.(this.player.x, this.player.y - 8, '#fde047', 10, { gravity: 150, vyBias: -75, size: 2 });

@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { REALMS, BUILDINGS, TILE_SIZE } from '../js/config.js';
+import { REALMS, BUILDINGS, TILE_SIZE, ITEMS } from '../js/config.js';
 import * as World from '../js/world.js';
 import * as Entities from '../js/entities.js';
 import * as CoreOverhaul from '../js/coreOverhaul.js';
@@ -217,9 +217,11 @@ function makeMockGame() {
   assert.ok(nearCount <= 1, `Spawn lawn must NOT be a petting zoo (<=1 beast within 22 tiles), got ${nearCount}`);
   assert.ok(g.beasts.length >= 6 && g.beasts.length <= 16, `Sparse outer wildlife expected (6..16), got ${g.beasts.length}`);
 
-  g.inv.bamboo_shoot = 4;
+  assert.ok(ITEMS.wild_bamboo_shoot);
+  g.inv.wild_bamboo_shoot = 4;
   const lub = CoreOverhaul.refineIndustrialLubricant(g, { silent: true });
   assert.equal(lub.ok, true);
+  assert.equal(g.inv.wild_bamboo_shoot, 1);
   assert.equal(CoreOverhaul.getFactoryLubricantMultiplier(g), 1.30);
 
   const src = readFileSync(new URL('../js/coreOverhaul.js', import.meta.url), 'utf8');

@@ -1,11 +1,11 @@
-// 《灵枢纪元》v6.0.0 Milestone 4 —— 图形化星轨连线科技树 · 打坐周天经脉丹田星宫图 · 《万妖录》怪物与首领掉落公示图鉴
-// 彻底终结“满屏文字和方框”：用星盘徽章节点、发光贝塞尔灵脉、人体周天八大窍穴 SVG、四维圆形进度环、动态怪物舞台与完整像素掉落率表呈现核心系统。
-
+// 星轨科技、八境修持、万妖录与时代演进。
 import {
   ITEMS, BUILDINGS, EQUIPMENT, TECHS, ERAS, REALMS, DAO_BRANCHES, DAO_SKILLS, ENEMY_TYPES, BESTIARY_LORE
 } from './config.js';
 import { researchTech, evaluateTutorial, hasDaoSkill, unlockDaoSkill } from './strategy.js';
-import { triggerBreakthrough } from './entities.js';
+import { dispatchNetCommand } from './coreRegistry.js';
+import { getCharacterPortraitDataUrl } from './characterAppearance.js';
+import { practice, practiceReading, trainingCycle, brewCost, cultivationUse, INFUSIONS, DISCIPLINES } from './cultivationPath.js';
 import * as CoreOverhaul from './coreOverhaul.js';
 import * as ResearchSystem from './researchSystem.js';
 
@@ -26,18 +26,6 @@ const TECH_EMBLEM_MAP = Object.freeze({
   cyber_xianxia: 'spirit_reactor',
   star_ascension: 'void_dimension_blade',
 });
-
-// 八重修仙境界对应人体任督周天八大窍穴坐标（在 300×320 打坐修士 SVG 画布中自下而上贯通周天）
-const MERIDIAN_CHAKRAS = Object.freeze([
-  { idx: 0, acupoint: '会阴灵根', sub: '引气入体 · 初醒凡胎', x: 150, y: 266, color: '#94a3b8' },
-  { idx: 1, acupoint: '气海下丹田', sub: '凝气成璇 · 灵泉初涌', x: 150, y: 232, color: '#38bdf8' },
-  { idx: 2, acupoint: '神阙命门', sub: '周天小成 · 百脉俱通', x: 150, y: 198, color: '#2dd4bf' },
-  { idx: 3, acupoint: '膻中中丹田', sub: '道基铸鼎 · 灵识外放', x: 150, y: 164, color: '#4ade80' },
-  { idx: 4, acupoint: '紫府金丹', sub: '金丹大成 · 御剑穿山越海', x: 150, y: 136, color: '#facc15' },
-  { idx: 5, acupoint: '玉枕元婴', sub: '破丹成婴 · 万法自通', x: 176, y: 108, color: '#fb923c' },
-  { idx: 6, acupoint: '泥丸上丹田', sub: '化神天尊 · 肉身横渡太虚', x: 150, y: 78, color: '#c084fc' },
-  { idx: 7, acupoint: '百会天门', sub: '赛博飞升 · 超脱星海法则', x: 150, y: 40, color: '#38f9d7' },
-]);
 
 // 战术行为标签与克制指南补全表（覆盖新增 5 类战术敌怪与 3 尊巨神泰坦）
 const EXTRA_BESTIARY_META = Object.freeze({
@@ -109,6 +97,7 @@ function getPixelDataUrl(game, key) {
   if (game._v600IconUrlCache[key] !== undefined) return game._v600IconUrlCache[key];
   const src = game.sprites.buildings?.[key]
     || game.sprites.items?.[key]
+    || game.sprites.props?.[key]
     || game.sprites.units?.[key]
     || game.sprites.crops?.[key]?.[3]
     || null;
@@ -452,209 +441,162 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
 }
 
 // =========================================================================
-// 2. 打坐周天经脉·丹田破境星宫图（Visual Meridian & Dantian Cultivation Chart）
-// =========================================================================
-export function renderGraphicalMeridianCultivation(ui, bodyEl) {
-  const g = ui.game;
-  const p = g.player;
-  const maxRealmIdx = Math.max(0, REALMS.length - 1);
-  const safeRealmIdx = Math.max(0, Math.min(maxRealmIdx, Math.floor(Number(p.realm) || 0)));
-  const curRealm = REALMS[safeRealmIdx] || REALMS[0];
-  const isMaxRealm = safeRealmIdx >= maxRealmIdx;
-  const breakEval = CoreOverhaul.evaluateBreakthroughRequirements(g);
-  const cultInfo = CoreOverhaul.getCultivationSpeedBreakdown(g);
-  const flightPriv = CoreOverhaul.getFlightPrivilege(g);
-  const canBreak = !isMaxRealm && breakEval.ok;
-  const cultPct = isMaxRealm ? 100 : Math.max(0, Math.min(100, Math.round((p.cult / Math.max(1, curRealm.reqCult)) * 100)));
-
-  if (typeof ui._previewChakraIdx !== 'number' || ui._previewChakraIdx < 0 || ui._previewChakraIdx > maxRealmIdx) {
-    ui._previewChakraIdx = safeRealmIdx;
+// 2. 八境星盘与随身调制
+function cultivationPanel(ui) {
+  const g = ui.game, p = g.player;
+  const el = document.createElement('section');
+  el.className = 'dao-lake';
+  const realm = Math.min(REALMS.length - 1, Math.max(0, p.realm | 0));
+  const req = CoreOverhaul.evaluateBreakthroughRequirements(g);
+  const next = CoreOverhaul.REALM_BREAKTHROUGH_DEFS[realm];
+  const here = REALMS[realm];
+  const mult = CoreOverhaul.getCultivationSpeedBreakdown(g);
+  const st = practice(g), r = practiceReading(g, mult, st);
+  const pct = next ? Math.min(100, Math.floor((p.cult || 0) * 100 / req.reqCult)) : 100;
+  const esc = str => ui._esc(String(str));
+  const icon = id => {
+    const url = getPixelDataUrl(g, id);
+    return url ? `<img src="${url}" alt="" draggable="false">` : '';
+  };
+  const cycle = trainingCycle(p);
+  const positions = Array.from({ length: Math.max(0, cycle.count - 1) }, (_, i) =>
+    `<span style="left:${(i+1) / cycle.count * 100}%" class="${i < cycle.done ? 'met' : ''}"></span>`).join('');
+  const timing = cycle.done < cycle.count - 1 ? '下一周天 ' + cycle.need.toLocaleString() : '等待破境';
+  const gains = `本境周天所得 · 气血 +${cycle.hp}　灵气 +${cycle.qi}　道攻 +${cycle.dmg}　身法 +${cycle.speed}`;
+  const portrait = getCharacterPortraitDataUrl(p, { dir: 'south' });
+  const pedestal = getPixelDataUrl(g, 'dao_lotus');
+  const nodes = ['凡', '气', '满', '基', '丹', '婴', '神', '升'].map((c, i) => {
+    const a = Math.PI * (0.7 + i * 1.6 / 7);
+    return `<button type="button" data-step="${i}" class="dao-step ${i === realm ? 'current' : i < realm ? 'past' : ''}"
+      style="left:${50 + 44 * Math.cos(a)}%; top:${50 + 44 * Math.sin(a)}%"
+      title="${esc(REALMS[i].name)}" aria-label="${esc(REALMS[i].name)}" aria-pressed="${i === realm}">${c}</button>`;
+  }).join('');
+  const materials = req.pillars.slice(1).map(m => {
+    const ids = m.req?.anyOf || (m.req ? [m.req.id] : null);
+    const key = ids?.find(id => CoreOverhaul.accessibleUnits(g, id)) || ids?.[0] ||
+      (m.kind === 'building' ? next.building.anyOf[0] : m.kind === 'wealth' ? 'credits' : 'grand_warehouse');
+    const title = ids ? ids.map(id => `${ITEMS[id]?.name} ×${CoreOverhaul.accessibleUnits(g, id)}`).join(' / ') + '，破境时消耗'
+      : m.kind === 'building' ? next.building.anyOf.map(id => BUILDINGS[id]?.name).filter(Boolean).join(' / ') + '，建成任一'
+      : m.kind === 'wealth' ? '宗门资产与灵石币，不扣除' : '宗门现有建筑总数';
+    const name = ids ? m.label.replace(/ ×\d+$/, '') : m.kind === 'building' ? next.building.label :
+      m.kind === 'wealth' ? '宗门估值' : '建筑总数';
+    return `<div class="dao-need ${m.ok ? 'met' : ''}" title="${esc(title)}">
+      ${icon(key)}<span>${esc(name)}</span><b>${esc(m.detail)}</b></div>`;
+  }).join('');
+  const lanes = Object.entries(DISCIPLINES).map(([key, def]) => {
+    const left = Math.ceil(st.pulses[key]);
+    return `<div class="dao-path" tabindex="0" title="${def.hint}" style="--lane:${def.tone};--time:${left / r.limit * 100}%">
+      ${icon(def.icon)}<span><b>${def.name}</b><i></i></span><small>${left ? left + '秒' : '未启'}</small></div>`;
+  }).join('');
+  const flow = !next ? '已至绝巅' : pct === 100 ? '修为已满' : r.rate ? `+${r.rate.toFixed(2)} / 秒` : '尚未行功';
+  const tips = pct >= 100 ? '修为已满，药力保留到下一境。' : r.vigor < 1 ? '饥饿或重伤影响行功，先休养补给。'
+    : r.lanes ? '同时点亮多脉，可叠加行功速度。' : '收割、动工、迎敌或探路，皆可行功。';
+  el.innerHTML = `
+    <div class="dao-mandala">
+      <div class="dao-wheel">
+        <div class="dao-stars"></div>
+        <div class="dao-moon" style="--progress:${pct}%"><img src="${portrait}" alt="" draggable="false"></div>
+        ${pedestal ? `<img class="dao-lotus" src="${pedestal}" alt="" draggable="false">` : ''}
+        ${nodes}
+      </div>
+      <div class="dao-preview" aria-live="polite"></div>
+    </div>
+    <div class="dao-study">
+      <div class="dao-stage">
+        <h3>${here.name}<small>${next ? esc(timing) : '八境圆满'}</small></h3>
+        <div class="dao-counter"><b>${Math.floor(p.cult || 0).toLocaleString()}</b>${next ? ' / ' + req.reqCult.toLocaleString() : ''}</div>
+        ${next ? `<button class="dao-advance" type="button" ${req.ok ? '' : 'disabled'}>${req.ok ? '渡劫破境' : '尚缺 ' + req.missing.length + ' 项'}</button>` : ''}
+      </div>
+      <div class="dao-meter" style="--progress:${pct}%" title="修为 ${pct}% · ${gains}"><i></i>${positions}</div>
+      ${next ? `<div class="dao-req">${materials}</div>` : ''}
+      <div class="dao-rate"><b>百艺行功</b><strong>${flow}</strong><span>宗门 ×${mult.sectMult.toFixed(2)}　灵膳 ×${mult.mealMult.toFixed(2)}　药力 ×${r.boost.toFixed(2)}</span></div>
+      <div class="dao-paths">${lanes}</div>
+      <div class="dao-advice">${tips}</div>
+      <div class="dao-kitchen"></div>
+    </div>`;
+  const preview = el.querySelector('.dao-preview');
+  function focusRealm(index) {
+    const d = REALMS[index], rule = CoreOverhaul.REALM_BREAKTHROUGH_DEFS[index - 1];
+    const bonus = rule?.unlockPrivilege || '引气入体，百艺皆可入道';
+    preview.innerHTML = `<b>${esc(d.name)}</b><span>气血 ${d.maxHp}　灵气 ${d.maxQi}　道攻 +${d.dmgBonus}　身法 +${d.speedBonus}</span><small>${esc(bonus)}</small>`;
+    for (const btn of el.querySelectorAll('[data-step]')) btn.setAttribute('aria-pressed', Number(btn.dataset.step) === index);
   }
-
-  const shell = document.createElement('div');
-  shell.className = 'v6-meridian-shell';
-
-  // 上半部：左【人体打坐任督八窍星宫 SVG】 + 右【四维圆形破境法阵环】
-  const upper = document.createElement('div');
-  upper.className = 'v6-meridian-upper';
-
-  // --- 左侧：人体经脉周天 SVG 图 ---
-  const figureCard = document.createElement('div');
-  figureCard.className = 'v6-meridian-figure-card';
-
-  const chakraNodesSvg = MERIDIAN_CHAKRAS.map((ck) => {
-    const rm = REALMS[ck.idx] || REALMS[0];
-    const passed = ck.idx < safeRealmIdx;
-    const current = ck.idx === safeRealmIdx;
-    const selected = ck.idx === ui._previewChakraIdx;
-    const r = current ? 11 : passed ? 8.5 : 6.5;
-    const fill = passed ? '#facc15' : current ? '#38f9d7' : '#1e293b';
-    const stroke = selected ? '#ffffff' : passed ? '#fef08a' : current ? '#67e8f9' : '#475569';
-    const labelX = ck.idx % 2 === 0 ? ck.x - 22 : ck.x + 22;
-    const anchor = ck.idx % 2 === 0 ? 'end' : 'start';
-    return `
-      <g class="v6-chakra-point ${passed ? 'passed' : current ? 'current' : 'sealed'}" data-chakra="${ck.idx}" style="cursor:pointer">
-        ${current ? `<circle cx="${ck.x}" cy="${ck.y}" r="18" fill="none" stroke="${ck.color}" stroke-width="1.6" stroke-dasharray="4,3" opacity="0.85"/>` : ''}
-        ${passed || current ? `<circle cx="${ck.x}" cy="${ck.y}" r="${r + 4}" fill="${fill}" opacity="0.22"/>` : ''}
-        <circle cx="${ck.x}" cy="${ck.y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${selected ? 2.5 : 1.8}"/>
-        <text x="${labelX}" y="${ck.y + 4}" text-anchor="${anchor}" fill="${passed ? '#fef08a' : current ? '#67e8f9' : '#94a3b8'}" font-size="10.5" font-weight="${current || selected ? '700' : '500'}">${rm.name}·${ck.acupoint}</text>
-      </g>
-    `;
-  }).join('');
-
-  // 任脉中轴线 + 督脉背脊周天环线
-  const renPath = 'M 150 266 L 150 232 L 150 198 L 150 164 L 150 136 L 176 108 L 150 78 L 150 40';
-  const duLoopPath = 'M 150 266 C 212 248, 218 140, 176 108 C 164 88, 158 60, 150 40 C 102 68, 94 188, 150 266';
-
-  const previewCk = MERIDIAN_CHAKRAS[ui._previewChakraIdx] || MERIDIAN_CHAKRAS[safeRealmIdx];
-  const previewRm = REALMS[ui._previewChakraIdx] || curRealm;
-
-  figureCard.innerHTML = `
-    <div class="v6-meridian-card-title">
-      <span>周天任督八窍 · 内视星宫图</span>
-      <span class="v6-cult-rate-pill">吐纳倍率 <b>×${cultInfo.totalMult.toFixed(2)}</b>${cultInfo.mealBuff ? ` · ${ui._esc(cultInfo.mealBuff.name)}` : ''}</span>
-    </div>
-    <svg class="v6-meridian-svg" viewBox="0 0 300 306" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <radialGradient id="v6DantianGlow" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="#38f9d7" stop-opacity="0.32"/>
-          <stop offset="60%" stop-color="#facc15" stop-opacity="0.10"/>
-          <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
-        </radialGradient>
-      </defs>
-      <!-- 八卦周天背景法阵轮 -->
-      <circle cx="150" cy="162" r="126" fill="url(#v6DantianGlow)" stroke="rgba(230,188,102,0.18)" stroke-width="1.2"/>
-      <circle cx="150" cy="162" r="102" fill="none" stroke="rgba(56,249,215,0.16)" stroke-dasharray="6,6" stroke-width="1"/>
-      <!-- 盘膝打坐修士剪影（头冠、双肩、盘坐双膝、莲花座） -->
-      <ellipse cx="150" cy="278" rx="86" ry="15" fill="rgba(250,204,21,0.10)" stroke="rgba(250,204,21,0.35)" stroke-width="1.2"/>
-      <path d="M 150 48 C 134 48, 128 62, 130 78 C 132 90, 138 98, 142 104 L 110 124 C 96 134, 90 158, 96 190 L 74 238 C 66 254, 82 270, 114 270 L 186 270 C 218 270, 234 254, 226 238 L 204 190 C 210 158, 204 134, 190 124 L 158 104 C 162 98, 168 90, 170 78 C 172 62, 166 48, 150 48 Z"
-            fill="rgba(15,28,46,0.85)" stroke="rgba(125,211,252,0.42)" stroke-width="1.8"/>
-      <!-- 任督二脉流光通道 -->
-      <path d="${duLoopPath}" fill="none" stroke="rgba(192,132,252,0.28)" stroke-width="2" stroke-dasharray="5,5"/>
-      <path d="${renPath}" fill="none" stroke="rgba(56,249,215,0.45)" stroke-width="3.2" stroke-linecap="round"/>
-      ${chakraNodesSvg}
-    </svg>
-    <div class="v6-chakra-preview-strip">
-      <div>
-        <b style="color:${previewCk.color}">${ui._esc(previewRm.name)} · ${ui._esc(previewCk.acupoint)}</b>
-        <span style="margin-left:8px;color:#94a3b8;font-size:11px;">${ui._esc(previewCk.sub)}</span>
-      </div>
-      <div class="v6-chakra-stat-chips">
-        <span>气血 <b>${previewRm.maxHp}</b></span>
-        <span>灵气 <b>${previewRm.maxQi}</b></span>
-        <span>道攻 <b>+${previewRm.dmgBonus}</b></span>
-        <span>身法 <b>+${previewRm.speedBonus}</b></span>
-      </div>
-    </div>
-  `;
-
-  figureCard.querySelectorAll('[data-chakra]').forEach((el) => {
-    el.addEventListener('click', () => {
-      ui._previewChakraIdx = Number(el.getAttribute('data-chakra')) || 0;
-      ui.renderModal();
-    });
-  });
-
-  // --- 右侧：四维破境圆形进度环阵盘 ---
-  const arrayCard = document.createElement('div');
-  arrayCard.className = 'v6-dantian-array-card';
-
-  const pillars = (!isMaxRealm && Array.isArray(breakEval.pillars)) ? breakEval.pillars : [];
-  const pillarIcons = ['spirit_stone', 'pill_foundation', 'boss_core_bronze', 'wood'];
-  const ringCircumference = 2 * Math.PI * 28; // r=28 => 175.9
-
-  const ringsHtml = pillars.map((pl, idx) => {
-    let pct = pl.ok ? 100 : (idx === 0 ? cultPct : 35);
-    if (!pl.ok && typeof pl.detail === 'string') {
-      const m = pl.detail.match(/(\d+)\s*\/\s*(\d+)/);
-      if (m && Number(m[2]) > 0) pct = Math.min(99, Math.round((Number(m[1]) / Number(m[2])) * 100));
-    }
-    const dashOff = (ringCircumference * (1 - pct / 100)).toFixed(1);
-    const strokeCol = pl.ok ? '#38f9d7' : '#f59e0b';
-    const icoKey = idx === 0 ? 'science' : idx === 1 ? 'pill_foundation' : idx === 2 ? 'spirit_stone' : (pillarIcons[idx] || 'iron_sword');
-    const icoUrl = getPixelDataUrl(g, icoKey);
-    return `
-      <div class="v6-pillar-ring-card ${pl.ok ? 'ok' : 'pending'}">
-        <div class="v6-pillar-svg-wrap">
-          <svg width="68" height="68" viewBox="0 0 68 68">
-            <circle cx="34" cy="34" r="28" fill="rgba(10,18,30,0.85)" stroke="rgba(148,163,184,0.2)" stroke-width="5"/>
-            <circle cx="34" cy="34" r="28" fill="none" stroke="${strokeCol}" stroke-width="5"
-                    stroke-linecap="round" stroke-dasharray="${ringCircumference.toFixed(1)}" stroke-dashoffset="${dashOff}"
-                    transform="rotate(-90 34 34)"/>
-          </svg>
-          <div class="v6-pillar-center-ico">
-            ${icoUrl ? `<img src="${icoUrl}" alt="" draggable="false" />` : `<span>${pl.ok ? '成' : '缺'}</span>`}
-          </div>
-        </div>
-        <div class="v6-pillar-title">${ui._esc(pl.label)}</div>
-        <div class="v6-pillar-detail">${ui._esc(pl.detail)}</div>
-      </div>
-    `;
-  }).join('');
-
-  // 中央气海修为球进度
-  const mainCircumference = 2 * Math.PI * 42;
-  const mainOffset = (mainCircumference * (1 - cultPct / 100)).toFixed(1);
-
-  arrayCard.innerHTML = `
-    <div class="v6-meridian-card-title">
-      <span>丹田气海 · 四维渡劫阵盘</span>
-      <span class="v6-flight-badge ${flightPriv.unlocked ? 'unlocked' : ''}">
-        ${flightPriv.unlocked ? `[V] ${ui._esc(flightPriv.label)} · ×${flightPriv.speedMult.toFixed(2)}` : '金丹期解锁 [V] 御剑穿山越海'}
-      </span>
-    </div>
-    <div class="v6-dantian-core-hero">
-      <div class="v6-dantian-orb-wrap">
-        <svg width="102" height="102" viewBox="0 0 102 102">
-          <circle cx="51" cy="51" r="42" fill="rgba(14,24,40,0.9)" stroke="rgba(148,163,184,0.2)" stroke-width="7"/>
-          <circle cx="51" cy="51" r="42" fill="none" stroke="url(#v6CultRingGrad)" stroke-width="7"
-                  stroke-linecap="round" stroke-dasharray="${mainCircumference.toFixed(1)}" stroke-dashoffset="${mainOffset}"
-                  transform="rotate(-90 51 51)"/>
-          <defs>
-            <linearGradient id="v6CultRingGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#38f9d7"/>
-              <stop offset="100%" stop-color="#facc15"/>
-            </linearGradient>
-          </defs>
-        </svg>
-        <div class="v6-dantian-orb-text">
-          <b>${cultPct}%</b>
-          <small>${ui._esc(curRealm.name)}</small>
-        </div>
-      </div>
-      <div class="v6-dantian-hero-info">
-        <div class="v6-dantian-cult-num">周天修为：<b>${Math.floor(p.cult)}</b> ${isMaxRealm ? '（飞升圆满）' : `/ ${curRealm.reqCult}`}</div>
-        <div class="v6-dantian-next-priv">下一重天威能：<b>${ui._esc(isMaxRealm ? '星海至尊 · 万法归宗' : (breakEval.unlockPrivilege || '境界跃升'))}</b></div>
-        <div id="v6BreakActionSlot" style="margin-top:8px;"></div>
-      </div>
-    </div>
-    ${!isMaxRealm ? `<div class="v6-pillars-four-grid">${ringsHtml}</div>` : '<div class="v6-max-realm-banner">已登临第八重天【赛博飞升】，肉身横渡太虚无消耗！</div>'}
-  `;
-
-  const breakSlot = arrayCard.querySelector('#v6BreakActionSlot');
-  const breakBtn = document.createElement('button');
-  breakBtn.type = 'button';
-  breakBtn.className = canBreak ? 'btn-primary btn-gold' : 'btn-secondary';
-  breakBtn.disabled = !canBreak;
-  breakBtn.textContent = isMaxRealm
-    ? '已达飞升绝巅'
-    : canBreak
-      ? `引动天劫 · 突破【${breakEval.toName}】(+1 道果)`
-      : `四维渡劫条件尚缺 ${breakEval.missing?.length || 1} 项`;
-  breakBtn.addEventListener('click', () => {
-    if (typeof g.attemptBreakthrough === 'function') g.attemptBreakthrough();
-    else {
-      triggerBreakthrough(g);
-      evaluateTutorial(g);
-    }
+  focusRealm(next ? realm + 1 : realm);
+  for (const btn of el.querySelectorAll('[data-step]')) {
+    btn.addEventListener('click', () => focusRealm(Number(btn.dataset.step)));
+  }
+  for (const lane of el.querySelectorAll('.dao-path')) {
+    const show = () => { el.querySelector('.dao-advice').textContent = lane.title + '，积蓄这一脉的行功时间。'; };
+    const hide = () => { el.querySelector('.dao-advice').textContent = tips; };
+    lane.addEventListener('mouseenter', show);
+    lane.addEventListener('focus', show);
+    lane.addEventListener('mouseleave', hide);
+    lane.addEventListener('blur', hide);
+  }
+  el.querySelector('.dao-advance')?.addEventListener('click', () => {
+    g.attemptBreakthrough();
     ui.renderModal();
   });
-  breakSlot.appendChild(breakBtn);
 
-  upper.append(figureCard, arrayCard);
-  shell.appendChild(upper);
+  const kitchen = el.querySelector('.dao-kitchen');
+  if (!next) {
+    kitchen.innerHTML = `<div class="dao-rate"><b>肉身横渡</b>行功圆满，可徒身前往星海。</div>`;
+    return el;
+  }
+  const stockSnapshot = new Map();
+  const stock = id => {
+    if (!stockSnapshot.has(id)) stockSnapshot.set(id, CoreOverhaul.accessibleUnits(g, id));
+    return stockSnapshot.get(id);
+  };
+  const crops = Object.values(INFUSIONS).flatMap(d => d.inputs);
+  const yieldByCrop = Object.fromEntries(crops.map(id => [id, stock(id) / brewCost(g, id)[id]]));
+  crops.sort((a, b) => yieldByCrop[b] - yieldByCrop[a]);
+  const available = r.capacity - st.queue.length;
+  const slots = Array.from({ length: r.capacity }, (_, i) => {
+    const d = st.queue[i];
+    if (!d) return '<span class="dao-dose empty"></span>';
+    const title = `${cultivationUse(d.crop).name} · ${ITEMS[d.crop].name} · 余 ${Math.ceil(d.left)} 秒`;
+    return `<span class="dao-dose" title="${esc(title)}">${icon(d.crop)}</span>`;
+  }).join('');
+  const blend = r.dose && cultivationUse(r.dose.crop);
+  const active = !blend ? '仅行功时消耗' : `${blend.name}　${Math.ceil(r.dose.left)}秒`;
+  const options = crops.map(id => `<option value="${id}" ${id === ui._infusionCrop ? 'selected' : ''}>${esc(ITEMS[id].name)}　×${stock(id)}</option>`).join('');
+  kitchen.innerHTML = `<div class="dao-rate"><b>随身调制</b><select class="dao-herb" aria-label="选择原料">${options}</select>
+    <span>${active}</span><div class="dao-slots">${slots}</div></div>
+    <div class="dao-formula"></div>`;
+  const select = kitchen.querySelector('select'), formula = kitchen.querySelector('.dao-formula');
+  function renderCost() {
+    const crop = select.value, def = cultivationUse(crop);
+    const cost = brewCost(g, crop);
+    const amount = Math.min(available, ...Object.entries(cost).map(([id, n]) => Math.floor(stock(id) / n)));
+    const price = Object.entries(cost).map(([id, n]) => {
+      const label = `${ITEMS[id].name}　现有 ${stock(id)}，每份消耗 ${n}`;
+      return `<div class="dao-ingredient ${stock(id) < n ? 'short' : ''}" title="${esc(label)}">${icon(id)}×${n}</div>`;
+    }).join('');
+    formula.innerHTML = `<div class="dao-recipe"><b style="color:${def.color}">${def.name}</b>　8 分钟 ×1.6<small>${def.note}</small></div>
+      <div class="dao-price">${price}</div>
+      <button type="button" data-brew="1" ${amount ? '' : 'disabled'}>${!available ? '已备满' : amount ? '制一份' : '缺原料'}</button>
+      ${amount > 1 ? `<button type="button" data-brew="${amount}">制${amount}份</button>` : ''}`;
+    for (const b of formula.querySelectorAll('[data-brew]')) b.addEventListener('click', () => {
+      const count = Number(b.dataset.brew);
+      const res = dispatchNetCommand(g, 'cultivation:brew', { crop, count, realm });
+      if (res.ok) g.audio?.play?.('harvest');
+      else g.toast?.('原料或境界已变，请重新调制。', 'warn');
+      ui._infusionCrop = crop;
+      ui.renderModal();
+    });
+  }
+  select.addEventListener('change', () => { ui._infusionCrop = select.value; renderCost(); });
+  renderCost();
+  return el;
+}
 
-  // 下半部：三大道果星脉（圆形窍穴徽章连线，替代旧版 9 个文字方框！）
+export function renderGraphicalMeridianCultivation(ui, bodyEl) {
+  const g = ui.game, p = g.player;
+  const shell = document.createElement('div');
+  shell.className = 'v6-meridian-shell';
+  shell.appendChild(cultivationPanel(ui));
+
   const daoCard = document.createElement('div');
   daoCard.className = 'v6-dao-constellation-card';
   const pts = p.daoPoints || 0;
@@ -662,7 +604,7 @@ export function renderGraphicalMeridianCultivation(ui, bodyEl) {
 
   daoCard.innerHTML = `
     <div class="v6-meridian-card-title">
-      <span>三大道果星脉 · 点击窍穴参悟神通</span>
+      <span>道果星脉</span>
       <span class="v6-dao-pts-pill">可用道果：<b>${pts}</b> 点</span>
     </div>
   `;
@@ -671,7 +613,7 @@ export function renderGraphicalMeridianCultivation(ui, bodyEl) {
   tracksWrap.className = 'v6-dao-tracks';
   const daoHintBar = document.createElement('div');
   daoHintBar.className = 'v6-dao-hint-bar';
-  daoHintBar.textContent = '悬停或点击任一道果窍穴查看神通法则；破境或讨伐首领可获道果点。';
+  daoHintBar.textContent = '破境、讨伐首领可得道果。悬停查看详情，点击参悟。';
 
   for (const br of DAO_BRANCHES) {
     const skills = DAO_SKILLS.filter(s => s.branch === br.id).sort((a, b) => a.tier - b.tier);
@@ -707,7 +649,7 @@ export function renderGraphicalMeridianCultivation(ui, bodyEl) {
       med.innerHTML = `
         <span class="v6-dao-orb-glyph">${ui._esc(sk.icon)}</span>
         <span class="v6-dao-orb-name">${ui._esc(sk.name)}</span>
-        <small>${owned ? '已贯通' : avail ? '可参悟' : '待前置'}</small>
+        <small>${owned ? '已贯通' : avail ? '可参悟' : reqMet ? '缺道果' : '待前置'}</small>
       `;
       med.addEventListener('mouseenter', () => {
         daoHintBar.innerHTML = `<b style="color:${br.color}">【${ui._esc(br.name)} · ${ui._esc(sk.name)}】</b> ${ui._esc(sk.desc)} <span style="color:#fde68a;margin-left:8px;">${owned ? '（已永久生效）' : `（消耗 ${sk.cost} 道果点）`}</span>`;

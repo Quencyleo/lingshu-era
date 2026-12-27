@@ -4269,7 +4269,7 @@ export class UIManager {
         lubBtn.textContent = lubSec > 0 ? `机械灵油 +30% (${lubSec}s)` : '提炼机械灵油';
         lubBtn.title = '消耗工业作物/树脂/灵炭提炼机械灵油，全宗门自动化产线速度 +30% 持续 180 秒';
         lubBtn.addEventListener('click', () => {
-          CoreOverhaul.refineIndustrialLubricant(g);
+          g.refineIndustrialLubricant();
           renderLogisticsBar();
           refreshView();
         });

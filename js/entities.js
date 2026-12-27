@@ -50,6 +50,7 @@ import {
 } from './worldDepthAndAi.js';
 import * as ResearchSystem from './researchSystem.js';
 import * as CoreOverhaul from './coreOverhaul.js';
+import { trainingCycle } from './cultivationPath.js';
 import { registerModuleState } from './saveMigrator.js';
 import {
   executeArsenalWeaponAttack,
@@ -2845,7 +2846,8 @@ export function getPlayerStats(game) {
   const mountSp = mount && BEAST_SPECIES[mount.speciesId]?.rideable !== false ? BEAST_SPECIES[mount.speciesId] : null;
 
   const affixState = getPlayerAffixState(game);
-  let dmg = weapon.dmg * affixState.weaponMult + realm.dmgBonus;
+  const cycle = trainingCycle(p);
+  let dmg = weapon.dmg * affixState.weaponMult + realm.dmgBonus + cycle.dmg;
   // 修为大道树技能加成：剑道体修(sword_intent)近战+18%，天工赛博(spirit_aim)远程/飞剑+22%
   if (weapon.type === 'melee' && hasDaoSkillFlag(p, 'sword_intent')) dmg *= 1.18;
   if ((weapon.type === 'ranged' || weapon.type === 'magic') && hasDaoSkillFlag(p, 'spirit_aim')) dmg *= 1.22;
@@ -2894,17 +2896,17 @@ export function getPlayerStats(game) {
   if (fusionMods.dmgMult !== 1) dmg *= fusionMods.dmgMult;
   if (regBuffMods.dmgMult !== 1) dmg *= regBuffMods.dmgMult;
 
-  let maxHp = realm.maxHp + Math.round(armor.hpBonus * affixState.armorMult) + (oathBuff?.maxHpBonus || 0) + (mwBonus?.maxHpBonus || 0) + (regBuffMods.maxHpBonus || 0);
+  let maxHp = realm.maxHp + cycle.hp + Math.round(armor.hpBonus * affixState.armorMult) + (oathBuff?.maxHpBonus || 0) + (mwBonus?.maxHpBonus || 0) + (regBuffMods.maxHpBonus || 0);
   if (hasDaoSkillFlag(p, 'longevity_body')) maxHp = Math.round(maxHp * 1.25);
   if (armyBonus.hpMult > 1) maxHp = Math.round(maxHp * armyBonus.hpMult);
   if (ngMods?.active && ngMods.hpMult && ngMods.hpMult !== 1) maxHp = Math.max(40, Math.round(maxHp * ngMods.hpMult));
-  const maxQi = realm.maxQi + (regBuffMods.maxQiBonus || 0);
+  const maxQi = realm.maxQi + cycle.qi + (regBuffMods.maxQiBonus || 0);
   let def = Math.round(armor.def * affixState.armorMult) + (weapon?.defBonus || 0) + (relic?.defBonus || 0) + (fusionMods.defBonus || 0) + (pastoralMods.defBonus || 0) + (artifactMods?.defBonus || 0) + (regBuffMods.defBonus || 0);
   if (hasSectElder(game, 'war_elder')) def = Math.round(def * 1.2);
   if (anatomyMods.defMult !== 1) def = Math.max(0, Math.round(def * anatomyMods.defMult));
   if (fusionMods.defMult !== 1) def = Math.max(0, Math.round(def * fusionMods.defMult));
   if (regBuffMods.defMult !== 1) def = Math.max(0, Math.round(def * regBuffMods.defMult));
-  let speed = 155 + realm.speedBonus;
+  let speed = 155 + realm.speedBonus + cycle.speed;
   const effRelicSpeed = Math.max(relic?.speedMult || 1, fusionMods.speedMult || 1);
   if (effRelicSpeed !== 1) speed *= effRelicSpeed;
   if (mountSp) {
