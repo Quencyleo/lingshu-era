@@ -1,3 +1,4 @@
+import { saleQuote,recordSale } from './marketFlow.js';
 import { isWaiting } from './infirmary.js';
 import { joinSortie, recallStrays } from './rout.js';
 import { isDailyWildEnemy } from './entities.js';
@@ -276,7 +277,7 @@ function marketDelivery(g,id,n,price) {
   return {ok:true,toPocket,toWarehouse:n-toPocket};
 }
 
-export function getSellPrice(game, itemId) {
+function marketBasePrice(game,itemId) {
   const def = ITEMS[itemId];
   if (!def || !def.price || def.noSell) return 0;
   let p = def.price * (game?.marketMults?.[itemId] || 1);
@@ -306,6 +307,13 @@ export function getSellPrice(game, itemId) {
   return Math.max(1, finalPrice);
 }
 
+export function quoteSale(g,id,n=1){
+  if(!Object.hasOwn(ITEMS,id)||ITEMS[id].cat==='currency')return null;
+  return saleQuote(g,id,n,marketBasePrice(g,id));
+}
+export function getSellPrice(g,id){
+  return quoteSale(g,id)?.unitPrice||0;
+}
 export function getBuyPrice(game, itemId) {
   const def = ITEMS[itemId];
   if (!def || !def.price) return 999;
@@ -395,7 +403,7 @@ export function buyMarketItem(game, itemId, qty = 1) {
 }
 
 /** v3.4.0 青云灵市权威售出入口：经 FarmEconomy.consumeLedgerStock 同步核销批次库存，杜绝账实分离套利！ */
-export function sellMarketItem(game, itemId, qty = 1) {
+export function sellMarketItem(game, itemId, qty = 1, expected) {
   if (!game || typeof itemId !== 'string' || !Object.hasOwn(ITEMS, itemId)) {
     return { ok: false, reason: 'invalid_item' };
   }
@@ -403,8 +411,13 @@ export function sellMarketItem(game, itemId, qty = 1) {
   if (!Number.isSafeInteger(n) || n <= 0) return { ok: false, reason: 'invalid_qty' };
   const def = ITEMS[itemId];
   if (def.noSell || !def.price || def.cat==='currency') return { ok: false, reason: 'not_sellable' };
-  const unitPrice = getSellPrice(game, itemId);
-  if (unitPrice <= 0) return { ok: false, reason: 'not_sellable' };
+  const q=quoteSale(game,itemId,n);
+  if(!q)return {ok:false,reason:'not_sellable'};
+  if(expected!=null&&expected!==q.earned){
+    game.toast?.('行情有变，已刷新报价，尚未出售。','warn');
+    return {ok:false,reason:'quote_changed'};
+  }
+  const {unitPrice,earned}=q;
   const before=game.inv?.[itemId]||0, held=game.coreOverhaul?.pocket?.[itemId]||0;
   const fromField=game.coreOverhaul&&!isPlayerNearStorage(game).ok;
   if(fromField&&n>held){
@@ -418,20 +431,20 @@ export function sellMarketItem(game, itemId, qty = 1) {
   }
   if(fromField)settleFieldSpend(game,itemId,before,held);
   if(game.coreOverhaul)reconcilePocketAndStorage(game);
-  const earned = unitPrice * n;
+  recordSale(game,q);
   game.addItem?.('credits', earned);
   if (!game.stats) game.stats = {};
   game.stats.marketTrades = (game.stats.marketTrades || 0) + 1;
   game.audio?.play?.('coin');
   game.toast?.(`售出【${def.name}】×${n}（+${earned} 灵币）`, 'good');
-  return { ok: true, itemId, quantity: n, unitPrice, earned };
+  return { ok: true, itemId, quantity: n, unitPrice, earned, qtyAtPrice:q.qtyAtPrice };
 }
 registerNetCommand('market:trade',{
   actorLocal:true,allowWhilePaused:true,
   executeHost(g,p){
     if(!Number.isSafeInteger(p?.qty)||p.qty<1||!Object.hasOwn(ITEMS,p.id))return {ok:false,reason:'invalid_item'};
     if(p.mode==='buy')return buyMarketItem(g,p.id,p.qty);
-    if(p.mode==='sell')return sellMarketItem(g,p.id,p.qty);
+    if(p.mode==='sell')return sellMarketItem(g,p.id,p.qty,p.expected);
     return {ok:false,reason:'invalid_mode'};
   },
 },{source:'strategy'});

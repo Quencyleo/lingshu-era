@@ -248,6 +248,7 @@ export const MINEABLE_VEIN_OUTPUTS = Object.freeze({
   spirit_crystal: 'spirit_stone',
   stone_vein:     'stone',
   // v3.2.2 埋藏于山体内部与山崖边缘的四大原生矿脉（供自动钻机邻脉采掘与统一校验）
+  obsidian_spire: 'iron_ore',
   iron_seam:      'iron_ore',
   copper_seam:    'copper_ore',
   coal_seam:      'coal',
@@ -370,6 +371,8 @@ export function getMineableVeinReserves(resource) {
   if (!resource || typeof resource !== 'object') return 0;
   if (typeof resource.type !== 'string') return 0;
   if (!Object.prototype.hasOwnProperty.call(MINEABLE_VEIN_OUTPUTS, resource.type)) return 0;
+  // 晶柱的耐久是单轮开采进度，不能用耐久补齐遗失或无效的矿藏。
+  if (resource.type==='obsidian_spire' && (!Number.isSafeInteger(resource.reserves) || resource.reserves>25)) return 0;
 
   if (resource.reserves !== undefined) {
     if (typeof resource.reserves !== 'number' || !Number.isFinite(resource.reserves) || resource.reserves <= 0) {

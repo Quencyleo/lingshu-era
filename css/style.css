@@ -13903,6 +13903,48 @@ body.a11y-reduced-flash .ch-arch-cat-btn.just-unlocked {
   grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)) !important;
   gap: 18px 12px !important;
 }
+.vc-portrait-stage.vc-roster-stage {
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,242px),1fr)) !important;
+  align-content: start;
+  gap: 6px 12px !important;
+  padding: 10px 12px;
+  min-height: 0;
+  max-height: clamp(138px,37vh,390px);
+}
+.vc-roster-stage button.v6-vault-orb {
+  display: grid;
+  grid-template-columns: 78px minmax(0,1fr);
+  gap: 15px;
+  min-width: 0;
+  padding: 11px;
+  font: inherit;
+  text-align: left;
+  color: #d1dce8;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid #334151;
+  border-radius: 3px;
+  transform: none;
+}
+.vc-roster-stage button.v6-vault-orb:is(:hover,.selected) {
+  background: linear-gradient(90deg,#223f49,#122230);
+  border-color: #75dec2;
+  transform: none;
+}
+.vc-roster-detail { display: grid; gap: 3px; min-width: 0; }
+.vc-roster-title { display: flex; align-items: baseline; justify-content: space-between; gap: 5px; }
+.vc-roster-title strong,.vc-roster-title small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.vc-roster-title strong { color: #f7e8c4; font-size: 14px; }
+.vc-roster-title small { color: #9fe2ce; font-size: 12px; }
+.vc-roster-title .alert { color: #ffaf8e; font-weight: 700; }
+.vc-roster-meter { display: grid; align-items: center; grid-template-columns: 28px 1fr 25px; gap: 5px; font-size: 11px; line-height: 15px; }
+.vc-roster-meter i { background:#344150; border-radius: 3px; height: 5px; overflow: hidden; }
+.vc-roster-meter b { display: block; height: 100%; background: var(--tint); }
+.vc-roster-meter em { text-align: right; color: var(--tint); font-style: normal; font-variant-numeric: tabular-nums; }
+@media (max-width: 1120px) {
+  .vc-portrait-stage.vc-roster-stage { grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr)) !important; gap:5px !important; }
+  .vc-roster-stage button.v6-vault-orb { padding: 9px; gap: 10px; }
+}
 .vc-portrait-medallion {
   position: relative;
   width: 76px;
@@ -15346,4 +15388,77 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
 @media(max-width:870px) {
  .v6-meridian-shell .dao-imprints {grid-template-columns:auto 1fr}
  .dao-legend {grid-column:1/-1}
+}
+
+/* 灵市陈列以货物和实际收据为主，原料的议价额度与档位共用一份报价。 */
+.market-hall .market-bids,
+.market-hall .market-bids button,
+.market-hall .market-supply {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.market-hall .market-bids {
+  padding:4px 12px;
+  background:linear-gradient(90deg,#213333,transparent);
+  border-inline-start:2px solid #d5a667;
+  color:#bed2d5;
+  font-size:11px;
+  flex-wrap:wrap;
+  gap:6px 14px;
+}
+.market-hall .market-bids b {color:#ffdb91}
+.market-hall .market-bids button {
+  background:none;
+  border:0;
+  padding:2px;
+  font:inherit;
+  font-weight:600;
+  color:#f3e6ca;
+  cursor:pointer;
+  gap:4px;
+}
+.market-hall .market-bids button:hover,
+.market-hall .market-bids button:focus-visible {color:#a4f7d6;text-decoration:underline;text-underline-offset:3px}
+.market-hall .market-bids img {width:28px;height:28px;image-rendering:pixelated}
+.market-hall .market-bids>span {margin-left:auto}
+.market-hall .market-supply {font-size:11px;color:#b2c3d7;flex-wrap:wrap;row-gap:2px;margin-top:5px}
+.market-hall .market-supply progress {width:86px;height:8px;accent-color:#e9b765}
+.market-hall .market-supply b {color:#f4d79a}
+.market-hall .v6-medallion-vault-stage {
+  min-height:128px;
+  max-height:clamp(166px,40vh,412px);
+  padding:12px 10px 18px;
+  gap:10px 6px;
+  grid-template-columns:repeat(auto-fill,minmax(90px,1fr));
+  background:radial-gradient(ellipse at 50% 22%,#162832,#0b151e 85%);
+}
+.market-hall .v6-vault-orb {min-height:0;gap:3px;padding:2px 0}
+.market-hall .v6-vault-orb .v6-star-medallion {
+  border:0;
+  background:radial-gradient(ellipse at center bottom,rgba(119,179,165,.2),transparent 70%);
+  width:62px;
+  height:55px;
+  box-shadow:inset 0 -2px 0 #465959;
+  border-radius:0;
+}
+.market-hall .v6-vault-orb .v6-star-medallion .v6-star-ring {display:none}
+.market-hall .v6-vault-orb.selected .v6-star-medallion,
+.market-hall .v6-vault-orb:hover .v6-star-medallion {
+  outline:none;
+  background:linear-gradient(transparent,rgba(212,171,93,.24));
+  box-shadow:inset 0 -2px #f2ce85;
+}
+.market-hall .v6-star-medallion img.v6-star-icon {width:32px;height:32px;image-rendering:pixelated;filter:drop-shadow(0 2px 1px #000a)}
+.market-hall .v6-vault-orb .v6-star-cost-badge {font-size:10.5px;bottom:-4px;right:-3px;color:#ffe7aa;background:#352714;border-color:#b18b54}
+.market-hall .v6-star-label {font-size:11px;line-height:1.14;margin:3px 0 0}
+.market-hall .v6-dock-action {flex-shrink:0}
+@media(max-height:710px),(max-width:1070px){
+  .market-hall.v6-constellation-shell {gap:5px}
+  .market-hall .market-bids {gap:4px 9px;padding:2px 7px}
+  .market-hall .market-bids img {width:23px;height:23px}
+  .market-hall .v6-medallion-vault-stage {max-height:34vh;grid-template-columns:repeat(auto-fill,minmax(78px,1fr))}
+  .market-hall .v6-tech-inspector-dock {gap:9px;padding:6px 10px}
+  .market-hall .v6-dock-action button {padding:4px 7px}
+  .market-hall .v6-dock-desc {font-size:11px}
 }

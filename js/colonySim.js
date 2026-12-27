@@ -6,7 +6,8 @@ import { createDisciple, createEnemy } from './entities.js';
 import * as CoreRegistry from './coreRegistry.js';
 import { lifeThought, lifeWorkRate } from './sectLives.js';
 export { runDiscipleVisit } from './sectLives.js';
-import { APPEARANCE_SCHEMA, inferGenderFromName, normalizeAppearance, rollRandomAppearance } from './portraits.js';
+import { APPEARANCE_SCHEMA, normalizeAppearance } from './portraits.js';
+import { founderPerson, generateAppearanceFromSeed } from './characterAppearance.js';
 
 // =========================================================================
 // 1. 叙事者系统 (Storytellers)
@@ -821,7 +822,7 @@ export function composeColonistBio(cand) {
   };
 }
 
-export function rollColonistCandidate(seed = Date.now()) {
+export function rollColonistCandidate(seed = Date.now(), role = 'worker') {
   const rng = seededRng(seed);
   const pick = arr => arr[Math.floor(rng() * arr.length)];
   const name = pick(SURNAMES) + pick(GIVEN_NAMES);
@@ -868,8 +869,9 @@ export function rollColonistCandidate(seed = Date.now()) {
 
   const workPriorities = recomputeColonistWorkPriorities(skills);
 
-  const gender = inferGenderFromName(name);
-  const appearance = rollRandomAppearance(((Number(seed) || 1) ^ 0x9e3779b9) >>> 0, gender);
+  const gender = FEMALE_GIVEN_NAMES.includes(name.slice(1)) ? 'F' : 'M';
+  const appearance = generateAppearanceFromSeed(((Number(seed) || 1) ^ 0x9e3779b9) >>> 0,
+    { name, gender, age, role, adulthoodId });
   const cand = {
     name, gender, appearance, age,
     childhood, childhoodId, adulthood, adulthoodId,
@@ -950,6 +952,15 @@ export function getTraitDisplayName(tid) {
   if (!tid) return '';
   const mapped = LEGACY_TRAIT_MAP[tid] || tid;
   return TRAIT_DEFS[mapped]?.name || '沉稳务实';
+}
+
+export function createOpeningDisciple(x,y,key) {
+  const profile = founderPerson(key);
+  const d = Object.assign(createDisciple(x,y,profile.role,profile.name),profile);
+  const offset = key === 'su_qingqiu' ? 1 : key === 'chen_mobai' ? 2 : 3;
+  ensureDiscipleProfile(d,offset);
+  d.bg = d.childhood + ' · ' + d.adulthood;
+  return d;
 }
 
 // 只在老档缺项时掷一次初始履历，完整履历不重新推算出身与随机天赋。

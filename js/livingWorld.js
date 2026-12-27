@@ -230,7 +230,7 @@ export function getTownAt(world, tx, ty) {
 // =========================================================================
 // 1. 实体化多区聚落城池 + 6 大特色生态地貌 + 野生群落 + 巨型世界泰坦
 // =========================================================================
-export function stampTownsAndEcology(game) {
+export function stampTownsAndEcology(game, savedSurface = null) {
   const world = game?.worlds?.surface;
   if (!world || world._livingWorldStamped) return;
   world._livingWorldStamped = true;
@@ -248,6 +248,10 @@ export function stampTownsAndEcology(game) {
     return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
   };
   const nearAnyTown = (tx, ty) => towns.some(tw => Math.abs(tx - tw.cx) <= tw.halfW + 3 && Math.abs(ty - tw.cy) <= tw.halfH + 3);
+  // 只在读档时保护已存地块。截取落印前的坐标，避免新档的相邻生态带互相遮挡。
+  // 已采空的矿与伐过的林地同样有记录，后续萌芽、轮作仍由各自系统按日推进。
+  const restored = savedSurface?.isInfinite ? new Set(world.modifiedKeys) : null;
+  const legacy = !savedSurface?.isInfinite && Array.isArray(savedSurface?.tiles) ? savedSurface.tiles : null;
 
   for (const eco of Object.values(ECOLOGY_BIOMES)) {
     const ecx = ctr.tx + eco.dx;
@@ -261,6 +265,11 @@ export function stampTownsAndEcology(game) {
         if (World.isInSafeZone(world, tx, ty, true) || nearAnyTown(tx, ty)) continue;
         const t = World.getTile(world, tx, ty, true);
         if (protectedTownTile(t) || t.building || t.terraformed) continue;
+        if (restored?.has(`${tx},${ty}`) || legacy?.[ty]?.[tx]) {
+          // 热泉标志不在格子存档中。只为原址仍有水的泉眼恢复标志。
+          if (eco.id === 'hot_spring_valley' && d <= 4.6 && t.ground === 'water') t.hotSpring = true;
+          continue;
+        }
         const h = hash2(tx, ty);
 
         if (eco.id === 'blossom_grove') {

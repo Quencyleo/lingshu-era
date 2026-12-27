@@ -2368,6 +2368,22 @@ function attachTilesProxy(world) {
   return world;
 }
 
+// 增量存档只写发生过变化的格子。重放这些格子前必须先还原同一份地表底图，
+// 尤其不能在荒野档未改动过的出生点生成旧宗的主殿和客舍。
+function surfaceGeneration(source) {
+  const options = { wildernessStart: source.wildernessStart === true };
+  for (const key of ['landingSite', 'mapStrategy', 'hilliness', 'planetBiomeId']) {
+    const value = source[key];
+    if (typeof value === 'string' && /^[a-zA-Z0-9_]{1,64}$/.test(value)) options[key] = value;
+  }
+  const biome = source.planetBiomeName;
+  if (typeof biome === 'string' && biome.length <= 64 && !/[<>&]/.test(biome)) options.planetBiomeName = biome;
+  for (const key of ['planetLon', 'planetLat', 'planetTempC']) {
+    if (Number.isFinite(source[key])) options[key] = source[key];
+  }
+  return options;
+}
+
 export function serializeWorld(world) {
   if (!world) return null;
   if (!world.isInfinite) return world;
@@ -2448,8 +2464,9 @@ export function serializeWorld(world) {
     isInfinite: true,
     layerType: world.layerType || 'surface',
     ...(world.layerType === 'cavern' && world.seamVersion === SEAM_VERSION ? { seamVersion: SEAM_VERSION } : {}),
-    seed: world.seed || 2026,
+    seed: Number.isFinite(world.seed) ? world.seed : 2026,
     humbleStart: !!world.humbleStart,
+    ...(world.layerType === 'cavern' ? {} : surfaceGeneration(world)),
     width: world.width,
     height: world.height,
     spawnX: world.spawnX,
@@ -2693,6 +2710,7 @@ export function hydrateWorld(data) {
       layerType: isCavern ? 'cavern' : 'surface',
       seed: Number.isFinite(Number(data.seed)) ? Math.trunc(Number(data.seed)) : (isCavern ? 8088 : 2026),
       humbleStart: !!data.humbleStart,
+      ...(isCavern ? {} : surfaceGeneration(data)),
       width: legacyW,
       height: legacyH,
       spawnX: safeSpawnX,
@@ -2755,7 +2773,9 @@ export function hydrateWorld(data) {
   const hasValidSavedLandmarks = Boolean(cleanLandmarks && cleanLandmarks.length > 0);
   const world = data.layerType === 'cavern'
     ? createCavernWorld(data.seed ?? 8088, {seamVersion:data.seamVersion===SEAM_VERSION ? SEAM_VERSION : 0})
-    : createSurfaceWorld(data.seed || 2026, { humbleStart: !!data.humbleStart, skipLandmarks: hasValidSavedLandmarks });
+    : createSurfaceWorld(Number.isFinite(data.seed) ? data.seed : 2026, {
+        ...surfaceGeneration(data), humbleStart: !!data.humbleStart, skipLandmarks: hasValidSavedLandmarks,
+      });
 
   if (hasValidSavedLandmarks) {
     world.landmarks = cleanLandmarks;

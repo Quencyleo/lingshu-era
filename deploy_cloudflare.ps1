@@ -40,16 +40,16 @@ $CoreJs = @(
     "fortressCatalog.js","fortressSprites.js","frontierSites.js","game.js","gpuRenderer.js","grainRelief.js","hdBuildingsIndustry.js","hdBuildingsSect.js","hdSprites.js",
     "herdLife.js","hillArt.js","hillSigils.js","infirmary.js","infirmaryArt.js","insigniaArt.js","intro.js","kinship.js","kitchen.js",
     "kitchenCatalog.js","kitchenPanel.js","landmarks.js","landscapeArt.js","livingWorld.js","livingWorldSprites.js","llm.js","logisticsOverlay.js","machineArt.js",
-    "meadowArt.js","megastructures.js","mineTram.js","mountainScroll.js","multiplayer.js","netAuthority.js","nightWatch.js","orbitArt.js","orbitAtlas.js",
-    "orbitalDescent.js","orchardPanel.js","orchardWorks.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js","pixelCraft.js","pixelKernel.js","planetGlobe.js",
-    "planetWorksArt.js","portArt.js","portraits.js","produceArt.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js","realm.js",
-    "realmPowers.js","recipeBook.js","renderer.js","researchSystem.js","resonance.js","rout.js","sanctuaryArt.js","sandboxFusion.js","saveMigrator.js",
-    "scavengeMod.js","sectLives.js","sentries.js","siegeArt.js","siegeCampaign.js","siegeOrders.js","siegeTactics.js","siegeView.js","spaceFleet.js",
-    "spaceFleetArt.js","spaceFront.js","spaceFrontArt.js","spaceOperations.js","spacebattle.js","sprites.js","starportIndustry.js","stockyard.js","stockyardArt.js",
-    "strataArt.js","strategy.js","tacticalBar.js","terrainOps.js","titanArt.js","titanTerritory.js","townArt.js","townBounds.js","townDistricts.js",
-    "townFavors.js","townFavorsPanel.js","townResidents.js","traditions.js","trailJournal.js","tramArt.js","ui.js","uiIcons.js","vehicles.js",
-    "vergeArt.js","visualUiCodex.js","visualUiComplete.js","visualUiOverhaul.js","waterwayArt.js","wildlife.js","wildlifeArt.js","wonderArt.js","wonderPuzzles.js",
-    "wonderScene.js","wonderWorkshop.js","world.js","worldDepthAndAi.js"
+    "marketFlow.js","meadowArt.js","megastructures.js","mineTram.js","mountainScroll.js","multiplayer.js","netAuthority.js","nightWatch.js","orbitArt.js",
+    "orbitAtlas.js","orbitalDescent.js","orchardPanel.js","orchardWorks.js","passSiege.js","pastoralCatalog.js","pastoralSprites.js","pixelCraft.js","pixelKernel.js",
+    "planetGlobe.js","planetWorksArt.js","portArt.js","portraits.js","produceArt.js","raidDirector.js","ranchCatalog.js","ranchSprites.js","ranching.js",
+    "realm.js","realmPowers.js","recipeBook.js","renderer.js","researchSystem.js","resonance.js","rout.js","sanctuaryArt.js","sandboxFusion.js",
+    "saveMigrator.js","scavengeMod.js","sectLives.js","sentries.js","siegeArt.js","siegeCampaign.js","siegeFront.js","siegeOrders.js","siegeTactics.js",
+    "siegeView.js","spaceFleet.js","spaceFleetArt.js","spaceFront.js","spaceFrontArt.js","spaceOperations.js","spacebattle.js","sprites.js","starportIndustry.js",
+    "stockyard.js","stockyardArt.js","strataArt.js","strategy.js","tacticalBar.js","terrainOps.js","titanArt.js","titanTerritory.js","townArt.js",
+    "townBounds.js","townDistricts.js","townFavors.js","townFavorsPanel.js","townResidents.js","traditions.js","trailJournal.js","tramArt.js","ui.js",
+    "uiIcons.js","vehicles.js","vergeArt.js","visualUiCodex.js","visualUiComplete.js","visualUiOverhaul.js","waterwayArt.js","wildlife.js","wildlifeArt.js",
+    "wonderArt.js","wonderPuzzles.js","wonderScene.js","wonderWorkshop.js","world.js","worldDepthAndAi.js"
 )
 foreach ($f in $CoreJs) {
     $src = Join-Path $Root "js\$f"
@@ -103,7 +103,7 @@ export async function onRequest(context) {
     });
 
   if (rawPath === 'health' && method === 'GET') {
-    return json({ ok: true, mode: 'cloudflare-pages', version: '6.2.0', coreJsCount: 184, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
+    return json({ ok: true, mode: 'cloudflare-pages', version: '6.2.0', coreJsCount: 186, vendorJsCount: 1, schemaVersion: 5, storage: 'browser-localStorage' });
   }
   if (rawPath === 'saves' && method === 'GET') {
     return json({ ok: true, slots: [], staticHost: true });
@@ -156,7 +156,7 @@ export async function onRequest(context) {
 "@
 [System.IO.File]::WriteAllText((Join-Path $FuncDir "[[path]].js"), $FuncContent, $Utf8NoBom)
 
-Write-Host "[OK] Cloudflare Pages project ready: 184/184 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
+Write-Host "[OK] Cloudflare Pages project ready: 186/186 JS modules + js/vendor/pixi.min.mjs + favicon.ico + _headers + Pages Function!"
 if ($SkipDeploy) { exit 0 }
 
 Set-Location $CfRoot

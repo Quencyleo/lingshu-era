@@ -5,6 +5,8 @@ import * as Industry from './cityIndustry.js';
 import * as Tactics from './siegeTactics.js';
 import * as Watch from './cityWatch.js';
 import * as Relief from './cityRelief.js';
+import * as Front from './siegeFront.js';
+export { withdraw as withdrawCampaign } from './siegeFront.js';
 import { layQuarter } from './cityQuarter.js';
 import { registerModuleState } from './saveMigrator.js';
 import { INITIAL_SETTLEMENTS, TILE_SIZE, ITEMS } from './config.js';
@@ -252,12 +254,14 @@ export function openCampaign(game, world) {
   world.operation = { id: st.id, bits: 0, hold: 0, timer: 0, defenses, gates, lordDown: false, stoodDown: new Set() };
   Tactics.prepare(world.operation);
   layQuarter(world,isTileBlocked);
+  Front.open(game,world);
   return world.operation;
 }
 
 // 部署只选真实空地，避免长廊守军被生成在墙内、毒池或岩体中。
 export function deployGuards(world, enemies) {
   if (!world.operation) return;
+  Front.deploy(world,enemies);
   const zone = world.interiorZone;
   const occupied = new Set();
   let guard=0;
@@ -443,6 +447,7 @@ function currentBattle(game) {
     if (!b || b.hp < b.maxHp) damage.push([n, b ? Math.max(1, Math.round(b.hp)) : 0]);
   }
   return { id: s.id, run: game.siegeBattleId, bits: s.bits, hold: +s.hold.toFixed(1),
+    front:world.victoryClaimed ? null : Front.snapshot(s,game,world),
     patrol:Watch.snapshot(world),timer: +s.timer.toFixed(1), bypass:s.bypass, lordDown: s.lordDown, damage, field:Tactics.snapshot(s) };
 }
 export function follow(game, mirror) {
@@ -476,11 +481,12 @@ export function follow(game, mirror) {
     if (!pair[1]) clearDefense(w, t.x, t.y);
     else t.building.hp = Math.min(t.building.maxHp, bound(pair[1], 1e6) || 1);
   }
+  Front.mirror(s,mirror.front);
   Tactics.mirror(game,w,mirror.field);
 }
 registerSyncChannel('siege_campaign', {
   intervalSec: 0.5,
-  serializeHost(game) { return { provinces: exportLedger(game), battle: currentBattle(game) }; },
+  serializeHost(game) { return { provinces: exportLedger(game), fronts: Front.exportFront(game), battle: currentBattle(game) }; },
   hydrateGuest(game, data) {
     if (hasSimulationAuthority(game) || !data || !data.provinces) return;
     game.siegeCampaign = {};
@@ -493,10 +499,12 @@ registerSyncChannel('siege_campaign', {
         subjugatedBy: null, relation: 100, color: '#38f9d7' });
       applyMode(st, row);
     }
+    Front.hydrate(game,data.fronts);
     game._campaignMirror = validId(data.battle?.id) && typeof data.battle.run === 'string' ? data.battle : null;
     if (game.activeLayer === 'siege') follow(game, game._campaignMirror);
   },
   onHostMigrate(game, isNowHost) {
+    if (isNowHost) Front.promote(game);
     game._campaignMirror = null;
     if (isNowHost && game.worlds?.siege?.operation) game._renderSiegeVictoryBanner?.();
   },
@@ -560,6 +568,7 @@ export function rememberVictory(game, world, capture) {
   const op = world.operation, st = world.settlement;
   if (!op || world.victoryClaimed || !campaignWon(op) || !capture?.ok || !hasSimulationAuthority(game) || !owned(st)) return false;
   const ledger = game.siegeCampaign ??= {};
+  if (game.siegeFront) delete game.siegeFront[op.id];
   const broken = op.defenses.filter(key => !decode(world, key)?.building);
   const scar = broken.filter(n => !op.stoodDown.has(n));
   ledger[st.id] = normalize(st, { day: timeDay(game), route: op.bits, broken, scar,

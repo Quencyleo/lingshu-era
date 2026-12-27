@@ -4626,7 +4626,7 @@ function drawAgeMarks(L, P, dir, M = null) {
 
 // 同一根发簪有正、背与左右近侧的位置。小人与半身绘分别按原生网格画曲线和金属刻面。
 const ORNAMENTS = new Set([
-  'peony_knot','pearl_fall','dyer_wrap','reed_plumes','ribbon_pony',
+  'peony_knot','pearl_fall','dyer_wrap','reed_plumes','ribbon_pony','iron_helm',
   'twin_buns','twin_halo','jade_hairpin','scholar_cap','twin_tails','frost_braids',
   'long_flowing','high_ponytail','sage_topbun','herbal_kerchief','dragon_circlet','cyber_braid',
 ]);
@@ -4667,6 +4667,71 @@ function drawHeadOrnament(layer, P, dir, M = null) {
   };
   const leftBun = side ? -side * 9 : (north ? 10 : -10);
   const h = P.hair;
+  if (id === 'iron_helm') {
+    // 盔顶由六瓣熟铁铆接。近侧护颊盖在鬓发上，后视加垂肩甲片，里侧不复制。
+    const steel = ramp('#536785','#16152a','#cce4ed');
+    const red = ramp('#c23635','#41162d','#ffb264');
+    const top = M ? -17 : -18, brim = M ? -6 : -5;
+    const radius = side ? 14.9 : 15.6, mid = -side*1.4;
+    const at = (x,y,color) => pixel(cx+x*scale,cy+y*scale,color);
+    const steelEdge = (x,light) => {
+      const line = Math.floor(x*scale);
+      const gleam = line < -5 && line > -9;
+      return light < -.51 ? steel.hi : light < -.21 || gleam ? steel.lt :
+        light > .56 ? steel.dk : light > .22 ? steel.md : steel.b;
+    };
+    for (let r=0; r<(brim-top+2)*scale; r++) {
+      const y=top+r/scale;
+      const v=(y-brim)/(brim-top);
+      const width=radius*Math.sqrt(Math.max(0,1-.93*v*v));
+      for (let q=Math.ceil(-width*scale); q<=width*scale; q++) {
+        const x=q/scale, u=x/width;
+        const band=brim-y+(north ? .7 : .8*u*u)-.7*side*u;
+        const rib=Math.abs(u-.56*side);
+        const light=u*.71+v*.42;
+        let c=steelEdge(x,light);
+        if (rib<.095) c=x<width*.56*side ? GOLD.lt : GOLD.md;
+        else if (rib<.155 || Math.abs(u)>.89) c=steel.dk;
+        if (band<2.4) c=band<0 ? steel.xd : band<.85 ? GOLD.md : u<-.32 ? GOLD.hi : GOLD.b;
+        at(mid+x,y,c);
+      }
+    }
+    const jawPlate=(x,width,len) => {
+      for(let r=0;r<len*scale;r++) {
+        const y=r/scale, half=width*(.5-.22*(y/len)**3);
+        for(let q=Math.ceil(-half*scale);q<=half*scale;q++) {
+          const u=q/(half*scale);
+          const c=y%4>=3 || Math.abs(u)>.89 ? steel.dk : u<-.68 ? steel.lt :
+            u>.4 ? steel.md : steel.b;
+          at(x+q/scale,brim+y,c);
+        }
+      }
+      bead(x,brim+2,1.3,1.4,GOLD.dk,GOLD.b,GOLD.hi);
+    };
+    if (side) {
+      jawPlate(-side*11.2,9.8,13.6);
+      jawPlate(-side*6.8,5.8,15.5);
+    } else {
+      for (const sign of [-1,1]) jawPlate(sign*13.5,5.5,north?14:11.5);
+      if (north) jawPlate(0,27,15);
+    }
+    const boss = side*8;
+    if (!north) {
+      bead(boss,brim-1.6,3.1,3.4,GOLD.dk,GOLD.b,GOLD.hi);
+      bead(boss,brim-1.6,1.75,2,red.dk,red.b,red.hi);
+    }
+    // 盔缨在侧向随步势甩向身后，背向落在甲片上。
+    const tilt=side || (north ? 1 : -1);
+    const tail=side ? 15 : north ? 9 : 5;
+    const extra=M ? 0 : 1.2;
+    for (let i=0;i<=tail*scale;i++) {
+      const k=i/(tail*scale), x=mid-tilt*k*tail+sway*k*.45;
+      const y=top-.6-1.9*Math.sin(k*Math.PI)-extra+(north?10:side?4:0)*k*k;
+      bead(x,y,2.5-1.7*k,2.1-1.2*k,red.dk,red.b,red.lt);
+    }
+    bead(mid,top+1.5,2.9,1.95,GOLD.dk,GOLD.b,GOLD.hi);
+    return;
+  }
   if (id === 'twin_buns' || id === 'twin_halo') {
     const loop = id === 'twin_halo';
     for (const sign of side ? [-side] : [-1,1]) {
@@ -6351,10 +6416,6 @@ function drawChibiHeadgearSouth64(B, P, M) {
       B.rect(28, Math.round(headY - 16), 8, 3, tb === 'ribbon' ? '#dc2626' : '#38f9d7', C_ACC);
       B.curveCluster([[42, headY - 13], [48, headY - 4], [47, headY + 8]], k => 3.0 * (1 - k * 0.55), (x, y, u) => (u < 0 ? hair.lt : hair.b), C_HAIRB);
     }
-  } else if (tb === 'helm') {
-    B.rect(30, Math.round(headY - 21), 4, 6, '#dc2626', C_ACC);
-    B.ell(CX, headY - 11, 14.0, 6.0, (x, y, u, v) => (y > headY - 7 ? null : (v < -0.3 ? '#cbd5e1' : '#64748b')), C_HAT);
-    B.rect(19, Math.round(headY - 8), 26, 2, GOLD.hi, C_ACC);
   } else if (tb === 'cloud') {
     B.ell(26, headY - 15.5, 4.2, 3.2, (x, y, u, v) => (u * u + v * v < 0.22 ? hair.xd : (v < -0.3 ? hair.hi : hair.b)), C_HAT);
     B.ell(37, headY - 15.5, 4.2, 3.2, (x, y, u, v) => (u * u + v * v < 0.22 ? hair.xd : (v < -0.3 ? hair.hi : hair.b)), C_HAT);
@@ -6692,13 +6753,14 @@ function drawChibiSide34_64(B, P, wf, wKind, dir = 'east') {
 
   // 1) 背后披风 / 流云仙帛 / 蓬松灵尾 / 远侧前探广袖 / 侧面错位双靴
   if (isXuanjia || outDef.cloak) {
-    for (let y = bodyTop + 1; y <= hemY + 1; y++) {
+    // 侧身披风收在鞋跟之上，慢步时鞋底与后摆仍能分开辨认。
+    for (let y = bodyTop + 1; y <= hemY; y++) {
       const k = (y - bodyTop) / Math.max(1, hemY - bodyTop);
       const xA = Math.round(xOf(-6.2 - k * (7.2 + Math.abs(sway))));
       const xB = Math.round(xOf(-1.2 - k * 1.2));
       const lo = Math.min(xA, xB), hi = Math.max(xA, xB);
       const edgeX = s > 0 ? lo : hi;
-      for (let x = lo; x <= hi; x++) B.p(x, y, (x === edgeX || y >= hemY) ? GOLD.md : cape.b, C_BACK);
+      for (let x = lo; x <= hi; x++) B.p(x, y, (x === edgeX || y >= hemY - 1) ? GOLD.md : cape.b, C_BACK);
     }
   }
   if (isLingyu) drawChibiSilkRibbon64(B, P, M, dir);
@@ -7177,10 +7239,6 @@ function drawChibiSide34_64(B, P, wf, wKind, dir = 'east') {
     const cx = xOf(-2.8);
     B.ell(cx, headY - 14.2, 4.2, 3.2, hair.b, C_HAT); B.line(cx - 7.5, Math.round(headY - 13), cx + 7.5, Math.round(headY - 15.5), tb === 'tao_bun' ? '#d4a373' : JADE.b, C_ACC, 2);
     B.p(cx + 8, Math.round(headY - 15.5), GOLD.hi, C_ACC);
-  } else if (tb === 'helm') {
-    B.rect(Math.round(xOf(-11)) - 4, Math.round(headY - 19), 14, 4, '#dc2626', C_ACC);
-    B.ell(xOf(-2.2), headY - 11, 13.0, 5.8, (x, y, u, v) => (y > headY - 7 ? null : (v < -0.3 ? '#cbd5e1' : '#64748b')), C_HAT);
-    B.rect(Math.round(xOf(-2.2) - 11), Math.round(headY - 8), 22, 2, GOLD.hi, C_ACC);
   } else if (tb === 'cap') {
     const cL = Math.round(xOf(-10.8)), cR = Math.round(xOf(8.2));
     const lo = Math.min(cL, cR), w = Math.abs(cR - cL) + 1;
@@ -7495,7 +7553,9 @@ function finishChibi64x80(B, P) {
       else if (fall > 45) blendPx(idx, deepAnchor, fall > 60 ? 0.20 : 0.11);
     }
     // 斜向工具和背带已有材质高光，边缘只取柔光，避免把每一级阶梯都打成亮点。
-    const narrow=P.duty && (tags[idx]===C_BACK || tags[idx]===C_HAIRF || tags[idx]===C_BOOT || tags[idx]>=80);
+    const narrow = (P.duty && (tags[idx]===C_BACK || tags[idx]===C_HAIRF || tags[idx]===C_BOOT || tags[idx]>=80))
+      || ((P.kit==='quiver' || P.kit==='bolts') &&
+        (tags[idx]===C_ACC || tags[idx]===C_HAIRF || tags[idx]===C_WEAPON || tags[idx]===C_BOOT));
     if (eL || (eU && (x === 0 || y === 0 || src[(idx - w - 1) * 4 + 3] < 20))) {
       blendPx(idx, rimCol, narrow ? .14 : .40);
     } else if (eR || eD) {

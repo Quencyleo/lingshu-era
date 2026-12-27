@@ -1885,12 +1885,19 @@ async function loadAssetCatalog(globStr = '*') {
 
   if (wantsChar) {
     const charUrl = pathToFileURL(path.join(ROOT_DIR, 'js', 'characterAppearance.js')).href;
-    const { renderAppearanceSurface, ensureEntityAppearance, MAP_SPRITE_W, MAP_SPRITE_H, MAP_DRAW_W, MAP_DRAW_H } = await import(charUrl);
+    const { renderAppearanceSurface, ensureEntityAppearance, founderPerson, MAP_SPRITE_W, MAP_SPRITE_H, MAP_DRAW_W, MAP_DRAW_H } = await import(charUrl);
     const { DUTY_IDS } = await import(new URL('dutyArt.js',charUrl));
     const workers = DUTY_IDS.map(duty => ({ id:'duty_'+duty, duty, entity:{
       id:'work_01',name:'卫南枝',role:'worker',age:26,gender:'F',appearanceSeed:'work_shift_1',
     }}));
-    for (const arch of [...SHOWCASE_ARCHETYPES,...workers]) {
+    const founders = ['su_qingqiu','chen_mobai','gu_changfeng'].map(key => ({
+      id:'founder_'+key, entity:founderPerson(key),
+    }));
+    const guard = { id:'guard_post', entity:{ id:'npc_ironforge_city_guard_1', name:'卫长·晏平',
+      role:'guard', spriteKey:'npc_guard', isGuard:true, gender:'M', age:58, townId:'ironforge_city', appearanceSeed:4001,
+      appearance:{lineage:'human',gender:'M',bodyIdx:6,hairStyle:'helm',outfitIdx:17,featIdx:4},
+    }};
+    for (const arch of [...SHOWCASE_ARCHETYPES,...founders,guard,...workers]) {
       ensureEntityAppearance(arch.entity);
       for (const dir of SHOWCASE_DIRS) {
         for (let wf = 0; wf < 4; wf++) {

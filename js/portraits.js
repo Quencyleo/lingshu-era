@@ -4,7 +4,7 @@
 
 import { CROPS } from './config.js';
 import { grantDiscipleXp } from './kinship.js';
-import { getCharacterPortraitCanvas } from './characterAppearance.js';
+import { founderPerson, getCharacterPortraitCanvas } from './characterAppearance.js';
 import { companionPerson } from './companionArt.js';
 
 const S = 64;          // 立绘逻辑分辨率
@@ -3290,7 +3290,10 @@ function drawCustomDisciplePortrait(L, F, rawApp, dir = 'south') {
   }
 }
 
-const figurePortraits = new Map(['taixu_fairy','lin_shuang','shen_wanshan'].map(k => [k,companionPerson(k)]));
+const figurePortraits = new Map([
+  ...['taixu_fairy','lin_shuang','shen_wanshan'].map(k => [k,companionPerson(k)]),
+  ...['su_qingqiu','chen_mobai','gu_changfeng'].map(k => [k,founderPerson(k)]),
+]);
 
 function resolveKey(key) {
   if (typeof key === 'string' && key.startsWith('app:')) {
@@ -4563,7 +4566,10 @@ export function openNpcDialogue(game, opts = {}) {
   const name = opts.name || meta.name || '无名氏';
   const title = opts.title ?? meta.title ?? '';
   const seal = String(opts.sealText || meta.seal || name.slice(0, 2)).slice(0, 4);
-  const character = opts.character || (opts.disciple?.appearance ? opts.disciple : figurePortraits.get(key));
+  const figure = figurePortraits.get(key);
+  const present = figure && name === figure.name
+    ? game?.disciples?.find(d => d?.name === name && d.appearance && d.hp > 0) : null;
+  const character = opts.character || (opts.disciple?.appearance ? opts.disciple : present || figure);
   const size = character ? S * 2 : S;
   if (dlg.canvas.width !== size) {
     dlg.canvas.width = size;
@@ -5275,6 +5281,7 @@ export function openSouthPassNightDialogue(game, opts = {}) {
       launchFestivalLanterns(game, 10, ['#ffd166', '#ff9f43', '#6ef7e8']);
       openNpcDialogue(game, {
         portraitKey: cmdKey,
+        character: cmd?.appearance ? cmd : null,
         name: cmdName,
         title: `${passName}守将 · 归灯誓`,
         sealText: cmdSeal,
@@ -5293,6 +5300,7 @@ export function openSouthPassNightDialogue(game, opts = {}) {
       playSound('warning_bell');
       openNpcDialogue(game, {
         portraitKey: cmdKey,
+        character: cmd?.appearance ? cmd : null,
         name: cmdName,
         title: `${passName}守将 · 铁壁固守`,
         sealText: cmdSeal,
@@ -5337,6 +5345,7 @@ export function openSouthPassNightDialogue(game, opts = {}) {
       : '（鸣钟致敬山灵平息暗泉之怒、借势退敌，凝聚【敬山礼】）';
     return openNpcDialogue(game, {
       portraitKey: cmdKey,
+      character: cmd?.appearance ? cmd : null,
       name: cmdName,
       title: `${cmdTitle} · 南关抉择`,
       sealText: cmdSeal,
@@ -5402,6 +5411,7 @@ export function openSouthPassNightDialogue(game, opts = {}) {
   playSound('warning_bell');
   return openNpcDialogue(game, {
     portraitKey: cmdKey,
+    character: cmd?.appearance ? cmd : null,
     name: cmdName,
     title: `${cmdTitle} · 《南关一夜》`,
     sealText: cmdSeal,

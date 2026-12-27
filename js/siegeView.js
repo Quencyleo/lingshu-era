@@ -1,5 +1,6 @@
 // 战役界面只读当前城籍。战场输入统一经命令中心校验。
 import * as Campaign from './siegeCampaign.js';
+import * as Front from './siegeFront.js';
 import { TILE_SIZE } from './config.js';
 import { hasSimulationAuthority } from './coreRegistry.js';
 import * as Town from './cityStewardship.js';
@@ -104,6 +105,7 @@ export function drawSiegeLandmarks(ctx, game, world, bank, elapsed, renderer, li
       if (row.level === 2) stamp('pennant',31,11);
     }
   } else {
+    Front.draw(game,world,stamp);
     for(const [x,y,i] of sidePosts(world)) {
       const sky=s.id==='cybertianting';
       const active=s.battle?.phase==='warning' && (sky?underBeam(s.battle,x,y):s.battle.pattern===i);
@@ -400,7 +402,10 @@ export function renderCampaign(game) {
       detail.appendChild(action(game,sw,row));
       addTownPanel(game,sw,row,detail);
     } else {
-      detail.appendChild(el('div','siege-city-note',city.plan));
+      detail.appendChild(el('div','siege-city-note',s.id==='cybertianting' && game.player.realm>=6 ?
+        '按 V 渡虚跨过裂隙。依次踏北、中、南星轨，每段十二息，再斩天帝。' : city.plan));
+      if (s.front?.brief) detail.appendChild(el('div','city-flavor',
+        Front.summary(s.front.brief)+(s.front.camp?' · 围营断援二十息':'')));
       battleNotice(game,sw,detail);
     }
     ribbon.appendChild(detail);
@@ -439,11 +444,13 @@ export function addVisitButton(game,st,box) {
 export function drawCityCard(game,sh,info,actions,button,rerender) {
   const city = Campaign.CITIES[sh.id];
   const row = Campaign.province(game,sh.id);
+  const line = !row && Front.report(game,sh.id);
+  const today=Campaign.timeDay(game);
   const head = el('div','siege-city-heading');
   attachEmblem(head,game,sh.id);
   head.appendChild(el('b','',sh.name));
   head.appendChild(el('span','ls-astro-tag',sh.archName));
-  head.appendChild(el('span','ls-astro-tag',row ? Campaign.describeProvince(row) : `驻军 ${sh.garrison}`));
+  head.appendChild(el('span','ls-astro-tag',row ? Campaign.describeProvince(row) : line ? Front.summary(line) : `驻军 ${sh.garrison}`));
   info.appendChild(head);
   if (!city) return;
   const next = Campaign.development(row);
@@ -459,13 +466,25 @@ export function drawCityCard(game,sh,info,actions,button,rerender) {
     const def=FRONT[sh.id];
     info.appendChild(el('div','siege-city-cost',`金库　${city.cache.map(a=>Campaign.stockText(...a)).join('　')}`));
     info.appendChild(el('div','city-flavor',def.merit+' · 南库加赏 '+Campaign.stockText(...def.prize)));
-    info.appendChild(el('div','siege-city-note',`收编后可修复${city.craft} · 每日 ${Campaign.stockText(...city.supply)}`));
+    if (line) {
+      const active=line.until>=today;
+      const text=active ? '围营驻守至第 '+line.until+' 日 · 首批援兵延后 20 息' :
+        '围营需'+Front.price+' · '+Front.benefit;
+      info.appendChild(el('div','siege-city-cost','第 '+line.next+' 日起每天补 2 人、修 3 处。'+text));
+    } else info.appendChild(el('div','siege-city-note',`收编后可修复${city.craft} · 每日 ${Campaign.stockText(...city.supply)}`));
   }
   const host = hasSimulationAuthority(game);
   const joining = !host && game._campaignMirror?.id === sh.id;
   const label = joining ? '入场助阵' : !host ? '等待房主出征' : row ? '重访此城' : '发兵攻城';
   actions.appendChild(button(label,row || joining ? 'btn-primary' : 'btn-danger',() => game.startSiege(sh.rawSettlement,0),
     { disabled: !host && !joining || game.activeLayer === 'siege' }));
+  if (line && host && line.until<today) {
+    const reason=Front.reason(game,sh.id,line);
+    actions.appendChild(button(reason || '设三日围营','btn-secondary',()=>{
+      if (!Front.encamp(game,sh.id,line.seq,today).ok) game.toast?.('军情或物资已变，请重新核对。','warn');
+      rerender();
+    },{ disabled:!!reason,title:Front.price+' · '+Front.benefit }));
+  }
   if (host && next) actions.appendChild(button(labels[next],'btn-secondary',() => {
     if (Campaign.manage(game,sh.id,next)) rerender();
   },{ title: Campaign.costText(next) }));

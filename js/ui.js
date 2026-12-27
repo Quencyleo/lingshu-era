@@ -461,7 +461,13 @@ export class UIManager {
 
   _ensureStudioEntity(ent, seedHint = 1001, isPlayer = false) {
     if (!ent || typeof ent !== 'object') return ent;
+    const newLook = !ent.appearance;
+    if (newLook && !isPlayer && ent.slotIdx !== undefined) ent.appearanceSeed = seedHint >>> 0;
+    if (typeof ColonySim.ensureColonistBackstoryFields === 'function') {
+      ColonySim.ensureColonistBackstoryFields(ent, seedHint);
+    }
     CharAppearance.ensureEntityAppearance(ent, isPlayer ? { isPlayer: true } : null);
+    if (newLook && ColonySim.composeColonistBio) ent.bio = ColonySim.composeColonistBio(ent).narrative;
     if (typeof CharAppearance.normalizeAppearance === 'function') {
       ent.appearance = CharAppearance.normalizeAppearance(ent.appearance);
     }
@@ -474,9 +480,7 @@ export class UIManager {
       ent.appearance.lineage = lineages[ent.appearance.lineageIdx]?.id || 'human';
       if (ent.appearance.gender) ent.gender = ent.appearance.gender;
     }
-    if (typeof ColonySim.ensureColonistBackstoryFields === 'function') {
-      ColonySim.ensureColonistBackstoryFields(ent, seedHint);
-    } else {
+    if (typeof ColonySim.ensureColonistBackstoryFields !== 'function') {
       const clampedAge = Math.max(16, Math.min(120, Math.round(Number(ent.age) || (isPlayer ? 24 : 26))));
       ent.age = clampedAge;
       const cCat = Array.isArray(ColonySim.CHILDHOOD_CATALOG) ? ColonySim.CHILDHOOD_CATALOG : [];
@@ -1415,10 +1419,12 @@ export class UIManager {
     const initColonistCandidates = () => {
       const baseSeed = Date.now() + Math.floor(Math.random() * 99999);
       this._rolledStartingColonists = [0, 1, 2].map(i => {
-        const c = ColonySim.rollColonistCandidate(baseSeed + i * 97);
-        c.role = i === 2 ? 'soldier' : 'worker';
+        const role = i === 2 ? 'soldier' : 'worker';
+        const c = ColonySim.rollColonistCandidate(baseSeed + i * 97, role);
+        c.role = role;
         return this._ensureStudioEntity(c, baseSeed + i * 97, false);
       });
+      CharAppearance.styleOpeningRoster(this._rolledStartingColonists);
       this._selectedStartingColonistIdx = 0;
       this._renderTitleColonistStudio();
     };
@@ -9465,6 +9471,7 @@ export class UIManager {
     const colonists = rollPartyForScenario(defaultScenario).map((c, i) =>
       this._ensureStudioEntity(c, hashSeedString(seedText) + i * 131, false)
     );
+    CharAppearance.styleOpeningRoster(colonists);
     const playerHero = this._ensureStudioEntity(
       { name: playerName, role: 'player', isPlayer: true, age: 24 },
       hashSeedString(playerName) ^ 0x51a3,
@@ -9582,6 +9589,7 @@ export class UIManager {
     st.colonists = rollPartyForScenario(scenarioId).map((c, i) =>
       this._ensureStudioEntity(c, Date.now() + i * 131, false)
     );
+    CharAppearance.styleOpeningRoster(st.colonists);
     st.studioSelectedIdx = st.colonists.length > 0 ? 0 : -1;
     st.pet = rollStartingPet(scenarioId);
     this._renderColonyWizard();

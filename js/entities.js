@@ -10818,8 +10818,52 @@ export function harvestCropTile(game, tile, actorId = 'player', detail = false) 
   return detail ? hRes : true;
 }
 
+const wildGoods=new Set(['obsidian_spire','wild_shroom','giant_glow_shroom']);
+function checkWildGather(g,p,ctx) {
+  if (!p || !Number.isSafeInteger(p.tx) || !Number.isSafeInteger(p.ty) || !wildGoods.has(p.kind)) return {ok:false,reason:'invalid'};
+  const remote=!!ctx?.isRemoteGuest;
+  const actor=remote ? g.multiplayer?.remotePlayers?.find(a=>a?.playerId===ctx.actorId) : g.player;
+  const layer=remote?actor?.layer:g.activeLayer;
+  const x=remote?(actor?.targetX??actor?.x):actor?.x, y=remote?(actor?.targetY??actor?.y):actor?.y;
+  if (!actor || actor.downed || actor.hp<=0 || layer!=='surface' ||
+      !(Math.hypot(x-(p.tx+.5)*TILE_SIZE,y-(p.ty+.5)*TILE_SIZE)<=SandboxFusion.TOOL_REACH)) return {ok:false,reason:'out_of_range'};
+  const tile=getTile(g.worlds?.surface,p.tx,p.ty,false), r=tile?.resource;
+  if (!r || tile.building || tile.rock || tile.crop || tile.buildingPartOf || tile.ruin || tile.townId ||
+      p.kind!==r.type || !Number.isFinite(r.hp) || r.hp<=0 || p.hp!==r.hp ||
+      p.reserves!==(r.reserves??0) || (r.type==='obsidian_spire' && !CFG.resolveMineableVeinOutput(r))) {
+    return {ok:false,reason:'stale'};
+  }
+  return {ok:true,tile};
+}
+
+registerNetCommand('ecology:gather',{
+  domain:'farming',rateLimitMs:100,
+  validate:checkWildGather,
+  executeHost(g,p,ctx){
+    if (!hasSimulationAuthority(g)) return {ok:false,reason:'host_only'};
+    const check=checkWildGather(g,p,ctx);
+    if (!check.ok) return check;
+    const t=check.tile;
+    const sweep={center:t,remote:!!ctx?.isRemoteGuest,depleted:0,add(){}};
+    const harvested=mineResourceTile(g,t,p.kind==='obsidian_spire'?34:t.resource.hp+10,true,sweep);
+    return {ok:true,harvested,tx:t.x,ty:t.y};
+  },
+},{source:'entities'});
+
+export function requestWildGather(g,t) {
+  const r=t?.resource;
+  if (!wildGoods.has(r?.type)) return false;
+  const result=dispatchNetCommand(g,'ecology:gather',{tx:t.x,ty:t.y,kind:r.type,hp:r.hp,reserves:r.reserves??0},{
+    onAck(res) {
+      if (res?.ok) g.triggerPlayerAction?.('mine',(t.x+.5)*TILE_SIZE,(t.y+.5)*TILE_SIZE);
+    },
+  });
+  return !!(result?.ok || result?.pending);
+}
+
 export function forageResourceTile(game, tile) {
   if (!tile?.resource?.forage) return false;
+  if (wildGoods.has(tile.resource.type) && !hasSimulationAuthority(game)) return requestWildGather(game,tile);
   tile.resource.shakeTimer = 0.26;
   tile.resource.hitFlash = 0.12;
   return mineResourceTile(game, tile, tile.resource.hp + 10, true);
@@ -11251,6 +11295,8 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
   if (!tile.resource) return false;
   const res = tile.resource;
   const t = res.type;
+  const wild=wildGoods.has(t);
+  if (wild && (!hasSimulationAuthority(game) || !Number.isFinite(res.hp) || res.hp<=0 || tile.townId)) return false;
   const isVeinType = typeof t === 'string' && Object.prototype.hasOwnProperty.call(CFG.MINEABLE_VEIN_OUTPUTS || {}, t);
   const preVeinOutput = (isVeinType && typeof CFG.resolveMineableVeinOutput === 'function')
     ? CFG.resolveMineableVeinOutput(res)
@@ -11265,7 +11311,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
   const isFellableTree = FELLABLE_TREE_TYPES.has(t);
   if (isFellableTree && (!hasSimulationAuthority(game) || !Number.isFinite(res.hp) || res.hp<=0 ||
       (!byPlayer && !Forestry.canLog(game,tile,!!worker?.activeZoneTask)))) return false;
-  const remote=!!(isFellableTree && sweep?.remote);
+  const remote=!!((isFellableTree || wild) && sweep?.remote);
   const old=isFellableTree && Forestry.isOldTree(game,tile);
   const forestWorld=isFellableTree && game.worlds?.surface && getTile(game.worlds.surface,tile.x,tile.y,false)===tile ?
     game.worlds.surface : null;
@@ -11330,8 +11376,11 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       if (byPlayer && !remote) setHitStop(game, 0.024);
     }
     const gather = (id, qty) => {
+      if (wild && game.multiplayer?.connected && dispatchNetCommand(game,'combat:publish',{
+        itemId:id,qty,x:wx,y:wy,layer:'surface',pickupDelay:1.05,
+      }).ok) return;
       if (!game.coreOverhaul) { game.addItem(id, qty); return; }
-      const piles = spawnLootBurst(game, wx, wy, [[id, qty]], { fromHarvest: true, pickupDelay: isFellableTree ? 1.85 : .9, maxOrbsPerEntry: 1, skipBlessingDouble: true });
+      const piles = spawnLootBurst(game, wx, wy, [[id, qty]], { layer:wild?'surface':game.activeLayer, fromHarvest: true, pickupDelay: isFellableTree ? 1.85 : .9, maxOrbsPerEntry: 1, skipBlessingDouble: true });
       if (worker) CoreOverhaul.bundleHarvest(worker,piles[0]);
       if (byPlayer) sweep?.add?.(id, qty);
     };
@@ -11367,6 +11416,9 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
         }
       }
       tile.resource = null;
+    } else if (t==='wild_shroom' || t==='giant_glow_shroom') {
+      gather(t==='giant_glow_shroom' && game.era>=2 ? 'quantum_shroom' : 'lingzhi',1);
+      tile.resource=null;
     } else if (t === 'wild_mushroom') {
       const rareShroom = (game.era || 0) >= 2 && Math.random() < 0.35 && CFG.ITEMS?.quantum_shroom;
       gather(rareShroom ? 'quantum_shroom' : 'lingzhi', 1);
@@ -11423,7 +11475,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       }
       const depleted = nextReserves <= 0 || (!res.vein && res.reserves === undefined);
       const geodeDrop = rollMiningGeodeDrop(game, tile, t);
-      if (byPlayer) {
+      if (byPlayer && !wild) {
         const veinLoot = geodeDrop ? [[preVeinOutput, yieldAmt], [geodeDrop, 1]] : [[preVeinOutput, yieldAmt]];
         spawnLootBurst(game, wx, wy, veinLoot, { visualOnly: false, fromHarvest: true, pickupDelay: 1.05, maxAge: 180 });
         if (sweep) {
@@ -11448,11 +11500,16 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       // 未注册的未知资源类型严禁塞入背包，直接安全清理节点
       tile.resource = null;
     }
-    const changedWorld=forestWorld||game.getCurrentWorld();
+    const changedWorld=(wild && game.worlds?.surface) || forestWorld || game.getCurrentWorld();
     markTileDirty(changedWorld,tile);
+    if (wild) game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
     if (!tile.resource) Ranching.onPenTerrainCleared(game,changedWorld,tile);
     if (forestWorld) game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface',reason:slashDir<0?'fell_west':'fell_east'});
     return true;
+  }
+  if (wild) {
+    markTileDirty(game.worlds?.surface,tile);
+    game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
   }
   if (forestWorld) {
     markTileDirty(forestWorld,tile);
@@ -11836,8 +11893,12 @@ export function moveEntity(world, ent, dx, dy, flying = false, isHostile = false
 
   // 自主灵兽只能活动在已加载区块。飞行可越障，但不能越过未加载边界；骑乘时由掌门移动。
   const allowGenerate = !ent.speciesId;
+  const orbitalDeck = !isHostile && world.operation?.id === 'cybertianting';
+  const crossVoid = orbitalDeck && swordFlight && !ent.downed && ent.realm >= 6;
   const isMoveBlockedAt = (tx, ty) => {
     if (ent.speciesId && Ranching.blocksAnimalAt(world, ent, tx, ty)) return true;
+    // 南天门能靠化神渡虚越过舰桥缺口。普通坐骑仍需走桥，落剑仍须实地。
+    if (orbitalDeck && (flying || crossVoid) && getTile(world,tx,ty,false)?.ground==='void_space') return !crossVoid;
     if (!isTileBlocked(world, tx, ty, flying, isHostile, allowGenerate)) return false;
     if ((canWalkOnWater || swordFlight) && !flying && !isHostile) {
       const t = getTile(world, tx, ty, false);

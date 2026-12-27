@@ -881,8 +881,8 @@ export class LingShuGame {
       const cx = sx * TILE_SIZE + 16;
       const cy = sy * TILE_SIZE + 16;
       const previewDisciples = [
-        createDisciple(cx - 50, cy + 20, 'worker', '苏清秋'),
-        createDisciple(cx + 64, cy + 28, 'soldier', '顾长风'),
+        ColonySim.createOpeningDisciple(cx - 50, cy + 20, 'su_qingqiu'),
+        ColonySim.createOpeningDisciple(cx + 64, cy + 28, 'gu_changfeng'),
       ];
       const previewBeasts = [
         { id: 'pv_stag', speciesId: 'spirit_stag', name: '九色灵鹿', x: cx + 110, y: cy - 36, hp: 110, maxHp: 110, tamed: true, tameProgress: 100, tameReq: 100 },
@@ -1313,7 +1313,7 @@ export class LingShuGame {
     if (ch?.id === 'ch3_ruins' && this.disciples.length === 0 && this.worlds?.surface) {
       const cx = this.worlds.surface.spawnX * TILE_SIZE + 16;
       const cy = this.worlds.surface.spawnY * TILE_SIZE + 16;
-      const firstDisciple = createDisciple(cx - 38, cy + 22, 'worker', '苏清秋');
+      const firstDisciple = ColonySim.createOpeningDisciple(cx - 38, cy + 22, 'su_qingqiu');
       this.disciples.push(firstDisciple);
       this.spawnParticles(firstDisciple.x, firstDisciple.y, '#e2b458', 20);
       this.effects?.push?.({ type: 'shockwave', x: firstDisciple.x, y: firstDisciple.y, radius: 72, life: 0.55, maxLife: 0.55, color: '#e2b458' });
@@ -1342,9 +1342,9 @@ export class LingShuGame {
       const cy = w.spawnY * TILE_SIZE + 16;
       if (this.disciples.length === 0) {
         this.disciples.push(
-          createDisciple(cx - 48, cy + 28, 'worker', '苏清秋'),
-          createDisciple(cx + 48, cy + 28, 'worker', '陈墨白'),
-          createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'),
+          ColonySim.createOpeningDisciple(cx - 48, cy + 28, 'su_qingqiu'),
+          ColonySim.createOpeningDisciple(cx + 48, cy + 28, 'chen_mobai'),
+          ColonySim.createOpeningDisciple(cx - 24, cy + 56, 'gu_changfeng'),
         );
       }
       const boost = { credits: 140, wood: 30, stone: 25, iron: 14, copper: 10, spirit_stone: 8, science: 35, ammo: 24, seed_lingzhi: 5, tranq_dart: 6 };
@@ -1752,8 +1752,10 @@ export class LingShuGame {
     this.completedQuests = [];
     this.questProgress = {};
     this.marketMults = initMarketPrices();
+    this.marketFlow = null;
     this.settlements = JSON.parse(JSON.stringify(INITIAL_SETTLEMENTS));
     this.siegeCampaign = {};
+    this.siegeFront = {};
     this._campaignMirror = null;
     this.settlements[0].name = sectName;
     this.cosmos = null;
@@ -2013,6 +2015,7 @@ export class LingShuGame {
         if (combatLv > 6) d.dmg += Math.round((combatLv - 6) * 1.4);
         return ColonySim.ensureDiscipleProfile(d, idx);
       });
+      if (!Array.isArray(colonists)) CharAppearance.styleOpeningRoster(this.disciples);
     } else if (guided) {
       this.disciples = [];
     } else if (Array.isArray(startingColonists) && startingColonists.length > 0) {
@@ -2026,9 +2029,9 @@ export class LingShuGame {
       });
     } else {
       this.disciples = [
-        ColonySim.ensureDiscipleProfile(createDisciple(cx - 48, cy + 28, 'worker', '苏清秋'), 1),
-        ColonySim.ensureDiscipleProfile(createDisciple(cx + 48, cy + 28, 'worker', '陈墨白'), 2),
-        ColonySim.ensureDiscipleProfile(createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'), 3),
+        ColonySim.createOpeningDisciple(cx - 48, cy + 28, 'su_qingqiu'),
+        ColonySim.createOpeningDisciple(cx + 48, cy + 28, 'chen_mobai'),
+        ColonySim.createOpeningDisciple(cx - 24, cy + 56, 'gu_changfeng'),
       ];
       // 默认开局一人先照看农田；自选阵容、旧档和玩家后来调整的分工不受影响。
       this.disciples[0].colonyWorkPriorities.grow = 1;
@@ -3961,6 +3964,7 @@ export class LingShuGame {
     this.colonyHud?.clearSelection();
     const sw = this.worlds.siege;
     const st = sw?.settlement;
+    const afterAction = !victory && SiegeCampaign.withdrawCampaign(this,sw);
     this.activeLayer = this.preSiegePos?.layer || 'surface';
     this._lastSimLayer = this.activeLayer;
     this.controlMode = 'rpg';
@@ -4010,7 +4014,7 @@ export class LingShuGame {
       this.toast(`凯旋归宗！【${st.name}】战果与贡税已悉数归入本宗！`, 'good');
       this.addLog(`征伐史诗：掌门亲率大军攻破【${st.name}】，满载战利品凯旋回宗！`, 'gold');
     } else {
-      this.toast('已鸣金收兵撤回本宗休整！', 'warn');
+      this.toast(afterAction || '已鸣金收兵撤回本宗休整！', 'warn');
     }
   }
 
@@ -6095,6 +6099,11 @@ export class LingShuGame {
 
   _mineTileAndSync(world, tile, dmg = 34, sweep = null) {
     if (!tile) return;
+    if (tile.resource?.type==='obsidian_spire') {
+      if (!CoreRegistry.hasSimulationAuthority(this)) Entities.requestWildGather(this,tile);
+      else mineResourceTile(this,tile,dmg,true,sweep);
+      return;
+    }
     const worldLayer = world?.layerType || world?.layer || this.activeLayer || 'surface';
     const resKind = tile.resource?.isMountainRock ? 'rock' : (tile.resource?.type || 'resource');
     const hadRock = !!(tile.rock || tile.resource?.isMountainRock);
@@ -6548,7 +6557,7 @@ export class LingShuGame {
         result.primary = {
           kind: 'rift_portal',
           key: 'F',
-          label: '踏入 上古秘境试炼（3分钟肉鸽爆装）',
+          label: '裂隙试炼 · 寻阵芯可去剑墟',
           target: this.riftPortalPos,
           variant: 'merchant',
         };
@@ -9698,6 +9707,29 @@ export class LingShuGame {
     }
   }
 
+  _hydrateSavedWorlds(data) {
+    let surface = data.worlds.surface;
+    const opening = data.openingConfig;
+    // 旧存档只在开局记录里留了选址。仅对同种子、已知剧本补全缺失的底图参数。
+    // 不按建筑数量猜开局，也不改写拆除、迁建、占用原址等地块记录。
+    if (surface?.isInfinite === true && surface.wildernessStart === undefined &&
+        Number.isFinite(surface.seed) && opening?.seed === surface.seed &&
+        typeof opening.scenario === 'string' && Object.hasOwn(OPENING_SCENARIOS, opening.scenario)) {
+      surface = {
+        wildernessStart: OPENING_SCENARIOS[opening.scenario].wildernessStart,
+        landingSite: opening.landingSite, mapStrategy: opening.mapStrategy, hilliness: opening.hilliness,
+        planetBiomeId: opening.planetBiomeId, planetBiomeName: opening.planetBiomeName,
+        planetLon: opening.planetLon, planetLat: opening.planetLat, planetTempC: opening.planetTempC,
+        ...surface,
+      };
+    }
+    return {
+      surface: surface ? World.hydrateWorld(surface) : createSurfaceWorld(2026),
+      cavern: data.worlds.cavern ? World.hydrateWorld(data.worlds.cavern) : createCavernWorld(8088),
+      siege: null,
+    };
+  }
+
   _applySaveData(data, actionLabel = '读取存档') {
     const migratedSave = SaveMigrator.migrateSavePayload(data, { clone: false });
     data = migratedSave.data;
@@ -9989,12 +10021,7 @@ export class LingShuGame {
     this.tacticalBar?.setPendingTargetMode(null);
     this._syncSquadOrderUi();
     if (this.tacticalBar) this.tacticalBar.selectedUnitIds = null;
-    const hydrate = (w, fallback) => (w ? (typeof World.hydrateWorld === 'function' ? World.hydrateWorld(w) : w) : fallback);
-    this.worlds = {
-      surface: hydrate(data.worlds.surface, createSurfaceWorld(2026)),
-      cavern: hydrate(data.worlds.cavern, createCavernWorld(8088)),
-      siege: null,
-    };
+    this.worlds = this._hydrateSavedWorlds(data);
     this.humbleStart = Boolean(this.worlds?.surface?.humbleStart);
     try { generateWorldLandmarks(this.worlds.surface); } catch (err) { console.error('[LingShu Save Landmarks]', err); }
     Ranching.computePenEnclosures(this, this.worlds.surface);
@@ -10119,7 +10146,7 @@ export class LingShuGame {
     if (typeof DwarfFortress.hydrateFortressState === 'function') {
       DwarfFortress.hydrateFortressState(this);
     }
-    try { LivingWorld.stampTownsAndEcology?.(this); } catch (_) {}
+    try { LivingWorld.stampTownsAndEcology?.(this, data.worlds.surface); } catch (_) {}
     try { ColonySim.ensureColonySimState?.(this); } catch (_) {}
     try { CoreOverhaul.hydrateCoreOverhaul?.(this, data.coreOverhaul ?? null); } catch (_) {}
     this.research = null;

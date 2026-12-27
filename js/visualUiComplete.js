@@ -23,6 +23,7 @@ import * as CharAppearance from './characterAppearance.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as ArtisanMachines from './artisanMachines.js';
 import * as Strategy from './strategy.js';
+import { seasonOrders,tradePartners } from './marketFlow.js';
 import { getSellPrice, getBuyPrice, evaluateTutorial } from './strategy.js';
 import * as Entities from './entities.js';
 import { createDisciple, createBeast } from './entities.js';
@@ -36,7 +37,7 @@ import * as LivingWorld from './livingWorld.js';
 import * as TownFavors from './townFavors.js';
 import * as TownFavorsPanel from './townFavorsPanel.js';
 import * as FarmEconomy from './farmEconomy.js';
-import { PASTORAL_DISH_BUFFS, GEODE_LOOT_TABLES } from './pastoralCatalog.js';
+import { PASTORAL_ITEMS, PASTORAL_DISH_BUFFS, GEODE_LOOT_TABLES } from './pastoralCatalog.js';
 import * as ColonyZones from './colonyZones.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as Bonds from './bonds.js';
@@ -1227,6 +1228,39 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
   let commodityIds = [];
   const byStore=!g.coreOverhaul||CoreOverhaul.isPlayerNearStorage(g).ok;
   const tradable=id=>Math.floor((byStore?g.inv?.[id]:g.coreOverhaul.pocket?.[id])||0);
+  shell.classList.add('market-hall');
+  if(mode==='sell'){
+    const strip=document.createElement('div');
+    strip.className='market-bids';
+    const name=document.createElement('b');
+    name.textContent='当季加价四成';
+    name.title='只限下列货品和件数，每三天更换一次。每座通商城或好感达七十的城邦多收两份。';
+    strip.appendChild(name);
+    for(const id of seasonOrders(g)){
+      const q=Strategy.quoteSale(g,id),offer=document.createElement('button');
+      if(!q)continue;
+      offer.type='button';offer.dataset.order=id;
+      const held=tradable(id);
+      const tip=held?'查看本季报价':'在山海物产图鉴查看原料与产出';
+      offer.title=ITEMS[id].name+' · '+tip+' · 第'+q.nextDay+'天换季';
+      offer.innerHTML=`<img alt="" src="${pxUrl(g,id)||''}"><span>${esc(ui,ITEMS[id].name)}</span><b>${q.left?'余'+q.left:'已满'}</b>`;
+      offer.addEventListener('click',()=>{
+        if(held){
+          ui.marketSellFilter='all';ui.marketSelectedId=id;ui.renderModal?.();
+          bodyEl.querySelector('.market-hall .v6-vault-orb.selected')?.scrollIntoView?.({block:'nearest'});
+        }else{
+          ui._catalogVolume=Object.hasOwn(PASTORAL_ITEMS,id)?'pastoral':'supplies';
+          ui.pastoralCodexSelected=id;ui.pastoralCodexGroup='all';ui.pastoralCodexOwnedOnly=false;
+          ui.openModal?.('codex','pastoral',{bypassLock:true});
+        }
+      });
+      strip.appendChild(offer);
+    }
+    const trade=document.createElement('span');
+    trade.textContent='商路 '+tradePartners(g)+' · '+(byStore?'仓边':'随身');
+    strip.appendChild(trade);
+    shell.appendChild(strip);
+  }
   if (mode === 'sell') {
     commodityIds = Object.entries(ITEMS)
       .filter(([id, def]) => def.price > 0 && !def.noSell && def.cat !== 'currency' && tradable(id)>=1)
@@ -1273,9 +1307,13 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
     ui.marketSelectedId = filteredIds[0] || null;
   }
 
-  const doTrade = (id, amt) => {
+  const doTrade = (id, amt, expected) => {
     const reqAmt = Math.max(1, Math.floor(Number(amt) || 1));
-    if(!CoreRegistry.dispatchNetCommand(g,'market:trade',{id,qty:reqAmt,mode})?.ok)return;
+    const result=CoreRegistry.dispatchNetCommand(g,'market:trade',{id,qty:reqAmt,mode,expected});
+    if(!result?.ok){
+      if(result?.reason==='quote_changed'||result?.reason==='too_far')ui.renderModal?.();
+      return;
+    }
     CoreOverhaul.reconcilePocketAndStorage(g);
     g.syncBackpack?.();
     ui.marketSelectedId = id;
@@ -1306,6 +1344,9 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
     const space=Strategy.marketCapacity(g,id);
     const maxBuy = Math.min(999,space.max,Math.floor(getCredits(g)/price));
     const maxQty = mode === 'sell' ? owned : maxBuy;
+    const quote=mode==='sell'?Strategy.quoteSale(g,id,owned):null;
+    const deal=quote?.cap ? `<div class="market-supply"><progress max="${quote.cap}" value="${quote.left}" aria-label="本季剩余收购量"></progress><b>${quote.premium?'加价':'原价'}余 ${quote.left}/${quote.cap}</b><span>${quote.raw?'超量分档降价':'满额恢复市价'} · 第${quote.nextDay}日刷新</span></div>` : '';
+    const batch=quote&&quote.qtyAtPrice<owned&&quote.qtyAtPrice>1?quote.qtyAtPrice:0;
 
     const cropHint = crop
       ? `适种：${seasonLabel(ss)} · 成熟约 ${Math.round(crop.growTime || 40)}s · 产 ${crop.yieldMin}~${crop.yieldMax} 份${ITEMS[crop.yieldItem]?.name || ''}${crop.regrowTime ? '（可复收）' : ''}`
@@ -1316,28 +1357,34 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
       <div class="v6-dock-main">
         <div class="v6-dock-title-row">
           <b>${esc(ui, def.name)}</b>
-          <span class="v6-dock-era-tag">${mode === 'sell' ? '收购单价' : '采购单价'} ${price} 灵币</span>
+          <span class="v6-dock-era-tag">${mode === 'sell' ? '当前首件' : '采购单价'} ${price} 灵币</span>
           <span class="v6-unlock-pill ${trend.cls === 'deal' || (mode === 'sell' && trend.cls === 'up') ? 'ok' : ''}">${esc(ui, trend.label)}</span>
           <span class="v6-unlock-pill">${byStore?'可取':'随身'} ×${owned}</span>
         </div>
-        <div class="v6-dock-desc">${esc(ui, def.desc || '九州灵市流通珍材。')}${cropHint ? ` · ${esc(ui, cropHint)}` : ''}</div>
+        ${deal || `<div class="v6-dock-desc">${esc(ui, def.desc || '九州灵市流通珍材。')}${cropHint ? ` · ${esc(ui, cropHint)}` : ''}</div>`}
       </div>
       <div class="v6-dock-action">
         <div class="v6-dock-cost ${maxQty > 0 ? 'ok' : 'lack'}">
-          ${mode === 'sell' ? `最多可售 ${owned} 件 (+${owned * price} 币)` : maxBuy > 0 ? `可购 ${maxBuy} · 入仓 ${Math.min(maxBuy,space.stored)} · 随身 ${Math.max(0,maxBuy-space.stored)}` : !space.max ? (byStore?'仓满且行囊已满':'随身袋已满，请靠近仓库') : '灵币不足'}
+          ${mode === 'sell' ? `全售 ${owned} 件 · 实收 +${quote?.earned || 0} 币` : maxBuy > 0 ? `可购 ${maxBuy} · 入仓 ${Math.min(maxBuy,space.stored)} · 随身 ${Math.max(0,maxBuy-space.stored)}` : !space.max ? (byStore?'仓满且行囊已满':'随身袋已满，请靠近仓库') : '灵币不足'}
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:5px;">
           <button type="button" class="btn-primary btn-gold btn-sm" id="vcTrade1" ${maxQty < 1 ? 'disabled' : ''}>${mode === 'sell' ? '出售' : '采购'} ×1</button>
           <button type="button" class="btn-secondary btn-sm" id="vcTrade5" ${maxQty < 5 ? 'disabled' : ''}>×5</button>
           <button type="button" class="btn-secondary btn-sm" id="vcTrade20" ${maxQty < 20 ? 'disabled' : ''}>×20</button>
+          ${batch && batch!==5 && batch!==20 ? '<button type="button" class="btn-secondary btn-sm" id="vcTradeBand">本档 '+batch+'</button>':''}
           <button type="button" class="btn-secondary btn-sm" id="vcTradeMax" ${maxQty < 1 ? 'disabled' : ''}>最大(${maxQty})</button>
         </div>
       </div>
     `;
-    dock.querySelector('#vcTrade1')?.addEventListener('click', () => doTrade(id, 1));
-    dock.querySelector('#vcTrade5')?.addEventListener('click', () => doTrade(id, 5));
-    dock.querySelector('#vcTrade20')?.addEventListener('click', () => doTrade(id, 20));
-    dock.querySelector('#vcTradeMax')?.addEventListener('click', () => doTrade(id, Math.max(1, maxQty)));
+    for(const [key,qty] of [['1',1],['5',5],['20',20],['Band',batch],['Max',maxQty]]){
+      const btn=dock.querySelector('#vcTrade'+key);
+      if(!btn||btn.disabled||qty<1)continue;
+      const expected=mode==='sell'?Strategy.quoteSale(g,id,qty)?.earned:undefined;
+      const receipt=mode==='sell'?'实收 +'+expected+' 币':'耗费 '+qty*price+' 币';
+      btn.title=qty+' 件 · '+receipt;
+      btn.setAttribute('aria-label',btn.textContent+' · '+receipt);
+      btn.addEventListener('click',()=>doTrade(id,qty,expected));
+    }
   };
 
   if (filteredIds.length === 0) {
@@ -1364,13 +1411,22 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
         <div class="v6-star-label">${esc(ui, def.name)}</div>
         <div style="font-size:9.5px;color:#94a3b8;">持 ×${owned}</div>
       `;
-      node.addEventListener('mouseenter', () => renderDock(id));
+      node.tabIndex=0;
+      node.setAttribute('role','button');
+      node.setAttribute('aria-label',def.name+' · '+price+' 灵币');
+      node.setAttribute('aria-pressed',String(id===ui.marketSelectedId));
+      node.addEventListener('keydown',e=>{
+        if(e.key!=='Enter'&&e.key!==' ')return;
+        e.preventDefault();e.stopPropagation();node.click();
+      });
+      // 浏览物价仅锁定选择。数量和报价留在同一处，划过邻格不会改换成交对象。
       node.addEventListener('click', () => {
-        const same = ui.marketSelectedId === id;
         ui.marketSelectedId = id;
-        for (const [k, el] of orbMap.entries()) el.classList.toggle('selected', k === id);
+        for (const [k, el] of orbMap.entries()){
+          el.classList.toggle('selected', k === id);
+          el.setAttribute('aria-pressed',String(k===id));
+        }
         renderDock(id);
-        if (same && affordable) doTrade(id, 1);
       });
       orbMap.set(id, node);
       stage.appendChild(node);
@@ -1466,7 +1522,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
   shell.appendChild(topBar);
 
   const stage = document.createElement('div');
-  stage.className = 'v6-medallion-vault-stage vc-portrait-stage';
+  stage.className = 'v6-medallion-vault-stage vc-portrait-stage vc-roster-stage';
   const dock = document.createElement('div');
   dock.className = 'v6-tech-inspector-dock vc-disciple-dock';
 
@@ -1483,6 +1539,7 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
   const describeLiveTask = (d) => {
     const raw = String(d.stateText || d.state || '待命');
     if (d.drafted) return '征召列阵';
+    if (/修炼|疗伤|急救|静养|待救|伤员|休息|用餐/.test(raw)) return raw;
     if (/研|research/i.test(raw)) return '研学推演';
     if (/搬|运|haul/i.test(raw)) return '搬运归仓';
     if (/农|耕|播|收|farm/i.test(raw)) return '灵田农耕';
@@ -1772,8 +1829,24 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
       const elderDef = d.elderTitle ? ELDER_TITLES?.[d.elderTitle] : null;
       const roleTxt = d.drafted ? '征召' : (elderDef ? elderDef.name.slice(0, 2) : (d.role === 'soldier' ? '剑修' : '百工'));
 
-      const node = document.createElement('div');
-      node.className = `v6-vault-orb ${d.drafted ? 'done' : 'ready'} ${String(ui._selectedDiscipleId) === String(d.id) ? 'selected' : ''}`;
+      const selected = String(ui._selectedDiscipleId) === String(d.id);
+      const node = document.createElement('button');
+      node.type = 'button';
+      node.setAttribute('aria-pressed',String(selected));
+      node.className = `v6-vault-orb ${d.drafted ? 'done' : 'ready'} ${selected ? 'selected' : ''}`;
+      const ward = d.lifeId && g.infirmary?.rows?.find(r=>r.key===d.lifeId);
+      const food = d.needs?.hunger ?? d.hunger, rest = d.needs?.rest;
+      const task = describeLiveTask(d);
+      const urgent = ward?.mode==='field' ? '重伤待救' : ward ? '' : hpPct<.45 ? '负伤' :
+        Number.isFinite(food) && food<=20 ? '饥饿' : Number.isFinite(rest) && rest<=20 ? '疲惫' : mood<38 ? '心境低落' : '';
+      const duty = ward?.mode==='carry' ? '护送中' : ward?.mode==='rest' ? '静养中' :
+        ward ? '等待救治' : task;
+      const gauge = (label,value,color,threshold,amount = null) => {
+        const v = Number.isFinite(value) ? Math.max(0,Math.min(100,Math.round(value))) : null;
+        const ink = v !== null && v <= threshold ? '#fda390' : color;
+        return `<span class="vc-roster-meter" style="--tint:${ink}">${label}<i aria-hidden="true"><b style="width:${v??0}%"></b></i><em>${amount??v??'—'}</em></span>`;
+      };
+      node.title = d.name + ' · ' + duty + ' · 气血 ' + Math.ceil(d.hp) + '/' + Math.ceil(d.maxHp||100) + ' · 心境 ' + mood;
       node.innerHTML = `
         <div class="vc-portrait-medallion">
           <svg class="vc-portrait-rings-svg" viewBox="0 0 86 86">
@@ -1788,13 +1861,21 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
           </div>
           <span class="vc-role-tag-badge ${d.drafted ? 'drafted' : ''}">${esc(ui, roleTxt)}</span>
         </div>
-        <div class="v6-star-label">${esc(ui, d.name)}</div>
-        <div class="vc-task-sub-label">${esc(ui, describeLiveTask(d))}</div>
+        <span class="vc-roster-detail">
+          <span class="vc-roster-title"><strong>${esc(ui,d.name)}</strong><small class="${urgent?'alert':''}">${esc(ui,urgent||duty)}</small></span>
+          ${gauge('气血',hpPct*100,'#9cdec0',45,Math.ceil(d.hp))}
+          ${gauge('饱食',food,'#f3c178',20)}
+          ${gauge('休息',rest,'#94c6fb',20)}
+        </span>
       `;
       node.addEventListener('click', () => {
         ui._selectedDiscipleId = d.id;
         ui._banishConfirmId = null;
-        for (const [k, el] of orbEls.entries()) el.classList.toggle('selected', String(k) === String(d.id));
+        for (const [k, el] of orbEls.entries()) {
+          const active = String(k) === String(d.id);
+          el.classList.toggle('selected',active);
+          el.setAttribute('aria-pressed',String(active));
+        }
         renderDiscipleDock(d.id);
       });
       orbEls.set(d.id, node);

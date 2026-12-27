@@ -1,7 +1,7 @@
 // 门人心愿。生活事件由主机记录，来访占用两人的实际行动时间。
 import { hasSimulationAuthority, registerNetCommand, registerSyncChannel, dispatchNetCommand } from './coreRegistry.js';
 import { registerModuleState } from './saveMigrator.js';
-import { normalizeAppearance } from './characterAppearance.js';
+import { ensureEntityAppearance, normalizeAppearance } from './characterAppearance.js';
 
 const MAX_PEOPLE = 120;
 const MAX_STORIES = 4;
@@ -587,7 +587,7 @@ function serializeHost(g) {
     s.practice = Math.floor(s.practice);
   }
   const cards = people.map(d => {
-    const ap = normalizeAppearance(d.appearance);
+    const ap = normalizeAppearance(ensureEntityAppearance(d));
     const hours = Array.from({length:24},(_,h) => Math.max(0,MODES.indexOf(schedule(d,h)))).join('');
     const s = state.stories.find(x => x.who === life(d));
     const other = s?.peer || state.rows.find(r => r.id === life(d))?.echo?.peer;
@@ -597,7 +597,8 @@ function serializeHost(g) {
     return [life(d),text(String(d.id)),text(d.name,24),AP_FIELDS.map(k => ap[k]),hours,
       integer(d.mood,100),integer(d.needs?.rest ?? 70,100),integer(d.needs?.recreation ?? 70,100),
       text(d.state,22), integer(relation?.friendship,100), atHome(d),text(d.role,24),
-      memory ? [integer(memory.day),text(memory.label,16),text(memory.text,72)] : null];
+      memory ? [integer(memory.day),text(memory.label,16),text(memory.text,72)] : null,
+      integer(d.age,120), text(d.adulthoodId,32), d.weapon === 'crossbow' ? 2 : d.weapon === 'bow' ? 1 : 0];
   });
   return { state, cards, total:roster.length, day:dayOf(g), hour:integer(g.timeOfDay,23), home:g.activeLayer==='surface' };
 }
@@ -612,6 +613,7 @@ function hydrateGuest(g,data) {
       schedule:Array.from({length:24},(_,i) => MODES[text(c[4],24)[i]] || 'anything'),
       mood:integer(c[5],100), needs:{ rest:integer(c[6],100), recreation:integer(c[7],100) },
       state:text(c[8],22), friendship:integer(c[9],100), away:!c[10], hp:1, role:text(c[11],24),
+      age:integer(c[13],120), adulthoodId:text(c[14],32), weapon:c[15] === 2 ? 'crossbow' : c[15] === 1 ? 'bow' : '',
       recent:Array.isArray(c[12]) ? {day:integer(c[12][0]),label:text(c[12][1],16),text:text(c[12][2],72)} : null });
   }
   g.sectLives = clean(data.state);
