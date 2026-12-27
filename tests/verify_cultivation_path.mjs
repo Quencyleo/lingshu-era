@@ -161,6 +161,19 @@ function kill(g, typeId, mult = 1) {
   console.log('[PASS] All 43 milestones affect actor attributes without stacking on refresh');
 }
 
+{
+  const g=session();
+  prep(g,0);
+  g.player.cult=1e7;
+  Core.updateCoreOverhaul(g,1);
+  assert.equal(g.player.cult,504);
+  g.player.cult=1e7;
+  advance(g,0);
+  assert.equal(g.player.cult,24);
+  assert.equal(Core.evaluateBreakthroughRequirements(g).ok,false);
+  console.log('[PASS] Surplus from old saves and late rewards cannot fund a chain of breakthroughs');
+}
+
 function campaign(withSupply) {
   const g = session();
   const stages = [];

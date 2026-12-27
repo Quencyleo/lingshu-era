@@ -135,6 +135,8 @@ export function renderAtlas(g, planet, sel, getWonderArt, getEmblem) {
     ...planet.megas.map(m=>({kind:'megastructure',id:m.id,dx:m.dx,dy:m.dy,
       label:m.name.replace(/^星舰建造|^行星戴森|^周天护界|^九霄乾坤/,'').slice(0,5),
       src:stamp(b[m.kind]||b[m.kind+'_0']||g.sprites?.megastructures?.[m.kind]),tint:m.color})),
+    ...(planet.frontier||[]).map(f=>({kind:'frontier',id:f.id,dx:f.dx,dy:f.dy,label:f.name,
+      src:stamp(b[f.art]||b[f.art+'_0']||b.tomb_chest),tint:f.done?'#a8edbf':'#ffbd81',faded:!f.done,linked:f.done})),
     ...planet.towns.map((t,i)=>({kind:'town',id:t.id,label:t.name,dx:t.dx,dy:t.dy,src:stamp(b[townArt[i]]),tint:'#ffdd95'})),
     ...planet.wonders.map(w=>({kind:'wonder',id:w.id,dx:w.dx,dy:w.dy,label:w.name.slice(0,4)+(w.tier?w.tierRoman:''),
       src:stamp(getWonderArt(w.id)?.canvas),tint:w.tier?w.color:'#ccd5cf',faded:!w.discovered,linked:w.tier>0})),

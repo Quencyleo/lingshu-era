@@ -955,12 +955,12 @@ export function interactNearestTownNpc(game) {
 // =========================================================================
 export const REALM_LEFT_CLICK_EVOLUTIONS = Object.freeze([
   Object.freeze({ realm: 0, name: '凡器挥击', desc: '基础兵器挥斩或射击' }),
-  Object.freeze({ realm: 1, name: '炼气 · 弯月青锋波', desc: '每次左键向前斩出一道宽幅弯月青锋剑气，穿透 2 名敌人并击退' }),
-  Object.freeze({ realm: 2, name: '筑基 · 双翼旋灵刃', desc: '每次左键额外向两侧 ±18° 发射 2 道高速旋转玉金灵刃' }),
-  Object.freeze({ realm: 3, name: '金丹 · 九霄落雷阵', desc: '每第 2 记左键于准星处降下分叉青金天雷，造成范围溅射与感电' }),
-  Object.freeze({ realm: 4, name: '元婴 · 裂地碎岩罡', desc: '每第 3 记左键劈出赤金扇形地裂剑罡，直接震碎前方野区山岩爆矿' }),
-  Object.freeze({ realm: 5, name: '化神 · 归宗索敌飞剑', desc: '每次左键唤出 2 柄紫金尾迹飞剑，自动弯弧索敌追杀周围目标' }),
-  Object.freeze({ realm: 6, name: '渡劫 · 紫霄连锁劫雷', desc: '每第 2 记左键激发紫白雷链，在最多 4 名敌人间跳跃导电破盾' }),
+  Object.freeze({ realm: 1, name: '炼气初期 · 弯月青锋波', desc: '每次左键向前斩出一道宽幅弯月青锋剑气，穿透 2 名敌人并击退' }),
+  Object.freeze({ realm: 2, name: '炼气圆满 · 双翼旋灵刃', desc: '每次左键额外向两侧 ±18° 发射 2 道高速旋转玉金灵刃' }),
+  Object.freeze({ realm: 3, name: '筑基 · 九霄落雷阵', desc: '每第 2 记左键于准星处降下分叉青金天雷，造成范围溅射与感电' }),
+  Object.freeze({ realm: 4, name: '金丹 · 裂地碎岩罡', desc: '每第 3 记左键劈出赤金扇形地裂剑罡，直接震碎前方野区山岩爆矿' }),
+  Object.freeze({ realm: 5, name: '元婴 · 归宗索敌飞剑', desc: '每次左键唤出 2 柄紫金尾迹飞剑，自动弯弧索敌追杀周围目标' }),
+  Object.freeze({ realm: 6, name: '化神 · 紫霄连锁劫雷', desc: '每第 2 记左键激发紫白雷链，在最多 4 名敌人间跳跃导电破盾' }),
   Object.freeze({ realm: 7, name: '飞升 · 量子奇点星爆', desc: '每第 3 记左键展开暗核引力奇点，吸附敌群并引发空间网格斩击' }),
 ]);
 

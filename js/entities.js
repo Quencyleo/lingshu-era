@@ -1,3 +1,4 @@
+import { siteAt, restoreAt } from './frontierSites.js';
 // 实体系统：掌门修仙与生存(潜行/篝火温暖)、门人自治AI(修缮/等级/顿悟/青云游商)、山海灵兽契约与灵脉共鸣、旧世尸潮、镇界妖王二阶段、城防与亲征攻城战
 import * as CFG from './config.js';
 import {
@@ -5072,7 +5073,7 @@ export function triggerBreakthrough(game) {
     game.toast('破境灵材不足，本次未突破！', 'warn');
     return false;
   }
-  p.cult = Math.max(0, p.cult - ev.reqCult);
+  p.cult = Math.min(Math.floor(ev.reqCult * .05), Math.max(0, p.cult - ev.reqCult));
   p.realm += 1;
   p.daoPoints = (p.daoPoints || 0) + 1;
   const next = REALMS[p.realm];
@@ -5338,6 +5339,7 @@ export function appointElder(game, discipleOrId, titleId) {
 
 // 开启地下古墓秘室金箱 (tomb_chest)：掉落珍稀功法卷轴、玄晶龙鳞、虚空结晶与大量灵币！
 export function lootTombChest(game, tile) {
+  if (siteAt(game,tile)) return restoreAt(game,tile);
   if (game.activeLayer === 'siege' && game.worlds?.siege?.operation) return SiegeCampaign.openVault(game, tile);
   const b = tile?.building;
   if (!b || b.id !== 'tomb_chest' || b.looted) return false;

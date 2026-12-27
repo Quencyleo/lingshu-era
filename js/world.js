@@ -3766,11 +3766,11 @@ function stampWildManMadeStructures(world, cx, cy) {
       }
     }
     const l1 = prep(ox - 2, oy - 1, 'stone_floor');
-    if (l1) l1.building = { id: 'spirit_lamp', dir: 1, hp: 140, maxHp: 140 };
+    if (l1) l1.building = { id: 'spirit_lamp', dir: 1, dormant: true, relicSite: 'ferry', hp: 140, maxHp: 140 };
     const l2 = prep(ox + 2, oy + 1, 'stone_floor');
-    if (l2) l2.building = { id: 'spirit_lamp', dir: 1, hp: 140, maxHp: 140 };
+    if (l2) l2.building = { id: 'spirit_lamp', dir: 1, dormant: true, relicSite: 'ferry', hp: 140, maxHp: 140 };
     const chest = prep(ox + 3, oy - 1, 'stone_floor');
-    if (chest) chest.building = { id: 'tomb_chest', dir: 1, hp: 180, maxHp: 180, looted: false };
+    if (chest) chest.building = { id: 'tomb_chest', relicSite: 'ferry', dir: 1, hp: 180, maxHp: 180, looted: false };
   }
 
   // 2) 西北荒原旧世风车农庄遗址 (cx - 24, cy - 22)
@@ -3787,9 +3787,9 @@ function stampWildManMadeStructures(world, cx, cy) {
       }
     }
     const mill = prep(ox, oy, 'stone_floor');
-    if (mill) mill.building = { id: 'wind_gen', dir: 1, hp: 200, maxHp: 200 };
+    if (mill) mill.building = { id: 'wind_gen', dormant: true, dir: 1, hp: 200, maxHp: 200 };
     const stash = prep(ox - 1, oy - 1, 'stone_floor');
-    if (stash) stash.building = { id: 'storage_chest', dir: 1, hp: 220, maxHp: 220 };
+    if (stash) stash.building = { id: 'tomb_chest', relicSite: 'mill', dir: 1, hp: 220, maxHp: 220, looted: false };
     for (let fx = 3; fx <= 5; fx++) {
       for (let fy = -1; fy <= 1; fy++) {
         const ft = prep(ox + fx, oy + fy, 'grass');
@@ -3818,7 +3818,7 @@ function stampWildManMadeStructures(world, cx, cy) {
     const fire = prep(ox, oy, 'siege_stone');
     if (fire) fire.building = { id: 'campfire', dir: 1, hp: 140, maxHp: 140 };
     const chest = prep(ox + 1, oy - 1, 'siege_stone');
-    if (chest) chest.building = { id: 'tomb_chest', dir: 1, hp: 180, maxHp: 180, looted: false };
+    if (chest) chest.building = { id: 'tomb_chest', relicSite: 'beacon', dir: 1, hp: 180, maxHp: 180, looted: false };
   }
 
   // 4) 东南上古引水石渡槽与灵泉圃 (cx + 22, cy + 24)
@@ -3829,8 +3829,8 @@ function stampWildManMadeStructures(world, cx, cy) {
       const mid = prep(ox + dx, oy, dx === 0 ? 'stone_floor' : 'water');
       const bot = prep(ox + dx, oy + 1, 'stone_floor');
       if (mid && dx === 0) mid.isBridge = true;
-      if (top && Math.abs(dx) % 2 === 1) top.building = { id: 'spirit_lamp', dir: 1, hp: 120, maxHp: 120 };
-      if (bot && dx === 3) bot.building = { id: 'tomb_chest', dir: 1, hp: 180, maxHp: 180, looted: false };
+      if (top && Math.abs(dx) % 2 === 1) top.building = { id: 'spirit_lamp', dir: 1, dormant: true, relicSite: 'canal', hp: 120, maxHp: 120 };
+      if (bot && dx === 3) bot.building = { id: 'tomb_chest', relicSite: 'canal', dir: 1, hp: 180, maxHp: 180, looted: false };
     }
   }
 }

@@ -871,7 +871,7 @@ function hasActiveWorkshopAndCrafter(game) {
       const [tx, ty] = key.split(',').map(Number);
       const t = WorldMod.getTile?.(sw, tx, ty, false);
       const b = t?.building;
-      if (b && !b.blueprint && !b.hostile && Number(b.hp) > 0 && stationIds.has(b.id)) {
+      if (b && !b.blueprint && !b.isBlueprint && !b.hostile && !b.dormant && Number(b.hp) > 0 && stationIds.has(b.id)) {
         hasStation = true;
         break;
       }
@@ -906,13 +906,14 @@ export function getWorkBillStatus(game, bill) {
   }
   const missing = [];
   for (const [k, v] of Object.entries(recipe.in || {})) {
-    const have = Math.floor(Number(stock?.[k]) || 0);
+    const have = bill.shared ? Math.floor(Number(stock?.[k]) || 0) : storedUnits(game, k);
     if (have < v) missing.push(`${ITEMS[k]?.name || k}缺${v - have}`);
   }
   if (missing.length > 0) {
-    return { state: 'no_input', text: `待料：${missing.slice(0, 3).join('、')}`, color: '#fbbf24' };
+    return { state: 'no_input', text: `${bill.shared ? '公库' : '仓库'}待料：${missing.slice(0, 3).join('、')}`, color: '#fbbf24' };
   }
-  return { state: 'running', text: '排产就绪（约 5 秒内自动成单）', color: '#38f9d7' };
+  const progress = (_tickStateByGame.get(game)?.billAccum || 0) / 5;
+  return { state: 'running', text: '排产就绪（约 5 秒内自动成单）', color: '#38f9d7', progress };
 }
 
 export function blendFreshnessOnGain(game, itemId, addedQty = 1) {

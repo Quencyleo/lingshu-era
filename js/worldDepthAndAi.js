@@ -1,3 +1,4 @@
+import { frontierLocations } from './frontierSites.js';
 import * as SiegeView from './siegeView.js';
 import { renderAtlas, placeFacilities, orbitRoutes } from './fieldAtlas.js';
 import { getLandmarkSprite } from './landmarks.js';
@@ -2959,7 +2960,7 @@ function collectPlanetaryEntities(game) {
     });
   }
 
-  return { ctr, fac, towns, wonders, strongholds, megas: placeFacilities(game, megas, fac, ctr) };
+  return { ctr, fac, towns, wonders, strongholds, frontier: frontierLocations(game,ctr), megas: placeFacilities(game, megas, fac, ctr) };
 }
 
 function resolveSpaceBattleLauncher(ui, game, explicitFn) {
@@ -3095,7 +3096,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   const rightPane = document.createElement('div');
   rightPane.className = 'ls-astro-pane';
 
-  const upCost = StarportIndustry.getOrbitalStarportUpgradeCost(starportState.orbitalStarportLevel);
+  const upCost = StarportIndustry.getOrbitalStarportUpgradeCost(starportState.orbitalStarportLevel, fleetSummary.facilities);
   const upCostTxt = upCost ? formatCostText(upCost, g.ITEMS || ITEMS) : '已满级';
 
   rightPane.innerHTML = `
@@ -3136,9 +3137,9 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   });
 
   const hangarGrid = rightPane.querySelector('#lsAstroHangarGrid');
-  const creditsHave = Math.floor(Number(g.inv?.credits) || 0);
   for (const bp of Object.values(StarportIndustry.STARSHIP_BLUEPRINTS)) {
     const owned = fleetSummary.counts[bp.id] || 0;
+    const quote = StarportIndustry.getShipQuote(g,bp.id,fleetSummary.facilities);
     const shipCanvas = StarportIndustry.drawStarshipBlueprintCanvas(bp.id, 72, 36);
     const dataUrl = shipCanvas && typeof shipCanvas.toDataURL === 'function' ? shipCanvas.toDataURL() : '';
     const card = document.createElement('div');
@@ -3155,9 +3156,9 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
         </div>
       </div>
       <div class="ls-astro-ship-btns">
-        <button type="button" class="btn-secondary btn-sm" data-build="surface" title="地表船坞总装耗材：${escHtml(formatCostText(bp.surfaceCost, g.ITEMS || ITEMS))}">船坞造</button>
-        <button type="button" class="btn-secondary btn-sm" data-build="orbital" title="轨道星港零重力耗材：${escHtml(formatCostText(bp.orbitalCost, g.ITEMS || ITEMS))}">轨道造</button>
-        <button type="button" class="${creditsHave >= bp.buyCredits ? 'btn-primary' : 'btn-secondary'} btn-sm" data-build="buy" title="向太虚中立自由贸易星港直接用灵石币采购现成战舰">购 ${bp.buyCredits}</button>
+        <button type="button" class="btn-secondary btn-sm" data-build="surface" title="${escHtml(quote.surfaceHint)}">船坞造</button>
+        <button type="button" class="btn-secondary btn-sm" data-build="orbital" title="${escHtml(quote.orbitalHint)}">轨道造</button>
+        <button type="button" class="${quote.canBuy ? 'btn-primary' : 'btn-secondary'} btn-sm" data-build="buy" title="${escHtml(quote.buyHint)}">${quote.full ? "已满" : quote.canBuy ? "购 "+quote.price : "差 "+quote.shortfall}</button>
       </div>
     `;
     card.querySelector('[data-build="surface"]').addEventListener('click', () => {
@@ -3212,7 +3213,22 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
     g.toast?.(`罗盘已锁定【${targetMeta.name}】（${comp}）！`, 'good');
   };
 
-  if (sel.kind === 'wonder') {
+  if (sel.kind === 'frontier') {
+    const s=planetary.frontier.find(f=>f.id===sel.id);
+    if (!s) {
+      ui._astrolabeSelection={kind:'sect_base',id:'sect_home'};
+      rerender();
+      return;
+    }
+    const items = Object.entries(s.cost).map(([id,n]) =>
+      '<span class="ls-astro-pill">'+(ui._pxIconHtml?.(id,16)||'')+' '+escHtml(ITEMS[id]?.name||id)+' ×'+n+'</span>').join('');
+    infoBox.innerHTML='<div class="ls-field-station"><b>'+escHtml(s.name)+'</b>'+
+      '<span class="ls-astro-tag">'+(s.done?'已复建':'遗址')+' · '+s.tx+', '+s.ty+'</span>'+
+      (s.done?'':'<small>装入行囊</small>'+items)+'</div><div>'+escHtml(s.benefit)+'</div>';
+    actBox.appendChild(mkBtn(s.done?'追踪据点':'追踪遗址 · 到场按 F 复建','btn-primary',()=>{
+      trackCompassTo({kind:'frontier',id:s.id,name:s.name,tx:s.tx,ty:s.ty});
+    }));
+  } else if (sel.kind === 'wonder') {
     const w = getWonderSanctuarySummary(g, sel.id) || planetary.wonders[0];
     if (w) {
       infoBox.innerHTML = `
@@ -3324,6 +3340,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   } else {
     // space_zone：四大非换皮深空航区
     const zn = StarportIndustry.SPACE_ZONES[sel.id] || StarportIndustry.SPACE_ZONES.asteroid_belt;
+    const trade = zn.id === 'trade_starport' && StarportIndustry.getStarportOreQuote(g,fleetSummary.cargoCapacity);
     const mech = SPACE_SECTOR_MECHANICS[zn.id] || SPACE_SECTOR_MECHANICS.asteroid_belt;
     const launcher = resolveSpaceBattleLauncher(ui, g, startSpaceBattleFn);
     const hasShipAccess = StarportIndustry.hasSpaceTransport(g, zn.id);
@@ -3332,7 +3349,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <b style="font-size:14px;color:${zn.color};">${escHtml(zn.name)}</b>
         <span class="ls-astro-tag">${escHtml(zn.badge)} · 危险度 ${zn.danger} 阶</span>
-        <span style="font-size:11.5px;color:#fde68a;">随行 ${fleetSummary.totalShips} 艘 · 货舱 ${fleetSummary.cargoCapacity} 件</span>
+        <span style="font-size:11.5px;color:#fde68a;">随行 ${fleetSummary.totalShips} 艘 · 货舱 ${fleetSummary.cargoCapacity} 件${trade ? " · 本趟原矿 "+trade.units+" 件可售 "+trade.earned+" 币" : ""}</span>
       </div>
       <div style="font-size:12px;color:#e2e8f0;">${escHtml(zn.desc)}</div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;">

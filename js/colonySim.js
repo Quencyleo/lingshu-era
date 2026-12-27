@@ -1203,9 +1203,25 @@ export function stampAncientDanger(game) {
   const cs = ensureColonySimState(game);
   if (!world || !cs) return null;
   const ctr = World.getSafeZoneCenter(world);
-  const bx = ctr.tx - 26;
-  const by = ctr.ty - 22;
+  if (cs.ancientDangerCoord && World.getTile(world,cs.ancientDangerCoord.tx,cs.ancientDangerCoord.ty,false)?.isAncientVault)
+    return cs.ancientDangerCoord;
   const w = 7, h = 7;
+  // 旧址压在风庄上，封死了风车、耕地和进庄小径。只在西北空地落位，并保留一格外廊。
+  const free = (x,y) => {
+    for (let j=-1;j<=h;j++) for (let i=-1;i<=w;i++) {
+      const t = World.getTile(world,x+i,y+j,true);
+      if (!t || t.building || t.buildingPartOf || t.tilled || t.crop || t.ruin || t.isBridge ||
+          t.landmark || t.megaFootprint || t.isMountainPass || t.isCourtyard || t.isAncientVault) return false;
+    }
+    return true;
+  };
+  let bx,by;
+  search: for (let y=ctr.ty-36;y<=ctr.ty-12;y+=2) {
+    for (let x=ctr.tx-26;x>=ctr.tx-43;x-=2) {
+      if (free(x,y)) { bx=x; by=y; break search; }
+    }
+  }
+  if (bx===undefined) return null;
 
   for (let dy = 0; dy < h; dy++) {
     for (let dx = 0; dx < w; dx++) {
@@ -1214,6 +1230,7 @@ export function stampAncientDanger(game) {
       const tile = World.getTile(world, tx, ty, true);
       if (!tile) continue;
       tile.rock = null;
+      tile.overheadMountain = false;
       tile.resource = null;
       tile.crop = null;
       tile.ground = 'stone_floor';

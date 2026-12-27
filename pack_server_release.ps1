@@ -94,6 +94,7 @@ $ExpectedCoreJsModules = @(
     "formation.js",
     "fortressCatalog.js",
     "fortressSprites.js",
+    "frontierSites.js",
     "game.js",
     "gpuRenderer.js",
     "hdBuildingsIndustry.js",

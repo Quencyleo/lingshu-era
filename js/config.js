@@ -660,7 +660,7 @@ export const BUILDINGS = {
   },
   alchemy_stove: {
     id: 'alchemy_stove', name: '太极炼丹灶', cat: 'colony', icon: '丹', solid: true, light: 110, isWorkshopStation: true,
-    hp: 220, cost: { stone: 14, iron: 6, spirit_stone: 2 }, desc: '解锁高阶丹药加成，门人空闲时自动产出聚气丹；置于围墙室内可构成【天工工坊/丹室】。',
+    hp: 220, cost: { stone: 14, iron: 6, spirit_stone: 2 }, desc: '可手动炼丹或下达宗门工单。门人每炉取仓中九叶灵芝、纯化灵石各 2 份，炼成 2 颗聚气丹。置于室内可构成丹室。',
   },
   alchemy_hall: {
     id: 'alchemy_hall', name: '天工丹坊', cat: 'colony', icon: '丹', solid: true, light: 165, isWorkshopStation: true,

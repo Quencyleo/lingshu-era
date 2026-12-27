@@ -161,6 +161,8 @@ export function practiceReading(game, modifiers, st = practice(game)) {
 export function tickPractice(game, dt, getModifiers) {
   const p = game.player;
   if (!p || p.realm >= REALMS.length - 1 || !(dt > 0) || !Number.isFinite(dt)) return;
+  // 满境无须囤积修为。保留本境需求的 5%作为溢出余量，等待灵材时不耗灵饮。
+  p.cult = Math.min(p.cult || 0, Math.floor(REALMS[p.realm || 0].reqCult * 1.05));
   const st = practice(game);
   // 每秒查询一次累计统计与宗门建筑，帧更新只读缓存。读档建立新基线，过去的产出不会重复计入。
   st.poll = (st.poll || 0) - dt;

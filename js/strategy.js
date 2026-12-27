@@ -1,3 +1,4 @@
+import { operatingSite } from './frontierSites.js';
 import { collectTribute } from './siegeCampaign.js';
 // 战略与经济引擎：节气昼夜、青云灵市、宗门科技与国策、天道奇遇导演、九州外交与诸天星域朝贡、废墟周期刷新、任务系统
 import {
@@ -644,8 +645,9 @@ export function updateWorldTimeAndEconomy(game, dt) {
   const ngMods = safeNgPlusMods(game);
   const ngPace = clampNum(Number(ngMods?.bloodMoonPaceMult ?? ngMods?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
   const isBloodNightDay = bloodMoonDue(game.day, ngPace);
-  if (isBloodNightDay && prevHour < 11 && game.timeOfDay >= 11 && !game.bloodMoonWave?.active && !game.bloodMoonWarning) {
-    // 常规夜长 48 秒：预警 12、首波准备 6、两次转向各 4，留 22 秒交战。
+  const alarmHour = isBloodNightDay && operatingSite(game,'beacon') ? 7 : 11;
+  if (isBloodNightDay && prevHour < alarmHour && game.timeOfDay >= alarmHour && !game.bloodMoonWave?.active && !game.bloodMoonWarning) {
+    // 烽火在日出后传至山门，增加 16 秒整备时间，仍然酉时开战。
     const warnSec = (18 - game.timeOfDay) * 4 + dt;
     game.bloodMoonWarning = warnSec;
     game.addLog(`今夜有三波魔尸来袭。酉时鸣角，卯时退潮。可用灵稻或仙膳备守山餐。`, 'warn');

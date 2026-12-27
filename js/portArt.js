@@ -427,8 +427,255 @@ function orbitalPlatform(lift) {
   }, 'building');
 }
 
+// 青灰石垒。通接的墙段没有独立边柱，转角沿相邻墙头延伸石盖与砖脚。
+const granite = { hi:'#c5c5af', lt:'#929e96', b:'#6f7c7e', md:'#515c69', dk:'#303848' };
+const shale = { hi:'#aeb8b4', lt:'#869397', b:'#5e6d76', md:'#414e60', dk:'#283243' };
+
+function stoneCourse(s, l, r, y, h, joints, part, top = false) {
+  for (let j = 1; j < joints.length; j++) {
+    // 交错砌缝处把同一块石材延伸到相邻格，避免出现从上到下的整齐竖线。
+    const wrap = y === 10 || y === 39 || y === 54;
+    const before = wrap && l === 0 && j === 1;
+    const after = wrap && r === 64 && j === joints.length - 1;
+    const x = before ? -4 : Math.max(l, joints[j - 1]);
+    const w = (after ? 69 : Math.min(r, joints[j])) - x;
+    if (w < 2) continue;
+    const p = before || after ? shale : (j + y) % 3 === 0 ? granite : shale;
+    const cut = Math.min(2, w - 1);
+    s.rect(x, y, w, h, p.dk, part);
+    s.rect(x, y + 1, w - 1, h - 2, top ? p.lt : p.b, part);
+    s.rect(x + 1, y, w - cut, 1, top ? p.hi : p.lt, part);
+    s.rect(x, y + 1, 1, h - 3, p.lt, part);
+    s.rect(x + w - 2, y + 1, 1, h - 2, p.md, part);
+    s.rect(x + 1, y + h - 2, w - 2, 1, top ? p.b : p.md, part);
+    if (w >= 13) {
+      s.rect(x + 2, y + 1, Math.floor(w / 3), 1, top ? p.hi : p.lt, part);
+      s.rect(x + w - 8, y + h - 4, 6, 2, top ? p.b : p.md, part);
+      s.rect(x + w - 11, y + h - 3, 5, 1, top ? p.b : p.md, part);
+    }
+  }
+}
+
+function wallMoss(s, x, y, part) {
+  const m = PALETTES.foliage;
+  s.rect(x, y, 8, 2, m.dk, part, MAT.ORGANIC);
+  s.rect(x + 2, y, 3, 4, m.md, part, MAT.ORGANIC);
+  s.rect(x - 2, y - 1, 7, 2, m.b, part, MAT.ORGANIC);
+  s.rect(x, y - 2, 3, 2, m.lt, part, MAT.ORGANIC);
+  s.rect(x + 6, y - 1, 3, 1, m.b, part, MAT.ORGANIC);
+}
+
+function stoneWall(mask) {
+  const n = mask & 1, e = mask & 2, south = mask & 4, w = mask & 8;
+  const l = w ? 0 : 12, r = e ? 64 : 52;
+  return art(64, 64, s => {
+    const width = r - l;
+    const rows = [[0,19,42,64],[0,8,31,53,64],[0,24,45,64]];
+    // 阴面石阶错缝，两端按相邻格延伸至画布边缘。
+    s.rect(l, 15, width, 47, ink.md, 1);
+    for (let j = 0; j < 3; j++) stoneCourse(s, l, r, 31 + j * 8, 8, rows[j], 1);
+    s.rect(l, 30, width, 4, shale.dk, 1);
+    s.rect(l, 54, width, 7, ink.b, 1);
+    stoneCourse(s, l, r, 54, 6, [0,15,39,64], 1);
+    s.rect(l, 60, width, 2, ink.md, 1);
+    if (!w) s.rect(l, 28, 2, 27, granite.lt, 1);
+    if (!e) s.rect(r - 5, 28, 5, 30, shale.md, 1);
+    // 墙脊覆石和前沿压条。
+    s.rect(l, 9, width, 22, shale.dk, 2);
+    stoneCourse(s, l, r, 10, 10, [0,14,43,64], 2, true);
+    stoneCourse(s, l, r, 20, 9, [0,26,52,64], 2, true);
+    s.rect(l, 29, width, 2, shale.md, 2);
+    if (n || south) {
+      const y0 = n ? 0 : 10, y1 = south ? 62 : 28;
+      s.rect(12, y0, 40, y1 - y0, shale.dk, 3);
+      for (let y = 0; y < y1; y += 8) {
+        if (y + 8 <= y0) continue;
+        const left = 12, right = 52;
+        const yStart = Math.max(y, y0), h = Math.min(y1, y + 8) - yStart;
+        if (h >= 4) stoneCourse(s, left, right, yStart, h, [12,32,52], 3);
+      }
+      for (let y = 0; y < y1; y += 16) {
+        const a = Math.max(y, y0), h = Math.min(y1, y + 16) - a;
+        if (h >= 4) stoneCourse(s, 17, 47, a, h, y % 32 ? [17,47] : [17,31,47], 4, true);
+      }
+      for (const side of [12,46]) {
+        if (side === 12 ? w : e) {
+          s.rect(side, 10, 6, 14, granite.lt, 4);
+          s.rect(side, 24, 6, 3, granite.b, 4);
+        }
+        for (let y = n ? 1 : 28; y < y1 - 8; y += 16) {
+          if ((side === 12 ? w : e) && y > 8 && y < 28) continue;
+          box(s, side, y, 6, 10, granite, 5);
+        }
+      }
+    }
+    if (!south) {
+      // 暗槽与拱石前额。槽口向下，避免与发光器械混淆。
+      s.rect(27, 30, 10, 17, shale.dk, 4);
+      s.rect(29, 31, 5, 13, ink.md, 4);
+      s.rect(31, 31, 3, 12, ink.dk, 4);
+      s.rect(27, 46, 10, 2, granite.lt, 4);
+      box(s, 25, 26, 14, 6, granite, 5);
+      s.rect(30, 28, 4, 3, bronze.b, 5, metal);
+      s.rect(30, 28, 3, 1, bronze.lt, 5, metal);
+      wallMoss(s, 18, 52, 5);
+    }
+    for (const x of [5,39]) {
+      if (n && (x === 5 ? !w : !e)) continue;
+      const start = Math.max(l, x), end = Math.min(r, x + 19);
+      if (end - start < 8) continue;
+      box(s, start, 6, end - start, 11, shale, 5);
+      s.rect(start, 6, end - start - 1, 4, granite.lt, 5);
+      s.rect(start, 6, end - start - 2, 1, granite.hi, 5);
+      s.rect(start + 2, 10, end - start - 4, 2, granite.b, 5);
+    }
+    if (e) wallMoss(s, 51, 24, 6);
+    else if (n) wallMoss(s, 34, 18, 6);
+  }, 'building');
+}
+
+// 风庄。风轮按四分之一圈对称，四帧各推进 22.5 度。帆骨、榫带与帆面共用局部坐标。
+const linen = { hi:'#fff7dd', lt:'#f2daaa', b:'#e6c48c', md:'#9a754d', dk:'#634538' };
+const weathered = { hi:'#c6b998', lt:'#a39578', b:'#857663', md:'#5e504a', dk:'#393038' };
+
+function windSail(s, angle, damage) {
+  const ux = Math.cos(angle), uy = Math.sin(angle);
+  const pt = (r, width) => [31.5 + ux * r - uy * width, 33 + uy * r + ux * width];
+  const light = ux * 0.6 + uy * 0.7;
+  const fabric = damage ? weathered : linen;
+  const spar = damage ? weathered : timber;
+  const edge = damage ? shale : tile;
+  const tip = damage === 1 ? 11 : damage === 2 ? 20 : 28;
+  const beam = [...pt(3,0), ...pt(tip,0)];
+  stroke(s, beam, spar.dk, 4, 8);
+  stroke(s, beam, light > 0 ? spar.b : spar.lt, 2, 8);
+  if (damage === 1) {
+    stroke(s, [...pt(7,-1), ...pt(tip + 2,-1)], spar.hi, 1, 8);
+    stroke(s, [...pt(8,1), ...pt(tip + 3,4)], spar.b, 2, 8);
+    return;
+  }
+  const tail = damage === 2
+    ? [...pt(13,5), ...pt(18,6), ...pt(16,3), ...pt(19,2)]
+    : damage === 3
+      ? [...pt(21,9), ...pt(19,6), ...pt(24,8), ...pt(22,4), ...pt(26,6), ...pt(27,2)]
+      : [...pt(23,9), ...pt(27,7), ...pt(27,0)];
+  const shape = [...pt(8,1), ...pt(11,5), ...pt(15,8), ...tail];
+  face(s, shape.map(n => n + 1), spar.dk, 8);
+  face(s, shape, light > 0 ? fabric.b : fabric.lt, 8);
+  // 帆向外张，布纹沿风压方向起伏，补强横肋与边带随帆转动。
+  const end = damage === 2 ? 15 : damage ? 21 : 26;
+  stroke(s, [...pt(10,2), ...pt(end,2)], fabric.hi, 2, 8, MAT.ORGANIC);
+  stroke(s, [...pt(13,6), ...pt(end - 1,7)], fabric.md, 1, 8, MAT.ORGANIC);
+  if (damage !== 2) {
+    const outer = damage ? 19 : 24;
+    stroke(s, [...pt(outer,1), ...pt(outer - 1,8)], edge.b, 4, 8);
+    stroke(s, [...pt(outer - 1,1), ...pt(outer - 2,7)], edge.lt, 1, 8);
+  }
+  for (let j = 0; j < 4; j++) {
+    const r = 11 + j * 5;
+    if (r > end) break;
+    stroke(s, [...pt(r,0), ...pt(r - 1, j === 0 ? 4 : 8)], spar.b, 1, 8);
+  }
+  stroke(s, [...pt(8,-1), ...pt(tip,-1)], light > 0 ? spar.lt : spar.hi, 1, 8);
+  stroke(s, [...pt(8,-1), ...pt(8,2)], damage ? bronze.md : bronze.lt, 2, 8, metal);
+}
+
+function windTower(s, dormant) {
+  const wood = dormant ? weathered : timber;
+  const roofColor = dormant ? shale : tile;
+  const metalColor = dormant ? shale : bronze;
+  const plaster = dormant ? weathered : timber;
+  // 石台、两边抵住塔身的木桩和铁箍。
+  footing(s, 7, 80, 50, 13, shale);
+  for (const d of [-1, 1]) {
+    const x = 32 + d * 19;
+    box(s, x - 4, 76, 9, 10, granite, 2);
+    stroke(s, [x,77, 32 + d * 13,55], wood.dk, 7, 2);
+    stroke(s, [x - 1,76, 31 + d * 13,55], d < 0 ? wood.lt : wood.b, 4, 2);
+    s.rect(x - 4, 71, 8, 3, metalColor.md, 2, metal);
+    s.rect(x - 3, 71, 5, 1, metalColor.lt, 2, metal);
+  }
+  face(s, [15,82, 22,30, 42,30, 49,82], wood.dk, 3);
+  face(s, [17,80, 24,32, 39,32, 43,80], plaster.b, 3);
+  face(s, [18,80, 24,32, 30,32, 27,80], plaster.lt, 3);
+  face(s, [40,32, 46,80, 40,80, 37,32], plaster.md, 3);
+  for (const d of [-1,1]) {
+    s.line(32 + d * 10, 31, 32 + d * 15, 81, wood.md, 3, 0, 3);
+    s.line(31 + d * 10, 32, 31 + d * 15, 79, d < 0 ? wood.hi : wood.lt, 3);
+  }
+  box(s, 19, 39, 26, 5, wood, 3);
+  stroke(s, [20,54, 40,42], wood.md, 2, 3);
+  stroke(s, [42,54, 23,42], wood.b, 2, 3);
+  // 脊尖和轻翘的青瓦檐。
+  s.line(32, 6, 32, 22, metalColor.b, 4, metal, 3);
+  s.line(31, 5, 31, 17, metalColor.hi, 4, metal);
+  if (!dormant) gem(s,32,8,3,gold,4,false);
+  face(s,[13,34, 26,16, 37,16, 50,34, 47,39, 17,39], roofColor.dk, 4);
+  face(s,[13,34, 26,16, 37,16, 50,34, 27,36], roofColor.b, 4);
+  face(s,[13,34, 26,16, 31,16, 24,34], roofColor.lt, 4);
+  for (const y of [34,59]) {
+    const half = y === 34 ? 19 : 22;
+    if (y === 59) {
+      face(s, [10,59, 19,52, 44,52, 54,59, 47,62, 17,62], roofColor.b, 5);
+      for (let i = -3; i <= 3; i++) {
+        s.line(32 + i * 4,53,32 + i * 6,59,roofColor.lt,5);
+      }
+    }
+    const ends = [32 - half, y - 3, 37 - half, y, 27 + half, y, 32 + half, y - 3];
+    stroke(s, ends, roofColor.dk, 4, 5);
+    stroke(s, ends.map(n => n - 1), metalColor.lt, 1, 5);
+  }
+  // 松木机房下层的铜绕组、观察窗与绝缘子。
+  box(s, 21, 63, 22, 21, wood, 6);
+  box(s, 23, 65, 18, 16, ink, 6);
+  box(s, 26, 67, 12, 13, metalColor, 6, metal);
+  for (let j = 0; j < 3; j++) {
+    const y = 68 + j * 4;
+    s.rect(25, y, 14, 3, dormant ? shale.md : '#ac5b38', 6, metal);
+    s.rect(26, y, 9, 1, dormant ? shale.lt : '#f9bb72', 6, metal);
+  }
+  for (const x of [19,44]) {
+    s.rect(x, 64, 3, 14, metalColor.md, 6, metal);
+    s.rect(x, 66, 3, 5, dormant ? ink.b : jade.lt, 6, MAT.SPARKLE);
+  }
+  box(s, 20, 83, 24, 5, metalColor, 6, metal);
+  box(s, 17, 88, 30, 5, granite, 6);
+}
+
+function windmill(frame, dormant = false) {
+  return art(64, 96, s => {
+    windTower(s, dormant);
+    const start = dormant ? -0.71 : (frame - 0.5) * Math.PI / 8;
+    for (let i = 0; i < 4; i++) {
+      windSail(s, start + Math.PI * 0.5 * i, dormant ? [1,2,1,3][i] : 0);
+    }
+    const axis = dormant ? shale : bronze;
+    s.disc(32,34,7,7,ink.md,9,metal);
+    s.disc(31.5,33,6.5,6,axis.b,9,metal);
+    stroke(s,[26,32, 28,29, 34,28, 36,30],axis.hi,2,9,metal);
+    s.disc(32,33,4.5,4.5,ink.md,9,metal);
+    gem(s,32,33,3,dormant ? shale : jade,10,false);
+    if (dormant) {
+      // 缺叶、坠落的帆骨、脱落的皮带与攀上基座的苔藓。
+      s.curve(34,35,57,49,46,64,ink.md,10,0,2);
+      stroke(s,[5,89, 18,79, 24,78],timber.dk,5,10);
+      stroke(s,[5,88, 17,79, 24,77],weathered.lt,3,10);
+      stroke(s,[5,85, 12,86, 19,90],weathered.b,3,10);
+      stroke(s,[33,36, 30,42, 32,48],bronze.md,2,10);
+      wallMoss(s,10,82,11);
+      wallMoss(s,43,78,11);
+      wallMoss(s,31,88,11);
+    }
+  }, 'building');
+}
+
 export function registerPortArt(bank) {
   const b = bank.buildings;
+  for (let mask = 0; mask < 16; mask++) b['stone_wall_link_' + mask + 'a'] = stoneWall(mask);
+  b.stone_wall = b.stone_wall_link_10a;
+  for (let frame = 0; frame < 4; frame++) b['wind_gen_' + frame] = windmill(frame);
+  b.wind_gen = b.wind_gen_0;
+  b.wind_gen_dormant = windmill(0, true);
   b.grand_warehouse = house(true);
   b.bed_house = house(false);
   for (let f = 0; f < 2; f++) b['solar_bagua_' + f] = solar(f);

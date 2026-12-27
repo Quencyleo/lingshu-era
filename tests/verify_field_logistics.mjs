@@ -6,7 +6,7 @@ import { getNetCommand } from '../js/coreRegistry.js';
 import * as Entities from '../js/entities.js';
 import * as Factory from '../js/factory.js';
 import * as World from '../js/world.js';
-import { quickStackNearbyLoot } from '../js/sandboxFusion.js';
+import { quickStackNearbyLoot, addWorkBill, getWorkBillStatus, updateSandboxFusion } from '../js/sandboxFusion.js';
 import { serializeExtensions, hydrateExtensions } from '../js/saveMigrator.js';
 
 const at = t => (t + 0.5) * TILE_SIZE;
@@ -242,4 +242,45 @@ function ground(g, id, layer = 'surface') {
   g.player.x=guard.x=site.x;
   assert.equal(tick(),false);
   console.log('[PASS] Probe sentinels patrol, fight deliberate encounters and turn back outside the perimeter');
+}
+
+{
+  const g = fixture();
+  const stove = build(g, 3, 1, 'alchemy_stove').building;
+  const hall = build(g, 3, 3, 'alchemy_hall').building;
+  g.disciples = [{ id: 'd1', hp: 100, maxHp: 100, workPriorities: { craft: 1 } }];
+  g.inv = { lingzhi: 4, spirit_stone: 4 };
+  stove.timer = hall.timer = 28;
+  Factory.updateFactory(g, 120);
+  assert.deepEqual(g.inv, { lingzhi: 4, spirit_stone: 4 });
+  assert.equal(stove.workProgress, 0);
+  assert.equal(hall.opStatus, 'idle');
+  const bill = addWorkBill(g, 'brew_qi', { mode: 'count', target: 1 }).bill;
+  g.coreOverhaul.pocket.lingzhi = 3;
+  assert.equal(getWorkBillStatus(g, bill).state, 'no_input');
+  updateSandboxFusion(g, 5);
+  assert.equal(g.inv.pill_qi || 0, 0);
+  g.coreOverhaul.pocket.lingzhi = 2;
+  stove.dormant = hall.dormant = true;
+  assert.equal(getWorkBillStatus(g, bill).state, 'no_station');
+  stove.dormant = hall.dormant = false;
+  bill.enabled = false;
+  updateSandboxFusion(g, 5);
+  assert.equal(g.inv.lingzhi, 4);
+  bill.enabled = true;
+  updateSandboxFusion(g, 2);
+  Factory.updateFactory(g, 2);
+  assert.equal(stove.workProgress + hall.workProgress, 0.4);
+  updateSandboxFusion(g, 3.1);
+  assert.equal(g.inv.pill_qi, 2);
+  assert.equal(g.inv.lingzhi, 2);
+  assert.equal(g.inv.spirit_stone, 2);
+  assert.equal(Core.storedUnits(g, 'lingzhi'), 0);
+  assert.equal(bill.remaining, 0);
+  Factory.updateFactory(g, 120);
+  updateSandboxFusion(g, 10);
+  assert.equal(g.inv.pill_qi, 2);
+  delete g.coreOverhaul;
+  assert.equal(Core.storedUnits(g, 'lingzhi'), 2);
+  console.log('[PASS] Alchemy only through paid orders, idle, dormant, paused, pocket, old timer and two-stove conservation');
 }

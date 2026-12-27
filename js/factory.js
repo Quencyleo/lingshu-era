@@ -1,5 +1,6 @@
 // 天工灵枢自动化产线引擎 (无限世界流式区块支持 + 传送带 + 双向分流器 + 飞空物流无人机 + 钻机 + 熔炉 + 装配机 + 储物枢纽 + 灵能电网 + 戴森环共鸣)
-import { BUILDINGS, CROPS, ITEMS, SEASONS, ERAS, TILE_SIZE, resolveMineableVeinOutput, getMineableVeinReserves, resolveMountainRockOutput } from './config.js';
+import { getWorkBillStatus } from './sandboxFusion.js';
+import { BUILDINGS, CROPS, ITEMS, RECIPES, SEASONS, ERAS, TILE_SIZE, resolveMineableVeinOutput, getMineableVeinReserves, resolveMountainRockOutput } from './config.js';
 import * as World from './world.js';
 import {
   getTile as getWorldTile, markTileDirty, syncCropIndexForTile, syncBuildingIndexForTile,
@@ -26,6 +27,7 @@ const DEFENSE_POWER_IDS = new Set(['tesla_turret', 'planetary_dome', 'orbital_ra
 const FORMATION_POWER_IDS = new Set(['spirit_pillar', 'pass_gatehouse']);
 const STORAGE_IDS = new Set(['collector', 'grand_warehouse', 'warehouse_grand', 'armory', 'storage_chest']);
 const PROCESSORS = new Set(['drill', 'furnace', 'resonance_furnace', 'assembler']);
+const PILL_RECIPES = new Set(RECIPES.filter(r => r.cat === 'pill').map(r => r.id));
 const ARMORY_ITEMS = new Set(['war_gear', 'siege_kit', 'ammo', 'army_armor', 'army_rifle', 'siege_ram_crate', 'siege_cannon_crate']);
 const isCargo = id => typeof id === 'string' && (Object.hasOwn(ITEMS, id) || ARMORY_ITEMS.has(id));
 const isBelt = b => b?.id === 'belt' || b?.id === 'splitter';
@@ -93,7 +95,7 @@ function getTile(world, tx, ty) {
 function isCompletedFriendlyBuilding(b, expectedId = null) {
   if (!b || typeof b !== 'object') return false;
   if (expectedId && b.id !== expectedId) return false;
-  if (b.blueprint || b.isBlueprint || b.hostile) return false;
+  if (b.blueprint || b.isBlueprint || b.hostile || b.dormant) return false;
   if (b.hp !== undefined && (!Number.isFinite(Number(b.hp)) || Number(b.hp) <= 0)) return false;
   return true;
 }
@@ -1449,25 +1451,23 @@ export function updateFactory(game, dt, snapshot = null) {
     world._prevInfusedTiles.length = 0;
   }
 
-  // 太极炼丹灶 / 丹房（非工业用电产线：绝不计入 stats.industrialDelivered！天工工坊室内加速 +30%）
-  for (const tile of alchemyStoves) {
-    const b = tile.building;
-    const workshopMult = getWorkshopSpeedMult(world, tile.x, tile.y);
-    b.inWorkshop = workshopMult > 1;
-    const alcSpeed = (hasAlchemyElder ? 1.25 : 1.0) * (ngMods.factoryMult || 1) * festMods.factoryMult * workshopMult;
-    b.timer = (b.timer || 0) + dt * alcSpeed;
-    b.workProgress = Math.min(1, b.timer / 28);
-    b.opStatus = 'running';
-    if (b.timer >= 28) {
-      if (factoryRoom(game) < 1) { b.timer = 28; b.opStatus = 'jammed'; continue; }
-      b.timer = 0;
-      b.workProgress = 0;
-      _grantItem(game, 'pill_qi', 1);
-      recordItemFlow(game, 'pill_qi', 1, 'prod');
-      recordDelivered(game, 1, 'pill_qi', { industrial: false, source: 'alchemy_stove' });
-      if (game.activeLayer === 'surface') {
-        game.spawnFloat?.(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE, '+1 聚气丹', '#d8b4fe');
-      }
+  // 丹药由手动炼制或宗门工单统一扣料、入账。灶台只反映工单进度，旧档计时不再单独产丹。
+  if (alchemyStoves.length) {
+    let station = 0;
+    for (const tile of alchemyStoves) {
+      const b = tile.building;
+      b.inWorkshop = getWorkshopSpeedMult(world, tile.x, tile.y) > 1;
+      b.timer = b.workProgress = 0;
+      b.opStatus = 'idle';
+    }
+    for (const bill of game.sandboxFusion?.bills || []) {
+      if (!bill?.enabled || !PILL_RECIPES.has(bill.recipeId)) continue;
+      const status = getWorkBillStatus(game, bill);
+      if (status.state !== 'running') continue;
+      const b = alchemyStoves[station++].building;
+      b.opStatus = 'running';
+      b.workProgress = status.progress;
+      if (station >= alchemyStoves.length) break;
     }
   }
   // Settle physical arrivals before any station may draw from the warehouse.

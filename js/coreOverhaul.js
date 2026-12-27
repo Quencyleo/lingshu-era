@@ -64,7 +64,7 @@ export const REALM_BREAKTHROUGH_DEFS = Object.freeze([
     toName: '金丹大道',
     reqCult: 14500,
     unlockPrivilege: '【御剑穿山越海】凌空飞越山岭、大河与高墙！',
-    flavor: '结成大道金丹须镇杀强敌取其妖核，以宗门兴盛之势引动雷劫。',
+    flavor: '斩首领取妖核，或入秘境寻阵芯。配合丹药与宗门基业，引动金丹雷劫。',
     items: Object.freeze([
       Object.freeze({ id: 'pill_foundation', qty: 2, label: '筑基灵丹 ×2' }),
       Object.freeze({

@@ -36,7 +36,7 @@ export const SURFACE_AEROSPACE_BUILDINGS = Object.freeze({
     powerUse: 35,
     reqTech: 'electric_qi',
     cost: { iron: 42, copper: 26, chip: 8, spirit_stone: 24 },
-    desc: '【3×3 天地贯通巨构】连接地表基地与近地轨道星港的电磁天梯锚座！建成后解锁轨道星港零重力造船（省 25% 金属耗材）并每日自动接收轨道空投收益。',
+    desc: '【3×3 天地贯通巨构】天梯为轨道施工运送物资，建港及扩建所需材料与灵币减免约 25%。轨道船台另有节材配方。',
   },
   planetary_dyson_relay: {
     id: 'planetary_dyson_relay',
@@ -70,7 +70,7 @@ export const STARSHIP_BLUEPRINTS = Object.freeze({
     accent: '#bae6fd',
     surfaceCost: { iron: 24, copper: 14, spirit_stone: 8 },
     orbitalCost: { iron: 18, copper: 10, spirit_stone: 6 },
-    buyCredits: 320,
+    buyCredits: 1540,
     desc: '灵巧迅猛的仙舟制式护卫舰，配备双联青冥脉冲炮，适合早期护航与清剿碎星带海盗。',
   },
   mining_barge: {
@@ -87,7 +87,7 @@ export const STARSHIP_BLUEPRINTS = Object.freeze({
     accent: '#fb923c',
     surfaceCost: { iron: 30, copper: 20, battery: 2, spirit_stone: 10 },
     orbitalCost: { iron: 22, copper: 15, battery: 2, spirit_stone: 8 },
-    buyCredits: 420,
+    buyCredits: 2280,
     desc: '搭载高能碎岩激光与宽幅牵引光束的重型工程船，在【碎星富矿小行星带】采矿收益直接翻倍！',
   },
   torpedo_frigate: {
@@ -104,7 +104,7 @@ export const STARSHIP_BLUEPRINTS = Object.freeze({
     accent: '#fde047',
     surfaceCost: { iron: 42, copper: 24, chip: 6, battery: 3 },
     orbitalCost: { iron: 32, copper: 18, chip: 5, battery: 2 },
-    buyCredits: 680,
+    buyCredits: 3120,
     desc: '赤炎重工舰船设计局名舰，侧舷六联发射管持续倾泻反舰电浆鱼雷，专破重甲巡洋舰与炮塔。',
   },
   sword_cruiser: {
@@ -121,7 +121,7 @@ export const STARSHIP_BLUEPRINTS = Object.freeze({
     accent: '#e0f2fe',
     surfaceCost: { iron: 54, copper: 28, chip: 8, spirit_stone: 26 },
     orbitalCost: { iron: 40, copper: 21, chip: 6, spirit_stone: 20 },
-    buyCredits: 960,
+    buyCredits: 4480,
     desc: '融合蜀山剑匣与电磁弹射导轨的主力巡洋舰，开战释放环绕剑阵绞杀一切逼近敌机。',
   },
   aegis_carrier: {
@@ -138,8 +138,8 @@ export const STARSHIP_BLUEPRINTS = Object.freeze({
     accent: '#38f9d7',
     surfaceCost: { iron: 76, copper: 44, chip: 14, battery: 8, spirit_stone: 36 },
     orbitalCost: { iron: 58, copper: 33, chip: 11, battery: 6, spirit_stone: 28 },
-    buyCredits: 1480,
-    desc: '大型双甲板星际母舰，为旗舰额外投射 +350 护盾上限并源源不断放飞自律截击无人机。',
+    buyCredits: 7680,
+    desc: '大型双甲板星际母舰，旗舰护盾上限增加 360 点，作战时提供 4 个舰载机位。',
   },
   dreadnought_titan: {
     id: 'dreadnought_titan',
@@ -155,7 +155,7 @@ export const STARSHIP_BLUEPRINTS = Object.freeze({
     accent: '#facc15',
     surfaceCost: { iron: 110, copper: 60, chip: 20, battery: 10, mech_core: 2, spirit_stone: 55 },
     orbitalCost: { iron: 82, copper: 45, chip: 16, battery: 8, mech_core: 2, spirit_stone: 42 },
-    buyCredits: 2350,
+    buyCredits: 12800,
     desc: '贯通舰首的轴向聚变阳炎光矛配合浑厚玄钢装甲，一炮洞穿天外封锁主力舰阵！',
   },
 });
@@ -280,14 +280,14 @@ export function scanSurfaceAerospaceFacilities(game) {
 
 function canAffordMap(inv, cost) {
   for (const [k, need] of Object.entries(cost || {})) {
-    if (Math.floor(Number(inv?.[k]) || 0) < need) return false;
+    if (inventoryUnits(inv, k) < need) return false;
   }
   return true;
 }
 
 function deductCostMap(inv, cost) {
   for (const [k, need] of Object.entries(cost || {})) {
-    inv[k] = Math.max(0, Math.floor(Number(inv[k]) || 0) - need);
+    inv[k] = Math.max(0, Number(inv[k]) - need);
   }
 }
 
@@ -295,6 +295,70 @@ function formatCostShort(cost, itemsCatalog) {
   return Object.entries(cost || {})
     .map(([k, v]) => `${itemsCatalog?.[k]?.name || k}×${v}`)
     .join(' · ');
+}
+
+// 报价只读，按物品图鉴基价比较每艘耗材。地表行情和一次性设施开支另计。
+function materialValue(cost) {
+  return Object.entries(cost).reduce((sum, [id, n]) => sum + ITEMS[id].price * n, 0);
+}
+
+function inventoryUnits(inv, id) {
+  const quantity = Math.floor(Number(inv?.[id]));
+  return Number.isSafeInteger(quantity) ? Math.max(0, quantity) : 0;
+}
+
+function missingMaterials(inv, cost) {
+  const missing = {};
+  for (const [id, n] of Object.entries(cost)) {
+    const deficit = n - inventoryUnits(inv, id);
+    if (deficit > 0) missing[id] = deficit;
+  }
+  return formatCostShort(missing, ITEMS);
+}
+
+function minPortLevel(bp) {
+  return bp.tier >= 3 ? 2 : 1;
+}
+
+function escortBenefits(bp) {
+  return { hull: Math.round(bp.hull * 0.25), shield: Math.round(bp.shield * 0.30) };
+}
+
+export function getShipQuote(game, blueprintId, facilities = scanSurfaceAerospaceFacilities(game)) {
+  if (!Object.hasOwn(STARSHIP_BLUEPRINTS, blueprintId)) return null;
+  const bp = STARSHIP_BLUEPRINTS[blueprintId];
+  const price = bp.buyCredits;
+  const shortfall = Math.max(0, price - inventoryUnits(game?.inv, 'credits'));
+  const full = (game?.starportIndustry?.fleet?.length || 0) >= MAX_SHIPS;
+  const port = game?.starportIndustry?.orbitalStarportLevel || 0;
+  const level = minPortLevel(bp);
+  const surfaceValue = materialValue(bp.surfaceCost);
+  const orbitalValue = materialValue(bp.orbitalCost);
+  const surfaceMissing = missingMaterials(game?.inv, bp.surfaceCost);
+  const orbitalMissing = missingMaterials(game?.inv, bp.orbitalCost);
+  const shipyard = facilities?.shipyards > 0;
+  const forgeHint = (facility, missing, cost, value) => [
+    facility, missing ? '还缺 ' + missing : '材料齐备', '配方 ' + formatCostShort(cost, ITEMS),
+    '耗材折合 ' + value + ' 币，较直购省 ' + (price - value) + ' 币（按基价，不含设施）',
+  ].join('\n');
+  const benefits = escortBenefits(bp);
+  const detail = ['火力 ' + bp.dps, '货舱 +' + bp.cargoBonus,
+    '旗舰舰体 +' + benefits.hull, '护盾 +' + benefits.shield];
+  if (bp.miningMult > 1) detail.push('采矿 ×' + bp.miningMult + '（取最高）');
+  if (bp.id === 'aegis_carrier') detail.push('舰载机位 +4');
+  const payment = full ? '机库已满' : shortfall ? '还差 ' + shortfall + ' 币' : '可立即购入';
+  const dev = !!game?._devGodMode;
+  return {
+    price, shortfall, surfaceValue, orbitalValue, full,
+    canBuy: !full && (dev || !shortfall),
+    canSurface: !full && (dev || (shipyard && !surfaceMissing)),
+    canOrbital: !full && (dev || (port >= level && !orbitalMissing)),
+    surfaceHint: forgeHint(full ? '机库已满' : shipyard ? '地表干船坞就绪' : '需建造地表干船坞',
+      surfaceMissing, bp.surfaceCost, surfaceValue),
+    orbitalHint: forgeHint(full ? '机库已满' : port >= level ? '轨道船台就绪' : '需轨道星港 Lv.' + level,
+      orbitalMissing, bp.orbitalCost, orbitalValue),
+    buyHint: '直购 ' + price + ' 币 · ' + payment + '\n' + detail.join(' · '),
+  };
 }
 
 function registerNewShip(game, blueprintId, origin = 'surface', customLabel = '') {
@@ -333,7 +397,7 @@ export function manufactureShipOnSurface(game, blueprintId) {
     return { ok: false, reason: 'no_surface_shipyard' };
   }
   if (!game._devGodMode && !canAffordMap(game.inv, bp.surfaceCost)) {
-    game.toast?.(`地表船坞制造【${bp.name}】材料不足（需 ${formatCostShort(bp.surfaceCost, ITEMS)}）！`, 'warn');
+    game.toast?.(`地表制造【${bp.name}】还缺 ${missingMaterials(game.inv, bp.surfaceCost)}`, 'warn');
     return { ok: false, reason: 'insufficient_materials' };
   }
   if (!game._devGodMode) deductCostMap(game.inv, bp.surfaceCost);
@@ -345,11 +409,17 @@ export function manufactureShipOnSurface(game, blueprintId) {
 }
 
 // 升级近地轨道星港（Lv0 -> Lv1 -> Lv2 -> Lv3）
-export function getOrbitalStarportUpgradeCost(level = 0) {
-  if (level <= 0) return { iron: 26, copper: 16, spirit_stone: 14, credits: 280 };
-  if (level === 1) return { iron: 40, chip: 8, battery: 4, credits: 520 };
-  if (level === 2) return { iron: 60, chip: 14, battery: 8, spirit_stone: 30, credits: 900 };
-  return null;
+export function getOrbitalStarportUpgradeCost(level = 0, facilities = null) {
+  const cost = [
+    { iron: 26, copper: 16, spirit_stone: 14, credits: 280 },
+    { iron: 40, chip: 8, battery: 4, credits: 520 },
+    { iron: 60, chip: 14, battery: 8, spirit_stone: 30, credits: 900 },
+  ][level];
+  if (!cost) return null;
+  if (facilities?.elevators > 0) {
+    for (const id of Object.keys(cost)) cost[id] = Math.max(1, Math.round(cost[id] * 0.75));
+  }
+  return cost;
 }
 
 export function upgradeOrbitalStarport(game) {
@@ -359,15 +429,11 @@ export function upgradeOrbitalStarport(game) {
     game.toast?.('近地轨道星港已达最高阶【三级武装星环母港】！', 'info');
     return { ok: false, reason: 'max_level' };
   }
-  const cost = getOrbitalStarportUpgradeCost(st.orbitalStarportLevel);
-  const fac = scanSurfaceAerospaceFacilities(game);
-  // 若地表建有【天梯星港基座】，建设轨道星港费用减免 25%！
-  const actualCost = {};
-  const mult = fac.elevators > 0 ? 0.75 : 1.0;
-  for (const [k, v] of Object.entries(cost)) actualCost[k] = Math.max(1, Math.round(v * mult));
+  const actualCost = getOrbitalStarportUpgradeCost(st.orbitalStarportLevel, scanSurfaceAerospaceFacilities(game));
+  if (!actualCost) return { ok: false, reason: 'invalid_level' };
 
   if (!game._devGodMode && !canAffordMap(game.inv, actualCost)) {
-    game.toast?.(`扩建轨道星港物资不足！`, 'warn');
+    game.toast?.(`扩建轨道星港还缺 ${missingMaterials(game.inv, actualCost)}`, 'warn');
     return { ok: false, reason: 'insufficient_materials', cost: actualCost };
   }
   if (!game._devGodMode) deductCostMap(game.inv, actualCost);
@@ -389,19 +455,19 @@ export function assembleShipInOrbitalStarport(game, blueprintId) {
     game.toast?.('尚未在太空建设【近地轨道星港】！请先扩建一级轨道星港后再行轨道造舰。', 'warn');
     return { ok: false, reason: 'no_orbital_starport' };
   }
-  if (bp.tier >= 3 && st.orbitalStarportLevel < 2 && !game._devGodMode) {
+  if (st.orbitalStarportLevel < minPortLevel(bp) && !game._devGodMode) {
     game.toast?.(`组装重型主力舰【${bp.name}】需将轨道星港升至 Lv.2！`, 'warn');
     return { ok: false, reason: 'starport_level_low' };
   }
   if (!game._devGodMode && !canAffordMap(game.inv, bp.orbitalCost)) {
-    game.toast?.(`轨道星港组装【${bp.name}】材料不足！`, 'warn');
+    game.toast?.(`轨道组装【${bp.name}】还缺 ${missingMaterials(game.inv, bp.orbitalCost)}`, 'warn');
     return { ok: false, reason: 'insufficient_materials' };
   }
   if (!game._devGodMode) deductCostMap(game.inv, bp.orbitalCost);
   const ship = registerNewShip(game, blueprintId, 'orbital');
   game.audio?.play?.('gong');
   game.toast?.(`轨道星港零重力船台完工！【${bp.name}】（${ship.name}）已在近地轨道入列！`, 'good');
-  game.addLog?.(`轨道造舰：太空星港成功组装【${bp.name}】，节省 25% 金属耗材！`, 'gold');
+  game.addLog?.(`轨道船台已组装【${bp.name}】，比地表少用 ${bp.surfaceCost.iron + bp.surfaceCost.copper - bp.orbitalCost.iron - bp.orbitalCost.copper} 件铁铜材料。`, 'gold');
   return { ok: true, ship };
 }
 
@@ -411,17 +477,17 @@ export function purchaseShipWithCredits(game, blueprintId, vendorName = '太虚�
   const blocked = shipSlot(game, blueprintId);
   if (blocked) return blocked;
   const price = bp.buyCredits;
-  const have = Math.floor(Number(game.inv?.credits) || 0);
+  const have = inventoryUnits(game.inv, 'credits');
   if (!game._devGodMode && have < price) {
-    game.toast?.(`向【${vendorName}】采购【${bp.name}】需 ${price} 灵石币（当前 ${have} 币）！`, 'warn');
-    return { ok: false, reason: 'insufficient_credits', price };
+    game.toast?.(`【${bp.name}】售价 ${price} 币，还差 ${price - have} 币。可免费搭船到商港出售原矿。`, 'warn');
+    return { ok: false, reason: 'insufficient_credits', price, shortfall: price - have };
   }
-  if (!game._devGodMode) game.inv.credits = Math.max(0, have - price);
+  if (!game._devGodMode) game.inv.credits -= price;
   const ship = registerNewShip(game, blueprintId, 'purchased');
   game.audio?.play?.('coin');
   game.toast?.(`星舰采购交付！已斥资 ${price} 灵币自【${vendorName}】购入现成【${bp.name}】（${ship.name}）！`, 'good');
   game.addLog?.(`星际军购：自【${vendorName}】购入【${bp.name}】，即刻编入护航舰队！`, 'gold');
-  return { ok: true, ship };
+  return { ok: true, ship, price, spent: game._devGodMode ? 0 : price };
 }
 
 // 每次从面板、停泊环或商馆交易都走同一笔个人钱包事务。
@@ -462,8 +528,9 @@ export function getFleetSummary(game) {
     const bp = STARSHIP_BLUEPRINTS[s.blueprintId];
     if (!bp) continue;
     counts[bp.id] = (counts[bp.id] || 0) + 1;
-    totalHullBonus += Math.round(bp.hull * 0.25);
-    totalShieldBonus += Math.round(bp.shield * 0.30);
+    const bonus = escortBenefits(bp);
+    totalHullBonus += bonus.hull;
+    totalShieldBonus += bonus.shield;
     totalDps += bp.dps;
     cargoCapacity += bp.cargoBonus;
     if (bp.miningMult > miningMult) miningMult = bp.miningMult;
@@ -562,22 +629,36 @@ const WRECK_LOOT = [
   { war_gear: 2, ammo: 12 },
 ];
 
-const ORE_BIDS = { iron_ore: 12, copper_ore: 14, spirit_ore: 28 };
+const ORE_BIDS = Object.freeze({ spirit_ore: 28, copper_ore: 14, iron_ore: 12 });
+const EXPORT_PRIORITY = Object.keys(ORE_BIDS);
+
+// 出航时按单价从高到低装货。进港后只能出售该航次装载且仍持有的原矿。
+export function getStarportOreQuote(game, capacity = getFleetSummary(game).cargoCapacity, manifest = null) {
+  const cargo = {};
+  let units = 0, earned = 0;
+  for (const id of EXPORT_PRIORITY) {
+    const qty = Math.min(inventoryUnits(game?.inv, id), Math.floor(capacity) - units,
+      manifest ? inventoryUnits(manifest, id) : Infinity);
+    if (!(qty > 0)) continue;
+    cargo[id] = qty;
+    units += qty;
+    earned += Math.round(qty * ORE_BIDS[id] * 1.45);
+  }
+  return { cargo, units, earned };
+}
+
 function sellDockedOre(game) {
   const sb = game.spaceBattle;
   if (!sb?.active || sb.spaceZoneId !== 'trade_starport' || !sb.tradeStation?.inDockRange) {
     return { ok: false, reason: 'not_docked' };
   }
-  let earned = 0;
-  for (const [id, bid] of Object.entries(ORE_BIDS)) {
-    const qty = Math.min(Math.floor(game.inv?.[id] || 0), sb.exportCargo?.[id] || 0);
-    if (qty < 1) continue;
+  const { cargo, units, earned } = getStarportOreQuote(game, sb.cargoCapacity, sb.exportCargo || {});
+  for (const [id, qty] of Object.entries(cargo)) {
     game.inv[id] -= qty;
     sb.exportCargo[id] -= qty;
-    earned += Math.round(qty * bid * 1.45);
   }
-  if (earned > 0) game.inv.credits = (game.inv.credits || 0) + earned;
-  return { ok: earned > 0, earned };
+  if (earned > 0) game.inv.credits = (Number(game.inv.credits) || 0) + earned;
+  return { ok: earned > 0, earned, units };
 }
 
 function cargoMass(loot) {
@@ -724,13 +805,7 @@ export function initSpaceZoneArena(game, sb, options = {}) {
     // 中央巨型旋转八角自由贸易星港（零敌对泰坦，飞近即可打开太空船坞商店直购飞船/卖矿/修船！）
     sb.theme = { ...sb.theme, bgTop: '#081426', bgBot: '#132742' };
     // 仅结算出港时装载的矿物，按价值优先配载，反复点交割不会遥取地面库存。
-    sb.exportCargo = {};
-    let room = sb.cargoCapacity;
-    for (const id of ['spirit_ore', 'copper_ore', 'iron_ore']) {
-      const qty = Math.max(0, Math.min(room, Math.floor(game.inv?.[id] || 0)));
-      if (qty) sb.exportCargo[id] = qty;
-      room -= qty;
-    }
+    sb.exportCargo = getStarportOreQuote(game, sb.cargoCapacity).cargo;
     sb.tradeStation = {
       name: '太虚星环自由贸易母港',
       x: cx + 310,
@@ -911,10 +986,12 @@ function syncInSpaceTradeDockBar(game, sb) {
     dock._lastCredits = -1;
     dock._lastFleetLen = -1;
   }
-  const credits = Math.floor(Number(game.inv?.credits) || 0);
+  const credits = inventoryUnits(game.inv, 'credits');
   const st = ensureStarportState(game);
   const fleetLen = st?.fleet?.length || 0;
-  if (dock._lastCredits === credits && dock._lastFleetLen === fleetLen) return;
+  const offer = getStarportOreQuote(game, sb.cargoCapacity, sb.exportCargo || {});
+  if (dock._lastCredits === credits && dock._lastFleetLen === fleetLen && dock._lastOffer === offer.earned) return;
+  dock._lastOffer = offer.earned;
   dock._lastCredits = credits;
   dock._lastFleetLen = fleetLen;
 
@@ -926,7 +1003,7 @@ function syncInSpaceTradeDockBar(game, sb) {
         <span style="margin-left:8px;color:#94a3b8;">持有灵币：<b style="color:#facc15">${credits}</b> · 现役护航舰：<b style="color:#86efac">${fleetLen} 艘</b></span>
       </div>
       <div style="display:flex;gap:6px;">
-        <button type="button" class="btn-secondary btn-sm" id="v6StarportSellOreBtn">交割原矿 ${cargoMass(sb.exportCargo)} 件 (+45%)</button>
+        <button type="button" class="btn-secondary btn-sm" id="v6StarportSellOreBtn">${offer.units ? `卖出 ${offer.units} 件原矿 · +${offer.earned} 币` : "本航次无原矿"}</button>
         <button type="button" class="btn-primary btn-sm" id="v6StarportReturnBtn">返航母星地表</button>
       </div>
     </div>
@@ -935,6 +1012,9 @@ function syncInSpaceTradeDockBar(game, sb) {
   const cardsHost = dock.querySelector('#v6StarportShipCards');
   for (const bid of buyList) {
     const bp = STARSHIP_BLUEPRINTS[bid];
+    const quote = getShipQuote(game, bid, null);
+    const status = quote.full ? '机库已满' : quote.canBuy ? '可购入'
+      : quote.shortfall <= offer.earned ? '卖矿后可购' : '还差 ' + quote.shortfall + ' 币';
     const thumb = drawStarshipBlueprintCanvas(bid, 72, 36);
     const url = thumb ? thumb.toDataURL() : '';
     const card = document.createElement('div');
@@ -945,12 +1025,13 @@ function syncInSpaceTradeDockBar(game, sb) {
         <b style="color:#fef08a;font-size:11.5px;">${bp.name.replace('级', '')}</b>
       </div>
       <div style="font-size:10px;color:#94a3b8;">甲 ${bp.hull} · 盾 ${bp.shield}<br>火力 ${bp.dps} · 舱 ${bp.cargoBonus}</div>
-      <button type="button" class="${credits >= bp.buyCredits ? 'btn-primary btn-gold' : 'btn-secondary'} btn-sm" style="margin-top:2px;font-size:10.5px;">
-        直购 (${bp.buyCredits} 币)
+      <div style="font-size:10.5px;color:${quote.canBuy ? '#86efac' : '#fde68a'}">${status}</div>
+      <button type="button" class="${quote.canBuy ? 'btn-primary btn-gold' : 'btn-secondary'} btn-sm" style="margin-top:2px;font-size:10.5px;">
+        直购 ${quote.price} 币
       </button>
     `;
-    card.querySelector('button').disabled = credits < bp.buyCredits && !game._devGodMode;
-    card.title = bp.role;
+    card.querySelector('button').disabled = !quote.canBuy;
+    card.title = bp.role + '\n' + quote.buyHint;
     card.querySelector('button').onclick = () => {
       const res = orderStarship(game, 'buy', bid);
       if (res.ok && Array.isArray(sb.allies)) deployEscort(sb, res.ship, sb.allies.length, sb.allies.length + 1);
@@ -959,8 +1040,12 @@ function syncInSpaceTradeDockBar(game, sb) {
     };
     cardsHost.appendChild(card);
   }
-  dock.querySelector('#v6StarportSellOreBtn').disabled = cargoMass(sb.exportCargo) === 0;
-  dock.querySelector('#v6StarportSellOreBtn').onclick = () => {
+  const sellButton = dock.querySelector('#v6StarportSellOreBtn');
+  sellButton.disabled = !offer.units;
+  sellButton.title = offer.units
+    ? formatCostShort(offer.cargo, ITEMS) + '（已含港口加价 45%）'
+    : '返乡采集原灵矿、赤铜原矿或玄铁原矿后可免费搭船运来。';
+  sellButton.onclick = () => {
     const { earned } = orderStarship(game, 'sell');
     if (earned > 0) {
       game.audio?.play?.('coin');
@@ -968,7 +1053,7 @@ function syncInSpaceTradeDockBar(game, sb) {
       dock._lastCredits = -1;
       syncInSpaceTradeDockBar(game, sb);
     } else {
-      game.toast?.('货舱内暂无可交割的原矿（可先前往【碎星富矿小行星带】采掘）！', 'info');
+      game.toast?.('本航次无可售原矿。地表采矿后可免费搭船再来。', 'info');
     }
   };
   dock.querySelector('#v6StarportReturnBtn').onclick = () => {
@@ -1110,15 +1195,15 @@ export function renderGroundedAerospaceHubPanel(ui, hostEl, startSpaceBattleFn) 
   const summary = getFleetSummary(g);
   const fac = summary.facilities;
   const st = ensureStarportState(g);
-  const credits = Math.floor(Number(g.inv?.credits) || 0);
+  const offer = getStarportOreQuote(g, summary.cargoCapacity);
   const starportTitles = ['未建（可立即发射锚站）', 'Lv.1 近地轨道锚站', 'Lv.2 零重力造船星港', 'Lv.3 太虚武装星环母港'];
 
   const panel = document.createElement('div');
   panel.className = 'v6-aerospace-hub';
   panel.style.cssText = 'margin:8px 0 10px;padding:10px 12px;background:linear-gradient(180deg,rgba(11,20,34,0.96),rgba(7,12,22,0.98));border:1.5px solid rgba(56,249,215,0.42);border-radius:6px;display:flex;flex-direction:column;gap:10px;';
 
-  const upCost = getOrbitalStarportUpgradeCost(st.orbitalStarportLevel);
-  const upCostTxt = upCost ? formatCostShort(upCost, g.ITEMS) : '已满级';
+  const upCost = getOrbitalStarportUpgradeCost(st.orbitalStarportLevel, fac);
+  const upCostTxt = upCost ? formatCostShort(upCost, ITEMS) : '已满级';
 
   panel.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
@@ -1155,6 +1240,7 @@ export function renderGroundedAerospaceHubPanel(ui, hostEl, startSpaceBattleFn) 
   const bpGrid = panel.querySelector('#v6ShipyardBlueprintsGrid');
   for (const bp of Object.values(STARSHIP_BLUEPRINTS)) {
     const ownedCnt = summary.counts[bp.id] || 0;
+    const quote = getShipQuote(g, bp.id, fac);
     const thumb = drawStarshipBlueprintCanvas(bp.id, 84, 44);
     const url = thumb ? thumb.toDataURL() : '';
     const card = document.createElement('div');
@@ -1172,9 +1258,9 @@ export function renderGroundedAerospaceHubPanel(ui, hostEl, startSpaceBattleFn) 
         </div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;">
-        <button type="button" class="btn-secondary btn-sm" data-act="surface" style="flex:1;font-size:10px;padding:2px 5px;" title="需地表【星舰建造干船坞】及：${ui._esc(formatCostShort(bp.surfaceCost, g.ITEMS))}">地表坞造</button>
-        <button type="button" class="btn-secondary btn-sm" data-act="orbital" style="flex:1;font-size:10px;padding:2px 5px;" title="需【太空轨道星港】及：${ui._esc(formatCostShort(bp.orbitalCost, g.ITEMS))}（省25%金属）">轨道星港造</button>
-        <button type="button" class="${credits >= bp.buyCredits ? 'btn-primary btn-gold' : 'btn-secondary'} btn-sm" data-act="buy" style="flex:1;font-size:10px;padding:2px 5px;" title="向星港商盟直接花灵币购买现成战舰">商港买 ${bp.buyCredits}币</button>
+        <button type="button" class="${quote.canSurface ? 'btn-primary' : 'btn-secondary'} btn-sm" data-act="surface" style="flex:1;font-size:10px;padding:2px 5px;" title="${ui._esc(quote.surfaceHint)}">地表坞造</button>
+        <button type="button" class="${quote.canOrbital ? 'btn-primary' : 'btn-secondary'} btn-sm" data-act="orbital" style="flex:1;font-size:10px;padding:2px 5px;" title="${ui._esc(quote.orbitalHint)}">轨道组装</button>
+        <button type="button" class="${quote.canBuy ? 'btn-primary btn-gold' : 'btn-secondary'} btn-sm" data-act="buy" style="flex:1;font-size:10px;padding:2px 5px;" title="${ui._esc(quote.buyHint)}">商港买 ${quote.price}币</button>
       </div>
     `;
     card.querySelector('[data-act="surface"]').onclick = () => {
@@ -1204,7 +1290,8 @@ export function renderGroundedAerospaceHubPanel(ui, hostEl, startSpaceBattleFn) 
         </div>
         <div style="font-size:10.5px;color:#cbd5e1;margin-top:4px;line-height:1.4;">${ui._esc(zn.subtitle)}</div>
       </div>
-      <button type="button" class="btn-primary btn-sm" style="width:100%;font-size:11px;">启航进入此空域</button>
+      <button type="button" class="btn-primary btn-sm" style="width:100%;font-size:11px;">${zn.id === 'trade_starport'
+    ? '免费搭船' + (offer.units ? ' · 可卖 ' + offer.earned + ' 币' : ' · 运矿到港') : '启航进入此空域'}</button>
     `;
     zCard.querySelector('button').onclick = () => {
       ui.closeModal();
@@ -1332,7 +1419,7 @@ function registerStarportFoundationHooks() {
         building.workProgress = ((Number(building.workProgress) || 0) + dt * 0.08) % 1;
       }
     },
-    getInteractPrompt: () => '接入 天梯星港基座（轨道零重力造舰省 25% 金属）',
+    getInteractPrompt: () => '接入 天梯星港基座（建港与扩建费用减免约 25%）',
     onInteract: (game) => {
       game.audio?.play?.('click');
       game.ui?.openModal?.('map');
@@ -1354,7 +1441,7 @@ function registerStarportFoundationHooks() {
         statusText: building.blueprint ? '施工中' : '天梯电磁贯通',
         statusTone: building.blueprint ? 'idle' : 'running',
         rows: [
-          { label: '轨道造舰加成', value: '零重力组装 · 金属耗材减免 25%' },
+          { label: '天梯运输', value: '建港与扩建费用减免约 25%' },
           { label: '当前轨道星港', value: `Lv.${st.orbitalStarportLevel}` },
         ],
         actions: [

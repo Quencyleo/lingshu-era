@@ -32,6 +32,7 @@ import * as RealmMod from '../js/realm.js';
 import '../js/worldDepthAndAi.js';
 import * as Research from '../js/researchSystem.js';
 import * as Starport from '../js/starportIndustry.js';
+import { OPENING_SCENARIOS } from '../js/intro.js';
 import * as Saves from '../js/saveMigrator.js';
 import * as SpaceBattleMod from '../js/spacebattle.js';
 import { CoopRoom } from '../coop_worker/src/index.js';
@@ -627,13 +628,147 @@ async function waitForServerHealth(baseUrl, timeoutMs = 10000) {
 }
 
 async function main() {
+  await runGroup('Shipyard opportunity cost, launch capacity, visible quotes and dock payment', () => {
+    const restore = installHeadlessDomShim();
+    try {
+      // Make selectors within this dock stable so the test clicks the actual wired buttons.
+      const make = document.createElement;
+      document.createElement = tag => {
+        const el = make(tag);
+        if (tag === 'div') {
+          const selectors = new Map();
+          el.querySelector = key => {
+            if (!selectors.has(key)) selectors.set(key, make('span'));
+            return selectors.get(key);
+          };
+        }
+        return el;
+      };
+      const g = makeTestGame();
+      g.player.realm = 0;
+      const ships = Object.values(Starport.STARSHIP_BLUEPRINTS);
+      const first = Starport.STARSHIP_BLUEPRINTS.swift_corvette;
+      const firstPrice = first.buyCredits;
+      const estimate = cost => Object.entries(cost).reduce((sum, [id, n]) => sum + Config.ITEMS[id].price * n, 0);
+      for (const scenario of Object.values(OPENING_SCENARIOS)) {
+        const start = { inv: scenario.inv };
+        const ore = Starport.getStarportOreQuote(start, 24);
+        assert.ok(scenario.inv.credits + ore.earned < firstPrice, scenario.id + ' must earn the first ship');
+      }
+      const portWorld = g.worlds.surface;
+      placeBuildingOnSurface(g, portWorld.spawnX + 5, portWorld.spawnY + 6, 'surface_shipyard');
+      placeBuildingOnSurface(g, portWorld.spawnX - 5, portWorld.spawnY + 6, 'orbital_elevator_base');
+      const fac = Starport.scanSurfaceAerospaceFacilities(g);
+      assert.equal(fac.shipyards, 1);
+      assert.equal(fac.elevators, 1);
+      const upgrade = Starport.getOrbitalStarportUpgradeCost(0, fac);
+      assert.equal(upgrade.credits, Math.round(Starport.getOrbitalStarportUpgradeCost(0).credits * 0.75));
+      g.inv = { ...upgrade };
+      assert.equal(Starport.orderStarship(g, 'upgrade').level, 1);
+      assert.ok(Object.values(g.inv).every(v => v === 0), 'Actual cost must match the discounted quote');
+      const carrier = Starport.STARSHIP_BLUEPRINTS.aegis_carrier;
+      g.inv = { ...carrier.orbitalCost };
+      assert.match(Starport.getShipQuote(g, carrier.id, fac).orbitalHint, /Lv\.2/);
+      assert.equal(Starport.orderStarship(g, 'orbital', carrier.id).reason, 'starport_level_low');
+      assert.deepEqual(g.inv, carrier.orbitalCost);
+      g.inv = { ...Starport.getOrbitalStarportUpgradeCost(1, fac) };
+      assert.equal(Starport.orderStarship(g, 'upgrade').level, 2);
+      let previousPrice = 0;
+      for (const bp of ships) {
+        const q = Starport.getShipQuote(g, bp.id, fac);
+        assert.ok(q.price > previousPrice);
+        previousPrice = q.price;
+        assert.equal(q.surfaceValue, estimate(bp.surfaceCost));
+        assert.equal(q.orbitalValue, estimate(bp.orbitalCost));
+        assert.ok(q.orbitalValue < q.surfaceValue && q.surfaceValue < q.price);
+        assert.ok(q.surfaceHint.includes(String(q.price - q.surfaceValue)));
+        assert.ok(q.orbitalHint.includes(String(q.price - q.orbitalValue)));
+        for (const [action, cost] of [['surface', bp.surfaceCost], ['orbital', bp.orbitalCost]]) {
+          g.inv = { ...cost, credits: 1 };
+          g.inv.iron--;
+          const before = { ...g.inv };
+          const failed = Starport.orderStarship(g, action, bp.id);
+          assert.equal(failed.reason, 'insufficient_materials');
+          assert.deepEqual(g.inv, before);
+          assert.match(Starport.getShipQuote(g, bp.id, fac)[action + 'Hint'], /还缺 精铁锭×1/);
+          g.inv.iron++;
+          const prior = Starport.getFleetSummary(g);
+          const res = Starport.orderStarship(g, action, bp.id);
+          assert.equal(res.ship.origin, action);
+          assert.equal(g.inv.credits, 1);
+          for (const k of Object.keys(cost)) assert.equal(g.inv[k], 0);
+          const now = Starport.getFleetSummary(g);
+          assert.equal(now.totalHullBonus - prior.totalHullBonus, Math.round(bp.hull * 0.25));
+          assert.equal(now.totalShieldBonus - prior.totalShieldBonus, Math.round(bp.shield * 0.3));
+          assert.equal(now.cargoCapacity - prior.cargoCapacity, bp.cargoBonus);
+          assert.equal(now.totalDps - prior.totalDps, bp.dps);
+          assert.equal(now.miningMult, Math.max(prior.miningMult, bp.miningMult));
+        }
+      }
+      assert.equal(g.starportIndustry.totalManufactured, ships.length * 2);
+
+      const trader = makeTestGame();
+      trader.inv = { credits: OPENING_SCENARIOS.rich_explorer.inv.credits, iron_ore: 72 };
+      trader.player.realm = 0;
+      assert.equal(Starport.hasSpaceTransport(trader, 'asteroid_belt'), false);
+      assert.equal(Starport.hasSpaceTransport(trader, 'trade_starport'), true);
+      const opening = trader.inv.credits;
+      const refused = Starport.orderStarship(trader, 'buy', first.id);
+      assert.equal(refused.reason, 'insufficient_credits');
+      assert.equal(refused.shortfall, firstPrice - opening);
+      assert.equal(trader.inv.credits, opening);
+      const root = make('div');
+      Starport.renderGroundedAerospaceHubPanel({ game: trader, _esc: s => s }, root, () => {});
+      const grid = root.children[0].querySelector('#v6ShipyardBlueprintsGrid');
+      const firstCard = grid.children[0].innerHTML;
+      assert.ok(firstCard.includes('商港买 ' + firstPrice + '币'));
+      assert.ok(firstCard.includes('还差 ' + refused.shortfall + ' 币'));
+      assert.ok(firstCard.includes('需建造地表干船坞'));
+
+      for (let trip = 1; trip <= 3; trip++) {
+        const offer = Starport.getStarportOreQuote(trader);
+        const departure = trader.inv.credits;
+        const sb = Starport.launchSpaceZone(trader, 'trade_starport', SpaceBattleMod.startSpaceBattle);
+        assert.equal(trader.inv.credits, departure, 'No passenger ticket charge');
+        assert.equal(offer.units, 24);
+        assert.equal(offer.earned, Math.round(24 * 12 * 1.45));
+        sb.flagship.x = sb.tradeStation.x;
+        Starport.updateSpaceZoneObjects(trader, sb, 0.1);
+        const dock = document.getElementById('v6InSpaceStarportDock');
+        assert.ok(dock.innerHTML.includes('+' + offer.earned + ' 币'));
+        const cards = dock.querySelector('#v6StarportShipCards');
+        const initial = cards.children[0];
+        assert.equal(initial.querySelector('button').disabled, true);
+        assert.ok(initial.title.includes('直购 ' + firstPrice + ' 币'));
+        if (trip === 3) assert.ok(initial.innerHTML.includes('卖矿后可购'));
+        dock.querySelector('#v6StarportSellOreBtn').onclick();
+        assert.equal(trader.inv.credits, departure + offer.earned);
+        assert.equal(trader.inv.iron_ore, 72 - 24 * trip);
+        assert.equal(dock.querySelector('#v6StarportSellOreBtn').disabled, true);
+        const buy = cards.children.at(-ships.length).querySelector('button');
+        assert.equal(buy.disabled, trip < 3);
+        if (trip === 3) {
+          buy.onclick();
+          assert.equal(trader.inv.credits, departure + offer.earned - firstPrice);
+          assert.equal(trader.starportIndustry.totalPurchased, 1);
+          assert.equal(sb.allies.filter(a => a.blueprintId === first.id).length, 1);
+        }
+        SpaceBattleMod.endSpaceBattle(trader);
+      }
+      assert.equal(Starport.hasSpaceTransport(trader, 'asteroid_belt'), true);
+    } finally {
+      restore();
+    }
+  });
+
   await runGroup('Flight deck, personal fleet, cargo and single-owner salvage', () => {
     const restore = installHeadlessDomShim();
     const g = makeTestGame();
     const embark = (zone, mode) => Starport.launchSpaceZone(g, zone, SpaceBattleMod.startSpaceBattle, mode);
     try {
       g.player.realm = 0;
-      g.inv.credits = 50000;
+      const list = Object.values(Starport.STARSHIP_BLUEPRINTS);
+      g.inv.credits = list.reduce((sum, bp) => sum + bp.buyCredits, 0);
       g.inv.iron_ore = 72;
       assert.equal(embark('asteroid_belt'), null);
       assert.equal(embark('derelict_graveyard', 'body_transcend'), null);
@@ -658,8 +793,12 @@ async function main() {
       assert.equal(body.allies.length, 0);
       SpaceBattleMod.endSpaceBattle(g);
       g.player.realm = 0;
-      for (const bp of Object.values(Starport.STARSHIP_BLUEPRINTS)) {
-        assert.equal(Starport.orderStarship(g, 'buy', bp.id).ok, true);
+      for (const bp of list) {
+        const before = g.inv.credits;
+        const purchase = Starport.orderStarship(g, 'buy', bp.id);
+        assert.equal(purchase.ok, true);
+        assert.equal(purchase.spent, bp.buyCredits);
+        assert.equal(g.inv.credits, before - bp.buyCredits);
       }
       const battle = embark('derelict_graveyard');
       const escorts = battle.allies.filter(a => a.isPlayerBuiltShip);
@@ -695,8 +834,9 @@ async function main() {
       assert.equal(other.starportIndustry.fleet.length, 7);
       assert.equal(other.starportIndustry.totalPurchased, 6);
       assert.equal(other.starportIndustry.recoveredCorvette, true);
-      other.inv.credits = 500;
+      other.inv.credits = Starport.STARSHIP_BLUEPRINTS.swift_corvette.buyCredits;
       assert.equal(Starport.orderStarship(other, 'buy', 'swift_corvette').ship.uid, 'ship_8');
+      assert.equal(other.inv.credits, 0);
       Saves.hydrateExtensions(other, null);
       assert.equal(other.starportIndustry.fleet.length, 0, 'Previous slots must not leak into new games');
       const again = embark('derelict_graveyard');
@@ -1491,10 +1631,12 @@ async function main() {
           spiritTax: 40,
         };
         // 舰主须持有一艘真舰。受邀僚机可随编队出航，无需再买一艘。
-        guestGame.inv.credits = (guestGame.inv.credits || 0) + 320;
+        const balanceBeforeShip = guestGame.inv.credits || 0;
+        guestGame.inv.credits = balanceBeforeShip + Starport.STARSHIP_BLUEPRINTS.swift_corvette.buyCredits;
         assert.ok(CoreRegistry.dispatchNetCommand(guestGame, 'starport:order', {
           action: 'buy', blueprintId: 'swift_corvette',
         }).ok);
+        assert.equal(guestGame.inv.credits, balanceBeforeShip);
         const hostSb = SpaceBattleMod.startSpaceBattle(guestGame, targetNode, 2, { seed: 9090 });
         assert.ok(hostSb && hostSb.coop?.battleId, 'Host must start Co-op Space Battle');
         const battleId = hostSb.coop.battleId;
@@ -1596,7 +1738,7 @@ async function main() {
       }
     });
 
-    console.log(`\nALL ${passedGroups}/10 MULTIPLAYER AUTHORITY & SECURITY TEST GROUPS PASSED!`);
+    console.log(`\nALL ${passedGroups}/11 MULTIPLAYER AUTHORITY & SECURITY TEST GROUPS PASSED!`);
   } catch (err) {
     if (serverStderr) {
       console.error('[server.py stderr]\n', serverStderr);

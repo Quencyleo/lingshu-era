@@ -1,3 +1,4 @@
+import { connectFrontier, sitePrompt } from './frontierSites.js';
 // 灵枢纪元：万象宗门 — 主游戏引擎入口与输入/存档/状态循环
 import {
   TILE_SIZE, DEFAULT_CAMERA_ZOOM, ITEMS, CROPS, BUILDINGS, EQUIPMENT, WEATHERS, REALMS,
@@ -2024,6 +2025,7 @@ export class LingShuGame {
       csInit.storyteller = resolvedColonyStoryteller;
     }
     ColonySim.stampAncientDanger(this);
+    connectFrontier(this);
     // The game instance survives title-screen restarts and co-op world changes.
     this.research = null;
     this.worldDepth = null;
@@ -2032,6 +2034,7 @@ export class LingShuGame {
     this.coreOverhaul = null;
     this.cultivationPath = null;
     this.nightWatch = this._watchSignal = null;
+    this.frontierSites = [];
     this.astrolabeCompassTarget = null;
     if (this.ui) this.ui._astrolabeSelection = null;
     CoreOverhaul.ensureCoreOverhaulState(this);
@@ -6751,7 +6754,7 @@ export class LingShuGame {
           const bTile = bAnchor?.tile || t;
           const bId = bTile?.building?.id || null;
           if (bId === 'tomb_chest' && !bTile.building.looted) {
-            act = { kind: 'tomb_chest', key: 'F', label: '开启 上古地宫金箱', target: bTile, variant: 'merchant', prio: 1 };
+            act = { kind: 'tomb_chest', key: 'F', label: sitePrompt(this,bTile), target: bTile, variant: 'merchant', prio: 1 };
           } else if (this.activeLayer === 'surface' && Megastructures.getWreckAt?.(this, ptx + dx, pty + dy)) {
             const wk = Megastructures.getWreckAt(this, ptx + dx, pty + dy);
             act = { kind: 'crash_wreck', key: 'F', label: `拆解星舰坠骸【${wk.name || wk.shipName || '星舰残骸'}】`, target: wk, variant: 'merchant', prio: 1 };

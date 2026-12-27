@@ -115,7 +115,7 @@ function getRockType(tile) {
 }
 
 const WALL_CONNECT_IDS = new Set([
-  'brick_wall', 'auto_door', 'fortress_gate', 'arrow_turret', 'tesla_turret',
+  'stone_wall', 'brick_wall', 'auto_door', 'fortress_gate', 'arrow_turret', 'tesla_turret',
   'spirit_pillar', 'pass_gatehouse', 'warning_bell',
 ]);
 
@@ -2301,7 +2301,8 @@ export class PixelRenderer {
               }
               bSpr ||= this.sprites.buildings[b.id + '_' + frame] || this.sprites.buildings[b.id];
             } else if (b.id === 'wind_gen') {
-              bSpr = this.sprites.buildings[`wind_gen_${windFrame4}`] || this.sprites.buildings.wind_gen;
+              bSpr = (b.dormant && this.sprites.buildings.wind_gen_dormant) ||
+                this.sprites.buildings[`wind_gen_${b.dormant ? 0 : windFrame4}`] || this.sprites.buildings.wind_gen;
             } else if (b.id === 'tesla_turret') {
               const f = poweredOn ? animFrame4 : 0;
               bSpr = this.sprites.buildings[`tesla_turret_${f}`] || this.sprites.buildings.tesla_turret;
@@ -2353,13 +2354,15 @@ export class PixelRenderer {
                 : (this.sprites.buildings[`resonance_furnace_${rf}`] || this.sprites.buildings.resonance_furnace);
             } else if (b.id === 'memorial_stele') {
               bSpr = this.sprites.buildings[`memorial_stele_${animFrame4}`] || this.sprites.buildings.memorial_stele;
-            } else if (b.id === 'brick_wall') {
+            } else if (b.id === 'brick_wall' || b.id === 'stone_wall') {
               // 16-Bitmask 2.5D 无缝连片青砖阵法厚墙（仅实际城墙格按需查四邻！）
               const bwMask = (isSolidWallNeighbor(this._getWorldTileDirect(world, tx, ty - 1, isInf, false)) ? 1 : 0)
                 | (isSolidWallNeighbor(this._getWorldTileDirect(world, tx + 1, ty, isInf, false)) ? 2 : 0)
                 | (isSolidWallNeighbor(this._getWorldTileDirect(world, tx, ty + 1, isInf, false)) ? 4 : 0)
                 | (isSolidWallNeighbor(this._getWorldTileDirect(world, tx - 1, ty, isInf, false)) ? 8 : 0);
-              bSpr = this.sprites.walls?.[`brick_wall_${bwMask}`] || this.sprites.buildings.brick_wall;
+              bSpr = b.id === 'stone_wall'
+                ? this.sprites.buildings[`stone_wall_link_${bwMask}a`] || this.sprites.buildings.stone_wall
+                : this.sprites.walls?.[`brick_wall_${bwMask}`] || this.sprites.buildings.brick_wall;
             } else if (b.id === 'wood_fence' || b.id === 'ranch_fence') {
               // v3.3.1 / v3.8.0 16-Bitmask 自动咬合牧场围栏（灵木护栏 / 木制牧栏）
               const fwMask = (isFenceConnectNeighbor(this._getWorldTileDirect(world, tx, ty - 1, isInf, false)) ? 1 : 0)
@@ -2466,7 +2469,7 @@ export class PixelRenderer {
               const drawY = snapWorldCoord(isLegacy1x1Palace ? (py + TILE_SIZE - 52) : (footBottomY - bh), bSpr);
 
               // 建筑贴地接触阴影 (Contact AO) 与柔和羽化日照斜影（彻底告别生硬黑方块，支持 2×2 / 3×2 / 3×3 多格大殿！）
-              if (!isFlatFloorBuilding(b.id) && b.id !== 'brick_wall' && b.id !== 'wood_fence' && b.id !== 'ranch_fence') {
+              if (!isFlatFloorBuilding(b.id) && b.id !== 'brick_wall' && b.id !== 'stone_wall' && b.id !== 'wood_fence' && b.id !== 'ranch_fence') {
                 if (!lowFx) {
                   const shRx = Math.round(Math.max(bw, fpW) * 0.48);
                   const shRy = isMultiTile ? 11.5 : (isPalace || bw >= 44 ? 9.5 : 6.2);
@@ -2497,8 +2500,10 @@ export class PixelRenderer {
                 }
               }
 
-              ctx.drawImage(bSpr, drawX, drawY, bw, bh);
-              if (bSpr._emissiveCanvas) {
+              if (b.id==='stone_wall' && bSpr.height===64) {
+                ctx.drawImage(bSpr,0,0,bSpr.width,63,drawX,drawY,bw,bh);
+              } else ctx.drawImage(bSpr, drawX, drawY, bw, bh);
+              if (!b.dormant && bSpr._emissiveCanvas) {
                 this._enqueueEmissive(bSpr, drawX, drawY, bw, bh, 1);
               }
               // v2.8/v2.9 冬季屋檐微覆薄雪（篝火/熔炉/聚灵炉/地脉共鸣炉暖热不积雪，飞檐青瓦覆霜洁雅！）
@@ -2848,7 +2853,7 @@ export class PixelRenderer {
             }
 
             // 篝火、灵灯、丹坊、聚灵阵柱、演武坛与主殿温润光晕（复用预烘焙柔光贴图，0 createRadialGradient！）
-            if (b.id === 'campfire' || b.id === 'lamp' || b.id === 'spirit_lamp' || (b.id === 'furnace' && inProduction) || isPalace || b.id === 'alchemy_hall') {
+            if (!b.dormant && (b.id === 'campfire' || b.id === 'lamp' || b.id === 'spirit_lamp' || (b.id === 'furnace' && inProduction) || isPalace || b.id === 'alchemy_hall')) {
               const glowR = isPalace ? (isMultiTile ? 88 : 58) : (b.id === 'alchemy_hall' ? 66 : (b.id === 'campfire' ? 48 : 42));
               const gPulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4 + tx * 0.9 + ty);
               if (!lowFx) {
@@ -2868,7 +2873,7 @@ export class PixelRenderer {
               if (tile.overheadMountain) {
                 this._cavernWarmCenters.push({ x: px + 16, y: py + 16, overclock: false });
               }
-            } else if (b.id === 'tomb_chest' && !(b.opened || b.looted)) {
+            } else if (b.id === 'tomb_chest' && !b.relicSite && !(b.opened || b.looted)) {
               // 上古地宫金箱脉动宝光 + 靠近交互提示牌
               const cPulse = 0.5 + 0.5 * Math.sin(elapsed * 4.2 + tx);
               ctx.fillStyle = `rgba(250, 204, 21, ${(0.12 + cPulse * 0.16).toFixed(3)})`;
@@ -10142,7 +10147,7 @@ export class PixelRenderer {
           strength = dist === 1 ? 0.56 : 0.30;
           break;
         }
-        if (b.id === 'spirit_lamp' && poweredOn) {
+        if (b.id === 'spirit_lamp' && !b.dormant && poweredOn) {
           refCol = '#22d3ee'; refCore = '#e0f2fe';
           strength = dist === 1 ? 0.54 : 0.28;
           break;

@@ -285,80 +285,82 @@ export function registerHdBuildingsIndustry(bank) {
     { emissive: false }
   );
 
-  // 9) 御风灵能风车发电机：wind_gen + wind_gen_0..3 (64x88, draw 32x44)
-  // 4 翼符文风叶按 22.5° (π/8) 步进，第 4 帧无缝衔接 90° 对称位；顶部避雷针锁定 minY=3 保证底座 baseDrift=0.00px！
-  for (let f = 0; f < 4; f++) {
-    const baseAngle = (f * Math.PI) / 8;
-    bank.buildings[`wind_gen_${f}`] = mkBuilding(64, 88, (s) => {
-      // Part 1: 锁定青石青铜发电线圈基座 (y=68..84 => botPad=2)
-      drawHeavyPlinth(s, 8, 68, 48, 12, 5, ST, BZ, 1, MAT.SOLID);
-      s.box25D(16, 58, 32, 10, 4, IRON, 1, MAT.METAL, { rivets: true, rivetPal: BZ });
-      // 铜线发电机定子包
-      drawCylinder25D(s, 22, 60, 20, 9, 2, COPPER, 1, MAT.METAL);
+  if (!bank.buildings.wind_gen_dormant) {
+    // 9) 御风灵能风车发电机：wind_gen + wind_gen_0..3 (64x88, draw 32x44)
+    // 4 翼符文风叶按 22.5° (π/8) 步进，第 4 帧无缝衔接 90° 对称位；顶部避雷针锁定 minY=3 保证底座 baseDrift=0.00px！
+    for (let f = 0; f < 4; f++) {
+      const baseAngle = (f * Math.PI) / 8;
+      bank.buildings[`wind_gen_${f}`] = mkBuilding(64, 88, (s) => {
+        // Part 1: 锁定青石青铜发电线圈基座 (y=68..84 => botPad=2)
+        drawHeavyPlinth(s, 8, 68, 48, 12, 5, ST, BZ, 1, MAT.SOLID);
+        s.box25D(16, 58, 32, 10, 4, IRON, 1, MAT.METAL, { rivets: true, rivetPal: BZ });
+        // 铜线发电机定子包
+        drawCylinder25D(s, 22, 60, 20, 9, 2, COPPER, 1, MAT.METAL);
 
-      // Part 2: 高耸收分木铜桁架塔身（自顶部避雷塔尖 y=4 连贯延伸至底座 y=59，无任何悬空断节，同时锁定 minY=3）
-      s.rect(31, 4, 2, 6, GD.hi, 2, MAT.METAL | MAT.STAMP_LOCK);
-      s.box25D(28, 9, 8, 17, 2, IRON, 2, MAT.METAL);
-      for (let y = 26; y <= 59; y++) {
-        const t = (y - 26) / 33;
-        const hw = Math.round(4 + t * 5.5);
-        s.rect(32 - hw, y, 4, 1, WD.lt, 2, MAT.SOLID);
-        s.px(32 - hw, y, WD.hi, 2, MAT.SOLID);
-        s.rect(32 + hw - 3, y, 4, 1, WD.md, 2, MAT.SOLID);
-        s.px(32 + hw, y, WD.dk, 2, MAT.SOLID);
-        if (y % 8 === 0) {
-          s.rect(32 - hw, y, hw * 2 + 1, 2, BZ.b, 2, MAT.METAL);
-          s.rect(32 - hw, y, hw, 1, BZ.hi, 2, MAT.METAL);
+        // Part 2: 高耸收分木铜桁架塔身（自顶部避雷塔尖 y=4 连贯延伸至底座 y=59，无任何悬空断节，同时锁定 minY=3）
+        s.rect(31, 4, 2, 6, GD.hi, 2, MAT.METAL | MAT.STAMP_LOCK);
+        s.box25D(28, 9, 8, 17, 2, IRON, 2, MAT.METAL);
+        for (let y = 26; y <= 59; y++) {
+          const t = (y - 26) / 33;
+          const hw = Math.round(4 + t * 5.5);
+          s.rect(32 - hw, y, 4, 1, WD.lt, 2, MAT.SOLID);
+          s.px(32 - hw, y, WD.hi, 2, MAT.SOLID);
+          s.rect(32 + hw - 3, y, 4, 1, WD.md, 2, MAT.SOLID);
+          s.px(32 + hw, y, WD.dk, 2, MAT.SOLID);
+          if (y % 8 === 0) {
+            s.rect(32 - hw, y, hw * 2 + 1, 2, BZ.b, 2, MAT.METAL);
+            s.rect(32 - hw, y, hw, 1, BZ.hi, 2, MAT.METAL);
+          }
         }
-      }
 
-      // Part 3: 4 帧平滑旋转的四翼木骨符文帆叶（逆向坐标投影光栅化：任意旋转角零摩尔纹孔洞、零孤立像素！）
-      const cx = 32;
-      const cy = 28;
-      for (let k = 0; k < 4; k++) {
-        const ang = baseAngle + (k * Math.PI) / 2;
-        const ux = Math.cos(ang);
-        const uy = Math.sin(ang);
-        const px = -uy;
-        const py = ux;
-        const isLit = (ux * -0.6 + uy * -0.7) >= -0.05;
-        const sailPal = isLit ? PLASTER : ST;
-        const sparCol = isLit ? WD.lt : WD.md;
-        const sparHi = isLit ? WD.hi : WD.b;
+        // Part 3: 4 帧平滑旋转的四翼木骨符文帆叶（逆向坐标投影光栅化：任意旋转角零摩尔纹孔洞、零孤立像素！）
+        const cx = 32;
+        const cy = 28;
+        for (let k = 0; k < 4; k++) {
+          const ang = baseAngle + (k * Math.PI) / 2;
+          const ux = Math.cos(ang);
+          const uy = Math.sin(ang);
+          const px = -uy;
+          const py = ux;
+          const isLit = (ux * -0.6 + uy * -0.7) >= -0.05;
+          const sailPal = isLit ? PLASTER : ST;
+          const sparCol = isLit ? WD.lt : WD.md;
+          const sparHi = isLit ? WD.hi : WD.b;
 
-        for (let sy = 4; sy <= 53; sy++) {
-          const dy = sy - cy;
-          for (let sx = 4; sx <= 60; sx++) {
-            const dx = sx - cx;
-            const u = dx * ux + dy * uy;
-            if (u < 4.2 || u > 22.0) continue;
-            const v = dx * px + dy * py;
-            const maxW = u > 19.2 ? 3.4 : 4.6;
-            if (v >= -1.5 && v <= 0.9) {
-              // 宽实木主翼梁（与帆面同属风轮部件 part 3，对后方塔架 part 2 投射清晰 Part-AO，消除斜角阶梯暗噪点）
-              s.px(sx, sy, v < -0.25 ? sparHi : sparCol, 3, MAT.SOLID);
-            } else if (v > 0.9 && v <= maxW) {
-              // 紧绷帆布与青玉御风符纹带（STAMP_LOCK 保护精细横纹）
-              const isRune = u >= 12.0 && u <= 15.0 && v >= 1.6 && v <= maxW - 0.5;
-              if (isRune) {
-                s.px(sx, sy, isLit ? JD.lt : JD.b, 3, MAT.CRYSTAL | MAT.STAMP_LOCK);
-              } else {
-                const col = v < 2.6 ? sailPal.hi : (isLit ? sailPal.lt : sailPal.b);
-                s.px(sx, sy, col, 3, MAT.SOLID);
+          for (let sy = 4; sy <= 53; sy++) {
+            const dy = sy - cy;
+            for (let sx = 4; sx <= 60; sx++) {
+              const dx = sx - cx;
+              const u = dx * ux + dy * uy;
+              if (u < 4.2 || u > 22.0) continue;
+              const v = dx * px + dy * py;
+              const maxW = u > 19.2 ? 3.4 : 4.6;
+              if (v >= -1.5 && v <= 0.9) {
+                // 宽实木主翼梁（与帆面同属风轮部件 part 3，对后方塔架 part 2 投射清晰 Part-AO，消除斜角阶梯暗噪点）
+                s.px(sx, sy, v < -0.25 ? sparHi : sparCol, 3, MAT.SOLID);
+              } else if (v > 0.9 && v <= maxW) {
+                // 紧绷帆布与青玉御风符纹带（STAMP_LOCK 保护精细横纹）
+                const isRune = u >= 12.0 && u <= 15.0 && v >= 1.6 && v <= maxW - 0.5;
+                if (isRune) {
+                  s.px(sx, sy, isLit ? JD.lt : JD.b, 3, MAT.CRYSTAL | MAT.STAMP_LOCK);
+                } else {
+                  const col = v < 2.6 ? sailPal.hi : (isLit ? sailPal.lt : sailPal.b);
+                  s.px(sx, sy, col, 3, MAT.SOLID);
+                }
               }
             }
           }
         }
-      }
 
-      // Part 5: 轮毂青铜整流罩与青玉轴心
-      s.disc(cx + 0.5, cy + 0.5, 5.2, 5.2, BZ.dk, 5, MAT.METAL);
-      s.disc(cx, cy, 4.4, 4.4, BZ.b, 5, MAT.METAL);
-      s.disc(cx - 1, cy - 1, 2.8, 2.8, GD.hi, 5, MAT.METAL);
-      s.rect(cx - 1, cy - 1, 2, 2, JD.hi, 5, MAT.CRYSTAL);
-    });
+        // Part 5: 轮毂青铜整流罩与青玉轴心
+        s.disc(cx + 0.5, cy + 0.5, 5.2, 5.2, BZ.dk, 5, MAT.METAL);
+        s.disc(cx, cy, 4.4, 4.4, BZ.b, 5, MAT.METAL);
+        s.disc(cx - 1, cy - 1, 2.8, 2.8, GD.hi, 5, MAT.METAL);
+        s.rect(cx - 1, cy - 1, 2, 2, JD.hi, 5, MAT.CRYSTAL);
+      });
+    }
+    bank.buildings.wind_gen = bank.buildings.wind_gen_0;
   }
-  bank.buildings.wind_gen = bank.buildings.wind_gen_0;
 
   // 10) 高阶聚灵环反应堆：spirit_reactor + spirit_reactor_0..3 (64x84, draw 32x42)
   // 自发光预算：仅 spirit_reactor_0 启用 MAT.EMISSIVE（第 3 帧自发光）！

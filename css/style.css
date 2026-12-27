@@ -14671,3 +14671,8 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
 .watch-phases i { flex:1; height:3px; background:#594d54; }
 .watch-phases .cleared { background:#78d8aa; }
 .watch-phases .live { background:#f49b62; }
+.ls-field-station, .ls-field-station .ls-astro-pill { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.ls-field-station b { color:#ffd192; font-size:15px; }
+.ls-field-station img { width:20px; height:20px; image-rendering:pixelated; }
+.ls-field-station small { color:#b9c9ca; }
+.ls-field-station + div { font-size:12px; color:#d4e2e2; }

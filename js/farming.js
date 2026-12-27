@@ -1,3 +1,4 @@
+import { operatingSite } from './frontierSites.js';
 // Spirit Spring simulation. In a surface world each plot IS the indexed tile.
 // Without a world, farm.plots is a dictionary of the same tile records. Use
 // "x,y" or "surface:x,y" for commands. Time is in simulation seconds.
@@ -204,6 +205,7 @@ export function getFarmContext(game) {
   const stags = (game.beasts || []).filter(b => b?.tamed && b.hp > 0 && b.speciesId === 'spirit_stag');
   return {
     season, weather, rain: clamp(weather.rain ?? (weather.id === 'rain' ? 1 : 0)),
+    canal: operatingSite(game,'canal') ? {x:surface(game).spawnX,y:surface(game).spawnY} : null,
     growthMult, rates, stags, extraYield: pastoral.extraYield, inv: game.inv, host: host(game), accumulator: farm.accumulator,
     sluiceTarget: farm.sluiceTarget, drainedRows: farm.drainedRows,
     autoDrain: farm.autoDrain, pendingSwitch: farm.pendingSwitch, timerCost: TIMER_COST,
@@ -352,7 +354,9 @@ function advance(p, ctx) {
   const finish = c && drying(c);
   const protectedRow = ctx.drainedRows?.includes(row) || (ctx.autoDrain && finish);
   const open = !protectedRow && row != null && row === ctx.sluiceTarget;
-  const irrigated = open || (!protectedRow && p.spiritInfused);
+  const canal = !!ctx.canal && c && !finish && p.moisture<.62 &&
+    (p.x-ctx.canal.x)**2+(p.y-ctx.canal.y)**2<=100;
+  const irrigated = open || (!protectedRow && (p.spiritInfused || canal));
   const before = protectedRow && Number.isFinite(p.lastMoisture) ? p.lastMoisture : p.moisture;
   const rain = p.overheadMountain ? 0 : (ctx.rain ?? ctx.weather?.rain ?? 0);
   // 稻田蓄水：手浇至 78% 可维持 12 秒；显式排水和灵芝干燥仍走原速。
