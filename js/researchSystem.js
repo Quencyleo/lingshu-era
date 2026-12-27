@@ -49,6 +49,33 @@ export function getTechWorkTotal(tech) {
   return Math.max(45, Math.round(cost * 3.6));
 }
 
+// Recovered notes can cover the first quarter of a project. They never bypass
+// prerequisites, the required bench, power supply, or completion at the bench.
+export function recoverResearchNotes(game, techId) {
+  const tech = TECHS.find(t => t.id === techId);
+  if (!tech || game?.unlockedTechs?.includes(techId) || !CoreRegistry.hasSimulationAuthority(game)) return 0;
+  const st = ensureResearchState(game);
+  const prev = Number(st.progress[techId]) || 0;
+  const next = Math.floor(getTechWorkTotal(tech) / 4);
+  if (next <= prev) return 0;
+  st.progress[techId] = next;
+  return next - prev;
+}
+
+// The academy is on the general circuit, the advanced bench on the industrial one.
+// A manual desk never needs a grid. Offline academies keep their manual work rate.
+export function researchBenchStatus(game, id) {
+  const def = RESEARCH_BENCH_DEFS[id];
+  if (!def) return { powered:false, available:false, speedMult:0 };
+  if (def.tier === 1) return { powered:true, available:true, speedMult:1 };
+  const grid = game?.power;
+  const allocated = def.tier === 2 ? grid?.otherRatio : grid?.industryRatio;
+  const ratio = Number.isFinite(allocated) ? allocated : Number(grid?.ratio ?? 0);
+  const powered = ratio >= .25 && (!Number.isFinite(grid?.gen) || grid.gen > 0);
+  const available = powered || !def.needsPower;
+  return { powered, available, speedMult: powered ? def.speedMult : available ? def.unpoweredMult : 0 };
+}
+
 export function getRequiredBenchForTech(techOrId) {
   const tech = typeof techOrId === 'string' ? TECHS.find(t => t.id === techOrId) : techOrId;
   const era = Math.max(0, Math.floor(Number(tech?.era) || 0));
@@ -83,13 +110,12 @@ export function findBuiltResearchBenches(game, minTier = 1) {
   const world = game?.worlds?.surface;
   const out = [];
   if (!world) return out;
-  const powerRatio = Number.isFinite(game?.power?.ratio) ? game.power.ratio : 1;
   const scanTile = (t) => {
     const b = t?.building;
-    if (!b || b.blueprint || b.hostile) return;
+    if (!b || b.blueprint || b.hostile || b.hp <= 0) return;
     const def = RESEARCH_BENCH_DEFS[b.id];
     if (!def || def.tier < minTier) return;
-    const powered = !def.needsPower || powerRatio >= 0.25;
+    const { powered, available, speedMult } = researchBenchStatus(game, b.id);
     out.push({
       tx: t.x,
       ty: t.y,
@@ -97,7 +123,7 @@ export function findBuiltResearchBenches(game, minTier = 1) {
       name: def.name,
       tier: def.tier,
       maxEra: def.maxEra,
-      speedMult: powered ? def.speedMult : (def.unpoweredMult ?? 0.5),
+      speedMult, available,
       powered,
       tile: t,
     });
@@ -117,13 +143,13 @@ export function findBuiltResearchBenches(game, minTier = 1) {
       for (const t of row) scanTile(t);
     }
   }
-  out.sort((a, b) => b.tier - a.tier);
+  out.sort((a, b) => Number(b.available) - Number(a.available) || b.speedMult - a.speedMult || b.tier - a.tier);
   return out;
 }
 
 export function getHighestBuiltBenchTier(game) {
   const benches = findBuiltResearchBenches(game, 1);
-  return benches.length > 0 ? benches[0].tier : 0;
+  return benches.reduce((tier, b) => Math.max(tier, b.tier), 0);
 }
 
 export function canBenchResearchTech(benchId, techOrId, game) {
@@ -134,8 +160,7 @@ export function canBenchResearchTech(benchId, techOrId, game) {
   if (bench.tier < reqBench.tier) {
     return { ok: false, reason: 'bench_tier_low', requiredBench: reqBench };
   }
-  const powerRatio = Number.isFinite(game?.power?.ratio) ? game.power.ratio : 1;
-  if (bench.needsPower && powerRatio < 0.25) {
+  if (!researchBenchStatus(game, benchId).available) {
     return { ok: false, reason: 'no_power', requiredBench: reqBench };
   }
   return { ok: true, bench, requiredBench: reqBench };
@@ -153,6 +178,7 @@ export function getResearchProgressInfo(game, techId) {
   const matchingBenches = findBuiltResearchBenches(game, reqBench.tier);
   const hasBench = matchingBenches.length > 0;
   const hasPoweredBench = matchingBenches.some(b => b.powered);
+  const hasManualBench = matchingBenches.some(b => b.available && !b.powered);
   const reqsMet = (tech.reqs || []).every(r => game?.unlockedTechs?.includes(r));
   const active = !done && st?.activeTechId === techId;
   return {
@@ -165,7 +191,7 @@ export function getResearchProgressInfo(game, techId) {
     reqsMet,
     reqBench,
     hasBench,
-    hasPoweredBench,
+    hasPoweredBench, hasManualBench,
     benchCount: matchingBenches.length,
   };
 }
@@ -502,9 +528,7 @@ SaveMigrator.registerModuleState('research', {
 });
 
 function playerRate(game, benchId, player) {
-  const benchDef = RESEARCH_BENCH_DEFS[benchId];
-  const powerRatio = Number.isFinite(game.power?.ratio) ? game.power.ratio : 1;
-  const benchMult = (!benchDef.needsPower || powerRatio >= 0.25) ? benchDef.speedMult : (benchDef.unpoweredMult ?? 0.3);
+  const benchMult = researchBenchStatus(game, benchId).speedMult;
   const realmMult = 1 + (Math.max(0, Number(player.realm) || 0) * 0.14);
   const policyMult = game.activePolicies?.includes('dao_resonance') ? 1.35 : 1.0;
   const daoMult = player.daoSkills?.includes('cyber_root') ? 1.25 : 1.0;

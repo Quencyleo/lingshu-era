@@ -669,15 +669,36 @@ export function upgradePouchTier(game, opts = {}) {
 }
 
 // 门人搬运工拾取玩家满包留在地面的物理掉落物，直接搬入宗门仓库！
+// 收工后先在现场捆扎主产物。仅短租地面货物，打断、存读档或失去行动力后可以由别人接手。
+const harvestClaims = new WeakMap();
+export function bundleHarvest(worker,drop) {
+  if (!worker?.id || !drop || worker.workPriorities?.haul===0 || worker.role==='soldier') return;
+  const prev=harvestClaims.get(worker);
+  if (prev && prev._claimUntil>prev.age && !prev.settled) return;
+  drop._claimedBy=worker.id;
+  drop._claimUntil=Math.max(3.5,(drop.pickupDelay||0)+1.5);
+  harvestClaims.set(worker,drop);
+}
+
 export function tryDiscipleHaulGroundDrop(game, d, dt, walkTo) {
-  if (!game || !d || d.role === 'soldier' || d.drafted || d.hp <= 0 || d._haulCarrying) return false;
+  if (!game || !d || d.workPriorities?.haul === 0 || d.role === 'soldier' || d.drafted || d.hp <= 0 || d._haulCarrying) return false;
   if (game.activeLayer !== 'surface' || !Array.isArray(game.lootDrops) || game.lootDrops.length === 0) return false;
   if ((d._haulRetryAt || 0) > (game.elapsed || 0)) return false;
 
   // 寻找地面停留超过 2.5 秒、非纯视觉、距离门人 <= 260px 的掉落物
   let best = null;
   let bestDist = 260;
-  for (const drop of game.lootDrops) {
+  const claim=harvestClaims.get(d);
+  if (claim && !claim.settled && !claim.collected && claim._claimedBy===d.id &&
+      claim.age<claim._claimUntil && game.lootDrops.includes(claim) && Math.hypot(claim.x-d.x,claim.y-d.y)<180) {
+    if (claim.age<Math.max(1.2,claim.pickupDelay||0)) {
+      d.stateText='捆扎物资';
+      return true;
+    }
+    best=claim;
+    bestDist=Math.hypot(claim.x-d.x,claim.y-d.y);
+  } else if (claim) harvestClaims.delete(d);
+  if (!best) for (const drop of game.lootDrops) {
     if (!drop || drop.settled || drop.collected || drop.visualOnly || drop.magnetizing) continue;
     if ((drop.age || 0) < Math.max(2.5, drop.pickupDelay || 0)) continue;
     if (drop.layer && drop.layer !== 'surface') continue;
@@ -696,6 +717,7 @@ export function tryDiscipleHaulGroundDrop(game, d, dt, walkTo) {
   best._claimUntil = best.age + 1;
 
   if (bestDist <= 28) {
+    harvestClaims.delete(d);
     const take = Math.min(Math.floor(best.qty || 0), space, 24);
     if (take <= 0) return false;
     const w = game.worlds?.surface;

@@ -2911,7 +2911,7 @@ export class PixelSpriteBank {
       });
     }
 
-    // 7) 星辰灵花 (star_flower_0..4 — 5 阶段蔚蓝星芒天界灵卉)
+    // 7) 星辰灵花 (star_flower_0..4 — 5 阶段碧蓝星芒天界灵卉)
     for (let s = 0; s < 5; s++) {
       this.crops[`star_flower_${s}`] = makeOutlinedSprite(32, 32, '#081026', (ctx) => {
         if (s === 0) {
@@ -7116,7 +7116,7 @@ export class PixelSpriteBank {
       px(ctx, 12, 7, 1, 1, '#ffffff');
       px(ctx, 13, 10, 2, 2, '#facc15');    // 金龙须
     });
-    // 2) 沧海灵珠 (void_pearl — 蔚蓝幽紫沧海秘珠 + 青金星环)
+    // 2) 沧海灵珠 (void_pearl — 碧蓝幽紫沧海秘珠 + 青金星环)
     this.items.void_pearl = mk('#070c1e', (ctx) => {
       pxRing(ctx, 8, 8, 6, 6, 4.5, 4.5, '#38f9d7');
       pxEllipse(ctx, 8, 8, 4.8, 4.8, '#1d4ed8');

@@ -708,7 +708,10 @@ export function pickHighestPriorityJob(game, d, availableJobs, opts = {}) {
   let bestOrder = 99;
 
   for (const entry of entries) {
-    const lvl = prios[entry.key] || 0;
+    // Research shares the legacy craft slot for old saves, but has an independent
+    // rank in the work matrix. An explicit zero must not inherit craft priority.
+    const rank = entry.value?.kind === 'research' ? d.colonyWorkPriorities?.research : null;
+    const lvl = Number.isInteger(rank) ? rank : prios[entry.key] || 0;
     if (lvl <= 0) continue;
     const ord = WORK_JOB_KEYS.indexOf(entry.key);
     if (lvl < bestPrio || (lvl === bestPrio && ord < bestOrder)) {

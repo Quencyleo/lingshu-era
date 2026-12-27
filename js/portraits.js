@@ -4754,7 +4754,7 @@ export const FESTIVAL_DIALOGUES = {
     wishes: [
       {
         id: 'harvest',
-        label: '🌸 祈愿灵田大丰收',
+        label: '祈愿灵田大丰收',
         shortName: '灵桃丰穰大愿',
         style: 'primary',
         hint: '灵种+仙膳+催熟灵田+全宗门耕作吉运 1.5×',
@@ -4764,11 +4764,11 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '灵桃丰穰吉运', farmMult: 1.5, cultMult: 1.25, factoryMult: 1.25 },
         lanterns: 14,
         reply: (sect) => `「太虚星露已洒满阡陌，灵禾闻风抽穗！愿今岁${sect}仓廪丰实、十里灵稻飘香。这几盏孔明灯与灵桂月饼，掌门且收好。」`,
-        toast: '🌸 灵桃祈福生效：灵田即刻汲露催熟，全宗门耕作吉运 1.5×！',
+        toast: '灵桃祈福生效：灵田即刻汲露催熟，全宗门耕作吉运 1.5×！',
       },
       {
         id: 'forge',
-        label: '⚒️ 祈愿神兵淬炼福运',
+        label: '祈愿神兵淬炼福运',
         shortName: '太虚淬兵大愿',
         style: 'gold',
         hint: '精铁+灵石+灵石币+淬炼福运+65修为',
@@ -4779,11 +4779,11 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '太虚淬兵吉运', reforgeLuck: 1, farmMult: 1.2, cultMult: 1.5, factoryMult: 1.35 },
         lanterns: 14,
         reply: () => `「太虚星辉已附炉火！掌门今日若往【装备炼丹】以灵火淬炼神兵，必有星辰福运相助，早得仙品洪荒之器。」`,
-        toast: '⚒️ 太虚淬兵福运降临：获赠精铁×8、纯化灵石×4，神兵淬炼吉运大涨！',
+        toast: '太虚淬兵福运降临：获赠精铁×8、纯化灵石×4，神兵淬炼吉运大涨！',
       },
       {
         id: 'harmony',
-        label: '🏮 祈愿全宗门道心大涨',
+        label: '祈愿全宗门道心大涨',
         shortName: '春山道心大愿',
         style: 'primary',
         hint: '全体门人心情+30回满血饱+90修为+25科研',
@@ -4795,7 +4795,7 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '春山道心长明', farmMult: 1.3, cultMult: 1.5, factoryMult: 1.3, moodBonus: 25 },
         lanterns: 16,
         reply: () => `「看那十六盏春灯映亮星海——山门内外笑语盈庭。道心既明，纵前路万重风霜，亦无所惧。」`,
-        toast: '🏮 春山道心大涨：全宗门人心情 +30、掌门修为 +90，祈福孔明灯腾空而起！',
+        toast: '春山道心大涨：全宗门人心情 +30、掌门修为 +90，祈福孔明灯腾空而起！',
       },
     ],
   },
@@ -4817,7 +4817,7 @@ export const FESTIVAL_DIALOGUES = {
     wishes: [
       {
         id: 'forge',
-        label: '⚔️ 祈愿神兵淬炼福运',
+        label: '祈愿神兵淬炼福运',
         shortName: '赤焰淬剑大愿',
         style: 'gold',
         hint: '精铁×10+精铜×6+灵石×5+聚气丹×2+淬炼福运',
@@ -4828,11 +4828,11 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '丹火淬兵吉运', reforgeLuck: 1, farmMult: 1.25, cultMult: 1.5, factoryMult: 1.5 },
         lanterns: 15,
         reply: () => `「好气魄！我这就把丹火再催旺三分——这批精铁灵石掌门拿去淬炼神兵，定叫诸天强敌见剑胆寒！」`,
-        toast: '⚔️ 丹火炼器吉运加持：获精铁×10、精铜×6、灵石×5，淬兵福运暴涨！',
+        toast: '丹火炼器吉运加持：获精铁×10、精铜×6、灵石×5，淬兵福运暴涨！',
       },
       {
         id: 'harvest',
-        label: '🌾 祈愿灵田盛夏丰收',
+        label: '祈愿灵田盛夏丰收',
         shortName: '芒种灵田大愿',
         style: 'primary',
         hint: '灵芝种×5+赛博灵麦种×3+仙膳×3+催熟灵田',
@@ -4842,11 +4842,11 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '盛夏灵穰吉运', farmMult: 1.6, cultMult: 1.25, factoryMult: 1.25 },
         lanterns: 14,
         reply: () => `「夏雨润灵禾，穗浪正饱！等这一季灵谷收完，清秋亲自下厨给全宗门炖一大锅热气腾腾的灵米仙膳！」`,
-        toast: '🌾 盛夏丰收祈愿达成：灵田催熟抽穗，赐稀有灵种与仙膳！',
+        toast: '盛夏丰收祈愿达成：灵田催熟抽穗，赐稀有灵种与仙膳！',
       },
       {
         id: 'harmony',
-        label: '🏮 祈愿全宗门道心大涨',
+        label: '祈愿全宗门道心大涨',
         shortName: '剑火同心大愿',
         style: 'primary',
         hint: '全宗门心情+32回满血饱+经验+70+掌门修为+95',
@@ -4858,7 +4858,7 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '剑火同心吉运', farmMult: 1.3, cultMult: 1.5, factoryMult: 1.35, moodBonus: 28 },
         lanterns: 16,
         reply: (sect) => `「灯火映剑影，同门皆欢颜——有掌门在前领路，${sect}的每一个夏天都滚烫炽热！」`,
-        toast: '🏮 剑火同心生效：全宗门人心情 +32、实战经验 +70，丹火烟花照亮夜空！',
+        toast: '剑火同心生效：全宗门人心情 +32、实战经验 +70，丹火烟花照亮夜空！',
       },
     ],
   },
@@ -4880,7 +4880,7 @@ export const FESTIVAL_DIALOGUES = {
     wishes: [
       {
         id: 'harmony',
-        label: '🌕 祈愿全宗门道心大涨',
+        label: '祈愿全宗门道心大涨',
         shortName: '月圆同心大愿',
         style: 'primary',
         hint: '全宗门心情+35回满血饱+100修为+35科研+月饼×3',
@@ -4892,11 +4892,11 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '中秋月圆吉运', farmMult: 1.35, cultMult: 1.5, factoryMult: 1.5, moodBonus: 30 },
         lanterns: 18,
         reply: () => `「三、二、一——发射！哇，全息星灯把云海都染成琉璃色了！今晚全宗门都会记住这份团圆暖意呢！」`,
-        toast: '🌕 中秋星灯升空：全宗门心情 +35、掌门修为 +100、悟道科研 +35！',
+        toast: '中秋星灯升空：全宗门心情 +35、掌门修为 +100、悟道科研 +35！',
       },
       {
         id: 'forge',
-        label: '⚒️ 祈愿神兵淬炼与天工福运',
+        label: '祈愿神兵淬炼与天工福运',
         shortName: '天工星辉大愿',
         style: 'gold',
         hint: '科研×45+精铁×8+精铜×8+灵石×4+淬炼与产线福运',
@@ -4907,11 +4907,11 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '天工星辉吉运', reforgeLuck: 1, farmMult: 1.25, cultMult: 1.35, factoryMult: 1.6 },
         lanterns: 15,
         reply: () => `「天工算力与月华同频！今晚无论是去淬炼洪荒词条神兵，还是拉满自动产线，保证一路绿灯顺风顺水！」`,
-        toast: '⚒️ 天工星辉吉运达成：科研 +45、冶炼军材入库，淬兵与产线吉运双增！',
+        toast: '天工星辉吉运达成：科研 +45、冶炼军材入库，淬兵与产线吉运双增！',
       },
       {
         id: 'harvest',
-        label: '🌾 祈愿秋收万斛·灵田丰收',
+        label: '祈愿秋收万斛·灵田丰收',
         shortName: '金秋万斛大愿',
         style: 'primary',
         hint: '灵石币×120+稀有灵种+仙膳×3+催熟灵田',
@@ -4921,7 +4921,7 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '金秋丰收吉运', farmMult: 1.6, cultMult: 1.25, factoryMult: 1.3 },
         lanterns: 14,
         reply: () => `「秋风过处稻浪如金！我顺手把灵泉灌溉阵列调到最优频率，明早保准满仓大丰收！」`,
-        toast: '🌾 金秋丰收生效：灵田大幅催熟，获灵石币×120 与稀有灵种仙膳！',
+        toast: '金秋丰收生效：灵田大幅催熟，获灵石币×120 与稀有灵种仙膳！',
       },
     ],
   },
@@ -4943,7 +4943,7 @@ export const FESTIVAL_DIALOGUES = {
     wishes: [
       {
         id: 'harvest',
-        label: '🪙 祈愿瑞雪兆丰·财源灵田齐盛',
+        label: '祈愿瑞雪兆丰·财源灵田齐盛',
         shortName: '瑞雪兆丰大愿',
         style: 'gold',
         hint: '灵石币×180+灵芝种×5+仙膳×4+催熟灵田',
@@ -4953,11 +4953,11 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '瑞雪兆丰吉运', farmMult: 1.6, cultMult: 1.3, factoryMult: 1.35 },
         lanterns: 16,
         reply: (sect) => `「好彩头！瑞雪盖灵田，来岁粮满仓、金满库，青云商路必随${sect}红火万年！」`,
-        toast: '🪙 瑞雪兆丰大吉：贺岁灵石币 +180、灵田催熟、全宗门丰收吉运 1.6×！',
+        toast: '瑞雪兆丰大吉：贺岁灵石币 +180、灵田催熟、全宗门丰收吉运 1.6×！',
       },
       {
         id: 'forge',
-        label: '🔥 祈愿岁火铸兵·神兵淬炼福运',
+        label: '祈愿岁火铸兵·神兵淬炼福运',
         shortName: '岁火铸兵大愿',
         style: 'gold',
         hint: '精铁×12+纯化灵石×6+聚气丹×2+淬炼福运+90修为',
@@ -4968,11 +4968,11 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '岁火铸兵吉运', reforgeLuck: 1, farmMult: 1.3, cultMult: 1.5, factoryMult: 1.5 },
         lanterns: 16,
         reply: () => `「岁末红炉最旺兵魂！这批上等精铁与纯化灵石权作老沈的贺岁礼，祝掌门开年便淬出震古烁今的洪荒神兵！」`,
-        toast: '🔥 岁火铸兵吉运生效：获精铁×12、灵石×6，神兵淬炼福运加持！',
+        toast: '岁火铸兵吉运生效：获精铁×12、灵石×6，神兵淬炼福运加持！',
       },
       {
         id: 'harmony',
-        label: '🏮 祈愿阖宗安泰·道心万古长青',
+        label: '祈愿阖宗安泰·道心万古长青',
         shortName: '阖宗安泰大愿',
         style: 'primary',
         hint: '全宗门心情拉满+经验+85+掌门全满修为+120+90币',
@@ -4984,7 +4984,7 @@ export const FESTIVAL_DIALOGUES = {
         buff: { name: '守岁道心长青', farmMult: 1.4, cultMult: 1.6, factoryMult: 1.4, moodBonus: 35 },
         lanterns: 20,
         reply: (sect) => `「爆竹声声辞旧岁，孔明灯暖照人心！愿${sect}岁岁常欢愉，万载道统长青不灭！」`,
-        toast: '🏮 守岁阖宗安泰：全体门人心情拉满、掌门修为 +120，漫天红金烟花齐放！',
+        toast: '守岁阖宗安泰：全体门人心情拉满、掌门修为 +120，漫天红金烟花齐放！',
       },
     ],
   },
@@ -5023,16 +5023,16 @@ function openFestivalRevisitDialogue(game, script, prevWish) {
     text: script.revisit(sect, prevWish),
     choices: [
       {
-        label: '🏮 放飞祈福孔明灯',
+        label: '放飞祈福孔明灯',
         style: 'gold',
         onClick: (g) => {
           launchFestivalLanterns(g, 10, script.colors);
           try {
-            g?.toast?.(`🏮 十盏祈福孔明灯升空，${script.festivalName}灯火璀璨！`, 'good');
+            g?.toast?.(`十盏祈福孔明灯升空，${script.festivalName}灯火璀璨！`, 'good');
           } catch (e) { /* 静默 */ }
         },
       },
-      { label: '🌙 共赏佳节，稍后再叙', style: 'ghost' },
+      { label: '共赏佳节，稍后再叙', style: 'ghost' },
     ],
   });
 }
@@ -5042,7 +5042,7 @@ function applyFestivalWish(game, script, wish, claimKey) {
   const already = getFestivalClaimedWish(game, script, claimKey) || getFestivalClaimedWish(game, script, liveKey);
   if (already) {
     try {
-      game?.toast?.(`🏮 本季【${script.festivalName}】赐福已领取（${already}），不可重复领取！`, 'warn');
+      game?.toast?.(`本季【${script.festivalName}】赐福已领取（${already}），不可重复领取！`, 'warn');
     } catch (e) { /* 静默 */ }
     openFestivalRevisitDialogue(game, script, already);
     return;
@@ -5121,10 +5121,10 @@ function applyFestivalWish(game, script, wish, claimKey) {
   launchFestivalLanterns(game, wish.lanterns || 14, script.colors);
   try {
     const px = game?.player?.x ?? 704, py = game?.player?.y ?? 704;
-    game?.spawnFloat?.(px, py - 28, `🏮 ${wish.shortName}达成！`, '#ffd97d');
+    game?.spawnFloat?.(px, py - 28, `${wish.shortName}达成！`, '#ffd97d');
     const extraGrow = grown > 0 ? `（${grown} 株灵田即刻抽穗！）` : '';
     game?.toast?.(`${wish.toast}${extraGrow}`, 'good');
-    game?.addLog?.(`🏮 【${script.festivalName}】${script.hostName}与掌门共放孔明灯，许下【${wish.shortName}】，全宗门喜气洋洋！`, 'gold');
+    game?.addLog?.(`【${script.festivalName}】${script.hostName}与掌门共放孔明灯，许下【${wish.shortName}】，全宗门喜气洋洋！`, 'gold');
     game?.ui?.refreshAll?.();
   } catch (e) { /* 静默 */ }
 
@@ -5138,15 +5138,15 @@ function applyFestivalWish(game, script, wish, claimKey) {
     text: wish.reply(sect),
     choices: [
       {
-        label: '🏮 再放飞一盏孔明灯',
+        label: '再放飞一盏孔明灯',
         style: 'gold',
         keepOpen: true,
         onClick: (g) => {
           launchFestivalLanterns(g, 8, script.colors);
-          try { g?.toast?.(`🏮 祈福孔明灯冉冉升入夜空，映亮${sect}山门！`, 'good'); } catch (e) { /* 静默 */ }
+          try { g?.toast?.(`祈福孔明灯冉冉升入夜空，映亮${sect}山门！`, 'good'); } catch (e) { /* 静默 */ }
         },
       },
-      { label: '✨ 同庆佳节，告辞', style: 'primary' },
+      { label: '同庆佳节，告辞', style: 'primary' },
     ],
   });
 }
@@ -5279,7 +5279,7 @@ export function openSouthPassNightDialogue(game, opts = {}) {
           `暴雨夜色中，${refugees} 名流离难民踩着泥泞火光涌入${sect}山谷，而 ${cmdName} 挺枪立于关门之前以身作盾。那一夜之后，宗门上下皆传颂【归灯誓】——此关永铭守将之名！`,
         ],
         onClose: opts.onClose,
-        choices: [{ label: '🏮 铭记南关一夜，守望此灯', style: 'gold' }],
+        choices: [{ label: '铭记南关一夜，守望此灯', style: 'gold' }],
       });
     } else if (choiceId === 'seal_gate') {
       playSound('warning_bell');
@@ -5297,7 +5297,7 @@ export function openSouthPassNightDialogue(game, opts = {}) {
           `沉重的千斤闸轰然合拢，城防稳若磐石、敌军撞得头破血流。雨声掩盖了关外渐远的哭喊，${cmdName} 抚着冰冷的城砖长叹一声——守住了关墙，却也在山河记忆里刻下一道沉重伤痕。`,
         ],
         onClose: opts.onClose,
-        choices: [{ label: '🛡️ 收敛心神，整顿关防', style: 'ghost' }],
+        choices: [{ label: '收敛心神，整顿关防', style: 'ghost' }],
       });
     } else {
       playSound('warning_bell');
@@ -5316,7 +5316,7 @@ export function openSouthPassNightDialogue(game, opts = {}) {
           `「你们没有忘记倾听山河的呼吸。今夜渡云关人灵两安，此泉愿为${sect}守望南疆——凡行【敬山礼】者，山水必不相负。」`,
         ],
         onClose: opts.onClose,
-        choices: [{ label: '🌊 谢过洄岫灵使，山水同契', style: 'primary' }],
+        choices: [{ label: '谢过洄岫灵使，山水同契', style: 'primary' }],
       });
     }
     return result;
@@ -5343,19 +5343,19 @@ export function openSouthPassNightDialogue(game, opts = {}) {
       onClose: opts.onClose,
       choices: [
         {
-          label: '🏮 死守渡口·开闸迎难民入谷',
+          label: '死守渡口·开闸迎难民入谷',
           style: 'gold',
           hint: '护民守关，凝聚【归灯誓】传世传统，以血肉守住南关灯火',
           onClick: () => runResolution('hold_open'),
         },
         {
-          label: '🛡️ 急封灵门·全力保全城防',
+          label: '急封灵门·全力保全城防',
           style: 'danger',
           hint: '立刻闭关保城防完整，将敌军挡于关外',
           onClick: () => runResolution('seal_gate'),
         },
         {
-          label: '🔔 鸣钟安抚洄岫·引暗泉解围',
+          label: '鸣钟安抚洄岫·引暗泉解围',
           style: 'primary',
           hint: pacifyNote,
           onClick: () => runResolution('pacify_spring'),
@@ -5383,7 +5383,7 @@ export function openSouthPassNightDialogue(game, opts = {}) {
       onClose: opts.onClose,
       choices: [
         {
-          label: '⚔️ 回到关楼，与守将定夺南关命运',
+          label: '回到关楼，与守将定夺南关命运',
           style: 'gold',
           onClick: () => openAct3(),
         },
@@ -5408,7 +5408,7 @@ export function openSouthPassNightDialogue(game, opts = {}) {
     onClose: opts.onClose,
     choices: [
       {
-        label: '🔔 登临南关城楼，俯察暗泉异动',
+        label: '登临南关城楼，俯察暗泉异动',
         style: 'primary',
         onClick: () => openAct2(),
       },
@@ -5456,25 +5456,25 @@ export function openGuardianEncounterDialogue(game, opts = {}) {
     onClose: opts.onClose,
     choices: [
       {
-        label: hasCharm ? '🤝 献安魂符·缔结山灵之契' : '🤝 诚心缔结山灵之契',
+        label: hasCharm ? '献安魂符·缔结山灵之契' : '诚心缔结山灵之契',
         style: 'primary',
         hint: '与太古山灵立契共生，获得永久流域灵脉恩泽',
         onClick: (g) => safeResolve('pact', g),
       },
       {
-        label: '🔔 鸣钟安抚·请山灵归眠',
+        label: '鸣钟安抚·请山灵归眠',
         style: 'gold',
         hint: '大幅降低流域扰动，平息山灵怒意并凝聚【敬山礼】',
         onClick: (g) => safeResolve('appease', g),
       },
       {
-        label: '🌊 疏导地脉·礼送山灵迁引',
+        label: '疏导地脉·礼送山灵迁引',
         style: 'ghost',
         hint: '引流暗泉地脉为山灵另辟清幽灵境，兼顾开发与生态',
         onClick: (g) => safeResolve('guide', g),
       },
       {
-        label: '⚔️ 拔剑镇杀·夺取太古精魄',
+        label: '拔剑镇杀·夺取太古精魄',
         style: 'danger',
         hint: '与太古守护山灵决战，胜后夺取稀珍【太古山灵精魄】',
         onClick: (g) => safeResolve('slay', g),

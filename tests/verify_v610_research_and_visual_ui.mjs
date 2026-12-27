@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { TILE_SIZE, BUILDINGS, TECHS } from '../js/config.js';
 import * as World from '../js/world.js';
 import * as ResearchSystem from '../js/researchSystem.js';
+import { pickHighestPriorityJob } from '../js/colonyZones.js';
+import { resolveOffworldAct } from '../js/raidDirector.js';
 import * as SaveMigrator from '../js/saveMigrator.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -156,6 +158,46 @@ test('5. SaveMigrator round-trip preserves active research project & partial wor
   SaveMigrator.hydrateExtensions(g2, ext);
   assert.equal(g2.research.activeTechId, 'metallurgy');
   assert.equal(g2.research.progress.metallurgy, 42.5);
+});
+
+test('Research rank remains independent of craft, and offline precision benches yield to available desks', () => {
+  const {g,ctr,surface} = makeMockGame();
+  const d = { hp:100, workPriorities:{ farm:2, craft:4 }, colonyWorkPriorities:{research:1} };
+  const farm = { jobKey:'farm',kind:'farm' }, desk = { jobKey:'craft',kind:'research' };
+  assert.equal(pickHighestPriorityJob(g,d,[farm,desk]),desk);
+  d.colonyWorkPriorities.research=0;
+  d.workPriorities.craft=1;
+  assert.equal(pickHighestPriorityJob(g,d,[farm,desk]),farm);
+  g.power.industryRatio=.08;
+  g.power.otherRatio=0;
+  placeBench(surface,ctr.tx+1,ctr.ty,'academy');
+  placeBench(surface,ctr.tx+2,ctr.ty,'hi_tech_research_bench');
+  const b=ResearchSystem.findBuiltResearchBenches(g);
+  assert.equal(b[0].id,'academy');
+  assert.equal(b[0].speedMult,.78);
+  assert.equal(b[1].available,false);
+  assert.equal(ResearchSystem.canBenchResearchTech('hi_tech_research_bench','star_ascension',g).reason,'no_power');
+  assert.equal(ResearchSystem.getHighestBuiltBenchTier(g),3);
+  g.power.industryRatio=1;
+  g.power.otherRatio=1;
+  assert.equal(ResearchSystem.researchBenchStatus(g,'academy').speedMult,1.55);
+  assert.equal(ResearchSystem.findBuiltResearchBenches(g)[0].speedMult,2.25);
+});
+
+test('Defeating an orbital scout or vanguard preserves prerequisites and awards partial research only', () => {
+  const {g} = makeMockGame();
+  g.enemies={surface:[]};
+  g.multiplayer={connected:true,isHost:false};
+  assert.equal(resolveOffworldAct(g,'act2_orbital_scout').reason,'host_only');
+  g.multiplayer=null;
+  for(const [act,id] of [['act2_orbital_scout','cyber_xianxia'],['act3_starsea_vanguard','star_ascension']]) {
+    assert.equal(resolveOffworldAct(g,act).ok,true);
+    assert.equal(g.unlockedTechs.includes(id),false);
+    assert.equal(ResearchSystem.getResearchProgressInfo(g,id).pct,25);
+    assert.equal(ResearchSystem.selectResearchProject(g,id).reason,'prereq_missing');
+    assert.equal(resolveOffworldAct(g,act).alreadyCompleted,true);
+    assert.equal(ResearchSystem.recoverResearchNotes(g,id),0);
+  }
 });
 
 test('6. Purity gate: Zero emojis & zero external commercial names in new v6.1.0 modules', () => {

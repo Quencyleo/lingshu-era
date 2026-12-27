@@ -72,12 +72,12 @@ CORE_JS_MODULES = (
     "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js", "factory.js", "farmEconomy.js", "farming.js", "feedback.js",
     "fieldArms.js", "fieldAtlas.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js", "gpuRenderer.js", "hdBuildingsIndustry.js", "hdBuildingsSect.js",
     "hdSprites.js", "insigniaArt.js", "intro.js", "kinship.js", "landmarks.js", "landscapeArt.js", "livingWorld.js", "livingWorldSprites.js", "llm.js",
-    "logisticsOverlay.js", "machineArt.js", "megastructures.js", "mountainScroll.js", "multiplayer.js", "netAuthority.js", "orbitArt.js", "orbitalDescent.js", "passSiege.js",
-    "pastoralCatalog.js", "pastoralSprites.js", "pixelCraft.js", "pixelKernel.js", "planetGlobe.js", "portArt.js", "portraits.js", "produceArt.js", "raidDirector.js",
-    "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "researchSystem.js", "resonance.js", "sandboxFusion.js",
-    "saveMigrator.js", "scavengeMod.js", "siegeArt.js", "siegeCampaign.js", "siegeOrders.js", "siegeView.js", "spacebattle.js", "sprites.js", "starportIndustry.js",
-    "strategy.js", "tacticalBar.js", "terrainOps.js", "townResidents.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js",
-    "visualUiComplete.js", "visualUiOverhaul.js", "wildlife.js", "wildlifeArt.js", "world.js", "worldDepthAndAi.js",
+    "logisticsOverlay.js", "machineArt.js", "meadowArt.js", "megastructures.js", "mountainScroll.js", "multiplayer.js", "netAuthority.js", "nightWatch.js", "orbitArt.js",
+    "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelCraft.js", "pixelKernel.js", "planetGlobe.js", "portArt.js", "portraits.js",
+    "produceArt.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "researchSystem.js",
+    "resonance.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "siegeArt.js", "siegeCampaign.js", "siegeOrders.js", "siegeView.js", "spacebattle.js",
+    "sprites.js", "starportIndustry.js", "strategy.js", "tacticalBar.js", "terrainOps.js", "townResidents.js", "traditions.js", "ui.js", "uiIcons.js",
+    "vehicles.js", "visualUiCodex.js", "visualUiComplete.js", "visualUiOverhaul.js", "wildlife.js", "wildlifeArt.js", "world.js", "worldDepthAndAi.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",

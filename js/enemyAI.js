@@ -660,7 +660,7 @@ function _stepRealmAweFlee(game, world, en, srcX, srcY, dt, spd, refreshTimer = 
 
   if ((en.aweBubbleCd || 0) <= 0) {
     en.aweBubbleCd = 2.8;
-    game.spawnFloat?.(en.x, en.y - 24, '😰 威压震慑！', '#fde047');
+    game.spawnFloat?.(en.x, en.y - 24, '威压震慑！', '#fde047');
     game.spawnParticles?.(en.x, en.y - 8, '#fef08a', 4);
   }
   return {
@@ -693,7 +693,7 @@ function _stepMoraleRetreatAndHorn(game, world, enemies, en, target, dt, spd) {
     en.hornAlertTimer = 1.4;
     hornBlown = true;
     game.audio?.play?.('raider_horn') || game.audio?.play?.('boss_telegraph');
-    game.spawnFloat?.(en.x, en.y - 26, '📣 吹号求援！', '#f59e0b');
+    game.spawnFloat?.(en.x, en.y - 26, '吹号求援！', '#f59e0b');
     if (Array.isArray(game.effects)) {
       game.effects.push({
         type: 'shockwave',
@@ -1017,7 +1017,7 @@ function _stepSkirmisher(game, world, en, target, dist, angleToTarget, dt, spd, 
           color: '#f97316',
         });
       }
-      game.spawnFloat?.(en.x, en.y - 24, '💣 投掷燃烧符！', '#f97316');
+      game.spawnFloat?.(en.x, en.y - 24, '投掷燃烧符！', '#f97316');
       game.audio?.play?.('throw') || game.audio?.play?.('boss_telegraph');
 
       return {
@@ -1141,7 +1141,7 @@ function _resolveChargerObstacle(game, world, en, tx, ty, ctx) {
       game.addScreenShake?.(5.2);
       game.audio?.play?.('mine_rock') || game.audio?.play?.('cannon');
       game.spawnParticles?.(wx, wy, '#94a3b8', 12);
-      game.spawnFloat?.(wx, wy - 20, '💥 冲锋破岩！', '#f59e0b');
+      game.spawnFloat?.(wx, wy - 20, '冲锋破岩！', '#f59e0b');
       return { kind: 'smashed', smashedType: 'damaged_rock', tx, ty };
     }
     return { kind: 'hard_wall', reason: isHardGranite ? 'granite' : `intact_${rk?.type || 'rock'}`, tx, ty };
@@ -1161,7 +1161,7 @@ function _resolveChargerObstacle(game, world, en, tx, ty, ctx) {
       game.addScreenShake?.(4.2);
       game.audio?.play?.('chop') || game.audio?.play?.('hit');
       game.spawnParticles?.(wx, wy, '#d97706', 10);
-      game.spawnFloat?.(wx, wy - 18, '💥 撞碎木障！', '#fbbf24');
+      game.spawnFloat?.(wx, wy - 18, '撞碎木障！', '#fbbf24');
       return { kind: 'smashed', smashedType: bid || 'wood_wall', tx, ty };
     }
     if (_isSolidTile(world, tile, tx, ty)) {
@@ -1245,7 +1245,7 @@ function _stepCharger(game, world, en, target, dist, angleToTarget, dt, spd, ctx
           });
         }
         game.spawnParticles?.(en.x, en.y - 8, '#facc15', 14);
-        game.spawnFloat?.(en.x, en.y - 26, '💥 破防! 撞岩眩晕', '#f59e0b');
+        game.spawnFloat?.(en.x, en.y - 26, '破防! 撞岩眩晕', '#f59e0b');
         return {
           handled: true,
           archetype: ENEMY_ARCHETYPES.CHARGER,
@@ -1380,7 +1380,7 @@ function _stepCharger(game, world, en, target, dist, angleToTarget, dt, spd, ctx
       en.vy = 0;
       en.facing = angleToTarget;
       game.audio?.play?.('boss_telegraph');
-      game.spawnFloat?.(en.x, en.y - 24, '⚡ 蓄力冲锋！', '#d946ef');
+      game.spawnFloat?.(en.x, en.y - 24, '蓄力冲锋！', '#d946ef');
       return {
         handled: true,
         archetype: ENEMY_ARCHETYPES.CHARGER,

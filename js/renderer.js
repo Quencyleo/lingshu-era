@@ -4,6 +4,7 @@ import { drawBearing } from './fieldAtlas.js';
 import { drawBelt, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
 import { drydockSprite } from './portArt.js';
 import { treeSprite } from './landscapeArt.js';
+import { groundPattern } from './meadowArt.js';
 import { animalPose } from './wildlifeArt.js';
 import { trail } from './wildlife.js';
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
@@ -1005,7 +1006,7 @@ export class PixelRenderer {
         if (!PASS_A1_GROUNDS.has(g)) continue;
         const tHash = tileHash(tx, ty);
         const gSpr = g === 'grass'
-          ? (this.sprites.tiles[`grass_${tHash % 8}`] || this.sprites.tiles.grass_0)
+          ? (this.sprites.tiles[`grass_${groundPattern(tx, ty, tileHash, tHash)}`] || this.sprites.tiles.grass_0)
           : (this.sprites.tiles[`${g}_${tHash % 6}`] || this.sprites.tiles[g] || this.sprites.tiles.grass_0);
         if (gSpr) cctx.drawImage(gSpr, px, py, TILE_SIZE, TILE_SIZE);
       }
@@ -1115,7 +1116,7 @@ export class PixelRenderer {
           } else if (tile.isBridge) {
             gSpr = this.sprites.tiles.bridge || this.sprites.tiles.siege_stone;
           } else if (tile.isCourtyard || tile.ground === 'courtyard' || tile.ground === 'stone_path' || tile.ground === 'path') {
-            gSpr = this.sprites.tiles[`courtyard_${v6}`] || this.sprites.tiles.courtyard;
+            gSpr = this.sprites.tiles[`courtyard_${groundPattern(tx, ty, tileHash, tHash, true)}`] || this.sprites.tiles.courtyard;
           } else if (tile.ground === 'ruin_wall') {
             const rwMask = (nTile?.ground === 'ruin_wall' ? 1 : 0)
               | (eTile?.ground === 'ruin_wall' ? 2 : 0)

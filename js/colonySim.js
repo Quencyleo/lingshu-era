@@ -1006,7 +1006,8 @@ export function ensureDiscipleProfile(d, seedOffset = 0) {
   return d;
 }
 
-const LEGACY_COLONY_ZONE_JOBS = new Set(['firefight', 'doctor', 'construct', 'farm', 'mine', 'chop', 'craft', 'haul', 'clean']);
+// 警卫与建造由分区工种表独立管理。读取人物属性时保留其优先级，包含手动禁用的 0。
+const LEGACY_COLONY_ZONE_JOBS = new Set(['guard', 'build', 'firefight', 'doctor', 'construct', 'farm', 'mine', 'chop', 'craft', 'haul', 'clean']);
 
 function _mirrorToLegacyWorkPriorities(d) {
   if (!d || !d.colonyWorkPriorities) return;

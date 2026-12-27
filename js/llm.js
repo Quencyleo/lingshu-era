@@ -284,7 +284,7 @@ export class LocalLLMOracle {
         status: 'invalid',
         model,
         endpoint,
-        message: '❌ 接口地址格式无效！请填写 http://127.0.0.1:11434/v1/chat/completions 或合法的本地/HTTPS 接口地址。',
+        message: '接口地址格式无效！请填写 http://127.0.0.1:11434/v1/chat/completions 或合法的本地/HTTPS 接口地址。',
       };
     }
 
@@ -308,7 +308,7 @@ export class LocalLLMOracle {
           model,
           endpoint,
           reply,
-          message: `✅ 本地 GPT 连通成功！模型 [${model}] 延迟 ${latencyMs}ms${reply ? `（返回：${reply.slice(0, 20)}）` : ''}`,
+          message: `本地 GPT 连通成功！模型 [${model}] 延迟 ${latencyMs}ms${reply ? `（返回：${reply.slice(0, 20)}）` : ''}`,
         };
       }
 
@@ -320,7 +320,7 @@ export class LocalLLMOracle {
         model,
         endpoint,
         error: errMsg,
-        message: `❌ 连接失败（${latencyMs}ms）：${errMsg}`,
+        message: `连接失败（${latencyMs}ms）：${errMsg}`,
       };
     } catch (err) {
       const latencyMs = Math.round(performance.now() - t0);
@@ -333,8 +333,8 @@ export class LocalLLMOracle {
         endpoint,
         error: isAbort ? '请求超时 (12s)' : (err?.message || '网络异常'),
         message: isAbort
-          ? `⏱️ 连接超时（${latencyMs}ms）：本地模型加载较慢或地址无响应。`
-          : `⚠️ 无法连接代理接口（${latencyMs}ms）：请确认本地 Ollama / LM Studio 已启动。`,
+          ? `连接超时（${latencyMs}ms）：本地模型加载较慢或地址无响应。`
+          : `无法连接代理接口（${latencyMs}ms）：请确认本地 Ollama / LM Studio 已启动。`,
       };
     }
   }
@@ -710,7 +710,7 @@ export class LocalLLMOracle {
       return `【农商炼丹指点】用灵锄垦田种光伏灵麦与寒冰莲，趁【青云灵市 V】高价卖出快速致富！工坊还可制作【赛博灵能泡面】、【续命灵能冰美式】、【青云百花灵酿】与终极【九转金丹】，续航悟道两不误！`;
     }
     if (q.includes('境界') || q.includes('渡劫') || q.includes('boss') || q.includes('门人')) {
-      return `【修仙与宗门指点】掌门当前为【${realmDef.name}】，服用丹药或刷怪攒够修为即可点击「渡劫突破」暴涨属性！在【宗门面板 P】不仅可分配门人岗位，还能点击「💬 交谈」与门人闲聊解闷并提振心情！`;
+      return `【修仙与宗门指点】掌门当前为【${realmDef.name}】，服用丹药或刷怪攒够修为即可点击「渡劫突破」暴涨属性！在【宗门面板 P】不仅可分配门人岗位，还能点击「 交谈」与门人闲聊解闷并提振心情！`;
     }
     let extraTip = '';
     const scrollIds = ['scroll_fireball', 'scroll_sword_rain', 'scroll_heal_array', 'scroll_lightning', 'scroll_meteor', 'scroll_star_domain'];

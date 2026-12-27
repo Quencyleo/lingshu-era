@@ -715,7 +715,7 @@ export function shatterMountain(gameOrWorld, tx, ty, radius = 3, opts = {}) {
       game.audio?.play?.('terraforming_quake');
       game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: (rad + 1.5) * TILE_SIZE, life: 0.85, maxLife: 0.85, color: '#fb923c' });
       game.spawnParticles?.(px, py, '#38f9d7', 28);
-      game.spawnFloat?.(px, py - 24, `⛰️ 移山碎岳 · 夷平 ${shatteredRocks || changedTiles.length} 格！`, '#fde68a');
+      game.spawnFloat?.(px, py - 24, `移山碎岳 · 夷平 ${shatteredRocks || changedTiles.length} 格！`, '#fde68a');
     }
   }
 
@@ -849,7 +849,7 @@ export function raiseMountain(gameOrWorld, tx, ty, radius = 2, opts = {}) {
       game.audio?.play?.('terraforming_quake');
       game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: (rad + 1) * TILE_SIZE, life: 0.75, maxLife: 0.75, color: '#94a3b8' });
       game.spawnParticles?.(px, py, '#cbd5e1', 22);
-      game.spawnFloat?.(px, py - 24, `🏔️ 拔地起岳 · 隆起 ${changedTiles.length} 格山脊！`, '#e2e8f0');
+      game.spawnFloat?.(px, py - 24, `拔地起岳 · 隆起 ${changedTiles.length} 格山脊！`, '#e2e8f0');
     }
   }
 
@@ -940,7 +940,7 @@ export function reclaimWater(gameOrWorld, tx, ty, radius = 3, opts = {}) {
       game.audio?.play?.('terraforming_quake');
       game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: (rad + 1.2) * TILE_SIZE, life: 0.8, maxLife: 0.8, color: '#38bdf8' });
       game.spawnParticles?.(px, py, '#7dd3fc', 24);
-      game.spawnFloat?.(px, py - 24, `🌊 填海造陆 · 成陆 ${changedTiles.length} 格！`, '#38f9d7');
+      game.spawnFloat?.(px, py - 24, `填海造陆 · 成陆 ${changedTiles.length} 格！`, '#38f9d7');
     }
   }
 
@@ -1075,7 +1075,7 @@ export function carveSpiritRiver(gameOrWorld, tx, ty, radius = 2, opts = {}) {
       game.audio?.play?.('terraforming_quake');
       game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: (rad + 1) * TILE_SIZE, life: 0.75, maxLife: 0.75, color: '#22d3ee' });
       game.spawnParticles?.(px, py, '#38bdf8', 24);
-      game.spawnFloat?.(px, py - 24, `💧 引脉开河 · 凿成 ${changedTiles.length} 格灵河！`, '#7dd3fc');
+      game.spawnFloat?.(px, py - 24, `引脉开河 · 凿成 ${changedTiles.length} 格灵河！`, '#7dd3fc');
     }
   }
 
@@ -1179,7 +1179,7 @@ export function stampCrashWreck(gameOrWorld, tx, ty, opts = {}) {
     game.audio?.play?.('drop_pod_boom');
     game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: 5 * TILE_SIZE, life: 1.0, maxLife: 1.0, color: '#f97316' });
     game.spawnParticles?.(px, py, '#fb923c', 36);
-    game.spawnFloat?.(px, py - 32, '☄️ 敌舰坠毁 · 3×3 星舰坠骸砸落大陆！', '#fb923c');
+    game.spawnFloat?.(px, py - 32, '敌舰坠毁 · 3×3 星舰坠骸砸落大陆！', '#fb923c');
   }
 
   return {

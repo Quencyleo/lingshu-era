@@ -3561,7 +3561,7 @@ export function updateLivingNature(world, game, dt) {
       world._rainSproutDone = true;
       const n = spawnAfterRainMushrooms(world, 4);
       if (n > 0 && game?.activeLayer === 'surface') {
-        game.addLog?.(`🍄 灵雨润泽草木，林缘冒出了 ${n} 株晶莹的野生灵菇！`, 'good');
+        game.addLog?.(`灵雨润泽草木，林缘冒出了 ${n} 株晶莹的野生灵菇！`, 'good');
       }
     }
   } else if (world._wasRaining) {
@@ -3572,8 +3572,8 @@ export function updateLivingNature(world, game, dt) {
     if (dur >= 5) {
       const n = spawnAfterRainMushrooms(world, 6 + Math.floor(Math.random() * 4));
       if (n > 0 && game?.activeLayer === 'surface') {
-        game.toast?.(`🍄 雨过天晴！草地边缘萌发了 ${n} 株野生灵菇，快去采集！`, 'good');
-        game.addLog?.(`🍄 灵雨初歇，草地边缘新长出 ${n} 株可采集的雨后野生灵菇！`, 'good');
+        game.toast?.(`雨过天晴！草地边缘萌发了 ${n} 株野生灵菇，快去采集！`, 'good');
+        game.addLog?.(`灵雨初歇，草地边缘新长出 ${n} 株可采集的雨后野生灵菇！`, 'good');
       }
     }
   }

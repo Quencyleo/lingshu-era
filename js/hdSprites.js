@@ -5,6 +5,7 @@ import { registerPortArt } from './portArt.js';
 import { registerLandscapeArt } from './landscapeArt.js';
 import { registerWildlifeArt } from './wildlifeArt.js';
 import { registerProduceArt } from './produceArt.js';
+import { registerMeadowArt } from './meadowArt.js';
 // 《灵枢纪元》v6.0.0 Milestone 2B —— 2x 高密像素（64×64 ~ 128×152）2.5D 立体建筑、动态自动化、分层林木与植物级作物引擎
 // 彻底终结“格子上贴张纸”与放大模糊感：
 //   · 所有立式机械与房屋采用 64×88 / 64×96 / 128×152 离屏高密画布，带 drawW / drawH 向上自然探出格子顶部 12~18px！
@@ -584,66 +585,10 @@ export function registerHdSprites(bank) {
   };
 
   // -------------------------------------------------------------------------
-  // 5A) 64×64 无接缝宋韵青玉草甸 (grass_0..7)、2.5D 杉木浮桥 (bridge) 与弧形鹅卵石河岸/浪沫
+  // 5A) 64×64 无接缝宋韵青玉草甸与石板道、2.5D 杉木浮桥 (bridge) 与弧形鹅卵石河岸/浪沫
   // -------------------------------------------------------------------------
   if (bank.tiles) {
-    const G_BASE = '#517a54';
-    const G_SUB  = '#4a714d';
-    const G_DEEP = '#416544';
-    const G_MID  = '#5a855b';
-    const G_HI   = '#6c986a';
-    const G_TIP  = '#85b07e';
-    const G_ROOT = '#3a5a3d';
-
-    for (let v = 0; v < 8; v++) {
-      bank.tiles[`grass_${v}`] = makeSeamlessHd64((ctx) => {
-        r(ctx, 0, 0, 64, 64, G_BASE);
-        // 柔和有机微苔藓/草坡缓变斑块（严禁贴边以免出现格线！）
-        const p1x = 16 + ((v * 11) % 30);
-        const p1y = 16 + ((v * 17) % 30);
-        disc(ctx, p1x, p1y, 11, 7, v % 2 === 0 ? G_MID : G_SUB);
-        const p2x = 18 + ((v * 23 + 13) % 28);
-        const p2y = 18 + ((v * 13 + 9) % 28);
-        disc(ctx, p2x, p2y, 9, 5.5, v % 3 === 0 ? G_SUB : G_MID);
-        // 细密 1px 宋画手绘草丝微肌理（低对比、高雅克制，绝无 2×2 粗黑块）
-        for (let y = 1; y < 63; y += 2) {
-          for (let x = 1; x < 63; x += 2) {
-            const h = pxHash(x, y, v * 53 + 7);
-            if (h < 0.09) r(ctx, x, y, 2, 1, G_SUB);
-            else if (h < 0.13) r(ctx, x, y, 1, 1, G_DEEP);
-            else if (h > 0.90) r(ctx, x, y, 2, 1, G_MID);
-          }
-        }
-        // 3~4 簇纤细 2× HD 三叶柔草簇（1px 弧形叶尖 + 根部淡影）
-        const tuftCount = 3 + (v % 2);
-        for (let t = 0; t < tuftCount; t++) {
-          const tx = 8 + Math.floor(pxHash(t * 7, v, 31) * 46);
-          const ty = 10 + Math.floor(pxHash(t * 11, v, 59) * 44);
-          r(ctx, tx - 1, ty + 3, 6, 1, G_ROOT);
-          // 左斜草叶
-          r(ctx, tx, ty + 1, 1, 2, G_MID);
-          r(ctx, tx - 1, ty, 1, 1, G_HI);
-          // 中竖主草叶
-          r(ctx, tx + 2, ty - 1, 1, 4, G_HI);
-          r(ctx, tx + 2, ty - 2, 1, 1, G_TIP);
-          // 右斜草叶
-          r(ctx, tx + 4, ty + 1, 1, 2, G_MID);
-          r(ctx, tx + 5, ty, 1, 1, G_HI);
-        }
-        // 仅部分变体点缀 1~2 朵极雅致微型白/鹅黄/淡青小山花或青石子
-        if (v === 2 || v === 5) {
-          const fx = v === 2 ? 42 : 18;
-          const fy = v === 2 ? 22 : 44;
-          r(ctx, fx, fy + 2, 2, 1, G_ROOT);
-          r(ctx, fx - 1, fy, 3, 1, '#f4f0dc');
-          r(ctx, fx, fy - 1, 1, 3, '#f4f0dc');
-          r(ctx, fx, fy, 1, 1, v === 2 ? '#e9c46a' : '#9ee5d2');
-        } else if (v === 7) {
-          r(ctx, 36, 38, 3, 2, '#62736d');
-          r(ctx, 36, 38, 2, 1, '#8fa19a');
-        }
-      });
-    }
+    registerMeadowArt(bank);
 
     // 2.5D 宋风古杉木栈桥 (64×64 -> 32×32)
     bank.tiles.bridge = makeSeamlessHd64((ctx) => {

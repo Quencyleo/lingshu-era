@@ -2,7 +2,7 @@
 // ---------------------------------------------------------------------------------
 // · getRoomState(world, tx, ty)：依据山顶覆岩 (overheadMountain)、四周山体隔音保温、
 //   邻近晶脉 (crystal_seam)/水源/地脉共鸣炉 (resonance_furnace) 实时计算洞府共鸣度与增益
-// · toggleFurnaceMode(game, tx, ty)：静默降扰动 ↔ 超频提速 +45%（升流域扰动）双态切换
+// · toggleFurnaceMode(game, tx, ty)：静默降扰动 双向 超频提速 +45%（升流域扰动）双态切换
 // · startMountainAscension(game, discipleId)：门人于亲手凿出的山腹洞府开启破境大典，
 //   结合洞府共鸣度大幅提升突破品质并永久赐予「山魂铭器」光环！
 // ---------------------------------------------------------------------------------
@@ -19,7 +19,7 @@ export const FURNACE_MODES = Object.freeze({
   quiet: Object.freeze({
     id: 'quiet',
     name: '静默调和态',
-    icon: '🕯️',
+    icon: '灯',
     speedMult: 1.0,
     disturbancePerSec: -0.45,
     desc: '低鸣稳炼，温和安抚所属流域山灵并缓慢涵养地脉灵气。',
@@ -27,7 +27,7 @@ export const FURNACE_MODES = Object.freeze({
   overclock: Object.freeze({
     id: 'overclock',
     name: '地脉超频态',
-    icon: '🔥',
+    icon: '火',
     speedMult: 1.45,
     disturbancePerSec: 1.8,
     desc: '强抽地脉灵压令冶炼提速 +45%（高共鸣洞府更有双倍精材暴击），但会显著升高所属流域扰动！',
@@ -564,7 +564,7 @@ export function startMountainAscension(game, discipleId = null, opts = null) {
     disciple.x = standSpot.x;
     disciple.y = standSpot.y;
     game.spawnParticles?.(disciple.x, disciple.y, '#38f9d7', 20);
-    game.spawnFloat?.(disciple.x, disciple.y - 16, `✨ ${title}！`, '#fde68a');
+    game.spawnFloat?.(disciple.x, disciple.y - 16, `${title}！`, '#fde68a');
   }
 
   if (!game.stats || typeof game.stats !== 'object') game.stats = {};
@@ -598,15 +598,15 @@ export function startMountainAscension(game, discipleId = null, opts = null) {
   try {
     Kinship.appendSectChronicle?.(game, {
       category: 'cultivation',
-      icon: '🏔️',
+      icon: '峰',
       title: `洞府破境·${disciple.name}`,
       text: `${disciple.name}于亲手凿就的【${room.tierName}】（共鸣 ${room.score}）中破境功成，品质 ${quality}，得赐永久光环「${title}」！`,
     });
   } catch (_) {}
 
   game.audio?.play?.('gong');
-  game.toast?.(`🏔️ 【${disciple.name}】在${room.tierName}破境大成（品质 ${quality}），获赐永久光环「${title}」！`, 'good');
-  game.addLog?.(`🏔️ 洞府破境：${disciple.name}借${room.tierName}(共鸣${room.score})灵脉破境，得【${title}】！`, 'gold');
+  game.toast?.(`【${disciple.name}】在${room.tierName}破境大成（品质 ${quality}），获赐永久光环「${title}」！`, 'good');
+  game.addLog?.(`洞府破境：${disciple.name}借${room.tierName}(共鸣${room.score})灵脉破境，得【${title}】！`, 'gold');
 
   return {
     ok: true,

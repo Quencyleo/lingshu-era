@@ -260,7 +260,7 @@ export function sanitizeCustomBlueprint(bp, fallbackName = '自定义产线') {
     `bp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     48
   );
-  const cleanIcon = _cleanText(typeof bp.icon === 'string' ? bp.icon : '', '📐', 4);
+  const cleanIcon = _cleanText(typeof bp.icon === 'string' ? bp.icon : '', '尺', 4);
   const createdAtRaw = Number(bp.createdAt);
 
   const sanitized = {
@@ -741,8 +741,8 @@ export function placeCustomBlueprint(game, bpOrId, tx, ty) {
   game.stats.buildingsPlaced = (game.stats.buildingsPlaced || 0) + placed;
   game.audio?.play?.('build');
   const modeHint = blueprints > 0 ? `（含 ${blueprints} 座施工蓝图，门人正赶来营造！）` : '（已全线落地就位！）';
-  game.spawnFloat?.(Math.floor(tx) * TILE_SIZE + 16, Math.floor(ty) * TILE_SIZE - 12, `📐 ${bp.name}`, '#38f9d7');
-  game.toast?.(`📐 铺设自定义蓝图【${bp.name}】成功！${modeHint}`, 'good');
+  game.spawnFloat?.(Math.floor(tx) * TILE_SIZE + 16, Math.floor(ty) * TILE_SIZE - 12, `${bp.name}`, '#38f9d7');
+  game.toast?.(`铺设自定义蓝图【${bp.name}】成功！${modeHint}`, 'good');
   game.addLog?.(`天工蓝图：铺设【${bp.name}】（${placed} 座建筑）${modeHint}`, 'good');
   return { ok: true, placed, blueprints, blueprint: bp };
 }
@@ -781,7 +781,7 @@ export function saveCustomBlueprint(game, bp) {
   }
 
   game.customBlueprints = next;
-  game.toast?.(`📐 已收藏自定义蓝图【${clean.name}】（${clean.items.length} 座设施）！`, 'good');
+  game.toast?.(`已收藏自定义蓝图【${clean.name}】（${clean.items.length} 座设施）！`, 'good');
   return clean;
 }
 

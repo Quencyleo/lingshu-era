@@ -1905,7 +1905,7 @@ export function updateFactory(game, dt, snapshot = null) {
     const row = {
       id,
       name: itemDef?.name || id,
-      icon: itemDef?.icon || '📦',
+      icon: itemDef?.icon || '箱',
       prodPerMin,
       consPerMin,
       netPerMin,
@@ -1940,7 +1940,7 @@ export function updateFactory(game, dt, snapshot = null) {
         wy: t.y * TILE_SIZE + 16,
         buildingId: b.id,
         name: def?.name || b.id,
-        icon: def?.icon || '⚙️',
+        icon: def?.icon || '工',
         status: st,
         reason: STATUS_REASON[st],
       });
@@ -2704,7 +2704,7 @@ const RAW_FACTORY_STAMPS = [
   {
     id: 'stamp_iron_line',
     name: '精铁自动冶炼线',
-    icon: '⚙️',
+    icon: '工',
     desc: '风雷电桩 + 钻机 + 2段传送带 + 符篆熔炉 + 传送带 + 储物枢纽（对准矿脉一键成线！）',
     reqTech: 'steam_runes',
     width: 6,
@@ -2722,7 +2722,7 @@ const RAW_FACTORY_STAMPS = [
   {
     id: 'stamp_ammo_line',
     name: '灵能军备产线',
-    icon: '🔫',
+    icon: '枪',
     desc: '风雷电桩 + 熔炉 + 传送带 + 灵能弹药/军备装配机 + 传送带 + 储物枢纽',
     reqTech: 'electric_qi',
     width: 5,
@@ -2739,7 +2739,7 @@ const RAW_FACTORY_STAMPS = [
   {
     id: 'stamp_battery_line',
     name: '芯片电池高压产线',
-    icon: '🔋',
+    icon: '能',
     desc: '光伏八卦灵阵 + 熔炉 + 传送带 + 聚灵电池装配机 + 传送带 + 储物枢纽',
     reqTech: 'electric_qi',
     width: 5,
@@ -2778,22 +2778,22 @@ export function placeFactoryStamp(game, stampId, tx, ty) {
   const devBypass = !!(game._devGodMode || game._devUnlocked);
   if (!devBypass) {
     if (typeof game.isUnlocked === 'function' && !canUseFactory(game)) {
-      game.toast?.(`🔒 尚未解锁天工产线权限，暂不可铺设【${stamp.name}】！`, 'warn');
+      game.toast?.(`尚未解锁天工产线权限，暂不可铺设【${stamp.name}】！`, 'warn');
       return { ok: false, reason: '尚未解锁工业产线权限' };
     }
     if (stamp.reqTech && typeof game.hasTech === 'function' && !game.hasTech(stamp.reqTech)) {
-      game.toast?.(`🔒 【${stamp.name}】需先研究前置科技！`, 'warn');
+      game.toast?.(`【${stamp.name}】需先研究前置科技！`, 'warn');
       return { ok: false, reason: `尚未研究前置科技（${stamp.name}）` };
     }
     for (const it of stamp.items) {
       const bDef = BUILDINGS[it.id];
       if (!bDef) continue;
       if (bDef.minUnlock && typeof game.isUnlocked === 'function' && !game.isUnlocked(bDef.minUnlock)) {
-        game.toast?.(`🔒 【${stamp.name}】含尚未解锁建筑（${bDef.name}），请先推进宗门历程！`, 'warn');
+        game.toast?.(`【${stamp.name}】含尚未解锁建筑（${bDef.name}），请先推进宗门历程！`, 'warn');
         return { ok: false, reason: `尚未解锁建筑权限（${bDef.name}）` };
       }
       if (bDef.reqTech && typeof game.hasTech === 'function' && !game.hasTech(bDef.reqTech)) {
-        game.toast?.(`🔒 【${stamp.name}】需先研究前置科技（${bDef.name}）！`, 'warn');
+        game.toast?.(`【${stamp.name}】需先研究前置科技（${bDef.name}）！`, 'warn');
         return { ok: false, reason: `尚未研究前置科技（${bDef.name}）` };
       }
     }
@@ -2922,7 +2922,7 @@ export function placeFactoryStamp(game, stampId, tx, ty) {
   game.audio?.play?.('build');
   const modeHint = blueprints > 0 ? `（含 ${blueprints} 座施工蓝图，门人正赶来营造！）` : '（已全线通电待产！）';
   game.spawnFloat?.(tx * TILE_SIZE + 16, ty * TILE_SIZE - 12, `落图 · ${stamp.name}`, '#38f9d7');
-  game.toast?.(`📐 一键铺设【${stamp.name}】成功！${modeHint}`, 'good');
+  game.toast?.(`一键铺设【${stamp.name}】成功！${modeHint}`, 'good');
   game.addLog?.(`天工速建：一键铺设【${stamp.name}】(${placed} 座设施)${modeHint}`, 'good');
   return { ok: true, placed, blueprints, stamp };
 }

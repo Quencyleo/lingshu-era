@@ -11,6 +11,7 @@ import {
   getBuildingAnchorTile, removeMultiTileBuilding, recomputeMultiBlockStructures,
   SAFE_ZONE_RADIUS_TILES, getSafeZoneCenter, isInSafeZone
 } from './world.js';
+import { watchProtection } from './nightWatch.js';
 import { withdrawInvadingProbeOnRescue, guardProbeSite } from './raidDirector.js';
 import { concedeBreachedPassOnRescue } from './passSiege.js';
 import { openNpcDialogue } from './portraits.js';
@@ -591,7 +592,7 @@ export function enterPlayerDownedState(game, sourceLabel = '') {
   game.effects?.push?.({ type: 'downed_sos', x: p.x, y: p.y, radius: 76, life: 0.85, maxLife: 0.85, color: '#ef4444' });
   game.spawnParticles?.(p.x, p.y, '#ef4444', 12, { gravity: 180, vyBias: -60 });
   game.spawnFloat?.(p.x, p.y - 26, '重伤倒地！等待救援', '#ef4444');
-  game.toast?.('🆘 重伤倒地（25秒）！可慢爬避险，等待队友靠近按 [F] 救援！', 'warn');
+  game.toast?.('重伤倒地（25秒）！可慢爬避险，等待队友靠近按 [F] 救援！', 'warn');
   try {
     game._onPlayerDownedForCoop?.(p, { downedTimer: p.downedTimer, source: sourceLabel });
   } catch (_) {}
@@ -618,7 +619,7 @@ export function revivePlayer(game, rescuerName = '仙友', opts = null) {
   game.spawnParticles?.(p.x, p.y - 6, '#4ade80', 18, { gravity: 150, vyBias: -95 });
   game.spawnParticles?.(p.x, p.y - 6, '#fde047', 10, { gravity: 130, vyBias: -85 });
   game.spawnFloat?.(p.x, p.y - 30, `${who} 扶起了你！`, '#4ade80');
-  game.toast?.(`💚 【${who}】将你拉起！恢复 50% 气血并获 2 秒无敌！`, 'good');
+  game.toast?.(`【${who}】将你拉起！恢复 50% 气血并获 2 秒无敌！`, 'good');
   try {
     game._onPlayerRevivedForCoop?.(p, who);
   } catch (_) {}
@@ -1128,10 +1129,10 @@ const FALLBACK_SKILL_SCROLLS = {
 };
 
 const FALLBACK_ELDER_TITLES = {
-  grand_elder:    { id: 'grand_elder',    name: '大长老',   icon: '👑', desc: '全宗门心情与科研 +15%' },
-  alchemy_elder:  { id: 'alchemy_elder',  name: '丹堂长老', icon: '⚗️', desc: '炼丹与灵田产出 +25%' },
-  tiangong_elder: { id: 'tiangong_elder', name: '天工堂主', icon: '⚙️', desc: '自动化产线速度 +25%' },
-  war_elder:      { id: 'war_elder',      name: '护法神将', icon: '⚔️', desc: '全军攻防 +20%' },
+  grand_elder:    { id: 'grand_elder',    name: '大长老',   icon: '王', desc: '全宗门心情与科研 +15%' },
+  alchemy_elder:  { id: 'alchemy_elder',  name: '丹堂长老', icon: '丹', desc: '炼丹与灵田产出 +25%' },
+  tiangong_elder: { id: 'tiangong_elder', name: '天工堂主', icon: '工', desc: '自动化产线速度 +25%' },
+  war_elder:      { id: 'war_elder',      name: '护法神将', icon: '战', desc: '全军攻防 +20%' },
 };
 
 const FALLBACK_REFORGE_MULT = {
@@ -1641,8 +1642,8 @@ export function spawnGuardianBoss(game, guardianId, opts = {}) {
   game.effects?.push?.({ type: 'shockwave', x: boss.x, y: boss.y, radius: 190, life: 0.7, maxLife: 0.7, color: gDef.color });
   game.spawnParticles?.(boss.x, boss.y, gDef.color, 26);
   game.spawnFloat?.(boss.x, boss.y - 36, `${gDef.name}苏醒！`, gDef.color);
-  game.toast?.(`🏔️ 地脉震鸣！【${gDef.name}】已在流域关外现身！可迎战或于星图抉择安抚/缔约！`, 'warn');
-  game.addLog?.(`🏔️ 太古守护山灵【${gDef.name}】受地脉扰动苏醒于山谷外围。`, 'warn');
+  game.toast?.(`地脉震鸣！【${gDef.name}】已在流域关外现身！可迎战或于星图抉择安抚/缔约！`, 'warn');
+  game.addLog?.(`太古守护山灵【${gDef.name}】受地脉扰动苏醒于山谷外围。`, 'warn');
   return boss;
 }
 
@@ -3222,7 +3223,7 @@ export function updatePlayer(game, dt) {
       downedTimedOut = true;
     }
   }
-  // ⚡ 天工超频状态与散热冷却倒计时
+  //  天工超频状态与散热冷却倒计时
   if ((game.overclockTimer || 0) > 0) {
     game.overclockTimer = Math.max(0, game.overclockTimer - dt);
     if (Math.random() < dt * 7) {
@@ -3232,7 +3233,7 @@ export function updatePlayer(game, dt) {
       game.overclockHeatTimer = 4.0;
       game.overclockCooldown = Math.max(game.overclockCooldown || 0, 4.0);
       game.spawnFloat?.(p.x, p.y - 24, '超频散热 (4s)', '#94a3b8');
-      game.toast?.('💨 天工超频结束，进入 4 秒温和散热冷却。');
+      game.toast?.('天工超频结束，进入 4 秒温和散热冷却。');
     }
   }
   if ((game.overclockCooldown || 0) > 0) {
@@ -3487,7 +3488,7 @@ export function updatePlayer(game, dt) {
           game.noiseLevel = Math.min(100, game.noiseLevel + 14);
           if (p._ruinWakeCd <= 0) {
             p._ruinWakeCd = 10;
-            game.toast('⚠️ 奔跑脚步声惊醒了废墟内的魔尸！按住 Shift 潜行可静默搜刮！', 'warn');
+            game.toast('奔跑脚步声惊醒了废墟内的魔尸！按住 Shift 潜行可静默搜刮！', 'warn');
           }
         }
       }
@@ -3741,7 +3742,7 @@ function getCompletedBondOathList(game) {
   return out;
 }
 
-// ⚔️ 同心合剑实战技：拥有誓约伙伴时，掌门三连斩或血月决战共鸣触发双剑合璧金红剑气纵横斩！
+//  同心合剑实战技：拥有誓约伙伴时，掌门三连斩或血月决战共鸣触发双剑合璧金红剑气纵横斩！
 function triggerOathSynchronizedSlash(game, angle, stats, opts = {}) {
   const p = game?.player;
   if (!p) return false;
@@ -4051,7 +4052,7 @@ export function playerAttack(game, worldX, worldY) {
         if (damageHostileBuildingNear(game, hx, hy, Math.round(stats.dmg * 1.25 * comboMult * pierceSiegeMult))) break;
       }
     }
-    // ⚔️ 同心合剑：拥有誓约伙伴时，掌门连续挥剑至第 3 段斩自动触发双剑合璧金红剑气纵横斩！
+    //  同心合剑：拥有誓约伙伴时，掌门连续挥剑至第 3 段斩自动触发双剑合璧金红剑气纵横斩！
     if (isFinisher && !game._oathResonanceReady && (p._oathSwordCd || 0) <= 0 && getCompletedBondOathList(game).length > 0) {
       p._oathSwordCd = 3.2;
       triggerOathSynchronizedSlash(game, angle, stats, { isBloodResonance: false });
@@ -4067,7 +4068,7 @@ export function playerAttack(game, worldX, worldY) {
         RealmPowers.onPlayerAttackWorldBreak(game, breakX, breakY, angle, Math.round(stats.dmg * comboMult), true);
       }
     }
-    // 🗡️ 肉鸽赐福【剑气三裂 triple_blade】：近战挥剑额外释放三道青金扇形剑气！
+    //  肉鸽赐福【剑气三裂 triple_blade】：近战挥剑额外释放三道青金扇形剑气！
     if (bMods.tripleBlade > 0) {
       const affixSnap = Array.from(affixes);
       const bladeDmg = Math.max(10, Math.round(stats.dmg * 0.58 * comboMult));
@@ -4247,7 +4248,7 @@ export function playerAttack(game, worldX, worldY) {
   if (typeof LivingWorld.triggerRealmLeftClickEvolutions === 'function') {
     LivingWorld.triggerRealmLeftClickEvolutions(game, worldX, worldY, angle, stats.dmg);
   }
-  // ⚔️ 血月誓约共鸣态 (game._oathResonanceReady)：掌门挥剑/出招即刻引动双剑合璧金红破军剑气！
+  //  血月誓约共鸣态 (game._oathResonanceReady)：掌门挥剑/出招即刻引动双剑合璧金红破军剑气！
   if (game._oathResonanceReady && (p._oathResonancePulseCd || 0) <= 0) {
     p._oathResonancePulseCd = 1.8;
     triggerOathSynchronizedSlash(game, angle, stats, { isBloodResonance: true });
@@ -4355,7 +4356,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     game.spawnFloat(p.x, p.y - 26, `回春太极阵 +${healP}气血`, '#69db7c');
   } else if (scrollId === 'scroll_lightning') {
     game.audio.play('lightning');
-    // 💚+⚡ 元素连招【雷霆护盾】：回春阵存在期间施放雷法，为掌门与友军附加 +65 雷霆护盾！
+    // 气+雷 元素连招【雷霆护盾】：回春阵存在期间施放雷法，为掌门与友军附加 +65 雷霆护盾！
     triggerThunderShieldCombo(game);
     const targets = enemies
       .filter(e => e.hp > 0 && Math.hypot(e.x - txRaw, e.y - tyRaw) <= 380)
@@ -4443,7 +4444,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
 }
 
 // =========================================================================
-// 三大修仙元素法术连招 + ⚡ 天工超频 (triggerTechOverclock)
+// 三大修仙元素法术连招 +  天工超频 (triggerTechOverclock)
 // =========================================================================
 function triggerFireLightningCombo(game, centerEn, baseDmg) {
   if (!game || !centerEn || (centerEn._fireLightCd || 0) > 0) return false;
@@ -4500,16 +4501,16 @@ function triggerThunderShieldCombo(game) {
 export function triggerTechOverclock(game) {
   if (!game?.player) return { ok: false, reason: '未初始化' };
   if ((game.overclockTimer || 0) > 0) {
-    game.toast?.(`⚡ 天工超频正在全功率运转中（剩余 ${game.overclockTimer.toFixed(1)}s）！`, 'good');
+    game.toast?.(`天工超频正在全功率运转中（剩余 ${game.overclockTimer.toFixed(1)}s）！`, 'good');
     return { ok: false, reason: 'active' };
   }
   if ((game.overclockCooldown || 0) > 0) {
-    game.toast?.(`💨 天工超频散热中（还需 ${Math.ceil(game.overclockCooldown)} 秒）`, 'warn');
+    game.toast?.(`天工超频散热中（还需 ${Math.ceil(game.overclockCooldown)} 秒）`, 'warn');
     return { ok: false, reason: 'cooldown' };
   }
   if (!game._devGodMode) {
     if ((game.inv?.battery || 0) < 1) {
-      game.toast?.('⚡ 启动【天工超频】需消耗 1 颗【聚灵电池】！请在天工产线或工坊制造。', 'warn');
+      game.toast?.('启动【天工超频】需消耗 1 颗【聚灵电池】！请在天工产线或工坊制造。', 'warn');
       return { ok: false, reason: 'no_battery' };
     }
     game.inv.battery -= 1;
@@ -4527,7 +4528,7 @@ export function triggerTechOverclock(game) {
   game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 100, life: 0.36, maxLife: 0.36, color: '#fde047' });
   game.spawnParticles?.(p.x, p.y, '#38f9d7', 22);
   game.spawnFloat?.(p.x, p.y - 32, '天工超频·全火力暴走！', '#38f9d7');
-  game.toast?.('⚡ 天工超频启动（8秒）：攻速+35% · 技能与炮塔+40% · 元素连招+50% · 暴击+15%！', 'good');
+  game.toast?.('天工超频启动（8秒）：攻速+35% · 技能与炮塔+40% · 元素连招+50% · 暴击+15%！', 'good');
   game.addLog?.('消耗 1 颗聚灵电池激活【天工超频】，8 秒内全火力增幅爆发！', 'gold');
   return { ok: true, duration: 8.0, cooldown: 14.0 };
 }
@@ -4698,7 +4699,7 @@ export function playerQiDash(game, worldX, worldY) {
   const dashAffixSnap = Array.from(stats.affixState?.activeAffixes || []);
   const startDashX = p.x, startDashY = p.y;
 
-  // 🚀 肉鸽赐福【闪避留雷 dash_mine】：闪避起手于原地布设高爆灵能地雷，敌人踏入或超时即爆！
+  //  肉鸽赐福【闪避留雷 dash_mine】：闪避起手于原地布设高爆灵能地雷，敌人踏入或超时即爆！
   if (bMods.dashMine > 0) {
     if (!Array.isArray(game.dashMines)) game.dashMines = [];
     game.dashMines.push({
@@ -4771,7 +4772,7 @@ export function playerQiDash(game, worldX, worldY) {
     });
   }
 
-  // ⚔️+💨 元素连招【剑雨回斩】：释放青冥剑雨诀后 4.5 秒（模拟时钟，暂停绝不吞连招！）内冲刺，自动召回 6 道青冥剑影二次穿透斩击！
+  // 战+气 元素连招【剑雨回斩】：释放青冥剑雨诀后 4.5 秒（模拟时钟，暂停绝不吞连招！）内冲刺，自动召回 6 道青冥剑影二次穿透斩击！
   const simNow = (typeof game.simElapsed === 'number') ? game.simElapsed : (game.elapsed || 0);
   const rainWindowOk = (game.swordRainWindow || 0) > 0
     || (typeof game.lastSwordRainAt === 'number' && (simNow - game.lastSwordRainAt) >= 0 && (simNow - game.lastSwordRainAt) <= 4.5);
@@ -4831,7 +4832,7 @@ export function triggerBeastSkill(game) {
   }
 
   if ((p.beastSkillCd || 0) > 0) {
-    game.toast(`🐉 灵兽绝技冷却中 (${p.beastSkillCd.toFixed(1)}秒)`, 'warn');
+    game.toast(`灵兽绝技冷却中 (${p.beastSkillCd.toFixed(1)}秒)`, 'warn');
     return false;
   }
   if (p.qi < 15) {
@@ -4855,7 +4856,7 @@ export function triggerBeastSkill(game) {
   const oy = p.mountId === beast.id ? p.y : beast.y;
 
   if (beast.speciesId === 'thunder_tiger') {
-    // 雷霆白虎：奔雷突袭 AOE（可触发 🔥+⚡ 雷火爆燃 与 💚+⚡ 雷霆护盾！）
+    // 雷霆白虎：奔雷突袭 AOE（可触发 火+雷 雷火爆燃 与 气+雷 雷霆护盾！）
     p.beastSkillCd = 6.0;
     triggerThunderShieldCombo(game);
     const startX = ox, startY = oy;
@@ -4880,7 +4881,7 @@ export function triggerBeastSkill(game) {
     }
     game.spawnParticles(lx, ly, '#facc15', 20);
     game.audio.play('dash');
-    game.toast(`⚡【${sp.name}·雷霆奔袭】电闪突进并降下范围雷暴！`, 'good');
+    game.toast(`【${sp.name}·雷霆奔袭】电闪突进并降下范围雷暴！`, 'good');
   } else if (beast.speciesId === 'azure_phoenix') {
     // 青鸾灵鹤：罡风裂空波
     p.beastSkillCd = 5.5;
@@ -4913,7 +4914,7 @@ export function triggerBeastSkill(game) {
     game.effects.push({ type: 'shockwave', x: ox, y: oy, radius: 165, life: 0.42, maxLife: 0.42, color: '#38f9d7' });
     game.spawnParticles(ox, oy, '#38f9d7', 18);
     game.audio.play('magic');
-    game.toast(`🌪️【${sp.name}·青鸾罡风波】七道翡翠风刃席卷战场！`, 'good');
+    game.toast(`【${sp.name}·青鸾罡风波】七道翡翠风刃席卷战场！`, 'good');
   } else if (beast.speciesId === 'xuanwu') {
     // 玄武岩龟：不动堡垒护盾 + 震地猛击
     p.beastSkillCd = 8.0;
@@ -4941,7 +4942,7 @@ export function triggerBeastSkill(game) {
     game.spawnParticles(ox, oy, '#5fa886', 22);
     game.spawnFloat(p.x, p.y - 26, '+100 玄武护盾', '#5fa886');
     game.audio.play('gong');
-    game.toast(`🛡️【${sp.name}·玄武堡垒震击】获得 100 护盾并震退群敌！`, 'good');
+    game.toast(`【${sp.name}·玄武堡垒震击】获得 100 护盾并震退群敌！`, 'good');
   } else if (beast.speciesId === 'spirit_stag') {
     // 九色灵鹿：自然回春甘露 + 踏风加速
     p.beastSkillCd = 7.0;
@@ -4967,7 +4968,7 @@ export function triggerBeastSkill(game) {
     game.spawnParticles(ox, oy, '#7ee8fa', 22);
     game.spawnFloat(p.x, p.y - 26, `+${healAmt} 气血 · 疾风加速`, '#69db7c');
     game.audio.play('harvest');
-    game.toast(`🦌【${sp.name}·甘露回春】恢复全员气血道心，移速提升 40%！`, 'good');
+    game.toast(`【${sp.name}·甘露回春】恢复全员气血道心，移速提升 40%！`, 'good');
   } else if (beast.speciesId === 'armored_ox') {
     // 玄铁蛮牛：裂地眩晕震波
     p.beastSkillCd = 6.5;
@@ -4989,7 +4990,7 @@ export function triggerBeastSkill(game) {
     game.effects.push({ type: 'shockwave', x: ox, y: oy, radius: 195, life: 0.5, maxLife: 0.5, color: '#cbd5e1' });
     game.spawnParticles(ox, oy, '#cbd5e1', 24);
     game.audio.play('hit');
-    game.toast(`🐃【${sp.name}·撼地震波】震晕大范围敌军！`, 'good');
+    game.toast(`【${sp.name}·撼地震波】震晕大范围敌军！`, 'good');
   } else {
     // 机甲麒麟 (mecha_qilin)：三联量子等离子光束
     p.beastSkillCd = 5.5;
@@ -5029,7 +5030,7 @@ export function triggerBeastSkill(game) {
     game.effects.push({ type: 'shockwave', x: ox, y: oy, radius: 130, life: 0.4, maxLife: 0.4, color: '#e9c46a' });
     game.spawnParticles(ox, oy, '#e9c46a', 24);
     game.audio.play('gong');
-    game.toast(`🐉【${sp.name}·三联等离子光束】毁灭激光贯穿战场！`, 'good');
+    game.toast(`【${sp.name}·三联等离子光束】毁灭激光贯穿战场！`, 'good');
   }
 
   return true;
@@ -5292,10 +5293,10 @@ export function giftDisciple(game, discipleOrId, itemId) {
     const scDef = CFG.SKILL_SCROLLS?.[scrollReward] || FALLBACK_SKILL_SCROLLS[scrollReward];
     game.addItem(scrollReward, 1);
     game.audio?.play?.('gong');
-    game.toast(`❤️ 与【${d.name}】情谊深厚（好感 ${d.affinity}），回赠秘传卷轴【${scDef?.name || scrollReward}】！`, 'good');
+    game.toast(`与【${d.name}】情谊深厚（好感 ${d.affinity}），回赠秘传卷轴【${scDef?.name || scrollReward}】！`, 'good');
     game.addLog(`【门人羁绊】${d.name} 感念掌门厚恩，献上私藏功法卷轴【${scDef?.name || scrollReward}】！`, 'gold');
   } else {
-    game.toast(`🎁 向【${d.name}】赠送【${itemDef.name || itemId}】，好感 +${gain}（当前 ${d.affinity}/100）！`, 'good');
+    game.toast(`向【${d.name}】赠送【${itemDef.name || itemId}】，好感 +${gain}（当前 ${d.affinity}/100）！`, 'good');
   }
   return { ok: true, affinity: d.affinity, gain, scrollReward };
 }
@@ -5330,7 +5331,7 @@ export function appointElder(game, discipleOrId, titleId) {
     game.spawnParticles(d.x, d.y - 10, '#e9c46a', 12);
     game.spawnFloat(d.x, d.y - 26, `${tDef.name}`, '#e9c46a');
   }
-  game.toast(`👑 册封【${d.name}】为【${tDef.name}】！${tDef.desc || ''}`, 'good');
+  game.toast(`册封【${d.name}】为【${tDef.name}】！${tDef.desc || ''}`, 'good');
   game.addLog(`宗门大典：掌门册封【${d.name}】担任【${tDef.name}】（${tDef.desc || '护佑宗门'}）！`, 'gold');
   return true;
 }
@@ -5376,7 +5377,7 @@ export function lootTombChest(game, tile) {
   game.spawnParticles(wx, wy, '#e9c46a', 20, { gravity: 180, vyBias: -100 });
   game.spawnFloat(wx, wy - 18, `${scDef?.name || '秘宝'} +${credits}币`, '#e9c46a');
   game.audio?.play?.('achievement');
-  game.toast(`📦 开启【${chamberName}·上古金箱】！获【${scDef?.name || scId}】、玄晶龙鳞×${scales}、虚空结晶×${voids}、${credits}灵币${daoTxt}！`, 'good');
+  game.toast(`开启【${chamberName}·上古金箱】！获【${scDef?.name || scId}】、玄晶龙鳞×${scales}、虚空结晶×${voids}、${credits}灵币${daoTxt}！`, 'good');
   game.addLog(`地宫探秘：开启【${chamberName}】上古金箱，斩获【${scDef?.name || scId}】与稀有古宝！`, 'gold');
   return true;
 }
@@ -5495,7 +5496,55 @@ function attackDiscipleEnemy(game, d, enemy, ranged, dmg, siegeMult) {
 }
 
 // 宗门门人自主 AI（战斗 + 疗伤玉床 + 演武桩 + 自动施工 + 自动修缮 + 农耕 + 科研 + 采伐 + 气泡语录 + 等级成长 + 顿悟）
+// 贴身优先，避免拿被墙挡住的敌人当靶子，让近旁的袭击者白打。
+function residentThreat(world, enemies, d, reach) {
+  let enemy = null, dist = reach;
+  for (const en of enemies) {
+    if (!en || !(en.hp > 0) || en._burrowed || en._riftDespawnPending || en.dropPodTimer > 0 ||
+        en.moraleFleeTimer > 0 || en._safeZoneRetreatTimer > 0) continue;
+    const range = Math.hypot(en.x - d.x, en.y - d.y);
+    if (range > dist || (!en.aggro && range > 48)) continue;
+    if (traceProjectileSegment(world, d.x, d.y, en.x, en.y).hit) continue;
+    enemy = en;
+    dist = range;
+  }
+  return enemy;
+}
+
+function mayRetreat(game, d) {
+  return game.activeLayer === 'surface' && (d.role === 'worker' || d.role === 'soldier')
+    && !d.drafted && !d.moveTarget && !d.holdPosition && !d.activeOrder && !d.siegeOrder && !d.tacticalOrder
+    && !d.downed && !d.isSiegeEngine
+    && !(d.role === 'soldier' && (game.squadOrder === 'hold' || game.squadOrder === 'charge'));
+}
+
+function evadeToShelter(game, world, d, enemy, step) {
+  const baseX = (world.spawnX - 3.5) * TILE_SIZE, baseY = (world.spawnY + 3.5) * TILE_SIZE;
+  const dist = Math.hypot(d.x - enemy.x, d.y - enemy.y);
+  const away = Math.atan2(d.y - enemy.y, d.x - enemy.x);
+  const home = Math.atan2(baseY - d.y, baseX - d.x);
+  if (dist > 108 && Math.cos(home - away) > -0.3) {
+    if (Math.hypot(baseX - d.x, baseY - d.y) > 40) stepToDuty(game, world, d, baseX, baseY, step);
+    return;
+  }
+  // 敌人截住回营方向时侧移，不穿墙，也不为了回固定休整点迎面撞上追兵。
+  let best = null, score = -Infinity;
+  for (const turn of [0, 1, -1, 2, -2, 3, -3]) {
+    const angle = away + turn * Math.PI / 6;
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    const rank = Math.cos(angle - home) + Math.cos(angle - away) * (dist < 45 ? 1.5 : 0.8);
+    if (rank <= score) continue;
+    const probe = Math.min(TILE_SIZE - 1, step + 14);
+    const tx = Math.floor((d.x + dx * probe) / TILE_SIZE), ty = Math.floor((d.y + dy * probe) / TILE_SIZE);
+    if (isTileBlocked(world, tx, ty, false, false, false)) continue;
+    score = rank;
+    best = { dx, dy };
+  }
+  if (best) moveEntity(world, d, best.dx * step, best.dy * step);
+}
+
 export function updateDisciples(game, dt) {
+  if (!hasSimulationAuthority(game)) return;
   const world = game.getCurrentWorld();
   const isSiege = game.activeLayer === 'siege';
   const enemies = game.getCurrentEnemies();
@@ -5560,6 +5609,12 @@ export function updateDisciples(game, dt) {
     const csMods = isPermDisciple ? ColonySim.getColonistModifiers(d) : { workSpeedMult: 1.0, moveMult: 1.0 };
     d.workTimer = Math.max(0, d.workTimer - dt * (csMods.workSpeedMult || 1.0));
     if (d.mentalBreak) {
+      const attacker = isPermDisciple && mayRetreat(game, d) && residentThreat(world, enemies, d, 196);
+      if (attacker) {
+        d.state = '惊慌避敌';
+        evadeToShelter(game, world, d, attacker, d.speed * dt);
+        continue;
+      }
       d.state = `崩溃·${d.mentalBreak.name}`;
       if (!d.bubble) d.bubble = { text: '心神烦乱，实在无心干活...', timer: 3.0 };
       const wanderAng = (game.elapsed * 0.7 + dIdx * 2.1) % (Math.PI * 2);
@@ -5682,7 +5737,7 @@ export function updateDisciples(game, dt) {
         gainDiscipleXp(game, d, 20);
         game.spawnParticles(d.x, d.y - 10, '#e9c46a', 14);
         game.spawnFloat(d.x, d.y - 26, `顿悟! +${sciBonus}科研 +${cultBonus}修为`, '#e9c46a');
-        game.toast(`✨ 门人【${d.name}】心境澄明触发【顿悟】！+${sciBonus} 科研 · +${cultBonus} 修为！`, 'good');
+        game.toast(`门人【${d.name}】心境澄明触发【顿悟】！+${sciBonus} 科研 · +${cultBonus} 修为！`, 'good');
         game.addLog(`【门人顿悟】${d.name}(Lv.${d.level}) 心情愉悦突发奇想，为宗门贡献 +${sciBonus} 悟道科研与 +${cultBonus} 修为！`, 'gold');
       }
     }
@@ -5757,6 +5812,29 @@ export function updateDisciples(game, dt) {
     }
 
     // 0b. v3.4.0 克制低心情停工散心（irritable_wander）：温和停工散步平复心境，绝不毁建筑或伤同门！
+    // 停工不等于站着挨打。退守时仍受原攻击冷却和弹药限制，不改手动命令、不丢弃货物。
+    const guardPriority = d.workPriorities?.guard ?? (d.jobs?.guard === false ? 0 : 1);
+    const regroup = SandboxFusion.shouldRegroupWorker(game, d);
+    const freeResident = isPermDisciple && mayRetreat(game, d);
+    const dry = isRangedUnit && d.usesArmoryAmmo && (d.loadout?.ammo || 0) < (d.ammoPerShot || 1);
+    const panic = d.mentalState?.active || d.assign?.hostResponse === 'flee';
+    const wounded = d.hp < d.maxHp * (d.state === '退守反击' ? 0.65 : d.role === 'worker' ? 0.45 : 0.30);
+    const withdraw = regroup || wounded || panic || dry || !guardPriority;
+    // 低优先级警卫只处理身边威胁，劳动者不会因全军冲锋而弃工追出十几格。
+    const patrolRange = d.role === 'worker' && guardPriority >= 3
+      ? Math.max(prefCombatRange, guardPriority === 3 ? 112 : 64) : Math.max(prefCombatRange, 220);
+    const attacker = freeResident && residentThreat(world, enemies, d, withdraw ? 268 : patrolRange);
+    if (attacker && (withdraw || attacker.primed)) {
+      d.state = panic ? '避敌脱身' : dry ? '空弹撤离' : '退守反击';
+      const dist = Math.hypot(attacker.x - d.x, attacker.y - d.y);
+      if (!panic && dist <= (dry || !guardPriority ? 44 : prefCombatRange)) {
+        attackDiscipleEnemy(game, d, attacker, isRangedUnit && !dry && guardPriority > 0,
+          dry || (!guardPriority && isRangedUnit) ? Math.max(1, Math.round(atkDmg * 0.5)) : atkDmg, siegeMult);
+      }
+      evadeToShelter(game, world, d, attacker, dSpeed * dt);
+      continue;
+    }
+
     if (!d.drafted && d.mentalState?.active) {
       d._aiTask = null;
       d.activeZoneTask = null;
@@ -5764,7 +5842,7 @@ export function updateDisciples(game, dt) {
       continue;
     }
 
-    if (SandboxFusion.shouldRegroupWorker(game, d)) {
+    if (regroup) {
       // 在原有自然疗伤期间退向内院，敌人不主动追杀入院伤员，流弹和范围技仍照常结算。
       if (d._aiTask) {
         SandboxFusion.releaseOwnerReservations(game, d.id);
@@ -5781,11 +5859,11 @@ export function updateDisciples(game, dt) {
     const squadMember = isSiege || d.drafted || d.role === 'soldier';
     const hold = d.holdPosition || order?.kind === 'hold' || (squadMember && !order && game.squadOrder === 'hold');
     const follow = order?.kind === 'follow' || (isSiege && !order && game.squadOrder === 'follow');
-    const guardEnabled = !!order || isSiege || d.drafted || (d.workPriorities ? d.workPriorities.guard > 0 : (d.jobs.guard || d.role === 'soldier'));
+    const guardEnabled = !!order || isSiege || d.drafted || (!d.moveTarget && guardPriority > 0);
     const aggroRange = hold || follow ? prefCombatRange : (isSiege || game.squadOrder === 'charge' || d.drafted) ? 560 : 220;
     const enemy = focus
       ? enemies.find(e => e.hp > 0 && (e === focus.enemy || e.id === focus.enemyId || e.netId === focus.enemyId))
-      : guardEnabled && findNearestEnemy(enemies, d.x, d.y, aggroRange);
+      : guardEnabled && (freeResident ? attacker : findNearestEnemy(enemies, d.x, d.y, aggroRange));
     if (focus && !enemy) {
       SiegeOrders.clearUnitOrders(d);
       continue;
@@ -5922,7 +6000,9 @@ export function updateDisciples(game, dt) {
               && Farming.discipleSeed(game, t, 'rice'))
           );
         case 'research':
-          return (prios.craft > 0 || (d.colonyWorkPriorities?.research || 0) > 0) && ResearchSystem.isResearchBenchId(t.building?.id) && !t.building.blueprint;
+          return (d.colonyWorkPriorities?.research ?? prios.craft) > 0 &&
+            !t.building?.blueprint && !t.building?.hostile &&
+            ResearchSystem.researchBenchStatus(game, t.building?.id).available;
         case 'mine':
           return prios.mine > 0 && (!!t.rock || !!t.resource) && !t.building;
         case 'chop':
@@ -6016,9 +6096,12 @@ export function updateDisciples(game, dt) {
           }
         }
 
+        // 未划区的门人只打理内院；远方旧庄园须由掌门亲探，远田可显式划区接管。
+        const inOutskirts = (t) => (t.x-world.spawnX)**2 + (t.y-world.spawnY)**2 <= 18**2;
         // (d) 通用灵田农耕 (farm — 尊重排水行 draining 与原子预定锁)
         if (prios.farm > 0) {
           const farmTile = findNearestTilledTask(world, d.x, d.y, 18, (t) =>
+            inOutskirts(t) && !isDutyDeferred(game,world,d,t) &&
             !SandboxFusion.isTargetReservedByOther(game, d.id, SandboxFusion.makeTaskTargetKey('farm', t.x, t.y)) && (
               (t.crop && t.crop.growth >= t.crop.maxGrowth) ||
               (t.tilled && !t.watered && !t.draining && t.crop) ||
@@ -6030,7 +6113,8 @@ export function updateDisciples(game, dt) {
         }
 
         // (e) 研习台/书院潜心科研（有激活课题时优先自动寻找匹配阶位的研究台入驻研习！）
-        const wantsResearch = (d.colonyWorkPriorities?.research || 0) > 0 || (prios.craft > 0 && (d.trait?.id === 'genius' || prios.craft === 1));
+        const rank = d.colonyWorkPriorities?.research;
+        const wantsResearch = Number.isInteger(rank) ? rank > 0 : (prios.craft > 0 && (d.trait?.id === 'genius' || prios.craft === 1));
         const activeTechId = game.research?.activeTechId || null;
         if (wantsResearch) {
           const reqTier = activeTechId ? (ResearchSystem.getRequiredBenchForTech(activeTechId)?.tier || 1) : 1;
@@ -6038,15 +6122,20 @@ export function updateDisciples(game, dt) {
             const bid = t.building?.id;
             if (!bid || t.building.blueprint || t.building.hostile || !ResearchSystem.isResearchBenchId(bid)) return false;
             const bDef = ResearchSystem.RESEARCH_BENCH_DEFS[bid];
-            if (!bDef) return false;
+            if (!bDef || t.building.hp <= 0 || !ResearchSystem.researchBenchStatus(game,bid).available) return false;
             if (activeTechId) return bDef.tier >= reqTier;
             return bid === 'academy';
           });
           if (acadTile) candidates.push({ jobKey: 'craft', kind: 'research', tx: acadTile.x, ty: acadTile.y });
         }
 
+        // 没有手动划区时留在宗门近郊。两人不能追同一株药草或同一块矿。
+        const freeForDuty = (kind,t) =>
+          !isDutyDeferred(game, world, d, t) &&
+          !SandboxFusion.isTargetReservedByOther(game,d.id,SandboxFusion.makeTaskTargetKey(kind,t.x,t.y));
+        const canStore = !game.coreOverhaul || !(prios.mine || prios.chop) || CoreOverhaul.storageRoom(game)>0;
         // (f) 采矿凿岩 (mine)
-        if (prios.mine > 0) {
+        if (canStore && prios.mine > 0) {
           let bestSeamTile = null;
           let bestSeamScore = Infinity;
           const dcx = Math.floor(d.x / TILE_SIZE);
@@ -6058,7 +6147,8 @@ export function updateDisciples(game, dt) {
               if (!t || t.building || !t.rock) continue;
               const isMarked = !!(t.rock.markedForMine || t.rock.hp < t.rock.maxHp);
               const isOreSeam = ORE_SEAM_ROCK_TYPES.has(t.rock.type);
-              if (!isMarked && !isOreSeam) continue;
+              if (!isMarked && (!isOreSeam || !inOutskirts(t))) continue;
+              if (!freeForDuty('mine',t)) continue;
               if (!isExposedMountainTile(world, t.x, t.y)) continue;
               const d2 = dx * dx + dy * dy;
               const score = d2 - (isMarked ? 80 : 0) - (isOreSeam ? 32 : 0);
@@ -6072,7 +6162,7 @@ export function updateDisciples(game, dt) {
             candidates.push({ jobKey: 'mine', kind: 'mine', tx: bestSeamTile.x, ty: bestSeamTile.y });
           } else {
             const oreTile = findWorkTile(world, d.x, d.y, 16, (t) => {
-              if (!t.resource || t.building) return false;
+              if (!t.resource || t.building || !inOutskirts(t) || !freeForDuty('mine',t)) return false;
               if (t.rock || t.resource.isMountainRock) {
                 return !!(t.rock && (t.rock.markedForMine || t.rock.hp < t.rock.maxHp || ORE_SEAM_ROCK_TYPES.has(t.rock.type)) && isExposedMountainTile(world, t.x, t.y));
               }
@@ -6083,9 +6173,10 @@ export function updateDisciples(game, dt) {
         }
 
         // (g) 伐木采竹与野果采集 (chop)
-        if (prios.chop > 0) {
+        if (canStore && prios.chop > 0) {
           const chopTile = findWorkTile(world, d.x, d.y, 16, (t) =>
-            Boolean(t.resource && !t.building && !t.rock && (FELLABLE_TREE_TYPES.has(t.resource.type) || t.resource.forage))
+            Boolean(t.resource && !t.building && !t.rock && (FELLABLE_TREE_TYPES.has(t.resource.type) || t.resource.forage) &&
+              inOutskirts(t) && freeForDuty('chop',t))
           );
           if (chopTile) candidates.push({ jobKey: 'chop', kind: 'chop', tx: chopTile.x, ty: chopTile.y });
         }
@@ -6160,7 +6251,7 @@ export function updateDisciples(game, dt) {
           if (zt.action === 'extinguish') {
             d.state = '家园区灭火';
             if (Math.hypot(zpx - d.x, zpy - d.y) > 36) {
-              stepToward(world, d, zpx, zpy, dSpeed * 1.15 * dt);
+              stepToDuty(game, world, d, zpx, zpy, dSpeed * 1.15 * dt);
             } else if (d.workTimer <= 0) {
               d.workTimer = 0.5 / workMult;
               zTile.burning = false;
@@ -6175,7 +6266,7 @@ export function updateDisciples(game, dt) {
           } else if (zt.action === 'clean') {
             d.state = '清扫家园';
             if (Math.hypot(zpx - d.x, zpy - d.y) > 32) {
-              stepToward(world, d, zpx, zpy, dSpeed * dt);
+              stepToDuty(game, world, d, zpx, zpy, dSpeed * dt);
             } else if (d.workTimer <= 0) {
               d.workTimer = 0.55 / workMult;
               zTile.filth = 0;
@@ -6188,7 +6279,7 @@ export function updateDisciples(game, dt) {
           } else if (zt.action === 'construct' && zTile.building?.blueprint) {
             d.state = '营造施工';
             if (Math.hypot(zpx - d.x, zpy - d.y) > 38) {
-              stepToward(world, d, zpx, zpy, dSpeed * dt);
+              stepToDuty(game, world, d, zpx, zpy, dSpeed * dt);
             } else {
               const b = zTile.building;
               b.buildProgress = Math.min(100, (b.buildProgress || 0) + 28 * workMult * dt);
@@ -6208,7 +6299,7 @@ export function updateDisciples(game, dt) {
           } else if (zt.action === 'repair' && zTile.building && !zTile.building.hostile && !zTile.building.blueprint && zTile.building.hp < zTile.building.maxHp) {
             d.state = '修缮建筑';
             if (Math.hypot(zpx - d.x, zpy - d.y) > 38) {
-              stepToward(world, d, zpx, zpy, dSpeed * dt);
+              stepToDuty(game, world, d, zpx, zpy, dSpeed * dt);
             } else if (d.workTimer <= 0) {
               d.workTimer = 0.75 / workMult;
               const heal = Math.round(20 * workMult);
@@ -6252,12 +6343,12 @@ export function updateDisciples(game, dt) {
             } else {
               d.state = '采伐区开凿';
               if (Math.hypot(zpx - d.x, zpy - d.y) > 48) {
-                stepToward(world, d, approach.x, approach.y, dSpeed * dt);
+                stepToDuty(game, world, d, approach.x, approach.y, dSpeed * dt);
               } else if (d.workTimer <= 0) {
                 const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
                 const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
                 d.workTimer = 0.85 / (workMult * mineBoost);
-                const done = mineMountainRock(game, zTile, nearOx ? 26 : 18, false);
+                const done = mineMountainRock(game, zTile, nearOx ? 26 : 18, false, null, d);
                 gainDiscipleXp(game, d, done ? 8 : 3);
                 if (done) { d._aiTask = null; d.activeZoneTask = null; }
               }
@@ -6266,12 +6357,12 @@ export function updateDisciples(game, dt) {
           } else if ((zt.action === 'mine_ore' || zt.action === 'chop_tree') && zTile.resource && !zTile.building) {
             d.state = zt.action === 'chop_tree' ? '采伐区伐木' : '采伐区采矿';
             if (Math.hypot(zpx - d.x, zpy - d.y) > 34) {
-              stepToward(world, d, zpx, zpy, dSpeed * dt);
+              stepToDuty(game, world, d, zpx, zpy, dSpeed * dt);
             } else if (d.workTimer <= 0) {
               const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
               const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
               d.workTimer = 0.9 / (workMult * mineBoost);
-              const done = mineResourceTile(game, zTile, nearOx ? 22 : 16, false);
+              const done = mineResourceTile(game, zTile, nearOx ? 22 : 16, false, null, d);
               gainDiscipleXp(game, d, done ? 7 : 3);
               if (done) { d._aiTask = null; d.activeZoneTask = null; }
             }
@@ -6286,7 +6377,7 @@ export function updateDisciples(game, dt) {
         const tx = medTile.x * TILE_SIZE + 16, ty = medTile.y * TILE_SIZE + 16;
         d.state = '玉床疗伤';
         if (Math.hypot(tx - d.x, ty - d.y) > 14) {
-          stepToward(world, d, tx, ty, dSpeed * dt);
+          stepToDuty(game, world, d, tx, ty, dSpeed * dt);
         } else {
           d.hp = Math.min(d.maxHp, d.hp + dt * 12 * (dRoomBonus.hpRegenMult || 1.0));
           d.infected = 0;
@@ -6301,7 +6392,7 @@ export function updateDisciples(game, dt) {
         const bestInjD = Math.hypot(injured.x - d.x, injured.y - d.y);
         d.state = `搀扶 ${injured.name}`;
         if (bestInjD > 36) {
-          stepToward(world, d, injured.x, injured.y, dSpeed * 1.1 * dt);
+          stepToDuty(game, world, d, injured.x, injured.y, dSpeed * 1.1 * dt);
         } else {
           injured.hp = Math.min(injured.maxHp, injured.hp + dt * 6.5);
           injured.mood = Math.min(100, injured.mood + dt * 2.0);
@@ -6321,7 +6412,7 @@ export function updateDisciples(game, dt) {
         const tx = bpTile.x * TILE_SIZE + 16, ty = bpTile.y * TILE_SIZE + 16;
         d.state = '营造施工';
         if (Math.hypot(tx - d.x, ty - d.y) > 38) {
-          stepToward(world, d, tx, ty, d.speed * dt);
+          stepToDuty(game, world, d, tx, ty, d.speed * dt);
         } else {
           const b = bpTile.building;
           b.buildProgress = Math.min(100, (b.buildProgress || 0) + 28 * workMult * dt);
@@ -6344,7 +6435,7 @@ export function updateDisciples(game, dt) {
         const tx = dmgTile.x * TILE_SIZE + 16, ty = dmgTile.y * TILE_SIZE + 16;
         d.state = '修缮建筑';
         if (Math.hypot(tx - d.x, ty - d.y) > 38) {
-          stepToward(world, d, tx, ty, d.speed * dt);
+          stepToDuty(game, world, d, tx, ty, d.speed * dt);
         } else if (d.workTimer <= 0) {
           d.workTimer = 0.75 / workMult;
           const heal = Math.round(20 * workMult);
@@ -6392,7 +6483,7 @@ export function updateDisciples(game, dt) {
         const activeTech = activeId ? CFG.TECHS?.find(t => t.id === activeId) : null;
         d.state = activeTech ? `研习：${activeTech.name}` : '潜心悟道科研';
         if (Math.hypot(tx - d.x, ty - d.y) > 36) {
-          stepToward(world, d, tx, ty, d.speed * dt);
+          stepToDuty(game, world, d, tx, ty, d.speed * dt);
         } else {
           const cyberSciMult = hasDaoSkillFlag(game.player, 'cyber_root') ? 1.25 : 1.0;
           const grandSciMult = hasSectElder(game, 'grand_elder') ? 1.15 : 1.0;
@@ -6400,9 +6491,8 @@ export function updateDisciples(game, dt) {
           const ecoSciMult = getSafeEcoModifiers(game).sciMult;
           const caveCultMult = getCaveCultivationMult(game, d.x, d.y);
           const intelLv = Number(d.skills?.intellectual ?? 6);
-          const benchDef = ResearchSystem.RESEARCH_BENCH_DEFS[bId];
-          const powerRatio = Number.isFinite(game.power?.ratio) ? game.power.ratio : 1;
-          const benchMult = (!benchDef?.needsPower || powerRatio >= 0.25) ? (benchDef?.speedMult || 1) : (benchDef?.unpoweredMult ?? 0.35);
+          const benchMult = ResearchSystem.researchBenchStatus(game, bId).speedMult;
+          if (!benchMult) { d._aiTask = null; continue; }
           const policyMult = game.activePolicies?.includes('dao_resonance') ? 1.35 : 1.0;
           const researchRate = (4.2 + intelLv * 0.45) * (d.trait?.sciMult || 1) * levelMult * benchMult * cyberSciMult * grandSciMult * relicSciMult * ecoSciMult * policyMult;
           if (activeId) {
@@ -6415,7 +6505,7 @@ export function updateDisciples(game, dt) {
             });
           }
           if (bId === 'academy') {
-            game.addItem('science', 1.6 * (d.trait?.sciMult || 1) * levelMult * cyberSciMult * grandSciMult * relicSciMult * ecoSciMult * dt);
+            game.addItem('science', 1.6 * Math.min(1, benchMult) * (d.trait?.sciMult || 1) * levelMult * cyberSciMult * grandSciMult * relicSciMult * ecoSciMult * dt);
           }
           gainDiscipleXp(game, d, 3.5 * caveCultMult * dt);
         }
@@ -6437,7 +6527,7 @@ export function updateDisciples(game, dt) {
             if (Math.hypot(tx - d.x, ty - d.y) > 48) {
               const step = d.speed * dt;
               const px0 = d.x, py0 = d.y;
-              stepToward(world, d, approach.x, approach.y, step);
+              stepToDuty(game, world, d, approach.x, approach.y, step);
               if (Math.hypot(d.x - px0, d.y - py0) < step * 0.25) {
                 const ang = Math.atan2(approach.y - d.y, approach.x - d.x);
                 const side = d._detourDir || 1;
@@ -6451,7 +6541,7 @@ export function updateDisciples(game, dt) {
               const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
               const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
               d.workTimer = 0.85 / (workMult * mineBoost);
-              const done = mineMountainRock(game, resTile, nearOx ? 26 : 18, false);
+              const done = mineMountainRock(game, resTile, nearOx ? 26 : 18, false, null, d);
               gainDiscipleXp(game, d, done ? 8 : 3);
               if (done) d._aiTask = null;
             }
@@ -6460,12 +6550,12 @@ export function updateDisciples(game, dt) {
         } else {
           d.state = resTile.resource.forage ? '采集野果灵草' : '采伐灵材';
           if (Math.hypot(tx - d.x, ty - d.y) > 34) {
-            stepToward(world, d, tx, ty, d.speed * dt);
+            stepToDuty(game, world, d, tx, ty, d.speed * dt);
           } else if (d.workTimer <= 0) {
             const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
             const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
             d.workTimer = 0.9 / (workMult * mineBoost);
-            const done = mineResourceTile(game, resTile, nearOx ? 22 : 16, false);
+            const done = mineResourceTile(game, resTile, nearOx ? 22 : 16, false, null, d);
             gainDiscipleXp(game, d, done ? 7 : 3);
             if (done) d._aiTask = null;
           }
@@ -6478,7 +6568,7 @@ export function updateDisciples(game, dt) {
         const tx = dummyTile.x * TILE_SIZE + 16, ty = dummyTile.y * TILE_SIZE + 16;
         d.state = '演武修练';
         if (Math.hypot(tx - d.x, ty - d.y) > 36) {
-          stepToward(world, d, tx, ty, dSpeed * dt);
+          stepToDuty(game, world, d, tx, ty, dSpeed * dt);
         } else if (d.workTimer <= 0) {
           d.workTimer = 0.9;
           game.spawnParticles(tx, ty - 6, '#e9c46a', 4, { gravity: 200, vyBias: -80 });
@@ -6495,7 +6585,7 @@ export function updateDisciples(game, dt) {
         d.state = '篝火夜话';
         if (Math.hypot(seatX - d.x, seatY - d.y) > 14) {
           const prevDx = d.x, prevDy = d.y;
-          stepToward(world, d, seatX, seatY, dSpeed * 0.85 * dt);
+          stepToDuty(game, world, d, seatX, seatY, dSpeed * 0.85 * dt);
           if (Math.hypot(d.x - prevDx, d.y - prevDy) > 0.2) {
             nudgeTileSway(game, world, d.x, d.y, d.x - prevDx, d.y - prevDy, 0.75);
           }
@@ -6513,7 +6603,7 @@ export function updateDisciples(game, dt) {
         const ry = roofTile.y * TILE_SIZE + 44;
         d.state = '屋檐避雨';
         if (Math.hypot(rx - d.x, ry - d.y) > 20) {
-          stepToward(world, d, rx, ry, dSpeed * 0.9 * dt);
+          stepToDuty(game, world, d, rx, ry, dSpeed * 0.9 * dt);
         }
         continue;
       }
@@ -6523,7 +6613,7 @@ export function updateDisciples(game, dt) {
     d.state = '宗门休整';
     if (Math.hypot(baseCx - d.x, baseCy - d.y) > 220) {
       const prevDx = d.x, prevDy = d.y;
-      stepToward(world, d, baseCx, baseCy, dSpeed * 0.7 * dt);
+      stepToDuty(game, world, d, baseCx, baseCy, dSpeed * 0.7 * dt);
       if (Math.hypot(d.x - prevDx, d.y - prevDy) > 0.2) {
         nudgeTileSway(game, world, d.x, d.y, d.x - prevDx, d.y - prevDy, 0.7);
       }
@@ -7982,7 +8072,7 @@ export function updateCombatAndEnemies(game, dt) {
       if (struck > 0) {
         game.effects.push({ type: 'orbital_beam', x: 19 * TILE_SIZE + 16, y: 14 * TILE_SIZE + 16, radius: 130, life: 0.9, maxLife: 0.9, color: '#e9c46a' });
         game.audio?.play?.('orbital');
-        game.toast('⚡【降维律令炮】跨维齐射！敌方要塞全部城防耐久削半！', 'good');
+        game.toast('【降维律令炮】跨维齐射！敌方要塞全部城防耐久削半！', 'good');
       }
     }
   }
@@ -8204,7 +8294,7 @@ export function updateCombatAndEnemies(game, dt) {
       }
     }
 
-    // 战术新敌人 ②：玄铜盾卫 (shield_sentinel) 周期举盾（3.5s 放下 ↔ 3.0s 举盾反弹正面弹幕）
+    // 战术新敌人 ②：玄铜盾卫 (shield_sentinel) 周期举盾（3.5s 放下 双向 3.0s 举盾反弹正面弹幕）
     if (en.typeId === 'shield_sentinel') {
       en.shieldCycle = (en.shieldCycle ?? 2.5) - dt;
       if (en.shieldCycle <= 0) {
@@ -9064,7 +9154,7 @@ export function tryCaptureSiege(game) {
   if (barracks) {
     if (!world._barracksHintShown) {
       world._barracksHintShown = true;
-      game.toast(`⛺ 敌军守将已清！请摧毁残余 ${barracks} 座【敌方军营】彻底攻克要塞！`, 'warn');
+      game.toast(`敌军守将已清！请摧毁残余 ${barracks} 座【敌方军营】彻底攻克要塞！`, 'warn');
     }
     return null;
   }
@@ -9195,9 +9285,9 @@ function damageHostileBuildingTile(game, tile, dmg, hitAnchors = null) {
       }
       game.audio?.play?.('gong');
       if (b.id === 'fortress_gate') {
-        game.toast('🚪 城门崩塌！砖木横飞，敌方守军士气动摇！全军杀入要塞！', 'good');
+        game.toast('城门崩塌！砖木横飞，敌方守军士气动摇！全军杀入要塞！', 'good');
       } else {
-        game.toast(`⛺ 成功摧毁【${bName}】，敌军增援切断且士气大跌！`, 'good');
+        game.toast(`成功摧毁【${bName}】，敌军增援切断且士气大跌！`, 'good');
       }
     }
     destroyBuilding(game, world, tile.x, tile.y);
@@ -9429,11 +9519,11 @@ export function damageFriendlyBuilding(game, tx, ty, dmg, attackerOrCtx = null) 
       if (isPillar) {
         Formation.recordPillarDestroyed?.(game, tx, ty);
         game.audio?.play?.('formation_break');
-        game.toast?.(`⚠️ 【${bName}】被敌军摧毁！护山大阵对应方位出现缺口！`, 'warn');
+        game.toast?.(`【${bName}】被敌军摧毁！护山大阵对应方位出现缺口！`, 'warn');
         Formation.evaluateSectFormation?.(game, true);
       } else if (bId === 'sect_palace' || bId === 'pass_gatehouse') {
         game.audio?.play?.('formation_break');
-        game.toast?.(`⚠️ 【${bName}】被敌军摧毁！防线护盾出现缺口！`, 'warn');
+        game.toast?.(`【${bName}】被敌军摧毁！防线护盾出现缺口！`, 'warn');
         Formation.evaluateSectFormation?.(game, true);
       }
     } else {
@@ -9479,6 +9569,8 @@ export function damagePlayerFromBoss(game, source, dmg) {
 
 function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
   if (!target || target.hp <= 0) return;
+  if (target !== game.player && game.activeLayer === 'surface' && !hasSimulationAuthority(game)
+    && game.disciples?.includes(target)) return;
   if (target === game.player && (game.player.downed || game.player.invuln > 0)) return;
   if (game.activeLayer === 'siege' && target !== game.player && !isSiegeParticipant(game, target)) return;
 
@@ -9570,13 +9662,13 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
       const resist = (pStats.relic?.infectResist || 0) + (game.hasTech('modern_med') ? 0.4 : 0) + (anatMods.infectResistBonus || 0);
       if (Math.random() < enDef.infectChance * Math.max(0.04, 1 - resist)) {
         game.player.infected = 60;
-        game.toast('⚠️ 被魔尸咬伤感染尸毒！请立即使用【清毒抗生素】！', 'warn');
+        game.toast('被魔尸咬伤感染尸毒！请立即使用【清毒抗生素】！', 'warn');
       } else if (Math.random() < 0.25 && !hasDaoSkillFlag(game.player, 'longevity_body')) {
         game.player.bleeding = 12;
       }
     }
   } else {
-    let take = incomingDmg;
+    let take = watchProtection(game, target, incomingDmg);
     let absorbedShield = 0;
     if ((target.shield || 0) > 0) {
       const abs = Math.min(target.shield, take);
@@ -9965,7 +10057,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     }
   }
 
-  // 淬炼词条【thunder_chain 雷霆连锁】：35% 概率引雷链弹射附近 2 名敌人造成 45% 雷伤（并触发 🔥+⚡ 雷火爆燃 & 💚+⚡ 雷霆护盾！）
+  // 淬炼词条【thunder_chain 雷霆连锁】：35% 概率引雷链弹射附近 2 名敌人造成 45% 雷伤（并触发 火+雷 雷火爆燃 & 气+雷 雷霆护盾！）
   if (activeAffixes?.has('thunder_chain') && !opts?.isChain && !opts?.isCombo && Math.random() < 0.35) {
     triggerThunderShieldCombo(game);
     if ((enemy.burnTimer || 0) > 0) {
@@ -10012,7 +10104,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
       }
     }
 
-    // ⚡ 连锁闪电弹 (chain_lightning)：命中弹跳最多 3+ 名邻近敌人并绘制折线电弧！
+    //  连锁闪电弹 (chain_lightning)：命中弹跳最多 3+ 名邻近敌人并绘制折线电弧！
     if (bModsHit.chainLightning > 0 && !opts?.isChain) {
       const maxBounces = Math.max(3, bModsHit.chainBounces || 3);
       const bounceDmg = Math.max(10, Math.round(finalDmg * 0.52));
@@ -10047,7 +10139,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
       }
     }
 
-    // 🔥 暴击爆燃 (crit_nova)：暴击引发 118px 烈焰爆燃 AoE 并灼烧周围敌群！
+    //  暴击爆燃 (crit_nova)：暴击引发 118px 烈焰爆燃 AoE 并灼烧周围敌群！
     if (bModsHit.critNova > 0 && opts?.isCrit) {
       const novaRad = 118;
       const novaDmg = Math.max(16, Math.round(finalDmg * 0.62));
@@ -10067,7 +10159,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
       }
     }
 
-    // ❄️ 冰霜新星 (frost_ring)：每第 4 击释放 138px 寒霜冻结环，冻住并重创周围敌人！
+    //  冰霜新星 (frost_ring)：每第 4 击释放 138px 寒霜冻结环，冻住并重创周围敌人！
     if (bModsHit.frostRing > 0 && !opts?.isChain && game.player) {
       game.player._frostRingHitCount = (game.player._frostRingHitCount || 0) + 1;
       if (game.player._frostRingHitCount % 4 === 0) {
@@ -10226,7 +10318,7 @@ export function triggerStarDetonate(game, enemy, baseDmg = 36, opts = null) {
       color: '#38f9d7',
     });
     game.spawnFloat?.(ex, ey - 42, '星爆共鸣！', '#fef08a');
-    game.toast?.('🌟 五连星爆共鸣！苍穹裂星震荡全屏！', 'gold');
+    game.toast?.('五连星爆共鸣！苍穹裂星震荡全屏！', 'gold');
     for (const other of curList) {
       if (!other || other === enemy || other.hp <= 0) continue;
       if (Math.hypot(other.x - ex, other.y - ey) <= resRadius) {
@@ -10434,15 +10526,15 @@ function completeBlueprintTile(game, tile) {
   const def = BUILDINGS[b.id];
   if (b.id === 'sect_palace') {
     game.audio?.play?.('gong');
-    game.toast('🏛️ 【太初宗门大殿】正式竣工！靠近大殿宝座按 F 登座，即可开启统筹规划模式！', 'good');
+    game.toast('【太初宗门大殿】正式竣工！靠近大殿宝座按 F 登座，即可开启统筹规划模式！', 'good');
     game.addLog('宗门核心【太初宗门大殿】落成，掌门可登座运筹帷幄、令门人自动施工！', 'gold');
   } else if (b.id === 'wonder_taiji') {
     game.audio?.play?.('gong');
-    game.toast('🏯 史诗奇观【太极聚灵塔】竣工！全宗门修为与科研暴涨！', 'good');
+    game.toast('史诗奇观【太极聚灵塔】竣工！全宗门修为与科研暴涨！', 'good');
     game.addLog('世界奇观【太极聚灵塔】拔地而起，灵气贯通天地！', 'gold');
   } else if (b.id === 'wonder_stargate') {
     game.audio?.play?.('gong');
-    game.toast('🌌 终极奇观【飞升星门】竣工！你已引领文明跨入星海飞升纪元！', 'good');
+    game.toast('终极奇观【飞升星门】竣工！你已引领文明跨入星海飞升纪元！', 'good');
     game.addLog('【终极胜利】赛博修仙文明飞升星海，万古流芳！仍可继续自由沙盒游玩。', 'gold');
   } else if (def) {
     game.addLog(`门人合力完工，【${def.name}】正式竣工投入使用！`, 'good');
@@ -10595,7 +10687,7 @@ function playerMiningMultiplier(game) {
   return (1 + bonus) * (1 + Math.max(0, meal));
 }
 
-export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = null) {
+export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = null, worker = null) {
   if (!game || !tile) return false;
   const rock = tile.rock;
   if (!rock) {
@@ -10674,7 +10766,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
       : dropSpec.primaryQty;
     const rockBurst = [];
     if (dropSpec.primary && Object.prototype.hasOwnProperty.call(CFG.ITEMS || {}, dropSpec.primary)) {
-      if (!byPlayer) game.addItem?.(dropSpec.primary, primaryQty);
+      if (!byPlayer && !game.coreOverhaul) game.addItem?.(dropSpec.primary, primaryQty);
       rockBurst.push([dropSpec.primary, primaryQty]);
       floatParts.push(`+${primaryQty} ${CFG.ITEMS[dropSpec.primary]?.name || dropSpec.primary}`);
     }
@@ -10686,20 +10778,22 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
       const secQty = secMult !== 1.0
         ? Math.max(1, Math.round(dropSpec.secondaryQty * secMult))
         : dropSpec.secondaryQty;
-      if (!byPlayer) game.addItem?.(dropSpec.secondary, secQty);
+      if (!byPlayer && !game.coreOverhaul) game.addItem?.(dropSpec.secondary, secQty);
       rockBurst.push([dropSpec.secondary, secQty]);
       floatParts.push(`+${secQty} ${CFG.ITEMS[dropSpec.secondary]?.name || dropSpec.secondary}`);
     }
     // v3.7.0 开凿山岩概率掉落对应生态/地层灵矿晶簇
     const geodeDrop = rollMiningGeodeDrop(game, tile, rType);
     if (geodeDrop) {
-      if (!byPlayer) game.addItem?.(geodeDrop, 1);
+      if (!byPlayer && !game.coreOverhaul) game.addItem?.(geodeDrop, 1);
       rockBurst.push([geodeDrop, 1]);
       floatParts.push(`+1 ${CFG.ITEMS[geodeDrop]?.name || geodeDrop}`);
     }
-    if (byPlayer && rockBurst.length > 0) {
-      spawnLootBurst(game, wx, wy, rockBurst, { fromHarvest: true, pickupDelay: 1.18 });
-      SandboxFusion.onToolActionSuccess(game, 'tool_pick', dropSpec.primary, wx, wy);
+    if ((byPlayer || game.coreOverhaul) && rockBurst.length > 0) {
+      const piles = spawnLootBurst(game, wx, wy, rockBurst, { fromHarvest: true, pickupDelay: 1.18,
+        maxOrbsPerEntry: byPlayer ? 4 : 1, skipBlessingDouble: !byPlayer });
+      if (worker) CoreOverhaul.bundleHarvest(worker,piles[0]);
+      if (byPlayer) SandboxFusion.onToolActionSuccess(game, 'tool_pick', dropSpec.primary, wx, wy);
     }
 
     // 挖穿山体：原子清理山岩占位，转为平滑山洞岩地 + 天然山顶遮蔽，支持直接在山腹内建殿宇、工坊与防线！
@@ -10737,8 +10831,8 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
       game.effects?.push?.({ type: 'shockwave', x: wx, y: wy, radius: 115, life: 0.55, maxLife: 0.55, color: '#38bdf8' });
       game.spawnParticles?.(wx, wy, '#38bdf8', 18, { gravity: 140, vyBias: -130 });
       game.spawnFloat?.(wx, wy - 28, '发掘山腹灵泉！', '#38bdf8');
-      game.toast?.('💧 凿穿暗脉！发掘【山腹灵泉】，周围洞府共鸣暴涨，亦可能惊动流域山灵！', 'good');
-      game.addLog?.(`💧 于(${tile.x},${tile.y})山腹凿出【天然暗泉灵脉】，灵气氤氲充盈洞厅！`, 'gold');
+      game.toast?.('凿穿暗脉！发掘【山腹灵泉】，周围洞府共鸣暴涨，亦可能惊动流域山灵！', 'good');
+      game.addLog?.(`于(${tile.x},${tile.y})山腹凿出【天然暗泉灵脉】，灵气氤氲充盈洞厅！`, 'gold');
       try {
         eco?.recordEcologicalEvent?.(game, {
           basinId,
@@ -10779,7 +10873,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
         game.unlockedSystems.push('mountain_engineering');
       }
       if (byPlayer) {
-        game.toast?.('🏔️ 破岩开洞！已掏出避风山腹洞厅，可在山体内营建殿宇、工坊与防线！', 'good');
+        game.toast?.('破岩开洞！已掏出避风山腹洞厅，可在山体内营建殿宇、工坊与防线！', 'good');
         game.addLog?.('开凿山岩掏出首处【天然山腹洞厅】，山顶石穹可遮风避雨、安稳道心！', 'gold');
       }
     }
@@ -10797,10 +10891,10 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
   return false;
 }
 
-export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = null) {
+export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = null, worker = null) {
   if (!tile) return false;
   if (tile.rock || tile.resource?.isMountainRock) {
-    return mineMountainRock(game, tile, dmg, byPlayer, sweep);
+    return mineMountainRock(game, tile, dmg, byPlayer, sweep, worker);
   }
   if (!tile.resource) return false;
   const res = tile.resource;
@@ -10894,9 +10988,10 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       if (byPlayer) setHitStop(game, 0.024);
     }
     const gather = (id, qty) => {
-      if (!byPlayer || !game.coreOverhaul) { game.addItem(id, qty); return; }
-      spawnLootBurst(game, wx, wy, [[id, qty]], { fromHarvest: true, pickupDelay: .9, maxOrbsPerEntry: 1, skipBlessingDouble: true });
-      sweep?.add?.(id, qty);
+      if (!game.coreOverhaul) { game.addItem(id, qty); return; }
+      const piles = spawnLootBurst(game, wx, wy, [[id, qty]], { fromHarvest: true, pickupDelay: isFellableTree ? 1.85 : .9, maxOrbsPerEntry: 1, skipBlessingDouble: true });
+      if (worker) CoreOverhaul.bundleHarvest(worker,piles[0]);
+      if (byPlayer) sweep?.add?.(id, qty);
     };
     if (t === 'berry_bush') {
       gather('rice', 2);
@@ -10959,8 +11054,8 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
         }
         SandboxFusion.onToolActionSuccess(game, 'tool_axe', 'wood', wx, wy);
       } else {
-        game.addItem('wood', woodQty);
-        if (gotTap) game.addItem(tapId, 1);
+        gather('wood', woodQty);
+        if (gotTap) gather(tapId, 1);
       }
       tile.resource = null;
     } else if (t === 'stone') {
@@ -10973,8 +11068,8 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
           if (geodeDrop) sweep.add(geodeDrop, 1);
         }
       } else {
-        game.addItem('stone', 4);
-        if (geodeDrop) game.addItem(geodeDrop, 1);
+        gather('stone', 4);
+        if (geodeDrop) gather(geodeDrop, 1);
       }
       tile.resource = null;
     } else if (preVeinOutput) {
@@ -10997,8 +11092,8 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
           if (geodeDrop) sweep.add(geodeDrop, 1);
         }
       } else {
-        game.addItem(preVeinOutput, yieldAmt);
-        if (geodeDrop) game.addItem(geodeDrop, 1);
+        gather(preVeinOutput, yieldAmt);
+        if (geodeDrop) gather(geodeDrop, 1);
       }
       if (depleted) {
         tile.resource = null;
@@ -11064,7 +11159,7 @@ export function lootRuinTile(game, tile) {
   game.spawnFloat(tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE - 14, `+${ruinCult}修为 +${ruinSci}科研`, '#38f9d7');
 
   const label = tile.ruin.parentName ? `${tile.ruin.parentName}·${tile.ruin.name}` : tile.ruin.name;
-  game.toast(stealth ? `🥷 静默潜行搜刮【${label}】（+${ruinCult}修为 +${ruinSci}科研${scrollMsg}）` : `🔍 搜刮【${label}】大丰收（+${ruinCult}修为 +${ruinSci}科研${scrollMsg}）`, 'good');
+  game.toast(stealth ? `静默潜行搜刮【${label}】（+${ruinCult}修为 +${ruinSci}科研${scrollMsg}）` : `搜刮【${label}】大丰收（+${ruinCult}修为 +${ruinSci}科研${scrollMsg}）`, 'good');
   game.addLog(`解析旧世遗迹【${label}】，融汇古今大道获 +${ruinCult} 修为、+${ruinSci} 悟道科研${scrollMsg}${stealth ? '（静默潜行未惊动尸群！）' : '！'}`, 'good');
 
   // 潜行搜刮室内货架完全静默不惊动丧尸 (0%)；强行翻箱会立即惊醒 280px 内魔尸并高概率刷新扑杀尸群！
@@ -11306,9 +11401,28 @@ export function traceProjectileSegment(world, fromX, fromY, toX, toY, opts = nul
 
 // 门人内务仅在迎面撞墙时小范围绕行；逐格走回原碰撞器，禁止穿殿、跨水或探路生块。
 const dutyPaths = new WeakMap();
+const deferredDuties = new WeakMap();
+function isDutyDeferred(game,world,d,tile) {
+  const entry = deferredDuties.get(d);
+  return entry?.world === world && entry.cells.get(tile.x+','+tile.y) > (game.elapsed || 0);
+}
+function deferWildTask(game,world,d) {
+  const task = d._aiTask;
+  if (!task || !['mine','chop','farm'].includes(task.kind)) return;
+  const entry = deferredDuties.get(d);
+  const cells = entry?.world === world ? entry.cells : new Map();
+  const now = game.elapsed || 0;
+  for (const [k,expires] of cells) if (expires<=now) cells.delete(k);
+  cells.set(task.tx+','+task.ty,now+12);
+  deferredDuties.set(d,{world,cells});
+  d._aiTask = null;
+  SandboxFusion.releaseOwnerReservations(game,d.id);
+}
 const dutyDirs = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 
 function findDutyPath(world, sx, sy, gx, gy) {
+  // 资源、门墙和研究台本身可能不可步入。抵达相邻格后从原交互半径工作。
+  const reach = isTileBlocked(world,gx,gy,false,false,false) ? 1 : 0;
   const queue = [{ x: sx, y: sy }], seen = new Set([sx + ',' + sy]);
   for (let i = 0; i < queue.length && i < 256; i++) {
     const prev = queue[i];
@@ -11319,7 +11433,7 @@ function findDutyPath(world, sx, sy, gx, gy) {
       if (isTileBlocked(world, x, y, false, false, false)) continue;
       const next = { x, y, prev };
       // 远处的田只需先绕开眼前的障碍，随后恢复直行。
-      if ((x === gx && y === gy) || Math.hypot(x - gx, y - gy) < Math.hypot(sx - gx, sy - gy) - 3) {
+      if (Math.abs(x-gx)+Math.abs(y-gy)<=reach || Math.hypot(x - gx, y - gy) < Math.hypot(sx - gx, sy - gy) - 3) {
         const path = [];
         for (let node = next; node.prev; node = node.prev) path.push(node);
         return path;
@@ -11331,7 +11445,7 @@ function findDutyPath(world, sx, sy, gx, gy) {
 }
 
 export function stepToDuty(game, world, d, tx, ty, step) {
-  const now = game.elapsed, dist = Math.hypot(tx - d.x, ty - d.y);
+  const now = game.elapsed || 0, dist = Math.hypot(tx - d.x, ty - d.y);
   if (!(dist > 0) || !(step > 0)) return;
   const cell = n => Math.floor(n / TILE_SIZE);
   let route = dutyPaths.get(d);
@@ -11340,6 +11454,7 @@ export function stepToDuty(game, world, d, tx, ty, step) {
     const a = Math.min(1, (step + 12) / dist);
     if (isTileBlocked(world, cell(d.x + (tx - d.x) * a), cell(d.y + (ty - d.y) * a), false, false, false)) {
       const path = findDutyPath(world, cell(d.x), cell(d.y), cell(tx), cell(ty));
+      if (!path.length && dist > TILE_SIZE * 1.5) deferWildTask(game,world,d);
       route = { world, tx, ty, path, retryAt: now + 0.5 };
       dutyPaths.set(d, route);
     }

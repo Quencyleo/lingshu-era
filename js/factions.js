@@ -138,7 +138,7 @@ function portraitFor(profile) {
 export const FACTION_PROFILES = {
   // ───────────────────────── 青云商会 ─────────────────────────
   merchant: {
-    id: 'merchant', name: '青云商会', cityId: 'qingyun', color: '#e9c46a', icon: '🪙',
+    id: 'merchant', name: '青云商会', cityId: 'qingyun', color: '#e9c46a', icon: '币',
     leaderName: '沈万山', leaderTitle: '青云商会大掌柜', portraitKey: 'shen_wanshan', fallbackPortrait: 'shen_wanshan', sealText: '万山',
     motto: '「信比灵石值钱，路比刀剑长久。」',
     personality: '圆滑精明、笑里藏账，却极重信义；最恨赖账与断人商路。',
@@ -153,7 +153,7 @@ export const FACTION_PROFILES = {
       owned: ['青云商镇如今挂着贵宗旗号，沈某照旧打理商路——账本每日呈上，一文不差。', '归附之后，生意反倒更好做了。掌门的名号，比沈家三代招牌还管用。'],
     },
     special: {
-      id: 'black_market', icon: '🪙', label: '商会黑市特供', minRelation: 50,
+      id: 'black_market', icon: '币', label: '商会黑市特供', minRelation: 50,
       desc: '花费 60 灵石币，从商会暗库购得稀有灵种、灵米仙膳与随机灵丹。',
       run: (game) => {
         if ((game.inv.credits || 0) < 60) return { ok: false, msg: '灵石币不足 60，沈万山摇了摇算盘：「赊账？不做。」' };
@@ -162,7 +162,7 @@ export const FACTION_PROFILES = {
         const seed = pick(rareSeeds.length ? rareSeeds : ['seed_cyberwheat']);
         const elixir = pick([firstItem(['peach_elixir'], 'pill_qi'), 'pill_qi', firstItem(['star_tea'], 'spirit_wine'), 'antibiotic']);
         const got = giveItems(game, { [seed]: 3, spirit_meal: 2, [elixir]: 1 });
-        return { ok: true, msg: `🪙 商会暗库开张：${got}！`, relation: 4 };
+        return { ok: true, msg: `商会暗库开张：${got}！`, relation: 4 };
       },
     },
     conquest: {
@@ -180,7 +180,7 @@ export const FACTION_PROFILES = {
 
   // ───────────────────────── 玄天剑宗 ─────────────────────────
   sword: {
-    id: 'sword', name: '玄天剑宗', cityId: 'xuantian', color: '#60a5fa', icon: '⚔️',
+    id: 'sword', name: '玄天剑宗', cityId: 'xuantian', color: '#60a5fa', icon: '战',
     leaderName: '独孤凌霄', leaderTitle: '玄天剑宗 · 剑尊', portraitKey: 'dugu_lingxiao', fallbackPortrait: 'gu_changfeng', sealText: '凌霄',
     motto: '「一剑既出，不问来路。」',
     personality: '孤傲清冷、惜才如命；看不起机关火器，却最敬佩以剑证道之人。',
@@ -195,14 +195,14 @@ export const FACTION_PROFILES = {
       owned: ['剑城既归太初，我的剑便替你守北境。……别误会，我只是愿赌服输。', '你赢了我那一剑，从此玄天剑意与太初同在。'],
     },
     special: {
-      id: 'sword_spar', icon: '⚔️', label: '拜山论剑切磋', minRelation: 30,
+      id: 'sword_spar', icon: '战', label: '拜山论剑切磋', minRelation: 30,
       desc: '每日一次与剑尊切磋：+85 修为、关系 +10，并有机会获赠【青冥剑雨诀】。',
       run: (game) => {
         game.player.cult += 85;
         const lucky = Math.random() < 0.2 + (game.player.realm || 0) * 0.05;
         let extra = '';
         if (lucky) { game.addItem('scroll_sword_rain', 1); extra = '，剑尊抛来一卷【青冥剑雨诀】：「拿去，别丢我的脸。」'; }
-        return { ok: true, msg: `⚔️ 与独孤凌霄论剑百合，剑意大进：+85 修为${extra}`, relation: 10, sound: 'sword' };
+        return { ok: true, msg: `与独孤凌霄论剑百合，剑意大进：+85 修为${extra}`, relation: 10, sound: 'sword' };
       },
     },
     conquest: {
@@ -217,7 +217,7 @@ export const FACTION_PROFILES = {
 
   // ───────────────────────── 墨家机关盟 ─────────────────────────
   mojia: {
-    id: 'mojia', name: '墨家机关盟', cityId: 'mojia', color: '#a78bfa', icon: '⚙️',
+    id: 'mojia', name: '墨家机关盟', cityId: 'mojia', color: '#a78bfa', icon: '工',
     leaderName: '墨衡天', leaderTitle: '墨家机关盟 · 钜子', portraitKey: 'mo_hengtian', fallbackPortrait: 'chen_mobai', sealText: '钜子',
     motto: '「兼爱非攻，以器载道。」',
     personality: '儒雅睿智、嗜好推演；崇尚技术共享，憎恶以机关滥杀。',
@@ -232,13 +232,13 @@ export const FACTION_PROFILES = {
       owned: ['墨家归附太初，非为屈服，而是认同——掌门的天工之道，比我们走得更远。', '图纸库已全部移交书院，望后人以器载道，莫以器杀人。'],
     },
     special: {
-      id: 'tech_exchange', icon: '🔬', label: '天工技术互通', minRelation: 30,
+      id: 'tech_exchange', icon: '研', label: '天工技术互通', minRelation: 30,
       desc: '以 12 精铁锭换取墨家图纸：+55 悟道科研、+2 符篆芯片、关系 +12。',
       run: (game) => {
         if ((game.inv.iron || 0) < 12) return { ok: false, msg: '精铁锭不足 12，墨衡天推了推单片镜：「图纸可以等，材料不能缺。」' };
         game.inv.iron -= 12;
         const got = giveItems(game, { science: 55, chip: 2 });
-        return { ok: true, msg: `🔬 与墨家互通天工图纸：${got}！`, relation: 12, sound: 'build' };
+        return { ok: true, msg: `与墨家互通天工图纸：${got}！`, relation: 12, sound: 'build' };
       },
     },
     conquest: {
@@ -253,7 +253,7 @@ export const FACTION_PROFILES = {
 
   // ───────────────────────── 赤炎能源财团 ─────────────────────────
   corp: {
-    id: 'corp', name: '赤炎能源财团', cityId: 'chiyan', color: '#f97316', icon: '🔥',
+    id: 'corp', name: '赤炎能源财团', cityId: 'chiyan', color: '#f97316', icon: '火',
     leaderName: '霍铁山', leaderTitle: '赤炎能源财团 · 董事长', portraitKey: 'huo_tieshan', fallbackPortrait: 'boss_lord', sealText: '赤炎',
     motto: '「火力即正义，订单即王法。」',
     personality: '粗犷霸道、唯利是图，却说一不二；欣赏敢跟他拍桌子的人。',
@@ -268,13 +268,13 @@ export const FACTION_PROFILES = {
       owned: ['输给你，老子服气！赤炎的炉子照旧烧，只不过从今往后给你打仗用。', '工人们都说跟着太初有饭吃——行，我认了。'],
     },
     special: {
-      id: 'arms_wholesale', icon: '💣', label: '军火批发出库', minRelation: 20,
+      id: 'arms_wholesale', icon: '爆', label: '军火批发出库', minRelation: 20,
       desc: '花费 75 灵石币：+3 制式玄铁军备、+1 破城火炮套件、+40 灵能弹药。',
       run: (game) => {
         if ((game.inv.credits || 0) < 75) return { ok: false, msg: '灵石币不足 75，霍铁山一拍桌子：「没钱谈个锤子！」' };
         game.inv.credits -= 75;
         const got = giveItems(game, { war_gear: 3, siege_kit: 1, ammo: 40 });
-        return { ok: true, msg: `💣 赤炎军火库批发出库：${got}！`, relation: 6, sound: 'gun' };
+        return { ok: true, msg: `赤炎军火库批发出库：${got}！`, relation: 6, sound: 'gun' };
       },
     },
     conquest: {
@@ -289,7 +289,7 @@ export const FACTION_PROFILES = {
 
   // ───────────────────────── 白骨魔尸教 ─────────────────────────
   undead: {
-    id: 'undead', name: '白骨魔尸教', cityId: 'baigu', color: '#ef4444', icon: '☠️',
+    id: 'undead', name: '白骨魔尸教', cityId: 'baigu', color: '#ef4444', icon: '危',
     leaderName: '冥骨老祖', leaderTitle: '白骨魔尸教 · 尸皇', portraitKey: 'minggu_laozu', fallbackPortrait: 'elder', sealText: '冥骨',
     motto: '「血月之下，众生皆尸。」',
     personality: '阴鸷狂傲、喜怒无常；视活人为养料，只畏惧比他更强的力量。',
@@ -304,20 +304,20 @@ export const FACTION_PROFILES = {
       owned: ['本座……输了。骨塔熄灭那一刻，血月也黯了一半。你满意了？', '尸潮已散，可老祖我还活着。哼，留着我，你会需要的。'],
     },
     special: {
-      id: 'blood_pact_taunt', icon: '☠️', label: '魔教血契挑衅', minRelation: -100,
+      id: 'blood_pact_taunt', icon: '危', label: '魔教血契挑衅', minRelation: -100,
       desc: '白骨教从不受贿。当众挑衅老祖：或惊动一支尸潮来袭（击退得修为），或趁乱盗得 4 株赤血灵参（关系 -10）。',
       run: (game) => {
         const stealChance = 0.4 + (game.player.realm || 0) * 0.06;
         if (Math.random() < stealChance) {
           const got = giveItems(game, { bloodginseng: 4 });
-          return { ok: true, msg: `☠️ 趁老祖暴怒之际潜入血坛：${got}！白骨教恨你入骨。`, relation: -10, sound: 'dash' };
+          return { ok: true, msg: `趁老祖暴怒之际潜入血坛：${got}！白骨教恨你入骨。`, relation: -10, sound: 'dash' };
         }
         const n = spawnNearSect(game, ['runner_zombie', 'runner_zombie', 'zombie', 'zombie', 'zombie'], 420);
         game.player.cult += 60;
         if (n === 0) {
-          return { ok: true, msg: '☠️ 冥骨老祖隔山唤尸，却被险峻山屏阻断无路可入，魔尸潮暂缓退散（+60 修为）。', relation: -5, sound: 'warn', deferred: true };
+          return { ok: true, msg: '冥骨老祖隔山唤尸，却被险峻山屏阻断无路可入，魔尸潮暂缓退散（+60 修为）。', relation: -5, sound: 'warn', deferred: true };
         }
-        return { ok: true, msg: `☠️ 冥骨老祖狂笑一声，${n} 只魔尸破土扑向山门！击退它们以证道心（+60 修为）。`, relation: -5, sound: 'warn' };
+        return { ok: true, msg: `冥骨老祖狂笑一声，${n} 只魔尸破土扑向山门！击退它们以证道心（+60 修为）。`, relation: -5, sound: 'warn' };
       },
     },
     conquest: {
@@ -332,7 +332,7 @@ export const FACTION_PROFILES = {
 
   // ───────────────────────── 赛博南天门 ─────────────────────────
   tianting: {
-    id: 'tianting', name: '赛博南天门', cityId: 'cybertianting', color: '#f43f5e', icon: '⚡',
+    id: 'tianting', name: '赛博南天门', cityId: 'cybertianting', color: '#f43f5e', icon: '雷',
     leaderName: '太一零号', leaderTitle: '赛博南天门 · 主脑天帝', portraitKey: 'taiyi_zero', fallbackPortrait: 'boss_lord', sealText: '太一',
     motto: '「天道即算法，众生皆数据。」',
     personality: '冰冷理性、居高临下；以概率衡量一切，只承认算力与效率。',
@@ -347,13 +347,13 @@ export const FACTION_PROFILES = {
       owned: ['主脑权限已移交。太一零号转入辅助模式——为太初宗执行天道运算。', '我曾以为天道即算法。原来，算法之外，还有人心。'],
     },
     special: {
-      id: 'compute_protocol', icon: '⚡', label: '接入南天算力协议', minRelation: 40,
+      id: 'compute_protocol', icon: '雷', label: '接入南天算力协议', minRelation: 40,
       desc: '以 10 纯化灵石换取算力：+90 悟道科研、+2 聚灵电池、+1 天工机甲核。',
       run: (game) => {
         if ((game.inv.spirit_stone || 0) < 10) return { ok: false, msg: '纯化灵石不足 10。太一零号：「能源不足，协议握手失败。」' };
         game.inv.spirit_stone -= 10;
         const got = giveItems(game, { science: 90, battery: 2, mech_core: 1 });
-        return { ok: true, msg: `⚡ 南天算力协议握手成功：${got}！`, relation: 8, sound: 'magic' };
+        return { ok: true, msg: `南天算力协议握手成功：${got}！`, relation: 8, sound: 'magic' };
       },
     },
     conquest: {
@@ -496,7 +496,7 @@ export function triggerFactionTalk(game, settlement) {
   const contract = getFactionContract(game, settlement);
   if (contract) {
     choices.push({
-      label: `📋 势力委托·${contract.title}`,
+      label: `势力委托·${contract.title}`,
       style: contract.canComplete ? 'primary' : 'ghost',
       disabled: contract.completedToday || !contract.canComplete,
       hint: contract.completedToday
@@ -508,7 +508,7 @@ export function triggerFactionTalk(game, settlement) {
   const upg = getFactionUpgradeInfo(game, settlement);
   if (upg && upg.nextDef) {
     choices.push({
-      label: `⚒️ 军械改造 Lv.${upg.nextTier}·${upg.nextDef.name}`,
+      label: `军械改造 Lv.${upg.nextTier}·${upg.nextDef.name}`,
       style: upg.canUpgrade ? 'gold' : 'ghost',
       disabled: !upg.canUpgrade,
       hint: upg.canUpgrade ? `${upg.nextDef.desc}（消耗：${upg.costText}）` : `${upg.nextDef.desc}（${upg.reason}）`,
@@ -516,16 +516,16 @@ export function triggerFactionTalk(game, settlement) {
     });
   }
   choices.push({
-    label: '📜 打听来历', style: 'ghost', keepOpen: true,
+    label: '打听来历', style: 'ghost', keepOpen: true,
     onClick: (g, api) => api?.setText?.([p.lore, `性情：${p.personality}\n用兵：${p.fightStyle}`]),
   });
   choices.push({
-    label: owned ? `👑 归附加成 ${p.conquest.name}` : `🏯 征服后可得 ${p.conquest.name}`, style: 'ghost', keepOpen: true,
+    label: owned ? `归附加成 ${p.conquest.name}` : `征服后可得 ${p.conquest.name}`, style: 'ghost', keepOpen: true,
     onClick: (g, api) => api?.setText?.([`${p.conquest.name}\n${p.conquest.desc}`, `攻城情报：${p.siegeTheme.name}——${p.siegeTheme.desc}`]),
   });
   if (!owned) {
     choices.push({
-      label: '🎁 献上薄礼（40 灵币，关系 +6）', style: 'ghost',
+      label: '献上薄礼（40 灵币，关系 +6）', style: 'ghost',
       disabled: (game.inv?.credits || 0) < 40 || band === 'allied',
       hint: p.id === 'undead' ? '白骨教对礼物嗤之以鼻，效果减半。' : '',
       onClick: (g) => {
@@ -534,7 +534,7 @@ export function triggerFactionTalk(game, settlement) {
         const gain = p.id === 'undead' ? 3 : 6;
         addRel(settlement, gain);
         g.audio?.play('coin');
-        g.toast?.(`🎁 ${p.leaderName}收下薄礼，关系 +${gain}（${settlement.relation}）`, 'good');
+        g.toast?.(`${p.leaderName}收下薄礼，关系 +${gain}（${settlement.relation}）`, 'good');
       },
     });
   }
@@ -702,7 +702,7 @@ export function ensureFactionUpgrades(game) {
 // 1. 六大势力专属循环委托（每日可各接取交付 1 次）
 export const FACTION_CONTRACTS = {
   merchant: {
-    id: 'contract_merchant', factionId: 'merchant', title: '青云行商供膳单', icon: '🪙',
+    id: 'contract_merchant', factionId: 'merchant', title: '青云行商供膳单', icon: '币',
     desc: '向青云商队交付 3 份灵米仙膳，换取高额货款、声望与稀有种子。',
     cost: { spirit_meal: 3 },
     rewards: () => ({
@@ -714,7 +714,7 @@ export const FACTION_CONTRACTS = {
     rewardText: '+240 灵币 · +20 科研 · 稀有灵种×2 · 关系 +10',
   },
   sword: {
-    id: 'contract_sword', factionId: 'sword', title: '万剑峰铸锋委托', icon: '⚔️',
+    id: 'contract_sword', factionId: 'sword', title: '万剑峰铸锋委托', icon: '战',
     desc: '向玄天剑宗供奉 10 精铁锭与 4 纯化灵石，换取剑意感悟与聚气丹。',
     cost: { iron: 10, spirit_stone: 4 },
     rewards: () => ({ cult: 120, credits: 140, pill_qi: 2 }),
@@ -722,7 +722,7 @@ export const FACTION_CONTRACTS = {
     rewardText: '+120 掌门修为 · +140 灵币 · 聚气丹×2 · 关系 +12',
   },
   mojia: {
-    id: 'contract_mojia', factionId: 'mojia', title: '天工塔机关补料', icon: '⚙️',
+    id: 'contract_mojia', factionId: 'mojia', title: '天工塔机关补料', icon: '工',
     desc: '向墨家机关盟提供 10 赤铜线与 6 现代废料，换取科研、芯片与合金板。',
     cost: { copper: 10, scrap: 6 },
     rewards: () => ({
@@ -734,7 +734,7 @@ export const FACTION_CONTRACTS = {
     rewardText: '+85 科研 · 符篆芯片×3 · 星辰合金板×2 · 关系 +12',
   },
   corp: {
-    id: 'contract_corp', factionId: 'corp', title: '赤炎重工焦炭军单', icon: '🔥',
+    id: 'contract_corp', factionId: 'corp', title: '赤炎重工焦炭军单', icon: '火',
     desc: '向赤炎能源财团输送 10 灵炭与 8 精铁锭，换取成套军备与破城套件。',
     cost: { coal: 10, iron: 8 },
     rewards: () => ({ war_gear: 4, siege_kit: 1, ammo: 50 }),
@@ -742,7 +742,7 @@ export const FACTION_CONTRACTS = {
     rewardText: '制式玄铁军备×4 · 破城火炮套件×1 · 弹药×50 · 关系 +12',
   },
   undead: {
-    id: 'contract_undead', factionId: 'undead', title: '幽冥血坛药引契约', icon: '☠️',
+    id: 'contract_undead', factionId: 'undead', title: '幽冥血坛药引契约', icon: '危',
     desc: '交付 4 九叶灵芝与 2 清毒抗生素（镇压反噬），换取赤血灵参与筑基灵丹。',
     cost: { lingzhi: 4, antibiotic: 2 },
     rewards: (game, owned) => ({
@@ -755,7 +755,7 @@ export const FACTION_CONTRACTS = {
     rewardText: '赤血灵参×3 · 筑基灵丹×1 · +110 修为 · 关系 +8（归附另赠虚空结晶）',
   },
   tianting: {
-    id: 'contract_tianting', factionId: 'tianting', title: '南天主脑能源补给', icon: '⚡',
+    id: 'contract_tianting', factionId: 'tianting', title: '南天主脑能源补给', icon: '雷',
     desc: '向赛博南天门交付 4 聚灵电池与 3 符篆芯片，换取高阶科研与机甲核心。',
     cost: { battery: 4, chip: 3 },
     rewards: () => ({
@@ -830,7 +830,7 @@ export function completeFactionContract(game, factionOrSettlement) {
 // 2. 六大势力三级军械/军团改造树（1=普通 / 2=精制 / 3=传说）
 export const FACTION_UPGRADE_TREES = {
   merchant: {
-    factionId: 'merchant', branchName: '灵金补给甲胄', icon: '🪙',
+    factionId: 'merchant', branchName: '灵金补给甲胄', icon: '币',
     levels: [
       {
         tier: 1, grade: '普通', name: '精炼商镖战甲', minRelation: 25,
@@ -853,7 +853,7 @@ export const FACTION_UPGRADE_TREES = {
     ],
   },
   sword: {
-    factionId: 'sword', branchName: '青冥铸剑谱', icon: '⚔️',
+    factionId: 'sword', branchName: '青冥铸剑谱', icon: '战',
     levels: [
       {
         tier: 1, grade: '普通', name: '淬锋剑刃', minRelation: 25,
@@ -876,7 +876,7 @@ export const FACTION_UPGRADE_TREES = {
     ],
   },
   mojia: {
-    factionId: 'mojia', branchName: '非攻破城机括', icon: '⚙️',
+    factionId: 'mojia', branchName: '非攻破城机括', icon: '工',
     levels: [
       {
         tier: 1, grade: '普通', name: '青铜撞角机括', minRelation: 25,
@@ -899,7 +899,7 @@ export const FACTION_UPGRADE_TREES = {
     ],
   },
   corp: {
-    factionId: 'corp', branchName: '赤炎重炮火控', icon: '🔥',
+    factionId: 'corp', branchName: '赤炎重炮火控', icon: '火',
     levels: [
       {
         tier: 1, grade: '普通', name: '高爆灵能弹头', minRelation: 20,
@@ -922,7 +922,7 @@ export const FACTION_UPGRADE_TREES = {
     ],
   },
   undead: {
-    factionId: 'undead', branchName: '血煞噬魂锻法', icon: '☠️',
+    factionId: 'undead', branchName: '血煞噬魂锻法', icon: '危',
     levels: [
       {
         tier: 1, grade: '普通', name: '血煞淬刃', minRelation: -50,
@@ -945,7 +945,7 @@ export const FACTION_UPGRADE_TREES = {
     ],
   },
   tianting: {
-    factionId: 'tianting', branchName: '南天离子护盾网', icon: '⚡',
+    factionId: 'tianting', branchName: '南天离子护盾网', icon: '雷',
     levels: [
       {
         tier: 1, grade: '普通', name: '符阵偏导盾', minRelation: 25,
@@ -972,25 +972,25 @@ export const FACTION_UPGRADE_TREES = {
 // 3. 四大互斥军团改造流派（同时只能激活 1 项，形成真实 Build 抉择）
 export const ARMY_DOCTRINES = {
   siege_breaker: {
-    id: 'siege_breaker', name: '破阵重工流', icon: '💣', color: '#f97316',
+    id: 'siege_breaker', name: '破阵重工流', icon: '爆', color: '#f97316',
     short: '破城倍率 +45% · 拆城门/塔尖专精',
     desc: '全军破城倍率 +45%、对要塞城门与轨道泰坦塔尖造成毁灭性伤害，歼星主炮冷却 -15%。',
     mods: { siegeMultBonus: 0.45, spaceBeamCdReduce: 0.15 },
   },
   ranged_barrage: {
-    id: 'ranged_barrage', name: '万炮齐射流', icon: '🔫', color: '#38bdf8',
+    id: 'ranged_barrage', name: '万炮齐射流', icon: '枪', color: '#38bdf8',
     short: '远程火力 +35% · 弹幕攻速 +15%',
     desc: '远程枪炮与深空星舰炮火伤害 +35%、射速与弹幕频率 +15%，火力覆盖压制一切。',
     mods: { rangedDmgBonus: 0.35, atkSpeedBonus: 0.15 },
   },
   blood_leech: {
-    id: 'blood_leech', name: '修罗血战流', icon: '🩸', color: '#ef4444',
+    id: 'blood_leech', name: '修罗血战流', icon: '血', color: '#ef4444',
     short: '战斗吸血 +18% · 近战伤害 +20%',
     desc: '全军战斗吸血 +18%、近战与飞剑伤害 +20%，越战越勇、深空击毁敌舰额外回盾 +8%。',
     mods: { lifesteal: 0.18, meleeDmgBonus: 0.20, spaceKillShield: 0.08 },
   },
   qi_aegis: {
-    id: 'qi_aegis', name: '太初灵盾流', icon: '🛡️', color: '#38f9d7',
+    id: 'qi_aegis', name: '太初灵盾流', icon: '盾', color: '#38f9d7',
     short: '灵能护盾 +40% · 减伤 +15%',
     desc: '灵能护盾与深空舰队护盾上限 +40%、全军承伤减免 +15%、护盾回复 +25%，稳如磐石。',
     mods: { shieldBonus: 0.40, dmgReduction: 0.15, shieldRegenBonus: 0.25 },
@@ -1054,7 +1054,7 @@ export function upgradeFactionOrdnance(game, factionOrSettlement) {
   const info = getFactionUpgradeInfo(game, factionOrSettlement);
   if (!game || !info) return { ok: false, msg: '无此势力军械改造分支。' };
   if (!info.canUpgrade || !info.nextDef) {
-    game.toast?.(`⚒️ ${info.branchName}：${info.reason}`, 'warn');
+    game.toast?.(`${info.branchName}：${info.reason}`, 'warn');
     return { ok: false, tier: info.currentTier, msg: info.reason };
   }
   consumeCostMap(game, info.cost);
@@ -1062,7 +1062,7 @@ export function upgradeFactionOrdnance(game, factionOrSettlement) {
   fu.tiers[info.factionId] = info.nextTier;
   const lv = info.nextDef;
   fu[info.factionId] = { tier: info.nextTier, grade: lv.grade, name: lv.name };
-  const msg = `⚒️ 军械改造突破！【${info.factionName}·${lv.grade}】「${lv.name}」实装全军：${lv.desc}`;
+  const msg = `军械改造突破！【${info.factionName}·${lv.grade}】「${lv.name}」实装全军：${lv.desc}`;
   game.audio?.play('gong');
   game.toast?.(msg, 'good');
   game.addLog?.(msg, 'gold');
@@ -1089,7 +1089,7 @@ export function selectArmyDoctrine(game, doctrineId) {
   const msg = `${def.icon} 全军换装【${def.name}】！${def.short}`;
   game.audio?.play('gong');
   game.toast?.(msg, 'good');
-  game.addLog?.(`⚔️ 宗门军制变革：启用互斥流派【${def.name}】——${def.desc}`, 'gold');
+  game.addLog?.(`宗门军制变革：启用互斥流派【${def.name}】——${def.desc}`, 'gold');
   return { ok: true, doctrine: doctrineId, def, msg };
 }
 
@@ -1232,7 +1232,7 @@ function recordFactionChronicle(game, text, tag = 'diplomacy', meta = null) {
     id: meta?.id || `ch_fac_${tag}_${day}_${Date.now().toString(36)}_${_factionChronicleSeq++}`,
     category: tag === 'war' || tag === 'battle' ? 'battle' : 'diplomacy',
     tag,
-    icon: tag === 'war' ? '⚔️' : (tag === 'battle' ? '🚩' : '🌐'),
+    icon: tag === 'war' ? '战' : (tag === 'battle' ? '旗' : '域'),
     title: meta?.title || (tag === 'war' ? '九州战事' : (tag === 'battle' ? '盟友驰援' : '列国风云')),
     text,
     actors: Array.isArray(meta?.actors) ? meta.actors : [],
@@ -1354,8 +1354,8 @@ function enrichPairRecord(game, key, rec) {
     b: rec.b,
     nameA: pA?.name || rec.a,
     nameB: pB?.name || rec.b,
-    iconA: pA?.icon || '⚔️',
-    iconB: pB?.icon || '⚔️',
+    iconA: pA?.icon || '战',
+    iconB: pB?.icon || '战',
     colorA: pA?.color || '#ef4444',
     colorB: pB?.color || '#ef4444',
     cityA: stA,
@@ -1602,7 +1602,7 @@ export function simulateDailyFactionWorld(game, opts = {}) {
         st.fallenDay = null;
         st.faction = fid;
         st.garrison = Math.max(12, Math.round((st.garrison || 8) + 6));
-        const txt = `🔥【九州复兴】${p.name}旧部于${st.name}重举义旗，摆脱${former?.name || '外敌'}控制！`;
+        const txt = `【九州复兴】${p.name}旧部于${st.name}重举义旗，摆脱${former?.name || '外敌'}控制！`;
         events.push(txt);
         game.addLog?.(txt, 'gold');
         recordFactionChronicle(game, txt, 'diplomacy', { actors: [p.name, st.name], outcome: '势力复国' });
@@ -1673,7 +1673,7 @@ export function simulateDailyFactionWorld(game, opts = {}) {
           rec.sinceDay = day;
           cleanupInvalidFactionWars(game);
           activeWars = pairEntries.filter(([, r]) => r && r.status === 'war' && isCityIndependent(getSettlementByFactionId(game, r.a)) && isCityIndependent(getSettlementByFactionId(game, r.b))).length;
-          const txt = `🚩【城际易手】${winnerP.name}奇袭重创${loserP.name}（${loserSt.name}暂时臣服，静待复兴契机）！`;
+          const txt = `【城际易手】${winnerP.name}奇袭重创${loserP.name}（${loserSt.name}暂时臣服，静待复兴契机）！`;
           events.push(txt);
           game.addLog?.(txt, 'warn');
           recordFactionChronicle(game, txt, 'war', { actors: [winnerP.name, loserP.name], outcome: `${loserSt.name}附庸` });
@@ -1698,7 +1698,7 @@ export function simulateDailyFactionWorld(game, opts = {}) {
         rec.status = rec.relation >= 25 ? 'trade' : 'peace';
         rec.sinceDay = day;
         const nextLabel = rec.status === 'trade' ? '通商协定' : '普通和平';
-        const txt = `📉【盟约松动】${pA.name}与${pB.name}交情降温，攻守同盟降格为${nextLabel}。`;
+        const txt = `【盟约松动】${pA.name}与${pB.name}交情降温，攻守同盟降格为${nextLabel}。`;
         events.push(txt);
         game.addLog?.(txt, 'warn');
         recordFactionChronicle(game, txt, 'diplomacy', { actors: [pA.name, pB.name], outcome: `降格为${nextLabel}` });
@@ -1769,9 +1769,9 @@ export function simulateDailyFactionWorld(game, opts = {}) {
       game.factionEnvoy = envoy;
       game.activeEnvoy = envoy;
       meta.nextEnvoyDay = simDay + 3 + Math.floor(diplomacyHashRand(game, 808 + (meta.sameDayStep || 0)) * 4);
-      events.push(`📨【外交使者】${envoy.title}`);
-      game.toast?.(`📨 外交使者抵达：${envoy.title}（打开九州星图 [M] 回应）`, 'good');
-      game.addLog?.(`📨 九州外交使者：${envoy.senderName}呈上国书——${envoy.desc}`, 'gold');
+      events.push(`【外交使者】${envoy.title}`);
+      game.toast?.(`外交使者抵达：${envoy.title}（打开九州星图 [M] 回应）`, 'good');
+      game.addLog?.(`九州外交使者：${envoy.senderName}呈上国书——${envoy.desc}`, 'gold');
     }
   }
 
@@ -2008,7 +2008,7 @@ export function deployAllyBloodMoonReinforcements(game, waveKeyOrBm = null) {
   if (deployed > 0) {
     game.audio?.play?.('gong');
     const names = deployedFactions.join('、');
-    const txt = `🚩【盟友驰援】曾受贵宗大恩的【${names}】派遣 ${deployed} 名精锐援军直赴山门，共抗血月魔尸潮！`;
+    const txt = `【盟友驰援】曾受贵宗大恩的【${names}】派遣 ${deployed} 名精锐援军直赴山门，共抗血月魔尸潮！`;
     game.toast?.(txt, 'good');
     game.addLog?.(txt, 'gold');
     recordFactionChronicle(game, `${names}践诺派 ${deployed} 名援军驰援血月守城！`, 'battle', { actors: deployedFactions, outcome: `援军 ${deployed} 人参战` });
@@ -2044,7 +2044,7 @@ export function cleanupAllyReinforcements(game, { expiredOnly = false } = {}) {
         }
       }
     }
-    game.addLog?.(`🚩 九州盟友援军（${removed} 人）抱拳辞行凯旋归建，宗门上下相送十里！`, 'good');
+    game.addLog?.(`九州盟友援军（${removed} 人）抱拳辞行凯旋归建，宗门上下相送十里！`, 'good');
   }
   return removed;
 }

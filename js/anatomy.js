@@ -8,36 +8,36 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const PART_KEYS = Object.freeze(['head', 'torso', 'arms', 'legs', 'dantian']);
 
 export const BODY_PARTS = Object.freeze({
-  head:    Object.freeze({ id: 'head',    name: '头颅', icon: '🧠', effectDesc: '受损降低夜间视距与环境感知，重创影响暴击准星。' }),
-  torso:   Object.freeze({ id: 'torso',   name: '躯干', icon: '🫀', effectDesc: '受损降低自然回血效率，重创增加外伤失血风险。' }),
-  arms:    Object.freeze({ id: 'arms',    name: '双臂', icon: '💪', effectDesc: '受损降低近战发力、换弹与废墟拆解速度。' }),
-  legs:    Object.freeze({ id: 'legs',    name: '双腿', icon: '🦵', effectDesc: '受损降低移速与闪避步距，骨折时举步维艰。' }),
-  dantian: Object.freeze({ id: 'dantian', name: '丹田', icon: '☯️', effectDesc: '受损降低灵气自然回复与灵枢义体供能稳定性。' }),
+  head:    Object.freeze({ id: 'head',    name: '头颅', icon: '颅', effectDesc: '受损降低夜间视距与环境感知，重创影响暴击准星。' }),
+  torso:   Object.freeze({ id: 'torso',   name: '躯干', icon: '躯', effectDesc: '受损降低自然回血效率，重创增加外伤失血风险。' }),
+  arms:    Object.freeze({ id: 'arms',    name: '双臂', icon: '臂', effectDesc: '受损降低近战发力、换弹与废墟拆解速度。' }),
+  legs:    Object.freeze({ id: 'legs',    name: '双腿', icon: '腿', effectDesc: '受损降低移速与闪避步距，骨折时举步维艰。' }),
+  dantian: Object.freeze({ id: 'dantian', name: '丹田', icon: '丹', effectDesc: '受损降低灵气自然回复与灵枢义体供能稳定性。' }),
 });
 
 export const CONDITION_DEFS = Object.freeze({
   bleeding: Object.freeze({
-    id: 'bleeding', name: '外伤流血', icon: '🩸', color: '#ef4444',
+    id: 'bleeding', name: '外伤流血', icon: '血', color: '#ef4444',
     treatments: Object.freeze(['hemostatic_bandage', 'bandage', 'mech_repair_kit', 'shield_core', 'pill_nine_turn', 'peach_elixir']),
     desc: '持续渗血损耗气血与躯干完好度，可用【止血灵绷/战术绷带】或【纳米止血腺】立即止血。',
   }),
   infection: Object.freeze({
-    id: 'infection', name: '尸毒感染', icon: '☣️', color: '#84cc16',
+    id: 'infection', name: '尸毒感染', icon: '毒', color: '#84cc16',
     treatments: Object.freeze(['antiseptic_elixir', 'antibiotic', 'antibiotics', 'detox_elixir', 'mech_repair_kit', 'shield_core', 'pill_nine_turn', 'peach_elixir']),
     desc: '魔尸爪牙侵入经脉，持续损耗气血与道心，须服【消毒解毒丹/清毒抗生素】彻底清毒。',
   }),
   fracture: Object.freeze({
-    id: 'fracture', name: '筋骨骨折', icon: '🦴', color: '#f59e0b',
+    id: 'fracture', name: '筋骨骨折', icon: '骨', color: '#f59e0b',
     treatments: Object.freeze(['bone_splint', 'splint', 'mech_repair_kit', 'peach_elixir', 'pill_nine_turn']),
     desc: '重击震裂筋骨，大幅拖慢移速或拆解/挥剑动作，可用【接骨夹板】固定复位。',
   }),
   frostbite: Object.freeze({
-    id: 'frostbite', name: '寒霜冻伤', icon: '❄️', color: '#38bdf8',
+    id: 'frostbite', name: '寒霜冻伤', icon: '霜', color: '#38bdf8',
     treatments: Object.freeze(['meridian_salve', 'warming_salve', 'warm_meridian_balm', 'peach_elixir', 'pill_nine_turn']),
     desc: '严冬寒潮或雪原失温侵袭四肢，降低移速与操控，可用【温脉灵膏】、篝火或便携灵能熔炉回暖。',
   }),
   qi_burn: Object.freeze({
-    id: 'qi_burn', name: '灵脉灼伤', icon: '🔥', color: '#c084fc',
+    id: 'qi_burn', name: '灵脉灼伤', icon: '火', color: '#c084fc',
     treatments: Object.freeze(['meridian_salve', 'warming_salve', 'meridian_powder', 'pill_sanity', 'jade_incense', 'mech_repair_kit', 'pill_nine_turn']),
     desc: '高热义体超载或法诀过载灼伤丹田，降低灵气回复；停机散热或服用【温脉灵膏/安神清心茶】即可平复。',
   }),
@@ -45,7 +45,7 @@ export const CONDITION_DEFS = Object.freeze({
 
 export const BIONIC_DEFS = Object.freeze({
   night_vision_eye: Object.freeze({
-    id: 'night_vision_eye', name: '夜视灵瞳', icon: '👁️',
+    id: 'night_vision_eye', name: '夜视灵瞳', icon: '眼',
     itemId: 'bionic_night_eye',
     altItemIds: Object.freeze(['bionic_night_vision', 'bionic_night_vision_eye', 'cyber_night_vision', 'night_vision_eye']),
     toggleable: true, passive: false,
@@ -54,7 +54,7 @@ export const BIONIC_DEFS = Object.freeze({
     costDesc: '开启耗 1.8 灵气/秒 · 微温散热',
   }),
   exo_tendon: Object.freeze({
-    id: 'exo_tendon', name: '外骨骼肌腱', icon: '🦾',
+    id: 'exo_tendon', name: '外骨骼肌腱', icon: '义',
     itemId: 'bionic_exo_tendon',
     altItemIds: Object.freeze(['cyber_exo_tendon', 'exo_tendon']),
     toggleable: true, passive: false,
@@ -63,7 +63,7 @@ export const BIONIC_DEFS = Object.freeze({
     costDesc: '开启耗 1.5 灵气/秒 · 脚步声 +25%',
   }),
   em_deflector: Object.freeze({
-    id: 'em_deflector', name: '电磁偏转盾', icon: '🛡️',
+    id: 'em_deflector', name: '电磁偏转盾', icon: '盾',
     itemId: 'bionic_em_shield',
     altItemIds: Object.freeze(['bionic_em_deflector', 'cyber_em_deflector', 'em_deflector']),
     toggleable: true, passive: false,
@@ -72,7 +72,7 @@ export const BIONIC_DEFS = Object.freeze({
     costDesc: '偏转单次耗 12 灵能 + 14 热量',
   }),
   stealth_muffler: Object.freeze({
-    id: 'stealth_muffler', name: '潜行消音器', icon: '🤫',
+    id: 'stealth_muffler', name: '潜行消音器', icon: '静',
     itemId: 'bionic_stealth_dampener',
     altItemIds: Object.freeze(['bionic_stealth_muffler', 'cyber_stealth_muffler', 'stealth_muffler']),
     toggleable: true, passive: false,
@@ -81,7 +81,7 @@ export const BIONIC_DEFS = Object.freeze({
     costDesc: '开启耗 2.2 灵气/秒',
   }),
   neural_overclock: Object.freeze({
-    id: 'neural_overclock', name: '神经超频', icon: '⚡',
+    id: 'neural_overclock', name: '神经超频', icon: '雷',
     itemId: 'bionic_neural_overclock',
     altItemIds: Object.freeze(['cyber_neural_overclock', 'neural_overclock']),
     toggleable: true, passive: false,
@@ -90,7 +90,7 @@ export const BIONIC_DEFS = Object.freeze({
     costDesc: '开启耗 3.4 灵气/秒 · 高产热 +4.5/秒',
   }),
   dantian_microcell: Object.freeze({
-    id: 'dantian_microcell', name: '丹田微型核电池', icon: '🔋',
+    id: 'dantian_microcell', name: '丹田微型核电池', icon: '能',
     itemId: 'bionic_dantian_cell',
     altItemIds: Object.freeze(['bionic_dantian_microcell', 'cyber_dantian_cell', 'dantian_microcell']),
     toggleable: true, passive: true,
@@ -99,7 +99,7 @@ export const BIONIC_DEFS = Object.freeze({
     costDesc: '常驻储能 +60 · 可电池快充',
   }),
   nano_hemostat: Object.freeze({
-    id: 'nano_hemostat', name: '纳米止血腺', icon: '💉',
+    id: 'nano_hemostat', name: '纳米止血腺', icon: '针',
     itemId: 'bionic_nano_hemostat',
     altItemIds: Object.freeze(['cyber_nano_hemostat', 'nano_hemostat']),
     toggleable: true, passive: false,
@@ -108,7 +108,7 @@ export const BIONIC_DEFS = Object.freeze({
     costDesc: '自动触发耗 10 灵能 · 冷却 16 秒',
   }),
   portable_furnace: Object.freeze({
-    id: 'portable_furnace', name: '便携灵能熔炉', icon: '🔥',
+    id: 'portable_furnace', name: '便携灵能熔炉', icon: '火',
     itemId: 'bionic_portable_furnace',
     altItemIds: Object.freeze(['cyber_portable_furnace', 'portable_furnace']),
     toggleable: true, passive: false,
@@ -120,7 +120,7 @@ export const BIONIC_DEFS = Object.freeze({
 
 export const MUTATION_DEFS = Object.freeze({
   xuanwu_carapace: Object.freeze({
-    id: 'xuanwu_carapace', name: '玄龟骨甲', icon: '🐢',
+    id: 'xuanwu_carapace', name: '玄龟骨甲', icon: '龟',
     branch: 'physique', exclusiveWith: 'thunder_hawk_wings',
     cost: Object.freeze({ spirit_stone: 12, fish: 2 }),
     benefit: '近战与撞击承伤 -25%，躯干部位损伤 -30%',
@@ -128,7 +128,7 @@ export const MUTATION_DEFS = Object.freeze({
     desc: '融合太古玄龟玄甲血脉，筋骨坚逾青钢，代价为身形沉稳略缓。',
   }),
   thunder_hawk_wings: Object.freeze({
-    id: 'thunder_hawk_wings', name: '雷鹰疾羽', icon: '🦅',
+    id: 'thunder_hawk_wings', name: '雷鹰疾羽', icon: '鹰',
     branch: 'physique', exclusiveWith: 'xuanwu_carapace',
     cost: Object.freeze({ spirit_stone: 12, meat: 2 }),
     benefit: '步行移速 +14%，灵气疾冲距离 +30%',
@@ -136,7 +136,7 @@ export const MUTATION_DEFS = Object.freeze({
     desc: '融入九霄雷鹰轻灵血脉，纵跃如电，但骨骼中空较畏钝击。',
   }),
   night_owl_sight: Object.freeze({
-    id: 'night_owl_sight', name: '夜枭暗视', icon: '🦉',
+    id: 'night_owl_sight', name: '夜枭暗视', icon: '枭',
     branch: 'sense', exclusiveWith: 'spirit_fox_scent',
     cost: Object.freeze({ spirit_stone: 10, lingzhi: 2 }),
     benefit: '夜视视距 +4 格，黑夜/矿洞暴击率 +8%',
@@ -144,7 +144,7 @@ export const MUTATION_DEFS = Object.freeze({
     desc: '汲取幽林夜枭瞳脉，暗夜秋毫毕现，唯在烈日强光下略显畏光。',
   }),
   spirit_fox_scent: Object.freeze({
-    id: 'spirit_fox_scent', name: '灵狐嗅宝', icon: '🦊',
+    id: 'spirit_fox_scent', name: '灵狐嗅宝', icon: '狐',
     branch: 'sense', exclusiveWith: 'night_owl_sight',
     cost: Object.freeze({ spirit_stone: 10, rice: 4 }),
     benefit: '感知 8 格内未拆废墟/星舰坠骸，拆解产出 +25%',
@@ -152,7 +152,7 @@ export const MUTATION_DEFS = Object.freeze({
     desc: '继承青丘灵狐敏锐嗅觉，对旧世精密件与星舰秘宝天生敏锐。',
   }),
   fire_qilin_warmth: Object.freeze({
-    id: 'fire_qilin_warmth', name: '火麟御寒', icon: '🔥',
+    id: 'fire_qilin_warmth', name: '火麟御寒', icon: '火',
     branch: 'thermal', exclusiveWith: 'hundred_poison_body',
     cost: Object.freeze({ spirit_stone: 14, coal: 4 }),
     benefit: '彻底免疫寒冬自然冻伤，严寒中回血 +15%',
@@ -160,7 +160,7 @@ export const MUTATION_DEFS = Object.freeze({
     desc: '体内流淌赤焰麒麟炽血，无惧冰天雪地，但高热义体更易过载。',
   }),
   hundred_poison_body: Object.freeze({
-    id: 'hundred_poison_body', name: '百毒之躯', icon: '🐍',
+    id: 'hundred_poison_body', name: '百毒之躯', icon: '蛇',
     branch: 'thermal', exclusiveWith: 'fire_qilin_warmth',
     cost: Object.freeze({ spirit_stone: 14, icelotus: 2 }),
     benefit: '尸毒感染概率 -85%，中毒伤害 -60%',
@@ -168,7 +168,7 @@ export const MUTATION_DEFS = Object.freeze({
     desc: '以百草异毒淬炼经脉，魔尸剧毒难侵，然寻常药石亦难全效。',
   }),
   iron_arm_might: Object.freeze({
-    id: 'iron_arm_might', name: '铁臂巨力', icon: '🦍',
+    id: 'iron_arm_might', name: '铁臂巨力', icon: '猿',
     branch: 'meridian', exclusiveWith: 'taixu_meridian',
     cost: Object.freeze({ spirit_stone: 14, iron: 6 }),
     benefit: '近战威力 +22%，拆解/凿山效率 +25%，双臂抗伤 +25%',
@@ -176,7 +176,7 @@ export const MUTATION_DEFS = Object.freeze({
     desc: '汲取通臂巨猿神力，开山拆铁如探囊取物，需更丰盛灵膳供养。',
   }),
   taixu_meridian: Object.freeze({
-    id: 'taixu_meridian', name: '太虚灵脉', icon: '🌌',
+    id: 'taixu_meridian', name: '太虚灵脉', icon: '星',
     branch: 'meridian', exclusiveWith: 'iron_arm_might',
     cost: Object.freeze({ spirit_stone: 16, lingzhi: 3 }),
     benefit: '灵气回复 +35%，灵脉灼伤恢复翻倍，义体散热 +35%',
@@ -492,7 +492,7 @@ export function tryDeflectProjectile(game, incomingDmg, opts = null) {
   const p = game.player;
   if (p) {
     game.spawnParticles?.(p.x, p.y, '#38bdf8', 9);
-    game.spawnFloat?.(p.x, p.y - 26, `🛡️ 电磁偏转 -${absorbed}`, '#38bdf8');
+    game.spawnFloat?.(p.x, p.y - 26, `电磁偏转 -${absorbed}`, '#38bdf8');
   }
   game.audio?.play?.('bionic_toggle');
   return { deflected: true, reducedDmg, absorbed };
@@ -512,7 +512,7 @@ export function recordQiStress(game, amount, source = 'skill') {
     st.parts.dantian = clamp(st.parts.dantian - danLoss, 15, 100);
     upsertCondition(st, 'qi_burn', 'dantian', 35, 36);
     unlockAnatomySystem(game);
-    game.toast?.('🔥 灵脉过载灼伤丹田！暂停义体超频散热或服用安神清心茶即可平复。', 'warn');
+    game.toast?.('灵脉过载灼伤丹田！暂停义体超频散热或服用安神清心茶即可平复。', 'warn');
   }
 }
 
@@ -561,7 +561,7 @@ export function applyCombatTrauma(game, realDmg, attacker = null, opts = null) {
       nano.cooldown = BIONIC_DEFS.nano_hemostat.cooldown || 16;
       st.heat = clamp(st.heat + (BIONIC_DEFS.nano_hemostat.heatPerTrigger || 6), 0, 100);
       st.parts.torso = clamp(st.parts.torso + 10, 0, 100);
-      game.spawnFloat?.(p?.x || 0, (p?.y || 0) - 24, '💉 纳米腺瞬时止血', '#38f9d7');
+      game.spawnFloat?.(p?.x || 0, (p?.y || 0) - 24, '纳米腺瞬时止血', '#38f9d7');
     } else {
       upsertCondition(st, 'bleeding', part, Math.round(25 + dmgRatio * 60), 28);
       if (p) p.bleeding = Math.max(p.bleeding || 0, 18);
@@ -590,7 +590,7 @@ export function applyCombatTrauma(game, realDmg, attacker = null, opts = null) {
       const fPart = (part === 'arms' || part === 'legs') ? part : 'legs';
       upsertCondition(st, 'fracture', fPart, 45, 75);
       triggered.push('fracture');
-      game.toast?.(`🦴 ${BODY_PARTS[fPart].name}受重击骨折！可使用【接骨夹板】迅速固定。`, 'warn');
+      game.toast?.(`${BODY_PARTS[fPart].name}受重击骨折！可使用【接骨夹板】迅速固定。`, 'warn');
     }
   }
 
@@ -625,7 +625,7 @@ export function treatCondition(game, itemId, targetCondition = null) {
   const st = ensureAnatomyState(game);
   const inv = game.inv;
   if (!inv) return { ok: false, reason: 'missing_item', itemId };
-  // 优先扣传入规范 itemId；若背包仅有别名（如 antibiotics ↔ antibiotic），兼容安全识别，但绝不凭空免费治疗！
+  // 优先扣传入规范 itemId；若背包仅有别名（如 antibiotics 双向 antibiotic），兼容安全识别，但绝不凭空免费治疗！
   let consumedItemId = null;
   if ((Number(inv[itemId]) || 0) >= 1) {
     consumedItemId = itemId;
@@ -712,9 +712,9 @@ export function treatCondition(game, itemId, targetCondition = null) {
   game.audio?.play?.('heal');
   if (p) {
     game.spawnParticles?.(p.x, p.y, '#69db7c', 10);
-    game.spawnFloat?.(p.x, p.y - 24, curedNames ? `💚 已治愈：${curedNames}` : `💚 躯体修复 +${partHeal}`, '#69db7c');
+    game.spawnFloat?.(p.x, p.y - 24, curedNames ? `已治愈：${curedNames}` : `躯体修复 +${partHeal}`, '#69db7c');
   }
-  game.toast?.(curedNames ? `🩺 使用【${itemName}】成功治愈【${curedNames}】！` : `🩺 使用【${itemName}】调理周身部位伤势。`, 'good');
+  game.toast?.(curedNames ? `使用【${itemName}】成功治愈【${curedNames}】！` : `使用【${itemName}】调理周身部位伤势。`, 'good');
   return { ok: true, itemId: consumedItemId, cured, partHeal, parts: { ...st.parts }, remainingConditions: st.conditions.map(c => c.id) };
 }
 
@@ -754,8 +754,8 @@ export function installBionic(game, rawBionicId, opts = null) {
   }
   unlockAnatomySystem(game);
   game.audio?.play?.('bionic_toggle');
-  game.toast?.(`🧬 灵枢义体植入成功：【${def.name}】！`, 'good');
-  game.addLog?.(`🧬 掌门植入赛博灵枢义体【${def.name}】——${def.desc}`, 'gold');
+  game.toast?.(`灵枢义体植入成功：【${def.name}】！`, 'good');
+  game.addLog?.(`掌门植入赛博灵枢义体【${def.name}】——${def.desc}`, 'gold');
   return { ok: true, bionicId, usedItemId, active: autoActive, implants: st.implants.map(x => ({ ...x })) };
 }
 
@@ -792,13 +792,13 @@ export function toggleBionic(game, rawBionicId, forceState = null) {
   if (!im) return { ok: false, reason: 'not_installed', bionicId };
   const nextActive = typeof forceState === 'boolean' ? forceState : !im.active;
   if (nextActive && st.heat >= 95 && bionicId !== 'dantian_microcell') {
-    game.toast?.('🔥 义体过热锁止中（热量 ≥ 95），请稍候散热后再启动！', 'warn');
+    game.toast?.('义体过热锁止中（热量 ≥ 95），请稍候散热后再启动！', 'warn');
     return { ok: false, reason: 'overheated', heat: st.heat };
   }
   im.active = nextActive;
   game.audio?.play?.('bionic_toggle');
   const def = BIONIC_DEFS[bionicId];
-  game.toast?.(`⚙️ 【${def.name}】已${nextActive ? '启动' : '关闭'}`, nextActive ? 'good' : 'info');
+  game.toast?.(`【${def.name}】已${nextActive ? '启动' : '关闭'}`, nextActive ? 'good' : 'info');
   return { ok: true, bionicId, active: im.active };
 }
 
@@ -847,8 +847,8 @@ export function awakenMutation(game, mutationId, opts = null) {
   st.mutations.push(mutationId);
   unlockAnatomySystem(game);
   game.audio?.play?.('breakthrough');
-  game.toast?.(`🧬 山海血脉觉醒：【${def.name}】！（${def.benefit}｜权衡：${def.tradeoff}）`, 'good');
-  game.addLog?.(`🧬 血脉蜕变：觉醒【${def.name}】——${def.desc}`, 'gold');
+  game.toast?.(`山海血脉觉醒：【${def.name}】！（${def.benefit}｜权衡：${def.tradeoff}）`, 'good');
+  game.addLog?.(`血脉蜕变：觉醒【${def.name}】——${def.desc}`, 'gold');
   return { ok: true, mutationId, mutations: [...st.mutations] };
 }
 
@@ -909,7 +909,7 @@ export function updateAnatomy(game, dt, ctx = null) {
         if (p) p.bleeding = 0;
         st.parts.torso = clamp(st.parts.torso + 10, 0, 100);
         heatDelta += def.heatPerTrigger || 6;
-        game.spawnFloat?.(p?.x || 0, (p?.y || 0) - 24, '💉 纳米止血腺已自动止血', '#38f9d7');
+        game.spawnFloat?.(p?.x || 0, (p?.y || 0) - 24, '纳米止血腺已自动止血', '#38f9d7');
       }
     }
 
@@ -922,7 +922,7 @@ export function updateAnatomy(game, dt, ctx = null) {
         heatDelta += (def.heatPerSec || 0) * dt;
       } else {
         im.active = false;
-        game.toast?.(`🔋 灵能不足（保留 18 灵气应急），已自动关闭【${def.name}】`, 'warn');
+        game.toast?.(`灵能不足（保留 18 灵气应急），已自动关闭【${def.name}】`, 'warn');
       }
     } else if (def.heatPerSec) {
       heatDelta += def.heatPerSec * dt;
@@ -936,11 +936,11 @@ export function updateAnatomy(game, dt, ctx = null) {
         if ((game.inv.iron_ore || 0) >= 1) {
           game.inv.iron_ore -= 1;
           game.addItem?.('iron', 1);
-          game.spawnFloat?.(p?.x || 0, (p?.y || 0) - 20, '🔥 便携熔炉 +1 精铁锭', '#fb923c');
+          game.spawnFloat?.(p?.x || 0, (p?.y || 0) - 20, '便携熔炉 +1 精铁锭', '#fb923c');
         } else if ((game.inv.copper_ore || 0) >= 1) {
           game.inv.copper_ore -= 1;
           game.addItem?.('copper', 1);
-          game.spawnFloat?.(p?.x || 0, (p?.y || 0) - 20, '🔥 便携熔炉 +1 赤铜线', '#f59e0b');
+          game.spawnFloat?.(p?.x || 0, (p?.y || 0) - 20, '便携熔炉 +1 赤铜线', '#f59e0b');
         }
       }
     }
@@ -963,7 +963,7 @@ export function updateAnatomy(game, dt, ctx = null) {
     }
     st.heat = 92;
     if (shutAny) {
-      game.toast?.('🔥 灵枢义体过热达 100%！已强制停机散热，请留意丹田灵脉灼伤！', 'warn');
+      game.toast?.('灵枢义体过热达 100%！已强制停机散热，请留意丹田灵脉灼伤！', 'warn');
     }
   }
 
@@ -976,7 +976,7 @@ export function updateAnatomy(game, dt, ctx = null) {
       upsertCondition(st, 'frostbite', 'legs', 28, 45);
       st.parts.legs = clamp(st.parts.legs - 6, 10, 100);
       unlockAnatomySystem(game);
-      game.toast?.('❄️ 严寒刺骨导致双腿冻伤！靠近篝火、进入山腹洞府或涂抹【温脉灵膏】可驱寒！', 'warn');
+      game.toast?.('严寒刺骨导致双腿冻伤！靠近篝火、进入山腹洞府或涂抹【温脉灵膏】可驱寒！', 'warn');
     }
   }
 

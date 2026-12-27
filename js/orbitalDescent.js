@@ -101,7 +101,7 @@ export const TERRAFORMING_EDICTS = Object.freeze({
   move_mountain: Object.freeze({
     id: 'move_mountain',
     name: '移山碎岳',
-    icon: '🏔️',
+    icon: '峰',
     strikeKind: 'shatter_mountain',
     desc: '降下天基碎岳光矛，永久夷平选定 3 格半径山脊为焦熔晶坑/地脉裂隙，并回收玄铁与灵石矿渣。',
     cost: Object.freeze({ spirit_stone: 6, credits: 120 }),
@@ -114,7 +114,7 @@ export const TERRAFORMING_EDICTS = Object.freeze({
   raise_mountain: Object.freeze({
     id: 'raise_mountain',
     name: '拔地起峰',
-    icon: '⛰️',
+    icon: '山',
     strikeKind: 'raise_mountain',
     desc: '引动宗门地脉灵枢，在选定 2 格半径拔地起造天然山脊屏障（自动避让主殿与四关要道）。',
     cost: Object.freeze({ spirit_stone: 6, credits: 120 }),
@@ -127,7 +127,7 @@ export const TERRAFORMING_EDICTS = Object.freeze({
   fill_sea: Object.freeze({
     id: 'fill_sea',
     name: '蒸海填陆',
-    icon: '🌊',
+    icon: '潮',
     strikeKind: 'reclaim_water',
     desc: '引导聚变天基轨炮瞬息蒸干选定 3 格半径水域，化作肥沃可建建筑的【填海灵土】。',
     cost: Object.freeze({ spirit_stone: 6, credits: 120 }),
@@ -140,7 +140,7 @@ export const TERRAFORMING_EDICTS = Object.freeze({
   carve_river: Object.freeze({
     id: 'carve_river',
     name: '引脉开河',
-    icon: '💧',
+    icon: '泉',
     strikeKind: 'carve_river',
     desc: '以地脉天枢开凿选定 2 格半径灵泉水脉，构筑天然护宗水堑与灵田润泽水源。',
     cost: Object.freeze({ spirit_stone: 6, credits: 120 }),
@@ -153,7 +153,7 @@ export const TERRAFORMING_EDICTS = Object.freeze({
   orbital_lance: Object.freeze({
     id: 'orbital_lance',
     name: '天基光矛',
-    icon: '☄️',
+    icon: '陨',
     strikeKind: 'orbital_lance',
     desc: '自近地轨道向选定 4 格半径倾泻炽金天基光矛，瞬间蒸发区域全部敌军与攻城器械（绝不伤己方建筑）。',
     cost: Object.freeze({ spirit_stone: 10, credits: 200 }),
@@ -166,7 +166,7 @@ export const TERRAFORMING_EDICTS = Object.freeze({
   summon_fleet: Object.freeze({
     id: 'summon_fleet',
     name: '巡天舰队临凡',
-    icon: '🛸',
+    icon: '舰',
     strikeKind: null,
     desc: '敕令我方【巡天仙舰】跃迁悬停大陆苍穹 60 秒，自动轰击高轨敌方母舰并精准清扫地表敌寇！',
     cost: Object.freeze({ spirit_stone: 15, credits: 350 }),
@@ -830,11 +830,11 @@ export function startOrbitalDescent(game, options = {}) {
   applyCameraShake(game, 8);
 
   game.toast?.(
-    `🛸 天穹撕裂！${spawned.length} 艘【星海巨舰】日蚀巨影笼罩大陆！敌舰正锁定山川河湖准备发动【碎岳光矛 / 蒸海轨炮】！`,
+    `天穹撕裂！${spawned.length} 艘【星海巨舰】日蚀巨影笼罩大陆！敌舰正锁定山川河湖准备发动【碎岳光矛 / 蒸海轨炮】！`,
     'warn'
   );
   game.addLog?.(
-    `🌌 天外临凡警报：${spawned.map((s) => s.name).join('、')}降临宗门上空！启动【周天护界星穹塔】拦截光矛，以【九霄乾坤拒止巨炮】击落敌舰！`,
+    `天外临凡警报：${spawned.map((s) => s.name).join('、')}降临宗门上空！启动【周天护界星穹塔】拦截光矛，以【九霄乾坤拒止巨炮】击落敌舰！`,
     'bad'
   );
 
@@ -911,7 +911,7 @@ export function triggerEnemyOrbitalStrike(game, kind = 'shatter_mountain', tx = 
   playOrbitalSfx(game, 'orbital_charge', 'lightning', { volume: 0.85 });
 
   const label = resolvedKind === 'reclaim_water' ? '蒸海轨炮' : '碎岳天基光矛';
-  game.toast?.(`⚠️ 轨道锁定！敌舰【${label}】3.5秒后轰击坐标 (${targetTx}, ${targetTy})！`, 'warn');
+  game.toast?.(`轨道锁定！敌舰【${label}】3.5秒后轰击坐标 (${targetTx}, ${targetTy})！`, 'warn');
   return strike;
 }
 
@@ -1036,7 +1036,7 @@ function resolveStrikeImpact(game, od, strike) {
       strike.interceptReason = intercept.reason;
       od.stats.strikesIntercepted++;
       playOrbitalSfx(game, 'shield_hit', 'lightning');
-      game.toast?.(`🛡️ ${intercept.reason}！敌舰天基光矛在半空轰然瓦解，山川毫发无损！`, 'good');
+      game.toast?.(`${intercept.reason}！敌舰天基光矛在半空轰然瓦解，山川毫发无损！`, 'good');
       return;
     }
   }
@@ -1063,7 +1063,7 @@ function resolveStrikeImpact(game, od, strike) {
 
   if (strike.faction === 'enemy') {
     const verb = strike.kind === 'reclaim_water' ? '蒸干河湖化作焦土' : '夷平山脉化作焦熔晶坑';
-    game.addLog?.(`☄️ 敌舰天基光矛轰击 (${strike.tx}, ${strike.ty})，${verb}！`, 'bad');
+    game.addLog?.(`敌舰天基光矛轰击 (${strike.tx}, ${strike.ty})，${verb}！`, 'bad');
   }
 }
 
@@ -1087,7 +1087,7 @@ function spawnEnemyDropPod(game, od, ship) {
   };
   od.dropPods.push(pod);
   playOrbitalSfx(game, 'orbital_charge', 'dash', { volume: 0.65 });
-  game.toast?.(`☄️ 敌方空投舱锁定外围 (${spot.tx}, ${spot.ty})，3.2 秒后强袭着陆！`, 'warn');
+  game.toast?.(`敌方空投舱锁定外围 (${spot.tx}, ${spot.ty})，3.2 秒后强袭着陆！`, 'warn');
   return pod;
 }
 
@@ -1129,7 +1129,7 @@ function resolveDropPodImpact(game, od, pod) {
       enemyList.push(enemy);
     }
   }
-  game.addLog?.(`💥 敌方星际空投舱砸落 (${pod.tx}, ${pod.ty})，涌出 ${pod.squadSize} 名天外先遣精锐！`, 'bad');
+  game.addLog?.(`敌方星际空投舱砸落 (${pod.tx}, ${pod.ty})，涌出 ${pod.squadSize} 名天外先遣精锐！`, 'bad');
 }
 
 export function damageOrbitalShip(game, shipId, rawDmg, source = 'railcannon') {
@@ -1207,11 +1207,11 @@ function onEnemyOrbitalShipDestroyed(game, od, ship, source) {
 
   const viaTxt = source === 'ally_fleet' ? '巡天仙舰' : source === 'edict' ? '天基光矛' : '九霄乾坤拒止巨炮';
   game.toast?.(
-    `💥 【${viaTxt}】一炮洞穿【${ship.name}】！燃烧的 3×3 星舰残骸正坠向 (${crash.tx}, ${crash.ty})！（+${credits}灵币 +${science}科研 +${voidCrystals}虚空结晶）`,
+    `【${viaTxt}】一炮洞穿【${ship.name}】！燃烧的 3×3 星舰残骸正坠向 (${crash.tx}, ${crash.ty})！（+${credits}灵币 +${science}科研 +${voidCrystals}虚空结晶）`,
     'good'
   );
   game.addLog?.(
-    `🏆 击落高轨巨舰：【${ship.name}】遭【${viaTxt}】击毁坠落大陆，残骸可派遣门人采掘稀有星舰组件！`,
+    `击落高轨巨舰：【${ship.name}】遭【${viaTxt}】击毁坠落大陆，残骸可派遣门人采掘稀有星舰组件！`,
     'gold'
   );
 }
@@ -1250,7 +1250,7 @@ function resolveFallingWreckImpact(game, od, wreck) {
   playOrbitalSfx(game, 'drop_pod_boom', 'meteor');
   playOrbitalSfx(game, 'terraforming_quake', 'cannon');
   applyCameraShake(game, 13);
-  game.toast?.(`🔥 【${wreck.shipName}】3×3 星舰坠骸已砸落大陆 (${finalTx}, ${finalTy})，快去采掘星舰组件！`, 'good');
+  game.toast?.(`【${wreck.shipName}】3×3 星舰坠骸已砸落大陆 (${finalTx}, ${finalTy})，快去采掘星舰组件！`, 'good');
 }
 
 // 供 megastructures.js fireOrbitalRailcannon 回调的精确对接接口
@@ -1297,7 +1297,7 @@ export function fireOrbitalRailcannon(game, targetShipId = null, opts = {}) {
   const pwrRatio = getGridDefensePowerRatio(game);
   if (!opts?.force && pwrRatio < 0.25) {
     const message = '灵能电网供电不足（需防御配电 ≥ 25%），拒止巨炮无法开火';
-    if (!opts?.silent) game?.toast?.(`⚠️ ${message}`, 'warn');
+    if (!opts?.silent) game?.toast?.(`${message}`, 'warn');
     return { ok: false, reason: 'low_power', message };
   }
 
@@ -1346,7 +1346,7 @@ export function fireOrbitalRailcannon(game, targetShipId = null, opts = {}) {
 export function castTerraformingEdict(game, kind, tx = null, ty = null, opts = {}) {
   const gate = canCastTerraformingEdict(game, kind);
   if (!gate.ok) {
-    if (!opts?.silent) game?.toast?.(`⚠️ ${gate.reason}`, 'warn');
+    if (!opts?.silent) game?.toast?.(`${gate.reason}`, 'warn');
     return { ok: false, reason: gate.reason };
   }
 
@@ -1364,8 +1364,8 @@ export function castTerraformingEdict(game, kind, tx = null, ty = null, opts = {
     od.auroraIntensity = Math.max(od.auroraIntensity, 0.55);
     playOrbitalSfx(game, 'orbital_charge', 'gong');
     applyCameraShake(game, 6);
-    game.toast?.(`🛸 敕令奏效！【${ship?.name || '太初巡天仙舰'}】跃迁临凡悬停护宗 60 秒！`, 'good');
-    game.addLog?.(`🛸 掌门催动【巡天舰队临凡】，我方巨舰降临大陆苍穹巡航护宗！`, 'gold');
+    game.toast?.(`敕令奏效！【${ship?.name || '太初巡天仙舰'}】跃迁临凡悬停护宗 60 秒！`, 'good');
+    game.addLog?.(`掌门催动【巡天舰队临凡】，我方巨舰降临大陆苍穹巡航护宗！`, 'gold');
     return { ok: true, kind, shipId: ship?.id || null };
   }
 
@@ -1391,7 +1391,7 @@ export function castTerraformingEdict(game, kind, tx = null, ty = null, opts = {
   if (def.strikeKind && def.strikeKind !== 'orbital_lance') {
     const opRes = executeTerrainOp(game, def.strikeKind, targetTx, targetTy, radius);
     if (!opRes.ok) {
-      if (!opts?.silent) game?.toast?.(`⚠️ ${opRes.reason}`, 'warn');
+      if (!opts?.silent) game?.toast?.(`${opRes.reason}`, 'warn');
       return { ok: false, reason: opRes.reason, kind, tx: targetTx, ty: targetTy };
     }
     terrainChanged = opRes.changedCount;
@@ -1547,7 +1547,7 @@ export function updateOrbitalDescent(game, rawDt = 0.016) {
       s.life -= dt;
       if (s.life <= 0) {
         od.ships.splice(i, 1);
-        game.toast?.(`🛸 【${s.name}】护宗巡航结束，跃迁返回近地轨道船坞。`, 'info');
+        game.toast?.(`【${s.name}】护宗巡航结束，跃迁返回近地轨道船坞。`, 'info');
         continue;
       }
     }
@@ -1750,8 +1750,8 @@ export function endOrbitalDescent(game, victory = true) {
     od.outcome = 'victory';
     od.vanguardDefeated = true;
     od.stats.encountersWon++;
-    game.toast?.('🏆 天穹澄明！来犯星海巨舰已全数击落，大陆转危为安！', 'good');
-    game.addLog?.('🌅 星海临凡之战大捷！高轨巨舰坠骸已散落大陆，宗门正式迈入巡天母舰纪元！', 'gold');
+    game.toast?.('天穹澄明！来犯星海巨舰已全数击落，大陆转危为安！', 'good');
+    game.addLog?.('星海临凡之战大捷！高轨巨舰坠骸已散落大陆，宗门正式迈入巡天母舰纪元！', 'gold');
     try {
       game.onOrbitalDescentVictory?.(od);
     } catch (_) {}

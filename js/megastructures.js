@@ -40,7 +40,7 @@ export const MEGASTRUCTURE_DEFS = Object.freeze({
     id: 'terraforming_nexus',
     name: '地脉重塑天枢',
     shortName: '地脉天枢',
-    icon: '⛰️',
+    icon: '山',
     width: 3,
     height: 3,
     maxHp: 3200,
@@ -56,7 +56,7 @@ export const MEGASTRUCTURE_DEFS = Object.freeze({
     id: 'orbital_railcannon',
     name: '九霄乾坤拒止巨炮',
     shortName: '拒止巨炮',
-    icon: '⚡',
+    icon: '雷',
     width: 3,
     height: 3,
     maxHp: 3600,
@@ -75,7 +75,7 @@ export const MEGASTRUCTURE_DEFS = Object.freeze({
     id: 'planetary_dome',
     name: '周天护界星穹塔',
     shortName: '护界星穹塔',
-    icon: '🛡️',
+    icon: '盾',
     width: 3,
     height: 3,
     maxHp: 4000,
@@ -93,7 +93,7 @@ export const MEGASTRUCTURE_DEFS = Object.freeze({
     id: 'rocket_starport',
     name: '破穹运载发射井 · 巡天母港',
     shortName: '巡天母港',
-    icon: '🚀',
+    icon: '舰',
     width: 5,
     height: 3,
     maxHp: 4800,
@@ -518,14 +518,14 @@ function _finalizeCommission(game, mega, opts = {}) {
 
   if (!opts.silent) {
     game.audio?.play?.('gong');
-    game.toast?.(`🏛️ 擎天巨构【${mega.name}】竣工启阵！宗门威能迈入新纪元！`, 'good');
-    game.addLog?.(`🏛️ 巨构竣工：【${mega.name}】(${mega.width}×${mega.height}) 启阵成功！`, 'gold');
+    game.toast?.(`擎天巨构【${mega.name}】竣工启阵！宗门威能迈入新纪元！`, 'good');
+    game.addLog?.(`巨构竣工：【${mega.name}】(${mega.width}×${mega.height}) 启阵成功！`, 'gold');
     if (game.activeLayer === 'surface') {
       const px = (mega.anchorTx + mega.width / 2) * TILE_SIZE;
       const py = (mega.anchorTy + mega.height / 2) * TILE_SIZE;
       game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: 220, life: 0.9, maxLife: 0.9, color: '#38f9d7' });
       game.spawnParticles?.(px, py, '#fde68a', 32);
-      game.spawnFloat?.(px, py - 24, `✨ ${mega.name} 竣工启阵！`, '#fde68a');
+      game.spawnFloat?.(px, py - 24, `${mega.name} 竣工启阵！`, '#fde68a');
     }
   }
   return true;
@@ -558,7 +558,7 @@ export function contributeConstructionWork(game, megaId, workSec = 1, opts = {})
         mega.hp = Math.min(mega.maxHp, Math.round(mega.maxHp * (mega.stage === 2 ? 0.65 : 0.90)));
         if (!opts.silent) {
           const stName = MEGA_STAGES[mega.stage - 1]?.name || `第${mega.stage}阶段`;
-          game.toast?.(`🏗️ 【${mega.name}】进入第 ${mega.stage} 阶段【${stName}】！`, 'good');
+          game.toast?.(`【${mega.name}】进入第 ${mega.stage} 阶段【${stName}】！`, 'good');
         }
       } else {
         _finalizeCommission(game, mega, opts);
@@ -654,9 +654,9 @@ export function fireOrbitalRailcannon(game, targetShipId = null, opts = {}) {
     if (game.activeLayer === 'surface') {
       game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: 190, life: 0.75, maxLife: 0.75, color: '#38f9d7' });
       game.spawnParticles?.(px, py - 24, '#7dd3fc', 30);
-      game.spawnFloat?.(px, py - 42, `⚡ 九霄拒止炮发射！（${dmg} 轨道伤害）`, '#38f9d7');
+      game.spawnFloat?.(px, py - 42, `九霄拒止炮发射！（${dmg} 轨道伤害）`, '#38f9d7');
     }
-    game.toast?.(`⚡ 【九霄乾坤拒止巨炮】向高轨轰出青金光柱（${dmg} 威能）！`, 'good');
+    game.toast?.(`【九霄乾坤拒止巨炮】向高轨轰出青金光柱（${dmg} 威能）！`, 'good');
   }
 
   return {
@@ -701,9 +701,9 @@ export function tryInterceptWithDome(game, tx, ty, dmg = 450) {
     const py = (Number(ty) + 0.5) * TILE_SIZE;
     game.audio?.play?.('achievement');
     game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: 180, life: 0.85, maxLife: 0.85, color: '#60a5fa' });
-    game.spawnFloat?.(px, py - 28, '🛡️ 周天星穹塔半空拦截天基光矛！', '#93c5fd');
+    game.spawnFloat?.(px, py - 28, '周天星穹塔半空拦截天基光矛！', '#93c5fd');
   }
-  game.toast?.(`🛡️ 【周天护界星穹塔】张开护界光幕，半空截断高轨光矛（耗盾 ${Math.round(consumed)}）！`, 'good');
+  game.toast?.(`【周天护界星穹塔】张开护界光幕，半空截断高轨光矛（耗盾 ${Math.round(consumed)}）！`, 'good');
 
   return {
     intercepted: true,
@@ -830,9 +830,9 @@ export function launchRocket(game, megaId = null, opts = {}) {
       const py = (port.anchorTy + port.height / 2) * TILE_SIZE;
       game.effects?.push?.({ type: 'shockwave', x: px, y: py, radius: 210, life: 0.9, maxLife: 0.9, color: '#fb923c' });
       game.spawnParticles?.(px, py, '#fde68a', 40);
-      game.spawnFloat?.(px, py - 48, '🚀 破穹火箭点火升空！直抵轨道船坞！', '#fde68a');
+      game.spawnFloat?.(px, py - 48, '破穹火箭点火升空！直抵轨道船坞！', '#fde68a');
     }
-    game.toast?.('🚀 破穹运载火箭点火升空！正在将模块运往近地轨道【巡天母舰】船坞！', 'good');
+    game.toast?.('破穹运载火箭点火升空！正在将模块运往近地轨道【巡天母舰】船坞！', 'good');
   }
 
   if (opts.instant) {
@@ -894,7 +894,7 @@ function _deliverPendingLaunch(game, pendingEntry, portOverride = null) {
     }
   }
   _unlockKeySafe(game, 'orbital_ship');
-  game.addLog?.('🛸 运载火箭顺利入轨！全部模块已送达近地轨道【巡天仙舰】船坞。', 'gold');
+  game.addLog?.('运载火箭顺利入轨！全部模块已送达近地轨道【巡天仙舰】船坞。', 'gold');
   return true;
 }
 
@@ -947,7 +947,7 @@ export function spawnCrashWreck(game, tx, ty, opts = {}) {
   try {
     Kinship.appendSectChronicle?.(game, {
       category: 'offworld',
-      icon: '☄️',
+      icon: '陨',
       title: `星舰坠落·${wreck.name}`,
       text: `高轨敌舰在大陆 (${wreck.anchorTx},${wreck.anchorTy}) 处坠毁化为 3×3 燃烧残骸，蕴藏珍稀星海零件与义体核心！`,
     });
@@ -1089,8 +1089,8 @@ export function salvageCrashWreck(game, wreckIdOrCoords, opts = {}) {
     const summaryStr = Object.entries(gained).map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`).join('、');
     game.toast?.(
       fullyCleared
-        ? `🔧 已彻底拆解【${wreck.name}】并腾出 3×3 焦熔晶坑！获得：${summaryStr}`
-        : `🔧 已拆解【${wreck.name}】第 ${stageNum}/${wreck.maxStages} 段！获得：${summaryStr}`,
+        ? `已彻底拆解【${wreck.name}】并腾出 3×3 焦熔晶坑！获得：${summaryStr}`
+        : `已拆解【${wreck.name}】第 ${stageNum}/${wreck.maxStages} 段！获得：${summaryStr}`,
       'good'
     );
   }
@@ -1115,7 +1115,7 @@ export function damageMegastructure(game, megaIdOrCoords, dmg) {
     TerrainOps.releaseFootprint(game.worlds?.surface, mega.id, mega.anchorTx, mega.anchorTy, mega.width, mega.height);
     st.structures = st.structures.filter((m) => m && m.id !== mega.id);
     if (game.worlds?.surface) game.worlds.surface._powerGridDirty = true;
-    game.toast?.(`💥 巨构【${mega.name}】在猛攻中坍塌，3×3/5×3 占位已释放！`, 'warn');
+    game.toast?.(`巨构【${mega.name}】在猛攻中坍塌，3×3/5×3 占位已释放！`, 'warn');
   }
   return { ok: true, megaId: mega.id, hp: mega.hp, destroyed };
 }

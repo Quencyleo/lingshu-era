@@ -12,7 +12,7 @@ export const TRADITION_DEFS = Object.freeze({
   gui_deng_shi: Object.freeze({
     id: 'gui_deng_shi',
     name: '归灯誓',
-    icon: '🏮',
+    icon: '灯',
     tagline: '关灯长明，迎民归谷',
     desc: '护民守关之誓：关隘防线门人士气 +25%，守关减伤 +12%，危难时优先迎纳流离难民入宗。',
     creed: '戒律：不得在关口无故紧闭关门弃民于外，以明灯引渡苍生。',
@@ -26,7 +26,7 @@ export const TRADITION_DEFS = Object.freeze({
   tong_xue_meng: Object.freeze({
     id: 'tong_xue_meng',
     name: '同穴之盟',
-    icon: '⛏️',
+    icon: '矿',
     tagline: '凿山成家，磐石同心',
     desc: '护矿凿山之盟：凿山采岩速度 +30%，身处山腹洞府（天然石顶庇护）内生命缓回 +2.4/秒、道心稳固。',
     creed: '戒律：珍惜山体灵脉，持续开凿与共建山腹洞府以固磐石盟誓。',
@@ -40,7 +40,7 @@ export const TRADITION_DEFS = Object.freeze({
   jing_shan_li: Object.freeze({
     id: 'jing_shan_li',
     name: '敬山礼',
-    icon: '🏔️',
+    icon: '峰',
     tagline: '敬畏太古，灵脉生息',
     desc: '敬山安灵之礼：四大流域生态扰动 -35%，灵晶与灵石产出 +20%，更易安抚与缔约太古守护山灵。',
     creed: '戒律：忌滥伐与长期超频暴采，若镇杀太古山灵将暂时动摇敬山之威。',
@@ -54,7 +54,7 @@ export const TRADITION_DEFS = Object.freeze({
   yi_jian_gui_zong: Object.freeze({
     id: 'yi_jian_gui_zong',
     name: '遗剑归宗',
-    icon: '⚔️',
+    icon: '战',
     tagline: '立碑铭勋，剑魂不灭',
     desc: '敬献英烈之仪：常驻门人与掌门全战力 +12%，英烈功德碑光环范围内暴击率 +6%。',
     creed: '戒律：常修英烈功德碑，谨记历次守关立功或壮烈殉宗之同门。',
@@ -67,7 +67,7 @@ export const TRADITION_DEFS = Object.freeze({
   bai_jia_yan: Object.freeze({
     id: 'bai_jia_yan',
     name: '百家宴',
-    icon: '🍲',
+    icon: '羹',
     tagline: '四时共庆，烟火长宁',
     desc: '岁时共庆之俗：同门友情与师徒增速 +25%，全宗门心情持续温和回复，岁时庆典收益提升 +20%。',
     creed: '戒律：岁时节庆与佳肴常供，厚待宗门上下不可苛刻。',
@@ -257,8 +257,8 @@ export function unlockTraditionCandidate(game, traditionId, reason = '') {
     st.candidates.push(traditionId);
     ensureSystemUnlocked(game, 'sect_traditions');
     const detail = reason ? `（${reason}）` : '';
-    game.toast?.(`📜 宗门领悟新传世传统候选：【${def.name}】${detail}，可在门人卷轴确立！`, 'good');
-    game.addLog?.(`📜 宗门气象凝聚，领悟传世传统候选【${def.name} · ${def.tagline}】${detail}`, 'gold');
+    game.toast?.(`宗门领悟新传世传统候选：【${def.name}】${detail}，可在门人卷轴确立！`, 'good');
+    game.addLog?.(`宗门气象凝聚，领悟传世传统候选【${def.name} · ${def.tagline}】${detail}`, 'gold');
     appendChronicleLocal(game, 'tradition', `领悟宗门传世传统候选【${def.name}】${detail}`);
   }
   return { ok: true, newlyUnlocked: !already, def, candidates: [...st.candidates] };
@@ -298,8 +298,8 @@ export function adoptTradition(game, traditionId, opts = {}) {
   };
   ensureSystemUnlocked(game, 'sect_traditions');
   game.audio?.play?.('gong');
-  game.toast?.(`📜 宗门确立传世传统【${def.name}】：${def.tagline}！`, 'good');
-  game.addLog?.(`📜 千年宗谱立典：正式确立【${def.name}】为本宗传世传统——${def.desc}`, 'gold');
+  game.toast?.(`宗门确立传世传统【${def.name}】：${def.tagline}！`, 'good');
+  game.addLog?.(`千年宗谱立典：正式确立【${def.name}】为本宗传世传统——${def.desc}`, 'gold');
   appendChronicleLocal(game, 'tradition', `立典确立宗门传世传统【${def.name} · ${def.tagline}】`);
   return { ok: true, adopted: traditionId, active: [...st.active], def };
 }

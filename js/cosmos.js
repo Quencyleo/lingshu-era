@@ -9,7 +9,7 @@ export const COSMIC_MEGASTRUCTURES = {
   dyson_ring: {
     id: 'dyson_ring',
     name: '戴森聚灵环',
-    icon: '☀️',
+    icon: '日',
     color: '#fde047',
     powerBonus: 120,
     warPowerMult: 0.30,
@@ -19,7 +19,7 @@ export const COSMIC_MEGASTRUCTURES = {
   dim_cannon: {
     id: 'dim_cannon',
     name: '降维律令炮',
-    icon: '☄️',
+    icon: '陨',
     color: '#f43f5e',
     siegeGateHalve: true,
     warPowerMult: 0.50,
@@ -29,7 +29,7 @@ export const COSMIC_MEGASTRUCTURES = {
   star_hub: {
     id: 'star_hub',
     name: '星海商贸枢纽',
-    icon: '💫',
+    icon: '辰',
     color: '#38f9d7',
     tributeMult: 2.0,
     cost: { alloy_plate: 5, chip: 6, credits: 520 },
@@ -49,32 +49,32 @@ function seededRand(seed) {
 
 const SCALE_PRESETS = [
   {
-    index: 0, name: '九州大陆', shortName: '九州', icon: '🗺️',
+    index: 0, name: '九州大陆', shortName: '九州', icon: '图',
     visualMode: 'continent', subtitle: '山海九域 · 诸侯逐鹿',
     unitLabel: '城池', taxMult: 1, sealText: '九州灵域图',
   },
   {
-    index: 1, name: '沧澜灵星', shortName: '星球', icon: '🌍',
+    index: 1, name: '沧澜灵星', shortName: '星球', icon: '界',
     visualMode: 'planet', subtitle: '环宇八洲 · 灵脉航路',
     unitLabel: '大洲', taxMult: 4, sealText: '沧澜星舆图',
   },
   {
-    index: 2, name: '太初星系', shortName: '星系', icon: '🪐',
+    index: 2, name: '太初星系', shortName: '星系', icon: '星',
     visualMode: 'system', subtitle: '九耀凌日 · 戴森天工',
     unitLabel: '行星', taxMult: 16, sealText: '太初星系图',
   },
   {
-    index: 3, name: '紫微星河', shortName: '银河', icon: '🌀',
+    index: 3, name: '紫微星河', shortName: '银河', icon: '涡',
     visualMode: 'galaxy', subtitle: '四臂旋云 · 跃迁星道',
     unitLabel: '星区', taxMult: 64, sealText: '紫微星河图',
   },
   {
-    index: 4, name: '鸿蒙星海', shortName: '星海', icon: '✨',
+    index: 4, name: '鸿蒙星海', shortName: '星海', icon: '灵',
     visualMode: 'starsea', subtitle: '万河互联 · 虫洞仙桥',
     unitLabel: '星系团', taxMult: 256, sealText: '鸿蒙星海图',
   },
   {
-    index: 5, name: '大千宇宙', shortName: '宇宙', icon: '🌌',
+    index: 5, name: '大千宇宙', shortName: '宇宙', icon: '星',
     visualMode: 'universe', subtitle: '大道织网 · 星辰王座',
     unitLabel: '天域', taxMult: 1024, sealText: '大千宇宙图',
   },
@@ -88,7 +88,7 @@ export function getScaleMeta(scaleIndex = 0) {
     index: s,
     name: `第 ${tier} 重多元宇宙`,
     shortName: `多元#${tier}`,
-    icon: '♾️',
+    icon: '∞',
     visualMode: 'multiverse',
     subtitle: `无限叠盒 · 第 ${tier} 重维度鸿蒙战争`,
     unitLabel: '泡宇宙',
@@ -1076,8 +1076,8 @@ export function buildCosmicMegastructure(game, scaleIndex, node, megaId) {
 
   node.megastructures.push(megaId);
   game.audio?.play('gong');
-  game.toast?.(`🏗️ 宇宙巨构落成！在【${node.name}】建成【${mega.icon} ${mega.name}】！`, 'good');
-  game.addLog?.(`🌌 宇宙巨构：我宗于【${node.name}】竣工【${mega.icon} ${mega.name}】——${mega.desc}`, 'gold');
+  game.toast?.(`宇宙巨构落成！在【${node.name}】建成【${mega.icon} ${mega.name}】！`, 'good');
+  game.addLog?.(`宇宙巨构：我宗于【${node.name}】竣工【${mega.icon} ${mega.name}】——${mega.desc}`, 'gold');
   return true;
 }
 
@@ -1334,7 +1334,7 @@ export function ascendToNextScale(game, force = false) {
   }
 
   if (curScale >= MAX_COSMIC_SCALE) {
-    game.toast?.(`🌌 已达诸天升维边界（第 ${MAX_COSMIC_SCALE} 重多元宇宙）！`, 'warn');
+    game.toast?.(`已达诸天升维边界（第 ${MAX_COSMIC_SCALE} 重多元宇宙）！`, 'warn');
     return { ok: false, reason: 'max_scale_reached', ...check };
   }
 
@@ -1364,9 +1364,9 @@ export function ascendToNextScale(game, force = false) {
 
   const lawHint = laws.length > 0 ? ` · 本维法则：${laws.map(l => `${l.icon}${l.name}`).join(' / ')}` : '';
   game.audio?.play('gong');
-  game.toast?.(`🚀 破界升维！宗门踏入【${nextMeta.icon} ${nextMeta.name}】！（+${creditBonus}灵币 +${sciBonus}科研 +${mechBonus}机甲核）`, 'good');
+  game.toast?.(`破界升维！宗门踏入【${nextMeta.icon} ${nextMeta.name}】！（+${creditBonus}灵币 +${sciBonus}科研 +${mechBonus}机甲核）`, 'good');
   game.addLog?.(
-    `🌌 宇宙史诗：${game.sectName || '本宗'} 冲破【${curMeta.name}】界限，升维迈入【${nextMeta.icon} ${nextMeta.name}】——${nextMeta.subtitle}${lawHint}！`,
+    `宇宙史诗：${game.sectName || '本宗'} 冲破【${curMeta.name}】界限，升维迈入【${nextMeta.icon} ${nextMeta.name}】——${nextMeta.subtitle}${lawHint}！`,
     'gold'
   );
 
@@ -1382,7 +1382,7 @@ export function getCosmicGiftCost(scaleIndex = 0) {
 export function diplomacyGiftCosmic(game, node, scaleIndex = null) {
   if (!node || node.faction === 'player') return false;
   if (node.isApexTrial || node.id === 'apex_trial') {
-    game.toast?.('🌌 【万界归源 · 三阶终极试炼】不可外交贿赂，唯掌门亲征破阵！', 'warn');
+    game.toast?.('【万界归源 · 三阶终极试炼】不可外交贿赂，唯掌门亲征破阵！', 'warn');
     return false;
   }
   const s = scaleIndex !== null ? scaleIndex : (node.cosmicScale ?? node.scaleIndex ?? 0);
@@ -1398,7 +1398,7 @@ export function diplomacyGiftCosmic(game, node, scaleIndex = null) {
     recordCosmicAlliance(game, s);
   }
   game.audio?.play('coin');
-  game.toast?.(`🎁 已向【${node.name}】派遣使节赠礼，关系提升至 ${node.relation}！`, 'good');
+  game.toast?.(`已向【${node.name}】派遣使节赠礼，关系提升至 ${node.relation}！`, 'good');
   game.addLog?.(`外交使节：向【${node.name}】赠送 ${cost} 灵石币厚礼，双边关系升至 ${node.relation}。`, 'good');
   return true;
 }
@@ -1551,7 +1551,7 @@ export function autoConquerCosmicNode(game, arg2, arg3) {
   }
   if (!node || node.faction === 'player') return false;
   if (node.isApexTrial || node.id === 'apex_trial') {
-    game.toast?.('🌌 【万界归源 · 三阶终极试炼】严禁自动代打，请由掌门亲自率舰出征！', 'warn');
+    game.toast?.('【万界归源 · 三阶终极试炼】严禁自动代打，请由掌门亲自率舰出征！', 'warn');
     return false;
   }
 
@@ -1587,7 +1587,7 @@ export function autoConquerCosmicNode(game, arg2, arg3) {
     }
   }
   if (missing.length > 0 && !game._devGodMode) {
-    game.toast?.(`📦 远征军需不足：${missing.join(' · ')}！请先靠灵田与天工产线备齐补给，或亲自下场攻城！`, 'warn');
+    game.toast?.(`远征军需不足：${missing.join(' · ')}！请先靠灵田与天工产线备齐补给，或亲自下场攻城！`, 'warn');
     return false;
   }
 
@@ -1612,7 +1612,7 @@ export function autoConquerCosmicNode(game, arg2, arg3) {
     // 缺乏成建制战兵且战力几乎持平：强攻受挫但削弱敌方守军 20%
     node.garrison = Math.max(5, Math.round((node.garrison || 10) * 0.8));
     game.audio?.play('warn');
-    game.toast?.(`⚔️ 苦战受挫！战力优势仅 ${ratio.toFixed(2)}× 且无战兵协同，强攻失利（敌方守军已削弱至 ${node.garrison}）！`, 'warn');
+    game.toast?.(`苦战受挫！战力优势仅 ${ratio.toFixed(2)}× 且无战兵协同，强攻失利（敌方守军已削弱至 ${node.garrison}）！`, 'warn');
     game.addLog?.(`军报：远征【${node.name}】因兵力单薄未能一鼓作气，耗去一批军需但重创敌军 20% 守备。`, 'warn');
     return false;
   }
@@ -1727,7 +1727,7 @@ export function collectCosmicTribute(game) {
     ? `（含【${shipMetrics.name}】星海护航 ×${shipMetrics.tributeBonusMult.toFixed(2)}）`
     : '';
   game.addLog?.(
-    `🌌 诸天星域每日朝贡（${count} 处外域领地）${shipStr}：+${credits} 灵币、+${science} 科研、+${spirit} 纯化灵石${mechStr}！`,
+    `诸天星域每日朝贡（${count} 处外域领地）${shipStr}：+${credits} 灵币、+${science} 科研、+${spirit} 纯化灵石${mechStr}！`,
     'gold'
   );
   return { count, credits, science, spirit, mechCore };
@@ -1738,23 +1738,23 @@ export function warpOrbitalShipToScale(game, targetScale = 0, targetNodeId = nul
   const cosmos = ensureCosmicState(game);
   const metrics = getOrbitalShipCosmicMetrics(game);
   if (!metrics.operational && !game?._devGodMode) {
-    game?.toast?.('🛸 尚未建成可运转的轨道【巡天母舰】（请先在轨道船坞装齐舰桥/龙骨模块）！', 'warn');
+    game?.toast?.('尚未建成可运转的轨道【巡天母舰】（请先在轨道船坞装齐舰桥/龙骨模块）！', 'warn');
     return { ok: false, reason: 'ship_not_operational', metrics };
   }
 
   const s = Math.max(0, Math.floor(Number(targetScale) || 0));
   if (s > cosmos.maxScale) {
-    game?.toast?.(`🌌 尚未破界抵达第 ${s} 重星域（当前最高尺度：${getScaleMeta(cosmos.maxScale).name}）！`, 'warn');
+    game?.toast?.(`尚未破界抵达第 ${s} 重星域（当前最高尺度：${getScaleMeta(cosmos.maxScale).name}）！`, 'warn');
     return { ok: false, reason: 'scale_locked', targetScale: s, maxScale: cosmos.maxScale };
   }
 
   const dist = Math.abs(s - metrics.currentScale);
   if (dist > 0 && !metrics.hasWarp && !game?._devGodMode) {
-    game?.toast?.(`🛸 【${metrics.name}】尚未装配曲率跃迁引擎，无法进行跨星域跃迁！`, 'warn');
+    game?.toast?.(`【${metrics.name}】尚未装配曲率跃迁引擎，无法进行跨星域跃迁！`, 'warn');
     return { ok: false, reason: 'no_warp_engine', metrics };
   }
   if (dist > 0 && dist > metrics.warpRange && !game?._devGodMode) {
-    game?.toast?.(`🛸 跃迁跨度（${dist} 重星域）超出【${metrics.name}】当前曲率航程（${metrics.warpRange}），请增配曲率引擎聚变堆！`, 'warn');
+    game?.toast?.(`跃迁跨度（${dist} 重星域）超出【${metrics.name}】当前曲率航程（${metrics.warpRange}），请增配曲率引擎聚变堆！`, 'warn');
     return { ok: false, reason: 'out_of_warp_range', dist, warpRange: metrics.warpRange };
   }
 
@@ -1768,7 +1768,7 @@ export function warpOrbitalShipToScale(game, targetScale = 0, targetNodeId = nul
     if ((inv.battery || 0) < fuelCost.battery) lack.push(`聚灵电池 ${Math.floor(inv.battery || 0)}/${fuelCost.battery}`);
     if ((inv.spirit_stone || 0) < fuelCost.spirit_stone) lack.push(`纯化灵石 ${Math.floor(inv.spirit_stone || 0)}/${fuelCost.spirit_stone}`);
     if (lack.length > 0) {
-      game?.toast?.(`🔋 曲率跃迁燃料不足：${lack.join(' · ')}！`, 'warn');
+      game?.toast?.(`曲率跃迁燃料不足：${lack.join(' · ')}！`, 'warn');
       return { ok: false, reason: 'insufficient_fuel', fuelCost };
     }
     inv.battery = Math.max(0, (inv.battery || 0) - fuelCost.battery);
@@ -1805,8 +1805,8 @@ export function warpOrbitalShipToScale(game, targetScale = 0, targetNodeId = nul
 
   const meta = getScaleMeta(s);
   game?.audio?.play?.('formation_hum');
-  game?.toast?.(`🛸 【${metrics.name}】曲率跃迁抵达【${meta.shortName} · ${nodeName}】进入悬停轨位！`, 'good');
-  game?.addLog?.(`🛸 巡天母舰跃迁：【${metrics.name}】锚定于【${meta.name} · ${nodeName}】上空（远征后勤 -15%，可发动跨星域悬停支援）！`, 'gold');
+  game?.toast?.(`【${metrics.name}】曲率跃迁抵达【${meta.shortName} · ${nodeName}】进入悬停轨位！`, 'good');
+  game?.addLog?.(`巡天母舰跃迁：【${metrics.name}】锚定于【${meta.name} · ${nodeName}】上空（远征后勤 -15%，可发动跨星域悬停支援）！`, 'gold');
   return {
     ok: true,
     scale: s,
@@ -1822,7 +1822,7 @@ export function deployOrbitalShipSupport(game, mode = 'orbital_barrage', opts = 
   const cosmos = ensureCosmicState(game);
   const metrics = getOrbitalShipCosmicMetrics(game);
   if (!metrics.operational && !game?._devGodMode) {
-    game?.toast?.('🛸 巡天母舰尚未启航，无法提供轨道支援！', 'warn');
+    game?.toast?.('巡天母舰尚未启航，无法提供轨道支援！', 'warn');
     return { ok: false, reason: 'ship_not_operational' };
   }
 
@@ -1833,7 +1833,7 @@ export function deployOrbitalShipSupport(game, mode = 'orbital_barrage', opts = 
   const ignoreCd = !!(opts && opts.ignoreCooldown && game?._devGodMode);
   if (!ignoreCd && now - cosmos.lastOrbitalSupportAt < cdSec) {
     const left = Math.ceil(cdSec - (now - cosmos.lastOrbitalSupportAt));
-    game?.toast?.(`⏳ 【${metrics.name}】轨道充能冷却中（剩余 ${left}s）！`, 'warn');
+    game?.toast?.(`【${metrics.name}】轨道充能冷却中（剩余 ${left}s）！`, 'warn');
     return { ok: false, reason: 'cooldown', cooldownLeft: left };
   }
 
@@ -1844,12 +1844,12 @@ export function deployOrbitalShipSupport(game, mode = 'orbital_barrage', opts = 
 
   if (safeMode === 'orbital_barrage') {
     if (!metrics.hasLance && metrics.powerBonus < 60 && !game?._devGodMode) {
-      game?.toast?.(`☄️ 【${metrics.name}】尚未装配船首轨道光矛舱！`, 'warn');
+      game?.toast?.(`【${metrics.name}】尚未装配船首轨道光矛舱！`, 'warn');
       return { ok: false, reason: 'no_orbital_lance' };
     }
     const targetNode = opts?.node || null;
     if (targetNode && (targetNode.isApexTrial || targetNode.id === 'apex_trial')) {
-      game?.toast?.('🌌 【万界归源 · 终极试炼】受混沌法则庇护，轨道远程轰炸无效，请掌门亲率旗舰迎战！', 'warn');
+      game?.toast?.('【万界归源 · 终极试炼】受混沌法则庇护，轨道远程轰炸无效，请掌门亲率旗舰迎战！', 'warn');
       return { ok: false, reason: 'apex_trial_immune' };
     }
     cosmos.lastOrbitalSupportAt = now;
@@ -1869,8 +1869,8 @@ export function deployOrbitalShipSupport(game, mode = 'orbital_barrage', opts = 
         expiresDay: curDay + 1,
       };
       game?.audio?.play?.('orbital_lance_impact');
-      game?.toast?.(`☄️ 【${metrics.name}】轨道光矛倾泻！【${targetNode.name}】守军重创 -${reduced}（剩余 ${targetNode.garrison}）！`, 'good');
-      game?.addLog?.(`☄️ 巡天母舰火力压制：【${metrics.name}】对【${targetNode.name}】发动轨道光矛打击，削弱守军 ${reduced}！`, 'gold');
+      game?.toast?.(`【${metrics.name}】轨道光矛倾泻！【${targetNode.name}】守军重创 -${reduced}（剩余 ${targetNode.garrison}）！`, 'good');
+      game?.addLog?.(`巡天母舰火力压制：【${metrics.name}】对【${targetNode.name}】发动轨道光矛打击，削弱守军 ${reduced}！`, 'gold');
       return { ok: true, mode: safeMode, scale, nodeId: targetNode.id, garrisonReduced: reduced, remainingGarrison: targetNode.garrison, damage };
     }
 
@@ -1897,13 +1897,13 @@ export function deployOrbitalShipSupport(game, mode = 'orbital_barrage', opts = 
       expiresDay: curDay + 1,
     };
     game?.audio?.play?.('orbital_lance_impact');
-    game?.toast?.(`☄️ 【${metrics.name}】轨道光矛支援落定！伤害 ${damage}（波及 ${enemiesHit} 敌）！`, 'good');
+    game?.toast?.(`【${metrics.name}】轨道光矛支援落定！伤害 ${damage}（波及 ${enemiesHit} 敌）！`, 'good');
     return { ok: true, mode: safeMode, scale, damage, radius, enemiesHit };
   }
 
   if (safeMode === 'drop_reinforcements') {
     if (!metrics.hasDropPod && metrics.crewCount < 1 && !game?._devGodMode) {
-      game?.toast?.(`🪂 【${metrics.name}】尚未装配空投登陆舱或未派驻门人！`, 'warn');
+      game?.toast?.(`【${metrics.name}】尚未装配空投登陆舱或未派驻门人！`, 'warn');
       return { ok: false, reason: 'no_drop_pod' };
     }
     cosmos.lastOrbitalSupportAt = now;
@@ -1928,8 +1928,8 @@ export function deployOrbitalShipSupport(game, mode = 'orbital_barrage', opts = 
       expiresDay: curDay + 1,
     };
     game?.audio?.play?.('drop_pod_boom');
-    game?.toast?.(`🪂 【${metrics.name}】轨道空投补给舱着陆！全军气血与士气大振（${healedCount} 名门人受援）！`, 'good');
-    game?.addLog?.(`🪂 巡天母舰空投支援：【${metrics.name}】投放灵能补给舱，恢复 ${healedCount} 名门人战力并开启远征攻势 +22%！`, 'gold');
+    game?.toast?.(`【${metrics.name}】轨道空投补给舱着陆！全军气血与士气大振（${healedCount} 名门人受援）！`, 'good');
+    game?.addLog?.(`巡天母舰空投支援：【${metrics.name}】投放灵能补给舱，恢复 ${healedCount} 名门人战力并开启远征攻势 +22%！`, 'gold');
     return { ok: true, mode: safeMode, scale, healedCount, dmgMult: 1.22 };
   }
 
@@ -1952,8 +1952,8 @@ export function deployOrbitalShipSupport(game, mode = 'orbital_barrage', opts = 
     expiresDay: curDay + 1,
   };
   game?.audio?.play?.('formation_hum');
-  game?.toast?.(`🛡️ 【${metrics.name}】开启星穹悬停护盾支援（+${shieldGrant} 轨道护盾投影）！`, 'good');
-  game?.addLog?.(`🛡️ 巡天母舰护界支援：【${metrics.name}】降下星穹护盾光幕（护山阵盾回充 +${Math.round(formationRestored)}）！`, 'gold');
+  game?.toast?.(`【${metrics.name}】开启星穹悬停护盾支援（+${shieldGrant} 轨道护盾投影）！`, 'good');
+  game?.addLog?.(`巡天母舰护界支援：【${metrics.name}】降下星穹护盾光幕（护山阵盾回充 +${Math.round(formationRestored)}）！`, 'gold');
   return { ok: true, mode: safeMode, scale, shieldGrant, formationRestored };
 }
 
@@ -2181,7 +2181,7 @@ export function startNgPlusAscension(game, carriedLawId = 'golden_ether', carrie
     'good'
   );
   game.addLog?.(
-    `🌌 轮回史诗：宗门获封【${title}】，携法则【${lawDef.icon} ${lawDef.name}】（${lawDef.boon}｜代价：${lawDef.curse}）与遗物【${relicDef.name}】重燃残火，开启第 ${nextCycle} 世新征程！`,
+    `轮回史诗：宗门获封【${title}】，携法则【${lawDef.icon} ${lawDef.name}】（${lawDef.boon}｜代价：${lawDef.curse}）与遗物【${relicDef.name}】重燃残火，开启第 ${nextCycle} 世新征程！`,
     'gold'
   );
   if (typeof game.saveGame === 'function') {
@@ -3331,7 +3331,7 @@ export function renderCosmicCanvas(canvas, game, scaleIndex = 0, selectedNodeId 
       ctx.font = 'bold 10px Microsoft YaHei';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#fde047';
-      ctx.fillText(`🛸 ${shipMetrics.name}`, pos.x, pos.y - 36);
+      ctx.fillText(`${shipMetrics.name}`, pos.x, pos.y - 36);
       ctx.restore();
     }
   }

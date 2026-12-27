@@ -936,7 +936,7 @@ export function unlockAchievement(game, id, opts = {}) {
   a.unlocked.push(ach.id);
   a.meta[ach.id] = { year: g.year || 1, day: g.day || 1, at: Date.now() };
   _grantReward(g, ach.reward);
-  try { g.addLog?.(`🏅 成就达成【${ach.name}】——获封称号「${ach.title}」${_rewardText(ach.reward) ? `，${_rewardText(ach.reward)}` : ''}`, 'gold'); } catch (_) {}
+  try { g.addLog?.(`成就达成【${ach.name}】——获封称号「${ach.title}」${_rewardText(ach.reward) ? `，${_rewardText(ach.reward)}` : ''}`, 'gold'); } catch (_) {}
   _syncSteamAchievement(ach.id, true);
   if (!a.titleManual) {
     const rank = { bronze: 0, silver: 1, gold: 2, legend: 3 };
@@ -981,7 +981,7 @@ export function evaluateAchievements(game, opts = {}) {
     a.unlocked.push(ach.id);
     a.meta[ach.id] = { year: g.year || 1, day: g.day || 1, at: Date.now() };
     _grantReward(g, ach.reward);
-    try { g.addLog?.(`🏅 成就达成【${ach.name}】——获封称号「${ach.title}」${_rewardText(ach.reward) ? `，${_rewardText(ach.reward)}` : ''}`, 'gold'); } catch (_) {}
+    try { g.addLog?.(`成就达成【${ach.name}】——获封称号「${ach.title}」${_rewardText(ach.reward) ? `，${_rewardText(ach.reward)}` : ''}`, 'gold'); } catch (_) {}
     _syncSteamAchievement(ach.id, true);
   }
   // 未手动佩戴时，称号自动跟随最高品阶的最新功业
@@ -1439,7 +1439,7 @@ export function renderAchievementsPanel(container, game) {
             <div class="meta">
               <span class="lsach-chip title">称号「${ach.title}」${eq && eq.id === ach.id ? ' · 佩戴中' : ''}</span>
               ${rwt ? `<span class="lsach-chip">${rwt}</span>` : ''}
-              ${when ? `<span class="stamp">✔ ${when}</span>` : ''}
+              ${when ? `<span class="stamp">${when}</span>` : ''}
             </div>
             ${pgText}
           </div>

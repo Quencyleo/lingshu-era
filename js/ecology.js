@@ -27,7 +27,7 @@ export const BASIN_DEFS = Object.freeze({
     passId: 'north',
     passName: '北关·听雪关',
     guardianId: 'guardian_frost_stag',
-    icon: '❄️',
+    icon: '霜',
     color: '#7dd3fc',
     baseWater: 66,
     baseForest: 58,
@@ -41,7 +41,7 @@ export const BASIN_DEFS = Object.freeze({
     passId: 'west',
     passName: '西关·铸岳关',
     guardianId: 'guardian_furnace_rhino',
-    icon: '🌋',
+    icon: '炉',
     color: '#fb923c',
     baseWater: 46,
     baseForest: 52,
@@ -55,7 +55,7 @@ export const BASIN_DEFS = Object.freeze({
     passId: 'east',
     passName: '东关·归墟关',
     guardianId: 'guardian_hundred_eye',
-    icon: '👁️',
+    icon: '眼',
     color: '#a78bfa',
     baseWater: 52,
     baseForest: 44,
@@ -69,7 +69,7 @@ export const BASIN_DEFS = Object.freeze({
     passId: 'south',
     passName: '南关·渡云关',
     guardianId: 'guardian_spring_salamander',
-    icon: '🌊',
+    icon: '潮',
     color: '#38f9d7',
     baseWater: 74,
     baseForest: 72,
@@ -85,7 +85,7 @@ export const GUARDIAN_DEFS = Object.freeze({
     basinId: 'north',
     name: '霜角天鹿',
     title: '北麓听雪谷 · 太古冰泉山灵',
-    icon: '🦌',
+    icon: '鹿',
     color: '#7dd3fc',
     maxHp: 1650,
     dmg: 38,
@@ -93,14 +93,14 @@ export const GUARDIAN_DEFS = Object.freeze({
     blurb: '鹿角凝结万年寒玉，一息可令雪谷冰封，亦能润泽百里灵田。',
     resolutions: Object.freeze({
       slay: Object.freeze({
-        id: 'slay', label: '镇杀取魄', icon: '⚔️',
+        id: 'slay', label: '镇杀取魄', icon: '战',
         desc: '斩灭霜角天鹿强夺太古精魄，采矿产率提升 +18%，但听雪谷灵气永久衰退。',
         rewards: Object.freeze({ guardian_essence: 2, spirit_stone: 14, icelotus: 4 }),
         bonus: Object.freeze({ miningYieldMult: 1.18, spiritRegenDelta: -0.15 }),
         basinShift: Object.freeze({ spiritualEnergy: -22, disturbance: -20 }),
       }),
       pact: Object.freeze({
-        id: 'pact', label: '结契共守', icon: '🤝',
+        id: 'pact', label: '结契共守', icon: '盟',
         desc: '以【山灵安魂符】缔结太古山盟：灵田增产 +15%、北关防线 +18、流域扰动 -15%。',
         reqItem: 'mountain_charm', reqQty: 1,
         rewards: Object.freeze({ guardian_essence: 1, spirit_stone: 8 }),
@@ -108,14 +108,14 @@ export const GUARDIAN_DEFS = Object.freeze({
         basinShift: Object.freeze({ spiritualEnergy: 18, waterBalance: 10, disturbance: -45 }),
       }),
       appease: Object.freeze({
-        id: 'appease', label: '安魂息怒', icon: '🔔',
+        id: 'appease', label: '安魂息怒', icon: '铃',
         desc: '停斧息噪、焚香礼敬，令天鹿重归冰谷沉眠，大幅平复北麓扰动。',
         rewards: Object.freeze({ spirit_stone: 6, icelotus: 2 }),
         bonus: Object.freeze({ disturbanceMult: 0.78, recoveryMult: 1.25 }),
         basinShift: Object.freeze({ spiritualEnergy: 10, disturbance: -52 }),
       }),
       guide: Object.freeze({
-        id: 'guide', label: '引灵迁脉', icon: '🧭',
+        id: 'guide', label: '引灵迁脉', icon: '寻',
         desc: '顺地势引导天鹿移居高寒灵泉，腾出矿区并温和提升采矿效率 +10%。',
         rewards: Object.freeze({ spirit_stone: 8, science: 25 }),
         bonus: Object.freeze({ miningYieldMult: 1.10, disturbanceMult: 0.90 }),
@@ -128,7 +128,7 @@ export const GUARDIAN_DEFS = Object.freeze({
     basinId: 'west',
     name: '吞炉玄犀',
     title: '西麓铸岳岭 · 太古地火铁灵',
-    icon: '🦏',
+    icon: '犀',
     color: '#fb923c',
     maxHp: 2100,
     dmg: 46,
@@ -136,14 +136,14 @@ export const GUARDIAN_DEFS = Object.freeze({
     blurb: '身披玄铁熔岩甲，吞吐地脉赤火，深恶无节制的蛮荒超频轰鸣。',
     resolutions: Object.freeze({
       slay: Object.freeze({
-        id: 'slay', label: '镇杀取魄', icon: '⚔️',
+        id: 'slay', label: '镇杀取魄', icon: '战',
         desc: '击碎熔岩甲壳夺取精魄与海量玄铁，矿产 +22%，但西岭地火燥热扰动攀升。',
         rewards: Object.freeze({ guardian_essence: 2, iron: 24, spirit_stone: 10 }),
         bonus: Object.freeze({ miningYieldMult: 1.22, disturbanceMult: 1.12 }),
         basinShift: Object.freeze({ spiritualEnergy: -18, temperature: 12, disturbance: -18 }),
       }),
       pact: Object.freeze({
-        id: 'pact', label: '结契共守', icon: '🤝',
+        id: 'pact', label: '结契共守', icon: '盟',
         desc: '以【山灵安魂符】共鸣地火：工业产线提速 +18%、西关防线 +20、扰动 -20%。',
         reqItem: 'mountain_charm', reqQty: 1,
         rewards: Object.freeze({ guardian_essence: 1, iron: 12, resonance_core: 1 }),
@@ -151,14 +151,14 @@ export const GUARDIAN_DEFS = Object.freeze({
         basinShift: Object.freeze({ spiritualEnergy: 16, disturbance: -48 }),
       }),
       appease: Object.freeze({
-        id: 'appease', label: '安魂息怒', icon: '🔔',
+        id: 'appease', label: '安魂息怒', icon: '铃',
         desc: '暂降炉温、鸣钟安抚，玄犀吐赠精铁并沉入深火岩层。',
         rewards: Object.freeze({ iron: 14, spirit_stone: 5 }),
         bonus: Object.freeze({ disturbanceMult: 0.80, factorySpeedMult: 1.06 }),
         basinShift: Object.freeze({ spiritualEnergy: 8, temperature: -8, disturbance: -54 }),
       }),
       guide: Object.freeze({
-        id: 'guide', label: '引灵迁脉', icon: '🧭',
+        id: 'guide', label: '引灵迁脉', icon: '寻',
         desc: '引其归入深层赤火脉络，令冶炼提速 +10%、采矿 +10%。',
         rewards: Object.freeze({ iron: 10, copper: 10, science: 25 }),
         bonus: Object.freeze({ factorySpeedMult: 1.10, miningYieldMult: 1.10, disturbanceMult: 0.90 }),
@@ -171,7 +171,7 @@ export const GUARDIAN_DEFS = Object.freeze({
     basinId: 'east',
     name: '百目遗傀',
     title: '东麓归墟道 · 旧世天工守秘灵',
-    icon: '👁️',
+    icon: '眼',
     color: '#a78bfa',
     maxHp: 1900,
     dmg: 44,
@@ -179,14 +179,14 @@ export const GUARDIAN_DEFS = Object.freeze({
     blurb: '旧世遗阵千年孕育的灵智巨傀，百目映照前朝旧忆，唯敬重守序之天工匠人。',
     resolutions: Object.freeze({
       slay: Object.freeze({
-        id: 'slay', label: '镇杀取魄', icon: '⚔️',
+        id: 'slay', label: '镇杀取魄', icon: '战',
         desc: '拆解古傀核心获稀世芯片与共鸣阵芯，但归墟道灵能陷入紊乱。',
         rewards: Object.freeze({ guardian_essence: 2, chip: 8, resonance_core: 2 }),
         bonus: Object.freeze({ sciMult: 1.14, spiritRegenDelta: -0.12 }),
         basinShift: Object.freeze({ spiritualEnergy: -20, disturbance: -18 }),
       }),
       pact: Object.freeze({
-        id: 'pact', label: '结契共守', icon: '🤝',
+        id: 'pact', label: '结契共守', icon: '盟',
         desc: '以【山灵安魂符】承接旧世天工契约：科研 +18%、产线 +12%、东关防线 +20。',
         reqItem: 'mountain_charm', reqQty: 1,
         rewards: Object.freeze({ guardian_essence: 1, resonance_core: 1, science: 40 }),
@@ -194,14 +194,14 @@ export const GUARDIAN_DEFS = Object.freeze({
         basinShift: Object.freeze({ spiritualEnergy: 18, disturbance: -46 }),
       }),
       appease: Object.freeze({
-        id: 'appease', label: '安魂息怒', icon: '🔔',
+        id: 'appease', label: '安魂息怒', icon: '铃',
         desc: '整肃工坊规制、以古符安抚遗傀百目，重归静默守望。',
         rewards: Object.freeze({ chip: 4, science: 35 }),
         bonus: Object.freeze({ disturbanceMult: 0.78, sciMult: 1.08 }),
         basinShift: Object.freeze({ spiritualEnergy: 12, disturbance: -52 }),
       }),
       guide: Object.freeze({
-        id: 'guide', label: '引灵迁脉', icon: '🧭',
+        id: 'guide', label: '引灵迁脉', icon: '寻',
         desc: '导引遗傀归位旧世观测塔，助力天工科研 +12% 并赠共鸣阵芯。',
         rewards: Object.freeze({ science: 45, resonance_core: 1 }),
         bonus: Object.freeze({ sciMult: 1.12, disturbanceMult: 0.88 }),
@@ -214,7 +214,7 @@ export const GUARDIAN_DEFS = Object.freeze({
     basinId: 'south',
     name: '负泉巨螈·洄岫',
     title: '南麓渡云泽 · 太古暗泉护泽灵',
-    icon: '🦎',
+    icon: '蜥',
     color: '#38f9d7',
     maxHp: 1850,
     dmg: 42,
@@ -222,14 +222,14 @@ export const GUARDIAN_DEFS = Object.freeze({
     blurb: '背负九眼冷泉的太古灵螈，潜伏南山暗河千年；山腹工坊一旦凿穿暗泉，必引其破水而醒！',
     resolutions: Object.freeze({
       slay: Object.freeze({
-        id: 'slay', label: '镇杀取魄', icon: '⚔️',
+        id: 'slay', label: '镇杀取魄', icon: '战',
         desc: '强斩洄岫夺取精魄与灵石，精材效率 +16%，但渡云泽暗泉水位永久回落。',
         rewards: Object.freeze({ guardian_essence: 2, spirit_stone: 16 }),
         bonus: Object.freeze({ factorySpeedMult: 1.16, cropMult: 0.92 }),
         basinShift: Object.freeze({ waterBalance: -26, spiritualEnergy: -18, disturbance: -20 }),
       }),
       pact: Object.freeze({
-        id: 'pact', label: '结契共守', icon: '🤝',
+        id: 'pact', label: '结契共守', icon: '盟',
         desc: '以【山灵安魂符】与洄岫结契：农耕 +18%、洞府共鸣 +15%、南关防线 +22！',
         reqItem: 'mountain_charm', reqQty: 1,
         rewards: Object.freeze({ guardian_essence: 1, spirit_stone: 10, resonance_core: 1 }),
@@ -237,14 +237,14 @@ export const GUARDIAN_DEFS = Object.freeze({
         basinShift: Object.freeze({ waterBalance: 20, spiritualEnergy: 20, disturbance: -50 }),
       }),
       appease: Object.freeze({
-        id: 'appease', label: '安魂息怒', icon: '🔔',
+        id: 'appease', label: '安魂息怒', icon: '铃',
         desc: '鸣钟敬山、疏通南山暗泉，洄岫平息怒涛并润泽渡云泽良田。',
         rewards: Object.freeze({ spirit_stone: 8, rice: 12 }),
         bonus: Object.freeze({ cropMult: 1.10, disturbanceMult: 0.76, resonanceBonus: 8 }),
         basinShift: Object.freeze({ waterBalance: 16, spiritualEnergy: 14, disturbance: -56 }),
       }),
       guide: Object.freeze({
-        id: 'guide', label: '引灵迁脉', icon: '🧭',
+        id: 'guide', label: '引灵迁脉', icon: '寻',
         desc: '顺暗河引洄岫归入山腹灵池，洞府共鸣 +12%、灵田生长 +10%。',
         rewards: Object.freeze({ spirit_stone: 10, resonance_core: 1 }),
         bonus: Object.freeze({ resonanceBonus: 12, cropMult: 1.10, disturbanceMult: 0.88 }),
@@ -965,8 +965,8 @@ export function triggerGuardianEncounter(game, basinOrGuardianId, opts = {}) {
 
     if (!opts.silent) {
       game.audio?.play?.('guardian_roar');
-      game.toast?.(`🏔️ ${BASIN_DEFS[basinId].name}地脉震鸣！太古山灵【${gDef.name}】苏醒了（可前往[M]舆图抉择镇杀/缔约/安抚/迁引）！`, 'warn');
-      game.addLog?.(`🏔️ 山灵苏醒：${BASIN_DEFS[basinId].name}的【${gDef.name}】因山河异动破眠而出！`, 'gold');
+      game.toast?.(`${BASIN_DEFS[basinId].name}地脉震鸣！太古山灵【${gDef.name}】苏醒了（可前往[M]舆图抉择镇杀/缔约/安抚/迁引）！`, 'warn');
+      game.addLog?.(`山灵苏醒：${BASIN_DEFS[basinId].name}的【${gDef.name}】因山河异动破眠而出！`, 'gold');
     }
     try {
       Kinship.appendSectChronicle?.(game, {

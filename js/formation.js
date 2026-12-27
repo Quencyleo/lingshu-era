@@ -22,7 +22,7 @@ export const FORMATION_DOCTRINES = {
     id: 'thunder_counter',
     name: '雷击反制阵',
     shortName: '雷击反制',
-    icon: '⚡',
+    icon: '雷',
     color: '#a855f7',
     lineColor: '#c084fc',
     domeColor: 'rgba(168, 85, 247, 0.16)',
@@ -33,7 +33,7 @@ export const FORMATION_DOCTRINES = {
     id: 'spring_heal',
     name: '春风疗愈阵',
     shortName: '春风疗愈',
-    icon: '🌿',
+    icon: '草',
     color: '#34d399',
     lineColor: '#6ee7b7',
     domeColor: 'rgba(52, 211, 153, 0.16)',
@@ -44,7 +44,7 @@ export const FORMATION_DOCTRINES = {
     id: 'void_stasis',
     name: '空间迟滞阵',
     shortName: '空间迟滞',
-    icon: '🌀',
+    icon: '涡',
     color: '#38bdf8',
     lineColor: '#7dd3fc',
     domeColor: 'rgba(56, 189, 248, 0.16)',
@@ -273,10 +273,10 @@ export function setPowerPriority(game, priority) {
   const next = priority === 'formation' ? 'formation' : 'industry';
   game.powerPriority = next;
   const label = next === 'formation'
-    ? '☯️ 护山优先（电网优先保障护山大阵与防御炮塔）'
-    : '⚙️ 工业优先（电网优先保障钻机/熔炉/装配机）';
+    ? '护山优先（电网优先保障护山大阵与防御炮塔）'
+    : '工业优先（电网优先保障钻机/熔炉/装配机）';
   game.audio?.play?.('click');
-  game.toast?.(`⚡ 配电策略已切换：${label}`, 'good');
+  game.toast?.(`配电策略已切换：${label}`, 'good');
   return next;
 }
 
@@ -321,8 +321,8 @@ export function recordPillarDestroyed(game, tx, ty) {
     });
     if (sf.lostPillars.length > 8) sf.lostPillars = sf.lostPillars.slice(-8);
     game.audio?.play?.('formation_break');
-    game.toast?.(`⚠️ 护山阵基受损！【${SECTOR_NAMES[sec]}】方位灵柱被敌摧毁，该扇区阵盾失守！`, 'warn');
-    game.addLog?.(`⚠️ 护山大阵告急：【${SECTOR_NAMES[sec]}】方位灵柱被敌毁损，阵盾出现缺口！可用【续阵匣】瞬修。`, 'warn');
+    game.toast?.(`护山阵基受损！【${SECTOR_NAMES[sec]}】方位灵柱被敌摧毁，该扇区阵盾失守！`, 'warn');
+    game.addLog?.(`护山大阵告急：【${SECTOR_NAMES[sec]}】方位灵柱被敌毁损，阵盾出现缺口！可用【续阵匣】瞬修。`, 'warn');
   }
   if (game.worlds?.surface) {
     game.worlds.surface._formationDirty = true;
@@ -498,8 +498,8 @@ export function evaluateSectFormation(game, force = false) {
     sf.rechargeRate = 0;
     if (prevActive) {
       game.audio?.play?.('formation_break');
-      game.toast?.('⚠️ 【太初宗门大殿】阵眼失守，护山大阵已溃散！', 'warn');
-      game.addLog?.('⚠️ 太初宗门大殿毁损，护山大阵失去阵眼暂时溃散。', 'warn');
+      game.toast?.('【太初宗门大殿】阵眼失守，护山大阵已溃散！', 'warn');
+      game.addLog?.('太初宗门大殿毁损，护山大阵失去阵眼暂时溃散。', 'warn');
     }
     sf._wasActive = false;
     return sf;
@@ -535,8 +535,8 @@ export function evaluateSectFormation(game, force = false) {
     if (newlyBrokenSectors.length > 0) {
       const secNames = Array.from(new Set(newlyBrokenSectors)).map(s => SECTOR_NAMES[s]).join('、');
       game.audio?.play?.('formation_break');
-      game.toast?.(`⚠️ 护山阵基受损！【${secNames}】方位灵柱崩毁，该方位扇区阵盾失守！`, 'warn');
-      game.addLog?.(`⚠️ 护山大阵告急：【${secNames}】方位灵柱被毁，阵盾出现缺口！可用【续阵匣】瞬修。`, 'warn');
+      game.toast?.(`护山阵基受损！【${secNames}】方位灵柱崩毁，该方位扇区阵盾失守！`, 'warn');
+      game.addLog?.(`护山大阵告急：【${secNames}】方位灵柱被毁，阵盾出现缺口！可用【续阵匣】瞬修。`, 'warn');
     }
   }
   sf._demolishedKeys = [];
@@ -683,9 +683,9 @@ export function evaluateSectFormation(game, force = false) {
     }
     if (!prevActive || tier > prevTier) {
       game.audio?.play?.('formation_hum');
-      game.toast?.(`☯️ 【${sf.tierName}】启阵成功！护盾上限 ${sf.maxShield}（基础耗电 ${sf.powerReq}kW）！`, 'good');
+      game.toast?.(`【${sf.tierName}】启阵成功！护盾上限 ${sf.maxShield}（基础耗电 ${sf.powerReq}kW）！`, 'good');
       game.addLog?.(
-        `☯️ 护山大阵：${nBearings} 方位灵柱环绕太初宗门大殿结成【${sf.tierName}】（阵型：${docDef.name}），护盾上限 ${sf.maxShield}！`,
+        `护山大阵：${nBearings} 方位灵柱环绕太初宗门大殿结成【${sf.tierName}】（阵型：${docDef.name}），护盾上限 ${sf.maxShield}！`,
         'gold'
       );
     }
@@ -700,8 +700,8 @@ export function evaluateSectFormation(game, force = false) {
     sf.status = 'inactive';
     if (prevActive) {
       game.audio?.play?.('formation_break');
-      game.toast?.('⚠️ 护山灵柱不足以维持闭合环路，护山大阵已溃散！', 'warn');
-      game.addLog?.('⚠️ 护山大阵灵柱毁损过多，阵法光穹暂时溃散。', 'warn');
+      game.toast?.('护山灵柱不足以维持闭合环路，护山大阵已溃散！', 'warn');
+      game.addLog?.('护山大阵灵柱毁损过多，阵法光穹暂时溃散。', 'warn');
     }
     if (pillars.length === 0) {
       sf._knownPillarKeys = [];
@@ -931,7 +931,7 @@ export function absorbFormationDamage(game, x, y, dmg, attackerOrCtx = null, opt
   if (sf.shield <= 0) {
     sf.status = 'depleted';
     game.audio?.play?.('formation_break');
-    game.toast?.('⚠️ 护山大阵阵盾已耗尽！可用电池紧急充能或祭出【续阵匣】！', 'warn');
+    game.toast?.('护山大阵阵盾已耗尽！可用电池紧急充能或祭出【续阵匣】！', 'warn');
   } else if (now - sf._lastAudioHitAt >= 0.14) {
     sf._lastAudioHitAt = now;
     game.audio?.play?.('formation_hit');
@@ -1013,10 +1013,10 @@ export function upgradeFormationDoctrine(game, doctrineId) {
   evaluateSectFormation(game, true);
   game.audio?.play?.('formation_hum');
   game.toast?.(
-    `☯️ 护山大阵已切换为【${docDef.icon} ${docDef.name}】！${docDef.desc}`,
+    `护山大阵已切换为【${docDef.icon} ${docDef.name}】！${docDef.desc}`,
     'good'
   );
-  game.addLog?.(`☯️ 护山阵法演化：宗门大阵切换至【${docDef.icon} ${docDef.name}】——${docDef.desc}`, 'gold');
+  game.addLog?.(`护山阵法演化：宗门大阵切换至【${docDef.icon} ${docDef.name}】——${docDef.desc}`, 'gold');
   return { ok: true, doctrine: doctrineId, spentCore: !bypassCost };
 }
 
@@ -1069,8 +1069,8 @@ export function emergencyBatteryCharge(game) {
 
   game.audio?.play?.('overclock_on');
   game.audio?.play?.('formation_hum');
-  game.toast?.(`🔋 紧急燃烧 ${useCount} 颗聚灵电池（每颗 +220 盾）！护山阵盾瞬充 +${Math.round(gained)}（${Math.round(sf.shield)}/${sf.maxShield}）！`, 'good');
-  game.addLog?.(`🔋 护山应急：按需燃耗 ${useCount} 颗聚灵电池为【${sf.tierName}】急充 +${Math.round(gained)} 阵盾（${Math.round(sf.shield)}/${sf.maxShield}）！`, 'good');
+  game.toast?.(`紧急燃烧 ${useCount} 颗聚灵电池（每颗 +220 盾）！护山阵盾瞬充 +${Math.round(gained)}（${Math.round(sf.shield)}/${sf.maxShield}）！`, 'good');
+  game.addLog?.(`护山应急：按需燃耗 ${useCount} 颗聚灵电池为【${sf.tierName}】急充 +${Math.round(gained)} 阵盾（${Math.round(sf.shield)}/${sf.maxShield}）！`, 'good');
   return { ok: true, reason: 'charged', usedBattery: useCount, gained, shield: sf.shield, maxShield: sf.maxShield };
 }
 
@@ -1168,11 +1168,11 @@ export function useFormationPatchBox(game) {
   game.audio?.play?.('formation_hum');
   const remHint = remainingLost.length > 0 ? `（另有 ${remainingLost.length} 处断柱原址受阻待清理）` : '';
   game.toast?.(
-    `🧰 【续阵匣】显威！重筑 ${rebuiltCount} 根断柱、修补 ${repairedCount} 根灵柱，回复 +${Math.round(restoredShield)} 阵盾${remHint}！`,
+    `【续阵匣】显威！重筑 ${rebuiltCount} 根断柱、修补 ${repairedCount} 根灵柱，回复 +${Math.round(restoredShield)} 阵盾${remHint}！`,
     'good'
   );
   game.addLog?.(
-    `🧰 续阵救急：祭出同门奇器【续阵匣】，重筑 ${rebuiltCount} 柱、修补 ${repairedCount} 柱并回复 45% 阵盾（+${Math.round(restoredShield)}）${remHint}！`,
+    `续阵救急：祭出同门奇器【续阵匣】，重筑 ${rebuiltCount} 柱、修补 ${repairedCount} 柱并回复 45% 阵盾（+${Math.round(restoredShield)}）${remHint}！`,
     'gold'
   );
   return {
@@ -1636,7 +1636,7 @@ export function absorbGatehouseDamage(game, passId, dmg, attacker = null) {
   const now = Number(game.elapsed || 0);
   if (gh.shield <= 0) {
     game.audio?.play?.('formation_break');
-    game.toast?.(`⚠️ 【${state.passName}】镇山关楼护盾告破！`, 'warn');
+    game.toast?.(`【${state.passName}】镇山关楼护盾告破！`, 'warn');
   } else if (now - sf._lastAudioHitAt >= 0.14) {
     sf._lastAudioHitAt = now;
     game.audio?.play?.('formation_hit');
@@ -2140,14 +2140,14 @@ export function tryInterceptOrbitalStrike(game, tx, ty, dmg = 450, opts = {}) {
       game.audio?.play?.('formation_hum');
       game.spawnParticles?.(x, y - 48, '#38f9d7', 22);
       if (!opts?.silent) {
-        game.toast?.(`🛡️ ${label}凌空截断天基光矛（拦截 ${Math.round(totalAbsorbed)} 威能），山河安然无恙！`, 'good');
-        game.addLog?.(`🛡️ 轨道防空：${label}成功半空拦截落向 (${tileX},${tileY}) 的天基光矛（吸收 ${Math.round(totalAbsorbed)} 威能）！`, 'gold');
+        game.toast?.(`${label}凌空截断天基光矛（拦截 ${Math.round(totalAbsorbed)} 威能），山河安然无恙！`, 'good');
+        game.addLog?.(`轨道防空：${label}成功半空拦截落向 (${tileX},${tileY}) 的天基光矛（吸收 ${Math.round(totalAbsorbed)} 威能）！`, 'gold');
       }
     } else {
       game.audio?.play?.(pd.shield <= 0 ? 'formation_break' : 'formation_hit');
       game.spawnParticles?.(x, y - 32, '#fbbf24', 16);
       if (!opts?.silent) {
-        game.toast?.(`⚠️ ${label}削弱了天基光矛（拦截 ${Math.round(totalAbsorbed)}，余波 ${Math.round(rem)} 落地）！`, 'warn');
+        game.toast?.(`${label}削弱了天基光矛（拦截 ${Math.round(totalAbsorbed)}，余波 ${Math.round(rem)} 落地）！`, 'warn');
       }
     }
   }

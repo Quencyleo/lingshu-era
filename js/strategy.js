@@ -4,6 +4,7 @@ import {
   SEASONS, WEATHERS, CROPS, ITEMS, TECHS, ERAS, POLICIES,
   QUESTS, TUTORIAL_CHAPTERS, DAO_SKILLS, TILE_SIZE, BUILDINGS, BEAST_SPECIES, FACTIONS, ENEMY_TYPES
 } from './config.js';
+import { muster, serveWatch } from './nightWatch.js';
 import { seasonalMigration } from './wildlife.js';
 import { createDisciple, createEnemy, createBeast, createMerchant, isTerritorialBoss } from './entities.js';
 import { isRegrouping, markLateRelief, bloodMoonDue } from './raidDirector.js';
@@ -497,7 +498,7 @@ function buildDailyCommissionsForDay(game, day) {
       title: `${client.prefix}·${def.name}`,
       itemId: spec.itemId,
       itemName: def.name,
-      icon: def.icon || '📦',
+      icon: def.icon || '箱',
       qty,
       premiumMult,
       rewardCredits: finalCredits,
@@ -540,7 +541,7 @@ function sanitizeCommissionOrder(o, fallbackDay = 1) {
     day: (typeof o.day === 'number' && Number.isSafeInteger(o.day) && o.day >= 1) ? o.day : fallbackDay,
     itemId: o.itemId,
     itemName: typeof o.itemName === 'string' && o.itemName.trim() ? o.itemName.trim().slice(0, 48) : def.name,
-    icon: typeof o.icon === 'string' && o.icon ? o.icon.slice(0, 8) : (def.icon || '📦'),
+    icon: typeof o.icon === 'string' && o.icon ? o.icon.slice(0, 8) : (def.icon || '箱'),
     qty: rawQty,
     premiumMult,
     rewardCredits,
@@ -617,7 +618,7 @@ export function completeCommission(game, id) {
   }
 
   game.audio?.play('coin');
-  const msg = `📜 完成商行悬赏【${order.title}】：+${order.rewardCredits} 灵币 · +${order.rewardScience} 科研 · 声望 +${order.rewardReputation}！`;
+  const msg = `完成商行悬赏【${order.title}】：+${order.rewardCredits} 灵币 · +${order.rewardScience} 科研 · 声望 +${order.rewardReputation}！`;
   game.toast?.(msg, 'good');
   game.addLog?.(msg, 'gold');
   evaluateTutorial(game);
@@ -643,12 +644,12 @@ export function updateWorldTimeAndEconomy(game, dt) {
   const ngMods = safeNgPlusMods(game);
   const ngPace = clampNum(Number(ngMods?.bloodMoonPaceMult ?? ngMods?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
   const isBloodNightDay = bloodMoonDue(game.day, ngPace);
-  if (isBloodNightDay && prevHour < 18 && game.timeOfDay >= 18 && !game.bloodMoonWave?.active) {
+  if (isBloodNightDay && prevHour < 11 && game.timeOfDay >= 11 && !game.bloodMoonWave?.active && !game.bloodMoonWarning) {
     // 常规夜长 48 秒：预警 12、首波准备 6、两次转向各 4，留 22 秒交战。
-    const warnSec = Math.max(8, Math.round(12 / ngPace));
+    const warnSec = (18 - game.timeOfDay) * 4 + dt;
     game.bloodMoonWarning = warnSec;
-    game.addLog(`血月异象浮现！${warnSec}秒后【三波血月魔尸潮】将从四方轮番冲击宗门防线！`, 'warn');
-    game.toast('血月将至 · 卯时退潮，三波全歼方有战赏', 'warn');
+    game.addLog(`今夜有三波魔尸来袭。酉时鸣角，卯时退潮。可用灵稻或仙膳备守山餐。`, 'warn');
+    game.toast('今夜守山 · 备餐可使全宗门人每波回血', 'warn');
   }
   if (game.bloodMoonWarning > 0) {
     game.bloodMoonWarning -= dt;
@@ -674,7 +675,7 @@ export function updateWorldTimeAndEconomy(game, dt) {
     game.isBloodMoon = false;
     game.weather = WEATHERS[0];
     try { cleanupAllyReinforcements(game); } catch (_) {}
-    game.addLog('☀️ 黎明破晓，血月退散，宗门成功熬过尸潮！', 'good');
+    game.addLog('黎明破晓，血月退散，宗门成功熬过尸潮！', 'good');
     addSectMemory(game, '熬过血月尸潮，劫后余生', 6, 1.5, 'blood_survived');
   }
 
@@ -1037,8 +1038,8 @@ export function processLivingWorldDiplomacy(game, opts = {}) {
       game._lastRaidDay = day;
       const leader = plan.profile ? `${plan.profile.leaderTitle}「${plan.profile.leaderName}」` : '';
       game.audio?.play('warn');
-      game.toast(`⚔️ 敌对劫掠！【${st.name}】${plan.flavor ? '：' + plan.flavor : `派出 ${spawnedCount} 名劫匪偷袭宗门`}！`, 'warn');
-      game.addLog(`⚔️ 九州军情：敌对势力【${factionName}·${st.name}】(关系 ${st.relation}) ${leader ? leader + '下令，' : ''}${spawnedCount} 人劫掠队突袭山门！${plan.profile ? '（' + plan.profile.fightStyle + '）' : ''}攻占该城或遣使赠礼可根除袭扰！`, 'warn');
+      game.toast(`敌对劫掠！【${st.name}】${plan.flavor ? '：' + plan.flavor : `派出 ${spawnedCount} 名劫匪偷袭宗门`}！`, 'warn');
+      game.addLog(`九州军情：敌对势力【${factionName}·${st.name}】(关系 ${st.relation}) ${leader ? leader + '下令，' : ''}${spawnedCount} 人劫掠队突袭山门！${plan.profile ? '（' + plan.profile.fightStyle + '）' : ''}攻占该城或遣使赠礼可根除袭扰！`, 'warn');
     }
   }
   return { skipped: false, gifted, raided };
@@ -1111,7 +1112,7 @@ function onNewDay(game) {
     game.addItem('copper_ore', 12, { toWarehouse: true });
     game.addItem('scrap', 10, { toWarehouse: true });
     game.addItem('credits', 60);
-    game.addLog('🚄 【旧世磁浮货运专线】早班货列抵港：+16 玄铁矿、+12 赤铜矿、+10 废料已入宗门仓库，+60 灵币！', 'good');
+    game.addLog('【旧世磁浮货运专线】早班货列抵港：+16 玄铁矿、+12 赤铜矿、+10 废料已入宗门仓库，+60 灵币！', 'good');
   }
   if (taxTotal > 0) {
     const eraDef = ERAS[game.era];
@@ -1197,7 +1198,7 @@ function onNewDay(game) {
     treaty.daysLeft -= 1;
     game.addItem('credits', treaty.daily);
     game.addItem('science', Math.round(treaty.daily * 0.15));
-    game.addLog(`🤝 诸天星盟贸易条约分红：+${treaty.daily} 灵币、+${Math.round(treaty.daily * 0.15)} 科研（剩余 ${treaty.daysLeft} 日）。`, 'gold');
+    game.addLog(`诸天星盟贸易条约分红：+${treaty.daily} 灵币、+${Math.round(treaty.daily * 0.15)} 科研（剩余 ${treaty.daysLeft} 日）。`, 'gold');
     if (treaty.daysLeft <= 0) game._cosmicTradeTreaty = null;
   }
 
@@ -1343,7 +1344,8 @@ function spawnSingleBloodMoonWave(game, bm) {
   const waveFactor = bm.wave === 1 ? 0.75 : (bm.wave === 2 ? 0.95 : 1.15);
   const ngPace = clampNum(Number(safeNgPlusMods(game)?.bloodMoonPaceMult ?? safeNgPlusMods(game)?.wormholeRateMult ?? 1) || 1, 0.5, 2.0);
   const paceCountMult = ngPace > 1 ? Math.min(1.25, 1 + (ngPace - 1) * 0.4) : 1;
-  let waveCount = Math.max(3, Math.round(baseCount * waveFactor * paceCountMult));
+  const opening = muster(game, bm);
+  let waveCount = opening?.count ?? Math.max(3, Math.round(baseCount * waveFactor * paceCountMult));
 
   // 攻陷白骨尸煞坛【拔除血月灾源】：尸潮规模永久减半
   let purged = false;
@@ -1355,7 +1357,7 @@ function spawnSingleBloodMoonWave(game, bm) {
     }
   } catch (_) {}
 
-  const pool = getBloodMoonWaveUnitPool(bm.wave, game.era || 0);
+  const pool = opening?.pool || getBloodMoonWaveUnitPool(bm.wave, game.era || 0);
   const scale = 1 + (game.era || 0) * 0.14 + (bm.wave - 1) * 0.12;
   const tag = `bm_d${game.day || 1}_w${bm.wave}_${Math.floor(Math.random() * 1e5)}`;
   bm.waveTag = tag;
@@ -1382,11 +1384,12 @@ function spawnSingleBloodMoonWave(game, bm) {
   bm.spawnedCount = spawnedActual;
   bm.remaining = spawnedActual;
   bm.totalSpawned = (bm.totalSpawned || 0) + spawnedActual;
+  serveWatch(game);
 
   game.audio?.play?.('warn');
   const note = purged ? '（白骨尸煞坛已拔除，规模减半）' : '';
-  game.toast?.(`🩸 【血月第 ${bm.wave}/${bm.totalWaves} 波】${spawnedActual} 只魔物自【${bm.dirName}】来袭！`, 'warn');
-  game.addLog?.(`🩸 血月魔尸潮第 ${bm.wave}/${bm.totalWaves} 波爆发！${spawnedActual} 只魔物正从【${bm.dirName}】围攻宗门！${note}`, 'warn');
+  game.toast?.(`【血月第 ${bm.wave}/${bm.totalWaves} 波】${spawnedActual} 只魔物自【${bm.dirName}】来袭！`, 'warn');
+  game.addLog?.(`血月魔尸潮第 ${bm.wave}/${bm.totalWaves} 波爆发！${spawnedActual} 只魔物正从【${bm.dirName}】围攻宗门！${note}`, 'warn');
 
   // 第三波总攻：检测已完成羁绊终章誓约的伙伴，触发专属高光战场救场演出与【同心合剑】支援！
   if (bm.wave >= bm.totalWaves && !bm._oathRescueTriggered) {
@@ -1396,10 +1399,10 @@ function spawnSingleBloodMoonWave(game, bm) {
 }
 
 const OATH_COMPANION_META = {
-  su_qingqiu:   { name: '苏清秋', icon: '⚔️' },
-  lin_shuang:   { name: '林霜',   icon: '⚡' },
-  taixu_fairy:  { name: '云渺',   icon: '🌸' },
-  shen_wanshan: { name: '沈万山', icon: '🪙' },
+  su_qingqiu:   { name: '苏清秋', icon: '战' },
+  lin_shuang:   { name: '林霜',   icon: '雷' },
+  taixu_fairy:  { name: '云渺',   icon: '桃' },
+  shen_wanshan: { name: '沈万山', icon: '币' },
 };
 
 /** 查询已完成羁绊终章誓约的伙伴列表（兼容 game.stats.bonds[npcKey] = { completed: true, oath }） */
@@ -1474,8 +1477,8 @@ export function triggerBloodMoonOathRescue(game, bm = null) {
     const isRomance = byKey.su_qingqiu.oath === 'romance';
     const su = (game.disciples || []).find(d => d && d.hp > 0 && d.name === '苏清秋');
     const callout = isRomance
-      ? `掌门守好身后，${dirName}缺口——清秋替你一剑斩断！⚔️同心合剑！`
-      : `生死之约岂敢忘怀！${dirName}缺口我来独守——⚔️同心合剑！`;
+      ? `掌门守好身后，${dirName}缺口——清秋替你一剑斩断！同心合剑！`
+      : `生死之约岂敢忘怀！${dirName}缺口我来独守——同心合剑！`;
     if (su) {
       su.hp = su.maxHp;
       const guardPt = findSafeBloodMoonSpawn(w, cx, cy, dirAngle, 165);
@@ -1502,7 +1505,7 @@ export function triggerBloodMoonOathRescue(game, bm = null) {
     }
     game.effects?.push({ type: 'shockwave', x: cx, y: cy, radius: 180, color: '#f472b6', life: 0.85, maxLife: 0.85 });
     try { game.spawnParticles?.(cx, cy, '#fbcfe8', 24, { gravity: 30, vyBias: -40, size: 3, flutter: true }); } catch (_) {}
-    acts.push(`⚔️苏清秋发动【同心合剑】独守${dirName}缺口，桃花剑意重创 ${hitCount} 只血月魔物`);
+    acts.push(`苏清秋发动【同心合剑】独守${dirName}缺口，桃花剑意重创 ${hitCount} 只血月魔物`);
   }
 
   // 2b. 林霜：【天工防线超载】修复炮塔城墙 + 补电池 + 雷弧轰击
@@ -1519,7 +1522,7 @@ export function triggerBloodMoonOathRescue(game, bm = null) {
       en.hp = Math.max(1, en.hp - Math.round(35 + (game.era || 1) * 14));
       game.effects?.push({ type: 'lightning', x1: cx, y1: cy, x2: en.x, y2: en.y, color: '#38f9d7', life: 0.4 });
     }
-    acts.push('⚡林霜超频修复全宗防线并补给电池×2');
+    acts.push('林霜超频修复全宗防线并补给电池×2');
   }
 
   // 2c. 云渺：【千年桃华阵】全员净毒 + 全体魔物迟缓
@@ -1528,7 +1531,7 @@ export function triggerBloodMoonOathRescue(game, bm = null) {
     for (const d of game.disciples || []) if (d && d.hp > 0) d.infected = 0;
     for (const en of waveEnemies) en.slowTimer = Math.max(en.slowTimer || 0, 5.0);
     game.effects?.push({ type: 'heal_ring', x: cx, y: cy, radius: 190, color: '#f472b6', life: 1.0, maxLife: 1.0 });
-    acts.push('🌸太虚仙子·云渺降下桃华灵阵净化尸毒并迟缓魔军');
+    acts.push('太虚仙子·云渺降下桃华灵阵净化尸毒并迟缓魔军');
   }
 
   // 2d. 沈万山：【青云镖队驰援】空投战地弹药与药膳
@@ -1536,13 +1539,13 @@ export function triggerBloodMoonOathRescue(game, bm = null) {
     game.addItem?.('ammo', 40);
     game.addItem?.('bandage', 2);
     game.addItem?.('spirit_meal', 1);
-    acts.push('🪙沈万山率青云镖队驰援送达弹药×40与急救补给');
+    acts.push('沈万山率青云镖队驰援送达弹药×40与急救补给');
   }
 
   try { game.audio?.play?.('gong'); } catch (_) {}
-  const lead = byKey.su_qingqiu ? '⚔️【同心合剑】苏清秋踏月驰援！' : `💞【誓约驰援】${oaths.map(o => o.name).join('、')}共赴血月决战！`;
+  const lead = byKey.su_qingqiu ? '【同心合剑】苏清秋踏月驰援！' : `【誓约驰援】${oaths.map(o => o.name).join('、')}共赴血月决战！`;
   game.toast?.(`${lead}全军气血大振，同心共鸣激活 18 秒！`, 'good');
-  game.addLog?.(`💞 血月终波誓约救场：${acts.join('；')}！全军振奋回血，掌门【同心合剑】剑意就绪！`, 'gold');
+  game.addLog?.(`血月终波誓约救场：${acts.join('；')}！全军振奋回血，掌门【同心合剑】剑意就绪！`, 'gold');
   addSectChronicle(game, `血月第三波总攻之际，${oaths.map(o => o.name).join('、')}践诺驰援山门，力挽狂澜！`, 'bond');
   return { triggered: true, oaths, acts };
 }
@@ -1581,6 +1584,7 @@ export function startBloodMoonSiege(game, { immediateFirstWave = false, waveKey 
     rewardsClaimed: false,
     day: game.day || 4,
   };
+  if (muster(game,bm)) bm.regroupThrough = bm.day + 1;
   game.bloodMoonWave = bm;
 
   try { game.audio?.play?.('wave_horn'); } catch (_) { game.audio?.play?.('warn'); }
@@ -1589,8 +1593,8 @@ export function startBloodMoonSiege(game, { immediateFirstWave = false, waveKey 
   if (immediateFirstWave) {
     spawnSingleBloodMoonWave(game, bm);
   } else {
-    game.toast?.(`📯 【血月第 1/3 波】${dir.name}尸潮来袭 · ${prepSecs} 秒倒计时！`, 'warn');
-    game.addLog?.(`📯 血月战号吹响！【第 1/3 波】${dir.name}尸潮将于 ${prepSecs} 秒后抵近山门，快布防迎敌！`, 'warn');
+    game.toast?.(`【血月第 1/3 波】${dir.name}尸潮来袭 · ${prepSecs} 秒倒计时！`, 'warn');
+    game.addLog?.(`血月战号吹响！【第 1/3 波】${dir.name}尸潮将于 ${prepSecs} 秒后抵近山门，快布防迎敌！`, 'warn');
   }
   return bm;
 }
@@ -1687,8 +1691,8 @@ export function updateBloodMoonWave(game, dt) {
             en.aggro = true;
             game.effects?.push({ type: 'shockwave', x: pt.x, y: pt.y, radius: 56, color: '#ef4444', life: 0.75, maxLife: 0.75 });
           });
-          game.toast?.(`🔦 迷途血月残敌已引力拉近至宗门【${bm.dirName}】外圈！`, 'warn');
-          game.addLog?.(`🔦 血月波次校验：${farStragglers.length} 只迷途残敌已被拉近至宗门【${bm.dirName}】外圈，速去清剿！`, 'warn');
+          game.toast?.(`迷途血月残敌已引力拉近至宗门【${bm.dirName}】外圈！`, 'warn');
+          game.addLog?.(`血月波次校验：${farStragglers.length} 只迷途残敌已被拉近至宗门【${bm.dirName}】外圈，速去清剿！`, 'warn');
         }
       } else {
         bm.stragglerTimer = 0;
@@ -1711,8 +1715,8 @@ export function updateBloodMoonWave(game, dt) {
         bm.prepTimer = nextPrepSecs;
         bm.prepDuration = nextPrepSecs;
         try { game.audio?.play?.('wave_horn'); } catch (_) { game.audio?.play?.('warn'); }
-        game.toast?.(`📯 第 ${prevWave} 波全歼！【第 ${bm.wave}/${bm.totalWaves} 波】${nextDir.name}尸潮来袭 · ${nextPrepSecs} 秒！`, 'warn');
-        game.addLog?.(`📯 血月第 ${prevWave} 波击退！战号再鸣，【第 ${bm.wave}/${bm.totalWaves} 波】将于 ${nextPrepSecs} 秒后自【${nextDir.name}】强攻！`, 'warn');
+        game.toast?.(`第 ${prevWave} 波全歼！【第 ${bm.wave}/${bm.totalWaves} 波】${nextDir.name}尸潮来袭 · ${nextPrepSecs} 秒！`, 'warn');
+        game.addLog?.(`血月第 ${prevWave} 波击退！战号再鸣，【第 ${bm.wave}/${bm.totalWaves} 波】将于 ${nextPrepSecs} 秒后自【${nextDir.name}】强攻！`, 'warn');
       } else if (!bm.rewardsClaimed) {
         // 3/3 全歼：血月守城凯旋战报！
         bm.active = false;
@@ -1744,8 +1748,8 @@ export function updateBloodMoonWave(game, dt) {
         try { game.audio?.play?.('achievement'); } catch (_) { game.audio?.play?.('gong'); }
         const coreName = ITEMS[coreKey]?.name || '秘境阵芯';
         const rewardSummary = `${coreName}×${coreAmt} · 纯化灵石×${spiritAmt} · 悟道科研 +${sciAmt} · 灵石币 +${credAmt} · 宗门声望 +${repAmt}`;
-        game.toast?.(`🏆 血月三波守城大捷！获 ${coreName}×${coreAmt}、+${spiritAmt}灵石、+${sciAmt}科研！`, 'good');
-        game.addLog?.(`🏆 【血月守城凯旋战报】全歼三波血月魔尸（共斩 ${bm.kills} 只）！已颁发战利品：${rewardSummary}！`, 'gold');
+        game.toast?.(`血月三波守城大捷！获 ${coreName}×${coreAmt}、+${spiritAmt}灵石、+${sciAmt}科研！`, 'good');
+        game.addLog?.(`【血月守城凯旋战报】全歼三波血月魔尸（共斩 ${bm.kills} 只）！已颁发战利品：${rewardSummary}！`, 'gold');
 
         // v3.2.3 (#32)：通过可序列化事件注册表构建【血月守城凯旋战报】并静默投递至右侧来信栏（读档 100% 还原全员 +25% 气血休整抉择！）
         const reportEv = buildBloodMoonReportEvent({
@@ -1792,7 +1796,7 @@ export function researchTech(game, techId) {
   game.inv.science -= tech.cost;
   game.unlockedTechs.push(techId);
   game.audio?.play('gong');
-  game.toast(`📜 科技突破：【${tech.name}】研究完成！`, 'good');
+  game.toast(`科技突破：【${tech.name}】研究完成！`, 'good');
   game.addLog(`文明演进：宗门掌握了【${tech.name}】！${tech.desc}`, 'gold');
 
   // 检查是否晋升新纪元并颁发纪元里程碑奖励
@@ -1863,7 +1867,7 @@ export function unlockDaoSkill(game, skillId) {
     p.bleeding = 0;
   }
   game.audio?.play('gong');
-  game.toast?.(`☯️ 大道顿悟！已解锁【${skill.name}】：${skill.desc}`, 'good');
+  game.toast?.(`大道顿悟！已解锁【${skill.name}】：${skill.desc}`, 'good');
   game.addLog?.(`修为大道：掌门消耗 ${cost} 道果点，参悟【${skill.branchName}·${skill.name}】！${skill.desc}`, 'gold');
   return true;
 }
@@ -2542,7 +2546,7 @@ export function spawnVisitingCaravan(game, force = false) {
   const eId = seedElixirPool[Math.floor(Math.random() * seedElixirPool.length)] || 'seed_icelotus';
 
   const makeOffer = (slotIdx, itemId, qty, tag, baseMult = 0.85) => {
-    const def = ITEMS[itemId] || { name: itemId, icon: '📦', price: 80, desc: '' };
+    const def = ITEMS[itemId] || { name: itemId, icon: '箱', price: 80, desc: '' };
     const origPrice = Math.max(30, Math.round((def.price || 80) * qty * baseMult));
     const price = Math.max(20, Math.round(origPrice * discountFactor));
     return {
@@ -2550,7 +2554,7 @@ export function spawnVisitingCaravan(game, force = false) {
       kind: 'buy',
       itemId,
       itemName: def.name,
-      icon: def.icon || '📦',
+      icon: def.icon || '箱',
       qty,
       price,
       origPrice,
@@ -2595,7 +2599,7 @@ export function spawnVisitingCaravan(game, force = false) {
     kind: 'sell',
     itemId: bbSpec.itemId,
     itemName: bbDef.name,
-    icon: bbDef.icon || '📦',
+    icon: bbDef.icon || '箱',
     qty: bbSpec.qty,
     premiumMult: bbMult,
     rewardCredits,
@@ -2632,7 +2636,7 @@ export function spawnVisitingCaravan(game, force = false) {
   // 在宗门广场同步投放实体车队商旅 NPC
   if (Array.isArray(game.merchants) && typeof createMerchant === 'function') {
     removeCaravanEntity(game);
-    const m = createMerchant(px, py, `🐪 ${theme.leaderName}`);
+    const m = createMerchant(px, py, `${theme.leaderName}`);
     m._isVisitingCaravan = true;
     m.homeX = px;
     m.homeY = py;
@@ -2661,7 +2665,7 @@ export function updateVisitingCaravan(game) {
     c.active = false;
     game.visitingCaravan = null;
     removeCaravanEntity(game);
-    game.addLog?.(`🐪 【${c.name}】收起灯笼启程离去，数日后再携新奇珍造访！`, 'good');
+    game.addLog?.(`【${c.name}】收起灯笼启程离去，数日后再携新奇珍造访！`, 'good');
   }
 }
 
@@ -2698,7 +2702,7 @@ export function fulfillCaravanBuyback(game) {
   game.stats.marketTrades = (game.stats.marketTrades || 0) + 1;
   game.stats.sectReputation = (game.stats.sectReputation || 0) + 12;
   game.audio?.play?.('coin');
-  const msg = `🐪 交付车队高价收购单【${bb.itemName}×${bb.qty}】：+${bb.rewardCredits} 灵币 · +${bb.rewardScience} 科研！`;
+  const msg = `交付车队高价收购单【${bb.itemName}×${bb.qty}】：+${bb.rewardCredits} 灵币 · +${bb.rewardScience} 科研！`;
   game.toast?.(msg, 'good');
   game.addLog?.(msg, 'gold');
   evaluateTutorial(game);
@@ -2710,7 +2714,7 @@ export function buyCaravanOffer(game, offerId) {
   const c = getVisitingCaravan(game);
   if (!c) {
     const msg = '行商车队已启程离去，请待数日后再次造访！';
-    game?.toast?.(`🐪 ${msg}`, 'warn');
+    game?.toast?.(`${msg}`, 'warn');
     return { ok: false, msg };
   }
   if (c.buyback && offerId === c.buyback.id) {
@@ -2739,7 +2743,7 @@ export function buyCaravanOffer(game, offerId) {
   if (!game.stats) game.stats = {};
   game.stats.marketTrades = (game.stats.marketTrades || 0) + 1;
   game.audio?.play?.('coin');
-  const msg = `🐪 自【${c.name}】购得限定稀珍：${offer.icon} ${offer.itemName} ×${offer.qty}（花费 ${offer.price} 灵币）！`;
+  const msg = `自【${c.name}】购得限定稀珍：${offer.icon} ${offer.itemName} ×${offer.qty}（花费 ${offer.price} 灵币）！`;
   game.toast?.(msg, 'good');
   game.addLog?.(msg, 'gold');
   evaluateTutorial(game);
@@ -2755,7 +2759,7 @@ export const FESTIVALS = {
     id: 'spring',
     season: 'spring',
     name: '灵桃祈福节',
-    icon: '🌸',
+    icon: '桃',
     color: '#f472b6',
     accent: '#fde047',
     hostKey: 'taixu_fairy',
@@ -2769,7 +2773,7 @@ export const FESTIVALS = {
     id: 'summer',
     season: 'summer',
     name: '丹火炼器会',
-    icon: '🔥',
+    icon: '火',
     color: '#fb923c',
     accent: '#fde047',
     hostKey: 'su_qingqiu',
@@ -2783,7 +2787,7 @@ export const FESTIVALS = {
     id: 'autumn',
     season: 'autumn',
     name: '中秋星灯夜',
-    icon: '🏮',
+    icon: '灯',
     color: '#f59e0b',
     accent: '#fef08a',
     hostKey: 'lin_shuang',
@@ -2797,7 +2801,7 @@ export const FESTIVALS = {
     id: 'winter',
     season: 'winter',
     name: '岁末守岁宴',
-    icon: '🎆',
+    icon: '焰',
     color: '#ef4444',
     accent: '#fde047',
     hostKey: 'shen_wanshan',
@@ -2977,13 +2981,13 @@ export function claimFestivalBlessing(game) {
   const fest = getActiveFestival(game);
   if (!game || !fest) {
     const reason = '今日并非四季仙侠佳节（每逢第 7 / 14 / 21… 日自动启幕）。';
-    game?.toast?.(`🏮 ${reason}`, 'warn');
+    game?.toast?.(`${reason}`, 'warn');
     return { ok: false, reason };
   }
   const claimedMap = ensureFestivalClaimedMap(game);
   if (claimedMap[fest.claimKey]) {
     const reason = `本季【${fest.name}】佳节赐福已领取，请尽享当日佳节吉运！`;
-    game.toast?.(`🏮 ${reason}`, 'warn');
+    game.toast?.(`${reason}`, 'warn');
     return { ok: false, alreadyClaimed: true, festival: fest, reason };
   }
 
@@ -3080,8 +3084,8 @@ export function useSkyLantern(game) {
     game.player.cult = (game.player.cult || 0) + 35;
   }
   addSectMemory(game, '祈福孔明灯映苍穹', 6, 1, 'sky_lantern_wish');
-  game.toast?.('🏮 祈福孔明灯缓缓升空！全宗门心情 +8，掌门道心 +25、修为 +35！', 'good');
-  game.addLog?.('🏮 掌门亲手放飞祈福孔明灯，暖橘灯影随晚风升入星海，全宗气运渐涨！', 'gold');
+  game.toast?.('祈福孔明灯缓缓升空！全宗门心情 +8，掌门道心 +25、修为 +35！', 'good');
+  game.addLog?.('掌门亲手放飞祈福孔明灯，暖橘灯影随晚风升入星海，全宗气运渐涨！', 'gold');
   return { ok: true };
 }
 
@@ -3092,7 +3096,7 @@ export const DISCIPLE_TRAITS = {
   sword_prodigy: {
     id: 'sword_prodigy',
     name: '剑道奇才',
-    icon: '⚔️',
+    icon: '战',
     color: '#60a5fa',
     desc: '天生剑骨：战斗伤害 +28%（基础攻 +6）、移速 +8%，出阵作战时心情 +6！',
     effects: { combatMult: 1.28, dmgBonus: 6, speedMult: 1.08, draftMood: 6 },
@@ -3105,7 +3109,7 @@ export const DISCIPLE_TRAITS = {
   artisan_master: {
     id: 'artisan_master',
     name: '天工巧匠',
-    icon: '🔧',
+    icon: '修',
     color: '#f59e0b',
     desc: '巧夺天工：干活/建造效率 +35%、科研 +20%，每日精工省料为宗门多产精铁与赤铜！',
     effects: { workMult: 1.35, buildMult: 1.40, sciMult: 1.20, dailyArtisan: true },
@@ -3118,7 +3122,7 @@ export const DISCIPLE_TRAITS = {
   spirit_chef: {
     id: 'spirit_chef',
     name: '灵膳神厨',
-    icon: '🍜',
+    icon: '面',
     color: '#fb923c',
     desc: '炊烟暖宗：耕作收割 +30%、饥饿减缓 25%，每日暗中加餐为仓库添灵米仙膳！',
     effects: { farmMult: 1.30, hungerMult: 0.75, moodBonus: 6, dailyFood: true },
@@ -3131,7 +3135,7 @@ export const DISCIPLE_TRAITS = {
   lucky_seeker: {
     id: 'lucky_seeker',
     name: '寻宝福星',
-    icon: '🍀',
+    icon: '幸',
     color: '#34d399',
     desc: '气运逆天：耕作 +25%、寻宝爆率 +25%，每日巡山常白捡纯化灵石、芯片或灵药！',
     effects: { farmMult: 1.25, workMult: 1.15, lootBonus: 0.25, dailyFind: true },
@@ -3144,7 +3148,7 @@ export const DISCIPLE_TRAITS = {
   iron_veteran: {
     id: 'iron_veteran',
     name: '铁血战魂',
-    icon: '🛡️',
+    icon: '盾',
     color: '#ef4444',
     desc: '百战不屈：气血上限 +35、战斗伤害 +18%、无惧血月与黑夜压迫！',
     effects: { maxHpBonus: 35, combatMult: 1.18, sanityMult: 0.35, dmgReduction: 0.12 },
@@ -3157,7 +3161,7 @@ export const DISCIPLE_TRAITS = {
   alchemy_sage: {
     id: 'alchemy_sage',
     name: '丹道圣手',
-    icon: '⚗️',
+    icon: '丹',
     color: '#c084fc',
     desc: '妙手丹心：悟道科研 +40%、自愈速度大幅提升，每日炼成聚气丹并反哺掌门修为！',
     effects: { sciMult: 1.40, healMult: 1.80, dailyAlchemy: true },
@@ -3170,7 +3174,7 @@ export const DISCIPLE_TRAITS = {
   night_owl: {
     id: 'night_owl',
     name: '夜行灵猫',
-    icon: '🦉',
+    icon: '枭',
     color: '#818cf8',
     desc: '暗夜精灵：黑夜无视阴暗焦虑且心情 +8，夜间作业与科研爆发 +35%！',
     effects: { workMult: 1.20, sciMult: 1.25, sanityMult: 0.40, nightBonus: 1.35, nightMood: 8 },
@@ -3183,7 +3187,7 @@ export const DISCIPLE_TRAITS = {
   fortune_keeper: {
     id: 'fortune_keeper',
     name: '聚财童子',
-    icon: '🪙',
+    icon: '币',
     color: '#facc15',
     desc: '招财进宝：精于筹算持家，每日为宗门额外创收灵石币，库房充盈时心情 +5！',
     effects: { workMult: 1.12, dailyCredits: true, moodBonus: 5 },
@@ -3373,7 +3377,7 @@ function tickDiscipleTraitDaily(game) {
       if (ef.dailyFood && capPerTrait.food < 2) {
         capPerTrait.food++;
         game.addItem?.('spirit_meal', 1);
-        reports.push(`🍜 ${d.name}(灵膳神厨) 加餐 +1 灵米仙膳`);
+        reports.push(`${d.name}(灵膳神厨) 加餐 +1 灵米仙膳`);
       }
       if (ef.dailyFind && capPerTrait.find < 2 && Math.random() < 0.7) {
         capPerTrait.find++;
@@ -3385,30 +3389,30 @@ function tickDiscipleTraitDaily(game) {
         ];
         const [itemId, amt, label] = finds[Math.floor(Math.random() * finds.length)];
         game.addItem?.(itemId, amt);
-        reports.push(`🍀 ${d.name}(寻宝福星) 巡山捡到 ${label}`);
+        reports.push(`${d.name}(寻宝福星) 巡山捡到 ${label}`);
       }
       if (ef.dailyAlchemy && capPerTrait.alchemy < 2) {
         capPerTrait.alchemy++;
         game.addItem?.('pill_qi', 1);
         if (game.player) game.player.cult = (game.player.cult || 0) + 25;
-        reports.push(`⚗️ ${d.name}(丹道圣手) 成丹 +1 聚气丹、掌门修为 +25`);
+        reports.push(`${d.name}(丹道圣手) 成丹 +1 聚气丹、掌门修为 +25`);
       }
       if (ef.dailyCredits && capPerTrait.credits < 2) {
         capPerTrait.credits++;
         const gain = 35 + era * 15;
         game.addItem?.('credits', gain);
-        reports.push(`🪙 ${d.name}(聚财童子) 持家创收 +${gain} 灵币`);
+        reports.push(`${d.name}(聚财童子) 持家创收 +${gain} 灵币`);
       }
       if (ef.dailyArtisan && capPerTrait.artisan < 2) {
         capPerTrait.artisan++;
         game.addItem?.('iron', 3);
         game.addItem?.('copper', 2);
-        reports.push(`🔧 ${d.name}(天工巧匠) 精工省料 +3 精铁 +2 赤铜`);
+        reports.push(`${d.name}(天工巧匠) 精工省料 +3 精铁 +2 赤铜`);
       }
     }
   }
   if (reports.length > 0) {
-    const line = `🌟 门人奇才佳话：${reports.join('；')}！`;
+    const line = `门人奇才佳话：${reports.join('；')}！`;
     game.addLog?.(line, 'gold');
     addSectChronicle(game, reports[0], 'trait');
   }
@@ -3826,7 +3830,7 @@ export function getCompanionBondDialogue(game, discipleOrKey) {
   // 羁绊剧情按顺序解锁：先讲最早一段未读的故事，即使好感一次跨过多个阶段也不会错过
   const unseenStory = c.tiers.find(t => affinity >= t.at && !seen.includes(t.at)) || null;
   const activeQuest = quests.find(q => q.unlocked && !q.claimed) || null;
-  const hearts = '❤️'.repeat(tier) + '🤍'.repeat(3 - tier);
+  const hearts = '心'.repeat(tier) + '空'.repeat(3 - tier);
 
   let text;
   if (!present) {
@@ -3839,7 +3843,7 @@ export function getCompanionBondDialogue(game, discipleOrKey) {
   }
   if (present) {
     const status = [`${hearts} 好感 ${affinity}/100${nextThreshold ? `（${nextThreshold} 解锁下一段羁绊剧情）` : '（羁绊已至巅峰）'}`];
-    if (activeQuest) status.push(`📜 羁绊任务「${activeQuest.title}」：${activeQuest.desc}（${activeQuest.cur}/${activeQuest.target}）${activeQuest.done ? ' ✅ 可领取！' : ''}`);
+    if (activeQuest) status.push(`羁绊任务「${activeQuest.title}」：${activeQuest.desc}（${activeQuest.cur}/${activeQuest.target}）${activeQuest.done ? '  可领取！' : ''}`);
     text.push(status.join('\n'));
   }
 
@@ -3848,7 +3852,7 @@ export function getCompanionBondDialogue(game, discipleOrKey) {
     for (const q of quests) {
       if (q.unlocked && q.done && !q.claimed) {
         choices.push({
-          label: `🎁 领取羁绊奖励「${q.title}」`, style: 'gold',
+          label: `领取羁绊奖励「${q.title}」`, style: 'gold',
           hint: q.rewardText,
           onClick: (g) => claimCompanionBondReward(g, d || key, q.at),
         });
@@ -3857,7 +3861,7 @@ export function getCompanionBondDialogue(game, discipleOrKey) {
     for (const t of c.tiers) {
       if (affinity >= t.at && seen.includes(t.at) && t !== unseenStory) {
         choices.push({
-          label: `📖 重温·${t.name}`, style: 'ghost', keepOpen: true,
+          label: `重温·${t.name}`, style: 'ghost', keepOpen: true,
           onClick: (g, api) => api?.setText?.([`【羁绊 · ${t.name}】`, ...t.pages]),
         });
       }
@@ -3946,7 +3950,7 @@ export function evaluateCompanionBonds(game) {
     for (const q of buildCompanionQuests(game, key, aff, d)) {
       if (q.unlocked && q.done && !q.claimed && !qn.includes(q.at)) {
         qn.push(q.at);
-        game.toast?.(`🎁 【${c.name}】的羁绊任务「${q.title}」已完成，与其交谈即可领取奖励！`, 'good');
+        game.toast?.(`【${c.name}】的羁绊任务「${q.title}」已完成，与其交谈即可领取奖励！`, 'good');
       }
     }
   }
@@ -4002,16 +4006,16 @@ function updateEscortContract(game) {
     adjustSettlementRelation(game, 'qingyun', 15);
     addSectMemory(game, '护镖大捷，宗门扬名江湖', 6, 2, 'escort_win');
     game.audio?.play('coin');
-    game.toast?.(`🐎 护镖大捷！赤炎商队奉上 ${c.reward} 灵币镖银与谢礼！`, 'good');
-    game.addLog?.(`🐎 赤炎商队护镖功成：劫道魔修尽数伏诛，获镖银 +${c.reward} 灵币、+2 青云百花灵酿、+1 制式玄铁军备！`, 'gold');
+    game.toast?.(`护镖大捷！赤炎商队奉上 ${c.reward} 灵币镖银与谢礼！`, 'good');
+    game.addLog?.(`赤炎商队护镖功成：劫道魔修尽数伏诛，获镖银 +${c.reward} 灵币、+2 青云百花灵酿、+1 制式玄铁军备！`, 'gold');
   } else if (gameAbsTime(game) > c.until) {
     game._escortContract = null;
     for (const e of enemies) if (e && e._escortTag === c.tag) e._escortTag = null;
     const partial = Math.round(c.reward * 0.25);
     game.addItem('credits', partial);
     addSectMemory(game, '护镖失期，商队折损', -4, 1, 'escort_fail');
-    game.toast?.(`🐎 护镖超时，商队仅付 ${partial} 灵币辛苦费。`, 'warn');
-    game.addLog?.(`🐎 赤炎商队护镖逾期：仍有 ${alive} 名劫道魔修流窜，商队折损后仅支付 ${partial} 灵币。`, 'warn');
+    game.toast?.(`护镖超时，商队仅付 ${partial} 灵币辛苦费。`, 'warn');
+    game.addLog?.(`赤炎商队护镖逾期：仍有 ${alive} 名劫道魔修流窜，商队折损后仅支付 ${partial} 灵币。`, 'warn');
   }
 }
 
@@ -4029,12 +4033,12 @@ export const STORY_EVENTS = [
           const w = g.worlds?.surface;
           const pos = findSafeSectDiscipleSpawn(w, 40, 20);
           if (!pos) {
-            g.toast?.('⚠️ 山门四周被山石阻塞，散修暂无法入谷，请先开辟空地！', 'warn');
+            g.toast?.('山门四周被山石阻塞，散修暂无法入谷，请先开辟空地！', 'warn');
             return;
           }
           const refBonus = Math.max(0, Math.floor(Number(getTraditionModsSafe(g)?.refugeeWelcomeBonus) || 0));
           if (refBonus > 0) {
-            g.toast?.('🏮 【归灯誓】明灯引路：散修感念宗门仁义，免安家费并携资入宗！', 'good');
+            g.toast?.('【归灯誓】明灯引路：散修感念宗门仁义，免安家费并携资入宗！', 'good');
           } else if ((g.inv.credits || 0) < 25) {
             g.toast('灵石币不足25，改为免费收留！', 'good');
           } else {
@@ -4150,7 +4154,7 @@ export const STORY_EVENTS = [
           const w = g.worlds?.surface;
           const pos = findSafeSectDiscipleSpawn(w, -36, 20);
           if (!pos) {
-            g.toast?.('⚠️ 山门外通路阻塞，护卫暂无法入宗！', 'warn');
+            g.toast?.('山门外通路阻塞，护卫暂无法入宗！', 'warn');
             return;
           }
           g.inv.credits -= 80;
@@ -4202,7 +4206,7 @@ export const STORY_EVENTS = [
           }
           g.addItem('credits', 111);
           g.audio?.play('coin');
-          g.toast('📈 青云灵市行情暴涨 25%！快按 V 抛售赚大钱！', 'good');
+          g.toast('青云灵市行情暴涨 25%！快按 V 抛售赚大钱！', 'good');
           g.addLog('宗门开启全息灵麦直播带货，斩获 111 灵石币并拉升青云灵市全线行情！', 'gold');
         },
       },
@@ -4253,7 +4257,7 @@ export const STORY_EVENTS = [
           const w = g.worlds?.surface;
           const pos = findSafeSectDiscipleSpawn(w, 32, -24);
           if (!pos) {
-            g.toast?.('⚠️ 山门四周暂无可通行空地，骑手暂未入列！', 'warn');
+            g.toast?.('山门四周暂无可通行空地，骑手暂未入列！', 'warn');
             return;
           }
           if ((g.inv.credits || 0) >= 50) g.inv.credits -= 50;
@@ -4286,7 +4290,7 @@ export const STORY_EVENTS = [
             g.enemies.surface.push(en);
           }
           g.audio?.play('warn');
-          g.toast('⚔️ 撕破脸皮！4 名白骨尸教劫匪已冲向山门！', 'warn');
+          g.toast('撕破脸皮！4 名白骨尸教劫匪已冲向山门！', 'warn');
           g.addLog('掌门怒斥白骨尸教使者，双方拔剑相向！战意激昂，修为 +90！', 'warn');
         },
       },
@@ -4380,7 +4384,7 @@ export const STORY_EVENTS = [
           g.beasts.push(b);
           g.stats.tamedCount = (g.stats.tamedCount || 0) + 1;
           g.audio?.play('tame');
-          g.toast(`🐉 奇缘！已直接驯服【${BEAST_SPECIES[spId].name}】，按 R 随时骑乘！`, 'good');
+          g.toast(`奇缘！已直接驯服【${BEAST_SPECIES[spId].name}】，按 R 随时骑乘！`, 'good');
           g.addLog(`山海迁徙奇缘：一只【${BEAST_SPECIES[spId].name}】欣然认主，加入宗门！`, 'gold');
         },
       },
@@ -4421,7 +4425,7 @@ export const STORY_EVENTS = [
             g.player.cult += 130;
             adjustSettlementRelation(g, 'xuantian', 20);
             g.audio?.play('gong');
-            g.toast('⚔️ 一剑败敌！黑莲剑子心服口服奉上赌注 180 灵币！', 'good');
+            g.toast('一剑败敌！黑莲剑子心服口服奉上赌注 180 灵币！', 'good');
             g.addLog('掌门三招击败登门踢馆的黑莲剑子，九州剑修无不震动！', 'gold');
           } else {
             g.player.cult += 90;
@@ -4476,7 +4480,7 @@ export const STORY_EVENTS = [
           g.addItem('icelotus', 3);
           g.addItem('spirit_wine', 2);
           g.audio?.play('harvest');
-          g.toast('❄️ 瑞雪催熟！全宗灵田即将迎来超级大丰收！', 'good');
+          g.toast('瑞雪催熟！全宗灵田即将迎来超级大丰收！', 'good');
           g.addLog('瑞雪滋养地脉，全宗灵植疯长 65%，并采得寒冰莲与灵酿！', 'gold');
         },
       },
@@ -4520,7 +4524,7 @@ export const STORY_EVENTS = [
           g.addItem('science', 40);
           g.effects.push({ type: 'lightning', x1: g.player.x, y1: g.player.y - 260, x2: g.player.x, y2: g.player.y, life: 0.6, color: '#c084fc' });
           g.audio?.play('gong');
-          g.toast('⚡ 紫霄雷淬成功！掌门修为暴涨 +165！', 'good');
+          g.toast('紫霄雷淬成功！掌门修为暴涨 +165！', 'good');
           g.addLog('掌门硬抗赛博雷劫淬体成功，经脉拓宽，修为暴增 165 点！', 'gold');
         },
       },
@@ -4629,7 +4633,7 @@ export const STORY_EVENTS = [
           const w = g.worlds?.surface;
           const pos = findSafeSectDiscipleSpawn(w, 28, 36);
           if (!pos) {
-            g.toast?.('⚠️ 宗门广场暂无可通行落脚点，奇人暂无法入门！', 'warn');
+            g.toast?.('宗门广场暂无可通行落脚点，奇人暂无法入门！', 'warn');
             return;
           }
           const d = createDisciple(pos.x, pos.y, 'worker');
@@ -4660,13 +4664,13 @@ export const STORY_EVENTS = [
           if (Math.random() < 0.6) {
             spawnEventEnemies(g, ['cave_golem', 'cave_golem', 'zombie', 'runner_zombie', 'zombie'], 11);
             g.audio?.play('warn');
-            g.toast('⚡ 合闸成功！但失控巡检傀儡与魔尸被电弧惊醒，正扑向山门！', 'warn');
-            g.addLog('🔌 变电站重启：仓库涌入大批电池与芯片，然而 2 具失控傀儡与 3 只魔尸随电流苏醒伏击！', 'warn');
+            g.toast('合闸成功！但失控巡检傀儡与魔尸被电弧惊醒，正扑向山门！', 'warn');
+            g.addLog('变电站重启：仓库涌入大批电池与芯片，然而 2 具失控傀儡与 3 只魔尸随电流苏醒伏击！', 'warn');
           } else {
             g.addItem('copper', 10);
             g.audio?.play('magic');
-            g.toast('⚡ 完美合闸！站内傀儡早已锈死，还额外拆得 10 赤铜线！', 'good');
-            g.addLog('🔌 变电站平稳重启：电池、芯片与赤铜线满载而归，有惊无险！', 'gold');
+            g.toast('完美合闸！站内傀儡早已锈死，还额外拆得 10 赤铜线！', 'good');
+            g.addLog('变电站平稳重启：电池、芯片与赤铜线满载而归，有惊无险！', 'gold');
           }
         },
       },
@@ -4681,8 +4685,8 @@ export const STORY_EVENTS = [
           if (expert) addDiscipleMemory(g, expert, '老本行大显身手', 8, 2, 'substation_expert');
           g.audio?.play('build');
           g.addLog(expert
-            ? `🔧 【${expert.name}】(${expert.bg}) 熟门熟路拆解变电站，收获翻倍！`
-            : '🔧 门人谨慎拆解变电站柜体，安稳收获电池、芯片与赤铜线。', 'good');
+            ? `【${expert.name}】(${expert.bg}) 熟门熟路拆解变电站，收获翻倍！`
+            : '门人谨慎拆解变电站柜体，安稳收获电池、芯片与赤铜线。', 'good');
         },
       },
       {
@@ -4692,7 +4696,7 @@ export const STORY_EVENTS = [
           g.addItem('credits', 130);
           g.addItem('science', 30);
           g.audio?.play('coin');
-          g.addLog('🤝 墨家天工城接手变电站共建，回赠 130 灵币与机关图纸，两宗交谊日深！', 'gold');
+          g.addLog('墨家天工城接手变电站共建，回赠 130 灵币与机关图纸，两宗交谊日深！', 'gold');
         },
       },
     ],
@@ -4710,14 +4714,14 @@ export const STORY_EVENTS = [
             g.addItem('scroll_sword_rain', 1);
             g.player.cult += 120;
             g.audio?.play('sword');
-            g.toast('🗡️ 剑仙抚须大笑：“孺子可教！”【青冥剑雨诀】已收入背包，装备即可施放！', 'good');
-            g.addLog('⚔️ 掌门与上古剑仙残魂过招百合不落下风，获传【青冥剑雨诀】卷轴，修为 +120！', 'gold');
+            g.toast('剑仙抚须大笑：“孺子可教！”【青冥剑雨诀】已收入背包，装备即可施放！', 'good');
+            g.addLog('掌门与上古剑仙残魂过招百合不落下风，获传【青冥剑雨诀】卷轴，修为 +120！', 'gold');
           } else {
             g.player.hp = Math.max(10, g.player.hp - 35);
             g.player.cult += 70;
             g.addItem('pill_qi', 2);
             g.audio?.play('hit');
-            g.addLog('⚔️ 修为尚浅被剑气震退，残魂赠两枚聚气丹：“待你破境，再来取剑。”修为 +70。', 'good');
+            g.addLog('修为尚浅被剑气震退，残魂赠两枚聚气丹：“待你破境，再来取剑。”修为 +70。', 'good');
           }
         },
       },
@@ -4729,8 +4733,8 @@ export const STORY_EVENTS = [
           g.addItem('scroll_lightning', 1);
           g.effects?.push({ type: 'lightning', x1: g.player.x, y1: g.player.y - 240, x2: g.player.x, y2: g.player.y, life: 0.55, color: '#a5f3fc' });
           g.audio?.play('magic');
-          g.toast('⚡ 九霄雷意贯体！【九霄神雷诀】已收入背包（筑基期即可施展）！', 'good');
-          g.addLog('⚡ 剑仙残魂以雷法灌顶，掌门获【九霄神雷诀】卷轴，经脉中雷光隐隐！', 'gold');
+          g.toast('九霄雷意贯体！【九霄神雷诀】已收入背包（筑基期即可施展）！', 'good');
+          g.addLog('剑仙残魂以雷法灌顶，掌门获【九霄神雷诀】卷轴，经脉中雷光隐隐！', 'gold');
         },
       },
       {
@@ -4741,7 +4745,7 @@ export const STORY_EVENTS = [
           adjustSettlementRelation(g, 'xuantian', 15);
           addSectMemory(g, '剑仙英灵护佑山门', 6, 3, 'sword_immortal_blessing');
           g.audio?.play('gong');
-          g.addLog('🕯️ 掌门为上古剑仙立碑，残魂含笑化作漫天剑光护佑山门，全宗心安！', 'good');
+          g.addLog('掌门为上古剑仙立碑，残魂含笑化作漫天剑光护佑山门，全宗心安！', 'good');
         },
       },
     ],
@@ -4761,7 +4765,7 @@ export const STORY_EVENTS = [
           g.noiseLevel = Math.min(100, (g.noiseLevel || 0) + 45);
           spawnEventEnemies(g, ['runner_zombie', 'runner_zombie', 'runner_zombie'], 10);
           g.audio?.play('warn');
-          g.addLog('💥 切割火花四溅，军火库洞开！但轰鸣声引来 3 只血月疾行尸！', 'warn');
+          g.addLog('切割火花四溅，军火库洞开！但轰鸣声引来 3 只血月疾行尸！', 'warn');
         },
       },
       {
@@ -4773,12 +4777,12 @@ export const STORY_EVENTS = [
             g.addItem('siege_kit', 2);
             g.addItem('ammo', 40);
             g.audio?.play('magic');
-            g.addLog('🔓 书院算出旧世密码，军火库静默开启：破城套件可直接组装冲车与单兵破城炮！', 'gold');
+            g.addLog('书院算出旧世密码，军火库静默开启：破城套件可直接组装冲车与单兵破城炮！', 'gold');
           } else {
             g.addItem('war_gear', 1);
             g.addItem('ammo', 20);
             g.toast('科研点不足 40，只撬开了外层储物柜。', 'warn');
-            g.addLog('🔓 科研不足，仅从外柜取得 1 套军备与 20 发弹药。', 'good');
+            g.addLog('科研不足，仅从外柜取得 1 套军备与 20 发弹药。', 'good');
           }
         },
       },
@@ -4788,7 +4792,7 @@ export const STORY_EVENTS = [
           g.addItem('credits', 220);
           adjustSettlementRelation(g, 'qingyun', 12);
           g.audio?.play('coin');
-          g.addLog('📜 军火库坐标高价转手青云商镇，入账 220 灵石币。', 'good');
+          g.addLog('军火库坐标高价转手青云商镇，入账 220 灵石币。', 'good');
         },
       },
     ],
@@ -4810,7 +4814,7 @@ export const STORY_EVENTS = [
           g.inv.credits -= 220;
           g.addItem('scroll_meteor', 1);
           g.audio?.play('coin');
-          g.addLog('☄️ 自诸天星商处购得【天外陨星大阵】卷轴，金丹期后可召陨星焚城！', 'gold');
+          g.addLog('自诸天星商处购得【天外陨星大阵】卷轴，金丹期后可召陨星焚城！', 'gold');
         },
       },
       {
@@ -4824,7 +4828,7 @@ export const STORY_EVENTS = [
           g.inv.credits -= 190;
           g.addItem('mech_core', 2);
           g.audio?.play('coin');
-          g.addLog('⚛️ 半价购得 2 枚天工机甲核，赛博机甲卫与核聚变炉指日可待！', 'gold');
+          g.addLog('半价购得 2 枚天工机甲核，赛博机甲卫与核聚变炉指日可待！', 'gold');
         },
       },
       {
@@ -4838,7 +4842,7 @@ export const STORY_EVENTS = [
           g.inv.credits -= 150;
           g.addItem('pill_foundation', 2);
           g.audio?.play('coin');
-          g.addLog('🟡 黑市购得 2 枚筑基灵丹，破境冲关底气十足！', 'gold');
+          g.addLog('黑市购得 2 枚筑基灵丹，破境冲关底气十足！', 'gold');
         },
       },
       {
@@ -4853,8 +4857,8 @@ export const STORY_EVENTS = [
           const [id, n, name] = pool[Math.floor(Math.random() * pool.length)];
           g.addItem(id, n);
           g.audio?.play('magic');
-          g.toast(`🎁 诸天盲盒开出【${name}】！`, 'good');
-          g.addLog(`🎁 以灵石易货开启诸天盲盒，获得【${name}】！`, 'gold');
+          g.toast(`诸天盲盒开出【${name}】！`, 'good');
+          g.addLog(`以灵石易货开启诸天盲盒，获得【${name}】！`, 'gold');
         },
       },
     ],
@@ -4871,7 +4875,7 @@ export const STORY_EVENTS = [
           const w = g.worlds?.surface;
           const pos = findSafeSectDiscipleSpawn(w, 24, 40);
           if (!pos) {
-            g.toast?.('⚠️ 山门通路被山石阻隔，医护队暂无法进谷，已赠予紧急绷带！', 'warn');
+            g.toast?.('山门通路被山石阻隔，医护队暂无法进谷，已赠予紧急绷带！', 'warn');
             g.addItem('bandage', 3);
             return;
           }
@@ -4902,7 +4906,7 @@ export const STORY_EVENTS = [
             });
           } catch (_) {}
           g.audio?.play('gong');
-          g.addLog(`🩺 护士长【${d.name}】(急救科护士·${d.trait.name}) 拜入宗门，从此伤员有人照料！${refBonus > 0 ? `（归灯誓迎民加成 Lv.${d.level}、+${45 * refBonus} 灵币）` : ''}`, 'gold');
+          g.addLog(`护士长【${d.name}】(急救科护士·${d.trait.name}) 拜入宗门，从此伤员有人照料！${refBonus > 0 ? `（归灯誓迎民加成 Lv.${d.level}、+${45 * refBonus} 灵币）` : ''}`, 'gold');
         },
       },
       {
@@ -4917,7 +4921,7 @@ export const STORY_EVENTS = [
           g.addItem('antibiotic', paid >= 4 ? 4 : 2);
           g.addItem('bandage', 3);
           g.audio?.play('harvest');
-          g.addLog(`💊 以 ${paid} 份口粮换得医护队珍藏的抗生素与绷带。`, 'good');
+          g.addLog(`以 ${paid} 份口粮换得医护队珍藏的抗生素与绷带。`, 'good');
         },
       },
       {
@@ -4931,7 +4935,7 @@ export const STORY_EVENTS = [
           }
           addSectMemory(g, '医护队义诊，伤病尽去', 4, 2, 'refugee_clinic');
           g.audio?.play('magic');
-          g.addLog('🩹 医护队连夜义诊，全宗伤员痊愈，临别时还留下一句“保重”。', 'good');
+          g.addLog('医护队连夜义诊，全宗伤员痊愈，临别时还留下一句“保重”。', 'good');
         },
       },
     ],
@@ -4957,8 +4961,8 @@ export const STORY_EVENTS = [
           });
           g.addItem('lingzhi', 4);
           g.audio?.play('harvest');
-          g.toast(`💧 灵泉灌田！${n} 块灵田获得永久聚灵滋养！`, 'good');
-          g.addLog(`💧 地脉灵泉引入灵田：${n} 块灵田浇透并聚灵滋养，长势暴涨 50%！`, 'gold');
+          g.toast(`灵泉灌田！${n} 块灵田获得永久聚灵滋养！`, 'good');
+          g.addLog(`地脉灵泉引入灵田：${n} 块灵田浇透并聚灵滋养，长势暴涨 50%！`, 'gold');
         },
       },
       {
@@ -4969,8 +4973,8 @@ export const STORY_EVENTS = [
           g.player.sanity = 100;
           g.player.daoPoints = (g.player.daoPoints || 0) + 1;
           g.audio?.play('gong');
-          g.toast('☯️ 泉眼悟道！修为 +160，并凝出 1 枚道果！', 'good');
-          g.addLog('☯️ 掌门坐镇泉眼吞吐灵气七日，修为暴涨 160，凝结 1 枚道果点！', 'gold');
+          g.toast('泉眼悟道！修为 +160，并凝出 1 枚道果！', 'good');
+          g.addLog('掌门坐镇泉眼吞吐灵气七日，修为暴涨 160，凝结 1 枚道果点！', 'gold');
         },
       },
       {
@@ -4989,7 +4993,7 @@ export const STORY_EVENTS = [
           }
           addSectMemory(g, '灵泉沐浴，经脉通透', 8, 2, 'leyline_bath');
           g.audio?.play('magic');
-          g.addLog('♨️ 全宗门人轮番浸泡灵泉，个个神清气爽、经脉通透！', 'good');
+          g.addLog('全宗门人轮番浸泡灵泉，个个神清气爽、经脉通透！', 'good');
         },
       },
     ],
@@ -5011,8 +5015,8 @@ export const STORY_EVENTS = [
           g._escortContract = { tag, reward, until: gameAbsTime(g) + 1 };
           g.addItem('credits', 60);
           g.audio?.play('warn');
-          g.toast(`🐎 接下赤炎镖！${count} 名劫道魔修来袭，1 日内全歼可得 ${reward} 灵币！`, 'warn');
-          g.addLog(`🐎 宗门接下赤炎商队镖单（定金 60 灵币）：${count} 名魔宗劫修正扑向山门，全歼即结算 ${reward} 灵币镖银！`, 'warn');
+          g.toast(`接下赤炎镖！${count} 名劫道魔修来袭，1 日内全歼可得 ${reward} 灵币！`, 'warn');
+          g.addLog(`宗门接下赤炎商队镖单（定金 60 灵币）：${count} 名魔宗劫修正扑向山门，全歼即结算 ${reward} 灵币镖银！`, 'warn');
         },
       },
       {
@@ -5024,14 +5028,14 @@ export const STORY_EVENTS = [
           g.addItem('credits', credits);
           adjustSettlementRelation(g, 'qingyun', 10);
           g.audio?.play('coin');
-          g.addLog(`🏹 借出 ${paid} 发灵能弹药助赤炎商队突围，获酬金 ${credits} 灵币。`, 'good');
+          g.addLog(`借出 ${paid} 发灵能弹药助赤炎商队突围，获酬金 ${credits} 灵币。`, 'good');
         },
       },
       {
         label: '指点一条避开劫道的山间小路（+45 灵币，零风险）',
         run: (g) => {
           g.addItem('credits', 45);
-          g.addLog('🗺️ 为赤炎商队指明山间密道，商队平安绕行，留下 45 灵币致谢。', 'good');
+          g.addLog('为赤炎商队指明山间密道，商队平安绕行，留下 45 灵币致谢。', 'good');
         },
       },
     ],
@@ -5054,8 +5058,8 @@ export const STORY_EVENTS = [
           addSectMemory(g, '古神低语萦绕梦境', -5, 2, 'cosmic_whisper_dread');
           g.cosmicForesight = { until: gameAbsTime(g) + 3, scale };
           g.audio?.play('magic');
-          g.toast(`🌌 天机入梦！+${sci} 科研，诸天星舰整备完毕！`, 'good');
-          g.addLog(`🌌 掌门聆听星域古神低语，参透星海航路：+${sci} 悟道科研，星舰战备物资入库，但宗门弟子夜夜惊梦……`, 'gold');
+          g.toast(`天机入梦！+${sci} 科研，诸天星舰整备完毕！`, 'good');
+          g.addLog(`掌门聆听星域古神低语，参透星海航路：+${sci} 悟道科研，星舰战备物资入库，但宗门弟子夜夜惊梦……`, 'gold');
         },
       },
       {
@@ -5069,8 +5073,8 @@ export const STORY_EVENTS = [
             if (cp && typeof cp.total === 'number') powerTxt = `当前诸天战力 ${cp.total}`;
           } catch (_) {}
           g.audio?.play('gong');
-          g.addLog(`🔭 周天星盘推演完毕：+70 科研、+2 芯片。${powerTxt ? powerTxt + '，' : ''}宜先稳固本界，再图破界升维。`, 'gold');
-          if (powerTxt) g.toast(`🔭 星盘显示：${powerTxt}`, 'good');
+          g.addLog(`周天星盘推演完毕：+70 科研、+2 芯片。${powerTxt ? powerTxt + '，' : ''}宜先稳固本界，再图破界升维。`, 'gold');
+          if (powerTxt) g.toast(`星盘显示：${powerTxt}`, 'good');
         },
       },
       {
@@ -5080,7 +5084,7 @@ export const STORY_EVENTS = [
           g.player.cult += 60;
           addSectMemory(g, '道心坚定，不惧天外邪音', 4, 2, 'cosmic_whisper_sealed');
           g.audio?.play('gong');
-          g.addLog('☯️ 掌门以太极心诀封闭识海，天外低语渐渐消散，全宗道心愈发坚定。', 'good');
+          g.addLog('掌门以太极心诀封闭识海，天外低语渐渐消散，全宗道心愈发坚定。', 'good');
         },
       },
     ],
@@ -5106,8 +5110,8 @@ export const STORY_EVENTS = [
           g.addItem('science', 80 * scale);
           addSectMemory(g, '同仇敌忾，誓封虚空裂隙', 4, 2, 'void_rift_rally');
           g.audio?.play('boss');
-          g.toast(`🌀 虚空裂隙洞开！${kinds.length} 只虚空魔物降临，全宗迎战！`, 'warn');
-          g.addLog(`🌀 诸天危机：虚空裂隙撕裂宗门上空，${kinds.length} 只虚空魔物蜂拥而至！掌门率众迎战，先行缴获裂隙边缘的虚空结晶与 ${80 * scale} 科研。`, 'warn');
+          g.toast(`虚空裂隙洞开！${kinds.length} 只虚空魔物降临，全宗迎战！`, 'warn');
+          g.addLog(`诸天危机：虚空裂隙撕裂宗门上空，${kinds.length} 只虚空魔物蜂拥而至！掌门率众迎战，先行缴获裂隙边缘的虚空结晶与 ${80 * scale} 科研。`, 'warn');
         },
       },
       {
@@ -5123,13 +5127,13 @@ export const STORY_EVENTS = [
             g.addItem(loot, loot === 'spirit_stone' ? 20 : 3);
             addSectMemory(g, '天工逆转虚空，宗门威名远播', 6, 2, 'void_rift_tech');
             g.audio?.play('orbital');
-            g.toast('🔧 裂隙被天工力场稳定为虚空能源井！科研暴涨！', 'good');
-            g.addLog(`🔧 天工堂以机甲核构筑反向力场，将虚空裂隙驯化为能源井：+${220 + 90 * scale} 科研、+10 聚灵电池！`, 'gold');
+            g.toast('裂隙被天工力场稳定为虚空能源井！科研暴涨！', 'good');
+            g.addLog(`天工堂以机甲核构筑反向力场，将虚空裂隙驯化为能源井：+${220 + 90 * scale} 科研、+10 聚灵电池！`, 'gold');
           } else {
             spawnEventEnemies(g, ['shadow_fiend', 'shadow_fiend', 'shadow_fiend'], 9);
             g.addItem('science', 40);
             g.toast('物资不足，力场仅勉强压制裂隙，仍有 3 只影魔漏网！', 'warn');
-            g.addLog('🔧 电池或机甲核不足，力场半途崩溃：裂隙虽已收窄，仍有 3 只虚空影魔钻入山门！', 'warn');
+            g.addLog('电池或机甲核不足，力场半途崩溃：裂隙虽已收窄，仍有 3 只虚空影魔钻入山门！', 'warn');
           }
         },
       },
@@ -5142,8 +5146,8 @@ export const STORY_EVENTS = [
           addSectMemory(g, '虚空阴影笼罩山门', -4, 2, 'void_rift_dread');
           g.audio?.play('magic');
           g.addLog(paid >= 20
-            ? '🕯️ 二十枚灵石投入裂隙，虚空渐渐合拢……可那道紫黑色的疤痕，仍印在每个弟子的梦里。'
-            : `🕯️ 灵石不足（仅献 ${paid} 枚），裂隙合拢前仍有 2 只影魔逃逸！`, paid >= 20 ? 'good' : 'warn');
+            ? '二十枚灵石投入裂隙，虚空渐渐合拢……可那道紫黑色的疤痕，仍印在每个弟子的梦里。'
+            : `灵石不足（仅献 ${paid} 枚），裂隙合拢前仍有 2 只影魔逃逸！`, paid >= 20 ? 'good' : 'warn');
         },
       },
     ],
@@ -5163,7 +5167,7 @@ export const STORY_EVENTS = [
           if ((g.inv.credits || 0) < cost) {
             g.toast(`灵石币不足 ${cost}，只得作为普通与会者出席。`, 'warn');
             g.addItem('science', 50);
-            g.addLog('🌐 宗门囊中羞涩，以普通与会者身份出席星盟峰会，旁听收获 +50 科研。', 'good');
+            g.addLog('宗门囊中羞涩，以普通与会者身份出席星盟峰会，旁听收获 +50 科研。', 'good');
             return;
           }
           g.inv.credits -= cost;
@@ -5178,8 +5182,8 @@ export const STORY_EVENTS = [
           } catch (_) {}
           addSectMemory(g, '宗门主办诸天星盟峰会', 6, 3, 'summit_host');
           g.audio?.play('gong');
-          g.toast(`🌐 星盟峰会圆满落幕！${n} 个星域势力对本宗好感 +20！`, 'good');
-          g.addLog(`🌐 本宗于大殿主办诸天星盟峰会，宾客如云：${n} 个星域势力关系 +20，诸天皆知太初之名！`, 'gold');
+          g.toast(`星盟峰会圆满落幕！${n} 个星域势力对本宗好感 +20！`, 'good');
+          g.addLog(`本宗于大殿主办诸天星盟峰会，宾客如云：${n} 个星域势力关系 +20，诸天皆知太初之名！`, 'gold');
         },
       },
       {
@@ -5189,8 +5193,8 @@ export const STORY_EVENTS = [
           g._cosmicTradeTreaty = { daily: 120 * scale, daysLeft: 5 };
           adjustSettlementRelation(g, 'qingyun', 10);
           g.audio?.play('coin');
-          g.toast(`🤝 跨维贸易条约生效！未来 5 日每日 +${120 * scale} 灵币分红！`, 'good');
-          g.addLog(`🤝 宗门与诸天商盟签订跨维贸易条约：未来 5 日每日分红 ${120 * scale} 灵币，青云商镇亦随之受益。`, 'gold');
+          g.toast(`跨维贸易条约生效！未来 5 日每日 +${120 * scale} 灵币分红！`, 'good');
+          g.addLog(`宗门与诸天商盟签订跨维贸易条约：未来 5 日每日分红 ${120 * scale} 灵币，青云商镇亦随之受益。`, 'gold');
         },
       },
       {
@@ -5210,12 +5214,12 @@ export const STORY_EVENTS = [
             try { ok = peacefulAnnexCosmic(g, target, scale); } catch (_) {}
             if (!ok) { commitCapture(g, target, 'diplomacy', { scaleIndex: scale, grantRewards: false }); }
             addSectMemory(g, '宗门武威震慑诸天', 6, 3, 'summit_might');
-            g.addLog(`⚔️ 掌门于星盟峰会展露诸天战力 ${power}（需 ${need}），【${target.name}】当场俯首归附！`, 'gold');
+            g.addLog(`掌门于星盟峰会展露诸天战力 ${power}（需 ${need}），【${target.name}】当场俯首归附！`, 'gold');
           } else {
             for (const n of nodes) n.relation = Math.max(-100, (n.relation || 0) - 10);
             g.player.cult += 60;
             g.toast(`诸天战力 ${power} 未达 ${need}，群雄侧目，星域关系 -10……`, 'warn');
-            g.addLog(`⚔️ 峰会上宣示武力未能服众（诸天战力 ${power} / ${need}），各星域对本宗心生戒备；掌门亦从中淬炼道心，修为 +60。`, 'warn');
+            g.addLog(`峰会上宣示武力未能服众（诸天战力 ${power} / ${need}），各星域对本宗心生戒备；掌门亦从中淬炼道心，修为 +60。`, 'warn');
           }
         },
       },
@@ -6015,7 +6019,7 @@ export function evaluateCycle5Unlocks(game) {
 
   if (granted.length > 0) {
     const labels = granted.map((k) => CYCLE5_UNLOCK_NAMES[k] || k).join(' · ');
-    game.addLog?.(`🏔️ 山河感悟：已解锁【${labels}】！`, 'gold');
+    game.addLog?.(`山河感悟：已解锁【${labels}】！`, 'gold');
   }
   return granted;
 }
@@ -6165,7 +6169,7 @@ export function evaluateV30Unlocks(game) {
 
   if (granted.length > 0) {
     const labels = granted.map((k) => V30_UNLOCK_NAMES[k] || k).join(' · ');
-    game.addLog?.(`🌌 天枢演进：已解锁【${labels}】！`, 'gold');
+    game.addLog?.(`天枢演进：已解锁【${labels}】！`, 'gold');
   }
   return granted;
 }
@@ -6188,7 +6192,7 @@ export function collectDailyPassCaravanToll(game) {
   if (psState) psState.lastTollDay = day;
   game.addItem?.('credits', credits);
   game.audio?.play?.('coin');
-  game.addLog?.(`🏔️ 四关商道安靖（${summary.securedCount} 座稳固关隘）：过关商队缴纳每日关市税赋 +${credits} 灵石币！`, 'gold');
+  game.addLog?.(`四关商道安靖（${summary.securedCount} 座稳固关隘）：过关商队缴纳每日关市税赋 +${credits} 灵石币！`, 'gold');
   return { securedCount: summary.securedCount, credits, day, summary };
 }
 
@@ -6322,7 +6326,7 @@ export function canClaimTutorialReliefKit(game) {
 export function claimTutorialReliefKit(game) {
   const check = canClaimTutorialReliefKit(game);
   if (!check.canClaim) {
-    game?.toast?.(`🧰 ${check.reason}`, 'warn');
+    game?.toast?.(`${check.reason}`, 'warn');
     return { ok: false, reason: check.reason, granted: {}, missingBuildings: check.missingBuildings || [] };
   }
   if (!game.stats) game.stats = {};
@@ -6339,7 +6343,7 @@ export function claimTutorialReliefKit(game) {
   }
   game.audio?.play('coin');
   const bldTxt = check.missingBuildings?.length ? `针对缺失【${check.missingBuildings.join('、')}】` : '天工教学补给';
-  const msg = `🧰 已领取教学器材补给（${bldTxt}）：${parts.join('、')}！`;
+  const msg = `已领取教学器材补给（${bldTxt}）：${parts.join('、')}！`;
   game.toast?.(msg, 'good');
   game.addLog?.(msg, 'gold');
   return {
@@ -6453,11 +6457,11 @@ export function evaluateTutorial(game) {
   game.audio?.play('gong');
   const unlockText = (ch.unlockNames || []).join(' · ');
   game.addLog?.(
-    `🎓 完成【${ch.title}】！已解锁：${unlockText || '新系统'}。`,
+    `完成【${ch.title}】！已解锁：${unlockText || '新系统'}。`,
     'gold'
   );
   if (completedAll) {
-    game.addLog?.('🌟 全部五章启蒙任务圆满完成！宗门万象系统全面解锁，欢迎进入【完全自由沙盒模式】！', 'gold');
+    game.addLog?.('全部五章启蒙任务圆满完成！宗门万象系统全面解锁，欢迎进入【完全自由沙盒模式】！', 'gold');
   }
 
   // v3.2.3 战斗免打扰：激战中完成启蒙章节仍即时发奖解锁，但非紧急章节庆祝横幅/旁白延后至战歇并静默投递轻胶囊
@@ -6483,8 +6487,8 @@ export function evaluateTutorial(game) {
   } else {
     game.toast?.(
       completedAll
-        ? '🌟 宗门启蒙圆满完成！全部系统已解锁，畅享完全自由沙盒！'
-        : `✨ 完成【${ch.shortTitle}】！解锁：${unlockText}`,
+        ? '宗门启蒙圆满完成！全部系统已解锁，畅享完全自由沙盒！'
+        : `完成【${ch.shortTitle}】！解锁：${unlockText}`,
       'good'
     );
   }

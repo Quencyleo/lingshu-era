@@ -62,78 +62,78 @@ const MAX_CARGO_ITEMS = 64;
 // ---------------------------------------------------------------------
 export const GROUND_PART_DEFS = Object.freeze({
   chassis: Object.freeze({
-    id: 'chassis', name: '玄铁车架', icon: '🧱', cat: 'frame',
+    id: 'chassis', name: '玄铁车架', icon: '砖', cat: 'frame',
     massKg: 45, hp: 140, cost: Object.freeze({ iron: 4, wood: 2 }),
     desc: '稳固的玄铁底盘骨架，支撑战车各模块拼接与受力传导。',
   }),
   wheel: Object.freeze({
-    id: 'wheel', name: '灵钢轮毂', icon: '🛞', cat: 'mobility',
+    id: 'wheel', name: '灵钢轮毂', icon: '轮', cat: 'mobility',
     massKg: 28, hp: 105, traction: 1.0, turnBonus: 0.25,
     cost: Object.freeze({ iron: 3, scrap: 2 }),
     desc: '轻便高速的灵钢车轮，适合快速穿越平原公路与关隘。',
   }),
   tread: Object.freeze({
-    id: 'tread', name: '重甲履带', icon: '⛓️', cat: 'mobility',
+    id: 'tread', name: '重甲履带', icon: '链', cat: 'mobility',
     massKg: 58, hp: 190, traction: 1.65, pivotTurn: true, ramBonus: 0.15,
     cost: Object.freeze({ iron: 6, alloy_plate: 1 }),
     desc: '重型全地形履带，支持原地转向并提升冲撞稳固度。',
   }),
   hover_array: Object.freeze({
-    id: 'hover_array', name: '八卦悬浮阵', icon: '🌀', cat: 'mobility',
+    id: 'hover_array', name: '八卦悬浮阵', icon: '涡', cat: 'mobility',
     massKg: 42, hp: 150, traction: 1.4, pivotTurn: true, hover: true, powerUse: 7,
     cost: Object.freeze({ spirit_stone: 6, copper: 6, chip: 2 }),
     desc: '消耗车载灵能托举车体离地悬行，无视水域、坑洼与焦熔晶坑！',
   }),
   spirit_engine: Object.freeze({
-    id: 'spirit_engine', name: '灵石引擎', icon: '🔥', cat: 'power',
+    id: 'spirit_engine', name: '灵石引擎', icon: '火', cat: 'power',
     massKg: 82, hp: 165, thrust: 250, powerGen: 16, noise: 220,
     cost: Object.freeze({ iron: 8, copper: 6, spirit_stone: 4 }),
     desc: '澎湃的灵石内燃动力炉，提供强劲推力与车载灵能发电（行驶噪音较大）。',
   }),
   silent_drive: Object.freeze({
-    id: 'silent_drive', name: '幽影静音电机', icon: '⚡', cat: 'power',
+    id: 'silent_drive', name: '幽影静音电机', icon: '雷', cat: 'power',
     massKg: 64, hp: 150, thrust: 195, powerGen: 14, noise: 72,
     cost: Object.freeze({ copper: 8, chip: 2, battery: 1 }),
     desc: '低噪潜行磁驱电机，大幅压低引擎声波半径，适合夜袭废都与静默撤离。',
   }),
   battery_pack: Object.freeze({
-    id: 'battery_pack', name: '车载聚灵蓄电池', icon: '🔋', cat: 'power',
+    id: 'battery_pack', name: '车载聚灵蓄电池', icon: '能', cat: 'power',
     massKg: 46, hp: 125, energyCap: 120,
     cost: Object.freeze({ battery: 2, copper: 4 }),
     desc: '扩充车载储能上限 +120，支撑悬浮阵、炮塔与探照灯长时间运转。',
   }),
   armor_plate: Object.freeze({
-    id: 'armor_plate', name: '玄铁装甲板', icon: '🛡️', cat: 'defense',
+    id: 'armor_plate', name: '玄铁装甲板', icon: '盾', cat: 'defense',
     massKg: 76, hp: 300, ramBonus: 0.3,
     cost: Object.freeze({ iron: 8, alloy_plate: 1 }),
     desc: '厚重前甲与护舷，大幅提升耐久与冲撞碾压威力。',
   }),
   driver_seat: Object.freeze({
-    id: 'driver_seat', name: '驾驶灵座', icon: '💺', cat: 'control',
+    id: 'driver_seat', name: '驾驶灵座', icon: '座', cat: 'control',
     massKg: 24, hp: 120, isSeat: true,
     cost: Object.freeze({ wood: 4, iron: 3, spirit_stone: 1 }),
     desc: '掌门登车操控中枢（每车至少需要 1 座才可驾驶）。',
   }),
   auto_turret: Object.freeze({
-    id: 'auto_turret', name: '车载自动炮塔', icon: '🔫', cat: 'weapon',
+    id: 'auto_turret', name: '车载自动炮塔', icon: '枪', cat: 'weapon',
     massKg: 62, hp: 160, isTurret: true, dmg: 34, range: 265, fireCd: 0.62, noise: 185, powerUse: 4,
     cost: Object.freeze({ iron: 6, copper: 4, chip: 1, ammo: 10 }),
     desc: '行进间自动锁定并扫射射程内敌寇（优先耗弹药，无弹时消耗车载灵能）。',
   }),
   cargo_box: Object.freeze({
-    id: 'cargo_box', name: '大容量货箱', icon: '📦', cat: 'utility',
+    id: 'cargo_box', name: '大容量货箱', icon: '箱', cat: 'utility',
     massKg: 36, hp: 135, cargoCap: 60,
     cost: Object.freeze({ wood: 8, iron: 4 }),
     desc: '提供 60 载重格位，用于远征搬运大型拆解设备与批量战利品。',
   }),
   mobile_workshop: Object.freeze({
-    id: 'mobile_workshop', name: '车载天工坊', icon: '⚒️', cat: 'utility',
+    id: 'mobile_workshop', name: '车载天工坊', icon: '锻', cat: 'utility',
     massKg: 72, hp: 175, workshop: true, repairRate: 3.5, powerUse: 3,
     cost: Object.freeze({ iron: 8, copper: 6, scrap: 4 }),
     desc: '移动洞府维修台：停稳时自动缓慢修复受损车体模块并支持野外应急整备。',
   }),
   headlight: Object.freeze({
-    id: 'headlight', name: '聚灵探照灯', icon: '🔦', cat: 'utility',
+    id: 'headlight', name: '聚灵探照灯', icon: '灯', cat: 'utility',
     massKg: 14, hp: 85, lightRange: 270, lightArc: 0.72, powerUse: 2,
     cost: Object.freeze({ iron: 2, spirit_stone: 2 }),
     desc: '向前方投射明亮灵光锥，黑夜巡航驱散暗影与心魔。',
@@ -147,55 +147,55 @@ export const VEHICLE_PART_DEFS = GROUND_PART_DEFS;
 // ---------------------------------------------------------------------
 export const ORBITAL_MODULE_DEFS = Object.freeze({
   hull_keel: Object.freeze({
-    id: 'hull_keel', name: '舰体龙骨', icon: '🛸', cat: 'hull',
+    id: 'hull_keel', name: '舰体龙骨', icon: '舰', cat: 'hull',
     hp: 260, mass: 30, combatPower: 18, hullBonus: 0.04,
     cost: Object.freeze({ alloy_plate: 4, iron: 12 }),
     desc: '星辰合金锻造的母舰主龙骨，扩充甲板承载与舰体结构耐久。',
   }),
   command_bridge: Object.freeze({
-    id: 'command_bridge', name: '巡天舰桥', icon: '🧭', cat: 'core',
+    id: 'command_bridge', name: '巡天舰桥', icon: '寻', cat: 'core',
     hp: 320, mass: 40, combatPower: 90, crewSlots: 2, isBridge: true, powerUse: 15,
     cost: Object.freeze({ chip: 6, alloy_plate: 4, spirit_stone: 12 }),
     desc: '母舰中枢舰桥：启用巡天仙舰、编组驻舰门人与下达悬停敕令之核心。',
   }),
   warp_drive: Object.freeze({
-    id: 'warp_drive', name: '曲率跃迁引擎', icon: '🚀', cat: 'propulsion',
+    id: 'warp_drive', name: '曲率跃迁引擎', icon: '舰', cat: 'propulsion',
     hp: 240, mass: 45, combatPower: 65, warpPower: 1, speedBonus: 0.16, powerUse: 25,
     cost: Object.freeze({ mech_core: 1, void_crystal: 2, chip: 4 }),
     desc: '折叠虚空的星海跃迁驱动，支持整舰跨星域跃迁与深空战加速。',
   }),
   fusion_reactor: Object.freeze({
-    id: 'fusion_reactor', name: '聚灵聚变堆', icon: '⚛️', cat: 'power',
+    id: 'fusion_reactor', name: '聚灵聚变堆', icon: '核', cat: 'power',
     hp: 280, mass: 50, combatPower: 75, powerGen: 220, fireRateBonus: 0.1,
     cost: Object.freeze({ mech_core: 1, spirit_stone: 16, copper: 12 }),
     desc: '为巡天仙舰提供 220 单位轨道电力，并加速舰载炮火充能。',
   }),
   shield_gen: Object.freeze({
-    id: 'shield_gen', name: '周天护盾发生器', icon: '🛡️', cat: 'defense',
+    id: 'shield_gen', name: '周天护盾发生器', icon: '盾', cat: 'defense',
     hp: 240, mass: 38, combatPower: 70, shieldCap: 450, shieldBonus: 0.22, powerUse: 30,
     cost: Object.freeze({ shield_core: 1, chip: 4, alloy_plate: 4 }),
     desc: '展开星舰级周天灵能护盾（+450 舰盾），深空决战与悬停护航主力屏障。',
   }),
   eco_farm_bay: Object.freeze({
-    id: 'eco_farm_bay', name: '生态灵田舱', icon: '🌾', cat: 'habitat',
+    id: 'eco_farm_bay', name: '生态灵田舱', icon: '谷', cat: 'habitat',
     hp: 200, mass: 32, combatPower: 20, powerUse: 15, dailyRice: 6, dailyLingzhi: 2,
     cost: Object.freeze({ wood: 16, spirit_stone: 8, alloy_plate: 2 }),
     desc: '轨道恒温生态循环灵田，每日自动为宗门补给灵稻与九叶灵芝。',
   }),
   cultivation_chamber: Object.freeze({
-    id: 'cultivation_chamber', name: '弟子修炼舱', icon: '🧘', cat: 'habitat',
+    id: 'cultivation_chamber', name: '弟子修炼舱', icon: '禅', cat: 'habitat',
     hp: 220, mass: 34, combatPower: 35, powerUse: 20, crewSlots: 2, dailyCultXp: 40,
     cost: Object.freeze({ spirit_stone: 16, resonance_core: 2, alloy_plate: 2 }),
     desc: '接引星辰清气的轨顶静室，扩充 2 席驻舰名额并每日增进驻舰门人修为。',
   }),
   bow_orbital_lance: Object.freeze({
-    id: 'bow_orbital_lance', name: '船首轨道光矛', icon: '☄️', cat: 'weapon',
+    id: 'bow_orbital_lance', name: '船首轨道光矛', icon: '陨', cat: 'weapon',
     hp: 260, mass: 55, combatPower: 140, powerUse: 45, isLance: true, lanceDmg: 420, cannonBonus: 0.25,
     cost: Object.freeze({ mech_core: 1, void_crystal: 2, alloy_plate: 6 }),
     desc: '母舰旗舰级天基光矛！既可在深空战重创泰坦，也能向大陆发动定点轨道清剿与移山打击。',
   }),
   drop_pod_bay: Object.freeze({
-    id: 'drop_pod_bay', name: '空投登陆舱', icon: '🪂', cat: 'tactical',
+    id: 'drop_pod_bay', name: '空投登陆舱', icon: '降', cat: 'tactical',
     hp: 220, mass: 36, combatPower: 55, powerUse: 20, isDropPod: true, crewSlots: 2,
     cost: Object.freeze({ alloy_plate: 6, war_gear: 4, chip: 2 }),
     desc: '向大陆前线空投应急补给与精锐机动舱，实现轨道到地面的即时投送。',
@@ -963,7 +963,7 @@ export function createVehicle(game, opts = {}) {
   st.cargoRegistry[veh.id] = veh.cargo;
   st.stats.vehiclesBuilt += 1;
   if (game && game.stats) game.stats.vehiclesBuilt = (Number(game.stats.vehiclesBuilt) || 0) + 1;
-  game?.addLog?.(`🚗 天工车库：已装配【${veh.name}】（${gridSize}×${gridSize} 网格，${veh.stats.partCount} 件模块）！`, 'gold');
+  game?.addLog?.(`天工车库：已装配【${veh.name}】（${gridSize}×${gridSize} 网格，${veh.stats.partCount} 件模块）！`, 'gold');
   return veh;
 }
 
@@ -991,7 +991,7 @@ export function expandVehicleGrid(game, vehicleId, targetSize) {
   v.gridSize = next;
   recomputeVehicleStats(v);
   game?.audio?.play?.('build');
-  game?.toast?.(`🔧 【${v.name}】底盘已扩容至 ${next}×${next} 网格！`, 'good');
+  game?.toast?.(`【${v.name}】底盘已扩容至 ${next}×${next} 网格！`, 'good');
   return { ok: true, gridSize: next };
 }
 
@@ -1112,7 +1112,7 @@ export function repairVehicle(game, vehicleId, opts = {}) {
   recomputeVehicleStats(v);
   v.energy = v.maxEnergy;
   game?.audio?.play?.('build');
-  game?.toast?.(`🔧 【${v.name}】已全面修复并充满灵能！`, 'good');
+  game?.toast?.(`【${v.name}】已全面修复并充满灵能！`, 'good');
   return { ok: true, repaired: missing };
 }
 
@@ -1388,7 +1388,7 @@ export function applyGunnerSeatAck(game, ack) {
     const reasonText = ack.reason === 'gunner_occupied'
       ? `副驾炮手位已由【${ack.occupantName || '队友'}】占用`
       : '无法入座该战车副驾炮手位';
-    game.toast?.(`⚠️ ${reasonText}`, 'warn');
+    game.toast?.(`${reasonText}`, 'warn');
     return { ok: false, seated: false, reason: ack.reason || 'rejected', vehicleId: vid };
   }
 
@@ -1425,7 +1425,7 @@ export function applyGunnerSeatAck(game, ack) {
     game.player.gunnerVehicleId = vid;
   }
   game.audio?.play?.('vehicle_engine') || game.audio?.play?.('click');
-  game.toast?.('🔫 房主已确认！已入座副驾炮手位（左键 360° 瞄准，由驾驶者同步开火，按 [F] 离座）！', 'good');
+  game.toast?.('房主已确认！已入座副驾炮手位（左键 360° 瞄准，由驾驶者同步开火，按 [F] 离座）！', 'good');
   return { ok: true, seated: true, vehicleId: vid, driverPlayerId: driverId };
 }
 
@@ -1561,7 +1561,7 @@ export function joinVehicleAsGunner(game, vehicleId = null, peerId = 'local', na
   }
 
   game.audio?.play?.('vehicle_engine') || game.audio?.play?.('click');
-  game.toast?.(`🔫 【${cleanName}】已入座【${target.name}】副驾炮手位（鼠标 360° 狂扫）！`, 'good');
+  game.toast?.(`【${cleanName}】已入座【${target.name}】副驾炮手位（鼠标 360° 狂扫）！`, 'good');
   return { ok: true, vehicle: target, vehicleId: target.id, gunnerPeerId: pid, gunnerName: cleanName };
 }
 
@@ -1600,7 +1600,7 @@ export function leaveVehicleAsGunner(game, vehicleId = null, peerId = null, opts
   if (isLocal && game.player) {
     const dis = _findSafeDismountPos(game.worlds?.surface, target);
     if (!dis.ok && !opts.force) {
-      game.toast?.('⚠️ 附近水域/险阻无法安全离开炮手位，请等主驾靠近陆地！', 'warn');
+      game.toast?.('附近水域/险阻无法安全离开炮手位，请等主驾靠近陆地！', 'warn');
       return { ok: false, reason: 'no_safe_dismount' };
     }
     game.player.x = dis.x;
@@ -1614,7 +1614,7 @@ export function leaveVehicleAsGunner(game, vehicleId = null, peerId = null, opts
   target.gunnerFireCd = 0;
   target.gunnerFlash = 0;
   game.audio?.play?.('click');
-  if (isLocal) game.toast?.(`🚪 已离开【${target.name}】副驾炮手位`, 'good');
+  if (isLocal) game.toast?.(`已离开【${target.name}】副驾炮手位`, 'good');
   return { ok: true, left: true, vehicleId: target.id, peerId: oldPeerId, gunnerName: oldName };
 }
 
@@ -1755,7 +1755,7 @@ export function toggleBoardVehicle(game, vehicleId = null, opts = {}) {
     const cur = getVehicleById(game, st.activeVehicleId);
     const dis = cur ? _findSafeDismountPos(game.worlds?.surface, cur) : { ok: true, x: p.x, y: p.y };
     if (cur && !dis.ok && !opts.force) {
-      game.toast?.('⚠️ 附近水域/险阻无法安全下车，请先驾车靠近陆地！', 'warn');
+      game.toast?.('附近水域/险阻无法安全下车，请先驾车靠近陆地！', 'warn');
       return { ok: false, reason: 'no_safe_dismount' };
     }
     if (cur) {
@@ -1769,7 +1769,7 @@ export function toggleBoardVehicle(game, vehicleId = null, opts = {}) {
     p.x = dis.x;
     p.y = dis.y;
     if (cur) {
-      game.toast?.(`🚪 已安全离开【${cur.name}】`, 'good');
+      game.toast?.(`已安全离开【${cur.name}】`, 'good');
       game.audio?.play?.('click');
     }
     return { ok: true, boarded: false };
@@ -1805,7 +1805,7 @@ export function toggleBoardVehicle(game, vehicleId = null, opts = {}) {
   p.x = target.x;
   p.y = target.y;
   game.audio?.play?.('vehicle_engine') || game.audio?.play?.('gong');
-  game.toast?.(`🚗 已登乘【${target.name}】（W/S 加减速 · A/D 转向 · F/V 下车）`, 'good');
+  game.toast?.(`已登乘【${target.name}】（W/S 加减速 · A/D 转向 · F/V 下车）`, 'good');
   return { ok: true, boarded: true, vehicle: target };
 }
 
@@ -2280,7 +2280,7 @@ export function receiveRocketPayload(game, payloadMap = {}, opts = {}) {
   recomputeOrbitalShipStats(ship);
   game?.audio?.play?.('rocket_launch') || game?.audio?.play?.('gong');
   const summary = Object.entries(added).map(([k, q]) => `${ORBITAL_MODULE_DEFS[k].name}×${q}`).join('、');
-  game?.addLog?.(`🚀 近地轨道船坞：运载火箭成功对接！入轨模块：${summary}。`, 'gold');
+  game?.addLog?.(`近地轨道船坞：运载火箭成功对接！入轨模块：${summary}。`, 'gold');
   return { ok: true, added, orbitStock: { ...ship.orbitStock }, launchesReceived: ship.launchesReceived, starterBundleGranted: !!ship.starterBundleGranted };
 }
 
@@ -2298,7 +2298,7 @@ export function expandOrbitalDeck(game, opts = {}) {
   ship.gridW = ORBITAL_MAX_W;
   recomputeOrbitalShipStats(ship);
   game?.audio?.play?.('build');
-  game?.toast?.(`🛸 【${ship.name}】轨道甲板已扩建至 ${ship.gridW}×${ship.gridH}！`, 'good');
+  game?.toast?.(`【${ship.name}】轨道甲板已扩建至 ${ship.gridW}×${ship.gridH}！`, 'good');
   return { ok: true, gridW: ship.gridW, gridH: ship.gridH };
 }
 
@@ -2394,7 +2394,7 @@ export function assignOrbitalCrew(game, discipleId) {
   d.onOrbitalShip = true;
   recomputeOrbitalShipStats(ship);
   game?.audio?.play?.('gong');
-  game?.addLog?.(`🛸 门人【${d.name}】已登临【${ship.name}】执勤驻守，全舰战力升至 ${ship.stats.combatPower}！`, 'gold');
+  game?.addLog?.(`门人【${d.name}】已登临【${ship.name}】执勤驻守，全舰战力升至 ${ship.stats.combatPower}！`, 'gold');
   return { ok: true, crewIds: [...ship.crewIds], stats: ship.stats };
 }
 
@@ -2435,7 +2435,7 @@ export function warpOrbitalShip(game, scaleIndex = 0, targetNodeId = 'capital') 
   ship.hoveringContinent = targetScale === 0;
   ship.warps += 1;
   game?.audio?.play?.('warp_jump') || game?.audio?.play?.('gong');
-  game?.addLog?.(`🛸 【${ship.name}】跃迁至第 ${targetScale} 重疆域节点【${ship.nodeId}】！`, 'gold');
+  game?.addLog?.(`【${ship.name}】跃迁至第 ${targetScale} 重疆域节点【${ship.nodeId}】！`, 'gold');
   return { ok: true, scaleIndex: ship.scaleIndex, nodeId: ship.nodeId, hoveringContinent: ship.hoveringContinent };
 }
 
@@ -2458,7 +2458,7 @@ export function callOrbitalShipSupport(game, action, tx = null, ty = null, opts 
     ship.scaleIndex = 0;
     ship.hoveringContinent = true;
     game?.audio?.play?.('orbital_charge') || game?.audio?.play?.('gong');
-    game?.toast?.(`🛸 【${ship.name}】已切入九州低轨悬停护航！全宗士气与星舰战力增幅激活！`, 'good');
+    game?.toast?.(`【${ship.name}】已切入九州低轨悬停护航！全宗士气与星舰战力增幅激活！`, 'good');
     return { ok: true, action: 'hover_support', hoveringContinent: true };
   }
 
@@ -2490,7 +2490,7 @@ export function callOrbitalShipSupport(game, action, tx = null, ty = null, opts 
     }
     game?.addScreenShake?.(10);
     game?.audio?.play?.('orbital_lance_impact') || game?.audio?.play?.('meteor');
-    game?.addLog?.(`☄️ 【${ship.name}】向 (${targetTx},${targetTy}) 降下船首轨道光矛，命中 ${hitCount} 处敌军目标！`, 'gold');
+    game?.addLog?.(`【${ship.name}】向 (${targetTx},${targetTy}) 降下船首轨道光矛，命中 ${hitCount} 处敌军目标！`, 'gold');
     return { ok: true, action: 'orbital_lance', tx: targetTx, ty: targetTy, dmg, hitCount };
   }
 
@@ -2526,7 +2526,7 @@ export function callOrbitalShipSupport(game, action, tx = null, ty = null, opts 
     game?.addScreenShake?.(6);
     game?.audio?.play?.('drop_pod_boom') || game?.audio?.play?.('build');
     game?.spawnParticles?.(landTx * TILE_SIZE + 16, landTy * TILE_SIZE + 16, '#fbbf24', 18);
-    game?.addLog?.(`🪂 【${ship.name}】空投战备舱落抵 (${landTx},${landTy})：补给弹药×30、绷带×2、灵米仙膳×2、聚灵电池×1！`, 'gold');
+    game?.addLog?.(`【${ship.name}】空投战备舱落抵 (${landTx},${landTy})：补给弹药×30、绷带×2、灵米仙膳×2、聚灵电池×1！`, 'gold');
     return { ok: true, action: 'drop_pod', tx: landTx, ty: landTy, supply };
   }
 

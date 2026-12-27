@@ -43,7 +43,7 @@ export const PASS_META = {
     threatLabel: '北境劫修与雪原异兽',
     factionHint: 'sword',
     color: '#7dd3fc',
-    icon: '❄️',
+    icon: '霜',
     enemyPool: ['raider', 'runner_zombie', 'shield_sentinel', 'zombie'],
     fallbackAnchor: { tx: 44, ty: 14 },
   },
@@ -59,7 +59,7 @@ export const PASS_META = {
     threatLabel: '赤炎重工掠矿前锋',
     factionHint: 'corp',
     color: '#fb923c',
-    icon: '⚒️',
+    icon: '锻',
     enemyPool: ['raider', 'shield_sentinel', 'cave_golem', 'volatile_golem'],
     fallbackAnchor: { tx: 14, ty: 44 },
   },
@@ -75,7 +75,7 @@ export const PASS_META = {
     threatLabel: '旧世废墟游荡尸潮与遗傀',
     factionHint: 'undead',
     color: '#c084fc',
-    icon: '🏚️',
+    icon: '墟',
     enemyPool: ['zombie', 'runner_zombie', 'cave_golem', 'shadow_splitter'],
     fallbackAnchor: { tx: 74, ty: 44 },
   },
@@ -91,7 +91,7 @@ export const PASS_META = {
     threatLabel: '南疆渡口流寇与暗泉异变',
     factionHint: 'merchant',
     color: '#34d399',
-    icon: '🌊',
+    icon: '潮',
     enemyPool: ['raider', 'runner_zombie', 'qi_leech_priest', 'zombie'],
     fallbackAnchor: { tx: 44, ty: 74 },
   },
@@ -176,7 +176,7 @@ function dismissActivePassSiege(game, reason = 'superseded') {
   const prevName = getPassDisplayName(game, prev.passId);
   st.activeSiege = null;
   if (removedEnemies > 0) {
-    game.addLog?.(`🏔️ 原【${prevName}】攻关敌军（${removedEnemies} 名）已撤出战区，战局转入新阶段。`, 'warn');
+    game.addLog?.(`原【${prevName}】攻关敌军（${removedEnemies} 名）已撤出战区，战局转入新阶段。`, 'warn');
   }
   return { dismissed: true, prevPassId: prev.passId, prevTag: prev.tag, removedEnemies, reason };
 }
@@ -242,7 +242,7 @@ function appendPassChronicle(game, text, tag = 'battle', meta = null) {
     season,
     category: meta?.category || (tag === 'battle' ? 'battle' : 'milestone'),
     tag,
-    icon: meta?.icon || '🏔️',
+    icon: meta?.icon || '峰',
     title: meta?.title || '四关镇山河',
     text,
     actors: Array.isArray(meta?.actors) ? meta.actors : [],
@@ -741,7 +741,7 @@ export function assignPassCommander(game, passId, discipleId = null, opts = {}) 
     rec.commanderId = null;
     rec.commanderLifeId = null;
     rec.commanderName = null;
-    const msg = prevName ? `🏔️ 【${prevName}】已卸任【${dispName}】守将之职。` : `🏔️ 【${dispName}】当前暂无在任守将。`;
+    const msg = prevName ? `【${prevName}】已卸任【${dispName}】守将之职。` : `【${dispName}】当前暂无在任守将。`;
     if (!silent) game.addLog?.(msg, 'good');
     return { ok: true, pass: buildSinglePassSummary(game, passId), commander: null, msg };
   }
@@ -754,7 +754,7 @@ export function assignPassCommander(game, passId, discipleId = null, opts = {}) 
   }
   if (!isPermanentLivingDisciple(target)) {
     const reason = '仅存活的宗门常驻门人可受命镇守山隘（临时盟友援军与阵亡者不可任职）。';
-    if (!silent) game.toast?.(`⚠️ ${reason}`, 'warn');
+    if (!silent) game.toast?.(`${reason}`, 'warn');
     return { ok: false, reason };
   }
 
@@ -798,7 +798,7 @@ export function assignPassCommander(game, passId, discipleId = null, opts = {}) 
     });
   } catch (_) {}
 
-  const msg = `🏯 任命【${target.name}】为【${dispName}】镇关守将！关隘士气大振。`;
+  const msg = `任命【${target.name}】为【${dispName}】镇关守将！关隘士气大振。`;
   if (!silent) {
     game.audio?.play?.('gong');
     game.toast?.(msg, 'good');
@@ -1035,14 +1035,14 @@ export function triggerPassSiege(game, passId = 'south', opts = {}) {
   }
 
   const bellTxt = sum.hasWarningBell ? '（警世灵钟提前鸣响，争取 +4 秒布防时间！）' : '';
-  game.toast?.(`🏔️ 【四关军情】敌军斥候现身【${sum.displayName}】外围！${bellTxt}`, 'warn');
-  game.addLog?.(`🏔️ 关隘战报：【${sum.displayName}】进入「侦察」阶段，${PASS_META[pid].threatLabel}正朝山隘集结！${bellTxt}`, 'warn');
+  game.toast?.(`【四关军情】敌军斥候现身【${sum.displayName}】外围！${bellTxt}`, 'warn');
+  game.addLog?.(`关隘战报：【${sum.displayName}】进入「侦察」阶段，${PASS_META[pid].threatLabel}正朝山隘集结！${bellTxt}`, 'warn');
 
   // 若立即进入列阵，直接刷出攻关敌军并转入 assault
   if (opts.immediateAssault) {
     const spawned = spawnPassSiegeWave(game, siege);
     if (spawned === 0) {
-      game.addLog?.(`🏔️ 来犯敌军被【${sum.displayName}】险峻天险阻断去路，无功而返。`, 'good');
+      game.addLog?.(`来犯敌军被【${sum.displayName}】险峻天险阻断去路，无功而返。`, 'good');
       st.activeSiege = null;
       return { ok: true, siege: null, spawned: 0, blockedByTerrain: true };
     }
@@ -1050,8 +1050,8 @@ export function triggerPassSiege(game, passId = 'south', opts = {}) {
     siege.phaseTimer = 0;
     siege.assaultElapsed = 0;
     game.audio?.play?.('warn');
-    game.toast?.(`⚔️ 【${sum.displayName}】铁血攻关开始！${spawned} 名敌军杀向关口！`, 'warn');
-    game.addLog?.(`⚔️ 【${sum.displayName}】进入「攻关」阶段：${spawned} 名敌军强攻关隘！`, 'warn');
+    game.toast?.(`【${sum.displayName}】铁血攻关开始！${spawned} 名敌军杀向关口！`, 'warn');
+    game.addLog?.(`【${sum.displayName}】进入「攻关」阶段：${spawned} 名敌军强攻关隘！`, 'warn');
   }
   return { ok: true, siege };
 }
@@ -1263,7 +1263,7 @@ function finalizeSouthPassHoldOpenVictory(game, siege = null) {
 
   appendPassChronicle(game, chronicleText, 'milestone', {
     id: `ch_south_pass_night_${day}_hold_open`,
-    icon: '🏮',
+    icon: '灯',
     title: `南关一夜 · ${newPassName}`,
     actors: [cmdName, newPassName],
     cause: '南山暗泉异变',
@@ -1271,8 +1271,8 @@ function finalizeSouthPassHoldOpenVictory(game, siege = null) {
   });
 
   game.audio?.play?.('gong');
-  game.toast?.(`🏮 《南关一夜》守关大捷！${outcomeSummary}`, 'good');
-  game.addLog?.(`🏮 ${chronicleText}（缴获 +${credits} 灵币、+${spirit} 灵石、+${sci} 科研）`, 'gold');
+  game.toast?.(`《南关一夜》守关大捷！${outcomeSummary}`, 'good');
+  game.addLog?.(`${chronicleText}（缴获 +${credits} 灵币、+${spirit} 灵石、+${sci} 科研）`, 'gold');
 
   return {
     ok: true,
@@ -1365,14 +1365,14 @@ export function resolveActivePassSiege(game, outcome = 'retreat') {
 
       const cmdTxt = cmd ? `守将【${cmd.name}】` : '全宗守军';
       appendPassChronicle(game, `${cmdTxt}力守【${dispName}】击退来犯敌军（斩敌 ${siege.kills} 名），山门安泰！`, 'battle', {
-        icon: '🏯',
+        icon: '城',
         title: `${dispName}大捷`,
         actors: cmd ? [cmd.name, dispName] : [dispName],
         outcome: `退敌 +${credits}灵币`,
       });
       game.audio?.play?.('gong');
-      game.toast?.(`🏯 【${dispName}】守关大捷！敌军退兵，缴获 +${credits} 灵币、+${spirit} 纯化灵石！`, 'good');
-      game.addLog?.(`🏯 四关捷报：${cmdTxt}死守【${dispName}】全歼来敌，缴获 +${credits} 灵币、+${spirit} 灵石、+${sci} 科研！`, 'gold');
+      game.toast?.(`【${dispName}】守关大捷！敌军退兵，缴获 +${credits} 灵币、+${spirit} 纯化灵石！`, 'good');
+      game.addLog?.(`四关捷报：${cmdTxt}死守【${dispName}】全歼来敌，缴获 +${credits} 灵币、+${spirit} 灵石、+${sci} 科研！`, 'gold');
     }
   } else {
     siege.phase = 'breach';
@@ -1398,13 +1398,13 @@ export function resolveActivePassSiege(game, outcome = 'retreat') {
     }
 
     appendPassChronicle(game, `敌军突破【${dispName}】外防线，守军收拢重整并紧急修缮关防。`, 'battle', {
-      icon: '🔥',
+      icon: '火',
       title: `${dispName}告急`,
       actors: cmd ? [cmd.name, dispName] : [dispName],
       outcome: '关防受损',
     });
-    game.toast?.(`🔥 【${dispName}】外防告破！已转入战后抢修状态。`, 'warn');
-    game.addLog?.(`🔥 四关警报：【${dispName}】遭敌突破，建议增筑【镇山关楼】与炮塔并调派精锐守将！`, 'warn');
+    game.toast?.(`【${dispName}】外防告破！已转入战后抢修状态。`, 'warn');
+    game.addLog?.(`四关警报：【${dispName}】遭敌突破，建议增筑【镇山关楼】与炮塔并调派精锐守将！`, 'warn');
   }
 
   // v3.5.0 按波次统一清理或正式移交存活敌军，彻底杜绝突破/退兵结算后残留旧 waveTag！
@@ -1443,7 +1443,7 @@ export function updatePassSieges(game, dt) {
       if (cmd) {
         cmd.bubble = { text: `${PASS_META[pid].shortName}戒备！敌军将至！`, timer: 4.5 };
       }
-      game.addLog?.(`🔔 【${dispName}】进入「示警」阶段：关楼护盾蓄能，守军登城备战！`, 'warn');
+      game.addLog?.(`【${dispName}】进入「示警」阶段：关楼护盾蓄能，守军登城备战！`, 'warn');
     }
     return siege;
   }
@@ -1453,7 +1453,7 @@ export function updatePassSieges(game, dt) {
     if (siege.phaseTimer <= 0) {
       siege.phase = 'muster';
       siege.phaseTimer = 3.0;
-      game.addLog?.(`⚔️ 【${dispName}】进入「列阵」阶段：敌方前锋正自山隘外口展开阵势！`, 'warn');
+      game.addLog?.(`【${dispName}】进入「列阵」阶段：敌方前锋正自山隘外口展开阵势！`, 'warn');
     }
     return siege;
   }
@@ -1464,15 +1464,15 @@ export function updatePassSieges(game, dt) {
       const spawned = spawnPassSiegeWave(game, siege);
       if (spawned === 0) {
         // 山隘完全封阻无可达落点：安全撤回攻关，绝不卡死也不刷进山岩！
-        game.addLog?.(`🏔️ 来犯敌军被【${dispName}】险峻天险阻断去路，无功而返。`, 'good');
+        game.addLog?.(`来犯敌军被【${dispName}】险峻天险阻断去路，无功而返。`, 'good');
         st.activeSiege = null;
         return null;
       }
       siege.phase = 'assault';
       siege.assaultElapsed = 0;
       game.audio?.play?.('warn');
-      game.toast?.(`⚔️ 【${dispName}】铁血攻关开始！${spawned} 名敌军杀向关口！`, 'warn');
-      game.addLog?.(`⚔️ 【${dispName}】进入「攻关」阶段：${spawned} 名敌军强攻关隘！`, 'warn');
+      game.toast?.(`【${dispName}】铁血攻关开始！${spawned} 名敌军杀向关口！`, 'warn');
+      game.addLog?.(`【${dispName}】进入「攻关」阶段：${spawned} 名敌军强攻关隘！`, 'warn');
     }
     return siege;
   }
@@ -1599,7 +1599,7 @@ export function triggerNightOfSouthPass(game, opts = {}) {
     if (!opts.force) {
       const activeName = getPassDisplayName(game, st.activeSiege.passId);
       const msg = `【${activeName}】战事正酣（${PHASE_LABELS[st.activeSiege.phase] || st.activeSiege.phase}），请先击退当前来敌后再赴南关决断！`;
-      game.toast?.(`⚠️ ${msg}`, 'warn');
+      game.toast?.(`${msg}`, 'warn');
       return {
         ok: false,
         reason: 'active_siege_in_progress',
@@ -1707,21 +1707,21 @@ export function triggerNightOfSouthPass(game, opts = {}) {
   const choices = [
     {
       id: 'hold_open',
-      label: '🏮 死守渡口，开闸放难民入谷！（迎战夜袭匪众，胜后收留南疆匠人、凝聚【归灯誓】并铭刻关名）',
+      label: '死守渡口，开闸放难民入谷！（迎战夜袭匪众，胜后收留南疆匠人、凝聚【归灯誓】并铭刻关名）',
       style: 'gold',
       onClick: (g) => resolveSouthPassChoice(g, 'hold_open', callbackGuard),
     },
     {
       id: 'seal_gate',
-      label: '🛡️ 急封灵门，保全关防与山腹工坊！（修复关防、退散暗泉异动、得共鸣阵芯/灵石、凝聚【遗剑归宗】）',
+      label: '急封灵门，保全关防与山腹工坊！（修复关防、退散暗泉异动、得共鸣阵芯/灵石、凝聚【遗剑归宗】）',
       style: 'primary',
       onClick: (g) => resolveSouthPassChoice(g, 'seal_gate', callbackGuard),
     },
     {
       id: 'pacify_spring',
       label: hasCharm
-        ? '🔔 鸣钟焚【山灵安魂符】，安抚洄岫引泉解围！（全救难民、和平安抚山灵、凝聚【敬山礼】）'
-        : '🔔 鸣钟运灵（需【山灵安魂符】或 30 灵气），安抚洄岫引泉解围！（全救难民、和平安抚山灵、凝聚【敬山礼】）',
+        ? '鸣钟焚【山灵安魂符】，安抚洄岫引泉解围！（全救难民、和平安抚山灵、凝聚【敬山礼】）'
+        : '鸣钟运灵（需【山灵安魂符】或 30 灵气），安抚洄岫引泉解围！（全救难民、和平安抚山灵、凝聚【敬山礼】）',
       style: 'good',
       onClick: (g) => resolveSouthPassChoice(g, 'pacify_spring', callbackGuard),
     },
@@ -1758,8 +1758,8 @@ export function triggerNightOfSouthPass(game, opts = {}) {
     }
   }
 
-  game.toast?.(`🌊 标志剧情【南关一夜】启幕！暗泉涌动，洄岫苏醒，请速赴渡云关决断！`, 'warn');
-  game.addLog?.(`🌊 《南关一夜》：南山暗泉异动，难民涌向【${southSum.displayName}】，太古山灵【负泉巨螈·洄岫】苏醒，待掌门定夺！`, 'gold');
+  game.toast?.(`标志剧情【南关一夜】启幕！暗泉涌动，洄岫苏醒，请速赴渡云关决断！`, 'warn');
+  game.addLog?.(`《南关一夜》：南山暗泉异动，难民涌向【${southSum.displayName}】，太古山灵【负泉巨螈·洄岫】苏醒，待掌门定夺！`, 'gold');
   return { ok: true, slice, commanderName: defender.name, promptToken, choices: choices.map((c) => c.id) };
 }
 
@@ -1822,7 +1822,7 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
       if (!opts?.force) {
         const activeName = getPassDisplayName(game, st.activeSiege.passId);
         const msg = `【${activeName}】战事正酣，请先击退当前来敌后再开闸死守南关！`;
-        game.toast?.(`⚠️ ${msg}`, 'warn');
+        game.toast?.(`${msg}`, 'warn');
         return { ok: false, reason: 'active_siege_in_progress', activeSiege: st.activeSiege, msg };
       }
       dismissActivePassSiege(game, 'hold_open_force');
@@ -1847,8 +1847,8 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
       slice.waveTag = spawnedSiege.tag;
       const combatMsg = `开闸迎敌！${spawnedSiege.spawnedCount} 名南疆夜袭匪众扑向【${southRec.customName || southRec.baseName}】，击退全部来敌即可迎难民入谷并凝聚【归灯誓】！`;
       game.audio?.play?.('gong');
-      game.toast?.(`🏮 ${combatMsg}`, 'warn');
-      game.addLog?.(`🏮 《南关一夜》：${combatMsg}`, 'gold');
+      game.toast?.(`${combatMsg}`, 'warn');
+      game.addLog?.(`《南关一夜》：${combatMsg}`, 'gold');
       return {
         ok: true,
         choice: 'hold_open',
@@ -1924,7 +1924,7 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
     const chronicleText = `【南关一夜】南山暗泉暴涨之际，掌门与${cmdName}果断急封灵门保全关防与山腹工坊，重铸秩序并铭刻【${newPassName}】。`;
     appendPassChronicle(game, chronicleText, 'milestone', {
       id: `ch_south_pass_night_${day}_seal_gate`,
-      icon: '🛡️',
+      icon: '盾',
       title: `南关一夜 · ${newPassName}`,
       actors: [cmdName, newPassName],
       cause: '南山暗泉异变',
@@ -1934,8 +1934,8 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
     if (!game.stats) game.stats = {};
     game.stats.southPassResolved = 'seal_gate';
     game.audio?.play?.('build');
-    game.toast?.(`🏮 《南关一夜》尘埃落定！${outcomeSummary}`, 'good');
-    game.addLog?.(`🏮 ${chronicleText}`, 'gold');
+    game.toast?.(`《南关一夜》尘埃落定！${outcomeSummary}`, 'good');
+    game.addLog?.(`${chronicleText}`, 'gold');
 
     return {
       ok: true,
@@ -1953,17 +1953,17 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
   const ecoState = typeof eco?.ensureEcologyState === 'function' ? eco.ensureEcologyState(game) : game.ecology;
   if (!southBasin || southBasin.guardianState === 'resolved') {
     const msg = '渡云泽太古山灵【洄岫】因果已结，无法再借鸣钟安抚解围，请另择死守或封门之策！';
-    game.toast?.(`⚠️ ${msg}`, 'warn');
+    game.toast?.(`${msg}`, 'warn');
     return { ok: false, reason: 'guardian_already_resolved', msg };
   }
   if (ecoState?.activeEncounter && ecoState.activeEncounter.basinId && ecoState.activeEncounter.basinId !== 'south' && southBasin.guardianState !== 'awakened') {
     const msg = '当前它域山灵遭遇尚未平息，南山洄岫未及响应，请先化解他域山灵或改择其他抉择！';
-    game.toast?.(`⚠️ ${msg}`, 'warn');
+    game.toast?.(`${msg}`, 'warn');
     return { ok: false, reason: 'other_guardian_active', msg };
   }
   if (southBasin.guardianState !== 'awakened') {
     const msg = '南山太古山灵【洄岫】当前未现身渡云泽，无法行鸣钟安抚之仪！';
-    game.toast?.(`⚠️ ${msg}`, 'warn');
+    game.toast?.(`${msg}`, 'warn');
     return { ok: false, reason: 'guardian_not_awakened', msg };
   }
 
@@ -1977,7 +1977,7 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
 
   if (!useCharm && !canPayQi && !game._devGodMode) {
     const msg = `鸣钟安抚【洄岫】需消耗【山灵安魂符】×1 或至少 ${qiCost} 点灵气（当前符 ${haveCharm}、灵气 ${Math.floor(haveQi)}）！`;
-    game.toast?.(`⚠️ ${msg}`, 'warn');
+    game.toast?.(`${msg}`, 'warn');
     return {
       ok: false,
       reason: 'insufficient_resources',
@@ -2000,7 +2000,7 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
   }
   if (!ecoRes || ecoRes.ok !== true) {
     const msg = ecoRes?.message || '山灵安抚仪式未能成契，资源未消耗，请重新决断。';
-    game.toast?.(`⚠️ ${msg}`, 'warn');
+    game.toast?.(`${msg}`, 'warn');
     return { ok: false, reason: ecoRes?.reason || 'guardian_resolution_failed', ecoRes, msg };
   }
 
@@ -2064,7 +2064,7 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
 
   appendPassChronicle(game, chronicleText, 'milestone', {
     id: `ch_south_pass_night_${day}_pacify_spring`,
-    icon: '🏮',
+    icon: '灯',
     title: `南关一夜 · ${newPassName}`,
     actors: [cmdName, '负泉巨螈·洄岫', newPassName],
     cause: '南山暗泉异变',
@@ -2073,8 +2073,8 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
 
   try { game.audio?.play?.('warning_bell'); } catch (_) {}
   game.audio?.play?.('achievement');
-  game.toast?.(`🏮 《南关一夜》尘埃落定！${outcomeSummary}`, 'good');
-  game.addLog?.(`🏮 ${chronicleText}`, 'gold');
+  game.toast?.(`《南关一夜》尘埃落定！${outcomeSummary}`, 'good');
+  game.addLog?.(`${chronicleText}`, 'gold');
 
   return {
     ok: true,

@@ -2037,7 +2037,7 @@ button:active {
 }
 
 .sys-locked::after {
-  content: "🔒";
+  content: "锁";
   position: absolute;
   top: -4px;
   right: -4px;
@@ -14658,3 +14658,16 @@ body.field-mission :is(#questRibbon,#controlsLearnCard,#milestoneScroll,#entryCo
   #modalBody .ls-astro-dock { padding: 6px 9px; gap: 7px; }
   #modalBody .ls-astro-topbar { padding: 5px 8px; }
 }
+
+body #bloodMoonAlert { animation:none; background:#201d22ed; border-left:3px solid #eb8b68; }
+body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
+.night-rations { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-top:5px; }
+.night-rations > :is(button,span) { display:flex; align-items:center; gap:5px; font:inherit; color:#f7e0ae; }
+.night-rations button { cursor:pointer; padding:2px 5px; border:1px solid #8e7453; background:#3a3026; border-radius:4px; }
+.night-rations button:disabled { opacity:.52; cursor:help; }
+.night-rations button:enabled:hover { color:white; border-color:#ffdd80; }
+.night-rations img { width:20px; height:20px; image-rendering:pixelated; }
+.watch-phases { flex:1 0 100%; display:flex; gap:3px; }
+.watch-phases i { flex:1; height:3px; background:#594d54; }
+.watch-phases .cleared { background:#78d8aa; }
+.watch-phases .live { background:#f49b62; }

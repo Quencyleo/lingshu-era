@@ -2031,6 +2031,9 @@ export class LingShuGame {
     WorldDepthAndAi.ensureWorldDepthState(this);
     this.coreOverhaul = null;
     this.cultivationPath = null;
+    this.nightWatch = this._watchSignal = null;
+    this.astrolabeCompassTarget = null;
+    if (this.ui) this.ui._astrolabeSelection = null;
     CoreOverhaul.ensureCoreOverhaulState(this);
     CoreOverhaul.packStartingSupplies(this);
     this.projectiles = [];

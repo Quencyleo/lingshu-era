@@ -51,7 +51,7 @@ function openDialogue(game, opts) {
   // 降级：提示框 + 日志，并自动执行标记 auto 的首选项（如赐福领取）
   const plain = _stripText(opts?.text);
   game?.toast?.(`${opts?.name || '奇观'}：${plain.length > 64 ? plain.slice(0, 64) + '…' : plain}`, 'good');
-  game?.addLog?.(`💬 【${opts?.name || '奇观'}】${plain}`, 'gold');
+  game?.addLog?.(`【${opts?.name || '奇观'}】${plain}`, 'gold');
   const auto = (opts?.choices || []).find((c) => c && c.auto);
   if (auto) { try { auto.onClick?.(); } catch (e) { console.warn(e); } }
   return false;
@@ -806,43 +806,43 @@ function getNpcSprite(game, npc) {
 // ============================== 奇观定义 ==============================
 export const LANDMARK_DEFS = [
   {
-    id: 'peach_tree', name: '千年灵桃古树', icon: '🌸', biome: 'bamboo', pref: [-9, -9],
+    id: 'peach_tree', name: '千年灵桃古树', icon: '桃', biome: 'bamboo', pref: [-9, -9],
     blurb: '灵竹青原深处的千年桃树，灵气复苏自它的第一朵花开始。',
     tagColor: '#f9a8d4', glow: '249,168,212',
     npc: { portraitKey: 'taixu_fairy', spriteKey: 'fairy', name: '太虚仙子·云渺', title: '太虚天外 · 守桃仙子', sealText: '太虚', ox: 44, oy: 6, aura: '192,132,252' },
   },
   {
-    id: 'sword_tomb', name: '上古青铜剑冢', icon: '🗡️', biome: 'mountain', pref: [-16, 8],
+    id: 'sword_tomb', name: '上古青铜剑冢', icon: '剑', biome: 'mountain', pref: [-16, 8],
     blurb: '巨剑「镇岳」插于苔石之上，断刃环伺，青色剑纹悬空不散。',
     tagColor: '#67e8f9', glow: '103,232,249',
     speaker: { portraitKey: 'elder', name: '剑冢残念', title: '上古无名剑尊', sealText: '剑冢' },
   },
   {
-    id: 'jade_pavilion', name: '碧玉灵泉仙亭', icon: '🏮', biome: 'river', pref: [8, 9],
+    id: 'jade_pavilion', name: '碧玉灵泉仙亭', icon: '灯', biome: 'river', pref: [8, 9],
     blurb: '灵泉河畔的重檐碧瓦仙亭，红灯映水，莲开满池。',
     tagColor: '#5eead4', glow: '94,234,212',
     speaker: { portraitKey: 'player', name: '', title: '碧玉灵泉仙亭 · 凭栏小憩', sealText: '灵泉' },
   },
   {
-    id: 'rail_overpass', name: '旧世高铁残桥', icon: '🚄', biome: 'ruins', pref: [19, -9],
+    id: 'rail_overpass', name: '旧世高铁残桥', icon: '桥', biome: 'ruins', pref: [19, -9],
     blurb: '崩塌前的高速铁路高架，一节锈蚀车厢仍横卧桥上，广告牌忽明忽灭。',
     tagColor: '#38f9d7', glow: '56,249,215',
     npc: { portraitKey: 'lin_shuang', spriteKey: 'engineer_girl', name: '旧世机甲工匠·林霜', title: '旧世高铁机甲维修班', sealText: '天工', ox: -50, oy: 8, aura: '56,249,215' },
   },
   {
-    id: 'frost_monolith', name: '昆仑寒玉冰晶柱', icon: '❄️', biome: 'tundra', pref: [-6, -21],
+    id: 'frost_monolith', name: '昆仑寒玉冰晶柱', icon: '霜', biome: 'tundra', pref: [-6, -21],
     blurb: '北境冻原上拔地而起的寒玉晶柱，柱心封存着一朵千年寒冰莲。',
     tagColor: '#a5f3fc', glow: '165,243,252',
     speaker: { portraitKey: 'player', name: '', title: '昆仑寒玉冰晶柱 · 抚柱静观', sealText: '寒玉' },
   },
   {
-    id: 'volcano_forge', name: '赤炎太极炼炉遗迹', icon: '🔥', biome: 'mountain', pref: [-22, -4],
+    id: 'volcano_forge', name: '赤炎太极炼炉遗迹', icon: '火', biome: 'mountain', pref: [-22, -4],
     blurb: '西岭熔岩之上的八卦古鼎，地火千年不熄，鼎中熔金翻涌。',
     tagColor: '#fb923c', glow: '251,146,60',
     speaker: { portraitKey: 'player', name: '', title: '赤炎太极炼炉 · 炉前取材', sealText: '赤炎' },
   },
   {
-    id: 'abyss_stele', name: '幽冥古神石碑', icon: '🗿', biome: 'cursed', pref: [6, 22],
+    id: 'abyss_stele', name: '幽冥古神石碑', icon: '碑', biome: 'cursed', pref: [6, 22],
     blurb: '南疆咒土上的黑曜古碑，金篆与紫焰交替脉动，刻着关于多元宇宙的警示。',
     tagColor: '#c084fc', glow: '192,132,252',
     speaker: { portraitKey: 'boss_lord', name: '幽冥古神·残响', title: '诸天陨落者的遗言', sealText: '幽冥' },
@@ -860,21 +860,21 @@ const BIOME_LABELS = {
 };
 const COMPASS_16 = [
   { dir: '正东', arrow: '→' },
-  { dir: '东南偏东', arrow: '↘' },
-  { dir: '东南', arrow: '↘' },
-  { dir: '东南偏南', arrow: '↘' },
+  { dir: '东南偏东', arrow: '东南' },
+  { dir: '东南', arrow: '东南' },
+  { dir: '东南偏南', arrow: '东南' },
   { dir: '正南', arrow: '↓' },
-  { dir: '西南偏南', arrow: '↙' },
-  { dir: '西南', arrow: '↙' },
-  { dir: '西南偏西', arrow: '↙' },
+  { dir: '西南偏南', arrow: '西南' },
+  { dir: '西南', arrow: '西南' },
+  { dir: '西南偏西', arrow: '西南' },
   { dir: '正西', arrow: '←' },
-  { dir: '西北偏西', arrow: '↖' },
-  { dir: '西北', arrow: '↖' },
-  { dir: '西北偏北', arrow: '↖' },
+  { dir: '西北偏西', arrow: '西北' },
+  { dir: '西北', arrow: '西北' },
+  { dir: '西北偏北', arrow: '西北' },
   { dir: '正北', arrow: '↑' },
-  { dir: '东北偏北', arrow: '↗' },
-  { dir: '东北', arrow: '↗' },
-  { dir: '东北偏东', arrow: '↗' },
+  { dir: '东北偏北', arrow: '东北' },
+  { dir: '东北', arrow: '东北' },
+  { dir: '东北偏东', arrow: '东北' },
 ];
 const SPRITE_DIMS = {
   peach_tree: [64, 64], sword_tomb: [64, 64], jade_pavilion: [80, 56], rail_overpass: [80, 56],
@@ -886,7 +886,7 @@ export function getLandmarkDef(id) { return DEF_BY_ID[id] || null; }
 /** 十六方位罗盘解算（+x 东，+y 南） */
 export function getCompassDirection16(dx, dy) {
   if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) {
-    return { dir: '近在咫尺', arrow: '✦', index: -1 };
+    return { dir: '近在咫尺', arrow: '◆', index: -1 };
   }
   const deg = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
   const idx = Math.floor(((deg + 11.25) % 360) / 22.5) % 16;
@@ -931,7 +931,7 @@ export function getLandmarkDirectionHint(game, lmOrId) {
     discovered: !!lm.discovered,
     blessedToday: lm.lastBlessKey === dayKey(game),
     dir: distTiles <= 3 ? '近在咫尺' : comp.dir,
-    arrow: distTiles <= 3 ? '✦' : comp.arrow,
+    arrow: distTiles <= 3 ? '◆' : comp.arrow,
     distTiles,
     compassText,
     hintText: compassText,
@@ -959,9 +959,9 @@ export function getLandmarkExplorationGuide(game) {
   const nearestUndiscovered = undiscovered[0] || null;
   const allDiscovered = total > 0 && discoveredCount >= total;
   const summaryText = allDiscovered
-    ? '🏞️ 九州七大奇观已尽数踏遍'
+    ? '九州七大奇观已尽数踏遍'
     : nearestUndiscovered
-      ? `🧭 最近未探奇观（${nearestUndiscovered.biomeName}）· ${nearestUndiscovered.compassText}`
+      ? `最近未探奇观（${nearestUndiscovered.biomeName}）· ${nearestUndiscovered.compassText}`
       : '';
   return {
     discoveredCount,
@@ -1650,7 +1650,7 @@ function drawFx(ctx, lm, spr, ox, oy, elapsed) {
     ctx.globalAlpha = 1;
   } else if (id === 'abyss_stele') {
     const breath = 0.5 + 0.5 * Math.sin(elapsed * 1.85);
-    const shift = 0.5 + 0.5 * Math.sin(elapsed * 0.95); // 紫 ↔ 青 呼吸交替
+    const shift = 0.5 + 0.5 * Math.sin(elapsed * 0.95); // 紫 双向 青 呼吸交替
     const auraRgb = shift > 0.5 ? '147,51,234' : '34,211,238';
     glow(ctx, ox + W / 2, oy + H * 0.45, 88, auraRgb, 0.13 + 0.11 * breath);
     glow(ctx, ox + W / 2, oy + H * 0.85, 58, '168,85,247', 0.10 + 0.06 * (1 - shift));
@@ -1932,8 +1932,8 @@ function interactPeach(game, lm, def, first) {
     lm.lastBlessKey = today;
     const sum = grant(game, { hp: 60, sanity: 40, cult: 35, color: '#f9a8d4' });
     playSfx(game, 'coin');
-    game.toast?.(`🌸 桃露赐福：${sum}`, 'good');
-    game.addLog?.(`🌸 太虚仙子·云渺以千年桃露为掌门洗尘：${sum}`, 'gold');
+    game.toast?.(`桃露赐福：${sum}`, 'good');
+    game.addLog?.(`太虚仙子·云渺以千年桃露为掌门洗尘：${sum}`, 'gold');
   };
   const loreChoice = {
     label: '请仙子讲讲往事', style: 'secondary',
@@ -1955,24 +1955,24 @@ function interactPeach(game, lm, def, first) {
     text = '今日的桃露已经尽了。明日卯时，花心会再结一滴——我替你留着。';
   }
   const choices = [];
-  if (can) choices.push({ label: '🌸 承接桃露赐福（气血/道心/+35修为）', style: 'primary', auto: true, onClick: chain(() => { bless(); }) });
+  if (can) choices.push({ label: '承接桃露赐福（气血/道心/+35修为）', style: 'primary', auto: true, onClick: chain(() => { bless(); }) });
   if (!game.wonderBuffs?.springCanopy) {
     choices.push({
-      label: '🌿 激活【灵桃护山春风阵】（全宗门人心情恒 +15 · 灵植生机勃发）',
+      label: '激活【灵桃护山春风阵】（全宗门人心情恒 +15 · 灵植生机勃发）',
       style: 'gold',
       onClick: chain(() => {
         game.wonderBuffs = game.wonderBuffs || {};
         game.wonderBuffs.springCanopy = true;
         for (const d of game.disciples || []) if (typeof d.mood === 'number') d.mood = Math.min(100, d.mood + 15);
         playSfx(game, 'gong');
-        game.toast?.('🌸 已激活奇观【灵桃护山春风阵】：全宗门人沐浴桃风，心情与农耕生机永久提升！', 'good');
+        game.toast?.('已激活奇观【灵桃护山春风阵】：全宗门人沐浴桃风，心情与农耕生机永久提升！', 'good');
       }),
     });
   }
   const guide = getLandmarkExplorationGuide(game);
   if (!guide.allDiscovered) {
     choices.push({
-      label: '🧭 询问其余奇观方位', style: 'secondary',
+      label: '询问其余奇观方位', style: 'secondary',
       onClick: chain(() => {
         const gNow = getLandmarkExplorationGuide(game);
         const lines = gNow.undiscovered.map((u) => `· 未知灵境（${u.biomeName}）${u.arrow} ${u.compassText}`).join('<br>');
@@ -1995,8 +1995,8 @@ function interactSword(game, lm, def, first) {
     const insight = p.swordComprehension % 3 === 0;
     const sum = grant(game, { cult: 55, daoPoints: insight ? 1 : 0, color: '#67e8f9' });
     playSfx(game, insight ? 'gong' : 'coin');
-    game.toast?.(`🗡️ 剑冢悟剑：${sum}${insight ? '（剑意大成，顿悟一枚道果！）' : `（剑意感悟 ${p.swordComprehension % 3}/3）`}`, 'good');
-    game.addLog?.(`🗡️ 掌门于上古青铜剑冢前静坐，聆听「镇岳」剑鸣：${sum}`, 'gold');
+    game.toast?.(`剑冢悟剑：${sum}${insight ? '（剑意大成，顿悟一枚道果！）' : `（剑意感悟 ${p.swordComprehension % 3}/3）`}`, 'good');
+    game.addLog?.(`掌门于上古青铜剑冢前静坐，聆听「镇岳」剑鸣：${sum}`, 'gold');
   };
   const text = first
     ? '「吾剑名镇岳，曾斩落三千星辰，终亦折于熵寂。」<br>「后来者，坐下吧——听剑鸣，便是听天地之心。」'
@@ -2004,21 +2004,21 @@ function interactSword(game, lm, def, first) {
       ? '「剑可折，道不可屈。四周断刃，皆是不肯低头之人所留。坐下，再听一次吾之剑鸣。」'
       : '「剑意需沉淀。今日已悟，明日再来。」';
   const choices = [];
-  if (can) choices.push({ label: '🧘 盘膝悟剑（+55 修为 · 剑意感悟）', style: 'primary', auto: true, onClick: chain(() => { meditate(); }) });
+  if (can) choices.push({ label: '盘膝悟剑（+55 修为 · 剑意感悟）', style: 'primary', auto: true, onClick: chain(() => { meditate(); }) });
   if (!game.wonderBuffs?.swordArray) {
     choices.push({
-      label: '⚔️ 共鸣【镇岳万剑古阵】（永久激活全宗暴击率 +12%）',
+      label: '共鸣【镇岳万剑古阵】（永久激活全宗暴击率 +12%）',
       style: 'gold',
       onClick: chain(() => {
         game.wonderBuffs = game.wonderBuffs || {};
         game.wonderBuffs.swordArray = true;
         playSfx(game, 'gong');
-        game.toast?.('🗡️ 古剑齐鸣！【镇岳万剑古阵】已长驻护佑：掌门暴击率永久 +12%！', 'good');
+        game.toast?.('古剑齐鸣！【镇岳万剑古阵】已长驻护佑：掌门暴击率永久 +12%！', 'good');
       }),
     });
   }
   choices.push({
-    label: '🗡️ 叩碑唤请【古剑残魂】试剑切磋（高额掉落精铁与灵石）',
+    label: '叩碑唤请【古剑残魂】试剑切磋（高额掉落精铁与灵石）',
     style: 'secondary',
     onClick: chain(() => {
       closeDialogue();
@@ -2031,7 +2031,7 @@ function interactSword(game, lm, def, first) {
           burnTimer: 0, slowTimer: 0, frostSlowTimer: 0, stunTimer: 0, hitFlash: 0, kbVx: 0, kbVy: 0,
           fromEvent: true,
         });
-        game.toast?.('🗡️ 【镇岳古剑护法灵】已现身碑前，请掌门出招试剑！', 'warn');
+        game.toast?.('【镇岳古剑护法灵】已现身碑前，请掌门出招试剑！', 'warn');
       }
     }),
   });
@@ -2050,8 +2050,8 @@ function interactPavilion(game, lm, def, first) {
     const sum = grant(game, { sanity: Math.max(0, need), qi: p.maxQi || 100, items: { science: 20 }, color: '#5eead4' });
     for (const d of game.disciples || []) if (typeof d.mood === 'number') d.mood = Math.min(100, d.mood + 25);
     playSfx(game, 'coin');
-    game.toast?.(`🏮 凭栏小憩：道心澄明、灵气充盈，灵感涌现！门人心境 +25（${sum}）`, 'good');
-    game.addLog?.('🏮 碧玉灵泉仙亭：泉声泠泠，红灯映水。掌门道心澄明，灵感如泉涌。', 'gold');
+    game.toast?.(`凭栏小憩：道心澄明、灵气充盈，灵感涌现！门人心境 +25（${sum}）`, 'good');
+    game.addLog?.('碧玉灵泉仙亭：泉声泠泠，红灯映水。掌门道心澄明，灵感如泉涌。', 'gold');
   };
   const text = first
     ? '泉声泠泠，红灯映水，满池莲花开得正好……谁能想到，在这崩塌的旧世与蔓延的尸潮之间，还藏着这样一处安静的地方。<br>或许，修行本就该有这样的停顿。'
@@ -2059,7 +2059,7 @@ function interactPavilion(game, lm, def, first) {
       ? '亭下灵泉依旧，风过檐角，铜铃轻响。坐一会儿吧。'
       : '今日已在此歇过。心既已静，便该回去做事了。';
   const choices = [];
-  if (can) choices.push({ label: '🍵 凭栏小憩（道心回满 · 灵感 +20科研）', style: 'primary', auto: true, onClick: chain(() => { rest(); }) });
+  if (can) choices.push({ label: '凭栏小憩（道心回满 · 灵感 +20科研）', style: 'primary', auto: true, onClick: chain(() => { rest(); }) });
   choices.push(leave('起身离去'));
   say(game, def, text, choices);
 }
@@ -2081,8 +2081,8 @@ function recruitLinShuang(game, lm, def) {
   lm.npcRecruited = true;
   try { game.spawnParticles?.(np.x, np.y, '#38f9d7', 22); } catch (_) {}
   playSfx(game, 'gong');
-  game.toast?.('🌟 旧世机甲工匠【林霜】正式拜入山门！（独特天赋：天工鬼才 · 科研 +80%）', 'good');
-  game.addLog?.('🌟 林霜背起工具箱走出高铁残桥：「旧世的科技，不该跟着旧世一起埋掉。」——天才门人加入宗门！', 'gold');
+  game.toast?.('旧世机甲工匠【林霜】正式拜入山门！（独特天赋：天工鬼才 · 科研 +80%）', 'good');
+  game.addLog?.('林霜背起工具箱走出高铁残桥：「旧世的科技，不该跟着旧世一起埋掉。」——天才门人加入宗门！', 'gold');
   try { game.ui?.updateHud?.(); } catch (_) {}
   return true;
 }
@@ -2095,12 +2095,12 @@ function interactRail(game, lm, def, first) {
     const sp = { portraitKey: 'player', name: game?.player?.name || '掌门', title: '旧世高铁残桥 · 维修台', sealText: '天工' };
     const choices = [];
     if (can) choices.push({
-      label: '🖥️ 检索维修台残存资料（+15 科研）', style: 'primary', auto: true,
+      label: '检索维修台残存资料（+15 科研）', style: 'primary', auto: true,
       onClick: chain(() => {
         if (lm.lastBlessKey === today) return;
         lm.lastBlessKey = today;
         const sum = grant(game, { items: { science: 15 }, color: '#38f9d7' });
-        game.toast?.(`🖥️ 旧世维修台：${sum}`, 'good');
+        game.toast?.(`旧世维修台：${sum}`, 'good');
         }),
     });
     choices.push(leave('离开'));
@@ -2112,8 +2112,8 @@ function interactRail(game, lm, def, first) {
     lm.lastBlessKey = today;
     const sum = grant(game, { items: { science: 40, chip: 2 }, color: '#38f9d7' });
     playSfx(game, 'coin');
-    game.toast?.(`🚄 林霜的旧世研究资料：${sum}`, 'good');
-    game.addLog?.(`🚄 林霜从列车黑匣子里抢救出旧世研究资料：${sum}`, 'gold');
+    game.toast?.(`林霜的旧世研究资料：${sum}`, 'good');
+    game.addLog?.(`林霜从列车黑匣子里抢救出旧世研究资料：${sum}`, 'gold');
   };
   const text = first
     ? '喂！别踩那根电缆——还连着备用电池呢。<br>我叫林霜，崩塌前在高铁机甲维修班。这座桥？以前每天有三百趟车从上面经过，时速四百公里。现在嘛，只剩我和这节车厢了。'
@@ -2121,9 +2121,9 @@ function interactRail(game, lm, def, first) {
       ? '又来啦？正好，我刚从车厢黑匣子里导出一批旧世研究资料，还有两枚完好的符篆芯片——你们修仙的人起名字真奇怪，芯片就芯片嘛。'
       : '今天的资料已经给你啦。我还得把这节车厢的灵能核心拆出来……明天再来？';
   const choices = [];
-  if (can) choices.push({ label: '📦 接收旧世研究资料（+40 科研 · +2 符篆芯片）', style: 'primary', auto: true, onClick: chain(() => { gift(); }) });
+  if (can) choices.push({ label: '接收旧世研究资料（+40 科研 · +2 符篆芯片）', style: 'primary', auto: true, onClick: chain(() => { gift(); }) });
   choices.push({
-    label: isCh3Reached(game) ? '🤝 邀请林霜加入宗门' : '🤝 邀请林霜加入宗门（完成第三章后可招募）',
+    label: isCh3Reached(game) ? '邀请林霜加入宗门' : '邀请林霜加入宗门（完成第三章后可招募）',
     style: isCh3Reached(game) ? 'gold' : 'secondary',
     onClick: chain(() => {
       if (!isCh3Reached(game)) {
@@ -2131,17 +2131,17 @@ function interactRail(game, lm, def, first) {
         return;
       }
       say(game, def, '你那个宗门……有工坊吗？有传送带吗？有人能听懂「电磁轨道」四个字吗？<br>……好吧，算我一个。旧世的科技，不该跟着旧世一起埋掉。', [
-        { label: '🌟 欢迎入门！', style: 'primary', onClick: chain(() => { recruitLinShuang(game, lm, def); closeDialogue(); }) },
+        { label: '欢迎入门！', style: 'primary', onClick: chain(() => { recruitLinShuang(game, lm, def); closeDialogue(); }) },
         leave('再考虑一下'),
       ]);
     }),
   });
   choices.push({
-    label: game.wonderBuffs?.railFreight ? '🚄 磁浮货运专线运转中（每日自动输运铁铜矿与灵币入库）' : '🛤️ 投入 20 精铁 + 12 赤铜修复【旧世磁浮货运专线】（每日自动送矿入仓）',
+    label: game.wonderBuffs?.railFreight ? '磁浮货运专线运转中（每日自动输运铁铜矿与灵币入库）' : '投入 20 精铁 + 12 赤铜修复【旧世磁浮货运专线】（每日自动送矿入仓）',
     style: 'gold',
     onClick: chain(() => {
       if (game.wonderBuffs?.railFreight) {
-        game.toast?.('🚄 旧世磁浮货运专线正全速运转，每日黎明自动将矿石与灵币送达宗门仓库！', 'info');
+        game.toast?.('旧世磁浮货运专线正全速运转，每日黎明自动将矿石与灵币送达宗门仓库！', 'info');
         return;
       }
       if ((game.inv?.iron || 0) < 20 || (game.inv?.copper || 0) < 12) {
@@ -2154,7 +2154,7 @@ function interactRail(game, lm, def, first) {
       game.wonderBuffs.railFreight = true;
       lm.railRepaired = true;
       playSfx(game, 'gong');
-      game.toast?.('🚄 【旧世磁浮货运专线】修复通车！今后每日黎明自动向宗门输送铁矿、铜矿与商贸灵币！', 'good');
+      game.toast?.('【旧世磁浮货运专线】修复通车！今后每日黎明自动向宗门输送铁矿、铜矿与商贸灵币！', 'good');
       closeDialogue();
     }),
   });
@@ -2174,8 +2174,8 @@ function interactFrost(game, lm, def, first) {
     lm.lastBlessKey = today;
     const sum = grant(game, { cult: 30, items: { icelotus: 1 }, color: '#a5f3fc' });
     playSfx(game, 'coin');
-    game.toast?.(`❄️ 寒玉凝莲：${sum}`, 'good');
-    game.addLog?.(`❄️ 昆仑寒玉冰晶柱寒气凝成一朵寒冰莲，飘落掌心：${sum}`, 'gold');
+    game.toast?.(`寒玉凝莲：${sum}`, 'good');
+    game.addLog?.(`昆仑寒玉冰晶柱寒气凝成一朵寒冰莲，飘落掌心：${sum}`, 'gold');
   };
   const text = first
     ? '触手冰寒彻骨。晶柱深处，竟封存着一朵千年寒冰莲——每当有人以掌心灵气相触，寒玉便会凝出一朵新的莲花。<br>传说这是昆仑太阴剑阁留在九州的最后一块玉。'
@@ -2183,9 +2183,9 @@ function interactFrost(game, lm, def, first) {
       ? '晶柱之上流光缓缓上行，寒莲的影子在冰层里轻轻摇曳。'
       : '晶柱今日已凝过莲花，寒光沉静，似在休憩。';
   const choices = [];
-  if (can) choices.push({ label: '✋ 以灵气抚柱（+寒冰莲 · +30 修为）', style: 'primary', auto: true, onClick: chain(() => { touch(); }) });
+  if (can) choices.push({ label: '以灵气抚柱（+寒冰莲 · +30 修为）', style: 'primary', auto: true, onClick: chain(() => { touch(); }) });
   choices.push({
-    label: '🌧️ 引动太阴甘霖祈雨（立即降下灵雨并自动浇透全宗灵田！）',
+    label: '引动太阴甘霖祈雨（立即降下灵雨并自动浇透全宗灵田！）',
     style: 'gold',
     onClick: chain(() => {
       game.weather = 'spirit_rain';
@@ -2201,7 +2201,7 @@ function interactFrost(game, lm, def, first) {
         }
       }
       playSfx(game, 'gong');
-      game.toast?.(`🌧️ 寒玉通天，灵雨倾盆！已唤来太阴灵雨并瞬间润泽 ${wateredCnt} 块灵田！`, 'good');
+      game.toast?.(`寒玉通天，灵雨倾盆！已唤来太阴灵雨并瞬间润泽 ${wateredCnt} 块灵田！`, 'good');
       closeDialogue();
     }),
   });
@@ -2217,8 +2217,8 @@ function interactForge(game, lm, def, first) {
     lm.lastBlessKey = today;
     const sum = grant(game, { items: { iron: 6, spirit_stone: 3 }, color: '#fb923c' });
     playSfx(game, 'coin');
-    game.toast?.(`🔥 炉前取材：${sum}`, 'good');
-    game.addLog?.(`🔥 赤炎太极炼炉地火翻涌，掌门自鼎中淘得：${sum}`, 'gold');
+    game.toast?.(`炉前取材：${sum}`, 'good');
+    game.addLog?.(`赤炎太极炼炉地火翻涌，掌门自鼎中淘得：${sum}`, 'gold');
   };
   const text = first
     ? '炉膛深处地火翻涌，八卦炉纹一明一灭。上古炼器师在此铸过多少神兵，已无从知晓——但鼎中熔金千年未冷，每日都会析出精铁与灵晶。'
@@ -2226,9 +2226,9 @@ function interactForge(game, lm, def, first) {
       ? '鼎口火舌吞吐，熔金之中又析出一层新的精铁与灵晶。'
       : '今日的精华已被取尽，熔金需要时间重新沉淀。';
   const choices = [];
-  if (can) choices.push({ label: '⚒️ 自鼎中淘取（+6 精铁锭 · +3 纯化灵石）', style: 'primary', auto: true, onClick: chain(() => { harvest(); }) });
+  if (can) choices.push({ label: '自鼎中淘取（+6 精铁锭 · +3 纯化灵石）', style: 'primary', auto: true, onClick: chain(() => { harvest(); }) });
   choices.push({
-    label: '🔥 借千年地火重铸当前主武器（耗 4 灵石 · 必晋〔仙品/洪荒〕神兵词条！）',
+    label: '借千年地火重铸当前主武器（耗 4 灵石 · 必晋〔仙品/洪荒〕神兵词条！）',
     style: 'gold',
     onClick: chain(() => {
       const wid = game.player?.weapon;
@@ -2249,19 +2249,19 @@ function interactForge(game, lm, def, first) {
         rolls: (game.equipAffixes[wid]?.rolls || 0) + 1,
       };
       playSfx(game, 'gong');
-      game.toast?.(`🔥 太极古炉神火冲霄！当前兵器晋升【${isPrim ? '洪荒 1.65×' : '仙品 1.38×'}】并铭刻上古战斗词条！`, 'good');
+      game.toast?.(`太极古炉神火冲霄！当前兵器晋升【${isPrim ? '洪荒 1.65×' : '仙品 1.38×'}】并铭刻上古战斗词条！`, 'good');
       closeDialogue();
     }),
   });
   if (!game.wonderBuffs?.volcanoPower) {
     choices.push({
-      label: '⚡ 铺设地脉导灵阵（永久为宗门无线输送 +45kW 地火灵能电力！）',
+      label: '铺设地脉导灵阵（永久为宗门无线输送 +45kW 地火灵能电力！）',
       style: 'secondary',
       onClick: chain(() => {
         game.wonderBuffs = game.wonderBuffs || {};
         game.wonderBuffs.volcanoPower = true;
         playSfx(game, 'gong');
-        game.toast?.('⚡ 已将赤炎太极炼炉接入宗门地脉电网，全宗发电量永久 +45kW！', 'good');
+        game.toast?.('已将赤炎太极炼炉接入宗门地脉电网，全宗发电量永久 +45kW！', 'good');
         closeDialogue();
       }),
     });
@@ -2274,28 +2274,28 @@ function interactStele(game, lm, def, first) {
   const today = dayKey(game);
   const can = lm.lastBlessKey !== today;
   const status = getUltimateQuestStatus(game);
-  const prophecy = status.stages.map((s) => `${s.done ? '✅' : s.current ? '▶️' : '⬜'} ${s.name}`).join('　');
+  const prophecy = status.stages.map((s) => `${s.done ? '已' : s.current ? '►' : '□'} ${s.name}`).join('　');
   const read = () => {
     if (lm.lastBlessKey === today) return;
     lm.lastBlessKey = today;
     const sum = grant(game, { cult: 45, sanity: -12, color: '#c084fc' });
     playSfx(game, 'gong');
-    game.toast?.(`🗿 参悟古神碑文：${sum}（凝视深渊者，深渊亦凝视之）`, 'warn');
-    game.addLog?.(`🗿 幽冥古神石碑的金篆灼入识海：${sum}`, 'gold');
+    game.toast?.(`参悟古神碑文：${sum}（凝视深渊者，深渊亦凝视之）`, 'warn');
+    game.addLog?.(`幽冥古神石碑的金篆灼入识海：${sum}`, 'gold');
   };
   const text = first
     ? '「……后来者，汝可知九州之外尚有星海？星海之外，大千宇宙；大千之外，多元无尽。万界之主，皆曾立于此碑之前，亦皆陨于熵寂。」<br>「欲为多元宇宙之主者，须历六重天劫：残火、开宗、破境、天工、星海、多元。」'
     : `「汝之大道，行至何处？」<br>${prophecy}`;
   const choices = [];
-  if (can) choices.push({ label: '👁️ 参悟碑文（+45 修为 · −12 道心）', style: 'danger', auto: true, onClick: chain(() => { read(); }) });
+  if (can) choices.push({ label: '参悟碑文（+45 修为 · −12 道心）', style: 'danger', auto: true, onClick: chain(() => { read(); }) });
   choices.push({
-    label: '📜 查看「终极大道」与奇观方位', style: 'secondary',
+    label: '查看「终极大道」与奇观方位', style: 'secondary',
     onClick: chain(() => {
       const st = getUltimateQuestStatus(game);
-      const lines = st.stages.map((s) => `${s.done ? '✅' : s.current ? '▶️' : '⬜'} 【${s.name}】${s.desc}${s.current ? `（${s.progressText}）` : ''}`).join('<br>');
+      const lines = st.stages.map((s) => `${s.done ? '已' : s.current ? '►' : '□'} 【${s.name}】${s.desc}${s.current ? `（${s.progressText}）` : ''}`).join('<br>');
       const lmLines = st.landmarks.allDiscovered
-        ? '🏞️ 九州七大奇观已尽数踏遍。'
-        : st.landmarks.undiscovered.map((u) => `🧭 未知奇观（${u.biomeName}）${u.arrow} ${u.compassText}`).join('<br>');
+        ? '九州七大奇观已尽数踏遍。'
+        : st.landmarks.undiscovered.map((u) => `未知奇观（${u.biomeName}）${u.arrow} ${u.compassText}`).join('<br>');
       say(game, def, `「${ULTIMATE_TITLE}」<br>${lines}<br><br>【九州奇观感应 · ${st.landmarks.discoveredCount}/${st.landmarks.total}】<br>${lmLines}`, [leave('退后一步')]);
     }),
   });
@@ -2339,8 +2339,8 @@ export function interactLandmark(game, lm) {
     if (stats.landmarksDiscovered >= total && !game.stats.allLandmarksRewarded) {
       game.stats.allLandmarksRewarded = true;
       const bonus = grant(game, { daoPoints: 1, items: { credits: 300 }, color: '#facc15' });
-      game.toast?.(`🏞️ 九州奇观尽览！天地馈赠：${bonus}`, 'good');
-      game.addLog?.(`🏞️ 掌门踏遍九州七大奇观，胸中自有山河：${bonus}`, 'gold');
+      game.toast?.(`九州奇观尽览！天地馈赠：${bonus}`, 'good');
+      game.addLog?.(`掌门踏遍九州七大奇观，胸中自有山河：${bonus}`, 'gold');
     }
   }
   try { handler(game, lm, def, first); } catch (e) { console.warn('[landmarks] interact failed', e); return false; }
@@ -2377,7 +2377,7 @@ function _multiverseConquests(game) {
 
 export const ULTIMATE_STAGES = [
   {
-    id: 'ember', idx: 1, name: '残火初醒', icon: '🔥',
+    id: 'ember', idx: 1, name: '残火初醒', icon: '火',
     desc: '开垦灵田或度过初夜',
     reward: { credits: 60, seed_rice: 4, rice: 4 },
     check(game) {
@@ -2393,7 +2393,7 @@ export const ULTIMATE_STAGES = [
     lore: '荒原上的一簇残火没有熄灭。你翻开了第一垄灵田，也熬过了第一个漫漫长夜——在这崩塌的世界里，这已是了不起的开始。',
   },
   {
-    id: 'sect', idx: 2, name: '开宗立派', icon: '🏯',
+    id: 'sect', idx: 2, name: '开宗立派', icon: '城',
     desc: '迎来首批门人（宗门团队 ≥ 2 人），累计赚取 ≥ 200 灵币',
     reward: { credits: 150, science: 40, spirit_stone: 6 },
     check(game, st, catchUp) {
@@ -2406,7 +2406,7 @@ export const ULTIMATE_STAGES = [
     lore: '有人循着你的篝火而来，有人愿意称你一声「掌门」。山门虽小，宗旗已立——从今往后，你不再是一个人。',
   },
   {
-    id: 'foundation', idx: 3, name: '筑基破境', icon: '⚡',
+    id: 'foundation', idx: 3, name: '筑基破境', icon: '雷',
     desc: '修为突破至筑基期以上，或解锁 ≥ 2 项大道功法',
     reward: { pill_foundation: 1, spirit_stone: 15, daoPoints: 1 },
     check(game) {
@@ -2419,7 +2419,7 @@ export const ULTIMATE_STAGES = [
     lore: '灵气在经脉中奔涌如江河，道基已成。凡胎褪去，你第一次听见了天地呼吸的声音。',
   },
   {
-    id: 'tiangong', idx: 4, name: '天工兴邦', icon: '⚙️',
+    id: 'tiangong', idx: 4, name: '天工兴邦', icon: '工',
     desc: '文明演进至第四纪·灵能电气纪，电网发电 ≥ 60kW',
     reward: { chip: 8, battery: 6, credits: 500 },
     check(game) {
@@ -2431,7 +2431,7 @@ export const ULTIMATE_STAGES = [
     lore: '八卦光伏接引日光，九霄雷塔照彻长夜。旧世的科技与上古的道纹在你手中合二为一——万灯通明，天工兴邦。',
   },
   {
-    id: 'starsea', idx: 5, name: '逐鹿星海', icon: '🪐',
+    id: 'starsea', idx: 5, name: '逐鹿星海', icon: '星',
     desc: '破界升维，跨出九州大陆进入星球/星系/星河疆域（升维至第 2 重尺度）',
     reward: { mech_core: 2, credits: 1500, science: 400 },
     check(game) {
@@ -2441,7 +2441,7 @@ export const ULTIMATE_STAGES = [
     lore: '九州已在脚下，沧澜灵星在身后旋转。舰队掠过行星环，宗旗插上异星的山巅——星海，从此是你的猎场。',
   },
   {
-    id: 'multiverse', idx: 6, name: '多元宇宙之主', icon: '👑',
+    id: 'multiverse', idx: 6, name: '多元宇宙之主', icon: '王',
     desc: '突破大千宇宙迈入多元宇宙（尺度 ≥ 6），并征服至少 1 座外部位面主宰',
     reward: { credits: 100000, mech_core: 10, pill_nine_turn: 3, daoPoints: 3 },
     check(game) {
@@ -2504,7 +2504,7 @@ export function getUltimateQuestStatus(game) {
     victory: !!game?.ultimateVictory,
     eternalFreeEra: !!game?.eternalFreeEra,
     summary: game?.ultimateVictory
-      ? '👑 多元宇宙之主 · 永恒自由纪元'
+      ? '多元宇宙之主 · 永恒自由纪元'
       : cur ? `${cur.icon} ${cur.idx}/6 ${cur.name}：${cur.progressText}` : '',
   };
 }
@@ -2582,8 +2582,8 @@ export function renderUltimateQuestPanel(container, game) {
   ultSec.className = 'lslm-sec';
   ultSec.innerHTML = `
     <div class="lslm-head">
-      <div class="lslm-title">👑 ${_escHtml(ult.title)}</div>
-      <div class="lslm-badge">${ult.victory ? '👑 已加冕 · 永恒自由纪元' : `第 ${Math.min(ult.stageIndex + 1, ult.total)} / ${ult.total} 重天`}</div>
+      <div class="lslm-title">${_escHtml(ult.title)}</div>
+      <div class="lslm-badge">${ult.victory ? '已加冕 · 永恒自由纪元' : `第 ${Math.min(ult.stageIndex + 1, ult.total)} / ${ult.total} 重天`}</div>
     </div>
     <div class="lslm-bar"><i style="width:${ult.victory ? 100 : Math.min(100, overallPct)}%"></i></div>
     <div class="lslm-stages">
@@ -2610,21 +2610,21 @@ export function renderUltimateQuestPanel(container, game) {
   lmSec.className = 'lslm-sec';
   const lmPct = Math.round((guide.discoveredCount / Math.max(1, guide.total)) * 100);
   const bannerHtml = guide.allDiscovered
-    ? `<div class="lslm-compass-banner"><span>🏞️ <b>九州七大奇观已尽数踏遍！</b>每日仍可重游领取赐福与灵材。</span><span>7 / 7</span></div>`
+    ? `<div class="lslm-compass-banner"><span><b>九州七大奇观已尽数踏遍！</b>每日仍可重游领取赐福与灵材。</span><span>7 / 7</span></div>`
     : guide.nearestUndiscovered
-      ? `<div class="lslm-compass-banner"><span>🧭 最近未探奇观（<b>${_escHtml(guide.nearestUndiscovered.biomeName)}</b>）：<b>${guide.nearestUndiscovered.arrow} ${_escHtml(guide.nearestUndiscovered.compassText)}</b></span><span>尚余 ${guide.undiscovered.length} 处</span></div>`
+      ? `<div class="lslm-compass-banner"><span>最近未探奇观（<b>${_escHtml(guide.nearestUndiscovered.biomeName)}</b>）：<b>${guide.nearestUndiscovered.arrow} ${_escHtml(guide.nearestUndiscovered.compassText)}</b></span><span>尚余 ${guide.undiscovered.length} 处</span></div>`
       : '';
 
   lmSec.innerHTML = `
     <div class="lslm-head">
-      <div class="lslm-title">🗺️ 九州奇观探索图录</div>
+      <div class="lslm-title">九州奇观探索图录</div>
       <div class="lslm-badge jade">已探访 ${guide.discoveredCount} / ${guide.total} 处（${lmPct}%）</div>
     </div>
     ${bannerHtml}
     <div class="lslm-grid">
       ${guide.items.map((it) => {
         if (it.discovered) {
-          const blessLabel = it.blessedToday ? '✓ 今日已参访' : '✨ 今日可领赐福';
+          const blessLabel = it.blessedToday ? '✓ 今日已参访' : '今日可领赐福';
           const npcTag = it.npcName ? ` · 驻地：${_escHtml(it.npcName)}` : '';
           return `
             <div class="lslm-card found">
@@ -2642,12 +2642,12 @@ export function renderUltimateQuestPanel(container, game) {
         return `
           <div class="lslm-card unfound">
             <div class="lslm-c-top">
-              <span class="lslm-c-name">❓ 未知奇观</span>
+              <span class="lslm-c-name">未知奇观</span>
               <span class="lslm-c-biome">${_escHtml(it.biomeName)}</span>
             </div>
             <div class="lslm-c-blurb">灵脉异象在此隐现，循罗盘指引前往一探究竟。</div>
             <div class="lslm-c-foot">
-              <span class="lslm-c-compass">🧭 ${it.arrow} ${_escHtml(it.compassText)}</span>
+              <span class="lslm-c-compass">${it.arrow} ${_escHtml(it.compassText)}</span>
               <span>未发现</span>
             </div>
           </div>`;

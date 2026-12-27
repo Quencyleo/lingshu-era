@@ -7942,7 +7942,7 @@ function renderApexCompanions(ctx, sb) {
     ctx.font = 'bold 10px "Microsoft YaHei", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = cs.color;
-    ctx.fillText(`★ ${cs.name}·${cs.shipName}`, Math.round(cs.x), Math.round(cs.y - 24));
+    ctx.fillText(`◆ ${cs.name}·${cs.shipName}`, Math.round(cs.x), Math.round(cs.y - 24));
   }
 }
 

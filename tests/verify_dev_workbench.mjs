@@ -1450,7 +1450,14 @@ async function main() {
         'tests/verify_dev_workbench.mjs',
       ];
 
-      for (const rel of auditedFiles) {
+      // Cover every shipped first-party module, including newly registered content and HUD styles.
+      auditedFiles.push('index.html');
+      for (const [folder,ext] of [['js','.js'],['css','.css']]) {
+        for (const entry of fs.readdirSync(path.join(ROOT, folder), { withFileTypes:true })) {
+          if (entry.isFile() && entry.name.endsWith(ext)) auditedFiles.push(folder + '/' + entry.name);
+        }
+      }
+      for (const rel of new Set(auditedFiles)) {
         const fullPath = path.join(ROOT, rel);
         const content = fs.readFileSync(fullPath, 'utf8');
         const emojiMatch = content.match(emojiRe);

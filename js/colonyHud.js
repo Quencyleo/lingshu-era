@@ -1208,7 +1208,7 @@ export class ColonyHudController {
         .map(sk => ({ name: sk.name, val: d.skills?.[sk.id] || 0, p: d.passions?.[sk.id] || 0 }))
         .sort((a, b) => (b.val + b.p * 3) - (a.val + a.p * 3))
         .slice(0, 3)
-        .map(s => `${s.name}${s.val}${s.p === 2 ? '★★' : (s.p === 1 ? '★' : '')}`)
+        .map(s => `${s.name}${s.val}${s.p === 2 ? '◆◆' : (s.p === 1 ? '◆' : '')}`)
         .join(' · ');
       const traitsTxt = (d.traits || []).map(tid => ColonySim.getTraitDisplayName(tid)).join(' · ') || '无特殊性格';
       const thoughtsTxt = (thoughtInfo.thoughts || []).slice(0, 3).map(t => `${t.label}${t.delta > 0 ? '+' : ''}${t.delta}`).join(' · ') || '心境平稳';

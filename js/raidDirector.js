@@ -3,6 +3,8 @@
 // 严格遵循 World.findReachableSpawn（0 刷入山岩）、非地表暂停、不孤儿化四关攻防与 Schema v5 原子水合回滚。
 
 import { TILE_SIZE, BUILDINGS, ITEMS, ENEMY_TYPES, SEASONS } from './config.js';
+import { hasSimulationAuthority } from './coreRegistry.js';
+import { recoverResearchNotes } from './researchSystem.js';
 import { getNgPlusModifiers } from './cosmos.js';
 import * as WorldMod from './world.js';
 import { createEnemy } from './entities.js';
@@ -73,7 +75,7 @@ export const RAID_TACTICS = Object.freeze({
     id: 'pass_assault',
     name: '四关正面强攻',
     shortName: '正面强攻',
-    icon: '🏯',
+    icon: '城',
     color: '#fb923c',
     minThreat: 150,
     desc: '敌军集结于北/西/东/南山隘外口，经侦察、示警、列阵向宗门关楼发起正面攻坚。',
@@ -82,7 +84,7 @@ export const RAID_TACTICS = Object.freeze({
     id: 'sapper_breach',
     name: '工兵凿岩掘进',
     shortName: '工兵凿岩',
-    icon: '⛏️',
+    icon: '矿',
     color: '#facc15',
     minThreat: 320,
     desc: '重甲破岩工兵避开正门关隘，携震山钻锤强行凿穿外围山脉岩壁与青砖城墙突入山谷。',
@@ -91,7 +93,7 @@ export const RAID_TACTICS = Object.freeze({
     id: 'drop_pod',
     name: '天穹空降突袭',
     shortName: '空降腹地',
-    icon: '☄️',
+    icon: '陨',
     color: '#f43f5e',
     minThreat: 340,
     desc: '敌方突击精锐乘飞剑/轨道空降舱直插宗门腹地（4 秒地面红圈预警），直扑核心工坊与丹房！',
@@ -100,7 +102,7 @@ export const RAID_TACTICS = Object.freeze({
     id: 'artillery_siege',
     name: '外围灵炮阵地',
     shortName: '重炮围城',
-    icon: '💣',
+    icon: '爆',
     color: '#ef4444',
     minThreat: 540,
     desc: '敌军在谷外高地架设远程灵能重炮阵地并周期炮击城防，逼迫掌门率军或驾战车出城强拆！',
@@ -109,7 +111,7 @@ export const RAID_TACTICS = Object.freeze({
     id: 'noise_horde',
     name: '声波引潮围猎',
     shortName: '声波引潮',
-    icon: '🔊',
+    icon: '声',
     color: '#a855f7',
     minThreat: 140,
     desc: '剧烈枪声、爆破或超频机台声浪惊动废墟游荡尸潮与劫修，从四面循声直扑震源！',
@@ -128,7 +130,7 @@ export const OFFWORLD_ACTS = Object.freeze({
     actNumber: 1,
     name: '第一幕 · 天外侦察器坠落',
     shortName: '天外侦察器',
-    icon: '🛰️',
+    icon: '星',
     color: '#38bdf8',
     minDay: 7,
     minThreat: 260,
@@ -139,18 +141,18 @@ export const OFFWORLD_ACTS = Object.freeze({
     actNumber: 2,
     name: '第二幕 · 高轨侦察阵列掠空',
     shortName: '高轨侦察阵',
-    icon: '📡',
+    icon: '塔',
     color: '#c084fc',
     minDay: 12,
     minThreat: 480,
-    desc: '高轨异星侦察阵列展开天穹扫描并空降地面中继哨兵！启动【九霄乾坤拒止巨炮】轰落阵列或摧毁中继，解锁星系科技！',
+    desc: '高轨异星侦察阵列展开天穹扫描并空降地面中继哨兵！启动【九霄乾坤拒止巨炮】轰落阵列或摧毁中继，回收星系研究资料。',
   }),
   act3_starsea_vanguard: Object.freeze({
     id: 'act3_starsea_vanguard',
     actNumber: 3,
     name: '第三幕 · 星海先遣舰队临凡',
     shortName: '星海先遣舰',
-    icon: '🛸',
+    icon: '舰',
     color: '#fb7185',
     minDay: 18,
     minThreat: 760,
@@ -200,7 +202,7 @@ function appendDirectorChronicle(game, text, tag = 'battle', meta = null) {
     season,
     category: meta?.category || (tag === 'offworld' ? 'milestone' : 'battle'),
     tag,
-    icon: meta?.icon || '🎯',
+    icon: meta?.icon || '靶',
     title: meta?.title || '天机军情',
     text,
     actors: Array.isArray(meta?.actors) ? meta.actors : [],
@@ -697,8 +699,8 @@ export function triggerRaid(game, tactic = 'auto', opts = {}) {
     st.nextRaidDay = day + clamp(4 - Math.floor(era / 2), 2, 4);
     st.totalRaidsTriggered++;
     game.audio?.play?.('warn');
-    game.toast?.(`🏯 【天机预警】${tDef.name}！${spawned} 名精锐敌军直扑山门！`, 'warn');
-    game.addLog?.(`🏯 天机军情：${tDef.name}爆发，${spawned} 名敌军自外围强攻宗门！`, 'warn');
+    game.toast?.(`【天机预警】${tDef.name}！${spawned} 名精锐敌军直扑山门！`, 'warn');
+    game.addLog?.(`天机军情：${tDef.name}爆发，${spawned} 名敌军自外围强攻宗门！`, 'warn');
     return { ok: true, tactic: chosenTactic, raid };
   }
 
@@ -737,8 +739,8 @@ export function triggerRaid(game, tactic = 'auto', opts = {}) {
     st.nextRaidDay = day + clamp(4 - Math.floor(era / 2), 2, 4);
     st.totalRaidsTriggered++;
     game.audio?.play?.('warn');
-    game.toast?.(`⛏️ 【天机预警】敌方【工兵凿岩掘进】！${spawned} 名破岩工兵正绕开山隘凿山攻城！`, 'warn');
-    game.addLog?.(`⛏️ 天机军情：${spawned} 名敌军破岩工兵携震山钻锤袭来，能强行凿穿山脉岩壁与城墙，请速派兵截杀！`, 'warn');
+    game.toast?.(`【天机预警】敌方【工兵凿岩掘进】！${spawned} 名破岩工兵正绕开山隘凿山攻城！`, 'warn');
+    game.addLog?.(`天机军情：${spawned} 名敌军破岩工兵携震山钻锤袭来，能强行凿穿山脉岩壁与城墙，请速派兵截杀！`, 'warn');
     return { ok: true, tactic: chosenTactic, raid };
   }
 
@@ -784,7 +786,7 @@ export function triggerRaid(game, tactic = 'auto', opts = {}) {
           timer: 4.0,
           maxTimer: 4.0,
           color: '#f43f5e',
-          label: '☄️ 空降突袭',
+          label: '空降突袭',
           _raidPodId: pod.id,
         });
       }
@@ -802,8 +804,8 @@ export function triggerRaid(game, tactic = 'auto', opts = {}) {
     st.nextRaidDay = day + clamp(4 - Math.floor(era / 2), 2, 4);
     st.totalRaidsTriggered++;
     game.audio?.play?.('warn');
-    game.toast?.(`☄️ 【天机警报】${dropPods.length} 枚敌军空降突袭舱锁定宗门腹地（4 秒后坠落，速撤离红圈）！`, 'warn');
-    game.addLog?.(`☄️ 天机军情：敌军发动【天穹空降突袭】，${dropPods.length} 处腹地出现 4 秒空降预警圈！`, 'warn');
+    game.toast?.(`【天机警报】${dropPods.length} 枚敌军空降突袭舱锁定宗门腹地（4 秒后坠落，速撤离红圈）！`, 'warn');
+    game.addLog?.(`天机军情：敌军发动【天穹空降突袭】，${dropPods.length} 处腹地出现 4 秒空降预警圈！`, 'warn');
     return { ok: true, tactic: chosenTactic, raid };
   }
 
@@ -865,8 +867,8 @@ export function triggerRaid(game, tactic = 'auto', opts = {}) {
     st.nextRaidDay = day + clamp(4 - Math.floor(era / 2), 2, 4);
     st.totalRaidsTriggered++;
     game.audio?.play?.('warn');
-    game.toast?.(`💣 【天机警报】敌军在谷外架设 ${artilleryIds.length} 座【外围灵炮阵地】！请速率军或驾战车出城强拆！`, 'warn');
-    game.addLog?.(`💣 天机军情：敌军【外围灵炮阵地】已展开炮击校准，每 7.5 秒轰击城防设施，须主动出击摧毁炮阵！`, 'warn');
+    game.toast?.(`【天机警报】敌军在谷外架设 ${artilleryIds.length} 座【外围灵炮阵地】！请速率军或驾战车出城强拆！`, 'warn');
+    game.addLog?.(`天机军情：敌军【外围灵炮阵地】已展开炮击校准，每 7.5 秒轰击城防设施，须主动出击摧毁炮阵！`, 'warn');
     return { ok: true, tactic: chosenTactic, raid };
   }
 
@@ -909,8 +911,8 @@ export function triggerRaid(game, tactic = 'auto', opts = {}) {
   st.nextRaidDay = day + clamp(4 - Math.floor(era / 2), 2, 4);
   st.totalRaidsTriggered++;
   game.audio?.play?.('warn');
-  game.toast?.(`🔊 【声波引潮】巨响惊动四方尸群与劫修，${spawned} 名敌人正循声扑来！`, 'warn');
-  game.addLog?.(`🔊 天机军情：剧烈声波触发【声波引潮围猎】，${spawned} 名敌军从四面直扑震源！`, 'warn');
+  game.toast?.(`【声波引潮】巨响惊动四方尸群与劫修，${spawned} 名敌人正循声扑来！`, 'warn');
+  game.addLog?.(`天机军情：剧烈声波触发【声波引潮围猎】，${spawned} 名敌军从四面直扑震源！`, 'warn');
   return { ok: true, tactic: 'noise_horde', raid };
 }
 
@@ -963,18 +965,18 @@ export function resolveActiveRaid(game, outcome = 'victory') {
     if (!game.stats) game.stats = {};
     game.stats.raidsDefeated = (game.stats.raidsDefeated || 0) + 1;
     appendDirectorChronicle(game, `全宗迎战【${raid.name}】并成功击退来敌，缴获 +${credits} 灵币、+${sci} 科研！`, 'battle', {
-      icon: RAID_TACTICS[raid.tactic]?.icon || '⚔️',
+      icon: RAID_TACTICS[raid.tactic]?.icon || '战',
       title: `破敌 · ${raid.name}`,
       outcome: `+${credits}灵币`,
     });
     game.audio?.play?.('gong');
-    game.toast?.(`⚔️ 【${raid.name}】来敌已溃！缴获 +${credits} 灵币、+${sci} 科研！`, 'good');
-    game.addLog?.(`⚔️ 天机捷报：成功化解【${raid.name}】，缴获 +${credits} 灵币、+${sci} 科研！`, 'gold');
+    game.toast?.(`【${raid.name}】来敌已溃！缴获 +${credits} 灵币、+${sci} 科研！`, 'good');
+    game.addLog?.(`天机捷报：成功化解【${raid.name}】，缴获 +${credits} 灵币、+${sci} 科研！`, 'gold');
   } else {
     // 超时或取消：直接清除未战死的袭击敌军，绝不置 hp=0 掉战利品！
     despawnRaidEnemies(game, raid.id);
     if (outcome === 'timeout') {
-      game.addLog?.(`🌫️ 敌军【${raid.name}】攻势耗尽，残部自行撤离战区。`, 'good');
+      game.addLog?.(`敌军【${raid.name}】攻势耗尽，残部自行撤离战区。`, 'good');
     }
   }
 
@@ -1029,6 +1031,7 @@ function findFirstOrbitalModuleItemId() {
 
 /** 触发三幕「天外事件升维链」（传 'next' 按序推进，或传具体幕 ID） */
 export function triggerOffworldEvent(game, actId = 'next', opts = {}) {
+  if (game && !hasSimulationAuthority(game)) return { ok: false, reason: 'host_only' };
   if (!game) return { ok: false, reason: 'invalid_game' };
   const st = ensureRaidDirectorState(game);
   const world = game.worlds?.surface;
@@ -1123,8 +1126,8 @@ export function triggerOffworldEvent(game, actId = 'next', opts = {}) {
     st.activeOffworld = ev;
     game.audio?.play?.('drop_pod_boom');
     game.audio?.play?.('warn');
-    game.toast?.(`🛰️ 【${actDef.name}】异星侦察器坠落外围山脊 (${ev.probeSite.tx},${ev.probeSite.ty})！击溃 4 名哨兵夺取首枚赛博义体！`, 'warn');
-    game.addLog?.(`🛰️ 天外异象：${actDef.desc}（坠落坐标 ${ev.probeSite.tx},${ev.probeSite.ty}）`, 'gold');
+    game.toast?.(`【${actDef.name}】异星侦察器坠落外围山脊 (${ev.probeSite.tx},${ev.probeSite.ty})！击溃 4 名哨兵夺取首枚赛博义体！`, 'warn');
+    game.addLog?.(`天外异象：${actDef.desc}（坠落坐标 ${ev.probeSite.tx},${ev.probeSite.ty}）`, 'gold');
     return { ok: true, actId: targetAct, event: ev };
   }
 
@@ -1180,8 +1183,8 @@ export function triggerOffworldEvent(game, actId = 'next', opts = {}) {
     unlockKeySafe(game, 'megastructures');
     game.audio?.play?.('orbital_charge');
     game.audio?.play?.('warn');
-    game.toast?.(`📡 【${actDef.name}】高轨异星侦察阵列掠空扫描！启动【九霄乾坤拒止巨炮】击落或摧毁地面中继机兵！`, 'warn');
-    game.addLog?.(`📡 天外异象：${actDef.desc}`, 'gold');
+    game.toast?.(`【${actDef.name}】高轨异星侦察阵列掠空扫描！启动【九霄乾坤拒止巨炮】击落或摧毁地面中继机兵！`, 'warn');
+    game.addLog?.(`天外异象：${actDef.desc}`, 'gold');
     return { ok: true, actId: targetAct, event: ev };
   }
 
@@ -1249,8 +1252,8 @@ export function triggerOffworldEvent(game, actId = 'next', opts = {}) {
   unlockKeySafe(game, 'terraforming_edicts');
   try { game.audio?.setMood?.('cosmic_descent'); } catch (_) {}
   game.audio?.play?.('orbital_charge');
-  game.toast?.(`🛸 【${actDef.name}】遮天星海先遣舰队临凡九州！击毁巨舰解锁【巡天母舰】轨道船坞！`, 'warn');
-  game.addLog?.(`🛸 史诗天变：${actDef.desc}`, 'gold');
+  game.toast?.(`【${actDef.name}】遮天星海先遣舰队临凡九州！击毁巨舰解锁【巡天母舰】轨道船坞！`, 'warn');
+  game.addLog?.(`史诗天变：${actDef.desc}`, 'gold');
   return { ok: true, actId: targetAct, event: ev, linkedOrbitalDescent };
 }
 
@@ -1360,6 +1363,7 @@ export function fireRailcannonAtScout(game, opts = {}) {
 
 /** 唯一权威结算三幕天外事件（严格幂等，绝不重复发奖！） */
 export function resolveOffworldAct(game, actId = null) {
+  if (game && !hasSimulationAuthority(game)) return { ok: false, reason: 'host_only' };
   if (!game) return { ok: false, reason: 'invalid_game' };
   const st = ensureRaidDirectorState(game);
   const ev = st.activeOffworld;
@@ -1419,9 +1423,7 @@ export function resolveOffworldAct(game, actId = null) {
     rewards.mech_core = 2;
     rewards.void_crystal = 3;
 
-    if (Array.isArray(game.unlockedTechs)) {
-      if (!game.unlockedTechs.includes('cyber_xianxia')) game.unlockedTechs.push('cyber_xianxia');
-    }
+    rewards.researchWork = recoverResearchNotes(game, 'cyber_xianxia');
     unlockKeySafe(game, 'megastructures');
     unlockKeySafe(game, 'terraforming_edicts');
     game.stats.offworldAct2Cleared = true;
@@ -1450,7 +1452,7 @@ export function resolveOffworldAct(game, actId = null) {
       }
     }
 
-    summaryMsg = '击落高轨异星侦察阵列！破译星系星图得 +260 科研、天工机甲核×2、虚空结晶×3，解锁多格巨构与移山填海伟力！';
+    summaryMsg = '击落高轨异星侦察阵列！破译星系星图得 +260 科研、天工机甲核×2、虚空结晶×3，取得赛博修仙研习资料，开放巨构与移山填海。';
   } else {
     game.addItem?.('science', 450);
     game.addItem?.('credits', 500);
@@ -1467,16 +1469,14 @@ export function resolveOffworldAct(game, actId = null) {
       rewards[shipModId] = 2;
     }
 
-    if (Array.isArray(game.unlockedTechs)) {
-      if (!game.unlockedTechs.includes('star_ascension')) game.unlockedTechs.push('star_ascension');
-    }
+    rewards.researchWork = recoverResearchNotes(game, 'star_ascension');
     unlockKeySafe(game, 'orbital_ship');
     unlockKeySafe(game, 'terraforming_edicts');
     unlockKeySafe(game, 'megastructures');
     game.stats.offworldAct3Cleared = true;
     game.stats.offworldChainCompleted = true;
 
-    summaryMsg = '击溃星海先遣舰队！正式解锁近地轨道【巡天母舰】逐格拼装船坞与移山填海终极敕令，获 +450 科研、+500 灵币与稀世星舰模块！';
+    summaryMsg = '击溃星海先遣舰队！正式解锁近地轨道【巡天母舰】逐格拼装船坞与移山填海终极敕令，获星海量子研习资料、450 科研、500 灵币与稀世星舰模块。';
   }
 
   appendDirectorChronicle(game, `【${actDef.name}】凯旋：${summaryMsg}`, 'offworld', {
@@ -1559,7 +1559,7 @@ function stepDropPods(game, raid, dt) {
         if (ic?.intercepted) {
           pod.intercepted = true;
           spawnCount = 0;
-          game.toast?.('🛡️ 天穹护罩凌空击毁一枚敌军空降舱！', 'good');
+          game.toast?.('天穹护罩凌空击毁一枚敌军空降舱！', 'good');
         } else if (ic?.partial) {
           spawnCount = Math.max(1, spawnCount - 1);
         }
@@ -1668,7 +1668,7 @@ function stepArtillerySiege(game, st, raid, aliveList, dt) {
           timer: shell.timer,
           maxTimer: shell.maxTimer,
           color: '#ef4444',
-          label: '💣 灵炮轰击',
+          label: '灵炮轰击',
         });
       }
       game.audio?.play?.('warn');
@@ -1837,6 +1837,7 @@ export function isRegrouping(game) {
   }
   const bm = game?.bloodMoonWave;
   if (!bm || bm.active || (bm.phase !== 'cancelled' && bm.phase !== 'victory')) return false;
+  if (bm.regroupThrough === bm.day + 1 && game.day <= bm.regroupThrough) return true;
   const now = game.day * 24 + game.timeOfDay;
   const age = now - Number(bm.day) * 24;
   return (age >= 0 && age < 36) || now < (lateReliefUntil.get(bm) || 0);
@@ -1844,6 +1845,7 @@ export function isRegrouping(game) {
 
 /** 每帧推进天机叙事导演（声波衰减 / 活跃袭击 / 天外三幕链 / 每日自动威胁调度） */
 export function updateRaidDirector(game, dt) {
+  if (!hasSimulationAuthority(game)) return;
   if (!game || !Number.isFinite(dt) || dt <= 0) return null;
   const st = ensureRaidDirectorState(game);
 

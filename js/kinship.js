@@ -21,7 +21,7 @@ const MASTERWORK_TEMPLATES = [
     id: 'formation_patch_box',
     name: '续阵匣',
     category: '护山法宝',
-    icon: '🧰',
+    icon: '具',
     itemId: 'formation_patch_box',
     itemQty: 1,
     cost: { iron: 8, spirit_stone: 4, chip: 2 },
@@ -34,7 +34,7 @@ const MASTERWORK_TEMPLATES = [
     id: 'spirit_focus_core',
     name: '灵脉聚能芯',
     category: '天工神机',
-    icon: '💠',
+    icon: '核',
     itemId: 'battery',
     itemQty: 3,
     cost: { iron: 6, copper: 6, spirit_stone: 4 },
@@ -47,7 +47,7 @@ const MASTERWORK_TEMPLATES = [
     id: 'azure_bane_blade',
     name: '青锋斩煞剑',
     category: '镇宗灵兵',
-    icon: '⚔️',
+    icon: '战',
     itemId: 'scroll_sword_rain',
     itemQty: 1,
     bonusItemId: 'ammo',
@@ -62,7 +62,7 @@ const MASTERWORK_TEMPLATES = [
     id: 'thunder_array_charm',
     name: '九霄引雷阵符',
     category: '护山雷器',
-    icon: '⚡',
+    icon: '雷',
     itemId: 'scroll_lightning',
     itemQty: 1,
     cost: { copper: 8, spirit_stone: 6, chip: 2 },
@@ -75,7 +75,7 @@ const MASTERWORK_TEMPLATES = [
     id: 'jade_vital_furnace',
     name: '回春青玉丹鼎',
     category: '丹道秘宝',
-    icon: '🏺',
+    icon: '鼎',
     itemId: 'pill_qi',
     itemQty: 3,
     bonusItemId: 'spirit_meal',
@@ -103,17 +103,17 @@ const FALLEN_KEEPSAKES = [
 ];
 
 const CHRONICLE_CATEGORY_DEFAULTS = {
-  kinship:    { icon: '🤝', title: '同门佳话' },
-  mentorship: { icon: '🎓', title: '宗门师承' },
-  masterwork: { icon: '⚒️', title: '传奇杰作' },
-  memorial:   { icon: '🕯️', title: '同门遗愿' },
-  diplomacy:  { icon: '🌐', title: '九州外交' },
-  war:        { icon: '⚔️', title: '列国战火' },
-  battle:     { icon: '⚔️', title: '宗门战果' },
-  bond:       { icon: '💗', title: '月下同契' },
-  formation:  { icon: '☯️', title: '护山大阵' },
-  festival:   { icon: '🏮', title: '仙侠佳节' },
-  milestone:  { icon: '🏛️', title: '宗门纪元' },
+  kinship:    { icon: '盟', title: '同门佳话' },
+  mentorship: { icon: '学', title: '宗门师承' },
+  masterwork: { icon: '锻', title: '传奇杰作' },
+  memorial:   { icon: '灯', title: '同门遗愿' },
+  diplomacy:  { icon: '域', title: '九州外交' },
+  war:        { icon: '战', title: '列国战火' },
+  battle:     { icon: '战', title: '宗门战果' },
+  bond:       { icon: '心', title: '月下同契' },
+  formation:  { icon: '丹', title: '护山大阵' },
+  festival:   { icon: '灯', title: '仙侠佳节' },
+  milestone:  { icon: '殿', title: '宗门纪元' },
 };
 
 let _lifeSeq = 1;
@@ -210,7 +210,7 @@ export function grantDiscipleXp(d, amount, game = null) {
     d.mood = Math.min(100, (d.mood ?? 80) + 8);
     if (game) {
       if (game.activeLayer === 'surface') {
-        game.spawnFloat?.(d.x, d.y - 22, `⬆️ ${d.name} Lv.${d.level}！`, '#e9c46a');
+        game.spawnFloat?.(d.x, d.y - 22, `${d.name} Lv.${d.level}！`, '#e9c46a');
         game.spawnParticles?.(d.x, d.y - 8, '#e9c46a', 9);
       }
       game.addLog?.(`门人【${d.name}】历练精进，晋升至 Lv.${d.level}！`, 'gold');
@@ -415,7 +415,7 @@ export function recordDiscipleInteraction(game, d1Ref, d2Ref, kind = 'chat') {
     setBubbleSafe(a, pair.friendship >= 85 ? `「得${b.name}此生无憾！」` : `「${b.name}，日后咱们联手干番大事！」`, 4.0);
     setBubbleSafe(b, pair.friendship >= 85 ? `「同生共死，不负宗门！」` : `「好！咱们携手共铸传奇！」`, 4.0);
     game.spawnParticles?.((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 - 10, '#f472b6', 10);
-    game.addLog?.(`🤝 【同门佳话】${a.name}与${b.name}因「${cfg.label}」结为【${milestone}】（友情 ${pair.friendship}）！`, 'good');
+    game.addLog?.(`【同门佳话】${a.name}与${b.name}因「${cfg.label}」结为【${milestone}】（友情 ${pair.friendship}）！`, 'good');
     const mTx = Math.floor(((a.x + b.x) * 0.5) / (TILE_SIZE || 32));
     const mTy = Math.floor(((a.y + b.y) * 0.5) / (TILE_SIZE || 32));
     Traditions.recordSpatialMemory(game, {
@@ -429,7 +429,7 @@ export function recordDiscipleInteraction(game, d1Ref, d2Ref, kind = 'chat') {
     });
     appendSectChronicle(game, {
       category: 'kinship',
-      icon: '🤝',
+      icon: '盟',
       title: `${a.name}与${b.name}结为${milestone}`,
       text: `${memText}，二人情谊升华为【${milestone}】，共事与共铸杰作默契大增。`,
       actors: [a.name, b.name],
@@ -502,10 +502,10 @@ export function recordDiscipleFallen(game, fallenRef) {
   if (created.length > 0) {
     const names = created.map(m => m.mournerName).join('、');
     const lead = created[0];
-    game.addLog?.(`🕯️ 【同门遗愿】${fallen.name}英勇殒落，${names}珍藏【${lead.keepsake}】并铭记遗愿：${lead.wish}`, 'warn');
+    game.addLog?.(`【同门遗愿】${fallen.name}英勇殒落，${names}珍藏【${lead.keepsake}】并铭记遗愿：${lead.wish}`, 'warn');
     appendSectChronicle(game, {
       category: 'memorial',
-      icon: '🕯️',
+      icon: '灯',
       title: `${fallen.name}遗愿托付同门`,
       text: `${fallen.name}力战殒落，${names}收起【${lead.keepsake}】，立誓承其遗愿：${lead.wish}`,
       actors: [fallen.name, ...created.map(m => m.mournerName)],
@@ -601,10 +601,10 @@ export function updateDiscipleKinship(game, dt) {
           lastLessonDay: day,
         };
         bestApp.mentorId = sen.id;
-        game.addLog?.(`🎓 【宗门师承】Lv.${sen.level} ${sen.name}正式收 Lv.${bestApp.level || 1} ${bestApp.name}为徒，倾囊传授修行与百艺！`, 'gold');
+        game.addLog?.(`【宗门师承】Lv.${sen.level} ${sen.name}正式收 Lv.${bestApp.level || 1} ${bestApp.name}为徒，倾囊传授修行与百艺！`, 'gold');
         appendSectChronicle(game, {
           category: 'mentorship',
-          icon: '🎓',
+          icon: '学',
           title: `${sen.name}收${bestApp.name}为徒`,
           text: `第${day}日，高阶弟子${sen.name}（Lv.${sen.level}）见${bestApp.name}勤勉聪慧，于宗门中立下师承之礼，传艺授道。`,
           actors: [sen.name, bestApp.name],
@@ -624,7 +624,7 @@ export function updateDiscipleKinship(game, dt) {
 
       setBubbleSafe(sen, `「${bestApp.name}，气沉丹田，看我这一式！」`, 3.6);
       setBubbleSafe(bestApp, `「多谢${sen.name}师父指点，受益匪浅！」`, 3.6);
-      game.spawnFloat?.(bestApp.x, bestApp.y - 20, `🎓 +${xpGain} 师徒传艺`, '#fde047');
+      game.spawnFloat?.(bestApp.x, bestApp.y - 20, `+${xpGain} 师徒传艺`, '#fde047');
       game.spawnParticles?.(bestApp.x, bestApp.y - 8, '#fde047', 6);
       taughtThisTick += 1;
     }
@@ -747,7 +747,7 @@ export function triggerMasterworkCreation(game, forceOrOpts = false) {
   if (!force && (st.masterworkCd || 0) > 0) {
     const remaining = Math.ceil(st.masterworkCd);
     if (!opts.auto) {
-      game.toast?.(`⚒️ 同门巧匠仍在沉淀灵感（还需 ${remaining} 秒冷却）`, 'warn');
+      game.toast?.(`同门巧匠仍在沉淀灵感（还需 ${remaining} 秒冷却）`, 'warn');
     }
     return { ok: false, reason: 'cooldown', remaining };
   }

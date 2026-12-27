@@ -212,7 +212,7 @@ export const BOND_CLIMAXES = {
       {
         oath: 'romance',
         variant: 'romance',
-        label: '💍 结为道侣·生死相托',
+        label: '结为道侣·生死相托',
         style: 'rose',
         oathLabel: '月下道侣',
         oathTitle: '月下道侣·苏清秋',
@@ -225,7 +225,7 @@ export const BOND_CLIMAXES = {
       {
         oath: 'sworn',
         variant: 'sworn',
-        label: '⚔️ 结为生死至交·共守山河',
+        label: '结为生死至交·共守山河',
         style: 'gold',
         oathLabel: '生死至交',
         oathTitle: '生死至交·苏清秋',
@@ -273,7 +273,7 @@ export const BOND_CLIMAXES = {
       {
         oath: 'romance',
         variant: 'romance',
-        label: '💍 结为道侣·并驾星海',
+        label: '结为道侣·并驾星海',
         style: 'rose',
         oathLabel: '星海道侣',
         oathTitle: '星海道侣·林霜',
@@ -286,7 +286,7 @@ export const BOND_CLIMAXES = {
       {
         oath: 'sworn',
         variant: 'sworn',
-        label: '⚙️ 结为生死至交·共铸新世',
+        label: '结为生死至交·共铸新世',
         style: 'gold',
         oathLabel: '天工至交',
         oathTitle: '天工至交·林霜',
@@ -330,7 +330,7 @@ export const BOND_CLIMAXES = {
       {
         oath: 'romance',
         variant: 'romance',
-        label: '💍 结为仙侣·万载同归',
+        label: '结为仙侣·万载同归',
         style: 'rose',
         oathLabel: '太虚仙侣',
         oathTitle: '太虚仙侣·云渺',
@@ -343,7 +343,7 @@ export const BOND_CLIMAXES = {
       {
         oath: 'sworn',
         variant: 'sworn',
-        label: '🌙 结为生死知己·共守人间春',
+        label: '结为生死知己·共守人间春',
         style: 'primary',
         oathLabel: '太虚知己',
         oathTitle: '太虚知己·云渺',
@@ -386,7 +386,7 @@ export const BOND_CLIMAXES = {
       {
         oath: 'sworn',
         variant: 'brotherhood',
-        label: '🥂 义结金兰·生死兄弟',
+        label: '义结金兰·生死兄弟',
         style: 'gold',
         oathLabel: '九州金兰',
         oathTitle: '九州金兰·沈万山',
@@ -399,7 +399,7 @@ export const BOND_CLIMAXES = {
       {
         oath: 'sworn',
         variant: 'grand_alliance',
-        label: '🪙 共立诸天同舟誓·青云永契',
+        label: '共立诸天同舟誓·青云永契',
         style: 'primary',
         oathLabel: '诸天同舟',
         oathTitle: '诸天同舟·沈万山',
@@ -509,14 +509,14 @@ function finalizeBondOath(game, def, chosen, isReplay) {
 
     // 宗门记忆与日志
     try {
-      game.toast?.(`✨ 羁绊终章圆满！已与【${def.name}】缔结【${chosen.oathTitle}】！`, 'good');
-      game.addLog?.(`💍 【${def.ceremonyName}】第 ${c.year} 年第 ${c.day} 日，掌门与${def.name}缔结【${chosen.oathTitle}】！获赐：${rw.rewardText}`, 'gold');
-      game.spawnFloat?.(game.player?.x ?? 704, (game.player?.y ?? 704) - 34, `✨ ${chosen.oathTitle} ✨`, '#ffd97d');
+      game.toast?.(`羁绊终章圆满！已与【${def.name}】缔结【${chosen.oathTitle}】！`, 'good');
+      game.addLog?.(`【${def.ceremonyName}】第 ${c.year} 年第 ${c.day} 日，掌门与${def.name}缔结【${chosen.oathTitle}】！获赐：${rw.rewardText}`, 'gold');
+      game.spawnFloat?.(game.player?.x ?? 704, (game.player?.y ?? 704) - 34, `${chosen.oathTitle} `, '#ffd97d');
       const bondEntry = {
         id: `ch_bond_${def.key}_${c.day}_${Date.now().toString(36)}`,
         category: 'bond',
         tag: 'bond',
-        icon: '💍',
+        icon: '契',
         title: def.ceremonyName,
         text: `【${def.ceremonyName}】掌门与${def.name}缔结【${chosen.oathTitle}】，山门灯火彻夜长明。`,
         actors: [game.player?.name || '掌门', def.name],
@@ -561,7 +561,7 @@ function finalizeBondOath(game, def, chosen, isReplay) {
     onClose: () => stopBondCeremonyFx(game, 4500),
     choices: [
       {
-        label: '🏮 共赏满城长明灯，铭记此夜',
+        label: '共赏满城长明灯，铭记此夜',
         style: 'gold',
         onClick: (g) => {
           launchFestivalLanterns(g, 10, def.themeColors);
@@ -586,7 +586,7 @@ function buildCeremonyActs(game, def, isReplay) {
           `「${c.playerName}，我没食言吧？当初在残火旁我说过——待你统御九州城池之日，我要在城头为你舞一曲剑。」`,
           `「你低头看看城下……第 ${c.year} 年第 ${c.day} 日了。当年在荒原残火边亲手种下的那一粒灵稻，如今已养活了满山门 ${c.discipleCount} 位同门。万家灯火里，再也没有人像当年废墟里躲了三十七天的我一样，抱着断剑不敢出声。」`,
         ],
-        btnLabel: '⚔️ 请清秋起舞，共赏此夜秋水',
+        btnLabel: '请清秋起舞，共赏此夜秋水',
         btnStyle: 'primary',
         onProceed: (g) => {
           setCeremonyFx(g, def, 'sword_dance', { intensity: 1.15 });
@@ -603,7 +603,7 @@ function buildCeremonyActs(game, def, isReplay) {
           `城下巡夜的门人闻声齐聚灯火之间，欢呼与喝彩随晚风直上云霄。剑光起落间，映出你们从荒原残火一路走来的每一个春秋。`,
           `最后一式剑势骤收，万点桃花缓缓飘落。清秋稳稳落回你身前，发梢沾着清露，眼底却亮得胜过头顶整片星河。`,
         ],
-        btnLabel: '✨ 走上前，接过她手中的长明灯',
+        btnLabel: '走上前，接过她手中的长明灯',
         btnStyle: 'gold',
         onProceed: (g) => {
           setCeremonyFx(g, def, 'lantern_prompt', { intensity: 1.05 });
@@ -617,15 +617,15 @@ function buildCeremonyActs(game, def, isReplay) {
           `她缓缓收回秋水，从袖中捧出一盏雕刻着太初灵纹的青铜玉骨长明灯，灯芯静静等待着第一缕火光。`,
           `「祖父说过，乱世里最难的不是挥剑斩魔，是替后来的人留住一盏不灭的灯。今夜，请掌门与我一起——亲手点亮这盏城头长明灯吧。」`,
         ],
-        btnLabel: '🏮 亲手点亮城头长明灯',
+        btnLabel: '亲手点亮城头长明灯',
         btnStyle: 'gold',
         onProceed: (g) => {
           setCeremonyFx(g, def, 'lantern_lit', { lanternLit: true, intensity: 1.3 });
           launchFestivalLanterns(g, 18, def.themeColors);
           burstCeremonyParticles(g, ['#ffd97d', '#ff7b54', '#ff9ec7'], 34);
           try {
-            g.spawnFloat?.(g.player?.x ?? 704, (g.player?.y ?? 704) - 28, '🏮 城头长明灯已点亮！', '#ffd97d');
-            g.toast?.('🏮 城头长明灯璀璨点亮！漫天祈福孔明灯随晚风升入星河！', 'good');
+            g.spawnFloat?.(g.player?.x ?? 704, (g.player?.y ?? 704) - 28, '城头长明灯已点亮！', '#ffd97d');
+            g.toast?.('城头长明灯璀璨点亮！漫天祈福孔明灯随晚风升入星河！', 'good');
           } catch (_) {}
         },
       },
@@ -642,7 +642,7 @@ function buildCeremonyActs(game, def, isReplay) {
           `「${c.playerName}，我以前守在断桥上总觉得，旧世的一切就像失速脱轨的车厢，没人会回头看一眼。可你居然真的一边种灵稻、一边听我啰嗦完一整本变压器公差手册。」`,
           `「你看现在——${c.sect}的灯网连着旧世的钢铁与新世的灵脉，满山门 ${c.discipleCount} 个人晚上都不用再摸黑了。」`,
         ],
-        btnLabel: '⚡ 走向核心控制台',
+        btnLabel: '走向核心控制台',
         btnStyle: 'primary',
         onProceed: (g) => {
           setCeremonyFx(g, def, 'core_charge', { intensity: 1.1 });
@@ -656,14 +656,14 @@ function buildCeremonyActs(game, def, isReplay) {
           `她拉起你的手按在双掌灵能同步仪上，唇角扬起那抹标志性的自信笑意：`,
           `「最后一道加密协议，我设成了双人共鸣——掌门，准备好了吗？咱们一起把旧世的星火，点成照亮新世界的灯塔！」`,
         ],
-        btnLabel: '⚡ 启动天工双核星火共鸣',
+        btnLabel: '启动天工双核星火共鸣',
         btnStyle: 'gold',
         onProceed: (g) => {
           setCeremonyFx(g, def, 'core_resonance', { lanternLit: true, intensity: 1.3 });
           launchFestivalLanterns(g, 16, def.themeColors);
           burstCeremonyParticles(g, ['#5ff4ff', '#ffd166', '#8ef5c8'], 34);
           cheerDisciples(g, ['全息星火升空了！', '林师姐的天工核心好壮观！'], !isReplay);
-          try { g.spawnFloat?.(g.player?.x ?? 704, (g.player?.y ?? 704) - 28, '⚡ 天工双核星火共鸣！', '#5ff4ff'); } catch (_) {}
+          try { g.spawnFloat?.(g.player?.x ?? 704, (g.player?.y ?? 704) - 28, '天工双核星火共鸣！', '#5ff4ff'); } catch (_) {}
         },
       },
     ];
@@ -679,7 +679,7 @@ function buildCeremonyActs(game, def, isReplay) {
           `「旧世熄灭那一夜，万家霓虹一盏接一盏暗下去，只有这株古桃在灰烬里抽出一芽新绿。我守了它一千三百年，原以为人间再无点灯之人。」`,
           `「直到看见你在残火旁种下第一粒稻种，又亲手把 ${c.sect} 的灯火一路燃向九州与星海。${c.playerName}，你替这人间守住了春天。」`,
         ],
-        btnLabel: '🌸 步入星光桃树下',
+        btnLabel: '步入星光桃树下',
         btnStyle: 'primary',
         onProceed: (g) => {
           setCeremonyFx(g, def, 'peach_glow', { intensity: 1.15 });
@@ -693,13 +693,13 @@ function buildCeremonyActs(game, def, isReplay) {
           `云渺纤手轻抬，一缕由太虚星辉编织而成的银绯青丝浮现于掌心，系着一朵永不凋零的灵桃花。`,
           `「千年一遇，星河作证。请与云渺一同将这缕太虚青丝系上古桃高枝吧。」`,
         ],
-        btnLabel: '🌸 共系千年灵桃同心结',
+        btnLabel: '共系千年灵桃同心结',
         btnStyle: 'gold',
         onProceed: (g) => {
           setCeremonyFx(g, def, 'peach_oath', { lanternLit: true, intensity: 1.3 });
           launchFestivalLanterns(g, 18, def.themeColors);
           burstCeremonyParticles(g, ['#e0b8ff', '#ff9ec7', '#fff2c0'], 34);
-          try { g.spawnFloat?.(g.player?.x ?? 704, (g.player?.y ?? 704) - 28, '🌸 千年灵桃同心结成！', '#e0b8ff'); } catch (_) {}
+          try { g.spawnFloat?.(g.player?.x ?? 704, (g.player?.y ?? 704) - 28, '千年灵桃同心结成！', '#e0b8ff'); } catch (_) {}
         },
       },
     ];
@@ -715,7 +715,7 @@ function buildCeremonyActs(game, def, isReplay) {
         `「哈哈哈哈！${c.playerName}，老沈走南闯北半辈子，见惯了见利忘义的豪强。唯有你——从当初扛着第一筐灵稻找我换银钱起，句句算数、仁义盖天！」`,
         `「如今贵宗统御四方、商路通达九州，老沈在商会里力排众议，今夜便要与你行这三代罕见的『九州金兰大典』！」`,
       ],
-      btnLabel: '🍶 上前接过翡翠酒碗',
+      btnLabel: '上前接过翡翠酒碗',
       btnStyle: 'primary',
       onProceed: (g) => {
         setCeremonyFx(g, def, 'toast_ready', { intensity: 1.15 });
@@ -729,14 +729,14 @@ function buildCeremonyActs(game, def, isReplay) {
         `酒香四溢，漫天百花灵酿的清芬引得全宗门人拍手齐喝。沈万山朗声高举酒碗：`,
         `「掌门！请与老沈共饮这一碗百年百花灵酿，升起咱们的诸天商旗！」`,
       ],
-      btnLabel: '🍶 共饮金兰酒·共举诸天商旗',
+      btnLabel: '共饮金兰酒·共举诸天商旗',
       btnStyle: 'gold',
       onProceed: (g) => {
         setCeremonyFx(g, def, 'sworn_toast', { lanternLit: true, intensity: 1.3 });
         launchFestivalLanterns(g, 18, def.themeColors);
         burstCeremonyParticles(g, ['#ffd166', '#ff6b4a', '#56f0b8'], 32);
         cheerDisciples(g, ['干杯！太初与青云万年长青！', '沈大掌柜豪气干云！'], !isReplay);
-        try { g.spawnFloat?.(g.player?.x ?? 704, (g.player?.y ?? 704) - 28, '🍶 九州金兰大典礼成！', '#ffd166'); } catch (_) {}
+        try { g.spawnFloat?.(g.player?.x ?? 704, (g.player?.y ?? 704) - 28, '九州金兰大典礼成！', '#ffd166'); } catch (_) {}
       },
     },
   ];
@@ -929,7 +929,7 @@ export function getCompanionOathBuff(game) {
         res.critBonus += 0.06;
         res.dmgReduction += 0.10;
       }
-      res.summaries.push(`⚔️ ${o.oathTitle}（近战+${Math.round((res.meleeDmgMult - 1) * 100)}%/减伤${Math.round(res.dmgReduction * 100)}%）`);
+      res.summaries.push(`${o.oathTitle}（近战+${Math.round((res.meleeDmgMult - 1) * 100)}%/减伤${Math.round(res.dmgReduction * 100)}%）`);
     } else if (o.key === 'lin_shuang') {
       if (o.oath === 'romance') {
         res.factorySpeedMult += 0.15;
@@ -938,18 +938,18 @@ export function getCompanionOathBuff(game) {
         res.factorySpeedMult += 0.18;
         res.rangedDmgMult += 0.12;
       }
-      res.summaries.push(`⚙️ ${o.oathTitle}（产线+${Math.round((res.factorySpeedMult - 1) * 100)}%/远程+${Math.round((res.rangedDmgMult - 1) * 100)}%）`);
+      res.summaries.push(`${o.oathTitle}（产线+${Math.round((res.factorySpeedMult - 1) * 100)}%/远程+${Math.round((res.rangedDmgMult - 1) * 100)}%）`);
     } else if (o.key === 'taixu_fairy') {
       res.cultGainMult += 0.20;
       res.qiRegenMult += (o.oath === 'romance' ? 0.20 : 0.15);
       res.cropMult += (o.oath === 'romance' ? 0.15 : 0.20);
-      res.summaries.push(`🌸 ${o.oathTitle}（修为+20%/灵田+${Math.round((res.cropMult - 1) * 100)}%）`);
+      res.summaries.push(`${o.oathTitle}（修为+20%/灵田+${Math.round((res.cropMult - 1) * 100)}%）`);
     } else if (o.key === 'shen_wanshan') {
       const grand = o.variant === 'grand_alliance';
       res.sellPriceMult += (grand ? 0.18 : 0.15);
       res.buyDiscount += 0.10;
       res.dailyCredits += (grand ? 150 : 120);
-      res.summaries.push(`🪙 ${o.oathTitle}（售价+${grand ? 18 : 15}%/日红利+${grand ? 150 : 120}币）`);
+      res.summaries.push(`${o.oathTitle}（售价+${grand ? 18 : 15}%/日红利+${grand ? 150 : 120}币）`);
     }
   }
   return res;

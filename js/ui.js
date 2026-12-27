@@ -1,4 +1,5 @@
 import * as SiegeView from './siegeView.js';
+import { renderWatch, watchSignal } from './nightWatch.js';
 // 全系统交互 UI 控制器 (93%视野极简古风边角HUD + 统一[E]宗门卷轴 + 行囊同步10格快捷栏 + 天工军团整编 + 三大演化树 + 诸天星图)
 import { ITEMS, CROPS, BUILDINGS, EQUIPMENT, ERAS, REALMS, BEAST_SPECIES, SEASONS, WEATHERS,
   TILE_SIZE, TUTORIAL_CHAPTERS, DAO_SKILLS, ITEM_CATEGORY_ORDER, ITEM_CATEGORY_META,
@@ -840,7 +841,7 @@ export class UIManager {
       const skillsHtml = ColonySim.SKILL_DEFS.map(sk => {
         const val = Number(ent.skills?.[sk.id] || 0);
         const p = Number(ent.passions?.[sk.id] || 0);
-        const stars = p === 2 ? '★★' : (p === 1 ? '★' : '');
+        const stars = p === 2 ? '◆◆' : (p === 1 ? '◆' : '');
         const isStrong = val >= 8 || p > 0;
         const pct = Math.max(4, Math.min(100, Math.round((val / 20) * 100)));
         return `
@@ -1133,7 +1134,7 @@ export class UIManager {
       .map(sk => ({ name: sk.name, val: c.skills?.[sk.id] || 0, p: c.passions?.[sk.id] || 0 }))
       .sort((a, b) => (b.val + b.p * 3) - (a.val + a.p * 3))
       .slice(0, 2)
-      .map(s => `${s.name}${s.val}${s.p === 2 ? '★★' : (s.p === 1 ? '★' : '')}`)
+      .map(s => `${s.name}${s.val}${s.p === 2 ? '◆◆' : (s.p === 1 ? '◆' : '')}`)
       .join(' · ');
 
     box.innerHTML = '';
@@ -2772,7 +2773,10 @@ export class UIManager {
 
     const bmEl = document.getElementById('bloodMoonAlert');
     if (bmEl) {
-      const bmw = g.bloodMoonWave;
+      const signal = watchSignal(g);
+      const bmw = signal?.wave ? { active:true, wave:signal.wave, totalWaves:3, phase:signal.prep>0?'prep':'fighting',
+        dirName:({east:'东',south:'南',west:'西',north:'北'})[signal.dir], prepTimer:signal.prep, remaining:signal.count } : null;
+      renderWatch(this, bmEl, signal);
       const lblEl = document.getElementById('bloodMoonLabel');
       const cdEl = document.getElementById('bloodMoonCountdown');
       if (bmw?.active) {
@@ -2782,12 +2786,12 @@ export class UIManager {
           if (cdEl) cdEl.textContent = `${bmw.dirName || '四方'}来袭 · ${Math.max(0, Math.ceil(bmw.prepTimer || 0))}s`;
         } else {
           if (lblEl) lblEl.innerHTML = `${this._uiIco('order_charge', 12)} <b>血月第 ${bmw.wave || 1}/${bmw.totalWaves || 3} 波激战</b>`;
-          if (cdEl) cdEl.textContent = `余 ${bmw.remaining || 0} · 六时退潮`;
+          if (cdEl) cdEl.textContent = `${bmw.dirName || ''} · 余 ${bmw.remaining || 0}`;
         }
-      } else if (g.bloodMoonWarning > 0 || g.isBloodMoon) {
+      } else if (signal?.warning > 0 || g.isBloodMoon) {
         bmEl.classList.remove('hidden');
         if (lblEl) lblEl.innerHTML = `${this._uiIco('moon', 12)} <b>血月将至</b>`;
-        if (cdEl) cdEl.textContent = g.isBloodMoon ? '魔潮袭城！' : `${Math.ceil(g.bloodMoonWarning)}秒`;
+        if (cdEl) cdEl.textContent = g.isBloodMoon ? '魔潮袭城' : `${signal.warning}秒`;
       } else {
         bmEl.classList.add('hidden');
       }
@@ -6081,7 +6085,7 @@ export class UIManager {
         if (pass > 0) {
           const mark = document.createElement('span');
           mark.style.cssText = 'position:absolute;top:1px;right:2px;font-size:8px;color:#fde047;';
-          mark.textContent = pass === 2 ? '★★' : '★';
+          mark.textContent = pass === 2 ? '◆◆' : '◆';
           btn.appendChild(mark);
         }
         btn.addEventListener('click', () => {
@@ -6123,7 +6127,7 @@ export class UIManager {
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:6px;">
           ${top4.map(s => `<div style="background:#14171c;border:1px solid #262b33;border-radius:4px;padding:3px 6px;display:flex;justify-content:space-between;">
             <span>${s.name}</span>
-            <span class="mono" style="color:${s.p > 0 ? '#fde047' : '#cbd5e1'};">${s.val}${s.p === 2 ? '★★' : (s.p === 1 ? '★' : '')}</span>
+            <span class="mono" style="color:${s.p > 0 ? '#fde047' : '#cbd5e1'};">${s.val}${s.p === 2 ? '◆◆' : (s.p === 1 ? '◆' : '')}</span>
           </div>`).join('')}
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:4px;">

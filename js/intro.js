@@ -625,7 +625,7 @@ export function openPrologueReplay(game, onDone = null, opts = {}) {
   })();
   portraitWrap.innerHTML = `
     <div class="ls-intro-portrait-frame">
-      ${portraitUrl ? `<img src="${portraitUrl}" alt="太虚仙子·云渺" draggable="false" />` : '<span>🌙</span>'}
+      ${portraitUrl ? `<img src="${portraitUrl}" alt="太虚仙子·云渺" draggable="false" />` : '<span>月</span>'}
     </div>
     <div class="ls-intro-speaker">太虚仙子 · 云渺</div>
   `;
@@ -963,7 +963,7 @@ export function playOpeningPrologue(game, onDone = null, opts = {}) {
   const isLegacyBlockingDialogue = typeof onDone === 'function' && onDone.name === 'openOpeningDialogue';
   if (isLegacyBlockingDialogue) {
     try {
-      game?.toast?.('🔥 残火初醒！WASD 移动，左键挥剑开箱/播种，空格灵气闪避！', 'good');
+      game?.toast?.('残火初醒！WASD 移动，左键挥剑开箱/播种，空格灵气闪避！', 'good');
     } catch (_) {}
   } else if (typeof onDone === 'function') {
     const cur = activeQuickBanner;

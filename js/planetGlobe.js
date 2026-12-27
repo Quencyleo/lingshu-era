@@ -2112,7 +2112,7 @@ export class PlanetGlobeView {
         }
       }
 
-      // 蔚蓝大气菲涅尔边缘辉光（柔和克制，不烧白向阳大陆边缘）
+      // 天青大气菲涅尔边缘辉光（柔和克制，不烧白向阳大陆边缘）
       const rim = rimArr[k];
       if (rim > 0.01) {
         let dayRim = 0.82;
@@ -2460,7 +2460,7 @@ export class PlanetGlobeView {
       ctx.fillRect(0, 0, W, H);
       this._drawStarfield(ctx, W, H);
 
-      // 4B) 预烘焙蔚蓝大气边缘辉光（固定缓冲复用，零缩放重分配）
+      // 4B) 预烘焙天青大气边缘辉光（固定缓冲复用，零缩放重分配）
       if (radius < Math.hypot(this.cx, this.cy) + 48) {
         this._ensureHaloBuffer();
         if (this._haloCanvas && this._haloRadius > 0) {

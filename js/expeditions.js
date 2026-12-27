@@ -38,7 +38,7 @@ function _getMultiplayer(game) {
 export const RIFT_BLESSING_DEFS = Object.freeze({
   chain_lightning: Object.freeze({
     id: 'chain_lightning',
-    icon: '⚡',
+    icon: '雷',
     name: '连锁闪电弹',
     shortDesc: '命中弹跳3敌电弧',
     effect: '命中弹跳3敌电弧',
@@ -48,7 +48,7 @@ export const RIFT_BLESSING_DEFS = Object.freeze({
   }),
   triple_blade: Object.freeze({
     id: 'triple_blade',
-    icon: '🗡️',
+    icon: '剑',
     name: '剑气三裂',
     shortDesc: '普攻三道扇形剑气',
     effect: '普攻三道扇形剑气',
@@ -58,7 +58,7 @@ export const RIFT_BLESSING_DEFS = Object.freeze({
   }),
   crit_nova: Object.freeze({
     id: 'crit_nova',
-    icon: '🔥',
+    icon: '火',
     name: '暴击爆燃',
     shortDesc: '暴击引爆范围烈焰',
     effect: '暴击引爆范围烈焰',
@@ -68,7 +68,7 @@ export const RIFT_BLESSING_DEFS = Object.freeze({
   }),
   vampiric_shield: Object.freeze({
     id: 'vampiric_shield',
-    icon: '🧲',
+    icon: '磁',
     name: '嗜血灵盾',
     shortDesc: '击杀回血并叠灵盾',
     effect: '击杀回血并叠灵盾',
@@ -78,7 +78,7 @@ export const RIFT_BLESSING_DEFS = Object.freeze({
   }),
   dash_mine: Object.freeze({
     id: 'dash_mine',
-    icon: '🚀',
+    icon: '舰',
     name: '闪避留雷',
     shortDesc: '闪避原地留高爆雷',
     effect: '闪避原地留高爆雷',
@@ -88,7 +88,7 @@ export const RIFT_BLESSING_DEFS = Object.freeze({
   }),
   frost_ring: Object.freeze({
     id: 'frost_ring',
-    icon: '❄️',
+    icon: '霜',
     name: '冰霜新星',
     shortDesc: '每4击冰环冻结敌群',
     effect: '每4击冰环冻结敌群',
@@ -98,7 +98,7 @@ export const RIFT_BLESSING_DEFS = Object.freeze({
   }),
   gale_fury: Object.freeze({
     id: 'gale_fury',
-    icon: '🌪️',
+    icon: '风',
     name: '狂风疾步',
     shortDesc: '攻速移速+25%',
     effect: '攻速移速+25%',
@@ -108,7 +108,7 @@ export const RIFT_BLESSING_DEFS = Object.freeze({
   }),
   treasure_magnet: Object.freeze({
     id: 'treasure_magnet',
-    icon: '💎',
+    icon: '晶',
     name: '聚宝磁暴',
     shortDesc: '双倍爆装双倍磁吸',
     effect: '双倍爆装双倍磁吸',
@@ -677,9 +677,9 @@ function _spawnWaveEnemies(game, exp, wave) {
   if (wave >= exp.maxWaves) {
     game.addScreenShake?.(7);
     game.audio?.play?.('rift_portal') || game.audio?.play?.('gong');
-    game.toast?.(`👹 第 ${wave}/${exp.maxWaves} 波：【${exp.bossName || spec.bossName}】降临！`, 'warn');
+    game.toast?.(`第 ${wave}/${exp.maxWaves} 波：【${exp.bossName || spec.bossName}】降临！`, 'warn');
   } else {
-    game.toast?.(`🌀 上古秘境第 ${wave}/${exp.maxWaves} 波来袭（${spawned} 敌）！`, 'good');
+    game.toast?.(`上古秘境第 ${wave}/${exp.maxWaves} 波来袭（${spawned} 敌）！`, 'good');
   }
   _emitCoopWaveSync(game, exp, true);
   return spawned;
@@ -963,9 +963,9 @@ function _completeRiftVictory(game, exp, bossPos = null, opts = {}) {
 
     const bionicName = ITEMS?.[lootRes.table?.bionicItem]?.name || lootRes.table?.bionicItem || '赛博义体';
     const modName = ITEMS?.[lootRes.table?.modItem]?.name || lootRes.table?.modItem || '武器改装件';
-    const speedTag = speedBonus ? ` ⚡极速通关(${Math.round(clearSec)}s)` : '';
-    game.toast?.(`🏆 秘境大捷！击破【${exp.bossName || spec.bossName}】${speedTag} · 爆落 ${bionicName} + ${modName}！`, 'good');
-    game.addLog?.(`🏆 上古秘境【${spec.name}】通关！累计通关 ${game.stats.riftsCleared} 次，爆落【${bionicName}】【${modName}】与大量灵石币。`, 'gold');
+    const speedTag = speedBonus ? ` 极速通关(${Math.round(clearSec)}s)` : '';
+    game.toast?.(`秘境大捷！击破【${exp.bossName || spec.bossName}】${speedTag} · 爆落 ${bionicName} + ${modName}！`, 'good');
+    game.addLog?.(`上古秘境【${spec.name}】通关！累计通关 ${game.stats.riftsCleared} 次，爆落【${bionicName}】【${modName}】与大量灵石币。`, 'gold');
 
     // 联机广播全员独立宝箱（含规范 runId + riftId）
     if (game?.multiplayer?.connected) {
@@ -1007,7 +1007,7 @@ function _onWaveCleared(game, exp, opts = {}) {
     game.player.invuln = Math.max(Number(game.player.invuln) || 0, 1.0);
   }
   game.audio?.play?.('achievement') || game.audio?.play?.('blessing_pick');
-  game.toast?.(`✨ 第 ${exp.wave}/${exp.maxWaves} 波清剿完毕！请三选一【秘境赐福】！`, 'good');
+  game.toast?.(`第 ${exp.wave}/${exp.maxWaves} 波清剿完毕！请三选一【秘境赐福】！`, 'good');
   _emitCoopWaveSync(game, exp, true);
   game.ui?.updateHud?.();
   return true;
@@ -1080,7 +1080,7 @@ export function startRiftExpedition(game, tier = 1, opts = {}) {
   }
   // #25 濒死/阵亡状态下严禁主动开启、重开或加入秘境自救（恢复仅归属正常救援或战败结算）
   if ((game.player.downed === true || !(Number(game.player.hp) > 0)) && !opts.allowWhileDowned) {
-    game.toast?.('⚠️ 濒死重伤状态无法开启上古秘境，请等待救援或战败结算！', 'warn');
+    game.toast?.('濒死重伤状态无法开启上古秘境，请等待救援或战败结算！', 'warn');
     return { ok: false, reason: 'player_downed', message: '濒死状态下无法开启秘境' };
   }
   if (game.activeLayer === 'siege' && !opts.force) {
@@ -1412,7 +1412,7 @@ export function exitRiftExpedition(game, reason = 'manual') {
   const isDefeatSettlement = reason === 'defeated' || reason === 'death';
   // #25 濒死状态下严禁通过手动撤离秘境白嫖回血自救（仅允许显式战败结算或正常队友救援）
   if (!isDefeatSettlement && game.player && (game.player.downed === true || !(Number(game.player.hp) > 0))) {
-    game.toast?.('⚠️ 濒死重伤状态无法主动撤离秘境，请等待救援或战败结算！', 'warn');
+    game.toast?.('濒死重伤状态无法主动撤离秘境，请等待救援或战败结算！', 'warn');
     return { ok: false, reason: 'player_downed', message: '濒死状态下无法主动撤离秘境' };
   }
 
@@ -1503,9 +1503,9 @@ export function exitRiftExpedition(game, reason = 'manual') {
 
   if (wasActive) {
     if (reason === 'defeated' || reason === 'death') {
-      game.toast?.('🌀 秘境护符发动！已安全传回表世界原点，修整后再战！', 'warn');
+      game.toast?.('秘境护符发动！已安全传回表世界原点，修整后再战！', 'warn');
     } else if (reason === 'manual') {
-      game.toast?.('🌀 已撤出上古秘境并安全返回表世界原点。', 'info');
+      game.toast?.('已撤出上古秘境并安全返回表世界原点。', 'info');
     }
   }
   game.ui?.updateHud?.();

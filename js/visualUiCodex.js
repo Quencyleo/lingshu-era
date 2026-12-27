@@ -320,7 +320,7 @@ export function renderGraphicalTechConstellation(ui, bodyEl) {
           <span class="v6-dock-era-tag">${ROMAN_NUMS[t.era] || ''} · ${ui._esc((ERAS[t.era] || ERAS[0]).name)}</span>
           <span class="v6-dock-bench-req ${info.hasBench ? 'ok' : 'lack'}">
             ${benchUrl ? `<img src="${benchUrl}" alt="" draggable="false" />` : ''}
-            需设施：${ui._esc(info.reqBench.name)}${info.hasBench ? (info.hasPoweredBench ? '（已就绪）' : '（待通电）') : '（尚未建造）'}
+            需设施：${ui._esc(info.reqBench.name)}${info.hasBench ? (info.hasPoweredBench ? '（已就绪）' : info.hasManualBench ? '（手工研习 78%）' : '（待通电）') : '（尚未建造）'}
           </span>
           ${reqNames.length ? `<span class="v6-dock-req-tag">前置：${ui._esc(reqNames.join(' + '))}</span>` : ''}
         </div>
