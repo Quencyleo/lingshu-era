@@ -1,5 +1,5 @@
 // 每件兵器各有固定锻法。战场投射、短暂印记和读秒不进入存档。
-import { EQUIPMENT } from './config.js';
+import { EQUIPMENT, ENEMY_TYPES, ITEMS, REALMS } from './config.js';
 import { invitationProgress } from './duelTrials.js';
 import { registerNetCommand, dispatchNetCommand } from './coreRegistry.js';
 import { registerModuleState } from './saveMigrator.js';
@@ -101,4 +101,25 @@ registerNetCommand('armory:temper',{
 
 export function temperWeapon(game,id) {
   return dispatchNetCommand(game,'armory:temper',{id});
+}
+
+// 只在悬停时读配方。旧存档与共享落物可缺少来源，不能凭材料名猜击杀者。
+export function trophyHint(game,drop) {
+  const id=drop?.itemId, item=ITEMS[id];
+  if (!item?.name) return null;
+  const origin=ENEMY_TYPES[drop.trophySource]?.name?.replace(/^【[^】]+】/,'');
+  const title=item.name+' ×'+drop.qty+(origin?'  ·  '+origin:'');
+  let line='';
+  if (item.isBossCore) {
+    const weapon=temperingSource(item.bossId), eq=EQUIPMENT.weapons[weapon], temper=ALL_TEMPERINGS[weapon];
+    if (eq?.cost?.[id] && temper?.cost?.[id]) {
+      if (!game.ownedEquip?.includes(weapon)) line='武库铸造 '+eq.name+'  ·  需 '+eq.cost[id]+' 核';
+      else if (!isTempered(game,weapon)) line=eq.name+'  ·  锻印「'+temper.title+'」需 '+temper.cost[id]+' 核';
+      else line=eq.name+'  ·  已锻印，可留作突破';
+    }
+  } else if (item.cat==='scroll') {
+    line=(REALMS[item.reqRealm]?.name || '功法')+'  ·  灵气 '+item.qiCost+'  ·  冷却 '+item.cd+' 秒';
+  } else if (id==='void_pearl') line='法宝淬炼  ·  灵珠祈运';
+  else if (drop.meta?.combat) line='战利品  ·  队伍共享，先拾先得';
+  return {title,line};
 }

@@ -9,7 +9,7 @@ import { packSummon, restoreSummon } from './duelTrials.js';
 //   5. 提供 <128KB 紧凑增量全量快照序列化与无损客机水合 (host_snapshot) 及房主迁移无缝接管
 
 import * as CoreRegistry from './coreRegistry.js';
-import { canPocketAccept, receiveToPocket, isPlayerNearStorage, reconcilePocketAndStorage } from './coreOverhaul.js';
+import { canPocketAccept, receiveToPocket, isPlayerNearStorage, reconcilePocketAndStorage, spendPersonalGoods } from './coreOverhaul.js';
 import { emitGameEvent, STANDARD_GAME_EVENTS } from './eventBus.js';
 import * as WorldMod from './world.js';
 import * as EntitiesMod from './entities.js';
@@ -1266,13 +1266,15 @@ function registerBuiltInNetCommands() {
       const cost = { [p.foodId]: 1 };
       if (ctx.isRemoteGuest && !CoreRegistry.matchesGuestEscrow(p, cost)) return { ok: false, reason: 'missing_food' };
       if (b.tamed) {
-        if (!ctx.isRemoteGuest && !debitLocalInventory(game, p.foodId, 1).ok) return { ok: false, reason: 'no_food' };
+        if (!ctx.isRemoteGuest && !spendPersonalGoods(game, cost)) return { ok: false, reason: 'no_food' };
         b.hp = Math.min(b.maxHp, b.hp + 45);
         b.hunger = Math.min(100, (b.hunger ?? 70) + 35);
         Ranching.onHandFed(game,b);
         return { ok: true };
       }
-      const feed = () => EntitiesMod.feedOrTameBeast(game, b, 50, true, { foodId: p.foodId });
+      const feed = () => EntitiesMod.feedOrTameBeast(game, b, 50, true, {
+        foodId: p.foodId, isolatedFood: ctx.isRemoteGuest === true,
+      });
       if (!ctx.isRemoteGuest) return feed();
       if (b.tameMode === 'knockout' && !b.knockedOut) return { ok: false, reason: 'must_knockout_first' };
       return runWithIsolatedWallet(game, p._escrowSummary, feed, { isolatePlayer: true, actorLayer: 'surface' }).res;
@@ -2544,6 +2546,7 @@ function registerBuiltInSyncChannels() {
             markedForHunt: Boolean(b.markedForHunt),
             penMarkerKey: b.penMarkerKey || null,
             pose: Ranching.animalActivity(b),
+          stock: Ranching.packStock(b),
             x: Math.round(Number(b.x || 0)),
             y: Math.round(Number(b.y || 0)),
             hp: Math.round(Number(b.hp || 0)),
@@ -2634,6 +2637,7 @@ function registerBuiltInSyncChannels() {
           local.markedForHunt = Boolean(sb.markedForHunt);
           local.penMarkerKey = typeof sb.penMarkerKey === 'string' ? sb.penMarkerKey : null;
           local._pastureAction = Ranching.animalActivity(sb.pose);
+          Ranching.readStock(local,sb.stock);
           if (Number.isFinite(Number(sb.hp))) local.hp = Number(sb.hp);
         }
         if (data.fullHerd === true) {
@@ -3073,6 +3077,12 @@ function packCompactBuilding(b) {
     }
   }
   if (b.hostile) out.hostile = true;
+  if (b.townOwned) out.townOwned = true;
+  if (b.id==='arrow_turret' && !b.hostile && !b.townOwned) {
+    if (Number.isSafeInteger(b.boltStock) && b.boltStock>0) out.boltStock=Math.min(12,b.boltStock);
+    if (Number.isSafeInteger(b.boltFacing)) out.boltFacing=b.boltFacing & 7;
+    if (b.cd>0) out.cd=Math.min(1.25,Math.ceil(b.cd*20)/20);
+  }
   if (Number.isInteger(b.bWidth) && b.bWidth > 1) out.bWidth = b.bWidth;
   if (Number.isInteger(b.bHeight) && b.bHeight > 1) out.bHeight = b.bHeight;
   if (Number.isInteger(b.recipeIdx) && b.recipeIdx >= 0) out.recipeIdx = b.recipeIdx;

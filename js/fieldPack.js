@@ -1,8 +1,8 @@
 // 远行整备。行囊和仓存是同一个人的两处货位，整备只改位置，不会增减总库存或改写品质账。
 import { ITEMS } from './config.js';
 import { registerModuleState } from './saveMigrator.js';
-import { registerNetCommand, dispatchNetCommand } from './coreRegistry.js';
-import { ensureCoreOverhaulState, getPocketUsage, getWarehouseCapacity, isPlayerNearStorage } from './coreOverhaul.js';
+import { registerNetCommand, dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
+import { ensureCoreOverhaulState, getPocketUsage, getWarehouseCapacity, isPlayerNearStorage, moveCargo } from './coreOverhaul.js';
 
 const kits=Object.freeze({
   field:['开荒',{seed_rice:6,seed_lingzhi:3,wood:10,stone:4,bandage:2,ration:1}],
@@ -23,8 +23,57 @@ function clean(raw) {
 }
 registerModuleState('field_pack',{
   version:1,defaultState:()=>({list:{}}),
-  serialize:g=>({list:clean(g.fieldPack)}),
-  hydrate(g,data){g.fieldPack=clean(data?.list);},
+  serialize:g=>({list:clean(g.fieldPack),campShare:g.campShare===true}),
+  hydrate(g,data){g.fieldPack=clean(data?.list);g.campShare=data?.campShare===true;unloading.delete(g);},
+},{source:'fieldPack'});
+
+// 首次交粮按留用线入仓。主动取出的货物在下次离营前保留，之后只交付新收获。
+const unloading=new WeakMap();
+export const CAMP_RESERVE=Object.freeze({rice:6,bandage:2,cyberwheat:3,seed_rice:2,seed_cyberwheat:2});
+const cargo=Object.keys(CAMP_RESERVE);
+export function handInAtCamp(g,dt) {
+  if(!g?.campShare || !hasSimulationAuthority(g) || !g.coreOverhaul || !g.inv)return 0;
+  if(g.activeLayer!=='surface' || !g.worlds?.surface || !g.player || g.player.downed || g.player.hp<=0){
+    unloading.delete(g);return 0;
+  }
+  let rec=unloading.get(g);
+  if(!rec)unloading.set(g,rec={rest:0,arrived:false,held:{},total:{},owed:{}});
+  rec.rest-=dt;
+  if(rec.rest>0)return 0;
+  rec.rest=1.5;
+  if(!isPlayerNearStorage(g).ok){rec.arrived=false;return 0;}
+  const pocket=g.coreOverhaul.pocket;
+  let units=0;
+  const tags=[];
+  for(const id of cargo) {
+    const amount=pocket[id]||0;
+    const reserve=Math.max(CAMP_RESERVE[id],g.fieldPack?.[id]||0);
+    const extra=Math.max(0,amount-reserve);
+    const gain=Math.max(0,Math.min(amount-(rec.held[id]||0),(g.inv[id]||0)-(rec.total[id]||0)));
+    const due=rec.arrived?Math.min(extra,(rec.owed[id]||0)+gain):extra;
+    const n=due>0?moveCargo(g,{itemId:id,direction:'to_warehouse',qty:due}).moved||0:0;
+    rec.held[id]=pocket[id]||0;
+    rec.total[id]=g.inv[id]||0;
+    rec.owed[id]=due-n;
+    if(n){units+=n;tags.push(ITEMS[id].name+' ×'+n);}
+  }
+  if(units){
+    g.syncBackpack?.();
+    if(!rec.arrived || units>=8)g.addLog?.('回营交仓 · '+tags.join('，'),'good');
+    g.spawnFloat?.(g.player.x,g.player.y-34,'入仓 +'+units,'#b2f2b1');
+  }
+  rec.arrived=true;
+  return units;
+}
+registerNetCommand('pouch:camp_share',{
+  actorLocal:true,allowWhilePaused:true,
+  executeHost(g,p){
+    if(!hasSimulationAuthority(g))return {ok:false,reason:'host_only'};
+    if(typeof p?.on!=='boolean'||p.on===!!g.campShare)return {ok:false,reason:'changed'};
+    g.campShare=p.on;
+    unloading.delete(g);
+    return {ok:true,moved:handInAtCamp(g,0)};
+  },
 },{source:'fieldPack'});
 
 export function previewPack(g,key) {

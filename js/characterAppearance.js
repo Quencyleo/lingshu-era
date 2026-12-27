@@ -7,6 +7,8 @@
 
 import * as CoreRegistry from './coreRegistry.js';
 import { createSurface, MAT } from './pixelKernel.js';
+import { companionId, companionPerson, paintCompanion } from './companionArt.js';
+import { DUTY_IDS, dutyMetrics, paintDuty } from './dutyArt.js';
 
 // ───────────────────────── 哈希、随机与色彩工具 ─────────────────────────
 function hash32(str) {
@@ -394,7 +396,9 @@ for (const [kit, outfit, roles] of [
   for (const role of roles.split(' ')) TRADES.set(role, { kit, outfitIdx });
 }
 
-function characterDetails(entity) {
+function characterDetails(entity,pose=0) {
+  const figure=companionId(entity);
+  if (figure) return {kit:'',stage:figure==='shen_wanshan'?1:0,figure,pose:pose&3,key:figure+'_'+(pose&3)};
   const role = entity?.role;
   const disciple = role === 'worker' || role === 'soldier' || entity?.adulthoodId;
   const resident = entity?.townId && role === 'citizen';
@@ -548,6 +552,11 @@ export function ensureEntityAppearance(entity, hints = null) {
       ap.lineage = LINEAGES[linIdx].id;
     }
     return ap;
+  }
+  const figure=companionId(entity);
+  if (figure && !entity.appearance) {
+    entity.appearance=normalizeAppearance(companionPerson(figure).appearance);
+    return entity.appearance;
   }
   const selected = convertAppearance(entity.appearance);
   const legacyLin = selected.lineage || entity.lineage;
@@ -4945,6 +4954,7 @@ function renderPortraitSurface128(ap, dir, details, pose = null) {
     else if (part === T_SKIN || part === T_NECK || part === T_HAIRF || part === T_HAIRB) surface.mat[i] = MAT.ORGANIC;
     else if (part === T_WEAPON) surface.mat[i] = MAT.METAL;
   }
+  if (details.figure) paintCompanion(surface,details.figure,d,0);
   surface.finish(CHARACTER_FINISH);
   return surface;
 }
@@ -5021,6 +5031,10 @@ class ChibiCanvas64 {
   p(x, y, c, tag = 0, a = 1) {
     x = Math.round(x); y = Math.round(y);
     if (!c || a <= 0 || x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    if (this.leanRows) {
+      x+=this.leanRows[y];
+      if (x<0 || x>=this.w) return;
+    }
     const [r, g, b] = rgb(c);
     const idx = y * this.w + x, i = idx * 4;
     if (a >= 0.999 || this.d[i + 3] === 0) {
@@ -5086,6 +5100,7 @@ class ChibiCanvas64 {
   }
   tagAt(x, y) {
     x = Math.round(x); y = Math.round(y);
+    if (this.leanRows) x+=this.leanRows[y]||0;
     return (x < 0 || y < 0 || x >= this.w || y >= this.h) ? 0 : this.t[y * this.w + x];
   }
 
@@ -5316,10 +5331,8 @@ function getChibi64Metrics(P, wf) {
   const hemY = (m.grandSleeve ? 70 : m.athleticWrap ? 67 : 69) + bob;
   const bootY = 73;
 
-  return {
-    ...m, w4, bob, sway, face,
-    headY, chinY, bodyTop, waistY, hemY, bootY,
-  };
+  const metrics={...m,w4,bob,sway,face,headY,chinY,bodyTop,waistY,hemY,bootY};
+  return P.duty ? dutyMetrics(metrics,P.duty,P.dutyFrame) : metrics;
 }
 
 // ── 64×80 连贯像素团簇：太虚羽裔青鸾耳翼（零 1px 锯齿鱼刺！） ──
@@ -5455,6 +5468,7 @@ function drawChibiTail64(B, P, M, dir) {
 
 // ── 64×80 曲线垂落宋韵广袖与圆润小手（自带分部标签 C_SLEEVE，自动生成内折痕！） ──
 function drawChibiSleeveSouth64(B, P, M, side, isBack = false) {
+  if (P.duty) return;
   const { robe, trim, inner, bronze, iron, lin, outDef, sk, porcelain } = P;
   const { bodyTop, hwSh, slR, slLen, w4, grandSleeve, athleticWrap, mechJoints } = M;
   const CX = 31.5;
@@ -5504,6 +5518,7 @@ function drawChibiSleeveSouth64(B, P, M, side, isBack = false) {
 }
 
 function drawChibiSleeveSide34_64(B, P, M, dir, isFarArm = false) {
+  if (P.duty) return;
   const { robe, trim, inner, bronze, iron, lin, outDef, sk, porcelain } = P;
   const { bodyTop, slR, slLen, w4, grandSleeve, athleticWrap, mechJoints } = M;
   const CX = 31.5;
@@ -7406,10 +7421,12 @@ function finishChibi64x80(B, P) {
       if (fall < 35) blendPx(idx, warm, fall < 27 ? 0.23 : 0.09);
       else if (fall > 45) blendPx(idx, deepAnchor, fall > 60 ? 0.20 : 0.11);
     }
+    // 斜向工具和背带已有材质高光，边缘只取柔光，避免把每一级阶梯都打成亮点。
+    const narrow=P.duty && (tags[idx]===C_BACK || tags[idx]===C_HAIRF || tags[idx]===C_BOOT || tags[idx]>=80);
     if (eL || (eU && (x === 0 || y === 0 || src[(idx - w - 1) * 4 + 3] < 20))) {
-      blendPx(idx, rimCol, 0.40);
+      blendPx(idx, rimCol, narrow ? .14 : .40);
     } else if (eR || eD) {
-      blendPx(idx, deepAnchor, 0.28);
+      blendPx(idx, deepAnchor, narrow ? .10 : .28);
     }
   }
 
@@ -7444,6 +7461,27 @@ function renderChibiSurface64x80(ap, wf, dir, wKind, details) {
   const d = normalizeDir(dir);
   const w4 = wf ? (wf & 3) : 0;
   const B = new ChibiCanvas64(MAP_SPRITE_W, MAP_SPRITE_H);
+  const job=details.duty;
+  const before=job && d==='north' && job!=='bundle' && job!=='crate';
+  let dutyBody;
+  if (job) {
+    P.kit='';
+    P.duty=job;
+    P.dutyFrame=details.dutyFrame;
+    wKind='none';
+    if (job==='rest') P.eyeDef={...P.eyeDef,id:'zen'};
+    dutyBody=getChibi64Metrics(P,w4);
+    const side=d==='east'?1:d==='west'?-1:0;
+    if (side && dutyBody.lean) {
+      // 头颈随肩前探，腰部以下重心不动。手臂握点另外按肘关节求取。
+      const { bodyTop,waistY,lean }=dutyBody;
+      B.leanRows=Int8Array.from({length:B.h},(_,y)=>
+        side*Math.round(lean*Math.max(0,Math.min(1,(waistY-y)/(waistY-bodyTop)))));
+    }
+    if (job==='crate') B.surface.cargoSlot={x:32+7*side,y:Math.min(64,dutyBody.waistY+8)-5};
+
+    if (before) paintDuty(B.surface,P,dutyBody,d,job,P.dutyFrame);
+  }
   if (d === 'north') drawChibiNorth64(B, P, w4, wKind);
   else if (d === 'east' || d === 'west') drawChibiSide34_64(B, P, w4, wKind, d);
   else drawChibiSouth64(B, P, w4, wKind);
@@ -7452,6 +7490,8 @@ function renderChibiSurface64x80(ap, wf, dir, wKind, details) {
     drawAgeMarks(B, P, d, M);
     drawHeadOrnament(B, P, d, M);
   }
+  if (details.figure) paintCompanion(B.surface,details.figure,d,details.pose,getChibi64Metrics(P,w4),wKind!=='none'||!!job);
+  if (job && !before) paintDuty(B.surface,P,dutyBody,d,job,P.dutyFrame);
   finishChibi64x80(B, P);
   const surface = B.surface;
   for (let i = 0; i < surface.len; i++) {
@@ -7464,6 +7504,12 @@ function renderChibiSurface64x80(ap, wf, dir, wKind, details) {
   return surface;
 }
 
+function dutyMapDetails(entity,pose,duty,phase) {
+  const details=characterDetails(entity,pose);
+  if (!duty || !DUTY_IDS.includes(duty)) return details;
+  return {...details,duty,dutyFrame:phase&3,key:details.key+'_'+duty+'_'+(phase&3)};
+}
+
 const _mapSpriteCache = new Map();
 const MAX_MAP_CACHE = 1280;
 
@@ -7473,7 +7519,7 @@ export function getCharacterMapSprite(entity, walkFrame = 0, opts = null) {
   const wf = walkFrame ? (walkFrame & 3) : 0;
   const dir = normalizeDir(opts?.dir || entity?.facingDir || 'south');
   const wKind = opts?.weaponKind || resolveWeaponVisualKind(entity);
-  const details = characterDetails(entity);
+  const details = dutyMapDetails(entity,opts?.companionPose,opts?.duty,opts?.dutyFrame);
   const cacheKey = makeKey(ap, `m64x80_${wf}_${dir}_${wKind}_${details.key}`);
   const hit = _mapSpriteCache.get(cacheKey);
   if (hit) return hit;
@@ -7485,7 +7531,8 @@ export function getCharacterMapSprite(entity, walkFrame = 0, opts = null) {
   c.hdScale = 2;
   const ctx = c.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  const { rgba } = renderChibiSurface64x80(ap, wf, dir, wKind, details);
+  const { rgba,cargoSlot } = renderChibiSurface64x80(ap, wf, dir, wKind, details);
+  if (cargoSlot) c.cargoSlot=cargoSlot;
   ctx.putImageData(new ImageData(rgba, W, H), 0, 0);
 
   if (_mapSpriteCache.size >= MAX_MAP_CACHE) {
@@ -7503,13 +7550,13 @@ export function renderAppearanceRgbaForTest(entity, kind = 'portrait', dir = 'so
   return renderAppearanceSurface(entity, kind, dir, walkFrame).rgba;
 }
 
-export function renderAppearanceSurface(entity, kind = 'portrait', dir = 'south', walkFrame = 0) {
+export function renderAppearanceSurface(entity, kind = 'portrait', dir = 'south', walkFrame = 0, pose = 0, duty = '', phase = 0) {
   const ap = ensureEntityAppearance(entity);
   const d = normalizeDir(dir || entity?.facingDir || 'south');
   if (kind === 'map') {
     const wf = walkFrame ? (walkFrame & 3) : 0;
     const wKind = resolveWeaponVisualKind(entity);
-    return renderChibiSurface64x80(ap, wf, d, wKind, characterDetails(entity));
+    return renderChibiSurface64x80(ap, wf, d, wKind, dutyMapDetails(entity,pose,duty,phase));
   }
   return renderPortraitSurface128(ap, d, characterDetails(entity));
 }

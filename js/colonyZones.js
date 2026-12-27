@@ -19,6 +19,8 @@ import { canLog } from './forestry.js';
 import * as WorldMod from './world.js';
 import { discipleSeed, needsIrrigation, harvestFits } from './farming.js';
 import { serveHomeMeal } from './kitchen.js';
+import { foodWeak, stepFoodStress, watchProvisioning } from './grainRelief.js';
+export { foodWeak };
 import {
   getStockpilePriority,
   isTargetReservedByOther,
@@ -939,7 +941,21 @@ export function ensureDiscipleNeeds(d) {
   return d.needs;
 }
 
-function scanColonyShelterInfo(game, d) {
+// 每步只采样一次公共设施，房间、阵法、营火距离仍逐人判断。
+function shelterSites(world) {
+  const sites={quarters:false,palace:false,fires:[]};
+  if(!(world?._buildingCoords instanceof Set))return sites;
+  WorldMod.forEachBuildingTile(world,t=>{
+    const b=t.building;
+    if(!b || b.townOwned || b.isPart || b.isSubTile || b.blueprint || b.isBlueprint ||
+      b.hostile || b.dormant || !(b.hp>0))return;
+    if(b.id==='bed_house'||b.id==='house'||b.id==='disciple_quarters'||b.id==='bed')sites.quarters=true;
+    if(b.id==='sect_palace')sites.palace=true;
+    if(b.id==='campfire'||b.id==='spirit_lamp'||b.id==='tea_table')sites.fires.push(t);
+  });
+  return sites;
+}
+function scanColonyShelterInfo(game, d, shared) {
   const world = getSurfaceWorld(game);
   let inEnclosedBedroom = false;
   let inAnyRoom = false;
@@ -965,20 +981,11 @@ function scanColonyShelterInfo(game, d) {
       if (arr) inSpiritArray = true;
     } catch (_) {}
 
-    const coords = world._buildingCoords;
-    if (coords && typeof coords[Symbol.iterator] === 'function') {
-      for (const key of coords) {
-        const pt = parseTileKey(key);
-        if (!pt) continue;
-        const t = getWorldTileSafe(world, pt.tx, pt.ty);
-        const b = t?.building;
-        if (!b || b.blueprint || b.isBlueprint || b.hostile || !(Number(b.hp) > 0)) continue;
-        if (b.id === 'house' || b.id === 'disciple_quarters' || b.id === 'bed') hasWarmQuarters = true;
-        if (b.id === 'sect_palace') hasSectPalace = true;
-        if (b.id === 'campfire' || b.id === 'spirit_lamp' || b.id === 'tea_table') {
-          if (Math.hypot(pt.tx - tx, pt.ty - ty) <= 7) nearCampfire = true;
-        }
-      }
+    const sites=shared||shelterSites(world);
+    hasWarmQuarters ||= sites.quarters;
+    hasSectPalace=sites.palace;
+    for(const fire of sites.fires)if((fire.x-tx)**2+(fire.y-ty)**2<=49){
+      nearCampfire=true;break;
     }
   }
 
@@ -1105,6 +1112,7 @@ export function stepColonyNeedsAndMood(game, dt, opts = {}) {
   const sectCenter = getSectCenterPx(game);
   const surfaceEnemies = Array.isArray(game.enemies?.surface) ? game.enemies.surface : [];
 
+  let sharedShelters;
   const summary = {
     updated: 0,
     inspirationsTriggered: [],
@@ -1117,7 +1125,7 @@ export function stepColonyNeedsAndMood(game, dt, opts = {}) {
 
     ensureDisciplePriorities(d);
     const needs = ensureDiscipleNeeds(d);
-    const env = scanColonyShelterInfo(game, d);
+    const env = scanColonyShelterInfo(game,d,sharedShelters??=shelterSites(getSurfaceWorld(game)));
 
     // 1. 递减冷却与灵感/释怀倒计时
     if (d.inspirationCd > 0) d.inspirationCd = Math.max(0, d.inspirationCd - dt);
@@ -1135,11 +1143,13 @@ export function stepColonyNeedsAndMood(game, dt, opts = {}) {
       : 1.0;
     const isWorking = !isNight && !d.mentalState?.active && (d.drafted || d.activeZoneTask || d.state === '劳作中');
 
+    const beforeFood=needs.hunger;
     needs.hunger = clamp(needs.hunger - dt * 0.28 * hungerMult, 0, 100);
     if (!opts.disableAutoEat && (needs.hunger<=28 || (game.kitchen?.diet==='nursing' && needs.hunger<=54))) {
       serveHomeMeal(game,d);
     }
     d.hunger = needs.hunger;
+    stepFoodStress(game,d,dt,beforeFood,.28*hungerMult);
 
     if (isNight || env.inEnclosedBedroom || d.mentalState?.active) {
       needs.rest = clamp(needs.rest + dt * (env.inEnclosedBedroom ? 2.6 : 1.6), 0, 100);
@@ -1170,6 +1180,7 @@ export function stepColonyNeedsAndMood(game, dt, opts = {}) {
       && !d.mentalState?.active
       && d.inspirationCd <= 0
       && d.mood >= 85
+      && !foodWeak(game,d)
     ) {
       const chance = clamp(dt * 0.015, 0, 0.35);
       if (opts.forceInspiration || rng() < chance) {
@@ -1249,6 +1260,7 @@ export function stepColonyNeedsAndMood(game, dt, opts = {}) {
     }
   }
 
+  watchProvisioning(game,dt);
   return summary;
 }
 

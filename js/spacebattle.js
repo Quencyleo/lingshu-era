@@ -19,7 +19,7 @@ import { renderOrbitSky } from './orbitArt.js';
 import * as SpaceOps from './spaceOperations.js';
 import * as Front from './spaceFront.js';
 import * as Fleet from './spaceFleet.js';
-import { drawFittedHull, drawCommandVessel, drawFleetRound } from './spaceFleetArt.js';
+import { drawFittedHull, drawCommandVessel, drawFleetRound, gunBadge, drawAim } from './spaceFleetArt.js';
 import { renderFront, frontRadar, frontSprite, swordBadge } from './spaceFrontArt.js';
 import { storageRoom } from './coreOverhaul.js';
 import { getCharacterMapSprite } from './characterAppearance.js';
@@ -2695,11 +2695,12 @@ function mountSpaceBattleHud(game, sb) {
     if (key==='Lmb' && sb.flagship?.helm) {
       const spec=sb.flagship.helm.spec;
       label.textContent=spec.fire;
-      btn.title=spec.hint;
+      btn.title=spec.hint+(spec.velocity?' 蓝菱形指示直射提前量。':' 金框指示锁定目标。');
     }
     if (key==='G') label.appendChild(btn.querySelector('#sbCostG'));
     label.dataset.tip=btn.title;
-    const glyph = (sb.bodyFlight && swordBadge(key)) || commandInsignia(key);
+    const glyph = (key==='Lmb' && sb.flagship?.helm && gunBadge(sb.flagship.helm.id))
+      || (sb.bodyFlight && swordBadge(key)) || commandInsignia(key);
     glyph.setAttribute('aria-hidden', 'true');
     btn.setAttribute('aria-label', label.textContent+' · '+btn.title);
     btn.removeAttribute('title');
@@ -4411,6 +4412,8 @@ export function handleSpaceBattleMouse(game, type, sx, sy, button = 0) {
       sb.mouseScreenX = sx;
       sb.mouseScreenY = sy;
     }
+    sb.mouseWorldX=sb.camera.x-(canvas?.width || window.innerWidth || 1280)*.5+sb.mouseScreenX;
+    sb.mouseWorldY=sb.camera.y-(canvas?.height || window.innerHeight || 720)*.5+sb.mouseScreenY;
     sb._mouseViaHandler = true;
   }
 
@@ -4797,10 +4800,9 @@ export function handleCoopSpaceMessage(game, kind, msg = {}) {
 
   const sb = isSpaceBattleActive(game) ? game.spaceBattle : null;
   if (!sb || !sb.coop) return false;
-  if (payload.battleId && String(payload.battleId) !== String(sb.coop.battleId)) return false;
-
-  if ((kind==='space_sync' || kind==='space_victory') && Front.frontRoute(sb.coop.targetName) &&
-      (!senderId || senderId!==sb.coop.hostId || payload.battleId!==sb.coop.battleId)) return false;
+  if (!senderId || !payload.battleId || String(payload.battleId)!==sb.coop.battleId) return false;
+  if ((kind==='space_sync' || kind==='space_victory') && senderId!==sb.coop.hostId) return false;
+  if (kind==='space_fire' && sb.coop.isRunHost && !sb.coop.joinedPeers.has(senderId)) return false;
 
   if (kind === 'space_join') {
     if (!senderId || senderId === selfId) return false;
@@ -4840,6 +4842,7 @@ export function handleCoopSpaceMessage(game, kind, msg = {}) {
       sb.coop.isRunHost = true;
       sb.coop.role = 'flagship';
       sb.coop.hostId = selfId;
+      for (const id of sb.coop.remoteShips.keys()) sb.coop.joinedPeers.add(id);
       sb.flagship.isCoopWingman = false;
       game.toast?.('[联机星战] 原舰队统帅已撤离，由你接任主旗舰指挥！', 'info');
       _broadcastSpaceSync(game, sb);
@@ -5152,6 +5155,8 @@ export function updateSpaceBattle(game, rawDt = 0.016) {
   // 同步鼠标屏幕坐标与世界坐标（兼容 game.mouse 自动同步 + 手柄右摇杆 360° 精准瞄准）
   const W = game.canvas?.width || window.innerWidth || 1280;
   const H = game.canvas?.height || window.innerHeight || 720;
+  sb.viewportW=W;
+  sb.viewportH=H;
   if (!sb._mouseViaHandler && game.mouse) {
     sb.mouseScreenX = game.mouse.x || W * 0.65;
     sb.mouseScreenY = game.mouse.y || H * 0.5;
@@ -5833,7 +5838,7 @@ function updateFlagship(game, sb, dt) {
     sb.doctrineAutoFoldTimer -= dt;
     if (sb.doctrineAutoFoldTimer <= 0) sb.doctrineBarOpen = false;
   }
-  if (f.fireCd > 0) f.fireCd -= dt;
+  if (f.fireCd>0 || f.helm) f.fireCd-=dt;
   if (f.dashCd > 0) f.dashCd = Math.max(0, f.dashCd - dt * cdRate);
   if (f.qCd > 0) f.qCd = Math.max(0, f.qCd - dt * cdRate);
   if (f.eCd > 0) f.eCd = Math.max(0, f.eCd - dt * cdRate);
@@ -5965,10 +5970,15 @@ function updateFlagship(game, sb, dt) {
 
   // 持续按住左键或手柄 RT/A 开火
   const holdingFire = sb.mouseDown || sb.gpFiring || (!!game.mouse?.down && !sb._mouseViaHandler);
-  if (f.helm) Fleet.trackHelm(sb,dt,holdingFire);
-  if (holdingFire && f.starBeam.state !== 'firing') {
-    fireFlagshipSalvo(game, sb);
-  }
+  const primaryActive=holdingFire && f.starBeam.state!=='firing';
+  if (f.helm) {
+    Fleet.trackHelm(sb,dt,primaryActive);
+    // 叠加反应堆与法则时，单帧可能越过数次短冷却。松手或蓄力后不积压齐射。
+    if (primaryActive) {
+      for (let i=0; i<8 && f.fireCd < -1e-8; i++) fireFlagshipSalvo(game,sb);
+      if (f.fireCd<0) f.fireCd=0;
+    }
+  } else if (primaryActive) fireFlagshipSalvo(game,sb);
 
   // 更新 Q 键「太初歼星主炮」状态机
   updateStarBeam(game, sb, dt);
@@ -5981,7 +5991,8 @@ function fireFlagshipSalvo(game, sb) {
   const lawCdMult = clamp(sb.cosmicLaws?.effects?.cdMult || 1.0, 0.5, 1.5);
   const atkSpdMult = clamp((sb.factionMods?.atkSpeedMult || 1.0) * (sb.orbitalShipMods?.reactorCdSpeed || 1.0), 0.6, 3.0);
   const period=(f.helm?.spec.period || 0.12)*lawCdMult/atkSpdMult;
-  f.fireCd = f.helm ? Math.max(.001,period+Math.min(0,f.fireCd)) : Number(period.toFixed(4));
+  f.primaryPeriod=period;
+  f.fireCd = f.helm ? period+Math.min(0,f.fireCd) : Number(period.toFixed(4));
   f.shotCounter++;
 
   const cos = Math.cos(f.angle), sin = Math.sin(f.angle);
@@ -6274,7 +6285,7 @@ function fireEscortVolley(sb, ship, aim) {
     const side = type === 'pulse' ? offset * 12 : 0;
     const boost = type === 'lance' || type === 'torpedo' ? sb.cosmicLaws?.effects?.heavyDmgMult || 1 : 1;
     sb.projectiles.push({
-      team: 'ally', kind, sourceShip: ship.shipId, art:type==='blades'?null:type,
+      team: 'ally', kind, sourceShip: ship.shipId, art:type==='blades'?null:type==='aegis'?'echo':type,
       x: ship.x + Math.cos(a) * 18 - Math.sin(aim) * side, y: ship.y + Math.sin(a) * 18 + Math.cos(aim) * side,
       vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, spd: speed, angle: a, homing,
       dmg: Math.max(1, Math.round(ship.dmg * boost / shots)), life: homing ? 2.9 : 1.25,
@@ -7664,7 +7675,7 @@ export function renderSpaceBattle(ctx, canvas, game) {
   renderOffscreenBossIndicator(ctx, W, H, sb, camLeft, camTop);
   SpaceOps.renderBearing(ctx,sb,camLeft,camTop,W,H);
   renderTacticalRadar(ctx, W, H, sb);
-  renderCrosshair(ctx, sb);
+  drawAim(ctx,sb);
   renderScreenPostFX(ctx, W, H, sb, game);
 
   ctx.restore();
@@ -7910,9 +7921,11 @@ function renderAlliedFleet(ctx, sb) {
     ctx.rotate(ship.angle);
 
     // 推进器光点
-    const flame = 4 + Math.sin(sb.elapsed * 32 + ship.orbitPhase) * 2.5;
-    ctx.fillStyle = ship.kind === 'qilin_wing' ? '#fde047' : '#38f9d7';
-    ctx.fillRect(-drawW * 0.46 - flame, -2, flame + 2, 4);
+    if (!custom) {
+      const flame=4+Math.sin(sb.elapsed*32+ship.orbitPhase)*2.5;
+      ctx.fillStyle=ship.kind==='qilin_wing'?'#fde047':'#38f9d7';
+      ctx.fillRect(-drawW*.46-flame,-2,flame+2,4);
+    }
 
     // 全舰齐射金色过载光环 或 工厂增援精英舰蓝金光环
     if (ship.alphaFlash > 0) {
@@ -7929,10 +7942,10 @@ function renderAlliedFleet(ctx, sb) {
       ctx.stroke();
     }
 
-    if (custom) drawFittedHull(ctx,ship.blueprintId,ship.mount,ship.hp/ship.maxHp,drawW,.62);
+    if (custom) drawFittedHull(ctx,ship.blueprintId,ship.mount,ship.hp/ship.maxHp,drawW,.62,ship.hitFlash);
     else ctx.drawImage(spr, -drawW / 2, -drawH / 2, drawW, drawH);
 
-    if (ship.hitFlash > 0) {
+    if (!custom && ship.hitFlash > 0) {
       ctx.globalAlpha = 0.65;
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-ship.radius, -ship.radius * 0.7, ship.radius * 2, ship.radius * 1.4);
@@ -8866,26 +8879,6 @@ function renderTacticalRadar(ctx, W, H, sb) {
   ctx.font = 'bold 9px "Microsoft YaHei", system-ui, sans-serif';
   ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
   ctx.fillText('深空战术星图', rx + 5, ry + 11);
-  ctx.restore();
-}
-
-function renderCrosshair(ctx, sb) {
-  const x = Math.round(sb.mouseScreenX);
-  const y = Math.round(sb.mouseScreenY);
-  const pulsing = sb.flagship.starBeam.state !== 'idle' ? 14 : 9;
-  ctx.save();
-  ctx.strokeStyle = sb.flagship.starBeam.state !== 'idle' ? '#fde047' : '#38f9d7';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(x, y, pulsing, 0, TWO_PI);
-  ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(x - 1, y - 1, 2, 2);
-  ctx.fillStyle = '#38f9d7';
-  ctx.fillRect(x - pulsing - 5, y - 1, 4, 2);
-  ctx.fillRect(x + pulsing + 1, y - 1, 4, 2);
-  ctx.fillRect(x - 1, y - pulsing - 5, 2, 4);
-  ctx.fillRect(x - 1, y + pulsing + 1, 2, 4);
   ctx.restore();
 }
 

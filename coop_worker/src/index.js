@@ -746,6 +746,7 @@ function sanitizeActionPayload(kind, raw) {
       killed: !!raw.killed,
       layer,
     };
+    if ((raw.scrollFire === 1 || raw.scrollFire === 2) && !out.killed) out.scrollFire = raw.scrollFire;
     if (worldSeed !== null) out.worldSeed = worldSeed;
     if (worldId) out.worldId = worldId;
     return out;
@@ -2399,6 +2400,13 @@ export class CoopRoom {
     if (!payload) return;
 
     // --- Protocol v3.5: 房主高频率无持久化广播（零 storage.put）---
+    if (actionKind === 'enemy_hit' && payload.scrollFire &&
+        (att.downed || !(att.hp > 0) || att.layer !== payload.layer ||
+        (payload.scrollFire === 2 && !(att.realm >= 4)) ||
+        (att.x - payload.x) ** 2 + (att.y - payload.y) ** 2 > 768 ** 2)) {
+      delete payload.scrollFire;
+    }
+
     if (actionKind === 'enemy_sync' || actionKind === 'raid_announce') {
       if (cachedMeta.hostId !== att.playerId) return;
       this._broadcast({
@@ -2792,7 +2800,7 @@ export class CoopRoom {
     if (actionKind === 'build' || actionKind === 'mine') {
       await this._withRoomMeta(att.roomCode, async (meta) => {
         const patchKey = `${actionKind}:${payload.layer}:${payload.tx},${payload.ty}`;
-        const seq = this._recordTilePatch(meta, { key: patchKey, kind: actionKind, layer: payload.layer, payload, ts: now });
+        const seq = this._recordTilePatch(meta, { key: patchKey, kind: actionKind, layer: payload.layer, payload, ts: now, byHost: meta.hostId === att.playerId });
         payload.patchSeq = seq;
         await this._saveRoomMeta(meta);
       });
@@ -2806,6 +2814,7 @@ export class CoopRoom {
           lastSeq = this._recordTilePatch(meta, {
             key: patchKey,
             kind: 'tile_mutate',
+            byHost: meta.hostId === att.playerId,
             layer: entry.layer,
             payload: entry,
             ts: now + i * 0.001,

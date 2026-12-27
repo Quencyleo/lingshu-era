@@ -318,7 +318,7 @@ export function renderFront(ctx,sb) {
       ring(ctx,p,26,'#07141dfe',6);
       ring(ctx,p,26,red,3,p.hp/snareHull(f.level));
       ring(ctx,p,34,gold,2+pulse,remain);
-      const msg='锁舰雷 '+p.eta.toFixed(1);
+      const msg='锁舰雷 '+(Math.max(1,Math.ceil(p.eta*10))/10).toFixed(1);
       ctx.lineWidth=3; ctx.strokeStyle='#07141d'; ctx.strokeText(msg,p.x,p.y+51);
       ctx.fillStyle=color; ctx.fillText(msg,p.x,p.y+51);
       continue;

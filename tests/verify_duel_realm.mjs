@@ -1,25 +1,10 @@
 import assert from 'node:assert/strict';
-import { field, tick, X,Y } from './duelFixture.mjs';
+import { scene, foe, fire, tick, X,Y } from './duelFixture.mjs';
 import * as Entities from '../js/entities.js';
 import { EQUIPMENT } from '../js/config.js';
 import { getRealmForm, tickRealm, formReadout } from '../js/duelRealm.js';
 import { cueFor } from '../js/duel.js';
 import * as Net from '../js/multiplayer.js';
-function scene(id,realm=7){
-  const g=field();
-  g.keys={}; g.controlMode="rpg"; g.difficulty='normal'; g.footprints=[]; g.era=5;g.world=g.worlds.surface;
-  Object.assign(g.player,{realm,weapon:id,chargeTime:0,dashCd:0,dashTrail:[],invuln:0,dashTimer:0,walkAnim:0,speedBuffTimer:0,relAtkCd:0,sanity:100});
-  g.ownedEquip.push(id);
-  g.inv.ammo=800;g.inv.battery=800;
-  return g;
-}
-function foe(g,x=90,y=0) {
-  const en=Entities.createEnemy('zombie',X+x,Y+y,1);
-  Object.assign(en,{hp:100000,maxHp:100000,stunTimer:40,speed:0});
-  g.enemies.surface.push(en);
-  return en;
-}
-function fire(g,x=X+96,y=Y) {g.player.atkCd=0;return Entities.playerAttack(g,x,y);}
 const effects = (g,key) => g.effects.filter(e=>e.type===key);
 const tags=['','realm_crescent','','realm_sky_bolt','realm_earth_shatter','','realm_chain_arc','realm_singularity'];
 function summary(g){

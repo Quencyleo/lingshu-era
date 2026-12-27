@@ -1,18 +1,20 @@
 // 山海狩猎与围栏畜牧。地形索引、牵引任务和实体引用只在运行期保留。
 import { BEAST_SPECIES, BUILDINGS, ITEMS, SEASONS, TILE_SIZE } from './config.js';
 import { CARCASS_BUTCHER_YIELDS } from './ranchCatalog.js';
-import { getTile, isTileSolid, markTileDirty } from './world.js';
+import { getTile, isTileSolid, markTileDirty, getSafeZoneCenter } from './world.js';
+import { surfacePath } from './animalTrails.js';
+import { DAY_SECONDS, PEN_CAP, BREED_FOOD, normalizeStock, nutrition, penCapacity, mateIn,
+  harvestPlan, gestation, rearing, broodSize, childCoat, STRAINS } from './herdLife.js';
 import { storageRoom, storedUnits, reconcilePocketAndStorage } from './coreOverhaul.js';
-import { hasSimulationAuthority } from './coreRegistry.js';
-import { consumeLedgerStock, ensureEconomyState, exchangeStock, recordProduction } from './farmEconomy.js';
-import { updatePastureAnimalProducts } from './artisanMachines.js';
+import { hasSimulationAuthority, registerNetCommand } from './coreRegistry.js';
+import { consumeLedgerStock, exchangeStock, recordProduction } from './farmEconomy.js';
+export { packStock, readStock } from './herdLife.js';
 import { createBeast, stepToDuty } from './entities.js';
 
 export const CARCASS_IDS = Object.freeze(['carcass_large', 'carcass_medium', 'carcass_small']);
 
 export const PEN_ANIMAL_SPECIES = Object.freeze(Object.keys(BEAST_SPECIES).filter(id => BEAST_SPECIES[id].penAnimal));
 export const MAX_PEN_TILES = 256;
-const PEN_CAP = 18;
 
 // 只广播视觉状态，取食、生产、行走和食槽库存仍由主机结算。
 const herdActions = new Set(['browse','feed','sleep','follow','sniff','watch','return','walk','flee','alert','graze','charge_windup']);
@@ -24,7 +26,6 @@ export function animalActivity(value) {
   const key=typeof value==='string'?value : value?.tamed ? value._pastureAction : value?._ecoState;
   return herdActions.has(key) ? key : '';
 }
-const DAY_SECONDS = 96;
 const DAILY_LIMIT = 12;
 const GRASS = new Set(['grass', 'meadow', 'forest_floor']);
 const FORBIDDEN = new Set(['water', 'deep_water', 'lava', 'lava_moat', 'poison_moat', 'cliff', 'void_space', 'ruin_wall']);
@@ -33,6 +34,7 @@ const DIRECTIONS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 const BUCKETS = ['adultM', 'adultF', 'juvenile'];
 const caches = new WeakMap();
 const ropes = new WeakMap();
+const journeys = new WeakMap();
 const fail = reason => ({ ok: false, reason });
 const validSpecies = id => typeof id === 'string' && Object.hasOwn(BEAST_SPECIES, id);
 const living = b => b && b.hp > 0 && !b.dead && !b.away && !b.onExpedition;
@@ -92,6 +94,7 @@ export function initBeastRanchFields(beast, opts = {}) {
   if (!beast.hostileRevenge) beast.revengeTimer = 0;
   beast.penMarkerKey = typeof (opts.penMarkerKey ?? beast.penMarkerKey) === 'string'
     ? (opts.penMarkerKey ?? beast.penMarkerKey) : null;
+  normalizeStock(beast,opts);
   return beast;
 }
 
@@ -111,7 +114,10 @@ function barrier(tile) {
 export function blocksAnimalAt(world, beast, tx, ty) {
   const tile = getTile(world, tx, ty, false);
   if (!tile) return true;
-  if (complete(tile.building) && BUILDINGS[tile.building.id]?.blocksAnimals) return true;
+  if (complete(tile.building) && BUILDINGS[tile.building.id]?.blocksAnimals) {
+    // Exit the current threshold even if a new order arrived mid-crossing.
+    return tileKey(beast) !== tx + ',' + ty && journeys.get(beast)?.passing !== tx + ',' + ty;
+  }
   return !!(beast.tamed && beast.penMarkerKey && barrier(tile));
 }
 
@@ -173,7 +179,7 @@ function countOccupants(game, ranch, cache) {
     if (host) b.penMarkerKey = pen?.key ?? null;
     if (!pen) continue;
     pen.occupants.push(b);
-    pen.nutritionDemand += BEAST_SPECIES[b.speciesId ?? b.species]?.nutritionNeed ?? 0;
+    pen.nutritionDemand += nutrition(b,cache.season);
   }
 }
 
@@ -184,11 +190,13 @@ export function computePenEnclosures(game, world = worldOf(game)) {
   cache.byMarker.clear();
   cache.byTile.clear();
   cache.boundaryKeys = new Set();
+  const shelters=[];
   ranch.pens = [];
   for (const key of world?._buildingCoords ?? []) {
     const comma = key.indexOf(',');
     const tile = getTile(world, Number(key.slice(0, comma)), Number(key.slice(comma + 1)), false);
     const marker = tile?.building;
+    if (marker?.id==='beast_pen' && complete(marker) && !marker.hostile) shelters.push(tile);
     if (marker?.id !== 'pen_marker' || !complete(marker) || marker.hostile) continue;
     // 同一片草场的多块牌共用一次结算，避免重复投料和繁殖。
     const shared = cache.byTile.get(key);
@@ -201,6 +209,9 @@ export function computePenEnclosures(game, world = worldOf(game)) {
     cache.byMarker.set(key, pen);
     for (const t of pen.boundary) cache.boundaryKeys.add(t.x + ',' + t.y);
     if (pen.enclosed) for (const k of pen.tileKeys) cache.byTile.set(k, pen);
+  }
+  for (const pen of ranch.pens) {
+    pen.sheltered=shelters.some(t=>Math.hypot(t.x-pen.tx,t.y-pen.ty)<=8);
   }
   Object.assign(cache, { world, season, version: world?._buildingVersion, chunks: world?.chunks?.size,
     indexSize: world?._buildingCoords?.size, terrain: world?._terrainVersion });
@@ -468,7 +479,7 @@ function enforceLimits(game, ranch) {
       if (!living(b) || !b.tamed || b._siegeDeployed || b.speciesId !== id) continue;
       groups[b.ageStage === 'juvenile' ? 'juvenile' : b.sex === 'M' ? 'adultM' : 'adultF'].push(b);
     }
-    const priority = b => (isRidden(game, b) ? 2 : 0) + (b.pregnantProgress > 0 ? 1 : 0);
+    const priority = b => (isRidden(game,b) ? 4 : 0) + (b.pregnantProgress>0 ? 2 : 0) + (b.rareCoat ? 1 : 0);
     for (const bucket of BUCKETS) {
       const limit = limits?.[bucket], group = groups[bucket];
       if (limit == null || !limitOK(limit) || group.length <= limit) continue;
@@ -514,55 +525,76 @@ function beginProductDay(game, world, dt) {
   const day = (game.day ?? 1) + ((game.timeOfDay ?? 0) + dt * 24 / DAY_SECONDS >= 24 ? 1 : 0);
   if (stats.ranchProductDay >= day && Number.isInteger(stats.ranchProductsToday) &&
       stats.ranchProductsToday >= 0 && stats.ranchProductsToday <= DAILY_LIMIT) return;
-  let count = 0;
-  if (stats.lastPastureDay === day) {
-    // 旧档当天已发过物产，无法反推份数，下一日再开放额度。
-    count = DAILY_LIMIT;
-  } else if (world?._buildingCoords?.size) {
-    const view = { stats, day, world, beasts: [], inv: game.inv ??= {}, farmEconomy: ensureEconomyState(game) };
-    count = updatePastureAnimalProducts(view, dt);
-    if (count) game.syncBackpack?.();
-  }
-  stats.lastPastureDay = stats.ranchProductDay = day;
-  stats.ranchProductsToday = count;
+  // A save from the daily settlement system may already have paid out today.
+  stats.ranchProductsToday=stats.lastPastureDay===day ? DAILY_LIMIT : 0;
+  stats.lastPastureDay=stats.ranchProductDay=day;
 }
 
-function collectProduct(game, ranch, b, sp, dt) {
-  if (!sp.productId || b.hunger <= 0) return;
-  b.productProgress = Math.min(1, b.productProgress + dt / 95);
-  if (b.productProgress < 1 - 1e-9 || game.stats.ranchProductsToday >= DAILY_LIMIT) return;
-  // 畜产品不冒充种植收成，不生成可重复交付的合约凭据。
-  if (game.coreOverhaul && storageRoom(game) < 1) return;
-  if (!recordProduction(game, { itemId: sp.productId, quantity: 1, source: 'legacy' }).ok) return;
-  b.productProgress = 0;
+function collectProduct(game,ranch,b,sp,dt,pen) {
+  if (!sp.productId || b.hunger<=0 || (sp.penAnimal &&
+      (!pen?.enclosed || !pen.allowedSpecies.includes(b.speciesId) || b.hunger<35))) return;
+  const plan=harvestPlan(b,sp,sp.penAnimal && !!mateIn(b,pen.occupants));
+  if (!plan) return;
+  b.productProgress=Math.min(1,b.productProgress+dt/plan.seconds);
+  if (b.productProgress<1-1e-9 || game.stats.ranchProductsToday>=DAILY_LIMIT) return;
+  if (game.coreOverhaul && storageRoom(game)<1) return;
+  const itemId=plan.itemId;
+  if (!recordProduction(game,{itemId,quantity:1,source:'legacy'}).ok) return;
+  b.productProgress=0;
+  b.harvests=(b.harvests || 0)+1;
   game.stats.ranchProductsToday++;
   ranch.stats.productsCollected++;
-  (game.stats.pastoralDiscovered ??= {})[sp.productId] = true;
-  game.spawnFloat?.(b.x, b.y - 18, '收获 +1', '#abe6a6');
+  (game.stats.pastoralDiscovered ??= {})[itemId]=true;
+  if (game.coreOverhaul) reconcilePocketAndStorage(game);
+  game.spawnFloat?.(b.x,b.y-18,ITEMS[itemId].name+' +1', itemId===sp.productId ? '#abe6a6' : '#f5db94');
 }
 
-function breed(game, ranch, pen, dt) {
-  if (!pen.enclosed || pen.occupants.length >= PEN_CAP) return;
-  const males = new Set();
+function breed(game,ranch,pen,dt) {
+  if (!pen.enclosed) return;
+  const cap=penCapacity(pen);
   for (const b of pen.occupants) {
-    if (b.sex === 'M' && b.ageStage === 'adult' && b.hunger > 0) males.add(b.speciesId);
-  }
-  for (const b of pen.occupants) {
-    if (b.sex !== 'F' || b.ageStage !== 'adult' || b.hunger <= 0 || !males.has(b.speciesId) ||
+    if (b.sex!=='F' || b.ageStage!=='adult' || b.hunger<BREED_FOOD ||
         !pen.allowedSpecies.includes(b.speciesId)) continue;
-    b.pregnantProgress = Math.min(1, b.pregnantProgress + dt / 150);
-    if (b.pregnantProgress < 1 - 1e-9) continue;
-    // 浏览器 v5 读取至多 80 只，满额时保留待产进度。
-    if (game.beasts.length >= 80) return;
-    const child = createBeast(b.speciesId, b.x, b.y, true);
-    initBeastRanchFields(child, { ageStage: 'juvenile', growthProgress: 0, penMarkerKey: pen.key });
-    b.pregnantProgress = 0;
-    game.beasts.push(child);
-    pen.occupants.push(child);
-    pen.nutritionDemand += BEAST_SPECIES[child.speciesId].nutritionNeed;
-    ranch.stats.bred++;
-    game.spawnFloat?.(b.x, b.y - 28, '幼崽降生', '#f5db94');
-    if (pen.occupants.length >= PEN_CAP) break;
+    if (b.breedRest>0) {
+      b.breedRest=Math.max(0,b.breedRest-dt);
+      continue;
+    }
+    if (pen.occupants.length>=cap || game.beasts.length>=80) continue;
+    const sp=BEAST_SPECIES[b.speciesId];
+    if (!sp?.penAnimal) continue;
+    if (!b.pregnantProgress) {
+      const sire=mateIn(b,pen.occupants);
+      if (!sire) continue;
+      b.coverId=sire.id;
+      b.coverRare=!!sire.rareCoat;
+    }
+    b.pregnantProgress=Math.min(1,b.pregnantProgress+dt/gestation(sp));
+    if (b.pregnantProgress<1-1e-9) continue;
+    const world=worldOf(game);
+    const distance=t=>Math.hypot(center(t.x)-b.x,center(t.y)-b.y);
+    const empty=pen.tiles.filter(t=>!isTileSolid(world,t.x,t.y) &&
+      !pen.occupants.some(a=>coord(a.x)===t.x && coord(a.y)===t.y)).sort((a,c)=>distance(a)-distance(c));
+    const count=Math.min(empty.length,cap-pen.occupants.length,80-game.beasts.length,broodSize(b,sp));
+    if (!count) continue;
+    let rare=false;
+    for (let i=0;i<count;i++) {
+      const child=createBeast(b.speciesId,center(empty[i].x),center(empty[i].y),true);
+      initBeastRanchFields(child,{ageStage:'juvenile',growthProgress:0,penMarkerKey:pen.key,
+        damId:b.id,sireId:b.coverId,rareCoat:childCoat(b,i),sex:(herdSeed(b.id)+b.broods+i)%2 ? 'F' : 'M'});
+      rare ||= child.rareCoat;
+      game.beasts.push(child);
+      pen.occupants.push(child);
+      pen.nutritionDemand+=nutrition(child,seasonOf(game));
+      ranch.stats.bred++;
+    }
+    b.pregnantProgress=0;
+    b.breedRest=sp.breedCycleDays*DAY_SECONDS-gestation(sp);
+    b.coverId=null;
+    b.nestFed=b.coverRare=false;
+    b.broods++;
+    const news=(rare ? STRAINS[b.speciesId].name : '')+sp.name+(count>1?' · 双生':' · 添丁');
+    game.spawnFloat?.(b.x,b.y-28,news,'#f5db94');
+    game.addLog?.(news+'，草料充足可继续成长。','good');
   }
 }
 
@@ -585,6 +617,7 @@ function assignRopes(game, ranch, cache) {
     let best = null, distance = TILE_SIZE * 26;
     for (const b of game.beasts || []) {
       if (!living(b) || !b.tamed || b._siegeDeployed || isRidden(game, b) || isRoping(b) ||
+          b.returningStock || b.aiMode==='follow' || b.aiMode==='guard' ||
           !BEAST_SPECIES[b.speciesId]?.penAnimal || cache.byMarker.get(b.penMarkerKey)?.allowedSpecies.includes(b.speciesId)) continue;
       const dist = Math.hypot(b.x - d.x, b.y - d.y);
       if (dist >= distance) continue;
@@ -657,6 +690,7 @@ export function onHandFed(game,b) {
   if (!isRanchHost(game) || !living(b) || !b.tamed || !BEAST_SPECIES[b.speciesId]?.penAnimal) return;
   chores.delete(b);
   handMeals.set(b,2.4);
+  if (b.sex==='F' && b.ageStage==='adult' && b.penMarkerKey) b.nestFed=true;
   b._pastureAction='feed';
   b.vx=b.vy=0;
 }
@@ -686,6 +720,7 @@ function closestDam(game,pen,b) {
   for (const a of pen?.occupants || game.beasts || []) {
     if (!living(a) || !a.tamed || a._siegeDeployed || a.speciesId!==b.speciesId ||
         a.ageStage!=='adult' || a.penMarkerKey!==b.penMarkerKey) continue;
+    if (b.damId && b.damId===a.id) return a;
     const d=Math.hypot(a.x-b.x,a.y-b.y)+(a.sex==='F'?0:TILE_SIZE*4);
     if (d<score) { score=d; best=a; }
   }
@@ -746,6 +781,136 @@ function herdPlan(game,world,b,h,pen,night,danger) {
   h.pause=rest ? 5+sample(h)*8 : danger ? .25 : .9+sample(h)*2;
 }
 
+// Orders store only intent. Terrain routes are disposable so reloading or moving a
+// fence can never leave an animal following an old path across water or a new wall.
+const orders=new Set(['pasture','follow','guard']);
+function leader(game,id) {
+  if (!id || id===game.multiplayer?.playerId) return game.player;
+  const peer=game.multiplayer?.remotePlayers?.find(p=>p.playerId===id);
+  if (!peer || peer.layer && peer.layer!=='surface' || peer.downed || peer.hp<=0) return null;
+  return {x:peer.targetX ?? peer.x,y:peer.targetY ?? peer.y};
+}
+
+export function leadStock(game,payload,ctx={}) {
+  if (!isRanchHost(game)) return fail('host_only');
+  const b=findBeast(game,payload?.beastId), mode=payload?.mode;
+  if (!living(b) || !b.tamed || !BEAST_SPECIES[b.speciesId]?.penAnimal ||
+      b._siegeDeployed || isRidden(game,b)) return fail('not_tamed');
+  if (!orders.has(mode) || isRoping(b)) return fail('busy');
+  const id=ctx.isRemoteGuest ? ctx.actorId : null;
+  if (mode==='follow' && (game.activeLayer!=='surface' || !leader(game,id))) return fail('surface_only');
+  b.aiMode=mode;
+  b.herderId=mode==='follow' ? id : null;
+  b.returningStock=mode==='pasture';
+  b.homeX=b.x; b.homeY=b.y;
+  b.driveBlocked=false;
+  journeys.delete(b);
+  chores.delete(b);
+  return {ok:true,mode};
+}
+registerNetCommand('ranching:lead',{
+  domain:'ranching',syncChannel:'pastoral_artisan',
+  validate:(_g,p)=>!!p?.beastId && orders.has(p.mode),executeHost:leadStock,
+});
+
+function admits(pen,b) {
+  return pen?.enclosed && pen.allowedSpecies.includes(b.speciesId) &&
+    (pen.occupants.includes(b) || pen.occupants.length<PEN_CAP);
+}
+
+function toPen(world,b,pen,origin) {
+  const target=pen.tiles.find(t=>!isTileSolid(world,t.x,t.y));
+  if (!target) return null;
+  const gates=new Set();
+  for (const p of [origin,pen]) {
+    for (const t of p?.boundary || []) gates.add(t.x+','+t.y);
+  }
+  return surfacePath(world,b,{x:center(target.x),y:center(target.y)},{stock:true,gates});
+}
+
+function settleStock(game,b,pen) {
+  b.homeX=b.x; b.homeY=b.y;
+  b.returningStock=false;
+  b.driveBlocked=false;
+  journeys.delete(b);
+  chores.delete(b);
+  game.spawnFloat?.(b.x,b.y-18,pen?'归栏':'归山', '#bfe1a8');
+}
+
+function drive(game,world,b,dt,move,pen) {
+  const follow=b.aiMode==='follow';
+  const pens=game.ranch?.pens;
+  if (!follow) {
+    if (admits(pen,b)) {
+      if (b.returningStock || journeys.has(b)) settleStock(game,b,pen);
+      return false;
+    }
+    if (!b.returningStock && !(b.aiMode==='pasture' && pens?.some(p=>admits(p,b)))) return false;
+  }
+  const goal=follow ? leader(game,b.herderId) : getSafeZoneCenter(world);
+  if (!goal) {
+    b.aiMode='pasture'; b.returningStock=true; b.herderId=null;
+    journeys.delete(b);
+    return false;
+  }
+  const close=Math.hypot(goal.x-b.x,goal.y-b.y)<S_LEAD;
+  if (follow && close) {
+    b.vx=b.vy=0;
+    b._pastureAction='watch';
+    b.driveBlocked=false;
+    journeys.delete(b);
+    return true;
+  }
+  let state=journeys.get(b);
+  if (state) state.cooldown-=dt;
+  const lost=state?.pen && !admits(state.pen,b);
+  if (!state || lost || state.world!==world || state.version!==world._buildingVersion ||
+      (state.cooldown<=0 && (follow || !state.path?.length))) {
+    let path=null, destination=null;
+    if (follow) {
+      path=surfacePath(world,b,goal,{near:1});
+    } else {
+      const d=p=>Math.hypot(b.x-center(p.tx),b.y-center(p.ty));
+      const free=(pens || []).filter(p=>admits(p,b)).sort((a,c)=>d(a)-d(c));
+      for (const p of free.slice(0,4)) {
+        path=toPen(world,b,p,pen);
+        if (path) { destination=p; break; }
+      }
+      if (!free.length) {
+        if (Math.hypot(goal.x-b.x,goal.y-b.y)<5*TILE_SIZE) {
+          settleStock(game,b,null);
+          return false;
+        }
+        path=surfacePath(world,b,goal,{stock:true,near:4});
+      }
+    }
+    state={path,world,version:world._buildingVersion,pen:destination,
+      cooldown:path?.length ? (follow ? .8 : 3) : 6};
+    journeys.set(b,state);
+    b.driveBlocked=!path;
+    if (!path) game.spawnFloat?.(b.x,b.y-18,'归路受阻','#ecb27e');
+  }
+  const next=state.path?.at(-1);
+  if (!next) {
+    b.vx=b.vy=0;
+    b._pastureAction='watch';
+    return true;
+  }
+  b._pastureAction=follow ? 'follow' : 'return';
+  const x=b.x,y=b.y, dx=next.x-x,dy=next.y-y;
+  const len=Math.hypot(dx,dy), step=Math.min(len,Math.max(76,b.speed||0)*dt);
+  state.passing=tileKey(next);
+  if (len>1) move(world,b,step*dx/len,step*dy/len);
+  state.passing=null;
+  b.vx=(b.x-x)/dt; b.vy=(b.y-y)/dt;
+  if (Math.hypot(next.x-b.x,next.y-b.y)<1.5) state.path.pop();
+  else if (Math.abs(b.vx)+Math.abs(b.vy)<1) {
+    state.path=null; state.cooldown=.65;
+  }
+  return true;
+}
+const S_LEAD=TILE_SIZE*1.65;
+
 export function stepHerdAnimal(game,world,b,dt,move) {
   if (!isRanchHost(game) || !living(b) || !b.tamed || !BEAST_SPECIES[b.speciesId]?.penAnimal ||
       game.activeLayer!=='surface' || b._siegeDeployed || !Number.isFinite(dt) || !(dt>0)) return false;
@@ -764,6 +929,7 @@ export function stepHerdAnimal(game,world,b,dt,move) {
   }
   const cache=caches.get(game.ranch);
   const pen=cache?.byTile.get(tileKey(b)) || null;
+  if (drive(game,world,b,dt,move,pen)) return true;
   let h=chores.get(b);
   if (!h || h.world!==world || h.pen!==pen?.key || h.version!==world._buildingVersion) {
     h={world,pen:pen?.key,version:world._buildingVersion,path:[],pause:0,replan:0,scan:0,seed:herdSeed(b.id)};
@@ -827,7 +993,9 @@ export function updateRanching(game, dt) {
       b.hunger = bounded(b.hunger + (grazing ? 2 : -1) * dt, 100);
     }
     if (b.ageStage === 'juvenile') {
-      b.growthProgress = Math.min(1, b.growthProgress + dt / 120);
+      if (sp.penAnimal && (!b.penMarkerKey || b.hunger<35)) continue;
+      const warmth=cache.byMarker.get(b.penMarkerKey)?.sheltered ? 1.25 : 1;
+      b.growthProgress = Math.min(1, b.growthProgress + dt * warmth / rearing(sp));
       if (b.growthProgress >= 1 - 1e-9) {
         b.ageStage = 'adult';
         b.growthProgress = 1;
@@ -835,7 +1003,7 @@ export function updateRanching(game, dt) {
       }
       continue;
     }
-    if (b.tamed) collectProduct(game, ranch, b, sp, dt);
+    if (b.tamed) collectProduct(game,ranch,b,sp,dt,cache.byMarker.get(b.penMarkerKey));
   }
   for (const pen of ranch.pens) breed(game, ranch, pen, dt);
   cache.slaughterCd -= dt;

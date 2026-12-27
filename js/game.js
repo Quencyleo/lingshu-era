@@ -1,3 +1,6 @@
+import { handInAtCamp } from './fieldPack.js';
+import { loadRack } from './sentries.js';
+import { nearestInjury, requestAid } from './infirmary.js';
 import * as Kitchen from './kitchen.js';
 import { containSiegeCamera } from './vergeArt.js';
 import { queueFieldText, receiveNotice, stepReceipts } from './fieldSignals.js';
@@ -391,6 +394,10 @@ export class LingShuGame {
     this.sectKinship = null;
     this.sectLives = null;
     this.kitchen = null;
+    this.grainRelief = null;
+    this.fieldPack = null;
+    this.campShare = false;
+    this._lastCampOverflow = null;
     this.sectMasterworks = [];
     this.customBlueprints = [];
     this.factoryAnalytics = null;
@@ -1641,6 +1648,10 @@ export class LingShuGame {
     this.sectKinship = null;
     this.sectLives = null;
     this.kitchen = null;
+    this.grainRelief = null;
+    this.fieldPack = null;
+    this.campShare = false;
+    this._lastCampOverflow = null;
     this.sectMasterworks = [];
     this.customBlueprints = [];
     this.factoryAnalytics = null;
@@ -2024,7 +2035,7 @@ export class LingShuGame {
     }
     this.stats.initialRosterCount = this.disciples.length;
     this.beasts = [];
-    if (this.ui) { this.ui._trackedSpecies = null; this.ui._beastShelf = null; this.ui._infusionCrop = null; }
+    if (this.ui) { this.ui._trackedSpecies = null; this.ui._trackedBeastId = null; this.ui._beastShelf = null; this.ui._infusionCrop = null; }
     this.ranch = null;
     Ranching.ensureRanchState(this);
     this.fortress = null;
@@ -2051,6 +2062,7 @@ export class LingShuGame {
     this.coreOverhaul = null;
     this.cultivationPath = null;
     this.hillSigils = this._hillTrial = null;
+    this.infirmary = null;
     this._dipperEcho = 0;
     this.nightWatch = this._watchSignal = null;
     this.frontierSites = [];
@@ -2574,6 +2586,10 @@ export class LingShuGame {
   }
 
   addItem(id, amt, opts = null) {
+    if(opts?.campDelivery && amt>0){
+      amt=CoreOverhaul.acceptDelivery(this,id,amt,Entities.spawnLootBurst);
+      if(!amt)return;
+    }
     const prev = Math.floor(this.inv[id] || 0);
     if (opts?.ranchLoot) {
       // 猎获和屠宰只记一次库存与批次，不生成农产合约凭据。
@@ -5973,6 +5989,7 @@ export class LingShuGame {
         this.ui.openModal('inventory', 'warehouse');
         return;
       }
+      if (anchorTile.building.id==='arrow_turret' && loadRack(this,anchorTile)) return;
       if (anchorTile.building.id === 'assembler') {
         Factory.configureMachine(this,anchorTile,'recipe');
         return;
@@ -6459,6 +6476,10 @@ export class LingShuGame {
     }
 
     // 0.30 联机地面赠礼包裹（72px 内按 [F] 发起单胜者原子拾取）
+    if (!result.primary && this.infirmary?.rows?.length) {
+      result.primary=nearestInjury(this);
+      if (result.primary) return result;
+    }
     if (!result.primary && this._netAuthority?.activeDrops instanceof Map && this._netAuthority.activeDrops.size > 0) {
       const curLyr = this.activeLayer || 'surface';
       let bestDrop = null, bestDropDist = 72;
@@ -6730,7 +6751,8 @@ export class LingShuGame {
       }
       if (bestB) {
         const sp = BEAST_SPECIES[bestB.speciesId || bestB.species] || {};
-        const spName = sp.name || bestB.name || '灵兽';
+        const spName = (sp.name || bestB.name || '灵兽') +
+          (sp.penAnimal ? (bestB.sex === 'F' ? ' · 雌' : ' · 雄') : '');
         if (!Number.isFinite(Number(bestB.tameProgress))) bestB.tameProgress = 0;
         if (!Number.isFinite(Number(bestB.tameReq)) || Number(bestB.tameReq) <= 0) {
           bestB.tameReq = Number(sp.tameReq) || 100;
@@ -6828,6 +6850,10 @@ export class LingShuGame {
       return;
     }
     const { primary } = this.getNearbyInteractables();
+    if (primary?.kind === 'infirmary') {
+      requestAid(this,primary);
+      return;
+    }
     if (primary?.kind === 'town') {
       LivingWorld.interactNearestTownNpc?.(this);
       return;
@@ -9712,6 +9738,10 @@ export class LingShuGame {
     this.sectKinship = null;
     this.sectLives = null;
     this.kitchen = null;
+    this.grainRelief = null;
+    this.fieldPack = null;
+    this.campShare = false;
+    this._lastCampOverflow = null;
     this.sectMasterworks = [];
     this.customBlueprints = [];
     this.factoryAnalytics = null;
@@ -9944,7 +9974,7 @@ export class LingShuGame {
     this.festivalActive = typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(this) : null;
     this.disciples = data.disciples || [];
     this.beasts = data.beasts || [];
-    if (this.ui) { this.ui._trackedSpecies = null; this.ui._beastShelf = null; this.ui._infusionCrop = null; }
+    if (this.ui) { this.ui._trackedSpecies = null; this.ui._trackedBeastId = null; this.ui._beastShelf = null; this.ui._infusionCrop = null; }
     this.ranch = null;
     Ranching.ensureRanchState(this);
     for (const b of this.beasts) {
@@ -11210,6 +11240,7 @@ export class LingShuGame {
         const prevPx = this.player.x;
         const prevPy = this.player.y;
         this._withDevOneHitBuff(() => updatePlayer(this, simDt));
+        if(this.campShare)handInAtCamp(this,totalSimDt);
         if (this._devInfiniteQiAmmo) {
           this._syncDevInfiniteQiAmmo(false);
         }

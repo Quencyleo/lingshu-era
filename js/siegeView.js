@@ -411,7 +411,9 @@ export function renderCampaign(game) {
       const el=detail.querySelector(selector);
       if(el && el.textContent!==label) el.textContent=label;
     };
-    set('.watch-state',p.signal>0?'第 '+(p.wave+1)+' 阵将至':Watch.heading(sw));
+    const danger=p.held?'车损倒计时 '+(Watch.hitDelay-p.damage).toFixed(1)+' 秒':
+      p.signal>0?'第 '+(p.wave+1)+' 阵将至':'路程 '+Math.floor(p.step/(at?.end||1)*100)+'%';
+    set('.watch-state',danger);
     set('.watch-time',Math.ceil(Watch.duration-p.elapsed)+' 秒');
     set('.watch-summary','车甲 '+p.hp+'/'+Watch.maxHp(p)+' · 锣 '+p.bells+' 次 · 伏兵 '+p.wave+'/3');
     const meter=detail.querySelector('.watch-meter');

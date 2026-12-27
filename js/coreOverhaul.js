@@ -8,7 +8,7 @@ import { tickSigils } from './hillSigils.js';
 import { ITEMS, REALMS, ENEMY_TYPES, BUILDINGS, TILE_SIZE } from './config.js';
 import { KITCHEN_MENU } from './kitchenCatalog.js';
 import * as World from './world.js';
-import { registerNetCommand } from './coreRegistry.js';
+import { registerNetCommand, dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
 import { ensureEconomyState, exchangeStock, recordProduction } from './farmEconomy.js';
 import { tickPractice, prepareInfusion, cultivationUse } from './cultivationPath.js';
 
@@ -555,6 +555,27 @@ export function payFieldCost(game, cost) {
 export function storageRoom(game) {
   const wh = getWarehouseCapacity(game);
   return Math.max(0, wh.maxUnits - wh.usedUnits);
+}
+
+// 自动送到山门的实物先占仓位。装不下的部分只在地表产生一次，不能再触发战利品倍率。
+export function acceptDelivery(g,itemId,qty,spawn) {
+  if(!g?.coreOverhaul||!g.worlds?.surface||!Number.isSafeInteger(qty)||qty<1||isWeightlessItem(itemId))return qty;
+  if(!hasSimulationAuthority(g))return 0;
+  const put=Math.min(storageRoom(g),qty);
+  if(put===qty)return qty;
+  const w=g.worlds.surface,layer='surface';
+  const x=((w.spawnX??44)+.5)*TILE_SIZE,y=((w.spawnY??44)+.5)*TILE_SIZE;
+  const n=qty-put;
+  const published=g.multiplayer?.connected && dispatchNetCommand(g,'combat:publish',{
+    itemId,qty:n,x,y,layer,pickupDelay:1.7,
+  })?.ok;
+  if(!published)spawn(g,x,y,[[itemId,n]],{layer,pickupDelay:1.7,skipBlessingDouble:true,maxOrbsPerEntry:1,silent:true});
+  if(g._lastCampOverflow!==g.day){
+    g._lastCampOverflow=g.day;
+    g.addLog?.('仓位已满，新到物资落在山门。可从行囊转出仓货，或建原木储物箱。','warn');
+    g.toast?.('余货已卸在山门，清仓后可搬运。','warn');
+  }
+  return put;
 }
 
 export function moveCargo(game, { itemId, direction, qty }) {

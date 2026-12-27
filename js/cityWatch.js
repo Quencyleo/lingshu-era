@@ -72,8 +72,8 @@ export function budget(row,tax,actual=true) {
 }
 // Called once under the existing host settlement lock, before the factory
 // advances. Neither a levy nor a rush order also pays for a public service.
-export function morning(row) {
-  if(!available(row) || working(row)) return '';
+export function morning(row,day) {
+  if(!available(row) || working(row) || day<=row.hall.since) return '';
   const p=row.hall;
   if(p.active===CIVIL && p.packet<CAP && ++p.shifts>=CYCLE) {
     p.shifts=0;
@@ -115,7 +115,8 @@ const detours={
   cybertianting:[[24,11],[23,7],[18,8],[9,7]],
 };
 const roads=new WeakMap();
-function way(world,origin,target) {
+export function way(world,origin,target) {
+  if(isTileBlocked(world,...origin) || isTileBlocked(world,...target)) return null;
   const queue=[[...origin,-1]],seen=new Set([origin[1]*44+origin[0]]);
   for(let i=0;i<queue.length;i++) {
     const [x,y]=queue[i];
@@ -178,7 +179,7 @@ export function enact(game,world,row,day,action,spend) {
     row.industry.steps++;
     p.packet--;
     message=working(row)?'街坊凑齐人手，省下一天工期。':'街坊帮工完毕，可到工坊取货。';
-  } else if((action==='patrol' || action==='reinforce') && ready(p,day)) {
+  } else if((action==='patrol' || action==='reinforce') && ready(p,day) && typeof game._scatterSiegeCargo==='function') {
     const heavy=action==='reinforce';
     const detour=p.victories%2;
     if(!route(world,detour)?.length || (game.enemies?.siege||[]).some(present)) return faults('no_road');
@@ -202,6 +203,7 @@ export function enact(game,world,row,day,action,spend) {
 
 const zones=[.16,.51,.79];
 const pingTime=2.6;
+export const hitDelay=3.8;
 export const duration=86;
 export const maxHp=p=>p?.heavy?7:5;
 export function pose(world) {
@@ -274,7 +276,7 @@ function endPatrol(game,w,row,won) {
   const foes=game.enemies?.siege||[];
   for(let i=foes.length-1;i>=0;i--) if(raider(foes[i])) foes.splice(i,1);
   row.office.seq++;
-  let msg='车队退回，城池无损，五日后可再护送。';
+  let msg='车队退回，城池无损，第 '+(row.hall.last+PATROL_DAYS)+' 日可再护送。';
   if(won) {
     row.hall.bonus=PATROL_DAYS;
     row.hall.victories=Math.min(1000000,row.hall.victories+1);
@@ -306,7 +308,7 @@ export function tick(game,w,row,delta,create) {
   p.held=raiders(game).some(e=>!(e.stunTimer>0) && dist(e,at.x,at.y)<=(e.ranged?3.35:2.15));
   if(p.held) {
     p.damage+=dt;
-    if(p.damage>=3.8) {
+    if(p.damage>=hitDelay) {
       p.damage=0;
       p.hp--;
       game.spawnFloat?.((at.x+.5)*TILE_SIZE,(at.y-.7)*TILE_SIZE,'车损 -1','#ff946f');
@@ -336,7 +338,7 @@ export function mirror(game,w,row,data) {
   const [detour,elapsed,step,wave,signal,damage,hp,bells,heavy,held,near]=data;
   if(detour!==p.victories%2 || !odds(elapsed,0,duration) || !odds(step,0,route(w,detour)?.length-1) ||
       !count(wave,zones.length) || !odds(signal,0,pingTime) || signal && wave===zones.length ||
-      !odds(damage,0,3.8) || !count(heavy,1) || !count(hp,heavy?7:5) || hp<=0 ||
+      !odds(damage,0,hitDelay) || !count(heavy,1) || !count(hp,heavy?7:5) || hp<=0 ||
       !count(bells,heavy?3:2) || !count(held,1) || !count(near,1)) return;
   w.patrol={detour,elapsed,step,wave,signal,damage,hp,bells,heavy:!!heavy,held:!!held,near:!!near};
 }

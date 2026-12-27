@@ -230,7 +230,7 @@ function setBubbleSafe(d, text, timer = 3.8) {
 function addItemSafe(game, itemId, qty) {
   if (!game || !itemId || !qty) return;
   if (typeof game.addItem === 'function') {
-    game.addItem(itemId, qty);
+    game.addItem(itemId, qty, {campDelivery:true});
   } else {
     if (!game.inv || typeof game.inv !== 'object') game.inv = {};
     game.inv[itemId] = (game.inv[itemId] || 0) + qty;

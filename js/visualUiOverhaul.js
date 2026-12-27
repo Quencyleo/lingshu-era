@@ -5,6 +5,7 @@
 import * as Config from './config.js';
 import { accessibleUnits, spendPersonalGoods } from './coreOverhaul.js';
 import { getRealmForm } from './duelRealm.js';
+import { SHOOTING_ARTS } from './duelArms.js';
 import { ALL_TEMPERINGS as TEMPERINGS, temperQuote, temperWeapon } from './duelForge.js';
 import { drawTechniqueLesson } from './armoryArt.js';
 import {
@@ -150,12 +151,13 @@ function temperPanel(ui,g,q) {
 function armoryFilter(ui, game, entries, shell, nodes, stage, selectedKey, renderDock) {
   const filter=document.createElement('div');
   filter.className='armory-filter';
-  const modes=[['all','全部'],['owned','已藏'],['ready','可锻'],['temper','锻印'],['melee','近战'],['ranged','远射'],['magic','御术'],['free','无消耗']];
+  const modes=[['all','全部'],['owned','已藏'],['ready','可锻'],['temper','锻印'],['shoot','射术'],['melee','近战'],['ranged','远射'],['magic','御术'],['free','无消耗']];
   const listFor = key=>entries.filter(e=>{
     if (key==='all') return true;
     if (key==='owned') return game.ownedEquip?.includes(e.id);
     if (key==='ready') return quoteArmory(game,e).canForge;
     if (key==='temper') return Object.hasOwn(TEMPERINGS,e.id);
+    if (key==='shoot') return Object.hasOwn(SHOOTING_ARTS,e.id);
     if (key==='free') return !e.ammo && !e.qiCost && !e.batteryCost;
     return e.type===key;
   });
@@ -1087,9 +1089,11 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
       const eq = entries.find(x => x.id === eid) || entries[0];
       if (!eq) return;
       const temper=tab==='weapons'?temperQuote(g,eq.id):null;
-      if (temper && ui._armoryView==='temper' && g.sprites) {
+      const shooting=tab==='weapons' && SHOOTING_ARTS[eq.id];
+      if ((shooting || (temper && ui._armoryView==='temper')) && g.sprites) {
         const hero=CharAppearance.getCharacterMapSprite(g.player,0,{dir:'east'});
-        drawTechniqueLesson(lesson,g.sprites,hero,temper.source,eq.id,temper.reason==='already_tempered');
+        const target=eq.id==='matchlock_musket'?'shield_sentinel':'runner_zombie';
+        drawTechniqueLesson(lesson,g.sprites,hero,shooting?target:temper.source,eq.id,temper?.reason==='already_tempered');
       } else lesson.hidden=true;
       const owned = Boolean(g.ownedEquip?.includes(eq.id));
       const equipped = (eq.slot === 'weapon' ? g.player.weapon : eq.slot === 'armor' ? g.player.armor : g.player.relic) === eq.id;
@@ -1213,7 +1217,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
           ${u ? `<img class="v6-star-icon" src="${u}" alt="" draggable="false" />` : `<span class="v6-star-glyph">${ui._esc(eq.icon || '器')}</span>`}
           <span class="v6-star-cost-badge">${ui._esc(badge)}</span>
         </div>
-        <div class="v6-star-label">${ui._esc(eq.name)}</div>
+        <div class="v6-star-label" title="${ui._esc(eq.name)}">${ui._esc(SHOOTING_ARTS[eq.id]?.short || eq.name)}</div>
       `;
       node.tabIndex=0;
       node.setAttribute('role','button');

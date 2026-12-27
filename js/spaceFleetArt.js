@@ -3,7 +3,7 @@ import { MAT, ramp } from './pixelKernel.js';
 import { art, box, face, stroke, gem, rivet, metal, gold, ink, jade, ice, bronze } from './pixelCraft.js';
 import { shipArt } from './portArt.js';
 import { frontSprite } from './spaceFrontArt.js';
-import { droneAngle } from './spaceFleet.js';
+import { HELMS, droneAngle, aimGuide } from './spaceFleet.js';
 
 const steel=ramp('#627b9a'), ivory=ramp('#c0d6df'), deep=ramp('#36435e');
 const cobalt=ramp('#3b76c8'), purple=ramp('#9266d5'), red=ramp('#cb5139'), spark=MAT.SPARKLE;
@@ -126,13 +126,102 @@ function scar() {
     rivet(s,23,11,red,3);
   });
 }
+const sightParts={aim:jade,lock:gold,limit:red,lead:ice};
+function sight(key) {
+  const p=sightParts[key], outer=key==='lock', lead=key==='lead';
+  const n=lead?34:64;
+  return art(n,n,s=>{
+    for (let i=0;i<4;i++) {
+      const xy=(x,y)=>{
+        const [u,v]=i===0?[x,y]:i===1?[63-y,x]:i===2?[63-x,63-y]:[y,63-x];
+        return lead?[u-15,v-15]:[u,v];
+      };
+      if (outer) {
+        line(s,[...xy(11,21),...xy(11,11),...xy(21,11)],p.b,5,1);
+        line(s,[...xy(10,20),...xy(10,10),...xy(21,10)],p.hi,2,1);
+      } else if (lead) {
+        line(s,[...xy(23,32),...xy(32,23)],p.b,4,1);
+        line(s,[...xy(23,31),...xy(31,23)],ice.hi,2,1);
+      } else {
+        line(s,[...xy(20,18),...xy(25,15),...xy(38,15),...xy(43,18)],p.b,4,1);
+        line(s,[...xy(31,5),...xy(31,19)],p.lt,4,2);
+        line(s,[...xy(31,7),...xy(31,17)],ice.hi,2,2);
+      }
+    }
+    if (key==='limit') line(s,[21,42,42,21],red.lt,4,3);
+    else if (!lead) {
+      s.rect(28,28,8,8,p.b,3,metal);
+      s.rect(30,30,4,4,ice.hi,3,spark);
+    }
+  });
+}
+
+const canons=new Map();
+export function gunBadge(id) {
+  if (!canons.has(id)) canons.set(id,art(32,32,s=>{
+    const rail=(x,y,w,h,c,k)=>{
+      const at=(a,b)=>[x+a+b,y-a+b];
+      face(s,[...at(0,-w),...at(h-4,-w),...at(h,0),...at(h-4,w),...at(0,w)],c.md,k,metal);
+      face(s,[...at(0,-w),...at(h-4,-w),...at(h,0),...at(0,0)],c.lt,k,metal);
+      line(s,[...at(1,0),...at(h-3,0)],c.hi,1,k);
+      line(s,[...at(0,-w),...at(0,w)],bronze.b,2,k);
+      line(s,[...at(1,-w),...at(1,w)],gold.lt,1,k);
+    };
+    const tender=(x,y,c,k)=>{
+      face(s,[x-4,y+2,x-4,y-4,x+4,y-5,x+3,y+4,x-1,y+4],c.md,k,metal);
+      line(s,[x-3,y,x+3,y-4,x+1,y+3],c.lt,2,k);
+      gem(s,x,y,2,ice,k,false);
+      s.rect(x-3,y+2,2,1,jade.lt,k,spark);
+    };
+    if (id==='swift_corvette') {
+      rail(6,20,2,16,jade,1);
+      rail(13,26,2,15,ice,2);
+      line(s,[4,26,7,23,9,26],jade.lt,2,3);
+    } else if (id==='mining_barge') {
+      rail(10,22,5,17,bronze,1);
+      for(let i=0;i<3;i++) {
+        const x=9+i*5,y=12-i*4;
+        line(s,[x,y,x+1,y+9-i,x+9-i,y+9-i],gold.lt,2,2);
+      }
+      line(s,[5,20,12,27],steel.lt,3,3);
+    } else if (id==='torpedo_frigate') {
+      face(s,[6,11,17,11,21,25,6,24],red.b,1,metal);
+      line(s,[6,11,6,21,18,25],red.lt,2,1);
+      rail(10,21,4,16,ivory,2);
+      face(s,[16,6,27,4,25,14],red.b,3,metal);
+      line(s,[17,6,26,5],red.lt,2,3);
+      s.rect(5,23,3,4,gold.lt,4,spark);
+    } else if (id==='sword_cruiser') {
+      rail(5,17,1,12,purple,1);
+      rail(14,26,1,12,purple,2);
+      rail(8,22,2,18,ice,3);
+      line(s,[5,18,12,26],gold.b,2,4);
+      gem(s,9,22,3,jade,5,false);
+    } else if (id==='aegis_carrier') {
+      tender(8,11,cobalt,1);
+      tender(20,20,purple,2);
+      tender(22,8,ice,3);
+      line(s,[6,24,10,20],purple.lt,2,4);
+    } else {
+      rail(10,21,5,15,steel,1);
+      rail(14,17,2,13,gold,2);
+      line(s,[4,18,8,14,16,23,12,27],bronze.lt,3,3);
+      line(s,[11,10,19,19],bronze.lt,2,3);
+      gem(s,9,21,4,gold,4,false);
+    }
+  },'icon32'));
+  return canons.get(id);
+}
+
 const painters={boost,screen,relay,drone,torpedo,drill,scar,pulse:()=>bolt(false,jade),lance:()=>bolt(true,gold),echo:()=>bolt(false,purple)};
+for (const key of Object.keys(sightParts)) painters[key]=()=>sight(key);
 export function fleetSprite(id) {
   if (!Object.hasOwn(painters,id)) return null;
   if (!cache.has(id)) cache.set(id,painters[id]());
   return cache.get(id);
 }
 export function registerFleetArt(bank) {
+  if (bank.items) for (const key of Object.keys(HELMS)) bank.items['cannon_'+key]=gunBadge(key);
   for(const id of Object.keys(painters)) bank.shipModules['fleet_'+id]=fleetSprite(id);
 }
 
@@ -144,7 +233,7 @@ function socket(id) {
   return id==='mining_barge' || id==='dreadnought_titan' ? 26
     : id==='aegis_carrier' ? 31 : id==='torpedo_frigate' ? 21 : 16;
 }
-export function drawFittedHull(ctx,id,mount,hpRatio=1,width=76,thrust=0) {
+export function drawFittedHull(ctx,id,mount,hpRatio=1,width=76,thrust=0,hit=0) {
   const hull=shipArt(id);
   const scale=width/hull.width, y=socket(id)*scale;
   ctx.save();
@@ -161,6 +250,12 @@ export function drawFittedHull(ctx,id,mount,hpRatio=1,width=76,thrust=0) {
       const screen=mount==='screen';
       stamp(ctx,fleetSprite(mount),(screen?-7:17)*scale,y*side,scale*(screen ? .92 : .78));
     }
+  }
+  if (hit>0) {
+    ctx.save();
+    ctx.globalAlpha=Math.min(.92,hit*6);
+    stamp(ctx,fleetSprite('scar'),4*scale,0,scale*1.5);
+    ctx.restore();
   }
   if (hpRatio<.72) stamp(ctx,fleetSprite('scar'),-16*scale,-y*.62,scale);
   if (hpRatio<.34) stamp(ctx,fleetSprite('scar'),17*scale,y*.67,scale*1.12);
@@ -188,13 +283,47 @@ export function drawCommandVessel(ctx,actor,elapsed) {
   const active=h.wake>0 || Math.hypot(actor.vx||0,actor.vy||0)>160;
   const jet=(active?1.12:.58)+Math.sin(elapsed*24)*.09;
   if (actor.invuln>0) ctx.globalAlpha=.83;
-  drawFittedHull(ctx,h.id,actor.mount||h.mount,actor.hp/actor.maxHp,80,jet);
+  drawFittedHull(ctx,h.id,actor.mount||h.mount,actor.hp/actor.maxHp,80,jet,actor.hitFlash);
   if (h.id==='dreadnought_titan' && elapsed-h.pulse<.14) stamp(ctx,fleetSprite('lance'),43,0,.44);
   if (h.id==='mining_barge' && h.focus>0) {
     for (const side of [-1,1]) stamp(ctx,fleetSprite('drill'),35+8*h.focus,side*13,.35);
   }
   ctx.restore();
   return true;
+}
+
+export function drawAim(ctx,sb) {
+  const guide=aimGuide(sb), f=sb.flagship, x=Math.round(sb.mouseScreenX),y=Math.round(sb.mouseScreenY);
+  const beam=f.starBeam.state!=='idle';
+  ctx.save();
+  ctx.imageSmoothingEnabled=false;
+  if (guide.target) {
+    const dx=x-sb.mouseWorldX,dy=y-sb.mouseWorldY;
+    const tx=Math.round(guide.target.x+dx),ty=Math.round(guide.target.y+dy);
+    if (guide.lead) {
+      const gx=Math.round(guide.lead.x+dx),gy=Math.round(guide.lead.y+dy);
+      ctx.setLineDash([3,4]);
+      ctx.strokeStyle='#91e3f6b5';
+      ctx.lineWidth=1.5;
+      ctx.beginPath();ctx.moveTo(tx,ty);ctx.lineTo(gx,gy);ctx.stroke();
+      ctx.setLineDash([]);
+      stamp(ctx,fleetSprite('lead'),gx,gy,.61);
+    } else if (Math.hypot(tx-x,ty-y)>22) {
+      ctx.globalAlpha=.82;
+      stamp(ctx,fleetSprite('lock'),tx,ty,.72);
+      ctx.globalAlpha=1;
+    }
+  }
+  stamp(ctx,fleetSprite(guide.key),x,y,beam ? .74 : .5);
+  if (!beam && f.primaryPeriod>.17 && f.fireCd>0) {
+    const progress=Math.max(0,1-f.fireCd/f.primaryPeriod);
+    ctx.beginPath();
+    ctx.arc(x,y,17,-Math.PI*.5,Math.PI*(2*progress-.5));
+    ctx.strokeStyle=guide.key==='limit'?'#ff9983':'#f9d583';
+    ctx.lineWidth=2;
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export function drawFleetRound(ctx,shot) {

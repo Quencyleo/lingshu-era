@@ -1,7 +1,8 @@
+import { isWaiting } from './infirmary.js';
 import { joinSortie, recallStrays } from './rout.js';
 import { isDailyWildEnemy } from './entities.js';
 import { hasSimulationAuthority, registerNetCommand, dispatchNetCommand } from './coreRegistry.js';
-import { accessibleUnits, storedUnits, isPlayerNearStorage, reconcilePocketAndStorage } from './coreOverhaul.js';
+import { accessibleUnits, storedUnits, isPlayerNearStorage, reconcilePocketAndStorage, storageRoom, canPocketAccept, settleFieldSpend } from './coreOverhaul.js';
 import { operatingSite } from './frontierSites.js';
 import { collectTribute } from './siegeCampaign.js';
 // 战略与经济引擎：节气昼夜、青云灵市、宗门科技与国策、天道奇遇导演、九州外交与诸天星域朝贡、废墟周期刷新、任务系统
@@ -242,11 +243,38 @@ export function refreshMarketPrices(game) {
 }
 
 export const MARKET_BUYABLE_ITEMS = [
-  'seed_rice', 'seed_lingzhi', 'wood', 'stone', 'bandage', 'spirit_meal',
-  'seed_cyberwheat', 'seed_icelotus', 'seed_bloodginseng',
-  'iron', 'copper', 'spirit_stone', 'ammo', 'antibiotic', 'tranq_dart', 'pill_qi',
-  'hemostatic_bandage', 'antiseptic_elixir', 'bone_splint', 'meridian_salve',
+  ...Object.keys(ITEMS).filter(id=>ITEMS[id].cat==='seed'&&CROPS[ITEMS[id].crop]&&ITEMS[id].price>0),
+  'fertilizer','fert_speed','fert_quality','fert_retain','wood','stone','bandage','spirit_meal',
+  'iron','copper','spirit_stone','ammo','antibiotic','tranq_dart','pill_qi',
+  'hemostatic_bandage','antiseptic_elixir','bone_splint','meridian_salve',
 ];
+
+export function marketCapacity(g,id) {
+  if(!g?.coreOverhaul)return {stored:9999,carried:0,near:true,max:9999};
+  const near=isPlayerNearStorage(g).ok;
+  const stored=near?storageRoom(g):0;
+  const carried=canPocketAccept(g,id,9999).acceptedQty;
+  return {stored,carried,near,max:stored+carried};
+}
+
+// 购入的一个批次只入账一次。先放入附近的仓库，再装进行囊。
+function marketDelivery(g,id,n,price) {
+  const room=marketCapacity(g,id);
+  if(n>room.max){
+    const msg=room.near?'仓库和行囊空间不足，未扣款。':'随身袋放不下，回到仓边可直接入库。';
+    g.toast?.(msg,'warn');return {ok:false,reason:'no_room',max:room.max,msg};
+  }
+  const receipt=_recordMarketLedgerGain(g,id,n);
+  if(!receipt.ok)return receipt;
+  g.inv.credits-=price;
+  const toPocket=Math.max(0,n-room.stored);
+  if(g.coreOverhaul){
+    const pocket=g.coreOverhaul.pocket;
+    if(toPocket)pocket[id]=(pocket[id]||0)+toPocket;
+    reconcilePocketAndStorage(g);
+  }
+  return {ok:true,toPocket,toWarehouse:n-toPocket};
+}
 
 export function getSellPrice(game, itemId) {
   const def = ITEMS[itemId];
@@ -347,6 +375,9 @@ export function buyMarketItem(game, itemId, qty = 1) {
   const n = Math.floor(Number(qty) || 0);
   if (!Number.isSafeInteger(n) || n <= 0) return { ok: false, reason: 'invalid_qty' };
   const def = ITEMS[itemId];
+  if(!MARKET_BUYABLE_ITEMS.includes(itemId)||!def.price||
+      (!game.tutorialDone&&!game._devGodMode&&!game.sandbox&&game.gameMode!=='sandbox'&&
+        def.minUnlock&&game.isUnlocked&&!game.isUnlocked(def.minUnlock)))return {ok:false,reason:'unavailable'};
   const unitPrice = getBuyPrice(game, itemId);
   const totalCost = unitPrice * n;
   const credits = Math.floor(Number(game.inv?.credits) || 0);
@@ -354,17 +385,13 @@ export function buyMarketItem(game, itemId, qty = 1) {
     game.toast?.(`灵石币不足：需要 ${totalCost} 灵币（当前 ${credits}）`, 'warn');
     return { ok: false, reason: 'insufficient_credits', totalCost };
   }
-  game.inv.credits = credits - totalCost;
-  const rec = _recordMarketLedgerGain(game, itemId, n);
-  if (!rec?.ok) {
-    game.inv.credits = credits;
-    return rec;
-  }
+  const rec=marketDelivery(game,itemId,n,totalCost);
+  if(!rec.ok)return rec;
   if (!game.stats) game.stats = {};
   game.stats.marketTrades = (game.stats.marketTrades || 0) + 1;
   game.audio?.play?.('coin');
   game.toast?.(`购入【${def.name}】×${n}（-${totalCost} 灵币）`, 'good');
-  return { ok: true, itemId, quantity: n, unitPrice, totalCost, source: 'market' };
+  return { ...rec, itemId, quantity: n, unitPrice, totalCost, source: 'market' };
 }
 
 /** v3.4.0 青云灵市权威售出入口：经 FarmEconomy.consumeLedgerStock 同步核销批次库存，杜绝账实分离套利！ */
@@ -375,14 +402,22 @@ export function sellMarketItem(game, itemId, qty = 1) {
   const n = Math.floor(Number(qty) || 0);
   if (!Number.isSafeInteger(n) || n <= 0) return { ok: false, reason: 'invalid_qty' };
   const def = ITEMS[itemId];
-  if (def.noSell || !def.price) return { ok: false, reason: 'not_sellable' };
+  if (def.noSell || !def.price || def.cat==='currency') return { ok: false, reason: 'not_sellable' };
   const unitPrice = getSellPrice(game, itemId);
   if (unitPrice <= 0) return { ok: false, reason: 'not_sellable' };
+  const before=game.inv?.[itemId]||0, held=game.coreOverhaul?.pocket?.[itemId]||0;
+  const fromField=game.coreOverhaul&&!isPlayerNearStorage(game).ok;
+  if(fromField&&n>held){
+    game.toast?.('远行时仅可出售随身物品。','warn');
+    return {ok:false,reason:'too_far'};
+  }
   const spent = _consumeMarketLedgerStock(game, itemId, n);
   if (!spent?.ok) {
     game.toast?.(`库存不足，无法出售【${def.name}】×${n}`, 'warn');
     return spent;
   }
+  if(fromField)settleFieldSpend(game,itemId,before,held);
+  if(game.coreOverhaul)reconcilePocketAndStorage(game);
   const earned = unitPrice * n;
   game.addItem?.('credits', earned);
   if (!game.stats) game.stats = {};
@@ -391,6 +426,15 @@ export function sellMarketItem(game, itemId, qty = 1) {
   game.toast?.(`售出【${def.name}】×${n}（+${earned} 灵币）`, 'good');
   return { ok: true, itemId, quantity: n, unitPrice, earned };
 }
+registerNetCommand('market:trade',{
+  actorLocal:true,allowWhilePaused:true,
+  executeHost(g,p){
+    if(!Number.isSafeInteger(p?.qty)||p.qty<1||!Object.hasOwn(ITEMS,p.id))return {ok:false,reason:'invalid_item'};
+    if(p.mode==='buy')return buyMarketItem(g,p.id,p.qty);
+    if(p.mode==='sell')return sellMarketItem(g,p.id,p.qty);
+    return {ok:false,reason:'invalid_mode'};
+  },
+},{source:'strategy'});
 
 // ======================================================================
 // 每日青云灵市高价悬赏订单（3 笔限量 1.65×~2.20× 加工溢价单，替代原地刷价套利）
@@ -960,29 +1004,29 @@ export function processLivingWorldDiplomacy(game, opts = {}) {
 
     let extraTxt = '';
     if (st.faction === 'merchant') {
-      game.addItem('seed_cyberwheat', 2);
-      game.addItem('spirit_wine', 1);
+      game.addItem('seed_cyberwheat', 2, {campDelivery:true});
+      game.addItem('spirit_wine', 1, {campDelivery:true});
       extraTxt = '+2 光伏灵麦种、+1 青云百花灵酿';
     } else if (st.faction === 'sword') {
-      game.addItem('iron', 6);
-      game.addItem('pill_qi', 2);
+      game.addItem('iron', 6, {campDelivery:true});
+      game.addItem('pill_qi', 2, {campDelivery:true});
       extraTxt = '+6 精铁锭、+2 聚气丹';
     } else if (st.faction === 'mojia') {
-      game.addItem('chip', 2);
-      game.addItem('copper', 6);
+      game.addItem('chip', 2, {campDelivery:true});
+      game.addItem('copper', 6, {campDelivery:true});
       game.addItem('science', 25);
       extraTxt = '+2 符篆芯片、+6 赤铜线、+25 科研';
     } else if (st.faction === 'corp') {
-      game.addItem('ammo', 25);
-      game.addItem('battery', 2);
+      game.addItem('ammo', 25, {campDelivery:true});
+      game.addItem('battery', 2, {campDelivery:true});
       extraTxt = '+25 灵能弹药、+2 聚灵电池';
     } else if (st.faction === 'tianting') {
-      game.addItem('spirit_stone', 6);
-      game.addItem('chip', 3);
+      game.addItem('spirit_stone', 6, {campDelivery:true});
+      game.addItem('chip', 3, {campDelivery:true});
       extraTxt = '+6 纯化灵石、+3 符篆芯片';
     } else {
-      game.addItem('spirit_stone', 4);
-      game.addItem('scrap', 4);
+      game.addItem('spirit_stone', 4, {campDelivery:true});
+      game.addItem('scrap', 4, {campDelivery:true});
       extraTxt = '+4 纯化灵石、+4 现代废料';
     }
 
@@ -1111,13 +1155,13 @@ function onNewDay(game) {
   const sciTribute = tribute.science;
   const branchCount = tribute.branches;
   if (branchCount > 0) {
-    game.addItem('iron', branchCount * 6, { toWarehouse: true });
-    game.addItem('spirit_stone', branchCount * 4, { toWarehouse: true });
+    game.addItem('iron', branchCount * 6, { toWarehouse: true, campDelivery:true });
+    game.addItem('spirit_stone', branchCount * 4, { toWarehouse: true, campDelivery:true });
   }
   if (game.wonderBuffs?.railFreight) {
-    game.addItem('iron_ore', 16, { toWarehouse: true });
-    game.addItem('copper_ore', 12, { toWarehouse: true });
-    game.addItem('scrap', 10, { toWarehouse: true });
+    game.addItem('iron_ore', 16, { toWarehouse: true, campDelivery:true });
+    game.addItem('copper_ore', 12, { toWarehouse: true, campDelivery:true });
+    game.addItem('scrap', 10, { toWarehouse: true, campDelivery:true });
     game.addItem('credits', 60);
     game.addLog('【旧世磁浮货运专线】早班货列抵港：+16 玄铁矿、+12 赤铜矿、+10 废料已入宗门仓库，+60 灵币！', 'good');
   }
@@ -2239,7 +2283,7 @@ export function updateDiscipleMoodThoughts(game, dt) {
         d.memories = d.memories.filter(m => m && m.until > nowAbs);
       }
       // 同门陨落：全宗哀悼（临时盟友援军战死不触发本宗痛失同门）
-      if (d.hp <= 0 && !d._mourned && typeof d._moodDesired === 'number') {
+      if (d.hp <= 0 && !d._mourned && !isWaiting(game,d) && typeof d._moodDesired === 'number') {
         d._mourned = true;
         addSectMemory(game, `痛失同门【${d.name || '无名弟子'}】`, -10, 2, `mourn_${d.id || d.name}`);
       }
@@ -2743,8 +2787,8 @@ export function buyCaravanOffer(game, offerId) {
     game.toast?.(msg, 'warn');
     return { ok: false, msg };
   }
-  game.inv.credits -= offer.price;
-  _recordMarketLedgerGain(game, offer.itemId, offer.qty);
+  const receipt=marketDelivery(game,offer.itemId,offer.qty,offer.price);
+  if(!receipt.ok)return receipt;
   offer.bought = true;
   offer.stock = 0;
   if (!game.stats) game.stats = {};

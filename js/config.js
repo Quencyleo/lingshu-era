@@ -804,7 +804,7 @@ export const BUILDINGS = {
   },
   med_bed: {
     id: 'med_bed', name: '灵疗玉床', cat: 'colony', icon: '床', solid: false, light: 70, isBedroomFurn: true,
-    hp: 200, cost: { wood: 10, stone: 8, lingzhi: 2, spirit_stone: 2 }, desc: '受伤或中尸毒的门人会自动卧床调息，气血回复速度提升 5 倍并清除尸毒；置于室内可构筑【弟子厢房】！',
+    hp: 200, cost: { wood: 10, stone: 8, lingzhi: 2, spirit_stone: 2 }, desc: '自动消耗仓中一卷绷带，接回 24 格内重伤门人。一床一人，静养 9 秒。轻伤者可来调息祛毒。',
   },
   training_dummy: {
     id: 'training_dummy', name: '玄铁演武桩', cat: 'colony', icon: '桩', solid: true,
@@ -830,7 +830,7 @@ export const BUILDINGS = {
   },
   arrow_turret: {
     id: 'arrow_turret', name: '连弩符篆塔', cat: 'defense', icon: '弩', solid: true, light: 90,
-    hp: 260, range: 240, dmg: 22, fireRate: 0.9, cost: { wood: 14, iron: 8, spirit_stone: 2 }, desc: '自动锁定并射杀来犯魔尸与妖兽。',
+    hp: 260, range: 240, dmg: 22, fireRate: 0.9, cost: { wood: 14, iron: 8, spirit_stone: 2 }, desc: '自动发射木矢。按 F 装入最多 12 发灵能弹药，或用符带接装配机。灼矢贯穿两敌，点燃后可引连锁雷击。',
   },
   tesla_turret: {
     id: 'tesla_turret', name: '九霄雷电炮塔', cat: 'defense', icon: '雷', solid: true, light: 160, powerUse: 18,

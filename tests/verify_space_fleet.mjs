@@ -3,6 +3,7 @@ import * as Space from '../js/spacebattle.js';
 import * as Port from '../js/starportIndustry.js';
 import * as Core from '../js/coreOverhaul.js';
 import * as Save from '../js/saveMigrator.js';
+import * as Front from '../js/spaceFront.js';
 import * as Fleet from '../js/spaceFleet.js';
 import {drawing,element,pilot,launch,key,frames,seeded,mine,yard,port,home,aim,fight} from './spaceFixture.mjs';
 
@@ -332,3 +333,112 @@ for(const id of ids) seeded(13,()=>{
   assert.deepEqual(g.inv,inv);
 });
 console.log('[PASS] Six real capture victories with retained battle damage and one-time station credit');
+
+for(const fps of [30,60,120]) seeded(31,()=>{
+  const {g,sb,f}=command('swift_corvette');
+  sb.cosmicLaws.effects.cdMult=.5;
+  sb.factionMods.atkSpeedMult=3;
+  aim(sb,{x:f.x+450,y:f.y});
+  frames(g,4.4,fps);
+  assert.equal(f.shotCounter,240,'late-game sustained fire at '+fps);
+  sb.mouseDown=false;
+  frames(g,.4,fps);
+  assert.equal(shoot(g,sb).length,2,'idle time cannot stockpile rounds');
+  home(g);
+});
+seeded(91,()=>{
+  const {g,sb,f}=command('swift_corvette');
+  const foe=sb.spawnRaider('fighter',f.x+496,f.y);
+  sb.enemies.push(foe);
+  foe.vx=0; foe.vy=130;
+  sb.mouseWorldX=foe.x;
+  sb.mouseWorldY=foe.y;
+  const {lead}=Fleet.aimGuide(sb);
+  assert(lead && lead.y>foe.y && lead.x===foe.x);
+  const dt=(lead.y-foe.y)/foe.vy;
+  assert(Math.abs(Math.hypot(lead.x-f.x,lead.y-f.y)-dt*f.helm.spec.velocity)<1e-5);
+  Space.renderSpaceBattle(drawing,g.canvas,g);
+  home(g);
+});
+seeded(16,()=>{
+  const {g,sb,f}=command('torpedo_frigate');
+  const foe=sb.spawnRaider('fighter',f.x+112,f.y-103);
+  sb.enemies.push(foe);
+  assert(Space.handleSpaceBattleMouse(g,'down',foe.x-sb.camera.x+640,foe.y-sb.camera.y+360,0));
+  assert.equal(Fleet.aimGuide(sb).key,'lock');
+  assert.equal(sb.projectiles.filter(p=>p.mark===foe).length,6,'first click uses new pointer position before a frame');
+  Space.handleSpaceBattleMouse(g,'up',640,360,0);
+  home(g);
+});
+console.log('[PASS] Full overdrive at three frame rates, leading aim and same-frame lock on click');
+
+function replay(id,body=false,fps=60) {
+  const {g,st}=prepare(id);
+  g.player.realm=6;
+  st.posts.mirror={owned:true,online:true,wins:2};
+  const sb=launch(g,line,body?'body_transcend':'fleet'), f=sb.flagship, front=sb.front;
+  frames(g,4.16,fps);
+  const p=front.pods.find(p=>p.kind==='snare');
+  assert(p && p.eta>2.9);
+  assert(Front.statusLine(sb).includes('锁舰雷'));
+  return {g,sb,f,p};
+}
+for (const id of ids) seeded(29,()=>{
+  const {g,sb,f,p}=replay(id);
+  f.shield=0;
+  f.invuln=4;
+  Space.renderSpaceBattle(drawing,g.canvas,g);
+  for(let i=0;i<152 && p.hp>0;i++) {
+    aim(sb,p);
+    Space.updateSpaceBattle(g,1/60);
+  }
+  frames(g,.05);
+  assert(p.hp===0 && p.eta>0 && !sb.front.pods.includes(p),id+' must be able to counter');
+  assert(f.shield>=Math.floor(f.maxShield*.16));
+  assert(sb.floats.some(v=>v.text.includes('反击回盾')));
+  key(g,'Escape');
+});
+for(const fps of [30,60,120]) for(const action of ['stay','avoid','counter']) seeded(35,()=>{
+  const {g,sb,f,p}=replay('swift_corvette',action==='counter',fps);
+  const previous=f.hp+f.shield;
+  if (action==='counter') {
+    g.keys={KeyD:true,KeyS:true};
+    assert(key(g,'ShiftLeft'));
+    frames(g,.1,fps);
+    assert(!p.hp && p.eta>0);
+    assert(sb.floats.some(row=>row.text.includes('反击回盾')));
+  } else {
+    if (action==='avoid') g.keys={KeyA:true};
+    frames(g,3.15,fps);
+    assert(!p.hp && p.eta<=0);
+    assert(sb.floats.some(row=>row.text.includes(action==='stay'?'敌舰回盾':'避开锁舰雷')));
+    if (action==='stay') assert(previous-f.hp-f.shield>=f.maxShield*.4);
+  }
+  assert(!sb.front.pods.includes(p));
+  key(g,'Escape');
+});
+seeded(77,()=>{
+  const {g,sb,p}=replay('torpedo_frigate');
+  const join={coop:{isRunHost:false,targetName:'封锁线 · 曜镜台'},boss:{}};
+  const data=Front.packFront(sb.front);
+  assert(Front.syncFront(join,data));
+  const old=join.front;
+  assert.equal(Front.aimedPod(join,p.x,p.y).kind,'snare');
+  assert(!Front.tickFront(join,1,assert.fail,assert.fail));
+  assert(!Front.strikePost(join,{x:p.x,y:p.y,r:5,dmg:p.hp}));
+  for(const value of [NaN,-1,4]) {
+    const malformed=structuredClone(data);
+    malformed[8].find(r=>r[0]===3)[6]=value;
+    assert(!Front.syncFront(join,malformed));
+    assert.equal(join.front,old);
+  }
+  sb.coop={isRunHost:true};
+  assert(Front.remotePostFire(sb,'intercept',sb.flagship.x,sb.flagship.y,p.x,p.y,p.hp));
+  assert.equal(p.hp,0);
+  let counter=0;
+  for (let i=0;i<3;i++) Front.tickFront(sb,1/60,assert.fail,()=>counter++);
+  assert.equal(counter,1);
+  sb.coop=null;
+  key(g,'Escape');
+});
+console.log('[PASS] Replay snare at three frame rates, six counters, body dash, safe sidestep, hostile pulse and guest interception');

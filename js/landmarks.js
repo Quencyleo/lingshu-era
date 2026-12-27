@@ -9,6 +9,9 @@ import { TILE_SIZE, REALMS } from './config.js';
 import { createDisciple, createEnemy } from './entities.js';
 import { registerNetCommand, dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
 import { wonderMonument } from './wonderArt.js';
+import { companionPerson, companionPose } from './companionArt.js';
+import { getCharacterMapSprite } from './characterAppearance.js';
+import { angleToCardinalDir } from './combatAnim.js';
 import { overlapsTown } from './townBounds.js';
 import { drawFoundation, drawStations, drawRailway, workPanel, operationLabel } from './wonderScene.js';
 import { WORKS, siteActor, instrumentHere, workAt, nextInstrument, runWorkshop } from './wonderWorkshop.js';
@@ -567,44 +570,6 @@ function buildAbyssStele() {
   return { canvas: c, w: 64, h: 72, glyphs: glyphPx, eye: { x: 32, y: 8 } };
 }
 
-// 驻地 NPC 兜底像素小人（24×32；优先使用 game.sprites.units 中的 fairy / engineer_girl）
-function buildNpcFallback(kind) {
-  const [c, g] = mk(24, 32);
-  const fairy = kind === 'taixu_fairy';
-  const hair = fairy ? '#f1f5f9' : '#292524';
-  const hairS = fairy ? '#cbd5e1' : '#1c1917';
-  const robe = fairy ? '#e2e8f0' : '#1e3a5f';
-  const robeS = fairy ? '#a5b4fc' : '#172554';
-  const trim = fairy ? '#c084fc' : '#e9c46a';
-  // 头发后层
-  rect(g, 7, 3, 10, 9, hair);
-  if (fairy) { rect(g, 6, 8, 2, 14, hair); rect(g, 16, 8, 2, 14, hair); rect(g, 6, 18, 2, 4, hairS); rect(g, 16, 18, 2, 4, hairS); }
-  // 脸
-  rect(g, 8, 6, 8, 7, '#fde6d2');
-  rect(g, 8, 12, 8, 1, '#ecc2a0');
-  px(g, 10, 9, fairy ? '#7c3aed' : '#0f172a'); px(g, 13, 9, fairy ? '#7c3aed' : '#0f172a');
-  px(g, 10, 8, '#ffffff'); px(g, 13, 8, '#ffffff');
-  px(g, 9, 11, '#fda4af'); px(g, 14, 11, '#fda4af');
-  // 刘海
-  rect(g, 7, 3, 10, 3, hair); px(g, 8, 6, hair); px(g, 15, 6, hairS);
-  if (fairy) { px(g, 11, 6, '#ef4444'); px(g, 12, 6, '#ef4444'); rect(g, 15, 2, 3, 2, '#e9c46a'); }
-  else { rect(g, 7, 4, 10, 2, '#b45309'); rect(g, 8, 4, 3, 2, '#38f9d7'); rect(g, 13, 4, 3, 2, '#38f9d7'); }
-  // 衣身
-  for (let y = 13; y <= 28; y++) {
-    const spread = fairy ? Math.floor((y - 13) / 3) : Math.floor((y - 13) / 6);
-    rect(g, 7 - spread, y, 10 + spread * 2, 1, y > 24 ? robeS : robe);
-  }
-  rect(g, 11, 13, 2, 9, trim);
-  rect(g, 7, 19, 10, 1, fairy ? '#e9c46a' : '#b45309');
-  rect(g, 5, 14, 2, 8, robeS); rect(g, 17, 14, 2, 8, robeS);
-  rect(g, 5, 21, 2, 2, '#fde6d2'); rect(g, 17, 21, 2, 2, '#fde6d2');
-  rect(g, 8, 29, 3, 2, fairy ? '#4c1d95' : '#1c1917'); rect(g, 13, 29, 3, 2, fairy ? '#4c1d95' : '#1c1917');
-  if (!fairy) { rect(g, 17, 16, 3, 1, '#38f9d7'); px(g, 19, 15, '#38f9d7'); }
-  if (fairy) { line(g, 3, 16, 6, 26, '#a78bfa'); line(g, 20, 16, 18, 27, '#a78bfa'); }
-  outline(c, fairy ? '#161128' : '#0d1522');
-  return c;
-}
-
 const _spriteCache = {};
 const BUILDERS = {
   peach_tree: () => wonderMonument('peach_tree'),
@@ -625,13 +590,10 @@ export function getLandmarkSprite(id,restored=false) {
   return _spriteCache[id];
 }
 
-const _npcCache = {};
-function getNpcSprite(game, npc) {
-  const bank = game?.sprites?.units || game?.renderer?.sprites?.units;
-  if (bank && bank[npc.spriteKey]) return bank[npc.spriteKey];
-  if (!_npcCache[npc.portraitKey] && typeof document !== 'undefined') _npcCache[npc.portraitKey] = buildNpcFallback(npc.portraitKey);
-  return _npcCache[npc.portraitKey] || null;
-}
+const residents = {
+  taixu_fairy:companionPerson('taixu_fairy'),
+  lin_shuang:companionPerson('lin_shuang'),
+};
 
 // ============================== 奇观定义 ==============================
 export const LANDMARK_DEFS = [
@@ -1538,39 +1500,31 @@ function drawTag(ctx, x, y, label, near, color) {
   ctx.fillText(label, Math.floor(x), pxY + 10);
 }
 
-function drawResidentNpc(ctx, game, lm, def, elapsed, near, working) {
-  const np = npcPos(lm);
-  if (!np) return;
-  const npc = def.npc;
-  const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
-  // 灵光底环 + 光晕
-  glow(ctx, np.x, np.y + 4, 30, npc.aura, 0.16 + pulse * 0.14);
-  ctx.fillStyle = 'rgba(8,10,14,0.30)';
-  ctx.fillRect(Math.floor(np.x - 9), Math.floor(np.y + 9), 18, 3);
-  ctx.strokeStyle = `rgba(${npc.aura},${(0.40 + pulse * 0.4).toFixed(2)})`;
-  ctx.lineWidth = 1.5;
+// 角色和地标分层。靠近时看向访客，其余时间折扇拂花或检修旧桥。
+export function drawResidentNpc(ctx,game,entry,elapsed) {
+  const { lm,near,working }=entry;
+  const np=npcPos(lm), npc=DEF_BY_ID[lm.id]?.npc;
+  if (!np || !npc) return;
+  const id=npc.portraitKey, visitor=game?.player;
+  const distance=visitor?Math.hypot(visitor.x-np.x,visitor.y-np.y):Infinity;
+  const low=!!game?.a11y?.lowFx;
+  const fairy=id==='taixu_fairy';
+  const tending=working || (!low && Math.floor(elapsed/4+lm.tx)%3===0);
+  const dir=distance>1 && distance<116 ? angleToCardinalDir(Math.atan2(visitor.y-np.y,visitor.x-np.x))
+    :tending?(fairy?'west':'east'):'south';
+  const pose=companionPose(id,elapsed,working||near,low);
+  const spr=getCharacterMapSprite(residents[id],0,{dir,companionPose:pose});
+  if (!spr) return;
+  const bob=fairy && !low ? Math.round(Math.sin(elapsed*1.9)*1.5)-3 : 0;
+  ctx.save();
+  ctx.imageSmoothingEnabled=false;
+  ctx.fillStyle='rgba(13,19,32,.38)';
   ctx.beginPath();
-  ctx.ellipse(np.x, np.y + 10, 14, 5, 0, 0, Math.PI * 2);
-  ctx.stroke();
-  // 上浮灵尘
-  for (let i = 0; i < 5; i++) {
-    const t = ((elapsed * 0.45 + i / 5) % 1);
-    const x = np.x + Math.sin(i * 2.4 + elapsed) * 12;
-    const y = np.y + 8 - t * 40;
-    ctx.fillStyle = `rgba(${npc.aura},${(Math.sin(t * Math.PI) * 0.9).toFixed(2)})`;
-    ctx.fillRect(Math.floor(x), Math.floor(y), 2, 2);
-  }
-  const spr = getNpcSprite(game, npc);
-  const bob = Math.round(Math.sin(elapsed * 2.2 + lm.tx) * 1.5);
-  if (spr) {
-    ctx.save();
-    if (npc.ox > 0) { // 面向奇观
-      ctx.translate(Math.floor(np.x), 0); ctx.scale(-1, 1); ctx.translate(-Math.floor(np.x), 0);
-    }
-    ctx.drawImage(spr, Math.floor(np.x - 13), Math.floor(np.y - 24 + bob), 26, 34);
-    ctx.restore();
-  }
-  if (!working) drawTag(ctx, np.x, np.y - 40 + bob, near ? `[F] ${npc.name}` : npc.name, near, `rgb(${npc.aura})`);
+  ctx.ellipse(np.x,np.y+10,fairy?8:10,3,0,0,Math.PI*2);
+  ctx.fill();
+  ctx.drawImage(spr,Math.round(np.x-16),Math.round(np.y-26+bob),spr.drawW,spr.drawH);
+  if (!working) drawTag(ctx,np.x,np.y-45+bob,near?'[F] '+npc.name:npc.name,near,'rgb('+npc.aura+')');
+  ctx.restore();
 }
 
 /**
@@ -1581,7 +1535,7 @@ function drawResidentNpc(ctx, game, lm, def, elapsed, near, working) {
  * @param {number} elapsed 秒
  * @param {object} [game] 可选：传入 game 以启用玩家靠近高亮与 game.sprites 中的仙子/工匠立绘小人
  */
-export function drawLandmarks(ctx, world, minTx, maxTx, minTy, maxTy, elapsed = 0, game = null) {
+export function drawLandmarks(ctx, world, minTx, maxTx, minTy, maxTy, elapsed = 0, game = null, queue = null) {
   const list = world?.landmarks;
   if (!ctx || !Array.isArray(list) || !list.length) return;
   const player = game?.player || null;
@@ -1615,7 +1569,11 @@ export function drawLandmarks(ctx, world, minTx, maxTx, minTy, maxTy, elapsed = 
     const label = near && !npcHere ? `[F] ${def.icon} ${def.name}` : `${def.icon} ${def.name}${lm.discovered ? '' : ' ·未探'}`;
     if (!working) drawTag(ctx, lm.x, oy - 8 + bob, label, near && !npcHere, def.tagColor);
 
-    if (npcHere) drawResidentNpc(ctx, game, lm, def, elapsed, near, working);
+    if (npcHere) {
+      const entry={ y:lm.y+def.npc.oy, kind:'wonder_host', lm, near, working };
+      if (queue) queue.push(entry);
+      else drawResidentNpc(ctx,game,entry,elapsed);
+    }
     drawStations(ctx,game,lm,elapsed);
   }
   ctx.imageSmoothingEnabled = prevSmooth;
@@ -1664,7 +1622,8 @@ function recruitLinShuang(game, lm) {
   d.maxHp = 130; d.hp = 130;
   d.mood = 95;
   d.portraitKey = 'lin_shuang';
-  d.uniqueNpc = 'lin_shuang';
+  const companion=companionPerson('lin_shuang');
+  Object.assign(d,companion);
   game.disciples = game.disciples || [];
   game.disciples.push(d);
   lm.npcRecruited = true;

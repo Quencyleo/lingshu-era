@@ -1,3 +1,4 @@
+import { boltCount, canFeedRack, setBolts } from './sentries.js';
 import { RECOVERY_TILES, recoveryGroundJobs, liftGroundGoods } from './stockyard.js';
 // 天工灵枢自动化产线引擎 (无限世界流式区块支持 + 传送带 + 双向分流器 + 飞空物流无人机 + 钻机 + 熔炉 + 装配机 + 储物枢纽 + 灵能电网 + 戴森环共鸣)
 import { getWorkBillStatus } from './sandboxFusion.js';
@@ -800,7 +801,7 @@ function ownsSettlement(game, cityId) {
 // combat and production share one scan. Never cache a scan across simulation steps.
 const preparedGrids = new WeakMap();
 function newBuckets() {
-  return { belts: [], machines: [], sprinklers: [], droneHubs: [], armories: [],
+  return { sampled:[], belts: [], machines: [], sprinklers: [], droneHubs: [], armories: [],
     alchemyStoves: [], artisanStations: [], registeredBehaviors: [] };
 }
 
@@ -808,7 +809,9 @@ export function computePowerSnapshot(game, dt = 0) {
   if (!game) return null;
   const buckets = newBuckets();
   const snapshot = updatePowerGrid(game, dt, buckets);
-  if (snapshot) preparedGrids.set(snapshot, { game, world: game.worlds?.surface, buckets });
+  if (snapshot) preparedGrids.set(snapshot, {
+    game,world:game.worlds?.surface,version:game.worlds?.surface?._buildingVersion,buckets,
+  });
   return snapshot;
 }
 
@@ -858,6 +861,7 @@ export function updatePowerGrid(game, dt = 0, _outBuckets = null) {
     if (!isCompletedFriendlyBuilding(b)) return;
     if (tile.buildingPartOf || isMultiTileSubPart(b, tile.x, tile.y)) return;
     const def = Object.hasOwn(BUILDINGS, b.id) ? BUILDINGS[b.id] : null;
+    if (_outBuckets?.sampled) _outBuckets.sampled.push(tile,b);
     if (_outBuckets && b.id === 'armory') (_outBuckets.armories ??= []).push(tile);
     if (!def) {
       if (_outBuckets && STORAGE_IDS.has(b.id)) _outBuckets.machines.push(tile);
@@ -1363,6 +1367,7 @@ function reserveTarget(game, world, target, item, dir) {
     if (b.id === 'armory' && !ARMORY_ITEMS.has(item)) return null;
     return { tile, dir, kind: 'storage' };
   }
+  if (canFeedRack(b,item)) return {tile,dir,kind:'sentry'};
   if (direction(b) === (dir + 2) % 4) return null;
   if (isBelt(b)) return { tile, dir, kind: 'belt' };
   if (b.id === 'ferment_barrel' || b.id === 'drying_rack') {
@@ -1394,6 +1399,8 @@ function commitTarget(game, port, cargo, count = 1) {
   if (kind === 'belt') {
     tile.beltItem = { ...cargo, count: 1, fromDir: dir,
       progress: b.id === 'splitter' ? 0.52 : Math.min(0.28, Math.max(0, (cargo.progress || 0) - 1)) };
+  } else if (kind === 'sentry') {
+    setBolts(game,tile,boltCount(b)+1);
   } else if (kind === 'bin') {
     const p = b.production;
     p.inputBins[item] = (p.inputBins[item] || 0) + 1;
@@ -1555,10 +1562,21 @@ export function updateFactory(game, dt, snapshot = null) {
   }
   dt = Number.isFinite(dt) ? Math.max(0, dt) : 0;
   const prepared = snapshot && snapshot === game.power && preparedGrids.get(snapshot);
-  const reuse = prepared?.game === game && prepared.world === world && !world._powerGridDirty;
+  // 攻防在电网采样和工厂结算之间推进，木箱、丹炉、输送带也可能在这一步倒塌。
+  // 一处被毁就重取所有产线端点，避免残留引用继续收货或在空地上读写机器。
+  let reuse = prepared?.game === game && prepared.world === world && !world._powerGridDirty &&
+    prepared.version===world._buildingVersion;
+  if(reuse){
+    const rows=prepared.buckets.sampled;
+    for(let i=0;i<rows.length;i+=2){
+      if(rows[i].building!==rows[i+1] || !isCompletedFriendlyBuilding(rows[i+1])){
+        reuse=false;break;
+      }
+    }
+  }
   const buckets = reuse ? prepared.buckets : newBuckets();
-  if (reuse) preparedGrids.delete(snapshot);
-  else updatePowerGrid(game, dt, buckets);
+  if (prepared) preparedGrids.delete(snapshot);
+  if (!reuse) updatePowerGrid(game,prepared?0:dt,buckets);
 
   const {
     belts, machines, sprinklers, droneHubs, alchemyStoves, artisanStations,
@@ -1784,6 +1802,7 @@ export function updateFactory(game, dt, snapshot = null) {
   // 3. 自动化机器逻辑 (钻机 / 熔炉 / 装配机 / 储物枢纽) — 严打无电生产、无矿产石、堵塞瞬移、侧方偷吸！
   for (const tile of machines) {
     const b = tile.building;
+    if (!isCompletedFriendlyBuilding(b)) continue;
     const dir = direction(b);
     const outTile = getTile(world, tile.x + DIR_DX[dir], tile.y + DIR_DY[dir]);
     if (STORAGE_IDS.has(b.id)) {
@@ -1990,6 +2009,7 @@ export function updateFactory(game, dt, snapshot = null) {
     const busy = new Set();
     for (const d of game.logisticsDrones) if (d.state !== 'idle') busy.add(d.hubKey);
     for (const hub of droneHubs) {
+      if (!isCompletedFriendlyBuilding(hub.building,'drone_hub')) continue;
       hub.building.opStatus = !indRun ? 'no_power' : busy.has(hub.x + ',' + hub.y) ? 'running' : 'idle';
     }
   }
@@ -2294,7 +2314,10 @@ export function salvageFactoryBuilding(game, tile, world = game?.worlds?.[game.a
     if (isCargo(item) && Number.isSafeInteger(qty) && qty > 0) refund[item] = (refund[item] || 0) + qty;
   };
   let lots = [];
-  if (PROCESSORS.has(b.id)) {
+  if (b.id==='arrow_turret' && !b.townOwned && CoreRegistry.hasSimulationAuthority(game)) {
+    add('ammo',boltCount(b));
+    b.boltStock=0;
+  } else if (PROCESSORS.has(b.id)) {
     const p = productionFor(b);
     for (const [id, n] of Object.entries(p.inputBins)) add(id, n);
     for (const [id, n] of Object.entries(p.activeJob?.inputs || {})) add(id, n);

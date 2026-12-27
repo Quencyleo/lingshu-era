@@ -330,6 +330,9 @@ const DAILY_LIMIT = 12;
 
 export function updatePastureAnimalProducts(game, dt) {
   if (!host(game) || !Number.isFinite(dt) || dt <= 0) return 0;
+  // Timed stock production owns live ranches. Legacy farm-only callers still settle
+  // once per day, and empty shelters cannot generate goods.
+  if (game.ranch?.version === 1 || !game.beasts?.some(b=>b?.tamed && !b.dead && b.hp>0 && !b.away && !b.onExpedition)) return 0;
   const day = game.day ?? 1;
   if (!Number.isSafeInteger(day) || day < 1 || game.stats?.lastPastureDay >= day) return 0;
   const stats = game.stats ??= {};

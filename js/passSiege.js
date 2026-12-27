@@ -1185,7 +1185,7 @@ function finalizeSouthPassHoldOpenVictory(game, siege = null) {
   st.totalSiegesWon = (st.totalSiegesWon || 0) + 1;
 
   game.addItem?.('credits', credits);
-  game.addItem?.('spirit_stone', spirit);
+  game.addItem?.('spirit_stone', spirit, {campDelivery:true});
   game.addItem?.('science', sci);
   if (!game.stats) game.stats = {};
   game.stats.sectReputation = (game.stats.sectReputation || 0) + 22 + refugeeBonus * 6;
@@ -1329,7 +1329,7 @@ export function resolveActivePassSiege(game, outcome = 'retreat') {
       const spirit = 8 + era * 3;
       const sci = 35 + era * 15;
       game.addItem?.('credits', credits);
-      game.addItem?.('spirit_stone', spirit);
+      game.addItem?.('spirit_stone', spirit, {campDelivery:true});
       game.addItem?.('science', sci);
       if (!game.stats) game.stats = {};
       game.stats.sectReputation = (game.stats.sectReputation || 0) + 15;
@@ -1881,8 +1881,8 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
     for (const b of fort.damagedBuildings) b.hp = b.maxHp;
 
     const coreId = ITEMS.resonance_core ? 'resonance_core' : 'iron';
-    game.addItem?.(coreId, coreId === 'resonance_core' ? 2 : 12);
-    game.addItem?.('spirit_stone', 12);
+    game.addItem?.(coreId, coreId === 'resonance_core' ? 2 : 12, {campDelivery:true});
+    game.addItem?.('spirit_stone', 12, {campDelivery:true});
     game.addItem?.('science', 50);
     if (defender.disciple && typeof Kinship.grantDiscipleXp === 'function') {
       Kinship.grantDiscipleXp(defender.disciple, 45, game);
@@ -2022,7 +2022,7 @@ export function resolveSouthPassChoice(game, choice = 'hold_open', opts = {}) {
   st.totalSiegesWon = (st.totalSiegesWon || 0) + 1;
 
   const essenceId = ITEMS.guardian_essence ? 'guardian_essence' : 'spirit_stone';
-  game.addItem?.(essenceId, essenceId === 'guardian_essence' ? 1 : 14);
+  game.addItem?.(essenceId, essenceId === 'guardian_essence' ? 1 : 14, {campDelivery:true});
   game.addItem?.('science', sciGain);
   if (game.player) game.player.cult = (game.player.cult || 0) + cultGain;
   if (!game.stats) game.stats = {};

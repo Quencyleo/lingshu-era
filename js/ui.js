@@ -3456,7 +3456,7 @@ export class UIManager {
       hasWorkstation: hasSectWorkstation,
       hasTechUnlocked: Boolean(techCount >= 1 || sectBldgs.has('sect_palace')),
       hasBundlesCue: Boolean(stage2 && (day >= 2 || (g.offeringBundles?.completedCount || 0) > 0 || hasSectShrine)),
-      hasBeastsCue: Boolean(hasTamedBeast || hasSectRanch),
+      hasBeastsCue: Boolean(hasTamedBeast || hasSectRanch || g.beasts?.some(b => b && !b.tamed && b.hp > 0 && !b.dead)),
       hasRoomsCue: Boolean((g.stats?.colonySim?.rooms?.length || 0) > 0 || day >= 3),
       hasPrisonersCue: Boolean((g.stats?.colonySim?.prisoners?.length || 0) > 0 || hasSectPrisonBed),
       hasArmyCue: Boolean(soldierCount >= 2 || sectBldgs.has('armory') || sectBldgs.has('barracks') || day >= 3),
@@ -6434,7 +6434,7 @@ export class UIManager {
         },
         {
           icon: '', title: '门人传承 × 顿悟修缮', tag: '分工 / 交谈 / 战团',
-          body: '每位门人皆有独特前世出身与性格特质，会自动农耕、采矿、悟道科研、修补受损城防；心情充盈时可触发【顿悟】献上科研与修为，点击「交谈」还能实时闲聊提振心情！',
+          body: '每位门人皆有独特前世出身与性格特质，会自动农耕、采矿、悟道科研、修补受损城防；心情充盈时可触发【顿悟】，自己获得经验，也为宗门积累科研。点击「交谈」能提振心情。',
           tip: '联动诀窍：按 Tab 切入上帝视角框选门人，右键即可指派战团集结或镇守要道。',
         },
         {

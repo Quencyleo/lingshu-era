@@ -233,7 +233,7 @@ function wagon(s,dir,f) {
   } else if(dir==='north') {
     for(const x of [25,46]) box(s,x,4,5,23,bronze,1,metal);
   }
-  const left=side?dir==='west'?17:7:13;
+  const left=side?dir==='west'?17:12:13;
   box(s,left+1,12,45,39,steel,2);
   for(const u of [left+4,left+24]) box(s,u,18,19,28,timber,3);
   box(s,left-2,40,51,10,bronze,4,metal);
@@ -263,13 +263,18 @@ function sigil(s,dir) {
   for(const n of [-4,4]) {
     const dots=[16+dx*(n-4)+dy*8,17+dy*(n-4)-dx*8,16+dx*(n+3),17+dy*(n+3),
       16+dx*(n-4)-dy*8,17+dy*(n-4)+dx*8];
-    stroke(s,dots,steel.dk,6,1);stroke(s,dots,gold.lt,3,2);
+    stroke(s,dots,steel.dk,6,1);
+    stroke(s,dots,gold.b,3,2);
+    stroke(s,dots.map(v=>v-1),gold.hi,dy>0?2:1,3);
   }
 }
 export function registerWatchArt(scene,parts) {
   for(const id of Object.keys(liveries)) {
     scene['siege_hall_'+id+'_1']=art(112,128,s=>streetStall(s,id,parts));
     scene['siege_hall_'+id+'_2']=art(112,128,s=>watchtower(s,id,parts));
+  }
+  for(const [key,p] of [['glass',jade],['iron',steel]]) {
+    scene['siege_'+key]=art(16,16,s=>box(s,2,4,12,9,p,1,metal));
   }
   for(const dir of ['north','south','east','west']) {
     scene['siege_trail_'+dir]=art(32,32,s=>sigil(s,dir));

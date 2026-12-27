@@ -1,3 +1,4 @@
+import { urgentBearing } from './infirmary.js';
 import { hillBearing } from './hillSigils.js';
 import { surveyBearing } from './cavernSurvey.js';
 import { indexProjects, stamp, projectSprite, supportReadout } from './orbitAtlas.js';
@@ -145,7 +146,7 @@ export function renderAtlas(g, planet, sel, getWonderArt, getEmblem) {
 
 export function drawBearing(ctx,g) {
   const dest=g.activeLayer==='cavern'?surveyBearing(g):
-    g.activeLayer==='surface'?(hillBearing(g) || g._trailBearing || g.worldDepth?.compassTarget):null;
+    g.activeLayer==='surface'?(urgentBearing(g) || hillBearing(g) || g._trailBearing || g.worldDepth?.compassTarget):null;
   const p=g.player;
   if (!dest || dest.hidden || !p) return;
   const dx=(dest.tx+.5)*TILE_SIZE-p.x, dy=(dest.ty+.5)*TILE_SIZE-p.y;
@@ -160,7 +161,7 @@ export function drawBearing(ctx,g) {
   ctx.lineWidth=2;
   ctx.lineJoin='round';
   ctx.strokeStyle='#183638';
-  ctx.fillStyle='#ffe8a1';
+  ctx.fillStyle=dest.urgent?'#ffb097':'#ffe8a1';
   ctx.save();
   ctx.rotate(a);
   ctx.beginPath();ctx.moveTo(10,0);ctx.lineTo(-6,-6);ctx.lineTo(-3,0);ctx.lineTo(-6,6);ctx.closePath();

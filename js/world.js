@@ -2085,6 +2085,7 @@ export function syncBuildingIndexForTile(world, tile) {
     world._buildingIdByCoord.set(k, nextSig);
   } else {
     world._buildingCoords.delete(k);
+    buildingOffsets.get(world._buildingCoords)?.delete(k);
     world._buildingIdByCoord.delete(k);
   }
   if (prevSig !== nextSig) {
@@ -2133,19 +2134,30 @@ export function rebuildBuildingIndex(world) {
   world._formationDirty = true;
 }
 
+// 缓存位置的解码结果，不缓存地块本身。卸载区块、原地换砖和读档后仍访问当前对象。
+const buildingOffsets=new WeakMap();
+function decodeBuildingKey(key) {
+  const at=key.indexOf(','),x=Number(key.slice(0,at)),y=Number(key.slice(at+1));
+  const cx=Math.floor(x/CHUNK_SIZE),cy=Math.floor(y/CHUNK_SIZE);
+  return {x,y,chunk:cx+','+cy,slot:(y-cy*CHUNK_SIZE)*CHUNK_SIZE+x-cx*CHUNK_SIZE};
+}
 export function forEachBuildingTile(world, fn) {
   if (!world || typeof fn !== 'function') return;
   if (!(world._buildingCoords instanceof Set)) {
     rebuildBuildingIndex(world);
   }
-  for (const key of world._buildingCoords) {
-    const comma = key.indexOf(',');
-    const tx = Number(key.slice(0, comma));
-    const ty = Number(key.slice(comma + 1));
-    const tile = getTile(world, tx, ty, false);
+  const keys=world._buildingCoords;
+  let offsets=buildingOffsets.get(keys);
+  if(!offsets || offsets.size>keys.size*2+128)buildingOffsets.set(keys,offsets=new Map());
+  for (const key of keys) {
+    let p=offsets.get(key);
+    if(!p)offsets.set(key,p=decodeBuildingKey(key));
+    const tile=world.isInfinite ? world.chunks.get(p.chunk)?.tiles[p.slot] :
+      (p.x>=0&&p.y>=0&&p.x<world.width&&p.y<world.height?world.tiles[p.y]?.[p.x]:null);
     if (!tile?.building) {
       const prevSig = world._buildingIdByCoord?.get(key) || null;
       world._buildingCoords.delete(key);
+      offsets.delete(key);
       world._buildingIdByCoord?.delete(key);
       world._buildingVersion = (world._buildingVersion || 0) + 1;
       if (world.layerType === 'siege') SiegeOrders.invalidateSiegeFlowCache(world);

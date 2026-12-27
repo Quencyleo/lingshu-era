@@ -1,3 +1,4 @@
+import { fireBolt, guardVictory, markParticipation } from './sentries.js';
 import { turnForHome } from './rout.js';
 import { stackGroundGoods, shareBurst } from './stockyard.js';
 import * as Forestry from './forestry.js';
@@ -17,6 +18,7 @@ import {
   SAFE_ZONE_RADIUS_TILES, getSafeZoneCenter, isInSafeZone
 } from './world.js';
 import { watchProtection } from './nightWatch.js';
+import { recordInjury, updateInfirmary } from './infirmary.js';
 import { withdrawInvadingProbeOnRescue, guardProbeSite } from './raidDirector.js';
 import { concedeBreachedPassOnRescue } from './passSiege.js';
 import { openNpcDialogue } from './portraits.js';
@@ -43,6 +45,7 @@ import * as ArtisanMachines from './artisanMachines.js';
 import { emitGameEvent, STANDARD_GAME_EVENTS } from './eventBus.js';
 import { registerNetCommand, dispatchNetCommand, hasSimulationAuthority, tickEntityBuffs, getEntityBuffModifiers, bindArsenalCombatAnims } from './coreRegistry.js';
 import * as Kitchen from './kitchen.js';
+import { noteDuty } from './dutyArt.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
@@ -50,10 +53,12 @@ import { seedWildlife, wanderIntoChunk } from './wildlife.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as Duel from './duel.js';
 import { tickRealm, onRealmCounter, onRealmImpact } from './duelRealm.js';
+import { tickArms, guideBolt, roundImpact, finishRound } from './duelArms.js';
+import { scrollPattern, scrollPoint, thunderTargets, swordAngle } from './duelScrolls.js';
 import { titanIsFighting, terrainMoveActive } from './titanTerritory.js';
 import { isTempered, weaponSeal } from './duelForge.js';
 import { recordInvitationWin } from './duelTrials.js';
-import { victoryRewards, rollVictoryRewards } from './combatRewards.js';
+import { victoryRewards, rollVictoryRewards, battleBatches, scatterTrophies, trophyDelay } from './combatRewards.js';
 import { advanceGroundShot, guideFieldShot, onFieldHit, turnRing, blockWithMoon } from './fieldArms.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
@@ -65,6 +70,7 @@ import {
 } from './worldDepthAndAi.js';
 import * as ResearchSystem from './researchSystem.js';
 import * as CoreOverhaul from './coreOverhaul.js';
+import { consumeLedgerStock } from './farmEconomy.js';
 import { trainingCycle } from './cultivationPath.js';
 import { carries } from './hillSigils.js';
 import { registerModuleState } from './saveMigrator.js';
@@ -159,6 +165,19 @@ export function updateFoliageSway(game, dt) {
   }
 }
 
+// 倾倒演出只读取砍倒之前的树种。联机旁观者也能看到同方向倒树，不执行砍伐或结算。
+export function showFallingTree(game,tile,dir,layer='surface') {
+  const type=tile?.resource?.type;
+  if (!FELLABLE_TREE_TYPES.has(type)) return;
+  if (!Array.isArray(game.fallingTrees)) game.fallingTrees=[];
+  game.fallingTrees.push({
+    x:(tile.x+.5)*TILE_SIZE,y:(tile.y+1)*TILE_SIZE,tx:tile.x,ty:tile.y,layer,
+    old:Forestry.isOldTree(game,tile),type,dir,angle:0,targetAngle:1.48*dir,
+    progress:0,life:.86,maxLife:.86,alpha:1,impactDone:false,
+    leafColor:type==='bamboo'?'#69db7c':'#4b6c4f',
+  });
+  if (game.fallingTrees.length>24) game.fallingTrees.shift();
+}
 export function updateFallingTrees(game, dt) {
   if (!game || !Array.isArray(game.fallingTrees) || game.fallingTrees.length === 0) return;
   const safeDt = Math.max(0.001, Math.min(0.1, Number(dt) || 0.016));
@@ -180,12 +199,13 @@ export function updateFallingTrees(game, dt) {
       ft.impactDone = true;
       const tipX = ft.x + (ft.dir || 1) * (ft.old?58:47);
       const tipY = ft.y + 4;
-      game.spawnParticles?.(tipX, tipY, ft.leafColor || '#4b6c4f', 10, { gravity: 180, vyBias: -95, flutter: true });
-      game.spawnParticles?.(tipX, tipY + 2, '#c69c6d', 4, { gravity: 240, vyBias: -60 });
       if (!ft.layer || ft.layer===game.activeLayer) {
-        game.addScreenShake?.(ft.old?2:1.3);
-        if (game.player && Math.hypot(ft.x-game.player.x,ft.y-game.player.y)<238)
+        game.spawnParticles?.(tipX, tipY, ft.leafColor || '#4b6c4f', 10, { gravity: 180, vyBias: -95, flutter: true });
+        game.spawnParticles?.(tipX, tipY + 2, '#c69c6d', 4, { gravity: 240, vyBias: -60 });
+        if (game.player && Math.hypot(ft.x-game.player.x,ft.y-game.player.y)<238) {
+          game.addScreenShake?.(ft.old?2:1.3);
           game.audio?.play?.('chop',{pitch:ft.type==='bamboo'?.83:.65});
+        }
       }
     }
     ft.alpha = ft.progress > 0.72 ? Math.max(0, 1 - (ft.progress - 0.72) / 0.28) : 1;
@@ -960,18 +980,25 @@ function getBeastFoodLabel(itemId) {
   return CFG.ITEMS?.[itemId]?.name || FALLBACK_FOOD_NAMES[itemId] || itemId;
 }
 
-function resolveBeastFoodFromInv(game, spec, preferredItem = null) {
-  const inv = game?.inv || {};
+function resolveBeastFoodFromInv(game, spec, preferredItem = null, isolatedFood = false) {
+  const has = id => isolatedFood ? (game.inv?.[id] || 0) >= 1 : CoreOverhaul.accessibleUnits(game,id) >= 1;
   // 珍馐只在玩家明确选中时使用。交互提示和实际扣除读取同一个选择。
   const slot = game?.getActiveSlot?.();
   if (!preferredItem && slot?.type === 'item') preferredItem = slot.id;
-  if (preferredItem && (preferredItem === spec.premiumFood || preferredItem === spec.favFood) && (inv[preferredItem] || 0) >= 1) {
+  if (preferredItem && (preferredItem === spec.premiumFood || preferredItem === spec.favFood) && has(preferredItem)) {
     return { itemId: preferredItem, isPremium: preferredItem === spec.premiumFood };
   }
-  if (spec.favFood && (inv[spec.favFood] || 0) >= 1) {
+  if (spec.favFood && has(spec.favFood)) {
     return { itemId: spec.favFood, isPremium: false };
   }
   return null;
+}
+
+function payBeastFood(game,choice,opts) {
+  // Remote requests already put the exact ingredient into an isolated wallet. The
+  // actor's pocket and the host's storage must never be reconciled against each other.
+  return opts?.isolatedFood ? consumeLedgerStock(game,choice.itemId,1).ok :
+    CoreOverhaul.spendPersonalGoods(game,{[choice.itemId]:1});
 }
 
 export function getBeastInteractHint(game, beast) {
@@ -3189,6 +3216,7 @@ export function updatePlayer(game, dt) {
   tickEntityBuffs(game, p, dt);
   Duel.tickDuel(game,dt);
   tickRealm(game,dt);
+  tickArms(game,dt,EnemyAI.hasLineOfSight);
 
   const stats = getPlayerStats(game);
   p.maxHp = stats.maxHp;
@@ -3198,6 +3226,11 @@ export function updatePlayer(game, dt) {
 
   // 统一模拟时钟（仅在未暂停 simDt > 0 时推进，彻底杜绝暂停/开菜单吞掉法术连招窗口！）
   game.simElapsed = (game.simElapsed || 0) + dt;
+  if (game._swordRainLayer && game._swordRainLayer!==(game.activeLayer||'surface')) {
+    game.swordRainWindow=0;
+    game.lastSwordRainAt=null;
+    game._swordRainLayer=null;
+  }
   if ((game.swordRainWindow || 0) > 0) {
     game.swordRainWindow = Math.max(0, game.swordRainWindow - dt);
   }
@@ -3981,6 +4014,7 @@ export function playerAttack(game, worldX, worldY) {
   let rigStrikeTriggered = false;
   if (w.pattern && executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle, {
     seal: weaponSeal(game,w.id),
+    visible: EnemyAI.hasLineOfSight,
     targets: playerTargets(game),
     rollCrit,
     damageEnemy: strike,
@@ -4323,56 +4357,119 @@ export function playerAttack(game, worldX, worldY) {
 }
 
 // 修仙功法卷轴主动施法（可重复使用，消耗高额灵气，境界越高灵气上限与威力越惊人！）
+function healingTargets(game,radius) {
+  if (!hasSimulationAuthority(game)) return [];
+  const p=game.player;
+  const nearby=a=>Math.hypot(a.x-p.x,a.y-p.y)<=radius;
+  const friends=(game.disciples || []).filter(d=>isDiscipleActiveOnLayer(game,d) && !d.downed && nearby(d));
+  for (const b of game.beasts || []) {
+    if (!b.tamed || !(b.hp>0) || b.away || b.onExpedition) continue;
+    if (game.activeLayer==='siege'?!isSiegeParticipant(game,b):(b.layer||'surface')!==game.activeLayer) continue;
+    if (nearby(b)) friends.push(b);
+  }
+  return friends;
+}
+
+function planScroll(game,id,x,y) {
+  const p=game.player;
+  if (p?.downed || !(p?.hp>0)) return null;
+  const aim=scrollPoint(p,id,x,y);
+  const def=CFG.SKILL_SCROLLS?.[id] || FALLBACK_SKILL_SCROLLS[id];
+  if (!aim || !def) return null;
+  aim.def=def;
+  aim.cost=def.qiCost||25;
+  aim.insufficient=!(p.qi>=aim.cost);
+  if (!(game.inv?.[id]>0) || (!(game.coreOverhaul?.pocket?.[id]>0) && CoreOverhaul.accessibleUnits(game,id)<1)) {
+    aim.blocked=game.inv?.[id]>0?'卷轴在仓 · 取出后施法':'需携带'+def.name;
+  } else if ((p.realm||0)<(def.reqRealm||0)) {
+    aim.blocked='需达'+REALMS[def.reqRealm].name;
+  }
+  if (id==='scroll_lightning') aim.targets=thunderTargets(p,aim,playerTargets(game));
+  if (id==='scroll_heal_array') aim.targets=healingTargets(game,aim.spec.radius);
+  return aim;
+}
+
+export function scrollSight(game,slot) {
+  if (slot?.type!=='item' || !game.mouse || !CFG.SKILL_SCROLLS?.[slot.id]) return null;
+  const aim=planScroll(game,slot.id,game.mouse.worldX,game.mouse.worldY);
+  if (aim?.id==='scroll_fireball') {
+    const {x,y}=game.player;
+    const edge=traceProjectileSegment(game.getCurrentWorld(),x,y,aim.x,aim.y,{hitHostileBuildings:true});
+    let stop=edge;
+    for(const en of playerTargets(game)) {
+      if (!(en.hp>0) || en._burrowed) continue;
+      const hit=segmentCircleIntersect(x,y,edge.x,edge.y,en.x,en.y,en.speciesId?17:en.isBoss?26:18);
+      if (hit && (stop===edge || hit.t<stop.t)) stop=hit;
+    }
+    aim.impact=stop;
+  }
+  return aim;
+}
+
+// 陨星在飞行物列表中等待，落地时重新判定半径。切层、离线重置和读档沿用飞行物清理。
+function impactMeteor(game,pr) {
+  const {x,y,dmg,angle,affixSnap}=pr;
+  const r=scrollPattern('scroll_meteor').radius;
+  game.audio.play('meteor');
+  game.addScreenShake?.(6.5);
+  game.effects.push({type:'shockwave',x,y,radius:r,life:.55,maxLife:.55,color:'#f97316'});
+  game.effects.push({type:'shockwave',x,y,radius:r*.6,life:.4,maxLife:.4,color:'#e9c46a'});
+  game.spawnParticles(x,y,'#f97316',28);
+  for(const en of playerTargets(game)) {
+    if (!(en.hp>0) || en._burrowed || Math.hypot(en.x-x,en.y-y)>r) continue;
+    const before=en.hp;
+    damageEnemy(game,en,dmg,'#fb923c',x,y,{fromPlayer:true,isHeavy:true,affixSnap,scrollFire:2});
+    if (en.hp>0 && en.hp<before && !en.speciesId) en.burnTimer=Math.max(en.burnTimer||0,5);
+  }
+  if (hasSimulationAuthority(game)) {
+    if (game.activeLayer==='siege') damageHostileBuildingsInRadius(game,x,y,r,Math.round(dmg*2.5));
+    RealmPowers.onPlayerAttackWorldBreak(game,x,y,angle,dmg,true);
+  }
+  ScavengeMod.emitSoundWave(game,x,y,440,'explosion');
+}
+
 export function castSkillScroll(game, scrollId, worldX, worldY) {
-  const p = game.player;
-  const def = CFG.SKILL_SCROLLS?.[scrollId] || FALLBACK_SKILL_SCROLLS[scrollId];
-  if (!def) return false;
-
-  const reqRealm = def.reqRealm || 0;
-  if ((p.realm || 0) < reqRealm) {
-    const reqName = REALMS[reqRealm]?.name || `第${reqRealm + 1}境`;
-    game.toast(`境界不足！施展【${def.name}】须达【${reqName}】！`, 'warn');
+  const p=game.player;
+  const aim=planScroll(game,scrollId,worldX,worldY);
+  if (!aim) return false;
+  if (aim.blocked) {
+    game.toast?.(aim.blocked,'warn');
     return false;
   }
-  if ((p.scrollCd || 0) > 0) {
-    game.toast(`法诀调息中 (${p.scrollCd.toFixed(1)}秒)`, 'warn');
+  const {def,spec,angle,x:txRaw,y:tyRaw,cost:qiCost}=aim;
+  if ((p.scrollCd||0)>0) {
+    game.toast?.('法诀调息中 · '+p.scrollCd.toFixed(1)+' 秒','warn');
     return false;
   }
-  const qiCost = def.qiCost || 25;
-  if (p.qi < qiCost) {
-    game.toast(`灵气不足（需 ${qiCost} 灵气，突破境界可暴涨灵气上限）！`, 'warn');
+  if (aim.insufficient) {
+    game.toast?.('灵气不足 · 需 '+qiCost+' 灵气','warn');
     return false;
   }
-
   const ngModsScroll = typeof getNgPlusModifiers === 'function' ? getNgPlusModifiers(game) : null;
   p.qi -= qiCost;
-  p.scrollCd = Math.max(0.25, (def.cd || 1.5) * (ngModsScroll?.active ? (ngModsScroll.cdMult || 1.0) : 1.0));
-
-  const txRaw = typeof worldX === 'number' ? worldX : (p.x + Math.cos(p.facing || 0) * 180);
-  const tyRaw = typeof worldY === 'number' ? worldY : (p.y + Math.sin(p.facing || 0) * 180);
-  const angle = Math.atan2(tyRaw - p.y, txRaw - p.x);
-  p.facing = angle;
-  game.triggerPlayerAction?.('shoot', txRaw, tyRaw);
-  const isHeavySpell = (scrollId === 'scroll_meteor' || scrollId === 'scroll_star_domain' || scrollId === 'scroll_lightning');
-  game.addScreenShake?.(isHeavySpell ? 6.5 : 2.4);
+  p.scrollCd = Math.max(0.25,(def.cd||1.5)*(ngModsScroll?.active?(ngModsScroll.cdMult||1):1));
+  const scrollLayer=game.activeLayer||'surface';
+  p.facing=angle;
+  game.triggerPlayerAction?.('shoot',txRaw,tyRaw);
+  if (scrollId!=='scroll_meteor') game.addScreenShake?.(scrollId==='scroll_star_domain' || scrollId==='scroll_lightning'?6.5:2.4);
 
   const ocSkillMult = (game.overclockTimer || 0) > 0 ? 1.40 : 1.0;
   const realmMult = (1 + (p.realm || 0) * 0.14 + (hasDaoSkillFlag(p, 'spirit_aim') ? 0.22 : 0) + (game.hasPolicy('martial_dao') ? 0.2 : 0))
     * (ownsSettlement(game, 'xuantian') ? 1.20 : 1.0)
     * ocSkillMult;
   const baseDmg = Math.round((def.dmg || 60) * realmMult);
-  const enemies = playerTargets(game);
+  const breakCast=spec.count && spec.step ? {spent:false} : null;
   const scrollAffixSnap = Array.from(getPlayerAffixState(game).activeAffixes);
 
   if (scrollId === 'scroll_fireball') {
-    const spd = 430;
+    const spd = spec.speed;
     game.audio.play('magic');
     game.projectiles.push({
       from: 'player', x: p.x, y: p.y,
       vx: Math.cos(angle) * spd, vy: Math.sin(angle) * spd,
-      dmg: baseDmg, splash: 76, siegeMult: 1.6, burn: 4.5,
+      dmg: baseDmg, splash: spec.radius, siegeMult: 1.6, burn: 4.5, scripture:scrollId, scrollLayer,
       affixSnap: scrollAffixSnap,
-      life: 0.9, color: '#f97316', kind: 'fireball',
+      life: Math.max(.001,aim.reach/spd), color: '#f97316', kind: 'fireball',
     });
     game.spawnParticles(p.x, p.y, '#f97316', 10);
     game.spawnFloat(p.x, p.y - 24, '烈焰火球诀', '#fb923c');
@@ -4380,17 +4477,17 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     game.audio.play('dash');
     if (typeof game.simElapsed !== 'number') game.simElapsed = 0;
     game.lastSwordRainAt = game.simElapsed;
+    game._swordRainLayer = scrollLayer;
     game.swordRainWindow = 4.5;
     game._swordRecallUsedForCast = false;
-    for (let i = 0; i < 8; i++) {
-      const spread = (i - 3.5) * 0.15;
-      const a = angle + spread;
+    for (let i=0;i<spec.count;i++) {
+      const a=swordAngle(aim,i);
       game.projectiles.push({
         from: 'player', x: p.x, y: p.y,
-        vx: Math.cos(a) * 520, vy: Math.sin(a) * 520,
-        dmg: baseDmg, pierce: 4, siegeMult: 1.2,
+        vx: Math.cos(a)*spec.speed, vy: Math.sin(a)*spec.speed,
+        dmg: baseDmg, pierce: 4, siegeMult: 1.2, scripture:scrollId, scrollLayer, breakCast,
         affixSnap: scrollAffixSnap,
-        life: 0.78, color: '#38f9d7', kind: 'sword',
+        life: spec.range/spec.speed, color: '#38f9d7', kind: 'sword',
       });
     }
     game.spawnParticles(p.x, p.y, '#38f9d7', 16);
@@ -4400,34 +4497,23 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
     if (typeof game.simElapsed !== 'number') game.simElapsed = 0;
     game.activeHealArrayUntil = game.simElapsed + 12.0;
     game.healArrayWindow = 12.0;
-    const healP = Math.round(p.maxHp * 0.45);
+    const healP = Math.min(p.maxHp-p.hp,Math.round(p.maxHp * 0.45));
     p.hp = Math.min(p.maxHp, p.hp + healP);
-    p.sanity = Math.min(100, p.sanity + 45);
+    p.sanity = Math.min(100, (p.sanity??100) + 45);
     p.bleeding = 0;
     if (p.infected > 0) p.infected = Math.max(0, p.infected * 0.4);
-    for (const d of game.disciples) {
-      if (isDiscipleActiveOnLayer(game, d) && Math.hypot(d.x - p.x, d.y - p.y) <= 280) {
-        d.hp = Math.min(d.maxHp, d.hp + Math.round(d.maxHp * 0.6));
-        d.mood = Math.min(100, d.mood + 15);
-      }
+    for (const a of aim.targets) {
+      a.hp=Math.min(a.maxHp,a.hp+Math.round(a.maxHp*.6));
+      if (Number.isFinite(a.mood)) a.mood=Math.min(100,a.mood+15);
     }
-    for (const b of game.beasts) {
-      if (b.tamed && b.hp > 0 && (game.activeLayer !== 'siege' || isSiegeParticipant(game, b)) &&
-          Math.hypot(b.x - p.x, b.y - p.y) <= 280) {
-        b.hp = Math.min(b.maxHp, b.hp + Math.round(b.maxHp * 0.6));
-      }
-    }
-    game.effects.push({ type: 'heal_ring', x: p.x, y: p.y, radius: 220, life: 0.75, maxLife: 0.75, color: '#69db7c' });
+    game.effects.push({ type: 'heal_ring', x: p.x, y: p.y, radius: spec.radius, life: 0.75, maxLife: 0.75, color: '#69db7c' });
     game.spawnParticles(p.x, p.y, '#69db7c', 22);
     game.spawnFloat(p.x, p.y - 26, `回春太极阵 +${healP}气血`, '#69db7c');
   } else if (scrollId === 'scroll_lightning') {
     game.audio.play('lightning');
     // 气+雷 元素连招【雷霆护盾】：回春阵存在期间施放雷法，为掌门与友军附加 +65 雷霆护盾！
     triggerThunderShieldCombo(game);
-    const targets = enemies
-      .filter(e => e.hp > 0 && Math.hypot(e.x - txRaw, e.y - tyRaw) <= 380)
-      .sort((a, b) => Math.hypot(a.x - txRaw, a.y - tyRaw) - Math.hypot(b.x - txRaw, b.y - tyRaw))
-      .slice(0, 5);
+    const targets=aim.targets;
     if (targets.length === 0) {
       for (let k = 0; k < 5; k++) {
         const a = (k / 5) * Math.PI * 2;
@@ -4441,54 +4527,39 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
         const wasBurning = (en.burnTimer || 0) > 0;
         damageEnemy(game, en, baseDmg, '#38bdf8', p.x, p.y, { fromPlayer: true, isHeavy: true, affixSnap: scrollAffixSnap });
         if (wasBurning) triggerFireLightningCombo(game, en, baseDmg);
-        en.stunTimer = Math.max(en.stunTimer || 0, en.isBoss ? 0.5 : 1.1);
+        if (hasSimulationAuthority(game) || !sharedFoe(en,scrollLayer)) en.stunTimer = Math.max(en.stunTimer || 0, en.isBoss ? 0.5 : 1.1);
         game.effects.push({ type: 'lightning', x1: en.x, y1: en.y - 240, x2: en.x, y2: en.y, life: 0.38, color: '#38bdf8' });
         game.spawnParticles(en.x, en.y, '#facc15', 8);
       }
     }
-    if (game.activeLayer === 'siege') {
-      damageHostileBuildingsInRadius(game, txRaw, tyRaw, 150, Math.round(baseDmg * 1.8));
+    if (game.activeLayer==='siege' && hasSimulationAuthority(game)) {
+      damageHostileBuildingsInRadius(game, txRaw, tyRaw, spec.radius, Math.round(baseDmg * 1.8));
     }
-    game.effects.push({ type: 'shockwave', x: txRaw, y: tyRaw, radius: 150, life: 0.45, maxLife: 0.45, color: '#38bdf8' });
+    game.effects.push({ type: 'shockwave', x: txRaw, y: tyRaw, radius: spec.radius, life: 0.45, maxLife: 0.45, color: '#38bdf8' });
     game.spawnFloat(p.x, p.y - 24, '九霄神雷诀', '#38bdf8');
   } else if (scrollId === 'scroll_meteor') {
-    const dist = Math.min(420, Math.hypot(txRaw - p.x, tyRaw - p.y));
-    const mx = p.x + Math.cos(angle) * dist;
-    const my = p.y + Math.sin(angle) * dist;
-    const rad = 140;
-    game.audio.play('meteor');
-    game.effects.push({ type: 'meteor', x: mx, y: my, radius: rad, life: 0.78, maxLife: 0.78, color: '#f97316' });
-    game.effects.push({ type: 'shockwave', x: mx, y: my, radius: rad, life: 0.55, maxLife: 0.55, color: '#f97316' });
-    game.effects.push({ type: 'shockwave', x: mx, y: my, radius: rad * 0.6, life: 0.4, maxLife: 0.4, color: '#e9c46a' });
-    game.spawnParticles(mx, my, '#f97316', 28);
-    for (const en of enemies) {
-      if (en.hp > 0 && Math.hypot(en.x - mx, en.y - my) <= rad) {
-        damageEnemy(game, en, baseDmg, '#fb923c', mx, my, { fromPlayer: true, isHeavy: true, affixSnap: scrollAffixSnap });
-        if (!en.speciesId) en.burnTimer = Math.max(en.burnTimer, 5.0);
-      }
-    }
-    if (game.activeLayer === 'siege') {
-      damageHostileBuildingsInRadius(game, mx, my, rad, Math.round(baseDmg * 2.5));
-    }
-    game.spawnFloat(mx, my - 30, '天外陨星大阵！', '#fb923c');
+    game.projectiles.push({
+      from:'player',x:txRaw,y:tyRaw,vx:0,vy:0,dmg:baseDmg,angle,
+      life:spec.delay,scripture:scrollId,scrollLayer,affixSnap:scrollAffixSnap,
+    });
   } else if (scrollId === 'scroll_star_domain') {
     game.audio.play('gong');
-    for (let k = 0; k < 16; k++) {
-      const a = angle + (k / 16) * Math.PI * 2;
+    for (let k=0;k<spec.count;k++) {
+      const a=swordAngle(aim,k);
       game.projectiles.push({
         from: 'player', x: p.x, y: p.y,
-        vx: Math.cos(a) * 540, vy: Math.sin(a) * 540,
-        dmg: baseDmg, pierce: 8, siegeMult: 2.0,
+        vx: Math.cos(a)*spec.speed, vy: Math.sin(a)*spec.speed,
+        dmg: baseDmg, pierce: 8, siegeMult: 2.0, scripture:scrollId, scrollLayer, breakCast,
         affixSnap: scrollAffixSnap,
-        life: 0.85, color: k % 2 === 0 ? '#e9c46a' : '#c084fc', kind: 'sword',
+        life: spec.range/spec.speed, color: k % 2 === 0 ? '#e9c46a' : '#c084fc', kind: 'sword',
       });
     }
-    for (const en of enemies) {
-      if (en.hp > 0 && Math.hypot(en.x - p.x, en.y - p.y) <= 280) {
+    for (const en of playerTargets(game)) {
+      if (en.hp > 0 && !en._burrowed && Math.hypot(en.x - p.x, en.y - p.y) <= spec.radius) {
         damageEnemy(game, en, Math.round(baseDmg * 0.85), '#e9c46a', p.x, p.y, { fromPlayer: true, isHeavy: true, affixSnap: scrollAffixSnap });
       }
     }
-    if (game.activeLayer === 'siege') {
+    if (game.activeLayer==='siege' && hasSimulationAuthority(game)) {
       damageHostileBuildingsInRadius(game, p.x, p.y, 240, Math.round(baseDmg * 2.0));
     }
     game.effects.push({ type: 'shockwave', x: p.x, y: p.y, radius: 280, life: 0.65, maxLife: 0.65, color: '#e9c46a' });
@@ -4498,12 +4569,10 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
   }
 
   Anatomy.recordQiStress(game, Math.round((def.qiCost || 28) * 0.14), 'scroll');
-  if (scrollId !== 'scroll_heal_array' && hasSimulationAuthority(game)) {
-    const sbX = Number.isFinite(worldX) ? worldX : (p.x + Math.cos(angle) * 72);
-    const sbY = Number.isFinite(worldY) ? worldY : (p.y + Math.sin(angle) * 72);
-    RealmPowers.onPlayerAttackWorldBreak(game, sbX, sbY, angle, baseDmg, true);
+  if (scrollId==='scroll_lightning' && hasSimulationAuthority(game)) {
+    RealmPowers.onPlayerAttackWorldBreak(game,txRaw,tyRaw,angle,baseDmg,true);
   }
-  if (scrollId === 'scroll_meteor' || scrollId === 'scroll_lightning' || scrollId === 'scroll_star_domain') {
+  if (scrollId==='scroll_lightning' || scrollId==='scroll_star_domain') {
     ScavengeMod.emitSoundWave(game, p.x, p.y, 440, 'explosion');
   }
   return true;
@@ -4512,7 +4581,7 @@ export function castSkillScroll(game, scrollId, worldX, worldY) {
 // =========================================================================
 // 三大修仙元素法术连招 +  天工超频 (triggerTechOverclock)
 // =========================================================================
-function triggerFireLightningCombo(game, centerEn, baseDmg) {
+function triggerFireLightningCombo(game, centerEn, baseDmg, tower=false) {
   if (!game || !centerEn || (centerEn._fireLightCd || 0) > 0) return false;
   centerEn._fireLightCd = 0.85;
   const ocComboMult = (game.overclockTimer || 0) > 0 ? 1.50 : 1.0;
@@ -4520,19 +4589,21 @@ function triggerFireLightningCombo(game, centerEn, baseDmg) {
   const cx = centerEn.x, cy = centerEn.y;
   const radius = 115;
 
-  game.audio?.play?.('combo_detonate');
-  setHitStop(game, 0.04);
-  game.addScreenShake?.(6.5);
+  if(!tower || Math.hypot(game.player.x-cx,game.player.y-cy)<360)game.audio?.play?.('combo_detonate');
+  if(!tower){
+    setHitStop(game, 0.04);
+    game.addScreenShake?.(6.5);
+  }
   game.effects.push({ type: 'shockwave', x: cx, y: cy, radius, life: 0.52, maxLife: 0.52, color: '#f97316' });
   game.effects.push({ type: 'shockwave', x: cx, y: cy, radius: radius * 0.7, life: 0.38, maxLife: 0.38, color: '#38bdf8' });
   game.spawnParticles?.(cx, cy, '#fb923c', 18, { gravity: 200, vyBias: -100 });
   game.spawnParticles?.(cx, cy, '#38bdf8', 12, { gravity: 180, vyBias: -90 });
   game.spawnFloat?.(cx, cy - 32, '雷火爆燃·破甲！', '#fb923c');
 
-  for (const en of playerTargets(game)) {
+  for (const en of tower?game.getCurrentEnemies():playerTargets(game)) {
     if (en.hp > 0 && Math.hypot(en.x - cx, en.y - cy) <= radius) {
       en.shredTimer = Math.max(en.shredTimer || 0, 6.0);
-      damageEnemy(game, en, bonusDmg, '#fb923c', cx, cy, { fromPlayer: true, isHeavy: true, isCombo: true });
+      damageEnemy(game, en, bonusDmg, '#fb923c', cx, cy, { fromPlayer: !tower, fromDefender:tower, isHeavy: true, isCombo: true });
     }
   }
   return true;
@@ -4552,7 +4623,7 @@ function triggerThunderShieldCombo(game) {
   p.shield = Math.min(Math.round(200 * Math.max(0.4, ngShMult)), (p.shield || 0) + shieldAmt);
   p.shieldTimer = Math.max(p.shieldTimer || 0, 14.0);
   for (const d of (game.disciples || [])) {
-    if (isDiscipleActiveOnLayer(game, d) && Math.hypot(d.x - p.x, d.y - p.y) <= 260) {
+    if (hasSimulationAuthority(game) && !d.downed && isDiscipleActiveOnLayer(game, d) && Math.hypot(d.x - p.x, d.y - p.y) <= 260) {
       d.hp = Math.min(d.maxHp, d.hp + Math.round(25 * ocComboMult));
       d.shield = Math.min(90, (d.shield || 0) + Math.round(45 * ocComboMult));
     }
@@ -4611,6 +4682,7 @@ export function resetTransientCombatState(game) {
   game.activeHealArrayUntil = 0;
   game.swordRainWindow = 0;
   game.lastSwordRainAt = null;
+  game._swordRainLayer = null;
   game._swordRecallUsedForCast = false;
   game.swordRecallCd = 0;
   game._thunderShieldComboCd = 0;
@@ -4844,7 +4916,8 @@ export function playerQiDash(game, worldX, worldY) {
   const simNow = (typeof game.simElapsed === 'number') ? game.simElapsed : (game.elapsed || 0);
   const rainWindowOk = (game.swordRainWindow || 0) > 0
     || (typeof game.lastSwordRainAt === 'number' && (simNow - game.lastSwordRainAt) >= 0 && (simNow - game.lastSwordRainAt) <= 4.5);
-  if (rainWindowOk && !game._swordRecallUsedForCast) {
+  if (rainWindowOk && !game._swordRecallUsedForCast &&
+      (!game._swordRainLayer || game._swordRainLayer===(game.activeLayer||'surface'))) {
     game._swordRecallUsedForCast = true;
     game.swordRainWindow = 0;
     const ocComboMult = (game.overclockTimer || 0) > 0 ? 1.50 : 1.0;
@@ -4862,6 +4935,7 @@ export function playerQiDash(game, worldX, worldY) {
         vx: Math.cos(aimBack) * 580,
         vy: Math.sin(aimBack) * 580,
         dmg: recallDmg,
+        scripture:'scroll_sword_rain',scrollLayer:game.activeLayer||'surface',
         affixSnap: dashAffixSnap,
         pierce: 6,
         siegeMult: 1.4,
@@ -5245,7 +5319,12 @@ export function updateMerchants(game, dt) {
     }
     if (m.vx || m.vy) {
       m.facing = Math.atan2(m.vy, m.vx);
+      const startX=m.x,startY=m.y;
       moveEntity(world, m, m.vx * dt, m.vy * dt, false);
+      if (dt>0 && Math.hypot(startX-m.x,startY-m.y)<dt) {
+        m.vx=m.vy=0;
+        m.wanderTimer=Math.min(m.wanderTimer,.75);
+      }
     }
   }
 }
@@ -5276,6 +5355,7 @@ export function interactMerchant(game, merchant = null) {
     const rumor = rumors[(m.greetingIdx + (game.day || 1)) % rumors.length];
     openNpcDialogue(game, {
       portraitKey: 'shen_wanshan',
+      character:m,
       name: m.name || '青云游商·沈万山',
       title: '九州行商大掌柜',
       sealText: '青云商行',
@@ -5290,6 +5370,7 @@ export function interactMerchant(game, merchant = null) {
             } else {
               openNpcDialogue(g, {
                 portraitKey: 'shen_wanshan',
+                character:m,
                 name: m.name || '青云游商·沈万山',
                 title: '九州行商大掌柜',
                 sealText: '青云商行',
@@ -5552,7 +5633,7 @@ function attackDiscipleEnemy(game, d, enemy, ranged, dmg, siegeMult) {
       Ranching.damageWildBeast(game, enemy, dmg, d);
       CombatAnim.triggerHurt(enemy, { fromX: d.x, fromY: d.y, isCrit: false, isHeavy: false, isShielded: false });
     } else {
-      damageEnemy(game, enemy, dmg, '#69db7c', d.x, d.y);
+      damageEnemy(game, enemy, dmg, '#69db7c', d.x, d.y,{fromDefender:true});
     }
     return;
   }
@@ -5618,6 +5699,7 @@ export function updateDisciples(game, dt) {
   const world = game.getCurrentWorld();
   const isSiege = game.activeLayer === 'siege';
   const enemies = game.getCurrentEnemies();
+  updateInfirmary(game, dt, settleFallen);
 
   // 同步更新地表友善【青云游商】巡游状态，并每日触发野外林木与灵草自然再生
   updateMerchants(game, dt);
@@ -5656,6 +5738,8 @@ export function updateDisciples(game, dt) {
     const d = game.disciples[dIdx];
     // 临时同盟援军严格仅在 surface 层活动，严禁跨层渗入洞穴/攻城/秘境！
     if (!isDiscipleActiveOnLayer(game, d)) continue;
+    // 取货文字只属于当次搬运动作。上一趟结束后不能遮住等候仓位、用餐或新的分工。
+    if (d.stateText==='拾取物资'||d.stateText==='捆扎物资'||d.stateText==='搬运归仓') delete d.stateText;
     const isPermDisciple = isPermanentDisciple(d);
     if (isPermDisciple) {
       ensureDiscipleLifeId(d);
@@ -5672,6 +5756,11 @@ export function updateDisciples(game, dt) {
     d.rainHat = isRaining && !dRoomBonus.dryInRain && !dFootTileEarly?.overheadMountain;
     const csMods = isPermDisciple ? ColonySim.getColonistModifiers(d) : { workSpeedMult: 1.0, moveMult: 1.0 };
     d.workTimer = Math.max(0, d.workTimer - dt * (csMods.workSpeedMult || 1.0));
+    if (d.mealBreak!==undefined) {
+      const left=Math.min(Number(d.mealBreak)||0,1.65)-dt;
+      if (left>0) d.mealBreak=left;
+      else delete d.mealBreak;
+    }
     if (d.mentalBreak) {
       const attacker = isPermDisciple && mayRetreat(game, d) && residentThreat(world, enemies, d, 196);
       if (attacker) {
@@ -5780,19 +5869,18 @@ export function updateDisciples(game, dt) {
 
     const dSpeed = d.speed * (isOnStoneFloor(world, d.x, d.y) ? 1.22 : 1.0) * (inspMods.moveSpeedMult || 1.0);
 
-    // 门人【顿悟】：当心情 > 88 时有几率灵光乍现，赐予宗门额外科研与修为！
-    if (game.activeLayer === 'surface' && d.mood > 88 && d.inspirationCd <= 0) {
+    // 顿悟归于本人，研究心得可与宗门分享，不替掌门修行。
+    if (game.activeLayer === 'surface' && isPermDisciple && d.mood > 88 &&
+        d.inspirationCd <= 0 && !ColonyZones.foodWeak?.(game,d)) {
       if (Math.random() < dt * 0.035) {
         d.inspirationCd = 90;
         const sciBonus = 15 + d.level * 3;
-        const cultBonus = 22 + d.level * 5;
         game.addItem('science', sciBonus);
-        game.player.cult += cultBonus;
         gainDiscipleXp(game, d, 20);
         game.spawnParticles(d.x, d.y - 10, '#e9c46a', 14);
-        game.spawnFloat(d.x, d.y - 26, `顿悟! +${sciBonus}科研 +${cultBonus}修为`, '#e9c46a');
-        game.toast(`门人【${d.name}】心境澄明触发【顿悟】！+${sciBonus} 科研 · +${cultBonus} 修为！`, 'good');
-        game.addLog(`【门人顿悟】${d.name}(Lv.${d.level}) 心情愉悦突发奇想，为宗门贡献 +${sciBonus} 悟道科研与 +${cultBonus} 修为！`, 'gold');
+        game.spawnFloat(d.x, d.y - 26, `顿悟 · 科研 +${sciBonus}`, '#e9c46a');
+        game.toast(`${d.name} 将顿悟所得记入宗门典籍，科研 +${sciBonus}。`, 'good');
+        game.addLog(`【门人顿悟】${d.name} 写下心得，宗门科研 +${sciBonus}。`, 'gold');
       }
     }
 
@@ -5814,7 +5902,8 @@ export function updateDisciples(game, dt) {
       : (ownsSettlement(game, 'chiyan') ? 1.25 : 1.0) * armyUp.rangedMult;
     const tradCombatMult = (dTradMods.combatPowerMult || 1.0) * (onPassLine && dTradMods.passMoraleMult > 1 ? 1.10 : 1.0);
     const combatMult = (d.trait?.combatMult || 1) * levelMult * warElderMult * factionCombatMult * traitCombatMult * tradCombatMult * (inspMods.combatDmgMult || 1.0) * (game.hasPolicy('martial_dao') ? 1.25 : 1) * (isSiege && game.hasTech('war_logistics') ? 1.3 : 1);
-    const atkDmg = Math.round(d.dmg * combatMult);
+    const foodFactor = game.activeLayer==='surface' && ColonyZones.foodWeak(game,d) ? 0.8 : 1;
+    const atkDmg = Math.round(d.dmg * combatMult * foodFactor);
     const siegeMult = (d.siegeMult || (d.role === 'soldier' ? 1.25 : 1.0)) * armyUp.siegeMult;
     const unitRange = d.range || (isRangedUnit ? 145 : 44);
     const prefCombatRange = isRangedUnit ? unitRange : Math.max(42, unitRange);
@@ -5945,7 +6034,7 @@ export function updateDisciples(game, dt) {
       if (wild) {
         d.state = '狩猎 ' + wild.name;
         if (nearest <= prefCombatRange && !traceProjectileSegment(world, d.x, d.y, wild.x, wild.y).hit) {
-          attackDiscipleEnemy(game, d, wild, isRangedUnit, atkDmg, siegeMult);
+          attackDiscipleEnemy(game, d, wild, isRangedUnit, Math.round(d.dmg * combatMult), siegeMult);
         } else {
           stepToDuty(game, world, d, wild.x, wild.y, dSpeed * dt);
         }
@@ -5984,7 +6073,9 @@ export function updateDisciples(game, dt) {
     const traitWorkMult = (hasTrait('artisan_master') ? 1.35 : 1.0)
       * (hasTrait('spirit_chef') ? 1.20 : 1.0)
       * (isNight && hasTrait('night_owl') ? 1.25 : 1.0);
-    const workMult = (d.trait?.workMult || 1) * levelMult * traitWorkMult * (inspMods.craftSpeedMult || 1.0) * (d.mood > 75 ? 1.15 : 0.85);
+    // 断粮仍能全力播收、采野菜、救火与狩猎；工地、矿场及对敌才承受虚弱。
+    const reliefWork = (d.trait?.workMult || 1) * levelMult * traitWorkMult * (inspMods.craftSpeedMult || 1.0) * (d.mood > 75 ? 1.15 : 0.85);
+    const workMult = reliefWork * foodFactor;
     const prios = d.workPriorities || { guard: 3, doctor: 2, farm: 2, build: 2, mine: 2, chop: 2, craft: 2, haul: 3 };
     const baseCx = world.spawnX * TILE_SIZE + 16;
     const baseCy = world.spawnY * TILE_SIZE + 16;
@@ -6094,7 +6185,9 @@ export function updateDisciples(game, dt) {
     }
 
     const taskValid = validateCachedTask(d._aiTask);
-    if (d._aiThinkTimer <= 0 || !taskValid) {
+    // 已拿到的任务失效立即重排。闲置时遵守错峰计时，避免无人可做的满仓田每帧都扫遍营地。
+    if (d._aiThinkTimer <= 0 || (!taskValid && (d._aiTask || !d._hadDutyScan))) {
+      d._hadDutyScan=true;
       d._aiThinkTimer = 0.25 + (dIdx % 5) * 0.012; // 错峰 ~4Hz 决策
       let nextTask = null;
 
@@ -6149,10 +6242,12 @@ export function updateDisciples(game, dt) {
         const inOutskirts = (t) => (t.x-world.spawnX)**2 + (t.y-world.spawnY)**2 <= 18**2;
         // (d) 通用灵田农耕 (farm — 尊重排水行 draining 与原子预定锁)
         if (prios.farm > 0) {
+          let openRoom;
           const farmTile = findNearestTilledTask(world, d.x, d.y, 36, (t) =>
             inOutskirts(t) && !Farming.trainingPlot(game,t) && !isDutyDeferred(game,world,d,t) &&
             !SandboxFusion.isTargetReservedByOther(game, d.id, SandboxFusion.makeTaskTargetKey('farm', t.x, t.y)) && (
-              Farming.harvestFits(game,t) ||
+              (t.crop && t.crop.growth>=t.crop.maxGrowth &&
+                Farming.harvestFits(game,t,openRoom??=game.coreOverhaul?CoreOverhaul.storageRoom(game):Infinity)) ||
               Farming.needsIrrigation(t) ||
               (t.tilled && !t.crop && !ColonyZones.getZoneAtTile(game, t.x, t.y, 'growing')
               && Farming.discipleSeed(game,t,Farming.householdCrop(game)))
@@ -6268,6 +6363,12 @@ export function updateDisciples(game, dt) {
     }
 
     const curTask = d._aiTask;
+    // 已领饭的普通门人在两次劳作间歇脚。前面的守备、交仓和主动指令优先，救护灭火随时可接。
+    if (d.mealBreak>0 && !order && d.role!=='soldier' && !d.drafted && !d.tacticalOrder &&
+        curTask?.kind!=='med' && curTask?.kind!=='rescue' && curTask?.zoneTask?.action!=='extinguish') {
+      d.state='捧碗用饭';
+      continue;
+    }
     // 已在手的货物走上面的送仓分支。新拾取只能在更优先的农活、救护和明确划区之外开工。
     const beforePickup=curTask?.kind==='farm' && prios.farm>0 && prios.farm<=prios.haul;
     if (!beforePickup && curTask?.kind!=='med' && curTask?.kind!=='rescue' &&
@@ -6310,7 +6411,8 @@ export function updateDisciples(game, dt) {
             if (Math.hypot(zpx - d.x, zpy - d.y) > 36) {
               stepToDuty(game, world, d, zpx, zpy, dSpeed * 1.15 * dt);
             } else if (d.workTimer <= 0) {
-              d.workTimer = 0.5 / workMult;
+              d.workTimer = 0.5 / reliefWork;
+              noteDuty(game,d,'water',zTile);
               zTile.burning = false;
               zTile.fire = 0;
               markTileDirty(world, zTile);
@@ -6342,6 +6444,7 @@ export function updateDisciples(game, dt) {
               b.buildProgress = Math.min(100, (b.buildProgress || 0) + 28 * workMult * dt);
               if (d.workTimer <= 0) {
                 d.workTimer = 0.55;
+                noteDuty(game,d,'hammer',zTile);
                 game.spawnParticles?.(zpx, zpy, '#e9c46a', 4);
                 game.audio?.play?.('mine');
               }
@@ -6359,7 +6462,8 @@ export function updateDisciples(game, dt) {
               stepToDuty(game, world, d, zpx, zpy, dSpeed * dt);
             } else if (d.workTimer <= 0) {
               d.workTimer = 0.75 / workMult;
-              const heal = Math.round(20 * workMult);
+              const heal = Math.round(20 * reliefWork);
+              noteDuty(game,d,'hammer',zTile);
               zTile.building.hp = Math.min(zTile.building.maxHp, zTile.building.hp + heal);
               game.spawnParticles?.(zpx, zpy, '#38f9d7', 4);
               game.spawnFloat?.(zpx, zpy - 10, `+${heal}`, '#38f9d7');
@@ -6375,17 +6479,24 @@ export function updateDisciples(game, dt) {
             if (Math.hypot(zpx - d.x, zpy - d.y) > 30) {
               stepToDuty(game, world, d, zpx, zpy, dSpeed * dt);
             } else if (d.workTimer <= 0) {
-              d.workTimer = 0.8 / (workMult * (d.trait.farmMult || 1));
+              d.workTimer = 0.8 / (reliefWork * (d.trait.farmMult || 1));
               if (zt.action === 'harvest' && zTile.crop && zTile.crop.growth >= zTile.crop.maxGrowth) {
-                if (harvestCropTile(game,zTile,d.id||'disciple')) gainDiscipleXp(game,d,8);
+                if (harvestCropTile(game,zTile,d.id||'disciple')) {
+                  noteDuty(game,d,'reap',zTile);
+                  gainDiscipleXp(game,d,8);
+                }
               } else if (zt.action === 'water' && Farming.needsIrrigation(zTile)) {
+                noteDuty(game,d,'water',zTile);
                 zTile.watered = true;
                 zTile.moisture = Math.max(Number(zTile.moisture) || 0, 0.85);
                 markTileDirty(world, zTile);
                 syncCropIndexForTile(world, zTile);
                 gainDiscipleXp(game, d, 3);
               } else if (zt.action === 'plant' && !zTile.crop && !zTile.building && !zTile.resource && !hasMountainRock(zTile)) {
-                if (Farming.sowByDisciple(game, zTile, zt.cropId, true)) gainDiscipleXp(game, d, 5);
+                if (Farming.sowByDisciple(game,zTile,zt.cropId, true)) {
+                  noteDuty(game,d,'plant',zTile);
+                  gainDiscipleXp(game,d,5);
+                }
               }
               d._aiTask = null;
               d.activeZoneTask = null;
@@ -6404,6 +6515,7 @@ export function updateDisciples(game, dt) {
                 const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
                 const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
                 d.workTimer = 0.85 / (workMult * mineBoost);
+                noteDuty(game,d,'pick',zTile);
                 const done = mineMountainRock(game, zTile, nearOx ? 26 : 18, false, null, d);
                 gainDiscipleXp(game, d, done ? 8 : 3);
                 if (done) { d._aiTask = null; d.activeZoneTask = null; }
@@ -6417,7 +6529,8 @@ export function updateDisciples(game, dt) {
             } else if (d.workTimer <= 0) {
               const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
               const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
-              d.workTimer = 0.9 / (workMult * mineBoost);
+              d.workTimer = 0.9 / ((zTile.resource.forage ? reliefWork : workMult) * mineBoost);
+              noteDuty(game,d,zt.action==='chop_tree'?'axe':'pick',zTile);
               const done = mineResourceTile(game, zTile, nearOx ? 22 : 16, false, null, d);
               gainDiscipleXp(game, d, done ? 7 : 3);
               if (done) { d._aiTask = null; d.activeZoneTask = null; }
@@ -6474,6 +6587,7 @@ export function updateDisciples(game, dt) {
           b.buildProgress = Math.min(100, (b.buildProgress || 0) + 28 * workMult * dt);
           if (d.workTimer <= 0) {
             d.workTimer = 0.55;
+            noteDuty(game,d,'hammer',bpTile);
             game.spawnParticles(tx, ty, '#e9c46a', 4);
             game.audio?.play?.('mine');
           }
@@ -6494,7 +6608,8 @@ export function updateDisciples(game, dt) {
           stepToDuty(game, world, d, tx, ty, d.speed * dt);
         } else if (d.workTimer <= 0) {
           d.workTimer = 0.75 / workMult;
-          const heal = Math.round(20 * workMult);
+          const heal = Math.round(20 * reliefWork);
+          noteDuty(game,d,'hammer',dmgTile);
           dmgTile.building.hp = Math.min(dmgTile.building.maxHp, dmgTile.building.hp + heal);
           game.spawnParticles(tx, ty, '#38f9d7', 4);
           game.spawnFloat(tx, ty - 10, `+${heal}`, '#38f9d7');
@@ -6512,13 +6627,20 @@ export function updateDisciples(game, dt) {
         if (Math.hypot(tx - d.x, ty - d.y) > 28) {
           stepToDuty(game, world, d, tx, ty, d.speed * dt);
         } else if (d.workTimer <= 0) {
-          d.workTimer = 0.8 / (workMult * (d.trait.farmMult || 1));
+          d.workTimer = 0.8 / (reliefWork * (d.trait.farmMult || 1));
           if (farmTile.crop && farmTile.crop.growth >= farmTile.crop.maxGrowth) {
-            if (harvestCropTile(game,farmTile,d.id||'disciple')) gainDiscipleXp(game,d,8);
+            if (harvestCropTile(game,farmTile,d.id||'disciple')) {
+              noteDuty(game,d,'reap',farmTile);
+              gainDiscipleXp(game,d,8);
+            }
           } else if (farmTile.tilled && !farmTile.crop) {
             if (!ColonyZones.getZoneAtTile(game,farmTile.x,farmTile.y,'growing') &&
-                Farming.sowByDisciple(game,farmTile,Farming.householdCrop(game))) gainDiscipleXp(game,d,5);
+                Farming.sowByDisciple(game,farmTile,Farming.householdCrop(game))) {
+              noteDuty(game,d,'plant',farmTile);
+              gainDiscipleXp(game,d,5);
+            }
           } else if (Farming.needsIrrigation(farmTile)) {
+            noteDuty(game,d,'water',farmTile);
             farmTile.watered = true;
             farmTile.moisture = Math.max(Number(farmTile.moisture) || 0, 0.85);
             markTileDirty(world, farmTile);
@@ -6596,6 +6718,7 @@ export function updateDisciples(game, dt) {
               const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
               const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
               d.workTimer = 0.85 / (workMult * mineBoost);
+              noteDuty(game,d,'pick',resTile);
               const done = mineMountainRock(game, resTile, nearOx ? 26 : 18, false, null, d);
               gainDiscipleXp(game, d, done ? 8 : 3);
               if (done) d._aiTask = null;
@@ -6609,7 +6732,8 @@ export function updateDisciples(game, dt) {
           } else if (d.workTimer <= 0) {
             const nearOx = game.beasts.some(bx => bx.tamed && bx.hp > 0 && bx.speciesId === 'armored_ox' && Math.hypot(bx.x - d.x, bx.y - d.y) <= 180);
             const mineBoost = (game.hasTech('metallurgy') ? 1.25 : 1.0) * (nearOx ? 1.4 : 1.0);
-            d.workTimer = 0.9 / (workMult * mineBoost);
+            d.workTimer = 0.9 / ((resTile.resource.forage ? reliefWork : workMult) * mineBoost);
+            noteDuty(game,d,resTile.resource.forage?'reap':curTask.kind==='mine'?'pick':'axe',resTile);
             const done = mineResourceTile(game, resTile, nearOx ? 22 : 16, false, null, d);
             gainDiscipleXp(game, d, done ? 7 : 3);
             if (done) d._aiTask = null;
@@ -6840,7 +6964,7 @@ export function updateBeasts(game, dt) {
         } else if (b.atkCd <= 0) {
           b.atkCd = 0.85;
           const mult = (game.hasTech('beast_taming') ? 1.25 : 1) * (game.hasPolicy('martial_dao') ? 1.25 : 1);
-          damageEnemy(game, enemy, Math.round(b.dmg * mult), sp.color);
+          damageEnemy(game, enemy, Math.round(b.dmg * mult), sp.color, b.x, b.y,{fromDefender:true});
         }
         continue;
       }
@@ -6849,13 +6973,13 @@ export function updateBeasts(game, dt) {
       if (game.activeLayer === 'surface' && b.gatherCd <= 0) {
         b.gatherCd = b.speciesId === 'armored_ox' ? 12 : 14;
         if (b.speciesId === 'spirit_stag') {
-          game.addItem('rice', 2); game.addItem('lingzhi', 1);
+          game.addItem('rice', 2, {campDelivery:true}); game.addItem('lingzhi', 1, {campDelivery:true});
           game.spawnFloat(b.x, b.y - 14, '灵鹿献瑞 +2灵稻 +1灵芝', '#7ee8fa');
         } else if (b.speciesId === 'armored_ox') {
-          game.addItem('stone', 4); game.addItem('iron_ore', 3);
+          game.addItem('stone', 4, {campDelivery:true}); game.addItem('iron_ore', 3, {campDelivery:true});
           game.spawnFloat(b.x, b.y - 14, '蛮牛运矿 +4青石 +3玄铁矿', '#cbd5e1');
         } else if (b.speciesId === 'mecha_qilin') {
-          game.addItem('spirit_stone', 2);
+          game.addItem('spirit_stone', 2, {campDelivery:true});
           game.spawnFloat(b.x, b.y - 14, '麒麟聚灵 +2纯灵石', '#e9c46a');
         }
       }
@@ -7164,6 +7288,11 @@ function completeBeastTaming(game, beast) {
   beast.tameTier = tameTier;
   beast.tameTierName = tameTierName;
   beast.tameStatMult = statMult;
+  if (sp.penAnimal) {
+    beast.aiMode = 'pasture';
+    beast.returningStock = true;
+    beast.driveBlocked = false;
+  }
 
   if (!beast._tameTierApplied) {
     beast._tameTierApplied = true;
@@ -7185,7 +7314,12 @@ function completeBeastTaming(game, beast) {
   game.spawnParticles?.(beast.x, beast.y - 6, '#e9c46a', 24, { gravity: 140, vyBias: -85 });
   game.spawnFloat?.(beast.x, beast.y - 26, `神魂认主 · ${tameTierName}${bonusTag}`, '#e9c46a');
   game.audio?.play?.('tame');
-  game.toast?.(`神魂认主！成功驯服【${beast.name}】（${tameTierName}${bonusTag}）！按 R 骑乘，按 Q 施展灵兽绝技！`, 'good');
+  if (sp.penAnimal) {
+    const hasPen = game.ranch?.pens?.some(p => p.enclosed && p.allowedSpecies.includes(beast.speciesId));
+    game.toast?.(`${beast.name} · ${beast.sex === 'M' ? '雄' : '雌'}已结契，${hasPen ? '正沿路归栏' : '正在归山。围好牧栏并立标志牌可安置'}。`, 'good');
+  } else {
+    game.toast?.(`神魂认主！成功驯服【${beast.name}】（${tameTierName}${bonusTag}）！按 R 骑乘，按 Q 施展灵兽绝技！`, 'good');
+  }
   game.addLog?.(`神魂认主！驯服山海灵兽【${beast.name}】（${tameTierName}${bonusTag}，驯化品质 ${Math.round(quality)}%），已正式加入宗门！`, 'gold');
 }
 
@@ -7254,12 +7388,12 @@ export function feedOrTameBeast(game, beast, amount = 45, viaFood = true, opts =
       game.toast?.(`【${beast.name}】正在消化灵食（还需 ${beast.feedCd.toFixed(1)} 秒）`, 'info');
       return { ok: false, reason: 'digestion_cd', remainingCd: beast.feedCd };
     }
-    const foodChoice = resolveBeastFoodFromInv(game, spec, opts?.foodId || null);
+    const foodChoice = resolveBeastFoodFromInv(game, spec, opts?.foodId || null, opts?.isolatedFood);
     if (!foodChoice) {
       game.toast?.(`请携带【${getBeastFoodLabel(spec.favFood)}】或选中珍馐【${getBeastFoodLabel(spec.premiumFood)}】投喂昏迷的【${beast.name}】。`, 'warn');
       return { ok: false, reason: 'no_food', needFood: spec.favFood, premiumFood: spec.premiumFood };
     }
-    game.inv[foodChoice.itemId] -= 1;
+    if (!payBeastFood(game,foodChoice,opts)) return {ok:false,reason:'no_food'};
     beast.eatTimer = 2.0;
     beast.feedCd = 3.5;
     if (foodChoice.isPremium) {
@@ -7306,12 +7440,12 @@ export function feedOrTameBeast(game, beast, amount = 45, viaFood = true, opts =
     game.toast?.(`【${beast.name}】正在进食消化中（还需 ${waitSec.toFixed(1)} 秒）`, 'info');
     return { ok: false, reason: 'digestion_cd', remainingCd: waitSec };
   }
-  const foodChoice = resolveBeastFoodFromInv(game, spec, opts?.foodId || null);
+  const foodChoice = resolveBeastFoodFromInv(game, spec, opts?.foodId || null, opts?.isolatedFood);
   if (!foodChoice) {
     game.toast?.(`请携带【${getBeastFoodLabel(spec.favFood)}】或选中珍馐【${getBeastFoodLabel(spec.premiumFood)}】投喂【${beast.name}】。`, 'warn');
     return { ok: false, reason: 'no_food', needFood: spec.favFood, premiumFood: spec.premiumFood };
   }
-  game.inv[foodChoice.itemId] -= 1;
+  if (!payBeastFood(game,foodChoice,opts)) return {ok:false,reason:'no_food'};
   beast.eatTimer = 3.0;
   beast.feedCd = 5.0;
   beast.vx = 0;
@@ -8166,6 +8300,7 @@ export function updateCombatAndEnemies(game, dt) {
     const poweredWeapon = b.id === 'tesla_turret' || b.id === 'spirit_pillar';
     if (poweredWeapon && !b.hostile && !(game.power?.poweredDefense ?? (game.power?.defenseRatio >= 0.25))) return;
     if (b.id === 'arrow_turret' || poweredWeapon) {
+      if (b.dormant || b.hp<=0 || (!b.hostile && !hasSimulationAuthority(game))) return;
       // 灵柱沿用雷电炮的射击参数，阵法充能仍由 formationRatio 单独控制。
       const def = BUILDINGS[b.id === 'spirit_pillar' ? 'tesla_turret' : b.id];
       b.cd = Math.max(0, (b.cd || 0) - dt);
@@ -8194,12 +8329,7 @@ export function updateCombatAndEnemies(game, dt) {
               game.effects.push({ type: 'lightning', x1: bx, y1: by - 10, x2: bestT.x, y2: bestT.y, life: 0.22, color: '#c084fc' });
             } else {
               b.cd = 1.25;
-              const ang = Math.atan2(bestT.y - by, bestT.x - bx);
-              game.projectiles.push({
-                from: 'enemy', x: bx, y: by,
-                vx: Math.cos(ang) * 330, vy: Math.sin(ang) * 330,
-                dmg: 14, life: 0.95, color: '#ef4444', kind: 'bullet',
-              });
+              fireBolt(game,tile,bestT,14);
             }
           }
         } else {
@@ -8209,21 +8339,17 @@ export function updateCombatAndEnemies(game, dt) {
             const dmg = Math.round(def.dmg * (game.hasPolicy('iron_bastion') ? 1.35 : 1) * ocTurretMult);
             if (poweredWeapon) {
               const wasBurn = (target.burnTimer || 0) > 0;
-              damageEnemy(game, target, dmg, '#38bdf8', bx, by);
-              if (wasBurn) triggerFireLightningCombo(game, target, dmg);
+              const support={fromDefender:true,townGuard:!!b.townOwned};
+              damageEnemy(game, target, dmg, '#38bdf8', bx, by,support);
+              if (wasBurn) triggerFireLightningCombo(game, target, dmg,true);
               game.effects.push({ type: 'lightning', x1: bx, y1: by - 10, x2: target.x, y2: target.y, life: 0.2, color: '#38bdf8' });
               const sec = enemies.find(e => e !== target && e.hp > 0 && Math.hypot(e.x - target.x, e.y - target.y) < 110);
               if (sec) {
-                damageEnemy(game, sec, Math.round(dmg * 0.6), '#38f9d7', target.x, target.y);
+                damageEnemy(game, sec, Math.round(dmg * 0.6), '#38f9d7', target.x, target.y,support);
                 game.effects.push({ type: 'lightning', x1: target.x, y1: target.y, x2: sec.x, y2: sec.y, life: 0.18, color: '#38f9d7' });
               }
             } else {
-              const ang = Math.atan2(target.y - by, target.x - bx);
-              game.projectiles.push({
-                from: 'ally', x: bx, y: by,
-                vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440,
-                dmg, life: 0.7, color: '#e9c46a', kind: 'bullet',
-              });
+              fireBolt(game,tile,target,dmg);
             }
           }
         }
@@ -8267,6 +8393,7 @@ export function updateCombatAndEnemies(game, dt) {
       enemies.splice(i, 1);
       continue;
     }
+    if(en._aidSeconds>0)en._aidSeconds=Math.max(0,en._aidSeconds-dt);
     let smartAiRan = false;
     scaleEnemyForNgPlus(game, en);
     if (en.isBoss) BossPatterns.initBossPatternState(en);
@@ -8392,9 +8519,13 @@ export function updateCombatAndEnemies(game, dt) {
       if (Math.hypot(en.kbVx, en.kbVy) < 4) { en.kbVx = 0; en.kbVy = 0; }
     }
     if (en.burnTimer > 0) {
-      en.burnTimer -= dt;
-      en.hp -= dt * 12 * (en.isBoss ? BossPatterns.getBossDamageMultiplier(en) : 1);
-      checkBossPhase2(game, en);
+      const burning=Math.min(dt,en.burnTimer);
+      en.burnTimer=Math.max(0,en.burnTimer-burning);
+      // 共享层仅由房主积分灼烧。客机保留计时，用于瞄准提示与元素连携。
+      if (hasSimulationAuthority(game) || !sharedFoe(en,game.activeLayer||'surface')) {
+        en.hp -= burning * 12 * (en.isBoss ? BossPatterns.getBossDamageMultiplier(en) : 1);
+        checkBossPhase2(game, en);
+      }
       if (en.hp <= 0) {
         finalizeEnemyDeath(game, en);
         enemies.splice(i, 1);
@@ -8428,6 +8559,7 @@ export function updateCombatAndEnemies(game, dt) {
     const ety = Math.floor(en.y / TILE_SIZE);
     const curTile = getTile(world, etx, ety, false);
     if (curTile?.building?.id === 'spike_trap' && !curTile.building.blueprint) {
+      en._defended=true;
       en.slowTimer = 0.6;
       en.hp -= dt * 22 * (en.isBoss ? BossPatterns.getBossDamageMultiplier(en) : 1);
       checkBossPhase2(game, en);
@@ -8874,6 +9006,20 @@ export function updateCombatAndEnemies(game, dt) {
       continue;
     }
     // 弩矢按间隔离弦。只积分本步的飞行时间，远端落点不会因帧率越过射程。
+    if (pr.scripture) {
+      if (pr.isRemote || pr.scrollLayer!==(game.activeLayer||'surface')) {
+        game.projectiles.splice(i,1);
+        continue;
+      }
+      if (pr.scripture==='scroll_meteor') {
+        pr.life-=dt;
+        if (pr.life<=1e-8) {
+          game.projectiles.splice(i,1);
+          if (pr.from==='player') impactMeteor(game,pr);
+        }
+        continue;
+      }
+    }
     let step = Math.min(pr.life, dt);
     if (pr.delay > 0) {
       const wait = Math.min(dt, pr.delay);
@@ -8881,6 +9027,7 @@ export function updateCombatAndEnemies(game, dt) {
       step = Math.min(pr.life, dt - wait);
     }
     if (!(step > 0)) continue;
+    if (pr.follow) guideBolt(game,pr);
     updateArsenalProjectilePhysics(game, pr, enemies, step, (actor,dx,dy)=>moveEntity(world,actor,dx,dy,false,true));
     if (pr.art && pr.from==='player' && !pr.isRemote) {
       if (pr.zone) {
@@ -9010,22 +9157,28 @@ export function updateCombatAndEnemies(game, dt) {
           continue;
         }
         const healthBefore=en.hp;
-        damageEnemy(game, en, pr.dmg, pr.color, pr.x, pr.y, {
+        const impact=pr.round?roundImpact(pr,en):null;
+        damageEnemy(game, en, impact?.dmg ?? pr.dmg, pr.color, pr.x, pr.y, {
+          pressure: impact?.pressure,
           fromPlayer: pr.from === 'player',
           isChain: !!pr.realmBlade,
           projectile: pr,
           fromAlly: pr.from === 'ally' || !!pr.sourceVehicleId,
           townGuard: !!pr.townGuard,
+          fromDefender: pr.from==='ally' && !!(pr.turretBolt||pr.attacker),
           fromVehicleTurret: !!pr.sourceVehicleId || pr.kind === 'vehicle_gunner' || pr.kind === 'vehicle_turret',
           sourceVehicleId: pr.sourceVehicleId || null,
           isCrit: !!pr.isCrit,
           ignoreShield: !!pr.ignoreShield,
-          holdPosition: pr.move === 'frost_orbit' || pr.move === 'pin_detonator' ||
+          holdPosition: impact?.stable || pr.move === 'frost_orbit' || pr.move === 'pin_detonator' ||
             ['brand','arc','link','triad','fault','cut'].includes(pr.art),
           weaponId:pr.weaponId,
           affixSnap: pr.affixSnap,
         });
-        if (en.hp < healthBefore && pr.from === 'player') onRealmImpact(game,pr,en,damageEnemy);
+        if (en.hp < healthBefore && pr.from === 'player') {
+          if (impact) finishRound(game,en,impact);
+          onRealmImpact(game,pr,en,damageEnemy);
+        }
         if (pr.art && en.hp<healthBefore) Duel.onTechniqueHit(game,pr,en,enemies,damageEnemy);
         if (pr.pierce > 0) (pr.enemyHits ??= new Set()).add(en);
         if (pr.move && pr.from === 'player' && onFieldHit(game, pr, en, enemies, triggerSplashExplosion)) {
@@ -9034,8 +9187,9 @@ export function updateCombatAndEnemies(game, dt) {
         }
         if (pr.knockback > 0 && !en.isBoss) {
           const pLen = Math.hypot(pr.vx, pr.vy) || 1;
-          en.kbVx = (en.kbVx || 0) + (pr.vx / pLen) * pr.knockback;
-          en.kbVy = (en.kbVy || 0) + (pr.vy / pLen) * pr.knockback;
+          const recoil=impact?.knockback || pr.knockback;
+          en.kbVx = (en.kbVx || 0) + (pr.vx / pLen) * recoil;
+          en.kbVy = (en.kbVy || 0) + (pr.vy / pLen) * recoil;
         }
         if (pr.burn) en.burnTimer = Math.max(en.burnTimer || 0, pr.burn);
         if (pr.pierce > 0) {
@@ -9145,6 +9299,13 @@ export function updateCombatAndEnemies(game, dt) {
 
     // 3c. 未被前方实体消耗且命中地形/山岩/墙体 → 在精确边界结算墙体伤害/爆炸并销毁弹幕
     if (terrainTrace?.hit) {
+      // 一次剑雨或剑域仅能在首个实际碰撞的山岩或残墙触发一次裂地。
+      if (pr.breakCast && !pr.breakCast.spent && pr.from==='player' &&
+          (terrainTrace.reason==='rock' || terrainTrace.reason==='ruin_wall') && hasSimulationAuthority(game)) {
+        pr.breakCast.spent=true;
+        RealmPowers.onPlayerAttackWorldBreak(game,terrainTrace.tx*TILE_SIZE+16,terrainTrace.ty*TILE_SIZE+16,
+          Math.atan2(pr.vy,pr.vx),pr.dmg,true);
+      }
       // The trace stops just before contact. Compare the safe and blocked cells
       // to recover the face normal, reflecting both axes at a diagonal corner.
       if (pr.bouncesLeft > 0 && pr.life > 0 && terrainTrace.reason !== 'hostile_building') {
@@ -9416,6 +9577,9 @@ function damageHostileBuildingsInRadius(game, cx, cy, radius, dmg) {
 
 function triggerSplashExplosion(game, pr) {
   const r = pr.splash || 68;
+  if (pr.scripture==='scroll_fireball' && pr.from==='player' && hasSimulationAuthority(game)) {
+    RealmPowers.onPlayerAttackWorldBreak(game,pr.x,pr.y,Math.atan2(pr.vy,pr.vx),pr.dmg,true);
+  }
   game.effects.push({ type: 'shockwave', x: pr.x, y: pr.y, radius: r, life: 0.42, maxLife: 0.42, color: pr.color || '#f97316' });
   game.spawnParticles(pr.x, pr.y, pr.color || '#f97316', 16);
   const isNet = pr.move === 'snare_net';
@@ -9423,8 +9587,12 @@ function triggerSplashExplosion(game, pr) {
   if (!isNet) ScavengeMod.emitSoundWave(game, pr.x, pr.y, Math.max(360, Math.round(r * 4.8)), 'explosion');
   for (const en of playerTargets(game)) {
     if (en.hp > 0 && Math.hypot(en.x - pr.x, en.y - pr.y) <= r) {
-      damageEnemy(game, en, pr.dmg, pr.color || '#fb923c', pr.x, pr.y, { fromPlayer: pr.from === 'player', projectile: pr, isHeavy: !isNet, holdPosition: isNet, isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
-      if (pr.burn && !en.speciesId) en.burnTimer = Math.max(en.burnTimer || 0, pr.burn);
+      const before=en.hp;
+      damageEnemy(game, en, pr.dmg, pr.color || '#fb923c', pr.x, pr.y, {
+        fromPlayer: pr.from === 'player', projectile: pr, isHeavy: !isNet, holdPosition: isNet,
+        isCrit: !!pr.isCrit, affixSnap: pr.affixSnap, scrollFire:pr.scripture==='scroll_fireball'?1:0,
+      });
+      if (pr.burn && !en.speciesId && (!pr.scripture || (en.hp>0 && en.hp<before))) en.burnTimer = Math.max(en.burnTimer || 0, pr.burn);
       if (pr.shred > 0 && !en.speciesId) en.shredTimer = Math.max(en.shredTimer || 0, pr.shred);
     }
   }
@@ -9673,6 +9841,12 @@ export function hitTitanTarget(game, attacker, dmg, grace) {
   if (game.player.hp < hp) game.player.invuln = Math.max(game.player.invuln || 0, grace);
 }
 
+function settleFallen(game,d) {
+  game.addLog?.(d.name+' 在战斗中力竭倒下。','warn');
+  if (d.loadout || d.isSiegeEngine) Armory.handleUnitCasualtyAndRetreat(game,d,{survived:false});
+  recordDiscipleFallen(game,d);
+}
+
 function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
   if (!target || target.hp <= 0) return;
   if (target !== game.player && game.activeLayer === 'surface' && !hasSimulationAuthority(game)
@@ -9804,14 +9978,11 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
         game.toast?.(`【${target.name}】昏迷时遭敌袭击，驯化品质降至 ${Math.round(target.tameQuality)}%！`, 'warn');
       }
       if (target.hp <= 0) {
-        game.addLog(`${target.name} 在战斗中力竭倒下！`, 'warn');
         if (Array.isArray(game.disciples) && game.disciples.includes(target) && isPermanentDisciple(target)) {
-          if (target.loadout || target.isSiegeEngine) {
-            Armory.handleUnitCasualtyAndRetreat(game, target, { survived: false });
-          }
           releaseCarriedGoods(game, target);
-          recordDiscipleFallen(game, target);
-        }
+          if (!recordInjury(game,target)) settleFallen(game,target);
+          else SandboxFusion.releaseOwnerReservations(game,target.id);
+        } else game.addLog(`${target.name} 在战斗中力竭倒下！`, 'warn');
       }
     }
   }
@@ -9835,27 +10006,30 @@ export function settleCoopEnemyDeath(game,enemy,layer) {
 }
 
 function dropBattleSpoils(game,enemy,layer,goods) {
-  const {x,y}=enemy, pickupDelay=0.94;
-  if (!game.multiplayer?.connected || !sharedFoe(enemy,layer)) {
-    spawnLootBurst(game,x,y,goods,{layer,pickupDelay});
+  const {x,y}=enemy;
+  const shared=game.multiplayer?.connected && sharedFoe(enemy,layer);
+  const trophy=enemy.isBoss ?? CFG.ENEMY_TYPES?.[enemy.typeId]?.isBoss;
+  if (!shared && !trophy) {
+    spawnLootBurst(game,x,y,goods,{layer,pickupDelay:.94});
     return;
   }
-  if (!hasSimulationAuthority(game)) return;
-  // 和普通地面战利品执行同样的逐项加成，再合并同类，减小首领掉落时的广播量。
+  if (shared && !hasSimulationAuthority(game)) return;
   const boost=Math.max(1,getSafeExpeditionBlessingMods(game)?.lootMult || 1);
-  const batches=new Map(), local=[];
-  for (const [id,n] of goods) {
-    const qty=Math.round(n*boost);
-    if (qty>0 && Object.hasOwn(CFG.ITEMS,id)) batches.set(id,(batches.get(id)||0)+qty);
-  }
-  for (const [itemId,qty] of batches) {
-    if (itemId!=='credits') {
+  const local=[];
+  for (const [itemId,qty] of battleBatches(goods,boost)) {
+    if (shared && !Object.hasOwn(CFG.ITEMS,itemId)) continue;
+    if (shared && itemId!=='credits') {
+      const pickupDelay=trophy?trophyDelay(itemId,true):.94;
       const result=dispatchNetCommand(game,'combat:publish',{itemId,qty,x,y,layer,pickupDelay});
       if (result?.ok) continue;
     }
     local.push([itemId,qty]);
   }
-  if (local.length) spawnLootBurst(game,x,y,local,{layer,pickupDelay,skipBlessingDouble:true});
+  if (!local.length) return;
+  const piles=spawnLootBurst(game,x,y,local,{
+    layer,pickupDelay:trophy?2.05:.94,skipBlessingDouble:true,maxOrbsPerEntry:trophy?1:4,
+  });
+  if (trophy) scatterTrophies(piles,enemy);
 }
 
 // 统一敌人/Boss 死亡结算（幂等防重入）：登记 bestiaryKills、bossesDefeated、裂影分裂、发战利品与修为！
@@ -9867,7 +10041,11 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false, deathLayer=game.act
   if (!game.stats || typeof game.stats !== 'object') game.stats = {};
   game.stats.kills = (game.stats.kills || 0) + 1;
   // v3.2.0 连斩狂热计数 & 秘境波次击杀同步
-  registerComboKill(game, enemy);
+  const byGuard=guardVictory(enemy,fromPlayer,deathLayer);
+  if(byGuard){
+    game.stats.guardKills=(game.stats.guardKills||0)+1;
+    if(game.stats.guardKills===1)game.addLog?.('守军独自歼敌，战利品照常掉落。亲自助战才计连斩和修为。','good');
+  }else registerComboKill(game, enemy);
   try { getExpeditionsBridge(game)?.onRiftEnemyKilled?.(game, enemy); } catch (_) {}
   // 累计万象录·妖魔图鉴击杀数 (game.bestiaryKills)
   if (!game.bestiaryKills || typeof game.bestiaryKills !== 'object') game.bestiaryKills = {};
@@ -9972,7 +10150,7 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false, deathLayer=game.act
   const caveCultMult = game.player ? getCaveCultivationMult(game, game.player.x, game.player.y) : 1.0;
   const spiritArrayMult = game.player ? getSpiritArrayCultivationMult(game, game.player.x, game.player.y) : 1.0;
   cultGain *= relicCultMult * festCultMult * ngCultMult * mwCultMult * caveCultMult * spiritArrayMult;
-  if (game.player) {
+  if (game.player && !byGuard) {
     const scaled = CoreOverhaul.scaleCombatCultGain(game, enemy, cultGain);
     game.player.cult += scaled.gain;
     if (scaled.diminished && fromPlayer && Math.random() < 0.35) {
@@ -10020,6 +10198,7 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false, deathLayer=game.act
     fromPlayer: Boolean(fromPlayer),
     layer: deathLayer,
     totalKills: game.stats.kills,
+    byGuard,
   });
 }
 
@@ -10113,11 +10292,13 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if (riposte) finalDmg = Math.round(finalDmg * 1.6);
   const hpBefore = enemy.hp;
   enemy.hp -= finalDmg;
-  if (finalDmg > 0 && opts?.fromPlayer && opts.directStrike && Duel.canInterrupt(game,enemy,opts.pressure)) {
+  const closeMusket=opts?.pressure==='musket' && opts.projectile?.round==='lead' && !enemy.isBoss;
+  if (finalDmg > 0 && opts?.fromPlayer && (opts.directStrike || closeMusket) && Duel.canInterrupt(game,enemy,opts.pressure)) {
     if (enemy.isBoss) BossPatterns.interruptBossCast(game,enemy);
     else Duel.interruptOrdinary(game,enemy);
     setHitStop(game,0.05);
   }
+  if (finalDmg > 0) markParticipation(enemy,opts);
   if (finalDmg > 0 && !opts?.townGuard) enemy._sectEngaged = true;
   if (finalDmg > 0) {
     emitGameEvent(game, STANDARD_GAME_EVENTS.COMBAT_DAMAGED, {
@@ -10146,6 +10327,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
     try {
       game._onEnemyDamagedForCoop(enemy, dealt, hitLayer, {
         fromPlayer: !!opts?.fromPlayer,
+        scrollFire: opts?.fromPlayer && enemy.hp>0 ? opts.scrollFire:undefined,
         isCrit: !!opts?.isCrit,
         killed: enemy.hp <= 0,
       });
@@ -10162,13 +10344,14 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   const kbMag = isHeavyHit ? baseKb * 1.50 : baseKb;
   enemy.kbVx = (enemy.kbVx || 0) + Math.cos(kbAng) * kbMag;
   enemy.kbVy = (enemy.kbVy || 0) + Math.sin(kbAng) * kbMag;
-  if (opts?.isCrit || isArmorBreak || isKill) {
+  const guardHit=opts?.fromDefender||opts?.townGuard;
+  if (!guardHit && (opts?.isCrit || isArmorBreak || isKill)) {
     // v3.2.3 手感 #1：暴击 / 撞岩破防 / 击杀触发干脆 35ms 微顿帧（同步维护 hitstopTimer 与 hitStopTimer）
     setHitStop(game, (isKill && enemy.isBoss) ? 0.055 : 0.035);
     if (opts?.isCrit || isArmorBreak) {
       game.audio?.play?.('crit_crunch');
     }
-  } else if (isHeavyHit) {
+  } else if (!guardHit && isHeavyHit) {
     setHitStop(game, 0.03);
   }
   if (isArmorBreak) {
@@ -10614,6 +10797,7 @@ export function harvestCropTile(game, tile, actorId = 'player', detail = false) 
   const quality = hRes.quality || 'normal';
   const qualTag = quality === 'gold' ? ' · 金星' : (quality === 'silver' ? ' · 银星' : '');
   if (actorId==='player') awardHandHarvest(game,tile,isInfused);
+  else Kitchen.noteFieldDelivery(game,hRes);
   const wx = tile.x * TILE_SIZE + 16;
   const wy = tile.y * TILE_SIZE + 16;
   game.effects?.push?.({ type: 'crop_pop', x: wx, y: wy, item: cdef.yieldItem, life: 0.45, maxLife: 0.45 });
@@ -11116,14 +11300,15 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       : t === 'copper_ore' ? '#f59e0b' : '#cbd5e1');
 
   const edge = sweep && tile !== sweep.center;
-  game.spawnParticles(wx, wy, chipCol, edge ? 3 : isFinalHit ? 12 : 7, { gravity: 240, vyBias: -95, flutter: isTree });
-  if (!edge && isFellableTree) {
+  const onScreen=!forestWorld || game.activeLayer==='surface';
+  if (onScreen) game.spawnParticles(wx, wy, chipCol, edge ? 3 : isFinalHit ? 12 : 7, { gravity: 240, vyBias: -95, flutter: isTree });
+  if (onScreen && !edge && isFellableTree) {
     game.spawnParticles(wx, wy - 10, t === 'bamboo' ? '#69db7c' : '#4b6c4f', isFinalHit ? 9 : 4, { gravity: 150, vyBias: -85, flutter: true });
   } else if (!edge && !isTree) {
     // 露天矿石采掘迸发炽热金属火星
     game.spawnParticles(wx, wy - 5, '#fde047', isFinalHit ? 8 : 4, { gravity: 190, vyBias: -155 });
   }
-  if (!edge && isTree && isFinalHit) {
+  if (onScreen && !edge && isTree && isFinalHit) {
     game.spawnParticles(wx, wy, '#c69c6d', 5, { gravity: 260, vyBias: -110 });
   }
   if (byPlayer && !edge && !remote) {
@@ -11139,26 +11324,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
   if (res.hp <= 0) {
     // v3.3.0 砍断树木/翠竹推入 game.fallingTrees 定向 0°->85° 倾倒演出！
     if (isFellableTree) {
-      if (!Array.isArray(game.fallingTrees)) game.fallingTrees = [];
-      game.fallingTrees.push({
-        x: wx,
-        y: wy + TILE_SIZE / 2,
-        layer: forestWorld?'surface':game.activeLayer,
-        tx: tile.x,
-        ty: tile.y,
-        old,
-        type: t,
-        dir: slashDir,
-        angle: 0,
-        targetAngle: 1.48 * slashDir,
-        progress: 0,
-        life: .86,
-        maxLife: .86,
-        alpha: 1,
-        impactDone: false,
-        leafColor: t === 'bamboo' ? '#69db7c' : '#4b6c4f',
-      });
-      if (game.fallingTrees.length > 24) game.fallingTrees.shift();
+      showFallingTree(game,tile,slashDir,forestWorld?'surface':game.activeLayer);
       if (byPlayer && !remote) setHitStop(game, 0.024);
     }
     const gather = (id, qty) => {
@@ -11229,7 +11395,7 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       if (byPlayer && !remote) SandboxFusion.onToolActionSuccess(game,'tool_axe','wood',wx,wy,forestWorld ? extra=>{
         Forestry.scatterTimber(game,tile,[[extra,1]],slashDir);
       } : null);
-    } else if (t === 'stone') {    } else if (t === 'stone') {
+    } else if (t === 'stone') {
       const geodeDrop = rollMiningGeodeDrop(game, tile, 'stone');
       if (byPlayer) {
         const stoneLoot = geodeDrop ? [['stone', 4], [geodeDrop, 1]] : [['stone', 4]];
@@ -11283,12 +11449,12 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
     const changedWorld=forestWorld||game.getCurrentWorld();
     markTileDirty(changedWorld,tile);
     if (!tile.resource) Ranching.onPenTerrainCleared(game,changedWorld,tile);
-    if (forestWorld) game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
+    if (forestWorld) game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface',reason:slashDir<0?'fell_west':'fell_east'});
     return true;
   }
   if (forestWorld) {
     markTileDirty(forestWorld,tile);
-    game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
+    game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface',reason:slashDir<0?'cut_west':'cut_east'});
   }
   return false;
 }

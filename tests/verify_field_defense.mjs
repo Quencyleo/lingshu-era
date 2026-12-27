@@ -232,3 +232,195 @@ console.log('[PASS] guest and isolated simulation skip disciple combat, promoted
   assert.ok(fruit.every(t=>!t.resource));
 }
 console.log('[PASS] Two workers reserve different berry bushes, round the river and carry both lots home');
+
+import { recordInjury,updateInfirmary,requestAid,nearestInjury,urgentBearing } from '../js/infirmary.js';
+import { serializeExtensions,hydrateExtensions } from '../js/saveMigrator.js';
+import { getNetCommand,getSyncChannel } from '../js/coreRegistry.js';
+import { ensureCoreOverhaulState,storedUnits,reconcilePocketAndStorage } from '../js/coreOverhaul.js';
+
+function critical() {
+  const {g,d,runner,surface}=arena('worker',18);
+  Object.assign(d,{hp:1,shield:0,atkCd:10});
+  Object.assign(runner,{dmg:999,atkCd:0});
+  for(let i=0;i<8&&d.hp>0;i++) Entities.updateCombatAndEnemies(g,.05);
+  g.enemies.surface=[];
+  assert.equal(d.hp,0);
+  assert.equal(g.infirmary.rows.length,1);
+  assert.equal(g.infirmary.rows[0].left,42);
+  assert.equal(d._keepsakeSettledLifeId,undefined);
+  return {g,d,surface};
+}
+function dressings(g,n,pack=n){
+  g.inv.bandage=n;
+  ensureCoreOverhaulState(g).pocket.bandage=pack;
+  reconcilePocketAndStorage(g);
+}
+function bed(w,x=40,y=46){
+  const t=World.getTile(w,x,y);
+  Object.assign(t,{resource:null,rock:null,ground:'grass',building:{id:'med_bed',hp:180}});
+  World.syncBuildingIndexForTile(w,t);
+  return t;
+}
+function recover(g,n){
+  for(let i=0;i<Math.ceil(n*20);i++)Entities.updateDisciples(g,.05);
+}
+{
+  const {g,d}=critical();
+  dressings(g,1);
+  assert.ok(recordInjury(g,d));
+  assert.equal(g.infirmary.rows.length,1);
+  const msg=nearestInjury(g);
+  assert.equal(msg.item,'bandage');
+  g.player.x+=100;
+  assert.equal(nearestInjury(g),null);
+  assert.ok(urgentBearing(g).urgent);
+  assert.equal(requestAid(g,msg).ok,false);
+  assert.equal(g.inv.bandage,1);
+  g.player.x-=100;
+  assert.ok(requestAid(g,msg).ok);
+  assert.equal(g.inv.bandage,0);
+  assert.equal(requestAid(g,msg).ok,false);
+  recover(g,4);
+  assert.equal(d.hp,0);
+  assert.equal(g.infirmary.rows[0].mode,'rest');
+  const save=JSON.parse(JSON.stringify(serializeExtensions(g)));
+  const resume=arena().g;
+  resume.disciples=[structuredClone(d)];
+  resume.enemies.surface=[];
+  hydrateExtensions(resume,save);
+  assert.deepEqual(resume.infirmary,g.infirmary);
+  recover(resume,20);
+  assert.equal(resume.infirmary.treated,1);
+  assert.equal(resume.infirmary.rows.length,0);
+  assert.ok(resume.disciples[0].hp>0);
+  assert.equal(resume.disciples[0]._keepsakeSettledLifeId,undefined);
+}
+{
+  const {g,d}=critical();
+  g.inv.lingzhi=2;
+  ensureCoreOverhaulState(g).pocket.lingzhi=2;
+  reconcilePocketAndStorage(g);
+  assert.equal(nearestInjury(g).item,'lingzhi');
+  assert.ok(requestAid(g,nearestInjury(g)).ok);
+  assert.equal(g.inv.lingzhi,0);
+  assert.equal(d.hp,0);
+}
+console.log('[PASS] Real lethal blow, field medicine, range, repeat action and convalescence after loading');
+{
+  const {g,d,surface}=critical();
+  const t=bed(surface);
+  d.infected=30;
+  dressings(g,1,1);
+  recover(g,.5);
+  assert.equal(g.infirmary.rows[0].mode,'field','bed cannot take the last carried bandage');
+  dressings(g,3,1);
+  const other=Sim.ensureDiscipleProfile(Entities.createDisciple(at(41),at(45),'worker','柳青'),4);
+  g.disciples.push(other);
+  other.hp=0;
+  assert.ok(recordInjury(g,other));
+  recover(g,3);
+  assert.deepEqual(g.infirmary.rows.map(r=>r.mode),['rest','field']);
+  assert.equal(g.inv.bandage,2);
+  assert.equal(storedUnits(g,'bandage'),1);
+  recover(g,9);
+  assert.equal(d.infected,0);
+  assert.ok(d.hp>=d.maxHp*.89);
+  assert.equal(g.infirmary.rows.length,1);
+  assert.equal(g.inv.bandage,1);
+  t.building.hp=0;
+  recover(g,10);
+  assert.equal(other.hp,0);
+  recover(g,10);
+  assert.ok(other.hp>0);
+  assert.equal(g.infirmary.treated,2);
+  assert.equal(g.inv.bandage,1);
+}
+{
+  const {g,d}=critical();
+  g.activeLayer='cavern';
+  updateInfirmary(g,50,()=>assert.fail());
+  assert.equal(g.infirmary.rows[0].left,42);
+  g.activeLayer='surface';
+  recover(g,41);
+  assert.equal(d._keepsakeSettledLifeId,undefined);
+  recover(g,2);
+  assert.equal(d._keepsakeSettledLifeId,d.lifeId);
+  assert.equal(g.infirmary.lost,1);
+  assert.equal(recordInjury(g,d),false);
+  recover(g,2);
+  assert.equal(g.infirmary.lost,1);
+}
+console.log('[PASS] One bed admits one patient, honors pocket protection, and commits a death exactly once on timeout');
+{
+  const {g,d}=critical();
+  dressings(g,3);
+  const cmd=getNetCommand('infirmary:aid');
+  const channel=getSyncChannel('infirmary');
+  const role={isRemoteGuest:true,actorId:'near'};
+  const p={seq:1,item:'bandage',_escrowSummary:[{itemId:'bandage',quantity:1}]};
+  const peer={x:d.x,y:d.y,hp:100,layer:'surface',playerId:'near'};
+  g.multiplayer={connected:true,isHost:true,remotePlayers:[peer]};
+  const guest={multiplayer:{connected:true,isHost:false},activeLayer:'surface',disciples:[structuredClone(d)],worlds:g.worlds,player:peer};
+  channel.hydrateGuest(guest,channel.serializeHost(g));
+  assert.equal(recordInjury(guest,guest.disciples[0]),false);
+  assert.equal(cmd.executeHost(guest,p,role).reason,'host_only');
+  assert.equal(cmd.executeHost(g,{...p,_escrowSummary:[]},role).ok,false);
+  peer.x+=300;
+  assert.equal(cmd.executeHost(g,p,role).ok,false);
+  peer.x-=300;peer.layer='cavern';
+  assert.equal(cmd.executeHost(g,p,role).ok,false);
+  peer.layer='surface';
+  assert.ok(cmd.executeHost(g,p,role).ok);
+  assert.equal(cmd.executeHost(g,p,role).ok,false);
+  assert.equal(g.inv.bandage,3);
+  channel.hydrateGuest(guest,channel.serializeHost(g));
+  guest.multiplayer.isHost=true;
+  guest._coopSaveIsolated=true;
+  guest.disciples[0].hp=guest.disciples[0].maxHp;
+  channel.onHostMigrate(guest,true);
+  updateInfirmary(guest,.05,()=>assert.fail());
+  assert.equal(guest.disciples[0].hp,0);
+  for(let i=0;i<600;i++)updateInfirmary(guest,.05,()=>assert.fail());
+  assert.equal(guest.infirmary.treated,1);
+  assert.equal(guest._coopSaveIsolated,true);
+}
+console.log('[PASS] Two rescuers, exact guest payment, wrong layer, stale attempt and promoted host');
+
+for (const origin of ['guard','assist','old','remote']) {
+  const {g,runner}=arena();
+  runner.hp=runner.maxHp=64;
+  if(origin==='assist'||origin==='old'){
+    Entities.damageEnemy(g,runner,8,'#fff',g.player.x,g.player.y,{fromPlayer:true});
+    if(origin==='old')runner._aidSeconds=0;
+  }else if(origin==='remote')Entities.damageEnemy(g,runner,8,'#fff',0,0,{fromCoop:true});
+  const hitBefore=g.hitstopTimer||0;
+  Entities.damageEnemy(g,runner,150,'#fff',g.player.x,g.player.y,{fromDefender:true});
+  assert.equal(g.stats.kills,1);
+  assert.equal(g.bestiaryKills.runner_zombie,1);
+  const indirect=origin==='guard'||origin==='old';
+  assert.equal(g.stats.guardKills||0,indirect?1:0);
+  assert.equal(g.player.comboStreakCount||0,indirect?0:1);
+  assert.equal(g.player.cult>0,!indirect);
+  assert.equal(g.hitstopTimer||0,hitBefore);
+}
+console.log('[PASS] Independent guard kills keep the bestiary, only assisted hits earn a streak and cultivation');
+{
+  const {g,runner,surface}=arena();
+  g.disciples=[];
+  const tile=World.getTile(surface,44,44);
+  tile.building={id:'tesla_turret',hp:180};
+  World.syncBuildingIndexForTile(surface,tile);
+  g.power={poweredDefense:true};
+  const other=Entities.createEnemy('runner_zombie',runner.x-36,runner.y,1);
+  g.enemies.surface.push(other);
+  Object.assign(runner,{hp:76,maxHp:76,burnTimer:2});
+  Object.assign(other,{hp:60,maxHp:60,isRaid:true});
+  const fox={id:'wild',speciesId:'spirit_sheep',hp:22,maxHp:22,x:runner.x,y:runner.y+12};
+  g.beasts.push(fox);
+  Entities.updateCombatAndEnemies(g,.05);
+  assert.equal(fox.hp,22);
+  assert.equal(g.stats.guardKills,2);
+  assert.equal(g.player.cult,0);
+  assert.equal(g.hitstopTimer||0,0);
+}
+console.log('[PASS] Automated thunder reactions avoid wildlife, personal rewards and hit pauses');

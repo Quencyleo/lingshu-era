@@ -1,5 +1,5 @@
 import { SIGILS,chooseSigil,pendingSigil } from './hillSigils.js';
-import { FIELD_TECHNIQUES } from './arsenalCatalog.js';
+import { FIELD_ACTS } from './duelField.js';
 import { ALL_TEMPERINGS as TEMPERINGS, temperingSource } from './duelForge.js';
 import { INVITATIONS, invitationQuote, invitationProgress, inviteBoss } from './duelTrials.js';
 import { getPlayerStats, GUARDIAN_BOSS_TEMPLATES } from './entities.js';
@@ -763,7 +763,7 @@ export function buildFullBestiaryEntries(game = null) {
       .map(d=>({ ...d, name:ITEMS[d.itemId]?.name || d.itemId }));
     const profile = encounterPattern(id);
     const first = profile?.phase1Pool?.[0];
-    const technique = FIELD_TECHNIQUES[id];
+    const technique = FIELD_ACTS[id];
     const behaviorLabel = technique?.label || profile?.moves[first]?.label || extra.behaviorLabel
       || BEHAVIOR_LABELS[def.behavior] || (def.ranged ? '远程压制' : '近身扑击');
     const forgeId = dropTable.map(d=>coreForge[d.itemId]).find(Boolean);

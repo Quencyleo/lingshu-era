@@ -1803,6 +1803,9 @@ const BANK_CATEGORIES = [
 ];
 
 const SHOWCASE_ARCHETYPES = [
+  { id: 'story_cloud',  entity: { uniqueNpc:'taixu_fairy' } },
+  { id: 'story_bridge', entity: { uniqueNpc:'lin_shuang' } },
+  { id: 'story_market', entity: { uniqueNpc:'shen_wanshan' } },
   { id: 'human',        entity: { id: 'sc_human',   name: '林青墨', role: 'scholar', gender: 'M', appearanceSeed: 'sc_human_01',   appearance: { lineage: 'human',        gender: 'M', outfitIdx: 0 } } },
   { id: 'fox_yaoxiu',   entity: { id: 'sc_fox',     name: '苏灵璃', role: 'healer',  gender: 'F', appearanceSeed: 'sc_fox_02',     appearance: { lineage: 'fox_yaoxiu',   gender: 'F', outfitIdx: 13 } } },
   { id: 'tiger_yaoxiu', entity: { id: 'sc_tiger',   name: '白烈虎', role: 'soldier', gender: 'M', appearanceSeed: 'sc_tiger_03',   appearance: { lineage: 'tiger_yaoxiu', gender: 'M', outfitIdx: 3 } } },
@@ -1883,7 +1886,11 @@ async function loadAssetCatalog(globStr = '*') {
   if (wantsChar) {
     const charUrl = pathToFileURL(path.join(ROOT_DIR, 'js', 'characterAppearance.js')).href;
     const { renderAppearanceSurface, ensureEntityAppearance, MAP_SPRITE_W, MAP_SPRITE_H, MAP_DRAW_W, MAP_DRAW_H } = await import(charUrl);
-    for (const arch of SHOWCASE_ARCHETYPES) {
+    const { DUTY_IDS } = await import(new URL('dutyArt.js',charUrl));
+    const workers = DUTY_IDS.map(duty => ({ id:'duty_'+duty, duty, entity:{
+      id:'work_01',name:'卫南枝',role:'worker',age:26,gender:'F',appearanceSeed:'work_shift_1',
+    }}));
+    for (const arch of [...SHOWCASE_ARCHETYPES,...workers]) {
       ensureEntityAppearance(arch.entity);
       for (const dir of SHOWCASE_DIRS) {
         for (let wf = 0; wf < 4; wf++) {
@@ -1900,7 +1907,8 @@ async function loadAssetCatalog(globStr = '*') {
             emissivePx: 0,
             materialize: () => {
               if (!cached) {
-                const { rgba, part, mat } = renderAppearanceSurface(arch.entity, 'map', dir, wf);
+                const walk = !arch.duty || arch.duty==='bundle' || arch.duty==='crate';
+                const { rgba, part, mat } = renderAppearanceSurface(arch.entity, 'map', dir, walk ? wf : 0, 0, arch.duty, wf);
                 cached = {
                   id, width: MAP_SPRITE_W, height: MAP_SPRITE_H,
                   drawW: MAP_DRAW_W, drawH: MAP_DRAW_H, hdScale: 2,
@@ -1911,6 +1919,7 @@ async function loadAssetCatalog(globStr = '*') {
             },
           });
         }
+        if (arch.duty) continue;
         const pid = `portrait:${arch.id}_${dir}`;
         if (matches(pid)) {
           let cachedP = null;

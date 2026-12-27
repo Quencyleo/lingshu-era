@@ -948,7 +948,7 @@ export function collectTribute(game) {
     const [key,qty] = Town.output(st.id,row,staple);
     const batch = key === staple[0] ? row : row.office;
     const field = batch === row ? 'stock' : 'reserve';
-    const update=Watch.morning(row);
+    const update=Watch.morning(row,day);
     if(update) {
       applyMode(st,row);
       if(update==='stocked') game.addLog?.(st.name+' · '+Watch.serviceName(st.id,row.hall)+'备好一份行装。','gold');

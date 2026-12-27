@@ -157,11 +157,13 @@ export function cupState(g,t) {
   if (!r || r.phase!=='cup' || t.resource?.type!==r.kind) return '';
   return now(g)>=r.due ? 'full' : 'empty';
 }
-const stamp=(r,t)=>r ? [r.kind,r.phase,r.start,r.due].join('.') : t.resource?.type || '';
+const stamp=(r,t)=>key(t.x,t.y)+':'+(r ? [r.kind,r.phase,r.start,r.due].join('.') : t.resource?.type || '');
 function choice(g,t) {
   const id=t.resource?.type, r=at(g,t);
   if (t.building || t.rock || t.tilled || t.crop || t.ruin) return null;
   if (!id && r && usable(t)) {
+    if (r.phase==='shoot' && r.due-day(g)<=(r.kind==='bamboo'?2:3))
+      return {mode:'inspect',label:title[r.kind]+'苗 · 第'+r.due+'日自然长成'};
     if (r.phase==='root' || r.phase==='shoot') return {mode:'tend',cost:PLANT_COST,
       label:(r.phase==='shoot'?'萌蘖待发':'旧根将朽')+' · 施肥一份复育'+title[r.kind]+'林'};
     if (r.phase==='sapling') return {mode:'inspect',label:title[r.kind]+'苗 · 第'+r.due+'日长成'};

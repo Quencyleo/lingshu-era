@@ -3,12 +3,12 @@ import { storedUnits } from './coreOverhaul.js';
 import { impactTime, aimedPod, aimsAtPost } from './spaceFront.js';
 
 export const HELMS = Object.freeze({
-  swift_corvette: {fire:'双联点射', hint:'高速侧移，跃迁后 1.6 秒追加脉冲。', speed:1.2,turn:15,period:.11,armor:.91,shield:.95},
-  mining_barge: {fire:'聚焦矿钻', hint:'贴近至 450 内持续开火，三束聚焦。碎岩快，吸矿远。', speed:.86,turn:8,period:.15,armor:1.17,shield:.94},
+  swift_corvette: {velocity:1240,fire:'双联点射', hint:'高速侧移，跃迁后 1.6 秒追加脉冲。', speed:1.2,turn:15,period:.11,armor:.91,shield:.95},
+  mining_barge: {velocity:860,fire:'聚焦矿钻', hint:'贴近至 450 内持续开火，三束聚焦。碎岩快，吸矿远。', speed:.86,turn:8,period:.15,armor:1.17,shield:.94},
   torpedo_frigate: {fire:'舷侧齐雷', hint:'准星锁敌，六枚重雷从两舷包抄。', speed:.94,turn:10,period:.84,armor:1,shield:1.06},
-  sword_cruiser: {fire:'游刃剑匣', hint:'松开左键蓄剑，近身剑能截弹。再次开火齐放。', speed:1.06,turn:13,period:.2,armor:1,shield:1.09},
+  sword_cruiser: {velocity:1130,fire:'游刃剑匣', hint:'松开左键蓄剑，近身剑能截弹。再次开火齐放。', speed:1.06,turn:13,period:.2,armor:1,shield:1.09},
   aegis_carrier: {fire:'蜂群轮射', hint:'四架舰载机轮射，第四轮回充附近友军护盾。', speed:.88,turn:9,period:.16,armor:1.12,shield:1.24},
-  dreadnought_titan: {fire:'贯甲光矛', hint:'轴向重炮贯穿三艘护卫。低速定向开火增伤。', speed:.78,turn:6.6,period:.78,armor:1.31,shield:1.08},
+  dreadnought_titan: {velocity:1780,fire:'贯甲光矛', hint:'轴向重炮贯穿三艘护卫。低速定向开火增伤。', speed:.78,turn:6.6,period:.78,armor:1.31,shield:1.08},
 });
 
 export const MODULES = Object.freeze({
@@ -133,7 +133,35 @@ export function normalizeHelm(snapshot) {
   return {id:snapshot.helm,mount:owns(MODULES,snapshot.mount)?snapshot.mount:null};
 }
 export const propulsion = actor => (actor.helm?.spec?.speed || 1)*(actor.mount==='boost'?1.15:1);
-export const armorHit = (actor,dmg) => actor.mount==='screen'?Math.max(1,Math.round(dmg*.7)):dmg;
+export const armorHit = (actor,dmg) => actor.mount==='screen'?Math.min(dmg,Math.max(1,Math.round(dmg*.7))):dmg;
+
+// 显示按当前航速估计的提前量。直射武器仍沿舰首发射，只有追击弹会修正航向。
+const drillReach=h=>16+860*(.49+.16*h.focus);
+export function aimGuide(sb) {
+  const f=sb.flagship,h=f.helm;
+  const range=Math.hypot(sb.mouseWorldX-f.x,sb.mouseWorldY-f.y);
+  if (f.starBeam.state!=='idle') return {key:'lock'};
+  if (h?.id==='mining_barge' && range>drillReach(h)) return {key:'limit'};
+  const pod=aimedPod(sb);
+  if (!pod && aimsAtPost(sb,sb.mouseWorldX,sb.mouseWorldY)) return {key:'lock'};
+  const target=pod || markTarget(sb);
+  if (!target) return {key:'aim'};
+  const guide=h?.id==='aegis_carrier' || h?.id==='torpedo_frigate' ||
+    (h?.id==='sword_cruiser' && h.blades>0);
+  const blade=sb.bodyFlight && (pod || Math.hypot(sb.mouseWorldX-target.x,sb.mouseWorldY-target.y)<target.radius+22);
+  if (guide || blade) return {key:'lock',target};
+  if (sb.coop && !sb.coop.isRunHost) return {key:'aim'};
+  const speed=h?.spec?.velocity || (sb.bodyFlight?1120:980);
+  const move=target.kind==='siege'?126:target.kind==='drone'?178:0;
+  const vx=target.vx ?? (move?Math.cos(target.angle)*move:0);
+  const vy=target.vy ?? (move?Math.sin(target.angle)*move:0);
+  const dx=target.x-f.x,dy=target.y-f.y;
+  const closing=speed*speed-vx*vx-vy*vy, dot=dx*vx+dy*vy;
+  if (closing<=0) return {key:'aim'};
+  const eta=(dot+Math.sqrt(dot*dot+closing*(dx*dx+dy*dy)))/closing;
+  if (eta>1.5 || Math.hypot(vx,vy)*eta<14) return {key:pod?'lock':'aim'};
+  return {key:'aim',target,lead:{x:target.x+vx*eta,y:target.y+vy*eta}};
+}
 
 export function helmReadout(sb) {
   const f=sb.flagship, h=f.helm;
@@ -141,7 +169,7 @@ export function helmReadout(sb) {
   switch(h.id) {
     case 'swift_corvette': return h.wake>0?'增射 '+h.wake.toFixed(1)+' 秒':'跃迁增射';
     case 'mining_barge': {
-      const range=16+860*(.49+.16*h.focus);
+      const range=drillReach(h);
       if (Math.hypot(sb.mouseWorldX-f.x,sb.mouseWorldY-f.y)>range) return '靠近至 '+Math.floor(range);
       return '聚焦 '+Math.round(h.focus*100)+'%';
     }
@@ -212,13 +240,13 @@ export function fireHull(sb,boltDmg,postAim,rollCrit) {
   const ship=h.id;
   fireRelay(sb,f,boltDmg*2,postAim);
   if (ship==='swift_corvette') {
-    for(const sign of [-1,1]) salvo(aim,sign*8,1240,1.06,'railgun','#47e6d2',{art:'pulse'});
+    for(const sign of [-1,1]) salvo(aim,sign*8,h.spec.velocity,1.06,'railgun','#47e6d2',{art:'pulse'});
     if (h.wake>0) salvo(aim,0,1420,.68,'railgun','#ffe085',{art:'pulse'});
     return 'gun';
   }
   if (ship==='mining_barge') {
     for(const sign of [-1,0,1])
-      salvo(aim+sign*(.22-.2*h.focus),sign*9,860,1.06+.28*h.focus,'plasma','#ffca61',
+      salvo(aim+sign*(.22-.2*h.focus),sign*9,h.spec.velocity,1.06+.28*h.focus,'plasma','#ffca61',
         {r:6,life:.49+.16*h.focus,art:'drill'});
     return 'magic';
   }
@@ -233,7 +261,7 @@ export function fireHull(sb,boltDmg,postAim,rollCrit) {
   }
   if (ship==='sword_cruiser') {
     const mark=postAim?null:markTarget(sb);
-    for(const sign of [-1,1]) salvo(aim,sign*7,1130,2.12,'sky_shard','#73cafa');
+    for(const sign of [-1,1]) salvo(aim,sign*7,h.spec.velocity,2.12,'sky_shard','#73cafa');
     for(let i=0;i<h.blades;i++) {
       const yaw=h.blades>1 ? i/(h.blades-1)-.5 : 0;
       salvo(aim+(postAim?0:yaw*1.7),yaw*38,790,1.95,'sky_shard','#afecfb',
@@ -267,7 +295,7 @@ export function fireHull(sb,boltDmg,postAim,rollCrit) {
     return 'gun';
   }
   const braced=Math.hypot(f.vx,f.vy)<68;
-  salvo(aim,0,1780,(braced?22.6:17.2)*(sb.cosmicLaws?.effects?.heavyDmgMult || 1),'gold_lance','#ffd571',
+  salvo(aim,0,h.spec.velocity,(braced?22.6:17.2)*(sb.cosmicLaws?.effects?.heavyDmgMult || 1),'gold_lance','#ffd571',
     {art:'lance',r:9,life:1.1,pierced:new Set(),fromSkill:true});
   h.pulse=sb.elapsed;
   return 'cannon';

@@ -100,7 +100,7 @@ function works(g) {
 function arms(g) {
   const n=Object.keys(g.weaponTempering||{}).filter(id=>g.weaponTempering[id]===true).length;
   if(n<1)return task('锻出独门招式','在武库选锻印，点寻材查妖物掉落。','forge_ward',0,1,{...weapon,temper:true},bestiary);
-  const seen=g.stats?.kills||0;
+  const seen=Math.max(0,(g.stats?.kills||0)-(g.stats?.guardKills||0));
   if(!seen)return task('初试锋芒','查阅妖物起手前兆，练习闪身与反击。','flying_sword',0,1,bestiary,weapon);
   return task(n<7?'七式入门':'七印齐备','每种锻印都改变一种出招或收招。','forge_ward',n,7,{...weapon,temper:true},bestiary);
 }

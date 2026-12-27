@@ -1,10 +1,15 @@
+import { arbalestFrame, drawBolt } from './defenseArt.js';
+import { drawPatient } from './infirmaryArt.js';
 import { drawHills } from './hillArt.js';
 import { titanPose } from './titanArt.js';
 import { riverEdgeMask, bridgeEdgeMask } from './waterwayArt.js';
 import { drawOutlands } from './vergeArt.js';
 import { drawFieldText } from './fieldSignals.js';
-import { drawArsenalGrip, drawFieldShot, drawDuelCue, drawFlightBlade, drawFormGauge } from './armoryArt.js';
+import { drawArsenalGrip, drawFieldShot, drawDuelCue, drawFlightBlade, drawFormGauge, drawArmsGauge } from './armoryArt.js';
 import { formReadout } from './duelRealm.js';
+import { armsGauge } from './duelArms.js';
+import { isTrophy, drawTrophy, drawTrophyHint } from './duelSpoils.js';
+import { trophyHint } from './duelForge.js';
 import { drawSiegeLandmarks, siegeDefenseSprite } from './siegeView.js';
 import { drawCavernTrials } from './cavernArt.js';
 import { isCavernChest } from './cavernTrials.js';
@@ -22,11 +27,15 @@ import { groundPattern } from './meadowArt.js';
 import { animalPose, animalLift, recentPrints } from './wildlifeArt.js';
 import { encounterStride } from './encounterArt.js';
 import { trail } from './wildlife.js';
+import { trailSteps } from './animalTrails.js';
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
 import { TILE_SIZE, FELLABLE_TREE_TYPES, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, TECHS, getBuildingFootprint } from './config.js';
 import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
-import { showsBossBar } from './entities.js';
-import { drawLandmarks } from './landmarks.js';
+import { showsBossBar, scrollSight } from './entities.js';
+import { drawScrollSight, drawScrollShot, drawScrollPrompt } from './duelScrolls.js';
+import { drawLandmarks, drawResidentNpc } from './landmarks.js';
+import { companionId, companionPose } from './companionArt.js';
+import { discipleMotion } from './dutyArt.js';
 import { drawTownDistricts } from './townDistricts.js';
 import {
   renderEcologyTelegraphs,
@@ -2301,8 +2310,10 @@ export class PixelRenderer {
             } else if (b.id === 'wind_gen') {
               bSpr = (b.dormant && this.sprites.buildings.wind_gen_dormant) ||
                 this.sprites.buildings[`wind_gen_${b.dormant ? 0 : windFrame}`] || this.sprites.buildings.wind_gen;
+            } else if (b.id === 'arrow_turret') {
+              bSpr = this.sprites.buildings[arbalestFrame(b,game.overclockTimer>0)] || this.sprites.buildings.arrow_turret;
             } else if (b.id === 'tesla_turret') {
-              const f = poweredOn ? animFrame4 : 0;
+              const f = !b.dormant && (b.hostile || (game.power?.poweredDefense ?? poweredOn)) ? animFrame4 : 'idle';
               bSpr = this.sprites.buildings[`tesla_turret_${f}`] || this.sprites.buildings.tesla_turret;
             } else if (b.id === 'spirit_reactor') {
               bSpr = this.sprites.buildings[`spirit_reactor_${animFrame4}`] || this.sprites.buildings.spirit_reactor;
@@ -3084,8 +3095,9 @@ export class PixelRenderer {
     }
 
     // 1.55 九州奇观胜景与常驻故事NPC（v3.1 默认隐藏远距悬浮字，仅靠近 4.5 格/悬停 2.5 格/规划态轻现！）
+    const residents=[];
     if (game.activeLayer === 'surface' && Array.isArray(world.landmarks) && world.landmarks.length > 0) {
-      drawLandmarks(this._getLandmarkQuietCtx(ctx, game), world, minTx, maxTx, minTy, maxTy, elapsed, game);
+      drawLandmarks(this._getLandmarkQuietCtx(ctx, game), world, minTx, maxTx, minTy, maxTy, elapsed, game, residents);
     }
 
     // 1.56 四大天然关隘城楼铭牌（v3.1 默认隐藏，仅靠近 4.5 格 / 鼠标悬停 2.5 格 / 城防建造或攻关态轻显精简短名！）
@@ -3188,9 +3200,14 @@ export class PixelRenderer {
     }
 
     // 1.69 v3.1 发光旧世军火补给箱 + 物理爆落战利品、稀有度光柱与磁吸飞向主角星光弧线 (game.starterCrates + game.lootDrops[])
-    if ((Array.isArray(game.starterCrates) && game.starterCrates.length > 0) || (Array.isArray(game.lootDrops) && game.lootDrops.length > 0)) {
-      this._renderLootDrops(ctx, game, elapsed, lightSources);
-    }
+    this._renderLootDrops(ctx, game, elapsed, lightSources);
+    const showAim=p && !p.downed && game.controlMode==='rpg' && game.mouse &&
+      !game.hasBlockingModal && !game.ui?.currentModal && !game.ui?.radialWheelOpen && !game.activeEvent &&
+      !game.npcDialogueOpen && !game.buildSelection && !game.activeZoneTool && !game.boxSelect &&
+      !game.fishing?.active && !game.fishingMini?.active && !p.inVehicleId && !game._gunnerVehiclePeer;
+    const aimSlot=showAim && game.getActiveSlot?.();
+    const spell=aimSlot?.type==='item'?scrollSight(game,aimSlot):null;
+    if (spell) drawScrollSight(ctx,this.sprites,p,spell);
 
     // 1.695 v3.2 肉鸽赐福【闪避留雷】地面高爆灵雷实体 + 脉冲感应引爆圈 (game.dashMines[])
     if (Array.isArray(game.dashMines) && game.dashMines.length > 0) {
@@ -3208,28 +3225,30 @@ export class PixelRenderer {
     }
 
     // 2. 实体按 Y 轴排序渲染（主角、门人、青云游商NPC、山海灵兽、敌人与Boss）
-    const drawables = [];
+    const drawables = residents;
     // 兽踪只给大致方位。步印随目标实时变化，靠近后收束，避免遮挡捕捉动作。
     const trackId = game.ui?._trackedSpecies;
     const paw = this.sprites.items?.trail_print;
     if (p && paw && trackId && game.activeLayer === 'surface') {
-      const guide = trail(game, trackId);
+      const guide = trail(game, trackId, game.ui?._trackedBeastId);
       if (guide?.target && guide.distance > 2) {
-        const a = Math.round(guide.angle * 8 / Math.PI) * Math.PI / 8;
-        const extent = Math.min(4, Math.floor((guide.distance * TILE_SIZE - 26) / 22));
-        ctx.save();
-        ctx.translate(Math.round(p.x), Math.round(p.y));
-        ctx.rotate(a + Math.PI / 2);
-        for (let i = 0; i < extent; i++) {
-          const sx = (i % 2 ? 4 : -4);
+        const marks = trailSteps(game, guide.target);
+        for (let i = 0; i < marks.length; i++) {
+          const mark = marks[i];
+          ctx.save();
+          ctx.translate(mark.x, mark.y);
+          ctx.rotate(mark.angle + Math.PI / 2);
           ctx.globalAlpha = .62 + .25 * Math.cos((game.simElapsed ?? elapsed) * 4 - i * 1.4);
-          ctx.drawImage(paw, sx-7, -47 - i*22, 14, 14);
+          ctx.drawImage(paw, -7, -7, 14, 14);
+          ctx.restore();
         }
-        ctx.restore();
       }
     }
 
     // 门人（预计算选中数与鼠标悬停单位，攻城防文字扎堆重叠！）
+    if (game.activeLayer==='surface' && game.infirmary?.rows?.length) {
+      for(const r of game.infirmary.rows)drawables.push({y:r.y,kind:'patient',obj:r});
+    }
     const livingDisciples = [];
     let selectedDiscipleCount = 0;
     let hoveredDisciple = null;
@@ -3291,8 +3310,10 @@ export class PixelRenderer {
     }
     // 敌人与Boss
     const currentEnemies = typeof game.getCurrentEnemies === 'function' ? game.getCurrentEnemies() : [];
+    let combatAim=!!spell || (aimSlot?.type==='weapon' && !!game.mouse.down);
     for (const en of currentEnemies) {
       if (en.hp <= 0) continue;
+      if (!combatAim && aimSlot?.type==='weapon' && (en.x-mwx)**2+(en.y-mwy)**2<=128**2) combatAim=true;
       drawables.push({ y: en.y, kind: 'enemy', obj: en });
       if (en.typeId === 'boss_crystal_dragon') {
         lightSources.push({ x: en.x, y: en.y - 6, r: 135, color: 'rgba(56,189,248,0.22)' });
@@ -3326,8 +3347,14 @@ export class PixelRenderer {
       if (item.kind === 'player') this._drawPlayer(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'tall_prop') this._drawTallProp(ctx, game, item, elapsed, lowFx);
       else if (item.kind === 'remote') this._drawRemotePlayer(ctx, game, item.obj, elapsed, dt);
+      else if (item.kind === 'patient') {
+        const d=game.disciples?.find(person=>person.lifeId===item.obj.key);
+        drawPatient(ctx,game,this.sprites,item.obj,d,elapsed,
+          person=>CharAppearance.getCharacterMapSprite(person,0,{dir:'south'}));
+      }
       else if (item.kind === 'disciple') this._drawDisciple(ctx, game, item.obj, elapsed, dt, discipleUiCtx);
-      else if (item.kind === 'merchant') this._drawMerchant(ctx, game, item.obj, elapsed, dt);
+      else if (item.kind === 'wonder_host') drawResidentNpc(this._getLandmarkQuietCtx(ctx,game),game,item,elapsed);
+      else if (item.kind === 'merchant') this._drawMerchant(ctx, game, item.obj, elapsed, dt, combatAim);
       else if (item.kind === 'beast') this._drawBeast(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'enemy') this._drawEnemy(ctx, item.obj, elapsed, dt, world,
         game.multiplayer?.connected && !game.multiplayer.isHost ? item.obj._netHints : null);
@@ -3418,7 +3445,8 @@ export class PixelRenderer {
         this._renderMegastructureBuildPreview(ctx, game, world, megaSelection, tx, ty, elapsed);
       } else if (activeBp && (Array.isArray(activeBp.items) || Array.isArray(activeBp.entries) || Array.isArray(activeBp.buildings) || Array.isArray(activeBp.tiles))) {
         this._renderCustomBlueprintPreview(ctx, game, world, activeBp, tx, ty, elapsed);
-      } else if (isInf || (tx >= 0 && ty >= 0 && tx < world.width && ty < world.height)) {
+      } else if ((!combatAim || inBuildOrPlanMode) &&
+            (isInf || (tx >= 0 && ty >= 0 && tx < world.width && ty < world.height))) {
         const hx = tx * TILE_SIZE, hy = ty * TILE_SIZE;
         if (game.buildSelection && typeof game.buildSelection === 'string') {
           const bSelId = game.buildSelection;
@@ -3681,7 +3709,7 @@ export class PixelRenderer {
             ctx.fillText(rLabel, hx + 16, ry + 10);
           }
           // v3.2.3 手感 #3：筑基起非建造/弹窗态，在鼠标目标格轻绘克制【境界神通落点预览】！
-          if (!inBuildOrPlanMode && !game.ui?.currentModal && !game.activeEvent && !game.npcDialogueOpen && !p?.downed) {
+          if (!this._hoverTrophy && !inBuildOrPlanMode && !game.ui?.currentModal && !game.activeEvent && !game.npcDialogueOpen && !p?.downed) {
             this._renderRealmPowerPreview(ctx, game, world, tx, ty, elapsed);
           }
         }
@@ -3871,12 +3899,13 @@ export class PixelRenderer {
 
     // 6. 屏幕顶部中央 Boss 史诗血条（绘制在光照之上，黑夜矿洞依然极度清晰；遇顶中门人头像条自动下移至 y=78 避让！）
     drawFieldText(ctx, game, this, W, H, stripCanvasEmoji);
-    if (p?.realm > 0 && !p.downed && game.controlMode === 'rpg' && game.mouse &&
-        !game.hasBlockingModal && !game.ui?.currentModal && !game.ui?.radialWheelOpen && !game.activeEvent &&
-        !game.npcDialogueOpen && !game.buildSelection && !game.activeZoneTool && !game.boxSelect &&
-        !game.fishing?.active && !game.fishingMini?.active && !p.inVehicleId && !game._gunnerVehiclePeer &&
-        game.getActiveSlot?.()?.type === 'weapon') {
+    if (this._hoverTrophy && !game.hasBlockingModal && !game.ui?.currentModal && !game.buildSelection) {
+      drawTrophyHint(ctx,game,trophyHint(game,this._hoverTrophy.drop),W,H);
+    }
+    if (spell && !this._hoverTrophy) drawScrollPrompt(ctx,this.sprites,game,spell,W,H);
+    if (aimSlot?.type==='weapon') {
       drawFormGauge(ctx,this.sprites,formReadout(game),game.mouse.x,game.mouse.y,W,H);
+      drawArmsGauge(ctx,this.sprites,armsGauge(game),game.mouse.x,game.mouse.y,W,H);
     }
     this._renderBossHealthBar(ctx, currentEnemies, W, dt, elapsed, game);
 
@@ -6378,12 +6407,6 @@ export class PixelRenderer {
     if (d.hitFlash > 0) d.hitFlash = Math.max(0, d.hitFlash - dt);
     const hitF = d.hitFlash > 0 ? Math.min(1, d.hitFlash / 0.15) : 0;
     const rigPose = CombatAnim.stepAndSampleRig(d, dt, this._animFrameToken || elapsed);
-    const dir = (rigPose.active && rigPose.facingDir)
-      ? rigPose.facingDir
-      : (d.facingDir || CombatAnim.angleToCardinalDir(
-        d.moveTarget ? Math.atan2(d.moveTarget.y - d.y, d.moveTarget.x - d.x) : (d.facing ?? Math.PI / 2),
-        'south'
-      ));
     const unitCls = d.unitClass || null;
     const isRam = unitCls === 'siege_ram';
     const isCannon = unitCls === 'siege_cannon' || d.engineKind === 'cannon';
@@ -6407,15 +6430,20 @@ export class PixelRenderer {
     let useCannonFallback = false;
     let is4DirSprite = false;
     const isMechanicalUnit = isRam || isCannon || isMecha;
+    const lowFx = !!(this._a11y?.lowFx || game.a11y?.lowFx);
+    const motion = isMechanicalUnit ? null : discipleMotion(game,d,elapsed,lowFx,rigPose.active || hitF>0);
+    const dir = (rigPose.active && rigPose.facingDir) ? rigPose.facingDir :
+      motion?.dir || d.facingDir || CombatAnim.angleToCardinalDir(
+        d.moveTarget ? Math.atan2(d.moveTarget.y-d.y,d.moveTarget.x-d.x) : (d.facing ?? Math.PI/2),'south');
     if (isCannon) {
       spr = this.sprites.units?.siege_cannon || null;
       if (!spr) useCannonFallback = true;
     } else if (isMechanicalUnit && typeof unitCls === 'string' && Object.prototype.hasOwnProperty.call(this.sprites.units, unitCls)) {
       spr = this.sprites.units[unitCls];
     } else {
-      const dMoving = Boolean(d.moveTarget || Math.hypot(d.vx || 0, d.vy || 0) > 4);
-      const dWalkF = dMoving ? (Math.floor((d.walkAnim || elapsed * 5.5) * 2.2) & 3) : 0;
-      const charSpr = CharAppearance.getCharacterMapSprite(d, dWalkF, { dir });
+      const charSpr = CharAppearance.getCharacterMapSprite(d, motion?.step || 0, {
+        dir, duty:motion?.id, dutyFrame:motion?.phase,
+      });
       if (charSpr) {
         spr = charSpr;
         is4DirSprite = true;
@@ -6433,7 +6461,7 @@ export class PixelRenderer {
       }
     }
 
-    const bob = Math.sin(elapsed * ((isRam || isCannon) ? 9 : 6) + d.x * 0.05) * ((isRam || isCannon) ? 0.6 : 1);
+    const bob = isMechanicalUnit && !lowFx ? Math.sin(elapsed*9+d.x*.05)*.6 : 0;
     const dw = (isRam || isCannon) ? 34 : isMecha ? 30 : (spr?.drawW || 28);
     const dh = isMechanicalUnit ? 34 : (spr?.drawH || 36);
     const dFootPad = (!isMechanicalUnit && dh > 36) ? 3 : 0;
@@ -6480,7 +6508,7 @@ export class PixelRenderer {
 
     // v3.4.0 高心情正面灵感（天工灵感 / 剑意悟道）：头顶飘起柔和暖金星光缕！
     const hasInspiration = !!(d.inspiration?.active || d.inspired || d.mood > 88);
-    if (hasInspiration) {
+    if (hasInspiration && !lowFx && !motion?.id) {
       const strongInsp = !!(d.inspiration?.active || d.inspired);
       const starCount = strongInsp ? 3 : 1;
       for (let k = 0; k < starCount; k++) {
@@ -6512,7 +6540,7 @@ export class PixelRenderer {
 
     // 仅机械/特化单位保留水平翻转；四向纸娃娃/人形精灵自带原生 west 朝向，严禁二次翻转！
     let faceLeft = false;
-    if (!is4DirSprite) {
+    if (isMechanicalUnit && !is4DirSprite) {
       if (d.moveTarget && d.moveTarget.x < d.x - 8) faceLeft = true;
       else if (d.vx && d.vx < -4) faceLeft = true;
     }
@@ -6539,7 +6567,12 @@ export class PixelRenderer {
       }
       ctx.restore();
     } else if (spr) {
-      ctx.drawImage(spr, Math.floor(d.x - dw / 2), drawY, dw, dh);
+      const x=Math.floor(d.x-dw/2);
+      ctx.drawImage(spr,x,drawY,dw,dh);
+      if (spr.cargoSlot && motion?.id==='crate') {
+        const item=this.sprites.items?.[d._haulCarrying.itemId];
+        if (item?.width) ctx.drawImage(item,x+spr.cargoSlot.x/2-3,drawY+spr.cargoSlot.y/2-3,6,6);
+      }
     }
     if (rigPose.vfxList && rigPose.vfxList.length > 0) {
       CombatAnim.drawRigVfxOverlay(ctx, d.x + rigOx, drawY + dh * 0.5 + rigOy, rigPose, 1);
@@ -6553,7 +6586,7 @@ export class PixelRenderer {
 
     // 雨天门人撑起中式油纸伞（v3.3.0 活体世界烟雨细节；攻城冲车/重炮/机甲除外，披甲士兵保留竹编斗笠！）
     const isSurfaceRain = game.activeLayer === 'surface' && !!game.weather?.rain;
-    if (isSurfaceRain && !isRam && !isCannon && !isMecha && d.role !== 'soldier' && !d.sleeping) {
+    if (isSurfaceRain && !isRam && !isCannon && !isMecha && d.role !== 'soldier' && !d.sleeping && !motion?.id) {
       let uHash = 0;
       const uKey = String(d.name || d.id || '');
       for (let ui = 0; ui < uKey.length; ui++) uHash = (uHash * 31 + uKey.charCodeAt(ui)) | 0;
@@ -6670,9 +6703,10 @@ export class PixelRenderer {
   }
 
   // ===== 青云游商 & 聚落差异化 NPC 渲染 =====
-  _drawMerchant(ctx, game, m, elapsed, dt = 0.016) {
+  _drawMerchant(ctx, game, m, elapsed, dt = 0.016, combatAim = false) {
     this._drawPixelShadow(ctx, m.x, m.y + 11, 20, 6);
-    const bob = m.townId ? 0 : Math.sin(elapsed * 4 + m.x * 0.03) * 0.5;
+    const figure=companionId(m);
+    const bob = m.townId || figure ? 0 : Math.sin(elapsed * 4 + m.x * 0.03) * 0.5;
     const mRig = CombatAnim.stepAndSampleRig(m, dt, this._animFrameToken || elapsed);
     const mDir = (mRig.active && mRig.facingDir)
       ? mRig.facingDir
@@ -6682,17 +6716,18 @@ export class PixelRenderer {
       ));
     const mMoving = Math.hypot(m.vx || 0, m.vy || 0) > 3;
     const mWalkF = mMoving ? (Math.floor(elapsed * 8.5 + (m.walkPhase || 0) * 4) & 3) : 0;
-    const charMerchSpr = CharAppearance.getCharacterMapSprite(m, mWalkF, { dir: mDir });
+    const pose=figure && !mMoving && !mRig.active ? companionPose(figure,elapsed,
+      Math.hypot(m.x-game.player?.x,m.y-game.player?.y)<78,game.a11y?.lowFx) : 0;
+    const charMerchSpr = CharAppearance.getCharacterMapSprite(m, mWalkF, { dir:mDir, companionPose:pose });
     const dirMerchSpr = !charMerchSpr ? this.sprites.getDirectionalUnitSprite?.(m.spriteKey || 'merchant', mDir) : null;
     const spr = charMerchSpr
       || dirMerchSpr
       || (m.spriteKey && this.sprites.units[m.spriteKey])
       || this.sprites.units.merchant
       || this.sprites.units.disciple;
-    const is4DirMerch = Boolean(charMerchSpr || dirMerchSpr);
 
     // 城主/游商暖金光环；巡城卫士微青盾环；普通镇民干净无光圈
-    if (m.isLeader || !m.spriteKey) {
+    if (m.isLeader || !m.spriteKey && !figure) {
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.2);
       ctx.strokeStyle = `rgba(233, 196, 106, ${(0.35 + pulse * 0.35).toFixed(2)})`;
       ctx.lineWidth = 1.5;
@@ -6710,17 +6745,16 @@ export class PixelRenderer {
     const mOx = mRig.offsetX || 0;
     const mOy = mRig.offsetY || 0;
     const mRot = mRig.rotation || 0;
-    const mFlipX = (!is4DirMerch && (m.vx || 0) < -2) ? -1 : 1;
     const mw = spr?.drawW || 28;
     const mh = spr?.drawH || 36;
     const mHalfW = Math.round(mw * 0.5);
     const mFootPad = mh > 36 ? 3 : 0;
     const mDrawY = snapWorldCoord(m.y + 11 + bob - mh + mFootPad, spr);
-    if (mFlipX !== 1 || mRig.active || Math.abs(mOx) > 0.01 || Math.abs(mOy) > 0.01 || Math.abs(mRot) > 0.002) {
+    if (mRig.active || Math.abs(mOx) > 0.01 || Math.abs(mOy) > 0.01 || Math.abs(mRot) > 0.002) {
       ctx.save();
       ctx.translate(snapWorldCoord(m.x + mOx, spr), snapWorldCoord(mDrawY + mh + mOy, spr));
       if (Math.abs(mRot) > 0.002) ctx.rotate(mRot);
-      ctx.scale(mFlipX * (mRig.scaleX || 1), mRig.scaleY || 1);
+      ctx.scale(mRig.scaleX || 1, mRig.scaleY || 1);
       ctx.drawImage(spr, -mHalfW, -mh, mw, mh);
       if ((mRig.flashAlpha || 0) > 0.02) {
         this._drawHitFlashSprite(ctx, spr, -mHalfW, -mh, mw, mh, mRig.flashColor || '#ffffff', Math.min(0.9, mRig.flashAlpha));
@@ -6740,7 +6774,8 @@ export class PixelRenderer {
     const p = game.player;
     const near = p && Math.hypot(p.x - m.x, p.y - m.y) < 105;
     // v3.1 游商 NPC 默认隐藏悬浮名牌，仅走近 4.5 格或鼠标悬停 2.5 格时轻显极简短名！
-    if (this._shouldShowWorldLabel(game, m.x, m.y, { nearTiles: 4.5, hoverTiles: 2.5 })) {
+    const clearAim=combatAim && Math.hypot(m.x-game.mouse.worldX,m.y-game.mouse.worldY)<135;
+    if (!clearAim && this._shouldShowWorldLabel(game, m.x, m.y, { nearTiles: 4.5, hoverTiles: 2.5 })) {
       const label = stripCanvasEmoji(m.name || '游商').slice(0, 10) || '游商';
       ctx.font = 'bold 9px Microsoft YaHei';
       ctx.textAlign = 'center';
@@ -7932,6 +7967,8 @@ export class PixelRenderer {
   // ===== 弹道、剑气、闪电、冲击波、粒子与飘字 =====
   _renderProjectilesAndEffects(ctx, game, elapsed) {
     for (const pr of (game.projectiles || [])) {
+      if (pr.scripture && drawScrollShot(ctx,this.sprites,pr,game)) continue;
+      if (pr.turretBolt && drawBolt(ctx,this.sprites,pr)) continue;
       if (drawFieldShot(ctx, this.sprites, pr, elapsed)) continue;
       ctx.fillStyle = pr.color || '#facc15';
       if (pr.kind === 'sword') {
@@ -13661,6 +13698,8 @@ export class PixelRenderer {
 
   // 1) 物理爆落战利品、稀有度光柱、4.5 格磁吸星光弧线 & 发光旧世军火补给箱！
   _renderLootDrops(ctx, game, elapsed, lightSources) {
+    this._hoverTrophy=null;
+    if (!game.starterCrates?.length && !game.lootDrops?.length && !game._netAuthority?.activeDrops?.size) return;
     const lowFx = !!this._a11y?.lowFx;
     const curLayer = game.activeLayer || 'surface';
     const p = game.player;
@@ -13722,17 +13761,22 @@ export class PixelRenderer {
         if (drop.meta?.combat) {
           const slot=(Number(drop.meta.slot)||0)%9;
           const angle=slot*2.39996, r=slot?14+slot*1.4:0;
-          const t=Math.max(0,Math.min(1,(now-drop.ts)/(drop.meta.delay||940)));
+          const log=drop.itemId==='wood' && this.sprites.props?.['woodland_log_'+(drop.qty>2?'c':drop.qty===2?'b':'a')];
+          const delay=drop.meta.delay||940, impact=log && delay>=1800 ? 620 : 0;
+          if (impact && now-drop.ts<impact) continue;
+          const trophy=isTrophy(drop);
+          const flight=trophy?Math.min(delay,.82*1000):delay-impact;
+          const t=Math.max(0,Math.min(1,(now-drop.ts-impact)/flight));
           const progress=lowFx?1:Math.min(1,t*1.3);
           const x=Math.round(drop.x+r*Math.cos(angle)*progress);
           const y=Math.round(drop.y+r*Math.sin(angle)*progress*.76);
           const arc=lowFx?0:t<.68?26*(1-((t-.34)/.34)**2):5*Math.sin((t-.68)*9.81748);
-          const iy=y-Math.round(t<1?arc:lowFx?0:Math.sin(elapsed*4+angle));
+          const iy=y-Math.round(t<1?(log?arc*.45:arc):lowFx||log?0:Math.sin(elapsed*4+angle));
           this._drawPixelShadow(ctx,x,y+3,14,4);
           const sprite=this.sprites.getItemSprite?.(drop.itemId) || this.sprites.items?.[drop.itemId] || this.sprites.items?.field_logistics;
-          const log=drop.itemId==='wood' && this.sprites.props?.woodland_log_c;
           if (log) ctx.drawImage(log,x-log.drawW/2,iy-log.drawH+2,log.drawW,log.drawH);
-          else if (sprite)ctx.drawImage(sprite,x-9,iy-16,18,18);
+          else if (sprite && trophy) drawTrophy(ctx,this,game,drop,sprite,x,iy,false);
+          else if (sprite) ctx.drawImage(sprite,x-9,iy-16,18,18);
           if (drop.qty>1) {
             ctx.font='bold 9px monospace';
             ctx.textAlign='right';
@@ -13807,6 +13851,7 @@ export class PixelRenderer {
 
       if (dr.timber && dr.age<.62) continue;
       const timber=dr.itemId==='wood' && (dr.timber || dr.felledLog) && this.sprites.props?.['woodland_log_'+(dr.qty>2?'c':dr.qty===2?'b':'a')];
+      const trophy=!dr.fromHarvest && !dr.visualOnly && isTrophy(dr);
       const rar = dr.rarity || dr.tier || 'common';
       const st = RARITY_STYLES[rar] || RARITY_STYLES.common;
       const col = dr.color || st.col;
@@ -13823,7 +13868,7 @@ export class PixelRenderer {
 
       // 稀有度冲天光柱（非普通品落地后闪耀，一眼辨识神兵/稀珍爆装！）
       const beamH = Number.isFinite(dr.pillarHeight) ? dr.pillarHeight : st.beamH;
-      if (!timber && !lowFx && beamH >= 16 && !isMag) {
+      if (!trophy && !timber && !lowFx && beamH >= 16 && !isMag) {
         const pulse = 0.72 + 0.28 * Math.sin(elapsed * 4.5 + i);
         const bw = Math.max(6, st.beamW || 8);
         const bg = ctx.createLinearGradient(ix, dr.y + 2, ix, dr.y - beamH);
@@ -13887,12 +13932,14 @@ export class PixelRenderer {
         ctx.stroke();
       }
       // 新收获物已有选择性描边，保留落地投影与光柱，让实际轮廓透出。
-      if (!timber && !loose) {
+      if (!trophy && !timber && !loose) {
         ctx.fillStyle = isCarcassDrop ? 'rgba(200, 164, 100, 0.24)' : (dr.fromHarvest ? 'rgba(18, 22, 28, 0.28)' : `rgba(${st.rgb}, 0.32)`);
         ctx.fillRect(ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
       }
       if (timber) {
         ctx.drawImage(timber,ix-timber.drawW/2,iy-timber.drawH+4,timber.drawW,timber.drawH);
+      } else if (spr && trophy) {
+        drawTrophy(ctx,this,game,dr,spr,ix,iy,isMag);
       } else if (spr) {
         ctx.drawImage(spr, ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
       } else {

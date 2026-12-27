@@ -5,6 +5,7 @@
 import { CROPS } from './config.js';
 import { grantDiscipleXp } from './kinship.js';
 import { getCharacterPortraitCanvas } from './characterAppearance.js';
+import { companionPerson } from './companionArt.js';
 
 const S = 64;          // 立绘逻辑分辨率
 const AX = 31.5;       // 左右对称轴
@@ -3289,6 +3290,8 @@ function drawCustomDisciplePortrait(L, F, rawApp, dir = 'south') {
   }
 }
 
+const figurePortraits = new Map(['taixu_fairy','lin_shuang','shen_wanshan'].map(k => [k,companionPerson(k)]));
+
 function resolveKey(key) {
   if (typeof key === 'string' && key.startsWith('app:')) {
     const parsed = decodeAppearancePortraitKey(key);
@@ -3403,7 +3406,8 @@ export function getPortraitDataUrl(key, dir = 'south') {
   const d = normalizePortraitDir(dir);
   const ck = `${k}:${d}`;
   if (_urlCache.has(ck)) return _urlCache.get(ck);
-  const cv = getPortraitCanvas(k, d);
+  const figure = figurePortraits.get(k);
+  const cv = figure ? getCharacterPortraitCanvas(figure, { dir:d }) : getPortraitCanvas(k, d);
   if (!cv) return '';
   const url = cv.toDataURL('image/png');
   _urlCache.set(ck, url);
@@ -3535,8 +3539,10 @@ export function renderPortraitFrame(ctx, key, anim = {}) {
   if (!ctx) return;
   // 门人和城镇人物用本人外观。眨眼、口型先于发丝、胡须和面甲绘制，
   // 避免旧模板重画五官，或把嘴唇画到面甲上。
-  if (anim.character) {
-    const image = getCharacterPortraitCanvas(anim.character, { dir: anim.dir || 'south', animation: anim });
+  const k = resolveKey(key);
+  const character = anim.character || figurePortraits.get(k);
+  if (character) {
+    const image = getCharacterPortraitCanvas(character, { dir: anim.dir || 'south', animation: anim });
     if (image) {
       const w = ctx.canvas?.width || image.width;
       const h = ctx.canvas?.height || image.height;
@@ -3549,7 +3555,6 @@ export function renderPortraitFrame(ctx, key, anim = {}) {
       return;
     }
   }
-  const k = resolveKey(key);
   const dir = normalizePortraitDir(anim.dir || 'south');
   const base = getPortraitCanvas(k, dir);
   if (!base) return;
@@ -4558,7 +4563,7 @@ export function openNpcDialogue(game, opts = {}) {
   const name = opts.name || meta.name || '无名氏';
   const title = opts.title ?? meta.title ?? '';
   const seal = String(opts.sealText || meta.seal || name.slice(0, 2)).slice(0, 4);
-  const character = opts.character || (opts.disciple?.appearance ? opts.disciple : null);
+  const character = opts.character || (opts.disciple?.appearance ? opts.disciple : figurePortraits.get(key));
   const size = character ? S * 2 : S;
   if (dlg.canvas.width !== size) {
     dlg.canvas.width = size;

@@ -66,25 +66,27 @@ DEV_AUTH_MAX_FAILS = 6                  # Max 6 failed dev auth attempts per 60s
 ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
-    "achievements.js", "anatomy.js", "armory.js", "armoryArt.js", "arsenalCatalog.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js",
-    "bossPatterns.js", "cavernArt.js", "cavernGeology.js", "cavernSurvey.js", "cavernTrials.js", "characterAppearance.js", "cityIndustry.js", "cityQuarter.js", "cityScene.js",
-    "cityStewardship.js", "cityWatch.js", "cityWatchArt.js", "colonyHud.js", "colonySim.js", "colonyZones.js", "combatAnim.js", "combatRewards.js", "config.js",
-    "coopProduction.js", "coreOverhaul.js", "coreRegistry.js", "cosmos.js", "courtyardArt.js", "cultivationPath.js", "devBotPeer.js", "devconsole.js", "districtArt.js",
-    "duel.js", "duelForge.js", "duelRealm.js", "duelTrials.js", "dwarfFortress.js", "ecology.js", "encounterArt.js", "enemyAI.js", "entities.js",
-    "eventBus.js", "expeditions.js", "factions.js", "factory.js", "farmEconomy.js", "farming.js", "feedback.js", "fieldArms.js", "fieldAtlas.js",
-    "fieldDials.js", "fieldPack.js", "fieldSignals.js", "forestArt.js", "forestry.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "frontierSites.js",
-    "game.js", "gpuRenderer.js", "hdBuildingsIndustry.js", "hdBuildingsSect.js", "hdSprites.js", "hillArt.js", "hillSigils.js", "insigniaArt.js", "intro.js",
-    "kinship.js", "kitchen.js", "kitchenCatalog.js", "kitchenPanel.js", "landmarks.js", "landscapeArt.js", "livingWorld.js", "livingWorldSprites.js", "llm.js",
-    "logisticsOverlay.js", "machineArt.js", "meadowArt.js", "megastructures.js", "mineTram.js", "mountainScroll.js", "multiplayer.js", "netAuthority.js", "nightWatch.js",
-    "orbitArt.js", "orbitAtlas.js", "orbitalDescent.js", "orchardPanel.js", "orchardWorks.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelCraft.js",
-    "pixelKernel.js", "planetGlobe.js", "planetWorksArt.js", "portArt.js", "portraits.js", "produceArt.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js",
-    "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "researchSystem.js", "resonance.js", "rout.js", "sandboxFusion.js", "saveMigrator.js",
-    "scavengeMod.js", "sectLives.js", "siegeArt.js", "siegeCampaign.js", "siegeOrders.js", "siegeTactics.js", "siegeView.js", "spaceFleet.js", "spaceFleetArt.js",
-    "spaceFront.js", "spaceFrontArt.js", "spaceOperations.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "stockyard.js", "stockyardArt.js", "strataArt.js",
-    "strategy.js", "tacticalBar.js", "terrainOps.js", "titanArt.js", "titanTerritory.js", "townArt.js", "townBounds.js", "townDistricts.js", "townFavors.js",
-    "townFavorsPanel.js", "townResidents.js", "traditions.js", "trailJournal.js", "tramArt.js", "ui.js", "uiIcons.js", "vehicles.js", "vergeArt.js",
-    "visualUiCodex.js", "visualUiComplete.js", "visualUiOverhaul.js", "waterwayArt.js", "wildlife.js", "wildlifeArt.js", "wonderArt.js", "wonderPuzzles.js", "wonderScene.js",
-    "wonderWorkshop.js", "world.js", "worldDepthAndAi.js",
+    "achievements.js", "anatomy.js", "animalTrails.js", "apothecaryArt.js", "armory.js", "armoryArt.js", "arsenalCatalog.js", "artisanMachines.js", "audio.js",
+    "banquetArt.js", "blueprints.js", "bonds.js", "bossPatterns.js", "cavernArt.js", "cavernGeology.js", "cavernSurvey.js", "cavernTrials.js", "characterAppearance.js",
+    "cityIndustry.js", "cityQuarter.js", "cityScene.js", "cityStewardship.js", "cityWatch.js", "cityWatchArt.js", "colonyHud.js", "colonySim.js", "colonyZones.js",
+    "combatAnim.js", "combatRewards.js", "companionArt.js", "config.js", "coopProduction.js", "coreOverhaul.js", "coreRegistry.js", "cosmos.js", "courtyardArt.js",
+    "cultivationPath.js", "curioArt.js", "defenseArt.js", "devBotPeer.js", "devconsole.js", "districtArt.js", "duel.js", "duelArms.js", "duelField.js",
+    "duelForge.js", "duelRealm.js", "duelScrolls.js", "duelSpoils.js", "duelTrials.js", "dutyArt.js", "dwarfFortress.js", "ecology.js", "encounterArt.js",
+    "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js", "factory.js", "farmEconomy.js", "farming.js", "feedback.js",
+    "fieldArms.js", "fieldAtlas.js", "fieldDials.js", "fieldPack.js", "fieldSignals.js", "forestArt.js", "forestry.js", "formation.js", "fortressCatalog.js",
+    "fortressSprites.js", "frontierSites.js", "game.js", "gpuRenderer.js", "grainRelief.js", "hdBuildingsIndustry.js", "hdBuildingsSect.js", "hdSprites.js", "herdLife.js",
+    "hillArt.js", "hillSigils.js", "infirmary.js", "infirmaryArt.js", "insigniaArt.js", "intro.js", "kinship.js", "kitchen.js", "kitchenCatalog.js",
+    "kitchenPanel.js", "landmarks.js", "landscapeArt.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js", "machineArt.js", "meadowArt.js",
+    "megastructures.js", "mineTram.js", "mountainScroll.js", "multiplayer.js", "netAuthority.js", "nightWatch.js", "orbitArt.js", "orbitAtlas.js", "orbitalDescent.js",
+    "orchardPanel.js", "orchardWorks.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelCraft.js", "pixelKernel.js", "planetGlobe.js", "planetWorksArt.js",
+    "portArt.js", "portraits.js", "produceArt.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js",
+    "renderer.js", "researchSystem.js", "resonance.js", "rout.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "sectLives.js", "sentries.js",
+    "siegeArt.js", "siegeCampaign.js", "siegeOrders.js", "siegeTactics.js", "siegeView.js", "spaceFleet.js", "spaceFleetArt.js", "spaceFront.js", "spaceFrontArt.js",
+    "spaceOperations.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "stockyard.js", "stockyardArt.js", "strataArt.js", "strategy.js", "tacticalBar.js",
+    "terrainOps.js", "titanArt.js", "titanTerritory.js", "townArt.js", "townBounds.js", "townDistricts.js", "townFavors.js", "townFavorsPanel.js", "townResidents.js",
+    "traditions.js", "trailJournal.js", "tramArt.js", "ui.js", "uiIcons.js", "vehicles.js", "vergeArt.js", "visualUiCodex.js", "visualUiComplete.js",
+    "visualUiOverhaul.js", "waterwayArt.js", "wildlife.js", "wildlifeArt.js", "wonderArt.js", "wonderPuzzles.js", "wonderScene.js", "wonderWorkshop.js", "world.js",
+    "worldDepthAndAi.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -3322,6 +3324,9 @@ def _coop_sanitize_action_payload(kind: str, raw):
             "killed": bool(raw.get("killed")),
             "layer": layer,
         }
+        fire = raw.get("scrollFire")
+        if type(fire) in (int, float) and fire in (1, 2) and not out["killed"]:
+            out["scrollFire"] = int(fire)
         if world_seed is not None:
             out["worldSeed"] = world_seed
         if world_id:
@@ -4876,6 +4881,13 @@ class PyCoopRoom:
                 "ts": now_ms,
             }
 
+        if kind == "enemy_hit" and "scrollFire" in payload:
+            if (att.get("downed") or not (att.get("hp", 0) > 0)
+                    or att.get("layer") != payload["layer"]
+                    or (payload["scrollFire"] == 2 and att.get("realm", 0) < 4)
+                    or (att["x"] - payload["x"]) ** 2 + (att["y"] - payload["y"]) ** 2 > 768 ** 2):
+                del payload["scrollFire"]
+
         if kind == "enemy_sync":
             if not is_host:
                 return []
@@ -5110,7 +5122,10 @@ class PyCoopRoom:
 
         if kind in ("build", "mine"):
             pkey = f"{kind}:{payload['layer']}:{payload['tx']},{payload['ty']}"
-            seq = self._record_tile_patch_locked({"key": pkey, "kind": kind, "layer": payload["layer"], "payload": payload, "ts": now_ms})
+            seq = self._record_tile_patch_locked({
+                "key": pkey, "kind": kind, "layer": payload["layer"],
+                "payload": payload, "ts": now_ms, "byHost": is_host,
+            })
             payload["patchSeq"] = seq
             return self._broadcast_deliveries_locked(_wrap(kind, payload), exclude_pid=pid, reliable=True)
 
@@ -5122,6 +5137,7 @@ class PyCoopRoom:
                 last_seq = self._record_tile_patch_locked({
                     "key": pkey,
                     "kind": "tile_mutate",
+                    "byHost": is_host,
                     "layer": entry["layer"],
                     "payload": entry,
                     "ts": now_ms + idx * 0.001,

@@ -272,6 +272,9 @@ for (const mode of ['body','fleet','command']) seeded(103,()=>{
   frames(wing,0.3);
   const shot=latest('space_fire');
   assert.equal(shot.payload.targetKind,'post');
+  assert(!receive(host,{...shot,playerId:'other'}));
+  assert(!receive(host,{...shot,payload:{...shot.payload,battleId:''}}));
+  assert(!receive(host,{...shot,payload:{...shot.payload,battleId:'other'}}));
   assert.equal(target.hp,p.hp);
   assert(receive(host,shot));
   assert(p.hp<target.hp,'only the leader may apply direct post damage');

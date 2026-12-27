@@ -37,6 +37,14 @@ import * as Saves from '../js/saveMigrator.js';
 import * as SpaceBattleMod from '../js/spacebattle.js';
 import { CoopRoom } from '../coop_worker/src/index.js';
 
+function spellFrame(x,y,scrollFire,extra={}) {
+  return {type:'action',kind:'enemy_hit',payload:{
+    enemyId:'target11',typeId:'zombie',dmg:31,x,y,layer:'surface',scrollFire,...extra,
+  }};
+}
+const extraSpellCases=[[1,{},1],[true,{},undefined],['2',{},undefined],[3,{},undefined],
+  [1,{layer:'cavern'},undefined],[2,{killed:true},undefined],[1,{x:40000},undefined]];
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
@@ -981,6 +989,16 @@ async function main() {
         assert.equal(state.swordFlight, expected);
         const peer = guestClient.server.deserializeAttachment();
         assert.equal(room._publicPlayer(peer).swordFlight, expected);
+        await room.webSocketMessage(guestClient.server,JSON.stringify(spellFrame(146,128,2)));
+        const fire=hostClient.inbox.pop();
+        assert.equal(fire.kind,'enemy_hit');
+        assert.equal(fire.payload.scrollFire,realm>=4 && !downed?2:undefined);
+      }
+      for (const [kind,extra,want] of extraSpellCases) {
+        await room.webSocketMessage(guestClient.server,JSON.stringify(spellFrame(146,128,kind,extra)));
+        const hit=hostClient.inbox.pop();
+        assert.equal(hit.payload.dmg,31);
+        assert.equal(hit.payload.scrollFire,want);
       }
       const spoofFrames = [
         { type: 'action', kind: 'host_snapshot', payload: { rev: 99, tilesSurface: [] } },
@@ -1234,6 +1252,15 @@ async function main() {
         guestClient.sendJson({type:'state', x:1440, y:1420, realm, swordFlight, downed, facingDir:'west'});
         const state = await hostClient.waitFor(m => m.type === 'state' && m.playerId === guestWelcome.playerId);
         assert.equal(state.swordFlight, expected);
+        guestClient.sendJson(spellFrame(1460,1420,2));
+        const hit=await hostClient.waitFor(m=>m.kind==='enemy_hit' && m.playerId===guestWelcome.playerId);
+        assert.equal(hit.payload.scrollFire,realm>=4 && !downed?2:undefined);
+      }
+      for (const [kind,extra,want] of extraSpellCases) {
+        guestClient.sendJson(spellFrame(1460,1420,kind,extra));
+        const hit=await hostClient.waitFor(m=>m.kind==='enemy_hit' && m.playerId===guestWelcome.playerId);
+        assert.equal(hit.payload.dmg,31);
+        assert.equal(hit.payload.scrollFire,want);
       }
 
       const infoAfterRes = await fetch(`${baseHttp}/room/TEST88/info`);

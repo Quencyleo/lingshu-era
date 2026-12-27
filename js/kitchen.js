@@ -45,11 +45,56 @@ const known = v => typeof v === 'string' && Object.hasOwn(KITCHEN_MENU,v);
 const fail = reason => ({ ok:false,reason });
 const station = b => b && !b.blueprint && !b.hostile && !b.townOwned && !b.isPart && !b.isSubTile &&
   !(b.hp<=0) && ['campfire','alchemy_stove','alchemy_hall'].includes(b.id);
-const empty = () => ({ rev:0, diet:'regular', reserve:0, seeding:'bags', pantry:'staples', grainGoal:16, march:'none', orders:[], log:[], run:'', kits:[] });
+const emptyHarvest = () => ({ plots:0,units:0,last:null,days:[] });
+const empty = () => ({ harvest:emptyHarvest(),rev:0, diet:'regular', reserve:0, seeding:'bags', pantry:'staples', grainGoal:16, march:'none', orders:[], log:[], run:'', kits:[] });
 const wallet = g => ({ day:dayOf(g), inv:g.inv, farmEconomy:ensureEconomyState(g) });
 
-function clean(raw) {
+// 门人收成只作入库实绩。掌门手采、访客代收和无人机均不进入此表，也不触发奖励。
+const cropId = id => typeof id==='string' && Object.hasOwn(CROPS,id);
+function readHarvest(raw,today) {
+  const out=emptyHarvest();
+  if (!raw || !Array.isArray(raw.days)) return out;
+  out.plots=count(raw.plots,1e9);
+  out.units=count(raw.units,1e9);
+  const last=raw.last;
+  if (count(last?.day) && last.day<=today && cropId(last.item) && count(last.qty))
+    out.last={name:cut(last.name,24),day:last.day,item:last.item,qty:count(last.qty)};
+  for (const source of raw.days.slice(0,7)) {
+    const day=count(source?.day);
+    if (!Array.isArray(source?.items) || !day || day>today || today-day>=7 || out.days.some(d=>d.day===day)) continue;
+    const items=[];
+    for (const pair of source.items.slice(0,32)) {
+      if (!Array.isArray(pair) || !cropId(pair[0]) || !count(pair[1]) || items.some(i=>i[0]===pair[0])) continue;
+      items.push([pair[0],count(pair[1])]);
+    }
+    if (items.length && count(source.plots)) out.days.push({day,plots:count(source.plots),items});
+  }
+  return out;
+}
+export function noteFieldDelivery(g,batch) {
+  if (!hasSimulationAuthority(g) || !batch?.ok || batch.source!=='farm' || batch.ground ||
+      batch.actorId==='player' || !cropId(batch.itemId) || !count(batch.quantity)) return;
+  const worker=g.disciples?.find(d=>d.id===batch.actorId);
+  if (!worker && batch.actorId!=='disciple') return;
+  const k=g.kitchen??=empty(),r=k.harvest??=emptyHarvest(),day=dayOf(g);
+  let line=r.days.find(x=>x.day===day);
+  if (!line) {
+    line={day,plots:0,items:[]};
+    r.days=[line,...r.days.filter(x=>x.day<day && day-x.day<7)].slice(0,7);
+  }
+  const item=batch.itemId, qty=batch.quantity;
+  line.plots++;
+  const stored=line.items.find(i=>i[0]===item);
+  if (stored) stored[1]+=qty;
+  else line.items.push([item,qty]);
+  r.plots++;
+  r.units+=qty;
+  r.last={name:cut(worker?.name,24),day,item,qty};
+}
+
+function clean(raw,today) {
   const k=empty();
+  k.harvest=readHarvest(raw?.harvest,today);
   k.rev=count(raw?.rev,1e9);
   if (Object.hasOwn(MEAL_RULES,raw?.diet)) k.diet=raw.diet;
   if ([0,4,8,16].includes(raw?.reserve)) k.reserve=raw.reserve;
@@ -77,8 +122,8 @@ function clean(raw) {
   return k;
 }
 registerModuleState('kitchen', {
-  version:1, defaultState:empty, serialize:g=>clean(g.kitchen),
-  hydrate(g,data) { g.kitchen=clean(data); shifts.delete(g); mirror.delete(g); },
+  version:1, defaultState:empty, serialize:g=>clean(g.kitchen,dayOf(g)),
+  hydrate(g,data) { g.kitchen=clean(data,dayOf(g)); shifts.delete(g); mirror.delete(g); },
 },source);
 
 function note(g,action,item,n,actor) {
@@ -130,15 +175,17 @@ function mealValue(id) {
 function reserveMenu(k) {
   return k.pantry==='harvest' ? relief : k.pantry==='wild' ? WILD_STAPLES : [];
 }
-const emptyLarderNotice=new WeakMap();
-function warnEmpty(g,k) {
-  if (!g.running || emptyLarderNotice.get(k)===dayOf(g)) return;
-  emptyLarderNotice.set(k,dayOf(g));
-  const seeds=storedUnits(g,'seed_rice');
-  const msg='仓内没有可分的常备粮。'+(k.reserve && storedUnits(g,'rice')?'可下调留稻。':
-    seeds?'请查看务农分工与作物长势。':'请把随身粮种入仓或启用余粮留种。')+'门人 · 伙房 · 田粮';
-  g.toast?.(msg,'warn');
-  g.addLog?.(msg,'warn');
+// 喂饭、缺粮预警和田粮页按同一份留稻与应急策略估算，不把伤员专用的汤算给全员。
+export const homeDiner=d=>member(d) && (!d.layer || d.layer==='surface');
+export function diningRoster(g) {
+  return (g.disciples||[]).filter(homeDiner);
+}
+export function rationForecast(g,k=g.kitchen||empty(),people=diningRoster(g)) {
+  const needs=people.reduce((n,d)=>n+.28*96*(Number(d.trait?.hungerMult)>0 ? d.trait.hungerMult : 1),0);
+  const home=k.diet==='frugal'?['mess_porridge','rice','fish','ration','meat']:edible.filter(id=>id!=='mess_broth');
+  const food=home.reduce((n,id)=>n+Math.max(0,storedUnits(g,id)-(id==='rice'?(k.reserve||0):0))*mealValue(id),0);
+  const extra=reserveMenu(k).reduce((n,id)=>n+storedUnits(g,id)*mealValue(id),0);
+  return {days:needs?Math.floor(food/needs*10):0,extra:needs?Math.floor(extra/needs*10):0};
 }
 
 function deliver(g,d,id,away=false) {
@@ -161,7 +208,7 @@ function deliver(g,d,id,away=false) {
 
 // 只动仓内实存；不调用玩家服食、修为增益或任务产出接口。
 export function serveHomeMeal(g,d) {
-  if (!hasSimulationAuthority(g) || !g.inv || !member(d) || (g.activeLayer && g.activeLayer!=='surface')) return false;
+  if (!hasSimulationAuthority(g) || !g.inv || !homeDiner(d) || (g.activeLayer && g.activeLayer!=='surface')) return false;
   const hunger=d.needs?.hunger ?? d.hunger ?? 100;
   const k=g.kitchen ??= empty();
   const injury=d.hp < .65*d.maxHp;
@@ -177,11 +224,12 @@ export function serveHomeMeal(g,d) {
     if (!consumeLedgerStock(wallet(g),item,1).ok) continue;
     deliver(g,d,item);
     note(g,'serve',item,1,d);
+    // 先结算这一餐。食物只在这里扣一次，小憩被急务中断不会重新发饭。
+    if (d.role!=='soldier' && !d.drafted && !retired(d)) d.mealBreak=1.65;
     reconcilePocketAndStorage(g);
     g.syncBackpack?.();
     return true;
   }
-  if (hunger<=20) warnEmpty(g,k);
   return false;
 }
 
@@ -407,16 +455,12 @@ export function runCookDuty(g,d,dt,stepToDuty,speed) {
 // 客机只看已开单、可用原料与进度。授权、库存和退仓记录均留在原主机。
 // 只统计宗门近郊 18 格，远方旧庄园不算作当下可依靠的口粮。价格、成长和掉落不参与估算。
 function fieldReport(g,k) {
-  const people=(g.disciples||[]).filter(member);
+  const people=diningRoster(g);
   const team=people.filter(d=>!d.drafted && !d.mentalState?.active && !(d.role==='soldier' && g.squadOrder==='follow') &&
     (d.colonyWorkPriorities?.grow ?? d.workPriorities?.farm ?? (d.jobs?.farm?2:0))>0);
-  const needs=people.reduce((n,d)=>n+.28*96*(Number(d.trait?.hungerMult)>0 ? d.trait.hungerMult : 1),0);
-  const home=k.diet==='frugal'?['mess_porridge','rice','fish','ration','meat']:edible.filter(id=>id!=='mess_broth');
-  const food=home.reduce((n,id)=>n+Math.max(0,storedUnits(g,id)-(id==='rice'?k.reserve:0))*mealValue(id),0);
-  const extra=reserveMenu(k).reduce((n,id)=>n+storedUnits(g,id)*mealValue(id),0);
   const report={
     plots:0,ripe:0,planted:0,warded:0,water:[],beds:[],workers:team.length,people:people.length,
-    days:needs?Math.floor(food/needs*10):0,extra:needs?Math.floor(extra/needs*10):0,
+    ...rationForecast(g,k,people),
     winter:SEASONS[g.seasonIdx]?.id==='winter',crop:householdCrop(g)||'',
     reserve:Math.max(k.reserve,RICE_FLOOR), steward:isStewarding(g), room:g.coreOverhaul ? Math.max(0,storageRoom(g)) : 0,
     hasTech:!!g.unlockedTechs?.includes('agriculture'),
@@ -460,7 +504,7 @@ function overview(g) {
   const cook=active?.d || chefs[0] || duties[0];
   const fires=hearths(g);
   return {
-    day:dayOf(g), rev:k.rev, diet:k.diet, reserve:k.reserve, march:k.march,
+    day:dayOf(g), rev:k.rev, harvest:readHarvest(k.harvest,dayOf(g)), diet:k.diet, reserve:k.reserve, march:k.march,
     pantry:k.pantry,seeding:k.seeding,grainGoal:k.grainGoal,field:fieldReport(g,k),
     orders:k.orders.map(o=>({id:o.id,target:o.target,progress:Math.floor(o.progress*10)/10})),
     log:k.log.slice(0,3), pending:k.kits.length, home:g.activeLayer==='surface',
@@ -475,8 +519,8 @@ registerSyncChannel('kitchen', {
   serializeHost:overview,
   hydrateGuest(g,data) {
     if (hasSimulationAuthority(g) || !Array.isArray(data?.orders)) return;
-    const k=clean(data);
-    mirror.set(g,{ day:count(data.day), rev:k.rev, diet:k.diet, reserve:k.reserve, march:k.march,
+    const k=clean(data,count(data.day));
+    mirror.set(g,{ day:count(data.day), rev:k.rev, harvest:k.harvest, diet:k.diet, reserve:k.reserve, march:k.march,
       orders:k.orders, log:k.log, pending:count(data.pending,120), home:!!data.home,
       pantry:k.pantry,seeding:k.seeding,grainGoal:k.grainGoal,field:safeField(data.field),
       active:known(data.active)?data.active:'', cook:cut(data.cook,24), skill:count(data.skill,20),
@@ -484,7 +528,12 @@ registerSyncChannel('kitchen', {
       stoves:count(data.stoves), stock:Object.fromEntries(produce.map(id=>[id,count(data.stock?.[id])])),
       blocked:!!data.blocked });
   },
-  onHostMigrate(g) { mirror.delete(g); shifts.delete(g); },
+  onHostMigrate(g,isNowHost) {
+    const v=mirror.get(g);
+    if (v?.harvest && isNowHost) (g.kitchen??=empty()).harvest=readHarvest(v.harvest,dayOf(g));
+    mirror.delete(g);
+    shifts.delete(g);
+  },
 },source);
 
 export function kitchenView(g) {

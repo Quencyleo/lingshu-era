@@ -15,6 +15,9 @@ import { registerArmoryArt } from './armoryArt.js';
 import { FIELD_ARMS, executeFieldAttack } from './fieldArms.js';
 import * as CoreRegistry from './coreRegistry.js';
 import { withinStrike } from './duel.js';
+import { fieldMove, makeFieldTell, holdFuse, cancelField } from './duelField.js';
+export { FIELD_TECHNIQUES } from './duelField.js';
+import { SHOOTING_ARTS, sightedShot, opening, loadRound } from './duelArms.js';
 
 export const ARSENAL_WEAPONS = Object.freeze({
   ...FIELD_ARMS,
@@ -53,13 +56,13 @@ export const ARSENAL_WEAPONS = Object.freeze({
     id: 'horn_longbow', name: '神臂穿云角弓', icon: '弓', eraTag: '古武冷兵',
     type: 'ranged', pattern: 'pierce_arrow', dmg: 38, range: 360, cd: 0.42, ammo: 0, noise: 6,
     traits: [], cost: { wood: 18, leather: 8 },
-    desc: '【古武·无声穿杨】零弹药消耗的强劲牛角长弓，劲矢连穿直线上 3 名敌寇且绝不惊动远方尸潮！',
+    desc: SHOOTING_ARTS.horn_longbow.desc,
   },
   chukonu_crossbow: {
     id: 'chukonu_crossbow', name: '天工诸葛连弩', icon: '弩', eraTag: '古武冷兵',
     type: 'ranged', pattern: 'rapid_bolts', dmg: 19, range: 290, cd: 0.34, ammo: 0, noise: 8,
     traits: [], cost: { wood: 22, iron: 10, copper: 4 }, reqTech: 'metallurgy',
-    desc: '【古武·四连机括】无需火药弹药，一扣机括连珠倾泻 4 支精铁破甲短矢，静音压制利器。',
+    desc: SHOOTING_ARTS.chukonu_crossbow.desc,
   },
   sword_box_nine: {
     id: 'sword_box_nine', name: '九霄御剑匣', icon: '匣', eraTag: '修仙奇兵',
@@ -79,13 +82,13 @@ export const ARSENAL_WEAPONS = Object.freeze({
     id: 'matchlock_musket', name: '神机营火绳重铳', icon: '铳', eraTag: '历史火药',
     type: 'ranged', pattern: 'musket_slug', dmg: 78, range: 350, cd: 0.72, ammo: 1, noise: 42,
     traits: [], cost: { iron: 14, wood: 10, coal: 8 }, reqTech: 'steam_runes',
-    desc: '【火药·重铅破甲】硝烟轰鸣的大口径铅弹，无视重盾兵正面格挡并强力击退目标！',
+    desc: SHOOTING_ARTS.matchlock_musket.desc,
   },
   flintlock_duals: {
     id: 'flintlock_duals', name: '双持燧发短铳', icon: '双', eraTag: '历史火药',
     type: 'ranged', pattern: 'dual_pistol', dmg: 26, range: 270, cd: 0.24, ammo: 1, noise: 26,
     traits: [], cost: { iron: 12, copper: 6, wood: 6 }, reqTech: 'steam_runes',
-    desc: '【火药·双枪连响】左右手双铳齐射两枚高速铅丸，近中距离游走爆发灵动迅猛。',
+    desc: SHOOTING_ARTS.flintlock_duals.desc,
   },
   hand_mortar: {
     id: 'hand_mortar', name: '虎蹲抛射臼炮', icon: '臼', eraTag: '历史火药',
@@ -103,7 +106,7 @@ export const ARSENAL_WEAPONS = Object.freeze({
     id: 'hand_crank_gatling', name: '黄铜手摇转管炮', icon: '转', eraTag: '历史火药',
     type: 'ranged', pattern: 'spinup_stream', dmg: 24, range: 340, cd: 0.14, ammo: 1, noise: 38,
     traits: [], cost: { copper: 20, iron: 18, scrap: 8 }, reqTech: 'steam_runes',
-    desc: '【近代·预热加特林】持续按住开火时转速逐发攀升（最高 2.2 倍射速），黄铜弹壳倾泻如瀑！',
+    desc: SHOOTING_ARTS.hand_crank_gatling.desc,
   },
 
   // ================= 第三纪：现代军事热兵器 =================
@@ -111,7 +114,7 @@ export const ARSENAL_WEAPONS = Object.freeze({
     id: 'tactical_smg', name: '幽灵战术冲锋枪', icon: '冲', eraTag: '现代军火',
     type: 'ranged', pattern: 'smg_spray', dmg: 21, range: 265, cd: 0.085, ammo: 1, noise: 24,
     traits: [], cost: { iron: 14, scrap: 10, copper: 6 }, reqTech: 'electric_qi',
-    desc: '【现代·极速风暴】每分钟 700 发超高射速近战泼水冲锋枪，巷战废墟清怪爽感拉满。',
+    desc: SHOOTING_ARTS.tactical_smg.desc,
   },
   pump_shotgun: {
     id: 'pump_shotgun', name: '雷鸣泵动霰弹枪', icon: '霰', eraTag: '现代军火',
@@ -123,13 +126,13 @@ export const ARSENAL_WEAPONS = Object.freeze({
     id: 'assault_carbine', name: '制式三连发突击步枪', icon: '步', eraTag: '现代军火',
     type: 'ranged', pattern: 'three_round_rifle', dmg: 27, range: 390, cd: 0.26, ammo: 1, noise: 34,
     traits: [], cost: { iron: 18, copper: 10, scrap: 10 }, reqTech: 'electric_qi',
-    desc: '【现代·战术点射】高精度导气式步枪，单次扣扳机射出 3 发紧凑高速穿甲弹流。',
+    desc: SHOOTING_ARTS.assault_carbine.desc,
   },
   anti_materiel_sniper: {
     id: 'anti_materiel_sniper', name: '苍鹰反器材狙击步枪', icon: '狙', eraTag: '现代军火',
     type: 'ranged', pattern: 'sniper_rail', dmg: 145, range: 540, cd: 0.92, ammo: 2, noise: 48, siegeMult: 2.2,
     traits: [], cost: { iron: 24, copper: 12, chip: 4 }, reqTech: 'electric_qi',
-    desc: '【现代·超视距穿甲】自带红外激光瞄准束，12.7mm 穿甲弹瞬发连穿 5 敌，暴击倍率额外 +0.8！',
+    desc: SHOOTING_ARTS.anti_materiel_sniper.desc,
   },
   combat_flamethrower: {
     id: 'combat_flamethrower', name: '炼狱高压喷火器', icon: '火', eraTag: '现代军火',
@@ -153,7 +156,7 @@ export const ARSENAL_WEAPONS = Object.freeze({
     id: 'rotary_minigun', name: '火神六管电驱机枪', icon: '机', eraTag: '现代军火',
     type: 'ranged', pattern: 'minigun_storm', dmg: 26, range: 380, cd: 0.075, ammo: 1, noise: 50,
     traits: [], cost: { iron: 30, copper: 20, chip: 6, battery: 2 }, reqTech: 'cyber_xianxia',
-    desc: '【现代·金属风暴】电机驱动六根枪管狂暴旋转，双排曳光弹幕如暴雨般撕碎一切尸潮与巨兽！',
+    desc: SHOOTING_ARTS.rotary_minigun.desc,
   },
   riot_shield_baton: {
     id: 'riot_shield_baton', name: '镇暴重盾高压电锤', icon: '盾', eraTag: '现代军火',
@@ -424,6 +427,7 @@ export function executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle
   // 8) 反器材狙击步枪 / 绝对零度急冻射线：瞬发激光/冰束连穿群敌
   if (pat === 'sniper_rail' || pat === 'cryo_beam') {
     const isCryo = pat === 'cryo_beam';
+    const locked = isCryo ? null : sightedShot(game,w,worldX,worldY,helpers.visible);
     const range = w.range || 480;
     const ex = p.x + Math.cos(angle) * range;
     const ey = p.y + Math.sin(angle) * range;
@@ -446,8 +450,10 @@ export function executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle
       const perp = Math.abs(rx * Math.sin(angle) - ry * Math.cos(angle));
       if (proj > 0 && proj <= range && perp <= (en.isBoss ? 34 : 22)) {
         const cr = rollCrit();
-        const mult = cr.hitCrit ? (cr.mult + (isCryo ? 0 : 0.8)) : 1.0;
-        damageEnemy(game, en, Math.round(stats.dmg * mult), isCryo ? '#7dd3fc' : '#fca5a5', p.x, p.y, { fromPlayer: true, isHeavy: true, isCrit: cr.hitCrit });
+        const critical=cr.hitCrit || locked===en;
+        const mult=critical ? (cr.hitCrit?cr.mult:stats.critMult || 1.55)+(isCryo?0:.8) : 1;
+        damageEnemy(game, en, Math.round(stats.dmg * mult), isCryo ? '#7dd3fc' : '#fca5a5', p.x, p.y, { fromPlayer: true, isHeavy: true, isCrit: critical });
+        if (locked===en) game.spawnParticles?.(en.x,en.y,'#ffe697',7);
         if (isCryo) {
           en.frostSlowTimer = 3.6;
           if (!en.isBoss && Math.random() < 0.35) en.stunTimer = Math.max(en.stunTimer || 0, 0.9);
@@ -575,23 +581,16 @@ export function executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle
   game.audio?.play?.(isBow ? 'sword' : 'gun');
 
   // 预热转速递增（手摇加特林 & 火神六管机枪）
-  if (pat === 'spinup_stream' || pat === 'minigun_storm') {
-    const now = Number(game.simElapsed ?? game.elapsed) || 0;
-    p._spinStacks = (now - (p._lastSpinShotAt || 0) < 0.45) ? Math.min(10, (p._spinStacks || 0) + 1) : 1;
-    p._lastSpinShotAt = now;
-    const ramp = 1 + p._spinStacks * 0.12;
-    p.atkCd = p.atkCd / ramp;
-  }
-
+  const plan=opening(game,w,worldX,worldY,angle,helpers.visible);
   const volley = pat === 'rapid_bolts' ? 4
     : pat === 'three_round_rifle' ? 3
     : (pat === 'dual_pistol' || pat === 'minigun_storm') ? 2
     : 1;
-  const spd = (pat === 'musket_slug' ? 680 : pat === 'pierce_arrow' ? 600 : 580) * projSpdMult;
+  const spd = (pat === 'musket_slug' ? 680 : pat === 'pierce_arrow' ? 600 : 580) * projSpdMult * (plan.velocity || 1);
 
   for (let k = 0; k < volley; k++) {
     const jitter = pat === 'smg_spray' || pat === 'minigun_storm' || pat === 'spinup_stream'
-      ? (Math.random() - 0.5) * 0.13
+      ? (Math.random() - 0.5) * 0.13 * (plan.scatter || 1)
       : (volley > 1 ? (k - (volley - 1) * 0.5) * 0.045 : 0);
     const latOff = (pat === 'dual_pistol' || pat === 'minigun_storm') ? ((k === 0 ? -1 : 1) * 6) : 0;
     const ox = p.x - Math.sin(angle) * latOff + Math.cos(angle) * (k * 5);
@@ -600,17 +599,18 @@ export function executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle
     game.projectiles.push({
       from: 'player', x: ox, y: oy,
       vx: Math.cos(angle + jitter) * spd, vy: Math.sin(angle + jitter) * spd,
-      dmg: Math.round(stats.dmg * (volley >= 3 ? 0.48 : volley === 2 ? 0.68 : 1.0) * cr.mult),
+      dmg: Math.round(stats.dmg * (volley >= 3 ? 0.48 : volley === 2 ? 0.68 : 1.0) * cr.mult * (plan.power || 1)),
       isCrit: cr.hitCrit, affixSnap, weaponId: w.id,
       siegeMult: pierceSiegeMult,
       pierce: pat === 'pierce_arrow' ? 2 : (pat === 'musket_slug' ? 1 : 0),
       delay: k * (pat === 'rapid_bolts' ? 0.071 : pat === 'three_round_rifle' ? 0.052 : 0),
       knockback: pat === 'musket_slug' ? 155 : 0,
       ignoreShield: pat === 'musket_slug',
-      life: (w.range || 320) / spd,
+      life: (w.range || 320) * (plan.range || 1) / spd,
       color: isBow ? '#a7f3d0' : (pat === 'minigun_storm' ? '#38bdf8' : '#fde047'),
       kind: isBow ? 'sword' : 'bullet',
     });
+    loadRound(game,game.projectiles.at(-1),plan,k,worldX,worldY);
   }
   if (pat === 'musket_slug') {
     game.spawnParticles?.(p.x + Math.cos(angle) * 20, p.y + Math.sin(angle) * 20, '#e2e8f0', 12);
@@ -672,42 +672,59 @@ export function updateArsenalProjectilePhysics(game, pr, enemies, dt, move = nul
 // 战术怪物特殊技能行为（掘地潜袭 / 裂空折跃 / 巫祭护盾链 / 重盾铁壁 / 极寒迟缓）
 // =========================================================================
 // 蓄势与命中共用同一几何数据。投出的区域固定在起手瞬间，眩晕、脱战、死亡都会撤销。
-export const FIELD_TECHNIQUES = Object.freeze({
-  runner_zombie: { label:'扑食', shape:'rail', length:144, width:32, min:54, cast:0.55, cd:3.6, dash:112, dmg:1.12, hint:'向侧面让开突进的血线，趁它落地转身前出手。' },
-  shadow_fiend: { label:'蚀灵印', shape:'circle', radius:42, reach:175, cast:0.88, cd:4.8, dmg:0.75, drain:9, hint:'脚下结印会抽走灵力。离开印记后再施法。' },
-  cave_golem: { label:'岩晶崩裂', shape:'circle', radius:78, reach:70, cast:0.94, cd:4.2, dmg:1.38, self:true, hint:'双臂举起时撤出震圈，落拳后有近一秒的破绽。' },
-  cavern_spider: { label:'缠丝猎网', shape:'circle', radius:56, reach:190, cast:0.78, cd:4.6, dmg:0.72, bind:1.6, hint:'向任意一侧甩开蛛网，命中会短暂减速。' },
-  magma_crab: { label:'焰钳夹击', shape:'circle', radius:40, flank:56, reach:150, cast:0.75, cd:3.9, dmg:1.35, hint:'沿双钳中间的空隙前进。横移反而会踏进火圈。' },
-  burrow_scorpion: { label:'破沙突袭', shape:'circle', radius:56, reach:260, min:95, cast:0.58, cd:5.5, dmg:1.24, self:true, burrow:true, hint:'避开砂痕尽头，破土后有近一秒的反击时间。' },
-  flame_gunner: { label:'散火齐射', shape:'cone', range:216, halfAngle:0.38, cast:0.72, cd:4, dmg:0.58, pellets:5, hint:'贴近后绕到铳口侧面，或用回风羽扇反弹散射。' },
-  frost_wraith: { label:'霜雾退潮', shape:'cone', range:164, halfAngle:0.64, cast:0.76, cd:4.2, dmg:0.92, bind:1.9, retreat:74, hint:'穿过扇面侧缘避开寒霜，再追击倒退的妖魅。' },
-  void_stalker: { label:'噬影折跃', shape:'circle', radius:58, min:84, reach:250, cast:0.8, cd:5.2, dmg:1.22, leap:true, hint:'裂隙会锁定原地。离开紫色印记，在落点布置蒺藜。' },
-  iron_halberdier: { label:'开盾突刺', shape:'rail', length:124, width:36, cast:0.69, cd:3.9, dmg:1.16, lowerShield:true, hint:'正面铁盾减伤七成。待它出戟卸盾，横移后还击。' },
-});
-
 function beginTell(game, en, target, move) {
-  const angle = Math.atan2(target.y - en.y, target.x - en.x);
-  const center = move.shape === 'circle' && !move.self ? target : en;
-  const axes = move.flank ? [-move.flank, move.flank] : [0];
-  const parts = axes.map(offset => ({
-    x: center.x - Math.sin(angle)*offset, y: center.y + Math.cos(angle)*offset,
-    angle, shape:move.shape, label:move.label, radius:move.radius, width:move.width, length:move.length,
-    range:move.range, halfAngle:move.halfAngle, layer:game.activeLayer, maxTimer:move.cast,
-    element:move.bind ? 'ice' : 'fire', visualOnly:true, dmg:0,
-  }));
-  en._tell = { parts, angle, timer:move.cast };
-  en.facing = angle;
-  en.vx = en.vy = 0;
-  if (move.lowerShield) en.shieldUp = false;
-  game.spawnFloat?.(en.x, en.y - 24, move.label, move.bind ? '#a7e5fa' : '#f9bf87');
+  const angle = Math.atan2(target.y-en.y,target.x-en.x);
+  makeFieldTell(en,move,angle,Math.hypot(target.x-en.x,target.y-en.y),game.activeLayer || 'surface');
+  game.spawnFloat?.(en.x,en.y-24,move.label,move.bind?'#a7e5fa':'#f9bf87');
+}
+
+// 汲灵的护盾和疗伤都要由这一击实际抽取的灵力支付，不能隔墙或从空灵池白取。
+function siphon(game,en,move,line,visible) {
+  const p=game.player;
+  if (!(p?.qi>=1) || !(p.hp>0) || p.invuln>0 || p.downed ||
+      !withinStrike(line,p) || !visible(p.x,p.y)) return;
+  const taken=Math.min(move.siphon,Math.floor(p.qi));
+  p.qi-=taken;
+  game.spawnFloat?.(p.x,p.y-20,`-${taken} 灵力`,'#c084fc');
+  const link=t=>game.effects?.push({ type:'lightning',x1:en.x,y1:en.y-8,x2:t.x,y2:t.y-8,life:0.32,color:'#c084fc' });
+  link(p);
+  if (!CoreRegistry.hasSimulationAuthority(game)) return;
+  // 优先为伤势最重的两名同伙结契，不让敌人列表的先后顺序浪费救治。
+  let first=null,second=null;
+  for (const a of game.getCurrentEnemies?.() || []) {
+    if (!a || a===en || !(a.hp>0) || !(a.maxHp>0) || a._burrowed || a.dropPodTimer>0 ||
+        (a.x-en.x)**2+(a.y-en.y)**2>220**2 || !visible(a.x,a.y)) continue;
+    if (!first || a.hp/ a.maxHp<first.hp/first.maxHp) {
+      second=first;
+      first=a;
+    } else if (!second || a.hp/a.maxHp<second.hp/second.maxHp) second=a;
+  }
+  for (const ally of [first,second]) {
+    if (!ally) continue;
+    const old=Math.max(ally.shieldHp||0,ally.enemyShield||0);
+    ally.shieldHp=ally.enemyShield=Math.max(old,Math.min(90,old+3*taken));
+    if (ally===first) ally.hp=Math.min(ally.maxHp,ally.hp+2*taken);
+    link(ally);
+    game.spawnParticles?.(ally.x,ally.y-6,'#c084fc',6);
+  }
 }
 
 function resolveTell(game, en, move, tell, target, ctx) {
   const { angle, parts } = tell, cos=Math.cos(angle), sin=Math.sin(angle);
-  const power=Math.max(1, Math.round(en.dmg*move.dmg));
+  const power=Math.max(1, Math.round(en.dmg*(move.dmg ?? 1)));
   ctx.strike?.(en,angle);
   const available = (x,y) => !ctx.sight || ctx.sight(en,x,y);
-  if (move.pellets) {
+  if (move.detonate) {
+    cancelField(en,move.cd);
+    ctx.burst?.(en,parts[0]);
+    return;
+  }
+  if (move.siphon) {
+    siphon(game,en,move,parts[0],available);
+  } else if (move.bolt) {
+    game.projectiles.push({ from:'enemy',sourceEnemy:en,x:en.x,y:en.y,
+      vx:cos*338,vy:sin*338,life:move.length/338,color:'#fed38a',dmg:power,kind:'bullet' });
+  } else if (move.pellets) {
     for (let i=0;i<move.pellets;i++) {
       const a = angle + move.halfAngle * (2*i/(move.pellets-1)-1);
       game.projectiles.push({ from:'enemy', sourceEnemy:en, x:en.x,y:en.y,
@@ -717,7 +734,7 @@ function resolveTell(game, en, move, tell, target, ctx) {
     if (move.leap && available(parts[0].x,parts[0].y)) {
       ctx.move?.(en, parts[0].x-en.x, parts[0].y-en.y);
     }
-    const victims = ctx.victims?.(target) || [target];
+    const victims = move.single ? [target] : ctx.victims?.(target) || [target];
     for (const t of victims) {
       if (!t || t.hp <= 0 || !parts.some(part=>withinStrike(part,t)) || !available(t.x,t.y)) continue;
       const before=t.hp;
@@ -730,18 +747,18 @@ function resolveTell(game, en, move, tell, target, ctx) {
     if (distance) ctx.move?.(en,cos*distance,sin*distance);
   }
   for (const part of parts) {
-    const color = move.bind ? '#9adbf1' : move.leap ? '#d599ff' : '#e79257';
+    const color = move.bind ? '#9adbf1' : (move.leap || move.fork || move.siphon) ? '#d599ff' : '#e79257';
     if (move.shape === 'circle') game.effects?.push({ type:'shockwave',x:part.x,y:part.y,radius:part.radius,
       life:0.28,maxLife:0.28,color });
-    if (move.shape === 'rail') game.effects?.push({type:'lightning',x1:part.x,y1:part.y,
-      x2:part.x+cos*move.length,y2:part.y+sin*move.length,life:0.18,color});
+    if (move.shape === 'rail' && !move.bolt) game.effects?.push({type:'lightning',x1:part.x,y1:part.y,
+      x2:part.x+Math.cos(part.angle)*move.length,y2:part.y+Math.sin(part.angle)*move.length,life:0.18,color});
     if (move.shape === 'cone' && !move.pellets) game.effects?.push({type:'combo_slash',x:part.x,y:part.y,
       angle,range:move.range,life:0.28,maxLife:0.28,color});
     game.spawnParticles?.(part.x,part.y,color,9);
   }
   en._tell = null;
   en._techCooldown = move.cd;
-  en._recovery = move.burrow || move.self ? 0.92 : 0.48;
+  en._recovery = move.recovery ?? (move.burrow || move.self ? 0.92 : 0.48);
   en.atkCd = Math.max(en.atkCd || 0, en._recovery+0.35);
   en._burrowed = false;
 }
@@ -749,15 +766,17 @@ function resolveTell(game, en, move, tell, target, ctx) {
 export function updateTacticalEnemySpecials(game, en, target, dist, dt, ctx = {}) {
   if (!en || en.hp <= 0 || !target || !(dt > 0) || (en.stunTimer || 0)>0) return false;
   const beh = en.behavior || '';
-  const move = FIELD_TECHNIQUES[en.typeId];
-  if (move && !en.isBoss && !en.isArtillery && !en.isSapper && CoreRegistry.hasSimulationAuthority(game)) {
+  if (!CoreRegistry.hasSimulationAuthority(game)) return false;
+  const move = fieldMove(en);
+  if (move && !en._slamTelegraph && !en.feared && !en.fearedByRealm && !(en.aweFearTimer>0) && !ctx.protected) {
     if (en._tell) {
       en._tell.timer -= dt;
-      if (en._tell.timer <= 0) resolveTell(game,en,move,en._tell,target,ctx);
+      if (move.detonate) holdFuse(en,Math.max(0,en._tell.timer));
+      if (en._tell.timer <= 1e-7) resolveTell(game,en,move,en._tell,target,ctx);
       return true;
     }
     if (en._recovery > 0) {
-      en._recovery -= dt;
+      en._recovery = Math.max(0,en._recovery-dt-1e-9);
       en.vx = en.vy = 0;
       return true;
     }
@@ -772,9 +791,10 @@ export function updateTacticalEnemySpecials(game, en, target, dist, dt, ctx = {}
       }
       return true;
     }
-    en._techCooldown = Math.max(0,(en._techCooldown ?? (move.burrow ? en._burrowCd ?? 1.8 : 0.68))-dt);
-    if (en._techCooldown <= 0 && dist >= (move.min || 0) && dist <= (move.reach || move.length || move.range)
-        && (!ctx.sight || ctx.sight(en,target.x,target.y))) {
+    en._techCooldown = Math.max(0,(en._techCooldown ?? move.ready ?? (move.burrow ? en._burrowCd ?? 1.8 : 0.68))-dt-1e-9);
+    const priming = move.detonate && en.hp < en.maxHp*0.25;
+    if (en._techCooldown <= 0 && (priming || (dist >= (move.min || 0) && dist <= (move.reach || move.length || move.range)
+      && (!ctx.sight || ctx.sight(en,target.x,target.y))))) {
       if (move.burrow) {
         en._burrowed=true;
         en._burrowTimer=1.05;
@@ -788,21 +808,6 @@ export function updateTacticalEnemySpecials(game, en, target, dist, dt, ctx = {}
     en.shieldUp = dist > 26;
   }
 
-  if (beh === 'qi_leech') {
-    en._totemCd = Math.max(0, (en._totemCd ?? 2.0) - dt);
-    if (en._totemCd <= 0) {
-      const list = game.getCurrentEnemies?.() || [];
-      const ally = list.find(a => a !== en && a.hp > 0 && a.hp < a.maxHp && Math.hypot(a.x - en.x, a.y - en.y) <= 170);
-      if (ally) {
-        en._totemCd = 3.8;
-        ally.hp = Math.min(ally.maxHp, ally.hp + 28);
-        game.effects?.push?.({ type: 'lightning', x1: en.x, y1: en.y - 8, x2: ally.x, y2: ally.y - 8, life: 0.32, color: '#c084fc' });
-        game.spawnFloat?.(ally.x, ally.y - 20, '妖祭护佑 +28', '#c084fc');
-      }
-    }
-  }
-
-  // 4) 裂空噬影兽 / 太阴寒霜魅：中距离战术折跃侧闪！
   return false;
 }
 

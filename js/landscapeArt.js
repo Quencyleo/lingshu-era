@@ -223,7 +223,7 @@ export function treeSprite(props, type, tx, ty, season = 0, old = false) {
   if (type==='pine') name=old?(winter?'woodland_ice':'woodland_elder'):winter?'frost_pine':'';
   if (type==='frost_pine' && old) name='woodland_ice';
   if (type==='oak') name=old?(fall?'woodland_grand_autumn':'woodland_grand'):fall?'woodland_oak':'';
-  if (type==='tree') name=fall?'woodland_maple':old?'woodland_grand':'';
+  if (type==='tree') name=old?(fall?'woodland_grand_autumn':'woodland_grand'):fall?'woodland_maple':'';
   if (name && props?.[name]) return props[name];
   if (type !== 'bamboo' && type !== 'pine') return props?.[type];
   const index = ((Math.imul(tx, 1274126177) ^ Math.imul(ty, 18719)) >>> 5) % 3;

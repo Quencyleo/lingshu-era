@@ -952,42 +952,47 @@ export function getTraitDisplayName(tid) {
   return TRAIT_DEFS[mapped]?.name || '沉稳务实';
 }
 
+// 只在老档缺项时掷一次初始履历，完整履历不重新推算出身与随机天赋。
+function missingProfileDefaults(d,offset) {
+  const seed=String(d.id||d.name||'1').split('').reduce((a,c)=>a*31+c.charCodeAt(0),17+offset);
+  return rollColonistCandidate(seed);
+}
 export function ensureDiscipleProfile(d, seedOffset = 0) {
   if (!d || typeof d !== 'object') return d;
-  const seed = String(d.id || d.name || '1').split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 17 + seedOffset);
-  const rolled = rollColonistCandidate(seed);
-  if (!d.skills || Object.keys(d.skills).length < SKILL_DEFS.length) d.skills = { ...rolled.skills, ...(d.skills || {}) };
-  if (!d.passions || Object.keys(d.passions).length < SKILL_DEFS.length) d.passions = { ...rolled.passions, ...(d.passions || {}) };
+  let rolled;
+  const defaults=()=>rolled??=missingProfileDefaults(d,seedOffset);
+  if (!d.skills || Object.keys(d.skills).length < SKILL_DEFS.length) d.skills = { ...defaults().skills, ...(d.skills || {}) };
+  if (!d.passions || Object.keys(d.passions).length < SKILL_DEFS.length) d.passions = { ...defaults().passions, ...(d.passions || {}) };
   if (!Array.isArray(d.traits) || d.traits.length === 0) {
-    d.traits = [...rolled.traits];
+    d.traits = [...defaults().traits];
   } else {
     const norm = [];
     for (const raw of d.traits) {
       const m = LEGACY_TRAIT_MAP[raw] || raw;
       if (TRAIT_DEFS[m] && !norm.includes(m)) norm.push(m);
     }
-    for (const fb of rolled.traits) {
+    if(norm.length<2)for (const fb of defaults().traits) {
       if (norm.length >= 2) break;
       if (!norm.includes(fb)) norm.push(fb);
     }
     d.traits = norm;
   }
   d._colonySimRolled = true;
-  const childMeta = _findBackstoryExact('childhood', d.childhoodId || d.childhood);
-  const adultMeta = _findBackstoryExact('adulthood', d.adulthoodId || d.adulthood);
-  if (!d.childhood || typeof d.childhood !== 'string') d.childhood = childMeta ? childMeta.name : rolled.childhood;
+  const childMeta = d.childhoodId && typeof d.childhood==='string' && d.childhood ? null:_findBackstoryExact('childhood', d.childhoodId || d.childhood);
+  const adultMeta = d.adulthoodId && typeof d.adulthood==='string' && d.adulthood ? null:_findBackstoryExact('adulthood', d.adulthoodId || d.adulthood);
+  if (!d.childhood || typeof d.childhood !== 'string') d.childhood = childMeta ? childMeta.name : defaults().childhood;
   if (!d.childhoodId) d.childhoodId = (childMeta || getBackstoryMeta('childhood', d.childhood)).id;
-  if (!d.adulthood || typeof d.adulthood !== 'string') d.adulthood = adultMeta ? adultMeta.name : rolled.adulthood;
+  if (!d.adulthood || typeof d.adulthood !== 'string') d.adulthood = adultMeta ? adultMeta.name : defaults().adulthood;
   if (!d.adulthoodId) d.adulthoodId = (adultMeta || getBackstoryMeta('adulthood', d.adulthood)).id;
-  d.age = _clampAge(d.age, rolled.age);
-  if (!Array.isArray(d.schedule) || d.schedule.length !== 24) d.schedule = [...rolled.schedule];
+  d.age = _clampAge(d.age, Number.isFinite(d.age)?d.age:defaults().age);
+  if (!Array.isArray(d.schedule) || d.schedule.length !== 24) d.schedule = [...defaults().schedule];
   // 13 列殖民事务优先级独立存于 colonyWorkPriorities，避免破坏 colonyZones.js 的 8 键 Schema v5 存档校验！
   if (!d.colonyWorkPriorities || typeof d.colonyWorkPriorities !== 'object') {
-    d.colonyWorkPriorities = { ...rolled.workPriorities };
+    d.colonyWorkPriorities = { ...defaults().workPriorities };
   } else {
     for (const col of WORK_COLUMNS) {
       if (d.colonyWorkPriorities[col.id] === undefined) {
-        d.colonyWorkPriorities[col.id] = rolled.workPriorities[col.id];
+        d.colonyWorkPriorities[col.id] = defaults().workPriorities[col.id];
       }
     }
   }

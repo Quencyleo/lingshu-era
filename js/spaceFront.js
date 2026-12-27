@@ -282,6 +282,27 @@ function stationAction(sb,post,dt,hurt,fire) {
 export const snareRadius=232;
 export const snareDuration=3.2;
 export const snareHull=level=>240+level*48;
+function deploySnare(sb,index) {
+  const f=sb.flagship, angle=(index%2?-1:1)*(1.06+(index%3)*.54);
+  const width=sb.viewportW || 1280, height=sb.viewportH || 720;
+  let pick, best=Infinity;
+  for (let i=0;i<10;i++) {
+    const a=angle+(i%2?-1:1)*Math.ceil(i/2)*Math.PI*.2;
+    const x=Math.max(58,Math.min(3342,f.x+160*Math.cos(a)));
+    const y=Math.max(58,Math.min(2142,f.y+160*Math.sin(a)));
+    const sx=x-(sb.camera?.x??f.x)+width/2, sy=y-(sb.camera?.y??f.y)+height/2;
+    let score=i;
+    if (sx<50 || sx>width-50 || sy<52 || sy>height-74) score+=100;
+    if (sy<190 && Math.abs(sx-width/2)<340 || sx<320 && sy<240 ||
+      sy>height-175 && (Math.abs(sx-width/2)<310 || sx>width-192)) score+=50;
+    if (sb.front.stations.some(p=>p.hp>0 && Math.hypot(p.x-x,p.y-y)<136) ||
+      Math.hypot(sb.boss.x-x,sb.boss.y-y)<160) score+=30;
+    if (Math.hypot(f.x-x,f.y-y)<120) score+=25;
+    if (score<best) { pick={x,y}; best=score; }
+    if (best===i) break;
+  }
+  return pick;
+}
 function updateSnares(sb,dt,hurt,fire) {
   const front=sb.front, f=sb.flagship;
   if (!front.level || hostilePost(sb)) return;
@@ -290,9 +311,7 @@ function updateSnares(sb,dt,hurt,fire) {
     front.snareCd=(front.snareCd??4)-dt;
     if (front.snareCd>0 || front.pods.length>=11 || !(sb.boss.hp>0)) return;
     const seq=front.snareCount||0;
-    const angle=(seq%2?-1:1)*(1.06+(seq%3)*.54);
-    const x=Math.max(58,Math.min(3342,f.x+160*Math.cos(angle)));
-    const y=Math.max(58,Math.min(2142,f.y+160*Math.sin(angle)));
+    const {x,y}=deploySnare(sb,seq);
     front.pods.push({kind:'snare',x,y,angle:0,hp:snareHull(front.level),eta:snareDuration});
     front.snareCount=seq+1;
     front.snareCd=5.7-front.level*.65;
@@ -311,6 +330,7 @@ function updateSnares(sb,dt,hurt,fire) {
     return;
   }
   p.hp=0;
+  p.eta=0;
   pulse(sb,p,'#fb755f',snareRadius);
   if (distance(p,f)>snareRadius || f.invuln>0) {
     notice(sb,p,'避开锁舰雷','#8ae8fc');
@@ -401,7 +421,7 @@ export function statusLine(sb) {
   const front=sb.front;
   if (!front) return '';
   const snare=front.pods.find(p=>p.kind==='snare' && p.hp>0);
-  if (snare) return '锁舰雷 '+snare.eta.toFixed(1)+' 秒 · 离开红圈或击破反攻回盾';
+  if (snare) return '锁舰雷 · 离开红圈或击破反攻回盾';
   if (front.id==='watch') {
     const active=front.stations.filter(p=>p.hp>0).length;
     const approaching=front.pods.filter(p=>p.kind==='siege').length;
@@ -463,7 +483,8 @@ export function syncFront(sb,row) {
   if (!guest(sb) || !Array.isArray(row)) return false;
   const [idx,level,time,siegeCd,wave,capturing,progress,stations,pods]=row;
   const id=courses[idx];
-  if (!Number.isInteger(idx) || !id || frontRoute(sb.coop.targetName)!==id ||
+  if (!Number.isInteger(idx) || !id || !Number.isInteger(level) || level<0 || level>3 ||
+      frontRoute(sb.coop.targetName)!==id ||
       !Array.isArray(stations) || stations.length!==(id==='watch'?3:1) || !Array.isArray(pods) || pods.length>12 ||
       !row.slice(0,7).every(Number.isFinite)) return false;
   const f={id,level,time,siegeCd,wave,capturing:!!capturing,progress,approach:false,stations:[],pods:[],settled:false,synced:true};
@@ -481,7 +502,7 @@ export function syncFront(sb,row) {
     const name=podKinds[kind], snare=name==='snare';
     if (!name || data.length!==(snare?7:6) || !Number.isInteger(target) || !f.stations[target] ||
       x<0 || x>3400 || y<0 || y>2200 || hp<0) return false;
-    if (snare && (level<1 || level>3 || eta<0 || eta>snareDuration || hp>snareHull(level) ||
+    if (snare && (!level || eta<0 || eta>snareDuration || hp>snareHull(level) ||
       f.pods.some(p=>p.kind==='snare'))) return false;
     f.pods.push({kind:name,x,y,hp,target,angle,...(snare?{eta}:{})});
   }

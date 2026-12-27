@@ -29,11 +29,13 @@ import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
 import * as Ranching from './ranching.js';
 import { RANGES, trail, wild } from './wildlife.js';
+import { STRAINS, stockStatus, penCapacity } from './herdLife.js';
+import { animalFrame } from './wildlifeArt.js';
 import * as LivingWorld from './livingWorld.js';
 import * as TownFavors from './townFavors.js';
 import * as TownFavorsPanel from './townFavorsPanel.js';
 import * as FarmEconomy from './farmEconomy.js';
-import { PASTORAL_ITEMS, PASTORAL_DISH_BUFFS, GEODE_LOOT_TABLES } from './pastoralCatalog.js';
+import { PASTORAL_DISH_BUFFS, GEODE_LOOT_TABLES } from './pastoralCatalog.js';
 import * as ColonyZones from './colonyZones.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as Bonds from './bonds.js';
@@ -1222,26 +1224,14 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
 
   // 3) 商品池与渐进解锁过滤
   let commodityIds = [];
+  const byStore=!g.coreOverhaul||CoreOverhaul.isPlayerNearStorage(g).ok;
+  const tradable=id=>Math.floor((byStore?g.inv?.[id]:g.coreOverhaul.pocket?.[id])||0);
   if (mode === 'sell') {
     commodityIds = Object.entries(ITEMS)
-      .filter(([id, def]) => def.price > 0 && !def.noSell && def.cat !== 'currency' && Math.floor(Number(g.inv?.[id]) || 0) >= 1)
+      .filter(([id, def]) => def.price > 0 && !def.noSell && def.cat !== 'currency' && tradable(id)>=1)
       .map(([id]) => id);
   } else {
-    const legacySeeds = [
-      'seed_rice', 'seed_lingzhi', 'seed_cyberwheat', 'seed_icelotus',
-      'seed_bloodginseng', 'seed_peach', 'seed_starflower', 'seed_quantumshroom',
-    ];
-    const pastoralSeeds = Object.keys(PASTORAL_ITEMS || {}).filter(id => {
-      const d = PASTORAL_ITEMS[id];
-      return d?.cat === 'seed' && d.crop && CROPS[d.crop] && !legacySeeds.includes(id);
-    });
-    const allBuyIds = [
-      ...legacySeeds,
-      ...pastoralSeeds,
-      'fertilizer', 'fert_speed', 'fert_quality', 'fert_retain',
-      'wood', 'stone', 'bandage', 'spirit_meal',
-      'iron', 'copper', 'spirit_stone', 'ammo', 'antibiotic', 'tranq_dart', 'pill_qi',
-    ];
+    const allBuyIds=Strategy.MARKET_BUYABLE_ITEMS;
     const fullAccess = Boolean(g.tutorialDone || g._devGodMode || g.sandbox || g.gameMode === 'sandbox');
     commodityIds = allBuyIds.filter(id => {
       const def = ITEMS[id];
@@ -1284,30 +1274,7 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
 
   const doTrade = (id, amt) => {
     const reqAmt = Math.max(1, Math.floor(Number(amt) || 1));
-    const unitPrice = Math.max(1, mode === 'sell' ? getSellPrice(g, id) : getBuyPrice(g, id));
-    if (mode === 'sell') {
-      const real = Math.min(Math.floor(Number(g.inv?.[id]) || 0), reqAmt);
-      if (real <= 0) return;
-      if (typeof Strategy.sellMarketItem === 'function') {
-        if (!Strategy.sellMarketItem(g, id, real)?.ok) return;
-      } else {
-        g.inv[id] -= real;
-        g.addItem?.('credits', real * unitPrice);
-        g.audio?.play?.('coin');
-      }
-    } else {
-      if (getCredits(g) < unitPrice * reqAmt) {
-        g.toast?.('灵石币不足，无法完成采购', 'warn');
-        return;
-      }
-      if (typeof Strategy.buyMarketItem === 'function') {
-        if (!Strategy.buyMarketItem(g, id, reqAmt)?.ok) return;
-      } else {
-        g.inv.credits = getCredits(g) - unitPrice * reqAmt;
-        g.addItem?.(id, reqAmt);
-        g.audio?.play?.('coin');
-      }
-    }
+    if(!CoreRegistry.dispatchNetCommand(g,'market:trade',{id,qty:reqAmt,mode})?.ok)return;
     CoreOverhaul.reconcilePocketAndStorage(g);
     g.syncBackpack?.();
     ui.marketSelectedId = id;
@@ -1330,12 +1297,13 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
       return;
     }
     const u = pxUrl(g, id);
-    const owned = Math.floor(Number(g.inv?.[id]) || 0);
+    const owned = tradable(id);
     const price = Math.max(1, mode === 'sell' ? getSellPrice(g, id) : getBuyPrice(g, id));
     const trend = getTrendMeta(id);
     const ss = getSeedSeasons(id);
     const crop = Array.isArray(ss) ? CROPS[def.crop] : null;
-    const maxBuy = Math.min(999, Math.floor(getCredits(g) / price));
+    const space=Strategy.marketCapacity(g,id);
+    const maxBuy = Math.min(999,space.max,Math.floor(getCredits(g)/price));
     const maxQty = mode === 'sell' ? owned : maxBuy;
 
     const cropHint = crop
@@ -1349,13 +1317,13 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
           <b>${esc(ui, def.name)}</b>
           <span class="v6-dock-era-tag">${mode === 'sell' ? '收购单价' : '采购单价'} ${price} 灵币</span>
           <span class="v6-unlock-pill ${trend.cls === 'deal' || (mode === 'sell' && trend.cls === 'up') ? 'ok' : ''}">${esc(ui, trend.label)}</span>
-          <span class="v6-unlock-pill">现持 ×${owned}</span>
+          <span class="v6-unlock-pill">${byStore?'可取':'随身'} ×${owned}</span>
         </div>
         <div class="v6-dock-desc">${esc(ui, def.desc || '九州灵市流通珍材。')}${cropHint ? ` · ${esc(ui, cropHint)}` : ''}</div>
       </div>
       <div class="v6-dock-action">
         <div class="v6-dock-cost ${maxQty > 0 ? 'ok' : 'lack'}">
-          ${mode === 'sell' ? `最多可售 ${owned} 件 (+${owned * price} 币)` : maxBuy > 0 ? `当前灵币最多可购 ${maxBuy} 件` : '灵石币不足'}
+          ${mode === 'sell' ? `最多可售 ${owned} 件 (+${owned * price} 币)` : maxBuy > 0 ? `可购 ${maxBuy} · 入仓 ${Math.min(maxBuy,space.stored)} · 随身 ${Math.max(0,maxBuy-space.stored)}` : !space.max ? (byStore?'仓满且行囊已满':'随身袋已满，请靠近仓库') : '灵币不足'}
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:5px;">
           <button type="button" class="btn-primary btn-gold btn-sm" id="vcTrade1" ${maxQty < 1 ? 'disabled' : ''}>${mode === 'sell' ? '出售' : '采购'} ×1</button>
@@ -1379,7 +1347,7 @@ export function renderGraphicalMarketPavilion(ui, bodyEl, tab = 'buy') {
       const def = ITEMS[id];
       if (!def) continue;
       const u = pxUrl(g, id);
-      const owned = Math.floor(Number(g.inv?.[id]) || 0);
+      const owned = tradable(id);
       const price = Math.max(1, mode === 'sell' ? getSellPrice(g, id) : getBuyPrice(g, id));
       const trend = getTrendMeta(id);
       const affordable = mode === 'sell' ? owned >= 1 : credits >= price;
@@ -1893,19 +1861,22 @@ function renderTrailGuide(ui, g, shell, bodyEl) {
     const sp = BEAST_SPECIES[id];
     const group = (g.beasts || []).filter(b => wild(b) && b.speciesId === id);
     const pair = group.some(b => b.sex === 'F') && group.some(b => b.sex === 'M');
-    const info = trail(g, id);
-    return { id, sp, group, pair, info };
+    const info = trail(g,id,ui._trackedSpecies===id ? ui._trackedBeastId : null);
+    const rare = group.some(b=>b.rareCoat) && STRAINS[id];
+    return { id, sp, group, pair, info, rare };
   });
   const img = id => {
     const src = pxUrl(g,id);
     return src ? `<img src="${src}" draggable="false" alt="">` : '';
   };
   const selected = ui._selectedWildSpeciesId || ui._trackedSpecies;
-  const chosen = populations.find(r => r.id === selected) || populations.find(r => r.pair) || populations[0];
-  const cards = populations.map(({ id,sp,group,pair }) =>
-    `<button class="wild-card ${!group.length ? 'away' : ''}" type="button" data-animal="${id}">
-      ${img(id)}<b>${esc(ui,sp.name)}</b>
-      <small>${pair ? '成对' : group.length ? '有踪' : '未见'}</small>
+  const chosen = populations.find(r => r.id === selected) || populations.find(r => r.info?.need && r.group.length) ||
+    populations.find(r=>r.rare) || populations.find(r => r.pair) || populations[0];
+  const cards = populations.map(({id,sp,group,pair,rare,info}) =>
+    `<button class="wild-card ${!group.length ? 'away' : ''} ${rare?'has-strain':''}" type="button" data-animal="${id}">
+      ${img(rare?'strain_'+id:id)}<b>${esc(ui,sp.name)}</b>
+      <small>${rare ? rare.name+' · ' : ''}${info.need && group.some(b=>b.sex===info.need) ? '可配' : pair ? '雌雄' :
+        group.length ? group[0].sex==='F' ? '雌' : '雄' : '未见'}</small>
     </button>`).join('');
   guide.innerHTML = `<div class="wild-list">${cards}</div><div class="wild-focus"></div>`;
   const focus = guide.querySelector('.wild-focus');
@@ -1916,28 +1887,46 @@ function renderTrailGuide(ui, g, shell, bodyEl) {
     const tracked = id === ui._trackedSpecies;
     const link = sp.productId && ITEMS[sp.productId];
     const food = [sp.favFood, sp.premiumFood].filter((key,i,arr) => ITEMS[key] && arr.indexOf(key) === i);
-    const supplies = food.map(key =>
-      `<span title="可用 ${CoreOverhaul.accessibleUnits(g,key)}">${img(key)}${esc(ui,ITEMS[key].name)}</span>`).join('');
-    const method = sp.tameMode === 'knockout' ? '先以麻醉吹箭击昏，再靠近投食。' : '潜行靠近，按 F 喂食。受惊后保持距离。';
-    const tips = sp.penAnimal ? '用牧栏围成一圈，放入畜牧牌。同种成年雌雄有草料就能繁育。'
-      : sp.rideable !== false ? '结契后可骑乘，或编入队伍。' : '结契后可守卫宗门。';
-    focus.innerHTML = `
-      <div class="wild-plate">${img(id)}<strong>${esc(ui,sp.name)}</strong></div>
+    const supplies = food.map(key => {
+      const count=CoreOverhaul.accessibleUnits(g,key);
+      return `<span class="${count ? '' : 'missing'}" title="随身可用 ${count}">${img(key)}${esc(ui,ITEMS[key].name)} ×${count}</span>`;
+    }).join('');
+    const method=sp.tameMode==='knockout' ? '镇魂麻醉镖击昏，再按 F 投喂。' : '潜行靠近，按 F 投喂。';
+    const tips=sp.penAnimal ? '围牧栏、立标志牌，结契后会沿路归栏。' : '结契后可骑乘或随行。';
+    const choices=[...group].sort((a,b)=>Number(b===info.target)-Number(a===info.target));
+    const buttons=choices.map((b,index)=>{
+      const t=trail(g,id,b.id);
+      const same=tracked && b===info.target;
+      const desc=(b.rareCoat ? STRAINS[id]?.name || '' : '') + (b.sex==='M'?'雄':'雌');
+      return `<button type="button" data-prey="${index}" class="wild-track ${same?'is-tracked':''}" ${!t.target && !tracked?'disabled':''}>
+        ${img('trail_print')}<b>${same ? '停止循迹' : desc+' · 循迹'}</b><span>${esc(ui,t.hint)}</span>
+      </button>`;
+    }).join('');
+    const noTracks=tracked ? '停止循迹' : info.need ? '缺'+(info.need==='F'?'雌':'雄')+' · 留意迁徙' :
+      '下次迁徙 · 第 '+(Math.floor((g.day||1)/4)*4+4)+' 天';
+    focus.innerHTML=`
+      <div class="wild-plate">${img(row.rare?'strain_'+id:id)}<strong>${esc(ui,sp.name)}</strong>
+        ${row.rare ? '<em>'+row.rare.name+' · '+row.rare.effect+'</em>' : ''}</div>
       <div class="wild-tags"><span>${esc(ui,info.habitat)}</span>
-      <span>${!group.length ? '未见' : pair ? '一对成兽' : group.map(b => b.sex === 'F' ? '雌' : '雄').join('、')}</span>
-      ${link ? `<span>${img(sp.productId)}${esc(ui,link.name)}</span>` : ''}</div>
+        ${sp.penAnimal ? '<span>'+sp.breedCycleDays+' 日一胎</span>' : ''}
+        ${link ? `<span>${img(sp.productId)}${esc(ui,link.name)}</span>` : ''}</div>
       <div class="wild-food">${supplies}</div>
       <p>${method}${tips}</p>
-      <button type="button" class="wild-track" ${!info.target && !tracked ? 'disabled' : ''}>
-        ${img('trail_print')}${tracked ? '停止循迹' : info.target ? '循迹　' + esc(ui, info.hint) : '暂无足迹'}
-      </button>`;
-    focus.querySelector('.wild-track').addEventListener('click', () => {
-      ui._trackedSpecies = tracked ? null : id;
-      if (!tracked) {
+      <div class="wild-paths">${buttons || `<button type="button" class="wild-track" ${tracked?'':'disabled'}>${noTracks}</button>`}</div>`;
+    for (const btn of focus.querySelectorAll('.wild-track')) {
+      btn.addEventListener('click',()=>{
+        const b=choices[Number(btn.dataset.prey)];
+        if (tracked && (!b || b===info.target)) {
+          ui._trackedSpecies=ui._trackedBeastId=null;
+          select(row);
+          return;
+        }
+        if (!b) return;
+        ui._trackedSpecies=id; ui._trackedBeastId=b.id;
         ui.closeModal();
-        g.toast?.(`${sp.name} · ${info.hint}，循地上足印前进。`, 'good');
-      } else select(row);
-    });
+        g.toast?.(`${sp.name} · ${trail(g,id,b.id).hint}，沿足印寻找。`,'good');
+      });
+    }
   }
   for (const b of guide.querySelectorAll('[data-animal]')) {
     b.addEventListener('click', () => select(populations.find(r => r.id === b.dataset.animal)));
@@ -1945,6 +1934,98 @@ function renderTrailGuide(ui, g, shell, bodyEl) {
   select(chosen);
   shell.appendChild(guide);
   bodyEl.appendChild(shell);
+}
+
+function herdPortrait(g,b,side,pose) {
+  if (!g.sprites) return '';
+  const id=b.speciesId || b.species;
+  const cache=g._v600IconUrlCache ??= {};
+  const key=['animal',id,b.sex,!!b.rareCoat,side,pose].join('_');
+  if (cache[key]) return cache[key];
+  const pixel=animalFrame(id,side,pose,b.sex,b.rareCoat);
+  if (!pixel?.toDataURL) return pxUrl(g,id);
+  return cache[key]=pixel.toDataURL();
+}
+
+function herdAlbum(ui,g,stage,tamed,pens) {
+  const subject=tamed.find(b=>String(b.id)===String(ui._selectedBeastId)) || tamed[0];
+  const pen=pens.find(p=>p.key===subject.penMarkerKey && p.enclosed);
+  const sp=b=>BEAST_SPECIES[b.speciesId || b.species] || {};
+  const pasture=!!sp(subject).penAnimal;
+  const winter=g.seasonIdx===3, night=g.timeOfDay<5 || g.timeOfDay>=21;
+  const name=b=>esc(ui,b.name || sp(b).name || '灵兽');
+  const sex=b=>b.sex==='M' ? '雄' : '雌';
+  const breed=b=>b.rareCoat && STRAINS[b.speciesId];
+  const group=[subject,...tamed.filter(b=>b!==subject && !b.away && !b.onExpedition &&
+    (pen ? b.penMarkerKey===pen.key : !b.penMarkerKey && !!sp(b).penAnimal===pasture))];
+  const rank=b=>b.damId===subject.id || b.id===subject.damId ? 0 : b.speciesId===subject.speciesId ? 1 : 2;
+  const visible=[subject,...group.slice(1).sort((a,b)=>rank(a)-rank(b))].slice(0,7);
+  const art=(id,css='')=>{
+    const key='herd_'+id;
+    const cache=g._v600IconUrlCache ??= {};
+    const src=cache[key] ??= g.sprites?.props?.[key]?.toDataURL?.() || '';
+    return src ? `<img class="${css}" src="${src}" alt="" draggable="false">` : '';
+  };
+  const positions=[[44,86,24],[69,84,20],[25,76,19],[88,74,17],[61,65,14],[10,86,16],[34,62,14]];
+  const animals=visible.map((b,i)=>{
+    const [x,y,width]=positions[i];
+    const size=width*(b.ageStage==='juvenile' ? .66 : 1);
+    const pose=b.knockedOut?'down':(b._pastureAction==='sleep' || night && pen)?'sleep':
+      b._pastureAction==='feed' || b._pastureAction==='graze'?'feed':'idle';
+    const src=herdPortrait(g,b,x>=52 ? -1 : 1,pose);
+    return `<button type="button" data-herd="${tamed.indexOf(b)}" title="${name(b)} · ${sex(b)}" class="herd-grazing"
+      style="left:${x}%;bottom:${100-y}%;width:${size}%;z-index:${y}" aria-pressed="${i===0}">
+      <img src="${src}" alt="${name(b)}" draggable="false">
+      ${i===0?'<span>'+name(b)+'</span>':''}
+    </button>`;
+  }).join('');
+  const cards=tamed.map((b,i)=>{
+    const info=sp(b).penAnimal && stockStatus(b,tamed,pens.find(p=>p.key===b.penMarkerKey));
+    const state=b.away || b.onExpedition ? '外出' : b.id===g.player?.mountId?'骑乘' : info?.status || sp(b).role || '随行';
+    const src=herdPortrait(g,b,1,'idle');
+    return `<button type="button" class="herd-row" data-herd="${i}" aria-pressed="${b===subject}">
+      <img src="${src}" alt="" draggable="false">
+      <span><b>${name(b)} · ${sex(b)}</b><small>${breed(b)?.name || ''} ${esc(ui,state)}</small></span>
+      <i title="气血"><i style="height:${Math.min(100,Math.max(0,100*b.hp/(b.maxHp || sp(b).hp || 1)))}%"></i></i>
+    </button>`;
+  }).join('');
+  const status=pasture && stockStatus(subject,tamed,pen);
+  const route=subject.driveBlocked?'归路受阻':subject.returningStock?'归途中':subject.aiMode==='follow'?'牵随中':'散养草坡';
+  const place=pen ? '牧栏 '+(pens.indexOf(pen)+1)+' · '+pen.occupants.length+' 头' : pasture ? route : '山门灵兽';
+  const trough=pen?.troughs?.length && art(pen.troughs.some(t=>t.feedBuffer>0)?'hay':'trough','yard-feed');
+  const note=!pasture ? esc(ui,sp(subject).role || '可随行护驾') : !pen ?
+    '围好牧栏，再立标志牌。归栏后可繁育。' : subject.nestFed ? '已补食，亲代稀有品系会传给本胎。' :
+    pen.occupants.length>=penCapacity(pen)?'扩建牧栏，每两格可养一头。' :
+    subject.hunger<55?'添干草入槽，或投喂灵食。' :
+    !status.mate && subject.ageStage==='adult' && !subject.pregnantProgress ? '同栏需异系雌雄，亲子与同胞不配种。' :
+    pen.sheltered ? '暖棚护幼，成长加快四分之一。' : '标志牌八格内建牧棚，幼崽成长更快。';
+  stage.className='herd-album';
+  stage.innerHTML=`
+    <figure class="herd-panorama ${night?'after-dark':''}">
+      ${art(winter?'frost':'meadow','yard-meadow')}
+      ${pen ? art('fence','yard-fence') : ''}
+      ${pen?.sheltered ? art('barn','yard-barn') : ''}
+      ${trough || ''}${animals}
+      <figcaption>${place}${group.length>visible.length ? ' · 另有 '+(group.length-visible.length)+' 头' : ''}</figcaption>
+    </figure>
+    <div class="herd-register">
+      <div class="herd-roster">${cards}</div>
+      <aside>
+        ${status?.strain ? '<b>'+status.strain.name+' · '+status.strain.effect+'</b>' : ''}
+        <p>${note}</p>
+        ${pasture ? `<div class="herd-yield">
+          <img src="${pxUrl(g,sp(subject).favFood)}" alt="" title="${esc(ui,ITEMS[sp(subject).favFood]?.name)}">
+          <span>同栏 · ${sp(subject).breedCycleDays} 日一胎</span>
+          <img src="${pxUrl(g,sp(subject).productId)}" alt="" title="${esc(ui,ITEMS[sp(subject).productId]?.name)}">
+        </div>` : ''}
+      </aside>
+    </div>`;
+  for (const node of stage.querySelectorAll('[data-herd]')) {
+    node.addEventListener('click',()=>{
+      ui._selectedBeastId=tamed[Number(node.dataset.herd)].id;
+      ui.renderModal?.();
+    });
+  }
 }
 
 function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
@@ -1968,7 +2049,7 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
   topBar.innerHTML = `
     <div class="v6-astro-era-pill">
       <span class="v6-astro-orb"></span>
-      <span>山海灵兽牧苑：已驯 <b>${tamed.length}</b> 头 · 闭合牧栏 <b>${enclosedPens.length}</b> 处（草料供需 ${totalDemand.toFixed(1)} / ${totalSupply.toFixed(1)}）</span>
+      <span>山海灵兽牧苑：已驯 <b>${tamed.length}</b> 头 · 闭合牧栏 <b>${enclosedPens.length}</b> 处（草料供需 ${totalSupply.toFixed(1)} / ${totalDemand.toFixed(1)}）</span>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;" id="vcBeastTopRight"></div>
   `;
@@ -2038,7 +2119,7 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
     if (!b) return;
     const sid = b.speciesId || b.species || 'spirit_stag';
     const sp = BEAST_SPECIES[sid] || {};
-    const u = pxUrl(g, sid);
+    const u = pxUrl(g, b.rareCoat && STRAINS[sid] ? 'strain_'+sid : sid);
     const ridden = g.player?.mountId === b.id;
     const isPen = Boolean(sp.penAnimal);
     const rideable = (!isPen && sp.rideable !== false) || Number(sp.rideSpeed) > 0;
@@ -2049,6 +2130,21 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
       ? Math.round((Number(b.growthProgress) || 0) * 100)
       : Math.round((Number(b.productProgress) || 0) * 100);
 
+    const pen=pens.find(p=>p.key===b.penMarkerKey);
+    const life=isPen && stockStatus(b,tamed,pen);
+    const meter=(label,ratio,tint='')=>{
+      const pct=Math.round(Math.max(0,Math.min(1,ratio || 0))*100);
+      return `<span class="herd-meter ${tint}" title="${esc(ui,label)} ${pct}%">${esc(ui,label)}
+        <i><i style="width:${pct}%"></i></i></span>`;
+    };
+    const bars=life ? `<div class="herd-state">
+      ${life.strain ? '<strong title="'+life.strain.effect+'">'+life.strain.name+'</strong>' : ''}
+      ${meter('饱食',b.hunger/100,b.hunger<55?'lean':'')}
+      ${life.goods ? meter(life.goods,b.productProgress,'produce') : ''}
+      ${life.progress==null ? '<b>'+life.status+'</b>' : meter(life.status,life.progress,'birth')}
+      ${pen?.sheltered?'<small title="牧棚距标志牌八格内，幼崽成长加快四分之一">暖棚</small>':''}
+    </div>` : '';
+    const tending=isPen && b.penMarkerKey && b.ageStage==='adult' && b.sex==='F';
     const limits = g.ranch?.autoSlaughter?.[sid] || {};
     const limField = b.ageStage === 'juvenile' ? 'juvenile' : (b.sex === 'M' ? 'adultM' : 'adultF');
     const curLim = limits[limField];
@@ -2060,22 +2156,25 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
           <b>${esc(ui, b.name || sp.name || sid)}</b>
           <span class="v6-dock-era-tag">${esc(ui, sp.name || sid)} · ${b.sex === 'F' ? '雌' : b.sex === 'M' ? '雄' : '灵'} · ${b.ageStage === 'juvenile' ? `幼崽 ${progPct}%` : '成年'}</span>
           <span class="v6-unlock-pill ok">气血 ${hpCur}/${hpMax}</span>
-          ${sp.productId ? `<span class="v6-unlock-pill">产出 ${esc(ui, ITEMS[sp.productId]?.name || sp.productId)} ${progPct}%</span>` : ''}
+          ${sp.productId && !isPen ? `<span class="v6-unlock-pill">产出 ${esc(ui, ITEMS[sp.productId]?.name || sp.productId)} ${progPct}%</span>` : ''}
           <input type="text" class="vc-search-input" id="vcBeastRenameInp" value="${esc(ui, b.name || sp.name || '')}" maxlength="14" style="width:98px;" title="修改灵兽爱称" />
           <button type="button" class="btn-secondary btn-sm" id="vcBeastRenameBtn" style="padding:1px 7px;">改名</button>
         </div>
-        <div class="v6-dock-desc">${esc(ui, sp.desc || '已结契归宗的山海灵兽，可随行护驾、御风骑乘或于闭合牧栏中繁育产出。')}</div>
+        ${bars || `<div class="v6-dock-desc">${esc(ui,sp.desc || sp.role || '结契后可随行护驾。')}</div>`}
         <div class="vc-pill-row">
           <button type="button" class="vc-job-pill ${curMode === 'follow' ? 'on' : ''}" data-bmode="follow">◆ 跟随护主</button>
-          <button type="button" class="vc-job-pill ${curMode === 'guard' ? 'on' : ''}" data-bmode="guard">◆ 驻守山门</button>
-          <button type="button" class="vc-job-pill ${curMode === 'pasture' ? 'on' : ''}" data-bmode="pasture">◆ 牧苑放养</button>
+          <button type="button" class="vc-job-pill ${curMode === 'guard' ? 'on' : ''}" data-bmode="guard">${isPen?'留在此处':'◆ 驻守山门'}</button>
+          <button type="button" class="vc-job-pill ${curMode === 'pasture' ? 'on' : ''}" data-bmode="pasture">${isPen?'自动归栏':'◆ 牧苑放养'}</button>
+          ${isPen ? '<button type="button" class="vc-job-pill" data-find-mate>野外寻配</button>' : ''}
           ${isPen ? `<button type="button" class="vc-job-pill ${curLim != null ? 'on' : ''}" id="vcAutoSlaughterBtn">自动屠宰上限：${curLim == null ? '不限' : curLim + '头'}</button>` : ''}
         </div>
       </div>
       <div class="v6-dock-action">
         <div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px;">
           ${rideable ? `<button type="button" class="btn-primary btn-gold btn-sm" id="vcMountBtn">${ridden ? '下骑步行' : '御兽骑乘'}</button>` : ''}
-          <button type="button" class="btn-secondary btn-sm" id="vcFeedBeastBtn">投喂灵食</button>
+          <button type="button" class="btn-secondary btn-sm" id="vcFeedBeastBtn"
+              title="${tending ? '每胎补食一次，亲本稀有性状必传，小型畜禽有空位可双生。' : '补充饱食与气血'}">
+              ${tending ? b.nestFed?'本胎已补食':'补食育幼':'投喂灵食'}</button>
           ${isPen && typeof Ranching.slaughterBeast === 'function' ? '<button type="button" class="btn-danger btn-sm" id="vcSlaughterNowBtn">宰杀取肉</button>' : ''}
         </div>
       </div>
@@ -2090,11 +2189,26 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
       }
     });
 
+    dock.querySelector('[data-find-mate]')?.addEventListener('click',()=>{
+      ui._selectedWildSpeciesId=sid;
+      ui._beastShelf='trail';
+      ui.renderModal?.();
+    });
     dock.querySelectorAll('[data-bmode]').forEach(btn => {
       btn.addEventListener('click', () => {
         const m = btn.getAttribute('data-bmode');
+        if (isPen) {
+          const done=res=>{
+            if (res?.ok) g.audio?.play?.('click');
+            else g.toast?.('请回到地表，或等门人完成牵引。','warn');
+            ui.renderModal?.();
+          };
+          const res=CoreRegistry.dispatchNetCommand(g,'ranching:lead',{beastId:b.id,mode:m},{onAck:done});
+          if (!res.pending) done(res);
+          return;
+        }
         b.aiMode = m;
-        if (!isPen) g.squadOrder = (m === 'guard') ? 'hold' : 'follow';
+        g.squadOrder = (m === 'guard') ? 'hold' : 'follow';
         g.audio?.play?.('click');
         g.toast?.(`【${b.name || sp.name}】已切换为${m === 'follow' ? '跟随护主' : m === 'guard' ? '原地驻守' : '牧苑放养'}模式`, 'good');
         ui.renderModal?.();
@@ -2125,7 +2239,7 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
 
     dock.querySelector('#vcFeedBeastBtn')?.addEventListener('click', () => {
       const cands = [sp.food, 'rice', 'spirit_meal', 'meat', 'fish'].filter(Boolean);
-      const fid = cands.find(k => Math.floor(Number(g.inv?.[k]) || 0) >= 1 && ITEMS[k]);
+      const fid = cands.find(k => CoreOverhaul.accessibleUnits(g,k) >= 1 && ITEMS[k]);
       if (!fid) { g.toast?.('缺少可投喂的灵稻、兽肉或仙膳', 'warn'); return; }
       const finish = res => {
         if (res.ok) {
@@ -2146,38 +2260,12 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
     });
   };
 
-  const cRing = 2 * Math.PI * 26;
-  for (const b of tamed) {
-    const sid = b.speciesId || b.species || 'spirit_stag';
-    const sp = BEAST_SPECIES[sid] || {};
-    const u = pxUrl(g, sid);
-    const ridden = g.player?.mountId === b.id;
-    const hpRatio = Math.max(0, Math.min(1, (Number(b.hp) || 1) / Math.max(1, Number(b.maxHp || sp.hp) || 100)));
-    const badge = ridden ? '骑乘' : (b.ageStage === 'juvenile' ? '幼崽' : (sp.penAnimal ? '牧畜' : '灵宠'));
-
-    const node = document.createElement('div');
-    node.className = `v6-vault-orb ${ridden ? 'done' : 'ready'} ${String(ui._selectedBeastId) === String(b.id) ? 'selected' : ''}`;
-    node.innerHTML = `
-      <div class="v6-star-medallion">
-        <svg class="v6-star-prog-ring" viewBox="0 0 64 64">
-          <circle cx="32" cy="32" r="26" fill="none" stroke="#4ade80" stroke-width="2.5"
-                  stroke-dasharray="${cRing.toFixed(1)}" stroke-dashoffset="${(cRing * (1 - hpRatio)).toFixed(1)}" transform="rotate(-90 32 32)"/>
-        </svg>
-        ${u ? `<img class="v6-star-icon" src="${u}" alt="" draggable="false" />` : '<span class="v6-star-glyph">兽</span>'}
-        <span class="v6-star-cost-badge">${esc(ui, badge)}</span>
-      </div>
-      <div class="v6-star-label">${esc(ui, b.name || sp.name || sid)}</div>
-    `;
-    node.addEventListener('click', () => {
-      ui._selectedBeastId = b.id;
-      ui.renderModal?.();
-    });
-    stage.appendChild(node);
-  }
-
+  herdAlbum(ui,g,stage,tamed,pens);
   renderBeastDock(ui._selectedBeastId);
   shell.append(stage, dock);
   bodyEl.appendChild(shell);
+  const selectedRow=stage.querySelector('.herd-row[aria-pressed=true]');
+  if (selectedRow) selectedRow.parentElement.scrollTop=Math.max(0,selectedRow.offsetTop-selectedRow.offsetHeight);
 }
 
 function _renderColonyPrisonersAstrolabe(ui, bodyEl, g) {

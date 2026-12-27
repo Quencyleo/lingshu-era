@@ -58,7 +58,7 @@ export function plan(id,row,index) {
   const funded=batch.kind===kind;
   const delivered=funded && ready(row);
   const reason=row.office.active!==kind ? 'off_shift' : funded && !delivered ? 'in_progress' : '';
-  const next=index?(batch.aid>=MAX_CHARGES?'支援已满，本批只收货':'可调用'+city.aid+'一次'):batch.homes?'每批附送 90 币':'首批建成民居，永久增税一成';
+  const next=index?(batch.aid>=MAX_CHARGES?'支援已满，本批只收货':'可调用'+city.aid+'一次'):batch.homes?'每批附送 90 币':'首批安置新户，永久增税一成';
   return {kind,name,cost,product,funded,delivered,reason,next,
     summary: name+' · '+(delivered?'可取货':funded?batch.steps+'/'+SHIFT_DAYS+' 日':SHIFT_DAYS+' 日'),
     cargo:ITEMS[product[0]].name+' ×'+product[1]};

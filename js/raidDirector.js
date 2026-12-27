@@ -959,8 +959,8 @@ export function resolveActiveRaid(game, outcome = 'victory') {
     game.addItem?.('credits', credits);
     game.addItem?.('science', sci);
     if (raid.tactic === 'artillery_siege' || raid.tactic === 'drop_pod') {
-      game.addItem?.('scrap', 6 + era * 2);
-      game.addItem?.('chip', 1 + Math.floor(era / 2));
+      game.addItem?.('scrap', 6 + era * 2, {campDelivery:true});
+      game.addItem?.('chip', 1 + Math.floor(era / 2), {campDelivery:true});
     }
     if (!game.stats) game.stats = {};
     game.stats.raidsDefeated = (game.stats.raidsDefeated || 0) + 1;
@@ -1392,17 +1392,17 @@ export function resolveOffworldAct(game, actId = null) {
   if (targetAct === 'act1_alien_probe') {
     const bionicId = findFirstBionicItemId();
     if (bionicId) {
-      game.addItem?.(bionicId, 1);
+      game.addItem?.(bionicId, 1, {campDelivery:true});
       rewards[bionicId] = 1;
     } else {
-      game.addItem?.('mech_core', 1);
-      game.addItem?.('chip', 4);
+      game.addItem?.('mech_core', 1, {campDelivery:true});
+      game.addItem?.('chip', 4, {campDelivery:true});
       rewards.mech_core = 1;
       rewards.chip = 4;
     }
     game.addItem?.('science', 120);
     game.addItem?.('credits', 240);
-    game.addItem?.('spirit_stone', 16);
+    game.addItem?.('spirit_stone', 16, {campDelivery:true});
     rewards.science = 120;
     rewards.credits = 240;
     rewards.spirit_stone = 16;
@@ -1417,8 +1417,8 @@ export function resolveOffworldAct(game, actId = null) {
     summaryMsg = `成功回收异星侦察器核心！获首枚赛博灵枢珍品【${itemLabel}】、+120 科研、+240 灵币，解锁高阶义体与拆解改装！`;
   } else if (targetAct === 'act2_orbital_scout') {
     game.addItem?.('science', 260);
-    game.addItem?.('mech_core', 2);
-    game.addItem?.('void_crystal', 3);
+    game.addItem?.('mech_core', 2, {campDelivery:true});
+    game.addItem?.('void_crystal', 3, {campDelivery:true});
     rewards.science = 260;
     rewards.mech_core = 2;
     rewards.void_crystal = 3;
@@ -1456,8 +1456,8 @@ export function resolveOffworldAct(game, actId = null) {
   } else {
     game.addItem?.('science', 450);
     game.addItem?.('credits', 500);
-    game.addItem?.('mech_core', 3);
-    game.addItem?.('void_crystal', 4);
+    game.addItem?.('mech_core', 3, {campDelivery:true});
+    game.addItem?.('void_crystal', 4, {campDelivery:true});
     rewards.science = 450;
     rewards.credits = 500;
     rewards.mech_core = 3;
@@ -1465,7 +1465,7 @@ export function resolveOffworldAct(game, actId = null) {
 
     const shipModId = findFirstOrbitalModuleItemId();
     if (shipModId) {
-      game.addItem?.(shipModId, 2);
+      game.addItem?.(shipModId, 2, {campDelivery:true});
       rewards[shipModId] = 2;
     }
 

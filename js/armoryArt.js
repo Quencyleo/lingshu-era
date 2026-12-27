@@ -1,5 +1,8 @@
 // 百兵图谱。斜持的柄首指向右上，平持的机括口指向右，手位也供战斗渲染复用。
 import { cueFor, techniqueCue } from './duel.js';
+import { SHOOTING_ARTS } from './duelArms.js';
+import { registerSpoilArt } from './duelSpoils.js';
+import { registerScrollArt } from './duelScrolls.js';
 import { MAT, ramp, PALETTES } from './pixelKernel.js';
 import { art, face, stroke, box, gem, rivet, metal, organic,
   stone, timber, jade, ink, lacquer, ice, bronze, gold, ember, water } from './pixelCraft.js';
@@ -359,6 +362,87 @@ const firearms = ['rune_pistol','spirit_rifle','railgun','chukonu_crossbow','fir
   'combat_flamethrower','rotary_minigun','plasma_carbine','cryo_emitter','tesla_arc_cannon','singularity_cannon','needle_thrower'];
 
 // 金色裂盾标记截招时机，环绕碧剑标记这一次踏隙的还击目标。
+const roundHues={broadhead:jade,longshaft:gold,bolt:silver,lead:stone,split:bronze,brass:gold,
+  streak:ice,rush:jade,burst:ember,needle:lacquer,rotor:water,hot:ember};
+function paintRound(s,key) {
+  const p=roundHues[key];
+  if (key==='broadhead' || key==='longshaft' || key==='bolt') {
+    const short=key==='bolt', x=short?9:4, y=short?22:27;
+    shaft(s,x,y,short?ink:timber,24-x,4);
+    face(s,[x,y-1,x,y-6,x+6,y-10,x+6,y-6],p.b,2,metal);
+    face(s,[x+1,y,x+6,y,x+9,y-6,x+5,y-5],p.dk,2,metal);
+    stroke(s,[x+1,y-4,x+5,y-8],p.hi,1,2,MAT.SPARKLE);
+    face(s,[15,9,28,3,23,16,20,12],p.md,3,metal);
+    face(s,[15,9,28,3,20,12],p.lt,3,metal);
+    stroke(s,[18,9,26,4],p.hi,1,3,MAT.SPARKLE);
+    if (key==='longshaft') {
+      spur(s,[6,15,14,7],gold);
+      spur(s,[16,25,24,17],gold);
+    }
+  } else if (key==='lead' || key==='split') {
+    const orb=(x,y,n,h)=>{
+      face(s,[x-n,y-3,x-3,y-n,x+2,y-n,x+n,y-3,x+n,y+3,x+3,y+n,x-3,y+n,x-n,y+3],h.dk,3,metal);
+      face(s,[x-n+1,y-3,x-3,y-n+1,x+2,y-n+1,x+n-1,y-3,x+n-2,y+2,x+1,y+n-3,x-4,y+n-4,x-n+1,y],h.b,3,metal);
+      s.rect(x-3,y-4,4,3,h.hi,3,MAT.SPARKLE);
+    };
+    if (key==='lead') {
+      shaft(s,5,25,ember,11,4);
+      shaft(s,10,27,bronze,9,3);
+      orb(19,12,9,silver);
+    } else {
+      orb(11,10,6,bronze);
+      orb(21,21,6,gold);
+      spur(s,[5,24,10,19],ember);
+    }
+  } else if (key==='needle') {
+    for (let i=0;i<4;i++) {
+      const point=(x,y)=>i===0?[x,y]:i===1?[31-y,x]:i===2?[31-x,31-y]:[y,31-x];
+      stroke(s,[...point(5,13),...point(9,7),...point(13,5)],gold.b,3,1,metal);
+      stroke(s,[...point(15,3),...point(15,11)],silver.lt,2,2,metal);
+    }
+    cut(s,16,16,4,ember);
+  } else {
+    const heavy=key==='hot'||key==='brass', light=key==='rush'||key==='streak';
+    const x=heavy?8:11,y=31-x;
+    if (light || key==='rotor') {
+      shaft(s,4,23,p,10);
+      if (key!=='streak') shaft(s,9,27,p,10);
+    }
+    face(s,[x-3,y-3,19,6,27,4,25,12,x+3,y+3],p.dk,2,metal);
+    face(s,[x-3,y-3,19,6,26,4,x+1,y],p.lt,2,metal);
+    stroke(s,[x-1,y-1,21,8],p.hi,2,2,MAT.SPARKLE);
+    for (let i=0;i<(heavy?3:1);i++) {
+      const a=x+i*4,b=y-i*4;
+      stroke(s,[a-3,b-3,a+3,b+3],i===2?ember.b:bronze.b,3,3,metal);
+      s.rect(a-2,b-3,2,2,gold.hi,3,MAT.SPARKLE);
+    }
+    if (key==='burst') {
+      for(let i=0;i<3;i++) s.rect(4+i*4,20+i*3,2,3,ember.lt,1,metal);
+    } else if (key==='hot') {
+      stroke(s,[4,28,7,24],gold.lt,3,3,MAT.SPARKLE);
+    }
+  }
+}
+
+export function drawArmsGauge(ctx,sprites,gauge,x,y,width,height) {
+  if (!gauge || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const key=gauge.ready && gauge.kind==='broadhead'?'longshaft':gauge.kind;
+  const spr=sprites?.items?.['round_'+key];
+  if (!spr) return;
+  const sx=Math.round(x+(x<width-44?24:-24)), sy=Math.round(Math.max(16,Math.min(height-16,y-14)));
+  ctx.save();
+  ctx.imageSmoothingEnabled=false;
+  ctx.lineWidth=3;
+  ctx.strokeStyle='#07121d';
+  ctx.fillStyle='#101b2ad9';
+  ctx.beginPath();ctx.arc(sx,sy,11,0,Math.PI*2);ctx.fill();ctx.stroke();
+  ctx.strokeStyle=gauge.ready?'#ffe695':'#8de3d5';
+  ctx.lineWidth=2;
+  ctx.beginPath();ctx.arc(sx,sy,11,-Math.PI*.5,(2*gauge.fill-.5)*Math.PI);ctx.stroke();
+  ctx.drawImage(spr,sx-9,sy-9,18,18);
+  ctx.restore();
+}
+
 function focusMark(s, palette) {
   const edge = palette === ink ? silver : palette;
   face(s,[3,15,15,3,17,3,28,15,28,17,16,29,3,17],ink.dk,1,metal);
@@ -715,6 +799,9 @@ export function drawFlightBlade(ctx,sprites,actor,x,y,angle) {
 }
 
 export function registerArmoryArt(bank) {
+  registerSpoilArt(bank);
+  registerScrollArt(bank);
+  for(const key of Object.keys(roundHues)) bank.items['round_'+key]=art(32,32,s=>paintRound(s,key),'icon32');
   bank.props??={};
   for (const [tier,id] of ['flight_jade','flight_violet','flight_crown'].entries()) {
     bank.props[id]=art(96,26,s=>flightBlade(s,tier));
@@ -749,9 +836,10 @@ export function drawArsenalGrip(ctx, sprites, w, aim, t, combo, elapsed, anchorD
   const phase = Math.max(0, Math.min(1, t / 0.62));
   const reach = Math.sin(phase * Math.PI);
   const swing = hand && !jab && !stationary ? (combo === 1 ? -1 : 1) * Math.sin(phase * 2 * Math.PI) * -1.28 : 0;
-  const kick = hand ? reach * (jab ? 14 : 4) : -reach * 3;
+  const bowReach=w.id==='horn_longbow' ? Math.max(5,8-anchorDx*Math.cos(aim)) : 0;
+  const kick = hand ? reach * (jab ? 14 : 4) : bowReach-reach*3;
   const side = Math.cos(aim) < 0 ? -1 : 1;
-  const factor = jab ? 1.1 : hand ? 0.87 : w.type === 'magic' ? 0.7 : 0.8;
+  const factor = jab ? 1.1 : hand ? 0.87 : w.type === 'magic' || w.id==='horn_longbow' ? 0.7 : 0.8;
   ctx.save();
   if (w.pattern === 'frost_orbit' || w.pattern === 'prism_split') {
     // 法器悬于伸出的手外侧，向上瞄准与正面待机时也避开面部。
@@ -844,6 +932,20 @@ function drawTechnique(ctx,sprites,pr) {
 
 export function drawFieldShot(ctx, sprites, pr, elapsed) {
   if (pr.delay > 0) return true;
+  if (pr.round && pr.from==='player' && !pr.reflected) {
+    const spr=sprites?.items?.['round_'+pr.round];
+    if (!spr) return false;
+    const big=pr.round==='longshaft' || pr.round==='broadhead';
+    const size=big?22:pr.round==='bolt'?17:pr.round==='lead'||pr.round==='hot'?15:12;
+    ctx.save();
+    ctx.imageSmoothingEnabled=false;
+    ctx.translate(Math.round(pr.x),Math.round(pr.y));
+    ctx.rotate(Math.atan2(pr.vy,pr.vx)+Math.PI/4);
+    if (pr.round==='split') ctx.drawImage(spr,4,3,14,14,-5,-5,10,10);
+    else ctx.drawImage(spr,-Math.floor(size/2),-Math.floor(size/2),size,size);
+    ctx.restore();
+    return true;
+  }
   if (pr.art && pr.from==='player' && !pr.isRemote) {
     drawTechnique(ctx,sprites,pr);
     return true;
@@ -925,16 +1027,125 @@ const beats={
   flying_sword:['放剑 · 三路起势','分翼 · 夹击两侧','合击 · 交于准星'],
   quantum_saber:['瞄准 · 敌群中线','钉落点 · 延迟横斩','截击 · 扫过两翼'],
 };
+function paintShootingLesson(id,frame,stage) {
+  const {ctx,sprites,hero,image,enemy,path,arc}=stage;
+  const art=SHOOTING_ARTS[id], i=frame, final=i===2;
+  const gold='#ffd284', mint='#7fdfd6', grey='#73a4b5', red='#fb987a';
+  const y=id==='tactical_smg'?[66,48,23][i]:46;
+  const ay=id==='chukonu_crossbow'?[22,44,70][i]:id==='flintlock_duals' && !final?23:46;
+  const a=Math.atan2(ay-y,143);
+  image(hero||sprites.units?.player,33,y,40);
+  image(sprites.items[id],id==='horn_longbow'?56:51,y,28,a+(id==='horn_longbow'?Math.PI/4:0));
+  const shot=(x,y,key=art.kind,size=21,r=0)=>image(sprites.items['round_'+key],x,y,size,r+Math.PI/4);
+  const hint=(x0,y0,x1,y1,color=grey)=>{
+    ctx.setLineDash([5,4]);path(x0,y0,x1,y1,color,1.5);ctx.setLineDash([]);
+  };
+  const lock=(x,y,r=22,c=mint)=>{
+    for(let k=0;k<4;k++) arc(x,y,r,k*1.57+.28,k*1.57+1.26,c);
+  };
+  const impact=(x,y,c=gold)=>{
+    for(let k=0;k<6;k++){
+      const a=k*Math.PI/3+.25,u=Math.cos(a),v=Math.sin(a);
+      path(x+9*u,y+9*v,x+19*u,y+19*v,c);
+    }
+  };
+  const charge=(n,max=1,key=art.kind)=>{
+    shot(96,22,key,21);
+    arc(96,22,14,0,2*Math.PI,'#2d5264');
+    arc(96,22,14,-Math.PI*.5,2*Math.PI*n/max-Math.PI*.5,n===max?gold:mint);
+  };
+  if (id==='horn_longbow') {
+    for (const x of [135,179,222]) {
+      enemy(x,46,38);
+      if (final) impact(x,46);
+    }
+    if (i===1) charge(1,1,'longshaft');
+    hint(66,46,final?235:140,46,final?gold:mint);
+    shot([92,76,244][i],46,i?'longshaft':'broadhead',i?25:20);
+  } else if (id==='chukonu_crossbow') {
+    for (let j=0;j<3;j++) {
+      const ey=22+23*j;
+      enemy(208,ey,29);
+      if (j>i) continue;
+      hint(61,y,201,ey,j===i?mint:grey);
+      shot(160-j*23,Math.round(y+(ey-y)*(1-j*.2)*.68),'bolt',19,Math.atan2(ey-y,146));
+    }
+    image(sprites.items.round_needle,237,ay,17);
+    if (i) path(236,ay-19,236,ay-12,gold);
+  } else if (id==='matchlock_musket') {
+    const x=[167,112,120][i];
+    enemy(x,y,45);
+    enemy(x+53,y);
+    hint(61,78,129,78);
+    path(128,71,128,81,grey);
+    if (i) charge(1);
+    path(68,46,final?180:i?97:190,46,i?gold:grey);
+    shot(final?164:i?86:139,46,'lead');
+    if (final) {
+      impact(120,y);
+      image(sprites.items.duel_opening,122,15,23);
+    }
+  } else if (id==='flintlock_duals') {
+    enemy(196,ay);
+    if (!final) enemy(196,67);
+    for (const sign of [-1,1]) {
+      const ey=sign===1 && !final ? 67 : ay;
+      if (!i && sign===1) continue;
+      hint(55,y+8*sign,193,ey,sign>0?gold:mint);
+      image(sprites.items.round_lead,127,Math.round((ey+y+sign*8)/2),14,Math.PI/4+a);
+    }
+    if(final) impact(195,ay);
+  } else if (id==='anti_materiel_sniper') {
+    const x=[192,182,172][i];
+    enemy(x,y,44);
+    enemy(222,y);
+    path(66,y,final?241:x,y,final?gold:red,final?3:1);
+    if (!final) charge(i+1,2);
+    lock(x,y,i?21:29,i?gold:red);
+    if(final) impact(x,y);
+  } else if (id==='assault_carbine') {
+    enemy(170,46,44);enemy(220,46);
+    for(let n=0;n<3;n++) {
+      if(n<=i) image(sprites.items.focus_ready,159+n*11,15,12);
+      else shot(117-(n-i)*26,46);
+    }
+    hint(68,46,final?218:168,46);
+    if(final) { impact(169,46); shot(206,46,'hot',21); }
+  } else {
+    const walk=id==='tactical_smg', rotary=id==='rotary_minigun';
+    enemy(205,46,44);
+    if (rotary && final) enemy(239,46);
+    if (walk) {
+      hint(9,68,9,18,mint);
+      path(6,24,9,18,mint); path(12,24,9,18,mint);
+    }
+    const n=walk?[0,.5,1][i]:[.2,.6,1][i];
+    if (n) charge(n,1,rotary && final?'hot':art.kind);
+    const count=rotary?4:i+2;
+    for(let j=0;j<count;j++) {
+      const dy=rotary?10*(j%2-.5):final?0:19*(j-(count-1)/2);
+      const end=rotary && final && j===3 ? 241:191;
+      const x=80+j*31;
+      const key=rotary && end===241?'hot':walk && final?'rush':art.kind;
+      const angle=Math.atan2(46+dy-y,140);
+      path(65,y,end,46+dy,final?gold:grey,1);
+      shot(x,y+(46+dy-y)*(x-65)/(end-65),key,19,angle);
+    }
+    if (final) impact(202,46);
+  }
+}
+
 export function drawTechniqueLesson(host,sprites,hero,source,id,learned) {
   host.replaceChildren();
-  if (!sprites || !beats[id]) { host.hidden=true; return; }
+  const artSpec=SHOOTING_ARTS[id];
+  if (!sprites || !(beats[id] || artSpec)) { host.hidden=true; return; }
   host.hidden=false;
   const target=sprites.units?.[source] || sprites.units?.zombie;
   for (let i=0;i<3;i++) {
     const col=document.createElement('div');
     col.className='temper-timing';
     const caption=document.createElement('b');
-    caption.textContent=beats[id][i];
+    caption.textContent=(artSpec?.beats || beats[id])[i];
     const canvas=document.createElement('canvas');
     canvas.width=520; canvas.height=184;
     canvas.setAttribute('aria-hidden','true');
@@ -964,6 +1175,10 @@ export function drawTechniqueLesson(host,sprites,hero,source,id,learned) {
     ctx.setLineDash([2,5]);
     path(15,73,245,73,'#34545d',1);
     ctx.setLineDash([]);
+    if (artSpec) {
+      paintShootingLesson(id,i,{ctx,sprites,hero,image,enemy,path,arc});
+      continue;
+    }
     image(hero||sprites.units?.player,ax,ay,41);
     const swing=[-0.4,0.95,-0.85][i];
     image(sprites.items?.[id],ax+17,ay+1,28,

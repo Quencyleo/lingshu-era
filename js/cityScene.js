@@ -7,6 +7,7 @@ import * as Campaign from './siegeCampaign.js';
 import * as Town from './cityStewardship.js';
 import * as Industry from './cityIndustry.js';
 import * as Watch from './cityWatch.js';
+import { lightWick } from './cityQuarter.js';
 import { isTileBlocked } from './world.js';
 
 const citizens = new Map();
@@ -87,24 +88,30 @@ export function deliveryPath(world,index) {
   if(routes[index]) return routes[index];
   const [,,,x,y]=households[id][index];
   const site=Town.CITIES[id].districts[index];
-  const queue=[[x,y,-1]], seen=new Set([y*44+x]);
-  for(let i=0;i<queue.length;i++) {
-    const [a,b]=queue[i];
-    if(a===site.x-1 && b===site.y+1) {
-      const path=[];
-      for(let j=i;j>=0;j=queue[j][2]) path.push(queue[j].slice(0,2));
-      routes[index]=path.reverse();
-      deliveries.set(world,routes);
-      return routes[index];
-    }
-    for (const [u,v] of [[a+1,b],[a-1,b],[a,b+1],[a,b-1]]) {
-      const n=44*v+u;
-      if(!world.tiles[v]?.[u] || seen.has(n) || isTileBlocked(world,u,v)) continue;
-      seen.add(n);
-      queue.push([u,v,i]);
-    }
+  routes[index]=Watch.way(world,[x,y],[site.x-1,site.y+1]) || [];
+  deliveries.set(world,routes);
+  return routes[index];
+}
+
+// The first family settled by civilian trade moves into a real building
+// with a walkable front door, then heads to the market on foot by day.
+const tenants=new WeakMap();
+export function residentPath(world) {
+  if(tenants.has(world)) return tenants.get(world);
+  const id=world.operation.id;
+  const market=Town.CITIES[id].districts[0];
+  let best=null;
+  for(const [x,y,key] of world.quarter?.blocks || []) {
+    if(!['home','wharf','inn','hall','mill','tent','shrine','orbital'].includes(key)) continue;
+    const door=[Math.floor(x),y+1];
+    if(isTileBlocked(world,...door)) continue;
+    const n=Math.hypot(door[0]-market.x,door[1]-market.y);
+    if(best && n>=best.length) continue;
+    const path=Watch.way(world,door,[market.x+1,market.y+1]);
+    if(path?.length>=5 && (!best || path.length<best.length)) best=path;
   }
-  return [];
+  tenants.set(world,best);
+  return best;
 }
 
 function deliveryPose(route,clock) {
@@ -134,6 +141,8 @@ export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
   const clock = Number.isFinite(elapsed) ? elapsed : 0;
   const low = !!game.a11y?.lowFx;
   const frame = low ? 0 : Math.floor(clock * 4) & 3;
+  const hour=Number.isFinite(game.timeOfDay)?game.timeOfDay:12;
+  const daylight=hour>=6 && hour<19.5;
   if (o.helped > 0) {
     const track = id === 'cybertianting' || id === 'mojia' ? 'track' : 'bridge';
     for (const [a,y,b] of city.crossing) {
@@ -176,8 +185,13 @@ export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
         if(job?.delivered) stamp('coffer',site.x+1.7,site.y+1.52);
       }
       const pos = walk(clock + i*2,site.x-1,site.y+1,job?1:2);
-      drawPerson(ctx,bank,resident(id,i+3),pos,live ? job?.product[0] || (i ? city.product[0] : Campaign.CITIES[id].supply[0]) : null);
+      if(!world.patrol && (daylight||job)) drawPerson(ctx,bank,resident(id,i+3),pos,live ? job?.product[0] || (i ? city.product[0] : Campaign.CITIES[id].supply[0]) : null);
     }
+  }
+  hallScene(ctx,game,world,bank,row,stamp,clock);
+  if(world.patrol) {
+    ctx.globalAlpha=1;
+    return;
   }
   if (o.started && !Town.repairNeeded(world,row)) {
     const request = Town.currentRequest(id,row);
@@ -188,9 +202,20 @@ export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
       stamp(key,x,y);
     }
   }
+  if(batch?.homes) {
+    const path=residentPath(world);
+    if(path) {
+      const [a,b]=path[0];
+      if(daylight) {
+        const shopper=deliveryPose(path,clock*.74);
+        drawPerson(ctx,bank,attendant(id,3),shopper,shopper.returning?Campaign.CITIES[id].supply[0]:null);
+      } else stamp('town_lamp',a+.35,b-.33,.9);
+    }
+  }
   for(const [i,home] of households[id].entries()) {
     const [,,,u,v,length] = home;
     const job=batch?.kind===i+1 ? Industry.current(id,row) : null;
+    if(!job && (hour<6+i || hour>=19+i)) continue;
     const route=job && deliveryPath(world,i);
     const pose=route && deliveryPose(route,clock);
     const goods=job && (pose?.returning ? job.product[0] : Object.keys(job.cost)[0]);
@@ -202,9 +227,9 @@ export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
   const dir = facing(dx-stepAside,dy);
   const lead = visitorId(row,Campaign.timeDay(game));
   drawPerson(ctx,bank,resident(id,lead),{x:x+stepAside,y,dir,frame:0});
-  if (o.helped >= 1) drawPerson(ctx,bank,resident(id,(lead+2)%3),walk(clock,32,13,5));
-  if (o.helped >= 2) drawPerson(ctx,bank,resident(id,(lead+1)%3),walk(clock+3,37,16,4,true));
-  if (o.helped >= 3) {
+  if (daylight && o.helped >= 1) drawPerson(ctx,bank,resident(id,(lead+2)%3),walk(clock,32,13,5));
+  if (daylight && o.helped >= 2) drawPerson(ctx,bank,resident(id,(lead+1)%3),walk(clock+3,37,16,4,true));
+  if (hour>=9 && hour<18 && o.helped >= 3) {
     drawPerson(ctx,bank,resident(id,5),walk(clock+1,33,16,3));
     drawPerson(ctx,bank,resident(id,6),walk(clock+5,35,12,2));
   }
@@ -573,4 +598,92 @@ function hallDetails(game,w,row,host,day) {
   }
   box.appendChild(el('small','city-hint',p.active?'换用保留原物资，启用当日不可改建。':'两处共用一块公地，每日可换一次。'));
   return box;
+}
+
+const localStaff={
+  qingyun:[['吴九娘','施粥人','F'],['阮顺水','押船手','M'],['田雨','米商','F']],
+  xuantian:[['江珺','茶博士','F'],['陶衡','押剑使','M'],['焦玉','茶农','F']],
+  mojia:[['伍起','修械师','M'],['戚荻','机车卫','F'],['徐迁','货郎','M']],
+  chiyan:[['丰榕','炉工','M'],['辛素','巡火哨','F'],['卫薪','挑夫','M']],
+  baigu:[['叶半夏','义医','F'],['黎桢','守夜人','M'],['宋灵','药农','F']],
+  cybertianting:[['祁向辰','检修师','M'],['风弦','星航卫','F'],['石海','星矿工','M']],
+};
+function attendant(id,kind) {
+  const key='hall-'+id+'-'+kind;
+  if(!citizens.has(key)) {
+    const [name,role,gender]=localStaff[id][kind-1];
+    citizens.set(key,{id:key,name,role,gender});
+  }
+  return citizens.get(key);
+}
+function hallScene(ctx,game,world,bank,row,stamp,clock) {
+  if(!Watch.available(row)) return;
+  const id=world.operation.id,site=Watch.HALLS[id],h=row.hall;
+  const {x,y}=site;
+  const px=game.player.x/TILE_SIZE-.5,py=game.player.y/TILE_SIZE-.5;
+  const night=game.timeOfDay<6 || game.timeOfDay>19;
+  const alpha=Math.abs(px-x)<=1 && py<y && py>y-1.8 ? .56 : 1;
+  stamp('quarter_smallShade',x+.08,y+.11,.8);
+  if(!h.active) {
+    stamp('town_frame',x,y,alpha);
+    return;
+  }
+  const ward=h.active===Watch.WATCH;
+  stamp('hall_'+id+'_'+h.active,x,y,world.patrol?.step<1.2 ? .46 : alpha);
+  if(night) {
+    if(ward && (id==='qingyun'||id==='xuantian')) for(const dx of [-41,39]) lightWick(stamp,x,y,dx,69,alpha);
+    else if(!ward && ['qingyun','xuantian','baigu'].includes(id)) lightWick(stamp,x,y,36,61,alpha);
+    else lightWick(stamp,x,y,0,43,.6*alpha);
+  }
+  if(ward && h.bonus) stamp('pennant',x+1,y);
+  if(!ward && h.packet) {
+    stamp('quarter_crate',x+.85,y+.44);
+    if(h.packet>1) stamp('coffer',x+1.25,y+.8);
+  }
+  const road=Watch.route(world,h.victories%2);
+  const assistant=attendant(id,h.active);
+  if(!world.patrol) {
+    const ready=Watch.ready(h,Campaign.timeDay(game));
+    if(ready) {
+      stamp('wagon_west_0',x+.85,y+.63);
+      stamp('pennant',x+.92,y-.25);
+    }
+    if(ward || !night || h.packet) {
+      const stride=ward?7:4;
+      const visit=road && deliveryPose(road.slice(0,stride),clock*.8);
+      const cargo=ward?null:h.packet?site.packet[0]:null;
+      if(visit) drawPerson(ctx,bank,assistant,visit,cargo);
+    }
+    return;
+  }
+  const p=world.patrol, at=Watch.pose(world);
+  if(!at) return;
+  const {n,end}=at;
+  for(let i=n+2;i<Math.min(n+10,end);i+=2) {
+    const [a,b]=at.road[i], [u,v]=at.road[i+1];
+    const dir=facing(u-a,v-b);
+    stamp('trail_'+dir,a,b-.34,.82-(i-n)*.035);
+  }
+  const [a,b]=at.road[end];
+  stamp('pennant',a,b);
+  if(p.signal>0) for(const [u,v] of Watch.approaches(world)) {
+    stamp('field_fire',u,v-.1,.88+.11*Math.sin(clock*7));
+  }
+  const step=game.a11y?.lowFx ? 0 : Math.floor(p.step*5);
+  const pace=step%2;
+  stamp('quarter_smallShade',at.x+.03,at.y+.1,.75);
+  stamp('wagon_'+at.dir+'_'+pace,at.x,at.y);
+  if(night) lightWick(stamp,at.x,at.y,0,32,.8);
+  const tail=Math.max(0,p.step-.87);
+  const j=Math.floor(tail), [tx,ty]=at.road[j], [ux,uy]=at.road[j+1]||[tx,ty];
+  if(p.step>=.72) drawPerson(ctx,bank,assistant,{
+    x:tx+(ux-tx)*(tail-j), y:ty+(uy-ty)*(tail-j), frame:step%4,dir:at.dir,
+  },null);
+  const top=Math.round((at.y+.5)*TILE_SIZE-32);
+  const left=Math.round((at.x+.5)*TILE_SIZE-4*Watch.maxHp(p));
+  for(let i=0;i<Watch.maxHp(p);i++) {
+    const alert=p.held && p.damage>2 && i===p.hp-1 && !game.a11y?.lowFx && Math.sin(clock*10)<0;
+    const chip=bank.props[i<p.hp && !alert?'siege_glass':'siege_iron'];
+    if(chip) ctx.drawImage(chip,left+8*i,top,8,8);
+  }
 }

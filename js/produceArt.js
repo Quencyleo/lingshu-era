@@ -1,4 +1,7 @@
 // 作物收获物与生产原料。像素坐标沿用 icon32，内部造型保留两格空白，由内核补上选择性描边。
+import { apothecaryIcons } from './apothecaryArt.js';
+import { banquetIcons } from './banquetArt.js';
+import { curioIcons } from './curioArt.js';
 import { CROPS, ITEMS } from './config.js';
 import { ramp, MAT, PALETTES } from './pixelKernel.js';
 import { art, face, stroke, box, rivet, gem, organic, metal, timber, stone, gold, ice, jade, bronze, crystal } from './pixelCraft.js';
@@ -925,6 +928,27 @@ painters.oak_resin = s => {
   stroke(s,[5,24,11,27,21,26,27,22],earth.lt,1,6,organic);
 };
 
+painters.maple_syrup = s => {
+  // 左侧小壶耳，熬浓糖浆沿瓶肩下沉。枫叶蜡印与同色蜂蜜、橡脂区分。
+  stroke(s,[11,10,7,9,4,11,4,14,8,17],cobalt.dk,5,1,organic);
+  stroke(s,[11,10,7,9,4,11,4,14,8,17],ice.lt,2,1,organic);
+  s.line(6,8,9,8,cream.hi,1,shine);
+  glaze(s,17,5,[5,5,5,4,4,5,7,9,10,11,11,11,11,11,11,11,11,11,11,11,11,10,9,8,6],frost,2);
+  glaze(s,17,13,[8,9,10,10,10,10,10,10,10,10,10,10,9,9,8,7],orange,3);
+  s.disc(17,14,9,2,maize.b,3,organic);
+  s.rect(12,2,11,5,timber.dk,4);
+  s.rect(13,2,6,5,earth.b,4);
+  s.disc(17,3,5,1,earth.lt,4);
+  s.disc(17,7,6,2,red.dk,5);
+  s.disc(17,6,6,2,red.b,5);
+  s.line(13,5,16,5,peach.hi,5,shine);
+  s.line(14,9,14,11,cream.hi,6,shine);
+  s.line(8,17,8,23,ice.hi,6,shine);
+  spot(s,10,14);
+  s.disc(18,21,7,6,cream.b,6);
+  face(s,[18,15,20,19,23,17,22,21,25,21,20,24,17,24,11,21,14,21,13,17,16,19],red.b,7,organic);
+  stroke(s,[19,17,18,23,18,26],red.md,1,7,organic);
+};
 painters.pine_tar = s => {
   for (let i=0;i<6;i++) leaf(s,12,15,3+i*3,i%2?3:6,1.8,i%2?mint:leafGreen,1);
   bulb(s,17,19,10,9.8,cobalt,2);
@@ -2001,6 +2025,11 @@ painters.spirit_meal=s=>{
   }
   s.rect(6,18,2,2,ice.hi,8,shine);
 };
+
+// 相同的釉、叶脉、金属和食材沿用原料的材质。图签与掉落共用这一套原画。
+const kit = { bulb, leaf, glaze, spot, servingBowl, crag, wheel, shard, blossom, iron, cobalt, red, peach,
+  mint, copper, orange, cream, berry, maize, grape, garlic, frost, spring, petal, earth, indigo, leafGreen, plum };
+Object.assign(painters, apothecaryIcons(kit), banquetIcons(kit), curioIcons(kit));
 
 export function registerProduceArt(bank) {
   if (!bank?.items || typeof document === 'undefined') return;

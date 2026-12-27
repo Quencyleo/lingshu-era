@@ -49,3 +49,35 @@ export function previewVictoryRewards(table, blessingMult = 1) {
     })),
   ];
 }
+
+// 首领战利品先按条目结算祝福，再合并相同物品。固定与随机卷轴可能同名。
+export function battleBatches(goods,boost=1) {
+  const batches=new Map();
+  for (const [id,n] of goods) {
+    const qty=Math.round(n*boost);
+    if (qty>0) batches.set(id,(batches.get(id)||0)+qty);
+  }
+  return batches;
+}
+
+// 共享战利品的领取延时不可超过房间协议的 1800 毫秒。
+export function trophyDelay(itemId,shared=false) {
+  if (itemId.startsWith('boss_core_')) return shared?1.42:2.05;
+  if (itemId.startsWith('scroll_')) return shared?1.63:2.32;
+  return itemId==='void_pearl'?(shared?1.72:2.44):(shared?1.8:2.58);
+}
+
+// 对应地面爆落的指数阻尼，分散在约一格内，不改入袋、搬运或回收规则。
+export function scatterTrophies(piles,enemy) {
+  const r=Math.min(44,Math.max(29,piles.length*5.15));
+  for (let i=0;i<piles.length;i++) {
+    const d=piles[i];
+    if (!d || d.age>0 || d.harvest || d.timber || d.felledLog || d._claimedBy) continue;
+    const a=i*2*Math.PI/piles.length;
+    d.vx=4.6*r*Math.sin(a);
+    d.vy=-4.6*r*.84*Math.cos(a);
+    d.vz=126+(i%3)*11;
+    d.pickupDelay=Math.max(d.pickupDelay||0,trophyDelay(d.itemId));
+    d.trophySource=enemy.typeId || 'boss';
+  }
+}

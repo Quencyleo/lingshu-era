@@ -1,3 +1,5 @@
+import { registerDefenseArt } from './defenseArt.js';
+import { registerRescueArt } from './infirmaryArt.js';
 import { registerHills } from './hillArt.js';
 import { registerStockyardArt } from './stockyardArt.js';
 // 程序化 HD 像素风艺术精灵库 (32×32 地形/建筑/作物/灵兽 · 24×32 精致角色 · 40×40 现代废墟 · 48×48 Boss/奇观 · 16×16 道具图标)
@@ -1075,6 +1077,8 @@ export class PixelSpriteBank {
     registerArsenalSprites(this);
     registerStockyardArt(this);
     registerHills(this);
+    registerRescueArt(this);
+    registerDefenseArt(this);
     registerCavernArt(this);
     if (!this.items.leather && this.items.beast_leather) {
       this.items.leather = this.items.beast_leather;

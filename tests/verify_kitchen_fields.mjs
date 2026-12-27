@@ -58,6 +58,7 @@ import * as Kitchen from '../js/kitchen.js';
 import * as Colony from '../js/colonySim.js';
 import * as Bills from '../js/sandboxFusion.js';
 import { renderKitchen } from '../js/kitchenPanel.js';
+import { discipleMotion } from '../js/dutyArt.js';
 
 function fieldGame(n=3) {
  const g=game(), w=world(g);
@@ -77,7 +78,9 @@ function fieldGame(n=3) {
  return g;
 }
 const row=g=>{const cells=[];World.forEachTilledTile(world(g),t=>{if(Math.hypot(t.x-world(g).spawnX,t.y-world(g).spawnY)<=18) cells.push(t);});return cells;};
-function step(g,s,dt=.2){
+// 门人采集野外稻草时种子可能落到掌门脚边。只允许真实、已离地且入账的拾取增加行囊种子。
+const groundSeeds=(g,id)=>g.lootDrops.reduce((n,x)=>n+(x.itemId===id&&!x.visualOnly&&!x.settled?x.qty:0),0);
+function step(g,s,dt=.2,audit=null){
  const chunks=Math.round(s/dt);
  for(let i=0;i<chunks;i++) {
    g.elapsed+=dt;g.simElapsed+=dt;
@@ -85,7 +88,20 @@ function step(g,s,dt=.2){
    if(g.timeOfDay>=24){g.timeOfDay-=24;g.day++;g.seasonIdx=Math.floor((g.day-1)/3)%4;}
    Farm.stepFarm(g,dt);
    Entities.updateDisciples(g,dt);
+   if (!audit) { Entities.updateLootDrops(g,dt); continue; }
+   for(const a of audit) {
+     assert.equal(g.coreOverhaul.pocket[a.id],a.start+a.received,'worker touched personal '+a.id);
+     a.ground=groundSeeds(g,a.id);
+     a.total=g.inv[a.id]||0;
+   }
    Entities.updateLootDrops(g,dt);
+   for(const a of audit) {
+     const gain=(g.inv[a.id]||0)-a.total;
+     assert.ok(gain>=0);
+     assert.equal(a.ground-groundSeeds(g,a.id),gain,'seed pickup must remove the same quantity from ground');
+     a.received+=gain;
+     assert.equal(g.coreOverhaul.pocket[a.id],a.start+a.received);
+   }
  }
 }
 {
@@ -311,6 +327,7 @@ console.log('[PASS] Replant controls, protected reserves, emergency menu, crop r
  assert.equal(h.player.cult,0);
  assert.equal(h.stats.cropsHarvested||0,0);
  assert.equal(g.stats.cropsHarvested,1);
+ assert.equal(Kitchen.kitchenView(h).harvest.plots,0);
  assert.equal(g.inv.rice,10);
  assert.equal(g.coreOverhaul.pocket.rice,2);
  assert.equal(h.inv.rice,8);
@@ -356,6 +373,19 @@ console.log('[PASS] Guest tills, pays and waters with escrow, rejected stale req
    g.player.x+=40*TILE_SIZE;
    click({store:'ration',count:'1'});
    assert.equal(Core.storedUnits(g,'ration'),3);
+   const t=row(g)[0];
+   stand(g,t);
+   g.disciples[0].name='<田青>';
+   assert.ok(act(g,t,'farming:sow',{seed:'seed_rice'}).ok);
+   t.crop.growth=t.crop.maxGrowth;
+   assert.ok(Entities.harvestCropTile(g,t,g.disciples[0].id));
+   click({pane:'harvest'});
+   assert.match(el.innerHTML,/门人累计入仓 1 畦 · 2 份/);
+   assert.match(el.innerHTML,/&lt;田青&gt;/);
+   assert.doesNotMatch(el.innerHTML,/<田青>/);
+   assert.match(el.innerHTML,/meter min=/);
+   click({pane:'harvest'});
+   assert.match(el.innerHTML,/收成簿/);
    click({pane:'fields'});
    assert.match(el.innerHTML,/data-dish=/);
  } finally {
@@ -444,6 +474,112 @@ console.log('[PASS] Private crafting orders respect the kitchen grain floor and 
 }
 console.log('[PASS] Brewers protect reserves, drying racks need a store, migrations and tribute require full payment');
 
+ {
+ const g=fieldGame(), d=g.disciples[0],t=row(g)[0];
+ const delivery=()=>Kitchen.kitchenView(g).harvest;
+ assert.equal(delivery().plots,0);
+ stand(g,t);
+ assert.ok(act(g,t,'farming:sow',{seed:'seed_rice'}).ok);
+ t.crop.growth=t.crop.maxGrowth;
+ const old=g.inv.rice;
+ const failId='drone:12';
+ assert.equal(Farm.harvestOnce(g,t.x+','+t.y,t.cycleId||1,failId,{room:0}).reason,'warehouse_full');
+ assert.equal(delivery().plots,0);
+ assert.ok(Entities.harvestCropTile(g,t,d.id));
+ assert.equal(Entities.harvestCropTile(g,t,d.id),false);
+ assert.equal(delivery().plots,1);
+ assert.equal(delivery().units,g.inv.rice-old);
+ assert.equal(delivery().last.name,d.name);
+ assert.deepEqual(delivery().days,[{day:1,plots:1,items:[['rice',2]]}]);
+ assert.equal(g.stats.cropsHarvested||0,0);
+ assert.equal(g.player.cult,0);
+ const saved=delivery();
+ Save.hydrateExtensions(g,copy(Save.serializeExtensions(g)));
+ assert.deepEqual(delivery(),saved);
+ const ch=Registry.getSyncChannel('kitchen'),guest=fieldGame();
+ guest.isHost=false;
+ ch.hydrateGuest(guest,copy(ch.serializeHost(g)));
+ assert.deepEqual(Kitchen.kitchenView(guest).harvest,saved);
+ guest.isHost=true;
+ ch.onHostMigrate(guest,true);
+ assert.deepEqual(Kitchen.kitchenView(guest).harvest,saved);
+ assert.equal(guest.inv.rice,old);
+ g.day=8;
+ assert.equal(delivery().days.length,0);
+ assert.equal(delivery().plots,1);
+ assert.equal(delivery().units,2);
+ assert.ok(act(g,t,'farming:sow',{seed:'seed_rice'}).ok);
+ t.crop.growth=t.crop.maxGrowth;
+ assert.ok(Entities.harvestCropTile(g,t,failId));
+ assert.equal(delivery().plots,1);
+ assert.equal(g.player.cult,0);
+}
+console.log('[PASS] Real warehouse deliveries, personal credit, failed and duplicate harvests, seven-day records and host migration');
+{
+ const g=fieldGame(1),d=g.disciples[0];
+ const view=()=>discipleMotion(g,d,g.elapsed,true);
+ d.hunger=10;
+ d.needs={hunger:10,rest:85,comfort:82,recreation:70};
+ d.stateText='搬运归仓';
+ const count=()=>Object.values(g.inv).reduce((a,b)=>a+b,0);
+ const before=count();
+ g.isHost=false;
+ Entities.updateDisciples(g,.1);
+ assert.equal(count(),before);
+ assert.equal(d.mealBreak,undefined);
+ g.isHost=true;
+ step(g,.1,.1);
+ assert.equal(count(),before-1);
+ assert.equal(d.stateText,undefined);
+ assert.equal(d.state,'捧碗用饭');
+ assert.equal(view().id,'meal');
+ const paid=count();
+ d.moveTarget={x:d.x+88,y:d.y};
+ step(g,.1,.1);
+ assert.equal(view().id,'','a movement order takes priority over lunch');
+ d.moveTarget=null;
+ step(g,.3,.1);
+ assert.equal(count(),paid);
+ assert.equal(g.kitchen.log.filter(r=>r.action==='serve').length,1);
+ step(g,1.4,.1);
+ assert.equal(d.mealBreak,undefined);
+ assert.notEqual(view().id,'meal');
+ g.day=3;
+ d.colonyWorkPriorities.grow=1;d.workPriorities.farm=1;
+ const t=row(g)[0];
+ Object.assign(d,{x:xy(t.x)-22,y:xy(t.y),workTimer:0,_aiThinkTimer:1,_aiTask:{kind:'farm',tx:t.x,ty:t.y}});
+ t.crop=null;t.tilled=true;
+ World.syncCropIndexForTile(world(g),t);
+ const seeds=g.inv.seed_rice;
+ step(g,.1,.1);
+ assert.equal(g.inv.seed_rice,seeds-1,JSON.stringify([d.state,d.workPriorities,d._aiTask,!!t.resource,t.x,t.y]));
+ assert.equal(view().id,'plant');
+ assert.equal(view().dir,'east');
+ t.crop.growth=t.crop.maxGrowth;
+ d.workTimer=0;d._aiTask={kind:'farm',tx:t.x,ty:t.y};d._aiThinkTimer=1;
+ step(g,.1,.1);
+ assert.equal(view().id,'reap');
+ assert.equal(g.player.cult,0);
+}
+console.log('[PASS] Authoritative meal break, commands interrupting lunch, once-only charging and real planting/harvest gestures');
+{
+ const g=fieldGame(1),d=g.disciples[0],old=Math.random;
+ const bonus=15+3*d.level,before=g.inv.science;
+ Object.assign(d,{mood:100,inspirationCd:0,workTimer:100,_aiThinkTimer:2,_aiTask:{kind:'idle'}});
+ const xp=d.xp||0;
+ try {
+   // 固定在门人顿悟区间，避开较低概率的另一条灵感状态。
+   Math.random=()=>.002;
+   Entities.updateDisciples(g,.1);
+   assert.equal(g.inv.science,before+bonus);
+   assert.equal(g.player.cult,0);
+   assert.ok((d.xp||0)>xp);
+   Entities.updateDisciples(g,.1);
+   assert.equal(g.inv.science,before+bonus,'cooldown');
+   assert.equal(g.player.cult,0);
+ } finally {Math.random=old;}
+}
+console.log('[PASS] Disciple insight benefits its owner and shared research without granting the master cultivation');
 function prepareGarrison(enabled) {
  const g=fieldGame();
  g.hasTech=id=>id==='agriculture';
@@ -463,13 +599,14 @@ function prepareGarrison(enabled) {
 }
 function annual(g) {
  let minH=100,maxGrain=0,winter=false;
+ const audit=[{id:'seed_rice',start:2,received:0},{id:'seed_cyberwheat',start:1,received:0}];
  for(let i=0;i<66;i++) {
-  step(g,48,.2);
+  step(g,48,.2,audit);
   minH=Math.min(minH,...g.disciples.map(d=>d.hunger));
   maxGrain=Math.max(maxGrain,g.inv.rice||0);
   winter||=g.inv.cyberwheat>0;
  }
- return {day:g.day,minH,maxGrain,winter,stock:g.inv.rice||0,remaining:Kitchen.kitchenView(g).field.days,crops:row(g).map(t=>t.cycleId||1),cult:g.player.cult};
+ return {day:g.day,minH,maxGrain,winter,picked:audit.map(a=>a.received),stock:g.inv.rice||0,remaining:Kitchen.kitchenView(g).field.days,crops:row(g).map(t=>t.cycleId||1),cult:g.player.cult};
 }
 
 {
@@ -492,8 +629,11 @@ function annual(g) {
    assert.equal(result.cult,0);
    assert.equal(town.stats.cropsPlanted||0,0);
    assert.equal(town.stats.cropsHarvested||0,0);
-   assert.equal(town.coreOverhaul.pocket.seed_rice,2);
-   assert.equal(town.coreOverhaul.pocket.seed_cyberwheat,1);
+   const entered=Kitchen.kitchenView(town).harvest;
+   assert.equal(entered.plots,result.crops.reduce((n,id)=>n+id-1,0));
+   assert.ok(entered.units>=entered.plots && entered.days.length>0 && entered.days.length<=7);
+   assert.equal(town.coreOverhaul.pocket.seed_rice,2+result.picked[0]);
+   assert.equal(town.coreOverhaul.pocket.seed_cyberwheat,1+result.picked[1]);
    assert.ok(Ledger.validateEconomyState(Ledger.serializeEconomyState(town)).ok);
    console.log('[PASS] 33 days of farming alongside mining and transport, minimum sampled hunger '+result.minH.toFixed(1)+', remaining grain '+result.stock);
  } finally {Math.random=old;}

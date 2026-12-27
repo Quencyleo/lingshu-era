@@ -14645,6 +14645,84 @@ body.space-battle-active #toastContainer .toast { width: 100%; min-width: 0; fon
 .wild-track { background: linear-gradient(#387965,#26524b); border: 1px solid #6aa894; color: #f2f7e9; border-radius: 4px; cursor: pointer; padding: 5px; font-weight: 600; }
 .wild-track:hover:enabled { filter: brightness(1.15); }
 .wild-track:disabled { opacity: .52; cursor: default; }
+.wild-card.has-strain {
+  background: radial-gradient(ellipse 64% 50% at 50% 38%,#af79483d,transparent);
+}
+.wild-card.has-strain small, .wild-plate em, .herd-state strong { color: #eec078; }
+.wild-plate em { display: block; font-size: 13px; line-height: 1.5; font-style: normal; margin-top: 5px; }
+.wild-focus .wild-plate { padding: 2px; margin-bottom: 7px; }
+.wild-focus .wild-plate img { width: 102px; height: 102px; margin-bottom: 1px; }
+.wild-food .missing { color: #d5aa9b; }
+.wild-focus .wild-food, .wild-focus .wild-tags { gap: 5px 11px; }
+.wild-paths { display: flex; gap: 6px; }
+.wild-paths .wild-track { flex: 1; min-width: 0; flex-wrap: wrap; gap: 2px; font-size: 13px; line-height: 1.3; }
+.wild-paths .wild-track span { width: 100%; font-size: 11px; font-weight: 400; }
+.wild-paths .is-tracked { background: #3e423d; border-color: #b4a078; }
+.herd-state, .herd-meter { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.herd-state { margin: 5px 0; color: #b3cdc9; font-size: 12px; gap: 5px 12px; }
+.herd-state b, .herd-state small { color: #c9dfb5; }
+.herd-meter > i { display: block; width: clamp(36px,4.8vw,76px); height: 6px; background: #091419; }
+.herd-meter > i > i { display: block; height: 100%; background: #78bd95; }
+.herd-meter.lean > i > i { background: #e58969; }
+.herd-meter.produce > i > i { background: #e6bc75; }
+.herd-meter.birth > i > i { background: #bda1d6; }
+.herd-album {
+  display: grid; grid-template-columns: minmax(0,2.1fr) minmax(222px,1fr); gap: 10px;
+  min-width: 0; background: #101d24;
+}
+.herd-album img { image-rendering: pixelated; pointer-events: none; }
+.herd-panorama {
+  margin: 0; position: relative; overflow: hidden; aspect-ratio: 320 / 148; width: 100%; isolation: isolate;
+}
+.herd-panorama > img { position: absolute; }
+.herd-panorama .yard-meadow { width: 100%; left: 0; top: 0; }
+.herd-panorama .yard-fence { width: 100%; left: 0; bottom: 39%; }
+.herd-panorama .yard-barn { width: 27%; bottom: 38%; left: 2%; }
+.herd-panorama .yard-feed { width: 17%; right: 6%; bottom: 8%; z-index: 91; }
+.herd-panorama.after-dark::after {
+  content: ""; position: absolute; inset: 0; background: #0c204555; pointer-events: none; z-index: 92;
+}
+.herd-panorama figcaption {
+  position: absolute; left: 2.5%; top: 5%; padding: 5px 11px; background: #112932d9;
+  border-left: 2px solid #e8bc72; font-size: 13px; color: #ffebbf; z-index: 93;
+}
+.herd-grazing {
+  position: absolute; background: none; border: 0; padding: 0; margin: 0; transform: translateX(-50%);
+  cursor: pointer; line-height: 0; min-width: 0;
+}
+.herd-grazing::before {
+  content: ""; position: absolute; left: 19%; right: 13%; bottom: 1%; height: 9%;
+  border-radius: 50%; background: #152e3394;
+}
+.herd-grazing img { display: block; width: 100%; position: relative; }
+.herd-grazing span {
+  position: absolute; top: 102%; left: 50%; transform: translateX(-50%); font-size: 13px;
+  line-height: 1.6; color: #fff5cf; background: #202d29dc; padding: 0 8px; max-width: 145%;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.herd-grazing:is(:focus-visible,:hover)::before { box-shadow: 0 0 0 2px #fff5c2; }
+.herd-register { display: grid; grid-template-rows: minmax(0,1fr) auto; height: 0; min-height: 100%; }
+.herd-roster { position: relative; overflow-y: auto; }
+.herd-row {
+  display: flex; background: none; color: #dacfb7; width: 100%; border: 0; border-bottom: 1px solid #2f4149;
+  padding: 6px 10px; gap: 10px; align-items: center; text-align: left; font-size: 13px; cursor: pointer;
+}
+.herd-row img { width: 46px; height: 46px; }
+.herd-row small { display: block; margin-top: 4px; color: #a1c4bf; font-size: 12px; }
+.herd-row:is(:hover,[aria-pressed=true]) { background: #203f41; color: #f5d89e; }
+.herd-row[aria-pressed=true] { box-shadow: inset 3px 0 #deb66f; }
+.herd-row > i { display: flex; align-items: end; height: 30px; width: 4px; background: #112327; margin-left: auto; }
+.herd-row > i > i { display: block; width: 100%; background: #68b390; }
+.herd-register aside { border-top: 1px solid #46645b; padding: 8px 11px; color: #bdcbc6; font-size: 12px; }
+.herd-register aside p { margin: 3px 0; line-height: 1.5; }
+.herd-register aside b { color: #f4d499; }
+.herd-yield { display: flex; align-items: center; gap: 10px; color: #d6c39d; }
+.herd-yield img { width: 27px; height: 27px; }
+@media(max-width: 760px) {
+  .herd-album { grid-template-columns: minmax(0,1fr); }
+  .herd-register { height: auto; min-height: 0; max-height: 255px; }
+  .herd-roster { max-height: 148px; }
+}
 @media(max-width: 940px) {
   .wild-guide { grid-template-columns: 1fr; }
   .wild-focus { border-left: 0; padding: 8px; }
@@ -14800,12 +14878,22 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
   gap: 18px 9px;
   padding: 15px 10px;
 }
-.armory-browser[data-filter="temper"] .v6-medallion-vault-stage {
-  grid-template-columns: repeat(10,minmax(90px,1fr));
+.armory-browser:is([data-filter="temper"],[data-filter="shoot"]) .v6-medallion-vault-stage {
+  grid-template-columns: repeat(var(--lesson-count,10),minmax(90px,1fr));
   overflow-x:auto;
   min-height: 138px;
   max-height: 154px;
   align-content: center;
+}
+.armory-browser[data-filter="shoot"] { --lesson-count:9; }
+@media (min-width:861px) and (min-height:620px) {
+  .armory-browser[data-filter="shoot"] .v6-medallion-vault-stage {
+    --lesson-height:136px; min-height:136px; max-height:154px; padding-block:12px
+  }
+  .armory-browser[data-filter="shoot"] .temper-timing canvas { width:min(100%,348px); }
+  .armory-browser[data-filter="shoot"] .v6-star-medallion { width:74px; height:74px; }
+  .armory-browser[data-filter="shoot"] .v6-star-icon { width:56px; height:56px; }
+  .armory-browser[data-filter="shoot"] .temper-timing { font-size:13px; }
 }
 .armory-browser .v6-star-medallion { width:76px; height:76px; }
 .armory-browser .v6-star-icon { width:54px; height:54px; }
@@ -14850,8 +14938,8 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
   .armory-browser .v6-dock-emblem img { width:48px; height:48px; }
   .armory-browser .v6-star-medallion { width:62px; height:62px; }
   .armory-browser .v6-star-icon { width:46px; height:46px; }
-  .armory-browser[data-filter="temper"] .v6-medallion-vault-stage {
-    min-height:114px; max-height:114px; padding-block:8px;
+  .armory-browser:is([data-filter="temper"],[data-filter="shoot"]) .v6-medallion-vault-stage {
+    min-height:var(--lesson-height,114px); max-height:var(--lesson-height,114px); padding-block:8px;
   }
   .armory-browser .temper-lesson:not([hidden]) { padding-block:4px; }
   .temper-timing canvas { width: min(100%,208px); }
@@ -14860,7 +14948,7 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
 @media (max-width:860px) {
   .armory-browser .v6-tech-inspector-dock { flex-wrap:wrap; align-items:flex-start; }
   .armory-browser .v6-dock-action { width:100%; max-width:none; align-items:center; flex-direction:row; flex-wrap:wrap; }
-  .armory-browser[data-filter="temper"] .v6-medallion-vault-stage {
+  .armory-browser:is([data-filter="temper"],[data-filter="shoot"]) .v6-medallion-vault-stage {
     grid-template-columns:repeat(auto-fit,minmax(88px,1fr)); max-height:245px; align-content:start;
   }
   .armory-browser .v6-star-label { font-size:12px; }
@@ -14877,7 +14965,7 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
   .armory-browser { gap:5px; }
   .armory-browser .v6-astrolabe-topbar { padding-block:3px; }
   .armory-browser .armory-filter button { padding-block:3px; }
-  .armory-browser[data-filter="temper"] .v6-medallion-vault-stage { min-height:100px; max-height:110px; padding-block:7px; }
+  .armory-browser:is([data-filter="temper"],[data-filter="shoot"]) .v6-medallion-vault-stage { min-height:100px; max-height:110px; padding-block:7px; }
   .armory-browser .v6-star-medallion { width:54px; height:54px; }
   .armory-browser .v6-star-icon { width:42px; height:42px; }
   .armory-browser .v6-star-label { font-size:12px; line-height:1.1; }

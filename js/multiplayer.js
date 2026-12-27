@@ -10,6 +10,7 @@
 // ============================================================================
 
 import * as WorldMod from './world.js';
+import { FELLABLE_TREE_TYPES } from './config.js';
 import * as EntitiesMod from './entities.js';
 import * as VehiclesMod from './vehicles.js';
 import * as ExpeditionsMod from './expeditions.js';
@@ -1061,6 +1062,7 @@ export function initMultiplayer(game, opts = {}) {
         dmg: Math.max(1, Math.round(Number(dealt || 0))),
         isCrit: !!meta?.isCrit,
         killed: !!meta?.killed || Number(enemy.hp) <= 0,
+        ...((meta.scrollFire===1 || meta.scrollFire===2) && meta.fromPlayer && enemy.hp>0?{scrollFire:meta.scrollFire}:{}),
         layer,
       });
     };
@@ -1577,7 +1579,7 @@ function applyTileBuildPatch(game, payload, actorId = '') {
   return true;
 }
 
-function applyTileMinePatch(game, payload) {
+function applyTileMinePatch(game, payload, byHost) {
   const w = getWorldForLayer(game, payload.layer || 'surface');
   const tx = Math.round(Number(payload.tx));
   const ty = Math.round(Number(payload.ty));
@@ -1585,6 +1587,7 @@ function applyTileMinePatch(game, payload) {
   const tile = WorldMod.getTile?.(w, tx, ty, false);
   if (!tile) return false;
   const cleared = payload.cleared !== false;
+  if (!byHost && w===game.worlds?.surface && FELLABLE_TREE_TYPES.has(tile.resource?.type)) return false;
   if (cleared) {
     if (payload.kind === 'rock') {
       WorldMod.clearMountainRock?.(tile);
@@ -1862,7 +1865,7 @@ function prepareTileMutations(world, entries, layer, isFootprint) {
   return cells;
 }
 
-function applyTileMutatePatch(game, payload, msgLayer = null) {
+function applyTileMutatePatch(game, payload, msgLayer, byHost, live=false) {
   if (!game || !payload || typeof payload !== 'object') return false;
   const layer = payload.layer || msgLayer || 'surface';
   const world = ALLOWED_WORLD_LAYERS.has(layer) && getWorldForLayer(game, layer);
@@ -1870,6 +1873,12 @@ function applyTileMutatePatch(game, payload, msgLayer = null) {
   if (!world || !entries.length || entries.length > 256) return false;
   const cells = prepareTileMutations(world, entries, layer, payload.reason === 'building_footprint');
   if (!cells) return false;
+  // 地表林木统一经砍伐指令结算。旧采掘消息、暂停队列和重入时的房间补丁均不得绕开。
+  if (layer==='surface' && !byHost) for (const {tile,patch} of cells.values()) {
+    if (patch.resource!==undefined && (FELLABLE_TREE_TYPES.has(tile.resource?.type) ||
+        FELLABLE_TREE_TYPES.has(patch.resource?.type))) return false;
+  }
+  const cue=live && byHost && layer==='surface' && entries.length===1 ? entries[0].reason : '';
 
   // 结构字段集中提交，避免 applyTileMutation 每写入一个副格都扫描全图。
   let topologyChanged = false;
@@ -1888,6 +1897,19 @@ function applyTileMutatePatch(game, payload, msgLayer = null) {
     }
     for (const { tile, tx, ty, patch } of cells.values()) {
       const { building, bWidth, bHeight, buildingPartOf, ...terrain } = patch;
+      if(layer==='surface' && building?.id==='arrow_turret'){
+        // 装匣只能由主机扣款或符带投料，常规地块消息不得覆盖弹药。
+        const previous=tile.building;
+        building.boltStock=previous?.id==='arrow_turret'?previous.boltStock||0:0;
+      }
+      if (cue && FELLABLE_TREE_TYPES.has(tile.resource?.type)) {
+        if ((cue==='fell_east' || cue==='fell_west') && terrain.resource===null)
+          EntitiesMod.showFallingTree(game,tile,cue==='fell_west'?-1:1);
+        if ((cue==='cut_east' || cue==='cut_west') && terrain.resource?.type===tile.resource.type) {
+          tile._cutFace=cue==='cut_west'?-1:1;
+          tile._chopShake=.24;
+        }
+      }
       if (Object.keys(terrain).length) WorldMod.applyTileMutation(world, tx, ty, terrain);
       // 同步 v3.7/v3.8 农牧/要塞扩展字段
       if (Number.isFinite(Number(terrain.moisture))) {
@@ -1956,7 +1978,7 @@ export function flushDeferredTileMutations(game) {
       if (!item || item.gen !== mp._sessionGen || !item.msg) continue;
       const p = (item.msg.payload && typeof item.msg.payload === 'object') ? item.msg.payload : {};
       if (!verifyActionWorldIdentity(game, mp, p)) continue;
-      if (applyTileMutatePatch(game, p, item.msg.layer || null)) {
+      if (applyTileMutatePatch(game, p, item.msg.layer || null, isHostTrustedAction(mp,item.msg), true)) {
         replayed += 1;
       }
     }
@@ -2096,8 +2118,8 @@ function reconcileRoomPersistentWorldState(game, mp, worldMeta) {
         continue;
       }
       if (rec.kind === 'build') applyTileBuildPatch(game, rec.payload, 'room_sync');
-      else if (rec.kind === 'mine') applyTileMinePatch(game, rec.payload);
-      else if (rec.kind === 'tile_mutate') applyTileMutatePatch(game, rec.payload);
+      else if (rec.kind === 'mine') applyTileMinePatch(game, rec.payload, rec.byHost!==false);
+      else if (rec.kind === 'tile_mutate') applyTileMutatePatch(game, rec.payload, null, rec.byHost!==false);
     }
     appliedSeq = Math.max(appliedSeq, maxSeenSeq);
     mp._appliedWelcomePatches = true;
@@ -2540,6 +2562,17 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
       if (target) {
         // 怪物镜像可能滞后一帧，客户端的致死标记只反映本地预判。
         target.hp = Math.max(0, target.hp - dmg);
+        if(mp.isHost && targetLayer==='surface')target._aidSeconds=10;
+        // 状态类型由两个房间服务过滤，时长固定由游戏推导，旧端可忽略。
+        const fire=payload.scrollFire;
+        if ((fire===1 || fire===2) && !payload.killed && rp && !rp.downed && rp.hp>0 &&
+            rp.layer===targetLayer && (fire===1 || rp.realm>=4) &&
+            payload.typeId===target.typeId && target.hp>0 && !target._burrowed && !target._deathSettled &&
+            !(target.dropPodTimer>0) && !target._riftDespawnPending &&
+            Math.hypot(target.x-payload.x,target.y-payload.y)<=96 &&
+            Math.hypot((rp.targetX??rp.x)-payload.x,(rp.targetY??rp.y)-payload.y)<=768) {
+          target.burnTimer=Math.max(Number(target.burnTimer)||0,fire===1?4.5:5);
+        }
         if (target.hp <= 0 && mp.isHost) EntitiesMod.settleCoopEnemyDeath(game, target, targetLayer);
         target.hitFlashTimer = 0.14;
         target.hitFlash = 0.14;
@@ -2558,7 +2591,7 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
 
     if (kind === 'mine') {
       if (!verifyActionWorldIdentity(game, mp, payload)) return;
-      applyTileMinePatch(game, payload);
+      applyTileMinePatch(game, payload, isHostTrustedAction(mp,msg));
       return;
     }
 
@@ -2569,7 +2602,7 @@ function applyRemoteAction(game, mp, msg, fromDeferred = false) {
         mp._appliedPatchSeq = Math.max(Number(mp._appliedPatchSeq) || 0, pSeq);
         mp._lastPatchSeq = Math.max(Number(mp._lastPatchSeq) || 0, pSeq);
       }
-      applyTileMutatePatch(game, payload, msg.layer || null);
+      applyTileMutatePatch(game, payload, msg.layer || null, isHostTrustedAction(mp,msg), true);
       return;
     }
 

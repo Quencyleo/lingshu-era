@@ -111,3 +111,71 @@ function drop(g,x,qty,opts={}) {
   assert.equal(g.lootDrops.length,0);
 }
 console.log('[PASS] 货堆驻留、无人机抢运、仓满分批、断电续航、在途保存去重与客机隔离');
+
+import * as S from '../js/strategy.js';
+import { dispatchNetCommand } from '../js/coreRegistry.js';
+import { spawnLootBurst } from '../js/entities.js';
+import { ITEMS } from '../js/config.js';
+
+{
+  const g=makeCamp(),w=g.worlds.surface;
+  g.inv={stone:258,credits:30000};
+  g.activeLayer='cave';
+  const deliver=n=>{
+    const put=Core.acceptDelivery(g,'spirit_stone',n,spawnLootBurst);
+    if(put)g.addItem('spirit_stone',put);
+    return put;
+  };
+  assert.equal(deliver(17),2);
+  assert.equal(g.inv.spirit_stone,2);
+  assert.equal(Core.storageRoom(g),0);
+  assert.equal(g.lootDrops.length,1);
+  const d=g.lootDrops[0];
+  assert.equal(d.layer,'surface');
+  assert.equal(d.qty,15);
+  assert.ok(d.pickupDelay>=1.7);
+  assert.ok(Math.hypot(d.x-at(w.spawnX),d.y-at(w.spawnY))<32);
+  g.inv.stone+=700;
+  assert.equal(deliver(30),0);
+  assert.equal(g.inv.stone,958);
+  assert.equal(g.lootDrops.reduce((n,d)=>n+d.qty,0),45);
+  g.isHost=false;
+  assert.equal(deliver(22),0);
+  delete g.isHost;
+  g.multiplayer={connected:true,isHost:false};
+  assert.equal(deliver(22),0);
+  assert.equal(g.lootDrops.reduce((n,d)=>n+d.qty,0),45);
+  assert.equal(Core.acceptDelivery(g,'credits',500,spawnLootBurst),500);
+}
+{
+  const g=makeCamp(),w=g.worlds.surface;
+  g.player.x=at(w.spawnX);g.player.y=at(w.spawnY);
+  g.inv={stone:258,credits:30000};
+  const tx=(mode,id,qty)=>dispatchNetCommand(g,'market:trade',{id,qty,mode});
+  assert.ok(S.MARKET_BUYABLE_ITEMS.every(id=>ITEMS[id]?.price>0),S.MARKET_BUYABLE_ITEMS.filter(id=>!ITEMS[id]?.price).join(','));
+  const first=tx('buy','wood',5);
+  assert.ok(first.ok,JSON.stringify(first));
+  assert.equal(first.toPocket,3);
+  assert.equal(first.toWarehouse,2);
+  assert.equal(g.inv.wood,5);
+  assert.equal(Core.storedUnits(g,'wood'),2);
+  assert.equal(g.inv.credits,30000-first.totalCost);
+  g.player.x+=at(30);
+  assert.equal(S.marketCapacity(g,'wood').near,false);
+  const second=tx('buy','wood',4);
+  assert.equal(second.toPocket,4);
+  assert.equal(g.coreOverhaul.pocket.wood,7);
+  const snapshot=JSON.stringify(g.inv);
+  assert.equal(tx('sell','wood',8).reason,'too_far');
+  assert.equal(tx('buy','wood',S.marketCapacity(g,'wood').max+1).reason,'no_room');
+  assert.equal(tx('buy','credits',3).ok,false);
+  assert.equal(tx('buy','wood',1.5).ok,false);
+  assert.equal(tx('sell','credits',3).ok,false);
+  assert.equal(JSON.stringify(g.inv),snapshot);
+  assert.ok(tx('sell','wood',7).ok);
+  assert.equal(Core.storedUnits(g,'wood'),2);
+  assert.equal(g.inv.wood,2);
+  assert.equal(g.coreOverhaul.pocket.wood||0,0);
+  assert.equal(g.stats.marketTrades,3);
+}
+console.log('[PASS] 山门溢货、旧仓保留、远行随身结算、灵市入仓分流与拒单不扣款');
