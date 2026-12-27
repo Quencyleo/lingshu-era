@@ -12884,8 +12884,7 @@ export class UIManager {
     }
     const curTier = Math.max(1, Math.min(5, Math.floor(Number(g.expeditions?.tier) || 1)));
     const tier = Math.max(1, Math.min(5, Math.floor(Number(targetTier) || curTier)));
-    // 一键续刷前无损收缴地面未拾取的秘境 Boss 爆装，避免玩家手速太快漏捡珍宝
-    try { Entities.flushUncollectedLootDrops?.(g, { silent: true }); } catch (_) {}
+    // 续战保留上轮实物，不把整张地图的物资传入库存。
     const res = typeof Expeditions.rematchRiftExpedition === 'function'
       ? Expeditions.rematchRiftExpedition(g, tier)
       : Expeditions.startRiftExpedition?.(g, tier);
@@ -15924,15 +15923,15 @@ export class UIManager {
         btn.type = 'button';
         btn.className = `cw-card-opt ${st.scenario === item.id ? 'active' : ''}`;
         btn.dataset.scenarioId = item.id;
+        btn.setAttribute('aria-pressed', String(st.scenario === item.id));
         btn.innerHTML = `
-          <div class="cw-card-opt-head">
-            <span class="cw-card-opt-title">${this._esc(item.name)}</span>
-            <span class="cw-badge ${item.id === 'crashlanded' ? 'gold' : (item.id === 'naked_brutality' ? 'warn' : '')}">${this._esc(item.tag)}</span>
-          </div>
-          <div style="font-size:11.5px;color:#99a8b8;">${item.colonistCount > 0 ? `${item.colonistCount} 位可掷骰门人` : '单人独行开局'} · ${item.dropPodLanding ? '灵舱火流星坠降' : (item.wildernessStart ? '荒野白手拓荒' : '预建宗门庭院')}</div>
+          <span class="cw-card-opt-title">${this._esc(item.name)}</span>
+          <span class="cw-origin-tag">${this._esc(item.tag)}</span>
         `;
         btn.addEventListener('click', () => {
+          const hadFocus = document.activeElement === btn;
           this._selectColonyScenario(item.id);
+          if (hadFocus) body.querySelector('.cw-card-opt.active')?.focus({ preventScroll: true });
           g.audio?.play?.('click');
         });
         list.appendChild(btn);
@@ -15940,26 +15939,28 @@ export class UIManager {
 
       const detail = document.createElement('div');
       detail.className = 'cw-detail-box';
-      const cargoKeys = ['credits', 'wood', 'stone', 'iron', 'ration', 'rice', 'seed_rice', 'bandage', 'spirit_stone', 'ammo'];
-      const cargoChips = cargoKeys
-        .filter((k) => Number(sc.inv?.[k] || 0) > 0)
-        .map((k) => `<span class="cw-cargo-chip">${this._esc(ITEMS[k]?.name || k)} ×${sc.inv[k]}</span>`)
-        .join('');
+      const cargoChips = Object.entries(sc.inv || {}).filter(([, n]) => n > 0)
+        .map(([k, n]) => {
+          const name = this._esc(ITEMS[k]?.name || k);
+          return `<span class="cw-supply" title="${name} ×${n}" aria-label="${name} ×${n}">${this._pxIconHtml(k)}<b>${n}</b></span>`;
+        }).join('');
+      const party = [st.playerHero, ...st.colonists].filter(Boolean).map((c, i) =>
+        `<figure><img src="${this._getPortraitUrlForDir(c, 'south')}" alt=""/><figcaption>${this._esc(i ? c.name : '掌门')}</figcaption></figure>`
+      ).join('');
       detail.innerHTML = `
         <div class="cw-detail-title">${this._esc(sc.name)}</div>
         <div class="cw-detail-desc">${this._esc(sc.summary)}</div>
-        <ul class="cw-highlights">
-          ${sc.startingHighlights.map((h) => `<li>${this._esc(h)}</li>`).join('')}
-        </ul>
-        <div style="font-size:12px;color:#a9b5c4;margin-bottom:6px;">起手物资清单（${sc.dropPodLanding ? '部分随补给舱散落空地可拾取' : '随身入库'}）：</div>
-        <div class="cw-cargo-row">${cargoChips || '<span class="cw-cargo-chip">身无长物 · 仅靠双手开荒</span>'}</div>
-        <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2b3542;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#cbd5e1;cursor:pointer;">
-            <input type="checkbox" id="cwGuidedChk" ${st.guided ? 'checked' : ''} />
-            <span>开启分步启蒙任务引导（默认关闭）</span>
-          </label>
-          <span style="font-size:11.5px;color:#8fa0b2;">确认剧本后，点击右下角「下一步」逐项完成天机、择地与门人定制</span>
-        </div>
+        <div class="cw-party-preview">${party}</div>
+        <div class="cw-origin-section">初始行装 <small>${sc.dropPodLanding ? '另有补给舱散落在落地处' : ''}</small></div>
+        <div class="cw-supplies">${cargoChips || '空手入谷'}</div>
+        <details class="cw-origin-more">
+          <summary>查看剧本特性</summary>
+          <ul class="cw-highlights">${sc.startingHighlights.map(h => `<li>${this._esc(h)}</li>`).join('')}</ul>
+        </details>
+        <label class="cw-guidance">
+          <input type="checkbox" id="cwGuidedChk" ${st.guided ? 'checked' : ''} />
+          随启蒙任务学习采集、耕作与营造
+        </label>
       `;
       detail.querySelector('#cwGuidedChk')?.addEventListener('change', (e) => {
         st.guided = !!e.target.checked;

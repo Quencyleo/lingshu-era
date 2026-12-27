@@ -3275,7 +3275,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   `;
 
   rightPane.querySelector('#lsAstroUpOrbitalPortBtn')?.addEventListener('click', () => {
-    StarportIndustry.upgradeOrbitalStarport(g);
+    StarportIndustry.orderStarship(g, 'upgrade');
     rerender();
   });
 
@@ -3316,15 +3316,15 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
       </div>
     `;
     card.querySelector('[data-build="surface"]').addEventListener('click', () => {
-      StarportIndustry.manufactureShipOnSurface(g, bp.id);
+      StarportIndustry.orderStarship(g, 'surface', bp.id);
       rerender();
     });
     card.querySelector('[data-build="orbital"]').addEventListener('click', () => {
-      StarportIndustry.assembleShipInOrbitalStarport(g, bp.id);
+      StarportIndustry.orderStarship(g, 'orbital', bp.id);
       rerender();
     });
     card.querySelector('[data-build="buy"]').addEventListener('click', () => {
-      StarportIndustry.purchaseShipWithCredits(g, bp.id, '太虚中立自由贸易星港');
+      StarportIndustry.orderStarship(g, 'buy', bp.id);
       rerender();
     });
     hangarGrid.appendChild(card);
@@ -3498,13 +3498,13 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
     const zn = StarportIndustry.SPACE_ZONES[sel.id] || StarportIndustry.SPACE_ZONES.asteroid_belt;
     const mech = SPACE_SECTOR_MECHANICS[zn.id] || SPACE_SECTOR_MECHANICS.asteroid_belt;
     const launcher = resolveSpaceBattleLauncher(ui, g, startSpaceBattleFn);
-    const hasShipAccess = fleetSummary.totalShips > 0 || fac.shipyards > 0 || starportState.orbitalStarportLevel > 0 || zn.id === 'trade_starport' || Boolean(g._devGodMode);
+    const hasShipAccess = StarportIndustry.hasSpaceTransport(g, zn.id);
 
     infoBox.innerHTML = `
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <b style="font-size:14px;color:${zn.color};">${escHtml(zn.name)}</b>
         <span class="ls-astro-tag">${escHtml(zn.badge)} · 危险度 ${zn.danger} 阶</span>
-        <span style="font-size:11.5px;color:#fde68a;">随行护航编队：${fleetSummary.totalShips} 艘</span>
+        <span style="font-size:11.5px;color:#fde68a;">随行 ${fleetSummary.totalShips} 艘 · 货舱 ${fleetSummary.cargoCapacity} 件</span>
       </div>
       <div style="font-size:12px;color:#e2e8f0;">${escHtml(zn.desc)}</div>
       <div style="display:flex;flex-wrap:wrap;gap:5px;">
@@ -3514,7 +3514,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
     `;
 
     actBox.appendChild(mkBtn(
-      hasShipAccess ? '率领编队出征深空' : '需造购1艘星舰或建船坞出航',
+      hasShipAccess ? (zn.id === 'trade_starport' && !fleetSummary.totalShips ? '搭乘商盟接驳船' : '率领编队出征深空') : '需造舰或购入一艘星舰',
       hasShipAccess ? 'btn-primary' : 'btn-secondary',
       () => {
         if (!hasShipAccess) {
@@ -3525,7 +3525,6 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
           g.toast?.('深空航行引擎正在就绪，请稍候重试。', 'warn');
           return;
         }
-        g._spaceEntryMode = 'fleet';
         ui?.closeModal?.();
         StarportIndustry.launchSpaceZone(g, zn.id, launcher);
       },
@@ -3541,13 +3540,8 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
           return;
         }
         if (!launcher) return;
-        g._spaceEntryMode = 'body_transcend';
-        if (g.player) {
-          CoreRegistry.applyEntityBuff(g, g.player, 'wonder_void_body_aegis', { duration: 120 });
-        }
-        g.toast?.(`化神真躯横渡太虚！已肉身破空直入【${zn.name}】！`, 'good');
         ui?.closeModal?.();
-        StarportIndustry.launchSpaceZone(g, zn.id, launcher);
+        StarportIndustry.launchSpaceZone(g, zn.id, launcher, 'body_transcend');
       },
       { disabled: !canBodyCrossSpace, title: '化神天尊专属特权：无需星舰亦可肉身横渡太虚直入四大深空航区' }
     ));

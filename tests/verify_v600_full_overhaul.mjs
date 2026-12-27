@@ -259,7 +259,12 @@ function makeBattleGame() {
   const oreId = mockSbAsteroid.orePickups[0].itemId;
   const oreBefore = g.inv[oreId] || 0;
   Starport.updateSpaceZoneObjects(g, mockSbAsteroid, 0.1);
-  assert.ok((g.inv[oreId] || 0) > oreBefore, 'Tractor beam must collect shattered asteroid ore into storage');
+  assert.equal(g.inv[oreId] || 0, oreBefore, 'The tractor beam fills the hold until the flagship returns');
+  assert.equal(mockSbAsteroid.cargoUsed, ast0.qty * 2);
+  Starport.unloadSpaceCargo(g, mockSbAsteroid, 60, () => assert.fail('Plenty of storage'));
+  assert.equal(g.inv[oreId], oreBefore + ast0.qty * 2, 'Returned ore reaches storage');
+  Starport.unloadSpaceCargo(g, mockSbAsteroid, 60);
+  assert.equal(g.inv[oreId], oreBefore + ast0.qty * 2, 'Cannot unload the same hold twice');
 
   // 古战舰残骸打捞坟场：靠近残骸自动发射打捞光束并拖回失落护卫舰
   const mockSbWreck = { flagship: { x: 800, y: 700, hp: 1000, maxHp: 1000, shield: 800, maxShield: 800 }, allies: [], enemies: [], boss: { hp: 5000, spires: [] } };

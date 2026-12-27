@@ -1027,6 +1027,30 @@ export class PixelSurface {
       }
     }
 
+    // 复杂树冠、铆接面等在部件遮蔽后仍可能产生孤立色点。只在全不透明
+    // 的内部归并到相近的原有色阶，保留轮廓、断光、刻印和稀疏自发光。
+    if (opts?.clusterEdges && !isTile) {
+      snap.set(u32, 0);
+      for (let y = 1; y < h - 1; y++) {
+        inner: for (let x = 1; x < w - 1; x++) {
+          const i = y * w + x, v = snap[i];
+          if ((v >>> 24) !== 255 || matBuf[i] & DEORPHAN_IMMUNE ||
+              snap[i - 1] === v || snap[i + 1] === v || snap[i - w] === v || snap[i + w] === v) continue;
+          let best = 256, nearest = v;
+          for (let k = 0; k < 8; k++) {
+            const j = i + N8_DY[k] * w + N8_DX[k], other = snap[j];
+            if ((other >>> 24) < 160) continue inner;
+            const diff = Math.max(Math.abs((v & 255) - (other & 255)),
+              Math.abs((v >>> 8 & 255) - (other >>> 8 & 255)), Math.abs((v >>> 16 & 255) - (other >>> 16 & 255)));
+            if (diff <= 27) continue inner;
+            if ((other >>> 24) !== 255 || (matBuf[j] & DEORPHAN_IMMUNE)) continue;
+            const score = diff + (partBuf[j] === partBuf[i] ? 0 : 22);
+            if (score < best) { best = score; nearest = other; }
+          }
+          u32[i] = nearest;
+        }
+      }
+    }
     this._emissiveRgba = emBuf;
     this.emissivePx = emissiveCount;
     this._finished = true;

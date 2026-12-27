@@ -1,3 +1,5 @@
+import { registerNetCommand } from './coreRegistry.js';
+import { receiveToPocket, storedUnits } from './coreOverhaul.js';
 import { exchangeTreasuryStock } from './coopProduction.js';
 // ============================================================================
 // 《灵枢纪元：万象宗门》v3.6.0 —— 五象合一深度沙盒核心引擎 (js/sandboxFusion.js)
@@ -965,7 +967,7 @@ function mealOrder(game, st) {
   for (const recipeId of ['cook_meal', 'cook_fish_feast']) {
     const recipe = RECIPES.find(r => r.id === recipeId);
     if (recipe && Object.entries(recipe.in).every(([k, n]) =>
-      (game.inv[k] || 0) >= n + (k === 'rice' ? RICE_FLOOR : 0))) return recipeId;
+      storedUnits(game, k) >= n + (k === 'rice' ? RICE_FLOOR : 0))) return recipeId;
   }
   return null;
 }
@@ -999,6 +1001,7 @@ function tickWorkBills(game) {
       }
     }
 
+    if (!bill.shared && Object.entries(recipe.in).some(([id, n]) => storedUnits(game, id) < n)) continue;
     const res = bill.shared ? exchangeTreasuryStock(game, recipe.in, recipe.out) : craftRecipe(game, recipe.id);
     if (res.ok) {
       executed++;
@@ -1719,6 +1722,8 @@ export function teleportToWaystone(game, waystoneId) {
 // 12. 一键扫掠归仓 (Quick Stack) + 天工问材逆向反查 (Reverse Recipe Guide)
 // ============================================================================
 
+registerNetCommand('pouch:sweep', { actorLocal: true, executeHost: quickStackNearbyLoot });
+
 export function quickStackNearbyLoot(game) {
   if (!game) return { ok: false, collectedTypes: 0, collectedQty: 0 };
   const layer = game.activeLayer || 'surface';
@@ -1727,12 +1732,14 @@ export function quickStackNearbyLoot(game) {
   const gained = {};
   if (Array.isArray(game.lootDrops)) {
     for (const drop of game.lootDrops) {
-      if (!drop || drop.collected || !drop.itemId) continue;
+      if (!drop || drop.collected || drop.settled || drop.visualOnly || !drop.itemId || !game.player) continue;
       if (drop.layer && drop.layer !== layer) continue;
-      if (!Object.prototype.hasOwnProperty.call(ITEMS, drop.itemId)) continue;
-      const qty = Math.max(1, Math.floor(Number(drop.qty) || 1));
-      drop.collected = true;
-      game.addItem?.(drop.itemId, qty);
+      if (!Object.hasOwn(ITEMS, drop.itemId) || !Number.isSafeInteger(drop.qty) || drop.qty <= 0) continue;
+      if ((drop.age || 0) < (drop.pickupDelay || 0) || !(Math.hypot(drop.x - game.player.x, drop.y - game.player.y) <= 5 * TILE_SIZE)) continue;
+      const qty = receiveToPocket(game, drop.itemId, drop.qty).acceptedQty;
+      if (!qty) continue;
+      drop.qty -= qty;
+      if (!drop.qty) drop.collected = true;
       gained[drop.itemId] = (gained[drop.itemId] || 0) + qty;
       collectedQty += qty;
     }
@@ -1744,9 +1751,9 @@ export function quickStackNearbyLoot(game) {
   st.stats.quickStacks = (st.stats.quickStacks || 0) + 1;
   game.audio?.play?.('click');
   if (collectedQty > 0) {
-    game.toast?.(`一键扫掠归仓：收入地面散落物资 ${collectedTypes} 种共 ${collectedQty} 件，并已完成 8 大类整理！`, 'good');
+    game.toast?.(`已将附近 ${collectedTypes} 种物资共 ${collectedQty} 件收入行囊。`, 'good');
   } else {
-    game.toast?.('行囊与总库已按 8 大类整理归位！', 'good');
+    game.toast?.('5 格内没有能装进行囊的物资，已整理物品。', 'good');
   }
   return { ok: true, collectedTypes, collectedQty };
 }

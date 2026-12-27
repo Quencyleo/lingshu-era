@@ -31,6 +31,8 @@ import * as NetAuthority from '../js/netAuthority.js';
 import * as RealmMod from '../js/realm.js';
 import '../js/worldDepthAndAi.js';
 import * as Research from '../js/researchSystem.js';
+import * as Starport from '../js/starportIndustry.js';
+import * as Saves from '../js/saveMigrator.js';
 import * as SpaceBattleMod from '../js/spacebattle.js';
 import { CoopRoom } from '../coop_worker/src/index.js';
 
@@ -103,6 +105,7 @@ function makeMockElement(tag = 'div') {
     removeEventListener() {},
     setAttribute() {},
     getAttribute() { return null; },
+    toDataURL() { return ''; },
     querySelector() { return makeMockElement('span'); },
     querySelectorAll() { return []; },
     getContext() {
@@ -624,6 +627,86 @@ async function waitForServerHealth(baseUrl, timeoutMs = 10000) {
 }
 
 async function main() {
+  await runGroup('Flight deck, personal fleet, cargo and single-owner salvage', () => {
+    const restore = installHeadlessDomShim();
+    const g = makeTestGame();
+    const embark = (zone, mode) => Starport.launchSpaceZone(g, zone, SpaceBattleMod.startSpaceBattle, mode);
+    try {
+      g.player.realm = 0;
+      g.inv.credits = 50000;
+      g.inv.iron_ore = 72;
+      assert.equal(embark('asteroid_belt'), null);
+      assert.equal(embark('derelict_graveyard', 'body_transcend'), null);
+      const port = embark('trade_starport');
+      assert.equal(port.allies.length, 0);
+      assert.equal(Starport.orderStarship(g, 'buy', 'swift_corvette').reason, 'not_docked');
+      assert.equal(Starport.orderStarship(g, 'sell').reason, 'not_docked');
+      port.flagship.x = port.tradeStation.x;
+      Starport.updateSpaceZoneObjects(g, port, 0.1);
+      const sale = Starport.orderStarship(g, 'sell');
+      assert.equal(sale.earned, Math.round(24 * 12 * 1.45));
+      assert.equal(g.inv.iron_ore, 48);
+      assert.equal(Starport.orderStarship(g, 'sell').earned, 0);
+      assert.equal(SpaceBattleMod.handleSpaceBattleKeyDown(g, 'KeyH'), true);
+      assert.equal(g.spaceBattle, null);
+      g.player.realm = 6;
+      const body = embark('asteroid_belt', 'body_transcend');
+      assert.equal(body.bodyFlight, true);
+      assert.equal(body.flagship.radius, 12);
+      body.reinforceCd = 0;
+      SpaceBattleMod.updateSpaceBattle(g, 0.02);
+      assert.equal(body.allies.length, 0);
+      SpaceBattleMod.endSpaceBattle(g);
+      g.player.realm = 0;
+      for (const bp of Object.values(Starport.STARSHIP_BLUEPRINTS)) {
+        assert.equal(Starport.orderStarship(g, 'buy', bp.id).ok, true);
+      }
+      const battle = embark('derelict_graveyard');
+      const escorts = battle.allies.filter(a => a.isPlayerBuiltShip);
+      assert.equal(escorts.length, 6);
+      assert.equal(new Set(escorts.map(a => a.payload)).size, 6);
+      battle.pirateWaveCd = 0.01;
+      SpaceBattleMod.updateSpaceBattle(g, 0.04);
+      assert.equal(battle.enemies.length, 3);
+      const fired = new Set();
+      for (const raider of battle.enemies) {
+        raider.x = battle.flagship.x + 125;
+        raider.y = battle.flagship.y + 85;
+        raider.hp = raider.maxHp = 100000;
+      }
+      for (let i = 0; i < 140; i++) {
+        SpaceBattleMod.updateSpaceBattle(g, 0.018);
+        for (const p of battle.projectiles) if (p.sourceShip) fired.add(p.sourceShip);
+        for (const ship of [...battle.allies, ...battle.enemies]) {
+          for (const field of ['x', 'y', 'angle', 'fireCd', 'baseFireCd', 'range', 'turn', 'orbitDir']) {
+            assert.ok(Number.isFinite(ship[field]), ship.kind + ' invalid ' + field);
+          }
+        }
+      }
+      assert.equal(fired.size, 6);
+      const wreck = battle.derelicts.find(w => w.grantsShip);
+      battle.flagship.x = wreck.x;
+      battle.flagship.y = wreck.y;
+      Starport.updateSpaceZoneObjects(g, battle, 2);
+      SpaceBattleMod.endSpaceBattle(g);
+      const ext = Saves.serializeExtensions(g);
+      const other = makeTestGame();
+      Saves.hydrateExtensions(other, ext);
+      assert.equal(other.starportIndustry.fleet.length, 7);
+      assert.equal(other.starportIndustry.totalPurchased, 6);
+      assert.equal(other.starportIndustry.recoveredCorvette, true);
+      other.inv.credits = 500;
+      assert.equal(Starport.orderStarship(other, 'buy', 'swift_corvette').ship.uid, 'ship_8');
+      Saves.hydrateExtensions(other, null);
+      assert.equal(other.starportIndustry.fleet.length, 0, 'Previous slots must not leak into new games');
+      const again = embark('derelict_graveyard');
+      assert.equal(again.derelicts.some(w => w.grantsShip), false);
+      SpaceBattleMod.endSpaceBattle(g);
+    } finally {
+      restore();
+    }
+  });
+
   // =========================================================================
   // Group 1: Solo Zero-Overhead Parity & Legacy `host_only` Preservation
   // =========================================================================
@@ -1407,6 +1490,11 @@ async function main() {
           sciTax: 80,
           spiritTax: 40,
         };
+        // 舰主须持有一艘真舰。受邀僚机可随编队出航，无需再买一艘。
+        guestGame.inv.credits = (guestGame.inv.credits || 0) + 320;
+        assert.ok(CoreRegistry.dispatchNetCommand(guestGame, 'starport:order', {
+          action: 'buy', blueprintId: 'swift_corvette',
+        }).ok);
         const hostSb = SpaceBattleMod.startSpaceBattle(guestGame, targetNode, 2, { seed: 9090 });
         assert.ok(hostSb && hostSb.coop?.battleId, 'Host must start Co-op Space Battle');
         const battleId = hostSb.coop.battleId;
@@ -1508,7 +1596,7 @@ async function main() {
       }
     });
 
-    console.log(`\nALL ${passedGroups}/9 MULTIPLAYER AUTHORITY & SECURITY TEST GROUPS PASSED!`);
+    console.log(`\nALL ${passedGroups}/10 MULTIPLAYER AUTHORITY & SECURITY TEST GROUPS PASSED!`);
   } catch (err) {
     if (serverStderr) {
       console.error('[server.py stderr]\n', serverStderr);

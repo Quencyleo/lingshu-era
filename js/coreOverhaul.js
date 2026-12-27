@@ -6,6 +6,7 @@
 
 import { ITEMS, REALMS, BUILDINGS, TILE_SIZE } from './config.js';
 import * as World from './world.js';
+import { registerNetCommand } from './coreRegistry.js';
 
 // =========================================================================
 // 1. 十小时长线修仙境界门槛与四维破境定义
@@ -267,89 +268,40 @@ export function reconcilePocketAndStorage(game) {
     ...Object.keys(st.stored),
   ]);
 
-  let curSlots = 0;
-  let curUnits = 0;
-  // 先统计当前合法 pocket 占用
-  for (const id of Object.keys(st.pocket)) {
-    if (isWeightlessItem(id)) {
-      delete st.pocket[id];
-      continue;
-    }
-    const invQty = Math.max(0, Math.floor(Number(game.inv[id]) || 0));
-    const pQty = Math.max(0, Math.min(invQty, Math.floor(Number(st.pocket[id]) || 0)));
-    if (pQty > 0) {
-      st.pocket[id] = pQty;
-      curSlots += 1;
-      curUnits += pQty;
-    } else {
-      delete st.pocket[id];
-    }
-  }
-
+  let slots = 0, units = 0;
   for (const id of seen) {
-    if (isWeightlessItem(id)) {
+    const total = Math.max(0, Math.floor(Number(game.inv[id]) || 0));
+    if (!total || isWeightlessItem(id)) {
       delete st.pocket[id];
       delete st.stored[id];
       continue;
     }
-    const invQty = Math.max(0, Math.floor(Number(game.inv[id]) || 0));
-    const pQty = Math.max(0, Math.floor(Number(st.pocket[id]) || 0));
-    if (invQty <= 0) {
-      delete st.pocket[id];
-      delete st.stored[id];
-      continue;
-    }
-    if (pQty > invQty) {
-      curUnits -= (pQty - invQty);
-      st.pocket[id] = invQty;
-      delete st.stored[id];
-      continue;
-    }
-    const sQty = Math.max(0, Math.floor(Number(st.stored[id]) || 0));
-    const sum = pQty + sQty;
-    if (sum === invQty) {
-      if (sQty <= 0) delete st.stored[id];
-      continue;
-    }
-    if (sum < invQty) {
-      // 新增量（例如开局营地补给、自动化产线、门人采集、读旧档）：
-      // 随身轻便补给（少量口粮/丹药/种子/弹药）按需补入行囊（不超 50% 上限），大宗建材/矿木与超出部分自然归入营地仓储！
-      let delta = invQty - sum;
-      const def = ITEMS[id];
-      const isFieldEssential = def && (def.cat === 'food' || def.cat === 'pill' || def.cat === 'seed' || def.cat === 'ammo');
-      const softSlotCap = Math.max(6, Math.floor(pouch.maxSlots * 0.45));
-      const softUnitCap = Math.max(48, Math.floor(pouch.maxUnits * 0.35));
-      if (isFieldEssential && sQty === 0 && (pQty > 0 || curSlots < softSlotCap) && curUnits < softUnitCap) {
-        const take = Math.min(delta, 12, softUnitCap - curUnits);
-        if (take > 0) {
-          if (pQty === 0) curSlots += 1;
-          st.pocket[id] = pQty + take;
-          curUnits += take;
-          delta -= take;
-        }
-      }
-      if (delta > 0) {
-        st.stored[id] = sQty + delta;
-      }
-    } else {
-      // 消耗量：优先扣仓库再扣行囊（符合“近基建优先耗大仓，保留随身干粮”习惯）
-      let needCut = sum - invQty;
-      const cutStored = Math.min(sQty, needCut);
-      const nextStored = sQty - cutStored;
-      if (nextStored > 0) st.stored[id] = nextStored;
-      else delete st.stored[id];
-      needCut -= cutStored;
-      if (needCut > 0) {
-        const nextPocket = Math.max(0, pQty - needCut);
-        curUnits -= (pQty - nextPocket);
-        if (nextPocket > 0) st.pocket[id] = nextPocket;
-        else {
-          delete st.pocket[id];
-          curSlots = Math.max(0, curSlots - 1);
-        }
-      }
-    }
+    // 新增仓货不得自动补进远行行囊。旧存档超出的份额只转存，不丢弃。
+    const carried = slots < pouch.maxSlots ? Math.max(0, Math.min(
+      total, pouch.maxUnits - units, Math.floor(Number(st.pocket[id]) || 0))) : 0;
+    if (carried > 0) {
+      st.pocket[id] = carried;
+      slots++;
+      units += carried;
+    } else delete st.pocket[id];
+    if (total > carried) st.stored[id] = total - carried;
+    else delete st.stored[id];
   }
+}
+
+// 开局以职业分发的现有物资装包一次。后续出发前由玩家自己取舍。
+export function packStartingSupplies(game) {
+  reconcilePocketAndStorage(game);
+  const st = ensureCoreOverhaulState(game);
+  if (Object.keys(st.pocket).length) return;
+  for (const [id, limit] of Object.entries({
+    ammo: 24, bandage: 3, antibiotic: 1, tranq_dart: 6, ration: 4, spirit_meal: 3,
+    pill_qi: 2, seed_rice: 12, seed_lingzhi: 6, seed_cyberwheat: 4, meat: 3,
+  })) {
+    const take = Math.min(st.stored[id] || 0, limit);
+    if (take > 0) st.pocket[id] = take;
+  }
+  reconcilePocketAndStorage(game);
 }
 
 export function getPocketUsage(game) {
@@ -486,8 +438,8 @@ export function receiveToPocket(game, itemId, qty = 1) {
   return check;
 }
 
-// 查找玩家附近是否有已建储物设施（储物箱/大仓/枢纽/宗门大殿/篝火）
-export function isPlayerNearStorage(game, maxDistTiles = 28) {
+// 查找玩家附近是否有已建储物设施（储物箱/大仓/枢纽/宗门大殿/民居）
+export function isPlayerNearStorage(game, maxDistTiles = 7) {
   const st = ensureCoreOverhaulState(game);
   if (st && st.pouchTier >= 3) return { ok: true, remote: true, distTiles: 0 };
   const p = game?.player;
@@ -497,29 +449,104 @@ export function isPlayerNearStorage(game, maxDistTiles = 28) {
   const pty = p.y / TILE_SIZE;
   const sx = Number.isFinite(w.spawnX) ? w.spawnX : 44;
   const sy = Number.isFinite(w.spawnY) ? w.spawnY : 44;
-  let best = Math.hypot(ptx - sx, pty - sy);
+  let best = w === game?.worlds?.surface ? Math.hypot(ptx - sx - 0.5, pty - sy - 0.5) : Infinity;
   const checkTile = (t) => {
     const b = t?.building;
     if (!b || b.blueprint || b.hostile) return;
-    if (STORAGE_BUILDING_CAP[b.id] || b.id === 'campfire' || b.id === 'waystone') {
-      const d = Math.hypot(ptx - t.x, pty - t.y);
+    if (STORAGE_BUILDING_CAP[b.id]) {
+      const d = Math.hypot(ptx - t.x - 0.5, pty - t.y - 0.5);
       if (d < best) best = d;
     }
   };
   if (typeof World.forEachBuildingTile === 'function' && w._buildingCoords) {
     World.forEachBuildingTile(w, checkTile);
-  }
-  return { ok: best <= maxDistTiles, remote: false, distTiles: Math.round(best) };
+  } else if (w.tiles) World.forEachLoadedTile(w, checkTile);
+  return { ok: best <= maxDistTiles, remote: false, distTiles: Number.isFinite(best) ? Math.ceil(best) : null };
 }
+
+// 行囊与宗门共用总账。野外消耗只可从行囊扣除，避免扣仓后又从同一槽反复使用。
+export function accessibleUnits(game, id) {
+  const n = Math.max(0, Math.floor(Number(game?.inv?.[id]) || 0));
+  if (!n || !game?.coreOverhaul || isWeightlessItem(id) || (game._devInfiniteQiAmmo && id === 'ammo') ||
+      isPlayerNearStorage(game).ok) return n;
+  return Math.min(n, game.coreOverhaul.pocket?.[id] || 0);
+}
+
+export function settleFieldSpend(game, id, before, carried) {
+  const n = Math.max(0, Math.floor(Number(game?.inv?.[id]) || 0));
+  if (!game?.coreOverhaul || isWeightlessItem(id) || before <= n) return;
+  const st = game.coreOverhaul;
+  const keep = Math.max(0, carried - (before - n));
+  if (keep) st.pocket[id] = keep;
+  else delete st.pocket[id];
+  if (n > keep) st.stored[id] = n - keep;
+  else delete st.stored[id];
+}
+
+export function consumeFieldUnits(game, id, qty) {
+  if (!Number.isSafeInteger(qty) || qty < 1 || accessibleUnits(game, id) < qty) return false;
+  if (game._devInfiniteQiAmmo && id === 'ammo') return true;
+  if (game.coreOverhaul && !isWeightlessItem(id) && !isPlayerNearStorage(game).ok) {
+    const pocket = game.coreOverhaul.pocket;
+    pocket[id] -= qty;
+    if (pocket[id] <= 0) delete pocket[id];
+  }
+  game.inv[id] -= qty;
+  return true;
+}
+
+// 产线与自动投料只动仓库，保留门主身上的最后一份口粮与弹药。
+export function storedUnits(game, id) {
+  const total = Math.floor(Number(game?.inv?.[id]) || 0);
+  return Math.max(0, total - (game?.coreOverhaul?.pocket?.[id] || 0));
+}
+
+export function payFieldCost(game, cost) {
+  if (isPlayerNearStorage(game).ok) return game.consumeCost(cost);
+  const items = Object.entries(cost || {});
+  if (items.some(([id, n]) => !Number.isSafeInteger(n) || n < 1 || accessibleUnits(game, id) < n)) return false;
+  for (const [id, n] of items) consumeFieldUnits(game, id, n);
+  game.syncBackpack?.();
+  return true;
+}
+
+export function storageRoom(game) {
+  const wh = getWarehouseCapacity(game);
+  return Math.max(0, wh.maxUnits - wh.usedUnits);
+}
+
+export function moveCargo(game, { itemId, direction, qty }) {
+  if (!Object.hasOwn(ITEMS, itemId) || isWeightlessItem(itemId) || !Number.isSafeInteger(qty) ||
+      qty < 1 || !['to_warehouse', 'to_pocket'].includes(direction)) return { ok: false, reason: 'invalid_item' };
+  const near = isPlayerNearStorage(game);
+  if (!near.ok) return { ok: false, reason: 'too_far' };
+  reconcilePocketAndStorage(game);
+  const { pocket, stored } = ensureCoreOverhaulState(game);
+  const deposit = direction === 'to_warehouse';
+  const [from, to] = deposit ? [pocket, stored] : [stored, pocket];
+  const count = Math.min(qty, from[itemId] || 0);
+  if (!count) return { ok: false, reason: 'empty' };
+  const cap = deposit ? null : canPocketAccept(game, itemId, count);
+  const move = deposit ? Math.min(count, storageRoom(game)) : cap.acceptedQty;
+  if (!move) return { ok: false, reason: deposit ? 'warehouse_full' : cap.reason };
+  from[itemId] -= move;
+  if (!from[itemId]) delete from[itemId];
+  to[itemId] = (to[itemId] || 0) + move;
+  return { ok: true, moved: move, left: count - move };
+}
+
+registerNetCommand('pouch:move', { actorLocal: true, executeHost: moveCargo });
+registerNetCommand('pouch:upgrade', { actorLocal: true, executeHost: game => upgradePouchTier(game) });
+registerNetCommand('pouch:deposit', { actorLocal: true, executeHost: game => depositPocketToWarehouse(game) });
 
 // 一键归仓（Quick-Stack）：将个人行囊中的大宗建材、矿产、灵材与盈余作物移入宗门仓库
 export function depositPocketToWarehouse(game, opts = {}) {
   if (!game?.inv) return { ok: false, movedUnits: 0, movedTypes: 0, reason: 'no_game' };
   const keepEssentials = opts.keepEssentials !== false;
-  const near = isPlayerNearStorage(game, opts.maxDistTiles ?? 32);
+  const near = isPlayerNearStorage(game, opts.maxDistTiles ?? 7);
   if (!near.ok && !opts.force) {
     if (!opts.silent) {
-      game.toast?.(`距离储物箱/宗门仓库过远 (${near.distTiles} 格)，请回宗门或就地建【原木储物箱】再归仓！`, 'warn');
+      game.toast?.(`请在营地或储物设施 7 格内归仓。远征时可就地建原木储物箱。`, 'warn');
     }
     return { ok: false, movedUnits: 0, movedTypes: 0, reason: 'too_far', distTiles: near.distTiles };
   }
@@ -537,7 +564,7 @@ export function depositPocketToWarehouse(game, opts = {}) {
 
   let movedUnits = 0;
   let movedTypes = 0;
-  const keepCats = new Set(['pill', 'scroll', 'ammo', 'boss']);
+  const keepCats = new Set(['pill', 'scroll', 'med', 'boss']);
   for (const [id, rawQty] of Object.entries(st.pocket)) {
     if (freeWh <= 0) break;
     if (isWeightlessItem(id)) continue;
@@ -548,6 +575,7 @@ export function depositPocketToWarehouse(game, opts = {}) {
     let keep = 0;
     if (keepEssentials && def) {
       if (keepCats.has(def.cat)) keep = qty;
+      else if (id === 'ammo' || id === 'tranq_dart') keep = Math.min(qty, id === 'ammo' ? 36 : 6);
       else if (def.cat === 'food' && (def.hunger || 0) >= 15) keep = Math.min(qty, 4);
       else if (def.cat === 'seed') keep = Math.min(qty, 8);
     }
@@ -580,6 +608,20 @@ export function depositPocketToWarehouse(game, opts = {}) {
   return { ok: false, movedUnits: 0, movedTypes: 0, reason: 'nothing_to_move' };
 }
 
+// 旧档的精选兽皮优先使用，不足部分用牧场剥取的兽皮，合并扣料而不改变原有商品与批次 ID。
+export function getPouchUpgradeCost(game, next = POUCH_TIERS[getPouchDef(game).tier + 1]) {
+  const cost = { ...next?.cost };
+  if (cost.leather) {
+    const owned = Math.max(0, Math.floor(Number(game.inv?.leather) || 0));
+    if (owned < cost.leather) {
+      cost.beast_leather = cost.leather - owned;
+      if (owned) cost.leather = owned;
+      else delete cost.leather;
+    }
+  }
+  return cost;
+}
+
 // 升级个人储物袋（粗布行囊 → 灵丝储物袋 → 玄纹乾坤囊 → 太虚须弥戒）
 export function upgradePouchTier(game, opts = {}) {
   const st = ensureCoreOverhaulState(game);
@@ -588,15 +630,16 @@ export function upgradePouchTier(game, opts = {}) {
     if (!opts.silent) game.toast?.('已拥有最高阶【太虚须弥戒】！', 'info');
     return { ok: false, reason: 'max_tier' };
   }
-  if (!game.canAffordCost?.(next.cost)) {
-    const miss = Object.entries(next.cost || {})
+  const cost = getPouchUpgradeCost(game, next);
+  if (!game.canAffordCost?.(cost)) {
+    const miss = Object.entries(cost)
       .filter(([k, v]) => (game.inv?.[k] || 0) < v)
       .map(([k, v]) => `${ITEMS[k]?.name || k} ${Math.floor(game.inv?.[k] || 0)}/${v}`)
       .join('、');
     if (!opts.silent) game.toast?.(`升级【${next.name}】材料不足：缺 ${miss}`, 'warn');
     return { ok: false, reason: 'insufficient_cost', missing: miss };
   }
-  game.consumeCost(next.cost);
+  if (!game.consumeCost(cost)) return { ok: false, reason: 'insufficient_cost' };
   st.pouchTier = next.tier;
   st.stats.pouchUpgrades = (st.stats.pouchUpgrades || 0) + 1;
   reconcilePocketAndStorage(game);
@@ -613,21 +656,20 @@ export function upgradePouchTier(game, opts = {}) {
 }
 
 // 门人搬运工拾取玩家满包留在地面的物理掉落物，直接搬入宗门仓库！
-export function tryDiscipleHaulGroundDrop(game, d, dt) {
-  if (!game || !d || d.role === 'soldier' || d.drafted || d.hp <= 0) return false;
+export function tryDiscipleHaulGroundDrop(game, d, dt, walkTo) {
+  if (!game || !d || d.role === 'soldier' || d.drafted || d.hp <= 0 || d._haulCarrying) return false;
   if (game.activeLayer !== 'surface' || !Array.isArray(game.lootDrops) || game.lootDrops.length === 0) return false;
-  const wh = getWarehouseCapacity(game);
-  if (wh.usedUnits >= wh.maxUnits) return false;
+  if ((d._haulRetryAt || 0) > (game.elapsed || 0)) return false;
 
   // 寻找地面停留超过 2.5 秒、非纯视觉、距离门人 <= 260px 的掉落物
   let best = null;
   let bestDist = 260;
   for (const drop of game.lootDrops) {
-    if (!drop || drop.settled || drop.visualOnly || drop.magnetizing) continue;
-    if ((drop.age || 0) < 2.5) continue;
+    if (!drop || drop.settled || drop.collected || drop.visualOnly || drop.magnetizing) continue;
+    if ((drop.age || 0) < Math.max(2.5, drop.pickupDelay || 0)) continue;
     if (drop.layer && drop.layer !== 'surface') continue;
     if (isWeightlessItem(drop.itemId)) continue;
-    if (drop._claimedBy && drop._claimedBy !== d.id) continue;
+    if (drop._claimedBy && drop._claimedBy !== d.id && (drop._claimUntil || 0) > drop.age) continue;
     const dist = Math.hypot(drop.x - d.x, drop.y - d.y);
     if (dist < bestDist) {
       bestDist = dist;
@@ -635,24 +677,24 @@ export function tryDiscipleHaulGroundDrop(game, d, dt) {
     }
   }
   if (!best) return false;
+  const space = storageRoom(game);
+  if (!space) { d._haulRetryAt = (game.elapsed || 0) + 2; return false; }
   best._claimedBy = d.id;
+  best._claimUntil = best.age + 1;
 
   if (bestDist <= 28) {
-    const space = Math.max(0, wh.maxUnits - wh.usedUnits);
-    const take = Math.min(Math.max(1, Math.floor(best.qty || 1)), space);
-    if (take <= 0) {
-      delete best._claimedBy;
-      return false;
-    }
-    const st = ensureCoreOverhaulState(game);
-    if (typeof game.addItem === 'function') game.addItem(best.itemId, take);
-    else if (game.inv) game.inv[best.itemId] = (game.inv[best.itemId] || 0) + take;
-    // 门人搬运直接归入 stored（不占玩家个人口袋！）
-    const invNow = Math.max(0, Math.floor(Number(game.inv?.[best.itemId]) || 0));
-    const pQty = Math.min(invNow, Math.floor(Number(st.pocket[best.itemId]) || 0));
-    st.stored[best.itemId] = Math.max(0, invNow - pQty);
-    st.stats.hauledDrops = (st.stats.hauledDrops || 0) + take;
-
+    const take = Math.min(Math.floor(best.qty || 0), space, 24);
+    if (take <= 0) return false;
+    const w = game.worlds?.surface;
+    const dest = { x: ((w?.spawnX ?? 44) + 0.5) * TILE_SIZE, y: ((w?.spawnY ?? 44) + 0.5) * TILE_SIZE };
+    let distance = Math.hypot(dest.x - d.x, dest.y - d.y);
+    if (w?._buildingCoords) World.forEachBuildingTile(w, t => {
+      const b = t?.building;
+      if (!b || b.blueprint || b.hostile || !STORAGE_BUILDING_CAP[b.id]) return;
+      const x = (t.x + 0.5) * TILE_SIZE, y = (t.y + 0.5) * TILE_SIZE;
+      const reach = Math.hypot(x - d.x, y - d.y);
+      if (reach < distance) { distance = reach; dest.x = x; dest.y = y; }
+    });
     if (take >= best.qty) {
       best.settled = true;
       const idx = game.lootDrops.indexOf(best);
@@ -661,20 +703,42 @@ export function tryDiscipleHaulGroundDrop(game, d, dt) {
       best.qty -= take;
       delete best._claimedBy;
     }
-    const name = ITEMS[best.itemId]?.name || best.name || best.itemId;
-    game.spawnFloat?.(d.x, d.y - 22, `搬运归仓 +${take} ${name}`, '#7dd3fc');
+    d._haulCarrying = { itemId: best.itemId, qty: take, destX: dest.x, destY: dest.y };
+    if (distance <= TILE_SIZE * 2) deliverCarriedGoods(game, d);
     d.stateText = '搬运归仓';
     return true;
   }
+  if (!walkTo) return false;
+  const prevX = d.x, prevY = d.y;
+  walkTo(game, game.worlds.surface, d, best.x, best.y, Math.min(bestDist, (d.speed || 95) * dt));
+  d._haulStuck = Math.hypot(d.x - prevX, d.y - prevY) < dt * 3 ? (d._haulStuck || 0) + dt : 0;
+  if (d._haulStuck > 1.2) {
+    d._haulRetryAt = (game.elapsed || 0) + 5;
+    d._haulStuck = 0;
+    delete best._claimedBy;
+    return false;
+  }
+  d.stateText = '拾取物资';
+  return true;
+}
 
-  // 走向掉落物
-  const ang = Math.atan2(best.y - d.y, best.x - d.x);
-  const spd = (d.speed || 95) * 1.05;
-  d.x += Math.cos(ang) * spd * dt;
-  d.y += Math.sin(ang) * spd * dt;
-  d.facing = ang;
-  d.walkAnim = (d.walkAnim || 0) + dt * 9;
-  d.stateText = '搬运地物';
+// 到库和途中满仓分别处理，绝不丢弃尚未交付的部分。
+export function deliverCarriedGoods(game, d) {
+  const cargo = d._haulCarrying;
+  if (!cargo || !Number.isSafeInteger(cargo.qty) || cargo.qty < 1 || !Object.hasOwn(ITEMS, cargo.itemId)) {
+    d._haulCarrying = null;
+    return false;
+  }
+  const take = Math.min(cargo.qty, storageRoom(game));
+  if (take <= 0) return false;
+  if (game.addItem) game.addItem(cargo.itemId, take);
+  else game.inv[cargo.itemId] = (game.inv[cargo.itemId] || 0) + take;
+  cargo.qty -= take;
+  const st = ensureCoreOverhaulState(game);
+  st.stats.hauledDrops = (st.stats.hauledDrops || 0) + take;
+  game.spawnFloat?.(d.x, d.y - 22, `入库 +${take} ${ITEMS[cargo.itemId].name}`, '#7dd3fc');
+  if (cargo.qty > 0) return false;
+  d._haulCarrying = null;
   return true;
 }
 
@@ -1046,9 +1110,10 @@ export function serializeCoreOverhaul(game) {
 }
 
 export function hydrateCoreOverhaul(game, saved) {
+  game.coreOverhaul = null;
   const st = ensureCoreOverhaulState(game);
   if (!saved || typeof saved !== 'object') {
-    reconcilePocketAndStorage(game);
+    packStartingSupplies(game);
     return st;
   }
   st.pouchTier = Number.isInteger(saved.pouchTier)

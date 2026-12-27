@@ -15,7 +15,7 @@ import * as Megastructures from './megastructures.js';
 import * as Farming from './farming.js';
 import * as FarmEconomy from './farmEconomy.js';
 import { getDiscipleInspirationModifiers } from './colonyZones.js';
-import { getFactoryLubricantMultiplier } from './coreOverhaul.js';
+import { getFactoryLubricantMultiplier, storageRoom, storedUnits } from './coreOverhaul.js';
 import * as CoreRegistry from './coreRegistry.js';
 
 export const DIR_DX = [0, 1, 0, -1]; // 0:N 1:E 2:S 3:W
@@ -1140,7 +1140,7 @@ function nextRecipe(b, p) {
 function canStart(game, p, rec) {
   if (!rec) return false;
   for (const [id, count] of Object.entries(rec.inputs)) {
-    const stock = p.feedMode === 'belt' ? 0 : Number(game.inv?.[id] || 0);
+    const stock = p.feedMode === 'belt' ? 0 : storedUnits(game, id);
     if (!(stock + (p.inputBins[id] || 0) >= count)) return false;
   }
   return true;
@@ -1293,17 +1293,21 @@ function commitTarget(game, port, cargo, count = 1) {
   recordBeltMove(game);
 }
 
+function factoryRoom(game) {
+  return game.coreOverhaul ? storageRoom(game) : Infinity;
+}
+
 function flushOutput(game, world, b, outTile, dir, dt) {
   const p = b.production;
   const cargo = p.readyOutput;
   const port = reserveTarget(game, world, outTile, cargo.item, dir);
-  if (!port || (port.kind === 'belt' && port.tile.beltItem)) {
+  const count = port?.kind === 'storage' ? Math.min(cargo.count, factoryRoom(game)) : 1;
+  if (!port || count === 0 || (port.kind === 'belt' && port.tile.beltItem)) {
     p.blockedSeconds += dt;
     b.workProgress = 1;
     b.opStatus = p.blockedSeconds + 1e-9 >= 1 ? 'jammed' : 'running';
     return false;
   }
-  const count = port.kind === 'storage' ? cargo.count : 1;
   const drained = count === cargo.count;
   if (drained) setOutput(b, null);
   else cargo.count -= count;
@@ -1328,8 +1332,11 @@ function stepBelts(game, world, belts, dt) {
   if (!canIndustrialRun(game) || !belts.length) return;
   const delta = dt * 1.65 * game.power.industryRatio;
   const pending = new Map(), waiting = new Map(), claimed = new Set(), moves = [];
+  // 先预留本批输送带共用的库位，避免多条皮带在同一帧抢占最后一格。
+  let freeStorage;
   const reserve = (source, port) => {
-    if (port.kind !== 'storage') claimed.add(port.tile);
+    if (port.kind === 'storage') freeStorage -= 1;
+    else claimed.add(port.tile);
     moves.push({ source, port, cargo: source.beltItem });
     pending.delete(source);
   };
@@ -1350,6 +1357,7 @@ function stepBelts(game, world, belts, dt) {
       const d = choices[index];
       const port = reserveTarget(game, world, getTile(world, tile.x + DIR_DX[d], tile.y + DIR_DY[d]), cargo.item, d);
       if (!port || claimed.has(port.tile)) continue;
+      if (port.kind === 'storage' && (freeStorage ??= factoryRoom(game)) <= 0) continue;
       port.next = (index + 1) % choices.length;
       ports.push(port);
     }
@@ -1451,6 +1459,7 @@ export function updateFactory(game, dt, snapshot = null) {
     b.workProgress = Math.min(1, b.timer / 28);
     b.opStatus = 'running';
     if (b.timer >= 28) {
+      if (factoryRoom(game) < 1) { b.timer = 28; b.opStatus = 'jammed'; continue; }
       b.timer = 0;
       b.workProgress = 0;
       _grantItem(game, 'pill_qi', 1);
@@ -1499,7 +1508,7 @@ export function updateFactory(game, dt, snapshot = null) {
           ? [{ itemId: 'rice', qty: 2 }, { itemId: 'peach_fruit', qty: 1 }]
           : [{ itemId: 'lingzhi', qty: 1 }];
         for (const cand of candidates) {
-          if ((game.inv?.[cand.itemId] || 0) >= cand.qty) {
+          if (storedUnits(game, cand.itemId) >= cand.qty) {
             // 优先消耗已验证自产农田库存，保证自产作物酿制/烘干稳定输出 source: 'crafted'
             let spent = FarmEconomy.consumeLedgerStock(game, cand.itemId, cand.qty, { source: 'farm' });
             if (!spent?.ok) {
@@ -1532,6 +1541,7 @@ export function updateFactory(game, dt, snapshot = null) {
         b.workProgress = Math.max(0, Math.min(1, b.timer / cycle));
         b.opStatus = 'running';
         if (b.timer >= cycle) {
+          if (factoryRoom(game) < 1) { b.timer = cycle; b.opStatus = 'jammed'; continue; }
           const outQuality = b._inputQuality || 'normal';
           const outSource = b._fromMarket ? 'market' : 'crafted';
           b.inputItem = null;
@@ -1727,7 +1737,7 @@ export function updateFactory(game, dt, snapshot = null) {
       if (!p.activeJob && p.feedMode !== 'belt') {
         b.idleTimer = (b.idleTimer || 0) + dt;
         if (p.feedMode === 'warehouse' || b.idleTimer >= 1.2) {
-          const ore = AUTO_SMELT_PRIORITY.find(id => game.inv?.[id] >= 1);
+          const ore = AUTO_SMELT_PRIORITY.find(id => storedUnits(game, id) >= 1);
           if (ore) {
             game.inv[ore] -= 1;
             startSmelt(game, b, ore);
@@ -2655,6 +2665,12 @@ function updateLogisticsDrones(game, world, droneHubs, powerRatio, dt, armories)
       d.waitTimer = 0.6;
     } else {
       const qty = d.carryCount;
+      const manifest = cargoManifest(d);
+      if (!manifest.alreadyCredited && manifest.count > factoryRoom(game)) {
+        // 保留舱单和交付编号，下帧有空位再卸货。
+        d.state = 'to_hub';
+        continue;
+      }
       if (settleDrone(game, d, d.carryIndustrial ? 'drone_industry' : 'drone_crop', armory)) {
         const hub = getTile(world, d.hubTx, d.hubTy)?.building;
         if (hub) noteHandoff(game, hub, qty);

@@ -1,3 +1,5 @@
+import { drydockSprite } from './portArt.js';
+import { treeSprite } from './landscapeArt.js';
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
 import { TILE_SIZE, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, TECHS, getBuildingFootprint } from './config.js';
 import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
@@ -2012,7 +2014,7 @@ export class PixelRenderer {
           const isShroom = typeof rType === 'string' && /shroom|mush/i.test(rType);
           const rSpr = rType === 'spirit_ore'
             ? (this.sprites.props[`spirit_ore_${animFrame4}`] || this.sprites.props.spirit_ore)
-            : (this.sprites.props[rType] || (isShroom ? this.sprites.props.wild_shroom : null));
+            : (treeSprite(this.sprites.props, rType, tx, ty) || (isShroom ? this.sprites.props.wild_shroom : null));
 
           if (rType === 'spirit_ore') {
             const spPulse = 0.45 + 0.55 * Math.sin(elapsed * 3.5 + tx + ty);
@@ -2025,7 +2027,7 @@ export class PixelRenderer {
             // v3.3.1 跨格 44×58 古松 / 40×58 墨竹以格子底部中心为锚点向上自然探出 + 接地接触阴影与日照斜影！
             const isTallProp = rType === 'bamboo' || rType === 'pine' || rType === 'tree' || rType === 'spirit_tree'
               || rType === 'blossom_tree' || rType === 'giant_glow_shroom' || rType === 'obsidian_spire'
-              || rType === 'frost_pine' || rType === 'palm_tree';
+              || rType === 'frost_pine' || rType === 'palm_tree' || rType === 'fungus_tree' || rType === 'oak';
             if (aoSprites.tree_ao) {
               if (isTallProp) {
                 ctx.drawImage(aoSprites.tree_ao, px - 1, py + 21, 34, 14);
@@ -2151,7 +2153,10 @@ export class PixelRenderer {
               ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
               lightSources.push({ x: px + 16, y: py + 16, r: 62, color: `rgba(${neonCol},0.14)` });
             }
-            if (shSpr) ctx.drawImage(shSpr, px, py, TILE_SIZE, TILE_SIZE);
+            if (shSpr) {
+              ctx.drawImage(shSpr, px, py, TILE_SIZE, TILE_SIZE);
+              if (shSpr._emissiveCanvas) this._enqueueEmissive(shSpr, px, py, TILE_SIZE, TILE_SIZE, 1);
+            }
 
             // v3.1 室内货架仅在极近或鼠标悬停时轻显极简短签，告别文字汤！
             if (isUnlooted && this._shouldShowWorldLabel(game, px + 16, py + 16, { nearTiles: 3.2, hoverTiles: 2.2 })) {
@@ -2313,6 +2318,13 @@ export class PixelRenderer {
             let bSpr = null;
             if (b.id === 'campfire') {
               bSpr = this.sprites.buildings[`campfire_${animFrame4}`] || this.sprites.buildings.campfire_0;
+            } else if (b.id === 'surface_shipyard' || b.id === 'solar_bagua') {
+              const frame = b.id === 'surface_shipyard' ? (poweredOn ? animFrame4 : 0) : animFrame2;
+              const hangar = game.starportIndustry;
+              if (b.id === 'surface_shipyard' && hangar?.fleet?.length) {
+                bSpr = drydockSprite(hangar.activeDrydockBlueprint, frame);
+              }
+              bSpr ||= this.sprites.buildings[b.id + '_' + frame] || this.sprites.buildings[b.id];
             } else if (b.id === 'wind_gen') {
               bSpr = this.sprites.buildings[`wind_gen_${windFrame4}`] || this.sprites.buildings.wind_gen;
             } else if (b.id === 'tesla_turret') {
@@ -5132,7 +5144,7 @@ export class PixelRenderer {
       const angle = Number.isFinite(ft.angle) ? ft.angle : (dir * prog * prog * 1.48); // 0° -> 85° 重力加速倾倒！
       const fadeA = prog > 0.76 ? Math.max(0, (1 - prog) / 0.24) : 1;
       const rType = ft.type || ft.kind || ft.resourceType || 'pine';
-      const spr = this.sprites.props?.[rType] || this.sprites.props?.pine;
+      const spr = treeSprite(this.sprites.props, rType, ft.tx ?? Math.floor(fx / TILE_SIZE), ft.ty ?? Math.floor((fy - 8) / TILE_SIZE)) || this.sprites.props?.pine;
 
       // 1) 树根残桩 / 切口竹桩（倾倒瞬间保留新鲜木心/竹节断面）
       ctx.globalAlpha = fadeA * 0.92;

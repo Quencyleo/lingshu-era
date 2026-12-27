@@ -1,3 +1,4 @@
+import { accessibleUnits, consumeFieldUnits } from './coreOverhaul.js';
 // 《灵枢纪元：万象宗门》v3.0 深度生存核心 ② —— 废墟拆解 × 枪械法宝多槽改装 × 真实声波潜行传播
 // 零脆性依赖纯模拟模块，100% 兼容 Schema v5 严校验、弹药严格守恒与 v2.8/v2.9 旧档无缝迁移。
 
@@ -13,21 +14,21 @@ const MAX_INVESTIGATIONS = 40;
 
 export const WEAPON_MOD_DEFS = Object.freeze({
   mod_silencer: Object.freeze({
-    id: 'mod_silencer', name: '符文消音器', icon: '🔇', slot: 'muzzle',
+    id: 'mod_silencer', name: '符文消音器', icon: '', slot: 'muzzle',
     itemId: 'mod_silencer', altItemIds: Object.freeze(['weapon_mod_silencer', 'silencer']),
     compatTypes: Object.freeze(['ranged', 'melee', 'magic']),
     noiseMult: 0.25,
     desc: '枪口/剑鞘安装消音器：射击与出招声波半径大幅降低 75%，极易潜行清理废墟尸群而不惊动街区。',
   }),
   mod_ext_mag: Object.freeze({
-    id: 'mod_ext_mag', name: '扩容灵能弹匣', icon: '📦', slot: 'magazine',
+    id: 'mod_ext_mag', name: '扩容灵能弹匣', icon: '', slot: 'magazine',
     itemId: 'mod_ext_mag', altItemIds: Object.freeze(['mod_extended_mag', 'weapon_mod_ext_mag', 'extended_mag']),
     compatTypes: Object.freeze(['ranged']),
     magMult: 1.60,
     desc: '加装双排扩容弹匣：枪械弹匣容量提升 60%（步枪 10→16 发，左轮 6→10 发），减少交火换弹频次。',
   }),
   mod_qi_barrel: Object.freeze({
-    id: 'mod_qi_barrel', name: '灵能加速管', icon: '⚡', slot: 'barrel',
+    id: 'mod_qi_barrel', name: '灵能加速管', icon: '', slot: 'barrel',
     itemId: 'mod_accel_barrel', altItemIds: Object.freeze(['mod_qi_barrel', 'weapon_mod_qi_barrel', 'qi_barrel']),
     compatTypes: Object.freeze(['ranged', 'magic']),
     projSpeedMult: 1.30,
@@ -35,14 +36,14 @@ export const WEAPON_MOD_DEFS = Object.freeze({
     desc: '电磁符文加速管：投射物与飞剑飞行速度 +30%、威力 +8%，大幅压缩远程命中提前量。',
   }),
   mod_rune_sight: Object.freeze({
-    id: 'mod_rune_sight', name: '符文灵目瞄具', icon: '🎯', slot: 'optic',
+    id: 'mod_rune_sight', name: '符文灵目瞄具', icon: '', slot: 'optic',
     itemId: 'mod_rune_scope', altItemIds: Object.freeze(['mod_rune_sight', 'weapon_mod_rune_sight', 'rune_sight']),
     compatTypes: Object.freeze(['ranged', 'magic', 'melee']),
     critBonus: 0.18,
     desc: '灵识锁定符文瞄具：武器暴击率直接提升 +18%（遵循 92% 总上限）。',
   }),
   mod_spirit_tassel: Object.freeze({
-    id: 'mod_spirit_tassel', name: '聚灵剑穗', icon: '🎐', slot: 'charm',
+    id: 'mod_spirit_tassel', name: '聚灵剑穗', icon: '', slot: 'charm',
     itemId: 'mod_qi_tassel', altItemIds: Object.freeze(['mod_spirit_tassel', 'weapon_mod_spirit_tassel', 'spirit_tassel']),
     compatTypes: Object.freeze(['melee', 'magic', 'ranged']),
     qiOnHit: 4,
@@ -238,16 +239,16 @@ export function reloadWeapon(game, weaponId = null) {
   const cur = Math.min(cap, Math.max(0, Math.floor(Number(st.magazines[wid]) || 0)));
   const need = cap - cur;
   if (need <= 0) return { ok: true, weaponId: wid, loaded: cur, capacity: cap, added: 0 };
-  const invAmmo = Math.max(0, Math.floor(Number(game.inv?.ammo) || 0));
+  const invAmmo = accessibleUnits(game, 'ammo');
   if (invAmmo <= 0) return { ok: false, reason: 'no_ammo', loaded: cur, capacity: cap };
   const take = Math.min(need, invAmmo);
-  game.inv.ammo = invAmmo - take;
+  consumeFieldUnits(game, 'ammo', take);
   st.magazines[wid] = cur + take;
   const aMods = getAnatomyModifiers(game);
   const effReloadSec = Number((spec.reloadSec / Math.max(0.45, aMods.reloadSpeedMult || 1.0)).toFixed(2));
   if (game.player) {
     game.player.atkCd = Math.max(game.player.atkCd || 0, Math.min(0.65, effReloadSec * 0.45));
-    game.spawnFloat?.(game.player.x, game.player.y - 24, `🔄 换弹 ${st.magazines[wid]}/${cap}`, '#fbbf24');
+    game.spawnFloat?.(game.player.x, game.player.y - 24, `换弹 ${st.magazines[wid]}/${cap}`, '#fbbf24');
   }
   game.audio?.play?.('disassemble_clink');
   return { ok: true, weaponId: wid, loaded: st.magazines[wid], capacity: cap, added: take, reloadSec: effReloadSec };
@@ -259,9 +260,9 @@ export function consumeMagazineRound(game, weaponId, ammoCost = 1) {
   if (!game) return { ok: false, reason: 'no_game' };
   const spec = MAGAZINE_SPECS[weaponId];
   if (!spec) {
-    const have = Math.max(0, Math.floor(Number(game.inv?.ammo) || 0));
+    const have = accessibleUnits(game, 'ammo');
     if (have < cost) return { ok: false, reason: 'no_ammo', have, need: cost };
-    game.inv.ammo = have - cost;
+    consumeFieldUnits(game, 'ammo', cost);
     return { ok: true, reloaded: false, remainingInv: game.inv.ammo };
   }
 
@@ -270,18 +271,18 @@ export function consumeMagazineRound(game, weaponId, ammoCost = 1) {
   let loaded = Math.min(cap, Math.max(0, Math.floor(Number(st.magazines[weaponId]) || 0)));
   let reloaded = false;
   if (loaded < cost) {
-    const invAmmo = Math.max(0, Math.floor(Number(game.inv?.ammo) || 0));
+    const invAmmo = accessibleUnits(game, 'ammo');
     if (loaded + invAmmo < cost) {
       return { ok: false, reason: 'no_ammo', loaded, invAmmo, need: cost };
     }
     const take = Math.min(cap - loaded, invAmmo);
-    game.inv.ammo = invAmmo - take;
+    consumeFieldUnits(game, 'ammo', take);
     loaded += take;
     reloaded = true;
   }
   loaded -= cost;
   st.magazines[weaponId] = loaded;
-  return { ok: true, reloaded, loaded, capacity: cap, remainingInv: Math.max(0, Math.floor(Number(game.inv?.ammo) || 0)) };
+  return { ok: true, reloaded, loaded, capacity: cap, remainingInv: accessibleUnits(game, 'ammo') };
 }
 
 function resolveModId(rawId) {
@@ -343,7 +344,7 @@ export function installWeaponMod(game, weaponId, rawModId, opts = null) {
   st.modsByEquip[weaponId] = curList;
   unlockScavengeSystem(game);
   game.audio?.play?.('disassemble_clink');
-  game.toast?.(`🔧 已为【${wepDef.name}】加装【${modDef.name}】！`, 'good');
+  game.toast?.(`已为【${wepDef.name}】加装【${modDef.name}】！`, 'good');
   return { ok: true, weaponId, modId, mods: [...curList], usedItemId };
 }
 
@@ -600,9 +601,9 @@ export function disassembleTarget(game, target, opts = null) {
   game.audio?.play?.('disassemble_clink');
   game.spawnParticles?.(wx, wy, '#38bdf8', 10);
   if (floatParts.length > 0) {
-    game.spawnFloat?.(wx, wy - 16, `🔧 拆解：${floatParts.join(' ')}`, '#38f9d7');
+    game.spawnFloat?.(wx, wy - 16, `拆解：${floatParts.join(' ')}`, '#38f9d7');
   }
-  game.toast?.(`🔧 完成拆解【${spec.label}】：${floatParts.join('、')}`, 'good');
+  game.toast?.(`完成拆解【${spec.label}】：${floatParts.join('、')}`, 'good');
   return { ok: true, recipeKey, sourceKey, gained, noiseRadius: effNoiseRadius };
 }
 
@@ -726,7 +727,7 @@ export function emitSoundWave(game, x, y, radius, source = 'unknown', opts = nul
           };
           alertedCount += 1;
           if (!en.aggro) {
-            game.spawnFloat?.(en.x, en.y - 18, '❓ 循声探查', color);
+            game.spawnFloat?.(en.x, en.y - 18, '循声探查', color);
           }
         }
       }
@@ -753,7 +754,7 @@ export function emitSound(game, payload) {
 export function triggerDecoyNoise(game, x, y, kind = 'generator') {
   const radius = kind === 'generator' ? 480 : 320;
   game.audio?.play?.('disassemble_clink');
-  game.toast?.('📢 已启动声波诱饵装置，附近敌群正循声前往调查！', 'info');
+  game.toast?.('已启动声波诱饵装置，附近敌群正循声前往调查！', 'info');
   return emitSoundWave(game, x, y, radius, kind, { color: '#c084fc' });
 }
 

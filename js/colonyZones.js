@@ -17,6 +17,7 @@ import {
 } from './config.js';
 import * as WorldMod from './world.js';
 import { discipleSeed } from './farming.js';
+import { storedUnits } from './coreOverhaul.js';
 import { consumeLedgerStock } from './farmEconomy.js';
 import {
   getStockpilePriority,
@@ -869,7 +870,8 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
       const zonePriority = getStockpilePriority(game, zone.id);
       for (let dIdx = 0; dIdx < game.lootDrops.length; dIdx++) {
         const drop = game.lootDrops[dIdx];
-        if (!drop || drop.collected || !drop.itemId) continue;
+        if (!drop || drop.collected || drop.visualOnly || drop.settled || drop.magnetizing || !drop.itemId) continue;
+        if ((drop.age || 0) < (drop.pickupDelay || 0) || (drop._claimedBy && drop._claimUntil > drop.age)) continue;
         if (drop.layer && drop.layer !== 'surface') continue;
         if (!isItemAllowedInStockpile(zone, drop.itemId)) continue;
         const dtx = Math.floor((Number(drop.x) || 0) / TILE_SIZE);
@@ -887,6 +889,7 @@ export function getNextZoneTaskForDisciple(game, disciple, opts = {}) {
           zonePriority,
           reserveKey: makeTaskTargetKey('haul', dtx, dty, dropKey),
           itemId: drop.itemId,
+          dropId: drop.id,
           qty: Math.max(1, Math.floor(Number(drop.qty) || 1)),
           fromX: Number(drop.x) || destX,
           fromY: Number(drop.y) || destY,
@@ -1085,7 +1088,7 @@ export function getDiscipleInspirationModifiers(d) {
 function tryFeedDiscipleFromStock(game, d) {
   if (!game?.inv || typeof game.inv !== 'object') return false;
   for (const itemId of EDIBLE_FOOD_ORDER) {
-    const have = Math.floor(Number(game.inv[itemId]) || 0);
+    const have = storedUnits(game, itemId);
     if (have > 0 && consumeLedgerStock(game, itemId, 1).ok) {
       d.needs.hunger = clamp(d.needs.hunger + (itemId === 'spirit_meal' ? ITEMS.spirit_meal.hunger : 48), 0, 100);
       d.hunger = d.needs.hunger;

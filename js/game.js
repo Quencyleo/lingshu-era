@@ -6,6 +6,7 @@ import {
 } from './config.js';
 import * as Config from './config.js';
 import { PixelSpriteBank } from './sprites.js';
+import { createMountainScroll } from './mountainScroll.js';
 import { SoundEngine } from './audio.js';
 import { PixelRenderer } from './renderer.js';
 import { createSurfaceWorld, createCavernWorld, createSiegeWorld, getBiomeName } from './world.js';
@@ -550,6 +551,7 @@ export class LingShuGame {
     this.applyA11ySettings();
     this._initGpuRenderer();
     this._checkExistingSave();
+    this._setupTitleArt();
     this._initTitlePreview();
     this._tryUrlAutoJoin();
 
@@ -770,7 +772,49 @@ export class LingShuGame {
     }
   }
 
+  _setupTitleArt() {
+    const title = document.getElementById('titleOverlay');
+    if (!title) return;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'title-preview-switch';
+    toggle.textContent = '庭院实景';
+    toggle.addEventListener('click', () => {
+      this._showCourtyard = !this._showCourtyard;
+      this._initTitlePreview();
+      toggle.textContent = this._showCourtyard ? '山门月夜' : '庭院实景';
+    });
+    title.querySelector('.live-preview-badge')?.replaceWith(toggle);
+    const badge = title.querySelector('.title-badge');
+    if (badge) badge.textContent = '太初';
+    for (const [id, label] of Object.entries({
+      btnRevealSetup: '开宗立派', btnOpenCoopTitle: '邀友同行', btnContinueSave: '再续仙途',
+      btnOpenSaveCenterTitle: '读取存档', btnWatchIntro: '重温序章',
+    })) {
+      const btn = document.getElementById(id);
+      if (btn) btn.textContent = label;
+    }
+    const menu = document.getElementById('titleMainMenu');
+    menu?.prepend(document.getElementById('btnContinueSave'));
+    menu?.addEventListener('keydown', e => {
+      if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      const options = [...menu.querySelectorAll('button:not(.hidden):enabled')];
+      const active = options.indexOf(e.target);
+      if (active < 0) return;
+      e.preventDefault();
+      options[(active + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length]?.focus();
+    });
+  }
+
   _initTitlePreview() {
+    if (!this._showCourtyard) {
+      try {
+        this.previewGame = { paint: createMountainScroll() };
+        return;
+      } catch (err) {
+        console.warn('山门画卷暂不可用，切换庭院实景', err);
+      }
+    }
     try {
       const world = createSurfaceWorld(2026);
       const sx = world.spawnX;
@@ -1007,7 +1051,7 @@ export class LingShuGame {
     if (slot.type === 'item') {
       const def = ITEMS[slot.id];
       if (!def) return null;
-      const qty = Math.floor(this.inv?.[slot.id] || 0);
+      const qty = CoreOverhaul.accessibleUnits(this, slot.id);
       return {
         iconKey: slot.id,
         icon: def.icon || '物',
@@ -1677,6 +1721,7 @@ export class LingShuGame {
     this.settlements = JSON.parse(JSON.stringify(INITIAL_SETTLEMENTS));
     this.settlements[0].name = sectName;
     this.cosmos = null;
+    this.starportIndustry = null;
     ensureCosmicState(this);
     this.chosenOrigin = origin;
 
@@ -1975,7 +2020,7 @@ export class LingShuGame {
     WorldDepthAndAi.ensureWorldDepthState(this);
     this.coreOverhaul = null;
     CoreOverhaul.ensureCoreOverhaulState(this);
-    CoreOverhaul.reconcilePocketAndStorage(this);
+    CoreOverhaul.packStartingSupplies(this);
     this.projectiles = [];
     this.effects = [];
     this.particles = [];
@@ -2484,6 +2529,12 @@ export class LingShuGame {
     return this.activePolicies.includes(id);
   }
 
+  unloadOrbitalFreight(cargo) {
+    Entities.spawnLootBurst(this, this.player.x, this.player.y, cargo, {
+      layer: this.activeLayer, skipBlessingDouble: true, pickupDelay: 1.6,
+    });
+  }
+
   addItem(id, amt, opts = null) {
     const prev = Math.floor(this.inv[id] || 0);
     if (opts?.ranchLoot) {
@@ -2515,7 +2566,11 @@ export class LingShuGame {
   canAffordBuilding(bId) {
     if (bId === '__demolish__' || this._devFreeBuild) return true;
     const def = BUILDINGS[bId];
-    return def ? this.canAffordCost(def.cost) : false;
+    if (!def) return false;
+    if (this.controlMode === 'colony' && this.disciples?.some(d => d.hp > 0 && d.role === 'worker')) {
+      return this.canAffordCost(def.cost);
+    }
+    return Object.entries(def.cost || {}).every(([id, n]) => CoreOverhaul.accessibleUnits(this, id) >= n);
   }
 
   consumeCost(cost) {
@@ -3825,16 +3880,6 @@ export class LingShuGame {
       return true;
     }
     if (choiceId === 'extract') {
-      // 离开前将地上未拾取完的战利品安全归入宗门大库，绝不丢弃一分战果
-      if (Array.isArray(this.lootDrops)) {
-        for (let i = this.lootDrops.length - 1; i >= 0; i--) {
-          const d = this.lootDrops[i];
-          if (d && d.layer === 'siege' && !d.settled && !d.visualOnly) {
-            d.settled = true;
-            this.addItem(d.itemId, d.qty, { toWarehouse: true });
-          }
-        }
-      }
       this.exitSiege(true, sw.captureResult || { ok: true });
       return true;
     }
@@ -3900,6 +3945,7 @@ export class LingShuGame {
     const w = this.worlds.surface;
     this.player.x = this.preSiegePos?.x ?? (w.spawnX * TILE_SIZE);
     this.player.y = this.preSiegePos?.y ?? (w.spawnY * TILE_SIZE);
+    Entities.returnGroundCargo(this, this.player, this.activeLayer, d => d.layer === 'siege');
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
     this.telegraphs = [];
@@ -3964,6 +4010,22 @@ export class LingShuGame {
   }
 
   useConsumable(id) {
+    const total = Math.floor(this.inv?.[id] || 0);
+    const available = CoreOverhaul.accessibleUnits(this, id);
+    if (total > 0 && available < 1) {
+      this.toast?.(`【${ITEMS[id]?.name || id}】存放在宗门。靠近库房取出后才能随身使用。`, 'warn');
+      return false;
+    }
+    if (total === 0 || CoreOverhaul.isPlayerNearStorage(this).ok) return this._useAvailableConsumable(id);
+    // 各专用物品沿用原有权威扣账与失败回滚。远行时只对实际扣除的份额重排分账。
+    try {
+      return this._useAvailableConsumable(id);
+    } finally {
+      CoreOverhaul.settleFieldSpend(this, id, total, available);
+    }
+  }
+
+  _useAvailableConsumable(id) {
     const regUse = CoreRegistry.triggerRegisteredItemUse(this, id);
     if (regUse.handled) {
       if (regUse.ok) {
@@ -5362,13 +5424,15 @@ export class LingShuGame {
         return;
       }
     }
-    if (!freeBuild && !this.consumeCost(def.cost)) {
-      this.toast('建造材料不足！', 'warn');
+    const hasWorkers = this.disciples.some(d => d.hp > 0 && d.role === 'worker');
+    const fieldBuild = this.controlMode !== 'colony' || !hasWorkers;
+    if (!freeBuild && !(fieldBuild ? CoreOverhaul.payFieldCost(this, def.cost) : this.consumeCost(def.cost))) {
+      this.toast(fieldBuild && !CoreOverhaul.isPlayerNearStorage(this).ok
+        ? '随身材料不足。请回仓取材，或指派门人按蓝图施工。' : '建造材料不足。', 'warn');
       return;
     }
 
     const hpMult = (def.cat === 'defense' && this.hasTech('fortification')) ? 1.5 : 1.0;
-    const hasWorkers = this.disciples.some(d => d.hp > 0 && d.role === 'worker');
     const asBlueprint = !freeBuild && this.controlMode === 'colony' && hasWorkers && def.id !== 'belt' && def.id !== 'stone_floor';
     const bldData = {
       id: def.id,
@@ -5384,7 +5448,11 @@ export class LingShuGame {
       const placedByWorld = World.placeMultiTileBuilding(world, tx, ty, def.id, bldData);
       if (!placedByWorld || placedByWorld.ok === false || !tile.building) {
         // 放置失败时原子退还一次建造材料并立即返回，严禁落入手动覆盖写回！
-        if (!freeBuild) this._refundCost(def.cost);
+        if (!freeBuild) {
+          if (fieldBuild && !CoreOverhaul.isPlayerNearStorage(this).ok) {
+            for (const [id, n] of Object.entries(def.cost || {})) CoreOverhaul.receiveToPocket(this, id, n);
+          } else this._refundCost(def.cost);
+        }
         this.toast(placedByWorld?.reason || '此处空间受阻或无法落基，建造已取消并退还材料！', 'warn');
         this.ui?.updateHud?.();
         return;
@@ -5833,12 +5901,11 @@ export class LingShuGame {
         return;
       }
       if (!tile.crop) {
-        if ((this.inv[slot.id] || 0) < 1) {
-          this.toast(`没有【${seedDef?.name || slot.id}】了，按 [E] 更换种子或前往青云灵市采购！`, 'warn');
+        if (!CoreOverhaul.consumeFieldUnits(this, slot.id, 1)) {
+          this.toast(`随身没有【${seedDef?.name || slot.id}】，靠近库房领取或前往灵市采购。`, 'warn');
           this.syncBackpack();
           return;
         }
-        this.inv[slot.id] -= 1;
         if (Math.floor(this.inv[slot.id] || 0) <= 0) this.syncBackpack();
         const cdef = CROPS[seedDef.crop] || CROPS.rice;
         tile.crop = { id: seedDef.crop, growth: 0, maxGrowth: cdef.growTime };
@@ -7510,23 +7577,7 @@ export class LingShuGame {
   }
 
   buildSavePayload() {
-    // P1-02：存档序列化前原子结清地上尚未自动拾取的真实爆装掉落（幂等零重复），确保开箱后立刻存读档 100% 不丢奖！
-    try {
-      if (typeof Entities.flushUncollectedLootDrops === 'function') {
-        Entities.flushUncollectedLootDrops(this);
-      } else if (Array.isArray(this.lootDrops) && this.lootDrops.length > 0) {
-        for (let i = this.lootDrops.length - 1; i >= 0; i--) {
-          const d = this.lootDrops[i];
-          if (!d) { this.lootDrops.splice(i, 1); continue; }
-          if (!d.visualOnly && !d.settled) {
-            d.settled = true;
-            const qty = Math.max(1, Math.floor(Number(d.qty || d.count || 1)));
-            if (typeof d.itemId === 'string' && Object.hasOwn(ITEMS, d.itemId)) this.addItem(d.itemId, qty);
-            this.lootDrops.splice(i, 1);
-          }
-        }
-      }
-    } catch (_) {}
+    // 未拾取货物随扩展存档原地保存。快照不可改变玩家、地面或仓库的库存。
     const safeLayer = this.activeLayer === 'cavern' ? 'cavern' : 'surface';
     const inSiege = this.activeLayer === 'siege';
     const savePlayer = inSiege && this.preSiegePos
@@ -11011,8 +11062,14 @@ export class LingShuGame {
     this.lastTime = now;
 
     if (!this.running && this.previewGame) {
-      // 标题界面实时像素宗门昼夜微缩画卷（镜头轻偏右，把右侧 68%+ 完整留给宗门灯火与灵兽流萤！）
       const pg = this.previewGame;
+      if (pg.paint) {
+        this._syncGpuCanvasVisibility(true);
+        const t0 = performance.now();
+        if (pg.paint(this.renderer, rawDt, this.a11y?.lowFx)) this._recordFrameMetrics(now, performance.now() - t0);
+        return;
+      }
+      // 标题界面实时像素宗门昼夜微缩画卷（镜头轻偏右，把右侧 68%+ 完整留给宗门灯火与灵兽流萤！）
       pg.elapsed += rawDt;
       pg.timeOfDay = 17.6 + Math.sin(pg.elapsed * 0.14) * 2.2;
       pg.camera.x = pg.centerX - 68 + Math.cos(pg.elapsed * 0.20) * 125;

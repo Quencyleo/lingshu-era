@@ -1,3 +1,7 @@
+import { registerCommandArt } from './insigniaArt.js';
+import { registerOrbitArt } from './orbitArt.js';
+import { registerPortArt } from './portArt.js';
+import { registerLandscapeArt } from './landscapeArt.js';
 // 《灵枢纪元》v6.0.0 Milestone 2B —— 2x 高密像素（64×64 ~ 128×152）2.5D 立体建筑、动态自动化、分层林木与植物级作物引擎
 // 彻底终结“格子上贴张纸”与放大模糊感：
 //   · 所有立式机械与房屋采用 64×88 / 64×96 / 128×152 离屏高密画布，带 drawW / drawH 向上自然探出格子顶部 12~18px！
@@ -374,100 +378,10 @@ export function registerHdSprites(bank) {
     disc(ctx, 30, 41, 2, 2, '#ffffff');
   });
 
-  // 1G) 128×152 -> 64×76 (2×2 多格) 宋韵飞檐宗门巨仓 (grand_warehouse — 青石高台、朱漆木柱、重檐青瓦、敞门可见货箱粮袋与暖灯！)
-  bank.buildings.grand_warehouse = makeHdCanvas(128, 152, 64, 76, (ctx) => {
-    // 宽阔青石须弥台基 + 正面三级石阶
-    r(ctx, 6, 120, 116, 26, '#3f464d');
-    r(ctx, 8, 122, 112, 5, '#828c94');
-    r(ctx, 8, 127, 112, 16, '#576069');
-    r(ctx, 48, 126, 32, 20, '#6e7780');
-    for (let sy = 128; sy <= 142; sy += 5) r(ctx, 50, sy, 28, 3, '#9aa3ab');
-
-    // 白粉厚墙与四根宋制朱砂立柱
-    r(ctx, 14, 66, 100, 56, '#cfc8ba');
-    r(ctx, 16, 68, 96, 52, '#e3ddd0');
-    for (const px0 of [16, 40, 82, 106]) {
-      r(ctx, px0, 64, 6, 58, '#6e211f');
-      r(ctx, px0 + 1, 64, 3, 58, '#96302d');
-    }
-
-    // 中央双开大仓门（半敞露出内部堆积如山的木箱、麻袋与铜锭！）
-    r(ctx, 47, 74, 34, 48, '#1c1512');
-    // 仓内木箱与粮袋细节
-    r(ctx, 50, 98, 13, 13, '#9a5b25');
-    r(ctx, 51, 99, 11, 4, '#d4945e');
-    r(ctx, 64, 101, 13, 11, '#b59e7a');
-    r(ctx, 56, 87, 14, 12, '#b45309');
-    r(ctx, 58, 88, 10, 4, '#fbbf24');
-    // 左右厚木门扇 + 鎏金门钉
-    r(ctx, 46, 74, 8, 48, '#5c3419');
-    r(ctx, 74, 74, 8, 48, '#5c3419');
-    for (let dy = 80; dy <= 112; dy += 8) {
-      r(ctx, 50, dy, 2, 2, '#facc15');
-      r(ctx, 76, dy, 2, 2, '#facc15');
-    }
-    // 两侧透气木格花窗 + 檐下双暖灯笼
-    for (const wx of [24, 90]) {
-      r(ctx, wx, 80, 12, 16, '#4a3222');
-      r(ctx, wx + 2, 82, 8, 12, '#d99b52');
-      r(ctx, wx + 5, 82, 2, 12, '#4a3222');
-      r(ctx, wx + 2, 87, 8, 2, '#4a3222');
-    }
-    for (const lx of [37, 91]) {
-      r(ctx, lx, 68, 5, 7, '#dc2626');
-      r(ctx, lx + 1, 69, 3, 5, '#fde047');
-    }
-
-    // 宏伟宋韵歇山青绿琉璃瓦大屋顶（带纵向瓦垄、正脊吻兽与飞檐翘角！）
-    for (let ry = 0; ry < 46; ry++) {
-      const expand = Math.floor(ry * 0.72);
-      const w = 64 + expand * 2;
-      const x0 = 64 - Math.floor(w / 2);
-      const y = 22 + ry;
-      const baseCol = ry < 6 ? '#2d3b3e' : (ry % 6 === 0 ? '#364f52' : '#46696c');
-      r(ctx, x0, y, w, 1, baseCol);
-      // 纵向筒瓦纹理
-      for (let tx = x0 + 4; tx < x0 + w - 4; tx += 7) {
-        r(ctx, tx, y, 3, 1, '#5c8588');
-      }
-    }
-    // 正脊与两端鸱吻翘角 + 牌匾「万象巨仓」金匾
-    r(ctx, 28, 18, 72, 6, '#273336');
-    r(ctx, 30, 19, 68, 3, '#c8a464');
-    r(ctx, 24, 14, 5, 8, '#d4a652');
-    r(ctx, 99, 14, 5, 8, '#d4a652');
-    r(ctx, 50, 58, 28, 10, '#1e1b18');
-    r(ctx, 52, 60, 24, 6, '#d4a652');
-  });
-
-  // 1H) 64×90 -> 32×45 宋韵白墙青瓦弟子居 (bed_house) & 64×88 -> 32×44 三足青铜丹鼎炉 (alchemy_stove)
-  bank.buildings.bed_house = makeHdCanvas(64, 90, 32, 45, (ctx) => {
-    r(ctx, 6, 72, 52, 15, '#4b5259');
-    r(ctx, 8, 73, 48, 3, '#88929b');
-    // 白粉山墙 + 檀木柱框 + 暖光纸格窗
-    r(ctx, 10, 40, 44, 33, '#dfd9cc');
-    r(ctx, 10, 40, 4, 33, '#5c3a21');
-    r(ctx, 50, 40, 4, 33, '#5c3a21');
-    r(ctx, 26, 48, 12, 25, '#6b3e23');
-    r(ctx, 28, 50, 8, 21, '#8c5230');
-    // 暖黄窗棂透光
-    r(ctx, 15, 49, 9, 11, '#5c3a21');
-    r(ctx, 16, 50, 7, 9, '#f59e0b');
-    r(ctx, 17, 51, 5, 7, '#fef08a');
-    r(ctx, 40, 49, 9, 11, '#5c3a21');
-    r(ctx, 41, 50, 7, 9, '#f59e0b');
-    r(ctx, 42, 51, 5, 7, '#fef08a');
-    // 立体青瓦坡顶与飞檐
-    for (let ry = 0; ry < 26; ry++) {
-      const w = 32 + Math.floor(ry * 1.15);
-      const x0 = 32 - Math.floor(w / 2);
-      const y = 16 + ry;
-      r(ctx, x0, y, w, 1, ry % 5 === 0 ? '#32454a' : '#48636a');
-      for (let tx = x0 + 3; tx < x0 + w - 3; tx += 6) r(ctx, tx, y, 2, 1, '#62838c');
-    }
-    r(ctx, 15, 13, 34, 4, '#273538');
-    r(ctx, 17, 14, 30, 2, '#c8a464');
-  });
+  // 仓储、弟子居与航天工业共用建筑原画。
+  registerPortArt(bank);
+  registerOrbitArt(bank);
+  registerCommandArt(bank);
 
   bank.buildings.alchemy_stove = makeHdCanvas(64, 88, 32, 44, (ctx) => {
     drawPlinth64(ctx, 70, 50, 14);
@@ -500,26 +414,7 @@ export function registerHdSprites(bank) {
     disc(ctx, 35, 7, 2.5, 2.5, '#5eead4');
   });
 
-  // 1I) 64×78 -> 32×39 八卦晶硅光伏阵 (solar_bagua) & 64×100 -> 32×50 太虚聚变反应堆 (spirit_reactor_0..3)
-  bank.buildings.solar_bagua = makeHdCanvas(64, 78, 32, 39, (ctx) => {
-    drawPlinth64(ctx, 62, 48, 12);
-    r(ctx, 28, 48, 8, 15, '#475569');
-    // 倾斜八角深蓝单晶硅阵列板 + 银栅线与高光反光带
-    for (let y = 14; y < 52; y++) {
-      const cut = y < 22 ? (22 - y) : (y > 43 ? (y - 43) : 0);
-      r(ctx, 7 + cut, y, 50 - cut * 2, 1, '#b45309');
-      if (y >= 16 && y < 50) {
-        r(ctx, 9 + cut, y, 46 - cut * 2, 1, '#1e3a8a');
-      }
-    }
-    for (let gx = 16; gx <= 48; gx += 8) r(ctx, gx, 17, 1, 32, '#60a5fa');
-    for (let gy = 22; gy <= 44; gy += 7) r(ctx, 11, gy, 42, 1, '#60a5fa');
-    // 斜向镜面高光与中央太极灵核
-    for (let d = 0; d < 18; d++) r(ctx, 14 + d, 18 + d, 4, 2, '#93c5fd');
-    disc(ctx, 32, 33, 6, 5, '#eab308');
-    disc(ctx, 32, 33, 3.5, 3, '#38f9d7');
-  });
-
+  // 聚变堆的备用贴图
   for (let f = 0; f < 4; f++) {
     bank.buildings[`spirit_reactor_${f}`] = makeHdCanvas(64, 100, 32, 50, (ctx) => {
       drawPlinth64(ctx, 82, 56, 15);
@@ -548,153 +443,8 @@ export function registerHdSprites(bank) {
   bank.buildings.spirit_reactor = bank.buildings.spirit_reactor_0;
 
   // =========================================================================
-  // 2. 96×128 -> 48×64 跨格高密体积树冠林木（盘根树干 + 5层明暗叶片簇，彻底告别模糊团块！）
-  // =========================================================================
-  const buildVolumetricTree = (opts) => makeHdCanvas(96, 128, 48, 64, (ctx) => {
-    const { trunkBase, trunkHi, trunkDk, leafBase, leafHi, leafSun, leafShadow, blossomCol, snowTop } = opts;
-    // 盘根抓地树根与主干纹理
-    r(ctx, 41, 72, 14, 48, trunkDk);
-    r(ctx, 43, 72, 10, 47, trunkBase);
-    r(ctx, 44, 74, 4, 43, trunkHi);
-    // 左右张开抓地树根
-    r(ctx, 34, 114, 9, 6, trunkDk);
-    r(ctx, 36, 115, 7, 4, trunkBase);
-    r(ctx, 53, 114, 10, 6, trunkDk);
-    r(ctx, 54, 115, 7, 4, trunkBase);
-    // 分叉侧枝
-    r(ctx, 31, 68, 12, 5, trunkDk);
-    r(ctx, 53, 64, 12, 5, trunkBase);
-    // 树皮节疤
-    r(ctx, 47, 92, 3, 5, trunkDk);
-    r(ctx, 44, 103, 2, 4, trunkDk);
-
-    // 后层深暗体积底冠
-    const clusters = [
-      [48, 56, 33, 24],
-      [27, 64, 20, 16],
-      [69, 62, 20, 16],
-      [34, 40, 22, 18],
-      [62, 42, 21, 17],
-      [48, 26, 20, 16],
-    ];
-    for (const [cx, cy, rx, ry] of clusters) {
-      disc(ctx, cx, cy + 4, rx, ry, leafShadow);
-    }
-    for (const [cx, cy, rx, ry] of clusters) {
-      disc(ctx, cx, cy, rx - 2, ry - 2, leafBase);
-    }
-    // 受光上缘高光叶片簇（刻画细密像素叶片锯齿质感！）
-    for (const [cx, cy, rx, ry] of clusters) {
-      disc(ctx, cx - 2, cy - 4, rx * 0.68, ry * 0.60, leafHi);
-      disc(ctx, cx - 4, cy - 7, rx * 0.38, ry * 0.34, leafSun);
-      // 边缘细碎像素叶片点缀
-      for (let a = 0; a < 10; a++) {
-        const ang = a * 0.63 + cx * 0.1;
-        const lx = cx + Math.cos(ang) * (rx - 2);
-        const ly = cy + Math.sin(ang) * (ry - 2);
-        r(ctx, lx, ly, 3, 2, Math.sin(ang) < 0 ? leafHi : leafShadow);
-      }
-    }
-    if (snowTop) {
-      for (const [cx, cy, rx, ry] of clusters) {
-        disc(ctx, cx - 1, cy - ry * 0.45, rx * 0.62, ry * 0.32, '#e2e8f0');
-        disc(ctx, cx - 2, cy - ry * 0.52, rx * 0.42, ry * 0.20, '#ffffff');
-      }
-    }
-    if (blossomCol) {
-      for (let i = 0; i < 28; i++) {
-        const bx = 20 + ((i * 23) % 56);
-        const by = 18 + ((i * 17) % 54);
-        r(ctx, bx, by, 3, 3, blossomCol);
-        r(ctx, bx + 1, by, 1, 1, '#ffffff');
-      }
-    }
-  });
-
-  // 苍劲多层松树 (pine / frost_pine)
-  const buildHdPine = (frost = false) => makeHdCanvas(92, 128, 46, 64, (ctx) => {
-    r(ctx, 41, 78, 10, 44, '#3b2314');
-    r(ctx, 43, 78, 6, 43, '#5c3720');
-    r(ctx, 44, 80, 2, 40, '#7c4d2f');
-    r(ctx, 36, 117, 7, 5, '#3b2314');
-    r(ctx, 49, 117, 7, 5, '#3b2314');
-    // 四层宝塔形苍松针叶冠
-    const tiers = [
-      [46, 82, 34, 13],
-      [46, 63, 29, 13],
-      [46, 45, 23, 12],
-      [46, 28, 16, 12],
-      [46, 15, 9, 9],
-    ];
-    for (const [cx, cy, rx, ry] of tiers) {
-      disc(ctx, cx, cy + 3, rx, ry, frost ? '#1e3a4c' : '#17332b');
-      disc(ctx, cx, cy, rx - 2, ry - 1, frost ? '#2c586e' : '#264f42');
-      disc(ctx, cx - 2, cy - 3, rx * 0.68, ry * 0.58, frost ? '#48829e' : '#3a7561');
-      if (frost) {
-        disc(ctx, cx - 1, cy - 4, rx * 0.56, ry * 0.36, '#e2e8f0');
-        disc(ctx, cx - 2, cy - 5, rx * 0.34, ry * 0.22, '#ffffff');
-      } else {
-        disc(ctx, cx - 3, cy - 4, rx * 0.36, ry * 0.32, '#579c80');
-      }
-    }
-  });
-
-  // 潇洒高节翠竹簇 (bamboo: 88×124 -> 44×62，3竿错落有致竹节+潇湘竹叶簇)
-  const hdBamboo = makeHdCanvas(88, 124, 44, 62, (ctx) => {
-    const stalks = [
-      { x: 32, lean: -0.05, top: 22, w: 5 },
-      { x: 44, lean: 0.02, top: 12, w: 6 },
-      { x: 55, lean: 0.07, top: 28, w: 5 },
-    ];
-    for (const st of stalks) {
-      for (let y = st.top; y < 118; y++) {
-        const sx = Math.round(st.x + (118 - y) * st.lean);
-        const isNode = (y % 13) === 0;
-        if (isNode) {
-          r(ctx, sx - 1, y, st.w + 2, 2, '#1f4732');
-          r(ctx, sx, y - 1, st.w, 1, '#a7f3d0');
-        } else {
-          r(ctx, sx, y, st.w, 1, '#2d6a4f');
-          r(ctx, sx + 1, y, Math.max(1, st.w - 3), 1, '#52b788');
-          r(ctx, sx + 1, y, 1, 1, '#95d5b2');
-        }
-      }
-    }
-    // 错落有致的潇湘竹叶披拂羽簇
-    const leafClusters = [
-      [44, 18, 18, 10], [28, 30, 16, 9], [60, 34, 16, 9],
-      [35, 48, 17, 9], [54, 52, 16, 8], [25, 64, 13, 7], [62, 68, 13, 7],
-    ];
-    for (const [cx, cy, rx, ry] of leafClusters) {
-      disc(ctx, cx, cy + 2, rx, ry, '#1b4332');
-      disc(ctx, cx, cy, rx - 2, ry - 1, '#40916c');
-      disc(ctx, cx - 2, cy - 2, rx * 0.6, ry * 0.55, '#74c69d');
-      // 细尖竹叶斜锋
-      for (let k = -2; k <= 2; k++) {
-        r(ctx, cx + k * 5, cy + ry - 1, 2, 5, '#2d6a4f');
-        r(ctx, cx + k * 5 - 1, cy + ry + 1, 2, 4, '#52b788');
-      }
-    }
-  });
-
-  bank.props.pine = buildHdPine(false);
-  bank.props.frost_pine = buildHdPine(true);
-  bank.props.bamboo = hdBamboo;
-  bank.props.tree = buildVolumetricTree({
-    trunkBase: '#6b4428', trunkHi: '#8f5e3b', trunkDk: '#3d2514',
-    leafShadow: '#1b3b2b', leafBase: '#2d6245', leafHi: '#498c64', leafSun: '#74b888',
-  });
-  bank.props.oak = bank.props.tree;
-  bank.props.spirit_tree = buildVolumetricTree({
-    trunkBase: '#5b4636', trunkHi: '#826752', trunkDk: '#33261d',
-    leafShadow: '#133b48', leafBase: '#1d6b78', leafHi: '#2ec4b6', leafSun: '#99f6e4',
-    blossomCol: '#fef08a',
-  });
-  bank.props.blossom_tree = buildVolumetricTree({
-    trunkBase: '#593728', trunkHi: '#7d503d', trunkDk: '#361f16',
-    leafShadow: '#6b2847', leafBase: '#ad4973', leafHi: '#e879a6', leafSun: '#fbcfe8',
-    blossomCol: '#fff1f2',
-  });
+  // 2. 山野木本与采集物
+  if (bank.props) registerLandscapeArt(bank);
 
   // =========================================================================
   // 3. 64×64 -> 32×32 高清植物级四阶段灵田作物（告别色块，每株作物根茎叶穗清晰可辨！）
@@ -795,95 +545,6 @@ export function registerHdSprites(bank) {
   for (const [cropId, cDef] of Object.entries(CROPS || {})) {
     buildBotanicalCropStages(cropId, cDef);
   }
-
-  // =========================================================================
-  // 4. v6.0.0 Milestone 6: 192×216 -> 96×108 (3×3) 地表航天与行星级立体巨构贴图
-  // =========================================================================
-  // 4A) 星舰建造干船坞 (surface_shipyard)：重型玄钢船坞基台 + 两侧龙门吊架 + 船坞中央清晰可见停泊在建的青金星际战舰舰体！
-  for (let f = 0; f < 4; f++) {
-    bank.buildings[`surface_shipyard_${f}`] = makeHdCanvas(192, 216, 96, 108, (ctx) => {
-      // 3×3 厚重金属船坞甲板地基
-      r(ctx, 8, 56, 176, 152, '#0f172a');
-      r(ctx, 12, 60, 168, 140, '#1e293b');
-      r(ctx, 12, 194, 168, 12, '#090d16');
-      // 黄黑警示甲板导引边线
-      for (let sx = 16; sx < 172; sx += 16) {
-        r(ctx, sx, 62, 8, 4, '#eab308');
-        r(ctx, sx, 190, 8, 4, '#eab308');
-      }
-      // 中央深凹干船坞泊槽 + 电磁支撑龙骨托架
-      r(ctx, 30, 74, 132, 108, '#090e1a');
-      for (let gx = 42; gx <= 146; gx += 26) {
-        r(ctx, gx, 76, 6, 104, '#334155');
-      }
-      // 泊槽内清晰可见的流线型青金星际战舰（舰尾双推进器 + 装甲主船身 + 双翼脉冲炮 + 发光舰桥！）
-      r(ctx, 34, 118, 14, 20, '#0284c7');
-      r(ctx, 30, 122, 8, 12, f % 2 === 0 ? '#38f9d7' : '#ffffff');
-      // 战舰双翼
-      r(ctx, 64, 92, 46, 72, '#0f766e');
-      r(ctx, 70, 96, 38, 64, '#14b8a6');
-      // 主舰身与金色脊线
-      r(ctx, 44, 110, 106, 36, '#1e293b');
-      r(ctx, 48, 114, 102, 28, '#0284c7');
-      r(ctx, 56, 123, 96, 10, '#67e8f9');
-      r(ctx, 60, 126, 92, 4, '#facc15');
-      // 锐利破空舰首
-      r(ctx, 148, 120, 14, 16, '#38bdf8');
-      r(ctx, 158, 124, 8, 8, '#fef08a');
-      // 跨越船坞上空的双柱重型天车龙门吊架 + 移动焊接电弧火花
-      r(ctx, 20, 22, 12, 168, '#475569');
-      r(ctx, 22, 24, 5, 164, '#94a3b8');
-      r(ctx, 160, 22, 12, 168, '#475569');
-      r(ctx, 162, 24, 5, 164, '#94a3b8');
-      // 顶部横梁桁架
-      r(ctx, 16, 20, 160, 14, '#334155');
-      r(ctx, 18, 22, 156, 5, '#eab308');
-      const craneX = 56 + f * 22;
-      r(ctx, craneX, 34, 16, 24, '#f59e0b');
-      r(ctx, craneX + 6, 58, 4, 56, '#38f9d7');
-      disc(ctx, craneX + 8, 116, 6 + (f % 2) * 3, 6, '#fef08a');
-    });
-  }
-  bank.buildings.surface_shipyard = bank.buildings.surface_shipyard_0;
-
-  // 4B) 天梯星港基座 (orbital_elevator_base)：八角电磁锚定基盘 + 直冲苍穹的高能轨道导引光缆塔！
-  bank.buildings.orbital_elevator_base = makeHdCanvas(192, 224, 96, 112, (ctx) => {
-    disc(ctx, 96, 156, 84, 52, '#0f172a');
-    disc(ctx, 96, 150, 78, 46, '#334155');
-    disc(ctx, 96, 146, 64, 38, '#1e293b');
-    // 四角斜向电磁锚固巨臂
-    for (const [ax, ay] of [[26, 118], [150, 118], [26, 174], [150, 174]]) {
-      r(ctx, ax, ay, 18, 24, '#475569');
-      r(ctx, ax + 3, ay + 3, 12, 6, '#eab308');
-    }
-    // 中央通天电磁加速井与直贯天穹的星港缆柱
-    r(ctx, 74, 6, 44, 146, '#1e293b');
-    r(ctx, 80, 4, 32, 146, '#334155');
-    r(ctx, 88, 0, 16, 150, '#06b6d4');
-    r(ctx, 92, 0, 8, 150, '#e0f2fe');
-    for (let ry = 18; ry <= 130; ry += 28) {
-      r(ctx, 68, ry, 56, 7, '#eab308');
-      r(ctx, 72, ry + 2, 48, 3, '#fef08a');
-    }
-  });
-
-  // 4C) 行星戴森受能巨阵 (planetary_dyson_relay)：在地表清晰可见的行星级金青日冕聚能天盘！
-  bank.buildings.planetary_dyson_relay = makeHdCanvas(192, 216, 96, 108, (ctx) => {
-    disc(ctx, 96, 148, 86, 54, '#17130a');
-    disc(ctx, 96, 142, 80, 48, '#78350f');
-    disc(ctx, 96, 138, 70, 42, '#eab308');
-    disc(ctx, 96, 138, 56, 33, '#0f172a');
-    disc(ctx, 96, 138, 38, 22, '#0284c7');
-    disc(ctx, 96, 138, 20, 12, '#38f9d7');
-    disc(ctx, 96, 138, 9, 6, '#ffffff');
-    // 三座环抱聚能金塔与接天戴森金光束
-    for (const [tx, ty] of [[28, 86], [148, 86], [88, 52]]) {
-      r(ctx, tx, ty, 16, 58, '#334155');
-      r(ctx, tx + 3, ty - 6, 10, 12, '#facc15');
-    }
-    r(ctx, 88, 0, 16, 138, 'rgba(250,204,21,0.45)');
-    r(ctx, 93, 0, 6, 138, '#fef08a');
-  });
 
   // =========================================================================
   // 5. v6.2.0 局内画风统一 2× HD 宋风生态地表、河岸桥面、开局采集物、营地建筑与山海灵兽
@@ -1159,60 +820,6 @@ export function registerHdSprites(bank) {
   // 5B) 2× HD 开局采集灌木、灵草与多面矿脉 (64×64 -> 32×32)
   // -------------------------------------------------------------------------
   if (bank.props) {
-    // 鲜红灵果灌木丛 (berry / berry_bush)
-    const hdBerryBush = makeHdCanvas(64, 64, 32, 32, (ctx) => {
-      // 底层荫蔽茂密灌丛
-      disc(ctx, 32, 41, 23, 15, '#174229');
-      disc(ctx, 21, 35, 14, 11, '#205a38');
-      disc(ctx, 43, 36, 14, 11, '#1d5132');
-      disc(ctx, 32, 30, 17, 12, '#2b7447');
-      // 左上暖阳叶团簇 + 细叶锯齿
-      disc(ctx, 24, 26, 11, 8, '#3d945c');
-      disc(ctx, 39, 28, 10, 7, '#348350');
-      disc(ctx, 28, 21, 9, 5.5, '#54b072');
-      r(ctx, 22, 18, 6, 2, '#73ca8c');
-      r(ctx, 13, 31, 4, 2, '#3d945c');
-      r(ctx, 47, 32, 4, 2, '#205a38');
-      // 9 颗圆润光泽朱红灵果（暗蒂+绛红+亮红+高光点）
-      const berries = [[16, 33], [24, 23], [36, 24], [45, 34], [30, 36], [20, 42], [40, 43], [33, 29], [27, 45]];
-      for (const [bx, by] of berries) {
-        r(ctx, bx - 1, by + 3, 6, 2, '#133621');
-        disc(ctx, bx + 2, by + 2, 3.2, 3.0, '#9f1239');
-        disc(ctx, bx + 1.5, by + 1.5, 2.3, 2.1, '#e11d48');
-        r(ctx, bx, by, 2, 2, '#fb7185');
-        r(ctx, bx, by, 1, 1, '#fff1f2');
-      }
-    });
-    bank.props.berry = hdBerryBush;
-    bank.props.berry_bush = hdBerryBush;
-
-    // 野生清灵草丛 (herb / wild_herb)
-    const hdWildHerb = makeHdCanvas(64, 64, 32, 32, (ctx) => {
-      // 根部泥土小簇
-      disc(ctx, 32, 52, 12, 4, '#24473a');
-      // 7 支优雅弧形翡翠灵草叶片
-      strokeLine(ctx, 32, 52, 12, 30, '#16584b', 4);
-      strokeLine(ctx, 32, 52, 52, 31, '#16584b', 4);
-      strokeLine(ctx, 32, 52, 18, 20, '#228c7b', 4);
-      strokeLine(ctx, 32, 52, 46, 21, '#228c7b', 4);
-      strokeLine(ctx, 32, 52, 26, 15, '#35b8a4', 4);
-      strokeLine(ctx, 32, 52, 39, 16, '#35b8a4', 4);
-      strokeLine(ctx, 32, 52, 32, 13, '#57dec9', 4);
-      // 叶片左上高光中脉
-      strokeLine(ctx, 31, 48, 19, 22, '#6ce6d2', 1);
-      strokeLine(ctx, 32, 48, 32, 15, '#a8f7ea', 1);
-      strokeLine(ctx, 33, 48, 45, 23, '#6ce6d2', 1);
-      // 3 朵流金莹白灵草花苞
-      for (const [fx, fy] of [[18, 17], [32, 11], [45, 18]]) {
-        disc(ctx, fx, fy, 4.2, 4.2, '#d97706');
-        disc(ctx, fx, fy - 0.5, 3.0, 3.0, '#facc15');
-        r(ctx, fx - 1, fy - 2, 2, 2, '#fef9c3');
-        r(ctx, fx - 1, fy - 2, 1, 1, '#ffffff');
-      }
-    });
-    bank.props.herb = hdWildHerb;
-    bank.props.wild_herb = hdWildHerb;
-
     // 2.5D 多面凿刻岩石与金属矿脉 (stone / iron_ore / copper_ore / coal)
     const makeHdOre64 = (dark, base, mid, hi, cDark, cMain, cHi) =>
       makeHdCanvas(64, 64, 32, 32, (ctx) => {

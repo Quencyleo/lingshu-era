@@ -121,10 +121,10 @@ function mapVaultFilterGroup(itemId) {
   if (!def) return 'other';
   if (def.cat === 'currency') return 'rare';
   const cat = typeof getItemCategory === 'function' ? getItemCategory(itemId) : (def.cat || '');
-  if (cat === 'material' || def.cat === 'ore' || def.cat === 'mat') return 'raw';
-  if (cat === 'seed' || cat === 'crop' || def.cat === 'seed' || def.cat === 'crop' || def.cat === 'forage') return 'farm';
-  if (cat === 'food' || cat === 'med' || def.cat === 'food' || def.cat === 'dish' || def.cat === 'pill' || def.cat === 'med') return 'alchemy';
-  if (cat === 'combat' || cat === 'tech' || def.cat === 'ammo' || def.cat === 'scroll' || def.cat === 'bionic' || def.cat === 'mod') return 'armory';
+  if (cat === 'ore_material') return 'raw';
+  if (cat === 'seed_crop' || def.cat === 'forage') return 'farm';
+  if (cat === 'consumable') return 'alchemy';
+  if (['weapon_tool', 'industry_war', 'scroll_talisman', 'bionic_vehicle'].includes(cat)) return 'armory';
   return 'rare';
 }
 
@@ -167,67 +167,34 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   if (ui._vcShowEquipStrip === undefined) ui._vcShowEquipStrip = (tab === 'warehouse');
   else if (tab === 'warehouse') ui._vcShowEquipStrip = true;
 
-  // 定向在随身袋与宗门仓之间调拨物资（严格守恒 pocket + stored === inv）
-  const transferBetweenPocketAndWarehouse = (itemId, direction, requestedQty) => {
-    if (!itemId || isCurrencyItem(itemId)) return;
-    const near = CoreOverhaul.isPlayerNearStorage(g, 32);
-    if (!near.ok) {
-      g.toast?.(`距离储物箱或宗门仓库过远 (${near.distTiles} 格)，请返回宗门或就地建【原木储物箱】存取！`, 'warn');
-      return;
+  const nearStorage = CoreOverhaul.isPlayerNearStorage(g);
+  const transferBetweenPocketAndWarehouse = (itemId, direction, qty, quiet = false) => {
+    const res = CoreRegistry.dispatchNetCommand(g, 'pouch:move', { itemId, direction, qty });
+    if (!res.ok) {
+      const messages = {
+        too_far: '请回到营地或靠近储物设施 7 格以内。远征前可先取出补给。',
+        warehouse_full: '宗门仓库已满，建造原木储物箱或宗门巨仓可扩容。',
+        weight_full: '行囊负重已满，先存入一部分物资。',
+        slots_full: '行囊格位已满，先腾出一个格位。',
+        empty: '可用物资已用完。',
+      };
+      g.toast?.(messages[res.reason] || '暂时无法调拨物资。', 'warn');
+      return false;
     }
-    CoreOverhaul.reconcilePocketAndStorage(g);
-    const curPocket = Math.max(0, Math.floor(Number(stCo.pocket[itemId]) || 0));
-    const curStored = Math.max(0, Math.floor(Number(stCo.stored[itemId]) || 0));
-    const qty = Math.max(1, Math.floor(Number(requestedQty) || 1));
-
-    if (direction === 'to_warehouse') {
-      if (curPocket <= 0) { g.toast?.('随身储物袋中无此物品', 'warn'); return; }
-      const liveWh = CoreOverhaul.getWarehouseCapacity(g);
-      const freeWh = Math.max(0, liveWh.maxUnits - liveWh.usedUnits);
-      if (freeWh <= 0) {
-        g.toast?.(`宗门仓柜已满 (${liveWh.usedUnits}/${liveWh.maxUnits})！请营造【原木储物箱】或【宗门巨仓】扩容。`, 'warn');
-        return;
-      }
-      const move = Math.min(qty, curPocket, freeWh);
-      const nextP = curPocket - move;
-      if (nextP > 0) stCo.pocket[itemId] = nextP;
-      else delete stCo.pocket[itemId];
-      stCo.stored[itemId] = curStored + move;
-      CoreOverhaul.reconcilePocketAndStorage(g);
+    g.syncBackpack?.();
+    if (!quiet) {
       g.audio?.play?.('click');
-      g.toast?.(`已将【${ITEMS[itemId]?.name || itemId}】×${move} 存入宗门仓柜`, 'good');
+      g.toast?.(`${ITEMS[itemId]?.name || itemId} ×${res.moved} 已${direction === 'to_warehouse' ? '归仓' : '装入行囊'}`, 'good');
       ui.updateHud?.();
       ui.renderModal?.();
-      return;
     }
-
-    // direction === 'to_pocket'
-    if (curStored <= 0) { g.toast?.('宗门仓柜中暂无此库存', 'warn'); return; }
-    const livePu = CoreOverhaul.getPocketUsage(g);
-    if (curPocket <= 0 && livePu.usedSlots >= livePu.maxSlots) {
-      g.toast?.(`随身储物袋格位已满 (${livePu.usedSlots}/${livePu.maxSlots} 格)！请先归仓部分物资或扩容储物袋。`, 'warn');
-      return;
-    }
-    const freeUnits = Math.max(0, livePu.maxUnits - livePu.usedUnits);
-    if (freeUnits <= 0) {
-      g.toast?.(`随身储物袋负重已满 (${livePu.usedUnits}/${livePu.maxUnits})！`, 'warn');
-      return;
-    }
-    const move = Math.min(qty, curStored, freeUnits);
-    const nextS = curStored - move;
-    if (nextS > 0) stCo.stored[itemId] = nextS;
-    else delete stCo.stored[itemId];
-    stCo.pocket[itemId] = curPocket + move;
-    CoreOverhaul.reconcilePocketAndStorage(g);
-    g.syncBackpack?.();
-    g.audio?.play?.('click');
-    g.toast?.(`已取出【${ITEMS[itemId]?.name || itemId}】×${move} 装入随身储物袋`, 'good');
-    ui.updateHud?.();
-    ui.renderModal?.();
+    return true;
   };
 
   // 将某条目装入 1-0 快捷栏指定槽（或首个空槽）
   const equipItemToHotbar = (entryType, entryId, targetHbIdx = null) => {
+    if (entryType === 'item' && !isCurrencyItem(entryId) && !(stCo.pocket[entryId] > 0) &&
+        !transferBetweenPocketAndWarehouse(entryId, 'to_pocket', 10, true)) return;
     g.syncBackpack?.();
     const bp = Array.isArray(g.backpackSlots) ? g.backpackSlots : [];
     let srcIdx = bp.findIndex(s => s && s.type === entryType && s.id === entryId);
@@ -242,20 +209,6 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     }
     if (dst < 0) dst = (g.activeHotbar >= 0 && g.activeHotbar < 10) ? g.activeHotbar : 9;
     if (srcIdx !== dst) g.swapBackpackSlots?.(srcIdx, dst);
-    if (entryType === 'item' && !isCurrencyItem(entryId) && Math.floor(Number(stCo.pocket[entryId]) || 0) <= 0) {
-      const sQty = Math.floor(Number(stCo.stored[entryId]) || 0);
-      if (sQty > 0) {
-        const livePu = CoreOverhaul.getPocketUsage(g);
-        if (livePu.usedSlots < livePu.maxSlots && livePu.usedUnits < livePu.maxUnits) {
-          const take = Math.min(sQty, 10, livePu.maxUnits - livePu.usedUnits);
-          if (take > 0) {
-            stCo.pocket[entryId] = take;
-            if (sQty - take > 0) stCo.stored[entryId] = sQty - take;
-            else delete stCo.stored[entryId];
-          }
-        }
-      }
-    }
     ui._vcInvSelected = { source: 'hotbar', hbIdx: dst, type: entryType, id: entryId };
     ui._invSwapSourceIdx = null;
     ui.renderHotbar?.();
@@ -272,7 +225,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   topBar.innerHTML = `
     <div class="v6-astro-era-pill">
       <span class="v6-astro-orb"></span>
-      <span>随身行囊与宗门物流总枢 · 灵币 <b class="mono">${getCredits(g).toLocaleString()}</b></span>
+      <span>${nearStorage.remote ? '须弥远程取用' : nearStorage.ok ? '仓库已连接' : '远征中 · 仅可使用行囊'} · 灵币 <b class="mono">${getCredits(g).toLocaleString()}</b></span>
       <button type="button" class="btn-secondary btn-sm" id="vcToggleEquipStrip" style="padding:1px 8px;font-size:10.5px;">
         ${ui._vcShowEquipStrip ? '收起穿戴栏' : '掌门穿戴栏'}
       </button>
@@ -295,7 +248,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     ui.renderModal?.();
   });
   topBar.querySelector('#vcSweepLootBtn')?.addEventListener('click', () => {
-    SandboxFusion.quickStackNearbyLoot?.(g);
+    CoreRegistry.dispatchNetCommand(g, 'pouch:sweep', {});
     CoreOverhaul.reconcilePocketAndStorage(g);
     ui.renderModal?.();
   });
@@ -305,7 +258,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     ui.renderModal?.();
   });
   topBar.querySelector('#vcQuickDepositBtn')?.addEventListener('click', () => {
-    CoreOverhaul.depositPocketToWarehouse(g);
+    CoreRegistry.dispatchNetCommand(g, 'pouch:deposit', {});
     g.syncBackpack?.();
     ui.renderModal?.();
   });
@@ -461,9 +414,10 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   const innerC = 2 * Math.PI * 16;
   const pouchCol = pu.isFull ? '#ef4444' : (pu.ratio >= 0.78 ? '#f59e0b' : '#38f9d7');
   const nextP = pu.nextPouchDef;
-  const canUpPouch = nextP ? canAffordCost(g, nextP.cost) : false;
+  const upgradeCost = CoreOverhaul.getPouchUpgradeCost(g, nextP);
+  const canUpPouch = nextP ? canAffordCost(g, upgradeCost) : false;
   const nextCostTip = nextP
-    ? Object.entries(nextP.cost || {}).map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`).join(' · ')
+    ? Object.entries(upgradeCost || {}).map(([k, v]) => `${ITEMS[k]?.name || k}×${v}`).join(' · ')
     : '';
 
   const leftHead = document.createElement('div');
@@ -496,12 +450,12 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
     const upBtn = document.createElement('button');
     upBtn.type = 'button';
     upBtn.className = 'vc-pouch-upgrade-orb';
-    const upIcon = pxUrl(g, 'leather') || pxUrl(g, 'spirit_stone');
+    const upIcon = pxUrl(g, 'beast_leather') || pxUrl(g, 'spirit_stone');
     upBtn.title = `升级为【${nextP.name}】（扩容至 ${nextP.maxSlots} 格 / ${nextP.maxUnits} 负重）\n所需材料：${nextCostTip}`;
     upBtn.innerHTML = `${upIcon ? `<img src="${upIcon}" alt="" draggable="false" />` : '<span>◆</span>'}<span>扩容储物袋 → ${nextP.maxSlots}格</span>`;
     if (!canUpPouch && !g._devGodMode) upBtn.style.opacity = '0.8';
     upBtn.addEventListener('click', () => {
-      CoreOverhaul.upgradePouchTier(g);
+      CoreRegistry.dispatchNetCommand(g, 'pouch:upgrade', {});
       ui.renderModal?.();
     });
     upHost.appendChild(upBtn);
@@ -513,7 +467,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
   if (nextP) {
     const upCostRow = document.createElement('div');
     upCostRow.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:10.5px;color:#94a3b8;';
-    upCostRow.innerHTML = `<span>下阶【${esc(ui, nextP.name)}】耗材：</span>${costPillsHtml(ui, g, nextP.cost)}`;
+    upCostRow.innerHTML = `<span>下阶【${esc(ui, nextP.name)}】耗材：</span>${costPillsHtml(ui, g, upgradeCost)}`;
     leftPanel.appendChild(upCostRow);
   }
 
@@ -3063,7 +3017,7 @@ function _renderWeaponModdingAstrolabe(ui, bodyEl, g) {
   const shell = document.createElement('div');
   shell.className = 'v6-constellation-shell';
 
-  const reserveAmmo = Math.floor(Number(g.inv?.ammo) || 0);
+  const reserveAmmo = CoreOverhaul.accessibleUnits(g, 'ammo');
   const topBar = document.createElement('div');
   topBar.className = 'v6-astrolabe-topbar';
   topBar.innerHTML = `

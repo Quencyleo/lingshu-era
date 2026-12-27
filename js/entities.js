@@ -50,6 +50,7 @@ import {
 } from './worldDepthAndAi.js';
 import * as ResearchSystem from './researchSystem.js';
 import * as CoreOverhaul from './coreOverhaul.js';
+import { registerModuleState } from './saveMigrator.js';
 import {
   executeArsenalWeaponAttack,
   updateArsenalProjectilePhysics,
@@ -1744,6 +1745,7 @@ function grantLootItem(game, drop) {
   if (CFG.EQUIPMENT?.weapons?.[id] || EQUIPMENT?.weapons?.[id]) {
     if (!Array.isArray(game.ownedWeapons)) game.ownedWeapons = [];
     if (!game.ownedWeapons.includes(id)) game.ownedWeapons.push(id);
+    game.syncBackpack?.();
     return true;
   }
   if (typeof game.addItem === 'function') {
@@ -1828,6 +1830,7 @@ export function spawnLootBurst(game, x, y, drops, opts = null) {
           ? Number(opts.pickupDelay)
           : (opts?.instantMagnet ? 0.05 : (opts?.fromHarvest ? 1.15 : 0.72)),
         fromHarvest: !!opts?.fromHarvest,
+        riftId: opts?.riftId || null,
         magnetizing: false,
         magnetTime: 0,
         settled: false,
@@ -1840,20 +1843,97 @@ export function spawnLootBurst(game, x, y, drops, opts = null) {
     }
   }
 
-  // 严守上限清理：超 96 枚时按先进先出先安全入库再移除，确保 100% 库存守恒零吞货！
-  while (game.lootDrops.length > MAX_LOOT_DROPS) {
-    const old = game.lootDrops.shift();
-    if (old && !old.visualOnly && !old.settled) {
-      old.settled = true;
-      grantLootItem(game, old);
-    }
-  }
+  // 高密度爆落时同地同物合堆，不把远处掉落或满包溢出变成免费仓储。
+  if (game.lootDrops.length > MAX_LOOT_DROPS) compactGroundGoods(game);
 
   if (spawned.length > 0 && !opts?.silent) {
     game.audio?.play?.('loot_pop');
   }
   return spawned;
 }
+
+function releaseCarriedGoods(game, d) {
+  const c = d._haulCarrying;
+  if (!c) return;
+  d._haulCarrying = null;
+  if (Number.isSafeInteger(c.qty) && c.qty > 0 && Object.hasOwn(CFG.ITEMS, c.itemId)) {
+    spawnLootBurst(game, d.x, d.y, [[c.itemId, c.qty]], { maxOrbsPerEntry: 1, skipBlessingDouble: true });
+  }
+}
+
+function compactGroundGoods(game) {
+  const list = game.lootDrops;
+  const groups = new Map();
+  let keep = 0;
+  for (const d of list) {
+    if (!d || d.visualOnly || d.settled || d.collected) continue;
+    if (d.magnetizing || (d._claimedBy && d._claimUntil > d.age)) {
+      list[keep++] = d;
+      continue;
+    }
+    const key = [d.layer, d.riftId, d.itemId, Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE)].join('/');
+    const match = groups.get(key);
+    if (!match || !Number.isSafeInteger(match.qty + d.qty)) {
+      groups.set(key, d);
+      list[keep++] = d;
+    } else {
+      match.qty += d.qty;
+      match.pickupDelay = Math.max(match.pickupDelay || 0, (match.age || 0) + Math.max(0, (d.pickupDelay || 0) - (d.age || 0)));
+    }
+  }
+  list.length = keep;
+}
+
+// 临时战场解散时，战利品随队伍落在归程点，仍按行囊余量拾取。
+export function returnGroundCargo(game, home, layer, belongsToRun) {
+  if (!Number.isFinite(home?.x) || !Number.isFinite(home?.y)) return 0;
+  let n = 0;
+  for (const d of game.lootDrops || []) {
+    if (!d || d.settled || d.collected || !belongsToRun(d)) continue;
+    if (d.visualOnly) { d.settled = true; continue; }
+    const angle = n++ * 2.4;
+    Object.assign(d, {
+      x: home.x + 24 * Math.cos(angle), y: home.y + 24 * Math.sin(angle), layer, riftId: null,
+      magnetizing: false, age: 0, pickupDelay: 1.5, z: 4, vz: 64, vx: 0, vy: 0, trail: [],
+      _claimedBy: null, _claimUntil: 0,
+    });
+  }
+  return n;
+}
+
+// 未拾取物为独立实物。存档、导出复现包、换层均不触发拾取，读档不重骰掉率。
+registerModuleState('ground_goods', {
+  version: 1,
+  defaultState: () => ({ piles: [] }),
+  serialize(game) {
+    const piles = [];
+    for (const d of game.lootDrops || []) {
+      if (!d || d.visualOnly || d.settled || d.collected || !(d.qty > 0)) continue;
+      const battlefield = d.layer === 'siege';
+      const pos = battlefield ? (game.preSiegePos || game.player) : d;
+      if (!Number.isFinite(pos?.x) || !Number.isFinite(pos?.y)) continue;
+      piles.push([d.itemId, d.qty, Math.round(pos.x), Math.round(pos.y), battlefield ? (game.preSiegePos?.layer || 'surface') : d.layer || 'surface',
+        Math.max(0, (d.pickupDelay || 0) - (d.age || 0)), d.fromHarvest ? 1 : 0, d.riftId || null]);
+    }
+    return { piles };
+  },
+  hydrate(game, state) {
+    game.lootDrops = [];
+    if (!Array.isArray(state?.piles)) return;
+    for (const row of state.piles) {
+      if (!Array.isArray(row)) continue;
+      const [id, qty, x, y, layer, delay, harvest, run] = row;
+      if (typeof id !== 'string' || !(Object.hasOwn(CFG.ITEMS, id) || Object.hasOwn(EQUIPMENT.weapons, id)) ||
+          !Number.isSafeInteger(qty) || qty <= 0 || !Number.isFinite(x) || !Number.isFinite(y) ||
+          !['surface', 'cavern', 'cavern_z2', 'cavern_z3'].includes(layer)) continue;
+      const item = CFG.ITEMS[id] || EQUIPMENT.weapons[id];
+      game.lootDrops.push({ id: nextId('loot'), itemId: id, name: item.name, icon: item.name[0], qty, x, y,
+        ...classifyLootRarity(id), layer, riftId: typeof run === 'string' ? run.slice(0, 96) : null, fromHarvest: !!harvest, age: 0, maxAge: 180, trail: [],
+        pickupDelay: Math.max(0, Math.min(3, Number(delay) || 0)), z: 0, vz: 0, vx: 0, vy: 0,
+        magnetizing: false, settled: false, visualOnly: false });
+    }
+  },
+});
 
 export function updateLootDrops(game, dt) {
   if (!game || !(dt > 0) || !Array.isArray(game.lootDrops)) return 0;
@@ -1877,30 +1957,33 @@ export function updateLootDrops(game, dt) {
 
   for (let i = game.lootDrops.length - 1; i >= 0; i--) {
     const d = game.lootDrops[i];
-    if (!d || d.settled) {
+    if (!d || d.settled || d.collected) {
       game.lootDrops.splice(i, 1);
       continue;
     }
-    // 切换层级时未拾取的真实爆装自动安全入库，杜绝切层丢装！
     if (d.layer && d.layer !== curLayer) {
-      if (!d.visualOnly) {
-        d.settled = true;
-        grantLootItem(game, d);
-      }
-      game.lootDrops.splice(i, 1);
+      if (d.visualOnly) game.lootDrops.splice(i, 1);
+      else d.magnetizing = false;
       continue;
     }
 
     d.age = (d.age || 0) + dt;
     const distToPlayer = p ? Math.hypot(p.x - d.x, p.y - d.y) : Infinity;
+    if (d.magnetizing && (distToPlayer > effMagnetRadius * 1.6 || !(p?.hp > 0))) {
+      d.magnetizing = false;
+      d.trail = [];
+    }
+    if (!d.visualOnly && d.age > 2.5 && distToPlayer > effMagnetRadius && !d.z && !d.vz) continue;
 
     if (!d.magnetizing) {
       // 抛物弹跳物理
       d.vz = (d.vz || 0) - 620 * dt;
       d.z = (d.z || 0) + d.vz * dt;
-      d.x += (d.vx || 0) * dt;
-      d.y += (d.vy || 0) * dt;
-      const damp = Math.max(0, 1 - dt * 4.6);
+      // 按指数阻力积分，低帧率或加速时的散落距离与正常帧率保持一致。
+      const damp = Math.exp(-4.6 * dt);
+      const travel = (1 - damp) / 4.6;
+      d.x += (d.vx || 0) * travel;
+      d.y += (d.vy || 0) * travel;
       d.vx *= damp;
       d.vy *= damp;
       if (d.z <= 0) {
@@ -1913,16 +1996,19 @@ export function updateLootDrops(game, dt) {
         }
       }
       const readyAt = d.pickupDelay ?? 0.72;
-      if (p && p.hp > 0 && d.age >= readyAt && distToPlayer <= effMagnetRadius) {
+      if (p && p.hp > 0 && d.age >= readyAt && distToPlayer <= effMagnetRadius &&
+          (!d._claimedBy || d.age >= (d._claimUntil || 0))) {
         if (d.visualOnly) {
           d.magnetizing = true;
           d.magnetTime = 0;
         } else {
+          if ((d._retryPickupAt || 0) > d.age) continue;
           const cap = CoreOverhaul.canPocketAccept(game, d.itemId, d.qty);
           if (cap.ok && cap.acceptedQty > 0) {
             d.magnetizing = true;
             d.magnetTime = 0;
           } else {
+            d._retryPickupAt = d.age + 0.45;
             // 真实行囊已满：绝不强行吞入无限背包！物资留在地面并给出克制提示，可建储物箱归仓或由门人搬运！
             const st = CoreOverhaul.ensureCoreOverhaulState(game);
             const nowT = Number(game.elapsed) || 0;
@@ -1944,11 +2030,13 @@ export function updateLootDrops(game, dt) {
       const dx = p.x - d.x;
       const dy = p.y - d.y;
       const dist = Math.hypot(dx, dy);
-      if (dist <= LOOT_PICKUP_RADIUS || d.age >= (d.maxAge || 60)) {
+      if (dist <= LOOT_PICKUP_RADIUS) {
         let gainedQty = d.qty;
         let overflowQty = 0;
         if (!d.visualOnly) {
-          const recv = CoreOverhaul.receiveToPocket(game, d.itemId, d.qty);
+          const recv = Object.hasOwn(EQUIPMENT.weapons, d.itemId)
+            ? { acceptedQty: grantLootItem(game, d) ? d.qty : 0, overflowQty: 0 }
+            : CoreOverhaul.receiveToPocket(game, d.itemId, d.qty);
           gainedQty = recv.acceptedQty || 0;
           overflowQty = recv.overflowQty || 0;
         }
@@ -1992,11 +2080,7 @@ export function updateLootDrops(game, dt) {
       if (!Array.isArray(d.trail)) d.trail = [];
       d.trail.push({ x: d.x, y: d.y - d.z });
       if (d.trail.length > 7) d.trail.shift();
-    } else if (d.age >= (d.maxAge || 45)) {
-      if (!d.visualOnly) {
-        d.settled = true;
-        grantLootItem(game, d);
-      }
+    } else if (d.visualOnly && d.age >= (d.maxAge || 45)) {
       game.lootDrops.splice(i, 1);
     }
   }
@@ -2212,36 +2296,6 @@ export function damageStarterCrate(game, crate, dmg = 18) {
     return { ok: true, opened: true, ...res };
   }
   return { ok: true, opened: false, hp: crate.hp };
-}
-
-// P1-02：存档前原子结清全部未拾取真实物理爆装（幂等零重复发奖，杜绝存读档丢奖！）
-export function flushUncollectedLootDrops(game, opts = null) {
-  if (!game || !Array.isArray(game.lootDrops)) return { ok: true, flushedCount: 0, items: [] };
-  const items = [];
-  let flushedCount = 0;
-  const keepVisual = !!opts?.keepVisual;
-  for (let i = game.lootDrops.length - 1; i >= 0; i--) {
-    const d = game.lootDrops[i];
-    if (!d) {
-      game.lootDrops.splice(i, 1);
-      continue;
-    }
-    if (!d.visualOnly && !d.settled) {
-      d.settled = true;
-      grantLootItem(game, d);
-      items.push({ itemId: d.itemId, qty: d.qty });
-      flushedCount += 1;
-      if (keepVisual) {
-        d.visualOnly = true;
-        d.settled = false;
-      } else {
-        game.lootDrops.splice(i, 1);
-      }
-    } else if (!keepVisual && d.settled) {
-      game.lootDrops.splice(i, 1);
-    }
-  }
-  return { ok: true, flushedCount, items };
 }
 
 // P1-02：序列化/严校验/水合首分钟【旧世军火补给箱】（含地块 tile.supplyCrate 原子重建！）
@@ -5217,11 +5271,10 @@ export function triggerBeastSkill(game) {
 
 export function fireTranqDart(game, worldX, worldY) {
   const p = game.player;
-  if ((game.inv.tranq_dart || 0) <= 0) {
+  if (!CoreOverhaul.consumeFieldUnits(game, 'tranq_dart', 1)) {
     game.toast('没有【镇魂麻醉镖】！可在装备炼丹制作（用于击晕猛兽灵兽），温和灵兽可轻步靠近按 F 投喂驯服', 'warn');
     return;
   }
-  game.inv.tranq_dart -= 1;
   const angle = Math.atan2(worldY - p.y, worldX - p.x);
   const torporPower = game.hasTech('beast_taming') ? 52 : 38;
   game.audio.play('gun');
@@ -5804,7 +5857,7 @@ export function updateDisciples(game, dt) {
     if (d.hunger < 26) {
       const foodOrder = ['spirit_meal', 'rice', 'ration', 'meat', 'fish'];
       for (const fid of foodOrder) {
-        if ((game.inv[fid] || 0) >= 1 && consumeLedgerStock(game, fid, 1).ok) {
+        if (CoreOverhaul.storedUnits(game, fid) >= 1 && consumeLedgerStock(game, fid, 1).ok) {
           d.hunger = Math.min(100, d.hunger + (hasTrait('spirit_chef') ? 67 : 55));
           if (d.needs && typeof d.needs === 'object') d.needs.hunger = d.hunger;
           d.hp = Math.min(d.maxHp, d.hp + (hasTrait('alchemy_sage') ? 22 : 15));
@@ -6008,7 +6061,7 @@ export function updateDisciples(game, dt) {
 
     // 1b. v6.0.0 搬运门人自动拾取玩家满包留地的物理原木/矿石归入宗门仓库！
     if (!d.drafted && !d.moveTarget && !order && d.role !== 'soldier' &&
-        CoreOverhaul.tryDiscipleHaulGroundDrop(game, d, dt)) {
+        !d._aiTask?.zoneTask && CoreOverhaul.tryDiscipleHaulGroundDrop(game, d, dt, stepToDuty)) {
       d.state = d.stateText || '搬运归仓';
       continue;
     }
@@ -6123,12 +6176,20 @@ export function updateDisciples(game, dt) {
       d.state = '搬运归仓';
       const hx = Number.isFinite(d._haulCarrying.destX) ? d._haulCarrying.destX : baseCx;
       const hy = Number.isFinite(d._haulCarrying.destY) ? d._haulCarrying.destY : baseCy;
-      if (Math.hypot(hx - d.x, hy - d.y) > 28) {
-        stepToward(world, d, hx, hy, dSpeed * dt);
+      if (Math.hypot(hx - d.x, hy - d.y) > TILE_SIZE * 1.55) {
+        const cargo = d._haulCarrying;
+        stepToDuty(game, world, d, hx, hy, dSpeed * dt);
+        cargo.elapsed = (cargo.elapsed || 0) + dt;
+        if (cargo.elapsed > 32) {
+          releaseCarriedGoods(game, d);
+          d._haulRetryAt = (game.elapsed || 0) + 12;
+        }
       } else {
-        game.addItem?.(d._haulCarrying.itemId, d._haulCarrying.qty);
+        if (!CoreOverhaul.deliverCarriedGoods(game, d)) {
+          d.state = '等候仓位';
+          continue;
+        }
         game.spawnParticles?.(hx, hy - 4, '#60a5fa', 4);
-        d._haulCarrying = null;
         gainDiscipleXp(game, d, 5);
         d._aiTask = null;
         d.activeZoneTask = null;
@@ -6303,21 +6364,9 @@ export function updateDisciples(game, dt) {
     if (curTask?.kind === 'zone' && curTask.zoneTask) {
       const zt = curTask.zoneTask;
       if (zt.action === 'haul_to_stockpile') {
-        if (d._haulCarrying) {
-          d.state = '搬运归仓';
-          if (Math.hypot(zt.x - d.x, zt.y - d.y) > 28) {
-            stepToward(world, d, zt.x, zt.y, dSpeed * dt);
-          } else {
-            game.addItem?.(d._haulCarrying.itemId, d._haulCarrying.qty);
-            game.spawnParticles?.(zt.x, zt.y - 4, '#60a5fa', 4);
-            d._haulCarrying = null;
-            gainDiscipleXp(game, d, 5);
-            d._aiTask = null;
-            d.activeZoneTask = null;
-          }
-          continue;
-        }
-        const drop = (game.lootDrops || []).find((ld) => ld && !ld.collected && ld.itemId === zt.itemId);
+        const drop = (game.lootDrops || []).find(ld => ld && !ld.collected && !ld.settled && !ld.visualOnly &&
+          !ld.magnetizing && (!ld.layer || ld.layer === 'surface') && (!zt.dropId || zt.dropId === ld.id) &&
+          (ld.age || 0) >= (ld.pickupDelay || 0) && ld.itemId === zt.itemId);
         if (!drop) {
           d._aiTask = null;
           d.activeZoneTask = null;
@@ -6326,10 +6375,13 @@ export function updateDisciples(game, dt) {
           const dropX = Number(drop.x) || zt.x;
           const dropY = Number(drop.y) || zt.y;
           if (Math.hypot(dropX - d.x, dropY - d.y) > 28) {
-            stepToward(world, d, dropX, dropY, dSpeed * dt);
+            stepToDuty(game, world, d, dropX, dropY, dSpeed * dt);
           } else {
-            drop.collected = true;
-            d._haulCarrying = { itemId: drop.itemId, qty: Math.max(1, Math.floor(Number(drop.qty) || 1)), destX: zt.x, destY: zt.y };
+            const qty = Math.min(drop.qty, CoreOverhaul.storageRoom(game), 24);
+            if (!qty) { d._aiTask = d.activeZoneTask = null; continue; }
+            drop.qty -= qty;
+            if (drop.qty === 0) game.lootDrops.splice(game.lootDrops.indexOf(drop), 1);
+            d._haulCarrying = { itemId: drop.itemId, qty, destX: zt.x, destY: zt.y };
           }
           continue;
         }
@@ -9703,6 +9755,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
           if (target.loadout || target.isSiegeEngine) {
             Armory.handleUnitCasualtyAndRetreat(game, target, { survived: false });
           }
+          releaseCarriedGoods(game, target);
           recordDiscipleFallen(game, target);
         }
       }
@@ -9844,18 +9897,16 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
     }
   }
   const ngLootMult = stats.ngMods?.active ? (stats.ngMods.lootMult || 1.0) : 1.0;
-  const burstVisualDrops = [];
+  const battleLoot = [];
   if (def?.loot && !guardianLootSettled) {
     for (const [itemId, cnt] of def.loot) {
       const scaledCnt = Math.max(1, Math.round(cnt * ngLootMult));
-      game.addItem?.(itemId, scaledCnt);
-      burstVisualDrops.push([itemId, scaledCnt]);
+      battleLoot.push([itemId, scaledCnt]);
     }
   }
   if (enemy.bonusCredits > 0) {
     const scaledBounty = Math.max(1, Math.round(enemy.bonusCredits * ngLootMult));
-    game.addItem?.('credits', scaledBounty);
-    burstVisualDrops.push(['credits', scaledBounty]);
+    battleLoot.push(['credits', scaledBounty]);
     game.spawnFloat?.(enemy.x, enemy.y - 34, `+${scaledBounty} 商会金库赏金`, '#e9c46a');
   }
   if (enemy.isBoss) {
@@ -9868,18 +9919,16 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
         : ['scroll_sword_rain', 'scroll_fireball'];
     const dropScroll = scrollPool[Math.floor(Math.random() * scrollPool.length)];
     const scrollDef = CFG.SKILL_SCROLLS?.[dropScroll] || FALLBACK_SKILL_SCROLLS[dropScroll];
-    game.addItem?.(dropScroll, 1);
     const reforgeDrop = CFG.ITEMS?.void_pearl ? 'void_pearl' : (CFG.ITEMS?.dragon_scale ? 'dragon_scale' : 'spirit_stone');
-    game.addItem?.(reforgeDrop, 1);
-    burstVisualDrops.push([dropScroll, 1], [reforgeDrop, 1]);
+    battleLoot.push([dropScroll, 1], [reforgeDrop, 1]);
     const reforgeName = CFG.ITEMS?.[reforgeDrop]?.name || '淬炼灵宝';
     game.audio?.play?.('gong');
-    game.toast?.(`🏆 斩杀强敌【${enemy.name}】！获 +1 道果点、【${scrollDef?.name || dropScroll}】与【${reforgeName}】×1！`, 'good');
-    game.addLog?.(`掌门率众斩杀【${enemy.name}】，获 +1 道果点、秘传卷轴【${scrollDef?.name || dropScroll}】与淬炼奇珍【${reforgeName}】！`, 'gold');
+    game.toast?.(`斩杀强敌【${enemy.name}】！获道果点 1，掉落【${scrollDef?.name || dropScroll}】与【${reforgeName}】×1！`, 'good');
+    game.addLog?.(`掌门率众斩杀【${enemy.name}】，获道果点 1，掉落秘传卷轴【${scrollDef?.name || dropScroll}】与淬炼奇珍【${reforgeName}】！`, 'gold');
   }
   // v3.1 物理爆装光柱与磁吸表现：击杀敌人弹出发光弹跳战利品，首分钟游荡尸傀额外爆出真磁吸灵弹与灵钞！
-  if (burstVisualDrops.length > 0) {
-    spawnLootBurst(game, enemy.x, enemy.y, burstVisualDrops, { visualOnly: true });
+  if (battleLoot.length > 0) {
+    spawnLootBurst(game, enemy.x, enemy.y, battleLoot, { pickupDelay: 0.94 });
   }
   if (enemy.isStarterFodder) {
     spawnLootBurst(game, enemy.x, enemy.y, [['credits', 18], ['ammo', 6], ['iron', 2]], { maxOrbsPerEntry: 2 });
@@ -10779,7 +10828,7 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
       : dropSpec.primaryQty;
     const rockBurst = [];
     if (dropSpec.primary && Object.prototype.hasOwnProperty.call(CFG.ITEMS || {}, dropSpec.primary)) {
-      game.addItem?.(dropSpec.primary, primaryQty);
+      if (!byPlayer) game.addItem?.(dropSpec.primary, primaryQty);
       rockBurst.push([dropSpec.primary, primaryQty]);
       floatParts.push(`+${primaryQty} ${CFG.ITEMS[dropSpec.primary]?.name || dropSpec.primary}`);
     }
@@ -10791,19 +10840,19 @@ export function mineMountainRock(game, tile, dmg = 28, byPlayer = true, sweep = 
       const secQty = secMult !== 1.0
         ? Math.max(1, Math.round(dropSpec.secondaryQty * secMult))
         : dropSpec.secondaryQty;
-      game.addItem?.(dropSpec.secondary, secQty);
+      if (!byPlayer) game.addItem?.(dropSpec.secondary, secQty);
       rockBurst.push([dropSpec.secondary, secQty]);
       floatParts.push(`+${secQty} ${CFG.ITEMS[dropSpec.secondary]?.name || dropSpec.secondary}`);
     }
     // v3.7.0 开凿山岩概率掉落对应生态/地层灵矿晶簇
     const geodeDrop = rollMiningGeodeDrop(game, tile, rType);
     if (geodeDrop) {
-      game.addItem?.(geodeDrop, 1);
+      if (!byPlayer) game.addItem?.(geodeDrop, 1);
       rockBurst.push([geodeDrop, 1]);
       floatParts.push(`+1 ${CFG.ITEMS[geodeDrop]?.name || geodeDrop}`);
     }
     if (byPlayer && rockBurst.length > 0) {
-      spawnLootBurst(game, wx, wy, rockBurst, { visualOnly: true });
+      spawnLootBurst(game, wx, wy, rockBurst, { fromHarvest: true, pickupDelay: 1.18 });
       SandboxFusion.onToolActionSuccess(game, 'tool_pick', dropSpec.primary, wx, wy);
     }
 
@@ -10980,7 +11029,8 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       if (!Array.isArray(game.fallingTrees)) game.fallingTrees = [];
       game.fallingTrees.push({
         x: wx,
-        y: wy,
+        y: wy + TILE_SIZE / 2,
+        layer: game.activeLayer,
         tx: tile.x,
         ty: tile.y,
         type: t,
@@ -11049,9 +11099,9 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       const tapId = CFG.SEASONAL_FORAGE_POOL?.tree_tap?.[t]?.id;
       const gotTap = tapId && Object.hasOwn(CFG.ITEMS || {}, tapId) && Math.random() < 0.28;
       if (byPlayer) {
-        // v6.0.0 真实物理伐木掉落：原木弹落地面清晰停留 1.15s 再磁吸进兜（行囊满则留在地面等归仓/门人搬运！）
+        // v6.0.0 真实物理伐木掉落：原木倒地后留出可见的停顿 再磁吸进兜（行囊满则留在地面等归仓/门人搬运！）
         const treeLoot = gotTap ? [['wood', woodQty], [tapId, 1]] : [['wood', woodQty]];
-        spawnLootBurst(game, wx, wy, treeLoot, { visualOnly: false, fromHarvest: true, pickupDelay: 1.15, maxAge: 180 });
+        spawnLootBurst(game, wx, wy, treeLoot, { visualOnly: false, fromHarvest: true, pickupDelay: 1.85, maxAge: 180 });
         if (sweep) {
           sweep.add('wood', woodQty);
           if (gotTap) sweep.add(tapId, 1);
@@ -11142,10 +11192,7 @@ export function lootRuinTile(game, tile) {
     ruin_lab:      [['chip', 3], ['battery', 2], ['spirit_stone', 4], ['science', 25]],
   };
   const drops = lootTable[tile.ruin.kind] || [['scrap', 4], ['credits', 25]];
-  for (const [id, cnt] of drops) {
-    game.addItem(id, cnt);
-  }
-  spawnLootBurst(game, tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, drops, { visualOnly: true });
+  spawnLootBurst(game, tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, drops, { pickupDelay: 1.15 });
 
   // 研究所服务器柜有几率发现旧世修仙卷轴秘典！
   let scrollMsg = '';
@@ -11153,7 +11200,7 @@ export function lootRuinTile(game, tile) {
     const labScrolls = ['scroll_fireball', 'scroll_sword_rain', 'scroll_lightning'];
     const scId = labScrolls[Math.floor(Math.random() * labScrolls.length)];
     const scDef = CFG.SKILL_SCROLLS?.[scId] || FALLBACK_SKILL_SCROLLS[scId];
-    game.addItem(scId, 1);
+    spawnLootBurst(game, tile.x * TILE_SIZE + 16, tile.y * TILE_SIZE + 16, [[scId, 1]], { pickupDelay: 1.15 });
     scrollMsg = ` · 发现秘卷【${scDef?.name || scId}】`;
   }
 

@@ -7000,19 +7000,6 @@ body.a11y-reduced-flash .just-unlocked {
 }
 
 /* ===== v3.1.0 多人实时联机 UI + 极简低字密卡片体系 ===== */
-.coop-hero-btn {
-  border-color: rgba(56, 249, 215, 0.72) !important;
-  background: linear-gradient(180deg, rgba(20, 62, 58, 0.92), rgba(12, 36, 36, 0.96)) !important;
-  color: #d8fff5 !important;
-  box-shadow: 0 0 14px rgba(56, 249, 215, 0.22);
-}
-
-.coop-hero-btn:hover {
-  border-color: #5eead4 !important;
-  background: linear-gradient(180deg, rgba(28, 86, 78, 0.96), rgba(16, 48, 46, 0.98)) !important;
-  color: #ffffff !important;
-}
-
 .clock-coop-btn {
   flex: 1;
   height: 22px;
@@ -14351,3 +14338,295 @@ body.a11y-reduced-flash .ch-arch-cat-btn.just-unlocked {
   }
 }
 
+
+/* 山门月夜。以左侧留墨承载题字，庭院与快速开局仍共用同一入口。 */
+#titleOverlay {
+  padding-left: clamp(36px, 6.3vw, 160px);
+  background: linear-gradient(90deg, #06101de0, #09142399 23%, #08172500 51%),
+              linear-gradient(0deg, #08101b88 0%, transparent 20%);
+  --scroll-ivory: #fff1ce;
+  --scroll-gold: #edc681;
+  --scroll-title: "华文行楷", "行楷", "楷体", var(--font-serif);
+}
+#titleOverlay:has(#colonyWizardOverlay:not(.hidden)) {
+  background: rgba(3, 13, 23, .62);
+}
+#titleOverlay:has(#colonyWizardOverlay:not(.hidden)) :is(.title-card,.title-preview-switch) { visibility: hidden; }
+#titleOverlay .title-card:has(#titleMainMenu:not(.hidden)) {
+  --title-size: clamp(60px, min(6.65vw, 12.8vh), 132px);
+  width: calc(var(--title-size) * 4.45);
+  max-width: 90vw;
+  min-width: 0;
+  padding: 4px 0;
+  overflow: visible;
+  text-align: center;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+#titleOverlay .title-card::before { display: none; }
+#titleOverlay .title-main {
+  margin: 0;
+  padding: 0 .26em 0 0;
+  font: normal var(--title-size, 32px)/1.17 var(--scroll-title);
+  letter-spacing: -.04em;
+  color: transparent;
+  background: linear-gradient(177deg, #fffde8 25%, #fff0c8 55%, #dcad63 90%) text;
+  filter: drop-shadow(1px 4px 2px #0c1117) drop-shadow(0 0 14px #fec45e33);
+  white-space: nowrap;
+}
+#titleOverlay .title-badge {
+  position: absolute;
+  top: calc(var(--title-size, 32px) * .12);
+  right: .1em;
+  color: #ffefce;
+  background: #ac3426;
+  font: 600 calc(var(--title-size, 32px) * .216)/1.05 var(--font-serif);
+  padding: .16em .1em;
+  writing-mode: vertical-rl;
+  border: 2px solid #ca6344;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px #f9b37b, 2px 3px 5px #08132188;
+  transform: rotate(5deg);
+}
+#titleOverlay .title-main-sub {
+  margin: .1em auto .6em;
+  width: 85%;
+  font: 500 clamp(21px, 2vw, 35px)/1.35 var(--font-serif);
+  color: var(--scroll-gold);
+  display: flex;
+  justify-content: center;
+  gap: .2em;
+  align-items: center;
+  letter-spacing: .52em;
+  text-indent: .52em;
+}
+#titleOverlay .title-main-sub::before, #titleOverlay .title-main-sub::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, transparent, #e4bf78);
+}
+#titleOverlay .title-main-sub::after { transform: rotate(180deg); }
+#titleOverlay .title-sub { display: none; }
+#titleMainMenu {
+  display: flex;
+  gap: clamp(4px, 1.2vh, 13px);
+  width: 87%;
+  margin: clamp(25px, 6vh, 72px) auto 0;
+}
+#titleMainMenu button.title-menu-btn {
+  position: relative;
+  display: block;
+  padding: 0;
+  height: clamp(42px, 6.5vh, 66px);
+  color: #e6e5d7;
+  font: 500 clamp(19px, 1.63vw, 28px)/1.18 var(--font-serif);
+  letter-spacing: .34em;
+  text-indent: .34em;
+  cursor: pointer;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  text-shadow: 0 2px 4px #030917;
+  transition: color 160ms, background-color 160ms;
+}
+#titleMainMenu button.title-menu-btn::after {
+  content: "";
+  position: absolute;
+  inset: auto 10% -3px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #e3d2aa33 50%, transparent);
+}
+#titleMainMenu:not(:has(:hover, :focus-visible)) .title-menu-btn:nth-child(1 of :not(.hidden)),
+#titleMainMenu button.title-menu-btn:is(:hover, :focus-visible) {
+  background: linear-gradient(90deg, #e9c98800, #edc58231 32%, #edc58231 68%, #e9c98800);
+  outline: none;
+  color: var(--scroll-ivory);
+  text-shadow: 0 0 14px #ffcc7d70, 1px 1px 3px #060714;
+}
+#titleMainMenu:not(:has(:hover, :focus-visible)) .title-menu-btn:nth-child(1 of :not(.hidden))::after,
+#titleMainMenu button.title-menu-btn:is(:hover, :focus-visible)::after {
+  inset: 0 2%;
+  background:
+    linear-gradient(90deg, transparent, #f7cd88 46%, #f7cd88 54%, transparent) top / 100% 1px no-repeat,
+    linear-gradient(90deg, transparent, #f7cd88 46%, #f7cd88 54%, transparent) bottom / 100% 1px no-repeat;
+  height: auto;
+}
+#titleMainMenu:not(:has(:hover, :focus-visible)) .title-menu-btn:nth-child(1 of :not(.hidden))::before,
+#titleMainMenu button.title-menu-btn:is(:hover, :focus-visible)::before {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  top: calc(50% - 3px);
+  left: 14%;
+  transform: rotate(45deg);
+  background: #ffda8b;
+  outline: 1px solid #eccc83aa;
+  outline-offset: 3px;
+  box-shadow: 0 0 10px #ffb64799;
+}
+#titleOverlay .title-preview-switch {
+  position: fixed;
+  right: 2.5vw;
+  bottom: 3.5vh;
+  border: 0;
+  background: #0a162066;
+  font: 500 16px/1.5 var(--font-serif);
+  color: #f0dcbb;
+  padding: 6px 12px;
+  cursor: pointer;
+  letter-spacing: .18em;
+}
+#titleOverlay .title-preview-switch::before { content: "◇"; margin-right: .42em; color: #efc384; }
+#titleOverlay .title-preview-switch:is(:hover,:focus-visible) { color: #fff; outline: 1px solid #c89952; }
+#titleOverlay .title-card:has(#titleSetupDrawer:not(.hidden)) {
+  background: #0e2029fa;
+  border-color: #a08759;
+  color: var(--scroll-ivory);
+  max-height: 94vh;
+}
+#titleOverlay .title-card:has(#titleSetupDrawer:not(.hidden)) :is(.title-badge,.title-main-sub) { display: none; }
+@media (max-width: 830px), (max-height: 560px) {
+  #titleOverlay { padding-left: 4vw; }
+  #titleOverlay .title-card:has(#titleMainMenu:not(.hidden)) { --title-size: clamp(40px, min(9.6vw, 11vh), 58px); }
+  #titleMainMenu { margin-top: 12px; gap: 2px; }
+  #titleMainMenu button.title-menu-btn { height: clamp(34px, 8vh, 42px); font-size: 17px; }
+}
+@media (max-width: 560px) {
+  #titleOverlay { justify-content: center; padding: 0; background: #08131e6e; }
+  #titleOverlay .title-card:has(#titleMainMenu:not(.hidden)) { --title-size: 16vw; }
+}
+
+/* 初创向导与画卷使用相同的墨色、松石和暖金。 */
+#colonyWizardOverlay {
+  background: linear-gradient(123deg, #10232d 0%, #0b1923f7 58%, #142631fa);
+  border-color: #998059;
+  box-shadow: inset 0 0 0 3px #0b1721, inset 0 0 0 4px #e3ca8333, 0 24px 75px #020915b3;
+}
+#colonyWizardOverlay :is(.cw-header,.cw-footer) {
+  background: #05101a66;
+  border-color: #d0af6e47;
+  padding: 14px 21px;
+}
+#colonyWizardOverlay .cw-body { padding: clamp(12px, 2.4vh, 26px) 24px; }
+#colonyWizardOverlay .cw-steps { gap: 10px; }
+#colonyWizardOverlay .cw-step-btn { background: none; border: none; font-size: 13px; }
+#colonyWizardOverlay .cw-step-btn:disabled { color: #98a9b5; opacity: .78; }
+#colonyWizardOverlay .cw-step-btn > span { background: transparent; border-color: currentColor; }
+#colonyWizardOverlay .cw-step-btn.active { color: #ffd891; }
+#colonyWizardOverlay .cw-step-btn.active > span { color: #142631; background: #efc482; border-color: #efc482; }
+#colonyWizardOverlay .cw-close-btn { background: transparent; border: none; color: #d9dac8; }
+#colonyWizardOverlay .cw-close-btn:hover { color: #ffd891; }
+#colonyWizardOverlay .cw-launch-btn { color: #1e1a13; background: #ecc582; border-color: #ffe2ad; font-weight: 700; }
+#colonyWizardOverlay .cw-launch-btn:hover { background: #fbda9a; }
+#colonyWizardOverlay :focus-visible { outline: 2px solid #f5d48a; outline-offset: 2px; }
+#colonyWizardOverlay .cw-split { gap: 30px; grid-template-columns: minmax(206px, 27%) minmax(0,1fr); }
+.cw-split .cw-list { gap: 0; align-self: stretch; }
+.cw-split .cw-card-opt {
+  flex: 1;
+  padding: 12px 20px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #8bbab22b;
+}
+.cw-split .cw-card-opt:hover { background: #c8aa7412; }
+.cw-split .cw-card-opt.active { background: linear-gradient(90deg, #d9b06935, transparent); box-shadow: inset 3px 0 0 #f6c170; }
+.cw-split .cw-card-opt-title { font: 600 18px var(--font-serif); }
+.cw-split .cw-card-opt.active .cw-card-opt-title { color: #ffda94; }
+.cw-origin-tag { display: block; font: 13px var(--font-cn); color: #9ab8b3; margin-top: 6px; }
+.cw-split .cw-detail-box { padding: 4px 0; border: 0; background: none; }
+.cw-split .cw-detail-title { color: var(--scroll-gold); font-size: 25px; letter-spacing: .09em; }
+.cw-split .cw-detail-desc { font-size: 14px; color: #d2dbd8; max-width: 46em; }
+.cw-party-preview { display: flex; gap: clamp(8px, 1.4vw, 24px); margin: 18px 0; }
+.cw-party-preview figure { text-align: center; min-width: 0; }
+.cw-party-preview img {
+  display: block;
+  max-width: 100%;
+  width: clamp(67px, 7vw, 95px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid #142530;
+  outline: 1px solid #93bcaf88;
+  image-rendering: pixelated;
+}
+.cw-party-preview figure:first-child img { outline-color: var(--scroll-gold); }
+.cw-party-preview figcaption { margin-top: 6px; color: #c5d4cc; font-size: 13px; }
+.cw-party-preview figure:first-child figcaption { color: var(--scroll-gold); }
+.cw-origin-section { display: flex; gap: 12px; align-items: center; color: #f4d496; font: 600 16px var(--font-serif); }
+.cw-origin-section small { color: #9eb4b7; font: 12px var(--font-cn); }
+.cw-origin-section::after { content: ""; flex: 1; border-top: 1px solid #d7bb7b3b; }
+.cw-supplies { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px 0; }
+.cw-supply { display: grid; justify-items: center; width: 34px; gap: 3px; }
+.cw-supply .px-icon { width: 28px; height: 28px; image-rendering: pixelated; object-fit: contain; }
+.cw-supply b { font: 500 13px var(--font-cn); font-variant-numeric: tabular-nums; color: #ffebc8; }
+.cw-origin-more { margin: 8px 0 12px; }
+.cw-origin-more summary { cursor: pointer; color: #8bc4b8; }
+.cw-origin-more[open] summary { margin-bottom: 10px; }
+.cw-guidance { display: inline-flex; align-items: center; gap: 8px; color: #dbe7e6; cursor: pointer; }
+.cw-guidance input { accent-color: #f3cd84; width: 16px; height: 16px; }
+@media (max-width: 820px) {
+  #colonyWizardOverlay .cw-split { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .cw-split .cw-list { flex-direction: row; flex-wrap: wrap; }
+  .cw-split .cw-card-opt { padding: 10px; min-width: 142px; }
+}
+
+/* 航行仪表。常驻图标与按键，焦点上移后展开名称。 */
+body.space-battle-active #btnFeedbackFloating { display: none !important; }
+body.space-battle-active #spaceBattleHud .sb-panel {
+  border: 1px solid #8db4be54;
+  background: linear-gradient(145deg, #0b182bef, #070f1edd);
+  box-shadow: 0 4px 18px #0006, inset 0 1px #e1e9ce15;
+  border-radius: 6px;
+}
+#spaceBattleHud .sb-skills-wrap { gap: 4px; padding: 6px; }
+#spaceBattleHud .sb-skill-btn {
+  min-width: clamp(48px, 5vw, 70px);
+  height: 58px;
+  border-radius: 4px;
+  padding: 3px 5px;
+  overflow: visible;
+  color: #f9dfae;
+  background: linear-gradient(#22344b, #0b1626);
+  border: 1px solid #a6bbbb50;
+  box-shadow: inset 0 -4px #07101f;
+}
+#spaceBattleHud .sb-skill-btn canvas { display: block; width: 32px; height: 32px; image-rendering: pixelated; }
+#spaceBattleHud .sb-skill-btn .sb-skill-key { color: #d5e1e5; font-size: 11px; }
+#spaceBattleHud .sb-skill-btn .sb-skill-name,
+#spaceBattleHud .sb-skill-btn .sb-skill-cost {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0c162af5;
+  border: 1px solid #928466;
+  border-radius: 3px;
+  padding: 5px 8px;
+  white-space: nowrap;
+  line-height: 16px;
+  z-index: 3;
+}
+#spaceBattleHud .sb-skill-btn .sb-skill-cost { bottom: calc(100% + 34px); }
+#spaceBattleHud .sb-skill-btn:is(:hover,:focus-visible) { border-color: #e6bd74; }
+#spaceBattleHud .sb-skill-btn:is(:hover,:focus-visible) :is(.sb-skill-name,.sb-skill-cost) { display: block; }
+#spaceBattleHud .sb-skill-btn .sb-skill-cd { height: 2px; background: #6cd8cc; border-radius: 0 0 4px 4px; }
+#spaceBattleHud .sb-skill-btn.on-cd canvas { opacity: .42; }
+#spaceBattleHud .sb-doctrine-bar { bottom: 96px; }
+#spaceBattleHud .sb-fleet-wrap .sb-order-tag { display: none; }
+#spaceBattleHud[data-zone="trade_starport"] :is(.sb-skills-wrap, .sb-doctrine-bar, #sbDoctrineMini, .sb-fleet-counts) { display: none; }
+body.space-battle-active:has(#v6InSpaceStarportDock) #lsachStack { top: 54px !important; bottom: auto !important; }
+body.space-battle-active #lsachStack .lsach-toast { width: min(230px, 30vw) !important; padding: 6px 16px 6px 8px; min-height: 46px; }
+body.space-battle-active #lsachStack .lsach-badge { flex-basis: 30px; width: 30px; height: 30px; }
+body.space-battle-active #lsachStack :is(.lsach-desc,.lsach-rewards) { display: none; }
+body.space-battle-active #toastContainer { width: min(325px, 27vw) !important; }
+body.space-battle-active #toastContainer .toast { width: 100%; min-width: 0; font-size: 12px; line-height: 1.4; }
+#v6InSpaceStarportDock { max-height: 42vh; overflow: auto; }
+#v6InSpaceStarportDock #v6StarportShipCards > div { text-align: center; }
+#v6InSpaceStarportDock #v6StarportShipCards > div > button { margin-top: auto !important; }
+@media (max-width: 850px) {
+  #v6InSpaceStarportDock #v6StarportShipCards { grid-template-columns: repeat(3,minmax(0,1fr)) !important; }
+}

@@ -3175,49 +3175,49 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
   // 4. 依 14 套星球地貌策略布设极具辨识度的降落区外缘植被、绿洲与露头矿脉！
   const starterPropsByStrategy = {
     frozen_tundra: [
-      [cx - 6, cy - 5, 'pine', 45, false], [cx - 5, cy - 4, 'pine', 45, false],
-      [cx + 6, cy - 5, 'pine', 45, false], [cx + 7, cy - 4, 'pine', 45, false],
-      [cx - 6, cy + 3, 'pine', 45, false], [cx + 5, cy + 4, 'pine', 45, false],
+      [cx - 6, cy - 5, 'pine', 150, false], [cx - 5, cy - 4, 'pine', 150, false],
+      [cx + 6, cy - 5, 'pine', 150, false], [cx + 7, cy - 4, 'pine', 150, false],
+      [cx - 6, cy + 3, 'pine', 150, false], [cx + 5, cy + 4, 'pine', 150, false],
       [cx - 4, cy - 4, 'spirit_ore', 55, false], [cx + 4, cy - 4, 'iron_ore', 45, false],
       [cx - 4, cy + 3, 'wild_herb', 15, true],
     ],
     polar_glacier: [
       [cx - 5, cy - 4, 'spirit_ore', 60, false], [cx + 5, cy - 4, 'spirit_ore', 60, false],
       [cx - 4, cy + 3, 'spirit_ore', 60, false], [cx + 6, cy + 2, 'iron_ore', 48, false],
-      [cx - 6, cy - 5, 'pine', 45, false], [cx + 7, cy - 5, 'pine', 45, false],
+      [cx - 6, cy - 5, 'pine', 150, false], [cx + 7, cy - 5, 'pine', 150, false],
     ],
     boreal_taiga: [
-      [cx - 6, cy - 5, 'pine', 44, false], [cx - 5, cy - 5, 'pine', 44, false], [cx - 6, cy - 4, 'pine', 44, false],
-      [cx + 6, cy - 5, 'pine', 44, false], [cx + 7, cy - 5, 'pine', 44, false], [cx + 7, cy - 4, 'pine', 44, false],
-      [cx - 6, cy + 3, 'pine', 44, false], [cx - 5, cy + 4, 'pine', 44, false], [cx + 5, cy + 4, 'pine', 44, false],
+      [cx - 6, cy - 5, 'pine', 150, false], [cx - 5, cy - 5, 'pine', 150, false], [cx - 6, cy - 4, 'pine', 150, false],
+      [cx + 6, cy - 5, 'pine', 150, false], [cx + 7, cy - 5, 'pine', 150, false], [cx + 7, cy - 4, 'pine', 150, false],
+      [cx - 6, cy + 3, 'pine', 150, false], [cx - 5, cy + 4, 'pine', 150, false], [cx + 5, cy + 4, 'pine', 150, false],
       [cx - 4, cy - 3, 'iron_ore', 45, false], [cx + 4, cy - 3, 'berry_bush', 15, true], [cx - 4, cy + 2, 'wild_herb', 15, true],
     ],
     tropical_rainforest: [
-      [cx - 6, cy - 5, 'bamboo', 30, false], [cx - 5, cy - 5, 'spirit_tree', 55, false], [cx - 6, cy - 4, 'bamboo', 30, false],
-      [cx + 6, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 5, 'spirit_tree', 55, false], [cx + 7, cy - 4, 'bamboo', 30, false],
-      [cx - 6, cy + 3, 'pine', 40, false], [cx - 5, cy + 4, 'bamboo', 30, false], [cx + 5, cy + 4, 'bamboo', 30, false],
+      [cx - 6, cy - 5, 'bamboo', 94, false], [cx - 5, cy - 5, 'spirit_tree', 178, false], [cx - 6, cy - 4, 'bamboo', 94, false],
+      [cx + 6, cy - 5, 'bamboo', 94, false], [cx + 7, cy - 5, 'spirit_tree', 178, false], [cx + 7, cy - 4, 'bamboo', 94, false],
+      [cx - 6, cy + 3, 'pine', 150, false], [cx - 5, cy + 4, 'bamboo', 94, false], [cx + 5, cy + 4, 'bamboo', 94, false],
       [cx - 4, cy - 4, 'wild_herb', 15, true], [cx - 3, cy - 4, 'berry_bush', 15, true], [cx + 4, cy - 4, 'wild_herb', 15, true],
       [cx - 4, cy + 3, 'berry_bush', 15, true], [cx + 4, cy + 3, 'wild_herb', 15, true], [cx + 3, cy + 4, 'berry_bush', 15, true],
     ],
     emerald_swamp: [
-      [cx - 6, cy - 5, 'bamboo', 30, false], [cx + 6, cy - 5, 'bamboo', 30, false], [cx - 5, cy + 3, 'bamboo', 30, false],
+      [cx - 6, cy - 5, 'bamboo', 94, false], [cx + 6, cy - 5, 'bamboo', 94, false], [cx - 5, cy + 3, 'bamboo', 94, false],
       [cx - 4, cy - 3, 'wild_herb', 15, true], [cx + 4, cy - 3, 'wild_herb', 15, true], [cx - 3, cy + 2, 'wild_mushroom', 12, true],
       [cx + 3, cy + 2, 'wild_mushroom', 12, true], [cx + 5, cy - 1, 'berry_bush', 15, true], [cx - 5, cy - 1, 'wild_herb', 15, true],
     ],
     golden_savanna: [
-      [cx - 7, cy - 5, 'pine', 38, false], [cx + 7, cy - 5, 'pine', 38, false], [cx - 6, cy + 4, 'pine', 38, false],
+      [cx - 7, cy - 5, 'pine', 150, false], [cx + 7, cy - 5, 'pine', 150, false], [cx - 6, cy + 4, 'pine', 150, false],
       [cx - 4, cy - 4, 'berry_bush', 15, true], [cx + 5, cy - 3, 'berry_bush', 15, true], [cx + 4, cy + 3, 'wild_herb', 15, true],
     ],
     crimson_desert: [
       // 仅在翡翠绿洲泉周边生翠竹与灵草，大漠其余区域晒满烈日金沙与裸露矿石！
-      [cx + 3, cy + 2, 'bamboo', 30, false], [cx + 8, cy + 3, 'bamboo', 30, false],
+      [cx + 3, cy + 2, 'bamboo', 94, false], [cx + 8, cy + 3, 'bamboo', 94, false],
       [cx + 2, cy + 4, 'wild_herb', 15, true], [cx + 7, cy + 2, 'berry_bush', 15, true],
       [cx - 6, cy - 4, 'copper_ore', 42, false], [cx - 5, cy + 2, 'iron_ore', 45, false], [cx + 5, cy - 5, 'stone', 35, false],
     ],
     red_mesa: [
       [cx - 5, cy - 4, 'copper_ore', 42, false], [cx + 5, cy - 4, 'copper_ore', 42, false],
       [cx - 6, cy + 2, 'iron_ore', 45, false], [cx + 6, cy + 2, 'stone', 35, false],
-      [cx - 4, cy - 2, 'pine', 38, false], [cx + 4, cy + 3, 'wild_herb', 15, true],
+      [cx - 4, cy - 2, 'pine', 150, false], [cx + 4, cy + 3, 'wild_herb', 15, true],
     ],
     volcanic_caldera: [
       [cx - 5, cy - 4, 'coal', 42, false], [cx - 4, cy - 3, 'iron_ore', 48, false],
@@ -3225,40 +3225,40 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
       [cx - 5, cy + 3, 'iron_ore', 48, false], [cx + 5, cy + 3, 'copper_ore', 44, false],
     ],
     mountain_fortress: [
-      [cx - 5, cy - 4, 'pine', 42, false], [cx + 5, cy - 4, 'pine', 42, false],
+      [cx - 5, cy - 4, 'pine', 150, false], [cx + 5, cy - 4, 'pine', 150, false],
       [cx - 5, cy - 2, 'iron_ore', 45, false], [cx - 4, cy - 2, 'coal', 38, false],
       [cx + 5, cy - 2, 'copper_ore', 42, false], [cx + 6, cy - 2, 'iron_ore', 45, false],
       [cx - 4, cy + 2, 'stone', 35, false], [cx + 5, cy + 3, 'spirit_ore', 55, false],
       [cx + 4, cy + 4, 'wild_herb', 15, true],
     ],
     cursed_ruins: [
-      [cx - 6, cy - 4, 'pine', 40, false], [cx - 5, cy + 3, 'pine', 40, false],
+      [cx - 6, cy - 4, 'pine', 150, false], [cx - 5, cy + 3, 'pine', 150, false],
       [cx - 4, cy - 3, 'iron_ore', 42, false], [cx + 4, cy - 4, 'coal', 36, false],
       [cx - 4, cy + 2, 'spirit_ore', 50, false], [cx + 4, cy + 4, 'wild_herb', 15, true],
     ],
     cursed_badlands: [
-      [cx - 6, cy - 4, 'pine', 40, false], [cx - 5, cy + 3, 'pine', 40, false],
+      [cx - 6, cy - 4, 'pine', 150, false], [cx - 5, cy + 3, 'pine', 150, false],
       [cx - 4, cy - 3, 'iron_ore', 42, false], [cx + 4, cy - 4, 'coal', 36, false],
       [cx - 4, cy + 2, 'spirit_ore', 50, false], [cx + 4, cy + 4, 'wild_herb', 15, true],
     ],
     fertile_plains: [
-      [cx - 7, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 5, 'bamboo', 30, false],
-      [cx - 7, cy + 4, 'pine', 40, false], [cx + 7, cy + 4, 'pine', 40, false],
+      [cx - 7, cy - 5, 'bamboo', 94, false], [cx + 7, cy - 5, 'bamboo', 94, false],
+      [cx - 7, cy + 4, 'pine', 150, false], [cx + 7, cy + 4, 'pine', 150, false],
       [cx - 4, cy - 4, 'berry_bush', 15, true], [cx + 5, cy - 4, 'berry_bush', 15, true],
       [cx - 4, cy + 3, 'wild_herb', 15, true], [cx + 4, cy + 4, 'wild_herb', 15, true],
     ],
     jade_coast: [
-      [cx - 6, cy - 5, 'bamboo', 30, false], [cx - 5, cy - 5, 'bamboo', 30, false],
-      [cx + 6, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 5, 'bamboo', 30, false],
+      [cx - 6, cy - 5, 'bamboo', 94, false], [cx - 5, cy - 5, 'bamboo', 94, false],
+      [cx + 6, cy - 5, 'bamboo', 94, false], [cx + 7, cy - 5, 'bamboo', 94, false],
       [cx - 4, cy - 3, 'wild_herb', 15, true], [cx + 4, cy - 3, 'berry_bush', 15, true],
-      [cx - 5, cy + 1, 'bamboo', 30, false], [cx + 5, cy + 1, 'wild_herb', 15, true],
+      [cx - 5, cy + 1, 'bamboo', 94, false], [cx + 5, cy + 1, 'wild_herb', 15, true],
     ],
   };
   const starterProps = starterPropsByStrategy[mapStrategy] || [
-    [cx - 6, cy - 5, 'bamboo', 30, false], [cx - 5, cy - 5, 'bamboo', 30, false], [cx - 6, cy - 4, 'bamboo', 30, false],
-    [cx + 6, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 5, 'bamboo', 30, false], [cx + 7, cy - 4, 'bamboo', 30, false],
-    [cx - 6, cy + 3, 'bamboo', 30, false], [cx - 5, cy + 4, 'bamboo', 30, false], [cx - 6, cy + 4, 'bamboo', 30, false],
-    [cx + 5, cy + 4, 'bamboo', 30, false], [cx + 6, cy + 4, 'bamboo', 30, false],
+    [cx - 6, cy - 5, 'bamboo', 94, false], [cx - 5, cy - 5, 'bamboo', 94, false], [cx - 6, cy - 4, 'bamboo', 94, false],
+    [cx + 6, cy - 5, 'bamboo', 94, false], [cx + 7, cy - 5, 'bamboo', 94, false], [cx + 7, cy - 4, 'bamboo', 94, false],
+    [cx - 6, cy + 3, 'bamboo', 94, false], [cx - 5, cy + 4, 'bamboo', 94, false], [cx - 6, cy + 4, 'bamboo', 94, false],
+    [cx + 5, cy + 4, 'bamboo', 94, false], [cx + 6, cy + 4, 'bamboo', 94, false],
     [cx - 4, cy - 4, 'wild_herb', 15, true], [cx + 5, cy - 4, 'berry_bush', 15, true],
     [cx - 4, cy + 3, 'berry_bush', 15, true], [cx + 4, cy + 4, 'wild_herb', 15, true],
   ];
@@ -3272,7 +3272,7 @@ export function createSurfaceWorld(seed = 2026, options = {}) {
       ? [[cx - 6, cy + 1, 'iron_ore', 45, false], [cx + 6, cy + 1, 'copper_ore', 40, false], [cx - 3, cy + 3, 'stone', 35, false]]
       : (landingSite === 'jade_riverbank'
         ? [[cx - 3, cy + 3, 'wild_herb', 15, true], [cx + 3, cy + 3, 'wild_herb', 15, true], [cx - 5, cy + 1, 'berry_bush', 15, true]]
-        : [[cx - 3, cy - 5, 'pine', 40, false], [cx + 4, cy - 5, 'pine', 40, false]]);
+        : [[cx - 3, cy - 5, 'pine', 150, false], [cx + 4, cy - 5, 'pine', 150, false]]);
     for (const [px, py, type, hp, forage] of siteExtras) {
       const t = getTile(world, px, py, true);
       if (!t || t.ground === 'water' || t.ground === 'lava_moat' || t.isCourtyard || t.tilled || t.resource || hasMountainRock(t)) continue;

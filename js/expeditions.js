@@ -876,7 +876,7 @@ export function spawnRiftLootBurstForPlayer(game, tier = 1, x = null, y = null, 
   let orbs = [];
   if (typeof Entities.spawnLootBurst === 'function') {
     orbs = Entities.spawnLootBurst(game, bx, by, table.drops, {
-      layer: 'surface',
+      layer: 'surface', riftId: runId,
       maxOrbsPerEntry: 4,
       instantMagnet: false,
       silent: !!opts.silent,
@@ -894,7 +894,7 @@ export function spawnRiftLootBurstForPlayer(game, tier = 1, x = null, y = null, 
   game.effects?.push?.({ type: 'shockwave', x: bx, y: by, radius: 220, life: 0.9, maxLife: 0.9, color: '#fbbf24' });
   game.spawnParticles?.(bx, by, '#fbbf24', 36);
   game.spawnParticles?.(bx, by, '#c084fc', 24);
-  game.spawnFloat?.(bx, by - 36, '💎 聚宝大爆装！', '#fde047');
+  game.spawnFloat?.(bx, by - 36, '灵物散落', '#fde047');
 
   return {
     ok: true,
@@ -1457,13 +1457,11 @@ export function exitRiftExpedition(game, reason = 'manual') {
     }
   }
 
-  // 若已爆出战利品则先安全结清未拾取物理爆装，绝不丢货
-  if (isVictoryExtract) {
-    try { Entities.flushUncollectedLootDrops?.(game, { silent: true }); } catch (_) {}
-  }
-
   const clearedEnemies = _despawnRiftEnemies(game, exp);
   const safeDest = _resolveSafeReturnTile(game, exp.origin);
+  if (isVictoryExtract && leavingRunId) {
+    Entities.returnGroundCargo(game, safeDest, safeDest.layer, d => d.riftId === leavingRunId);
+  }
 
   exp.active = false;
   exp.phase = 'idle';
