@@ -5,7 +5,7 @@ import { dispatchNetCommand } from '../js/coreRegistry.js';
 import { ensureEconomyState } from '../js/farmEconomy.js';
 import { ensureCoreOverhaulState, reconcilePocketAndStorage, getPocketUsage } from '../js/coreOverhaul.js';
 import {RECIPES} from '../js/config.js';
-import {getWarehouseCapacity} from '../js/coreOverhaul.js';
+import {getWarehouseCapacity,receiveToPocket,moveCargo} from '../js/coreOverhaul.js';
 import {ensureSandboxFusionState,craftRecipe,recipePreview,addWorkBill,getWorkBillStatus,updateSandboxFusion} from '../js/sandboxFusion.js';
 const hay='craft_hay_bundle';
 const ammo='craft_ammo';
@@ -129,6 +129,50 @@ console.log('[PASS] Full remote store, local spending, batch limits, weight, rel
   assert.equal(req,null);
 }
 console.log('[PASS] Guest escrow, altered lot rejection, refund, host isolation, dispatch location and duplicate acknowledgements');
+
+for (const local of [false,true]) for (const ok of [false,true]) {
+  const g=game({wood:12,rice:12,stone:1},{wood:248,rice:12});
+  if(local) near(g);
+  g.multiplayer={connected:true,isHost:false,playerId:'visit',hostId:'host',sendAuthorityAction(){}};
+  const cmd=make(g);
+  assert(cmd.pending);
+  if(local) {
+    assert.equal(moveCargo(g,{itemId:'stone',direction:'to_warehouse',qty:1}).ok,false);
+  } else {
+    assert.equal(receiveToPocket(g,'stone',180).acceptedQty,131);
+  }
+  const mult=local?1:2;
+  const payload={reqId:cmd.reqId,cmdId:'fusion:craft',ok,result:{ok,outMult:mult}};
+  if (ok) payload.grantItems=[{itemId:'hay_bundle',quantity:24*mult,source:'crafted'}];
+  assert.equal(handleIncomingRpcAck(g,{playerId:'host',payload}).ok,ok);
+  assert.equal(getPocketUsage(g).craftPending,false);
+  assert.equal(getWarehouseCapacity(g).usedUnits,260);
+  assert.equal(getPocketUsage(g).usedUnits,local ? 25:ok?180:156);
+  assert.equal(g.inv.hay_bundle||0,ok?24*mult:0);
+}
+{
+  const bag={wood:12,rice:12};
+  for (const id of Object.keys(ITEMS).filter(id=>ITEMS[id].cat!=='currency' && !['wood','rice','stone','hay_bundle'].includes(id)).slice(0,14)) bag[id]=1;
+  const g=game(bag,{wood:260});
+  g.multiplayer={connected:true,isHost:false,playerId:'visit',hostId:'host',sendAuthorityAction(){}};
+  const cmd=make(g);
+  assert(cmd.pending);
+  assert.equal(receiveToPocket(g,'stone',1).reason,'slots_full');
+  handleIncomingRpcAck(g,{playerId:'host',payload:{reqId:cmd.reqId,cmdId:'fusion:craft',ok:false}});
+  assert.deepEqual({...g.coreOverhaul.pocket},bag);
+  assert.equal(getWarehouseCapacity(g).usedUnits,260);
+}
+{
+  const g=game({wood:12,rice:12},{wood:6,rice:6});
+  near(g);
+  const before=wallet(g);
+  g.multiplayer={connected:true,isHost:false,playerId:'visit',hostId:'host',sendAuthorityAction(){}};
+  const cmd=make(g);
+  assert(cmd.pending);
+  handleIncomingRpcAck(g,{playerId:'host',payload:{reqId:cmd.reqId,cmdId:'fusion:craft',ok:false}});
+  assert.deepEqual(wallet(g),before);
+}
+console.log('[PASS] Space for a late delivery or a refund survives pickup and deposit attempts');
 
 {
   const g=game({iron:2,coal:1,copper:2},{wood:255,iron:2,copper:2,coal:1});

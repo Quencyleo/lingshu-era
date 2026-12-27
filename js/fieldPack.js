@@ -98,14 +98,15 @@ export function previewPack(g,key) {
   }
   const deposit=size.usedUnits+fetch-weight;
   const overflow=wh.usedUnits+deposit-fetch-wh.maxUnits;
-  const reason=!rows.length ? 'empty' : !isPlayerNearStorage(g).ok ? 'too_far' :
+  const reason=size.craftPending ? 'craft_pending' : !rows.length ? 'empty' : !isPlayerNearStorage(g).ok ? 'too_far' :
     !weight ? 'unavailable' : weight>size.maxUnits || slots>size.maxSlots ? 'too_heavy' :
     overflow>0 && weight<size.usedUnits ? 'warehouse_full' : !deposit && !fetch ? 'same' : '';
   return {ok:!reason,reason,rows,next,slots,weight,missing,fetch,deposit,overflow};
 }
 
 registerNetCommand('pouch:remember',{actorLocal:true,executeHost:g=>{
-  if (!getPocketUsage(g).usedUnits) return {ok:false,reason:'empty'};
+  const size=getPocketUsage(g);
+  if (size.craftPending || !size.usedUnits) return {ok:false,reason:size.craftPending?'craft_pending':'empty'};
   g.fieldPack=clean(g.coreOverhaul.pocket);
   return {ok:true};
 }});
@@ -120,7 +121,7 @@ registerNetCommand('pouch:prepare',{actorLocal:true,executeHost:(g,{key}={})=>{
 
 function hint(plan) {
   const message={
-    empty:'先记下当前行囊',same:'已按单装好',unavailable:'仓里暂无所需物资',
+    craft_pending:'制作结算后再整备',empty:'先记下当前行囊',same:'已按单装好',unavailable:'仓里暂无所需物资',
     too_far:'请到仓旁整备',warehouse_full:'仓位还差 '+plan.overflow+' 件',too_heavy:'行囊装不下',
   };
   return message[plan.reason] || '归仓 '+plan.deposit+' · 装入 '+plan.fetch;

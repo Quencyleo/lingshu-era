@@ -2,7 +2,7 @@ import { tickSigils } from './hillSigils.js';
 // 《灵枢纪元》v6.0.0 Milestone 1 —— 核心循环重铸引擎
 // 1) 十小时指数修仙曲线 + 四维破境门槛（灵气/丹药/核心/宗门基建）+ 刷低阶怪衰减
 // 2) 金丹御剑穿山越海（越山岩/水面/城墙）+ 化神肉身横渡虚空（零耗气/直赴轨道）
-// 3) 真实个人行囊格位与负重上限（16→24→30→36格）+ 箱子/仓库容量 + 一键归仓 + 门人搬运地物
+// 3) 真实个人行囊格位与负重上限（16→20→28→36格）+ 箱子/仓库容量 + 一键归仓 + 门人搬运地物
 // 4) 作物四大刚需用途矩阵（灵膳修炼倍率 / 炼丹破境灵草 / 工业灵油润滑 / 茶酒士气商贸）
 
 import { ITEMS, REALMS, ENEMY_TYPES, BUILDINGS, TILE_SIZE } from './config.js';
@@ -339,6 +339,13 @@ export function packStartingSupplies(game) {
   reconcilePocketAndStorage(game);
 }
 
+// 同一时间只允许一张制作订单在途。原料退回与成品入袋互斥，保留两种结果中较大的占用。
+function craftReservation(game) {
+  const escrow=game?._netAuthority?.escrow;
+  if (escrow?.size) for (const record of escrow.values()) if (record.craftSpace) return record.craftSpace;
+  return null;
+}
+
 export function getPocketUsage(game) {
   reconcilePocketAndStorage(game);
   const st = ensureCoreOverhaulState(game);
@@ -354,11 +361,18 @@ export function getPocketUsage(game) {
       usedUnits += qty;
     }
   }
+  const held=craftReservation(game);
+  if (held) {
+    const missing=items=>items.reduce((sum,id)=>sum+(!st.pocket[id]?1:0),0);
+    usedSlots+=Math.max(missing(held.returnKeys),missing(held.outputKeys));
+    usedUnits+=held.pocket;
+  }
   const slotRatio = usedSlots / Math.max(1, pouchDef.maxSlots);
   const unitRatio = usedUnits / Math.max(1, pouchDef.maxUnits);
   return {
     usedSlots,
     maxSlots: pouchDef.maxSlots,
+    craftPending: !!held,
     usedUnits,
     maxUnits: pouchDef.maxUnits,
     ratio: Math.max(slotRatio, unitRatio),
@@ -414,6 +428,7 @@ export function warehouseCounts(game, st = game?.coreOverhaul) {
       uniqueTypes += 1;
     }
   }
+  usedUnits+=craftReservation(game)?.warehouse || 0;
   return {
     usedUnits,
     maxUnits: cap,

@@ -785,6 +785,11 @@ const NET_TRANSPORT_ADAPTER = Object.freeze({
       if (prep?.items) {
         const escRes = escrowGuestItems(game, reqId, prep.items, prep.eligible, prep.fieldCost === true, prep.pocketOnly === true);
         if (!escRes.ok) return escRes;
+        const entry=st.escrow.get(reqId);
+        if (entry && prep.craftSpace) {
+          entry.craftSpace=prep.craftSpace;
+          entry.pocketDebit=prep.pocketDebit;
+        }
         escrowed = true;
         if (escRes.lots.length > 0 && !wireArgs.lotMeta) {
           wireArgs.lotMeta = {
@@ -1649,7 +1654,25 @@ function registerBuiltInNetCommands() {
         }
         const plan = SandboxFusion.planRecipe(game,payload.recipeId,qty);
         if (!plan.ok) return plan;
-        return { ok:true, items:plan.inputs, fieldCost:true,
+        // 本地记录原料真正来自背包的部分。预留信息不随请求发送，也不会写进存档。
+        const pocketDebit=[], outputKeys=[];
+        let carried=0, stored=0, produced=0;
+        for (const [id,n] of Object.entries(plan.inputs)) {
+          if (ITEMS[id]?.cat==='currency') continue;
+          const fromBag=plan.field ? n : Math.max(0,n-(game.coreOverhaul?.stored?.[id]||0));
+          if (fromBag) pocketDebit.push([id,fromBag]);
+          carried+=fromBag;
+          stored+=n-fromBag;
+        }
+        const out=RECIPES.find(r=>r.id===payload.recipeId).out;
+        for (const [id,n] of Object.entries(out)) {
+          if (ITEMS[id]?.cat==='currency') continue;
+          produced+=n*qty*(plan.doubleFits?2:1);
+          if (plan.field) outputKeys.push(id);
+        }
+        const craftSpace={pocket:Math.max(carried,plan.field?produced:0),
+          warehouse:Math.max(stored,plan.field?0:produced), returnKeys:pocketDebit.map(([id])=>id),outputKeys};
+        return { ok:true, items:plan.inputs, fieldCost:true, craftSpace, pocketDebit,
           patchPayload:{ qty, packYield:plan.field, doubleFits:plan.doubleFits } };
       }
       const rawInputs = RECIPES.find(r => r.id === payload.recipeId)?.in;
