@@ -2033,11 +2033,13 @@ Object.assign(painters, apothecaryIcons(kit), banquetIcons(kit), curioIcons(kit)
 
 export function registerProduceArt(bank) {
   if (!bank?.items || typeof document === 'undefined') return;
+  const upgrades = new Map();
   for (const [id, paint] of Object.entries(painters)) {
     const old = bank.items[id];
     if (old?.hdScale === 2 && old.width === 32 && old.height === 32) continue;
     const sprite = art(32, 32, paint, 'icon32');
     sprite.isHarvestIcon = true;
+    if (old?.width === 16 && old.height === 16) upgrades.set(old, sprite);
     bank.items[id] = sprite;
   }
   for(const [id,item] of Object.entries(ITEMS)) {
@@ -2048,7 +2050,12 @@ export function registerProduceArt(bank) {
     if(!stamp?.length) continue;
     const sprite=art(32,32,s=>seedPacket(s,crop,stamp),'icon32');
     sprite.isHarvestIcon=true;
+    if (bank.items[id]?.width === 16 && bank.items[id].height === 16) upgrades.set(bank.items[id],sprite);
     bank.items[id]=sprite;
+  }
+  // 旧存档的同物异名共享原画引用，只替换指向本次低清原件的别名。
+  if (upgrades.size) for (const [id, sprite] of Object.entries(bank.items)) {
+    if (!Object.hasOwn(ITEMS,id) && upgrades.has(sprite)) bank.items[id] = upgrades.get(sprite);
   }
   // 已有的灵芝、灵矿、灵石保留原始绘制，在地面同样直接显示透明剪影。
   for (const id of ['lingzhi', 'spirit_ore', 'spirit_stone']) {

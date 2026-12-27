@@ -11225,6 +11225,31 @@ body.a11y-reduced-flash .just-unlocked {
 .dao-need img, .dao-ingredient img, .dao-path img { width: 26px; height: 26px; }
 .dao-need b { margin-left: auto; color: #ffac8f; white-space: nowrap; }
 .dao-need.met b { color: var(--dao-jade); }
+.dao-study button.dao-seek {
+  min-width: 0; padding: 0 3px 0 0; text-align: left; gap: 6px;
+  border: 0; border-radius: 3px; color: #ffe0b0; background: transparent;
+  font: inherit; font-size: 12px;
+}
+.dao-study button.dao-seek span { white-space: normal; }
+.dao-study button.dao-seek i { font: 700 17px/1 serif; color: #efd099; }
+.dao-study button.dao-seek:is(:hover,:focus-visible,[aria-pressed="true"]) {
+  background: linear-gradient(90deg,rgba(159,105,55,.28),rgba(159,105,55,.07));
+  box-shadow: inset 0 -1px rgba(245,196,124,.48);
+}
+.dao-preview .dao-supply-title { font-size: 16px; letter-spacing: 1px; color: #ffe0b0; }
+.dao-supply-tip { color: #cfdfda; line-height: 1.45; text-wrap: pretty; }
+.dao-source-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.dao-source-links button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-height: 29px;
+  font-size: 12px; background: #243d42; border: 1px solid #5c8f83; color: #e2faf1;
+  padding: 2px 6px; border-radius: 4px; cursor: pointer;
+}
+.dao-source-links button:is(:hover,:focus-visible) { color: #ffda93; border-color: #d4a65f; }
+.dao-source-links img { width: 18px; height: 18px; }
+@media (max-width: 1040px) {
+  .dao-study button.dao-seek { font-size: 11px; gap: 4px; }
+  .dao-source-links button { padding: 1px 4px; }
+}
 .dao-rate { border-top: var(--dao-divider); margin-top: 10px; padding: 10px 0 8px; }
 .dao-rate b { color: var(--dao-paper); font-size: 15px; }
 .dao-rate strong { color: var(--dao-jade); }
@@ -14094,59 +14119,110 @@ body.a11y-reduced-flash .ch-arch-cat-btn.just-unlocked {
   flex-wrap: wrap;
   gap: 14px;
 }
-.vc-cauldron-layout {
-  display: grid;
-  grid-template-columns: 290px 1fr;
-  gap: 12px;
-  align-items: stretch;
+
+/* 百味丹鼎。实物投料和四方炉位共用背包原画。 */
+.vc-prescription {
+  --brass:#e7c081;
+  --jade:#9ad4b8;
+  color:#eae7d5;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:9px;
 }
-.vc-cauldron-core-box {
-  position: relative;
-  min-height: 288px;
-  border-radius: 6px;
-  border: 1.5px solid rgba(250, 204, 21, 0.38);
-  background: radial-gradient(circle at 50% 50%, rgba(46, 26, 12, 0.55), rgba(7, 12, 22, 0.94));
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 10px;
+.vc-prescription img {image-rendering:pixelated;pointer-events:none;object-fit:contain}
+.vc-prescription button {font:inherit;cursor:pointer;color:inherit}
+.vc-prescription button:focus-visible {outline:2px solid #f6d392;outline-offset:-2px}
+.vc-prescription :is(.pot-tabs button,.pot-slot,.pot-token,.pot-unpin) {padding:0;border:0;background:none}
+.vc-prescription .pot-tabs {display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-bottom:1px solid #45443a;font-size:14px}
+.vc-prescription .pot-tabs button {padding:5px 8px 9px;color:#b9bab4;border-bottom:2px solid transparent}
+.vc-prescription .pot-tabs button[aria-pressed=true] {border-bottom-color:var(--brass);color:var(--brass)}
+.vc-prescription .pot-tabs small {margin-left:auto;color:var(--jade);font-size:12px}
+.vc-prescription .pot-board {display:grid;grid-template-columns:clamp(256px,26vw,336px) 1fr;gap:14px;min-width:0}
+.vc-prescription .pot-hearth {
+  position:relative;display:grid;place-items:center;min-height:245px;border-radius:48%;
+  background:radial-gradient(ellipse at 50% 70%,#68472c55,transparent 50%),radial-gradient(#193935aa,transparent 70%);
 }
-.vc-cauldron-sockets-ring {
-  position: relative;
-  width: 248px;
-  height: 224px;
+.vc-prescription .pot-wheel {
+  position:absolute;width:72%;aspect-ratio:1;max-height:88%;border-radius:50%;
+  border:1px solid #ab91536e;outline:1px dashed #94c3a340;outline-offset:-9px;
 }
-.vc-pot-socket {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  width: 62px;
-  height: 62px;
-  border-radius: 50%;
-  border: 2px dashed rgba(250, 204, 21, 0.48);
-  background: radial-gradient(circle at 35% 30%, #1e293b, #080d18);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  color: #cbd5e1;
-  font-size: 9.5px;
-  transition: transform 0.12s ease, border-color 0.12s ease;
+.vc-prescription .pot-vessel {width:128px;height:176px;margin-top:-10px;z-index:1}
+.vc-prescription .pot-level {position:absolute;top:calc(50% + 89px);color:var(--brass);font:600 14px var(--font-cn);letter-spacing:2px}
+.vc-prescription .pot-slot {
+  position:absolute;display:grid;place-items:center;background:#112120ad;width:68px;height:68px;border-radius:50%;
+  border:1px dashed #a59169a3;z-index:2;transform:translate(-50%,-50%);left:17%;top:21%;
 }
-.vc-pot-socket.filled {
-  border-style: solid;
-  border-color: #38f9d7;
-  box-shadow: 0 0 14px rgba(56, 249, 215, 0.38);
+.vc-prescription .pot-slot:nth-of-type(even) {left:83%}
+.vc-prescription .pot-slot:nth-of-type(n+3) {top:79%}
+.vc-prescription .pot-slot.loaded {background:#182d28;border:1px solid #87bb9d;box-shadow:0 0 0 3px #294438}
+.vc-prescription .pot-slot.loaded:hover {border-color:var(--brass)}
+.vc-prescription .pot-slot.missing {border-color:#df856b;color:#f49082;box-shadow:0 0 0 3px #583932}
+.vc-prescription .pot-slot img {width:32px;height:32px;margin-top:5px}
+.vc-prescription .pot-slot span {font-size:11.5px;line-height:1;margin-bottom:7px;white-space:nowrap}
+.vc-prescription .pot-slot i {color:#b6a07a;font-size:18px;font-style:normal}
+.vc-prescription button:disabled {cursor:default}
+.vc-prescription .pot-shelf {
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(94px,1fr));align-content:start;gap:4px;
+  min-width:0;max-height:clamp(270px,46vh,410px);overflow:auto;scrollbar-width:thin;scrollbar-color:#856c48 #37312b;
 }
-.vc-pot-socket:hover {
-  transform: translate(-50%, -50%) scale(1.07);
-  border-color: #facc15;
+.vc-prescription .pot-shelf>p {grid-column:1/-1;padding:35px 5%;color:#b9c7bd}
+.vc-prescription .pot-token {
+  min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-height:100px;padding:3px 1px;border-radius:8px;border-bottom:1px solid #9e86682e;gap:2px;
 }
-.vc-pot-socket img {
-  width: 28px;
-  height: 28px;
-  image-rendering: pixelated;
+.vc-prescription .pot-token:hover,.vc-prescription .pot-token:focus-visible,.vc-prescription .pot-token.match,
+.vc-prescription .pot-token[aria-pressed=true] {background:linear-gradient(transparent,#39655363);border-color:var(--jade)}
+.vc-prescription .pot-token[aria-disabled=true] {opacity:.72;cursor:default}
+.vc-prescription .pot-token>span {position:relative;display:grid;place-items:center;width:70px;height:52px}
+.vc-prescription .pot-token>span img {height:48px;width:48px}
+.vc-prescription .pot-token>span small {position:absolute;bottom:0;right:0;color:#e8f5e4;font:600 12px monospace;background:#101b1d;padding:1px 3px;border-radius:4px}
+.vc-prescription .pot-token>b {font-size:13px;font-weight:500;line-height:18px}
+.vc-prescription .pot-token>small {font-size:11px;color:#b6b7aa;line-height:16px}
+.vc-prescription .pot-token.formula.learned>small,.vc-prescription .pot-token .pot-preview {color:var(--jade)}
+.vc-prescription .pot-preview img {height:16px;width:16px;vertical-align:bottom;margin-right:2px}
+.vc-prescription .pot-current {display:flex;align-items:center;justify-content:center;gap:6px 20px;flex-wrap:wrap;color:#c2c6be;font-size:12.5px;min-height:24px}
+.vc-prescription .pot-current b {color:var(--jade);font-size:13px}
+.vc-prescription .pot-current .inedible {color:#fa997d}
+.vc-prescription .pot-dock {
+  display:grid;grid-template-columns:64px minmax(0,1fr) max-content;align-items:center;gap:14px;min-height:82px;
+  padding:8px 13px;background:linear-gradient(90deg,#22362e,#1e2726aa);border-block:1px solid #c9a56a66;
+}
+.vc-prescription .pot-dock>img {width:64px;height:64px}
+.vc-prescription .pot-mark {color:#b9a077;text-align:center;font-size:24px}
+.vc-prescription .pot-dock b {color:var(--brass);font-size:15px}
+.vc-prescription .pot-dock p {font-size:12.5px;color:#d2d5c9;margin:4px 0 0;line-height:1.45}
+.vc-prescription .pot-dock .pot-unpin {font-size:11px;color:#bbdfc0;margin-left:9px;text-decoration:underline}
+.vc-prescription .pot-actions {display:flex;gap:5px;font-size:12px}
+.vc-prescription .pot-actions button {padding:6px 8px}
+.vc-prescription #vcPotBrewBtn {
+  background:#efcb80;border:1px solid #f6d99d;color:#2e2011;font-weight:700;text-shadow:none;
+}
+.vc-prescription #vcPotBrewBtn:hover:not(:disabled) {background:#ffe3ac}
+.vc-prescription #vcPotBrewBtn:disabled {background:#39382e;color:#bcb49d;border-color:#756949;opacity:.85}
+.vc-prescription .pot-slot:not(.loaded) {border:1px dashed #ac9367;background:#1e2423;opacity:.88}
+@media(max-width:1150px),(max-height:700px) {
+  .vc-prescription {gap:6px}
+  .vc-prescription .pot-board {grid-template-columns:256px minmax(0,1fr);gap:10px}
+  .vc-prescription .pot-shelf {grid-template-columns:repeat(auto-fill,minmax(85px,1fr));max-height:265px;gap:2px}
+  .vc-prescription .pot-token {min-height:86px;gap:1px}
+  .vc-prescription .pot-token>span {height:40px;width:62px}
+  .vc-prescription .pot-token>span img {width:40px;height:40px}
+  .vc-prescription .pot-dock {gap:8px;min-height:70px;padding:4px 8px}
+  .vc-prescription .pot-actions button {padding:5px 7px}
+}
+@media(max-width:800px) {
+  .vc-prescription .pot-board {grid-template-columns:210px minmax(0,1fr)}
+  .vc-prescription .pot-slot {width:56px;height:56px}
+  .vc-prescription .pot-vessel {width:96px;height:132px}
+  .vc-prescription .pot-token>b {font-size:12px}
+  .vc-prescription .pot-dock {grid-template-columns:64px 1fr}
+  .vc-prescription .pot-actions {grid-column:1/-1;justify-content:center}
+}
+@media(max-width:590px) {
+  .vc-prescription .pot-board {grid-template-columns:1fr}
+  .vc-prescription .pot-hearth {min-height:212px}
+  .vc-prescription .pot-tabs {gap:4px}
+  .vc-prescription .pot-tabs small {margin:0 auto}
 }
 
 /* 7. [存读档] 宗门命魂玉简阁 (Jade Soul-Tablet Save Slots) */
@@ -14295,8 +14371,7 @@ body.a11y-reduced-flash .ch-arch-cat-btn.just-unlocked {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .vc-split-vault-grid,
-  .vc-anatomy-split,
-  .vc-cauldron-layout {
+  .vc-anatomy-split {
     grid-template-columns: 1fr;
   }
 }

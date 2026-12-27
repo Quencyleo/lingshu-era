@@ -4,6 +4,7 @@ import * as Town from './cityStewardship.js';
 import * as Industry from './cityIndustry.js';
 import * as Tactics from './siegeTactics.js';
 import * as Watch from './cityWatch.js';
+import * as Relief from './cityRelief.js';
 import { layQuarter } from './cityQuarter.js';
 import { registerModuleState } from './saveMigrator.js';
 import { INITIAL_SETTLEMENTS, TILE_SIZE, ITEMS } from './config.js';
@@ -398,6 +399,11 @@ export function waypoints(game) {
         if (o.started) result.push(...Town.taskMarks(world,row));
         else result.push([...Town.MEETING,Town.currentRequest(s.id,row).name + '的托付','help',0,o.seq]);
       }
+      if (o.coop?.built) Relief.COOPS[s.id].stalls.forEach((site,i)=>{
+        if (!Relief.open(row,i)) return;
+        const label=Relief.ready(row,i)?'领箱':o.coop.focus===i+1?'查看':'调班';
+        result.push([...site.to,label+' · '+site.name,'coop',i,o.seq]);
+      });
       if (o.helped) Town.CITIES[s.id].districts.forEach((site,i) => {
         const built = !!(o.built & (1 << i));
         const here=row.industry?.kind===i+1;
@@ -544,7 +550,9 @@ export function tracking(game) {
   const heading = ['东','东南','南','西南','西','西北','北','东北'][(8 + Math.round(angle * 4 / Math.PI)) % 8];
   return { x, y, label, kind, index, seq, distance, heading,
     interact: distance <= 2.15 && kind !== 'stand' && kind !== 'duel' && kind !== 'guide' &&
-      (kind!=='escort' || canRing(game.worlds.siege.patrol)) };
+      (kind!=='escort' || canRing(game.worlds.siege.patrol)) &&
+      (hasSimulationAuthority(game) || !['help','task'].includes(kind) ||
+        !Relief.advanced(province(game,game.worlds.siege.operation.id).office)) };
 }
 
 // 首次战果与重访分开。入城只读取已结案的损毁坐标和账本，不再调用攻克或战利品流程。
@@ -661,6 +669,24 @@ function resolveRequest(game, world, row, patch, x, y) {
   const complete = patch.lastHelp != null;
   const first = complete && !row.office.helped;
   const resident = Town.currentRequest(id,row);
+  if (resident.kind==='coop') {
+    const i=(complete ? row.office.steps : patch.steps)-1;
+    const site=Relief.COOPS[id].stalls[i];
+    Object.assign(row.office,patch);
+    world.cityPreview=null;
+    world.cityTarget=complete ? {kind:'coop',index:i} : null;
+    const start=patch.started ? '按路标择一取料' : '已接货 · '+site?.finish;
+    const label=complete ? site.name+'开张' : start;
+    if (complete) {
+      applyMode(world.settlement,row);
+      const shift=row.office.coop.focus===i+1 ? '每班留税 '+Relief.levy(row)+' 币' : '等候调班';
+      game.addLog?.(world.settlement.name+' · '+label+'，'+shift+'。','gold');
+      game.toast?.(label+' · '+shift,'good');
+    }
+    game.spawnFloat?.((x+.5)*TILE_SIZE,(y+.5)*TILE_SIZE-18,label,'#fce8aa');
+    game.audio?.play?.(complete?'gong':'click');
+    return {ok:true,complete};
+  }
   Object.assign(row.office, patch);
   if (first) restoreStreets(world,row);
   const line = first ? Town.CITIES[id].route + '已通' : complete ? resident.name + ' · 心愿已了'
@@ -791,6 +817,7 @@ function act(game, input, ctx) {
   const city = CITIES[op.id];
   if (kind==='escort') return Watch.ring(game,world,row,actor,input.seq);
   if (kind === 'help' || kind === 'task' || kind === 'clear') {
+    if (ctx?.isRemoteGuest && Relief.advanced(row.office)) return failure('host_only');
     const patch = Town.advance(world,row,timeDay(game),kind,i,input.seq);
     return patch ? resolveRequest(game,world,row,patch,x,y) : failure('inactive');
   }
@@ -834,10 +861,10 @@ export const messages = {
 export function interact(game, target = tracking(game)) {
   const op = game.worlds?.siege?.operation;
   if (!op || !target) return false;
-  if (target.kind==='hall') {
+  if (target.kind==='hall' || target.kind==='coop') {
     const mark=tracking(game);
-    if(!mark?.interact || mark.kind!=='hall') return false;
-    game.worlds.siege.cityTarget={kind:'hall',index:0};
+    if(!mark?.interact || mark.kind!==target.kind || mark.index!==target.index) return false;
+    game.worlds.siege.cityTarget={kind:mark.kind,index:mark.index};
     game.worlds.siege.cityPreview=null;
     game._renderSiegeVictoryBanner?.();
     return true;
@@ -937,6 +964,7 @@ export function collectTribute(game) {
     if (row) {
       if (row.mode === 'raze' || day <= row.paid || day <= row.day) continue;
       row.paid = day;
+      if (row.office.coop?.focus) applyMode(st,row);
     }
     result.due.add(st.id);
     result.tax += bound(st.tax, 1e6);
@@ -948,6 +976,7 @@ export function collectTribute(game) {
     const [key,qty] = Town.output(st.id,row,staple);
     const batch = key === staple[0] ? row : row.office;
     const field = batch === row ? 'stock' : 'reserve';
+    if (Relief.morning(game,st.id,row)) applyMode(st,row);
     const update=Watch.morning(row,day);
     if(update) {
       applyMode(st,row);
@@ -1054,6 +1083,43 @@ export function callAid(game,id,run) {
   const result=dispatchNetCommand(game,'siege:support',{id,run});
   if(!result.ok) game.toast?.(messages[result.reason] || '援军未到。','warn');
   return result;
+}
+
+function counterRequest(input) {
+  return validId(input?.id) && (input.index===0 || input.index===1) &&
+    ['pause','start','claim','retake'].includes(input.action) && typeof input.road==='boolean' &&
+    Number.isSafeInteger(input.seq) && Number.isSafeInteger(input.day);
+}
+registerNetCommand('siege:counter',{
+  domain:'siege',syncChannel:'siege_campaign',allowGuest:false,
+  validate(_g,input) { return counterRequest(input) || failure('inactive'); },
+  executeHost(game,input,ctx) {
+    if (!hasSimulationAuthority(game) || ctx?.isRemoteGuest) return failure('host_only');
+    if (!counterRequest(input)) return failure('inactive');
+    const {id,index,action,day,seq,road}=input;
+    const row=province(game,id), actor=requestActor(game,ctx);
+    if (!row || !actor || row.office.seq!==seq || timeDay(game)!==day) return failure('inactive');
+    const site=Relief.COOPS[id].stalls[index];
+    if (road) {
+      if (game.activeLayer!=='surface' || row.level!==2 || action==='claim' || action==='retake') return failure('no_road');
+    } else {
+      if (!reached(game,input)) return failure('not_here');
+      if (action!=='retake' && !(gap(actor,...site.to)<=2.15)) return failure('far');
+    }
+    if (!Relief.arrange(game,id,row,index,action)) return failure('inactive');
+    applyMode(byId(game,id),row);
+    const label=action==='retake' ? '已退回原料，按路标重新取料' : action==='claim' ? Relief.cargo(site)+'已卸货' :
+      action==='pause' ? '停筹，旧货保留' : '今起当班';
+    game.toast?.(site.name+' · '+label,'good');
+    game.audio?.play?.('gong');
+    return {ok:true};
+  },
+});
+
+export function counter(game,id,index,seq,day,action,road=false) {
+  const out=dispatchNetCommand(game,'siege:counter',{id,index,seq,day,action,road,run:game.siegeBattleId});
+  if (!out.ok) game.toast?.(messages[out.reason]||'互助社安排已变，请重新查看。','warn');
+  return out;
 }
 
 registerNetCommand('siege:hall',{

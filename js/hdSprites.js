@@ -6,6 +6,7 @@ import { registerPortArt } from './portArt.js';
 import { registerLandscapeArt } from './landscapeArt.js';
 import { registerWildlifeArt } from './wildlifeArt.js';
 import { registerProduceArt } from './produceArt.js';
+import { makeAlchemyStove } from './apothecaryArt.js';
 import { registerWaterways } from './waterwayArt.js';
 import { registerVergeArt } from './vergeArt.js';
 import { registerWonderArt } from './wonderArt.js';
@@ -396,36 +397,7 @@ export function registerHdSprites(bank) {
   registerFieldDials(bank);
   registerSiegeArt(bank);
 
-  bank.buildings.alchemy_stove = makeHdCanvas(64, 88, 32, 44, (ctx) => {
-    drawPlinth64(ctx, 70, 50, 14);
-    // 底部八卦丹火炭盆
-    disc(ctx, 32, 70, 15, 5, '#451a03');
-    disc(ctx, 32, 70, 10, 3.5, '#f97316');
-    disc(ctx, 32, 70, 5, 2, '#fef08a');
-    // 三足青铜丹鼎：鼎足 + 浑圆鼎腹 + 双龙耳 + 宝珠鼎盖
-    r(ctx, 16, 56, 5, 15, '#2b4c47');
-    r(ctx, 43, 56, 5, 15, '#2b4c47');
-    r(ctx, 30, 59, 5, 14, '#1f3834');
-    // 双耳
-    r(ctx, 8, 30, 7, 16, '#3b6e67');
-    r(ctx, 10, 33, 3, 10, '#14181f');
-    r(ctx, 49, 30, 7, 16, '#3b6e67');
-    r(ctx, 51, 33, 3, 10, '#14181f');
-    // 鼎腹与饕餮金纹
-    disc(ctx, 32, 44, 18, 17, '#2d5953');
-    disc(ctx, 30, 42, 14, 13, '#3f7a72');
-    r(ctx, 15, 42, 34, 4, '#c8a464');
-    r(ctx, 17, 43, 30, 2, '#fde68a');
-    // 炉膛丹火灵窗
-    disc(ctx, 32, 50, 5, 5, '#18181b');
-    disc(ctx, 32, 50, 3.5, 3.5, '#fb923c');
-    r(ctx, 31, 49, 2, 2, '#ffffff');
-    // 鼎盖与紫翠丹气
-    disc(ctx, 32, 26, 13, 5, '#3b6e67');
-    disc(ctx, 32, 20, 4, 4, '#eab308');
-    disc(ctx, 29, 11, 3, 3, '#c084fc');
-    disc(ctx, 35, 7, 2.5, 2.5, '#5eead4');
-  });
+  bank.buildings.alchemy_stove = makeAlchemyStove();
 
   // 聚变堆的备用贴图
   for (let f = 0; f < 4; f++) {

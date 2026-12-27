@@ -75,6 +75,13 @@ registerBuildingBehavior('arrow_turret',{
       a?'灼矢 '+a+'/'+BOLT_LIMIT+' · 查看弩匣':'木矢 · 查看灼矢供弹';
   },
   onInteract(g,{tile}){return loadRack(g,tile);},
+  renderOverlay(ctx,g,{building:b,centerX,footBottomY}){
+    if(!isRack(b)||g.activeLayer!=='surface')return;
+    const n=boltCount(b);
+    if(!n&&b.boltStock==null)return;
+    const img=g.sprites?.props?.['bolt_case_n'+n];
+    if(img)ctx.drawImage(img,centerX-13,footBottomY-11,26,10);
+  },
 },src);
 
 // 方向按东起顺时针八分。弹道和实体判定仍在原来的世界坐标上，出膛偏移仅用于绘制。

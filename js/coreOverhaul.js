@@ -219,9 +219,13 @@ export const BASE_CAMP_STASH_CAP = 260;
 export const STOCK_REACH = Object.freeze({
   camp:4, storage_chest:4, grand_warehouse:8, warehouse_grand:8, drone_hub:12,
 });
+function isCompletedSectBuilding(b) {
+  return !!(b?.id && !b.blueprint && !b.isBlueprint && !b.hostile && !b.townOwned &&
+    !b.ancient && !b.dormant && !b.isPart && !b.isSubTile && b.completed!==false && !(b.hp<=0));
+}
+
 export function isCampStorage(b) {
-  return !!(b && Object.hasOwn(STORAGE_BUILDING_CAP,b.id) && !b.blueprint && !b.hostile && !b.townOwned &&
-    !b.isPart && !b.isSubTile && b.completed!==false && !(b.hp<=0));
+  return isCompletedSectBuilding(b) && Object.hasOwn(STORAGE_BUILDING_CAP,b.id);
 }
 
 // 货币类与极少量不可占用行囊的抽象凭证
@@ -863,8 +867,18 @@ function countSectBuildings(game, anyOfIds = null) {
     const isFullContinent = (w.width || 0) >= 96 || !!w.isInfinite;
     const visit = (t) => {
       const b = t?.building;
-      if (!b || b.blueprint || b.hostile || b.ancient || b.id === 'tomb_chest') return;
-      if (isFullContinent && !b.playerBuilt) {
+      if (!isCompletedSectBuilding(b) || b.id === 'tomb_chest') return;
+      if (!b.playerBuilt && w===game.worlds.cavern) {
+        // 地宫入口的返程井和古墓火盆都有独立耐久。旧版自建矿井、篝火
+        // 未写 playerBuilt，仍保留正常建筑耐久，不能按距出生点远近误删。
+        if (b.id==='mine_shaft' && t.x===sx && t.y===sy && b.maxHp===999) return;
+        if (b.id==='campfire') {
+          if (b.maxHp===120 && t.x===sx && t.y===sy-2) return;
+          if (b.maxHp===160 && t.y===w.dragonSpawn?.ty+4 && Math.abs(t.x-w.dragonSpawn.tx)===3) return;
+          if (b.maxHp===140 && (w.tombChambers?.some?.(c=>t.y===c?.ty-1 && Math.abs(t.x-c.tx)===2) ||
+              World.getTile(w,t.x+1,t.y+1,false)?.building?.id==='tomb_chest')) return;
+        }
+      } else if (isFullContinent && !b.playerBuilt) {
         const dist = Math.hypot((t.x ?? sx) - sx, (t.y ?? sy) - sy);
         if (dist > (w.wildernessStart ? 10 : 14)) return;
       }

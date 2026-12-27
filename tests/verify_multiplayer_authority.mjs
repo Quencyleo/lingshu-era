@@ -1013,6 +1013,7 @@ async function main() {
       assert.equal(hostClient.inbox.length, 0, 'Guest-sent host-only frames must be dropped by server');
       await room.webSocketMessage(hostClient.server, JSON.stringify({
         type: 'action', kind: 'enemy_sync', payload: { rev: 2, layers: {
+          surface: [['mark1','zombie',140,160,0,0,25,65,1,0,'',[0,1,140,160,37,0,0,960,39,44,0],6],['release',[5]]],
           cavern_z2: [['fungus1', 'cavern_spider', 140, 160, 0, 0, 25, 100, 1, 0, '']],
           cavern_z3: [['magma1', 'magma_crab', 140, 160, 0, 0, 25, 100, 1, 0, '']],
         } },
@@ -1020,6 +1021,8 @@ async function main() {
       const deep = guestClient.inbox.find(m => m.kind === 'enemy_sync')?.payload?.layers;
       assert.equal(deep?.cavern_z2?.[0]?.[0], 'fungus1');
       assert.equal(deep?.cavern_z3?.[0]?.[0], 'magma1');
+      assert.equal(deep.surface[0][12],6);
+      assert.deepEqual(deep.surface[1],['release',[5]]);
 
       // Anti-spoof: coop_rpc_req always overwrites spoofed fromPlayerId & strips isHost/authoritative
       await room.webSocketMessage(guestClient.server, JSON.stringify({
@@ -1529,13 +1532,16 @@ async function main() {
       const mobEn = Entities.createEnemy('zombie', 1560, 1440, 1.0, { id: 'mob_sync_1', netId: 'mob_sync_1' });
       mobEn.hp = 90;
       mobEn.maxHp = 120;
+      const {makeFieldTell,fieldMove,releaseField}=await import('../js/duelField.js');
+      mobEn.aggro=true;
+      makeFieldTell(mobEn,fieldMove(mobEn),0,24,'surface');
       guestGame.enemies.surface = [bossEn, mobEn];
       guestGame.enemies.cavern_z2 = [Entities.createEnemy('cavern_spider', 250, 150, 1, { netId: 'deep_spider' })];
       guestGame.enemies.cavern_z3 = [Entities.createEnemy('magma_crab', 250, 150, 1, { netId: 'deep_crab' })];
 
       const sent1 = NetAuthority.broadcastEnemySync(guestGame, { layers: ['surface', 'cavern_z2', 'cavern_z3'] });
       assert.equal(sent1, true);
-      await lateClient.waitFor(
+      const onset=await lateClient.waitFor(
         (m) => m.type === 'action'
           && m.kind === 'enemy_sync'
           && Array.isArray(m.payload?.layers?.surface)
@@ -1548,16 +1554,21 @@ async function main() {
       assert.ok(syncedBoss && syncedBoss.isBoss === true && syncedBoss.hp === 800);
 
       // Move enemy +120px on Host and verify smooth 60FPS Guest interpolation
+      const serial=onset.payload.layers.surface.find(row=>row[0]==='mob_sync_1')[12];
+      assert(Number.isSafeInteger(serial) && serial>0);
+      releaseField(guestGame,mobEn._tell);
+      mobEn._tell=null;
       mobEn.x += 120;
       mobEn.vx = 120;
       NetAuthority.broadcastEnemySync(guestGame);
-      await lateClient.waitFor(
+      const completion=await lateClient.waitFor(
         (m) => m.type === 'action'
           && m.kind === 'enemy_sync'
           && Array.isArray(m.payload?.layers?.surface)
           && m.payload.layers.surface.some((row) => row[0] === 'mob_sync_1' && row[2] === 1680)
       );
 
+      assert.deepEqual(completion.payload.layers.surface.at(-1),['release',[serial]]);
       const lateMob = lateGame.enemies.surface.find((e) => e.netId === 'mob_sync_1');
       const xBeforeInterp = lateMob.x;
       NetAuthority.tickGuestEnemyInterpolation(lateGame, 0.05);

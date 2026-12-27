@@ -12,6 +12,7 @@
 import * as World from './world.js';
 import * as CFG from './config.js';
 import { invitationRank } from './duelTrials.js';
+import { saveField, restoreField } from './duelField.js';
 
 const TILE_SIZE = World.TILE_SIZE || 32;
 
@@ -460,6 +461,7 @@ export function serializeEnemyAIState(en) {
   if (!en || typeof en !== 'object') return null;
   assignEnemyArchetype(en);
   const hornUsed = Boolean(en.hornUsed || en._hornBlown);
+  const field=saveField(en);
   const aweFearTimer = Number(_clamp(Math.max(
     _num(en.aweFearTimer, 0),
     _num(en.fearTimer, 0),
@@ -474,6 +476,7 @@ export function serializeEnemyAIState(en) {
     v: 1,
     aiArchetype: en.aiArchetype,
     ...(invitationRank(en) ? {duelRank:en.duelRank} : {}),
+    ...(field ? {field} : {}),
     hasPackMorale: Boolean(en.hasPackMorale),
     flankSign: en.flankSign === -1 ? -1 : 1,
     strafeSign: en.strafeSign === -1 ? -1 : 1,
@@ -573,6 +576,8 @@ export function restoreEnemyAIState(en, saved) {
   en.lungeFlash = false;
   en.chargeTelegraph = 0;
   en.chargeBurstTimer = 0;
+  if (!en.behavior && CFG.ENEMY_TYPES?.[en.typeId]?.behavior) en.behavior=CFG.ENEMY_TYPES[en.typeId].behavior;
+  restoreField(en,saved.field);
   return en;
 }
 

@@ -1,6 +1,6 @@
 // 药石、茶饮与行囊器具。物品底色和高光均直写像素，亮斑不产生夜间光层。
-import { MAT } from './pixelKernel.js';
-import { face, stroke, box, gem, organic, metal, ink, bronze, jade, ice, gold, timber } from './pixelCraft.js';
+import { MAT, ramp } from './pixelKernel.js';
+import { art, face, stroke, box, gem, organic, metal, ink, bronze, jade, ice, gold, timber, ember, stone } from './pixelCraft.js';
 
 export function apothecaryIcons(kit) {
   const { bulb, leaf, glaze, spot, servingBowl, iron, cobalt, red, peach, mint, copper, orange, cream, berry,
@@ -234,4 +234,85 @@ export function apothecaryIcons(kit) {
     }
   };
   return out;
+}
+
+// 双螭抱焰炉。主界面投料时所见丹炉与地表建筑共用，炉火以炭芯明暗表现。
+export function makeAlchemyStove() {
+  const verdigris = ramp('#377e75',{warm:'#cde5a8',cool:'#10152e',contrast:1.4});
+  const copper = ramp('#b86b3d',{warm:'#ffe69c',cool:'#251528',contrast:1.6});
+  return art(64,88,s=>{
+    const ring=(x,y,rx,ry,p,part)=>{
+      s.disc(x,y+2,rx,ry,p.dk,part,metal);
+      s.disc(x,y,rx,ry,p.b,part,metal);
+      s.disc(x-2,y-1,rx-2,ry-1,p.lt,part,metal);
+      s.disc(x,y,rx-3,ry-2,p.md,part,metal);
+    };
+    const turn=(y,rows,p,part)=>{
+      for(let j=0;j<rows.length;j++) {
+        const r=rows[j],prev=rows[Math.max(0,j-1)];
+        for(let i=-r;i<=r;i++) {
+          const q=i/r, value=-q*.7+(r-prev)*.14-(j/rows.length-.3)*.4;
+          const c=value>.74?p.hi:value>.33?p.lt:value>-.11?p.b:value>-.5?p.md:p.dk;
+          s.px(32+i,y+j,c,part,metal);
+        }
+      }
+    };
+    face(s,[3,70,10,64,54,64,61,70,61,80,55,85,9,85,3,80],ink.dk,1,metal);
+    face(s,[3,69,10,64,54,64,61,69,61,78,54,82,10,82,3,78],stone.md,1,metal);
+    face(s,[3,69,10,63,54,63,61,69,54,76,10,76],stone.b,1,metal);
+    stroke(s,[5,69,11,64,44,64],stone.lt,2,1);
+    stroke(s,[4,72,11,78,54,78,60,73],bronze.md,2,2,metal);
+    s.line(10,77,31,77,bronze.lt,2);
+    for(const x of [7,47]) box(s,x,71,10,8,bronze,3,metal);
+    ring(32,68,21,7,copper,4);
+    s.disc(32,68,16,5,ink.dk,4,metal);
+    for (const [x,h] of [[21,6],[27,11],[32,14],[38,8],[43,10]]) {
+      face(s,[x-4,68,x-3,65,x+1,68-h,x+1,64,x+4,62,x+4,68],ember.md,5);
+      face(s,[x-3,69,x,68-h*.6,x+3,69],ember.b,5);
+      s.line(x-1,68,x,65,ember.lt,5,MAT.SPARKLE,2);
+    }
+    s.disc(32,69,9,2,ember.lt,5);
+    s.line(27,69,35,69,ember.hi,5,MAT.SPARKLE);
+    for(const d of [-1,1]) {
+      const a=32+14*d,b=32+17*d,p=d<0?bronze:copper;
+      stroke(s,[a,52,b,66,b+d*3,71],p.dk,8,6,metal);
+      stroke(s,[a-1,52,b-1,66,b+d*3-1,71],p.b,5,6,metal);
+      s.line(a-2,56,b-2,68,p.lt,6,metal);
+      box(s,b-4,66,8,4,gold,6,metal,1);
+      const path=[32+d*15,30,32+d*23,26,32+d*28,29,32+d*27,39,32+d*18,47];
+      stroke(s,path,p.dk,6,7,metal);
+      stroke(s,path.map((v,i)=>i%2?v-1:v-1),p.b,4,7,metal);
+      stroke(s,path.map((v,i)=>i%2?v-2:v-2),p.lt,1,7,metal);
+      stroke(s,[32+d*24,27,32+d*26,20,32+d*22,17],gold.b,3,7,metal);
+      s.line(32+d*25,27,32+d*26,22,gold.hi,7,metal);
+      gem(s,32+d*26,30,3,jade,8,false);
+    }
+    turn(26,[13,14,15,16,17,18,19,20,21,21,21,21,22,22,22,22,22,22,22,22,21,21,21,20,20,19,18,17,16,15,13,10,6],verdigris,9);
+    ring(32,30,20,6,bronze,10);
+    for(const d of [-1,1]) {
+      const p=d<0?gold:bronze;
+      stroke(s,[32+d*20,38,32+d*18,43,32+d*12,46,32+d*9,44,32+d*11,41,32+d*15,42],p.md,3,11,metal);
+      stroke(s,[32+d*20,37,32+d*18,42,32+d*12,45,32+d*9,43,32+d*11,40,32+d*15,41],p.lt,1,11,metal);
+      stroke(s,[32+d*19,48,32+d*13,52,32+d*7,52],p.b,2,11,metal);
+      gem(s,32+d*15,48,2,copper,11,false);
+    }
+    ring(32,45,9,9,bronze,12);
+    s.disc(32,45,7,7,ink.dk,13,metal);
+    face(s,[27,48,27,43,30,46,30,41,33,39,33,44,36,42,37,47,34,50,30,50],ember.b,14);
+    face(s,[30,48,32,43,35,48,33,50,31,50],ember.hi,14,MAT.SPARKLE);
+    box(s,27,56,11,5,bronze,15,metal);
+    gem(s,32,59,4,jade,15,false);
+    turn(15,[4,8,11,13,14,15,15,15,16,17,17,18,18,18],verdigris,16);
+    for(const d of [-1,1]) {
+      for (const i of [5,10]) {
+        stroke(s,[32+d*i,18+i*.45,32+d*(i+2),27],d<0?bronze.lt:bronze.md,2,17,metal);
+      }
+    }
+    stroke(s,[14,27,22,30,41,30,50,27],gold.b,3,18,metal);
+    s.line(16,26,27,29,gold.hi,18,metal);
+    ring(32,16,9,3,bronze,19);
+    gem(s,32,10,6,jade,20,false);
+    for(const d of [-1,1]) stroke(s,[32+d*7,7,32+d*6,12,32+d*2,15],gold.b,2,21,metal);
+    s.rect(29,7,3,2,ice.hi,22,MAT.SPARKLE);
+  },'building');
 }

@@ -7,6 +7,7 @@ import * as Campaign from './siegeCampaign.js';
 import * as Town from './cityStewardship.js';
 import * as Industry from './cityIndustry.js';
 import * as Watch from './cityWatch.js';
+import * as Relief from './cityRelief.js';
 import { lightWick } from './cityQuarter.js';
 import { isTileBlocked } from './world.js';
 
@@ -66,13 +67,14 @@ function drawPerson(ctx, bank, person, pose, cargo) {
   const x = snap((pose.x + 0.5) * TILE_SIZE);
   const base = snap((pose.y + 0.92) * TILE_SIZE);
   const shadow = bank.props.machine_shadow;
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = pose.alpha ?? 1;
   if (shadow) ctx.drawImage(shadow,x-9,base-7,18,10);
   ctx.drawImage(img,x-img.drawW/2,base-img.drawH,img.drawW,img.drawH);
   if (cargo) {
     const box = bank.items?.[cargo];
     if (box) ctx.drawImage(box,x-7,base-45-(pose.frame & 1),14,14);
   }
+  if (pose.alpha != null) ctx.globalAlpha = 1;
 }
 
 function facing(x,y) {
@@ -124,6 +126,65 @@ function deliveryPose(route,clock) {
   const [a,b]=route[returning?n-i:i], [x,y]=route[returning?n-i-1:i+1];
   return {x:a+p*(x-a),y:b+p*(y-b),dir:steps===n?'south':facing(x-a,y-b),
     frame:steps===n?0:Math.floor(clock*7.5)%4,returning};
+}
+
+const shopRoutes=new WeakMap();
+export function counterRoad(world,i) {
+  const paths=shopRoutes.get(world)||[];
+  if (!paths[i]) {
+    const shop=Relief.COOPS[world.operation.id].stalls[i];
+    paths[i]=Watch.way(world,shop.from,shop.to)||[];
+    shopRoutes.set(world,paths);
+  }
+  return paths[i];
+}
+
+function counterKeeper(id,i) {
+  const key='keeper-'+id+i;
+  if (!citizens.has(key)) {
+    const [name,role,gender]=Relief.COOPS[id].stalls[i].actor;
+    citizens.set(key,{name,role,gender,id:key});
+  }
+  return citizens.get(key);
+}
+
+function counters(ctx,game,world,bank,clock,row,stamp,daylight) {
+  const id=world.operation.id,o=row.office;
+  if (!Relief.advanced(o) || !row.level) return;
+  for (const [i,shop] of Relief.COOPS[id].stalls.entries()) {
+    const active=o.coop.focus===i+1, built=Relief.open(row,i);
+    const [x,y]=shop.to,[sx,sy]=shop.from;
+    if (!built && (!o.started || o.steps && o.steps!==i+1)) continue;
+    const assembly=!built && !o.steps;
+    const [px,py]=assembly?shop.from:[x,y-1];
+    const carrying=!Relief.ready(row,i) && !Industry.working(row);
+    const f=daylight && active && carrying && !game.a11y?.lowFx ? Math.floor(clock*4)%4 : 0;
+    if (assembly) {
+      stamp('quarter_smallShade',sx+.1,sy+.1,.66);
+      stamp('quarter_'+shop.stock,sx,sy);
+    } else {
+      const a=Math.hypot(game.player.x/TILE_SIZE-.5-x,game.player.y/TILE_SIZE-.5-py)<.86 ? .54 : 1;
+      stamp('quarter_shade',x+.08,py+.1,.76*a);
+      const booth='coop_'+id+(i?'_south_':'_north_')+f;
+      stamp(built ? booth : 'town_frame',x,py,a*(built && !active ? .77 : 1));
+      if (Relief.ready(row,i)) stamp('coffer',x+.84,py+.48);
+      if (active && !daylight) stamp('town_lamp',x-.84,py+.4,.9);
+    }
+    const icon=bank.items?.[shop.item];
+    if (icon && (active || !built || Relief.ready(row,i))) {
+      ctx.globalAlpha=1;
+      const u=Math.round((px+.5)*TILE_SIZE)+(assembly?0:24);
+      ctx.drawImage(icon,u-8,Math.round(py*TILE_SIZE)-(assembly?16:32),16,16);
+    }
+    if (world.patrol || !daylight || !built || !active) continue;
+    const route=counterRoad(world,i);
+    if (route.length<2) continue;
+    const [u,v]=route.at(-2);
+    const pose=carrying ? deliveryPose(route,clock+i*2) : {x:u,y:v,dir:'south',frame:0};
+    const gap=Math.hypot(game.player.x/TILE_SIZE-.5-pose.x,game.player.y/TILE_SIZE-.5-pose.y);
+    if (gap<1) pose.alpha=.28+.72*gap;
+    drawPerson(ctx,bank,counterKeeper(id,i),pose,carrying && !pose.returning ? shop.item : null);
+  }
 }
 
 export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
@@ -188,12 +249,13 @@ export function drawStreets(ctx, game, world, bank, elapsed, row, stamp) {
       if(!world.patrol && (daylight||job)) drawPerson(ctx,bank,resident(id,i+3),pos,live ? job?.product[0] || (i ? city.product[0] : Campaign.CITIES[id].supply[0]) : null);
     }
   }
+  counters(ctx,game,world,bank,clock,row,stamp,daylight);
   hallScene(ctx,game,world,bank,row,stamp,clock);
   if(world.patrol) {
     ctx.globalAlpha=1;
     return;
   }
-  if (o.started && !Town.repairNeeded(world,row)) {
+  if (o.started && !Relief.advanced(o) && !Town.repairNeeded(world,row)) {
     const request = Town.currentRequest(id,row);
     for (const [i,[x,y]] of request.sites.entries()) {
       const lit = o.steps & (1<<i);
@@ -301,13 +363,15 @@ export function panelStamp(game, sw, row) {
   const job=site && Industry.plan(sw.operation.id,row,sw.cityPreview);
   const cost = site ? o.active===sw.cityPreview+1 && job ? job.cost : site.cost
     : here && Town.due(row,day) ? Town.requestGoods(sw,row) : null;
+  const booth=sw.cityTarget?.kind==='coop' && Relief.COOPS[sw.operation.id].stalls[sw.cityTarget.index];
+  const beside=booth && nearDistrict(game,{x:booth.to[0],y:booth.to[1]});
   const atHall=sw.cityTarget?.kind==='hall' && Watch.available(row);
   const hall=atHall && Watch.HALLS[sw.operation.id];
   const supplies=atHall ? Object.assign({},...Object.values(Watch.COSTS)) : cost;
   const wallet = supplies && Object.keys(supplies).map(key => [game.inv?.[key],game.coreOverhaul?.pocket?.[key]]);
   return [day,o.seq,o.extra,o.reserve,row.industry?.steps,row.industry?.aid,sw.cityPreview,sw.cityTarget?.index,sw.cityTarget?.kind,
     here,site && nearDistrict(game,site),hall && nearDistrict(game,hall),wallet,
-    row.hall?.packet,row.hall?.shifts,row.hall?.bonus,!!sw.patrol].join('.');
+    beside,o.coop?.work,o.coop?.focus,row.hall?.packet,row.hall?.shifts,row.hall?.bonus,!!sw.patrol].join('.');
 }
 
 function appointment(game, world, row, host, day) {
@@ -327,6 +391,8 @@ function appointment(game, world, row, host, day) {
   const product = plan.index ? town.product : Campaign.CITIES[id].supply;
   const output=plan.active && Industry.working(row) ? '常产暂停' : '日产 '+Campaign.stockText(...product);
   panel.appendChild(el('div','city-flavor','日税 ' + plan.tax + ' · ' + output));
+  if (id==='qingyun' && !plan.index) panel.appendChild(el('small','city-hint',
+    (plan.active?'米市当班':'调米市当班')+' · 宗门伙房赊粮免运费，借一罐只还一稻。'));
   if (plan.active) {
     const job=Industry.plan(id,row,plan.index);
     if (job) {
@@ -388,7 +454,9 @@ function callout(game, world, row) {
   saying.appendChild(el('b','',request.role + ' · ' + request.name));
   const rubble = Town.repairNeeded(world,row);
   const addendum = rubble ? '先清理城防缺口。' : '';
-  const text = o.started ? rubble ? '清掉缺口的碎石，就能继续干活了。'
+  const text = request.kind==='coop' && o.started ? (o.steps ?
+    '货样在手，送到'+Relief.COOPS[id].stalls[o.steps-1].name+'即可开张。' : '按路标到原料点接货。当天只开一家。') :
+    o.started ? rubble ? '清掉缺口的碎石，就能继续干活了。'
     : request.kind === 'lights' ? '点亮三盏灯。拨动一盏时，相邻的灯也会明暗互换。'
     : request.kind === 'relay' && o.steps ? '东西已交接，沿路标送到目的地。'
     : request.kind === 'pair' ? '两处都要修，顺序由你。' : request.line : addendum + request.line;
@@ -446,6 +514,77 @@ function districtTabs(game,world,row) {
   return panel;
 }
 
+function shopTabs(game,w,row,day) {
+  const id=w.operation.id,o=row.office;
+  const panel=el('div','city-forks');
+  for (const [i,s] of Relief.COOPS[id].stalls.entries()) {
+    const built=Relief.open(row,i), working=o.coop.focus===i+1;
+    if (!built && !Town.due(row,day)) continue;
+    const change=!o.coop.built && o.steps===2-i;
+    const seq=o.seq;
+    const label=Relief.cargo(s);
+    const pin=built ? 'coop' : o.started ? 'task' : 'help';
+    const n=built ? i : !o.started ? 0 : o.steps ? i+2 : i;
+    const btn=button('city-fork city-coop-'+i+(working?' working':''),'',
+      (change ? '退回原料，改走这条线' : built ? Relief.status(row,i) : !o.started ? '在街坊处接下托付' : o.steps?s.finish:s.pick)+' · '+label,
+      ()=>{
+        if (!change) return redraw(game,w,pin,n);
+        if (game.worlds.siege===w && Campaign.counter(game,id,i,seq,day,'retake').ok) redraw(game,w,'task',i);
+      });
+    if (change) btn.disabled=!hasSimulationAuthority(game);
+    thumbnail(btn,game.sprites?.items?.[s.item],'city-good');
+    const words=el('span','city-words');
+    words.appendChild(el('b','',s.name));
+    words.appendChild(el('small','',change ? '改走此线' : built ? Relief.status(row,i) : label));
+    btn.appendChild(words);
+    panel.appendChild(btn);
+  }
+  return panel;
+}
+
+function counterPanel(game,w,row,host,day,i) {
+  const id=w.operation.id,o=row.office,seq=o.seq;
+  const site=Relief.COOPS[id].stalls[i],here=nearDistrict(game,{x:site.to[0],y:site.to[1]});
+  const p=o.coop, on=p.focus===i+1;
+  const panel=el('div','city-district-plan');
+  const head=el('div','city-plan-head');
+  head.appendChild(el('b','',site.name+' · '+Relief.status(row,i)));
+  head.appendChild(button('city-back','返回街区','查看街坊与作坊',()=>redraw(game,w)));
+  panel.appendChild(head);
+  const goods=el('div','city-voice');
+  thumbnail(goods,game.sprites?.items?.[site.item],'city-site');
+  const words=el('div','city-words');
+  words.appendChild(el('b','',site.actor[0]+' · '+Relief.cargo(site)));
+  words.appendChild(el('div','city-hint','留税 '+Relief.levy(row)+' 币 × '+Relief.DAYS+' 日 · 送出 '+p.sent[i]+' 箱'));
+  goods.appendChild(words);
+  panel.appendChild(goods);
+  const meter=el('progress','watch-meter');
+  meter.max=Relief.DAYS;
+  meter.value=p.work[i];
+  meter.style.cssText='display:block;width:100%;height:8px;accent-color:#e1ac5e';
+  meter.title=Relief.status(row,i);
+  panel.appendChild(meter);
+  panel.appendChild(el('small','city-hint',row.level===2 ?
+    '当班时宗门同货不足一箱便送仓。封箱、停筹、赶工均不扣税。' :
+    '封箱后到此领取。开通商路可按需送仓。'));
+  const actions=el('div','siege-city-choices');
+  const make=(op,label,tip)=>{
+    const btn=button('btn-secondary btn-sm city-counter-'+op,label,tip,()=>{
+      if (game.worlds.siege!==w) return;
+      Campaign.counter(game,id,i,seq,day,op);
+      game._renderSiegeVictoryBanner?.();
+    });
+    btn.disabled=!host||!here;
+    actions.appendChild(btn);
+  };
+  if (Relief.ready(row,i)) make('claim','领箱','整箱卸在柜台前，记得拾取。');
+  if (on) make('pause','停筹','暂不扣税，保留进度和库存。');
+  else make('start','调此社当班','另一社暂歇，保留进度和旧货。');
+  panel.appendChild(actions);
+  if (!host || !here) panel.appendChild(el('small','city-hint',host ? '走近柜台再确认。' : '由房主安排。'));
+  return panel;
+}
+
 export function addTownPanel(game, world, row, hostEl) {
   if (row.mode !== 'annex') return;
   const id = world.operation.id;
@@ -461,9 +600,26 @@ export function addTownPanel(game, world, row, hostEl) {
     hostEl.appendChild(panel);
     return;
   }
+  if (world.cityTarget?.kind==='coop' && Relief.open(row,world.cityTarget.index)) {
+    panel.appendChild(counterPanel(game,world,row,host,day,world.cityTarget.index));
+    hostEl.appendChild(panel);
+    return;
+  }
   const preview = appointment(game,world,row,host,day);
   if (preview) {
     panel.appendChild(preview);
+  } else if (Relief.advanced(o)) {
+    const due=Town.due(row,day);
+    if (!row.level) panel.appendChild(el('small','city-hint','修复工坊后可与街坊合办互助社。'));
+    else {
+      if (due) panel.appendChild(callout(game,world,row));
+      if (due || o.coop.built) panel.appendChild(shopTabs(game,world,row,day));
+      const price='每班留税 '+Relief.levy(row)+' 币，三班一箱。';
+      const cue=!host?'由房主开办。':!o.started?'找街坊按 F 商议。':o.steps?'到铺前按 F 开张。':'到一处按 F 取料。';
+      const msg=due ? cue+(o.coop.built?'新社开张后可调班。':price) :
+        o.coop.built===3 ? '两社择一当班 · '+price : '第 '+Town.nextRequestDay(row)+' 日可再开一社。';
+      panel.appendChild(el('small','city-hint',msg));
+    }
   } else if (Town.due(row,day)) {
     panel.appendChild(callout(game,world,row));
     if (o.started && !Town.repairNeeded(world,row) && Town.currentRequest(id,row).kind === 'lights') {
@@ -499,10 +655,11 @@ export function addTownCard(game, sh, row, info, actions, makeButton, rerender) 
   const day = Campaign.timeDay(game), id = sh.id;
   const town = Town.CITIES[id], o = row.office;
   const task = Town.currentRequest(id,row);
-  const status = o.started ? '入城续办' : Town.due(row,day) ? '新托付' : '第 ' + Town.nextRequestDay(row) + ' 日再访';
+  const status = o.started ? '入城续办' : o.coop?.built===3 ? '两社齐备' : Relief.advanced(o) && !row.level ? '修复工坊可开社' :
+    Town.due(row,day) ? Relief.advanced(o) ? '可开互助社' : '新托付' : '第 ' + Town.nextRequestDay(row) + ' 日再访';
   const note = el('div','city-brief');
   const requestLine = el('div','city-plan-head');
-  requestLine.appendChild(el('b','',task.name + ' · ' + status));
+  requestLine.appendChild(el('b','',o.coop?.built===3 ? '互助社 · 当班择一' : task.name + ' · ' + status));
   requestLine.appendChild(el('span','',Town.stageText(o)));
   note.appendChild(requestLine);
   if (Town.due(row,day)) note.appendChild(el('div','city-flavor',task.line));
@@ -514,10 +671,28 @@ export function addTownCard(game, sh, row, info, actions, makeButton, rerender) 
     const tip = job?' · '+job.summary:next.cost ? ' · ' + next.site.name + '需 ' + Town.materialList(next.cost) : ' · 两坊可换班';
     const batch=row.industry;
     const aid=batch?.aid?' · '+Industry.WORKS[id].aid+' ×'+batch.aid:'';
-    note.appendChild(el('div','city-hint',activeName + tip+aid));
+    const market=id==='qingyun' && o.active===1 ? ' · 伙房赊粮免运费' : '';
+    note.appendChild(el('div','city-hint',activeName+market+tip+aid));
   }
   if(Watch.available(row)) note.appendChild(el('div','city-hint',
     Watch.serviceName(id,row.hall)+' · '+Watch.status(id,row.hall,day)));
+  if (o.coop?.built) {
+    const line=el('div','city-hint');
+    const site=Relief.COOPS[id].stalls;
+    const i=o.coop.focus-1;
+    line.textContent=i<0 ? '互助社停筹，余货保留' : site[i].name+' · '+Relief.cargo(site[i])+
+      ' · '+Relief.status(row,i)+(Relief.fee(row)?' · 留税 '+Relief.fee(row):'');
+    note.appendChild(line);
+    if (row.level===2 && hasSimulationAuthority(game) && game.activeLayer==='surface') {
+      const seq=o.seq;
+      const ask=(k,action,label,tip)=>actions.appendChild(makeButton(label,'btn-secondary',()=>{
+        if (Campaign.counter(game,id,k,seq,day,action,true).ok) rerender();
+      },{title:tip}));
+      for (const j of [0,1]) if (i!==j && Relief.open(row,j))
+        ask(j,'start','调至'+site[j].name,Relief.cargo(site[j])+' · 当班每日留税 '+Relief.levy(row)+' 币。');
+      if (i>=0) ask(i,'pause','互助停筹','暂不扣税，旧货保留。');
+    }
+  }
   info.appendChild(note);
   if (row.level !== 2 || o.helped < 3 || o.built !== 3 || !hasSimulationAuthority(game) || game.activeLayer !== 'surface') return;
   const alt = o.active === 1 ? 1 : 0, seq = o.seq;

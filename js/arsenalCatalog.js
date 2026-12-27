@@ -15,7 +15,7 @@ import { registerArmoryArt } from './armoryArt.js';
 import { FIELD_ARMS, executeFieldAttack } from './fieldArms.js';
 import * as CoreRegistry from './coreRegistry.js';
 import { withinStrike } from './duel.js';
-import { fieldMove, makeFieldTell, holdFuse, cancelField } from './duelField.js';
+import { fieldMove, makeFieldTell, holdFuse, cancelField, releaseField } from './duelField.js';
 export { FIELD_TECHNIQUES } from './duelField.js';
 import { SHOOTING_ARTS, sightedShot, opening, loadRound } from './duelArms.js';
 
@@ -672,10 +672,26 @@ export function updateArsenalProjectilePhysics(game, pr, enemies, dt, move = nul
 // 战术怪物特殊技能行为（掘地潜袭 / 裂空折跃 / 巫祭护盾链 / 重盾铁壁 / 极寒迟缓）
 // =========================================================================
 // 蓄势与命中共用同一几何数据。投出的区域固定在起手瞬间，眩晕、脱战、死亡都会撤销。
+// 同招齐发只标一次名称，脚下实线和最后一拍的破招标识始终逐个展示。
+const displayedMoves=new WeakMap();
+function announceMove(game,en,move) {
+  const now=Number(game.simElapsed ?? game.elapsed) || 0;
+  let names=displayedMoves.get(game);
+  if (!names || names.layer!==game.activeLayer || now<names.since) {
+    names={layer:game.activeLayer,since:now,at:new Map(),count:0};
+    displayedMoves.set(game,names);
+  }
+  if (now-names.since>.46) {names.count=0; names.since=now;}
+  if ((names.count>=2 && !move.detonate) || now-(names.at.get(move) ?? -2)<1.15) return;
+  names.at.set(move,now);
+  names.count++;
+  game.spawnFloat?.(en.x,en.y-24,move.label,move.bind?'#a7e5fa':'#f9bf87');
+}
+
 function beginTell(game, en, target, move) {
   const angle = Math.atan2(target.y-en.y,target.x-en.x);
   makeFieldTell(en,move,angle,Math.hypot(target.x-en.x,target.y-en.y),game.activeLayer || 'surface');
-  game.spawnFloat?.(en.x,en.y-24,move.label,move.bind?'#a7e5fa':'#f9bf87');
+  announceMove(game,en,move);
 }
 
 // 汲灵的护盾和疗伤都要由这一击实际抽取的灵力支付，不能隔墙或从空灵池白取。
@@ -694,7 +710,7 @@ function siphon(game,en,move,line,visible) {
   for (const a of game.getCurrentEnemies?.() || []) {
     if (!a || a===en || !(a.hp>0) || !(a.maxHp>0) || a._burrowed || a.dropPodTimer>0 ||
         (a.x-en.x)**2+(a.y-en.y)**2>220**2 || !visible(a.x,a.y)) continue;
-    if (!first || a.hp/ a.maxHp<first.hp/first.maxHp) {
+    if (!first || a.hp/a.maxHp<first.hp/first.maxHp) {
       second=first;
       first=a;
     } else if (!second || a.hp/a.maxHp<second.hp/second.maxHp) second=a;
@@ -710,6 +726,7 @@ function siphon(game,en,move,line,visible) {
 }
 
 function resolveTell(game, en, move, tell, target, ctx) {
+  releaseField(game,tell);
   const { angle, parts } = tell, cos=Math.cos(angle), sin=Math.sin(angle);
   const power=Math.max(1, Math.round(en.dmg*(move.dmg ?? 1)));
   ctx.strike?.(en,angle);
@@ -738,7 +755,7 @@ function resolveTell(game, en, move, tell, target, ctx) {
     for (const t of victims) {
       if (!t || t.hp <= 0 || !parts.some(part=>withinStrike(part,t)) || !available(t.x,t.y)) continue;
       const before=t.hp;
-      ctx.hit?.(t,power);
+      ctx.hit?.(t,power,en);
       if (before <= t.hp) continue;
       if (move.bind && t===game.player) CoreRegistry.applyEntityBuff(game,t,'field_snare',{ duration:move.bind });
       if (move.drain && t===game.player) t.qi = Math.max(0, (t.qi||0) - move.drain);
@@ -791,7 +808,7 @@ export function updateTacticalEnemySpecials(game, en, target, dist, dt, ctx = {}
       }
       return true;
     }
-    en._techCooldown = Math.max(0,(en._techCooldown ?? move.ready ?? (move.burrow ? en._burrowCd ?? 1.8 : 0.68))-dt-1e-9);
+    en._techCooldown = Math.max(0,(en._techCooldown ?? move.ready ?? (move.burrow ? en._burrowCd ?? 0.44 : 0.68))-dt-1e-9);
     const priming = move.detonate && en.hp < en.maxHp*0.25;
     if (en._techCooldown <= 0 && (priming || (dist >= (move.min || 0) && dist <= (move.reach || move.length || move.range)
       && (!ctx.sight || ctx.sight(en,target.x,target.y))))) {

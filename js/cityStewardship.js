@@ -2,6 +2,7 @@
 import { ITEMS } from './config.js';
 import { tax } from './cityIndustry.js';
 import { budget } from './cityWatch.js';
+import * as Relief from './cityRelief.js';
 
 export const MEETING = [31, 16];
 export const DISTRICT = { market: 1, craft: 2 };
@@ -125,12 +126,17 @@ export function normalizeOffice(id, raw, level) {
   const built = level && helped ? bounded(raw?.built,3) : 0;
   const requested = bounded(raw?.active, 2);
   const active = (built & requested) || (built & DISTRICT.market) || (built & DISTRICT.craft);
-  const started = raw?.started === true;
+  // 早期存档可能已接下第四次旧托付。保留步骤和物资单，交付后再开互助路线。
+  const legacy=helped>=3 && raw?.started===true && (!raw.coop || raw.legacy===true);
+  const coop=Relief.normalize(raw?.coop,helped,level);
+  const project=helped>=3 && !legacy;
+  const started=raw?.started===true && (!project || (!!level && coop.built!==3));
   const task = taskAt(id, helped);
-  let steps = started ? bounded(raw?.steps, taskSize(task) - 1) : 0;
-  if (task.kind === 'relay') steps &= 1;
+  let steps = started ? bounded(raw?.steps,project ? 2 : taskSize(task) - 1) : 0;
+  if (project && (coop.built & steps)) steps=0;
+  if (!project && task.kind === 'relay') steps &= 1;
   return {
-    helped, built, active, started, steps,
+    helped, built, active, started, steps, coop, legacy,
     cleared: helped > 0 || (started && raw?.cleared === true),
     lastHelp: helped ? bounded(raw?.lastHelp, 1e8) : 0,
     lastShift: built ? bounded(raw?.lastShift, 1e8) : 0,
@@ -141,7 +147,8 @@ export function normalizeOffice(id, raw, level) {
 }
 
 export function currentRequest(id, row) {
-  return taskAt(id, row.office.helped);
+  const person=taskAt(id,row.office.helped);
+  return Relief.advanced(row.office) ? {...person,...Relief.project(id)} : person;
 }
 
 export function nextRequestDay(row) {
@@ -149,7 +156,9 @@ export function nextRequestDay(row) {
 }
 
 export function due(row, day) {
-  return row?.mode === 'annex' && (row.office.started || day >= nextRequestDay(row));
+  return row?.mode === 'annex' &&
+    (!Relief.advanced(row.office) || (!!row.level && row.office.coop?.built!==3)) &&
+    (row.office.started || day >= nextRequestDay(row));
 }
 
 export function materialList(goods) {
@@ -173,7 +182,7 @@ export function dailyTax(row, active = row.office.active) {
   const full = Math.round(row.base * 1.5);
   const base=Math.round(full * (active === DISTRICT.craft ? 0.8 : active === DISTRICT.market ? 1.2 : 1));
   const actual=active===row.office.active;
-  return budget(row,tax(row,base,actual),actual);
+  return Math.max(0,budget(row,tax(row,base,actual),actual)-Relief.fee(row));
 }
 
 // 一次只能开一处，重开已建的街区不再扣料。无论当前在哪个界面都使用同一份报价。
@@ -190,6 +199,7 @@ export function districtPlan(id, row, index, day) {
 }
 
 export function stageText(office) {
+  if (office.coop?.built) return office.coop.built===3 ? '两社齐备' : '互助开张';
   return ['待安顿', '街巷通行', '两坊可建', '商旅归来'][Math.min(3, office.helped)];
 }
 
@@ -218,6 +228,7 @@ export function taskMarks(world, row) {
   const task = currentRequest(id, row);
   const o = row.office;
   if (!o.started) return [];
+  if (task.kind==='coop') return Relief.marks(id,o);
   if (repairNeeded(world, row)) return [[...world.repairPoint, '清理破损城防', 'clear', 0, o.seq]];
   const result = [];
   for (const [i, [x, y, title]] of task.sites.entries()) {
@@ -234,6 +245,7 @@ export function advance(world, row, day, kind, index, seq) {
   const o = row.office;
   if (seq !== o.seq || !due(row, day)) return null;
   const task = currentRequest(world.operation.id, row);
+  if (task.kind==='coop') return Relief.advance(world.operation.id,row,day,kind,index);
   const update = { seq: o.seq + 1 };
   if (kind === 'help') {
     if (o.started) return null;
@@ -249,6 +261,6 @@ export function advance(world, row, day, kind, index, seq) {
   }
   return {
     ...update, helped: Math.min(MAX_HELP, o.helped + 1), lastHelp: day,
-    started: false, steps: 0, cleared: true, extra: Math.min(3, o.extra + 1),
+    started: false, steps: 0, cleared: true, legacy:false, extra: Math.min(3, o.extra + 1),
   };
 }

@@ -1,4 +1,5 @@
 import { showPackPlans } from './fieldPack.js';
+import { cauldronStock, suggestKnownFormula } from './recipeBook.js';
 // 《灵枢纪元：万象宗门》全面天工星盘图形化 UI 终章模块 (visualUiComplete.js)
 // 彻底统一剩余全部弹窗页签为「天工星盘 · 灵韵圆徽 · 底部检视舱」视觉体系：
 //   1. [E] 有限随身储物袋 (16/24/34/48 实体凹槽) & 宗门箱柜总仓 (物理箱柜容量 + 搬运门人联动)
@@ -2938,222 +2939,192 @@ function _renderToolsFusionAltar(ui, bodyEl, g) {
   bodyEl.appendChild(shell);
 }
 
-// ── 4C. 百味丹鼎：中央发光丹炉 SVG + 四象投料灵槽 + 秘录丹方圆徽 + 开炉检视舱 ──
+// 百味丹鼎。预览只摆料，开炉时再按个人行囊和仓储位置结算。
 function _renderAlchemyCauldronAstrolabe(ui, bodyEl, g) {
-  const sf = SandboxFusion.ensureSandboxFusionState(g);
-  if (!Array.isArray(ui._alchemyPotSlots) || ui._alchemyPotSlots.length !== 4) {
-    ui._alchemyPotSlots = [null, null, null, null];
-  }
-  const filled = ui._alchemyPotSlots.filter(Boolean);
-  const evalRes = filled.length === 4 ? SandboxFusion.evaluateAlchemyPot(ui._alchemyPotSlots) : null;
-
-  const TAG_CN = { grain: '谷物', herb: '草药', meat: '兽肉', fish: '鱼鲜', spirit: '灵韵', sweet: '甜果', cold: '寒冰', rare: '稀世', fuel: '炭火' };
-  const accTags = {};
-  for (const id of filled) {
-    for (const [k, v] of Object.entries(SandboxFusion.ALCHEMY_INGREDIENT_TAGS?.[id] || {})) {
-      if (TAG_CN[k]) accTags[k] = Number(((accTags[k] || 0) + v).toFixed(1));
-    }
-  }
-  const tagSummary = Object.entries(accTags).map(([k, v]) => `${TAG_CN[k]} ${v}`).join(' · ') || '投入 4 份灵材配伍成丹';
-
-  const shell = document.createElement('div');
-  shell.className = 'v6-constellation-shell';
-
-  const formulas = SandboxFusion.ALCHEMY_POT_FORMULAS || [];
-  const coldOn = SandboxFusion.hasColdPreservationFacility?.(g);
-  const topBar = document.createElement('div');
-  topBar.className = 'v6-astrolabe-topbar';
-  topBar.innerHTML = `
-    <div class="v6-astro-era-pill">
-      <span class="v6-astro-orb"></span>
-      <span>四象百味丹鼎 · 已悟丹膳秘谱 <b>${sf.discoveredPotFormulas?.length || 0}</b> / ${formulas.length}</span>
-      <span class="v6-astro-progress">${esc(ui, tagSummary)}</span>
-    </div>
-    <span style="font-size:11px;color:${coldOn ? '#38f9d7' : '#fbbf24'};">${coldOn ? '保鲜阵列生效（衰减速 -60%）' : '营造巨仓/酿桶可减缓鲜度衰减'}</span>
-  `;
-  shell.appendChild(topBar);
-
-  const layout = document.createElement('div');
-  layout.className = 'vc-cauldron-layout';
-
-  // 左：发光青铜仙鼎 SVG + 四象环绕投料槽
-  const coreBox = document.createElement('div');
-  coreBox.className = 'vc-cauldron-core-box';
-  coreBox.innerHTML = `
-    <div class="vc-cauldron-sockets-ring" id="vcPotRingHost">
-      <svg viewBox="0 0 248 224" style="width:100%;height:100%;pointer-events:none;" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="124" cy="112" r="76" fill="none" stroke="rgba(250,204,21,0.28)" stroke-width="1.4" stroke-dasharray="5,4"/>
-        <line x1="52" y1="48" x2="124" y2="112" stroke="rgba(56,249,215,0.34)" stroke-width="1.4"/>
-        <line x1="196" y1="48" x2="124" y2="112" stroke="rgba(56,249,215,0.34)" stroke-width="1.4"/>
-        <line x1="52" y1="176" x2="124" y2="112" stroke="rgba(56,249,215,0.34)" stroke-width="1.4"/>
-        <line x1="196" y1="176" x2="124" y2="112" stroke="rgba(56,249,215,0.34)" stroke-width="1.4"/>
-        <!-- 中央丹鼎本体 -->
-        <ellipse cx="124" cy="142" rx="34" ry="10" fill="rgba(250,204,21,0.22)"/>
-        <path d="M 94 98 Q 90 136 124 140 Q 158 136 154 98 Z" fill="#1e293b" stroke="#facc15" stroke-width="2"/>
-        <ellipse cx="124" cy="98" rx="30" ry="8" fill="${filled.length === 4 ? '#38f9d7' : '#0f172a'}" stroke="#facc15" stroke-width="1.6"/>
-        <text x="124" y="123" text-anchor="middle" fill="#fef08a" font-size="11" font-weight="800">${filled.length}/4</text>
-      </svg>
-    </div>
-  `;
-  const ringHost = coreBox.querySelector('#vcPotRingHost');
-  const sockCoords = [[21, 22], [79, 22], [21, 78], [79, 78]];
-  for (let i = 0; i < 4; i++) {
-    const sid = ui._alchemyPotSlots[i];
-    const u = sid ? pxUrl(g, sid) : '';
-    const sb = document.createElement('button');
-    sb.type = 'button';
-    sb.className = `vc-pot-socket ${sid ? 'filled' : ''}`;
-    sb.style.left = `${sockCoords[i][0]}%`;
-    sb.style.top = `${sockCoords[i][1]}%`;
-    sb.title = sid ? `${ITEMS[sid]?.name || sid}（点击取出）` : `鼎位 ${i + 1}（点击右侧灵材投入）`;
-    sb.innerHTML = sid
-      ? `${u ? `<img src="${u}" alt="" draggable="false" />` : `<b>${esc(ui, safeGlyph(ITEMS[sid]?.name))}</b>`}<span>${esc(ui, (ITEMS[sid]?.name || sid).slice(0, 3))}</span>`
-      : `<span>鼎位 ${i + 1}</span>`;
-    sb.addEventListener('click', () => {
-      ui._alchemyPotSlots[i] = null;
-      ui.renderModal?.();
+  const sf=SandboxFusion.ensureSandboxFusionState(g);
+  const formulas=SandboxFusion.ALCHEMY_POT_FORMULAS;
+  const sources=SandboxFusion.ALCHEMY_INGREDIENT_TAGS;
+  const {field,counts}=cauldronStock(g);
+  if (!Array.isArray(ui._alchemyPotSlots) || ui._alchemyPotSlots.length!==4) ui._alchemyPotSlots=Array(4).fill(null);
+  const slots=ui._alchemyPotSlots, filled=slots.filter(Boolean);
+  const left={...counts}, missing=new Set();
+  slots.forEach((id,i)=>{ if(id && !(left[id]-- > 0)) missing.add(i); });
+  const plan=filled.length===4 ? SandboxFusion.planAlchemyPot(g,slots) : null;
+  const selected=formulas.find(f=>f.id===ui._potGoal);
+  const known=id=>sf.discoveredPotFormulas.includes(id);
+  const busy=!!ui._potWaiting, showing=ui._vcPotPane==='formulas';
+  const labels={grain:'谷物',herb:'草药',meat:'兽肉',fish:'鱼鲜',spirit:'灵韵',sweet:'甜果',cold:'寒冰',rare:'稀世',fuel:'炭火',inedible:'杂料'};
+  const name=id=>ITEMS[id]?.name || '灵材';
+  const e=t=>esc(ui,String(t));
+  const tags=id=>Object.entries(sources[id]||{}).filter(([k])=>labels[k]);
+  const desc=id=>tags(id).map(([k,v])=>labels[k]+' '+v).join(' · ');
+  const values={};
+  for(const id of filled) for(const [k,v] of tags(id)) values[k]=Number(((values[k]||0)+v).toFixed(1));
+  const icon=id=>{
+    const url=pxUrl(g,id);
+    return url?`<img src="${url}" alt="" draggable="false">`:`<b>${e(safeGlyph(name(id)))}</b>`;
+  };
+  const shell=document.createElement('div');
+  shell.className='vc-prescription';
+  const redraw=(focus='',keep=false)=>{
+    const offset=keep ? shell.querySelector('.pot-shelf')?.scrollTop || 0 : 0;
+    ui.renderModal?.();
+    const shelf=bodyEl.querySelector('.pot-shelf');
+    if(shelf) shelf.scrollTop=offset;
+    if(focus) bodyEl.querySelector(focus)?.focus?.({preventScroll:true});
+  };
+  const tabs=document.createElement('div');
+  tabs.className='pot-tabs';
+  const available=Object.keys(sources).filter(id=>counts[id]>0);
+  const outside=Object.keys(sources).reduce((sum,id)=>sum+Math.max(0,(g.inv?.[id]||0)-counts[id]),0);
+  tabs.innerHTML=`
+    <button type="button" data-pane="ingredients" aria-pressed="${!showing}">可用灵材 <b>${available.length}</b></button>
+    <button type="button" data-pane="formulas" aria-pressed="${showing}">丹膳秘录 <b>${formulas.filter(f=>known(f.id)).length} / ${formulas.length}</b></button>
+    <small>${field?'野外仅用行囊'+(outside?' · 仓中 '+outside+' 份未带':''):'近仓 · 行囊与仓储可用'}</small>`;
+  for(const button of tabs.querySelectorAll('[data-pane]')) button.addEventListener('click',()=>{
+    ui._vcPotPane=button.dataset.pane;
+    redraw(`[data-pane="${button.dataset.pane}"]`);
+  });
+  shell.appendChild(tabs);
+  const board=document.createElement('div');
+  board.className='pot-board';
+  const core=document.createElement('div');
+  core.className='pot-hearth';
+  const stove=pxUrl(g,'alchemy_stove');
+  core.innerHTML=`<div class="pot-wheel"></div>
+    ${stove?`<img class="pot-vessel" src="${stove}" alt="四象丹炉" draggable="false">`:''}
+    <strong class="pot-level">${filled.length} / 4</strong>`;
+  slots.forEach((id,i)=>{
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='pot-slot'+(id?' loaded':'')+(missing.has(i)?' missing':'');
+    btn.title=id?`取出${name(id)} · ${desc(id)}`:`鼎位 ${i+1}`;
+    btn.setAttribute('aria-label',btn.title);
+    btn.disabled=!id||busy;
+    btn.innerHTML=id?`${icon(id)}<span>${missing.has(i)?'缺料':e(name(id))}</span>`:`<i>${'一二三四'[i]}</i>`;
+    btn.addEventListener('click',()=>{
+      slots[i]=null;
+      redraw('[data-reagent]');
     });
-    ringHost.appendChild(sb);
-  }
-  layout.appendChild(coreBox);
-
-  // 右：可投料库存圆徽 + 丹鼎秘录丹方圆徽
-  const rightBox = document.createElement('div');
-  rightBox.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
-
-  const modeSwitch = document.createElement('div');
-  modeSwitch.className = 'vc-filter-pills';
-  if (!ui._vcPotPane) ui._vcPotPane = 'ingredients';
-  for (const [pk, pl] of [['ingredients', '行囊可投灵材'], ['formulas', `秘录丹方图谱 (${sf.discoveredPotFormulas?.length || 0}/${formulas.length})`]]) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = `vc-filter-pill ${ui._vcPotPane === pk ? 'active' : ''}`;
-    b.textContent = pl;
-    b.addEventListener('click', () => { ui._vcPotPane = pk; ui.renderModal?.(); });
-    modeSwitch.appendChild(b);
-  }
-  rightBox.appendChild(modeSwitch);
-
-  const stage = document.createElement('div');
-  stage.className = 'v6-medallion-vault-stage';
-  stage.style.minHeight = '248px';
-  stage.style.maxHeight = '260px';
-
-  if (ui._vcPotPane === 'formulas') {
-    for (const fm of formulas) {
-      const known = sf.discoveredPotFormulas?.includes(fm.id);
-      const u = pxUrl(g, fm.outItem);
-      const node = document.createElement('div');
-      node.className = `v6-vault-orb ${known ? 'done' : 'available'}`;
-      node.title = `${known ? fm.name : '未悟秘方'}：${fm.hint || ''}`;
-      node.innerHTML = `
-        <div class="v6-star-medallion">
-          <div class="v6-star-ring"></div>
-          ${u ? `<img class="v6-star-icon" src="${u}" alt="" draggable="false" />` : '<span class="v6-star-glyph">丹</span>'}
-          <span class="v6-star-cost-badge">${known ? `×${fm.outQty}` : '秘诀'}</span>
-        </div>
-        <div class="v6-star-label">${esc(ui, known ? fm.name : `未悟·${ITEMS[fm.outItem]?.name || '秘丹'}`)}</div>
-      `;
-      node.addEventListener('click', () => {
-        ui._vcPotFormulaHint = `${known ? `[已悟] ${fm.name}` : '[配伍口诀]'}：${fm.hint}`;
-        ui.renderModal?.();
+    core.appendChild(btn);
+  });
+  const shelf=document.createElement('div');
+  shelf.className='pot-shelf';
+  if(showing) {
+    for(const f of formulas) {
+      const learned=known(f.id), btn=document.createElement('button');
+      btn.type='button';
+      btn.className='pot-token formula'+(learned?' learned':'');
+      btn.disabled=busy;
+      btn.dataset.formula=f.id;
+      btn.setAttribute('aria-pressed',String(selected===f));
+      btn.title=learned?'按当前库存选择估值最低的四份灵材，开火才会扣料':f.hint;
+      btn.innerHTML=`<span>${icon(f.outItem)}<small>×${f.outQty}</small></span><b>${e(name(f.outItem))}</b><small>${learned?'按方摆料':'看配伍'}</small>`;
+      btn.addEventListener('click',()=>{
+        ui._potGoal=f.id;
+        ui._vcPotPane='ingredients';
+        if(learned) {
+          const suggested=suggestKnownFormula(g,f.id);
+          if(suggested) ui._alchemyPotSlots=suggested;
+          else g.toast?.('可用灵材配不齐此方，已保留原鼎位','warn');
+        }
+        redraw('[data-reagent]');
       });
-      stage.appendChild(node);
+      shelf.appendChild(btn);
     }
   } else {
-    const usedCounts = {};
-    for (const sid of filled) usedCounts[sid] = (usedCounts[sid] || 0) + 1;
-    let shown = 0;
-    for (const id of Object.keys(SandboxFusion.ALCHEMY_INGREDIENT_TAGS || {})) {
-      const have = Math.floor(Number(g.inv?.[id]) || 0);
-      if (have <= 0) continue;
-      shown++;
-      const avail = Math.max(0, have - (usedCounts[id] || 0));
-      const u = pxUrl(g, id);
-      const node = document.createElement('div');
-      node.className = `v6-vault-orb ${avail > 0 && filled.length < 4 ? 'ready' : 'available'}`;
-      node.innerHTML = `
-        <div class="v6-star-medallion">
-          <div class="v6-star-ring"></div>
-          ${u ? `<img class="v6-star-icon" src="${u}" alt="" draggable="false" />` : '<span class="v6-star-glyph">材</span>'}
-          <span class="v6-star-cost-badge">余${avail}</span>
-        </div>
-        <div class="v6-star-label">${esc(ui, ITEMS[id]?.name || id)}</div>
-      `;
-      node.addEventListener('click', () => {
-        if (avail <= 0 || filled.length >= 4) return;
-        const emptyIdx = ui._alchemyPotSlots.indexOf(null);
-        if (emptyIdx >= 0) {
-          ui._alchemyPotSlots[emptyIdx] = id;
-          g.audio?.play?.('click');
-          ui.renderModal?.();
-        }
+    for(const id of available) {
+      const n=Math.max(0,left[id]), canAdd=n>0 && filled.length<4 && !busy;
+      const preview=canAdd && filled.length===3 ? SandboxFusion.evaluateAlchemyPot([...filled,id]).formula : null;
+      const label=name(id);
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.className='pot-token'+(preview && preview===selected?' match':'');
+      btn.dataset.reagent=id;
+      btn.setAttribute('aria-disabled',String(!canAdd));
+      btn.setAttribute('aria-label',`${label}，剩余 ${n} 份，${desc(id)}${preview?'，可炼出'+name(preview.outItem):''}`);
+      btn.title=`${label} · ${desc(id)}${preview?' · 可炼出'+name(preview.outItem)+' ×'+preview.outQty:''}`;
+      btn.innerHTML=`<span>${icon(id)}<small>${n>999?'999+':n}</small></span><b>${e(label)}</b>`+
+        (preview?`<small class="pot-preview">${icon(preview.outItem)}${e(name(preview.outItem))}</small>`:
+          `<small>${tags(id).slice(0,2).map(([k])=>labels[k]).join(' · ')}</small>`);
+      btn.addEventListener('click',()=>{
+        if(!canAdd||ui._potWaiting) return;
+        const next=slots.indexOf(null);
+        if(next<0)return;
+        slots[next]=id;
+        g.audio?.play?.('click');
+        redraw(`[data-reagent="${id}"]`,true);
       });
-      stage.appendChild(node);
+      shelf.appendChild(btn);
     }
-    if (shown === 0) {
-      stage.innerHTML = '<div class="v6-empty-hint">暂无可投料灵材，收获灵稻、采药、狩猎或垂钓后即可入鼎炼制</div>';
-    }
+    if(!available.length) shelf.innerHTML=`<p>${field?'行囊中没有灵材，回仓取些稻米和鲜肉。':'采些灵芝，或收割灵稻后再来。'}</p>`;
   }
-  rightBox.appendChild(stage);
-  layout.appendChild(rightBox);
-  shell.appendChild(layout);
-
-  // 底部开火炼鼎检视舱
-  const dock = document.createElement('div');
-  dock.className = 'v6-tech-inspector-dock';
-  const outId = evalRes?.formula?.outItem;
-  const outU = outId ? pxUrl(g, outId) : '';
-  dock.innerHTML = `
-    <div class="v6-dock-emblem ${evalRes?.ok ? 'done' : 'avail'}">${outU ? `<img src="${outU}" alt="" draggable="false" />` : '<span>鼎</span>'}</div>
-    <div class="v6-dock-main">
-      <div class="v6-dock-title-row">
-        <b>${evalRes?.ok && evalRes.formula ? `推演成丹：${esc(ui, evalRes.formula.name)}` : `待投满四象鼎位 (${filled.length}/4)`}</b>
-        ${evalRes?.formula ? `<span class="v6-unlock-pill ok">产出：${esc(ui, ITEMS[outId]?.name || outId)} ×${evalRes.formula.outQty}</span>` : ''}
-      </div>
-      <div class="v6-dock-desc">${esc(ui, ui._vcPotFormulaHint || '任意 4 份食材、灵草或兽肉组合均可按灵性标签推演成丹或仙膳，首次炼出自动载入秘录图谱！')}</div>
+  board.append(core,shelf);
+  shell.appendChild(board);
+  const hint=document.createElement('div');
+  hint.className='pot-current';
+  hint.innerHTML=Object.keys(values).length
+    ? Object.entries(values).map(([k,v])=>`<span class="${k}">${labels[k]} <b>${v}</b></span>`).join('')
+    : `<span>${showing?'点选丹方看配伍，已悟的丹方可按现有灵材摆料。':'点选灵材入鼎，点击鼎位取回。开火前不扣料。'}</span>`;
+  shell.appendChild(hint);
+  const res=plan?.formula;
+  const previous=!filled.length && !selected && ui._potReceipt;
+  const result=previous?.outItem || res?.outItem || selected?.outItem;
+  const message=missing.size?'灵材已不足，请取出标红的鼎位。':plan?.reason==='slots_full'?'行囊没有空格装成品，先腾一格。':
+    selected&&selected!==res?`目标 ${name(selected.outItem)} · ${selected.hint}`:
+    res?.outItem==='fertilizer'?'此炉会沤成肥料，珍贵食材也将一并消耗。':
+    selected?selected.hint:
+    previous?'上炉配伍已记下。重装时只放入现有灵材。':
+    res?ITEMS[result]?.desc:
+    filled.length===3?'每味灵材下方显示投入后可炼出的成品。':'在丹膳秘录选择目标，查看需要的灵性与分量。';
+  const title=previous?`上炉所得 · ${name(result)} ×${previous.outQty}`:res?`可炼出 ${name(result)} ×${res.outQty}`:
+    selected?name(result):`还需 ${4-filled.length} 份灵材`;
+  const dock=document.createElement('div');
+  dock.className='pot-dock';
+  dock.innerHTML=`
+    ${result?icon(result):`<span class="pot-mark">${filled.length}</span>`}
+    <div aria-live="polite"><b>${e(title)}</b>
+      ${selected?'<button type="button" class="pot-unpin">取消目标</button>':''}
+      <p>${e(message||'')}</p>
     </div>
-    <div class="v6-dock-action">
-      <div style="display:flex;gap:5px;">
-        <button type="button" class="btn-secondary btn-sm" id="vcPotClearBtn" ${filled.length === 0 ? 'disabled' : ''}>清空鼎位</button>
-        <button type="button" class="btn-secondary btn-sm" id="vcPotRepeatBtn" ${!Array.isArray(ui._lastAlchemyPotSlots) ? 'disabled' : ''}>重装上炉</button>
-        <button type="button" class="btn-primary btn-gold btn-sm" id="vcPotBrewBtn" ${filled.length < 4 ? 'disabled' : ''}>开火炼鼎</button>
-      </div>
-    </div>
-  `;
-  dock.querySelector('#vcPotClearBtn')?.addEventListener('click', () => {
-    ui._alchemyPotSlots = [null, null, null, null];
-    ui.renderModal?.();
+    <div class="pot-actions">
+      <button type="button" class="btn-secondary btn-sm" id="vcPotClearBtn" ${!filled.length||busy?'disabled':''}>清空</button>
+      <button type="button" class="btn-secondary btn-sm" id="vcPotRepeatBtn" ${!ui._lastAlchemyPotSlots||busy?'disabled':''}>重装上炉</button>
+      <button type="button" class="btn-primary btn-gold btn-sm" id="vcPotBrewBtn" ${!plan?.ok||busy?'disabled':''}>${busy?'等候开炉':'开火炼鼎'}</button>
+    </div>`;
+  dock.querySelector('.pot-unpin')?.addEventListener('click',()=>{ui._potGoal=null;redraw();});
+  dock.querySelector('#vcPotClearBtn').addEventListener('click',()=>{
+    ui._alchemyPotSlots=Array(4).fill(null);
+    ui._potReceipt=null;
+    redraw('[data-reagent]');
   });
-  dock.querySelector('#vcPotRepeatBtn')?.addEventListener('click', () => {
-    if (!Array.isArray(ui._lastAlchemyPotSlots)) return;
-    const counts = {};
-    ui._alchemyPotSlots = ui._lastAlchemyPotSlots.map(id => {
-      if (!id) return null;
-      counts[id] = (counts[id] || 0) + 1;
-      return Math.floor(Number(g.inv?.[id]) || 0) >= counts[id] ? id : null;
-    });
-    ui.renderModal?.();
+  dock.querySelector('#vcPotRepeatBtn').addEventListener('click',()=>{
+    const {counts:current}=cauldronStock(g);
+    ui._alchemyPotSlots=ui._lastAlchemyPotSlots.map(id=>current[id]-- >0?id:null);
+    ui._vcPotPane='ingredients';
+    ui._potGoal=null;
+    if(ui._alchemyPotSlots.includes(null)) g.toast?.('材料不足，只重装了尚有余量的鼎位','warn');
+    redraw('[data-reagent]');
   });
-  dock.querySelector('#vcPotBrewBtn')?.addEventListener('click', () => {
-    const snap = [...ui._alchemyPotSlots];
-    dispatchOrRun(
-      g,
-      'fusion:brew_alchemy',
-      { slotItemIds: snap },
-      () => SandboxFusion.brewAlchemyPot(g, snap),
-      (res) => {
-        if (res?.ok) {
-          evaluateTutorial(g);
-          ui._lastAlchemyPotSlots = snap;
-          ui._alchemyPotSlots = [null, null, null, null];
-          CoreOverhaul.reconcilePocketAndStorage(g);
-        } else g.toast?.('灵材库存不足，请核对鼎位配料', 'warn');
-        ui.renderModal?.();
-      }
-    );
+  dock.querySelector('#vcPotBrewBtn').addEventListener('click',()=>{
+    if(ui._potWaiting||!plan?.ok) return;
+    const snap=[...slots];
+    const finish=r=>{
+      ui._potWaiting=false;
+      if(r?.ok) {
+        evaluateTutorial(g);
+        ui._lastAlchemyPotSlots=snap;
+        ui._alchemyPotSlots=Array(4).fill(null);
+        ui._potReceipt={outItem:r.outItem,outQty:r.outQty};
+        ui._potGoal=null;
+        ui._vcPotPane='ingredients';
+      } else g.toast?.(r?.reason==='slots_full'?'行囊没有空格装成品':'未能开炉，请核对可用灵材','warn');
+      if(ui.currentModal==='craft'&&ui.currentTab==='alchemy_pot') redraw(r?.ok?'#vcPotRepeatBtn':'[data-reagent]');
+    };
+    ui._potWaiting=true;
+    const r=CoreRegistry.dispatchNetCommand(g,'fusion:brew_alchemy',{slotItemIds:snap},{onAck:finish});
+    if(!r?.pending) finish(r); else redraw();
   });
-
   shell.appendChild(dock);
   bodyEl.appendChild(shell);
 }

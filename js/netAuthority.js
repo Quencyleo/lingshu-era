@@ -1,5 +1,6 @@
 import { titanWarnings } from './titanTerritory.js';
 import { packSummon, restoreSummon } from './duelTrials.js';
+import { fieldSerial, appendReleases, beginFieldSync, witnessField, confirmField } from './duelField.js';
 // 灵枢纪元：万象宗门 — 单联统一权威命令总线、状态同步通道与分账托管引擎 (js/netAuthority.js)
 // 职责：
 //   1. 严格保持 ESM 依赖图无环：仅导入核心注册表、事件总线与玩法域模块，绝不静态导入 multiplayer.js 或 DOM/UI
@@ -1688,12 +1689,15 @@ function registerBuiltInNetCommands() {
       if (!check.ok) return { ok: false, reason: check.reason || 'invalid_ingredient' };
       return { ok: true };
     },
-    prepareGuestEscrow(_game, payload) {
+    prepareGuestEscrow(game, payload, ctx) {
+      // 服务端仅复算配方与托管明细。背包容量由发起端按本人位置预检。
+      const plan = ctx?.isRemoteGuest
+        ? SandboxFusion.evaluateAlchemyPot(payload.slotItemIds)
+        : SandboxFusion.planAlchemyPot(game, payload.slotItemIds);
+      if (!plan.ok) return plan;
       const counts = {};
-      for (const id of payload.slotItemIds) {
-        counts[id] = (counts[id] || 0) + 1;
-      }
-      return { ok: true, items: counts };
+      for (const id of payload.slotItemIds) counts[id] = (counts[id] || 0) + 1;
+      return { ok: true, items: counts, fieldCost: true, patchPayload: { packYield: !!plan.field } };
     },
     executeHost(game, payload, ctx) {
       if (ctx.isRemoteGuest) {
@@ -1701,7 +1705,13 @@ function registerBuiltInNetCommands() {
         const tx = runWithIsolatedWallet(
           game,
           lots,
-          () => SandboxFusion.brewAlchemyPot(game, payload.slotItemIds),
+          () => {
+            // 隔离钱包已经只含四份托管实物，不再读取或分配主机身上的行囊。
+            const actor = Object.create(game);
+            actor.coreOverhaul = null;
+            actor.stats = game.stats ||= {};
+            return SandboxFusion.brewAlchemyPot(actor, payload.slotItemIds);
+          },
           { isolatePlayer: true }
         );
         const res = tx.res;
@@ -1734,9 +1744,10 @@ function registerBuiltInNetCommands() {
       }
       return runAsAuthoritativeHost(game, () => SandboxFusion.brewAlchemyPot(game, payload.slotItemIds));
     },
-    applyAck(game, result) {
+    applyAck(game, result, payload) {
       if (!result?.ok) return;
       if (result.outItem && result.outQty > 0) {
+        SandboxFusion.placeAlchemyYield(game, result.outItem, result.outQty, payload?.packYield === true);
         SandboxFusion.blendFreshnessOnGain(game, result.outItem, result.outQty);
       }
       if (result.newlyDiscovered && game?.player) {
@@ -2898,9 +2909,11 @@ export function buildEnemySyncPayload(game, opts = {}) {
       ]);
       const hints=packEnemyHints(e);
       const summon=isBoss && e.summonedByItem ? packSummon(e) : null;
-      if (hints || summon) packed[packed.length-1].push(hints);
-      if (summon) packed[packed.length-1].push(summon);
+      const action=summon || (hints && fieldSerial(game,e));
+      if (hints || action) packed[packed.length-1].push(hints);
+      if (action) packed[packed.length-1].push(action);
     }
+    appendReleases(game,layer,packed);
     layers[layer] = packed;
   }
 
@@ -2946,6 +2959,7 @@ export function applyGuestEnemySync(game, msgOrPayload) {
     layersMap = { [payload.layer]: payload.enemies };
   }
   if (!layersMap) return 0;
+  const fieldState=beginFieldSync(game,payload.rev);
 
   game.enemies = game.enemies || { surface: [], cavern: [], siege: [] };
   let totalUpdated = 0;
@@ -3011,9 +3025,11 @@ export function applyGuestEnemySync(game, msgOrPayload) {
       en.bossPhase = bossPhase;
       if (isBoss) en.isBoss = true;
       if (isBoss && row[12] && (layer==='surface' || layer==='cavern')) restoreSummon(en,row[12]);
+      if (!isBoss && row[12] && layer===game.activeLayer) witnessField(fieldState,en,row[12],layer);
       if (name) en.name = name;
       totalUpdated += 1;
     }
+    if (layer===game.activeLayer) confirmField(fieldState,tuples,layer);
 
     // 仅裁剪已被房主同步覆盖图层上的失效敌怪，非同步图层不受影响
     for (let i = list.length - 1; i >= 0; i--) {

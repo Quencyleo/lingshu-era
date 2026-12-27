@@ -125,7 +125,8 @@ export function drawSiegeLandmarks(ctx, game, world, bank, elapsed, renderer, li
     const focus = close && nearest.interact;
     const c = focus ? '#fff9c2' : world.victoryClaimed ? '#ffce76' : kind === 'duel' ? '#ff8466' : city.color;
     const bob = Math.round(Math.sin(elapsed * 4) * 2);
-    const top = (kind === 'district'||kind==='hall') ? -52 : kind === 'duel' ? -34 : -28;
+    const booth=kind==='coop' || kind==='task' && row?.office?.helped>=3 && !row.office.legacy && row.office.steps;
+    const top = booth ? -79 : (kind === 'district'||kind==='hall'||kind==='task' && row?.office?.helped>=3) ? -52 : kind === 'duel' ? -34 : -28;
     ctx.save();
     ctx.translate(Math.round(px), Math.round(py));
     ctx.strokeStyle = '#201727';

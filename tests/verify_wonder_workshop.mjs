@@ -540,12 +540,22 @@ console.log('[PASS] One resident hire, one trial a day, no replay on load, room 
     readout(ctx,g,lm,{}, {W:1024,H:600,cam:g.player,zoom:1});
     assert.equal(images.filter(p=>p.sprite===props.wonder_pip_focus).length,1);
   }
-  for (const id of ['rail_overpass','peach_tree']) {
+  for (const {id} of Landmarks.LANDMARK_DEFS) {
     const before=Landmarks.getLandmarkSprite(id),after=Landmarks.getLandmarkSprite(id,true);
     assert.notEqual(before.canvas,after.canvas);
     assert.equal(after.w*2,after.canvas.drawW);
     assert.equal(after.h*2,after.canvas.drawH);
+    assert.equal(before.canvas.width,after.canvas.width);
+    assert.equal(before.canvas.height,after.canvas.height);
+    assert.equal(Landmarks.getLandmarkSprite(id,true).canvas,after.canvas);
+    const rgba=img=>img.getContext('2d').getImageData(0,0,img.width,img.height).data;
+    assert(!Buffer.from(rgba(before.canvas)).equals(Buffer.from(rgba(after.canvas))),id+' repair');
+    assert(after.canvas.width>=256,id+' native pixels');
   }
+  const fires=Array.from({length:8},(_,i)=>props['court_fx_forge_'+i]);
+  const fingerprint=a=>Buffer.from(a.getContext('2d').getImageData(0,0,a.width,a.height).data).toString('base64');
+  assert.equal(new Set(fires.map(fingerprint)).size,8);
+  assert.equal(Landmarks.getLandmarkSprite('absent'),null);
   const rail=here(g,'rail_overpass'),sw=g.worlds.surface;
   assert(trackRun(sw,rail,1)>=2,'eastbound road');
   const t=World.getTile(sw,rail.tx+4,rail.ty);

@@ -5,7 +5,7 @@ import { ensureCoreOverhaulState } from '../js/coreOverhaul.js';
 import * as Factory from '../js/factory.js';
 import * as World from '../js/world.js';
 import {
-  registerMachineArt, drawBelt, machineWorking, machineSprite,
+  registerMachineArt, drawBelt, finishBelts, machineWorking, machineSprite,
   cargoOffset, beltInlet, drawReceived, drawSplitter,
 } from '../js/machineArt.js';
 
@@ -93,6 +93,31 @@ assert.equal(ctx.globalAlpha, 0.9);
 assert.ok(!draws.some(r => r[0] === bank.props.machine_vent_0), 'No directional marker facing back into the inlet');
 assert.equal(draws.at(-1)[0], bank.items.iron);
 console.log('[PASS] Stops and blockages switch the machines to idle art without bogus output markers');
+
+// Two adjacent tiles must draw both decks before a package crosses the seam.
+for(let d=0;d<4;d++){
+  const a={x:0,y:0,building:{id:'belt',dir:d},beltItem:{fromDir:d,item:'iron',progress:.99,blocked:true}};
+  const b={x:dx[d],y:dy[d],building:{id:'belt',dir:d}};
+  const lookup=(_w,x,y)=>x===0&&y===0?a:x===b.x&&y===b.y?b:null;
+  const batch={links:[],flags:[],cargo:[]};
+  draws.length=0;
+  drawBelt(ctx,bank,{},a,0,0,1.1,true,lookup,batch);
+  drawBelt(ctx,bank,{},b,32*b.x,32*b.y,1.1,true,lookup,batch);
+  assert.equal(draws.length,2);
+  assert.equal(draws[0][0],bank.buildings['belt_'+d+'_idle']);
+  finishBelts(ctx,bank,batch);
+  assert.equal(draws[2][0],d%2?bank.props.machine_join_h:bank.props.machine_join_v);
+  assert.equal(draws[2][1]+draws[2][3]/2,16+16*b.x);
+  assert.equal(draws[2][2]+draws[2][4]/2,16+16*b.y);
+  assert.equal(draws[4][0],bank.items.iron);
+  assert.equal(draws[5][0],bank.props.machine_blocked);
+  b.building.dir=(d+2)&3;
+  const opposed={links:[],flags:[],cargo:[]};
+  drawBelt(ctx,bank,{},a,0,0,1.1,false,lookup,opposed);
+  assert.equal(opposed.links.length,0);
+  assert.equal(opposed.flags[0],bank.props.machine_unpowered);
+}
+console.log('[PASS] Four couplings, opposing run, blackout, stopped latch and cargo ordering');
 
 const world = World.createSurfaceWorld(9628, { wildernessStart: true });
 const game = {

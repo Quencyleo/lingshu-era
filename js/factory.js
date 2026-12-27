@@ -1399,6 +1399,7 @@ function commitTarget(game, port, cargo, count = 1) {
   if (kind === 'belt') {
     tile.beltItem = { ...cargo, count: 1, fromDir: dir,
       progress: b.id === 'splitter' ? 0.52 : Math.min(0.28, Math.max(0, (cargo.progress || 0) - 1)) };
+    if (tile.beltItem.blocked) delete tile.beltItem.blocked;
   } else if (kind === 'sentry') {
     setBolts(game,tile,boltCount(b)+1);
   } else if (kind === 'bin') {
@@ -1551,7 +1552,7 @@ function stepBelts(game, world, belts, dt) {
     noteHandoff(game, source.building, 1);
     if (source.building.id === 'splitter') source.building.splitIdx = port.next;
   }
-  for (const tile of pending.keys()) tile.beltItem.progress = 0.99;
+  for (const tile of pending.keys()) { tile.beltItem.progress = 0.99; tile.beltItem.blocked = true; }
 }
 
 export function updateFactory(game, dt, snapshot = null) {

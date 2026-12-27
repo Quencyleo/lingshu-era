@@ -134,8 +134,11 @@ console.log('[PASS] Guest exact payment, custody, stale load, compact state, hos
   assert.equal(boltCount(b),BOLT_LIMIT);
   assert.equal(belt.beltItem.item,'ammo');
   assert.equal(belt.beltItem.progress,.99);
+  assert.equal(belt.beltItem.blocked,true);
   fireBolt(g,t,near(44,42),22);
-  step(g,3);
+  step(g,1);
+  assert.ok(!belt.beltItem?.blocked);
+  step(g,2);
   assert.equal(boltCount(b),BOLT_LIMIT);
   assert.equal(g.inv.ammo||0,0);
   assert.equal(g.inv.coal,1);

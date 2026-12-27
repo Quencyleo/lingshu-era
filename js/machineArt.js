@@ -196,65 +196,95 @@ export function drawReceived(ctx,game,info) {
 }
 
 // 传送链的履片以 16 像素为一节，四帧正好前进一节。按世界光向重算横纵轨的平面高光。
+// 搭接式链板。沿输送方向作画，朝上的侧面始终受左上方照明。
 function belt(s,d,f,live) {
-  const horizontal = (d&1)===1;
-  const sign = (d===1 || d===2) ? 1 : -1;
-  const patch = (u,v,w,h,c,part=1,mat=metal) => {
-    const a=Math.max(3,u), b=Math.min(61,u+w);
-    if(b<=a) return;
-    if(horizontal) s.rect(a,v,b-a,h,c,part,mat);
-    else s.rect(v,a,h,b-a,c,part,mat);
+  const horizontal=(d&1)===1, sign=d===1||d===2?1:-1;
+  const patch=(u,v,w,h,c,part=1)=>{
+    const lo=Math.max(3,u),hi=Math.min(61,u+w);
+    if(hi<=lo)return;
+    if(horizontal)s.rect(lo,v,hi-lo,h,c,part,metal);
+    else s.rect(v,lo,h,hi-lo,c,part,metal);
   };
-  patch(3,8,58,49,ink.dk);
-  patch(4,12,56,39,steel.dk);
-  for(let i=-1;i<5;i++){
+  patch(3,8,58,48,ink.dk);
+  patch(3,13,58,35,steel.dk);
+  // 支座与横向主轴。链条向前时每节跨过四个相位。
+  for(const u of [9,42]) {
+    patch(u,5,14,55,ink.dk);
+    patch(u+2,55,10,4,steel.md);
+    patch(u+2,55,6,3,steel.b);
+    patch(u+3,6,9,3,bronze.md);
+  }
+  for(let i=-1;i<6;i++){
     const u=i*16+sign*f*4;
-    patch(u,16,15,30,ink.md,2);
-    patch(u,17,14,27,steel.md,2);
-    patch(u+1,20,11,21,ink.b,2);
-    patch(u,17,2,25,steel.b,2);
-    patch(u+1,18,1,15,steel.lt,2);
-    patch(u+2,18,11,1,steel.b,2);
-    patch(u+2,42,11,2,steel.dk,2);
-    for(const j of [17,42]) {
-      patch(u+4,j,6,4,ink.dk,3);
-      patch(u+4,j,5,3,bronze.b,3);
-      patch(u+4,j,4,1,bronze.lt,3);
-    }
-    for(let j=-8;j<=8;j++) {
-      const x = u+6+sign*(4-Math.floor(Math.abs(j)*0.75));
-      patch(x,31+j,5,1,ink.dk,4);
-      patch(x,30+j,4,1,live ? bronze.b : steel.b,4);
-      patch(x,30+j,2,1,live ? (j<0?gold.lt:gold.b) : steel.lt,4);
+    patch(u,14,15,33,ink.md,2);
+    patch(u,15,2,31,steel.md,2);
+    patch(u+1,17,1,24,steel.b,2);
+    patch(u+3,18,10,1,enamel.md,2);
+    patch(u+3,22,8,2,ink.b,2);
+    patch(u+3,26,7,1,steel.dk,2);
+    patch(u+3,39,10,1,ink.b,2);
+    patch(u+3,43,10,2,ink.dk,2);
+    for(const v of [16,41]) {
+      patch(u+4,v,8,4,steel.dk,3);
+      patch(u+4,v,6,2,bronze.md,3);
+      patch(u+5,v,3,1,bronze.lt,3);
     }
   }
-  // 端面减震鞋、连续包边与错列滚轮。两侧反光强度不同。
-  for (let i=0;i<4;i++) {
-    const x=5+i*15;
-    patch(x,53,10,7,steel.dk,5);
-    patch(x+1,55,7,3,steel.md,5);
-    patch(x,5,10,4,steel.md,5);
+  // 单块铜燕尾，方向固定，滚轮与侧链表现运动，避免货物被花纹吞没。
+  for(let j=-7;j<=7;j++) {
+    const u=30+sign*(4-Math.abs(j));
+    patch(u,31+j,5,1,ink.dk,4);
+    patch(u,30+j,4,1,live?bronze.md:steel.md,4);
+    patch(u,30+j,2,1,live?(j<0?gold.lt:bronze.b):steel.b,4);
   }
-  for (const j of [7,46]) {
-    const p = j===7 ? steel : enamel;
-    patch(3,j,58,10,ink.dk,6);
-    patch(3,j+1,58,6,p.md,6);
-    patch(3,j,58,3,p.b,6);
-    patch(3,j,58,1,p.lt,6);
-    patch(3,j+7,58,1,live ? jade.b : steel.md,6);
-    for(let i=0;i<4;i++){
-      const x=6+i*15;
-      patch(x,j-1,8,9,p.dk,7);
-      patch(x,j-1,6,7,bronze.b,7);
-      patch(x,j-1,6,2,gold.lt,7);
-      patch(x+1,j+2,4,4,ink.md,7);
-      patch(x+1,j+2,3,3,porcelain.b,7);
-      patch(x+1,j+2,2,1,porcelain.hi,7);
+  for(const v of [8,46]){
+    const p=v===8?steel:enamel;
+    patch(3,v,58,10,ink.dk,5);
+    patch(3,v,58,6,p.md,5);
+    patch(3,v,58,3,p.b,5);
+    patch(3,v,58,1,p.lt,5);
+    patch(3,v+5,58,2,steel.dk,5);
+    patch(23,v+2,18,4,ink.dk,5);
+    patch(25,v+3,14,1,live?jade.b:steel.md,5);
+    if(live)patch(26+(sign>0?f:3-f)*3,v+3,3,2,jade.lt,5);
+    for(const u of [12,45]){
+      const x=horizontal?u+3:v+3,y=horizontal?v+3:u+3;
+      bearing(s,x,y,5,bronze,6);
+      const spin=(f*sign+4)&3;
+      s.rect(x+DIRECTION_X[spin]*3,y+DIRECTION_Y[spin]*3,2,2,gold.lt,6,metal);
     }
   }
 }
 
-// 出料嘴与接缝单独生成，跟随旋转和线路，用同一贴图走加速或软件路径。
+// 只有真正相连的端口才铺过缝轴，孤立端保留可见的地面。
+function coupling(s,vertical) {
+  const p=(x,y,w,h,c,k=1)=>vertical?s.rect(y,x,h,w,c,k,metal):s.rect(x,y,w,h,c,k,metal);
+  p(4,8,12,48,ink.dk);
+  p(6,12,8,38,ink.md);
+  p(6,17,6,28,steel.md,2);
+  p(6,17,2,26,steel.b,2);
+  p(7,18,1,16,steel.lt,2);
+  p(9,23,2,17,steel.dk,2);
+  for(const j of [8,46]){
+    p(3,j,14,9,ink.dk,3);
+    p(3,j,14,6,steel.md,3);
+    p(3,j,14,2,steel.b,3);
+    p(6,j-1,8,9,bronze.md,4);
+    p(6,j-1,8,2,bronze.lt,4);
+    p(8,j+1,4,4,ink.md,4);
+    p(8,j+1,3,2,porcelain.b,4);
+  }
+}
+function signal(s,stopped) {
+  const p=stopped?copper:steel;
+  box(s,4,4,16,14,ink,1,metal);
+  box(s,5,5,14,11,p,2,metal);
+  for(const x of [8,13]){
+    s.rect(x,7,3,7,p.dk,3,metal);
+    s.rect(x,7,2,6,stopped?gold.lt:porcelain.lt,3,metal);
+  }
+}
+
 function vent(s,d) {
   box(s,3,4,14,13,ink,1,metal);
   box(s,4,4,12,11,bronze,2,metal);
@@ -305,6 +335,12 @@ export function registerMachineArt(bank) {
     if (bank.props) bank.props['machine_vent_'+d]=art(20,20,s=>vent(s,d));
   }
   b.belt=b.belt_1_0;
+  if (bank.props) {
+    bank.props.machine_join_h=art(20,64,s=>coupling(s,false));
+    bank.props.machine_join_v=art(64,20,s=>coupling(s,true));
+    bank.props.machine_blocked=art(24,22,s=>signal(s,true));
+    bank.props.machine_unpowered=art(24,22,s=>signal(s,false));
+  }
   if (bank.props) bank.props.machine_received=art(20,20,s=>{
     gem(s,10,9,7,jade,1,false);
     stroke(s,[6,9,9,12,14,6],gold.hi,2,2,metal);
@@ -338,22 +374,24 @@ function elbow(s,input,d,frame,live) {
     const u=angle*96/Math.PI;
     const edge=Math.abs(r-32);
     const seam=(Math.floor(u)-frame*4+16)%16;
-    const light=dx+dy<0;
+    const light=x+y<=61;
     let col;
     if(edge>24) col=ink.dk;
     else if(edge>22) col=light?porcelain.lt:steel.b;
     else if(edge>17) {
-      const socket=Math.round(u)%12;
-      col=socket<2?bronze.dk:socket<4?gold.lt:socket<7?bronze.b:steel.md;
-    } else if(edge>15) col=live?jade.b:steel.md;
-    else if(edge>13 || seam===15) col=ink.dk;
-    else if(seam<=1) col=light?steel.lt:steel.b;
+      const socket=Math.round(u)%24;
+      col=socket<2?bronze.dk:socket<4?(light?gold.lt:bronze.b):socket<7?(light?bronze.b:bronze.md):(light?steel.b:steel.md);
+    } else if(edge>15) col=live?enamel.b:steel.md;
     else {
-      const chevron = seam + Math.floor(edge*0.75);
-      col=edge<9 && chevron>=7 && chevron<11 ? (live?(chevron===7?gold.lt:gold.b):steel.b)
-        : edge>10?steel.md:ink.b;
+      const chevron=Math.floor(u)+Math.floor(edge*.75);
+      if(edge<8&&chevron>=25&&chevron<29) col=live?(chevron===25?gold.lt:bronze.b):steel.b;
+      else if(edge>13||seam===15)col=ink.dk;
+      else if(seam<=1)col=light?steel.b:steel.md;
+      else col=edge>10?(light?steel.md:ink.dk):(light?ink.b:ink.md);
     }
-    s.px(x,y,col,4,metal);
+    // 底盘、两侧铜链、滚轮分别受光。弯道会遮住内侧的下缘。
+    const part=edge>22?4:edge>15?5:edge>13?6:7;
+    s.px(x,y,col,part,metal);
   }
 }
 function validDirection(d) {
@@ -396,22 +434,47 @@ function paintCargo(ctx,bank,item,x,y) {
   if(shadow) ctx.drawImage(shadow,x-8,y+1,16,10);
   ctx.drawImage(sprite,x-8,y-9,16,16);
 }
-export function drawBelt(ctx,bank,world,tile,px,py,distance,live,readTile) {
+const receivers=new Set(['collector','grand_warehouse','warehouse_grand','armory','storage_chest','arrow_turret']);
+const directional=new Set(['belt','splitter','furnace','resonance_furnace','assembler','ferment_barrel','drying_rack']);
+// 先铺设机座，随后按接头、货载两次合成。可防止朝东或朝南的货载被下一格画面盖掉。
+export function drawBelt(ctx,bank,world,tile,px,py,distance,live,readTile,batch) {
   const d=(tile.building.dir??1)&3;
   const input=beltInlet(world,tile,d,readTile);
-  const turn=(input&1)!==(d&1);
-  // 每格直线四节履片，四分之一圆弧三节。两者都用同一格的物流耗时。
+  const turn=(input&1)!==(d&1),cargo=tile.beltItem;
   const phase=Math.floor(distance*(turn?12:16))&3;
   const strip=turn ? 'belt_curve_'+input+'_'+d+'_' : 'belt_'+d+'_';
-  const sprite=bank.buildings[strip+(live ? phase:'idle')] || bank.buildings['belt_'+d+'_0'];
-  if(sprite) ctx.drawImage(sprite,px,py,32,32);
-  if(tile.beltItem) {
-    const [x,y]=cargoOffset(input,d,tile.beltItem.progress);
-    paintCargo(ctx,bank,tile.beltItem.item,px+16+Math.round(x),py+16+Math.round(y));
+  const blocked=cargo?.blocked===true;
+  const sprite=bank.buildings[strip+(live&&!blocked?phase:'idle')] || bank.buildings['belt_'+d+'_0'];
+  if(sprite)ctx.drawImage(sprite,px,py,32,32);
+  if(batch&&readTile){
+    const dx=DIRECTION_X[d],dy=DIRECTION_Y[d];
+    const next=readTile(world,tile.x+dx,tile.y+dy,false)?.building;
+    if(next&&!next.blueprint&&!next.hostile&&!next.isBlueprint&&!next.townOwned&&(
+      receivers.has(next.id)||(directional.has(next.id)&&(next.dir??1)!==((d+2)&3))
+    )){
+      const link=bank.props?.[dx?'machine_join_h':'machine_join_v'];
+      if(link)batch.links.push(link,px+(dx?11+dx*16:0),py+(dy?11+dy*16:0));
+    }
+    if(!live||blocked){
+      const flag=bank.props?.[!live?'machine_unpowered':'machine_blocked'];
+      if(flag)batch.flags.push(flag,px+10,py+20);
+    }
   }
+  if(!cargo)return;
+  const [x,y]=cargoOffset(input,d,cargo.progress);
+  const left=px+16+Math.round(x),top=py+16+Math.round(y);
+  if(batch)batch.cargo.push(cargo.item,left,top);
+  else paintCargo(ctx,bank,cargo.item,left,top);
+}
+export function finishBelts(ctx,bank,{links,cargo,flags}) {
+  for(let i=0;i<links.length;i+=3) {
+    const img=links[i];
+    ctx.drawImage(img,links[i+1],links[i+2],img.drawW,img.drawH);
+  }
+  for(let i=0;i<cargo.length;i+=3)paintCargo(ctx,bank,cargo[i],cargo[i+1],cargo[i+2]);
+  for(let i=0;i<flags.length;i+=3)ctx.drawImage(flags[i],flags[i+1],flags[i+2],12,11);
 }
 
-// 龙骨式凿岩井架。飞轮偏心销与压杆共用角速度，钻头每圈冲击一次。
 function drill(s,frame,live) {
   const phase = frame*turn/8;
   const drop = live ? Math.round((1-Math.cos(phase))*5.5) : 0;

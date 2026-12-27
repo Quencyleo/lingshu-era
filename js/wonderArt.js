@@ -1,4 +1,5 @@
 // 古迹操作台与修缮构件均使用半格精度的表面材质。亮面留给高光，不占夜间发光缓存。
+import { COURTS, buildSanctuary, registerCourtEffects } from './sanctuaryArt.js';
 import { MAT, ramp } from './pixelKernel.js';
 import { art, box, face, stroke, gem, rivet, bronze, jade, gold, stone, timber, ink, ice, ember, crystal,
   water, lacquer, organic, metal, noiseSource } from './pixelCraft.js';
@@ -57,7 +58,7 @@ export function wonderMonument(id,restored=false) {
   const key=id+(restored?'_restored':'_ruin');
   if (!monuments.has(key)) {
     const canvas= id==='rail_overpass' ? art(320,224,s=>viaduct(s,restored))
-      : id==='peach_tree' ? art(256,256,s=>ancientTree(s,restored)) : null;
+      : id==='peach_tree' ? art(256,256,s=>ancientTree(s,restored)) : buildSanctuary(id,restored);
     if (!canvas) return null;
     monuments.set(key,{canvas,w:canvas.drawW/2,h:canvas.drawH/2});
   }
@@ -67,6 +68,9 @@ export function wonderMonument(id,restored=false) {
 export function registerWonderArt(bank) {
   const props=bank.props ??= {};
   props.wonder_ledger=art(424,264,ledger);
+  registerCourtEffects(props);
+  for(const id of COURTS)for(const restored of [false,true])
+    props['court_'+id+(restored?'_restored':'_ruin')]=wonderMonument(id,restored).canvas;
   for (let n=0;n<5;n++) {
     const key=['ore','grain','herb','riders','head'][n];
     props['wonder_car_'+key]=art(n===4?72:46,62,s=>carriage(s,n));

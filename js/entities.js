@@ -52,6 +52,7 @@ import * as Ranching from './ranching.js';
 import { seedWildlife, wanderIntoChunk } from './wildlife.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as Duel from './duel.js';
+import { cancelField, fieldMove, heldByHost, tickFieldWitnesses } from './duelField.js';
 import { tickRealm, onRealmCounter, onRealmImpact } from './duelRealm.js';
 import { tickArms, guideBolt, roundImpact, finishRound } from './duelArms.js';
 import { scrollPattern, scrollPoint, thunderTargets, swordAngle } from './duelScrolls.js';
@@ -2880,6 +2881,10 @@ function landAtNearest(game, forced) {
     search(world.spawnX,world.spawnY,8);
 }
 
+export function flightQiRate(game,privilege=CoreOverhaul.getFlightPrivilege(game)) {
+  return (privilege.qiPerSec || 0) * (carries(game,4) ? .5 : 1);
+}
+
 export function toggleSwordFlight(game, forceState = null, opts = {}) {
   const p = game?.player;
   if (!game || !p) return { ok: false, active: false, reason: 'no_player' };
@@ -3405,7 +3410,7 @@ export function updatePlayer(game, dt) {
       toggleSwordFlight(game, false, { silent: true });
     } else {
       if (flightPriv.qiPerSec > 0) {
-        p.qi = Math.max(0, (Number(p.qi) || 0) - flightPriv.qiPerSec * dt * (carries(game,4) ? .5 : 1));
+        p.qi = Math.max(0, (Number(p.qi) || 0) - flightQiRate(game,flightPriv) * dt);
       }
       p.swordFlightHeight = 1.0;
       if (flightPriv.qiPerSec > 0 && p.qi <= 0) {
@@ -8206,6 +8211,76 @@ export function canPursueOutsideGate(en, target, center) {
 }
 
 // 敌人、尸潮、炮塔、弹道更新
+// 客机只结算本人。护山阵的资源和地形伤害始终由房主管理。
+function guestCovered(game,source,point) {
+  const s=game.sectFormation;
+  if (game.activeLayer!=='surface' || !s?.active || !(s.shield>0)) return false;
+  return Math.hypot(source.x-s.centerX,source.y-s.centerY)>s.radius &&
+    Math.hypot(point.x-s.centerX,point.y-s.centerY)<=s.radius &&
+    isSectorProtectedByFormation(game,Math.atan2(source.y-s.centerY,source.x-s.centerX));
+}
+function witnessImpact(game,world,pStats,entry) {
+  const {en,move,x,y,atImpact,parts}=entry,p=game.player;
+  const family=CFG.ENEMY_TYPES[en.typeId];
+  if (!family) return;
+  const source={x,y,typeId:en.typeId,dmg:family.dmg};
+  if (move.bolt) {
+    const a=parts[0].angle;
+    game.projectiles.push({from:'enemy',echoLayer:entry.layer,isRemote:true,x,y,sourceEnemy:source,
+      vx:Math.cos(a)*338,vy:Math.sin(a)*338,life:move.length/338,dmg:source.dmg,color:'#fed38a',kind:'bullet'});
+    return;
+  }
+  if (atImpact.invuln || p.invuln>0 || !parts.some(part=>Duel.withinStrike(part,atImpact)) ||
+      !EnemyAI.hasLineOfSight(world,x,y,atImpact.x,atImpact.y)) return;
+  if (move.siphon) {
+    const taken=Math.min(move.siphon,Math.floor(p.qi||0));
+    if (taken>0) {
+      p.qi-=taken;
+      game.spawnFloat?.(p.x,p.y-20,`-${taken} 灵力`,'#c084fc');
+    }
+    return;
+  }
+  if (guestCovered(game,source,atImpact)) return;
+  source.dmg=move.detonate ? Math.max(45,Math.round(family.dmg*1.9)) : Math.round(family.dmg*move.dmg);
+  hitFriendlyTarget(game,p,source,pStats,{skipFormation:true,targetType:'player'});
+}
+
+function burstGolem(game,world,enemies,pStats,en,part) {
+  if (!hasSimulationAuthority(game)) return;
+  const {x:rx,y:ry,radius:rad}=part;
+  const p=game.player;
+  const inBlast=t=>Math.hypot(t.x-rx,t.y-ry)<=rad && EnemyAI.hasLineOfSight(world,rx,ry,t.x,t.y);
+  game.audio?.play?.('cannon');
+  game.addScreenShake?.(7.0);
+  game.effects.push({ type: 'shockwave', x: rx, y: ry, radius: rad, life: 0.48, maxLife: 0.48, color: '#ef4444' });
+  game.spawnParticles?.(rx, ry, '#f97316', 22, { gravity: 220, vyBias: -110 });
+  game.spawnFloat?.(rx, ry - 26, '赤煞自爆！', '#ef4444');
+  // 同一次赤煞自爆共享持久攻击上下文，一次性结算护山大阵！
+  const boomDmgP = Math.max(45, Math.round(en.dmg * 1.9));
+  const boomCtx = createAttackContext(`boom_${en.id}`, rx, ry, boomDmgP, en);
+  if (game.activeLayer === 'surface') {
+    resolveFormationForContext(game, rx, ry, boomDmgP, boomCtx, 'player');
+  }
+  if (!boomCtx.formationBlocked) {
+    const ratioRem = boomDmgP > 0 ? (boomCtx.remainingDamage / boomDmgP) : 1;
+    if (inBlast(p)) {
+      hitFriendlyTarget(game, p, { ...boomCtx, dmg: Math.max(1, Math.round(boomDmgP * ratioRem)), typeId: 'volatile_golem', x: rx, y: ry }, pStats, { skipFormation: true, targetType: 'player' });
+    }
+    for (const d of (game.disciples || [])) {
+      if (isDiscipleActiveOnLayer(game, d) && inBlast(d)) {
+        hitFriendlyTarget(game, d, { ...boomCtx, dmg: Math.max(1, Math.round(Math.max(36, Math.round(en.dmg * 1.5)) * ratioRem)), typeId: 'volatile_golem', x: rx, y: ry }, pStats, { skipFormation: true, targetType: 'disciple' });
+      }
+    }
+  }
+  for (const other of enemies) {
+    if (other !== en && other.hp > 0 && inBlast(other)) {
+      damageEnemy(game, other, 65, '#f97316', rx, ry);
+    }
+  }
+  en.hp = 0;
+  finalizeEnemyDeath(game, en);
+}
+
 export function updateCombatAndEnemies(game, dt) {
   const world = game.getCurrentWorld();
   const enemies = game.getCurrentEnemies();
@@ -8367,7 +8442,15 @@ export function updateCombatAndEnemies(game, dt) {
   const safeCtr = isSurfaceSafeLayer ? getSafeZoneCenter(world) : null;
   const safeBoundaryPx = (SAFE_ZONE_RADIUS_TILES + 0.5) * TILE_SIZE;
   const safeRetreatClearPx = (SAFE_ZONE_RADIUS_TILES + 2.2) * TILE_SIZE;
+  const authority=hasSimulationAuthority(game);
+  if (!authority) tickFieldWitnesses(game,dt,entry=>witnessImpact(game,world,pStats,entry));
   const combatOptions = {
+    sight:(actor,x,y)=>EnemyAI.hasLineOfSight(world,actor.x,actor.y,x,y),
+    move:(actor,dx,dy)=>{
+      const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/9));
+      for (let j=0;j<steps;j++) moveEntity(world,actor,dx/steps,dy/steps,false,true);
+    },
+    burst:(actor,part)=>burstGolem(game,world,enemies,pStats,actor,part),
     victims: chosen => {
       const list = [p];
       for (const disciple of game.disciples) {
@@ -8395,6 +8478,10 @@ export function updateCombatAndEnemies(game, dt) {
     }
     if(en._aidSeconds>0)en._aidSeconds=Math.max(0,en._aidSeconds-dt);
     let smartAiRan = false;
+    if (!authority && en._netSynced) {
+      if (en.typeId==='shield_sentinel') en.shieldUp=!!en._netHints?.shield;
+      if (heldByHost(game,en)) continue;
+    }
     scaleEnemyForNgPlus(game, en);
     if (en.isBoss) BossPatterns.initBossPatternState(en);
     // 空降突袭舱落地前倒计时：未触地期间免疫伤害，触地瞬间引爆震荡波并扩散声波！
@@ -8422,9 +8509,7 @@ export function updateCombatAndEnemies(game, dt) {
     en.shredTimer = Math.max(0, (en.shredTimer || 0) - dt);
     if ((en._tell || en._burrowed) && (en.stunTimer > 0 || en.moraleFleeTimer > 0 || !en.aggro ||
         en._safeZoneRetreatTimer > 0)) {
-      en._tell = null;
-      en._burrowed = false;
-      en._techCooldown = 1.6;
+      cancelField(en);
     }
     if (en.pinTimer > 0) {
       en.pinTimer = Math.max(0, en.pinTimer - dt);
@@ -8445,51 +8530,8 @@ export function updateCombatAndEnemies(game, dt) {
       }
     }
 
-    // 战术新敌人 ①：赤煞爆傀 (volatile_golem) 自爆倒计时引爆（同步维护 explodeTimer/fuseTimer 对齐渲染器）
-    if (en.typeId === 'volatile_golem' && en.primed) {
-      en.detonateTimer = (en.detonateTimer ?? 1.1) - dt;
-      en.explodeTimer = Math.max(0, en.detonateTimer);
-      en.fuseTimer = en.explodeTimer;
-      en.hitFlash = 0.14;
-      if (en.detonateTimer <= 0) {
-        const rx = en.x, ry = en.y;
-        const rad = CFG.ENEMY_TYPES?.volatile_golem?.explodeRadius || 96;
-        game.audio?.play?.('cannon');
-        game.addScreenShake?.(7.0);
-        game.effects.push({ type: 'shockwave', x: rx, y: ry, radius: rad, life: 0.48, maxLife: 0.48, color: '#ef4444' });
-        game.spawnParticles?.(rx, ry, '#f97316', 22, { gravity: 220, vyBias: -110 });
-        game.spawnFloat?.(rx, ry - 26, '赤煞自爆！', '#ef4444');
-        // 同一次赤煞自爆共享持久攻击上下文，一次性结算护山大阵！
-        const boomDmgP = Math.max(45, Math.round(en.dmg * 1.9));
-        const boomCtx = createAttackContext(`boom_${en.id}`, rx, ry, boomDmgP, en);
-        if (game.activeLayer === 'surface') {
-          resolveFormationForContext(game, rx, ry, boomDmgP, boomCtx, 'player');
-        }
-        if (!boomCtx.formationBlocked) {
-          const ratioRem = boomDmgP > 0 ? (boomCtx.remainingDamage / boomDmgP) : 1;
-          if (Math.hypot(p.x - rx, p.y - ry) <= rad) {
-            hitFriendlyTarget(game, p, { ...boomCtx, dmg: Math.max(1, Math.round(boomDmgP * ratioRem)), typeId: 'volatile_golem', x: rx, y: ry }, pStats, { skipFormation: true, targetType: 'player' });
-          }
-          for (const d of (game.disciples || [])) {
-            if (isDiscipleActiveOnLayer(game, d) && Math.hypot(d.x - rx, d.y - ry) <= rad) {
-              hitFriendlyTarget(game, d, { ...boomCtx, dmg: Math.max(1, Math.round(Math.max(36, Math.round(en.dmg * 1.5)) * ratioRem)), typeId: 'volatile_golem', x: rx, y: ry }, pStats, { skipFormation: true, targetType: 'disciple' });
-            }
-          }
-        }
-        for (const other of enemies) {
-          if (other !== en && other.hp > 0 && Math.hypot(other.x - rx, other.y - ry) <= rad) {
-            damageEnemy(game, other, 65, '#f97316', rx, ry);
-          }
-        }
-        en.hp = 0;
-        finalizeEnemyDeath(game, en);
-        enemies.splice(i, 1);
-        continue;
-      }
-    }
-
     // 战术新敌人 ②：玄铜盾卫 (shield_sentinel) 周期举盾（3.5s 放下 双向 3.0s 举盾反弹正面弹幕）
-    if (en.typeId === 'shield_sentinel') {
+    if (authority && en.typeId === 'shield_sentinel' && !en._tell && !(en._recovery>0)) {
       en.shieldCycle = (en.shieldCycle ?? 2.5) - dt;
       if (en.shieldCycle <= 0) {
         en.shieldUp = !en.shieldUp;
@@ -8703,38 +8745,18 @@ export function updateCombatAndEnemies(game, dt) {
         en.vx = en.vy = 0;
         continue;
       }
-      if (updateTacticalEnemySpecials(game, en, target, minD, dt, {
-        sight: (from,x,y) => EnemyAI.hasLineOfSight(world,from.x,from.y,x,y),
-        move: (actor,dx,dy) => {
-          const steps = Math.max(1,Math.ceil(Math.hypot(dx,dy)/9));
-          for (let j=0;j<steps;j++) moveEntity(world,actor,dx/steps,dy/steps,false,true);
-        },
-        victims: combatOptions.victims,
-        strike: combatOptions.strike,
-        hit: (victim,dmg) => hitFriendlyTarget(game,victim,{...en,dmg},pStats),
-      })) {
+      const move=fieldMove(en);
+      combatOptions.protected=targetInSafeZone && distCorePx <= (SAFE_ZONE_RADIUS_TILES + 4.0)*TILE_SIZE;
+      if ((en._tell || en._burrowed) && (combatOptions.protected || en.feared || en.fearedByRealm || en.aweFearTimer>0 || !move)) cancelField(en);
+      if (move && (en._tell || en._burrowed)) en._slamTelegraph=null;
+      if (updateTacticalEnemySpecials(game,en,target,minD,dt,combatOptions)) {
+        if (en.hp<=0) enemies.splice(i,1);
         continue;
       }
       en.facing = Math.atan2(target.y - en.y, target.x - en.x);
       en.vx = Math.cos(en.facing) * (en.speed || 60);
       en.vy = Math.sin(en.facing) * (en.speed || 60);
       // 战术新敌人 ①：赤煞爆傀靠近或血量 < 25% 触发 1.1s 预警红圈自爆
-      if (en.typeId === 'volatile_golem' && !en.primed && (minD < 68 || en.hp < en.maxHp * 0.25)) {
-        en.primed = true;
-        en.detonateTimer = 1.1;
-        en.explodeTimer = 1.1;
-        en.fuseTimer = 1.1;
-        game.spawnFloat?.(en.x, en.y - 24, '自爆倒计时！', '#ef4444');
-        game.audio?.play?.('boss_telegraph');
-        if (!Array.isArray(game.telegraphs)) game.telegraphs = [];
-        game.telegraphs.push({
-          kind: 'circle', type: 'circle', shape: 'circle',
-          x: en.x, y: en.y, radius: CFG.ENEMY_TYPES?.volatile_golem?.explodeRadius || 96,
-          timer: 1.1, maxTimer: 1.1, dmg: 0, visualOnly: true,
-          color: '#ef4444', label: '赤煞自爆', layer: game.activeLayer,
-        });
-      }
-
       const sf = game.sectFormation;
       const sfVoid = game.activeLayer === 'surface' && sf?.active && sf.shield > 0 && sf.doctrine === 'void_stasis';
       const inVoidDome = sfVoid
@@ -8754,6 +8776,7 @@ export function updateCombatAndEnemies(game, dt) {
       let tacEcoRes = null;
       if (canUseSmartAI) {
         tacEcoRes = updateTacticalEnemyEcology(game, en, dt, {
+          nativeMove: move,
           world,
           enemies,
           target,
@@ -8800,37 +8823,9 @@ export function updateCombatAndEnemies(game, dt) {
           : (!en.feared && !en.fearedByRealm && en.moraleState !== 'retreating' && en.moraleState !== 'terrified' && !(smartAiRes && smartAiRes.wantsFire === false))
       );
 
-      // 战术新敌人 ③：噬灵妖祭 (qi_leech_priest) 远程吸灵 + 为附近敌军施盾（逃跑/威压态下禁施法）
-      if (en.typeId === 'qi_leech_priest' && canFireRanged) {
-        en.leechCd = (en.leechCd ?? 2.5) - dt;
-        if (en.leechCd <= 0 && minD < 290) {
-          en.leechCd = 3.6;
-          if (Math.hypot(p.x - en.x, p.y - en.y) <= 265 && p.qi > 0) {
-            const drained = Math.min(p.qi, 14);
-            p.qi -= drained;
-            game.effects.push({ type: 'lightning', x1: en.x, y1: en.y - 8, x2: p.x, y2: p.y - 6, life: 0.3, color: '#a855f7' });
-            game.spawnFloat?.(p.x, p.y - 24, `-${Math.round(drained)} 灵气`, '#c084fc');
-          }
-          let shielded = 0;
-          for (const ally of enemies) {
-            if (ally.hp > 0 && ally !== en && Math.hypot(ally.x - en.x, ally.y - en.y) <= 220 && shielded < 2) {
-              const nextSh = Math.min(90, Math.max(ally.shieldHp || 0, ally.enemyShield || 0) + 45);
-              ally.shieldHp = nextSh;
-              ally.enemyShield = nextSh;
-              game.spawnParticles?.(ally.x, ally.y - 6, '#c084fc', 6);
-              shielded += 1;
-            }
-          }
-          if (shielded > 0) {
-            game.effects.push({ type: 'shockwave', x: en.x, y: en.y, radius: 110, life: 0.35, maxLife: 0.35, color: '#a855f7' });
-            game.spawnFloat?.(en.x, en.y - 24, '妖法护盾', '#c084fc');
-          }
-        }
-      }
-
-      const hasRangedLos = (!canUseSmartAI || EnemyAI.hasLineOfSight(world, en.x, en.y, target.x, target.y));
-      if (en.ranged && minD < 260 && minD > 80 && hasRangedLos && canFireRanged) {
-        if (en.atkCd <= 0) {
+      // 游射已经控制了身位，本命弩箭独占射击，不再叠加普通弹。
+      if (en.ranged && !(move?.replacesShot && authority) && minD < 260 && minD > 80 && canFireRanged) {
+        if (en.atkCd <= 0 && (!canUseSmartAI || EnemyAI.hasLineOfSight(world, en.x, en.y, target.x, target.y))) {
           en.atkCd = en.isBoss ? (en.enraged ? 0.65 : 1.15) : 1.7;
           const ang = Math.atan2(target.y - en.y, target.x - en.x);
           en.facingDir = CombatAnim.angleToCardinalDir(ang, en.facingDir || 'south');
@@ -8888,9 +8883,8 @@ export function updateCombatAndEnemies(game, dt) {
         }
       }
 
-      if (smartAiRes?.handled) {
-        continue;
-      }
+      // 生态已完成这帧位移。仅补足贴身攻击和破障，防止侧移后又叠加一次直追。
+      if (smartAiRes?.handled || tacEcoRes?.telegraph) continue;
 
       if (minD > ((en.aiRole === 'artillery' || en.isArtillery) ? 240 : 26)) {
         const ang = Math.atan2(target.y - en.y, target.x - en.x);
@@ -8923,12 +8917,12 @@ export function updateCombatAndEnemies(game, dt) {
               continue;
             }
           }
-        } else {
+        } else if (!tacEcoRes?.handledMove) {
           en.vx = Math.cos(ang) * spd;
           en.vy = Math.sin(ang) * spd;
           moveEntity(world, en, en.vx * dt, en.vy * dt, false, true);
         }
-      } else if (en.atkCd <= 0) {
+      } else if (en.atkCd <= 0 && !(move?.replacesMelee && authority)) {
         en.atkCd = en.enraged ? 0.75 : 1.05;
         const hitAng = Math.atan2(target.y - en.y, target.x - en.x);
         en.facingDir = CombatAnim.angleToCardinalDir(hitAng, en.facingDir || 'south');
@@ -9214,6 +9208,13 @@ export function updateCombatAndEnemies(game, dt) {
         }
       }
 
+    } else if (pr.from==='enemy' && pr.echoLayer) {
+      if (authority || pr.echoLayer!==game.activeLayer) consumedByEntity=true;
+      else if (segmentCircleIntersect(prevX,prevY,segEndX,segEndY,p.x,p.y,16)) {
+        if (!guestCovered(game,pr.sourceEnemy,p)) hitFriendlyTarget(game,p,pr.sourceEnemy,pStats,
+          {skipFormation:true,targetType:'player',isProjectile:true});
+        consumedByEntity=true;
+      }
     } else if (pr.from === 'enemy') {
       // 持久弹道攻击上下文：首次触阵或穿透缺口后一次性锁定 formationResolved，绝不二次拦截！
       if (!pr._attackCtx) {
@@ -9333,7 +9334,7 @@ export function updateCombatAndEnemies(game, dt) {
       if (isAlliedProj && terrainTrace.reason === 'hostile_building' && !pr.splash) {
         damageHostileBuildingTile(game, terrainTrace.tile, Math.round(pr.dmg * (pr.siegeMult ?? 1)));
       }
-      if (pr.from === 'enemy' && terrainTrace.reason === 'wall') {
+      if (pr.from === 'enemy' && !pr.echoLayer && terrainTrace.reason === 'wall') {
         if (!pr._attackCtx) {
           const ox = pr.sourceEnemy?.x ?? prevX;
           const oy = pr.sourceEnemy?.y ?? prevY;
@@ -10059,7 +10060,7 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false, deathLayer=game.act
     if (trial) trial.defeated = true;
     return;
   }
-  if (enemy.typeId === 'shadow_splitter' && !enemy.isSplitChild) {
+  if (enemy.typeId === 'shadow_splitter' && !enemy.isSplitChild && !enemy.splitSealed) {
     const curList = game.enemies?.[deathLayer] || game.getCurrentEnemies?.();
     if (Array.isArray(curList) && curList.length < 55) {
       for (let s = 0; s < 2; s++) {
@@ -10291,9 +10292,10 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   const riposte = finalDmg > 0 && Duel.consumeCounter(game,enemy,opts);
   if (riposte) finalDmg = Math.round(finalDmg * 1.6);
   const hpBefore = enemy.hp;
-  enemy.hp -= finalDmg;
   const closeMusket=opts?.pressure==='musket' && opts.projectile?.round==='lead' && !enemy.isBoss;
-  if (finalDmg > 0 && opts?.fromPlayer && (opts.directStrike || closeMusket) && Duel.canInterrupt(game,enemy,opts.pressure)) {
+  const cut=finalDmg>0 && opts?.fromPlayer && (opts.directStrike || closeMusket) && Duel.canInterrupt(game,enemy,opts.pressure);
+  enemy.hp -= finalDmg;
+  if (cut && (enemy.hp>0 || enemy.typeId==='shadow_splitter')) {
     if (enemy.isBoss) BossPatterns.interruptBossCast(game,enemy);
     else Duel.interruptOrdinary(game,enemy);
     setHitStop(game,0.05);

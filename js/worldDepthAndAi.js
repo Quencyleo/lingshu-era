@@ -1332,6 +1332,20 @@ function executeHeavyBruteGroundSlam(game, world, enemy, slamInfo, opts = {}) {
   return { shatteredRocks, damagedWalls };
 }
 
+// 只缓存战术走位参考。射线、碰撞与新建墙体仍逐次判定。
+const coverChoices=new WeakMap();
+function nearbyCover(enemy,world,target,dt) {
+  let entry=coverChoices.get(enemy);
+  if (entry && entry.world===world && (entry.ttl-=dt)>0 &&
+      Math.abs(enemy.x-entry.x)+Math.abs(enemy.y-entry.y)<28 &&
+      Math.abs(target.x-entry.tx)+Math.abs(target.y-entry.ty)<48) return entry.point;
+  if (!entry) coverChoices.set(enemy,entry={});
+  entry.x=enemy.x;entry.y=enemy.y;entry.world=world;
+  entry.tx=target.x;entry.ty=target.y;entry.ttl=0.20;
+  entry.point=findAdjacentCoverBias(world,enemy.x,enemy.y,target.x,target.y);
+  return entry.point;
+}
+
 function findAdjacentCoverBias(world, ex, ey, targetX, targetY) {
   if (!world) return null;
   const etx = Math.floor(ex / TILE_SIZE);
@@ -1477,7 +1491,7 @@ export function updateTacticalEnemyEcology(game, enemy, dt, opts = {}) {
       }
     }
 
-    if (enemy._slamCd <= 0 && (blockedByDestructible || distT <= 78)) {
+    if (enemy._slamCd <= 0 && (blockedByDestructible || (!opts.nativeMove && distT <= 78))) {
       const slamX = blockedByDestructible ? aheadWx : (enemy.x + Math.cos(angToTarget) * Math.min(24, distT * 0.45));
       const slamY = blockedByDestructible ? aheadWy : (enemy.y + Math.sin(angToTarget) * Math.min(24, distT * 0.45));
       enemy._slamTelegraph = {
@@ -1503,7 +1517,7 @@ export function updateTacticalEnemyEcology(game, enemy, dt, opts = {}) {
     }
 
     // 常规推进（重步压迫）
-    if (distT > 28) {
+    if (distT > 25) {
       const steered = steerOpenDirection(world, enemy.x, enemy.y, angToTarget, 28, false, true, parity);
       const vx = Math.cos(steered.angle) * baseSpeed;
       const vy = Math.sin(steered.angle) * baseSpeed;
@@ -1529,7 +1543,8 @@ export function updateTacticalEnemyEcology(game, enemy, dt, opts = {}) {
   // -------------------------------------------------------------------------
   if (isRangedKiter) {
     const strafeSign = parity;
-    const coverPos = findAdjacentCoverBias(world, enemy.x, enemy.y, target.x, target.y);
+    const preparingFan=opts.nativeMove?.retreat && (enemy._techCooldown || 0)<0.7;
+    const coverPos=preparingFan && distT>opts.nativeMove.range ? null : nearbyCover(enemy,world,target,safeDt);
     let moveX = 0;
     let moveY = 0;
     let spdScale = 0.85;
@@ -1543,7 +1558,7 @@ export function updateTacticalEnemyEcology(game, enemy, dt, opts = {}) {
       moveY = Math.sin(awayA) * 0.82 + Math.sin(tangA) * 0.58;
       spdScale = 0.98;
       label = '后撤拉扯';
-    } else if (distT > 230) {
+    } else if (distT > (preparingFan ? opts.nativeMove.range-4 : 230)) {
       // 距离过远：稳步压进至 210px 射击位
       moveX = Math.cos(angToTarget);
       moveY = Math.sin(angToTarget);
@@ -1601,13 +1616,14 @@ export function updateTacticalEnemyEcology(game, enemy, dt, opts = {}) {
     for (let i = 0; i < enemies.length; i++) {
       const ally = enemies[i];
       if (!ally || ally === enemy || (ally.hp ?? 0) <= 0) continue;
-      const dAlly = Math.hypot((ally.x || 0) - enemy.x, (ally.y || 0) - enemy.y);
-      if (dAlly <= 260 && (ally.aggro || Math.hypot((ally.x || 0) - target.x, (ally.y || 0) - target.y) <= 280)) {
-        chasingAllies += 1;
-      }
-      if (dAlly > 0.5 && dAlly < 28) {
-        sepX += (enemy.x - ally.x) / dAlly;
-        sepY += (enemy.y - ally.y) / dAlly;
+      const ax=enemy.x-ally.x,ay=enemy.y-ally.y;
+      const d2=ax*ax+ay*ay;
+      if (chasingAllies<2 && d2<=260*260 && (ally.aggro ||
+          (ally.x-target.x)**2+(ally.y-target.y)**2<=280*280)) chasingAllies++;
+      if (d2>0.25 && d2<28*28) {
+        const d=Math.sqrt(d2);
+        sepX+=ax/d;
+        sepY+=ay/d;
       }
     }
 

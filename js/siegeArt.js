@@ -178,6 +178,9 @@ export function registerSiegeArt(bank) {
   }
   for (const id of ['qingyun','xuantian','mojia','chiyan','baigu','cybertianting']) {
     scene['siege_company_'+id]=art(112,88,s=>supplyVehicle(s,id));
+    for(const i of [0,1]) for(let frame=0;frame<4;frame++) {
+      scene['siege_coop_'+id+(i?'_south_':'_north_')+frame]=art(112,112,s=>reliefBench(s,id,i,frame));
+    }
     for (const key of ['run','flank','post','grille','seal']) {
       const tile=art(72,80,s=>rampart(s,id,key));
       if (key==='post' && (id==='qingyun'||id==='xuantian')) tile.lamplights=[[22,45],[49,45]];
@@ -1874,5 +1877,339 @@ function rampart(s,id,key) {
       box(s,x,20,12,40,haze,16,metal);
       box(s,x+3,29,6,21,ice,17,metal);
     }
+  }
+}
+
+// 两岸互助社的十二个柜台。亮色来自布面与釉边，夜间只点街巷里已有的灯芯。
+function reliefBench(s,id,side,f) {
+  const machine=['mojia','chiyan','cybertianting'].includes(id);
+  const p=machine?slate:timber, band=machine?bronze:stone;
+  s.box25D(14,85,84,12,6,band,1);
+  for (const x of [14,84]) box(s,x,95,15,9,p,2);
+  for (let x=9;x<99;x+=16) s.box25D(x,80,15,13,7,p,3);
+  box(s,8,90,96,8,p,4);
+  for(const x of [15,35,68,93]) rivet(s,x,93,gold,5);
+  if(id==='qingyun') grainWharf(s,side,f);
+  else if(id==='xuantian') quarryRacks(s,side,f);
+  else if(id==='mojia') foundryHoist(s,side,f);
+  else if(id==='chiyan') fireRollers(s,side,f);
+  else if(id==='baigu') medicineYard(s,side,f);
+  else radioStation(s,side,f);
+}
+
+function grainWharf(s,bin,f) {
+  if(bin) {
+    for(const x of [23,75]) post(s,x,46,54);
+    s.disc(55,74,34,14,timber.md,7);
+    for(let i=0;i<9;i++) {
+      const x=21+i*8,y=42+Math.round(Math.cos((i-4)*.33)*6);
+      box(s,x,y,8,33,i<4?sand:timber,8);
+      for(let k=0;k<6;k++) s.line(x+1,y+k*5,x+5,y+k*5+2,sand.md,8);
+    }
+    for(const y of [50,68]) {
+      stroke(s,[20,y,36,y+5,65,y+8,90,y+3],bronze.dk,6,9,metal);
+      stroke(s,[20,y-1,36,y+4,65,y+7,90,y+2],bronze.lt,2,9,metal);
+    }
+    for(const x of [20,87]) box(s,x,45,6,32,glaze,10);
+    for(let i=0;i<12;i++) {
+      const a=7+i*8,h=44+Math.round(Math.sin((i+.5)*Math.PI/12)*7);
+      face(s,[55,13,a+10,h,a+3,h+3,a,h],i<3?sand.lt:i<7?saffron.b:sand.md,11);
+      stroke(s,[55,17,a+4,h-2],i<6?canvas.lt:sand.b,1,11);
+    }
+    box(s,46,11,18,8,glaze,12);
+    gem(s,55,11,6,jade,13,false);
+    box(s,29,66,16,22,oxblood,14);
+    for(const y of [68,74,80]) s.rect(33,y,8,3,gold.b,15);
+    jar(s,76,88,12,canvas,16); jar(s,58,91,10,sand,18);
+    for(const u of [51,60,69,78]) {
+      const x=u+sine[f]*2,y=57+Math.round(Math.abs(u-66)/2);
+      stroke(s,[64,89,x,y],gold.b,2,20);
+      stroke(s,[x-3,y-3,x+1,y+1,x+4,y-3],gold.lt,3,21);
+      stroke(s,[x-3,y+2,x+1,y+6,x+4,y+2],saffron.lt,3,22);
+      stroke(s,[x,y-7,x,y-3],canvas.lt,2,22);
+    }
+    for (const y of [80,87]) stroke(s,[51,y,62,y+2,83,y],bronze.b,2,23);
+    rivet(s,65,81,gold,24);
+    return;
+  }
+  post(s,42,9,74);
+  stroke(s,[10,65,45,14,96,68],timber.lt,2,7);
+  for(let j=0;j<5;j++){
+    const x=28+j*11, u=x-8+2*j;
+    face(s,[x,19,x+11,17,u+14,53,u,57],j%2?glaze.b:canvas.b,8);
+    stroke(s,[x,19,u-1,38,u,56],j%2?glaze.hi:canvas.hi,2,9);
+    face(s,[u,57,u+14,53,u+5,46],j%2?glaze.md:canvas.md,9);
+  }
+  for(const y of [17,53]) stroke(s,[19,y+4,86,y-3],bronze.b,4,10);
+  face(s,[49,8,62,8-sine[f],79,10+sine[f]*2,70,15+sine[f]*2,49,14],red.b,11);
+  stroke(s,[49,8,62,8-sine[f],77,10+sine[f]*2],ember.lt,1,11);
+  for(const x of [28,55,76]) jar(s,x,x===55?58:64,11,canvas,12);
+  face(s,[4,53,27,65,84,66,107,56,93,83,76,91,28,90,15,80],timber.md,15);
+  for(const y of [63,70,77]) stroke(s,[13,y-2,29,y+6,82,y+7,99,y-2],timber.b,4,16);
+  stroke(s,[5,52,24,62,80,64,105,54],bronze.b,5,17,metal);
+  stroke(s,[5,51,24,61,80,63,105,53],gold.lt,2,17,metal);
+  for(const x of [24,73]) box(s,x,62,9,23,glaze,18);
+  stroke(s,[9,38,51,84,70,97],timber.lt,5,19);
+  face(s,[52,81,58,81,80,97,79,104,68,103],glaze.b,20);
+  stroke(s,[55,83,76,98],jade.lt,2,21);
+  lantern(s,87,30,f,22);
+  for(const x of [27,76]) rivet(s,x,68,gold,23);
+  stroke(s,[9,37,51,83,69,96],canvas.b,1,23);
+}
+
+function groupAwning(s,p) {
+  for(const x of [14,86]) post(s,x,28,65);
+  face(s,[12,27,54,9,94,26,104,43,59,37,5,43],p.md,7);
+  face(s,[12,27,54,9,70,26,42,41,5,43],p.b,8);
+  for(let i=0;i<=6;i++) {
+    const x=7+16*i, y=39+Math.abs(3-i);
+    stroke(s,[55,11,x,y],i<4?p.lt:p.b,2,9);
+    if(i<6) face(s,[x,y,x+16,y-1,x+13,y+5,x+5,y+7],i%2?p.lt:canvas.b,10);
+  }
+  box(s,49,8,12,8,bronze,11);
+  stroke(s,[22,38,89,38],gold.b,2,12);
+}
+
+function quarryRacks(s,hunt,f) {
+  if(!hunt) {
+    for(const x of [23,79]) post(s,x,12,78,glaze);
+    for(const y of [18,65]) s.box25D(17,y,78,7,4,timber,7);
+    for(const [x,dir] of [[14,-1],[96,1]]) {
+      box(s,x-3,27,7,24,red,8);
+      box(s,x-2,31,5,4,gold,9);
+      box(s,x-8,48,16,5,bronze,10,metal);
+      face(s,[x-4,53,x+4,53,x+3,76,x+2*dir,86,x-4,77],slate.b,11,metal);
+      face(s,[x-4,53,x,53,x+dir,82,x-4,77],ice.lt,11,metal);
+      stroke(s,[x-3,56+5*f,x,55+5*f],canvas.hi,2,12,metal);
+    }
+    for(const [x,d] of [[55,-1],[56,1]]){
+      face(s,[x,38,x+23*d,27,x+29*d,40,x+21*d,51,x+16*d,72,x+25*d,84,x,87],
+        d<0?glaze.lt:glaze.md,12,metal);
+      for(let n=0;n<3;n++) {
+        const y=32+n*6;
+        box(s,d<0?21:67,y,20,7,d<0?ice:slate,13+n,metal);
+        rivet(s,d<0?27:81,y+3,gold,16);
+      }
+      for (let n=0;n<4;n++) {
+        const y=52+n*8;
+        stroke(s,[x,y,x+(n<2?14:19)*d,y-5],d<0?ice.b:bronze.b,4,17,metal);
+      }
+    }
+    gem(s,55,53,11,gold,18,false); gem(s,55,53,7,jade,19,false);
+    s.disc(55,23,16,13,slate.b,20,metal);
+    s.disc(51,20,11,8,ice.b,21,metal);
+    box(s,36,23,39,7,bronze,22,metal);
+    box(s,45,29,20,7,ink,22);
+    face(s,[52,26,47,15,57,7,64,8,58,17,58,27],red.b,23);
+    stroke(s,[51,18,56,11,62,10],ember.lt,2,24);
+    stroke(s,[46,41,51,46,62,42],gold.lt,2,25,metal);
+    for (const x of [47,54,61]) rivet(s,x,79,bronze,26);
+    return;
+  }
+  groupAwning(s,pineLeaf);
+  s.box25D(12,81,78,15,6,timber,14);
+  for(const x of [24,61]){
+    stroke(s,[x+5,47,x+12,52,x+16,63,x+13,74,x+5,86],gold.b,4,15);
+    stroke(s,[x+5,47,x+sine[f]*3,60,x+5,86],canvas.lt,1,16);
+  }
+  for(const x of [37,46,55]) {
+    stroke(s,[x,78,x+8,43],canvas.b,3,17);
+    face(s,[x+5,43,x+6,35,x+13,32,x+10,43,x+6,47],oxblood.b,18);
+    s.rect(x+8,37,2,5,ember.lt,18);
+  }
+  box(s,31,64,29,26,bronze,19);
+  for(const y of [65,81]) box(s,30,y,31,6,glaze,20);
+  jar(s,78,86,13,jade,21);
+  for(const u of [69,77,86]) stroke(s,[77,70,u+sine[f],57],leafy.lt,3,23);
+  gem(s,45,76,5,red,23,false);
+  for(const x of [23,55]) rivet(s,x,87,gold,24);
+  s.disc(73,76-f,2,2,ice.hi,25);
+}
+
+function foundryHoist(s,engine,f) {
+  if (!engine) {
+    for(const x of [25,77]) post(s,x,33,59,slate);
+    box(s,19,58,74,18,glaze,10,metal);
+    stroke(s,[11,59,54,11,93,56],bronze.dk,9,11,metal);
+    stroke(s,[11,57,54,9,93,54],bronze.lt,3,11,metal);
+    cog(s,37,50,25,f,bronze,12);
+    cog(s,76,52,14,4-f,glaze,16);
+    cog(s,69,26,11,f,ice,20);
+    for (let k=0;k<4;k++) {
+      const [u,v]=spoke(37,50,20,2*k+f/4);
+      rivet(s,u,v,canvas,23);
+    }
+    for(const [x,y] of [[37,50],[75,52]]) {
+      stroke(s,[x,y,x+8,82],slate.dk,8,24,metal);
+      stroke(s,[x-1,y,x+7,82],ice.lt,3,24,metal);
+      gem(s,x,y,5,gold,25,false);
+    }
+    box(s,22,75,74,13,bronze,26,metal);
+    for(let x=28;x<90;x+=8) box(s,x,73,6,8,slate,27,metal);
+    return;
+  }
+  stroke(s,[12,82,26,32,44,84],slate.md,11,6,metal);
+  stroke(s,[11,82,25,32,43,84],bronze.b,5,7,metal);
+  post(s,24,11,86,slate);
+  stroke(s,[29,30,54,53,77,25],bronze.b,6,8,metal);
+  box(s,11,15,86,11,bronze,9,metal);
+  for(let x=18;x<92;x+=11) stroke(s,[x,23,x+6,17],slate.md,4,10,metal);
+  s.box25D(46,7,45,6,2,slate,11,metal);
+  for(const x of [56,81]) {
+    box(s,x-3,8,7,10,bronze,11,metal);
+    stroke(s,[x,25,x,62],ink.b,4,11,metal);
+    for(let y=26;y<58;y+=5) s.rect(x-2,y,4,3,bronze.lt,12,metal);
+    cog(s,x,21,8,f,slate,13);
+  }
+  const up=sine[f]*2;
+  for(const x of [48,68,83]) {
+    box(s,x,46+up,12,28,slate,17,metal);
+    for(const y of [47,54,61]) box(s,x-2,y+up,16,5,ice,18,metal);
+  }
+  s.box25D(45,65,51,21,5,glaze,19,metal);
+  for(const x of [55,83]) cog(s,x,69,10,f,bronze,20);
+  box(s,13,67,24,28,slate,24,metal);
+  for(let y=70;y<90;y+=6) box(s,16,y,18,4,y===70+6*(f%3)?jade:bronze,25);
+  s.rect(18+f*4,76,4,2,canvas.hi,26);
+}
+
+function fireRollers(s,armor,f) {
+  if (armor) {
+    for(const x of [14,82]) {
+      s.box25D(x,20,16,70,5,slate,7,metal);
+      for(const y of [24,32,40]) box(s,x-3,y,22,6,bronze,8,metal);
+      s.rect(x+4,52,8,20,red.lt,9,metal);
+    }
+    s.box25D(12,11,84,11,4,brick,10,metal);
+    for(let x=19;x<93;x+=12) stroke(s,[x,21,x+7,13],gold.lt,4,11,metal);
+    for(const y of [42,68]) {
+      box(s,14,y,80,18,slate,12,metal);
+      s.rect(17,y+2,64,4,ice.b,13,metal);
+      s.rect(19,y+9,67,3,ash.b,13,metal);
+      for(const x of [22,91]) cog(s,x,y+7,9,y===42 ? f : 4-f,bronze,14);
+    }
+    face(s,[36,60,72,60,87,83,62,99,28,85],ember.md,19,metal);
+    face(s,[36,60,70,60,81,77,62,88,32,78],ember.lt,20,metal);
+    face(s,[32,78,54,72,81,77,83,83,61,92,31,83],slate.b,21,metal);
+    stroke(s,[32,78,54,72,81,77],ice.b,2,22,metal);
+    for(const x of [43,54,64]) rivet(s,x,80,ice,23);
+    stroke(s,[37,63+f*2,55,65+f*2,71,63+f*2],gold.hi,2,24,metal);
+    return;
+  }
+  for(const [x,y] of [[69,9],[84,22]]){
+    box(s,x,y,15,84-y,slate,7,metal);
+    for(const v of [y,y+12,y+24]) box(s,x-2,v,19,7,brick,8);
+    s.rect(x+1,y+2,13,3,ember.lt,9);
+  }
+  s.box25D(24,33,45,44,7,brick,10);
+  for(let y=36;y<72;y+=8) for(let x=26;x<60;x+=13) box(s,x+(y%16?2:0),y,12,7,rust,11);
+  for(const y of [30,54]) box(s,16,y,62,7,slate,12,metal);
+  s.disc(47,58,16,19,bronze.b,13,metal);
+  s.disc(47,58,12,15,ink.b,14);
+  for(const [x,y] of [[37,51+2*sine[f]],[43,45+sine[(f+1)%4]*4],[49,52-sine[f]*4],[54,56+sine[f]*3]]) {
+    face(s,[x,y,x+6,y+12,x+4,71,x-4,71],ember.b,15);
+    stroke(s,[x,y+7,x,67],gold.lt,3,16);
+  }
+  stroke(s,[45,65,40,75,77,82],gold.lt,7,17,metal);
+  s.box25D(24,77,64,12,5,bronze,18);
+  s.rect(28,79,56,6,ice.b,19);
+  for(const x of [36,55,74]) s.box25D(x-7,82,14,6,4,ice,20,metal);
+  cog(s,17,70,9,f,glaze,21);
+}
+
+function medicineYard(s,brew,f) {
+  if (brew) {
+    for(const x of [13,82]) post(s,x,26,68,ash);
+    box(s,13,23,81,7,oxblood,8);
+    for(const x of [19,43,74]) stroke(s,[x,26,x+5,34,x+6,46],gold.b,2,9);
+    stroke(s,[24,63,21,41,41,36,43,16,61,16,67,52,92,61],bronze.dk,8,10,metal);
+    stroke(s,[23,62,20,40,40,35,42,15,60,15,66,51,91,60],gold.b,4,11,metal);
+    stroke(s,[23,60,20,38,39,34,41,13,60,13,65,49,90,58],canvas.lt,1,11,metal);
+    for(const x of [34,52,79]) box(s,x,20,6,14,bronze,11,metal);
+    jar(s,31,67,21,plum,12);
+    box(s,10,69,42,8,bronze,14,metal);
+    for(const x of [19,36]) box(s,x,79,7,13,ash,15);
+    gem(s,29,65,8,jade,16,false);
+    box(s,56,78,46,13,timber,17);
+    for(const [x,y,p] of [[62,71,ice],[76,59,jade],[91,66,crystal]]) {
+      box(s,x-5,y,12,81-y,p,18);
+      box(s,x-3,y-5,8,6,bronze,19);
+      s.rect(x-3,y+1,3,76-y,canvas.lt,20);
+      s.rect(x+1,76-(f*2+x)%7,2,2,ice.hi,21);
+    }
+    return;
+  }
+  groupAwning(s,plum);
+  for (let x=23;x<82;x+=19) {
+    box(s,x,43,15,33,canvas,14);
+    for (const y of [48,52,67,71]) s.rect(x+1,y,12,1,canvas.md,14);
+    s.rect(x+3,46,6,28,canvas.hi,15);
+    box(s,x,56,15,7,oxblood,16);
+  }
+  s.box25D(14,77,81,14,6,ash,17);
+  for (const x of [15,38,61]) {
+    box(s,x,81,21,14,plum,18);
+    box(s,x+6,84,10,5,gold,19);
+  }
+  jar(s,84,81,16,glaze,20);
+  for (const [x,y] of [[68,53],[80,46],[96,48],[96,63]]) {
+    stroke(s,[83,68,x+sine[f],y],leafy.b,3,22);
+    s.disc(x+sine[f],y,6,4,jade.b,23);
+    s.rect(x-4,y-2,4,2,leafy.hi,23);
+  }
+}
+
+function radioStation(s,board,f) {
+  for(const x of [11,88]) post(s,x,44,48,glaze);
+  if (board) {
+    for(const [x,y] of [[10,27],[80,13]]) {
+      box(s,x+8,y,5,70-y,ice,7,metal);
+      face(s,[x,y+7,x+12,y+13,x+25,y-1,x+18,y+15,x+6,y+20],slate.b,8,metal);
+      stroke(s,[x,y+6,x+10,y+12,x+24,y],ice.lt,3,9,metal);
+      gem(s,x+8,y,4,crystal,10,false);
+    }
+    octagon(s,53,39,27,glaze,12,6);
+    s.disc(53,39,22,22,ink.b,13);
+    for(const path of [[34,31,41,31,47,37,54,29,65,29],[37,49,49,49,57,41,72,41],[43,56,51,56,63,45]]) {
+      stroke(s,path,jade.b,2,14);
+      for(let i=0;i<path.length;i+=2) rivet(s,path[i],path[i+1],ice,15);
+    }
+    const sweep=spoke(53,39,18,f*2-2);
+    stroke(s,[53,39,...sweep],ice.b,2,15);
+    s.disc(...sweep,2,2,canvas.hi,15);
+    gem(s,53,34,6,ice,16,false);
+    face(s,[22,63,86,63,102,87,9,87],slate.b,17,metal);
+    for(let i=0;i<5;i++) {
+      const x=28+i*12;
+      box(s,x,67,10,16,i%2?bronze:glaze,18,metal);
+      s.rect(x+2,70,6,8,jade.lt,19,metal);
+    }
+    box(s,9,86,91,6,ice,20,metal);
+    return;
+  }
+  for(const [x,y] of [[19,31],[44,11],[69,29]]) {
+    box(s,x,y,22,83-y,slate,7,metal);
+    box(s,x+3,y+4,16,78-y,glaze,8,metal);
+    for(let k=y+8;k<75;k+=9) {
+      box(s,x+5,k,12,6,k<y+12+6*f?slate:jade,9,metal);
+      s.rect(x+5,k,4,2,ice.hi,10);
+    }
+    for(const py of [y,74]) box(s,x-2,py,26,7,ice,11,metal);
+  }
+  stroke(s,[10,60,10,37,28,18,47,18],bronze.b,6,12,metal);
+  stroke(s,[65,18,79,18,99,34,99,63],bronze.b,6,12,metal);
+  stroke(s,[8,60,8,36,27,16,47,16],gold.lt,2,12,metal);
+  stroke(s,[65,16,79,16,98,33,98,63],bronze.lt,2,12,metal);
+  for (const x of [10,99]) {
+    box(s,x-4,52,9,12,glaze,13,metal);
+    rivet(s,x,58,gold,13);
+  }
+  s.box25D(17,81,78,11,6,ice,13);
+  for(let x=23;x<89;x+=12) box(s,x,82,9,6,slate,14);
+  gem(s,55,81,12,glaze,15,false);
+  gem(s,55,81,7,crystal,16,false);
+  for (const x of [19,44,69]) {
+    const y=x===44?26:46;
+    s.rect(x+3,y+(3-f)*5,13,2,ice.hi,17,metal);
   }
 }

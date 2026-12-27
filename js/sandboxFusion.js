@@ -1,5 +1,6 @@
 import { registerNetCommand } from './coreRegistry.js';
-import { receiveToPocket, storedUnits } from './coreOverhaul.js';
+import { receiveToPocket, storedUnits, isPlayerNearStorage, getPocketUsage, settleFieldSpend,
+  canPocketAccept, reconcilePocketAndStorage } from './coreOverhaul.js';
 import { exchangeTreasuryStock } from './coopProduction.js';
 // ============================================================================
 // 《灵枢纪元：万象宗门》v3.6.0 —— 五象合一深度沙盒核心引擎 (js/sandboxFusion.js)
@@ -1264,18 +1265,46 @@ export function evaluateAlchemyPot(slotItemIds) {
   return { ok: true, tags, formula };
 }
 
-export function brewAlchemyPot(game, slotItemIds) {
-  if (!isHostAuthority(game)) return { ok: false, reason: 'host_only' };
-  const evalRes = evaluateAlchemyPot(slotItemIds);
-  if (!evalRes.ok || !evalRes.formula) return evalRes;
-
+// 丹鼎在野外只认掌门随身的四份实物。配伍预览、主机扣账与客机托管共享同一套预检。
+export function planAlchemyPot(game, slotItemIds) {
+  const check = evaluateAlchemyPot(slotItemIds);
+  if (!check.ok || !check.formula) return check;
+  const field = !!game?.coreOverhaul && !isPlayerNearStorage(game).ok;
   const needMap = {};
   for (const id of slotItemIds) needMap[id] = (needMap[id] || 0) + 1;
-  for (const [k, v] of Object.entries(needMap)) {
-    if ((game.inv?.[k] || 0) < v) return { ok: false, reason: 'insufficient_stock', missing: k };
+  const usage = field ? getPocketUsage(game) : null;
+  const pack = game?.coreOverhaul?.pocket || {};
+  let freed = 0;
+  for (const [id, n] of Object.entries(needMap)) {
+    if (!(game?.inv?.[id] >= n) || (field && !(pack[id] >= n))) {
+      return { ...check, ok: false, reason: 'insufficient_stock', field, missing: id };
+    }
+    if (field && pack[id] === n) freed++;
   }
+  if (field && !pack[check.formula.outItem] && usage.usedSlots - freed >= usage.maxSlots) {
+    return { ...check, ok: false, reason: 'slots_full', field };
+  }
+  return { ...check, needMap, field };
+}
 
-  const f = evalRes.formula;
+// 此时产物已记入总账和批次表，只分配位置。回执延迟或偶得双成时可能需要寄存余量。
+export function placeAlchemyYield(game, id, n, field) {
+  if (!game?.coreOverhaul || !ITEMS[id] || !Number.isSafeInteger(n) || n < 1) return;
+  if (field) {
+    const accepted = canPocketAccept(game, id, n).acceptedQty;
+    const pack = game.coreOverhaul.pocket;
+    if (accepted > 0) pack[id] = (pack[id] || 0) + accepted;
+    if (accepted < n) game.toast?.('行囊已满，余下成品已转仓', 'warn');
+  }
+  reconcilePocketAndStorage(game);
+}
+
+export function brewAlchemyPot(game, slotItemIds) {
+  if (!isHostAuthority(game)) return { ok: false, reason: 'host_only' };
+  const plan = planAlchemyPot(game, slotItemIds);
+  if (!plan.ok) return plan;
+  const { formula: f, needMap, field } = plan;
+  const before = field ? Object.keys(needMap).map(id => [id, game.inv[id], game.coreOverhaul.pocket[id]]) : [];
   const mods = getFusionStatModifiers(game);
   const critDouble = mods.craftCritChance > 0 && Math.random() < mods.craftCritChance;
   const outQty = f.outQty * (critDouble ? 2 : 1);
@@ -1283,6 +1312,8 @@ export function brewAlchemyPot(game, slotItemIds) {
     quality: critDouble ? 'silver' : 'normal',
   });
   if (!prod.ok) return prod;
+  for (const [id, total, carried] of before) settleFieldSpend(game, id, total, carried);
+  placeAlchemyYield(game, f.outItem, outQty, field);
 
   const st = ensureSandboxFusionState(game);
   st.stats.potCrafts = (st.stats.potCrafts || 0) + 1;

@@ -79,6 +79,7 @@ import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
 import { renderKitchen } from './kitchenPanel.js';
+import { catalogRecipes, supplyGroups } from './recipeBook.js';
 import { renderOrchard } from './orchardPanel.js';
 import { renderSectLives, sectLivesTab } from './sectLives.js';
 import * as CoreOverhaul from './coreOverhaul.js';
@@ -2725,14 +2726,17 @@ export class UIManager {
       sfBtn.classList.toggle('hidden', !showSf);
       if (showSf) {
         const flying = !!p.swordFlight;
-        const sfLabel = flying ? '[V] 御剑中 · 收剑' : '[V] 御剑凌波';
+        const flight=CoreOverhaul.getFlightPrivilege(g);
+        const rate=Entities.flightQiRate(g,flight);
+        const cost=rate>0 ? `每秒耗灵气 ${rate}` : '不耗灵气';
+        const sfLabel = flying ? '[V] 收剑落地' : '[V] '+flight.label;
         if (sfBtn.textContent !== sfLabel) sfBtn.textContent = sfLabel;
         sfBtn.style.background = flying ? 'rgba(28,58,64,0.94)' : 'rgba(20,24,32,0.92)';
         sfBtn.style.borderColor = flying ? 'rgba(94,234,212,0.75)' : 'rgba(78,205,196,0.38)';
         sfBtn.style.color = flying ? '#99f6e4' : '#7fe3da';
         sfBtn.title = flying
-          ? '御剑凌波中（踏剑越水 · 4灵气/秒），按 [V] 收剑落地'
-          : '金丹大道：按 [V] 踏飞剑凌波越水提速（灵市改为 [Shift+V]）';
+          ? `${flight.label} · 穿山越水 · ${cost}，到空地按 [V] 收剑`
+          : `按 [V] 起剑穿山越水 · ${cost}。按 [Shift+V] 打开灵市`;
       }
     }
 
@@ -6497,7 +6501,7 @@ export class UIManager {
         ['F', '万象交互：大殿宝座 / 游商交易 / 搜刮废墟 / 进出矿洞 / 喂食灵兽 / 秘境传送阵'],
         ['Q (点按 / 长按)', '点按 [Q] 施放灵兽绝技 · 长按 [Q] 唤出 8 扇区慢动作快捷轮盘'],
         ['R / Shift+R', rKeyDesc],
-        ...(sfUnlocked ? [['V / Shift+V', '金丹御剑凌波 [V]（踏剑越水提速） · 打开青云灵市 [Shift+V]']] : []),
+        ...(sfUnlocked ? [['V / Shift+V', '金丹御剑 [V]（穿山越水提速） · 打开青云灵市 [Shift+V]']] : []),
         ['T / Tab', '旋转建筑方向 [T] · 切换亲身行动 / 统筹视图 / 攻城战术框选 [Tab]'],
         ['Z / X / C', '战团军令：跟随 / 冲锋破门 / 固守防线（常规态 [C] 激活天工超频）'],
         ['B / I / K / P', '营造 / 制作 / 演化树 / 门人与军团'],
@@ -6552,7 +6556,7 @@ export class UIManager {
     renderIllustratedBestiaryCodex(this, bodyEl);
   }
 
-  // ===== v3.7.0 万象录 · 山海物产图鉴（139 项原创物产 7 大分组 + 16×16 专属像素图标 + 已拥有进度） =====
+  // 万象录。田园收藏进度单独保留，另册可查丹药、医护、军需与其他宗门实物。
   _renderPastoralCodexBody(bodyEl) {
     const g = this.game;
     const inv = g.inv || {};
@@ -6563,7 +6567,8 @@ export class UIManager {
 
     const isOwned = (id) => Math.floor(inv[id] || 0) > 0 || Boolean(discoveredMap[id]) || ledgerSet.has(id);
 
-    const groups = [
+    const supplies = this._catalogVolume === 'supplies';
+    let groups = [
       { id: 'crop', label: '作物', title: '四季作物、灵种与灵肥', color: '#64b357', ids: [] },
       { id: 'forage', label: '采集', title: '四季山野采集与树蜜', color: '#3eb89a', ids: [] },
       { id: 'ranch', label: '牧场', title: '牧场灵禽灵畜物产', color: '#e0a038', ids: [] },
@@ -6572,7 +6577,7 @@ export class UIManager {
       { id: 'gem_relic', label: '宝石古物', title: '地脉宝石、晶簇与上古古物', color: '#a572cf', ids: [] },
       { id: 'dish', label: '仙膳', title: '田园仙膳增益料理', color: '#d9534f', ids: [] },
     ];
-    const byId = Object.fromEntries(groups.map(gr => [gr.id, gr]));
+    let byId = Object.fromEntries(groups.map(gr => [gr.id, gr]));
     const ranchSet = new Set([
       'spirit_egg', 'gold_spirit_egg', 'duck_egg', 'duck_feather',
       'spirit_milk', 'large_spirit_milk', 'goat_milk', 'spirit_wool',
@@ -6593,6 +6598,10 @@ export class UIManager {
       else byId.forage.ids.push(id);
     }
     byId.crop.ids.push(...cropIds, ...fertIds, ...seedIds);
+    if (supplies) {
+      groups = supplyGroups();
+      byId = Object.fromEntries(groups.map(gr => [gr.id, gr]));
+    }
 
     const allIds = groups.flatMap(gr => gr.ids);
     const totalOwned = allIds.filter(isOwned).length;
@@ -6602,21 +6611,41 @@ export class UIManager {
       this.pastoralCodexGroup = 'all';
     }
 
-    // v3.7.1 极简收藏网格（52×52 像素格）+ 右侧固定详情卡
+    const goToItem = id => {
+      if (!Object.hasOwn(ITEMS, id)) return;
+      this._catalogVolume = Object.hasOwn(PASTORAL_ITEMS,id) ? 'pastoral' : 'supplies';
+      this.pastoralCodexSelected = id;
+      this.pastoralCodexGroup = 'all';
+      if (!isOwned(id)) this.pastoralCodexOwnedOnly = false;
+      this.renderModal();
+      const cell = bodyEl.querySelector('[data-pastoral-item="' + id + '"]');
+      cell?.scrollIntoView?.({block: 'nearest'});
+      cell?.focus?.({preventScroll: true});
+    };
     const headerBox = document.createElement('div');
     headerBox.className = 'cz-codex-head';
     headerBox.dataset.pastoralCodexHeader = '1';
     headerBox.innerHTML = `
       <div class="cz-codex-head-row">
-        <span class="cz-codex-title">山海田园物产大全</span>
-        <span class="cz-codex-count num">已拥有 ${totalOwned} / ${allIds.length}<small> · ${totalPct}%</small></span>
+        <div class="cz-codex-tabs">
+          <button type="button" data-volume="pastoral" aria-pressed="${!supplies}">山海田园</button>
+          <button type="button" data-volume="supplies" aria-pressed="${supplies}">宗门物资</button>
+        </div>
+        <span class="cz-codex-count num">${supplies?'有记录':'已收录'} ${totalOwned} / ${allIds.length}<small> · ${totalPct}%</small></span>
       </div>
       <div class="cz-bar xp"><i style="width:${totalPct}%"></i></div>
     `;
+    for (const btn of headerBox.querySelectorAll('[data-volume]')) btn.addEventListener('click',()=>{
+      this._catalogVolume = btn.dataset.volume;
+      this.pastoralCodexGroup = 'all';
+      this.pastoralCodexOwnedOnly = false;
+      this.renderModal();
+      bodyEl.querySelector('[data-volume="' + btn.dataset.volume + '"]')?.focus?.();
+    });
     bodyEl.appendChild(headerBox);
 
     const filterRow = document.createElement('div');
-    filterRow.className = 'cz-toolbar';
+    filterRow.className = 'cz-toolbar cz-codex-tools';
     const groupBtns = document.createElement('div');
     groupBtns.className = 'cz-seg';
 
@@ -6644,7 +6673,7 @@ export class UIManager {
     ownedToggle.dataset.pastoralOwnedToggle = '1';
     ownedToggle.className = 'cz-btn sm';
     ownedToggle.setAttribute('aria-pressed', String(!!this.pastoralCodexOwnedOnly));
-    ownedToggle.textContent = this.pastoralCodexOwnedOnly ? '仅看已拥有' : '显示全部';
+    ownedToggle.textContent = this.pastoralCodexOwnedOnly ? '显示全部' : '只看有记录';
     ownedToggle.addEventListener('click', () => {
       this.pastoralCodexOwnedOnly = !this.pastoralCodexOwnedOnly;
       g.audio?.play?.('click');
@@ -6658,7 +6687,7 @@ export class UIManager {
     if (visibleIds.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'inv2-empty-state';
-      empty.textContent = '当前筛选条件下暂未拥有对应物产，切换「显示全部」可浏览完整图鉴。';
+      empty.textContent = '此页尚无记录，切换「显示全部」可浏览完整图鉴。';
       bodyEl.appendChild(empty);
       return;
     }
@@ -6667,8 +6696,14 @@ export class UIManager {
     }
 
     const groupOf = (id) => groups.find(gr => gr.ids.includes(id)) || null;
+    const defCrop = id => CROPS[ITEMS[id]?.crop || id] || Object.values(CROPS).find(c=>c.yieldItem===id);
     const sourceOf = (id, gr) => {
-      if (id.startsWith('seed_')) return '青云灵市采购，或作物留种';
+      if (id.startsWith('seed_')) return '收获后用留种机取种';
+      if (supplies) {
+        if (defCrop(id)) return '灵田播种收获';
+        if (Object.hasOwn(SandboxFusion.ALCHEMY_INGREDIENT_TAGS,id)) return '可投入百味丹鼎';
+        return '';
+      }
       if (id.startsWith('fert_')) return '青云灵市采购，或工坊调配';
       if (id.startsWith('geode_')) return '矿洞开采掉落，背包中砸开得宝石古物';
       if (id.startsWith('gem_')) return '矿洞开采，或砸开晶簇';
@@ -6699,33 +6734,70 @@ export class UIManager {
       const gr = groupOf(id);
       const qty = Math.floor(inv[id] || 0);
       const owned = isOwned(id);
-      const cropDef = PASTORAL_CROPS[id] || (def.crop ? PASTORAL_CROPS[def.crop] : null);
+      const cropDef = defCrop(id);
       const seasons = Array.isArray(def.seasons) && def.seasons.length ? def.seasons : (cropDef?.seasons || null);
       const buffDef = Object.hasOwn(PASTORAL_DISH_BUFFS, id) ? PASTORAL_DISH_BUFFS[id] : null;
       const isGeode = Boolean(def.isGeode || Object.hasOwn(GEODE_LOOT_TABLES, id));
       const rows = [];
-      rows.push(['状态', qty > 0 ? `持有 ${qty}` : owned ? '已收录' : '<span class="cz-muted">未获取</span>']);
+      if (qty>0 && g.coreOverhaul && def.cat!=='currency') {
+        const bag = Math.min(qty, Math.max(0, g.coreOverhaul.pocket?.[id] || 0));
+        rows.push(['实存', '行囊 '+bag+' · 仓库 '+(qty-bag)]);
+      }
       if (def.price > 0) rows.push(['估值', `${def.price}<small> 币</small>`]);
       if (seasons && seasons.length) rows.push(['季节', seasons.length >= 4 ? '全季' : seasons.map(s => SEASON_CN[s] || s).join('/')]);
       if (cropDef?.regrowTime) rows.push(['复收', `采后每 ${Math.round(cropDef.regrowTime)} 秒再熟`]);
       if (buffDef) rows.push(['食用增益', `${this._esc(buffDef.name)} · ${buffDef.durationSec} 秒`]);
       if (isGeode) rows.push(['用法', '在背包中砸开']);
-      rows.push(['获取', sourceOf(id, gr)]);
+      if (gr?.id === 'fish') {
+        const weather = {clear:'晴',rain:'雨',snow:'雪',any:''};
+        const water = Object.entries(SEASON_CN).map(([season,label])=>{
+          const rule = Config.SEASONAL_FISH_POOL?.[season]?.find(r=>r.id===id);
+          return rule ? label + (weather[rule.weather]||'') : '';
+        }).filter(Boolean);
+        if (water.length) rows.push(['垂钓',water.join(' · ')]);
+      }
+      const source = sourceOf(id,gr);
+      const { makes, uses } = catalogRecipes(id);
+      const link = (key,n,tooltip) => {
+        const name = ITEMS[key]?.name || key;
+        const label = this._esc(name + ' ×' + n + ' · ' + tooltip);
+        return `<button type="button" data-product="${key}" title="${label}" aria-label="${label}">${this._pxIconHtml(key,'','px-icon')}<small>${n}</small></button>`;
+      };
+      const routes = new Map();
+      for (const row of makes) {
+        const k = row.name + ' ×' + row.count;
+        if (!routes.has(k)) routes.set(k,[]);
+        routes.get(k).push(row.cost.map(([key,n])=>link(key,n,k)).join(''));
+      }
+      const products = new Map();
+      for (const row of uses) if (row.target!==id && !products.has(row.target)) products.set(row.target,row);
+      const incoming = Array.from(routes,([label,lists])=>`<div class="cz-craft-path"><b>${this._esc(label)}</b><div>${lists.join('<em>或</em>')}</div></div>`).join('');
+      const outgoing = Array.from(products.values(),row=>link(row.target,row.count,row.name)).join('');
+      if (source && !makes.length && gr?.id!=='fish') rows.push([source.startsWith('可投入')?'用途':'获取',source]);
+      detail.scrollTop = 0;
       detail.innerHTML = `
         <div class="cz-detail-hero">
           <div class="cz-detail-icon${owned ? '' : ' unowned'}">${this._pxIconHtml(id, '', 'px-icon-lg')}</div>
           <div class="cz-detail-title">
             <div class="cz-detail-name">${this._esc(def.name)}</div>
-            <div class="cz-detail-sub">${this._esc(gr ? `${gr.label} · ${gr.title}` : '山海物产')}</div>
+            <div class="cz-detail-sub">${this._esc(gr?.label || '山海物产')} · ${qty>0?'持有 '+qty:owned?'已收录':'未获取'}</div>
           </div>
         </div>
+        ${outgoing?`<div class="cz-craft-path"><b>做成</b><div>${outgoing}</div></div>`:''}
+        ${incoming}
         <p class="cz-detail-desc">${this._esc(this._cleanUiText(def.desc || '山海田园物产。'))}</p>
         <div class="cz-kv">${rows.map(([k, v]) => `<div class="cz-kv-row"><span class="cz-k">${k}</span><span class="cz-v">${v}</span></div>`).join('')}</div>
       `;
+      for(const btn of detail.querySelectorAll('[data-product]')) {
+        btn.addEventListener('click',()=>goToItem(btn.dataset.product));
+      }
     };
+
     const select = (id) => {
+      cellEls.get(this.pastoralCodexSelected)?.setAttribute('aria-pressed','false');
       cellEls.get(this.pastoralCodexSelected)?.classList.remove('selected');
       this.pastoralCodexSelected = id;
+      cellEls.get(id)?.setAttribute('aria-pressed','true');
       cellEls.get(id)?.classList.add('selected');
       renderDetail(id);
     };
@@ -6752,9 +6824,11 @@ export class UIManager {
         cell.type = 'button';
         cell.className = `cz-icon-cell${owned ? '' : ' unowned'}${id === this.pastoralCodexSelected ? ' selected' : ''}`;
         cell.dataset.pastoralItem = id;
-        cell.title = def.name;
-        cell.setAttribute('aria-label', def.name);
-        cell.innerHTML = `${this._pxIconHtml(id, '', 'px-icon')}${qty > 0 ? `<span class="cz-icon-qty num">${qty > 999 ? '999+' : qty}</span>` : ''}`;
+        const label = def.name+' · '+(qty>0?'持有 '+qty:owned?'已收录':'未获取');
+        cell.title = label;
+        cell.setAttribute('aria-label',label);
+        cell.setAttribute('aria-pressed',String(id === this.pastoralCodexSelected));
+        cell.innerHTML = `${this._pxIconHtml(id, '', 'px-icon')}<span class="cz-sample-name">${this._esc(def.name)}</span>${qty > 0 ? `<span class="cz-icon-qty num">${qty > 999 ? '999+' : qty}</span>` : ''}`;
         cell.addEventListener('mouseenter', () => renderDetail(id));
         cell.addEventListener('focus', () => renderDetail(id));
         cell.addEventListener('click', () => select(id));
@@ -6764,7 +6838,9 @@ export class UIManager {
       sec.appendChild(grid);
       gridCol.appendChild(sec);
     }
-    gridCol.addEventListener('mouseleave', () => renderDetail(this.pastoralCodexSelected));
+    shell.addEventListener('mouseleave', () => {
+      if (!shell.contains(document.activeElement)) renderDetail(this.pastoralCodexSelected);
+    });
     renderDetail(this.pastoralCodexSelected);
     shell.append(gridCol, detail);
     bodyEl.appendChild(shell);
@@ -7040,7 +7116,7 @@ export class UIManager {
           ['鼠标右键 / Shift', '右键疾步冲刺 · 按住 Shift 潜行降噪'],
           [`${kWheel} (点按 / 长按)`, '点按施放灵兽绝技 · 长按唤出 8 扇区快捷轮盘'],
           [rpUnlocked ? 'R / Shift+R' : 'R', rpUnlocked ? '施放境界神通 [R] · 坐骑骑乘 [Shift+R]' : '坐骑骑乘/下马（筑基期解锁 [R] 境界神通）'],
-          ...(sfUnlocked ? [['V / Shift+V', '金丹御剑凌波 [V] · 青云灵市 [Shift+V]']] : []),
+          ...(sfUnlocked ? [['V / Shift+V', '金丹御剑穿山 [V] · 青云灵市 [Shift+V]']] : []),
           ['C / F3 / Tab', '天工超频 [C] · 物流视图 [F3] · 统筹视角 [Tab]'],
         ],
       },

@@ -1,4 +1,4 @@
-import { arbalestFrame, drawBolt } from './defenseArt.js';
+import { arbalestFrame, drawBolt, drawSentryRange } from './defenseArt.js';
 import { drawPatient } from './infirmaryArt.js';
 import { drawHills } from './hillArt.js';
 import { titanPose } from './titanArt.js';
@@ -18,7 +18,7 @@ import { drawRail, drawTrolley } from './tramArt.js';
 import { strata, cavernFloor } from './strataArt.js';
 import { drawBearing } from './fieldAtlas.js';
 import { megastructurePowerRatio, visibleMegastructures } from './megastructures.js';
-import { drawBelt, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
+import { drawBelt, finishBelts, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
 import { drydockSprite } from './portArt.js';
 import { treeSprite } from './landscapeArt.js';
 import { isOldTree, cupState, undergrowth } from './forestry.js';
@@ -1825,6 +1825,18 @@ export class PixelRenderer {
     const tram = tramOf(game);
     if (game.activeLayer==='cavern' && tram) drawRail(ctx,this.sprites,tram.points);
     const yTallProps = [];
+    const beltPaint = {links:[],cargo:[],flags:[]};
+    if(game.hoverTile&&game.activeLayer==='surface'&&!game.ui?.currentModal){
+      const {tx,ty}=game.hoverTile;
+      const preview=!!game.buildSelection;
+      const b=preview?null:fetchTile(world,tx,ty,false)?.building;
+      const id=preview?game.buildSelection:b?.id;
+      if(!b?.hostile&&(id==='arrow_turret'||id==='tesla_turret')){
+        const thunder=id==='tesla_turret';
+        const online=!b?.dormant&&(!thunder||getPowerBranchState(game,id).poweredDefense);
+        drawSentryRange(ctx,(tx+.5)*TILE_SIZE,(ty+.5)*TILE_SIZE,BUILDINGS[id].range,thunder,online,preview);
+      }
+    }
     for (let ty = scanMinTy; ty <= scanMaxTy; ty++) {
       const finRow = (!isInf && world.tiles) ? world.tiles[ty] : null;
       const chunkRowY = Math.floor(ty / TERRAIN_CHUNK_TILES);
@@ -2290,7 +2302,7 @@ export class PixelRenderer {
               ctx.fillRect(Math.floor(centerX) - 2, py + 6, 3, 3);
             }
           } else if (b.id === 'belt') {
-            drawBelt(ctx, this.sprites, world, tile, px, py, beltDistance, poweredIndustry, fetchTile);
+            drawBelt(ctx, this.sprites, world, tile, px, py, beltDistance, poweredIndustry, fetchTile, beltPaint);
           } else {
             // 选取多帧动画贴图
             let bSpr = null;
@@ -3039,6 +3051,7 @@ export class PixelRenderer {
     }
 
     // 1.35 水下红金锦鲤剪影（在桥梁与单位之下缓缓游曳，低特效模式关闭保极致帧率）
+    finishBelts(ctx,this.sprites,beltPaint);
     if (game.activeLayer === 'surface' && !lowFx) {
       this._renderUnderwaterKoi(ctx, world, minTx, maxTx, minTy, maxTy, elapsed, dt);
     }
@@ -3097,7 +3110,7 @@ export class PixelRenderer {
     // 1.55 九州奇观胜景与常驻故事NPC（v3.1 默认隐藏远距悬浮字，仅靠近 4.5 格/悬停 2.5 格/规划态轻现！）
     const residents=[];
     if (game.activeLayer === 'surface' && Array.isArray(world.landmarks) && world.landmarks.length > 0) {
-      drawLandmarks(this._getLandmarkQuietCtx(ctx, game), world, minTx, maxTx, minTy, maxTy, elapsed, game, residents);
+      drawLandmarks(this._getLandmarkQuietCtx(ctx, game), world, minTx, maxTx, minTy, maxTy, elapsed, game, residents, lightSources);
     }
 
     // 1.56 四大天然关隘城楼铭牌（v3.1 默认隐藏，仅靠近 4.5 格 / 鼠标悬停 2.5 格 / 城防建造或攻关态轻显精简短名！）
@@ -13566,7 +13579,7 @@ export class PixelRenderer {
         },
         drawImage(img, ...args) {
           const real = self._lmFilterTarget;
-          const isCanvas = typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement;
+          const isCanvas = !img?._courtEffect && typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement;
           let drawSrc = img;
           if (isCanvas && img.width >= 48 && img.height >= 48) {
             let dx = args[0], dy = args[1], dw = args[2] ?? img.width, dh = args[3] ?? img.height;
@@ -13590,7 +13603,7 @@ export class PixelRenderer {
                 real.restore();
               }
             }
-            drawSrc = self._getHarmonizedLandmarkCanvas(img);
+            if (img.drawW*2!==img.width||img.drawH*2!==img.height) drawSrc = self._getHarmonizedLandmarkCanvas(img);
           } else if (isCanvas && img.width >= 16 && img.width < 48 && args.length >= 4 && !self._a11y?.lowFx) {
             const dx = args[0], dy = args[1], dw = args[2], dh = args[3];
             if (Number.isFinite(dx) && Number.isFinite(dy) && dw <= 42 && dh <= 48) {

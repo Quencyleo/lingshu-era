@@ -96,7 +96,7 @@ export function saveField(en) {
   const data={};
   if (en._recovery>0) data.rest=time(en._recovery);
   if (Number.isFinite(en._techCooldown)) data.wait=time(en._techCooldown);
-  if (en._burrowed && en._burrowTimer>0) data.dig=time(en._burrowTimer);
+  if (en._burrowed && !en._tell && en._burrowTimer>0) data.dig=time(en._burrowTimer);
   if (en.splitSealed) data.sealed=true;
   if (en.typeId==='shield_sentinel') {
     data.shield=en.shieldUp===true;
@@ -140,4 +140,141 @@ export function restoreField(en,data) {
   if (!move.self && distance>(move.reach || move.length || move.range)+0.01) return;
   if (move.burrow) en._burrowed=true;
   makeFieldTell(en,move,angle,distance,layer,read(timer,move.cast));
+}
+
+// 跨端只传房主生成的短编号。预警本身绝不扣血，确实出手才在下一次快照尾部确认。
+// 尾行只有两列，旧端按不足八列的规则忽略。已死亡的爆傀也能确认，不必复活占位。
+const rooms=new WeakMap(), serials=new WeakMap(), held=new WeakMap();
+function roomFor(mp) {
+  let state=rooms.get(mp);
+  if (!state || state.host!==mp.hostId || state.room!==mp.roomId || state.leader!==mp.isHost) {
+    state={host:mp.hostId,room:mp.roomId,leader:mp.isHost,serial:0,rev:0,
+      out:[],casts:new Map(),spent:new Set(),clock:0};
+    rooms.set(mp,state);
+  }
+  return state;
+}
+function drill(en) {
+  return Object.hasOwn(DRILLS,en.typeId) && fieldMove(en);
+}
+export function fieldSerial(game,en) {
+  const mp=game.multiplayer;
+  if (!mp?.connected || !mp.isHost || !en._tell || !drill(en)) return 0;
+  const state=roomFor(mp);
+  let sign=serials.get(en._tell);
+  if (sign?.state!==state) {
+    sign={state,number:++state.serial};
+    serials.set(en._tell,sign);
+  }
+  return sign.number;
+}
+export function releaseField(game,tell) {
+  const mp=game.multiplayer;
+  if (!mp?.connected || !mp.isHost) return;
+  const sign=serials.get(tell);
+  if (sign?.state!==roomFor(mp)) return;
+  serials.delete(tell);
+  const out=sign.state.out;
+  if (out.length>=64) out.shift();
+  out.push({number:sign.number,layer:game.activeLayer,at:Date.now()});
+}
+export function appendReleases(game,layer,rows) {
+  const mp=game.multiplayer;
+  if (!mp?.connected || !mp.isHost) return;
+  const out=roomFor(mp).out;
+  if (!out.length) return;
+  const end=[],now=Date.now();
+  for (let i=out.length-1;i>=0;i--) {
+    const event=out[i];
+    if (now-event.at>440) out.splice(i,1);
+    else if (event.layer===layer) {
+      end.push(event.number);
+      out.splice(i,1);
+    }
+  }
+  if (end.length) rows.push(['release',end]);
+}
+
+export function beginFieldSync(game,rev) {
+  const mp=game.multiplayer;
+  if (!mp?.connected || mp.isHost || !Number.isSafeInteger(rev) || rev<1) return null;
+  const state=roomFor(mp);
+  if (rev<=state.rev) return null;
+  state.rev=rev;
+  return state;
+}
+
+export function witnessField(state,en,serial,layer) {
+  if (!state || !Number.isSafeInteger(serial) || serial<=0 || state.spent.has(serial)) return;
+  const move=drill(en),parts=en._netHints?.parts;
+  if (!move || parts?.length!==(move.fork ? 2 : 1)) return;
+  const x=en._netTargetX,y=en._netTargetY;
+  for (const p of parts) {
+    if (p.shape!==move.shape || p.layer!==layer || Math.abs(p.maxTimer-move.cast)>0.011 ||
+        p.radius!==(move.radius || move.range || move.length) || p.width!==(move.width || 0) ||
+        Math.abs(p.halfAngle-(move.halfAngle || 0))>0.001 ||
+        Math.abs(Math.hypot(x-p.x,y-p.y)-(move.fork || 0))>2) return;
+  }
+  const current=state.casts.get(serial);
+  if (current) {
+    if (current.en===en && current.layer===layer && !current.confirmed) current.rev=state.rev;
+    return;
+  }
+  const remaining=parts[0].timer;
+  if (remaining<0.09 || state.casts.size>=64) return;
+  const entry={state,rev:state.rev,en,move,layer,parts,x,y,at:Date.now(),
+    due:state.clock+remaining,confirmed:false};
+  state.casts.set(serial,entry);
+  held.set(en,entry);
+}
+
+export function confirmField(state,tuples,layer) {
+  if (!state) return;
+  const tail=tuples[tuples.length-1];
+  if (tail?.length===2 && tail[0]==='release' && Array.isArray(tail[1]) && tail[1].length<=64) {
+    for (const serial of tail[1]) {
+      const entry=state.casts.get(serial);
+      if (!entry || entry.layer!==layer || entry.confirmed || entry.rev!==state.rev-1) continue;
+      entry.confirmed=true;
+      state.spent.add(serial);
+      if (state.spent.size>128) state.spent.delete(state.spent.values().next().value);
+    }
+  }
+  for (const [serial,entry] of state.casts) {
+    if (entry.layer===layer && !entry.confirmed && entry.rev<state.rev) {
+      entry.cancelled=true;
+      state.casts.delete(serial);
+    }
+  }
+}
+export function heldByHost(game,en) {
+  const entry=held.get(en),mp=game.multiplayer;
+  if (!entry || !mp?.connected || mp.isHost || roomFor(mp)!==entry.state ||
+      game.activeLayer!==entry.layer) return false;
+  if (entry.move.replacesShot || entry.move.replacesMelee) return entry.state.clock<entry.due+5;
+  return !entry.cancelled && entry.state.clock<=entry.due+(entry.move.recovery ?? 0.2);
+}
+
+// 在本机读条结束时保存站位。迟来的确认不能把后来走入旧预警位置的玩家判为命中。
+export function tickFieldWitnesses(game,dt,apply) {
+  const mp=game.multiplayer;
+  if (!mp?.connected || mp.isHost || !(dt>0)) return;
+  const state=roomFor(mp);
+  state.clock+=dt;
+  if (!state.casts.size) return;
+  const p=game.player,now=Date.now();
+  for (const [serial,entry] of state.casts) {
+    const late=state.clock-entry.due;
+    if (entry.layer!==game.activeLayer || late>0.36 || now-entry.at>(entry.move.cast+0.44)*1000 ||
+        game.paused || p.downed || !(p.hp>0)) {
+      entry.cancelled=true;
+      state.casts.delete(serial);
+      continue;
+    }
+    if (late<-1e-7) continue;
+    entry.atImpact??={x:p.x,y:p.y,invuln:p.invuln>0};
+    if (!entry.confirmed) continue;
+    state.casts.delete(serial);
+    apply(entry);
+  }
 }

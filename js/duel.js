@@ -1,4 +1,5 @@
 import { titanWarnings } from './titanTerritory.js';
+import { cancelField } from './duelField.js';
 // 锁定预警、踏隙与还击。玩家的瞬时出手机会不进存档，也不写入敌方同步状态。
 import { hasSimulationAuthority } from './coreRegistry.js';
 
@@ -138,14 +139,13 @@ export function canInterrupt(game,enemy,pressure) {
 
 export function interruptOrdinary(game,enemy) {
   if (!hasSimulationAuthority(game) || enemy?.isBoss || !enemy?._tell) return false;
-  enemy._tell = null;
-  enemy._burrowed = false;
-  enemy._techCooldown = Math.max(2.4,enemy._techCooldown || 0);
+  cancelField(enemy,2.4);
+  if (enemy.typeId==='shadow_splitter') enemy.splitSealed=true;
   enemy.stunTimer = Math.max(0.95,enemy.stunTimer || 0);
   enemy.vulnerableTimer = enemy.stunTimer;
   enemy.vulnerableMult = 1.5;
   enemy.atkCd = Math.max(1.25,enemy.atkCd || 0);
-  game.spawnFloat?.(enemy.x,enemy.y-36,'截招','#ffe19d');
+  game.spawnFloat?.(enemy.x,enemy.y-36,enemy.splitSealed?'截招封影':'截招','#ffe19d');
   game.audio?.play?.('crit_crunch');
 }
 

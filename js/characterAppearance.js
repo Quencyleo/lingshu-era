@@ -405,6 +405,9 @@ function characterDetails(entity,pose=0) {
   const trade = resident ? String(entity.name || '').split('·')[0]
     : disciple ? entity.adulthoodId : role;
   let kit = TRADES.get(trade)?.kit || '';
+  // 清秋的剑鞘跟随专属初始造型。同名的自建角色、换装与换岗沿用本人行装。
+  if (role === 'worker' && entity.appearance?.seed === QINGQIU_SEED &&
+      entity.appearance.outfitIdx === 1 && trade === 'master_agronomist') kit = 'blade';
   if (entity?.isGuard || role === 'soldier') {
     // 持弓者的箭筒是实物，避免步战武器和背具重叠。
     kit = resolveWeaponVisualKind(entity) === 'bow' ? (entity.weapon === 'crossbow' ? 'bolts' : 'quiver') : '';
@@ -521,7 +524,8 @@ export function generateAppearanceFromSeed(seedNum, hints = {}) {
     outfitIdx = [0, 1, 10, 12, 18, 19][Math.floor(rng() * 6)];
   }
 
-  const trade = !freeRandom && !hints.isPlayer && TRADES.get(role);
+  const occupation = role === 'worker' ? hints.adulthoodId : role;
+  const trade = !freeRandom && !hints.isPlayer && TRADES.get(occupation);
   if (trade && trade.outfitIdx >= 0) outfitIdx = trade.outfitIdx;
 
   return normalizeAppearance({
@@ -566,6 +570,7 @@ export function ensureEntityAppearance(entity, hints = null) {
   const generated = generateAppearanceFromSeed(seed, {
     name: entity.name,
     role: entity.role,
+    adulthoodId: entity.adulthoodId,
     age: entity.age,
     gender: selected.gender || entity.gender || entity.sex,
     lineage: legacyLin,
@@ -635,6 +640,74 @@ export function setEntityAppearanceField(entity, field, value) {
     ap[key] = clampIdx(value, cat.length, ap[key] || 0);
   }
   return ap;
+}
+
+// 默认开局、教学与剧情使用同一套造型。只在创建时领取，读档不按姓名推断。
+const QINGQIU_SEED = 0x512ca17;
+const FOUNDERS = {
+  su_qingqiu: {
+    name:'苏清秋', role:'worker', age:21, gender:'F', seed:QINGQIU_SEED,
+    childhoodId:'village_herder', adulthoodId:'master_agronomist',
+    dress:{ body:'petite', face:'heart', skin:'ivory', hair:'ribbon_pony', hairCol:'raven',
+      brow:'willow', eye:'phoenix', eyeCol:'jade', feat:'jade_earrings', outfit:'sword_white' },
+  },
+  chen_mobai: {
+    name:'陈墨白', role:'worker', age:33, gender:'M', seed:0xc4e5241,
+    childhoodId:'academy_page', adulthoodId:'alchemy_furnace_master',
+    dress:{ body:'grand_robe', face:'pear', skin:'peach', hair:'scholar_cap', hairCol:'chestnut',
+      brow:'brush', eye:'crescent', eyeCol:'amber', feat:'round_glasses', outfit:'scholar_gown' },
+  },
+  gu_changfeng: {
+    name:'顾长风', role:'soldier', age:43, gender:'M', seed:0xc129bc6,
+    childhoodId:'hunter_child', adulthoodId:'xuanjia_warden',
+    dress:{ body:'strongback', face:'broad', skin:'bronze', hair:'plume_crown', hairCol:'ink',
+      brow:'heroic', eye:'martial', eyeCol:'hazel', feat:'cheek_scar', outfit:'crimson_armor' },
+  },
+};
+export function founderPerson(key) {
+  if (!Object.hasOwn(FOUNDERS,key)) return null;
+  const { dress,seed,...person } = FOUNDERS[key];
+  person.appearanceSeed = seed;
+  person.appearance = normalizeAppearance({ seed,gender:person.gender });
+  for (const [field,value] of Object.entries(dress)) setEntityAppearanceField(person,field,value);
+  return person;
+}
+
+// 新掷出的同队人物先定履历和职业衣，再让相似的脸、发冠、肩型与身高错开。
+// 只在生成整队时调用。手调、重掷数值、载入及重连都不在此处再次挑选。
+export function styleOpeningRoster(list) {
+  const seen = [];
+  for (const member of list) {
+    const ap = ensureEntityAppearance(member);
+    const rng = mulberry32(ap.seed ^ 0x6b53c291);
+    function separate(field, pool, difference) {
+      if (!seen.length) return;
+      const score = i => Math.min(...seen.map(left => difference(i,left[field])));
+      if (score(ap[field]) >= 1) return;
+      let best = -1;
+      for (let i = 0; i < pool.length; i++) {
+        const quality = score(i) + rng() * .3;
+        if (quality > best) { ap[field] = i; best = quality; }
+      }
+    }
+    separate('bodyIdx',BODY_TYPES,(i,j) => {
+      const a = BODY_TYPES[i], b = BODY_TYPES[j];
+      return Math.min(1,Math.abs(a.heightOff-b.heightOff)*.55 +
+        (Math.abs(a.shoulderW-b.shoulderW) + Math.abs(a.torsoW-b.torsoW))*.23);
+    });
+    separate('hairIdx',HAIR_STYLES,(i,j) => Number(HAIR_STYLES[i].topBun !== HAIR_STYLES[j].topBun));
+    separate('faceIdx',FACE_SHAPES,(i,j) => Number(i !== j));
+    separate('eyeIdx',EYE_STYLES,(i,j) => Number(i !== j));
+    if (seen.some(prev => prev.outfitIdx === ap.outfitIdx)) {
+      const options = member.role === 'soldier'
+        ? ['crimson_armor','iron_lamellar','guard_brig','ranger_cloak','sword_white']
+        : ['celadon_hanfu','monk_ochre','scholar_gown','desert_wrap','harbor_coat','night_garb'];
+      const available = options.filter(id => seen.every(p => OUTFIT_STYLES[p.outfitIdx].id !== id));
+      if (available.length) setEntityAppearanceField(member,'outfit',available[Math.floor(rng()*available.length)]);
+    }
+    seen.push(ap);
+  }
+  return list;
 }
 
 let _rerollSeq = 1;

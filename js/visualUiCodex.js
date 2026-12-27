@@ -500,6 +500,106 @@ function hillPanel(ui) {
   return root;
 }
 
+// 需求总数与扣除仍由破境账册独占。这里只解释当前位置可用量，路标不替玩家付费或开战。
+export function breakthroughSource(g,pillar) {
+  if (!pillar?.req || pillar.ok) return null;
+  const ids=pillar.req.anyOf || [pillar.req.id];
+  const id=ids[0];
+  const onHand=pillar.have, total=ids.reduce((sum,k)=>sum+Math.max(0,Math.floor(g.inv?.[k]||0)),0);
+  const stored=Math.max(0,total-onHand);
+  const actions=[];
+  const route={title:ITEMS[id]?.name,name:null,tip:'',actions,stored};
+  const add=(kind,key,text,item)=>actions.push({kind,key,text,item});
+  const recipe=(key,text)=>{
+    const r=RECIPES.find(row=>row.id===key);
+    if (r) add('recipe',key,text,Object.keys(r.out)[0]);
+  };
+  const research=(key)=>add('research',key,'研究',TECH_EMBLEM_MAP[key] || 'chip');
+  const hunt=()=>{
+    recipe('craft_boss_summon_bronze','煞铃');
+    add('hunt','boss_bronze','古煞','boss_core_bronze');
+  };
+  const raid=()=>add('realm','realm','秘境','realm_core');
+  const unlocked=tech=>g.hasTech?.(tech) || g.unlockedTechs?.includes(tech);
+  if (ids.includes('boss_core_bronze')) route.title=route.name='首领妖核或秘境阵芯';
+  else if (id==='realm_core') route.name=route.title;
+  else if (id==='pill_nine_turn' && ids.length>1) route.name=route.title='元婴护神药';
+  if (stored>0 && total>=pillar.need) {
+    route.tip=`随身 ${onHand} · 仓中 ${stored}。回山门或靠近箱仓七格内，仓货即可用于破境。`;
+    add('pocket','grid','查行囊',id);
+    return route;
+  }
+  if (ids.includes('realm_core')) {
+    route.tip='选剑墟，过宝箱、机关或精锐房各得阵芯一枚，清房后走撤离门。';
+    raid();
+    if (id!=='realm_core') {
+      route.tip='剑墟的宝箱、机关或精锐房必得阵芯，清房可撤。摇铃斩古煞也能取核。';
+      hunt();
+    } else route.tip+='守完三波血月也得一枚。';
+  } else if (id==='pill_foundation') {
+    route.tip='血参、寒冰莲各一份，灵石六枚。青铜古煞也必掉一颗丹，记得拾取。';
+    if (!unlocked('alchemy_array')) {
+      route.tip='先研究丹鼎筑基法，依丹方用血参、寒冰莲和灵石炼丹。或摇铃斩古煞取丹。';
+      research('alchemy_array');
+    }
+    recipe('brew_found','丹方');
+    if (actions.length===1) hunt();
+    else recipe('craft_boss_summon_bronze','煞铃');
+  } else if (id==='pill_nine_turn') {
+    if (ids.length>1) {
+      route.tip='九转金丹、蟠桃延寿露、星辉悟道茶任选其一。查看配方挑选手头够料的药。';
+      recipe('brew_nine_turn','金丹');
+      recipe('brew_peach_elixir','桃露');
+      recipe('brew_star_tea','星茶');
+    } else {
+      route.tip='先炼筑基灵丹，再用血参、寒冰莲各二份和灵石十枚合炼九转金丹。';
+      if (!unlocked('cyber_xianxia')) research('cyber_xianxia');
+      recipe('brew_found','筑基丹');
+      recipe('brew_nine_turn','九转丹');
+    }
+  } else if (id==='spirit_stone') {
+    route.tip='开采原灵矿，每两份可提纯成灵石。猎取虚空影魔也有固定掉落。';
+    recipe('refine_spirit','提纯');
+    add('hunt','shadow_fiend','影魔','spirit_stone');
+  } else if (id==='chip') {
+    route.tip='用铜锭、灵石和废料组装芯片。斩青铜古煞也能获得。';
+    recipe('craft_chip','组装');
+    hunt();
+  } else return null;
+  if (stored>0) route.tip=`另有 ${stored} 份存在仓内。`+route.tip;
+  return route;
+}
+
+export function openBreakthroughSource(ui,action) {
+  const g=ui.game;
+  if (!action) return;
+  if (action.kind==='pocket') ui.openModal('inventory','grid');
+  if (action.kind==='recipe') {
+    ui.recipeFavOnly=false;
+    ui.craftRecipeFilter='all';
+    ui._selectedRecipeId=action.key;
+    ui.openModal('craft','recipes');
+  }
+  if (action.kind==='research') {
+    ui._selectedTechId=action.key;
+    ui.openModal('tech','tree');
+  }
+  if (action.kind==='hunt') {
+    ui._bestiaryCat='all';
+    ui._bestiaryQuery='';
+    ui._selectedBestiaryId=action.key;
+    ui.openModal('tech','bestiary');
+  }
+  if (action.kind==='realm') {
+    if (g.expeditions?.active || g.secretRealm?.active || g.spaceBattle?.active || g.activeLayer==='siege' || g.player?.downed) {
+      g.toast?.('先结束当前行动并脱离重伤，再进入剑墟。','warn');
+      return;
+    }
+    ui.realmHardMode=false;
+    ui.openModal('realm');
+  }
+}
+
 function cultivationPanel(ui) {
   const g = ui.game, p = g.player;
   const el = document.createElement('section');
@@ -529,7 +629,9 @@ function cultivationPanel(ui) {
       style="left:${50 + 44 * Math.cos(a)}%; top:${50 + 44 * Math.sin(a)}%"
       title="${esc(REALMS[i].name)}" aria-label="${esc(REALMS[i].name)}" aria-pressed="${i === realm}">${c}</button>`;
   }).join('');
-  const materials = req.pillars.slice(1).map(m => {
+  const needs = req.pillars.slice(1);
+  const routes = needs.map(m=>breakthroughSource(g,m));
+  const materials = needs.map((m,i) => {
     const ids = m.req?.anyOf || (m.req ? [m.req.id] : null);
     const key = ids?.find(id => CoreOverhaul.accessibleUnits(g, id)) || ids?.[0] ||
       (m.kind === 'building' ? next.building.anyOf[0] : m.kind === 'wealth' ? 'credits' : 'grand_warehouse');
@@ -538,8 +640,17 @@ function cultivationPanel(ui) {
       : m.kind === 'wealth' ? '宗门资产与灵石币，不扣除' : '宗门现有建筑总数';
     const name = ids ? m.label.replace(/ ×\d+$/, '') : m.kind === 'building' ? next.building.label :
       m.kind === 'wealth' ? '宗门估值' : '建筑总数';
+    const route=routes[i];
+    if (route) {
+      const label=route.name || name;
+      return `<button type="button" class="dao-need dao-seek" data-supply="${i}" aria-pressed="false"
+        title="${esc(title)} · ${esc(route.tip)}" aria-label="查看${esc(label)}来源">
+        ${icon(key)}<span>${esc(label)}</span><b>${esc(m.detail)}</b><i aria-hidden="true">›</i></button>`;
+    }
+    const station=m.kind==='building' && next.building.anyOf.includes('alchemy_stove');
+    const label=station ? (next.building.anyOf.includes('grand_warehouse')?'丹灶、丹坊或巨仓':'太极炼丹灶或天工丹坊') : name;
     return `<div class="dao-need ${m.ok ? 'met' : ''}" title="${esc(title)}">
-      ${icon(key)}<span>${esc(name)}</span><b>${esc(m.detail)}</b></div>`;
+      ${icon(key)}<span>${esc(label)}</span><b>${esc(m.detail)}</b></div>`;
   }).join('');
   const lanes = Object.entries(DISCIPLINES).map(([key, def]) => {
     const left = Math.ceil(st.pulses[key]);
@@ -573,13 +684,34 @@ function cultivationPanel(ui) {
       <div class="dao-kitchen"></div>
     </div>`;
   const preview = el.querySelector('.dao-preview');
+  const sourceBtns=el.querySelectorAll('[data-supply]');
+  const selectSource=(index)=>{
+    for (const btn of sourceBtns) btn.setAttribute('aria-pressed',String(Number(btn.dataset.supply)===index));
+  };
+  function focusSupply(index) {
+    const route=routes[index];
+    if (!route) return;
+    selectSource(index);
+    for (const btn of el.querySelectorAll('[data-step]')) btn.setAttribute('aria-pressed','false');
+    preview.innerHTML=`<b class="dao-supply-title">${esc(route.title)}</b>
+      <span class="dao-supply-tip">${esc(route.tip)}</span>
+      <div class="dao-source-links">${route.actions.map((a,i)=>`<button type="button" data-get="${i}"
+        title="${esc(ITEMS[a.item]?.name || a.text)}">${icon(a.item)}${esc(a.text)}</button>`).join('')}</div>`;
+    for (const btn of preview.querySelectorAll('[data-get]')) {
+      btn.addEventListener('click',()=>openBreakthroughSource(ui,route.actions[Number(btn.dataset.get)]));
+    }
+  }
+  for (const btn of sourceBtns) btn.addEventListener('click',()=>focusSupply(Number(btn.dataset.supply)));
   function focusRealm(index) {
+    selectSource(-1);
     const d = REALMS[index], rule = CoreOverhaul.REALM_BREAKTHROUGH_DEFS[index - 1];
     const bonus = rule?.unlockPrivilege || '引气入体，百艺皆可入道';
     preview.innerHTML = `<b>${esc(d.name)}</b><span>气血 ${d.maxHp}　灵气 ${d.maxQi}　道攻 +${d.dmgBonus}　身法 +${d.speedBonus}</span><small>${esc(bonus)}</small>`;
     for (const btn of el.querySelectorAll('[data-step]')) btn.setAttribute('aria-pressed', Number(btn.dataset.step) === index);
   }
-  focusRealm(next ? realm + 1 : realm);
+  const missing=routes.findIndex(Boolean);
+  if (missing>=0 && realm>=2) focusSupply(missing);
+  else focusRealm(next ? realm + 1 : realm);
   for (const btn of el.querySelectorAll('[data-step]')) {
     btn.addEventListener('click', () => focusRealm(Number(btn.dataset.step)));
   }

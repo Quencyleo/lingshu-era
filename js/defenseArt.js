@@ -147,6 +147,19 @@ function quarrel(s,hot){
   face(s,[25,2,36,7,36,9,28,9],p.lt,4,metal);
   s.rect(28,7,7,2,p.hi,4,metal);
 }
+// 装在胸墙的十二个箭槽，四发一组。装填量独立于朝向和击发姿势。
+function cassette(s,n) {
+  box(s,3,5,46,12,ink,1,metal,2);
+  box(s,4,4,44,10,bronze,2,metal,2);
+  s.rect(6,6,40,8,ink.dk,3,metal);
+  for(let i=0;i<12;i++){
+    const x=7+i*3+Math.floor(i/4)*2;
+    if(i===4||i===8)s.rect(x-3,5,2,10,bronze.b,4,metal);
+    s.rect(x,7,2,6,i<n?ember.b:ink.b,5,metal);
+    s.rect(x,7,2,3,i<n?gold.lt:stone.md,5,metal);
+    if(i<n)s.rect(x,7,2,1,gold.hi,5,metal);
+  }
+}
 export function registerDefenseArt(bank) {
   const b=bank?.buildings;
   if(!b||typeof document==='undefined')return;
@@ -156,6 +169,8 @@ export function registerDefenseArt(bank) {
   for(let f=0;f<4;f++)b['tesla_turret_'+f]=art(64,96,s=>thunder(s,f),'building');
   b.tesla_turret=b.tesla_turret_0;
   b.tesla_turret_idle=art(64,96,s=>thunder(s,-1),'building');
+  if(bank.props)for(let n=0;n<=12;n++)
+    bank.props['bolt_case_n'+n]=art(52,20,s=>cassette(s,n));
   if(bank.props)for(let f=1;f<=2;f++)bank.props['quarrel_'+f]=art(40,20,s=>quarrel(s,f===2));
 }
 
@@ -163,6 +178,33 @@ export function arbalestFrame(b,boosted){
   const d=Number.isInteger(b.boltFacing)?b.boltFacing&7:2;
   const age=(b.hostile?1.25:boosted?.75:.9)-(b.cd||0);
   return 'arbalest_'+d+'_'+(age<.145?1:age<.39?2:0);
+}
+// 射界用配置中的实际世界半径。瞄准时留空中心，避免遮挡地面施法标记。
+export function drawSentryRange(ctx,x,y,r,thunder,powered,preview) {
+  if(!(r>0&&Number.isFinite(x)&&Number.isFinite(y)))return;
+  const c=!powered?'#c5b5ac':thunder?'#80e5ff':'#ffd788';
+  ctx.save();
+  ctx.strokeStyle=c;
+  ctx.fillStyle=c;
+  ctx.globalAlpha=preview?.07:.035;
+  ctx.beginPath();
+  ctx.arc(x,y,r,0,2*Math.PI);
+  ctx.arc(x,y,r-14,0,2*Math.PI,true);
+  ctx.fill();
+  ctx.globalAlpha=powered?.76:.46;
+  ctx.lineWidth=1;
+  ctx.setLineDash(powered?[8,4]:[2,6]);
+  ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  for(let i=0;i<32;i++){
+    const dx=Math.cos(Math.PI*i/16),dy=Math.sin(Math.PI*i/16);
+    const inner=r-(i%4?4:10);
+    ctx.moveTo(x+dx*inner,y+dy*inner);
+    ctx.lineTo(x+dx*(r+1),y+dy*(r+1));
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 export function drawBolt(ctx,bank,pr) {
   const s=bank.props?.['quarrel_'+pr.turretBolt];
