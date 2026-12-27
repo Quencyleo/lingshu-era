@@ -1,5 +1,11 @@
+import { drawArsenalGrip, drawFieldShot } from './armoryArt.js';
+import { drawSiegeLandmarks } from './siegeView.js';
+import { drawBearing } from './fieldAtlas.js';
+import { drawBelt, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
 import { drydockSprite } from './portArt.js';
 import { treeSprite } from './landscapeArt.js';
+import { animalPose } from './wildlifeArt.js';
+import { trail } from './wildlife.js';
 // 像素风 2D 主画布渲染器 + 灵能电网连线 + 奇观胜景 + 可走入废墟 + 术法重炮特效 + 游商NPC + 顶部Boss血条 + 动态光照 + 小地图
 import { TILE_SIZE, DEFAULT_CAMERA_ZOOM, BUILDINGS, SEASONS, BEAST_SPECIES, BIOMES, EQUIPMENT, CROPS, TECHS, getBuildingFootprint } from './config.js';
 import { DIR_DX, DIR_DY, getAssemblerRecipe, isValidDrillVein } from './factory.js';
@@ -1384,7 +1390,8 @@ export class PixelRenderer {
     const beltPowerState = getPowerBranchState(game, 'belt');
     const poweredIndustry = beltPowerState.poweredIndustry;
     // v3.5.0 权威供电冻结：工业断电或低于 25% 门槛时传送带动画彻底静止（绝不断电空转！）
-    const beltFrame4 = poweredIndustry ? (Math.floor(elapsed * 8) % 4) : 0;
+    // 累计行程以格计，直段及弯轨分别按履片节距换算帧。
+    const beltDistance = poweredIndustry ? elapsed * 1.65 * beltPowerState.industryRatio : 0;
     const windFrame4 = Math.floor(elapsed * 7) % 4;
     const powerRatio = game.power?.ratio ?? 1;
     const poweredOn = powerRatio >= 0.25;
@@ -2235,6 +2242,8 @@ export class PixelRenderer {
           const centerX = px + fpW * 0.5;
           const centerY = py + fpH * 0.5;
           const footBottomY = py + fpH;
+          const workshop = isWorkshopMachine(b.id);
+          const inProduction = workshop && machineWorking(b, poweredIndustry, tile);
 
           if (isBlueprint) {
             // 门人自动施工蓝图：支持 1×1 与 2×2 / 3×2 / 3×3 真多格建筑完整占地虚影 + 蓝金虚线围栏 + 实时施工进度条
@@ -2277,42 +2286,7 @@ export class PixelRenderer {
               ctx.fillRect(Math.floor(centerX) - 2, py + 6, 3, 3);
             }
           } else if (b.id === 'belt') {
-            const d = b.dir ?? 1;
-            const beltFallbackFrame = poweredIndustry ? animFrame2 : 0;
-            const bSpr = this.sprites.buildings[`belt_${d}_${beltFrame4}`]
-              || this.sprites.buildings[`belt_${d}_${beltFallbackFrame}`];
-            if (bSpr) ctx.drawImage(bSpr, px, py, TILE_SIZE, TILE_SIZE);
-            // 传送带边缘动态发光流动方向箭头（青玉微光，一眼辨识物流走向！）
-            const dxD = DIR_DX[d] || 0;
-            const dyD = DIR_DY[d] || 0;
-            const shift = posMod(Math.floor(elapsed * 18), 10);
-            ctx.fillStyle = poweredOn ? 'rgba(56, 249, 215, 0.72)' : 'rgba(250, 204, 21, 0.45)';
-            if (dxD !== 0) {
-              const ax = px + (dxD > 0 ? (4 + shift * 2) : (26 - shift * 2));
-              ctx.fillRect(ax, py + 4, 3, 2);
-              ctx.fillRect(ax, py + 26, 3, 2);
-              ctx.fillStyle = '#ffffff';
-              ctx.fillRect(ax + (dxD > 0 ? 2 : 0), py + 4, 1, 2);
-              ctx.fillRect(ax + (dxD > 0 ? 2 : 0), py + 26, 1, 2);
-            } else {
-              const ay = py + (dyD > 0 ? (4 + shift * 2) : (26 - shift * 2));
-              ctx.fillRect(px + 4, ay, 2, 3);
-              ctx.fillRect(px + 26, ay, 2, 3);
-              ctx.fillStyle = '#ffffff';
-              ctx.fillRect(px + 4, ay + (dyD > 0 ? 2 : 0), 2, 1);
-              ctx.fillRect(px + 26, ay + (dyD > 0 ? 2 : 0), 2, 1);
-            }
-            // 实时流动的真实 16×16 像素物品图标 + 阴影
-            if (tile.beltItem) {
-              const prog = tile.beltItem.progress - 0.5;
-              const ix = Math.floor(px + 16 + dxD * prog * TILE_SIZE - 8);
-              const iy = Math.floor(py + 16 + dyD * prog * TILE_SIZE - 8);
-              ctx.fillStyle = 'rgba(0,0,0,0.42)';
-              ctx.fillRect(ix + 2, iy + 13, 12, 3);
-              const iSpr = (this.sprites.getItemSprite ? this.sprites.getItemSprite(tile.beltItem.item) : this.sprites.items[tile.beltItem.item])
-                || this.sprites.items.iron_ore;
-              if (iSpr) ctx.drawImage(iSpr, ix, iy, 16, 16);
-            }
+            drawBelt(ctx, this.sprites, world, tile, px, py, beltDistance, poweredIndustry, fetchTile);
           } else {
             // 选取多帧动画贴图
             let bSpr = null;
@@ -2335,19 +2309,8 @@ export class PixelRenderer {
             } else if (b.id === 'spirit_pillar') {
               const f = poweredOn ? animFrame4 : 0;
               bSpr = this.sprites.buildings[`spirit_pillar_${f}`] || this.sprites.buildings.spirit_pillar;
-            } else if (b.id === 'drill') {
-              const f = poweredOn ? animFrame4 : 0;
-              bSpr = this.sprites.buildings[`drill_${f}`] || this.sprites.buildings.drill;
-            } else if (b.id === 'assembler') {
-              const working = poweredOn && (b.hasMat || (b.workProgress || 0) > 0.01);
-              const f = working ? animFrame4 : 0;
-              bSpr = this.sprites.buildings[`assembler_${f}`] || this.sprites.buildings.assembler;
-            } else if (b.id === 'furnace') {
-              const working = !!(b.inputItem || (b.workProgress || 0) > 0.01);
-              const f = working ? animFrame2 : 0;
-              bSpr = this.sprites.buildings[`furnace_${f}`] || this.sprites.buildings.furnace;
-            } else if (b.id === 'splitter') {
-              bSpr = this.sprites.buildings[`splitter_${animFrame2}`] || this.sprites.buildings.splitter;
+            } else if (workshop) {
+              bSpr = machineSprite(this.sprites.buildings, b, elapsed, inProduction, lowFx);
             } else if (b.id === 'drone_hub') {
               const f = poweredOn ? animFrame2 : 0;
               bSpr = this.sprites.buildings[`drone_hub_${f}`] || this.sprites.buildings.drone_hub;
@@ -2539,8 +2502,8 @@ export class PixelRenderer {
               }
               // v2.8/v2.9 冬季屋檐微覆薄雪（篝火/熔炉/聚灵炉/地脉共鸣炉暖热不积雪，飞檐青瓦覆霜洁雅！）
               if (
-                isSnowingNow && !lowFx &&
-                b.id !== 'campfire' && b.id !== 'furnace' && b.id !== 'spirit_reactor' && b.id !== 'resonance_furnace' &&
+                isSnowingNow && !lowFx && !workshop &&
+                b.id !== 'campfire' && b.id !== 'spirit_reactor' && b.id !== 'resonance_furnace' &&
                 b.id !== 'stone_floor' && b.id !== 'auto_door' && b.id !== 'training_dummy' && b.id !== 'tomb_chest' &&
                 b.id !== 'spirit_arena' && b.id !== 'wood_fence' && b.id !== 'ranch_fence' && b.id !== 'feeding_trough' && b.id !== 'feed_trough' && b.id !== 'array_pillar'
               ) {
@@ -2884,7 +2847,7 @@ export class PixelRenderer {
             }
 
             // 篝火、灵灯、丹坊、聚灵阵柱、演武坛与主殿温润光晕（复用预烘焙柔光贴图，0 createRadialGradient！）
-            if (b.id === 'campfire' || b.id === 'lamp' || b.id === 'spirit_lamp' || b.id === 'furnace' || isPalace || b.id === 'alchemy_hall') {
+            if (b.id === 'campfire' || b.id === 'lamp' || b.id === 'spirit_lamp' || (b.id === 'furnace' && inProduction) || isPalace || b.id === 'alchemy_hall') {
               const glowR = isPalace ? (isMultiTile ? 88 : 58) : (b.id === 'alchemy_hall' ? 66 : (b.id === 'campfire' ? 48 : 42));
               const gPulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4 + tx * 0.9 + ty);
               if (!lowFx) {
@@ -2943,7 +2906,10 @@ export class PixelRenderer {
 
             // 自动化机器输出方向小箭头 + 状态LED + 像素工作进度条
             if (bDef?.isMachine) {
-              if (b.id !== 'collector') {
+              // 机身已有出口、压力表和作业灯。检视时再展开配方和准确进度。
+              const inspect = !workshop || game.controlMode === 'colony' || !!game.buildSelection
+                || game.colonyHud?.state?.selectedEntity?.ref === b || (game.hoverTile?.tx === tx && game.hoverTile?.ty === ty);
+              if (b.id !== 'collector' && !workshop) {
                 const d = b.dir ?? 1;
                 const ax = px + 14 + DIR_DX[d] * 11;
                 const ay = py + 14 + DIR_DY[d] * 11;
@@ -2954,10 +2920,10 @@ export class PixelRenderer {
               }
 
               // 右上角工厂诊断徽标（b.opStatus: no_power / no_ore / jammed）优先显示，正常态保留精巧绿灯
-              const opSt = b.opStatus || (bDef.powerUse && !poweredOn ? 'no_power' : null);
+              const opSt = workshop && !poweredIndustry ? 'no_power' : b.opStatus || (!workshop && bDef.powerUse && !poweredOn ? 'no_power' : null);
               if (opSt === 'no_power' || opSt === 'no_ore' || opSt === 'jammed') {
                 this._drawMachineDiagBadge(ctx, px + TILE_SIZE - 11, py + 1, opSt, animFrame2, elapsed);
-              } else if (bDef.powerUse) {
+              } else if (bDef.powerUse && !workshop) {
                 const ledCol = poweredOn ? '#4ade80' : (animFrame2 === 0 ? '#ef4444' : '#7f1d1d');
                 ctx.fillStyle = '#090e16';
                 ctx.fillRect(px + TILE_SIZE - 7, py + 2, 5, 5);
@@ -2966,7 +2932,7 @@ export class PixelRenderer {
               }
 
               // 装配机角落配方产出小图标（动态对接 factory.js 全部配方含军备与破城套件）
-              if (b.id === 'assembler') {
+              if (inspect && b.id === 'assembler') {
                 const rec = typeof getAssemblerRecipe === 'function' ? getAssemblerRecipe(b.recipeIdx || 0) : null;
                 const recItem = rec?.outItem || 'ammo';
                 const rIcon = this.sprites.items[recItem];
@@ -2978,7 +2944,7 @@ export class PixelRenderer {
               }
 
               // 清晰像素进度条 (支持 factory.js 写入的 workProgress，也自动兼容 timer 回退)
-              const prog = this._getMachineProgress(b);
+              const prog = inspect ? this._getMachineProgress(b) : 0;
               if (prog > 0.02) {
                 const isResOverclock = b.mode === 'overclock' || !!b.overclocked || b.furnaceMode === 'overclock';
                 const barCol = b.id === 'furnace' ? '#f97316'
@@ -3010,7 +2976,7 @@ export class PixelRenderer {
 
             // 收集光源（含太初大殿、天工丹坊、演武聚灵坛、聚灵阵柱与弟子居的光晕）
             if (bDef?.light) {
-              const isLit = !bDef.powerUse || poweredOn;
+              const isLit = b.id === 'furnace' ? inProduction : (!bDef.powerUse || poweredOn);
               if (isLit) {
                 lightSources.push({
                   x: centerX,
@@ -3137,6 +3103,8 @@ export class PixelRenderer {
     // 1.565 v3.8.0 选中宗门畜牧牌（pen_marker）时，在地面绘制淡淡哑光古铜金闭合牧场边界高亮
     if (game.activeLayer === 'surface') {
       this._renderSelectedPenOverlay(ctx, game, world, elapsed);
+    } else if (world?.operation && game.activeLayer === 'siege') {
+      drawSiegeLandmarks(ctx, game, world, this.sprites, elapsed);
     }
 
     // 1.57 v3.0 真多格分阶段巨构奇观（3×3 / 5×3）+ 3×3 星舰坠骸 + 周天护界星穹光幕 + 破穹运载火箭升空！
@@ -3191,6 +3159,26 @@ export class PixelRenderer {
 
     // 2. 实体按 Y 轴排序渲染（主角、门人、青云游商NPC、山海灵兽、敌人与Boss）
     const drawables = [];
+    // 兽踪只给大致方位。步印随目标实时变化，靠近后收束，避免遮挡捕捉动作。
+    drawBearing(ctx, game);
+    const trackId = game.ui?._trackedSpecies;
+    const paw = this.sprites.items?.trail_print;
+    if (p && paw && trackId && game.activeLayer === 'surface') {
+      const guide = trail(game, trackId);
+      if (guide?.target && guide.distance > 2) {
+        const a = Math.round(guide.angle * 8 / Math.PI) * Math.PI / 8;
+        const extent = Math.min(4, Math.floor((guide.distance * TILE_SIZE - 26) / 22));
+        ctx.save();
+        ctx.translate(Math.round(p.x), Math.round(p.y));
+        ctx.rotate(a + Math.PI / 2);
+        for (let i = 0; i < extent; i++) {
+          const sx = (i % 2 ? 4 : -4);
+          ctx.globalAlpha = .62 + .25 * Math.cos((game.simElapsed ?? elapsed) * 4 - i * 1.4);
+          ctx.drawImage(paw, sx-7, -47 - i*22, 14, 14);
+        }
+        ctx.restore();
+      }
+    }
 
     // 门人（预计算选中数与鼠标悬停单位，攻城防文字扎堆重叠！）
     const livingDisciples = [];
@@ -3232,7 +3220,7 @@ export class PixelRenderer {
         if (!npc || !Number.isFinite(npc.x) || !Number.isFinite(npc.y)) continue;
         drawables.push({
           y: npc.y, kind: 'merchant',
-          obj: { x: npc.x, y: npc.y, name: npc.name || '镇民', spriteKey: npc.spriteKey, isLeader: npc.isLeader, isGuard: npc.isGuard },
+          obj: npc, // 保留同名居民各自的外貌、朝向与出手姿势。
         });
         if (npc.isLeader) lightSources.push({ x: npc.x, y: npc.y - 6, r: 78, color: 'rgba(233,196,106,0.20)' });
       }
@@ -3291,7 +3279,8 @@ export class PixelRenderer {
       else if (item.kind === 'disciple') this._drawDisciple(ctx, game, item.obj, elapsed, dt, discipleUiCtx);
       else if (item.kind === 'merchant') this._drawMerchant(ctx, game, item.obj, elapsed, dt);
       else if (item.kind === 'beast') this._drawBeast(ctx, game, item.obj, elapsed, dt);
-      else if (item.kind === 'enemy') this._drawEnemy(ctx, item.obj, elapsed, dt, world);
+      else if (item.kind === 'enemy') this._drawEnemy(ctx, item.obj, elapsed, dt, world,
+        game.multiplayer?.connected && !game.multiplayer.isHost ? item.obj._netHints : null);
     }
 
     // 2.2 v3.3.1 封闭房间/牧场 & 四角聚灵大阵悬停/身处名牌（渲染在建筑与实体之上，永不被屋檐遮挡！）
@@ -5624,9 +5613,9 @@ export class PixelRenderer {
     // 坐骑精灵 (32×32 HD -> 34×34)
     const hoverY = isFlyingMount ? Math.sin(elapsed * 5.5) * 3.5 : 0;
     if (mount) {
-      const mSpr = this.sprites.units[mount.speciesId];
+      const mSpr = animalPose(mount, game.simElapsed ?? elapsed, p) || this.sprites.units[mount.speciesId];
       if (mSpr) {
-        ctx.drawImage(mSpr, Math.floor(p.x - 17), Math.floor(p.y - 18 + hoverY), 34, 34);
+        ctx.drawImage(mSpr, Math.floor(p.x - 20), Math.floor(p.y - 22 + hoverY), 40, 40);
       }
     }
 
@@ -6057,6 +6046,10 @@ export class PixelRenderer {
     ctx.save();
     ctx.translate(Math.round((p.x + leanX + anchorDx) * 2) * 0.5, Math.round((p.y + offsetY + anchorDy) * 2) * 0.5);
 
+    if (drawArsenalGrip(ctx, this.sprites, wDef, ang, atkRatio, p.comboCount || 0, elapsed)) {
+      ctx.restore();
+      return;
+    }
     if (wDef.type === 'melee') {
       // 近战挥剑三段交替重心斩（正手下劈 / 反手上撩 / 180° 鎏金青冥破空重斩）+ 武器弧光拖尾！
       const comboIdx = p.comboCount || 0;
@@ -6632,7 +6625,7 @@ export class PixelRenderer {
   // ===== 青云游商 & 聚落差异化 NPC 渲染 =====
   _drawMerchant(ctx, game, m, elapsed, dt = 0.016) {
     this._drawPixelShadow(ctx, m.x, m.y + 11, 20, 6);
-    const bob = Math.sin(elapsed * 4 + m.x * 0.03) * 1.2;
+    const bob = m.townId ? 0 : Math.sin(elapsed * 4 + m.x * 0.03) * 0.5;
     const mRig = CombatAnim.stepAndSampleRig(m, dt, this._animFrameToken || elapsed);
     const mDir = (mRig.active && mRig.facingDir)
       ? mRig.facingDir
@@ -6641,7 +6634,7 @@ export class PixelRenderer {
         'south'
       ));
     const mMoving = Math.hypot(m.vx || 0, m.vy || 0) > 3;
-    const mWalkF = mMoving ? (Math.floor(elapsed * 8.5 + m.x * 0.05) & 3) : 0;
+    const mWalkF = mMoving ? (Math.floor(elapsed * 8.5 + (m.walkPhase || 0) * 4) & 3) : 0;
     const charMerchSpr = CharAppearance.getCharacterMapSprite(m, mWalkF, { dir: mDir });
     const dirMerchSpr = !charMerchSpr ? this.sprites.getDirectionalUnitSprite?.(m.spriteKey || 'merchant', mDir) : null;
     const spr = charMerchSpr
@@ -6726,7 +6719,8 @@ export class PixelRenderer {
     const sp = BEAST_SPECIES[spKey];
     const isFlying = !!(sp && sp.flying);
     const isJuvenile = b.ageStage === 'juvenile';
-    const drawSz = isJuvenile ? Math.round(34 * 0.68) : 34;
+    const natural = sp?.penAnimal ? (['spirit_chicken','spirit_duck','wild_rabbit'].includes(spKey) ? 28 : 36) : 40;
+    const drawSz = isJuvenile ? Math.round(natural * 0.68) : natural;
     const halfSz = Math.round(drawSz * 0.5);
     const isKnockedOut = !b.tamed && !!b.knockedOut;
     const torporVal = Number.isFinite(b.torpor) ? b.torpor : 0;
@@ -6754,9 +6748,8 @@ export class PixelRenderer {
     }
     const bondFlashSec = Math.max(b._renderBondFlash || 0, b.tameFlashTimer || 0, b.bondFlash || 0);
 
-    const hover = isKnockedOut
-      ? 2
-      : (isFlying ? Math.sin(elapsed * 5 + b.x * 0.04) * 4 - 4 : Math.sin(elapsed * 3.5 + b.y * 0.05) * 1);
+    const clock = game.simElapsed ?? elapsed;
+    const hover = isKnockedOut ? 2 : isFlying ? Math.sin(clock * 5 + b.x * .04) * 4 - 4 : 0;
 
     const shW = Math.round((isKnockedOut ? 26 : (isFlying ? 18 : 24)) * (isJuvenile ? 0.68 : 1));
     const shH = Math.max(4, Math.round((isKnockedOut ? 7 : 6) * (isJuvenile ? 0.72 : 1)));
@@ -6856,38 +6849,12 @@ export class PixelRenderer {
       ctx.restore();
     }
 
-    // 4) 灵兽/畜牧动物主体像素精灵（优先读取 sprites.beasts，兼容 sprites.units；幼崽 0.68× 落地缩放！）
-    const spr = this.sprites.beasts?.[spKey] || this.sprites.units?.[spKey] || this.sprites.units.spirit_stag;
-    const faceLeft = (b.vx || 0) < -4;
+    const spr = animalPose(b, clock) || this.sprites.beasts?.[spKey] || this.sprites.units?.[spKey] || this.sprites.units.spirit_stag;
     const footAnchorY = Math.floor(b.y + 14 + hover);
-    if (isKnockedOut) {
-      const breath = Math.sin(elapsed * 2.4 + b.x * 0.03) * 0.04;
-      const koY = -Math.round(drawSz * 0.76);
-      ctx.save();
-      ctx.translate(Math.floor(b.x), Math.floor(b.y + 8));
-      ctx.rotate(faceLeft ? -1.18 : 1.18);
-      ctx.scale((faceLeft ? -1 : 1) * (1 + breath), 1 - breath);
-      ctx.drawImage(spr, -halfSz, koY, drawSz, drawSz);
-      if (hitF > 0) {
-        this._drawHitFlashSprite(ctx, spr, -halfSz, koY, drawSz, drawSz, '#ffffff', hitF * 0.78);
-      }
-      ctx.restore();
-    } else if (faceLeft || hitF > 0 || eatTimer > 0) {
-      const eatDip = eatTimer > 0 ? Math.sin(elapsed * 12) * 0.08 : 0;
-      ctx.save();
-      ctx.translate(Math.floor(b.x), footAnchorY);
-      ctx.scale((faceLeft ? -1 : 1) * (1 + hitF * 0.15), 1 - hitF * 0.12 - Math.abs(eatDip) * 0.4);
-      if (eatDip !== 0) ctx.rotate(eatDip);
-      ctx.drawImage(spr, -halfSz, -drawSz, drawSz, drawSz);
-      if (hitF > 0) {
-        this._drawHitFlashSprite(ctx, spr, -halfSz, -drawSz, drawSz, drawSz, '#ffffff', hitF * 0.78);
-      }
-      ctx.restore();
-    } else {
-      ctx.drawImage(spr, Math.floor(b.x - halfSz), footAnchorY - drawSz, drawSz, drawSz);
-    }
+    const sx = Math.floor(b.x - halfSz), sy = footAnchorY - drawSz;
+    ctx.drawImage(spr, sx, sy, drawSz, drawSz);
+    if (hitF > 0) this._drawHitFlashSprite(ctx, spr, sx, sy, drawSz, drawSz, '#ffffff', hitF * .78);
 
-    // 4.5) 标记狩猎的野生动物：头顶克制朱红矢量准星徽标（纯 Canvas 矢量，0 系统 Emoji）
     if (isMarkedHunt) {
       const hx = Math.floor(b.x);
       const hy = Math.floor(footAnchorY - drawSz - 8 + Math.sin(elapsed * 4.2 + b.x * 0.04) * 1.1);
@@ -6993,7 +6960,7 @@ export class PixelRenderer {
     if (!b.tamed && eatTimer > 0 && !lowFx) {
       for (let k = 0; k < 3; k++) {
         const ep = (elapsed * 1.4 + k * 0.33) % 1;
-        const ex = Math.floor(b.x + (faceLeft ? -10 : 10) + Math.sin(elapsed * 5 + k * 2) * 5);
+        const ex = Math.floor(b.x + (b.vx < 0 ? -10 : 10) + Math.sin(elapsed * 5 + k * 2) * 5);
         const ey = Math.floor(b.y - 6 - ep * 18);
         ctx.fillStyle = k === 1 ? '#fde047' : '#86efac';
         ctx.fillRect(ex, ey, 2, 2);
@@ -7062,7 +7029,7 @@ export class PixelRenderer {
   }
 
   // ===== 敌人与 Boss 渲染 (v3.1 支持 hitFlash + hitFlashTimer 纯白受击闪光与十字打击星芒！) =====
-  _drawEnemy(ctx, en, elapsed, dt = 0.016, world = null) {
+  _drawEnemy(ctx, en, elapsed, dt = 0.016, world = null, netHints = null) {
     if (en.hitFlash > 0) en.hitFlash = Math.max(0, en.hitFlash - dt);
     if (en.hitFlashTimer > 0) en.hitFlashTimer = Math.max(0, en.hitFlashTimer - dt);
     const rawHit = Math.max(en.hitFlash || 0, en.hitFlashTimer || 0);
@@ -7084,13 +7051,26 @@ export class PixelRenderer {
     const isTactical32 = !isBoss && !isGuardian && spr && spr.width >= 32;
     const isSplitMini = !!(en.isSplitChild || en.isMini || en.splitChild);
     const isColossal = !!(en.isColossalTitan || (typeof en.typeId === 'string' && en.typeId.startsWith('titan_')));
-    if (isColossal) {
-      const tFrame = Math.floor(elapsed * 2.6) % 2;
+    if (en._burrowed || netHints?.burrowed) {
+      this._drawPixelShadow(ctx, en.x, en.y + 1, 19, 5);
+      return;
+    }
+    if (!(siegeTheme && en.typeId === 'boss_lord')) {
+      const running = Math.abs(en.vx || 0) + Math.abs(en.vy || 0) > 8;
+      const pace = isColossal ? 2.6 : running ? 7 : 1.7;
+      const tFrame = en._tell || netHints?.parts?.some(part=>part.timer>0) || en.stunTimer > 0 ? 1 : Math.floor(elapsed * pace + (en.spawnX || 0) * 0.02) % 2;
       const animSpr = this.sprites.units[`${en.typeId}_${tFrame}`];
       if (animSpr) spr = animSpr;
     }
     const dw = isColossal ? (en.sizePx || 144) : isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 26;
     const dh = isColossal ? (en.sizePx || 144) : isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 34;
+    const embedded = Math.max(netHints?.pins || 0, en.pinTimer > 0 ? en.embeddedPins || 0 : 0);
+    if (embedded > 0) {
+      const pin = this.sprites.items?.needle_thrower;
+      if (pin) for (let i = 0; i < embedded; i++) {
+        ctx.drawImage(pin, en.x + dw * 0.3, en.y - dh * 0.57 - i * 8, 12, 12);
+      }
+    }
     const drawY = Math.floor(en.y - (isColossal ? Math.round(dh * 0.66) : isGuardian ? 38 : isBoss ? 34 : isSplitMini ? 16 : 24));
     const isPhase2 = (isBoss || isGuardian) && (en.enraged || en.phase >= 2 || en.hp <= en.maxHp * 0.5);
     const bob = Math.sin(elapsed * ((isBoss || isGuardian) ? 4.2 : 7) + en.x * 0.05) * ((isBoss || isGuardian) ? 2 : 1.2);
@@ -7434,7 +7414,7 @@ export class PixelRenderer {
     const isFrozen = !!(en.frozen || (en.frozenTimer || 0) > 0 || ((en.slowTimer || 0) > 0 && (en.stunTimer || 0) > 0));
     const isSlowed = (en.slowTimer || 0) > 0;
     const isShredded = (en.shredTimer || 0) > 0;
-    const isReflect = !!(en.shieldUp || (en.shieldReflectTimer || 0) > 0);
+    const isReflect = !!(netHints?.shield || en.shieldUp || (en.shieldReflectTimer || 0) > 0);
     const hasShieldHp = (en.shieldHp || 0) > 0;
 
     if (isBurning) {
@@ -7898,6 +7878,7 @@ export class PixelRenderer {
   // ===== 弹道、剑气、闪电、冲击波、粒子与飘字 =====
   _renderProjectilesAndEffects(ctx, game, elapsed) {
     for (const pr of (game.projectiles || [])) {
+      if (drawFieldShot(ctx, this.sprites, pr, elapsed)) continue;
       ctx.fillStyle = pr.color || '#facc15';
       if (pr.kind === 'sword') {
         ctx.save();
@@ -9740,6 +9721,8 @@ export class PixelRenderer {
     for (const b of (game.beasts || [])) {
       if (b.hp <= 0) continue;
       if (game.activeLayer !== 'surface' && !b.tamed) continue;
+      if (!b.tamed && Math.hypot(b.x - game.player.x, b.y - game.player.y) >
+          TILE_SIZE * (b.speciesId === game.ui?._trackedSpecies ? 16 : 9)) continue;
       const mx = Math.floor(toMx(b.x / TILE_SIZE));
       const my = Math.floor(toMy(b.y / TILE_SIZE));
       if (!inMini(mx, my)) continue;
@@ -13822,7 +13805,9 @@ export class PixelRenderer {
       // 16×16 ~ 18×18 真实像素战利品/伐木原木图标 + 接地轮廓与稀有度微光（伐木/矿石掉落清晰停留可见！）
       const itemKey = dr.itemId || dr.item || dr.key || 'spirit_stone';
       const isCarcassDrop = Boolean(dr.isCarcass || String(itemKey).startsWith('carcass_'));
-      const iconSz = isCarcassDrop ? 20 : (dr.fromHarvest ? 18 : 16);
+      const spr = this.sprites.getItemSprite ? this.sprites.getItemSprite(itemKey) : this.sprites.items?.[itemKey];
+      const loose = spr?.isHarvestIcon === true;
+      const iconSz = isCarcassDrop || loose ? 20 : (dr.fromHarvest ? 18 : 16);
       const halfSz = iconSz >> 1;
       if (dr.fromHarvest && !isMag && z <= 0.5) {
         const ringAlpha = 0.24 + 0.12 * Math.sin(elapsed * 4.2 + i);
@@ -13832,9 +13817,11 @@ export class PixelRenderer {
         ctx.ellipse(ix, dr.y + 3, 9, 4, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.fillStyle = isCarcassDrop ? 'rgba(200, 164, 100, 0.24)' : (dr.fromHarvest ? 'rgba(18, 22, 28, 0.28)' : `rgba(${st.rgb}, 0.32)`);
-      ctx.fillRect(ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
-      const spr = this.sprites.getItemSprite ? this.sprites.getItemSprite(itemKey) : this.sprites.items?.[itemKey];
+      // 新收获物已有选择性描边，保留落地投影与光柱，让实际轮廓透出。
+      if (!loose) {
+        ctx.fillStyle = isCarcassDrop ? 'rgba(200, 164, 100, 0.24)' : (dr.fromHarvest ? 'rgba(18, 22, 28, 0.28)' : `rgba(${st.rgb}, 0.32)`);
+        ctx.fillRect(ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
+      }
       if (spr) {
         ctx.drawImage(spr, ix - halfSz, iy - iconSz + 2, iconSz, iconSz);
       } else {

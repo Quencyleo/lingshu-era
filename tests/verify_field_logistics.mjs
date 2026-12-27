@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { TILE_SIZE } from '../js/config.js';
+import { TILE_SIZE, CROPS } from '../js/config.js';
 import * as Core from '../js/coreOverhaul.js';
+import { guardProbeSite } from '../js/raidDirector.js';
+import { getNetCommand } from '../js/coreRegistry.js';
 import * as Entities from '../js/entities.js';
 import * as Factory from '../js/factory.js';
 import * as World from '../js/world.js';
@@ -157,4 +159,87 @@ function ground(g, id, layer = 'surface') {
   assert.equal(g.inv.iron, 7);
   assert.equal(t.building.production.readyOutput, null);
   console.log('[PASS] Two belts share one free slot, machine splits a batch and resumes without loss');
+}
+
+{
+  const g = fixture(), w = g.worlds.surface;
+  g.day = 7;
+  g.seasonIdx = 0;
+  const t = World.getTile(w, w.spawnX + 1, w.spawnY, true);
+  const max = CROPS.rice.growTime;
+  Object.assign(t, { resource: null, building: null, tilled: true, rowId: t.y, moisture: .85, lastMoisture: .85,
+    watered: true, draining: false, cycleId: 1, soilQuality: 'normal',
+    crop: { id: 'rice', growth: max, maxGrowth: max, cycleId: 1, stage: 'ripe', dryStress: 0, excessWet: 0, quality: 'gold' } });
+  World.syncCropIndexForTile(w, t);
+  assert.ok(Entities.harvestCropTile(g,t));
+  assert.equal(Entities.harvestCropTile(g,t),false);
+  assert.equal(g.inv.rice || 0,0);
+  assert.equal(g.lootDrops.length,1);
+  const qty = g.lootDrops[0].qty;
+  assert.equal(g.lootDrops[0].harvest.quality,'gold');
+  const roundtrip = JSON.parse(JSON.stringify(serializeExtensions(g)));
+  hydrateExtensions(g, roundtrip);
+  const drop = g.lootDrops[0];
+  assert.equal(drop.harvest.harvestedDay,7);
+  assert.equal(drop.harvest.quality,'gold');
+  g.day++;
+  drop.age = 2;
+  quickStackNearbyLoot(g);
+  assert.equal(g.inv.rice,qty);
+  const stocks = g.farmEconomy.ledger.filter(b => b.itemId === 'rice');
+  assert.deepEqual(stocks.map(b => [b.source,b.quality,b.quantity,b.harvestedDay]),[['farm','gold',qty,7]]);
+  quickStackNearbyLoot(g);
+  assert.equal(g.inv.rice,qty);
+  assert.equal(g.coreOverhaul.pocket.rice,qty);
+  console.log('[PASS] Harvest stays physical through saving, quality and date survive pickup on a later day');
+}
+
+{
+  const g = fixture();
+  const c = { id: 'box', x: g.player.x + 22, y: g.player.y, hp: 36, opened: false };
+  g.starterCrates = [c];
+  assert.equal(Entities.trySalvage(g, c, 'hit').opened, false);
+  assert.equal(Entities.trySalvage(g, c, 'hit').opened, true);
+  assert.equal(Entities.trySalvage(g, c, 'open').ok, false);
+  assert.deepEqual(Object.fromEntries(g.lootDrops.map(d => [d.itemId,d.qty])), { leather:8, wood:10, iron:2, spirit_stone:2 });
+  assert.equal(g.vehicles,undefined);
+  assert.equal(g.ownedWeapons,undefined);
+  assert.equal(g.inv.leather || 0,0);
+  const remote = { ...c, id:'remote', opened:false, hp:36 };
+  g.starterCrates = [remote];
+  g.multiplayer = { connected:true, isHost:false };
+  assert.equal(Entities.openStarterSupplyCrate(g, remote).reason, 'host_only');
+  g.multiplayer = { connected:true, isHost:true, remotePlayersById:{ p2:{x:0,y:0,layer:'surface'} } };
+  const claim = () => getNetCommand('field:salvage').executeHost(g, {id:'remote', action:'open'}, {isRemoteGuest:true,actorId:'p2'});
+  assert.equal(claim().ok,false);
+  g.multiplayer.remotePlayersById.p2.x = c.x;
+  g.multiplayer.remotePlayersById.p2.y = c.y;
+  assert.equal(claim().grantedBatches.length,4);
+  assert.equal(claim().ok,false);
+  assert.equal(g.lootDrops.length,4);
+  assert.equal(g.inv.leather || 0,0);
+  console.log('[PASS] Salvage makes one material choice possible, host and guest never double claim');
+}
+
+{
+  const g = fixture();
+  const site = { x: g.player.x + 21*TILE_SIZE, y: g.player.y };
+  const guard = { id: 'guard', hp: 88, aggro:true, waveTag:'probe', ...site };
+  g.raidDirector = {activeOffworld:{actId:'act1_alien_probe',tag:'probe',status:'active',probeSite:site}};
+  let move = null;
+  const tick = () => guardProbeSite(g,guard,.1,(w,e,x,y)=>{move = [x,y]});
+  assert.equal(tick(),true);
+  assert.equal(guard.aggro,false);
+  assert.ok(move.every(Number.isFinite));
+  g.disciples.push({...site,drafted:false,hp:20});
+  assert.equal(tick(),true);
+  g.disciples[0].drafted=true;
+  assert.equal(tick(),false);
+  assert.equal(guard.aggro,true);
+  guard.x=g.player.x;
+  assert.equal(tick(),true);
+  assert.ok(move[0]>0);
+  g.player.x=guard.x=site.x;
+  assert.equal(tick(),false);
+  console.log('[PASS] Probe sentinels patrol, fight deliberate encounters and turn back outside the perimeter');
 }

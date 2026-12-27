@@ -1736,7 +1736,7 @@ export function quickStackNearbyLoot(game) {
       if (drop.layer && drop.layer !== layer) continue;
       if (!Object.hasOwn(ITEMS, drop.itemId) || !Number.isSafeInteger(drop.qty) || drop.qty <= 0) continue;
       if ((drop.age || 0) < (drop.pickupDelay || 0) || !(Math.hypot(drop.x - game.player.x, drop.y - game.player.y) <= 5 * TILE_SIZE)) continue;
-      const qty = receiveToPocket(game, drop.itemId, drop.qty).acceptedQty;
+      const qty = receiveToPocket(game, drop.itemId, drop.qty, drop).acceptedQty;
       if (!qty) continue;
       drop.qty -= qty;
       if (!drop.qty) drop.collected = true;

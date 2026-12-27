@@ -175,7 +175,7 @@ export const ACHIEVEMENTS = [
   {
     id: 'ACH_FIRST_FIELD', name: '初辟灵田', chapter: 1, tier: 'bronze', glyph: 'sprout',
     pal: { a: '#7bd88f', b: '#8a5a32', c: '#5a3a1e' },
-    desc: '在荒原上亲手播下 3 垄灵田种子。', title: '拓荒者',
+    desc: '全宗在田间播下 3 垄种子。', title: '拓荒者',
     lore: '第一粒灵种入土的那一刻，荒原便不再只是荒原。',
     reward: { credits: 30 },
     check: (g) => ({ cur: _n(g.stats?.cropsPlanted), target: 3 }),
@@ -249,10 +249,10 @@ export const ACHIEVEMENTS = [
   {
     id: 'ACH_DISCIPLES', name: '开宗收徒', chapter: 3, tier: 'silver', glyph: 'people',
     pal: { a: '#f2c94c', b: '#5fd3b0', c: '#fff' },
-    desc: '宗门门人达到 3 位。', title: '开山祖师',
+    desc: '招收新门人，使宗门人数超过开山时并至少有 3 名门人。', title: '开山祖师',
     lore: '有人循着篝火而来，称你一声「掌门」。',
     reward: { credits: 120 },
-    check: (g) => ({ cur: (g.disciples || []).filter(_alive).length, target: 3 }),
+    check: (g) => ({ cur: (g.disciples || []).filter(_alive).length, target: Math.max(3, _n(g.stats?.initialRosterCount) + 1) }),
   },
   {
     id: 'ACH_THRONE', name: '太初登座', chapter: 3, tier: 'gold', glyph: 'palace',
@@ -850,7 +850,7 @@ function _scan(g, force = false) {
       for (const t of row) {
         if (!t) continue;
         const b = t.building;
-        if (b && !b.blueprint) {
+        if (b?.playerBuilt && !b.blueprint && !b.hostile && !b.ancient) {
           if (b.id === 'campfire' || b.id === 'spirit_lamp') c.lights++;
           else if (b.id === 'sect_palace') c.palace = true;
           else if (b.id === 'pass_gatehouse') c.passGatehouses++;

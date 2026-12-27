@@ -2654,6 +2654,51 @@ function getLayerAnchors(game, layer) {
   return anchors;
 }
 
+// enemy_sync 前 11 位沿用原协议。仅有动作时追加短数字数组，最多两段预警。
+// 客机只绘制提示，不把房主动作写入本地招式状态机、伤害队列或存档。
+const WARNING_SHAPES = ['circle','cone','rail','ring'];
+const WARNING_STRIDE = 10;
+function packEnemyHints(en) {
+  const pins=en.pinTimer>0 ? Math.min(2,en.embeddedPins||0) : 0;
+  const flags=(en._burrowed?1:0) | (en.shieldUp?2:0) | (pins<<2);
+  const phase=en.bossPattern;
+  if (!flags && !en._tell && !phase?.telegraph && !phase?.echoSlam?.telegraph) return null;
+  const values=[flags];
+  const add=(part,timer)=>{
+    if (!(timer>0) || !part || values.length>WARNING_STRIDE+1) return;
+    const shape=WARNING_SHAPES.indexOf(part.shape);
+    if (shape<0 || !Number.isFinite(part.x) || !Number.isFinite(part.y)) return;
+    values.push(shape,Math.round(part.x),Math.round(part.y),
+      Math.round(part.radius || part.range || part.length || 0),Math.round(part.width || part.innerRadius || 0),
+      Math.round((part.angle||0)*1000),Math.round((part.halfAngle||0)*1000),
+      Math.ceil(timer*100),Math.ceil((part.maxTimer||timer)*100),part.element==='ice'?1:0);
+  };
+  if (en.aggro && !(en.stunTimer>0) && Array.isArray(en._tell?.parts)) {
+    for (const part of en._tell.parts) add(part,en._tell.timer);
+  }
+  add(phase?.telegraph,phase?.telegraph?.timer);
+  add(phase?.echoSlam?.telegraph,phase?.echoSlam?.timer);
+  return flags || values.length>1 ? values : null;
+}
+
+function readEnemyHints(values,layer) {
+  if (!Array.isArray(values) || values.length>1+2*WARNING_STRIDE ||
+      (values.length-1)%WARNING_STRIDE!==0 || !values.every(Number.isSafeInteger)) return null;
+  const flags=values[0];
+  if (flags<0 || flags>11) return null;
+  const parts=[];
+  for(let i=1;i<values.length;i+=WARNING_STRIDE) {
+    const [kind,x,y,size,width,bearing,arc,time,total,ice]=values.slice(i,i+WARNING_STRIDE);
+    const shape=WARNING_SHAPES[kind];
+    if(!shape || size<1 || size>1024 || width<0 || width>512 || Math.abs(bearing)>6300 ||
+       arc<0 || arc>3142 || time<1 || time>total || total>500 || Math.abs(x)>1e7 || Math.abs(y)>1e7) continue;
+    parts.push({shape,x,y,radius:size,length:size,range:size,width,innerRadius:width,
+      angle:bearing/1000,halfAngle:arc/1000,element:ice?'ice':'fire',layer,
+      timer:time/100,maxTimer:total/100,visualOnly:true,isWarningOnly:true,dmg:0});
+  }
+  return {burrowed:!!(flags&1),shield:!!(flags&2),pins:flags>>2,parts,age:0};
+}
+
 export function buildEnemySyncPayload(game, opts = {}) {
   const st = ensureNetAuthorityState(game);
   const layersToSync = collectOccupiedEnemyLayers(game, opts?.layers);
@@ -2708,6 +2753,8 @@ export function buildEnemySyncPayload(game, opts = {}) {
         isBoss ? 1 : 0,
         cleanText(e.name || '', '', 32),
       ]);
+      const hints=packEnemyHints(e);
+      if (hints) packed[packed.length-1].push(hints);
     }
     layers[layer] = packed;
   }
@@ -2804,6 +2851,7 @@ export function applyGuestEnemySync(game, msgOrPayload) {
 
       en._netSynced = true;
       en._netLastSyncAt = Date.now();
+      en._netHints = readEnemyHints(row[11],layer);
       en._netTargetX = x;
       en._netTargetY = y;
       if (Math.hypot((Number(en.x) || 0) - x, (Number(en.y) || 0) - y) > 260) {
@@ -2847,6 +2895,12 @@ export function tickGuestEnemyInterpolation(game, dt) {
     for (let i = 0; i < list.length; i++) {
       const en = list[i];
       if (!en || !Number.isFinite(en._netTargetX) || !Number.isFinite(en._netTargetY)) continue;
+      if (en._netHints) {
+        const hints=en._netHints;
+        for (const part of hints.parts) part.timer=Math.max(0,part.timer-step);
+        hints.age += step;
+        if (hints.age>0.8 && !hints.parts.some(part=>part.timer>0)) en._netHints=null;
+      }
       en.x = (Number(en.x) || 0) + (en._netTargetX - (Number(en.x) || 0)) * alpha;
       en.y = (Number(en.y) || 0) + (en._netTargetY - (Number(en.y) || 0)) * alpha;
       if (Math.abs(Number(en.vx) || 0) > 1 || Math.abs(Number(en.vy) || 0) > 1) {

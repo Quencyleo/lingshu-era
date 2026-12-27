@@ -1,7 +1,10 @@
 import { registerCommandArt } from './insigniaArt.js';
+import { registerSiegeArt } from './siegeArt.js';
 import { registerOrbitArt } from './orbitArt.js';
 import { registerPortArt } from './portArt.js';
 import { registerLandscapeArt } from './landscapeArt.js';
+import { registerWildlifeArt } from './wildlifeArt.js';
+import { registerProduceArt } from './produceArt.js';
 // 《灵枢纪元》v6.0.0 Milestone 2B —— 2x 高密像素（64×64 ~ 128×152）2.5D 立体建筑、动态自动化、分层林木与植物级作物引擎
 // 彻底终结“格子上贴张纸”与放大模糊感：
 //   · 所有立式机械与房屋采用 64×88 / 64×96 / 128×152 离屏高密画布，带 drawW / drawH 向上自然探出格子顶部 12~18px！
@@ -382,6 +385,7 @@ export function registerHdSprites(bank) {
   registerPortArt(bank);
   registerOrbitArt(bank);
   registerCommandArt(bank);
+  registerSiegeArt(bank);
 
   bank.buildings.alchemy_stove = makeHdCanvas(64, 88, 32, 44, (ctx) => {
     drawPlinth64(ctx, 70, 50, 14);
@@ -1141,226 +1145,9 @@ export function registerHdSprites(bank) {
   }
 
   // -------------------------------------------------------------------------
-  // 5D) 2× HD 山海灵兽与荒野畜牧群像 (64×64 -> 32×32，写入 units + beasts)
-  // -------------------------------------------------------------------------
-  if (bank.units) {
-    if (!bank.beasts) bank.beasts = {};
-    const setHdBeast = (id, drawFn) => {
-      const c = makeHdCanvas(64, 64, 32, 32, drawFn);
-      bank.units[id] = c;
-      bank.beasts[id] = c;
-    };
+  registerWildlifeArt(bank);
 
-    // 九色灵鹿 (spirit_stag)
-    setHdBeast('spirit_stag', (ctx) => {
-      // 鎏金分叉鹿角（柔雅古金，双杈分明）
-      strokeLine(ctx, 41, 18, 34, 5, '#d4a652', 3);
-      strokeLine(ctx, 45, 18, 52, 5, '#e8c46a', 3);
-      strokeLine(ctx, 37, 11, 29, 9, '#f6e2a1', 2);
-      strokeLine(ctx, 48, 11, 56, 9, '#f6e2a1', 2);
-      // 九色丝绸感飘逸灵尾（柔樱/琥珀/青玉三色渐层）
-      disc(ctx, 11, 31, 7, 4.5, '#d48797');
-      disc(ctx, 8, 34, 6, 3.5, '#e2bc6b');
-      disc(ctx, 12, 37, 6.5, 3.5, '#63bfb0');
-      // 纤细四足与鎏金蹄
-      for (const [lx, shade] of [[18, '#6ca9b0'], [24, '#8ac4ca'], [36, '#6ca9b0'], [42, '#8ac4ca']]) {
-        r(ctx, lx, 40, 4, 15, shade);
-        r(ctx, lx, 54, 4, 4, '#cfa858');
-        r(ctx, lx, 54, 2, 2, '#f4e0a0');
-      }
-      // 瓷青灵玉修长身躯与珍珠梅花斑
-      disc(ctx, 30, 36, 17, 9, '#5e9ea8');
-      disc(ctx, 30, 34, 15.5, 7.2, '#88c4ca');
-      disc(ctx, 28, 32, 11, 4.5, '#a8dade');
-      for (const [dx, dy] of [[22, 33], [28, 35], [34, 32], [25, 37]]) {
-        r(ctx, dx, dy, 3, 2, '#eff9fa');
-      }
-      // 优雅修长颈项与灵鹿首 + 温润黑眸高光
-      r(ctx, 38, 20, 10, 17, '#7ebbc2');
-      r(ctx, 39, 20, 6, 15, '#9ed4d9');
-      disc(ctx, 46, 21, 8, 5.5, '#aadce0');
-      r(ctx, 51, 21, 5, 4, '#d8f0f2');
-      r(ctx, 55, 22, 2, 2, '#283640'); // 湿润鼻尖
-      r(ctx, 46, 19, 3, 3, '#14202c'); // 灵眸
-      r(ctx, 46, 19, 1, 1, '#ffffff');
-    });
-
-    // 山林玉兔 (wild_rabbit)
-    setHdBeast('wild_rabbit', (ctx) => {
-      // 蓬松棉球尾
-      disc(ctx, 14, 43, 5.5, 5.5, '#d8e2ec');
-      disc(ctx, 13, 42, 4, 4, '#ffffff');
-      // 高竖长耳与柔粉耳廓
-      disc(ctx, 36, 18, 3.8, 10, '#dde5ee');
-      disc(ctx, 36, 19, 1.8, 7, '#f8a5b5');
-      disc(ctx, 43, 16, 3.8, 10.5, '#ffffff');
-      disc(ctx, 43, 17, 1.8, 7.5, '#f8a5b5');
-      // 浑圆白绒身躯与蹲坐后腿
-      disc(ctx, 28, 42, 13, 10.5, '#cbd5e1');
-      disc(ctx, 28, 40, 11.5, 9, '#f4f7fa');
-      disc(ctx, 23, 46, 7.5, 6, '#e2e8f0');
-      disc(ctx, 26, 36, 8, 4.5, '#ffffff');
-      // 圆萌兔首、红宝石灵眸与粉鼻
-      disc(ctx, 42, 32, 9, 8, '#e2e8f0');
-      disc(ctx, 42, 30, 7.8, 6.8, '#ffffff');
-      r(ctx, 44, 28, 3, 3, '#dc2626');
-      r(ctx, 44, 28, 1, 1, '#ffffff');
-      r(ctx, 49, 32, 3, 2, '#f472b6');
-      // 前后软绒小爪
-      r(ctx, 20, 52, 10, 4, '#eef2f6');
-      r(ctx, 37, 50, 8, 6, '#ffffff');
-    });
-
-    // 青云灵鸡 (spirit_chicken)
-    setHdBeast('spirit_chicken', (ctx) => {
-      // 上翘青玉白羽灵尾
-      disc(ctx, 16, 28, 9, 6, '#0f766e');
-      disc(ctx, 14, 26, 7.5, 4.5, '#3eb89a');
-      r(ctx, 10, 22, 8, 3, '#8be8cf');
-      // 细爪
-      for (const lx of [26, 36]) {
-        r(ctx, lx, 46, 3, 10, '#d97706');
-        r(ctx, lx - 2, 54, 7, 2, '#f59e0b');
-      }
-      // 圆润雪白鸡身与层次折叠翼
-      disc(ctx, 30, 38, 14.5, 10.5, '#cbd5e1');
-      disc(ctx, 30, 36, 13, 8.8, '#f8fafc');
-      disc(ctx, 28, 38, 8.5, 5.2, '#dde5ee');
-      r(ctx, 22, 36, 10, 2, '#94a3b8');
-      // 昂首脖颈、锯齿朱冠、肉垂与金喙
-      disc(ctx, 42, 27, 8, 8.5, '#e2e8f0');
-      disc(ctx, 42, 25, 6.8, 7.2, '#ffffff');
-      r(ctx, 38, 14, 4, 6, '#dc2626');
-      r(ctx, 42, 12, 4, 8, '#ef4444');
-      r(ctx, 46, 16, 3, 5, '#dc2626');
-      r(ctx, 46, 30, 3, 5, '#ef4444');
-      r(ctx, 49, 24, 6, 4, '#f59e0b');
-      r(ctx, 49, 24, 4, 2, '#fde047');
-      r(ctx, 44, 24, 3, 3, '#0f172a');
-      r(ctx, 44, 24, 1, 1, '#ffffff');
-    });
-
-    // 碧波青鸭 (spirit_duck)
-    setHdBeast('spirit_duck', (ctx) => {
-      for (const lx of [24, 34]) {
-        r(ctx, lx, 48, 3, 8, '#ea580c');
-        r(ctx, lx - 2, 54, 9, 2, '#f97316');
-      }
-      r(ctx, 10, 32, 8, 6, '#64748b');
-      disc(ctx, 28, 40, 16, 9.5, '#94a3b8');
-      disc(ctx, 28, 38, 14, 7.5, '#e2e8f0');
-      r(ctx, 20, 42, 18, 4, '#f8fafc');
-      // 翠羽翼斑
-      disc(ctx, 26, 38, 8.5, 4.5, '#0f766e');
-      r(ctx, 20, 36, 10, 3, '#3eb89a');
-      r(ctx, 22, 36, 6, 1, '#8be8cf');
-      // 洁白颈环与孔雀青头
-      r(ctx, 38, 30, 10, 3, '#ffffff');
-      disc(ctx, 42, 22, 8.5, 7.5, '#0f766e');
-      disc(ctx, 42, 20, 6.5, 5.5, '#14b8a6');
-      r(ctx, 38, 17, 6, 3, '#5eead4');
-      r(ctx, 49, 22, 9, 5, '#d97706');
-      r(ctx, 49, 22, 8, 3, '#facc15');
-      r(ctx, 44, 20, 3, 3, '#0c0f14');
-      r(ctx, 44, 20, 1, 1, '#ffffff');
-    });
-
-    // 玄铁蛮牛 (armored_ox)
-    setHdBeast('armored_ox', (ctx) => {
-      strokeLine(ctx, 45, 20, 37, 8, '#cbd5e1', 4);
-      strokeLine(ctx, 53, 20, 59, 8, '#f1f5f9', 4);
-      for (const lx of [14, 22, 34, 42]) {
-        r(ctx, lx, 44, 6, 12, '#334155');
-        r(ctx, lx, 53, 6, 4, '#141a24');
-      }
-      disc(ctx, 28, 34, 20, 14, '#3e4a5c');
-      disc(ctx, 28, 31, 18, 11, '#5a687c');
-      // 背甲与青铜铆钉
-      r(ctx, 16, 20, 24, 10, '#2c3544');
-      r(ctx, 18, 20, 20, 3, '#94a3b8');
-      r(ctx, 20, 23, 4, 4, '#d4a652');
-      r(ctx, 32, 23, 4, 4, '#d4a652');
-      // 牛头+金鼻环+烈焰目
-      r(ctx, 40, 20, 18, 18, '#475569');
-      r(ctx, 42, 22, 14, 12, '#64748b');
-      r(ctx, 49, 26, 4, 3, '#f97316');
-      r(ctx, 51, 26, 2, 2, '#fef08a');
-      r(ctx, 51, 36, 6, 4, '#e9c46a');
-      r(ctx, 53, 37, 2, 2, '#475569');
-    });
-
-    // 雷霆白虎 (thunder_tiger)
-    setHdBeast('thunder_tiger', (ctx) => {
-      strokeLine(ctx, 12, 32, 5, 19, '#fef3c7', 4);
-      disc(ctx, 5, 17, 4, 4, '#38bdf8');
-      r(ctx, 4, 16, 2, 2, '#ffffff');
-      for (const lx of [16, 24, 38, 46]) {
-        r(ctx, lx, 42, 6, 14, '#f5e8bc');
-        r(ctx, lx, 52, 6, 4, '#1e293b');
-      }
-      disc(ctx, 30, 36, 19, 10, '#f3d98b');
-      disc(ctx, 30, 34, 17.5, 8.5, '#fef6d2');
-      for (const sx of [18, 26, 34]) {
-        r(ctx, sx, 26, 4, 12, '#1e293b');
-        r(ctx, sx + 2, 36, 3, 6, '#334155');
-      }
-      disc(ctx, 44, 26, 11, 10, '#e8b938');
-      disc(ctx, 46, 25, 8.5, 7.5, '#fef3c7');
-      r(ctx, 41, 15, 4, 4, '#1e293b');
-      r(ctx, 50, 15, 4, 4, '#1e293b');
-      r(ctx, 45, 20, 6, 2, '#1e293b');
-      r(ctx, 49, 24, 4, 3, '#38bdf8');
-      r(ctx, 50, 24, 2, 2, '#ffffff');
-    });
-
-    // 黑鬃玄猪 (wild_boar)
-    setHdBeast('wild_boar', (ctx) => {
-      r(ctx, 8, 32, 6, 3, '#44403c');
-      for (const lx of [14, 22, 34, 42]) {
-        r(ctx, lx, 45, 6, 10, '#292524');
-        r(ctx, lx, 53, 6, 4, '#0c0f14');
-      }
-      disc(ctx, 28, 36, 18.5, 13, '#292524');
-      disc(ctx, 28, 34, 16.5, 10.5, '#44403c');
-      disc(ctx, 26, 31, 11.5, 6.5, '#5b5651');
-      for (const mx of [16, 22, 28, 34, 40]) {
-        r(ctx, mx, 19, 4, 8, '#1c1917');
-        r(ctx, mx, 19, 2, 4, '#78716c');
-      }
-      disc(ctx, 44, 36, 10.5, 9, '#3f3b38');
-      r(ctx, 40, 24, 5, 6, '#292524');
-      r(ctx, 51, 34, 8, 8, '#a67b6d');
-      r(ctx, 55, 36, 2, 3, '#44403c');
-      r(ctx, 44, 32, 3, 3, '#ef4444');
-      r(ctx, 45, 32, 1, 1, '#fef08a');
-      r(ctx, 49, 40, 6, 4, '#e2e8f0');
-      r(ctx, 53, 33, 4, 9, '#ffffff');
-    });
-
-    // 雪绒灵羊 (spirit_sheep)
-    setHdBeast('spirit_sheep', (ctx) => {
-      for (const lx of [16, 24, 34, 40]) {
-        r(ctx, lx, 45, 4, 11, '#334155');
-        r(ctx, lx, 54, 4, 3, '#0f172a');
-      }
-      for (const [cx, cy, rx0, ry0] of [
-        [20, 34, 11, 10.5], [32, 32, 12.5, 11.5], [26, 42, 11.5, 8.5],
-        [38, 38, 10, 9.2], [16, 40, 7.5, 7.2], [30, 24, 9.2, 7.2],
-      ]) {
-        disc(ctx, cx, cy, rx0, ry0, '#cbd5e1');
-        disc(ctx, cx, cy - 1.5, rx0 - 2, ry0 - 2, '#f8fafc');
-      }
-      disc(ctx, 28, 30, 10, 6.5, '#ffffff');
-      disc(ctx, 48, 32, 8.5, 7.5, '#334155');
-      disc(ctx, 50, 32, 6.5, 6, '#475569');
-      r(ctx, 40, 30, 6, 8, '#1e293b');
-      disc(ctx, 48, 24, 6, 3.5, '#ffffff');
-      r(ctx, 50, 30, 4, 3, '#f8fafc');
-      r(ctx, 52, 31, 2, 2, '#0c0f14');
-    });
-  }
-
-  // -------------------------------------------------------------------------
+  // =========================================================================
   // 5E) 32×32 高密 Hi-Bit 物品与分阶工具图标 (bank.items, drawW=16, drawH=16, hdScale=2)
   //     严格遵循 icon32 规范：零 Part-AO / 零 Rim / 1px 清晰 Sel-Out / [1..30] 留白 / 零自发光蒙版
   //     键名严格避开 registerArsenalSprites 中的 ARSENAL_WEAPONS 武器表
@@ -1707,6 +1494,7 @@ export function registerHdSprites(bank) {
     bank.items.tool_pick = bank.items.tool_pick_t0;
     bank.items.tool_axe = bank.items.tool_axe_t0;
     bank.items.tool_hoe = bank.items.tool_hoe_t0;
+    registerProduceArt(bank);
 
     // 7) 三阶科研设施 Hi-Bit 64x72 精灵（遵循左上光照 (-0.6,-0.7)、botPad=3、零枕形阴影）
     const TM = PALETTES.timber;

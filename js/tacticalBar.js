@@ -5,6 +5,7 @@
 import { getArmoryStock } from './armory.js';
 import { issueOrder, resolveSiegeBreachTarget, hasPassableFortressBreach } from './siegeOrders.js';
 import { getUiIconHtml } from './uiIcons.js';
+import { tracking as trackSiegeObjective } from './siegeCampaign.js';
 
 export const TACTICAL_ORDERS = Object.freeze([
   {
@@ -98,7 +99,7 @@ function _isSiegeEngine(d) {
  */
 export function shouldShowTacticalBar(game) {
   if (!game || typeof game !== 'object') return false;
-  if (game.activeLayer === 'siege') return true;
+  if (game.activeLayer === 'siege') return !game.worlds?.siege?.victoryClaimed;
   if (game.passSiege?.active) return true;
   if (Array.isArray(game.disciples)) {
     for (let i = 0; i < game.disciples.length; i++) {
@@ -152,11 +153,15 @@ export function computeTacticalSummary(game) {
   const world = game?.worlds?.[activeLayer] || null;
   let breached = null;
 
-  if (activeLayer === 'siege' && world) {
+  if (activeLayer === 'siege' && world && !world.victoryClaimed) {
     breached = hasPassableFortressBreach(world).breached;
   }
 
-  if (activeWithOrder?.activeOrder?.target?.buildingId) {
+  if (activeLayer === 'siege' && world?.victoryClaimed) {
+    targetLabel = '城防已接管';
+  } else if (activeLayer === 'siege' && world?.operation) {
+    targetLabel = trackSiegeObjective(game)?.label || '接管城防';
+  } else if (activeWithOrder?.activeOrder?.target?.buildingId) {
     const bid = activeWithOrder.activeOrder.target.buildingId;
     targetLabel = bid === 'fortress_gate' ? '西城门' : (bid === 'enemy_barracks' ? '敌方军营' : (bid === 'arrow_turret' || bid === 'tesla_turret' ? '敌方炮塔' : '敌方城防'));
   } else if (lastOrd?.targetSummary) {

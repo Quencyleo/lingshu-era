@@ -1,8 +1,10 @@
+import { collectTribute } from './siegeCampaign.js';
 // 战略与经济引擎：节气昼夜、青云灵市、宗门科技与国策、天道奇遇导演、九州外交与诸天星域朝贡、废墟周期刷新、任务系统
 import {
   SEASONS, WEATHERS, CROPS, ITEMS, TECHS, ERAS, POLICIES,
   QUESTS, TUTORIAL_CHAPTERS, DAO_SKILLS, TILE_SIZE, BUILDINGS, BEAST_SPECIES, FACTIONS, ENEMY_TYPES
 } from './config.js';
+import { seasonalMigration } from './wildlife.js';
 import { createDisciple, createEnemy, createBeast, createMerchant, isTerritorialBoss } from './entities.js';
 import { isRegrouping, markLateRelief, bloodMoonDue } from './raidDirector.js';
 import * as WorldMod from './world.js';
@@ -1096,16 +1098,10 @@ function onNewDay(game) {
   }
 
   // 九州附属城池每日朝贡税收（叠加时代/科技/国策加成 + 朝贡分舵车队物资）
-  let taxTotal = 0;
-  let sciTribute = 0;
-  let branchCount = 0;
-  for (const st of game.settlements) {
-    if (st.faction === 'player' && st.id !== 'capital') {
-      taxTotal += st.tax;
-      sciTribute += st.outpostMode === 'tribute_branch' ? 14 : 8;
-      if (st.outpostMode === 'tribute_branch') branchCount++;
-    }
-  }
+  const tribute = collectTribute(game);
+  let taxTotal = tribute.tax;
+  const sciTribute = tribute.science;
+  const branchCount = tribute.branches;
   if (branchCount > 0) {
     game.addItem('iron', branchCount * 6, { toWarehouse: true });
     game.addItem('spirit_stone', branchCount * 4, { toWarehouse: true });
@@ -1129,11 +1125,11 @@ function onNewDay(game) {
     game.addItem('credits', taxTotal);
     game.addItem('science', sciTribute);
     game.audio?.play('coin');
-    game.addLog(`🏛️ 九州附属城池上缴每日贡税：+${taxTotal} 灵石币，+${sciTribute} 科研点。`, 'gold');
+    game.addLog(`九州附属城池上缴每日贡税，+${taxTotal} 灵石币，+${sciTribute} 科研点。`, 'gold');
   }
 
   // 已归附势力每日专属特产朝贡（万宝金脉 / 玄天剑意 / 墨家非攻天工 / 赤炎重工 / 拔除血月灾源 / 南天星轨）
-  try { collectFactionSpecialtyTribute(game); } catch (_) {}
+  if (tribute.due.size) collectFactionSpecialtyTribute(game, tribute.due);
 
   // v2.9 四关商道每日关市税赋（每座稳固关隘每日为过关商队征收额外商税）
   try { collectDailyPassCaravanToll(game); } catch (_) {}
@@ -1205,31 +1201,7 @@ function onNewDay(game) {
     if (treaty.daysLeft <= 0) game._cosmicTradeTreaty = null;
   }
 
-  // 每日少量补充新野生灵兽以保持生态繁荣（MT-02：严格走 World.findReachableSpawn，绝不刷进山岩）
-  const wildCount = game.beasts.filter(b => !b.tamed && b.hp > 0).length;
-  if (wildCount < 6) {
-    const w = game.worlds.surface;
-    const pool = ['spirit_stag', 'armored_ox', 'thunder_tiger', 'azure_phoenix', 'xuanwu'];
-    const sp = pool[Math.floor(Math.random() * pool.length)];
-    const cx = (w.spawnX ?? 44) * TILE_SIZE + 16;
-    const cy = (w.spawnY ?? 44) * TILE_SIZE + 16;
-    const ang = Math.random() * Math.PI * 2;
-    const sectCenter = { x: cx, y: cy };
-    const pt = resolveReachableSpawn(w, {
-      origin: sectCenter,
-      target: { x: cx + Math.cos(ang) * 520, y: cy + Math.sin(ang) * 520 },
-      reachTarget: sectCenter,
-      unit: 'px',
-      minDistance: 260,
-      maxDistance: 640,
-      clearanceRadius: 0,
-      avoidRock: true,
-      isHostile: false,
-    });
-    if (pt) {
-      game.beasts.push(createBeast(sp, pt.x, pt.y, false));
-    }
-  }
+  seasonalMigration(game, createBeast);
 }
 
 // ======================================================================

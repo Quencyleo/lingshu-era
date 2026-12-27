@@ -7,7 +7,7 @@
 import { ITEMS, REALMS, ENEMY_TYPES, BUILDINGS, TILE_SIZE } from './config.js';
 import * as World from './world.js';
 import { registerNetCommand } from './coreRegistry.js';
-import { ensureEconomyState, exchangeStock } from './farmEconomy.js';
+import { ensureEconomyState, exchangeStock, recordProduction } from './farmEconomy.js';
 import { tickPractice, prepareInfusion, cultivationUse } from './cultivationPath.js';
 
 // =========================================================================
@@ -420,11 +420,22 @@ export function canPocketAccept(game, itemId, qty = 1) {
 }
 
 // 接收野外拾取物进入个人行囊（仅装得下的部分进兜，超重返回 overflowQty 留在地面！）
-export function receiveToPocket(game, itemId, qty = 1) {
+function settleHarvest(game, itemId, quantity, cargo) {
+  const h = cargo?.harvest;
+  if (!h) return false;
+  return recordProduction(game, { itemId, quantity, source: 'farm',
+    quality: h.quality, harvestedDay: h.harvestedDay }).ok;
+}
+
+export function receiveToPocket(game, itemId, qty = 1, cargo = null) {
   const check = canPocketAccept(game, itemId, qty);
   if (check.acceptedQty <= 0) return check;
   const st = ensureCoreOverhaulState(game);
-  if (typeof game.addItem === 'function') {
+  if (cargo?.harvest) {
+    if (!settleHarvest(game, itemId, check.acceptedQty, cargo)) {
+      return { ok: false, reason: 'bad_batch', acceptedQty: 0, overflowQty: qty };
+    }
+  } else if (typeof game.addItem === 'function') {
     game.addItem(itemId, check.acceptedQty);
   } else if (game.inv) {
     game.inv[itemId] = (game.inv[itemId] || 0) + check.acceptedQty;
@@ -706,6 +717,7 @@ export function tryDiscipleHaulGroundDrop(game, d, dt, walkTo) {
       delete best._claimedBy;
     }
     d._haulCarrying = { itemId: best.itemId, qty: take, destX: dest.x, destY: dest.y };
+    if (best.harvest) d._haulCarrying.harvest = { ...best.harvest };
     if (distance <= TILE_SIZE * 2) deliverCarriedGoods(game, d);
     d.stateText = '搬运归仓';
     return true;
@@ -733,7 +745,9 @@ export function deliverCarriedGoods(game, d) {
   }
   const take = Math.min(cargo.qty, storageRoom(game));
   if (take <= 0) return false;
-  if (game.addItem) game.addItem(cargo.itemId, take);
+  if (cargo.harvest) {
+    if (!settleHarvest(game, cargo.itemId, take, cargo)) return false;
+  } else if (game.addItem) game.addItem(cargo.itemId, take);
   else game.inv[cargo.itemId] = (game.inv[cargo.itemId] || 0) + take;
   cargo.qty -= take;
   const st = ensureCoreOverhaulState(game);

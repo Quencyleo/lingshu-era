@@ -1882,7 +1882,7 @@ async function loadAssetCatalog(globStr = '*') {
 
   if (wantsChar) {
     const charUrl = pathToFileURL(path.join(ROOT_DIR, 'js', 'characterAppearance.js')).href;
-    const { renderAppearanceRgbaForTest, ensureEntityAppearance, MAP_SPRITE_W, MAP_SPRITE_H, MAP_DRAW_W, MAP_DRAW_H } = await import(charUrl);
+    const { renderAppearanceSurface, ensureEntityAppearance, MAP_SPRITE_W, MAP_SPRITE_H, MAP_DRAW_W, MAP_DRAW_H } = await import(charUrl);
     for (const arch of SHOWCASE_ARCHETYPES) {
       ensureEntityAppearance(arch.entity);
       for (const dir of SHOWCASE_DIRS) {
@@ -1900,11 +1900,11 @@ async function loadAssetCatalog(globStr = '*') {
             emissivePx: 0,
             materialize: () => {
               if (!cached) {
-                const rgba = renderAppearanceRgbaForTest(arch.entity, 'map', dir, wf);
+                const { rgba, part, mat } = renderAppearanceSurface(arch.entity, 'map', dir, wf);
                 cached = {
                   id, width: MAP_SPRITE_W, height: MAP_SPRITE_H,
                   drawW: MAP_DRAW_W, drawH: MAP_DRAW_H, hdScale: 2,
-                  rgba, emissiveRgba: null, part: null, mat: null,
+                  rgba, emissiveRgba: null, part, mat,
                 };
               }
               return cached;
@@ -1924,11 +1924,11 @@ async function loadAssetCatalog(globStr = '*') {
             emissivePx: 0,
             materialize: () => {
               if (!cachedP) {
-                const rgba = renderAppearanceRgbaForTest(arch.entity, 'portrait', dir, 0);
+                const { rgba, part, mat } = renderAppearanceSurface(arch.entity, 'portrait', dir, 0);
                 cachedP = {
                   id: pid, width: 128, height: 128,
                   drawW: 64, drawH: 64, hdScale: 2,
-                  rgba, emissiveRgba: null, part: null, mat: null,
+                  rgba, emissiveRgba: null, part, mat,
                 };
               }
               return cachedP;

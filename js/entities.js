@@ -11,7 +11,7 @@ import {
   getBuildingAnchorTile, removeMultiTileBuilding, recomputeMultiBlockStructures,
   SAFE_ZONE_RADIUS_TILES, getSafeZoneCenter, isInSafeZone
 } from './world.js';
-import { withdrawInvadingProbeOnRescue } from './raidDirector.js';
+import { withdrawInvadingProbeOnRescue, guardProbeSite } from './raidDirector.js';
 import { concedeBreachedPassOnRescue } from './passSiege.js';
 import { openNpcDialogue } from './portraits.js';
 import { getCosmicRelicModifiers, getNgPlusModifiers } from './cosmos.js';
@@ -24,6 +24,7 @@ import {
 } from './kinship.js';
 import * as Formation from './formation.js';
 import * as SiegeOrders from './siegeOrders.js';
+import * as SiegeCampaign from './siegeCampaign.js';
 import * as Armory from './armory.js';
 import * as Cosmos from './cosmos.js';
 import * as Traditions from './traditions.js';
@@ -34,12 +35,15 @@ import * as RealmPowers from './realmPowers.js';
 import * as Farming from './farming.js';
 import * as ArtisanMachines from './artisanMachines.js';
 import { emitGameEvent, STANDARD_GAME_EVENTS } from './eventBus.js';
-import { dispatchNetCommand, tickEntityBuffs, getEntityBuffModifiers, bindArsenalCombatAnims } from './coreRegistry.js';
+import { registerNetCommand, dispatchNetCommand, hasSimulationAuthority, tickEntityBuffs, getEntityBuffModifiers, bindArsenalCombatAnims } from './coreRegistry.js';
 import { consumeLedgerStock } from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
 import * as Ranching from './ranching.js';
+import { seedWildlife, wanderIntoChunk } from './wildlife.js';
 import * as BossPatterns from './bossPatterns.js';
+import { victoryRewards, rollVictoryRewards } from './combatRewards.js';
+import { advanceGroundShot, guideFieldShot, onFieldHit, turnRing } from './fieldArms.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
@@ -1831,6 +1835,7 @@ export function spawnLootBurst(game, x, y, drops, opts = null) {
           ? Number(opts.pickupDelay)
           : (opts?.instantMagnet ? 0.05 : (opts?.fromHarvest ? 1.15 : 0.72)),
         fromHarvest: !!opts?.fromHarvest,
+        harvest: opts?.harvest ? { quality: opts.harvest.quality, harvestedDay: opts.harvest.harvestedDay } : null,
         riftId: opts?.riftId || null,
         magnetizing: false,
         magnetTime: 0,
@@ -1858,7 +1863,7 @@ function releaseCarriedGoods(game, d) {
   if (!c) return;
   d._haulCarrying = null;
   if (Number.isSafeInteger(c.qty) && c.qty > 0 && Object.hasOwn(CFG.ITEMS, c.itemId)) {
-    spawnLootBurst(game, d.x, d.y, [[c.itemId, c.qty]], { maxOrbsPerEntry: 1, skipBlessingDouble: true });
+    spawnLootBurst(game, d.x, d.y, [[c.itemId, c.qty]], { maxOrbsPerEntry: 1, skipBlessingDouble: true, harvest: c.harvest });
   }
 }
 
@@ -1872,7 +1877,7 @@ function compactGroundGoods(game) {
       list[keep++] = d;
       continue;
     }
-    const key = [d.layer, d.riftId, d.itemId, Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE)].join('/');
+    const key = [d.layer, d.riftId, d.itemId, d.harvest?.quality, d.harvest?.harvestedDay, Math.floor(d.x / TILE_SIZE), Math.floor(d.y / TILE_SIZE)].join('/');
     const match = groups.get(key);
     if (!match || !Number.isSafeInteger(match.qty + d.qty)) {
       groups.set(key, d);
@@ -1914,7 +1919,7 @@ registerModuleState('ground_goods', {
       const pos = battlefield ? (game.preSiegePos || game.player) : d;
       if (!Number.isFinite(pos?.x) || !Number.isFinite(pos?.y)) continue;
       piles.push([d.itemId, d.qty, Math.round(pos.x), Math.round(pos.y), battlefield ? (game.preSiegePos?.layer || 'surface') : d.layer || 'surface',
-        Math.max(0, (d.pickupDelay || 0) - (d.age || 0)), d.fromHarvest ? 1 : 0, d.riftId || null]);
+        Math.max(0, (d.pickupDelay || 0) - (d.age || 0)), d.fromHarvest ? 1 : 0, d.riftId || null, d.harvest?.quality || null, d.harvest?.harvestedDay || null]);
     }
     return { piles };
   },
@@ -1923,13 +1928,16 @@ registerModuleState('ground_goods', {
     if (!Array.isArray(state?.piles)) return;
     for (const row of state.piles) {
       if (!Array.isArray(row)) continue;
-      const [id, qty, x, y, layer, delay, harvest, run] = row;
+      const [id, qty, x, y, layer, delay, harvest, run, quality, harvestedDay] = row;
+      const cropBatch = Object.hasOwn(CROPS, id) && ['normal', 'silver', 'gold'].includes(quality) &&
+        Number.isSafeInteger(harvestedDay) && harvestedDay > 0 && harvestedDay <= (game.day || 1)
+        ? { quality, harvestedDay } : null;
       if (typeof id !== 'string' || !(Object.hasOwn(CFG.ITEMS, id) || Object.hasOwn(EQUIPMENT.weapons, id)) ||
           !Number.isSafeInteger(qty) || qty <= 0 || !Number.isFinite(x) || !Number.isFinite(y) ||
           !['surface', 'cavern', 'cavern_z2', 'cavern_z3'].includes(layer)) continue;
       const item = CFG.ITEMS[id] || EQUIPMENT.weapons[id];
       game.lootDrops.push({ id: nextId('loot'), itemId: id, name: item.name, icon: item.name[0], qty, x, y,
-        ...classifyLootRarity(id), layer, riftId: typeof run === 'string' ? run.slice(0, 96) : null, fromHarvest: !!harvest, age: 0, maxAge: 180, trail: [],
+        ...classifyLootRarity(id), harvest: cropBatch, layer, riftId: typeof run === 'string' ? run.slice(0, 96) : null, fromHarvest: !!harvest, age: 0, maxAge: 180, trail: [],
         pickupDelay: Math.max(0, Math.min(3, Number(delay) || 0)), z: 0, vz: 0, vx: 0, vy: 0,
         magnetizing: false, settled: false, visualOnly: false });
     }
@@ -2037,7 +2045,7 @@ export function updateLootDrops(game, dt) {
         if (!d.visualOnly) {
           const recv = Object.hasOwn(EQUIPMENT.weapons, d.itemId)
             ? { acceptedQty: grantLootItem(game, d) ? d.qty : 0, overflowQty: 0 }
-            : CoreOverhaul.receiveToPocket(game, d.itemId, d.qty);
+            : CoreOverhaul.receiveToPocket(game, d.itemId, d.qty, d);
           gainedQty = recv.acceptedQty || 0;
           overflowQty = recv.overflowQty || 0;
         }
@@ -2088,215 +2096,69 @@ export function updateLootDrops(game, dt) {
   return pickedCount;
 }
 
-export function openStarterSupplyCrate(game, crate) {
+// One salvage lot, enough hide for either a longbow or the first pack upgrade.
+const salvage = Object.freeze({ leather: 8, wood: 10, iron: 2, spirit_stone: 2 });
+export function openStarterSupplyCrate(game, crate, guest = false) {
   if (!game || !crate || crate.opened) return { ok: false, reason: 'already_opened' };
+  if (!hasSimulationAuthority(game)) return { ok: false, reason: 'host_only' };
   crate.opened = true;
   crate.hp = 0;
-
   const w = game.worlds?.surface || game.getCurrentWorld?.();
   if (w && Number.isFinite(crate.tx) && Number.isFinite(crate.ty)) {
     const t = getTile(w, crate.tx, crate.ty, false);
-    if (t?.supplyCrate) {
-      t.supplyCrate = null;
-      markTileDirty(w, t);
-    }
+    if (t?.supplyCrate) { t.supplyCrate = null; markTileDirty(w, t); }
   }
-
-  // 解锁并授予首分钟爽战神装：连发符篆左轮枪 + 御剑飞刃 + 自动箭塔前哨！
-  if (!Array.isArray(game.ownedWeapons)) game.ownedWeapons = ['wood_sword'];
-  const grantedWeapons = [];
-  for (const wid of ['rune_pistol', 'flying_sword']) {
-    if (!game.ownedWeapons.includes(wid)) {
-      game.ownedWeapons.push(wid);
-      grantedWeapons.push(wid);
-    }
+  const orbs = guest ? [] : spawnLootBurst(game, crate.x, crate.y, salvage, {
+    maxOrbsPerEntry: 1, pickupDelay: 1.3, skipBlessingDouble: true, layer: 'surface',
+  });
+  if (game.activeLayer === 'surface') {
+    game.audio?.play?.('crit_crunch');
+    game.spawnParticles?.(crate.x, crate.y, '#eab859', 14, { gravity: 240, vyBias: -115 });
+    game.spawnFloat?.(crate.x, crate.y - 32, '旧箱拆解', '#fbbf24');
+    if (!guest) game.addLog?.('精选兽皮可制成穿云角弓，也能缝成更大的储物袋。', 'gold');
   }
-  if (game.player && (!game.player.weapon || game.player.weapon === 'wood_sword')) {
-    game.player.weapon = 'rune_pistol';
+  game.publishSalvage?.(crate);
+  const result = { ok: true, opened: true, orbsSpawned: orbs.length };
+  if (guest) {
+    result.grantedBatches = Object.entries(salvage).map(([itemId, quantity]) =>
+      ({ itemId, quantity, qty: quantity, quality: 'normal', source: 'loot' }));
   }
-
-  // 在补给箱旁顺势架起首座可立即自动开火的【先遣灵箭哨塔】，让玩家 60 秒内即享爽快塔防×枪战体验！
-  let turretPlaced = false;
-  if (w && Number.isFinite(crate.tx) && Number.isFinite(crate.ty)) {
-    const offsets = [[1, 0], [-1, 0], [0, 1], [0, -1], [0, 0]];
-    for (const [odx, ody] of offsets) {
-      const tx = crate.tx + odx;
-      const ty = crate.ty + ody;
-      const tt = getTile(w, tx, ty, false);
-      if (tt && !hasMountainRock(tt) && !tt.building && tt.ground !== 'water' && tt.ground !== 'ruin_wall') {
-        const bDef = BUILDINGS.arrow_turret;
-        tt.building = { id: 'arrow_turret', hp: bDef?.hp || 180, maxHp: bDef?.hp || 180, cd: 0, blueprint: false };
-        markTileDirty(w, tt);
-        syncBuildingIndexForTile(w, tt);
-        turretPlaced = true;
-        game.spawnParticles?.(tx * TILE_SIZE + 16, ty * TILE_SIZE + 16, '#e9c46a', 14);
-        break;
-      }
-    }
-  }
-
-  // v3.2.1 开局 2 分钟「先遣灵能突击车」：解锁陆行战车并在箱旁空地刷出 1 辆即插即开的 3×3 武装战车（全件 paidFree:true 严防拆车白嫖！）
-  if (!Array.isArray(game.unlockedSystems)) game.unlockedSystems = [];
-  if (!game.unlockedSystems.includes('ground_vehicle')) {
-    game.unlockedSystems.push('ground_vehicle');
-  }
-  let starterVehicleId = null;
-  const existingStarterVeh = Array.isArray(game.vehicles?.vehicles)
-    ? game.vehicles.vehicles.find(v => v && v.name === '先遣灵能突击车')
-    : null;
-  if (!existingStarterVeh) {
-    let vehX = crate.x + 64;
-    let vehY = crate.y + 32;
-    if (w && Number.isFinite(crate.tx) && Number.isFinite(crate.ty)) {
-      const vSpot = findReachableSpawn(w, {
-        origin: { x: crate.x, y: crate.y },
-        target: { tx: crate.tx + 2, ty: crate.ty + 1 },
-        minTiles: 1,
-        maxTiles: 4,
-        clearanceRadius: 1,
-        avoidRock: true,
-        isHostile: false,
-      });
-      if (vSpot) {
-        vehX = vSpot.x;
-        vehY = vSpot.y;
-      }
-    }
-    const vehMod = getVehiclesBridge(game);
-    let createdVeh = null;
-    if (typeof vehMod?.createVehicle === 'function') {
-      try {
-        createdVeh = vehMod.createVehicle(game, {
-          preset: 'starter_rig',
-          name: '先遣灵能突击车',
-          x: vehX,
-          y: vehY,
-          free: true,
-        });
-      } catch (_) { createdVeh = null; }
-    }
-    if (!createdVeh) {
-      if (!game.vehicles || typeof game.vehicles !== 'object') {
-        game.vehicles = {
-          v: 1,
-          activeVehicleId: null,
-          nextVehicleSeq: 1,
-          vehicles: [],
-          orbitalShip: {
-            gridSize: 5, parts: {}, orbitStock: {}, launchesReceived: 0,
-            totalPowerGen: 0, totalPowerUse: 0, hullIntegrity: 100, warpReady: false,
-            dropPodsReady: 0, orbitalLanceCd: 0, starterBundleGranted: false,
-          },
-          stats: { vehiclesBuilt: 0, distanceDriven: 0, ramKills: 0, turretKills: 0, gunnerShots: 0, rocketsLaunched: 0 },
-        };
-      }
-      if (!Array.isArray(game.vehicles.vehicles)) game.vehicles.vehicles = [];
-      if (!Number.isSafeInteger(game.vehicles.nextVehicleSeq) || game.vehicles.nextVehicleSeq < 1) {
-        game.vehicles.nextVehicleSeq = game.vehicles.vehicles.length + 1;
-      }
-      if (game.vehicles.vehicles.length < 6) {
-        const specs = [
-          [0, 0, 'wheel', 140, null],
-          [1, 0, 'armor_plate', 260, 'headlight'],
-          [2, 0, 'wheel', 140, null],
-          [0, 1, 'spirit_engine', 180, null],
-          [1, 1, 'driver_seat', 160, 'auto_turret'],
-          [2, 1, 'battery_pack', 140, null],
-          [0, 2, 'wheel', 140, null],
-          [1, 2, 'cargo_box', 150, null],
-          [2, 2, 'wheel', 140, null],
-        ];
-        const parts = {};
-        for (const [gx, gy, partId, hp, roofPartId] of specs) {
-          const cell = { gx, gy, partId, hp, maxHp: hp, paidFree: true };
-          if (roofPartId) {
-            cell.roofPartId = roofPartId;
-            cell.roofPaidFree = true;
-          }
-          parts[`${gx},${gy}`] = cell;
-        }
-        createdVeh = {
-          id: `veh_${game.vehicles.nextVehicleSeq++}`,
-          name: '先遣灵能突击车',
-          gridSize: 3,
-          x: vehX,
-          y: vehY,
-          vx: 0,
-          vy: 0,
-          speed: 0,
-          angle: 0,
-          steer: 0,
-          energy: 160,
-          maxEnergy: 160,
-          lightsOn: true,
-          turretsOn: true,
-          gunnerPeerId: null,
-          gunnerName: null,
-          gunnerAimAngle: 0,
-          turretAngle: 0,
-          gunnerFireCd: 0,
-          gunnerFlash: 0,
-          parts,
-          cargo: {},
-          metrics: {
-            totalMassKg: 980, totalPowerW: 900, maxSpeedPx: 270, turnRate: 2.9,
-            maxEnergy: 160, cargoSlots: 12, hoverCount: 0, wheelCount: 4,
-            hasDriverSeat: true, hasWorkshop: false, hasTurret: true, turretCount: 1,
-            hasHeadlight: true, isHover: false, isStealth: false, armorHp: 1460, armorMaxHp: 1460,
-          },
-          ramCdMap: {},
-          turretCd: 0,
-        };
-        game.vehicles.vehicles.push(createdVeh);
-        if (game.vehicles.stats && typeof game.vehicles.stats === 'object') {
-          game.vehicles.stats.vehiclesBuilt = (game.vehicles.stats.vehiclesBuilt || 0) + 1;
-        }
-      }
-    }
-    if (createdVeh) {
-      starterVehicleId = createdVeh.id;
-      game.spawnParticles?.(createdVeh.x, createdVeh.y, '#38f9d7', 16, { gravity: 180, vyBias: -95 });
-      game.spawnFloat?.(createdVeh.x, createdVeh.y - 28, '先遣灵能突击车已就位！', '#38f9d7');
-    }
-  } else {
-    starterVehicleId = existingStarterVeh.id;
-  }
-
-  // 物理爆出海量发光战利品（真库存结算：磁吸飞入掌门并触发五声音阶连击音效！）
-  const drops = [
-    ['ammo', 36],
-    ['scroll_sword_rain', 1],
-    ['iron', 12],
-    ['wood', 20],
-    ['spirit_stone', 6],
-    ['credits', 80],
-  ];
-  const orbs = spawnLootBurst(game, crate.x, crate.y, drops, { maxOrbsPerEntry: 3 });
-
-  game.audio?.play?.('crit_crunch');
-  setHitStop(game, 0.035);
-  game.addScreenShake?.(6.5);
-  game.effects?.push?.({ type: 'shockwave', x: crate.x, y: crate.y, radius: 110, life: 0.45, maxLife: 0.45, color: '#fbbf24' });
-  game.spawnParticles?.(crate.x, crate.y, '#fbbf24', 22, { gravity: 240, vyBias: -120 });
-  game.spawnFloat?.(crate.x, crate.y - 32, '爆开旧世军火补给箱！', '#fbbf24');
-  game.toast?.('🎁 爆开【旧世军火补给箱】！获神装、自动箭塔与【先遣灵能突击车】（靠近按 [F] 上车撞星引爆）！', 'good');
-  game.addLog?.('砸开宗门外围【旧世军火补给箱】，收获连发灵能手枪、御剑飞刃、自动箭塔与即插即开【先遣灵能突击车】！', 'gold');
-  return { ok: true, grantedWeapons, turretPlaced, starterVehicleId, orbsSpawned: orbs.length };
+  return result;
 }
 
-export function damageStarterCrate(game, crate, dmg = 18) {
+export function damageStarterCrate(game, crate, dmg = 18, guest = false) {
   if (!game || !crate || crate.opened) return { ok: false, opened: false };
+  if (!hasSimulationAuthority(game)) return { ok: false, reason: 'host_only' };
   const take = Math.max(8, Math.round(Number(dmg) || 18));
   crate.hp = Math.max(0, (crate.hp ?? 36) - take);
   crate.hitFlash = 0.14;
   game.spawnParticles?.(crate.x, crate.y, '#fbbf24', 8, { gravity: 220, vyBias: -95 });
   game.spawnFloat?.(crate.x, crate.y - 18, `-${take}`, '#fbbf24');
   game.audio?.play?.('hit');
-  if (crate.hp <= 0) {
-    const res = openStarterSupplyCrate(game, crate);
-    return { ok: true, opened: true, ...res };
-  }
-  return { ok: true, opened: false, hp: crate.hp };
+  return crate.hp <= 0 ? openStarterSupplyCrate(game, crate, guest) : { ok: true, opened: false, hp: crate.hp };
+}
+
+registerNetCommand('field:salvage', {
+  domain: 'field', rateLimitMs: 100,
+  validate(_game, input) {
+    return typeof input?.id === 'string' && input.id.length <= 96 &&
+      (input.action === 'open' || input.action === 'hit') ? { ok: true } : { ok: false, reason: 'invalid_crate' };
+  },
+  executeHost(game, { id, action }, ctx) {
+    const c = game.starterCrates?.find(box => box.id === id);
+    const actor = ctx.isRemoteGuest ? game.multiplayer?.remotePlayersById?.[ctx.actorId] : game.player;
+    const layer = ctx.isRemoteGuest ? actor?.layer : game.activeLayer;
+    if (!actor || !c || c.opened || actor.downed || layer !== 'surface' ||
+        !(Math.hypot(actor.x - c.x, actor.y - c.y) < (action === 'open' ? 96 : 125))) {
+      return { ok: false, reason: 'unavailable' };
+    }
+    return action === 'open' ? openStarterSupplyCrate(game, c, ctx.isRemoteGuest)
+      : damageStarterCrate(game, c, 20, ctx.isRemoteGuest);
+  },
+});
+
+export function trySalvage(game, crate, action = 'open') {
+  return dispatchNetCommand(game, 'field:salvage', { id: crate?.id, action });
 }
 
 // P1-02：序列化/严校验/水合首分钟【旧世军火补给箱】（含地块 tile.supplyCrate 原子重建！）
@@ -2601,33 +2463,6 @@ export function spawnRandomWildEnemy(game, opts = {}) {
 }
 
 // 在已加载的山谷中成对择地；同种雌雄相邻，野猪只落在安全区外。
-function spawnWildPair(game, world, speciesId, tx, ty, radius = 6) {
-  const boar = speciesId === 'wild_boar';
-  const spots = [];
-  for (let r = 0; r <= radius; r++) {
-    for (let y = ty - r; y <= ty + r; y++) {
-      for (let x = tx - r; x <= tx + r; x++) {
-        if (Math.max(Math.abs(x - tx), Math.abs(y - ty)) !== r) continue;
-        const t = getTile(world, x, y, false);
-        if (!t || t.resource || t.crop || t.building || t.buildingPartOf || t.tilled || t.isCourtyard ||
-            isTileBlocked(world, x, y, false, false, false)) continue;
-        if (boar ? isInSafeZone(world, x, y, true) : !['grass', 'meadow', 'forest_floor'].includes(t.ground)) continue;
-        const px = (x + 0.5) * TILE_SIZE, py = (y + 0.5) * TILE_SIZE;
-        if (game.beasts.some(b => Math.hypot(px - b.x, py - b.y) < TILE_SIZE)) continue;
-        spots.push({ x: px, y: py });
-        if (spots.length < 2) continue;
-        for (const [index, pos] of spots.entries()) {
-          const b = createBeast(speciesId, pos.x, pos.y);
-          b.sex = index === 0 ? 'M' : 'F';
-          game.beasts.push(b);
-        }
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 export function spawnInitialEcosystem(game) {
   const w = game.worlds.surface;
   const cx = w.spawnX * TILE_SIZE + 16;
@@ -2652,55 +2487,7 @@ export function spawnInitialEcosystem(game) {
     createMerchant(cx + 108, cy + 12, '青云游商·沈万山'),
   ];
 
-  // v6.0.0 稀缺生态重塑：终结“出门满院动物园”！安全区近郊仅留 1 只远林孤鹿，真正珍稀繁殖种群与山海异兽须远征外野寻觅引回！
-  const starterSpot = findReachableSpawn(w, {
-    origin: { x: cx, y: cy },
-    target: { x: cx + 15 * TILE_SIZE, y: cy - 13 * TILE_SIZE },
-    minDistance: 12 * TILE_SIZE,
-    maxDistance: 24 * TILE_SIZE,
-    clearanceRadius: 0,
-    avoidRock: true,
-    isHostile: false,
-  });
-  if (starterSpot) {
-    const starterStag = createBeast('spirit_stag', starterSpot.x, starterSpot.y, false);
-    starterStag.homeX = starterStag.x;
-    starterStag.homeY = starterStag.y;
-    game.beasts.push(starterStag);
-  }
-
-  // 珍稀山海异兽分布在 34~54 格外野深处，令远行狩猎与驯服充满探索动力！
-  const wildSpawns = [
-    ['armored_ox', cx - 36 * TILE_SIZE, cy + 14 * TILE_SIZE],
-    ['thunder_tiger', cx - 18 * TILE_SIZE, cy - 38 * TILE_SIZE],
-    ['azure_phoenix', cx + 38 * TILE_SIZE, cy - 32 * TILE_SIZE],
-    ['xuanwu', cx + 22 * TILE_SIZE, cy + 38 * TILE_SIZE],
-  ];
-  for (const [sp, x, y] of wildSpawns) {
-    const resolved = findReachableSpawn(w, {
-      origin: { x: cx, y: cy },
-      target: { x, y },
-      minDistance: 26 * TILE_SIZE,
-      maxDistance: 58 * TILE_SIZE,
-      clearanceRadius: 0,
-      avoidRock: true,
-      isHostile: false,
-    });
-    if (resolved) {
-      game.beasts.push(createBeast(sp, resolved.x, resolved.y, false));
-    }
-  }
-
-  // 仅在 24~38 格远野稀疏生成 4 对雌雄畜群，想建牧场繁殖必须亲自远行寻找并牵引回宗！
-  const herds = [
-    ['spirit_chicken', 24, 18],
-    ['spirit_sheep', -26, -19],
-    ['spirit_cow', -32, 20],
-    ['wild_boar', 34, -14],
-  ];
-  for (const [id, dx, dy] of herds) {
-    spawnWildPair(game, w, id, w.spawnX + dx, w.spawnY + dy, 10);
-  }
+  seedWildlife(game, createBeast);
 
   // 在宗门安全区之外的旧世街区和荒原刷出初始游荡魔尸与劫修（严格避开安全区半径 24 格内，确保开局 100% 安心种田，且保持同种确定性！）
   const spawnOpenEnemy = (kind, tx, ty, useReachable = true) => {
@@ -2725,7 +2512,7 @@ export function spawnInitialEcosystem(game) {
       pushSurfaceInitEnemy(createEnemy(kind, spot.x, spot.y));
     }
   };
-  // 开局 60 秒即爽布局：在出生点东偏南安全距离外（7~11 格）生成 1 个发光【旧世军火补给箱】，并在安全区外侧东缘野区放置 4 只低血【游荡尸傀】！
+  // Opening salvage and a patrol outside the protected valley.
   game.lootDrops = [];
   game.starterCrates = [];
   game.dashMines = [];
@@ -3315,24 +3102,7 @@ function populateOuterChunksNearPlayer(game) {
             enemies.push(createEnemy(kind, spot.tx * TILE_SIZE + 16, spot.ty * TILE_SIZE + 16, scale));
           }
         }
-        const wildBeasts = game.beasts.filter(b => !b.tamed && b.hp > 0).length;
-        // v6.0.0 稀缺野外生态：大幅压低流式区块刷兽频率，让远征寻兽与引回繁育拥有真实成就感！
-        if (wildBeasts < 18 && game.beasts.length < 48 && Math.random() < 0.14) {
-          const herd = Ranching.PEN_ANIMAL_SPECIES[Math.floor(Math.random() * Ranching.PEN_ANIMAL_SPECIES.length)];
-          if (Math.random() < 0.28 && spawnWildPair(game, world, herd, midTx, midTy)) continue;
-          const spot = findOpenInChunk();
-          if (spot) {
-            const bMap = {
-              tundra: Math.random() < 0.5 ? 'azure_phoenix' : 'thunder_tiger',
-              mountain: 'armored_ox',
-              cursed: 'xuanwu',
-              bamboo: 'spirit_stag',
-              ruins: 'thunder_tiger',
-            };
-            const spId = bMap[spot.tile.biome] || 'spirit_stag';
-            game.beasts.push(createBeast(spId, spot.tx * TILE_SIZE + 16, spot.ty * TILE_SIZE + 16, false));
-          }
-        }
+        wanderIntoChunk(game, createBeast, midTx, midTy);
       } else if (world.layerType === 'cavern') {
         const enemies = game.enemies.cavern;
         if (enemies.length < 36) {
@@ -4101,7 +3871,7 @@ export function playerAttack(game, worldX, worldY) {
       return false;
     }
   }
-  if (w.batteryCost && (game.inv.battery || 0) < w.batteryCost) {
+  if (w.batteryCost && CoreOverhaul.accessibleUnits(game, 'battery') < w.batteryCost) {
     game.toast(`聚灵电池不足（需 ${w.batteryCost} 块）！请在天工产线或工坊制造电池`, 'warn');
     return false;
   }
@@ -4117,7 +3887,7 @@ export function playerAttack(game, worldX, worldY) {
     game.spawnFloat?.(p.x, p.y - 24, `换弹 ${magRes.loaded}/${magRes.capacity}`, '#fbbf24');
   }
   if (w.qiCost) p.qi -= w.qiCost;
-  if (w.batteryCost) game.inv.battery -= w.batteryCost;
+  if (w.batteryCost) CoreOverhaul.consumeFieldUnits(game, 'battery', w.batteryCost);
   // 淬炼词条【qi_siphon 灵泉回流】：每次攻击额外回复 +12 灵气
   if (affixes.has('qi_siphon')) {
     p.qi = Math.min(p.maxQi, p.qi + 12);
@@ -4147,13 +3917,7 @@ export function playerAttack(game, worldX, worldY) {
   const isHeavyWeapon = !!(w.orbital || w.beam || w.splash || w.id === 'heavy_cannon' || w.id === 'railgun' || w.id === 'orbital_beacon');
   p.facingDir = CombatAnim.angleToCardinalDir(angle, p.facingDir || 'south');
   const strikeWeaponType = w.type === 'melee' ? 'melee' : (w.type === 'magic' ? 'magic' : 'ranged');
-  const isHeavyArsenal = isHeavyWeapon
-    || w.pattern === 'heavy_slam'
-    || w.pattern === 'flamethrower'
-    || w.pattern === 'rpg'
-    || w.pattern === 'singularity'
-    || w.pattern === 'sniper'
-    || w.pattern === 'mortar';
+  const isHeavyArsenal = isHeavyWeapon || ['quake_slam', 'cryo_beam', 'sniper_rail', 'shield_bash'].includes(w.pattern);
   game.triggerPlayerAction?.(w.type === 'melee' ? 'sword' : 'shoot', worldX, worldY);
   game.addScreenShake?.(isHeavyWeapon ? 6.5 : (w.type === 'ranged' ? 2.6 : 2.2));
   // v3.3.1 挥舞武器或开火声响会立刻惊动附近野生和平灵兽！
@@ -5573,6 +5337,7 @@ export function appointElder(game, discipleOrId, titleId) {
 
 // 开启地下古墓秘室金箱 (tomb_chest)：掉落珍稀功法卷轴、玄晶龙鳞、虚空结晶与大量灵币！
 export function lootTombChest(game, tile) {
+  if (game.activeLayer === 'siege' && game.worlds?.siege?.operation) return SiegeCampaign.openVault(game, tile);
   const b = tile?.building;
   if (!b || b.id !== 'tomb_chest' || b.looted) return false;
   const tier = b.tier || 1;
@@ -8231,6 +7996,7 @@ export function updateCombatAndEnemies(game, dt) {
 
     // 攻城战敌方军营：按六大势力主题刷出专属增援守军（白骨魔尸教双倍速爆尸潮！），须优先摧毁！
     if (b.id === 'enemy_barracks' && b.hostile && game.activeLayer === 'siege') {
+      if (world?.operation && !hasSimulationAuthority(game)) return;
       if (b.hp <= 0) return;
       b.spawnCd = (b.spawnCd ?? 14) - dt;
       if (b.spawnCd <= 0) {
@@ -8370,6 +8136,17 @@ export function updateCombatAndEnemies(game, dt) {
     en.hitFlash = Math.max(0, (en.hitFlash || 0) - dt);
     en.hitFlashTimer = Math.max(0, (en.hitFlashTimer || 0) - dt);
     en.shredTimer = Math.max(0, (en.shredTimer || 0) - dt);
+    if ((en._tell || en._burrowed) && (en.stunTimer > 0 || en.moraleFleeTimer > 0 || !en.aggro ||
+        en._safeZoneRetreatTimer > 0)) {
+      en._tell = null;
+      en._burrowed = false;
+      en._techCooldown = 1.6;
+    }
+    if (en.pinTimer > 0) {
+      en.pinTimer = Math.max(0, en.pinTimer - dt);
+      if (!en.pinTimer) en.embeddedPins = 0;
+    }
+    if (en.frostSlowTimer > 0) en.frostSlowTimer = Math.max(0, en.frostSlowTimer - dt);
     en.shieldReflectTimer = Math.max(0, (en.shieldReflectTimer || 0) - dt);
     en._fireLightCd = Math.max(0, (en._fireLightCd || 0) - dt);
     if (en.bubble) {
@@ -8502,6 +8279,7 @@ export function updateCombatAndEnemies(game, dt) {
     }
 
     // v3.5.0 宗门安全区边界柔和折返：日常野怪接近安全区结界（<= 24.5 格）自动脱战并沿背离宗门核心方向柔和折返野区
+    if (isSurfaceSafeLayer && en.isOffworldSentinel && guardProbeSite(game, en, dt, moveEntity)) continue;
     const wildGuarded = isSurfaceSafeLayer && isDailyWildEnemy(en, game);
     let distCorePx = Infinity;
     const territorial = isSurfaceSafeLayer && isTerritorialBoss(en);
@@ -8624,7 +8402,22 @@ export function updateCombatAndEnemies(game, dt) {
         en.vx = en.vy = 0;
         continue;
       }
-      if (updateTacticalEnemySpecials(game, en, target, minD, dt)) {
+      if (updateTacticalEnemySpecials(game, en, target, minD, dt, {
+        sight: (from,x,y) => EnemyAI.hasLineOfSight(world,from.x,from.y,x,y),
+        move: (actor,dx,dy) => {
+          const steps = Math.max(1,Math.ceil(Math.hypot(dx,dy)/9));
+          for (let j=0;j<steps;j++) moveEntity(world,actor,dx/steps,dy/steps,false,true);
+        },
+        victims: chosen => {
+          const list = [p];
+          for (const disciple of game.disciples) {
+            if (isDiscipleActiveOnLayer(game,disciple)) list.push(disciple);
+          }
+          if (chosen.speciesId) list.push(chosen);
+          return list;
+        },
+        hit: (victim,dmg) => hitFriendlyTarget(game,victim,{...en,dmg},pStats),
+      })) {
         continue;
       }
       en.facing = Math.atan2(target.y - en.y, target.x - en.x);
@@ -8916,17 +8709,34 @@ export function updateCombatAndEnemies(game, dt) {
       game.projectiles.splice(i, 1);
       continue;
     }
-    updateArsenalProjectilePhysics(game, pr, enemies, dt);
+    // 弩矢按间隔离弦。只积分本步的飞行时间，远端落点不会因帧率越过射程。
+    let step = Math.min(pr.life, dt);
+    if (pr.delay > 0) {
+      const wait = Math.min(dt, pr.delay);
+      pr.delay -= wait;
+      step = Math.min(pr.life, dt - wait);
+    }
+    if (!(step > 0)) continue;
+    updateArsenalProjectilePhysics(game, pr, enemies, step, (actor,dx,dy)=>moveEntity(world,actor,dx,dy,false,true));
+    if (pr.zone && pr.from === 'player') {
+      if (advanceGroundShot(game, pr, enemies, step, triggerSplashExplosion)) game.projectiles.splice(i, 1);
+      continue;
+    }
+    if (pr.move && pr.from === 'player') {
+      step = guideFieldShot(game, pr, step);
+      if (!step) { game.projectiles.splice(i, 1); continue; }
+    }
     const prevX = pr.x;
     const prevY = pr.y;
-    const nextX = prevX + pr.vx * dt;
-    const nextY = prevY + pr.vy * dt;
+    const nextX = prevX + pr.vx * step;
+    const nextY = prevY + pr.vy * step;
     if (!Number.isFinite(nextX) || !Number.isFinite(nextY) ||
         Math.abs(nextX - prevX) + Math.abs(nextY - prevY) > MAX_TRACE_TILES * TILE_SIZE) {
       game.projectiles.splice(i, 1);
       continue;
     }
-    pr.life -= dt;
+    pr.life -= step;
+    if (pr.life < 1e-8) pr.life = 0;
 
     // 3a. 先用严格 DDA 计算本帧在地形/山岩/墙体上的最大可通行终点（确保墙后目标绝不被穿墙命中！）
     let terrainTrace = null;
@@ -8946,6 +8756,7 @@ export function updateCombatAndEnemies(game, dt) {
 
     // 3b. 沿实际有效线段 (prev -> segEnd) 执行连续线段-圆实体碰撞（按最早命中参数 t 排序，杜绝高速弹幕跳过静止/高速目标！）
     let consumedByEntity = false;
+    let redirected = false;
     if (pr.from === 'tranq') {
       let bestBeast = null;
       let bestHit = null;
@@ -8968,7 +8779,7 @@ export function updateCombatAndEnemies(game, dt) {
     } else if (isAlliedProj) {
       const hitCandidates = [];
       for (const en of enemies) {
-        if (en.hp <= 0 || en._burrowed) continue;
+        if (en.hp <= 0 || en._burrowed || pr.enemyHits?.has(en)) continue;
         const h = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, en.x, en.y, en.isBoss ? 26 : 18);
         if (h) hitCandidates.push({ en, hit: h });
       }
@@ -8988,12 +8799,16 @@ export function updateCombatAndEnemies(game, dt) {
         pr.x = h.x;
         pr.y = h.y;
         // 玄铜盾卫举盾正面反弹弹幕 (shield_reflect)！火绳重铳/穿盾弹药直接击穿不反弹！
-        if (en.typeId === 'shield_sentinel' && en.shieldUp && !pr.reflected && !pr.ignoreShield) {
+        if (en.typeId === 'shield_sentinel' && en.shieldUp && !pr.reflected && !pr.ignoreShield &&
+            !(en.shredTimer > 0) && !pr.splash && !pr.affixSnap?.includes('armor_pierce')) {
           const pLen = Math.hypot(pr.vx, pr.vy) || 1;
           const dot = (pr.vx / pLen) * Math.cos(en.facing || 0) + (pr.vy / pLen) * Math.sin(en.facing || 0);
           if (dot < 0.25) {
             pr.from = 'enemy';
             pr.fromPlayer = false;
+            pr.homingTurn = 0;
+            pr.move = null;
+            pr.zone = null;
             pr.reflected = true;
             pr.vx = -pr.vx * 0.85;
             pr.vy = -pr.vy * 0.85;
@@ -9025,18 +8840,25 @@ export function updateCombatAndEnemies(game, dt) {
         damageEnemy(game, en, pr.dmg, pr.color, pr.x, pr.y, {
           fromPlayer: pr.from === 'player',
           fromAlly: pr.from === 'ally' || !!pr.sourceVehicleId,
+          townGuard: !!pr.townGuard,
           fromVehicleTurret: !!pr.sourceVehicleId || pr.kind === 'vehicle_gunner' || pr.kind === 'vehicle_turret',
           sourceVehicleId: pr.sourceVehicleId || null,
           isCrit: !!pr.isCrit,
           ignoreShield: !!pr.ignoreShield,
+          holdPosition: pr.move === 'frost_orbit' || pr.move === 'pin_detonator',
           affixSnap: pr.affixSnap,
         });
+        if (pr.pierce > 0) (pr.enemyHits ??= new Set()).add(en);
+        if (pr.move && pr.from === 'player' && onFieldHit(game, pr, en, enemies, triggerSplashExplosion)) {
+          redirected = true;
+          break;
+        }
         if (pr.knockback > 0 && !en.isBoss) {
           const pLen = Math.hypot(pr.vx, pr.vy) || 1;
           en.kbVx = (en.kbVx || 0) + (pr.vx / pLen) * pr.knockback;
           en.kbVy = (en.kbVy || 0) + (pr.vy / pLen) * pr.knockback;
         }
-        if (pr.burn) en.burnTimer = Math.max(en.burnTimer, pr.burn);
+        if (pr.burn) en.burnTimer = Math.max(en.burnTimer || 0, pr.burn);
         if (pr.pierce > 0) {
           pr.pierce -= 1;
         } else {
@@ -9044,7 +8866,8 @@ export function updateCombatAndEnemies(game, dt) {
           break;
         }
       }
-      if (!consumedByEntity && game.activeLayer === 'surface' && Array.isArray(game.starterCrates)) {
+      if (redirected || pr.from === 'enemy') continue;
+      if (!consumedByEntity && pr.from === 'player' && !pr.isRemote && game.activeLayer === 'surface' && Array.isArray(game.starterCrates)) {
         for (const cr of game.starterCrates) {
           if (!cr || cr.opened) continue;
           const ch = segmentCircleIntersect(prevX, prevY, segEndX, segEndY, cr.x, cr.y, 22);
@@ -9057,7 +8880,7 @@ export function updateCombatAndEnemies(game, dt) {
           }
         }
       }
-      if (pr.from === 'enemy') continue; // 已在前方盾卫处反弹，本帧的原射线作废。
+
     } else if (pr.from === 'enemy') {
       // 持久弹道攻击上下文：首次触阵或穿透缺口后一次性锁定 formationResolved，绝不二次拦截！
       if (!pr._attackCtx) {
@@ -9136,6 +8959,27 @@ export function updateCombatAndEnemies(game, dt) {
 
     // 3c. 未被前方实体消耗且命中地形/山岩/墙体 → 在精确边界结算墙体伤害/爆炸并销毁弹幕
     if (terrainTrace?.hit) {
+      // The trace stops just before contact. Compare the safe and blocked cells
+      // to recover the face normal, reflecting both axes at a diagonal corner.
+      if (pr.bouncesLeft > 0 && pr.life > 0 && terrainTrace.reason !== 'hostile_building') {
+        const onX = Math.floor(terrainTrace.x / TILE_SIZE) !== terrainTrace.tx;
+        const onY = Math.floor(terrainTrace.y / TILE_SIZE) !== terrainTrace.ty;
+        if (onX || onY) {
+          pr.bouncesLeft--;
+          pr.vx *= onX ? -0.88 : 0.88;
+          pr.vy *= onY ? -0.88 : 0.88;
+          pr.x = terrainTrace.x;
+          pr.y = terrainTrace.y;
+          game.spawnParticles?.(pr.x, pr.y, pr.color, 6);
+          continue;
+        }
+      }
+      if (pr.move === 'crescent_return' && !pr.returning) {
+        turnRing(pr);
+        pr.x = prevX;
+        pr.y = prevY;
+        continue;
+      }
       pr.x = terrainTrace.x;
       pr.y = terrainTrace.y;
       // DDA 返回的安全坐标在墙外，伤害必须结算到命中格，而非终点所在格。
@@ -9189,7 +9033,8 @@ export function updateCombatAndEnemies(game, dt) {
   }
 
   // 最后一发弹丸可能正好拆掉军营。攻克后绝不强制瞬移传回！开启要塞大门与宝库，交由玩家自由搜刮并择定收编/拆毁/班师！
-  if (game.activeLayer === 'siege' && enemies.length === 0 && !world?.victoryClaimed) {
+  if (game.activeLayer === 'siege' && !world?.victoryClaimed && (world?.operation || enemies.length === 0)) {
+    if (world?.operation) SiegeCampaign.tickCampaign(game, dt);
     const capture = tryCaptureSiege(game);
     if (capture) {
       if (typeof game.onSiegeVictoryClaimed === 'function') {
@@ -9202,9 +9047,15 @@ export function updateCombatAndEnemies(game, dt) {
 }
 
 export function tryCaptureSiege(game) {
-  if (game.activeLayer !== 'siege' || game.getCurrentEnemies().some(e => e?.hp > 0 && !e.dead)) return null;
+  if (game.activeLayer !== 'siege' || !hasSimulationAuthority(game)) return null;
   const world = game.getCurrentWorld();
-  if (!world?.settlement) return null;
+  if (!world?.settlement || world.victoryClaimed) return null;
+  if (world.operation) {
+    if (!SiegeCampaign.campaignWon(world.operation) || !(game.player?.hp > 0) || game.player.downed || game.player.dead) return null;
+    const result = Cosmos.commitCapture(game, world.settlement, 'siege');
+    return result?.ok ? result : null;
+  }
+  if (game.getCurrentEnemies().some(e => e?.hp > 0 && !e.dead)) return null;
   let barracks = 0;
   forEachBuildingTile(world, tile => {
     const b = tile.building;
@@ -9300,6 +9151,7 @@ function destroyBuilding(game, world, tx, ty) {
 }
 
 function damageHostileBuildingTile(game, tile, dmg, hitAnchors = null) {
+  if (game.activeLayer === 'siege' && game.worlds?.siege?.operation && !hasSimulationAuthority(game)) return false;
   const world = game.getCurrentWorld();
   tile = getBuildingAnchorTile(world, tile);
   if (!tile?.building?.hostile || !Number.isFinite(dmg) || hitAnchors?.has(tile)) return false;
@@ -9378,15 +9230,17 @@ function triggerSplashExplosion(game, pr) {
   const r = pr.splash || 68;
   game.effects.push({ type: 'shockwave', x: pr.x, y: pr.y, radius: r, life: 0.42, maxLife: 0.42, color: pr.color || '#f97316' });
   game.spawnParticles(pr.x, pr.y, pr.color || '#f97316', 16);
-  game.audio?.play?.('cannon');
-  ScavengeMod.emitSoundWave(game, pr.x, pr.y, Math.max(360, Math.round(r * 4.8)), 'explosion');
+  const isNet = pr.move === 'snare_net';
+  game.audio?.play?.(isNet ? 'magic' : 'cannon');
+  if (!isNet) ScavengeMod.emitSoundWave(game, pr.x, pr.y, Math.max(360, Math.round(r * 4.8)), 'explosion');
   for (const en of playerTargets(game)) {
     if (en.hp > 0 && Math.hypot(en.x - pr.x, en.y - pr.y) <= r) {
-      damageEnemy(game, en, pr.dmg, pr.color || '#fb923c', pr.x, pr.y, { fromPlayer: pr.from === 'player', isHeavy: true, isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
-      if (pr.burn && !en.speciesId) en.burnTimer = Math.max(en.burnTimer, pr.burn);
+      damageEnemy(game, en, pr.dmg, pr.color || '#fb923c', pr.x, pr.y, { fromPlayer: pr.from === 'player', isHeavy: !isNet, holdPosition: isNet, isCrit: !!pr.isCrit, affixSnap: pr.affixSnap });
+      if (pr.burn && !en.speciesId) en.burnTimer = Math.max(en.burnTimer || 0, pr.burn);
+      if (pr.shred > 0 && !en.speciesId) en.shredTimer = Math.max(en.shredTimer || 0, pr.shred);
     }
   }
-  if (game.activeLayer === 'siege') {
+  if (!isNet && game.activeLayer === 'siege') {
     damageHostileBuildingsInRadius(game, pr.x, pr.y, r, Math.round(pr.dmg * (pr.siegeMult || 1.5)));
   }
 }
@@ -9767,6 +9621,7 @@ function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
 
 // 统一敌人/Boss 死亡结算（幂等防重入）：登记 bestiaryKills、bossesDefeated、裂影分裂、发战利品与修为！
 function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
+  if (game.activeLayer === 'siege' && game.worlds?.siege?.operation && !hasSimulationAuthority(game)) return;
   if (!enemy || enemy._deathSettled || enemy._riftDespawnPending) return;
   enemy._deathSettled = true;
   const def = CFG.ENEMY_TYPES?.[enemy.typeId] || ENEMY_TYPES[enemy.typeId] || GUARDIAN_BOSS_TEMPLATES[enemy.typeId] || FALLBACK_TACTICAL_ENEMIES[enemy.typeId];
@@ -9819,7 +9674,11 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
     if (enemy.typeId) game.bossesDefeated[enemy.typeId] = true;
   }
   // P1-07：太古守护山灵实战击杀走单一权威结算与掉落，彻底杜绝 guardian loot 2× 双发奖与 [M] 斩杀后二次补领！
-  let guardianLootSettled = false;
+  const stats = getPlayerStats(game);
+  const guardian = enemy.isGuardian && enemy.guardianId;
+  const rewards = victoryRewards(enemy, guardian ? GUARDIAN_BOSS_TEMPLATES[guardian] : def, {
+    lootMult: stats.ngMods?.active ? stats.ngMods.lootMult : 1,
+  });
   if (enemy.isGuardian && enemy.guardianId) {
     const gDef = GUARDIAN_BOSS_TEMPLATES[enemy.guardianId];
     const eco = getEcologyBridge(game);
@@ -9832,14 +9691,13 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
       ? ecoRes.rewardsGranted
       : {};
     if (!alreadySettledByEco && !ecoRes?.lootGranted && gDef?.loot) {
-      for (const [itemId, qty] of gDef.loot) {
+      for (const [itemId, qty] of rewards.direct) {
         if ((Number(grantedByEco[itemId]) || 0) > 0) continue;
         if (Object.prototype.hasOwnProperty.call(CFG.ITEMS || {}, itemId)) {
           game.addItem?.(itemId, qty);
         }
       }
     }
-    guardianLootSettled = true;
     if (!alreadySettledByEco && !ecoRes?.memoryRecorded) {
       const dayNow = Math.max(1, Math.floor(Number(game.day) || 1));
       const encId = ecoRes?.encounterId || enemy.encounterId || `guardian_slay_${enemy.basinId || gDef?.basinId || enemy.guardianId}_${dayNow}`;
@@ -9856,7 +9714,6 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
     }
   }
   let cultGain = def?.cult || 12;
-  const stats = getPlayerStats(game);
   const effRelicCult = Math.max(stats.relic?.cultMult || 1, stats.fusionMods?.cultMult || 1);
   if (effRelicCult > 1) cultGain *= effRelicCult;
   try { SandboxFusion.onEnemyKilledInFusion?.(game, enemy); } catch (_) {}
@@ -9898,43 +9755,20 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false) {
       }
     }
   }
-  const ngLootMult = stats.ngMods?.active ? (stats.ngMods.lootMult || 1.0) : 1.0;
-  const battleLoot = [];
-  if (def?.loot && !guardianLootSettled) {
-    for (const [itemId, cnt] of def.loot) {
-      const scaledCnt = Math.max(1, Math.round(cnt * ngLootMult));
-      battleLoot.push([itemId, scaledCnt]);
-    }
-  }
-  if (enemy.bonusCredits > 0) {
-    const scaledBounty = Math.max(1, Math.round(enemy.bonusCredits * ngLootMult));
-    battleLoot.push(['credits', scaledBounty]);
-    game.spawnFloat?.(enemy.x, enemy.y - 34, `+${scaledBounty} 商会金库赏金`, '#e9c46a');
-  }
-  if (enemy.isBoss) {
-    if (game.player) game.player.daoPoints = (game.player.daoPoints || 0) + 1;
-    // 镇界妖王/城主掉落稀有修仙功法卷轴 + 1件珍稀法宝淬炼素材（沧海灵珠 / 玄晶龙鳞 / 虚空结晶）！
-    const scrollPool = (enemy.typeId === 'boss_deerclops' || enemy.typeId === 'boss_crystal_dragon' || enemy.typeId === 'boss_cosmic_deity')
-      ? ['scroll_meteor', 'scroll_star_domain']
-      : enemy.typeId === 'boss_bronze'
-        ? ['scroll_lightning', 'scroll_heal_array']
-        : ['scroll_sword_rain', 'scroll_fireball'];
-    const dropScroll = scrollPool[Math.floor(Math.random() * scrollPool.length)];
-    const scrollDef = CFG.SKILL_SCROLLS?.[dropScroll] || FALLBACK_SKILL_SCROLLS[dropScroll];
-    const reforgeDrop = CFG.ITEMS?.void_pearl ? 'void_pearl' : (CFG.ITEMS?.dragon_scale ? 'dragon_scale' : 'spirit_stone');
-    battleLoot.push([dropScroll, 1], [reforgeDrop, 1]);
-    const reforgeName = CFG.ITEMS?.[reforgeDrop]?.name || '淬炼灵宝';
+  const { drops: battleLoot, scroll, bounty, dao } = rollVictoryRewards(rewards);
+  if (bounty) game.spawnFloat?.(enemy.x, enemy.y - 34, `+${bounty} 商会赏金`, '#e9c46a');
+  if (dao && game.player) game.player.daoPoints = (game.player.daoPoints || 0) + dao;
+  if (scroll) {
+    const title = CFG.ITEMS[scroll].name;
     game.audio?.play?.('gong');
-    game.toast?.(`斩杀强敌【${enemy.name}】！获道果点 1，掉落【${scrollDef?.name || dropScroll}】与【${reforgeName}】×1！`, 'good');
-    game.addLog?.(`掌门率众斩杀【${enemy.name}】，获道果点 1，掉落秘传卷轴【${scrollDef?.name || dropScroll}】与淬炼奇珍【${reforgeName}】！`, 'gold');
+    game.toast?.(`击败${enemy.name}，道果 +${dao}。拾取${title}与沧海灵珠。`, 'good');
+    game.addLog?.(`${enemy.name}伏诛，获得道果 ${dao} 点，掉落${title}与沧海灵珠。`, 'gold');
   }
-  // v3.1 物理爆装光柱与磁吸表现：击杀敌人弹出发光弹跳战利品，首分钟游荡尸傀额外爆出真磁吸灵弹与灵钞！
+
   if (battleLoot.length > 0) {
     spawnLootBurst(game, enemy.x, enemy.y, battleLoot, { pickupDelay: 0.94 });
   }
-  if (enemy.isStarterFodder) {
-    spawnLootBurst(game, enemy.x, enemy.y, [['credits', 18], ['ammo', 6], ['iron', 2]], { maxOrbsPerEntry: 2 });
-  }
+
   emitGameEvent(game, STANDARD_GAME_EVENTS.COMBAT_KILLED, {
     enemy,
     typeId: enemy.typeId || null,
@@ -10033,6 +9867,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   if (!Number.isFinite(finalDmg)) return;
   const hpBefore = enemy.hp;
   enemy.hp -= finalDmg;
+  if (finalDmg > 0 && !opts?.townGuard) enemy._sectEngaged = true;
   if (finalDmg > 0) {
     emitGameEvent(game, STANDARD_GAME_EVENTS.COMBAT_DAMAGED, {
       enemy,
@@ -10071,7 +9906,7 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
   const ay = typeof srcY === 'number' ? srcY : (game.player?.y ?? enemy.y);
   CombatAnim.triggerHurt(enemy, { fromX: ax, fromY: ay, isCrit: !!opts?.isCrit, isHeavy: isHeavyHit, isShielded: wasFrontShielded, color });
   const kbAng = Math.atan2(enemy.y - ay, enemy.x - ax);
-  const baseKb = enemy.isBoss ? 85 : 225;
+  const baseKb = opts?.holdPosition ? 0 : enemy.isBoss ? 85 : 225;
   const kbMag = isHeavyHit ? baseKb * 1.50 : baseKb;
   enemy.kbVx = (enemy.kbVx || 0) + Math.cos(kbAng) * kbMag;
   enemy.kbVy = (enemy.kbVy || 0) + Math.sin(kbAng) * kbMag;
@@ -10274,6 +10109,11 @@ export function damageEnemy(game, enemy, dmg, color = '#fde047', srcX = null, sr
 
   if (enemy.hp <= 0) {
     // 淬炼词条【swift_wind 疾风连斩】：仅掌门本人击杀敌人时触发 +35% 移速爆发持续 2s（排除友军击杀）
+    if (opts?.townGuard && !enemy._sectEngaged && !enemy.isBoss) {
+      // The town keeps its spoils. Do not run the sect's kill, taming or bounty handlers.
+      enemy._deathSettled = true;
+      return;
+    }
     if (opts?.fromPlayer && game.player && activeAffixes?.has('swift_wind')) {
       game.player.swiftWindTimer = 2.0;
       game.spawnParticles?.(game.player.x, game.player.y, '#38f9d7', 6);
@@ -10493,7 +10333,9 @@ export function harvestCropTile(game, tile, actorId = 'player') {
   const cycleId = (Number.isSafeInteger(tile.cycleId) && tile.cycleId > 0) ? tile.cycleId : 1;
 
   // v3.4.0 严格委托 Farming.harvestOnce 原子单次收割（彻底杜绝主角/门人/无人机重复收割同一块熟地！）
-  const hRes = Farming.harvestOnce(game, plotKey, cycleId, actorId);
+  const delivery = actorId === 'player' ? { ground: !!game.coreOverhaul } :
+    { room: game.coreOverhaul ? CoreOverhaul.storageRoom(game) : Infinity };
+  const hRes = Farming.harvestOnce(game, plotKey, cycleId, actorId, delivery);
   if (!hRes || !hRes.ok) return false;
 
   const qty = hRes.quantity;
@@ -10521,7 +10363,9 @@ export function harvestCropTile(game, tile, actorId = 'player') {
   game.triggerPlayerAction?.('harvest', wx, wy);
   game.spawnFloat?.(wx, tile.y * TILE_SIZE, `+${qty} ${cdef.name}${qualTag}`, quality === 'gold' ? '#fde047' : '#69db7c');
   game.audio?.play?.('harvest');
-  spawnLootBurst(game, wx, wy, [[cdef.yieldItem, qty]], { visualOnly: true, silent: true });
+  spawnLootBurst(game, wx, wy, [[cdef.yieldItem, qty]], hRes.ground
+    ? { fromHarvest: true, harvest: hRes, maxOrbsPerEntry: 1, skipBlessingDouble: true, pickupDelay: .95 }
+    : { visualOnly: true, silent: true });
   const surfW = game.worlds?.surface || game.getCurrentWorld?.();
   if (surfW) {
     markTileDirty(surfW, tile);
@@ -11049,12 +10893,17 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       if (game.fallingTrees.length > 24) game.fallingTrees.shift();
       if (byPlayer) setHitStop(game, 0.024);
     }
+    const gather = (id, qty) => {
+      if (!byPlayer || !game.coreOverhaul) { game.addItem(id, qty); return; }
+      spawnLootBurst(game, wx, wy, [[id, qty]], { fromHarvest: true, pickupDelay: .9, maxOrbsPerEntry: 1, skipBlessingDouble: true });
+      sweep?.add?.(id, qty);
+    };
     if (t === 'berry_bush') {
-      game.addItem('rice', 2);
-      if (Math.random() < 0.65) game.addItem('seed_rice', 1);
+      gather('rice', 2);
+      if (Math.random() < 0.65) gather('seed_rice', 1);
       const sfId = Math.random() < 0.72 ? ArtisanMachines.rollSeasonalForage(game.seasonIdx ?? 0) : null;
       const sfValid = sfId && Object.hasOwn(CFG.ITEMS || {}, sfId);
-      if (sfValid) game.addItem(sfId, 1);
+      if (sfValid) gather(sfId, 1);
       if (byPlayer) {
         const hBoost = hasDaoSkillFlag(game.player, 'herb_master') ? 11 : 8;
         game.player.hunger = Math.min(100, game.player.hunger + hBoost);
@@ -11065,15 +10914,15 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
     } else if (t === 'wild_herb') {
       const sfId = Math.random() < 0.72 ? ArtisanMachines.rollSeasonalForage(game.seasonIdx ?? 0) : null;
       const sfValid = sfId && Object.hasOwn(CFG.ITEMS || {}, sfId);
-      if (sfValid) game.addItem(sfId, 1);
+      if (sfValid) gather(sfId, 1);
       const sfTxt = sfValid ? ` · +1 ${CFG.ITEMS[sfId].name}` : '';
       if (tile.biome === 'tundra') {
-        game.addItem('icelotus', 1);
-        if (Math.random() < 0.5) game.addItem('seed_icelotus', 1);
+        gather('icelotus', 1);
+        if (Math.random() < 0.5) gather('seed_icelotus', 1);
         if (byPlayer) game.spawnFloat(wx, wy, `+1 野生寒冰莲${sfTxt}`, '#7ad7f0');
       } else {
-        game.addItem('lingzhi', 1);
-        if (Math.random() < 0.6) game.addItem('seed_lingzhi', 1);
+        gather('lingzhi', 1);
+        if (Math.random() < 0.6) gather('seed_lingzhi', 1);
         if (byPlayer) {
           const cBoost = Math.round(8 * (hasDaoSkillFlag(game.player, 'unity_heaven') ? 1.4 : 1.0) * (hasDaoSkillFlag(game.player, 'herb_master') ? 1.35 : 1.0));
           game.player.cult += cBoost;
@@ -11083,11 +10932,11 @@ export function mineResourceTile(game, tile, dmg = 22, byPlayer = true, sweep = 
       tile.resource = null;
     } else if (t === 'wild_mushroom') {
       const rareShroom = (game.era || 0) >= 2 && Math.random() < 0.35 && CFG.ITEMS?.quantum_shroom;
-      game.addItem(rareShroom ? 'quantum_shroom' : 'lingzhi', 1);
-      if (Math.random() < 0.45) game.addItem(rareShroom ? 'seed_quantumshroom' : 'seed_lingzhi', 1);
+      gather(rareShroom ? 'quantum_shroom' : 'lingzhi', 1);
+      if (Math.random() < 0.45) gather(rareShroom ? 'seed_quantumshroom' : 'seed_lingzhi', 1);
       const sfId = Math.random() < 0.72 ? ArtisanMachines.rollSeasonalForage(game.seasonIdx ?? 0) : null;
       const sfValid = sfId && Object.hasOwn(CFG.ITEMS || {}, sfId);
-      if (sfValid) game.addItem(sfId, 1);
+      if (sfValid) gather(sfId, 1);
       if (byPlayer) {
         const cBoost = Math.round(8 * (hasDaoSkillFlag(game.player, 'unity_heaven') ? 1.4 : 1.0));
         game.player.cult += cBoost;

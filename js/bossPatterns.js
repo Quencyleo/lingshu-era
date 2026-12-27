@@ -188,12 +188,44 @@ function _normAngleDiff(a, b) {
   return Math.abs(d);
 }
 
-function _getConfigForBoss(boss) {
-  const id = boss?.typeId || boss?.id || '';
-  if (Object.prototype.hasOwnProperty.call(BOSS_PATTERN_CONFIGS, id)) {
-    return BOSS_PATTERN_CONFIGS[id];
+// 守境山灵、深渊与巨神各有起手与二阶段轮次。共享状态机、碰墙破绽与预警契约。
+function lineage(id, name, base, order, roar, tuning) {
+  const parent = BOSS_PATTERN_CONFIGS[base];
+  const moves = {};
+  for (const [kind, move] of Object.entries(parent.moves)) {
+    moves[kind] = Object.freeze({ ...move, ...(tuning[kind] || {}) });
   }
-  return BOSS_PATTERN_CONFIGS.boss_bronze;
+  const kinds = ['slam_circle','cone_breath','line_charge','ring_barrage'];
+  const pool = digits => Object.freeze([...digits].map(n=>kinds[Number(n)]));
+  return Object.freeze({ ...parent, id, name, phase2Roar:roar, moves:Object.freeze(moves),
+    phase1Pool:pool(order[0]),phase2Pool:pool(order[1]) });
+}
+const HERITAGE = Object.freeze({
+  guardian_frost_stag: lineage('guardian_frost_stag','霜角天鹿','boss_deerclops',['232','2313'],'霜角开花，冰棱回旋！',{
+    line_charge:{label:'角锋穿雪',width:38,length:320}, ring_barrage:{label:'琼枝飞雪',count:14,gapCount:3,gapAngle:0.9} }),
+  guardian_furnace_rhino: lineage('guardian_furnace_rhino','吞炉玄犀','boss_bronze',['220','2021'],'炉心沸腾，岩甲赤裂！',{
+    line_charge:{label:'犀角破炉',width:70,length:310,windup:1.08},slam_circle:{label:'怒焰踏地',radius:125} }),
+  guardian_hundred_eye: lineage('guardian_hundred_eye','百目遗傀','boss_cosmic_deity',['313','3310'],'百瞳齐开，光网合拢！',{
+    ring_barrage:{label:'百瞳光网',count:20,gapCount:4,gapAngle:0.68,projSpeed:160},cone_breath:{label:'凝视',halfAngle:0.29,range:320} }),
+  guardian_spring_salamander: lineage('guardian_spring_salamander','负泉巨螈','boss_deerclops',['130','0313'],'山泉倒涌，踏浪回潮！',{
+    cone_breath:{label:'冷泉喷涌',halfAngle:0.9,range:152},slam_circle:{label:'泉眼涌潮',followDelay:0.58,radius:84} }),
+  forgotten_beast: lineage('forgotten_beast','深渊遗忘巨兽','boss_crystal_dragon',['020','0120'],'深渊回响，余震将至！',{
+    slam_circle:{label:'地心回响',radius:124,p2Echo:true,followDelay:0.55},line_charge:{label:'裂岩扑击',width:50,length:172} }),
+  titan_mountain_ape: lineage('titan_mountain_ape','移山巨猿','boss_bronze',['020','0203'],'镇岳撼地，碎峰如雨！',{
+    slam_circle:{label:'镇岳坠拳',radius:156,windup:1.25,p2Windup:1.04},ring_barrage:{label:'碎峰石雨',count:9,projSpeed:220} }),
+  titan_sea_leviathan: lineage('titan_sea_leviathan','跨海沧龙','boss_deerclops',['321','1231'],'海潮反卷，寒流封岸！',{
+    cone_breath:{label:'沧海寒流',range:276,halfAngle:0.49},line_charge:{label:'踏浪行舟',width:84,length:330,windup:1.1} }),
+  titan_magma_colossus: lineage('titan_magma_colossus','焚天熔岩巨像','boss_bronze',['010','1013'],'地火喷薄，熔岩落雨！',{
+    cone_breath:{label:'熔流横扫',range:228,halfAngle:0.8},slam_circle:{label:'炽热裂谷',radius:140},ring_barrage:{label:'迸裂火山',count:16,gapCount:3} }),
+});
+
+export function encounterPattern(id) {
+  return Object.hasOwn(HERITAGE,id) ? HERITAGE[id]
+    : Object.hasOwn(BOSS_PATTERN_CONFIGS,id) ? BOSS_PATTERN_CONFIGS[id] : null;
+}
+
+function _getConfigForBoss(boss) {
+  return encounterPattern(boss?.typeId || boss?.id || '') || BOSS_PATTERN_CONFIGS.boss_bronze;
 }
 
 function _getActiveWorld(game, layer = null) {
@@ -965,6 +997,22 @@ export function getActiveBossTelegraphs(game) {
   for (let i = 0; i < enemies.length; i++) {
     const en = enemies[i];
     if (!en || Number(en.hp ?? 0) <= 0) continue;
+    if (game.multiplayer?.connected && !game.multiplayer.isHost && Array.isArray(en._netHints?.parts)) {
+      for (const part of en._netHints.parts) {
+        if (!(part.timer>0) || part.layer!==activeLayer) continue;
+        // 客机仍有本地玩家的旧首领预警时，只合并重合的图形。
+        const local=en.bossPattern?.telegraph;
+        if (local?.shape===part.shape && local.timer>0 && Math.abs(local.timer-part.timer)<0.2 &&
+            Math.hypot(local.x-part.x,local.y-part.y)<8 && Math.abs((local.angle||0)-part.angle)<0.06) continue;
+        out.push({...part, progress:_clamp(1-part.timer/part.maxTimer,0,1)});
+      }
+    }
+    if (en._tell?.timer > 0 && !(en.stunTimer > 0) && en.aggro && Array.isArray(en._tell.parts)) {
+      for (const part of en._tell.parts) {
+        if (part.layer !== activeLayer) continue;
+        out.push({ ...part, timer:en._tell.timer, progress:_clamp(1-en._tell.timer/part.maxTimer,0,1) });
+      }
+    }
     const st = en.bossPattern;
     if (!st) continue;
 

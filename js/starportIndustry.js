@@ -241,12 +241,16 @@ export function scanSurfaceAerospaceFacilities(game) {
     elevators: 0,
     dysonRelays: 0,
     firstShipyardTile: null,
+    sites: [],
   };
   const sw = game?.worlds?.surface;
   if (!sw) return res;
   const visit = (t) => {
     const b = t?.building;
     if (!b || b.blueprint || b.hostile || (b.hp !== undefined && b.hp <= 0)) return;
+    if (Object.hasOwn(SURFACE_AEROSPACE_BUILDINGS, b.id) && Number.isInteger(t.x) && Number.isInteger(t.y)) {
+      res.sites.push({ kind: b.id, tx: t.x + 1, ty: t.y + 1, width: 3, height: 3, powered: b.powered !== false });
+    }
     if (b.id === 'surface_shipyard') {
       res.shipyards++;
       if (!res.firstShipyardTile) res.firstShipyardTile = t;
@@ -259,8 +263,13 @@ export function scanSurfaceAerospaceFacilities(game) {
   if (sw._buildingCoords instanceof Set && sw._buildingCoords.size > 0) {
     for (const key of sw._buildingCoords) {
       const [tx, ty] = String(key).split(',').map(Number);
-      const row = sw.tiles?.[ty];
-      const t = row ? row[tx] : sw.chunks?.get(`${Math.floor(tx / 16)},${Math.floor(ty / 16)}`)?.tiles?.[((ty % 16) + 16) % 16]?.[((tx % 16) + 16) % 16];
+      // Infinite worlds keep a flat row-major array in each 16-tile chunk.
+      // The catalog is loaded by config, so this reader stays independent of world initialization.
+      const side = 16;
+      const cx = Math.floor(tx / side), cy = Math.floor(ty / side);
+      const t = sw.isInfinite && sw.chunks instanceof Map
+        ? sw.chunks.get(cx + ',' + cy)?.tiles?.[(ty - cy * side) * side + tx - cx * side]
+        : sw.tiles?.[ty]?.[tx];
       if (t) visit(t);
     }
   } else if (Array.isArray(sw.tiles)) {

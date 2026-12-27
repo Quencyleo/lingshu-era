@@ -1077,8 +1077,8 @@ export function triggerOffworldEvent(game, actId = 'next', opts = {}) {
   // ── 第一幕：天外异星侦察器坠落山脉 ──
   if (targetAct === 'act1_alien_probe') {
     const ang = Math.random() * Math.PI * 2;
-    const pref = { x: sectCenter.x + Math.cos(ang) * 460, y: sectCenter.y + Math.sin(ang) * 460 };
-    const sitePt = findSafeHostileSpawn(world, sectCenter, pref, sectCenter, 240, 680);
+    const pref = { x: sectCenter.x + Math.cos(ang) * 704, y: sectCenter.y + Math.sin(ang) * 704 };
+    const sitePt = findSafeHostileSpawn(world, sectCenter, pref, sectCenter, 18 * TILE_SIZE, 27 * TILE_SIZE);
     if (!sitePt) return { ok: false, reason: 'no_reachable_spawn' };
 
     const sentinelKinds = ['shield_sentinel', 'cave_golem', 'shadow_splitter', 'raider'].filter((k) => !!ENEMY_TYPES[k]);
@@ -1092,7 +1092,7 @@ export function triggerOffworldEvent(game, actId = 'next', opts = {}) {
       const pt = findSafeHostileSpawn(world, sitePt, spPref, sectCenter, 0, 140) || sitePt;
       const en = createEnemy(sentinelKinds[i % sentinelKinds.length] || 'raider', pt.x, pt.y, scale);
       en.name = `天外侦察哨兵 #${i + 1}`;
-      en.aggro = true;
+      en.aggro = false;
       en.waveTag = tag;
       en._raidTag = tag;
       en._offworldAct = targetAct;
@@ -1694,6 +1694,34 @@ export function withdrawInvadingProbeOnRescue(game) {
     Math.hypot(e.x - home.x, e.y - home.y) <= 8 * TILE_SIZE);
   if (!inside) return false;
   withdrawProbe(game, st);
+  return true;
+}
+
+// 落点守备只接受近处挑战，不将任务目标变成直扑出生点的第二波袭击。
+export function guardProbeSite(game, en, dt, move) {
+  const ev = game?.raidDirector?.activeOffworld, site = ev?.probeSite;
+  if (!site || ev.actId !== 'act1_alien_probe' || ev.status !== 'active' ||
+      !ev.tag || (en.waveTag !== ev.tag && en._raidTag !== ev.tag)) return false;
+  const dist = e => Math.hypot(e.x - site.x, e.y - site.y);
+  const triggered = (game.player?.hp > 0 && !game.player.downed && dist(game.player) < 7 * TILE_SIZE)
+    || game.disciples?.some(d => d?.drafted && d.hp > 0 && !d.away && !d.onExpedition && dist(d) <= 6 * TILE_SIZE)
+    || (en.hitFlash > 0 && game.player?.hp > 0 && dist(game.player) < 11 * TILE_SIZE);
+  if (triggered && dist(en) <= 7 * TILE_SIZE) {
+    en.aggro = true;
+    return false;
+  }
+  en.aggro = false;
+  en.investigateTarget = en.targetBeastId = en.rallyTarget = null;
+  const key = String(en.id ?? en.typeId);
+  const seed = [...key].reduce((a,c) => (a * 31 + c.charCodeAt(0)) & 255, 0);
+  const a = (ev.elapsed || 0) * .37 + seed * 1.61;
+  const dx = site.x + 67 * Math.cos(a) - en.x, dy = site.y + 67 * Math.sin(a) - en.y;
+  const len = Math.hypot(dx, dy);
+  const v = Math.min((en.speed || 80) * (len > 100 ? 1 : .44), len * 3) / Math.max(1, len);
+  en.vx = dx * v;
+  en.vy = dy * v;
+  en.facing = Math.atan2(dy, dx);
+  move(game.worlds.surface, en, en.vx * dt, en.vy * dt, false, true);
   return true;
 }
 

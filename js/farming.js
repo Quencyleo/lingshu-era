@@ -581,7 +581,7 @@ export function applyFertilizer(game, plotKey, fertId = 'fertilizer') {
 
 // Retire the claimed cycle BEFORE inventory observers can re-enter. Keep
 // the old crop untouched for the payout and for rollback on a rejected batch.
-export function harvestOnce(game, plotKey, cycleId, actorId) {
+export function harvestOnce(game, plotKey, cycleId, actorId, delivery = null) {
   if (!host(game)) return fail('host_only');
   if (!positive(cycleId) || !positive(cycleId + 1) || !validRow(actorId)) return fail('invalid_claim');
   const farm = ensureFarmState(game);
@@ -594,6 +594,7 @@ export function harvestOnce(game, plotKey, cycleId, actorId) {
   const soil = p.soilQuality, fertType = p.fertType;
   const def = CROPS[c.id];
   const quantity = yieldFor(p, c, getPastoralFarmEffects(game).extraYield);
+  if (Number.isFinite(delivery?.room) && quantity > delivery.room) return fail('warehouse_full');
   p.cycleId++;
   if (def.regrowTime > 0 && inSeason(def, seasonOf(game).id, p, surface(game))) {
     p.crop = {
@@ -605,10 +606,13 @@ export function harvestOnce(game, plotKey, cycleId, actorId) {
     p.soilQuality = 'normal';
     setFertilizer(p, null);
   }
-  const batch = recordProduction(game, {
+  const output = {
     itemId: def.yieldItem, quantity, quality: c.quality, source: 'farm',
     harvestedDay: game.day ?? 1, batchId: 'surface:' + key + ':' + cycleId,
-  });
+  };
+  // 手采以地面收成为唯一凭据。无人机、委托和联机导出仍用原子批次入账。
+  const ground = actorId === 'player' && delivery?.ground === true && !game.multiplayer?.connected;
+  const batch = ground ? { ok: true, ...output, ground: true } : recordProduction(game, output);
   if (!batch.ok) {
     p.crop = c;
     p.cycleId = cycleId;

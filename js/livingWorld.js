@@ -1,7 +1,9 @@
 // 万象生态 · 多区实体城池与巡城守卫 · 三招多阶段撞山跨海巨兽 · 境界左键专属视效 (v4.1.0)
 import { TILE_SIZE, ITEMS, BUILDINGS, ENEMY_TYPES } from './config.js';
 import * as World from './world.js';
-import { createEnemy, createDisciple, createBeast, damageEnemy } from './entities.js';
+import { createEnemy, createDisciple, damageEnemy } from './entities.js';
+import { styleResident, greetResident, raiseGuardWeapon, walkResident } from './townResidents.js';
+import { openNpcDialogue } from './portraits.js';
 
 export const ECOLOGY_BIOMES = Object.freeze({
   hot_spring_valley: Object.freeze({
@@ -303,24 +305,9 @@ export function stampTownsAndEcology(game) {
       }
     }
 
-    // 外域生态区保留克制的稀缺珍兽点缀（不再满屏泛滥！）
-    if (game.beasts.length < 24) {
-      const herdSpec = eco.id === 'blossom_grove' ? ['wild_rabbit']
-        : eco.id === 'spore_mire' ? ['wild_boar']
-        : eco.id === 'amber_coast' ? ['spirit_duck']
-        : eco.id === 'frost_highlands' ? ['spirit_goat']
-        : [];
-      for (let i = 0; i < herdSpec.length; i++) {
-        const bx = (ecx + (i - 0.5) * 6) * TILE_SIZE + 16;
-        const by = (ecy + (i % 2 === 0 ? -5 : 5)) * TILE_SIZE + 16;
-        try {
-          const b = createBeast(herdSpec[i], bx, by, false);
-          if (b) game.beasts.push(b);
-        } catch (_) {}
-      }
-    }
   }
 
+  // 野生动物只在创建新世界时布群。旧存档补绘地形时保留原种群。
   // 1B) 铺设 5 座多区实体聚落城池（分街区铺路 + 城门楼 + 集市货摊 + 港湾栈桥船坞 + 温泉池 + 巡城守卫）
   for (const town of towns) {
     const { cx, cy, halfW, halfH, walled, style } = town;
@@ -413,8 +400,11 @@ export function stampTownsAndEcology(game) {
     }
 
     // 生成差异化城主 NPC + 镇民 + 主动清怪的巡城守卫！
-    if (!game.townNpcs.some(n => n.townId === town.id && n.isLeader)) {
-      game.townNpcs.push({
+    const existing = game.townNpcs.find(n => n.townId === town.id && n.isLeader);
+    if (!existing || existing.appearanceSeed !== world.seed) {
+      if (existing) game.townNpcs = game.townNpcs.filter(n => n.townId !== town.id);
+      const addResident = (slot, npc) => game.townNpcs.push(styleResident(npc, slot, world));
+      addResident(0, {
         id: `npc_${town.id}_leader`,
         townId: town.id,
         townName: town.name,
@@ -436,19 +426,18 @@ export function stampTownsAndEcology(game) {
         wanderTimer: 3,
       });
 
-      const citizenNames = ['货郎·阿福', '行脚茶客', '药坊学徒'];
       for (let k = 0; k < 2; k++) {
         const ox = (k === 0 ? -3.5 : 3.5) * TILE_SIZE;
         const oy = 1.5 * TILE_SIZE;
-        game.townNpcs.push({
+        addResident(k + 1, {
           id: `npc_${town.id}_c${k}`,
           townId: town.id,
           townName: town.name,
-          name: citizenNames[(Math.abs(town.dx) + k) % citizenNames.length],
+          name: '镇民',
           role: 'citizen',
           spriteKey: 'npc_villager',
           isLeader: false,
-          greeting: `${town.name}集市热闹非凡！听斥候说远郊荒野有撞山跨海的巨兽出没，掌门务必当心。`,
+          greeting: `欢迎来${town.name}。`,
           x: (cx + 0.5) * TILE_SIZE + ox,
           y: (cy + 0.5) * TILE_SIZE + oy,
           homeX: (cx + 0.5) * TILE_SIZE + ox,
@@ -462,7 +451,7 @@ export function stampTownsAndEcology(game) {
       const gSpots = [[-6, -3], [6, -3], [-6, 4], [6, 4]];
       for (let gIdx = 0; gIdx < (town.guardCount || 2); gIdx++) {
         const [gx, gy] = gSpots[gIdx % gSpots.length];
-        game.townNpcs.push({
+        addResident(gIdx + 3, {
           id: `npc_${town.id}_guard_${gIdx}`,
           townId: town.id,
           townName: town.name,
@@ -817,8 +806,9 @@ export function updateLivingWorld(game, dt) {
         if (threat) {
           npc.atkCd = 0.85;
           const ang = Math.atan2(threat.y - npc.y, threat.x - npc.x);
+          raiseGuardWeapon(npc, ang);
           game.projectiles?.push?.({
-            from: 'player', kind: 'sword',
+            from: 'ally', kind: 'sword', townGuard: true,
             x: npc.x, y: npc.y,
             vx: Math.cos(ang) * 420, vy: Math.sin(ang) * 420,
             dmg: 45, life: 0.55, color: '#38bdf8', layer: 'surface',
@@ -827,22 +817,7 @@ export function updateLivingWorld(game, dt) {
         }
       }
     }
-    npc.wanderTimer = (npc.wanderTimer || 2) - dt;
-    if (npc.wanderTimer <= 0) {
-      npc.wanderTimer = 2.6 + Math.random() * 3.5;
-      const ang = Math.random() * Math.PI * 2;
-      const rad = npc.isLeader ? 20 : (npc.isGuard ? 72 : 54);
-      npc.targetX = npc.homeX + Math.cos(ang) * rad;
-      npc.targetY = npc.homeY + Math.sin(ang) * rad;
-    }
-    if (Number.isFinite(npc.targetX) && Number.isFinite(npc.targetY)) {
-      const dx = npc.targetX - npc.x, dy = npc.targetY - npc.y;
-      const d = Math.hypot(dx, dy);
-      if (d > 4) {
-        npc.x += (dx / d) * (npc.isGuard ? 36 : 24) * dt;
-        npc.y += (dy / d) * (npc.isGuard ? 36 : 24) * dt;
-      }
-    }
+    walkResident(npc, world, dt);
   }
 
   // 清除任何意外刷进城池核心区的普通野怪（保留泰坦在外围）
@@ -948,9 +923,18 @@ export function interactNearestTownNpc(game) {
     if (d < bestD) { bestD = d; best = npc; }
   }
   if (!best) return false;
+  const greeting = greetResident(best, game);
   if (!best.isLeader) {
-    game.spawnFloat?.(best.x, best.y - 26, best.greeting.slice(0, 18) + '…', '#fde68a');
-    game.toast?.(`${best.name}：${best.greeting}`, 'good');
+    if (game.ui && typeof document !== 'undefined' && openNpcDialogue(game, {
+      character: best,
+      name: best.name,
+      title: best.townName || best.townId,
+      sealText: best.isGuard ? '巡守' : '街坊',
+      text: greeting,
+      choices: [{ label: '告辞', style: 'ghost' }],
+    })) return true;
+    game.spawnFloat?.(best.x, best.y - 26, best.name, '#fde68a');
+    game.toast?.(`${best.name}说「${greeting}」`, 'good');
     return true;
   }
   if (typeof game.ui?.openTownServiceModal === 'function') {

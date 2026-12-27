@@ -4,6 +4,7 @@
 
 import { CROPS } from './config.js';
 import { grantDiscipleXp } from './kinship.js';
+import { getCharacterPortraitCanvas } from './characterAppearance.js';
 
 const S = 64;          // 立绘逻辑分辨率
 const AX = 31.5;       // 左右对称轴
@@ -3532,6 +3533,22 @@ function redrawMohistMonocleOverlay(ctx, dy = 0) {
  */
 export function renderPortraitFrame(ctx, key, anim = {}) {
   if (!ctx) return;
+  // 门人和城镇人物用本人外观。眨眼、口型先于发丝、胡须和面甲绘制，
+  // 避免旧模板重画五官，或把嘴唇画到面甲上。
+  if (anim.character) {
+    const image = getCharacterPortraitCanvas(anim.character, { dir: anim.dir || 'south', animation: anim });
+    if (image) {
+      const w = ctx.canvas?.width || image.width;
+      const h = ctx.canvas?.height || image.height;
+      const lift = !anim.lowFx && Math.sin((anim.time || 0) * 2.05) > 0.55 ? 1 : 0;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(image, 0, -lift, w, h);
+      if (lift) ctx.drawImage(image, 0, image.height - 1, image.width, 1, 0, h - 1, w, 1);
+      ctx.restore();
+      return;
+    }
+  }
   const k = resolveKey(key);
   const dir = normalizePortraitDir(anim.dir || 'south');
   const base = getPortraitCanvas(k, dir);
@@ -4373,7 +4390,7 @@ function paintDialoguePortrait(now) {
   const activeTalk = Boolean(state.typing && !state.talkPaused);
   const talkPhase = activeTalk ? ([1, 2, 1, 0][Math.floor(now / 85) % 4]) : 0;
   const lowFx = Boolean(state.game?.a11y?.lowFx || state.game?.a11y?.reducedFlash);
-  renderPortraitFrame(dlg.ctx, state.key, { mood: state.mood, blink, talkPhase, time: t, lowFx });
+  renderPortraitFrame(dlg.ctx, state.key, { mood: state.mood, blink, talkPhase, time: t, lowFx, character: state.character });
   if (dlg.canvas) {
     dlg.canvas.dataset.portraitKey = state.key;
     dlg.canvas.dataset.mood = state.mood;
@@ -4538,6 +4555,12 @@ export function openNpcDialogue(game, opts = {}) {
   const name = opts.name || meta.name || '无名氏';
   const title = opts.title ?? meta.title ?? '';
   const seal = String(opts.sealText || meta.seal || name.slice(0, 2)).slice(0, 4);
+  const character = opts.character || (opts.disciple?.appearance ? opts.disciple : null);
+  const size = character ? S * 2 : S;
+  if (dlg.canvas.width !== size) {
+    dlg.canvas.width = size;
+    dlg.canvas.height = size;
+  }
   dlg.canvas.setAttribute('aria-label', name);
   dlg.name.textContent = name;
   dlg.title.textContent = title;
@@ -4553,7 +4576,7 @@ export function openNpcDialogue(game, opts = {}) {
   const dialogueId = ++_dialogueIdSeq;
   const sessionSnap = opts._sessionSnap || captureSessionSnapshot(game, opts);
   state = {
-    game, opts, key, dialogueId, sessionSnap,
+    game, opts, key, dialogueId, sessionSnap, character,
     pages: pages.length ? pages : ['……'],
     idx: 0, typing: false, talkPaused: false, timer: null, shown: 0,
     speed: Math.max(8, opts.speed || 26),

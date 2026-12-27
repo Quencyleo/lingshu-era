@@ -787,7 +787,7 @@ const BUILDERS = {
   abyss_stele: buildAbyssStele,
 };
 
-function getLandmarkSprite(id) {
+export function getLandmarkSprite(id) {
   if (_spriteCache[id]) return _spriteCache[id];
   const b = BUILDERS[id];
   if (!b || typeof document === 'undefined') return null;

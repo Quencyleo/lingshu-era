@@ -3,6 +3,7 @@
 // 零纯文字方框堆砌，零 Emoji，零外部商业名称，100% 遵循 Tier-0 CoreRegistry 架构边界！
 
 import * as Config from './config.js';
+import { accessibleUnits, spendPersonalGoods } from './coreOverhaul.js';
 import {
   ITEMS, BUILDINGS, EQUIPMENT, RECIPES, TECHS, ERAS, POLICIES, REALMS,
   ARMY_UNITS, BEAST_SPECIES, DAO_SKILLS, TILE_SIZE,
@@ -82,6 +83,88 @@ function makeStarfieldSvg(w, h, count = 44) {
     circles += `<circle cx="${sx}" cy="${sy}" r="${r}" fill="${col}"/>`;
   }
   return circles;
+}
+
+function quoteArmory(game, eq) {
+  const cost = { ...eq.cost };
+  if (cost.leather && !cost.beast_leather) {
+    const remainder = Math.max(0,cost.leather-accessibleUnits(game,'leather'));
+    if (remainder) {
+      cost.beast_leather = remainder;
+      cost.leather -= remainder;
+      if (!cost.leather) delete cost.leather;
+    }
+  }
+  const stock = Object.fromEntries(Object.keys(cost).map(id=>[id,accessibleUnits(game,id)]));
+  const owned = game.ownedEquip?.includes(eq.id);
+  const locked = !owned && !game._devGodMode && eq.reqTech && !game.hasTech?.(eq.reqTech);
+  const canForge = !owned && !locked && Object.entries(cost).every(([id,n])=>stock[id]>=n);
+  return { cost, stock, owned, locked, canForge };
+}
+
+// 装备和携带材料均为角色私有；调用方只能指定装备，品类、成本与解锁全部在执行时复核。
+CoreRegistry.registerNetCommand('armory:forge_equip', {
+  actorLocal:true, allowWhilePaused:true, source:'visualUiOverhaul',
+  executeHost(game, { id }) {
+    const groups = [['weapon',EQUIPMENT.weapons],['armor',EQUIPMENT.armors],['relic',EQUIPMENT.relics]];
+    const entry = groups.find(([,list])=>Object.hasOwn(list,id));
+    if (!entry || !game.player || !Array.isArray(game.ownedEquip)) return {ok:false,reason:'invalid_equipment'};
+    const [slot,list]=entry, eq=list[id], quote=quoteArmory(game,eq);
+    if (quote.locked) return {ok:false,reason:'tech_locked'};
+    if (!quote.owned) {
+      if (!quote.canForge || !spendPersonalGoods(game,quote.cost)) return {ok:false,reason:'materials'};
+      game.ownedEquip.push(eq.id);
+      game.stats ||= {};
+      game.stats.craftsDone=(game.stats.craftsDone||0)+1;
+    }
+    if (slot==='weapon' && typeof game.selectAndEquipWeapon==='function') game.selectAndEquipWeapon(eq.id);
+    else game.player[slot]=eq.id;
+    game.syncBackpack?.();
+    return { ok:true, id:eq.id, forged:!quote.owned };
+  }
+});
+
+function armoryFilter(ui, game, entries, shell, nodes, stage, selectedKey, renderDock) {
+  const filter=document.createElement('div');
+  filter.className='armory-filter';
+  const modes=[['all','全部'],['owned','已藏'],['ready','可锻'],['melee','近战'],['ranged','远射'],['magic','御术'],['free','无消耗']];
+  const listFor = key=>entries.filter(e=>{
+    if (key==='all') return true;
+    if (key==='owned') return game.ownedEquip?.includes(e.id);
+    if (key==='ready') return quoteArmory(game,e).canForge;
+    if (key==='free') return !e.ammo && !e.qiCost && !e.batteryCost;
+    return e.type===key;
+  });
+  const activate = key=>{
+    const ids=new Set(listFor(key).map(e=>e.id));
+    if (!ids.size) return key==='all' ? undefined : activate('all');
+    ui._armoryView=key;
+    for (const btn of filter.children) {
+      btn.classList.toggle('active',btn.dataset.mode===key);
+      btn.setAttribute('aria-pressed',String(btn.dataset.mode===key));
+    }
+    const selected=ids.has(ui[selectedKey]) ? ui[selectedKey] : ids.values().next().value;
+    ui[selectedKey]=selected;
+    for (const [id,node] of nodes) {
+      node.hidden=!ids.has(id);
+      node.classList.toggle('selected',id===selected);
+    }
+    renderDock(selected);
+    const node=nodes.get(selected);
+    if (node) stage.scrollTop=Math.max(0,node.offsetTop-stage.offsetTop-28);
+  };
+  for (const [key,label] of modes) {
+    const btn=document.createElement('button');
+    btn.type='button';
+    const n=listFor(key).length;
+    btn.textContent=label+' '+n;
+    btn.disabled=n===0;
+    btn.dataset.mode=key;
+    btn.addEventListener('click',()=>activate(key));
+    filter.appendChild(btn);
+  }
+  shell.insertBefore(filter,stage);
+  activate(ui._armoryView||'all');
 }
 
 function costPillsHtml(ui, g, costObj) {
@@ -973,7 +1056,8 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
       if (!eq) return;
       const owned = Boolean(g.ownedEquip?.includes(eq.id));
       const equipped = (eq.slot === 'weapon' ? g.player.weapon : eq.slot === 'armor' ? g.player.armor : g.player.relic) === eq.id;
-      const locked = !g._devGodMode && eq.reqTech && !g.hasTech?.(eq.reqTech);
+      const { locked, stock, cost, canForge } = quoteArmory(g,eq);
+      const coreId = Object.keys(cost).find(id=>id.startsWith('boss_core_') && ITEMS[id]);
       const reqName = eq.reqTech ? (TECHS.find(t => t.id === eq.reqTech)?.name || eq.reqTech) : '';
       const affInfo = owned && typeof Config.getEquipAffixInfo === 'function' ? Config.getEquipAffixInfo(g, eq.id) : null;
       const mult = Number(affInfo?.bonusMult || affInfo?.rarityDef?.mult || 1);
@@ -986,6 +1070,8 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
         ? `<div class="v6-mini-stats-inline">
             <span>伤害 <b style="color:#fca5a5">${effDmg}</b></span>
             <span>射程 <b style="color:#67e8f9">${eq.range || 64}</b></span>
+          <span>${eq.cd} 秒</span>
+          <span>${eq.ammo?'弹药 ×'+eq.ammo:eq.qiCost?'灵气 ×'+eq.qiCost:eq.batteryCost?'电池 ×'+eq.batteryCost:'无消耗'}</span>
             ${eq.eraTag ? `<span>时代 <b>${ui._esc(eq.eraTag)}</b></span>` : ''}
           </div>`
         : eq.slot === 'armor'
@@ -1006,15 +1092,16 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
             ${affInfo?.affixDef ? `<span class="v6-dock-era-tag" title="${ui._esc(affInfo.affixDef.desc || '')}">词条：${ui._esc(affInfo.affixDef.name)}</span>` : ''}
             ${statHtml}
           </div>
+          ${!owned && coreId ? '<button type="button" class="armory-source">追查灵核来源</button>' : ''}
           <div class="v6-dock-desc">${ui._esc(eq.desc || '')}</div>
-          ${!owned ? `<div class="v6-dock-unlock-strip">${costPillsHtml(ui, g, eq.cost)}</div>` : ''}
+          ${!owned ? `<div class="v6-dock-unlock-strip">${costPillsHtml(ui, {sprites:g.sprites, inv:stock}, cost)}</div>` : ''}
         </div>
         <div class="v6-dock-action">
-          <div class="v6-dock-cost ${equipped ? 'done' : owned ? 'ok' : locked ? 'lack' : canAffordCost(g, eq.cost) ? 'ok' : 'lack'}">
-            ${equipped ? '当前已装备' : owned ? '已在宝库中' : locked ? `需科技：${ui._esc(reqName)}` : '可锻造入库'}
+          <div class="v6-dock-cost ${equipped ? 'done' : owned ? 'ok' : locked ? 'lack' : canForge ? 'ok' : 'lack'}">
+            ${equipped ? '当前已装备' : owned ? '已在宝库中' : locked ? `需科技：${ui._esc(reqName)}` : canForge ? '可锻造入库' : '材料不足，近仓可取'}
           </div>
           <div style="display:flex;gap:5px;">
-            <button type="button" class="${equipped ? 'btn-secondary' : 'btn-primary btn-gold'} btn-sm" id="v6EqMainBtn" ${equipped || locked ? 'disabled' : ''}>
+            <button type="button" class="${equipped ? 'btn-secondary' : 'btn-primary btn-gold'} btn-sm" id="v6EqMainBtn" ${equipped || locked || (!owned && !canForge) ? 'disabled' : ''}>
               ${equipped ? '已穿戴' : owned ? '立即装备' : locked ? '未解锁' : '锻造并装备'}
             </button>
             ${owned && typeof Config.rollEquipmentAffix === 'function' ? '<button type="button" class="btn-reforge btn-sm" id="v6EqReforgeBtn">灵火淬炼</button>' : ''}
@@ -1024,26 +1111,24 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
       `;
 
       dock.querySelector('#v6EqMainBtn')?.addEventListener('click', () => {
-        if (owned) {
-          if (eq.slot === 'weapon' && typeof g.selectAndEquipWeapon === 'function') g.selectAndEquipWeapon(eq.id);
-          else if (eq.slot === 'weapon') g.player.weapon = eq.id;
-          else if (eq.slot === 'armor') g.player.armor = eq.id;
-          else g.player.relic = eq.id;
-          g.audio?.play?.('click');
+        const result=CoreRegistry.dispatchNetCommand(g,'armory:forge_equip',{ id:eq.id });
+        if (!result.ok) {
+          g.toast?.(result.reason==='tech_locked' ? '科技尚未解锁' : '随身材料不足，可回仓补给', 'warn');
           ui.renderModal();
-        } else if (!locked) {
-          if (!g.consumeCost(eq.cost)) { g.toast?.('锻造材料不足', 'warn'); return; }
-          g.ownedEquip.push(eq.id);
-          if (eq.slot === 'weapon' && typeof g.selectAndEquipWeapon === 'function') g.selectAndEquipWeapon(eq.id);
-          else if (eq.slot === 'weapon') g.player.weapon = eq.id;
-          else if (eq.slot === 'armor') g.player.armor = eq.id;
-          else g.player.relic = eq.id;
-          g.stats.craftsDone = (g.stats.craftsDone || 0) + 1;
-          g.audio?.play?.('gong');
-          g.toast?.(`锻造并装备【${eq.name}】！`, 'good');
-          evaluateTutorial(g);
-          ui.renderModal();
+          return;
         }
+        if (result.forged) {
+          g.audio?.play?.('gong');
+          g.toast?.(`锻造并装备【${eq.name}】`, 'good');
+          evaluateTutorial(g);
+        }
+        ui.renderModal();
+      });
+      dock.querySelector('.armory-source')?.addEventListener('click',()=>{
+        ui._bestiaryCat='boss';
+        ui._bestiaryQuery=ITEMS[coreId].name;
+        ui._selectedBestiaryId=null;
+        ui.openModal('tech','bestiary');
       });
       dock.querySelector('#v6EqReforgeBtn')?.addEventListener('click', () => {
         if (Config.rollEquipmentAffix(g, eq.id)?.ok) { g.syncBackpack?.(); ui.renderModal(); }
@@ -1057,7 +1142,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
     for (const eq of entries) {
       const owned = Boolean(g.ownedEquip?.includes(eq.id));
       const equipped = (eq.slot === 'weapon' ? g.player.weapon : eq.slot === 'armor' ? g.player.armor : g.player.relic) === eq.id;
-      const locked = !g._devGodMode && eq.reqTech && !g.hasTech?.(eq.reqTech);
+      const { locked } = quoteArmory(g,eq);
       const u = pxUrl(g, eq.id);
       const badge = equipped ? '装' : eq.slot === 'weapon' ? `${eq.dmg}` : eq.slot === 'armor' ? `防${eq.def}` : '宝';
       const node = document.createElement('div');
@@ -1070,7 +1155,12 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
         </div>
         <div class="v6-star-label">${ui._esc(eq.name)}</div>
       `;
-      node.addEventListener('mouseenter', () => renderDock(eq.id));
+      node.tabIndex=0;
+      node.setAttribute('role','button');
+      node.setAttribute('aria-label',eq.name);
+      node.addEventListener('keydown',e=>{
+        if(e.key==='Enter'||e.key===' ') { e.preventDefault(); node.click(); }
+      });
       node.addEventListener('click', () => {
         ui[selKey] = eq.id;
         for (const [id, el] of orbEls.entries()) el.classList.toggle('selected', id === eq.id);
@@ -1080,8 +1170,9 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
       stage.appendChild(node);
     }
     shell.append(stage, dock);
-    renderDock(ui[selKey]);
     bodyEl.appendChild(shell);
+    if (tab === 'weapons') armoryFilter(ui,g,entries,shell,orbEls,stage,selKey,renderDock);
+    else renderDock(ui[selKey]);
     return;
   }
 

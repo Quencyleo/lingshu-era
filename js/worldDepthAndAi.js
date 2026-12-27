@@ -1,3 +1,6 @@
+import * as SiegeView from './siegeView.js';
+import { renderAtlas, placeFacilities, orbitRoutes } from './fieldAtlas.js';
+import { getLandmarkSprite } from './landmarks.js';
 // 《灵枢纪元：万象宗门》深度世界生态 · 七大三阶圣境奇观 · 天地轨深空浑天星枢仪
 // 严格遵循 Tier-0 叶子模块单向依赖契约：仅导入 config / world / coreRegistry / saveMigrator / starportIndustry
 // 零 Unicode 绘文字 · 零外部作品名 · 100% 确定性防越界防 NaN · 支持单机与联机权威命令及存档无损往返
@@ -2873,23 +2876,21 @@ function collectPlanetaryEntities(game) {
     dy: w.ty - ctr.ty,
   }));
 
-  // 3) 5 座敌方割据要塞（优先读取 cosmos.layers[0] 或 game.settlements 的真实征服/朝贡状态）
-  const layer0 = Array.isArray(game?.cosmos?.layers?.[0])
-    ? game.cosmos.layers[0]
-    : (Array.isArray(game?.settlements) ? game.settlements : INITIAL_SETTLEMENTS);
+  // 再访依赖原始城池引用，优先使用可持久化的九州城籍。
+  const layer0 = game?.settlements?.length ? game.settlements : game?.cosmos?.layers?.[0]?.length
+    ? game.cosmos.layers[0] : INITIAL_SETTLEMENTS;
   const nonPlayer = layer0.filter((s) => s && s.id !== 'capital' && !s.isHome);
-  // 精选五大攻城要塞（玄天剑城、墨家天工城、赤炎重工堡、白骨尸煞坛、赛博南天门；若列表不足则补齐）
-  const preferredOrder = ['xuantian', 'mojia', 'chiyan', 'baigu', 'cybertianting'];
+  const preferredOrder = ['xuantian', 'mojia', 'chiyan', 'baigu', 'cybertianting', 'qingyun'];
   const picked = [];
   for (const pid of preferredOrder) {
     const hit = nonPlayer.find((s) => s.id === pid);
     if (hit) picked.push(hit);
   }
   for (const s of nonPlayer) {
-    if (picked.length >= 5) break;
+    if (picked.length >= preferredOrder.length) break;
     if (!picked.includes(s)) picked.push(s);
   }
-  const strongholds = picked.slice(0, 5).map((st) => {
+  const strongholds = picked.slice(0, preferredOrder.length).map((st) => {
     const theme = ASTROLABE_STRONGHOLD_THEMES[st.id] || {
       archName: '重甲护城要塞',
       dx: ((Number(st.x) || 300) - 260) * 0.28,
@@ -2897,7 +2898,7 @@ function collectPlanetaryEntities(game) {
       lootPills: ['城防物资', '每日朝贡税收'],
     };
     const conquered = st.faction === 'player' || Boolean(st._capturedByPlayer);
-    const isTributeBranch = conquered && (st.outpostMode === 'tribute_branch' || st.outpostMode !== 'razed_ruin');
+    const isTributeBranch = conquered && st.outpostMode === 'tribute_branch';
     return {
       id: st.id,
       rawSettlement: st,
@@ -2906,7 +2907,7 @@ function collectPlanetaryEntities(game) {
       factionName: FACTIONS?.[st.faction]?.name || st.faction,
       archName: theme.archName,
       garrison: Number(st.garrison) || 20,
-      tax: Number(st.tax) || 75,
+      tax: Number(st.tax ?? 75),
       specialty: st.specialty || '军备灵材',
       relation: Number(st.relation) || 0,
       color: st.color || '#ef4444',
@@ -2958,7 +2959,7 @@ function collectPlanetaryEntities(game) {
     });
   }
 
-  return { ctr, fac, towns, wonders, strongholds, megas };
+  return { ctr, fac, towns, wonders, strongholds, megas: placeFacilities(game, megas, fac, ctr) };
 }
 
 function resolveSpaceBattleLauncher(ui, game, explicitFn) {
@@ -2969,18 +2970,6 @@ function resolveSpaceBattleLauncher(ui, game, explicitFn) {
     return (g, pseudoNode, scaleIndex) => g.startSiege(pseudoNode, scaleIndex);
   }
   return null;
-}
-
-function projectOffsetToRadar(dx, dy, cx = 250, cy = 215, maxSpanTiles = 84) {
-  const dist = Math.hypot(dx, dy);
-  if (dist < 1e-3) return { x: cx, y: cy };
-  // 非线性柔和压缩，既让近处奇观不挤在圆心，也让远郊城镇要塞稳居雷达盘内
-  const norm = Math.min(1, Math.pow(dist / maxSpanTiles, 0.78));
-  const rPx = 28 + norm * 164;
-  return {
-    x: Number((cx + (dx / dist) * rPx).toFixed(1)),
-    y: Number((cy + (dy / dist) * (rPx * 0.88)).toFixed(1)),
-  };
 }
 
 /**
@@ -3016,6 +3005,10 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
       ? { kind: 'wonder', id: firstRestored.id }
       : { kind: 'space_zone', id: 'asteroid_belt' };
   }
+  if (ui._astrolabeSelection.kind === 'megastructure' &&
+      !planetary.megas.some(m => m.id === ui._astrolabeSelection.id)) {
+    ui._astrolabeSelection = {kind: 'sect_base', id: 'sect_home'};
+  }
   const sel = ui._astrolabeSelection;
 
   const existing = bodyEl.querySelector('.ls-astrolabe-root');
@@ -3045,6 +3038,18 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
       <span class="ls-astro-pill ${canBodyCrossSpace ? 'gold' : 'warn'}">${canBodyCrossSpace ? '化神期·肉身渡虚就绪' : `需乘星舰入轨 (当前:${escHtml(realmName)})`}</span>
     </div>
   `;
+  if (st.compassTarget) {
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn-secondary btn-sm';
+    cancel.textContent = '取消追踪';
+    cancel.addEventListener('click', () => {
+      st.compassTarget = null;
+      g.astrolabeCompassTarget = null;
+      rerender();
+    });
+    topBar.firstElementChild?.append?.(cancel);
+  }
   root.appendChild(topBar);
 
   // =========================================================================
@@ -3057,133 +3062,25 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   const leftPane = document.createElement('div');
   leftPane.className = 'ls-astro-pane';
 
-  const hasSkyBeam = planetary.megas.length > 0 || starportState.orbitalStarportLevel > 0;
-  const leylineLinesSvg = planetary.wonders
-    .filter((w) => w.tier >= 1)
-    .map((w) => {
-      const pt = projectOffsetToRadar(w.dx, w.dy);
-      return `<line x1="250" y1="215" x2="${pt.x}" y2="${pt.y}" stroke="${w.color}" stroke-opacity="0.46" stroke-width="1.6" stroke-dasharray="4 3" />`;
-    })
-    .join('');
-
-  const skyBeamSvg = hasSkyBeam
-    ? `
-      <defs>
-        <linearGradient id="lsAstroSkyBeam" x1="0%" y1="50%" x2="100%" y2="15%">
-          <stop offset="0%" stop-color="#38f9d7" stop-opacity="0.85"/>
-          <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.18"/>
-        </linearGradient>
-      </defs>
-      <path d="M 250 202 Q 375 118 498 84" fill="none" stroke="url(#lsAstroSkyBeam)" stroke-width="3" stroke-dasharray="6 3"/>
-      <text x="392" y="102" fill="#67e8f9" font-size="10" font-weight="700">电磁入轨光束 →</text>
-    `
-    : '';
-
-  const megaNodesSvg = planetary.megas.map((m) => {
-    const pt = { x: 250 + m.dx * 2.4, y: 215 + m.dy * 2.4 };
-    const isSel = sel.kind === 'megastructure' && sel.id === m.id;
-    return `
-      <g class="ls-astro-node" data-kind="megastructure" data-id="${m.id}">
-        <rect x="${pt.x - 9}" y="${pt.y - 9}" width="18" height="18" rx="3" fill="#071521" stroke="${m.color}" stroke-width="${isSel ? 2.4 : 1.5}"/>
-        <line x1="${pt.x}" y1="${pt.y - 9}" x2="${pt.x}" y2="${pt.y - 26}" stroke="${m.color}" stroke-width="1.8" stroke-opacity="0.75"/>
-        <text x="${pt.x}" y="${pt.y + 3.5}" text-anchor="middle" fill="${m.color}" font-size="10" font-weight="700">${escHtml(m.short)}</text>
-      </g>
-    `;
-  }).join('');
-
-  const townNodesSvg = planetary.towns.map((tw) => {
-    const pt = projectOffsetToRadar(tw.dx, tw.dy);
-    const isSel = sel.kind === 'town' && sel.id === tw.id;
-    return `
-      <g class="ls-astro-node" data-kind="town" data-id="${tw.id}">
-        ${isSel ? `<circle cx="${pt.x}" cy="${pt.y}" r="16" fill="none" stroke="#fde047" stroke-width="1.8" stroke-dasharray="3 2"/>` : ''}
-        <rect x="${pt.x - 8}" y="${pt.y - 8}" width="16" height="16" rx="2" fill="#291d0e" stroke="#f59e0b" stroke-width="1.6"/>
-        <text x="${pt.x}" y="${pt.y + 3.5}" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="700">镇</text>
-        <text x="${pt.x}" y="${pt.y + 20}" text-anchor="middle" fill="#e6dec8" font-size="10">${escHtml(tw.name)}</text>
-      </g>
-    `;
-  }).join('');
-
-  const wonderNodesSvg = planetary.wonders.map((w) => {
-    const pt = projectOffsetToRadar(w.dx, w.dy);
-    const isSel = sel.kind === 'wonder' && sel.id === w.id;
-    const strokeCol = w.tier >= 1 ? w.color : '#64748b';
-    const labelTxt = w.discovered ? `${w.name.slice(0, 4)}[${w.tierRoman}]` : `灵脉异象[${w.tierRoman}]`;
-    return `
-      <g class="ls-astro-node" data-kind="wonder" data-id="${w.id}">
-        ${isSel ? `<circle cx="${pt.x}" cy="${pt.y}" r="18" fill="none" stroke="#fde047" stroke-width="2"/>` : ''}
-        ${w.riteReady ? `<circle cx="${pt.x}" cy="${pt.y}" r="14" fill="none" stroke="${w.accent}" stroke-opacity="0.7" stroke-width="1.2"/>` : ''}
-        <polygon points="${pt.x},${pt.y - 11} ${pt.x + 10},${pt.y - 5} ${pt.x + 10},${pt.y + 5} ${pt.x},${pt.y + 11} ${pt.x - 10},${pt.y + 5} ${pt.x - 10},${pt.y - 5}"
-          fill="${w.tier >= 1 ? '#0e2830' : '#111827'}" stroke="${strokeCol}" stroke-width="${w.tier >= 1 ? 2 : 1.3}"/>
-        <text x="${pt.x}" y="${pt.y + 3.5}" text-anchor="middle" fill="${w.tier >= 1 ? '#fef08a' : '#94a3b8'}" font-size="9.5" font-weight="700">${w.tierRoman}</text>
-        <text x="${pt.x}" y="${pt.y - 14}" text-anchor="middle" fill="${w.tier >= 1 ? w.color : '#94a3b8'}" font-size="9.5">${escHtml(labelTxt)}</text>
-      </g>
-    `;
-  }).join('');
-
-  const strongholdNodesSvg = planetary.strongholds.map((sh) => {
-    const pt = projectOffsetToRadar(sh.dx, sh.dy);
-    const isSel = sel.kind === 'stronghold' && sel.id === sh.id;
-    const badgeChar = sh.conquered ? '贡' : '塞';
-    const borderCol = sh.conquered ? '#38f9d7' : '#ef4444';
-    const bgCol = sh.conquered ? '#0d2b2a' : '#2c0f16';
-    return `
-      <g class="ls-astro-node" data-kind="stronghold" data-id="${sh.id}">
-        ${isSel ? `<circle cx="${pt.x}" cy="${pt.y}" r="17" fill="none" stroke="#fde047" stroke-width="2"/>` : ''}
-        <polygon points="${pt.x},${pt.y - 11} ${pt.x + 11},${pt.y} ${pt.x},${pt.y + 11} ${pt.x - 11},${pt.y}"
-          fill="${bgCol}" stroke="${borderCol}" stroke-width="1.8"/>
-        <text x="${pt.x}" y="${pt.y + 3.5}" text-anchor="middle" fill="${sh.conquered ? '#7de8d2' : '#fecaca'}" font-size="9.5" font-weight="700">${badgeChar}</text>
-        <text x="${pt.x}" y="${pt.y + 21}" text-anchor="middle" fill="${sh.conquered ? '#7de8d2' : '#fca5a5'}" font-size="9.5">${escHtml(sh.name)}</text>
-      </g>
-    `;
-  }).join('');
-
-  const playerPt = projectOffsetToRadar(pTx - planetary.ctr.tx, pTy - planetary.ctr.ty);
-
   leftPane.innerHTML = `
     <div class="ls-astro-pane-head">
-      <span class="ls-astro-pane-title">◆ 九州地表疆域与七大圣境</span>
+      <span class="ls-astro-pane-title">九州地表</span>
       <div class="ls-astro-legend">
-        <span><b style="color:#38f9d7">●</b> 本宗与巨构</span>
-        <span><b style="color:#f59e0b">■</b> 五大聚落</span>
-        <span><b style="color:#f9a8d4">◆</b> 七大奇观(${planetary.wonders.filter((w) => w.tier >= 1).length}/7修缮)</span>
-        <span><b style="color:#ef4444">◆</b> 五大要塞</span>
+        <span style="color:#90e9d3">巨构 ${planetary.megas.length}</span>
+        <span style="color:#ffdda6">圣境 ${planetary.wonders.filter(w=>w.tier).length}/7</span>
+        <span style="color:#ffb69d">收复 ${planetary.strongholds.filter(c=>c.conquered).length}/${planetary.strongholds.length}</span>
       </div>
     </div>
-    <svg class="ls-astro-radar-svg" viewBox="0 0 500 430" aria-label="九州地表疆域与七大圣境雷达舆图">
-      <!-- 同心灵脉罗盘环 -->
-      <circle cx="250" cy="215" r="52" fill="none" stroke="rgba(56,249,215,0.22)" stroke-width="1"/>
-      <circle cx="250" cy="215" r="106" fill="none" stroke="rgba(200,155,60,0.18)" stroke-width="1" stroke-dasharray="3 3"/>
-      <circle cx="250" cy="215" r="158" fill="none" stroke="rgba(87,196,173,0.18)" stroke-width="1"/>
-      <circle cx="250" cy="215" r="198" fill="none" stroke="rgba(200,155,60,0.28)" stroke-width="1.2"/>
-      <line x1="52" y1="215" x2="448" y2="215" stroke="rgba(148,163,184,0.14)" stroke-width="1"/>
-      <line x1="250" y1="18" x2="250" y2="412" stroke="rgba(148,163,184,0.14)" stroke-width="1"/>
-      <text x="250" y="14" text-anchor="middle" fill="#64748b" font-size="10">北</text>
-      <text x="250" y="425" text-anchor="middle" fill="#64748b" font-size="10">南</text>
-      <text x="14" y="219" text-anchor="middle" fill="#64748b" font-size="10">西</text>
-      <text x="486" y="219" text-anchor="middle" fill="#64748b" font-size="10">东</text>
-
-      ${leylineLinesSvg}
-      ${skyBeamSvg}
-
-      <!-- 中央太初本宗基地 -->
-      <g class="ls-astro-node" data-kind="sect_base" data-id="sect_home">
-        <circle cx="250" cy="215" r="16" fill="rgba(16,58,56,0.9)" stroke="#38f9d7" stroke-width="2.2"/>
-        <text x="250" y="219" text-anchor="middle" fill="#fef08a" font-size="10.5" font-weight="700">宗</text>
-        <text x="250" y="241" text-anchor="middle" fill="#7de8d2" font-size="10" font-weight="700">太初本宗</text>
-      </g>
-
-      ${megaNodesSvg}
-      ${townNodesSvg}
-      ${wonderNodesSvg}
-      ${strongholdNodesSvg}
-
-      <!-- 掌门实时位置光点 -->
-      <circle cx="${playerPt.x}" cy="${playerPt.y}" r="4.2" fill="#fde047" stroke="#090d16" stroke-width="1.2"/>
-    </svg>
+    ${renderAtlas(g,planetary,sel,getLandmarkSprite,SiegeView.siegeEmblem)}
   `;
 
   leftPane.querySelectorAll('.ls-astro-node').forEach((nodeEl) => {
+    nodeEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        nodeEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      }
+    });
     nodeEl.addEventListener('click', () => {
       ui._astrolabeSelection = {
         kind: nodeEl.dataset.kind,
@@ -3201,70 +3098,15 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   const upCost = StarportIndustry.getOrbitalStarportUpgradeCost(starportState.orbitalStarportLevel);
   const upCostTxt = upCost ? formatCostText(upCost, g.ITEMS || ITEMS) : '已满级';
 
-  const zoneCoords = {
-    trade_starport: { x: 185, y: 46, glyph: 'octagon' },
-    asteroid_belt: { x: 318, y: 48, glyph: 'asteroids' },
-    derelict_graveyard: { x: 342, y: 146, glyph: 'wreck' },
-    blockade_fleet: { x: 454, y: 98, glyph: 'armada' },
-  };
-
-  const spaceOrbsSvg = Object.values(StarportIndustry.SPACE_ZONES).map((zn) => {
-    const pos = zoneCoords[zn.id] || { x: 300, y: 95 };
-    const isSel = sel.kind === 'space_zone' && sel.id === zn.id;
-    let innerGlyph = `<circle cx="${pos.x}" cy="${pos.y}" r="6" fill="${zn.color}"/>`;
-    if (pos.glyph === 'asteroids') {
-      innerGlyph = `
-        <polygon points="${pos.x - 6},${pos.y - 4} ${pos.x + 2},${pos.y - 8} ${pos.x + 8},${pos.y - 1} ${pos.x + 3},${pos.y + 7} ${pos.x - 7},${pos.y + 4}" fill="${zn.color}" fill-opacity="0.85"/>
-        <circle cx="${pos.x + 9}" cy="${pos.y - 7}" r="2.5" fill="#fde68a"/>
-      `;
-    } else if (pos.glyph === 'wreck') {
-      innerGlyph = `
-        <polygon points="${pos.x - 9},${pos.y + 3} ${pos.x - 1},${pos.y - 7} ${pos.x + 9},${pos.y - 2} ${pos.x + 4},${pos.y + 6}" fill="none" stroke="${zn.color}" stroke-width="2"/>
-        <line x1="${pos.x - 5}" y1="${pos.y - 6}" x2="${pos.x + 6}" y2="${pos.y + 6}" stroke="#bae6fd" stroke-width="1.5"/>
-      `;
-    } else if (pos.glyph === 'octagon') {
-      innerGlyph = `
-        <circle cx="${pos.x}" cy="${pos.y}" r="8" fill="none" stroke="${zn.color}" stroke-width="2"/>
-        <circle cx="${pos.x}" cy="${pos.y}" r="3" fill="#fef08a"/>
-      `;
-    } else if (pos.glyph === 'armada') {
-      innerGlyph = `
-        <polygon points="${pos.x + 10},${pos.y} ${pos.x - 7},${pos.y - 7} ${pos.x - 3},${pos.y} ${pos.x - 7},${pos.y + 7}" fill="${zn.color}"/>
-      `;
-    }
-
-    return `
-      <path d="M 88 102 Q ${(88 + pos.x) * 0.5} ${pos.y} ${pos.x} ${pos.y}" fill="none" stroke="${zn.color}" stroke-opacity="${isSel ? '0.78' : '0.32'}" stroke-width="${isSel ? '2' : '1.2'}" stroke-dasharray="4 3"/>
-      <g class="ls-astro-node" data-kind="space_zone" data-id="${zn.id}">
-        ${isSel ? `<circle cx="${pos.x}" cy="${pos.y}" r="23" fill="none" stroke="#fde047" stroke-width="2"/>` : ''}
-        <circle cx="${pos.x}" cy="${pos.y}" r="18" fill="#091322" stroke="${zn.color}" stroke-width="2"/>
-        ${innerGlyph}
-        <text x="${pos.x}" y="${pos.y + 31}" text-anchor="middle" fill="${zn.color}" font-size="10.5" font-weight="700">${escHtml(zn.name)}</text>
-      </g>
-    `;
-  }).join('');
-
   rightPane.innerHTML = `
     <div class="ls-astro-pane-head">
-      <span class="ls-astro-pane-title">◆ 近地轨道星港 & 四大实景深空航区</span>
+      <span class="ls-astro-pane-title">近地航线</span>
       <div style="display:flex;gap:6px;align-items:center;">
         ${upCost ? `<button type="button" class="btn-primary btn-sm" id="lsAstroUpOrbitalPortBtn" title="耗材：${escHtml(upCostTxt)}">扩建轨道星港 (Lv.${starportState.orbitalStarportLevel + 1})</button>` : '<span class="ls-astro-tag">三级武装母港已满级</span>'}
       </div>
     </div>
 
-    <!-- 地表天梯 -> 近地轨道星港 -> 四大非换皮深空航区 星轨连通图 -->
-    <svg class="ls-astro-orbit-svg" viewBox="0 0 520 192" aria-label="近地轨道星港与四大实景深空航区星轨图">
-      <!-- 左侧母星大气弧线与近地轨道星港锚环 -->
-      <path d="M -25 22 Q 48 96 -25 172" fill="rgba(16,64,74,0.35)" stroke="#38f9d7" stroke-width="1.6"/>
-      <line x1="16" y1="102" x2="72" y2="102" stroke="#38f9d7" stroke-width="2.4" stroke-dasharray="5 3"/>
-      <g class="ls-astro-node" data-kind="space_zone" data-id="trade_starport">
-        <circle cx="88" cy="102" r="20" fill="#0b1d2e" stroke="#38bdf8" stroke-width="2"/>
-        <circle cx="88" cy="102" r="12" fill="none" stroke="#facc15" stroke-width="1.3" stroke-dasharray="3 2"/>
-        <text x="88" y="106" text-anchor="middle" fill="#7de8d2" font-size="9.5" font-weight="700">星港</text>
-        <text x="88" y="136" text-anchor="middle" fill="#bae6fd" font-size="9.5">近地轨道 Lv.${starportState.orbitalStarportLevel}</text>
-      </g>
-      ${spaceOrbsSvg}
-    </svg>
+    ${orbitRoutes(g,StarportIndustry.SPACE_ZONES,sel)}
 
     <!-- 轨道机库船台：六型设计星舰像素缩略徽章 + 三途径造舰/直购 -->
     <div style="font-size:11.5px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center;">
@@ -3280,11 +3122,14 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   });
 
   rightPane.querySelectorAll('.ls-astro-node').forEach((nodeEl) => {
+    nodeEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        nodeEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      }
+    });
     nodeEl.addEventListener('click', () => {
-      ui._astrolabeSelection = {
-        kind: nodeEl.dataset.kind,
-        id: nodeEl.dataset.id,
-      };
+      ui._astrolabeSelection = { kind: nodeEl.dataset.kind, id: nodeEl.dataset.id };
       g.audio?.play?.('click');
       rerender();
     });
@@ -3310,9 +3155,9 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
         </div>
       </div>
       <div class="ls-astro-ship-btns">
-        <button type="button" class="btn-secondary btn-sm" data-build="surface" title="地表船坞总装耗材：${escHtml(formatCostText(bp.surfaceCost, g.ITEMS || ITEMS))}">地表船坞总装</button>
-        <button type="button" class="btn-secondary btn-sm" data-build="orbital" title="轨道星港零重力耗材：${escHtml(formatCostText(bp.orbitalCost, g.ITEMS || ITEMS))}">轨道星港省料造 -25%</button>
-        <button type="button" class="${creditsHave >= bp.buyCredits ? 'btn-primary' : 'btn-secondary'} btn-sm" data-build="buy" title="向太虚中立自由贸易星港直接用灵石币采购现成战舰">贸易星港灵币直购(${bp.buyCredits})</button>
+        <button type="button" class="btn-secondary btn-sm" data-build="surface" title="地表船坞总装耗材：${escHtml(formatCostText(bp.surfaceCost, g.ITEMS || ITEMS))}">船坞造</button>
+        <button type="button" class="btn-secondary btn-sm" data-build="orbital" title="轨道星港零重力耗材：${escHtml(formatCostText(bp.orbitalCost, g.ITEMS || ITEMS))}">轨道造</button>
+        <button type="button" class="${creditsHave >= bp.buyCredits ? 'btn-primary' : 'btn-secondary'} btn-sm" data-build="buy" title="向太虚中立自由贸易星港直接用灵石币采购现成战舰">购 ${bp.buyCredits}</button>
       </div>
     `;
     card.querySelector('[data-build="surface"]').addEventListener('click', () => {
@@ -3355,11 +3200,15 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   };
 
   const trackCompassTo = (targetMeta) => {
+    targetMeta.x = (targetMeta.tx + .5) * TILE_SIZE;
+    targetMeta.y = (targetMeta.ty + .5) * TILE_SIZE;
     st.compassTarget = targetMeta;
     g.astrolabeCompassTarget = targetMeta;
+    ui._trackedSpecies = null;
     const pRefX = Number(g.player?.x) || (planetary.ctr.tx * TILE_SIZE + 16);
     const pRefY = Number(g.player?.y) || (planetary.ctr.ty * TILE_SIZE + 16);
     const comp = getCompass16Text(targetMeta.x - pRefX, targetMeta.y - pRefY);
+    ui?.closeModal?.();
     g.toast?.(`罗盘已锁定【${targetMeta.name}】（${comp}）！`, 'good');
   };
 
@@ -3419,28 +3268,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
     }
   } else if (sel.kind === 'stronghold') {
     const sh = planetary.strongholds.find((s) => s.id === sel.id) || planetary.strongholds[0];
-    if (sh) {
-      const statusText = sh.conquered
-        ? (sh.isTributeBranch ? '已攻克 · 朝贡分舵 (每日贡税 +50% 附灵材车队)' : '已攻克归附本宗')
-        : `敌方割据要塞 · 驻军 ${sh.garrison} · 关系 ${sh.relation}`;
-      infoBox.innerHTML = `
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <b style="font-size:14px;color:${sh.conquered ? '#38f9d7' : '#f87171'};">${escHtml(sh.name)}</b>
-          <span class="ls-astro-tag">城防制式：${escHtml(sh.archName)}</span>
-          <span class="ls-astro-tag">${escHtml(sh.factionName)}</span>
-        </div>
-        <div style="font-size:12px;color:#e2e8f0;">战略状态：<b style="color:${sh.conquered ? '#7de8d2' : '#fca5a5'};">${escHtml(statusText)}</b> · 特产：${escHtml(sh.specialty)}（日税 ${sh.tax} 灵币）</div>
-        <div style="display:flex;flex-wrap:wrap;gap:5px;">
-          ${sh.lootPills.map((pTxt) => `<span class="ls-astro-pill">${escHtml(pTxt)}</span>`).join('')}
-        </div>
-      `;
-      if (!sh.conquered) {
-        actBox.appendChild(mkBtn('发兵攻城', 'btn-danger', () => {
-          ui?.closeModal?.();
-          g.startSiege?.(sh.rawSettlement, 0);
-        }, { title: `亲率门人军团与攻城器械攻坚【${sh.archName}】` }));
-      }
-    }
+    if (sh) SiegeView.drawCityCard(g, sh, infoBox, actBox, mkBtn, rerender);
   } else if (sel.kind === 'town') {
     const tw = planetary.towns.find((t) => t.id === sel.id) || planetary.towns[0];
     if (tw) {
@@ -3466,13 +3294,13 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
     if (mg) {
       infoBox.innerHTML = `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <b style="font-size:14px;color:${mg.color};">${escHtml(mg.name)} (已竣工 x${mg.count})</b>
-          <span class="ls-astro-tag">3x3 地表至轨道贯通巨构</span>
+          <b style="font-size:14px;color:${mg.color};">${escHtml(mg.name)}  · ${mg.powered ? '已竣工' : '待供电'}</b>
+          <span class="ls-astro-tag">${mg.width}×${mg.height} · 地表 (${mg.tx}, ${mg.ty})</span>
         </div>
         <div style="font-size:12px;color:#e2e8f0;">${escHtml(mg.desc)}</div>
       `;
-      actBox.appendChild(mkBtn('返回地表检视巨构', 'btn-primary', () => {
-        ui?.closeModal?.();
+      actBox.appendChild(mkBtn('追踪地表设施', 'btn-primary', () => {
+        trackCompassTo({ kind: 'megastructure', id: mg.id, name: mg.name, tx: mg.tx, ty: mg.ty });
       }));
     }
   } else if (sel.kind === 'sect_base') {

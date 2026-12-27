@@ -2506,7 +2506,8 @@ function collectReservation(game, world, drone) {
   const manifest = { item: r.expectedItem, count: r.expectedCount, batchId: r.batchId, source: r.kind,
     industrial: r.kind !== 'crop', alreadyCredited: false, deliveryId: _nextDeliveryId(drone.hubKey) };
   if (r.kind === 'crop') {
-    const harvest = Farming.harvestOnce(game, t.x + ',' + t.y, r.batchId, 'drone:' + drone.id);
+    const harvest = Farming.harvestOnce(game, t.x + ',' + t.y, r.batchId, 'drone:' + drone.id,
+      { room: game.coreOverhaul ? storageRoom(game) : Infinity });
     if (!harvest?.ok) return false;
     Object.assign(manifest, { item: harvest.itemId, count: harvest.quantity,
       batchId: harvest.batchId, quality: harvest.quality, harvestedDay: harvest.harvestedDay, alreadyCredited: true });

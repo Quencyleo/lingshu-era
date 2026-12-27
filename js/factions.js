@@ -394,7 +394,7 @@ export function getOwnedFactionBonuses(game) {
   };
   const seen = new Set();
   for (const st of game?.settlements || []) {
-    if (st.faction !== 'player' || st.id === 'capital') continue;
+    if (st.faction !== 'player' || st.id === 'capital' || st.outpostMode === 'razed_ruin') continue;
     const fid = getOriginalFaction(st);
     if (!fid || seen.has(fid)) continue;
     seen.add(fid);
@@ -556,12 +556,12 @@ export function triggerFactionTalk(game, settlement) {
 }
 
 /** 每日已归附势力特产朝贡（由 strategy.onNewDay 调用） */
-export function collectFactionSpecialtyTribute(game) {
+export function collectFactionSpecialtyTribute(game, due = null) {
   if (!game) return [];
   const lines = [];
   const seen = new Set();
   for (const st of game.settlements || []) {
-    if (st.faction !== 'player' || st.id === 'capital') continue;
+    if (st.faction !== 'player' || st.id === 'capital' || st.outpostMode === 'razed_ruin' || (due && !due.has(st.id))) continue;
     const fid = getOriginalFaction(st);
     if (!fid || seen.has(fid)) continue;
     seen.add(fid);
@@ -572,7 +572,7 @@ export function collectFactionSpecialtyTribute(game) {
     if (got) lines.push(`${p.icon}${p.name}${p.conquest.name}：${got}`);
   }
   if (lines.length) {
-    game.addLog?.(`👑 归附势力特产朝贡 —— ${lines.join('；')}`, 'gold');
+    game.addLog?.(`归附势力特产朝贡 · ${lines.join('；')}`, 'gold');
   }
   return lines;
 }

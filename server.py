@@ -66,17 +66,18 @@ DEV_AUTH_MAX_FAILS = 6                  # Max 6 failed dev auth attempts per 60s
 ALLOWED_ROOT_FILES = {"index.html", "feedback.html", "favicon.ico"}
 ALLOWED_STATIC_DIRS = {"css", "js", "assets"}
 CORE_JS_MODULES = (
-    "achievements.js", "anatomy.js", "armory.js", "arsenalCatalog.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js", "bossPatterns.js",
-    "characterAppearance.js", "colonyHud.js", "colonySim.js", "colonyZones.js", "combatAnim.js", "config.js", "coopProduction.js", "coreOverhaul.js", "coreRegistry.js",
-    "cosmos.js", "cultivationPath.js", "devBotPeer.js", "devconsole.js", "dwarfFortress.js", "ecology.js", "enemyAI.js", "entities.js", "eventBus.js",
-    "expeditions.js", "factions.js", "factory.js", "farmEconomy.js", "farming.js", "feedback.js", "formation.js", "fortressCatalog.js", "fortressSprites.js",
-    "game.js", "gpuRenderer.js", "hdBuildingsIndustry.js", "hdBuildingsSect.js", "hdSprites.js", "insigniaArt.js", "intro.js", "kinship.js", "landmarks.js",
-    "landscapeArt.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js", "megastructures.js", "mountainScroll.js", "multiplayer.js", "netAuthority.js",
-    "orbitArt.js", "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelCraft.js", "pixelKernel.js", "planetGlobe.js", "portArt.js",
-    "portraits.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "researchSystem.js",
-    "resonance.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "siegeOrders.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "strategy.js",
-    "tacticalBar.js", "terrainOps.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js", "visualUiComplete.js", "visualUiOverhaul.js",
-    "world.js", "worldDepthAndAi.js",
+    "achievements.js", "anatomy.js", "armory.js", "armoryArt.js", "arsenalCatalog.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js",
+    "bossPatterns.js", "characterAppearance.js", "colonyHud.js", "colonySim.js", "colonyZones.js", "combatAnim.js", "combatRewards.js", "config.js", "coopProduction.js",
+    "coreOverhaul.js", "coreRegistry.js", "cosmos.js", "cultivationPath.js", "devBotPeer.js", "devconsole.js", "dwarfFortress.js", "ecology.js", "encounterArt.js",
+    "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js", "factory.js", "farmEconomy.js", "farming.js", "feedback.js",
+    "fieldArms.js", "fieldAtlas.js", "formation.js", "fortressCatalog.js", "fortressSprites.js", "game.js", "gpuRenderer.js", "hdBuildingsIndustry.js", "hdBuildingsSect.js",
+    "hdSprites.js", "insigniaArt.js", "intro.js", "kinship.js", "landmarks.js", "landscapeArt.js", "livingWorld.js", "livingWorldSprites.js", "llm.js",
+    "logisticsOverlay.js", "machineArt.js", "megastructures.js", "mountainScroll.js", "multiplayer.js", "netAuthority.js", "orbitArt.js", "orbitalDescent.js", "passSiege.js",
+    "pastoralCatalog.js", "pastoralSprites.js", "pixelCraft.js", "pixelKernel.js", "planetGlobe.js", "portArt.js", "portraits.js", "produceArt.js", "raidDirector.js",
+    "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "researchSystem.js", "resonance.js", "sandboxFusion.js",
+    "saveMigrator.js", "scavengeMod.js", "siegeArt.js", "siegeCampaign.js", "siegeOrders.js", "siegeView.js", "spacebattle.js", "sprites.js", "starportIndustry.js",
+    "strategy.js", "tacticalBar.js", "terrainOps.js", "townResidents.js", "traditions.js", "ui.js", "uiIcons.js", "vehicles.js", "visualUiCodex.js",
+    "visualUiComplete.js", "visualUiOverhaul.js", "wildlife.js", "wildlifeArt.js", "world.js", "worldDepthAndAi.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",

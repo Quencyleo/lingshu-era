@@ -11335,181 +11335,76 @@ body.a11y-reduced-flash .just-unlocked {
 .v6-dao-hint-bar { padding: 7px 10px; color: #a9c4c6; font-size: 12px; }
 
 /* ----- 《万妖录》怪物与 Boss 掉落公示图鉴 ----- */
-.v6-bestiary-shell { display: flex; flex-direction: column; gap: 8px; }
-.v6-bestiary-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 7px 10px;
-  background: rgba(14, 22, 34, 0.94);
-  border: 1px solid rgba(201, 160, 80, 0.38);
-  border-radius: 4px;
+.v6-bestiary-shell { display:flex; flex-direction:column; gap:10px; color:#d8e5e3; }
+.v6-bestiary-topbar, .v6-bestiary-tabs, .v6-bestiary-dossier .hunt-reward-heading,
+.hunt-forge, .armory-filter { display:flex; align-items:center; gap:8px; }
+.v6-bestiary-topbar { flex-wrap:wrap; padding-bottom:7px; border-bottom:1px solid #8eb7b133; }
+.v6-bestiary-tabs, .armory-filter { flex-wrap:wrap; gap:5px; }
+.v6-bestiary-tabs button, .armory-filter button { background:none; border:0; border-bottom:2px solid transparent; color:#a7c4c1; padding:6px 9px; font-size:12px; cursor:pointer; }
+.v6-bestiary-tabs button:is(.active,:hover), .armory-filter button:is(.active,:hover) { color:#ffde96; border-color:#daa85d; }
+.hunt-query { margin-left:auto; min-width:128px; width:180px; border:1px solid #8eb7b155; padding:6px 10px; font-size:12px; border-radius:16px; background:#0a151e; color:#d6ece6; }
+.hunt-record, .hunt-fineprint { color:#9dbab9; font-size:11px; }
+.v6-bestiary-split { display:grid; grid-template-columns:minmax(0,1fr) minmax(344px,1.1fr); gap:12px; align-items:start; }
+.v6-bestiary-portrait-grid, .v6-bestiary-dossier { max-height:clamp(340px,57vh,625px); overflow-y:auto; scrollbar-gutter:stable; overscroll-behavior:contain; }
+.v6-bestiary-portrait-grid { display:grid; position:relative; grid-template-columns:repeat(auto-fill,minmax(90px,1fr)); gap:6px; padding:2px 3px 6px 2px; }
+.v6-monster-tile { position:relative; min-width:0; display:flex; align-items:center; flex-direction:column; gap:2px; cursor:pointer; padding:3px 2px 6px; border:1px solid transparent; border-radius:8px; background:radial-gradient(ellipse 69% 59% at 50% 42%,#335b5a66,transparent),#101e26; color:#d8e8e3; }
+.v6-monster-tile.boss { color:#f9db96; background:radial-gradient(ellipse 65% 55% at 50% 42%,#9b512a77,transparent),#201a20; }
+.v6-monster-tile:hover { border-color:#77bfac88; }
+.v6-monster-tile.selected { border-color:#efc778; box-shadow:inset 0 0 14px #f5c17022; }
+.v6-bestiary-shell img { image-rendering:pixelated; object-fit:contain; }
+.hunt-counter { position:absolute; left:6px; top:3px; z-index:1; color:#83e7bf; font-size:10px; text-shadow:0 1px 3px #000; }
+.hunt-portrait { display:grid; place-items:center; height:66px; width:100%; }
+.hunt-portrait img { width:60px; height:60px; filter:drop-shadow(0 4px 2px #0006); }
+.v6-monster-tile.boss .hunt-portrait img { width:66px; height:66px; }
+.v6-monster-tile-name { max-width:100%; font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.v6-monster-mini-drops { display:flex; gap:3px; height:16px; }
+.v6-monster-mini-drops img { width:16px; height:16px; }
+.v6-bestiary-dossier { display:flex; flex-direction:column; gap:7px; padding-right:3px; }
+.v6-bestiary-dossier > * { flex-shrink:0; }
+.hunt-header { display:flex; align-items:center; gap:10px; min-height:130px; overflow:hidden; border-radius:10px; background:radial-gradient(ellipse 160px 130px at 72px 90px,#41766b90,transparent),linear-gradient(130deg,#1a353f,#0d1a23); }
+.hunt-header.boss { background:radial-gradient(ellipse 158px 134px at 72px 90px,#985837ab,transparent),linear-gradient(130deg,#42252c,#151a2b); }
+.hunt-illustration { display:grid; flex-shrink:0; place-items:center; width:138px; height:136px; background:radial-gradient(ellipse 56px 8px at 50% 90%,#040407ae,transparent); }
+.hunt-illustration img { grid-area:1/1; width:128px; height:128px; }
+.hunt-illustration img + img { display:none; }
+@media (prefers-reduced-motion:no-preference) {
+  .hunt-illustration img:first-child:not(:only-child) { animation:hunt-breathe 1.15s steps(1) infinite; }
+  .hunt-illustration img + img { display:block; animation:hunt-breathe 1.15s steps(1) -0.575s infinite; }
 }
-.v6-bestiary-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
-.v6-bestiary-summary { font-size: 11.5px; color: #cbd5e1; }
-.v6-bestiary-split { display: grid; grid-template-columns: 1.05fr 1fr; gap: 10px; align-items: start; }
-.v6-bestiary-portrait-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
-  gap: 7px;
-  max-height: 465px;
-  overflow-y: auto;
-  padding-right: 3px;
+@keyframes hunt-breathe { 0% { opacity:1; } 50% { opacity:0; } }
+.hunt-caption { display:grid; gap:5px; font-size:12px; padding-right:6px; }
+.hunt-caption b { font-size:18px; color:#fff1ce; }
+.hunt-caption small { color:#96c5be; font-size:11px; }
+.hunt-danger { color:#f9c16e; letter-spacing:3px; }
+.hunt-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+.hunt-stat { display:grid; grid-template-columns:1fr auto; gap:3px; font-size:11px; color:#b5c6cb; }
+.hunt-stat b { color:#f2f4e6; }
+.hunt-stat i { height:4px; grid-column:1/-1; border-radius:4px; background:linear-gradient(90deg,var(--ink) var(--fill),#293842 var(--fill)); }
+.hunt-hint { padding:5px 0; border-block:1px solid #90b8b833; color:#d0e2df; font-size:12px; line-height:1.65; }
+.hunt-hint b { color:#f9c381; }
+.hunt-hint summary { cursor:pointer; }
+.hunt-hint div, .hunt-hint details { font-size:11px; color:#a2c5bf; }
+.hunt-reward-heading { justify-content:space-between; color:#93d6ba; font-size:12px; }
+.hunt-reward-heading span { color:#f8cf79; }
+.v6-drops-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:10px; row-gap:4px; }
+.v6-drop-row { display:flex; align-items:center; gap:4px; min-height:27px; color:#e3ece5; font-size:11px; }
+.v6-drop-row img { width:25px; height:25px; }
+.v6-drop-row span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.v6-drop-row strong { white-space:nowrap; color:#fbd588; }
+.v6-drop-row small { margin-left:auto; font-size:10px; color:#a5c7c0; white-space:nowrap; }
+.v6-drop-row.draw small { color:#d0abe8; }
+.hunt-forge { width:100%; border:1px solid #d5ac6555; border-radius:6px; cursor:pointer; background:linear-gradient(100deg,#6643246b,#231e27); padding:4px 8px; color:#efdeb7; font-size:12px; }
+.hunt-forge img { width:32px; height:32px; }
+.hunt-forge strong { margin-left:auto; color:#f8cd73; white-space:nowrap; }
+.hunt-forge:hover { border-color:#f8cd73; }
+.armory-filter { padding-left:4px; }
+.armory-source { background:none; border:0; padding:2px 0; color:#8fe0c8; font-size:11px; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+.v6-medallion-vault-stage .v6-vault-orb[hidden] { display:none; }
+.v6-medallion-vault-stage .v6-vault-orb:focus-visible { outline:1px solid #f7d98c; }
+@media (max-width:960px) {
+  .v6-bestiary-portrait-grid { max-height:220px; }
+  .v6-bestiary-dossier { max-height:none; }
+  .hunt-query { margin-left:0; }
 }
-.v6-monster-tile {
-  padding: 6px;
-  background: linear-gradient(180deg, rgba(17, 26, 40, 0.95), rgba(10, 15, 25, 0.96));
-  border: 1.5px solid rgba(100, 116, 139, 0.38);
-  border-radius: 5px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  cursor: pointer;
-  transition: transform 0.12s ease, border-color 0.12s ease;
-}
-.v6-monster-tile.boss {
-  border-color: rgba(245, 158, 11, 0.58);
-  background: linear-gradient(180deg, rgba(44, 28, 12, 0.92), rgba(16, 12, 8, 0.96));
-}
-.v6-monster-tile:hover, .v6-monster-tile.selected {
-  transform: translateY(-2px);
-  border-color: #38f9d7;
-  box-shadow: 0 0 12px rgba(56, 249, 215, 0.32);
-}
-.v6-monster-tile-top {
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  font-size: 9.5px;
-}
-.v6-monster-danger { color: #facc15; letter-spacing: -1px; }
-.v6-monster-kills { color: #94a3b8; }
-.v6-monster-kills.hunted { color: #4ade80; font-weight: 700; }
-.v6-monster-portrait-frame {
-  width: 56px;
-  height: 56px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 3px 0;
-}
-.v6-monster-portrait-frame img {
-  width: 48px;
-  height: 48px;
-  object-fit: contain;
-  image-rendering: pixelated;
-}
-.v6-monster-tile-name {
-  font-size: 11px;
-  font-weight: 700;
-  color: #f1f5f9;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  width: 100%;
-}
-.v6-monster-mini-drops {
-  display: flex;
-  gap: 3px;
-  margin-top: 3px;
-  min-height: 15px;
-}
-.v6-monster-mini-drops img { width: 14px; height: 14px; object-fit: contain; image-rendering: pixelated; }
-
-.v6-bestiary-dossier {
-  padding: 10px 12px;
-  background: linear-gradient(180deg, rgba(14, 22, 36, 0.97), rgba(9, 13, 22, 0.98));
-  border: 1.5px solid rgba(201, 160, 80, 0.48);
-  border-radius: 5px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.v6-dossier-hero { display: flex; gap: 12px; align-items: center; }
-.v6-dossier-canvas {
-  width: 116px;
-  height: 116px;
-  flex-shrink: 0;
-  border-radius: 6px;
-  border: 1.5px solid rgba(56, 189, 248, 0.42);
-  image-rendering: pixelated;
-}
-.v6-dossier-canvas.boss { border-color: #facc15; box-shadow: 0 0 16px rgba(250, 204, 21, 0.28); }
-.v6-dossier-head-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.v6-dossier-title-row { display: flex; align-items: center; gap: 6px; font-size: 15px; color: #fef08a; }
-.v6-cat-chip {
-  font-size: 10.5px;
-  font-weight: 700;
-  padding: 1px 7px;
-  border-radius: 8px;
-  background: rgba(56, 189, 248, 0.2);
-  border: 1px solid #38bdf8;
-  color: #bae6fd;
-}
-.v6-cat-chip.boss { background: rgba(245, 158, 11, 0.25); border-color: #facc15; color: #fef08a; }
-.v6-dossier-sub-row { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: #cbd5e1; }
-.v6-habitat-pill { font-size: 11px; color: #94a3b8; }
-.v6-skill-badge-box {
-  padding: 3px 8px;
-  background: rgba(88, 28, 135, 0.28);
-  border: 1px solid rgba(192, 132, 252, 0.45);
-  border-radius: 4px;
-  font-size: 11px;
-  color: #e9d5ff;
-}
-
-.v6-stat-bars-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 10px; }
-.v6-stat-lbl { display: flex; justify-content: space-between; font-size: 10.5px; color: #cbd5e1; margin-bottom: 2px; }
-.v6-stat-track { height: 6px; background: rgba(30, 41, 59, 0.9); border-radius: 4px; overflow: hidden; }
-.v6-stat-track > div { height: 100%; border-radius: 4px; }
-
-.v6-counterplay-card {
-  padding: 7px 9px;
-  background: rgba(15, 23, 42, 0.78);
-  border-left: 3px solid #facc15;
-  border-radius: 3px;
-}
-.v6-loot-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: 12px;
-  color: #86efac;
-  margin-bottom: 5px;
-}
-.v6-loot-head small { font-size: 10px; color: #94a3b8; }
-.v6-drops-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.v6-drop-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 7px;
-  background: rgba(15, 23, 42, 0.88);
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  border-radius: 4px;
-}
-.v6-drop-ico {
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #090e1a;
-  border: 1px solid rgba(250, 204, 21, 0.3);
-  border-radius: 4px;
-}
-.v6-drop-ico img { width: 22px; height: 22px; object-fit: contain; image-rendering: pixelated; }
-.v6-drop-info { flex: 1; min-width: 0; }
-.v6-drop-name-line { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #f8fafc; }
-.v6-drop-name-line b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.v6-drop-qty { color: #fde68a; font-weight: 700; }
-.v6-drop-pct { margin-left: auto; font-size: 10px; font-weight: 700; white-space: nowrap; }
-.v6-drop-prob-track { height: 4px; background: #1e293b; border-radius: 3px; margin-top: 3px; overflow: hidden; }
-.v6-drop-prob-fill { height: 100%; border-radius: 3px; }
 
 @media (max-width: 960px) {
   .v6-dao-tracks, .v6-bestiary-split, .v6-drops-list {
@@ -14657,4 +14552,109 @@ body.space-battle-active #toastContainer .toast { width: 100%; min-width: 0; fon
 #v6InSpaceStarportDock #v6StarportShipCards > div > button { margin-top: auto !important; }
 @media (max-width: 850px) {
   #v6InSpaceStarportDock #v6StarportShipCards { grid-template-columns: repeat(3,minmax(0,1fr)) !important; }
+}
+
+/* 山野踪迹与牧场切换 */
+.wild-guide {
+  display: grid; grid-template-columns: minmax(420px, 1fr) minmax(320px, 36%);
+  background: linear-gradient(120deg,#152931,#101920);
+  border-block: 1px solid #ad926c70; gap: 14px;
+  padding: 14px; min-height: 366px; overflow: auto;
+}
+.wild-list { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 5px; }
+.wild-guide img { object-fit: contain; image-rendering: pixelated; }
+.wild-card {
+  display: grid; gap: 1px; justify-items: center; align-content: center;
+  background: radial-gradient(ellipse 55% 60% at 50% 36%, #32695c66, transparent);
+  border: none; border-bottom: 1px solid #9abca42b; color: #ebdebd; cursor: pointer;
+  font-size: 13px; border-radius: 0; min-height: 100px; padding: 4px;
+}
+.wild-card img { width: 61px; height: 61px; }
+.wild-card small { font-size: 11px; color: #88d2b6; }
+.wild-card.away img { filter: saturate(.25) brightness(.67); }
+.wild-card.away small { color: #969ea7; }
+.wild-card:hover { background-color: #34555b5e; }
+.wild-card[aria-pressed=true] { background-color: #4d7f7045; box-shadow: inset 0 -2px #e4bf74; }
+.wild-focus {
+  border-left: 1px solid #b7bb9d3d; padding: 0 10px 0 21px; min-width: 0;
+  color: #aec7c3; display: flex; flex-direction: column; justify-content: center; font-size: 13px;
+}
+.wild-plate {
+  text-align: center; padding: 8px; margin-bottom: 10px;
+  background: radial-gradient(ellipse closest-side at 50% 64%,#487465 5%,#1a3941 80%,transparent);
+}
+.wild-plate img { width: 128px; height: 128px; display: block; margin: -11px auto 6px; }
+.wild-plate strong { color: #fbe1a2; font: 700 21px serif; letter-spacing: 4px; }
+.wild-focus p { font-size: 13px; line-height: 1.7; margin: 9px 0 13px; }
+.wild-tags, .wild-food, .wild-tags span, .wild-food span, .wild-track {
+  display: flex; align-items: center; gap: 6px; justify-content: center;
+}
+.wild-tags, .wild-food { gap: 14px; flex-wrap: wrap; }
+.wild-food { margin-top: 9px; color: #e6dbbd; }
+.wild-food img, .wild-tags img, .wild-track img { width: 24px; height: 24px; }
+.wild-track { background: linear-gradient(#387965,#26524b); border: 1px solid #6aa894; color: #f2f7e9; border-radius: 4px; cursor: pointer; padding: 5px; font-weight: 600; }
+.wild-track:hover:enabled { filter: brightness(1.15); }
+.wild-track:disabled { opacity: .52; cursor: default; }
+@media(max-width: 940px) {
+  .wild-guide { grid-template-columns: 1fr; }
+  .wild-focus { border-left: 0; padding: 8px; }
+  .wild-list { grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); }
+}
+
+/* 九州战役与分舵，沿用左侧微条和星图底栏 */
+.siege-ribbon.siege-city {
+  --siege-tint: #bde8e0;
+  border-color: #495466;
+  border-left: 3px solid var(--siege-tint);
+  background: linear-gradient(100deg, #17222df7, #121720f7);
+  color: #f5ecd9;
+}
+.siege-city .siege-ribbon-top { flex-wrap: wrap; gap: 3px; }
+.siege-city .siege-ribbon-top #siegeStatusText { color: var(--siege-tint); font-size: 11px; white-space: normal; }
+.siege-city-won .siege-ribbon-cmds { display: none; }
+.siege-city-won #btnRetreatSiege { border-color: #b29b68; color: #ffda8d; background: #403320; }
+.siege-city-detail { display: grid; gap: 4px; }
+.siege-city-heading, .siege-city-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.siege-city-heading b { color: #f8dfac; font-size: 14px; }
+.siege-city-emblem { display: block; width: 32px; height: 40px; image-rendering: pixelated; }
+.siege-city-target {
+  display: flex; align-items: center; gap: 5px; text-align: left;
+  padding: 0 7px; min-height: 35px; border: 1px solid var(--siege-tint);
+  color: #ffefc9; font: inherit; font-size: 12px; font-weight: 700; background: #33464c;
+}
+.siege-city-target:hover:not(:disabled) { background: #3f5961; }
+.siege-city-target:disabled { color: var(--siege-tint); opacity: 1; background: #0c131d; border-color: transparent; cursor: default; }
+.siege-city-target .siege-city-emblem { width: 26px; height: 32px; }
+.siege-city-note, .siege-city-cost { color: #cad5ec; font-size: 12px; line-height: 1.45; }
+.siege-city-cost { color: #edcc88; font-size: 11px; }
+.siege-city .siege-city-note { color: #c6d0dc; font-size: 11px; }
+.siege-city-choices:empty { display: none; }
+.siege-city-choices .btn-sm { font-size: 11px; padding: 4px 6px; }
+
+/* Keep the campaign's objective and the command bar clear of homestead guidance. */
+body.field-mission :is(#questRibbon,#controlsLearnCard,#milestoneScroll,#entryControlsGuide) { display:none !important; }
+
+/* The height budget belongs to the map, the active facility and its actions. */
+#modalBody .ls-astro-radar-svg { max-height: 390px; flex: 1 1 auto; min-height: 0; }
+#modalBody .ls-astro-node:focus-visible { filter: brightness(1.4); outline: 1px dashed #ffe096; }
+#modalBody .ls-astro-node text { cursor: pointer; }
+#modalBody .ls-astro-node image { image-rendering: pixelated; }
+#modalBody .ls-astro-dock { align-items: center; }
+#modalBody .ls-astro-dock-actions { flex: 0 1 auto; justify-content: flex-end; max-width: 49%; }
+#modalBody .ls-astro-ship-btns { grid-template-columns: 1fr 1fr 1.3fr; }
+#modalBody .ls-astro-dock-info { flex: 1 1 45%; min-width: 190px; }
+#modalBody .ls-astro-dock-info > div { line-height: 1.36; }
+@media(max-width:960px) {
+  #modalBody .ls-astro-dock-actions { max-width:none; }
+}
+@media (min-width:961px) and (max-height:820px) {
+  #modalBody .ls-astrolabe-root { gap: 6px; }
+  #modalBody .ls-astro-stage { gap: 8px; }
+  #modalBody .ls-astro-pane { padding: 6px 9px; gap: 5px; }
+  #modalBody .ls-astro-pane-head { min-height: 19px; }
+  #modalBody .ls-astro-radar-svg { max-height: clamp(238px, 42vh, 350px); }
+  #modalBody .ls-astro-orbit-svg { max-height: clamp(90px, 15vh, 125px); }
+  #modalBody .ls-astro-hangar-grid { max-height: clamp(92px, calc(62vh - 299px), 188px); }
+  #modalBody .ls-astro-dock { padding: 6px 9px; gap: 7px; }
+  #modalBody .ls-astro-topbar { padding: 5px 8px; }
 }

@@ -1,0 +1,456 @@
+// 百兵图谱。斜持的柄首指向右上，平持的机括口指向右，手位也供战斗渲染复用。
+import { MAT, ramp, PALETTES } from './pixelKernel.js';
+import { art, face, stroke, box, gem, rivet, metal, organic,
+  stone, timber, jade, ink, lacquer, ice, bronze, gold, ember, water } from './pixelCraft.js';
+
+const leaf = PALETTES.foliage, violet = ramp('#9163de'), silver = ramp('#b0cad5');
+const cut = (s, x, y, r, p) => gem(s, x, y, r, p, 3, false);
+const plate = (s, x, y, w, h, p) => box(s, x, y, w, h, p, 2, metal, 1);
+const spur = (s, pts, p) => {
+  stroke(s, pts, p.dk, 3, 2, metal);
+  stroke(s, pts, p.lt, 1, 2, metal);
+  s.px(pts[0], pts[1], p.hi, 2, MAT.SPARKLE);
+};
+
+function shaft(s, x, y, p, extent, fat = 3) {
+  const pts = [x, y, x + extent, y - extent];
+  stroke(s, pts, p.dk, fat, 1);
+  stroke(s, pts, p.b, Math.max(1, fat - 2), 1);
+  s.line(x, y - 1, x + extent, y - extent - 1, p.lt, 1);
+}
+
+function blade(s, x, y, n, r, p) {
+  const a = x + n, b = y - n;
+  face(s, [x - r, y - r, a - r, b, a, b, a, b + r, x + r + 1, y + r + 1], p.md, 2, metal);
+  face(s, [x - r, y - r, a - r, b, a, b, x, y + 1], p.lt, 2, metal);
+  s.line(x - r, y - r, a - r, b, p.hi, 2, metal);
+  s.line(x, y, a, b, p.b, 2, metal);
+  s.line(x + 1, y + 2, a, b + 1, p.hi, 2, metal);
+}
+
+function hilt(s, x, y, len, guard, jewel) {
+  shaft(s, x - len, y + len, lacquer, len);
+  rivet(s, x - len, y + len, guard);
+  spur(s, [x - 5, y - 6, x - 4, y - 4, x + 4, y + 4, x + 6, y + 4], guard);
+  cut(s, x, y, 2, jewel);
+}
+
+function sword(s, id, p, guard) {
+  const flame = id === 'flame_blade', voidEdge = id === 'void_dimension_blade';
+  if (flame) {
+    face(s, [10, 19, 10, 9, 13, 13, 16, 5, 17, 10, 25, 2, 23, 11], ember.md, 1);
+    stroke(s, [12, 17, 12, 13, 14, 14, 17, 9, 18, 11, 21, 7], ember.lt, 2);
+  }
+  if (voidEdge) {
+    stroke(s, [6, 15, 10, 11, 11, 7, 20, 3, 16, 8, 14, 9, 12, 13], violet.b, 2);
+    stroke(s, [19, 21, 23, 18, 27, 12, 24, 14, 21, 18], violet.lt, 2);
+    cut(s, 8, 8, 2, violet);
+  }
+  if (id === 'quantum_saber' || voidEdge) {
+    face(s, [8, 17, 16, 9, 22, 9, 27, 3, 28, 12, 20, 18, 20, 15, 13, 23], ink.b, 2);
+    stroke(s, [10, 17, 16, 11, 21, 11, 27, 5, 26, 10, 17, 17], p.b, 1, 2, metal);
+    stroke(s, [14, 22, 21, 15, 23, 16, 28, 11], ink.md, 2, 2, metal);
+    stroke(s, [10, 14, 15, 8, 20, 8], p.lt, 2, 2, metal);
+    stroke(s, [8, 17, 16, 9, 22, 9, 26, 5], p.hi, 2, 2, metal);
+  } else {
+    blade(s, 11, 20, 16, id === 'wood_sword' ? 2 : 3, p);
+    if (id === 'flying_sword') {
+      stroke(s, [5, 14, 16, 3, 13, 9], jade.lt, 2);
+      stroke(s, [19, 24, 28, 15, 25, 21], jade.b, 2);
+    }
+  }
+  hilt(s, 11, 20, 7, guard, p);
+}
+
+function pole(s, id) {
+  const hammer = id === 'mountain_hammer', spear = id === 'bamboo_spear';
+  shaft(s, 4, 27, spear ? leaf : timber, 17, 5);
+  for (let k = 5; k < 18; k += 5) s.line(k - 1, 30 - k, k + 1, 32 - k, bronze.lt, 1, metal);
+  if (hammer) {
+    face(s, [9, 6, 15, 2, 28, 15, 24, 22, 19, 23, 8, 12], ink.b, 2, metal);
+    face(s, [10, 5, 15, 2, 28, 15, 23, 18], stone.b, 2, metal);
+    stroke(s, [9, 6, 22, 19, 26, 16], stone.lt, 2);
+    stroke(s, [12, 4, 11, 12, 15, 16, 22, 10], bronze.b, 3);
+    cut(s, 16, 13, 3, ember);
+    return;
+  }
+  if (id === 'iron_halberd') {
+    face(s, [14, 12, 11, 3, 20, 8, 26, 14, 28, 20, 20, 17], stone.md, 1, metal);
+    stroke(s, [12, 4, 14, 11, 18, 13, 23, 18, 27, 19], silver.lt, 2);
+    face(s, [10, 17, 15, 9, 21, 13, 18, 21, 16, 17], stone.b, 1);
+    stroke(s, [10, 16, 14, 13, 17, 17, 18, 20], silver.hi, 1);
+  } else {
+    face(s, [19, 10, 13, 10, 9, 6, 10, 11, 5, 10, 12, 15, 19, 14], lacquer.b, 2, organic);
+    stroke(s, [10, 9, 14, 12, 17, 12], lacquer.hi, 1);
+  }
+  blade(s, 19, 12, 9, 2, silver);
+  cut(s, 18, 13, 2, gold);
+}
+
+function talisman(s, id) {
+  if (id === 'thunder_standard') {
+    shaft(s, 5, 27, bronze, 18);
+    face(s, [11, 18, 24, 5, 28, 16, 26, 23, 24, 20, 20, 28, 18, 24, 12, 28], lacquer.md, 2, organic);
+    face(s, [12, 18, 23, 7, 25, 16, 19, 23], lacquer.b, 2, organic);
+    stroke(s, [12, 18, 24, 6, 27, 17, 25, 21], bronze.lt, 2);
+    stroke(s, [19, 13, 16, 19, 22, 15, 20, 21], gold.hi, 1);
+    stroke(s, [11, 18, 20, 9], bronze.hi, 1, 2, metal);
+    cut(s, 24, 6, 3, violet);
+  } else if (id === 'sword_box_nine') {
+    for (const [x, n] of [[5, 12], [10, 15], [16, 12]]) blade(s, x, 18, n, 2, x === 10 ? ice : silver);
+    face(s, [3, 14, 9, 12, 20, 23, 17, 28, 4, 27], timber.md, 3);
+    stroke(s, [4, 15, 8, 14, 18, 24, 16, 27], gold.b, 2);
+    stroke(s, [5, 18, 6, 25, 13, 26], bronze.lt, 2);
+    cut(s, 10, 21, 3, jade);
+  } else if (id === 'wind_plume') {
+    for (const [i, x, y] of [[0, 4, 9], [1, 10, 4], [2, 18, 3], [3, 26, 5], [4, 27, 13], [5, 26, 20]]) {
+      const p = [water, jade, ice][i % 3];
+      face(s, [8, 23, x - 2, y + 4, x, y, x + 2, y + 3, 14, 24], p.b, 2, organic);
+      s.line(10, 22, x, y, p.lt, 2, organic, 2);
+    }
+    shaft(s, 5, 27, bronze, 6);
+    cut(s, 11, 22, 3, gold);
+  } else {
+    const moon = id === 'moon_guard', ring = id === 'crescent_ring';
+    const p = moon ? ice : ring ? gold : jade;
+    for (let a = 0; a < 4; a++) {
+      const x = Math.round(Math.cos(a * Math.PI / 2)), y = Math.round(Math.sin(a * Math.PI / 2));
+      face(s, [16 + x * 9, 16 + y * 9, 16 + x * 13 + y * 5, 16 + y * 13 - x * 5,
+        16 + x * 8 - y * 7, 16 + y * 8 + x * 7], p.lt, 1, metal);
+    }
+    for (let y = -11; y <= 11; y++) for (let x = -11; x <= 11; x++) {
+      const d = Math.hypot(x, y);
+      if (d > 11.4 || (ring && d < 7.8) || (moon && Math.hypot(x - 4, y + 3) < 9)) continue;
+      const q = d > 9 ? (moon ? silver : bronze) : p;
+      const edge = d > 10 || (d > 7 && d <= 9);
+      s.px(16 + x, 16 + y, x + y < -1 ? (edge ? q.hi : q.lt) : (edge ? q.md : q.b), 2, metal);
+    }
+    if (ring) { cut(s, 8, 11, 2, ember); cut(s, 24, 21, 2, jade); }
+    else if (moon) { cut(s, 21, 12, 3, ice); cut(s, 16, 17, 2, gold); }
+    else { cut(s, 16, 15, 7, jade); cut(s, 16, 15, 3, gold); }
+  }
+}
+
+function hunt(s, id) {
+  if (id === 'horn_longbow') {
+    stroke(s, [5, 4, 5, 28, 28, 28], timber.lt, 1);
+    stroke(s, [5, 4, 15, 5, 22, 10, 25, 17, 27, 27], timber.dk, 4);
+    stroke(s, [5, 3, 15, 4, 22, 9, 26, 16, 28, 27], bronze.lt, 2);
+    shaft(s, 5, 27, timber, 20);
+    blade(s, 22, 10, 6, 2, silver);
+    rivet(s, 6, 4, gold);
+    rivet(s, 28, 28, gold);
+  } else if (id === 'river_sling') {
+    stroke(s, [5, 21, 3, 11, 6, 5, 11, 3, 16, 6, 17, 12, 14, 20, 11, 25, 4, 28], timber.b, 2);
+    stroke(s, [4, 19, 12, 22, 20, 20, 25, 13], bronze.lt, 2);
+    s.disc(22, 12, 6, 6, timber.md);
+    s.disc(21, 10, 6, 6, stone.b);
+    face(s, [15, 10, 18, 5, 22, 5, 25, 10, 21, 8, 18, 12], silver.lt);
+    stroke(s, [15, 11, 18, 17, 25, 15, 28, 11], lacquer.lt, 3);
+    rivet(s, 14, 21, bronze);
+  } else if (id === 'meteor_whip') {
+    shaft(s, 5, 27, lacquer, 8, 5);
+    for (const [x,y] of [[13,19], [10,15], [7,11], [9,7], [13,5], [17,6], [20,9]]) rivet(s,x,y,bronze);
+    s.disc(22, 17, 6, 6, ink.b, 2, metal);
+    for (const [x, y] of [[17, 14], [20, 21], [25, 13], [27, 19]]) cut(s, x, y, 2, silver);
+    cut(s, 21, 16, 3, gold);
+  } else if (id === 'silk_net') {
+    for (let k = 0; k < 5; k++) {
+      s.line(3 + k * 3, 15 - k * 3, 16 + k * 3, 28 - k * 3, leaf.lt, 2, organic, 2);
+      s.line(3 + k * 3, 15 + k * 3, 15 + k * 3, 3 + k * 3, jade.b, 1, organic, 2);
+    }
+    for (const [x, y] of [[4, 15], [15, 4], [27, 15], [16, 27]]) rivet(s, x, y, bronze);
+    cut(s, 16, 15, 3, leaf);
+  } else if (id === 'caltrop') {
+    for (const [x, y] of [[16, 3], [4, 23], [28, 21], [7, 8], [13, 28]]) {
+      face(s, [x, y, 12, 13, 21, 20, 17, 22], stone.b, 1, metal);
+      s.line(x, y, 16, 18, silver.lt, 1, metal, 2);
+    }
+    s.disc(16, 17, 6, 6, lacquer.md);
+    cut(s, 16, 16, 5, ember);
+    stroke(s, [19, 11, 22, 8, 26, 8], timber.lt, 2);
+    cut(s, 26, 7, 2, gold);
+  } else if (id === 'orbital_beacon') {
+    plate(s, 5, 20, 22, 7, ink);
+    plate(s, 9, 16, 14, 7, ink);
+    stroke(s, [4, 13, 9, 17, 22, 17, 27, 13], gold.lt, 2);
+    stroke(s, [4, 11, 8, 6, 11, 5], ice.hi, 2);
+    stroke(s, [21, 5, 24, 6, 28, 11], water.b, 2);
+    cut(s, 16, 11, 6, ice);
+    cut(s, 16, 10, 2, jade);
+  } else if (id === 'riot_shield_baton') {
+    shaft(s, 6, 27, ink, 21, 5);
+    shaft(s, 12, 21, silver, 14);
+    face(s, [5, 7, 11, 4, 19, 7, 23, 21, 16, 28, 6, 23], stone.md, 2, metal);
+    stroke(s, [5, 7, 11, 4, 19, 7, 23, 21, 16, 27], stone.lt, 2);
+    plate(s, 7, 9, 12, 5, ink);
+    s.rect(9, 10, 8, 2, ice.b);
+    cut(s, 14, 19, 4, bronze);
+  }
+}
+
+// 扳机、枪管、瞄具与供能装置独立构图。短兵器以握柄居中，长兵器保留枪托。
+function launcher(s, id) {
+  const pod = id === 'swarm_missile_pod', dragon = id === 'fire_dragon_nest';
+  const p = dragon ? lacquer : pod ? silver : stone;
+  plate(s, 9, 17, 5, 10, ink);
+  plate(s, 17, 18, 4, 7, bronze);
+  plate(s, 3, 9, 23, 12, p);
+  plate(s, 4, 12, 12, 7, dragon ? timber : ink);
+  if (dragon || pod) {
+    plate(s, 14, 6, 14, 15, p);
+    for (let y = 9; y <= 19; y += 4) for (let x = 17; x <= 26; x += 4) {
+      rivet(s, x, y, dragon ? gold : lacquer);
+    }
+    if (dragon) spur(s, [5, 8, 7, 4, 10, 7, 15, 4], gold);
+    else plate(s, 5, 7, 7, 3, jade);
+  } else if (id === 'hand_mortar') {
+    plate(s, 4, 21, 18, 5, timber);
+    for (let x = 7; x < 22; x++) {
+      const y = 15 - Math.floor((x - 7) / 2);
+      s.rect(x, y, 1, 10, bronze.md);
+      s.rect(x, y, 1, 6, bronze.b);
+      s.rect(x, y, 1, 2, bronze.lt);
+    }
+    stroke(s, [20, 6, 25, 17], bronze.lt, 4);
+    stroke(s, [23, 5, 28, 16], ink.b, 3);
+  } else if (id === 'rpg_launcher') {
+    plate(s, 3, 8, 16, 10, leaf);
+    plate(s, 3, 10, 18, 6, ink);
+    plate(s, 9, 8, 5, 11, leaf);
+    face(s, [17, 13, 21, 8, 25, 9, 29, 14, 22, 18, 18, 15], leaf.b, 2, metal);
+    stroke(s, [19, 12, 22, 9, 26, 11], gold.lt, 2);
+  } else {
+    const c = id === 'grenade_launcher' ? bronze : water;
+    plate(s, 19, 10, 10, 10, ink);
+    plate(s, 24, 9, 4, 12, c);
+    s.disc(13, 18, 7, 7, ink.b, 2, metal);
+    s.disc(13, 17, 6, 6, stone.md, 2, metal);
+    if (id === 'grenade_launcher') {
+      for (const [x, y] of [[11,14], [15,14], [17,18], [13,21], [9,18]]) rivet(s, x, y, c);
+    } else cut(s, 12, 17, 5, c);
+  }
+}
+
+function gun(s, id) {
+  const small = ['rune_pistol','flintlock_duals','tactical_smg'].includes(id);
+  const archaic = ['rune_pistol','matchlock_musket','flintlock_duals','fire_lance','chukonu_crossbow','hand_crank_gatling'].includes(id);
+  const cross = id === 'chukonu_crossbow' || id === 'needle_thrower';
+  const accents = { rune_pistol: jade, spirit_rifle: jade, railgun: ice, plasma_carbine: violet,
+    cryo_emitter: ice, singularity_cannon: violet, rotary_minigun: ember, tesla_arc_cannon: jade,
+    combat_flamethrower: ember, tactical_smg: lacquer, pump_shotgun: lacquer, needle_thrower: bronze };
+  const p = accents[id] || bronze, body = archaic ? timber : stone;
+  const start = small ? 7 : 3;
+  if (id === 'flintlock_duals') {
+    plate(s, 3, 10, 6, 11, timber);
+    plate(s, 3, 5, 18, 6, bronze);
+    plate(s, 10, 6, 15, 3, stone);
+  }
+  if (id !== 'fire_lance') {
+    plate(s, start + 3, 15, 5, 10, archaic ? timber : ink);
+    s.rect(start + 3, 20, 3, 2, p.b, 2);
+    spur(s, [start + 7, 19, start + 10, 19, start + 10, 16], body);
+  }
+  if (!small) {
+    face(s, [3, 13, 11, 13, 13, 17, 3, 22], body.md, 1, metal);
+    s.rect(3, 13, 9, 2, body.lt);
+  }
+  plate(s, start, 12, 25 - start, 6, body);
+  plate(s, 15, 12, 14, 4, ink);
+  plate(s, start + 1, 12, 10, 5, p);
+  if (small && id !== 'tactical_smg') {
+    plate(s, 19, 11, 7, 7, body);
+    plate(s, 25, 10, 3, 9, p);
+    cut(s, 14, 14, 3, p);
+    return;
+  }
+  if (cross) {
+    const a = id === 'needle_thrower' ? ice : bronze;
+    stroke(s, [10, 14, 17, 4, 17, 25, 10, 14], silver.lt);
+    spur(s, [17, 4, 23, 10, 23, 19, 17, 25], a);
+    plate(s, 12, 10, 6, 9, body);
+    if (id === 'needle_thrower') for (const y of [11, 14, 17]) s.line(13, y, 27, y, y === 17 ? a.b : a.hi, 2, metal);
+    else plate(s, 10, 7, 9, 5, bronze);
+  } else if (id === 'hand_crank_gatling' || id === 'rotary_minigun') {
+    plate(s, 6, 9, 9, 12, body);
+    plate(s, 13, 10, 16, 11, ink);
+    for (let y = 10; y <= 19; y += 3) s.rect(15, y, 14, 1, stone.lt);
+    plate(s, 23, 9, 3, 13, p);
+    if (archaic) { spur(s, [10,15,15,23,20,23], bronze); rivet(s, 10, 15, gold); }
+    else { plate(s, 8, 5, 9, 6, ink); plate(s, 11, 7, 5, 3, ember); }
+  } else if (id === 'fire_lance') {
+    plate(s, 3, 14, 19, 4, timber);
+    plate(s, 13, 10, 13, 6, bronze);
+    face(s, [22, 15, 29, 13, 23, 17], silver.lt);
+    stroke(s, [13, 15, 9, 20, 4, 22], lacquer.lt, 3);
+    cut(s, 15, 12, 2, ember);
+  } else if (id === 'combat_flamethrower') {
+    plate(s, 3, 7, 9, 15, lacquer);
+    plate(s, 4, 8, 6, 4, bronze);
+    stroke(s, [6, 22, 11, 26, 19, 24, 21, 17], bronze.lt, 2);
+    plate(s, 22, 11, 4, 8, bronze);
+    cut(s, 27, 13, 2, ember);
+  } else if (['plasma_carbine','tesla_arc_cannon','cryo_emitter','singularity_cannon','railgun'].includes(id)) {
+    plate(s, 6, 9, 12, 10, ink);
+    cut(s, 12, 14, 4, p);
+    const forks = id === 'tesla_arc_cannon' || id === 'railgun';
+    if (forks) {
+      for (const y of [9,18]) plate(s, 15, y, 14, 4, y === 9 ? silver : stone);
+      if (id === 'tesla_arc_cannon') {
+        cut(s, 26, 11, 3, p);
+        cut(s, 26, 20, 3, p);
+        stroke(s, [23, 11, 19, 14, 24, 15, 20, 19], p.hi);
+      } else s.rect(17, 14, 12, 2, p.b);
+    } else if (id === 'singularity_cannon') {
+      s.disc(21, 14, 8, 8, violet.b, 2, metal);
+      s.disc(21, 14, 6, 6, ink.dk, 2, metal);
+      stroke(s, [14, 17, 21, 14, 28, 10], violet.hi, 2);
+    } else {
+      for (let k = 0; k < 3; k++) plate(s, 16 + k * 4, 11 - k, 3, 8 + k * 2, p);
+      if (id === 'cryo_emitter') cut(s, 19, 21, 5, p);
+    }
+  } else {
+    if (id === 'pump_shotgun') {
+      plate(s, 13, 16, 16, 4, ink);
+      plate(s, 15, 16, 9, 5, timber);
+      for (let x = 16; x < 23; x += 3) s.rect(x, 16, 1, 4, bronze.lt);
+    } else if (id === 'matchlock_musket') {
+      spur(s, [10, 14, 9, 8, 12, 6, 15, 10], bronze);
+      s.rect(17, 12, 11, 2, stone.lt);
+      rivet(s, 12, 14, gold);
+    } else {
+      plate(s, 15, 17, id === 'tactical_smg' ? 4 : 6, id === 'tactical_smg' ? 10 : 7, stone);
+      plate(s, 21, 12, 4, 6, body);
+      if (id === 'anti_materiel_sniper' || id === 'spirit_rifle') {
+        plate(s, 11, 8, 5, 5, body);
+        plate(s, 6, 6, 13, 5, ink);
+        plate(s, 17, 5, 4, 7, p);
+        if (id === 'anti_materiel_sniper') spur(s, [21, 23, 24, 17, 28, 22], stone);
+        else cut(s, 10, 15, 3, p);
+      } else if (id === 'assault_carbine') {
+        plate(s, 9, 8, 8, 5, ink);
+        s.rect(11, 9, 4, 2, ice.lt);
+      }
+    }
+  }
+}
+
+const ICONS = {
+  wood_sword: s => sword(s, 'wood_sword', timber, bronze),
+  steel_sword: s => sword(s, 'steel_sword', silver, bronze),
+  flame_blade: s => sword(s, 'flame_blade', ember, bronze),
+  quantum_saber: s => sword(s, 'quantum_saber', ice, silver),
+  void_dimension_blade: s => sword(s, 'void_dimension_blade', violet, silver),
+  flying_sword: s => sword(s, 'flying_sword', jade, gold),
+  twin_daggers: s => {
+    for (const [x, y, p] of [[8, 16, jade], [16, 23, silver]]) {
+      blade(s, x, y, 12, 2, p);
+      hilt(s, x, y, 5, bronze, p);
+    }
+  },
+};
+for (const id of ['bamboo_spear', 'mountain_hammer', 'iron_halberd']) ICONS[id] = s => pole(s, id);
+for (const id of ['thunder_standard','sword_box_nine','wind_plume','moon_guard','crescent_ring','dragon_prism']) ICONS[id] = s => talisman(s, id);
+for (const id of ['horn_longbow','river_sling','meteor_whip','silk_net','caltrop','orbital_beacon','riot_shield_baton']) ICONS[id] = s => hunt(s, id);
+const cannons = ['swarm_missile_pod','fire_dragon_nest','hand_mortar','rpg_launcher','grenade_launcher','heavy_cannon'];
+const firearms = ['rune_pistol','spirit_rifle','railgun','chukonu_crossbow','fire_lance','matchlock_musket',
+  'flintlock_duals','hand_crank_gatling','tactical_smg','pump_shotgun','assault_carbine','anti_materiel_sniper',
+  'combat_flamethrower','rotary_minigun','plasma_carbine','cryo_emitter','tesla_arc_cannon','singularity_cannon','needle_thrower'];
+
+export function registerArmoryArt(bank) {
+  for (const [id, paint] of Object.entries(ICONS)) {
+    bank.items[id] = art(32, 32, paint, 'icon32');
+    bank.items[id]._grip = ['moon_guard','crescent_ring','dragon_prism','silk_net','caltrop','orbital_beacon'].includes(id)
+      ? [16, 16, 0] : [8, 24, Math.PI / 4];
+  }
+  for (const id of [...cannons, ...firearms]) {
+    const paint = cannons.includes(id) ? launcher : gun;
+    bank.items[id] = art(32, 32, s => paint(s, id), 'icon32');
+    bank.items[id]._grip = [10, 20, 0];
+  }
+}
+
+// 世界中的手位与弹道同取自图谱，远端角色仅需武器编号和攻击进度。
+export function drawArsenalGrip(ctx, sprites, w, aim, t, combo, elapsed) {
+  const spr = sprites?.items?.[w.id];
+  if (!spr?._grip || !w.pattern) return false;
+  const [x, y, rotation] = spr._grip;
+  const hand = w.type === 'melee', jab = w.pattern === 'spear_thrust', stationary = w.id === 'riot_shield_baton';
+  const phase = Math.max(0, Math.min(1, t / 0.62));
+  const reach = Math.sin(phase * Math.PI);
+  const swing = hand && !jab && !stationary ? (combo === 1 ? -1 : 1) * Math.sin(phase * 2 * Math.PI) * -1.28 : 0;
+  const kick = hand ? reach * (jab ? 14 : 4) : -reach * 3;
+  const side = Math.cos(aim) < 0 ? -1 : 1;
+  const factor = jab ? 1.1 : hand ? 0.87 : w.type === 'magic' ? 0.7 : 0.8;
+  ctx.save();
+  ctx.rotate(aim + swing);
+  ctx.translate(kick, 0);
+  if (w.pattern === 'frost_orbit' || w.pattern === 'prism_split') {
+    ctx.translate(6, Math.sin(elapsed * 3) * 2);
+    ctx.rotate(elapsed * 1.45);
+  } else if (!hand && rotation === 0 && side === -1) {
+    ctx.scale(1, -1);
+  }
+  ctx.rotate(rotation);
+  ctx.drawImage(spr, -x * factor, -y * factor, 32 * factor, 32 * factor);
+  ctx.restore();
+  return true;
+}
+
+export function drawFieldShot(ctx, sprites, pr, elapsed) {
+  if (pr.delay > 0) return true;
+  const circle = pr.move === 'crescent_return' || pr.move === 'frost_orbit';
+  if (!circle && !pr.zone) return false;
+  const spr = sprites?.items?.[pr.weaponId];
+  const ring = (x,y,r,alpha) => {
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,Math.PI*2);
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.strokeStyle = pr.color || '#e8bd72';
+  ctx.lineWidth = 1.5;
+  if (circle) {
+    ctx.translate(pr.x, pr.y);
+    ctx.rotate(elapsed * (pr.returning ? -17 : 17));
+    ring(0,0,11,0.4);
+    ctx.globalAlpha = 1;
+    if (spr) ctx.drawImage(spr,-11,-11,22,22);
+  } else if (pr.landing > 0) {
+    const t = 1 - pr.landing / pr.travel, z = 4*t*(1-t)*54;
+    ring(pr.targetX,pr.targetY,pr.splash || 40,0.4);
+    ring(pr.x,pr.y,5,0.35);
+    ctx.translate(pr.x,pr.y-z);
+    ctx.rotate(t*Math.PI*2);
+    ctx.globalAlpha = 1;
+    if (spr && (pr.zone === 'snare_net' || pr.zone === 'fire_trap')) ctx.drawImage(spr,-8,-8,16,16);
+    else {
+      ctx.fillStyle = pr.color || '#fcd34d';
+      ctx.beginPath();
+      ctx.arc(0,0,5,0,Math.PI*2);
+      ctx.fill();
+    }
+  } else {
+    const trap = pr.zone === 'fire_trap', snare = pr.zone === 'snare_net';
+    const radius = trap ? 44 : pr.splash || 66;
+    ctx.translate(pr.x,pr.y);
+    ring(0,0,radius,0.58);
+    if (trap || snare) {
+      ctx.globalAlpha = trap ? 0.9 : Math.min(0.37,pr.life);
+      const size = trap ? 22 : radius * 1.85;
+      if (spr) ctx.drawImage(spr,-size/2,-size/2,size,size);
+    } else {
+      ctx.rotate(elapsed * 4);
+      ring(0,0,radius * Math.min(1,pr.life * 1.6),0.92);
+      for (let i=0;i<6;i++) {
+        ctx.rotate(Math.PI/3);
+        ctx.beginPath();
+        ctx.moveTo(radius-9,0); ctx.lineTo(radius+3,0); ctx.stroke();
+      }
+      if (spr && pr.zone === 'storm_seal') ctx.drawImage(spr,-11,-11,22,22);
+    }
+  }
+  ctx.restore();
+  return true;
+}

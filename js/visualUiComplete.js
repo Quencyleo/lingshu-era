@@ -27,6 +27,7 @@ import { createDisciple, createBeast } from './entities.js';
 import * as Anatomy from './anatomy.js';
 import * as ScavengeMod from './scavengeMod.js';
 import * as Ranching from './ranching.js';
+import { RANGES, trail, wild } from './wildlife.js';
 import * as LivingWorld from './livingWorld.js';
 import * as FarmEconomy from './farmEconomy.js';
 import { PASTORAL_ITEMS, PASTORAL_DISH_BUFFS, GEODE_LOOT_TABLES } from './pastoralCatalog.js';
@@ -1848,6 +1849,67 @@ export function renderGraphicalColonyRoster(ui, bodyEl, tab = 'disciples') {
   bodyEl.appendChild(shell);
 }
 
+function renderTrailGuide(ui, g, shell, bodyEl) {
+  const guide = document.createElement('section');
+  guide.className = 'wild-guide';
+  const populations = Object.keys(RANGES).map(id => {
+    const sp = BEAST_SPECIES[id];
+    const group = (g.beasts || []).filter(b => wild(b) && b.speciesId === id);
+    const pair = group.some(b => b.sex === 'F') && group.some(b => b.sex === 'M');
+    const info = trail(g, id);
+    return { id, sp, group, pair, info };
+  });
+  const img = id => {
+    const src = pxUrl(g,id);
+    return src ? `<img src="${src}" draggable="false" alt="">` : '';
+  };
+  const selected = ui._selectedWildSpeciesId || ui._trackedSpecies;
+  const chosen = populations.find(r => r.id === selected) || populations.find(r => r.pair) || populations[0];
+  const cards = populations.map(({ id,sp,group,pair }) =>
+    `<button class="wild-card ${!group.length ? 'away' : ''}" type="button" data-animal="${id}">
+      ${img(id)}<b>${esc(ui,sp.name)}</b>
+      <small>${pair ? '成对' : group.length ? '有踪' : '未见'}</small>
+    </button>`).join('');
+  guide.innerHTML = `<div class="wild-list">${cards}</div><div class="wild-focus"></div>`;
+  const focus = guide.querySelector('.wild-focus');
+  function select(row) {
+    const { id, sp, info, pair, group } = row;
+    ui._selectedWildSpeciesId = id;
+    for (const b of guide.querySelectorAll('[data-animal]')) b.setAttribute('aria-pressed', b.dataset.animal === id);
+    const tracked = id === ui._trackedSpecies;
+    const link = sp.productId && ITEMS[sp.productId];
+    const food = [sp.favFood, sp.premiumFood].filter((key,i,arr) => ITEMS[key] && arr.indexOf(key) === i);
+    const supplies = food.map(key =>
+      `<span title="可用 ${CoreOverhaul.accessibleUnits(g,key)}">${img(key)}${esc(ui,ITEMS[key].name)}</span>`).join('');
+    const method = sp.tameMode === 'knockout' ? '先以麻醉吹箭击昏，再靠近投食。' : '潜行靠近，按 F 喂食。受惊后保持距离。';
+    const tips = sp.penAnimal ? '用牧栏围成一圈，放入畜牧牌。同种成年雌雄有草料就能繁育。'
+      : sp.rideable !== false ? '结契后可骑乘，或编入队伍。' : '结契后可守卫宗门。';
+    focus.innerHTML = `
+      <div class="wild-plate">${img(id)}<strong>${esc(ui,sp.name)}</strong></div>
+      <div class="wild-tags"><span>${esc(ui,info.habitat)}</span>
+      <span>${!group.length ? '未见' : pair ? '一对成兽' : group.map(b => b.sex === 'F' ? '雌' : '雄').join('、')}</span>
+      ${link ? `<span>${img(sp.productId)}${esc(ui,link.name)}</span>` : ''}</div>
+      <div class="wild-food">${supplies}</div>
+      <p>${method}${tips}</p>
+      <button type="button" class="wild-track" ${!info.target && !tracked ? 'disabled' : ''}>
+        ${img('trail_print')}${tracked ? '停止循迹' : info.target ? '循迹　' + esc(ui, info.hint) : '暂无足迹'}
+      </button>`;
+    focus.querySelector('.wild-track').addEventListener('click', () => {
+      ui._trackedSpecies = tracked ? null : id;
+      if (!tracked) {
+        ui.closeModal();
+        g.toast?.(`${sp.name} · ${info.hint}，循地上足印前进。`, 'good');
+      } else select(row);
+    });
+  }
+  for (const b of guide.querySelectorAll('[data-animal]')) {
+    b.addEventListener('click', () => select(populations.find(r => r.id === b.dataset.animal)));
+  }
+  select(chosen);
+  shell.appendChild(guide);
+  bodyEl.appendChild(shell);
+}
+
 function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
   try { Ranching.ensureRanchState?.(g); } catch (_) {}
   if (typeof Ranching.computePenEnclosures === 'function' && g.worlds?.surface) {
@@ -1874,6 +1936,18 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
     <div style="display:flex;flex-wrap:wrap;gap:6px;" id="vcBeastTopRight"></div>
   `;
   const topRight = topBar.querySelector('#vcBeastTopRight');
+  const showWild = !tamed.length || ui._beastShelf === 'trail';
+  const shelf = document.createElement('button');
+  shelf.type = 'button';
+  shelf.className = 'btn-secondary btn-sm';
+  shelf.dataset.shelf = showWild ? 'herd' : 'trail';
+  shelf.textContent = showWild ? '我的灵兽' : '山野踪迹';
+  shelf.disabled = !tamed.length;
+  shelf.addEventListener('click', () => {
+    ui._beastShelf = shelf.dataset.shelf;
+    ui.renderModal();
+  });
+  topRight.appendChild(shelf);
   if (pens[0]) {
     const locPenBtn = document.createElement('button');
     locPenBtn.type = 'button';
@@ -1916,50 +1990,7 @@ function _renderColonyBeastsAstrolabe(ui, bodyEl, g) {
   dock.className = 'v6-tech-inspector-dock';
 
   // 若尚未驯服灵兽，展示山海灵兽星谱预览圆徽供玩家查看喜好灵食与驯化方式
-  if (tamed.length === 0) {
-    const speciesList = Object.entries(BEAST_SPECIES || {});
-    if (!ui._selectedWildSpeciesId || !BEAST_SPECIES[ui._selectedWildSpeciesId]) {
-      ui._selectedWildSpeciesId = speciesList[0]?.[0] || 'spirit_stag';
-    }
-    const renderWildDock = (sid) => {
-      const sp = BEAST_SPECIES[sid] || {};
-      const u = pxUrl(g, sid);
-      const foodName = ITEMS[sp.food]?.name || sp.food || '灵稻 / 鲜肉';
-      dock.innerHTML = `
-        <div class="v6-dock-emblem">${u ? `<img src="${u}" alt="" draggable="false" />` : '<span>兽</span>'}</div>
-        <div class="v6-dock-main">
-          <div class="v6-dock-title-row">
-            <b>${esc(ui, sp.name || sid)}</b>
-            <span class="v6-dock-era-tag">${sp.penAnimal ? '牧栏畜牧种' : '可骑乘战宠'}</span>
-            <span class="v6-unlock-pill">喜好灵食：${esc(ui, foodName)}</span>
-          </div>
-          <div class="v6-dock-desc">尚未结契驯服 · 在荒野靠近温顺灵兽按 [F] 投喂灵食，或以麻醉吹箭使猛兽昏迷后喂食结契；闭合木牧栏插下【宗门畜牧牌】即可繁育放养。</div>
-        </div>
-      `;
-    };
-    for (const [sid, sp] of speciesList) {
-      const u = pxUrl(g, sid);
-      const node = document.createElement('div');
-      node.className = `v6-vault-orb available ${ui._selectedWildSpeciesId === sid ? 'selected' : ''}`;
-      node.innerHTML = `
-        <div class="v6-star-medallion">
-          <div class="v6-star-ring"></div>
-          ${u ? `<img class="v6-star-icon" src="${u}" alt="" draggable="false" />` : '<span class="v6-star-glyph">兽</span>'}
-          <span class="v6-star-cost-badge">图谱</span>
-        </div>
-        <div class="v6-star-label">${esc(ui, sp.name || sid)}</div>
-      `;
-      node.addEventListener('click', () => {
-        ui._selectedWildSpeciesId = sid;
-        ui.renderModal?.();
-      });
-      stage.appendChild(node);
-    }
-    renderWildDock(ui._selectedWildSpeciesId);
-    shell.append(stage, dock);
-    bodyEl.appendChild(shell);
-    return;
-  }
+  if (showWild) return renderTrailGuide(ui, g, shell, bodyEl);
 
   if (!ui._selectedBeastId || !tamed.some(b => String(b.id) === String(ui._selectedBeastId))) {
     ui._selectedBeastId = tamed[0].id;

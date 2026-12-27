@@ -2,6 +2,7 @@
 import { BEAST_SPECIES, BUILDINGS, ITEMS, SEASONS, TILE_SIZE } from './config.js';
 import { CARCASS_BUTCHER_YIELDS } from './ranchCatalog.js';
 import { getTile, isTileSolid, markTileDirty } from './world.js';
+import { storageRoom } from './coreOverhaul.js';
 import { consumeLedgerStock, ensureEconomyState, exchangeStock, recordProduction } from './farmEconomy.js';
 import { updatePastureAnimalProducts } from './artisanMachines.js';
 import { createBeast, stepToDuty } from './entities.js';
@@ -528,6 +529,7 @@ function collectProduct(game, ranch, b, sp, dt) {
   b.productProgress = Math.min(1, b.productProgress + dt / 95);
   if (b.productProgress < 1 - 1e-9 || game.stats.ranchProductsToday >= DAILY_LIMIT) return;
   // 畜产品不冒充种植收成，不生成可重复交付的合约凭据。
+  if (game.coreOverhaul && storageRoom(game) < 1) return;
   if (!recordProduction(game, { itemId: sp.productId, quantity: 1, source: 'legacy' }).ok) return;
   b.productProgress = 0;
   game.stats.ranchProductsToday++;

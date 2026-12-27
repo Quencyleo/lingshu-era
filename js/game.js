@@ -81,6 +81,8 @@ import { ColonyHudController } from './colonyHud.js';
 import { getUiIconHtml } from './uiIcons.js';
 import { TacticalBar, setTacticalIconProvider } from './tacticalBar.js';
 import * as SiegeOrders from './siegeOrders.js';
+import * as SiegeCampaign from './siegeCampaign.js';
+import * as SiegeView from './siegeView.js';
 import * as Armory from './armory.js';
 import { createEventBus, STANDARD_GAME_EVENTS } from './eventBus.js';
 import * as CoreRegistry from './coreRegistry.js';
@@ -931,6 +933,15 @@ export class LingShuGame {
     return '[E背包]';
   }
 
+  publishSalvage(crate) {
+    if (this.multiplayer?.connected && this.multiplayer.isHost) {
+      Multiplayer.broadcastAction?.(this, 'crate_open', {
+        tx: crate.tx, ty: crate.ty, crateId: crate.id, layer: 'surface',
+        x: Math.round(crate.x), y: Math.round(crate.y),
+      });
+    }
+  }
+
   _celebrateFirstHarvest() {
     if (this.stats._firstHarvestCelebrated) return;
     this.stats._firstHarvestCelebrated = true;
@@ -939,15 +950,11 @@ export class LingShuGame {
     setTimeout(() => this.audio?.play?.('coin'), 110);
     setTimeout(() => this.audio?.play?.('achievement'), 230);
     if (p) {
-      this.spawnFloat(p.x, p.y - 26, '初获灵稻 · 丰收大吉！', '#fde047');
+      this.spawnFloat(p.x, p.y - 26, '初次丰收', '#fde047');
       this.spawnParticles(p.x, p.y, '#e6bc66', 16, { gravity: 150, vyBias: -105, size: 3 });
     }
-    const merchant = this.merchants?.[0];
-    if (merchant) {
-      merchant.bubble = { text: '好香的新米！快来青云灵市交高价悬赏！', timer: 6.5 };
-    }
-    this.toast('初次丰收！青云游商·沈万山正在高价收购新米，按 [V] 或走近交谈即可赚取第一桶金！', 'good');
-    this.addLog('灵田初获丰收！青云游商·沈万山闻香而来，邀掌门前往青云灵市交付高价悬赏。', 'gold');
+    this.toast('收成已落地。走近拾取，可在修为页配膳，或留给门人搬运。', 'good');
+    this.addLog('第一次收获。作物可配膳、加工、交货或卖给游商。', 'gold');
   }
 
   _initBackpack(guided = true) {
@@ -1719,6 +1726,8 @@ export class LingShuGame {
     this.questProgress = {};
     this.marketMults = initMarketPrices();
     this.settlements = JSON.parse(JSON.stringify(INITIAL_SETTLEMENTS));
+    this.siegeCampaign = {};
+    this._campaignMirror = null;
     this.settlements[0].name = sectName;
     this.cosmos = null;
     this.starportIndustry = null;
@@ -1995,7 +2004,9 @@ export class LingShuGame {
         ColonySim.ensureDiscipleProfile(createDisciple(cx - 24, cy + 56, 'soldier', '顾长风'), 3),
       ];
     }
+    this.stats.initialRosterCount = this.disciples.length;
     this.beasts = [];
+    if (this.ui) { this.ui._trackedSpecies = null; this.ui._beastShelf = null; this.ui._infusionCrop = null; }
     this.ranch = null;
     Ranching.ensureRanchState(this);
     this.fortress = null;
@@ -2251,14 +2262,13 @@ export class LingShuGame {
       } else {
         this._showEntryControlsGuide(7500);
       }
-      this.toast(`✦ ${this.getMoveKeysSummary()} 移动 · ${this.getKeybindLabel('dash')} 无敌翻滚 · 东侧发光补给箱砸开爆神枪！`, 'good');
+      this.addLog('东侧旧箱还有鞣皮和木料，可打制角弓或缝制储物袋。', 'good');
     } else if (ngPlus) {
       this._showEntryControlsGuide(7500);
       this.toast(`✦ 轮回飞升【${ngPlus.title || `第${ngPlus.cycle}世`}】已启程！`, 'good');
       this.addLog(`✦ 轮回新纪元：${playerName}携法则开启【${ngPlus.title || `第${ngPlus.cycle}世`}】！`, 'gold');
     } else {
-      this._showEntryControlsGuide(7500);
-      this.toast(`✦ 自由畅玩模式开启！${this.getMoveKeysSummary()} 移动 · ${this.getKeybindLabel('dash')} 无敌翻滚 · 砸开东侧补给箱爆神装！`, 'good');
+      this.addLog('旧箱在营地外围。取出鞣皮和木料，再决定制弓还是扩容。', 'good');
     }
   }
 
@@ -3723,8 +3733,23 @@ export class LingShuGame {
   }
 
   startSiege(settlement, scaleIndex) {
-    if (!this.running || !settlement || settlement.faction === 'player' || settlement._capturedByPlayer ||
-        this.activeLayer === 'siege' || isSpaceBattleActive(this)) return;
+    if (!this.running || !settlement || this.activeLayer === 'siege' || isSpaceBattleActive(this)) return false;
+    if (!Number(settlement.cosmicScale ?? scaleIndex ?? 0) && Object.hasOwn(SiegeCampaign.CITIES, settlement.id)) {
+      return SiegeCampaign.deploy(this, settlement);
+    }
+    if (settlement.faction === 'player' || settlement._capturedByPlayer) return false;
+    return this._enterSiege(settlement, scaleIndex);
+  }
+
+  _scatterSiegeCargo(x, y, drops) {
+    Entities.spawnLootBurst(this, x, y, drops, { layer: 'siege', skipBlessingDouble: true, pickupDelay: 1.1 });
+  }
+
+  _enterSiege(settlement, scaleIndex, mirror = null) {
+    if (!this.running || !settlement || this.activeLayer === 'siege' || isSpaceBattleActive(this)) return false;
+    const visiting = settlement.faction === 'player' || settlement._capturedByPlayer;
+    if (!mirror && !CoreRegistry.hasSimulationAuthority(this) && Object.hasOwn(SiegeCampaign.CITIES,settlement.id)) return false;
+    if (this.player?.downed || this.player?.dead) return false;
     const cosmicScale = Number(settlement?.cosmicScale ?? scaleIndex ?? this.cosmos?.activeScale ?? 0);
     if (cosmicScale >= 2) {
       if (this.ui?.currentModal) this.ui.closeModal();
@@ -3739,10 +3764,14 @@ export class LingShuGame {
     this.clearBuildSelection();
     this.colonyHud?.closeArchitect(false);
     this.colonyHud?.clearSelection();
-    const army = this._prepareSiegeArmy();
+    // 驾驶席与炮手席依赖地表坐标，先按载具原有规则寻找安全落点。
+    if (this.player?.inVehicleId || this.player?.gunnerVehicleId || this.vehicles?.activeVehicleId) {
+      if (!Vehicles.toggleBoardVehicle(this)?.ok) return false;
+    }
+    const army = visiting || mirror ? [] : this._prepareSiegeArmy();
     const pos = this.activeLayer === 'cavern' ? this.surfacePos || this.player : this.player;
     this.preSiegePos = { x: pos.x, y: pos.y, layer: 'surface', squadOrder: this.squadOrder };
-    this.siegeBattleId = `siege_${settlement.id}_${Date.now()}`;
+    this.siegeBattleId = mirror?.run || `siege_${settlement.id}_${Date.now()}`;
     this.worlds.siege = createSiegeWorld(settlement);
     this.activeLayer = 'siege';
     this._lastSimLayer = 'siege';
@@ -3759,8 +3788,26 @@ export class LingShuGame {
     this.camera.x = this.player.x;
     this.camera.y = this.player.y;
 
-    const slots = siegeSpawnSlots(sw);
+    SiegeCampaign.openCampaign(this, sw);
     sw.returnUnits = new Map();
+    if (sw.operation && (visiting || mirror)) {
+      sw.isVisit = !!visiting;
+      sw.homeMount = this.player.mountId;
+      this.player.mountId = null;
+      if (mirror) SiegeCampaign.follow(this, mirror);
+      else {
+        this.enemies.siege = [];
+        SiegeCampaign.restoreCity(this, sw);
+      }
+      if (sw.victoryClaimed) {
+        this.camera.x = this.player.x = 30.5 * TILE_SIZE;
+        this.camera.y = this.player.y = 13.5 * TILE_SIZE;
+        this._renderSiegeVictoryBanner();
+      }
+      this.tacticalBar?.update(this);
+      return true;
+    }
+    const slots = siegeSpawnSlots(sw);
     const beasts = this.beasts.filter(b => b?.tamed && b.hp > 0 && !b.dead && !b.away && !b.onExpedition &&
       !BEAST_SPECIES[b.speciesId]?.penAnimal);
     for (const unit of [...army, ...beasts]) {
@@ -3798,21 +3845,24 @@ export class LingShuGame {
     boss.aggro = true;
     this.enemies.siege.push(boss);
     Entities.initializeSiegeGarrison(this, sw, this.enemies.siege);
+    SiegeCampaign.deployGuards(sw, this.enemies.siege);
 
     this.setSquadOrder('charge');
     this.tacticalBar?.update(this);
     this.audio.play('gong');
     this.toast(
-      isSpace
+      sw.operation ? SiegeCampaign.CITIES[sw.operation.id].plan : isSpace
         ? `深空虚空要塞突袭打响！击破星际城防与【${settlement.name}】虚空星穹帝君！`
         : `攻城战打响！亲自率军击破【${settlement.name}】守军与城主！`,
       'warn'
     );
+    return true;
   }
 
   onSiegeVictoryClaimed(capture) {
     const sw = this.worlds?.siege;
-    if (!sw || sw.victoryClaimed) return;
+    if (!sw || sw.victoryClaimed || !capture?.ok) return;
+    if (sw.operation && !SiegeCampaign.rememberVictory(this, sw, capture)) return;
     sw.victoryClaimed = true;
     sw.captureResult = capture;
     const st = sw.settlement;
@@ -3823,7 +3873,20 @@ export class LingShuGame {
       try { recordCosmicManualVictory?.(this, Number(st.cosmicScale || 0)); } catch (_) {}
     }
 
-    // 1) 洞开全部残余城门并将城防炮塔改悬本宗战旗（hostile = false），让掌门与门人可畅行整座要塞搜刮秘藏金箱！
+    if (sw.operation) {
+      SiegeCampaign.restoreCity(this, sw);
+      this.enemies.siege.length = 0;
+      this.projectiles = [];
+      this.telegraphs = [];
+      this._scatterSiegeCargo(this.player.x, this.player.y, [['credits', 180], ['spirit_stone', 12], ['iron', 14]]);
+      this.audio?.play?.('gong');
+      this.toast(`已取下${st.name}。余众归降，库门已开。离城后仍可从星图重访。`, 'good');
+      this.addLog(`${st.name} · ${SiegeCampaign.CITIES[st.id].charter}`, 'gold');
+      this._renderSiegeVictoryBanner();
+      return;
+    }
+
+    // 旧制要塞仍按原规则处理。
     for (let y = 0; y < sw.height; y++) {
       const row = sw.tiles?.[y];
       if (!row) continue;
@@ -3858,7 +3921,12 @@ export class LingShuGame {
 
   resolveSiegePostVictoryChoice(choiceId) {
     const sw = this.worlds?.siege;
-    if (!sw || this.activeLayer !== 'siege') return false;
+    if (!sw?.victoryClaimed || this.activeLayer !== 'siege') return false;
+    if (sw.operation && choiceId !== 'extract') {
+      const ok = SiegeCampaign.manage(this, sw.operation.id, choiceId);
+      this._renderSiegeVictoryBanner();
+      return ok;
+    }
     const st = sw.settlement;
     if (choiceId === 'annex' && !sw.postVictoryDecision) {
       sw.postVictoryDecision = 'annex';
@@ -3895,6 +3963,7 @@ export class LingShuGame {
     if (typeof document === 'undefined') return;
     let bar = document.getElementById('siegeVictoryBanner');
     const sw = this.worlds?.siege;
+    if (sw?.operation) return SiegeView.renderCampaign(this);
     if (!sw || !sw.victoryClaimed || this.activeLayer !== 'siege') {
       if (bar) bar.remove();
       return;
@@ -3936,6 +4005,12 @@ export class LingShuGame {
 
   exitSiege(victory, capture = null) {
     if (this.activeLayer !== 'siege') return;
+    const scene = this.worlds?.siege;
+    if (scene?.operation) {
+      if (victory && !scene.victoryClaimed) return false;
+      victory = scene.victoryClaimed;
+      capture = scene.captureResult || { ok: victory };
+    }
     if (victory && !capture) capture = this.worlds.siege?.captureResult || Entities.tryCaptureSiege(this);
     if (victory && !capture) return;
     const wasAlreadyCounted = !!this.worlds.siege?._winCounted;
@@ -3965,6 +4040,9 @@ export class LingShuGame {
       }
       restoreSiegeUnit(unit, home);
     }
+    if (sw.homeMount && this.beasts?.some(b => b.id === sw.homeMount && b.tamed && b.hp > 0 && !b.dead)) {
+      this.player.mountId = sw.homeMount;
+    }
     this.squadOrder = this.preSiegePos?.squadOrder || 'follow';
     this.preSiegePos = null;
     this.siegeBattleId = null;
@@ -3976,6 +4054,10 @@ export class LingShuGame {
     this._syncSquadOrderUi();
     this.tacticalBar?.update(this);
 
+    if (victory && sw.operation) {
+      this.toast(`已离开${st.name}，可在星图重访。`, 'good');
+      return;
+    }
     if (victory && capture.ok && st) {
       if (!wasAlreadyCounted) {
         this.stats.siegeWins = (this.stats.siegeWins || 0) + 1;
@@ -4695,7 +4777,15 @@ export class LingShuGame {
           this.tacticalBar.setPendingTargetMode(null);
           return;
         }
-        if (this.activeLayer === 'siege' && this.tacticalBar && (code === 'KeyB' || code === 'KeyF')) {
+        if (code === 'KeyF' && this.activeLayer === 'siege' && this.worlds.siege?.operation && this.controlMode !== 'colony') {
+          const mark = SiegeCampaign.tracking(this);
+          if (mark?.interact) {
+            e.preventDefault();
+            if (!e.repeat) SiegeCampaign.interact(this, mark);
+            return;
+          }
+        }
+        if (this.activeLayer === 'siege' && !this.worlds.siege?.victoryClaimed && this.tacticalBar && (code === 'KeyB' || code === 'KeyF')) {
           e.preventDefault();
           if (e.repeat || !this._syncTacticalSelection()) return;
           if (code === 'KeyB') this.tacticalBar.handleKeyDown(this, code);
@@ -5952,19 +6042,7 @@ export class LingShuGame {
         );
         if (clickedCrate) {
           this.triggerPlayerAction('sword', clickedCrate.x, clickedCrate.y);
-          const crRes = Entities.damageStarterCrate?.(this, clickedCrate, 20);
-          if (crRes?.opened) {
-            this.syncBackpack();
-            this.ui?.renderHotbar?.();
-            Multiplayer.broadcastAction?.(this, 'crate_open', {
-              tx: clickedCrate.tx,
-              ty: clickedCrate.ty,
-              crateId: clickedCrate.id,
-              x: Math.round(clickedCrate.x || 0),
-              y: Math.round(clickedCrate.y || 0),
-              layer: this.activeLayer || 'surface',
-            });
-          }
+          Entities.trySalvage(this, clickedCrate, 'hit');
           return;
         }
       }
@@ -6611,7 +6689,7 @@ export class LingShuGame {
         result.primary = {
           kind: 'starter_crate',
           key: 'F',
-          label: '爆开 旧世军火补给箱',
+          label: `拆取 ${nearCrate.name || '旧世补给箱'}`,
           target: nearCrate,
           variant: 'merchant',
         };
@@ -6942,19 +7020,7 @@ export class LingShuGame {
     }
 
     if (primary.kind === 'starter_crate') {
-      const res = Entities.openStarterSupplyCrate?.(this, primary.target);
-      if (res?.ok) {
-        this.syncBackpack();
-        this.ui?.renderHotbar?.();
-        Multiplayer.broadcastAction?.(this, 'crate_open', {
-          tx: primary.target.tx,
-          ty: primary.target.ty,
-          crateId: primary.target.id,
-          x: Math.round(primary.target.x || 0),
-          y: Math.round(primary.target.y || 0),
-          layer: this.activeLayer || 'surface',
-        });
-      }
+      Entities.trySalvage(this, primary.target);
       this.ui?.updateHud?.();
       return;
     }
@@ -10042,6 +10108,7 @@ export class LingShuGame {
     this.festivalActive = typeof Strategy.getActiveFestival === 'function' ? Strategy.getActiveFestival(this) : null;
     this.disciples = data.disciples || [];
     this.beasts = data.beasts || [];
+    if (this.ui) { this.ui._trackedSpecies = null; this.ui._beastShelf = null; this.ui._infusionCrop = null; }
     this.ranch = null;
     Ranching.ensureRanchState(this);
     for (const b of this.beasts) {

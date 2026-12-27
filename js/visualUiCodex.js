@@ -1,3 +1,7 @@
+import { FIELD_TECHNIQUES } from './arsenalCatalog.js';
+import { getPlayerStats, GUARDIAN_BOSS_TEMPLATES } from './entities.js';
+import { encounterPattern } from './bossPatterns.js';
+import { victoryRewards, previewVictoryRewards } from './combatRewards.js';
 // 星轨科技、八境修持、万妖录与时代演进。
 import {
   ITEMS, BUILDINGS, EQUIPMENT, TECHS, ERAS, REALMS, DAO_BRANCHES, DAO_SKILLS, ENEMY_TYPES, BESTIARY_LORE
@@ -673,281 +677,173 @@ export function renderGraphicalMeridianCultivation(ui, bodyEl) {
 // =========================================================================
 // 3. 《万妖录》图形化怪物图鉴 & Boss 图鉴（含动态精灵预览、四维属性条与完整掉落物/爆率公示！）
 // =========================================================================
-function buildFullBestiaryEntries() {
+const TERRITORIES = {
+  guardian_frost_stag: '北境 · 听雪谷', guardian_furnace_rhino: '西境 · 铸岳岭',
+  guardian_hundred_eye: '东境 · 归墟道', guardian_spring_salamander: '南境 · 渡云泽',
+  cavern_spider: '地底洞穴', magma_crab: '熔岩洞层', forgotten_beast: '深渊矿层',
+  boss_lord: '敌方领地', boss_crystal_dragon: '地宫深处', boss_cosmic_deity: '星穹战场',
+};
+const BOSS_HINT = {
+  slam_circle: '离开落点，提防第二次震地。', line_charge: '横移避开冲锋，引它撞墙后追击。',
+  cone_breath: '向近侧绕出扇面，后撤容易留在吐息内。', ring_barrage: '沿弹幕缺口穿过，保留一次闪避。',
+};
+const coreForge = {boss_core_bronze:'thunder_standard',boss_core_dragon:'dragon_prism',boss_core_frost:'moon_guard'};
+
+export function buildFullBestiaryEntries(game = null) {
+  const stats = game?.player ? getPlayerStats(game) : null;
+  const lootMult = stats?.ngMods?.active ? stats.ngMods.lootMult : 1;
   const list = [];
-  for (const [id, def] of Object.entries(ENEMY_TYPES || {})) {
-    if (!def || typeof def !== 'object') continue;
-    const lore = BESTIARY_LORE?.[id] || {};
-    const extra = EXTRA_BESTIARY_META[id] || {};
-    const isBoss = !!(def.isBoss || def.isColossalTitan || id.startsWith('boss_') || id.startsWith('titan_'));
-    const isTactical = !isBoss && !!(def.behavior || def.ranged);
-    const danger = lore.danger || extra.danger || (def.isColossalTitan ? 5 : isBoss ? 4 : isTactical ? 3 : 2);
-    const behaviorLabel = extra.behaviorLabel
-      || (def.behavior && BEHAVIOR_LABELS[def.behavior])
-      || (isBoss ? '首领二阶段狂暴 · 领域预警技' : def.ranged ? '远程灵弹压制' : '近身扑击围猎');
-
-    // 计算公开透明的掉落表（每一项包含 itemId、数量区间、精确公示爆率 %！）
-    const rawLoot = Array.isArray(def.loot) ? def.loot : [];
-    const dropTable = rawLoot.map(([itemId, qty], idx) => {
-      const itemDef = ITEMS[itemId];
-      const isCore = itemId.startsWith('boss_core') || itemId.startsWith('scroll_') || itemId === 'dragon_scale' || itemId === 'mech_core' || itemId === 'void_crystal';
-      const chancePct = isBoss
-        ? (isCore || itemId === 'credits' || itemId === 'spirit_stone' ? 100 : 85)
-        : (idx === 0 || itemId === 'credits' ? 100 : idx === 1 ? 70 : 45);
-      return {
-        itemId,
-        name: itemDef?.name || itemId,
-        qty: Math.max(1, Number(qty) || 1),
-        chancePct,
-        tier: chancePct === 100 ? '必掉' : chancePct >= 70 ? '常见' : '稀有',
-      };
-    });
-
+  for (const [id, def] of Object.entries({ ...ENEMY_TYPES, ...GUARDIAN_BOSS_TEMPLATES })) {
+    const lore = BESTIARY_LORE?.[id] || {}, extra = EXTRA_BESTIARY_META[id] || {};
+    const isBoss = Boolean(def.isBoss || def.isColossalTitan);
+    const isTactical = !isBoss && Boolean(def.behavior || def.ranged);
+    const table = victoryRewards({ ...def, typeId:id }, def, { lootMult });
+    const dropTable = previewVictoryRewards(table,stats?.blessingMods?.lootMult || 1)
+      .map(d=>({ ...d, name:ITEMS[d.itemId]?.name || d.itemId }));
+    const profile = encounterPattern(id);
+    const first = profile?.phase1Pool?.[0];
+    const technique = FIELD_TECHNIQUES[id];
+    const behaviorLabel = technique?.label || profile?.moves[first]?.label || extra.behaviorLabel
+      || BEHAVIOR_LABELS[def.behavior] || (def.ranged ? '远程压制' : '近身扑击');
+    const forgeId = dropTable.map(d=>coreForge[d.itemId]).find(Boolean);
+    const moves = profile ? [...new Set([...profile.phase1Pool,...profile.phase2Pool])]
+      .map(k=>profile.moves[k].label) : [];
     list.push({
-      id,
-      name: def.name || lore.name || id,
-      title: lore.title || extra.title || (def.isColossalTitan ? '太古巨神' : isBoss ? '镇界首领' : isTactical ? '战术精锐' : '荒野妖邪'),
-      category: isBoss ? 'boss' : isTactical ? 'tactical' : 'wild',
-      isBoss,
-      isTitan: !!def.isColossalTitan,
-      hp: def.hp || 100,
-      dmg: def.dmg || 15,
-      def: def.def || (isBoss ? 18 : 0),
-      speed: def.speed || 80,
-      cult: def.cult || 20,
-      danger,
-      habitat: lore.habitat || extra.habitat || def.biomeTag || '九州外域荒野',
-      behaviorLabel,
-      lore: lore.lore || extra.lore || '盘踞于灵脉险地的凶戾生灵，击败后可夺取其灵核与随身遗珍。',
-      weakness: lore.weakness || extra.weakness || '留意其抬手预警动作，结合高阶火器或破甲法宝拉扯击破。',
+      id, name:(def.name || lore.name || id).replace(/^【[^】]+】/,'').replace(/^太古山灵 · /,''),
+      category:isBoss ? 'boss' : isTactical ? 'tactical' : 'wild', isBoss, isTitan:Boolean(def.isColossalTitan),
+      hp:def.hp, dmg:def.dmg, speed:def.speed, dao:table.dao, guardian:Boolean(def.isGuardian),
+      danger:lore.danger || extra.danger || (def.isColossalTitan ? 5 : isBoss ? 4 : isTactical ? 3 : 2),
+      habitat:lore.habitat || extra.habitat || TERRITORIES[id] || def.biomeTag || '九州荒野',
+      behaviorLabel, moves, forgeId, cast:technique?.cast,
+      lore:lore.lore || extra.lore || '',
+      weakness:technique?.hint || BOSS_HINT[first] || lore.weakness || extra.weakness || '打断起手，拉开距离。',
       dropTable,
-      color: def.color || (isBoss ? '#f59e0b' : '#38bdf8'),
     });
   }
-  // 排序：普通妖魔 -> 战术精锐 -> 镇界 Boss -> 太古巨神
-  const catRank = { wild: 0, tactical: 1, boss: 2 };
-  list.sort((a, b) => (catRank[a.category] - catRank[b.category]) || (a.hp - b.hp));
-  return list;
+  const rank = {wild:0,tactical:1,boss:2};
+  return list.sort((a,b)=>rank[a.category]-rank[b.category] || a.hp-b.hp);
 }
 
 export function renderIllustratedBestiaryCodex(ui, bodyEl) {
-  const g = ui.game;
-  const entries = buildFullBestiaryEntries();
-  const killsMap = g.bestiaryKills || {};
-  const huntedKinds = entries.filter(e => (killsMap[e.id] || 0) > 0).length;
-  const totalKills = Object.values(killsMap).reduce((s, n) => s + (Number(n) || 0), 0);
-
-  if (!ui._bestiaryCat) ui._bestiaryCat = 'all';
-  const filtered = entries.filter(e => {
-    if (ui._bestiaryCat === 'boss') return e.category === 'boss';
-    if (ui._bestiaryCat === 'tactical') return e.category === 'tactical';
-    if (ui._bestiaryCat === 'wild') return e.category === 'wild';
-    return true;
-  });
-  if (!ui._selectedBestiaryId || !filtered.some(e => e.id === ui._selectedBestiaryId)) {
-    ui._selectedBestiaryId = (filtered[0] || entries[0])?.id;
-  }
-
+  const g = ui.game, kills = g.bestiaryKills || {};
+  const entries = buildFullBestiaryEntries(g);
+  const esc = v=>ui._esc(String(v));
+  const img = (id, alt='')=>{
+    const url = getPixelDataUrl(g,id);
+    return url ? `<img src="${url}" alt="${esc(alt)}" draggable="false">` : '';
+  };
+  const categories = [['all','万妖录'],['wild','荒野'],['tactical','精锐'],['boss','首领']];
   const shell = document.createElement('div');
-  shell.className = 'v6-bestiary-shell';
-
-  // 顶部分类导航条（明确区分荒野妖魔、战术精锐、首领与巨神 Boss 图鉴！）
-  const header = document.createElement('div');
-  header.className = 'v6-bestiary-topbar';
-  const cats = [
-    ['all', `万妖总录 (${entries.length})`],
-    ['wild', `荒野妖邪 (${entries.filter(x => x.category === 'wild').length})`],
-    ['tactical', `战术精锐 (${entries.filter(x => x.category === 'tactical').length})`],
-    ['boss', `首领与巨神 Boss (${entries.filter(x => x.category === 'boss').length})`],
-  ];
-  header.innerHTML = `
-    <div class="v6-bestiary-tabs" id="v6BestiaryCatTabs"></div>
-    <div class="v6-bestiary-summary">
-      已讨伐解锁战绩 <b style="color:#facc15">${huntedKinds}/${entries.length}</b> 种 · 累计斩妖 <b style="color:#38f9d7">${totalKills}</b> · <span style="color:#86efac">全掉落爆率已公开公示</span>
+  shell.className='v6-bestiary-shell';
+  shell.innerHTML = `
+    <div class="v6-bestiary-topbar">
+      <div class="v6-bestiary-tabs" id="v6BestiaryCatTabs"></div>
+      <input type="search" class="hunt-query" maxlength="36" placeholder="查妖名、栖地或掉落" aria-label="搜索妖名、栖地或掉落物">
+      <span class="hunt-record">已破 ${entries.filter(e=>kills[e.id]>0).length} / ${entries.length}</span>
     </div>
-  `;
-  const tabHost = header.querySelector('#v6BestiaryCatTabs');
-  for (const [cid, clbl] of cats) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = `btn-sm ${ui._bestiaryCat === cid ? 'btn-primary btn-gold' : 'btn-secondary'}`;
-    b.textContent = clbl;
-    b.addEventListener('click', () => {
-      ui._bestiaryCat = cid;
-      g.audio?.play?.('click');
-      ui.renderModal();
-    });
-    tabHost.appendChild(b);
-  }
-  shell.appendChild(header);
-
-  // 主体双栏：左侧像素立绘肖像矩阵 + 右侧动态怪物舞台、四维属性条与战利品爆率公示表
-  const split = document.createElement('div');
-  split.className = 'v6-bestiary-split';
-
-  const grid = document.createElement('div');
-  grid.className = 'v6-bestiary-portrait-grid';
-
-  const dossier = document.createElement('div');
-  dossier.className = 'v6-bestiary-dossier';
-
-  const drawMonsterStageCanvas = (canvas, entry) => {
-    if (!canvas || !entry) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.imageSmoothingEnabled = false;
-    const w = canvas.width, h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    // 栖息地氛围渐变舞台 + 法阵底座
-    const grad = ctx.createRadialGradient(w * 0.5, h * 0.55, 10, w * 0.5, h * 0.55, 66);
-    grad.addColorStop(0, entry.isBoss ? 'rgba(245,158,11,0.32)' : 'rgba(56,189,248,0.24)');
-    grad.addColorStop(1, 'rgba(9,14,24,0.95)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    // 地面投影阵环
-    ctx.strokeStyle = entry.isBoss ? 'rgba(250,204,21,0.55)' : 'rgba(56,249,215,0.38)';
-    ctx.lineWidth = entry.isBoss ? 2 : 1.4;
-    ctx.beginPath();
-    ctx.ellipse(w * 0.5, h * 0.78, entry.isBoss ? 44 : 34, 11, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath();
-    ctx.ellipse(w * 0.5, h * 0.78, 26, 7, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    const spr = g.sprites?.units?.[entry.id] || g.sprites?.enemies?.[entry.id];
-    if (spr) {
-      const scale = entry.isTitan ? 2.3 : entry.isBoss ? 2.15 : 2.1;
-      const dw = Math.min(w - 14, Math.round((spr.width || 32) * scale));
-      const dh = Math.min(h - 18, Math.round((spr.height || 32) * scale));
-      ctx.drawImage(spr, Math.round((w - dw) * 0.5), Math.round(h * 0.78 - dh + 4), dw, dh);
+    <div class="v6-bestiary-split">
+      <div class="v6-bestiary-portrait-grid"></div>
+      <div class="v6-bestiary-dossier"></div>
+    </div>`;
+  const grid=shell.querySelector('.v6-bestiary-portrait-grid');
+  const dossier=shell.querySelector('.v6-bestiary-dossier');
+  const search=shell.querySelector('.hunt-query');
+  const bar=shell.querySelector('#v6BestiaryCatTabs');
+  const fields = e=>[e.name,e.habitat,e.behaviorLabel,...e.dropTable.map(d=>d.name)].join(' ');
+  const show = e=>{
+    ui._selectedBestiaryId=e.id;
+    for (const btn of grid.querySelectorAll('button')) {
+      const selected = btn.dataset.beast===e.id;
+      btn.classList.toggle('selected',selected);
+      btn.setAttribute('aria-pressed',String(selected));
     }
-  };
-
-  const renderDossier = (entryId) => {
-    const e = entries.find(x => x.id === entryId) || filtered[0] || entries[0];
-    if (!e) return;
-    const kills = Math.max(0, Math.floor(killsMap[e.id] || 0));
-    const stars = '◆'.repeat(Math.max(1, Math.min(5, e.danger))) + '◇'.repeat(Math.max(0, 5 - e.danger));
-    const hpPct = Math.min(100, Math.round((Math.log10(Math.max(10, e.hp)) / Math.log10(14000)) * 100));
-    const atkPct = Math.min(100, Math.round((e.dmg / 90) * 100));
-    const defPct = Math.min(100, Math.round(((e.def || 0) / 28) * 100));
-    const spdPct = Math.min(100, Math.round((e.speed / 135) * 100));
-
-    const dropsHtml = e.dropTable.length > 0 ? e.dropTable.map(d => {
-      const icoUrl = getPixelDataUrl(g, d.itemId);
-      const barCol = d.chancePct === 100 ? '#facc15' : d.chancePct >= 70 ? '#38f9d7' : '#c084fc';
-      return `
-        <div class="v6-drop-row">
-          <div class="v6-drop-ico">
-            ${icoUrl ? `<img src="${icoUrl}" alt="" draggable="false" />` : '<span>宝</span>'}
-          </div>
-          <div class="v6-drop-info">
-            <div class="v6-drop-name-line">
-              <b>${ui._esc(d.name)}</b>
-              <span class="v6-drop-qty">×${d.qty}</span>
-              <span class="v6-drop-pct" style="color:${barCol}">${d.chancePct}% · ${d.tier}</span>
-            </div>
-            <div class="v6-drop-prob-track">
-              <div class="v6-drop-prob-fill" style="width:${d.chancePct}%;background:${barCol}"></div>
-            </div>
-          </div>
-        </div>
-      `;
-    }).join('') : '<div class="cz-muted">暂无记录掉落物</div>';
-
-    dossier.innerHTML = `
-      <div class="v6-dossier-hero">
-        <canvas id="v6BestiaryStageCanvas" width="128" height="128" class="v6-dossier-canvas ${e.isBoss ? 'boss' : ''}"></canvas>
-        <div class="v6-dossier-head-meta">
-          <div class="v6-dossier-title-row">
-            <span class="v6-cat-chip ${e.category}">${e.isTitan ? '太古巨神' : e.isBoss ? '首领 Boss' : e.category === 'tactical' ? '战术精锐' : '荒野妖邪'}</span>
-            <b>${ui._esc(e.name)}</b>
-          </div>
-          <div class="v6-dossier-sub-row">
-            <span style="color:#facc15;letter-spacing:1px;">威胁 ${stars}</span>
-            <span>讨伐战绩：<b>${kills}</b> 次</span>
-            <span>道行修为：<b style="color:#c084fc">+${e.cult}</b></span>
-          </div>
-          <div class="v6-habitat-pill">出没疆域：${ui._esc(e.habitat)}</div>
-          <div class="v6-skill-badge-box">
-            <span>招牌机制：<b>${ui._esc(e.behaviorLabel)}</b></span>
-          </div>
+    const type = e.isTitan ? '太古巨神' : e.guardian ? '守境山灵' : e.isBoss ? '镇界首领' : e.category==='wild' ? '荒野妖邪' : '战术精锐';
+    const meter = (k,v,max,col)=>`<div class="hunt-stat"><span>${k}</span><b>${v}</b><i style="--fill:${Math.min(100,Math.round(Math.sqrt(v/max)*100))}%;--ink:${col}"></i></div>`;
+    const item = d=>`<span class="v6-drop-row${d.chancePct<100?' draw':''}" title="${esc(d.name)} · ${d.chancePct}%">
+      ${img(d.itemId)}<span>${esc(d.name)}</span><strong>×${d.qty}</strong>
+      <small>${d.chancePct<100 ? d.chancePct+'%' : d.tier}</small></span>`;
+    const fixed=e.dropTable.filter(d=>d.chancePct===100);
+    const draw=e.dropTable.filter(d=>d.chancePct<100);
+    const weapon = EQUIPMENT.weapons[e.forgeId];
+    dossier.innerHTML=`
+      <div class="hunt-header ${e.isBoss?'boss':''}">
+        <div class="hunt-illustration">${img(e.id,e.name)}${img(e.id+'_1')}</div>
+        <div class="hunt-caption">
+          <small>${type} · 讨伐 ${Number(kills[e.id])||0} 次</small>
+          <b>${esc(e.name)}</b>
+          <span>${esc(e.habitat)}</span>
+          <span class="hunt-danger" aria-label="威胁 ${e.danger} 级">${'◆'.repeat(Math.min(5,e.danger))}${'◇'.repeat(Math.max(0,5-e.danger))}</span>
         </div>
       </div>
-
-      <div class="v6-stat-bars-grid">
-        <div class="v6-stat-bar-item">
-          <div class="v6-stat-lbl"><span>气血上限 HP</span><b>${e.hp}</b></div>
-          <div class="v6-stat-track"><div style="width:${hpPct}%;background:#ef4444"></div></div>
-        </div>
-        <div class="v6-stat-bar-item">
-          <div class="v6-stat-lbl"><span>凶煞攻击 ATK</span><b>${e.dmg}</b></div>
-          <div class="v6-stat-track"><div style="width:${atkPct}%;background:#f97316"></div></div>
-        </div>
-        <div class="v6-stat-bar-item">
-          <div class="v6-stat-lbl"><span>鳞甲减伤 DEF</span><b>${e.def}</b></div>
-          <div class="v6-stat-track"><div style="width:${Math.max(6, defPct)}%;background:#94a3b8"></div></div>
-        </div>
-        <div class="v6-stat-bar-item">
-          <div class="v6-stat-lbl"><span>机动移速 SPD</span><b>${e.speed}</b></div>
-          <div class="v6-stat-track"><div style="width:${spdPct}%;background:#38bdf8"></div></div>
-        </div>
+      <div class="hunt-stats" title="图鉴基础数值，实战受难度与区域影响">
+        ${meter('气血',e.hp,e.isBoss?14000:350,'#ed8471')}
+        ${meter('攻击',e.dmg,100,'#ffc75d')}
+        ${meter('速度',e.speed,160,'#6cdbc4')}
       </div>
-
-      <div class="v6-counterplay-card">
-        <div style="color:#fde68a;font-weight:700;margin-bottom:3px;">破敌要诀 · 生态志异</div>
-        <div style="color:#cbd5e1;font-size:11.5px;line-height:1.45;">${ui._esc(e.weakness)}</div>
-        <div style="color:#94a3b8;font-size:11px;margin-top:4px;">${ui._esc(e.lore)}</div>
+      <div class="hunt-hint"><b>${esc(e.behaviorLabel)}${e.cast ? ' · '+e.cast+' 秒' : ''}</b> ${esc(e.weakness)}
+        ${e.moves.length ? `<div>招式 · ${e.moves.map(esc).join(' / ')}</div>` : ''}
+        ${e.lore ? `<details><summary>异闻</summary>${esc(e.lore)}</details>` : ''}
       </div>
-
-      <div class="v6-loot-section">
-        <div class="v6-loot-head">
-          <b>战利品与掉落概率公示 (${e.dropTable.length} 项)</b>
-          <small>击杀掉落实体物资至地面，可拾取入囊或归仓</small>
-        </div>
-        <div class="v6-drops-list">${dropsHtml}</div>
-      </div>
-    `;
-    drawMonsterStageCanvas(dossier.querySelector('#v6BestiaryStageCanvas'), e);
-  };
-
-  const cardEls = new Map();
-  for (const e of filtered) {
-    const kills = Math.max(0, Math.floor(killsMap[e.id] || 0));
-    const sprUrl = getPixelDataUrl(g, e.id) || g.sprites?.getUnitDataUrl?.(e.id) || '';
-    const card = document.createElement('div');
-    card.className = `v6-monster-tile ${e.isBoss ? 'boss' : ''} ${ui._selectedBestiaryId === e.id ? 'selected' : ''}`;
-    card.dataset.enemyId = e.id;
-    const miniDrops = e.dropTable.slice(0, 3).map(d => {
-      const u = getPixelDataUrl(g, d.itemId);
-      return u ? `<img src="${u}" title="${ui._esc(d.name)} ×${d.qty} (${d.chancePct}%)" alt="" draggable="false" />` : '';
-    }).join('');
-    card.innerHTML = `
-      <div class="v6-monster-tile-top">
-        <span class="v6-monster-danger">${'◆'.repeat(Math.min(5, e.danger))}</span>
-        <span class="v6-monster-kills ${kills > 0 ? 'hunted' : ''}">${kills > 0 ? `斩 ${kills}` : '公示'}</span>
-      </div>
-      <div class="v6-monster-portrait-frame">
-        ${sprUrl ? `<img src="${sprUrl}" alt="" draggable="false" />` : ''}
-      </div>
-      <div class="v6-monster-tile-name">${ui._esc(e.name.replace(/^【[^】]+】/, ''))}</div>
-      <div class="v6-monster-mini-drops">${miniDrops}</div>
-    `;
-    card.addEventListener('click', () => {
-      ui._selectedBestiaryId = e.id;
-      for (const [id, el] of cardEls.entries()) el.classList.toggle('selected', id === e.id);
-      renderDossier(e.id);
+      <div class="hunt-reward-heading"><b>固定掉落 · 100%</b>${e.dao ? '<span>道果点 +1</span>' : ''}</div>
+      <div class="v6-drops-list">${fixed.map(item).join('')}</div>
+      ${draw.length ? `<div class="hunt-reward-heading"><b>额外卷轴 · 随机一卷</b></div>
+        <div class="v6-drops-list">${draw.map(item).join('')}</div>` : ''}
+      ${weapon ? `<button type="button" class="hunt-forge">${img(weapon.id)}<span>灵核可铸 · <b>${esc(weapon.name)}</b></span><strong>查看配方</strong></button>` : ''}
+      <div class="hunt-fineprint">${e.guardian ? '首斩山灵时，标有入库的材料直接收取，卷轴与沧海灵珠落地。' : '数量含当前战利品加成，额外悬赏与试炼另计。'}</div>`;
+    dossier.scrollTop=0;
+    dossier.querySelector('.hunt-forge')?.addEventListener('click',()=>{
+      ui._selectedWeaponId=weapon.id;
+      ui._armoryView='all';
+      ui.openModal('craft','weapons');
     });
-    cardEls.set(e.id, card);
-    grid.appendChild(card);
+  };
+  const redraw=()=>{
+    const term=search.value.trim().toLowerCase();
+    const list=entries.filter(e=>(ui._bestiaryCat==='all'||e.category===ui._bestiaryCat)&&fields(e).toLowerCase().includes(term));
+    grid.replaceChildren();
+    for (const btn of bar.children) {
+      const active=btn.dataset.tab===ui._bestiaryCat;
+      btn.classList.toggle('active',active);
+      btn.setAttribute('aria-pressed',String(active));
+    }
+    if (!list.length) {
+      grid.textContent='没有符合条件的妖物。';
+      dossier.textContent='试试其他分类，或输入材料名称。';
+      return;
+    }
+    const selected=list.find(e=>e.id===ui._selectedBestiaryId)||list[0];
+    for (const e of list) {
+      const card=document.createElement('button');
+      card.type='button';
+      card.className='v6-monster-tile '+e.category;
+      card.dataset.beast=e.id;
+      card.title=e.name+' · '+e.habitat;
+      card.innerHTML=`<span class="hunt-counter">${kills[e.id]>0 ? '斩 '+Number(kills[e.id]) : ''}</span>
+        <span class="hunt-portrait">${img(e.id)}</span><span class="v6-monster-tile-name">${esc(e.name)}</span>
+        <span class="v6-monster-mini-drops">${e.dropTable.slice(0,4).map(d=>img(d.itemId,d.name)).join('')}</span>`;
+      card.addEventListener('click',()=>show(e));
+      grid.appendChild(card);
+    }
+    show(selected);
+    const tile=grid.querySelector('.selected');
+    if (tile) grid.scrollTop=Math.max(0,tile.offsetTop-5);
+  };
+  for (const [id,label] of categories) {
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.dataset.tab=id;
+    btn.textContent=label+' '+entries.filter(e=>id==='all'||e.category===id).length;
+    btn.addEventListener('click',()=>{
+      ui._bestiaryCat=id;
+      search.value=ui._bestiaryQuery='';
+      redraw();
+    });
+    bar.appendChild(btn);
   }
-
-  split.append(grid, dossier);
-  shell.appendChild(split);
-  renderDossier(ui._selectedBestiaryId);
+  search.addEventListener('input',()=>{ui._bestiaryQuery=search.value; redraw();});
+  search.addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});
+  search.value=ui._bestiaryQuery || '';
+  ui._bestiaryCat ||= 'all';
   bodyEl.appendChild(shell);
+  redraw();
 }

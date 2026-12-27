@@ -3912,7 +3912,8 @@ export function createSiegeWorld(settlement) {
   const setRock = (rx, ry) => {
     if (ry < 0 || ry >= H || rx < 0 || rx >= W) return;
     tiles[ry][rx].ground = 'mountain';
-    tiles[ry][rx].resource = { type: 'mountain_rock', hp: 160, maxHp: 160 };
+    tiles[ry][rx].resource = null;
+    tiles[ry][rx].rock = { type: siegeTheme === 'undead' ? 'slate' : 'marble', hp: 160, maxHp: 160 };
   };
 
   let interiorZone = { minX: 22, maxX: 38, minY: 5, maxY: 24 };
@@ -4080,7 +4081,69 @@ export function createSiegeWorld(settlement) {
     setTurret(30, 11, 'tesla_turret'); setTurret(30, 18, 'tesla_turret');
   }
 
-  // 所有要塞统一配备：2 座敌方兵营 + 3 口可战后亲手开启搜刮的【要塞秘藏金箱】 + 中央【镇域主旗台】坐标！
+  // 在各城入口留出辨识度足够的轮廓和可利用的掩体。城内货路与主旗台始终可达。
+  if (strongholdArchetype === 'harbor_bastion') {
+    // 两条潮沟夹出仓栈和码头，北闸引入东岸，西南盐商栈道接应。
+    for (let y = 0; y < H; y++) for (let x = 0; x < 13; x++) {
+      const pier = x >= 7 && x <= 9 && y >= 17 && y <= 22;
+      if (pier || (x >= 5 && (y === 10 || y === 19))) tiles[y][x].ground = 'stone_floor';
+      else if (y <= 3 + Math.floor(x / 4) || y >= 26 - Math.floor(x / 3) || (x >= 8 && y >= 13 && y <= 15)) {
+        tiles[y][x].ground = 'water';
+      }
+    }
+    for (const x of [22, 29]) for (let y = 11; y <= 16; y++) {
+      if (y !== 14 && !tiles[y][x].building) tiles[y][x].ground = 'water';
+    }
+    tiles[14][34].ground = 'stone_floor';
+  } else if (strongholdArchetype === 'canyon_keep') {
+    for (let x = 1; x <= 12; x++) {
+      const top = 3 + Math.floor(x / 5);
+      for (let y = 0; y < top; y++) { setRock(x, y); setRock(x, H - 1 - y); }
+    }
+    for (let y = 8; y <= 21; y++) {
+      const r = Math.min(y - 8, 21 - y);
+      for (let x = 8 - Math.min(2, r); x <= 8; x++) tiles[y][x].ground = 'stone_floor';
+    }
+  } else if (strongholdArchetype === 'arcane_pylon_spire') {
+    // 三支导轨连着塔基，切开的水角要保留可走的内桥。
+    for (let x = 19; x <= 24; x++) for (const y of [11,12,13,16,17,18]) {
+      tiles[y][x].ground = 'stone_floor';
+    }
+    for (let i = 0; i <= 8; i++) for (const y of [14 - i, 14 + i]) {
+      const x = 11 + Math.floor(i / 8);
+      tiles[y][x].ground = 'stone_floor';
+      if (i >= 2 && i <= 5) {
+        tiles[y][x - 2].ground = 'water';
+        tiles[y][x + 2].ground = 'water';
+      }
+    }
+  } else if (strongholdArchetype === 'desert_citadel') {
+    for (let y = 4; y <= 25; y++) {
+      for (const x of [9, 10]) tiles[y][x].ground = 'siege_stone';
+      if (y < 8 || y > 21) for (const x of [5, 6, 7, 12, 13]) tiles[y][x].ground = 'lava_moat';
+    }
+    // 热沟贯穿双层门之间的杀伤院，泄压成功后可走中线。
+    for (let y = 11; y <= 18; y++) for (let x = 19; x <= 21; x++) tiles[y][x].ground = 'lava_moat';
+  } else if (strongholdArchetype === 'catacomb_lair') {
+    for (let y = 0; y < H; y++) {
+      const dy = Math.min(y, H - 1 - y);
+      if (dy <= 3 || (dy >= 9 && dy <= 11)) for (let x = 8; x < 13; x++) setRock(x, y);
+    }
+    for (const x of [26, 32]) for (let y = 10; y <= 19; y++) {
+      if (y < 13 || y > 16) setRock(x, y);
+    }
+  } else if (strongholdArchetype === 'orbital_deck' && !isSpaceSiege) {
+    // 断开的弧形廊桥围绕三座独立泊位，星轨启动后接通横向渡桥。
+    for (let y = 6; y <= 23; y++) for (let x = 2; x <= 15; x++) {
+      const distance = Math.abs(y - 14.5);
+      if ((distance >= 4 && x < 7) || (distance >= 2 && distance <= 5 && x > 8)) tiles[y][x].ground = 'void_space';
+    }
+    for (const cy of [10, 19]) for (let x = 24; x <= 34; x++) {
+      if (x !== 29 && x !== 30) tiles[cy][x].ground = 'void_space';
+    }
+  }
+
+  // 共同的兵营、三座战后金库与主旗台。
   const fastUndead = siegeTheme === 'undead';
   tiles[7][27].resource = null;
   tiles[7][27].building = { id: 'enemy_barracks', dir: 3, hp: barrackHp, maxHp: barrackHp, hostile: true, spawnCd: fastUndead ? 7 : 12, fastUndead, siegeTheme };
