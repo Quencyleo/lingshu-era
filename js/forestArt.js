@@ -170,7 +170,7 @@ function cluster(s,x,y,w,h,p,rnd,part,shade,flowers=false) {
     s.disc(bx,by+1,3,2,p[5],part,organic);
     s.rect(bx-2,by-1,5,2,p[1],part,organic);
     s.rect(bx-1,by-2,2,5,p[0],part,organic);
-    s.px(bx,by,lit?ice[0]:gold.hi,part,lit?MAT.SPARKLE|MAT.EMISSIVE:MAT.SPARKLE);
+    s.px(bx,by,lit?ice[0]:gold.hi,part,MAT.SPARKLE);
   }
 }
 function hardwood(p,old=false,v=0) {
@@ -421,6 +421,15 @@ export function registerForestArt(bank) {
   a.oak=hardwood(oak);
   a.blossom_tree=hardwood(blossom,false,2);
   a.spirit_tree=hardwood(spirit,true,2);
+  // 花瓣保留日间高光。林间萤火共用一张小掩码，不为整幅树冠分配夜光层。
+  a.spirit_mote=art(16,16,s=>{
+    const glow=MAT.EMISSIVE|MAT.SPARKLE;
+    s.disc(7,8,4,4,spirit[5],1,MAT.SPARKLE);
+    s.disc(7,7,3,3,spirit[2],1,MAT.SPARKLE);
+    s.rect(5,6,4,4,spirit[1],1,glow);
+    s.rect(6,5,2,6,ice[0],1,glow);
+    s.rect(4,7,6,2,ice[0],1,glow);
+  });
   a.woodland_maple=hardwood(red,false,1);
   a.woodland_oak=hardwood(ochre);
   a.woodland_grand=hardwood(oak,true);

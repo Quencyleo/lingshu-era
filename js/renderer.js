@@ -4626,6 +4626,16 @@ export class PixelRenderer {
 
     if (FELLABLE_TREE_TYPES.has(rType)) {
       const props=this.sprites.props;
+      if (rType==='spirit_tree' && props.spirit_mote && this._frameDarkness>.03) {
+        // 萤火独立于树干晃动。低特效模式只留树心一盏。
+        const mote=props.spirit_mote;
+        for (let j=0;j<(lowFx?1:3);j++) {
+          const phase=elapsed*1.3+tx*3.1+ty*1.7+j*2.1;
+          const x=dx+w*(j===0 ? .49 : j===1 ? .25 : .74)-mote.drawW/2+Math.round(3*Math.cos(phase));
+          const y=dy+h*(j===0 ? .24 : j===1 ? .42 : .5)-mote.drawH/2+Math.round(3*Math.sin(phase));
+          this._enqueueEmissive?.(mote,x,y,mote.drawW,mote.drawH,canopyAlpha*(.76+.23*Math.sin(phase)));
+        }
+      }
       if (rSpr._emissiveCanvas && !shaking && Math.abs(physSway)<.004)
         this._enqueueEmissive?.(rSpr,dx,dy,w,h,canopyAlpha);
       if (res.hp<res.maxHp) {

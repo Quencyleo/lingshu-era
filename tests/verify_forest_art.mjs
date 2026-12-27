@@ -19,7 +19,7 @@ for(const name of ids) {
   const audit=lintRgbaAsset(pixels,s.width,s.height,{id:'props:'+name,...s._meta});
   assert.deepEqual(audit.issues,[],name);
   unique.add(Buffer.from(pixels).toString('base64'));
-  assert.equal(!!s._emissiveCanvas,name==='spirit_tree',name);
+  assert.equal(!!s._emissiveCanvas,false,name);
 }
 assert.equal(ids.length,unique.size);
 for(const kind of FELLABLE_TREE_TYPES) {
@@ -62,6 +62,25 @@ const render=()=>{
  images.length=0;
  renderer._renderLootDrops(ctx,g,0,effects);
 };
+{
+ const lights=[];
+ renderer._enqueueEmissive=(...args)=>lights.push(args);
+ const item={tile:t,res:{type:'spirit_tree',hp:110,maxHp:110},rType:'spirit_tree',rSpr:art.spirit_tree,tx:2,ty:5,px:64,py:160};
+ assert(art.spirit_mote._emissiveCanvas);
+ assert.equal(art.spirit_mote._emissiveCanvas.width,16);
+ for (const [dark,low,n] of [[0,false,0],[.6,false,3],[.6,true,1]]) {
+   lights.length=0;
+   renderer._frameDarkness=dark;
+   renderer._drawTallProp(ctx,g,item,1,low);
+   assert.equal(lights.length,n);
+   for (const [s,x,y,w,h,a] of lights) {
+     assert.equal(s,art.spirit_mote);
+     assert.equal(w,8);
+     assert.equal(h,8);
+     assert(x>38 && x<116 && y>105 && y<180 && a>0 && a<=1);
+   }
+ }
+}
 const [log]=spawnLootBurst(g,90,80,[['wood',1]],{fromHarvest:true,skipBlessingDouble:true});
 Object.assign(log,{timber:1,z:0,age:.4});
 render();
