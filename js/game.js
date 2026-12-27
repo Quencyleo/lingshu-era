@@ -7,7 +7,7 @@ import { nearbyTrial, operateTrial } from './cavernTrials.js';
 import {
   TILE_SIZE, DEFAULT_CAMERA_ZOOM, ITEMS, CROPS, BUILDINGS, EQUIPMENT, WEATHERS, REALMS,
   INITIAL_SETTLEMENTS, BEAST_SPECIES, TUTORIAL_CHAPTERS,
-  ARTISAN_MACHINE_RULES, GEODE_LOOT_TABLES, PASTORAL_DISH_BUFFS
+  GEODE_LOOT_TABLES, PASTORAL_DISH_BUFFS
 } from './config.js';
 import * as Config from './config.js';
 import { PixelSpriteBank } from './sprites.js';
@@ -60,6 +60,7 @@ import * as RealmPowers from './realmPowers.js';
 import * as EnemyAI from './enemyAI.js';
 import * as Farming from './farming.js';
 import * as ArtisanMachines from './artisanMachines.js';
+import * as OrchardPanel from './orchardPanel.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as ColonyZones from './colonyZones.js';
 import * as SandboxFusion from './sandboxFusion.js';
@@ -2049,6 +2050,7 @@ export class LingShuGame {
     this.nightWatch = this._watchSignal = null;
     this.frontierSites = [];
     this.weaponTempering = {};
+    this.duelTrials = {};
     this.astrolabeCompassTarget = null;
     if (this.ui) this.ui._astrolabeSelection = null;
     CoreOverhaul.ensureCoreOverhaulState(this);
@@ -3420,107 +3422,8 @@ export class LingShuGame {
     this.ui?.openModal?.('shipping_bin', null, { bypassLock: true });
   }
 
-  interactArtisanMachine(tile, tx, ty) {
-    if (this.activeLayer !== 'surface' || !tile?.building || tile.building.blueprint || tile.building.hostile) {
-      return { ok: false, reason: 'invalid_machine' };
-    }
-    const b = tile.building;
-    if (!ArtisanMachines.isArtisanBuilding(b.id)) {
-      return { ok: false, reason: 'invalid_machine' };
-    }
-    const world = this.worlds?.surface;
-    const targetTx = Number.isInteger(tx) ? tx : tile.x;
-    const targetTy = Number.isInteger(ty) ? ty : tile.y;
-    const bName = BUILDINGS[b.id]?.name || b.id;
-    const wx = targetTx * TILE_SIZE + 16;
-    const wy = targetTy * TILE_SIZE + 16;
-
-    const isCoopGuest = Boolean(this.multiplayer?.connected && !this.multiplayer.isHost);
-
-    // 1) 成品已就绪：直接一键收取
-    if (b.artisan?.ready) {
-      const handleCollectRes = (res) => {
-        if (res?.ok) {
-          const outName = ITEMS[res.itemId]?.name || res.itemId;
-          const qualPrefix = res.quality === 'gold' ? '金星·' : (res.quality === 'silver' ? '银星·' : '');
-          if (this.stats && typeof this.stats === 'object') {
-            (this.stats.pastoralDiscovered ??= {})[res.itemId] = true;
-          }
-          this.audio?.play?.('harvest');
-          this.triggerPlayerAction?.('plant', wx, wy);
-          this.spawnParticles?.(wx, wy - 6, res.quality === 'gold' ? '#fde047' : '#38f9d7', 10, { gravity: 170, vyBias: -85, size: 2 });
-          this.spawnFloat?.(wx, wy - 16, `+${res.count} ${qualPrefix}${outName}`, res.quality === 'gold' ? '#fde047' : '#38f9d7');
-          this.toast?.(`已收取【${bName}】产出的【${qualPrefix}${outName}】×${res.count}`, 'good');
-          if (!isCoopGuest && world) this.notifyTileMutation?.(targetTx, targetTy, tile, { layer: 'surface' });
-          this.ui?.renderHotbar?.();
-          this.ui?.updateHud?.();
-          return { ok: true, action: 'collect', ...res };
-        }
-        this._toastToolHint(res?.reason === 'host_only' ? '联机模式仅房主可收取工坊成品' : `当前无法收取【${bName}】成品`);
-        return { ok: false, action: 'collect_failed', reason: res?.reason };
-      };
-      if (isCoopGuest) {
-        const rpcRes = NetAuthority.dispatchCommand(this, 'artisan:collect', { tx: targetTx, ty: targetTy }, { onAck: handleCollectRes });
-        if (!rpcRes?.ok) return handleCollectRes(rpcRes);
-        return { ok: true, pending: true, action: 'collect_pending', reqId: rpcRes.reqId };
-      }
-      const res = ArtisanMachines.collectArtisanMachine(this, targetTx, targetTy);
-      return handleCollectRes(res);
-    }
-
-    // 2) 空闲工坊：若快捷栏手持有效原料，立即投料加工
-    const rule = ARTISAN_MACHINE_RULES?.[b.id];
-    const slot = this.getActiveSlot?.();
-    if (!b.artisan?.inputId && !b.artisan?.ready) {
-      if (!rule?.passive && slot?.type === 'item' && typeof slot.id === 'string' && slot.id) {
-        const inputId = slot.id;
-        const handleLoadRes = (res) => {
-          if (res?.ok) {
-            const inName = ITEMS[inputId]?.name || inputId;
-            const outName = ITEMS[res.outputId]?.name || res.outputId;
-            this.audio?.play?.('plant');
-            this.triggerPlayerAction?.('plant', wx, wy);
-            this.spawnParticles?.(wx, wy - 4, '#38f9d7', 8, { gravity: 160, vyBias: -65, size: 2 });
-            this.spawnFloat?.(wx, wy - 14, `投入${inName} -> ${outName}`, '#80e9de');
-            this.toast?.(`已向【${bName}】投入【${inName}】，正在加工【${outName}】（约 ${Math.ceil(res.duration)} 秒）`, 'good');
-            if (!isCoopGuest && world) this.notifyTileMutation?.(targetTx, targetTy, tile, { layer: 'surface' });
-            this.ui?.renderHotbar?.();
-            this.ui?.updateHud?.();
-            return { ok: true, action: 'load', ...res };
-          }
-          const st = ArtisanMachines.getArtisanMachineStatus(this, targetTx, targetTy);
-          if (res?.reason === 'host_only') {
-            this._toastToolHint('联机模式仅房主可操作工坊投料');
-          } else if (res?.reason === 'insufficient_stock') {
-            this._toastToolHint(`行囊中已无【${ITEMS[inputId]?.name || inputId}】可投入`);
-          } else {
-            this._toastToolHint(`【${bName}】暂不接收【${ITEMS[inputId]?.name || inputId}】，可投入：${st?.acceptedHint || '对应农牧原料'}`);
-          }
-          return { ok: false, action: 'load_rejected', reason: res?.reason, status: st };
-        };
-        if (isCoopGuest) {
-          const rpcRes = NetAuthority.dispatchCommand(this, 'artisan:load', { tx: targetTx, ty: targetTy, inputItemId: inputId }, { onAck: handleLoadRes });
-          if (!rpcRes?.ok) return handleLoadRes(rpcRes);
-          return { ok: true, pending: true, action: 'load_pending', reqId: rpcRes.reqId };
-        }
-        const res = ArtisanMachines.loadArtisanMachine(this, targetTx, targetTy, inputId);
-        return handleLoadRes(res);
-      }
-      const st = ArtisanMachines.getArtisanMachineStatus(this, targetTx, targetTy);
-      if (st?.state === 'working') {
-        this._toastToolHint(`【${bName}】正在产制【${st.outputName || '成品'}】（${Math.round((st.progress || 0) * 100)}%，剩余约 ${Math.ceil(st.remainingSec || 0)} 秒）`);
-      } else if (st?.state === 'dormant') {
-        this._toastToolHint(`【${bName}】当前休眠中：${st.acceptedHint || ''}`);
-      } else {
-        this._toastToolHint(`【${bName}】空闲待投料，手持以下原料左键点击即可投入：${st?.acceptedHint || '对应农牧原料'}`);
-      }
-      return { ok: false, action: 'status', status: st };
-    }
-
-    // 3) 加工中状态提示
-    const st = ArtisanMachines.getArtisanMachineStatus(this, targetTx, targetTy);
-    this._toastToolHint(`【${bName}】正在加工【${st?.outputName || '成品'}】（${Math.round((st?.progress || 0) * 100)}%，剩余约 ${Math.ceil(st?.remainingSec || 0)} 秒）`);
-    return { ok: false, action: 'working', status: st };
+  interactArtisanMachine(tile, tx, ty, inspect = false) {
+    return OrchardPanel.interact(this,tile,tx,ty,inspect);
   }
 
   addToShippingBin(itemId, quantity = 1, quality = null) {
@@ -4145,7 +4048,7 @@ export class LingShuGame {
       }
       return regUse.ok;
     }
-    if (Object.hasOwn(Config.BOSS_SUMMON_SPECS, id)) {
+    if (Object.hasOwn(BossPatterns.BOSS_SUMMON_MAP, id)) {
       if (!Ranching.isRanchHost(this)) {
         this.toast('联机时请由房主使用召唤祭器。', 'warn');
         return false;
@@ -4289,54 +4192,6 @@ export class LingShuGame {
       return false;
     }
 
-    if (id === 'boss_talisman') {
-      if (this.multiplayer?.connected && !this.multiplayer.isHost) {
-        this.toast('[联机] 仅房主可祭出血煞召魔符召唤世界 Boss（已保留符箓）！', 'warn');
-        return false;
-      }
-      const world = this.getCurrentWorld?.();
-      let spawnPt = null;
-      if (world && typeof World.findReachableSpawn === 'function') {
-        const found = World.findReachableSpawn(world, {
-          origin: { x: p.x, y: p.y },
-          target: { x: p.x, y: p.y },
-          minDistance: 160,
-          maxDistance: 360,
-          clearanceRadius: 1,
-          avoidRock: true,
-        });
-        if (found && Number.isFinite(found.x) && Number.isFinite(found.y)) {
-          spawnPt = { x: found.x, y: found.y };
-        }
-      } else if (world) {
-        const fallbackDirs = [[7, 0], [-7, 0], [0, 7], [0, -7], [5, 5], [-5, 5], [5, -5], [-5, -5]];
-        const ptx = Math.floor(p.x / TILE_SIZE);
-        const pty = Math.floor(p.y / TILE_SIZE);
-        for (const [dx, dy] of fallbackDirs) {
-          const t = this._getTile(world, ptx + dx, pty + dy, false);
-          const blocked = !t || t.rock || t.resource?.isMountainRock || t.ground === 'water' || t.ground === 'lava_moat' || t.ground === 'poison_moat' || t.ground === 'void_space' || t.ground === 'ruin_wall' || t.building;
-          if (!blocked) {
-            spawnPt = { x: (ptx + dx) * TILE_SIZE + 16, y: (pty + dy) * TILE_SIZE + 16 };
-            break;
-          }
-        }
-      }
-      if (!spawnPt) {
-        this.toast('附近山岩阻隔或无可通行落点，无法召唤【青铜古煞王】！（已保留血煞召魔符）', 'warn');
-        return false;
-      }
-      this.inv[id] -= 1;
-      if (Math.floor(this.inv[id] || 0) <= 0) this.syncBackpack();
-      const en = createEnemy('boss_bronze', spawnPt.x, spawnPt.y);
-      en.aggro = true;
-      this.getCurrentEnemies().push(en);
-      this.audio.play('boss');
-      this.toast('血煞冲天！【Boss·青铜古煞王】已降临战场！', 'warn');
-      this.addLog('掌门祭出血煞召魔符，成功召唤上古Boss【青铜古煞王】！', 'warn');
-      return true;
-    }
-
-    // 服食当刻同步核销农货批次，防止同类补货后沿用旧凭证；联机客机直接核销自身私有行囊与账本！
     if (def.hunger) {
       if (this.multiplayer?.connected && !this.multiplayer.isHost) {
         if ((this.inv[id] || 0) < 1) {
@@ -5360,6 +5215,11 @@ export class LingShuGame {
         return;
       }
       if (anchorTile?.building && !anchorTile.building.hostile) {
+        const job=anchorTile.building.artisan;
+        if (job?.inputId || job?.ready) {
+          this.toast('设备还有一批原料或成品。请先停续单，取货后再拆。','warn');
+          return;
+        }
         const removedSnap = { ...anchorTile.building };
         Factory.salvageFactoryBuilding(this, anchorTile, world);
         const removedId = anchorTile.building.id;
@@ -6848,10 +6708,10 @@ export class LingShuGame {
             const st = ArtisanMachines.getArtisanMachineStatus(this, atx, aty);
             const bName = BUILDINGS[bId]?.name || bId;
             const artLbl = st?.state === 'ready'
-              ? `收取【${bName}】成品：${st.outputName || '工坊良品'}`
+              ? `${bName} · ${st.outputName || '工坊良品'} 可取`
               : st?.state === 'working'
                 ? `${bName} 加工中（${Math.round((st.progress || 0) * 100)}%）`
-                : `操作【${bName}】（手持原料投料）`;
+                : `${bName} · 手投与仓库排单`;
             act = {
               kind: 'artisan_machine',
               key: 'F',
@@ -7176,7 +7036,7 @@ export class LingShuGame {
       return;
     }
     if (primary.kind === 'artisan_machine') {
-      this.interactArtisanMachine(primary.target, primary.tx, primary.ty);
+      this.interactArtisanMachine(primary.target, primary.tx, primary.ty, true);
       return;
     }
     if (primary.kind === 'mine_shaft') {
@@ -7395,7 +7255,8 @@ export class LingShuGame {
         moraleTimer: num(e.moraleTimer, 0),
         phase: num(e.phase, 1), enraged: !!e.enraged,
         ...(e.summonedByItem ? { summonedByItem: e.summonedByItem } : {}),
-        ...(e.isBoss ? { staggerTimer: num(e.staggerTimer), phaseInvulnTimer: num(e.phaseInvulnTimer) } : {}),
+        ...(e.isColossalTitan ? { skillSeq:num(e.skillSeq), chargeCd:num(e.chargeCd,3.8) } : {}),
+      ...(e.isBoss ? { staggerTimer: num(e.staggerTimer), phaseInvulnTimer: num(e.phaseInvulnTimer) } : {}),
         scale: num(e.scale, 1),
         drops: e.drops, exp: e.exp, cult: e.cult,
         aiType: e.aiType, bossKey: e.bossKey,
@@ -7499,8 +7360,8 @@ export class LingShuGame {
           moraleTimer: num(e.moraleTimer, 0),
           phase: num(e.phase, 1),
           enraged: !!e.enraged,
-          ...(e.isBoss && Config.BOSS_SUMMON_SPECS[e.summonedByItem]?.bossId === cleanTypeId
-            ? { summonedByItem: e.summonedByItem, fromEvent: true, guaranteedCoreDrop: Config.BOSS_SUMMON_SPECS[e.summonedByItem].coreItemId } : {}),
+          ...(e.isBoss && BossPatterns.BOSS_SUMMON_MAP[e.summonedByItem]?.bossTypeId === cleanTypeId
+            ? { summonedByItem: e.summonedByItem, fromEvent: true, guaranteedCoreDrop: BossPatterns.BOSS_SUMMON_MAP[e.summonedByItem].coreId } : {}),
           ...(e.isBoss ? { staggerTimer: Math.max(0, Math.min(2.5, num(e.staggerTimer))),
             phaseInvulnTimer: Math.max(0, Math.min(0.65, num(e.phaseInvulnTimer))) } : {}),
           investigateTarget: cleanInvestigate,
@@ -7550,6 +7411,7 @@ export class LingShuGame {
           delete hydrated.bossPattern;
           BossPatterns.initBossPatternState(hydrated);
         }
+        LivingWorld.restoreColossalTitan(hydrated);
         return hydrated;
       });
   }
@@ -11488,18 +11350,13 @@ export class LingShuGame {
             try { RaidDirector.updateRaidDirector?.(this, subDt); } catch (_) {}
           }
           try { SandboxFusion.updateSandboxFusion?.(this, subDt); } catch (_) {}
-          const prevSimDay = this.day;
           if (!suppressGuestSpawns) {
+            // 农机、喷灌和晨钟取自 Farming.stepFarm 的同一固定步长时钟。
             updateWorldTimeAndEconomy(this, subDt);
           } else {
             // 客机平滑推进本地视觉昼夜时辰（权威日期/季节/血月/入侵由房主同步），严禁客机独立摇骰生成血月与敌袭
-            this.timeOfDay = ((Number(this.timeOfDay) || 8) + subDt * 0.25) % 24;
+            this.timeOfDay = ((Number.isFinite(this.timeOfDay) ? this.timeOfDay : 8) + subDt * 0.25) % 24;
           }
-          const isNewDawnDay = this.day !== prevSimDay;
-          try {
-            ArtisanMachines.updateArtisanMachines(this, subDt);
-            ArtisanMachines.updateSprinklersAndScarecrows(this, subDt, isNewDawnDay ? { forceDawn: true } : undefined);
-          } catch (_) {}
           if (
             _simStep + 1 < stepCount &&
             (this.hasBlockingModal || this.activeEvent || this.npcDialogueOpen || this.ui?.isRiftBlessingPickerOpen?.())

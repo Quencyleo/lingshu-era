@@ -1,3 +1,4 @@
+import { titanWarnings } from './titanTerritory.js';
 // 《灵枢纪元》多阶段生态 Boss 战与地面预警招式引擎
 // 纯净无循环依赖架构（仅依赖 config.js 与 world.js），100% 原创国风招式、0 外部游戏原名、0 系统 Emoji。
 // 支持 5 位世界与地宫 Boss 的双阶段招式轮转、4 类高辨识度可走位躲避预警（震地红圈/扇形吐息/猛冲破防/缝隙弹幕）、
@@ -7,6 +8,7 @@ import { TILE_SIZE, ENEMY_TYPES } from './config.js';
 import * as World from './world.js';
 import { registerBuff, applyEntityBuff, hasSimulationAuthority } from './coreRegistry.js';
 import { withinStrike } from './duel.js';
+import { invitationRank, INVITATIONS, nearTown } from './duelTrials.js';
 
 registerBuff('duel_frost', {
   name:'凝霜', category:'debuff', defaultDuration:2.4, maxStacks:1,
@@ -611,6 +613,65 @@ function _emitRingBarrageWave(game, boss, cfg, spec, baseAngle, isPhase2) {
   return emitted;
 }
 
+// 邀战每一拍都用标准地面预警。青铜逐击记落点，独眼锁定朝向，古龙保留中线。
+// 同一组共用一次出招计数；破招或转阶段清空 activeMove，未落地的追击随之取消。
+function startInvitation(game,boss,target,st,cfg,prior=null) {
+  const spec=INVITATIONS[boss.typeId], hard=boss.duelRank===2;
+  const initial=Math.atan2(target.y-boss.y,target.x-boss.x);
+  const seq=prior?.invitation || {base:initial,marks:[],step:0};
+  const i=seq.step++, bronze=boss.typeId==='boss_bronze', winter=boss.typeId==='boss_deerclops';
+  const steps=bronze?(hard?5:3):winter?(hard?3:2):(hard?4:3);
+  if (!prior) {
+    st.totalPatternsExecuted++;
+    st.invitationPhase=st.phase;
+    st.ordinaryLeft=st.phase===1?2:1;
+    game.spawnFloat?.(boss.x,boss.y-44,spec.move,cfg.color);
+    game.audio?.play?.('boss_telegraph');
+  }
+  let shape,kind,angle=seq.base,x=boss.x,y=boss.y,wind,dimensions;
+  if (bronze) {
+    shape='circle'; kind='slam_circle';
+    if (i<3) {
+      const range=Math.min(460,Math.hypot(target.x-boss.x,target.y-boss.y));
+      x+=Math.cos(initial)*range;
+      y+=Math.sin(initial)*range;
+      seq.marks.push({x,y});
+    } else ({x,y}=seq.marks[4-i]);
+    wind=i===0?.82:i<3?.62:.48;
+    dimensions={radius:i===2?76:60};
+  } else if (winter && i<2) {
+    shape='cone'; kind='cone_breath';
+    angle=i?seq.base+Math.PI:seq.base;
+    wind=i?.78:1.06;
+    dimensions={halfAngle:1.18,spread:2.36,range:260,radius:260};
+  } else if (winter) {
+    shape='circle'; kind='slam_circle'; wind=.62;
+    dimensions={radius:64};
+  } else {
+    shape='rail'; kind='mirror_rail';
+    angle=i===3?initial:seq.base+[0,-.37,.37][i];
+    wind=i===0?.83:i===3?.58:.51;
+    const length=448;
+    dimensions={length,width:i===3?74:56,x1:x,y1:y,x2:x+Math.cos(angle)*length,y2:y+Math.sin(angle)*length};
+  }
+  const timer=wind-(st.phase===2?.05:0);
+  const label=spec.move+' '+(i+1)+'/'+steps;
+  boss.facing=angle;
+  st.lastPattern=kind;
+  st.state='windup';
+  st.telegraph={
+    id:'bpat_'+_telegraphSeq++,kind,patternId:kind,shape,type:shape,x,y,angle,...dimensions,
+    timer,maxTimer:timer,element:cfg.element,color:cfg.color,label,bossId:boss.id,
+    bossName:boss.name||cfg.name,layer:boss.layer||game.activeLayer||'surface',
+    visualOnly:true,isWarningOnly:true,suppressDisplacement:true,managedByBossPatterns:true,
+  };
+  st.activeMove={
+    kind,x,y,angle,...dimensions,timer,maxTimer:timer,followUp:true,
+    spec:{label,dmgMult:i===steps-1?1.16:.89,status:winter?'frost':null},
+    invitation:seq,more:i+1<steps,
+  };
+}
+
 function _startPattern(game, boss, target, st, cfg, kind, link = null) {
   const isP2 = st.phase >= 2;
   const base = cfg.moves[kind] || cfg.moves.slam_circle;
@@ -974,6 +1035,15 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
         st.state = 'idle';
         st.cooldown = st.phase >= 2 ? cfg.phase2Cooldown : cfg.phase1Cooldown;
         event = 'cone_detonated';
+      } else if (mv.kind === 'mirror_rail') {
+        damageDealt+=hitArea(game,boss,target,hitZone,Math.round(boss.dmg*mv.spec.dmgMult),null,90,opts);
+        game.effects?.push?.({type:'lightning',x1:mv.x,y1:mv.y,x2:mv.x2,y2:mv.y2,life:.19,color:cfg.color});
+        game.spawnParticles?.(mv.x,mv.y,cfg.color,9);
+        game.audio?.play?.('magic');
+        st.activeMove=null;
+        st.state='idle';
+        st.cooldown=st.phase>=2 ? cfg.phase2Cooldown : cfg.phase1Cooldown;
+        event='mirror_beam';
       } else if (mv.kind === 'line_charge') {
         // 预警结束进入高速突进阶段（绝不在 windup 提前瞬移！）
         st.state = 'active';
@@ -996,7 +1066,10 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
         st.cooldown = st.phase >= 2 ? cfg.phase2Cooldown : cfg.phase1Cooldown;
         event = 'barrage_fired';
       }
-      if (st.state === 'idle' && followUp(game,boss,target,st,cfg,mv)) event = 'follow_up';
+      if (st.state==='idle' && mv.more && mv.invitation && target?.hp>0 && !target.downed) {
+        startInvitation(game,boss,target,st,cfg,mv);
+        event='invitation_next';
+      } else if (st.state === 'idle' && followUp(game,boss,target,st,cfg,mv)) event = 'follow_up';
     }
 
     return {
@@ -1099,6 +1172,15 @@ export function updateBossPattern(game, boss, target, dt = 0.016, opts = {}) {
   st.cooldown = Math.max(0, st.cooldown - safeDt);
   const distToTarget = Math.hypot((target.x || 0) - (boss.x || 0), (target.y || 0) - (boss.y || 0));
   if (st.cooldown <= 0 && (distToTarget <= 460 || opts.forcePattern)) {
+    if (!opts.forcePattern && invitationRank(boss)) {
+      const inReach=distToTarget<=(boss.typeId==='boss_deerclops'?260:448);
+      if (inReach && (st.invitationPhase!==st.phase || !st.ordinaryLeft)) {
+        startInvitation(game,boss,target,st,cfg);
+        return {handled:true,state:st.state,phase:st.phase,staggered:false,invulnerable:false,
+          damageDealt:0,event:'started_invitation',patternKind:st.activeMove.kind};
+      }
+      if (st.ordinaryLeft>0) st.ordinaryLeft--;
+    }
     const nextKind = _pickNextPattern(st, cfg, distToTarget, opts.forcePattern || null);
     _startPattern(game, boss, target, st, cfg, nextKind);
     return {
@@ -1146,6 +1228,9 @@ export function getActiveBossTelegraphs(game) {
         out.push({...part, progress:_clamp(1-part.timer/part.maxTimer,0,1)});
       }
     }
+    if (en.isColossalTitan && !(game.multiplayer?.connected && !game.multiplayer.isHost)) {
+      out.push(...titanWarnings(en));
+    }
     if (en._tell?.timer > 0 && !(en.stunTimer > 0) && en.aggro && Array.isArray(en._tell.parts)) {
       for (const part of en._tell.parts) {
         if (part.layer !== activeLayer) continue;
@@ -1186,31 +1271,17 @@ function _findBossSummonSpot(world, px, py, activeLayer) {
     ? Math.atan2(py - safeCtr.y, px - safeCtr.x)
     : 0;
 
-  for (let rad = 6; rad <= 11; rad++) {
-    for (let k = 0; k < 16; k++) {
-      const ang = baseAngle + (k / 16) * Math.PI * 2;
-      const tx = Math.round(ptx + Math.cos(ang) * rad);
-      const ty = Math.round(pty + Math.sin(ang) * rad);
-      if (!world) {
-        return { tx, ty, x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 };
-      }
-      if (!world.isInfinite && (tx < 1 || ty < 1 || tx >= (world.width || 0) - 1 || ty >= (world.height || 0) - 1)) {
-        continue;
-      }
-      if (activeLayer === 'surface' && World.isInSafeZone(world, tx, ty, true)) {
-        continue;
-      }
-      if (!World.isTileBlocked(world, tx, ty, false, true, true)) {
-        return { tx, ty, x: tx * TILE_SIZE + 16, y: ty * TILE_SIZE + 16 };
-      }
-    }
+  const target = { x: px + 7 * TILE_SIZE * Math.cos(baseAngle), y: py + 7 * TILE_SIZE * Math.sin(baseAngle) };
+  if (!world) return { ...target, tx: ptx + 7, ty: pty };
+  // 确认能从玩家身边走到落点，不能把首领关进岩层或刷进山门。
+  for (const clearanceRadius of [1, 0]) {
+    const spot = World.findReachableSpawn(world, {
+      unit: 'px', origin: { x: px, y: py }, target,
+      minTiles: 5, maxTiles: 11, clearanceRadius, isHostile: true, avoidRock: true,
+    });
+    if (spot && (activeLayer !== 'surface' || !World.isInSafeZone(world, spot.tx, spot.ty, true))) return spot;
   }
-  return {
-    tx: ptx + 6,
-    ty: pty,
-    x: (ptx + 6) * TILE_SIZE + 16,
-    y: pty * TILE_SIZE + 16,
-  };
+  return null;
 }
 
 function _createCanonicalBoss(bossTypeId, x, y, layer, spec) {
@@ -1268,6 +1339,7 @@ export function summonBossByItem(game, itemId, opts = {}) {
   if (!game || typeof game !== 'object') {
     return { ok: false, reason: 'no_game', consumed: false, boss: null };
   }
+  if (!hasSimulationAuthority(game)) return { ok: false, reason: 'host_only', consumed: false, boss: null };
   const spec = Object.prototype.hasOwnProperty.call(BOSS_SUMMON_MAP, itemId)
     ? BOSS_SUMMON_MAP[itemId]
     : null;
@@ -1314,6 +1386,16 @@ export function summonBossByItem(game, itemId, opts = {}) {
   }
 
   const spot = _findBossSummonSpot(world, Number(player.x), Number(player.y), activeLayer);
+  if (activeLayer==='surface' && (nearTown(world,player) || (spot && nearTown(world,spot,1)))) {
+    const message = '城镇附近不可召唤。请到镇外十二格或地脉矿洞，祭器已保留。';
+    if (!opts.silent) game.toast?.(message,'warn');
+    return {ok:false,reason:'near_town',message,consumed:false,boss:null};
+  }
+  if (!spot) {
+    const message = `附近没有可通行的落点。请移至开阔地，【${spec.itemName}】已保留。`;
+    if (!opts.silent) game.toast?.(message, 'warn');
+    return { ok: false, reason: 'no_space', message, consumed: false, boss: null };
+  }
 
   let consumed = false;
   try {

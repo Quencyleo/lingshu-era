@@ -46,9 +46,11 @@ import * as Ranching from './ranching.js';
 import { seedWildlife, wanderIntoChunk } from './wildlife.js';
 import * as BossPatterns from './bossPatterns.js';
 import * as Duel from './duel.js';
-import { isTempered } from './duelForge.js';
+import { titanIsFighting, terrainMoveActive } from './titanTerritory.js';
+import { isTempered, weaponSeal } from './duelForge.js';
+import { recordInvitationWin } from './duelTrials.js';
 import { victoryRewards, rollVictoryRewards } from './combatRewards.js';
-import { advanceGroundShot, guideFieldShot, onFieldHit, turnRing } from './fieldArms.js';
+import { advanceGroundShot, guideFieldShot, onFieldHit, turnRing, blockWithMoon } from './fieldArms.js';
 import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
@@ -1309,23 +1311,25 @@ export function ensureUniqueBosses(game) {
   if (!cw || !game.enemies) return false;
   if (!Array.isArray(game.enemies.cavern)) game.enemies.cavern = [];
 
+  // 早期档案可能把地表召唤误记为首斩。矿洞仍在场的守殿真身优先于旧标记。
+  const hasDragon = game.enemies.cavern.some(e => e && e.hp > 0 && e.typeId === 'boss_crystal_dragon' && !e.summonedByItem && !e.isRiftEnemy && !e.skipWorldBossFlags);
+  if (hasDragon) {
+    delete game.bossesDefeated.crystal_dragon;
+    delete game.bossesDefeated.boss_crystal_dragon;
+    return false;
+  }
   if (game.bossesDefeated.crystal_dragon || game.bossesDefeated.boss_crystal_dragon) {
     game.bossesDefeated.crystal_dragon = true;
     game.enemies.cavern = game.enemies.cavern.filter(e => e && (e.typeId !== 'boss_crystal_dragon' || e.summonedByItem));
     return false;
   }
 
-  const hasDragon = game.enemies.cavern.some(e => e && e.hp > 0 && e.typeId === 'boss_crystal_dragon');
-  if (!hasDragon) {
-    const spawn = cw.dragonSpawn || {
-      x: (cw.spawnX ?? 44) * TILE_SIZE + 16,
-      y: ((cw.spawnY ?? 44) - 20) * TILE_SIZE + 16,
-    };
-    const dragon = createEnemy('boss_crystal_dragon', spawn.x, spawn.y, 1.0);
-    game.enemies.cavern.push(dragon);
-    return true;
-  }
-  return false;
+  const spawn = cw.dragonSpawn || {
+    x: (cw.spawnX ?? 44) * TILE_SIZE + 16,
+    y: ((cw.spawnY ?? 44) - 20) * TILE_SIZE + 16,
+  };
+  game.enemies.cavern.push(createEnemy('boss_crystal_dragon', spawn.x, spawn.y, 1.0));
+  return true;
 }
 
 /** @param {number} x @param {number} y @param {string} [role] @param {string|null} [name] */
@@ -1557,6 +1561,7 @@ export function createEnemy(typeId, x, y, scale = 1.0, opts = null) {
     speed: def.speed,
     behavior: def.behavior || (typeId === 'qi_leech_priest' ? 'qi_leech' : typeId === 'shield_sentinel' ? 'shield_reflect' : null),
     isBoss: !!def.isBoss,
+    ...(def.isColossalTitan ? {isColossalTitan:true} : {}),
     isGuardian: !!(gDef || def.isGuardian),
     guardianId: gDef ? gDef.id : (def.isGuardian ? typeId : null),
     basinId: gDef?.basinId || def.basinId || null,
@@ -3935,6 +3940,7 @@ export function playerAttack(game, worldX, worldY) {
   const volleyStart = game.projectiles?.length || 0;
   let rigStrikeTriggered = false;
   if (w.pattern && executeArsenalWeaponAttack(game, w, stats, worldX, worldY, angle, {
+    seal: weaponSeal(game,w.id),
     targets: playerTargets(game),
     rollCrit,
     damageEnemy: (g,en,n,color,x,y,opts) => damageEnemy(g,en,n,color,x,y,{ ...opts, directStrike:true }),
@@ -8022,7 +8028,7 @@ export function showsBossBar(game, en) {
   if (en.isColossalTitan && game?.activeLayer === 'surface') {
     const p = game.player;
     if (!p) return false;
-    return Math.hypot(en.x - p.x, en.y - p.y) <= 22 * TILE_SIZE;
+    return titanIsFighting(en, p);
   }
   return !!(game?.activeLayer !== 'surface' || en.aggro || !isTerritorialBoss(en));
 }
@@ -8400,6 +8406,11 @@ export function updateCombatAndEnemies(game, dt) {
     }
 
     // v3.5.0 宗门安全区边界柔和折返：日常野怪接近安全区结界（<= 24.5 格）自动脱战并沿背离宗门核心方向柔和折返野区
+    // 地形招式启动、回巢或收招时，保留伤害和状态计时，禁止第二套攻击与移动。
+    if (isSurfaceSafeLayer && en.isColossalTitan && (!en.territoryAlert || terrainMoveActive(en))) {
+      en.vx = en.vy = en.kbVx = en.kbVy = 0;
+      continue;
+    }
     if (isSurfaceSafeLayer && en.isOffworldSentinel && guardProbeSite(game, en, dt, moveEntity)) continue;
     const wildGuarded = isSurfaceSafeLayer && isDailyWildEnemy(en, game);
     let distCorePx = Infinity;
@@ -8809,6 +8820,7 @@ export function updateCombatAndEnemies(game, dt) {
 
   // 3. 弹道碰撞更新（P1-18 / MT-05：严格 2D 网格 DDA 地形扫掠 + 连续线段-圆实体相交，消除高速穿敌与斜穿山岩漏检！）
   if (!Array.isArray(game.projectiles)) game.projectiles = [];
+  let moons;
   for (let i = game.projectiles.length - 1; i >= 0; i--) {
     const pr = game.projectiles[i];
     if (!pr || typeof pr !== 'object' || Array.isArray(pr) ||
@@ -9062,6 +9074,13 @@ export function updateCombatAndEnemies(game, dt) {
             bestFHit = bHit;
             bestIsPlayer = false;
           }
+        }
+      }
+      if (!pr.splash && !pr.reflected && !pr.isRemote) {
+        moons??=game.projectiles.filter(m=>m?.moonWard && m.from==='player' && !m.isRemote);
+        if (moons.length && blockWithMoon(game,moons,pr,segEndX,segEndY,bestFHit?.t??1,segmentCircleIntersect)) {
+          if (pr.from==='enemy') game.projectiles.splice(i,1);
+          continue;
         }
       }
       if (bestFriendly && bestFHit) {
@@ -9606,6 +9625,14 @@ export function damagePlayerFromBoss(game, source, dmg) {
   hitFriendlyTarget(game, game.player, { ...source, dmg }, getPlayerStats(game));
 }
 
+export function hitTitanTarget(game, attacker, dmg, grace) {
+  if (!(game.player?.hp > 0) || game.player.invuln > 0 || !hasSimulationAuthority(game)) return;
+  const hp = game.player.hp;
+  const stats = typeof game.hasPolicy === 'function' ? getPlayerStats(game) : {def: game.player.def || 0};
+  hitFriendlyTarget(game, game.player, {...attacker,dmg}, stats);
+  if (game.player.hp < hp) game.player.invuln = Math.max(game.player.invuln || 0, grace);
+}
+
 function hitFriendlyTarget(game, target, attacker, pStats, opts = null) {
   if (!target || target.hp <= 0) return;
   if (target !== game.player && game.activeLayer === 'surface' && !hasSimulationAuthority(game)
@@ -9840,7 +9867,9 @@ function finalizeEnemyDeath(game, enemy, fromPlayer = false, deathLayer=game.act
     }
   }
   // v3.2.3 #11：秘境 Boss / 带 skipWorldBossFlags 的临时怪绝不污染永久表世界/地下洞窟 game.bossesDefeated 标记！
-  if (enemy.isBoss && !enemy.isRiftEnemy && !enemy.skipWorldBossFlags) {
+  if (enemy.isBoss) recordInvitationWin(game,enemy,deathLayer);
+  if (enemy.isBoss && !enemy.isRiftEnemy && !enemy.isRiftBoss && !enemy.skipWorldBossFlags && !enemy.summonedByItem
+    && (enemy.typeId !== 'boss_crystal_dragon' || deathLayer === 'cavern')) {
     if (!game.bossesDefeated || typeof game.bossesDefeated !== 'object') game.bossesDefeated = {};
     if (enemy.typeId === 'boss_crystal_dragon') {
       game.bossesDefeated.crystal_dragon = true;

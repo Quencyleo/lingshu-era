@@ -4,7 +4,7 @@
 
 import * as Config from './config.js';
 import { accessibleUnits, spendPersonalGoods } from './coreOverhaul.js';
-import { TEMPERINGS, temperQuote, temperWeapon } from './duelForge.js';
+import { ALL_TEMPERINGS as TEMPERINGS, temperQuote, temperWeapon } from './duelForge.js';
 import { drawTechniqueLesson } from './armoryArt.js';
 import {
   ITEMS, BUILDINGS, EQUIPMENT, RECIPES, TECHS, ERAS, POLICIES, REALMS,
@@ -140,7 +140,8 @@ function temperPanel(ui,g,q) {
     ${icon?`<img src="${icon}" alt="" width="19" height="19" style="image-rendering:pixelated">`:''}
     <b style="color:${learned?'#7eefc7':'#ffd793'}">${learned?'已锻':'锻印'} · ${ui._esc(q.title)}</b>
     <span>${ui._esc(q.result)}</span>
-    ${learned?'':`<button class="armory-source temper-source" type="button">寻材 · ${ui._esc(source)}</button>`}
+    ${q.mastery?`<span style="color:${q.mastered?'#7eefc7':'#cba6f3'}">${q.mastered?'极诣已成':'极诣'} · ${ui._esc(q.mastery)}</span>`:''}
+    ${learned && (!q.mastery || q.mastered)?'':`<button class="armory-source temper-source" type="button">${q.mastery?'邀战':'寻材'} · ${ui._esc(source)}</button>`}
     ${prices}
   </div>`;
 }
@@ -174,7 +175,10 @@ function armoryFilter(ui, game, entries, shell, nodes, stage, selectedKey, rende
     }
     renderDock(selected);
     const node=nodes.get(selected);
-    if (node) stage.scrollTop=Math.max(0,node.offsetTop-stage.offsetTop-28);
+    if (node) {
+      stage.scrollTop=Math.max(0,node.offsetTop-stage.offsetTop-28);
+      stage.scrollLeft=Math.max(0,node.offsetLeft-stage.offsetLeft-(stage.clientWidth-node.clientWidth)/2);
+    }
   };
   for (const [key,label] of modes) {
     const btn=document.createElement('button');
@@ -1142,7 +1146,7 @@ export function renderGraphicalCraftForge(ui, bodyEl, tab) {
           </div>
           ${owned && temper && temper.reason!=='already_tempered' ?
             `<button type="button" class="btn-primary btn-sm" id="armoryTemperBtn" ${temper.reason?'disabled':''}>
-              ${temper.reason==='materials'?'锻印缺料':temper.reason==='tech_locked'?'需解锁科技':'锻印 · '+ui._esc(temper.title)}
+              ${temper.reason==='materials'?'锻印缺料':temper.reason==='tech_locked'?'需解锁科技':temper.reason==='trial_required'?'需胜真身':'锻印 · '+ui._esc(temper.title)}
             </button>`:''}
         </div>
       `;

@@ -79,6 +79,7 @@ import * as DwarfFortress from './dwarfFortress.js';
 import * as LivingWorld from './livingWorld.js';
 import * as ColonySim from './colonySim.js';
 import { renderKitchen } from './kitchenPanel.js';
+import { renderOrchard } from './orchardPanel.js';
 import { renderSectLives, sectLivesTab } from './sectLives.js';
 import * as CoreOverhaul from './coreOverhaul.js';
 import * as CharAppearance from './characterAppearance.js';
@@ -3858,6 +3859,9 @@ export class UIManager {
       else if (this.currentTab === 'vehicles') this._renderVehicleGarageBody(bodyEl);
       else if (this.currentTab === 'orbital') this._renderOrbitalShipyardBody(bodyEl);
       else this._renderColonyBody(bodyEl, this.currentTab);
+    } else if (name === 'orchard') {
+      titleEl.textContent = '农艺工坊';
+      renderOrchard(this,bodyEl);
     } else if (name === 'town_service') {
       titleEl.textContent = this._activeTownNpc?.townName || '聚落城邦服务';
       this._renderTownServiceBody(bodyEl);

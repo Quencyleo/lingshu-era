@@ -1715,6 +1715,7 @@ export class CoopRoom {
       sneaking: !!att.sneaking,
       dashing: !!att.dashing,
       downed: !!att.downed,
+      swordFlight: att.swordFlight === true && att.realm >= 4 && !att.downed,
       downedTimer: Number(safeNum(att.downedTimer, 0, 0, 60).toFixed(2)),
       comboCount: Math.max(0, Math.round(safeNum(att.comboCount, 0, 0, 9999))),
       gunnerVehicleId: att.gunnerVehicleId || null,
@@ -2123,6 +2124,7 @@ export class CoopRoom {
         sneaking: false,
         dashing: false,
         downed: false,
+        swordFlight: false,
         downedTimer: 0,
         comboCount: 0,
         gunnerVehicleId: null,
@@ -2264,6 +2266,7 @@ export class CoopRoom {
       att.sneaking = !!msg.sneaking;
       att.dashing = !!msg.dashing;
       att.downed = !!msg.downed;
+      att.swordFlight = msg.swordFlight === true && att.realm >= 4 && !att.downed;
       att.downedTimer = att.downed ? Number(safeNum(msg.downedTimer, att.downedTimer || 25, 0, 60).toFixed(2)) : 0;
       att.comboCount = Math.max(0, Math.round(safeNum(msg.comboCount, 0, 0, 9999)));
 
@@ -2341,6 +2344,7 @@ export class CoopRoom {
         sneaking: att.sneaking,
         dashing: att.dashing,
         downed: att.downed,
+        swordFlight: att.swordFlight,
         downedTimer: att.downedTimer,
         comboCount: att.comboCount,
         gunnerVehicleId: att.gunnerVehicleId,
@@ -2817,7 +2821,10 @@ export class CoopRoom {
     if (actionKind === 'player_downed') {
       att.downed = payload.downed;
       att.downedTimer = payload.downed ? payload.downedTimer : 0;
-      if (att.downed) att.anim = 'downed';
+      if (att.downed) {
+        att.anim = 'downed';
+        att.swordFlight = false;
+      }
       this._setAttachment(ws, att);
     } else if (actionKind === 'revive_complete') {
       if (!payload.rescuerName) payload.rescuerName = att.nickname;

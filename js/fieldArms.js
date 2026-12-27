@@ -111,7 +111,7 @@ export function executeFieldAttack(game, w, stats, tx, ty, angle, helpers) {
       const theta = angle + (Math.PI * 2 / 3) * i;
       game.projectiles.push({ ...base,
         x: p.x + w.range * Math.cos(theta), y: p.y + w.range * Math.sin(theta),
-        orbitAngle: theta, orbitRadius: w.range, vx: 0, vy: 0, life: 2,
+        orbitAngle: theta, orbitRadius: w.range, vx: 0, vy: 0, life: 2, moonWard:helpers.seal||0,
         ignoreShield: true, ignoreTerrain: true, pierce: 96, kind: 'sword',
       });
     }
@@ -128,10 +128,20 @@ export function executeFieldAttack(game, w, stats, tx, ty, angle, helpers) {
       game.projectiles.push({ ...base, x: p.x + cos * gap, y: p.y + sin * gap,
         zone: key, vx: 0, vy: 0, life: 0.28 + i * 0.25, splash: 58 });
     }
+    if (helpers.seal) {
+      for (const side of [-1,1]) game.projectiles.push({...base,
+        x:targetX-sin*side*80, y:targetY+cos*side*80, zone:key, vx:0, vy:0,
+        life:1.03, splash:54, sideBolt:true, dmg:Math.round(base.dmg*.88),
+      });
+      if (helpers.seal===2) game.projectiles.push({...base,x:targetX,y:targetY,
+        zone:key, vx:0, vy:0, life:1.28, splash:56, sideBolt:true, shred:3,
+      });
+    }
   } else {
     const speed = (key === 'crescent_return' ? 465 : key === 'stone_skip' ? 370 : 650)
       * (helpers.wepMods?.projSpeedMult || 1);
     const pr = { ...base, vx: cos * speed, vy: sin * speed, life: w.range / speed };
+    if (key === 'prism_split') pr.prismSeal=helpers.seal||0;
     if (key === 'stone_skip') pr.ricochets = 2;
     if (key === 'pin_detonator') pr.ignoreShield = true;
     if (key === 'crescent_return') {
@@ -142,6 +152,31 @@ export function executeFieldAttack(game, w, stats, tx, ty, angle, helpers) {
     }
     game.projectiles.push(pr);
   }
+  return true;
+}
+
+// 每枚寒月只拦一次。与沿途友军按线段交点比较，不能越过队友或墙体抢先挡弹。
+export function blockWithMoon(game,moons,shot,toX,toY,limit,intersect) {
+  let shield,point;
+  for (const m of moons) {
+    if (!m.moonWard || !(m.life>0)) continue;
+    const hit=intersect(shot.x,shot.y,toX,toY,m.x,m.y,20);
+    if (hit && hit.t<=limit && (!point || hit.t<point.t)) {
+      shield=m;
+      point=hit;
+    }
+  }
+  if (!shield) return false;
+  if (shield.moonWard===2) {
+    Object.assign(shot,{
+      from:'player', fromPlayer:true, x:point.x, y:point.y, vx:-shot.vx, vy:-shot.vy,
+      weaponId:shield.weaponId, reflected:true, life:1.2, homingTurn:0,
+      sourceEnemy:null, _attackCtx:null, color:shield.color, ignoreShield:true,
+    });
+  }
+  shield.moonWard=0;
+  game.spawnParticles?.(point.x,point.y,shield.color,7);
+  game.audio?.play?.('shield_reflect');
   return true;
 }
 
@@ -165,6 +200,20 @@ export function guideFieldShot(game, pr, dt) {
     pr.vx = (p.x - pr.x) / d * pr.returnSpeed;
     pr.vy = (p.y - pr.y) / d * pr.returnSpeed;
     return Math.min(dt, d / pr.returnSpeed);
+  }
+  if (pr.move==='prism_shard' && pr.focus && !pr.returning) {
+    if (pr.life>.25+1e-8) return Math.min(dt,pr.life-.25);
+    const en=pr.focus;
+    pr.focus=null;
+    if (valid(en)) {
+      const angle=Math.atan2(en.y-pr.y,en.x-pr.x);
+      pr.vx=Math.cos(angle)*620;
+      pr.vy=Math.sin(angle)*620;
+      pr.enemyHits?.delete(en);
+      pr.returning=true;
+      pr.ignoreShield=pr.prismSeal===2;
+      game.spawnParticles?.(pr.x,pr.y,pr.color,3);
+    }
   }
   if (pr.move === 'frost_orbit') {
     // 同一回转内不重复命中，跨越远距的折跃不产生沿途扫击。
@@ -252,10 +301,11 @@ export function onFieldHit(game, pr, en, enemies, splash) {
   } else if (pr.move === 'prism_split') {
     for (let i = -2; i <= 2; i++) {
       const angle = Math.atan2(pr.vy, pr.vx) + 0.22 * i;
+      const turn=pr.prismSeal && (Math.abs(i)===2 || (pr.prismSeal===2 && i===0));
       game.projectiles.push({ ...pr,
         vx: Math.cos(angle) * 550, vy: Math.sin(angle) * 550,
-        dmg: Math.round(pr.dmg * 0.42), move: 'prism_shard', life: 0.33,
-        kind: 'sword', enemyHits: new Set([en]), pierce: 1 });
+        dmg: Math.round(pr.dmg * 0.42), move: 'prism_shard', life:turn?.42:.33,
+        kind: 'sword', enemyHits: new Set([en]), pierce:turn?2:1, focus:turn?en:null });
     }
     game.spawnParticles?.(pr.x, pr.y, pr.color, 10);
   } else if (pr.move === 'prism_shard') {

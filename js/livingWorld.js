@@ -1,7 +1,9 @@
 // 万象生态 · 多区实体城池与巡城守卫 · 三招多阶段撞山跨海巨兽 · 境界左键专属视效 (v4.1.0)
 import { TILE_SIZE, ITEMS, BUILDINGS, ENEMY_TYPES } from './config.js';
 import * as World from './world.js';
-import { createEnemy, createDisciple, damageEnemy } from './entities.js';
+import { createEnemy, createDisciple, damageEnemy, hitTitanTarget } from './entities.js';
+import { defendTerritory, chargeDuration, chargeSpeed, restTitan, patternActive, armTerrainStrike } from './titanTerritory.js';
+import { withinStrike } from './duel.js';
 import { styleResident, greetResident, raiseGuardWeapon, walkResident } from './townResidents.js';
 import { openNpcDialogue } from './portraits.js';
 import { hasSimulationAuthority } from './coreRegistry.js';
@@ -153,7 +155,7 @@ export const COLOSSAL_TITAN_DEFS = Object.freeze([
     hp: 9500, dmg: 68, speed: 78, sizePx: 142,
     canSmashMountain: true, canCrossWater: false, leavesLava: false,
     accent: '#f59e0b', bountyCredits: 1600,
-    desc: '百丈石铠巨猿，三绝招「踏岳崩山冲 / 拔山投岩 / 裂地三连捶」，冲锋直接撞碎整片山岩矿脉！',
+    desc: '百丈石铠巨猿，三绝招「踏岳崩山冲 / 拔山投岩 / 裂地重捶」，冲锋直接撞碎整片山岩矿脉！',
   }),
   Object.freeze({
     id: 'titan_sea_leviathan',
@@ -162,7 +164,7 @@ export const COLOSSAL_TITAN_DEFS = Object.freeze([
     hp: 11000, dmg: 76, speed: 92, sizePx: 148,
     canSmashMountain: false, canCrossWater: true, leavesLava: false,
     accent: '#38bdf8', bountyCredits: 2000,
-    desc: '横渡沧海的太古龙鲸，三绝招「跨海奔腾 / 潜涛破浪 / 寒渊水炮」，无视深水大江并掀涛成泽！',
+    desc: '横渡沧海的太古龙鲸，三绝招「跨海奔腾 / 潜涛破浪 / 回旋潮眼」，无视深水大江并掀涛成泽！',
   }),
   Object.freeze({
     id: 'titan_magma_colossus',
@@ -171,7 +173,7 @@ export const COLOSSAL_TITAN_DEFS = Object.freeze([
     hp: 13500, dmg: 88, speed: 68, sizePx: 146,
     canSmashMountain: true, canCrossWater: true, leavesLava: true,
     accent: '#f97316', bountyCredits: 2600,
-    desc: '双肩火山喷涌的灭世巨像，三绝招「裂山踏火 / 火山天火 / 地核灼线」，撞山跨海灼裂熔岩地缝！',
+    desc: '双肩火山喷涌的灭世巨像，三绝招「裂山踏火 / 火山天火 / 地核十字」，撞山跨海灼裂熔岩地缝！',
   }),
 ]);
 
@@ -511,6 +513,20 @@ export function stampTownsAndEcology(game) {
   ensureColossalTitans(game);
 }
 
+// 旧档只有种类和基础数值，按种类重建领地能力。读档不补放上一帧尚未落地的攻击。
+export function restoreColossalTitan(titan) {
+  const def = COLOSSAL_TITAN_DEFS.find(d=>d.id===titan.typeId);
+  if (!def) return;
+  Object.assign(titan, {
+    isColossalTitan:true, isBoss:true, titanDef:def, sizePx:def.sizePx, canSmashMountain:def.canSmashMountain,
+    canCrossWater:def.canCrossWater, leavesLava:def.leavesLava, chargeState:'idle', chargeTimer:0,
+    chargeCd:Math.max(1.2, Math.min(6, Number(titan.chargeCd) || 3.8)),
+    skillSeq:Math.min(2,Math.max(0,Math.floor(Number(titan.skillSeq)||0))),
+    pendingImpacts:[], stepShakeCd:0, terrainRecover:0, terrainStrike:null, territoryAlert:false,
+    homeX:titan.homeX ?? titan.x, homeY:titan.homeY ?? titan.y,
+  });
+}
+
 export function ensureColossalTitans(game) {
   const world = game?.worlds?.surface;
   if (!world) return;
@@ -531,20 +547,7 @@ export function ensureColossalTitans(game) {
       World.markTileDirty(world, tile);
     }
     const titan = createEnemy(def.id, (tx + 0.5) * TILE_SIZE, (ty + 0.5) * TILE_SIZE, 1.0);
-    titan.isColossalTitan = true;
-    titan.titanDef = def;
-    titan.canSmashMountain = def.canSmashMountain;
-    titan.canCrossWater = def.canCrossWater;
-    titan.leavesLava = def.leavesLava;
-    titan.sizePx = def.sizePx;
-    titan.homeX = titan.x;
-    titan.homeY = titan.y;
-    titan.chargeCd = 3.8;
-    titan.skillSeq = 0;
-    titan.chargeState = 'idle';
-    titan.chargeTimer = 0;
-    titan.pendingImpacts = [];
-    titan.stepShakeCd = 0;
+    restoreColossalTitan(titan);
     game.enemies.surface.push(titan);
   }
 }
@@ -553,7 +556,7 @@ export function ensureColossalTitans(game) {
 // 2. 巨型世界泰坦三绝招多阶段 AI（撞山碎峡 / 拔山投岩 / 跨海破浪 / 火山天火）
 // =========================================================================
 export function updateColossalTitans(game, dt) {
-  if (!game || game.activeLayer !== 'surface' || !Number.isFinite(dt) || dt <= 0) return;
+  if (!game || !hasSimulationAuthority(game) || game.activeLayer !== 'surface' || !Number.isFinite(dt) || dt <= 0) return;
   const world = game.worlds?.surface;
   const p = game.player;
   if (!world || !p) return;
@@ -562,15 +565,33 @@ export function updateColossalTitans(game, dt) {
     if (!en || en.hp <= 0 || !en.isColossalTitan) continue;
     const def = en.titanDef || COLOSSAL_TITAN_DEFS.find(d => d.id === en.typeId);
     if (!def) continue;
-    const isPhase2 = en.hp <= en.maxHp * 0.5;
-    if (isPhase2 && !en._phase2Roared) {
-      en._phase2Roared = true;
-      en.phase = 2;
-      en.enraged = true;
-      game.addScreenShake?.(10);
-      game.audio?.play?.('explode');
-      game.effects?.push?.({ type: 'shockwave', x: en.x, y: en.y, radius: 220, life: 0.65, maxLife: 0.65, color: def.accent });
-      game.toast?.(`【${def.name}】进入狂暴二阶段！山海震颤！`, 'warn');
+    const isPhase2 = en.phase >= 2;
+    // 同一时刻只有一套攻击接管。二阶段转换也由常规首领状态机统一处理。
+    const sheltered = isProtectedFromTerrainDestruction(world,Math.floor(p.x/TILE_SIZE),Math.floor(p.y/TILE_SIZE))
+      || isProtectedFromTerrainDestruction(world,Math.floor(en.x/TILE_SIZE),Math.floor(en.y/TILE_SIZE));
+    if (!defendTerritory(en,p,dt,sheltered)) continue;
+    if (patternActive(en)) {
+      if (en.chargeState !== 'idle' || en.terrainStrike || en.pendingImpacts?.length) {
+        restTitan(en,0.8);
+        en.pendingImpacts = [];
+      }
+      continue;
+    }
+    if (en.terrainRecover > 0) {
+      en.terrainRecover = Math.max(0,en.terrainRecover-dt);
+      continue;
+    }
+    if (en.terrainStrike) {
+      const strike = en.terrainStrike;
+      strike.timer -= dt;
+      if (strike.timer <= 0) {
+        game.addScreenShake?.(6);
+        game.audio?.play?.('explode');
+        game.effects?.push?.({type:'shockwave',x:en.x,y:en.y,radius:250,life:0.42,maxLife:0.42,color:def.accent});
+        if (strike.parts.some(part=>withinStrike(part,p))) hitTitanTarget(game,en,Math.round(def.dmg*0.88),0.65);
+        restTitan(en,1.05);
+      }
+      continue;
     }
 
     // 结算延迟落石 / 火山天火 / 破浪喷泉爆炸并真实改造地形！
@@ -611,11 +632,11 @@ export function updateColossalTitans(game, dt) {
         }
         if (Math.hypot(p.x - imp.x, p.y - imp.y) <= imp.radius && (p.invuln || 0) <= 0) {
           const dVal = Math.max(14, Math.round(def.dmg * (isPhase2 ? 1.05 : 0.85)));
-          p.hp = Math.max(0, p.hp - dVal);
-          p.invuln = 0.7;
-          game.spawnFloat?.(p.x, p.y - 26, `-${dVal} ${imp.label}`, '#ef4444');
+          hitTitanTarget(game,en,dVal,0.70);
         }
       }
+      if (!en.pendingImpacts.length) restTitan(en,0.85);
+      continue;
     }
 
     const dist = Math.hypot(p.x - en.x, p.y - en.y);
@@ -625,28 +646,13 @@ export function updateColossalTitans(game, dt) {
       game.addScreenShake?.(Math.max(1.4, (1 - dist / 460) * 4.5));
     }
 
-    const enTx = Math.floor(en.x / TILE_SIZE);
-    const enTy = Math.floor(en.y / TILE_SIZE);
-    if (isProtectedFromTerrainDestruction(world, enTx, enTy)) {
-      const angBack = Math.atan2((en.homeY || en.y) - en.y, (en.homeX || en.x) - en.x);
-      en.x += Math.cos(angBack) * 150 * dt;
-      en.y += Math.sin(angBack) * 150 * dt;
-      en.chargeState = 'idle';
-      continue;
-    }
-
-    if (dist > 680) {
-      en.chargeState = 'idle';
-      continue;
-    }
-
     en.chargeCd = Math.max(0, (en.chargeCd || 0) - dt);
 
     if (en.chargeState === 'windup') {
       en.chargeTimer -= dt;
       if (en.chargeTimer <= 0) {
         en.chargeState = 'charging';
-        en.chargeTimer = isPhase2 ? 1.3 : 1.15;
+        en.chargeTimer = chargeDuration(en);
         game.addScreenShake?.(9);
         game.audio?.play?.('explode');
         game.spawnFloat?.(en.x, en.y - 68, def.canSmashMountain ? '踏岳崩山冲！' : '跨海狂涛冲！', def.accent);
@@ -656,7 +662,7 @@ export function updateColossalTitans(game, dt) {
 
     if (en.chargeState === 'charging') {
       en.chargeTimer -= dt;
-      const spd = (def.canCrossWater ? 350 : 380) * (isPhase2 ? 1.15 : 1.0);
+      const spd = chargeSpeed(en) * Math.min(1,(en.chargeTimer+dt)/dt);
       const nx = en.x + Math.cos(en.chargeAngle || 0) * spd * dt;
       const ny = en.y + Math.sin(en.chargeAngle || 0) * spd * dt;
       const ntx = Math.floor(nx / TILE_SIZE);
@@ -701,17 +707,15 @@ export function updateColossalTitans(game, dt) {
         }
         if (Math.hypot(p.x - en.x, p.y - en.y) < 66 && (p.invuln || 0) <= 0) {
           const hitDmg = Math.max(14, Math.round(def.dmg * 0.92));
-          p.hp = Math.max(0, p.hp - hitDmg);
-          p.invuln = 0.75;
+          hitTitanTarget(game,en,hitDmg,0.75);
           game.addScreenShake?.(8);
-          game.spawnFloat?.(p.x, p.y - 26, `-${hitDmg} 巨兽碾压!`, '#ef4444');
         }
       } else {
         en.chargeTimer = 0;
       }
 
       if (en.chargeTimer <= 0) {
-        en.chargeState = 'idle';
+        restTitan(en,1.15);
         en.chargeCd = isPhase2 ? 3.8 : 4.8;
         game.effects?.push?.({
           type: 'shockwave', x: en.x, y: en.y,
@@ -730,12 +734,8 @@ export function updateColossalTitans(game, dt) {
         en.chargeState = 'windup';
         en.chargeTimer = isPhase2 ? 1.05 : 1.25;
         en.chargeAngle = Math.atan2(p.y - en.y, p.x - en.x);
-        game.telegraphs?.push?.({
-          kind: 'line', x: en.x, y: en.y,
-          tx: en.x + Math.cos(en.chargeAngle) * 420,
-          ty: en.y + Math.sin(en.chargeAngle) * 420,
-          width: 72, life: en.chargeTimer, maxLife: en.chargeTimer, color: def.accent,
-        });
+        en.chargeMax = en.chargeTimer;
+        en.facing = en.chargeAngle;
         game.spawnFloat?.(en.x, en.y - 72, def.canSmashMountain ? '蓄力撞山...' : '蓄力跨海...', def.accent);
       } else if (en.skillSeq === 2) {
         // 绝招二：拔山投岩 / 破浪涌泉 / 火山天火（3～5 枚延迟落点炸裂地形！）
@@ -748,23 +748,13 @@ export function updateColossalTitans(game, dt) {
           const ix = p.x + Math.cos(ang) * r;
           const iy = p.y + Math.sin(ang) * r;
           const delay = 1.15 + k * 0.16;
-          en.pendingImpacts.push({ x: ix, y: iy, radius: 74, timer: delay, label });
-          game.telegraphs?.push?.({ kind: 'circle', x: ix, y: iy, radius: 74, life: delay, maxLife: delay, color: def.accent });
+          en.pendingImpacts.push({ x:ix, y:iy, radius:74, timer:delay, maxTimer:delay, label });
         }
         game.spawnFloat?.(en.x, en.y - 72, label, def.accent);
         en.chargeCd = isPhase2 ? 4.0 : 5.2;
       } else {
-        // 绝招三：裂地/沧澜/地核大震波
-        game.addScreenShake?.(8);
-        game.audio?.play?.('explode');
-        game.effects?.push?.({ type: 'shockwave', x: en.x, y: en.y, radius: 220, life: 0.55, maxLife: 0.55, color: def.accent });
-        game.spawnFloat?.(en.x, en.y - 72, def.leavesLava ? '地核震怒！' : (def.canCrossWater ? '镇海狂啸！' : '裂地撼岳！'), def.accent);
-        if (dist <= 215 && (p.invuln || 0) <= 0) {
-          const sDmg = Math.max(12, Math.round(def.dmg * 0.78));
-          p.hp = Math.max(0, p.hp - sDmg);
-          p.invuln = 0.65;
-          game.spawnFloat?.(p.x, p.y - 26, `-${sDmg} 泰坦震波!`, def.accent);
-        }
+        const label = armTerrainStrike(en,p,def);
+        game.spawnFloat?.(en.x,en.y - 72,label,def.accent);
         en.chargeCd = isPhase2 ? 3.5 : 4.6;
       }
     }

@@ -1,0 +1,329 @@
+// 农艺工位沿用地表实体。手投、取货与自动排单共用同一套权威操作。
+import { ARTISAN_MACHINE_RULES, BUILDINGS, CROPS, ITEMS, TILE_SIZE } from './config.js';
+import { dispatchNetCommand, hasSimulationAuthority } from './coreRegistry.js';
+import { storedUnits, storageRoom, STOCK_REACH } from './coreOverhaul.js';
+import { getArtisanMachineStatus } from './artisanMachines.js';
+import * as Works from './orchardWorks.js';
+
+const messages={
+  machine_busy:'还有一批在做，先交货再改投料', invalid_machine:'农机已拆除或不属于宗门',
+  out_of_range:'请靠近这台农机', pack_full:'行囊放不下，成品仍留在设备里',
+  warehouse_full:'仓满，成品仍留在设备里', no_warehouse:'仓路已断，接回仓库再取货',
+  insufficient_stock:'行囊没有这份原料', stale:'工位已更新，请重新选单', no_flower:'近旁还没有开花的授粉植株',
+  reserved:'这批成品已留给投料人或宗门仓库', host_only:'仓库排单仅限房主', limit:'在用工位已达上限',
+  not_ready:'这批还没做好', invalid_input:'这台设备不接此料', rate_limited:'请稍候再试',
+};
+const name=id=>ITEMS[id]?.name || '物料';
+const fmt=n=>Math.max(0,Math.floor(Number(n)||0));
+
+function finish(g,x,y,r) {
+  const wx=(x+.5)*TILE_SIZE,wy=(y+.5)*TILE_SIZE;
+  if (!r.ok) g.toast?.(messages[r.reason] || '操作未成功','warn');
+  else if (r.itemId) {
+    if (g.stats) (g.stats.pastoralDiscovered ??= {})[r.itemId]=true;
+    const tag=r.quality==='gold'?'金星·':r.quality==='silver'?'银星·':'';
+    const label=tag+name(r.itemId)+' ×'+r.count;
+    g.audio?.play?.('harvest');
+    g.triggerPlayerAction?.('plant',wx,wy);
+    g.spawnParticles?.(wx,wy-6,r.quality==='gold'?'#fde047':'#38f9d7',10,{gravity:170,vyBias:-85,size:2});
+    g.spawnFloat?.(wx,wy-14,label,'#abd9c0');
+    g.toast?.((r.toStore?'入仓':'收取')+' · '+label,'good');
+  } else if (r.outputId) {
+    g.audio?.play?.('plant');
+    g.triggerPlayerAction?.('plant',wx,wy);
+    g.spawnFloat?.(wx,wy-14,name(r.outputId)+' · '+r.duration+'秒','#80e9de');
+    g.toast?.('已开始加工'+name(r.outputId)+'，约 '+r.duration+' 秒','good');
+  } else {
+    g.toast?.(r.stopped?'不再续单，剩余成品请手动取出':'排单已记下，接仓后自动补货','good');
+  }
+  g.ui?.renderHotbar?.();
+  g.ui?.updateHud?.();
+  if (g.ui?.currentModal==='orchard') g.ui.renderModal?.();
+  return r;
+}
+export function request(g,t,cmd,args={}) {
+  const {x,y}=t;
+  const onAck=r=>finish(g,x,y,r);
+  const res=dispatchNetCommand(g,cmd,{tx:x,ty:y,...args},{onAck});
+  if (!res.pending) return onAck(res);
+  return res;
+}
+
+// 快捷栏可直接手投，成品就绪时直接收入行囊。其他情形打开工艺页。
+export function interact(g,t,x=t?.x,y=t?.y,inspect=false) {
+  const tile=Works.machineAt(g.worlds?.surface,x,y);
+  if (!tile || g.activeLayer!=='surface') return {ok:false,reason:'invalid_machine'};
+  const b=tile.building;
+  const line=Works.lineOf(g,tile);
+  const active=g.getActiveSlot?.();
+  if (!inspect && !line?.plan) {
+    if (b.artisan?.ready && !line?.toStore) return request(g,tile,'artisan:collect',{expect:b.artisan.outputId});
+    if (!b.artisan?.inputId && active?.type==='item' && Works.resolveArtisanRecipe(b.id,active.id) &&
+      (!g.coreOverhaul || g.coreOverhaul.pocket?.[active.id])) {
+      return request(g,tile,'artisan:load',{inputItemId:active.id});
+    }
+  }
+  if (g.ui?.openModal) {
+    g.ui._orchard={x,y,id:b.id, selected:line?.plan?.input || b.artisan?.inputId || active?.id,
+      mix:line?.plan?.mix || b.artisan?.duration===Works.CROSS_TIME, target:line?.plan?.target ?? 4, keep:line?.plan?.keep ?? 2};
+    g.ui.openModal('orchard',null,{bypassLock:true});
+  }
+  return {ok:true,action:'status',status:getArtisanMachineStatus(g,x,y)};
+}
+
+const style=`
+.ow-pane{--muted:#bed2dc;--jade:#86e4c1;--gold:#f7d394;--line:#d3ae6238;color:var(--muted);font-size:13px;line-height:1.5;container-type:inline-size}
+.ow-pane *{box-sizing:border-box}
+.ow-pane b{color:var(--gold)}
+.ow-pane h3{font-size:17px;line-height:1.4;margin:0;color:var(--gold)}
+.ow-pane small{font-size:12px;display:block}
+.ow-pane button{cursor:pointer;line-height:1.4;height:auto;min-height:34px}
+.ow-pane select{border:1px solid #a2c7b276;background:#102335;color:#e6f3f3;padding:4px;min-height:32px}
+.ow-pane button:disabled{cursor:default;opacity:.56}
+.ow-pane :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.ow-pane img{image-rendering:pixelated;object-fit:contain;width:40px;height:40px;flex:none;user-select:none}
+.ow-pane img.ow-machine{width:78px;height:78px}
+.ow-pane img.ow-item{width:56px;height:56px}
+.ow-pane .ow-hero{display:flex;align-items:center;gap:14px;padding:10px 14px;background:linear-gradient(120deg,#203b40,#112638);border-bottom:1px solid var(--line)}
+.ow-pane .ow-copy{min-width:0;flex:1}
+.ow-pane .ow-meter{height:6px;background:#081820;margin:6px 0 4px;overflow:hidden}
+.ow-pane .ow-meter i{display:block;background:linear-gradient(90deg,#499e93,#aaeec9);height:100%}
+.ow-pane .ow-green{color:var(--jade)}
+.ow-pane .ow-warn{color:#ffb49d}
+.ow-pane .ow-panes{display:grid;grid-template-columns:1.05fr 1fr;gap:14px;padding:12px;background:#101b2b}
+.ow-pane .ow-panes>div{min-width:0}
+.ow-pane .ow-switch{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ow-pane .ow-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(68px,1fr));gap:5px;max-height:248px;overflow-y:auto;padding:6px 3px}
+.ow-pane .ow-material{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:4px;border:1px solid transparent;background:#193047;color:var(--muted);font-size:12px}
+.ow-pane .ow-material img{width:32px;height:32px}
+.ow-pane .ow-material:hover,.ow-pane .ow-material[aria-pressed=true]{border-color:var(--gold);background:#314248;color:white}
+.ow-pane .ow-options{padding:8px 0;border-top:1px solid var(--line);margin-top:8px}
+.ow-pane .ow-options label{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.ow-pane .ow-flow{display:flex;align-items:center;justify-content:space-around;gap:8px;padding:5px 0}
+.ow-pane .ow-good{max-width:120px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.ow-pane .ow-time{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:64px}
+.ow-pane .ow-time:after{display:block;content:'';background:var(--jade);width:100%;height:8px;clip-path:polygon(0 37%,76% 37%,76% 0,100% 50%,76% 100%,76% 63%,0 63%)}
+.ow-pane .ow-bees{padding:6px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ow-pane .ow-stock{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;background:#122334;border-top:1px solid var(--line);padding:8px 13px}
+.ow-pane .ow-forecast{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px;background:linear-gradient(90deg,#111b28,#18313d);border-top:1px solid var(--line)}
+.ow-pane .ow-forecast>div{display:flex;align-items:center;gap:9px;flex:1;min-width:100px}
+.ow-pane .ow-forecast img{width:40px;height:40px}
+.ow-pane .ow-forecast span{font-size:12px}
+.ow-pane .ow-forecast strong{display:block;font-size:15px;color:var(--jade)}
+@media(max-height:705px){.ow-pane .ow-forecast{padding:6px 12px}.ow-pane .ow-forecast img,.ow-pane .ow-forecast span>small{display:none}
+.ow-pane .ow-forecast strong{font-size:12px}.ow-pane img.ow-machine{height:64px;width:64px}.ow-pane .ow-grid{max-height:192px}}
+@container(max-width:690px){.ow-pane .ow-panes{grid-template-columns:1fr;gap:8px;padding:9px}.ow-pane .ow-grid{max-height:176px}
+.ow-pane .ow-hero{flex-wrap:wrap;gap:9px;padding:8px}.ow-pane img.ow-machine{height:58px;width:58px}.ow-pane .ow-hero .ow-copy{min-width:150px}}
+`;
+function el(p,tag,cls,text) {
+  const node=document.createElement(tag);
+  if (cls) node.className=cls;
+  if (text) node.textContent=text;
+  p.append(node);
+  return node;
+}
+function button(parent,cls,text,run,disabled=false) {
+  const node=el(parent,'button',cls,text);
+  node.type='button';
+  node.disabled=disabled;
+  node.addEventListener('click',()=>{
+    if (node.disabled) return;
+    const result=run();
+    if (result?.pending) {node.disabled=true;node.textContent='正在核对';}
+  });
+  return node;
+}
+function pic(g,p,id,cls='') {
+  const bank=g.sprites;
+  const url=bank?.buildings?.[id]?.toDataURL?.()||bank?.getItemDataUrl?.(id);
+  if (!url) return;
+  const img=el(p,'img',cls);
+  img.alt='';img.draggable=false;img.src=url;
+}
+function select(p,state,key,title,choices) {
+  const label=el(p,'label','',title);
+  const list=el(label,'select');
+  for (const value of choices) {
+    const option=el(list,'option','',String(value));
+    option.value=String(value);
+    option.selected=value===state[key];
+  }
+  list.addEventListener('change',()=>{state[key]=Number(list.value);});
+}
+const carried=(g,id)=>g.coreOverhaul ? Math.min(fmt(g.coreOverhaul.pocket[id]),fmt(g.inv[id])) : fmt(g.inv[id]);
+const uses={
+  star_blueberry:'蓝莓果胶吸水，施在旱地减缓蒸发。',
+  purple_eggplant:'茄粕沤成速生肥，催芽抢收以免误季。',
+  frost_plum:'梅渣制成优质肥，能抵消一次缺水降级。冬天别把花全摘光，蜂群也靠它越冬。',
+};
+const seasons={spring:'春',summer:'夏',autumn:'秋',winter:'冬'};
+const icons={camp:'宗门本营',storage_chest:'储物箱',grand_warehouse:'大仓库',warehouse_grand:'大仓库',drone_hub:'无人机港'};
+function currentOffer(g,id,state) {
+  const all=Object.keys(ITEMS).filter(k=>Works.resolveArtisanRecipe(id,k));
+  const count=k=>carried(g,k)+storedUnits(g,k);
+  all.sort((a,b)=>Number(count(b)>0)-Number(count(a)>0));
+  if (!all.includes(state.selected)) state.selected=all[0];
+  if (state.mix && !Works.resolveArtisanRecipe(id,state.selected,true)) state.mix=false;
+  return all;
+}
+function showRecipe(g,ui,stage,controls,t,state,active) {
+  const id=t.building.id;
+  const all=currentOffer(g,id,state), item=state.selected;
+  const hybrid=Works.resolveArtisanRecipe(id,item,true);
+  const recipe=Works.resolveArtisanRecipe(id,item,state.mix);
+  const output=recipe.outputId;
+  const refresh=(key,mix)=>{
+    state.selected=key;state.mix=mix;
+    ui.renderModal();
+    const btn=document.querySelector('.ow-material[aria-pressed="true"]');
+    if (btn) btn.focus({preventScroll:true});
+    const grid=btn?.parentElement;
+    if (grid && grid.scrollHeight>grid.clientHeight) {
+      const r=btn.getBoundingClientRect(), box=grid.getBoundingClientRect();
+      if (r.bottom>box.bottom) grid.scrollTop+=r.bottom-box.bottom+4;
+    }
+  };
+  el(stage,'b','','可投原料 · 随身 / 仓中');
+  const grid=el(stage,'div','ow-grid');
+  for (const k of all) {
+    const btn=button(grid,'ow-material','',()=>refresh(k,false));
+    btn.setAttribute('aria-pressed',String(item===k));
+    const p=carried(g,k),w=storedUnits(g,k);
+    pic(g,btn,k);
+    el(btn,'span','',name(k));
+    el(btn,'small',p||w?'ow-green':'',p+' / '+w);
+    btn.title=name(k)+' 可制 '+name(Works.resolveArtisanRecipe(id,k).outputId);
+  }
+  if (id==='seed_extractor') el(stage,'small','','借花育种 · 太古仙果、虚空星果、七彩晶果');
+  else el(stage,'small','',BUILDINGS[id].desc);
+  if (hybrid) {
+    const modes=el(controls,'div','ow-switch');
+    for(const [mix,title] of [[false,'原种'],[true,'借花育种']]) {
+      const btn=button(modes,mix===state.mix?'btn-primary btn-gold':'btn-secondary',title,()=>refresh(item,mix));
+      btn.setAttribute('aria-pressed',String(mix===state.mix));
+    }
+  }
+  const flow=el(controls,'div','ow-flow');
+  const src=el(flow,'div','ow-good');
+  pic(g,src,item,'ow-item');
+  el(src,'b','',name(item)+' ×1');
+  el(flow,'small','ow-time',recipe.duration+' 秒');
+  const dest=el(flow,'div','ow-good');
+  pic(g,dest,output,'ow-item');
+  el(dest,'b','',name(output)+' ×'+recipe.outputCount);
+  const flowering=!recipe.flower || Works.blossoms(g.worlds.surface,t).has(recipe.flower);
+  if (recipe.flower) {
+    const box=el(controls,'div','ow-bees');
+    pic(g,box,recipe.flower);
+    el(box,'small',flowering?'ow-green':'ow-warn',(flowering?'可授粉':'尚缺花粉')+' · 五格内的'+name(recipe.flower)+'长至一半后可用，取粉不摘花。');
+  } else {
+    const origin=CROPS[item];
+    const note=id==='artisan_press' && uses[item] || origin && (origin.seasons.map(k=>seasons[k]).join('、')+'季种植 · '+origin.growTime+' 秒初熟') || ITEMS[output]?.desc;
+    el(controls,'small','',note);
+  }
+  const direct=el(controls,'div','ow-options ow-switch');
+  const hand=carried(g,item);
+  button(direct,'btn-primary btn-gold','手投一份',()=>request(g,t,'artisan:load',{inputItemId:item,mix:state.mix}),active||!hand||!flowering);
+  el(direct,'small','',hand?'随身有 '+hand+' 份':'行囊内没有'+name(item));
+  return output;
+}
+function passive(g,t,stage,controls) {
+  const hive=t.building.id==='bee_house';
+  const flowers=hive && Works.pollen(g,t);
+  const output=flowers?.item||'battery';
+  el(stage,'b','',hive?'蜂场花期':'雷雨蓄电');
+  const examples=el(stage,'div','ow-bees');
+  if (hive) {
+    for (const id of ARTISAN_MACHINE_RULES.bee_house.flowerCropIds) {
+      const item=el(examples,'div','ow-good');
+      pic(g,item,id);
+      el(item,'small',flowers.kinds.has(id)?'ow-green':'',name(id));
+    }
+    el(stage,'small','','五格内的植株长至一半开花。两种同时开花得银星蜜，三种得金星蜜。');
+    if (!flowers.active) el(stage,'small','ow-warn','冬季休眠，保留开花的冬梅可恢复采蜜。');
+  } else {
+    pic(g,examples,'battery','ow-item');
+    el(examples,'span','',BUILDINGS.lightning_collector.desc);
+  }
+  const flow=el(controls,'div','ow-flow');
+  pic(g,flow,output,'ow-item');
+  el(flow,'span','ow-green',name(output)+' · '+ARTISAN_MACHINE_RULES[t.building.id].cycleSec+' 秒');
+  return output;
+}
+
+export function renderOrchard(ui,body) {
+  const g=ui.game, state=ui._orchard;
+  const t=Works.machineAt(g.worlds?.surface,state?.x,state?.y);
+  if (!t || state.id!==t.building.id) {body.textContent=messages.invalid_machine;return;}
+  const id=t.building.id,job=t.building.artisan;
+  const line=Works.lineOf(g,t), plan=line?.plan, host=hasSimulationAuthority(g);
+  const linked=Works.connection(g,t), status=getArtisanMachineStatus(g,t.x,t.y);
+  const rule=ARTISAN_MACHINE_RULES[id];
+  const section=el(body,'div','ow-pane');
+  el(section,'style','',style);
+  const hero=el(section,'div','ow-hero');
+  pic(g,hero,id,'ow-machine');
+  const header=el(hero,'div','ow-copy');
+  el(header,'h3','',BUILDINGS[id].name+' · '+status.label);
+  const meter=el(header,'div','ow-meter');
+  const percent=Math.round(status.progress*100);
+  el(meter,'i').style.width=percent+'%';
+  meter.setAttribute('role','progressbar');
+  meter.setAttribute('aria-label','加工进度');
+  meter.setAttribute('aria-valuenow',String(percent));
+  const route=plan ? (plan.input?name(plan.input)+' · ':'')+'补至 '+plan.target+' · '+Works.orderStatus(g,t) : '手工作业';
+  el(header,'small','',route);
+  if (job) {
+    pic(g,hero,job.outputId);
+    const can=Works.canClaim(g,t,g.multiplayer?.playerId,!host);
+    if (job.ready && can) {
+      const args={expect:job.outputId};
+      button(hero,'btn-primary btn-gold',line?.toStore?'成品入仓':'收进行囊',()=>request(g,t,'artisan:collect',args));
+      if (linked && host && !line?.toStore) button(hero,'btn-secondary','收入仓库',()=>request(g,t,'artisan:collect',{...args,toStore:true}));
+    } else el(hero,'small',can?'ow-green':'ow-warn',can? status.outputName+' · '+Math.ceil(status.remainingSec)+' 秒':messages.reserved);
+  }
+  const panes=el(section,'div','ow-panes');
+  const stage=el(panes,'div'), controls=el(panes,'div');
+  const out=rule.passive ? passive(g,t,stage,controls) : showRecipe(g,ui,stage,controls,t,state,!!job||!!plan);
+  const options=el(controls,'div','ow-options');
+  if (host) {
+    el(options,'b','','自仓补货 · '+name(out)+'现存 '+storedUnits(g,out)+' 份');
+    const selects=el(options,'div','ow-switch');
+    if (!rule.passive) select(selects,state,'keep','原料留足',Works.RESERVES);
+    select(selects,state,'target','成品补至',Works.PICKS);
+    const rev=g.orchardWorks?.rev||0;
+    const req=()=>request(g,t,'orchard:plan',{rev,id,input:rule.passive?'':state.selected,mix:!!state.mix,keep:state.keep,target:state.target});
+    const busy=!!job?.inputId && !line?.toStore;
+    button(selects,'btn-primary btn-gold',plan?'更改排单':'自动补货',req,busy);
+    if (plan) button(selects,'btn-secondary','停续单',()=>request(g,t,'orchard:plan',{rev,id,stop:true}));
+    if (busy) el(options,'small','ow-warn','手投的原料还在设备里，取货后才能改为自动加工。');
+    else el(options,'small','','只从仓库投料，成品也入仓。停单后，当前批次仍可手取。');
+  } else el(options,'small','','仓库由房主调度。手投只用自己的原料，成品给投料人保留。');
+  if (host && !rule.passive) {
+    const forecast=el(section,'div','ow-forecast');
+    forecast.setAttribute('aria-live','polite');
+    const redraw=()=>{
+      const f=Works.forecastOrder(g,t,state.selected,state.mix,state.target,state.keep);
+      if (!f) return;
+      forecast.replaceChildren();
+      const metric=(key,title,value)=>{
+        const box=el(forecast,'div');
+        if (key) pic(g,box,key);
+        const text=el(box,'span');
+        el(text,'small','',title);
+        el(text,'strong','',value);
+      };
+      metric(state.selected,'预计仓内余料','剩 '+f.left+' 份 · 留 '+f.floor);
+      metric(id,'还需 '+f.required+' 批',!f.linked?'待接仓':!f.pollinated?'待授粉':'可做 '+f.batches+' 批');
+      metric(f.output,'本轮另有 '+f.pending+' 件在途','再产 '+f.count+' 件');
+      metric('', '顺利交货所需时间', f.seconds?'约 '+f.seconds+' 秒':
+        !f.required?'按整批已备足':!f.linked?'待接仓':!f.pollinated?'待授粉':'待补料');
+    };
+    redraw();
+    options.addEventListener('change',redraw);
+  }
+  const foot=el(section,'div','ow-stock');
+  el(foot,'b',linked?'ow-green':'ow-warn',linked?'已接'+icons[linked.id]+' · '+Math.ceil(Math.sqrt(linked.d))+'格':'尚未接仓');
+  el(foot,'small','','本营或储物箱 '+STOCK_REACH.camp+' 格 · 大仓 '+STOCK_REACH.grand_warehouse+' 格 · 通电无人机港 '+STOCK_REACH.drone_hub+' 格');
+  if (host) el(foot,'small','','仓库还能放 '+storageRoom(g)+' 件');
+}

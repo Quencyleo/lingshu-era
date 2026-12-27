@@ -11396,6 +11396,42 @@ body.a11y-reduced-flash .just-unlocked {
 .hunt-forge img { width:32px; height:32px; }
 .hunt-forge strong { margin-left:auto; color:#f8cd73; white-space:nowrap; }
 .hunt-forge:hover { border-color:#f8cd73; }
+.v6-bestiary-dossier .duel-select {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px;
+  border-bottom:1px solid #b8dacf26;
+}
+.v6-bestiary-dossier .duel-select button {
+  display:flex; justify-content:center; align-items:baseline; gap:4px;
+  padding:5px 2px; font:inherit; font-size:12px; font-weight:600;
+  border:0; border-bottom:2px solid transparent; cursor:pointer; color:#accdcb;
+  background:transparent;
+}
+.v6-bestiary-dossier .duel-select i { font-style:normal; color:#6c9599; }
+.v6-bestiary-dossier .duel-select .won i { color:#6fe8c0; }
+.v6-bestiary-dossier .duel-select small { color:#97b9be; font-size:10px; }
+.v6-bestiary-dossier .duel-select button:hover,
+.v6-bestiary-dossier .duel-select [aria-pressed=true] {
+  color:#ffda96; border-color:#eaba6e; background:linear-gradient(0deg,#ad774b3d,transparent);
+}
+.v6-bestiary-dossier .duel-origin { color:#a4c5c3; font-size:11px; line-height:1.45; }
+.v6-bestiary-dossier .duel-origin b { margin-right:7px; color:#6ed9bd; }
+.v6-bestiary-dossier .duel-bout { display:grid; gap:4px; font-size:12px; line-height:1.5; color:#dae6eb; }
+.v6-bestiary-dossier .duel-bout b { color:#f5c481; }
+.v6-bestiary-dossier :is(.duel-call,.duel-call span,.duel-prize) {
+  display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+}
+.v6-bestiary-dossier .duel-call { justify-content:space-between; }
+.v6-bestiary-dossier .duel-call button {
+  background:#753931; border:1px solid #d39b5d; color:#fff0ce;
+  font-size:12px; padding:6px 11px; border-radius:5px; cursor:pointer;
+}
+.v6-bestiary-dossier .duel-call button:hover:not(:disabled) { background:#9a5040; }
+.v6-bestiary-dossier .duel-call button:disabled { color:#aac3c7; background:#11232c; border-color:#31464d; cursor:default; }
+.v6-bestiary-dossier .duel-prize { color:#87e4c0; }
+.v6-bestiary-dossier .duel-prize span { flex:1 1 150px; font-size:11px; }
+.v6-bestiary-dossier .duel-bout img { width:28px; height:28px; image-rendering:pixelated; }
+.v6-bestiary-dossier .duel-bout details { color:#a5c3c8; font-size:11px; }
+.v6-bestiary-dossier .duel-bout summary { cursor:pointer; }
 .armory-filter { padding-left:4px; }
 .armory-source { background:none; border:0; padding:2px 0; color:#8fe0c8; font-size:11px; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
 .v6-medallion-vault-stage .v6-vault-orb[hidden] { display:none; }
@@ -14751,7 +14787,8 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
   padding: 15px 10px;
 }
 .armory-browser[data-filter="temper"] .v6-medallion-vault-stage {
-  grid-template-columns: repeat(7,minmax(92px,1fr));
+  grid-template-columns: repeat(10,minmax(90px,1fr));
+  overflow-x:auto;
   min-height: 138px;
   max-height: 154px;
   align-content: center;
@@ -14799,8 +14836,11 @@ body #bloodMoonAlert > [data-ui-icon="moon"] { display:none; }
   .armory-browser .v6-dock-emblem img { width:48px; height:48px; }
   .armory-browser .v6-star-medallion { width:62px; height:62px; }
   .armory-browser .v6-star-icon { width:46px; height:46px; }
-  .armory-browser[data-filter="temper"] .v6-medallion-vault-stage { min-height:122px; max-height:136px; }
-  .temper-timing canvas { width: min(100%,230px); }
+  .armory-browser[data-filter="temper"] .v6-medallion-vault-stage {
+    min-height:114px; max-height:114px; padding-block:8px;
+  }
+  .armory-browser .temper-lesson:not([hidden]) { padding-block:4px; }
+  .temper-timing canvas { width: min(100%,208px); }
   .temper-timing { letter-spacing:normal; font-size:12px; }
 }
 @media (max-width:860px) {

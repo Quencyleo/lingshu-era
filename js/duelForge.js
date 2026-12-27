@@ -1,5 +1,6 @@
 // 每件兵器各有固定锻法。战场投射、短暂印记和读秒不进入存档。
 import { EQUIPMENT } from './config.js';
+import { invitationProgress } from './duelTrials.js';
 import { registerNetCommand, dispatchNetCommand } from './coreRegistry.js';
 import { registerModuleState } from './saveMigrator.js';
 import { accessibleUnits, spendPersonalGoods } from './coreOverhaul.js';
@@ -35,12 +36,34 @@ export const TEMPERINGS = Object.freeze({
   },
 });
 
-export const isTempered=(game,id)=>game?.weaponTempering?.[id]===true && Object.hasOwn(TEMPERINGS,id);
-export const temperingSource=enemyId=>Object.keys(TEMPERINGS).find(k=>TEMPERINGS[k].source===enemyId);
+export const ALL_TEMPERINGS=Object.freeze({
+  ...TEMPERINGS,
+  thunder_standard: {
+    title:'横雷', icon:'forge_thunder', source:'boss_bronze', cost:{boss_core_bronze:2,chip:4,copper:8},
+    result:'末雷左右再落双雷，封住横向退路。', mastery:'中线再轰一次，破甲 3 秒。',
+  },
+  moon_guard: {
+    title:'照雪', icon:'forge_lunar', source:'boss_deerclops', cost:{boss_core_frost:2,icelotus:6,mech_core:1},
+    result:'每枚寒月能拦一发非爆炸弹。', mastery:'寒月将拦下的弹丸原路反射。',
+  },
+  dragon_prism: {
+    title:'回棱', icon:'forge_prism', source:'boss_crystal_dragon', cost:{boss_core_dragon:2,dragon_scale:3,void_crystal:1},
+    result:'两翼飞棱折返，再击首个目标。', mastery:'中棱也回头，折返均穿盾。',
+  },
+});
+
+export const isTempered=(game,id)=>game?.weaponTempering?.[id]===true && Object.hasOwn(ALL_TEMPERINGS,id);
+export const temperingSource=enemyId=>Object.keys(ALL_TEMPERINGS).find(k=>ALL_TEMPERINGS[k].source===enemyId);
+
+export function weaponSeal(g,id) {
+  if (!isTempered(g,id)) return 0;
+  const spec=ALL_TEMPERINGS[id];
+  return spec.mastery && invitationProgress(g,spec.source)===3 ? 2 : 1;
+}
 
 function pack(record) {
   const clean={};
-  for (const id of Object.keys(TEMPERINGS)) if (record?.[id]===true) clean[id]=true;
+  for (const id of Object.keys(ALL_TEMPERINGS)) if (record?.[id]===true) clean[id]=true;
   return clean;
 }
 
@@ -52,14 +75,15 @@ registerModuleState('weapon_tempering',{
 },{source:'duelForge'});
 
 export function temperQuote(game,id) {
-  if (!Object.hasOwn(TEMPERINGS,id)) return null;
-  const spec=TEMPERINGS[id], weapon=EQUIPMENT.weapons[id];
+  if (!Object.hasOwn(ALL_TEMPERINGS,id)) return null;
+  const spec=ALL_TEMPERINGS[id], weapon=EQUIPMENT.weapons[id];
   const stock=Object.fromEntries(Object.keys(spec.cost).map(k=>[k,accessibleUnits(game,k)]));
   const reason=!game.ownedEquip?.includes(id)?'weapon_required'
     : isTempered(game,id)?'already_tempered'
     : weapon.reqTech && !game.hasTech?.(weapon.reqTech) && !game._devGodMode?'tech_locked'
+    : spec.mastery && invitationProgress(game,spec.source)<2?'trial_required'
     : Object.entries(spec.cost).some(([k,n])=>stock[k]<n)?'materials':null;
-  return {...spec,stock,reason};
+  return {...spec,stock,reason,mastered:!!spec.mastery && invitationProgress(game,spec.source)===3};
 }
 
 registerNetCommand('armory:temper',{

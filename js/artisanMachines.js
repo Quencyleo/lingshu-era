@@ -7,10 +7,14 @@ import {
 import { consumeLedgerStock, ensureEconomyState, recordProduction } from './farmEconomy.js';
 import { forEachBuildingTile, getTile, markTileDirty } from './world.js';
 
-const host = g => g && g.isHost !== false && !g._isCoopIsolatedWorld && !g._inCoopIsolatedWorld &&
-  (!g.multiplayer?.connected || g.multiplayer.isHost === true);
+import { hasSimulationAuthority as host } from './coreRegistry.js';
+import { canPocketAccept, reconcilePocketAndStorage, storedUnits, storageRoom } from './coreOverhaul.js';
+import {
+  ARTISAN_BUILDING_IDS, completed, isArtisanBuilding, resolveArtisanRecipe, machineAt,
+  dispatchOrders, connection, pollen, blossoms, lineOf, routeJob, closeJob, canClaim,
+} from './orchardWorks.js';
+export { ARTISAN_BUILDING_IDS, isArtisanBuilding, resolveArtisanRecipe };
 const surface = game => game?.worlds?.surface ?? game?.world;
-const completed = b => b && !b.blueprint && !b.hostile && b.completed !== false && (b.hp == null || b.hp > 0);
 const fail = reason => ({ ok: false, reason });
 const validId = (table, id) => typeof id === 'string' && Object.hasOwn(table, id);
 const idOf = value => value?.id ?? value;
@@ -106,56 +110,26 @@ export function getScarecrowYieldBonus(world, tx, ty) {
   return 0;
 }
 
-// The older drying_rack still belongs to factory.js.
-export const ARTISAN_BUILDING_IDS = new Set(
-  Object.keys(ARTISAN_MACHINE_RULES).filter(id => Object.hasOwn(PASTORAL_BUILDINGS, id))
-);
-export const isArtisanBuilding = id => ARTISAN_BUILDING_IDS.has(id);
-
-const seeds = new Map(Object.entries(ITEMS).filter(([, item]) => item.crop).map(([id, item]) => [item.crop, id]));
-const cropByYield = new Map(Object.values(CROPS).map(crop => [crop.yieldItem, crop]));
 const GRADES = ['normal', 'silver', 'gold'];
 
-export function resolveArtisanRecipe(buildingId, inputItemId) {
-  if (!isArtisanBuilding(buildingId) || !validId(ITEMS, inputItemId)) return null;
-  const rules = ARTISAN_MACHINE_RULES[buildingId];
-  if (rules.passive) return null;
-  const crop = cropByYield.get(inputItemId);
-  if (buildingId === 'seed_extractor') {
-    // Legacy seed ids include seed_peach and seed_starflower.
-    const outputId = crop?.seedId ?? seeds.get(crop?.id);
-    return outputId ? { outputId, outputCount: 2, duration: rules.cycleSec } : null;
-  }
-  let recipe = rules.exact[inputItemId];
-  if (buildingId === 'artisan_keg') {
-    if (inputItemId === 'ancient_immortal_fruit' || inputItemId === 'void_starfruit') {
-      recipe = rules.exact.artisan_fruit_wine;
-    } else if (inputItemId === 'sun_flower') recipe = rules.exact.golden_corn;
-  }
-  recipe ??= rules.byCropGroup[crop?.cropGroup];
-  if (!recipe) return null;
-  return {
-    outputId: recipe.out, outputCount: recipe.qty, duration: recipe.timeSec,
-    minQuality: recipe.minQuality, qualityBoost: !!recipe.preserveQualityBoost,
-  };
-}
-
-function machineAt(world, tx, ty) {
-  if (!Number.isSafeInteger(tx) || !Number.isSafeInteger(ty)) return null;
-  const tile = getTile(world, tx, ty, false);
-  const b = tile?.building;
-  return completed(b) && isArtisanBuilding(b.id) ? tile : null;
-}
-
-export function loadArtisanMachine(game, tx, ty, inputItemId) {
+// 手投只取自己的随身原料；接仓排单只取仓货。客机材料已经在独立钱包中托管。
+export function loadArtisanMachine(game, tx, ty, inputItemId, opts = {}) {
   if (!host(game)) return fail('host_only');
-  const world = surface(game);
-  const tile = machineAt(world, tx, ty);
+  const world = surface(game), tile=machineAt(world,tx,ty);
   if (!tile) return fail('invalid_machine');
-  const b = tile.building;
-  if (b.artisan?.inputId || b.artisan?.ready) return fail('machine_busy');
-  const recipe = resolveArtisanRecipe(b.id, inputItemId);
+  const b=tile.building, row=lineOf(game,tile);
+  if (b.artisan?.inputId || b.artisan?.ready || (row?.plan && !opts.toStore)) return fail('machine_busy');
+  if (!row && Object.keys(game.orchardWorks?.lines||{}).length>=128) return fail('limit');
+  const recipe=resolveArtisanRecipe(b.id,inputItemId,opts.mix);
   if (!recipe) return fail('invalid_input');
+  if (recipe.flower && !blossoms(world,tile).has(recipe.flower)) return fail('no_flower');
+  if (opts.toStore) {
+    if (opts.remote || !connection(game,tile,opts.nodes)) return fail('no_warehouse');
+    if (storedUnits(game,inputItemId)<=0) return fail('insufficient_stock');
+  } else if (!opts.remote && game.coreOverhaul) {
+    reconcilePocketAndStorage(game);
+    if (!(game.coreOverhaul.pocket[inputItemId]>0)) return fail('insufficient_stock');
+  }
   const spent = consumeLedgerStock(ledgerView(game), inputItemId, 1);
   if (!spent.ok) return spent;
   const lot = spent.batches[0];
@@ -166,6 +140,9 @@ export function loadArtisanMachine(game, tx, ty, inputItemId) {
     inputId: inputItemId, outputId, outputCount, progress: 0, duration, ready: false, quality,
     inputSource: lot.source,
   };
+  if (!opts.toStore && !opts.remote && game.coreOverhaul) game.coreOverhaul.pocket[inputItemId]--;
+  if (!opts.remote && game.coreOverhaul) reconcilePocketAndStorage(game);
+  routeJob(game,tile,opts);
   markTileDirty(world, tile);
   game.syncBackpack?.();
   return { ok: true, outputId, outputCount, duration, quality };
@@ -176,31 +153,22 @@ function passiveActive(game, rules) {
   return rules.weatherTriggers.includes(weatherId(game.weather ?? game.farm?.weather));
 }
 
-function honeyOutput(world, tile, rules) {
-  const r = rules.flowerRadius;
-  for (let dy = -r; dy <= r; dy++) {
-    for (let dx = -r; dx <= r; dx++) {
-      const crop = getTile(world, tile.x + dx, tile.y + dy, false)?.crop;
-      if (crop && !crop.withered && rules.flowerCropIds.includes(crop.id)) return rules.flowerOut;
-    }
-  }
-  return rules.defaultOut;
-}
-
 export function updateArtisanMachines(game, dt) {
   const world = surface(game);
   if (!host(game) || !world || !Number.isFinite(dt) || dt <= 0) return 0;
   let finished = 0;
+  dispatchOrders(game,loadArtisanMachine,collectArtisanMachine);
   forEachBuildingTile(world, tile => {
     const b = tile.building;
     if (!completed(b) || !isArtisanBuilding(b.id) || b.artisan?.ready) return;
     const rules = ARTISAN_MACHINE_RULES[b.id];
     let job = b.artisan;
     if (rules.passive) {
-      if (!passiveActive(game, rules)) return;
+      const hive=b.id==='bee_house';
+      if (!passiveActive(game,rules) && !(hive && pollen(game,tile).active)) return;
       if (!job?.outputId) {
         job = b.artisan = {
-          inputId: null, outputId: rules.out ?? honeyOutput(world, tile, rules),
+          inputId: null, outputId: rules.out ?? pollen(game,tile).item,
           outputCount: rules.qty ?? 1, progress: 0, duration: rules.cycleSec, ready: false, quality: 'normal',
         };
       }
@@ -209,13 +177,19 @@ export function updateArtisanMachines(game, dt) {
     job.progress = Math.min(job.duration, job.progress + dt);
     if (job.progress + EPS >= job.duration) {
       // Flowers can appear or be harvested mid-cycle. Sample again at completion.
-      if (b.id === 'bee_house') job.outputId = honeyOutput(world, tile, rules);
+      if (b.id==='bee_house') {
+        const apiary=pollen(game,tile);
+        job.outputId=apiary.item;
+        job.quality=apiary.quality;
+      }
       job.progress = job.duration;
       job.ready = true;
       finished++;
     }
     markTileDirty(world, tile);
   });
+  // 完成这一刻就交货。补下一批时进度为零，本步绝不会重复推进时间。
+  if (finished) dispatchOrders(game,loadArtisanMachine,collectArtisanMachine);
   return finished;
 }
 
@@ -228,12 +202,12 @@ function validResult(id, job) {
     return !job.inputId && outputs.includes(job.outputId) && job.outputCount === (rule.qty ?? 1) &&
       job.duration === rule.cycleSec;
   }
-  const recipe = resolveArtisanRecipe(id, job.inputId);
+  const recipe = resolveArtisanRecipe(id, job.inputId, id==='seed_extractor' && job.duration!==rule.cycleSec);
   return recipe && recipe.outputId === job.outputId && recipe.outputCount === job.outputCount &&
     recipe.duration === job.duration;
 }
 
-export function collectArtisanMachine(game, tx, ty) {
+export function collectArtisanMachine(game, tx, ty, opts = {}) {
   if (!host(game)) return fail('host_only');
   const world = surface(game);
   const tile = machineAt(world, tx, ty);
@@ -242,22 +216,40 @@ export function collectArtisanMachine(game, tx, ty) {
   if (!job?.ready) return fail('not_ready');
   if (!validResult(b.id, job)) return fail('invalid_output');
   const { outputId: itemId, outputCount: count, quality } = job;
+  if (!canClaim(game,tile,opts.actorId,opts.remote)) return fail('reserved');
+  const row=lineOf(game,tile);
+  const transfer=opts.toStore || row?.toStore || (row?.owner && row.owner!=='local' && row.owner!==(opts.actorId||game.multiplayer?.playerId||'local'));
+  if (transfer) {
+    if (opts.remote || !connection(game,tile,opts.nodes)) return fail('no_warehouse');
+    if (game.coreOverhaul) {
+      reconcilePocketAndStorage(game);
+      if (storageRoom(game)<count) return fail('warehouse_full');
+    }
+  } else if (!opts.remote && game.coreOverhaul && canPocketAccept(game,itemId,count).acceptedQty!==count) {
+    return fail('pack_full');
+  }
   // As in exchangeStock, purchased materials cannot become verified contract stock.
   const source = job.inputSource === 'market' ? 'market' : 'crafted';
   const result = produce(ledgerView(game), itemId, count, source, quality);
   if (!result.ok) return result;
   b.artisan = null;
+  closeJob(game,tile);
+  if (!opts.remote && game.coreOverhaul) {
+    const pack=game.coreOverhaul.pocket;
+    if (!transfer) pack[itemId]=(pack[itemId]||0)+count;
+    reconcilePocketAndStorage(game);
+  }
   markTileDirty(world, tile);
   game.syncBackpack?.();
-  return { ok: true, itemId, count, quality };
+  return { ok: true, itemId, count, quality, toStore:!!transfer };
 }
 
 const HINTS = {
   artisan_keg: '鲜果、时蔬、谷物、灵茶、蜂蜜或酒',
   artisan_jar: '鲜果、时蔬、山珍或灵鱼珍籽',
-  artisan_press: '禽蛋、鲜乳、灵绒或松露',
+  artisan_press: '禽蛋、鲜乳、灵绒、松露、蓝莓、紫茄或冬梅',
   seed_extractor: '任意可播种作物的收成',
-  bee_house: '春夏秋自动采蜜，五格内的灵花可提升蜜质',
+  bee_house: '花田可提升蜜质，冬季仅在五格内有冬梅盛开时采蜜',
   lightning_collector: '灵雨或雷暴时自动蓄电',
 };
 const LABELS = { idle: '待投料', working: '加工中', ready: '可收取', dormant: '休眠中' };
@@ -266,12 +258,14 @@ export function getArtisanMachineStatus(game, tx, ty) {
   const b = machineAt(surface(game), tx, ty)?.building;
   if (!b) return null;
   const job = b.artisan, rules = ARTISAN_MACHINE_RULES[b.id];
-  const dormant = rules.passive && !passiveActive(game, rules);
+  const dormant = rules.passive && !passiveActive(game, rules) &&
+    !(b.id==='bee_house' && pollen(game,{x:tx,y:ty}).active);
   const working = job?.outputId || rules.passive;
   const state = job?.ready ? 'ready' : dormant ? 'dormant' : working ? 'working' : 'idle';
   const duration = job?.duration ?? (rules.passive ? rules.cycleSec : 0);
   const elapsed = job?.progress ?? 0;
-  const outputId = job?.outputId ?? rules.defaultOut ?? rules.out;
+  const outputId = b.id==='bee_house' && !job?.ready ? pollen(game,{x:tx,y:ty}).item :
+    job?.outputId ?? rules.defaultOut ?? rules.out;
   return {
     state, label: LABELS[state], inputName: ITEMS[job?.inputId]?.name ?? '',
     outputName: ITEMS[outputId]?.name ?? '', progress: duration ? Math.min(1, elapsed / duration) : 0,

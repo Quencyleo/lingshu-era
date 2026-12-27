@@ -236,7 +236,9 @@ test('Exemplar Migration #1: Surface Aerospace 3x3 buildings run via CoreRegistr
   const prompt = CoreRegistry.getRegisteredBuildingInteractPrompt(g, shipTile, tx, ty, w);
   assert.ok(prompt && prompt.label.includes('星舰建造干船坞'));
   assert.equal(CoreRegistry.triggerRegisteredBuildingInteract(g, shipTile, tx, ty, w), true);
-  assert.ok(g.modalsOpened.includes('map'));
+  assert.equal(g.modalsOpened.at(-1), 'worldmap');
+  assert.equal(g.ui._astrolabeOrbit, true);
+  assert.deepEqual(g.ui._astrolabeSelection, { kind: 'megastructure', id: 'surface_shipyard_' + (tx + 1) + '_' + (ty + 1) });
 
   // 验证检视器声明式信息与按钮
   const insp = CoreRegistry.getRegisteredBuildingInspectorInfo(g, shipTile.building, {

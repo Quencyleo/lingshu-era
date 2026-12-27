@@ -69,19 +69,20 @@ CORE_JS_MODULES = (
     "achievements.js", "anatomy.js", "armory.js", "armoryArt.js", "arsenalCatalog.js", "artisanMachines.js", "audio.js", "blueprints.js", "bonds.js",
     "bossPatterns.js", "cavernArt.js", "cavernGeology.js", "cavernSurvey.js", "cavernTrials.js", "characterAppearance.js", "cityQuarter.js", "cityScene.js", "cityStewardship.js",
     "colonyHud.js", "colonySim.js", "colonyZones.js", "combatAnim.js", "combatRewards.js", "config.js", "coopProduction.js", "coreOverhaul.js", "coreRegistry.js",
-    "cosmos.js", "courtyardArt.js", "cultivationPath.js", "devBotPeer.js", "devconsole.js", "districtArt.js", "duel.js", "duelForge.js", "dwarfFortress.js",
-    "ecology.js", "encounterArt.js", "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js", "factory.js", "farmEconomy.js",
-    "farming.js", "feedback.js", "fieldArms.js", "fieldAtlas.js", "fieldDials.js", "fieldSignals.js", "formation.js", "fortressCatalog.js", "fortressSprites.js",
-    "frontierSites.js", "game.js", "gpuRenderer.js", "hdBuildingsIndustry.js", "hdBuildingsSect.js", "hdSprites.js", "insigniaArt.js", "intro.js", "kinship.js",
-    "kitchen.js", "kitchenCatalog.js", "kitchenPanel.js", "landmarks.js", "landscapeArt.js", "livingWorld.js", "livingWorldSprites.js", "llm.js", "logisticsOverlay.js",
-    "machineArt.js", "meadowArt.js", "megastructures.js", "mineTram.js", "mountainScroll.js", "multiplayer.js", "netAuthority.js", "nightWatch.js", "orbitArt.js",
-    "orbitalDescent.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelCraft.js", "pixelKernel.js", "planetGlobe.js", "portArt.js", "portraits.js",
-    "produceArt.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js", "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "researchSystem.js",
-    "resonance.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js", "sectLives.js", "siegeArt.js", "siegeCampaign.js", "siegeOrders.js", "siegeView.js",
-    "spaceFront.js", "spaceFrontArt.js", "spaceOperations.js", "spacebattle.js", "sprites.js", "starportIndustry.js", "strataArt.js", "strategy.js", "tacticalBar.js",
-    "terrainOps.js", "townArt.js", "townBounds.js", "townDistricts.js", "townFavors.js", "townFavorsPanel.js", "townResidents.js", "traditions.js", "trailJournal.js",
-    "tramArt.js", "ui.js", "uiIcons.js", "vehicles.js", "vergeArt.js", "visualUiCodex.js", "visualUiComplete.js", "visualUiOverhaul.js", "waterwayArt.js",
-    "wildlife.js", "wildlifeArt.js", "wonderArt.js", "wonderPuzzles.js", "wonderScene.js", "wonderWorkshop.js", "world.js", "worldDepthAndAi.js",
+    "cosmos.js", "courtyardArt.js", "cultivationPath.js", "devBotPeer.js", "devconsole.js", "districtArt.js", "duel.js", "duelForge.js", "duelTrials.js",
+    "dwarfFortress.js", "ecology.js", "encounterArt.js", "enemyAI.js", "entities.js", "eventBus.js", "expeditions.js", "factions.js", "factory.js",
+    "farmEconomy.js", "farming.js", "feedback.js", "fieldArms.js", "fieldAtlas.js", "fieldDials.js", "fieldSignals.js", "formation.js", "fortressCatalog.js",
+    "fortressSprites.js", "frontierSites.js", "game.js", "gpuRenderer.js", "hdBuildingsIndustry.js", "hdBuildingsSect.js", "hdSprites.js", "insigniaArt.js", "intro.js",
+    "kinship.js", "kitchen.js", "kitchenCatalog.js", "kitchenPanel.js", "landmarks.js", "landscapeArt.js", "livingWorld.js", "livingWorldSprites.js", "llm.js",
+    "logisticsOverlay.js", "machineArt.js", "meadowArt.js", "megastructures.js", "mineTram.js", "mountainScroll.js", "multiplayer.js", "netAuthority.js", "nightWatch.js",
+    "orbitArt.js", "orbitAtlas.js", "orbitalDescent.js", "orchardPanel.js", "orchardWorks.js", "passSiege.js", "pastoralCatalog.js", "pastoralSprites.js", "pixelCraft.js",
+    "pixelKernel.js", "planetGlobe.js", "planetWorksArt.js", "portArt.js", "portraits.js", "produceArt.js", "raidDirector.js", "ranchCatalog.js", "ranchSprites.js",
+    "ranching.js", "realm.js", "realmPowers.js", "renderer.js", "researchSystem.js", "resonance.js", "sandboxFusion.js", "saveMigrator.js", "scavengeMod.js",
+    "sectLives.js", "siegeArt.js", "siegeCampaign.js", "siegeOrders.js", "siegeView.js", "spaceFront.js", "spaceFrontArt.js", "spaceOperations.js", "spacebattle.js",
+    "sprites.js", "starportIndustry.js", "strataArt.js", "strategy.js", "tacticalBar.js", "terrainOps.js", "titanArt.js", "titanTerritory.js", "townArt.js",
+    "townBounds.js", "townDistricts.js", "townFavors.js", "townFavorsPanel.js", "townResidents.js", "traditions.js", "trailJournal.js", "tramArt.js", "ui.js",
+    "uiIcons.js", "vehicles.js", "vergeArt.js", "visualUiCodex.js", "visualUiComplete.js", "visualUiOverhaul.js", "waterwayArt.js", "wildlife.js", "wildlifeArt.js",
+    "wonderArt.js", "wonderPuzzles.js", "wonderScene.js", "wonderWorkshop.js", "world.js", "worldDepthAndAi.js",
 )
 VENDOR_JS_MODULES = (
     "vendor/pixi.min.mjs",
@@ -4430,6 +4431,7 @@ class PyCoopRoom:
             "sneaking": bool(att.get("sneaking")),
             "dashing": bool(att.get("dashing")),
             "downed": bool(att.get("downed")),
+            "swordFlight": att.get("swordFlight") is True and att["realm"] >= 4 and not att.get("downed"),
             "downedTimer": round(_coop_safe_num(att.get("downedTimer"), 0, 0, 60), 2),
             "comboCount": max(0, int(round(_coop_safe_num(att.get("comboCount"), 0, 0, 9999)))),
             "gunnerVehicleId": att.get("gunnerVehicleId"),
@@ -4620,6 +4622,7 @@ class PyCoopRoom:
                 "sneaking": False,
                 "dashing": False,
                 "downed": False,
+                "swordFlight": False,
                 "downedTimer": 0,
                 "comboCount": 0,
                 "gunnerVehicleId": None,
@@ -4738,6 +4741,7 @@ class PyCoopRoom:
                 att["sneaking"] = bool(msg.get("sneaking"))
                 att["dashing"] = bool(msg.get("dashing"))
                 att["downed"] = bool(msg.get("downed"))
+                att["swordFlight"] = msg.get("swordFlight") is True and att["realm"] >= 4 and not att["downed"]
                 att["downedTimer"] = round(_coop_safe_num(msg.get("downedTimer"), att.get("downedTimer") or 25, 0, 60), 2) if att["downed"] else 0
                 att["comboCount"] = max(0, int(round(_coop_safe_num(msg.get("comboCount"), 0, 0, 9999))))
 
@@ -4805,6 +4809,7 @@ class PyCoopRoom:
                     "sneaking": att["sneaking"],
                     "dashing": att["dashing"],
                     "downed": att["downed"],
+                    "swordFlight": att["swordFlight"],
                     "downedTimer": att["downedTimer"],
                     "comboCount": att["comboCount"],
                     "gunnerVehicleId": att["gunnerVehicleId"],
@@ -5128,6 +5133,7 @@ class PyCoopRoom:
             att["downedTimer"] = payload["downedTimer"] if payload["downed"] else 0
             if att["downed"]:
                 att["anim"] = "downed"
+                att["swordFlight"] = False
         elif kind == "revive_complete":
             if not payload.get("rescuerName"):
                 payload["rescuerName"] = att["nickname"]

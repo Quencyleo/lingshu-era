@@ -1,6 +1,7 @@
 import { frontierLocations } from './frontierSites.js';
 import * as SiegeView from './siegeView.js';
 import { renderAtlas, placeFacilities, orbitRoutes } from './fieldAtlas.js';
+import { renderOrbit, inspectProject } from './orbitAtlas.js';
 import { getLandmarkSprite } from './landmarks.js';
 import { runningWorks, waterLanding, workAt, WORKS } from './wonderWorkshop.js';
 import { readout } from './wonderScene.js';
@@ -2721,6 +2722,20 @@ function ensureAstrolabeStyle() {
 .ls-astro-dock{padding:10px 14px;background:linear-gradient(180deg,rgba(18,24,34,.96),rgba(10,14,22,.98));border:1.5px solid rgba(212,166,82,.58);border-radius:6px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .ls-astro-dock-info{flex:1;min-width:260px;display:flex;flex-direction:column;gap:5px}
 .ls-astro-dock-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ow-mode{display:flex;align-items:center;gap:8px}
+.ow-mode button{padding:2px 1px;font-size:13px;font-family:inherit;font-weight:700;color:#94b6c4;border:none;border-bottom:2px solid transparent;background:none;cursor:pointer}
+.ow-mode button:hover,.ow-mode button:focus-visible{color:#eafffb}
+.ow-mode button[aria-pressed="true"]{border-color:#efce80;color:#ffe19a}
+.ow-readout{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}
+.ow-readout b{font-size:14px}
+.ow-material{display:inline-flex;align-items:center;gap:2px;font-size:11.5px;color:#9aebce;font-variant-numeric:tabular-nums}
+.ow-material img,.ls-orbit-world image{image-rendering:pixelated}
+.ow-short{color:#f7af82}
+.ow-purpose{font-size:12px;color:#d6e7eb}
+.ls-orbit-flow{animation:ls-orbit-haul 1s linear infinite}
+@keyframes ls-orbit-haul{to{stroke-dashoffset:-26}}
+@media(prefers-reduced-motion:reduce){.ls-orbit-flow{animation:none}}
+@media(max-width:1120px){.ow-mode button{font-size:12px}.ow-readout .ls-astro-pill{font-size:11px;padding:1px 3px}}
 .ls-astro-tag{display:inline-block;padding:1px 7px;border-radius:3px;font-size:10.5px;background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.4);color:#bae6fd}
 `;
   document.head.appendChild(st);
@@ -2811,47 +2826,10 @@ function collectPlanetaryEntities(game) {
     };
   });
 
-  // 4) 已建 3x3 地表航天巨构
+  // Installed facilities, construction sites and shared planetary works use real surface positions.
   const fac = StarportIndustry.scanSurfaceAerospaceFacilities(game);
-  const megas = [];
-  if (fac.shipyards > 0) {
-    megas.push({
-      id: 'surface_shipyard',
-      name: '星舰建造干船坞',
-      short: '坞',
-      count: fac.shipyards,
-      color: '#38f9d7',
-      dx: -9,
-      dy: -5,
-      desc: '3x3 地表露天龙门总装船坞：直接消耗精铁、芯片与电池在地表建造六型实体星舰。',
-    });
-  }
-  if (fac.elevators > 0) {
-    megas.push({
-      id: 'orbital_elevator_base',
-      name: '天梯星港基座',
-      short: '梯',
-      count: fac.elevators,
-      color: '#38bdf8',
-      dx: 9,
-      dy: -5,
-      desc: '3x3 天地贯通电磁天梯锚座：直连近地轨道星港，零重力造舰节省 25% 金属耗材。',
-    });
-  }
-  if (fac.dysonRelays > 0) {
-    megas.push({
-      id: 'planetary_dyson_relay',
-      name: '行星戴森受能巨阵',
-      short: '冕',
-      count: fac.dysonRelays,
-      color: '#facc15',
-      dx: 0,
-      dy: -10,
-      desc: '3x3 行星级聚能天穹环：全天候直供 +165kW 清洁电力，并为全宗与星海旗舰投射行星级护盾。',
-    });
-  }
-
-  return { ctr, fac, towns, wonders, strongholds, frontier: frontierLocations(game,ctr), megas: placeFacilities(game, megas, fac, ctr) };
+  const megas = placeFacilities(game, null, fac, ctr, true);
+  return { ctr, fac, towns, wonders, strongholds, frontier: frontierLocations(game,ctr), megas };
 }
 
 function resolveSpaceBattleLauncher(ui, game, explicitFn) {
@@ -2882,7 +2860,9 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   const starportState = StarportIndustry.ensureStarportState(g);
   const fleetSummary = StarportIndustry.getFleetSummary(g);
   const planetary = collectPlanetaryEntities(g);
-  const fac = planetary.fac;
+  const activeCount = planetary.megas.filter(m=>m.powered).length;
+  const buildingCount = planetary.megas.filter(m=>m.building).length;
+  const outageCount = planetary.megas.length - buildingCount - activeCount;
 
   const realmIdx = Math.max(0, Math.floor(Number(g.player?.realm) || 0));
   const realmName = REALMS?.[realmIdx]?.name || `第${realmIdx + 1}境`;
@@ -2892,6 +2872,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   const layerLabel = g.activeLayer === 'cavern' ? '地脉深窟' : g.activeLayer === 'siege' ? '要塞前线' : '九州地表';
 
   if (!ui._astrolabeSelection || !ui._astrolabeSelection.id) {
+    ui._astrolabeOrbit = false;
     const firstRestored = planetary.wonders.find((w) => w.tier >= 1) || planetary.wonders[0];
     ui._astrolabeSelection = firstRestored
       ? { kind: 'wonder', id: firstRestored.id }
@@ -2901,7 +2882,13 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
       !planetary.megas.some(m => m.id === ui._astrolabeSelection.id)) {
     ui._astrolabeSelection = {kind: 'sect_base', id: 'sect_home'};
   }
+  if (ui._astrolabeSelection.kind === 'works_plan') {
+    const done = planetary.megas.find(m=>m.kind === ui._astrolabeSelection.id);
+    if (done) ui._astrolabeSelection = {kind:'megastructure',id:done.id};
+  }
   const sel = ui._astrolabeSelection;
+  const orbital = !!ui._astrolabeOrbit;
+  const scrollTop = bodyEl.querySelector('#lsAstroHangarGrid')?.scrollTop || 0;
 
   const existing = bodyEl.querySelector('.ls-astrolabe-root');
   const root = existing || document.createElement('div');
@@ -2910,6 +2897,22 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
 
   const rerender = () => {
     renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn);
+  };
+  const pick = (kind, id) => {
+    ui._astrolabeSelection = {kind, id};
+    g.audio?.play?.('click');
+    rerender();
+  };
+  const switchMap = (next) => {
+    if (orbital === next) return;
+    ui._astrolabeOrbit = next;
+    if (next && sel.kind !== 'megastructure' && sel.kind !== 'space_zone') {
+      const site = planetary.megas.find(m=>m.flight) || planetary.megas.find(m=>m.building) || planetary.megas[0];
+      if (site) return pick('megastructure',site.id);
+      return pick('orbital_port','orbital_port');
+    }
+    if (!next && (sel.kind === 'orbital_port' || sel.kind === 'works_plan')) return pick('sect_base','sect_home');
+    pick(sel.kind,sel.id);
   };
 
   // =========================================================================
@@ -2921,13 +2924,13 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
   topBar.innerHTML = `
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
       <span class="ls-astro-pill gold">沧澜母星·${escHtml(layerLabel)} (${pTx}, ${pTy})</span>
-      <span class="ls-astro-pill ${fac.shipyards > 0 ? 'ok' : ''}">星舰建造干船坞 [${fac.shipyards > 0 ? `已建x${fac.shipyards}` : '未建'}]</span>
-      <span class="ls-astro-pill ${fac.elevators > 0 ? 'ok' : ''}">天梯星港基座 [${fac.elevators > 0 ? `已建x${fac.elevators}` : '未建'}]</span>
-      <span class="ls-astro-pill ${fac.dysonRelays > 0 ? 'ok' : ''}">行星戴森受能巨阵 [${fac.dysonRelays > 0 ? `已建x${fac.dysonRelays}` : '未建'}]</span>
+      <span class="ls-astro-pill ${activeCount?'ok':''}">工程运转 ${activeCount}</span>
+      ${buildingCount?'<span class="ls-astro-pill gold">在建 '+buildingCount+'</span>':''}
+      ${outageCount?'<span class="ls-astro-pill warn">待供电 '+outageCount+'</span>':''}
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-      <span class="ls-astro-pill ok">星港机库：<b>${fleetSummary.totalShips} 艘</b> (${portTitles[starportState.orbitalStarportLevel] || 'Lv.0'})</span>
-      <span class="ls-astro-pill ${canBodyCrossSpace ? 'gold' : 'warn'}">${canBodyCrossSpace ? '化神期·肉身渡虚就绪' : `需乘星舰入轨 (当前:${escHtml(realmName)})`}</span>
+      <span class="ls-astro-pill ok">${portTitles[starportState.orbitalStarportLevel]} · <b>${fleetSummary.totalShips} 艘</b></span>
+      <span class="ls-astro-pill ${canBodyCrossSpace ? 'gold' : 'warn'}">${canBodyCrossSpace ? '化神期 · 肉身渡虚' : `${escHtml(realmName)} · ${fleetSummary.totalShips ? '乘舰入轨' : '商港接驳免费'}`}</span>
     </div>
   `;
   if (st.compassTarget) {
@@ -2956,32 +2959,22 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
 
   leftPane.innerHTML = `
     <div class="ls-astro-pane-head">
-      <span class="ls-astro-pane-title">九州地表</span>
+      <div class="ow-mode">
+        <button type="button" data-planet-mode="terrain" aria-pressed="${!orbital}">地表舆图</button>
+        <button type="button" data-planet-mode="orbit" aria-pressed="${orbital}">母星轨道</button>
+      </div>
       <div class="ls-astro-legend">
         <span style="color:#90e9d3">巨构 ${planetary.megas.length}</span>
+        ${orbital?'<span style="color:#c6d2db">虚线为图纸</span>':`
         <span style="color:#ffdda6">圣境 ${planetary.wonders.filter(w=>w.tier).length}/7</span>
-        <span style="color:#ffb69d">收复 ${planetary.strongholds.filter(c=>c.conquered).length}/${planetary.strongholds.length}</span>
+        <span style="color:#ffb69d">收复 ${planetary.strongholds.filter(c=>c.conquered).length}/${planetary.strongholds.length}</span>`}
       </div>
     </div>
-    ${renderAtlas(g,planetary,sel,getLandmarkSprite,SiegeView.siegeEmblem)}
+    ${orbital ? renderOrbit(g,planetary,sel,fleetSummary) : renderAtlas(g,planetary,sel,getLandmarkSprite,SiegeView.siegeEmblem)}
   `;
 
-  leftPane.querySelectorAll('.ls-astro-node').forEach((nodeEl) => {
-    nodeEl.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        nodeEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      }
-    });
-    nodeEl.addEventListener('click', () => {
-      ui._astrolabeSelection = {
-        kind: nodeEl.dataset.kind,
-        id: nodeEl.dataset.id,
-      };
-      g.audio?.play?.('click');
-      rerender();
-    });
-  });
+  leftPane.querySelectorAll('[data-planet-mode]').forEach(button=>
+    button.addEventListener('click',()=>switchMap(button.dataset.planetMode==='orbit')));
 
   // ---------------- 右舞台：近地轨道星港 & 四大非换皮实景深空航区 ----------------
   const rightPane = document.createElement('div');
@@ -2998,7 +2991,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
       </div>
     </div>
 
-    ${orbitRoutes(g,StarportIndustry.SPACE_ZONES,sel)}
+    ${orbitRoutes(g,StarportIndustry.SPACE_ZONES,sel,planetary.megas)}
 
     <!-- 轨道机库船台：六型设计星舰像素缩略徽章 + 三途径造舰/直购 -->
     <div style="font-size:11.5px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center;">
@@ -3013,18 +3006,14 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
     rerender();
   });
 
-  rightPane.querySelectorAll('.ls-astro-node').forEach((nodeEl) => {
+  for (const pane of [leftPane,rightPane]) pane.querySelectorAll('.ls-astro-node').forEach((nodeEl) => {
     nodeEl.addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         nodeEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       }
     });
-    nodeEl.addEventListener('click', () => {
-      ui._astrolabeSelection = { kind: nodeEl.dataset.kind, id: nodeEl.dataset.id };
-      g.audio?.play?.('click');
-      rerender();
-    });
+    nodeEl.addEventListener('click', () => pick(nodeEl.dataset.kind,nodeEl.dataset.id));
   });
 
   const hangarGrid = rightPane.querySelector('#lsAstroHangarGrid');
@@ -3069,6 +3058,7 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
 
   stage.append(leftPane, rightPane);
   root.appendChild(stage);
+  if (scrollTop) hangarGrid.scrollTop = scrollTop;
 
   // =========================================================================
   // 3) 底部天枢详勘与一键指令船坞栏 (Bottom Celestial Inspector Dock)
@@ -3202,20 +3192,12 @@ export function renderUnifiedSpaceAstrolabe(ui, bodyEl, startSpaceBattleFn = nul
         trackCompassTo({ kind: 'town', id: tw.id, name: tw.name, tx: tw.tx, ty: tw.ty, x: tw.x, y: tw.y });
       }));
     }
-  } else if (sel.kind === 'megastructure') {
-    const mg = planetary.megas.find((m) => m.id === sel.id) || planetary.megas[0];
-    if (mg) {
-      infoBox.innerHTML = `
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <b style="font-size:14px;color:${mg.color};">${escHtml(mg.name)}  · ${mg.powered ? '已竣工' : '待供电'}</b>
-          <span class="ls-astro-tag">${mg.width}×${mg.height} · 地表 (${mg.tx}, ${mg.ty})</span>
-        </div>
-        <div style="font-size:12px;color:#e2e8f0;">${escHtml(mg.desc)}</div>
-      `;
-      actBox.appendChild(mkBtn('追踪地表设施', 'btn-primary', () => {
-        trackCompassTo({ kind: 'megastructure', id: mg.id, name: mg.name, tx: mg.tx, ty: mg.ty });
-      }));
-    }
+  } else if (['megastructure','works_plan','orbital_port'].includes(sel.kind)) {
+    inspectProject(ui, planetary, sel, {
+      info:infoBox, act:actBox, btn:mkBtn, track:trackCompassTo, pick, upCost,
+      upgrade:()=>{ StarportIndustry.orderStarship(g, 'upgrade'); rerender(); },
+      switchMap:()=>switchMap(!orbital),
+    });
   } else if (sel.kind === 'sect_base') {
     const mods = getWonderPassiveModifiers(g);
     infoBox.innerHTML = `

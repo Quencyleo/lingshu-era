@@ -879,8 +879,7 @@ export function renderGraphicalPocketAndWarehouse(ui, bodyEl, tab = 'grid') {
       });
     } else if (isBossSummon && totalQty > 0) {
       addBtn('召唤首领', 'btn-danger', () => {
-        const res = BossPatterns.summonBossByItem?.(g, id);
-        if (res?.ok) { ui.updateHud?.(); ui.closeModal?.(); } else ui.renderModal?.();
+        if (g.useConsumable?.(id)) { ui.updateHud?.(); ui.closeModal?.(); } else ui.renderModal?.();
       });
     } else if (bionicDef && totalQty > 0) {
       addBtn('植入义体', 'btn-primary btn-gold', () => {

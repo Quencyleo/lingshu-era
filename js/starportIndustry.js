@@ -1484,6 +1484,18 @@ function packFleet(raw) {
   };
 }
 
+// All three aerospace facilities occupy 3x3 tiles. The atlas identifies a site by its centre.
+function openFacilityMap(game, kind, site) {
+  const ui = game?.ui;
+  if (!ui) return;
+  const tx = site?.tile?.x ?? site?.tx, ty = site?.tile?.y ?? site?.ty;
+  ui._astrolabeSelection = Number.isInteger(tx) && Number.isInteger(ty)
+    ? {kind: 'megastructure', id: kind + '_' + (tx + 1) + '_' + (ty + 1)}
+    : {kind: 'works_plan', id: kind};
+  ui._astrolabeOrbit = true;
+  ui.openModal?.('worldmap');
+}
+
 function registerStarportFoundationHooks() {
   CoreRegistry.registerBuff('aerospace_aegis_resonance', {
     name: '天穹星港护盾共鸣',
@@ -1511,9 +1523,9 @@ function registerStarportFoundationHooks() {
       const summary = getFleetSummary(game);
       return `打开 星舰建造干船坞（现役舰队 ${summary.totalShips} 艘 · 总装与出航）`;
     },
-    onInteract: (game) => {
+    onInteract: (game, site) => {
       game.audio?.play?.('click');
-      game.ui?.openModal?.('map');
+      openFacilityMap(game, 'surface_shipyard', site);
       return true;
     },
     renderOverlay: (ctx, game, { centerX, py, elapsed, lowFx }) => {
@@ -1535,7 +1547,7 @@ function registerStarportFoundationHooks() {
         ctx.fillText(`舰队 ${summary.totalShips}艘`, Math.round(centerX), Math.round(py - 2));
       }
     },
-    getInspectorInfo: (game, building) => {
+    getInspectorInfo: (game, building, site) => {
       const summary = getFleetSummary(game);
       const st = ensureStarportState(game);
       return {
@@ -1552,7 +1564,7 @@ function registerStarportFoundationHooks() {
             tone: 'primary',
             onClick: (g) => {
               g.audio?.play?.('click');
-              g.ui?.openModal?.('map');
+              openFacilityMap(g, 'surface_shipyard', site);
             },
           },
         ],
@@ -1571,9 +1583,9 @@ function registerStarportFoundationHooks() {
       }
     },
     getInteractPrompt: () => '接入 天梯星港基座（建港与扩建费用减免约 25%）',
-    onInteract: (game) => {
+    onInteract: (game, site) => {
       game.audio?.play?.('click');
-      game.ui?.openModal?.('map');
+      openFacilityMap(game, 'orbital_elevator_base', site);
       return true;
     },
     renderOverlay: (ctx, _game, { centerX, py, footBottomY, elapsed, lowFx }) => {
@@ -1586,7 +1598,7 @@ function registerStarportFoundationHooks() {
       ctx.lineTo(centerX, py - 22);
       ctx.stroke();
     },
-    getInspectorInfo: (game, building) => {
+    getInspectorInfo: (game, building, site) => {
       const st = ensureStarportState(game);
       return {
         statusText: building.blueprint ? '施工中' : '天梯电磁贯通',
@@ -1602,7 +1614,7 @@ function registerStarportFoundationHooks() {
             tone: 'primary',
             onClick: (g) => {
               g.audio?.play?.('click');
-              g.ui?.openModal?.('map');
+              openFacilityMap(g, 'orbital_elevator_base', site);
             },
           },
         ],
@@ -1617,16 +1629,16 @@ function registerStarportFoundationHooks() {
         ? '行星戴森受能巨阵（已激活天穹星港护盾共鸣 · 打开深空星图）'
         : '汲取 行星戴森受能巨阵（赋予 45s 天穹护盾共鸣 + 打开星图）'
     ),
-    onInteract: (game) => {
+    onInteract: (game, site) => {
       if (game?.player) {
         CoreRegistry.applyEntityBuff(game, game.player, 'aerospace_aegis_resonance', { duration: 45 });
         game.toast?.('行星戴森受能巨阵共鸣激活：护甲 +12、移速 +8%、回灵提升（45 秒）！', 'good');
       }
       game.audio?.play?.('click');
-      game.ui?.openModal?.('map');
+      openFacilityMap(game, 'planetary_dyson_relay', site);
       return true;
     },
-    getInspectorInfo: (_game, building) => ({
+    getInspectorInfo: (_game, building, site) => ({
       statusText: building.blueprint ? '施工中' : '天穹聚能 +165kW',
       statusTone: building.blueprint ? 'idle' : 'ok',
       rows: [
@@ -1638,7 +1650,7 @@ function registerStarportFoundationHooks() {
           id: 'open_dyson_map',
           label: '深空航区总控',
           tone: 'primary',
-          onClick: (g) => g.ui?.openModal?.('map'),
+          onClick: (g) => openFacilityMap(g, 'planetary_dyson_relay', site),
         },
       ],
     }),

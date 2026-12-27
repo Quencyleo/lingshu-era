@@ -1,4 +1,5 @@
 // 作物收获物与生产原料。像素坐标沿用 icon32，内部造型保留两格空白，由内核补上选择性描边。
+import { CROPS, ITEMS } from './config.js';
 import { ramp, MAT, PALETTES } from './pixelKernel.js';
 import { art, face, stroke, box, rivet, gem, organic, metal, timber, stone, gold, ice, jade, bronze, crystal } from './pixelCraft.js';
 
@@ -1612,6 +1613,353 @@ painters.veh_engine=s=>{
   rivet(s,16,22,gold,8);
 };
 
+// 农艺工坊。保湿肥用扎口蓝布与水滴，速生肥用紫纸筒与新芽，草木灰用敞口箩筐。
+painters.fert_retain=s=>{
+  glaze(s,14,8,[6,6,7,8,9,10,10,11,11,11,11,12,12,12,12,12,11,11,10,9,8],indigo,1);
+  face(s,[6,16,10,10,6,5,12,4,15,2,18,5,22,4,18,10,22,15,16,12,13,18,10,13],frost.md,2,organic);
+  face(s,[7,6,13,5,15,3,16,8,12,9,9,14,10,9],ice.lt,2,organic);
+  stroke(s,[8,8,12,9,18,9,21,7,25,7,26,10,24,12,20,9,24,16],earth.dk,3,3,organic);
+  stroke(s,[7,8,12,9,18,9,21,7,25,7,26,10,24,11,20,9,24,16],maize.b,1,3,organic);
+  s.line(9,8,14,8,cream.hi,3);
+  stroke(s,[6,23,8,16,9,15],frost.lt,1,3);
+  face(s,[14,12,18,17,19,21,17,24,13,25,10,23,9,20,11,16],ice.hi,4,organic);
+  face(s,[14,14,18,19,17,22,14,24,10,21,11,18],frost.b,4,organic);
+  stroke(s,[16,18,17,20,15,22,13,22],indigo.b,1,4);
+  spot(s,12,18);
+  for(const [x,y] of [[24,22],[21,26],[27,26]]) {
+    bulb(s,x,y,2.4,2.6,frost,5,-.18);
+    s.px(x-1,y-1,ice.hi,6,shine);
+  }
+};
+painters.fert_speed=s=>{
+  glaze(s,14,5,[9,9,8,8,8,8,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,8,7],plum,1);
+  s.disc(14,5,9,3,grape.lt,1,organic);
+  s.disc(14,5,7,2,plum.dk,1,organic);
+  s.disc(14,5,5,1,plum.b,1,organic);
+  for(const y of [8,23]){
+    stroke(s,[6,y,11,y+2,18,y+2,22,y],earth.dk,3,2,organic);
+    stroke(s,[6,y-1,11,y+1,18,y+1,22,y-1],maize.b,2,2,organic);
+    s.line(8,y,13,y+1,cream.hi,2);
+  }
+  face(s,[7,16,14,11,20,16,14,23],cream.b,3,organic);
+  face(s,[9,17,14,13,19,17,14,21],mint.md,3,organic);
+  stroke(s,[12,18,14,15,16,18],spring.hi,1,4);
+  s.line(14,16,14,19,cream.hi,4);
+  stroke(s,[21,23,24,15,23,9],leafGreen.dk,2,5,organic);
+  leaf(s,23,14,28,6,2.2,spring,6,.45);
+  leaf(s,23,12,18,6,2.1,mint,6,.6);
+  for(const [x,y] of [[24,22],[26,25],[21,27]]) bulb(s,x,y,2.6,2.1,spring,7);
+};
+painters.fertilizer=s=>{
+  glaze(s,16,13,[13,13,13,12,12,12,11,11,11,10,10,9,9,8,8],earth,1);
+  for(let j=0;j<3;j++) {
+    const y=14+j*4, w=12-j;
+    stroke(s,[16-w,y,10,y+3,20,y+4,16+w,y],timber.dk,2,2,organic);
+    stroke(s,[16-w,y-1,10,y+2,20,y+3,16+w,y-1],maize.b,1,2);
+  }
+  for(const x of [7,13,20,25]) {
+    const a=Math.sign(16-x)*2;
+    stroke(s,[x,15,x+a,26],timber.md,2,3);
+    s.line(x-1,16,x+a-1,25,cream.b,3);
+  }
+  s.disc(16,13,13,5,earth.lt,4,organic);
+  s.disc(16,13,11,4,timber.dk,4,organic);
+  bulb(s,15,12,10,4,stone,5,-.2);
+  for(const [x,y] of [[9,11],[12,9],[21,12],[15,13],[17,10]]) bulb(s,x,y,2.5,2,stone,5);
+  leaf(s,16,11,8,4,2.5,leafGreen,6);
+  leaf(s,16,11,25,3,3,spring,6,.5);
+  s.line(16,10,15,14,mint.dk,6);
+};
+function distillate(s,honey) {
+  const p=honey?maize:mint;
+  const body=honey?[8,9,10,11,11,11,11,11,11,11,11,11,11,11,10,9,7]:[4,5,7,8,9,9,9,9,9,9,9,9,9,8,7,6,6];
+  glaze(s,14,5,honey?[6,7,7,7,7,7,7,8]:[4,4,3,3,3,3,3,4],frost,1);
+  glaze(s,14,13,body,ice,1);
+  glaze(s,14,14,body.slice(1,-1).map(w=>w-1),honey?orange:maize,2);
+  s.disc(14,15,honey?8:5,2,maize.lt,2);
+  s.rect(10,2,9,5,earth.md,3,organic);
+  s.rect(10,2,6,4,earth.b,3,organic);
+  s.disc(14,3,4,1,cream.b,3,organic);
+  const w=honey?7:4;
+  s.disc(14,7,w+1,2,p.dk,3,organic);
+  s.disc(14,6,w+1,2,p.b,3,organic);
+  s.line(15-w,5,14,5,cream.hi,3,shine);
+  s.rect(17-w,9,1,4,cream.hi,4,shine);
+  s.rect(honey?5:7,17,1,6,ice.hi,4,shine);
+  spot(s,honey?7:9,15);
+  if(honey) {
+    for(const [x,y] of [[13,19],[17,22],[13,25]]) {
+      const f=(w,h)=>[x-w,y-1,x,y-h,x+w,y-1,x+w,y+1,x,y+h,x-w,y+1];
+      face(s,f(3,3),maize.hi,5,organic);
+      face(s,f(2,2),orange.md,5,organic);
+    }
+    stroke(s,[21,25,27,4],timber.dk,3,6,organic);
+    stroke(s,[20,24,26,4],earth.lt,1,6);
+    for(let i=0;i<4;i++) {
+      s.line(20+i,24-i*2,26+i,26-i*2,timber.dk,7);
+      s.line(20+i,23-i*2,26+i,25-i*2,maize.b,7);
+    }
+  } else {
+    leaf(s,16,10,26,7,2.7,leafGreen,5);
+    leaf(s,17,10,24,14,2.2,spring,5);
+    bulb(s,23,23,6.2,5.5,timber,6,0,0,7);
+    for(const [x,y] of [[19,21],[23,19],[23,24],[27,22]]) bulb(s,x,y,2,2,timber,7);
+    bulb(s,18,26,4.5,3,cream,8,.2,1,6);
+    s.line(15,25,19,27,earth.md,8);
+  }
+}
+painters.wild_honey=s=>distillate(s,true);
+painters.artisan_truffle_oil=s=>distillate(s,false);
+
+// 熬煮、酿造与晾晒成品。开口杯、纸封、长颈瓶与竹匾在小画面中靠剪影区分。
+painters.artisan_jam=s=>{
+  glaze(s,16,9,[6,8,9,10,10,11,11,11,11,11,11,11,11,11,11,11,10,9,8,7,6],frost,1);
+  glaze(s,16,11,[7,8,9,9,10,10,10,10,10,10,10,10,10,10,10,9,8,7],berry,2);
+  for(const [x,y] of [[10,16],[19,14],[23,22],[12,24],[18,22]]) bulb(s,x,y,3,2.7,red,3);
+  s.disc(16,19,7,6,cream.b,4);
+  bulb(s,16,20,4,3.8,berry,4);
+  leaf(s,15,17,20,14,1.3,leafGreen,5);
+  spot(s,14,18);
+  face(s,[5,14,7,7,8,5,15,3,23,4,26,7,29,14,25,13,23,16,20,12,15,14,11,12,9,15],red.md,6,organic);
+  face(s,[5,13,8,5,15,3,23,4,25,7,22,12,17,10,14,13,10,9],red.b,6,organic);
+  s.disc(16,5,8,2,peach.b,6);
+  for(const x of [9,14,19,24]) s.line(x,6,x-1,11,cream.lt,7);
+  s.line(8,7,24,7,cream.b,7);
+  stroke(s,[8,8,15,10,21,10,25,8],earth.md,2,7);
+  stroke(s,[8,8,14,9,21,9,25,7],maize.lt,1,7);
+  s.rect(7,16,1,6,ice.hi,8,shine);
+  spot(s,11,4);
+};
+painters.artisan_juice=s=>{
+  stroke(s,[17,16,22,4,28,4],red.dk,3,1,organic);
+  stroke(s,[17,16,22,3,28,3],red.lt,2,1,organic);
+  glaze(s,15,10,[10,10,10,10,10,10,10,10,10,10,9,9,9,9,9,8,8,8,8,7],frost,2);
+  glaze(s,15,13,[8,8,8,8,8,8,8,8,8,8,7,7,7,7,6],orange,3);
+  s.disc(15,12,9,4,maize.lt,3);
+  s.line(14,10,19,12,cream.hi,4);
+  s.line(18,15,22,12,maize.hi,4);
+  stroke(s,[6,11,10,14,16,15,21,14,24,11],ice.hi,1,4);
+  s.rect(8,16,1,6,cream.hi,5,shine);
+  s.rect(9,17,1,3,maize.hi,5,shine);
+  for(const [x,y] of [[14,20],[18,17],[20,23],[11,23]]) s.disc(x,y,1,1,maize.lt,5);
+  bulb(s,9,9,7,6,orange,6);
+  s.disc(9,8,6,5,maize.hi,6);
+  s.disc(9,8,5,4,orange.b,6);
+  for(const [x,y] of [[5,6],[9,4],[14,7],[11,12],[6,11]]) s.line(9,8,x,y,cream.hi,7);
+  leaf(s,11,8,17,3,1.6,mint,7);
+};
+painters.artisan_fruit_wine=s=>{
+  glaze(s,14,4,[4,4,4,3,3,3,3,3,4,6,7,8,8,8,8,8,8,8,8,8,8,8,8,8,7,6],grape,1);
+  s.rect(11,2,7,4,earth.md,2,organic);
+  s.rect(11,2,4,4,earth.b,2,organic);
+  s.disc(14,5,5,2,plum.dk,2,organic);
+  s.disc(14,4,5,1,berry.b,2,organic);
+  s.line(10,4,14,4,cream.hi,2);
+  s.rect(12,7,1,5,garlic.hi,3,shine);
+  spot(s,9,14);
+  s.rect(7,17,1,6,ice.hi,3,shine);
+  face(s,[9,17,19,15,20,22,17,25,11,24],maize.b,4);
+  face(s,[9,17,17,16,18,22,16,24,11,23],cream.b,4);
+  leaf(s,12,22,16,17,1.5,berry,5);
+  leaf(s,23,19,28,11,2.3,mint,5,-.5);
+  leaf(s,23,19,19,11,2,spring,5);
+  berries(s,[[21,21,3.6],[26,21,3.5],[23,25,3.2],[21,27,2.3]],grape);
+};
+painters.artisan_coffee=s=>{
+  s.disc(15,23,13,5,timber.dk,1);
+  s.disc(15,22,13,5,cream.b,1);
+  s.disc(15,22,11,4,earth.b,1);
+  stroke(s,[20,13,24,11,27,12,27,17,25,19,20,20],earth.dk,4,2);
+  stroke(s,[20,12,24,10,27,11,27,16,25,18,20,19],cream.lt,2,2);
+  glaze(s,13,11,[10,10,10,10,10,10,9,9,8,8,7,6,6,5],cream,3);
+  stroke(s,[5,17,11,20,17,20,22,17],earth.md,2,4);
+  stroke(s,[5,16,11,19,17,19,22,16],maize.b,1,4);
+  s.disc(13,11,10,5,garlic.hi,4,organic);
+  s.disc(13,11,9,4,timber.dk,4,organic);
+  s.disc(13,12,8,3,earth.md,4,organic);
+  stroke(s,[8,11,10,12,16,12,18,10,15,9,12,10],cream.b,1,5);
+  for(const x of [10,16]) stroke(s,[x,8,x-1,6,x+1,4,x,2],cream.b,1,5,organic);
+  for(const [x,y,j] of [[20,26,2],[25,24,-1]]) {
+    bulb(s,x,y,3.4,3.2,timber,6,.05,j);
+    stroke(s,[x-j,y-2,x+1,y,x+j,y+2],timber.dk,1,7,organic);
+  }
+};
+painters.artisan_caviar=s=>{
+  s.disc(17,10,11,7,gold.dk,1);
+  s.disc(17,9,11,7,gold.b,1);
+  s.disc(17,9,9,5,bronze.md,1);
+  s.disc(17,9,8,4,gold.lt,1);
+  face(s,[11,8,14,6,18,7,20,9,23,7,23,12,20,10,16,11,13,10],cobalt.md,2);
+  s.px(14,8,ice.hi,2);
+  glaze(s,15,17,[12,12,12,12,12,12,12,12,12,11,10,8],cobalt,3);
+  stroke(s,[3,23,8,26,15,27,22,26,27,23],gold.b,2,4);
+  s.disc(15,17,12,6,gold.lt,4);
+  s.disc(15,17,11,5,indigo.dk,4);
+  for(const [x,y] of [[9,15],[14,14],[18,14],[22,16],[7,17],[12,17],[17,17],[21,19],[10,19],[15,20]]) {
+    bulb(s,x,y,2.5,2.2,cobalt,5);
+    s.px(x-1,y-1,ice.hi,5,shine);
+  }
+};
+painters.artisan_dried_fruit=s=>{
+  s.disc(16,19,13,10,timber.dk,1);
+  s.disc(16,18,13,10,earth.b,1);
+  s.disc(16,17,12,9,maize.md,1);
+  s.disc(16,17,10,8,earth.md,1);
+  for(const [x,y,tx,ty] of [[4,19,5,22],[7,24,9,26],[13,26,16,28],[19,25,22,27],[24,22,26,24],[26,18,28,20]]) {
+    s.line(x,y,tx,ty,cream.b,2,organic);
+  }
+  for(const [x,y,p,j] of [[10,13,red,1],[15,9,orange,0],[20,12,plum,-2],[23,16,orange,1],[11,18,orange,-1],[17,19,red,1]]) {
+    bulb(s,x,y,4.6,4.8,p,3,0,j,4);
+    s.disc(x,y-1,3,3,maize.lt,4,organic);
+    s.disc(x,y-1,2,2,p.lt,4,organic);
+    s.disc(x,y-1,1,1,p.md,4,organic);
+    s.line(x-2,y+2,x,y+2,cream.b,5,organic);
+  }
+  leaf(s,21,20,27,10,2,leafGreen,6);
+};
+
+// 季节色封签。正面以作物本身的 2:1 样本印刷，底绳从左到右是春夏秋冬四结。
+const sowSeasons={spring:mint,summer:red,autumn:orange,winter:frost};
+function seedPacket(s,crop,stamp) {
+  const seasons=crop.seasons||[];
+  const p=sowSeasons[seasons[0]]||leafGreen;
+  face(s,[5,5,25,5,27,25,26,28,8,29,4,27],timber.dk,1,organic);
+  face(s,[5,5,23,5,25,26,20,28,6,28,4,24],earth.b,1,organic);
+  face(s,[5,6,22,6,23,24,19,26,5,25],cream.b,1,organic);
+  face(s,[6,8,13,9,8,21,9,24,5,24],cream.lt,1,organic);
+  face(s,[22,7,24,7,26,22,23,18,21,25,20,17],cream.md,2,organic);
+  stroke(s,[23,10,23,16,25,20],earth.md,1,2);
+  s.line(8,25,21,25,cream.hi,2);
+  face(s,[4,2,23,2,27,6,24,9,8,9,4,7],p.md,3,organic);
+  face(s,[4,2,22,2,25,6,21,7,7,7,4,5],p.b,3,organic);
+  s.line(6,3,20,3,p.lt,3);
+  s.line(7,6,20,6,p.dk,3);
+  s.line(6,5,8,5,cream.hi,3);
+  bulb(s,14,6,3.1,2.1,maize,4);
+  s.line(14,6,16,5,earth.md,4);
+  // 浅色根茎在素纸上用青底衬托。
+  if (['winter_root','jade_garlic','turnip_jade','cauliflower_jade'].includes(crop.id)) {
+    s.disc(14,16,7.5,7.5,mint.md,4,organic);
+  }
+  for(let y=0;y<16;y++) for(let x=0;x<16;x++) {
+    const k=4*((y*2+1)*32+x*2+1);
+    if(stamp[k+3]<170) continue;
+    const col=(0xff000000 | stamp[k+2]<<16 | stamp[k+1]<<8 | stamp[k])>>>0;
+    s.px(x+6,y+8,col,5,organic);
+  }
+  for(const [i,season] of Object.keys(sowSeasons).entries()) {
+    const x=7+4*i;
+    s.rect(x,25,3,3,timber.md,6,organic);
+    if(!seasons.includes(season)) continue;
+    const tint=sowSeasons[season];
+    s.rect(x,24,3,3,tint.b,6,organic);
+    s.line(x,24,x+1,24,tint.hi,6);
+  }
+  for(const [x,y,j] of [[24,23,-1],[21,27,1],[27,26,-1]]) {
+    bulb(s,x,y,2,2.4,maize,7,.13,j);
+    s.line(x-j,y-1,x+j,y+1,earth.b,7);
+  }
+}
+
+// 九味山野食材。菌伞的褶、坚果的蒂和剥开的荚肉保留在手掌大小的轮廓里。
+painters.wild_plum_berry=s=>{
+  stroke(s,[9,21,12,14,22,5],earth.dk,3,1,organic);
+  leaf(s,15,11,4,5,3.5,mint,2,.6);
+  leaf(s,15,12,27,3,3.6,leafGreen,2,.2);
+  berries(s,[[13,15,6],[22,16,6],[18,23,5],[8,21,5]],plum,true);
+};
+painters.wild_hazelnut=s=>{
+  leaf(s,15,11,26,3,3.5,spring,1);
+  leaf(s,17,11,6,4,3.4,leafGreen,1);
+  for(const [x,y,j] of [[19,15,2],[11,20,-2]]) {
+    bulb(s,x,y,8.2,8.8,timber,2,-.21,j,5);
+    bulb(s,x,y+4,7.1,3.8,earth,3,-.05,.4,5);
+    s.line(x-3,y+3,x+3,y+5,cream.lt,3);
+    stroke(s,[x-5,y-2,x-4,y-4,x-1,y-6],earth.hi,1,4);
+  }
+};
+painters.crystal_winter_berry=s=>{
+  shard(s,18,21,5,19,2,frost,1);
+  shard(s,24,24,4,15,1,ice,2);
+  leaf(s,15,14,4,5,3.6,mint,3,.5);
+  berries(s,[[10,15,6],[19,17,6],[13,22,6]],indigo);
+  for(const [x,y] of [[8,13],[18,14],[12,20]]) {
+    s.line(x-2,y,x+2,y,ice.hi,6,shine);
+    s.line(x,y-2,x,y+2,ice.hi,6,shine);
+  }
+};
+painters.wild_bamboo_shoot=s=>{
+  bulb(s,15,18,9,11,maize,1,-.36,-3,4);
+  leaf(s,18,11,23,2,1.9,mint,2);
+  leaf(s,18,12,15,3,1.9,spring,2);
+  leaf(s,17,14,26,6,2.1,leafGreen,3);
+  for(const [x,y,p] of [[17,9,maize],[15,14,earth],[14,19,timber]]) {
+    face(s,[x-7,y-2,x+1,y+4,x+9,y,x+8,y+7,x+4,y+9,x-6,y+7],p.md,3,organic);
+    face(s,[x-7,y-2,x+2,y+5,x+8,y+2,x+2,y+8,x-5,y+7],p.b,3,organic);
+    stroke(s,[x-6,y,x+1,y+5,x+7,y+2],p.hi,1,4);
+  }
+  s.disc(12,25,8,4,cream.b,5);
+  s.disc(12,25,6,2,earth.b,5);
+  s.disc(12,25,4,1,cream.lt,5);
+};
+painters.wild_leek=s=>{
+  for(const [j,[x,y,p,k]] of [[9,5,mint,-3],[13,3,leafGreen,.5],[19,2,mint,-1],[25,4,spring,1],[29,9,mint,-2],[28,15,spring,0]].entries()){
+    stroke(s,[5+j,26,11+j,20,14+j,13],cream.b,3,1+j,organic);
+    leaf(s,11+j,21,x,y,2.4,p,7+j,k);
+    s.line(5+j,27,4+j,28,earth.lt,13);
+  }
+  stroke(s,[11,15,18,20],berry.md,4,14);
+  stroke(s,[11,14,18,19],red.lt,2,14);
+  s.line(12,15,15,17,peach.lt,15);
+};
+painters.wild_chanterelle=s=>{
+  for(const [x,y,r] of [[11,13,8],[20,9,9]]) {
+    bulb(s,x-1,20,3.8,y===13?9:8,cream,1,-.12,-1.9,3);
+    face(s,[x-r,y,x-r+3,y-4,x+r,y,x+3,y+10,x-2,y+11,x-4,y+6],orange.b,2,organic);
+    for(const dx of [-6,-3,0,3,6]) s.line(x+dx,y-1,x+Math.round(dx*.5),y+7,maize.lt,3);
+    bulb(s,x,y,r,5,maize,4);
+    s.disc(x,y-1,r-2,3,orange.md,4);
+    s.disc(x,y-2,r-3,2,orange.b,4);
+    spot(s,x-5,y-3);
+  }
+  leaf(s,14,29,23,23,1.7,leafGreen,5);
+};
+painters.wild_morel=s=>{
+  for(const [x,y,r,h] of [[21,13,6,9],[11,11,7,9]]) {
+    bulb(s,x,21,4.2,7.8,garlic,1,-.1,-1,3);
+    bulb(s,x,y,r,h,earth,2,-.24,.5);
+    for(const [dx,dy] of [[0,-5],[-3,-1],[2,0],[-1,4],[4,4]]) {
+      const u=x+dx,v=y+dy;
+      bulb(s,u,v,2,2.6,timber,3,.15,-.5);
+      s.line(u-1,v,u,v+1,timber.dk,4);
+      s.line(u-2,v+2,u,v+3,earth.lt,4);
+    }
+  }
+  leaf(s,18,26,28,21,2.4,mint,5);
+};
+painters.snow_yam=s=>{
+  leaf(s,21,12,12,4,2,mint,1);
+  leaf(s,20,12,25,3,2,ice,2);
+  bulb(s,15,18,8,11,garlic,2,-.03,-6,4);
+  for(const [x,y] of [[13,13],[18,9],[22,14],[19,19],[9,21],[14,24]]) {
+    s.line(x,y,x+2,y+1,cream.md,3);
+    s.px(x-1,y,cream.hi,3);
+  }
+  bulb(s,22,23,6,5,ice,4,.1,-1);
+  s.disc(22,22,5,4,cream.hi,5);
+  s.disc(22,22,2,2,cream.b,5);
+};
+painters.fish_roe=s=>{
+  leaf(s,6,23,26,5,7,leafGreen,1,1);
+  leaf(s,4,23,26,19,6,mint,2,1);
+  for(const [x,y,r] of [[11,12,4],[17,9,4],[23,14,4],[18,16,4],[8,18,4],[13,19,4],[20,22,4],[14,24,3]]) {
+    bulb(s,x,y,r,r,red,3);
+    s.disc(x,y,r-1,r-1,orange.b,4);
+    s.disc(x+1,y+1,1,1,berry.b,4);
+    spot(s,x-1,y-2,maize.hi,2);
+  }
+};
+
 export function registerProduceArt(bank) {
   if (!bank?.items || typeof document === 'undefined') return;
   for (const [id, paint] of Object.entries(painters)) {
@@ -1620,6 +1968,16 @@ export function registerProduceArt(bank) {
     const sprite = art(32, 32, paint, 'icon32');
     sprite.isHarvestIcon = true;
     bank.items[id] = sprite;
+  }
+  for(const [id,item] of Object.entries(ITEMS)) {
+    if(!item.crop || !CROPS[item.crop] || bank.items[id]?.hdScale===2) continue;
+    const crop=CROPS[item.crop], source=bank.items[crop.yieldItem||crop.id];
+    if(source?.width!==32||source.height!==32) continue;
+    const stamp=source._rgba||source.getContext?.('2d')?.getImageData?.(0,0,32,32)?.data;
+    if(!stamp?.length) continue;
+    const sprite=art(32,32,s=>seedPacket(s,crop,stamp),'icon32');
+    sprite.isHarvestIcon=true;
+    bank.items[id]=sprite;
   }
   // 已有的灵芝、灵矿、灵石保留原始绘制，在地面同样直接显示透明剪影。
   for (const id of ['lingzhi', 'spirit_ore', 'spirit_stone']) {

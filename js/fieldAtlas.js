@@ -1,4 +1,5 @@
 import { surveyBearing } from './cavernSurvey.js';
+import { indexProjects, stamp, projectSprite, supportReadout } from './orbitAtlas.js';
 // The atlas samples only loaded terrain. Opening it must never generate chunks, reveal
 // a remote map, advance the simulation or grant a building on the strength of its plan.
 import { getTile } from './world.js';
@@ -6,7 +7,6 @@ import { createSurface, blitSurfaceToCanvas } from './pixelKernel.js';
 import { TILE_SIZE } from './config.js';
 
 const films = new WeakMap();
-const ink = new WeakMap();
 const townArt = ['market_stall', 'magma_forge', 'alchemy_hall', 'town_gatehouse', 'town_banner'];
 const terrain = {
   water: ['#124266','#1d5470'], mountain:['#435469','#344455'], grass:['#214f46','#255449'],
@@ -15,38 +15,11 @@ const terrain = {
   glassed_crater:['#664137','#4c3531'], stone_floor:['#917d5e','#786c5e'], siege_stone:['#6b655c','#726b65'],
   lava_moat:['#ad472c','#dd833d'], courtyard:['#947350','#b2905d'], path:['#8b7b55','#9b8158'],
 };
-const siteInfo = {
-  terraforming_nexus: ['地脉改造枢纽','调节地脉与耕地，支持远期定居。'],
-  orbital_railcannon: ['九霄乾坤拒止巨炮','蓄能后对高轨来袭舰船开火。'],
-  planetary_dome: ['周天护界星穹塔','为山门充能，拦截轨道光矛。'],
-  rocket_starport: ['破穹运载发射井','装载母舰组件，点火送往轨道。'],
-};
-
-export function placeFacilities(g, templates, facilities, ctr) {
-  const sites = [...(facilities?.sites || [])];
-  for (const m of g.megastructures?.structures || []) {
-    if (!m?.commissioned || m.destroyed || m.hp <= 0 || !Object.hasOwn(siteInfo,m.kind)) continue;
-    const width = m.width || (m.kind === 'rocket_starport' ? 5 : 3);
-    const height = m.height || 3;
-    sites.push({ kind:m.kind, width, height, powered:m.powered !== false,
-      tx:m.anchorTx + Math.floor(width/2), ty:m.anchorTy + Math.floor(height/2) });
-  }
-  const out = [];
-  for (const site of sites) {
-    const { tx, ty, kind } = site;
-    if (!Number.isFinite(tx) || !Number.isFinite(ty)) continue;
-    const info = siteInfo[kind];
-    const meta = templates.find(m=>m.id===kind) || (info && {name:info[0],desc:info[1],color:'#f3ce7d'});
-    if (!meta) continue;
-    const id = kind+'_'+tx+'_'+ty;
-    if (out.some(m=>m.id===id)) continue;
-    out.push({ ...meta,...site,id, dx:tx-ctr.tx,dy:ty-ctr.ty,x:(tx+.5)*TILE_SIZE,y:(ty+.5)*TILE_SIZE });
-  }
-  return out;
+// 建造预览只对经营界面开启；统计现役设施的原有调用仍仅含竣工项目。
+export function placeFacilities(g,templates,facilities,ctr,includePlans=false) {
+  return indexProjects(g,templates,facilities,ctr,includePlans);
 }
 
-// One tile is two survey samples on each axis. Retain the high bank on the north
-// shore and the dark edge on the south of a ridge even at overview scale.
 export function survey(world, ctr) {
   const s = createSurface(320,280);
   for (let col = 0; col < 160; col++) {
@@ -89,13 +62,6 @@ function texture(g,ctr) {
   }
   return v.src;
 }
-function stamp(canvas) {
-  if (!canvas?.toDataURL) return '';
-  let src=ink.get(canvas);
-  if (!src) { src=canvas.toDataURL('image/png'); ink.set(canvas,src); }
-  return src;
-}
-
 const esc = s=>String(s??'').replace(/[<>&"']/g,k=>'&#'+k.charCodeAt(0)+';');
 const pos=(dx,dy)=>({x:Math.round(310+3.875*dx),y:Math.round(210+3*dy)});
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -134,8 +100,8 @@ export function renderAtlas(g, planet, sel, getWonderArt, getEmblem) {
   const rows=[
     {kind:'sect_base',id:'sect_home',label:g.sectName||'本宗',dx:0,dy:0,src:stamp(b.sect_palace),tint:'#86fbd5'},
     ...planet.megas.map(m=>({kind:'megastructure',id:m.id,dx:m.dx,dy:m.dy,
-      label:m.name.replace(/^星舰建造|^行星戴森|^周天护界|^九霄乾坤/,'').slice(0,5),
-      src:stamp(b[m.kind]||b[m.kind+'_0']||g.sprites?.megastructures?.[m.kind]),tint:m.color})),
+      label:m.label,src:stamp(projectSprite(g,m)),tint:m.building?'#ffd67c':m.powered?m.color:'#ff947f',
+      progress:m.building?m.progress:null,active:m.powered})),
     ...(planet.frontier||[]).map(f=>({kind:'frontier',id:f.id,dx:f.dx,dy:f.dy,label:f.name,
       src:stamp(b[f.art]||b[f.art+'_0']||b.tomb_chest),tint:f.done?'#a8edbf':'#ffbd81',faded:!f.done,linked:f.done})),
     ...planet.towns.map((t,i)=>({kind:'town',id:t.id,label:t.name,dx:t.dx,dy:t.dy,src:stamp(b[townArt[i]]),tint:'#ffdd95'})),
@@ -157,12 +123,13 @@ export function renderAtlas(g, planet, sel, getWonderArt, getEmblem) {
     if (x!==ax || y!==ay) {
       links.push(`<path d="M${ax} ${ay}L${x} ${y}" stroke="${d.tint}" stroke-opacity=".7"/><circle cx="${ax}" cy="${ay}" r="2.5" fill="${d.tint}"/>`);
     }
-    const size=d.kind==='stronghold'?32:40;
+    const size=d.kind==='stronghold'?32:d.kind==='megastructure'?47:40;
     pins.push(`<g class="ls-astro-node" data-kind="${d.kind}" data-id="${esc(d.id)}" tabindex="0" role="button" aria-label="${esc(d.label)}" transform="translate(${x},${y})">
       <title>${esc(d.label)}</title>
       <ellipse cy="12" rx="19" ry="6" fill="#06171e" opacity=".68"/>
       <circle r="22" fill="${selected?'#fff19925':'transparent'}" stroke="${selected?'#ffe08b':'none'}" stroke-width="2.5"/>
       ${d.src?`<image href="${d.src}" x="${-size/2}" y="${-size/2}" width="${size}" height="${size}" style="image-rendering:pixelated" opacity="${d.faded ? .78 : 1}"/>`:`<circle r="7" fill="${d.tint}"/>`}
+      ${d.kind==='megastructure'?`<path d="M-20 17h40" stroke="#0b171f" stroke-width="5"/><path d="M-20 17h${Math.round((d.progress??(d.active?100:0))*.4)}" stroke="${d.tint}" stroke-width="3"/>`:''}
       <text y="29" fill="${selected?'#fff7b9':d.tint}" text-anchor="middle" font-weight="700" font-size="${label.length>5?11:12.5}" stroke="#071620" paint-order="stroke" stroke-linejoin="round" stroke-width="4">${label}</text>
     </g>`);
   }
@@ -204,7 +171,7 @@ export function drawBearing(ctx,g) {
 }
 
 // A route shares its silhouettes with the field scene and the commissioned fleet.
-export function orbitRoutes(g, zones, selection) {
+export function orbitRoutes(g, zones, selection, sites=[]) {
   const bank=g.sprites?.shipModules || {};
   const hull=(id,x,y,size,angle=0)=> {
     const src=stamp(bank[id]);
@@ -226,8 +193,11 @@ export function orbitRoutes(g, zones, selection) {
       const zone=zones[id] || Object.values(zones).find(z=>z.id===id);
       if (!zone) return '';
       const active=selection.kind==='space_zone' && selection.id===id;
+      const support=supportReadout(sites,id);
+      const status=support?'<text y="'+(y>48?-39:58)+'" fill="#97f5d5" font-size="13.5" text-anchor="middle" paint-order="stroke" stroke="#081520" stroke-width="3">'+esc(support)+'</text>':'';
       return `<g class="ls-astro-node" data-kind="space_zone" data-id="${id}" tabindex="0" role="button" aria-label="${esc(zone.name)}" transform="translate(${x} ${y})">
-        <title>${esc(zone.name)}</title>
+        <title>${esc(zone.name+' '+support)}</title>
+        ${status}
         <circle r="31" fill="${active?'#fff7b526':'#0a1722bf'}" stroke="${active?'#ffdf99':'#274051'}" stroke-width="1.3"/>
         ${art}
         <text y="40" text-anchor="middle" fill="${zone.color}" font-weight="700" font-size="13">${name}</text>

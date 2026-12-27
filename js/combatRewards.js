@@ -1,4 +1,6 @@
 // 万妖录与战斗共享的掉落表。固定战利品逐项结算，卷轴只从同一组抽取一项。
+import { invitationLoot } from './duelTrials.js';
+
 const SCROLL_POOLS = Object.freeze({
   high: ['scroll_meteor', 'scroll_star_domain'],
   bronze: ['scroll_lightning', 'scroll_heal_array'],
@@ -17,9 +19,10 @@ export function victoryRewards(enemy, def, opts = {}) {
   const guardian = !!enemy.isGuardian;
   const direct = [];
   if (enemy._isWonderTrialGuardian) return { fixed, draw, direct, dao: 0, bounty: 0 };
+  const bonus=boss ? invitationLoot(enemy) : null;
   for (const [itemId, count] of def?.loot || []) {
     if (guardian) direct.push([itemId, count]);
-    else fixed.push([itemId, Math.max(1, Math.round(count * mult))]);
+    else fixed.push([itemId, Math.max(1, Math.round(count * mult)) + (itemId===bonus?.core ? bonus.qty : 0)]);
   }
   if (boss) {
     fixed.push(['void_pearl', 1]);

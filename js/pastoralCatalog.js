@@ -760,13 +760,13 @@ export const PASTORAL_BUILDINGS = {
     id: 'artisan_press', name: '乳酪榨油机', cat: 'farming', icon: '榨', uiIcon: 'craft',
     solid: true, isArtisanStation: true, isWorkshopStation: true, artisanKind: 'press',
     sizeW: 1, sizeH: 1, hp: 200, cost: { wood: 16, stone: 10, iron: 4, copper: 2 },
-    desc: '把牛奶、羊奶压成奶酪，或用黑松露榨油。还能把禽蛋打成酱、把羊毛织成布。',
+    desc: '可制奶酪、榨油、拌蛋酱、织布。蓝莓胶保水，紫茄粕催芽，冬梅渣做优质肥。',
   },
   bee_house: {
     id: 'bee_house', name: '养蜂箱', cat: 'farming', icon: '蜂', uiIcon: 'crop',
     solid: true, isBeeHouse: true, isArtisanStation: true, flowerRadius: 5,
     sizeW: 1, sizeH: 1, hp: 160, cost: { wood: 16, coal: 3, iron: 2 },
-    desc: '春夏秋每 65 秒产一份野花蜂蜜。半径 5 格内有适合采蜜的花时，改产百花蜜。',
+    desc: '每 65 秒采一次蜜。周围五格内有开花植株可酿百花蜜，多种花同开会提质。冬日需冬梅开花。',
   },
   lightning_collector: {
     id: 'lightning_collector', name: '避雷集电柱', cat: 'farming', icon: '雷', uiIcon: 'power',
@@ -778,7 +778,7 @@ export const PASTORAL_BUILDINGS = {
     id: 'seed_extractor', name: '种子提取机', cat: 'farming', icon: '提', uiIcon: 'seed',
     solid: true, isSeedExtractor: true, isArtisanStation: true, isWorkshopStation: true, artisanKind: 'seed_extractor',
     sizeW: 1, sizeH: 1, hp: 200, reqTech: 'agriculture', cost: { wood: 12, iron: 6, copper: 4, spirit_stone: 2 },
-    desc: '放入收获的作物，30 秒后可取出 1～3 份对应种子，还有小概率得到太古仙果种子。',
+    desc: '投入作物，30 秒留种两份。太古仙果、虚空星果和七彩晶果可借近旁花粉杂交育种。',
   },
 };
 
@@ -1009,6 +1009,9 @@ export const ARTISAN_MACHINE_RULES = Object.freeze({
       duck_egg: { out: 'artisan_duck_mayo', qty: 1, timeSec: 35 },
       spirit_wool: { out: 'artisan_cloth', qty: 1, timeSec: 45 },
       wild_truffle: { out: 'artisan_truffle_oil', qty: 1, timeSec: 55 },
+      star_blueberry: { out: 'fert_retain', qty: 1, timeSec: 34 },
+      purple_eggplant: { out: 'fert_speed', qty: 1, timeSec: 38 },
+      frost_plum: { out: 'fert_quality', qty: 1, timeSec: 44 },
     }),
     byCropGroup: Object.freeze({}),
   }),

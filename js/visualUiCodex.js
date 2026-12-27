@@ -1,11 +1,12 @@
 import { FIELD_TECHNIQUES } from './arsenalCatalog.js';
-import { TEMPERINGS, temperingSource } from './duelForge.js';
+import { ALL_TEMPERINGS as TEMPERINGS, temperingSource } from './duelForge.js';
+import { INVITATIONS, invitationQuote, invitationProgress, inviteBoss } from './duelTrials.js';
 import { getPlayerStats, GUARDIAN_BOSS_TEMPLATES } from './entities.js';
 import { encounterPattern } from './bossPatterns.js';
 import { victoryRewards, previewVictoryRewards } from './combatRewards.js';
 // 星轨科技、八境修持、万妖录与时代演进。
 import {
-  ITEMS, BUILDINGS, EQUIPMENT, TECHS, ERAS, REALMS, DAO_BRANCHES, DAO_SKILLS, ENEMY_TYPES, BESTIARY_LORE
+  ITEMS, BUILDINGS, EQUIPMENT, TECHS, ERAS, REALMS, DAO_BRANCHES, DAO_SKILLS, ENEMY_TYPES, BESTIARY_LORE, RECIPES
 } from './config.js';
 import { researchTech, evaluateTutorial, hasDaoSkill, unlockDaoSkill } from './strategy.js';
 import { dispatchNetCommand } from './coreRegistry.js';
@@ -68,19 +69,22 @@ const EXTRA_BESTIARY_META = Object.freeze({
     title: '太古巨神 · 镇岳', habitat: '崇山绝岭 · 巨神讨伐战', danger: 5,
     behaviorLabel: '裂岳震地 · 巨神霸体',
     lore: '身躯如山岳般巍峨的太古移山巨猿，双拳捶地可掀翻整片岩层，乃九州陆地力量之巅。',
-    weakness: '巨神拍击前有明显蓄力震圈，切勿贪刀；集结门人火枪阵与反器材狙击/火箭筒持续轰击弱点！',
+    terrainMoves:'踏岳崩山冲 / 拔山投岩 / 裂地重捶',
+    terrainHint:'横移避开冲锋与落石。重捶砸向正面扇区，贴近时绕到它身后。',
   },
   titan_sea_leviathan: {
     title: '太古巨神 · 镇海', habitat: '东海群岛 · 沧溟深渊', danger: 5,
     behaviorLabel: '怒潮涡流 · 深海吐息',
     lore: '横跨沧溟的太古玄鲸巨龙，兴风作浪掀起滔天水龙卷，鳞甲蕴含万年寒渊灵力。',
-    weakness: '特斯拉链式雷暴炮与电浆武器对其潮湿鳞甲极具杀伤力；注意横向规避高压水柱扫射。',
+    terrainMoves:'跨海奔腾 / 潜涛破浪 / 回旋潮眼',
+    terrainHint:'水面挡不住沧龙。海潮成环时，回到潮眼三格内，或退出整圈。',
   },
   titan_magma_colossus: {
     title: '太古巨神 · 焚天', habitat: '赤煞火山口 · 熔岩地心', danger: 5,
     behaviorLabel: '地火喷发 · 熔核护甲',
     lore: '由地心玄武岩与万载地火凝聚的不灭熔岩泰坦，每踏一步皆留炽热火海，是锻造神兵仙金的终极试炼。',
-    weakness: '绝对零度急冻射线与寒霜词条可显著压制其熔核高温；切忌站在熔岩裂纹带内硬扛！',
+    terrainMoves:'裂山踏火 / 火山天火 / 地核十字',
+    terrainHint:'避开冲锋留下的熔岩。两道灼线相交时，斜向离开十字中心。',
   },
 });
 
@@ -717,12 +721,50 @@ export function buildFullBestiaryEntries(game = null) {
       habitat:lore.habitat || extra.habitat || TERRITORIES[id] || def.biomeTag || '九州荒野',
       behaviorLabel, moves, forgeId, temperId:temperingSource(id), cast:technique?.cast,
       lore:lore.lore || extra.lore || '',
+      terrainHint:extra.terrainHint, terrainMoves:extra.terrainMoves,
       weakness:technique?.hint || profile?.hint || BOSS_HINT[first] || lore.weakness || extra.weakness || '打断起手，拉开距离。',
       dropTable,
     });
   }
   const rank = {wild:0,tactical:1,boss:2};
   return list.sort((a,b)=>rank[a.category]-rank[b.category] || a.hp-b.hp);
+}
+
+// 普通战绩与世界首斩分列。每一档预览都传入实际召唤标记，按真实掉落表计算。
+function invitationView(g,e,chosen,img,esc,stats) {
+  const route=INVITATIONS[e.id];
+  if (!route) return {row:e,html:''};
+  const progress=invitationProgress(g,e.id);
+  const rank=chosen??Math.min(progress,2);
+  const buttons=['常规','真身','极诣'].map((title,i)=>
+    `<button type="button" data-grade="${i}" aria-pressed="${rank===i}" class="${progress>i?'won':''}">
+      <i aria-hidden="true">${progress>i?'◆':'◇'}</i>${title}${i?`<small>${i===1?'金丹':'化神'}</small>`:''}
+    </button>`).join('');
+  const q=rank?invitationQuote(g,e.id,rank):null;
+  const temper=TEMPERINGS[route.weapon];
+  const sigil=ITEMS[route.item].name;
+  const header=`<div class="duel-select">${buttons}</div>
+    <div class="duel-origin"><b>${progress?'已首斩':'首斩'}</b>${esc(route.origin)}</div>`;
+  if (!q) return {row:e,html:header};
+  const def=ENEMY_TYPES[e.id];
+  const table=victoryRewards({...def,typeId:e.id,duelRank:rank,summonedByItem:q.item},def,
+    {lootMult:stats?.ngMods?.active?stats.ngMods.lootMult:1});
+  const dropTable=previewVictoryRewards(table,stats?.blessingMods?.lootMult||1)
+    .map(d=>({...d,name:ITEMS[d.itemId]?.name||d.itemId}));
+  const core=dropTable.find(d=>d.itemId.startsWith('boss_core_'));
+  const recipe=RECIPES.find(r=>r.out?.[q.item]);
+  const craft=recipe?Object.entries(recipe.in).map(([id,n])=>ITEMS[id].name+' ×'+n).join('、'):'';
+  const html=header+`<div class="duel-bout">
+    <div class="duel-call"><span title="${esc(craft)}">${img(q.item,sigil)}${esc(sigil)} <b>${q.stock}/1</b></span>
+    <button type="button" data-invite="${rank}" ${q.reason?'disabled':''}>
+      ${q.reason?esc(q.reason):'耗一件 · 邀战'+q.grade.title}
+    </button></div>
+    <div><b>${esc(q.move)}</b> ${esc(q.hint)}${rank===2?esc(q.master):''}</div>
+    <div class="duel-prize">${core?img(core.itemId,core.name):''}<strong>灵核 ×${core?.qty}</strong>
+    <span>${rank===1?'胜后可锻「'+esc(temper.title)+'」':'胜后「'+esc(temper.title)+'」追加效果'} · ${esc(rank===1?temper.result:temper.mastery)}</span></div>
+    <details><summary>祭器配方及邀战地点</summary>${esc(craft)}。前往镇外十二格的荒野或地脉矿洞，联机由房主发起。每场消耗一件祭器。</details>
+  </div>`;
+  return {row:{...e,hp:q.hp,dmg:q.dmg,dropTable},html};
 }
 
 export function renderIllustratedBestiaryCodex(ui, bodyEl) {
@@ -751,8 +793,11 @@ export function renderIllustratedBestiaryCodex(ui, bodyEl) {
   const search=shell.querySelector('.hunt-query');
   const bar=shell.querySelector('#v6BestiaryCatTabs');
   const fields = e=>[e.name,e.habitat,e.behaviorLabel,EQUIPMENT.weapons[e.forgeId]?.name,
-    EQUIPMENT.weapons[e.temperId]?.name,TEMPERINGS[e.temperId]?.title,...e.dropTable.map(d=>d.name)].join(' ');
-  const show = e=>{
+    EQUIPMENT.weapons[e.temperId]?.name,TEMPERINGS[e.temperId]?.title,ITEMS[INVITATIONS[e.id]?.item]?.name,
+    INVITATIONS[e.id]?.move,e.terrainMoves,...e.dropTable.map(d=>d.name)].join(' ');
+  const stats=g.player?getPlayerStats(g):null;
+  const show = (base,chosen)=>{
+    const {row:e,html:challenge}=invitationView(g,base,chosen,img,esc,stats);
     ui._selectedBestiaryId=e.id;
     for (const btn of grid.querySelectorAll('button')) {
       const selected = btn.dataset.beast===e.id;
@@ -782,6 +827,8 @@ export function renderIllustratedBestiaryCodex(ui, bodyEl) {
         ${meter('攻击',e.dmg,100,'#ffc75d')}
         ${meter('速度',e.speed,160,'#6cdbc4')}
       </div>
+      ${challenge}
+      ${e.terrainMoves?`<div class="hunt-hint"><b>地势三式</b> ${esc(e.terrainMoves)}<div>${esc(e.terrainHint)}</div></div>`:''}
       <div class="hunt-hint"><b>${esc(e.behaviorLabel)}${e.cast ? ' · '+e.cast+' 秒' : ''}</b> ${esc(e.weakness)}
         ${e.moves.length ? `<div>招式 · ${e.moves.map(esc).join(' / ')}</div>` : ''}
         ${e.lore ? `<details><summary>异闻</summary>${esc(e.lore)}</details>` : ''}
@@ -794,6 +841,16 @@ export function renderIllustratedBestiaryCodex(ui, bodyEl) {
       ${temper ? `<button type="button" class="hunt-forge hunt-temper">${img(temper.icon)}<span>锻印 · <b>${esc(temper.title)}</b></span><strong>${esc(EQUIPMENT.weapons[e.temperId].name)}</strong></button>` : ''}
       <div class="hunt-fineprint">${e.guardian ? '首斩山灵时，标有入库的材料直接收取，卷轴与沧海灵珠落地。' : '数量含当前战利品加成，额外悬赏与试炼另计。'}</div>`;
     dossier.scrollTop=0;
+    for (const tab of dossier.querySelectorAll('[data-grade]')) tab.addEventListener('click',()=>show(base,+tab.dataset.grade));
+    const call=dossier.querySelector('[data-invite]');
+    call?.addEventListener('click',()=>{
+      const out=inviteBoss(g,e.id,+call.dataset.invite);
+      if (out.ok) { ui.updateHud?.(); ui.closeModal?.(); }
+      else {
+        if (out.reason!=='summon_failed') g.toast?.('当前无法邀战，请核对首斩、境界与祭器。','warn');
+        show(base,+call.dataset.invite);
+      }
+    });
     dossier.querySelector('.hunt-forge:not(.hunt-temper)')?.addEventListener('click',()=>{
       ui._selectedWeaponId=weapon.id;
       ui._armoryView='all';

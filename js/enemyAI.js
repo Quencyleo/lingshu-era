@@ -11,6 +11,7 @@
 // =====================================================================
 import * as World from './world.js';
 import * as CFG from './config.js';
+import { invitationRank } from './duelTrials.js';
 
 const TILE_SIZE = World.TILE_SIZE || 32;
 
@@ -472,6 +473,7 @@ export function serializeEnemyAIState(en) {
   return {
     v: 1,
     aiArchetype: en.aiArchetype,
+    ...(invitationRank(en) ? {duelRank:en.duelRank} : {}),
     hasPackMorale: Boolean(en.hasPackMorale),
     flankSign: en.flankSign === -1 ? -1 : 1,
     strafeSign: en.strafeSign === -1 ? -1 : 1,
@@ -510,6 +512,8 @@ export function restoreEnemyAIState(en, saved) {
     return _clamp(val, 0, maxVal);
   };
 
+  const rank=invitationRank(en,saved.duelRank);
+  if (rank) en.duelRank=rank;
   if (typeof saved.aiArchetype === 'string' && VALID_ARCHETYPES.has(saved.aiArchetype)) {
     en.aiArchetype = saved.aiArchetype;
   }

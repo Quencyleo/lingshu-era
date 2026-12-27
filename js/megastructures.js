@@ -14,6 +14,7 @@ import { ITEMS, TILE_SIZE } from './config.js';
 import * as World from './world.js';
 import * as Kinship from './kinship.js';
 import * as TerrainOps from './terrainOps.js';
+import { hasSimulationAuthority, registerSyncChannel } from './coreRegistry.js';
 
 let _vehiclesMod = null;
 let _orbitalMod = null;
@@ -1144,14 +1145,90 @@ export function demolishMegastructure(game, megaId, refundRatio = 0.5) {
   return { ok: true, megaId, refunded };
 }
 
+// 供施工现场、星图和充能循环共用。开火另按防御电网核算，停电不会抹去既有蓄能。
+// Only the host owns construction and deliveries. A guest sees a compact read-only
+// projection of the room's works, never another copy of inventory or live launches.
+const worksByRoom = new WeakMap();
+const noWorks = Object.freeze({ structures: Object.freeze([]), powerRatio: 0 });
+export function visibleMegastructures(game) {
+  if (!game || hasSimulationAuthority(game)) return game?.megastructures;
+  const snapshot = worksByRoom.get(game);
+  return snapshot && snapshot.world === game.worlds?.surface && snapshot.room === game.multiplayer?.roomId
+    ? snapshot.view : noWorks;
+}
+
+function worksPreview(game) {
+  const st = game.megastructures;
+  const rows = [];
+  const units = payload=>Math.min(1000000, Object.values(payload || {}).reduce((n,v)=>n+(_isStrictInt(v)&&v>0?v:0),0));
+  for (const m of st?.structures || []) {
+    if (!m || m.destroyed || !(m.hp > 0) || !_isStrictInt(m.anchorTx) || !_isStrictInt(m.anchorTy)) continue;
+    const kind = MEGASTRUCTURE_IDS.indexOf(m.kind);
+    if (kind < 0) continue;
+    const def = MEGASTRUCTURE_DEFS[m.kind];
+    const stage = _safeClamp(Math.floor(m.stage),1,3);
+    const progress = Number.isFinite(m.stageWorkDone) ? m.stageWorkDone / def.stageWork[stage-1] : m.stageProgress;
+    const flight = m.kind === 'rocket_starport' && st.pendingLaunches?.find(l=>l && !l.delivered && l.starportId===m.id);
+    rows.push([kind, m.anchorTx, m.anchorTy, m.commissioned===true ? 4 : stage,
+      Math.round(_safeClamp(progress,0,1)*1000), Math.ceil(_safeClamp(m.hp,1,def.maxHp)),
+      Math.floor(_safeClamp(m.charge,0,def.maxCharge || 0)), Math.floor(_safeClamp(m.shieldCharge,0,def.maxShieldCharge || 0)),
+      Math.floor(_safeClamp(m.launchesCount,0,1000000)), units(m.rocketPayload),
+      flight ? Math.ceil(100*_safeClamp(flight.remainingTime,0,60)) : 0,
+      flight ? Math.ceil(100*_safeClamp(flight.duration,0,60)) : 0,
+      flight ? units(flight.payload) : 0]);
+    if (rows.length===64) break;
+  }
+  return {live: rows.length && megastructurePowerRatio(game)>0 ? 1 : 0, rows};
+}
+
+function receiveWorksPreview(game, data) {
+  if (!game || hasSimulationAuthority(game) || !data || ![0,1].includes(data.live) ||
+      !Array.isArray(data.rows) || data.rows.length>64) return false;
+  const structures = [], seen = new Set();
+  for (const row of data.rows) {
+    if (!Array.isArray(row) || row.length!==13 || !row.every(_isStrictInt)) return false;
+    const [code,x,y,phase,permille,hp,charge,shieldCharge,launchesCount,loaded,remaining,duration,quantity] = row;
+    const kind = MEGASTRUCTURE_IDS[code], def = MEGASTRUCTURE_DEFS[kind];
+    if (!def || Math.abs(x)>1000000 || Math.abs(y)>1000000 || phase<1 || phase>4 ||
+        permille<0 || permille>1000 || hp<1 || hp>def.maxHp || charge<0 || charge>(def.maxCharge || 0) ||
+        shieldCharge<0 || shieldCharge>(def.maxShieldCharge || 0) || remaining<0 || remaining>duration ||
+        duration>6000 || [launchesCount,loaded,quantity].some(n=>n<0||n>1000000) ||
+        (kind!=='rocket_starport' && (launchesCount || loaded || duration || quantity))) return false;
+    const id = kind+'_'+x+'_'+y;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    const flight = remaining>0 ? Object.freeze({remaining:remaining/100,quantity,progress:Math.round(100*(1-remaining/duration))}) : null;
+    structures.push(Object.freeze({
+      id,kind,anchorTx:x,anchorTy:y,width:def.width,height:def.height,stage:Math.min(phase,3),
+      commissioned:phase===4,stageProgress:permille/1000,hp,maxHp:def.maxHp,
+      charge,maxCharge:def.maxCharge,shieldCharge,maxShieldCharge:def.maxShieldCharge,
+      launchesCount,loaded,hasRocket:loaded>0,flight,
+      rocketAnim:flight ? Object.freeze({active:true,timer:(duration-remaining)/100,duration:duration/100}) : null,
+    }));
+  }
+  const view = Object.freeze({structures:Object.freeze(structures),powerRatio:data.live});
+  worksByRoom.set(game, {world:game.worlds?.surface,room:game.multiplayer?.roomId,view});
+  return true;
+}
+
+registerSyncChannel('planet_works', {
+  scope:'world', intervalSec:.75, serializeHost:worksPreview, hydrateGuest:receiveWorksPreview,
+  onHostMigrate:game=>{worksByRoom.delete(game);},
+}, {source:'megastructures'});
+
+export function megastructurePowerRatio(game) {
+  const power = game?.power;
+  if (!(Number(power?.gen) > 0)) return 0;
+  const ratio = Number.isFinite(Number(power.ratio)) ? Number(power.ratio) : 1;
+  return ratio >= 0.25 ? Math.min(1, ratio) : 0;
+}
+
 /** 每帧更新所有在建与竣工巨构（推进施工、蓄能巨炮、充能护界穹顶、推进火箭升空、冷却坠骸余火） */
 export function updateMegastructures(game, dt) {
   if (!game || !Number.isFinite(dt) || dt <= 0) return null;
   const st = ensureMegastructuresState(game);
-  const powerRatio = Number.isFinite(Number(game.power?.ratio))
-    ? Math.max(0, Math.min(1, Number(game.power.ratio)))
-    : (game.power?.gen > 0 ? 1 : 0);
-  const hasPower = (Number(game.power?.gen) || 0) > 0 && powerRatio >= 0.25;
+  const powerRatio = megastructurePowerRatio(game);
+  const hasPower = powerRatio > 0;
   const disciples = Array.isArray(game.disciples) ? game.disciples : [];
 
   for (const mega of st.structures) {

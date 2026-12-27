@@ -1,3 +1,4 @@
+import { titanWarnings } from './titanTerritory.js';
 // 锁定预警、踏隙与还击。玩家的瞬时出手机会不进存档，也不写入敌方同步状态。
 import { hasSimulationAuthority } from './coreRegistry.js';
 
@@ -13,6 +14,10 @@ export function withinStrike(part, target) {
   if (!part || !target) return false;
   const x = target.x - part.x, y = target.y - part.y;
   if (part.shape === 'circle') return x*x + y*y <= part.radius*part.radius;
+  if (part.shape === 'ring') {
+    const r = Math.hypot(x,y);
+    return r >= part.innerRadius && r <= part.radius;
+  }
   const c = Math.cos(part.angle), s = Math.sin(part.angle);
   const along = x*c + y*s;
   if (part.shape === 'cone') {
@@ -56,6 +61,10 @@ export function beginDash(game) {
     }
     if (en.stunTimer > 0 || en.moraleFleeTimer > 0) continue;
     for (const part of en._tell?.parts || []) consider(en,part,en._tell.timer,en._tell.parts);
+    if (en.isColossalTitan) {
+      const threats = titanWarnings(en);
+      for (const part of threats) consider(en,part,part.timer,threats);
+    }
     const st = en.bossPattern;
     if (st?.telegraph) consider(en,st.telegraph,st.telegraph.timer);
     if (st?.echoSlam) consider(en,st.echoSlam.telegraph,st.echoSlam.timer);

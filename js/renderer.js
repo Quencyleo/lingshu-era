@@ -1,3 +1,4 @@
+import { titanPose } from './titanArt.js';
 import { riverEdgeMask, bridgeEdgeMask } from './waterwayArt.js';
 import { drawOutlands } from './vergeArt.js';
 import { drawFieldText } from './fieldSignals.js';
@@ -9,6 +10,7 @@ import { tramOf, tramMoving } from './mineTram.js';
 import { drawRail, drawTrolley } from './tramArt.js';
 import { strata, cavernFloor } from './strataArt.js';
 import { drawBearing } from './fieldAtlas.js';
+import { megastructurePowerRatio, visibleMegastructures } from './megastructures.js';
 import { drawBelt, isWorkshopMachine, machineSprite, machineWorking } from './machineArt.js';
 import { drydockSprite } from './portArt.js';
 import { treeSprite } from './landscapeArt.js';
@@ -7094,6 +7096,10 @@ export class PixelRenderer {
       if (animSpr) spr = animSpr;
     }
     const eRig = CombatAnim.stepAndSampleRig(en, dt, this._animFrameToken || elapsed);
+    if (isColossal) {
+      const pose = titanPose(en, elapsed, netHints, eRig.active && (eRig.flashAlpha || 0) < 0.02);
+      spr = this.sprites.units[en.typeId + '_' + pose] || spr;
+    }
     const strideSprite = !isBoss && !isGuardian && !isColossal && encounterStride(en, elapsed, netHints, eRig.active);
     if (strideSprite) spr = strideSprite;
     const dw = isColossal ? (en.sizePx || 144) : isGuardian ? 62 : isBoss ? 56 : isSplitMini ? 22 : isTactical32 ? 32 : 26;
@@ -12272,7 +12278,8 @@ export class PixelRenderer {
 
   // 2) 真多格分阶段巨构奇观（3×3 / 5×3）+ 破穹运载火箭尾焰升空 + 3×3 星舰坠骸燃烟 + 周天护界星穹光幕！
   _renderMegastructures(ctx, game, world, elapsed, animFrame2, lightSources) {
-    const msRoot = game?.megastructures || null;
+    const msRoot = visibleMegastructures(game);
+    const gridLive = (msRoot?.powerRatio ?? megastructurePowerRatio(game)) > 0;
     const rawList = msRoot?.structures || msRoot?.list || world?.megastructures || [];
     const wrecks = msRoot?.wrecks || [];
     const lowFx = !!this._a11y?.lowFx;
@@ -12294,6 +12301,7 @@ export class PixelRenderer {
     }
 
     for (const ms of drawList) {
+      if (ms.destroyed || ms.hp <= 0) continue;
       const mId = ms.kind || ms.type || ms.id || '';
       if (!mId) continue;
       const isStarport = mId === 'rocket_starport';
@@ -12316,15 +12324,18 @@ export class PixelRenderer {
         ctx.fillRect(px + 4, py + ph - 8, pw - 8, 12);
       }
 
+      const complete = ms.commissioned === true || (ms.commissioned == null && ms.completed === true);
+      const powered = complete && ms.powered!==false && gridLive;
+      const idle = !powered && stage >= 3 && this.sprites.megastructures[mId+'_idle'];
       const spr = isWreck
         ? (this.sprites.megastructures[`crash_wreck_${animFrame2}`] || this.sprites.megastructures.crash_wreck)
-        : (this.sprites.getMegastructureSprite ? this.sprites.getMegastructureSprite(mId, stage, animFrame2) : this.sprites.megastructures[mId]);
+        : idle || (this.sprites.getMegastructureSprite ? this.sprites.getMegastructureSprite(mId, stage, animFrame2) : this.sprites.megastructures[mId]);
       if (spr) {
         ctx.drawImage(spr, px, py, pw, ph);
       }
 
-      // 施工阶段 (Stage 1 / Stage 2) 焊接电弧火星 + 清晰进度条
-      if (!isWreck && !ms.commissioned && stage < 3) {
+      // 试车也属于施工，等实际完工后再启用场景特效。
+      if (!isWreck && !complete) {
         const rawP = Number.isFinite(ms.stageProgress) ? ms.stageProgress : ms.progress;
         const prog = typeof rawP === 'number'
           ? (rawP > 1 ? rawP / 100 : rawP)
@@ -12335,7 +12346,7 @@ export class PixelRenderer {
           ctx.fillRect(Math.floor(cx - 12 + Math.sin(elapsed * 7 + tx) * 18), Math.floor(cy - 6), 3, 3);
         }
         lightSources.push({ x: cx, y: cy, r: 96, color: 'rgba(250,204,21,0.18)' });
-      } else if (!isWreck && (ms.commissioned || stage >= 3)) {
+      } else if (!isWreck && (powered || isStarport)) {
         // Stage 3 竣工宏伟光效与专属交互视觉！
         const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.0 + tx);
         if (mId === 'terraforming_nexus') {
@@ -12421,11 +12432,11 @@ export class PixelRenderer {
               }
               ctx.restore();
               lightSources.push({ x: px + 80, y: Math.max(py - 120, ry + 56), r: 240, color: 'rgba(255,180,72,0.34)' });
-            } else {
+            } else if (powered) {
               lightSources.push({ x: px + 80, y: py + 44, r: 150, color: 'rgba(56,249,215,0.22)' });
             }
             ctx.drawImage(rSpr, rx, ry, 32, 64);
-          } else {
+          } else if (powered) {
             lightSources.push({ x: px + 80, y: py + 48, r: 135, color: 'rgba(56,249,215,0.20)' });
           }
         }
@@ -12433,7 +12444,7 @@ export class PixelRenderer {
 
       // 靠近 4.5 格或鼠标悬停 2.5 格或规划态时轻显精简巨构短名（绝不常驻遮挡 90% 视野！）
       if (this._shouldShowWorldLabel(game, cx, cy, { nearTiles: 4.5, hoverTiles: 2.5, allowBuild: true })) {
-        const stageTag = isWreck ? '坠骸' : stage >= 3 ? '' : ` ${stage}/3`;
+        const stageTag = isWreck ? '坠骸' : !complete ? ` ${stage}/3` : powered ? '' : ' 缺电';
         const lbl = `${(ms.name || MEGA_LABELS[mId] || mId).slice(0, 6)}${stageTag}`;
         ctx.font = 'bold 9px Microsoft YaHei';
         ctx.textAlign = 'center';
@@ -12442,7 +12453,7 @@ export class PixelRenderer {
         const ly0 = Math.floor(py - 16);
         ctx.fillStyle = 'rgba(14, 18, 28, 0.88)';
         ctx.fillRect(lx0, ly0, lw0, 13);
-        ctx.strokeStyle = isWreck ? '#c084fc' : stage >= 3 ? '#38f9d7' : '#facc15';
+        ctx.strokeStyle = isWreck ? '#c084fc' : powered ? '#38f9d7' : '#facc15';
         ctx.lineWidth = 1;
         ctx.strokeRect(lx0 + 0.5, ly0 + 0.5, lw0 - 1, 12);
         ctx.fillStyle = '#f8fafc';

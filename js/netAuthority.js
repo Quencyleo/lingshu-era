@@ -1,3 +1,5 @@
+import { titanWarnings } from './titanTerritory.js';
+import { packSummon, restoreSummon } from './duelTrials.js';
 // 灵枢纪元：万象宗门 — 单联统一权威命令总线、状态同步通道与分账托管引擎 (js/netAuthority.js)
 // 职责：
 //   1. 严格保持 ESM 依赖图无环：仅导入核心注册表、事件总线与玩法域模块，绝不静态导入 multiplayer.js 或 DOM/UI
@@ -14,6 +16,7 @@ import * as EntitiesMod from './entities.js';
 import * as Farming from './farming.js';
 import * as Ranching from './ranching.js';
 import * as ArtisanMachines from './artisanMachines.js';
+import * as Orchard from './orchardWorks.js';
 import * as FarmEconomy from './farmEconomy.js';
 import * as TownFavors from './townFavors.js';
 import * as LivingWorld from './livingWorld.js';
@@ -1322,11 +1325,13 @@ function registerBuiltInNetCommands() {
   reg('artisan:load', {
     domain: 'artisan',
     syncChannel: 'pastoral_artisan',
-    validate(_game, payload) {
+    validate(game, payload, ctx) {
       const inputItemId = payload?.inputItemId || payload?.itemId;
       if (!Number.isSafeInteger(payload?.tx) || !Number.isSafeInteger(payload?.ty) || !isSafeItemId(inputItemId)) {
         return { ok: false, reason: 'invalid_input' };
       }
+      const t=Orchard.machineAt(game.worlds?.surface,payload.tx,payload.ty);
+      if (!t || !Orchard.inReach(game,t,ctx?.actorId)) return {ok:false,reason:'out_of_range'};
       return { ok: true };
     },
     validateGuest(game, payload) {
@@ -1338,7 +1343,7 @@ function registerBuiltInNetCommands() {
       const b = tile?.building;
       if (b && ArtisanMachines.isArtisanBuilding(b.id)) {
         if (b.artisan?.inputId || b.artisan?.ready) return { ok: false, reason: 'machine_busy' };
-        if (!ArtisanMachines.resolveArtisanRecipe(b.id, inputItemId)) return { ok: false, reason: 'invalid_input' };
+        if (!ArtisanMachines.resolveArtisanRecipe(b.id, inputItemId,payload.mix===true)) return { ok: false, reason: 'invalid_input' };
       }
       return { ok: true };
     },
@@ -1347,6 +1352,7 @@ function registerBuiltInNetCommands() {
       return {
         ok: true,
         items: { [inputItemId]: 1 },
+        pocketOnly: true,
         patchPayload: { inputItemId },
       };
     },
@@ -1363,11 +1369,12 @@ function registerBuiltInNetCommands() {
         const tx = runWithIsolatedWallet(
           game,
           [{ itemId: inputItemId, quantity: 1, source: safeSource, quality: safeQuality }],
-          () => ArtisanMachines.loadArtisanMachine(game, payload.tx, payload.ty, inputItemId)
+          () => ArtisanMachines.loadArtisanMachine(game, payload.tx, payload.ty, inputItemId,
+            {remote:true,actorId:ctx.actorId,mix:payload.mix===true})
         );
         res = tx.res;
       } else {
-        res = runAsAuthoritativeHost(game, () => ArtisanMachines.loadArtisanMachine(game, payload.tx, payload.ty, inputItemId));
+        res = runAsAuthoritativeHost(game, () => ArtisanMachines.loadArtisanMachine(game, payload.tx, payload.ty, inputItemId,{mix:payload.mix===true}));
       }
       if (res?.ok) {
         const tile = WorldMod.getTile(game?.worlds?.surface, payload.tx, payload.ty, false);
@@ -1380,41 +1387,47 @@ function registerBuiltInNetCommands() {
   reg('artisan:collect', {
     domain: 'artisan',
     syncChannel: 'pastoral_artisan',
-    validate(_game, payload) {
-      if (!Number.isSafeInteger(payload?.tx) || !Number.isSafeInteger(payload?.ty)) {
-        return { ok: false, reason: 'invalid_machine' };
-      }
-      return { ok: true };
+    validate(game,p,ctx) {
+      const t=Orchard.machineAt(game.worlds?.surface,p?.tx,p?.ty);
+      if (!t || !Orchard.inReach(game,t,ctx?.actorId)) return {ok:false,reason:'out_of_range'};
+      if (p.toStore===true && !ctx?.isHost) return {ok:false,reason:'host_only'};
+      return {ok:true};
     },
-    executeHost(game, payload, ctx) {
+    validateGuest(game,p) {
+      const job=Orchard.machineAt(game.worlds?.surface,p.tx,p.ty)?.building.artisan;
+      if (game.coreOverhaul && job?.outputId && canPocketAccept(game,job.outputId,job.outputCount??1).acceptedQty!==(job.outputCount??1)) {
+        return {ok:false,reason:'pack_full'};
+      }
+      return {ok:true};
+    },
+    executeHost(game,p,ctx) {
+      const tile=Orchard.machineAt(game.worlds?.surface,p.tx,p.ty);
+      if (!tile || !Orchard.inReach(game,tile,ctx?.actorId)) return {ok:false,reason:'out_of_range'};
+      const job=tile.building.artisan;
+      if (p.expect && p.expect!==job?.outputId) return {ok:false,reason:'stale'};
       let res;
       if (ctx.isRemoteGuest) {
-        const tx = runWithIsolatedWallet(
-          game,
-          [],
-          () => ArtisanMachines.collectArtisanMachine(game, payload.tx, payload.ty)
-        );
-        res = tx.res;
+        if (p.toStore===true) return {ok:false,reason:'host_only'};
+        const tx=runWithIsolatedWallet(game,[],()=>ArtisanMachines.collectArtisanMachine(game,p.tx,p.ty,
+          {remote:true,actorId:ctx.actorId}));
+        res=tx.res;
         if (res?.ok) {
-          const batches = tx.mintedBatches.length > 0
-            ? tx.mintedBatches
-            : [{
-                itemId: res.itemId,
-                qty: res.count,
-                quantity: res.count,
-                quality: res.quality || 'normal',
-                source: 'crafted',
-              }];
-          res = { ...res, grantItems: batches, grantedBatches: batches };
+          const batches=tx.mintedBatches.map(({batchId,...lot})=>lot);
+          res={...res,grantItems:batches,grantedBatches:batches};
         }
       } else {
-        res = runAsAuthoritativeHost(game, () => ArtisanMachines.collectArtisanMachine(game, payload.tx, payload.ty));
+        res=runAsAuthoritativeHost(game,()=>ArtisanMachines.collectArtisanMachine(game,p.tx,p.ty,{toStore:p.toStore===true}));
       }
-      if (res?.ok) {
-        const tile = WorldMod.getTile(game?.worlds?.surface, payload.tx, payload.ty, false);
-        if (tile) game.notifyTileMutation?.(tile.x, tile.y, tile, { layer: 'surface' });
-      }
+      if (res?.ok) game.notifyTileMutation?.(tile.x,tile.y,tile,{layer:'surface'});
       return res;
+    },
+    applyAck(game,r) {
+      if (!r.ok || !game.coreOverhaul || !r.itemId || !isPositiveSafeInt(r.count)) return;
+      const pack=game.coreOverhaul.pocket;
+      const accepted=canPocketAccept(game,r.itemId,r.count).acceptedQty;
+      if (accepted) pack[r.itemId]=(pack[r.itemId]||0)+accepted;
+      reconcilePocketAndStorage(game);
+      if (accepted<r.count) game.toast?.('等待期间行囊已满，余下成品已转仓','warn');
     },
   });
 
@@ -2766,10 +2779,10 @@ function packEnemyHints(en) {
   const pins=en.pinTimer>0 ? Math.min(2,en.embeddedPins||0) : 0;
   const flags=(en._burrowed?1:0) | (en.shieldUp?2:0) | (pins<<2);
   const phase=en.bossPattern;
-  if (!flags && !en._tell && !phase?.telegraph && !phase?.echoSlam?.telegraph) return null;
+  if (!flags && !en._tell && !en.isColossalTitan && !phase?.telegraph && !phase?.echoSlam?.telegraph) return null;
   const values=[flags];
   const add=(part,timer)=>{
-    if (!(timer>0) || !part || values.length>WARNING_STRIDE+1) return;
+    if (!(timer>0) || !part || values.length>=(en.isColossalTitan?5:2)*WARNING_STRIDE+1) return;
     const shape=WARNING_SHAPES.indexOf(part.shape);
     if (shape<0 || !Number.isFinite(part.x) || !Number.isFinite(part.y)) return;
     values.push(shape,Math.round(part.x),Math.round(part.y),
@@ -2780,13 +2793,14 @@ function packEnemyHints(en) {
   if (en.aggro && !(en.stunTimer>0) && Array.isArray(en._tell?.parts)) {
     for (const part of en._tell.parts) add(part,en._tell.timer);
   }
+  if (en.isColossalTitan) for (const part of titanWarnings(en)) add(part,part.timer);
   add(phase?.telegraph,phase?.telegraph?.timer);
   add(phase?.echoSlam?.telegraph,phase?.echoSlam?.timer);
   return flags || values.length>1 ? values : null;
 }
 
 function readEnemyHints(values,layer) {
-  if (!Array.isArray(values) || values.length>1+2*WARNING_STRIDE ||
+  if (!Array.isArray(values) || values.length>1+5*WARNING_STRIDE ||
       (values.length-1)%WARNING_STRIDE!==0 || !values.every(Number.isSafeInteger)) return null;
   const flags=values[0];
   if (flags<0 || flags>11) return null;
@@ -2858,7 +2872,9 @@ export function buildEnemySyncPayload(game, opts = {}) {
         cleanText(e.name || '', '', 32),
       ]);
       const hints=packEnemyHints(e);
-      if (hints) packed[packed.length-1].push(hints);
+      const summon=isBoss && e.summonedByItem ? packSummon(e) : null;
+      if (hints || summon) packed[packed.length-1].push(hints);
+      if (summon) packed[packed.length-1].push(summon);
     }
     layers[layer] = packed;
   }
@@ -2969,6 +2985,7 @@ export function applyGuestEnemySync(game, msgOrPayload) {
       en.phase = bossPhase;
       en.bossPhase = bossPhase;
       if (isBoss) en.isBoss = true;
+      if (isBoss && row[12] && (layer==='surface' || layer==='cavern')) restoreSummon(en,row[12]);
       if (name) en.name = name;
       totalUpdated += 1;
     }
@@ -3043,11 +3060,11 @@ function packCompactBuilding(b) {
     out.artisan = {
       ...(a.inputId ? { inputId: a.inputId } : {}),
       ...(a.outputId ? { outputId: a.outputId } : {}),
-      ...(a.outputCount && a.outputCount !== 1 ? { outputCount: a.outputCount } : {}),
+      outputCount: a.outputCount ?? 1,
       progress: Math.round((Number(a.progress) || 0) * 10) / 10,
       duration: Number(a.duration) || 0,
       ...(a.ready ? { ready: true } : {}),
-      ...(a.quality && a.quality !== 'normal' ? { quality: a.quality } : {}),
+      quality: a.quality || 'normal',
       ...(a.inputSource ? { inputSource: a.inputSource } : {}),
     };
   }

@@ -488,6 +488,40 @@ const temperArt={
     stroke(s,[5,12,10,7],gold.lt,1);
     stroke(s,[21,26,26,21],gold.b,1);
   },
+  thunder(s) {
+    face(s,[4,16,9,8,21,6,27,12,26,18,19,23,10,22],violet.dk,1,metal);
+    face(s,[4,14,9,8,18,6,13,14,7,18],violet.b,1,metal);
+    face(s,[6,12,9,8,15,7,9,14],ice.lt,1,metal);
+    stroke(s,[4,15,8,9,14,6,17,6],ice.hi,2,1,metal);
+    stroke(s,[19,7,26,12],violet.lt,1,1,metal);
+    stroke(s,[4,14,8,20,13,19,19,13,24,12,28,17],gold.b,3,2,metal);
+    stroke(s,[4,13,8,19,12,18,19,12],gold.hi,1,2,metal);
+    stroke(s,[19,12,24,11,28,16],bronze.b,1,2,metal);
+    face(s,[15,4,22,3,16,13,21,13,10,29,13,18,9,18],violet.b,2,metal);
+    face(s,[16,5,20,4,14,14,19,14,11,27,15,16,11,16],ice.lt,2,metal);
+    stroke(s,[19,5,13,15,18,15,12,24],ice.hi,1,2,metal);
+    cut(s,8,10,3,gold); rivet(s,26,20,bronze);
+  },
+  lunar(s) {
+    face(s,[15,3,9,12,11,19,18,22,27,16,24,24,17,28,8,26,3,19,4,10,9,5],water.md,1,metal);
+    face(s,[13,5,7,12,9,19,16,24,23,22,18,26,9,24,5,18,6,10],ice.b,1,metal);
+    stroke(s,[13,4,7,8,4,15,5,20,9,24],ice.hi,2,1,metal);
+    stroke(s,[10,11,10,17,15,22,22,21,26,18],silver.lt,1,1,metal);
+    cut(s,20,12,7,bronze); cut(s,20,12,5,ice);
+    stroke(s,[16,12,24,12],ice.hi,1,3,metal);
+    s.line(20,5,20,17,gold.hi,3,metal); rivet(s,12,23,gold);
+  },
+  prism(s) {
+    stroke(s,[6,6,18,7,26,14,26,20,19,26,11,25],jade.md,3,1,metal);
+    stroke(s,[6,5,18,6,26,13],jade.hi,1,1,metal);
+    face(s,[8,5,14,3,11,7,14,10],gold.lt,2,metal);
+    face(s,[8,24,15,21,13,25,15,28],gold.b,2,metal);
+    face(s,[5,17,14,10,23,14,16,22,8,21],water.dk,2,metal);
+    face(s,[5,16,14,9,22,13,14,19,8,20],jade.b,2,metal);
+    face(s,[5,16,14,9,19,12,11,15],ice.lt,2,metal);
+    stroke(s,[6,15,14,9,20,12],ice.hi,1,2,metal);
+    cut(s,14,15,3,jade); cut(s,26,16,3,gold);
+  },
   fault(s) {
     for (const d of [1,-1]) for (const a of [1,-1]) {
       const x=16+10*d,y=16+10*a;
@@ -501,7 +535,109 @@ const temperArt={
   },
 };
 
+// 祭器与对应灵核共享材质，但轮廓在武库小格中也应能区分。
+const bossRelics={
+  boss_summon_bronze(s) {
+    stroke(s,[12,10,12,5,15,3,18,3,20,5,20,10],bronze.b,3,1,metal);
+    stroke(s,[11,8,11,5,14,3,18,3],gold.lt,1,1,metal);
+    face(s,[5,24,8,18,9,10,12,8,20,8,23,10,24,18,27,24],bronze.dk,1,metal);
+    face(s,[5,23,9,18,10,10,13,8,18,8,21,11,22,18,25,23],bronze.b,1,metal);
+    face(s,[7,22,10,17,11,10,14,8,16,8,14,15,13,20],gold.lt,1,metal);
+    stroke(s,[8,12,15,10,23,12],bronze.md,2,2,metal);
+    stroke(s,[9,11,15,9,21,10],gold.hi,1,2,metal);
+    for(const x of [5,22]) plate(s,x,20,5,4,bronze);
+    stroke(s,[5,23,13,21,20,21,27,24],gold.b,3,2,metal);
+    stroke(s,[4,22,12,20,19,20],gold.hi,1,2,metal);
+    stroke(s,[6,24,12,25,21,25,26,24],ink.dk,2,2,metal);
+    cut(s,16,26,2,gold);
+    cut(s,16,16,5,bronze);cut(s,16,16,3,jade);
+    rivet(s,9,17,gold);rivet(s,22,17,bronze);
+  },
+  boss_summon_frost(s) {
+    face(s,[3,24,10,21,15,15,16,7,21,5,28,12,25,20,18,25,8,26],water.dk,1,metal);
+    face(s,[3,24,11,20,16,14,17,7,22,6,27,11,23,18,17,23,8,25],silver.b,1,metal);
+    face(s,[4,24,11,20,16,14,17,7,22,7,18,16,12,21],ice.hi,1,metal);
+    stroke(s,[7,24,16,21,20,16,22,10],ice.lt,2,1,metal);
+    stroke(s,[13,18,16,22,19,23],bronze.md,3,2,metal);
+    stroke(s,[13,17,15,20,18,22],gold.lt,1,2,metal);
+    stroke(s,[15,5,21,7,26,12,27,16],gold.b,4,2,metal);
+    stroke(s,[15,4,21,6,26,11],gold.hi,1,2,metal);
+    face(s,[16,5,23,5,28,10,28,14,22,9],water.dk,2,metal);
+    stroke(s,[18,5,24,6,28,10],ice.lt,1,2,metal);
+    cut(s,21,14,3,water);
+    cut(s,11,9,3,ice);cut(s,6,15,2,ice);
+  },
+  boss_summon_dragon(s) {
+    stroke(s,[10,16,10,9],gold.b,2);
+    stroke(s,[20,16,20,7],gold.b,2);
+    stroke(s,[15,16,15,5],lacquer.b,2);
+    stroke(s,[10,9,7,6,9,4],ice.lt,2);
+    stroke(s,[15,6,18,3,22,3],violet.lt,2);
+    for (const x of [8,20]) plate(s,x,23,5,5,bronze);
+    for (const sign of [-1,1]) {
+      stroke(s,[16+8*sign,21,16+12*sign,18,16+12*sign,13],bronze.b,3,1,metal);
+      rivet(s,16+12*sign,13,gold);
+    }
+    face(s,[6,16,10,12,22,12,26,16,24,23,20,26,12,26,8,23],violet.dk,1,metal);
+    face(s,[7,15,11,12,19,12,22,16,19,21,9,22],violet.b,1,metal);
+    stroke(s,[7,15,10,13,22,13,25,15],gold.b,2,2,metal);
+    stroke(s,[7,15,10,12,19,12],gold.hi,1,2,metal);
+    stroke(s,[7,18,12,22,19,23,24,20],bronze.lt,2,2,metal);
+    cut(s,16,20,5,bronze);cut(s,16,20,3,lacquer);
+    for(const x of [10,15,20]) s.rect(x-1,x===10?8:x===15?5:6,2,2,ember.hi,2,MAT.SPARKLE);
+  },
+  boss_core_bronze(s) {
+    face(s,[6,10,15,5,25,9,28,18,19,27,12,27,4,18],bronze.dk,1,metal);
+    face(s,[5,10,15,5,24,9,20,13,9,18,5,17],gold.lt,1,metal);
+    cut(s,16,16,10,bronze);cut(s,16,16,8,jade);
+    for (const k of [-1,1]) {
+      const x=16+10*k;
+      face(s,[x,16,x+2*k,6,x-4*k,11,x-4*k,16],bronze.b,2,metal);
+      stroke(s,[x+2*k,6,x-4*k,11],gold.hi,1,2,metal);
+      stroke(s,[x+k,17,x-3*k,22,16+3*k,25],gold.b,2,2,metal);
+      rivet(s,x,18,bronze);
+    }
+    cut(s,16,16,5,ink);cut(s,16,16,3,gold);
+    stroke(s,[14,14,16,12,18,14],gold.hi,1,3,metal);
+  },
+  boss_core_frost(s) {
+    for(let i=0;i<6;i++) {
+      const a=i*Math.PI/3, c=Math.cos(a),t=Math.sin(a);
+      const pt=(n,m)=>[16+Math.round(n*t+m*c),16-Math.round(n*c-m*t)];
+      face(s,[...pt(13,0),...pt(7,-4),...pt(1,0),...pt(7,4)],i===2||i===3?water.md:water.b,1,metal);
+      face(s,[...pt(13,0),...pt(7,-4),...pt(3,0)],i===2||i===3?ice.b:ice.lt,1,metal);
+      stroke(s,[...pt(12,0),...pt(6,0)],i>1&&i<4?ice.lt:ice.hi,1,2,metal);
+    }
+    cut(s,16,16,7,ice);cut(s,16,16,5,water);cut(s,16,16,3,ice);
+    s.line(15,13,15,18,ice.hi,3,MAT.SPARKLE);
+    s.line(13,15,18,15,ice.hi,3,MAT.SPARKLE);
+  },
+  boss_core_dragon(s) {
+    face(s,[5,8,14,3,25,8,27,14,24,21,16,28,8,21,4,14],violet.dk,1,metal);
+    face(s,[5,8,14,3,25,8,15,15,8,18,4,14],violet.b,1,metal);
+    stroke(s,[4,11,6,8,14,3,23,7],violet.hi,2,1,metal);
+    for(const k of [-1,1]) {
+      const x=16+10*k;
+      face(s,[x+2*k,6,x-2*k,15,16+3*k,17,16+4*k,10],k<0?gold.lt:bronze.b,2,metal);
+      stroke(s,[x,16,x-3*k,20,16,26],k<0?gold.lt:bronze.b,2,2,metal);
+    }
+    cut(s,16,14,7,ink);cut(s,16,14,6,lacquer);cut(s,16,14,4,ember);
+    s.line(16,11,16,17,ink.dk,3,metal,2);s.px(14,12,gold.hi,3,MAT.SPARKLE);
+  },
+  boss_talisman(s) {
+    face(s,[4,24,9,11,11,4,25,7,23,17,18,28],lacquer.md,1,metal);
+    face(s,[5,23,10,10,11,5,23,7,22,15,17,26],gold.b,1);
+    face(s,[6,21,10,10,11,5,21,7,18,15],gold.lt,1);
+    stroke(s,[11,5,23,7],gold.hi,2);
+    stroke(s,[11,9,21,11,14,13,18,16,10,18,14,21,19,18],lacquer.b,2,2);
+    stroke(s,[16,8,12,21],lacquer.md,1,2);
+    stroke(s,[7,23,15,25,22,24,26,21],lacquer.b,2,2);
+    cut(s,21,22,4,lacquer);cut(s,21,22,2,gold);
+  },
+};
+
 export function registerArmoryArt(bank) {
+  for (const [id,paint] of Object.entries(bossRelics)) bank.items[id]=art(32,32,paint,'icon32');
   for (const [name,paint] of Object.entries(temperArt)) bank.items['forge_'+name]=art(32,32,paint,'icon32');
   bank.items.duel_step = art(32,32,s => chevrons(s,gold),'icon32');
   bank.items.duel_gate = art(32,32,s => chevrons(s,jade),'icon32');
@@ -624,9 +760,17 @@ export function drawFieldShot(ctx, sprites, pr, elapsed) {
     drawTechnique(ctx,sprites,pr);
     return true;
   }
+  if (pr.move==='prism_shard' && (pr.focus || pr.returning) && sprites?.items?.forge_prism) {
+    ctx.save();
+    ctx.translate(Math.round(pr.x),Math.round(pr.y));
+    ctx.rotate(Math.atan2(pr.vy,pr.vx)+Math.PI);
+    ctx.drawImage(sprites.items.forge_prism,-9,-9,18,18);
+    ctx.restore();
+    return true;
+  }
   const circle = pr.move === 'crescent_return' || pr.move === 'frost_orbit';
   if (!circle && !pr.zone) return false;
-  const spr = sprites?.items?.[pr.weaponId];
+  const spr = sprites?.items?.[pr.moonWard?'forge_lunar':pr.sideBolt?'forge_thunder':pr.weaponId];
   const ring = (x,y,r,alpha) => {
     ctx.globalAlpha = alpha;
     ctx.beginPath();
@@ -682,6 +826,9 @@ export function drawFieldShot(ctx, sprites, pr, elapsed) {
 
 // 武库三拍图取用实战的招式、敌人和当前衣装。展示站位与方向，不运行模拟或发放战果。
 const beats={
+  thunder_standard:['瞄准 · 压住中线','引雷 · 由近及远','锻印 · 末雷分两翼'],
+  moon_guard:['展印 · 三月绕身','迎击 · 寒月拦弹','极诣 · 原路反射'],
+  dragon_prism:['起手 · 对准前排','折射 · 五棱分飞','锻印 · 两翼回刺'],
   wood_sword:['起手 · 面向来弹','第三剑 · 张开护弧','挡弹 · 留意两侧'],
   steel_sword:['贴身 · 连斩两次','收招 · 剑气离刃','贯穿 · 对齐后排'],
   flame_blade:['首击 · 点燃','第三剑 · 种火','延迟 · 引燃周围'],
@@ -734,7 +881,41 @@ export function drawTechniqueLesson(host,sprites,hero,source,id,learned) {
     image(sprites.items?.[id],ax+17,ay+1,28,
       ['rune_pistol','spirit_rifle'].includes(id)?(48-ay)*0.01:swing+Math.PI/4);
     const art=(name,x,y,size=22)=>image(sprites.items?.['forge_'+name],x,y,size);
-    if (id==='wood_sword') {
+    if (id==='thunder_standard') {
+      enemy(194,43,44);
+      if (i===0) ctx.setLineDash([3,4]);
+      path(63,48,200,48,'#9983e8');
+      ctx.setLineDash([]);
+      for(const x of [90,139,188]) {
+        const active=(i===1 && x<188) || (i===2 && x===188);
+        arc(x,49,active?19:12,0,Math.PI*2,active?'#ffe293':'#847cd7');
+        if (active) art('thunder',x,44,25);
+      }
+      if (i===2) for (const sign of [-1,1]) {
+        path(188,48,188,48+30*sign,'#e4bbff');
+        art('thunder',188,48+30*sign,24);
+      }
+    } else if (id==='moon_guard') {
+      enemy(220,48,46);
+      arc(35,48,35,0,2*Math.PI,'#679db8');
+      for(const a of [0,-2.09,2.09]) art('lunar',35+35*Math.cos(a),48+35*Math.sin(a),22);
+      const x=[162,84,164][i];
+      const dir=i===2?1:-1;
+      path(x-20*dir,48,x,48,i===2?'#8de4ff':'#ff896c',4);
+      for(const k of [1,-1]) path(x-7*dir,48+k*6,x,48,'#fff1bc');
+      if (i===1) for(const k of [1,-1]) path(79,48+k*5,96,48+k*22,'#85e3ff');
+    } else if (id==='dragon_prism') {
+      enemy(126,48,42); enemy(219,48,38);
+      if (!i) path(56,48,112,48,'#94fbec',4);
+      else for(const k of [-2,-1,0,1,2]) {
+        const y=48+18*k, wing=Math.abs(k)===2;
+        path(132,48,200,y,wing?'#95f8dc':'#68aca1',1.5);
+        if (i===2 && wing) {
+          path(200,y,141,48,'#ffdb7e',2);
+          art('prism',164,48+9*k,22);
+        } else art('prism',200,y,18);
+      }
+    } else if (id==='wood_sword') {
       enemy(216,48);
       if (i) {
         ctx.save();

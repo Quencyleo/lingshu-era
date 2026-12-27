@@ -1,3 +1,4 @@
+import { registerTitanArt } from './titanArt.js';
 // 山海诸相。轮廓、肢体关节与施法姿态在像素层绘制；头角、甲片、足部均有独立受光面。
 import { MAT, PALETTES, ramp } from './pixelKernel.js';
 import { art, face, stroke, box, gem, organic, metal,
@@ -20,8 +21,6 @@ const masks = {
   boss_cosmic_deity: ['deity', plum, gold], forgotten_beast: ['prowler', jadeBlack, wine],
   guardian_frost_stag: ['antler', water, ice], guardian_furnace_rhino: ['rhino', stone, ember],
   guardian_hundred_eye: ['deity', jadeBlack, gold], guardian_spring_salamander: ['spring', jade, ice],
-  titan_mountain_ape: ['ape', timber, gold], titan_sea_leviathan: ['dragon', jadeBlack, ice],
-  titan_magma_colossus: ['stone', ink, ember],
 };
 
 // 巡弋步态在显示层按位移采样。被击、蓄力和技能阶段归还原本的战斗姿势。
@@ -298,56 +297,33 @@ function paintEnemy(s, id, stride, step=null) {
       if (spider) { eye(32+j*3,37,2); eye(32+j*10,36,2); }
       tusk(32+j*4,48,32+j*3,55,2);
     }
-  } else if (form === 'stone' || form === 'ape') {
-    const ape = form === 'ape', bronzeKing = id === 'boss_bronze', lava = id === 'titan_magma_colossus';
+  } else if (form === 'stone') {
+    const bronzeKing = id === 'boss_bronze';
     feet(10,p,8);
-    if (ape) {
-      poly([6,36,8,18,18,10,43,9,56,18,58,40,49,47,38,43,12,44],p.md);
-      for (let i=0;i<6;i++) tusk(14+i*7,19,11+i*7,10-i%3*2,4,moss);
-    }
     for (const j of sides) {
       facet(32+j*18,29,8,7,p);
       const swingY=walking ? j*left*3-drop : j*left*2;
       facet(32+j*22-sway,38+swingY/2,6,8,p);
-      facet(32+j*21-sway,47+swingY,8,7,ape ? bone : p);
-      for (let k=-1;k<=1;k++) rect(31+j*21+k*4-sway,46+swingY,2,5,ape ? p.md : p.dk,4);
-      if (!ape) {
-        tusk(32+j*17,25,32+j*23,14+j*left,4,q);
-        line([32+j*25,36,32+j*20,40,32+j*23,42],q.lt,2,3);
-      }
+      facet(32+j*21-sway,47+swingY,8,7,p);
+      for (let k=-1;k<=1;k++) rect(31+j*21+k*4-sway,46+swingY,2,5,p.dk,4);
+      tusk(32+j*17,25,32+j*23,14+j*left,4,q);
+      line([32+j*25,36,32+j*20,40,32+j*23,42],q.lt,2,3);
     }
     facet(32,33,14,13,p,3);
-    if (ape) {
-      for (const j of sides) {
-        tusk(32+j*8,25,32+j*12,38,4,bone);
-        tusk(32+j*5,30,32+j*7,41,3,timber);
-      }
-      facet(32,21,11,10,bone,4);
-      oval(32,28,9,5,ink.dk,4);
-      oval(32,30,5,2,wine.md,4);
-      for (let i=-1;i<=1;i++) rect(31+i*3,23,2,2,bone.lt,5);
-      for (const j of sides) { eye(32+j*6,19,2,ember); tusk(32+j*6,29,32+j*4,24,2); }
-      line([26,22,31,20,37,22],timber.b,2,5);
+    jewel(32,35,9,p,4);
+    jewel(32,35,6,q,5);
+    facet(32,19,10,8,p,4);
+    if (bronzeKing) {
+      for (let i=-2;i<=2;i++) tusk(32+i*4,14,32+i*5,4+Math.abs(i),2,gold);
+      for (const j of sides) { eye(32+j*5,19,3); line([32+j*7,22,32+j*10,27,32+j*5,32],bronze.lt,2,5); }
     } else {
-      jewel(32,35,9,p,4);
-      jewel(32,35,6,q,5);
-      facet(32,19,10,8,p,4);
-      if (bronzeKing) {
-        for (let i=-2;i<=2;i++) tusk(32+i*4,14,32+i*5,4+Math.abs(i),2,gold);
-        for (const j of sides) { eye(32+j*5,19,3); line([32+j*7,22,32+j*10,27,32+j*5,32],bronze.lt,2,5); }
+      if (id === 'cave_golem') {
+        for (let k=0;k<3;k++) jewel(24+k*7,13+(k%2)*-4,5,jade,4);
       } else {
-        if (lava) {
-          for (let k=0;k<4;k++) tusk(25+k*5,14,24+k*6,4+k%2*2,3,ember);
-          line([10,31,17,28,20,33,26,34],q.b,2,4);
-          line([48,25,53,32,47,36],q.lt,2,4);
-        } else if (id === 'cave_golem') {
-          for (let k=0;k<3;k++) jewel(24+k*7,13+(k%2)*-4,5,jade,4);
-        } else {
-          line([32,13,36,7,41,7],timber.b,3,5);
-          jewel(42,7,4,ember,5);
-        }
-        eye(32,20,4);
+        line([32,13,36,7,41,7],timber.b,3,5);
+        jewel(42,7,4,ember,5);
       }
+      eye(32,20,4);
     }
   } else if (form === 'deity') {
     const hundred = id === 'guardian_hundred_eye';
@@ -456,12 +432,12 @@ function paintEnemy(s, id, stride, step=null) {
 }
 
 export function registerEncounterArt(bank) {
+  registerTitanArt(bank);
   for (const [id] of Object.entries(masks)) {
     if (globalThis.__LINGSHU_PIXEL_INSPECT__ && small(id)) {
       for(let i=0;i<8;i++) bank.units['stride_'+id+'_'+i]=stepFrame(id,i);
     }
-    const titan = id.startsWith('titan_');
-    const size = titan ? 224 : id.startsWith('guardian_') ? 124 : id.startsWith('boss_') || id === 'forgotten_beast' ? 112 : 64;
+    const size = id.startsWith('guardian_') ? 124 : id.startsWith('boss_') || id === 'forgotten_beast' ? 112 : 64;
     for (let i=0; i<2; i++) {
       const sprite = art(size,size,s => paintEnemy(s,id,i),'character');
       bank.units[id+'_'+i] = sprite;
